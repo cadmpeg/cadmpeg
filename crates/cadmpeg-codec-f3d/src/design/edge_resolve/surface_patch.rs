@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind grouped patch members to their serialized edge and supporting-face roles.
 
-use crate::records::topology::{
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
+use cadmpeg_f3d_native::records::topology::{
     edge_identity::DesignEdgeOperand, historical_context::AsmFaceBoundary,
 };
 use cadmpeg_ir::ids::EdgeId;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Debug, PartialEq)]
 pub(super) enum SurfacePatchRecipeEdges {
@@ -27,13 +28,10 @@ pub(super) fn surface_patch_grouped_recipe_edges(
     }
     let mut boundaries = HashMap::new();
     for boundary in face_boundaries {
-        boundaries
-            .entry(boundary.id.as_str())
-            .and_modify(|found| *found = None)
-            .or_insert(Some(boundary));
+        cadmpeg_core::decode::insert_unique(&mut boundaries, boundary.id.as_str(), boundary);
     }
     let mut edges = Vec::new();
-    let mut distinct = HashSet::new();
+    let mut distinct = FastSet::default();
     for operand in operands {
         let Some(edge) = member_edge(operand, &boundaries) else {
             return SurfacePatchRecipeEdges::Inconclusive;
@@ -52,22 +50,25 @@ fn member_edge(
 ) -> Option<EdgeId> {
     if let Some(structure) = &operand.surface_patch_recipe_structure {
         let [first, second] = &structure.clauses;
-        let edge_ordinal = common_reference(
+        let edge_ordinal = usize::try_from(common_reference(
             &first.edge_reference_ordinals,
             &second.edge_reference_ordinals,
-        )?;
-        let face_ordinal = common_reference(
+        )?)
+        .ok()?;
+        let face_ordinal = usize::try_from(common_reference(
             &first.face_reference_ordinals,
             &second.face_reference_ordinals,
-        )?;
-        let lanes = crate::records::dimensions::reference_lanes(&operand.recipe_references);
+        )?)
+        .ok()?;
+        let lanes =
+            cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references);
         let edge_lane = lanes.get(edge_ordinal)?;
         let boundary_edges = support_edges(operand, face_ordinal, boundaries)?;
         let mut candidates = edge_lane
             .iter()
             .flat_map(|reference| &reference.candidate_edges)
             .filter(|edge| {
-                super::stable_edge_slot(edge).is_some_and(|slot| boundary_edges.contains(&slot))
+                super::stable_slot(edge.as_str()).is_some_and(|slot| boundary_edges.contains(&slot))
             });
         let edge = candidates.next()?;
         return candidates.next().is_none().then(|| edge.clone());
@@ -77,62 +78,55 @@ fn member_edge(
     if usize::try_from(structure.root).ok()? != structure.sides.len() {
         return None;
     }
-    let lanes = crate::records::dimensions::reference_lanes(&operand.recipe_references);
-    let mut ordinals = HashSet::new();
-    for field in std::iter::once(first.header_value).chain(first.scalars.iter().copied()) {
-        if field == 0 {
-            continue;
-        }
-        let ordinal = usize::try_from(field.checked_sub(1)?).ok()?;
-        lanes.get(ordinal)?;
-        ordinals.insert(ordinal);
-    }
-    let mut targets = ordinals.into_iter().filter_map(|ordinal| {
-        let mut edges: Vec<&EdgeId> = lanes[ordinal]
+    let lanes =
+        cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references);
+    let mut targets = Vec::new();
+    for ordinal in first.reference_ordinals()? {
+        let mut edges: Vec<&EdgeId> = lanes
+            .get(ordinal)?
             .iter()
             .flat_map(|reference| &reference.candidate_edges)
             .collect();
         edges.sort_by(|a, b| a.as_str().cmp(b.as_str()));
         edges.dedup();
-        (!edges.is_empty()).then_some(edges)
-    });
-    let target = targets.next()?;
-    if targets.next().is_some() {
-        return None;
+        if !edges.is_empty() {
+            targets.push(edges);
+        }
     }
+    let [target] = targets.as_slice() else {
+        return None;
+    };
     let [edge] = target.as_slice() else {
         return None;
     };
     Some((*edge).clone())
 }
 
-fn common_reference(left: &[u32], right: &[u32]) -> Option<usize> {
-    let mut common = left.iter().copied().collect::<HashSet<_>>();
+pub(crate) fn common_reference(left: &[u32], right: &[u32]) -> Option<u32> {
+    let mut common = left.iter().copied().collect::<FastSet<_>>();
     common.retain(|ordinal| right.contains(ordinal));
-    if common.len() != 1 {
-        return None;
-    }
-    usize::try_from(common.into_iter().next()?).ok()
+    (common.len() == 1).then(|| common.into_iter().next())?
 }
 
 fn support_edges(
     operand: &DesignEdgeOperand,
     face_ordinal: usize,
     boundaries: &HashMap<&str, Option<&AsmFaceBoundary>>,
-) -> Option<HashSet<i64>> {
-    let lane = *crate::records::dimensions::reference_lanes(&operand.recipe_references)
-        .get(face_ordinal)?;
+) -> Option<FastSet<i64>> {
+    let lane =
+        *cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references)
+            .get(face_ordinal)?;
     if lane
         .iter()
         .all(|reference| reference.candidate_faces.is_empty())
     {
         return None;
     }
-    let mut faces = HashSet::new();
+    let mut faces = FastSet::default();
     for reference in lane {
-        let mut named = HashSet::new();
+        let mut named = FastSet::default();
         for face in &reference.candidate_faces {
-            let slot = face.as_str().rsplit_once('#')?.1.parse::<i64>().ok()?;
+            let slot = crate::design::face_resolve::trailing_hash_slot(face.as_str())?;
             if !named.insert(slot) {
                 return None;
             }
@@ -147,8 +141,8 @@ fn support_edges(
     if contexts.next().is_some() || context.preceding_face_boundary_ids.is_empty() {
         return None;
     }
-    let mut found_faces = HashSet::new();
-    let mut edges = HashSet::new();
+    let mut found_faces = FastSet::default();
+    let mut edges = FastSet::default();
     let mut parent = None;
     for id in &context.preceding_face_boundary_ids {
         let boundary = boundaries.get(id.as_str())?.as_ref()?;

@@ -7,19 +7,14 @@ use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use std::f64::consts::TAU;
 
 use super::edges::{nurbs_control_extent, nurbs_intrinsic_parameter_range};
 
 const EPS_AGREE: f64 = 1.0e-9;
-/// The limit of a sine, and of one minus a cosine.
 const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 
-/// The line in the chart of a surface of revolution that a conic about the
-/// axis, a meridian circle or a generator follows, with the annotation tag of
-/// the construction. The angles are principal at the parameter zero of the
-/// curve. A meridian of a sphere takes the half and the latitude that it has at
-/// `middle`, because its line holds only as far as the next pole.
 pub(in crate::decode) fn revolved_curve_pcurve(
     surface: &SurfaceGeometry,
     geometry: &CurveGeometry,
@@ -123,4 +118,28 @@ pub(in crate::decode) fn planar_curve_pcurve(
     };
     let Departure { offset, tilt, .. } = image.departure;
     (offset <= EPS_AGREE * extent.max(1.0) && tilt <= EPS_ORTHO).then_some(image.pcurve)
+}
+
+/// The pieces of `pcurve` over `range` that each keep the latitude of a sphere within its poles.
+/// Another path, and one longer than a turn, has one piece.
+pub(in crate::decode) fn pieces_between_poles(
+    surface: &SurfaceGeometry,
+    pcurve: PcurveGeometry,
+    range: Option<[f64; 2]>,
+) -> Vec<(PcurveGeometry, Option<[f64; 2]>)> {
+    if let (
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)),
+        PcurveGeometry::Line(line),
+        Some([start, end]),
+    ) = (surface, &pcurve, range)
+    {
+        let turn = (end - start) * line.direction().as_raw().v.abs();
+        if end > start && turn <= TAU + EPS_AGREE {
+            return line
+                .pieces_between_poles([start, end], EPS_AGREE)
+                .map(|(line, range)| (PcurveGeometry::Line(line), Some(range)))
+                .collect();
+        }
+    }
+    vec![(pcurve, range)]
 }

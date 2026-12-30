@@ -15,8 +15,8 @@ use cadmpeg_ir::process::settings::{
 };
 use cadmpeg_ir::process::technology::{FeedRate, FeedRole, TabPlacement, TabShape, Tabs};
 use cadmpeg_ir::process::{Choice, ProcessDimension};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::operation::blank_linking;
 use super::parameter::Fields;
@@ -24,8 +24,6 @@ use super::source::{self, Class};
 use super::tool::{degrees, nonnegative, positive};
 use super::{chosen, selection};
 
-/// The kind of a modifier, by its module where the class name is one that
-/// several modules use.
 pub(super) fn kind(class: Class<'_>) -> ModifierKind {
     let module = class.module.rsplit('.').next().unwrap_or_default();
     match (module.trim_start_matches("PathDressup"), class.name) {
@@ -55,8 +53,6 @@ pub(super) fn read(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
     }
 }
 
-/// The stock whose solid bounds the path. Its values are parameters of the
-/// operation where no setup owns them.
 fn boundary(fields: &mut Fields<'_, '_>, operation: &Operation) {
     let Some(stock) = fields.parameters.graph.link(fields.object, "Stock") else {
         return;
@@ -77,7 +73,6 @@ fn ramp(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
         Some("RampMethod1" | "RampMethod2" | "RampMethod3") => Some(PlungeKind::Ramp),
         _ => None,
     };
-    // The stored angle is measured from the tool axis.
     let angle = fields.derived(
         &["Angle"],
         "90[deg] - {0}",
@@ -89,11 +84,9 @@ fn ramp(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
         kind: method.map(|method| Choice {
             value: Some(method),
             parameters: fields.held(&["Method"]),
+            ..Choice::new()
         }),
-        angle,
-        helix_diameter: None,
-        helix_taper: None,
-        start_above: None,
+        ..PlungeStrategy::new(angle, None, None, None)
     });
     if fields.option("RampFeedRate") == Some("Custom") {
         if let Some(feed) = fields.dimension("CustomFeedRate", Feed::new) {
@@ -105,18 +98,15 @@ fn ramp(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
     }
 }
 
-/// The names of the properties of one lead.
 struct Names {
     enabled: &'static str,
     style: &'static str,
-    /// The radius, or before 1.1 the length.
     size: &'static str,
     angle: Option<&'static str>,
     extend: &'static str,
     invert: Option<&'static str>,
 }
 
-/// Before 1.1 both leads have a length and no angle.
 const LENGTHS: [Names; 2] = [
     Names {
         enabled: "LeadIn",
@@ -165,6 +155,7 @@ fn lead_in_out(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
     operation.leads = Some(Leads {
         entry: Some(lead(fields, entry)),
         exit: Some(lead(fields, exit)),
+        ..Leads::new()
     });
     let stay_down = fields.boolean("KeepToolDown");
     let stay_down_distance = fields.dimension("RetractThreshold", nonnegative);
@@ -180,13 +171,7 @@ fn lead_in_out(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
 fn lead(fields: &mut Fields<'_, '_>, names: &Names) -> Lead {
     let mut lead = Lead {
         enabled: fields.boolean(names.enabled),
-        arc_radius: None,
-        arc_sweep: None,
-        line_length: None,
-        vertical_radius: None,
-        line_turn: None,
-        from_axis: None,
-        helical: None,
+        ..Lead::new(None, None, None, None)
     };
     let Some(style) = fields.option(names.style) else {
         if fields.property(names.style).is_some() {
@@ -269,6 +254,7 @@ fn lead(fields: &mut Fields<'_, '_>, names: &Names) -> Lead {
         } else {
             BTreeSet::new()
         },
+        ..Choice::new()
     });
     if lead.line_turn.is_some() {
         fields.take(names.style);
@@ -276,7 +262,6 @@ fn lead(fields: &mut Fields<'_, '_>, names: &Names) -> Lead {
     lead
 }
 
-/// The length of a straight lead: its size and its extension.
 fn length(fields: &mut Fields<'_, '_>, names: &Names) -> Option<ProcessDimension<Length>> {
     fields.derived(
         &[names.size, names.extend],
@@ -287,8 +272,6 @@ fn length(fields: &mut Fields<'_, '_>, names: &Names) -> Option<ProcessDimension
     )
 }
 
-/// The tabs of a path: a radius and a side angle of 90° give tabs of a
-/// rectangular section. A position is the centre of a tab.
 fn tags(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
     let Some(positions) = fields.property("Positions") else {
         return;
@@ -299,34 +282,34 @@ fn tags(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
         return;
     };
     fields.take("Positions");
-    let disabled = fields
+    let stored = fields
         .property("Disabled")
-        .and_then(source::integers)
-        .unwrap_or_default();
+        .map_or(Some(Vec::new()), source::integers);
+    if stored.is_none() {
+        fields.charge("Disabled is not read");
+    }
+    let read = stored.is_some();
+    let disabled = stored.unwrap_or_default();
     let off: Vec<FinitePoint3> = points
         .iter()
         .enumerate()
         .filter(|(index, _)| i64::try_from(*index).is_ok_and(|index| disabled.contains(&index)))
         .map(|(_, point)| *point)
         .collect();
-    if off.len() == disabled.len() {
+    if read && off.len() == disabled.len() {
         fields.take("Disabled");
     }
     if !points.is_empty() {
-        operation.geometry.push(ProcessGeometry {
-            role: GeometryRole::Native(role.clone()),
-            source: selection::points(points),
-            slot: None,
-            combine: None,
-        });
+        operation.geometry.push(ProcessGeometry::new(
+            GeometryRole::Native(role.clone()),
+            selection::points(points),
+        ));
     }
     if !off.is_empty() {
-        operation.geometry.push(ProcessGeometry {
-            role: GeometryRole::Exclude,
-            source: selection::points(off),
-            slot: None,
-            combine: None,
-        });
+        operation.geometry.push(ProcessGeometry::new(
+            GeometryRole::Exclude,
+            selection::points(off),
+        ));
     }
     let square = fields.number("Angle") == Some(90.0)
         && fields.number("Radius") == Some(0.0)
@@ -342,8 +325,7 @@ fn tags(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
         operation.technology.tabs = Some(Tabs {
             height,
             width,
-            shape: chosen(TabShape::Rectangular),
-            placement: TabPlacement::Native(role),
+            ..Tabs::new(chosen(TabShape::Rectangular), TabPlacement::Native(role))
         });
     } else {
         fields.charge("a tab with sloped or rounded sides has no form in the record");

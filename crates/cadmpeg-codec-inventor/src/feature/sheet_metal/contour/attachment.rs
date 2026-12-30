@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_asm::history::{materialize_record_table, walk_entity_versions};
-use cadmpeg_core::decode::{unique_index, work_units, DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{work_units, DecodeContext};
 use cadmpeg_core::CodecError;
 
 use super::{attachment_edges, AttachmentEdges};
+use crate::feature::edge_selection::geometry::EdgeGeometry;
 use crate::feature::sheet_metal::flange::FlangeKind;
 use crate::feature::sheet_metal::open_history;
 use crate::feature::FeatureInventory;
-use crate::feature::{edge_selection::historical, history_states};
-use crate::pmdc::PmDcReference;
+use crate::feature::{
+    edge_selection::historical::{self, EdgeKey},
+    history_states::{Cut, History, StateReader, Walked},
+};
 
 // resource-cap: MAX_ATTACHMENT_WORK = 4
 const MAX_ATTACHMENT_WORK: usize = 1 << 21;
@@ -18,8 +20,10 @@ const MAX_ATTACHMENT_WORK: usize = 1 << 21;
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     document: &crate::rse::RseInventory<'_>,
+    history: &History<'_>,
     inventory: &FeatureInventory,
 ) -> Result<HashMap<(String, u32), AttachmentEdges>, CodecError> {
+    let mut resolved = HashMap::new();
     let plates = inventory
         .features
         .iter()
@@ -38,166 +42,150 @@ pub(super) fn read(
         })
         .collect::<Vec<_>>();
     if plates.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(resolved);
     }
-    let attached = open_history::read(ctx, document, |history| {
-        let views = &history.chain.views;
-        let mut resolved = HashMap::new();
-        let properties = unique_index(inventory.properties.iter().map(|property| {
-            (
-                (
-                    property.identity.segment_token.as_str(),
-                    property.identity.record_ordinal,
-                ),
-                property,
-            )
-        }));
-        let work = WorkBudget::new(MAX_ATTACHMENT_WORK);
-        let mut failure = None;
-        let mut visited = 0;
-        let mut bounded = false;
-        let mut signatures = HashMap::new();
-        let mut ambiguous = HashSet::new();
-        let closed = walk_entity_versions(
-            views,
-            history.chain.active_count,
-            &history.chain.archived_ids,
-            |slot, versions| {
-                let ordinal = views
-                    .len()
-                    .checked_sub(visited + 1)
-                    .and_then(|ordinal| u32::try_from(ordinal).ok());
-                visited += 1;
-                let Some(ordinal) = ordinal else {
-                    return;
-                };
-                if failure.is_some() || bounded {
-                    return;
-                }
-                if !work.charge_by(work_units(plates.len())) {
-                    bounded = true;
-                    return;
-                }
-                let candidates = plates
-                    .iter()
-                    .filter(|plate| {
-                        candidate(
-                            history
-                                .chain
-                                .index
-                                .first
-                                .get(&plate.header.source_index)
-                                .copied(),
-                            ordinal,
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                if candidates.is_empty() {
-                    return;
-                }
-                if !work.charge_by(work_units(versions.len())) {
-                    bounded = true;
-                    return;
-                }
-                let Some(table) =
-                    materialize_record_table(versions, |revision| history.archive.get(&revision))
-                else {
-                    return;
-                };
-                for plate in candidates {
-                    let token = plate.identity.segment_token.as_str();
-                    let Some(selectors) = history.selectors.get(token) else {
-                        continue;
-                    };
-                    let selected =
-                        match historical::selected(ctx, &table, selectors, history.schema) {
-                            Ok(selected) => selected,
-                            Err(error @ CodecError::ResourceLimit(_)) => {
-                                failure = Some(error);
-                                return;
-                            }
-                            Err(_) => continue,
-                        };
-                    let Some(mut attachment) = attachment_edges(
-                        plate,
-                        |reference| {
-                            properties
-                                .get(&(token, reference.record_ordinal()?))?
-                                .as_ref()
-                                .copied()
-                        },
-                        |item, source| {
-                            let edge = selected.get(&source)?;
-                            selected_owner(item, edge)
-                        },
-                    ) else {
-                        continue;
-                    };
-                    let key = (token.to_owned(), plate.identity.record_ordinal);
-                    if ambiguous.contains(&key) {
-                        continue;
-                    }
-                    let signature = attachment
-                        .edges
-                        .iter()
-                        .map(|edge| {
-                            Some((
-                                *versions.get(&edge.entity_index)?,
-                                selected.get(&edge.selector_source)?.geometry.clone(),
-                            ))
-                        })
-                        .collect::<Option<Vec<_>>>();
-                    let Some(signature) = signature else {
-                        continue;
-                    };
-                    if signatures
-                        .get(&key)
-                        .is_some_and(|previous| previous != &signature)
-                    {
-                        resolved.remove(&key);
-                        ambiguous.insert(key);
-                        continue;
-                    }
-                    signatures.insert(key.clone(), signature);
-                    for edge in &mut attachment.edges {
-                        edge.revision = versions.get(&edge.entity_index).copied();
-                    }
-                    attachment.state = Some(history_states::StateRef {
+    let Some(open) = open_history::read(ctx, document, history)? else {
+        return Ok(resolved);
+    };
+    let properties = crate::record_identity::record_index(&inventory.properties);
+    let mut signatures = HashMap::<(String, u32), Vec<EdgeSignature>>::new();
+    let mut ambiguous = HashSet::new();
+    let walked = open.walk_selected_states(
+        ctx,
+        0,
+        MAX_ATTACHMENT_WORK,
+        |ordinal, work| {
+            if !work.charge_by(work_units(plates.len())) {
+                return Err(Cut::Bounded);
+            }
+            let candidates = plates
+                .iter()
+                .copied()
+                .filter(|plate| {
+                    candidate(
+                        open.chain
+                            .index
+                            .first
+                            .get(&plate.header.source_index)
+                            .copied(),
                         ordinal,
-                        state_id: views[slot].state_id,
-                    });
-                    resolved.insert(key, attachment);
+                    )
+                })
+                .collect::<Vec<_>>();
+            Ok((!candidates.is_empty()).then_some(candidates))
+        },
+        |state_ref, versions, selected, candidates| {
+            for plate in candidates {
+                let token = plate.identity.segment_token.as_str();
+                if !open.selectors.contains_key(token) {
+                    continue;
                 }
-            },
-        );
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        if bounded || !closed {
-            resolved.clear();
-        }
-        Ok(resolved)
-    })?;
-    Ok(attached.unwrap_or_default())
+                let Some(mut attachment) = attachment_edges(
+                    plate,
+                    |reference| {
+                        properties
+                            .get(&(token, reference.record_ordinal()?))?
+                            .as_ref()
+                            .copied()
+                    },
+                    |item, source| selected_owner(selected.get(&EdgeKey::new(item, source)?)?),
+                ) else {
+                    continue;
+                };
+                let key = (token.to_owned(), plate.identity.record_ordinal);
+                if ambiguous.contains(&key) {
+                    continue;
+                }
+                for edge in &mut attachment.edges {
+                    edge.sample = EdgeKey::new(edge.item, edge.selector_source)
+                        .and_then(|key| Some(selected.get(&key)?.geometry.clone()));
+                }
+                let signature = attachment
+                    .edges
+                    .iter()
+                    .map(|edge| Some((*versions.get(&edge.entity_index)?, edge.sample.clone())))
+                    .collect::<Option<Vec<_>>>();
+                let Some(signature) = signature else {
+                    continue;
+                };
+                if signatures
+                    .get(&key)
+                    .is_some_and(|previous| !same_signature(previous, &signature))
+                {
+                    resolved.remove(&key);
+                    ambiguous.insert(key);
+                    continue;
+                }
+                signatures.insert(key.clone(), signature);
+                for edge in &mut attachment.edges {
+                    edge.revision = versions.get(&edge.entity_index).copied();
+                }
+                attachment.state = Some(state_ref);
+                resolved.insert(key, attachment);
+            }
+        },
+    )?;
+    if walked == Some(Walked::Bounded) {
+        open.chain
+            .note_cut(StateReader::ContourAttachments, plates.len());
+        resolved.clear();
+    }
+    Ok(resolved)
 }
 
-pub(super) fn selected_owner(item: PmDcReference, edge: &historical::SelectedEdge) -> Option<i64> {
-    (edge.item == item.record_ordinal()? && edge.owners == 1).then_some(edge.owner)
+pub(super) fn selected_owner(edge: &historical::SelectedEdge) -> Option<i64> {
+    (edge.owners == 1).then_some(edge.owner)
+}
+
+/// The revision of one attachment edge and its sampled geometry.
+type EdgeSignature = (i64, Option<EdgeGeometry>);
+
+fn same_signature(previous: &[EdgeSignature], current: &[EdgeSignature]) -> bool {
+    previous.len() == current.len()
+        && previous.iter().zip(current).all(
+            |((previous_revision, previous_geometry), (revision, geometry))| {
+                previous_revision == revision
+                    && match (previous_geometry, geometry) {
+                        (Some(previous), Some(current)) => previous.same_as(current),
+                        (None, None) => true,
+                        _ => false,
+                    }
+            },
+        )
 }
 
 fn candidate(first_output: Option<u32>, ordinal: u32) -> bool {
-    first_output.is_none_or(|after| after.checked_sub(1) == Some(ordinal))
+    open_history::before_state(first_output) == Some(ordinal)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+
     #[test]
-    fn built_inputs_use_the_predecessor_and_unbuilt_inputs_use_matching_states() {
-        assert!(super::candidate(Some(3), 2));
-        assert!(!super::candidate(Some(3), 3));
-        assert!(!super::candidate(Some(3), 1));
-        assert!(!super::candidate(Some(0), 0));
-        assert!(super::candidate(None, 0));
-        assert!(super::candidate(None, 3));
+    fn missing_first_output_skips_state_instead_of_scanning_all() {
+        assert!(!candidate(None, 0));
+        assert!(candidate(Some(2), 1));
+        assert!(!candidate(Some(2), 0));
+    }
+
+    #[test]
+    fn signature_comparison_uses_geometry_tolerance() {
+        let geom = |end_x: f64| EdgeGeometry {
+            start: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("start"),
+            end: FinitePoint3::new(Point3::new(end_x, 0.0, 0.0)).expect("end"),
+            interior: FinitePoint3::new(Point3::new(end_x * 0.5, 0.0, 0.0)).expect("mid"),
+            tangent: UnitVector3::X_AXIS,
+        };
+        assert!(same_signature(
+            &[(7, Some(geom(10.0)))],
+            &[(7, Some(geom(10.0 + 1.0e-12)))],
+        ));
+        assert!(!same_signature(
+            &[(7, Some(geom(10.0)))],
+            &[(8, Some(geom(10.0)))]
+        ));
     }
 }

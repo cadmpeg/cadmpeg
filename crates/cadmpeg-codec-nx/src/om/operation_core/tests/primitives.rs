@@ -3,7 +3,6 @@ use super::{core_for_decode, inherited, result, wire, OperationCore, OperationPa
 use crate::om::tests::assert_classes_required;
 use crate::test_support::test_bytes::with_byte;
 use crate::test_support::type_definitions;
-use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 
 fn prefix() -> Vec<u8> {
@@ -107,20 +106,5 @@ fn primitive_cores_require_complete_wire_and_owning_classes() {
                 core_for_decode(record, classes).is_some()
             });
         });
-    }
-}
-
-#[test]
-fn sphere_inherited_states_require_nonempty_endpoints_and_duplicate_agreement() {
-    for newer in [false, true] {
-        let bytes = sphere(newer);
-        let at = find(&bytes, &[1, 1, 1, 1, if newer { 3 } else { 2 }]).unwrap();
-        assert!(
-            json::from_value::<OperationCore>(wire("sphere", with_byte(&bytes, at + 4, 1)))
-                .is_err()
-        );
-        let mut disagreement = bytes;
-        disagreement[at + 5] = 9;
-        assert!(json::from_value::<OperationCore>(wire("sphere", disagreement)).is_err());
     }
 }

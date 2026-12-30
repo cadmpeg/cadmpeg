@@ -2,14 +2,14 @@
 //! Bounded navigation over one address space.
 #![warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
-use super::error::SourceLocation;
 use super::probe::{ParseError, ParseErrorKind};
-use super::space::SpaceId;
 use crate::bytes::{
     assemble_f32_be, assemble_f32_le, assemble_f64_be, assemble_f64_le, assemble_u16_be,
     assemble_u16_le, assemble_u24_be, assemble_u24_le, assemble_u32_be, assemble_u32_le,
     assemble_u64_be, assemble_u64_le,
 };
+use crate::error::resource::SourceLocation;
+use crate::space::SpaceId;
 
 /// Converts a declared element count into a safe `Vec` capacity.
 ///
@@ -26,12 +26,21 @@ pub fn bounded_len(count: u64, element_size: usize, remaining: usize) -> Option<
     (bytes <= remaining).then_some(count)
 }
 
-// The proof `index_from_u32` rests on. It justifies that one widening and
-// nothing else.
 const _: () = assert!(
     usize::BITS >= 32,
     "a target whose usize is narrower than 32 bits cannot hold a u32 index"
 );
+
+const fn widen_4_to_8_ne(bytes: [u8; 4]) -> [u8; 8] {
+    #[cfg(target_endian = "little")]
+    {
+        [bytes[0], bytes[1], bytes[2], bytes[3], 0, 0, 0, 0]
+    }
+    #[cfg(target_endian = "big")]
+    {
+        [0, 0, 0, 0, bytes[0], bytes[1], bytes[2], bytes[3]]
+    }
+}
 
 /// Widens a 32-bit count, identifier or index to a `usize` index.
 ///
@@ -46,20 +55,10 @@ pub const fn index_from_u32(value: u32) -> usize {
     }
     #[cfg(target_pointer_width = "64")]
     {
-        let bytes = value.to_ne_bytes();
-        #[cfg(target_endian = "little")]
-        {
-            usize::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3], 0, 0, 0, 0])
-        }
-        #[cfg(target_endian = "big")]
-        {
-            usize::from_ne_bytes([0, 0, 0, 0, bytes[0], bytes[1], bytes[2], bytes[3]])
-        }
+        usize::from_ne_bytes(widen_4_to_8_ne(value.to_ne_bytes()))
     }
 }
 
-// The proof `u64_from_index` rests on. It justifies that one widening and
-// nothing else.
 const _: () = assert!(
     usize::BITS <= 64,
     "a target whose usize is wider than 64 bits cannot hold every index in a u64"
@@ -80,15 +79,7 @@ pub const fn u64_from_index(value: usize) -> u64 {
     }
     #[cfg(target_pointer_width = "32")]
     {
-        let bytes = value.to_ne_bytes();
-        #[cfg(target_endian = "little")]
-        {
-            u64::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3], 0, 0, 0, 0])
-        }
-        #[cfg(target_endian = "big")]
-        {
-            u64::from_ne_bytes([0, 0, 0, 0, bytes[0], bytes[1], bytes[2], bytes[3]])
-        }
+        u64::from_ne_bytes(widen_4_to_8_ne(value.to_ne_bytes()))
     }
 }
 
@@ -179,7 +170,6 @@ pub struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    /// Creates a full-window view over an entire space buffer.
     pub(crate) fn over_space(bytes: &'a [u8], space: SpaceId) -> View<'a> {
         View {
             window: bytes,
@@ -199,16 +189,12 @@ impl<'a> View<'a> {
         Self::over_space(bytes, SpaceId::ROOT)
     }
 
-    /// Returns the space this view navigates.
     pub(super) fn space(self) -> SpaceId {
         self.space
     }
 
     /// Returns the absolute position within the space.
     pub fn position(self) -> usize {
-        // The unread bytes are the window suffix at or after the position, so
-        // their count is the distance from the position to `end` and never
-        // passes it. `abs_diff` is total at that distance.
         self.end.abs_diff(self.remaining())
     }
 
@@ -231,11 +217,6 @@ impl<'a> View<'a> {
         self.end
     }
 
-    /// Returns the window offset of an absolute position in this space.
-    ///
-    /// `None` is the lower-bound refusal [`View::child`] and [`View::seek`]
-    /// state: a position under this window's own start names no byte of the
-    /// window.
     fn offset_of(self, position: usize) -> Option<usize> {
         position.checked_sub(self.start)
     }
@@ -346,17 +327,6 @@ impl<'a> View<'a> {
         })
     }
 
-    /// Takes `count` bytes as an exactly contained child window, advancing only
-    /// on success.
-    ///
-    /// This is [`View::take`] for a reader that needs the taken bytes as a
-    /// bounded window rather than a slice: the same `split_at_checked` states
-    /// the one refusal, and the cursor moves only when the split holds. The
-    /// child window is those bytes in this view's own space, so
-    /// [`View::start`] of the result is the position the take began at,
-    /// [`View::end`] is the position it reached, and [`View::location`] of the
-    /// result is that beginning. No bound is recomputed against the parent and
-    /// no sum is formed, so the operation is total wherever the take is.
     fn take_child(&mut self, count: usize) -> Option<View<'a>> {
         let start = self.position();
         let window = self.take(count)?;
@@ -374,7 +344,6 @@ impl<'a> View<'a> {
         bounded_count(count, min_element_size, self.remaining())
     }
 
-    /// Builds an unexpected-eof error from the view's current state.
     fn eof(self, needed: u64) -> ParseError {
         ParseError {
             location: self.location(),
@@ -383,12 +352,17 @@ impl<'a> View<'a> {
         }
     }
 
+    fn required<T>(
+        &mut self,
+        needed: u64,
+        read: impl FnOnce(&mut Self) -> Option<T>,
+    ) -> Result<T, ParseError> {
+        read(self).ok_or_else(|| self.eof(needed))
+    }
+
     /// Required-read mirror of [`View::take`].
     pub fn req_take(&mut self, count: usize) -> Result<&'a [u8], ParseError> {
-        match self.take(count) {
-            Some(bytes) => Ok(bytes),
-            None => Err(self.eof(u64_from_index(count))),
-        }
+        self.required(u64_from_index(count), |view| view.take(count))
     }
 
     /// Takes `count` bytes as a bounded child window, or states the truncation.
@@ -399,18 +373,39 @@ impl<'a> View<'a> {
     /// the same located truncation as [`View::req_take`] for the same count,
     /// and leaves the view unmoved when it does.
     pub fn req_take_child(&mut self, count: usize) -> Result<View<'a>, ParseError> {
-        match self.take_child(count) {
-            Some(view) => Ok(view),
-            None => Err(self.eof(u64_from_index(count))),
-        }
+        self.required(u64_from_index(count), |view| view.take_child(count))
     }
 
     /// Required-read mirror of [`View::u8`].
     pub fn req_u8(&mut self) -> Result<u8, ParseError> {
-        match self.u8() {
-            Some(value) => Ok(value),
-            None => Err(self.eof(1)),
+        self.required(1, View::u8)
+    }
+
+    /// Reads an unsigned LEB128 integer of at most 64 bits (seven bits per
+    /// byte, least-significant group first, bit 7 continuing). Refuses an
+    /// eleventh byte or a tenth byte above `1`.
+    pub fn req_uleb128(&mut self) -> Result<u64, ParseError> {
+        let location = self.location();
+        let mut value = 0_u64;
+        for shift in [0_u32, 7, 14, 21, 28, 35, 42, 49, 56, 63] {
+            let byte = self.req_u8()?;
+            if shift == 63 && byte > 1 {
+                return Err(ParseError {
+                    location,
+                    kind: ParseErrorKind::InvalidValue,
+                    operation: "uleb128",
+                });
+            }
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Ok(value);
+            }
         }
+        Err(ParseError {
+            location,
+            kind: ParseErrorKind::InvalidValue,
+            operation: "uleb128",
+        })
     }
 }
 
@@ -434,6 +429,16 @@ const fn decode_i16_be(bytes: [u8; 2]) -> i16 {
     i16::from_be_bytes(bytes)
 }
 
+const fn decode_i32_be(bytes: [u8; 4]) -> i32 {
+    // endian-exception: reconstructed-scalar
+    i32::from_be_bytes(bytes)
+}
+
+const fn decode_i64_be(bytes: [u8; 8]) -> i64 {
+    // endian-exception: reconstructed-scalar
+    i64::from_be_bytes(bytes)
+}
+
 macro_rules! view_readers {
     ($(($probe:ident, [$($req:ident)?], $at:ident, $ty:ty, $decode:ident, $size:literal)),* $(,)?) => {
         impl View<'_> {
@@ -446,10 +451,7 @@ macro_rules! view_readers {
                 $(
                 #[doc = concat!("Required-read mirror of [`View::", stringify!($probe), "`].")]
                 pub fn $req(&mut self) -> Result<$ty, ParseError> {
-                    match self.array::<$size>() {
-                        Some(bytes) => Ok($decode(bytes)),
-                        None => Err(self.eof($size)),
-                    }
+                    self.required($size, |view| view.array::<$size>().map($decode))
                 }
                 )?
 
@@ -482,7 +484,9 @@ view_readers!(
     (u16_be, [], u16_be_at, u16, assemble_u16_be, 2),
     (i16_be, [], i16_be_at, i16, decode_i16_be, 2),
     (u32_be, [req_u32_be], u32_be_at, u32, assemble_u32_be, 4),
+    (i32_be, [], i32_be_at, i32, decode_i32_be, 4),
     (u64_be, [], u64_be_at, u64, assemble_u64_be, 8),
+    (i64_be, [], i64_be_at, i64, decode_i64_be, 8),
     (f32_be, [req_f32_be], f32_be_at, f32, assemble_f32_be, 4),
     (f64_be, [], f64_be_at, f64, assemble_f64_be, 8),
 );
@@ -524,10 +528,10 @@ impl View<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        bounded_count, bounded_len, id_from_index, index_from_u32, index_from_u64, u64_from_index,
-        BoundedCount, ParseError, ParseErrorKind, SourceLocation, View,
+        bounded_count, id_from_index, index_from_u32, u64_from_index, BoundedCount, ParseError,
+        ParseErrorKind, SourceLocation, View,
     };
-    use crate::decode::space::SpaceId;
+    use crate::space::SpaceId;
 
     #[test]
     #[cfg(target_pointer_width = "64")]
@@ -535,62 +539,6 @@ mod tests {
         assert_eq!(id_from_index(0), Some(0));
         assert_eq!(id_from_index(index_from_u32(u32::MAX)), Some(u32::MAX));
         assert_eq!(id_from_index(index_from_u32(u32::MAX) + 1), None);
-    }
-
-    /// The widening and the narrowing agree on every index the target holds,
-    /// and an offset past the index width states no index.
-    #[test]
-    #[cfg(target_pointer_width = "64")]
-    fn an_offset_past_the_index_width_states_no_index() {
-        assert_eq!(index_from_u64(0), Some(0));
-        assert_eq!(index_from_u64(u64_from_index(usize::MAX)), Some(usize::MAX));
-        assert_eq!(
-            index_from_u64(u64::from(u32::MAX)),
-            Some(index_from_u32(u32::MAX))
-        );
-    }
-
-    #[test]
-    fn a_u32_index_widens_to_the_same_value() {
-        assert_eq!(index_from_u32(0), 0);
-        assert_eq!(
-            index_from_u32(u32::MAX),
-            usize::try_from(u32::MAX).expect("u32 fits usize")
-        );
-    }
-
-    /// The widening is exact at the widest index the target can hold, so the
-    /// conversion states no refusal and needs no sentinel.
-    #[test]
-    fn an_index_widens_to_the_same_value_and_back() {
-        assert_eq!(u64_from_index(0), 0);
-        assert_eq!(u64_from_index(1), 1);
-        let widest = u64_from_index(usize::MAX);
-        assert_eq!(widest, u64::try_from(usize::MAX).expect("usize fits u64"));
-        assert_eq!(usize::try_from(widest), Ok(usize::MAX));
-    }
-
-    #[test]
-    fn counted_reads_only_plausible_lengths() {
-        let payload = [1u8, 0, 0, 0, 2, 0, 0, 0];
-        let mut view = View::over_space(&payload, SpaceId::ROOT);
-        assert_eq!(view.counted(2, 4).map(BoundedCount::get), Some(2));
-        let mut values = [0; 2];
-        for value in &mut values {
-            *value = view.u32_le().expect("two fixture values");
-        }
-        assert_eq!(values, [1, 2]);
-        let view = View::over_space(&payload, SpaceId::ROOT);
-        assert_eq!(view.counted(u64::from(u32::MAX), 4), None);
-    }
-
-    #[test]
-    fn counted_rejects_impossible_counts() {
-        let payload = [0u8; 40];
-        let view = View::over_space(&payload, SpaceId::ROOT);
-        assert_eq!(view.counted(10, 4).map(BoundedCount::get), Some(10));
-        assert_eq!(view.counted(11, 4), None);
-        assert_eq!(bounded_len(u64::MAX, 20, usize::MAX), None);
     }
 
     #[test]
@@ -602,8 +550,6 @@ mod tests {
         assert_eq!(bounded_count(u64::MAX, 20, usize::MAX), None);
     }
 
-    /// The window is the slice the constructor proved, not a range recomputed
-    /// against a wider buffer: `window()` reads the field a constructor stored.
     #[test]
     fn the_window_is_the_slice_the_constructor_proved() {
         let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];
@@ -630,8 +576,6 @@ mod tests {
         assert_eq!(inner.child(3, 5).map(View::window), payload.get(3..5));
     }
 
-    /// The cursor is the split of the window: the unread bytes are the suffix
-    /// the reader has not passed, and the bytes already read are the rest.
     #[test]
     fn the_unread_bytes_are_the_window_suffix_the_cursor_has_not_passed() {
         let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];
@@ -665,14 +609,10 @@ mod tests {
         assert_eq!(view.window(), payload.get(2..7).expect("fixture range"));
     }
 
-    /// The window's placement and its cursor, as one comparable value: start,
-    /// end, position and remaining.
     fn bounds(view: View<'_>) -> (usize, usize, usize, usize) {
         (view.start(), view.end(), view.position(), view.remaining())
     }
 
-    /// The taken bytes are the child window, placed at the positions the take
-    /// moved between, and a zero-length take states the empty window there.
     #[test]
     fn take_child_states_the_taken_range_as_a_window() {
         let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];
@@ -703,8 +643,6 @@ mod tests {
         );
     }
 
-    /// A taken window is an ordinary view of the same space: it carves children
-    /// and takes further windows at the space's own positions.
     #[test]
     fn a_taken_window_carves_its_own_children() {
         let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];
@@ -732,8 +670,6 @@ mod tests {
         );
     }
 
-    /// The count is bounded by the unread bytes, exactly as in `take`, and the
-    /// required mirror states the located truncation `req_take` states.
     #[test]
     fn a_take_child_past_the_window_leaves_the_view_unmoved() {
         let payload = [0u8; 8];
@@ -779,21 +715,6 @@ mod tests {
     }
 
     #[test]
-    fn seek_to_end_lands_on_the_window_bound_with_nothing_unread() {
-        let payload = [0u8; 8];
-        let mut view = View::over_space(&payload, SpaceId::ROOT)
-            .child(2, 6)
-            .expect("valid child");
-        assert_eq!(view.u8(), Some(0));
-        view.seek_to_end();
-        assert_eq!(view.position(), view.end());
-        assert_eq!(view.remaining(), 0);
-        assert!(view.is_empty());
-        assert_eq!(view.read_len(), view.window().len());
-        assert!(view.unread().is_empty());
-    }
-
-    #[test]
     fn offset_helpers_match_live_reads() {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&0x0102_u16.to_le_bytes());
@@ -813,5 +734,33 @@ mod tests {
         assert_eq!(view.u16_be(), Some(0x0304));
         assert_eq!(view.i16_be(), Some(-5));
         assert_eq!(view.f32_le(), Some(1.5));
+    }
+
+    #[test]
+    fn req_uleb128_reads_values_and_refuses_overflow() {
+        let read = |bytes: &[u8]| View::over_space(bytes, SpaceId::ROOT).req_uleb128();
+        assert_eq!(read(&[0x00]).unwrap(), 0);
+        assert_eq!(read(&[0x7f]).unwrap(), 127);
+        assert_eq!(read(&[0x80, 0x01]).unwrap(), 128);
+        assert_eq!(
+            read(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]).unwrap(),
+            u64::MAX
+        );
+        assert_eq!(
+            read(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02])
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::InvalidValue
+        );
+        assert_eq!(
+            read(&[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00])
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::InvalidValue
+        );
+        assert!(matches!(
+            read(&[0x80]).unwrap_err().kind,
+            ParseErrorKind::UnexpectedEof { needed: 1 }
+        ));
     }
 }

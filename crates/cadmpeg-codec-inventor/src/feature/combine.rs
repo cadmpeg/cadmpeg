@@ -2,14 +2,14 @@
 //! Body operands and retained target identity of a Combine feature.
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::result::FeatureResult;
 use super::{
-    ClassId, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily, ProjectionIndex,
+    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
+    ProjectionIndex,
 };
+use crate::label::ClassId;
+use crate::pmdc::PmDcReference;
 
 pub(super) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x33, 0x67, 0x23, 0xc0, 0x7e, 0x40, 0xea, 0xcb, 0x2e, 0xff, 0x66, 0x9e, 0x9a, 0xdd, 0x87, 0xf8,
@@ -18,73 +18,54 @@ pub(super) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
 pub(super) fn stated<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
-) -> Option<super::operation::Operation> {
+) -> Result<super::operation::Operation, &'static str> {
+    const TARGET: &str = "slot 0 is not a body selection of one surface body";
+    const TOOLS: &str = "slot 1 is not an object collection of surface bodies";
     let [target, tools, operation, keep_tools] = source.properties.references() else {
-        return None;
+        return Err("the property vector differs from the four-slot form");
     };
-    let target = resolve(target.index())?;
-    let tools = resolve(tools.index())?;
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::BodySelection,
-        items: targets,
-    } = &target.kind
-    else {
-        return None;
+    let members = |reference: &PmDcReference, expected| match &resolve(reference.index())?.kind {
+        PmDcFeaturePropertyKind::References { family, items } if *family == expected => {
+            Some(items.references())
+        }
+        _ => None,
     };
-    let [target] = targets.references() else {
-        return None;
-    };
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::ObjectCollection,
-        items: tools,
-    } = &tools.kind
-    else {
-        return None;
-    };
-    let body = |reference: crate::pmdc::PmDcReference| {
+    let body = |reference: &PmDcReference| {
         let property = resolve(reference.index())?;
         matches!(property.kind, PmDcFeaturePropertyKind::SurfaceBody { .. }).then(|| property.id())
     };
-    let target = body(*target)?;
-    let tools = tools
-        .references()
-        .iter()
-        .copied()
-        .map(body)
-        .collect::<Option<Vec<_>>>()?;
-    if tools.iter().any(|tool| tool == &target) {
-        return None;
+    let Some([target]) = members(target, PmDcFeatureReferenceFamily::BodySelection) else {
+        return Err(TARGET);
+    };
+    let target = body(target).ok_or(TARGET)?;
+    let tools = members(tools, PmDcFeatureReferenceFamily::ObjectCollection)
+        .and_then(|tools| tools.iter().map(body).collect::<Option<Vec<_>>>())
+        .ok_or(TOOLS)?;
+    if tools.is_empty() {
+        return Err("slot 1 is an empty tool collection");
     }
-    let target = super::maps::BodyOperand::one(target);
-    let tools = match tools.as_slice() {
-        [one] => super::maps::BodyOperand::one(one.clone()),
-        _ => super::maps::BodyOperand::set(tools),
-    };
-    let PmDcFeaturePropertyKind::Enumeration {
-        family: PmDcFeatureEnumFamily::PartOperation,
-        type_value: 5,
-        value,
-    } = resolve(operation.index())?.kind
-    else {
-        return None;
-    };
-    let op = match value {
-        2 => super::operation::CombineOp::Cut,
-        3 => super::operation::CombineOp::Join,
-        4 => super::operation::CombineOp::Intersect,
-        _ => return None,
-    };
-    let PmDcFeaturePropertyKind::Boolean {
+    if tools.contains(&target) {
+        return Err("a tool body is the target body");
+    }
+    let op = resolve(operation.index())
+        .and_then(PmDcFeatureProperty::part_operation)
+        .and_then(super::operation::BodyBoolean::from_code)
+        .and_then(super::operation::BodyBoolean::boolean_op)
+        .ok_or("slot 2 is not a cut, join, or intersect operation")?;
+    let Some(PmDcFeaturePropertyKind::Boolean {
         value: keep_tools, ..
-    } = resolve(keep_tools.index())?.kind
+    }) = resolve(keep_tools.index()).map(|property| &property.kind)
     else {
-        return None;
+        return Err("slot 3 is not a Boolean");
     };
-    Some(super::operation::Operation::Combine {
-        target,
-        tools,
+    Ok(super::operation::Operation::Combine {
+        target: super::maps::BodyOperand::one(target),
+        tools: match tools.as_slice() {
+            [one] => super::maps::BodyOperand::one(one.clone()),
+            _ => super::maps::BodyOperand::set(tools),
+        },
         op,
-        keep_tools,
+        keep_tools: *keep_tools,
     })
 }
 
@@ -92,24 +73,17 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
-) -> Option<Result<FeatureResult, CodecError>> {
+) -> super::Admitted {
     let operation = stated(source, |reference| {
         super::resolve_property(source.identity.segment_token.as_str(), reference, index)
     })?;
-    index.note_operation(&source.id(), operation);
-    let selector = super::slot_property(source, 0, index)?;
-    let PmDcFeaturePropertyKind::References { items, .. } = &selector.kind else {
-        return None;
-    };
-    let result = match super::feature_result_members(ctx, &source.identity, selector, items, index)?
-    {
-        Ok(result) => result,
-        Err(error) => return Some(Err(error)),
-    };
-    if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
-        return Some(Err(error));
-    }
-    Some(Ok(result))
+    let result = super::slot_property(source, 0, index).and_then(|selector| {
+        let PmDcFeaturePropertyKind::References { items, .. } = &selector.kind else {
+            return None;
+        };
+        super::feature_result_members(ctx, &source.identity, selector, items, index)
+    });
+    super::noted_result(ctx, source, index, result, operation).ok_or(super::NO_RESULT)
 }
 
 #[cfg(test)]

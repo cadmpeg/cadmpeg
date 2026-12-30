@@ -2,20 +2,18 @@
 //! Certify the two end sections and changed faces of a two-sided blind Join.
 
 use super::super::{
-    changed_planes, face_cap_indexed, oriented_loops_indexed, parallel_plane_indexed,
-    sample_regions, HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Step,
+    changed_planes_with_gaps, face_is_unchanged, parallel_plane, sample_regions,
+    HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Step,
 };
 use super::{changed_outline, deleted_sides, inserted_sides_agree};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::Sketch;
-#[cfg(test)]
-use crate::history_records::AsmHistoricalTopology;
-use crate::history_records::AsmHistoricalTransition;
-use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 
 fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Option<(f64, f64)> {
     if !matches!(
@@ -41,7 +39,6 @@ fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Optio
     if first.blind()? <= 0.0 || second.blind()? <= 0.0 {
         return None;
     }
-    // From the plane of the profile the second side can run either way.
     let [first, second] = sweep.heights()?;
     let mut matching = [second, -second]
         .into_iter()
@@ -49,103 +46,6 @@ fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Optio
         .filter(on_planes);
     let interval = matching.next()?;
     matching.next().is_none().then_some(interval)
-}
-
-#[cfg(test)]
-fn unchanged_face(
-    before: &AsmHistoricalTopology,
-    after: &AsmHistoricalTopology,
-    transition: &AsmHistoricalTransition,
-    face: i64,
-) -> bool {
-    let indexes = [
-        HistoricalTopologyIndex::new(before),
-        HistoricalTopologyIndex::new(after),
-    ];
-    unchanged_face_indexed(
-        &indexes,
-        &transition.records.updated.iter().copied().collect(),
-        transition,
-        face,
-    )
-}
-
-fn unchanged_face_indexed(
-    indexes: &[HistoricalTopologyIndex<'_>; 2],
-    updated: &std::collections::HashSet<i64>,
-    transition: &AsmHistoricalTransition,
-    face: i64,
-) -> bool {
-    let same = || -> Option<()> {
-        for family in [
-            &transition.topology.surfaces,
-            &transition.topology.curves,
-            &transition.topology.points,
-        ] {
-            if !family.updated.is_empty() || !family.deleted.is_empty() {
-                return None;
-            }
-        }
-        let old_loops = oriented_loops_indexed(&indexes[0], face)?;
-        let new_loops = oriented_loops_indexed(&indexes[1], face)?;
-        if old_loops != new_loops {
-            return None;
-        }
-        let [left, right] = indexes;
-        let surface = left.face_surface(face).ok()??;
-        let plane = left.surface_plane(surface).ok()?;
-        let cylinders = left.surface_cylinders(surface);
-        if updated.contains(&surface)
-            || right.face_surface(face).ok()?? != surface
-            || !matches!(
-                (plane, cylinders.as_ref().map(Vec::len)),
-                (Some(_), None) | (None, Some(1))
-            )
-            || plane != right.surface_plane(surface).ok()?
-            || cylinders != right.surface_cylinders(surface)
-        {
-            return None;
-        }
-        let old = left.face_loops(face).ok()??;
-        let new = right.face_loops(face).ok()??;
-        if old != new || old.is_empty() {
-            return None;
-        }
-        for loop_ in old {
-            if updated.contains(loop_) {
-                return None;
-            }
-            let old = left.loop_coedges(*loop_).ok()??;
-            let new = right.loop_coedges(*loop_).ok()??;
-            if old != new || old.is_empty() {
-                return None;
-            }
-            for coedge in old {
-                let old = left.coedge_by_id(*coedge).ok()??;
-                let new = right.coedge_by_id(*coedge).ok()??;
-                if old.edge != new.edge || updated.contains(&old.edge) {
-                    return None;
-                }
-                let edge = old.edge;
-                let old = left.edge_curve(edge).ok()??.carrier;
-                let new = right.edge_curve(edge).ok()??.carrier;
-                if old != new {
-                    return None;
-                }
-                let curve = old?;
-                if updated.contains(&curve) {
-                    return None;
-                }
-                let old = left.curve_axis(curve).ok()??;
-                let new = right.curve_axis(curve).ok()??;
-                if old != new {
-                    return None;
-                }
-            }
-        }
-        Some(())
-    };
-    same().is_some()
 }
 
 pub(super) fn added_candidate(
@@ -170,7 +70,7 @@ pub(super) fn added_candidate(
     let updated = transition.records.updated.iter().copied().collect();
     faces
         .updated
-        .retain(|face| !unchanged_face_indexed(&indexes, &updated, transition, *face));
+        .retain(|face| !face_is_unchanged(&indexes, &updated, *face));
     let old: Vec<_> = faces
         .deleted
         .iter()
@@ -184,43 +84,34 @@ pub(super) fn added_candidate(
         .copied()
         .collect();
     let tolerance = resolution.linear_tolerance;
-    for (topology, index, changed) in [(before, &indexes[0], &old), (after, &indexes[1], &new)] {
+    for (index, changed) in [(&indexes[0], &old), (&indexes[1], &new)] {
         for face in changed {
-            match parallel_plane_indexed(index, *face, frame.normal) {
-                ParallelPlane::At(_) => {
-                    if face_cap_indexed(&frame, index, *face, tolerance).is_none() {
-                        return Ok(None);
-                    }
-                }
-                ParallelPlane::Unreadable => return Ok(None),
-                ParallelPlane::Elsewhere => {
-                    let Some(binding) = topology
-                        .face_surfaces
-                        .iter()
-                        .find(|row| row.entity == *face)
-                    else {
-                        return Ok(None);
-                    };
-                    let planes = topology
-                        .surface_planes
-                        .iter()
-                        .filter(|row| row.surface == binding.carrier)
-                        .count();
-                    let cylinders = topology
-                        .surface_cylinders
-                        .iter()
-                        .filter(|row| row.surface == binding.carrier)
-                        .count();
-                    if !matches!((planes, cylinders), (1, 0) | (0, 1)) {
-                        return Ok(None);
-                    }
+            if matches!(
+                parallel_plane(index, *face, frame.normal),
+                ParallelPlane::Elsewhere
+            ) {
+                let Ok(Some(surface)) = index.face_surface(*face) else {
+                    return Ok(None);
+                };
+                if !matches!(
+                    (
+                        index.surface_plane(surface),
+                        index.surface_cylinders.at_most_one(surface)
+                    ),
+                    (Ok(Some(_)), Ok(None)) | (Ok(None), Ok(Some(_)))
+                ) {
+                    return Ok(None);
                 }
             }
         }
     }
-    let Some(planes) = changed_planes(sketch, (before, after), &faces, tolerance) else {
+    let Some((planes, gaps)) = changed_planes_with_gaps(sketch, (before, after), &faces, tolerance)
+    else {
         return Ok(None);
     };
+    if !gaps.is_empty() {
+        return Ok(None);
+    }
     let Some(travel) = travel(sweep, &planes, tolerance) else {
         return Ok(None);
     };
@@ -235,12 +126,10 @@ pub(super) fn added_candidate(
     else {
         return Ok(None);
     };
-    if work.assumed_flags().into_iter().any(|assumed| assumed) {
+    if work.assumed() != ProfileNotes::NONE {
         return Ok(None);
     }
-    let Some(sampled) = sample_regions(&regions, tolerance, resolution.profile_work) else {
-        return Ok(None);
-    };
+    let sampled = sample_regions(&regions, tolerance, resolution.profile_work);
     let Some(end) = planes
         .iter()
         .find(|plane| (plane.offset - travel.1).abs() <= tolerance)
@@ -266,7 +155,7 @@ pub(super) fn added_candidate(
             if covered != selected
                 || selected
                     .iter()
-                    .any(|index| plane.held(sampled[*index].point))
+                    .any(|index| sampled[*index].lies_where(|point| plane.held(point)))
             {
                 return Ok(None);
             }
@@ -275,9 +164,10 @@ pub(super) fn added_candidate(
         } else if !covered.is_empty()
             && (plane.offset < travel.0 - tolerance
                 || plane.offset > travel.1 + tolerance
-                || covered
-                    .iter()
-                    .any(|index| !selected.contains(index) || plane.holds(sampled[*index].point)))
+                || covered.iter().any(|index| {
+                    !selected.contains(index)
+                        || sampled[*index].lies_where(|point| plane.holds(point))
+                }))
         {
             return Ok(None);
         }
@@ -294,7 +184,7 @@ pub(super) fn added_candidate(
         .copied()
         .filter(|face| {
             matches!(
-                parallel_plane_indexed(&indexes[0], *face, frame.normal),
+                parallel_plane(&indexes[0], *face, frame.normal),
                 ParallelPlane::Elsewhere
             )
         })
@@ -313,6 +203,7 @@ pub(super) fn added_candidate(
     {
         return Ok(None);
     }
+    // Exact end caps and lateral carriers exclude possible islands inside the selected profile.
     let Some(ResolvedProfileSelection::Regions(regions)) =
         super::super::trimmed_selection(&sampled, &selected, tolerance)
     else {

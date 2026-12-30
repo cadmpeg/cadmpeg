@@ -1,27 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid Edge document decode.
 
+use cadmpeg_check::validate::admit::{admit, DRAFT_CORE};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::SourceMeta;
+use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
-    assembly, brep, container, dialect, embedded, face_names, features, loss::SolidEdgeLossCode,
-    material, partition, parts_lite, psm, settings, sheet_metal, variables,
+    assembly, body_records, brep, container, dialect, embedded, extent_proofs, face_names,
+    features, loss::SolidEdgeLossCode, material, partition, parts_lite, psm, settings, sheet_metal,
+    variables,
 };
-use cadmpeg_container::compound::ledger::unopened;
-use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
-use cadmpeg_parasolid::precision;
+use cadmpeg_container::compound::{
+    CompoundEntry, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId,
+};
 use cadmpeg_parasolid::records::PrimaryRecords;
+use cadmpeg_parasolid::stream;
+use cadmpeg_parasolid::stream::TransmitForm;
+use cadmpeg_parasolid::{precision, OwnedSchemaToken};
 
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
@@ -36,11 +45,7 @@ pub(crate) fn decode(
     ));
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
     let mut fidelity = SourceFidelity::new(Sha256Digest::digest(root.window()));
-    body.losses.extend(
-        snapshot.deviations().map(|deviation| {
-            SolidEdgeLossCode::ContainerNoncanonical.note(deviation.description())
-        }),
-    );
+    let mut unopened = Vec::new();
     let mut stored_bodies = brep::StoredBodies::default();
     let mut body_names = face_names::BodyNames::default();
     let mut face_node_ids: std::collections::BTreeMap<
@@ -49,14 +54,19 @@ pub(crate) fn decode(
     > = std::collections::BTreeMap::new();
     let mut design_bodies = Vec::new();
     let mut stored_resolutions = std::collections::BTreeMap::new();
-    let drawing = crate::drawing::is_drawing(ctx, &snapshot)?;
+    let root = container::DocStreams::root(&snapshot);
+    let drawing = crate::container::is_drawing(ctx, &root)?;
     if !ctx.container_only() && drawing {
-        crate::drawing::project(ctx, &snapshot, &mut ir, &mut body.losses)?;
+        crate::drawing::project(ctx, &root, &mut ir, &mut body.losses)?;
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
+        if let Some(loss) = root.undecoded_streams_loss() {
+            body.losses.push(loss);
+        }
     }
     if !ctx.container_only() && !drawing {
         let member = container::DocStreams::select(ctx, &snapshot, &mut body.losses)?;
         let definition = root_definition();
+        let codec = cadmpeg_ir::codec_id!("solidedge");
         let mut product = ProductDefinition::root(definition.clone(), ExternalDocument::default());
         let cluster = match member.stream(settings::CLUSTER_STREAM) {
             Some(entry) => match member.open(ctx, entry) {
@@ -75,6 +85,7 @@ pub(crate) fn decode(
         product.units = match &cluster {
             Ok(cluster) => {
                 let sets = settings::property_sets(ctx, cluster.window());
+                settings::project_display(ctx, &sets, &definition, &mut ir, &mut body.losses)?;
                 settings::unit_system(&sets, &mut body.losses)
             }
             Err(reason) => {
@@ -129,19 +140,16 @@ pub(crate) fn decode(
                 Ok((parsed, types, _)) => Ok((parsed, *types)),
                 Err(error) => Err(error),
             };
-            assembly::project(
-                ctx,
-                token,
-                &member,
-                psm_ref,
-                &definition,
-                &mut ir,
-                &mut body.losses,
-            )?;
+            project_layer(ctx, &codec, &mut ir, &mut body.losses, |ir, losses| {
+                assembly::project(ctx, token, &member, psm_ref, &definition, ir, losses)
+            })?;
         }
-        sheet_metal::complete_scope(&mut ir);
         let mut mass_per_volume = None;
-        let displays = match member.stream(parts_lite::STREAM) {
+        let owned_bodies = psm_parsed
+            .as_ref()
+            .map(|(parsed, types, _)| body_records::owned_bodies(parsed, types))
+            .unwrap_or_default();
+        let mut displays = match member.stream(parts_lite::STREAM) {
             Some(entry) => match member.open(ctx, entry) {
                 Ok(stream) => {
                     if stream.window().is_empty() {
@@ -150,7 +158,7 @@ pub(crate) fn decode(
                         ));
                     }
                     mass_per_volume = material::mass_per_volume(stream.window());
-                    parts_lite::entries(stream.window())
+                    parts_lite::entries(stream.window(), &mut body.losses)
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(_) => {
@@ -162,6 +170,7 @@ pub(crate) fn decode(
             },
             None => std::collections::BTreeMap::new(),
         };
+        parts_lite::confirm_names(&mut displays, &owned_bodies);
         let mut found = false;
         let mut partitions = Partitions::default();
         let mut all_design_bodies_read = true;
@@ -178,7 +187,7 @@ pub(crate) fn decode(
             let delta = delta_partner(&member, &stream);
             found = true;
             let source = Source {
-                snapshot: &snapshot,
+                streams: &member,
                 entry,
                 ordinal,
                 displays: &displays,
@@ -217,8 +226,9 @@ pub(crate) fn decode(
         for embedded in embedded::documents(ctx, &member, root_psm, &mut body.losses)? {
             let mut keys = std::collections::BTreeMap::new();
             let mut bodies = Vec::new();
-            let (embedded_streams, embedded_superseded, _) =
+            let (embedded_streams, embedded_superseded, embedded_others) =
                 scan_streams(&snapshot, &embedded.streams);
+            let mut unread = unread_other_partitions(&embedded_others, [false; 2]);
             if !embedded_superseded.is_empty() {
                 body.losses
                     .extend(superseded_transmit_losses(true, &embedded_superseded));
@@ -230,12 +240,14 @@ pub(crate) fn decode(
                     stream,
                 } = selected;
                 if stream.content != partition::Content::Primary {
+                    embedded.streams.account_for(entry.id());
+                    unread.push(format!("{} (construction bodies)", entry.path()));
                     continue;
                 }
                 all_design_bodies_read = false;
                 let delta = delta_partner(&embedded.streams, &stream);
                 let source = Source {
-                    snapshot: &snapshot,
+                    streams: &embedded.streams,
                     entry,
                     ordinal,
                     displays: &std::collections::BTreeMap::new(),
@@ -251,15 +263,21 @@ pub(crate) fn decode(
                     body_names.extend(admitted.names);
                 }
             }
+            body.losses
+                .extend(other_partitions_loss("embedded partition", &unread));
             embedded.state(ctx, &keys, &bodies, &mut ir, &mut body.losses)?;
         }
-        let Partitions { kernels, given_up } = partitions;
+        let Partitions {
+            kernels,
+            given_up,
+            unopened: refused,
+        } = partitions;
+        unopened = refused;
         let other_paths: Vec<&str> = other_partitions.iter().map(|(path, _)| *path).collect();
         if !superseded_streams.is_empty() {
             body.losses
                 .extend(superseded_transmit_losses(false, &superseded_streams));
         }
-        // The bodies of an assembly are in the documents of its occurrences.
         let places_occurrences = ir
             .model
             .product_definitions
@@ -273,7 +291,7 @@ pub(crate) fn decode(
                     displays.len(),
                 )));
         }
-        material::project(
+        let untyped_material = material::project(
             ctx,
             &member,
             mass_per_volume,
@@ -288,16 +306,21 @@ pub(crate) fn decode(
                 Ok((parsed, types, _)) => {
                     stored_bodies.sole =
                         all_design_bodies_read && primary_bodies == 1 && primary_regions == 1;
-                    producer_links = features::project(
-                        ctx,
-                        &member,
-                        (parsed, *types),
-                        &definition,
-                        &stored_bodies,
-                        &mut ir,
-                        &mut body.losses,
-                    )?;
-                    variables::project(ctx, parsed, types, &definition, &mut ir, &mut body.losses)?;
+                    producer_links =
+                        project_layer(ctx, &codec, &mut ir, &mut body.losses, |ir, losses| {
+                            let links = features::project(
+                                ctx,
+                                &member,
+                                (parsed, *types),
+                                &definition,
+                                &stored_bodies,
+                                ir,
+                                losses,
+                            )?;
+                            variables::project(ctx, parsed, types, &definition, ir, losses)?;
+                            Ok(links)
+                        })?
+                        .unwrap_or_default();
                 }
                 Err(error) => {
                     body.losses
@@ -308,26 +331,15 @@ pub(crate) fn decode(
                 }
             }
         }
-        let unread_partitions = unread_other_partitions(&other_partitions, &ir, &body.losses);
-        if !unread_partitions.is_empty() {
-            body.losses
-                .push(SolidEdgeLossCode::PartitionOtherUnread.note(format!(
-                    "{} partition stream(s) are not primary partitions and their geometry is not \
-                     transferred: {}",
-                    unread_partitions.len(),
-                    unread_partitions.join(", ")
-                )));
+        if let Ok((parsed, _, _)) = &psm_parsed {
+            parsed.state_losses(&mut body.losses);
         }
-        let mut layers = dialect::layers();
-        let report = cadmpeg_parasolid::add_layers(&mut layers, kernels, &[]);
-        for message in report.collisions {
-            body.losses
-                .push(SolidEdgeLossCode::DialectLayerCollision.note(message));
-        }
-        for message in report.unverified {
-            body.losses
-                .push(SolidEdgeLossCode::KernelUnverified.note(message));
-        }
+        complete_scopes(&mut ir);
+        let unread_partitions =
+            unread_other_partitions(&other_partitions, covered_caches(&ir, &body.losses));
+        body.losses
+            .extend(other_partitions_loss("partition", &unread_partitions));
+        let layers = dialect::classify_layers(kernels, &mut body.losses);
         ir.source = Some(SourceMeta::classified(
             layers,
             std::collections::BTreeMap::default(),
@@ -335,28 +347,30 @@ pub(crate) fn decode(
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
         features::part_copy::resolve_bodies(&design_bodies, &mut ir, &mut body.losses);
         features::state_current_bodies(&mut ir);
-        face_names::project(&body_names, &producer_links, &mut ir, &mut body.losses);
+        face_names::project(ctx, &body_names, &producer_links, &mut ir, &mut body.losses)?;
+        extent_proofs::charge_unproved(&ir, &mut body.losses);
         let root_id = root_definition();
         let display_targets = crate::display::Targets {
             body_keys: &stored_bodies.keys,
             face_node_ids: &face_node_ids,
             design_bodies: &design_bodies,
             root_definition: &root_id,
+            owned_bodies: &owned_bodies,
+            material_face_style: untyped_material.face_style.as_deref(),
         };
-        let display_summary = crate::display::attach(
+        let attached =
+            crate::display::attach(ctx, &member, &display_targets, &mut ir, &mut body.losses)?;
+        let display_summary = attached.summary;
+        crate::display::owners::state(
             ctx,
             &member,
-            psm_parsed
-                .as_ref()
-                .ok()
-                .map(|(parsed, types, _)| (parsed, *types)),
-            &display_targets,
+            &other_paths,
+            attached.unowned,
             &mut ir,
             &mut body.losses,
         )?;
-        for part in given_up {
-            body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);
-        }
+        untyped_material.charge(&design_bodies, &ir, &mut body.losses);
+        GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut fidelity, &mut body.losses)?;
         if places_occurrences {
             body.losses.push(
                 SolidEdgeLossCode::AttributesPending
@@ -373,6 +387,9 @@ pub(crate) fn decode(
                 SolidEdgeLossCode::AttributesPending
                     .note("no body or appearance style binding is transferred"),
             );
+        }
+        if let Some(loss) = member.undecoded_streams_loss() {
+            body.losses.push(loss);
         }
     }
     let mut precisions = Vec::new();
@@ -394,10 +411,9 @@ pub(crate) fn decode(
             )));
     }
     ir.tolerances = precision::part_tolerances(precisions);
-    body.transfer = DecodeTransfer::at(
-        ctx.depth(),
-        !ir.geometry.bodies.is_empty() || !ir.model.drawings.is_empty(),
-    );
+    body.losses
+        .extend(container::deviation_losses(&snapshot, &unopened));
+    body.transfer = DecodeTransfer::at(ctx.depth(), !ir.geometry.bodies.is_empty());
     Ok(Decoded {
         ir,
         body,
@@ -405,24 +421,56 @@ pub(crate) fn decode(
     })
 }
 
-/// Describe non-primary partition streams that are not proven caches of the
-/// emitted document sketches (§10).
-fn unread_other_partitions(
-    other_partitions: &[(&str, partition::OtherKind)],
-    ir: &CadIr,
-    losses: &[LossNote],
-) -> Vec<String> {
+pub(crate) fn complete_scopes(ir: &mut CadIr) {
+    let design = &mut ir.design;
+    let parameters = design.parameters.iter().map(|parameter| &parameter.scope);
+    let rules = design.sheet_metal_rules.iter().map(|rule| &rule.scope);
+    for definition in parameters.chain(rules) {
+        if design
+            .scopes
+            .iter()
+            .all(|scope| scope.definition != *definition)
+        {
+            design.scopes.push(DesignScope {
+                unstated: Some(Unstated::Members),
+                ..DesignScope::new(definition.clone())
+            });
+        }
+    }
+}
+
+/// Whether the emitted document sketches prove that a sketch cache and a
+/// design region cache repeat them (`docs/formats/solidedge.md` §10).
+fn covered_caches(ir: &CadIr, losses: &[LossNote]) -> [bool; 2] {
     let has_loss = |code: SolidEdgeLossCode| {
         let wanted = code.note("").code;
         losses.iter().any(|loss| loss.code == wanted)
     };
-    let sketches_present = !ir.design.sketches.is_empty();
-    let sketch_cache_covered = sketches_present
+    let sketches = !ir.design.sketches.is_empty()
         && !has_loss(SolidEdgeLossCode::SketchUnread)
         && !has_loss(SolidEdgeLossCode::FeatureUnlisted);
-    let regions_cache_covered = sketch_cache_covered
+    let regions = sketches
         && !has_loss(SolidEdgeLossCode::FeaturePatternUnread)
         && !has_loss(SolidEdgeLossCode::FeatureExtentUnread);
+    [sketches, regions]
+}
+
+fn other_partitions_loss(kind: &str, unread: &[String]) -> Option<LossNote> {
+    (!unread.is_empty()).then(|| {
+        SolidEdgeLossCode::PartitionOtherUnread.note(format!(
+            "{} {kind} stream(s) are not primary partitions and their geometry is not \
+             transferred: {}",
+            unread.len(),
+            unread.join(", ")
+        ))
+    })
+}
+
+/// Describe non-primary partition streams that are not proven caches.
+fn unread_other_partitions(
+    other_partitions: &[(&str, partition::OtherKind)],
+    [sketch_cache_covered, regions_cache_covered]: [bool; 2],
+) -> Vec<String> {
     let mut unread = Vec::new();
     for &(path, kind) in other_partitions {
         match kind {
@@ -452,8 +500,6 @@ fn unread_other_partitions(
     unread
 }
 
-/// Why a document without a primary partition transfers no body, with what it
-/// stores in place of one.
 fn bodies_absent(
     member: &container::DocStreams<'_, '_>,
     other_partitions: &[&str],
@@ -489,12 +535,6 @@ struct IndexStreams<'s> {
     transmit: Option<(SelectedStream<'s>, &'s str)>,
 }
 
-/// Scan the streams under `member` once, selecting one body stream per
-/// `(content, index)` and collecting non-primary partition streams. When both a
-/// `.P_B` partition and a `.X_B` transmit share one `(content, index)`, the
-/// partition is admitted regardless of directory order and the transmit is
-/// returned as superseded. Two streams of the same kind for one key cannot
-/// occur because the compound snapshot rejects duplicate paths.
 fn scan_streams<'s, 'a>(
     snapshot: &'s CompoundSnapshot<'a>,
     member: &container::DocStreams<'s, 'a>,
@@ -527,6 +567,7 @@ fn scan_streams<'s, 'a>(
                 partition::Kind::Transmit => slot.transmit = Some((candidate, path)),
             }
         } else if let Some(kind) = partition::classify_other(path) {
+            member.account_for(entry.id());
             other_partitions.push((path, kind));
         }
     }
@@ -534,7 +575,8 @@ fn scan_streams<'s, 'a>(
     let mut superseded = Vec::new();
     for slot in chosen.into_values() {
         match (slot.partition, slot.transmit) {
-            (Some((partition, partition_path)), Some((_, transmit_path))) => {
+            (Some((partition, partition_path)), Some((transmit, transmit_path))) => {
+                member.account_for(transmit.entry.id());
                 selected.push(partition);
                 superseded.push(SupersededTransmit {
                     partition_path,
@@ -556,7 +598,9 @@ fn delta_partner<'s>(
     member: &container::DocStreams<'s, '_>,
     stream: &partition::Stream<'_>,
 ) -> Option<&'s CompoundStreamEntry> {
-    member.stream(&format!("PARASOLID/STREAM{}.D_B", stream.index))
+    let delta = member.stream(&format!("PARASOLID/STREAM{}.D_B", stream.index))?;
+    member.account_for(delta.id());
+    Some(delta)
 }
 
 fn superseded_transmit_losses(
@@ -588,49 +632,34 @@ fn superseded_transmit_losses(
     ]
 }
 
-/// One partition or transmit stream to admit.
 struct Source<'s, 'a> {
-    snapshot: &'s CompoundSnapshot<'a>,
+    streams: &'s container::DocStreams<'s, 'a>,
     entry: &'s CompoundStreamEntry,
-    /// The position of the stream in the directory, which its identities hold.
     ordinal: usize,
-    /// The body entries of the document that holds the stream.
     displays: &'s std::collections::BTreeMap<u32, parts_lite::Entry>,
-    /// Whether the stream holds the body state of its document, and not
-    /// construction bodies only.
     primary: bool,
-    /// Whether the stream is a `.P_B` partition or a `.X_B` transmit stream.
     kind: partition::Kind,
     /// The paired `PARASOLID/STREAM<n>.D_B` stream entry, if present.
     delta: Option<&'s CompoundStreamEntry>,
-    /// Whether an assembly embeds the document that holds the stream.
     embedded: bool,
 }
 
-/// What an admitted partition states about its bodies.
 struct Admitted {
-    /// The bodies by body identifier.
     keys: std::collections::BTreeMap<u32, BodyId>,
     face_node_ids: std::collections::BTreeMap<
         BodyId,
         std::collections::BTreeMap<u32, cadmpeg_ir::ids::FaceId>,
     >,
-    /// Every body of the partition.
     bodies: Vec<BodyId>,
-    /// The number of regions of the partition.
     regions: usize,
     design_bodies: Vec<BodyId>,
-    /// The numbers of bodies without and with the construction role.
     design: usize,
     construction: usize,
-    /// Whether the node framing reaches the terminator.
     terminated: bool,
     resolutions: std::collections::BTreeMap<BodyId, Option<f64>>,
     names: face_names::BodyNames,
 }
 
-/// The kernel declarations of the read partitions, and the partitions that
-/// the decoder gives up.
 #[derive(Default)]
 struct Partitions {
     kernels: Vec<(
@@ -638,11 +667,10 @@ struct Partitions {
         cadmpeg_parasolid::Carrier,
     )>,
     given_up: Vec<GivenUpPart>,
+    unopened: Vec<CompoundStreamId>,
 }
 
 impl Partitions {
-    /// Admit the geometry of the partition `source` to `ir`, or give the
-    /// partition up and return `None`.
     fn admit<'a>(
         &mut self,
         ctx: &DecodeContext<'a>,
@@ -651,7 +679,7 @@ impl Partitions {
         losses: &mut Vec<LossNote>,
     ) -> Result<Option<Admitted>, CodecError> {
         let Source {
-            snapshot,
+            streams,
             entry,
             ordinal,
             displays,
@@ -660,29 +688,29 @@ impl Partitions {
             delta,
             embedded,
         } = *source;
-        // The losses of a partition that does not decode leave no body
-        // to describe, so they join the report only with the partition.
         let mut partition_losses = Vec::new();
         let stream_name = cadmpeg_ir::stream_name!("solidedge:").with_suffix(entry.path());
         let part = |bytes| {
             Part::at("solidedge", "partition", 0, bytes, [ArenaClass::Model])
                 .in_stream(stream_name.clone())
         };
-        let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {
+        let source = match streams.open_part(ctx, entry)? {
             Ok(source) => source,
             Err(error) => {
-                let outcome = unopened(snapshot, entry, part, &error)?;
-                self.given_up.extend(outcome.give_up(ctx, false)?);
+                let outcome = streams.unopened(entry, part, &error)?;
+                if let Some(part) = outcome.give_up(ctx, false)? {
+                    self.given_up.push(part);
+                    self.unopened.push(entry.id());
+                }
                 return Ok(None);
             }
         };
-        let mut cause = Cause::Unreadable;
-        let result = ctx.run_part(|| {
+        let read = || {
             let payload = partition::payload(source).map_err(CodecError::from)?;
             if primary {
                 let assumption = match (kind, delta) {
                     (partition::Kind::Partition, Some(delta_entry)) => {
-                        match ctx.run_part(|| snapshot.open_part(ctx, delta_entry))? {
+                        match streams.open_part(ctx, delta_entry)? {
                             Ok(view) => {
                                 match ctx.run_part(|| partition::delta_state_assumption(view))? {
                                     Ok(reason) => reason,
@@ -726,18 +754,22 @@ impl Partitions {
                     })?,
                 ),
             );
-            let Some(records) = PrimaryRecords::read(payload.window())? else {
-                cause = Cause::Undecoded;
-                let message = match partition::schema(payload) {
-                    Ok(token) => {
-                        format!("unsupported Parasolid schema {token} in partition header")
-                    }
-                    Err(_) => "unsupported Parasolid partition header".to_owned(),
-                };
-                return Err(CodecError::Malformed(message));
+            let schema = stream::read(payload.window(), TransmitForm::Transmit)
+                .and_then(|header| header.schema)
+                .map(OwnedSchemaToken::from);
+            let (records, schema) = match (PrimaryRecords::read(payload.window())?, schema) {
+                (Some(records), Some(schema)) => (records, schema),
+                (None, Some(token)) => {
+                    return Err(Cause::Undecoded.error(format!(
+                        "unsupported Parasolid schema {token} in partition header"
+                    )))
+                }
+                (_, None) => {
+                    return Err(Cause::Undecoded.error("unsupported Parasolid partition header"))
+                }
             };
             self.kernels.push((
-                partition::schema(payload).map_err(CodecError::from)?,
+                schema,
                 cadmpeg_parasolid::Carrier::new(entry.path().to_owned()),
             ));
             if let Some(assumed) = records.assumed_schema() {
@@ -753,10 +785,8 @@ impl Partitions {
                     records.stop_offset().unwrap_or(0)
                 )));
             }
-            let stream = u32::try_from(ordinal).map_err(|_| {
-                cause = Cause::Undecoded;
-                CodecError::Malformed("too many partition streams".into())
-            })?;
+            let stream = u32::try_from(ordinal)
+                .map_err(|_| Cause::Undecoded.error("too many partition streams"))?;
             let nodes = brep::index_nodes(&records)?;
             let projected = brep::project(
                 ctx,
@@ -780,27 +810,19 @@ impl Partitions {
                 construction,
             } = projected;
             candidate.finalize();
-            // A partition is admitted as a document of its own; the decoded
-            // document states one root over the bodies of every partition.
-            candidate.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
-            // Past the projection, the decoder cannot tell a source defect
-            // from a form it does not decode.
-            cause = Cause::Undecoded;
-            let report = cadmpeg_ir::validate::validate_neutral_for_decode(ctx, &candidate)?;
-            candidate
-                .model
-                .product_definitions
-                .retain(|definition| !definition.is_root());
+            // The decoded document states one root over the bodies of every
+            // partition, so the rules of a whole document do not hold here.
+            let report = admit(ctx, &candidate, DRAFT_CORE)?;
             if !report.is_ok() {
-                return Err(CodecError::Malformed(
-                    report
-                        .findings
-                        .iter()
-                        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
-                        .map(|finding| finding.message.as_str())
-                        .collect::<Vec<_>>()
-                        .join("; "),
-                ));
+                // The decoder cannot tell a source defect from a form that it
+                // does not decode.
+                let errors = report
+                    .findings
+                    .iter()
+                    .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
+                    .map(|finding| finding.message.as_str())
+                    .collect::<Vec<_>>();
+                return Err(Cause::Undecoded.error(errors.join("; ")));
             }
             ctx.charge_entities(
                 cadmpeg_core::decode::u64_from_index(candidate.geometry.entity_count()),
@@ -840,18 +862,13 @@ impl Partitions {
                 resolutions,
                 names: face_names::read_partition(&nodes, stream, !embedded),
             })
-        })?;
-        match result {
-            Ok(admitted) => {
-                losses.extend(partition_losses);
-                Ok(Some(admitted))
-            }
-            Err(error) => {
-                self.given_up
-                    .push(ctx.give_up_part(part(source.window()), cause, error)?);
-                Ok(None)
-            }
+        };
+        let part = part(source.window());
+        let admitted = ctx.decode_part(part, Cause::Unreadable, &mut self.given_up, read)?;
+        if admitted.is_some() {
+            losses.extend(partition_losses);
         }
+        Ok(admitted)
     }
 }
 
@@ -860,4 +877,23 @@ fn root_definition() -> ProductDefinitionId {
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "product-definition"),
         cadmpeg_ir::identity_key!("root"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::loss::SolidEdgeLossCode;
+    use crate::test_support::{decode, document};
+
+    #[test]
+    fn extra_non_partition_stream_is_named_in_report() {
+        let result = decode(document(&[("CustomExtraStream", vec![1, 2, 3, 4])]));
+        let expected_code = SolidEdgeLossCode::ContainerStreamsUndecoded.note("").code;
+        assert!(
+            result.report().losses.iter().any(
+                |loss| loss.code == expected_code && loss.message.contains("CustomExtraStream")
+            ),
+            "expected report loss naming CustomExtraStream, got: {:?}",
+            result.report().losses
+        );
+    }
 }

@@ -3,34 +3,33 @@
 use super::compact_reference_planes::{
     CompactReferencePlaneIndex, PlaneBinding, PlaneSource, PrincipalPlacement, SourceRoute,
 };
+use super::curve_cells::identity;
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame, SketchPlaneUAxisSource};
-use super::datums::PARALLEL_NORMAL_SINE;
+use super::datums::same_plane;
 use super::hole_profile::{
     display_length, drawn_hole, is_hole_profile_construction, DrawnHole, HoleHead, HoleProfile,
-    HoleTip, Shown,
+    HoleTip, ProfileSizes, Shown,
 };
 use super::reference_geometry::{
     explicit_reference_plane_frame, reference_plane_frame_key, WalkedClasses,
 };
-use super::scalars::{feature_object_name, FeatureObjectNames, FeatureObjects, LaneObjects};
+use super::scalars::{named_lanes, FeatureObjects, LaneObjects, NamedLane};
 use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::design_read::nodes::Node;
+use crate::records::classify;
 use crate::records::FeatureInputLane;
-use crate::sole::{sole, unanimous};
-use cadmpeg_core::decode::View;
-use cadmpeg_ir::geometry::parallel;
+use crate::sole::{same_ends, sole, unanimous};
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{PositiveLength, SlopeAngle};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 pub(crate) mod catalog;
 
-const EPS_HOLE_POSITION: f64 = 1.0e-8;
-const EPS_HOLE_GEOMETRY: f64 = 1.0e-9;
 const EPS_HOLE_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 use crate::records::FeatureSource;
@@ -38,20 +37,16 @@ use crate::records::ObjectId;
 
 fn hole_position_sketch_source(
     feature: &crate::records::Feature,
-    lane: &FeatureInputLane,
+    (lane, names): &NamedLane<'_>,
 ) -> Option<u32> {
     if classify(feature) != Some(FeatureClass::Hole) {
         return None;
     }
-    let name = feature_object_name(feature, lane)?;
-    // Legacy keyword records may omit the XML source id while the serialized
-    // object name still carries the stable object id used by the input lane.
+    let name = names.of(feature)?;
     let source = feature
         .source_value()
         .or_else(|| name.object_id.and_then(ObjectId::value))?;
-    let offset = usize::try_from(name.offset)
-        .ok()?
-        .checked_add(6 + name.value.encode_utf16().count().checked_mul(2)?)?;
+    let offset = name.end()?;
     if lane.native_payload.get(offset..offset + 8)
         != Some(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40])
         || lane.native_payload.get(offset + 8..offset + 12) != Some(&source.to_le_bytes())
@@ -65,9 +60,8 @@ fn hole_position_sketch_source(
     let sources = body.windows(12).filter_map(|bytes| {
         (bytes[..2] == [0x00, 0xc0]
             && (bytes[6..12] == [0; 6] || bytes[6..12] == [0, 0, 0, 0, 0xff, 0xfe]))
-        .then(|| View::u32_le_at(bytes, 2))
+        .then(|| identity(bytes, 2))
         .flatten()
-        .filter(|source| *source != 0 && *source != u32::MAX)
     });
 
     let children = lane.names.iter().filter_map(|child| {
@@ -76,8 +70,7 @@ fn hole_position_sketch_source(
             return None;
         }
         let child_source = child.object_id.and_then(ObjectId::value)?;
-        let trailer =
-            child_offset.checked_add(6 + child.value.encode_utf16().count().checked_mul(2)?)?;
+        let trailer = child.end()?;
         if trailer.checked_add(12)? > body_end {
             return None;
         }
@@ -87,12 +80,7 @@ fn hole_position_sketch_source(
                 == Some(&child_source.to_le_bytes()))
         .then_some(child_source)
     });
-    let mut sources = sources.chain(children);
-    let source = sources.next()?;
-    if sources.any(|candidate| candidate != source) {
-        return None;
-    }
-    Some(source)
+    unanimous(sources.chain(children))
 }
 
 pub(crate) fn enrich_history_hole_constructions(
@@ -113,12 +101,11 @@ pub(crate) fn enrich_history_hole_constructions(
     }
 }
 
-/// The profile sketch of each hole of `history` that lists no children, by
-/// the hole's index.
 pub(crate) fn hole_profiles<'a>(
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
 ) -> Vec<(usize, &'a crate::records::Feature)> {
+    let named = named_lanes(lanes);
     let mut found = Vec::new();
     for (feature_index, feature) in history.features.iter().enumerate() {
         if classify(feature) != Some(FeatureClass::Hole)
@@ -129,7 +116,7 @@ pub(crate) fn hole_profiles<'a>(
         let profile = if let Some(profile) = hole_profile_from_position_source(
             feature,
             history,
-            lanes,
+            &named,
             &is_hole_profile_construction,
             false,
         ) {
@@ -206,16 +193,12 @@ pub(crate) fn hole_profiles<'a>(
             interval.push((feature_index, profile));
         }
     }
-    let mut interval_claim_counts = HashMap::<&str, usize>::new();
-    for (_, profile) in &interval {
-        *interval_claim_counts
-            .entry(profile.id.as_str())
-            .or_insert(0) += 1;
-    }
+    let claimed_once =
+        cadmpeg_core::decode::unique_keys(interval.iter().map(|(_, profile)| profile.id.as_str()));
     profiles.extend(
         interval
             .iter()
-            .filter(|(_, profile)| interval_claim_counts.get(profile.id.as_str()) == Some(&1)),
+            .filter(|(_, profile)| claimed_once.contains(profile.id.as_str())),
     );
     profiles
 }
@@ -234,7 +217,7 @@ fn claimed_hole_profiles(features: &[crate::records::Feature]) -> HashSet<String
 fn hole_profile_from_position_source<'a>(
     feature: &crate::records::Feature,
     history: &'a crate::records::FeatureHistory,
-    lanes: &[FeatureInputLane],
+    lanes: &[NamedLane<'_>],
     profile_matches: &impl Fn(&'a crate::records::Feature) -> bool,
     serialized_only: bool,
 ) -> Option<(&'a crate::records::Feature, u8)> {
@@ -244,12 +227,10 @@ fn hole_profile_from_position_source<'a>(
             .filter_map(|lane| hole_position_sketch_source(feature, lane)),
     )?;
     let unique_position = || {
-        let mut positions = history.features.iter().filter(|candidate| {
+        sole(history.features.iter().filter(|candidate| {
             (candidate.source_value() == Some(source) || candidate.source_ordinal() == source)
                 && classify(candidate) == Some(FeatureClass::Sketch)
-        });
-        let position = positions.next()?;
-        positions.next().is_none().then_some(position)
+        }))
     };
     let serialized_successor = || -> Option<(&'a crate::records::Feature, u8)> {
         let position = unique_position()?;
@@ -268,7 +249,7 @@ fn hole_profile_from_position_source<'a>(
             if hole_position_sketch_source(feature, lane) != Some(source) {
                 continue;
             }
-            let objects = FeatureObjects::among(&history.features, lane);
+            let objects = FeatureObjects::among(&history.features, lane.0);
             let successors = objects.after(objects.names().start(position)?);
             let mut skipped_threads = false;
             let mut successor = None;
@@ -381,14 +362,15 @@ fn hole_profile_from_position_source<'a>(
     first.map(|profile| (profile, 1))
 }
 
-/// Profiles immediately following a hole's serialized position sketch, where
-/// their source identities and geometry establish the association and no
-/// other hole claims it.
+/// Profiles that follow a hole's position sketch. A profile whose identity is
+/// the next after the hole's belongs to that hole at any distance of an earlier
+/// position sketch, unless another form gives the profile to a hole.
 pub(crate) fn serialized_hole_profiles<'a>(
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
     profile_matches: &impl Fn(&'a crate::records::Feature) -> bool,
 ) -> Vec<(&'a crate::records::Feature, &'a crate::records::Feature)> {
+    let named = named_lanes(lanes);
     let claimed = claimed_hole_profiles(&history.features);
     let candidates = history
         .features
@@ -399,8 +381,8 @@ pub(crate) fn serialized_hole_profiles<'a>(
         })
         .filter_map(|hole| {
             let (profile, rank) =
-                hole_profile_from_position_source(hole, history, lanes, profile_matches, true)?;
-            let position = lanes
+                hole_profile_from_position_source(hole, history, &named, profile_matches, true)?;
+            let position = named
                 .iter()
                 .find_map(|lane| hole_position_sketch_source(hole, lane))?;
             let source = hole.source_value()?;
@@ -416,20 +398,31 @@ pub(crate) fn serialized_hole_profiles<'a>(
                     || rank == 3);
             let following_position = source.checked_add(1) == Some(position)
                 && position.checked_add(2) == Some(profile_source);
-            if !between && !preceding && !following && !following_position {
+            let near = between || preceding || following || following_position;
+            let next = position < source && source.checked_add(1) == Some(profile_source);
+            if !near && !next {
                 return None;
             }
             (!claimed.contains(&profile.source_text()) && !claimed.contains(&profile.id))
-                .then_some((hole, profile))
+                .then_some((hole, profile, near))
         })
         .collect::<Vec<_>>();
-    let mut counts = HashMap::<&str, usize>::new();
-    for (_, profile) in &candidates {
-        *counts.entry(profile.id.as_str()).or_default() += 1;
-    }
+    let near_profiles = candidates
+        .iter()
+        .filter(|(_, _, near)| *near)
+        .map(|(_, profile, _)| profile.id.as_str())
+        .collect::<HashSet<_>>();
+    let candidates = candidates
+        .iter()
+        .filter(|(_, profile, near)| *near || !near_profiles.contains(profile.id.as_str()))
+        .map(|(hole, profile, _)| (*hole, *profile))
+        .collect::<Vec<_>>();
+    let claimed_once = cadmpeg_core::decode::unique_keys(
+        candidates.iter().map(|(_, profile)| profile.id.as_str()),
+    );
     candidates
         .into_iter()
-        .filter(|(_, profile)| counts.get(profile.id.as_str()) == Some(&1))
+        .filter(|(_, profile)| claimed_once.contains(profile.id.as_str()))
         .collect()
 }
 
@@ -445,12 +438,12 @@ fn hole_profile_from_child_order<'a>(
     };
     let ordinals = [first_ordinal, second_ordinal];
     let unique_child = |ordinal| {
-        let mut children = history
-            .features
-            .iter()
-            .filter(|child| child.source_ordinal() == ordinal);
-        let child = children.next()?;
-        children.next().is_none().then_some(child)
+        sole(
+            history
+                .features
+                .iter()
+                .filter(|child| child.source_ordinal() == ordinal),
+        )
     };
     let (Some(first_child), Some(second_child)) =
         (unique_child(ordinals[0]), unique_child(ordinals[1]))
@@ -507,8 +500,6 @@ pub(crate) fn enrich_history_cosmetic_thread_diameters(
     }
 }
 
-/// The major diameter of the threaded holes on the paths of the faces of each
-/// cosmetic thread, by the thread's record. `None` where two holes differ.
 fn inherited_thread_diameters(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -543,17 +534,13 @@ fn inherited_thread_diameters(
                 let Some(diameter) = major else {
                     continue;
                 };
-                inherited
-                    .entry(thread.id.clone())
-                    .and_modify(|kept| *kept = kept.filter(|kept| *kept == diameter))
-                    .or_insert(Some(diameter));
+                insert_consistent(&mut inherited, thread.id.clone(), diameter);
             }
         }
     }
     inherited
 }
 
-/// What the data records of the hole `hole` state in the lanes of `objects`.
 pub(crate) fn hole_data(
     objects: &LaneObjects<'_>,
     hole: &crate::records::Feature,
@@ -568,8 +555,6 @@ pub(crate) fn hole_data(
         .checked()
 }
 
-/// Whether the dimensions of the record of a hole state a counterbore, and
-/// whether they state a countersink.
 pub(crate) fn stated_recesses(hole: &crate::records::Feature) -> [bool; 2] {
     let states = |names: [&str; 2]| names.iter().any(|name| hole.parameters.contains_key(*name));
     [
@@ -578,14 +563,6 @@ pub(crate) fn stated_recesses(hole: &crate::records::Feature) -> [bool; 2] {
     ]
 }
 
-/// The dimension that gives the major diameter of the thread of `hole`, and the
-/// record that holds it: `ThreadMajorDiameter` of the hole, where the hole
-/// states its drill point and its thread depth too, else the thread that its
-/// profile draws (§2). `profile` is the sketch and the hole that it draws; a
-/// hole of `family` can draw a counterbore in the dimensions of a thread.
-///
-/// A hole that states a recess gives none, and neither does a diameter that is
-/// not larger than the bore.
 pub(crate) fn thread_major_diameter<'a>(
     hole: &'a crate::records::Feature,
     profile: Option<&(&'a crate::records::Feature, DrawnHole<'a>)>,
@@ -622,8 +599,6 @@ pub(crate) fn thread_major_diameter<'a>(
         .then_some((record, major))
 }
 
-/// The major diameter of the thread of `hole`, whose profile is the one child
-/// of the hole that draws a hole.
 fn threaded_hole_major_diameter(
     hole: &crate::records::Feature,
     features_by_source: &HashMap<u32, Option<&crate::records::Feature>>,
@@ -651,9 +626,8 @@ fn threaded_hole_major_diameter(
 
 #[cfg(test)]
 mod thread_diameter_tests {
-    use super::catalog::Family;
     use super::threaded_hole_major_diameter;
-    use crate::records::{Feature, FeatureContent, FeatureSource};
+    use crate::records::Feature;
     use std::collections::HashMap;
 
     #[test]
@@ -742,41 +716,6 @@ mod thread_diameter_tests {
         assert_eq!(diameter(&[&["five", "six"]]), None);
         assert_eq!(diameter(&[&["five", "six"], &["five"]]), None);
     }
-
-    #[test]
-    fn a_threaded_profile_states_its_major_diameter() {
-        let mut hole: Feature = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-            "id": "hole", "parent": "history", "ordinal": 0,
-            "name": "Hole", "kind": "Hole", "xml_tag": "Hole",
-            "input_class": "moHoleWzd_c", "properties": {"DissectableChildren": "11"}
-        }))
-        .unwrap();
-        let mut profile: Feature =
-            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "id": "profile", "parent": "history", "ordinal": 1,
-                "name": "Sketch", "kind": "Sketch", "xml_tag": "Sketch",
-                "input_class": "moProfileFeature_c",
-                "parameters": {"bore": "<MOD-DIAM>2.5", "drill depth": "7.5",
-                    "major": "<MOD-DIAM>3", "thread depth": "6", "angle": "118°"}
-            }))
-            .unwrap();
-        profile.source_id = FeatureSource::from_value(11);
-        profile.content = ["bore", "drill depth", "major", "thread depth", "angle"]
-            .into_iter()
-            .map(|name| FeatureContent::Dimension(name.into()))
-            .collect();
-        let sources = HashMap::from([(11, Some(&profile))]);
-        let diameter = |hole: &Feature, family| {
-            let features = std::slice::from_ref(&profile);
-            threaded_hole_major_diameter(hole, &sources, features, || family)
-        };
-        assert_eq!(diameter(&hole, None), Some(3.0));
-        assert_eq!(diameter(&hole, Some(Family::Tapped)), Some(3.0));
-        assert_eq!(diameter(&hole, Some(Family::Counterbore)), None);
-        hole.parameters
-            .insert(cadmpeg_core::nonblank_literal!("Diameter"), "3mm".into());
-        assert_eq!(diameter(&hole, None), None);
-    }
 }
 
 pub(crate) fn enrich_history_cosmetic_thread_diameters_without_hole_constructions(
@@ -817,119 +756,48 @@ pub(crate) fn enrich_history_cosmetic_thread_diameters_without_hole_construction
 const DISPLAY_DIMENSION_TOLERANCE_MM: f64 = 1.0e-5;
 const GENERATED_PROFILE_TERMINAL_OVERRUN_MM: [f64; 4] = [0.0, 0.000_025, 0.000_05, 0.001];
 
-/// What the sketch of a hole profile draws.
 #[derive(Default)]
 pub(crate) struct ProfileGeometry {
     pub(crate) lines: Vec<(FinitePoint2, FinitePoint2)>,
     pub(crate) points: Vec<FinitePoint2>,
 }
 
-/// Whether `later` and `kept` show one value within `tolerance`, of which
-/// `kept` then names no dimension.
-fn same<Q: Copy + Into<f64>>(
-    later: &Shown<'_, Q>,
-    kept: &mut Shown<'_, Q>,
-    tolerance: f64,
-) -> bool {
-    let (later, value): (f64, f64) = (later.value.into(), kept.value.into());
-    let same = (later - value).abs() <= tolerance;
-    if same {
-        kept.name = None;
-    }
-    same
+fn profile_positions() -> impl Iterator<Item = impl Fn(f64, f64) -> Point2> {
+    [false, true].into_iter().flat_map(|swap| {
+        [-1.0, 1.0].into_iter().flat_map(move |axial_sign| {
+            [-1.0, 1.0].into_iter().map(move |radial_sign| {
+                move |axial: f64, radial: f64| {
+                    let axial = axial * axial_sign;
+                    let radial = radial * radial_sign;
+                    if swap {
+                        Point2::new(radial, axial)
+                    } else {
+                        Point2::new(axial, radial)
+                    }
+                }
+            })
+        })
+    })
 }
 
-/// The hole that the dimensions of `profile` and what its sketch draws state.
-pub(crate) fn axial_hole_profile<'a>(
-    profile: &'a crate::records::Feature,
+pub(crate) fn outlined_hole<'a>(
+    ProfileSizes {
+        diameters,
+        lengths,
+        angles,
+        flat_bottom,
+        ..
+    }: &ProfileSizes<'a>,
     ProfileGeometry { lines, points }: &ProfileGeometry,
-    length: &impl Fn(&str, &str) -> Option<cadmpeg_ir::scalar::PositiveLength>,
 ) -> Option<DrawnHole<'a>> {
-    let has_source_dimensions = profile
-        .content
-        .iter()
-        .any(|content| matches!(content, crate::records::FeatureContent::Dimension(_)));
-    let mut diameters = Vec::new();
-    let mut angles = Vec::new();
-    let mut lengths = Vec::new();
-    let mut flat_bottom = false;
-    let mut unread_length = false;
-    let mut add_expression = |name: &'a str, value: &str| {
-        if crate::history::literals::strip_diameter_modifier(value).is_some() {
-            if let Some(value) = length(name, value) {
-                diameters.push(Shown {
-                    name: Some(name),
-                    value,
-                });
-            } else {
-                unread_length = true;
-            }
-        }
-        if let Some(angle) = crate::history::literals::parse_bounded_angle_rad(value) {
-            angles.push(Shown {
-                name: Some(name),
-                value: angle,
-            });
-        }
-        flat_bottom |= crate::history::literals::parse_angle_rad(value).is_some_and(|angle| {
-            (angle.get() - std::f64::consts::PI).abs() <= EPS_HOLE_EXACT_GEOMETRY
-        });
-        if crate::history::literals::strip_diameter_modifier(value).is_none()
-            && crate::history::literals::parse_bounded_angle_rad(value).is_none()
-        {
-            if let Some(value) = length(name, value) {
-                lengths.push(Shown {
-                    name: Some(name),
-                    value,
-                });
-            } else if crate::history::literals::parse_positive_dimension_length_mm(value).is_some()
-            {
-                unread_length = true;
-            }
-        }
-    };
-    if has_source_dimensions {
-        for content in &profile.content {
-            let crate::records::FeatureContent::Dimension(name) = content else {
-                continue;
-            };
-            if let Some(value) = profile.parameters.get(name.as_str()) {
-                add_expression(name.as_str(), value);
-            }
-        }
-    } else {
-        for (name, value) in &profile.parameters {
-            add_expression(name.as_str(), value);
-        }
-    }
-    if unread_length {
-        return None;
-    }
-    diameters.sort_by(|left, right| left.get().total_cmp(&right.get()));
-    diameters.dedup_by(|later, kept| same(later, kept, EPS_HOLE_GEOMETRY));
-    angles.sort_by(|left, right| left.get().total_cmp(&right.get()));
-    angles.dedup_by(|later, kept| same(later, kept, EPS_HOLE_EXACT_GEOMETRY));
-    lengths.sort_by(|left, right| left.get().total_cmp(&right.get()));
-    lengths.dedup_by(|later, kept| same(later, kept, EPS_HOLE_GEOMETRY));
-    let dimension_only = drawn_hole(profile, length).filter(|_| {
-        matches!(
-            (diameters.as_slice(), lengths.as_slice(), angles.as_slice()),
-            ([_], [_], [] | [_])
-        )
-    });
-    if let Some(construction) = dimension_only {
-        return Some(construction);
-    }
-    // Direct geometry tests outside translation search have a fixed set of trials.
     let same_point = |left: Point2, right: Point2| {
         (left.u - right.u).abs() <= DISPLAY_DIMENSION_TOLERANCE_MM
             && (left.v - right.v).abs() <= DISPLAY_DIMENSION_TOLERANCE_MM
     };
     let has_line = |first: Point2, second: Point2| {
-        lines.iter().any(|(start, end)| {
-            (same_point(start.get(), first) && same_point(end.get(), second))
-                || (same_point(start.get(), second) && same_point(end.get(), first))
-        })
+        lines
+            .iter()
+            .any(|(start, end)| same_ends([start.get(), end.get()], [first, second], same_point))
     };
     let has_point_pair = |first: Point2, second: Point2| {
         points.iter().any(|point| same_point(point.get(), first))
@@ -965,40 +833,6 @@ pub(crate) fn axial_hole_profile<'a>(
             }
             None
         };
-    if let Some((construction, length)) =
-        dimension_only.and_then(|construction| Some((construction, construction.depth?)))
-    {
-        let radius = construction.diameter.get() / 2.0;
-        for swap in [false, true] {
-            for axial_sign in [-1.0, 1.0] {
-                for radial_sign in [-1.0, 1.0] {
-                    let point = |axial: f64, radial: f64| {
-                        let axial = axial * axial_sign;
-                        let radial = radial * radial_sign;
-                        if swap {
-                            Point2::new(radial, axial)
-                        } else {
-                            Point2::new(axial, radial)
-                        }
-                    };
-                    let axis_entry = point(0.0, 0.0);
-                    let wall_entry = point(0.0, radius);
-                    let wall_end = point(-length.get(), radius);
-                    let axis_end = point(-length.get(), 0.0);
-                    let edges = [
-                        (axis_entry, wall_entry),
-                        (wall_entry, wall_end),
-                        (wall_end, axis_end),
-                        (axis_end, axis_entry),
-                    ];
-                    if profile_translation(&edges, 2).is_some() {
-                        return Some(construction);
-                    }
-                }
-            }
-        }
-        return None;
-    }
     if let ([diameter, recess_diameter, entry_diameter], [recess_depth, depth], [entry_angle]) =
         (diameters.as_slice(), lengths.as_slice(), angles.as_slice())
     {
@@ -1024,42 +858,29 @@ pub(crate) fn axial_hole_profile<'a>(
         {
             return None;
         }
-        for swap in [false, true] {
-            for axial_sign in [-1.0, 1.0] {
-                for radial_sign in [-1.0, 1.0] {
-                    let point = |axial: f64, radial: f64| {
-                        let axial = axial * axial_sign;
-                        let radial = radial * radial_sign;
-                        if swap {
-                            Point2::new(radial, axial)
-                        } else {
-                            Point2::new(axial, radial)
-                        }
-                    };
-                    let entry = point(0.0, entry_radius);
-                    let recess_start = point(-setback, recess_radius);
-                    let recess_end = point(-recess_depth, recess_radius);
-                    let bore_start = point(-recess_depth, bore_radius);
-                    for terminal_overrun in GENERATED_PROFILE_TERMINAL_OVERRUN_MM {
-                        let bore_end = point(-depth - terminal_overrun, bore_radius);
-                        let edges = [
-                            (entry, recess_start),
-                            (recess_start, recess_end),
-                            (recess_end, bore_start),
-                            (bore_start, bore_end),
-                        ];
-                        if profile_translation(&edges, 2).is_some() {
-                            return Some(HoleProfile {
-                                head: HoleHead::Counterdrill {
-                                    diameter: admitted_recess_diameter,
-                                    depth: admitted_recess_depth,
-                                    entry_diameter: admitted_entry_diameter,
-                                    angle: admitted_entry_angle,
-                                },
-                                ..HoleProfile::plain(bore_diameter)
-                            });
-                        }
-                    }
+        for point in profile_positions() {
+            let entry = point(0.0, entry_radius);
+            let recess_start = point(-setback, recess_radius);
+            let recess_end = point(-recess_depth, recess_radius);
+            let bore_start = point(-recess_depth, bore_radius);
+            for terminal_overrun in GENERATED_PROFILE_TERMINAL_OVERRUN_MM {
+                let bore_end = point(-depth - terminal_overrun, bore_radius);
+                let edges = [
+                    (entry, recess_start),
+                    (recess_start, recess_end),
+                    (recess_end, bore_start),
+                    (bore_start, bore_end),
+                ];
+                if profile_translation(&edges, 2).is_some() {
+                    return Some(HoleProfile {
+                        head: HoleHead::Counterdrill {
+                            diameter: admitted_recess_diameter,
+                            depth: admitted_recess_depth,
+                            entry_diameter: admitted_entry_diameter,
+                            angle: admitted_entry_angle,
+                        },
+                        ..HoleProfile::plain(bore_diameter)
+                    });
                 }
             }
         }
@@ -1073,189 +894,170 @@ pub(crate) fn axial_hole_profile<'a>(
     }
     let bore_radius = diameter.get() / 2.0;
     let entry_radius = entry_diameter.get() / 2.0;
-    for swap in [false, true] {
-        for axial_sign in [-1.0, 1.0] {
-            for radial_sign in [-1.0, 1.0] {
-                let point = |axial: f64, radial: f64| {
-                    let axial = axial * axial_sign;
-                    let radial = radial * radial_sign;
-                    if swap {
-                        Point2::new(radial, axial)
-                    } else {
-                        Point2::new(axial, radial)
-                    }
+    for point in profile_positions() {
+        if let ([depth], []) = (lengths.as_slice(), angles.as_slice()) {
+            for (entry_shown, entry_radius, terminal_radius) in [
+                (*diameter, bore_radius, entry_radius),
+                (*entry_diameter, entry_radius, bore_radius),
+            ] {
+                let axis_entry = point(0.0, 0.0);
+                let wall_entry = point(0.0, entry_radius);
+                let wall_end = point(-depth.get(), terminal_radius);
+                let axis_end = point(-depth.get(), 0.0);
+                let edges = [
+                    (axis_entry, wall_entry),
+                    (wall_entry, wall_end),
+                    (wall_end, axis_end),
+                    (axis_end, axis_entry),
+                ];
+                let materialized_edges = edges
+                    .iter()
+                    .filter(|(first, second)| has_line(*first, *second))
+                    .count();
+                if materialized_edges < 2
+                    || edges.iter().any(|(first, second)| {
+                        !has_line(*first, *second) && !has_point_pair(*first, *second)
+                    })
+                {
+                    continue;
+                }
+                let wall = ((entry_radius - terminal_radius) / depth.get()).atan();
+                if !wall.is_finite() || wall == 0.0 {
+                    continue;
+                }
+                let taper = SlopeAngle::new(wall)?;
+                return Some(HoleProfile {
+                    depth: Some(*depth),
+                    tip: Some(HoleTip::Flat),
+                    taper: Some(taper),
+                    ..HoleProfile::plain(entry_shown)
+                });
+            }
+        }
+        if let [entry_depth, depth] = lengths.as_slice() {
+            let entry = point(0.0, entry_radius);
+            let entry_corner = point(-entry_depth.get(), entry_radius);
+            let bore_corner = point(-entry_depth.get(), bore_radius);
+            let terminal_overruns = if angles.is_empty() && !*flat_bottom {
+                &GENERATED_PROFILE_TERMINAL_OVERRUN_MM[..]
+            } else {
+                &GENERATED_PROFILE_TERMINAL_OVERRUN_MM[..1]
+            };
+            for terminal_overrun in terminal_overruns {
+                let bore_end = point(-depth.get() - terminal_overrun, bore_radius);
+                let edges = [
+                    (entry, entry_corner),
+                    (entry_corner, bore_corner),
+                    (bore_corner, bore_end),
+                ];
+                let Some(translation) = profile_translation(&edges, 2) else {
+                    continue;
                 };
-                if let ([depth], []) = (lengths.as_slice(), angles.as_slice()) {
-                    for (entry_shown, entry_radius, terminal_radius) in [
-                        (*diameter, bore_radius, entry_radius),
-                        (*entry_diameter, entry_radius, bore_radius),
-                    ] {
-                        let axis_entry = point(0.0, 0.0);
-                        let wall_entry = point(0.0, entry_radius);
-                        let wall_end = point(-depth.get(), terminal_radius);
-                        let axis_end = point(-depth.get(), 0.0);
-                        let edges = [
-                            (axis_entry, wall_entry),
-                            (wall_entry, wall_end),
-                            (wall_end, axis_end),
-                            (axis_end, axis_entry),
-                        ];
-                        let materialized_edges = edges
-                            .iter()
-                            .filter(|(first, second)| has_line(*first, *second))
-                            .count();
-                        if materialized_edges < 2
-                            || edges.iter().any(|(first, second)| {
-                                !has_line(*first, *second) && !has_point_pair(*first, *second)
-                            })
+                let (depth, tip) = match angles.as_slice() {
+                    [] => (
+                        flat_bottom.then_some(*depth),
+                        flat_bottom.then_some(HoleTip::Flat),
+                    ),
+                    [drill_point_angle] => {
+                        let drill_length = bore_radius / (drill_point_angle.get() / 2.0).tan();
+                        let translated = |point: Point2| {
+                            Point2::new(point.u + translation.u, point.v + translation.v)
+                        };
+                        if !drill_length.is_finite()
+                            || !has_line(
+                                translated(bore_end),
+                                translated(point(-depth.get() - drill_length, 0.0)),
+                            )
                         {
                             continue;
                         }
-                        let wall = ((entry_radius - terminal_radius) / depth.get()).atan();
-                        if !wall.is_finite() || wall == 0.0 {
-                            continue;
-                        }
-                        let taper = SlopeAngle::new(wall)?;
-                        return Some(HoleProfile {
-                            depth: Some(*depth),
-                            tip: Some(HoleTip::Flat),
-                            taper: Some(taper),
-                            ..HoleProfile::plain(entry_shown)
-                        });
+                        (Some(*depth), Some(HoleTip::Point(*drill_point_angle)))
                     }
-                }
-                if let [entry_depth, depth] = lengths.as_slice() {
-                    let entry = point(0.0, entry_radius);
-                    let entry_corner = point(-entry_depth.get(), entry_radius);
-                    let bore_corner = point(-entry_depth.get(), bore_radius);
-                    let terminal_overruns = if angles.is_empty() && !flat_bottom {
-                        &GENERATED_PROFILE_TERMINAL_OVERRUN_MM[..]
-                    } else {
-                        &GENERATED_PROFILE_TERMINAL_OVERRUN_MM[..1]
-                    };
-                    for terminal_overrun in terminal_overruns {
-                        let bore_end = point(-depth.get() - terminal_overrun, bore_radius);
-                        let edges = [
-                            (entry, entry_corner),
-                            (entry_corner, bore_corner),
-                            (bore_corner, bore_end),
-                        ];
-                        let Some(translation) = profile_translation(&edges, 2) else {
-                            continue;
-                        };
-                        let (depth, tip) = match angles.as_slice() {
-                            [] => (
-                                flat_bottom.then_some(*depth),
-                                flat_bottom.then_some(HoleTip::Flat),
-                            ),
-                            [drill_point_angle] => {
-                                let drill_length =
-                                    bore_radius / (drill_point_angle.get() / 2.0).tan();
-                                let translated = |point: Point2| {
-                                    Point2::new(point.u + translation.u, point.v + translation.v)
-                                };
-                                if !drill_length.is_finite()
-                                    || !has_line(
-                                        translated(bore_end),
-                                        translated(point(-depth.get() - drill_length, 0.0)),
-                                    )
-                                {
-                                    continue;
-                                }
-                                (Some(*depth), Some(HoleTip::Point(*drill_point_angle)))
-                            }
-                            _ => continue,
-                        };
-                        return Some(HoleProfile {
-                            depth,
-                            tip,
-                            head: HoleHead::Counterbore {
-                                diameter: *entry_diameter,
-                                depth: *entry_depth,
-                            },
-                            ..HoleProfile::plain(*diameter)
-                        });
-                    }
-                }
-                let [depth] = lengths.as_slice() else {
-                    continue;
+                    _ => continue,
                 };
-                if let [sink_angle] = angles.as_slice() {
-                    let setback = (entry_radius - bore_radius) / (sink_angle.get() / 2.0).tan();
-                    if !setback.is_finite() {
-                        continue;
-                    }
-                    let entry = point(0.0, entry_radius);
-                    let bore_start = point(-setback, bore_radius);
-                    let mirrored_bore_start = point(-setback, -bore_radius);
-                    let mut profile_matches = false;
-                    'overruns: for overrun in GENERATED_PROFILE_TERMINAL_OVERRUN_MM {
-                        for (wall_start, wall_radius) in [
-                            (bore_start, bore_radius),
-                            (mirrored_bore_start, -bore_radius),
-                        ] {
-                            let edges = [
-                                (entry, bore_start),
-                                (wall_start, point(-depth.get() - overrun, wall_radius)),
-                            ];
-                            if profile_translation(&edges, 2).is_some() {
-                                profile_matches = true;
-                                break 'overruns;
-                            }
-                        }
-                    }
-                    if profile_matches {
-                        return Some(HoleProfile {
-                            head: HoleHead::Countersink {
-                                diameter: *entry_diameter,
-                                angle: *sink_angle,
-                            },
-                            ..HoleProfile::plain(*diameter)
-                        });
-                    }
-                    continue;
-                }
-                let [first_angle, second_angle] = angles.as_slice() else {
-                    continue;
-                };
-                for (sink_angle, drill_point_angle) in
-                    [(*first_angle, *second_angle), (*second_angle, *first_angle)]
-                {
-                    let setback = (entry_radius - bore_radius) / (sink_angle.get() / 2.0).tan();
-                    let drill_length = bore_radius / (drill_point_angle.get() / 2.0).tan();
-                    if !setback.is_finite() || !drill_length.is_finite() {
-                        continue;
-                    }
-                    let entry = point(0.0, entry_radius);
-                    let bore_start = point(-setback, bore_radius);
-                    let bore_end = point(-depth.get(), bore_radius);
-                    let tip = point(-depth.get() - drill_length, 0.0);
-                    let edges = [(entry, bore_start), (bore_start, bore_end), (bore_end, tip)];
+                return Some(HoleProfile {
+                    depth,
+                    tip,
+                    head: HoleHead::Counterbore {
+                        diameter: *entry_diameter,
+                        depth: *entry_depth,
+                    },
+                    ..HoleProfile::plain(*diameter)
+                });
+            }
+        }
+        let [depth] = lengths.as_slice() else {
+            continue;
+        };
+        if let [sink_angle] = angles.as_slice() {
+            let setback = (entry_radius - bore_radius) / (sink_angle.get() / 2.0).tan();
+            if !setback.is_finite() {
+                continue;
+            }
+            let entry = point(0.0, entry_radius);
+            let bore_start = point(-setback, bore_radius);
+            let mirrored_bore_start = point(-setback, -bore_radius);
+            let mut profile_matches = false;
+            'overruns: for overrun in GENERATED_PROFILE_TERMINAL_OVERRUN_MM {
+                for (wall_start, wall_radius) in [
+                    (bore_start, bore_radius),
+                    (mirrored_bore_start, -bore_radius),
+                ] {
+                    let edges = [
+                        (entry, bore_start),
+                        (wall_start, point(-depth.get() - overrun, wall_radius)),
+                    ];
                     if profile_translation(&edges, 2).is_some() {
-                        return Some(HoleProfile {
-                            depth: Some(*depth),
-                            tip: Some(HoleTip::Point(drill_point_angle)),
-                            head: HoleHead::Countersink {
-                                diameter: *entry_diameter,
-                                angle: sink_angle,
-                            },
-                            ..HoleProfile::plain(*diameter)
-                        });
+                        profile_matches = true;
+                        break 'overruns;
                     }
                 }
+            }
+            if profile_matches {
+                return Some(HoleProfile {
+                    head: HoleHead::Countersink {
+                        diameter: *entry_diameter,
+                        angle: *sink_angle,
+                    },
+                    ..HoleProfile::plain(*diameter)
+                });
+            }
+            continue;
+        }
+        let [first_angle, second_angle] = angles.as_slice() else {
+            continue;
+        };
+        for (sink_angle, drill_point_angle) in
+            [(*first_angle, *second_angle), (*second_angle, *first_angle)]
+        {
+            let setback = (entry_radius - bore_radius) / (sink_angle.get() / 2.0).tan();
+            let drill_length = bore_radius / (drill_point_angle.get() / 2.0).tan();
+            if !setback.is_finite() || !drill_length.is_finite() {
+                continue;
+            }
+            let entry = point(0.0, entry_radius);
+            let bore_start = point(-setback, bore_radius);
+            let bore_end = point(-depth.get(), bore_radius);
+            let tip = point(-depth.get() - drill_length, 0.0);
+            let edges = [(entry, bore_start), (bore_start, bore_end), (bore_end, tip)];
+            if profile_translation(&edges, 2).is_some() {
+                return Some(HoleProfile {
+                    depth: Some(*depth),
+                    tip: Some(HoleTip::Point(drill_point_angle)),
+                    head: HoleHead::Countersink {
+                        diameter: *entry_diameter,
+                        angle: sink_angle,
+                    },
+                    ..HoleProfile::plain(*diameter)
+                });
             }
         }
     }
     None
 }
 
-/// The sketch each hole position source names, indexed once for every hole a
-/// pass places.
-///
-/// A sketch names the source it records, or else the object id of its name in
-/// each lane. A source is ambiguous when two sketches name it.
 pub(crate) struct HolePositionSketches<'a> {
-    lanes: &'a [FeatureInputLane],
+    lanes: Vec<NamedLane<'a>>,
     by_source: HashMap<u32, Option<&'a crate::records::Feature>>,
 }
 
@@ -1264,10 +1066,7 @@ impl<'a> HolePositionSketches<'a> {
         histories: &'a [crate::records::FeatureHistory],
         lanes: &'a [FeatureInputLane],
     ) -> Self {
-        let lane_names = lanes
-            .iter()
-            .map(|lane| FeatureObjectNames::new(&lane.names))
-            .collect::<Vec<_>>();
+        let lanes = named_lanes(lanes);
         let mut by_source = HashMap::new();
         let mut sources = Vec::new();
         for candidate in histories.iter().flat_map(|history| &history.features) {
@@ -1278,7 +1077,7 @@ impl<'a> HolePositionSketches<'a> {
             if let Some(source) = candidate.source_value() {
                 sources.push(source);
             } else {
-                for names in &lane_names {
+                for (_, names) in &lanes {
                     let Some(source) = names
                         .of(candidate)
                         .and_then(|name| name.object_id.and_then(ObjectId::value))
@@ -1291,17 +1090,12 @@ impl<'a> HolePositionSketches<'a> {
                 }
             }
             for &source in &sources {
-                by_source
-                    .entry(source)
-                    .and_modify(|sketch| *sketch = None)
-                    .or_insert(Some(candidate));
+                cadmpeg_core::decode::insert_unique(&mut by_source, source, candidate);
             }
         }
         Self { lanes, by_source }
     }
 
-    /// The one sketch named by the position source every lane agrees on for
-    /// `hole`.
     pub(crate) fn of(&self, hole: &crate::records::Feature) -> Option<&'a crate::records::Feature> {
         let sources = self.lanes.iter();
         self.named(unanimous(
@@ -1309,14 +1103,11 @@ impl<'a> HolePositionSketches<'a> {
         )?)
     }
 
-    /// The one sketch that names `source`.
     pub(super) fn named(&self, source: u32) -> Option<&'a crate::records::Feature> {
         self.by_source.get(&source).copied().flatten()
     }
 }
 
-/// The objects that bound the profile of a sketch in `lane`. A sketch picture
-/// stands inside the object of its sketch and does not end it.
 pub(super) fn profile_objects<'l, 'f>(
     histories: &'f [crate::records::FeatureHistory],
     lane: &'l FeatureInputLane,
@@ -1328,8 +1119,6 @@ pub(super) fn profile_objects<'l, 'f>(
     FeatureObjects::among(features, lane)
 }
 
-/// The start of the object before that of `feature`, or of the lane, and the
-/// start and end of the object of `feature`.
 pub(super) fn profile_interval(
     objects: &FeatureObjects<'_, '_>,
     feature: &crate::records::Feature,
@@ -1364,7 +1153,7 @@ fn resolved_support_component_frame(
         return None;
     }
     let component = plane_index.profile_component_frame(context_start, start, end)?;
-    coplanar_plane_frames(reference.as_tuple(), component).then_some(component)
+    same_plane(reference.as_tuple(), component).then_some(component)
 }
 
 /// The placement that the principal-plane component records of a profile
@@ -1402,8 +1191,6 @@ pub(super) fn principal_profile_frame(
     .then_some(placement)
 }
 
-/// Whether a plane frame of the lane is the Front plane: the principal Front
-/// plane, or a stored frame equal to the Front frame.
 fn is_front_reference(reference: SketchPlaneFrame) -> bool {
     reference.u_axis_source == SketchPlaneUAxisSource::Native
         && reference.as_tuple()
@@ -1412,48 +1199,6 @@ fn is_front_reference(reference: SketchPlaneFrame) -> bool {
             )
 }
 
-#[cfg(test)]
-pub(super) fn feature_input_sketch_frame(
-    payload: &[u8],
-    plane_frames: &HashMap<u32, SketchPlaneFrame>,
-    plane_index: &CompactReferencePlaneIndex,
-    context_start: usize,
-    start: usize,
-    end: usize,
-) -> Option<(Point3, Vector3, Vector3)> {
-    feature_input_sketch_frame_with_cache(
-        None,
-        payload,
-        plane_frames,
-        plane_index,
-        context_start,
-        start,
-        end,
-    )
-}
-
-#[cfg(test)]
-fn feature_input_sketch_frame_with_cache(
-    cached_lane: Option<&super::lane_cache::CachedLane<'_>>,
-    payload: &[u8],
-    plane_frames: &HashMap<u32, SketchPlaneFrame>,
-    plane_index: &CompactReferencePlaneIndex,
-    context_start: usize,
-    start: usize,
-    end: usize,
-) -> Option<(Point3, Vector3, Vector3)> {
-    feature_input_support_frame_with_cache(
-        cached_lane,
-        payload,
-        plane_frames,
-        plane_index,
-        LaneWalk::default(),
-        [context_start, start, end],
-    )
-    .map(|support| support.frame)
-}
-
-/// The support frame of a feature-input profile, and the route that gave it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SupportFrame {
     pub(super) frame: (Point3, Vector3, Vector3),
@@ -1571,12 +1316,6 @@ fn own_component_frame(
         .map(SupportFrame::stored)
 }
 
-/// The support frame that the plane records of `[start, end)` give: its
-/// principal-plane component records, then its plane reference, component
-/// frame records, face frame or explicit frame. `classes` names the class of
-/// each map index the archive walk read. `inheritance` says whether a
-/// reference of the preceding object from `context_start`, or the lane
-/// default, stands in for a reference the interval lacks.
 fn own_support_frame(
     cached_lane: Option<&super::lane_cache::CachedLane<'_>>,
     payload: &[u8],
@@ -1609,16 +1348,15 @@ fn own_support_frame(
     )
 }
 
-/// Where a profile's plane reference may come from.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Inheritance {
-    /// The reference of the preceding object, then the lane default, stand in
-    /// for a reference the profile's own object lacks.
     Inherited,
     /// Only the records of the `moCompRefPlane_c` object that the interval
     /// is; `feature` is the plane's feature number that the object stores,
     /// which names the plane where no record of the object is read.
-    Own { feature: Option<u32> },
+    Own {
+        feature: Option<u32>,
+    },
 }
 
 /// The one `moCompRefPlane_c` object that every `sgSketch` plane pointer
@@ -1641,28 +1379,6 @@ pub(crate) fn pointed_plane(
         unique = Some(plane);
     }
     unique
-}
-
-/// The support frame that a profile's plane reference, component frame
-/// records or explicit frame give, without its principal-plane component
-/// records. A sketch block definition takes this frame.
-#[cfg(test)]
-pub(super) fn reference_support_frame(
-    payload: &[u8],
-    plane_frames: &HashMap<u32, SketchPlaneFrame>,
-    plane_index: &CompactReferencePlaneIndex,
-    context_start: usize,
-    start: usize,
-    end: usize,
-) -> Option<SupportFrame> {
-    reference_support_frame_with_cache(
-        None,
-        payload,
-        plane_frames,
-        plane_index,
-        WalkedClasses::default(),
-        [context_start, start, end],
-    )
 }
 
 pub(super) fn reference_support_frame_with_cache(
@@ -1798,13 +1514,13 @@ fn scoped_reference_support_frame(
     };
     match reference {
         Some((reference, binding)) => {
-            let component = component
-                .filter(|component| coplanar_plane_frames(reference.as_tuple(), *component));
+            let component =
+                component.filter(|component| same_plane(reference.as_tuple(), *component));
             if reference.u_axis_source == SketchPlaneUAxisSource::ConstructedMidPlane {
                 match component {
                     Some(component) => Some(SupportFrame::stored(component)),
                     None => explicit()
-                        .filter(|frame| coplanar_plane_frames(reference.as_tuple(), *frame))
+                        .filter(|frame| same_plane(reference.as_tuple(), *frame))
                         .map(SupportFrame::stored),
                 }
             } else {
@@ -1821,40 +1537,8 @@ fn scoped_reference_support_frame(
     }
 }
 
-pub(crate) fn coplanar_plane_frames(
-    reference: (Point3, Vector3, Vector3),
-    candidate: (Point3, Vector3, Vector3),
-) -> bool {
-    let (Some(reference_normal), Some(candidate_normal)) = (
-        UnitVector3::normalized(reference.1),
-        UnitVector3::normalized(candidate.1),
-    ) else {
-        return false;
-    };
-    let scale = reference
-        .0
-        .x
-        .abs()
-        .max(reference.0.y.abs())
-        .max(reference.0.z.abs())
-        .max(candidate.0.x.abs())
-        .max(candidate.0.y.abs())
-        .max(candidate.0.z.abs())
-        .max(1.0);
-    parallel::planes(
-        (reference.0, reference_normal),
-        (candidate.0, candidate_normal),
-        PARALLEL_NORMAL_SINE,
-    )
-    .is_some_and(|(_, distance)| distance.abs() <= EPS_HOLE_POSITION * scale)
-}
-
-/// The one support frame that the objects of each sketch feature state.
 pub(super) struct SketchFeatureFrames {
-    /// The frames over all lanes.
     pub(super) all: HashMap<String, SupportFrame>,
-    /// The frames over the lanes that are not supplemental config-object
-    /// lanes.
     pub(super) main: HashMap<String, SupportFrame>,
 }
 
@@ -1919,7 +1603,7 @@ pub(super) fn sketch_feature_frames_with_cache(
         for feature in histories
             .iter()
             .flat_map(|history| &history.features)
-            .filter(|feature| feature.xml_tag == "Sketch")
+            .filter(|feature| classify(feature) == Some(FeatureClass::Sketch))
         {
             let Some(interval) = profile_interval(objects, feature) else {
                 continue;

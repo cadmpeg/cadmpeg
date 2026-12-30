@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,7 +23,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -147,7 +153,7 @@
             ]
           },
           "ends": {
-            "end": "iges:model:vertex#D11-end",
+            "end": "iges:model:vertex#D11-start",
             "start": "iges:model:vertex#D11-start"
           },
           "id": "iges:model:edge#D11"
@@ -161,7 +167,7 @@
             ]
           },
           "ends": {
-            "end": "iges:model:vertex#D9-end",
+            "end": "iges:model:vertex#D9-start",
             "start": "iges:model:vertex#D9-start"
           },
           "id": "iges:model:edge#D9"
@@ -172,25 +178,9 @@
       "pcurves": [],
       "points": [
         {
-          "id": "iges:model:point#D11-end",
-          "position": {
-            "x": 1.0,
-            "y": 0.0,
-            "z": 0.0
-          }
-        },
-        {
           "id": "iges:model:point#D11-start",
           "position": {
             "x": 1.0,
-            "y": 0.0,
-            "z": 0.0
-          }
-        },
-        {
-          "id": "iges:model:point#D9-end",
-          "position": {
-            "x": 5.0,
             "y": 0.0,
             "z": 0.0
           }
@@ -235,16 +225,8 @@
       "surfaces": [],
       "vertices": [
         {
-          "id": "iges:model:vertex#D11-end",
-          "point": "iges:model:point#D11-end"
-        },
-        {
           "id": "iges:model:vertex#D11-start",
           "point": "iges:model:point#D11-start"
-        },
-        {
-          "id": "iges:model:vertex#D9-end",
-          "point": "iges:model:point#D9-end"
         },
         {
           "id": "iges:model:vertex#D9-start",
@@ -315,7 +297,194 @@
       "occurrences": [],
       "physical_materials": [],
       "physics_scenes": [],
-      "pmi": [],
+      "pmi": [
+        {
+          "definition": {
+            "anchor": {
+              "horizontal": "left",
+              "vertical": "baseline"
+            },
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "note"
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "at": [
+                  0.0,
+                  0.0
+                ],
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0
+                  ]
+                ],
+                "rotation": 0.0
+              }
+            },
+            "semantics": [],
+            "text": "S",
+            "text_style": {
+              "height": 1.0
+            }
+          },
+          "id": "iges:model:pmi#D1:1",
+          "native_options": {
+            "iges:box_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "leader",
+              "path": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  2.0,
+                  0.0
+                ]
+              ]
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D5",
+          "native_options": {
+            "iges:arrowhead_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 2
+              }
+            },
+            "iges:arrowhead_height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            },
+            "iges:arrowhead_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "assets": [],
+            "curves": [
+              "iges:model:curve#D3"
+            ],
+            "form": {
+              "kind": "symbol"
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D7:0",
+          "native_options": {
+            "iges:symbol_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        }
+      ],
       "point_clouds": [],
       "presentation_layers": [
         {
@@ -359,6 +528,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -819,7 +989,7 @@
             "property_links": [],
             "references": [
               {
-                "expected": "type-212-form-0",
+                "expected": "type-212-general-note",
                 "kind": "parameter",
                 "parameter_index": 1,
                 "raw_pointer": 1,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch-history binding and sketch-geometry projection decode tests.
 
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
@@ -23,7 +24,6 @@ use crate::SldprtCodec;
 
 const EPS_COORD: f64 = 1.0e-12;
 
-/// Asserts that the profile of the sweep `name` picks the one sketch `sketch`.
 #[track_caller]
 fn assert_sweep_profile_is_the_sketch(
     ir: &cadmpeg_ir::CadIr,
@@ -115,41 +115,9 @@ fn decode_projects_nested_feature_input_profile_as_a_sketch() {
         .as_ref()
         .map(cadmpeg_ir::ids::Identity::as_str)
         .is_some_and(|native| native.starts_with("sldprt:feature-input:resolved-features#")));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
-}
-
-#[test]
-fn decode_binds_profile_stream_by_feature_object_interval() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let feature = decoded
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sketch1"))
-        .expect("sketch history feature");
-    let FeatureOperation::Sketch(id) = &feature.definition.operation else {
-        panic!("bound sketch feature")
-    };
-    let sketch = decoded
-        .ir()
-        .design
-        .sketches
-        .iter()
-        .find(|sketch| &sketch.id == id)
-        .expect("feature-input sketch");
-    assert!(sketch.native_ref.is_some());
 }
 
 #[test]
@@ -475,8 +443,8 @@ fn decode_binds_unique_sketch_history_to_profile_consumers() {
         if matches!(&rib.profile.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick]
             if matches!(&pick.target, PickTarget::Sketch(id) if id == &sketch.id))))
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     let mut written = Vec::new();
     crate::test_support::plan_inherited_write(
@@ -506,7 +474,7 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
     use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#sketch");
     let sketch = Sketch {
         id: sketch_id.clone(),
         name: Some("Profile".into()),
@@ -519,10 +487,9 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
         .unwrap(),
         profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
             crate::design_read::sketches::SketchEntityUse {
-                entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
+                entity: mint::<cadmpeg_ir::design::ids::SketchEntityId>(
                     "synthetic:test:id#sketch:entity",
-                )
-                .unwrap(),
+                ),
                 reversed: false,
             },
         ]])
@@ -660,8 +627,8 @@ fn decode_binds_multiple_sketch_history_nodes_by_exact_name() {
     };
     assert_ne!(profile, path);
     assert!(bound.contains(&profile) && bound.contains(&path));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 }
 
@@ -874,7 +841,7 @@ fn a_numbered_sketch_alias_whose_own_sketch_closes_no_profile_repeats_its_base()
 
     assert_eq!(features[1].repeats.as_ref(), Some(&features[0].id));
     assert!(features[2].repeats.is_none());
-    let note = crate::history::bind::reused_contours_note(&features, &sketches)
+    let note = crate::history::bind::reused_contours_note(&features, &[], |_| false, &sketches)
         .expect("the empty alias takes every contour of its base");
     assert_eq!(
         note.code,
@@ -890,4 +857,39 @@ fn a_numbered_sketch_alias_whose_own_sketch_closes_no_profile_repeats_its_base()
         "{}",
         note.message
     );
+    let mut alias = native("native-empty", "Profile<3>");
+    alias.source_id = crate::records::FeatureSource::from_value(12);
+    let mut parent = native("native-loft", "Loft");
+    let children = cadmpeg_core::nonblank_literal!("DissectableChildren");
+    parent.properties.insert(children, "11, 12".to_owned());
+    let lofted = [crate::records::FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![alias, parent],
+    }];
+    // The extrude reads the contours that the walk states. A sweep of the alias does not.
+    let mut user = node("synthetic:test:id#user", "Boss", "native-user");
+    user.role = Role::Extrude(crate::design_read::nodes::Profile::Record(
+        "native-empty".into(),
+    ));
+    features.push(user.clone());
+    let note = |features: &[Node]| {
+        crate::history::bind::reused_contours_note(features, &lofted, |_| true, &sketches)
+    };
+    assert_eq!(note(&features), None);
+    // A loft that lists the alias among its children takes every contour.
+    let mut loft = node("synthetic:test:id#loft", "Loft", "native-loft");
+    loft.role = Role::Other;
+    features.push(loft);
+    assert!(note(&features).is_some());
+    features.pop();
+    user.role = Role::Sweep {
+        profile: crate::design_read::nodes::Profile::Record("native-empty".into()),
+        path: true,
+    };
+    features.push(user);
+    assert!(note(&features).is_some());
 }

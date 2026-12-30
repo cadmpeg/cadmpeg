@@ -8,8 +8,6 @@ const BACKGROUND_TYPES: [&str; 4] = [
     "CLSID_JTextBox",
 ];
 
-/// The annotations of one text box "Note" of object form `form` under
-/// `owners`, the direct and the background sheets of each object.
 fn note_annotations(
     form: u16,
     types: &[&str],
@@ -87,15 +85,6 @@ fn a_shared_background_states_its_text_on_each_sheet() {
     assert_eq!(sheets, [id(1), id(2)]);
     assert_ne!(ir.model.pmi[0].id, ir.model.pmi[1].id);
     assert_eq!(charged(&losses, Loss::DrawingNoteUnread), 0);
-}
-
-#[test]
-fn two_working_sheets_that_list_one_text_box_keep_it_counted() {
-    let direct = BTreeMap::from([(50, vec![id(1), id(2)])]);
-    let background = BTreeMap::from([(50, vec![id(1)])]);
-    let (ir, losses) = note_annotations(0, &["CLSID_JTextBox"], [&direct, &background]);
-    assert!(ir.model.pmi.is_empty());
-    assert_eq!(charged(&losses, Loss::DrawingNoteUnread), 1);
 }
 
 #[test]

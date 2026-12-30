@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,7 +23,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -57,6 +63,7 @@
       "presentation_layers": [],
       "product_definitions": [],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -166,10 +173,8 @@
       "exactness": {},
       "provenance": {}
     },
-    "codec_digests": {
-      "solidcraft_document_local_sha256": "692c51ad976d56b5210ba2aa9611aa49628aeb057f4baa1ed3c4361a39c96263"
-    },
-    "content_digest": "bbf8ce57acf7293f06c592e35a65213351483ce1d1c644f334642749b1a5aeaa",
+    "codec_digests": {},
+    "content_digest": "4cfcaba3dd2746e29eee4458588dd07deff297477071b5655a2adc99994d6550",
     "decode_digest": "c5bd7ce7d0e54bab9f82d7a643ac5124a9f78bb01881e46659d8b9e752356786",
     "file_digests": {},
     "retained_records": {
@@ -189,7 +194,10 @@
         },
         "offset": 0,
         "stream": "",
-        "untyped": []
+        "untyped": [
+          "model",
+          "design"
+        ]
       },
       "solidcraft:native:source-image#0": {
         "bytes": {
@@ -201,6 +209,9 @@
         "untyped": []
       }
     },
-    "unrepresented": []
+    "unrepresented": [
+      "model",
+      "design"
+    ]
   }
 }

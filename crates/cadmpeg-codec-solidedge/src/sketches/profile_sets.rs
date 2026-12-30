@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::current_members::TRAILING_LIST_MARKER;
-use super::{read_u32_list, PROFILE_CLASS, WORD};
+use super::{PROFILE_CLASS, WORD};
 use cadmpeg_ir::design::construction::FrameValue;
 
 use crate::layout::profile_set;
@@ -15,16 +15,12 @@ use crate::psm::{Cluster, Object, TypeTable};
 /// The class name of a profile set object (§5.1).
 pub(super) const PROFILE_SET_CLASS: &str = "CLSID_JProfileSet";
 
-/// One parsed profile set: its object identifier and its member profiles in
-/// stored order (first list, then second list).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ProfileSet {
     pub(super) id: u32,
     pub(super) profiles: Vec<u32>,
 }
 
-/// Index mapping each `CLSID_JProfile` identifier to its single owning
-/// [`ProfileSet`], storing each set once so indexing uses linear memory.
 #[derive(Debug, Default)]
 pub(super) struct ProfileSets {
     sets: Vec<ProfileSet>,
@@ -55,8 +51,9 @@ pub(super) fn parse(
     {
         return None;
     }
-    let (mut profiles, after_first) = read_u32_list(bytes, profile_set::FIRST_COUNT)?;
-    let (second, after_second) = read_u32_list(bytes, after_first)?;
+    let (mut profiles, after_first) =
+        crate::counted_words::<Vec<_>>(bytes, profile_set::FIRST_COUNT)?;
+    let (second, after_second) = crate::counted_words::<Vec<_>>(bytes, after_first)?;
     profiles.extend(second);
     let after = bytes.get(after_second..)?;
     let trailer = if after.get(..WORD) == Some(&[0, 0, 0, 0]) {
@@ -125,7 +122,6 @@ pub(super) fn index(cluster: &Cluster<'_>, types: &TypeTable) -> ProfileSets {
     out
 }
 
-/// Whether all frames in `frames` are equal to the first frame.
 pub(super) fn all_frames_equal(frames: &[&FrameValue]) -> bool {
     let Some((&first, rest)) = frames.split_first() else {
         return false;

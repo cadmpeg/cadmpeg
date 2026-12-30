@@ -1,27 +1,167 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design segment metadata and the ordered feature timeline.
 
-use crate::bytes::lp_utf16_bounded;
-use cadmpeg_core::container::{ContainerEntry, ContainerRole};
+use cadmpeg_core::container::ContainerRole;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
-use crate::history_records::fast_map::FastMap;
+use crate::metastream::RegisteredTypes;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_ir::identity_hash::IdentityHasher;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
-/// Type GUID and record version keyed by Design entity id, using a fast
-/// integer hasher.
-pub(crate) type StreamTypes<'a> = HashMap<u64, (&'a str, u32), cadmpeg_ir::index::FastBuildHasher>;
+type CachedStreamTypesMap = HashMap<u64, (usize, u32), cadmpeg_ir::identity_hash::FastBuildHasher>;
+
+#[derive(Clone, Debug)]
+pub(crate) enum StreamTypes<'a> {
+    Owned(HashMap<u64, (&'a str, u32), cadmpeg_ir::identity_hash::FastBuildHasher>),
+    Cached {
+        types: &'a [SegmentType],
+        by_entity: Arc<CachedStreamTypesMap>,
+    },
+}
+
+impl<'a> StreamTypes<'a> {
+    /// The type of each entity that only one of `rows` registers.
+    pub(crate) fn of(rows: impl IntoIterator<Item = &'a SegmentTypeData>) -> Self {
+        crate::metastream::sole_types(rows)
+            .into_iter()
+            .map(|(entity, row)| (entity, (row.type_guid.as_str(), row.version)))
+            .collect()
+    }
+}
+
+impl Default for StreamTypes<'_> {
+    #[inline]
+    fn default() -> Self {
+        Self::Owned(HashMap::default())
+    }
+}
+
+impl<'a> FromIterator<(u64, (&'a str, u32))> for StreamTypes<'a> {
+    fn from_iter<T: IntoIterator<Item = (u64, (&'a str, u32))>>(iter: T) -> Self {
+        Self::Owned(iter.into_iter().collect())
+    }
+}
+
+impl<'a> StreamTypes<'a> {
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        match self {
+            Self::Owned(map) => map.is_empty(),
+            Self::Cached { by_entity, .. } => by_entity.is_empty(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn contains_key(&self, key: impl std::borrow::Borrow<u64>) -> bool {
+        let key = key.borrow();
+        match self {
+            Self::Owned(map) => map.contains_key(key),
+            Self::Cached { by_entity, .. } => by_entity.contains_key(key),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, key: impl std::borrow::Borrow<u64>) -> Option<(&'a str, u32)> {
+        let key = key.borrow();
+        match self {
+            Self::Owned(map) => map.get(key).copied(),
+            Self::Cached { types, by_entity } => {
+                let &(ord, version) = by_entity.get(key)?;
+                Some((types.get(ord)?.type_guid.as_str(), version))
+            }
+        }
+    }
+
+    /// Whether a reference to `target` can state `inline`. A target without a
+    /// sole registered type admits every inline type.
+    pub(crate) fn admits_inline(&self, target: u64, inline: Option<&str>) -> bool {
+        inline
+            .zip(self.get(target))
+            .is_none_or(|(inline, (registered, _))| inline.eq_ignore_ascii_case(registered))
+    }
+
+    pub(crate) fn iter(&self) -> StreamTypesIter<'_, 'a> {
+        match self {
+            Self::Owned(map) => StreamTypesIter::Owned(map.iter()),
+            Self::Cached { types, by_entity } => StreamTypesIter::Cached {
+                types,
+                iter: by_entity.iter(),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+impl<'a> StreamTypes<'a> {
+    pub(crate) fn insert(&mut self, key: u64, value: (&'a str, u32)) -> Option<(&'a str, u32)> {
+        match self {
+            Self::Owned(map) => map.insert(key, value),
+            Self::Cached { .. } => panic!("cached StreamTypes take no new entity"),
+        }
+    }
+}
+
+#[cfg(test)]
+impl<'a> std::ops::Index<&u64> for StreamTypes<'a> {
+    type Output = (&'a str, u32);
+
+    fn index(&self, key: &u64) -> &Self::Output {
+        match self {
+            Self::Owned(map) => &map[key],
+            Self::Cached { .. } => panic!("indexing cached StreamTypes is not supported in tests"),
+        }
+    }
+}
+
+pub(crate) enum StreamTypesIter<'m, 'a> {
+    Owned(std::collections::hash_map::Iter<'m, u64, (&'a str, u32)>),
+    Cached {
+        types: &'a [SegmentType],
+        iter: std::collections::hash_map::Iter<'m, u64, (usize, u32)>,
+    },
+}
+
+impl<'m, 'a> IntoIterator for &'m StreamTypes<'a> {
+    type Item = (u64, (&'a str, u32));
+    type IntoIter = StreamTypesIter<'m, 'a>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a> Iterator for StreamTypesIter<'_, 'a> {
+    type Item = (u64, (&'a str, u32));
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Owned(iter) => iter.next().map(|(&k, &v)| (k, v)),
+            Self::Cached { types, iter } => iter.find_map(|(&k, &(ord, version))| {
+                Some((k, (types.get(ord)?.type_guid.as_str(), version)))
+            }),
+        }
+    }
+}
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::{take_reference, Reference};
 use crate::container::ContainerScan;
-use crate::design::decode::sampled_fingerprint;
 use crate::design::decode::text::design_record_id;
-use crate::ids::native_stream;
-use crate::records::{
+use crate::design::decode::SliceCache;
+use crate::loss::named_records::NamedRecords;
+use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::{take_reference, Reference};
+use cadmpeg_f3d_native::ids::{meta_stream_name, meta_stream_pairs_entry, native_stream};
+use cadmpeg_f3d_native::records::{
     entity_header::{DesignFeatureTimeline, SegmentType, SegmentTypeData, DESIGN_MODULE_FUSION},
     recipes::DesignComponentNamingSpace,
 };
@@ -29,64 +169,41 @@ use crate::records::{
 const COMPONENT_MODULE: &str = "Component";
 const COMPONENT_NAMING_SPACE_BASE_TYPE_GUID: &str = "21F379C8-CAFD-4985-B461-767673A4C502";
 const COMPONENT_UUID_RESERVED_LENGTHS: [usize; 2] = [2, 3];
-/// Type of the entity a linked component binding names between the
-/// component reference and its context UUID.
 const COMPONENT_BINDING_LINK_TYPE_GUID: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
-/// Zero bytes after each reference of a linked component binding.
 const COMPONENT_BINDING_LINK_RESERVED_LEN: usize = 2;
 
-/// Stable Design type identity of the record that owns the ordered feature
-/// scope list.
 pub(crate) const FEATURE_TIMELINE_TYPE_GUID: &str = "2F4C1849-1A5A-4F6C-A086-8DD445CBF94B";
 pub(crate) const FEATURE_TIMELINE_BASE_TYPE_GUID: &str = "98542EB9-A4F2-4137-A808-DBB5B3CD6159";
 pub(crate) const FEATURE_TIMELINE_TYPE_VERSIONS: [u32; 2] = [2, 3];
 
-/// Whether a type-table row has the exact registration metadata of a supported
-/// feature-timeline frame.
+pub(crate) fn has_module_and_base(
+    design_type: &SegmentTypeData,
+    module: &str,
+    base_type_guid: &str,
+) -> bool {
+    design_type.module == module && design_type.has_base(base_type_guid)
+}
+
 pub(crate) fn is_supported_feature_timeline_type(design_type: &SegmentTypeData) -> bool {
     FEATURE_TIMELINE_TYPE_VERSIONS.contains(&design_type.version)
-        && design_type.module == DESIGN_MODULE_FUSION
-        && design_type
-            .base_type_guid
-            .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
-            .is_some_and(|base| base.eq_ignore_ascii_case(FEATURE_TIMELINE_BASE_TYPE_GUID))
-}
-
-struct MetaStreamEntry<'a> {
-    entry: &'a ContainerEntry,
-    prefix: &'a str,
-}
-
-impl<'a> MetaStreamEntry<'a> {
-    fn from_design_entry(scan: &ContainerScan, entry: &'a ContainerEntry) -> Option<Self> {
-        if !scan.is_design_stream(entry, ContainerRole::Metastream) {
-            return None;
-        }
-        Some(Self {
-            entry,
-            prefix: entry.name.strip_suffix("MetaStream.dat")?,
-        })
-    }
+        && has_module_and_base(
+            design_type,
+            DESIGN_MODULE_FUSION,
+            FEATURE_TIMELINE_BASE_TYPE_GUID,
+        )
 }
 
 fn paired_bulk_entry_name<'a>(
     scan: &'a ContainerScan<'_>,
-    prefix: &str,
+    meta: &str,
 ) -> Result<&'a str, CodecError> {
-    if let Some(entry) = scan
-        .entries
-        .iter()
-        .find(|entry| entry.name.strip_prefix(prefix) == Some("BulkStream.dat"))
-    {
-        return Ok(&entry.name);
-    }
-    Err(CodecError::malformed(format_args!(
-        "entry {prefix}BulkStream.dat not found"
-    )))
+    scan.paired_bulk(meta)
+        .map(|entry| entry.name.as_str())
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!("entry {meta} has no BulkStream.dat beside it"))
+        })
 }
 
-/// Decode Design type tables and the flat-pattern table needed by settings.
 pub(crate) fn decode_types(scan: &ContainerScan) -> Result<Vec<SegmentType>, CodecError> {
     let mut out = Vec::new();
     for entry in scan.entries.iter().filter(|entry| {
@@ -106,7 +223,6 @@ pub(crate) fn decode_types(scan: &ContainerScan) -> Result<Vec<SegmentType>, Cod
     Ok(out)
 }
 
-/// The header offset and record index of the indexed record holding `at`.
 fn enclosing_record(headers: &[(usize, u32)], at: usize) -> Option<(usize, u32)> {
     headers
         .get(
@@ -117,22 +233,24 @@ fn enclosing_record(headers: &[(usize, u32)], at: usize) -> Option<(usize, u32)>
         .copied()
 }
 
-/// One component's context bindings, each with the indexed record holding it.
 type ComponentBindings = HashMap<u64, Vec<(DesignComponentNamingSpace, Option<(usize, u32)>)>>;
 
-/// Where a binding starts: its marker offset and the indexed record holding it.
 #[derive(Clone, Copy)]
 struct BindingSite {
     marker: usize,
     record: Option<(usize, u32)>,
 }
 
+fn component_name(bulk_name: &str, entity: u64) -> String {
+    format!("component {entity} of {bulk_name}")
+}
+
 fn insert_component_naming_space(
-    state: (&mut ComponentBindings, &mut usize),
+    state: (&mut ComponentBindings, &mut NamedRecords),
     bulk_name: &str,
     site: BindingSite,
     component_record_index: u64,
-    context_uuid: crate::records::mesh::DesignRelaxedGuidText,
+    context_uuid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
     context_uuid_offset: usize,
     name: Option<(String, usize)>,
 ) -> Result<(), CodecError> {
@@ -152,8 +270,6 @@ fn insert_component_naming_space(
         .iter_mut()
         .find(|(existing, _)| existing.context_uuid == context_uuid)
     {
-        // A named hit is the binding in the definition record, so its site
-        // replaces the unnamed hit's.
         if existing.name.is_none() && name.is_some() {
             existing.name = name.map(|(name, _)| name);
             existing.name_offset = name_offset;
@@ -166,13 +282,15 @@ fn insert_component_naming_space(
         return Ok(());
     }
     if name.is_some() {
-        *reference_contexts += bindings
+        for _ in bindings
             .iter()
             .filter(|(binding, _)| binding.name.is_none())
-            .count();
+        {
+            reference_contexts.push(&component_name(bulk_name, component_record_index));
+        }
         bindings.retain(|(binding, _)| binding.name.is_some());
     } else if bindings.iter().any(|(binding, _)| binding.name.is_some()) {
-        *reference_contexts += 1;
+        reference_contexts.push(&component_name(bulk_name, component_record_index));
         return Ok(());
     }
     let new_name = name.as_ref().map(|(name, _)| name);
@@ -234,17 +352,10 @@ fn component_name_after_context_uuid(bytes: &[u8], uuid_offset: usize) -> Option
 fn typed_component_context_uuid(bytes: &[u8], after_reference: usize) -> Option<(String, usize)> {
     [after_reference, after_reference.checked_add(1)?]
         .into_iter()
-        .filter(|&at| {
-            bytes
-                .get(after_reference..at)
-                .is_some_and(|reserved| reserved.iter().all(|byte| *byte == 0))
-        })
+        .filter(|&at| zeros_in(bytes, after_reference..at))
         .find_map(|at| Some((lp_utf16_bounded(bytes, at, 36..=36)?.0, at)))
 }
 
-/// The entities a linked component binding can name between its component
-/// reference and its context UUID: an entity registered to the link type, or
-/// an entity the Design stream registers to no type and indexes no record for.
 struct LinkEntities {
     linked: HashSet<u64>,
     registered: HashSet<u64>,
@@ -264,13 +375,16 @@ fn linked_component_binding(
     marker: usize,
     component_entities: &HashSet<u64>,
     link_entities: &LinkEntities,
-) -> Option<(u64, crate::records::mesh::DesignRelaxedGuidText, usize)> {
+) -> Option<(
+    u64,
+    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+    usize,
+)> {
     let reference_len = 1 + 8 + COMPONENT_BINDING_LINK_RESERVED_LEN;
     let reference = |at: usize, target: &dyn Fn(u64) -> bool| {
         let entity = View::u64_le_at(bytes, at.checked_add(1)?)?;
-        let reserved = bytes.get(at.checked_add(9)?..at.checked_add(reference_len)?)?;
-        (bytes.get(at) == Some(&1) && target(entity) && reserved.iter().all(|byte| *byte == 0))
-            .then_some(entity)
+        let reserved = at.checked_add(9)?..at.checked_add(reference_len)?;
+        (bytes.get(at) == Some(&1) && target(entity) && zeros_in(bytes, reserved)).then_some(entity)
     };
     if marker > 0 && bytes.get(marker - 1) == Some(&1) {
         return None;
@@ -280,33 +394,26 @@ fn linked_component_binding(
     reference(link, &|entity| link_entities.admits(entity))?;
     let uuid_offset = link.checked_add(reference_len)?;
     let (context_uuid, _) = lp_utf16_bounded(bytes, uuid_offset, 36..=36)?;
-    let context_uuid = crate::records::mesh::DesignRelaxedGuidText::try_from(context_uuid).ok()?;
+    let context_uuid =
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(context_uuid).ok()?;
     Some((component_record_index, context_uuid, uuid_offset))
 }
 
-/// Component naming spaces decoded from one document, with the count of
-/// registered component entities that bind no context UUID in this document.
-/// A component registered locally whose binding lives in another document
-/// stays unbound; its occurrences stay unplaced downstream.
 #[derive(Debug)]
 pub(crate) struct DecodedComponentNamingSpaces {
     pub(crate) spaces: Vec<DesignComponentNamingSpace>,
-    pub(crate) unbound: usize,
-    pub(crate) reference_contexts: usize,
+    pub(crate) unbound: NamedRecords,
+    pub(crate) reference_contexts: NamedRecords,
 }
 
-/// Return whether a type-table row registers component naming-space entities.
 fn is_component_naming_space_type(design_type: &SegmentTypeData) -> bool {
-    design_type.module == COMPONENT_MODULE
-        && design_type
-            .base_type_guid
-            .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
-            .is_some_and(|base| base.eq_ignore_ascii_case(COMPONENT_NAMING_SPACE_BASE_TYPE_GUID))
+    has_module_and_base(
+        design_type,
+        COMPONENT_MODULE,
+        COMPONENT_NAMING_SPACE_BASE_TYPE_GUID,
+    )
 }
 
-/// Whether the Design stream `stream` registers a component naming space other
-/// than that of `component`, bound or not.
 pub(crate) fn registers_other_component(
     types: &[SegmentType],
     stream: &str,
@@ -315,23 +422,25 @@ pub(crate) fn registers_other_component(
     registered_components(types, stream).any(|entity| entity != component)
 }
 
-/// Whether the Design stream `stream` registers more than one component naming
-/// space, bound or not.
 pub(crate) fn registers_several_components(types: &[SegmentType], stream: &str) -> bool {
     registered_components(types, stream)
         .next()
         .is_some_and(|first| registers_other_component(types, stream, first))
 }
 
-/// The root entity of each component naming space that the Design stream
-/// `stream` registers.
+/// Whether the type table registers exactly one component in `stream`.
+pub(crate) fn registers_one_component(types: &[SegmentType], stream: &str) -> bool {
+    let mut components = registered_components(types, stream);
+    components
+        .next()
+        .is_some_and(|first| components.all(|entity| entity == first))
+}
+
 fn registered_components<'a>(
     types: &'a [SegmentType],
     stream: &str,
 ) -> impl Iterator<Item = u64> + 'a {
-    stream
-        .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
+    cadmpeg_f3d_native::ids::stream_entry_name(stream)
         .into_iter()
         .flat_map(move |entry| {
             types
@@ -339,26 +448,32 @@ fn registered_components<'a>(
                 .filter(|design_type| is_component_naming_space_type(design_type))
                 .filter(move |design_type| {
                     native_stream(design_type.id())
-                        .is_some_and(|scope| meta_scope_matches_bulk(scope, &entry))
+                        .is_some_and(|scope| meta_stream_pairs_entry(scope, &entry))
                 })
         })
         .flat_map(|design_type| design_type.entities.values().copied())
 }
 
-/// Decode each component entity's UUID-bound local naming space.
+// Every untyped, linked, and typed inline-GUID component binding carries a u32
+// length of 36 (`[36, 0, 0, 0]`): either the 36-char UTF-16 context UUID or the
+// 36-byte ASCII inline type GUID.
+static LEN36_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&[36, 0, 0, 0]));
+
 pub(crate) fn decode_component_naming_spaces(
     scan: &ContainerScan,
 ) -> Result<DecodedComponentNamingSpaces, CodecError> {
     let mut out = Vec::new();
-    let mut unbound = 0;
-    let mut reference_contexts = 0;
+    let mut unbound = NamedRecords::default();
+    let mut reference_contexts = NamedRecords::default();
     for meta_entry in scan
         .entries
         .iter()
-        .filter_map(|entry| MetaStreamEntry::from_design_entry(scan, entry))
+        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Metastream))
     {
-        let meta = scan.parsed_metastream(&meta_entry.entry.name)?;
+        let meta = scan.parsed_metastream(&meta_entry.name)?;
         let mut component_entities = HashSet::new();
+        let mut component_type_guids = FastMap::<u64, Vec<&str>>::default();
         for design_type in meta
             .types
             .iter()
@@ -366,21 +481,22 @@ pub(crate) fn decode_component_naming_spaces(
         {
             for &entity_id in design_type.entities.values() {
                 component_entities.insert(entity_id);
+                component_type_guids
+                    .entry(entity_id)
+                    .or_default()
+                    .push(design_type.type_guid.as_str());
             }
         }
         if component_entities.is_empty() {
             continue;
         }
-        let bulk_name = paired_bulk_entry_name(scan, meta_entry.prefix)?;
+        let bulk_name = paired_bulk_entry_name(scan, &meta_entry.name)?;
         let bytes = scan.entry_bytes(bulk_name)?;
         let headers = crate::metastream::indexed_record_offsets(bytes)
             .map(|header| (header.offset, header.record_index))
             .collect::<Vec<_>>();
         let mut by_component = ComponentBindings::new();
-        // Every untyped, linked, and typed inline-GUID component binding
-        // carries a u32 length of 36 (`[36, 0, 0, 0]`): either the 36-char
-        // UTF-16 context UUID or the 36-byte ASCII inline type GUID.
-        let len36_offsets: Vec<usize> = memchr::memmem::find_iter(bytes, &[36, 0, 0, 0]).collect();
+        let len36_offsets: Vec<usize> = LEN36_FINDER.find_iter(bytes).collect();
         for reserved_len in COMPONENT_UUID_RESERVED_LENGTHS {
             let prefix_len = 1 + 8 + reserved_len;
             for &uuid_offset in &len36_offsets {
@@ -389,7 +505,7 @@ pub(crate) fn decode_component_naming_spaces(
                 };
                 if bytes[marker] != 1
                     || (marker > 0 && bytes[marker - 1] == 1)
-                    || !bytes[marker + 9..uuid_offset].iter().all(|byte| *byte == 0)
+                    || !zeros_in(bytes, marker + 9..uuid_offset)
                 {
                     continue;
                 }
@@ -403,7 +519,9 @@ pub(crate) fn decode_component_naming_spaces(
                     continue;
                 };
                 let Ok(context_uuid) =
-                    crate::records::mesh::DesignRelaxedGuidText::try_from(context_uuid)
+                    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                        context_uuid,
+                    )
                 else {
                     continue;
                 };
@@ -427,10 +545,7 @@ pub(crate) fn decode_component_naming_spaces(
                 .iter()
                 .filter(|design_type| {
                     design_type.module == DESIGN_MODULE_FUSION
-                        && design_type
-                            .type_guid
-                            .as_str()
-                            .eq_ignore_ascii_case(COMPONENT_BINDING_LINK_TYPE_GUID)
+                        && design_type.is_type(COMPONENT_BINDING_LINK_TYPE_GUID)
                 })
                 .flat_map(|design_type| design_type.entities.values().copied())
                 .collect(),
@@ -483,24 +598,13 @@ pub(crate) fn decode_component_naming_spaces(
             let Some((component_record_index, Some(inline_type_guid))) = reference.local() else {
                 continue;
             };
-            if !meta.types.iter().any(|design_type| {
-                design_type.module == COMPONENT_MODULE
-                    && design_type
-                        .base_type_guid
-                        .value()
-                        .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
-                        .is_some_and(|base| {
-                            base.eq_ignore_ascii_case(COMPONENT_NAMING_SPACE_BASE_TYPE_GUID)
-                        })
-                    && design_type
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(inline_type_guid)
-                    && design_type
-                        .entities
-                        .values()
-                        .any(|registered| *registered == component_record_index)
-            }) {
+            let Some(guids) = component_type_guids.get(&component_record_index) else {
+                continue;
+            };
+            if !guids
+                .iter()
+                .any(|guid| guid.eq_ignore_ascii_case(inline_type_guid))
+            {
                 continue;
             }
             let Some((context_uuid, uuid_offset)) =
@@ -509,7 +613,7 @@ pub(crate) fn decode_component_naming_spaces(
                 continue;
             };
             let Ok(context_uuid) =
-                crate::records::mesh::DesignRelaxedGuidText::try_from(context_uuid)
+                cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(context_uuid)
             else {
                 continue;
             };
@@ -526,10 +630,13 @@ pub(crate) fn decode_component_naming_spaces(
                 component_name_after_context_uuid(bytes, uuid_offset),
             )?;
         }
-        unbound += component_entities
+        let missing = component_entities
             .iter()
             .filter(|entity| !by_component.contains_key(entity))
-            .count();
+            .collect::<std::collections::BTreeSet<_>>();
+        for entity in missing {
+            unbound.push(&component_name(bulk_name, *entity));
+        }
         out.extend(by_component.into_values().flatten().map(|(space, _)| space));
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -540,39 +647,26 @@ pub(crate) fn decode_component_naming_spaces(
     })
 }
 
-/// Parse the `MetaStream` paired with one Design `BulkStream`.
 pub(crate) fn metadata_for_bulk_stream(
     scan: &ContainerScan,
     bulk_entry_name: &str,
 ) -> Result<Option<std::sync::Arc<crate::metastream::MetaStream>>, CodecError> {
-    let prefix = bulk_entry_name
-        .strip_suffix("BulkStream.dat")
+    let meta_name = meta_stream_name(bulk_entry_name)
         .ok_or_else(|| CodecError::Malformed("Design stream has no BulkStream suffix".into()))?;
-    let meta_name = format!("{prefix}MetaStream.dat");
-    if scan.has_entry(&meta_name) {
-        return scan.parsed_metastream(&meta_name).map(Some);
-    }
-    let Some(meta_entry) = scan.entries.iter().find(|entry| entry.name == meta_name) else {
+    if !scan.has_entry(&meta_name) && scan.paired_meta(bulk_entry_name).is_none() {
         return Ok(None);
-    };
-    scan.parsed_metastream(&meta_entry.name).map(Some)
+    }
+    scan.parsed_metastream(&meta_name).map(Some)
 }
 
-/// The type GUID of `AssetSettings`.
 pub(crate) const ASSET_SETTINGS_TYPE_GUID: &str = "23FD63FB-4EBE-4c85-A42B-5D9809AA3499";
 
-/// Where the type table of a stream registers `AssetSettings`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AssetSettingsRegistration {
-    /// The one type-table row of `AssetSettings` registers one record.
     Record(u32),
-    /// The stream has no type table, or no row of `AssetSettings` that
-    /// registers one record.
     Unregistered,
 }
 
-/// The registration of `AssetSettings` in the `MetaStream` paired with the
-/// design `BulkStream` `bulk_entry_name`.
 pub(crate) fn asset_settings_registration(
     scan: &ContainerScan,
     bulk_entry_name: &str,
@@ -583,15 +677,13 @@ pub(crate) fn asset_settings_registration(
     }
 }
 
-/// The registration of `AssetSettings` in the type table of `meta`.
 pub(crate) fn registered_asset_settings(
     meta: &crate::metastream::MetaStream,
 ) -> AssetSettingsRegistration {
-    let mut rows = meta.types.iter().filter(|row| {
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(ASSET_SETTINGS_TYPE_GUID)
-    });
+    let mut rows = meta
+        .types
+        .iter()
+        .filter(|row| row.is_type(ASSET_SETTINGS_TYPE_GUID));
     match (rows.next(), rows.next()) {
         (Some(row), None) => row
             .entities
@@ -605,15 +697,11 @@ pub(crate) fn registered_asset_settings(
     }
 }
 
-/// One live Design record selected by the primary index and resolved through
-/// its segment-local class tag.
 #[derive(Clone)]
 pub(crate) struct DesignPrimaryFrame<'a> {
     pub(crate) entity_id: u64,
-    pub(super) class_tag: crate::records::references::DesignClassTag,
+    pub(super) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     pub(super) start: usize,
-    /// End of the primary class-member sequence: the secondary nested header,
-    /// or `end` when the record has none.
     pub(super) member_end: usize,
     pub(super) end: usize,
     pub(crate) design_type: &'a SegmentTypeData,
@@ -624,7 +712,7 @@ pub(super) fn record_header_class_tag(
     at: usize,
     end: usize,
     expected_entity_id: u64,
-) -> Option<crate::records::references::DesignClassTag> {
+) -> Option<cadmpeg_f3d_native::records::references::DesignClassTag> {
     let class_tag = crate::metastream::indexed_header_tag(bytes, at, end, expected_entity_id)?;
     crate::design::decode::text::class_tag_from_view(class_tag).ok()
 }
@@ -632,11 +720,52 @@ pub(super) fn record_header_class_tag(
 #[derive(Clone)]
 pub(crate) struct CachedDesignPrimaryFrame {
     pub(crate) entity_id: u64,
-    pub(crate) class_tag: crate::records::references::DesignClassTag,
+    pub(crate) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     pub(crate) start: usize,
     pub(crate) member_end: usize,
     pub(crate) end: usize,
     pub(crate) type_ordinal: usize,
+}
+
+pub(crate) fn for_each_registered_stream(
+    scan: &ContainerScan<'_>,
+    type_guid: &str,
+    mut visit: impl FnMut(
+        &Arc<crate::metastream::MetaStream>,
+        &str,
+        View<'_>,
+        std::collections::HashMap<u64, crate::metastream::PrimaryRecordFrame>,
+    ) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    for entry in &scan.entries {
+        if !cadmpeg_f3d_native::ids::is_meta_stream(&entry.name) {
+            continue;
+        }
+        let Some(meta_view) = scan.entry_view(&entry.name) else {
+            continue;
+        };
+        if !meta_view
+            .window()
+            .windows(type_guid.len())
+            .any(|bytes| bytes.eq_ignore_ascii_case(type_guid.as_bytes()))
+        {
+            continue;
+        }
+        let meta = scan.parsed_metastream(&entry.name)?;
+        let Some((bulk_name, root)) = scan
+            .paired_bulk(&entry.name)
+            .and_then(|bulk| Some((bulk.name.as_str(), scan.entry_view(&bulk.name)?)))
+        else {
+            continue;
+        };
+        let frames = crate::metastream::primary_record_frames(&meta, root.remaining())?;
+        let by_entity = frames
+            .into_iter()
+            .map(|frame| (frame.entity_id, frame))
+            .collect();
+        visit(&meta, bulk_name, root, by_entity)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn collect_cached_design_primary_frames(
@@ -644,21 +773,39 @@ pub(crate) fn collect_cached_design_primary_frames(
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<CachedDesignPrimaryFrame>, CodecError> {
     collect_design_primary_frames_with_cache(bytes, meta, "", &mut Vec::new())
-        .map(|(_, cached)| cached)
 }
 
-/// Resolve every live sibling record from the primary index. The primary
-/// header must repeat the indexed entity ID and select a type-table row that
-/// registers that entity. A secondary entry supplies the exact end of the
-/// primary class-member sequence and must point to a nested header for the same
-/// entity.
-/// The prerequisite pass reports unread bounded headers once.
+fn materialize_primary_frames<'a>(
+    cached: &[CachedDesignPrimaryFrame],
+    meta: &'a crate::metastream::MetaStream,
+) -> Result<Vec<DesignPrimaryFrame<'a>>, CodecError> {
+    cached
+        .iter()
+        .map(|entry| {
+            let design_type = meta.types.get(entry.type_ordinal).ok_or_else(|| {
+                CodecError::Malformed(
+                    "F3D cached primary frame type ordinal is outside MetaStream".into(),
+                )
+            })?;
+            Ok(DesignPrimaryFrame {
+                entity_id: entry.entity_id,
+                class_tag: entry.class_tag.clone(),
+                start: entry.start,
+                member_end: entry.member_end,
+                end: entry.end,
+                design_type,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
 pub(super) fn design_primary_frames<'a>(
     bytes: &[u8],
     meta: &'a crate::metastream::MetaStream,
 ) -> Result<Vec<DesignPrimaryFrame<'a>>, CodecError> {
-    collect_design_primary_frames_with_cache(bytes, meta, "", &mut Vec::new())
-        .map(|(frames, _)| frames)
+    let cached = collect_cached_design_primary_frames(bytes, meta)?;
+    materialize_primary_frames(&cached, meta)
 }
 
 pub(super) fn scan_cached_primary_frames(
@@ -682,44 +829,18 @@ pub(super) fn scan_design_primary_frames<'a>(
     let Some(cached) = scan_cached_primary_frames(scan, bulk_entry_name)? else {
         return Ok(Vec::new());
     };
-    cached
-        .iter()
-        .map(|entry| {
-            let design_type = meta.types.get(entry.type_ordinal).ok_or_else(|| {
-                CodecError::Malformed(
-                    "F3D cached primary frame type ordinal is outside MetaStream".into(),
-                )
-            })?;
-            Ok(DesignPrimaryFrame {
-                entity_id: entry.entity_id,
-                class_tag: entry.class_tag.clone(),
-                start: entry.start,
-                member_end: entry.member_end,
-                end: entry.end,
-                design_type,
-            })
-        })
-        .collect()
+    materialize_primary_frames(&cached, meta)
 }
 
-/// Resolve the frames as `design_primary_frames` does, and give up each frame
-/// whose header is unread. A caller that discards `given_up` leaves the
-/// give-up to the prerequisite pass, which gives up each frame once.
-fn collect_design_primary_frames_with_cache<'a>(
+fn collect_design_primary_frames_with_cache(
     bytes: &[u8],
-    meta: &'a crate::metastream::MetaStream,
+    meta: &crate::metastream::MetaStream,
     stream: &str,
     given_up: &mut Vec<super::record::GivenUpFrame>,
-) -> Result<(Vec<DesignPrimaryFrame<'a>>, Vec<CachedDesignPrimaryFrame>), CodecError> {
+) -> Result<Vec<CachedDesignPrimaryFrame>, CodecError> {
     let indexed = crate::metastream::primary_record_frames(meta, bytes.len())?;
-    let mut registered_entities = HashSet::new();
-    for (ordinal, design_type) in meta.types.iter().enumerate() {
-        for &entity_id in design_type.entities.values() {
-            registered_entities.insert((ordinal, entity_id));
-        }
-    }
+    let registered_entities = meta.registered_entities();
     let mut cached = Vec::with_capacity(indexed.len());
-    let mut frames = Vec::with_capacity(indexed.len());
     for frame in indexed {
         if let Some((type_ordinal, primary_frame)) = super::record::recover_frame(
             design_primary_frame(bytes, meta, &registered_entities, &frame),
@@ -733,20 +854,17 @@ fn collect_design_primary_frames_with_cache<'a>(
         )? {
             cached.push(CachedDesignPrimaryFrame {
                 entity_id: primary_frame.entity_id,
-                class_tag: primary_frame.class_tag.clone(),
+                class_tag: primary_frame.class_tag,
                 start: primary_frame.start,
                 member_end: primary_frame.member_end,
                 end: primary_frame.end,
                 type_ordinal,
             });
-            frames.push(primary_frame);
         }
     }
-    Ok((frames, cached))
+    Ok(cached)
 }
 
-/// The frame of one indexed primary record, or the reason its header is
-/// unread.
 fn design_primary_frame<'a>(
     bytes: &[u8],
     meta: &'a crate::metastream::MetaStream,
@@ -769,22 +887,9 @@ fn design_primary_frame<'a>(
             "F3D indexed header exceeds its registered member extent",
         ));
     }
-    let Some(class_tag) = record_header_class_tag(bytes, frame.start, frame.member_end, entity_id)
-    else {
-        return Err(CodecError::Malformed(
-            "F3D primary record index points to an invalid record header".into(),
-        ));
-    };
-    let Some((type_ordinal, design_type)) = meta.tagged_type(class_tag.as_str()) else {
-        return Err(CodecError::Malformed(
-            "F3D primary record class tag is outside its type table".into(),
-        ));
-    };
-    if !registered_entities.contains(&(type_ordinal, entity_id)) {
-        return Err(CodecError::Malformed(
-            "F3D primary record type does not register its indexed entity ID".into(),
-        ));
-    }
+    let (class_tag, type_ordinal) = meta.registered_tag(registered_entities, bytes, frame)?;
+    let class_tag = crate::design::decode::text::class_tag_from_view(class_tag)
+        .map_err(CodecError::malformed)?;
     if frame.member_end < frame.end {
         let Some(nested_class_tag) =
             record_header_class_tag(bytes, frame.member_end, frame.end, entity_id)
@@ -807,12 +912,11 @@ fn design_primary_frame<'a>(
             start: frame.start,
             member_end: frame.member_end,
             end: frame.end,
-            design_type,
+            design_type: &meta.types[type_ordinal],
         },
     ))
 }
 
-/// The primary frames whose header is unread, which the decode gives up.
 pub(crate) fn primary_frames_given_up(
     scan: &ContainerScan,
 ) -> Result<Vec<super::record::GivenUpFrame>, CodecError> {
@@ -826,25 +930,23 @@ pub(crate) fn primary_frames_given_up(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
-        // Keep structural index errors with the reader that needs this stream.
-        if let Err(error) =
-            collect_design_primary_frames_with_cache(bytes, &meta, &entry.name, &mut given_up)
-        {
-            if super::record::is_fatal(&error) {
-                return Err(error);
+        let unread = meta_stream_name(&entry.name).map(|name| scan.unread_record_index(&name));
+        let frames = match unread.transpose()?.flatten() {
+            Some(error) => Err(error),
+            None => {
+                collect_design_primary_frames_with_cache(bytes, &meta, &entry.name, &mut given_up)
+                    .map(|_| ())
             }
-        }
+        };
+        super::record::recover_frame(
+            frames,
+            &mut given_up,
+            cadmpeg_ir::unknown::part::Cause::Undecoded,
+            super::record::RecordFrame::new(&entry.name, 0, bytes.len()),
+            format_args!("The record index of {}", entry.name),
+        )?;
     }
     Ok(given_up)
-}
-
-#[cfg(test)]
-pub(super) fn unambiguous_design_primary_frames<'a>(
-    bytes: &[u8],
-    meta: &'a crate::metastream::MetaStream,
-) -> Result<Vec<DesignPrimaryFrame<'a>>, CodecError> {
-    let frames = design_primary_frames(bytes, meta)?;
-    Ok(filter_unambiguous_design_primary_frames(frames, meta))
 }
 
 pub(crate) fn scan_unambiguous_design_primary_frames<'a>(
@@ -856,19 +958,19 @@ pub(crate) fn scan_unambiguous_design_primary_frames<'a>(
     Ok(filter_unambiguous_design_primary_frames(frames, meta))
 }
 
-fn filter_unambiguous_design_primary_frames<'a>(
+pub(super) fn filter_unambiguous_design_primary_frames<'a>(
     mut frames: Vec<DesignPrimaryFrame<'a>>,
     meta: &crate::metastream::MetaStream,
 ) -> Vec<DesignPrimaryFrame<'a>> {
-    let mut registered = HashMap::<u64, usize>::new();
-    for entity_id in meta.types.iter().flat_map(|row| row.entities.values()) {
-        *registered.entry(*entity_id).or_default() += 1;
-    }
-    frames.retain(|frame| registered.get(&frame.entity_id) == Some(&1));
+    let registered = meta.registrations();
+    frames.retain(|frame| {
+        registered
+            .get(&frame.entity_id)
+            .is_some_and(Option::is_some)
+    });
     frames
 }
 
-/// One primary `BulkStream` frame selected through a registered Design type.
 #[derive(Clone, Copy)]
 pub(super) struct TypedPrimaryFrame<'a> {
     pub(super) entity_id: u64,
@@ -877,16 +979,30 @@ pub(super) struct TypedPrimaryFrame<'a> {
     pub(super) design_type: &'a SegmentTypeData,
 }
 
-/// Resolve every entity registered to `type_guid` through the sibling
-/// `MetaStream` primary index and verify its dynamic class tag.
-pub(super) fn typed_primary_frames<'a>(
-    bytes: &[u8],
-    meta: &'a crate::metastream::MetaStream,
-    type_guid: &str,
-    record_kind: &str,
-) -> Result<Vec<TypedPrimaryFrame<'a>>, CodecError> {
-    let primary_frames = design_primary_frames(bytes, meta)?;
-    typed_primary_frames_from(&primary_frames, meta, type_guid, record_kind)
+impl TypedPrimaryFrame<'_> {
+    /// Refuse a record whose type row names another module or base type.
+    pub(super) fn require_registration(
+        &self,
+        record_kind: &str,
+        module: &str,
+        base_type_guid: &str,
+    ) -> Result<(), CodecError> {
+        if has_module_and_base(self.design_type, module, base_type_guid) {
+            return Ok(());
+        }
+        Err(crate::design::text::malformed_design(format_args!(
+            "F3D Design {record_kind} entity {} has incompatible registration metadata",
+            self.entity_id
+        )))
+    }
+}
+
+/// The records of one type in a stream, and the entities that the type rows
+/// list with no usable record.
+#[derive(Default)]
+pub(super) struct TypedFrames<'a> {
+    pub(super) frames: Vec<TypedPrimaryFrame<'a>>,
+    pub(super) refused: Vec<(u64, CodecError)>,
 }
 
 pub(super) fn scan_typed_primary_frames<'a>(
@@ -895,82 +1011,119 @@ pub(super) fn scan_typed_primary_frames<'a>(
     meta: &'a crate::metastream::MetaStream,
     type_guid: &str,
     record_kind: &str,
-) -> Result<Vec<TypedPrimaryFrame<'a>>, CodecError> {
-    let primary_frames = scan_design_primary_frames(scan, bulk_entry_name, meta)?;
-    typed_primary_frames_from(&primary_frames, meta, type_guid, record_kind)
+) -> Result<TypedFrames<'a>, CodecError> {
+    let frames = scan_design_primary_frames(scan, bulk_entry_name, meta)?;
+    Ok(PrimaryRecords::new(&frames, meta).typed(type_guid, record_kind))
 }
 
-pub(super) fn typed_primary_frames_from<'a>(
-    primary_frames: &[DesignPrimaryFrame<'a>],
+/// The indexed records of one stream, for a reader that takes them by type.
+pub(super) struct PrimaryRecords<'a, 'm> {
+    frames: &'m [DesignPrimaryFrame<'a>],
     meta: &'a crate::metastream::MetaStream,
-    type_guid: &str,
-    record_kind: &str,
-) -> Result<Vec<TypedPrimaryFrame<'a>>, CodecError> {
-    let mut typed_entities = HashSet::new();
-    for design_type in &meta.types {
-        if !design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(type_guid)
-        {
-            continue;
-        }
-        for &entity_id in design_type.entities.values() {
-            if typed_entities.contains(&entity_id) {
-                return Err(crate::design::text::malformed_design(format_args!(
-                    "F3D Design {record_kind} entity {entity_id} is registered more than once"
-                )));
-            }
-
-            typed_entities.insert(entity_id);
-        }
-    }
-
-    let mut resolved_entities = HashSet::new();
-    let mut frames = Vec::new();
-    let valid_entities = primary_frames
-        .iter()
-        .map(|frame| frame.entity_id)
-        .collect::<HashSet<_>>();
-    let unread_entities = meta
-        .records
-        .iter()
-        .map(|record| record.entity_id)
-        .filter(|entity| !valid_entities.contains(entity))
-        .collect::<HashSet<_>>();
-    for primary_frame in primary_frames {
-        if !primary_frame
-            .design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(type_guid)
-        {
-            continue;
-        }
-        if !resolved_entities.contains(&primary_frame.entity_id) {
-            resolved_entities.insert(primary_frame.entity_id);
-        }
-
-        frames.push(TypedPrimaryFrame {
-            entity_id: primary_frame.entity_id,
-            start: primary_frame.start,
-            end: primary_frame.end,
-            design_type: primary_frame.design_type,
-        });
-    }
-    if let Some(entity_id) = typed_entities
-        .difference(&resolved_entities)
-        .filter(|entity| !unread_entities.contains(entity))
-        .min()
-    {
-        return Err(crate::design::text::malformed_design(format_args!(
-            "F3D Design {record_kind} entity {entity_id} has no primary record of its registered class"
-        )));
-    }
-    Ok(frames)
+    /// Built for the first type that the stream has, for all of its types.
+    registrations: std::cell::OnceCell<FastMap<u64, Option<usize>>>,
 }
 
-/// The types that the `MetaStream` sibling of `bulk_entry_name` declares.
+impl<'a, 'm> PrimaryRecords<'a, 'm> {
+    pub(super) fn new(
+        frames: &'m [DesignPrimaryFrame<'a>],
+        meta: &'a crate::metastream::MetaStream,
+    ) -> Self {
+        Self {
+            frames,
+            meta,
+            registrations: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// A listed entity whose indexed record is given up already is in neither list.
+    pub(super) fn typed(&self, type_guid: &str, record_kind: &str) -> TypedFrames<'a> {
+        let Self {
+            frames: primary_frames,
+            meta,
+            ..
+        } = *self;
+        let mut unresolved = meta
+            .types
+            .iter()
+            .filter(|row| row.is_type(type_guid))
+            .flat_map(|row| row.entities.values().copied())
+            .collect::<BTreeSet<_>>();
+        if unresolved.is_empty() || meta.records.is_empty() {
+            return TypedFrames::default();
+        }
+        let registered = self.registrations.get_or_init(|| meta.registrations());
+        let sole = |entity| registered.get(&entity).is_some_and(Option::is_some);
+        let frames = primary_frames
+            .iter()
+            .filter(|frame| frame.design_type.is_type(type_guid) && sole(frame.entity_id))
+            .inspect(|frame| {
+                unresolved.remove(&frame.entity_id);
+            })
+            .map(|frame| TypedPrimaryFrame {
+                entity_id: frame.entity_id,
+                start: frame.start,
+                end: frame.end,
+                design_type: frame.design_type,
+            })
+            .collect();
+        if !unresolved.is_empty() {
+            let mut given_up = meta
+                .records
+                .iter()
+                .map(|record| record.entity_id)
+                .collect::<FastSet<_>>();
+            for frame in primary_frames {
+                given_up.remove(&frame.entity_id);
+            }
+            unresolved.retain(|entity| !given_up.contains(entity));
+        }
+        let refused = unresolved
+            .into_iter()
+            .map(|entity| {
+                let why = if sole(entity) {
+                    "has no primary record of its registered class"
+                } else {
+                    "is registered by more than one type row"
+                };
+                let error = crate::design::text::malformed_design(format_args!(
+                    "F3D Design {record_kind} entity {entity} {why}"
+                ));
+                (entity, error)
+            })
+            .collect();
+        TypedFrames { frames, refused }
+    }
+}
+
+pub(crate) fn unique_typed_frame_where(
+    offsets: &IndexedRecordOffsets,
+    meta_types: &[(String, u32)],
+    bytes_len: usize,
+    record_index: u32,
+    expected_guid: &str,
+    accepts: impl Fn(u32) -> bool,
+) -> Option<(usize, usize, u32)> {
+    let mut found = None;
+    for &start in offsets.offsets(record_index) {
+        let ordinal = offsets
+            .header_at(start)?
+            .design_class_tag()?
+            .dynamic_ordinal()?;
+        let (guid, version) = meta_types.get(ordinal)?;
+        if accepts(*version) && guid.eq_ignore_ascii_case(expected_guid) {
+            if found.is_some() {
+                return None;
+            }
+            let end = offsets
+                .next_offset(start.checked_add(11)?)
+                .unwrap_or(bytes_len);
+            found = Some((start, end, *version));
+        }
+    }
+    found
+}
+
 pub(crate) fn bulk_stream_types<'a, 'b>(
     types: &'a [SegmentType],
     bulk_entry_name: &'b str,
@@ -980,37 +1133,110 @@ where
 {
     types.iter().filter(move |design_type| {
         native_stream(design_type.id())
-            .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
+            .is_some_and(|scope| meta_stream_pairs_entry(scope, bulk_entry_name))
     })
 }
 
-/// Type GUID and record version keyed by the Design entity ids that carry the
-/// type in the sibling `BulkStream`.
+/// The version of the only row that registers `record` in the stream of
+/// `scope`, where that row has the type `guid`.
+pub(crate) fn scope_record_version(
+    types: &[SegmentType],
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    record: u32,
+    guid: &str,
+) -> Option<u32> {
+    let entry = cadmpeg_f3d_native::ids::stream_entry_name(native_stream(&scope.id)?)?;
+    let rows = bulk_stream_types(types, &entry)
+        .map(|row| &**row)
+        .enumerate();
+    let (_, row) = crate::metastream::sole_row(rows, u64::from(record))?;
+    row.is_type(guid).then_some(row.version)
+}
+
+std::thread_local! {
+    static STREAM_TYPES_CACHE: RefCell<SliceCache<FastMap<String, Arc<CachedStreamTypesMap>>>> =
+        const { RefCell::new(SliceCache::new()) };
+}
+
+fn build_stream_types_map(types: &[SegmentType], bulk_entry_name: &str) -> CachedStreamTypesMap {
+    let rows = types.iter().enumerate().filter(|(_, design_type)| {
+        native_stream(design_type.id())
+            .is_some_and(|scope| meta_stream_pairs_entry(scope, bulk_entry_name))
+    });
+    crate::metastream::sole_rows(rows.map(|(ordinal, row)| (ordinal, &**row)))
+        .into_iter()
+        .filter_map(|(entity, ordinal)| Some((entity, (ordinal?, types[ordinal?].version))))
+        .collect()
+}
+
+fn full_stream_types_fingerprint(types: &[SegmentType]) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = IdentityHasher::default();
+    hasher.write_usize(types.len());
+    for design_type in types {
+        hasher.write_u64(design_type.byte_offset);
+        hasher.write_u32(design_type.version);
+        hasher.write(design_type.id().as_bytes());
+        hasher.write_u8(0);
+        hasher.write(design_type.type_guid.as_str().as_bytes());
+        hasher.write_u8(0);
+        hasher.write(design_type.module.as_bytes());
+        hasher.write_u8(0);
+        match &design_type.base_type_guid {
+            cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent => hasher.write_u8(0),
+            cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::EmptyRoot { offset } => {
+                hasher.write_u8(1);
+                hasher.write_u64(*offset);
+            }
+            cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid { value, offset } => {
+                hasher.write_u8(2);
+                hasher.write_u64(*offset);
+                hasher.write(value.as_str().as_bytes());
+                hasher.write_u8(0);
+            }
+        }
+        hasher.write_usize(design_type.entities.len());
+        let mut ent_xor = 0_u64;
+        for &entity_id in design_type.entities.values() {
+            let mut item = IdentityHasher::default();
+            item.write_u64(entity_id);
+            ent_xor ^= item.finish();
+        }
+        hasher.write_u64(ent_xor);
+    }
+    hasher.finish()
+}
+
 pub(crate) fn stream_types_by_entity<'a>(
     types: &'a [SegmentType],
     bulk_entry_name: &str,
 ) -> StreamTypes<'a> {
-    let cap: usize = bulk_stream_types(types, bulk_entry_name)
-        .map(|design_type| design_type.entities.len())
-        .sum();
-    let mut by_entity =
-        StreamTypes::with_capacity_and_hasher(cap, std::hash::BuildHasherDefault::default());
-    for design_type in bulk_stream_types(types, bulk_entry_name) {
-        let value = (design_type.type_guid.as_str(), design_type.version);
-        for &entity_id in design_type.entities.values() {
-            by_entity.insert(entity_id, value);
-        }
+    if types.len() < 16 {
+        return StreamTypes::of(bulk_stream_types(types, bulk_entry_name).map(|row| &**row));
     }
-    by_entity
+    let by_entity = STREAM_TYPES_CACHE.with(|cell| {
+        cell.borrow_mut().with(
+            types,
+            full_stream_types_fingerprint,
+            FastMap::default,
+            |by_bulk| {
+                if let Some(existing) = by_bulk.get(bulk_entry_name) {
+                    return Arc::clone(existing);
+                }
+                let built = Arc::new(build_stream_types_map(types, bulk_entry_name));
+                by_bulk.insert(bulk_entry_name.to_owned(), Arc::clone(&built));
+                built
+            },
+        )
+    });
+    StreamTypes::Cached { types, by_entity }
 }
 
-const ORIGIN_AXIS_TYPE_GUID: &str = "19031004-3AB6-4D13-ABBF-C51EE214688D";
+/// The origin point of a component, at the record before its X axis.
+pub(crate) const ORIGIN_POINT_TYPE_GUID: &str = "0E18EEF2-0D6F-480C-997E-5EBC7369AE5F";
+pub(crate) const ORIGIN_AXIS_TYPE_GUID: &str = "19031004-3AB6-4D13-ABBF-C51EE214688D";
 const ORIGIN_PLANE_TYPE_GUID: &str = "8D424E29-DE23-4B1F-A3AD-84C52A497D1A";
 
-/// The Design Geometry origin axis or plane that a stored identity names.
-///
-/// One origin stores six consecutive entities: three of the axis type, then
-/// three of the plane type. The returned ordinal selects X, Y, Z or XY, XZ, YZ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OriginEntity {
     Axis(usize),
@@ -1025,15 +1251,10 @@ enum OriginRole {
     Conflict,
 }
 
-/// What the Design type table states about a stored identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OriginClassification {
-    /// The identity is a member of one complete origin run.
     Origin(OriginEntity),
-    /// The table rules out every origin run that could hold the identity.
     NotOrigin,
-    /// The table has no complete origin run, or an incomplete run can still
-    /// hold the identity. A selection with this class stays unresolved.
     Unknown,
 }
 
@@ -1043,27 +1264,9 @@ struct OriginSummary {
     complete_runs: usize,
 }
 
-struct CachedOriginSummary {
-    ptr: usize,
-    len: usize,
-    fingerprint: u64,
-    by_bulk: FastMap<String, OriginSummary>,
-}
-
 std::thread_local! {
-    static ORIGIN_ROLE_CACHE: RefCell<Option<CachedOriginSummary>> = const { RefCell::new(None) };
-}
-
-fn types_fingerprint(types: &[SegmentType]) -> u64 {
-    sampled_fingerprint(types, |mut hash, t| {
-        hash = hash.rotate_left(13) ^ t.byte_offset;
-        hash = hash.rotate_left(7) ^ cadmpeg_core::decode::u64_from_index(t.entities.len());
-        hash = hash.rotate_left(5) ^ cadmpeg_core::decode::u64_from_index(t.id().len());
-        if let Some(&first) = t.type_guid.as_str().as_bytes().first() {
-            hash ^= u64::from(first);
-        }
-        hash
-    })
+    static ORIGIN_ROLE_CACHE: RefCell<SliceCache<FastMap<String, OriginSummary>>> =
+        const { RefCell::new(SliceCache::new()) };
 }
 
 fn build_origin_summary(types: &[SegmentType], bulk_entry_name: &str) -> OriginSummary {
@@ -1112,28 +1315,18 @@ fn with_origin_summary<T>(
         let summary = build_origin_summary(types, bulk_entry_name);
         return read(&summary);
     }
-    let ptr = types.as_ptr().addr();
-    let len = types.len();
-    let fingerprint = types_fingerprint(types);
     ORIGIN_ROLE_CACHE.with(|cell| {
-        let mut cache = cell.borrow_mut();
-        let matches = cache
-            .as_ref()
-            .is_some_and(|c| c.ptr == ptr && c.len == len && c.fingerprint == fingerprint);
-        if !matches {
-            *cache = None;
-        }
-        let cached = cache.get_or_insert_with(|| CachedOriginSummary {
-            ptr,
-            len,
-            fingerprint,
-            by_bulk: FastMap::default(),
-        });
-        let summary = cached
-            .by_bulk
-            .entry(bulk_entry_name.to_owned())
-            .or_insert_with(|| build_origin_summary(types, bulk_entry_name));
-        read(summary)
+        cell.borrow_mut().with(
+            types,
+            full_stream_types_fingerprint,
+            FastMap::default,
+            |by_bulk| {
+                let summary = by_bulk
+                    .entry(bulk_entry_name.to_owned())
+                    .or_insert_with(|| build_origin_summary(types, bulk_entry_name));
+                read(summary)
+            },
+        )
     })
 }
 
@@ -1142,10 +1335,7 @@ pub(crate) fn classify_origin_entity(
     stream: &str,
     identity: u64,
 ) -> OriginClassification {
-    let Some(entry) = stream
-        .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
-    else {
+    let Some(entry) = cadmpeg_f3d_native::ids::stream_entry_name(stream) else {
         return OriginClassification::Unknown;
     };
     with_origin_summary(types, &entry, |summary| {
@@ -1153,7 +1343,6 @@ pub(crate) fn classify_origin_entity(
         let components = summary.components;
         let member = |first, ordinal| origin_member(roles, first, ordinal);
         let is_complete = |first: u64| is_complete_origin(roles, first);
-        // A partial run needs one listed member, and no listed member can contradict it.
         let is_partial = |first: u64| {
             let compatible = (0..6).all(|ordinal| {
                 member(first, ordinal).is_some_and(|(role, expected)| {
@@ -1179,8 +1368,6 @@ pub(crate) fn classify_origin_entity(
                 OriginEntity::Plane(ordinal - 3)
             });
         }
-        // A stream stores one origin per component, so as many complete runs as
-        // components leave no origin for a partial run to hold.
         let every_origin_listed = components > 0 && summary.complete_runs == components;
         if roles.get(&identity) == Some(&OriginRole::Conflict)
             || (!every_origin_listed && candidate_runs().any(|(_, first)| is_partial(first)))
@@ -1194,7 +1381,6 @@ pub(crate) fn classify_origin_entity(
     })
 }
 
-/// The listed and the expected role of one entity of the origin at `first`.
 fn origin_member(
     roles: &FastMap<u64, OriginRole>,
     first: u64,
@@ -1215,7 +1401,6 @@ fn is_complete_origin(roles: &FastMap<u64, OriginRole>, first: u64) -> bool {
     })
 }
 
-/// The six ordered origin entities starting at `first`.
 fn origin_run_entries(first: u64) -> Option<HashMap<u64, OriginEntity>> {
     let mut entries = HashMap::with_capacity(6);
     for (offset, entity) in [
@@ -1235,12 +1420,8 @@ fn origin_run_entries(first: u64) -> Option<HashMap<u64, OriginEntity>> {
     Some(entries)
 }
 
-/// The entities of the origin of a stream that stores one component.
 pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, OriginEntity> {
-    let Some(entry) = stream
-        .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
-    else {
+    let Some(entry) = cadmpeg_f3d_native::ids::stream_entry_name(stream) else {
         return HashMap::new();
     };
     with_origin_summary(types, &entry, |summary| {
@@ -1257,20 +1438,12 @@ pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, O
     })
 }
 
-/// The origin entities of each component in a multi-component stream, keyed by
-/// the lowercased component context UUID. Requires every component naming space
-/// in `spaces` and every complete origin run in `types` to match in count and
-/// strictly interleave (`component_i < origin_i` and `origin_i + 5 < component_{i+1}`),
-/// with distinct component indices and context UUIDs.
 pub(crate) fn component_origins(
     types: &[SegmentType],
     stream: &str,
     spaces: &[DesignComponentNamingSpace],
 ) -> HashMap<String, HashMap<u64, OriginEntity>> {
-    let Some(entry) = stream
-        .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
-    else {
+    let Some(entry) = cadmpeg_f3d_native::ids::stream_entry_name(stream) else {
         return HashMap::new();
     };
     with_origin_summary(types, &entry, |summary| {
@@ -1327,95 +1500,52 @@ pub(crate) fn component_origins(
     })
 }
 
-/// Return whether the Design type table lists `identity` under the
-/// construction-plane type and under no other type.
 pub(crate) fn is_construction_plane_entity(
     types: &[SegmentType],
     stream: &str,
     identity: u64,
 ) -> bool {
-    let Some(entry) = stream
-        .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
-    else {
-        return false;
-    };
-    with_origin_summary(types, &entry, |summary| {
-        summary.roles.get(&identity) == Some(&OriginRole::Plane)
+    has_origin_role(types, stream, identity, OriginRole::Plane)
+}
+
+pub(crate) fn is_construction_axis_entity(
+    types: &[SegmentType],
+    stream: &str,
+    identity: u64,
+) -> bool {
+    has_origin_role(types, stream, identity, OriginRole::Axis)
+}
+
+fn has_origin_role(types: &[SegmentType], stream: &str, identity: u64, role: OriginRole) -> bool {
+    cadmpeg_f3d_native::ids::stream_entry_name(stream).is_some_and(|entry| {
+        with_origin_summary(types, &entry, |summary| {
+            summary.roles.get(&identity) == Some(&role)
+        })
     })
 }
 
-/// Complete type-table row keyed by the segment-local dynamic class tag.
 pub(super) fn stream_types_by_class_tag<'a>(
     types: &'a [SegmentType],
     bulk_entry_name: &str,
 ) -> HashMap<u32, &'a SegmentType> {
     let mut by_class_tag = HashMap::new();
     for (ordinal, design_type) in bulk_stream_types(types, bulk_entry_name).enumerate() {
-        let Some(class_tag) = u32::try_from(ordinal)
-            .ok()
-            .and_then(|ordinal| ordinal.checked_add(256))
-        else {
-            continue;
+        let Some(class_tag) = cadmpeg_f3d_native::records::references::row_tag(ordinal) else {
+            break;
         };
-
-        by_class_tag.insert(class_tag, design_type);
+        by_class_tag.insert(class_tag.code(), design_type);
     }
     by_class_tag
 }
 
-/// Compare an encoded native `MetaStream` scope with the `BulkStream`'s sibling
-/// name without materializing either name. The `@` that qualifies the scope of
-/// an archive member's record matches itself.
-pub(crate) fn meta_scope_matches_bulk(scope: &str, bulk_entry_name: &str) -> bool {
-    let Some(prefix) = bulk_entry_name.strip_suffix("BulkStream.dat") else {
-        return false;
-    };
-    let Some(encoded) = scope
-        .strip_prefix("f3d:")
-        .and_then(|scope| scope.strip_suffix("MetaStream.dat"))
-    else {
-        return false;
-    };
-    let mut observed = encoded.bytes().peekable();
-    for character in prefix.chars() {
-        if character == '@' && observed.next_if_eq(&b'@').is_some() {
-            continue;
-        }
-        let mut buffer = [0; 4];
-        let bytes = character.encode_utf8(&mut buffer).as_bytes();
-        if cadmpeg_ir::ids::IdentityKeyTail::escapes(character) {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
-            for byte in bytes {
-                if observed.next() != Some(b'%')
-                    || observed.next() != Some(HEX[usize::from(byte >> 4)])
-                    || observed.next() != Some(HEX[usize::from(byte & 0x0f)])
-                {
-                    return false;
-                }
-            }
-        } else if !bytes.iter().all(|byte| observed.next() == Some(*byte)) {
-            return false;
-        }
-    }
-    observed.next().is_none()
-}
-
 pub(crate) fn local_reference(
-    reference: &Reference<&str, crate::bytes::utf16::Utf16View<'_>>,
-    type_guids_by_entity: &HashMap<u64, Vec<&str>>,
+    reference: &Reference<&str, cadmpeg_f3d_native::bytes::utf16::Utf16View<'_>>,
+    types: &RegisteredTypes<'_>,
 ) -> Option<u64> {
     let (target, inline_type_guid) = reference.local()?;
-    if let Some(inline_type_guid) = inline_type_guid {
-        let registered_type_guids = type_guids_by_entity.get(&target)?;
-        if !registered_type_guids
-            .iter()
-            .any(|registered| registered.eq_ignore_ascii_case(inline_type_guid))
-        {
-            return None;
-        }
-    }
-    Some(target)
+    inline_type_guid
+        .is_none_or(|guid| types.has(target, guid))
+        .then_some(target)
 }
 
 pub(crate) fn parse_feature_timeline_record(
@@ -1424,7 +1554,7 @@ pub(crate) fn parse_feature_timeline_record(
     frame: std::ops::Range<usize>,
     expected: (&str, u64),
     source_ordinal: u32,
-    type_guids_by_entity: &HashMap<u64, Vec<&str>>,
+    types: &RegisteredTypes<'_>,
 ) -> Option<(DesignFeatureTimeline, bool)> {
     let (expected_class_tag, expected_entity_id) = expected;
     let (
@@ -1454,10 +1584,8 @@ pub(crate) fn parse_feature_timeline_record(
         }
         let mut at = payload.checked_add(2)?;
         let context_reference_offset = at.checked_add(1)?;
-        let context_record_index = std::num::NonZeroU64::new(local_reference(
-            &take_reference(bytes, &mut at)?,
-            type_guids_by_entity,
-        )?)?;
+        let context_record_index =
+            std::num::NonZeroU64::new(local_reference(&take_reference(bytes, &mut at)?, types)?)?;
         let item_count_offset = at;
         let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
         at = at.checked_add(4)?;
@@ -1487,9 +1615,9 @@ pub(crate) fn parse_feature_timeline_record(
         if null_items > 0 {
             interior_null = true;
         }
-        let target = local_reference(&reference, type_guids_by_entity)?;
+        let target = local_reference(&reference, types)?;
         let target_offset = u64::try_from(target_offset).ok()?;
-        items.push(crate::records::identity::Located {
+        items.push(cadmpeg_f3d_native::records::identity::Located {
             value: target,
             offset: target_offset,
         });
@@ -1506,7 +1634,7 @@ pub(crate) fn parse_feature_timeline_record(
         .and_then(|value| u64::try_from(value).ok())?;
     let context_reference_offset = u64::try_from(context_reference_offset).ok()?;
     let item_count_offset = u64::try_from(item_count_offset).ok()?;
-    let Ok(frame) = crate::records::entity_header::DesignTimelineFrame::new(
+    let Ok(frame) = cadmpeg_f3d_native::records::entity_header::DesignTimelineFrame::new(
         frame_start,
         frame_length,
         context_reference_offset,
@@ -1530,21 +1658,18 @@ pub(crate) fn parse_feature_timeline_record(
     .map(|timeline| (timeline, interior_null))
 }
 
-/// One timeline stream and the type table that registers its records.
 struct TimelineStream<'a> {
-    meta: &'a crate::metastream::MetaStream,
     name: &'a str,
     bytes: &'a [u8],
-    type_guids_by_entity: &'a HashMap<u64, Vec<&'a str>>,
+    types: &'a RegisteredTypes<'a>,
+    primary: std::collections::HashMap<u64, crate::metastream::PrimaryRecordFrame>,
 }
 
 impl TimelineStream<'_> {
-    /// The timeline record of `entity_id`, with whether it holds an interior
-    /// null slot.
     fn timeline(
         &self,
         type_ordinal: usize,
-        design_type: &crate::records::entity_header::SegmentTypeData,
+        design_type: &cadmpeg_f3d_native::records::entity_header::SegmentTypeData,
         entity_id: u64,
         source_ordinal: u32,
     ) -> Result<(DesignFeatureTimeline, bool), CodecError> {
@@ -1558,44 +1683,18 @@ impl TimelineStream<'_> {
                 "Design feature-timeline type has incompatible registration metadata".into(),
             ));
         }
-        let expected_class_tag = u32::try_from(type_ordinal)
-            .ok()
-            .and_then(|ordinal| ordinal.checked_add(256))
-            .filter(|class_tag| *class_tag <= 999)
+        let expected_class_tag = cadmpeg_f3d_native::records::references::row_tag(type_ordinal)
             .ok_or_else(|| {
                 CodecError::Malformed(
                     "Design feature-timeline class tag is not three digits".into(),
                 )
-            })?
-            .to_string();
-        let mut matches = self
-            .meta
-            .records
-            .iter()
-            .enumerate()
-            .filter(|(_, record)| record.entity_id == entity_id);
-        let Some((record_ordinal, record)) = matches.next() else {
+            })?;
+        let Some(frame) = self.primary.get(&entity_id).copied() else {
             return Err(CodecError::Malformed(
                 "Design feature timeline has no unique primary record-index entry".into(),
             ));
         };
-        if matches.next().is_some() {
-            return Err(CodecError::Malformed(
-                "Design feature timeline has no unique primary record-index entry".into(),
-            ));
-        }
-        let start = usize::try_from(record.bulk_offset).map_err(|_| {
-            CodecError::Malformed("Design feature-timeline offset exceeds usize".into())
-        })?;
-        let end = self.meta.records.get(record_ordinal + 1).map_or_else(
-            || Ok(self.bytes.len()),
-            |next| {
-                usize::try_from(next.bulk_offset).map_err(|_| {
-                    CodecError::Malformed("Design feature-timeline end exceeds usize".into())
-                })
-            },
-        )?;
-        if start >= end || end > self.bytes.len() {
+        if frame.start >= frame.end || frame.end > self.bytes.len() {
             return Err(CodecError::Malformed(
                 "Design feature-timeline record extent is outside its BulkStream".into(),
             ));
@@ -1603,10 +1702,10 @@ impl TimelineStream<'_> {
         parse_feature_timeline_record(
             self.bytes,
             self.name,
-            start..end,
-            (&expected_class_tag, entity_id),
+            frame.start..frame.end,
+            (expected_class_tag.as_str(), entity_id),
             source_ordinal,
-            self.type_guids_by_entity,
+            self.types,
         )
         .ok_or_else(|| {
             CodecError::NotImplemented(
@@ -1616,7 +1715,6 @@ impl TimelineStream<'_> {
     }
 }
 
-/// Decode the exact counted scope list that carries authored feature order.
 pub(crate) fn decode_feature_timelines(
     scan: &ContainerScan,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -1632,15 +1730,8 @@ pub(crate) fn decode_feature_timelines(
         {
             continue;
         }
-        let Some(prefix) = entry.name.strip_suffix("MetaStream.dat") else {
-            continue;
-        };
-        let is_timeline_type = |design_type: &SegmentTypeData| {
-            design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(FEATURE_TIMELINE_TYPE_GUID)
-        };
+        let is_timeline_type =
+            |design_type: &SegmentTypeData| design_type.is_type(FEATURE_TIMELINE_TYPE_GUID);
         if !meta.types.iter().any(is_timeline_type) {
             continue;
         }
@@ -1653,24 +1744,20 @@ pub(crate) fn decode_feature_timelines(
                 "Design MetaStream record offsets are not strictly increasing".into(),
             ));
         }
-        let bulk_name = paired_bulk_entry_name(scan, prefix)?;
+        let bulk_name = paired_bulk_entry_name(scan, &entry.name)?;
         let bytes = scan.entry_bytes(bulk_name)?;
-        let mut type_guids_by_entity = HashMap::<u64, Vec<&str>>::new();
-        for design_type in &meta.types {
-            for entity_id in design_type.entities.values() {
-                type_guids_by_entity
-                    .entry(*entity_id)
-                    .or_default()
-                    .push(design_type.type_guid.as_str());
-            }
-        }
+        let types = meta.registered_types();
+        let primary = crate::metastream::primary_record_frames(&meta, bytes.len())?
+            .into_iter()
+            .map(|frame| (frame.entity_id, frame))
+            .collect();
         let stream = TimelineStream {
-            meta: &meta,
             name: bulk_name,
             bytes,
-            type_guids_by_entity: &type_guids_by_entity,
+            types: &types,
+            primary,
         };
-        let tails = super::item_tail::ItemTails::new(&meta, bytes, &type_guids_by_entity);
+        let tails = super::item_tail::ItemTails::new(&meta, bytes, &types);
         let mut source_ordinal = 0_u32;
         for (type_ordinal, design_type) in meta
             .types
@@ -1702,10 +1789,12 @@ pub(crate) fn decode_feature_timelines(
 
                 let stated = tails.of(&timeline);
                 let pins = tails.pins(&meta, &timeline);
+                let pastes = tails.pastes(&timeline);
                 out.push(
                     timeline
                         .with_item_tails(stated)
                         .and_then(|timeline| timeline.with_pins(pins))
+                        .and_then(|timeline| timeline.with_pastes(pastes))
                         .map_err(CodecError::Malformed)?,
                 );
             }

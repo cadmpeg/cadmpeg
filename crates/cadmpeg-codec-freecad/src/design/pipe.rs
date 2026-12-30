@@ -6,19 +6,17 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadPath, ReadProfile};
 use super::PropertyRecord;
 
-/// How the section is held to the path.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadOrientation {
     CorrectedFrenet,
     Fixed,
     Frenet,
     Auxiliary {
-        /// The `AuxiliarySpine` property.
         path: ReadPath,
         tangent: bool,
         curvilinear: bool,
@@ -26,7 +24,6 @@ pub(super) enum ReadOrientation {
     Binormal(UnitVector3),
 }
 
-/// How the sweep passes a corner, where `Transition` is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadTransition {
     Transformed,
@@ -34,7 +31,6 @@ pub(super) enum ReadTransition {
     RoundCorner,
 }
 
-/// How the section changes along the path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadTransformation {
     Constant,
@@ -44,38 +40,24 @@ pub(super) enum ReadTransformation {
     Interpolation,
 }
 
-/// Which constructor supplies an absent orientation or transition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PipeFamily {
-    /// `Part::Sweep`. Absent `Frenet` is Frenet; absent `Transition` is a right corner.
     Part,
-    /// `PartDesign` pipe. Absent `Mode` is corrected Frenet; absent `Transition` is transformed.
     PartDesign,
 }
 
-/// One pipe or sweep. The sections are deduplicated; the first is the
-/// primary section. An absent orientation or transition stays `None`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadPipe {
     pub(super) sections: Vec<ReadProfile>,
-    /// The `Sections` property, where a part-design pipe stores sections its
-    /// transformation does not use. The pipe then sweeps the first section.
     pub(super) unused_sections: Option<String>,
-    /// The `Spine` or `Path` property.
     pub(super) path: ReadPath,
     pub(super) solid: bool,
-    /// `SpineTangent` after the family's default. `true` only when the
-    /// property is stored and set.
     pub(super) path_tangent: bool,
-    /// `None` when `Mode` or `Frenet` is absent.
     pub(super) orientation: Option<ReadOrientation>,
-    /// `None` when `Transition` is absent.
     pub(super) transition: Option<ReadTransition>,
     pub(super) transformation: ReadTransformation,
-    /// `None` where `Linearize` is not stored.
     pub(super) linearize: Option<bool>,
     pub(super) allow_multi: ReadMultiFace,
-    /// `None` for a sheet sweep, which has no boolean.
     pub(super) boolean: Option<ReadBoolean>,
     pub(super) family: PipeFamily,
 }
@@ -94,7 +76,7 @@ pub(super) fn read(
     }
     let Some(path) = super::operand::PATH_CARRIERS
         .iter()
-        .find_map(|name| super::property(properties, name))
+        .find_map(|name| crate::native::property(properties, name))
         .filter(|property| super::singular_operand(properties, &property.name).is_some())
     else {
         return Ok(None);
@@ -136,11 +118,13 @@ pub(super) fn read(
         true
     };
     let transition_default = u64::from(kind == "Part::Sweep");
-    let transition = if super::property(properties, "Transition").is_some() {
+    let transition = if crate::native::property(properties, "Transition").is_some() {
         Some(
-            match super::integer_property(ctx, properties, "Transition")?
-                .unwrap_or(transition_default)
-            {
+            match required!(super::enumeration_selector(
+                properties,
+                "Transition",
+                transition_default
+            )) {
                 0 => ReadTransition::Transformed,
                 1 => ReadTransition::RightCorner,
                 2 => ReadTransition::RoundCorner,
@@ -151,7 +135,7 @@ pub(super) fn read(
         None
     };
     let orientation = if kind == "Part::Sweep" {
-        if super::property(properties, "Frenet").is_some() {
+        if crate::native::property(properties, "Frenet").is_some() {
             Some(
                 if required!(super::bool_selector(ctx, properties, "Frenet", true)?) {
                     ReadOrientation::Frenet
@@ -162,9 +146,9 @@ pub(super) fn read(
         } else {
             None
         }
-    } else if super::property(properties, "Mode").is_some() {
+    } else if crate::native::property(properties, "Mode").is_some() {
         Some(
-            match super::integer_property(ctx, properties, "Mode")?.unwrap_or(0) {
+            match required!(super::enumeration_selector(properties, "Mode", 0)) {
                 0 => ReadOrientation::CorrectedFrenet,
                 1 => ReadOrientation::Fixed,
                 2 => ReadOrientation::Frenet,
@@ -192,7 +176,7 @@ pub(super) fn read(
     let transformation = if kind == "Part::Sweep" {
         ReadTransformation::Constant
     } else {
-        match super::integer_property(ctx, properties, "Transformation")?.unwrap_or(0) {
+        match required!(super::enumeration_selector(properties, "Transformation", 0)) {
             0 => ReadTransformation::Constant,
             1 => ReadTransformation::MultiSection,
             2 => ReadTransformation::Linear,
@@ -201,7 +185,7 @@ pub(super) fn read(
             _ => return Ok(None),
         }
     };
-    let linearize = if !part_design && super::property(properties, "Linearize").is_some() {
+    let linearize = if !part_design && crate::native::property(properties, "Linearize").is_some() {
         Some(required!(super::bool_selector(
             ctx,
             properties,
@@ -215,7 +199,7 @@ pub(super) fn read(
     let boolean = solid.then(|| ReadBoolean::of(kind, links.starts()));
     let unused_sections =
         (part_design && transformation != ReadTransformation::MultiSection && sections.len() > 1)
-            .then(|| super::property(properties, super::operand::SECTION_CARRIERS[1]))
+            .then(|| crate::native::property(properties, super::operand::SECTION_CARRIERS[1]))
             .flatten()
             .map(|property| property.id.clone());
     Ok(Some(ReadPipe {

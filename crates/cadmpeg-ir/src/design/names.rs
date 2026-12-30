@@ -27,6 +27,8 @@ use crate::design::ids::{SketchEntityId, SpatialSketchEntityId};
 /// [`crate::codec_name!`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct CodecName(String);
 
 one_zero_wrapper!(CodecName);
@@ -119,11 +121,14 @@ impl JsonSchema for CodecName {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        // Unicode White_Space matches char::is_whitespace; ECMAScript \s does not.
+        let pattern = format!(
+            r"^[a-z0-9]+:[\s\S]*[^{}]",
+            cadmpeg_core::text::UNICODE_WHITESPACE_CLASS
+        );
         schemars::json_schema!({
             "description": "A codec id, `:`, and a name that holds a character that is not white space.",
             "type": "string",
-            "pattern": r"^[a-z0-9]+:[\s\S]*[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+            "pattern": pattern
         })
     }
 }
@@ -148,6 +153,7 @@ macro_rules! codec_name {
 /// A byte string, written in RFC 4648 base64.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Base64Bytes(pub Vec<u8>);
 
 impl Serialize for Base64Bytes {
@@ -201,30 +207,7 @@ pub struct NameTable(
 
 impl Serialize for NameTable {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct Pair<'a>(&'a EntityRef, &'a NameEntry);
-
-        impl Serialize for Pair<'_> {
-            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-                use serde::ser::SerializeTuple;
-                let mut tuple = s.serialize_tuple(2)?;
-                tuple.serialize_element(self.0)?;
-                tuple.serialize_element(self.1)?;
-                tuple.end()
-            }
-        }
-
-        impl crate::document::records::RecordWeight for Pair<'_> {
-            const HEAVY: bool = false;
-        }
-
-        if self.0.len() >= 512
-            && cadmpeg_core::parallelism() > 1
-            && cadmpeg_core::finite_json::current_walk().is_some()
-        {
-            let pairs: Vec<Pair<'_>> = self.0.iter().map(|(k, v)| Pair(k, v)).collect();
-            return crate::document::records::records(&pairs, serializer);
-        }
-        cadmpeg_core::distinct_keys::pairs::serialize(&self.0, serializer)
+        crate::arena_records::serialize_pairs(&self.0, serializer)
     }
 }
 
@@ -256,9 +239,10 @@ impl From<BTreeMap<EntityRef, NameEntry>> for NameTable {
 
 /// The names of one entity. An entry holds at least one of `name` and
 /// `native`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct NameEntry {
     /// The structured name. `None` where no feature of the document produced
     /// the entity, or where the source name names no feature.
@@ -281,6 +265,9 @@ pub struct NameEntry {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct NativeName {
     /// The codec whose source states the name.
     pub codec: CodecId,
@@ -310,6 +297,9 @@ impl NativeName {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum NativeNameValue {
     /// A text name.
     Text(NonBlankString),
@@ -323,6 +313,9 @@ pub enum NativeNameValue {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct InstanceIndex(pub Vec<i32>);
 
 /// A structured name: the meaning of an entity and a discriminator among
@@ -338,6 +331,7 @@ pub struct InstanceIndex(pub Vec<i32>);
     deny_unknown_fields,
     from = "TopoNameWire"
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum TopoName {
     /// An entity that a feature generates.
     Generated {
@@ -430,6 +424,101 @@ pub enum TopoName {
         /// The container.
         container: ContainerId,
     },
+}
+
+impl TopoName {
+    /// The name of a body that `feature` makes, `index` in the order of its
+    /// bodies.
+    pub const fn made_body(feature: FeatureId, index: Option<u32>) -> Self {
+        Self::Generated {
+            kind: NameKind::Body,
+            feature,
+            role: Some(GenerationRole::Body),
+            generator: None,
+            index,
+        }
+    }
+
+    /// This name and every name nested in it, this name first.
+    pub fn nested(&self) -> impl Iterator<Item = &Self> {
+        let mut next = Some(self);
+        let mut open = Vec::new();
+        std::iter::from_fn(move || {
+            let name = next.take().or_else(|| open.pop())?;
+            match name {
+                Self::Generated {
+                    generator: Some(Generator::Entity(inner)),
+                    ..
+                }
+                | Self::Instance { of: inner, .. }
+                | Self::Modified { from: inner, .. }
+                | Self::Split { from: inner, .. } => next = Some(&**inner),
+                Self::Blend { between, .. } => open.extend(between.iter().rev()),
+                Self::Bounded { faces, ends, .. } => {
+                    open.extend(ends.iter().rev());
+                    open.extend(faces.iter().rev());
+                }
+                Self::Meeting { faces: parts, .. } | Self::Merged { from: parts, .. } => {
+                    open.extend(parts.iter().rev());
+                }
+                Self::Generated { .. } | Self::Root { .. } => {}
+            }
+            Some(name)
+        })
+    }
+
+    /// The feature that makes the entity, where the name states one.
+    #[must_use]
+    pub const fn feature(&self) -> Option<&FeatureId> {
+        match self {
+            Self::Generated { feature, .. }
+            | Self::Instance { feature, .. }
+            | Self::Blend { feature, .. }
+            | Self::Modified { feature, .. } => Some(feature),
+            Self::Split { feature, .. } | Self::Merged { feature, .. } => feature.as_ref(),
+            Self::Bounded { .. } | Self::Meeting { .. } | Self::Root { .. } => None,
+        }
+    }
+
+    /// Every feature that this name and the names nested in it state.
+    pub fn features(&self) -> impl Iterator<Item = &FeatureId> {
+        self.nested().filter_map(Self::feature)
+    }
+
+    /// The kinds the name derives (§5.7): one kind, or several where the
+    /// members of a `Merged` name disagree, or none for a `Merged` name of no
+    /// members.
+    #[must_use]
+    pub fn kinds(&self) -> BTreeSet<NameKind> {
+        self.stated_kinds().collect()
+    }
+
+    /// The one kind the name derives. `None` where it derives none or several.
+    #[must_use]
+    pub fn kind(&self) -> Option<NameKind> {
+        let mut kinds = self.stated_kinds();
+        kinds
+            .next()
+            .filter(|first| kinds.all(|kind| kind == *first))
+    }
+
+    fn stated_kinds(&self) -> impl Iterator<Item = NameKind> + '_ {
+        let mut next = Some(self);
+        let mut open = Vec::new();
+        std::iter::from_fn(move || loop {
+            match next.take().or_else(|| open.pop())? {
+                Self::Generated { kind, .. } => return Some(*kind),
+                Self::Blend { .. } => return Some(NameKind::Face),
+                Self::Bounded { .. } => return Some(NameKind::Edge),
+                Self::Meeting { .. } => return Some(NameKind::Vertex),
+                Self::Root { .. } => return Some(NameKind::Body),
+                Self::Instance { of: inner, .. }
+                | Self::Modified { from: inner, .. }
+                | Self::Split { from: inner, .. } => next = Some(&**inner),
+                Self::Merged { from, .. } => open.extend(from.iter().rev()),
+            }
+        })
+    }
 }
 
 /// The wire form of [`TopoName`].
@@ -653,6 +742,7 @@ impl From<TopoNameWire> for TopoName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum NameKind {
     /// A body.
     Body,
@@ -675,6 +765,7 @@ pub enum NameKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SplitSide {
     /// The positive side of an oriented splitting plane or face normal.
     Positive,
@@ -701,6 +792,7 @@ pub enum SplitSide {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Generator {
     /// A sketch curve or a sketch point.
     SketchEntity(SketchEntityId),
@@ -721,6 +813,9 @@ pub enum Generator {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum GenerationRole {
     /// The cap of a swept solid at the end of the span against the sweep's
     /// direction.
@@ -771,3 +866,6 @@ cadmpeg_core::named_optional_field!(deserialize_native, NativeName, "native");
 cadmpeg_core::named_optional_field!(deserialize_piece, u32, "piece");
 cadmpeg_core::named_optional_field!(deserialize_side, SplitSide, "side");
 cadmpeg_core::named_optional_field!(deserialize_role, GenerationRole, "role");
+
+#[cfg(test)]
+mod tests;

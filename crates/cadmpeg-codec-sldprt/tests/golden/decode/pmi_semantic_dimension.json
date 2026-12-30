@@ -2,7 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -41,6 +44,8 @@
           }
         }
       ],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -115,7 +120,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -224,6 +230,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -546,17 +553,17 @@
           "tag": "compact_surface"
         },
         "sldprt:file:block#247": {
-          "offset": 247,
+          "offset": 0,
           "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
         },
         "sldprt:file:block#352": {
-          "offset": 352,
+          "offset": 0,
           "stream": "Contents/PMISemanticDataDB",
           "tag": "unqlite"
         },
         "sldprt:file:block#8": {
-          "offset": 8,
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },

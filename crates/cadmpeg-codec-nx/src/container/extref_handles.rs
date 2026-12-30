@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::extref_entries::count_token_len;
 use crate::layout::extrefstream_handle_set_record;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -30,8 +31,8 @@ impl Serialize for ExtrefHandles {
 
 impl ExtrefHandles {
     pub(crate) fn new(tokens: Vec<u32>) -> Result<Self, &'static str> {
-        if !(1..=254).contains(&tokens.len()) {
-            return Err("handles: encoded token count must be in 1..=254");
+        if count_token_len(tokens.len()).is_none() {
+            return Err("handles: encoded token count must be in 1..=4095");
         }
         if !tokens.windows(2).all(|pair| pair[0] <= pair[1]) {
             return Err("handles: must be non-decreasing");
@@ -52,7 +53,9 @@ impl ExtrefHandles {
     }
 
     pub(crate) fn prefix_byte_len(&self) -> usize {
-        extrefstream_handle_set_record::LEN + self.0.len() * 5 + 1
+        // The second byte of a longer count stands before the handles and behind them.
+        let longer = count_token_len(self.0.len()).map_or(0, |len| 2 * (len - 1));
+        extrefstream_handle_set_record::LEN + self.0.len() * 5 + 1 + longer
     }
 }
 
@@ -65,14 +68,8 @@ struct HandlesWire {
 }
 
 #[cfg(test)]
-std::thread_local! {
-    static HANDLES_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
 impl From<ExtrefHandles> for HandlesWire {
     fn from(value: ExtrefHandles) -> Self {
-        HANDLES_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         Self {
             handles: value.values().to_vec(),
             closing_duplicate: value.closing_duplicate(),
@@ -105,7 +102,7 @@ impl TryFrom<HandlesWire> for ExtrefHandles {
 
 #[cfg(test)]
 mod tests {
-    use super::{ExtrefHandles, HANDLES_INTO_WIRE_COUNT};
+    use super::ExtrefHandles;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
     use cadmpeg_core::serde_erase::json;
 
@@ -116,7 +113,9 @@ mod tests {
             (vec![7, 7], vec![7], true, 36),
             (vec![7, 7, 7], vec![7, 7], true, 41),
             (vec![7, 7, 9], vec![7, 7, 9], false, 41),
-            (vec![7; 254], vec![7; 253], true, 1296),
+            (vec![7; 126], vec![7; 125], true, 656),
+            (vec![7; 127], vec![7; 126], true, 663),
+            (vec![7; 4095], vec![7; 4094], true, 20503),
         ] {
             let value = ExtrefHandles::new(tokens.clone()).unwrap();
             assert_eq!(value.serialized(), tokens);
@@ -130,42 +129,15 @@ mod tests {
     }
 
     #[test]
-    fn extref_handles_native_limit_refuses_before_owned_wire_conversion() {
-        #[derive(serde::Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            #[serde(flatten)]
-            handles: &'a ExtrefHandles,
-        }
-
-        let value = ExtrefHandles::new(vec![7, 7, 9]).unwrap();
-        let record = Record {
-            id: "nx:extref:handles#0",
-            handles: &value,
-        };
-        let expected = cadmpeg_core::json!({
-            "id": "nx:extref:handles#0",
-            "handles": [7, 7, 9],
-            "closing_duplicate": false,
-            "prefix_byte_len": 41,
-        });
-        crate::test_support::test_wire::assert_native_limit_without_copy(
-            &record,
-            expected,
-            &HANDLES_INTO_WIRE_COUNT,
-        );
-    }
-
-    #[test]
     fn construction_rejects_inconsistent_prefixes() {
-        for tokens in [vec![], vec![7; 255], vec![9, 7]] {
+        for tokens in [vec![], vec![7; 4096], vec![9, 7]] {
             assert!(ExtrefHandles::new(tokens).is_err());
         }
         for (handles, closing, length, field) in [
             (vec![], true, 26, "closing_duplicate"),
             (vec![7, 7], false, 36, "closing_duplicate"),
             (vec![7], false, 36, "prefix_byte_len"),
-            (vec![7; 254], true, 1301, "handles"),
+            (vec![9, 7], false, 36, "handles"),
         ] {
             let error = json::from_value::<ExtrefHandles>(cadmpeg_core::json!({
                 "handles": handles, "closing_duplicate": closing, "prefix_byte_len": length,

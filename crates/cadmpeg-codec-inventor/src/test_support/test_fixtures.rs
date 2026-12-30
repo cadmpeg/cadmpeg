@@ -7,6 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
 };
+use cadmpeg_test_support::bytes::push_fields;
 pub(crate) use cadmpeg_test_support::bytes::push_lp_utf16 as push_utf16;
 use cadmpeg_test_support::bytes::{push_lp, put_u16, put_u32};
 use cadmpeg_test_support::compound::directory_entry;
@@ -55,35 +56,51 @@ pub(crate) fn fixture(inventor: bool) -> Vec<u8> {
 }
 
 pub(crate) fn fixture_with_ufrx(ufrx: &[u8]) -> Vec<u8> {
+    with_ufrx(fixture(true), ufrx)
+}
+
+/// Adds the root stream `UFRxDoc` to a compound file whose root storage holds
+/// `RSeStorage` as directory entry 1.
+pub(crate) fn with_ufrx(mut file: Vec<u8>, ufrx: &[u8]) -> Vec<u8> {
     const STREAM_LEN: usize = 4096;
+    const STREAM_SECTORS: usize = STREAM_LEN / SECTOR_SIZE;
+    const ENTRIES: usize = SECTOR_SIZE / 128;
+    const OBJECT_TYPE: usize = 66;
     assert!(ufrx.len() <= STREAM_LEN);
-    let mut file = fixture(true);
-    file.resize(3 * SECTOR_SIZE + STREAM_LEN, 0);
-    let directory = sector_mut(&mut file, 0);
-    put_u32(directory, 128 + 68, 3);
+    let header = |at: usize| {
+        cadmpeg_core::decode::index_from_u32(u32::from_le_bytes(
+            file[at..at + 4].try_into().expect("a header word"),
+        ))
+    };
+    let (directory, fat) = (header(48), header(76));
+    let first = file.len() / SECTOR_SIZE - 1;
+    let slot = (0..file.len() / 128)
+        .find(|slot| file[(directory + 1) * SECTOR_SIZE + slot * 128 + OBJECT_TYPE] == 0)
+        .expect("a free directory entry");
+    let sector = |sector: usize| u32::try_from(sector).expect("fixture value fits u32");
+    put_u32(sector_mut(&mut file, directory), 128 + 68, sector(slot));
+    let entries = sector_mut(&mut file, directory + slot / ENTRIES);
     directory_entry(
-        directory,
-        3,
+        entries,
+        slot % ENTRIES,
         "UFRxDoc",
         2,
         NO_STREAM,
-        2,
+        sector(first),
         cadmpeg_core::decode::u64_from_index(STREAM_LEN),
     );
-    directory[3 * 128 + 67] = 0;
-    let fat = sector_mut(&mut file, 1);
-    for sector in 2..10 {
-        put_u32(
-            fat,
-            sector * 4,
-            if sector == 9 {
-                END_OF_CHAIN
-            } else {
-                u32::try_from(sector).expect("fixture value fits u32") + 1
-            },
-        );
+    entries[slot % ENTRIES * 128 + 67] = 0;
+    let last = first + STREAM_SECTORS - 1;
+    for index in first..=last {
+        let next = if index == last {
+            END_OF_CHAIN
+        } else {
+            sector(index + 1)
+        };
+        put_u32(sector_mut(&mut file, fat), index * 4, next);
     }
-    file[3 * SECTOR_SIZE..3 * SECTOR_SIZE + ufrx.len()].copy_from_slice(ufrx);
+    file.extend_from_slice(ufrx);
+    file.resize((last + 2) * SECTOR_SIZE, 0);
     file
 }
 
@@ -118,8 +135,6 @@ pub(crate) fn paged_instance(record: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Renames the fourth directory entry, the `UFRxDoc` stream of
-/// [`fixture_with_ufrx`].
 pub(crate) fn rename_root_stream(bytes: &mut [u8], name: &str) {
     let entry = 512 + 3 * 128;
     bytes[entry..entry + 64].fill(0);
@@ -139,26 +154,15 @@ fn sector_mut(file: &mut [u8], id: usize) -> &mut [u8] {
     &mut file[start..start + SECTOR_SIZE]
 }
 
-/// The `RSe` version declarations a synthetic primary envelope carries.
-///
-/// [`Default`] is the pair this codec implements. A test that needs an
-/// unimplemented declaration changes one field, so the rest of the document
-/// stays byte-identical and the classification is the only difference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EnvelopeDeclarations {
-    /// The `RSeDb` schema word.
     pub(crate) schema: u32,
-    /// The `RSe` metadata stream marker.
     pub(crate) meta_marker: &'static str,
-    /// The `RSe` metadata stream version word.
     pub(crate) meta_version: u16,
     pub(crate) design_version: u8,
-    /// The segment major version of the B-rep segment registry entry. Old
-    /// saves stamp every segment registry entry with the save major version.
     pub(crate) brep_version: u8,
-    /// The selector that every B-rep segment record stores, in place of its
-    /// paged index.
     pub(crate) brep_selector: Option<u32>,
+    pub(crate) unstored_first_block: bool,
 }
 
 impl Default for EnvelopeDeclarations {
@@ -170,12 +174,11 @@ impl Default for EnvelopeDeclarations {
             design_version: 18,
             brep_version: 18,
             brep_selector: None,
+            unstored_first_block: false,
         }
     }
 }
 
-/// Runs `read` over the framed `envelope` after `edit` changes its first segment
-/// and the first record of that segment takes `type_id` and `payload`.
 pub(crate) fn with_first_record<T>(
     envelope: &[u8],
     type_id: [u8; 16],
@@ -204,9 +207,6 @@ pub(crate) fn with_first_record<T>(
     read(&ctx, &container.rse)
 }
 
-/// Asserts that a zero entity limit refuses the record issue at `operation`,
-/// and that the service policy counts it once. `issues` decodes under the policy
-/// and counts the issues.
 #[track_caller]
 pub(crate) fn assert_issue_refused_before_push(
     operation: &str,
@@ -223,15 +223,6 @@ pub(crate) fn assert_issue_refused_before_push(
         issues(DecodePolicy::service()).expect("build the record inventory"),
         1
     );
-}
-
-/// Replaces the major version of the registry entry that `segment` joins.
-pub(crate) fn set_segment_version(segment: &mut SegmentDescriptor<'_>, version: u8) {
-    segment
-        .registry
-        .as_mut()
-        .expect("registry join fixture")
-        .version_major = version;
 }
 
 pub(crate) fn primary_envelope_fixture() -> Vec<u8> {
@@ -256,18 +247,6 @@ pub(crate) fn primary_envelope_fixture_with_broken_database() -> Vec<u8> {
     )
 }
 
-pub(crate) fn primary_envelope_fixture_with_unframed_foreign_database() -> Vec<u8> {
-    primary_envelope_fixture_with_kernel_and_failures(
-        EnvelopeDeclarations {
-            schema: 12,
-            ..EnvelopeDeclarations::default()
-        },
-        &asm_kernel_stream(),
-        true,
-        false,
-    )
-}
-
 pub(crate) fn primary_envelope_fixture_with_broken_metadata() -> Vec<u8> {
     primary_envelope_fixture_with_kernel_and_failures(
         EnvelopeDeclarations::default(),
@@ -277,8 +256,6 @@ pub(crate) fn primary_envelope_fixture_with_broken_metadata() -> Vec<u8> {
     )
 }
 
-/// The primary envelope carrying one caller-supplied kernel stream, so a test
-/// can put an ACIS carrier at any save format inside a well-formed document.
 pub(crate) fn primary_envelope_fixture_with_kernel(
     declarations: EnvelopeDeclarations,
     kernel: &[u8],
@@ -286,7 +263,6 @@ pub(crate) fn primary_envelope_fixture_with_kernel(
     primary_envelope_fixture_with_kernel_and_failures(declarations, kernel, false, false)
 }
 
-/// A part envelope whose typed kernel-carrier record is too short to select.
 pub(crate) fn primary_envelope_fixture_with_unavailable_carrier() -> Vec<u8> {
     primary_envelope_fixture_with_carrier_and_failures(
         EnvelopeDeclarations::default(),
@@ -299,9 +275,6 @@ pub(crate) fn primary_envelope_fixture_with_unavailable_carrier() -> Vec<u8> {
     )
 }
 
-/// The primary envelope carrying `kernel` beside a second, `PmDc` segment
-/// whose records are `design`, framed in order at ordinals 0, 1, ... and each
-/// under its own type index.
 pub(crate) fn primary_envelope_fixture_with_design(
     kernel: &[u8],
     design: &[([u8; 16], Vec<u8>)],
@@ -329,24 +302,70 @@ pub(crate) fn primary_envelope_fixture_with_design_version(
     )
 }
 
-/// The assembly's own design segment identity.
 const AMDC_SEGMENT: SegmentIdentity = SegmentIdentity {
     display_name: "AmDcSegment",
     segment_id: [0x5c; 16],
     type_name: "AmDcSegmentType",
 };
 
-/// The assembly's kernel segment identity.
+const fn design_segment(assembly: bool) -> &'static SegmentIdentity {
+    if assembly {
+        &AMDC_SEGMENT
+    } else {
+        &DESIGN_SEGMENT
+    }
+}
+
 const AM_BREP_SEGMENT: SegmentIdentity = SegmentIdentity {
     display_name: "AmBREPSegment",
     segment_id: [0x5a; 16],
     type_name: "AmBREPSegmentType",
 };
 
-/// The assembly envelope carrying `kernel` in an `AmBRep` segment beside an
-/// `AmDc` segment whose records are `design`, framed in order at ordinals 0, 1, ... and each under
-/// its own type index, with the segment registry at major version
-/// `design_version`.
+const DESIGN_VIEW_SEGMENT: SegmentIdentity = SegmentIdentity {
+    display_name: "FWxDesignViewSegment",
+    segment_id: [0x5d; 16],
+    type_name: "FWxDesignViewType",
+};
+
+/// An assembly whose design-view segment has major version `version` and holds
+/// `records`.
+pub(crate) fn assembly_with_design_views(records: &[([u8; 16], Vec<u8>)], version: u8) -> Vec<u8> {
+    primary_envelope_fixture_with_carrier_and_failures(
+        EnvelopeDeclarations {
+            design_version: version,
+            ..EnvelopeDeclarations::default()
+        },
+        &kernel_carrier_fixture(&acis_sphere_kernel_stream(21_800)),
+        (&DESIGN_VIEW_SEGMENT, records),
+        false,
+        false,
+        [1, 1],
+        None,
+    )
+}
+
+pub(crate) fn primary_envelope_fixture_after_unstored_blocks(
+    design: &[([u8; 16], Vec<u8>)],
+    version: u8,
+    assembly: bool,
+) -> Vec<u8> {
+    primary_envelope_fixture_with_carrier_and_failures(
+        EnvelopeDeclarations {
+            design_version: version,
+            brep_version: version,
+            unstored_first_block: true,
+            ..EnvelopeDeclarations::default()
+        },
+        &kernel_carrier_fixture(&acis_sphere_kernel_stream(21_800)),
+        (design_segment(assembly), design),
+        false,
+        false,
+        [1, 1],
+        None,
+    )
+}
+
 pub(crate) fn primary_envelope_fixture_with_amdc_design_version(
     kernel: &[u8],
     design: &[([u8; 16], Vec<u8>)],
@@ -367,16 +386,14 @@ pub(crate) fn primary_envelope_fixture_with_amdc_design_version(
     )
 }
 
-/// The primary envelope whose `PmBRep` segment carries `brep` records beside
-/// the kernel carrier and whose design segment carries `design`, with both
-/// segment registries at major version `design_version`.
 pub(crate) fn primary_envelope_fixture_with_brep_records(
     kernel: &[u8],
     design: &[([u8; 16], Vec<u8>)],
     brep: Vec<([u8; 16], Vec<u8>)>,
     design_version: u8,
+    assembly: bool,
 ) -> Vec<u8> {
-    assert!(!design.is_empty(), "a PmDc segment carries a record");
+    assert!(!design.is_empty(), "a design segment carries a record");
     let base = BaseEnvelopeRecords {
         design_version,
         brep,
@@ -393,7 +410,7 @@ pub(crate) fn primary_envelope_fixture_with_brep_records(
             ..EnvelopeDeclarations::default()
         },
         &kernel_carrier_fixture(kernel),
-        (&DESIGN_SEGMENT, design),
+        (design_segment(assembly), design),
         false,
         false,
         [1, 1],
@@ -401,8 +418,6 @@ pub(crate) fn primary_envelope_fixture_with_brep_records(
     )
 }
 
-/// The primary envelope carrying `kernel` beside a second, drawing document
-/// segment whose records are `drawing`, framed in order at ordinals 0, 1, ...
 pub(crate) fn primary_envelope_fixture_with_drawing(
     kernel: &[u8],
     drawing: &[([u8; 16], Vec<u8>)],
@@ -419,9 +434,6 @@ pub(crate) fn primary_envelope_fixture_with_drawing(
     )
 }
 
-/// A drawing envelope whose drawing segment stores the segment-pair,
-/// revision, and external-reference tables of `tables` in metadata
-/// sections 7, 8, and 10.
 pub(crate) fn primary_envelope_fixture_with_drawing_tables(
     kernel: &[u8],
     drawing: &[([u8; 16], Vec<u8>)],
@@ -442,8 +454,6 @@ pub(crate) struct BaseEnvelopeRecords {
     pub(crate) design_version: u8,
     pub(crate) brep: Vec<([u8; 16], Vec<u8>)>,
     pub(crate) pairs: Vec<u8>,
-    /// The stored count of the segment-pair section, in place of the count
-    /// of whole 32-byte entries in `pairs`.
     pub(crate) pair_count: Option<u32>,
     pub(crate) revision_count: Option<u32>,
     pub(crate) revisions: Vec<u8>,
@@ -469,10 +479,7 @@ pub(crate) fn base_envelope_fixture(
 
 pub(crate) fn stored_kernel_body_fixture(kernel: &[u8], reference: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 1);
-    push_u16(&mut bytes, 2);
-    push_u32(&mut bytes, 3);
-    push_u32(&mut bytes, 4);
+    push_fields(&mut bytes, "u32:1 u16:2 u32:3 u32:4");
     bytes.extend_from_slice(kernel);
     push_u32(&mut bytes, reference);
     bytes.push(1);
@@ -482,7 +489,6 @@ pub(crate) fn stored_kernel_body_fixture(kernel: &[u8], reference: u32) -> Vec<u
     bytes
 }
 
-/// One `RSe` segment's registry and metadata identity.
 struct SegmentIdentity {
     display_name: &'static str,
     segment_id: [u8; 16],
@@ -507,7 +513,6 @@ const DRAWING_SEGMENT: SegmentIdentity = SegmentIdentity {
     type_name: "DlDocDcSegmentType",
 };
 
-/// The type id the kernel-carrier record is framed under.
 const CARRIER_TYPE_ID: [u8; 16] = [
     0x5c, 0x59, 0x45, 0xf6, 0xd5, 0x11, 0x33, 0x13, 0x10, 0x00, 0x60, 0xa6, 0xbb, 0xa6, 0x47, 0xb5,
 ];
@@ -578,11 +583,12 @@ fn primary_envelope_fixture_with_carrier_and_failures(
                 .map(|(kind, bytes)| (*kind, bytes.as_slice())),
         );
     }
-    let brep_segment = if second.type_name == AMDC_SEGMENT.type_name {
-        &AM_BREP_SEGMENT
-    } else {
-        &BREP_SEGMENT
-    };
+    let brep_segment =
+        if [AMDC_SEGMENT.type_name, DESIGN_VIEW_SEGMENT.type_name].contains(&second.type_name) {
+            &AM_BREP_SEGMENT
+        } else {
+            &BREP_SEGMENT
+        };
     let brep_layout = brep_records
         .iter()
         .map(|(kind, bytes)| (*kind, bytes.len()))
@@ -852,6 +858,86 @@ fn primary_envelope_fixture_with_carrier_and_failures(
     file
 }
 
+pub(crate) struct CompanionSegmentSpec<'a> {
+    pub(crate) display_name: &'a str,
+    pub(crate) segment_id: [u8; 16],
+    pub(crate) type_name: &'a str,
+    pub(crate) version: u8,
+    pub(crate) records: &'a [([u8; 16], Vec<u8>)],
+}
+
+pub(crate) fn companion_rse_streams(
+    schema: u32,
+    segments: &[CompanionSegmentSpec<'_>],
+) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    out.push(("RSeStorage/V1/RSeDb".to_owned(), database_fixture(schema)));
+    out.push((
+        "RSeStorage/RSeDbRevisionInfo".to_owned(),
+        revision_fixture(),
+    ));
+    let identities: Vec<SegmentIdentity> = segments
+        .iter()
+        .map(|spec| SegmentIdentity {
+            display_name: Box::leak(spec.display_name.to_owned().into_boxed_str()),
+            segment_id: spec.segment_id,
+            type_name: Box::leak(spec.type_name.to_owned().into_boxed_str()),
+        })
+        .collect();
+    let mut reg_bytes = Vec::new();
+    push_u32(
+        &mut reg_bytes,
+        u32::try_from(identities.len()).expect("segment count fits u32"),
+    );
+    for (ident, spec) in identities.iter().zip(segments.iter()) {
+        push_utf16(&mut reg_bytes, ident.display_name);
+        reg_bytes.extend_from_slice(&ident.segment_id);
+        push_fields(&mut reg_bytes, "20*16 u32:3 u32:1");
+        for value in 4..9 {
+            push_u32(&mut reg_bytes, value);
+        }
+        push_u32(&mut reg_bytes, 9);
+        push_utf16(&mut reg_bytes, ident.type_name);
+        push_u32(&mut reg_bytes, 10);
+        push_u32(&mut reg_bytes, 11);
+        push_version(&mut reg_bytes, spec.version);
+        push_fields(&mut reg_bytes, "u32:12 20*16 30*9");
+        reg_bytes.extend_from_slice(&ident.segment_id);
+        push_fields(&mut reg_bytes, "u32:13 u32:2 u32:14 i16:-1 i16:2");
+        for value in 15_u16..21 {
+            reg_bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        reg_bytes.extend_from_slice(&21_u16.to_le_bytes());
+    }
+    push_fields(&mut reg_bytes, "u16:22 u16:23 u32:1 61*16 u32:0");
+    out.push(("RSeStorage/RSeSegInfo".to_owned(), reg_bytes));
+
+    for (idx, (ident, spec)) in identities.iter().zip(segments.iter()).enumerate() {
+        let token = format!("seg{idx}");
+        let layout: Vec<([u8; 16], usize)> = spec
+            .records
+            .iter()
+            .map(|(type_id, payload)| (*type_id, payload.len()))
+            .collect();
+        let payloads: Vec<&[u8]> = spec
+            .records
+            .iter()
+            .map(|(_, payload)| payload.as_slice())
+            .collect();
+        let decl = EnvelopeDeclarations {
+            schema,
+            design_version: spec.version,
+            brep_version: spec.version,
+            ..EnvelopeDeclarations::default()
+        };
+        let meta = meta_stream_fixture(ident, &layout, decl, 1, None);
+        let bulk = bulk_stream_fixture_at_version(&payloads, 1, spec.version);
+        out.push((format!("RSeStorage/M{token}"), meta));
+        out.push((format!("RSeStorage/B{token}"), bulk));
+    }
+    out
+}
+
 fn database_fixture(schema: u32) -> Vec<u8> {
     let mut bytes = vec![0x21; 16];
     push_u32(&mut bytes, schema);
@@ -861,6 +947,266 @@ fn database_fixture(schema: u32) -> Vec<u8> {
     bytes.extend_from_slice(&18_u64.to_le_bytes());
     push_utf16(&mut bytes, "synthetic primary document");
     bytes
+}
+
+pub(crate) fn database_fixture_bytes(schema: u32) -> Vec<u8> {
+    database_fixture(schema)
+}
+
+/// Builds a valid CFB v3 container with arbitrary nested storages, streams, and
+/// a root CLSID.
+pub(crate) fn build_cfb(
+    root_class: cadmpeg_container::compound::CompoundClassId,
+    streams: &[(&str, &[u8])],
+) -> Vec<u8> {
+    const CFB_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+    const SECTOR_SIZE: usize = 512;
+    const FREE_SECTOR: u32 = 0xffff_ffff;
+    const END_OF_CHAIN: u32 = 0xffff_fffe;
+    const FAT_SECTOR: u32 = 0xffff_fffd;
+    const NO_STREAM: u32 = 0xffff_ffff;
+
+    #[derive(Default)]
+    struct DirNode {
+        name: String,
+        is_storage: bool,
+        children: std::collections::BTreeMap<String, usize>,
+        data: Vec<u8>,
+        start_sector: u32,
+        size: u64,
+    }
+
+    let mut nodes = vec![DirNode {
+        name: "Root Entry".to_owned(),
+        is_storage: true,
+        children: std::collections::BTreeMap::new(),
+        data: Vec::new(),
+        start_sector: END_OF_CHAIN,
+        size: 0,
+    }];
+    for (path, data) in streams {
+        let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        assert!(!parts.is_empty(), "empty CFB path");
+        let mut parent = 0usize;
+        for (idx, part) in parts.iter().enumerate() {
+            let is_leaf = idx + 1 == parts.len();
+            if let Some(&existing) = nodes[parent].children.get(*part) {
+                if is_leaf {
+                    nodes[existing].data = (*data).to_vec();
+                }
+                parent = existing;
+            } else {
+                let id = nodes.len();
+                nodes.push(DirNode {
+                    name: (*part).to_owned(),
+                    is_storage: !is_leaf,
+                    children: std::collections::BTreeMap::new(),
+                    data: if is_leaf {
+                        (*data).to_vec()
+                    } else {
+                        Vec::new()
+                    },
+                    start_sector: END_OF_CHAIN,
+                    size: 0,
+                });
+                nodes[parent].children.insert((*part).to_owned(), id);
+                parent = id;
+            }
+        }
+    }
+    let mut mini_stream = Vec::new();
+    let mut mini_fat = Vec::<u32>::new();
+    let mut regular_streams = Vec::<(usize, Vec<u8>)>::new();
+    for (idx, node) in nodes.iter_mut().enumerate().skip(1) {
+        if node.is_storage {
+            continue;
+        }
+        node.size = u64::try_from(node.data.len()).expect("stream len fits u64");
+        if node.data.is_empty() {
+            node.start_sector = END_OF_CHAIN;
+        } else if node.data.len() < 4096 {
+            let start = u32::try_from(mini_fat.len()).expect("mini sector fits u32");
+            let count = node.data.len().div_ceil(64);
+            for i in 0..count {
+                let begin = i * 64;
+                let end = (begin + 64).min(node.data.len());
+                mini_stream.extend_from_slice(&node.data[begin..end]);
+                mini_stream.resize(mini_stream.len() + (64 - (end - begin)), 0);
+                mini_fat.push(if i + 1 == count {
+                    END_OF_CHAIN
+                } else {
+                    start + u32::try_from(i + 1).expect("mini index fits u32")
+                });
+            }
+            node.start_sector = start;
+        } else {
+            regular_streams.push((idx, node.data.clone()));
+        }
+    }
+    let dir_sectors = nodes.len().div_ceil(4).max(1);
+    let mini_sectors = mini_stream.len().div_ceil(SECTOR_SIZE);
+    mini_stream.resize(mini_sectors * SECTOR_SIZE, 0);
+    let mini_fat_sectors = if mini_fat.is_empty() {
+        0
+    } else {
+        mini_fat.len().div_ceil(SECTOR_SIZE / 4)
+    };
+    mini_fat.resize(mini_fat_sectors * (SECTOR_SIZE / 4), FREE_SECTOR);
+    let mut next_sector = u32::try_from(dir_sectors).expect("dir sectors fit u32");
+    let mini_start = if mini_sectors > 0 {
+        let s = next_sector;
+        next_sector += u32::try_from(mini_sectors).expect("mini sectors fit u32");
+        s
+    } else {
+        END_OF_CHAIN
+    };
+    nodes[0].start_sector = mini_start;
+    nodes[0].size = u64::try_from(mini_stream.len()).expect("mini stream len fits u64");
+    let mini_fat_start = if mini_fat_sectors > 0 {
+        let s = next_sector;
+        next_sector += u32::try_from(mini_fat_sectors).expect("mini fat sectors fit u32");
+        s
+    } else {
+        END_OF_CHAIN
+    };
+    let mut regular_allocs = Vec::new();
+    for (node_idx, data) in regular_streams {
+        let count = data.len().div_ceil(SECTOR_SIZE);
+        let start = next_sector;
+        nodes[node_idx].start_sector = start;
+        next_sector += u32::try_from(count).expect("regular sectors fit u32");
+        regular_allocs.push((start, count, data));
+    }
+    let fat_sector_start = next_sector;
+    let total_data_and_fat = usize::try_from(fat_sector_start).expect("sectors fit usize");
+    let fat_sectors = (total_data_and_fat + 1).div_ceil(SECTOR_SIZE / 4).max(1);
+    let total_sectors = total_data_and_fat + fat_sectors;
+    assert!(fat_sectors <= 109, "synthetic fixture fits in header DIFAT");
+    let mut file = vec![0_u8; (total_sectors + 1) * SECTOR_SIZE];
+    file[..8].copy_from_slice(&CFB_MAGIC);
+    put_u16(&mut file, 24, 0x003e);
+    put_u16(&mut file, 26, 3);
+    put_u16(&mut file, 28, 0xfffe);
+    put_u16(&mut file, 30, 9);
+    put_u16(&mut file, 32, 6);
+    put_u32(
+        &mut file,
+        44,
+        u32::try_from(fat_sectors).expect("fat sectors fit u32"),
+    );
+    put_u32(&mut file, 48, 0);
+    put_u32(&mut file, 56, 4096);
+    put_u32(&mut file, 60, mini_fat_start);
+    put_u32(
+        &mut file,
+        64,
+        u32::try_from(mini_fat_sectors).expect("mini fat count fits u32"),
+    );
+    put_u32(&mut file, 68, END_OF_CHAIN);
+    put_u32(&mut file, 72, 0);
+    for i in 0..109 {
+        put_u32(&mut file, 76 + i * 4, FREE_SECTOR);
+    }
+    for i in 0..fat_sectors {
+        put_u32(
+            &mut file,
+            76 + i * 4,
+            fat_sector_start + u32::try_from(i).expect("fat idx fits u32"),
+        );
+    }
+    let mut directory = vec![0_u8; dir_sectors * SECTOR_SIZE];
+    for entry in directory.chunks_exact_mut(128) {
+        entry[68..80].fill(0xff);
+    }
+    let cfb_cmp = |a: &str, b: &str| {
+        let ua: Vec<u16> = a.to_uppercase().encode_utf16().collect();
+        let ub: Vec<u16> = b.to_uppercase().encode_utf16().collect();
+        ua.len().cmp(&ub.len()).then_with(|| ua.cmp(&ub))
+    };
+    let mut right_sibling = vec![NO_STREAM; nodes.len()];
+    let mut first_child = vec![NO_STREAM; nodes.len()];
+    for parent in 0..nodes.len() {
+        let mut kids: Vec<usize> = nodes[parent].children.values().copied().collect();
+        kids.sort_by(|&a, &b| cfb_cmp(&nodes[a].name, &nodes[b].name));
+        if let Some(&first) = kids.first() {
+            first_child[parent] = u32::try_from(first).expect("child fits u32");
+        }
+        for pair in kids.windows(2) {
+            right_sibling[pair[0]] = u32::try_from(pair[1]).expect("sibling fits u32");
+        }
+    }
+    for (idx, node) in nodes.iter().enumerate() {
+        let entry = &mut directory[idx * 128..(idx + 1) * 128];
+        let units: Vec<u16> = node.name.encode_utf16().collect();
+        for (i, unit) in units.iter().enumerate() {
+            put_u16(entry, i * 2, *unit);
+        }
+        put_u16(
+            entry,
+            64,
+            u16::try_from((units.len() + 1) * 2).expect("name len fits u16"),
+        );
+        entry[66] = if idx == 0 {
+            5
+        } else if node.is_storage {
+            1
+        } else {
+            2
+        };
+        entry[67] = 1;
+        put_u32(entry, 68, NO_STREAM);
+        put_u32(entry, 72, right_sibling[idx]);
+        put_u32(entry, 76, first_child[idx]);
+        if idx == 0 {
+            entry[80..96].copy_from_slice(&root_class.to_bytes());
+        }
+        put_u32(entry, 116, node.start_sector);
+        entry[120..128].copy_from_slice(&node.size.to_le_bytes());
+    }
+    file[SECTOR_SIZE..SECTOR_SIZE + directory.len()].copy_from_slice(&directory);
+    if mini_sectors > 0 {
+        let start = (usize::try_from(mini_start).expect("fits") + 1) * SECTOR_SIZE;
+        file[start..start + mini_stream.len()].copy_from_slice(&mini_stream);
+    }
+    if mini_fat_sectors > 0 {
+        let start = (usize::try_from(mini_fat_start).expect("fits") + 1) * SECTOR_SIZE;
+        for (i, &val) in mini_fat.iter().enumerate() {
+            put_u32(&mut file, start + i * 4, val);
+        }
+    }
+    for (start_sec, _, data) in &regular_allocs {
+        let start = (usize::try_from(*start_sec).expect("fits") + 1) * SECTOR_SIZE;
+        file[start..start + data.len()].copy_from_slice(data);
+    }
+    let mut fat = vec![FREE_SECTOR; fat_sectors * (SECTOR_SIZE / 4)];
+    let mut chain = |start: u32, count: usize| {
+        for i in 0..count {
+            let sec = usize::try_from(start).expect("fits") + i;
+            fat[sec] = if i + 1 == count {
+                END_OF_CHAIN
+            } else {
+                start + u32::try_from(i + 1).expect("fits")
+            };
+        }
+    };
+    chain(0, dir_sectors);
+    if mini_sectors > 0 {
+        chain(mini_start, mini_sectors);
+    }
+    if mini_fat_sectors > 0 {
+        chain(mini_fat_start, mini_fat_sectors);
+    }
+    for (start_sec, count, _) in &regular_allocs {
+        chain(*start_sec, *count);
+    }
+    for i in 0..fat_sectors {
+        fat[total_data_and_fat + i] = FAT_SECTOR;
+    }
+    let fat_off = (total_data_and_fat + 1) * SECTOR_SIZE;
+    for (i, &val) in fat.iter().enumerate() {
+        put_u32(&mut file, fat_off + i * 4, val);
+    }
+    file
 }
 
 fn registry_fixture(
@@ -876,9 +1222,7 @@ fn registry_fixture(
     for segment in segments {
         push_utf16(&mut bytes, segment.display_name);
         bytes.extend_from_slice(&segment.segment_id);
-        bytes.extend_from_slice(&[0x20; 16]);
-        push_u32(&mut bytes, 3);
-        push_u32(&mut bytes, 1);
+        push_fields(&mut bytes, "20*16 u32:3 u32:1");
         for value in 4..9 {
             push_u32(&mut bytes, value);
         }
@@ -888,8 +1232,12 @@ fn registry_fixture(
         push_u32(&mut bytes, 11);
         push_version(
             &mut bytes,
-            if segment.type_name == DESIGN_SEGMENT.type_name
-                || segment.type_name == AMDC_SEGMENT.type_name
+            if [
+                DESIGN_SEGMENT.type_name,
+                AMDC_SEGMENT.type_name,
+                DESIGN_VIEW_SEGMENT.type_name,
+            ]
+            .contains(&segment.type_name)
             {
                 design_version
             } else if segment.type_name == BREP_SEGMENT.type_name
@@ -900,25 +1248,15 @@ fn registry_fixture(
                 18
             },
         );
-        push_u32(&mut bytes, 12);
-        bytes.extend_from_slice(&[0x20; 16]);
-        bytes.extend_from_slice(&[0x30; 9]);
+        push_fields(&mut bytes, "u32:12 20*16 30*9");
         bytes.extend_from_slice(&segment.segment_id);
-        push_u32(&mut bytes, 13);
-        push_u32(&mut bytes, 2);
-        push_u32(&mut bytes, 14);
-        bytes.extend_from_slice(&(-1_i16).to_le_bytes());
-        bytes.extend_from_slice(&2_i16.to_le_bytes());
+        push_fields(&mut bytes, "u32:13 u32:2 u32:14 i16:-1 i16:2");
         for value in 15_u16..21 {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         bytes.extend_from_slice(&21_u16.to_le_bytes());
     }
-    bytes.extend_from_slice(&22_u16.to_le_bytes());
-    bytes.extend_from_slice(&23_u16.to_le_bytes());
-    push_u32(&mut bytes, 1);
-    bytes.extend_from_slice(&[0x61; 16]);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u16:22 u16:23 u32:1 61*16 u32:0");
     bytes
 }
 
@@ -926,8 +1264,6 @@ fn revision_fixture() -> Vec<u8> {
     [3_u32, 0].into_iter().flat_map(u32::to_le_bytes).collect()
 }
 
-/// One segment's metadata stream; `records` are the type id and payload
-/// length of each stored record, in bulk order.
 fn meta_stream_fixture(
     segment: &SegmentIdentity,
     records: &[([u8; 16], usize)],
@@ -935,7 +1271,7 @@ fn meta_stream_fixture(
     method: u8,
     base: Option<&BaseEnvelopeRecords>,
 ) -> Vec<u8> {
-    let body = meta_table_body(records, base);
+    let body = meta_table_body(records, declarations.unstored_first_block, base);
     let mut bytes = Vec::new();
     push_lp(&mut bytes, declarations.meta_marker.as_bytes());
     bytes.extend_from_slice(&declarations.meta_version.to_le_bytes());
@@ -955,14 +1291,23 @@ fn meta_stream_fixture(
     bytes
 }
 
-fn meta_table_body(records: &[([u8; 16], usize)], base: Option<&BaseEnvelopeRecords>) -> Vec<u8> {
+fn meta_table_body(
+    records: &[([u8; 16], usize)],
+    unstored_first_block: bool,
+    base: Option<&BaseEnvelopeRecords>,
+) -> Vec<u8> {
     let mut body = Vec::new();
     for value in [3_u16, 0, 2, 1, 0, 4, 0] {
         body.extend_from_slice(&value.to_le_bytes());
     }
-    let blocks = records
-        .iter()
-        .map(|(_, len)| 0x8000_0000 | u32::try_from(*len).expect("fixture value fits u32"))
+    let blocks = unstored_first_block
+        .then_some(8)
+        .into_iter()
+        .chain(
+            records
+                .iter()
+                .map(|(_, len)| 0x8000_0000 | u32::try_from(*len).expect("fixture value fits u32")),
+        )
         .collect::<Vec<_>>();
     push_counted_section(&mut body, &blocks, 4);
     push_counted_section(&mut body, &[], 10);
@@ -971,10 +1316,7 @@ fn meta_table_body(records: &[([u8; 16], usize)], base: Option<&BaseEnvelopeReco
     push_u32(&mut body, type_count);
     for (type_id, _) in records {
         body.extend_from_slice(type_id);
-        body.extend_from_slice(&1_u16.to_le_bytes());
-        push_u32(&mut body, 2);
-        body.extend_from_slice(&3_u16.to_le_bytes());
-        push_u32(&mut body, 4);
+        push_fields(&mut body, "u16:1 u32:2 u16:3 u32:4");
     }
     push_u32(&mut body, 4 + type_count * 28);
     let mut payloads = [
@@ -1031,7 +1373,6 @@ fn bulk_stream_fixture_at_version(payloads: &[&[u8]], method: u8, version: u8) -
     bulk_stream_fixture_with_selectors(payloads, &selectors, method, version)
 }
 
-/// One segment's bulk stream whose record `n` stores selector `selectors[n]`.
 fn bulk_stream_fixture_with_selectors(
     payloads: &[&[u8]],
     selectors: &[u32],
@@ -1057,7 +1398,6 @@ fn bulk_stream_fixture_with_selectors(
     bytes
 }
 
-/// The `ASM BinaryFile4` stream the primary envelope carries by default.
 fn asm_kernel_stream() -> Vec<u8> {
     let mut kernel = b"ASM BinaryFile4".to_vec();
     kernel.extend_from_slice(&700_u32.to_le_bytes());
@@ -1165,7 +1505,6 @@ pub(crate) fn acis_sphere_kernel_stream_with_body_key(
     kernel
 }
 
-/// The six SAB records of the sphere body, at four-byte reference width.
 fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
     fn ident(bytes: &mut Vec<u8>, tag: u8, name: &str) {
         bytes.push(tag);
@@ -1181,14 +1520,12 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
 
-    // asmheader (index 0)
     ident(bytes, 0x0d, "asmheader");
     reference(bytes, -1);
     long(bytes, -1);
     bytes.extend_from_slice(&[0x07, 13]);
     bytes.extend_from_slice(b"232.4.0.65535");
     bytes.push(0x11);
-    // body (1) -> lump 2
     ident(bytes, 0x0d, "body");
     reference(bytes, -1);
     long(bytes, body_key);
@@ -1196,7 +1533,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         reference(bytes, value);
     }
     bytes.push(0x11);
-    // lump (2) -> shell 3, owner 1
     ident(bytes, 0x0d, "lump");
     reference(bytes, -1);
     long(bytes, -1);
@@ -1204,7 +1540,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         reference(bytes, value);
     }
     bytes.push(0x11);
-    // shell (3) -> face 4, owner 2
     ident(bytes, 0x0d, "shell");
     reference(bytes, -1);
     long(bytes, -1);
@@ -1212,7 +1547,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         reference(bytes, value);
     }
     bytes.push(0x11);
-    // face (4) -> shell 3, surface 5, loopless
     ident(bytes, 0x0d, "face");
     reference(bytes, -1);
     long(bytes, -1);
@@ -1220,7 +1554,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         reference(bytes, value);
     }
     bytes.extend_from_slice(&[0x0b, 0x0b, 0x11]);
-    // sphere-surface (5): centre, radius 2.5 cm, two axes, uv sense, bounds
     ident(bytes, 0x0e, "sphere");
     ident(bytes, 0x0d, "surface");
     reference(bytes, -1);
@@ -1242,7 +1575,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
     bytes.push(0x11);
 }
 
-/// The product strings and the scale/tolerance triple both headers end with.
 fn kernel_trailer(kernel: &mut Vec<u8>, product: &str) {
     for value in ["Inventor", product, "2000-01-01"] {
         kernel.push(0x07);
@@ -1257,10 +1589,7 @@ fn kernel_trailer(kernel: &mut Vec<u8>, product: &str) {
 
 fn kernel_carrier_fixture(kernel: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(&4_u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:1 u16:2 u32:3 u32:4");
     bytes.extend_from_slice(kernel);
     bytes.extend_from_slice(&5_u32.to_le_bytes());
     bytes.push(1);
@@ -1316,7 +1645,6 @@ fn push_counted_section(bytes: &mut Vec<u8>, values: &[u32], item_size: usize) {
     );
 }
 
-/// Append an eight-byte version stamp carrying `major` in its third byte.
 pub(crate) fn push_version(bytes: &mut Vec<u8>, major: u8) {
     bytes.extend_from_slice(&[1, 2, major, 4, 5, 6, 7, 8]);
 }
@@ -1331,20 +1659,20 @@ pub(crate) fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-/// Build a `PmDc` entity content header for `index`.
+/// Append a little-endian `i32`.
+pub(crate) fn push_i32(bytes: &mut Vec<u8>, value: i32) {
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+
 pub(crate) fn content(index: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&index.to_le_bytes()[..2]);
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&0x0002_0200u32.to_le_bytes());
-    bytes.extend_from_slice(&0x8000_0003u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:0 u32:0x00020200 u32:0x80000003");
     bytes.extend_from_slice(&index.to_le_bytes());
     bytes
 }
 
-/// Build a `PmDc` content header for `index` in segment major `version`,
-/// ending with `stamps`.
 pub(crate) fn content_at(index: u32, version: u8, stamps: &[i32]) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -1362,8 +1690,6 @@ pub(crate) fn content_at(index: u32, version: u8, stamps: &[i32]) -> Vec<u8> {
     bytes
 }
 
-/// [`content_at`] with the stamps of segment major `version`: none up to 22,
-/// `-1` at 23, then `-1` and `last`.
 pub(crate) fn stamped_content(index: u32, version: u8, last: i32) -> Vec<u8> {
     let stamps = [-1, last];
     let stored = match version {
@@ -1374,23 +1700,9 @@ pub(crate) fn stamped_content(index: u32, version: u8, last: i32) -> Vec<u8> {
     content_at(index, version, &stamps[..stored])
 }
 
-/// Run `parser` over `bytes` in a default-policy decode context.
 pub(crate) fn parse<T>(bytes: &[u8], parser: impl FnOnce(&DecodeContext<'_>, View<'_>) -> T) -> T {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, source) = DecodeContext::from_root_bytes(bytes, &arena, &policy).expect("view");
     parser(&ctx, source)
-}
-
-/// Asserts that `rejects` holds for `bytes` with one byte more and with one
-/// byte less.
-#[track_caller]
-pub(crate) fn assert_rejects_other_lengths(
-    mut bytes: Vec<u8>,
-    rejects: impl Fn(&DecodeContext<'_>, View<'_>) -> bool,
-) {
-    bytes.push(0);
-    assert!(parse(&bytes, &rejects), "one byte more");
-    bytes.truncate(bytes.len() - 2);
-    assert!(parse(&bytes, &rejects), "one byte less");
 }

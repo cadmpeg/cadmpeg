@@ -48,8 +48,6 @@ fn a_long_section_loft_with_a_short_profile_guide_states_both_assumed_forms() {
     }
 }
 
-/// A loft whose lanes store long sections and one short profile guide of
-/// `guide`, read by the operand parser.
 fn loft_parsed(
     guide: crate::resolved_features::lofts::tests::ShortGuide,
     check: impl FnOnce(

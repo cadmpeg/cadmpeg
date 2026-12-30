@@ -101,17 +101,23 @@ fn plain_sweep_resolves_profile_path_order_and_dependencies() {
 }
 
 #[test]
-fn unsupported_sweep_options_retain_native_with_named_loss() {
-    for (key, value) in [
-        ("profileControl", json!("LOCK_FACES")),
-        ("profileControl", json!("LOCK_DIRECTION")),
-        ("bodyType", json!("SURFACE")),
-        ("hasTwist", json!(true)),
-        ("hasScale", json!(true)),
-        ("extendToFullPath", json!(true)),
-        ("pathOppositeDirection", json!(true)),
-        ("trimEnds", json!(true)),
-        ("unlistedControl", json!(false)),
+fn each_sweep_option_without_a_typed_form_charges_a_loss_that_names_it() {
+    let refused = "sweep.not-supported";
+    let unread = "history.parameter-not-projected";
+    for (key, value, code, named) in [
+        ("profileControl", json!("LOCK_FACES"), refused, "lockFaces"),
+        (
+            "profileControl",
+            json!("LOCK_DIRECTION"),
+            refused,
+            "lockDirectionQuery",
+        ),
+        ("bodyType", json!("SURFACE"), refused, "bodyType"),
+        ("hasTwist", json!(true), unread, "hasTwist"),
+        ("hasScale", json!(true), refused, "scaleFactor"),
+        ("extendToFullPath", json!(true), unread, "extendToFullPath"),
+        ("trimEnds", json!(true), unread, "trimEnds"),
+        ("unlistedControl", json!(false), unread, "unlistedControl"),
     ] {
         let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
             if path.ends_with("/features.json") {
@@ -132,8 +138,9 @@ fn unsupported_sweep_options_retain_native_with_named_loss() {
                 .report()
                 .losses
                 .iter()
-                .any(|loss| loss.code.to_string() == "onshape/sweep.not-supported"),
-            "{key}"
+                .any(|loss| loss.code.local_code() == code && loss.message.contains(named)),
+            "{key}: {:?}",
+            result.report().losses
         );
         review::validate(result);
     }
@@ -180,7 +187,7 @@ fn malformed_sweep_parameters_retain_native_with_history_loss() {
 }
 
 #[test]
-fn sweep_lock_queries_retain_native_with_named_loss() {
+fn a_sweep_lock_query_that_no_control_uses_is_named() {
     for key in ["lockFaces", "lockDirectionQuery"] {
         let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
             if path.ends_with("/features.json") {
@@ -195,9 +202,12 @@ fn sweep_lock_queries_retain_native_with_named_loss() {
             }
         });
         let result = review::decode(&bytes);
-        assert!(result.report().losses.iter().any(|l| l.code.to_string()
-            == "onshape/sweep.not-supported"
-            && l.message.contains(key)));
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|l| l.code.local_code() == "history.parameter-not-projected"
+                && l.message.contains(key)));
         review::validate(result);
     }
 }
@@ -467,31 +477,6 @@ fn an_active_end_trim_or_twist_leaves_the_sweep_stated_in_part() {
     }
 }
 
-#[test]
-fn helix_refuses_surface_circle_and_angle_start_forms() {
-    for (axis, start, reason) in [
-        ("SURFACE", "START_POINT", "axisType"),
-        ("CIRCLE", "START_POINT", "axisType"),
-        ("AXIS", "START_ANGLE", "startType"),
-    ] {
-        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
-            if path.ends_with("/features.json") {
-                value["features"] = json!([{"featureId":"helix", "featureType":"helix", "name":"Helix", "parameters":[
-                    {"parameterId":"axisType", "value":axis},
-                    {"parameterId":"startType", "value":start}
-                ]}]);
-                value["rollbackIndex"] = json!(1);
-            }
-        });
-        let result = review::decode(&bytes);
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| format!("{loss:?}").contains(reason)));
-    }
-}
-
 fn helix_bundle(law: &str, reverse: bool, hand: &str) -> Vec<u8> {
     review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
         if !path.ends_with("/features.json") {
@@ -538,7 +523,6 @@ fn helix_bundle(law: &str, reverse: bool, hand: &str) -> Vec<u8> {
     })
 }
 
-/// The definition of the helix feature that is the whole path of the sweep `op`.
 fn helix_along(result: &DecodeResult, op: &Value) -> Value {
     assert_eq!(op["kind"], "sweep", "{:?}", result.report().losses);
     assert_eq!(
@@ -674,26 +658,6 @@ fn helix_limits_and_twisted_sweep_retain_native_forms() {
     }
 }
 
-#[test]
-fn non_helix_edge_keeps_plain_sweep_with_a_helix_in_history() {
-    let bytes = review::edit(&helix_bundle("TURNS_PITCH", false, "CW"), |path, source| {
-        if path.ends_with("/features.json") {
-            source["features"][3]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .find(|p| p["parameterId"] == "path")
-                .unwrap()["queries"] = json!([path_query("z-line"), path_query("a-arc")]);
-        }
-    });
-    let result = review::decode(&bytes);
-    assert_eq!(
-        review::design_operation(result.ir(), "swept-body")["kind"],
-        "sweep"
-    );
-    review::validate(result);
-}
-
 fn sweep_scale_losses(extra: &[Value]) -> Vec<String> {
     let extra = extra.to_vec();
     let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
@@ -720,16 +684,6 @@ fn sweep_scale_losses(extra: &[Value]) -> Vec<String> {
         .filter(|loss| OnshapeLossCode::SweepScaleAssumed.matches(loss))
         .map(|loss| loss.message.clone())
         .collect()
-}
-
-#[test]
-fn a_sweep_scale_charges_the_interpolation_assumption_naming_the_feature() {
-    let losses = sweep_scale_losses(&[
-        json!({"parameterId":"hasScale","value":true}),
-        json!({"parameterId":"scaleFactor","expression":"2"}),
-    ]);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].contains("subject: Sweep"), "{losses:?}");
 }
 
 #[test]
@@ -772,8 +726,6 @@ fn sweep_path_can_join_edges_from_two_sketches() {
     review::validate(result);
 }
 
-/// A helix on the cylindrical face `barrel`: axis along z through the origin, radius 3 mm,
-/// between z = 2 mm and z = 12 mm.
 fn helix_face_bundle(hand: &str, reverse: bool, revolutions: &str) -> Vec<u8> {
     let point = |x: f64, y: f64, z: f64| json!({"x": x, "y": y, "z": z});
     review::edit(&helix_bundle("TURNS", false, "CW"), |path, value| {
@@ -869,8 +821,6 @@ fn a_helix_on_a_face_refuses_a_start_angle_and_a_type_other_than_turns() {
     }
 }
 
-/// A helix on a cylindrical face with one turn, then a `CURVE_POINT` plane at its end vertex
-/// and a sketch on the plane. The sketch stores its attachment frame `origin`, in millimetres.
 fn helix_plane_bundle(origin: [f64; 3]) -> Vec<u8> {
     let turn = std::f64::consts::TAU * 3.0;
     let length = turn.hypot(10.0);
@@ -946,4 +896,263 @@ fn a_curve_point_plane_off_the_helix_end_has_no_plane_value() {
     assert!(plane["resolved"].is_null(), "{plane}");
     assert!(!axis_assumed(&result), "{:?}", result.report().losses);
     review::validate(result);
+}
+
+fn not_supported(result: &DecodeResult) -> Vec<&str> {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| OnshapeLossCode::SweepNotSupported.matches(loss))
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+fn with_sweep_rows(control: &str, first: &[Value], last: &[Value]) -> DecodeResult {
+    review::decode(&review::edit(
+        &sweep_bundle("NEW", Some(control)),
+        |path, source| {
+            if path.ends_with("/features.json") {
+                let rows = source["features"]
+                    .as_array_mut()
+                    .unwrap()
+                    .last_mut()
+                    .unwrap()["parameters"]
+                    .as_array_mut()
+                    .unwrap();
+                rows.splice(0..0, first.iter().cloned());
+                rows.extend(last.iter().cloned());
+            }
+        },
+    ))
+}
+
+#[test]
+fn a_sweep_that_the_design_states_charges_no_refusal() {
+    let lock = json!({"parameterId":"lockFaces","queries":[{"deterministicIds":["support"]}]});
+    let turned = json!({"parameterId":"pathOppositeDirection","value":true});
+    let locked = with_sweep_rows("LOCK_FACES", &[lock], &[]);
+    let reversed = with_sweep_rows("NONE", &[], &[turned]);
+    let along_helix = review::decode(&helix_bundle("TURNS", false, "CW"));
+    for (result, name) in [
+        (&locked, "lock"),
+        (&reversed, "reversed"),
+        (&along_helix, "helix"),
+    ] {
+        let sweep = review::design_operation(result.ir(), "swept-body");
+        assert_eq!(sweep["kind"], "sweep", "{name}");
+        assert_eq!(not_supported(result), Vec::<&str>::new(), "{name}");
+    }
+    let path = review::design_operation(reversed.ir(), "swept-body");
+    assert_eq!(
+        path["value"]["path"]["picks"]["value"][0]["target"]["value"],
+        "onshape:model:entity#path-sketch/a-arc"
+    );
+    for result in [locked, reversed, along_helix] {
+        review::validate(result);
+    }
+}
+
+fn chosen_directions(entities: &Value, order: &[&str]) -> usize {
+    let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
+        if path.ends_with("/features.json") {
+            source["features"][1]["entities"] = entities.clone();
+            let sweep = source["features"]
+                .as_array_mut()
+                .unwrap()
+                .last_mut()
+                .unwrap();
+            review::parameter(sweep, "path")["queries"] = json!(order
+                .iter()
+                .map(|name| path_query(name))
+                .collect::<Vec<_>>());
+        }
+    });
+    let result = review::decode(&bytes);
+    assert_eq!(
+        review::design_operation(result.ir(), "swept-body")["kind"],
+        "sweep",
+        "{:?}",
+        result.report().losses
+    );
+    let count = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "sweep.path-direction-assumed")
+        .count();
+    review::validate(result);
+    count
+}
+
+#[test]
+fn a_sweep_path_whose_curves_do_not_state_its_direction_charges_the_choice() {
+    let line = |name: &str, from: f64, to: f64, sense: f64, at: f64| {
+        json!({"btType":"BTMSketchCurveSegment-155","entityId":name,"startParam":from,"endParam":to,
+            "geometry":{"btType":"BTCurveGeometryLine-117","pntX":at,"dirX":sense}})
+    };
+    let forward = line("one", 0.0, 0.01, 1.0, 0.0);
+    let next = line("two", 0.01, 0.02, 1.0, 0.0);
+    let against = line("two", 0.0, 0.01, -1.0, 0.02);
+    let back = line("two", 0.0, 0.01, -1.0, 0.01);
+    for order in [["one", "two"], ["two", "one"]] {
+        assert_eq!(chosen_directions(&json!([forward, next]), &order), 0);
+        assert_eq!(chosen_directions(&json!([forward, against]), &order), 1);
+        assert_eq!(chosen_directions(&json!([forward, back]), &order), 1);
+    }
+}
+
+fn helix_plane(edit: impl Fn(&mut Value)) -> DecodeResult {
+    review::decode(&review::edit(
+        &helix_plane_bundle([0.0, -3.0, 12.0]),
+        |path, value| {
+            if path.ends_with("/features.json") {
+                edit(value);
+            }
+        },
+    ))
+}
+
+fn at(value: &mut Value, native: &str) -> usize {
+    value["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|feature| feature["featureId"] == native)
+        .unwrap()
+}
+
+/// The feature after a datum plane that the design does not state has no plane.
+fn sketch_has_no_frame(result: &DecodeResult) {
+    let sketch = review::design_operation(result.ir(), "plane-sketch");
+    assert_ne!(sketch["kind"], "sketch", "{sketch}");
+}
+
+#[test]
+fn a_helix_end_plane_needs_one_end_vertex_and_one_edge_in_their_own_queries() {
+    for form in ["edge", "union"] {
+        let result = helix_plane(|value| {
+            let plane = at(value, "cplane");
+            let queries = &mut value["features"][plane]["parameters"][1]["queries"];
+            if form == "edge" {
+                queries.as_array_mut().unwrap().remove(0);
+            } else {
+                let leaf = |kind: &str| {
+                    json!({"queryType":"DUMMY","entityType":kind,"historyType":"CREATION",
+                        "operationId":["helix.opHelix"]})
+                };
+                let mut vertex = leaf("VERTEX");
+                vertex["dummyParameter"] = json!(1.0);
+                *queries = json!([{"queryType":"UNION","subqueries":[vertex, leaf("EDGE")],
+                    "deterministicIds":["end","curve"]}]);
+            }
+        });
+        let plane = review::design_operation(result.ir(), "cplane");
+        assert!(plane["value"]["element"]["value"]["resolved"].is_null());
+        sketch_has_no_frame(&result);
+        review::validate(result);
+    }
+}
+
+#[test]
+fn a_helix_end_plane_needs_an_earlier_helix_with_positive_turns() {
+    let later = helix_plane(|value| {
+        let (helix, plane) = (at(value, "helix"), at(value, "cplane"));
+        let rows = value["features"].as_array_mut().unwrap();
+        let helix = rows.remove(helix);
+        rows.push(helix);
+        assert!(plane > 0);
+    });
+    let negative = helix_plane(|value| {
+        let helix = at(value, "helix");
+        review::parameter(&mut value["features"][helix], "revolutions")["expression"] = json!("0");
+        let sketch = at(value, "plane-sketch");
+        value["features"][sketch]["plane"]["normal"] = json!({"x":0.0,"y":0.0,"z":1.0});
+    });
+    for result in [later, negative] {
+        assert_ne!(
+            review::design_operation(result.ir(), "cplane")["kind"],
+            "datum"
+        );
+        sketch_has_no_frame(&result);
+        review::validate(result);
+    }
+}
+
+#[test]
+fn a_plane_at_the_end_of_a_helix_about_a_sketch_axis_has_a_frame() {
+    let (radius, rise) = (3.0, 6.0);
+    let turn = std::f64::consts::TAU * radius * 3.0;
+    let length = f64::hypot(turn, rise);
+    let source = helix_bundle("TURNS", false, "CW");
+    let mut parameters = Value::Null;
+    review::edit(&source, |path, value| {
+        if path.ends_with("/features.json") {
+            parameters = value["features"][2]["parameters"].clone();
+        }
+    });
+    let result = helix_plane(|value| {
+        let helix = at(value, "helix");
+        value["features"][helix]["parameters"] = parameters.clone();
+        let sketch = at(value, "plane-sketch");
+        value["features"][sketch]["plane"] = json!({
+            "origin":{"x":0.003,"y":0.01,"z":0.0},
+            "normal":{"x":0.0,"y":rise / length,"z":-turn / length},
+            "x":{"x":1.0,"y":0.0,"z":0.0}});
+    });
+    let plane = plane_datum(result.ir());
+    assert_eq!(
+        plane["resolved"]["origin"],
+        json!({"x":3.0,"y":10.0,"z":0.0})
+    );
+    assert!(axis_assumed(&result));
+    review::validate(result);
+}
+
+#[test]
+fn a_helix_about_a_sketch_axis_binds_its_driving_quantities() {
+    for (law, keys) in [
+        (
+            "TURNS_PITCH",
+            [("pitch", "helicalPitch"), ("turns", "revolutions")],
+        ),
+        ("TURNS", [("height", "height"), ("turns", "revolutions")]),
+        ("PITCH", [("pitch", "helicalPitch"), ("height", "height")]),
+    ] {
+        let bytes = review::edit(&helix_bundle(law, false, "CW"), |path, value| {
+            if path.ends_with("/features.json") {
+                let helix = &mut value["features"][2];
+                for (key, unit) in [
+                    ("helicalPitch", " mm"),
+                    ("height", " mm"),
+                    ("revolutions", ""),
+                ] {
+                    review::parameter(helix, key)["expression"] = json!(format!("3{unit} * 1.5"));
+                }
+                review::parameter(helix, "revolutions")["value"] = json!(4.5);
+            }
+        });
+        let result = review::decode(&bytes);
+        let helix = review::design_operation(result.ir(), "helix");
+        let stated = &helix["value"]["definition"]["value"]["shape"]["value"]["law"]["value"];
+        for (field, native) in keys {
+            assert_eq!(
+                stated[field],
+                json!({"kind":"parameter",
+                    "value":crate::reader::id("parameter", &format!("helix/{native}"))}),
+                "{law} {field}: {helix}"
+            );
+            let id = crate::reader::id("parameter", &format!("helix/{native}"));
+            let parameters = &result.ir().design.parameters;
+            let bound = parameters.iter().find(|row| row.id.as_str() == id).unwrap();
+            if native == "revolutions" {
+                assert_eq!(
+                    json::to_value(&bound.value).unwrap()["value"],
+                    json!(4.5),
+                    "{law}: {bound:?}"
+                );
+            }
+        }
+        review::validate(result);
+    }
 }

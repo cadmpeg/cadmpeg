@@ -19,9 +19,6 @@ use crate::value::{Quantity, Reading};
 const RADIUS: f64 = 5.0;
 const LENGTH: f64 = 10.0;
 
-/// Two quarter-sphere lunes on separate surface records closed by a disk in
-/// the plane `y = 0`. `flip` swaps the loop direction of both lunes, which
-/// makes each lune's declared reading the rest of the sphere.
 fn split_half_ball(flip: bool) -> CadIr {
     let mut builder = Builder::new();
     let south = builder.vertex([0.0, 0.0, -RADIUS]);
@@ -180,8 +177,6 @@ fn everything() -> Selection {
     }
 }
 
-/// A cylinder of radius 5 from `z = 0` to `z = 10` whose top is closed by a
-/// hemisphere with `top` as its sense, and the circle that bounds its open end.
 pub(super) fn domed_cylinder(top: Sense) -> (Builder, EdgeId) {
     let mut builder = Builder::new();
     let low = builder.vertex([RADIUS, 0.0, 0.0]);
@@ -209,7 +204,6 @@ pub(super) fn domed_cylinder(top: Sense) -> (Builder, EdgeId) {
     (builder, bottom)
 }
 
-/// [`domed_cylinder`] with a second hemisphere that closes the open end.
 pub(super) fn capsule(top: Sense) -> CadIr {
     let (mut builder, bottom) = domed_cylinder(top);
     let lower = builder.sphere(Frame::z_up([0.0; 3]), RADIUS);

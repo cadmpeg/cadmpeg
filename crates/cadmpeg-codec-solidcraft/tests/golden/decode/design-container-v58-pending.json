@@ -2,7 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -66,6 +69,8 @@
           }
         }
       ],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -141,7 +146,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -184,7 +190,6 @@
           "bom_properties": {},
           "id": "solidcraft:design:product#0",
           "instance_bodies": [],
-          "kind": "part",
           "label": "Block",
           "occurrences": [],
           "source_name": "Block",
@@ -195,6 +200,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -329,10 +335,8 @@
       "exactness": {},
       "provenance": {}
     },
-    "codec_digests": {
-      "solidcraft_document_local_sha256": "0b813e09b7114567b64983bf49e6a15f5a8622d4ce3eaacdf9387b09700d6b1b"
-    },
-    "content_digest": "1690f8788cdbe5d7bb5f3cf376a59f288f232001c688b0c29a674438f30d04e0",
+    "codec_digests": {},
+    "content_digest": "de9509a277b3eec46c52cd1d81a18df5c82837313367aad886f3655e0c61317f",
     "decode_digest": "b63e1b109ce9f4ec6574c8183e9775f8085768a45a6a8d4f17709ff453d83225",
     "file_digests": {},
     "retained_records": {
@@ -352,7 +356,10 @@
         },
         "offset": 0,
         "stream": "",
-        "untyped": []
+        "untyped": [
+          "model",
+          "design"
+        ]
       },
       "solidcraft:native:section#appearances": {
         "bytes": {
@@ -373,6 +380,9 @@
         "untyped": []
       }
     },
-    "unrepresented": []
+    "unrepresented": [
+      "model",
+      "design"
+    ]
   }
 }

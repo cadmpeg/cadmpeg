@@ -6,50 +6,35 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::text::NonBlankString;
 
 use super::{FreedomEntry, JOINT_TYPE_GUID};
-use crate::bytes::{lp_ascii_filtered_view, take_reference, Reference};
 use crate::layout::assembly_motion_suffix as suffix;
 use crate::layout::assembly_motion_v2_state as v2_state;
-use crate::records::feature::joint_motion::{DesignJointActivation, DesignJointFreedomWord};
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::bytes::utf16::Utf16View;
+use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, take_reference, Reference};
+use cadmpeg_f3d_native::records::feature::joint_motion::{
+    DesignJointActivation, DesignJointFreedomWord,
+};
+use cadmpeg_f3d_native::records::identity::Located;
 
-/// The slots of a motion record, in stored order: the rotations about and the
-/// translations along the joint's local x, y, and z axes.
 const SLOT_CODES: [&[u32]; 6] = [&[0, 3], &[1, 4], &[2, 5], &[6], &[7], &[8]];
-/// The property type whose value is a reference. Any other value is eight bytes.
 const REFERENCE_PROPERTY: &str = "StrongRefMetaType";
-/// The bytes of a reference that carries a context token: the presence byte,
-/// the u64 target, byte `1`, the u64 token, byte `0`, the LP-ASCII type GUID,
-/// and byte `0`.
 const CONTEXT_REFERENCE_LEN: usize = 60;
 
-/// The kind bytes of the base level of a version-3 record.
 const BASE_LEVEL_KINDS: [u8; 2] = [2, 3];
 
-/// A motion record's joint, freedom entries, and state.
 pub(super) struct RegisteredMotion {
-    /// The one parent of the joint type in the record's own segment, or the
-    /// joint of the base level where no parent is a joint.
     pub(super) joint: Option<u32>,
-    /// Whether no parent is a joint of the record's own document.
     pub(super) unparented: bool,
-    /// Whether the joint that the record names is in another document.
     pub(super) external: bool,
     pub(super) entries: Vec<FreedomEntry>,
-    /// The state that the record stores beside its slots.
     pub(super) activation: Option<DesignJointActivation>,
-    /// Whether a record of version 2 or 3 stores a state that is not read.
     pub(super) state_unread: bool,
 }
 
-/// The joint that a base level names.
 enum BaseJoint {
     Local(u32),
     External,
 }
 
-/// Read the motion record of type version `version` in `start..end`. `types`
-/// gives the registered type of an entity. `None` when a member does not
-/// follow the grammar.
 pub(super) fn registered_motion<'t>(
     bytes: &[u8],
     start: usize,
@@ -99,7 +84,7 @@ pub(super) fn registered_motion<'t>(
     for codes in SLOT_CODES {
         match view.u32_le()? {
             0 => {}
-            1 => entries.push(freedom_entry(&mut view, codes)?),
+            1 => entries.push(freedom_entry(&mut view, Some(codes))?),
             _ => return None,
         }
     }
@@ -136,8 +121,6 @@ pub(super) fn registered_motion<'t>(
     })
 }
 
-/// The joint that the base level of a record names. `view` stands after the
-/// slots, and the base level ends the record.
 fn base_level_joint<'t>(
     record: &[u8],
     mut view: View<'_>,
@@ -150,7 +133,6 @@ fn base_level_joint<'t>(
     if version == 3 {
         view.skip(suffix::LEN)?;
     }
-    // The occurrences of the path of the joint.
     for _ in 0..view.u32_le()? {
         skip_reference(record, &mut view)?;
     }
@@ -160,10 +142,8 @@ fn base_level_joint<'t>(
         view = kind;
         let values = usize::try_from(view.u32_le()?).ok()?;
         view.skip(values.checked_mul(4)?)?;
-        // The cross-segment reference.
         skip_reference(record, &mut view)?;
     }
-    // The component.
     skip_reference(record, &mut view)?;
     let named = skip_reference(record, &mut view)?;
     let joint = if named.names_external_joint() {
@@ -181,8 +161,6 @@ fn base_level_joint<'t>(
     (view.position() == record.len()).then_some(joint)
 }
 
-/// The suppression and light-bulb bytes, each at its offset from the position
-/// of `view`, with the lock of the entries.
 fn activation(
     view: &View<'_>,
     suppressed: usize,
@@ -217,38 +195,30 @@ fn activation(
     })
 }
 
-/// The entry at the cursor, whose code is one of `codes`.
-fn freedom_entry(view: &mut View<'_>, codes: &[u32]) -> Option<FreedomEntry> {
-    let lock_offset = u64_from_index(view.position());
-    let locked = Located {
-        value: match view.u8()? {
-            0 => false,
-            1 => true,
-            _ => return None,
-        },
-        offset: lock_offset,
-    };
+/// The freedom entry at `view`, whose code is one of `codes` when they are
+/// known.
+pub(super) fn freedom_entry(view: &mut View<'_>, codes: Option<&[u32]>) -> Option<FreedomEntry> {
+    let locked = Located::read(view, |view| match view.u8()? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    })?;
     let units = usize::try_from(view.u32_le()?).ok()?;
-    let expression = view
-        .take(units.checked_mul(2)?)?
-        .chunks_exact(2)
-        .map(|unit| View::u16_le_at(unit, 0))
-        .collect::<Option<Vec<_>>>()?;
-    let expression = NonBlankString::new(String::from_utf16_lossy(&expression));
+    let expression = Utf16View::new(view.take(units.checked_mul(2)?)?)?;
+    let expression = NonBlankString::new(expression.to_owned_string());
     let maximum = view.f64_le()?;
     let word = view.u32_le()?;
-    let offset = u64_from_index(view.position());
-    let code = view.u32_le()?;
+    let code = Located::read(view, View::u32_le)?;
     let value = view.f64_le()?;
-    if !codes.contains(&code) || !maximum.is_finite() || !value.is_finite() {
+    if codes.is_some_and(|codes| !codes.contains(&code.value))
+        || !maximum.is_finite()
+        || !value.is_finite()
+    {
         return None;
     }
     let unlimited = maximum.to_bits() == std::f64::consts::PI.to_bits();
     Some(FreedomEntry {
-        code: Located {
-            value: code,
-            offset,
-        },
+        code,
         word: DesignJointFreedomWord {
             word,
             maximum: (!unlimited).then_some(maximum),
@@ -259,7 +229,6 @@ fn freedom_entry(view: &mut View<'_>, codes: &[u32]) -> Option<FreedomEntry> {
     })
 }
 
-/// Move past the property block at the cursor.
 pub(in crate::design::decode) fn skip_properties(record: &[u8], view: &mut View<'_>) -> Option<()> {
     match view.u8()? {
         0 => return Some(()),
@@ -281,11 +250,8 @@ pub(in crate::design::decode) fn skip_properties(record: &[u8], view: &mut View<
     Some(())
 }
 
-/// A reference that the cursor moved past.
 pub(in crate::design::decode) struct SkippedReference<'a> {
-    /// Its target, when that is a record of the same segment.
-    local: Option<u64>,
-    /// The type of its target, when that is a record of another document.
+    pub(in crate::design::decode) local: Option<u64>,
     external_type: Option<&'a str>,
 }
 
@@ -296,7 +262,6 @@ impl SkippedReference<'_> {
     }
 }
 
-/// Move past the reference at the cursor.
 pub(in crate::design::decode) fn skip_reference<'a>(
     record: &'a [u8],
     view: &mut View<'_>,

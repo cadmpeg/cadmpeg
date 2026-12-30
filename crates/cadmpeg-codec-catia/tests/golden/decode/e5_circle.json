@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,39 +23,14 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
       "bodies": [],
       "coedges": [],
-      "curves": [
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "axis": {
-                "x": 0.0,
-                "y": 0.0,
-                "z": 1.0
-              },
-              "center": {
-                "x": 10.0,
-                "y": 20.0,
-                "z": 30.0
-              },
-              "kind": "circle",
-              "radius": 2.5,
-              "ref_direction": {
-                "x": 1.0,
-                "y": 0.0,
-                "z": 0.0
-              }
-            }
-          },
-          "id": "catia:e5:curve#0"
-        }
-      ],
+      "curves": [],
       "edges": [],
       "faces": [],
       "loops": [],
@@ -121,6 +101,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -175,8 +156,7 @@
           {
             "id": "catia:payload:unknown#e5",
             "links": [
-              "catia:e5:surf#0",
-              "catia:e5:curve#0"
+              "catia:e5:surf#0"
             ]
           }
         ],

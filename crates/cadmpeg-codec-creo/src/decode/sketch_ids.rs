@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch native identity, table headers, and feature-definition record ids.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::ids::CurveId;
@@ -9,7 +11,7 @@ use crate::container::ContainerScan;
 
 use super::feature_history::outputs::{has_rejected_state, owned_section_feature_id};
 use super::native_records::{CreoSketchBucketHeader, CreoSketchTableHeader, CreoSketchTableKind};
-use super::uniqueness::exactly_one;
+use crate::uniqueness::exactly_one;
 
 pub(super) fn feature_definition_has_sketch_design(
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -180,59 +182,47 @@ pub(super) fn binary_flag_value(flag: crate::feature::definitions::BinaryFlag) -
     }
 }
 
-/// Whether the definition identifier cannot name this definition by itself.
-fn definition_identity_is_ambiguous(
-    scan: &ContainerScan,
-    definition: &crate::feature::definitions::FeatureDefinition,
-) -> bool {
-    scan.features
-        .definitions
-        .iter()
-        .filter(|candidate| candidate.identity.id() == definition.identity.id())
-        .count()
-        != 1
-        || definition.identity.id() == 0
+/// How many definitions share each identity. A later edit of `scan` needs a new map.
+pub(super) fn definition_id_counts(scan: &ContainerScan) -> BTreeMap<u32, usize> {
+    let mut counts = BTreeMap::new();
+    for definition in &scan.features.definitions {
+        *counts.entry(definition.identity.id()).or_default() += 1;
+    }
+    counts
 }
 
-pub(super) fn feature_definition_record_id(
-    scan: &ContainerScan,
+/// The record id of one definition. A repeated or zero identity uses the definition offset.
+pub(super) fn definition_scoped_id(
+    counts: &BTreeMap<u32, usize>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+    prefix: &str,
+) -> String {
+    let id = definition.identity.id();
+    let key = if id == 0 || counts.get(&id).copied() != Some(1) {
+        format!("offset:{}", definition.offset)
+    } else {
+        id.to_string()
+    };
+    format!("{prefix}#{key}")
+}
+
+pub(super) fn feature_sketch_record_id(
+    counts: &BTreeMap<u32, usize>,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> String {
-    if definition_identity_is_ambiguous(scan, definition) {
-        format!(
-            "creo:featdefs:feature_definition#offset:{}",
-            definition.offset
-        )
-    } else {
-        format!(
-            "creo:featdefs:feature_definition#{}",
-            definition.identity.id()
-        )
-    }
+    definition_scoped_id(counts, definition, "creo:featdefs:sketch")
 }
 
-pub(super) fn feature_sketch_record_id_in_scan(
-    scan: &ContainerScan,
-    definition: &crate::feature::definitions::FeatureDefinition,
-) -> String {
-    if definition_identity_is_ambiguous(scan, definition) {
-        format!("creo:featdefs:sketch#offset:{}", definition.offset)
-    } else {
-        format!("creo:featdefs:sketch#{}", definition.identity.id())
-    }
-}
-
-pub(super) fn model_sketch_id(
-    scan: &ContainerScan,
+pub(super) fn model_sketch_id_with_counts(
+    counts: &BTreeMap<u32, usize>,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Option<SketchId> {
-    let ambiguous = definition_identity_is_ambiguous(scan, definition);
-    let text = if ambiguous {
-        format!("creo:model:sketch#offset:{}", definition.offset)
-    } else {
-        format!("creo:model:sketch#{}", definition.identity.id())
-    };
-    SketchId::try_from(text).ok()
+    SketchId::try_from(definition_scoped_id(
+        counts,
+        definition,
+        "creo:model:sketch",
+    ))
+    .ok()
 }
 
 pub(super) fn sketch_identity_scope(sketch: &SketchId) -> &str {
@@ -242,26 +232,29 @@ pub(super) fn sketch_identity_scope(sketch: &SketchId) -> &str {
         .unwrap_or(sketch.as_str())
 }
 
+pub(in crate::decode) fn sketch_member_text(
+    sketch: &SketchId,
+    kind: &str,
+    suffix: impl std::fmt::Display,
+) -> String {
+    format!(
+        "creo:featdefs:{kind}#{}:{suffix}",
+        sketch_identity_scope(sketch),
+    )
+}
+
 pub(super) fn sketch_entity_id(
     sketch: &SketchId,
     suffix: impl std::fmt::Display,
 ) -> Option<SketchEntityId> {
-    let text = format!(
-        "creo:featdefs:sketch_entity#{}:{suffix}",
-        sketch_identity_scope(sketch),
-    );
-    SketchEntityId::try_from(text).ok()
+    SketchEntityId::try_from(sketch_member_text(sketch, "sketch_entity", suffix)).ok()
 }
 
 pub(super) fn sketch_constraint_id(
     sketch: &SketchId,
     suffix: impl std::fmt::Display,
 ) -> Option<SketchConstraintId> {
-    let text = format!(
-        "creo:featdefs:sketch_constraint#{}:{suffix}",
-        sketch_identity_scope(sketch),
-    );
-    SketchConstraintId::try_from(text).ok()
+    SketchConstraintId::try_from(sketch_member_text(sketch, "sketch_constraint", suffix)).ok()
 }
 
 pub(super) fn sketch_native_ref(sketch: &SketchId) -> String {
@@ -302,7 +295,6 @@ pub(super) fn sketch_feature_id(sketch: &SketchId) -> Option<IrFeatureId> {
     IrFeatureId::try_from(text).ok()
 }
 
-/// The feature whose row holds the section, where the model lists it.
 pub(super) fn listed_section_feature_id(scan: &ContainerScan, definition_id: u32) -> Option<u32> {
     owned_section_feature_id(scan, definition_id)
         .filter(|feature_id| !has_rejected_state(scan, *feature_id))
@@ -324,8 +316,9 @@ pub(super) fn section_owner_feature_id(
     IrFeatureId::try_from(text).ok()
 }
 
-pub(super) fn owning_feature_definition_ref(
+pub(super) fn owning_feature_definition_ref_with_counts(
     scan: &ContainerScan,
+    counts: &BTreeMap<u32, usize>,
     feature_id: u32,
 ) -> Option<String> {
     let definition = exactly_one(
@@ -334,7 +327,11 @@ pub(super) fn owning_feature_definition_ref(
             .iter()
             .filter(|definition| definition.identity.owner_feature_id() == Some(feature_id)),
     )?;
-    Some(feature_definition_record_id(scan, definition))
+    Some(definition_scoped_id(
+        counts,
+        definition,
+        "creo:featdefs:feature_definition",
+    ))
 }
 
 #[cfg(test)]

@@ -3,14 +3,14 @@
 
 use super::body_target_groups::{group, SCOPE};
 use crate::design::decode::operands::extrude_roles::assign_slotted_extrude_face_targets;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandRole,
 };
-use crate::records::topology::extrude_selection::{
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
 };
 
@@ -18,33 +18,36 @@ const FIRST: u32 = 91;
 const SECOND: u32 = 95;
 
 fn two_target_extrude(operation: DesignExtrudeOperation, reversed: bool) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
         DesignFeatureKind::Extrude,
         SCOPE,
-    );
-    if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
+    )
+    .unwrap();
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
         scope.payload_mut()
     {
         slot.get_or_insert_with(Default::default).extrude_prologue =
             Some(DesignExtrudePrologue::ReferenceAware {
                 reference: None,
-                operation,
-                operation_offset: 28,
-                direction_face_extend_values: [2, 0],
-                side_extent_discriminators: [2, 2],
-                side_extent_discriminator_offsets: [117, 140],
+                common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+                    operation,
+                    operation_offset: 28,
+                    direction_face_extend_values: [2, 0],
+                    side_extent_discriminators: [2, 2],
+                    side_extent_discriminator_offsets: [117, 140],
+                    direction_face_extend_offsets: [32, 36],
+                    direction_reversed: reversed,
+                    direction_reversed_offset: 40,
+                    solid_operation: true,
+                    solid_operation_offset: 41,
+                    start: DesignExtrudeStart::ProfilePlane,
+                    start_offset: 42,
+                },
                 first_side_target_ordinal: None,
                 distance_tail: None,
                 opaque_distance_word: None,
                 extent: DesignExtrudeExtent::TwoSidedToTargetsOptionZero,
-                direction_face_extend_offsets: [32, 36],
-                direction_reversed: reversed,
-                direction_reversed_offset: 40,
-                solid_operation: true,
-                solid_operation_offset: 41,
-                start: DesignExtrudeStart::ProfilePlane,
-                start_offset: 42,
             });
     }
     scope
@@ -77,8 +80,6 @@ fn assigned(scope: &DesignParameterScope) -> [DesignConstructionOperandRole; 2] 
     groups.map(|group| group.operand_role)
 }
 
-/// Slots seven and five name the two termination groups whatever the result
-/// operation and travel direction.
 #[test]
 fn slotted_targets_are_terminations_for_every_operation() {
     let termination = DesignConstructionOperandRole::ExtrudeFaces {

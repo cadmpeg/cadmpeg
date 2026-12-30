@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Connected wire carriers, using vertex identities rather than coordinates.
 
-use crate::writer::Ref;
+use crate::writer::{refs, Emitter, Ref};
 use cadmpeg_ir::disjoint_set::root;
 use cadmpeg_ir::topology::Edge;
 use std::collections::HashMap;
 
-pub(super) fn connected_components(edges: &[(Ref, &Edge)]) -> Vec<Vec<Ref>> {
+/// Writes one wireframe model of the edges of `wires`, with a set for each
+/// connected part of each wire. `None` where no wire has an edge.
+pub(super) fn wireframe_model(emitter: &mut Emitter, wires: &[Vec<(Ref, &Edge)>]) -> Option<Ref> {
+    let sets = wires
+        .iter()
+        .flat_map(|edges| connected_components(edges))
+        .map(|part| emitter.emit("CONNECTED_EDGE_SET", &format!("'',{}", refs(&part))))
+        .collect::<Vec<_>>();
+    (!sets.is_empty())
+        .then(|| emitter.emit("EDGE_BASED_WIREFRAME_MODEL", &format!("'',{}", refs(&sets))))
+}
+
+fn connected_components(edges: &[(Ref, &Edge)]) -> Vec<Vec<Ref>> {
     let mut parents = (0..edges.len()).collect::<Vec<_>>();
     let mut ranks = vec![0u8; edges.len()];
     let mut vertices = HashMap::new();
@@ -60,13 +72,14 @@ mod tests {
             .carrier
             .clone();
         let edge = |id: usize, start: usize, end: usize| Edge {
-            id: EdgeId::mint(format!("test:model:edge#{id}")).expect("edge id"),
-            carrier: carrier.clone(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint(format!("test:model:vertex#{start}")).expect("vertex id"),
                 VertexId::mint(format!("test:model:vertex#{end}")).expect("vertex id"),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint(format!("test:model:edge#{id}")).expect("edge id"),
+                carrier.clone(),
+            )
         };
         let edges = [
             edge(1, 1, 2),

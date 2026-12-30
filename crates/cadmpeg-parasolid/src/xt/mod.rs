@@ -5,7 +5,7 @@
 //! loss vocabularies. This module names the material a host passes in
 //! ([`XtStream`]), the result a decode returns ([`XtDecode`]), the facts the
 //! shared layer reports ([`issue`]), and the identity scope the host supplies
-//! ([`identity::XtIdScope`]). Transmit-header readings live in [`stream`], record
+//! ([`identity::XtIdScope`]). Transmit-header readings live in [`crate::stream`], record
 //! boundaries in [`record`], layout value types in the `layout` submodule, the
 //! generated fixed-record profile in [`layout_profile`],
 //! fixed-record framing in the `framing` submodule, point, analytic, and NURBS
@@ -31,7 +31,7 @@
 use std::ops::Range;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 use crate::{Carrier, OwnedSchemaToken};
 
@@ -55,7 +55,6 @@ pub mod node_kind;
 pub mod policy;
 pub mod project;
 pub mod record;
-pub mod stream;
 pub mod topology;
 pub mod transfer;
 pub(crate) mod vec3_at;
@@ -124,9 +123,7 @@ pub struct XtStream<'a> {
 /// A stream byte range that a bounded read did not consume.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XtRemainder {
-    /// Ordinal of the stream in the caller's stream list.
     pub(crate) stream: usize,
-    /// Unconsumed range in that stream.
     pub(crate) range: Range<usize>,
 }
 
@@ -145,12 +142,6 @@ pub struct XtDecode {
     pub annotations: cadmpeg_ir::Annotations,
     /// Retained unknown records of every stream.
     pub unknowns: Vec<UnknownRecord>,
-    /// The retained records of [`Self::unknowns`] kept without decoding, with
-    /// the arena classes their bytes can hold, as the host states them.
-    pub untyped: Vec<(
-        cadmpeg_ir::ids::UnknownId,
-        std::collections::BTreeSet<cadmpeg_core::decode::ArenaClass>,
-    )>,
     /// Stream regions the decode left unconsumed.
     pub remainder: Vec<XtRemainder>,
     /// Topology projection decisions in observation order.
@@ -175,8 +166,7 @@ pub struct XtDecode {
     pub bounded_charts:
         std::collections::BTreeMap<cadmpeg_ir::ids::CurveId, emitted::project::BoundedChart>,
     /// The rail orders in which pcurve completion stated its lanes on
-    /// blends, which the host passes to
-    /// [`carrier::blend::state_blend_supports_in_rail_order`].
+    /// blends, which [`Self::state_rail_orders`] reads.
     pub completed_rail_orders: carrier::blend::CompletedRailOrders,
     /// Boundaries whose curves become available after blend-cache completion.
     pub blend_boundaries: driver::BlendBoundaries,

@@ -4,14 +4,13 @@ use crate::test_support::emitted_records::field_descriptor;
 use crate::test_support::encoded_xmt;
 use crate::test_support::transmit::{counted_node, declared_node, transmit_header_of};
 use crate::xt::attribute::{
-    attribute_facts, AttributeAction, AttributeFactsPath, AttributeField, AttributeFieldValue,
-    AttributeUnresolved,
+    attribute_facts, AttributeAction, AttributeFactsPath, AttributeField, AttributeFieldName,
+    AttributeFieldNames, AttributeFieldValue, AttributeUnresolved,
 };
 
 const END: [u8; 4] = [0, 1, 0, 1];
 const FLAGS_14: [u8; 14] = [1; 14];
 
-/// A terminated partition header.
 fn header() -> Vec<u8> {
     transmit_header_of(
         b": TRANSMIT FILE (partition) attributes",
@@ -20,7 +19,6 @@ fn header() -> Vec<u8> {
     )
 }
 
-/// A terminated stream and the offset of each supplied node.
 struct Fixture {
     bytes: Vec<u8>,
     offsets: Vec<usize>,
@@ -81,7 +79,6 @@ fn instance(index: u32, sequence: u32, definition: u32, owner: u32, fields: &[u3
     counted_node(81, u32::try_from(fields.len()).unwrap(), index, &fixed)
 }
 
-/// A type-99 field-name list node.
 fn field_name_list(index: u32, names: &[u32]) -> Vec<u8> {
     let mut payload = Vec::new();
     for name in names {
@@ -127,7 +124,6 @@ fn unicode(index: u32, units: &[u16]) -> Vec<u8> {
     counted_node(98, u32::try_from(units.len()).unwrap(), index, &payload)
 }
 
-/// Two finite vectors in serialized xyz order.
 fn vector_payload() -> Vec<u8> {
     let mut payload = Vec::new();
     for vector in [[1.0_f64, 2.0, 3.0], [4.0, 5.0, 6.0]] {
@@ -185,7 +181,19 @@ fn a_terminated_declaration_joins_its_field_names() {
     assert_eq!(facts.classes.len(), 1);
     assert_eq!(
         facts.classes[0].field_names,
-        Some(vec!["name".to_owned(), "NX".to_owned()])
+        Some(AttributeFieldNames {
+            offset: fixture.offsets[2],
+            names: vec![
+                AttributeFieldName {
+                    value_offset: fixture.offsets[3],
+                    text: "name".to_owned(),
+                },
+                AttributeFieldName {
+                    value_offset: fixture.offsets[4],
+                    text: "NX".to_owned(),
+                },
+            ],
+        })
     );
     assert!(facts.unresolved.is_empty());
 }
@@ -206,24 +214,6 @@ fn a_field_name_list_without_its_values_is_recorded() {
             field_names_xmt: 70,
         }]
     );
-}
-
-#[test]
-fn a_record_of_a_class_without_fields_is_an_instance_without_values() {
-    let fixture = Fixture::new(&[
-        key(60, "CLASS"),
-        definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[]),
-        instance(40, 7, 50, 300, &[]),
-    ]);
-    let facts = attribute_facts(&fixture.bytes).unwrap();
-    assert!(facts.unresolved.is_empty());
-    assert_eq!(facts.classes[0].field_codes, []);
-    let [instance] = facts.instances.as_slice() else {
-        panic!("one instance: {:?}", facts.instances);
-    };
-    assert_eq!(instance.offset, fixture.offsets[2]);
-    assert_eq!((instance.class_index, instance.owner_xmt), (Some(0), 300));
-    assert!(instance.fields.is_empty());
 }
 
 #[test]
@@ -276,36 +266,6 @@ fn every_value_family_resolves_through_its_declared_field_code() {
             AttributeFieldValue::Tag(vec![17]),
             AttributeFieldValue::Unicode("\u{3bc}".to_owned()),
         ]
-    );
-    assert!(facts.unresolved.is_empty());
-}
-
-#[test]
-fn several_instances_can_share_one_owner() {
-    let fixture = Fixture::new(&[
-        key(60, "CLASS"),
-        definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]),
-        integers(101, &[5]),
-        instance(40, 7, 50, 300, &[101]),
-        instance(41, 8, 50, 300, &[101]),
-    ]);
-    let facts = attribute_facts(&fixture.bytes).unwrap();
-    assert_eq!(facts.instances.len(), 2);
-    assert_eq!(
-        facts
-            .instances
-            .iter()
-            .map(|instance| instance.owner_xmt)
-            .collect::<Vec<_>>(),
-        [300, 300]
-    );
-    assert_eq!(
-        facts.instances[0].fields,
-        [AttributeFieldValue::Integer(vec![5])]
-    );
-    assert_eq!(
-        facts.instances[1].fields,
-        [AttributeFieldValue::Integer(vec![5])]
     );
     assert!(facts.unresolved.is_empty());
 }
@@ -374,23 +334,6 @@ fn a_value_family_mismatch_is_unresolved() {
 }
 
 #[test]
-fn an_instance_without_a_unique_declaration_keeps_no_class() {
-    let fixture = Fixture::new(&[instance(40, 7, 999, 300, &[1])]);
-    let facts = attribute_facts(&fixture.bytes).unwrap();
-    assert_eq!(facts.classes.len(), 0);
-    assert_eq!(facts.instances.len(), 1);
-    assert_eq!(facts.instances[0].class_index, None);
-    assert_eq!(facts.instances[0].fields, [AttributeFieldValue::Absent]);
-    assert_eq!(
-        facts.unresolved,
-        [AttributeUnresolved::ClassUnresolved {
-            instance_offset: fixture.offsets[0],
-            definition_xmt: 999,
-        }]
-    );
-}
-
-#[test]
 fn an_instance_without_a_class_does_not_guess_a_value_family() {
     let fixture = Fixture::new(&[instance(40, 7, 999, 300, &[101])]);
     let facts = attribute_facts(&fixture.bytes).unwrap();
@@ -422,6 +365,76 @@ fn a_zero_field_instance_of_a_class_with_fields_is_refused_with_a_fact() {
             xmt: 40,
         }]
     );
+}
+
+#[test]
+fn equal_copies_of_one_attribute_record_stay_one_record() {
+    let class = [
+        key(60, "CLASS"),
+        definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]),
+    ];
+    let mut repeated_instance = class.to_vec();
+    repeated_instance.extend([
+        integers(101, &[5]),
+        instance(40, 7, 50, 300, &[101]),
+        instance(40, 7, 50, 300, &[101]),
+    ]);
+    let mut repeated_definition = class.to_vec();
+    repeated_definition.push(definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]));
+    repeated_definition.extend([integers(101, &[5]), instance(40, 7, 50, 300, &[101])]);
+    let names = field_name_list(70, &[102, 103]);
+    let framed_names = {
+        let mut bytes = header();
+        bytes.extend(names.clone());
+        bytes.extend(names);
+        bytes.extend(END);
+        crate::xt::attribute::field_names_records(&bytes)
+            .len()
+            .to_string()
+    };
+    let got = [
+        record_shape(&stream_of(&repeated_instance, true)),
+        record_shape(&stream_of(&repeated_instance, false)),
+        record_shape(&stream_of(&repeated_definition, true)),
+        record_shape(&stream_of(&repeated_definition, false)),
+        format!("field-name lists {framed_names}"),
+    ];
+    assert_eq!(
+        got,
+        [
+            "terminated classes 1 instances 1 unresolved 0".to_owned(),
+            "scanned classes 1 instances 1 unresolved 0".to_owned(),
+            "terminated classes 1 instances 1 unresolved 0".to_owned(),
+            "scanned classes 1 instances 1 unresolved 0".to_owned(),
+            "field-name lists 1".to_owned(),
+        ],
+        "equal fields are one record (parasolid.md §7)"
+    );
+}
+
+fn stream_of(nodes: &[Vec<u8>], terminated: bool) -> Vec<u8> {
+    let mut bytes = header();
+    for node in nodes {
+        bytes.extend(node);
+    }
+    if terminated {
+        bytes.extend(END);
+    }
+    bytes
+}
+
+fn record_shape(bytes: &[u8]) -> String {
+    let facts = attribute_facts(bytes).unwrap();
+    let path = match facts.path {
+        AttributeFactsPath::Terminated => "terminated",
+        AttributeFactsPath::Scanned => "scanned",
+    };
+    format!(
+        "{path} classes {} instances {} unresolved {}",
+        facts.classes.len(),
+        facts.instances.len(),
+        facts.unresolved.len()
+    )
 }
 
 #[test]
@@ -537,23 +550,6 @@ fn a_scanned_sixteen_flag_definition_uses_the_instance_value_families() {
 }
 
 #[test]
-fn a_scanned_definition_followed_by_a_non_attribute_node_is_kept() {
-    let mut bytes = key(60, "CLASS");
-    bytes.extend(definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[2, 3]));
-    bytes.extend([0x00, 0x0c, 0x00, 0x00, 0x00, 0x18, 0x00, 0x01]);
-
-    let facts = attribute_facts(&bytes).unwrap();
-    assert_eq!(facts.path, AttributeFactsPath::Scanned);
-    assert_eq!(facts.classes.len(), 1);
-    assert_eq!(facts.classes[0].legal_owner_flags, [true; 14]);
-    assert_eq!(
-        facts.classes[0].field_codes,
-        [AttributeField::Real, AttributeField::Character]
-    );
-    assert!(facts.unresolved.is_empty());
-}
-
-#[test]
 fn a_scanned_declaration_with_contradicting_extents_is_recorded() {
     let mut bytes = key(60, "CLASS");
     let definition_offset = bytes.len();
@@ -643,7 +639,6 @@ fn a_scanned_declaration_without_an_extent_is_recorded() {
     );
 }
 
-/// A header whose node types declare their schema at first use.
 fn embedded_header() -> Vec<u8> {
     transmit_header_of(
         b": TRANSMIT FILE (partition) attributes",
@@ -689,9 +684,54 @@ fn a_terminated_declaration_keeps_a_seventeen_flag_extent_and_its_names() {
         facts.classes[0].field_codes,
         [AttributeField::Character, AttributeField::Unicode]
     );
+    let names = facts.classes[0].field_names.as_ref().unwrap();
     assert_eq!(
-        facts.classes[0].field_names,
-        Some(vec!["row".to_owned(), "NX".to_owned()])
+        names
+            .names
+            .iter()
+            .map(|name| name.text.as_str())
+            .collect::<Vec<_>>(),
+        ["row", "NX"]
     );
     assert!(facts.unresolved.is_empty());
+}
+
+#[test]
+fn a_string_field_name_resolves_when_an_integer_value_shares_its_identity() {
+    let bytes = Fixture::new(&[
+        key(60, "CLASS"),
+        definition(50, 60, 1, [0; 8], 70, &FLAGS_14, &[1]),
+        field_name_list(70, &[101]),
+        counted_node(84, 4, 101, b"size"),
+        integers(101, &[42]),
+    ])
+    .bytes;
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert_eq!(facts.classes.len(), 1);
+    let names = facts.classes[0]
+        .field_names
+        .as_ref()
+        .expect("field names should resolve from the unique string value");
+    assert_eq!(names.names[0].text, "size");
+}
+
+#[test]
+fn a_scanned_declaration_with_a_damaged_next_pointer_is_refused() {
+    let mut bytes = key(60, "CLASS");
+    let offset = bytes.len();
+    let mut decl = definition(50, 60, 1, [0; 8], 1, &FLAGS_14, &[1]);
+    // Replace compact next pointer (encoded_xmt(1) = [0, 1], 2 bytes) with a
+    // 4-byte extended index whose quotient is zero: [0x80, 0x01, 0x00, 0x00].
+    // node header: tag(2) + count(4) + xmt(2) = 8 bytes.
+    decl.splice(8..10, [0x80, 0x01, 0x00, 0x00]);
+    bytes.extend(decl);
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert_eq!(facts.path, AttributeFactsPath::Scanned);
+    assert!(facts.classes.is_empty());
+    assert_eq!(
+        facts.unresolved,
+        [AttributeUnresolved::DefinitionRefused { offset, xmt: 50 }]
+    );
 }

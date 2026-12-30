@@ -69,39 +69,26 @@ use cadmpeg_core::dialect::{DialectId, DialectMatch, Grammar};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::container::InventorContainer;
+use crate::container::{format_class_id, InventorContainer};
 use crate::database::RseSchema;
 use crate::kernel::ActiveCarrierState;
 use crate::loss::InventorLossCode;
-use crate::rse::{DatabaseDescriptor, DatabaseState, MetaStreamDeclaration};
+use crate::rse::{DatabaseDescriptor, DatabaseState, DocumentKind, MetaStreamDeclaration};
 use cadmpeg_asm::dialect::KernelHeaderRef;
 
 #[path = "dialect/registry_ids.rs"]
 pub(crate) mod registry_ids;
-use self::registry_ids::{INVENTOR_CFB3_RSE31_META8, INVENTOR_UNKNOWN};
+use self::registry_ids::{INVENTOR_CFB3_RSE31_META8, INVENTOR_IDW, INVENTOR_IPN, INVENTOR_UNKNOWN};
 
 /// Key of the CFB major version in [`DialectMatch::declared`].
 ///
 /// Evidence the codec reports and never branches on: the shared compound
 /// parser admits major 3 and major 4 alike.
 const DECLARED_CFB_MAJOR_VERSION: &str = "cfb_major_version";
-/// Key of the `RSeDb` schema declarations in [`DialectMatch::declared`].
-///
-/// A document may carry several `V<n>/RSeDb` streams. The value is every
-/// distinct schema they declared, ascending, separated by `,`. The key is
-/// absent when no `RSeDb` stream read as far as its schema word.
+const DECLARED_DOCUMENT_KIND: &str = "document_kind";
+const DECLARED_ROOT_CLSID: &str = "root_clsid";
 const DECLARED_RSE_DB_SCHEMA: &str = "rse_db_schema";
-/// Key of the `RSe` Meta Stream marker declarations in [`DialectMatch::declared`].
-///
-/// Every distinct marker the segment metadata streams declared, in ascending
-/// order, separated by `,`. Absent when no metadata stream read as far as its
-/// marker.
 const DECLARED_META_STREAM_MARKER: &str = "meta_stream_marker";
-/// Key of the `RSe` Meta Stream version declarations in [`DialectMatch::declared`].
-///
-/// Every distinct version word the segment metadata streams declared,
-/// ascending, separated by `,`. Absent under the same condition as
-/// [`DECLARED_META_STREAM_MARKER`].
 const DECLARED_META_STREAM_VERSION: &str = "meta_stream_version";
 
 fn join(values: impl IntoIterator<Item = String>) -> String {
@@ -113,49 +100,41 @@ fn join(values: impl IntoIterator<Item = String>) -> String {
 enum InventorDialect {
     /// `RSeDb` schema 31 and `RSe` Meta Stream version 8, both declared.
     Cfb3Rse31Meta8,
-    /// The mandatory totality row: any other declaration, and
-    /// the absence of one. Admitted and degraded, never refused.
+    /// Autodesk Inventor Drawing (`.idw`).
+    Idw,
+    /// Autodesk Inventor Presentation (`.ipn`).
+    Ipn,
     Unknown,
 }
 
 impl InventorDialect {
-    /// Every dialect identity this enum can name.
     #[cfg(test)]
-    const ALL: [Self; 2] = [Self::Cfb3Rse31Meta8, Self::Unknown];
+    const ALL: [Self; 4] = [Self::Cfb3Rse31Meta8, Self::Idw, Self::Ipn, Self::Unknown];
 
-    /// The registry-generated id for this variant.
     const fn id(self) -> DialectId {
         match self {
             Self::Cfb3Rse31Meta8 => INVENTOR_CFB3_RSE31_META8,
+            Self::Idw => INVENTOR_IDW,
+            Self::Ipn => INVENTOR_IPN,
             Self::Unknown => INVENTOR_UNKNOWN,
         }
     }
 }
 
-/// The version declarations one document carries, read where the decoder reads
-/// them.
-///
-/// Built once from the parsed container and consulted by both the admission and
-/// the loss. Nothing here re-reads bytes: the `RSeDb` schema survives its own
-/// rejection on [`crate::database::DatabaseHeader`], and the Meta Stream marker
-/// and version survive theirs on [`crate::rse::SegmentMetaState`].
 pub(crate) struct DialectRecovery {
-    /// CFB major version, as the compound header declared it.
     cfb_major_version: u16,
-    /// Distinct `RSeDb` schema declarations, ascending.
+    document_kind: DocumentKind,
+    root_clsid: Option<String>,
     schemas: Vec<RseSchema>,
-    /// Declared schemas whose bodies did not frame under the schema-31 grammar.
     unframed_schemas: Vec<RseSchema>,
-    /// Distinct `RSe` Meta Stream declarations, ascending.
     meta_streams: Vec<MetaStreamDeclaration>,
-    /// Declared Meta Streams whose bodies did not frame under the version-8
-    /// grammar.
     unframed_meta_streams: Vec<MetaStreamDeclaration>,
 }
 
 impl DialectRecovery {
-    /// Collects every version declaration the decode read from `container`.
     pub(crate) fn of(container: &InventorContainer<'_>) -> Self {
+        let document_kind = container.document_kind();
+        let root_clsid = format_class_id(container.snapshot.root_class());
         let mut schemas = Vec::new();
         for descriptor in &container.rse.databases {
             if let Some(schema) = DatabaseDescriptor::declared_schema(descriptor) {
@@ -194,6 +173,8 @@ impl DialectRecovery {
         unframed_meta_streams.dedup();
         Self {
             cfb_major_version: container.snapshot.major_version(),
+            document_kind,
+            root_clsid,
             schemas,
             unframed_schemas,
             meta_streams,
@@ -201,31 +182,51 @@ impl DialectRecovery {
         }
     }
 
-    /// Evaluate identity and admission once from the parsed facts.
     pub(crate) fn classify(&self) -> DialectMatch {
-        let identity_verified = !self.schemas.is_empty()
-            && self
-                .schemas
-                .iter()
-                .all(|schema| *schema == RseSchema::SCHEMA_31)
-            && !self.meta_streams.is_empty()
-            && self
-                .meta_streams
-                .iter()
-                .all(MetaStreamDeclaration::is_verified);
+        let schemas_ok = self
+            .schemas
+            .iter()
+            .all(|schema| *schema == RseSchema::SCHEMA_31);
+        let meta_ok = self
+            .meta_streams
+            .iter()
+            .all(MetaStreamDeclaration::is_verified);
         let framing_verified =
             self.unframed_schemas.is_empty() && self.unframed_meta_streams.is_empty();
-        let dialect = if identity_verified {
-            InventorDialect::Cfb3Rse31Meta8
-        } else {
-            InventorDialect::Unknown
+        let companion_dialect = match self.document_kind {
+            DocumentKind::Drawing => Some(InventorDialect::Idw),
+            DocumentKind::Presentation => Some(InventorDialect::Ipn),
+            _ => None,
         };
-        let admitted = identity_verified && framing_verified;
+        let (dialect, admitted) = if let Some(companion) = companion_dialect {
+            (companion, schemas_ok && meta_ok && framing_verified)
+        } else {
+            let identity_verified =
+                !self.schemas.is_empty() && schemas_ok && !self.meta_streams.is_empty() && meta_ok;
+            let dialect = if identity_verified {
+                InventorDialect::Cfb3Rse31Meta8
+            } else {
+                InventorDialect::Unknown
+            };
+            (dialect, identity_verified && framing_verified)
+        };
         let mut declared = BTreeMap::new();
         declared.insert(
             cadmpeg_core::nonblank_const!(DECLARED_CFB_MAJOR_VERSION),
             self.cfb_major_version.to_string(),
         );
+        if companion_dialect.is_some() {
+            declared.insert(
+                cadmpeg_core::nonblank_const!(DECLARED_DOCUMENT_KIND),
+                self.document_kind.label().to_owned(),
+            );
+            if let Some(clsid) = &self.root_clsid {
+                declared.insert(
+                    cadmpeg_core::nonblank_const!(DECLARED_ROOT_CLSID),
+                    clsid.clone(),
+                );
+            }
+        }
         if !self.schemas.is_empty() {
             declared.insert(
                 cadmpeg_core::nonblank_const!(DECLARED_RSE_DB_SCHEMA),
@@ -265,9 +266,11 @@ impl DialectRecovery {
         .with_declared(declared)
     }
 
-    /// The loss charged when the document's declarations do not select the
-    /// grammar this codec read it with.
     fn unverified_loss(&self) -> LossNote {
+        let is_companion = matches!(
+            self.document_kind,
+            DocumentKind::Drawing | DocumentKind::Presentation
+        );
         let mut reasons = Vec::new();
         if !self.unframed_schemas.is_empty() {
             let schemas = join(
@@ -278,7 +281,9 @@ impl DialectRecovery {
             reasons.push(format!("RSe database schema {schemas} is declared but its body does not frame under the schema-31 grammar"));
         }
         if self.schemas.is_empty() {
-            reasons.push("no RSe database stream declares a schema".to_owned());
+            if !is_companion {
+                reasons.push("no RSe database stream declares a schema".to_owned());
+            }
         } else if self
             .schemas
             .iter()
@@ -306,7 +311,11 @@ impl DialectRecovery {
             reasons.push(format!("RSe segment metadata marker {markers} version {versions} is declared but its body does not frame under the version-8 grammar"));
         }
         if self.meta_streams.is_empty() {
-            reasons.push("no RSe segment metadata stream declares a marker and version".to_owned());
+            if !is_companion {
+                reasons.push(
+                    "no RSe segment metadata stream declares a marker and version".to_owned(),
+                );
+            }
         } else if self
             .meta_streams
             .iter()
@@ -342,10 +351,28 @@ impl DialectRecovery {
     }
 }
 
-/// The dialect-unverified loss required by a classified admission.
-///
-/// Presence is derived from `matched`; recovery evidence supplies only the
-/// message detail and cannot independently select whether a loss exists.
+pub(crate) struct ClassifiedDialects {
+    pub(crate) layers: DialectLayers,
+    pub(crate) losses: Vec<LossNote>,
+}
+
+pub(crate) fn classify_container(
+    container: &InventorContainer<'_>,
+) -> Result<ClassifiedDialects, CodecError> {
+    let recovery = DialectRecovery::of(container);
+    let matched = recovery.classify();
+    let layers = layers(&matched, &container.rse.active_carrier)?;
+    let mut losses = Vec::new();
+    losses.extend(dialect_loss(&matched, &recovery));
+    if let Some(kernel) = layers
+        .iter()
+        .find(|matched| matched.format() == cadmpeg_asm::dialect::registry_ids::FORMAT)
+    {
+        losses.extend(kernel_dialect_loss(kernel));
+    }
+    Ok(ClassifiedDialects { layers, losses })
+}
+
 pub(crate) fn dialect_loss(matched: &DialectMatch, recovery: &DialectRecovery) -> Option<LossNote> {
     if matches!(
         matched.admission(),
@@ -357,15 +384,6 @@ pub(crate) fn dialect_loss(matched: &DialectMatch, recovery: &DialectRecovery) -
     }
 }
 
-/// Classifies a kernel layer only when the active carrier provides kernel
-/// evidence.
-///
-/// A selected carrier has an ASM or ACIS signature. Failure to parse its
-/// header therefore maps to the total kernel row. `Unavailable` is a
-/// host-selection state: it does not prove that a kernel stream exists, so
-/// manufacturing `acis:unknown` for it would turn missing carrier evidence
-/// into a false kernel identity. Inspection and decode both call this
-/// function and therefore make the same distinction.
 fn kernel_layer_for_state(state: &ActiveCarrierState<'_>) -> Option<DialectMatch> {
     match state {
         ActiveCarrierState::Selected(carrier) => Some(cadmpeg_asm::dialect::classify(
@@ -380,8 +398,6 @@ fn kernel_layer_for_state(state: &ActiveCarrierState<'_>) -> Option<DialectMatch
     }
 }
 
-/// The complete host and optional kernel identity reported by both inspection
-/// and decode.
 pub(crate) fn layers(
     primary: &DialectMatch,
     carrier: &ActiveCarrierState<'_>,
@@ -393,7 +409,6 @@ pub(crate) fn layers(
     Ok(layers)
 }
 
-/// The recovery loss the kernel layer charges, if it recovered.
 pub(crate) fn kernel_dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
     if matched.format() != cadmpeg_asm::dialect::registry_ids::FORMAT {
         return None;

@@ -26,8 +26,6 @@ mod give_ups;
 mod primary_edges;
 mod vertex_loops;
 
-/// The `(offset, length)` of each `record.undecoded` charge whose message
-/// `of_part` accepts.
 fn charged_spans(
     losses: &[cadmpeg_ir::report::loss::LossNote],
     of_part: impl Fn(&str) -> bool,
@@ -297,7 +295,6 @@ fn face_loop_chain_order_is_emitted() {
     assert!(ids[0].ends_with("#21") && ids[1].ends_with("#5"), "{ids:?}");
 }
 
-/// The body node ids of stream 0 of an NX part.
 fn stream_body_node_ids(
     graph: &Graph,
 ) -> Result<

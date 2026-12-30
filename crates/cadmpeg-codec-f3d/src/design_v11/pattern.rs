@@ -1,44 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular patterns in the v11 design layer (§6.5).
 
-use cadmpeg_ir::design::construction::Construction;
+use cadmpeg_ir::design::construction::{AxisValue, Construction};
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::InstanceIndex;
-use cadmpeg_ir::design::ops::body::{
-    InstanceChange, InstanceOverride, PatternMethod, PatternSeeds,
-};
+use cadmpeg_ir::design::ops::body::{PatternMethod, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
     LinearLayout, LinearRun, PatternLayout, PatternRun, RunSides, Spacing,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
-use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
+use cadmpeg_ir::design::selection::{PickTarget, Picked};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{input, Source, MM_PER_CM};
 use super::parameters::OwnerPlace;
-use super::pattern_layouts::{pattern, seeds};
+use super::pattern_layouts::{apply_suppressed, check_suppressed_in_run, PatternOptions};
+use super::read::AxisHolder;
 use crate::design::feature_project::pattern_seeds::{
     payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::mesh_operation::DesignMeshSettings;
-use crate::records::feature::patterns::{
+use cadmpeg_f3d_native::records::feature::mesh_operation::DesignMeshSettings;
+use cadmpeg_f3d_native::records::feature::patterns::{
     suppressed_instance_position, DesignRectangularPatternConstruction,
     DesignRectangularPatternDirection, DesignRectangularPatternInstances,
 };
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
 const EPS_DIRECTION_AGREEMENT: f64 = 1e-9;
 
-/// Give the parameters that state an instance count of a pattern or the face
-/// count of a mesh reduction an integer value.
 pub(crate) fn type_counts<'a>(
     features: impl IntoIterator<Item = &'a Feature>,
     scopes: &[DesignParameterScope],
@@ -47,10 +44,7 @@ pub(crate) fn type_counts<'a>(
 ) {
     let mut by_id = HashMap::new();
     for scope in scopes {
-        by_id
-            .entry(scope.id.as_str())
-            .and_modify(|found| *found = None)
-            .or_insert(Some(scope));
+        cadmpeg_core::decode::insert_unique(&mut by_id, scope.id.as_str(), scope);
     }
     for feature in features {
         let Some(Some(scope)) = feature
@@ -61,7 +55,7 @@ pub(crate) fn type_counts<'a>(
         else {
             continue;
         };
-        let Some(stream) = crate::ids::native_stream(&scope.id) else {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) else {
             continue;
         };
         let rectangular = scope
@@ -114,8 +108,6 @@ pub(crate) fn type_counts<'a>(
     }
 }
 
-/// Give the parameters that state an instance count of a sketch pattern an
-/// integer value.
 pub(crate) fn type_sketch_counts(
     sketches: &crate::design::sketches::Sketches,
     parameters: &mut [DesignParameter],
@@ -144,7 +136,6 @@ pub(crate) fn type_sketch_counts(
     }
 }
 
-/// Whether the source stores `parameter` with the role `role`.
 pub(super) fn has_role(parameter: &DesignParameter, role: &str) -> bool {
     matches!(
         parameter.source_settings.get(&cadmpeg_ir::codec_name!("f3d:role")),
@@ -155,8 +146,9 @@ pub(super) fn has_role(parameter: &DesignParameter, role: &str) -> bool {
 fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPlace>) -> bool {
     if !matches!(
         parameter.kind,
-        Some(ValueKind::Quantity(_) | ValueKind::Native(_))
-    ) {
+        Some(ValueKind::Quantity(Quantity::REAL) | ValueKind::Native(_))
+    ) || parameter.unit.is_some()
+    {
         return false;
     }
     let value = match &parameter.value {
@@ -191,7 +183,6 @@ pub(super) fn rectangular(
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
     let active = stored.active_directions();
-    // The first generated instance of one active direction states it.
     let generated = displacement(stored, 1)
         .filter(|_| active[0] != active[1])
         .and_then(UnitVector3::normalized_by_reciprocal);
@@ -220,19 +211,13 @@ pub(super) fn rectangular(
                 direction
             }
         });
-        if let (false, Some(record)) = (active[axis], record) {
-            source.assume(
-                F3dLossCode::FeatureRectangularPatternDirectionOneRecordAssumed,
-                format_args!(
-                    "direction record {} is read as the record of inactive direction one, because the payload names a record for it",
-                    record.record_index
-                ),
-            );
-        }
         let generated = generated.filter(|_| active[axis]);
         if let (Some(generated), Some(record)) = (generated, direction) {
-            if 1.0 - Vector3::from(generated).dot(Vector3::from(record))
-                > EPS_DIRECTION_AGREEMENT
+            if crate::design::face_resolve::parallel_vectors(
+                generated.into(),
+                record.into(),
+                EPS_DIRECTION_AGREEMENT,
+            ) != Some(cadmpeg_ir::topology::Sense::Forward)
             {
                 source.assume(
                     F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,
@@ -256,79 +241,78 @@ pub(super) fn rectangular(
         run(stored, axis, record, direction, source)
     });
     let layout = PatternLayout::Linear(LinearLayout {
-        first: first?,
         seed_only: Some(Dimension::Literal(false)),
         second: Some(second?),
+        ..LinearLayout::new(first?)
     });
-    let mut native_options = NativeOptions::new();
-    if let Some(DesignRectangularPatternInstances::Components { .. }) = stored.instances() {
-        if let Some(distribution) = stored.distribution() {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("f3d:compute_option"),
-                NativeOption::Integer(Dimension::Literal(i64::from(
-                    distribution.compute_option.value,
-                ))),
-            );
+    let run = source.scope.component_pattern.as_ref();
+    let is_component_pattern = run.is_some()
+        || matches!(
+            stored.instances(),
+            Some(DesignRectangularPatternInstances::Components { .. })
+        );
+    let distribution = stored.distribution();
+    let compute_option = distribution.map(|d| d.compute_option.value);
+    let suppressed = distribution.map(|d| d.suppressed.value.as_slice());
+    if is_component_pattern {
+        let mut native_options = NativeOptions::new();
+        if let Some(option) = compute_option {
+            insert_compute_option(&mut native_options, option);
         } else {
             source.unstated("the sides of the runs");
         }
-        let index = |position| match active {
-            [true, false] => instance(stored, [position, 0]),
-            [false, true] => instance(stored, [0, position]),
-            [_, _] => None,
+        check_suppressed_in_run(run, suppressed, source);
+        let index = |position| match (run, active) {
+            (Some(run), _) => keyed_instance(stored, run.key(position)?),
+            (None, [true, false]) => instance(stored, [position, 0]),
+            (None, [false, true]) => instance(stored, [0, position]),
+            (None, _) => None,
         };
-        return Some(super::place::pattern(layout, index, native_options, source));
+        let instances = super::place::instances(index, source);
+        return Some(super::place::pattern(
+            layout,
+            instances,
+            native_options,
+            source,
+        ));
     }
-    let mut seeds = seeds(source);
-    let mut instances = Vec::new();
-    let mut source_settings = NativeOptions::new();
-    match stored.distribution() {
-        Some(distribution) => {
-            let kind = match &seeds {
-                PatternSeeds::Faces(_) => Some(FACE_SEED),
-                PatternSeeds::Features { .. } => Some(FEATURE_SEED),
-                PatternSeeds::Bodies { .. } => Some(BODY_SEED),
-            };
-            if let Some(conflicts) = payload_conflicts(distribution, kind) {
-                source.assume(
-                    F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
-                    format_args!(
-                        "the seeds are those of the operand groups, and pattern payload record {} {conflicts}",
-                        distribution.record_index
-                    ),
-                );
-            }
-            state_compute_option(
-                distribution.compute_option.value,
-                &mut seeds,
-                [&mut native_options, &mut source_settings],
-                source,
-            );
-            for key in &distribution.suppressed.value {
-                match suppressed_instance(stored, *key) {
-                    Some(index) => instances.push(InstanceOverride {
-                        index,
-                        change: InstanceChange::Skipped,
-                    }),
-                    None => source.unstated("a suppressed instance"),
-                }
-            }
-        }
-        None => source.unstated("the sides of the runs"),
+    let mut seeds = super::pattern_layouts::seeds(source);
+    if let Some(conflicts) = distribution
+        .and_then(|distribution| payload_conflicts(distribution, Some(seed_kind(&seeds))))
+    {
+        source.assume(
+            F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
+            format_args!(
+                "the seeds are those of the operand groups, and pattern payload record {} {conflicts}",
+                distribution.map_or(0, |d| d.record_index)
+            ),
+        );
     }
-    let mut operation = pattern(seeds, layout, instances, native_options);
-    if let FeatureOperation::Pattern(pattern) = &mut operation {
-        pattern.source_settings = source_settings;
+    let instances = apply_suppressed(suppressed, |key| keyed_instance(stored, key), None, source);
+    let mut options = PatternOptions::default();
+    if let Some(option) = compute_option {
+        state_compute_option(option, &mut seeds, &mut options, source);
     }
-    Some(operation)
+    if distribution.is_none() {
+        source.unstated("the sides of the runs");
+    }
+    Some(super::pattern_layouts::pattern(
+        seeds, layout, instances, options,
+    ))
 }
 
-/// State a stored Compute option as the method of feature seeds. For face seeds
-/// it is a native option, and for body seeds a source setting.
+pub(super) fn seed_kind(seeds: &PatternSeeds) -> u32 {
+    match seeds {
+        PatternSeeds::Faces(_) => FACE_SEED,
+        PatternSeeds::Features { .. } => FEATURE_SEED,
+        PatternSeeds::Bodies { .. } => BODY_SEED,
+    }
+}
+
 pub(super) fn state_compute_option(
     option: u32,
     seeds: &mut PatternSeeds,
-    [native_options, source_settings]: [&mut NativeOptions; 2],
+    [native_options, source_settings]: &mut PatternOptions,
     source: &mut Source<'_>,
 ) {
     let options = match (seeds, option) {
@@ -349,22 +333,23 @@ pub(super) fn state_compute_option(
         (PatternSeeds::Bodies { .. }, _) => source_settings,
         _ => native_options,
     };
+    insert_compute_option(options, option);
+}
+
+pub(super) fn insert_compute_option(options: &mut NativeOptions, option: u32) {
     options.insert(
         cadmpeg_ir::codec_name!("f3d:compute_option"),
         NativeOption::Integer(Dimension::Literal(i64::from(option))),
     );
 }
 
-/// The instance that a stored key suppresses: an odd position of a symmetric
-/// direction lies along it, and an even one lies against it.
-fn suppressed_instance(
+fn keyed_instance(
     stored: &DesignRectangularPatternConstruction,
     key: u32,
 ) -> Option<InstanceIndex> {
     instance(stored, suppressed_instance_position(key)?)
 }
 
-/// The instance at `position` of the grid of the pattern.
 fn instance(
     stored: &DesignRectangularPatternConstruction,
     position: [u32; 2],
@@ -374,7 +359,10 @@ fn instance(
         let position = i32::try_from(position[axis])
             .ok()
             .filter(|_| position[axis] < counts[axis])?;
-        let symmetric = symmetric(stored, axis).unwrap_or(false);
+        if position == 0 {
+            return Some(0);
+        }
+        let symmetric = symmetric(stored, axis)?;
         Some(match (symmetric, position % 2) {
             (false, _) => position,
             (true, 0) => -(position / 2),
@@ -384,9 +372,6 @@ fn instance(
     Some(InstanceIndex(vec![index[0]?, index[1]?]))
 }
 
-/// Whether the run of `axis` lies on both sides of its seed. The second
-/// generated frame of the one active run lies opposite the first one where it
-/// does.
 fn symmetric(stored: &DesignRectangularPatternConstruction, axis: usize) -> Option<bool> {
     if let Some(distribution) = stored.distribution() {
         let sides = [&distribution.symmetric, &distribution.symmetric_two];
@@ -400,7 +385,6 @@ fn symmetric(stored: &DesignRectangularPatternConstruction, axis: usize) -> Opti
     Some(first.dot(second) < 0.0)
 }
 
-/// The displacement from the seed to the instance at `position` of the run.
 fn displacement(stored: &DesignRectangularPatternConstruction, position: usize) -> Option<Vector3> {
     let mut frames = stored.instances()?.frames();
     let seed = &frames.next()?.transform.value;
@@ -412,41 +396,49 @@ fn displacement(stored: &DesignRectangularPatternConstruction, position: usize) 
     ))
 }
 
-/// The origin axis that the selection of a kind-`8` direction `record` names,
-/// where `direction`, the direction of the run, lies along that axis. An axis
-/// across the direction charges the disagreement of the record.
-fn origin_axis(
+/// The pick of the axis or sketch curve that the selection of `record` names,
+/// unless the pattern's own component holds the entity and its line does not lie
+/// along `direction`.
+fn named_direction(
     record: &DesignRectangularPatternDirection,
     direction: Option<UnitVector3>,
     source: &mut Source<'_>,
-) -> Option<PrincipalEntity> {
-    if record.selection_kind != 8 {
-        return None;
-    }
-    let axis = source
-        .read
-        .origin_axis(source.scope, record.selection_identity?.value)?;
-    let (entity, name, unit) = [
-        (PrincipalEntity::XAxis, "X", Vector3::new(1.0, 0.0, 0.0)),
-        (PrincipalEntity::YAxis, "Y", Vector3::new(0.0, 1.0, 0.0)),
-        (PrincipalEntity::ZAxis, "Z", Vector3::new(0.0, 0.0, 1.0)),
-    ]
-    .get(axis)
-    .copied()?;
-    let along = direction.is_some_and(|direction| {
-        1.0 - Vector3::from(direction).dot(unit).abs() <= EPS_DIRECTION_AGREEMENT
-    });
-    if !along {
+) -> Option<Picked> {
+    let named = source.read.direction_entity(
+        source.scope,
+        &record.selection_entity?,
+        source.component,
+        source.feature,
+    )?;
+    let along = |line: &AxisValue| {
+        direction.is_some_and(|direction| {
+            crate::design::face_resolve::parallel_vectors(
+                direction.into(),
+                line.direction.into(),
+                EPS_DIRECTION_AGREEMENT,
+            )
+            .is_some()
+        })
+    };
+    let elsewhere = matches!(named.holder, AxisHolder::Other { .. });
+    let stands = named.line.is_none() || named.present_line().is_some_and(along);
+    if named.straight == Some(false) || !(stands || elsewhere) {
         source.assume(
             F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,
             format_args!(
-                "the selection of direction record {} names the origin {name} axis, which does not lie along the direction; the direction pick stays native",
+                "the selection of direction record {} names an axis or a sketch line that does not lie along the direction; the direction pick stays native",
                 record.record_index
             ),
         );
         return None;
     }
-    Some(entity)
+    if !stands {
+        source.assume(
+            F3dLossCode::FeaturePatternAxisComponentAssumed,
+            "the component that holds the entity of the direction is assumed to have stood along the direction when the pattern was made (DR-95)",
+        );
+    }
+    Some(named.pick(record.selection_record_index))
 }
 
 fn run(
@@ -456,7 +448,6 @@ fn run(
     direction: Option<UnitVector3>,
     source: &mut Source<'_>,
 ) -> Option<LinearRun> {
-    // Generated instances are found by the distance from the seed to the last one.
     let adjacent = stored.distribution().map_or_else(
         || stored.instances().is_none(),
         |distribution| !distribution.total_extent.value,
@@ -469,30 +460,19 @@ fn run(
         Quantity::LENGTH,
         stored.owner_record_indices[axis + 2],
     );
-    let count = source
-        .owner(stored.owner_record_indices[axis], &ValueKind::Integer)
-        .filter(|parameter| parameter.value == Some(ParameterValue::Integer(i64::from(count))))
-        .map_or(Dimension::Literal(count), |parameter| {
-            Dimension::Parameter(parameter.id.clone())
-        });
+    let count = source.counted(count, stored.owner_record_indices[axis]);
     let selection = match record {
         Some(record) => {
-            let mut pick = source
+            let pick = source
                 .read
                 .pick(source.scope, record.selection_record_index);
-            // Only a pick that names nothing and caches no geometry takes the axis.
             let native = pick.target == PickTarget::Native { within: None }
                 && pick.witness.is_none()
                 && pick.resolved.is_none();
-            if let Some(entity) = native
-                .then(|| origin_axis(record, direction, source))
-                .flatten()
-            {
-                pick.target = PickTarget::Principal {
-                    entity,
-                    container: None,
-                };
-            }
+            let named = native
+                .then(|| named_direction(record, direction, source))
+                .flatten();
+            let pick = named.unwrap_or(pick);
             Some(source.selection(vec![pick], "a direction"))
         }
         None if stored.active_directions()[axis] && direction.is_none() => {

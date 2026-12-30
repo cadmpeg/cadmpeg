@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The records of a resolved state that the vertex comparisons of part 10
+//! read, and the vertices whose comparisons a delta changes.
+//!
+//! A comparison is made for an edge or for one of its coedges, between the
+//! edge's vertices and the positions a carrier gives them. It reads the edge,
+//! its vertices and their points, the coedge, the coedge's loop and that
+//! loop's face, and the geometry the edge, the coedge and the face reference,
+//! with each record that geometry references in turn. It also reads each
+//! curve and surface that references a construction it reads: they decide
+//! whether the construction has one owner.
+
+use std::collections::{BTreeSet, HashSet};
+
+use super::super::{Arena, Located};
+use super::graph::Marks;
+use super::{Applied, State};
+use crate::brep::Topology;
+use crate::identity_hash::FastBuildHasher;
+
+const fn is_geometry(arena: Arena) -> bool {
+    matches!(
+        arena,
+        Arena::Point
+            | Arena::Surface
+            | Arena::Curve
+            | Arena::Subd
+            | Arena::Pcurve
+            | Arena::ProceduralSurface
+            | Arena::ProceduralCurve
+    )
+}
+
+const fn is_construction(arena: Arena) -> bool {
+    matches!(arena, Arena::ProceduralSurface | Arena::ProceduralCurve)
+}
+
+impl<'a> State<'a> {
+    fn held(&self, id: u32) -> Option<Located<'a>> {
+        self.slot(id).map(|slot| self.graph.located(slot))
+    }
+
+    fn targets(&self, located: Located<'a>) -> impl Iterator<Item = (u32, Located<'a>)> + '_ {
+        self.graph
+            .targets(located.slot)
+            .iter()
+            .filter_map(|&target| Some((target, self.held(target)?)))
+    }
+
+    fn referrers_of(&self, id: u32) -> impl Iterator<Item = (u32, Located<'a>)> + '_ {
+        self.referrers(id)
+            .filter_map(|referrer| Some((referrer, self.held(referrer)?)))
+    }
+
+    fn edges_at(&self, vertex: u32) -> impl Iterator<Item = Located<'a>> + '_ {
+        self.referrers_of(vertex)
+            .map(|(_, located)| located)
+            .filter(|located| located.arena == Arena::Edge)
+    }
+
+    fn ends(&self, edge: Located<'a>) -> impl Iterator<Item = u32> + '_ {
+        self.targets(edge)
+            .filter(|(_, located)| located.arena == Arena::Vertex)
+            .map(|(id, _)| id)
+    }
+
+    fn record_name(&self, id: u32) -> Option<&'a str> {
+        self.graph.record_name(id)
+    }
+
+    pub(in crate::queries::states) fn changed_vertices(
+        &self,
+        applied: &Applied,
+    ) -> BTreeSet<&'a str> {
+        let graph = self.graph;
+        let mut geometry: Vec<u32> = Vec::new();
+        let mut topology: Vec<(u32, Located<'a>)> = Vec::new();
+        for &(id, base) in &applied.base {
+            for slot in [base, self.slot(id)].into_iter().flatten() {
+                let located = graph.located(slot);
+                if !is_geometry(located.arena) {
+                    topology.push((id, located));
+                    continue;
+                }
+                geometry.push(id);
+                if matches!(located.arena, Arena::Curve | Arena::Surface) {
+                    geometry.extend(
+                        self.targets(located)
+                            .filter(|(_, target)| is_construction(target.arena))
+                            .map(|(target, _)| target),
+                    );
+                }
+            }
+        }
+        let mut reached = Marks::new(graph.len());
+        while let Some(id) = geometry.pop() {
+            if !reached.insert(id) {
+                continue;
+            }
+            for (referrer, located) in self.referrers_of(id) {
+                if is_geometry(located.arena) {
+                    geometry.push(referrer);
+                } else {
+                    topology.push((referrer, located));
+                }
+            }
+        }
+        let mut edges: Vec<Located<'a>> = Vec::new();
+        let mut expanded = Marks::new(graph.len());
+        while let Some((id, located)) = topology.pop() {
+            match located.arena {
+                Arena::Vertex => edges.extend(self.edges_at(id)),
+                Arena::Edge => edges.push(located),
+                Arena::Coedge => edges.extend(
+                    self.targets(located)
+                        .filter(|(_, target)| target.arena == Arena::Edge)
+                        .map(|(_, edge)| edge),
+                ),
+                Arena::Loop | Arena::Face if expanded.insert(id) => {
+                    let below = if located.arena == Arena::Loop {
+                        Arena::Coedge
+                    } else {
+                        Arena::Loop
+                    };
+                    topology.extend(
+                        self.referrers_of(id)
+                            .filter(|(_, referrer)| referrer.arena == below),
+                    );
+                }
+                _ => {}
+            }
+        }
+        let mut vertices = BTreeSet::new();
+        let mut ended: HashSet<u32, FastBuildHasher> = HashSet::default();
+        for edge in edges {
+            if ended.insert(edge.slot) {
+                vertices.extend(self.ends(edge).filter_map(|id| self.record_name(id)));
+            }
+        }
+        vertices
+    }
+
+    pub(in crate::queries::states) fn adjacent_vertices(&self, vertex: &str) -> Vec<&'a str> {
+        let Some(vertex) = self.graph.id(vertex) else {
+            return Vec::new();
+        };
+        self.edges_at(vertex)
+            .flat_map(|edge| self.ends(edge))
+            .filter_map(|id| self.record_name(id))
+            .collect()
+    }
+
+    pub(in crate::queries::states) fn compared_topology(
+        &self,
+        vertices: &BTreeSet<&str>,
+    ) -> Topology {
+        let graph = self.graph;
+        let mut ids = Marks::new(graph.len());
+        let mut geometry: Vec<u32> = Vec::new();
+        let read = |ids: &mut Marks,
+                    geometry: &mut Vec<u32>,
+                    located: Located<'a>,
+                    follow: Option<Arena>|
+         -> Vec<Located<'a>> {
+            let mut followed = Vec::new();
+            for (target, record) in self.targets(located) {
+                if is_geometry(record.arena) {
+                    geometry.push(target);
+                } else if Some(record.arena) == follow && ids.insert(target) {
+                    followed.push(record);
+                }
+            }
+            followed
+        };
+        for vertex in vertices.iter().filter_map(|vertex| graph.id(vertex)) {
+            for located in self.edges_at(vertex) {
+                let edge = graph.own(located.slot);
+                if !ids.insert(edge) {
+                    continue;
+                }
+                for end in read(&mut ids, &mut geometry, located, Some(Arena::Vertex)) {
+                    read(&mut ids, &mut geometry, end, None);
+                }
+                for (coedge, located) in self.referrers_of(edge) {
+                    if located.arena != Arena::Coedge || !ids.insert(coedge) {
+                        continue;
+                    }
+                    for owner in read(&mut ids, &mut geometry, located, Some(Arena::Loop)) {
+                        for face in read(&mut ids, &mut geometry, owner, Some(Arena::Face)) {
+                            read(&mut ids, &mut geometry, face, None);
+                        }
+                    }
+                }
+            }
+        }
+        let mut reached = Marks::new(graph.len());
+        while let Some(id) = geometry.pop() {
+            if !reached.insert(id) {
+                continue;
+            }
+            let Some(located) = self.held(id) else {
+                continue;
+            };
+            ids.insert(id);
+            for (target, record) in self.targets(located) {
+                if is_geometry(record.arena) {
+                    geometry.push(target);
+                }
+            }
+            if is_construction(located.arena) {
+                for (referrer, _) in self
+                    .referrers_of(id)
+                    .filter(|(_, referrer)| matches!(referrer.arena, Arena::Curve | Arena::Surface))
+                {
+                    ids.insert(referrer);
+                }
+            }
+        }
+        super::topology(ids.iter().filter_map(|id| self.held(id)))
+    }
+
+    pub(in crate::queries::states) fn vertex_count(&self) -> usize {
+        self.vertices
+    }
+}

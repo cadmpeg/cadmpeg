@@ -48,13 +48,15 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// The native option that states a parameter, by the dimension of its unit.
-pub(super) fn parameter_option(read: &ReadParameter) -> NativeOption {
-    match read.dimension {
+pub(super) fn parameter_option(read: &ReadParameter) -> Option<NativeOption> {
+    Some(match read.dimension {
         PmDcUnitDimension::Length => NativeOption::Length(Dimension::Parameter(read.id.clone())),
         PmDcUnitDimension::Angle => NativeOption::Angle(Dimension::Parameter(read.id.clone())),
         PmDcUnitDimension::Dimensionless => {
             NativeOption::Real(Dimension::Parameter(read.id.clone()))
         }
-    }
+        PmDcUnitDimension::Mass | PmDcUnitDimension::Time | PmDcUnitDimension::Force => {
+            return None;
+        }
+    })
 }

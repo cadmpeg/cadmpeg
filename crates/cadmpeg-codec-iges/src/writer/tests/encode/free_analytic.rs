@@ -16,9 +16,9 @@ use crate::IgesVersion;
 fn encode_writes_a_model_of_free_analytic_surfaces_as_the_empty_file_and_names_them() {
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.extend([
-        Surface {
-            id: SurfaceId::mint("test:model:surface#cylinder").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        Surface::new(
+            SurfaceId::mint("test:model:surface#cylinder").expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                     Point3::new(1.0, 2.0, 3.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -27,11 +27,10 @@ fn encode_writes_a_model_of_free_analytic_surfaces_as_the_empty_file_and_names_t
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: SurfaceId::mint("test:model:surface#cone").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+        ),
+        Surface::new(
+            SurfaceId::mint("test:model:surface#cone").expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
                 cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
                     Point3::new(-1.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -42,11 +41,10 @@ fn encode_writes_a_model_of_free_analytic_surfaces_as_the_empty_file_and_names_t
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: SurfaceId::mint("test:model:surface#sphere").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+        ),
+        Surface::new(
+            SurfaceId::mint("test:model:surface#sphere").expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
                 cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
                     Point3::new(0.0, 4.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -55,11 +53,10 @@ fn encode_writes_a_model_of_free_analytic_surfaces_as_the_empty_file_and_names_t
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: SurfaceId::mint("test:model:surface#torus").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+        ),
+        Surface::new(
+            SurfaceId::mint("test:model:surface#torus").expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
                 cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
                     Point3::new(0.0, 0.0, 5.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -69,8 +66,7 @@ fn encode_writes_a_model_of_free_analytic_surfaces_as_the_empty_file_and_names_t
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
+        ),
     ]);
 
     let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
@@ -105,9 +101,9 @@ fn encode_writes_a_model_of_free_analytic_surfaces_as_the_empty_file_and_names_t
 fn a_free_analytic_surface_beside_brep_topology_is_withheld_and_named() {
     let decoded = decode(explicit_tetrahedron_solid_file());
     let mut decoded = EditableDecodeResult::from(decoded);
-    decoded.ir_mut().geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("test:model:surface#free-sphere").expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+    decoded.ir_mut().geometry.surfaces.push(Surface::new(
+        SurfaceId::mint("test:model:surface#free-sphere").expect("identity grammar"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
             cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
                 Point3::new(10.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -116,8 +112,7 @@ fn a_free_analytic_surface_beside_brep_topology_is_withheld_and_named() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
 
     let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None)
         .expect("the solid is written without the free sphere");

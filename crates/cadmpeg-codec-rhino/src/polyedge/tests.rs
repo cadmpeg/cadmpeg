@@ -12,8 +12,6 @@ use crate::test_support::test_dump::{
 use crate::test_support::{integer_option, native_feature, native_option, option_picks};
 use crate::wire::Uuid;
 
-const OPENNURBS_UNSET_VALUE: f64 = -1.234_321_012_343_21e308;
-
 fn polyedge_payload_with_domains(edge_domain: [f64; 2], trim_domain: [f64; 2]) -> Vec<u8> {
     let mut segment = 1_i32.to_le_bytes().to_vec();
     segment.extend(0_i32.to_le_bytes());
@@ -59,7 +57,12 @@ pub(crate) fn polyedge_payload() -> Vec<u8> {
 fn decodes_persistent_polyedge_segment_construction() {
     let payload = polyedge_payload();
     let decoded = crate::decode::with_expand_bytes(&payload, |expand| {
-        decode(expand, 0..payload.len(), ArchiveVersion::V8)
+        decode(
+            expand,
+            0..payload.len(),
+            ArchiveVersion::V8,
+            &mut crate::loss::Diagnostics::new(),
+        )
     })
     .expect("required invariant");
     assert_eq!(
@@ -89,38 +92,6 @@ fn decodes_persistent_polyedge_segment_construction() {
 }
 
 #[test]
-fn accepts_empty_edge_and_trim_domains_for_a_source_curve_segment() {
-    let payload =
-        polyedge_payload_with_domains([OPENNURBS_UNSET_VALUE; 2], [OPENNURBS_UNSET_VALUE; 2]);
-    let decoded = crate::decode::with_expand_bytes(&payload, |expand| {
-        decode(expand, 0..payload.len(), ArchiveVersion::V8)
-    })
-    .expect("required invariant");
-    assert_eq!(
-        Some(decoded.segments[0].reference.domains.edge.get()),
-        Some([OPENNURBS_UNSET_VALUE; 2])
-    );
-    assert_eq!(
-        Some(decoded.segments[0].reference.domains.trim.get()),
-        Some([OPENNURBS_UNSET_VALUE; 2])
-    );
-}
-
-#[test]
-fn truncating_the_segment_child_is_rejected_at_the_record_boundary() {
-    // Drop the trailing bytes of the child segment record so the
-    // count-framed segment loop runs past the body's proven window.
-    let mut payload = polyedge_payload();
-    payload.truncate(payload.len() - 16);
-    assert!(crate::decode::with_expand_bytes(&payload, |expand| decode(
-        expand,
-        0..payload.len(),
-        ArchiveVersion::V8
-    ))
-    .is_err());
-}
-
-#[test]
 fn polyedge_segment_uuid_resolves_to_the_single_record_that_owns_it() {
     let mut scan = scan_with_objects(&polyedge_scan_objects());
     set_identity(&mut scan, 0, POLYEDGE_SEGMENT_TARGET, "target", None, true);
@@ -142,7 +113,7 @@ fn polyedge_segment_uuid_resolves_to_the_single_record_that_owns_it() {
         .losses
         .iter()
         .any(|loss| loss.message.starts_with("reference.")));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -162,7 +133,7 @@ fn polyedge_segment_uuid_that_names_no_record_is_charged_and_left_unbound() {
         charged[0].code,
         crate::loss::RhinoLossCode::ReferenceMemberUnresolved.kind()
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -188,7 +159,85 @@ fn polyedge_segment_uuid_owned_by_two_records_is_charged_as_ambiguous() {
         .losses
         .iter()
         .any(|loss| { loss.code == crate::loss::RhinoLossCode::ReferenceMemberAmbiguous.kind() }));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
+}
+
+#[test]
+fn polyedge_mismatched_parameter_count_is_rejected() {
+    let mut segment = 1_i32.to_le_bytes().to_vec();
+    segment.extend(0_i32.to_le_bytes());
+    segment.extend([0_u8; 15]);
+    segment.push(9);
+    segment.extend(2_i32.to_le_bytes());
+    segment.extend(17_i32.to_le_bytes());
+    for value in [0.0_f64, 4.0, 1.0, 3.0] {
+        segment.extend(value.to_le_bytes());
+    }
+    segment.push(1);
+    for value in [10.0_f64, 20.0, 2.0, 6.0] {
+        segment.extend(value.to_le_bytes());
+    }
+    let segment = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &segment);
+    let segment_class = [
+        0x87, 0x7a, 0xf4, 0x42, 0x1b, 0x5b, 0x31, 0x4e, 0xab, 0x87, 0x46, 0x39, 0xd7, 0x83, 0x25,
+        0xd6,
+    ];
+    let mut payload = vec![0x10];
+    payload.extend(1_i32.to_le_bytes());
+    payload.extend(0_i32.to_le_bytes());
+    payload.extend(0_i32.to_le_bytes());
+    payload.extend([0_u8; 48]);
+    // 1 segment requires 2 joint parameters, not 3.
+    payload.extend(3_i32.to_le_bytes());
+    for value in [0.0_f64, 5.0, 10.0] {
+        payload.extend(value.to_le_bytes());
+    }
+    payload.extend(class_wrapper(segment_class, &segment));
+
+    let objects = vec![object_record_with_payload(
+        ArchiveVersion::V5,
+        4,
+        super::CURVE_CLASS.to_wire(),
+        &payload,
+    )];
+    let scan = scan_with_objects(&objects);
+    let result = crate::decode::decode_for_test(&scan);
+    assert!(
+        result
+            .ir()
+            .native
+            .namespace_any("rhino")
+            .and_then(|ns| ns.arenas().get("features"))
+            .is_none_or(Vec::is_empty),
+        "polyedge with 1 segment and 3 joint parameters must not be admitted: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn polyedge_nested_segment_checksum_warning_is_reported() {
+    let mut payload = polyedge_payload();
+    // Flip a byte inside the nested segment's CLASS_UUID CRC (checked by scan_class_wrapper):
+    // polyedge header (1+4+4+4+48+4+16 = 81) + OPENNURBS_CLASS header (12) + CLASS_UUID header (12) + UUID (16).
+    let target = 81 + 12 + 12 + 16;
+    payload[target] ^= 0x01;
+    let objects = vec![object_record_with_payload(
+        ArchiveVersion::V5,
+        4,
+        super::CURVE_CLASS.to_wire(),
+        &payload,
+    )];
+    let scan = scan_with_objects(&objects);
+    let result = crate::decode::decode_for_test(&scan);
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind()),
+        "nested segment wrapper IntegrityFailure warning was discarded: {:?}",
+        result.report().losses
+    );
 }

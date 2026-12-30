@@ -2,36 +2,38 @@
 //! Neutral assembly occurrences from placement frames whose child part the
 //! part establishes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::decode::{u64_from_index, unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 
-use crate::decode::ids::IdScope;
+use crate::ids::IdScope;
 use crate::loss::NxLossCode;
 use crate::native::assembly_children::AssemblyChildren;
 use crate::native::assembly_placement::AssemblyPlacement;
 use crate::native::model::NativeModel;
-use crate::native::om::{ExpressionUnit, ExternalReference, ParameterFormula};
+use crate::native::om::{ExpressionUnit, ParameterFormula};
 use crate::native::structure::FastLoadComponentOccurrence;
 
-/// Length unit of the part's numeric expressions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PartLengthUnit {
+pub(super) enum PartLengthUnit {
     Millimeter,
     Inch,
     Mixed,
     Undeclared,
 }
 
-fn part_length_unit<'a>(units: impl IntoIterator<Item = &'a ExpressionUnit>) -> PartLengthUnit {
+pub(super) fn part_length_unit<'a>(
+    units: impl IntoIterator<Item = &'a ExpressionUnit>,
+) -> PartLengthUnit {
     let (mut millimeter, mut inch) = (false, false);
     for unit in units {
         match unit {
@@ -69,27 +71,27 @@ fn unique_prototype(
         .flatten()
 }
 
-fn unique_external_filename<'a>(
-    prototype_name: &str,
-    paths: impl IntoIterator<Item = &'a str>,
-) -> Option<&'a str> {
-    let mut matching = None;
-    for path in paths {
-        let Some(filename) = path.rsplit(['/', '\\']).next() else {
-            continue;
-        };
-        let Some((stem, extension)) = filename.rsplit_once('.') else {
-            continue;
-        };
-        if !extension.eq_ignore_ascii_case("prt") || !stem.eq_ignore_ascii_case(prototype_name) {
-            continue;
+/// File name of the one part file that the external references name for each
+/// stem in ASCII lower case; `None` where they name several.
+struct ExternalFilenames<'a>(HashMap<String, Option<&'a str>>);
+
+impl<'a> ExternalFilenames<'a> {
+    fn new(paths: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut by_stem = HashMap::new();
+        for filename in paths.into_iter().map(file_name) {
+            let Some((stem, extension)) = filename.rsplit_once('.') else {
+                continue;
+            };
+            if extension.eq_ignore_ascii_case("prt") {
+                insert_consistent(&mut by_stem, stem.to_ascii_lowercase(), filename);
+            }
         }
-        if matching.is_some_and(|known| known != filename) {
-            return None;
-        }
-        matching = Some(filename);
+        Self(by_stem)
     }
-    matching
+
+    fn of(&self, prototype_name: &str) -> Option<&'a str> {
+        *self.0.get(&prototype_name.to_ascii_lowercase())?
+    }
 }
 
 fn external_document(filename: Option<&str>) -> ExternalDocument {
@@ -110,8 +112,6 @@ fn occurrence_id(scope: &IdScope, key: &str) -> Result<OccurrenceId, CodecError>
         .ok_or_else(|| CodecError::malformed("NX assembly occurrence key is not identity key text"))
 }
 
-/// Child part selected by each distinct part reference: the k-th reference in
-/// ascending order selects the k-th ordered child when both counts agree.
 fn reference_children<'a>(
     placements: &[AssemblyPlacement],
     children: &'a AssemblyChildren,
@@ -133,8 +133,6 @@ fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-/// Whether any placement that both rules select gets another child file from
-/// the part-reference order than the roster prototype joins.
 fn order_contradicts_roster<'a>(
     selections: impl IntoIterator<Item = (Option<&'a str>, &'a str)>,
 ) -> bool {
@@ -144,12 +142,9 @@ fn order_contradicts_roster<'a>(
     })
 }
 
-/// Source of the child part that a placement places.
 #[derive(Debug, Clone, Copy)]
 enum PlacedChild<'a> {
-    /// Prototype index of the `FastLoad` roster.
     Roster(usize),
-    /// Child-part name of the external-reference entries.
     Named(&'a str),
 }
 
@@ -166,13 +161,13 @@ fn placement_prototypes(
             .or_default()
             .push(index);
     }
-    let mut uuid_ids_by_text = BTreeMap::<&str, Vec<&str>>::new();
-    for uuid in &model.structure.uuids {
-        uuid_ids_by_text
-            .entry(uuid.uuid.as_str())
-            .or_default()
-            .push(uuid.id.as_str());
-    }
+    let uuid_ids_by_text = unique_index(
+        model
+            .structure
+            .uuids
+            .iter()
+            .map(|uuid| (uuid.uuid.as_str(), uuid.id.as_str())),
+    );
     let mut uses_by_uuid_id = BTreeMap::<&str, Vec<&FastLoadComponentOccurrence>>::new();
     for use_record in model.structure.occurrences.as_slice() {
         uses_by_uuid_id
@@ -186,7 +181,7 @@ fn placement_prototypes(
         "NX assembly placement prototype joins",
     )?;
     for (uuid_text, placement_indices) in &placements_by_uuid {
-        let Some([uuid_id]) = uuid_ids_by_text.get(uuid_text).map(Vec::as_slice) else {
+        let Some(Some(uuid_id)) = uuid_ids_by_text.get(uuid_text) else {
             continue;
         };
         let uses = uses_by_uuid_id.get(uuid_id).map_or(&[][..], Vec::as_slice);
@@ -210,7 +205,22 @@ pub(super) fn attach(
     model: &NativeModel,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    if let Some((cause, why)) = model.structure.roster_loss {
+        losses.push(cause.note(why));
+    }
     let placements = &model.om.assembly_placements;
+    let refused = &model.om.refused_assembly_placements;
+    if !refused.is_empty() {
+        let offsets = refused
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
+            "Refused {} NX assembly placement frame(s) with a mirrored, non-rigid, or non-positive weight matrix at offset(s): {offsets}.",
+            refused.len()
+        )));
+    }
     let use_count = model.structure.occurrences.as_slice().len();
     if placements.is_empty() {
         if use_count != 0 {
@@ -227,37 +237,33 @@ pub(super) fn attach(
             .iter()
             .map(|expression: &ParameterFormula| &expression.unit),
     );
-    let reason = match unit {
-        PartLengthUnit::Millimeter | PartLengthUnit::Undeclared => None,
-        PartLengthUnit::Inch => Some("its length expressions declare inches"),
-        PartLengthUnit::Mixed => Some("its length expressions declare both millimeters and inches"),
+    let length_scale = match unit {
+        PartLengthUnit::Millimeter | PartLengthUnit::Undeclared => 1.0,
+        PartLengthUnit::Inch => 25.4,
+        PartLengthUnit::Mixed => {
+            losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
+                "Withheld {} NX placement(s) and {use_count} FastLoad component use(s) from neutral output because the part does not establish the placement translation unit: its length expressions declare both millimeters and inches. Their placement frames and component uses remain in the NX native namespace.",
+                placements.len()
+            )));
+            return Ok(());
+        }
     };
-    if let Some(reason) = reason {
-        losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
-            "Withheld {} NX placement(s) and {use_count} FastLoad component use(s) from neutral output because the part does not establish the placement translation unit: {reason}. Their placement frames and component uses remain in the NX native namespace.",
-            placements.len()
-        )));
-        return Ok(());
-    }
 
     let roster_prototypes = placement_prototypes(ctx, model)?;
     let named_children = reference_children(placements, &model.om.assembly_children);
-    let external_paths = || {
+    let filenames = ExternalFilenames::new(
         model
             .om
             .external_references
             .iter()
-            .map(|reference| reference.path.as_str())
-    };
+            .map(|reference| reference.path.as_str()),
+    );
     let contradicted =
         order_contradicts_roster(placements.iter().zip(&roster_prototypes).filter_map(
             |(placement, roster)| {
                 let prototype = model.structure.prototypes.get((*roster)?)?;
                 let ordered_child = named_children.get(&placement.part_reference)?;
-                Some((
-                    unique_external_filename(&prototype.name, external_paths()),
-                    *ordered_child,
-                ))
+                Some((filenames.of(&prototype.name), *ordered_child))
             },
         ));
     if contradicted {
@@ -301,8 +307,6 @@ pub(super) fn attach(
     let mut root = ProductDefinition::root(root_definition, ExternalDocument::default());
     root.kind = Some(ProductDefinitionKind::Assembly);
 
-    let external_references: &[ExternalReference] = &model.om.external_references;
-    let mut filenames = BTreeMap::<usize, Option<&str>>::new();
     let mut prototypes = BTreeMap::<String, ProductDefinition>::new();
     let (mut joined_filenames, mut missing_documents, mut named) = (0_usize, 0_usize, 0_usize);
     for (placement, child) in placements.iter().zip(&children) {
@@ -310,14 +314,7 @@ pub(super) fn attach(
             None => continue,
             Some(PlacedChild::Roster(prototype_index)) => {
                 let prototype = &model.structure.prototypes[prototype_index];
-                let filename = *filenames.entry(prototype_index).or_insert_with(|| {
-                    unique_external_filename(
-                        &prototype.name,
-                        external_references
-                            .iter()
-                            .map(|reference| reference.path.as_str()),
-                    )
-                });
+                let filename = filenames.of(&prototype.name);
                 match filename {
                     Some(filename) => {
                         joined_filenames += 1;
@@ -363,7 +360,9 @@ pub(super) fn attach(
             }
         };
         let id = occurrence_id(&scope, &format!("placement-{}", placement.source_offset))?;
-        let mut occurrence = Occurrence::new(id.clone(), definition, placement.transform());
+        let transform =
+            scale_placement_transform(&placement.id, placement.transform(), length_scale, losses);
+        let mut occurrence = Occurrence::new(id.clone(), definition, transform);
         occurrence.name = name;
         occurrence.native_ref = native_record_id(placement.id.clone());
         ir.model.occurrences.push(occurrence);
@@ -380,14 +379,18 @@ pub(super) fn attach(
         .occurrences
         .sort_by(|left, right| left.id.cmp(&right.id));
 
-    losses.push(if unit == PartLengthUnit::Millimeter {
-        NxLossCode::AssemblyPlacementUnitFromExpressions.note(format!(
+    losses.push(match unit {
+        PartLengthUnit::Millimeter => NxLossCode::AssemblyPlacementUnitFromExpressions.note(format!(
             "The {resolved} emitted NX placement translation(s) use millimeters, the length unit that every numeric expression of the part declares."
-        ))
-    } else {
-        NxLossCode::AssemblyPlacementUnitAssumed.note(format!(
-            "The {resolved} emitted NX placement translation(s) use millimeters by assumption; the part declares no length expression."
-        ))
+        )),
+        PartLengthUnit::Inch => NxLossCode::AssemblyPlacementUnitFromExpressions.note(format!(
+            "The {resolved} emitted NX placement translation(s) convert inches to millimeters, the length unit that every numeric expression of the part declares."
+        )),
+        PartLengthUnit::Undeclared | PartLengthUnit::Mixed => {
+            NxLossCode::AssemblyPlacementUnitAssumed.note(format!(
+                "The {resolved} emitted NX placement translation(s) use millimeters by assumption; the part declares no length expression."
+            ))
+        }
     });
     losses.push(NxLossCode::AssemblyPlacementParentAssumed.note(format!(
         "The {resolved} emitted NX placement(s) are attached to the assembly root by assumption; the serialized parent relation of a placement is unresolved."
@@ -418,51 +421,31 @@ pub(super) fn attach(
     Ok(())
 }
 
+fn scale_placement_transform(
+    placement_id: &str,
+    transform: Option<Transform>,
+    length_scale: f64,
+    losses: &mut Vec<LossNote>,
+) -> Option<Transform> {
+    let transform = transform?;
+    if length_scale == 1.0 {
+        return Some(transform);
+    }
+    let scaled = cadmpeg_ir::scalar::PositiveReal::new(length_scale)
+        .and_then(|scale| transform.scaled_translation(scale));
+    if scaled.is_none() {
+        losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
+            "Dropped transform of NX placement {placement_id}: scaling translation by {length_scale} overflowed finite coordinates."
+        )));
+    }
+    scaled
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{
-        external_document, order_contradicts_roster, part_length_unit, unique_external_filename,
-        unique_prototype, PartLengthUnit,
-    };
-    use crate::native::om::ExpressionUnit;
-    use cadmpeg_ir::products::ExternalDocument;
+    use cadmpeg_ir::transform::Transform;
 
-    #[test]
-    fn repeated_uses_of_one_prototype_resolve_without_an_ordinal_join() {
-        assert_eq!(unique_prototype(3, [0, 0, 0], 1), Some(0));
-    }
-
-    #[test]
-    fn part_reference_order_contradicts_a_roster_join_to_another_file() {
-        assert!(!order_contradicts_roster([
-            (Some("PLATE.prt"), "dir/plate.prt"),
-            (None, "bolt.prt"),
-        ]));
-        assert!(order_contradicts_roster([
-            (Some("plate.prt"), "plate.prt"),
-            (Some("bolt.prt"), "nut.prt"),
-        ]));
-        assert!(!order_contradicts_roster(std::iter::empty()));
-    }
-
-    #[test]
-    fn unequal_counts_or_several_prototypes_remain_unresolved() {
-        assert_eq!(unique_prototype(3, [0, 0], 1), None);
-        assert_eq!(unique_prototype(2, [0, 1], 2), None);
-        assert_eq!(unique_prototype(1, [1], 1), None);
-        assert_eq!(unique_prototype(1, [], 1), None);
-    }
-
-    #[test]
-    fn only_millimeter_length_expressions_establish_millimeters() {
-        let mm = ExpressionUnit::Millimeter;
-        let inch = ExpressionUnit::Inch;
-        let degree = ExpressionUnit::Degree;
-        assert_eq!(part_length_unit([&mm, &degree]), PartLengthUnit::Millimeter);
-        assert_eq!(part_length_unit([&inch]), PartLengthUnit::Inch);
-        assert_eq!(part_length_unit([&mm, &inch]), PartLengthUnit::Mixed);
-        assert_eq!(part_length_unit([&degree]), PartLengthUnit::Undeclared);
-    }
+    use super::{scale_placement_transform, ExternalFilenames, NxLossCode};
 
     #[test]
     fn repeated_directories_resolve_by_one_exact_basename() {
@@ -472,18 +455,32 @@ mod tests {
             "C:\\source\\other.prt",
         ];
         assert_eq!(
-            unique_external_filename("Widget", paths),
+            ExternalFilenames::new(paths).of("Widget"),
             Some("widget.prt")
         );
         assert_eq!(
-            unique_external_filename("Widget", ["one/widget.prt", "two/WIDGET.prt"]),
+            ExternalFilenames::new(["one/widget.prt", "two/WIDGET.prt"]).of("Widget"),
             None
         );
-        assert_eq!(unique_external_filename("Widget", ["widget.step"]), None);
+        assert_eq!(ExternalFilenames::new(["widget.step"]).of("Widget"), None);
     }
 
     #[test]
-    fn missing_external_document_has_no_object_identity() {
-        assert_eq!(external_document(None), ExternalDocument::default());
+    fn scaled_translation_overflow_records_a_loss() {
+        let huge = Transform::affine([
+            [1.0, 0.0, 0.0, f64::MAX / 2.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .unwrap();
+        let mut losses = Vec::new();
+        assert_eq!(
+            scale_placement_transform("nx:assembly:placement#42", Some(huge), 25.4, &mut losses),
+            None
+        );
+        assert!(losses.iter().any(|loss| {
+            loss.code == NxLossCode::AssemblyPlacementFrameUnresolved.kind()
+                && loss.message.contains("nx:assembly:placement#42")
+        }));
     }
 }

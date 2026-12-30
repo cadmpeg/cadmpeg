@@ -78,21 +78,16 @@ fn emit_sampled_strip(
         let id = standard_id("surf", format_args!("{i}"), SurfaceId::mint).expect("surface ID");
         bindings.push((id.clone(), false, 0));
         surface_indices.insert(id.clone(), i);
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: standard_id("face", format_args!("{i}"), FaceId::mint).expect("face ID"),
-            shell: ShellId::mint("catia:test:shell#strip").expect("shell ID"),
-            surface: id,
-            sense: Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(id.clone(), SurfaceGeometry::Solved(geometry)));
+        ir.geometry.faces.push(Face::new(
+            standard_id("face", format_args!("{i}"), FaceId::mint).expect("face ID"),
+            ShellId::mint("catia:test:shell#strip").expect("shell ID"),
+            id,
+            Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+        ));
     }
     let line = |pos, face| StandardCurveSupport {
         pos,
@@ -157,7 +152,7 @@ fn emit_sampled_strip(
                 limit_curve_bindings: &[None; 7],
                 limit_curves: &[],
                 refusal: &mut crate::nurbs::LaneRefusals::new(),
-                admission: &mut crate::families::FamilyEntityAdmission::new(ctx),
+                admission: &mut crate::admission::FamilyEntityAdmission::new(ctx),
             },
         )
     })

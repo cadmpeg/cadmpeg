@@ -1,61 +1,99 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The outline of a set of touching trimmed regions.
 
+use crate::design::geometry::profile_notes::ProfileNotes;
+use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
-use crate::design::sketches::SketchEntityUse;
-use crate::records::topology::entity_selection::DesignProfileCurveLoop;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use std::collections::HashMap;
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveLoop;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use std::collections::HashSet;
+use std::f64::consts::TAU;
 
-/// The uses around `regions` in region order. Two uses of one piece in
-/// opposite directions divide two regions, and both go away. `None` when a
-/// region has whole loops.
 pub(super) fn outline_uses(
     regions: &[SketchProfileRegion],
 ) -> Option<Vec<&SketchProfileBoundaryUse>> {
-    let mut pending = HashMap::<_, Vec<usize>>::new();
-    let mut remaining = Vec::new();
-    for region in regions {
-        if matches!(region, SketchProfileRegion::Loops { .. }) {
-            return None;
-        }
-        for use_ in region.trimmed_uses() {
-            let key = use_.interval_key();
-            if let Some(opposite) = pending.entry((key, !use_.reversed)).or_default().pop() {
-                remaining[opposite] = None;
-            } else {
-                pending
-                    .entry((key, use_.reversed))
-                    .or_default()
-                    .push(remaining.len());
-                remaining.push(Some(use_));
-            }
-        }
+    if regions
+        .iter()
+        .any(|region| matches!(region, SketchProfileRegion::Loops { .. }))
+    {
+        return None;
     }
-    Some(remaining.into_iter().flatten().collect())
+    let uses = regions.iter().flat_map(SketchProfileRegion::trimmed_uses);
+    Some(
+        without_shared(uses.map(|use_| (use_.sorted_interval_key(), use_.runs_backward(), use_)))
+            .collect(),
+    )
 }
 
-/// Whether two sets of trimmed regions have one outline. The points that
-/// divide a curve of the outline are free. `false` when a set has whole loops
-/// or an outline that covers a part of a curve twice.
+/// The uses that remain where two uses of one piece in opposite directions
+/// cancel each other. A use is its piece, whether it runs backward, and a value.
+pub(super) fn without_shared<K: std::hash::Hash + Eq + Clone, T>(
+    uses: impl Iterator<Item = (K, bool, T)>,
+) -> impl Iterator<Item = T> {
+    let mut pending = FastMap::<(K, bool), Vec<usize>>::default();
+    let mut remaining = Vec::new();
+    for (piece, backward, use_) in uses {
+        let opposite = pending.get_mut(&(piece.clone(), !backward));
+        if let Some(opposite) = opposite.and_then(Vec::pop) {
+            remaining[opposite] = None;
+        } else {
+            let same = pending.entry((piece, backward)).or_default();
+            same.push(remaining.len());
+            remaining.push(Some(use_));
+        }
+    }
+    remaining.into_iter().flatten()
+}
+
 pub(super) fn boundaries_agree(
     regions: &[SketchProfileRegion],
     others: &[SketchProfileRegion],
+    entities: &[SketchEntity],
 ) -> bool {
-    match (outline(regions), outline(others)) {
+    match (outline(regions, entities), outline(others, entities)) {
         (Some(outline), Some(other)) => outline == other,
         _ => false,
     }
 }
 
-/// The outline of `regions` by curve, direction and parameter, with the pieces
-/// of one curve that meet joined. `None` when two of its pieces overlap.
-fn outline(regions: &[SketchProfileRegion]) -> Option<Vec<SketchProfileBoundaryUse>> {
+fn outline(
+    regions: &[SketchProfileRegion],
+    entities: &[SketchEntity],
+) -> Option<Vec<SketchProfileBoundaryUse>> {
+    let periodic_ids: HashSet<&SketchEntityId> = entities
+        .iter()
+        .filter(|entity| {
+            matches!(
+                entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Circle { .. })
+            )
+        })
+        .map(SketchEntity::id)
+        .collect();
     let bounds = |use_: &SketchProfileBoundaryUse| {
         let [start, end] = use_.parameter_range.endpoints();
         (start.min(end), start.max(end), end < start)
     };
-    let mut uses = outline_uses(regions)?;
+    let mut uses: Vec<SketchProfileBoundaryUse> = outline_uses(regions)?
+        .into_iter()
+        .map(|use_| {
+            let mut use_ = use_.clone();
+            if periodic_ids.contains(&use_.entity) {
+                let [start, end] = use_.parameter_range.endpoints();
+                let shift = -(start.min(end) / TAU).floor() * TAU;
+                if let Ok(range) = DirectedParameterRange::new([start + shift, end + shift]) {
+                    use_.parameter_range = range;
+                }
+            }
+            use_
+        })
+        .collect();
     uses.sort_by(|a, b| {
         let ((low_a, _, descends_a), (low_b, _, descends_b)) = (bounds(a), bounds(b));
         a.entity
@@ -66,7 +104,7 @@ fn outline(regions: &[SketchProfileRegion]) -> Option<Vec<SketchProfileBoundaryU
     });
     let mut joined: Vec<SketchProfileBoundaryUse> = Vec::new();
     for use_ in uses {
-        let (next_low, next_high, descends) = bounds(use_);
+        let (next_low, next_high, descends) = bounds(&use_);
         if next_low == next_high {
             return None;
         }
@@ -88,14 +126,80 @@ fn outline(regions: &[SketchProfileRegion]) -> Option<Vec<SketchProfileBoundaryU
                 continue;
             }
         }
-        joined.push(use_.clone());
+        joined.push(use_);
     }
-    Some(joined)
+    let eps = 4.0 * TAU * f64::EPSILON;
+    let mut merged = Vec::with_capacity(joined.len());
+    for group in joined.chunk_by(|a, b| {
+        a.entity == b.entity && a.reversed == b.reversed && bounds(a).2 == bounds(b).2
+    }) {
+        let periodic = periodic_ids.contains(&group[0].entity);
+        let (first_low, first_high, descends) = bounds(&group[0]);
+        let (last_low, last_high, _) = bounds(&group[group.len() - 1]);
+        let wrapped = periodic && group.len() >= 2 && ((last_high - first_low) - TAU).abs() <= eps;
+        if wrapped {
+            let mut joined_use = group[group.len() - 1].clone();
+            let range = if descends {
+                [first_high + TAU, last_low]
+            } else {
+                [last_low, first_high + TAU]
+            };
+            joined_use.parameter_range = DirectedParameterRange::new(range).ok()?;
+            merged.extend_from_slice(&group[1..group.len() - 1]);
+            merged.push(joined_use);
+        } else {
+            merged.extend_from_slice(group);
+        }
+        if periodic && (wrapped || group.len() == 1) {
+            let last = merged.last_mut()?;
+            let (low, high, descends) = bounds(last);
+            if ((high - low) - TAU).abs() <= eps {
+                let range = if descends { [TAU, 0.0] } else { [0.0, TAU] };
+                last.parameter_range = DirectedParameterRange::new(range).ok()?;
+            }
+        }
+    }
+    Some(merged)
 }
 
-/// Whether `regions` is one region and each stored ring is one whole boundary
-/// of it: the exterior ring its outer boundary, another ring one of its holes.
-/// A whole boundary has one piece for each member of the ring.
+/// Match `rings` in the arrangement of the named curves alone and verify they
+/// form the complete stored boundary. Returns `(regions, identity_unique)`.
+pub(super) fn initial_boundary_regions(
+    sketch: &Sketch,
+    sketch_entities: &[SketchEntity],
+    named: &[SketchEntityId],
+    stored: &[DesignProfileCurveLoop],
+    rings: &[Vec<SketchEntityUse>],
+    tolerance: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<(Vec<SketchProfileRegion>, bool)>, CodecError> {
+    let entities = sketch_entities
+        .iter()
+        .filter(|entity| entity.sketch == sketch.id && named.contains(entity.id()))
+        .cloned()
+        .collect::<Vec<_>>();
+    let work = ProfileGeometryWork::new();
+    let Some(initial) = arrangement_regions_matching_member_rings(
+        sketch,
+        &entities,
+        rings,
+        &HashSet::new(),
+        tolerance,
+        &work,
+        ctx,
+    )?
+    else {
+        return Ok(None);
+    };
+    if initial.assumptions != ProfileNotes::NONE
+        || work.assumed() != ProfileNotes::NONE
+        || !rings_are_boundaries(stored, rings, &initial.regions)
+    {
+        return Ok(None);
+    }
+    Ok(Some((initial.regions, initial.identity_unique)))
+}
+
 pub(super) fn rings_are_boundaries(
     stored: &[DesignProfileCurveLoop],
     rings: &[Vec<SketchEntityUse>],

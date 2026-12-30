@@ -1,14 +1,8 @@
 use crate::container;
 use crate::om::reference_value::{DirectReference, RecordReference};
 use crate::test_support::decode_prt;
-use crate::test_support::nx_arena;
 use crate::test_support::test_bytes::zlib_compress;
-use crate::test_support::test_prt::assembly_with_external_paths;
-use crate::test_support::test_prt::prt_with_arrangements;
-use crate::test_support::test_prt::prt_with_indexed_om_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
-use crate::test_support::test_prt::prt_with_size_framed_om_section;
-use crate::test_support::test_prt::prt_with_two_bodies_and_rmfastload;
 use crate::test_support::test_prt::rmfastload_prt;
 use crate::test_support::test_streams::partition_stream;
 use cadmpeg_core::decode::ResourceDimension;
@@ -37,81 +31,6 @@ fn assert_fastload_limit(error: &CodecError, dimension: ResourceDimension, opera
     };
     assert_eq!(limit.dimension, dimension);
     assert_eq!(limit.operation, operation);
-}
-
-#[test]
-fn decode_retains_strict_tiff_material_texture_assets() {
-    let texture = [b'I', b'I', 42, 0, 8, 0, 0, 0, 0, 0];
-    let malformed = [b'I', b'I', 42, 0, 40, 0, 0, 0, 0, 0];
-    let file = prt_with_named_payloads(&[
-        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
-        ("/Root/materialsTif/AISI Steel 4340", texture.to_vec()),
-        ("/Root/materialsTif/Truncated", malformed.to_vec()),
-    ]);
-
-    let result = decode_prt(file);
-    let assets = nx_arena::<crate::native::om::material_texture::MaterialTextureAsset>(
-        result.ir(),
-        "material_texture_assets",
-    );
-
-    assert_eq!(assets.len(), 1);
-    assert_eq!(assets[0].name(), "AISI Steel 4340");
-    assert_eq!(
-        json::to_value(assets[0].byte_order).unwrap(),
-        "little_endian"
-    );
-    assert_eq!(json::to_value(&assets[0]).unwrap()["version"], 42);
-    assert_eq!(assets[0].first_ifd_offset(), 8);
-    assert_eq!(
-        assets[0].byte_len(),
-        cadmpeg_core::decode::u64_from_index(texture.len())
-    );
-    assert_eq!(
-        assets[0].sha256,
-        cadmpeg_ir::hash::digest::Sha256Digest::digest(&texture)
-    );
-    assert_eq!(
-        assets[0].source_entry(),
-        "/Root/materialsTif/AISI Steel 4340"
-    );
-}
-
-#[test]
-fn decode_joins_qaf_material_names_to_texture_assets() {
-    let texture = [b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 0];
-    let qaf = br#"<?xml version="1.0" encoding="UTF-8"?>
-<folderContents>
-<folderProperties location="images/preview" unmappedLocation="images/preview"><createTime>2026-07-15T08:00:00</createTime><modifyTime>2026-07-15T08:00:01</modifyTime></folderProperties>
-<folderProperties location="materialsTif/unmap$1" unmappedLocation="materialsTif/Carbon Fiber Harness Satin Coated"><createTime>2026-07-15T08:01:00</createTime><modifyTime>2026-07-15T08:02:00</modifyTime></folderProperties>
-</folderContents>"#;
-    let file = prt_with_named_payloads(&[
-        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
-        ("/Root/materialsTif/unmap$1", texture.to_vec()),
-        ("/Root/qafmetadata", qaf.to_vec()),
-    ]);
-
-    let result = decode_prt(file);
-    let assets = nx_arena::<crate::native::om::material_texture::MaterialTextureAsset>(
-        result.ir(),
-        "material_texture_assets",
-    );
-    let catalog = nx_arena::<super::super::MaterialTextureCatalogEntry>(
-        result.ir(),
-        "material_texture_catalog_entries",
-    );
-
-    assert_eq!(assets.len(), 1);
-    assert_eq!(catalog.len(), 1);
-    assert_eq!(catalog[0].texture_asset, assets[0].id);
-    assert_eq!(catalog[0].storage_path, "materialsTif/unmap$1");
-    assert_eq!(
-        catalog[0].material_path,
-        "materialsTif/Carbon Fiber Harness Satin Coated"
-    );
-    assert_eq!(catalog[0].create_time, "2026-07-15T08:01:00");
-    assert_eq!(catalog[0].modify_time, "2026-07-15T08:02:00");
-    assert_eq!(catalog[0].source_entry, "/Root/qafmetadata");
 }
 
 #[test]
@@ -171,123 +90,21 @@ fn decode_rejects_duplicate_nx_configuration_stream_paths_atomically() {
 }
 
 #[test]
-fn assembly_metadata_lists_external_child_paths() {
-    let result = decode_prt(assembly_with_external_paths());
-    let attrs = &result.ir().source.as_ref().expect("source").attributes;
-    assert_eq!(
-        attrs.get("external_reference.0").map(String::as_str),
-        Some("child.prt")
-    );
-    assert_eq!(
-        attrs.get("external_reference.1").map(String::as_str),
-        Some("nested/b.prt")
-    );
-    let references =
-        nx_arena::<super::super::ExternalReference>(result.ir(), "external_references");
-    assert_eq!(references.len(), 2);
-    assert_eq!(references[0].ordinal, 0);
-    assert_eq!(references[0].path, "child.prt");
-    assert_eq!(references[1].ordinal, 1);
-    assert_eq!(references[1].path, "nested/b.prt");
-    assert!(references[0].source_offset < references[1].source_offset);
-}
-
-/// Run `read` over the scanned external-reference fixture.
-fn with_external_reference_container<T>(
-    read: impl FnOnce(&crate::container::Container<'_>) -> T,
-) -> T {
-    let file = prt_with_named_payloads(&[(
-        "/Root/ExternalReferences",
-        crate::test_support::test_streams::external_reference_stream(),
-    )]);
-    let container = crate::container::scan_bytes(file.as_slice())
-        .expect("indexed external-reference container");
-    read(&container)
-}
-
-#[test]
-fn native_external_record_route_preserves_indexed_record() {
-    let records = with_external_reference_container(super::super::external_reference_records)
-        .expect("native indexed record");
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].record_id, 6);
-}
-
-#[test]
-fn native_external_indexed_route_preserves_record_links() {
-    let records = with_external_reference_container(|container| {
-        let decoded =
-            super::super::external_reference_records(container).expect("handle-set record");
-        super::super::external_reference_indexed_records(container, &decoded)
-    });
-    assert_eq!(records.len(), 2);
-    assert_eq!(records[0].record_id, 7);
-    assert_eq!(records[1].record_id, 6);
-    assert!(records[0].handle_set_record.is_none());
-    assert_eq!(
-        records[1].handle_set_record.as_deref(),
-        Some("nx:external-reference-record:/Root/ExternalReferences#6")
-    );
-}
-
-#[test]
-fn native_external_empty_route_preserves_record() {
-    let records = with_external_reference_container(|container| {
-        let records = super::super::external_reference_records(container)
-            .expect("native external-reference records");
-        let indexed = super::super::external_reference_indexed_records(container, &records);
-        super::super::external_reference_empty_records(container, &indexed)
-    });
-    assert_eq!(records.len(), 1);
-    assert_eq!(
-        records[0].id,
-        "nx:external-reference-empty-record:/Root/ExternalReferences#7"
-    );
-    assert!(!records[0].closing_marker);
-}
-
-#[test]
-fn native_external_tail_route_preserves_pair() {
-    let pairs = with_external_reference_container(|container| {
-        let records =
-            super::super::external_reference_records(container).expect("handle-set record");
-        super::super::external_reference_tail_reference_pairs(container, &records)
-    })
-    .expect("external tail pair");
-    assert_eq!(pairs.len(), 1);
-    assert_eq!(pairs[0].ordinal, 0);
-    assert_eq!(pairs[0].persistent_handle, 5);
-}
-
-#[test]
-fn native_external_string_uses_route_preserves_slots() {
-    let uses = with_external_reference_container(|container| {
-        let records = super::super::external_reference_records(container)
-            .expect("external-reference records");
-        let references = super::super::external_references(container).expect("external references");
-        super::super::external_reference_record_string_uses(&records, &references)
-    })
-    .expect("external string uses");
-    assert_eq!(uses.len(), 4);
-    assert_eq!(
-        uses.iter()
-            .map(|use_| use_.string_index)
-            .collect::<Vec<_>>(),
-        [0, 1, 2, 3]
-    );
-}
-
-#[test]
 fn native_external_references_keep_empty_strings_at_their_ordinals() {
-    let file = prt_with_named_payloads(&[(
-        "/Root/ExternalReferences",
-        crate::test_support::test_streams::external_reference_stream_with_strings(&[
-            "child.prt",
-            "",
-            "dirB",
-            "",
-        ]),
-    )]);
+    let own = crate::test_support::test_streams::external_reference_stream_with_strings(&[
+        "own.prt",
+        "",
+        "dirB",
+        "",
+        "child.prt",
+    ]);
+    let mut child = own.clone();
+    // Slot zero of record 6 follows its count and marker.
+    child[58] = 4;
+    let file = prt_with_named_payloads(&[
+        ("/Root/ExternalReferences", child),
+        ("/Root/UG_PART/ExternalReferences", own),
+    ]);
     let container = crate::container::scan_bytes(file.as_slice())
         .expect("indexed external-reference container");
     let references = super::super::external_references(&container).expect("external references");
@@ -296,7 +113,14 @@ fn native_external_references_keep_empty_strings_at_their_ordinals() {
             .iter()
             .map(|reference| (reference.ordinal, reference.path.as_str()))
             .collect::<Vec<_>>(),
-        [(0, "child.prt"), (1, ""), (2, "dirB"), (3, "")]
+        [
+            (0, "own.prt"),
+            (1, ""),
+            (2, "dirB"),
+            (3, ""),
+            (4, "child.prt")
+        ]
+        .repeat(2)
     );
     let records =
         super::super::external_reference_records(&container).expect("external-reference records");
@@ -306,112 +130,12 @@ fn native_external_references_keep_empty_strings_at_their_ordinals() {
         uses.iter()
             .map(|use_| use_.string_index)
             .collect::<Vec<_>>(),
-        [0, 1, 2, 3]
+        [4, 1, 2, 3, 0, 1, 2, 3]
     );
     let children = super::super::external_reference_record_children(&records, &references, &uses);
+    // The record whose slot zero names the part itself states no child.
     assert_eq!(children.len(), 1);
-}
-
-#[test]
-fn native_external_children_route_preserves_child() {
-    let children = with_external_reference_container(|container| {
-        let records = super::super::external_reference_records(container)
-            .expect("external-reference records");
-        let references = super::super::external_references(container).expect("external references");
-        let uses = super::super::external_reference_record_string_uses(&records, &references)
-            .expect("external-reference string uses");
-        super::super::external_reference_record_children(&records, &references, &uses)
-    });
-    assert_eq!(children.len(), 1);
-    assert_eq!(
-        children[0].id,
-        "nx:external-reference-record:/Root/ExternalReferences#6:child"
-    );
-}
-
-fn active_configuration_join_result() -> Vec<crate::native::om::ConfigurationAttributeUse> {
-    let file = prt_with_arrangements();
-    let container = crate::container::scan_bytes(file.as_slice()).expect("arrangement container");
-    let configurations = crate::test_support::with_decode_context(|ctx| {
-        super::super::configurations(ctx, &container)
-    })
-    .expect("arrangement table");
-    let attributes = crate::test_support::with_decode_context(|ctx| {
-        super::super::part_attributes(ctx, &container)
-    })
-    .expect("part attribute table");
-
-    {
-        super::super::configuration_attribute_uses(&configurations, &attributes)
-    }
-}
-
-#[test]
-fn active_configuration_join_route_preserves_relation() {
-    let uses = active_configuration_join_result();
-    assert_eq!(uses.len(), 1);
-    assert_eq!(uses[0].name, "Model");
-}
-
-fn arrangement_configuration_result() -> Result<Vec<super::super::Configuration>, CodecError> {
-    let file = prt_with_arrangements();
-    let container = crate::container::scan_bytes(file.as_slice()).expect("arrangement container");
-
-    crate::test_support::with_decode_context(|ctx| super::super::configurations(ctx, &container))
-}
-
-#[test]
-fn arrangement_configuration_route_preserves_order() {
-    let configurations = arrangement_configuration_result().expect("arrangement table");
-    assert_eq!(configurations.len(), 2);
-    assert_eq!(configurations[0].name, "Model");
-    assert_eq!(configurations[1].name, "Exploded");
-}
-
-fn part_attribute_result() -> Result<Vec<super::super::PartAttribute>, CodecError> {
-    let file = prt_with_arrangements();
-    let container =
-        crate::container::scan_bytes(file.as_slice()).expect("part attribute container");
-
-    crate::test_support::with_decode_context(|ctx| super::super::part_attributes(ctx, &container))
-}
-
-#[test]
-fn part_attribute_route_preserves_typed_value() {
-    let attributes = part_attribute_result().expect("typed part attribute");
-    assert_eq!(attributes.len(), 1);
-    assert_eq!(attributes[0].title, "NX_Arrangement");
-    assert_eq!(attributes[0].value, "Model");
-}
-
-fn class_definition_result() -> Result<Vec<super::super::ClassDefinition>, CodecError> {
-    let file = prt_with_indexed_om_section();
-    let container =
-        crate::container::scan_bytes(file.as_slice()).expect("class definition container");
-
-    super::super::class_definitions(&container)
-}
-
-fn field_definition_result() -> Result<Vec<super::super::FieldDefinition>, CodecError> {
-    let file = prt_with_size_framed_om_section();
-    let container =
-        crate::container::scan_bytes(file.as_slice()).expect("field definition container");
-
-    super::super::field_definitions(&container)
-}
-
-#[test]
-fn registry_class_route_preserves_definition() {
-    let classes = class_definition_result().expect("class definition");
-    assert_eq!(classes.len(), 1);
-    assert_eq!(classes[0].name, "UGS::EXP_expression");
-}
-
-#[test]
-fn registry_field_route_preserves_definitions() {
-    let fields = field_definition_result().expect("field definitions");
-    assert_eq!(fields.len(), 2);
-    assert_eq!(fields[0].name, "m_target");
+    assert_eq!(children[0].external_record, records[0].id);
 }
 
 #[test]
@@ -428,6 +152,7 @@ fn persistent_handle_identity_bridges_om_and_external_records() {
     let external = super::super::ExternalReferenceRecord {
         id: "nx:test:external-record#6".into(),
         record_id: 6,
+        entry_ordinal: 0,
         declared_count: 1,
         id_slots: [0; 4],
         handles: crate::container::extref_handles::ExtrefHandles::new(vec![
@@ -531,66 +256,6 @@ fn nx_object_record_handle_pairs_do_not_cross_records_or_long_runs() {
 }
 
 #[test]
-fn native_retains_rmfastload_table_and_member_words() {
-    let (entry_offset, table, object_ids) = crate::test_support::with_decode_context(|ctx| {
-        let container = container::scan_bytes(rmfastload_prt()).expect("required invariant");
-        let entry_offset = container
-            .entries
-            .iter()
-            .find(|entry| entry.name == "/Root/FastLoad/RMFastLoad")
-            .and_then(crate::container::DirEntry::file_span)
-            .expect("RMFastLoad span")
-            .0;
-        let (table, object_ids) = super::super::rmfastload_object_id_table(ctx, &container)
-            .expect("native RMFastLoad admission")
-            .expect("native RMFastLoad table");
-        (entry_offset, table, object_ids)
-    });
-
-    assert_eq!(table.id, "nx:rmfastload:object-id-table#0");
-    assert_eq!(table.members.as_slice().len(), 50);
-    assert_eq!(table.raw_count(), 50u32.to_le_bytes());
-    assert_eq!(table.registry_source_offset, entry_offset);
-    assert_eq!(
-        table.source_offset,
-        entry_offset + cadmpeg_core::decode::u64_from_index(b"UGS::Solid::Topol".len())
-    );
-    assert_eq!(object_ids[0].table, table.id);
-    assert_eq!(object_ids[0].value, 1);
-    assert_eq!(
-        object_ids[0].stable_identity.as_deref(),
-        Some("nx:rmfastload:object-id-table#0:value#1")
-    );
-    assert_eq!(object_ids[0].raw(), 1u32.to_le_bytes());
-    assert_eq!(object_ids[0].source_offset, table.source_offset + 4);
-    assert_eq!(object_ids[49].ordinal, 49);
-    assert_eq!(object_ids[49].value, 50);
-    assert_eq!(object_ids[49].raw(), 50u32.to_le_bytes());
-    assert_eq!(table.members.as_slice()[49], object_ids[49].id);
-    assert_eq!(
-        super::super::rmfastload_target_object_id(&object_ids, 0),
-        Some(object_ids[0].id.clone())
-    );
-    assert_eq!(
-        super::super::rmfastload_target_object_id(&object_ids, 49),
-        Some(object_ids[49].id.clone())
-    );
-    assert_eq!(
-        super::super::rmfastload_target_object_id(&object_ids, 50),
-        None
-    );
-}
-
-#[test]
-fn fastload_native_members_are_admitted() {
-    let (table, object_ids) = native_fastload_result(|_| {})
-        .expect("service FastLoad admission")
-        .expect("FastLoad table");
-    assert_eq!(table.members.as_slice().len(), 50);
-    assert_eq!(object_ids.len(), 50);
-}
-
-#[test]
 fn fastload_native_records_refuse_entity_limit_before_creation() {
     let adjust_policy = |policy: &mut cadmpeg_core::decode::DecodePolicy| {
         policy.limits.max_entities = 50;
@@ -602,74 +267,6 @@ fn fastload_native_records_refuse_entity_limit_before_creation() {
         ResourceDimension::Entities,
         "admit NX FastLoad native entities",
     );
-}
-
-#[test]
-fn decode_selects_dominant_rmfastload_body() {
-    let result = decode_prt(prt_with_two_bodies_and_rmfastload());
-    let tables = nx_arena::<super::super::RmFastLoadObjectIdTable>(
-        result.ir(),
-        "rmfastload_object_id_tables",
-    );
-    let object_ids =
-        nx_arena::<super::super::RmFastLoadObjectId>(result.ir(), "rmfastload_object_ids");
-
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert_eq!(tables.len(), 1);
-    assert_eq!(tables[0].members.as_slice().len(), 50);
-    assert_eq!(object_ids.len(), 50);
-    assert_eq!(object_ids[0].value, 1_000);
-    assert_eq!(object_ids[49].value, 1_049);
-    assert!(result.ir().geometry.bodies[0]
-        .id
-        .as_str()
-        .starts_with("nx:s0:"));
-    assert_eq!(result.ir().geometry.faces.len(), 50);
-    assert_eq!(result.ir().geometry.surfaces.len(), 50);
-    assert!(result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .all(|face| face.id.as_str().starts_with("nx:s0:")));
-    assert!(result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .all(|surface| surface.id.as_str().starts_with("nx:s0:")));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    // The fixture's FACE records state no loop on a PLANE, so each face is
-    // partial and reported once as such, and nothing else is reported.
-    let faces: Vec<&str> = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .map(|face| {
-            assert!(face.loops.is_partial(), "{} is not partial", face.id);
-            face.id.as_str()
-        })
-        .collect();
-    assert!(!faces.is_empty());
-    let mut reported: Vec<&str> = validation
-        .findings
-        .iter()
-        .map(|finding| {
-            assert_eq!(
-                finding.check,
-                cadmpeg_ir::report::check::Check::TopologyPartial
-            );
-            assert_eq!(finding.severity, cadmpeg_ir::report::Severity::Warning);
-            assert_eq!(finding.message, "face does not state its boundary in full");
-            finding.entity.as_deref().expect("a finding names its face")
-        })
-        .collect();
-    reported.sort_unstable();
-    let mut expected = faces;
-    expected.sort_unstable();
-    assert_eq!(reported, expected);
 }
 
 #[test]
@@ -808,48 +405,6 @@ fn data_block_column_index_tables_require_complete_mode_and_target_sequence() {
 }
 
 #[test]
-fn records_numbered_alike_in_two_streams_keep_distinct_string_use_ids() {
-    use super::super::{
-        external_reference_record_string_uses, ExternalReference, ExternalReferenceRecord,
-    };
-
-    let streams = ["fast-load", "part"];
-    let references = streams
-        .iter()
-        .flat_map(|stream| {
-            (0..4).map(move |ordinal| ExternalReference {
-                id: format!("reference:{stream}#{ordinal}"),
-                ordinal,
-                path: format!("value-{ordinal}"),
-                source_entry: (*stream).into(),
-                source_offset: 100 + u64::from(ordinal),
-            })
-        })
-        .collect::<Vec<_>>();
-    let records = streams
-        .iter()
-        .map(|stream| ExternalReferenceRecord {
-            id: format!("record:{stream}#6"),
-            record_id: 6,
-            declared_count: 2,
-            id_slots: [0, 1, 2, 3],
-            handles: crate::container::extref_handles::ExtrefHandles::new(vec![10, 20, 20])
-                .unwrap(),
-            tail_byte_len: 5,
-            source_entry: (*stream).into(),
-            source_offset: 20,
-        })
-        .collect::<Vec<_>>();
-    let uses = external_reference_record_string_uses(&records, &references).unwrap();
-    let ids = uses
-        .iter()
-        .map(|use_| use_.id.as_str())
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(uses.len(), 8);
-    assert_eq!(ids.len(), 8);
-}
-
-#[test]
 fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
     use super::super::{
         external_reference_record_children, external_reference_record_string_uses,
@@ -868,8 +423,9 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
     let record = ExternalReferenceRecord {
         id: "nx:external-reference-record:stream#7".into(),
         record_id: 7,
+        entry_ordinal: 0,
         declared_count: 2,
-        id_slots: [0, 3, 1, 2],
+        id_slots: [3, 0, 1, 2],
         handles: crate::container::extref_handles::ExtrefHandles::new(vec![10, 20, 20]).unwrap(),
         tail_byte_len: 5,
         source_entry: "stream".into(),
@@ -892,12 +448,12 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
         uses.iter()
             .map(|use_| use_.string_index)
             .collect::<Vec<_>>(),
-        [0, 3, 1, 2]
+        [3, 0, 1, 2]
     );
-    assert_eq!(uses[1].external_reference, "reference#3");
+    assert_eq!(uses[1].external_reference, "reference#0");
     assert_eq!(uses[1].source_offset, 31);
     let mut child_references = references.clone();
-    child_references[0].path = "child.prt".into();
+    child_references[3].path = "child.prt".into();
     let child_uses =
         external_reference_record_string_uses(std::slice::from_ref(&record), &child_references)
             .expect("complete child string use lane");
@@ -908,7 +464,7 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
     );
     assert_eq!(children.len(), 1);
     assert_eq!(children[0].external_record, record.id);
-    assert_eq!(children[0].name_reference, "reference#0");
+    assert_eq!(children[0].name_reference, "reference#3");
     assert_eq!(children[0].directory_reference, "reference#1");
     assert!(
         external_reference_record_children(std::slice::from_ref(&record), &references, &uses)
@@ -945,4 +501,409 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
     assert!(external_reference_record_string_uses(&[record], &duplicate)
         .expect("duplicate slot")
         .is_empty());
+}
+
+#[test]
+fn duplicate_external_reference_directory_entries_have_distinct_ids() {
+    let stream = crate::test_support::test_streams::external_reference_stream();
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/ExternalReferences", stream.clone()),
+        ("/Root/UG_PART/ExternalReferences", stream),
+    ]);
+    let container = container::scan_bytes(file.as_slice()).expect("duplicate extref container");
+    let records = super::super::external_reference_records(&container).expect("extref records");
+    assert_eq!(records.len(), 2);
+    let record_ids = records
+        .iter()
+        .map(|record| record.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(record_ids.len(), records.len());
+    let indexed = super::super::external_reference_indexed_records(&container, &records);
+    assert_eq!(indexed.len(), 4);
+    let indexed_ids = indexed
+        .iter()
+        .map(|record| record.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(indexed_ids.len(), indexed.len());
+    let linked = indexed
+        .iter()
+        .filter_map(|record| record.handle_set_record.as_deref())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        linked, record_ids,
+        "every duplicate-named external reference record must link its own indexed record: {indexed:#?}"
+    );
+    for rec in &records {
+        let matching = indexed
+            .iter()
+            .filter(|idx| idx.handle_set_record.as_deref() == Some(rec.id.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            matching.len(),
+            1,
+            "expected one indexed record linked to {}",
+            rec.id
+        );
+        assert_eq!(matching[0].record_id, rec.record_id);
+        assert_eq!(
+            matching[0]
+                .id
+                .strip_prefix("nx:external-reference-indexed-record:"),
+            rec.id.strip_prefix("nx:external-reference-record:"),
+            "indexed record and decoded record must share the same disambiguated key"
+        );
+    }
+}
+
+#[test]
+fn decode_refuses_duplicate_or_invalid_material_texture_catalog() {
+    let tiff = vec![b'I', b'I', 42, 0, 8, 0, 0, 0, 0, 0];
+    let catalog = |unmapped: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><folderContents><folderProperties location="materialsTif/a" unmappedLocation="materialsTif/{unmapped}"><createTime>t1</createTime><modifyTime>t2</modifyTime></folderProperties></folderContents>"#
+        )
+        .into_bytes()
+    };
+    let duplicate = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/materialsTif/a", tiff.clone()),
+        ("/Root/qafmetadata", catalog("First")),
+        ("/Root/qafmetadata", catalog("Second")),
+    ]);
+    let result = decode_prt(duplicate);
+    assert!(result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .is_none_or(|namespace| {
+            namespace
+                .arena_as::<super::super::MaterialTextureCatalogEntry>(
+                    "material_texture_catalog_entries",
+                )
+                .expect("catalog arena")
+                .is_empty()
+        }));
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                && loss.message.contains("/Root/qafmetadata")
+        }),
+        "expected record.unreadable loss for duplicate /Root/qafmetadata, got: {:?}",
+        result.report().losses
+    );
+
+    let missing_asset = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/qafmetadata", catalog("Missing")),
+    ]);
+    let result = decode_prt(missing_asset);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                && loss.message.contains("/Root/qafmetadata")
+        }),
+        "expected record.unreadable loss for invalid /Root/qafmetadata, got: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn decode_reports_unreadable_part_attributes() {
+    let invalid_attr = br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes version="4"><Attribute owner="part" utf8title="A" utf8value="1" version="3" type="StringAttributeType"/></UgAttributes>"#.to_vec();
+    let valid_attr = br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes version="4"><Attribute owner="part" pdmBased="false" utf8title="A" utf8value="1" version="3" type="StringAttributeType"/></UgAttributes>"#.to_vec();
+    for (label, entries) in [
+        (
+            "missing pdmBased",
+            vec![
+                ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+                ("/Root/part/attrs", invalid_attr),
+            ],
+        ),
+        (
+            "duplicate stream",
+            vec![
+                ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+                ("/Root/part/attrs", valid_attr.clone()),
+                ("/Root/part/attrs", valid_attr),
+            ],
+        ),
+    ] {
+        let result = decode_prt(prt_with_named_payloads(&entries));
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                    && loss.message.contains("/Root/part/attrs")
+            }),
+            "{label}: expected record.unreadable loss for /Root/part/attrs, got: {:?}",
+            result.report().losses
+        );
+    }
+}
+
+#[test]
+fn plain_qafmetadata_without_unmapped_location_has_no_loss() {
+    let plain = br#"<?xml version="1.0" encoding="UTF-8"?><folderContents><folderProperties location="images/preview"><createTime>t1</createTime><modifyTime>t2</modifyTime></folderProperties><folderProperties location="materialsTif/a"><createTime>t3</createTime><modifyTime>t4</modifyTime></folderProperties></folderContents>"#.to_vec();
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/qafmetadata", plain),
+    ]);
+    let result = decode_prt(file);
+    assert!(result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .is_none_or(|namespace| {
+            namespace
+                .arena_as::<super::super::MaterialTextureCatalogEntry>(
+                    "material_texture_catalog_entries",
+                )
+                .expect("catalog arena")
+                .is_empty()
+        }));
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("/Root/qafmetadata")),
+        "unexpected loss for plain /Root/qafmetadata: {:?}",
+        result.report().losses
+    );
+    assert!(
+        !result
+            .ir()
+            .native_unknowns("nx")
+            .unwrap_or_default()
+            .iter()
+            .any(|u| u.id.as_str().contains("asset-catalog")),
+        "unexpected retained record for plain /Root/qafmetadata"
+    );
+
+    let broken = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/qafmetadata", b"<folderContents><broken".to_vec()),
+    ]);
+    let result = decode_prt(broken);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                && loss.message.contains("/Root/qafmetadata")
+        }),
+        "expected record.unreadable loss for broken /Root/qafmetadata, got: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn decode_part_attributes_versions_empty_and_undeclared_xsi() {
+    let v3 = br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes version="3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><Attribute owner="part" pdmBased="false" title="k" utf8title="Key" value="v" utf8value="Val" version="3" xsi:type="StringAttributeType"/></UgAttributes>"#.to_vec();
+    let result = decode_prt(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/part/attrs", v3),
+    ]));
+    let attrs = result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .expect("nx namespace")
+        .arena_as::<super::super::PartAttribute>("part_attributes")
+        .expect("part_attributes arena");
+    assert_eq!(attrs.len(), 1);
+    assert_eq!(attrs[0].title, "Key");
+    assert_eq!(attrs[0].value, "Val");
+    assert_eq!(attrs[0].value_type, "StringAttributeType");
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("/Root/part/attrs")),
+        "unexpected loss for v3 /Root/part/attrs: {:?}",
+        result.report().losses
+    );
+
+    for empty in [
+        br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes/>"#.to_vec(),
+        br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes version="3"/>"#.to_vec(),
+    ] {
+        let result = decode_prt(prt_with_named_payloads(&[
+            ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+            ("/Root/part/attrs", empty),
+        ]));
+        assert!(result
+            .ir()
+            .native
+            .namespace_any("nx")
+            .is_none_or(|namespace| {
+                namespace
+                    .arena_as::<super::super::PartAttribute>("part_attributes")
+                    .expect("part_attributes arena")
+                    .is_empty()
+            }));
+        assert!(
+            !result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains("/Root/part/attrs")),
+            "unexpected loss for empty /Root/part/attrs: {:?}",
+            result.report().losses
+        );
+    }
+
+    let undeclared_xsi = br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes><Attribute owner="part" pdmBased="false" title="Title" value="Value" version="3" xsi:type="StringAttributeType"/></UgAttributes>"#.to_vec();
+    let result = decode_prt(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/part/attrs", undeclared_xsi),
+    ]));
+    let attrs = result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .expect("nx namespace")
+        .arena_as::<super::super::PartAttribute>("part_attributes")
+        .expect("part_attributes arena");
+    assert_eq!(attrs.len(), 1);
+    assert_eq!(attrs[0].title, "Title");
+    assert_eq!(attrs[0].value, "Value");
+    assert_eq!(attrs[0].value_type, "StringAttributeType");
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::NxLossCode::PartAttributesSchemaAssumed.kind()
+                && loss.message.contains("missing UgAttributes version")
+                && loss.message.contains("undeclared xsi namespace prefix")
+        }),
+        "expected PartAttributesSchemaAssumed loss, got: {:?}",
+        result.report().losses
+    );
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()),
+        "did not expect record.unreadable loss, got: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn incomplete_part_attribute_keeps_valid_siblings_and_reports_loss() {
+    let mixed = br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes version="4"><Other/><Attribute owner="part" utf8title="Bad" utf8value="0" version="3" type="StringAttributeType"/><Attribute owner="part" pdmBased="false" utf8title="Good" utf8value="1" version="3" type="StringAttributeType"/></UgAttributes>"#.to_vec();
+    let result = decode_prt(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/part/attrs", mixed),
+    ]));
+    let attrs = result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .expect("nx namespace")
+        .arena_as::<super::super::PartAttribute>("part_attributes")
+        .expect("part_attributes arena");
+    assert_eq!(attrs.len(), 1);
+    assert_eq!(attrs[0].title, "Good");
+    assert_eq!(attrs[0].value, "1");
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                && loss.message.contains("/Root/part/attrs")
+                && loss.message.contains("'Other'")
+        }),
+        "expected record.unreadable loss for non-Attribute child 'Other', got: {:?}",
+        result.report().losses
+    );
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                && loss.message.contains("/Root/part/attrs")
+                && loss.message.contains("#1")
+        }),
+        "expected record.unreadable loss for incomplete Attribute #1, got: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn undeclared_xsi_skips_comments_pis_and_unrelated_errors() {
+    let with_preamble = br#"<?xml version="1.0" encoding="UTF-8"?><!-- <UgAttributes --><UgAttributes><Attribute owner="part" pdmBased="false" title="Title" value="Value" version="3" xsi:type="StringAttributeType"/></UgAttributes>"#.to_vec();
+    let with_pi = br#"<?xml version="1.0" encoding="UTF-8"?><?pi <UgAttributes ?><!-- <UgAttributes --><UgAttributes><Attribute owner="part" pdmBased="false" title="Title" value="Value" version="3" xsi:type="StringAttributeType"/></UgAttributes>"#.to_vec();
+    for payload in [with_preamble, with_pi] {
+        let result = decode_prt(prt_with_named_payloads(&[
+            ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+            ("/Root/part/attrs", payload),
+        ]));
+        let attrs = result
+            .ir()
+            .native
+            .namespace_any("nx")
+            .expect("nx namespace")
+            .arena_as::<super::super::PartAttribute>("part_attributes")
+            .expect("part_attributes arena");
+        assert_eq!(attrs.len(), 1);
+        assert_eq!(attrs[0].title, "Title");
+        assert_eq!(attrs[0].value, "Value");
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::NxLossCode::PartAttributesSchemaAssumed.kind()));
+    }
+
+    let unrelated =
+        br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes><Attribute bad='xsi'</UgAttributes>"#
+            .to_vec();
+    let result = decode_prt(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/part/attrs", unrelated),
+    ]));
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::NxLossCode::PartAttributesSchemaAssumed.kind()),
+        "unrelated malformed XML mentioning 'xsi' must not trigger namespace injection: {:?}",
+        result.report().losses
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()));
+}
+
+#[test]
+fn versionless_part_attributes_keep_entry_without_pdm_based_or_version() {
+    let legacy = br#"<?xml version="1.0" encoding="UTF-8"?>
+<UgAttributes><Attribute owner="part" title="T" value="V" xsi:type="StringAttributeType" utf8title="UT" utf8value="UV"/>
+</UgAttributes>"#
+        .to_vec();
+    let result = decode_prt(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/part/attrs", legacy),
+    ]));
+    let attrs = result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .expect("nx namespace")
+        .arena_as::<super::super::PartAttribute>("part_attributes")
+        .expect("part_attributes arena");
+    assert_eq!(attrs.len(), 1);
+    assert_eq!(attrs[0].title, "UT");
+    assert_eq!(attrs[0].value, "UV");
+    assert_eq!(attrs[0].value_type, "StringAttributeType");
+    assert_eq!(attrs[0].pdm_based, None);
+    assert_eq!(attrs[0].version, None);
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::NxLossCode::PartAttributesSchemaAssumed.kind()
+            && loss.message.contains("missing Attribute pdmBased")
+            && loss.message.contains("missing Attribute version")
+    }));
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()));
 }

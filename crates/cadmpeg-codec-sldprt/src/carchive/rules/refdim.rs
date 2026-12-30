@@ -2,24 +2,21 @@
 
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::{f64s, isclass, objat};
+use super::frame::frame_end;
 
-/// The zero bytes before a labelled reference dimension's first flag byte.
+use crate::layout::reference_dimension_prefix as ref_dim_prefix;
+
 const REF_DIM_LABEL_LEAD: usize = 20;
 
-/// How far a labelled reference dimension's values run before the next object.
 const REF_DIM_LABEL_REACH: usize = 512;
 
-/// The offset in a reference dimension's body of the flag byte before its
-/// frame values.
-const REF_DIM_FRAME_FLAG: usize = 16;
+const REF_DIM_FRAME_FLAG: usize = ref_dim_prefix::FRAME_FLAG - ref_dim_prefix::ZEROS;
 
-/// The bytes of a reference dimension's tail after its direction.
 const REF_DIM_TAIL: usize = 11;
 
 /// The bytes of a reference dimension's direction: three f64.
 const REF_DIM_DIRECTION: usize = 24;
 
-/// How far the squared length of a stored unit direction can lie from `1`.
 const UNIT_TOLERANCE: f64 = 1e-9;
 
 /// Whether three f64 at `at` form a unit vector.
@@ -73,7 +70,7 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad(format!("reference dimension label values at +{}", r.p)));
         };
         let values = r.slice(r.p, end - r.p).to_vec();
-        r.p = end;
+        r.jump(end)?;
         return Ok(V::map([
             ("kind", V::from(kind)),
             ("id", V::from(id)),
@@ -85,8 +82,7 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
         ]));
     }
     let body_len = |flag_at: usize| {
-        let frame = if r.eq(r.p + flag_at, &[1]) { 12 } else { 3 };
-        let direction_flag = flag_at + 1 + 8 * frame + 8 + 1;
+        let direction_flag = frame_end(r, r.p + flag_at)? - r.p + 1;
         let direction = if r.eq(r.p + direction_flag, &[1]) {
             3
         } else {
@@ -102,17 +98,21 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
         } else {
             0
         };
-        tail_at + second + REF_DIM_TAIL
+        Some(tail_at + second + REF_DIM_TAIL)
     };
+    let ends_at_object = |len: &usize| r.p + len == r.len() || objat(r, r.p + len);
     // The frame flag stands after sixteen or seventeen bytes.
-    let shifted = body_len(REF_DIM_FRAME_FLAG + 1);
-    let len = if r.zeros(r.p + REF_DIM_FRAME_FLAG, 1)
-        && !objat(r, r.p + body_len(REF_DIM_FRAME_FLAG))
-        && objat(r, r.p + shifted)
+    let near = body_len(REF_DIM_FRAME_FLAG);
+    let len = if near.as_ref().is_some_and(ends_at_object) || !r.zeros(r.p + REF_DIM_FRAME_FLAG, 1)
     {
-        shifted
+        near
     } else {
-        body_len(REF_DIM_FRAME_FLAG)
+        body_len(REF_DIM_FRAME_FLAG + 1)
+            .filter(ends_at_object)
+            .or(near)
+    };
+    let Some(len) = len else {
+        return Err(bad(format!("reference dimension frame at +{}", r.p)));
     };
     let body = r.slice(r.p, len).to_vec();
     r.skip(len);
@@ -123,4 +123,33 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
         ("type", V::from(ty)),
         ("body", V::Bytes(body)),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refdim;
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn refdim_reads_16_and_17_zero_prefix_at_end_of_stream() {
+        for (zeros, ver) in [(16_usize, 17_000_u32), (17_usize, 19_000_u32)] {
+            let mut bytes = Vec::new();
+            for word in [2_u32, 10, 20] {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+            bytes.extend(vec![0_u8; zeros]);
+            bytes.push(0); // frame_flag = 0 -> 3 f64 + scale 1.0
+            for value in [1.0_f64, 2.0, 3.0, 1.0] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[0, 1]); // direction flag = 1
+            for value in [0.0_f64, 0.0, 1.0] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[0, 1]);
+            bytes.extend_from_slice(&[0; 9]); // 11-byte tail
+            let end = read_with(&bytes, Some(ver), |r| refdim(r).map(|_| r.p));
+            assert_eq!(end, Ok(bytes.len()), "zeros={zeros} ver={ver}");
+        }
+    }
 }

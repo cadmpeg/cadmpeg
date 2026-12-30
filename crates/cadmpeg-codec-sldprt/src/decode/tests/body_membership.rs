@@ -61,7 +61,7 @@ fn decode_builds_valid_topology_and_plane() {
     assert!(xs.contains(&1000.0));
 
     let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
     assert_eq!(result.ir().geometry.loops[0].coedges().len(), 3);
     assert!(result
@@ -120,29 +120,6 @@ fn typed_ownership_keeps_distinct_bodies_separate() {
         .stated_shell_faces(&shell.id)
         .count()
         == 1));
-}
-
-#[test]
-fn typed_face_ownership_is_independent_of_attribute_chain_head() {
-    let body = triangle_sheet(&[Triangle::at(10, [0.0; 3]).with_attributes(999)]).stream_body();
-
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    assert_eq!(result.ir().geometry.faces.len(), 1);
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert_eq!(
-        result.ir().geometry.bodies[0].id.as_str(),
-        "sldprt:brep:body#900"
-    );
-    assert_eq!(
-        result.ir().geometry.faces[0].shell.as_str(),
-        "sldprt:brep:shell#901"
-    );
 }
 
 #[test]

@@ -5,21 +5,26 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 
+use crate::nurbs::LaneRefusals;
 use crate::solve::closed_walk::link_directions;
 
 use super::super::{
     edge_alignment, Patch, RuledWindowExtension, SheetBoundaryRecovery, Use, GAP_MM,
 };
-use super::{delta, det, Carrier, DecodedFace, Outline, Ring, Trim, TRIM_STEPS, UV_AREA};
+use super::{delta, det, Carrier, DecodedFace, Ring, Trim, TRIM_STEPS, UV_AREA};
 
 // resource-cap: MAX_RULED_EXTENSION_MM = N
 const MAX_RULED_EXTENSION_MM: f64 = 0.005;
 
-pub(super) fn recover(face: &DecodedFace<'_>, edges: &BTreeMap<usize, &Use>) -> Option<Patch> {
+pub(super) fn recover(
+    face: &DecodedFace<'_>,
+    edges: &BTreeMap<usize, &Use>,
+    refusal: &mut LaneRefusals,
+) -> Option<Patch> {
     let carrier = &face.carrier;
     let mut rings = std::iter::once(&face.outer).chain(&face.inner);
     if rings.any(|ring| {
@@ -30,11 +35,12 @@ pub(super) fn recover(face: &DecodedFace<'_>, edges: &BTreeMap<usize, &Use>) -> 
         return None;
     }
     let bounds = carrier.bounds()?;
-    recover_on_chart(face, edges, bounds)
-        .or_else(|| recover_on_face_window(face, edges, bounds))
+    recover_on_chart(face, edges, bounds, refusal)
+        .or_else(|| recover_on_face_window(face, edges, bounds, refusal))
         .or_else(|| {
             let extension = ruled_trim_bounds(face, bounds)?;
-            let mut patch = recover_on_chart(face, edges, [bounds[0], extension.recovered_v])?;
+            let mut patch =
+                recover_on_chart(face, edges, [bounds[0], extension.recovered_v], refusal)?;
             patch.recovery.ruled_extension = Some(extension);
             Some(patch)
         })
@@ -44,6 +50,7 @@ fn recover_on_face_window(
     face: &DecodedFace<'_>,
     edges: &BTreeMap<usize, &Use>,
     bounds: [[f64; 2]; 2],
+    refusal: &mut LaneRefusals,
 ) -> Option<Patch> {
     if !matches!(face.carrier, Carrier::Ruled(_)) {
         return None;
@@ -58,9 +65,9 @@ fn recover_on_face_window(
     {
         return None;
     }
-    let mut patch = recover_on_chart(face, edges, stated.chart)?;
+    let mut patch = recover_on_chart(face, edges, stated.chart, refusal)?;
     for side in &patch.sides {
-        let interval = side.curve.full_knot_endpoints().endpoints();
+        let interval = side.curve.full_knot_endpoints();
         for step in 0..=TRIM_STEPS {
             let t = super::interval_parameter(interval, f64::from(step) / f64::from(TRIM_STEPS));
             let p = super::super::curve_point(&side.curve, t)?;
@@ -146,10 +153,11 @@ fn recover_on_chart(
     face: &DecodedFace<'_>,
     edges: &BTreeMap<usize, &Use>,
     bounds: [[f64; 2]; 2],
+    refusal: &mut LaneRefusals,
 ) -> Option<Patch> {
     let carrier = &face.carrier;
     let solved = if matches!(carrier, Carrier::Plane(_)) {
-        carrier.solved([[0.0; 2]; 2], false)?
+        carrier.solved([[0.0; 2]; 2])?
     } else {
         if !bounds.into_iter().flatten().all(f64::is_finite) {
             return None;
@@ -159,10 +167,18 @@ fn recover_on_chart(
             carrier.point([bounds[0][1], bounds[1][1]]),
         ];
         let limits = std::array::from_fn(|axis| [lo[axis].min(hi[axis]), lo[axis].max(hi[axis])]);
-        carrier.solved(limits, true)?
+        carrier.solved(limits)?
     };
+    let refusal = std::cell::RefCell::new(refusal);
     let project = |trim: &Trim, edge: &Use| match &solved {
-        SolvedSurfaceGeometry::Plane(plane) => planar_pcurve(edge, *plane),
+        SolvedSurfaceGeometry::Plane(plane) => {
+            let (pcurve, gap) = super::super::super::weighted_plane::project_curve(
+                &edge.curve,
+                plane,
+                *refusal.borrow_mut(),
+            )?;
+            Some((pcurve, gap.get()))
+        }
         SolvedSurfaceGeometry::Nurbs(spline) => {
             let chart = |t| {
                 let uv = trim.uv(t)?;
@@ -197,21 +213,8 @@ fn recover_on_chart(
     let mut sides = ring(&face.outer, edges, &project, forward)?;
     let mut inner_starts = Vec::new();
     let outer_end = sides.len();
-    let mut outline = None;
     for hole in &face.inner {
         let hole = ring(hole, edges, &project, !forward)?;
-        let outline = outline.get_or_insert_with(|| Outline::new(&sides[..outer_end]));
-        if !outline.contains(&hole)?
-            || hole.iter().any(|side| {
-                sides[outer_end..].iter().any(|other| {
-                    side.vertices
-                        .iter()
-                        .any(|(vertex, _)| other.vertices.iter().any(|(id, _)| id == vertex))
-                })
-            })
-        {
-            return None;
-        }
         inner_starts.push(sides.len());
         sides.extend(hole);
     }
@@ -220,7 +223,7 @@ fn recover_on_chart(
             .untransferred_plane_bounds()
             .filter(|&[[bu0, bu1], [bv0, bv1]]| {
                 sides[..outer_end].iter().any(|side| {
-                    let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
+                    let [lo, hi] = side.curve.full_knot_endpoints();
                     (0..=TRIM_STEPS).any(|step| {
                         let t = super::interval_parameter(
                             [lo, hi],
@@ -228,7 +231,7 @@ fn recover_on_chart(
                         );
                         eval::decode::pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, t)
                             .ok()
-                            .map(cadmpeg_ir::units::FinitePoint2::get)
+                            .map(cadmpeg_ir::scalar::FinitePoint2::get)
                             .is_none_or(|p| {
                                 p.u < bu0 - super::CHART_SLACK
                                     || p.u > bu1 + super::CHART_SLACK
@@ -238,7 +241,7 @@ fn recover_on_chart(
                     })
                 })
             });
-    Some(Patch {
+    let patch = Patch {
         face: face.face_pos,
         recovery: SheetBoundaryRecovery {
             untransferred_plane_bounds,
@@ -252,7 +255,8 @@ fn recover_on_chart(
         priority: super::super::sheet_group::VERTEX_RETRY_PRIORITY,
         sides,
         inner_starts,
-    })
+    };
+    super::holes_are_contained(&patch).then_some(patch)
 }
 
 pub(super) fn select_line(
@@ -269,7 +273,7 @@ pub(super) fn select_line(
         .iter()
         .filter_map(|id| {
             eval::analytic_surface_parameters_solved(&surface, *vertices.get(id)?)
-                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .map(cadmpeg_ir::scalar::FinitePoint2::get)
         })
         .collect::<Vec<_>>();
     if sites.is_empty() {
@@ -280,7 +284,7 @@ pub(super) fn select_line(
         let endpoints = trim.range.map(|t| {
             eval::decode::pcurve_uv(EvaluationAdmission::Standard, geometry, t)
                 .ok()
-                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .map(cadmpeg_ir::scalar::FinitePoint2::get)
         });
         let [Some(a), Some(b)] = endpoints else {
             return false;
@@ -307,36 +311,10 @@ pub(super) fn select_line(
     }
 }
 
-fn planar_pcurve(edge: &Use, plane: PlaneSurface) -> Option<PcurveGeometry> {
-    let origin = plane.origin().get();
-    let u = *plane.frame().reference().as_raw();
-    let v = *plane.frame().binormal().as_raw();
-    let normal = *plane.frame().axis().as_raw();
-    let points = edge
-        .curve
-        .control_points()
-        .iter()
-        .map(|point| {
-            let vector = point.get().vector_from(origin);
-            (vector.dot(normal).abs() <= GAP_MM)
-                .then_some(Point2::new(vector.dot(u), vector.dot(v)))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let nurbs = PcurveNurbs::from_checked_lanes(
-        edge.curve.degree(),
-        edge.curve.knots().clone(),
-        points,
-        edge.curve.weights(),
-        false,
-    )
-    .ok()?;
-    Some(PcurveGeometry::Nurbs { nurbs })
-}
-
 fn ring(
     ring: &Ring,
     edges: &BTreeMap<usize, &Use>,
-    project: &impl Fn(&Trim, &Use) -> Option<PcurveGeometry>,
+    project: &impl Fn(&Trim, &Use) -> Option<(PcurveGeometry, f64)>,
     forward: bool,
 ) -> Option<Vec<Use>> {
     let mut sides = Vec::new();
@@ -346,15 +324,15 @@ fn ring(
         if ids != trim.vertices && ids != [trim.vertices[1], trim.vertices[0]] {
             return None;
         }
-        let pcurve = project(trim, edge)?;
+        let (pcurve, lift_error_mm) = project(trim, edge)?;
         sides.push(Use {
             pcurve,
             inferred_accuracy: trim.inferred_accuracy,
-            lift_error_mm: 0.0,
+            lift_error_mm,
             ..edge.clone()
         });
     }
-    if !ring.contains_vertices(&sides) {
+    if !super::contains_model_vertices(ring.bounds, &sides) {
         return None;
     }
     let identities = sides
@@ -362,27 +340,12 @@ fn ring(
         .map(|side| side.vertices.map(|(id, _)| id))
         .collect::<Vec<_>>();
     let directions = link_directions(&identities)?;
-    let mut points = Vec::new();
     for (side, direction) in sides.iter_mut().zip(directions) {
         side.forward = direction;
-        let range = side.curve.full_knot_endpoints().endpoints();
-        for i in 0..TRIM_STEPS {
-            let fraction =
-                f64::from(if direction { i } else { TRIM_STEPS - i }) / f64::from(TRIM_STEPS);
-            let t = super::interval_parameter(range, fraction);
-            let point = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, t)
-                .ok()?
-                .get();
-            points.push([point.u, point.v]);
-        }
     }
-    let center = *points.first()?;
-    let area = points
-        .iter()
-        .zip(points.iter().cycle().skip(1))
-        .map(|(&a, &b)| det(delta(center, a), delta(center, b)))
-        .sum::<f64>();
-    if !area.is_finite() || area.abs() <= UV_AREA {
+    let points = super::polygon(&sides)?;
+    let area = cadmpeg_ir::numeric::planar::polygon_area_twice(&points)?.get();
+    if area.abs() <= UV_AREA {
         return None;
     }
     if (area > 0.0) != forward {

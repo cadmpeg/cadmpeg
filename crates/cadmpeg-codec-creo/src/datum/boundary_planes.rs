@@ -10,37 +10,43 @@ pub(crate) struct BoundaryPlane {
     pub(crate) row: SurfaceRow,
     pub(crate) parameter: SurfaceParameterRecord,
     pub(crate) local_system: Option<PlaneLocalSystem>,
+    pub(crate) admitted: bool,
 }
 
 impl BoundaryPlane {
-    pub(crate) fn admitted(
-        &self,
-        peers: &[Self],
+    pub(crate) fn mark_admitted(
+        planes: &mut [Self],
         visible: &[SurfaceRow],
         nonvisible: &[SurfaceRow],
         cylinders: &[crate::datum::DatumCylinder],
-    ) -> bool {
-        self.row.id != 0
-            && self.row.feature_id != 0
-            && self.row.kind == crate::surface::SurfaceKind::Plane
-            && self.row.boundary_type == crate::surface::BoundaryType::Code00
-            && self.row.next_surface != 0
-            && self.parameter.surface_id == self.row.id
-            && self.parameter.offset == self.row.offset
-            && peers
-                .iter()
-                .filter(|plane| plane.row.id == self.row.id)
-                .count()
-                == 1
-            && !nonvisible.iter().any(|row| row.id == self.row.id)
-            && !cylinders.iter().any(|cylinder| cylinder.id == self.row.id)
-            && self
-                .local_system
-                .as_ref()
-                .is_some_and(PlaneLocalSystem::has_complete_frame)
-            && crate::surface::unique_surface_row(visible, self.row.next_surface)
-                .is_some_and(|next| next.feature_id == self.row.feature_id)
-            && !visible.iter().any(|row| row.id == self.row.id)
+    ) {
+        let unique_peers = cadmpeg_core::decode::unique_keys(planes.iter().map(|p| p.row.id));
+        let unique_visible = crate::uniqueness::UniqueById::new(visible, |row| row.id);
+        let visible_ids: std::collections::BTreeSet<_> = visible.iter().map(|row| row.id).collect();
+        let nonvisible_ids: std::collections::BTreeSet<_> =
+            nonvisible.iter().map(|row| row.id).collect();
+        let cylinder_ids: std::collections::BTreeSet<_> =
+            cylinders.iter().map(|cylinder| cylinder.id).collect();
+        for plane in planes {
+            plane.admitted = plane.row.id != 0
+                && plane.row.feature_id != 0
+                && plane.row.kind == crate::surface::SurfaceKind::Plane
+                && plane.row.boundary_type == crate::surface::BoundaryType::Code00
+                && plane.row.next_surface != 0
+                && plane.parameter.surface_id == plane.row.id
+                && plane.parameter.offset == plane.row.offset
+                && unique_peers.contains(&plane.row.id)
+                && !nonvisible_ids.contains(&plane.row.id)
+                && !cylinder_ids.contains(&plane.row.id)
+                && plane
+                    .local_system
+                    .as_ref()
+                    .is_some_and(PlaneLocalSystem::has_complete_frame)
+                && unique_visible
+                    .get(plane.row.next_surface)
+                    .is_some_and(|next| next.feature_id == plane.row.feature_id)
+                && !visible_ids.contains(&plane.row.id);
+        }
     }
 
     pub(crate) fn shift_offsets(&mut self, base: usize) {
@@ -72,8 +78,25 @@ pub(crate) fn scan(
         })
         .cloned()
         .collect::<Vec<_>>();
-    let parameters = crate::surface::parameter_records_for_rows(ctx, payload, &rows, losses)?;
-    let systems = crate::surface::plane_local_systems_for_rows(ctx, payload, &rows, losses)?;
+    let cache = crate::scalar::ScalarCache::from_section(payload);
+    // No prototype states the body of a plane row.
+    let parameters = crate::surface::parameter_records_for_rows_cached(
+        ctx,
+        &cache,
+        payload,
+        &rows,
+        &[],
+        None,
+        losses,
+    )?;
+    let systems = crate::surface::plane_local_systems_for_rows_with_parameters_cached(
+        ctx,
+        &cache,
+        payload,
+        &rows,
+        &parameters,
+        losses,
+    )?;
     let mut result = Vec::new();
     for row in &rows {
         if row.id == 0 || row.feature_id == 0 {
@@ -111,6 +134,7 @@ pub(crate) fn scan(
             row: row.clone(),
             parameter: parameter.clone(),
             local_system,
+            admitted: false,
         });
     }
     Ok(result)

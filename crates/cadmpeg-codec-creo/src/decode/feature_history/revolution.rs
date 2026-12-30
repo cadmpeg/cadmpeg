@@ -2,20 +2,20 @@
 //! Resolved revolution and extrusion surface and vertex-orbit transfer.
 
 use super::super::native::annotate;
-use super::super::sketch::coordinates::resolved_section_points;
 use super::super::sketch::geometry::{
     resolved_section_segment_geometry, saved_section_entity_geometry,
 };
 use super::super::sketch::radii::trim_segment_id;
-use super::super::sketch::skamp::complete_section_segment_rows;
-use super::super::sketch_ids::model_sketch_id;
+use super::super::sketch::skamp::section_segment_rows;
+use super::super::sketch_ids::{definition_id_counts, model_sketch_id_with_counts};
 use super::super::sweep::profiles::connected_sketch_profile_vertices;
 use super::super::sweep::surfaces::{
     extruded_section_line, revolved_nurbs_surface, revolved_section_circle,
     revolved_section_surface,
 };
 use super::super::uniqueness::{
-    exactly_one, unique_feature_definition_for_transform, unique_feature_section_transform,
+    unique_feature_definition_for_transform, unique_feature_section_transform,
+    unique_section_transforms,
 };
 use super::axes::revolution_axis_for_transfer;
 use super::draft::feature_allows_linear_extrusion_with;
@@ -24,29 +24,32 @@ use super::link::{
     profile_segment_ids,
 };
 use crate::container::ContainerScan;
-use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
+use crate::decode::sketch_transfer::identity::{
+    ambiguous_section_segment_external_ids, saved_section_external_id,
+    semantic_saved_section_entities, unique_saved_section_internal_ids,
+};
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_revolution_extent, unique_feature_revolution_extent,
 };
-use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::identity::{
     compose_checked, FEATURE_EXTRUSION_VERTEX_ORBIT, FEATURE_REVOLUTION_VERTEX_ORBIT,
 };
+use crate::uniqueness::exactly_one;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-    SurfaceGeometry,
+    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn revolution_unit_axis(
     feature_id: u32,
-    direction: cadmpeg_ir::units::NonzeroVector3,
-) -> Result<cadmpeg_ir::units::UnitVector3, cadmpeg_core::CodecError> {
-    let Some(axis) = cadmpeg_ir::units::UnitVector3::new(direction.get()) else {
+    direction: cadmpeg_ir::scalar::NonzeroVector3,
+) -> Result<cadmpeg_ir::scalar::UnitVector3, cadmpeg_core::CodecError> {
+    let Some(axis) = cadmpeg_ir::scalar::UnitVector3::new(direction.get()) else {
         return Err(cadmpeg_core::CodecError::malformed(format!(
             "feature {feature_id} revolution axis direction does not have unit length"
         )));
@@ -66,24 +69,10 @@ fn directrix_parameter_range(
     Ok([*first, *last])
 }
 
-fn push_revolution_surface_loss(
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    message: impl std::fmt::Display,
-) {
-    let message = format!("{message}");
-    losses.push(crate::loss::CreoLossCode::FeatureSurfaceOperationIncomplete.note(message));
-}
-
 fn insert_generating_segment_id(ids: &mut BTreeSet<u32>, id: u32) {
     ids.insert(id);
 }
 
-/// Transfer one exact surface carrier per resolved revolution generator.
-///
-/// A saved spline whose revolved lanes the IR carrier refuses states no
-/// surface. The model carries the feature and its directrix curve without that
-/// surface, so the refusal is a loss note naming the feature and the spline
-/// offset.
 pub(in super::super) fn transfer_resolved_revolution_surfaces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -92,6 +81,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
+    let counts = definition_id_counts(scan);
     let mut transferred = 0;
     for definition in &scan.features.definitions {
         let Some(feature_id) = definition.identity.owner_feature_id() else {
@@ -122,23 +112,14 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         {
             continue;
         }
-        push_revolution_surface_loss(
-            losses,
+        crate::loss::CreoLossCode::FeatureSurfaceOperationIncomplete.push(losses,
             format_args!(
                 "Feature {feature_id} has no resolved section placement; its section remains native and its model-space profile is unresolved"
             ),
         );
     }
-    for transform in &scan.features.section_transforms {
-        if unique_feature_section_transform(
-            &scan.features.section_transforms,
-            transform.definition_id,
-            transform.offset,
-        )
-        .is_none()
-        {
-            continue;
-        }
+    let resolved_sections = source_carriers.resolved_sections();
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
         };
@@ -169,7 +150,11 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         else {
             continue;
         };
-        let points = resolved_section_points(ctx, definition)?;
+        let points = crate::decode::source_carriers::resolved_points_in_cache(
+            resolved_sections.as_deref(),
+            ctx,
+            definition,
+        )?;
         let mut generating_ids = BTreeSet::new();
         for id in definition
             .trim_entities
@@ -179,12 +164,17 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         {
             insert_generating_segment_id(&mut generating_ids, id);
         }
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
+        let Some(sketch_id) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
+        let segments = definition
+            .segments
+            .as_ref()
+            .filter(|table| table.is_complete())
+            .map(|_| section_segment_rows(definition))
+            .unwrap_or_default();
         if let Some(section) = source_carriers.section(&sketch_id) {
-            let segments = complete_section_segment_rows(definition);
-            for id in profile_segment_ids(definition.identity.id(), &segments, &section.profiles) {
+            for id in profile_segment_ids(&sketch_id, &segments, &section.profiles) {
                 insert_generating_segment_id(&mut generating_ids, id);
             }
         }
@@ -195,7 +185,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 feature_id,
                 &scan.features.entity_tables,
                 order,
-                complete_section_segment_rows(definition)
+                segments
                     .iter()
                     .filter(|segment| {
                         generating_ids.contains(&segment.external_id)
@@ -208,6 +198,8 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 crate::surface::SurfaceKind::TorusOrSphere,
             ),
         };
+        let unique_saved_ids = unique_saved_section_internal_ids(definition);
+        let ambiguous_segment_ids = ambiguous_section_segment_external_ids(definition);
         let spline_bindings = match definition.order_table.as_ref() {
             None => BTreeMap::new(),
             Some(order) => ordered_family_surface_bindings_for_feature(
@@ -217,14 +209,19 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 order,
                 semantic_saved_section_entities(definition).filter_map(|entity| match entity {
                     crate::feature::definitions::FeatureSavedEntity::Spline(spline) => {
-                        order.external_id(spline.entity_id?)
+                        saved_section_external_id(
+                            order,
+                            &unique_saved_ids,
+                            &ambiguous_segment_ids,
+                            spline.entity_id?,
+                        )
                     }
                     _ => None,
                 }),
                 crate::surface::SurfaceKind::Spline,
             ),
         };
-        for segment in complete_section_segment_rows(definition)
+        for segment in segments
             .iter()
             .filter(|segment| generating_ids.contains(&segment.external_id))
         {
@@ -264,54 +261,38 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     format_args!("{feature_id}:segment{}", segment.external_id),
                 )?
             };
-            if ir
-                .geometry
-                .surfaces
-                .iter()
-                .any(|item| item.id == surface_id)
-            {
-                continue;
-            }
-            annotate(
-                annotations,
-                &surface_id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(segment.offset),
-                "evaluated_analytic_revolution_surface",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            let object = match native_surface {
+                Some(id) => format!("VisibGeom:{id}"),
+                None => format!(
+                    "FeatDefs:revolution#{feature_id}:segment{}",
+                    segment.external_id
+                ),
+            };
+            transferred += usize::from(source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    id: surface_id,
-                    geometry: surface,
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: if let Some(id) = native_surface {
-                            crate::identity::source_object_id_checked(format_args!(
-                                "VisibGeom:{id}"
-                            ))?
-                        } else {
-                            crate::identity::source_object_id_checked(format_args!(
-                                "FeatDefs:revolution#{feature_id}:segment{}",
-                                segment.external_id
-                            ))?
-                        },
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                surface_id,
+                surface,
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset: segment.offset,
+                    tag: "evaluated_analytic_revolution_surface",
+                    object: format_args!("{object}"),
                 },
-            )?;
-            transferred += 1;
+            )?);
         }
         if let Some(order) = definition.order_table.as_ref() {
             for (internal_id, section_geometry, offset) in
                 semantic_saved_section_entities(definition)
                     .filter_map(saved_section_entity_geometry)
             {
-                let Some(external_id) = order.external_id(internal_id) else {
+                let Some(external_id) = saved_section_external_id(
+                    order,
+                    &unique_saved_ids,
+                    &ambiguous_segment_ids,
+                    internal_id,
+                ) else {
                     continue;
                 };
                 let Some(surface) = revolved_section_surface(transform, &section_geometry, &axis)
@@ -332,40 +313,19 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     &crate::identity::VISIBGEOM_SURFACE,
                     native_surface,
                 )?;
-                if ir
-                    .geometry
-                    .surfaces
-                    .iter()
-                    .any(|item| item.id == surface_id)
-                {
-                    continue;
-                }
-                annotate(
-                    annotations,
-                    &surface_id,
-                    "FeatDefs",
-                    cadmpeg_core::decode::u64_from_index(offset),
-                    "evaluated_saved_analytic_revolution_surface",
-                    Exactness::Derived,
-                )?;
-                ctx.charge_entities(1, "admit Creo model surfaces")?;
-                source_carriers.admit_surface(
+                transferred += usize::from(source_carriers.admit_row_surface(
                     ctx,
                     ir,
-                    Surface {
-                        id: surface_id,
-                        geometry: surface,
-                        source_object: Some(SourceObjectAssociation {
-                            geometry_role: None,
-                            format: cadmpeg_ir::codec_id!("creo"),
-                            object_id: crate::identity::source_object_id_checked(format_args!(
-                                "VisibGeom:{native_surface}"
-                            ))?,
-                            instance_path: Vec::new(),
-                        }),
+                    annotations,
+                    surface_id,
+                    surface,
+                    CarrierRecord {
+                        section: "FeatDefs",
+                        offset,
+                        tag: "evaluated_saved_analytic_revolution_surface",
+                        object: format_args!("VisibGeom:{native_surface}"),
                     },
-                )?;
-                transferred += 1;
+                )?);
             }
         }
         for spline in
@@ -410,7 +370,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             let refused = refusal.take_records();
             let Some(surface) = surface.filter(|_| refused.is_empty()) else {
                 for record in &refused {
-                    push_revolution_surface_loss(
+                    crate::loss::CreoLossCode::FeatureSurfaceOperationIncomplete.push(
                         losses,
                         format_args!(
                             "Feature {feature_id} states a revolved saved spline at offset {} \
@@ -424,7 +384,14 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             let native_surface = definition
                 .order_table
                 .as_ref()
-                .and_then(|order| order.external_id(spline.entity_id?))
+                .and_then(|order| {
+                    saved_section_external_id(
+                        order,
+                        &unique_saved_ids,
+                        &ambiguous_segment_ids,
+                        spline.entity_id?,
+                    )
+                })
                 .and_then(|external_id| spline_bindings.get(&external_id).copied());
             let Some(native_surface) = native_surface else {
                 continue;
@@ -437,22 +404,21 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 &crate::identity::FEATURE_REVOLUTION_CONSTRUCTION,
                 format_args!("{feature_id}:{suffix}"),
             )?;
-            if ir
-                .geometry
-                .surfaces
-                .iter()
-                .any(|item| item.id == surface_id)
-            {
+            if !source_carriers.admit_row_surface(
+                ctx,
+                ir,
+                annotations,
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset: spline.offset,
+                    tag: "evaluated_revolution_surface",
+                    object: format_args!("VisibGeom:{native_surface}"),
+                },
+            )? {
                 continue;
             }
-            annotate(
-                annotations,
-                &surface_id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(spline.offset),
-                "evaluated_revolution_surface",
-                Exactness::Derived,
-            )?;
             annotate(
                 annotations,
                 &procedural_id,
@@ -460,23 +426,6 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 cadmpeg_core::decode::u64_from_index(spline.offset),
                 "revolution_surface_construction",
                 Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
-                ctx,
-                ir,
-                Surface {
-                    id: surface_id.clone(),
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "VisibGeom:{native_surface}"
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
-                },
             )?;
             source_carriers.admit_procedural_surface(
                 ir,
@@ -517,54 +466,93 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
 #[cfg(test)]
 mod tests;
 
-/// Admit each `(identity, geometry, offset, source object)` vertex orbit that
-/// the model does not hold.
+type VertexOrbit = (CurveId, CurveGeometry, usize, String);
+
 fn admit_vertex_orbit_curves(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
-    orbits: Vec<(CurveId, CurveGeometry, usize, String)>,
-    tag: &str,
+    orbits: Vec<VertexOrbit>,
+    tag: &'static str,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let mut transferred = 0;
-    for (id, geometry, offset, object_id) in orbits {
-        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
-            continue;
-        }
-        annotate(
-            annotations,
-            &id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(offset),
-            tag,
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model curves")?;
-        source_carriers.admit_curve(
+    for (id, geometry, offset, object) in orbits {
+        transferred += usize::from(source_carriers.admit_row_curve(
             ctx,
             ir,
-            Curve {
-                parameter_range: None,
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(
-                        || {
-                            cadmpeg_core::CodecError::malformed(
-                                "source object_id must not be empty",
-                            )
-                        },
-                    )?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            CarrierRecord {
+                section: "FeatDefs",
+                offset,
+                tag,
+                object: format_args!("{object}"),
             },
-        )?;
-        transferred += 1;
+        )?);
     }
     Ok(transferred)
+}
+
+fn resolved_vertex_orbit_curves<S>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    source_carriers: &SourceUnitCarriers,
+    namespace: &cadmpeg_ir::ids::IdentityNamespace,
+    label_kind: &str,
+    mut prepare: impl FnMut(
+        u32,
+        &crate::feature::definitions::FeatureDefinition,
+        &crate::placement::FeatureSectionTransform,
+    ) -> Result<Option<S>, cadmpeg_core::CodecError>,
+    build_curve: impl Fn(
+        &crate::placement::FeatureSectionTransform,
+        [f64; 2],
+        &S,
+    ) -> Result<Option<CurveGeometry>, cadmpeg_core::CodecError>,
+) -> Result<Vec<VertexOrbit>, cadmpeg_core::CodecError> {
+    let counts = definition_id_counts(scan);
+    let mut pending = Vec::new();
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
+        let Some(feature_id) = transform.feature_id else {
+            continue;
+        };
+        let Some(definition) =
+            unique_feature_definition_for_transform(&scan.features.definitions, transform)
+        else {
+            continue;
+        };
+        let Some(state) = prepare(feature_id, definition, transform)? else {
+            continue;
+        };
+        let Some(sketch_id) = model_sketch_id_with_counts(&counts, definition) else {
+            continue;
+        };
+        for (profile_index, vertices) in
+            connected_sketch_profile_vertices(ctx, source_carriers, &sketch_id)?
+        {
+            for (vertex_index, point) in vertices.iter().enumerate() {
+                let Some(geometry) = build_curve(transform, *point, &state)? else {
+                    continue;
+                };
+                pending.push((
+                    compose_checked::<CurveId>(
+                        namespace,
+                        format_args!(
+                            "{feature_id}:profile{profile_index}:vertex{vertex_index}"
+                        ),
+                    )?,
+                    geometry,
+                    transform.offset,
+                    format!(
+                        "FeatDefs:{label_kind}#{feature_id}:profile{profile_index}:vertex{vertex_index}"
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(pending)
 }
 
 pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
@@ -574,75 +562,42 @@ pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let mut pending = Vec::new();
-    for transform in &scan.features.section_transforms {
-        if unique_feature_section_transform(
-            &scan.features.section_transforms,
-            transform.definition_id,
-            transform.offset,
-        )
-        .is_none()
-        {
-            continue;
-        }
-        let Some(feature_id) = transform.feature_id else {
-            continue;
-        };
-        if feature_recipe(scan, feature_id)
-            != Some(crate::feature::operations::FeatureRecipeKind::Revolve)
-        {
-            continue;
-        }
-        let Some(definition) =
-            unique_feature_definition_for_transform(&scan.features.definitions, transform)
-        else {
-            continue;
-        };
-        let extent = feature_revolution_extent(scan, feature_id);
-        let Some(axis) = revolution_axis_for_transfer(
-            ctx,
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            (definition, transform),
-            extent,
-        )?
-        else {
-            continue;
-        };
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
-            continue;
-        };
-        for (profile_index, vertices) in
-            connected_sketch_profile_vertices(ctx, source_carriers, &sketch_id)?
-        {
-            for (vertex_index, point) in vertices.iter().enumerate() {
-                let Some(geometry) = revolved_section_circle(transform, *point, &axis) else {
-                    continue;
-                };
-                let geometry = CurveGeometry::try_from(geometry)
-                    .map_err(cadmpeg_core::CodecError::malformed)?;
-                pending.push((
-                    compose_checked::<CurveId>(
-                        &FEATURE_REVOLUTION_VERTEX_ORBIT,
-                        format_args!(
-                            "{feature_id}:profile{profile_index}:vertex{vertex_index}"
-                        ),
-                    )?,
-                    geometry,
-                    transform.offset,
-                    format!("FeatDefs:revolution#{feature_id}:profile{profile_index}:vertex{vertex_index}"),
-                ));
+    let orbits = resolved_vertex_orbit_curves(
+        ctx,
+        scan,
+        source_carriers,
+        &FEATURE_REVOLUTION_VERTEX_ORBIT,
+        "revolution",
+        |feature_id, definition, transform| {
+            if feature_recipe(scan, feature_id)
+                != Some(crate::feature::operations::FeatureRecipeKind::Revolve)
+            {
+                return Ok(None);
             }
-        }
-    }
+            let extent = feature_revolution_extent(scan, feature_id);
+            revolution_axis_for_transfer(
+                ctx,
+                scan,
+                ir,
+                source_carriers,
+                feature_id,
+                (definition, transform),
+                extent,
+            )
+        },
+        |transform, point, axis| {
+            revolved_section_circle(transform, point, axis)
+                .map(CurveGeometry::try_from)
+                .transpose()
+                .map_err(cadmpeg_core::CodecError::malformed)
+        },
+    )?;
     admit_vertex_orbit_curves(
         ctx,
         ir,
         annotations,
         source_carriers,
-        pending,
+        orbits,
         "evaluated_revolution_profile_vertex_orbit",
     )
 }
@@ -655,58 +610,26 @@ pub(in super::super) fn transfer_resolved_extrusion_vertex_orbit_curves(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
-    let mut pending = Vec::new();
-    for transform in &scan.features.section_transforms {
-        if unique_feature_section_transform(
-            &scan.features.section_transforms,
-            transform.definition_id,
-            transform.offset,
-        )
-        .is_none()
-        {
-            continue;
-        }
-        let Some(feature_id) = transform.feature_id else {
-            continue;
-        };
-        if !feature_allows_linear_extrusion_with(scan, &schema_classes, feature_id) {
-            continue;
-        }
-        let Some(definition) =
-            unique_feature_definition_for_transform(&scan.features.definitions, transform)
-        else {
-            continue;
-        };
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
-            continue;
-        };
-        for (profile_index, vertices) in
-            connected_sketch_profile_vertices(ctx, source_carriers, &sketch_id)?
-        {
-            for (vertex_index, point) in vertices.iter().enumerate() {
-                let Some(geometry) = extruded_section_line(transform, *point) else {
-                    continue;
-                };
-                pending.push((
-                    compose_checked::<CurveId>(
-                        &FEATURE_EXTRUSION_VERTEX_ORBIT,
-                        format_args!(
-                            "{feature_id}:profile{profile_index}:vertex{vertex_index}"
-                        ),
-                    )?,
-                    geometry,
-                    transform.offset,
-                    format!("FeatDefs:extrusion#{feature_id}:profile{profile_index}:vertex{vertex_index}"),
-                ));
-            }
-        }
-    }
+    let orbits = resolved_vertex_orbit_curves(
+        ctx,
+        scan,
+        source_carriers,
+        &FEATURE_EXTRUSION_VERTEX_ORBIT,
+        "extrusion",
+        |feature_id, _, _| {
+            Ok(
+                feature_allows_linear_extrusion_with(scan, &schema_classes, feature_id)
+                    .then_some(()),
+            )
+        },
+        |transform, point, ()| Ok(extruded_section_line(transform, point)),
+    )?;
     admit_vertex_orbit_curves(
         ctx,
         ir,
         annotations,
         source_carriers,
-        pending,
+        orbits,
         "evaluated_extrusion_profile_vertex_orbit",
     )
 }

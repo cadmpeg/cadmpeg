@@ -4,8 +4,6 @@
 
 use crate::wire::stored_identity::StoredIdentity;
 
-/// The class whose stored identity is `link`. The definition of a class is an
-/// entity of a document that comes with the application.
 pub(super) fn named(link: &[u8]) -> Option<&'static str> {
     let identity = StoredIdentity::read(link)?;
     let number = identity.entity()?;
@@ -18,7 +16,6 @@ pub(super) fn named(link: &[u8]) -> Option<&'static str> {
     Some(classes[place].1)
 }
 
-/// The classes of each document, by the entity that defines them.
 type Document = ([u8; 16], &'static [(u32, &'static str)]);
 
 const DOCUMENTS: [Document; 11] = [

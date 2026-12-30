@@ -42,58 +42,47 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimit, WorkBudget};
-use cadmpeg_core::CodecError;
+use cadmpeg_core::decode::{
+    DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, ResourceLimit, WorkBudget,
+};
+use cadmpeg_core::parallelism::Schedule;
 
-use crate::annotations::{AnnotationBuilder, AnnotationKey, Annotations, FieldName, Qualifier};
-use crate::codec::loss::DecodeLossCode;
-use crate::document::Topology;
+use crate::annotations::{
+    AnnotationBuilder, AnnotationKey, Annotations, ExactnessNote, FieldName, Qualifier,
+};
+use crate::brep::Topology;
 use crate::eval::admission::ModelEvaluationPass;
-use crate::eval::decode::{curve_point, surface_point_solved};
-use crate::eval::finite_or_refusal;
-use crate::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-use crate::index::identities::FastBuildHasher;
-use crate::index::ModelIndex;
-use crate::math::Point3;
-use crate::provenance::Exactness;
-use crate::report::loss::LossNote;
-use crate::scalar::PositiveLength;
-use crate::topology::{IncreasingParameterInterval, Vertex};
-use crate::validate::design::resolved::visit::StateView;
-use crate::validate::geometry_consistency::{
+use crate::eval::carrier_ends::{
     compared_chunks, pcurve_image_comparisons, ComparedCarrier, CurveEndComparisons,
     VertexComparison,
 };
-use crate::validate::process::evaluations::visit_resolved_states;
+use crate::eval::decode::{curve_point, surface_point};
+use crate::eval::finite_or_refusal;
+use crate::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::identity_hash::FastBuildHasher;
+use crate::index::ModelIndex;
+use crate::math::Point3;
+use crate::numeric::minimum;
+use crate::provenance::Exactness;
+use crate::queries::states::visit::{visit_resolved_states, StateView};
+use crate::report::loss::decode::DecodeLossCode;
+use crate::report::loss::LossNote;
+use crate::scalar::IncreasingParameterInterval;
+use crate::scalar::PositiveLength;
+use crate::topology::Vertex;
 use crate::CadIr;
 
-/// A compared position farther from the vertex than this many times the
-/// vertex's distance from the carrier is off on the carrier.
 const CARRIER_DISTANCE_FACTOR: f64 = 2.0;
 
-/// Parameters sampled across a carrier's domain to find its nearest point.
 const CARRIER_SAMPLES: u32 = 64;
 
-/// Golden-section steps that refine the nearest sampled parameter.
-const CARRIER_REFINEMENTS: usize = 48;
+const CARRIER_REFINEMENTS: u32 = 48;
 
-/// The work one NURBS surface projection may spend.
 const SURFACE_PROJECTION_WORK: usize = 1_000_000;
 
-/// The work that bounding a NURBS surface's distance from below may spend.
 const SURFACE_CLEARANCE_WORK: usize = 100_000;
 
-/// Widens the tolerance of each vertex of the current geometry of `ir`, and
-/// of each resolved state of its evaluations and process states, that a
-/// compared position misses; marks each widened tolerance derived in
-/// `annotations`; and returns the `geometry.vertex-tolerance-widened` loss
-/// where it widens one. The pass measures in a session of its own under
-/// `policy`. Where it meets a resource ceiling of that session, it widens no
-/// tolerance of the geometry it has not measured and returns the
-/// `geometry.vertex-tolerance-unmeasured` loss. That loss names each
-/// evaluation and process state with content whose resolved state the pass
-/// does not measure, and each geometry that [`settle`] leaves unsettled.
-pub(super) fn widen(
+pub fn widen(
     ir: &mut CadIr,
     annotations: &mut Annotations,
     policy: &DecodePolicy,
@@ -101,14 +90,9 @@ pub(super) fn widen(
     widen_measuring(ir, annotations, policy, Measured::Region)
 }
 
-/// What the pass measures of the resolved state of an evaluation or a
-/// process state.
 #[derive(Clone, Copy)]
 enum Measured {
-    /// The vertices whose comparisons its delta changes, over a base the
-    /// pass measured.
     Region,
-    /// Every record, which widens as `Region` does.
     #[cfg(test)]
     Whole,
 }
@@ -138,39 +122,39 @@ fn widen_on(
     let arena = DecodeArena::new();
     let computed_keys = build_computed_keys(annotations, workers);
     let read = |key: &str| !computed_keys.contains(key);
-    let measured = DecodeContext::from_root_bytes_limit(&[], &arena, policy)
-        .map_err(CodecError::from)
-        .and_then(|(ctx, _)| {
-            let current = settle_whole(&ctx, ir, &read, workers)?;
-            let mut states = StateWidening::new(&current.widened, measured);
-            let parallel = workers > 1
-                && !cfg!(target_arch = "wasm32")
-                && ir.design.evaluations.len() + ir.process.states.len() > 1;
-            let stopped = if parallel
-                && ctx
-                    .try_transaction(&DecodeArena::new(), |local| {
-                        states.measure_batches(local, ir, &computed_keys, workers)
+    let measured =
+        DecodeContext::from_root_bytes_at(&[], &arena, policy, DecodeDemand::everything())
+            .and_then(|(ctx, _)| {
+                let current = settle_whole(&ctx, ir, &read, workers)?;
+                let mut states = StateWidening::new(&current.widened, measured);
+                let parallel = workers > 1
+                    && !cfg!(target_arch = "wasm32")
+                    && ir.design.evaluations.len() + ir.process.states.len() > 1;
+                let stopped = if parallel
+                    && ctx
+                        .try_transaction(&DecodeArena::new(), |local| {
+                            states.measure_batches(local, ir, &computed_keys, workers)
+                        })
+                        .is_ok()
+                {
+                    None
+                } else {
+                    states = StateWidening::new(&current.widened, measured);
+                    visit_resolved_states(&ctx, ir, &mut |state| {
+                        states.measure(&ctx, ir, &read, &state, workers)
                     })
-                    .is_ok()
-            {
-                None
-            } else {
-                states = StateWidening::new(&current.widened, measured);
-                visit_resolved_states(&ctx, ir, &mut |state| {
-                    states.measure(&ctx, ir, &read, &state, workers)
-                })
-                .err()
-            };
-            let unresolved = unresolved(ir, |id| {
-                states.measured_states.contains(id) || states.unsettled.contains(id)
+                    .err()
+                };
+                let unresolved = unresolved(ir, |id| {
+                    states.measured_states.contains(id) || states.unsettled.contains(id)
+                });
+                let mut unsettled: Vec<String> = states.unsettled.into_iter().collect();
+                if !current.settled {
+                    unsettled.insert(0, "the current geometry".to_owned());
+                }
+                let deltas = states.widened;
+                Ok((current.widened, deltas, stopped, unresolved, unsettled))
             });
-            let mut unsettled: Vec<String> = states.unsettled.into_iter().collect();
-            if !current.settled {
-                unsettled.insert(0, "the current geometry".to_owned());
-            }
-            let deltas = states.widened;
-            Ok((current.widened, deltas, stopped, unresolved, unsettled))
-        });
     let (current, deltas, stopped, unresolved, unsettled) = match measured {
         Ok(measured) => measured,
         Err(error) => {
@@ -229,7 +213,6 @@ fn widen_on(
         )));
     }
     if let Some(stopped) = stopped {
-        let stopped = CodecError::from(stopped);
         let named = if unresolved.is_empty() {
             String::new()
         } else {
@@ -259,8 +242,6 @@ fn widen_on(
     losses
 }
 
-/// The ids of the evaluations and process states with content that are not
-/// `measured`, sorted.
 fn unresolved(ir: &CadIr, measured: impl Fn(&str) -> bool) -> Vec<String> {
     let mut unresolved: Vec<String> = ir
         .design
@@ -283,43 +264,26 @@ fn unresolved(ir: &CadIr, measured: impl Fn(&str) -> bool) -> Vec<String> {
     unresolved
 }
 
-/// The vertex tolerances widened in the resolved state of an evaluation or a
-/// process state, which that state's delta states.
 struct DeltaWidening {
-    /// The id of the evaluation or process state.
     holder: String,
     vertices: Vec<WidenedVertex>,
 }
 
-/// A vertex tolerance widened in a resolved state.
 struct WidenedVertex {
-    /// The vertex as the resolved state holds it, with its widened tolerance.
     vertex: Vertex,
-    /// The annotation key of the resolved state's record of the vertex.
     source: String,
-    /// The widened tolerance less the tolerance in force before.
     increase: f64,
 }
 
-/// The tolerances the pass widens in resolved states, in the order it
-/// measures them.
 struct StateWidening<'w> {
-    /// The tolerances widened in the current geometry.
     current: &'w BTreeMap<String, f64>,
     measured: Measured,
-    /// For each vertex, each evaluation or process state that widens it,
-    /// with the tolerance it states there.
     by_state: HashMap<String, HashMap<String, PositiveLength>>,
-    /// The evaluations and process states whose resolved state the pass
-    /// measured until a measure widened nothing.
     measured_states: HashSet<String>,
-    /// The evaluations and process states whose resolved state still widened
-    /// at the bound of [`settle`].
     unsettled: BTreeSet<String>,
     widened: Vec<DeltaWidening>,
 }
 
-/// A comparison region detached before the forest walk undoes its delta.
 struct PendingState {
     alone: CadIr,
     excluded: HashSet<String, FastBuildHasher>,
@@ -362,10 +326,6 @@ impl<'w> StateWidening<'w> {
         }
     }
 
-    /// Resolve deltas once in forest order. Measure independent roots and
-    /// successive regions together, assuming that pending bases settle.
-    /// A region that needs adjacent records must resume on the live walk,
-    /// so discard the transaction and let the serial visitor expand it.
     fn measure_batches(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -513,9 +473,6 @@ impl<'w> StateWidening<'w> {
         Ok(true)
     }
 
-    /// The tolerance that the vertex `id`, which the delta of `source` holds
-    /// (the current geometry where `None`), states in `state` after the
-    /// widenings of the states its chain of bases passes.
     fn widened_below(
         &self,
         state: &StateView<'_, '_>,
@@ -541,8 +498,6 @@ impl<'w> StateWidening<'w> {
         self.current.get(id).copied().and_then(PositiveLength::new)
     }
 
-    /// Measures one resolved state, each vertex at the tolerance the states
-    /// below it widen, between the records `read` admits by annotation key.
     fn measure(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -625,7 +580,6 @@ impl<'w> StateWidening<'w> {
         }
     }
 
-    /// Measures every record of the state; `None` where it holds no vertex.
     fn measure_whole(
         &self,
         ctx: &DecodeContext<'_>,
@@ -642,12 +596,6 @@ impl<'w> StateWidening<'w> {
         Ok(Some((alone.geometry, settled)))
     }
 
-    /// Measures the comparisons ending at `vertices`, the vertices whose
-    /// comparisons the state's delta changes, and adds the vertices of the
-    /// edges at each vertex a measure widens: the allowances of their
-    /// comparisons rise with it. Every other vertex is compared as in the
-    /// base, where a measure widened nothing further, and widens nothing.
-    /// `None` where the references of a record cannot be read.
     fn measure_changed<'a>(
         &self,
         ctx: &DecodeContext<'_>,
@@ -698,8 +646,6 @@ impl<'w> StateWidening<'w> {
         Ok((!unreadable).then_some((geometry, settled)))
     }
 
-    /// `topology` as the geometry of a document of its own, each vertex at
-    /// the tolerance the states below `state` widen.
     fn alone(&self, ir: &CadIr, state: &StateView<'_, '_>, mut topology: Topology) -> CadIr {
         for vertex in &mut topology.vertices {
             let source = state.source(vertex.id.as_str());
@@ -715,22 +661,13 @@ impl<'w> StateWidening<'w> {
     }
 }
 
-/// The geometry with inherited tolerances, and its own widenings.
 type StateMeasure = (Topology, Settled);
 
-/// The tolerances that measuring one geometry until a measure widens none
-/// states.
 struct Settled {
-    /// Each widened vertex with its tolerance.
     widened: BTreeMap<String, f64>,
-    /// Whether the last measure widened no vertex further.
     settled: bool,
 }
 
-/// Merges `first` and the measures `again` makes, each at the tolerances
-/// widened before it, until a measure widens no vertex further. Where the
-/// measure after `vertices` measures, the geometry's vertex count, still
-/// widens one, the result is unsettled.
 fn settle(
     vertices: usize,
     first: BTreeMap<String, f64>,
@@ -781,12 +718,6 @@ fn settle_whole(
     settle(ir.geometry.vertices.len(), run(&BTreeMap::new())?, run)
 }
 
-/// States the widened vertices of `widening` in the delta of its evaluation or
-/// process state: each replaces the delta's record of its id, or joins the
-/// delta in id order with the annotations of the resolved state's record. Adds
-/// each vertex's annotation key in that delta, with its increase, to
-/// `written`. Does nothing where no evaluation or process state of that id has
-/// content.
 fn write_into_delta(
     ir: &mut CadIr,
     annotations: &mut Annotations,
@@ -813,8 +744,6 @@ fn write_into_delta(
     }
 }
 
-/// States `vertices` among the vertex records `stated`, in id order, of the
-/// delta of `holder`.
 fn state_vertices(
     holder: &impl Qualifier,
     stated: &mut Vec<Vertex>,
@@ -845,15 +774,8 @@ fn state_vertices(
     }
 }
 
-/// The annotated field of a vertex's tolerance.
 const TOLERANCE: FieldName = crate::field_name!("tolerance");
 
-/// The fields whose `derived` mark states a kernel convention the decoder
-/// converted on a record it read: a unit direction of a solved carrier's
-/// frame, which a decoder normalizes from the vector it reads, and an edge's
-/// parameter range, which a decoder maps onto the carrier's parameterization.
-/// Neither moves a position the carrier evaluates, and a range that is off
-/// is the carrier-distance case, which leaves the vertex as stored.
 const CONVERTED: [&str; 7] = [
     "geometry.value.direction",
     "geometry.value.axis",
@@ -864,10 +786,7 @@ const CONVERTED: [&str; 7] = [
     "carrier.param_range",
 ];
 
-/// Whether the annotations mark the record computed rather than read: the
-/// record is not byte-exact, or a field other than its `tolerance` is not,
-/// other than a [`CONVERTED`] field that is derived.
-fn note_is_computed(note: &crate::annotations::ExactnessNote) -> bool {
+fn note_is_computed(note: &ExactnessNote) -> bool {
     note.entity() != Exactness::ByteExact
         || note
             .fields()
@@ -879,67 +798,32 @@ fn note_is_computed(note: &crate::annotations::ExactnessNote) -> bool {
             })
 }
 
-fn build_computed_keys(
-    annotations: &Annotations,
+fn build_computed_keys<'a>(
+    annotations: &'a Annotations,
     workers: usize,
-) -> HashSet<&str, FastBuildHasher> {
+) -> HashSet<&'a str, FastBuildHasher> {
+    let computed = |(key, note): (&'a AnnotationKey, &ExactnessNote)| {
+        note_is_computed(note).then_some(key.as_str())
+    };
     let exactness = annotations.exactness();
-    if exactness.is_empty() {
-        return HashSet::with_hasher(FastBuildHasher::default());
+    if workers <= 1 || exactness.len() < 1024 {
+        return exactness.iter().filter_map(computed).collect();
     }
-    if workers > 1 && exactness.len() >= 1024 {
-        let entries: Vec<(&str, &crate::annotations::ExactnessNote)> =
-            exactness.iter().map(|(k, v)| (k.as_str(), v)).collect();
-        let chunks: Vec<&[(&str, &crate::annotations::ExactnessNote)]> = entries
-            .chunks(entries.len().div_ceil(workers).max(256))
-            .collect();
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let collected = std::sync::Mutex::new(Vec::new());
-        let worker = || {
-            let mut local = Vec::new();
-            loop {
-                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(chunk) = chunks.get(idx) else {
-                    break;
-                };
-                for &(key, note) in *chunk {
-                    if note_is_computed(note) {
-                        local.push(key);
-                    }
-                }
-            }
-            if !local.is_empty() {
-                collected
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(local);
-            }
-        };
-        let helpers = workers.min(chunks.len()) - 1;
-        cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
-        let parts = collected
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let total: usize = parts.iter().map(Vec::len).sum();
-        let mut set = HashSet::with_capacity_and_hasher(total, FastBuildHasher::default());
-        for part in parts {
-            set.extend(part);
-        }
-        return set;
-    }
-    let mut set = HashSet::with_hasher(FastBuildHasher::default());
-    for (key, note) in exactness {
-        if note_is_computed(note) {
-            set.insert(key.as_str());
-        }
-    }
-    set
+    let entries: Vec<_> = exactness.iter().collect();
+    let chunks: Vec<_> = entries
+        .chunks(entries.len().div_ceil(workers).max(256))
+        .collect();
+    let parts: Vec<Vec<&str>> = Schedule::at_once(workers).map(chunks.len(), |at| {
+        chunks[at].iter().copied().filter_map(computed).collect()
+    });
+    let mut keys = HashSet::with_capacity_and_hasher(
+        parts.iter().map(Vec::len).sum(),
+        FastBuildHasher::default(),
+    );
+    keys.extend(parts.into_iter().flatten());
+    keys
 }
 
-/// The distance of each vertex from each carrier it was measured from, by the
-/// ids of both. A pass raises the tolerances of one geometry between its
-/// measures and moves no vertex and no carrier, so a distance holds for each
-/// measure of the geometry.
 #[derive(Default)]
 struct CarrierDistances(HashMap<String, Vec<(CarrierId, Option<f64>)>>);
 
@@ -968,10 +852,6 @@ impl From<ComparedCarrier<'_>> for CarrierId {
     }
 }
 
-/// The tolerance each vertex of `ir`'s geometry states after one measure,
-/// for the vertices it widens, measuring only between the records `read`
-/// admits. `distances` holds the distances of earlier measures of the
-/// geometry.
 fn measure<'ir>(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'ir>,
@@ -981,7 +861,6 @@ fn measure<'ir>(
     workers: usize,
 ) -> Result<BTreeMap<String, f64>, ResourceLimit> {
     let ir = index.ir();
-    // Each vertex read from the source, with its position.
     let vertices: HashMap<&str, Point3, FastBuildHasher> =
         build_vertex_positions(ir, index, read, workers);
     let curve_ends = CurveEndComparisons::new(index, widened);
@@ -1111,62 +990,29 @@ fn build_vertex_positions<'ir>(
     workers: usize,
 ) -> HashMap<&'ir str, Point3, FastBuildHasher> {
     let vertices = &ir.geometry.vertices;
-    if workers > 1 && !cfg!(target_arch = "wasm32") && vertices.len() >= 1024 {
-        let kept: Vec<&'ir str> = vertices
-            .iter()
-            .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
-            .map(|vertex| vertex.id.as_str())
-            .collect();
-        let chunks: Vec<&[&'ir str]> = kept.chunks(kept.len().div_ceil(workers).max(256)).collect();
-        if chunks.len() > 1 {
-            let results: Vec<std::sync::Mutex<Vec<(&'ir str, Point3)>>> = (0..chunks.len())
-                .map(|_| std::sync::Mutex::new(Vec::new()))
-                .collect();
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            let run = || loop {
-                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(chunk) = chunks.get(idx) else {
-                    break;
-                };
-                let local: Vec<(&'ir str, Point3)> = chunk
-                    .iter()
-                    .filter_map(|&id| {
-                        let (position, _) = index.vertex_position(id)?;
-                        Some((id, *position))
-                    })
-                    .collect();
-                *results[idx]
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = local;
-            };
-            let helpers = workers.min(chunks.len()) - 1;
-            cadmpeg_core::parallelism::join_pool(helpers, &run, run);
-            let mut map = HashMap::with_capacity_and_hasher(kept.len(), FastBuildHasher::default());
-            for part in results {
-                map.extend(
-                    part.into_inner()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner),
-                );
-            }
-            return map;
-        }
-    }
+    let kept = vertices
+        .iter()
+        .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
+        .map(|vertex| vertex.id.as_str());
+    let position = |id: &'ir str| {
+        let (position, _) = index.vertex_position(id)?;
+        Some((id, *position))
+    };
     let mut map = HashMap::with_capacity_and_hasher(vertices.len(), FastBuildHasher::default());
+    if workers <= 1 || vertices.len() < 1024 {
+        map.extend(kept.filter_map(position));
+        return map;
+    }
+    let kept: Vec<&'ir str> = kept.collect();
+    let chunk = kept.len().div_ceil(workers).max(256);
     map.extend(
-        vertices
-            .iter()
-            .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
-            .filter_map(|vertex| {
-                let (position, _) = index.vertex_position(vertex.id.as_str())?;
-                Some((vertex.id.as_str(), *position))
-            }),
+        Schedule::at_once(workers)
+            .map_chunks(&kept, chunk, |id| position(id))
+            .flatten(),
     );
     map
 }
 
-/// The distance of `point` from `surface`, or `None` where the surface has
-/// no solved geometry this pass projects onto or the projection has no
-/// finite point.
 fn surface_distance(
     ctx: &DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -1175,34 +1021,27 @@ fn surface_distance(
     let Some(solved) = surface.solved() else {
         return Ok(None);
     };
-    let parameters = match solved {
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            crate::eval::nurbs_surface_closest_parameter_with_budget(
-                ctx,
-                nurbs,
-                point,
-                None,
-                &WorkBudget::new(SURFACE_PROJECTION_WORK),
-            )?
-        }
-        _ => crate::eval::analytic_surface_parameters_solved(solved, point),
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = solved else {
+        return Ok(solved.signed_distance(point).map(f64::abs));
     };
+    let parameters = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        ctx,
+        nurbs,
+        point,
+        None,
+        &WorkBudget::new(SURFACE_PROJECTION_WORK),
+    )?;
     let Some(parameters) = parameters else {
         return Ok(None);
     };
     let parameters = parameters.get();
-    Ok(finite_or_refusal(surface_point_solved(
-        ctx,
-        solved,
-        parameters.u,
-        parameters.v,
-    ))?
-    .map(|at| Point3::distance(at.get(), point))
-    .filter(|distance| distance.is_finite()))
+    Ok(
+        finite_or_refusal(surface_point(ctx, solved, parameters.u, parameters.v))?
+            .map(|at| Point3::distance(at.get(), point))
+            .filter(|distance| distance.is_finite()),
+    )
 }
 
-/// Whether a carrier whose distance from `point` was not measured is known to
-/// lie at least `radius` from it. Only a NURBS surface is bounded.
 fn clears(carrier: ComparedCarrier<'_>, point: Point3, radius: f64) -> bool {
     let ComparedCarrier::Surface(_, surface) = carrier else {
         return false;
@@ -1218,9 +1057,6 @@ fn clears(carrier: ComparedCarrier<'_>, point: Point3, radius: f64) -> bool {
     ) == Some(true)
 }
 
-/// The distance of `point` from `curve` over the curve's own domain, or
-/// `None` where the curve has no domain this pass searches or no finite
-/// point in it.
 fn curve_distance(
     ctx: &DecodeContext<'_>,
     curve: &Curve,
@@ -1230,58 +1066,422 @@ fn curve_distance(
         .parameter_range
         .map(IncreasingParameterInterval::endpoints);
     let solved = curve.geometry.solved();
-    if let Some(SolvedCurveGeometry::Line(_)) = solved {
-        return line_distance(ctx, curve, range, point);
+    match (solved, range) {
+        (Some(SolvedCurveGeometry::Line(_)), _) => return line_distance(ctx, curve, range, point),
+        (Some(SolvedCurveGeometry::Parabola(parabola)), None) => {
+            return parabola_distance(ctx, curve, parabola, point);
+        }
+        (Some(SolvedCurveGeometry::Hyperbola(hyperbola)), None) => {
+            return hyperbola_distance(ctx, curve, hyperbola, point);
+        }
+        (Some(SolvedCurveGeometry::Nurbs(nurbs)), _) => match nurbs_distance(nurbs, range, point) {
+            Some(NurbsDistance::Exact(distance)) => return Ok(Some(distance)),
+            Some(NurbsDistance::UpperBound(upper)) => {
+                let sampled = sampled_curve_distance(ctx, curve, solved, range, point)?;
+                return Ok(Some(sampled.map_or(upper, |distance| distance.min(upper))));
+            }
+            None => {}
+        },
+        _ => {}
     }
+    sampled_curve_distance(ctx, curve, solved, range, point)
+}
+
+fn sampled_curve_distance(
+    ctx: &DecodeContext<'_>,
+    curve: &Curve,
+    solved: Option<&SolvedCurveGeometry>,
+    range: Option<[f64; 2]>,
+    point: Point3,
+) -> Result<Option<f64>, ResourceLimit> {
     let domain = range.or_else(|| match solved {
         Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
             Some([0.0, std::f64::consts::TAU])
         }
-        Some(SolvedCurveGeometry::Nurbs(nurbs)) => crate::eval::nurbs_curve_parameter_domain(nurbs)
-            .map(IncreasingParameterInterval::endpoints),
+        Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
+            crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                .map(IncreasingParameterInterval::endpoints)
+        }
         _ => None,
     });
     let Some([low, high]) = domain else {
         return Ok(None);
     };
-    let distance_at = |parameter: f64| -> Result<Option<f64>, ResourceLimit> {
+    let distance_at = |parameter: f64| -> Result<f64, ResourceLimit> {
         Ok(
             finite_or_refusal(curve_point(ctx, &curve.geometry, parameter))?
-                .map(|at| Point3::distance(at.get(), point))
-                .filter(|distance| distance.is_finite()),
+                .map_or(f64::INFINITY, |at| Point3::distance(at.get(), point)),
         )
     };
-    let step = (high - low) / f64::from(CARRIER_SAMPLES);
-    let mut nearest: Option<(f64, f64)> = None;
-    for sample in 0..=CARRIER_SAMPLES {
-        let parameter = low + step * f64::from(sample);
-        if let Some(distance) = distance_at(parameter)? {
-            if nearest.is_none_or(|(_, best)| distance < best) {
-                nearest = Some((parameter, distance));
+    let (knots, samples) = match solved {
+        Some(SolvedCurveGeometry::Nurbs(nurbs)) => (nurbs.knots().as_slice(), CARRIER_SAMPLES / 4),
+        _ => (&[][..], CARRIER_SAMPLES),
+    };
+    let nearest = minimum::sampled_spans(
+        [low, high],
+        knots,
+        samples,
+        CARRIER_REFINEMENTS,
+        f64::NEG_INFINITY,
+        distance_at,
+    )?;
+    Ok(nearest.map(|nearest| nearest.value))
+}
+
+fn best_curve_distance(
+    ctx: &DecodeContext<'_>,
+    curve: &Curve,
+    point: Point3,
+    parameters: impl IntoIterator<Item = f64>,
+) -> Result<Option<f64>, ResourceLimit> {
+    let mut best: Option<f64> = None;
+    for parameter in parameters {
+        if !parameter.is_finite() {
+            continue;
+        }
+        if let Some(at) = finite_or_refusal(curve_point(ctx, &curve.geometry, parameter))? {
+            let distance = Point3::distance(at.get(), point);
+            if distance.is_finite() {
+                best = Some(best.map_or(distance, |current| current.min(distance)));
             }
         }
     }
-    let Some((parameter, mut best)) = nearest else {
-        return Ok(None);
-    };
-    let (mut a, mut b) = ((parameter - step).max(low), (parameter + step).min(high));
-    let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
-    for _ in 0..CARRIER_REFINEMENTS {
-        let (left, right) = (b - ratio * (b - a), a + ratio * (b - a));
-        let (Some(at_left), Some(at_right)) = (distance_at(left)?, distance_at(right)?) else {
-            break;
-        };
-        best = best.min(at_left).min(at_right);
-        if at_left < at_right {
-            b = right;
-        } else {
-            a = left;
-        }
-    }
-    Ok(Some(best))
+    Ok(best)
 }
 
-/// The distance of `point` from a line, over its `range` where it has one.
+fn frame_plane_coords(
+    origin: Point3,
+    frame: &crate::scalar::OrthonormalFrame3,
+    point: Point3,
+) -> (f64, f64) {
+    let x = *frame.reference().as_raw();
+    let y = frame.axis().as_raw().cross(x);
+    let dx = point.x - origin.x;
+    let dy = point.y - origin.y;
+    let dz = point.z - origin.z;
+    (
+        dx * x.x + dy * x.y + dz * x.z,
+        dx * y.x + dy * y.y + dz * y.z,
+    )
+}
+
+fn parabola_distance(
+    ctx: &DecodeContext<'_>,
+    curve: &Curve,
+    parabola: &crate::geometry::analytic::ParabolaCurve,
+    point: Point3,
+) -> Result<Option<f64>, ResourceLimit> {
+    use crate::math::portable::Portable;
+
+    let f = parabola.focal_distance().get();
+    let (px, py) = frame_plane_coords(parabola.vertex().get(), parabola.frame(), point);
+    let p = 2.0 - px / f;
+    let q = -py / f;
+    if !(p.is_finite() && q.is_finite()) {
+        return Ok(None);
+    }
+    // Real roots of t^3 + p*t + q = 0 (stationary points of squared distance).
+    // Rescale t = scale * u so the discriminant never overflows for large |p| or |q|.
+    let scale = p.abs().sqrt().max(libm::cbrt(q.abs()));
+    if !scale.is_finite() {
+        return Ok(None);
+    }
+    let mut candidates = vec![0.0];
+    if scale > 0.0 {
+        let p_s = (p / scale) / scale;
+        let q_s = ((q / scale) / scale) / scale;
+        let half_q = 0.5 * q_s;
+        let third_p = p_s / 3.0;
+        let disc = half_q * half_q + third_p * third_p * third_p;
+        if !disc.is_finite() {
+            return Ok(None);
+        }
+        let mut roots = Vec::with_capacity(3);
+        if disc >= 0.0 {
+            let s = disc.sqrt();
+            roots.push(libm::cbrt(-half_q + s) + libm::cbrt(-half_q - s));
+        } else if third_p < 0.0 {
+            let radius = 2.0 * (-third_p).sqrt();
+            let ratio = ((3.0 * q_s) / (2.0 * p_s) * (-3.0 / p_s).sqrt()).clamp(-1.0, 1.0);
+            let angle = ratio.portable_acos() / 3.0;
+            for k in 0..3 {
+                roots.push(
+                    radius * (angle - f64::from(k) * std::f64::consts::TAU / 3.0).portable_cos(),
+                );
+            }
+        }
+        for root in &mut roots {
+            for _ in 0..8 {
+                let deriv = 3.0 * *root * *root + p_s;
+                if !deriv.is_finite() || deriv == 0.0 {
+                    break;
+                }
+                let step = ((*root * *root + p_s) * *root + q_s) / deriv;
+                if !step.is_finite() {
+                    break;
+                }
+                *root -= step;
+            }
+            candidates.push(*root * scale);
+        }
+    }
+    best_curve_distance(ctx, curve, point, candidates)
+}
+
+fn hyperbola_distance(
+    ctx: &DecodeContext<'_>,
+    curve: &Curve,
+    hyperbola: &crate::geometry::analytic::HyperbolaCurve,
+    point: Point3,
+) -> Result<Option<f64>, ResourceLimit> {
+    use crate::math::portable::Portable;
+
+    let a = hyperbola.major_radius().get();
+    let b = hyperbola.minor_radius().get();
+    let (px, py) = frame_plane_coords(hyperbola.center().get(), hyperbola.frame(), point);
+    let d0 = (px - a).portable_hypot(py);
+    let s_max = (py.abs() + d0) / b;
+    let scale = a.max(b);
+    let (aa, bb) = (a / scale, b / scale);
+    let sum_sq = aa * aa + bb * bb;
+    let c1 = (aa / sum_sq) * (px / scale);
+    let c2 = (bb / sum_sq) * (py / scale);
+    if !(s_max.is_finite() && c1.is_finite() && c2.is_finite() && sum_sq > 0.0) {
+        return Ok(None);
+    }
+    // h(s) = s - c1 * s / hypot(1, s) - c2 has derivative vanishing only at ±s_crit when c1 > 1.
+    let h = |s: f64| s - c1 * (s / 1.0_f64.portable_hypot(s)) - c2;
+    let mut splits = vec![-s_max];
+    if c1 > 1.0 {
+        let s_crit = (c1.portable_powf(2.0 / 3.0) - 1.0).max(0.0).sqrt();
+        if s_crit < s_max {
+            splits.push(-s_crit);
+            splits.push(s_crit);
+        }
+    }
+    splits.push(s_max);
+    let mut candidates = vec![0.0];
+    for pair in splits.windows(2) {
+        let (mut lo, mut hi) = (pair[0], pair[1]);
+        let (mut flo, fhi) = (h(lo), h(hi));
+        if flo == 0.0 {
+            candidates.push(lo.portable_asinh());
+            continue;
+        }
+        if fhi == 0.0 {
+            candidates.push(hi.portable_asinh());
+            continue;
+        }
+        if flo.signum() == fhi.signum() {
+            continue;
+        }
+        for _ in 0..64 {
+            let mid = f64::midpoint(lo, hi);
+            if mid == lo || mid == hi {
+                break;
+            }
+            let fmid = h(mid);
+            if fmid == 0.0 {
+                lo = mid;
+                hi = mid;
+                break;
+            }
+            if fmid.signum() == flo.signum() {
+                lo = mid;
+                flo = fmid;
+            } else {
+                hi = mid;
+            }
+        }
+        candidates.push(f64::midpoint(lo, hi).portable_asinh());
+    }
+    best_curve_distance(ctx, curve, point, candidates)
+}
+
+enum NurbsDistance {
+    Exact(f64),
+    UpperBound(f64),
+}
+
+struct HeapSpan {
+    lower_bound: f64,
+    depth: u32,
+    poles: Vec<[f64; 4]>,
+}
+
+impl PartialEq for HeapSpan {
+    fn eq(&self, other: &Self) -> bool {
+        self.lower_bound.total_cmp(&other.lower_bound).is_eq()
+    }
+}
+
+impl Eq for HeapSpan {}
+
+impl PartialOrd for HeapSpan {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for HeapSpan {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other.lower_bound.total_cmp(&self.lower_bound)
+    }
+}
+
+fn nurbs_distance(
+    nurbs: &crate::geometry::nurbs::NurbsCurve,
+    range: Option<[f64; 2]>,
+    point: Point3,
+) -> Option<NurbsDistance> {
+    use crate::geometry::nurbs::bezier;
+    use crate::math::portable::Portable;
+    use std::collections::BinaryHeap;
+
+    // resource-cap: MAX_DEPTH = N
+    const MAX_DEPTH: u32 = 48;
+    // resource-cap: MAX_VISITS = N
+    const MAX_VISITS: usize = 8192;
+    const NURBS_DISTANCE_REL_TOL: f64 = 1e-12;
+    const PLANE_ROUNDING_GUARD: f64 = 1.0 - 16.0 * f64::EPSILON;
+
+    let restricted = match range {
+        Some(range) => Some(nurbs.restricted(range, 0.0).ok()?),
+        None => None,
+    };
+    let active = restricted.as_ref().unwrap_or(nurbs);
+    let degree = usize::try_from(active.degree()).ok()?;
+    let points = active.pole_rows().raw_points();
+    let weights = active.pole_rows().weights();
+    let controls = bezier::positive_controls(&points, weights.as_deref())?;
+    let spans = bezier::homogeneous_spans(degree, active.knots().as_slice(), &controls)?;
+    let target = [point.x, point.y, point.z];
+    let span_bounds = |poles: &[[f64; 4]]| -> Option<(f64, f64)> {
+        let len = poles.len();
+        if len == 0 {
+            return None;
+        }
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        let mut start = [0.0; 3];
+        let mut end = [0.0; 3];
+        let mut end_best = f64::INFINITY;
+        for (idx, pole) in poles.iter().enumerate() {
+            if !pole[3].is_finite() || pole[3] <= 0.0 {
+                return None;
+            }
+            let coords = [pole[0] / pole[3], pole[1] / pole[3], pole[2] / pole[3]];
+            if coords.iter().any(|c| !c.is_finite()) {
+                return None;
+            }
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(coords[axis]);
+                hi[axis] = hi[axis].max(coords[axis]);
+            }
+            if idx == 0 {
+                start = coords;
+                let d = (coords[0] - target[0])
+                    .portable_hypot(coords[1] - target[1])
+                    .portable_hypot(coords[2] - target[2]);
+                end_best = end_best.min(d);
+            }
+            if idx + 1 == len {
+                end = coords;
+                let d = (coords[0] - target[0])
+                    .portable_hypot(coords[1] - target[1])
+                    .portable_hypot(coords[2] - target[2]);
+                end_best = end_best.min(d);
+            }
+        }
+        let gap: [f64; 3] = std::array::from_fn(|axis| {
+            (lo[axis] - target[axis])
+                .max(0.0)
+                .max(target[axis] - hi[axis])
+        });
+        let aabb_lb = gap[0].portable_hypot(gap[1]).portable_hypot(gap[2]);
+        // Any unit direction u yields a convex-hull lower bound min_i (Q_i - P) . u.
+        let chord: [f64; 3] = std::array::from_fn(|axis| end[axis] - start[axis]);
+        let chord_sq = chord[0] * chord[0] + chord[1] * chord[1] + chord[2] * chord[2];
+        let t = if chord_sq.is_finite() && chord_sq > 0.0 {
+            let dot = (target[0] - start[0]) * chord[0]
+                + (target[1] - start[1]) * chord[1]
+                + (target[2] - start[2]) * chord[2];
+            (dot / chord_sq).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let dir: [f64; 3] =
+            std::array::from_fn(|axis| start[axis] + t * chord[axis] - target[axis]);
+        let dir_len = dir[0].portable_hypot(dir[1]).portable_hypot(dir[2]);
+        let plane_lb = if dir_len.is_finite() && dir_len > 0.0 {
+            let unit = dir.map(|c| c / dir_len);
+            let mut min_proj = f64::INFINITY;
+            for pole in poles {
+                let coords = [pole[0] / pole[3], pole[1] / pole[3], pole[2] / pole[3]];
+                let proj = (coords[0] - target[0]) * unit[0]
+                    + (coords[1] - target[1]) * unit[1]
+                    + (coords[2] - target[2]) * unit[2];
+                min_proj = min_proj.min(proj);
+            }
+            if min_proj.is_finite() && min_proj > 0.0 {
+                min_proj * PLANE_ROUNDING_GUARD
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        Some((aabb_lb.max(plane_lb), end_best))
+    };
+    let mut best = f64::INFINITY;
+    let mut entries = Vec::with_capacity(spans.len());
+    for span in spans {
+        let (lower_bound, end_best) = span_bounds(&span.controls)?;
+        best = best.min(end_best);
+        entries.push(HeapSpan {
+            lower_bound,
+            depth: 0,
+            poles: span.controls,
+        });
+    }
+    let mut heap = BinaryHeap::from(entries);
+    let mut visits = 0_usize;
+    let mut incomplete = false;
+    while let Some(span) = heap.pop() {
+        if span.lower_bound >= best || best <= 0.0 {
+            break;
+        }
+        if best - span.lower_bound <= NURBS_DISTANCE_REL_TOL * best {
+            continue;
+        }
+        if span.depth >= MAX_DEPTH || visits >= MAX_VISITS {
+            incomplete = true;
+            continue;
+        }
+        visits += 1;
+        let [left, right] = bezier::split(&span.poles, 0.5);
+        for half in [left, right] {
+            let (lower_bound, end_best) = span_bounds(&half)?;
+            best = best.min(end_best);
+            if lower_bound < best {
+                heap.push(HeapSpan {
+                    lower_bound,
+                    depth: span.depth + 1,
+                    poles: half,
+                });
+            }
+        }
+    }
+    if !best.is_finite() {
+        return None;
+    }
+    Some(if incomplete {
+        NurbsDistance::UpperBound(best)
+    } else {
+        NurbsDistance::Exact(best)
+    })
+}
+
 fn line_distance(
     ctx: &DecodeContext<'_>,
     curve: &Curve,
@@ -1327,7 +1527,7 @@ mod tests;
 #[cfg(test)]
 mod parallel_tests {
     use super::*;
-    use crate::validate::design::fixture::{document, id};
+    use crate::test_support::design::{document, id};
 
     #[test]
     fn ordered_widening_preserves_refusals_and_inherited_tolerances() {
@@ -1335,7 +1535,7 @@ mod parallel_tests {
         let mut moved = ir.geometry.points[0].clone();
         let p = moved.position().get();
         moved.set_position(
-            crate::units::FinitePoint3::new(Point3::new(p.x - 0.02, p.y - 0.02, p.z - 0.02))
+            crate::scalar::FinitePoint3::new(Point3::new(p.x - 0.02, p.y - 0.02, p.z - 0.02))
                 .unwrap(),
         );
         let root = ir.design.evaluations[0].clone();
@@ -1405,6 +1605,85 @@ mod parallel_tests {
         assert_eq!(parallel.len(), serial.len());
         for (k, v) in &serial {
             assert_eq!(parallel.get(k), Some(v));
+        }
+    }
+
+    #[test]
+    fn extent_error_reports_real_cause_under_unmeasured_loss_and_visits_other_forest() {
+        use crate::design::evaluation::{EvaluationStatus, StateBase, StateDelta};
+        use crate::geometry::{
+            PlacedSurface, SolvedSurfaceGeometry, SurfaceGeometry, MAX_GEOMETRY_NESTING,
+        };
+        use crate::process::state::{ProcessBase, ProcessContent, ProcessState, ProcessStateOf};
+        use crate::transform::Transform;
+        use cadmpeg_core::CodecError;
+
+        let mut ir = document();
+        let mut surface = SolvedSurfaceGeometry::Nurbs(
+            crate::test_support::nurbs::bilinear_surface([0.0, 0.0, 1.0, 1.0], 1.0, 1.0),
+        );
+        for _ in 0..MAX_GEOMETRY_NESTING {
+            surface = SolvedSurfaceGeometry::Transformed(
+                PlacedSurface::try_new(Box::new(surface), Transform::identity())
+                    .expect("admitted nesting"),
+            );
+        }
+        ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(surface);
+        let process_id: crate::design::ids::ProcessStateId = id("process_state", "empty-stock");
+        ir.process.states.push(ProcessState {
+            content: Some(ProcessContent {
+                base: ProcessBase::Design(StateBase::Empty),
+                delta: StateDelta::default(),
+            }),
+            ..ProcessState::new(
+                process_id.clone(),
+                ProcessStateOf::Stock(id("setup", "setup-1")),
+                EvaluationStatus::Current,
+            )
+        });
+
+        let mut policy = DecodePolicy::default();
+        policy.limits.max_recursion_depth =
+            cadmpeg_core::decode::u64_from_index(MAX_GEOMETRY_NESTING * 4);
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes_at(&[], &arena, &policy, DecodeDemand::everything())
+                .unwrap();
+        let mut visited = Vec::new();
+        let err = visit_resolved_states(&ctx, &ir, &mut |state| {
+            visited.push(state.holder.to_owned());
+            Ok(())
+        })
+        .expect_err("extent read past default recursion depth must return Err");
+        assert!(matches!(err, CodecError::Malformed(_)), "{err:?}");
+        assert!(
+            visited.contains(&process_id.as_str().to_owned()),
+            "failing evaluation forest must not skip process forest: {visited:?}"
+        );
+
+        let expected_code = DecodeLossCode::VertexToleranceUnmeasured.note("").code;
+        for workers in [1, 4] {
+            let mut annotations = Annotations::default();
+            let mut model = ir.clone();
+            let losses = widen_on(
+                &mut model,
+                &mut annotations,
+                &policy,
+                Measured::Region,
+                workers,
+            );
+            let unmeasured: Vec<_> = losses
+                .iter()
+                .filter(|loss| loss.code == expected_code)
+                .collect();
+            assert!(!unmeasured.is_empty(), "{losses:?}");
+            assert!(
+                unmeasured
+                    .iter()
+                    .any(|loss| loss.message.contains("stopped (")
+                        && !loss.message.contains("resolved no state of")),
+                "{unmeasured:?}"
+            );
         }
     }
 }

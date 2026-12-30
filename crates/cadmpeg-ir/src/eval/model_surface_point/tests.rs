@@ -51,31 +51,27 @@ fn fixture(revolution: bool, parallel: bool, distance: f64) -> (CadIr, SurfaceId
         )
     };
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        id: curve,
-        source_object: None,
-        parameter_range: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        curve,
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], poles, None, false).unwrap(),
         )),
-    });
+    ));
     ir.geometry.surfaces = vec![
-        Surface {
-            id: support.clone(),
-            source_object: None,
-            geometry: SurfaceGeometry::Procedural {
+        Surface::new(
+            support.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-        },
-        Surface {
-            id: offset.clone(),
-            source_object: None,
-            geometry: SurfaceGeometry::Procedural {
+        ),
+        Surface::new(
+            offset.clone(),
+            SurfaceGeometry::Procedural {
                 construction: offset_construction.clone(),
                 cache: None,
             },
-        },
+        ),
     ];
     ir.geometry.procedural_surfaces = vec![
         ProceduralSurface::new(construction, definition, None),
@@ -101,10 +97,9 @@ fn resolved_surface_keeps_results_and_work_refusals() {
     let direct_id = direct.geometry.faces[0].surface.clone();
     let mut nurbs = CadIr::empty();
     let nurbs_id = SurfaceId::mint("test:model:surface#nurbs").unwrap();
-    nurbs.geometry.surfaces.push(Surface {
-        id: nurbs_id.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(crate::geometry::SolvedSurfaceGeometry::Nurbs(
+    nurbs.geometry.surfaces.push(Surface::new(
+        nurbs_id.clone(),
+        SurfaceGeometry::Solved(crate::geometry::SolvedSurfaceGeometry::Nurbs(
             crate::geometry::nurbs::NurbsSurface::from_lanes(
                 crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
                 crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -119,7 +114,7 @@ fn resolved_surface_keeps_results_and_work_refusals() {
             )
             .unwrap(),
         )),
-    });
+    ));
     for (ir, id) in [
         (&direct, &direct_id),
         (&nurbs, &nurbs_id),
@@ -219,7 +214,7 @@ fn indexed_surface_points_reject_missing_constructions() {
 }
 
 #[test]
-fn indexed_surface_points_keep_the_first_construction_with_an_identity() {
+fn indexed_surface_points_keep_the_last_construction_with_an_identity() {
     let (mut ir, _, _) = fixture(false, false, 2.0);
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         ir.geometry.procedural_surfaces[0].id.clone(),
@@ -242,7 +237,7 @@ fn indexed_surface_points_keep_the_first_construction_with_an_identity() {
     )
     .unwrap()
     .get();
-    assert!(point.distance(Point3::new(1.0, 0.0, 3.0)) < 1.0e-12);
+    assert!(point.distance(Point3::new(1.0, 0.0, 21.0)) < 1.0e-12);
 }
 
 #[test]
@@ -326,6 +321,324 @@ fn zero_offsets_keep_cone_apex_points() {
             );
         } else {
             assert_eq!(point, Err(EvaluationFailure::NoValue));
+        }
+    }
+}
+
+fn construction_chain(
+    support: SurfaceGeometry,
+    definitions: impl IntoIterator<Item = impl Fn(SurfaceId) -> ProceduralSurfaceDefinition>,
+) -> (CadIr, SurfaceId) {
+    let mut last = SurfaceId::mint("test:model:surface#support").unwrap();
+    let mut ir = CadIr::empty();
+    ir.geometry
+        .surfaces
+        .push(Surface::new(last.clone(), support));
+    for (position, definition) in definitions.into_iter().enumerate() {
+        let surface = SurfaceId::mint(format!("test:model:surface#{position}")).unwrap();
+        let construction =
+            ProceduralSurfaceId::mint(format!("test:model:construction#{position}")).unwrap();
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            },
+        ));
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            construction,
+            definition(last),
+            None,
+        ));
+        last = surface;
+    }
+    (ir, last)
+}
+
+fn planar_net(normal_reversed: bool) -> SurfaceGeometry {
+    use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    SurfaceGeometry::Solved(crate::geometry::SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            axis(),
+            axis(),
+            NurbsSurfaceLanes::new(
+                vec![
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+                ],
+                None,
+            ),
+            normal_reversed,
+        )
+        .unwrap(),
+    ))
+}
+
+fn offset_by_two(support: SurfaceId) -> ProceduralSurfaceDefinition {
+    ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+        support,
+        FiniteReal::new(2.0).unwrap(),
+    ))
+}
+
+fn parallel_offset(support: SurfaceId, distance: f64) -> ProceduralSurfaceDefinition {
+    ProceduralSurfaceDefinition::ParallelOffset(
+        crate::geometry::surface_payloads::ParallelOffsetSurfaceConstruction::try_new(
+            support, distance, None,
+        )
+        .unwrap(),
+    )
+}
+
+fn mirror(source: SurfaceId) -> ProceduralSurfaceDefinition {
+    ProceduralSurfaceDefinition::Replica {
+        source,
+        transform: crate::transform::Transform::affine([
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .unwrap(),
+    }
+}
+
+fn doubled(source: SurfaceId) -> ProceduralSurfaceDefinition {
+    ProceduralSurfaceDefinition::Replica {
+        source,
+        transform: crate::transform::Transform::affine([
+            [2.0, 0.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0, 0.0],
+            [0.0, 0.0, 2.0, 0.0],
+        ])
+        .unwrap(),
+    }
+}
+
+fn turned_subset(support: SurfaceId) -> ProceduralSurfaceDefinition {
+    ProceduralSurfaceDefinition::Subset(
+        crate::geometry::surface_payloads::SubsetSurfaceConstruction::try_new(
+            support,
+            [[1.0, 0.0], [0.0, 1.0]],
+            None,
+            None,
+            None,
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn an_offset_has_one_side_at_each_partial_order() {
+    type Definition = fn(SurfaceId) -> ProceduralSurfaceDefinition;
+    let cases: [(bool, &[Definition], Point3); 12] = [
+        (false, &[offset_by_two], Point3::new(0.25, 0.75, 2.0)),
+        (true, &[offset_by_two], Point3::new(0.25, 0.75, -2.0)),
+        (
+            true,
+            &[|support| parallel_offset(support, 2.0)],
+            Point3::new(0.25, 0.75, -2.0),
+        ),
+        (
+            true,
+            &[offset_by_two, offset_by_two],
+            Point3::new(0.25, 0.75, -4.0),
+        ),
+        (
+            false,
+            &[turned_subset, offset_by_two],
+            Point3::new(0.75, 0.75, -2.0),
+        ),
+        (
+            true,
+            &[turned_subset, offset_by_two],
+            Point3::new(0.75, 0.75, 2.0),
+        ),
+        (
+            false,
+            &[mirror, offset_by_two],
+            Point3::new(-0.25, 0.75, -2.0),
+        ),
+        (
+            true,
+            &[mirror, offset_by_two],
+            Point3::new(-0.25, 0.75, 2.0),
+        ),
+        (
+            true,
+            &[offset_by_two, mirror],
+            Point3::new(-0.25, 0.75, -2.0),
+        ),
+        (
+            false,
+            &[offset_by_two, mirror, offset_by_two],
+            Point3::new(-0.25, 0.75, 0.0),
+        ),
+        (
+            false,
+            &[offset_by_two, doubled, offset_by_two],
+            Point3::new(0.5, 1.5, 6.0),
+        ),
+        (
+            true,
+            &[offset_by_two, doubled, offset_by_two],
+            Point3::new(0.5, 1.5, -6.0),
+        ),
+    ];
+    for (position, (normal_reversed, definitions, expected)) in cases.into_iter().enumerate() {
+        let (ir, surface) =
+            construction_chain(planar_net(normal_reversed), definitions.iter().copied());
+        let index = ModelIndex::build(&ir);
+        let standard = EvaluationAdmission::Standard;
+        let carrier = &ir.geometry.surfaces.last().unwrap().geometry;
+        for point in [
+            model_surface_point_by_id(standard, &index, &surface, 0.25, 0.75),
+            crate::eval::model_surface_point(standard, &index, carrier, 0.25, 0.75),
+            crate::eval::model_surface_partials_by_id(standard, &index, &surface, 0.25, 0.75)
+                .map(|partials| partials.point),
+        ] {
+            let point = point.unwrap().get();
+            assert!(
+                point.distance(expected) < 1.0e-12,
+                "case {position}: {point:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_offset_of_a_placed_net_keeps_the_stated_side_of_the_net() {
+    use crate::geometry::{PlacedSurface, SolvedSurfaceGeometry};
+    for (mirrored, x) in [(1.0, 1.25), (-1.0, 0.75)] {
+        for (normal_reversed, side) in [(false, 1.0), (true, -1.0)] {
+            let SurfaceGeometry::Solved(net) = planar_net(normal_reversed) else {
+                panic!("a planar net is solved")
+            };
+            let placement = crate::transform::Transform::affine([
+                [mirrored, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ])
+            .unwrap();
+            let placed = SolvedSurfaceGeometry::Transformed(
+                PlacedSurface::try_new(Box::new(net), placement).unwrap(),
+            );
+            let (ir, surface) =
+                construction_chain(SurfaceGeometry::Solved(placed), [offset_by_two]);
+            let index = ModelIndex::build(&ir);
+            let point = model_surface_point_by_id(
+                EvaluationAdmission::Standard,
+                &index,
+                &surface,
+                0.25,
+                0.75,
+            );
+            let expected = Point3::new(x, 0.75, 2.0 * mirrored * side);
+            let point = point.unwrap().get();
+            assert!(point.distance(expected) < 1.0e-12, "{point:?}");
+        }
+    }
+}
+
+#[test]
+fn a_zero_parallel_offset_keeps_the_point_of_a_degenerate_support() {
+    let (mut ir, support, offset) = fixture(false, true, 0.0);
+    ir.geometry.procedural_surfaces[1] = ProceduralSurface::new(
+        ir.geometry.procedural_surfaces[1].id.clone(),
+        parallel_offset(support.clone(), 0.0),
+        None,
+    );
+    let index = ModelIndex::build(&ir);
+    let point = |surface| {
+        model_surface_point_by_id(EvaluationAdmission::Standard, &index, surface, 0.25, 3.0)
+    };
+    assert_eq!(point(&offset), point(&support));
+    assert!(point(&offset).is_ok());
+}
+
+#[test]
+fn an_unknown_cache_leaves_a_carrier_to_its_construction() {
+    let (mut ir, surface) = construction_chain(planar_net(false), [offset_by_two]);
+    let Some(SurfaceGeometry::Procedural { cache, .. }) = ir
+        .geometry
+        .surfaces
+        .last_mut()
+        .map(|surface| &mut surface.geometry)
+    else {
+        panic!("a constructed carrier");
+    };
+    *cache = Some(crate::geometry::SolvedSurfaceGeometry::Unknown { record: None });
+    let index = ModelIndex::build(&ir);
+    let geometry = &ir.geometry.surfaces.last().unwrap().geometry;
+    let standard = EvaluationAdmission::Standard;
+    let by_geometry = crate::eval::model_surface_point(standard, &index, geometry, 0.25, 0.75);
+    assert_eq!(
+        by_geometry,
+        model_surface_point_by_id(standard, &index, &surface, 0.25, 0.75)
+    );
+    assert_eq!(
+        by_geometry.map(crate::scalar::FinitePoint3::get),
+        Ok(Point3::new(0.25, 0.75, 2.0))
+    );
+}
+
+#[test]
+fn the_normal_along_a_track_on_an_offset_turns_as_the_support_does() {
+    use crate::geometry::analytic::CylinderSurface;
+    use crate::geometry::blends::{RollingBallSide, RollingBallSupportSurface};
+    use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use crate::geometry::variable_blends::VariableBlendSupportKind;
+    use crate::geometry::SolvedSurfaceGeometry;
+    use crate::math::Point2;
+    use crate::scalar::FinitePoint3;
+
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let cylinder = CylinderSurface::try_new(
+        origin,
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .expect("a cylinder");
+    for (distance, side) in [(0.0, 1.0), (1.0, 1.0), (-0.5, 1.0), (-3.0, -1.0)] {
+        let (ir, surface) = construction_chain(
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
+            [|support| parallel_offset(support, distance)],
+        );
+        let blend_side = RollingBallSide {
+            surface: Some(RollingBallSupportSurface {
+                surface,
+                parameter_ranges: [[None, None], [None, None]],
+            }),
+            pcurve: Some(PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.0, 2.0), Point2::new(1.0, 0.0)).expect("a line"),
+            )),
+            ..RollingBallSide::new(
+                VariableBlendSupportKind::Surface,
+                FinitePoint3::new(origin).expect("a finite point"),
+            )
+        };
+        let index = ModelIndex::build(&ir);
+        let angle = 0.3_f64;
+        let track = EvaluationAdmission::Standard
+            .within_model(|admission| {
+                crate::eval::variable_blend_contact_track(
+                    admission,
+                    &index,
+                    &blend_side,
+                    angle,
+                    crate::eval::TrackOrder::NormalDerivative,
+                )
+            })
+            .expect("a track");
+        let normal = Vector3::new(side * angle.cos(), side * angle.sin(), 0.0);
+        let turn = Vector3::new(-side * angle.sin(), side * angle.cos(), 0.0);
+        for (actual, expected) in [(track.normal(), normal), (track.normal_derivative, turn)] {
+            let actual = actual.expect("a value");
+            assert!(
+                (actual - expected).norm() < 1.0e-12,
+                "at the distance {distance}: {actual:?}, not {expected:?}"
+            );
         }
     }
 }

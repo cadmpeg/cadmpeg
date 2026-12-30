@@ -13,13 +13,13 @@ use cadmpeg_core::CodecError;
 /// Exercise header detection and dialect classification.
 pub fn header(data: &[u8]) {
     if let Some(header) = crate::detect::header(data) {
-        let _classification = crate::dialect::classify(&header).admit();
+        let _classification = crate::dialect::classify(&header);
     }
 }
 
 /// Exercise the USDA grammar over a whole layer.
 pub fn layer(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<(), CodecError> {
-    crate::text::grammar::parse_layer(ctx, root.window()).map(|_| ())
+    crate::text::grammar::read_layer(ctx, root.window()).map(|_| ())
 }
 
 /// Exercise the USDC reader over a whole layer.
@@ -29,6 +29,6 @@ pub fn crate_layer(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<(), CodecE
 
 /// Exercise package admission and the root layer reader.
 pub fn package(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<(), CodecError> {
-    let mut source = crate::usdz::source::source(ctx, root)?;
-    crate::usdz::source::parse(ctx, &mut source).map(|_| ())
+    let mut source = crate::usdz::source::source(ctx, root, None)?;
+    crate::usdz::source::parse(ctx, &mut source, None).map(|_| ())
 }

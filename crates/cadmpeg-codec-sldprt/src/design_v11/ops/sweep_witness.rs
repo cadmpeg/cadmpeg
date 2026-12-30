@@ -10,89 +10,49 @@
 //! of the three.
 
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::Reader;
 use crate::records;
+use crate::resolved_features::helix::{axial_sweep, pole_lines};
 
-/// How far the ratio of the distances, the angle in radians and the distance
-/// along the axis in millimetres of two lines can change along the path.
-const EPS_LINE_PAIR: f64 = 1.0e-4;
-/// How far the ratio of the distances of two lines from the axis has to lie
-/// from one, so that the pair tells the laws apart.
+const EPS_PAIR_LENGTH_MM: f64 = 1.0e-4;
+const EPS_PAIR_ANGLE_RAD: f64 = 1.0e-4;
+const MIN_APART_LENGTH_MM: f64 = 1.0e-2;
+const MIN_APART_ANGLE_RAD: f64 = 1.0e-2;
 const MIN_LINE_RATIO: f64 = 1.0e-2;
-/// The share of its rise by which the rise of a line can differ from that of
-/// the helix over the same turn.
 const EPS_LEAD_SHARE: f64 = 1.0e-2;
-/// The least turn about the axis, in radians, of a line that runs along the
-/// path.
 const MIN_LINE_TURN: f64 = 0.1;
 
-/// Whether the solid shows that the section of the sweep follows the helix of
-/// `path`: every NURBS face that the sweep made keeps its two border lines
-/// together about the axis, and one of them tells the laws apart.
-pub(super) fn follows_helix(reader: &Reader<'_>, path: &records::Feature) -> bool {
+pub(super) fn follows_helix(reader: &Reader<'_>, path: &records::Feature) -> Option<bool> {
     let context = reader.context;
-    let Some(fit) = context.read.objects.helix_fits.get(&path.id) else {
-        return false;
-    };
-    let Some(source) = reader.record.source_value() else {
-        return false;
-    };
-    let mut told = false;
-    for identity in context.names.identities() {
-        if identity.values.get(1) != Some(&source) {
-            continue;
-        }
-        let surface = context
-            .faces
-            .iter()
-            .find(|face| face.id == identity.target)
-            .and_then(|face| context.surfaces.iter().find(|row| row.id == face.surface));
-        let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) =
-            surface.and_then(|surface| surface.geometry.solved())
-        else {
-            continue;
-        };
+    let fit = context.read.objects.helix_fits.get(&path.id)?;
+    let source = reader.record.source_value()?;
+    let (mut told, mut unread) = (false, false);
+    for nurbs in context.nurbs_of(source) {
         let axis = (fit.origin, fit.axis);
-        let lines = borders(nurbs, axis, fit.pitch.get());
-        match lines.and_then(|lines| pair(&lines, axis)) {
+        let lines = lines_along(nurbs, axis, fit.pitch.get());
+        match lines.and_then(|lines| together(&lines, axis)) {
             Some(Pair::Together { telling }) => told |= telling,
-            Some(Pair::Apart) | None => return false,
+            Some(Pair::Apart) => return Some(false),
+            None => unread = true,
         }
     }
-    told
+    (told && !unread).then_some(true)
 }
 
-/// The first and the last pole line of `surface` in the direction that runs
-/// along the helix of `pitch` about `axis`: the one direction whose two lines
-/// rise with their turn as the helix does.
-fn borders(
+fn lines_along(
     surface: &NurbsSurface,
-    axis: (Point3, Vector3),
+    (origin, axis): (Point3, Vector3),
     pitch: f64,
-) -> Option<[Vec<Point3>; 2]> {
+) -> Option<Vec<Vec<Point3>>> {
+    let axis = UnitVector3::normalized(axis)?;
     let [u, v] = [true, false].map(|along_v| {
-        let (u, v) = (surface.u_count(), surface.v_count());
-        let (across, along) = if along_v { (u, v) } else { (v, u) };
-        let line = |at: usize| {
-            (0..along)
-                .map(|step| {
-                    let pole = if along_v {
-                        surface.pole(at, step)
-                    } else {
-                        surface.pole(step, at)
-                    };
-                    pole.map(FinitePoint3::get)
-                })
-                .collect::<Option<Vec<_>>>()
-        };
-        let lines = [line(0)?, line(across.checked_sub(1)?)?];
+        let lines = pole_lines(surface, along_v)?;
         lines
             .iter()
-            .all(|line| runs_along(line, axis, pitch))
+            .all(|line| runs_along(line, (origin, axis), pitch))
             .then_some(lines)
     });
     match (u, v) {
@@ -101,84 +61,74 @@ fn borders(
     }
 }
 
-/// The part of `point` across `axis`, and its height along it.
-fn split(point: &Point3, (origin, axis): (Point3, Vector3)) -> (Vector3, f64) {
-    let length = axis.norm();
-    let along = Vector3::new(axis.x / length, axis.y / length, axis.z / length);
-    let from = point.vector_from(origin);
-    let height = from.dot(along);
-    let radial = Vector3::new(
-        from.x - along.x * height,
-        from.y - along.y * height,
-        from.z - along.z * height,
-    );
-    (radial, height)
-}
-
-/// The angle about `axis` from `from` to `to`, two vectors across it.
-fn turn(from: Vector3, to: Vector3, axis: Vector3) -> f64 {
-    let sine = axis.dot(from.cross(to)) / axis.norm();
-    sine.atan2(from.dot(to))
-}
-
-/// Whether the pole line `line` turns about `axis` and rises along it as a
-/// helix of `pitch` does.
-fn runs_along(line: &[Point3], axis: (Point3, Vector3), pitch: f64) -> bool {
-    let [first, .., last] = line else {
+fn runs_along(line: &[Point3], (origin, axis): (Point3, UnitVector3), pitch: f64) -> bool {
+    let Some((turned, rise)) = axial_sweep(line, origin, axis, std::f64::consts::FRAC_PI_2) else {
         return false;
     };
-    let turned = line
-        .windows(2)
-        .map(|poles| {
-            let [from, to] = [0, 1].map(|at| split(&poles[at], axis).0);
-            turn(from, to, axis.1)
-        })
-        .sum::<f64>()
-        .abs();
-    let rise = (split(last, axis).1 - split(first, axis).1).abs();
+    let (turned, rise) = (turned.abs(), rise.abs());
     let lead = pitch.abs() * turned / std::f64::consts::TAU;
     turned >= MIN_LINE_TURN && (rise - lead).abs() <= EPS_LEAD_SHARE * lead
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Pair {
-    /// The lines keep together about the axis. `telling` holds where they lie
-    /// at two distances from it.
-    Together {
-        telling: bool,
-    },
+    Together { telling: bool },
     Apart,
 }
 
-/// How the two `lines` lie to each other about `axis`. `None` where they have
-/// unequal numbers of poles or meet the axis.
-fn pair(lines: &[Vec<Point3>; 2], axis: (Point3, Vector3)) -> Option<Pair> {
-    let [first, second] = lines;
+fn together(lines: &[Vec<Point3>], (origin, axis): (Point3, Vector3)) -> Option<Pair> {
+    let axis = UnitVector3::normalized(axis)?;
+    let (first, others) = lines.split_first()?;
+    let (mut told, mut unread) = (false, others.is_empty());
+    for other in others {
+        match pair([first, other], (origin, axis)) {
+            Some(Pair::Together { telling }) => told |= telling,
+            Some(Pair::Apart) => return Some(Pair::Apart),
+            None => unread = true,
+        }
+    }
+    (!unread).then_some(Pair::Together { telling: told })
+}
+
+fn pair([first, second]: [&[Point3]; 2], (origin, axis): (Point3, UnitVector3)) -> Option<Pair> {
     if first.len() != second.len() {
         return None;
     }
     let relation = |(one, other): (&Point3, &Point3)| {
-        let ((from, low), (to, high)) = (split(one, axis), split(other, axis));
+        let from_vec = one.vector_from(origin);
+        let to_vec = other.vector_from(origin);
+        let (low, high) = (from_vec.dot(*axis.as_raw()), to_vec.dot(*axis.as_raw()));
+        let (from, to) = (
+            axis.perpendicular_part(from_vec),
+            axis.perpendicular_part(to_vec),
+        );
         let (near, far) = (from.norm(), to.norm());
-        if near <= EPS_LINE_PAIR || far <= EPS_LINE_PAIR {
+        if ![near, far]
+            .iter()
+            .all(|radius| radius.is_finite() && *radius > EPS_PAIR_LENGTH_MM)
+        {
             return None;
         }
-        Some([far / near, turn(from, to, axis.1), high - low])
+        let angle = axis.as_raw().dot(from.cross(to)).atan2(from.dot(to));
+        angle.is_finite().then_some([near, far, angle, high - low])
     };
     let mut relations = first.iter().zip(second).map(relation);
-    let start = relations.next()??;
+    let [at_near, at_far, at_angle, at_height] = relations.next()??;
+    let (mut moved, mut turned) = (0.0_f64, 0.0_f64);
     for next in relations {
-        let next = next?;
-        let changed = start
-            .iter()
-            .zip(next)
-            .any(|(start, next)| (start - next).abs() > EPS_LINE_PAIR);
-        if changed {
-            return Some(Pair::Apart);
-        }
+        let [near, far, angle, height] = next?;
+        let turn = (angle - at_angle).abs();
+        turned = turned.max(turn.min(std::f64::consts::TAU - turn));
+        moved = moved
+            .max((far * at_near - at_far * near).abs() / at_near.max(at_far))
+            .max((height - at_height).abs());
     }
-    Some(Pair::Together {
-        telling: (start[0] - 1.0).abs() >= MIN_LINE_RATIO,
+    if moved >= MIN_APART_LENGTH_MM || turned >= MIN_APART_ANGLE_RAD {
+        return Some(Pair::Apart);
+    }
+    let kept = moved <= EPS_PAIR_LENGTH_MM && turned <= EPS_PAIR_ANGLE_RAD;
+    kept.then_some(Pair::Together {
+        telling: (at_far / at_near - 1.0).abs() >= MIN_LINE_RATIO,
     })
 }
 
@@ -188,10 +138,8 @@ mod tests {
 
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 
-    use super::{borders, pair, Pair};
+    use super::{lines_along, together, Pair};
 
-    /// The line on which a point at `radius` and `lift` from a helix of radius 4 moves, where the
-    /// section turns `turn` times as fast as the path.
     fn line(radius: f64, lift: f64, turn: f64) -> Vec<Point3> {
         (0_u8..40)
             .map(|step| {
@@ -209,25 +157,44 @@ mod tests {
 
     fn lines(second: Vec<Point3>) -> Option<Pair> {
         let axis = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 2.0));
-        pair(&[line(4.0, 0.0, 1.0), second], axis)
-    }
-
-    #[test]
-    fn a_section_that_follows_the_helix_keeps_its_lines_together() {
-        let together = |telling| Some(Pair::Together { telling });
-        assert_eq!(lines(line(5.0, 0.3, 1.0)), together(true));
-        // Two lines at one distance from the axis keep together under each law.
-        assert_eq!(lines(line(4.0, 0.3, 1.0)), together(false));
+        together(&[line(4.0, 0.0, 1.0), second], axis)
     }
 
     #[test]
     fn a_section_of_fixed_orientation_or_with_a_twist_does_not() {
         assert_eq!(lines(line(5.0, 0.3, 0.0)), Some(Pair::Apart));
         assert_eq!(lines(line(5.0, 0.3, 1.1)), Some(Pair::Apart));
+        assert_eq!(lines(line(5.0, 0.3, 1.000_2)), None);
     }
 
-    /// The degree-1 surface that `across` lines of `poles` poles along the path span, with the
-    /// path along u where `along_u` holds, else along v.
+    #[test]
+    fn the_scale_of_the_section_does_not_set_the_tolerance_of_its_ratio() {
+        let helix = |radius: f64, noise: f64| {
+            (0_u8..40)
+                .map(|step| {
+                    let angle = f64::from(step) * 0.3;
+                    let radius = radius + if step % 2 == 0 { noise } else { -noise };
+                    Point3::new(radius * angle.cos(), radius * angle.sin(), 0.2 * angle)
+                })
+                .collect::<Vec<_>>()
+        };
+        let axis = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+        assert_eq!(
+            together(&[helix(0.01, 1.0e-6), helix(100.0, 0.0)], axis),
+            Some(Pair::Together { telling: true })
+        );
+    }
+
+    #[test]
+    fn a_line_between_the_borders_tells_the_laws_apart() {
+        let axis = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 2.0));
+        let closed = |inner| together(&[line(4.0, 0.0, 1.0), inner, line(4.0, 0.0, 1.0)], axis);
+        let shown = Some(Pair::Together { telling: true });
+        assert_eq!(closed(line(5.0, 0.3, 1.0)), shown);
+        assert_eq!(closed(line(-5.0, 0.3, 1.0)), shown);
+        assert_eq!(closed(line(5.0, 0.3, 0.0)), Some(Pair::Apart));
+    }
+
     fn swept(poles: usize, across: usize, along_u: bool) -> NurbsSurface {
         let rows = (0..across)
             .map(|at| {
@@ -258,23 +225,65 @@ mod tests {
             .expect("a surface")
     }
 
-    /// The direction along the path is found by its turn and rise, whichever direction holds more
-    /// poles.
     #[test]
     fn the_border_lines_run_along_the_path() {
         let axis = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
         let pitch = 0.2 * std::f64::consts::TAU;
         for along_u in [true, false] {
             for (poles, across) in [(30, 3), (6, 12)] {
-                let lines = borders(&swept(poles, across, along_u), axis, pitch).expect("lines");
+                let lines =
+                    lines_along(&swept(poles, across, along_u), axis, pitch).expect("lines");
                 assert_eq!(lines[0], line(4.0, 0.0, 1.0)[..poles]);
-                assert_eq!(pair(&lines, axis), Some(Pair::Together { telling: true }));
-                // A helix of another pitch does not run along either direction.
                 assert_eq!(
-                    borders(&swept(poles, across, along_u), axis, 3.0 * pitch),
+                    together(&lines, axis),
+                    Some(Pair::Together { telling: true })
+                );
+                assert_eq!(
+                    lines_along(&swept(poles, across, along_u), axis, 3.0 * pitch),
                     None
                 );
             }
         }
+    }
+
+    #[test]
+    fn zero_axis_and_aliased_pole_rows_are_rejected() {
+        let zero_axis = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 0.0));
+        let row_a = line(4.0, 0.0, 1.0);
+        let row_b = line(5.0, 0.3, 1.0);
+        assert_eq!(together(&[row_a, row_b], zero_axis), None);
+
+        // Coarse pole row jumping 1.2 * PI per step aliases in atan2 to -0.8 * PI.
+        let axis = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+        let step_angle = 1.2 * std::f64::consts::PI;
+        let wrapped_step = 0.8 * std::f64::consts::PI;
+        let aliased_pitch = std::f64::consts::TAU / wrapped_step;
+        let rows: Vec<Vec<Point3>> = (0..3_usize)
+            .map(|at| {
+                let r = 4.0 + f64::from(u32::try_from(at).unwrap());
+                (0..6_usize)
+                    .map(|k| {
+                        let k = f64::from(u32::try_from(k).unwrap());
+                        let angle = k * step_angle;
+                        Point3::new(r * angle.cos(), r * angle.sin(), k)
+                    })
+                    .collect()
+            })
+            .collect();
+        let make_axis = |count: usize| {
+            let inner = (0..count)
+                .map(|knot| cadmpeg_core::convert::f64_from_index(knot).expect("a small index"));
+            let last = cadmpeg_core::convert::f64_from_index(count - 1).expect("a small index");
+            let knots: Vec<f64> = std::iter::once(0.0).chain(inner).chain([last]).collect();
+            NurbsSurfaceAxis::new(1, knots, false)
+        };
+        let coarse = NurbsSurface::from_lanes(
+            make_axis(3),
+            make_axis(6),
+            NurbsSurfaceLanes::new(rows, None),
+            false,
+        )
+        .expect("a surface");
+        assert_eq!(lines_along(&coarse, axis, aliased_pitch), None);
     }
 }

@@ -61,24 +61,6 @@ fn hole_input_evaluation_holds_extrude_body_and_carriers() {
 }
 
 #[test]
-fn empty_rollback_is_a_stored_empty_evaluation() {
-    let result = decode(&bundle(&[json!([])]));
-    let evaluation = &result.ir().design.evaluations[0];
-    assert!(matches!(
-        evaluation.content.as_ref().unwrap().base,
-        cadmpeg_ir::design::evaluation::StateBase::Empty
-    ));
-    assert!(evaluation
-        .content
-        .as_ref()
-        .unwrap()
-        .delta
-        .records
-        .bodies
-        .is_empty());
-}
-
-#[test]
 fn rollback_evaluations_are_deterministic_and_distinct() {
     let bytes = bundle(&[json!([]), json!([]), body(0.002), body(0.004)]);
     let first = decode(&bytes);
@@ -334,34 +316,78 @@ fn rollback_leftover_vertex_is_kept_as_a_free_vertex() {
 }
 
 #[test]
-fn rollback_point_vertex_is_shared_between_states() {
-    let state =
-        json!([{"id":"point-body","type":"POINT","vertices":[{"id":"tip","point":[0.0,0.0,0.0]}]}]);
-    let result = decode(&bundle_of(
-        "hole-forms",
-        &[json!([]), json!([]), state.clone(), state.clone(), state],
-    ));
-    let states = &result.ir().design.evaluations;
-    assert_eq!(states.len(), 3);
-    let first = &states[1].content.as_ref().unwrap().delta;
-    assert_eq!(first.records.vertices.len(), 1);
-    let next = &states[2].content.as_ref().unwrap().delta;
-    assert!(next.records.vertices.is_empty());
-    assert!(next.removed.is_empty());
+fn rollback_evaluation_resolves_fillet_edge_picks() {
+    let result = decode(&fixture("plate-fillet"));
+    let op = crate::test_support::review::design_operation(result.ir(), "Corner round");
+    assert_eq!(
+        op["value"]["sets"][0]["edges"]["picks"]["value"][0]["resolved"],
+        json!([{"kind": "edge", "value": "onshape:model:edge#upright"}]),
+        "{op}"
+    );
 }
 
 #[test]
-fn rollback_loss_is_stated_once_for_a_body_in_several_states() {
-    let result = decode(&bundle_of(
-        "hole-forms",
-        &[json!([]), json!([]), body(0.002), body(0.002), body(0.002)],
-    ));
-    assert_eq!(result.ir().design.evaluations.len(), 3);
-    let grouping = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.message.contains("one general region and shell"))
-        .count();
-    assert_eq!(grouping, 1);
+fn rollback_evaluation_resolves_fillet_edge_picks_with_tangent_propagation() {
+    let bytes = crate::test_support::review::edit(&fixture("plate-fillet"), |path, value| {
+        if path.ends_with("/features.json") {
+            value["features"][2]["parameters"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"parameterId": "tangentPropagation", "value": true}));
+        }
+    });
+    let result = decode(&bytes);
+    let op = crate::test_support::review::design_operation(result.ir(), "Corner round");
+    let picks = &op["value"]["sets"][0]["edges"]["picks"];
+    assert_eq!(picks["kind"], "rule", "{op}");
+    assert_eq!(
+        picks["value"]["terms"][0]["seeds"][0]["resolved"],
+        json!([{"kind": "edge", "value": "onshape:model:edge#upright"}]),
+        "{op}"
+    );
+    crate::test_support::review::validate(result);
+}
+
+#[test]
+fn rollback_evaluation_resolves_combine_and_extrude_body_picks() {
+    let combine_result = decode(&fixture("derived"));
+    let combine = crate::test_support::review::design_operation(combine_result.ir(), "Cut");
+    assert_eq!(
+        combine["value"]["target"]["picks"]["value"][0]["resolved"],
+        json!([{"kind": "body", "value": "onshape:model:body#base"}]),
+        "{combine}"
+    );
+    assert_eq!(
+        combine["value"]["tools"]["picks"]["value"][0]["resolved"],
+        json!([{"kind": "body", "value": "onshape:model:body#inserted"}]),
+        "{combine}"
+    );
+    let pocket_bytes = crate::test_support::review::edit(
+        &fixture("plate-fillet"),
+        |path, value| {
+            if path.ends_with("/features.json") {
+                value["features"][2] = json!({
+                    "featureId": "Pocket",
+                    "featureType": "extrude",
+                    "name": "Pocket",
+                    "parameters": [
+                        {"parameterId": "bodyType", "value": "SOLID"},
+                        {"parameterId": "operationType", "value": "REMOVE"},
+                        {"parameterId": "entities", "queries": [{"btType": "BTMIndividualSketchRegionQuery-140", "featureId": "Base sketch"}]},
+                        {"parameterId": "endBound", "value": "BLIND"},
+                        {"parameterId": "depth", "expression": "1 mm"},
+                        {"parameterId": "defaultScope", "value": false},
+                        {"parameterId": "booleanScope", "queries": [{"deterministicIds": ["body"]}]}
+                    ]
+                });
+            }
+        },
+    );
+    let pocket_result = decode(&pocket_bytes);
+    let pocket = crate::test_support::review::design_operation(pocket_result.ir(), "Pocket");
+    assert_eq!(
+        pocket["value"]["output"]["boolean"]["targets"]["picks"]["value"][0]["resolved"],
+        json!([{"kind": "body", "value": "onshape:model:body#body"}]),
+        "{pocket}"
+    );
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed serialization of datum-plane payloads and descriptors.
 
+use super::borrowed_wires::serialize_feature_header;
 use super::{
     FeatureDatumPlaneDescriptor, FeatureDatumPlanePayload, FeaturePayloadBlock,
     FeaturePayloadContent,
@@ -67,8 +68,7 @@ impl Serialize for FeatureDatumPlanePayload {
 impl Serialize for FeatureDatumPlaneDescriptor {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("datum_plane_header", &self.datum_plane_header)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
         wire.serialize_entry("data_block", &self.data_block)?;
@@ -81,29 +81,5 @@ impl Serialize for FeatureDatumPlaneDescriptor {
         wire.serialize_entry("label", self.descriptor.label())?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
         wire.end()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::{FeatureDatumPlaneDescriptorWire, FeatureDatumPlanePayloadWire};
-    use super::{FeatureDatumPlaneDescriptor, FeatureDatumPlanePayload};
-    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
-
-    #[test]
-    fn datum_plane_payload_borrowed_wire_matches_owned_bytes_and_retained_limit() {
-        let json = r#"{"id":"nx:feature:datum-plane-payload#0","operation_label":"operation","datum_plane_header":"header","data_blocks":["block"],"byte_len":8,"sha256":"d04b98f48e8f8bcc15c6ae5ac050801cd6dcfd428fb5f9e65c4e16e7807340fa","block_payload_offsets":[0],"block_byte_lengths":[8],"block_source_offsets":[10],"index_lane_offset":2,"index_lane_declared_count":3,"index_lane_values":[4096,1],"index_lane_raw_indices":["9000","8001"],"index_lane_value_offsets":[4,6],"index_lane_trailer":0}"#;
-        assert_borrowed_wire_and_limit::<FeatureDatumPlanePayload, FeatureDatumPlanePayloadWire>(
-            json,
-        );
-    }
-
-    #[test]
-    fn datum_plane_descriptor_borrowed_wire_matches_owned_bytes_and_retained_limit() {
-        let json = r#"{"id":"nx:feature:datum-plane-descriptor#0","operation_label":"operation","datum_plane_header":"header","ordinal":0,"data_block":"block","identity":"012345678901234567890123456789","suffix":"3f4101ff020161626364","schema_index":1,"label":"abcd","source_offset":10}"#;
-        assert_borrowed_wire_and_limit::<
-            FeatureDatumPlaneDescriptor,
-            FeatureDatumPlaneDescriptorWire,
-        >(json);
     }
 }

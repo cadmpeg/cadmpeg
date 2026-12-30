@@ -4,12 +4,12 @@
 use super::SourceSequences;
 use crate::directory::{DirectoryEntry, Subordinate};
 use cadmpeg_ir::{ids::ShellId, topology::ShellMember, CadIr};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn retain_independent(
     ir: &mut CadIr,
     shell_id: &ShellId,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     sequences: &mut SourceSequences,
 ) {
     let Some(shell_index) = ir
@@ -22,8 +22,6 @@ pub(super) fn retain_independent(
     };
     let mut removed_edges = HashSet::new();
 
-    // Only the shell's wire edges are looked up, so only they are indexed.
-    // Every set here answers membership only, so each hashes its ids.
     let wire = ir.geometry.shells[shell_index]
         .wire_edges()
         .collect::<HashSet<_>>();
@@ -45,7 +43,7 @@ pub(super) fn retain_independent(
     for curve in &mut ir.geometry.curves {
         if let Some(range) = source_ranges.get(&curve.id) {
             curve.parameter_range =
-                cadmpeg_ir::topology::IncreasingParameterInterval::from_finite_endpoints(*range);
+                cadmpeg_ir::scalar::IncreasingParameterInterval::from_finite_endpoints(*range);
         }
     }
     drop(source_ranges);
@@ -55,7 +53,7 @@ pub(super) fn retain_independent(
             .and_then(|edge| edge.curve())
             .and_then(|curve| sequences.curve(curve))
             .filter(|sequence| !sequences.is_consumed_dependency(*sequence))
-            .and_then(|sequence| entries.get(&sequence))
+            .and_then(|sequence| entries.get(sequence))
             .is_some_and(|entry| {
                 !matches!(
                     entry.status.subordinate(),
@@ -79,12 +77,7 @@ pub(super) fn retain_independent(
             .is_none()
     {
         let region = ir.geometry.shells[shell_index].region.clone();
-        let body = ir
-            .geometry
-            .regions
-            .iter()
-            .find(|candidate| candidate.id == region)
-            .map(|region| region.body.clone());
+        let body = ir.geometry.body_owners().of_shell(shell_id).cloned();
         ir.geometry.shells.remove(shell_index);
         ir.geometry
             .regions
@@ -97,8 +90,6 @@ pub(super) fn retain_independent(
             |member| !matches!(member, ShellMember::WireEdge { id } if removed_edges.contains(id)),
         );
     }
-    // Each set below is asked only about the ids removed so far, so it holds
-    // only those.
     let mut used_edges = HashSet::new();
     for coedge in &ir.geometry.coedges {
         if removed_edges.contains(&coedge.edge) {
@@ -158,7 +149,7 @@ pub(super) fn retain_independent(
             || used_points.contains(&point.id)
             || sequences
                 .point(&point.id)
-                .and_then(|sequence| entries.get(&sequence))
+                .and_then(|sequence| entries.get(sequence))
                 .is_some_and(|entry| entry.entity_type == 116)
     });
     let mut live_points = HashSet::new();

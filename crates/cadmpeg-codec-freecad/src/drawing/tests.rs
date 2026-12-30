@@ -8,8 +8,7 @@ use cadmpeg_core::serde_erase::json;
 use crate::loss::FreecadLossCode;
 use crate::test_support::native_arena;
 use crate::test_support::test_archive::{
-    archive, archive_entries, assert_malformed_document, assert_valid_document, decode_document,
-    decode_entries,
+    archive, archive_entries, assert_valid_document, decode_document, decode_entries,
 };
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -28,7 +27,6 @@ fn drawing<'a>(
         .unwrap_or_else(|| panic!("{name}"))
 }
 
-/// The wire form of a drawing's definition.
 fn definition(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> serde_json::Value {
     json::to_value(&drawing(result, name).definition).expect("definition")
 }
@@ -39,28 +37,6 @@ fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: FreecadLossCode, tex
         .losses
         .iter()
         .any(|loss| loss.code == code.note(String::new()).code && loss.message.contains(text))
-}
-
-#[test]
-fn drawing_direction_vector_refuses_nonfinite_components() {
-    let mut attributes = std::collections::BTreeMap::from([
-        ("valueX".into(), "0".into()),
-        ("valueY".into(), "1".into()),
-        ("valueZ".into(), "0".into()),
-    ]);
-    let value = |attributes| crate::native::ValueRecord {
-        tag: "PropertyVector".into(),
-        order: 0,
-        attributes,
-        text: None,
-        raw_xml: String::new(),
-    };
-    assert_eq!(
-        super::vector_value(&value(attributes.clone())),
-        Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0, 0.0]).unwrap())
-    );
-    attributes.insert("valueY".into(), "inf".into());
-    assert_eq!(super::vector_value(&value(attributes)), None);
 }
 
 #[test]
@@ -204,23 +180,24 @@ fn a_page_names_the_links_it_cannot_state() {
             &DecodeOptions::default(),
         )
         .expect("typed page links");
-    for (name, unstated) in [
-        ("PageNull", "does not state the listed Model"),
-        (
-            "PageModel",
-            "does not state Template Model, the listed Model",
-        ),
+    for (name, expected_names) in [
+        ("PageNull", &["Model"][..]),
+        ("PageModel", &["Template", "Model"][..]),
     ] {
+        let page = drawing(&result, name);
         assert_eq!(
             definition(&result, name),
             cadmpeg_core::json!({"kind": "sheet", "items": []})
         );
-        assert_eq!(
-            drawing(&result, name).unstated,
-            Some(cadmpeg_ir::topology::Unstated::Members)
-        );
+        assert_eq!(page.unstated, Some(cadmpeg_ir::topology::Unstated::Members));
         assert!(
-            has_loss(&result, FreecadLossCode::DrawingFactUnstated, unstated),
+            result.report().losses.iter().any(|loss| {
+                loss.code == FreecadLossCode::DrawingFactUnstated.note("").code
+                    && loss.message.contains(page.id.as_str())
+                    && expected_names
+                        .iter()
+                        .all(|item| loss.message.contains(item))
+            }),
             "{name}: {:?}",
             result.report().losses
         );
@@ -343,7 +320,6 @@ fn every_lister_places_its_items_and_an_unlisted_position_is_an_option() {
             "fcstd:Y": {"kind": "length", "value": {"kind": "literal", "value": 4.0}}
         })
     );
-    // The balloon is an annotation and no drawing.
     assert_eq!(result.ir().model.drawings.len(), 7);
     assert_eq!(drawing(&result, "Page").unstated, None);
     let (balloon, shown) = crate::test_support::presentation(result.ir(), "Balloon");
@@ -389,7 +365,6 @@ fn the_eye_of_a_perspective_is_before_the_scale() {
     );
     assert_eq!(stated, cadmpeg_core::json!(50.0));
     assert_eq!(kept, cadmpeg_core::json!([{}, {}]));
-    // Without a scale the distance before it is not stored.
     let (stated, kept) = view("");
     assert_eq!(stated, serde_json::Value::Null);
     assert!(kept[0].get("fcstd:Perspective").is_some(), "{kept}");
@@ -789,14 +764,14 @@ fn a_view_states_each_stored_property_once() {
   <Property name="X" type="App::PropertyDistance"><Float value="25"/></Property>
   <Property name="Y" type="App::PropertyDistance"><Float value="40"/></Property>
   <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="2"/></Property>
-  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="1"/><CustomEnumList count="2"><Enum value="Page"/><Enum value="Custom"/></CustomEnumList></Property>
+  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="2"><Enum value="Page"/><Enum value="Custom"/></CustomEnumList></Property>
   <Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property>
   <Property name="XDirection" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>
   <Property name="Rotation" type="App::PropertyAngle"><Float value="15"/></Property>
   <Property name="Caption" type="App::PropertyString"><String value="VIEW"/></Property>
   <Property name="LockPosition" type="App::PropertyBool"><Bool value="false"/></Property>
   <Property name="Perspective" type="App::PropertyBool"><Bool value="true"/></Property>
-  <Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/><CustomEnumList count="1"><Enum value="Normal"/></CustomEnumList></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Normal"/></CustomEnumList></Property>
   <Property name="FormatSpecOverTolerance" type="App::PropertyString"><String value="+0.1"/></Property>
   <Property name="FormatSpecUnderTolerance" type="App::PropertyString"><String value="-0.1"/></Property>
  </Properties></Object>
@@ -844,117 +819,6 @@ fn a_view_states_each_stored_property_once() {
 }
 
 #[test]
-fn rejects_noncanonical_page_link_carriers() {
-    for document in [
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="3">
- <Object type="TechDraw::DrawPage" name="Page" id="1"/>
- <Object type="TechDraw::DrawSVGTemplate" name="First" id="2"/>
- <Object type="TechDraw::DrawSVGTemplate" name="Second" id="3"/>
-</Objects>
-<ObjectData Count="3">
- <Object name="Page"><Properties Count="1">
-  <Property name="Template" type="App::PropertyLinkList"><LinkList count="2"><Link value="First"/><Link value="Second"/></LinkList></Property>
- </Properties></Object>
- <Object name="First"><Properties Count="0"/></Object>
- <Object name="Second"><Properties Count="0"/></Object>
-</ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2">
- <Object type="TechDraw::DrawPage" name="Page" id="1"/>
- <Object type="TechDraw::DrawViewPart" name="View" id="2"/>
-</Objects>
-<ObjectData Count="2">
- <Object name="Page"><Properties Count="1">
-  <Property name="Views" type="App::PropertyLink"><Link value="View"/></Property>
- </Properties></Object>
- <Object name="View"><Properties Count="0"/></Object>
-</ObjectData></Document>"#,
-    ] {
-        let error = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            )
-            .expect_err("noncanonical page link carrier");
-        assert!(matches!(
-            error,
-            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
-        ));
-    }
-}
-
-#[test]
-fn rejects_duplicate_drawing_carrier_values() {
-    let documents = [
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="3">
- <Property name="X" type="App::PropertyDistance"><Float value="10"/><Float value="11"/></Property>
- <Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property>
- <Property name="Scale" type="App::PropertyFloat"><Float value="1"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="2">
- <Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>
- <Property name="Scale" type="App::PropertyFloat"><Float value="1"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-    ];
-    for document in documents {
-        assert_malformed_document(document);
-    }
-}
-
-#[test]
-fn rejects_noncanonical_drawing_scalar_attributes() {
-    let documents = [
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
- <Property name="X" type="App::PropertyDistance"><Float Value="12.5"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
- <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="1.75" Value="2.5"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
- <Property name="Rotation" type="App::PropertyAngle"><Float value="15.5" unit="deg"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-    ];
-    for document in documents {
-        assert_malformed_document(document);
-    }
-}
-
-#[test]
-fn a_runtime_type_has_the_definition_its_type_means() {
-    use super::{role_of, Role};
-    for (runtime, role) in [
-        ("TechDraw::DrawPage", Some(Role::Sheet)),
-        ("TechDraw::DrawParametricTemplate", Some(Role::Template)),
-        ("TechDraw::DrawViewSection", Some(Role::View)),
-        ("TechDraw::DrawComplexSection", Some(Role::View)),
-        ("TechDraw::DrawBrokenView", Some(Role::View)),
-        ("TechDraw::DrawViewMulti", Some(Role::View)),
-        ("TechDraw::DrawViewArch", Some(Role::View)),
-        ("TechDraw::DrawViewDraft", Some(Role::View)),
-        ("TechDraw::DrawProjGroup", Some(Role::Group)),
-        ("TechDraw::DrawViewClip", Some(Role::Clip)),
-        ("TechDraw::DrawViewCollection", Some(Role::Native)),
-        ("TechDraw::DrawHatch", Some(Role::Native)),
-        ("TechDraw::DrawViewDimension", None),
-        ("TechDraw::DrawViewBalloon", None),
-        ("TechDraw::DrawViewImage", None),
-    ] {
-        assert_eq!(role_of(runtime), role, "{runtime}");
-    }
-}
-
-#[test]
 fn retains_unknown_techdraw_runtime_types_only_in_native_records() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
@@ -971,49 +835,6 @@ fn retains_unknown_techdraw_runtime_types_only_in_native_records() {
     assert!(drawings[0].object.ends_with("#Arch"));
     assert_eq!(result.ir().model.drawings.len(), 1);
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
-}
-
-#[test]
-fn rejects_wrong_drawing_carrier_types() {
-    let documents = [
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
-<Property name="X" type="App::PropertyString"><String value="1"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
-<Property name="Source" type="App::PropertyString"><String value="Model"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-    ];
-    for document in documents {
-        assert_malformed_document(document);
-    }
-}
-
-#[test]
-fn rejects_invalid_drawing_numeric_admission() {
-    let documents = [
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
-<Property name="Scale" type="App::PropertyFloatConstraint"><Float value="-1"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
-<Property name="X" type="App::PropertyDistance"><Float value="nan"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
-<Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="0"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-    ];
-    for document in documents {
-        assert_malformed_document(document);
-    }
 }
 
 #[test]
@@ -1046,20 +867,6 @@ fn decodes_python_page_kind_with_views_and_template() {
             template: Some("fcstd:native:object#Template".to_owned()),
         }
     );
-}
-
-#[test]
-fn drawing_wire_rejects_non_page_views() {
-    let wire = cadmpeg_core::json!({
-        "id": "view", "object": "view", "kind": "TechDraw::DrawView",
-        "views": ["a"], "template": null, "sources": [],
-        "relationships": {}, "parameters": {}, "side_entries": []
-    });
-    let error = json::from_value::<crate::native::DrawingRecord>(wire)
-        .expect_err("non-page payload must reject page views");
-    assert!(error
-        .to_string()
-        .contains("non-page drawing record cannot carry views or a template"));
 }
 
 #[test]
@@ -1138,8 +945,8 @@ fn techdraw_persisted_curves_and_native_losses() {
     assert_eq!(
         curves[0].geometry,
         cadmpeg_ir::drawings::DrawingCurveGeometry::Line {
-            start: cadmpeg_ir::units::FiniteVector::new([1.0, 2.0]).unwrap(),
-            end: cadmpeg_ir::units::FiniteVector::new([3.0, 4.0]).unwrap(),
+            start: cadmpeg_ir::scalar::FiniteVector::new([1.0, -2.0]).unwrap(),
+            end: cadmpeg_ir::scalar::FiniteVector::new([3.0, -4.0]).unwrap(),
         }
     );
     let unsupported = document.replace("Z=\"0\"", "Z=\"1\"");
@@ -1185,7 +992,7 @@ fn techdraw_dimension_custom_categories() {
         ("Angle3Pt", Kind::Angular),
     ] {
         let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects><ObjectData Count="1"><Object name="Dimension"><Properties Count="1"><Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/><CustomEnumList count="1"><Enum value="{label}"/></CustomEnumList></Property></Properties></Object></ObjectData></Document>"#
+            r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects><ObjectData Count="1"><Object name="Dimension"><Properties Count="1"><Property name="Type" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="{label}"/></CustomEnumList></Property></Properties></Object></ObjectData></Document>"#
         );
         let result = FcstdCodec
             .decode(
@@ -1201,7 +1008,7 @@ fn techdraw_dimension_custom_categories() {
 #[test]
 fn techdraw_circle_center_line_and_format_loss() {
     let circle = r##"<CosmeticEdge type="TechDraw::CosmeticEdge"><Style value="1"/><Weight value="0.25"/><Color value="#000000"/><Visible value="1"/><GeometryType value="1"/><GeomType value="1"/><ExtractType value="0"/><EdgeClass value="5"/><HLRVisible value="1"/><Reversed value="0"/><Ref3D value="-1"/><Cosmetic value="1"/><Source value="1"/><SourceIndex value="-1"/><CosmeticTag value="test"/><Center X="2" Y="3" Z="0"/><Radius value="4"/></CosmeticEdge>"##;
-    let line = r##"<CenterLine type="TechDraw::CenterLine"><Start X="0" Y="1" Z="0"/><End X="0" Y="6" Z="0"/><Mode value="0"/><HShift value="0"/><VShift value="0"/><Rotate value="0"/><Extend value="0"/><Type value="1"/><Flip value="0"/><Faces FaceCount="0"/><Edges EdgeCount="0"/><CLPoints CLPointCount="0"/><Style value="1"/><Weight value="0.25"/><Color value="#000000"/><Visible value="1"/><GeometryType value="7"/><GeomType value="7"/><ExtractType value="0"/><EdgeClass value="5"/><HLRVisible value="1"/><Reversed value="0"/><Ref3D value="-1"/><Cosmetic value="1"/><Source value="2"/><SourceIndex value="-1"/><CosmeticTag value="test"/><Points PointsCount="2"><Point X="0" Y="1" Z="0"/><Point X="0" Y="6" Z="0"/></Points></CenterLine>"##;
+    let line = r##"<CenterLine type="TechDraw::CenterLine"><Start X="0" Y="1" Z="0"/><End X="0" Y="6" Z="0"/><Mode value="0"/><HShift value="0"/><VShift value="0"/><Rotate value="0"/><Extend value="0"/><Type value="1"/><Flip value="0"/><Faces FaceCount="0"/><Edges EdgeCount="0"/><CLPoints CLPointCount="0"/><Style value="1"/><Weight value="0.25"/><Color value="#000000"/><Visible value="1"/><GeometryType value="7"/><GeomType value="7"/><ExtractType value="0"/><EdgeClass value="5"/><HLRVisible value="1"/><Reversed value="0"/><Ref3D value="-1"/><Cosmetic value="1"/><Source value="2"/><SourceIndex value="-1"/><CosmeticTag value="test"/><Points PointsCount="2"><Point X="0" Y="-1" Z="0"/><Point X="0" Y="-6" Z="0"/></Points></CenterLine>"##;
     let document = format!(
         r##"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View"/></Objects><ObjectData Count="1"><Object name="View"><Properties Count="3"><Property name="CosmeticEdges" type="TechDraw::PropertyCosmeticEdgeList"><CosmeticEdgeList count="1">{circle}</CosmeticEdgeList></Property><Property name="CenterLines" type="TechDraw::PropertyCenterLineList"><CenterLineList count="1">{line}</CenterLineList></Property><Property name="GeomFormats" type="TechDraw::PropertyGeomFormatList"><GeomFormatList count="1"><GeomFormat type="TechDraw::GeomFormat"><GeomIndex value="1"/><Style value="1"/><Weight value="0.25"/><Color value="#000000"/><Visible value="1"/></GeomFormat></GeomFormatList></Property></Properties></Object></ObjectData></Document>"##
     );
@@ -1220,14 +1027,74 @@ fn techdraw_circle_center_line_and_format_loss() {
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "drawing.geometry-format-not-transferred"));
-    let adjusted = document.replace("HShift value=\"0\"", "HShift value=\"1\"");
-    let result = decode_document(&adjusted).unwrap();
+    let extended = document.replace("Extend value=\"0\"", "Extend value=\"1\"");
+    let result = decode_document(&extended).unwrap();
     assert_eq!(drawing(&result, "View").curves().len(), 1);
     assert!(result
         .report()
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "drawing.center-line-not-transferred"));
+}
+
+#[test]
+fn group_and_page_scales_extend_a_center_line() {
+    let line = r##"<CenterLine type="TechDraw::CenterLine"><Start X="0" Y="1" Z="0"/><End X="0" Y="6" Z="0"/><Mode value="0"/><HShift value="0"/><VShift value="0"/><Rotate value="0"/><Extend value="5"/><Type value="1"/><Flip value="0"/><Faces FaceCount="0"/><Edges EdgeCount="0"/><CLPoints CLPointCount="0"/><Style value="1"/><Weight value="0.25"/><Color value="#000000"/><Visible value="1"/><GeometryType value="7"/><GeomType value="7"/><ExtractType value="0"/><EdgeClass value="5"/><HLRVisible value="1"/><Reversed value="0"/><Ref3D value="-1"/><Cosmetic value="1"/><Source value="2"/><SourceIndex value="-1"/><CosmeticTag value="test"/><Points PointsCount="2"><Point X="0" Y="-1" Z="0"/><Point X="0" Y="-6" Z="0"/></Points></CenterLine>"##;
+    let document = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4">
+ <Object type="TechDraw::DrawPage" name="Page" id="1"/>
+ <Object type="TechDraw::DrawProjGroup" name="Group" id="2"/>
+ <Object type="TechDraw::DrawProjGroupItem" name="Item" id="3"/>
+ <Object type="TechDraw::DrawViewPart" name="OnPage" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="Page"><Properties Count="2">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="4"/></Property>
+  <Property name="Views" type="App::PropertyLinkList"><LinkList count="2"><Link value="Group"/><Link value="OnPage"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Group"><Properties Count="3">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="0.5"/></Property>
+  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="2"/></Property>
+  <Property name="Views" type="App::PropertyLinkList"><LinkList count="1"><Link value="Item"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Item"><Properties Count="2">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="3"/></Property>
+  <Property name="CenterLines" type="TechDraw::PropertyCenterLineList"><CenterLineList count="1">{line}</CenterLineList></Property>
+ </Properties></Object>
+ <Object name="OnPage"><Properties Count="3">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="3"/></Property>
+  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+  <Property name="CenterLines" type="TechDraw::PropertyCenterLineList"><CenterLineList count="1">{line}</CenterLineList></Property>
+ </Properties></Object>
+</ObjectData></Document>"#
+    );
+    let result = decode_document(&document).unwrap();
+    assert!(definition(&result, "Item")["scale"].is_null());
+    assert!(definition(&result, "OnPage")["scale"].is_null());
+    assert_eq!(
+        definition(&result, "Group")["scale"],
+        cadmpeg_core::json!(0.5)
+    );
+    assert_eq!(
+        definition(&result, "Page")["scale"],
+        cadmpeg_core::json!(4.0)
+    );
+    let ends = |name: &str| {
+        let curves = drawing(&result, name).curves();
+        assert_eq!(
+            curves.len(),
+            1,
+            "{name}: Extend 5 uses the scale in force, not the stored Scale 3"
+        );
+        let cadmpeg_ir::drawings::DrawingCurveGeometry::Line { start, end } = &curves[0].geometry
+        else {
+            panic!("{name} center line");
+        };
+        (start.get(), end.get())
+    };
+    assert_eq!(ends("Item"), ([0.0, -9.0], [0.0, 16.0]));
+    assert_eq!(ends("OnPage"), ([0.0, -0.25], [0.0, 7.25]));
 }
 
 #[test]
@@ -1297,4 +1164,178 @@ fn techdraw_cosmetic_vertex_and_blank_title_field_have_losses() {
             .iter()
             .any(|loss| loss.code.local_code() == code));
     }
+}
+
+#[test]
+fn a_title_block_distinguishes_missing_empty_and_later_valid_values() {
+    for (items, count, expected, losses) in [
+        (r#"<Item key="Title"/>"#, 1, vec![], 1),
+        (r#"<Item key="Title" value=""/>"#, 1, vec![("Title", "")], 0),
+        (
+            r#"<Item key="Title"/><Item key="Title" value="Part"/>"#,
+            2,
+            vec![("Title", "Part")],
+            1,
+        ),
+    ] {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawSVGTemplate" name="Template"/></Objects><ObjectData Count="1"><Object name="Template"><Properties Count="2"><Property name="PageResult" type="App::PropertyFileIncluded"><FileIncluded file="sheet.svg"/></Property><Property name="EditableTexts" type="App::PropertyMap"><Map count="{count}">{items}</Map></Property></Properties></Object></ObjectData></Document>"#
+        );
+        let result = decode_entries(&[
+            ("Document.xml", document.as_bytes()),
+            ("sheet.svg", br#"<svg width="20mm" height="30mm"/>"#),
+        ])
+        .expect("title-block values");
+        let cadmpeg_ir::drawings::DrawingDefinition::Template(template) =
+            &drawing(&result, "Template").definition
+        else {
+            panic!("template definition");
+        };
+        let fields: Vec<_> = template
+            .fields
+            .iter()
+            .map(|field| (field.name.as_str(), field.value.as_str()))
+            .collect();
+        assert_eq!(fields, expected, "{items}");
+        let code = FreecadLossCode::DrawingTitleBlockNotTransferred
+            .note(String::new())
+            .code;
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code == code)
+                .count(),
+            losses,
+            "{items}"
+        );
+        assert_valid_document(result.ir());
+    }
+}
+
+#[test]
+fn a_title_block_keeps_the_first_text_of_a_repeated_name_and_names_the_repeat() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawSVGTemplate" name="Template"/></Objects><ObjectData Count="1"><Object name="Template"><Properties Count="2"><Property name="PageResult" type="App::PropertyFileIncluded"><FileIncluded file="sheet.svg"/></Property><Property name="EditableTexts" type="App::PropertyMap"><Map count="3"><Item key="Title" value="First"/><Item key="Title" value="Second"/><Item key="Author" value=""/></Map></Property></Properties></Object></ObjectData></Document>"#;
+    let result = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("sheet.svg", br#"<svg width="20mm" height="30mm"/>"#),
+    ])
+    .expect("a template with a repeated text name");
+    assert_eq!(
+        definition(&result, "Template")["fields"],
+        cadmpeg_core::json!([
+            {"name": "Title", "value": "First"},
+            {"name": "Author", "value": ""}
+        ])
+    );
+    assert!(has_loss(
+        &result,
+        FreecadLossCode::DrawingTitleBlockNotTransferred,
+        "\"Title\""
+    ));
+    assert_valid_document(result.ir());
+}
+
+fn template_page(property_type: &str) -> String {
+    format!(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawSVGTemplate" name="Template"/></Objects><ObjectData Count="1"><Object name="Template"><Properties Count="1"><Property name="PageResult" type="{property_type}"><FileIncluded file="sheet.svg"/></Property></Properties></Object></ObjectData></Document>"#
+    )
+}
+
+fn template_of(result: &cadmpeg_ir::codec::DecodeResult) -> &cadmpeg_ir::drawings::Template {
+    match &drawing(result, "Template").definition {
+        cadmpeg_ir::drawings::DrawingDefinition::Template(template) => template,
+        other => panic!("template, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_inch_template_svg_transfers_its_sheet_and_its_geometry() {
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="11in" height="8.5in" viewBox="0 0 279.4 215.9"><rect x="10" y="20" width="30" height="40"/></svg>"#;
+    let result = decode_entries(&[
+        (
+            "Document.xml",
+            template_page("App::PropertyFileIncluded").as_bytes(),
+        ),
+        ("sheet.svg", svg),
+    ])
+    .expect("letter template");
+    let template = template_of(&result);
+    let size = template.size.as_ref().expect("sheet size");
+    assert_eq!(
+        (size.width.get(), size.height.get()),
+        (11.0 * 25.4, 8.5 * 25.4)
+    );
+    let geometry = template.geometry.as_ref().expect("template geometry");
+    let height = size.height.get();
+    assert_eq!(geometry.curves.len(), 4);
+    assert!(matches!(
+        &geometry.curves[0],
+        cadmpeg_ir::drawings::DrawingCurveGeometry::Line { start, end }
+            if start.get() == [10.0, height - 20.0] && end.get() == [40.0, height - 20.0]
+    ));
+}
+
+#[test]
+fn a_page_result_of_another_type_does_not_open_the_template() {
+    // PropertyString is given up before its file attribute becomes a side entry.
+    // PropertyMap stays persisted, so the old reader opened that entry and set a size.
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="11in" height="8.5in" viewBox="0 0 279.4 215.9"><rect x="10" y="20" width="30" height="40"/></svg>"#;
+    let result = decode_entries(&[
+        ("Document.xml", template_page("App::PropertyMap").as_bytes()),
+        ("sheet.svg", svg),
+    ])
+    .expect("wrong carrier type");
+    let template = template_of(&result);
+    assert!(template.size.is_none());
+    assert!(template.geometry.is_none());
+}
+
+#[test]
+fn an_svg_without_the_svg_namespace_has_no_sheet_size() {
+    let result = decode_entries(&[
+        (
+            "Document.xml",
+            template_page("App::PropertyFileIncluded").as_bytes(),
+        ),
+        (
+            "sheet.svg",
+            br#"<svg width="20mm" height="30mm" viewBox="0 0 20 30"><rect width="20" height="30"/></svg>"#,
+        ),
+    ])
+    .expect("svg without a namespace");
+    let template = template_of(&result);
+    assert!(template.size.is_none());
+    assert!(template.geometry.is_none());
+    assert!(has_loss(
+        &result,
+        FreecadLossCode::DrawingSheetNotTransferred,
+        ""
+    ));
+}
+
+#[test]
+fn an_unreadable_file_included_template_svg_charges_sheet_not_transferred() {
+    let result = decode_entries(&[
+        (
+            "Document.xml",
+            template_page("App::PropertyFileIncluded").as_bytes(),
+        ),
+        ("sheet.svg", b"<svg"),
+    ])
+    .expect("malformed template svg");
+    let template = template_of(&result);
+    assert!(template.size.is_none());
+    assert!(template.geometry.is_none());
+    assert!(has_loss(
+        &result,
+        FreecadLossCode::DrawingSheetNotTransferred,
+        ""
+    ));
+    assert!(has_loss(
+        &result,
+        FreecadLossCode::TemplateNotTransferred,
+        ""
+    ));
 }

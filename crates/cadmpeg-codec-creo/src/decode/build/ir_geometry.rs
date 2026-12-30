@@ -10,6 +10,8 @@ use std::collections::BTreeSet;
 
 use crate::container::ContainerScan;
 use crate::feature::definitions::SolverSubtable;
+use crate::loss::CreoLossCode;
+use crate::surface::revolution::complete_rows;
 
 use super::super::coverage::{
     curve_transfer_coverage, design_constraint_transfer_coverage, surface_transfer_coverage,
@@ -22,15 +24,16 @@ use super::super::feature_history::revolution::{
     transfer_resolved_revolution_vertex_orbit_curves,
 };
 use super::super::surfaces::brep::{
-    transfer_cap_pair_cylinders, transfer_native_brep, BrepTransferDiagnostics,
-    NativeBrepCurveEvidence, NativeBrepTransferSummary,
+    transfer_native_brep, BrepTransferDiagnostics, NativeBrepInputs, NativeBrepTransferSummary,
 };
 use super::super::surfaces::cylinders::{
-    report_unresolved_round_carriers, transfer_active_datum_cylinders,
-    transfer_circular_sweep_cylinders, transfer_constrained_slot_fillet_cylinders,
-    transfer_cross_section_planes, transfer_hole_cylinders, transfer_positional_cones,
-    transfer_positional_cylinders, transfer_split_outline_cylinders,
+    report_point_outline_cylinders, report_unresolved_round_carriers,
+    transfer_active_datum_cylinders, transfer_circular_sweep_cylinders,
+    transfer_constrained_slot_fillet_cylinders, transfer_cross_section_planes,
+    transfer_hole_cylinders, transfer_positional_cones, transfer_positional_cylinders,
+    transfer_split_outline_cylinders,
 };
+use super::super::surfaces::fc05::transfer_fc05_cap_cylinders;
 use super::super::surfaces::fillet::transfer_fillet_surfaces;
 use super::super::surfaces::positional::{
     transfer_paired_envelope_spheres, transfer_positional_line_extrusion_planes,
@@ -44,8 +47,8 @@ use super::super::surfaces::prototypes::{
 use super::super::surfaces::transfer_curves::{
     transfer_carrier_intersection_curves, transfer_nurbs_boundary_curves,
 };
-use super::super::surfaces::{transfer_fc05_cap_circles, transfer_part_product};
-use super::super::sweep::circular::transfer_resolved_circular_extrusion_breps;
+use super::super::surfaces::transfer_part_product;
+use super::super::sweep::extent::report_extent_conflicts;
 use super::super::sweep::extrusion_brep::transfer_resolved_extrusion_breps;
 use super::super::sweep::revolution_brep::transfer_resolved_revolution_breps;
 use super::super::sweep::surfaces::{
@@ -53,13 +56,11 @@ use super::super::sweep::surfaces::{
 };
 use crate::decode::analytic::carriers::{
     periodic_twin_partners, report_non_visible_carriers, retain_unresolved_surface_carriers,
-    transfer_topology_bound_cylinders, transfer_topology_bound_planes,
+    transfer_topology_bound_cylinders, transfer_topology_bound_planes, PlacedCarrierState,
 };
-use crate::decode::analytic::pcurves::{
-    reconcile_support_apex_cone_parameter_branches, transfer_analytic_pcurve_carriers,
-};
+use crate::decode::analytic::pcurves::{transfer_analytic_pcurve_carriers, NamedSurfaces};
 use crate::decode::sketch_transfer::transfer::transfer_sketches;
-use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 
 fn append_borrowed_curve_ids<'a>(
     target: &mut BTreeSet<CurveId>,
@@ -72,6 +73,9 @@ fn append_borrowed_curve_ids<'a>(
         target.insert(id.clone());
     }
 }
+
+// resource-cap: MAX_TOPOLOGY_CARRIER_ROUNDS = 4
+const MAX_TOPOLOGY_CARRIER_ROUNDS: usize = 8;
 
 pub(super) fn transfer_and_record_scanned_geometry(
     ctx: &DecodeContext<'_>,
@@ -146,8 +150,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
     )?;
     let _fillet_surface_count =
         transfer_fillet_surfaces(ctx, scan, ir, annotations, source_carriers)?;
-    transfer_fc05_cap_circles(ctx, scan, ir, annotations, source_carriers)?;
-    transfer_cap_pair_cylinders(ctx, scan, ir, annotations, source_carriers)?;
+    transfer_fc05_cap_cylinders(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
     let saved_spline_curve_count =
         transfer_saved_spline_curves(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
     let sketch_segment_coverage =
@@ -192,14 +195,37 @@ pub(super) fn transfer_and_record_scanned_geometry(
         transfer_losses,
         source_carriers,
     )?;
-    let active_datum_cylinder_count =
-        transfer_active_datum_cylinders(ctx, scan, ir, annotations, source_carriers)?;
+    let active_datum_cylinder_count = transfer_active_datum_cylinders(
+        ctx,
+        scan,
+        ir,
+        annotations,
+        transfer_losses,
+        source_carriers,
+    )?;
     let circular_sweep_cylinder_count =
         transfer_circular_sweep_cylinders(ctx, scan, ir, annotations, source_carriers)?;
-    let positional_cylinders =
-        transfer_positional_cylinders(ctx, scan, ir, annotations, source_carriers)?;
+    let positional_cylinders = transfer_positional_cylinders(
+        ctx,
+        scan,
+        ir,
+        annotations,
+        transfer_losses,
+        source_carriers,
+    )?;
     let positional_cone_count =
         transfer_positional_cones(ctx, scan, ir, annotations, source_carriers)?;
+    let parameters = &scan.surfaces.parameters;
+    transfer_losses.extend(
+        parameters
+            .iter()
+            .filter(|record| {
+                complete_rows::extent_assumed(record)
+                    && crate::surface::unique_surface_parameter(parameters, record.surface_id)
+                        .is_some()
+            })
+            .map(|record| complete_rows::extent_assumed_note(record.surface_id, record.offset)),
+    );
     let _periodic_twin_surface_count = transfer_periodic_twin_surfaces(
         ctx,
         scan,
@@ -213,13 +239,6 @@ pub(super) fn transfer_and_record_scanned_geometry(
     let hole_cylinder_count = transfer_hole_cylinders(ctx, scan, ir, annotations, source_carriers)?;
     let constrained_slot_fillet_cylinder_count =
         transfer_constrained_slot_fillet_cylinders(ctx, scan, ir, annotations, source_carriers)?;
-    let support_apex_cone_branch_count = reconcile_support_apex_cone_parameter_branches(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        source_carriers,
-    )?;
     let analytic_pcurve_carriers = transfer_analytic_pcurve_carriers(
         ctx,
         scan,
@@ -250,41 +269,71 @@ pub(super) fn transfer_and_record_scanned_geometry(
         nurbs_boundary_curves.extrusion_plane_section_generator_count;
     let shared_extrusion_generator_curve_count =
         nurbs_boundary_curves.shared_extrusion_generator_count;
+    let carrier_state = PlacedCarrierState::new(scan)?;
     let mut derived_intersection_curves = transfer_carrier_intersection_curves(
         ctx,
         scan,
         ir,
         annotations,
         &nurbs_boundary_curves.endpoint_witnesses,
+        &carrier_state,
         source_carriers,
     )?;
     append_borrowed_curve_ids(&mut derived_intersection_curves, &nurbs_boundary_curves.ids);
-    let topology_bound_plane_count = transfer_topology_bound_planes(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        &nurbs_boundary_curves.endpoint_witnesses,
-        source_carriers,
-    )?;
-    let topology_bound_cylinder_count = transfer_topology_bound_cylinders(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        &nurbs_boundary_curves.endpoint_witnesses,
-        source_carriers,
-    )?;
-    let topology_carriers = transfer_carrier_intersection_curves(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        &nurbs_boundary_curves.endpoint_witnesses,
-        source_carriers,
-    )?;
-    derived_intersection_curves.extend(topology_carriers);
+    let mut topology_bound_plane_count = 0;
+    let mut topology_bound_cylinder_count = 0;
+    for _ in 0..MAX_TOPOLOGY_CARRIER_ROUNDS {
+        let (round_planes, cached_solve) = transfer_topology_bound_planes(
+            ctx,
+            scan,
+            ir,
+            annotations,
+            &nurbs_boundary_curves.endpoint_witnesses,
+            &carrier_state,
+            source_carriers,
+        )?;
+        let round_cylinders = transfer_topology_bound_cylinders(
+            ctx,
+            scan,
+            ir,
+            annotations,
+            match cached_solve {
+                Some(cached) => {
+                    super::super::analytic::carriers::TopologicalVertexSource::Cached(cached)
+                }
+                None => super::super::analytic::carriers::TopologicalVertexSource::Solve {
+                    carrier_state: &carrier_state,
+                    nurbs_endpoint_witnesses: &nurbs_boundary_curves.endpoint_witnesses,
+                },
+            },
+            source_carriers,
+        )?;
+        let curves_before = ir.geometry.curves.len();
+        let round_intersections = transfer_carrier_intersection_curves(
+            ctx,
+            scan,
+            ir,
+            annotations,
+            &nurbs_boundary_curves.endpoint_witnesses,
+            &carrier_state,
+            source_carriers,
+        )?;
+        let new_curves = ir.geometry.curves.len() - curves_before;
+        derived_intersection_curves.extend(round_intersections);
+        topology_bound_plane_count += round_planes;
+        topology_bound_cylinder_count += round_cylinders;
+        if (round_planes == 0 && round_cylinders == 0) || new_curves == 0 {
+            break;
+        }
+    }
     append_borrowed_curve_ids(&mut derived_intersection_curves, &analytic_pcurve_carriers);
+    crate::decode::analytic::pcurves::settle_admitted_sampled_pcurve_losses(
+        ctx,
+        scan,
+        ir,
+        transfer_losses,
+        source_carriers,
+    )?;
     let NativeBrepTransferSummary {
         topological_point_count,
         native_topological_edge_count,
@@ -294,7 +343,8 @@ pub(super) fn transfer_and_record_scanned_geometry(
         scan,
         ir,
         annotations,
-        NativeBrepCurveEvidence {
+        NativeBrepInputs {
+            carriers: &carrier_state,
             derived_intersections: &derived_intersection_curves,
             nurbs_endpoints: &nurbs_boundary_curves.endpoint_witnesses,
         },
@@ -311,14 +361,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
         transfer_losses,
         source_carriers,
     )?;
-    let feature_circular_extrusion_brep_count = transfer_resolved_circular_extrusion_breps(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        transfer_losses,
-        source_carriers,
-    )?;
+    report_extent_conflicts(scan, ir, source_carriers, transfer_losses)?;
     let feature_extrusion_brep_count = transfer_resolved_extrusion_breps(
         ctx,
         scan,
@@ -329,8 +372,9 @@ pub(super) fn transfer_and_record_scanned_geometry(
     )?;
     retain_unresolved_surface_carriers(ctx, scan, ir, annotations, source_carriers)?;
     report_non_visible_carriers(ir, transfer_losses);
+    report_point_outline_cylinders(scan, ir, transfer_losses, source_carriers)?;
     let transferred_part_product = transfer_part_product(ctx, scan, ir, annotations)?;
-    report_unresolved_round_carriers(scan, ir, transfer_losses);
+    report_unresolved_round_carriers(scan, source_carriers, transfer_losses)?;
     super::super::assembly::transfer_assembly_members(
         ctx,
         scan,
@@ -418,22 +462,61 @@ pub(super) fn transfer_and_record_scanned_geometry(
         &ir.geometry.surfaces,
         &ir.geometry.procedural_surfaces,
     )?;
+    let surface_rows_by_id = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let surface_params_by_id =
+        crate::uniqueness::UniqueById::new(&scan.surfaces.parameters, |r| r.surface_id);
     let decoded_type24_round_edge_envelope_count = scan
         .surfaces
         .parameters
         .iter()
         .filter_map(|record| {
-            crate::surface::unique_surface_row(&scan.surfaces.rows, record.surface_id)
+            surface_rows_by_id
+                .get(record.surface_id)
                 .filter(|row| row.kind == crate::surface::SurfaceKind::Cylinder)?;
-            (crate::surface::unique_surface_parameter(
-                &scan.surfaces.parameters,
-                record.surface_id,
-            ) == Some(record))
-            .then_some(())?;
+            (surface_params_by_id.get(record.surface_id) == Some(record)).then_some(())?;
             record.type24_round_edge_envelope()
         })
         .count();
     let curve_coverage = curve_transfer_coverage(&scan.curves.topology_rows, &ir.geometry.curves)?;
+    for (code, text, names) in [
+        (
+            CreoLossCode::VisibGeomSurfaceUntransferred,
+            "Unique VisibGeom surface rows were not transferred as carriers and remain structural \
+             namespace records",
+            &surface_coverage.names.untransferred(),
+        ),
+        (
+            CreoLossCode::VisibGeomSurfaceAmbiguous,
+            "VisibGeom surface ids that several rows use were not resolved to a single carrier",
+            &surface_coverage.names.ambiguous,
+        ),
+        (
+            CreoLossCode::VisibGeomCurveUntransferred,
+            "Unique VisibGeom curve-topology rows were not transferred as carriers and remain \
+             structural namespace records",
+            &curve_coverage.names.untransferred(),
+        ),
+        (
+            CreoLossCode::VisibGeomCurveAmbiguous,
+            "VisibGeom curve-topology ids that several rows use were not resolved to a single \
+             carrier",
+            &curve_coverage.names.ambiguous,
+        ),
+        (
+            CreoLossCode::SectionIncidenceNative,
+            "Active section incidence constraints of these sketches retain native operands because \
+             their neutral semantics or referenced geometry remain unresolved",
+            &skamp_constraint_coverage.active_native_names(),
+        ),
+        (
+            CreoLossCode::SectionRelationNative,
+            "Active section dimension relations of these sketches retain native operands because \
+             their neutral semantics, incidence join, or referenced geometry remain unresolved",
+            &relation_constraint_coverage.active_native_names(),
+        ),
+    ] {
+        transfer_losses.extend(code.notes_naming(text, names));
+    }
     {
         coverage.record(
             crate::coverage::UNIQUE_VISIBLE_SURFACE_ROW_COUNT,
@@ -462,6 +545,14 @@ pub(super) fn transfer_and_record_scanned_geometry(
         );
         for kind in crate::decode::coverage::SURFACE_KINDS {
             let (rows, transferred) = surface_coverage.family(kind);
+            let unknown = surface_coverage.unknown_family(kind);
+            if kind == crate::surface::SurfaceKind::Revolution
+                && rows == 0
+                && transferred == 0
+                && unknown == 0
+            {
+                continue;
+            }
             let keys = crate::coverage::surface_family_keys(kind);
             coverage.record(keys.visible, rows);
             coverage.record(keys.transferred, transferred);
@@ -471,7 +562,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
                     CodecError::malformed("transferred geometry count exceeds source count")
                 })?,
             );
-            coverage.record(keys.retained_unknown, surface_coverage.unknown_family(kind));
+            coverage.record(keys.retained_unknown, unknown);
         }
         coverage.record(
             crate::coverage::UNIQUE_VISIBLE_CURVE_ROW_COUNT,
@@ -575,12 +666,6 @@ pub(super) fn transfer_and_record_scanned_geometry(
             crate::coverage::TRANSFERRED_ANALYTIC_PCURVE_CARRIER_COUNT,
             analytic_pcurve_carrier_count,
         );
-        if support_apex_cone_branch_count != 0 {
-            coverage.record(
-                crate::coverage::RECONCILED_SUPPORT_APEX_CONE_PARAMETER_BRANCH_COUNT,
-                support_apex_cone_branch_count,
-            );
-        }
         coverage.record(
             crate::coverage::TRANSFERRED_EXTRUSION_PLANE_BOUNDARY_CURVE_COUNT,
             extrusion_plane_boundary_curve_count,
@@ -706,10 +791,6 @@ pub(super) fn transfer_and_record_scanned_geometry(
         coverage.record(
             crate::coverage::TRANSFERRED_FEATURE_REVOLUTION_BREP_COUNT,
             feature_revolution_brep_count,
-        );
-        coverage.record(
-            crate::coverage::TRANSFERRED_FEATURE_CIRCULAR_EXTRUSION_BREP_COUNT,
-            feature_circular_extrusion_brep_count,
         );
         coverage.record(
             crate::coverage::TRANSFERRED_FEATURE_EXTRUSION_BREP_COUNT,
@@ -893,30 +974,22 @@ fn transfer_periodic_twin_surfaces(
     transfer_losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, CodecError> {
+    let mut first_row_offsets = std::collections::BTreeMap::new();
+    for row in &scan.surfaces.rows {
+        first_row_offsets.entry(row.id).or_insert(row.offset);
+    }
     let mut transferred = 0;
     for (twin, partner) in periodic_twin_partners(scan) {
-        let Some(partner_offset) = scan
-            .surfaces
-            .rows
-            .iter()
-            .find(|row| row.id == partner)
-            .map(|row| row.offset)
+        let Some(&partner_offset) = first_row_offsets.get(&partner) else {
+            continue;
+        };
+        let Some(geometry) = source_carriers
+            .visible_surface(ir, partner)
+            .and_then(NamedSurfaces::unique)
+            .cloned()
         else {
             continue;
         };
-        let partner_id = crate::identity::compose_checked::<cadmpeg_ir::ids::SurfaceId>(
-            &crate::identity::VISIBGEOM_SURFACE,
-            partner,
-        )?;
-        let Some(partner_surface) = ir
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| surface.id == partner_id)
-        else {
-            continue;
-        };
-        let geometry = source_carriers.surface_geometry(partner_surface).clone();
         if !matches!(
             geometry,
             cadmpeg_ir::geometry::SurfaceGeometry::Solved(
@@ -932,35 +1005,21 @@ fn transfer_periodic_twin_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             twin,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-            continue;
-        }
-        crate::decode::native::annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(partner_offset),
-            "periodic_twin_face",
-            cadmpeg_ir::Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        if !source_carriers.admit_row_surface(
             ctx,
             ir,
-            cadmpeg_ir::geometry::Surface {
-                id,
-                geometry,
-                source_object: Some(cadmpeg_ir::SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!("VisibGeom:{twin}"))
-                        .ok_or_else(|| {
-                            CodecError::malformed("source object_id must not be empty")
-                        })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            CarrierRecord {
+                section: "VisibGeom",
+                offset: partner_offset,
+                tag: "periodic_twin_face",
+                object: format_args!("VisibGeom:{twin}"),
             },
-        )?;
+        )? {
+            continue;
+        }
         transfer_losses.push(
             crate::loss::CreoLossCode::PeriodicTwinCarrierAssumed.note(format!(
                 "Face {twin} takes its carrier, orientation and body owner from periodic seam partner face {partner}"
@@ -981,20 +1040,8 @@ mod tests {
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::AnnotationBuilder;
-    use std::collections::BTreeSet;
 
-    use super::{
-        append_borrowed_curve_ids, transfer_and_record_scanned_geometry,
-        transfer_periodic_twin_surfaces,
-    };
-
-    #[test]
-    fn derived_curve_id_copy_appends_missing_ids() {
-        let id = CurveId::mint("creo:visibgeom:curve#12").expect("identity grammar");
-        let mut copied = BTreeSet::new();
-        append_borrowed_curve_ids(&mut copied, std::slice::from_ref(&id));
-        assert_eq!(copied, BTreeSet::from([id]));
-    }
+    use super::{transfer_and_record_scanned_geometry, transfer_periodic_twin_surfaces};
 
     #[test]
     fn intersections_revisit_carriers_proven_by_topology_bound_planes() {
@@ -1040,10 +1087,9 @@ mod tests {
         ));
 
         let mut ir = CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint("creo:visibgeom:curve#10".to_string()).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        ir.geometry.curves.push(Curve::new(
+            CurveId::mint("creo:visibgeom:curve#10".to_string()).expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                     Point3::new(0.0, 0.0, 4.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -1052,8 +1098,7 @@ mod tests {
                 )
                 .expect("valid CircleCurve fixture"),
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry.surfaces.push(model_surface(
             6,
             cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 5.0),
@@ -1161,6 +1206,112 @@ mod tests {
         assert_eq!(
             losses[0].code,
             crate::loss::CreoLossCode::PeriodicTwinCarrierAssumed.kind()
+        );
+    }
+
+    #[test]
+    fn intersections_iterate_until_chained_topology_bound_planes_settle() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.surfaces.rows = vec![
+            crate::surface::SurfaceRow {
+                id: 5,
+                kind: crate::surface::SurfaceKind::Plane,
+                feature_id: 1,
+                reversed: false,
+                boundary_type: crate::surface::BoundaryType::Code01,
+                next_surface: 0,
+                offset: 10,
+            },
+            surface_row(6, crate::surface::SurfaceKind::Cylinder, 1, 11),
+            crate::surface::SurfaceRow {
+                id: 7,
+                kind: crate::surface::SurfaceKind::Plane,
+                feature_id: 1,
+                reversed: false,
+                boundary_type: crate::surface::BoundaryType::Code01,
+                next_surface: 0,
+                offset: 12,
+            },
+        ];
+        // Curve 10 (circle on plane 5) proves plane 5 in round 1.
+        // Curve 12 (on planes 5 & 6) is solved by round-1 intersection (circle on z=4).
+        // Plane 7 only has loop edge 12, so plane 7 can only be proven in round 2!
+        scan.curves.topology_rows = vec![
+            crate::curve::CurveTopologyRow {
+                id: 10,
+                type_byte: 0,
+                feature_id: 1,
+                directions: [0; 2],
+                faces: [std::num::NonZeroU32::new(5), None],
+                next_edges: [10, 0],
+                offset: 20,
+            },
+            crate::curve::CurveTopologyRow {
+                id: 12,
+                type_byte: 0,
+                feature_id: 1,
+                directions: [0; 2],
+                faces: [std::num::NonZeroU32::new(5), std::num::NonZeroU32::new(6)],
+                next_edges: [12, 12],
+                offset: 21,
+            },
+        ];
+        scan.topology.loops.push(crate::test_support::closed_loop(
+            std::num::NonZeroU32::new(5),
+            vec![crate::topology::HalfEdgeId {
+                curve_id: 10,
+                side: crate::topology::Side::Zero,
+            }],
+        ));
+        scan.topology.loops.push(crate::test_support::closed_loop(
+            std::num::NonZeroU32::new(7),
+            vec![crate::topology::HalfEdgeId {
+                curve_id: 12,
+                side: crate::topology::Side::Zero,
+            }],
+        ));
+        let mut ir = CadIr::empty();
+        ir.geometry.curves.push(Curve::new(
+            CurveId::mint("creo:visibgeom:curve#10".to_string()).expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, 4.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    5.0,
+                )
+                .expect("circle"),
+            )),
+        ));
+        ir.geometry.surfaces.push(model_surface(
+            6,
+            cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 5.0),
+        ));
+        let arena = DecodeArena::new();
+        let bytes = [0_u8];
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).expect("ctx");
+        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
+        transfer_and_record_scanned_geometry(
+            &ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &mut coverage,
+            &mut Vec::new(),
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+        .expect("transfer");
+        let plane_7 = ir.geometry.surfaces.iter().find(|surface| {
+            surface.id.as_str() == "creo:visibgeom:surface#7"
+                && matches!(
+                    surface.geometry.solved(),
+                    Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(_))
+                )
+        });
+        assert!(
+            plane_7.is_some(),
+            "chained topology-bound plane 7 should be solved after round-1 intersection creates curve 12"
         );
     }
 }

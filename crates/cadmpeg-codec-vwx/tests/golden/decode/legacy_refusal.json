@@ -1,0 +1,237 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "vwx:model:product-definition#root",
+          "instance_bodies": [],
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "mm"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "vwx.angle_unit": "deg",
+        "vwx.body_endianness": "little",
+        "vwx.class_count": "1",
+        "vwx.compression": "uncompressed",
+        "vwx.doc_header_len": "2136",
+        "vwx.format_version": "146",
+        "vwx.header_kind": "modern-148",
+        "vwx.layer_child_count": "2",
+        "vwx.layer_count": "1",
+        "vwx.layer_refs_indexed": "1",
+        "vwx.name_count": "3",
+        "vwx.palette_count": "0",
+        "vwx.parasolid_stream_count": "0",
+        "vwx.primary_unit": "Millimeters",
+        "vwx.record_count": "7",
+        "vwx.record_header_len": "40",
+        "vwx.ref_table_declared": "1",
+        "vwx.ref_table_slots": "2",
+        "vwx.root_record_count": "5",
+        "vwx.user_data_count": "0",
+        "vwx.user_origin_mm_x": "0",
+        "vwx.user_origin_mm_y": "0",
+        "vwx.version_banner": "VectorWorks 146"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "compression": "uncompressed",
+              "format_version": "146"
+            },
+            "dialect": "vwx:document"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "compression": "uncompressed",
+            "format_version": "146"
+          },
+          "dialect": "vwx:document"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "step.unverified",
+            "kind": "source_dialect_unverified",
+            "namespace": "vwx"
+          }
+        },
+        "message": "2D shape and modelling step payload offsets for format version 146 are not verified",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "layout.unsupported",
+            "kind": "source_dialect_unverified",
+            "namespace": "vwx"
+          }
+        },
+        "message": "structure decoding layout for format version 146 is not verified",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "preview.unavailable",
+            "kind": "object_records_untransferred",
+            "namespace": "vwx"
+          }
+        },
+        "message": "document carries no recognized preview image record",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "be15edf037eb4f4f951379d08ccb94a780222b8b03a188bb8c93a1454e7e777d",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

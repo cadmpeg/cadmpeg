@@ -8,14 +8,12 @@ use cadmpeg_ir::design::ops::shared::Span;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendSet, ConnectBetween, FlangeHeight, SheetMetal, SheetMetalKind, StampForm, StampOutline,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 
 use super::{drawn, limit, shapes};
 use crate::design_v11::selections::{construction_on, unread, unread_construction, Field, Reach};
 use crate::operation::{Drawn, Operands};
 
-/// The operation of `kind`, whose selections `operands` hold.
 pub(super) fn state(
     kind: &SheetMetalKind,
     operands: &Operands,
@@ -23,11 +21,9 @@ pub(super) fn state(
 ) -> Result<FeatureOperation, CodecError> {
     let mut kind = kind.clone();
     fill(&mut kind, operands, reach)?;
-    Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
+    Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal::new(
         kind,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+    ))))
 }
 
 fn fill(
@@ -47,15 +43,17 @@ fn fill(
             }
         }
         SheetMetalKind::Flange(flange) => {
-            flange.edges = faces(operands, Field::Edge, reach)?;
+            flange.edges = reach.records_or_unread(&operands.faces, Field::Edge)?;
             if let Some(outline) = &mut flange.outline {
                 *outline = section(operands, reach)?;
             }
             if let Some(FlangeHeight::UpTo { target, .. }) = &mut flange.height {
-                *target = tool(operands, Field::Any, reach)?;
+                *target = reach.records_or_unread(operands.tool.as_slice(), Field::Any)?;
             }
         }
-        SheetMetalKind::Bend { line, .. } => *line = faces(operands, Field::BendLine, reach)?,
+        SheetMetalKind::Bend { line, .. } => {
+            *line = reach.records_or_unread(&operands.faces, Field::BendLine)?;
+        }
         SheetMetalKind::Connect {
             between: ConnectBetween::Apart(sides),
             ..
@@ -66,7 +64,7 @@ fn fill(
         }
         SheetMetalKind::Unfold { fixed, bends } => {
             if let Some(fixed) = fixed {
-                *fixed = tool(operands, Field::Face, reach)?;
+                *fixed = reach.records_or_unread(operands.tool.as_slice(), Field::Face)?;
             }
             folded(bends, operands, reach)?;
         }
@@ -79,10 +77,11 @@ fn fill(
                 profile, open_edge, ..
             } => {
                 *profile = section(operands, reach)?;
-                *open_edge = tool(operands, Field::SketchCurve, reach)?;
+                *open_edge =
+                    reach.records_or_unread(operands.tool.as_slice(), Field::SketchCurve)?;
             }
             StampForm::StiffeningRib { bend, at, .. } => {
-                *bend = tool(operands, Field::Face, reach)?;
+                *bend = reach.records_or_unread(operands.tool.as_slice(), Field::Face)?;
                 *at = placed(operands, reach)?;
             }
             StampForm::Bridge { .. } => {}
@@ -106,35 +105,13 @@ fn section<O: MemberOrder>(
     Ok(section)
 }
 
-fn faces<O: MemberOrder>(
-    operands: &Operands,
-    field: Field,
-    reach: Reach<'_>,
-) -> Result<Selection<O>, CodecError> {
-    if operands.faces.is_empty() {
-        return Ok(unread(reach.place.anchor()));
-    }
-    reach.records(&operands.faces, field)
-}
-
-fn tool<O: MemberOrder>(
-    operands: &Operands,
-    field: Field,
-    reach: Reach<'_>,
-) -> Result<Selection<O>, CodecError> {
-    operands.tool.as_ref().map_or_else(
-        || Ok(unread(reach.place.anchor())),
-        |tool| reach.one(tool, field),
-    )
-}
-
 fn folded(
     bends: &mut Option<BendSet>,
     operands: &Operands,
     reach: Reach<'_>,
 ) -> Result<(), CodecError> {
     if let Some(BendSet::Selected(selected)) = bends {
-        *selected = faces(operands, Field::Face, reach)?;
+        *selected = reach.records_or_unread(&operands.faces, Field::Face)?;
     }
     Ok(())
 }
@@ -151,7 +128,6 @@ fn outline(
     Ok(())
 }
 
-/// The construction on the sketch that places a stamp.
 fn placed<K: ConstructionKind>(
     operands: &Operands,
     reach: Reach<'_>,

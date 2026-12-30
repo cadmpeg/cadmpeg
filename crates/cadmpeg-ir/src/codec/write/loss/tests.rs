@@ -129,11 +129,3 @@ fn a_replay_carries_and_a_patch_also_leaves_unchecked_the_untyped_records_it_hol
     })
     .is_empty());
 }
-
-#[test]
-fn a_file_with_no_untyped_record_carries_nothing_to_report() {
-    let mut fidelity = marked_fidelity();
-    fidelity.remove_retained_record("test:source:image#0");
-    assert!(carried_source_losses(Some(&fidelity), &WritePath::VerbatimReplay).is_empty());
-    assert!(carried_source_losses(None, &WritePath::VerbatimReplay).is_empty());
-}

@@ -1,0 +1,195 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "vwx.body_endianness": "little",
+        "vwx.build": "100002",
+        "vwx.compression": "uncompressed",
+        "vwx.doc_header_len": "2528",
+        "vwx.format_version": "299",
+        "vwx.header_kind": "modern-148",
+        "vwx.version_banner": "VectorWorks 299"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "build": "100002",
+              "compression": "uncompressed",
+              "format_version": "299"
+            },
+            "dialect": "vwx:document"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "build": "100002",
+            "compression": "uncompressed",
+            "format_version": "299"
+          },
+          "dialect": "vwx:document"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "layout.unsupported",
+            "kind": "source_dialect_unverified",
+            "namespace": "vwx"
+          }
+        },
+        "message": "document header layout (length 0x9e0) for format version 299 is not verified",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "layout.unsupported",
+            "kind": "source_dialect_unverified",
+            "namespace": "vwx"
+          }
+        },
+        "message": "record header layout for format version 299 is not verified",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "03008c0a428974eea94e1cd9278e00078b53b64d0d56dcb849c4c589b0a7222b",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

@@ -52,7 +52,7 @@ fn derived_dependency_keeps_xref_merge_without_its_target() {
             assert_eq!(
                 merged
                     .source_fidelity()
-                    .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+                    .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
                     .and_then(|record| record.data()),
                 Some(archive.as_slice())
             );

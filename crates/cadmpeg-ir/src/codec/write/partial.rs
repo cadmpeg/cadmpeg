@@ -13,32 +13,50 @@
 //! and a solid body that holds such a region becomes a sheet body, which a
 //! writer writes as shells.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-
-use serde_json::Value as Json;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::partial_topology_omitted;
-use crate::document::{CadIr, Topology};
+use crate::brep::Topology;
+use crate::design::selection::{MemberOrder, PickDomain, PickResolution, Picked, Picks, Selection};
+use crate::design::walk::{Visit, Walk};
+use crate::document::CadIr;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, RegionId, ShellId};
-use crate::index::FastBuildHasher;
+use crate::process::operation::{GeometrySource, ToolAxisControl};
+use crate::process::stock::{StockRule, Wcs, WcsOrientation, WcsOrigin};
+use crate::process::technology::TabPlacement;
+use crate::queries::carrier_use::UseCounts;
 use crate::report::loss::LossNote;
+use crate::schema::rewrite::typed::RewriteIdentities;
+use crate::schema::EntitySchema;
 use crate::topology::{radial_rings, Body, BodyKind, Coedge, Face, Loop, Region, Shell};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 type FastSet<T> = HashSet<T, FastBuildHasher>;
 
-/// The arenas whose records are left out where only removed records
-/// referenced them.
-const CARRIER_ARENAS: [&str; 8] = [
-    "edges",
-    "vertices",
-    "points",
-    "curves",
-    "surfaces",
-    "pcurves",
-    "procedural_surfaces",
-    "procedural_curves",
-];
+/// Calls `$callback` with the arenas whose records are left out where only
+/// removed records referenced them.
+macro_rules! carrier_arenas {
+    ($callback:ident) => {
+        $callback!(
+            edges,
+            vertices,
+            points,
+            curves,
+            surfaces,
+            pcurves,
+            procedural_surfaces,
+            procedural_curves
+        )
+    };
+}
+
+macro_rules! names {
+    ($($arena:ident),*) => { [$(stringify!($arena)),*] };
+}
+
+const CARRIER_ARENAS: [&str; 8] = carrier_arenas!(names);
 
 /// `ir` with its partial topology in the form a writer of another codec
 /// writes, and the `export:face.partial` and `export:solid.partial` losses
@@ -48,8 +66,10 @@ const CARRIER_ARENAS: [&str; 8] = [
 ///
 /// # Errors
 ///
-/// Returns a malformed error where the geometry does not serialize.
+/// Returns a malformed error where the design does not serialize, and the
+/// nesting refusal of `ctx`.
 pub fn without_partial_topology(
+    ctx: &DecodeContext<'_>,
     ir: &CadIr,
     format: &str,
     form: &str,
@@ -91,13 +111,13 @@ pub fn without_partial_topology(
             body.kind = BodyKind::Sheet;
         }
     }
-    drop_unreferenced(&mut out, &left_out)?;
+    drop_unreferenced(ctx, &mut out, &left_out, &mut None)?;
     Ok(Some((out, losses)))
 }
 
 /// The topology that [`leave_out`] takes out of a geometry, and the owners
 /// that it opens.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, cadmpeg_derive::New)]
 pub struct LeftOut {
     /// The bodies left out.
     pub bodies: Vec<Body>,
@@ -243,8 +263,6 @@ pub fn leave_out(
     left_out
 }
 
-/// Takes the faces for which `out` holds out of `geometry` with their loops
-/// and coedges, and closes every radial ring that ran through one of them.
 fn take_faces(geometry: &mut Topology, out: impl Fn(&Face) -> bool) -> LeftOut {
     let faces: Vec<Face> = geometry.faces.extract_if(.., |face| out(face)).collect();
     let gone: FastSet<&str> = faces.iter().map(|face| face.id.as_str()).collect();
@@ -277,13 +295,20 @@ fn take_faces(geometry: &mut Topology, out: impl Fn(&Face) -> bool) -> LeftOut {
 /// shells. A carrier, edge, vertex, point, or pcurve that only the records left
 /// out referenced is left out with them.
 ///
+/// `outside` is filled where it is `None`. A caller that drops in turns from
+/// documents that differ only in their geometry passes one `outside` to every
+/// turn; any other caller passes `None`.
+///
 /// # Errors
 ///
-/// Returns a malformed error where the geometry does not serialize.
+/// Returns a malformed error where the design does not serialize, and the
+/// nesting refusal of `ctx`.
 pub fn without_faces_and_bodies(
+    ctx: &DecodeContext<'_>,
     ir: &CadIr,
     faces: &BTreeSet<&str>,
     bodies: &BTreeSet<&str>,
+    outside: &mut Option<NamedOutside>,
 ) -> Result<CadIr, CodecError> {
     let mut out = ir.clone();
     let left_out = leave_out(
@@ -296,127 +321,330 @@ pub fn without_faces_and_bodies(
             body.kind = BodyKind::Sheet;
         }
     }
-    drop_unreferenced(&mut out, &left_out)?;
+    drop_unreferenced(ctx, &mut out, &left_out, outside)?;
     Ok(out)
 }
 
-/// Leaves out of `out` each carrier that only `left_out` referenced, keeping
-/// those a record outside the geometry names.
-fn drop_unreferenced(out: &mut CadIr, left_out: &LeftOut) -> Result<(), CodecError> {
-    let mut removed = Vec::new();
-    macro_rules! record_removed {
+/// The names that the records outside the geometry use.
+#[derive(Debug)]
+pub struct NamedOutside(HashSet<String, FastBuildHasher>);
+
+impl NamedOutside {
+    fn of(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Self, CodecError> {
+        let mut named = HashSet::default();
+        let mut insert = |name: &str| {
+            if !named.contains(name) {
+                named.insert(name.to_owned());
+            }
+        };
+        let mut add = |name: &str| -> Result<(), CodecError> {
+            insert(name);
+            Ok(())
+        };
+        macro_rules! model {
+            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+                $(if stringify!($home) != "geometry" {
+                    for record in &ir.$home.$field {
+                        record.visit_references(ctx, &mut add)?;
+                    }
+                })*
+            };
+        }
+        crate::document::arena_registry!(model);
+        let mut picks = PickEntityRefs(&mut insert);
+        let design = &ir.design;
+        macro_rules! walk_design {
+            ($($arena:ident),*) => {$(
+                for record in &design.$arena {
+                    record.walk(ctx, &mut picks)?;
+                }
+            )*};
+        }
+        walk_design!(
+            scopes,
+            containers,
+            features,
+            sketches,
+            sketch_entities,
+            sketch_constraints,
+            spatial_sketches,
+            spatial_sketch_entities,
+            spatial_sketch_constraints,
+            sheet_metal_rules,
+            parameters,
+            programs,
+            configurations,
+            arrangements,
+            publications
+        );
+        for entity in design.names.entries().keys() {
+            picks.0(entity.id());
+        }
+        let deltas = design
+            .evaluations
+            .iter()
+            .filter_map(|evaluation| evaluation.content.as_ref())
+            .map(|content| &content.delta)
+            .chain(
+                ir.process
+                    .states
+                    .iter()
+                    .filter_map(|state| state.content.as_ref())
+                    .map(|content| &content.delta),
+            );
+        for delta in deltas {
+            delta.records.visit_identity_references(ctx, &mut |id| {
+                picks.0(id);
+                Ok(())
+            })?;
+            for entity in delta.names.keys() {
+                picks.0(entity.id());
+            }
+            for removed in &delta.removed {
+                picks.0(removed.id());
+            }
+        }
+        for setup in &ir.process.setups {
+            if let Some(fixtures) = &setup.fixtures {
+                picks.selection(fixtures)?;
+            }
+            for workpiece in &setup.workpieces {
+                picks.selection(&workpiece.workpiece)?;
+            }
+            if let Some(stock) = &setup.stock {
+                match &stock.value {
+                    Some(StockRule::Solid { selection, .. }) => picks.selection(selection)?,
+                    Some(StockRule::RelativeCylinder(cyl)) => {
+                        if let Some(axis) = &cyl.axis {
+                            axis.construction.walk(ctx, &mut picks)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            visit_wcs(ctx, &setup.wcs, &mut picks)?;
+        }
+        for operation in &ir.process.operations {
+            for geometry in &operation.geometry {
+                match &geometry.source {
+                    GeometrySource::Selection(selections) => {
+                        for selection in selections {
+                            picks.selection(&selection.selection)?;
+                        }
+                    }
+                    GeometrySource::Points(points) => {
+                        for point in points {
+                            point.construction.walk(ctx, &mut picks)?;
+                        }
+                    }
+                    GeometrySource::Direction(direction) => {
+                        direction.construction.walk(ctx, &mut picks)?;
+                    }
+                    GeometrySource::Axis(axis) => axis.construction.walk(ctx, &mut picks)?,
+                    GeometrySource::Profile(profile) => {
+                        profile.plane.walk(ctx, &mut picks)?;
+                        for curve in &profile.curves {
+                            if let Some(source) = &curve.source {
+                                picks.selection(source)?;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(tool_frame) = &operation.tool_frame {
+                visit_wcs(ctx, tool_frame, &mut picks)?;
+            }
+            match &operation.tool_axis {
+                Some(ToolAxisControl::InPlane { plane }) => picks.selection(&plane.selection)?,
+                Some(ToolAxisControl::ThroughLine { line }) => picks.selection(&line.selection)?,
+                Some(
+                    ToolAxisControl::NormalToSurface { surfaces }
+                    | ToolAxisControl::AlongRuling { surfaces },
+                ) => picks.selection(&surfaces.selection)?,
+                Some(ToolAxisControl::Native(_)) | None => {}
+            }
+            if let Some(tabs) = &operation.technology.tabs {
+                if let TabPlacement::AtPoints(points) = &tabs.placement {
+                    for point in points {
+                        point.construction.walk(ctx, &mut picks)?;
+                    }
+                }
+            }
+        }
+        for codec in ir.native.0.keys() {
+            if let Ok(stubs) = ir.native_unknowns(codec.as_str()) {
+                for stub in stubs {
+                    for link in &stub.links {
+                        insert(link.as_str());
+                    }
+                }
+            }
+        }
+        Ok(Self(named))
+    }
+}
+
+fn visit_wcs(
+    ctx: &DecodeContext<'_>,
+    wcs: &Wcs,
+    picks: &mut PickEntityRefs<'_>,
+) -> Result<(), CodecError> {
+    match wcs.orientation.as_ref().and_then(|c| c.value.as_ref()) {
+        Some(WcsOrientation::Frame(frame)) => frame.construction.walk(ctx, picks)?,
+        Some(WcsOrientation::Axes {
+            primary, secondary, ..
+        }) => {
+            primary.direction.construction.walk(ctx, picks)?;
+            secondary.direction.construction.walk(ctx, picks)?;
+        }
+        Some(WcsOrientation::Model | WcsOrientation::Native(_)) | None => {}
+    }
+    if let Some(WcsOrigin::Point(point)) = wcs.origin.as_ref().and_then(|c| c.value.as_ref()) {
+        point.construction.walk(ctx, picks)?;
+    }
+    Ok(())
+}
+
+struct PickEntityRefs<'a>(&'a mut dyn FnMut(&str));
+
+impl PickEntityRefs<'_> {
+    fn visit_picked(&mut self, pick: &Picked) {
+        for entity in pick.resolved.iter().flatten() {
+            (self.0)(entity.id());
+        }
+        if let Some(PickResolution::Unresolved(unresolved)) = &pick.resolution {
+            for entity in unresolved.candidates.iter().flatten() {
+                (self.0)(entity.id());
+            }
+        }
+        if let Some(PickDomain::Limits { start, end }) = &pick.domain {
+            for limit in start.iter().chain(end) {
+                self.visit_picked(limit);
+            }
+        }
+    }
+}
+
+impl<'a> Visit<'a> for PickEntityRefs<'_> {
+    fn selection<O: MemberOrder>(&mut self, selection: &'a Selection<O>) -> Result<(), CodecError> {
+        match &selection.picks {
+            Picks::Unread => {}
+            Picks::Named(members) => {
+                for pick in members.as_slice() {
+                    self.visit_picked(pick);
+                }
+            }
+            Picks::Rule {
+                terms,
+                excluded,
+                resolved,
+            } => {
+                for term in terms.iter().chain(excluded) {
+                    for pick in term.seeds.as_slice() {
+                        self.visit_picked(pick);
+                    }
+                }
+                if let Some(resolved) = resolved {
+                    for pick in resolved.as_slice() {
+                        self.visit_picked(pick);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Leaves out of `out` each record of a carrier arena that only `left_out`
+/// referenced, and in turn each that only records left out referenced.
+/// Fills `outside` from `out` where it is `None`.
+fn drop_unreferenced(
+    ctx: &DecodeContext<'_>,
+    out: &mut CadIr,
+    left_out: &LeftOut,
+    outside: &mut Option<NamedOutside>,
+) -> Result<(), CodecError> {
+    let geometry = &out.geometry;
+    let mut slots: HashMap<&str, usize, FastBuildHasher> = HashMap::default();
+    let mut unused = Vec::new();
+    macro_rules! number {
         ($($arena:ident),*) => {$(
-            for record in &left_out.$arena {
-                removed.push(to_json(record)?);
+            for record in &geometry.$arena {
+                slots.insert(record.id.as_str(), unused.len());
+                unused.push(0);
             }
         )*};
     }
-    record_removed!(bodies, regions, shells, faces, loops, coedges);
-    let geometry = std::mem::take(&mut out.geometry);
-    let outside = to_json(out);
-    out.geometry = geometry;
-    let outside = outside?;
-    let mut named_outside = Vec::new();
-    strings(&outside, &mut named_outside);
-    let named_outside: BTreeSet<String> = named_outside.into_iter().map(str::to_owned).collect();
-    remove_unreferenced(&mut out.geometry, &removed, &named_outside)
-}
-
-fn to_json<T: serde::Serialize>(record: &T) -> Result<Json, CodecError> {
-    cadmpeg_core::serde_erase::to_json_value(record).map_err(CodecError::malformed)
-}
-
-/// Every string a JSON value holds.
-fn strings<'a>(value: &'a Json, into: &mut Vec<&'a str>) {
-    match value {
-        Json::String(text) => into.push(text),
-        Json::Array(items) => items.iter().for_each(|item| strings(item, into)),
-        Json::Object(fields) => fields.values().for_each(|item| strings(item, into)),
-        Json::Null | Json::Bool(_) | Json::Number(_) => {}
-    }
-}
-
-/// Leaves out each record of a carrier arena that only `removed` referenced,
-/// and in turn each that only records left out referenced. A record that a
-/// record outside the geometry names, in `named_outside`, stays.
-fn remove_unreferenced(
-    geometry: &mut Topology,
-    removed: &[Json],
-    named_outside: &BTreeSet<String>,
-) -> Result<(), CodecError> {
-    let value = to_json(geometry)?;
-    let Json::Object(arenas) = &value else {
-        return Ok(());
-    };
-    let mut arena_of: BTreeMap<&str, &str> = BTreeMap::new();
-    let mut records: Vec<(&str, &Json)> = Vec::new();
-    for (arena, items) in arenas {
-        for record in items.as_array().into_iter().flatten() {
-            if let Some(id) = record.get("id").and_then(Json::as_str) {
-                arena_of.insert(id, arena.as_str());
-                records.push((id, record));
-            }
-        }
-    }
-    let references = |record: &'_ Json, own: Option<&str>| -> BTreeSet<String> {
-        let mut found = Vec::new();
-        strings(record, &mut found);
-        found
-            .into_iter()
-            .filter(|id| Some(*id) != own && arena_of.contains_key(id))
-            .map(str::to_owned)
-            .collect()
-    };
-    let mut uses: BTreeMap<String, usize> = BTreeMap::new();
-    let mut outgoing: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    for (id, record) in &records {
-        let targets = references(record, Some(id));
-        for target in &targets {
-            *uses.entry(target.clone()).or_default() += 1;
-        }
-        outgoing.insert(id, targets);
-    }
-    let mut pending: Vec<String> = removed
-        .iter()
-        .flat_map(|record| references(record, None))
-        .collect();
-    let mut left_out: BTreeSet<String> = BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        let carrier = arena_of
-            .get(id.as_str())
-            .is_some_and(|arena| CARRIER_ARENAS.contains(arena));
-        if !carrier
-            || left_out.contains(&id)
-            || named_outside.contains(&id)
-            || uses.get(&id).copied().unwrap_or(0) != 0
-        {
-            continue;
-        }
-        left_out.insert(id.clone());
-        for target in outgoing.get(id.as_str()).into_iter().flatten() {
-            if let Some(count) = uses.get_mut(target) {
-                *count = count.checked_sub(1).ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "{target} is referenced by fewer records than are left out"
-                    ))
+    carrier_arenas!(number);
+    let mut first = BTreeSet::new();
+    macro_rules! begin {
+        ($($arena:ident),*) => {$(
+            for record in &left_out.$arena {
+                record.visit_references(ctx, &mut |id| {
+                    first.extend(slots.get(id));
+                    Ok(())
                 })?;
             }
-            pending.push(target.clone());
-        }
+        )*};
     }
-    let keep = |id: &str| !left_out.contains(id);
-    geometry.edges.retain(|record| keep(record.id.as_str()));
-    geometry.vertices.retain(|record| keep(record.id.as_str()));
-    geometry.points.retain(|record| keep(record.id.as_str()));
-    geometry.curves.retain(|record| keep(record.id.as_str()));
-    geometry.surfaces.retain(|record| keep(record.id.as_str()));
-    geometry.pcurves.retain(|record| keep(record.id.as_str()));
-    geometry
-        .procedural_surfaces
-        .retain(|record| keep(record.id.as_str()));
-    geometry
-        .procedural_curves
-        .retain(|record| keep(record.id.as_str()));
+    begin!(bodies, regions, shells, faces, loops, coedges);
+    if first.is_empty() {
+        return Ok(());
+    }
+
+    let mut uses = UseCounts::new(unused);
+    macro_rules! hold {
+        ($($arena:ident),*) => {$(
+            for record in &geometry.$arena {
+                uses.record(|add| {
+                    record.visit_references(ctx, &mut |id| {
+                        if let Some(&slot) = slots.get(id) {
+                            add(slot);
+                        }
+                        Ok(())
+                    })
+                })?;
+            }
+        )*};
+    }
+    carrier_arenas!(hold);
+    let mut add = |id: &str| -> Result<(), CodecError> {
+        if let Some(&slot) = slots.get(id) {
+            uses.add(slot);
+        }
+        Ok(())
+    };
+    macro_rules! hold_topology {
+        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+            $(if stringify!($home) == "geometry" && !CARRIER_ARENAS.contains(&stringify!($field)) {
+                for record in &out.$home.$field {
+                    record.visit_references(ctx, &mut add)?;
+                }
+            })*
+        };
+    }
+    crate::document::arena_registry!(hold_topology);
+    let named = match outside {
+        Some(named) => named,
+        None => outside.insert(NamedOutside::of(ctx, out)?),
+    };
+    for name in &named.0 {
+        add(name)?;
+    }
+
+    let mut dropped: FastSet<usize> = FastSet::default();
+    uses.release(first.into_iter().collect(), |slot, _| {
+        dropped.insert(slot);
+    });
+    let mut slot = 0..;
+    macro_rules! retain {
+        ($($arena:ident),*) => {$(
+            out.geometry
+                .$arena
+                .retain(|_| slot.next().is_none_or(|slot| !dropped.contains(&slot)));
+        )*};
+    }
+    carrier_arenas!(retain);
     Ok(())
 }
 

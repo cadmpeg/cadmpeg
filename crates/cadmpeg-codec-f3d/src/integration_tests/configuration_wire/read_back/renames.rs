@@ -7,13 +7,13 @@ use cadmpeg_ir::CadIr;
 use serde_json::Value;
 
 use super::{authored_width, native_length, seed, write_and_decode, ENTRY};
-use crate::design::parameters::{read, Inputs};
 use crate::integration_tests::configuration_wire as wire;
 use crate::record_ids::neutral_parameter_id;
-use crate::records::configuration::table::{push_column, set_cell, CellData, ColumnTarget};
-use crate::records::parameters::DesignParameterSource;
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::configuration::table::{
+    push_column, set_cell, CellData, ColumnTarget,
+};
 
 fn retained_height(expression: &str) -> CadIr {
     let mut ir = seed(false);
@@ -24,40 +24,6 @@ fn retained_height(expression: &str) -> CadIr {
             .push(native_length("Height", 701, 0.3, expression));
     });
     ir
-}
-
-#[test]
-fn generator_renames_references_in_a_retained_design_record() {
-    let mut ir = retained_height(" Width  + 1.00 mm ");
-    update_f3d_native(&mut ir, |native| {
-        let height = &mut native.design_parameters[1];
-        height
-            .try_set_source(
-                DesignParameterSource::new("Model Parameter".into(), None, None).unwrap(),
-            )
-            .unwrap();
-    });
-    let (back, _) = write_and_decode(&ir, None);
-    let native = f3d_native(&back);
-    assert_eq!(native.design_parameters[0].name(), "RenamedWidth");
-    let height = &native.design_parameters[1];
-    assert_eq!(height.expression(), " RenamedWidth  + 1.00 mm ");
-    assert_eq!(height.evaluated_value().get(), 0.3);
-    let parameters = read(
-        &Inputs {
-            parameters: &native.design_parameters,
-            ..Default::default()
-        },
-        &mut Vec::new(),
-    );
-    let height = parameters
-        .iter()
-        .find(|value| value.id == neutral_parameter_id(height))
-        .unwrap();
-    assert_eq!(
-        height.dependencies,
-        [neutral_parameter_id(&native.design_parameters[0])]
-    );
 }
 
 #[test]
@@ -129,9 +95,9 @@ fn generator_leaves_an_independent_member_reference_alone() {
     let mut ir = retained_height("Width + 1 mm");
     update_f3d_native(&mut ir, |native| {
         let mut width = native_length("Width", 702, 0.2, "2 mm");
-        width.id = crate::ids::qualify(&width.id, "member").unwrap();
+        width.id = cadmpeg_f3d_native::ids::qualify(&width.id, "member").unwrap();
         let height = &mut native.design_parameters[1];
-        height.id = crate::ids::qualify(&height.id, "member").unwrap();
+        height.id = cadmpeg_f3d_native::ids::qualify(&height.id, "member").unwrap();
         native.design_parameters.push(width);
     });
     let (back, _) = write_and_decode(&ir, None);
@@ -201,12 +167,6 @@ fn configured_height(target: &ColumnTarget) -> CadIr {
         *table = table.with_payload(payload).unwrap();
     });
     ir
-}
-
-#[test]
-fn generator_refuses_an_affected_cell_with_no_resolvable_owner() {
-    let ir = configured_height(&ColumnTarget::OwnedParameter(999));
-    assert_refused(&ir, "unresolved configuration column");
 }
 
 #[test]

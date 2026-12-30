@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, EdgeId};
@@ -14,70 +14,54 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::transform::Transform;
 
+use super::super::instances::ProductGraph;
 use super::super::Builder;
 
-/// The points of an edge that its extent holds.
 const SAMPLES: u32 = 16;
 
-/// A box parallel to the axes of its frame.
 #[derive(Clone, Copy)]
-pub(super) struct Extent([[f64; 2]; 3]);
+pub(super) struct Extent(cadmpeg_ir::math::Aabb3);
 
 impl Extent {
-    const EMPTY: Self = Self([[f64::INFINITY, f64::NEG_INFINITY]; 3]);
+    const EMPTY: Self = Self(cadmpeg_ir::math::Aabb3::EMPTY);
 
     fn hold(&mut self, point: Point3) {
-        for (side, value) in self.0.iter_mut().zip([point.x, point.y, point.z]) {
-            *side = [side[0].min(value), side[1].max(value)];
-        }
+        self.0.include(point);
     }
 
-    /// Holds each point that is nearer to `center` than `radius`.
     fn hold_ball(&mut self, center: Point3, radius: f64) {
         let reach = radius.abs();
-        for value in [-reach, reach] {
-            self.hold(Point3::new(
-                center.x + value,
-                center.y + value,
-                center.z + value,
+        for offset in [-reach, reach] {
+            self.0.include(Point3::new(
+                center.x + offset,
+                center.y + offset,
+                center.z + offset,
             ));
         }
     }
 
     pub(super) fn is_empty(self) -> bool {
-        self.0[0][0] > self.0[0][1]
+        self.0.is_empty()
     }
 
     pub(super) fn centre(self) -> Point3 {
-        let [x, y, z] = self.0.map(|[low, high]| f64::midpoint(low, high));
-        Point3::new(x, y, z)
+        self.0.center()
     }
 
-    /// The corners of the box, none of an empty one.
-    fn corners(self) -> impl Iterator<Item = Point3> {
-        let [x, y, z] = self.0;
-        let corners = if self.is_empty() { 0..0 } else { 0..8_usize };
-        corners.map(move |at| Point3::new(x[at & 1], y[(at >> 1) & 1], z[at >> 2]))
-    }
-
-    /// The extent along each of `axes` from `origin`.
     pub(super) fn along(self, origin: Point3, axes: [Vector3; 3]) -> [[f64; 2]; 3] {
-        let mut along = Self::EMPTY;
-        for corner in self.corners() {
+        let mut along = cadmpeg_ir::math::Aabb3::EMPTY;
+        for corner in self.0.corners() {
             let offset = corner.vector_from(origin);
             let [x, y, z] = axes.map(|axis| axis.dot(offset));
-            along.hold(Point3::new(x, y, z));
+            along.include(Point3::new(x, y, z));
         }
-        along.0
+        std::array::from_fn(|axis| [along.min[axis], along.max[axis]])
     }
 }
 
-/// What a shape reaches.
 #[derive(Clone, Copy)]
 pub(super) struct Bounds {
-    /// What is known to lie on the shape, so that its centre is near the shape.
     pub(super) part: Extent,
-    /// The whole shape, and what its untrimmed carriers reach beyond it.
     pub(super) hull: Extent,
 }
 
@@ -92,11 +76,10 @@ impl Bounds {
         self.hull.hold(point);
     }
 
-    /// Adds `other` at `placement`.
     pub(super) fn add(&mut self, other: Self, placement: Option<Transform>) -> Option<()> {
         for (extent, other) in [(&mut self.part, other.part), (&mut self.hull, other.hull)] {
-            for corner in other.corners() {
-                extent.hold(match placement {
+            for corner in other.0.corners() {
+                extent.0.include(match placement {
                     Some(placement) => placement.apply_point(corner)?.get(),
                     None => corner,
                 });
@@ -106,27 +89,27 @@ impl Bounds {
     }
 }
 
-/// The extents of the bodies and the definitions, each computed once. `None` is
-/// an extent that is not known.
 pub(super) struct Extents<'a> {
     definitions: HashMap<&'a str, &'a ProductDefinition>,
     occurrences: HashMap<&'a str, &'a Occurrence>,
     bodies: HashMap<&'a str, Option<Bounds>>,
     contents: HashMap<&'a str, Option<Bounds>>,
-    /// The limit that ended an evaluation.
     pub(super) refusal: Option<ResourceLimit>,
 }
 
 impl<'a> Extents<'a> {
-    pub(super) fn new(definitions: &'a [ProductDefinition], occurrences: &'a [Occurrence]) -> Self {
+    /// Measures the definitions as `graph` writes them.
+    pub(super) fn new(graph: &'a ProductGraph<'_>) -> Self {
         Self {
-            definitions: definitions
+            definitions: graph
+                .definitions
                 .iter()
-                .map(|definition| (definition.id.as_str(), definition))
+                .map(|definition| (definition.id.as_str(), &**definition))
                 .collect(),
-            occurrences: occurrences
+            occurrences: graph
+                .occurrences
                 .iter()
-                .map(|occurrence| (occurrence.id.as_str(), occurrence))
+                .map(|occurrence| (occurrence.id.as_str(), &**occurrence))
                 .collect(),
             bodies: HashMap::new(),
             contents: HashMap::new(),
@@ -138,10 +121,13 @@ impl<'a> Extents<'a> {
         self.definitions.get(id).copied()
     }
 
-    /// The extent of `bodies` in the coordinates of their definition.
+    pub(super) fn occurrence(&self, id: &str) -> Option<&'a Occurrence> {
+        self.occurrences.get(id).copied()
+    }
+
     pub(super) fn of_bodies(
         &mut self,
-        b: &Builder<'a>,
+        b: &Builder<'_>,
         bodies: impl IntoIterator<Item = &'a str>,
     ) -> Option<Bounds> {
         let mut bounds = Bounds::EMPTY;
@@ -154,8 +140,7 @@ impl<'a> Extents<'a> {
         Some(bounds)
     }
 
-    /// The extent of a definition with its occurrences.
-    pub(super) fn of_definition(&mut self, b: &Builder<'a>, id: &'a str) -> Option<Bounds> {
+    pub(super) fn of_definition(&mut self, b: &Builder<'_>, id: &'a str) -> Option<Bounds> {
         let mut open = HashSet::new();
         let mut path = vec![id];
         while let Some(id) = path.last().copied() {
@@ -178,13 +163,10 @@ impl<'a> Extents<'a> {
     fn placed(&self, id: &str) -> impl Iterator<Item = &'a Occurrence> + use<'_, 'a> {
         let definition = self.definition(id);
         let occurrences = definition.into_iter().flat_map(|one| &one.occurrences);
-        occurrences
-            .filter_map(|id| self.occurrences.get(id.as_str()).copied())
-            .filter(|occurrence| occurrence.suppressed != Some(true))
+        occurrences.filter_map(|id| self.occurrences.get(id.as_str()).copied())
     }
 
-    /// The extent of a definition whose prototypes have one.
-    fn content(&mut self, b: &Builder<'a>, id: &'a str) -> Option<Bounds> {
+    fn content(&mut self, b: &Builder<'_>, id: &'a str) -> Option<Bounds> {
         let definition = self.definition(id)?;
         let bodies = definition.bodies.iter().map(BodyId::as_str);
         let mut bounds = self.of_bodies(b, bodies)?;
@@ -200,19 +182,22 @@ fn of_body(b: &Builder<'_>, id: &str, refusal: &mut Option<ResourceLimit>) -> Op
     let body = b.bodies.get(id).copied()?;
     let mut bounds = Bounds::EMPTY;
     let mut edges = HashSet::new();
-    for region in b.children.complete_body_regions(&body.id)? {
-        for shell in b.children.complete_shells(region)? {
-            let shell = b.shells.get(shell.as_str()).copied()?;
-            if shell.subds().next().is_some() {
-                return None;
-            }
-            edges.extend(shell.wire_edges().map(EdgeId::as_str));
-            for vertex in shell.free_vertices() {
-                vertex_bounds(b, vertex.as_str(), &mut bounds)?;
-            }
-            for face in b.children.complete_shell_faces(&shell.id)? {
-                face_bounds(b, face, &mut edges, &mut bounds)?;
-            }
+    for shell in b
+        .children
+        .complete_body_shells(&body.id)?
+        .into_iter()
+        .flatten()
+    {
+        let shell = b.shells.get(shell.as_str()).copied()?;
+        if shell.subds().next().is_some() {
+            return None;
+        }
+        edges.extend(shell.wire_edges().map(EdgeId::as_str));
+        for vertex in shell.free_vertices() {
+            vertex_bounds(b, vertex.as_str(), &mut bounds)?;
+        }
+        for face in b.children.stated_shell_faces(&shell.id) {
+            face_bounds(b, face, &mut edges, &mut bounds)?;
         }
     }
     for edge in edges {
@@ -229,14 +214,13 @@ fn of_body(b: &Builder<'_>, id: &str, refusal: &mut Option<ResourceLimit>) -> Op
     Some(placed)
 }
 
-/// Holds the vertices and the surface of a face, and lists its edges.
 fn face_bounds<'a>(
     b: &Builder<'a>,
     face: &Face,
     edges: &mut HashSet<&'a str>,
     bounds: &mut Bounds,
 ) -> Option<()> {
-    let mut uses = HashMap::<&str, usize>::new();
+    let mut uses = HashMap::<&str, Option<()>>::new();
     for id in face.loops.stated() {
         let boundary = b.loops.get(id.as_str()).copied()?;
         for vertex in boundary.vertices() {
@@ -244,11 +228,10 @@ fn face_bounds<'a>(
         }
         for coedge in boundary.coedges() {
             let edge = b.coedges.get(coedge.as_str()).copied()?.edge.as_str();
-            *uses.entry(edge).or_default() += 1;
+            cadmpeg_core::decode::insert_unique(&mut uses, edge, ());
         }
     }
-    // A closed surface is covered where each boundary is a seam or a pole.
-    let covered = uses.iter().all(|(edge, uses)| {
+    let covered = uses.iter().all(|(edge, single)| {
         let curve = b.edges.get(edge).and_then(|edge| edge.curve());
         let curve = curve.and_then(|curve| b.curves.get(curve.as_str()));
         let pole = curve.is_none_or(|curve| {
@@ -257,7 +240,7 @@ fn face_bounds<'a>(
                 Some(SolvedCurveGeometry::Degenerate(_))
             )
         });
-        pole || *uses > 1
+        pole || single.is_none()
     });
     edges.extend(uses.into_keys());
     let surface = b.surfaces.get(face.surface.as_str())?;
@@ -302,7 +285,6 @@ fn vertex_bounds(b: &Builder<'_>, id: &str, bounds: &mut Bounds) -> Option<()> {
     Some(())
 }
 
-/// Holds the ends of an edge, points on it, and what its curve reaches.
 fn edge_bounds(
     b: &Builder<'_>,
     id: &str,
@@ -316,7 +298,7 @@ fn edge_bounds(
             let part = f64::from(sample) / f64::from(SAMPLES);
             let at = start + (end - start) * part;
             let admission = EvaluationAdmission::Write(b.context);
-            if let Some(point) = finite_or_refusal(curve_point_solved(admission, curve, at))? {
+            if let Some(point) = finite_or_refusal(curve_point(admission, curve, at))? {
                 bounds.hold(point.get());
             }
         }
@@ -324,8 +306,6 @@ fn edge_bounds(
     Ok(Some(()))
 }
 
-/// Holds the ends of an edge and what its curve reaches. Returns the curve and
-/// the range in which points of it are on the edge.
 fn carrier_bounds<'a>(
     b: &Builder<'a>,
     id: &str,
@@ -364,7 +344,11 @@ fn carrier_bounds<'a>(
             }
             range
         }
-        _ => return None,
+        SolvedCurveGeometry::Parabola(_)
+        | SolvedCurveGeometry::Hyperbola(_)
+        | SolvedCurveGeometry::Composite { .. }
+        | SolvedCurveGeometry::Transformed(_) => Some(range?),
+        SolvedCurveGeometry::Unknown { .. } => return None,
     };
     Some((Some(curve), range))
 }

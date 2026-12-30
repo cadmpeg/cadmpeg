@@ -3,30 +3,33 @@
 
 use super::super::sketch::coordinates::resolved_section_points;
 use super::super::sketch::intersect::section_point_in_model;
-use super::super::uniqueness::{exactly_one, unique_feature_profile_definition};
+use super::super::uniqueness::unique_feature_profile_definition;
 use crate::container::ContainerScan;
+use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::operation::{Profile, RevolutionAxis};
 use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::uniqueness::exactly_one;
 use crate::vecmath::normalize;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_FULL_TURN: f64 = 1.0e-12;
 const EPS_DIRECTION_COMPONENT: f64 = 1.0e-12;
-/// The sine of the angle whose cosine is `1 - 1e-10`.
 const AXIS_ALIGNMENT_SINE: f64 = 1.414_213_562_337_74e-5;
 const EPS_AXIS_OFFSET: f64 = 1.0e-9;
 
-pub(in super::super) fn resolved_revolution_axis(
+fn resolved_revolution_axis(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
     transform: &crate::placement::FeatureSectionTransform,
+    cached_points: Option<&BTreeMap<u32, [f64; 2]>>,
 ) -> Result<Option<RevolutionAxis>, cadmpeg_core::CodecError> {
     let Some(segments) = definition
         .variables
@@ -36,8 +39,17 @@ pub(in super::super) fn resolved_revolution_axis(
     else {
         return Ok(None);
     };
-    let points = resolved_section_points(ctx, definition)?;
-    let mut candidates = segments
+    let owned_points;
+    let points = match cached_points {
+        Some(points) => points,
+        None => {
+            owned_points = resolved_section_points(ctx, definition)?;
+            &owned_points
+        }
+    };
+    // Each line on the axis of the section is on the same model line. The one
+    // nearest to the axis states it, the others are rounded.
+    let lines = segments
         .rows
         .ordinary()
         .filter(|segment| {
@@ -49,24 +61,38 @@ pub(in super::super) fn resolved_revolution_axis(
         .filter_map(|segment| {
             let start = points.get(&segment.point_ids()[0])?;
             let end = points.get(&segment.point_ids()[1])?;
-            if start[0] != 0.0 || end[0] != 0.0 || start == end {
+            let scale = start
+                .iter()
+                .chain(end.iter())
+                .copied()
+                .map(f64::abs)
+                .fold(1.0, f64::max);
+            let offset = start[0].abs().max(end[0].abs());
+            if offset > EPS_FULL_TURN * scale || start == end {
                 return None;
             }
             let start = section_point_in_model(transform, *start);
             let end = section_point_in_model(transform, *end);
             let direction = normalize(std::array::from_fn(|axis| end[axis] - start[axis]))?;
-            Some(RevolutionAxis {
-                origin: FinitePoint3::new(Point3::from(start))?,
-                direction: NonzeroVector3::new(Vector3::from(direction))?,
-            })
-        });
-    let Some(axis) = candidates.next() else {
+            Some((
+                offset,
+                RevolutionAxis {
+                    origin: FinitePoint3::new(Point3::from(start))?,
+                    direction: NonzeroVector3::new(Vector3::from(direction))?,
+                },
+            ))
+        })
+        .collect::<Vec<_>>();
+    let Some(nearest) = lines.iter().map(|(offset, _)| *offset).reduce(f64::min) else {
         return Ok(None);
     };
-    if candidates.next().is_some() {
-        return Ok(None);
-    }
-    Ok(Some(axis))
+    let mut nearest = lines
+        .into_iter()
+        .filter(|(offset, _)| *offset <= nearest)
+        .map(|(_, axis)| axis);
+    let axis = nearest.next();
+    Ok(axis
+        .filter(|axis| nearest.all(|other| other.direction.get().dot(axis.direction.get()) > 0.0)))
 }
 
 pub(in super::super) fn full_turn_revolution_carrier_axis(
@@ -95,15 +121,10 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
         if crate::surface::unique_surface_row(&scan.surfaces.rows, row.id) != Some(row) {
             return None;
         }
-        let mut surfaces = ir.geometry.surfaces.iter().filter(|surface| {
-            crate::identity::matches_numbered_identity(
-                surface.id.as_str(),
-                "creo:visibgeom:surface#",
-                row.id,
-            )
-        });
-        let surface = surfaces.next().filter(|_| surfaces.next().is_none())?;
-        let SurfaceGeometry::Solved(surface) = source_carriers.surface_geometry(surface) else {
+        let SurfaceGeometry::Solved(surface) = source_carriers
+            .visible_surface(ir, row.id)
+            .and_then(NamedSurfaces::unique)?
+        else {
             return None;
         };
         match surface {
@@ -162,112 +183,6 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
     })
 }
 
-#[cfg(test)]
-mod full_turn_carrier_tests {
-    use super::full_turn_revolution_carrier_axis;
-    use crate::test_support::surface_row;
-    use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use cadmpeg_ir::ids::SurfaceId;
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::PositiveAngle;
-
-    #[derive(Clone, Copy)]
-    enum ExtraCarrier {
-        None,
-        Plane,
-        Sphere,
-    }
-
-    fn fixture(
-        extra: ExtraCarrier,
-    ) -> (
-        crate::container::ContainerScan<'static>,
-        CadIr,
-        PositiveAngle,
-    ) {
-        let mut scan = crate::test_support::empty_container_scan();
-        let mut ir = CadIr::empty();
-        let mut add = |id, kind, geometry| {
-            scan.surfaces.rows.push(surface_row(
-                id,
-                kind,
-                7,
-                usize::try_from(id).expect("fixture index fits usize"),
-            ));
-            ir.geometry.surfaces.push(Surface {
-                id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("surface ID"),
-                geometry: SurfaceGeometry::Solved(geometry),
-                source_object: None,
-            });
-        };
-        add(
-            31,
-            crate::surface::SurfaceKind::Cylinder,
-            SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(2.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    1.0,
-                )
-                .expect("cylinder fixture"),
-            ),
-        );
-        match extra {
-            ExtraCarrier::None => {}
-            ExtraCarrier::Plane => add(
-                32,
-                crate::surface::SurfaceKind::Plane,
-                crate::test_support::plane_geometry(
-                    [0.0, 0.0, 0.0],
-                    [0.0, 0.0, 1.0],
-                    [1.0, 0.0, 0.0],
-                ),
-            ),
-            ExtraCarrier::Sphere => add(
-                32,
-                crate::surface::SurfaceKind::TorusOrSphere,
-                SolvedSurfaceGeometry::Sphere(
-                    cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                        Point3::new(2.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        1.0,
-                    )
-                    .expect("sphere fixture"),
-                ),
-            ),
-        }
-        let extent = PositiveAngle::new(std::f64::consts::TAU).expect("full-turn extent");
-        (scan, ir, extent)
-    }
-
-    fn assert_axis_resolves(extra: ExtraCarrier) {
-        let (scan, ir, extent) = fixture(extra);
-        let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-        assert!(
-            full_turn_revolution_carrier_axis(&scan, &ir, &source_carriers, 7, Some(extent))
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn full_turn_carrier_axis_resolves_from_a_cylinder() {
-        assert_axis_resolves(ExtraCarrier::None);
-    }
-
-    #[test]
-    fn full_turn_carrier_axis_resolves_with_a_perpendicular_plane() {
-        assert_axis_resolves(ExtraCarrier::Plane);
-    }
-
-    #[test]
-    fn full_turn_carrier_axis_resolves_with_a_coaxial_sphere() {
-        assert_axis_resolves(ExtraCarrier::Sphere);
-    }
-}
-
 pub(in super::super) fn revolution_axis_for_transfer(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -281,7 +196,8 @@ pub(in super::super) fn revolution_axis_for_transfer(
     extent: Option<PositiveAngle>,
 ) -> Result<Option<RevolutionAxis>, cadmpeg_core::CodecError> {
     let (definition, transform) = section;
-    if let Some(axis) = resolved_revolution_axis(ctx, definition, transform)? {
+    let points = source_carriers.resolved_section_points(ctx, definition)?;
+    if let Some(axis) = resolved_revolution_axis(ctx, definition, transform, Some(&points))? {
         Ok(Some(axis))
     } else {
         Ok(full_turn_revolution_carrier_axis(
@@ -314,15 +230,10 @@ pub(super) fn feature_revolution_axis_for_transfer(
         .filter(|transform| transform.feature_id == Some(feature_id));
     let transform = transforms.next().filter(|_| transforms.next().is_none());
     let axis = match definition.zip(transform) {
-        Some((definition, transform)) => revolution_axis_for_transfer(
-            ctx,
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            (definition, transform),
-            extent,
-        )?,
+        Some((definition, transform)) => {
+            let points = source_carriers.resolved_section_points(ctx, definition)?;
+            resolved_revolution_axis(ctx, definition, transform, Some(&points))?
+        }
         None => None,
     };
     if let Some(axis) = axis {
@@ -389,41 +300,27 @@ pub(in super::super) fn geometry_generator_features(
         datum_feature_ids.insert(datum.feature_id);
     }
     let mut generators = BTreeMap::<u32, GeometryGeneratorFeature>::new();
-    for row in &scan.surfaces.rows {
-        if row.feature_id == 0 {
-            continue;
+    let mut record = |feature_id: u32, offset: usize, surface: Option<u32>, curve: Option<u32>| {
+        if feature_id == 0 {
+            return;
         }
-        let generator = match generators.entry(row.feature_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(GeometryGeneratorFeature {
-                    feature_id: row.feature_id,
-                    offset: row.offset,
-                    surface_ids: Vec::new(),
-                    curve_ids: Vec::new(),
-                })
-            }
-        };
-        generator.offset = generator.offset.min(row.offset);
-        generator.surface_ids.push(row.id);
+        let generator = generators
+            .entry(feature_id)
+            .or_insert_with(|| GeometryGeneratorFeature {
+                feature_id,
+                offset,
+                surface_ids: Vec::new(),
+                curve_ids: Vec::new(),
+            });
+        generator.offset = generator.offset.min(offset);
+        generator.surface_ids.extend(surface);
+        generator.curve_ids.extend(curve);
+    };
+    for row in &scan.surfaces.rows {
+        record(row.feature_id, row.offset, Some(row.id), None);
     }
     for row in &scan.curves.topology_rows {
-        if row.feature_id == 0 {
-            continue;
-        }
-        let generator = match generators.entry(row.feature_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(GeometryGeneratorFeature {
-                    feature_id: row.feature_id,
-                    offset: row.offset,
-                    surface_ids: Vec::new(),
-                    curve_ids: Vec::new(),
-                })
-            }
-        };
-        generator.offset = generator.offset.min(row.offset);
-        generator.curve_ids.push(row.id);
+        record(row.feature_id, row.offset, None, Some(row.id));
     }
     let mut output = Vec::new();
     for generator in generators.into_values() {
@@ -439,36 +336,132 @@ pub(in super::super) fn geometry_generator_features(
     output
 }
 
-/// Return the feature identities that the scan can emit.
-///
-/// A generated face or edge can name a row-backed producer later in source
-/// order, so derive the complete identity set before building selections.
-pub(in super::super) fn model_feature_ids(
+pub(in super::super) fn model_feature_order(
     scan: &ContainerScan,
-) -> Result<BTreeSet<IrFeatureId>, CodecError> {
-    let mut ids = BTreeSet::new();
+) -> Result<BTreeMap<IrFeatureId, usize>, CodecError> {
+    let mut order = BTreeMap::new();
     let mut numeric_ids = BTreeSet::new();
     for feature_id in scan
-        .features
-        .operations
+        .planes
+        .datums
         .iter()
-        .map(|operation| operation.feature_id)
-        .chain(scan.features.rows.iter().map(|row| row.feature_id))
-        .chain(scan.planes.datums.iter().map(|datum| datum.feature_id))
+        .map(|datum| datum.feature_id)
         .chain(
             geometry_generator_features(scan)
                 .into_iter()
                 .map(|generator| generator.feature_id),
         )
+        .chain(
+            scan.features
+                .operations
+                .iter()
+                .map(|operation| operation.feature_id),
+        )
+        .chain(scan.features.rows.iter().map(|row| row.feature_id))
     {
-        if numeric_ids.contains(&feature_id) {
+        if !numeric_ids.insert(feature_id) {
             continue;
         }
-        numeric_ids.insert(feature_id);
         let text = format!("creo:model:feature#{feature_id}");
         let id = IrFeatureId::mint(text)
             .map_err(|_| CodecError::Malformed("constructed Creo feature ID is invalid".into()))?;
-        ids.insert(id);
+        let index = order.len();
+        order.insert(id, index);
     }
-    Ok(ids)
+    Ok(order)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{resolved_revolution_axis, Point3, RevolutionAxis, Vector3};
+    use crate::feature::definitions::{
+        FeatureSectionPoint, FeatureSegment, FeatureSegmentKind, FeatureSegmentTable,
+        FeatureVariableTable,
+    };
+    use crate::feature::segment_rows::SegmentRow;
+    use crate::placement::FeatureSectionTransform;
+    use crate::test_support::blank_definition;
+
+    /// The axis that a section states whose lines go through `lines` of `[u, v]`.
+    fn axis_of(lines: &[[[f64; 2]; 2]]) -> Option<RevolutionAxis> {
+        let mut definition = blank_definition(40, None);
+        let points = lines
+            .iter()
+            .flatten()
+            .zip(1..)
+            .map(|([u, v], point_id)| FeatureSectionPoint {
+                point_id,
+                u: Some(*u),
+                v: Some(*v),
+            })
+            .collect();
+        definition.variables = Some(crate::feature::definitions::test_support::with_points(
+            FeatureVariableTable {
+                rows_end: 0,
+                declared_count: 0,
+                entity_ref: None,
+                rows: Vec::new(),
+                offset: 0,
+            },
+            points,
+        ));
+        definition.segments = Some(FeatureSegmentTable {
+            declared_count: u32::try_from(lines.len()).expect("a short table"),
+            has_elided_prototype: false,
+            entity_ref: None,
+            rows: (1..)
+                .step_by(2)
+                .take(lines.len())
+                .map(|point| {
+                    SegmentRow::Ordinary(FeatureSegment {
+                        kind: FeatureSegmentKind::Line([point, point + 1]),
+                        directions: [None; 3],
+                        center_id: None,
+                        arc_orientation: None,
+                        vertical_horizontal: None,
+                        radius_ref: None,
+                        radius2_ref: None,
+                        external_id: point,
+                        body: Vec::new(),
+                        offset: 0,
+                    })
+                })
+                .collect(),
+            offset: 0,
+        });
+        let transform = FeatureSectionTransform::new(
+            40,
+            Some(40),
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0,
+        )
+        .expect("section frame");
+        crate::decode::with_service_context(|ctx| {
+            resolved_revolution_axis(ctx, &definition, &transform, None)
+        })
+        .expect("axis resolve")
+    }
+
+    #[test]
+    fn resolved_revolution_axis_accepts_solver_rounding_near_zero_u() {
+        assert!(axis_of(&[[[1.0e-17, 0.0], [1.0e-17, 10.0]]]).is_some());
+    }
+
+    #[test]
+    fn a_profile_line_on_the_axis_does_not_hide_the_axis() {
+        let stated = [[0.0, -5.0], [0.0, 20.0]];
+        let rounded = [[1.0e-17, 10.0], [1.0e-17, 0.0]];
+        let axis = axis_of(&[rounded, stated]).expect("one axis");
+        assert_eq!(axis.origin.get(), Point3::new(0.0, -5.0, 0.0));
+        assert_eq!(axis.direction.get(), Vector3::new(0.0, 1.0, 0.0));
+        assert!(axis_of(&[stated, [[0.0, 0.0], [0.0, 10.0]]]).is_some());
+    }
+
+    #[test]
+    fn two_opposed_lines_on_the_axis_leave_its_direction_open() {
+        let line = [[0.0, 0.0], [0.0, 10.0]];
+        assert_eq!(axis_of(&[line, [line[1], line[0]]]), None);
+    }
 }

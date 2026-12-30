@@ -7,20 +7,19 @@ use super::bezier::{
     homogeneous_spans, insert_knot, knot_multiplicity, BezierWorkingSpline, HomogeneousBezierSpan,
 };
 use super::{
-    require_curve_cardinality, KnotVector, NurbsCurve, NurbsError, NurbsPoles3, NurbsSurface,
-    NurbsSurfaceAxis, NurbsSurfaceLanes,
+    require_curve_cardinality, CurvePole, KnotVector, NurbsCurve, NurbsError, NurbsPoles,
+    NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes, SplineCurve,
 };
-use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
-use crate::math::{multiply_divide, power_of_two_bound, power_of_two_product, reflected_knots};
+use crate::geometry::pcurve::PcurveNurbs;
+use crate::math::power_of_two_product;
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::FiniteReal;
+use crate::scalar::{multiply_divide, power_of_two_bound, reflected_knots};
 use cadmpeg_core::decode::index_from_u32;
 
 /// The slack of a range end that misses a knot by the rounding of its source.
 pub const RANGE_ROUNDING: f64 = 1e-12;
 
-/// The gap, relative to the size of the end point, within which a periodic
-/// spline is closed.
 const SEAM_GAP: f64 = 1e-9;
 
 /// Why a spline has no part over a range.
@@ -79,10 +78,6 @@ pub struct HomogeneousSpline {
     periodic: bool,
 }
 
-/// The rows `[x w, y w, z w, w]` of weighted points.
-///
-/// Where a product overflows or disappears, all weights are divided by one
-/// power of two, which keeps their digits and brings the largest below one.
 fn homogeneous_poles(poles: impl Iterator<Item = (Point3, f64)> + Clone) -> Vec<[f64; 4]> {
     let row =
         |point: Point3, weight: f64| [point.x * weight, point.y * weight, point.z * weight, weight];
@@ -111,12 +106,10 @@ fn homogeneous_poles(poles: impl Iterator<Item = (Point3, f64)> + Clone) -> Vec<
     }
 }
 
-/// The point of a homogeneous pole.
 fn point_of(pole: &[f64; 4]) -> Point3 {
     Point3::new(pole[0] / pole[3], pole[1] / pole[3], pole[2] / pole[3])
 }
 
-/// Raises a Bezier polygon from `degree` to `target` in place.
 fn raise(poles: &mut Vec<[f64; 4]>, degree: u32, target: u32) {
     for current in degree..target {
         let last = poles.last().copied();
@@ -134,17 +127,28 @@ fn raise(poles: &mut Vec<[f64; 4]>, degree: u32, target: u32) {
 
 impl From<&NurbsCurve> for HomogeneousSpline {
     fn from(curve: &NurbsCurve) -> Self {
-        let rows = curve.pole_rows();
-        let (poles, rational) = match rows {
-            NurbsPoles3::Polynomial { points } => (
-                homogeneous_poles(points.iter().map(|point| (point.get(), 1.0))),
+        Self::from(&curve.0)
+    }
+}
+
+impl From<&PcurveNurbs> for HomogeneousSpline {
+    fn from(pcurve: &PcurveNurbs) -> Self {
+        Self::from(&pcurve.0)
+    }
+}
+
+impl<P: CurvePole> From<&SplineCurve<P>> for HomogeneousSpline {
+    fn from(curve: &SplineCurve<P>) -> Self {
+        let (poles, rational) = match curve.pole_rows() {
+            NurbsPoles::Polynomial { points } => (
+                homogeneous_poles(points.iter().map(|point| (point.to_point3(), 1.0))),
                 false,
             ),
-            NurbsPoles3::Rational { points } => (
+            NurbsPoles::Rational { points } => (
                 homogeneous_poles(
                     points
                         .iter()
-                        .map(|pole| (pole.point.get(), pole.weight.get())),
+                        .map(|pole| (pole.point.to_point3(), pole.weight.get())),
                 ),
                 true,
             ),
@@ -155,34 +159,6 @@ impl From<&NurbsCurve> for HomogeneousSpline {
             poles,
             rational,
             periodic: curve.periodic(),
-        }
-    }
-}
-
-impl From<&PcurveNurbs> for HomogeneousSpline {
-    /// The spline of a pcurve in the plane `z = 0`.
-    fn from(pcurve: &PcurveNurbs) -> Self {
-        let lift = |point: Point2| Point3::new(point.u, point.v, 0.0);
-        let (poles, rational) = match pcurve.pole_rows() {
-            PcurveNurbsPoles::Polynomial { points } => (
-                homogeneous_poles(points.iter().map(|point| (lift(point.get()), 1.0))),
-                false,
-            ),
-            PcurveNurbsPoles::Rational { points } => (
-                homogeneous_poles(
-                    points
-                        .iter()
-                        .map(|pole| (lift(pole.point.get()), pole.weight.get())),
-                ),
-                true,
-            ),
-        };
-        Self {
-            degree: pcurve.degree(),
-            knots: pcurve.knots().to_vec(),
-            poles,
-            rational,
-            periodic: pcurve.periodic(),
         }
     }
 }
@@ -353,7 +329,6 @@ impl HomogeneousSpline {
         Ok(part)
     }
 
-    /// The knot of the domain within `slack` of `value`, else `value`.
     fn nearest(&self, value: f64, slack: f64) -> f64 {
         let active = &self.knots[index_from_u32(self.degree)..=self.poles.len()];
         let above = active.partition_point(|knot| *knot < value);
@@ -365,13 +340,9 @@ impl HomogeneousSpline {
             .unwrap_or(value)
     }
 
-    /// The clamped part over `[lo, hi]`, a range that increases inside the
-    /// domain, or `None` where a knot insertion has no finite value.
     fn cut(&self, [lo, hi]: [f64; 2]) -> Option<Self> {
         let degree = index_from_u32(self.degree);
         let last = self.poles.len() - 1;
-        // Only the spans that the range meets take part in the insertion. At a
-        // full knot they are the ones inside the range.
         let from = (self.knots.partition_point(|knot| *knot <= lo) - 1).clamp(degree, last);
         let to = (self.knots.partition_point(|knot| *knot < hi) - 1).clamp(degree, last);
         let mut part = BezierWorkingSpline {
@@ -470,7 +441,6 @@ impl HomogeneousSpline {
             return None;
         }
         let degree = index_from_u32(self.degree);
-        // A spline of degree zero has no pole at its ends to share.
         let shared = usize::from(degree > 0);
         self.knots.truncate(self.knots.len() - shared);
         self.knots.extend_from_slice(&next.knots[degree + 1..]);
@@ -480,7 +450,6 @@ impl HomogeneousSpline {
         Some(())
     }
 
-    /// [`Self::append`] across the seam of a periodic spline.
     fn append_closed(&mut self, next: Self) -> Option<Result<(), RestrictionError>> {
         let [last, first] = [self.poles.last()?, next.poles.first()?].map(point_of);
         let gap = last.distance(first);
@@ -536,7 +505,7 @@ impl HomogeneousSpline {
     ///
     /// Refuses a pole that is not finite and a weight of zero.
     pub fn into_curve(self) -> Result<NurbsCurve, NurbsError> {
-        let poles = NurbsPoles3::from_lanes(self.points().collect(), self.weights())?;
+        let poles = NurbsPoles::from_lanes(self.points().collect(), self.weights())?;
         NurbsCurve::new(self.degree, self.knots, poles, self.periodic)
     }
 
@@ -551,12 +520,18 @@ impl HomogeneousSpline {
             .points()
             .map(|point| Point2::new(point.x, point.y))
             .collect();
-        let poles = PcurveNurbsPoles::from_lanes(points, self.weights())?;
+        let poles = NurbsPoles::from_lanes(points, self.weights())?;
         PcurveNurbs::new(self.degree, self.knots, poles, self.periodic)
     }
 }
 
-impl NurbsCurve {
+fn is_clamped_over(degree: u32, knots: &[f64], [first, last]: [f64; 2]) -> bool {
+    let repeats = index_from_u32(degree) + 1;
+    knots.iter().take(repeats).all(|knot| *knot == first)
+        && knots.iter().rev().take(repeats).all(|knot| *knot == last)
+}
+
+impl<P: CurvePole> SplineCurve<P> {
     /// The clamped part of this curve over `range`, as
     /// [`HomogeneousSpline::restricted`] cuts it. The whole of a clamped curve
     /// is that curve.
@@ -565,16 +540,11 @@ impl NurbsCurve {
     ///
     /// Refuses a range that has no part of the curve.
     pub fn restricted(&self, range: [f64; 2], slack: f64) -> Result<Self, RestrictionError> {
-        let spline = HomogeneousSpline::from(self);
-        let ends = [spline.knots.first(), spline.knots.last()];
-        if !self.periodic()
-            && spline.domain() == range
-            && ends == [Some(&range[0]), Some(&range[1])]
-        {
+        if !self.periodic() && is_clamped_over(self.degree(), self.knots(), range) {
             return Ok(self.clone());
         }
-        let part = spline.restricted(range, slack)?;
-        Ok(part.into_curve()?)
+        let spline = HomogeneousSpline::from(self);
+        Ok(P::from_homogeneous(spline.restricted(range, slack)?)?)
     }
 }
 
@@ -602,8 +572,6 @@ impl NurbsSurface {
                 Some((self.pole(u, v)?.get(), weight))
             })
         }));
-        // Each cut takes the lines of one parameter and gives them back as the
-        // columns of the next grid, so two passes keep the order of the grid.
         let mut cut = |width: usize,
                        degree: u32,
                        knots: &KnotVector,

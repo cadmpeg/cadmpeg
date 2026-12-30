@@ -2,7 +2,7 @@
 
 use super::*;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 fn sampled(target: [f64; 3], source: [f64; 3]) -> Class25SourceRelation {
     Class25SourceRelation::Sampled {
@@ -29,29 +29,26 @@ fn sampled_identity_preserves_interior_stations_across_parameter_scales() {
         let relation = sampled(target, source);
         for axis in [0, 1] {
             for t in [-scale / 2.0, scale / 2.0] {
-                assert_eq!(map_parameter(&relation, axis, t), Some(t));
+                assert_eq!(map_parameter(&relation, None, axis, t), Some(t));
             }
         }
     }
 }
 
 #[test]
-fn sampled_identity_requires_agreement_at_every_site() {
-    let target = [-1.0e7, 0.0, 1.0e7];
-    let source = [-1.0e7, 0.001, 1.0e7];
-    let relation = sampled(target, source);
-    for axis in [0, 1] {
-        assert_eq!(map_parameter(&relation, axis, 5.0e6), None);
-    }
-    assert_eq!(map_parameter(&relation, 0, 0.0), Some(0.001));
-    assert_eq!(map_parameter(&relation, 1, 0.001), Some(0.0));
-}
-
-#[test]
-fn sampled_parameter_direction_and_paired_values_survive_roundoff_handling() {
-    let relation = sampled([-1.0e7, 0.0, 1.0e7], [1.0e7, 0.0, -1.0e7]);
-    assert_eq!(map_parameter(&relation, 0, -1.0e7), Some(1.0e7));
-    assert_eq!(map_parameter(&relation, 1, -1.0e7), Some(1.0e7));
-    assert_eq!(map_parameter(&relation, 0, 5.0e6), None);
-    assert_eq!(map_parameter(&relation, 1, 5.0e6), None);
+fn sampled_constant_shift_requires_tight_fit_tolerance() {
+    let relation = sampled([0.0, 5.0, 10.0], [-3.5, 1.5, 6.5]);
+    assert_eq!(
+        map_parameter(&relation, Some(1.0e-15), 0, 2.25),
+        Some(-1.25)
+    );
+    assert_eq!(
+        map_parameter(&relation, Some(1.0e-15), 1, -1.25),
+        Some(2.25)
+    );
+    assert_eq!(map_parameter(&relation, Some(1.0e-3), 0, 2.25), None);
+    assert_eq!(map_parameter(&relation, None, 0, 2.25), None);
+    // Out-of-range parameters do not extrapolate.
+    assert_eq!(map_parameter(&relation, Some(1.0e-15), 0, 12.0), None);
+    assert_eq!(map_parameter(&relation, Some(1.0e-15), 1, -5.0), None);
 }

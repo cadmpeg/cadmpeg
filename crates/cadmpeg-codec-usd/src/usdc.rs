@@ -18,12 +18,24 @@ use cadmpeg_core::CodecError;
 
 use crate::text::syntax::Layer;
 
-/// Reads the USDC layer `file`, and names the kinds of value it did not
-/// read.
 pub(crate) fn read<'a>(
     ctx: &DecodeContext<'a>,
     file: View<'a>,
 ) -> Result<(Layer, BTreeSet<&'static str>), CodecError> {
     let structure = sections::read(ctx, file)?;
     layer::build(ctx, &structure)
+}
+
+/// The path of `element`, a prim, variant, target, or property name, under
+/// `parent` (spec §9.5).
+fn join_path(parent: &str, element: &str, property: bool) -> String {
+    if property {
+        format!("{parent}.{element}")
+    } else if parent == "/" {
+        format!("/{element}")
+    } else if element.starts_with(['{', '[']) || parent.ends_with('}') {
+        format!("{parent}{element}")
+    } else {
+        format!("{parent}/{element}")
+    }
 }

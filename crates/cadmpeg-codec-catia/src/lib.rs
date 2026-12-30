@@ -33,12 +33,17 @@
 //! Format semantics live in
 //! [`docs/formats/catia.md`](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md).
 
+mod admission;
 mod analytic;
 mod appearance;
+mod appearance_binding;
 mod assemble;
 mod boundary_roles;
 mod catalog;
+mod cavity_shells;
 mod checked;
+mod classes;
+mod closed_shell;
 mod compact_mesh;
 mod container;
 mod coverage;
@@ -47,6 +52,7 @@ mod design_feature;
 mod design_v11;
 mod dialect;
 mod display_mesh;
+mod drawing;
 mod edge_sections;
 mod entity_table;
 mod face_carrier;
@@ -55,29 +61,38 @@ mod face_family;
 mod face_groups;
 mod families;
 mod formula;
+mod grouped_mesh;
 mod ids;
 /// Byte-offset constants generated from `docs/layouts/catia.toml`.
 mod layout;
 mod legacy_entity;
-// Loss catalog is consumed by tests and the writer.
 mod loss;
 mod math;
+mod mesh_boundary;
+mod mesh_index;
 mod mesh_owner;
 mod naming_report;
 mod native;
 mod nurbs;
 mod object_graph;
+mod offset_nurbs;
 mod operation;
+mod places;
 mod pmi;
 mod presentation;
 mod product;
+mod relation_signature;
 mod resource;
 mod sketch;
+mod sketch_record;
 mod solve;
 mod storage_property;
+mod summary;
+mod support;
 mod surface_distance;
 mod surfacic_mesh;
 mod swept_distance;
+mod trim_packet;
 mod value_block;
 mod variant;
 mod visualization_table;
@@ -86,17 +101,12 @@ mod wire;
 #[doc(hidden)]
 pub mod fuzz;
 
-/// Maximum number of exact rational-quadratic spans materialized for one
-/// angular curve or surface direction from untrusted native parameters.
 // resource-cap: MAX_EXACT_ARC_SPANS = 2
 const MAX_EXACT_ARC_SPANS: f64 = 4_096.0;
 
-/// Maximum number of control points materialized for one NURBS surface from
-/// untrusted native cardinalities.
 // resource-cap: MAX_NURBS_SURFACE_CONTROL_POINTS = 2
 const MAX_NURBS_SURFACE_CONTROL_POINTS: usize = 1_000_000;
 
-/// Multiplies two NURBS surface dimensions within the materialization limit.
 fn nurbs_surface_control_count(u_count: usize, v_count: usize) -> Option<usize> {
     u_count
         .checked_mul(v_count)
@@ -105,7 +115,8 @@ fn nurbs_surface_control_count(u_count: usize, v_count: usize) -> Option<usize> 
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
@@ -125,7 +136,11 @@ impl CodecBackend for CatiaCodec {
         let prefix = prefix.window();
 
         if container::looks_like_catia(prefix) {
-            Ok(Confidence::High)
+            if container::is_standalone_cgr_prefix(prefix) {
+                Ok(Confidence::Low)
+            } else {
+                Ok(Confidence::High)
+            }
         } else {
             Ok(Confidence::No)
         }
@@ -135,8 +150,8 @@ impl CodecBackend for CatiaCodec {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        let scan = container::scan_bytes(ctx, root.window())?;
-        container::summarize(ctx, &scan)
+        let scan = crate::families::scan::FamilyScan::read(ctx, root.window())?;
+        summary::summarize(ctx, &scan)
     }
 
     fn decode_impl(

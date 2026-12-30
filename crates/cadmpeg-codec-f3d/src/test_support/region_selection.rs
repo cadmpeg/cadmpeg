@@ -2,28 +2,27 @@
 //! Sketch profile fixtures for counted partial-curve selections.
 
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchFrame, SketchGeometry};
-use crate::records::feature::scope::{
-    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
-};
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_placement::{
-    DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
-};
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_placement::{
+    DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
+};
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 pub(crate) fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
     SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
 }
 
-/// The placement of the Sketch of the fixtures.
 pub(crate) fn sketch_placement() -> DesignSketchPlacement {
     DesignSketchPlacement {
         id: "f3d:Design/BulkStream.dat:placement#20".into(),
         scope_record_index: Some(7),
-        entity_id: crate::records::identity::DesignEntityId::from_parts("0", 42),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts("0", 42),
         display_name: None,
         visibility: None,
         class_tag: "277".to_owned().try_into().unwrap(),
@@ -33,8 +32,6 @@ pub(crate) fn sketch_placement() -> DesignSketchPlacement {
     }
 }
 
-/// The fixture whose counted members carry a primary curve identity, traversal
-/// direction flag, and `[ordinal, count]` piece words.
 pub(crate) fn fixture_with_pieces(
     geometry: Vec<SketchGeometry>,
     profile_entities: &[&[usize]],
@@ -51,7 +48,7 @@ pub(crate) fn fixture_with_pieces(
     for (index, geometry) in geometry.into_iter().enumerate() {
         let primary = u32::try_from(index + 1).unwrap();
         entities.push(SketchEntity::new(
-            crate::ids::neutral_sketch_curve_id(&sketch_id, u64::from(primary), 0),
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch_id, u64::from(primary), 0),
             sketch_id.clone(),
             geometry,
         ));
@@ -122,13 +119,14 @@ pub(crate) fn fixture_with_pieces(
         }
     }))
     .unwrap();
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#10",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: Some(operand),
             ..DesignExtrudeScope::default()
         })),
         10,
-    );
+    )
+    .unwrap();
     (sketch, entities, curves, scope)
 }

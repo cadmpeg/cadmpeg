@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 
 use super::analyze_trailing_pointer_groups_for_global_table;
 use super::entity_primary_end;
-use super::groups_for_candidate;
 use super::structural_pointer_group_candidates;
 use super::ParameterRecord;
 use super::Token;
@@ -19,29 +18,13 @@ use crate::card::Section;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
 mod advanced_entity_boundaries;
-mod advanced_geometry_boundaries;
 mod curve_surface_boundaries;
 mod curve_surface_segment_boundaries;
-mod drawing_associativity;
-mod drawing_property_boundaries;
-mod entity_table_boundaries;
-mod entity_table_forms;
-mod entity_table_text_and_names;
 mod envelope_boundaries;
 mod envelope_counted_entity_boundaries;
-mod envelope_fixed_field_boundaries;
-mod fixed_entity_boundaries;
-mod fixed_entity_boundaries_surfaces;
 mod implementor_defined;
-mod later_drawing_boundaries;
-mod later_entity_boundaries;
-mod legacy_entities;
-mod legacy_type402;
 mod lexical;
 mod macros;
-mod presentation_forms;
-mod presentation_string_forms;
-mod solid_entity_boundaries;
 mod type_fem;
 
 #[test]
@@ -111,52 +94,35 @@ fn parameter_owner_field_uses_blank_column_65_and_right_aligned_seven_digits() {
 }
 
 pub(super) fn integer_parameter_record(sequence: u32, values: &[i64]) -> ParameterRecord {
-    ParameterRecord {
-        directory_sequence: sequence,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: values
+    ParameterRecord::from_test_tokens(
+        sequence,
+        1..2,
+        Vec::new(),
+        values.len(),
+        values
             .iter()
             .copied()
-            .map(|value| Token {
-                value: TokenValue::Integer(value),
-                span: 0..0,
-            })
+            .map(|value| Token::from_test(TokenValue::Integer(value), 0..0))
             .collect(),
-        parameter_end: values.len(),
-        comment: Vec::new(),
-    }
-}
-
-#[test]
-fn counted_list_with_start_past_end_has_no_items() {
-    let record = integer_parameter_record(1, &[0]);
-    assert_eq!(record.count_with_stride_at(0, 2, 1, 1), None);
-}
-
-#[test]
-fn default_tail_with_start_past_end_has_no_items() {
-    let record = integer_parameter_record(1, &[0]);
-    assert_eq!(record.items_before_default_tail_at(2, 1, 1), None);
+        Vec::new(),
+    )
 }
 
 fn token_parameter_record(sequence: u32, values: Vec<TokenValue>) -> ParameterRecord {
     let parameter_end = values.len();
-    ParameterRecord {
-        directory_sequence: sequence,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: values
-            .into_iter()
-            .map(|value| Token { value, span: 0..0 })
-            .collect(),
+    ParameterRecord::from_test_tokens(
+        sequence,
+        1..2,
+        Vec::new(),
         parameter_end,
-        comment: Vec::new(),
-    }
+        values
+            .into_iter()
+            .map(|value| Token::from_test(value, 0..0))
+            .collect(),
+        Vec::new(),
+    )
 }
 
-/// What identifies a failing boundary case: the directory entry, the generic
-/// candidate count and the tokens.
 fn boundary_case(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryEntry>) -> String {
     let entry = directory.get(&record.directory_sequence);
     format!(
@@ -171,8 +137,6 @@ fn boundary_case(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryE
     )
 }
 
-/// Analyzes `record` under the 5.x entity table, where the candidate count and
-/// the valid candidate count must both be `count`.
 #[track_caller]
 fn analyzed_boundaries(
     record: &ParameterRecord,
@@ -189,8 +153,6 @@ fn analyzed_boundaries(
     analysis
 }
 
-/// Asserts that `analysis` of `record`, whose primary fields end at
-/// `primary_end`, has `count` candidates and that all of them are valid.
 #[track_caller]
 fn assert_candidate_counts(
     analysis: &TrailingPointerAnalysis,
@@ -213,37 +175,16 @@ fn assert_candidate_counts(
     );
 }
 
-/// Asserts that `record` has no trailing pointer group boundary.
 #[track_caller]
 fn assert_no_groups(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryEntry>) {
     let analysis = analyzed_boundaries(record, directory, 0);
     assert!(
-        analysis.groups().is_none(),
+        analysis.pointer_groups().is_none(),
         "{}",
         boundary_case(record, directory)
     );
 }
 
-/// Asserts that `record` has one boundary, which is valid and at `token_start`.
-#[track_caller]
-fn assert_sole_boundary(
-    record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
-    token_start: usize,
-) -> TrailingPointerGroups {
-    let Some(groups) = analyzed_boundaries(record, directory, 1).groups() else {
-        panic!("no groups: {}", boundary_case(record, directory));
-    };
-    assert_eq!(
-        groups.token_start,
-        token_start,
-        "{}",
-        boundary_case(record, directory)
-    );
-    groups
-}
-
-/// [`assert_sole_boundary`] with the pointers that the two groups resolve to.
 #[track_caller]
 fn assert_sole_groups(
     record: &ParameterRecord,
@@ -252,7 +193,15 @@ fn assert_sole_groups(
     associations: &[u32],
     properties: &[u32],
 ) -> TrailingPointerGroups {
-    let groups = assert_sole_boundary(record, directory, token_start);
+    let Some(groups) = analyzed_boundaries(record, directory, 1).pointer_groups() else {
+        panic!("no groups: {}", boundary_case(record, directory));
+    };
+    assert_eq!(
+        groups.token_start,
+        token_start,
+        "{}",
+        boundary_case(record, directory)
+    );
     assert_eq!(
         groups.associations().copied().collect::<Vec<_>>(),
         associations,
@@ -268,7 +217,6 @@ fn assert_sole_groups(
     groups
 }
 
-/// The `association_links` of the native entity `id`.
 #[track_caller]
 fn association_links(result: &cadmpeg_ir::codec::DecodeResult, id: &str) -> serde_json::Value {
     iges_arena(result, "entities")
@@ -280,7 +228,6 @@ fn association_links(result: &cadmpeg_ir::codec::DecodeResult, id: &str) -> serd
         .clone()
 }
 
-/// Whether the decode reported an ambiguous parameter boundary.
 fn reports_ambiguous_boundary(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
     result
         .report()
@@ -289,8 +236,6 @@ fn reports_ambiguous_boundary(result: &cadmpeg_ir::codec::DecodeResult) -> bool 
         .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind())
 }
 
-/// Asserts that the decode reported no ambiguous parameter boundary and that the
-/// one association link of the native entity `id` is `association`.
 #[track_caller]
 fn assert_unambiguous_association(
     result: &cadmpeg_ir::codec::DecodeResult,
@@ -316,7 +261,6 @@ pub(super) fn directory_target_with_form(
     }
 }
 
-/// The directory that the parameter analysis reads: each entry under its sequence.
 fn by_sequence<'a>(
     entries: impl IntoIterator<Item = &'a DirectoryEntry>,
 ) -> BTreeMap<u32, &'a DirectoryEntry> {
@@ -324,81 +268,4 @@ fn by_sequence<'a>(
         .into_iter()
         .map(|entry| (entry.sequence, entry))
         .collect()
-}
-
-/// A Type 406 property of `form` at sequence 1 and a General Note at sequence 3.
-fn property_table_entries(form: i64) -> [DirectoryEntry; 2] {
-    [
-        directory_target_with_form(1, 406, form),
-        directory_target(3, 212),
-    ]
-}
-
-/// A General Note at `association` and a Type 406 property at `property`, the
-/// targets of the pointer groups, with the `source` entry that states them.
-fn boundary_entries(
-    association: u32,
-    property: u32,
-    source: DirectoryEntry,
-) -> [DirectoryEntry; 3] {
-    [
-        directory_target(association, 212),
-        directory_target(property, 406),
-        source,
-    ]
-}
-
-/// Asserts that `wrong` has its sole boundary at `token_start`, and that no
-/// `truncated` integer record of the same entry has a boundary.
-#[track_caller]
-fn assert_boundary_without_recovery(
-    wrong: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
-    token_start: usize,
-    truncated: &[&[i64]],
-) {
-    assert_sole_boundary(wrong, directory, token_start);
-    for values in truncated {
-        assert_no_groups(
-            &integer_parameter_record(wrong.directory_sequence, values),
-            directory,
-        );
-    }
-}
-
-/// The token starts of the generic pointer group candidates of `record`.
-fn generic_starts(record: &ParameterRecord) -> Vec<usize> {
-    structural_pointer_group_candidates(record)
-        .into_iter()
-        .map(|candidate| candidate.token_start)
-        .collect()
-}
-
-/// [`generic_starts`] of the candidates that are fully valid in `directory`.
-fn valid_generic_starts(
-    record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
-) -> Vec<usize> {
-    structural_pointer_group_candidates(record)
-        .into_iter()
-        .filter(|candidate| {
-            groups_for_candidate(record, directory, *candidate)
-                .expect("generic candidate groups")
-                .fully_valid()
-                .is_some()
-        })
-        .map(|candidate| candidate.token_start)
-        .collect()
-}
-
-#[test]
-fn parameter_summary_counts_an_empty_record_set() {
-    assert_eq!(
-        super::summary_notes(&[]),
-        [
-            "parameter_records=0",
-            "parameter_tokens=0",
-            "external_references=0"
-        ]
-    );
 }

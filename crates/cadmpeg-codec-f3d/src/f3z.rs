@@ -6,7 +6,8 @@
 //! [`decode`] classifies every member, decodes the model root, and delegates
 //! occurrence-scoped graph composition to [`merge`].
 
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, Product};
+use cadmpeg_asm::history::ExecutionAuthority;
+use cadmpeg_core::decode::{wave_ranges, ArenaClass, DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -21,11 +22,11 @@ mod archive;
 mod derives;
 mod member_keys;
 pub(crate) mod merge;
+pub(crate) mod native_ids;
 mod session;
 
 pub use session::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
 
-/// Decodes an F3D or F3Z reader.
 pub(crate) fn decode_input<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -34,8 +35,6 @@ pub(crate) fn decode_input<'a>(
     decode_input_with(ctx, token, root, false)
 }
 
-/// [`decode_input`]; `full_native` keeps every source-backed native arena
-/// that a decode retaining the source image would otherwise omit.
 pub(crate) fn decode_input_with<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -67,12 +66,11 @@ pub(crate) fn decode_input_with<'a>(
     drop(design);
     let mut decoded =
         crate::decode::finish_standalone(ctx, token, root.window(), prepared, full_native)?;
-    derives::single::apply(ctx, token, &followed, &mut decoded)?;
+    link_derives(ctx, token, &followed, &mut decoded)?;
     drop(scan_arena);
     Ok(decoded)
 }
 
-/// Decodes an already-scanned F3D or F3Z container.
 pub(crate) fn decode_scanned(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -86,15 +84,41 @@ pub(crate) fn decode_scanned(
     }
     let followed = derives::single::resolve(ctx, scan)?;
     let mut decoded = crate::decode::decode_scanned_single(ctx, token, scan)?;
-    derives::single::apply(ctx, token, &followed, &mut decoded)?;
+    link_derives(ctx, token, &followed, &mut decoded)?;
     Ok(decoded)
+}
+
+/// Links the derives of the single document `decoded` to the definitions of
+/// their source documents. The two forms of a derive record give one document
+/// at one version one definition.
+fn link_derives(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    followed: &derives::Followed,
+    decoded: &mut Decoded,
+) -> Result<(), CodecError> {
+    derives::single::apply(ctx, token, followed, decoded)?;
+    let removed = crate::design_v11::derived_context::unite(
+        &mut decoded.ir,
+        false,
+        &mut decoded.body.losses,
+    )?;
+    if !removed.is_empty() {
+        let removed = removed
+            .iter()
+            .map(cadmpeg_ir::ids::ProductDefinitionId::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        let annotations = &mut decoded.source_fidelity.annotations;
+        annotations.retain_entities(|id| !removed.contains(id));
+        decoded.ir.finalize();
+    }
+    Ok(())
 }
 
 fn push_loss(losses: &mut Vec<LossNote>, code: F3dLossCode, args: std::fmt::Arguments<'_>) {
     losses.push(code.note(args.to_string()));
 }
 
-/// Inspects every document member under the F3Z archive identity.
 pub(crate) fn inspect<'a>(
     ctx: &DecodeContext<'a>,
     scan: &ContainerScan<'a>,
@@ -116,7 +140,7 @@ pub(crate) fn inspect<'a>(
     notes.push(format!(
         "f3z archive: {member_count} document member(s); model root {model_root}"
     ));
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         classified.layers,
         cadmpeg_ir::ContainerKind::Zip,
         scan.entries.clone(),
@@ -125,7 +149,6 @@ pub(crate) fn inspect<'a>(
     ))
 }
 
-/// Decodes a scanned `.f3z` archive into one occurrence-scoped document.
 #[cfg(test)]
 pub(crate) fn decode<'a>(
     ctx: &DecodeContext<'a>,
@@ -167,6 +190,24 @@ fn compose(
     compose_with_workers(ctx, session, members, cadmpeg_core::parallelism())
 }
 
+#[cfg(test)]
+static F3Z_MEMBER_RESERVATION_DENIALS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+static F3Z_LATER_MEMBER_EVICTIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+static F3Z_LIGHT_WAVES_LAUNCHED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+fn reset_f3z_wave_counters() {
+    use std::sync::atomic::Ordering::Relaxed;
+    F3Z_MEMBER_RESERVATION_DENIALS.store(0, Relaxed);
+    F3Z_LATER_MEMBER_EVICTIONS.store(0, Relaxed);
+    F3Z_LIGHT_WAVES_LAUNCHED.store(0, Relaxed);
+}
+
 fn compose_with_workers(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
@@ -194,26 +235,28 @@ fn compose_with_workers(
     inline_given_up_parts(ctx, &mut fidelity, &model_root)?;
     fidelity.decode_digest = Sha256Digest::digest(scan.source_image);
     let root_untyped = fidelity
-        .remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .remove_retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .map(|image| image.untyped().clone())
         .unwrap_or_default();
     fidelity.retain_unknown_records(
         "f3d",
-        [crate::decode::preserve_source_image(scan.source_image)],
+        [crate::decode::preserve_source_image_with_ctx(
+            ctx,
+            scan.source_image,
+            scan.source_image_arc.as_ref(),
+        )],
     )?;
-    // The archive image holds the root member's bytes, and with them what that
-    // member's image left undecoded. At container depth no member is decoded,
-    // so it is marked with every class a member's parts can hold.
     let archive_untyped = if ctx.container_only() {
         [ArenaClass::Model, ArenaClass::Design].into()
     } else {
         root_untyped
     };
     if !archive_untyped.is_empty() {
-        fidelity.mark_untyped(crate::ids::FILE_SOURCE_IMAGE_ID, archive_untyped)?;
+        fidelity.mark_untyped(
+            cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
+            archive_untyped,
+        )?;
     }
-    // `outer_losses` already holds the loss of each part the scan or the
-    // member classification gave up.
     crate::decode::commit_parts(
         ctx,
         scan.given_up
@@ -222,6 +265,7 @@ fn compose_with_workers(
             .cloned(),
         &mut ir,
         &mut fidelity,
+        &mut Vec::new(),
     )?;
     if let Some(drawing_root) = &session.omitted_drawing_root {
         push_loss(&mut report.losses, F3dLossCode::DrawingDocumentOmitted, format_args!(
@@ -268,7 +312,7 @@ fn compose_with_workers(
     )?;
     if merged > 0 {
         inline_given_up_parts(ctx, &mut fidelity, "")?;
-        fidelity.remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID);
+        fidelity.remove_retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID);
         report.notes.push(format!(
             "{merged} resolved external occurrence(s) retain shared member definitions, native records, and source bytes"
         ));
@@ -295,22 +339,20 @@ fn compose_with_workers(
         FinalizeReads {
             token: session.token,
             followed: &followed,
-            root: Some((session, &walk)),
+            root: Some((session, walk)),
             workers,
             compact: !session.full_native,
         },
     )
 }
 
-/// Gives each given-up part in `stream` that keeps only a digest a copy of
-/// its bytes from the source image record, before that record is removed.
 fn inline_given_up_parts(
     ctx: &DecodeContext<'_>,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
     stream: &str,
 ) -> Result<(), CodecError> {
     let Some(image) = fidelity
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .and_then(cadmpeg_ir::source_fidelity::RetainedSourceRecord::data)
     else {
         return Ok(());
@@ -349,16 +391,39 @@ fn inline_given_up_parts(
     Ok(())
 }
 
-/// The reads that `finalize_result` applies to a merged document beyond the
-/// archive's stated content: the derive sources the root follows, and the walk
-/// of the stored states of the root member.
-#[derive(Clone, Copy)]
 struct FinalizeReads<'a, 's> {
     token: NativeToken,
     followed: &'a derives::Followed,
-    root: Option<(&'a F3zSession<'s>, &'a session::RootWalk)>,
+    root: Option<(&'a F3zSession<'s>, session::RootWalk)>,
     workers: usize,
     compact: bool,
+}
+
+fn with_member_walk<R>(
+    scan: &ContainerScan<'_>,
+    (scope_histories, history_owners): (
+        &std::collections::HashMap<String, String>,
+        &std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    ),
+    source_fidelity: &cadmpeg_ir::SourceFidelity,
+    tails_index: &crate::design_v11::StateTailsIndex<'_>,
+    (pool, path): (
+        &std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
+        &str,
+    ),
+    run: impl FnOnce(&crate::design_v11::Walk<'_>, &crate::design_v11::states::Tails<'_>) -> R,
+) -> R {
+    let sources = scan.history_brep_sources();
+    let empty_records = crate::design_v11::records::Records::default();
+    let held = crate::design_v11::states::HistoryBreps::from_scan(scan, &sources, &empty_records);
+    let walk = crate::design_v11::Walk {
+        histories: crate::design_v11::states::HistorySource::Standalone(&held),
+        scope_histories,
+        history_owners,
+        fidelity: source_fidelity,
+    };
+    let tails = tails_index.tails(|id| scope_histories.get(id).map(String::as_str));
+    crate::archive_pool::with_active_pool(pool, path, || run(&walk, &tails))
 }
 
 fn finalize_result(
@@ -373,22 +438,33 @@ fn finalize_result(
     let FinalizeReads {
         token,
         followed,
-        root,
+        mut root,
         workers,
         compact,
     } = reads;
+    let mut history_facts = root
+        .as_mut()
+        .map(|(_, walk)| std::mem::take(&mut walk.facts))
+        .unwrap_or_default();
+    let root = root.as_ref().map(|(session, walk)| (*session, walk));
     let merge::Stated {
         instance_scopes,
-        histories,
+        mut histories,
         mut joints,
         linear_tolerances,
     } = stated;
     let members = member_keys::MemberKeys::new(&ir.model, &instance_scopes);
     let mut scopes = match ir.native.own(token) {
-        Some(namespace) => namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
+        Some(namespace) => {
+            cadmpeg_f3d_native::native::load_design_parameter_scopes(ctx, namespace)?
+        }
         None => Vec::new(),
     };
-    let crate::tree::Owned { losses, folded } = crate::tree::own_once(
+    let crate::tree::Owned {
+        losses,
+        folded,
+        renamed,
+    } = crate::tree::own_once(
         ctx,
         token,
         &mut ir,
@@ -413,8 +489,19 @@ fn finalize_result(
         .into_iter()
         .map(|(prefix, tolerance)| (members.map_prefix(&prefix).unwrap_or(prefix), tolerance))
         .collect();
-    let mut member_scope_histories = std::collections::HashMap::new();
-    for (prefix, (_, member)) in &histories {
+    let mut removed_occurrences =
+        crate::design::decode::removed_occurrences::RemovalTargets::default();
+    if let Some((_, walk)) = root {
+        removed_occurrences.extend_mapped(&walk.removed_occurrences, |id| {
+            let id = renamed.get(id).map_or(id, String::as_str);
+            members.map(id).unwrap_or_else(|| id.to_owned())
+        })?;
+    }
+    let mut member_scope_histories = root
+        .map(|(_, walk)| walk.scope_histories.clone())
+        .unwrap_or_default();
+    let mut member_body_tails = Vec::new();
+    for (prefix, (_, member)) in &mut histories {
         let Some(key) = prefix.strip_suffix('@') else {
             continue;
         };
@@ -422,23 +509,32 @@ fn finalize_result(
             let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
             members.map(&scoped).unwrap_or(scoped)
         };
+        removed_occurrences.extend_mapped(&member.removed_occurrences, |id| {
+            let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
+            let stated = renamed.get(&scoped).unwrap_or(&scoped);
+            members.map(stated).unwrap_or_else(|| stated.clone())
+        })?;
         member_scope_histories.extend(
             member
                 .scope_histories
                 .iter()
                 .map(|(id, history)| (map(id), map(history))),
         );
+        history_facts.merge_mapped(std::mem::take(&mut member.facts), map);
+        for tail in &mut member.body_tails {
+            tail.tail_id = map(&tail.tail_id);
+        }
+        member_body_tails.extend_from_slice(&member.body_tails);
     }
     let depth = body.transfer.depth();
-    let mut projected = crate::design_v11::Projected::default();
     let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
-        cadmpeg_ir::design::projection::project_layer(
+        cadmpeg_ir::changes::projection::project_layer(
             ctx,
-            "f3d",
+            &cadmpeg_ir::codec_id!("f3d"),
             &mut ir,
             &mut body.losses,
             |ir, losses| {
-                projected = crate::design_v11::project_with_states(
+                crate::design_v11::project(
                     ctx,
                     token,
                     ir,
@@ -450,15 +546,16 @@ fn finalize_result(
                         walk,
                         retain_member_scopes: true,
                         member_scope_histories: Some(&member_scope_histories),
-                        root_body_slots: root.map(|(_, walk)| &walk.body_slots),
+                        removed_occurrences: Some(&removed_occurrences),
+                        history_facts: std::mem::take(&mut history_facts),
                         root_body_tails: root
                             .map_or(&[][..], |(_, walk)| walk.body_tails.as_slice()),
+                        member_body_tails: &member_body_tails,
                         pre_compact: None,
                         pre_compact_annotations: None,
                     },
                     losses,
-                )?;
-                Ok(())
+                )
             },
         )
     };
@@ -471,33 +568,50 @@ fn finalize_result(
                 &session.model_root,
                 workers,
                 |local, scan| {
-                    Ok(project(
-                        local,
-                        Some(&crate::design_v11::Walk {
-                            histories: crate::design_v11::states::HistorySource::Member(scan),
-                            scope_histories: &root.scope_histories,
-                            history_owners: &root.history_owners,
-                            fidelity: &source_fidelity,
-                        }),
-                    ))
+                    let sources = scan.history_brep_sources();
+                    let empty_records = crate::design_v11::records::Records::default();
+                    let held = crate::design_v11::states::HistoryBreps::from_scan(
+                        scan,
+                        &sources,
+                        &empty_records,
+                    );
+                    crate::archive_pool::with_active_pool(
+                        &session.archive.history_pool,
+                        &session.model_root,
+                        || {
+                            Ok(project(
+                                local,
+                                Some(&crate::design_v11::Walk {
+                                    histories: crate::design_v11::states::HistorySource::Standalone(
+                                        &held,
+                                    ),
+                                    scope_histories: &root.scope_histories,
+                                    history_owners: &root.history_owners,
+                                    fidelity: &source_fidelity,
+                                }),
+                            ))
+                        },
+                    )
                 },
             )
         });
-    match walked {
+    let mut projected = match walked {
         Some(Ok(projection)) => projection?,
-        Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        Some(Err(error)) if error.is_fatal() => return Err(error),
         Some(Err(_)) | None => project(ctx, None)?,
     }
+    .unwrap_or_default();
     let walks_states = ctx.wants(Product::StoredStates);
     if histories.values().any(|(_, member)| member.skipped_history) {
         projected.states_omitted = true;
         projected.modeling_history_omitted |= !ctx.wants(Product::ModelingHistory);
     }
-    if let Some((session, root)) = root.filter(|_| walks_states) {
+    if let Some((session, _)) = root.filter(|_| walks_states) {
         struct CommittedMember {
             job_index: usize,
             ok: bool,
             head_consumed: std::collections::BTreeMap<(String, u64), cadmpeg_ir::ids::BodyId>,
+            head_working: std::collections::BTreeSet<cadmpeg_ir::ids::BodyId>,
             restated: crate::design_v11::Restated,
             losses: Vec<cadmpeg_ir::report::loss::LossNote>,
             marks: Vec<crate::design_v11::exactness::Mark>,
@@ -509,9 +623,7 @@ fn finalize_result(
             owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
             body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
         }
-        let reused_records = projected.loaded_records.take();
-        let reused = reused_records.is_some();
-        let mut records = match reused_records {
+        let records = match projected.loaded_records.take() {
             Some(loaded) => loaded,
             None => ir
                 .native
@@ -520,12 +632,6 @@ fn finalize_result(
                 .transpose()?
                 .unwrap_or_default(),
         };
-        records.body_states.clone_from(&root.body_states);
-        if !reused {
-            records
-                .body_slots
-                .merge_mapped(&root.body_slots, str::to_owned);
-        }
         for (prefix, scope) in &projected.member_scopes {
             if !histories
                 .keys()
@@ -550,21 +656,7 @@ fn finalize_result(
                 let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
                 members.map(&scoped).unwrap_or(scoped)
             };
-            records
-                .body_states
-                .extend(member.body_states.iter().map(|id| map(id)));
-            records
-                .body_slots
-                .merge_mapped(&member.body_slots, |id| map(id));
-            let body_tails: Vec<_> = member
-                .body_tails
-                .iter()
-                .map(|tail| {
-                    let mut cloned = tail.clone();
-                    cloned.tail_id = map(&tail.tail_id);
-                    cloned
-                })
-                .collect();
+            let body_tails = member.body_tails;
             let scopes: std::collections::HashMap<String, String> = member
                 .scope_histories
                 .iter()
@@ -595,6 +687,13 @@ fn finalize_result(
                             .map_err(CodecError::malformed)
                         })
                         .transpose()?;
+                    owner.root_component = owner
+                        .root_component
+                        .map(|id| {
+                            cadmpeg_ir::ids::ProductDefinitionId::mint(map(id.as_str()))
+                                .map_err(CodecError::malformed)
+                        })
+                        .transpose()?;
                     owner.container_owner = owner
                         .container_owner
                         .map(|id| {
@@ -617,37 +716,6 @@ fn finalize_result(
                 }
             }
         }
-        let shared_ids = crate::design_v11::states::SharedDocumentIds::new(session.token);
-        let tails_index = crate::design_v11::StateTailsIndex::new(&records);
-        let run_job = |run_ctx: &DecodeContext<'_>,
-                       ir_ref: &cadmpeg_ir::CadIr,
-                       job: &MemberHistoryJob,
-                       inner_workers: usize| {
-            let (_, scope) = &projected.member_scopes[job.scope_index];
-            session.archive.with_member_history_scan(
-                &session.scan,
-                &job.path,
-                inner_workers,
-                |scan| {
-                    let walk = crate::design_v11::Walk {
-                        histories: crate::design_v11::states::HistorySource::Member(scan),
-                        scope_histories: &job.scopes,
-                        history_owners: &job.owners,
-                        fidelity: &source_fidelity,
-                    };
-                    let tails = tails_index.tails(&job.scopes);
-                    crate::design_v11::states::prepare_projection_with_workers_and_ids(
-                        run_ctx,
-                        ir_ref,
-                        &records,
-                        &walk,
-                        scope,
-                        &tails,
-                        (inner_workers, &shared_ids),
-                    )
-                },
-            )
-        };
         let owning: Vec<bool> = jobs
             .iter()
             .map(|job| {
@@ -655,6 +723,87 @@ fn finalize_result(
                 crate::design_v11::states::owns_states(&records, &job.scopes, scope)
             })
             .collect();
+        let shared_ids = crate::design_v11::states::SharedDocumentIds::new(session.token);
+        let tails_index = crate::design_v11::StateTailsIndex::new(&records);
+        let run_job = |run_ctx: &DecodeContext<'_>,
+                       ir_ref: &cadmpeg_ir::CadIr,
+                       job_index: usize,
+                       inner_workers: usize,
+                       authority: ExecutionAuthority|
+         -> Result<crate::design_v11::states::MemberOutcome, CodecError> {
+            let job = &jobs[job_index];
+            let (_, scope) = &projected.member_scopes[job.scope_index];
+            session.archive.with_member_history_scan(
+                &session.scan,
+                &job.path,
+                inner_workers,
+                |scan| {
+                    with_member_walk(
+                        scan,
+                        (&job.scopes, &job.owners),
+                        &source_fidelity,
+                        &tails_index,
+                        (&session.archive.history_pool, &job.path),
+                        |walk, tails| {
+                            crate::design_v11::states::prepare_pending_projection(
+                                run_ctx,
+                                ir_ref,
+                                &records,
+                                walk,
+                                (scope, tails),
+                                (inner_workers, &shared_ids),
+                                crate::design_v11::states::PendingOptions {
+                                    authority,
+                                    scan_mode:
+                                        crate::design_v11::states::MemberScanMode::MemberHistoryScan,
+                                    member_path: Some(job.path.clone()),
+                                    memo_enabled: owning[job_index],
+                                    ledger: session.archive.history_pool.ledger().clone(),
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        };
+        let replay_spilled_member =
+            |ir_ref: &cadmpeg_ir::CadIr,
+             job: &MemberHistoryJob,
+             scope: &crate::design_v11::states::Scope,
+             receipt: &crate::design_v11::states::ReplayReceipt,
+             scope_index: &mut Option<
+                std::sync::Arc<crate::design_v11::states::ScopeCurrentIndex>,
+            >|
+             -> Result<crate::design_v11::states::PreparedScope, CodecError> {
+                let run_with_scan = |scan: &ContainerScan<'_>| {
+                    with_member_walk(
+                        scan,
+                        (&job.scopes, &job.owners),
+                        &source_fidelity,
+                        &tails_index,
+                        (&session.archive.history_pool, &job.path),
+                        |walk, tails| {
+                            crate::design_v11::states::replay_spilled_pass1(
+                                receipt,
+                                ir_ref,
+                                &records,
+                                walk,
+                                (scope, tails),
+                                (workers, &shared_ids),
+                                scope_index,
+                            )
+                        },
+                    )
+                };
+                match receipt.scan_mode {
+                    crate::design_v11::states::MemberScanMode::MemberHistoryScan => session
+                        .archive
+                        .with_member_history_scan(&session.scan, &job.path, workers, run_with_scan),
+                    crate::design_v11::states::MemberScanMode::Standalone => session
+                        .archive
+                        .with_member_scan(&session.scan, &job.path, run_with_scan),
+                }
+            };
         let mut owed = crate::design_v11::states::attach_bound(&projected.carried);
         let mut pending_picks: Vec<CommittedMember> = Vec::with_capacity(jobs.len());
         let mut commit_one = |ir_mut: &mut cadmpeg_ir::CadIr,
@@ -675,10 +824,12 @@ fn finalize_result(
                     )?;
                     projected.carried.extend(projection.carried);
                     projected.line_endpoints += projection.projected_ends;
+                    projected.stated_outputs.extend(projection.stated_outputs);
                     pending_picks.push(CommittedMember {
                         job_index,
                         ok: true,
                         head_consumed: projection.head_consumed,
+                        head_working: projection.head_working,
                         restated: projection.restated,
                         losses: job_losses,
                         marks: projection.marks,
@@ -693,6 +844,7 @@ fn finalize_result(
                         job_index,
                         ok: false,
                         head_consumed: std::collections::BTreeMap::new(),
+                        head_working: std::collections::BTreeSet::new(),
                         restated: crate::design_v11::Restated::default(),
                         losses: job_losses,
                         marks: Vec::new(),
@@ -701,31 +853,59 @@ fn finalize_result(
             }
             Ok(())
         };
-        // The states that items take from the scopes they own spend what the
-        // other states of every member leave.
-        let mut held = Vec::new();
+        let mut held: Vec<(usize, crate::design_v11::states::PendingScope)> = Vec::new();
         let mut settle = |ir_mut: &mut cadmpeg_ir::CadIr,
+                          held_mut: &mut Vec<(usize, crate::design_v11::states::PendingScope)>,
                           job_index: usize,
-                          result: Result<crate::design_v11::states::PreparedScope, String>|
+                          result: Result<crate::design_v11::states::PendingScope, String>|
          -> Result<(), CodecError> {
             match result {
-                Ok(prepared) => {
+                Ok(pending) => {
                     owed = owed
-                        .zip(prepared.owed())
+                        .zip(pending.owed())
                         .and_then(|(owed, own)| owed.checked_add(own));
                     if owning[job_index] {
-                        held.push((job_index, prepared));
+                        held_mut.push((job_index, pending));
+                        crate::design_v11::states::spill_pending_if_exceeded(held_mut);
                         Ok(())
                     } else {
-                        commit_one(ir_mut, job_index, Ok(prepared))
+                        let materialized = pending
+                            .materialize(&ir_mut.geometry, |_, _| {
+                                Err(CodecError::malformed(
+                                    "non-owning member scope cannot be spilled",
+                                ))
+                            })
+                            .map_err(|error| error.to_string());
+                        commit_one(ir_mut, job_index, materialized)
                     }
                 }
-                unread => commit_one(ir_mut, job_index, unread),
+                Err(error) => commit_one(ir_mut, job_index, Err(error)),
+            }
+        };
+        let run_coordinator = |ir_ref: &cadmpeg_ir::CadIr,
+                               job_index: usize,
+                               inner_workers: usize|
+         -> Result<crate::design_v11::states::PendingScope, String> {
+            match run_job(
+                ctx,
+                ir_ref,
+                job_index,
+                inner_workers,
+                ExecutionAuthority::GlobalCoordinator,
+            ) {
+                Ok(crate::design_v11::states::MemberOutcome::Complete(res)) => {
+                    res.map(|pending| *pending)
+                }
+                Ok(crate::design_v11::states::MemberOutcome::ReservationDenied) => {
+                    Err("global coordinator unexpectedly denied member reservation".to_owned())
+                }
+                Err(error) => Err(error.to_string()),
             }
         };
         let mut committed = 0;
         if workers > 1 && jobs.len() > 1 {
             const HEAVY_MEMBER_WORKING_BYTES: u64 = 8 << 20;
+            const MODERATE_HEAVY_MEMBER_BYTES: u64 = 48 << 20;
             const LIGHT_WAVE_WORKING_BYTES: u64 = 24 << 20;
             const LIGHT_WAVE_INFLIGHT_WEIGHT: u64 = 24 << 20;
 
@@ -738,104 +918,161 @@ fn finalize_result(
             let job_weights: Vec<u64> = jobs
                 .iter()
                 .map(|job| {
-                    if let Some(archive::ClassifiedMember::Scanned {
-                        working_bytes: Some(bytes),
-                        ..
-                    }) = session.archive.members.get(job.path.as_str())
-                    {
-                        *bytes
-                    } else {
-                        stored_sizes
-                            .get(job.path.as_str())
-                            .copied()
-                            .and_then(|size| size.checked_mul(8))
-                            .unwrap_or(HEAVY_MEMBER_WORKING_BYTES)
-                    }
+                    session.member_working_bytes(
+                        &job.path,
+                        stored_sizes.get(job.path.as_str()).copied(),
+                        HEAVY_MEMBER_WORKING_BYTES,
+                    )
                 })
                 .collect();
             let max_light_wave = workers.min(8);
-            while committed < jobs.len() {
-                if job_weights[committed] >= HEAVY_MEMBER_WORKING_BYTES {
-                    let inner_workers = workers.min(8);
-                    let result = run_job(ctx, &ir, &jobs[committed], inner_workers)
-                        .map_err(|error| error.to_string());
-                    settle(&mut ir, committed, result)?;
-                    committed += 1;
-                    continue;
-                }
-                let mut wave_end = committed + 1;
-                let mut wave_bytes = job_weights[committed];
-                while wave_end < jobs.len() && wave_end - committed < max_light_wave {
-                    let w = job_weights[wave_end];
-                    let Some(next_bytes) = wave_bytes.checked_add(w) else {
-                        break;
+            let pool_ledger = session.archive.history_pool.ledger();
+            'member_waves: while committed < jobs.len() {
+                let (wave_end, outer_workers, inner_workers, inflight_weight) =
+                    if job_weights[committed] >= HEAVY_MEMBER_WORKING_BYTES {
+                        let moderate_pair = job_weights[committed] < MODERATE_HEAVY_MEMBER_BYTES
+                            && committed + 1 < jobs.len()
+                            && job_weights[committed + 1] >= HEAVY_MEMBER_WORKING_BYTES
+                            && job_weights[committed + 1] < MODERATE_HEAVY_MEMBER_BYTES;
+                        if moderate_pair {
+                            (
+                                committed + 2,
+                                2,
+                                (workers / 2).max(1),
+                                Some(MODERATE_HEAVY_MEMBER_BYTES * 2),
+                            )
+                        } else {
+                            let result = run_coordinator(&ir, committed, workers);
+                            settle(&mut ir, &mut held, committed, result)?;
+                            committed += 1;
+                            continue;
+                        }
+                    } else {
+                        let light = job_weights[committed..]
+                            .iter()
+                            .take(max_light_wave)
+                            .take_while(|&&weight| weight < HEAVY_MEMBER_WORKING_BYTES)
+                            .count();
+                        let wave_count = wave_ranges(
+                            &job_weights[committed..committed + light],
+                            max_light_wave,
+                            LIGHT_WAVE_WORKING_BYTES,
+                            |&weight| weight,
+                        )
+                        .next()
+                        .map_or(0, |wave| wave.len());
+                        if wave_count < 2 {
+                            let result = run_coordinator(&ir, committed, workers);
+                            settle(&mut ir, &mut held, committed, result)?;
+                            committed += 1;
+                            continue;
+                        }
+                        let outer = wave_count.min(max_light_wave);
+                        let inner = (workers / outer).clamp(1, 4);
+                        (
+                            committed + wave_count,
+                            outer,
+                            inner,
+                            Some(LIGHT_WAVE_INFLIGHT_WEIGHT),
+                        )
                     };
-                    if w >= HEAVY_MEMBER_WORKING_BYTES || next_bytes > LIGHT_WAVE_WORKING_BYTES {
-                        break;
-                    }
-                    wave_bytes = next_bytes;
-                    wave_end += 1;
-                }
-                let wave_count = wave_end - committed;
-                if wave_count < 2 {
-                    let inner_workers = workers.min(8);
-                    let result = run_job(ctx, &ir, &jobs[committed], inner_workers)
-                        .map_err(|error| error.to_string());
-                    settle(&mut ir, committed, result)?;
-                    committed += 1;
-                    continue;
-                }
-                let order: Vec<usize> =
-                    lpt_job_order(wave_count, |offset| job_weights[committed + offset])
-                        .into_iter()
-                        .map(|offset| committed + offset)
-                        .collect();
-                let outer_workers = wave_count.min(max_light_wave);
-                let inner_workers = (workers / outer_workers).clamp(1, 4);
+                let wave: Vec<usize> = (committed..wave_end).collect();
+                #[cfg(test)]
+                F3Z_LIGHT_WAVES_LAUNCHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let forks = ctx.fork_each_with(
                     cadmpeg_core::decode::ForkOptions {
                         workers: outer_workers,
-                        max_inflight_weight: Some(LIGHT_WAVE_INFLIGHT_WEIGHT),
+                        max_inflight_weight: inflight_weight,
                     },
-                    &order,
+                    &wave,
                     |&idx| job_weights[idx],
                     |local, &idx| {
-                        let job = &jobs[idx];
-                        let result = run_job(local, &ir, job, inner_workers);
+                        let result = run_job(
+                            local,
+                            &ir,
+                            idx,
+                            inner_workers,
+                            ExecutionAuthority::SpeculativeWorker,
+                        );
                         if local.resource_refusal().is_some()
-                            || matches!(result, Err(CodecError::ResourceLimit(_)))
+                            || matches!(&result, Err(error) if error.is_fatal())
                         {
                             return None;
                         }
-                        Some(result.map_err(|error| error.to_string()))
+                        match result {
+                            Ok(outcome) => Some(outcome),
+                            Err(error) => Some(crate::design_v11::states::MemberOutcome::Complete(
+                                Err(error.to_string()),
+                            )),
+                        }
                     },
                 );
-                let mut slots: Vec<Option<_>> = (0..wave_count).map(|_| None).collect();
-                for (fork, &idx) in forks.into_iter().zip(&order) {
-                    slots[idx - committed] = Some(fork);
-                }
-                let wave_start = committed;
-                let mut wave_refused = false;
-                for (offset, slot) in slots.iter_mut().enumerate() {
-                    let Some(fork) = slot.take() else {
-                        wave_refused = true;
-                        break;
+                let mut held_forks: std::collections::BTreeMap<
+                    usize,
+                    cadmpeg_core::decode::Forked<crate::design_v11::states::MemberOutcome>,
+                > = wave.iter().copied().zip(forks).collect();
+                let mut active_wave_end = wave_end;
+                while committed < active_wave_end {
+                    let Some(fork) = held_forks.remove(&committed) else {
+                        // Wave truncated early due to a real resource refusal (`None`).
+                        break 'member_waves;
                     };
-                    if !ctx.commit_fork(&fork) {
-                        wave_refused = true;
-                        break;
+                    match &fork.value {
+                        crate::design_v11::states::MemberOutcome::ReservationDenied => {
+                            #[cfg(test)]
+                            F3Z_MEMBER_RESERVATION_DENIALS
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            // Do NOT commit the denied member's trace!
+                            drop(fork);
+                            // Deterministically drop uncommitted later-index member payloads
+                            // (highest index first) if ledger pressure persists, so dropped
+                            // later members re-queue cleanly into subsequent parallel waves.
+                            let spill_threshold = (pool_ledger.budget_bytes() / 4) * 3;
+                            let evict_threshold = pool_ledger.budget_bytes() / 2;
+                            for (_, pending) in &mut held {
+                                if pool_ledger.live_bytes() < spill_threshold {
+                                    break;
+                                }
+                                pending.spill(false);
+                            }
+                            while let Some((evicted_idx, evicted_fork)) = held_forks.pop_last() {
+                                if pool_ledger.live_bytes() < evict_threshold {
+                                    held_forks.insert(evicted_idx, evicted_fork);
+                                    break;
+                                }
+                                #[cfg(test)]
+                                F3Z_LATER_MEMBER_EVICTIONS
+                                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                drop(evicted_fork);
+                                active_wave_end = active_wave_end.min(evicted_idx);
+                            }
+                            let result = run_coordinator(&ir, committed, workers);
+                            settle(&mut ir, &mut held, committed, result)?;
+                            committed += 1;
+                        }
+                        crate::design_v11::states::MemberOutcome::Complete(_) => {
+                            let pre_checkpoint = ctx.checkpoint();
+                            if !ctx.commit_fork(&fork) {
+                                break 'member_waves;
+                            }
+                            if let crate::design_v11::states::MemberOutcome::Complete(res) =
+                                fork.value
+                            {
+                                let mut res = res.map(|pending| *pending);
+                                if let Ok(pending) = &mut res {
+                                    pending.set_pre_checkpoint(pre_checkpoint);
+                                }
+                                settle(&mut ir, &mut held, committed, res)?;
+                                committed += 1;
+                            }
+                        }
                     }
-                    settle(&mut ir, wave_start + offset, fork.value)?;
-                    committed += 1;
-                }
-                if wave_refused {
-                    break;
                 }
             }
         }
-        for (job_index, job) in jobs.iter().enumerate().skip(committed) {
-            let result = run_job(ctx, &ir, job, workers).map_err(|error| error.to_string());
-            settle(&mut ir, job_index, result)?;
+        for job_index in committed..jobs.len() {
+            let result = run_coordinator(&ir, job_index, workers);
+            settle(&mut ir, &mut held, job_index, result)?;
         }
         for (job_index, prepared) in held {
             let job = &jobs[job_index];
@@ -843,27 +1080,36 @@ fn finalize_result(
             let others = owed
                 .zip(prepared.owed())
                 .and_then(|(owed, own)| owed.checked_sub(own));
-            let result = session
+            let settled = session
                 .archive
-                .with_member_scan(&session.scan, &job.path, |scan| {
-                    let walk = crate::design_v11::Walk {
-                        histories: crate::design_v11::states::HistorySource::Member(scan),
-                        scope_histories: &job.scopes,
-                        history_owners: &job.owners,
-                        fidelity: &source_fidelity,
-                    };
-                    let tails = tails_index.tails(&job.scopes);
-                    crate::design_v11::states::add_owned_states(
-                        ctx,
-                        &ir,
-                        &records,
-                        &walk,
-                        (scope, &tails),
-                        (workers, &shared_ids),
-                        (others, prepared),
+                .with_member_history_scan(&session.scan, &job.path, workers, |scan| {
+                    with_member_walk(
+                        scan,
+                        (&job.scopes, &job.owners),
+                        &source_fidelity,
+                        &tails_index,
+                        (&session.archive.history_pool, &job.path),
+                        |walk, tails| {
+                            crate::design_v11::states::add_owned_states_pending(
+                                ctx,
+                                &ir,
+                                &records,
+                                walk,
+                                (scope, tails),
+                                (workers, &shared_ids),
+                                (others, prepared),
+                            )
+                        },
                     )
                 })
                 .map_err(|error| error.to_string());
+            let result = settled.and_then(|pending| {
+                pending
+                    .materialize(&ir.geometry, |receipt, scope_index| {
+                        replay_spilled_member(&ir, job, scope, receipt, scope_index)
+                    })
+                    .map_err(|error| error.to_string())
+            });
             owed = result.as_ref().map_or(others, |prepared| {
                 others
                     .zip(prepared.owed())
@@ -872,135 +1118,74 @@ fn finalize_result(
             commit_one(&mut ir, job_index, result)?;
         }
         pending_picks.sort_by_key(|member| member.job_index);
-        // Build shared base geometry only after all member projection forks have
-        // been committed and freed so peak memory does not overlap Wave 1.
-        let shared_picks_base = (!pending_picks.is_empty())
-            .then(|| crate::design_v11::state_picks::SharedBaseGeometry::new(&ir.geometry));
-        let mut cleared = std::collections::BTreeSet::new();
-        if let Some(base) = shared_picks_base.as_ref() {
-            let active_indices: Vec<usize> = pending_picks
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, member)| member.ok.then_some(idx))
-                .collect();
-            let requests: Vec<_> = active_indices
-                .iter()
-                .map(|&idx| {
-                    let member = &pending_picks[idx];
-                    let job = &jobs[member.job_index];
-                    let (_, scope) = &projected.member_scopes[job.scope_index];
-                    crate::design_v11::state_picks::ScopePickRequest {
-                        scope_definition: &scope.definition,
-                        inputs: crate::design_v11::state_picks::Inputs {
-                            scope_histories: &job.scopes,
-                            body_tails: &job.body_tails,
-                            bound_move_faces: &projected.bound_move_faces,
-                        },
-                        head_consumed: &member.head_consumed,
-                    }
-                })
-                .collect();
-            let walked = crate::design_v11::state_picks::walk_batch_with_base(
-                &mut ir, base, &records, &requests,
-            )?;
-            let mut outcomes: crate::history_records::fast_map::FastMap<usize, _> = walked
-                .map(|list| active_indices.into_iter().zip(list).collect())
-                .unwrap_or_default();
-            for (idx, mut member) in pending_picks.into_iter().enumerate() {
+        let requests: Vec<_> = pending_picks
+            .iter()
+            .filter(|member| member.ok)
+            .map(|member| {
                 let job = &jobs[member.job_index];
                 let (_, scope) = &projected.member_scopes[job.scope_index];
-                body.losses.extend(member.losses);
-                projected.marks.extend(member.marks);
-                if !member.ok {
-                    continue;
+                crate::design_v11::state_picks::ScopePickRequest {
+                    scope_definition: &scope.definition,
+                    inputs: crate::design_v11::state_picks::Inputs {
+                        scope_histories: &job.scopes,
+                        body_tails: &job.body_tails,
+                        bound_move_faces: &projected.bound_move_faces,
+                    },
+                    head_consumed: &member.head_consumed,
+                    head_working: &member.head_working,
+                    placed_sources: &projected.placed_sources,
                 }
-                let pick_inputs = crate::design_v11::state_picks::Inputs {
-                    scope_histories: &job.scopes,
-                    body_tails: &job.body_tails,
-                    bound_move_faces: &projected.bound_move_faces,
-                };
-                let resolved = if let Some(outcome) = outcomes.remove(&idx) {
-                    let request = crate::design_v11::state_picks::ScopePickRequest {
-                        scope_definition: &scope.definition,
-                        inputs: pick_inputs,
-                        head_consumed: &member.head_consumed,
-                    };
-                    crate::design_v11::state_picks::apply_scope_outcome(
-                        &mut ir,
-                        base,
-                        &records,
-                        &request,
-                        outcome,
-                        &mut projected.marks,
-                        &mut body.losses,
-                    )
-                } else {
-                    crate::design_v11::state_picks::resolve_with_base_and_head_consumed(
-                        &mut ir,
-                        base,
-                        &records,
-                        &scope.definition,
-                        (&pick_inputs, &member.head_consumed),
-                        &mut projected.marks,
-                        &mut body.losses,
-                    )?
-                };
-                member
-                    .restated
-                    .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
-                member.head_consumed.clear();
-                cleared.extend(resolved);
-            }
-        } else {
-            for mut member in pending_picks {
-                let job = &jobs[member.job_index];
-                let (_, scope) = &projected.member_scopes[job.scope_index];
-                body.losses.extend(member.losses);
-                projected.marks.extend(member.marks);
-                if !member.ok {
-                    continue;
-                }
-                let pick_inputs = crate::design_v11::state_picks::Inputs {
-                    scope_histories: &job.scopes,
-                    body_tails: &job.body_tails,
-                    bound_move_faces: &projected.bound_move_faces,
-                };
-                let resolved = crate::design_v11::state_picks::resolve_with_head_consumed(
-                    &mut ir,
-                    &records,
-                    &scope.definition,
-                    &pick_inputs,
-                    &member.head_consumed,
-                    &mut projected.marks,
-                    &mut body.losses,
-                )?;
-                member
-                    .restated
-                    .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
-                member.head_consumed.clear();
-                cleared.extend(resolved);
-            }
-        }
-        crate::design_v11::restate_incomplete(
+            })
+            .collect();
+        let mut resolved = crate::design_v11::state_picks::resolve_scopes(
+            &mut ir,
             &records,
-            &ir.design,
-            (&projected.incomplete, &mut projected.native_incomplete),
-            &cleared,
+            &requests,
+            &ctx.policy().limits,
+        )?
+        .into_iter();
+        let mut cleared = std::collections::BTreeSet::new();
+        for member in pending_picks {
+            body.losses.extend(member.losses);
+            projected.marks.extend(member.marks);
+            let Some(picks) = member.ok.then(|| resolved.next()).flatten() else {
+                continue;
+            };
+            let resolved = picks.settle(&mut projected.marks, &mut body.losses);
+            member
+                .restated
+                .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
+            cleared.extend(resolved);
+        }
+        crate::design_v11::finish_restating(
+            &records,
+            &mut ir.design,
+            &mut crate::design_v11::RestateState {
+                absent_limits: &mut projected.absent_limits,
+                marks: &mut projected.marks,
+                incomplete: &mut projected.incomplete,
+                native_incomplete: &mut projected.native_incomplete,
+                cleared: &mut cleared,
+            },
+            None,
+            true,
             &mut body.losses,
         );
-        crate::design_v11::restate_split_tool_faces(&ir.design, &mut body.losses);
-        crate::design_v11::restate_sketch_derivation_sources(&ir.design, &mut body.losses);
     }
+    projected.stated_outputs.note(&mut body.losses);
     if projected.modeling_history_omitted {
         body.omit(Product::ModelingHistory);
     }
     if projected.states_omitted {
         body.omit(Product::StoredStates);
     }
+    crate::decode::refresh_parameter_unit_loss(ctx, token, &ir, &mut body.losses)?;
+    if ctx.wants(Product::ModelingHistory) {
+        crate::decode::report_unstated_embosses(&ir, &mut body.losses);
+    }
     crate::design_v11::mark_incomplete_scopes(&mut ir, &mut body.losses);
     crate::geometry_admission::record_projected(&mut body.coverage, projected.line_endpoints);
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
-    crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     derives::apply(
         ctx,
         token,
@@ -1008,6 +1193,13 @@ fn finalize_result(
         followed,
         &mut body.losses,
         &mut body.notes,
+    )?;
+    crate::design_v11::derived_context::unite(&mut ir, true, &mut body.losses)?;
+    crate::design_v11::exactness::annotate(
+        &ir,
+        &mut source_fidelity.annotations,
+        projected.marks,
+        &projected.chosen_names,
     )?;
     crate::decode::release_projection_inputs(ctx, token, &mut ir);
     if compact {
@@ -1022,23 +1214,76 @@ fn finalize_result(
     })
 }
 
-fn lpt_job_order(count: usize, size: impl Fn(usize) -> u64) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..count).collect();
-    order.sort_by_key(|&idx| (std::cmp::Reverse(size(idx)), idx));
-    order
-}
-
-#[cfg(test)]
-mod lpt_tests {
-    use super::lpt_job_order;
-
-    #[test]
-    fn lpt_job_order_sorts_descending_with_index_tie_break() {
-        let sizes = [10_u64, 50, 50, 5, 100, 10];
-        let order = lpt_job_order(sizes.len(), |idx| sizes[idx]);
-        assert_eq!(order, vec![4, 1, 2, 0, 5, 3]);
-    }
-}
-
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod wave_protocol_tests {
+    use std::sync::atomic::Ordering::Relaxed;
+    use std::sync::Arc;
+
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    use super::*;
+    use crate::archive_pool::HistoryArchivePool;
+
+    /// T25: `.f3z` outer member wave triggering `MemberOutcome::ReservationDenied`
+    /// under a tight `MemoryLedger` WITHOUT emitting an unread loss or aborting
+    /// remaining waves, replaying on `GlobalCoordinator`, resuming waves, and
+    /// matching `1T` unlimited output bit-for-bit!
+    #[test]
+    fn t25_f3z_outer_member_wave_reservation_denied_replays_and_matches_serial() {
+        let bytes = include_bytes!("../../../corpus/f3d/component_insert_moved_by_joint.f3z");
+        let run = |workers: usize, pool_budget: Option<u64>| {
+            reset_f3z_wave_counters();
+            let policy = DecodePolicy::default();
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(bytes, &arena, &policy).expect("root bytes");
+            let scan = crate::container::scan(&ctx, root).expect("scan f3z");
+            let mut session = F3zSession::open_scanned(
+                &ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                scan.fork(),
+            )
+            .expect("open session");
+            if let Some(budget) = pool_budget {
+                session.archive.history_pool = Arc::new(HistoryArchivePool::with_budget(budget));
+            }
+            let mut members = session.decode_reachable_members();
+            let decoded = compose_with_workers(&ctx, &session, &mut members, workers)
+                .expect("compose succeeds");
+            (
+                decoded.ir.design.evaluations,
+                decoded.body.losses,
+                F3Z_MEMBER_RESERVATION_DENIALS.load(Relaxed),
+                F3Z_LATER_MEMBER_EVICTIONS.load(Relaxed),
+                F3Z_LIGHT_WAVES_LAUNCHED.load(Relaxed),
+            )
+        };
+
+        let (serial_evals, serial_losses, _, _, _) = run(1, None);
+        assert!(serial_evals.len() >= 9);
+
+        // Tight ledger (16 bytes) forces EVERY speculative light member fork to return
+        // `MemberOutcome::ReservationDenied`, which must NOT emit any unread loss or
+        // abort waves — each denied member replays on `GlobalCoordinator` and matches 1T!
+        let (tight_evals, tight_losses, denials, _evictions, waves) = run(4, Some(16));
+        assert!(
+            waves >= 1,
+            "outer .f3z light member wave must launch under workers=4"
+        );
+        assert!(
+            denials >= 1,
+            "tight ledger must trigger MemberOutcome::ReservationDenied in outer .f3z wave"
+        );
+        assert_eq!(
+            tight_evals, serial_evals,
+            "MemberOutcome::ReservationDenied replay must match 1T evaluations bit-for-bit"
+        );
+        assert_eq!(
+            tight_losses, serial_losses,
+            "MemberOutcome::ReservationDenied must emit ZERO extra unread losses"
+        );
+    }
+}

@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored objects and property values of a CAM document.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::design::selection::NativeOwner;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 use crate::design::names::Names;
-use crate::native::{id_key, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
+use crate::design::v11::sketches::frame_part;
+use crate::native::{
+    id_key, parse_finite, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord,
+};
 use crate::placement::placement_matrix_unreported;
 
-/// The class of a Python proxy.
 #[derive(Clone, Copy)]
 pub(super) struct Class<'a> {
     pub(super) module: &'a str,
@@ -22,7 +26,6 @@ pub(super) struct Class<'a> {
 }
 
 impl Class<'_> {
-    /// The class with its module, which tells classes of one name apart.
     pub(super) fn qualified(self) -> String {
         if self.module.is_empty() {
             self.name.to_owned()
@@ -32,12 +35,10 @@ impl Class<'_> {
     }
 }
 
-/// Whether the object is of a type of the CAM workbench.
 pub(super) fn path_type(object: &ObjectRecord) -> bool {
     object.type_name.starts_with("Path::") || object.type_name.starts_with("CAM::")
 }
 
-/// The class that a `Proxy` names.
 pub(super) fn proxy_class(proxy: &PropertyRecord) -> Option<Class<'_>> {
     proxy.values().iter().find_map(|value| {
         let name = value.attributes.get("class").map(String::as_str)?;
@@ -48,41 +49,45 @@ pub(super) fn proxy_class(proxy: &PropertyRecord) -> Option<Class<'_>> {
     })
 }
 
-/// The document's objects, their properties, and the design records made of
-/// them.
 pub(super) struct Graph<'a> {
+    pub(super) schema: crate::persistence::Vocabulary,
     pub(super) names: Names<'a>,
-    /// The properties of each object, by the object's id.
     properties: HashMap<&'a str, Vec<&'a PropertyRecord>>,
     entries: HashMap<&'a str, &'a EntryRecord<'a>>,
-    /// The feature or container of each object, by the object's key.
     design: HashMap<String, NativeOwner>,
+    sketches: HashMap<FeatureId, SketchId>,
+    frames: HashSet<FeatureId>,
 }
 
 impl<'a> Graph<'a> {
     pub(super) fn new(
         ir: &CadIr,
+        schema: crate::persistence::Vocabulary,
         objects: &'a [ObjectRecord],
         properties: &'a [PropertyRecord],
         entries: &'a [EntryRecord<'a>],
     ) -> Self {
         let mut graph = Self {
+            schema,
             names: Names::new(objects, properties),
-            properties: HashMap::new(),
+            properties: crate::native::properties_by_owner(properties),
             entries: entries
                 .iter()
                 .rev()
                 .map(|entry| (entry.name(), entry))
                 .collect(),
             design: HashMap::new(),
+            sketches: ir
+                .design
+                .features
+                .iter()
+                .filter_map(|feature| match &feature.definition.operation {
+                    FeatureOperation::Sketch(sketch) => Some((feature.id.clone(), sketch.clone())),
+                    _ => None,
+                })
+                .collect(),
+            frames: HashSet::new(),
         };
-        for property in properties {
-            graph
-                .properties
-                .entry(property.owner.as_str())
-                .or_default()
-                .push(property);
-        }
         for container in &ir.design.containers {
             graph.design.insert(
                 id_key(container.id().as_str()).to_owned(),
@@ -95,7 +100,30 @@ impl<'a> Graph<'a> {
                 NativeOwner::Feature(feature.id.clone()),
             );
         }
+        for (object, unfold) in crate::design::v11::unfolds::derived(&ir.design.features) {
+            graph.design.insert(
+                id_key(object).to_owned(),
+                NativeOwner::Feature(unfold.clone()),
+            );
+        }
+        graph.frames = objects
+            .iter()
+            .filter(|object| object.type_name == "PartDesign::CoordinateSystem")
+            .filter_map(|object| match graph.design(object)? {
+                NativeOwner::Feature(feature) => Some(feature.clone()),
+                _ => None,
+            })
+            .collect();
         graph
+    }
+
+    /// The typed axis or plane that `name` is of the sketch or coordinate
+    /// system `owner`.
+    pub(super) fn frame_part(&self, owner: Option<&NativeOwner>, name: &str) -> Option<PickTarget> {
+        let Some(NativeOwner::Feature(feature)) = owner else {
+            return None;
+        };
+        frame_part(self.sketches.get(feature), self.frames.get(feature), name)
     }
 
     pub(super) fn properties(&self, object: &ObjectRecord) -> &[&'a PropertyRecord] {
@@ -104,22 +132,18 @@ impl<'a> Graph<'a> {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// The design feature or container made of the object.
     pub(super) fn design(&self, object: &ObjectRecord) -> Option<&NativeOwner> {
         self.design.get(id_key(object.id()))
     }
 
-    /// The class of a Python object.
     pub(super) fn class(&self, object: &ObjectRecord) -> Option<Class<'a>> {
         proxy_class(self.names.property(object, "Proxy")?)
     }
 
-    /// The class of an object of a CAM type.
     pub(super) fn path_class(&self, object: &ObjectRecord) -> Option<Class<'a>> {
         path_type(object).then(|| self.class(object)).flatten()
     }
 
-    /// The object's label, or its name where it stores no label.
     pub(super) fn label(&self, object: &'a ObjectRecord) -> &'a str {
         self.names
             .property(object, "Label")
@@ -128,7 +152,6 @@ impl<'a> Graph<'a> {
             .unwrap_or_else(|| object.name())
     }
 
-    /// The objects that a link property names.
     pub(super) fn links(&self, object: &ObjectRecord, name: &str) -> Vec<&'a ObjectRecord> {
         self.names
             .property(object, name)
@@ -144,23 +167,16 @@ impl<'a> Graph<'a> {
         self.links(object, name).into_iter().next()
     }
 
-    /// The points of a vector list, which is a side entry of a count and
-    /// three reals for each point. A list that names no entry is empty.
     pub(super) fn points(&self, property: &PropertyRecord) -> Option<Vec<FinitePoint3>> {
         let [name] = property.side_entries() else {
             return property.side_entries().is_empty().then(Vec::new);
         };
         let entry = self.entries.get(name.as_str()).copied()?;
-        let mut view = View::over_retained(entry.data());
-        let count = usize::try_from(view.u32_le()?).ok()?;
-        view.counted(cadmpeg_core::decode::u64_from_index(count), 24)?;
-        (0..count)
-            .map(|_| FinitePoint3::new(Point3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?)))
-            .collect()
+        let points = crate::real_list::read(View::over_retained(entry.data())).ok()?;
+        Some(points.into_iter().map(Into::into).collect())
     }
 }
 
-/// The `value` attribute of the property's value element.
 pub(super) fn value(property: &PropertyRecord) -> Option<&str> {
     property
         .values()
@@ -171,10 +187,7 @@ pub(super) fn value(property: &PropertyRecord) -> Option<&str> {
 }
 
 pub(super) fn number(property: &PropertyRecord) -> Option<f64> {
-    value(property)?
-        .parse()
-        .ok()
-        .filter(|number: &f64| number.is_finite())
+    parse_finite(value(property)?)
 }
 
 pub(super) fn integer(property: &PropertyRecord) -> Option<i64> {
@@ -185,28 +198,15 @@ pub(super) fn flag(property: &PropertyRecord) -> Option<bool> {
     crate::native::parse_bool(value(property)?)
 }
 
-/// The strings of a string list.
 pub(super) fn strings(property: &PropertyRecord) -> Vec<&str> {
     elements(property, "String", "value")
 }
 
-/// The integers of an integer list.
 pub(super) fn integers(property: &PropertyRecord) -> Option<Vec<i64>> {
     elements(property, "I", "v")
         .into_iter()
         .map(|text| text.parse().ok())
         .collect()
-}
-
-/// The items of the list an enumeration stores beside its index.
-pub(super) fn options(property: &PropertyRecord) -> Vec<&str> {
-    elements(property, "Enum", "value")
-}
-
-/// The item of the stored list that an enumeration's index selects.
-pub(super) fn option(property: &PropertyRecord) -> Option<&str> {
-    let index = usize::try_from(integer(property)?).ok()?;
-    options(property).get(index).copied()
 }
 
 fn elements<'p>(property: &'p PropertyRecord, tag: &str, attribute: &str) -> Vec<&'p str> {
@@ -218,7 +218,6 @@ fn elements<'p>(property: &'p PropertyRecord, tag: &str, attribute: &str) -> Vec
         .collect()
 }
 
-/// A component of a vector property, by its axis.
 pub(super) fn component(property: &PropertyRecord, axis: &str) -> Option<f64> {
     let attribute = match axis {
         "x" => "valueX",
@@ -229,7 +228,6 @@ pub(super) fn component(property: &PropertyRecord, axis: &str) -> Option<f64> {
     coordinate(property, attribute)
 }
 
-/// A component of the base of a placement, by its axis.
 pub(super) fn base(property: &PropertyRecord, axis: &str) -> Option<f64> {
     let attribute = match axis {
         "x" => "Px",
@@ -241,22 +239,12 @@ pub(super) fn base(property: &PropertyRecord, axis: &str) -> Option<f64> {
 }
 
 fn coordinate(property: &PropertyRecord, attribute: &str) -> Option<f64> {
-    property
-        .values()
-        .first()?
-        .attributes
-        .get(attribute)?
-        .parse()
-        .ok()
-        .filter(|number: &f64| number.is_finite())
+    parse_finite(property.values().first()?.attributes.get(attribute)?)
 }
 
 pub(super) fn vector(property: &PropertyRecord) -> Option<[f64; 3]> {
-    Some([
-        component(property, "x")?,
-        component(property, "y")?,
-        component(property, "z")?,
-    ])
+    crate::facts::vector_value(property.values().first()?)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
 }
 
 pub(super) fn point(property: &PropertyRecord) -> Option<FinitePoint3> {

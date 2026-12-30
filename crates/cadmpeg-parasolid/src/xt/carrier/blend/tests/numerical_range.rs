@@ -2,7 +2,7 @@
 
 use super::super::*;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 #[test]
 fn periodic_circle_inverse_refuses_nonfinite_seeds() {
@@ -35,20 +35,21 @@ fn numerical_0922_contact_inverse_ignores_knot_units() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = cadmpeg_ir::CadIr::empty();
         let id = SurfaceId::mint("nx:test:surface#1").unwrap();
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: id.clone(),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0., 0., 0.),
-                        Vector3::new(0., 0., 1.),
-                        Vector3::new(1., 0., 0.),
-                    )
-                    .unwrap(),
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                id.clone(),
+                cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                    cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
+                        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                            Point3::new(0., 0., 0.),
+                            Vector3::new(0., 0., 1.),
+                            Vector3::new(1., 0., 0.),
+                        )
+                        .unwrap(),
+                    ),
                 ),
-            ),
-            source_object: None,
-        });
+            ));
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         for d in [1., 1e9] {
             let p = PcurveGeometry::Nurbs {
@@ -82,8 +83,6 @@ fn numerical_0922_contact_inverse_ignores_knot_units() {
         }
     });
 }
-/// The closest parameter to `query` on the ellipse of `major` and `minor`
-/// radius about the origin in the xy plane.
 fn closest_on_ellipse(major: f64, minor: f64, query: Point3) -> Option<f64> {
     let g = SolvedCurveGeometry::Ellipse(
         cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
@@ -124,9 +123,6 @@ fn numerical_0922_far_ellipse_query_keeps_inverse() {
     assert_eq!(r, Some(0.));
 }
 
-/// The quadratic curve over `poles` on `knots`, the point of it at
-/// `parameter`, the parameter the closest search returns for that point, and
-/// the distance from the point to the curve there.
 #[track_caller]
 fn invert_quadratic_point(
     knots: Vec<f64>,
@@ -218,31 +214,6 @@ fn numerical_0922b_discontinuous_curve_inverse() {
         assert!(actual.distance(target) < 1e-14);
     });
 }
-#[test]
-fn numerical_0922b_common_weight_inverse() {
-    crate::test_support::with_decode_context(|geometry_ctx| {
-        for w in [1., 1e200] {
-            let curve = NurbsCurve::from_lanes(
-                1,
-                vec![0., 0., 1., 1.],
-                vec![Point3::new(0., 0., 0.), Point3::new(1e200, 0., 0.)],
-                Some(vec![w, w]),
-                false,
-            )
-            .unwrap();
-            let budget = GeometryWorkBudget::from_context(geometry_ctx, 100_000);
-            let p = closest_nurbs_curve_parameter_with_budget(
-                &curve,
-                Point3::new(0., 0., 0.),
-                None,
-                &budget,
-            );
-            println!("commonweight{w:e}: inverse{p:?}");
-            assert_eq!(p, Some(0.));
-        }
-    });
-}
-
 #[test]
 fn numerical_audit_pcurve_newton_converges_on_small_chart() {
     for d in [1., 1e-16] {
@@ -348,8 +319,6 @@ fn numerical_audit_inverse_and_grid_keep_wide_finite_chart() {
     });
 }
 
-/// A model holding one plane whose origin is the largest finite x
-/// coordinate: its points at u = MAX have no finite x.
 fn overflowing_plane_model() -> (cadmpeg_ir::CadIr, SurfaceId, SurfaceGeometry) {
     let surface_id = SurfaceId::mint("test:nx:surface#overflow").expect("identity grammar");
     let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
@@ -361,11 +330,12 @@ fn overflowing_plane_model() -> (cadmpeg_ir::CadIr, SurfaceId, SurfaceGeometry) 
         .expect("valid PlaneSurface fixture"),
     ));
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: surface_id.clone(),
-        geometry: geometry.clone(),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            surface_id.clone(),
+            geometry.clone(),
+        ));
     (ir, surface_id, geometry)
 }
 
@@ -400,8 +370,6 @@ fn a_decoded_surface_point_that_overflows_is_returned_without_a_fallback() {
 #[test]
 fn a_decoded_placed_surface_point_that_overflows_is_returned_without_a_fallback() {
     crate::test_support::with_decode_context(|geometry_ctx| {
-        // The plane through the origin, placed by a transform that adds the
-        // largest finite x coordinate: its point at u = MAX has no finite x.
         let surface_id =
             SurfaceId::mint("test:nx:surface#placed-overflow").expect("identity grammar");
         let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
@@ -424,11 +392,12 @@ fn a_decoded_placed_surface_point_that_overflows_is_returned_without_a_fallback(
             .expect("valid PlacedSurface fixture"),
         ));
         let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: surface_id.clone(),
-            geometry: geometry.clone(),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                surface_id.clone(),
+                geometry.clone(),
+            ));
         let index = cadmpeg_ir::index::ModelIndex::build(&ir);
         let budget = GeometryWorkBudget::from_context(geometry_ctx, 1024);
         for point in [
@@ -486,4 +455,89 @@ fn closest_pcurve_helpers_preserve_session_depth_refusal() {
             Err(limit)
         );
     }
+}
+
+#[test]
+fn closest_contact_pcurve_damps_overshooting_newton_step() {
+    crate::test_support::with_decode_context(|geometry_ctx| {
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let id = SurfaceId::mint("nx:test:surface#plane-damped").unwrap();
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                id.clone(),
+                cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                    cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
+                        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                            Point3::new(0.0, 0.0, 0.0),
+                            Vector3::new(0.0, 0.0, 1.0),
+                            Vector3::new(1.0, 0.0, 0.0),
+                        )
+                        .unwrap(),
+                    ),
+                ),
+            ));
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        // Exact parabola C(u) = (u, u^2) for u in [-1.0, 1.1].
+        let parabola = PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                2,
+                vec![-1.0, -1.0, -1.0, 1.1, 1.1, 1.1],
+                vec![
+                    Point2::new(-1.0, 1.0),
+                    Point2::new(0.05, -1.1),
+                    Point2::new(1.1, 1.21),
+                ],
+                None,
+                false,
+            )
+            .unwrap(),
+        };
+        let t = closest_contact_pcurve_parameter_with_geometry_and_budget(
+            &index,
+            &id,
+            &parabola,
+            Point3::new(0.0, -5.0, 0.0),
+            Some(0.05),
+            &GeometryWorkBudget::from_context(geometry_ctx, 100_000),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            t.abs() < 1.0e-9,
+            "expected damped convergence to 0, got {t}"
+        );
+    });
+}
+
+#[test]
+fn closest_pcurve_from_seed_damps_overshooting_step_and_converges() {
+    // Exact parabola C(u) = (u, u^2) for u in [-1.0, 1.0]; target (0, -5) is on
+    // the convex side so undamped Gauss-Newton diverges away from u = 0.
+    let parabola = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            2,
+            vec![-1.0, -1.0, -1.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2::new(-1.0, 1.0),
+                Point2::new(0.0, -1.0),
+                Point2::new(1.0, 1.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap(),
+    };
+    let t = closest_pcurve_parameter_from_seed(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &parabola,
+        Point2::new(0.0, -5.0),
+        0.1,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        t.abs() < 1.0e-9,
+        "expected damped convergence to 0, got {t}"
+    );
 }

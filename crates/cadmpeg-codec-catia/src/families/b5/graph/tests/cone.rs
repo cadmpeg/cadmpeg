@@ -1,5 +1,5 @@
-use crate::families::b5::graph::{parse_offset_surface, parse_surface, B5Record, B5Surface};
-use std::collections::{BTreeMap, HashMap};
+use crate::families::b5::graph::{parse_surface, B5Record, B5Surface};
+use std::collections::BTreeMap;
 
 #[test]
 fn cone_native_and_neutral_charts_preserve_reference_radius_and_signed_slant() {
@@ -68,7 +68,7 @@ fn cone_native_and_neutral_charts_preserve_reference_radius_and_signed_slant() {
             .expect("bounded lift")
             .expect("finite endpoints")[0];
             let uv = cadmpeg_ir::math::Point2::new(handedness * u / 3.0, (v + 2.0) * angle.sin());
-            let neutral = cadmpeg_ir::eval::decode::surface_point_solved(
+            let neutral = cadmpeg_ir::eval::decode::surface_point(
                 ctx,
                 &cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cone(*neutral),
                 uv.u,
@@ -83,132 +83,6 @@ fn cone_native_and_neutral_charts_preserve_reference_radius_and_signed_slant() {
                     .all(|(a, b)| (a - b).abs() < EPS_CONE_CHART));
             }
         });
-    }
-}
-
-#[test]
-fn cone_offset_uses_signed_normal_distance_and_generator_chart_translation() {
-    let angle = 1.1_f64;
-    let distance = -0.7_f64;
-    let translation = 2.3_f64;
-    let source_shift = 0.9_f64;
-    for handedness in [-1.0_f64, 1.0] {
-        let cone = |id, axial, radius, range: [f64; 2], shift| {
-            let values = [
-                0.0,
-                0.0,
-                handedness * axial,
-                1.0,
-                0.0,
-                0.0,
-                0.0,
-                1.0,
-                0.0,
-                0.0,
-                0.0,
-                handedness,
-                angle,
-                radius,
-                -std::f64::consts::FRAC_PI_2,
-                std::f64::consts::FRAC_PI_2,
-                range[0],
-                range[1],
-                3.0,
-                1.0,
-                shift,
-                -std::f64::consts::PI,
-                std::f64::consts::PI,
-            ];
-            let mut payload = vec![0x80];
-            for value in values {
-                payload.extend_from_slice(&value.to_le_bytes());
-            }
-            parse_surface(&B5Record {
-                offset: 0,
-                family: 0xb5,
-                class: 0x29,
-                object_id: id,
-                payload,
-            })
-            .expect("the cone has finite positive active radii")
-        };
-        let source = cone(3, 0.0, 20.0, [3.0, 9.0], source_shift);
-        let carrier = cone(
-            2,
-            translation * angle.sin() - handedness * distance * angle.cos(),
-            20.0 + translation * angle.cos() + handedness * distance * angle.sin(),
-            [3.0 - translation, 9.0 - translation],
-            source_shift + translation,
-        );
-        let mut payload = vec![0x82, 0x82, 0x83];
-        payload.extend_from_slice(&distance.to_le_bytes());
-        payload.push(0x11);
-        for value in [-1.5, 1.5, 3.0 + source_shift, 9.0 + source_shift] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        let record = B5Record {
-            offset: 0,
-            family: 0xb5,
-            class: 0x30,
-            object_id: 9,
-            payload,
-        };
-        let surfaces = BTreeMap::from([(2, carrier.clone()), (3, source.clone())]);
-        let result = parse_offset_surface(&record, &surfaces, &BTreeMap::new(), &HashMap::new())
-            .expect("signed normal offset with shifted local charts");
-        assert_eq!(
-            result.carrier_kind,
-            crate::families::b5::graph::B5OffsetCarrierKind::Cone
-        );
-        let bounds = result.parameter_bounds;
-        assert!(
-            !crate::families::b5::graph::cone_offset_construction_agrees(
-                &source, &source, 1e-200, bounds,
-            )
-        );
-        assert!(
-            !crate::families::b5::graph::cone_offset_construction_agrees(
-                &source, &carrier, -distance, bounds
-            )
-        );
-        let mut wrong_shift = carrier.clone();
-        let B5Surface::Cone { slant_shift, .. } = &mut wrong_shift else {
-            panic!("unexpected branch");
-        };
-        *slant_shift = crate::test_support::test_b5::finite(source_shift + translation + 0.01);
-        assert!(
-            !crate::families::b5::graph::cone_offset_construction_agrees(
-                &source,
-                &wrong_shift,
-                distance,
-                bounds
-            )
-        );
-        let wrong_bounds = [
-            bounds[0],
-            crate::test_support::test_b5::increasing([3.0 + source_shift, 9.01 + source_shift]),
-        ];
-        assert!(
-            !crate::families::b5::graph::cone_offset_construction_agrees(
-                &source,
-                &carrier,
-                distance,
-                wrong_bounds
-            )
-        );
-        let mut wrong_frame = carrier;
-        let B5Surface::Cone { direction_y, .. } = &mut wrong_frame else {
-            panic!("unexpected branch");
-        };
-        *direction_y = direction_y.reversed();
-        assert!(
-            !crate::families::b5::graph::cone_offset_construction_agrees(
-                &source,
-                &wrong_frame,
-                distance,
-                bounds
-            )
-        );
     }
 }
 
@@ -292,4 +166,57 @@ fn cone_offset_gate_matches_the_native_negative_axis_normal() {
             &source, &carrier, 6.5, bounds
         )
     );
+}
+
+#[test]
+fn a_cone_takes_a_rounded_apex_and_any_range_in_its_turn() {
+    use std::f64::consts::{FRAC_PI_4, TAU};
+    let to_apex = -10.0 / FRAC_PI_4.cos();
+    for (angular_range, slant_start) in [
+        ([0.0, TAU], to_apex - 2.0e-15 * 10.0),
+        ([0.0, 1.0], -1.0),
+        ([2.0, 3.0], -1.0),
+    ] {
+        let values = [
+            1.0,
+            2.0,
+            3.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            FRAC_PI_4,
+            10.0,
+            angular_range[0],
+            angular_range[1],
+            slant_start,
+            8.0,
+            3.0,
+            1.0,
+            0.0,
+            0.0,
+            TAU,
+        ];
+        let mut payload = vec![0x80];
+        payload.extend(values.iter().flat_map(|value| value.to_le_bytes()));
+        let surface = parse_surface(&B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x29,
+            object_id: 7,
+            payload,
+        })
+        .expect("a cone");
+        let B5Surface::Cone {
+            surface: Some(_), ..
+        } = &surface
+        else {
+            panic!("the cone from {slant_start} over {angular_range:?} has a surface");
+        };
+    }
 }

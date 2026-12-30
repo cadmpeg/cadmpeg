@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{edit_dropped, record_residual_unavailable, value_unwritable};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::PartNumber;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
@@ -35,35 +35,25 @@ use crate::design::configurations::{table_at, CellValue, Configuration, OwnFeatu
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::design_v11::configurations::{agree, restate, ActiveRows, RestatedRows};
 use crate::design_v11::parameters::formula::Vocabulary;
-use crate::ids::neutral_configuration_id;
-use crate::native::F3dNative;
-use crate::records::configuration::table::{
+use crate::writer::patch::parameters::Written as WrittenParameter;
+use crate::writer::primitives::{differences, evaluation, projects, same_row, Bases, Difference};
+use cadmpeg_f3d_native::ids::neutral_configuration_id;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::configuration::table::{
     bind_column_target, new_document, new_row, property_component, push_column,
     push_property_column, push_row, remove_row, rewrite_expressions, set_cell, set_row_name,
     set_row_order, write_test_rows, AdmittedTables, CellData, ColumnTarget, ConfigurationColumn,
     ConfigurationRow, ConfigurationTable, ConfiguredValue, RowGuids, TableNames, TestRowTarget,
 };
-use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind};
-use crate::writer::patch::parameters::Written as WrittenParameter;
-use crate::writer::primitives::{differences, evaluation, projects, same_row, Bases, Difference};
+use cadmpeg_f3d_native::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 
-/// The configuration documents the write holds, and what they read back as.
 pub(super) struct Written<'a, 'f> {
-    /// The documents in source order.
     pub(super) documents: Cow<'a, [DesignConfiguration]>,
-    /// The rows that `documents` read back as.
     pub(super) projection: TableRows,
-    /// The configuration id of each row that the write holds under a row id
-    /// the writer generates, keyed by the configuration id the row reads
-    /// back as.
     pub(super) generated: BTreeMap<String, String>,
-    /// The configuration of each written row, keyed by the configuration id
-    /// the row reads back as.
     expected: BTreeMap<String, &'f Configuration>,
-    /// The ids of the columns the write adds to the table of the rows.
     added: BTreeSet<String>,
     bindings: Bindings,
-    /// The configuration of the row the stored root record names active.
     stored_active: Option<Configuration>,
     test_rows: Option<(usize, BTreeMap<String, TestRowTarget>)>,
 }
@@ -73,9 +63,6 @@ pub(super) struct Written<'a, 'f> {
 const NEW_TABLE_NAME: &str = "Configurations";
 const NEW_TABLE_TYPE: &str = "Configurations";
 
-/// Rebind stored cells before projecting rows. This includes column-local
-/// properties and tables with no neutral row. New overrides already use
-/// destination names and must not go through a name swap a second time.
 pub(super) fn renamed_documents<'a>(
     documents: &'a [DesignConfiguration],
     columns: &Columns<'_>,
@@ -95,10 +82,11 @@ pub(super) fn renamed_documents<'a>(
             for column in &table.columns {
                 let owner = columns.records.parameter(&column.target);
                 owners.insert((Some(table.position), column.id.as_str()), owner);
-                owners
-                    .entry((None, column.id.as_str()))
-                    .and_modify(|owner| *owner = None)
-                    .or_insert(owner);
+                cadmpeg_core::decode::insert_unique_with(
+                    &mut owners,
+                    (None, column.id.as_str()),
+                    || owner,
+                );
             }
         }
         let mut payload = document.payload().clone();
@@ -112,11 +100,6 @@ pub(super) fn renamed_documents<'a>(
     written(documents, payloads)
 }
 
-/// Write `documents` with the rows, cells, row order and rule targets of
-/// `configurations`, where they differ from `decoded`, the configurations
-/// that `documents` project. Return the written documents, and the losses
-/// of the configurations that no table holds a row for and of what the rows
-/// state otherwise.
 pub(super) fn regenerate<'a, 'f>(
     documents: &'a [DesignConfiguration],
     decoded: &TableRows,
@@ -134,7 +117,7 @@ pub(super) fn regenerate<'a, 'f>(
     };
     if let Some((index, payload, _)) = &created {
         payloads[*index] = Some(payload.clone());
-        losses.extend(record_residual_unavailable(
+        losses.extend(ListedExportLoss::RecordResidualUnavailable.note(
             "F3D",
             &format!(
                 "writes a table into this empty configuration table document with the table name {NEW_TABLE_NAME:?} and the table type {NEW_TABLE_TYPE:?}, and a table id and asset ids the writer generates: f3d-open-items.md DR-1069 leaves these members of a new table open"
@@ -174,8 +157,7 @@ pub(super) fn regenerate<'a, 'f>(
             (expected, added, bindings)
         }
         None => {
-            losses.extend(edit_dropped(
-                EntityKind::DesignConfiguration,
+            losses.extend(ListedExportLoss::EditDropped(EntityKind::DesignConfiguration).note(
                 "F3D",
                 "writes no row for these configurations: the configuration table documents hold no table for their rows, or more than one",
                 configurations.iter().map(|configuration| configuration.id.to_string()),
@@ -223,8 +205,6 @@ pub(super) fn regenerate<'a, 'f>(
 }
 
 impl Written<'_, '_> {
-    /// The losses of the features whose own state the active row states
-    /// otherwise.
     fn feature_losses(&self, active: Option<&str>, columns: &Columns<'_>) -> Option<LossNote> {
         let (placed, _) = self
             .expected
@@ -235,17 +215,7 @@ impl Written<'_, '_> {
             .configurations
             .iter()
             .find(|row| row.id.as_str() == placed)?;
-        let stored = columns
-            .records
-            .scopes
-            .iter()
-            .filter_map(|scope| {
-                Some((
-                    columns.feature(scope.record_index)?,
-                    scope.stored_suppression()?,
-                ))
-            })
-            .collect::<BTreeMap<_, _>>();
+        let stored = columns.suppressions();
         let kept = |id: &FeatureId, own: &OwnFeature, row: bool| {
             own.suppressed
                 .is_some_and(|state| stored.get(id) == Some(&state))
@@ -255,7 +225,7 @@ impl Written<'_, '_> {
                     .and_then(|stored| stored.features.get(id))
                     == Some(&row)
         };
-        value_unwritable(
+        ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes an active row of the configuration table that states these features otherwise than the document: the Design stream stores the state of its active row, so a feature whose scope stores no suppression and to which the body history binds no output body reads back in the row's state",
             columns.history.iter().filter_map(|(id, own)| {
@@ -273,9 +243,6 @@ impl Written<'_, '_> {
     }
 }
 
-/// The table that holds the rows of the configurations: the table whose rows
-/// the decoder projects, else the one table of `documents` when it holds no
-/// row.
 fn host(
     documents: &[DesignConfiguration],
     projected: Option<(usize, usize)>,
@@ -291,10 +258,6 @@ fn host(
     (tables.next().is_none() && first.1.rows.is_empty()).then_some(first)
 }
 
-/// A parameter cell of the row of an active configuration that the write
-/// states at the Design stream's expression and value, in place of the cell
-/// the configuration resolves: the expression and value it resolves
-/// (`stated`), and the ones the write states (`written`).
 pub(super) struct Pinned {
     configuration: ConfigurationId,
     parameter: ParameterId,
@@ -302,18 +265,10 @@ pub(super) struct Pinned {
     written: (String, Option<CellValue>),
 }
 
-/// The target of the configuration tables that [`stated_rows`] derives.
 pub(super) struct Stated {
-    /// The rows, with the cells of each active row that the Design stream
-    /// states removed: the cell writer fills them with the parameter's own
-    /// expression and value.
     rows: Vec<Configuration>,
     pinned: Vec<Pinned>,
-    /// The parameters whose own expression or value the write states
-    /// otherwise than the stored Design stream.
     rewritten: BTreeSet<ParameterId>,
-    /// One `<stored> active in place of <document>` per scope whose stored
-    /// active row the rows keep ([`ActiveRows::Stored`]).
     kept: Vec<String>,
     pub(super) part_numbers: BTreeMap<ConfigurationId, PartNumber>,
     expressions: BTreeMap<(ConfigurationId, ParameterId), cadmpeg_ir::design::expr::Expression>,
@@ -336,7 +291,9 @@ pub(super) struct Stated {
 /// cell of a parameter the write does not rewrite. Each other cell of an
 /// active row that differs from the Design stream value is pinned to it. A
 /// row made active drops the feature cells that the design does not state:
-/// its configuration resolves the feature's own state.
+/// its configuration resolves the feature's own state. The stored active row
+/// drops such a cell where the design gives the feature another suppression
+/// than the cell and than the stored scope.
 pub(super) fn stated_rows(
     target: &CadIr,
     decoded: &[Configuration],
@@ -378,6 +335,13 @@ pub(super) fn stated_rows(
         .iter()
         .map(|row| (&row.id, row))
         .collect::<BTreeMap<_, _>>();
+    let suppressions = columns.suppressions();
+    let suppressed_otherwise = |feature: &FeatureId, computed: bool| {
+        let own = columns.history.get(feature).and_then(|own| own.suppressed);
+        matches!(which, ActiveRows::Design)
+            && own == Some(computed)
+            && suppressions.get(feature).copied() != own
+    };
     let mut pinned = Vec::new();
     for row in restated.iter_mut().filter(|row| active.contains(&row.id)) {
         let source = stored.get(&row.id).copied();
@@ -421,12 +385,14 @@ pub(super) fn stated_rows(
                 });
             }
         }
-        if !stays {
-            row.features.retain(|feature, state| {
-                stated.features.contains(&(row.id.clone(), feature.clone()))
-                    || source.is_none_or(|source| source.features.get(feature) != Some(state))
-            });
-        }
+        row.features.retain(|feature, computed| {
+            stated.features.contains(&(row.id.clone(), feature.clone()))
+                || if stays {
+                    !suppressed_otherwise(feature, *computed)
+                } else {
+                    source.is_none_or(|source| source.features.get(feature) != Some(computed))
+                }
+        });
     }
     if matches!(which, ActiveRows::Stored) {
         for row in &mut restated {
@@ -461,8 +427,6 @@ pub(super) fn stated_rows(
     }
 }
 
-/// The parameters whose own expression or value differs from the Design
-/// stream record of the parameter, or that have none.
 fn rewritten(columns: &Columns<'_>, tolerances: &Tolerances) -> BTreeSet<ParameterId> {
     columns
         .own
@@ -483,15 +447,10 @@ fn rewritten(columns: &Columns<'_>, tolerances: &Tolerances) -> BTreeSet<Paramet
         .collect()
 }
 
-/// Allocated record index and stored name, keyed by the authored parameter.
 pub(super) type DestinationParameters<'a> = BTreeMap<ParameterId, DestinationParameter<'a>>;
 
-/// The records the write states the table's parameters and features in.
 pub(super) struct Destinations<'a> {
     pub(super) parameters: DestinationParameters<'a>,
-    /// The scope record of each written feature, and the feature id it reads
-    /// back as; `None` where the stream holds no scope record, and the
-    /// columns keep the ones they name.
     pub(super) features: Option<BTreeMap<FeatureId, (u32, FeatureId)>>,
 }
 
@@ -557,7 +516,7 @@ impl Stated {
                 }
             }
         }
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "cannot bind references in these configuration expressions to written Design parameters",
             unavailable,
@@ -566,7 +525,7 @@ impl Stated {
 }
 
 fn pin_losses(pinned: &[Pinned]) -> Option<LossNote> {
-    value_unwritable(
+    ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these parameters of an active configuration at the expression and value of the Design stream, which stores the state of the active row (f3d.md §1.2) and which the writer cannot set to what the configuration resolves",
         pinned.iter().map(|pinned| {
@@ -583,17 +542,11 @@ fn pin_losses(pinned: &[Pinned]) -> Option<LossNote> {
     )
 }
 
-/// The configuration documents a patch of the retained archive carries, and
-/// the losses of what the configurations state otherwise than the rows of
-/// the documents.
 pub(in crate::writer) struct Patched<'a> {
     pub(in crate::writer) destination: read_back::Destination<'a>,
     pub(in crate::writer) losses: Vec<LossNote>,
 }
 
-/// Rewrite the configuration documents of `native`, which stores the
-/// parameters and features of `stored`, against the Design parameters that
-/// the patch has `written`. The retained root names the active row.
 pub(in crate::writer) fn patched<'a>(
     target: &CadIr,
     native: &'a F3dNative,
@@ -613,7 +566,7 @@ pub(in crate::writer) fn patched<'a>(
         ActiveRows::Stored,
         &mut losses,
     );
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "keeps the archive's active configuration state in place of the requested state: the DesignConfigurationRoot names the row whose state the Design stream stores (f3d.md §1.2), and the patch keeps that selection",
         stated.kept.iter().cloned(),
@@ -637,10 +590,6 @@ pub(in crate::writer) fn patched<'a>(
     })
 }
 
-/// The configuration documents of a generated Design stream: `documents`,
-/// whose rows are `decoded`, written to state `stated`, with the root record
-/// `target` names, and the `testRowData` entries of its active row. Adds to
-/// `losses` what the documents state otherwise.
 pub(super) fn generated<'a, 'f>(
     target: &CadIr,
     documents: &'a [DesignConfiguration],
@@ -664,8 +613,6 @@ pub(super) fn generated<'a, 'f>(
 }
 
 impl Written<'_, '_> {
-    /// Point each stored feature column at the scope record of its feature
-    /// in `destinations`.
     fn bind_features(
         &mut self,
         columns: &Columns<'_>,
@@ -721,11 +668,10 @@ impl Written<'_, '_> {
                 *document = document.with_payload(payload)?;
             }
         }
-        losses.extend(value_unwritable("F3D", "cannot bind these configuration columns to their Design feature scopes in the destination", missing));
+        losses.extend(ListedExportLoss::ValueUnwritable.note("F3D", "cannot bind these configuration columns to their Design feature scopes in the destination", missing));
         Ok(())
     }
 
-    /// Finish the table's test entries and destination Design bindings.
     fn finish(
         &mut self,
         active: Option<&str>,
@@ -849,7 +795,7 @@ impl Written<'_, '_> {
         for (index, document) in updated {
             self.documents.to_mut()[index] = document;
         }
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "cannot bind these configuration columns to their Design records in the destination",
             missing,
@@ -964,14 +910,14 @@ impl Written<'_, '_> {
         let mut payload = self.documents[index].payload().clone();
         let result = write_test_rows(&mut payload, &expected);
         if result.added {
-            losses.extend(record_residual_unavailable(
+            losses.extend(ListedExportLoss::RecordResidualUnavailable.note(
                 "F3D",
                 "adds testRowData entries to this configuration table document with the values of the active row in the members f3d.md §1.2 names: f3d-open-items.md DR-1069 leaves the member order and the unit of the value of a new entry open",
                 [entry_name],
             ));
         }
         if result.rewritten {
-            losses.extend(record_residual_unavailable(
+            losses.extend(ListedExportLoss::RecordResidualUnavailable.note(
                 "F3D",
                 "writes testRowData entries of this configuration table document with the values of the active row, each with its members in key order: f3d-open-items.md DR-1069 leaves the member order and the unit of the value of a written entry open",
                 [entry_name],
@@ -991,9 +937,6 @@ struct PlannedTestRows {
     target: BTreeMap<String, TestRowTarget>,
 }
 
-/// The only table document of `documents`, where it is the empty object, as
-/// a document that holds one table with no column and no row: its position,
-/// payload and table.
 fn created(
     documents: &[DesignConfiguration],
 ) -> Option<(usize, Map<String, Value>, ConfigurationTable)> {
@@ -1019,7 +962,6 @@ fn created(
     Some((index, payload, table))
 }
 
-/// The payload of a document the write changes, from a copy of `source`.
 fn edit<'p>(
     payload: &'p mut Option<Map<String, Value>>,
     source: &Map<String, Value>,
@@ -1027,24 +969,17 @@ fn edit<'p>(
     payload.get_or_insert_with(|| source.clone())
 }
 
-/// The rows of `table`, the table at `table.position` of the document
-/// `entry`, which `source` states and `payload` writes.
 struct Rows<'s, 'p> {
     entry: &'s str,
     source: &'s Map<String, Value>,
     payload: &'p mut Option<Map<String, Value>>,
     table: &'s ConfigurationTable,
-    /// The columns of `table` and the columns the write adds.
     columns: Vec<ConfigurationColumn>,
     bindings: Bindings,
     destinations: Option<&'s Destinations<'s>>,
-    /// The ids of the columns the write adds.
     added: BTreeSet<String>,
     stored: &'s Columns<'s>,
-    /// What a configuration that states no override resolves to.
     bases: &'s Bases<'s>,
-    /// Each property column the write adds under a component id it
-    /// generates.
     components: Vec<String>,
 }
 
@@ -1056,15 +991,6 @@ struct WrittenRows<'a> {
 }
 
 impl Rows<'_, '_> {
-    /// Write a row of each of `configurations`: the row of its id, else a
-    /// new row. Add a column for each target a configuration states that no
-    /// column names. Regenerate the cells of each row whose configuration
-    /// states another row than `decoded` ([`same_row`]), and write a cell of
-    /// each added column into each other row; remove the other rows; write
-    /// the rows in the order of the configurations' ordinals. Return the
-    /// configuration of each written row, keyed by the configuration id it
-    /// reads back as, the ids of the added columns, and the losses of what
-    /// the rows cannot state.
     fn write<'c>(
         mut self,
         decoded: &[Configuration],
@@ -1147,7 +1073,7 @@ impl Rows<'_, '_> {
         {
             set_row_order(edit(self.payload, self.source), table.position, &order);
         }
-        let losses = record_residual_unavailable(
+        let losses = ListedExportLoss::RecordResidualUnavailable.note(
             "F3D",
             "writes these property columns the write adds with a component id the writer generates: no property column of the table names the component, and f3d-open-items.md DR-1069 leaves the id of an added property column open",
             std::mem::take(&mut self.components),
@@ -1169,9 +1095,6 @@ impl Rows<'_, '_> {
         }
     }
 
-    /// Write the name and the cells of `configuration` into the row
-    /// `row_id`, which `stored` states; where the row is `unchanged`, only
-    /// its cells of the added columns.
     fn cells(
         &mut self,
         row_id: &str,
@@ -1230,10 +1153,6 @@ impl Rows<'_, '_> {
         }
     }
 
-    /// Add a column for each parameter `configuration` overrides, for each
-    /// feature whose state it sets otherwise than the feature's own where it
-    /// is not the active configuration, and for its part number and its
-    /// description, that no column names.
     fn grow(&mut self, configuration: &Configuration) {
         let parameters = self.bindings.parameters.values().collect::<BTreeSet<_>>();
         let features = self.bindings.features.values().collect::<BTreeSet<_>>();
@@ -1370,15 +1289,12 @@ impl Rows<'_, '_> {
     }
 }
 
-/// What an added column names.
 enum Bound {
     Parameter(ParameterId),
     Feature(FeatureId),
 }
 
-/// The key of the property column of the part number.
 const PART_NUMBER: &str = "Part Number";
-/// The key of the property column of the description.
 const DESCRIPTION: &str = "Description";
 
 /// The `testRowData` entry of `column` that states its value in `active`,
@@ -1465,7 +1381,6 @@ fn test_row(
     Some(entry)
 }
 
-/// What the write does with one cell of a row.
 enum Cell {
     Keep,
     Absent,
@@ -1473,11 +1388,6 @@ enum Cell {
     Write(CellData),
 }
 
-/// The cell of `column` that states what `configuration` resolves for the
-/// column's target, where the row stores `stored`. A configuration that
-/// states no override of a feature or a parameter takes its base in
-/// `bases`. A cell the write cannot state is kept, and the read-back
-/// charges it.
 fn cell(
     column: &ConfigurationColumn,
     bindings: &Bindings,
@@ -1530,7 +1440,6 @@ fn cell(
     }
 }
 
-/// Whether the configured feature is computed, including a column-local value.
 fn computed(
     column: &ConfigurationColumn,
     feature: Option<&FeatureId>,
@@ -1551,8 +1460,6 @@ fn computed(
     }
 }
 
-/// The cell of a parameter column whose target is the neutral `parameter`,
-/// or a column-local property when the target has no neutral parameter.
 fn expression_cell(
     column: &ConfigurationColumn,
     parameter: Option<&ParameterId>,
@@ -1658,8 +1565,6 @@ fn evaluated(
         .or_else(|| FiniteReal::new(nearest))
 }
 
-/// The row id whose configuration id under the table document `entry` is
-/// `id`.
 fn row_id(entry: &str, id: &str) -> Option<String> {
     let prefix = neutral_configuration_id(entry, "").to_string();
     let rest = id.strip_prefix(prefix.strip_suffix("0:")?)?;
@@ -1671,11 +1576,6 @@ fn row_id(entry: &str, id: &str) -> Option<String> {
     (neutral_configuration_id(entry, &row).as_str() == id).then_some(row)
 }
 
-/// Point each rule document at the configuration that states its
-/// condition: the first of `configurations` with the property
-/// `activation_rule:` followed by the rule's entry name. A rule whose
-/// condition a configuration of `decoded` states, and none of
-/// `configurations`, activates nothing.
 fn rules(
     documents: &[DesignConfiguration],
     payloads: &mut [Option<Map<String, Value>>],
@@ -1715,7 +1615,6 @@ fn rules(
     }
 }
 
-/// `documents` with each payload of `payloads` in place of its own.
 fn written(
     documents: &[DesignConfiguration],
     payloads: Vec<Option<Map<String, Value>>>,
@@ -1734,10 +1633,6 @@ fn written(
         .map(Cow::Owned)
 }
 
-/// The losses of the configurations that the written rows, `read`, state
-/// otherwise than `expected`, the configuration of each row keyed by the
-/// configuration id it reads back as. `bases` holds what a configuration
-/// that states no override resolves to.
 fn compare(
     expected: &BTreeMap<String, &Configuration>,
     read: &[Configuration],
@@ -1810,33 +1705,32 @@ fn compare(
         }
     }
     let mut losses = Vec::new();
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "cannot resolve the Design bindings of these configuration cells",
         unresolved,
     ));
-    losses.extend(edit_dropped(
-        EntityKind::DesignConfiguration,
+    losses.extend(ListedExportLoss::EditDropped(EntityKind::DesignConfiguration).note(
         "F3D",
         "writes these configurations, whose written rows read back as configurations that differ in these fields: the configuration table holds no cell or row for the field, or its cell reads back otherwise",
         dropped,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes the rows of these configurations under a row id the writer generates: the configuration id is not the id of a new row of the configuration table document",
         generated,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these configurations at the position of their row in the table's rowOrder, which numbers the rows from zero",
         ordinals,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these configurations without a name under the empty row name: a row stores its name as text",
         names,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these configuration parameter values as the evaluated value of their cell, which reads back as another value",
         values,

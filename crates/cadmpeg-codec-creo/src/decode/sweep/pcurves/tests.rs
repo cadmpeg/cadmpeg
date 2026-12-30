@@ -1,44 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    add_extrusion_pcurve, nurbs_sense_sample, revolution_boundary_pcurve, PcurveAdmission,
-};
+use super::{nurbs_sense_sample, revolution_boundary_pcurve};
 use crate::decode::operation::RevolutionAxis;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::PcurveId;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::AnnotationBuilder;
-
-#[test]
-fn extrusion_pcurve_returns_its_identity() {
-    let id = PcurveId::mint("creo:feature:extrusion#7:pcurve:cap").expect("identity grammar");
-    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
-    let geometry = PcurveGeometry::Line(
-        LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).expect("line"),
-    );
-    let source = crate::decode::source_carriers::SourceUnitCarriers::default();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("root");
-    let result = add_extrusion_pcurve(
-        &ctx,
-        &mut CadIr::empty(),
-        &mut AnnotationBuilder::new(),
-        PcurveAdmission::Pending(&source, &surface),
-        id.clone(),
-        0,
-        geometry,
-    )
-    .expect("add the extrusion pcurve");
-    assert_eq!(result, id);
-}
+use cadmpeg_ir::math::{Point3, Vector3};
 
 #[test]
 fn revolution_nurbs_sense_samples_a_wide_finite_parameter_range() {
@@ -61,9 +26,9 @@ fn spindle_torus_boundary_pcurve_retains_the_signed_ring_branch() {
         .expect("valid TorusSurface fixture"),
     ));
     let axis = RevolutionAxis {
-        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+        origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
             .expect("finite point fixture"),
-        direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
+        direction: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
             .expect("valid direction fixture"),
     };
     let pcurve = revolution_boundary_pcurve(

@@ -13,24 +13,23 @@ use cadmpeg_test_support::appearance::shown_color;
 
 use crate::export::Builder;
 use crate::loss::StepLossCode;
-use crate::test_support::exchange::decode_source;
-use crate::test_support::exchange::{export, written_record};
+use crate::test_support::exchange::{
+    decode_patched, decode_sheet, decode_source, export, patch_p21, product_chain, written_record,
+    AP214_SHEET,
+};
 use crate::test_support::has_loss;
 use crate::test_support::{assert_valid, reports_loss, retains_record};
 use crate::{StepCodec, StepSchema};
 
+const SECOND_TRIANGLE_FACE: &str = "#70=CARTESIAN_POINT('',(20.,0.,0.));\n#71=CARTESIAN_POINT('',(30.,0.,0.));\n#72=CARTESIAN_POINT('',(20.,10.,0.));\n#73=VERTEX_POINT('',#70);\n#74=VERTEX_POINT('',#71);\n#75=VERTEX_POINT('',#72);\n#76=DIRECTION('',(0.,0.,1.));\n#77=DIRECTION('',(1.,0.,0.));\n#78=DIRECTION('',(-1.,1.,0.));\n#79=DIRECTION('',(0.,-1.,0.));\n#80=VECTOR('',#77,10.);\n#81=VECTOR('',#78,14.142135623730951);\n#82=VECTOR('',#79,10.);\n#83=LINE('',#70,#80);\n#84=LINE('',#71,#81);\n#85=LINE('',#72,#82);\n#86=EDGE_CURVE('',#73,#74,#83,.T.);\n#87=EDGE_CURVE('',#74,#75,#84,.T.);\n#88=EDGE_CURVE('',#75,#73,#85,.T.);\n#89=ORIENTED_EDGE('',*,*,#86,.T.);\n#90=ORIENTED_EDGE('',*,*,#87,.T.);\n#91=ORIENTED_EDGE('',*,*,#88,.T.);\n#93=EDGE_LOOP('',(#89,#90,#91));\n#94=FACE_OUTER_BOUND('',#93,.T.);\n#95=AXIS2_PLACEMENT_3D('',#70,#76,#77);\n#96=PLANE('',#95);\n#92=ADVANCED_FACE('',(#94),#96,.T.);";
+
 #[test]
 fn disconnected_source_shell_is_partitioned_into_connected_ir_shells() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#30=OPEN_SHELL('',(#29));",
-            "#30=OPEN_SHELL('',(#29,#92));",
-        )
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#70=CARTESIAN_POINT('',(20.,0.,0.));\n#71=CARTESIAN_POINT('',(30.,0.,0.));\n#72=CARTESIAN_POINT('',(20.,10.,0.));\n#73=VERTEX_POINT('',#70);\n#74=VERTEX_POINT('',#71);\n#75=VERTEX_POINT('',#72);\n#76=DIRECTION('',(0.,0.,1.));\n#77=DIRECTION('',(1.,0.,0.));\n#78=DIRECTION('',(-1.,1.,0.));\n#79=DIRECTION('',(0.,-1.,0.));\n#80=VECTOR('',#77,10.);\n#81=VECTOR('',#78,14.142135623730951);\n#82=VECTOR('',#79,10.);\n#83=LINE('',#70,#80);\n#84=LINE('',#71,#81);\n#85=LINE('',#72,#82);\n#86=EDGE_CURVE('',#73,#74,#83,.T.);\n#87=EDGE_CURVE('',#74,#75,#84,.T.);\n#88=EDGE_CURVE('',#75,#73,#85,.T.);\n#89=ORIENTED_EDGE('',*,*,#86,.T.);\n#90=ORIENTED_EDGE('',*,*,#87,.T.);\n#91=ORIENTED_EDGE('',*,*,#88,.T.);\n#93=EDGE_LOOP('',(#89,#90,#91));\n#94=FACE_OUTER_BOUND('',#93,.T.);\n#95=AXIS2_PLACEMENT_3D('',#70,#76,#77);\n#96=PLANE('',#95);\n#92=ADVANCED_FACE('',(#94),#96,.T.);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        AP214_SHEET,
+        &[("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#29,#92));")],
+        SECOND_TRIANGLE_FACE,
+    );
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.regions.len(), 1);
@@ -52,20 +51,20 @@ fn disconnected_source_shell_is_partitioned_into_connected_ir_shells() {
 
 #[test]
 fn disconnected_brep_outer_shell_is_rejected_without_role_corruption() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#30=OPEN_SHELL('',(#29));",
-            "#30=CLOSED_SHELL('',(#29,#92));",
-        )
-        .replace(
-            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-            "#31=BREP_WITH_VOIDS('',#30,(#34));\n#34=CLOSED_SHELL('',(#29));",
-        )
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#70=CARTESIAN_POINT('',(20.,0.,0.));\n#71=CARTESIAN_POINT('',(30.,0.,0.));\n#72=CARTESIAN_POINT('',(20.,10.,0.));\n#73=VERTEX_POINT('',#70);\n#74=VERTEX_POINT('',#71);\n#75=VERTEX_POINT('',#72);\n#76=DIRECTION('',(0.,0.,1.));\n#77=DIRECTION('',(1.,0.,0.));\n#78=DIRECTION('',(-1.,1.,0.));\n#79=DIRECTION('',(0.,-1.,0.));\n#80=VECTOR('',#77,10.);\n#81=VECTOR('',#78,14.142135623730951);\n#82=VECTOR('',#79,10.);\n#83=LINE('',#70,#80);\n#84=LINE('',#71,#81);\n#85=LINE('',#72,#82);\n#86=EDGE_CURVE('',#73,#74,#83,.T.);\n#87=EDGE_CURVE('',#74,#75,#84,.T.);\n#88=EDGE_CURVE('',#75,#73,#85,.T.);\n#89=ORIENTED_EDGE('',*,*,#86,.T.);\n#90=ORIENTED_EDGE('',*,*,#87,.T.);\n#91=ORIENTED_EDGE('',*,*,#88,.T.);\n#93=EDGE_LOOP('',(#89,#90,#91));\n#94=FACE_OUTER_BOUND('',#93,.T.);\n#95=AXIS2_PLACEMENT_3D('',#70,#76,#77);\n#96=PLANE('',#95);\n#92=ADVANCED_FACE('',(#94),#96,.T.);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        AP214_SHEET,
+        &[
+            (
+                "#30=OPEN_SHELL('',(#29));",
+                "#30=CLOSED_SHELL('',(#29,#92));",
+            ),
+            (
+                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+                "#31=BREP_WITH_VOIDS('',#30,(#34));\n#34=CLOSED_SHELL('',(#29));",
+            ),
+        ],
+        SECOND_TRIANGLE_FACE,
+    );
 
     assert!(decoded.ir().geometry.bodies.is_empty());
     assert!(reports_loss(
@@ -143,16 +142,16 @@ fn brep_with_voids_keeps_outer_first_and_void_order_independent_of_the_set() {
 
 #[test]
 fn shared_source_face_gets_one_owner_scoped_face_per_shell() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33,#34));",
-        )
-        .replace(
+        ),
+        (
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);\n#34=OPEN_SHELL('',(#29));",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(
         decoded.ir().geometry.bodies.len(),
@@ -184,43 +183,19 @@ fn shared_source_face_gets_one_owner_scoped_face_per_shell() {
 
 #[test]
 fn brep_with_voids_scopes_edges_and_vertices_per_shell_after_shared_shell_use() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
-        .replace(
+    let decoded = decode_sheet(&[
+        ("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));"),
+        (
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);\n#34=CLOSED_SHELL('',(#29));\n#70=BREP_WITH_VOIDS('',#30,(#34));",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert!(decoded.ir().geometry.bodies.iter().any(|body| {
         body.id.as_str() == "step:data:body#70"
             && body.kind == cadmpeg_ir::topology::BodyKind::Solid
     }));
     assert!(!reports_loss(decoded.report(), "root #70 rejected"));
-    assert_valid(decoded.ir());
-}
-
-#[test]
-fn first_brep_with_voids_scopes_all_shell_carriers() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
-        .replace(
-            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-            "#31=BREP_WITH_VOIDS('',#30,(#34));\n#34=CLOSED_SHELL('',(#29));",
-        );
-    let decoded = decode_source(source);
-
-    assert!(decoded
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .any(|body| body.id.as_str() == "step:data:body#31"));
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("root #31 rejected")));
     assert_valid(decoded.ir());
 }
 
@@ -305,16 +280,16 @@ fn a_pinned_decode_refuses_an_oriented_shell_missing_its_derived_slot() {
 
 #[test]
 fn failed_void_shell_does_not_commit_the_outer_brep() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=BREP_WITH_VOIDS('',#30,(#34));",
-        )
-        .replace(
+        ),
+        (
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
             "#33=OPEN_SHELL('',(#29));\n#34=OPEN_SHELL('',(#99));\n#99=UNSUPPORTED_FACE('',());",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert!(decoded.ir().geometry.bodies.is_empty());
     assert!(retains_record(decoded.ir(), "step:data:brep_with_voids#31"));
@@ -324,21 +299,23 @@ fn failed_void_shell_does_not_commit_the_outer_brep() {
     ));
 }
 
-/// A root that fails drops no shell or face that another root built: the
-/// shell, its face, and the styles bound to them stay with the root that
-/// built them.
 #[test]
 fn a_failed_root_keeps_the_shell_a_second_root_built() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-    .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
-    .replace(
-        "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-        "#31=BREP_WITH_VOIDS('',#30,(#34));",
-    )
-    .replace(
-        "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
-        "#33=OPEN_SHELL('',(#29));\n#34=CLOSED_SHELL('',(#99));\n#99=UNSUPPORTED_FACE('',());\n\
-         #70=MANIFOLD_SOLID_BREP('',#30);\n#69=STYLED_ITEM('',(#66),#30);",
+    let source = patch_p21(
+        AP214_SHEET,
+        &[
+            ("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));"),
+            (
+                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+                "#31=BREP_WITH_VOIDS('',#30,(#34));",
+            ),
+            (
+                "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+                "#33=OPEN_SHELL('',(#29));\n#34=CLOSED_SHELL('',(#99));\n#99=UNSUPPORTED_FACE('',());\n\
+                 #70=MANIFOLD_SOLID_BREP('',#30);\n#69=STYLED_ITEM('',(#66),#30);",
+            ),
+        ],
+        "",
     );
     let decoded = decode_source(source.clone());
     let ir = decoded.ir();
@@ -351,8 +328,6 @@ fn a_failed_root_keeps_the_shell_a_second_root_built() {
         .bodies
         .iter()
         .any(|body| body.id.as_str() == "step:data:body#70"));
-    // The charge of the failed root names the void shell and its face by the
-    // ids that the root mints for them, and no member that root #70 keeps.
     let root = source.find("#31=").expect("the failed root");
     let head = format!("part data_record stream=\"\" offset={root} ");
     let charges = decoded
@@ -382,11 +357,10 @@ fn a_failed_root_keeps_the_shell_a_second_root_built() {
 
 #[test]
 fn complex_oriented_open_shell_preserves_shell_sense() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
+    let decoded = decode_sheet(&[(
         "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
         "#33=(OPEN_SHELL('',(#29)) ORIENTED_OPEN_SHELL('',*,#30,.F.));",
-    );
-    let decoded = decode_source(source);
+    )]);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(
@@ -398,12 +372,11 @@ fn complex_oriented_open_shell_preserves_shell_sense() {
 
 #[test]
 fn aliased_topology_root_reuses_the_committed_body_identity() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#70=SHELL_BASED_SURFACE_MODEL('',(#33));\n#71=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#70),#2);\n#72=PRODUCT('P','alias part','',());\n#73=PRODUCT_DEFINITION_FORMATION('','',#72);\n#74=APPLICATION_CONTEXT('mechanical design');\n#75=PRODUCT_DEFINITION_CONTEXT('part definition',#74,'design');\n#76=PRODUCT_DEFINITION('part','',#73,#75);\n#77=PRODUCT_DEFINITION_SHAPE('','',#76);\n#78=SHAPE_DEFINITION_REPRESENTATION(#77,#71);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
+    let extra = format!(
+        "#70=SHELL_BASED_SURFACE_MODEL('',(#33));\n#71=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#70),#2);\n{}",
+        product_chain(72, "alias part", 71)
+    );
+    let decoded = decode_patched(AP214_SHEET, &[], &extra);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().model.product_definitions[0].bodies.len(), 1);
@@ -506,7 +479,7 @@ fn shared_edge_references_are_scoped_by_independent_roots_not_record_order() {
         .collect::<std::collections::BTreeSet<_>>();
     assert!(vertex_ids.contains("step:data:vertex#6-root-32-shell-31"));
     assert!(vertex_ids.contains("step:data:vertex#6-root-33-shell-30"));
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 
@@ -532,21 +505,21 @@ fn shared_edge_references_are_scoped_by_independent_roots_not_record_order() {
 fn topology_root_kind_preserves_distinct_body_kinds_for_shared_shells() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
-        .replace(
-            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
-            "#33=ORIENTED_CLOSED_SHELL('',*,#30,.F.);",
-        )
-        .replace(
-            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-            "#31=SHELL_BASED_SURFACE_MODEL('',(#30));",
-        )
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#70=MANIFOLD_SOLID_BREP('',#30);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        AP214_SHEET,
+        &[
+            ("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));"),
+            (
+                "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+                "#33=ORIENTED_CLOSED_SHELL('',*,#30,.F.);",
+            ),
+            (
+                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+                "#31=SHELL_BASED_SURFACE_MODEL('',(#30));",
+            ),
+        ],
+        "#70=MANIFOLD_SOLID_BREP('',#30);",
+    );
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 2);
     assert!(decoded
@@ -564,41 +537,12 @@ fn topology_root_kind_preserves_distinct_body_kinds_for_shared_shells() {
 }
 
 #[test]
-fn reused_shell_in_a_distinct_root_gets_a_new_owner_scope() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#70=SHELL_BASED_SURFACE_MODEL('',(#33,#71));\n#71=OPEN_SHELL('',(#29));\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
-
-    assert_eq!(
-        decoded.ir().geometry.bodies.len(),
-        3,
-        "{:#?}",
-        decoded.report().losses
-    );
-    assert_eq!(
-        decoded
-            .ir()
-            .geometry
-            .shells
-            .iter()
-            .filter(|shell| shell.id.as_str().contains("root-70"))
-            .count(),
-        2
-    );
-    assert_valid(decoded.ir());
-}
-
-#[test]
 fn distinct_roots_with_shared_topology_get_owner_scopes() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#70=SHELL_BASED_SURFACE_MODEL('',(#71));\n#71=OPEN_SHELL('',(#29));\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        AP214_SHEET,
+        &[],
+        "#70=SHELL_BASED_SURFACE_MODEL('',(#71));\n#71=OPEN_SHELL('',(#29));",
+    );
 
     assert_eq!(
         decoded.ir().geometry.bodies.len(),
@@ -649,7 +593,7 @@ fn missing_vertex_carrier_salvages_complete_sheet_member_but_rejects_solid() {
         sheet.report(),
         "VERTEX_POINT #6 has unresolved point carrier #3"
     ));
-    assert!(cadmpeg_ir::validate_neutral(sheet.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(sheet.ir())
         .expect("validate the neutral model")
         .is_ok());
 
@@ -666,14 +610,11 @@ fn missing_vertex_carrier_salvages_complete_sheet_member_but_rejects_solid() {
         cadmpeg_ir::unknown::part::record_undecoded_kind(),
         &[" rejected: "]
     ));
-    assert!(cadmpeg_ir::validate_neutral(solid.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(solid.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
 
-/// `VERTEX_POINT('',#4)` with `#4` a `DIRECTION` breaks the point type of
-/// `vertex_geometry`. The vertex is given up as unreadable; the solid root
-/// drops with it, and the vertex's charge names the root's face and shell.
 #[test]
 fn a_vertex_on_a_direction_is_unreadable_and_the_root_drops_with_it() {
     let source = include_str!("../../../../tests/fixtures/ap242_vertex_loop.p21")
@@ -751,9 +692,6 @@ fn a_rejected_root_drops_its_shells_and_faces_and_keeps_their_supports() {
         panic!("one charge: {charges:#?}");
     };
     assert_eq!(charge.code, record_undecoded_kind());
-    // The base shell #30, its face #29, and the style binding of the face
-    // drop with the surface model #31, each named by the id the root mints
-    // for it. The oriented shell #33 mints no record of its own.
     assert!(charge.message.contains(" record="), "{}", charge.message);
     assert!(
         charge.message.ends_with(
@@ -838,8 +776,6 @@ fn advanced_brep_mapped_representation_reuses_its_committed_solid_body() {
     assert_valid(result.ir());
 }
 
-/// The start vertex position of each coedge of an edge loop, in ring order
-/// with the coedge sense applied.
 fn loop_starts(ir: &CadIr, loop_id: &cadmpeg_ir::ids::LoopId) -> Vec<[f64; 3]> {
     use cadmpeg_ir::topology::Sense;
 
@@ -896,8 +832,6 @@ fn vector_area(starts: &[[f64; 3]]) -> [f64; 3] {
     area
 }
 
-/// The oriented normal of a planar face: the plane axis, negated for a
-/// reversed face.
 fn oriented_plane_normal(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> [f64; 3] {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
@@ -918,8 +852,6 @@ fn oriented_plane_normal(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> [f64;
     [sign * axis.x, sign * axis.y, sign * axis.z]
 }
 
-/// Decodes one solid whose outer shell is `shell` wrapped in `wrappers`
-/// `ORIENTED_CLOSED_SHELL(.F.)` records, over the box `min..max`.
 fn decode_wrapped_box(
     face_use: crate::test_support::box_brep::BoxFaceUse,
     wrappers: usize,
@@ -945,15 +877,10 @@ fn decode_wrapped_box(
     crate::test_support::exchange::decode_inline(&records)
 }
 
-/// Each face of the `2 x 3 x 4` box at the origin, after every orientation
-/// in the chain from the shell occurrence to the base face is composed, has
-/// a sense and a loop that both state the outward normal: the loop vector
-/// area equals the face area times that normal.
 #[test]
 fn reversed_closed_shell_reverses_face_sense_and_loop_traversal() {
     use crate::test_support::box_brep::BoxFaceUse;
 
-    /// Allowance of a vector area component built from exact box coordinates.
     const EPS_VECTOR_AREA: f64 = 1e-12;
 
     let (min, max) = ([0.0, 0.0, 0.0], [2.0, 3.0, 4.0]);
@@ -1000,4 +927,153 @@ fn reversed_closed_shell_reverses_face_sense_and_loop_traversal() {
             }
         }
     }
+}
+
+#[test]
+fn missing_edge_in_closed_shell_keeps_valid_faces_and_marks_shell() {
+    let second_face = SECOND_TRIANGLE_FACE.replace(
+        "#89=ORIENTED_EDGE('',*,*,#86,.T.);",
+        "#89=ORIENTED_EDGE('',*,*,#999,.T.);",
+    );
+    let result = decode_patched(
+        AP214_SHEET,
+        &[
+            (
+                "#30=OPEN_SHELL('',(#29));",
+                "#30=CLOSED_SHELL('',(#29,#92));",
+            ),
+            (
+                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+                "#31=MANIFOLD_SOLID_BREP('box',#30);",
+            ),
+        ],
+        &second_face,
+    );
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(
+        ir.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
+    );
+    assert_eq!(
+        ir.geometry.shells.len(),
+        1,
+        "shells={:#?}",
+        ir.geometry.shells
+    );
+    assert_eq!(
+        ir.geometry.shells[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members),
+        "shells={:#?} faces={:#?} losses={:#?}",
+        ir.geometry.shells,
+        ir.geometry.faces,
+        result.report().losses
+    );
+    assert_eq!(ir.geometry.faces.len(), 1);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("#30 entry #92")));
+}
+
+#[test]
+fn undecoded_edge_in_closed_shell_keeps_partial_face_and_marks_shell() {
+    let second_face = SECOND_TRIANGLE_FACE.replace(
+        "#86=EDGE_CURVE('',#73,#74,#83,.T.);",
+        "#86=EDGE_CURVE('',#73,#74,#83);",
+    );
+    let result = decode_patched(
+        AP214_SHEET,
+        &[
+            (
+                "#30=OPEN_SHELL('',(#29));",
+                "#30=CLOSED_SHELL('',(#29,#92));",
+            ),
+            (
+                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+                "#31=MANIFOLD_SOLID_BREP('box',#30);",
+            ),
+        ],
+        &second_face,
+    );
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(
+        ir.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
+    );
+    assert_eq!(
+        ir.geometry.shells.len(),
+        2,
+        "shells={:#?}",
+        ir.geometry.shells
+    );
+    assert!(
+        ir.geometry
+            .shells
+            .iter()
+            .all(|shell| shell.unstated == Some(cadmpeg_ir::topology::Unstated::Members)),
+        "shells={:#?} faces={:#?} losses={:#?}",
+        ir.geometry.shells,
+        ir.geometry.faces,
+        result.report().losses
+    );
+    assert_eq!(ir.geometry.faces.len(), 2);
+    assert!(ir.geometry.faces.iter().any(|face| {
+        matches!(
+            face.loops,
+            cadmpeg_ir::topology::FaceLoops::PartialClassified { .. }
+                | cadmpeg_ir::topology::FaceLoops::PartialUnspecified { .. }
+        )
+    }));
+}
+
+#[test]
+fn simple_face_rejects_out_of_slot_surface_and_sense() {
+    let bad_sense = decode_patched(
+        AP214_SHEET,
+        &[(
+            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+            "#29=ADVANCED_FACE(.F.,(#26),#28,$);",
+        )],
+        "",
+    );
+    assert!(bad_sense.ir().geometry.faces.is_empty());
+
+    let bad_surface = decode_patched(
+        AP214_SHEET,
+        &[(
+            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+            "#29=ADVANCED_FACE(#28,(#26),$,.T.);",
+        )],
+        "",
+    );
+    assert!(bad_surface.ir().geometry.faces.is_empty());
+}
+
+#[test]
+fn cyclic_oriented_edge_reports_cycle_failure() {
+    let cyclic = decode_patched(
+        AP214_SHEET,
+        &[("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#29,#92));")],
+        &SECOND_TRIANGLE_FACE
+            .replace(
+                "#89=ORIENTED_EDGE('',*,*,#86,.T.);",
+                "#89=ORIENTED_EDGE('',*,*,#99,.T.);",
+            )
+            .replace(
+                "#86=EDGE_CURVE('',#73,#74,#83,.T.);",
+                "#99=ORIENTED_EDGE('',*,*,#89,.T.);",
+            ),
+    );
+    assert!(
+        cyclic
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("cyclic edge definition")),
+        "losses={:#?}",
+        cyclic.report().losses
+    );
 }

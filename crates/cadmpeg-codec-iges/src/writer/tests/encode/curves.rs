@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::write_at;
 use crate::test_support::decode;
 use crate::test_support::test_curves_and_surfaces::conic_arc_file;
+use crate::test_support::write_at;
 use crate::IgesVersion;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry;
@@ -33,8 +33,8 @@ fn encode_emits_the_typed_ellipse_form_for_v5_0() {
         round_trip.report().dialects().unwrap().primary().declared()["effective_version"],
         "5.0"
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -109,9 +109,6 @@ fn a_spline_under_a_scale_is_its_scaled_poles() {
     );
 }
 
-/// The Type 126 closed flag (PROP2) states whether the curve starts and ends
-/// at one point over the parameter range that the entity states, within the
-/// Global minimum resolution.
 #[test]
 fn the_type_126_closed_flag_follows_the_stated_parameter_range() {
     let circle = SolvedCurveGeometry::Circle(
@@ -140,7 +137,7 @@ fn the_type_126_closed_flag_follows_the_stated_parameter_range() {
         let mut entities = [crate::writer::encode_nurbs(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &circle,
-            cadmpeg_ir::units::FiniteVector::new(range).expect("a finite range"),
+            cadmpeg_ir::scalar::FiniteVector::new(range).expect("a finite range"),
             "circle",
         )
         .expect("the curve is written")];
@@ -178,8 +175,6 @@ fn spline_entity(body: &str, claims: Option<Vec<Point3>>) -> crate::writer::Enti
     }
 }
 
-/// A control point whose distance from the first is not finite leaves the
-/// control points without a plane, so `PROP1` is 0 with zero normal fields.
 #[test]
 fn control_points_beyond_the_finite_range_define_no_plane() {
     let mut entities = [spline_entity(
@@ -205,8 +200,6 @@ fn control_points_beyond_the_finite_range_define_no_plane() {
     );
 }
 
-/// The writer refuses a Type 126 body that does not hold each claim once, and
-/// any body that keeps a claim it did not state.
 #[test]
 fn an_unstated_spline_claim_is_refused() {
     let points = vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)];

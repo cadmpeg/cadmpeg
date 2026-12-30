@@ -94,9 +94,6 @@ fn unread_length_unit_reports_geometry_assumption() {
         .any(|loss| loss.code == crate::loss::CreoLossCode::GeometryLengthUnitAssumed.kind()));
 }
 
-/// Container with the TOC layout of [`build_toc_section_prt`] for several
-/// sections, so a compressed unit section sits beside an uncompressed
-/// `VisibGeom` section.
 fn build_toc_sections_prt(sections: &[(&str, &[u8], usize)]) -> Vec<u8> {
     let mut data = b"#UGC:2 P test\n#-END_OF_UGC_HEADER\n".to_vec();
     data.extend_from_slice(
@@ -122,8 +119,6 @@ fn build_toc_sections_prt(sections: &[(&str, &[u8], usize)]) -> Vec<u8> {
     data
 }
 
-/// A ten-scalar unit-system heap whose first scale is metres per unit and whose
-/// `string_xar` table names the length unit after `Offset`.
 fn unit_section(metres_per_unit: f64, name: &str) -> Vec<u8> {
     const TYPES: &[u8] = b"\xe0\x04type_har\0\xf8";
     const TABLE: &[u8] = b"\xe0\x02double_xar\0\xf8";

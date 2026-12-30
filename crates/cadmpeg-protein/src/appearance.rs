@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral projection of Protein texture assets and material property names.
 
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 
+use cadmpeg_core::collections::{insert_first, FirstStated};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, BumpMap, TextureAssetId, TextureMap2d, TextureRef};
@@ -20,8 +20,8 @@ use crate::DecodedRecord;
 pub struct AppearanceCatalog {
     /// One appearance for each record that is not a texture, in record order.
     pub appearances: Vec<Appearance>,
-    /// GUIDs that name more than one texture, sorted. No appearance refers to
-    /// one of them. Equal repeats of a texture are one texture.
+    /// GUIDs that name textures that differ, sorted. An appearance refers to the
+    /// first of them.
     pub ambiguous_textures: Vec<String>,
     /// GUIDs of the assets that state a transparency outside the unit
     /// interval. Their base colour keeps the alpha of its colour member.
@@ -29,6 +29,26 @@ pub struct AppearanceCatalog {
     /// Distances of textures whose unit has no length conversion. No
     /// appearance refers to these textures.
     pub untyped_distances: usize,
+    /// Texture GUIDs whose properties contribute to `untyped_distances`, in record order.
+    pub untyped_distance_textures: Vec<String>,
+    /// The connections of appearances that give no texture, counted by the
+    /// schema of the record that they name, or by `None` where no record
+    /// has the GUID.
+    pub unresolved_textures: BTreeMap<Option<String>, usize>,
+}
+
+impl AppearanceCatalog {
+    /// One message for each cause that keeps connections from giving a texture.
+    pub fn unresolved_texture_messages(&self) -> impl Iterator<Item = String> + '_ {
+        self.unresolved_textures.iter().map(|(schema, count)| match schema {
+            Some(schema) => format!(
+                "{count} Protein texture connection(s) name an asset of schema {schema}, which is not read as a texture, and were omitted"
+            ),
+            None => format!(
+                "{count} Protein texture connection(s) name no readable asset and were omitted"
+            ),
+        })
+    }
 }
 
 /// Turns the records of a Protein library into appearances and connects each
@@ -39,29 +59,26 @@ pub fn appearance_catalog<'r, K>(
     mut identity: impl FnMut(K, &DecodedRecord) -> Result<AppearanceId, CodecError>,
 ) -> Result<AppearanceCatalog, CodecError> {
     let mut catalog = AppearanceCatalog::default();
-    // An ambiguous GUID holds no texture.
-    let mut textures = HashMap::<&str, Option<TextureAsset>>::new();
+    let mut textures = HashMap::<&str, FirstStated<TextureAsset>>::new();
+    let mut schemas = HashMap::<&str, &str>::new();
     for (_, record) in records.clone() {
+        schemas.entry(&record.guid).or_insert(&record.schema);
         let texture = match texture_asset(record)? {
             TextureAssetResult::NotTexture => continue,
             TextureAssetResult::UnknownDistanceUnit { count } => {
                 catalog.untyped_distances += count;
+                catalog.untyped_distance_textures.push(record.guid.clone());
                 continue;
             }
             TextureAssetResult::Usable(texture) => *texture,
         };
-        match textures.entry(record.guid.as_str()) {
-            Entry::Vacant(entry) => {
-                entry.insert(Some(texture));
-            }
-            Entry::Occupied(mut entry) => {
-                if entry.get().as_ref().is_some_and(|known| *known != texture) {
-                    catalog.ambiguous_textures.push(record.guid.clone());
-                    entry.insert(None);
-                }
-            }
-        }
+        insert_first(&mut textures, record.guid.as_str(), texture);
     }
+    catalog.ambiguous_textures = textures
+        .iter()
+        .filter(|(_, texture)| texture.contested)
+        .map(|(guid, _)| (*guid).to_owned())
+        .collect();
     catalog.ambiguous_textures.sort_unstable();
     for (key, record) in records.filter(|(_, record)| !is_texture_schema(&record.schema)) {
         let id = identity(key, record)?;
@@ -71,9 +88,20 @@ pub fn appearance_catalog<'r, K>(
             if let Some(value) = property.value().and_then(PropertyValue::float_value) {
                 properties.insert(neutral_property_name(slot).to_owned(), value);
             }
+            // The connections of a physical material name its aspects.
+            if is_physical_schema(&record.schema) {
+                continue;
+            }
             for guid in property.connections() {
-                if let Some(Some(texture)) = textures.get(guid.as_str()) {
-                    connected.push(texture.to_ref(slot)?);
+                match textures.get(guid.as_str()) {
+                    Some(texture) => connected.push(texture.value.to_ref(slot)?),
+                    None if catalog.untyped_distance_textures.contains(guid) => {}
+                    None => {
+                        let schema = schemas
+                            .get(guid.as_str())
+                            .map(|schema| (*schema).to_owned());
+                        *catalog.unresolved_textures.entry(schema).or_default() += 1;
+                    }
                 }
             }
         }
@@ -83,10 +111,12 @@ pub fn appearance_catalog<'r, K>(
                 .then_with(|| left.asset_guid.cmp(&right.asset_guid))
         });
         let mut base_color = base_color_property(record).and_then(|id| color(record, id));
-        match opacity(record) {
+        match transparency(record) {
             Ok(None) => {}
-            Ok(Some(opacity)) => {
-                base_color = base_color.and_then(|color| color.with_alpha(opacity));
+            Ok(Some(transparency)) => {
+                base_color = base_color
+                    .and_then(|color| color.with_alpha(transparency))
+                    .map(Color::invert_alpha);
             }
             Err(InvalidTransparency) if base_color.is_some() => {
                 catalog.invalid_transparencies.push(record.guid.clone());
@@ -98,13 +128,11 @@ pub fn appearance_catalog<'r, K>(
             asset_guid: Some(record.guid.clone()),
             library_id: library_id(&record.asset_lib_id),
             visual_guid: (!is_physical_schema(&record.schema)).then(|| record.guid.clone()),
-            physical_token: None,
             schema: Some(record.schema.clone()),
-            category: None,
             base_color,
             properties: cadmpeg_core::text::named_entries(&id, properties)?,
             textures: connected,
-            id,
+            ..Appearance::new(id)
         });
     }
     Ok(catalog)
@@ -136,8 +164,6 @@ pub fn base_color_property(record: &DecodedRecord) -> Option<&'static str> {
         "PrismMetalSchema" => "metal_f0",
         "PrismOpaqueSchema" => "opaque_albedo",
         "PrismTransparentSchema" => "transparent_color",
-        // `PrismCommonSchema` supplies the common fallback used by derived
-        // families that do not define one primary constant-colour member.
         _ if record.properties.contains_key("surface_albedo") => "surface_albedo",
         _ => return None,
     })
@@ -154,11 +180,9 @@ fn color(record: &DecodedRecord, id: &str) -> Option<Color> {
     Color::new(r.get(), g.get(), b.get(), a.get())
 }
 
-/// A transparency that is not a scalar in the unit interval.
 struct InvalidTransparency;
 
-/// The opacity that a generic asset states beside its colour.
-fn opacity(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparency> {
+fn transparency(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparency> {
     if record.schema != "GenericSchema" {
         return Ok(None);
     }
@@ -170,11 +194,10 @@ fn opacity(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparency> {
         .and_then(PropertyValue::float_value)
         .map(FiniteReal::get)
         .filter(|transparency| (0.0..=1.0).contains(transparency))
-        .map(|transparency| Some(1.0 - transparency))
+        .map(Some)
         .ok_or(InvalidTransparency)
 }
 
-/// A decoded texture awaiting its appearance-property slot.
 #[derive(PartialEq)]
 struct TextureAsset {
     asset_guid: String,
@@ -186,7 +209,6 @@ struct TextureAsset {
 }
 
 impl TextureAsset {
-    /// Bind this texture to an appearance property.
     fn to_ref(&self, slot: &str) -> Result<TextureRef, CodecError> {
         let asset_guid = NonBlankString::new(self.asset_guid.clone()).ok_or_else(|| {
             CodecError::malformed(format_args!(
@@ -195,13 +217,15 @@ impl TextureAsset {
             ))
         })?;
         Ok(TextureRef {
-            asset_guid: TextureAssetId::Guid(asset_guid),
-            slot: slot.to_owned(),
-            schema: self.schema.clone(),
             paths: self.paths.clone(),
             urn: self.urn.clone(),
-            mapping: self.mapping.clone(),
             bump: self.bump.clone(),
+            ..TextureRef::new(
+                TextureAssetId::Guid(asset_guid),
+                slot.to_owned(),
+                self.schema.clone(),
+                self.mapping.clone(),
+            )
         })
     }
 }
@@ -233,21 +257,12 @@ pub fn mark_mappings_inferred(
     Ok(())
 }
 
-/// Result of projecting one record as a texture asset.
 enum TextureAssetResult {
-    /// The record describes another asset type.
     NotTexture,
-    /// Every stated distance has a length unit.
     Usable(Box<TextureAsset>),
-    /// The source states distance units with no length conversion.
-    UnknownDistanceUnit {
-        /// Number of stated distance properties with unknown units.
-        count: usize,
-    },
+    UnknownDistanceUnit { count: usize },
 }
 
-/// Project a bitmap or bump asset without constructing a scale from an unknown unit.
-/// A stated float or distance that is not finite refuses the asset.
 fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecError> {
     if !is_texture_schema(&record.schema) {
         return Ok(TextureAssetResult::NotTexture);
@@ -311,7 +326,6 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
         v_offset: finite_float_property(record, "VOffset"),
         u_scale: finite_float_property(record, "UScale"),
         v_scale: finite_float_property(record, "VScale"),
-        // A finite angle in degrees is finite in radians: the factor is below one.
         rotation: finite_float_property(record, "WAngle")
             .map(|degrees| {
                 Angle::new(degrees.get().to_radians()).ok_or_else(|| {
@@ -328,7 +342,7 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
         real_world_offset_y: distances[1],
         real_world_scale_x: distances[2],
         real_world_scale_y: distances[3],
-        coordinates: None,
+        ..TextureMap2d::new()
     };
     let bump = if record.schema == "BumpMapSchema" {
         Some(BumpMap {
@@ -336,6 +350,7 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
             depth: distances[4],
             normal_scale: property_with_suffix(record, "bumpmap_NormalScale")
                 .and_then(PropertyValue::float_value),
+            ..BumpMap::new()
         })
     } else {
         None
@@ -360,7 +375,6 @@ fn property_with_suffix<'a>(record: &'a DecodedRecord, suffix: &str) -> Option<&
         .and_then(|(_, property)| property.value())
 }
 
-/// Map Protein property names to the neutral material vocabulary.
 fn neutral_property_name(id: &str) -> &str {
     match id {
         "generic_reflectivity_at_0deg" => "reflectivity_at_0deg",
@@ -385,7 +399,6 @@ fn integer_property(record: &DecodedRecord, suffix: &str) -> Option<u32> {
     }
 }
 
-/// The float property the record states under `suffix`, admitted finite.
 fn finite_float_property(record: &DecodedRecord, suffix: &str) -> Option<FiniteReal> {
     property_with_suffix(record, suffix).and_then(PropertyValue::float_value)
 }

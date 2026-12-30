@@ -1,41 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface construction branch framing domains.
 
-use super::branch_items::BranchItems;
+use super::branch_items::{read_branch_frame, BranchItems};
 use super::discriminators::SurfaceBranchMode;
 use super::operation_record::OperationPayload;
-use super::reference_index::PayloadIndexToken;
+use super::reference_index::{token_offsets, PayloadIndexToken};
 use cadmpeg_core::decode::u64_from_index;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
 #[repr(u8)]
+#[wire(repr = u8, error = "surface family must be 0x14 or 0x50")]
 pub(crate) enum SurfaceFamily {
     Form14 = 0x14,
     Form50 = 0x50,
-}
-
-impl From<SurfaceFamily> for u8 {
-    fn from(value: SurfaceFamily) -> Self {
-        match value {
-            SurfaceFamily::Form14 => 0x14,
-            SurfaceFamily::Form50 => 0x50,
-        }
-    }
-}
-
-impl TryFrom<u8> for SurfaceFamily {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x14 => Ok(Self::Form14),
-            0x50 => Ok(Self::Form50),
-            _ => Err("surface family must be 0x14 or 0x50"),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -66,7 +46,6 @@ impl<'de> Deserialize<'de> for SurfaceSuffix {
     }
 }
 
-/// One branch whose reference positions follow from its frame and token widths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceBranch<B> {
     offset: u64,
@@ -126,21 +105,14 @@ impl<B> SurfaceBranch<B> {
     }
 
     pub(crate) fn member_offsets(&self) -> impl Iterator<Item = u64> + '_ {
-        let mut at = self.offset + 3;
-        self.members.as_slice().iter().map(move |(token, _)| {
-            let offset = at;
-            at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-            offset
+        token_offsets(self.members.as_slice(), self.offset + 3, |(token, _)| {
+            token.raw().len()
         })
     }
 
     fn terminal_relative_offset(&self) -> u64 {
-        let token_bytes = self
-            .members
-            .as_slice()
-            .iter()
-            .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum::<u64>();
+        let token_bytes =
+            super::branch_items::byte_len_sum(self.members.as_slice(), |(t, _)| t.raw().len());
         let state_bytes = if self.witnessed {
             u64::from(self.members.declared_count()) + 5
         } else {
@@ -167,13 +139,10 @@ impl SurfaceBranch<()> {
         file_base: u64,
         mut target: impl FnMut(PayloadIndexToken) -> B,
     ) -> Option<SurfaceBranch<B>> {
-        let offset = self.offset.checked_add(file_base)?;
-        let members = self
-            .members
-            .map_indexed(|_, (token, ())| (token, target(token)));
+        let members = self.members.resolve_tokens(&mut target);
         let terminal = (self.terminal.0, target(self.terminal.0));
         SurfaceBranch::new(
-            offset,
+            self.offset.checked_add(file_base)?,
             self.mode,
             self.witnessed,
             members,
@@ -184,7 +153,6 @@ impl SurfaceBranch<()> {
     }
 }
 
-/// A uniquely framed group containing the declared 1 through 255 branches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceFeaturePayloadBranches {
     pub(crate) family: SurfaceFamily,
@@ -198,7 +166,6 @@ impl SurfaceFeaturePayloadBranches {
     }
 }
 
-/// One branch group framed at a payload offset, before its suffix.
 struct BranchGroupFrame {
     mode: SurfaceBranchMode,
     witnessed: bool,
@@ -208,64 +175,24 @@ struct BranchGroupFrame {
 }
 
 fn branch_group_frame(payload: &[u8], at: usize) -> Option<BranchGroupFrame> {
-    let mode = payload
-        .get(at)
-        .copied()
-        .and_then(|value| SurfaceBranchMode::try_from(value).ok())?;
-    if payload.get(at + 1) != Some(&0x01) {
-        return None;
-    }
-    let declared_count @ 2.. = payload.get(at + 2).copied()? else {
-        return None;
-    };
-    let mut cursor = at + 3;
-    let mut members = Vec::new();
-    for _ in 1..declared_count {
-        let token = payload.get(cursor..).and_then(PayloadIndexToken::read)?;
-        cursor += token.raw().len();
-        members.push((token, ()));
-    }
-    let members = BranchItems::new(members).ok()?;
-    let witnessed = payload.get(cursor..cursor + 2) == Some(&[0x01, declared_count]);
-    if witnessed {
-        cursor += 2;
-    }
-    let zero_count = if witnessed {
-        usize::from(declared_count) + 3
-    } else {
-        5
-    };
-    if !payload
-        .get(cursor..cursor + zero_count)?
-        .iter()
-        .all(|&byte| byte == 0)
-    {
-        return None;
-    }
-    cursor += zero_count;
-    if payload.get(cursor..cursor + 3) != Some(&[0xff, 0x01, 0x02]) {
-        return None;
-    }
-    cursor += 3;
-    let terminal = payload.get(cursor..).and_then(PayloadIndexToken::read)?;
-    cursor += terminal.raw().len();
-    if payload.get(cursor) != Some(&0x00) {
-        return None;
-    }
+    let frame = read_branch_frame(payload, at, |bytes, cursor, declared_count| {
+        let (witnessed, lane, end) = super::branch_items::read_state_lane(bytes, cursor)?;
+        if witnessed.is_some_and(|count| count != declared_count)
+            || !lane.iter().all(|&byte| byte == 0)
+        {
+            return None;
+        }
+        Some((witnessed.is_some(), end))
+    })?;
     Some(BranchGroupFrame {
-        mode,
-        witnessed,
-        members,
-        terminal,
-        end: cursor + 1,
+        mode: SurfaceBranchMode::try_from(frame.mode).ok()?,
+        witnessed: frame.lane,
+        members: frame.members.map_indexed(|_, token| (token, ())),
+        terminal: frame.terminal,
+        end: frame.end,
     })
 }
 
-/// Search for complete branch paths, memoised on `(offset, remaining groups)`.
-///
-/// Distinct suffix lengths can frame overlapping groups that rejoin, so the
-/// path tree can grow exponentially while the distinct search states stay
-/// bounded by the payload length times the declared group count.
 struct BranchPathSearch<'a> {
     payload: &'a [u8],
     terminator: &'a [u8],
@@ -294,7 +221,6 @@ impl<'a> BranchPathSearch<'a> {
         self.payload.get(at..at + self.terminator.len()) == Some(self.terminator)
     }
 
-    /// Number of complete paths of `remaining` groups from `at`, capped at two.
     fn path_count(&mut self, at: usize, remaining: u8) -> u8 {
         if let Some(&count) = self.path_counts.get(&(at, remaining)) {
             return count;
@@ -330,7 +256,6 @@ impl<'a> BranchPathSearch<'a> {
         count
     }
 
-    /// Rebuild the single path that [`Self::path_count`] counted from `at`.
     fn unique_path(
         &self,
         payload_offset: usize,
@@ -370,8 +295,6 @@ impl<'a> BranchPathSearch<'a> {
     }
 }
 
-/// Decode the unique exactly framed counted branch group in a bounded `SKIN`
-/// or `Studio Surface` payload.
 pub(crate) fn surface_feature_payload_branches(
     record: OperationPayload<'_>,
 ) -> Option<SurfaceFeaturePayloadBranches> {
@@ -385,53 +308,42 @@ pub(crate) fn surface_feature_payload_branches(
         _ => return None,
     };
     let mut search = BranchPathSearch::new(record.payload(), terminator);
-    let mut candidate = None;
-    for start in record
-        .payload()
-        .len()
-        .checked_sub(6)
-        .into_iter()
-        .flat_map(|last| 0..last)
-    {
-        if record.payload().get(start..start + 2) != Some(&[0xa0, 0x5a]) {
-            continue;
-        }
-        let Some(family) = record
+    super::unique_candidate(
+        record
             .payload()
-            .get(start + 2)
-            .copied()
-            .and_then(|byte| SurfaceFamily::try_from(byte).ok())
-        else {
-            continue;
-        };
-        let Some(header_code) = record.payload().get(start + 3).copied() else {
-            continue;
-        };
-        if record.payload().get(start + 4) != Some(&0x01) {
-            continue;
-        }
-        let Some(declared_group_count @ 1..) = record.payload().get(start + 5).copied() else {
-            continue;
-        };
-        if search.path_count(start + 6, declared_group_count) != 1 {
-            continue;
-        }
-        let Some(branches) =
-            search.unique_path(record.payload_offset(), start + 6, declared_group_count)
-        else {
-            continue;
-        };
-        let group = SurfaceFeaturePayloadBranches {
-            family,
-            header_code,
-            branches,
-        };
-        if candidate.is_some() {
-            return None;
-        }
-        candidate = Some(group);
-    }
-    candidate
+            .len()
+            .checked_sub(6)
+            .into_iter()
+            .flat_map(|last| 0..last)
+            .filter_map(|start| {
+                if record.payload().get(start..start + 2) != Some(&[0xa0, 0x5a]) {
+                    return None;
+                }
+                let family = record
+                    .payload()
+                    .get(start + 2)
+                    .copied()
+                    .and_then(|byte| SurfaceFamily::try_from(byte).ok())?;
+                let header_code = record.payload().get(start + 3).copied()?;
+                if record.payload().get(start + 4) != Some(&0x01) {
+                    return None;
+                }
+                let Some(declared_group_count @ 1..) = record.payload().get(start + 5).copied()
+                else {
+                    return None;
+                };
+                if search.path_count(start + 6, declared_group_count) != 1 {
+                    return None;
+                }
+                let branches =
+                    search.unique_path(record.payload_offset(), start + 6, declared_group_count)?;
+                Some(SurfaceFeaturePayloadBranches {
+                    family,
+                    header_code,
+                    branches,
+                })
+            }),
+    )
 }
 
 #[cfg(test)]
@@ -445,17 +357,12 @@ mod tests {
         0x00, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00, 0xff, 0xff, 0x01,
     ];
 
-    /// A root group, then `levels` pairs of groups at suffix lengths 1 and 5
-    /// that frame the same tail, so the path tree doubles at every level.
     fn rejoining_branch_payload(levels: u8, terminated: bool) -> Vec<u8> {
         let mut payload = vec![0xa0, 0x5a, 0x14, 0x13, 0x01, levels + 1];
         payload.extend([0x40, 0x01, 0x02, 0xf0, 0x10, 0, 0, 0, 0, 0]);
         payload.extend([0xff, 0x01, 0x02, 0xf0, 0x20, 0x00]);
         for _ in 0..levels {
-            // Suffix byte, then the first group: mode, 0x01, 242 members.
             payload.extend([0x00, 0x40, 0x01, 0xf2]);
-            // Its first token `f1 40 01` also opens the second group, whose
-            // count byte 0xf0 is the first byte of the token after it.
             payload.extend([0xf1, 0x40, 0x01, 0xf0, 0xf1, 0xf0, 0x11]);
             for value in 0..238_u8 {
                 payload.extend([0xf0, value]);

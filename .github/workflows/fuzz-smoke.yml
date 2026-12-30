@@ -22,11 +22,23 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
-  # Compile-only check that the fuzz targets still build on the Rust
-  # nightly toolchain. Non-blocking for regular development.
+  # Build every fuzz target on the Rust nightly toolchain and run it for a
+  # minute. Non-blocking for regular development.
+  #
+  # The targets are split into parts because one job cannot hold them: the
+  # shared crates alone compile for 2.5 to 3.5 hours, and GitHub ends a job
+  # after 6. To add a part, extend `part`, `PARTS` and the list in the cache job.
   fuzz-smoke:
-    name: fuzz target smoke build (rust nightly)
+    name: fuzz target smoke build (rust nightly, part ${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    env:
+      PART: ${{ matrix.part }}
+      PARTS: 3
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -42,8 +54,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: crates/cadmpeg-fuzz/corpus
-          key: fuzz-corpus-${{ github.run_id }}
+          key: fuzz-corpus-${{ matrix.part }}-${{ github.run_id }}
           restore-keys: |
+            fuzz-corpus-${{ matrix.part }}-
             fuzz-corpus-
 
       - name: Install cargo-fuzz
@@ -92,9 +105,14 @@ jobs:
           python3 scripts/check-fuzz-seeds.py
           rm -rf crates/cadmpeg-fuzz/target/debug
 
+      # The workspace denies warnings, and the unpinned nightly adds lints and
+      # deprecations that the pinned toolchain does not know. Cap them at
+      # warnings here, so that a new nightly cannot stop every target.
+      # cargo-fuzz appends this variable to its own flags.
       - name: Build and run each fuzz target briefly
         env:
           CARGO_BUILD_JOBS: "1"
+          RUSTFLAGS: "--cap-lints=warn"
         run: |
           set -euo pipefail
           # cargo-fuzz lists every [[bin]], including seed generators under
@@ -112,13 +130,25 @@ jobs:
           # cargo-fuzz default of 1. Both `build` and `run` must pass the same
           # value so `run` reuses the binary just built.
           failed=0
+          failed_targets=()
+          ran=0
           for t in $(cargo +nightly fuzz list --fuzz-dir crates/cadmpeg-fuzz); do
             if [ ! -f "crates/cadmpeg-fuzz/fuzz_targets/${t}.rs" ]; then
               continue
             fi
-            seed_dir="crates/cadmpeg-fuzz/seeds/$t"
             corpus_dir="crates/cadmpeg-fuzz/corpus/$t"
-            mkdir -p "$corpus_dir"
+            # The name alone decides the part, so a new target does not move
+            # the others away from their cached corpus. Drop the corpus of the
+            # other parts, which a restore from another part's cache brings in.
+            hash=$(printf '%s' "$t" | cksum | cut -d' ' -f1)
+            if [ "$((hash % PARTS))" -ne "$PART" ]; then
+              rm -rf "$corpus_dir"
+              continue
+            fi
+            ran=$((ran + 1))
+            seed_dir="crates/cadmpeg-fuzz/seeds/$t"
+            artifact_dir="crates/cadmpeg-fuzz/artifacts/$t"
+            mkdir -p "$corpus_dir" "$artifact_dir"
             extra=()
             dict="crates/cadmpeg-fuzz/dictionaries/${t}.dict"
             if [ ! -f "$dict" ]; then
@@ -137,19 +167,31 @@ jobs:
             if ! cargo +nightly fuzz build "$t" --fuzz-dir crates/cadmpeg-fuzz --codegen-units 16; then
               echo "fuzz target $t failed to build" >&2
               failed=1
+              failed_targets+=("$t (build)")
             elif ! cargo +nightly fuzz run "$t" "${run_dirs[@]}" --fuzz-dir crates/cadmpeg-fuzz --codegen-units 16 -- \
-              -max_total_time=60 -rss_limit_mb=2048 "${extra[@]}"; then
+              -max_total_time=60 -rss_limit_mb=2048 -artifact_prefix="${artifact_dir}/" "${extra[@]}"; then
               echo "fuzz target $t failed" >&2
               failed=1
+              failed_targets+=("$t (run)")
             fi
             bin="crates/cadmpeg-fuzz/target/x86_64-unknown-linux-gnu/release/$t"
             if [ -e "$bin" ]; then
               find crates/cadmpeg-fuzz/target/x86_64-unknown-linux-gnu/release -samefile "$bin" -delete
             fi
           done
+          echo "fuzz smoke ran ${ran} target(s)"
+          if [ "${#failed_targets[@]}" -gt 0 ]; then
+            echo "failing fuzz targets:"
+            printf '  %s\n' "${failed_targets[@]}"
+            if [ -d crates/cadmpeg-fuzz/artifacts ]; then
+              echo "crash artifacts:"
+              find crates/cadmpeg-fuzz/artifacts -type f | sort
+            fi
+          fi
           exit "$failed"
 
       - name: Save fuzz corpus
+        id: corpus-check
         if: always()
         run: |
           set -euo pipefail
@@ -160,21 +202,47 @@ jobs:
             echo "corpus exceeds 1 GiB; not caching"
             rm -rf crates/cadmpeg-fuzz/corpus
             mkdir -p crates/cadmpeg-fuzz/corpus
+            echo "should_save=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$(find crates/cadmpeg-fuzz/corpus -type f -print -quit)" ]; then
+            echo "corpus is empty; not caching"
+            echo "should_save=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_save=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Persist fuzz corpus
-        if: always()
+        if: always() && steps.corpus-check.outputs.should_save == 'true'
         uses: actions/cache/save@v6
         with:
           path: crates/cadmpeg-fuzz/corpus
-          key: fuzz-corpus-${{ github.run_id }}
+          key: fuzz-corpus-${{ matrix.part }}-${{ github.run_id }}
 
       - name: Upload crash artifacts
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: fuzz-artifacts
+          name: fuzz-artifacts-${{ matrix.part }}
           path: crates/cadmpeg-fuzz/artifacts/
+          if-no-files-found: ignore
+
+  prune-fuzz-corpus:
+    needs: [fuzz-smoke]
+    if: ${{ always() }}
+    name: delete older fuzz corpus caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete older fuzz corpus caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for part in 0 1 2; do
+            gh cache list --ref "$GITHUB_REF" --key "fuzz-corpus-${part}-" --sort created_at --order desc \
+              --limit 100 --json id --jq '.[2:][].id' | xargs -r -n1 gh cache delete
+          done
 
   schedule-alert:
     needs: [fuzz-smoke]

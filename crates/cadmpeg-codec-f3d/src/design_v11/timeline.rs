@@ -6,8 +6,10 @@
 //! record, else of the scope that the stream's authored order places at the
 //! item's position: an object's owned `Base Feature` scope takes the object's
 //! position, and a `JointOrigin` scope takes the position of the `Assemble`
-//! envelope bound to it. A reverse-normal linked scope that is no item is a
-//! member of its own before the item that follows it. An item with no such
+//! envelope bound to it. A linked scope that is no item and that repeats the
+//! operation of an item in another component is a member of its own before the
+//! item that follows it, with the name, the suppression and the rolled-back
+//! flag of the item that links it. An item with no such
 //! scope is a feature of the family its record type establishes, or a native
 //! feature named by that type. A timeline group item is no feature: each
 //! group is a folder over the run of its member items.
@@ -32,31 +34,23 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::operation::{self, Family};
-use crate::design::feature_project::scope_order::timeline_item_ordinals;
-use crate::design::features::Feature as Stored;
-use crate::ids::{document_prefix, native_stream};
+use crate::design::decode::operands::work_constructions::{stream_registrations, Registrations};
+use crate::design::feature_project::scope_order::{timeline_item_ordinals, TimelineRun};
+use crate::design::features::{tail_suppression, Feature as Stored};
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
-};
-use crate::records::feature::timeline_group::DesignTimelineGroup;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentType};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
 
-/// The containers and features of one document's timelines.
 #[derive(Default)]
 pub(super) struct Projected {
-    /// One ordered timeline per timeline record that lists an item, in
-    /// stream and `MetaStream` order.
     pub(super) containers: Vec<Container>,
-    /// The features of the items, in member order.
     pub(super) features: Vec<Feature>,
-    /// The stream and scope record of the item of each feature.
     pub(super) items: BTreeMap<FeatureId, (String, u64)>,
 }
 
 impl Projected {
-    /// Keep the authored order and the built prefix of the delivered joints.
-    /// Returns whether this removed any modeling features.
     pub(super) fn retain_assembly(&mut self) -> bool {
         let count = self.features.len();
         self.features.retain(|feature| {
@@ -86,8 +80,8 @@ impl Projected {
                                 .map_or(Rollback::End, Rollback::Before),
                         );
                     }
+                    (*folders, _) = Folder::keep_members(folders.iter(), members.iter().map(keep));
                     members.retain(keep);
-                    folders.clear();
                 }
                 Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
                     members.retain(keep);
@@ -120,23 +114,31 @@ impl Projected {
     }
 }
 
-/// The timeline containers and item features of every document of the
-/// decode, keyed by the document's identity prefix (empty for the root
-/// document, the definition key and `@` for a referenced design). A timeline
-/// whose rollback marker the flags leave open charges a loss to `losses`.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ItemRecords<'a> {
+    pub(super) types: &'a [SegmentType],
+    pub(super) removals: Option<&'a super::removed_occurrences::Options>,
+}
+
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     stored: &[Stored<'_>],
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
-    types: &[SegmentType],
+    item_records: ItemRecords<'_>,
     groups: &[DesignTimelineGroup],
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<String, Projected>, CodecError> {
-    let mut streams = BTreeMap::<&str, Vec<&DesignFeatureTimeline>>::new();
+    let mut streams = BTreeMap::<(bool, &str), Vec<&DesignFeatureTimeline>>::new();
     for timeline in timelines {
         if let Some(stream) = native_stream(timeline.id()) {
-            streams.entry(stream).or_default().push(timeline);
+            streams
+                .entry((
+                    cadmpeg_f3d_native::ids::is_flat_pattern_stream(stream),
+                    stream,
+                ))
+                .or_default()
+                .push(timeline);
         }
     }
     let mut scopes_of = HashMap::<&str, Vec<&DesignParameterScope>>::new();
@@ -161,9 +163,9 @@ pub(super) fn project(
         groups.sort_by_key(|group| group.record_index);
     }
     let mut documents = BTreeMap::<String, Projected>::new();
-    for (stream, mut records) in streams {
+    for ((_, stream), mut records) in streams {
         records.sort_by_key(|timeline| timeline.source_ordinal);
-        let item_types = ItemTypes::new(types, stream);
+        let item_types = ItemTypes::new(item_records.types, stream);
         let stream_groups = groups_of.get(stream).map_or(&[][..], Vec::as_slice);
         let run = records
             .iter()
@@ -184,7 +186,9 @@ pub(super) fn project(
                 .or_default();
             let mut members = Vec::with_capacity(items.len());
             let mut rolled_back = Vec::with_capacity(items.len());
-            let mut positions = HashMap::<u64, usize>::new();
+            let mut positions = HashMap::<u64, (usize, usize)>::new();
+            let mut states = HashMap::<u64, (Option<Dimension<bool>>, Option<bool>)>::new();
+            let mut before = None;
             let entries = order.entries(&items.iter().map(|item| item.value).collect::<Vec<_>>());
             for entry in entries {
                 ctx.charge_entities(1, "project F3D v11 timeline item")?;
@@ -205,13 +209,20 @@ pub(super) fn project(
                     },
                     Entry::Item(record) => match order.feature(record) {
                         Some(stored) => resolved_item(stored),
-                        None => {
-                            unprojected_item(stream, timeline, record, &item_types, scope, losses)
-                        }
+                        None => unprojected_item(
+                            stream,
+                            timeline,
+                            record,
+                            &item_types,
+                            scope,
+                            item_records.removals,
+                            losses,
+                        ),
                     },
                 };
                 if let Some(tail) = tail {
-                    losses.extend(tail.assumption_notes(
+                    losses.extend(crate::design::features::tail_flag_assumption_notes(
+                        tail,
                         &format!("feature {}", feature.id),
                         scope.is_some_and(DesignParameterScope::commits_no_history_state),
                     ));
@@ -221,15 +232,29 @@ pub(super) fn project(
                         feature.suppressed = Some(Dimension::Literal(suppressed));
                     }
                 }
-                rolled_back.push(
-                    scope
-                        .and_then(|scope| scope.tail_flags)
-                        .or_else(|| tail.copied())
-                        .map(|flags| flags.rolled_back),
-                );
-                if let Entry::Item(record) = entry {
-                    positions.insert(record, members.len());
+                let mut after_marker = scope
+                    .and_then(|scope| scope.tail_flags)
+                    .or_else(|| tail.copied())
+                    .map(|flags| flags.rolled_back);
+                match entry {
+                    Entry::Item(record) => {
+                        positions.insert(record, (members.len(), members.len()));
+                        states.insert(record, (feature.suppressed.clone(), after_marker));
+                        before = Some(record);
+                    }
+                    Entry::Follower(record) => {
+                        if let Some((suppressed, rolled)) =
+                            order.leaders.get(&record).and_then(|item| states.get(item))
+                        {
+                            feature.suppressed.clone_from(suppressed);
+                            after_marker = *rolled;
+                        }
+                        if let Some((_, last)) = before.and_then(|item| positions.get_mut(&item)) {
+                            *last = members.len();
+                        }
+                    }
                 }
+                rolled_back.push(after_marker);
                 members.push(Member::Feature(feature.id.clone()));
                 let tail_key = stored.map_or_else(
                     || (stream.to_owned(), record),
@@ -262,15 +287,6 @@ pub(super) fn project(
     Ok(documents)
 }
 
-/// The rollback marker of the timeline `id` from the rolled-back flag of each
-/// of its `members` (`None` where the flags are unread): before the first
-/// rolled-back item after the last built item, else after the last item. The
-/// marker is one position, so an unread item that a read built item follows
-/// stands before it, and an unread item after that first rolled-back item
-/// stands after it. A loss names a marker the flags leave open: a built item
-/// after a rolled-back item, an unread item after the last read built item of
-/// a timeline that no rolled-back item ends, or an unread item directly before
-/// the first rolled-back item.
 fn rollback(
     id: &ContainerId,
     members: &[Member],
@@ -318,16 +334,10 @@ fn rollback(
         .map_or(Rollback::End, Rollback::Before)
 }
 
-/// The folders of the timeline `id` whose member of each item record is at
-/// `positions`: one per group of `groups` whose members are items of this
-/// timeline, outermost first. A group whose members are not one run of the
-/// timeline, or whose run crosses the run of another group, charges a loss
-/// and has no folder. A group that no item of the timeline (`listed`) names
-/// charges the nesting assumption.
 fn folders(
     id: &ContainerId,
     groups: &[&DesignTimelineGroup],
-    positions: &HashMap<u64, usize>,
+    positions: &HashMap<u64, (usize, usize)>,
     listed: &HashSet<u64>,
     losses: &mut Vec<LossNote>,
 ) -> Vec<Folder> {
@@ -338,14 +348,21 @@ fn folders(
             .iter()
             .filter_map(|member| positions.get(&u64::from(*member)).copied())
             .collect::<Vec<_>>();
-        let (Some(&first), Some(&last)) = (placed.iter().min(), placed.iter().max()) else {
+        let (Some(first), Some(last)) = (
+            placed.iter().map(|(first, _)| *first).min(),
+            placed.iter().map(|(_, last)| *last).max(),
+        ) else {
             continue;
         };
+        let held = placed
+            .iter()
+            .map(|(first, last)| last - first + 1)
+            .sum::<usize>();
         let (Ok(first), Ok(last)) = (u32::try_from(first), u32::try_from(last)) else {
             continue;
         };
         if placed.len() != group.members.len()
-            || usize::try_from(last - first).ok() != Some(placed.len() - 1)
+            || usize::try_from(last - first).ok() != Some(held - 1)
         {
             losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
                 "timeline {id}: the members of group {} are no run of its items; they stand in no folder",
@@ -361,15 +378,15 @@ fn folders(
         }
         let name = (!group.label.trim().is_empty() && !group.label.chars().any(char::is_control))
             .then(|| group.label.clone());
-        runs.push(Folder { name, first, last });
+        runs.push(Folder {
+            name,
+            ..Folder::new(first, last)
+        });
     }
     runs.sort_by_key(|folder| (folder.first, std::cmp::Reverse(folder.last)));
     let mut folders = Vec::<Folder>::with_capacity(runs.len());
     for folder in runs {
-        if folders
-            .iter()
-            .any(|kept| kept.last >= folder.first && kept.last < folder.last)
-        {
+        if folders.iter().any(|kept| kept.crosses(&folder)) {
             losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
                 "timeline {id}: the group run {}..={} crosses another group run; it stands in no folder",
                 folder.first, folder.last
@@ -381,8 +398,6 @@ fn folders(
     folders
 }
 
-/// One entry of a timeline's member run: an item, or a reverse-normal linked
-/// scope that is no item, which stands before the item that follows it.
 enum Entry {
     Item(u64),
     Follower(u64),
@@ -396,28 +411,25 @@ impl Entry {
     }
 }
 
-/// The scopes of one Design stream, their features, and the authored positions
-/// of the stream's timeline items and the linked scopes that follow them.
 struct StreamOrder<'a> {
     scopes: HashMap<u64, &'a DesignParameterScope>,
-    /// The feature of each scope record.
     features: HashMap<u64, &'a Stored<'a>>,
-    /// The position of each item or follower record.
     records: HashMap<u64, u64>,
-    /// The features placed at each position, in record order.
+    leaders: HashMap<u64, u64>,
     placed: HashMap<u64, Vec<&'a Stored<'a>>>,
 }
 
 impl<'a> StreamOrder<'a> {
-    /// The order of a stream that holds `stored` and `scopes` and whose
-    /// timeline items are `run`.
     fn new(stored: &[&'a Stored<'a>], scopes: &[&'a DesignParameterScope], run: &[u64]) -> Self {
         let by_record = scopes
             .iter()
             .map(|scope| (scope.record_index, *scope))
             .collect::<HashMap<_, _>>();
-        // A stream whose items state no order places no feature either.
-        let records = timeline_item_ordinals(scopes, &by_record, run).unwrap_or_default();
+        let TimelineRun {
+            ordinals: records,
+            leaders,
+            ..
+        } = timeline_item_ordinals(scopes, &by_record, run).unwrap_or_default();
         let records = beside_thread_companions(records, stored);
         let mut placed = HashMap::<u64, Vec<&Stored<'_>>>::new();
         let mut features = HashMap::new();
@@ -435,6 +447,10 @@ impl<'a> StreamOrder<'a> {
                 .collect(),
             features,
             records,
+            leaders: leaders
+                .into_iter()
+                .map(|(record, item)| (u64::from(record), u64::from(item)))
+                .collect(),
             placed,
         }
     }
@@ -443,8 +459,6 @@ impl<'a> StreamOrder<'a> {
         self.scopes.get(&record).copied()
     }
 
-    /// The feature of the item `record`: the feature of its scope, else the
-    /// feature that the order places at its position.
     fn feature(&self, record: u64) -> Option<&'a Stored<'a>> {
         self.features.get(&record).copied().or_else(|| {
             self.placed
@@ -454,9 +468,6 @@ impl<'a> StreamOrder<'a> {
         })
     }
 
-    /// The members of one timeline whose items are `items`: each item in run
-    /// order, each follower before the first item that stands after it, and
-    /// those after the last item at the end.
     fn entries(&self, items: &[u64]) -> Vec<Entry> {
         let listed = items.iter().copied().collect::<HashSet<_>>();
         let mut followers = self
@@ -481,9 +492,6 @@ impl<'a> StreamOrder<'a> {
     }
 }
 
-/// The positions of `records` among the features of `stored`: the thread
-/// companion of a Hole takes a position of its own after the Hole and is no
-/// item.
 fn beside_thread_companions(
     records: HashMap<u64, u64>,
     stored: &[&Stored<'_>],
@@ -508,80 +516,67 @@ fn beside_thread_companions(
         .collect()
 }
 
-/// The suppression that the item tail `tail` gives the feature of an item
-/// whose own scope is `item` and whose feature has the scope `feature`. A
-/// suppression that the item's scope stores, or that the active configuration
-/// gives either scope, stands. Clear state bytes state none beside a feature
-/// scope that stores its own, or for an `Assemble` feature, whose joint can
-/// store another suppression.
-fn tail_suppression(
-    tail: &DesignScopeTailFlags,
-    item: Option<&DesignParameterScope>,
-    feature: Option<&DesignParameterScope>,
-) -> Option<bool> {
-    let stored = |scope: &DesignParameterScope| scope.stored_suppression().is_some();
-    let configured = |scope: &DesignParameterScope| scope.configured_suppression.is_some();
-    if item.is_some_and(stored) || item.into_iter().chain(feature).any(configured) {
-        return None;
-    }
-    let suppressed = tail.suppressed();
-    let joint = |scope: &DesignParameterScope| scope.kind() == DesignFeatureKind::Assemble;
-    let kept = feature.is_some_and(|scope| stored(scope) || joint(scope));
-    (suppressed || !kept).then_some(suppressed)
-}
-
 fn resolved_item(stored: &Stored<'_>) -> Feature {
     let family = operation::family(&stored.scope.kind());
     stated_item(stored, family_operation(family))
 }
 
-/// The member that `stored` states, with `operation`.
 pub(super) fn stated_item(stored: &Stored<'_>, operation: FeatureOperation) -> Feature {
     Feature {
-        unstated: None,
-        id: stored.id.clone(),
         name: Some(stored.name.clone()),
         suppressed: Some(Dimension::Literal(stored.suppressed)),
-        definition: definition(operation),
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: native_record_id(stored.scope.id.clone()),
+        ..Feature::new(stored.id.clone(), definition(operation))
     }
 }
 
-/// The feature of an item that no feature of a scope states: its record type's
-/// family, or a native operation named by that type, suppressed as its scope
-/// states.
+const REMOVE_INSTANCE_TYPE: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
+
 fn unprojected_item(
     stream: &str,
     timeline: &DesignFeatureTimeline,
     record: u64,
     types: &ItemTypes<'_>,
     scope: Option<&DesignParameterScope>,
+    removals: Option<&super::removed_occurrences::Options>,
     losses: &mut Vec<LossNote>,
 ) -> Feature {
     let id = item_feature_id(stream, record);
     if let Some((scope, flags)) = scope.and_then(|scope| Some((scope, scope.tail_flags?))) {
-        losses.extend(
-            flags.assumption_notes(&format!("feature {id}"), scope.commits_no_history_state()),
-        );
+        losses.extend(crate::design::features::tail_flag_assumption_notes(
+            &flags,
+            &format!("feature {id}"),
+            scope.commits_no_history_state(),
+        ));
+    }
+    let guid = types.guid(record);
+    let mut operation = family_operation(guid.map_or_else(
+        || Family::Native("timeline-item".to_owned(), None),
+        operation::type_family,
+    ));
+    if guid.is_some_and(|guid| guid.eq_ignore_ascii_case(REMOVE_INSTANCE_TYPE)) {
+        let removed = removals.and_then(|items| items.get(&(stream.to_owned(), record)));
+        if let (Some(Some(option)), FeatureOperation::Native { native_options, .. }) =
+            (removed, &mut operation)
+        {
+            native_options.insert(cadmpeg_ir::codec_name!("f3d:occurrence"), option.clone());
+        } else {
+            let reason = if removed.is_some() {
+                "the removed occurrence is not stated in the document scope"
+            } else {
+                "the design operation is the Remove of a component occurrence and does not state which occurrence it removes"
+            };
+            losses.push(
+                F3dLossCode::FeatureNativeValueOmitted.note(format!("feature {id}: {reason}.")),
+            );
+        }
     }
     Feature {
-        unstated: None,
-        id,
-        name: None,
         suppressed: scope
             .and_then(DesignParameterScope::stored_suppression)
             .map(Dimension::Literal),
-        definition: definition(family_operation(types.guid(record).map_or_else(
-            || Family::Native("timeline-item".to_owned(), None),
-            operation::type_family,
-        ))),
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: native_record_id(timeline.id().clone()),
+        ..Feature::new(id, definition(operation))
     }
 }
 
@@ -593,15 +588,9 @@ fn family_operation(family: Family) -> FeatureOperation {
 }
 
 pub(super) fn definition(operation: FeatureOperation) -> FeatureDefinition {
-    FeatureDefinition {
-        operation,
-        assembly: None,
-        refine: None,
-        fuzzy_tolerance: None,
-    }
+    FeatureDefinition::new(operation)
 }
 
-/// A native operation of source kind `kind`, written `f3d:<kind>`.
 fn native(kind: &str, marker: Option<TimelineMarker>) -> FeatureOperation {
     let kind = CodecName::new(
         &cadmpeg_ir::codec_id!("f3d"),
@@ -611,52 +600,26 @@ fn native(kind: &str, marker: Option<TimelineMarker>) -> FeatureOperation {
     FeatureOperation::Native {
         kind,
         marker,
+        geometry: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }
 }
 
-/// The type GUID of each record of one Design stream, from its `MetaStream`
-/// type table.
-struct ItemTypes<'a>(HashMap<u64, &'a str>);
+struct ItemTypes<'a>(Registrations<'a>);
 
 impl<'a> ItemTypes<'a> {
     fn new(types: &'a [SegmentType], stream: &str) -> Self {
-        let prefix = document_prefix(stream);
-        let Some(entry) = stream
-            .strip_prefix("f3d:")
-            .and_then(|local| local.strip_prefix(prefix))
-            .and_then(crate::ids::decode_identity_key_component)
-        else {
-            return Self(HashMap::new());
+        let Some(entry) = cadmpeg_f3d_native::ids::stream_entry_name(stream) else {
+            return Self(Registrations::default());
         };
-        let mut guids = HashMap::new();
-        for design_type in types.iter().filter(|design_type| {
-            native_stream(design_type.id()).is_some_and(|scope| {
-                document_prefix(scope) == prefix
-                    && scope
-                        .strip_prefix("f3d:")
-                        .and_then(|local| local.strip_prefix(prefix))
-                        .is_some_and(|local| {
-                            crate::design::decode::meta::meta_scope_matches_bulk(
-                                &format!("f3d:{local}"),
-                                &entry,
-                            )
-                        })
-            })
-        }) {
-            for &entity in design_type.entities.values() {
-                guids.insert(entity, design_type.type_guid.as_str());
-            }
-        }
-        Self(guids)
+        Self(stream_registrations(types, &entry))
     }
 
     fn guid(&self, record: u64) -> Option<&'a str> {
-        self.0.get(&record).copied()
+        self.0.get(&record).map(|row| row.type_guid.as_str())
     }
 
-    /// Whether `record` is a timeline group.
     fn is_group(&self, record: u64) -> bool {
         self.guid(record).is_some_and(|guid| {
             guid.eq_ignore_ascii_case(crate::design::decode::timeline_group::GROUP_TYPE)
@@ -664,44 +627,45 @@ impl<'a> ItemTypes<'a> {
     }
 }
 
-/// The feature of an unresolved item: its stream and record index, the
-/// stream length-prefixed.
-pub(super) fn item_feature_id(stream: &str, record: u64) -> FeatureId {
-    let (namespace, stream) = crate::ids::derived(
-        stream,
-        cadmpeg_ir::identity_namespace!("f3d", "design", "timeline-item"),
-    );
-    let stream = IdentityKeyTail::percent_encode(&stream);
-    FeatureId::compose(
-        &namespace,
-        cadmpeg_ir::ids::IdentityKey::from(stream.as_str().len())
-            .then(cadmpeg_ir::identity_key!(":"))
-            .with_tail(&stream)
-            .colon(record),
-    )
+fn derived_timeline_identity(
+    source: &str,
+    namespace: cadmpeg_ir::ids::IdentityNamespace,
+    record: Option<u64>,
+) -> cadmpeg_ir::ids::Identity {
+    let (namespace, encoded) = cadmpeg_f3d_native::ids::derived(source, namespace);
+    let encoded = IdentityKeyTail::percent_encode(&encoded);
+    let key = cadmpeg_ir::ids::IdentityKey::from(encoded.as_str().len())
+        .then(cadmpeg_ir::identity_key!(":"))
+        .with_tail(&encoded);
+    let key = match record {
+        Some(record) => key.colon(record),
+        None => key,
+    };
+    cadmpeg_ir::ids::Identity::compose(&namespace, key)
 }
 
-/// The container of the timeline record `native`.
+pub(super) fn item_feature_id(stream: &str, record: u64) -> FeatureId {
+    FeatureId::from(derived_timeline_identity(
+        stream,
+        cadmpeg_ir::identity_namespace!("f3d", "design", "timeline-item"),
+        Some(record),
+    ))
+}
+
 pub(super) fn container_id(native: &str) -> ContainerId {
-    let (namespace, native) = crate::ids::derived(
+    ContainerId::from(derived_timeline_identity(
         native,
         cadmpeg_ir::identity_namespace!("f3d", "design", "timeline"),
-    );
-    let native = IdentityKeyTail::percent_encode(&native);
-    ContainerId::from(cadmpeg_ir::ids::Identity::compose(
-        &namespace,
-        cadmpeg_ir::ids::IdentityKey::from(native.as_str().len())
-            .then(cadmpeg_ir::identity_key!(":"))
-            .with_tail(&native),
+        None,
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::entity_header::DesignTimelineFrame;
-    use crate::records::feature::scope::DesignFeatureKind;
-    use crate::records::identity::Located;
+    use cadmpeg_f3d_native::records::entity_header::DesignTimelineFrame;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_f3d_native::records::identity::Located;
 
     #[test]
     fn member_base_features_use_their_scope_record_for_state_tails() {
@@ -710,11 +674,12 @@ mod tests {
             "f3d:second@Design/BulkStream.dat",
         ];
         let scopes = streams.map(|stream| {
-            DesignParameterScope::empty(
+            DesignParameterScope::try_empty(
                 &format!("{stream}:design-parameter-scope#20"),
                 DesignFeatureKind::BaseFeature,
                 20,
             )
+            .unwrap()
         });
         let stored = scopes
             .iter()
@@ -736,8 +701,10 @@ mod tests {
                         value: 10,
                         offset: 0,
                     }],
-                ),
-                crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+                )
+                .unwrap(),
+                cadmpeg_f3d_native::records::references::DesignClassTag::try_from("256".to_owned())
+                    .unwrap(),
                 std::num::NonZeroU64::new(1).unwrap(),
                 0,
                 std::num::NonZeroU64::new(1).unwrap(),
@@ -745,7 +712,15 @@ mod tests {
             .unwrap()
         });
         let documents = crate::test_support::with_decode_context(|ctx| {
-            project(ctx, &stored, &scopes, &timelines, &[], &[], &mut Vec::new())
+            project(
+                ctx,
+                &stored,
+                &scopes,
+                &timelines,
+                ItemRecords::default(),
+                &[],
+                &mut Vec::new(),
+            )
         })
         .unwrap();
         for (index, prefix) in ["first@", "second@"].iter().enumerate() {
@@ -756,8 +731,8 @@ mod tests {
     }
     #[test]
     fn member_item_types_do_not_use_another_members_registration() {
-        use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
-        use crate::records::identity::ReferenceRun;
+        use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+        use cadmpeg_f3d_native::records::identity::ReferenceRun;
         let types = [
             ("first", "54F9ACE8-B5B8-4A6E-B582-64F629511DE4"),
             ("second", "BA3059E4-4B23-4D02-9D18-E7BB95C991F3"),

@@ -4,19 +4,19 @@ use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
 
-use super::{
-    boundary_use_samples, clearance, point_in_polygon, ScanRing, CURVE_SAMPLES, MAX_SCANLINES,
+use super::{boundary_use_samples, clearance, ScanRing, CURVE_SAMPLES};
+use crate::design::geometry::{
+    sketch_geometry_parameter_range, sketch_geometry_point, ProfileGeometryWork,
 };
-use crate::design::geometry::sketch_geometry_point;
 use crate::design::profiles::SketchProfileRegion;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::encloses;
 
-/// The sampled rings of each region, the exterior ring first. `None` when a
-/// region is not trimmed or a boundary use cannot be evaluated.
 fn sampled_rings(
     regions: &[SketchProfileRegion],
     entities: &[SketchEntity],
+    work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<Vec<Vec<Point2>>>>, CodecError> {
     let mut sampled = Vec::new();
@@ -32,7 +32,8 @@ fn sampled_rings(
         for boundary in std::iter::once(outer_boundary).chain(hole_boundaries) {
             let mut ring = Vec::new();
             for use_ in boundary {
-                let Some(mut points) = boundary_use_samples(use_, entities, CURVE_SAMPLES, ctx)?
+                let Some(mut points) =
+                    boundary_use_samples(use_, entities, Some(work), CURVE_SAMPLES, ctx)?
                 else {
                     return Ok(None);
                 };
@@ -52,9 +53,10 @@ pub(in crate::design::profile_select) fn regions_are_disjoint(
     regions: &[SketchProfileRegion],
     entities: &[SketchEntity],
     tolerance: f64,
+    work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    let Some(sampled) = sampled_rings(regions, entities, ctx)? else {
+    let Some(sampled) = sampled_rings(regions, entities, work, ctx)? else {
         return Ok(false);
     };
     let rings: Vec<Vec<&[Point2]>> = sampled
@@ -64,32 +66,24 @@ pub(in crate::design::profile_select) fn regions_are_disjoint(
     Ok(interiors_are_disjoint(&rings, &[], tolerance))
 }
 
-/// Whether a point of the line, circle, or circular arc `curve` lies in the
-/// interior of one of the trimmed `regions`. The point is inside the sampled
-/// exterior ring, outside each sampled hole ring, and farther from every ring
-/// of that region than its longest sampled chord. A boundary arc stays within
-/// its chord length of the chord that samples it, so the sampled rings and
-/// the region boundary put such a point on the same side. `false` for any
-/// other curve, a region that is not trimmed, or a curve or boundary that
-/// cannot be evaluated.
 pub(in crate::design::profile_select) fn curve_enters_region_interior(
     curve: &SketchEntity,
     regions: &[SketchProfileRegion],
     entities: &[SketchEntity],
     tolerance: f64,
+    work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
     let [from, to] = match &curve.geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { .. }) => [0.0, 1.0],
         SketchGeometry::Curve(PlanarCurve::Circle { .. }) => [0.0, TAU],
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            start: start_angle,
-            end: end_angle,
-            ..
-        }) => [start_angle.get(), end_angle.get()],
-        _ => return Ok(false),
+        geometry => {
+            let Some(range) = sketch_geometry_parameter_range(geometry) else {
+                return Ok(false);
+            };
+            range
+        }
     };
-    let Some(sampled) = sampled_rings(regions, entities, ctx)? else {
+    let Some(sampled) = sampled_rings(regions, entities, work, ctx)? else {
         return Ok(false);
     };
     let mut points = Vec::new();
@@ -100,26 +94,57 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
         };
         points.push(point);
     }
-    Ok(sampled.iter().any(|rings| {
+    Ok(regions.iter().zip(&sampled).any(|(region, rings)| {
         let Some((outer, holes)) = rings.split_first() else {
             return false;
         };
-        let margin = rings
-            .iter()
-            .flat_map(|ring| {
-                (0..ring.len()).map(|index| {
-                    let next = ring[(index + 1) % ring.len()];
-                    let point = ring[index];
-                    (next.u - point.u).hypot(next.v - point.v)
-                })
-            })
-            .fold(tolerance, f64::max);
+        let margin = interior_margin(region, rings, entities, work, tolerance);
         points.iter().any(|point| {
-            point_in_polygon(*point, outer)
-                && holes.iter().all(|hole| !point_in_polygon(*point, hole))
+            encloses(outer.iter().copied(), *point)
+                && holes
+                    .iter()
+                    .all(|hole| !encloses(hole.iter().copied(), *point))
                 && rings.iter().all(|ring| clearance(*point, ring) > margin)
         })
     }))
+}
+
+fn interior_margin(
+    region: &SketchProfileRegion,
+    rings: &[Vec<Point2>],
+    entities: &[SketchEntity],
+    work: &ProfileGeometryWork,
+    tolerance: f64,
+) -> f64 {
+    let mut error = 0.0f64;
+    for use_ in region.trimmed_uses() {
+        let [from, to] = use_.parameter_range.endpoints();
+        let step = (to - from).abs() / f64::from(CURVE_SAMPLES);
+        let piece =
+            work.find_entity(entities, &use_.entity)
+                .and_then(|entity| match &entity.geometry {
+                    SketchGeometry::Curve(PlanarCurve::Line { .. }) => Some(0.0),
+                    SketchGeometry::Curve(
+                        PlanarCurve::Circle { radius, .. } | PlanarCurve::Arc { radius, .. },
+                    ) => Some(radius.get() * (1.0 - (step / 2.0).cos())),
+                    _ => None,
+                });
+        let Some(piece) = piece else {
+            return rings
+                .iter()
+                .flat_map(|ring| {
+                    (0..ring.len()).map(|index| {
+                        let next = ring[(index + 1) % ring.len()];
+                        let point = ring[index];
+                        (next.u - point.u).hypot(next.v - point.v)
+                    })
+                })
+                .fold(0.0, f64::max)
+                .max(tolerance);
+        };
+        error = error.max(piece);
+    }
+    tolerance + error
 }
 
 pub(super) fn interiors_are_disjoint(
@@ -140,6 +165,59 @@ pub(super) fn interiors_are_disjoint(
         .iter()
         .map(|rings| rings.iter().map(|ring| ScanRing::new(ring)).collect())
         .collect();
+    let mut scratch = PairScratch::default();
+    if regions.iter().all(|rings| rings[0].bounds.is_finite()) {
+        let mut order: Vec<usize> = (0..regions.len()).collect();
+        order.sort_by(|&a, &b| {
+            regions[a][0]
+                .bounds
+                .min_u
+                .total_cmp(&regions[b][0].bounds.min_u)
+                .then_with(|| a.cmp(&b))
+        });
+        for (pos, &first_index) in order.iter().enumerate() {
+            let first = &regions[first_index];
+            let first_max_u = first[0].bounds.max_u;
+            for &second_index in &order[pos + 1..] {
+                let second = &regions[second_index];
+                if second[0].bounds.min_u >= first_max_u {
+                    break;
+                }
+                if !pair_is_disjoint(first, second, points, tolerance, &mut scratch) {
+                    return false;
+                }
+            }
+        }
+    } else {
+        for (first_index, first) in regions.iter().enumerate() {
+            for second in &regions[first_index + 1..] {
+                if !pair_is_disjoint(first, second, points, tolerance, &mut scratch) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+#[derive(Default)]
+struct PairScratch<'a> {
+    heights: Vec<f64>,
+    crossings: Vec<f64>,
+    ring_refs: Vec<&'a [Point2]>,
+    ring_boxes: Vec<super::Aabb2>,
+}
+
+fn pair_is_disjoint<'a>(
+    first: &[ScanRing<'a>],
+    second: &[ScanRing<'a>],
+    points: &[Point2],
+    tolerance: f64,
+    scratch: &mut PairScratch<'a>,
+) -> bool {
+    let Some(overlap) = first[0].bounds.interior_overlap(second[0].bounds) else {
+        return true;
+    };
     let contains = |rings: &[ScanRing<'_>], point: Point2| {
         rings[0].bounds.contains(point)
             && rings[0].contains(point)
@@ -156,64 +234,40 @@ pub(super) fn interiors_are_disjoint(
                 || clearance(point, hole.vertices) > tolerance
         })
     };
-    let mut heights = Vec::new();
-    let mut crossings = Vec::new();
-    for (first_index, first) in regions.iter().enumerate() {
-        for second in &regions[first_index + 1..] {
-            let Some(overlap) = first[0].bounds.interior_overlap(second[0].bounds) else {
-                continue;
-            };
-            let shared_interior = |point| {
-                contains(first, point)
-                    && contains(second, point)
-                    && clear(first, point)
-                    && clear(second, point)
-            };
-            if points
-                .iter()
-                .copied()
-                .any(|point| overlap.contains(point) && shared_interior(point))
-            {
+    let shared_interior = |point| {
+        contains(first, point)
+            && contains(second, point)
+            && clear(first, point)
+            && clear(second, point)
+    };
+    if points
+        .iter()
+        .copied()
+        .any(|point| overlap.contains(point) && shared_interior(point))
+    {
+        return false;
+    }
+    scratch.ring_refs.clear();
+    scratch.ring_boxes.clear();
+    for ring in first.iter().chain(second) {
+        scratch.ring_refs.push(ring.vertices);
+        scratch.ring_boxes.push(ring.bounds);
+    }
+    let mut disjoint = true;
+    super::visit_scanline_midpoints(
+        &scratch.ring_refs,
+        Some(&scratch.ring_boxes),
+        Some(overlap),
+        None,
+        &mut scratch.heights,
+        &mut scratch.crossings,
+        |point| {
+            if shared_interior(point) {
+                disjoint = false;
                 return false;
             }
-            heights.clear();
-            for ring in first.iter().chain(second) {
-                heights.extend(ring.vertices.iter().map(|point| point.v));
-            }
-            heights.sort_by(f64::total_cmp);
-            heights.dedup();
-            let rows = heights.windows(2).map(|pair| 0.5 * (pair[0] + pair[1]));
-            let step = rows.len().div_ceil(MAX_SCANLINES).max(1);
-            for row in rows.step_by(step) {
-                if row < overlap.min_v || row > overlap.max_v {
-                    continue;
-                }
-                crossings.clear();
-                for ring in first.iter().chain(second) {
-                    if row < ring.bounds.min_v || row > ring.bounds.max_v {
-                        continue;
-                    }
-                    ring.visit_row(row, |start, end| {
-                        if (start.v - row) * (end.v - row) < 0.0 {
-                            crossings.push(
-                                start.u + (end.u - start.u) * (row - start.v) / (end.v - start.v),
-                            );
-                        }
-                    });
-                }
-                crossings.sort_by(f64::total_cmp);
-                for pair in crossings.windows(2) {
-                    let mid_u = 0.5 * (pair[0] + pair[1]);
-                    if mid_u < overlap.min_u || mid_u > overlap.max_u {
-                        continue;
-                    }
-                    let point = Point2::new(mid_u, row);
-                    if shared_interior(point) {
-                        return false;
-                    }
-                }
-            }
-        }
-    }
-    true
+            true
+        },
+    );
+    disjoint
 }

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/// A sketch with u = +x, v = -z, normal = +y and a stored translation of
-/// (5, 10, 2.5) mm.
-fn stored_origin_placement() -> crate::records::sketch_placement::DesignSketchPlacement {
-    use crate::records::sketch_placement::{
+fn stored_origin_placement() -> cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement
+{
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, SketchPlacementMatrix,
     };
     let rows = [
@@ -12,7 +11,7 @@ fn stored_origin_placement() -> crate::records::sketch_placement::DesignSketchPl
         [0.0, -1.0, 0.0, 0.25],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    crate::records::sketch_placement::DesignSketchPlacement {
+    cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement {
         frame: DesignSketchFrame::new(
             0,
             DesignSketchFrameForm::ScopeExplicit(SketchPlacementMatrix::try_from(rows).unwrap()),
@@ -20,13 +19,18 @@ fn stored_origin_placement() -> crate::records::sketch_placement::DesignSketchPl
         .unwrap(),
         id: "f3d:Design/BulkStream.dat:placement#40".into(),
         scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::from_parts("Sketch", 40),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts("Sketch", 40),
         visibility: None,
         display_name: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("264".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "264".to_owned(),
+        )
+        .unwrap(),
         record_index: 700,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("264".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "264".to_owned(),
+        )
+        .unwrap(),
     }
 }
 

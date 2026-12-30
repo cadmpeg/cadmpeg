@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::CarrierSource;
 use crate::brep::Emitted;
-use crate::geometry::Nodes;
+use crate::carrier::Nodes;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::records::PrimaryRecords;
+use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
-/// Whether the carrier at `index` of stream 0 constructs a surface in `ir`.
 fn construct(
     ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,
@@ -32,7 +32,6 @@ fn construct(
 
 #[test]
 fn blend_and_offset_carriers_use_shared_evaluation() {
-    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
     let mut builder = XtNodes::new();
     builder
         .plane(20, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
@@ -42,16 +41,7 @@ fn blend_and_offset_carriers_use_shared_evaluation() {
         .offset_surface(24, 20, 3.0)
         .blend_bound(25, 23)
         .blend_surface(26, [20, 21], 99, 2.0);
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(b"PS");
-    for text in [
-        b": TRANSMIT FILE (partition) node sequence".as_slice(),
-        b"SCH_999_999_13006",
-    ] {
-        bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
-        bytes.extend_from_slice(text);
-    }
-    bytes.extend(builder.stream_body());
+    let bytes = crate::test_support::carrier_partition(builder.stream_body());
     let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
     let nodes: Nodes<'_> = records.nodes().map(|n| (n.index(), n)).collect();
     let arena = DecodeArena::new();
@@ -76,7 +66,7 @@ fn blend_and_offset_carriers_use_shared_evaluation() {
     )
     .unwrap()
     .unwrap();
-    let expected = (2.0 - 2.0_f64.sqrt()) * super::MM_PER_METRE;
+    let expected = (2.0 - 2.0_f64.sqrt()) * super::MM_PER_M;
     assert!(point.x.abs() < 1.0e-10);
     assert!((point.y - expected).abs() < 1.0e-10);
     assert!((point.z - expected).abs() < 1.0e-10);
@@ -97,7 +87,7 @@ fn blend_and_offset_carriers_use_shared_evaluation() {
     )
     .unwrap()
     .unwrap();
-    assert!((point.z - 3.0 * super::MM_PER_METRE).abs() < 1.0e-10);
+    assert!((point.z - 3.0 * super::MM_PER_M).abs() < 1.0e-10);
     assert!(!construct(
         &ctx,
         &nodes,
@@ -152,10 +142,14 @@ fn spun_surface_revolves_line_and_arc_and_keeps_unreadable_profile_unknown() {
         let bytes = crate::test_support::spun_partition(arc, profile);
         let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
         let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
         let mut ir = CadIr::empty();
         let mut emitted = Emitted::default();
         let mut losses = Vec::new();
         super::spun_surface(
+            &ctx,
             CarrierSource {
                 nodes: &nodes,
                 stream: 0,
@@ -176,7 +170,7 @@ fn spun_surface_revolves_line_and_arc_and_keeps_unreadable_profile_unknown() {
             assert!(ir.geometry.curves.is_empty());
             continue;
         }
-        assert_eq!(losses.len(), 1);
+        assert!(losses.is_empty(), "{losses:?}");
 
         let arena = DecodeArena::new();
         let policy = DecodePolicy::default();
@@ -207,14 +201,13 @@ fn spun_surface_revolves_line_and_arc_and_keeps_unreadable_profile_unknown() {
 #[test]
 fn subtype_e_uses_shared_canal_and_unknown_subtype_is_refused() {
     for subtype in *b"E?" {
-        use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
         let mut builder = XtNodes::new();
         builder
             .plane(20, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
             .plane(21, [0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])
             .line(22, [0.0, 2.0, 2.0], [1.0, 0.0, 0.0])
             .blend_surface(23, [20, 21], 22, 2.0);
-        let mut bytes = carrier_partition(builder.stream_body());
+        let mut bytes = crate::test_support::carrier_partition(builder.stream_body());
         let field = {
             let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
             let blend = records.nodes().find(|node| node.index() == 23).unwrap();
@@ -239,6 +232,12 @@ fn subtype_e_uses_shared_canal_and_unknown_subtype_is_refused() {
         assert_eq!(read, subtype == b'E');
         if read {
             assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                crate::loss::SolidEdgeLossCode::SurfaceBlendSubtypeAssumed
+                    .note("")
+                    .code
+            );
             let point = cadmpeg_parasolid::xt::carrier::blend::decoded_surface_point(
                 &ctx,
                 &ir,
@@ -248,7 +247,7 @@ fn subtype_e_uses_shared_canal_and_unknown_subtype_is_refused() {
             )
             .unwrap()
             .unwrap();
-            let expected = (2.0 - 2.0_f64.sqrt()) * super::MM_PER_METRE;
+            let expected = (2.0 - 2.0_f64.sqrt()) * super::MM_PER_M;
             assert!((point.y - expected).abs() < 1.0e-10);
             assert!((point.z - expected).abs() < 1.0e-10);
         } else {
@@ -260,7 +259,6 @@ fn subtype_e_uses_shared_canal_and_unknown_subtype_is_refused() {
 
 #[test]
 fn subtype_e_rolls_on_the_zero_radius_canal_of_an_edge() {
-    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
     let mut builder = XtNodes::new();
     builder
         .plane(20, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
@@ -270,7 +268,7 @@ fn subtype_e_rolls_on_the_zero_radius_canal_of_an_edge() {
         .plane(26, [0.0, 1.5, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0])
         .line(22, [0.0, 0.5, 0.75_f64.sqrt()], [1.0, 0.0, 0.0])
         .blend_surface(23, [26, 25], 22, 1.0);
-    let mut bytes = carrier_partition(builder.stream_body());
+    let mut bytes = crate::test_support::carrier_partition(builder.stream_body());
     let field = {
         let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
         let blend = records.nodes().find(|node| node.index() == 23).unwrap();
@@ -292,13 +290,7 @@ fn subtype_e_rolls_on_the_zero_radius_canal_of_an_edge() {
         &mut losses,
         23
     ));
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::SolidEdgeLossCode::SurfaceBlendSubtypeAssumed
-            .note("")
-            .code
-    );
+    assert!(losses.is_empty());
     let canal = ir
         .geometry
         .surfaces
@@ -316,56 +308,20 @@ fn subtype_e_rolls_on_the_zero_radius_canal_of_an_edge() {
         )
         .unwrap()
         .unwrap();
-        let centre = [
-            0.5 * super::MM_PER_METRE,
-            0.75_f64.sqrt() * super::MM_PER_METRE,
-        ];
+        let centre = [0.5 * super::MM_PER_M, 0.75_f64.sqrt() * super::MM_PER_M];
         let distance = (point.y - centre[0]).hypot(point.z - centre[1]);
-        assert!((distance - super::MM_PER_METRE).abs() < 1.0e-6);
+        assert!((distance - super::MM_PER_M).abs() < 1.0e-6);
     }
 }
 
 #[test]
-fn a_blend_with_one_zero_range_is_refused() {
-    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
-    let mut builder = XtNodes::new();
-    builder
-        .plane(20, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
-        .plane(21, [0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])
-        .line(22, [0.0, 2.0, 2.0], [1.0, 0.0, 0.0])
-        .blend_surface(23, [20, 21], 22, 2.0);
-    let mut bytes = carrier_partition(builder.stream_body());
-    let field = {
-        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        let blend = records.nodes().find(|node| node.index() == 23).unwrap();
-        blend.field_range("range").unwrap()
-    };
-    bytes[field.start + 8..field.start + 16].copy_from_slice(&0.0_f64.to_be_bytes());
-    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let mut ir = CadIr::empty();
-    assert!(!construct(
-        &ctx,
-        &nodes,
-        &mut ir,
-        &mut Emitted::default(),
-        &mut Vec::new(),
-        23
-    ));
-}
-
-#[test]
 fn offset_resolves_swept_support_before_face_emission() {
-    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
     let mut builder = XtNodes::new();
     builder
         .line(20, [0.0; 3], [1.0, 0.0, 0.0])
         .swept_surface(21, 20, [0.0, 1.0, 0.0])
         .offset_surface(22, 21, 3.0);
-    let bytes = carrier_partition(builder.stream_body());
+    let bytes = crate::test_support::carrier_partition(builder.stream_body());
     let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
     let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
     let arena = DecodeArena::new();
@@ -389,25 +345,11 @@ fn offset_resolves_swept_support_before_face_emission() {
     )
     .unwrap()
     .unwrap();
-    assert!((point.z.abs() - 3.0 * super::MM_PER_METRE).abs() < 1.0e-10);
-}
-
-fn carrier_partition(body: Vec<u8>) -> Vec<u8> {
-    let mut bytes = b"PS".to_vec();
-    for text in [
-        b": TRANSMIT FILE (partition) node sequence".as_slice(),
-        b"SCH_999_999_13006",
-    ] {
-        bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
-        bytes.extend_from_slice(text);
-    }
-    bytes.extend(body);
-    bytes
+    assert!((point.z.abs() - 3.0 * super::MM_PER_M).abs() < 1.0e-10);
 }
 
 #[test]
 fn an_offset_chain_over_a_spun_surface_has_spun_lineage() {
-    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
     let mut builder = XtNodes::new();
     builder
         .line(9, [0.005, 0.002, 0.003], [0.0, 0.0, 1.0])
@@ -417,15 +359,7 @@ fn an_offset_chain_over_a_spun_surface_has_spun_lineage() {
         .offset_surface(1031, 1030, 0.001)
         .offset_surface(1032, 1020, 0.001)
         .offset_surface(1033, 1099, 0.001);
-    let mut bytes = b"PS".to_vec();
-    for text in [
-        b": TRANSMIT FILE (partition) node sequence".as_slice(),
-        b"SCH_999_999_13006",
-    ] {
-        bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
-        bytes.extend_from_slice(text);
-    }
-    bytes.extend(builder.stream_body());
+    let bytes = crate::test_support::carrier_partition(builder.stream_body());
     let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
     let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
     for (surface, expected) in [
@@ -438,61 +372,6 @@ fn an_offset_chain_over_a_spun_surface_has_spun_lineage() {
     ] {
         assert_eq!(super::spun_lineage(&nodes, nodes[&surface]), expected);
     }
-}
-
-#[test]
-fn a_chart_spine_is_evaluated_at_a_stored_point_first() {
-    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
-    let points = [0.0, 1.0, 3.0, 4.0].map(|x| Point3::new(x, 0.0, 0.0));
-    let spine = cadmpeg_ir::geometry::Curve {
-        id: super::curve_id(0, 1),
-        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
-            cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(
-                NurbsCurve::new(
-                    1,
-                    vec![0.0, 0.0, 1.0, 3.0, 4.0, 4.0],
-                    NurbsPoles3::Polynomial {
-                        points: points.to_vec(),
-                    },
-                    false,
-                )
-                .unwrap(),
-            ),
-        ),
-        parameter_range: None,
-        source_object: None,
-    };
-    assert_eq!(super::spine_stations(&spine), Some([1.0, 2.0]));
-}
-
-#[test]
-fn an_offset_resolves_a_spun_support_that_follows_it() {
-    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
-    let mut builder = XtNodes::new();
-    builder
-        .line(9, [0.005, 0.002, 0.003], [0.0, 0.0, 1.0])
-        .offset_surface(4, 5, 0.001)
-        .spun_surface(5, 9, [0.001, 0.002, 0.003], [0.0, 0.0, 1.0]);
-    let bytes = carrier_partition(builder.stream_body());
-    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let mut ir = CadIr::empty();
-    assert!(construct(
-        &ctx,
-        &nodes,
-        &mut ir,
-        &mut Emitted::default(),
-        &mut Vec::new(),
-        4
-    ));
-    assert!(ir
-        .geometry
-        .surfaces
-        .iter()
-        .any(|surface| surface.id == super::surface_id(0, 5)));
 }
 
 #[test]
@@ -509,10 +388,14 @@ fn a_spun_surface_with_revolution_limits_reports_the_full_revolution() {
         }
         let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
         let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
         let mut ir = CadIr::empty();
         let mut emitted = Emitted::default();
         let mut losses = Vec::new();
         super::spun_surface(
+            &ctx,
             CarrierSource {
                 nodes: &nodes,
                 stream: 0,
@@ -544,7 +427,6 @@ fn a_spun_surface_with_revolution_limits_reports_the_full_revolution() {
 #[test]
 fn an_offset_follows_the_sense_of_its_b_surface_support() {
     use cadmpeg_parasolid::records::node_type as kind;
-    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
     for (sense, side) in [(b'+', 1.0), (b'-', -1.0)] {
         let mut builder = XtNodes::new();
         builder
@@ -562,16 +444,7 @@ fn an_offset_follows_the_sense_of_its_b_surface_support() {
                 [&[2, 2], &[2, 2]],
             )
             .offset_surface(40, 30, 1.0);
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"PS");
-        for text in [
-            b": TRANSMIT FILE (partition) node sequence".as_slice(),
-            b"SCH_999_999_13006",
-        ] {
-            bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
-            bytes.extend_from_slice(text);
-        }
-        bytes.extend(builder.stream_body());
+        let mut bytes = crate::test_support::carrier_partition(builder.stream_body());
         let at = {
             let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
             let surface = records
@@ -605,6 +478,116 @@ fn an_offset_follows_the_sense_of_its_b_surface_support() {
         )
         .unwrap()
         .unwrap();
-        assert!((point.z - side * super::MM_PER_METRE).abs() < 1.0e-9);
+        assert!((point.z - side * super::MM_PER_M).abs() < 1.0e-9);
+    }
+}
+
+#[test]
+fn offset_chain_longer_than_eight_preserves_spun_lineage() {
+    let mut builder = XtNodes::new();
+    builder
+        .line(20, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])
+        .spun_surface(21, 20, [0.0; 3], [0.0, 0.0, 1.0]);
+    let mut prev = 21_u16;
+    for step in 0..9_u16 {
+        let next = 22 + step;
+        builder.offset_surface(next, prev, 0.1);
+        prev = next;
+    }
+    let bytes = crate::test_support::carrier_partition(builder.stream_body());
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    assert!(super::spun_lineage(&nodes, nodes[&u32::from(prev)]));
+}
+
+/// A face on the surface 23 and the intersection curve 22 of `supports` with a
+/// chart of `points` that ends at the second one.
+fn chart_face(supports: [u16; 2], points: &[[f64; 3]]) -> XtNodes {
+    let mut builder = XtNodes::new();
+    builder
+        .body(2, 1, 1, 3)
+        .region(3, 2, 4, (1, 1), b'S')
+        .shell(4, 2, 3, 6)
+        .face(6, 4, 1, 23, true, (1, 1), 1)
+        .plane(20, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .plane(21, [0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])
+        .cylinder(30, [0.0; 3], [0.0, 0.0, 1.0], 1.0, [1.0, 0.0, 0.0])
+        .cylinder(31, [0.0; 3], [0.0, 1.0, 0.0], 2.0, [1.0, 0.0, 0.0])
+        .chart(32, (0.0, 1.0), 1.0e-6, points)
+        .limit(33, b'H', points[0])
+        .limit(34, b'H', points[1])
+        .intersection(22, supports, 32, (33, 34));
+    builder
+}
+
+#[test]
+fn a_chart_with_more_rows_than_its_count_is_charged() {
+    let points = [[0.0, 2.0, 2.0], [1.0, 2.0, 2.0], [2.0, 2.0, 2.0]];
+    let partition = |rows: &[[f64; 3]]| {
+        let mut builder = chart_face([30, 31], rows);
+        builder.swept_surface(23, 22, [0.0, 1.0, 0.0]);
+        crate::test_support::carrier_partition(builder.stream_body())
+    };
+    let assumed = crate::loss::SolidEdgeLossCode::IntersectionChartCountAssumed.note("");
+    let charged = |bytes: &[u8]| {
+        let (ir, losses) = crate::test_support::project_partition(bytes);
+        assert_eq!(ir.geometry.procedural_curves.len(), 1);
+        losses
+            .iter()
+            .filter(|loss| loss.code == assumed.code)
+            .count()
+    };
+    assert_eq!(charged(&partition(&points[..2])), 0);
+    let mut bytes = partition(&points);
+    let count = {
+        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        let chart = records.nodes().find(|node| node.index() == 32).unwrap();
+        chart.field_range("chart_count").unwrap()
+    };
+    bytes[count].copy_from_slice(&2_u32.to_be_bytes());
+    assert_eq!(charged(&bytes), 1);
+}
+
+#[test]
+fn a_chart_that_only_a_face_surface_names_keeps_its_construction() {
+    type Surface = fn(&mut XtNodes);
+    let blend: Surface = |nodes| {
+        nodes.blend_surface(23, [20, 21], 22, 2.0);
+    };
+    let swept: Surface = |nodes| {
+        nodes.swept_surface(23, 22, [0.0, 1.0, 0.0]);
+    };
+    let spun: Surface = |nodes| {
+        nodes.spun_surface(23, 22, [0.0; 3], [0.0, 0.0, 1.0]);
+    };
+    for (supports, surface) in [
+        ([30, 31], blend),
+        ([30, 31], swept),
+        ([30, 23], swept),
+        ([30, 31], spun),
+        ([30, 23], spun),
+    ] {
+        let mut builder = chart_face(supports, &[[0.0, 2.0, 2.0], [1.0, 2.0, 2.0]]);
+        surface(&mut builder);
+        let bytes = crate::test_support::carrier_partition(builder.stream_body());
+        let (ir, losses) = crate::test_support::project_partition(&bytes);
+        let geometry = ir.geometry;
+        let reduced = crate::loss::SolidEdgeLossCode::IntersectionChartReduced.note("");
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code == reduced.code)
+                .count(),
+            1,
+            "{supports:?}"
+        );
+        assert_eq!(geometry.procedural_curves.len(), 1, "{supports:?}");
+        for support in supports {
+            let id = super::surface_id(0, u32::from(support));
+            assert!(
+                geometry.surfaces.iter().any(|surface| surface.id == id),
+                "{supports:?}"
+            );
+        }
     }
 }

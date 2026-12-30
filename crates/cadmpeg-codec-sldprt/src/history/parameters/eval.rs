@@ -1,339 +1,114 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Parameter-expression parser and arithmetic.
+//! The value of a parameter's equation, and its arithmetic.
 
 use crate::design_read::parameters::ParameterValue;
+use crate::equation::{self, Function, Tree};
+use crate::history::literals::{parse_dimension_display_length, parse_parameter_literal};
+use crate::sole::sole;
 use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64, truncate_f64_to_u32};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::expr::{AddOp, MulOp};
+use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use std::collections::HashMap;
-
-use super::ParameterAliasView;
-use crate::history::literals::parse_parameter_literal;
 use std::borrow::Cow;
 
-enum Token<'a> {
-    Quoted(Cow<'a, str>),
-    Bare(Cow<'a, str>),
+pub(super) enum Equation<'a> {
+    Literal(ParameterValue),
+    Tree(Tree<'a, Cow<'a, str>>),
+    Unread,
 }
 
-enum ExpressionFailure {
+impl<'a> Equation<'a> {
+    pub(super) fn read(text: &'a str) -> Self {
+        let text = text.trim_start();
+        let text = text.strip_prefix('=').unwrap_or(text);
+        if let Some(value) = parse_parameter_literal(text) {
+            return Self::Literal(value);
+        }
+        equation::parse(equation::tokens(text).map(|token| Some(token?.1)))
+            .map_or(Self::Unread, Self::Tree)
+    }
+
+    pub(super) fn value<'v>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        length_unit: Option<UnitSymbol>,
+        read: impl Fn(&str) -> Option<&'v ParameterValue>,
+    ) -> Result<Option<ParameterValue>, CodecError> {
+        match self {
+            Self::Literal(value) => Ok(Some(value.clone())),
+            Self::Tree(tree) => match evaluate(ctx, tree, length_unit, &read) {
+                Ok(value) => Ok(Some(value)),
+                Err(Failure::NoValue) => Ok(None),
+                Err(Failure::Resource(error)) => Err(error),
+            },
+            Self::Unread => Ok(None),
+        }
+    }
+}
+
+enum Failure {
     NoValue,
     Resource(CodecError),
 }
 
-impl From<CodecError> for ExpressionFailure {
+impl From<CodecError> for Failure {
     fn from(error: CodecError) -> Self {
         Self::Resource(error)
     }
 }
 
-pub(super) struct ParameterExpressionParser<'a, 'ctx, 'arena> {
-    ctx: &'ctx DecodeContext<'arena>,
-    input: &'a str,
-    offset: usize,
-    aliases: ParameterAliasMap<'a>,
-    values: &'a HashMap<ParameterId, ParameterValue>,
-}
-
-enum ParameterAliasMap<'a> {
-    Layered(ParameterAliasView<'a>),
-    #[cfg(test)]
-    Flat(&'a HashMap<String, Option<ParameterId>>),
-}
-
-impl ParameterAliasMap<'_> {
-    fn get(&self, alias: &str) -> Option<&Option<ParameterId>> {
-        match self {
-            Self::Layered(aliases) => aliases.get(alias),
-            #[cfg(test)]
-            Self::Flat(aliases) => aliases.get(alias),
+fn evaluate<'v>(
+    ctx: &DecodeContext<'_>,
+    tree: &Tree<'_, Cow<'_, str>>,
+    length_unit: Option<UnitSymbol>,
+    read: &impl Fn(&str) -> Option<&'v ParameterValue>,
+) -> Result<ParameterValue, Failure> {
+    let _depth = ctx.enter_nested("evaluate SLDPRT parameter expression")?;
+    let evaluate = |tree| evaluate(ctx, tree, length_unit, read);
+    match tree {
+        Tree::Name(name) => read(name).cloned(),
+        Tree::Word(word) if word.eq_ignore_ascii_case("pi") => {
+            FiniteReal::new(std::f64::consts::PI).map(ParameterValue::Real)
         }
-    }
-}
-
-impl<'a, 'ctx, 'arena> ParameterExpressionParser<'a, 'ctx, 'arena> {
-    pub(super) fn new(
-        ctx: &'ctx DecodeContext<'arena>,
-        input: &'a str,
-        aliases: ParameterAliasView<'a>,
-        values: &'a HashMap<ParameterId, ParameterValue>,
-    ) -> Self {
-        Self {
-            ctx,
-            input,
-            offset: 0,
-            aliases: ParameterAliasMap::Layered(aliases),
-            values,
-        }
-    }
-
-    #[cfg(test)]
-    pub(in crate::history) fn new_flat(
-        ctx: &'ctx DecodeContext<'arena>,
-        input: &'a str,
-        aliases: &'a HashMap<String, Option<ParameterId>>,
-        values: &'a HashMap<ParameterId, ParameterValue>,
-    ) -> Self {
-        Self {
-            ctx,
-            input,
-            offset: 0,
-            aliases: ParameterAliasMap::Flat(aliases),
-            values,
-        }
-    }
-
-    pub(super) fn parse(mut self) -> Result<Option<ParameterValue>, CodecError> {
-        match self.parse_value() {
-            Ok(value) => Ok(Some(value)),
-            Err(ExpressionFailure::NoValue) => Ok(None),
-            Err(ExpressionFailure::Resource(error)) => Err(error),
-        }
-    }
-
-    fn parse_value(&mut self) -> Result<ParameterValue, ExpressionFailure> {
-        self.skip_space();
-        self.take('=');
-        self.skip_space();
-        if let Some(value) = parse_parameter_literal(&self.input[self.offset..]) {
-            return Ok(value);
-        }
-        let value = self.comparison()?;
-        self.skip_space();
-        if self.offset == self.input.len() {
-            Ok(value)
-        } else {
-            Err(ExpressionFailure::NoValue)
-        }
-    }
-
-    fn comparison(&mut self) -> Result<ParameterValue, ExpressionFailure> {
-        let _depth = self.ctx.enter_nested("parse SLDPRT parameter comparison")?;
-        let left = self.sum()?;
-        self.skip_space();
-        let operator = ["<=", ">=", "<>", "=", "<", ">"]
-            .into_iter()
-            .find(|operator| self.input[self.offset..].starts_with(operator));
-        let Some(operator) = operator else {
-            return Ok(left);
-        };
-        self.offset += operator.len();
-        compare_parameter_values(&left, &self.sum()?, operator)
-            .map(ParameterValue::Boolean)
-            .ok_or(ExpressionFailure::NoValue)
-    }
-
-    fn sum(&mut self) -> Result<ParameterValue, ExpressionFailure> {
-        let mut value = self.product()?;
-        loop {
-            self.skip_space();
-            let Some(op) = self.take_one(&['+', '-']) else {
-                return Ok(value);
-            };
-            value = add_parameter_values(value, self.product()?, op == '-')
-                .ok_or(ExpressionFailure::NoValue)?;
-        }
-    }
-
-    fn product(&mut self) -> Result<ParameterValue, ExpressionFailure> {
-        let mut value = self.unary()?;
-        loop {
-            self.skip_space();
-            let Some(op) = self.take_one(&['*', '/']) else {
-                return Ok(value);
-            };
-            value = multiply_parameter_values(value, self.unary()?, op == '/')
-                .ok_or(ExpressionFailure::NoValue)?;
-        }
-    }
-
-    fn unary(&mut self) -> Result<ParameterValue, ExpressionFailure> {
-        let _depth = self.ctx.enter_nested("parse SLDPRT parameter unary")?;
-        self.skip_space();
-        if self.take('-') {
-            negate_parameter_value(&self.unary()?).ok_or(ExpressionFailure::NoValue)
-        } else if self.take('+') {
-            self.unary()
-        } else {
-            self.power()
-        }
-    }
-
-    fn power(&mut self) -> Result<ParameterValue, ExpressionFailure> {
-        let base = self.primary()?;
-        self.skip_space();
-        if self.take('^') {
-            exponentiate_parameter_value(&base, &self.unary()?).ok_or(ExpressionFailure::NoValue)
-        } else {
-            Ok(base)
-        }
-    }
-
-    fn primary(&mut self) -> Result<ParameterValue, ExpressionFailure> {
-        self.skip_space();
-        if self.take('(') {
-            let value = self.comparison()?;
-            self.skip_space();
-            return if self.take(')') {
-                Ok(value)
-            } else {
-                Err(ExpressionFailure::NoValue)
-            };
-        }
-        let token = self.token()?;
-        if let Token::Bare(token) = &token {
-            self.skip_space();
-            if self.take('(') {
-                let function =
-                    ParameterFunction::parse(token.as_ref()).ok_or(ExpressionFailure::NoValue)?;
-                let mut arguments = Vec::with_capacity(function.argument_count());
-                for index in 0..function.argument_count() {
-                    if index != 0 {
-                        self.skip_space();
-                        if !self.take(',') {
-                            return Err(ExpressionFailure::NoValue);
-                        }
-                    }
-                    arguments.push(self.comparison()?);
-                }
-                self.skip_space();
-                if !self.take(')') {
-                    return Err(ExpressionFailure::NoValue);
-                }
-                return function.apply(arguments).ok_or(ExpressionFailure::NoValue);
+        Tree::Word(word) => parse_parameter_literal(word).or_else(|| read(word).cloned()),
+        Tree::Display(number) => parse_dimension_display_length(number).map(ParameterValue::Length),
+        Tree::Negate(operand) => negate_parameter_value(&evaluate(operand)?),
+        Tree::Sum(first, rest) => {
+            let mut sum = evaluate(first)?;
+            for (operator, operand) in rest {
+                let subtract = *operator == AddOp::Subtract;
+                sum = add_parameter_values(sum, evaluate(operand)?, subtract, length_unit)
+                    .ok_or(Failure::NoValue)?;
             }
-            if token.as_ref().eq_ignore_ascii_case("pi") {
-                return FiniteReal::new(std::f64::consts::PI)
-                    .map(ParameterValue::Real)
-                    .ok_or(ExpressionFailure::NoValue);
+            Some(sum)
+        }
+        Tree::Product(first, rest) => {
+            let mut product = evaluate(first)?;
+            for (operator, operand) in rest {
+                let divide = *operator == MulOp::Divide;
+                product = multiply_parameter_values(product, evaluate(operand)?, divide)
+                    .ok_or(Failure::NoValue)?;
             }
+            Some(product)
         }
-        let referenced = |token: &str| -> Result<ParameterValue, ExpressionFailure> {
-            let value = self
-                .aliases
-                .get(token)
-                .and_then(Option::as_ref)
-                .and_then(|id| self.values.get(id))
-                .ok_or(ExpressionFailure::NoValue)?;
-            Ok((value).clone())
-        };
-        match token {
-            Token::Quoted(token) => referenced(token.as_ref()),
-            Token::Bare(token) => match parse_parameter_literal(token.as_ref()) {
-                Some(value) => Ok(value),
-                None => referenced(token.as_ref()),
-            },
+        Tree::Power(operands) => {
+            let [base, exponent] = &**operands;
+            exponentiate_parameter_value(&evaluate(base)?, &evaluate(exponent)?)
         }
+        Tree::Comparison(operands, operator) => {
+            let [left, right] = &**operands;
+            compare_parameter_values(&evaluate(left)?, &evaluate(right)?, operator)
+                .map(ParameterValue::Boolean)
+        }
+        Tree::Call(function, arguments) => function.apply(
+            arguments
+                .iter()
+                .map(evaluate)
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
     }
-
-    fn token(&mut self) -> Result<Token<'a>, ExpressionFailure> {
-        let _depth = self.ctx.enter_nested("parse SLDPRT parameter token")?;
-        let rest = &self.input[self.offset..];
-        if let Some((marker, prefix)) = [
-            ("<MOD-DIAM>", "<MOD-DIAM>"),
-            ("&lt;MOD-DIAM&gt;", "<MOD-DIAM>"),
-            ("<MOD-RHO>", "R"),
-            ("&lt;MOD-RHO&gt;", "R"),
-        ]
-        .into_iter()
-        .find(|(marker, _)| rest.starts_with(marker))
-        {
-            self.offset += marker.len();
-            let Token::Bare(value) = self.token()? else {
-                return Err(ExpressionFailure::NoValue);
-            };
-            return Ok(Token::Bare(Cow::Owned(format!("{prefix}{value}"))));
-        }
-        if rest.starts_with('"') {
-            self.offset += 1;
-            let start = self.offset;
-            let mut end = start;
-            let mut closed = false;
-            while end < self.input.len() {
-                let rest = &self.input[end..];
-                if rest.starts_with("\"\"") {
-                    end += 2;
-                } else if rest.starts_with('"') {
-                    closed = true;
-                    break;
-                } else {
-                    end += rest
-                        .chars()
-                        .next()
-                        .ok_or(ExpressionFailure::NoValue)?
-                        .len_utf8();
-                }
-            }
-            if !closed {
-                self.offset = end;
-                return Err(ExpressionFailure::NoValue);
-            }
-            let mut value = String::new();
-            let mut cursor = start;
-            while cursor < end {
-                let rest = &self.input[cursor..end];
-                if rest.starts_with("\"\"") {
-                    value.push('"');
-                    cursor += 2;
-                } else {
-                    let character = rest.chars().next().ok_or(ExpressionFailure::NoValue)?;
-                    value.push(character);
-                    cursor += character.len_utf8();
-                }
-            }
-            self.offset = end + 1;
-            return Ok(Token::Quoted(Cow::Owned(value)));
-        }
-        let start = self.offset;
-        let numeric = self.input[start..]
-            .chars()
-            .next()
-            .is_some_and(|character| character.is_ascii_digit() || character == '.');
-        while self.offset < self.input.len() {
-            let character = self.input[self.offset..]
-                .chars()
-                .next()
-                .ok_or(ExpressionFailure::NoValue)?;
-            let exponent_sign = numeric
-                && matches!(character, '+' | '-')
-                && self.input[start..self.offset].ends_with(['e', 'E']);
-            if character.is_whitespace() || (!exponent_sign && "+-*/^(),=<>".contains(character)) {
-                break;
-            }
-            self.offset += character.len_utf8();
-        }
-        if self.offset == start {
-            return Err(ExpressionFailure::NoValue);
-        }
-        Ok(Token::Bare(Cow::Borrowed(&self.input[start..self.offset])))
-    }
-
-    fn skip_space(&mut self) {
-        while let Some(character) = self.input[self.offset..].chars().next() {
-            if !character.is_whitespace() {
-                break;
-            }
-            self.offset += character.len_utf8();
-        }
-    }
-
-    fn take(&mut self, expected: char) -> bool {
-        if self.input[self.offset..].starts_with(expected) {
-            self.offset += expected.len_utf8();
-            true
-        } else {
-            false
-        }
-    }
-
-    fn take_one(&mut self, expected: &[char]) -> Option<char> {
-        let character = self.input[self.offset..].chars().next()?;
-        expected.contains(&character).then(|| {
-            self.offset += character.len_utf8();
-            character
-        })
-    }
+    .ok_or(Failure::NoValue)
 }
 
 fn negate_parameter_value(value: &ParameterValue) -> Option<ParameterValue> {
@@ -346,18 +121,59 @@ fn negate_parameter_value(value: &ParameterValue) -> Option<ParameterValue> {
     })
 }
 
+/// The unit that a bare number adopts beside `quantity` in a `SolidWorks`
+/// unit-blind equation (`docs/formats/sldprt.md` §5.13): the document's
+/// `length_unit` for lengths, degrees for angles, and `None` otherwise.
+pub(crate) fn blind_unit(
+    quantity: Quantity,
+    length_unit: Option<UnitSymbol>,
+) -> Option<UnitSymbol> {
+    match quantity {
+        Quantity::LENGTH => length_unit,
+        Quantity::ANGLE => Some(UnitSymbol::Deg),
+        _ => None,
+    }
+}
+
+fn blind_value(
+    value: &ParameterValue,
+    quantity: Quantity,
+    length_unit: Option<UnitSymbol>,
+) -> Option<f64> {
+    let bare = real_parameter_value(value)?;
+    let (scale, stated) = blind_unit(quantity, length_unit)?.canonical();
+    (stated == quantity).then_some(bare * scale)
+}
+
 fn add_parameter_values(
     left: ParameterValue,
     right: ParameterValue,
     subtract: bool,
+    length_unit: Option<UnitSymbol>,
 ) -> Option<ParameterValue> {
     let sign = if subtract { -1.0 } else { 1.0 };
     Some(match (left, right) {
         (ParameterValue::Length(left), ParameterValue::Length(right)) => {
             ParameterValue::Length(Length::new(left.get() + sign * right.get())?)
         }
+        (ParameterValue::Length(left), right) => {
+            let right = blind_value(&right, Quantity::LENGTH, length_unit)?;
+            ParameterValue::Length(Length::new(left.get() + sign * right)?)
+        }
+        (left, ParameterValue::Length(right)) => {
+            let left = blind_value(&left, Quantity::LENGTH, length_unit)?;
+            ParameterValue::Length(Length::new(left + sign * right.get())?)
+        }
         (ParameterValue::Angle(left), ParameterValue::Angle(right)) => {
             ParameterValue::Angle(Angle::new(left.get() + sign * right.get())?)
+        }
+        (ParameterValue::Angle(left), right) => {
+            let right = blind_value(&right, Quantity::ANGLE, length_unit)?;
+            ParameterValue::Angle(Angle::new(left.get() + sign * right)?)
+        }
+        (left, ParameterValue::Angle(right)) => {
+            let left = blind_value(&left, Quantity::ANGLE, length_unit)?;
+            ParameterValue::Angle(Angle::new(left + sign * right.get())?)
         }
         (ParameterValue::Integer(left), ParameterValue::Integer(right)) => {
             let right = if subtract {
@@ -416,8 +232,6 @@ fn compare_integer_real(integer: i64, real: f64) -> Option<std::cmp::Ordering> {
         return None;
     }
     let Some(truncated) = truncate_f64_to_i64(real) else {
-        // The truncation lies outside the `i64` range: below it for a negative
-        // real, above it for a non-negative one.
         return Some(if real < 0.0 {
             std::cmp::Ordering::Greater
         } else {
@@ -573,63 +387,7 @@ fn integer_power_real(base: i64, exponent: i64) -> Option<f64> {
     Some(value.recip())
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(super) enum ParameterFunction {
-    Iif,
-    Abs,
-    Sin,
-    Cos,
-    Tan,
-    Sec,
-    Cosec,
-    Cotan,
-    Arcsin,
-    Arccos,
-    Atn,
-    Arcsec,
-    Arccosec,
-    Arccotan,
-    Exp,
-    Log,
-    Sqr,
-    Int,
-    Sgn,
-}
-
-impl ParameterFunction {
-    pub(super) fn parse(name: &str) -> Option<Self> {
-        [
-            ("iif", Self::Iif),
-            ("abs", Self::Abs),
-            ("sin", Self::Sin),
-            ("cos", Self::Cos),
-            ("tan", Self::Tan),
-            ("sec", Self::Sec),
-            ("cosec", Self::Cosec),
-            ("cotan", Self::Cotan),
-            ("arcsin", Self::Arcsin),
-            ("arccos", Self::Arccos),
-            ("atn", Self::Atn),
-            ("arcsec", Self::Arcsec),
-            ("arccosec", Self::Arccosec),
-            ("arccotan", Self::Arccotan),
-            ("exp", Self::Exp),
-            ("log", Self::Log),
-            ("sqr", Self::Sqr),
-            ("int", Self::Int),
-            ("sgn", Self::Sgn),
-        ]
-        .into_iter()
-        .find_map(|(word, function)| name.eq_ignore_ascii_case(word).then_some(function))
-    }
-
-    fn argument_count(self) -> usize {
-        match self {
-            Self::Iif => 3,
-            _ => 1,
-        }
-    }
-
+impl Function {
     pub(super) fn apply(self, arguments: Vec<ParameterValue>) -> Option<ParameterValue> {
         if let Self::Iif = self {
             let [condition, when_true, when_false]: [ParameterValue; 3] =
@@ -637,12 +395,7 @@ impl ParameterFunction {
             return conditional_parameter_value(&condition, when_true, when_false);
         }
         let arguments = arguments.as_slice();
-        let unary = || {
-            let [argument] = arguments else {
-                return None;
-            };
-            Some(argument)
-        };
+        let unary = || sole(arguments);
         let angle = || {
             let ParameterValue::Angle(value) = unary()? else {
                 return None;
@@ -732,32 +485,61 @@ fn parameter_numeric_value(value: &ParameterValue) -> Option<f64> {
     }
 }
 
-/// Convert a discrete integer to a native scalar without changing its value.
 pub(crate) fn exact_integer_f64(value: i64) -> Option<f64> {
     f64_from_i64(value)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        add_parameter_values, exponentiate_parameter_value, multiply_parameter_values,
-        ParameterFunction,
-    };
+    use super::{add_parameter_values, exponentiate_parameter_value, multiply_parameter_values};
     use crate::design_read::parameters::ParameterValue;
-    use cadmpeg_ir::scalar::FiniteReal;
+    use crate::equation::Function;
+    use cadmpeg_ir::design::units::UnitSymbol;
+    use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
     #[test]
     fn real_arithmetic_rejects_non_finite_results_at_construction() {
         let largest = ParameterValue::Real(FiniteReal::new(f64::MAX).unwrap());
         let two = ParameterValue::Integer(2);
-        assert!(add_parameter_values(largest.clone(), largest.clone(), false).is_none());
+        assert!(add_parameter_values(largest.clone(), largest.clone(), false, None).is_none());
         assert!(multiply_parameter_values(largest.clone(), two.clone(), false).is_none());
         assert!(exponentiate_parameter_value(&largest, &two).is_none());
-        assert!(ParameterFunction::Exp.apply(vec![largest]).is_none());
+        assert!(Function::Exp.apply(vec![largest]).is_none());
         let negative = ParameterValue::Real(FiniteReal::new(-1.0).unwrap());
-        assert!(ParameterFunction::Log
-            .apply(vec![negative.clone()])
-            .is_none());
-        assert!(ParameterFunction::Sqr.apply(vec![negative]).is_none());
+        assert!(Function::Log.apply(vec![negative.clone()]).is_none());
+        assert!(Function::Sqr.apply(vec![negative]).is_none());
+    }
+
+    #[test]
+    fn length_plus_bare_number_uses_document_length_unit() {
+        let ten = ParameterValue::Length(Length::new(10.0).unwrap());
+        let two = ParameterValue::Integer(2);
+        assert_eq!(
+            add_parameter_values(ten.clone(), two.clone(), false, Some(UnitSymbol::Mm)),
+            Some(ParameterValue::Length(Length::new(12.0).unwrap()))
+        );
+        assert_eq!(
+            add_parameter_values(ten.clone(), two.clone(), false, Some(UnitSymbol::In)),
+            Some(ParameterValue::Length(Length::new(60.8).unwrap()))
+        );
+        assert_eq!(
+            add_parameter_values(two.clone(), ten.clone(), false, Some(UnitSymbol::In)),
+            Some(ParameterValue::Length(Length::new(60.8).unwrap()))
+        );
+        assert_eq!(add_parameter_values(ten, two, false, None), None);
+    }
+
+    #[test]
+    fn an_angle_plus_a_bare_number_adds_degrees() {
+        let right_angle = ParameterValue::Angle(Angle::new(std::f64::consts::FRAC_PI_2).unwrap());
+        let ninety = ParameterValue::Integer(90);
+        for unit in [None, Some(UnitSymbol::In)] {
+            let Some(ParameterValue::Angle(sum)) =
+                add_parameter_values(right_angle.clone(), ninety.clone(), false, unit)
+            else {
+                panic!("an angle and a bare number make an angle");
+            };
+            assert!((sum.get() - std::f64::consts::PI).abs() < 1.0e-12);
+        }
     }
 }

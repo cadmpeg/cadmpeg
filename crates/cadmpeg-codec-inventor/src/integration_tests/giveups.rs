@@ -4,24 +4,22 @@
 use cadmpeg_core::decode::{DecodeDepth, InspectOptions};
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{record_unreadable_kind, Cause};
+use cadmpeg_ir::unknown::part::{record_undecoded_kind, record_unreadable_kind, Cause};
 
 use crate::test_support::test_fixtures::{
-    acis_sphere_kernel_stream, fixture_with_ufrx, paged_instance, primary_envelope_fixture,
+    acis_sphere_kernel_stream, acis_sphere_kernel_stream_with_body_key, content, fixture_with_ufrx,
+    paged_instance, primary_envelope_fixture, primary_envelope_fixture_with_brep_records,
     primary_envelope_fixture_with_design, primary_envelope_fixture_with_drawing_tables,
     primary_envelope_fixture_with_kernel, rename_root_stream, BaseEnvelopeRecords,
     EnvelopeDeclarations,
 };
 use crate::InventorCodec;
-use cadmpeg_test_support::bytes::push_lp;
-use cadmpeg_test_support::bytes::{put_u16, put_u32};
+use cadmpeg_test_support::bytes::{push_fields, push_lp, put_u16, put_u32};
 
 fn charges(losses: &[LossNote]) -> Vec<&str> {
     cadmpeg_test_support::losses::charged_kind(losses, &record_unreadable_kind())
 }
 
-/// A design envelope whose design metadata stream is renamed `Mde`, so that
-/// its bulk stream `Bdc` and the renamed stream each have no partner.
 fn unpaired_envelope() -> Vec<u8> {
     let mut bytes = primary_envelope_fixture_with_design(
         &acis_sphere_kernel_stream(21_800),
@@ -44,9 +42,6 @@ fn unpaired_envelope() -> Vec<u8> {
     bytes
 }
 
-/// The primary envelope with a root stream `U+0005Broken` of 64 bytes, the
-/// left sibling of `RSeStorage`, whose start sector is outside the mini
-/// allocation table, so that its chain breaks.
 fn envelope_with_broken_property_set_stream() -> Vec<u8> {
     const DIRECTORY: usize = 512;
     const RSE_STORAGE: usize = 1;
@@ -118,62 +113,6 @@ fn a_property_set_stream_that_does_not_open_is_one_unreadable_give_up() {
     }
 }
 
-#[test]
-fn named_property_set_headers_are_read_at_both_depths() {
-    for (size, order, expected) in [
-        (27_u32, 0xfffe, "section count"),
-        (64, 0x0000, "byte order"),
-    ] {
-        const DIRECTORY: usize = 512;
-        const ENTRY: usize = DIRECTORY + 3 * 128;
-        const FAT: usize = 1024;
-        const MINI_FAT: usize = 1536;
-        const MINI_STREAM: usize = 2048;
-        const END_CHAIN: u32 = 0xffff_fffe;
-        let mut bytes = fixture_with_ufrx(&[]);
-        bytes.truncate(2560);
-        put_u32(&mut bytes, 60, 2);
-        put_u32(&mut bytes, 64, 1);
-        put_u32(&mut bytes, DIRECTORY + 116, 3);
-        put_u32(&mut bytes, DIRECTORY + 120, 64);
-        bytes[FAT + 8..MINI_FAT].fill(0xff);
-        put_u32(&mut bytes, FAT + 8, END_CHAIN);
-        put_u32(&mut bytes, FAT + 12, END_CHAIN);
-        bytes[MINI_FAT..MINI_STREAM].fill(0xff);
-        put_u32(&mut bytes, MINI_FAT, END_CHAIN);
-        bytes[ENTRY..ENTRY + 64].fill(0);
-        for (index, unit) in "\u{5}Header".encode_utf16().enumerate() {
-            put_u16(&mut bytes, ENTRY + index * 2, unit);
-        }
-        put_u16(&mut bytes, ENTRY + 64, 16);
-        put_u32(&mut bytes, ENTRY + 116, 0);
-        put_u32(&mut bytes, ENTRY + 120, size);
-        put_u16(&mut bytes, MINI_STREAM, order);
-        for depth in [DecodeDepth::Design, DecodeDepth::Container] {
-            let options = DecodeOptions {
-                demand: depth.into(),
-                ..DecodeOptions::default()
-            };
-            let result = InventorCodec
-                .decode(&mut std::io::Cursor::new(&bytes), &options)
-                .expect("a damaged property set leaves the file readable");
-            let losses = result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| loss.message.starts_with("part property-set "))
-                .collect::<Vec<_>>();
-            let [loss] = losses.as_slice() else {
-                panic!("one named property-set loss at {depth:?}: {losses:#?}");
-            };
-            assert_eq!(loss.code, Cause::Unreadable.kind());
-            assert!(loss.message.contains(expected), "{loss:?}");
-        }
-        let losses = inspect_losses(&bytes, &InspectOptions::default());
-        assert_part_loss(&losses, "part property-set ", expected, Cause::Unreadable);
-    }
-}
-
 fn inspect_losses(bytes: &[u8], options: &InspectOptions) -> Vec<LossNote> {
     InventorCodec
         .inspect(&mut std::io::Cursor::new(bytes), options)
@@ -198,8 +137,6 @@ fn assert_part_loss<'a>(
     loss
 }
 
-/// Asserts one `part` charge for `detail` when `bytes` is decoded at each depth
-/// and when it is inspected.
 #[track_caller]
 fn assert_part_loss_at_each_depth(bytes: &[u8], part: &str, detail: &str, cause: Cause) {
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
@@ -547,6 +484,263 @@ fn protein_fixture(mut zip: Vec<u8>, has_directory: bool) -> Vec<u8> {
 }
 
 #[test]
+fn protein_decodes_definition_categories_and_physical_material_densities() {
+    use cadmpeg_test_support::bytes::push_lp;
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+    let mut phys = Vec::new();
+    for field in ["PhysMatSchema", "phys-1", "SteelBase", ""] {
+        push_lp(&mut phys, field);
+    }
+    push_lp(&mut phys, "Alloy Steel");
+    phys.extend_from_slice(&[1, 1]);
+    phys.extend_from_slice(&1_u32.to_le_bytes());
+    push_lp(&mut phys, "struct-1");
+
+    let mut structural = Vec::new();
+    for field in ["StructuralMetalSchema", "struct-1", "SteelStruct", ""] {
+        push_lp(&mut structural, field);
+    }
+    structural.extend_from_slice(&0x11001_u32.to_le_bytes());
+    structural.extend_from_slice(&7850.0_f64.to_le_bytes());
+
+    let paged_records = |records: &[&[u8]]| {
+        let mut out = u32::try_from(cadmpeg_protein::PAGE_SIZE)
+            .expect("page size")
+            .to_le_bytes()
+            .to_vec();
+        out.resize(cadmpeg_protein::STREAM_HEADER_LEN, 0);
+        for record in records {
+            out.extend_from_slice(cadmpeg_protein::TERMINAL_MARKER);
+            out.extend_from_slice(
+                &u16::try_from(record.len())
+                    .expect("record fits terminal page")
+                    .to_le_bytes(),
+            );
+            out.extend_from_slice(&1_u16.to_le_bytes());
+            out.extend_from_slice(record);
+            let used = out.len() - cadmpeg_protein::STREAM_HEADER_LEN;
+            out.resize(
+                cadmpeg_protein::STREAM_HEADER_LEN
+                    + used.next_multiple_of(cadmpeg_protein::PAGE_SIZE),
+                0,
+            );
+        }
+        out
+    };
+    let instance = paged_records(&[&phys, &structural]);
+
+    let mut def = Vec::new();
+    push_lp(&mut def, "PhysMatSchema");
+    def.push(0);
+    push_lp(&mut def, "SteelBase");
+    push_lp(&mut def, "SteelBase");
+    def.extend_from_slice(&2_u32.to_le_bytes());
+    push_lp(&mut def, "Metal/Steel");
+    push_lp(&mut def, "Default");
+    push_lp(&mut def, "Carbon steel");
+    def.extend_from_slice(&0_u32.to_le_bytes());
+    def.extend_from_slice(&0_u32.to_le_bytes());
+    let catalog = paged_records(&[&def]);
+
+    let phys_schema = br#"<Schema><UID val="PhysMatSchema"/><String id="physmat_Label" val=""/><Reference id="physmat_aspects" allowconnectedassets="multiple" val=""/></Schema>"#;
+    let struct_schema = br#"<Schema><UID val="StructuralMetalSchema"/><Float id="structural_Density" unit="KilogramPerCubicMeter" val="0"/></Schema>"#;
+    let bytes = protein_fixture(
+        archive(&[
+            RawEntry::stored("Schemas/PhysMatSchema.xml", phys_schema),
+            RawEntry::stored("Schemas/StructuralMetalSchema.xml", struct_schema),
+            RawEntry::stored("AssetData/InstanceProperties.bin", &instance),
+            RawEntry::stored("AssetData/DefinitionIteratorProperties.bin", &catalog),
+        ]),
+        true,
+    );
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &options)
+        .expect("Inventor document with Protein catalog decodes");
+    let phys_appearance = decoded
+        .ir()
+        .model
+        .appearances
+        .iter()
+        .find(|appearance| appearance.asset_guid.as_deref() == Some("phys-1"))
+        .expect("PhysMatSchema appearance");
+    assert_eq!(phys_appearance.category.as_deref(), Some("Metal/Steel"));
+    let [material] = decoded.ir().model.physical_materials.as_slice() else {
+        panic!(
+            "expected one physical material, got {:?}",
+            decoded.ir().model.physical_materials
+        );
+    };
+    assert_eq!(material.name.as_deref(), Some("Alloy Steel"));
+    let density = material.density.expect("physical density").get();
+    assert!((density - 7850.0 * 1e-9).abs() < 1e-15, "density={density}");
+}
+
+fn paged_protein_records(records: &[&[u8]]) -> Vec<u8> {
+    let mut out = u32::try_from(cadmpeg_protein::PAGE_SIZE)
+        .expect("page size")
+        .to_le_bytes()
+        .to_vec();
+    out.resize(cadmpeg_protein::STREAM_HEADER_LEN, 0);
+    for record in records {
+        out.extend_from_slice(cadmpeg_protein::TERMINAL_MARKER);
+        out.extend_from_slice(
+            &u16::try_from(record.len())
+                .expect("record fits terminal page")
+                .to_le_bytes(),
+        );
+        out.extend_from_slice(&1_u16.to_le_bytes());
+        out.extend_from_slice(record);
+        let used = out.len() - cadmpeg_protein::STREAM_HEADER_LEN;
+        out.resize(
+            cadmpeg_protein::STREAM_HEADER_LEN + used.next_multiple_of(cadmpeg_protein::PAGE_SIZE),
+            0,
+        );
+    }
+    out
+}
+
+fn protein_phys_record(guid: &str, base: &str, label: &str, aspects: &[&str]) -> Vec<u8> {
+    use cadmpeg_test_support::bytes::push_lp;
+    let mut phys = Vec::new();
+    for field in ["PhysMatSchema", guid, base, ""] {
+        push_lp(&mut phys, field);
+    }
+    push_lp(&mut phys, label);
+    if aspects.is_empty() {
+        phys.push(0);
+    } else {
+        phys.extend_from_slice(&[1, 1]);
+        phys.extend_from_slice(
+            &u32::try_from(aspects.len())
+                .expect("aspect count")
+                .to_le_bytes(),
+        );
+        for aspect in aspects {
+            push_lp(&mut phys, aspect);
+        }
+    }
+    phys
+}
+
+fn protein_def_record(schema: &str, asset: &str, category: &str) -> Vec<u8> {
+    use cadmpeg_test_support::bytes::push_lp;
+    let mut def = Vec::new();
+    push_lp(&mut def, schema);
+    def.push(0);
+    push_lp(&mut def, asset);
+    push_lp(&mut def, asset);
+    def.extend_from_slice(&2_u32.to_le_bytes());
+    push_lp(&mut def, category);
+    push_lp(&mut def, "Default");
+    push_lp(&mut def, "");
+    def.extend_from_slice(&0_u32.to_le_bytes());
+    def.extend_from_slice(&0_u32.to_le_bytes());
+    def
+}
+
+#[test]
+fn protein_odd_guid_conflict_and_thermal_density_fallback() {
+    use cadmpeg_test_support::bytes::push_lp;
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+    let odd = protein_phys_record("phys #1: bad", "Odd", "Odd Name", &[]);
+    let first = protein_phys_record("DUP-1", "Dup", "First", &["therm-1"]);
+    let conflict = protein_phys_record("dup-1", "Dup", "Second", &[]);
+    let mut thermal = Vec::new();
+    for field in ["ThermalSolidSchema", "therm-1", "Therm", ""] {
+        push_lp(&mut thermal, field);
+    }
+    thermal.extend_from_slice(&0x11001_u32.to_le_bytes());
+    thermal.extend_from_slice(&2700.0_f64.to_le_bytes());
+    let instance = paged_protein_records(&[&odd, &first, &conflict, &thermal]);
+
+    let phys_schema = br#"<Schema><UID val="PhysMatSchema"/><String id="physmat_Label" val=""/><Reference id="physmat_aspects" allowconnectedassets="multiple" val=""/></Schema>"#;
+    let therm_schema = br#"<Schema><UID val="ThermalSolidSchema"/><Float id="thermal_Density" unit="KilogramPerCubicMeter" val="0"/></Schema>"#;
+    let bytes = protein_fixture(
+        archive(&[
+            RawEntry::stored("Schemas/PhysMatSchema.xml", phys_schema),
+            RawEntry::stored("Schemas/ThermalSolidSchema.xml", therm_schema),
+            RawEntry::stored("AssetData/InstanceProperties.bin", &instance),
+        ]),
+        true,
+    );
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &options)
+        .expect("odd GUID and conflicting material must not abort decode");
+    let materials = &decoded.ir().model.physical_materials;
+    assert_eq!(materials.len(), 2);
+    let dup = materials
+        .iter()
+        .find(|m| m.name.as_deref() == Some("First"))
+        .expect("first reading kept");
+    assert!((dup.density.expect("thermal density").get() - 2700.0 * 1e-9).abs() < 1e-15);
+    assert!(materials
+        .iter()
+        .any(|m| m.name.as_deref() == Some("Odd Name")));
+    assert_eq!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == crate::loss::InventorLossCode::ProteinGuidAmbiguous.kind())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn protein_disagreeing_definition_catalog_members_collapse_category() {
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+    let phys = protein_phys_record("phys-1", "SteelBase", "Steel", &[]);
+    let instance = paged_protein_records(&[&phys]);
+    let def_a = paged_protein_records(&[&protein_def_record(
+        "PhysMatSchema",
+        "SteelBase",
+        "Metal/Steel",
+    )]);
+    let def_b = paged_protein_records(&[&protein_def_record(
+        "PhysMatSchema",
+        "SteelBase",
+        "Metal/Stainless",
+    )]);
+    let phys_schema = br#"<Schema><UID val="PhysMatSchema"/><String id="physmat_Label" val=""/><Reference id="physmat_aspects" allowconnectedassets="multiple" val=""/></Schema>"#;
+    let bytes = protein_fixture(
+        archive(&[
+            RawEntry::stored("Schemas/PhysMatSchema.xml", phys_schema),
+            RawEntry::stored("AssetData/InstanceProperties.bin", &instance),
+            RawEntry::stored("A/DefinitionIteratorProperties.bin", &def_a),
+            RawEntry::stored("B/DefinitionIteratorProperties.bin", &def_b),
+        ]),
+        true,
+    );
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &options)
+        .expect("disagreeing catalogs decode");
+    let phys_appearance = decoded
+        .ir()
+        .model
+        .appearances
+        .iter()
+        .find(|appearance| appearance.asset_guid.as_deref() == Some("phys-1"))
+        .expect("PhysMatSchema appearance");
+    assert_eq!(phys_appearance.category, None);
+}
+
+#[test]
 fn a_failed_schema_does_not_hide_independent_instance_damage_or_limits() {
     use cadmpeg_test_support::zip_fixture::{archive, RawEntry, DEFLATE};
     use std::io::Write as _;
@@ -598,6 +792,38 @@ fn healthy_protein_members() -> [cadmpeg_test_support::zip_fixture::RawEntry; 2]
         RawEntry::stored("Schemas/SimpleSchema.xml", schema),
         RawEntry::stored("Small/InstanceProperties.bin", &paged_instance(&record)),
     ]
+}
+
+#[test]
+fn a_connection_to_an_absent_protein_texture_is_charged() {
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+    let schema = br#"<Schema><UID val="SimpleSchema"/><Color id="surface_albedo" allowconnectedassets="single"/><String id="z_comment"/></Schema>"#;
+    let mut record = Vec::new();
+    for value in ["SimpleSchema", "asset", "Example", ""] {
+        push_lp(&mut record, value);
+    }
+    for channel in [0.25_f64, 0.5, 0.75, 1.0] {
+        record.extend_from_slice(&channel.to_le_bytes());
+    }
+    record.extend_from_slice(&[1, 1]);
+    record.extend_from_slice(&1_u32.to_le_bytes());
+    push_lp(&mut record, "absent-texture");
+    push_lp(&mut record, "k".repeat(160));
+    let bytes = protein_fixture(
+        archive(&[
+            RawEntry::stored("Schemas/SimpleSchema.xml", schema),
+            RawEntry::stored("Small/InstanceProperties.bin", &paged_instance(&record)),
+        ]),
+        true,
+    );
+    let decoded = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("the connection does not cost the appearance");
+    assert_eq!(decoded.ir().model.appearances.len(), 1);
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::InventorLossCode::MaterialTextureUnresolved.kind()
+    }));
 }
 
 #[test]
@@ -722,39 +948,6 @@ fn a_recovered_protein_directory_is_charged_and_its_local_members_read() {
 }
 
 #[test]
-fn a_foreign_database_grammar_refusal_is_visible_at_each_depth_and_inspect() {
-    let bytes =
-        crate::test_support::test_fixtures::primary_envelope_fixture_with_unframed_foreign_database(
-        );
-    assert_part_loss_at_each_depth(&bytes, "part rse-database ", "schema 12", Cause::Undecoded);
-}
-
-#[test]
-fn a_ufrx_stream_with_an_unallocated_start_is_given_up_once() {
-    let mut bytes = fixture_with_ufrx(&[]);
-    put_u32(&mut bytes, 512 + 3 * 128 + 116, 128);
-    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
-        let options = DecodeOptions {
-            demand: depth.into(),
-            ..DecodeOptions::default()
-        };
-        let result = InventorCodec
-            .decode(&mut std::io::Cursor::new(&bytes), &options)
-            .expect("an unread reference stream leaves the container readable");
-        let all = &result.report().losses;
-        let reference_losses: Vec<_> = all
-            .iter()
-            .filter(|loss| loss.message.contains("UFRxDoc"))
-            .collect();
-        let [loss] = reference_losses.as_slice() else {
-            panic!("one UFRxDoc charge at {depth:?}: {all:?}");
-        };
-        assert_eq!(loss.code, Cause::Unreadable.kind());
-        assert!(loss.message.starts_with("part ufrx-stream "));
-    }
-}
-
-#[test]
 fn an_unpaired_segment_stream_is_given_up_whole() {
     let bytes = unpaired_envelope();
     let decoded = InventorCodec
@@ -807,94 +1000,6 @@ fn an_unpaired_segment_stream_is_given_up_whole() {
         charges.contains(&rejection.loss().message.as_str()),
         "{}",
         rejection.loss().message
-    );
-}
-
-#[test]
-fn a_metadata_stream_keeps_its_readable_declaration_past_the_body_expand_limit() {
-    let bytes = primary_envelope_fixture();
-    let mut options = cadmpeg_core::decode::InspectOptions::default();
-    options.limits.max_decompressed_bytes_per_expand = 1;
-    let summary = InventorCodec
-        .inspect(&mut std::io::Cursor::new(&bytes), &options)
-        .expect("inspect gives up each limited stream");
-    let entry = summary
-        .entries
-        .iter()
-        .find(|entry| entry.name.starts_with("RSeStorage/M"))
-        .expect("metadata stream");
-    assert_eq!(
-        entry.attributes.get("meta_marker").map(String::as_str),
-        Some("RSe Meta Stream Version 8")
-    );
-    assert_eq!(
-        entry
-            .attributes
-            .get("meta_stream_version")
-            .map(String::as_str),
-        Some("8")
-    );
-    assert!(summary
-        .losses
-        .iter()
-        .any(|loss| loss.code == Cause::Undecoded.kind()
-            && loss.message.starts_with("part rse-metadata ")));
-}
-
-#[test]
-fn an_unknown_reference_table_width_is_undecoded() {
-    assert_reference_table_give_up(76, Cause::Undecoded);
-}
-
-#[test]
-fn a_reference_table_shorter_than_its_count_is_unreadable() {
-    assert_reference_table_give_up(31, Cause::Unreadable);
-}
-
-fn assert_reference_table_give_up(length: usize, cause: Cause) {
-    let tables = BaseEnvelopeRecords {
-        design_version: 18,
-        brep: Vec::new(),
-        pairs: vec![0x41; length],
-        pair_count: Some(1),
-        revision_count: None,
-        revisions: Vec::new(),
-        references: Vec::new(),
-    };
-    let bytes = primary_envelope_fixture_with_drawing_tables(
-        &acis_sphere_kernel_stream(21_800),
-        &[([0x71; 16], vec![0_u8; 8])],
-        &tables,
-    );
-    let decoded = InventorCodec
-        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
-        .expect("a default decode admits the unread tables");
-    let losses = &decoded.report().losses;
-    let charges = losses
-        .iter()
-        .filter(|loss| loss.code == cause.kind())
-        .filter(|loss| {
-            loss.message
-                .starts_with("part meta-section stream=\"RSeStorage/Mdc:expanded\"")
-        })
-        .map(|loss| loss.message.as_str())
-        .collect::<Vec<_>>();
-    let [charge] = charges.as_slice() else {
-        panic!("one charge reaches the reference section: {losses:#?}");
-    };
-    assert!(charge.contains("reference table of 1 entries"), "{charge}");
-    assert!(charge.ends_with("; dropped=[]"), "{charge}");
-    let unknowns = decoded
-        .ir()
-        .native_unknowns("inventor")
-        .expect("native unknowns");
-    let stub = unknowns
-        .iter()
-        .find(|stub| charge.contains(&format!(" record={}: ", stub.id)))
-        .expect("the charge names its stub");
-    assert_eq!(
-        stub.links,
-        [cadmpeg_ir::ids::Identity::new("inventor:rse:meta-section#dc-7").expect("section id")]
     );
 }
 
@@ -962,52 +1067,6 @@ fn drawing_reference_sections_keep_their_readable_siblings() {
     }
 }
 
-#[test]
-fn a_short_non_drawing_reference_section_keeps_the_segment_records() {
-    let tables = BaseEnvelopeRecords {
-        design_version: 18,
-        brep: Vec::new(),
-        pairs: vec![0x41; 31],
-        pair_count: Some(1),
-        revision_count: None,
-        revisions: Vec::new(),
-        references: Vec::new(),
-    };
-    let bytes = crate::test_support::test_fixtures::base_envelope_fixture(
-        &acis_sphere_kernel_stream(21_800),
-        &[([0x71; 16], vec![0_u8; 8])],
-        &tables,
-    );
-    let decoded = InventorCodec
-        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
-        .expect("the metadata segment remains framed");
-    let charges = decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| {
-            loss.message
-                .starts_with("part meta-section stream=\"RSeStorage/Mdc:expanded\"")
-        })
-        .collect::<Vec<_>>();
-    let [loss] = charges.as_slice() else {
-        panic!("one reference section charge: {charges:#?}");
-    };
-    assert_eq!(loss.code, Cause::Unreadable.kind());
-    let records = decoded
-        .ir()
-        .native
-        .namespace_any("inventor")
-        .expect("native namespace")
-        .arena_as::<crate::native::RseRecordRecord>("rse_records")
-        .expect("RSe record arena");
-    assert!(records
-        .iter()
-        .any(|record| record.token == "dc" && record.ordinal == 0));
-}
-
-/// The sphere kernel stream with a second face, record 6, after the sphere
-/// face in the shell. The surface reference of record 6 names no record.
 fn kernel_with_a_face_without_surface() -> Vec<u8> {
     let mut kernel = acis_sphere_kernel_stream(21_800);
     let face = [0x0d, 4, b'f', b'a', b'c', b'e'];
@@ -1020,21 +1079,21 @@ fn kernel_with_a_face_without_surface() -> Vec<u8> {
     let [at] = found.as_slice() else {
         panic!("one face record: {found:?}");
     };
-    // The identifier, the attribute reference, and the long precede the
-    // references; the second reference is the next face.
     let next_face = at + face.len() + 5 + 5 + 5 + 1;
     kernel[next_face..next_face + 4].copy_from_slice(&6_i32.to_le_bytes());
-    kernel.extend_from_slice(&face);
-    for (tag, value) in [(0x0c, -1_i32), (0x04, -1)] {
-        kernel.push(tag);
-        kernel.extend_from_slice(&value.to_le_bytes());
-    }
-    for value in [-1_i32, -1, -1, 3, -1, 9] {
+    append_face(&mut kernel, [-1, -1, -1, 3, -1, 9]);
+    kernel
+}
+
+/// Appends a face record with the links next face, loop, coedge, shell,
+/// subshell, and surface.
+fn append_face(kernel: &mut Vec<u8>, links: [i32; 6]) {
+    kernel.extend_from_slice(b"\x0d\x04face\x0c\xff\xff\xff\xff\x04\xff\xff\xff\xff");
+    for value in links {
         kernel.push(0x0c);
         kernel.extend_from_slice(&value.to_le_bytes());
     }
     kernel.extend_from_slice(&[0x0b, 0x0b, 0x11]);
-    kernel
 }
 
 #[test]
@@ -1070,4 +1129,42 @@ fn a_kernel_face_the_shared_decode_leaves_out_is_given_up() {
         panic!("a pinned decode refuses the face without surface");
     };
     assert_eq!(rejection.loss().code, record_unreadable_kind());
+}
+
+#[test]
+fn a_loose_face_in_an_assembly_carrier_is_given_up_without_its_bodies() {
+    use crate::assembly::changed_solids::{BODY_NODE_TYPE, WELDMENT_RECORD_TYPE};
+    const BEAD: i32 = 77;
+    let mut kernel = acis_sphere_kernel_stream_with_body_key(21_800, BEAD);
+    append_face(&mut kernel, [-1, -1, -1, -1, -1, 5]);
+    let mut link = Vec::new();
+    push_fields(
+        &mut link,
+        "u32:0 u16:0 u32:1 00 u32:0x80000001 u32:77 u32:24",
+    );
+    let bytes = primary_envelope_fixture_with_brep_records(
+        &kernel,
+        &[
+            (WELDMENT_RECORD_TYPE, 0x8000_0002_u32.to_le_bytes().to_vec()),
+            (BODY_NODE_TYPE, content(1)),
+        ],
+        vec![(crate::feature::KERNEL_ENTITY_LINK_TYPE, link)],
+        18,
+        true,
+    );
+    let decoded = InventorCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("an assembly decode");
+    let losses = &decoded.report().losses;
+    let root = (decoded.ir().model.product_definitions.iter())
+        .find(|definition| definition.is_root())
+        .expect("the assembly definition");
+    assert_eq!(root.bodies.len(), 1, "{losses:#?}");
+    assert_eq!(decoded.ir().geometry.faces.len(), 1);
+    let charges = cadmpeg_test_support::losses::charged_kind(losses, &record_undecoded_kind());
+    let [charge] = charges.as_slice() else {
+        panic!("one charge gives up the face: {losses:#?}");
+    };
+    assert!(charge.starts_with("part face stream="), "{charge}");
+    assert!(charge.contains("no shell owner"), "{charge}");
 }

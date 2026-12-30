@@ -6,7 +6,6 @@ use serde::{ser::SerializeMap, Deserialize, Deserializer, Serialize, Serializer}
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// Nonempty, distinct, nonblank scalar identities with disjoint selected roles.
 pub(crate) struct RelationScalars {
     refs: Vec<String>,
     parameter: Option<usize>,
@@ -24,7 +23,8 @@ impl RelationScalars {
         let mut duplicate_display = false;
         let mut seen = HashSet::new();
         for scalar in scalars {
-            admit_distinct(&mut seen, &scalar.id).map_err(cadmpeg_core::CodecError::malformed)?;
+            check_distinct(&scalar.id, || seen.insert(&scalar.id))
+                .map_err(cadmpeg_core::CodecError::malformed)?;
             let index = refs.len();
             match scalar.role {
                 FeatureInputScalarRole::Driving => {
@@ -61,7 +61,7 @@ impl RelationScalars {
         }
         let mut seen = HashSet::new();
         for id in &refs {
-            admit_distinct(&mut seen, id).map_err(str::to_owned)?;
+            check_distinct(id, || seen.insert(id)).map_err(str::to_owned)?;
         }
         let index = |id: Option<String>, field| {
             id.map(|id| {
@@ -96,7 +96,8 @@ impl RelationScalars {
     }
 
     pub(crate) fn push(&mut self, id: &str) -> Result<(), cadmpeg_core::CodecError> {
-        check_member(&self.refs, id).map_err(cadmpeg_core::CodecError::malformed)?;
+        let is_new = || self.refs.iter().all(|member| member != id);
+        check_distinct(id, is_new).map_err(cadmpeg_core::CodecError::malformed)?;
         self.refs.push(id.to_owned());
         Ok(())
     }
@@ -117,29 +118,13 @@ impl RelationScalars {
     pub(crate) fn clear_parameter(&mut self) {
         self.parameter = None;
     }
-
-    #[cfg(test)]
-    pub(crate) fn clear_display(&mut self) {
-        self.display = None;
-    }
 }
 
-/// Admits `id` into `seen`, refusing a blank or repeated identity.
-fn admit_distinct<'a>(seen: &mut HashSet<&'a str>, id: &'a str) -> Result<(), &'static str> {
+fn check_distinct(id: &str, is_new: impl FnOnce() -> bool) -> Result<(), &'static str> {
     if id.trim().is_empty() {
         return Err("scalar_refs identities must be nonblank");
     }
-    if !seen.insert(id) {
-        return Err("scalar_refs identities must be distinct");
-    }
-    Ok(())
-}
-
-fn check_member(refs: &[String], id: &str) -> Result<(), &'static str> {
-    if id.trim().is_empty() {
-        return Err("scalar_refs identities must be nonblank");
-    }
-    if refs.iter().any(|member| member == id) {
+    if !is_new() {
         return Err("scalar_refs identities must be distinct");
     }
     Ok(())
@@ -155,18 +140,12 @@ pub(crate) struct RelationScalarsWire {
 }
 
 impl RelationScalarsWire {
-    pub(crate) fn into_checked(self) -> Result<RelationScalars, String> {
+    pub(super) fn into_checked(self) -> Result<RelationScalars, String> {
         RelationScalars::from_refs(
             self.scalar_refs,
             self.parameter_scalar_ref,
             self.display_scalar_ref,
         )
-    }
-
-    pub(crate) fn admit(self) -> Result<RelationScalars, cadmpeg_core::CodecError> {
-        self.into_checked().map_err(|error| {
-            cadmpeg_core::CodecError::malformed(format_args!("relation instance: {error}"))
-        })
     }
 }
 
@@ -261,7 +240,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_parameter_scalar_ref,
     String,

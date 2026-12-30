@@ -9,26 +9,28 @@ use cadmpeg_core::CodecError;
 
 use super::atom::{uleb_index, StringPool};
 use super::element::Element;
-use super::{family, ChildOccurrence, Definition, DefinitionRole, Placement, Residue};
+use super::{
+    family, ChildOccurrence, Definition, DefinitionRole, PaletteEntry, Placement, Residue,
+};
 use crate::layout::token;
+use crate::loss::PvzLossCode;
 
 /// Type of a descriptor-`0x92` definition that roots illustrations.
 const DEFINITION_ILLUSTRATION_ROOT: u16 = 0x01;
+/// Type of a descriptor-`0x12` palette entry holding three `f32` values (§3.12).
+const PALETTE_ENTRY_RGB: u16 = 0x04;
+/// Type of a descriptor-`0x12` palette entry holding six `f32` values (§3.12).
+const PALETTE_ENTRY_SIX: u16 = 0x05;
+/// Type of a descriptor-`0x12` palette entry holding ten `f32` values (§3.12).
+const PALETTE_ENTRY_TEN: u16 = 0x15;
 /// Type of a descriptor-`0x12` geometry element that carries bounds.
 const GEOMETRY_WITH_BOUNDS: u16 = 0x01;
-/// `f32` bounds of a geometry element: a minimum and a maximum corner.
 const BOUNDS_VALUES: usize = 6;
-/// Low four bits of a placement kind: the placement encoding.
 const PLACEMENT_ENCODING: u16 = 0x0f;
-/// Placement kind bits above the encoding nibble.
 const PLACEMENT_FLAGS: u16 = 0xfff0;
-/// Placement encoding: identity.
 const PLACEMENT_IDENTITY: u16 = 0x8;
-/// Placement encoding: translation.
 const PLACEMENT_TRANSLATION: u16 = 0xa;
-/// Placement encoding: basis.
 const PLACEMENT_BASIS: u16 = 0xc;
-/// Placement encoding: translation, then basis.
 const PLACEMENT_TRANSLATION_BASIS: u16 = 0xe;
 
 /// Bytes after the name atom of a typed definition (§3.7).
@@ -41,7 +43,6 @@ fn definition_attribute_len(kind: u16) -> Option<usize> {
     }
 }
 
-/// Reads the definitions of the structure stream root.
 pub(super) fn read(
     root: &Element<'_>,
     pool: &StringPool,
@@ -57,6 +58,7 @@ pub(super) fn read(
     for child in root.children() {
         match child.family {
             family::DEFINITION => definitions.push(read_definition(child, pool, residue)?),
+            family::APPEARANCE_PALETTE => read_palette(child, residue)?,
             _ => residue.element(child),
         }
     }
@@ -74,6 +76,53 @@ pub(super) fn read(
         }
     }
     Ok(definitions)
+}
+
+fn read_palette(element: &Element<'_>, residue: &mut Residue) -> Result<(), CodecError> {
+    // Palette semantics (PVZ-07) remain open, so `0x2e` stays in the residue
+    // while its typed `0x2f` entries are decoded and checked.
+    residue.element(element);
+    if !element.is(family::APPEARANCE_PALETTE, token::DESC_CHILDREN, None) {
+        return Ok(());
+    }
+    for entry in element.children() {
+        let mut payload = entry.payload;
+        let parsed = match (entry.family, entry.descriptor, entry.kind) {
+            (family::PALETTE_ENTRY, token::DESC_U8_LENGTH_U8_TYPE, Some(PALETTE_ENTRY_RGB))
+                if payload.remaining() == 3 * 4 =>
+            {
+                let values = f32s::<3>(&mut payload)?;
+                values
+                    .iter()
+                    .all(|v| v.is_finite())
+                    .then_some(PaletteEntry::Rgb(values))
+            }
+            (family::PALETTE_ENTRY, token::DESC_U8_LENGTH_U8_TYPE, Some(PALETTE_ENTRY_SIX))
+                if payload.remaining() == 6 * 4 =>
+            {
+                let values = f32s::<6>(&mut payload)?;
+                values
+                    .iter()
+                    .all(|v| v.is_finite())
+                    .then_some(PaletteEntry::Six(values))
+            }
+            (family::PALETTE_ENTRY, token::DESC_U8_LENGTH_U8_TYPE, Some(PALETTE_ENTRY_TEN))
+                if payload.remaining() == 10 * 4 =>
+            {
+                let values = f32s::<10>(&mut payload)?;
+                values
+                    .iter()
+                    .all(|v| v.is_finite())
+                    .then_some(PaletteEntry::Ten(values))
+            }
+            _ => None,
+        };
+        match parsed {
+            Some(value) => residue.palette.push(value),
+            None => residue.element(entry),
+        }
+    }
+    Ok(())
 }
 
 fn read_definition(
@@ -102,7 +151,9 @@ fn read_definition(
         )));
     }
     if typed.is_some() {
-        residue.definition_attributes += 1;
+        residue
+            .tally
+            .add(PvzLossCode::StructureDefinitionAttributes, 1);
     }
     let role = if typed == Some(DEFINITION_ILLUSTRATION_ROOT) {
         DefinitionRole::IllustrationRoot
@@ -138,7 +189,6 @@ fn read_definition(
     Ok(definition)
 }
 
-/// Reads a geometry element: the member name and, when present, its bounds.
 fn read_geometry(
     element: &Element<'_>,
     pool: &StringPool,
@@ -154,7 +204,9 @@ fn read_geometry(
         for _ in 0..BOUNDS_VALUES {
             payload.req_f32_le()?;
         }
-        residue.bounds += 1;
+        residue
+            .tally
+            .add(PvzLossCode::StructureBoundsNotTransferred, 1);
     } else if !element.is(family::GEOMETRY, token::DESC_U8_LENGTH, None) {
         return Err(CodecError::malformed(format_args!(
             "geometry element for {member:?} has descriptor {:#04x}",
@@ -170,8 +222,6 @@ fn read_geometry(
     Ok(member)
 }
 
-/// Reads a child occurrence. An occurrence whose placement encoding is not
-/// defined is counted in `residue` and yields `None`.
 fn read_occurrence(
     element: &Element<'_>,
     pool: &StringPool,
@@ -204,14 +254,18 @@ fn read_occurrence(
             basis: Some(f64s(&mut payload)?),
         },
         _ => {
-            residue.occurrences_undecoded += 1;
+            residue
+                .tally
+                .add(PvzLossCode::StructureOccurrenceUndecoded, 1);
             return Ok(None);
         }
     };
     let feature_id = pool.atom(&mut payload)?;
     if extended {
         if kind & PLACEMENT_FLAGS != 0 || !payload.is_empty() {
-            residue.occurrence_attributes += 1;
+            residue
+                .tally
+                .add(PvzLossCode::StructureOccurrenceAttributes, 1);
         }
     } else {
         if !payload.is_empty() {
@@ -221,7 +275,9 @@ fn read_occurrence(
             )));
         }
         if kind & PLACEMENT_FLAGS != 0 {
-            residue.occurrence_attributes += 1;
+            residue
+                .tally
+                .add(PvzLossCode::StructureOccurrenceAttributes, 1);
         }
     }
     for child in element.children() {
@@ -232,6 +288,15 @@ fn read_occurrence(
         placement,
         feature_id,
     }))
+}
+
+/// Reads `N` little-endian `f32` values.
+fn f32s<const N: usize>(view: &mut View<'_>) -> Result<[f32; N], CodecError> {
+    let mut values = [0.0; N];
+    for value in &mut values {
+        *value = view.req_f32_le()?;
+    }
+    Ok(values)
 }
 
 /// Reads `N` little-endian `f64` values.

@@ -5,11 +5,6 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::parameter::ParameterValue;
 
-/// Each part extrudes one sketch on the front plane by 10 mm along its normal,
-/// from a start plane 5 mm off the profile plane. The solid of the first part
-/// spans 5 mm to 15 mm along the normal, so its start lies on the side of the
-/// travel; the solid of the second spans -5 mm to 5 mm, so its start lies
-/// against the travel.
 #[test]
 fn an_offset_start_lies_on_the_side_that_its_solid_shows() {
     for (file, along) in [

@@ -7,60 +7,47 @@
 use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{
     Angle, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
-use cadmpeg_ir::units::{Tolerances, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::units::Tolerances;
 
-use super::build::units::{
-    scale_finite_point3, scale_length, scale_nonzero_length, scale_positive_length,
-};
+use super::build::units::scale_checked;
 
-/// The section a sweep consumes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Profile {
-    /// A section with at least one closed profile.
     Sketch(SketchId),
-    /// The record of a section the decoder holds without a closed profile.
     Native(String),
     Unread,
 }
 
-/// The boundary of a fill.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FillBoundary {
     Sketch(SketchId),
     Unread,
 }
 
-/// Entities an operation names. The geometry ids are the file's own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Operand<I> {
-    /// Entities of the current geometry.
     Current {
         entities: Vec<I>,
         native: String,
     },
-    /// Geometry ids of entities in the results of the features that generate
-    /// them.
     Generated {
         entities: Vec<(FeatureId, u32)>,
         native: NonBlankString,
     },
-    /// Geometry ids in source order, of which the current geometry holds some
-    /// and no producer's result names the others.
     Partial {
         ids: Vec<u32>,
         native: NonBlankString,
     },
-    /// The source's record of a selection whose entities are in no one state.
     Native(String),
     Unread,
 }
@@ -69,8 +56,6 @@ pub(super) type Faces = Operand<FaceId>;
 pub(super) type Edges = Operand<EdgeId>;
 
 impl<I> Operand<I> {
-    /// Entities in their producers' results, or the native record alone where
-    /// it names no entity or one entity twice.
     pub(super) fn generated(entities: Vec<(FeatureId, u32)>, native: String) -> Self {
         let distinct = entities.iter().collect::<BTreeSet<_>>().len() == entities.len();
         match NonBlankString::new(native.clone()) {
@@ -81,7 +66,10 @@ impl<I> Operand<I> {
         }
     }
 
-    /// The features in whose results the operand names entities.
+    pub(super) fn is_native(&self) -> bool {
+        matches!(self, Self::Partial { .. } | Self::Native(_))
+    }
+
     pub(super) fn producers(&self) -> impl Iterator<Item = &FeatureId> {
         match self {
             Self::Generated { entities, .. } => entities.as_slice(),
@@ -92,7 +80,6 @@ impl<I> Operand<I> {
     }
 }
 
-/// How a sweep changes the bodies of the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Effect {
     NewBody,
@@ -102,19 +89,15 @@ pub(super) enum Effect {
 }
 
 impl Effect {
-    /// Whether the decoder infers the effect. The file stores that a sweep
-    /// adds material. That it starts a body or joins one follows from the
-    /// features before it.
     pub(super) const fn is_inferred(self) -> bool {
         matches!(self, Self::NewBody | Self::Join)
     }
 }
 
-/// The depth of an extrusion about its section plane.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ExtrudeExtent {
+    ThroughAll,
     OneSided(NonZeroLength),
-    /// The total depth of two equal sides.
     Symmetric(NonZeroLength),
     TwoSided {
         first: NonZeroLength,
@@ -122,16 +105,12 @@ pub(super) enum ExtrudeExtent {
     },
 }
 
-/// A resolved travel vector and an extent when its limits are established.
 pub(super) type SweepTravel = (Option<ExtrudeExtent>, [f64; 3]);
 
-/// The travel of an extrusion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Travel {
     Vector(NonzeroVector3),
-    /// A travel whose vector has no finite direction.
     Indefinite,
-    /// The decoder reads no travel.
     Unread,
 }
 
@@ -148,28 +127,30 @@ pub(super) struct Extrude {
     pub(super) extent: Option<ExtrudeExtent>,
     pub(super) measured_from_section: bool,
     pub(super) effect: Effect,
-    /// Whether the result is a solid or a sheet.
     pub(super) solid: Option<bool>,
 }
 
-/// The axis of a revolution.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct RevolutionAxis {
     pub(super) origin: FinitePoint3,
     pub(super) direction: NonzeroVector3,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum RevolveAngle {
+    OneSided(PositiveAngle),
+    Symmetric(PositiveAngle),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Revolve {
     pub(super) profile: Profile,
     pub(super) axis: Option<RevolutionAxis>,
-    pub(super) angle: Option<PositiveAngle>,
+    pub(super) angle: Option<RevolveAngle>,
     pub(super) effect: Effect,
-    /// Whether the result is a solid or a sheet.
     pub(super) solid: Option<bool>,
 }
 
-/// The head and bottom of a hole.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum HoleForm {
     Simple,
@@ -183,15 +164,12 @@ pub(super) enum HoleForm {
     Unread,
 }
 
-/// Where a hole lies.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum HolePlacement {
-    /// A position and the sense of drilling.
     Directed {
         position: FinitePoint3,
         direction: NonzeroVector3,
     },
-    /// The axis of the bore, whose sense is not established.
     Axis {
         origin: FinitePoint3,
         axis: NonzeroVector3,
@@ -200,11 +178,8 @@ pub(super) enum HolePlacement {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Hole {
-    /// The face the hole enters.
     pub(super) entry: Option<Faces>,
     pub(super) placements: Vec<HolePlacement>,
-    /// The direction is the stored sign of the bore's axis. No record ties
-    /// that sign to the drilling sense.
     pub(super) direction_from_axis: bool,
     pub(super) form: HoleForm,
     pub(super) diameter: Option<PositiveLength>,
@@ -222,8 +197,6 @@ pub(super) struct Round {
 pub(super) struct Chamfer {
     pub(super) edges: Edges,
     pub(super) distance: Option<PositiveLength>,
-    /// The distance is the feature's only dimension row, not a generated
-    /// surface measurement.
     pub(super) distance_from_dimension: bool,
 }
 
@@ -239,7 +212,6 @@ pub(super) struct Thicken {
     pub(super) offset: Option<(PositiveLength, ThickenSide)>,
 }
 
-/// The frame of a datum plane.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct PlaneFrame {
     pub(super) origin: FinitePoint3,
@@ -248,8 +220,6 @@ pub(super) struct PlaneFrame {
 }
 
 impl PlaneFrame {
-    /// A frame whose two directions are perpendicular within the tolerances
-    /// the design layer checks.
     pub(super) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
         let frame = Self {
             origin: FinitePoint3::new(origin)?,
@@ -262,7 +232,6 @@ impl PlaneFrame {
             .then_some(frame)
     }
 
-    /// The plane, its directions normalized.
     pub(super) fn value(&self) -> Option<PlaneValue> {
         Some(PlaneValue {
             origin: self.origin,
@@ -312,7 +281,6 @@ impl CoordinateFrame {
     }
 }
 
-/// A helix a curve relation states.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Helix {
     pub(super) axis: HelixAxis,
@@ -326,19 +294,16 @@ pub(super) enum HelixAxis {
     Placed {
         origin: FinitePoint3,
         direction: NonzeroVector3,
-        /// The direction from which the start angle is measured.
         reference: NonzeroVector3,
         radius: PositiveLength,
         pitch: NonZeroLength,
     },
-    /// A helix in a frame the decoder does not read.
     Native {
         radius: PositiveLength,
         rise: Length,
     },
 }
 
-/// A node of the model tree that builds nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TreeNode {
     Annotations,
@@ -347,33 +312,27 @@ pub(super) enum TreeNode {
     SurfaceBodies,
 }
 
-/// The operation of a feature.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Operation {
     Sketch(Option<SketchId>),
     DatumPlane(Option<PlaneFrame>),
     CoordinateSystem(Option<CoordinateFrame>),
-    /// A feature that geometry names and no row lists.
     StoredGeometry,
     Extrude(Extrude),
     Revolve(Revolve),
     Hole(Hole),
     Round(Round),
     Chamfer(Chamfer),
-    /// A draft about the plane of one face.
     Draft {
         neutral: Faces,
     },
     Thicken(Thicken),
     Shell {
         removed: Faces,
-        /// Whether `removed` is the face that the shell's entity table
-        /// references, not the affected-geometry roster (DE-45).
         removed_from_reference: bool,
         thickness: Option<PositiveLength>,
         side: Option<cadmpeg_ir::design::options::WallSide>,
     },
-    /// A surface merge of quilts.
     Merge {
         faces: Faces,
     },
@@ -386,118 +345,174 @@ pub(super) enum Operation {
         angle: Option<Angle>,
     },
     BoundaryBlend,
-    /// The curves where two sets of surfaces meet.
     Intersect,
     Mirror,
     TreeNode(TreeNode),
     Helix(Helix),
-    /// A curve relation that states no curve of a known kind.
     CurveEquation {
-        /// The frame the relation's coordinates are in.
         frame: Option<CoordinateFrame>,
     },
-    /// An operation whose meaning is not established.
     Native {
         kind: String,
     },
 }
 
 impl Operation {
-    /// The operation with its lengths in millimetres.
     pub(super) fn read(
         mut stored: Self,
         length_scale_mm: Option<PositiveReal>,
-    ) -> Result<Self, CodecError> {
+    ) -> (Self, Vec<&'static str>) {
+        let mut dropped = Vec::new();
         let Some(scale) = length_scale_mm else {
-            return Ok(stored);
+            return (stored, dropped);
         };
         match &mut stored {
-            Self::DatumPlane(Some(frame)) => scale_finite_point3(&mut frame.origin, scale)?,
-            Self::CoordinateSystem(Some(frame)) | Self::CurveEquation { frame: Some(frame) } => {
-                scale_finite_point3(&mut frame.origin, scale)?;
+            Self::DatumPlane(frame) => {
+                if let Some(placed) = frame {
+                    if scale_checked(&mut placed.origin, scale).is_err() {
+                        *frame = None;
+                        dropped.push("datum plane origin");
+                    }
+                }
             }
-            Self::Extrude(extrude) => match &mut extrude.extent {
-                Some(ExtrudeExtent::OneSided(length) | ExtrudeExtent::Symmetric(length)) => {
-                    scale_nonzero_length(length, scale)?;
+            Self::CoordinateSystem(frame) | Self::CurveEquation { frame } => {
+                if let Some(placed) = frame {
+                    if scale_checked(&mut placed.origin, scale).is_err() {
+                        *frame = None;
+                        dropped.push("frame origin");
+                    }
                 }
-                Some(ExtrudeExtent::TwoSided { first, second }) => {
-                    scale_nonzero_length(first, scale)?;
-                    scale_nonzero_length(second, scale)?;
+            }
+            Self::Extrude(extrude) => {
+                let overflowed = match &mut extrude.extent {
+                    Some(ExtrudeExtent::OneSided(length) | ExtrudeExtent::Symmetric(length)) => {
+                        scale_checked(length, scale).is_err()
+                    }
+                    Some(ExtrudeExtent::TwoSided { first, second }) => {
+                        scale_checked(first, scale).is_err()
+                            || scale_checked(second, scale).is_err()
+                    }
+                    Some(ExtrudeExtent::ThroughAll) | None => false,
+                };
+                if overflowed {
+                    extrude.extent = None;
+                    dropped.push("extrude extent");
                 }
-                None => {}
-            },
+            }
             Self::Wall { thickness, .. } => {
-                if let Some(thickness) = thickness {
-                    scale_nonzero_length(thickness, scale)?;
+                if let Some(length) = thickness {
+                    if scale_checked(length, scale).is_err() {
+                        *thickness = None;
+                        dropped.push("wall thickness");
+                    }
                 }
             }
             Self::Revolve(revolve) => {
                 if let Some(axis) = &mut revolve.axis {
-                    scale_finite_point3(&mut axis.origin, scale)?;
+                    if scale_checked(&mut axis.origin, scale).is_err() {
+                        revolve.axis = None;
+                        dropped.push("revolve axis origin");
+                    }
                 }
             }
             Self::Hole(hole) => {
-                for placement in &mut hole.placements {
-                    match placement {
+                hole.placements.retain_mut(|placement| {
+                    let ok = match placement {
                         HolePlacement::Directed { position, .. } => {
-                            scale_finite_point3(position, scale)?;
+                            scale_checked(position, scale).is_ok()
                         }
-                        HolePlacement::Axis { origin, .. } => scale_finite_point3(origin, scale)?,
+                        HolePlacement::Axis { origin, .. } => scale_checked(origin, scale).is_ok(),
+                    };
+                    if !ok {
+                        dropped.push("hole placement");
                     }
-                }
+                    ok
+                });
                 if let HoleForm::Counterbore { diameter, depth } = &mut hole.form {
-                    for length in diameter.iter_mut().chain(depth) {
-                        scale_positive_length(length, scale)?;
+                    if let Some(length) = diameter {
+                        if scale_checked(length, scale).is_err() {
+                            *diameter = None;
+                            dropped.push("counterbore diameter");
+                        }
+                    }
+                    if let Some(length) = depth {
+                        if scale_checked(length, scale).is_err() {
+                            *depth = None;
+                            dropped.push("counterbore depth");
+                        }
                     }
                 }
                 if let Some(diameter) = &mut hole.diameter {
-                    scale_positive_length(diameter, scale)?;
+                    if scale_checked(diameter, scale).is_err() {
+                        hole.diameter = None;
+                        dropped.push("hole diameter");
+                    }
                 }
                 if let Some(depth) = &mut hole.depth {
-                    scale_nonzero_length(depth, scale)?;
+                    if scale_checked(depth, scale).is_err() {
+                        hole.depth = None;
+                        dropped.push("hole depth");
+                    }
                 }
             }
-            Self::Round(Round {
-                radius: Some(length),
-                ..
-            })
-            | Self::Chamfer(Chamfer {
-                distance: Some(length),
-                ..
-            })
-            | Self::Shell {
-                thickness: Some(length),
-                ..
+            Self::Round(Round { radius, .. }) => {
+                if let Some(length) = radius {
+                    if scale_checked(length, scale).is_err() {
+                        *radius = None;
+                        dropped.push("round radius");
+                    }
+                }
             }
-            | Self::Thicken(Thicken {
-                offset: Some((length, _)),
-                ..
-            }) => scale_positive_length(length, scale)?,
-            Self::Helix(helix) => match &mut helix.axis {
-                HelixAxis::Placed {
-                    origin,
-                    radius,
-                    pitch,
-                    ..
-                } => {
-                    scale_finite_point3(origin, scale)?;
-                    scale_positive_length(radius, scale)?;
-                    scale_nonzero_length(pitch, scale)?;
+            Self::Chamfer(Chamfer { distance, .. }) => {
+                if let Some(length) = distance {
+                    if scale_checked(length, scale).is_err() {
+                        *distance = None;
+                        dropped.push("chamfer distance");
+                    }
                 }
-                HelixAxis::Native { radius, rise } => {
-                    scale_positive_length(radius, scale)?;
-                    scale_length(rise, scale)?;
+            }
+            Self::Shell { thickness, .. } => {
+                if let Some(length) = thickness {
+                    if scale_checked(length, scale).is_err() {
+                        *thickness = None;
+                        dropped.push("shell thickness");
+                    }
                 }
-            },
+            }
+            Self::Thicken(Thicken { offset, .. }) => {
+                if let Some((length, _)) = offset {
+                    if scale_checked(length, scale).is_err() {
+                        *offset = None;
+                        dropped.push("thicken offset");
+                    }
+                }
+            }
+            Self::Helix(helix) => {
+                let overflowed = match &mut helix.axis {
+                    HelixAxis::Placed {
+                        origin,
+                        radius,
+                        pitch,
+                        ..
+                    } => {
+                        scale_checked(origin, scale).is_err()
+                            || scale_checked(radius, scale).is_err()
+                            || scale_checked(pitch, scale).is_err()
+                    }
+                    HelixAxis::Native { radius, rise } => {
+                        scale_checked(radius, scale).is_err() || scale_checked(rise, scale).is_err()
+                    }
+                };
+                if overflowed {
+                    stored = Self::Native {
+                        kind: "helix".to_owned(),
+                    };
+                    dropped.push("helix axis");
+                }
+            }
             Self::Sketch(_)
-            | Self::DatumPlane(None)
-            | Self::CoordinateSystem(None)
             | Self::StoredGeometry
-            | Self::Round(_)
-            | Self::Chamfer(_)
             | Self::Draft { .. }
-            | Self::Thicken(_)
-            | Self::Shell { .. }
             | Self::Merge { .. }
             | Self::Fill(_)
             | Self::Flange { .. }
@@ -505,13 +520,11 @@ impl Operation {
             | Self::Intersect
             | Self::Mirror
             | Self::TreeNode(_)
-            | Self::CurveEquation { .. }
             | Self::Native { .. } => {}
         }
-        Ok(stored)
+        (stored, dropped)
     }
 
-    /// The features in whose results the operands name entities.
     pub(super) fn producers(&self) -> Vec<&FeatureId> {
         let mut producers = Vec::new();
         let named: Box<dyn Iterator<Item = &FeatureId>> = match self {

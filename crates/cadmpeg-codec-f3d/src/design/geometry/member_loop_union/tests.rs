@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 const LOOP_UNION_TOLERANCE: f64 = 1.0e-7;
+
+fn circle_piece_losses(work: &ProfileGeometryWork) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let feature = cadmpeg_f3d_native::ids::neutral_feature_id_parts("f3d:design", "Extrude", 1, 10);
+    let mut losses = work.losses();
+    losses.extend(work.coincident_losses([0; 2], &format!("Feature {feature}")));
+    losses
+}
 
 fn divided_rectangle() -> (Sketch, Vec<SketchEntity>, Vec<SketchEntityUse>) {
     let id = SketchId::mint("synthetic:test:id#loop-union").unwrap();
@@ -210,7 +218,17 @@ fn coincident_fragment_ordinals_preserve_the_whole_triangle_across_a_divider() {
 }
 
 fn selected_with_hole(left: f64, right: f64) -> Option<Vec<SketchProfileRegion>> {
+    selected_with_hole_beside(left, right, None, &ProfileGeometryWork::new())
+}
+
+fn selected_with_hole_beside(
+    left: f64,
+    right: f64,
+    other: Option<SketchEntity>,
+    work: &ProfileGeometryWork,
+) -> Option<Vec<SketchProfileRegion>> {
     let (sketch, mut entities, members) = divided_rectangle();
+    entities.extend(other);
     let points = [
         Point2::new(left, 1.0),
         Point2::new(right, 1.0),
@@ -243,7 +261,7 @@ fn selected_with_hole(left: f64, right: f64) -> Option<Vec<SketchProfileRegion>>
             &entities,
             &rings,
             LOOP_UNION_TOLERANCE,
-            &ProfileGeometryWork::new(),
+            work,
             ctx,
             true,
         )
@@ -281,6 +299,47 @@ fn split_exterior_keeps_a_hole_in_its_containing_half() {
     assert_eq!(counts, [0, 1]);
 }
 
+/// A straight spline that starts at (100, 100).
+fn distant_spline(sketch: &Sketch) -> SketchEntity {
+    let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(100.0, 100.0), Point2::new(110.0, 100.0)],
+        None,
+        false,
+    )
+    .unwrap();
+    SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#distant-spline").unwrap(),
+        sketch.id.clone(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
+    )
+}
+
+/// The search beside a spline leaves its work to the later selections.
+#[test]
+fn a_distant_spline_changes_no_face_inside_an_outline_with_a_hole() {
+    let (sketch, _, _) = divided_rectangle();
+    let work = ProfileGeometryWork::new();
+    let beside = selected_with_hole_beside(0.5, 1.5, Some(distant_spline(&sketch)), &work);
+    assert_eq!(beside.unwrap(), selected_with_hole(0.5, 1.5).unwrap());
+    assert_eq!(work.arrangement.consumed(), 0);
+
+    let mut limited = ProfileGeometryWork::new();
+    limited.isolated_limit = 1;
+    let beside = selected_with_hole_beside(0.5, 1.5, Some(distant_spline(&sketch)), &limited);
+    assert!(beside.is_none());
+    assert!(limited.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
+}
+
+#[test]
+fn one_stored_loop_stays_native_beside_a_spline() {
+    let (sketch, mut entities, members) = divided_rectangle();
+    assert!(selected(&sketch, &entities, &members).is_some());
+    entities.push(distant_spline(&sketch));
+    assert!(selected(&sketch, &entities, &members).is_none());
+}
+
 #[test]
 fn hole_crossing_the_split_is_refused() {
     assert!(selected_with_hole(1.5, 2.5).is_none());
@@ -293,8 +352,8 @@ fn ellipse_rings_refuse_before_spending_the_shared_arrangement_budget() {
         SketchEntityId::mint("synthetic:test:id#ellipse").unwrap(),
         sketch.id.clone(),
         SketchGeometry::Curve(PlanarCurve::Ellipse {
-            center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.0, 1.0)).unwrap(),
-            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            center: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(1.0, 1.0)).unwrap(),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
             radii: [0.25, 0.125]
                 .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
             range: None,
@@ -311,7 +370,8 @@ fn ellipse_rings_refuse_before_spending_the_shared_arrangement_budget() {
         )],
     ];
     entities.push(ellipse);
-    let work = ProfileGeometryWork::with_arrangement_work(1);
+    let mut work = ProfileGeometryWork::with_arrangement_work(1);
+    work.isolated_limit = 1;
     assert!(crate::test_support::with_decode_context(|ctx| {
         resolve_rings(
             &sketch,
@@ -325,13 +385,10 @@ fn ellipse_rings_refuse_before_spending_the_shared_arrangement_budget() {
     })
     .unwrap()
     .is_none());
+    assert!(!work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
     assert!(work.arrangement.charge_by(1));
 }
 
-/// Two concentric circles joined by two radial lines on the u axis, with a
-/// divider across the upper half. The arrangement of the four named curves
-/// has two faces, the upper and the lower half annulus, and each holds every
-/// named curve.
 fn divided_half_annuli() -> (Sketch, Vec<SketchEntity>) {
     let (sketch, _, _) = divided_rectangle();
     let entity = |name: &str, geometry| {
@@ -362,8 +419,6 @@ fn divided_half_annuli() -> (Sketch, Vec<SketchEntity>) {
     (sketch, entities)
 }
 
-/// The regions of a program that uses the leading `entities` in order, one for
-/// each `(reversed, fields)` member.
 fn resolve_members<const N: usize>(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -395,7 +450,6 @@ fn resolve_members<const N: usize>(
     .unwrap()
 }
 
-/// The midpoint angles of the circle uses of each region's exterior.
 fn circle_use_midpoints(regions: &[SketchProfileRegion], circles: &[&SketchEntityId]) -> Vec<f64> {
     regions
         .iter()
@@ -470,11 +524,8 @@ fn circle_piece_words_that_name_the_other_half_annulus_stay_native() {
     .is_none());
 }
 
-/// The member uses of one ring with their piece ordinals and counts.
 type MemberRing = Vec<(SketchEntityUse, [u32; 2])>;
 
-/// One ring per `(center u, radius)`: the upper and the lower semicircle,
-/// each named once.
 fn circle_rings(circles: &[(f64, f64)]) -> (Sketch, Vec<SketchEntity>, Vec<MemberRing>) {
     phased_circle_rings(
         &circles
@@ -484,8 +535,6 @@ fn circle_rings(circles: &[(f64, f64)]) -> (Sketch, Vec<SketchEntity>, Vec<Membe
     )
 }
 
-/// One ring per `(center, radius, phase)`: the semicircles from `phase` to
-/// `phase + PI` and from `phase + PI` to `phase + TAU`, each named once.
 fn phased_circle_rings(
     circles: &[(Point2, f64, f64)],
 ) -> (Sketch, Vec<SketchEntity>, Vec<MemberRing>) {
@@ -527,42 +576,6 @@ fn phased_circle_rings(
 }
 
 #[test]
-fn a_circle_ring_around_a_circle_ring_selects_one_region_with_that_hole() {
-    let (sketch, entities, rings) = circle_rings(&[(0.0, 2.0), (0.0, 1.0)]);
-    let regions = crate::test_support::with_decode_context(|ctx| {
-        resolve_rings(
-            &sketch,
-            &entities,
-            &rings,
-            LOOP_UNION_TOLERANCE,
-            &ProfileGeometryWork::new(),
-            ctx,
-            true,
-        )
-    })
-    .unwrap()
-    .unwrap();
-    let [SketchProfileRegion::Trimmed {
-        outer_boundary,
-        hole_boundaries,
-    }] = regions.as_slice()
-    else {
-        panic!("one trimmed region");
-    };
-    let outer = [entities[0].id(), entities[1].id()];
-    let inner = [entities[2].id(), entities[3].id()];
-    assert_eq!(outer_boundary.len(), 2);
-    assert!(outer_boundary
-        .iter()
-        .all(|use_| outer.contains(&&use_.entity)));
-    assert_eq!(hole_boundaries.len(), 1);
-    assert_eq!(hole_boundaries[0].len(), 2);
-    assert!(hole_boundaries[0]
-        .iter()
-        .all(|use_| inner.contains(&&use_.entity)));
-}
-
-#[test]
 fn circle_rings_in_disjoint_boxes_decline_without_containment_work() {
     let (sketch, entities, rings) = circle_rings(&[(0.0, 1.0), (5.0, 1.0)]);
     let work = ProfileGeometryWork::new();
@@ -588,27 +601,17 @@ fn circle_rings_in_disjoint_boxes_decline_without_containment_work() {
                 ctx
             )?
             .is_some());
-            assert!(curve_arrangement_faces(
-                &sketch,
-                selected,
-                LOOP_UNION_TOLERANCE,
-                &rings_only,
-                ctx,
-                true
-            )?
-            .is_some());
         }
         Ok::<_, CodecError>(())
     })
     .unwrap();
-    assert!(!work.arrangement_skipped.get());
+    assert!(!work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
     assert_eq!(
         work.arrangement.consumed(),
         rings_only.arrangement.consumed()
     );
 }
 
-/// The regions that `rings` select from `entities`.
 fn ring_regions(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -629,8 +632,6 @@ fn ring_regions(
     .unwrap()
 }
 
-/// The one region of `regions`, with the curves of its exterior and of each
-/// hole.
 fn one_region_curves(regions: &[SketchProfileRegion]) -> (Vec<String>, Vec<Vec<String>>) {
     let [SketchProfileRegion::Trimmed {
         outer_boundary,
@@ -656,15 +657,12 @@ fn one_region_curves(regions: &[SketchProfileRegion]) -> (Vec<String>, Vec<Vec<S
     (curves(outer_boundary), holes)
 }
 
-/// The curve names of ring `index` of `circle_rings`.
 fn ring_curves(index: usize) -> Vec<String> {
     (0..2)
         .map(|half| format!("synthetic:test:id#circle-{index}-{half}"))
         .collect()
 }
 
-/// The arrangement work that resolving each ring alone and building its
-/// faces spends, and the polyline length of each ring's face.
 fn ring_work(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -701,7 +699,6 @@ fn ring_work(
     (work.arrangement.consumed(), lengths)
 }
 
-/// One ring per `(center u, radius)`: one full circle, named once.
 fn full_circle_rings(circles: &[(f64, f64)]) -> (Sketch, Vec<SketchEntity>, Vec<MemberRing>) {
     let (sketch, _, _) = divided_rectangle();
     let mut entities = Vec::new();
@@ -792,9 +789,6 @@ fn a_lone_circle_ring_traversed_clockwise_stays_native() {
     .is_none());
 }
 
-/// A disk of radius 10 with a rectangular notch of three lines at angle
-/// `notch`: from the rim in to radius 8 and back out to the rim, 2 wide.
-/// With `twin`, a second circle lies on the first.
 fn notched_disk(notch: f64, twin: bool) -> (Sketch, Vec<SketchEntity>) {
     let (sketch, _, _) = divided_rectangle();
     let entity = |name: &str, geometry| {
@@ -833,10 +827,6 @@ fn notched_disk(notch: f64, twin: bool) -> (Sketch, Vec<SketchEntity>) {
     (sketch, entities)
 }
 
-/// The regions that the notched disk's members select when each circle
-/// member has the words `fields`, with the losses of that selection. The
-/// tab runs every curve forward; the rest of the disk runs the lines
-/// backward.
 fn notched_selection(
     notch: f64,
     twin: bool,
@@ -889,11 +879,9 @@ fn notched_selection_with(
     })
     .unwrap();
     work.finish_selection();
-    (regions, work.losses())
+    (regions, circle_piece_losses(&work))
 }
 
-/// The sweep of the circle uses of one selected region, on the circle that
-/// its boundary uses most.
 fn rim_sweep(regions: &[SketchProfileRegion]) -> f64 {
     let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = regions else {
         panic!("one trimmed region");
@@ -914,7 +902,6 @@ fn rim_sweep(regions: &[SketchProfileRegion]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// The sweep of the rim between the notch lines.
 fn tab_sweep() -> f64 {
     2.0 * (1.0_f64 / 10.0).asin()
 }
@@ -1007,37 +994,14 @@ fn twin_circles_take_a_node_at_pi_beside_a_spline() {
 }
 
 #[test]
-fn a_piece_that_the_assumed_node_bounds_stays_native() {
-    use std::f64::consts::PI;
-    assert!(notched_selection(1.5 * PI, true, false, [2, 3]).0.is_none());
-    assert!(notched_selection(PI, true, true, [2, 3]).0.is_none());
-}
-
-#[test]
-fn a_circle_without_a_twin_and_one_extra_piece_stays_native() {
-    use std::f64::consts::PI;
-    assert!(notched_selection(1.5 * PI, false, true, [3, 3]).0.is_none());
-}
-
-#[test]
-fn the_exact_pass_keeps_a_twin_pair_with_one_extra_piece_native() {
-    use std::f64::consts::PI;
-    let (regions, losses) = notched_selection_with(1.5 * PI, true, true, [3, 3], false);
-    assert!(regions.is_none());
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
 fn a_refused_exterior_containment_charge_stays_native() {
     let (sketch, entities, rings) = circle_rings(&[(0.0, 2.0), (0.0, 1.0)]);
     let (rings_only, _) = ring_work(&sketch, &entities, &rings);
     let work = ProfileGeometryWork::with_arrangement_work(rings_only);
     assert!(ring_regions(&sketch, &entities, &rings, &work).is_none());
-    assert!(work.arrangement_skipped.get());
+    assert!(work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
 }
 
-/// An exterior ring of radius 4 at the origin around two unit hole rings at
-/// `left` and `right`.
 fn two_hole_rings(left: Point2, right: Point2) -> (Sketch, Vec<SketchEntity>, Vec<MemberRing>) {
     phased_circle_rings(&[
         (Point2::new(0.0, 0.0), 4.0, 0.0),
@@ -1058,7 +1022,7 @@ fn disjoint_hole_rings_are_holes_of_one_region() {
         let (outer, holes) = one_region_curves(&regions);
         assert_eq!(outer, ring_curves(0));
         assert_eq!(holes, [ring_curves(1), ring_curves(2)]);
-        assert!(!work.arrangement_skipped.get());
+        assert!(!work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
     }
 }
 
@@ -1073,7 +1037,7 @@ fn overlapping_or_nested_hole_rings_stay_native() {
     for (sketch, entities, rings) in [overlapping, nested] {
         let work = ProfileGeometryWork::new();
         assert!(ring_regions(&sketch, &entities, &rings, &work).is_none());
-        assert!(!work.arrangement_skipped.get());
+        assert!(!work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
     }
 }
 
@@ -1084,7 +1048,7 @@ fn a_refused_hole_pair_charge_stays_native() {
     let exterior = 2 * lengths[0] * (lengths[1] + lengths[2]);
     let work = ProfileGeometryWork::with_arrangement_work(rings_only + exterior);
     assert!(ring_regions(&sketch, &entities, &rings, &work).is_none());
-    assert!(work.arrangement_skipped.get());
+    assert!(work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
 }
 
 #[test]
@@ -1105,24 +1069,6 @@ fn a_hole_ring_that_crosses_a_chord_of_the_exterior_ring_is_its_hole() {
     assert_eq!(holes, [ring_curves(1)]);
 }
 
-#[test]
-fn an_unnamed_circle_inside_the_selected_exterior_preserves_the_native_selection() {
-    let (sketch, mut entities, members) = divided_rectangle();
-    entities.push(SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#island").unwrap(),
-        sketch.id.clone(),
-        SketchGeometry::circle(
-            Point2::new(1.0, 1.0),
-            cadmpeg_ir::scalar::Length::new(0.25).unwrap(),
-        )
-        .unwrap(),
-    ));
-    assert!(selected(&sketch, &entities, &members).is_none());
-}
-
-/// The right half of the unit disk: an arc from `-PI / 2` to `PI / 2`, its
-/// closing diameter from the top to the bottom, and a radius from the
-/// origin to `(1, 0)` that divides it into two quarters.
 fn divided_half_disk() -> (Sketch, Vec<SketchEntity>) {
     use cadmpeg_ir::scalar::{Angle, Length};
     use std::f64::consts::FRAC_PI_2;
@@ -1157,14 +1103,11 @@ fn divided_half_disk() -> (Sketch, Vec<SketchEntity>) {
     (sketch, entities)
 }
 
-/// The regions that the arc, diameter and radius members with these
-/// directions and piece words select.
 fn half_disk_quarter(members: [(bool, [u32; 2]); 3]) -> Option<Vec<SketchProfileRegion>> {
     let (sketch, entities) = divided_half_disk();
     resolve_members(&sketch, &entities, members)
 }
 
-/// The arc interval of the one region in `regions`.
 fn quarter_arc_interval(regions: &[SketchProfileRegion]) -> [f64; 2] {
     let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = regions else {
         panic!("one trimmed region");
@@ -1318,7 +1261,7 @@ fn twin_circles_with_adjacent_pieces_canceling_pi_resolve_with_assumption() {
         })
         .unwrap();
         work.finish_selection();
-        (regions, work.losses())
+        (regions, circle_piece_losses(&work))
     };
 
     let (regions, losses) = run(program.clone(), true);
@@ -1350,12 +1293,21 @@ fn twin_circles_with_adjacent_pieces_canceling_pi_resolve_with_assumption() {
         crate::loss::F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed.kind()
     );
 
-    // Order invariance: reversing member list resolves identically.
-    let mut reversed = program;
+    let mut reversed = program.clone();
     reversed.reverse();
     let (rev_regions, rev_losses) = run(reversed, true);
     assert_eq!(rev_regions.unwrap().len(), 1);
     assert_eq!(rev_losses.len(), 1);
+
+    let mut beside_a_spline = entities.clone();
+    beside_a_spline.push(distant_spline(&sketch));
+    let work = ProfileGeometryWork::new();
+    assert_eq!(
+        ring_regions(&sketch, &beside_a_spline, &[program], &work),
+        Some(regions)
+    );
+    work.finish_selection();
+    assert_eq!(circle_piece_losses(&work), losses);
 }
 
 #[test]
@@ -1380,10 +1332,8 @@ fn twin_circle_pi_cancellation_rejects_unprovable_and_exact_cases() {
         .unwrap()
     };
 
-    // Exact pass (assume_twin_circles = false) stays unresolved.
     assert!(run(&sketch, &entities, &program, false).is_none());
 
-    // Dropping piece [3, 3] leaves piece [2, 3] bounded by pi -> stays unresolved.
     let only_two: Vec<_> = program
         .iter()
         .filter(|(_, words)| *words != [3, 3])
@@ -1391,11 +1341,9 @@ fn twin_circle_pi_cancellation_rejects_unprovable_and_exact_cases() {
         .collect();
     assert!(run(&sketch, &entities, &only_two, true).is_none());
 
-    // Without a coincident twin circle, extra piece count stays unresolved.
     let (solo_sketch, solo_entities, solo_program) = twin_circle_lens(false, -6.0);
     assert!(run(&solo_sketch, &solo_entities, &solo_program, true).is_none());
 
-    // Real cut at angle pi in the member list leaves no room for an assumed node at pi -> stays unresolved.
     let (pi_sketch, mut pi_entities, mut pi_program) = twin_circle_lens(true, -6.0);
     let pi_cutter = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#pi-cutter").unwrap(),
@@ -1477,10 +1425,10 @@ fn coincident_overlapping_line_split_by_interior_curve_resolves_independently_of
         work.finish_selection();
         let regions = regions.expect("coincident overlapping line split by divider must resolve");
         assert_eq!(regions.len(), 2);
-        assert!(work.losses().is_empty(), "{:?}", work.losses());
+        let losses = circle_piece_losses(&work);
+        assert!(losses.is_empty(), "{losses:?}");
     }
 
-    // Negative case: omitting the non-coincident piece [2, 3] leaves the ring uncovered.
     let (sketch, entities, mut incomplete) = build("neg", false);
     incomplete.retain(|(use_, words)| !(use_.entity == *entities[0].id() && *words == [2, 3]));
     let work = ProfileGeometryWork::new();

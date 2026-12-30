@@ -1,0 +1,265 @@
+{
+  "explicit_ap242_e3": {
+    "output": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CAD model exported by cadmpeg'),'2;1');\nFILE_NAME('cadmpeg_model','1970-01-01T00:00:00',(''),(''),'cadmpeg-step','cadmpeg','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }'));\nENDSEC;\nDATA;\n#1 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );\n#2 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n#3 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n#4 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#1,'distance_accuracy_value','maximum model space distance');\n#5 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2,#3)) REPRESENTATION_CONTEXT('Context','3D') );\n#6 = CARTESIAN_POINT('',(0.,0.,0.));\n#7 = DIRECTION('',(0.,0.,1.));\n#8 = DIRECTION('',(1.,0.,0.));\n#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#10 = APPLICATION_CONTEXT('managed model based 3d engineering');\n#11 = APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2022,#10);\n#12 = PRODUCT_CONTEXT('',#10,'mechanical');\n#13 = PRODUCT('cadmpeg_model','cadmpeg_model','',(#12));\n#14 = PRODUCT_DEFINITION_FORMATION('','',#13);\n#15 = PRODUCT_DEFINITION_CONTEXT('part definition',#10,'design');\n#16 = PRODUCT_DEFINITION('design','',#14,#15);\n#17 = PRODUCT_DEFINITION_SHAPE('','',#16);\n#18 = SHAPE_REPRESENTATION('',(#9),#5);\n#19 = SHAPE_DEFINITION_REPRESENTATION(#17,#18);\n#20 = DATUM('',$,#17,.F.,'A');\n#21 = DATUM_FEATURE('#7','',#17,.T.);\n#22 = SHAPE_ASPECT_RELATIONSHIP('','',#21,#20);\n#23 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1);\n#24 = DATUM_REFERENCE_MODIFIER_WITH_VALUE(.DISTANCE.,#23);\n#25 = DATUM_REFERENCE_COMPARTMENT('',$,#17,.F.,#20,(SIMPLE_DATUM_REFERENCE_MODIFIER(.MAXIMUM_MATERIAL_REQUIREMENT.),#24));\n#26 = DATUM_SYSTEM('primary system','',#17,.F.,(#25));\n#27 = SHAPE_ASPECT('#6','',#17,.T.);\n#28 = DIMENSIONAL_SIZE(#27,'width');\n#29 = (LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(12.),#1) REPRESENTATION_ITEM('nominal value'));\n#30 = (LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(11.9),#1) REPRESENTATION_ITEM('lower limit'));\n#31 = (LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(12.2),#1) REPRESENTATION_ITEM('upper limit'));\n#32 = SHAPE_DIMENSION_REPRESENTATION('',(#29,#30,#31),#5);\n#33 = DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#28,#32);\n#34 = LIMITS_AND_FITS('H','','7','ISO 286');\n#35 = PLUS_MINUS_TOLERANCE(#34,#28);\n#36 = DIMENSIONAL_SIZE(#27,'diameter');\n#37 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(-0.1),#1);\n#38 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1);\n#39 = TOLERANCE_VALUE(#37,#38);\n#40 = PLUS_MINUS_TOLERANCE(#39,#36);\n#41 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.05),#1);\n#42 = FLATNESS_TOLERANCE('surface flatness','',#41,#27);\n#43 = INTEGER_REPRESENTATION_ITEM('number of dimensional sizes',2);\n#44 = INTEGER_REPRESENTATION_ITEM('number of geometric tolerances',1);\n#45 = INTEGER_REPRESENTATION_ITEM('number of datums',1);\n#46 = REPRESENTATION('',(#43,#44,#45),#5);\n#47 = PROPERTY_DEFINITION('pmi validation property','',#17);\n#48 = PROPERTY_DEFINITION_REPRESENTATION(#47,#46);\nENDSEC;\nEND-ISO-10303-21;\n",
+    "report": {
+      "census": {
+        "basis": "target_records",
+        "counts": {
+          "APPLICATION_CONTEXT": 1,
+          "APPLICATION_PROTOCOL_DEFINITION": 1,
+          "AXIS2_PLACEMENT_3D": 1,
+          "CARTESIAN_POINT": 1,
+          "DATUM": 1,
+          "DATUM_FEATURE": 1,
+          "DATUM_REFERENCE_COMPARTMENT": 1,
+          "DATUM_REFERENCE_MODIFIER_WITH_VALUE": 1,
+          "DATUM_SYSTEM": 1,
+          "DIMENSIONAL_CHARACTERISTIC_REPRESENTATION": 1,
+          "DIMENSIONAL_SIZE": 2,
+          "DIRECTION": 2,
+          "FLATNESS_TOLERANCE": 1,
+          "GEOMETRIC_REPRESENTATION_CONTEXT": 1,
+          "INTEGER_REPRESENTATION_ITEM": 3,
+          "LENGTH_MEASURE_WITH_UNIT": 4,
+          "LENGTH_UNIT": 1,
+          "LIMITS_AND_FITS": 1,
+          "MEASURE_REPRESENTATION_ITEM": 3,
+          "PLANE_ANGLE_UNIT": 1,
+          "PLUS_MINUS_TOLERANCE": 2,
+          "PRODUCT": 1,
+          "PRODUCT_CONTEXT": 1,
+          "PRODUCT_DEFINITION": 1,
+          "PRODUCT_DEFINITION_CONTEXT": 1,
+          "PRODUCT_DEFINITION_FORMATION": 1,
+          "PRODUCT_DEFINITION_SHAPE": 1,
+          "PROPERTY_DEFINITION": 1,
+          "PROPERTY_DEFINITION_REPRESENTATION": 1,
+          "REPRESENTATION": 1,
+          "SHAPE_ASPECT": 1,
+          "SHAPE_ASPECT_RELATIONSHIP": 1,
+          "SHAPE_DEFINITION_REPRESENTATION": 1,
+          "SHAPE_DIMENSION_REPRESENTATION": 1,
+          "SHAPE_REPRESENTATION": 1,
+          "SOLID_ANGLE_UNIT": 1,
+          "TOLERANCE_VALUE": 1,
+          "UNCERTAINTY_MEASURE_WITH_UNIT": 1
+        }
+      },
+      "identity": {
+        "kind": "native",
+        "target": "step:ap242-e3"
+      },
+      "losses": [
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "target.source-dialect-displaced",
+              "kind": "source_dialect_displaced",
+              "namespace": "step"
+            }
+          },
+          "message": "source dialect step:ap242 was displaced by target dialect step:ap242-e3; the source dialect identity is not preserved",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "pmi.annotation-reduced",
+              "kind": "pmi_omitted",
+              "namespace": "step"
+            }
+          },
+          "message": "1 PMI annotation(s) were written to STEP without its name; the name of a size states its category: step:presentation:pmi#25",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "pmi.annotation-reduced",
+              "kind": "pmi_omitted",
+              "namespace": "step"
+            }
+          },
+          "message": "4 PMI annotation(s) were written to STEP without the item of a target that only its name states: step:presentation:pmi#10, step:presentation:pmi#12, step:presentation:pmi#25, step:presentation:pmi#7",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "export.no-geometry-written",
+              "kind": "geometry_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "no geometry was written to a STEP representation",
+          "severity": "error"
+        }
+      ],
+      "notes": [],
+      "write_path": {
+        "fidelity": {
+          "kind": "not_provided"
+        },
+        "kind": "synthesized"
+      }
+    }
+  },
+  "explicit_default": {
+    "output": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CAD model exported by cadmpeg'),'2;1');\nFILE_NAME('cadmpeg_model','1970-01-01T00:00:00',(''),(''),'cadmpeg-step','cadmpeg','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );\n#2 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n#3 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n#4 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#1,'distance_accuracy_value','maximum model space distance');\n#5 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2,#3)) REPRESENTATION_CONTEXT('Context','3D') );\n#6 = CARTESIAN_POINT('',(0.,0.,0.));\n#7 = DIRECTION('',(0.,0.,1.));\n#8 = DIRECTION('',(1.,0.,0.));\n#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#10 = APPLICATION_CONTEXT('automotive design');\n#11 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#10);\n#12 = PRODUCT_CONTEXT('',#10,'mechanical');\n#13 = PRODUCT('cadmpeg_model','cadmpeg_model','',(#12));\n#14 = PRODUCT_DEFINITION_FORMATION('','',#13);\n#15 = PRODUCT_DEFINITION_CONTEXT('part definition',#10,'design');\n#16 = PRODUCT_DEFINITION('design','',#14,#15);\n#17 = PRODUCT_DEFINITION_SHAPE('','',#16);\n#18 = SHAPE_REPRESENTATION('',(#9),#5);\n#19 = SHAPE_DEFINITION_REPRESENTATION(#17,#18);\nENDSEC;\nEND-ISO-10303-21;\n",
+    "report": {
+      "census": {
+        "basis": "target_records",
+        "counts": {
+          "APPLICATION_CONTEXT": 1,
+          "APPLICATION_PROTOCOL_DEFINITION": 1,
+          "AXIS2_PLACEMENT_3D": 1,
+          "CARTESIAN_POINT": 1,
+          "DIRECTION": 2,
+          "GEOMETRIC_REPRESENTATION_CONTEXT": 1,
+          "LENGTH_UNIT": 1,
+          "PLANE_ANGLE_UNIT": 1,
+          "PRODUCT": 1,
+          "PRODUCT_CONTEXT": 1,
+          "PRODUCT_DEFINITION": 1,
+          "PRODUCT_DEFINITION_CONTEXT": 1,
+          "PRODUCT_DEFINITION_FORMATION": 1,
+          "PRODUCT_DEFINITION_SHAPE": 1,
+          "SHAPE_DEFINITION_REPRESENTATION": 1,
+          "SHAPE_REPRESENTATION": 1,
+          "SOLID_ANGLE_UNIT": 1,
+          "UNCERTAINTY_MEASURE_WITH_UNIT": 1
+        }
+      },
+      "identity": {
+        "kind": "native",
+        "target": "step:ap214"
+      },
+      "losses": [
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "target.source-dialect-displaced",
+              "kind": "source_dialect_displaced",
+              "namespace": "step"
+            }
+          },
+          "message": "source dialect step:ap242 was displaced by target dialect step:ap214; the source dialect identity is not preserved",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "pmi.annotation-not-written",
+              "kind": "pmi_omitted",
+              "namespace": "step"
+            }
+          },
+          "message": "5 PMI annotation(s) were not written to STEP; AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 } does not carry semantic PMI, which requires an AP242 edition target: step:presentation:pmi#10, step:presentation:pmi#12, step:presentation:pmi#25, step:presentation:pmi#7, step:presentation:pmi#8",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "output.empty",
+              "kind": "no_exportable_solids",
+              "namespace": "export"
+            }
+          },
+          "message": "the written STEP file holds no record of the document: it states no geometry, tessellation, product structure, presentation, PMI, or layer this writer encodes",
+          "severity": "warning"
+        }
+      ],
+      "notes": [],
+      "write_path": {
+        "fidelity": {
+          "kind": "not_provided"
+        },
+        "kind": "synthesized"
+      }
+    }
+  },
+  "inherit": {
+    "output": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CAD model exported by cadmpeg'),'2;1');\nFILE_NAME('cadmpeg_model','1970-01-01T00:00:00',(''),(''),'cadmpeg-step','cadmpeg','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );\n#2 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n#3 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n#4 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#1,'distance_accuracy_value','maximum model space distance');\n#5 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2,#3)) REPRESENTATION_CONTEXT('Context','3D') );\n#6 = CARTESIAN_POINT('',(0.,0.,0.));\n#7 = DIRECTION('',(0.,0.,1.));\n#8 = DIRECTION('',(1.,0.,0.));\n#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#10 = APPLICATION_CONTEXT('automotive design');\n#11 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#10);\n#12 = PRODUCT_CONTEXT('',#10,'mechanical');\n#13 = PRODUCT('cadmpeg_model','cadmpeg_model','',(#12));\n#14 = PRODUCT_DEFINITION_FORMATION('','',#13);\n#15 = PRODUCT_DEFINITION_CONTEXT('part definition',#10,'design');\n#16 = PRODUCT_DEFINITION('design','',#14,#15);\n#17 = PRODUCT_DEFINITION_SHAPE('','',#16);\n#18 = SHAPE_REPRESENTATION('',(#9),#5);\n#19 = SHAPE_DEFINITION_REPRESENTATION(#17,#18);\nENDSEC;\nEND-ISO-10303-21;\n",
+    "report": {
+      "census": {
+        "basis": "target_records",
+        "counts": {
+          "APPLICATION_CONTEXT": 1,
+          "APPLICATION_PROTOCOL_DEFINITION": 1,
+          "AXIS2_PLACEMENT_3D": 1,
+          "CARTESIAN_POINT": 1,
+          "DIRECTION": 2,
+          "GEOMETRIC_REPRESENTATION_CONTEXT": 1,
+          "LENGTH_UNIT": 1,
+          "PLANE_ANGLE_UNIT": 1,
+          "PRODUCT": 1,
+          "PRODUCT_CONTEXT": 1,
+          "PRODUCT_DEFINITION": 1,
+          "PRODUCT_DEFINITION_CONTEXT": 1,
+          "PRODUCT_DEFINITION_FORMATION": 1,
+          "PRODUCT_DEFINITION_SHAPE": 1,
+          "SHAPE_DEFINITION_REPRESENTATION": 1,
+          "SHAPE_REPRESENTATION": 1,
+          "SOLID_ANGLE_UNIT": 1,
+          "UNCERTAINTY_MEASURE_WITH_UNIT": 1
+        }
+      },
+      "identity": {
+        "kind": "native",
+        "target": "step:ap214"
+      },
+      "losses": [
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "target.source-dialect-displaced",
+              "kind": "source_dialect_displaced",
+              "namespace": "step"
+            }
+          },
+          "message": "source dialect step:ap242 was displaced by target dialect step:ap214; the source dialect identity is not preserved",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "pmi.annotation-not-written",
+              "kind": "pmi_omitted",
+              "namespace": "step"
+            }
+          },
+          "message": "5 PMI annotation(s) were not written to STEP; AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 } does not carry semantic PMI, which requires an AP242 edition target: step:presentation:pmi#10, step:presentation:pmi#12, step:presentation:pmi#25, step:presentation:pmi#7, step:presentation:pmi#8",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "output.empty",
+              "kind": "no_exportable_solids",
+              "namespace": "export"
+            }
+          },
+          "message": "the written STEP file holds no record of the document: it states no geometry, tessellation, product structure, presentation, PMI, or layer this writer encodes",
+          "severity": "warning"
+        }
+      ],
+      "notes": [],
+      "write_path": {
+        "fidelity": {
+          "kind": "not_provided"
+        },
+        "kind": "synthesized"
+      }
+    }
+  }
+}

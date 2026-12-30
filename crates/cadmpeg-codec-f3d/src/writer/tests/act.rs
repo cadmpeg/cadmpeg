@@ -14,7 +14,7 @@ use crate::test_support::native_fixture::f3d_native_mut;
 
 #[test]
 fn generated_source_less_drops_act_without_segment_metadata() {
-    use crate::records::act::ActEntity;
+    use cadmpeg_f3d_native::records::act::ActEntity;
 
     let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let mut native = f3d_native_mut(&mut source_less);
@@ -22,14 +22,14 @@ fn generated_source_less_drops_act_without_segment_metadata() {
         "f3d:generated:act-entity#7".into(),
         7,
         "0_985".into(),
-        Some(crate::records::act::ActTableRow::new(0).unwrap()),
-        crate::records::act::ActChannelGroup::try_new(
+        Some(cadmpeg_f3d_native::records::act::ActTableRow::new(0).unwrap()),
+        cadmpeg_f3d_native::records::act::ActChannelGroup::try_new(
             100,
             Some(200),
             "261".to_owned().try_into().unwrap(),
             std::collections::BTreeMap::from([(
                 "Appearance".into(),
-                crate::records::identity::Located {
+                cadmpeg_f3d_native::records::identity::Located {
                     value: "11111111-2222-3333-4444-555555555555"
                         .to_owned()
                         .try_into()
@@ -49,20 +49,6 @@ fn generated_source_less_drops_act_without_segment_metadata() {
         "export/native.records-omitted",
         "ACT records",
     );
-}
-
-#[test]
-fn generated_f3d_regenerates_on_act_binding_divergence() {
-    super::assert_protein_native_edit_declined("", |native| {
-        native.act_entities[0]
-            .set_channel_guid(
-                "Appearance",
-                String::from("dddddddd-1111-2222-3333-eeeeeeeeeeee")
-                    .try_into()
-                    .unwrap(),
-            )
-            .unwrap();
-    });
 }
 
 #[test]

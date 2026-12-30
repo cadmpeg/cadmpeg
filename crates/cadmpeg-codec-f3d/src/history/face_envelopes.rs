@@ -1,28 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Retain conservative geometry envelopes for transition certificates.
 
-use crate::history_records::AsmHistoricalEnvelope;
 use cadmpeg_asm::brep::AsmBrep;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::AsmHistoricalEnvelope;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::FiniteVector;
-use std::collections::HashMap;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::FiniteVector;
 use std::f64::consts::{PI, TAU};
 use std::hash::Hash;
 
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+mod torus_patch;
 
 fn index<'a, K: Eq + Hash + 'a, V: 'a>(
     rows: impl Iterator<Item = (&'a K, &'a V)>,
 ) -> FastMap<&'a K, Option<&'a V>> {
     let mut result = FastMap::default();
-    for (key, value) in rows {
-        result
-            .entry(key)
-            .and_modify(|row| *row = None)
-            .or_insert(Some(value));
-    }
+    cadmpeg_core::decode::extend_unique(&mut result, rows);
     result
 }
 
@@ -230,11 +225,7 @@ fn cone_envelope(
         .origin()
         .get()
         .translated(axis, -cone.radius().get() / slope);
-    let u = axis
-        .cross(Vector3::new(1.0, 0.0, 0.0))
-        .unit()
-        .or_else(|| axis.cross(Vector3::new(0.0, 1.0, 0.0)).unit())?;
-    let v = axis.cross(u);
+    let [u, v] = cone.frame().axis().derived_basis().map(Vector3::from);
     let excludes_apex = [u, v].into_iter().any(|radial| {
         let values: Vec<_> = [bounds.low.x, bounds.high.x]
             .into_iter()
@@ -254,6 +245,19 @@ fn cone_envelope(
         bounds = envelope(bounds.entity, [bounds.low, bounds.high, apex])?;
     }
     Some(bounds)
+}
+
+/// The box of a whole torus. Along a unit vector `e` its center circle reaches
+/// the major radius times the length of the part of `e` across the axis, and
+/// the tube reaches the minor radius further.
+fn torus_box(torus: &cadmpeg_ir::geometry::analytic::TorusSurface) -> [Point3; 2] {
+    let axis = *torus.frame().axis().as_raw();
+    let reach = [axis.x, axis.y, axis.z].map(|along| {
+        torus.major_radius().get() * (1.0 - along * along).max(0.0).sqrt()
+            + torus.minor_radius().get().abs()
+    });
+    let center = torus.center().get();
+    [-1.0, 1.0].map(|side| center.translated(Vector3::from(reach), side))
 }
 
 pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHistoricalEnvelope>) {
@@ -279,8 +283,22 @@ pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHist
     edges.sort_by_key(|bounds| bounds.entity);
     let edge_bounds: FastMap<_, _> = edges.iter().map(|row| (row.entity, row)).collect();
     let coedges = index(brep.coedges.iter().map(|row| (&row.id, row)));
+    let edge_rows = index(brep.edges.iter().map(|row| (&row.id, row)));
     let loops = index(brep.loops.iter().map(|row| (&row.id, row)));
     let surfaces = index(brep.surfaces.iter().map(|row| (&row.id, row)));
+    let side = |coedge: &cadmpeg_ir::ids::CoedgeId| {
+        let coedge = coedges.get(coedge)?.as_ref()?;
+        let edge = edge_rows.get(&coedge.edge)?.as_ref()?;
+        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) =
+            &curves.get(edge.curve()?)?.as_ref()?.geometry
+        else {
+            return None;
+        };
+        let (from, _) = edge.ends.as_ref()?.along(coedge.sense);
+        let vertex = vertices.get(from)?.as_ref()?;
+        let from = points.get(&vertex.point)?.as_ref()?.position().get();
+        torus_patch::Side::of(circle, edge.param_range()?.get(), from)
+    };
     let mut faces: Vec<_> = brep
         .faces
         .iter()
@@ -324,17 +342,16 @@ pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHist
                     )?;
                 }
                 SolvedSurfaceGeometry::Torus(torus) => {
-                    let center = torus.center().get();
-                    let radius = torus.major_radius().get() + torus.minor_radius().get().abs();
-                    bounds = envelope(
-                        entity,
-                        [
-                            bounds.low,
-                            bounds.high,
-                            center.translated(Vector3::new(-radius, -radius, -radius), 1.0),
-                            center.translated(Vector3::new(radius, radius, radius), 1.0),
-                        ],
-                    )?;
+                    let sides = match face.loops.boundary()?.to_vec().as_slice() {
+                        [only] => (loops.get(only)?.as_ref()?.coedges().iter())
+                            .map(side)
+                            .collect::<Option<Vec<_>>>(),
+                        _ => None,
+                    };
+                    let extremes =
+                        sides.and_then(|sides| torus_patch::extremes(torus, face.sense, &sides));
+                    let reach = extremes.unwrap_or_else(|| torus_box(torus).to_vec());
+                    bounds = envelope(entity, ends(&bounds).into_iter().chain(reach))?;
                 }
                 _ => return None,
             }

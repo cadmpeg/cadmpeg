@@ -1,30 +1,152 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Inventor compound-container classification.
+//! The Inventor compound container and the streams that it opens.
 
-use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::ContainerEntry;
+use std::collections::BTreeSet;
 
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
-    CompoundDeviation, CompoundEntry, CompoundPaths, CompoundSnapshot, CompoundStreamId,
+    CompoundClassId, CompoundEntry, CompoundPaths, CompoundSnapshot, CompoundStreamId,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::ContainerSummary;
 
 use crate::external_reference::{parse as parse_ufrx, UfrxState};
-use crate::property_set::{inventory as property_set_inventory, PropertySetDescriptor};
-use crate::protein::{parse as parse_protein, ProteinState};
-use crate::rse::SegmentBulkState;
-use crate::rse::{
-    band_storage, database_band, segment_stream_child, RseInventory, SegmentMetaState, StorageBand,
+use crate::property_set::{
+    inventory as property_set_inventory, is_property_set_name, PropertySetDescriptor,
+    PropertySetState,
 };
+use crate::protein::{parse as parse_protein, ProteinState};
+use crate::rse::{database_band, DocumentKind, RseInventory, SegmentMetaState};
 
-pub(crate) mod streams;
-use streams::stream_part;
+use crate::streams::stream_part;
 
-/// One parsed Inventor compound container.
+/// Public Autodesk Inventor Part (`.ipt`) document class GUID
+/// `{4D29B490-49B2-11D0-93C3-7E0706000000}`.
+pub(crate) const INVENTOR_PART_CLASS: CompoundClassId = CompoundClassId::from_guid(
+    0x4d29_b490,
+    0x49b2,
+    0x11d0,
+    [0x93, 0xc3, 0x7e, 0x07, 0x06, 0x00, 0x00, 0x00],
+);
+
+/// Public Autodesk Inventor Assembly (`.iam`) document class GUID
+/// `{E60F81E1-49B3-11D0-93C3-7E0706000000}`.
+pub(crate) const INVENTOR_ASSEMBLY_CLASS: CompoundClassId = CompoundClassId::from_guid(
+    0xe60f_81e1,
+    0x49b3,
+    0x11d0,
+    [0x93, 0xc3, 0x7e, 0x07, 0x06, 0x00, 0x00, 0x00],
+);
+
+/// Public Autodesk Inventor Drawing (`.idw`) document class GUID
+/// `{BBF9FDF1-52DC-11D0-8C04-0800090BE8EC}`.
+pub(crate) const INVENTOR_DRAWING_CLASS: CompoundClassId = CompoundClassId::from_guid(
+    0xbbf9_fdf1,
+    0x52dc,
+    0x11d0,
+    [0x8c, 0x04, 0x08, 0x00, 0x09, 0x0b, 0xe8, 0xec],
+);
+
+/// Public Autodesk Inventor Presentation (`.ipn`) document class GUID
+/// `{76283A80-50DD-11D3-A7E3-00C04F79D7BC}`.
+pub(crate) const INVENTOR_PRESENTATION_CLASS: CompoundClassId = CompoundClassId::from_guid(
+    0x7628_3a80,
+    0x50dd,
+    0x11d3,
+    [0xa7, 0xe3, 0x00, 0xc0, 0x4f, 0x79, 0xd7, 0xbc],
+);
+
+const DRAWING_SUBTYPE_GUID: &str = "bbf9fdf1-52dc-11d0-8c04-0800090be8ec";
+const PRESENTATION_SUBTYPE_GUID: &str = "76283a80-50dd-11d3-a7e3-00c04f79d7bc";
+
+const FMTID_DESIGN_TRACKING: [u8; 16] = [
+    0x0f, 0x3f, 0x85, 0x32, 0x44, 0x34, 0xd1, 0x11, 0x9e, 0x93, 0x00, 0x60, 0xb0, 0x3c, 0x1c, 0xa6,
+];
+
+const REFERENCE_STREAM_READ_LIMIT: usize = 262_144;
+
+pub(crate) fn is_inventor_class(class: CompoundClassId) -> bool {
+    matches!(
+        class,
+        INVENTOR_PART_CLASS
+            | INVENTOR_ASSEMBLY_CLASS
+            | INVENTOR_DRAWING_CLASS
+            | INVENTOR_PRESENTATION_CLASS
+    )
+}
+
+pub(crate) fn is_companion_class(class: CompoundClassId) -> bool {
+    matches!(class, INVENTOR_DRAWING_CLASS | INVENTOR_PRESENTATION_CLASS)
+}
+
+/// Formats a non-zero CFB root CLSID in canonical lowercase GUID form.
+pub(crate) fn format_class_id(class: CompoundClassId) -> Option<String> {
+    let b = class.to_bytes();
+    if b == [0; 16] {
+        return None;
+    }
+    Some(format!(
+        "{{{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}}}",
+        b[3], b[2], b[1], b[0],
+        b[5], b[4],
+        b[7], b[6],
+        b[8], b[9],
+        b[10], b[11], b[12], b[13], b[14], b[15],
+    ))
+}
+
+pub(crate) fn is_inventor_property_stream(path: &str) -> bool {
+    if path.contains('/') {
+        return false;
+    }
+    let Some(rest) = path.strip_prefix('\u{5}') else {
+        return false;
+    };
+    rest.eq_ignore_ascii_case("Design Tracking Properties")
+        || rest.eq_ignore_ascii_case("Design Tracking Control")
+        || rest.eq_ignore_ascii_case("Inventor Summary Information")
+        || rest.eq_ignore_ascii_case("Inventor Document Summary Information")
+        || rest.eq_ignore_ascii_case("Inventor User Defined Properties")
+        || rest.eq_ignore_ascii_case("{32853F0F-3444-11D1-9E93-0060B03C1CA6}")
+}
+
+pub(crate) fn has_drawing_path_marker(path: &str) -> bool {
+    path.split('/').any(|component| {
+        let lower = component.to_ascii_lowercase();
+        matches!(
+            lower.as_str(),
+            "dldoc" | "dldocdc" | "dlsheet" | "drawing" | "drawingdocument" | "idw"
+        ) || lower.starts_with("dldoc")
+            || lower.starts_with("dlsheet")
+    })
+}
+
+pub(crate) fn has_presentation_path_marker(path: &str) -> bool {
+    path.split('/').any(|component| {
+        let lower = component.to_ascii_lowercase();
+        matches!(
+            lower.as_str(),
+            "presentation"
+                | "presentationdocument"
+                | "ipn"
+                | "ipndoc"
+                | "dxdoc"
+                | "dxdocdc"
+                | "storyboards"
+                | "tweaks"
+        ) || lower.starts_with("dxdoc")
+            || lower.starts_with("ipndoc")
+    })
+}
+
+fn has_companion_corroboration(path: &str) -> bool {
+    path.eq_ignore_ascii_case("UFRxDoc")
+        || is_inventor_property_stream(path)
+        || has_drawing_path_marker(path)
+        || has_presentation_path_marker(path)
+}
+
 pub(crate) struct InventorContainer<'a> {
     pub(crate) snapshot: CompoundSnapshot<'a>,
     pub(crate) rse: RseInventory<'a>,
@@ -37,12 +159,18 @@ pub(crate) struct InventorContainer<'a> {
 impl<'a> InventorContainer<'a> {
     pub(crate) fn open(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Self, CodecError> {
         let snapshot = CompoundSnapshot::new(ctx, root)?;
-        if !matches!(
+        let has_rse = matches!(
             snapshot.entry("RSeStorage"),
             Some(CompoundEntry::Storage(_))
-        ) {
-            return Err(CodecError::Malformed(
-                "Inventor document has no RSeStorage storage".into(),
+        );
+        let corroborated_companion = is_companion_class(snapshot.root_class())
+            && snapshot
+                .entries()
+                .iter()
+                .any(|entry| has_companion_corroboration(entry.path()));
+        if !has_rse && !corroborated_companion {
+            return Err(CodecError::WrongFormat(
+                "not an Inventor document: the compound file has no RSeStorage storage".into(),
             ));
         }
         let mut streams = StreamLedger::default();
@@ -63,6 +191,122 @@ impl<'a> InventorContainer<'a> {
         })
     }
 
+    pub(crate) fn document_kind(&self) -> DocumentKind {
+        let from_rse = self.rse.document_kind();
+        if from_rse != DocumentKind::Unknown {
+            return from_rse;
+        }
+        match self.snapshot.root_class() {
+            INVENTOR_DRAWING_CLASS => return DocumentKind::Drawing,
+            INVENTOR_PRESENTATION_CLASS => return DocumentKind::Presentation,
+            _ => {}
+        }
+        if let Some(kind) = self.document_kind_from_properties() {
+            return kind;
+        }
+        let has_drawing = self
+            .snapshot
+            .entries()
+            .iter()
+            .any(|entry| has_drawing_path_marker(entry.path()));
+        let has_presentation = self
+            .snapshot
+            .entries()
+            .iter()
+            .any(|entry| has_presentation_path_marker(entry.path()));
+        match (has_drawing, has_presentation) {
+            (true, false) => DocumentKind::Drawing,
+            (false, true) => DocumentKind::Presentation,
+            _ => DocumentKind::Unknown,
+        }
+    }
+
+    fn document_kind_from_properties(&self) -> Option<DocumentKind> {
+        let mut drawing = false;
+        let mut presentation = false;
+        for descriptor in &self.property_sets {
+            if !is_property_set_name(&descriptor.path) {
+                continue;
+            }
+            let PropertySetState::Parsed(stream) = &descriptor.state else {
+                continue;
+            };
+            for section in stream.sections.iter().flatten() {
+                if section.fmtid != FMTID_DESIGN_TRACKING {
+                    continue;
+                }
+                for property in &section.properties {
+                    let Some(scalar) = property.scalar.as_deref() else {
+                        continue;
+                    };
+                    match property.id {
+                        31 => {
+                            let trimmed =
+                                scalar.trim().trim_start_matches('{').trim_end_matches('}');
+                            if trimmed.eq_ignore_ascii_case(DRAWING_SUBTYPE_GUID) {
+                                drawing = true;
+                            } else if trimmed.eq_ignore_ascii_case(PRESENTATION_SUBTYPE_GUID) {
+                                presentation = true;
+                            }
+                        }
+                        32 => {
+                            let lower = scalar.trim().to_ascii_lowercase();
+                            if matches!(lower.as_str(), "drawing" | "inventor drawing") {
+                                drawing = true;
+                            } else if matches!(
+                                lower.as_str(),
+                                "presentation" | "inventor presentation"
+                            ) {
+                                presentation = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        match (drawing, presentation) {
+            (true, false) => Some(DocumentKind::Drawing),
+            (false, true) => Some(DocumentKind::Presentation),
+            _ => None,
+        }
+    }
+
+    /// Extracts deduplicated Inventor model filenames (`.ipt`, `.iam`, `.ipn`,
+    /// `.idw`) from dedicated OLE2 reference streams (`RSeStorage/RefdFiles/*`
+    /// or `RefdFiles` / `ModelReferences` / `References` streams).
+    pub(crate) fn referenced_stream_models(
+        &self,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Vec<String>, CodecError> {
+        let mut seen = BTreeSet::new();
+        let mut results = Vec::new();
+        for entry in self.snapshot.entries() {
+            let CompoundEntry::Stream(stream) = entry else {
+                continue;
+            };
+            if !is_model_reference_stream(stream.path()) {
+                continue;
+            }
+            if stream.logical_size() == 0
+                || stream.logical_size()
+                    > cadmpeg_core::decode::u64_from_index(REFERENCE_STREAM_READ_LIMIT)
+            {
+                continue;
+            }
+            let Some(view) = cadmpeg_core::error::readable(self.snapshot.open(ctx, stream))? else {
+                continue;
+            };
+            for candidate in extract_model_filenames(view.window()) {
+                let key = candidate.to_ascii_lowercase();
+                if seen.insert(key) {
+                    results.push(candidate);
+                }
+            }
+        }
+        Ok(results)
+    }
+
     pub(crate) fn give_ups(
         &self,
         ctx: &DecodeContext<'_>,
@@ -80,191 +324,105 @@ impl<'a> InventorContainer<'a> {
         }
         Ok(parts)
     }
-
-    pub(crate) fn summary(&self, ctx: &DecodeContext<'_>) -> Result<ContainerSummary, CodecError> {
-        let segment_bands = self.rse.segment_bands();
-        let mut entries = self
-            .snapshot
-            .container_entries(|entry| classify(entry, &segment_bands));
-        for segment in &self.rse.segments {
-            let Some(entry) =
-                find_summary_entry(&mut entries, segment.pair.metadata.directory_id())
-            else {
-                continue;
-            };
-            match &segment.meta {
-                SegmentMetaState::Parsed(meta) => {
-                    insert_attribute(entry, "inner_framing", "zlib");
-                    insert_attribute(entry, "expanded_size", meta.body.window().len());
-                    insert_attribute(entry, "meta_marker", &meta.declared.marker);
-                    insert_attribute(entry, "meta_stream_version", meta.declared.version);
-                    insert_attribute(entry, "segment_kind", segment.kind.label());
-                    insert_attribute(entry, "display_name", &meta.display_name);
-                }
-                SegmentMetaState::Malformed { declared, detail } => {
-                    if let Some(declared) = declared {
-                        insert_attribute(entry, "meta_marker", &declared.marker);
-                        insert_attribute(entry, "meta_stream_version", declared.version);
-                    }
-                    insert_attribute(entry, "framing_error", detail);
-                }
-            }
-            let Some(bulk_entry) =
-                find_summary_entry(&mut entries, segment.pair.bulk.directory_id())
-            else {
-                continue;
-            };
-            match &segment.bulk {
-                SegmentBulkState::Framed(bulk) => {
-                    insert_attribute(bulk_entry, "inner_framing", "zlib");
-                    insert_attribute(
-                        bulk_entry,
-                        "bulk_form",
-                        format_args!("0x{:04x}", bulk.form.value()),
-                    );
-                    insert_attribute(bulk_entry, "expanded_size", bulk.expanded.window().len());
-                }
-                SegmentBulkState::Malformed(error) => {
-                    insert_attribute(bulk_entry, "framing_error", error);
-                }
-            }
-        }
-        let recovery = crate::dialect::DialectRecovery::of(self);
-        let matched = recovery.classify();
-        let skipped = self.streams.damaged().collect::<Vec<_>>();
-        let mut losses = deviation_losses(&self.snapshot, &skipped);
-        let mut parts = self.give_ups(ctx, true)?;
-        parts.extend(self.protein.read_instances(ctx)?.give_ups(ctx)?);
-        parts.extend(crate::drawing::inventory(ctx, self, None)?.section_give_ups(ctx, true)?);
-        losses.extend(parts.iter().map(GivenUpPart::loss));
-        if let Some(loss) = crate::dialect::dialect_loss(&matched, &recovery) {
-            losses.push(loss);
-        }
-        let dialects = crate::dialect::layers(&matched, &self.rse.active_carrier)?;
-        if let Some(kernel) = dialects
-            .iter()
-            .find(|matched| matched.format() == cadmpeg_asm::dialect::registry_ids::FORMAT)
-        {
-            if let Some(loss) = crate::dialect::kernel_dialect_loss(kernel) {
-                losses.push(loss);
-            }
-        }
-        let note = format!(
-            "CFB v{} with {} RSe segment pair(s) and {} versioned database(s)",
-            self.snapshot.major_version(),
-            self.rse.segments.len(),
-            self.rse.databases.len(),
-        );
-        Ok(ContainerSummary::classified(
-            dialects,
-            cadmpeg_ir::ContainerKind::Cfb,
-            entries,
-            losses,
-            vec![note],
-        ))
-    }
 }
 
-/// One loss per noncanonical encoding the compound reader admitted. The
-/// give-up of a stream in `given_up` charges its broken chain.
-pub(crate) fn deviation_losses(
-    snapshot: &CompoundSnapshot<'_>,
-    given_up: &[CompoundStreamId],
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    snapshot
-        .deviations()
-        .filter(|deviation| {
-            !matches!(deviation, CompoundDeviation::StreamChainBroken(id) if given_up.contains(id))
-        })
-        .map(|deviation| {
-            let message = match deviation.stream().and_then(|id| snapshot.stream_by_id(id)) {
-                Some(stream) => format!("{}: {}", stream.path(), deviation.description()),
-                None => deviation.description().to_owned(),
-            };
-            crate::loss::InventorLossCode::ContainerNoncanonical.note(message)
-        })
-        .collect()
-}
-
-fn find_summary_entry(
-    entries: &mut [ContainerEntry],
-    directory_id: u32,
-) -> Option<&mut ContainerEntry> {
-    entries.iter_mut().find(|entry| {
-        entry
-            .attributes
-            .get("directory_id")
-            .is_some_and(|value| value.parse::<u32>() == Ok(directory_id))
-    })
-}
-
-fn insert_attribute(entry: &mut ContainerEntry, key: &str, value: impl std::fmt::Display) {
-    entry.attributes.insert(key.to_owned(), value.to_string());
-}
-
-pub(crate) fn has_inventor_evidence(paths: &CompoundPaths) -> bool {
-    paths.has("RSeStorage")
-        && paths.any(|path| {
-            path.eq_ignore_ascii_case("RSeStorage/RSeSegInfo") || database_band(path).is_some()
-        })
-}
-
-/// The role of `entry`. A stream in a band storage takes a segment or
-/// revision-table role only when its band is one of `segment_bands`.
-fn classify(entry: &CompoundEntry, segment_bands: &[StorageBand]) -> ContainerRole {
-    let path = entry.path();
-    if path.eq_ignore_ascii_case("RSeStorage") {
-        return ContainerRole::RseStorage;
-    }
-    if database_band(path).is_some() {
-        return ContainerRole::RseDatabase;
-    }
-    if path.eq_ignore_ascii_case("RSeStorage/RSeSegInfo") {
-        return ContainerRole::RseSegmentRegistry;
-    }
-    if path.eq_ignore_ascii_case("RSeStorage/RSeDbRevisionInfo")
-        || is_band_revision_table(path, segment_bands)
-    {
-        return ContainerRole::RseRevisionTable;
-    }
-    if path.eq_ignore_ascii_case("Protein") {
-        return ContainerRole::Protein;
-    }
-    if path.eq_ignore_ascii_case("UFRxDoc") || is_reference_file(path) {
-        return ContainerRole::ExternalReference;
-    }
-    if let Some((_, name)) =
-        segment_stream_child(path).filter(|(storage, _)| storage.holds_segments(segment_bands))
-    {
-        if name.starts_with('M') {
-            return ContainerRole::RseSegmentMetadata;
-        }
-        if name.starts_with('B') {
-            return ContainerRole::RseSegmentBulk;
-        }
-    }
-    match entry {
-        CompoundEntry::Storage(_) => ContainerRole::Storage,
-        CompoundEntry::Stream(_) => ContainerRole::Stream,
-    }
-}
-
-fn is_band_revision_table(path: &str, segment_bands: &[StorageBand]) -> bool {
-    path.rsplit_once('/').is_some_and(|(parent, name)| {
-        name.eq_ignore_ascii_case("RSeDbRevisionInfo")
-            && band_storage(parent).is_some_and(|band| segment_bands.contains(&band))
-    })
-}
-
-fn is_reference_file(path: &str) -> bool {
+fn is_model_reference_stream(path: &str) -> bool {
     let mut components = path.split('/');
-    components
+    if components
         .next()
         .is_some_and(|name| name.eq_ignore_ascii_case("RSeStorage"))
         && components
             .next()
             .is_some_and(|name| name.eq_ignore_ascii_case("RefdFiles"))
         && components.next().is_some()
+    {
+        return true;
+    }
+    let leaf = path.rsplit('/').next().unwrap_or(path);
+    leaf.eq_ignore_ascii_case("RefdFiles")
+        || leaf.eq_ignore_ascii_case("ModelReferences")
+        || leaf.eq_ignore_ascii_case("References")
+}
+
+fn has_inventor_model_extension(value: &str) -> bool {
+    value.rsplit_once('.').is_some_and(|(stem, ext)| {
+        !stem.is_empty()
+            && (ext.eq_ignore_ascii_case("ipt")
+                || ext.eq_ignore_ascii_case("iam")
+                || ext.eq_ignore_ascii_case("ipn")
+                || ext.eq_ignore_ascii_case("idw"))
+    })
+}
+
+fn is_valid_path_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | '\\' | ':' | ' ' | '(' | ')')
+}
+
+fn extract_model_filenames(bytes: &[u8]) -> Vec<String> {
+    let mut found = Vec::new();
+    // 1. Scan NUL-separated or length-bounded UTF-16LE runs.
+    for alignment in [0_usize, 1] {
+        let mut units = Vec::new();
+        let mut index = alignment;
+        while index + 1 < bytes.len() {
+            let unit = u16::from(bytes[index]) | (u16::from(bytes[index + 1]) << 8);
+            index += 2;
+            if let Some(ch) = char::from_u32(u32::from(unit)).filter(|ch| is_valid_path_char(*ch)) {
+                units.push(ch);
+            } else {
+                collect_model_candidate(&units, &mut found);
+                units.clear();
+            }
+        }
+        collect_model_candidate(&units, &mut found);
+    }
+    // 2. Scan ASCII / UTF-8 runs.
+    let mut ascii = Vec::new();
+    for &byte in bytes {
+        let ch = char::from(byte);
+        if byte.is_ascii() && is_valid_path_char(ch) {
+            ascii.push(ch);
+        } else {
+            collect_model_candidate(&ascii, &mut found);
+            ascii.clear();
+        }
+    }
+    collect_model_candidate(&ascii, &mut found);
+    found
+}
+
+fn collect_model_candidate(chars: &[char], out: &mut Vec<String>) {
+    if chars.len() < 5 {
+        return;
+    }
+    let text: String = chars.iter().collect();
+    let trimmed = text.trim();
+    if has_inventor_model_extension(trimmed) {
+        out.push(trimmed.to_owned());
+    }
+}
+
+pub(crate) fn deviation_losses(
+    snapshot: &CompoundSnapshot<'_>,
+    given_up: &[CompoundStreamId],
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    snapshot
+        .deviation_notes(|id| given_up.contains(&id))
+        .map(|note| crate::loss::InventorLossCode::ContainerNoncanonical.note(note))
+        .collect()
+}
+
+pub(crate) fn has_inventor_evidence(paths: &CompoundPaths, root_class: CompoundClassId) -> bool {
+    if paths.has("RSeStorage") {
+        return is_inventor_class(root_class)
+            || paths.any(|path| {
+                path.eq_ignore_ascii_case("RSeStorage/RSeSegInfo")
+                    || path.eq_ignore_ascii_case("RSeStorage/RSeDbRevisionInfo")
+                    || database_band(path).is_some()
+                    || has_companion_corroboration(path)
+            });
+    }
+    is_companion_class(root_class) && paths.any(has_companion_corroboration)
 }
 
 #[cfg(test)]

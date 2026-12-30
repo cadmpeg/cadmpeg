@@ -60,3 +60,73 @@ pub fn push_lp_utf16(out: &mut Vec<u8>, text: &str) {
         out.extend_from_slice(&unit.to_le_bytes());
     }
 }
+
+/// Writes the fields that `text` spells over `bytes`, from offset 0.
+///
+/// Words are separated by white space. `@N` continues at offset `N`. `xx` is one
+/// byte in hexadecimal and `xx*N` is that byte `N` times. `u16:V`, `u32:V`,
+/// `u64:V`, `i16:V`, `i32:V`, `i64:V`, `f32:V` and `f64:V` are numbers in
+/// little-endian order, `u16be:V` and `u32be:V` in big-endian order. An integer
+/// `V` can start with `0x`.
+///
+/// # Panics
+///
+/// Panics on a word that it does not know and on a write past the end.
+pub fn set_fields(bytes: &mut [u8], text: &str) {
+    let mut at = 0;
+    for word in text.split_whitespace() {
+        if let Some(offset) = word.strip_prefix('@') {
+            at = offset.parse().expect(word);
+        } else {
+            let field = field(word);
+            bytes[at..at + field.len()].copy_from_slice(&field);
+            at += field.len();
+        }
+    }
+}
+
+/// Appends the fields that `text` spells, as [`set_fields`] reads them. `@N`
+/// has no meaning here.
+///
+/// # Panics
+///
+/// Panics on a word that it does not know.
+pub fn push_fields(out: &mut Vec<u8>, text: &str) {
+    for word in text.split_whitespace() {
+        out.extend(field(word));
+    }
+}
+
+fn field(word: &str) -> Vec<u8> {
+    let Some((kind, value)) = word.split_once(':') else {
+        let (byte, count) = word.split_once('*').unwrap_or((word, "1"));
+        assert_eq!(byte.len(), 2, "{word}");
+        return std::iter::repeat_n(
+            u8::from_str_radix(byte, 16).expect(word),
+            count.parse().expect(word),
+        )
+        .collect();
+    };
+    let integer = || {
+        let (sign, digits) = value
+            .strip_prefix('-')
+            .map_or((1, value), |digits| (-1, digits));
+        let (digits, radix) = digits
+            .strip_prefix("0x")
+            .map_or((digits, 10), |digits| (digits, 16));
+        sign * i128::from_str_radix(digits, radix).expect(word)
+    };
+    match kind {
+        "u16" => u16::try_from(integer()).expect(word).to_le_bytes().into(),
+        "u32" => u32::try_from(integer()).expect(word).to_le_bytes().into(),
+        "u64" => u64::try_from(integer()).expect(word).to_le_bytes().into(),
+        "i16" => i16::try_from(integer()).expect(word).to_le_bytes().into(),
+        "i32" => i32::try_from(integer()).expect(word).to_le_bytes().into(),
+        "i64" => i64::try_from(integer()).expect(word).to_le_bytes().into(),
+        "u16be" => u16::try_from(integer()).expect(word).to_be_bytes().into(),
+        "u32be" => u32::try_from(integer()).expect(word).to_be_bytes().into(),
+        "f32" => value.parse::<f32>().expect(word).to_le_bytes().into(),
+        "f64" => value.parse::<f64>().expect(word).to_le_bytes().into(),
+        _ => panic!("unknown field {word}"),
+    }
+}

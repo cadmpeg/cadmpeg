@@ -16,7 +16,6 @@ use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
 
 use super::{EntryRecord, StoredEntry};
 
-/// A native archive record after its uncompressed payload leaves the reader.
 pub(crate) struct Archived<'a> {
     record: EntryRecord<'a>,
     byte_len: u64,
@@ -65,15 +64,16 @@ impl<'a> Archived<'a> {
     /// as the source archive's DEFLATE stream.
     pub(crate) fn split(
         entries: Vec<EntryRecord<'_>>,
-        scan: &crate::container::Scan<'a>,
+        data: &std::collections::BTreeMap<String, cadmpeg_core::decode::View<'a>>,
+        deflated: &std::collections::HashMap<String, &'a [u8]>,
         native: bool,
     ) -> (Vec<EntryRecord<'a>>, Vec<Self>) {
         let mut live = Vec::new();
         let mut archived = Vec::new();
         for entry in entries {
             let byte_len = entry.byte_len();
-            let bytes = scan.data.get(entry.name()).map(|view| view.window());
-            let stream = scan.deflated.get(entry.name()).copied();
+            let bytes = data.get(entry.name()).map(|view| view.window());
+            let stream = deflated.get(entry.name()).copied();
             let record = EntryRecord {
                 id: entry.id,
                 name: entry.name,
@@ -113,8 +113,6 @@ impl From<StoredEntry> for Pending {
 
 type Checked = (StoredEntry, u32);
 
-/// Read and verify a batch on the same workers. Any failed record sends
-/// the caller to its own ordered typed recovery path.
 pub(crate) fn checked_entries(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
@@ -170,8 +168,6 @@ pub(crate) fn read_entries(
     ))
 }
 
-/// A cursor over the canonical text of one entry record: `id` first, then
-/// the other members by key, compact, with no escapes in any string.
 struct Canonical<'a> {
     text: &'a str,
 }
@@ -181,7 +177,6 @@ impl<'a> Canonical<'a> {
         Self { text }
     }
 
-    /// The entry the text states, with its bytes not yet checked.
     fn entry(mut self, ctx: &DecodeContext<'_>) -> Option<StoredEntry> {
         self.literal("{\"id\":")?;
         let id = self.string()?;
@@ -243,8 +238,6 @@ impl<'a> Canonical<'a> {
         }
     }
 
-    /// The hex digits up to the closing quote of their string, which is
-    /// passed over; the digits are checked as they are decoded.
     fn hex(&mut self) -> Option<&'a [u8]> {
         let end = self.text.find('"')?;
         let hex = &self.text.as_bytes()[..end];
@@ -252,7 +245,6 @@ impl<'a> Canonical<'a> {
         Some(hex)
     }
 
-    /// A string with no escape and no control character.
     fn string(&mut self) -> Option<&'a str> {
         let body = self.text.strip_prefix('"')?;
         let end = body.find(|c: char| c == '"' || c == '\\' || c < ' ')?;
@@ -263,7 +255,6 @@ impl<'a> Canonical<'a> {
         Some(&body[..end])
     }
 
-    /// A non-negative integer in its shortest spelling.
     fn integer(&mut self) -> Option<u64> {
         let end = self
             .text
@@ -278,7 +269,6 @@ impl<'a> Canonical<'a> {
     }
 }
 
-/// The bytes lowercase hex `hex` spells, decoded by the entry worker.
 fn decode_lower_hex(ctx: &DecodeContext<'_>, hex: &[u8]) -> Option<Vec<u8>> {
     if !hex.len().is_multiple_of(2) {
         return None;
@@ -300,7 +290,6 @@ fn decode_chunk(hex: &[u8], bytes: &mut [u8]) -> bool {
     valid
 }
 
-/// The value of lowercase hex digit `byte`, or 16 for any other byte.
 fn digit(byte: u8) -> u8 {
     match byte {
         b'0'..=b'9' => byte - b'0',

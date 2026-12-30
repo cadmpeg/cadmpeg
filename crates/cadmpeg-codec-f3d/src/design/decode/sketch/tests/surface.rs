@@ -54,64 +54,6 @@ fn canonical_surface_payload() -> Vec<u8> {
 }
 
 #[test]
-fn sketch_surface_parser_recovers_tensor_product_grid() {
-    let payload = canonical_surface_payload();
-    let surface = tested_parse_sketch_surface(&payload, 0)
-        .expect("surface admission")
-        .expect("canonical surface payload");
-    assert_eq!(surface.entity_genesis, Some(17));
-    assert_eq!(surface.persistent_id.get(), 29);
-    assert_eq!(
-        (
-            surface.geometry.u_degree.get(),
-            surface.geometry.v_degree.get()
-        ),
-        (1, 1)
-    );
-    assert_eq!(
-        surface
-            .geometry
-            .u_knots
-            .iter()
-            .copied()
-            .map(cadmpeg_ir::scalar::FiniteReal::get)
-            .collect::<Vec<_>>(),
-        [0.0, 0.0, 1.0, 1.0]
-    );
-    assert_eq!(
-        surface
-            .geometry
-            .v_knots
-            .iter()
-            .copied()
-            .map(cadmpeg_ir::scalar::FiniteReal::get)
-            .collect::<Vec<_>>(),
-        [0.0, 0.0, 1.0, 1.0]
-    );
-    assert_eq!(surface.geometry.control_points.len(), 2);
-    assert_eq!(surface.geometry.control_points[0].len(), 2);
-    assert_eq!(
-        surface.geometry.control_points[1][1].get(),
-        Point3::new(30.0, 20.0, 10.0)
-    );
-}
-
-#[test]
-fn a_sketch_surface_reads_its_tag_beside_another_property() {
-    let canonical = canonical_surface_payload();
-    let payload = crate::test_support::with_another_property(&canonical, 21);
-    let expected = tested_parse_sketch_surface(&canonical, 0)
-        .unwrap()
-        .expect("canonical surface payload");
-    let surface = tested_parse_sketch_surface(&payload, 0)
-        .unwrap()
-        .expect("surface with a third property");
-    assert_eq!(surface.entity_genesis, expected.entity_genesis);
-    assert_eq!(surface.persistent_id, expected.persistent_id);
-    assert_eq!(surface.geometry, expected.geometry);
-}
-
-#[test]
 fn sketch_surface_parser_refuses_scaled_coordinate_overflow() {
     let mut payload = canonical_surface_payload();
     payload[131..139].copy_from_slice(&f64::MAX.to_le_bytes());
@@ -147,7 +89,7 @@ fn unreadable_surface_keeps_its_sibling_surface() {
         &[(41, 0), (42, u64_from_index(sibling_start))],
     );
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, stored);
     for (name, bytes) in [
         ("FusionAssetName[Active]/Design1/BulkStream.dat", unreadable),

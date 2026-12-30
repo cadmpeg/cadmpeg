@@ -3,15 +3,13 @@
 
 use super::*;
 use crate::decode::section::SectionUse;
+use cadmpeg_test_support::ids::mint;
 
-/// The span of [`admitted_extrusion_fixture`] along the section normal.
 const HEIGHT: f64 = 2.0;
 
-/// The volume of the extrusion of `profiles`, each a run of curves with the
-/// curves that it runs backwards marked.
 fn extruded_volume(profiles: &[Vec<(SectionGeometry, bool)>]) -> f64 {
     let (mut scan, mut ir, _) = admitted_extrusion_fixture();
-    let sketch_id = SketchId::mint("creo:model:sketch#7").expect("sketch identity");
+    let sketch_id = mint::<SketchId>("creo:model:sketch#7");
     let mut table = vec![table_entry(31, 204, None), table_entry(32, 203, None)];
     let mut surfaces = vec![31, 32];
     let mut entities = Vec::new();
@@ -61,7 +59,6 @@ fn extruded_volume(profiles: &[Vec<(SectionGeometry, bool)>]) -> f64 {
     crate::test_support::face_sense_volume(&ir)
 }
 
-/// The closed run of lines through `corners`.
 fn outline(corners: &[[f64; 2]]) -> Vec<(SectionGeometry, bool)> {
     (0..corners.len())
         .map(|index| {
@@ -72,7 +69,6 @@ fn outline(corners: &[[f64; 2]]) -> Vec<(SectionGeometry, bool)> {
         .collect()
 }
 
-/// `profile` run the other way round.
 fn backwards(mut profile: Vec<(SectionGeometry, bool)>) -> Vec<(SectionGeometry, bool)> {
     profile.reverse();
     for (_, reversed) in &mut profile {
@@ -81,8 +77,6 @@ fn backwards(mut profile: Vec<(SectionGeometry, bool)>) -> Vec<(SectionGeometry,
     profile
 }
 
-/// The square of side 4 less the quarter disk of radius 1 about its corner
-/// `(4, 4)`, counterclockwise.
 fn bitten_square() -> Vec<(SectionGeometry, bool)> {
     let mut profile = outline(&[[3.0, 4.0], [0.0, 4.0], [0.0, 0.0], [4.0, 0.0], [4.0, 3.0]]);
     let bite = SectionGeometry::arc(
@@ -115,4 +109,16 @@ fn the_face_over_a_concave_arc_looks_at_its_axis() {
     let area = 16.0 - std::f64::consts::FRAC_PI_4;
     assert_volume(&[bitten_square()], area);
     assert_volume(&[backwards(bitten_square())], area);
+}
+
+#[test]
+fn one_circle_extrudes_as_a_closed_cylinder() {
+    let circle = SectionGeometry::circle(
+        Point2::new(1.0, 2.0),
+        cadmpeg_ir::scalar::Length::new(3.0).expect("radius"),
+    )
+    .expect("circle");
+    let area = 9.0 * std::f64::consts::PI;
+    assert_volume(&[vec![(circle.clone(), false)]], area);
+    assert_volume(&[vec![(circle, true)]], area);
 }

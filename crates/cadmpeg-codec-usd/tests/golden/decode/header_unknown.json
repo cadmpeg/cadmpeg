@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,7 +23,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -110,6 +116,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -141,7 +148,8 @@
           "extra": [],
           "primary": {
             "admission": {
-              "kind": "residual"
+              "kind": "unverified",
+              "using": "usda-1.3"
             },
             "declared": {
               "header": "#usda 9.9"
@@ -171,7 +179,8 @@
         "extra": [],
         "primary": {
           "admission": {
-            "kind": "residual"
+            "kind": "unverified",
+            "using": "usda-1.3"
           },
           "declared": {
             "header": "#usda 9.9"

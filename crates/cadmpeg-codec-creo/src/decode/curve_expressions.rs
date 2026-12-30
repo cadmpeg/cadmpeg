@@ -36,8 +36,6 @@ const EPS_HELIX_BASIS_ORIGIN: f64 = 1.0e-12;
 const EPS_HELIX_UV_EQUAL: f64 = 1.0e-9;
 const EPS_HELIX_UV_ORTHO: f64 = 1.0e-9;
 
-/// The frame a curve relation's coordinates are in: its x axis, y axis, z axis
-/// and origin.
 fn curve_expression_frame(
     record: &crate::curve::CurveExpressionRecord,
 ) -> Option<([Vector3; 3], Point3)> {
@@ -141,8 +139,8 @@ fn curve_expression_helix_operation(
     Some(Operation::Helix(Helix {
         axis: HelixAxis::Placed {
             origin: *helix_payload.center(),
-            direction: cadmpeg_ir::units::NonzeroVector3::new(axis.get())?,
-            reference: cadmpeg_ir::units::NonzeroVector3::new(reference)?,
+            direction: cadmpeg_ir::scalar::NonzeroVector3::new(axis.get())?,
+            reference: cadmpeg_ir::scalar::NonzeroVector3::new(reference)?,
             radius: helix.radius,
             pitch: cadmpeg_ir::scalar::NonZeroLength::new(axial_pitch)?,
         },
@@ -152,7 +150,6 @@ fn curve_expression_helix_operation(
     }))
 }
 
-/// Each assignment with an assignment that it reads and that reads it back.
 fn curve_expression_cyclic_edges(
     record: &crate::curve::CurveExpressionRecord,
     unique_assignment_indices: &BTreeMap<String, usize>,
@@ -180,28 +177,18 @@ fn curve_expression_cyclic_edges(
 fn curve_expression_parameter_names(
     assignments: &[crate::curve::CurveExpressionAssignment],
 ) -> Result<Vec<Option<String>>, CodecError> {
-    let mut counts = BTreeMap::new();
-    for assignment in assignments {
-        if let Some((name, _)) = assignment.parameter_target() {
-            let mut key = name.to_owned();
-            key.make_ascii_lowercase();
-            match counts.entry(key) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(1usize);
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    *entry.get_mut() += 1;
-                }
-            }
-        }
-    }
+    let unique_names = cadmpeg_core::decode::unique_keys(
+        assignments
+            .iter()
+            .filter_map(|assignment| Some(assignment.parameter_target()?.0.to_ascii_lowercase())),
+    );
     let mut occurrences = BTreeMap::new();
     let mut names = Vec::new();
     for assignment in assignments {
         let name = if let Some((name, _)) = assignment.parameter_target() {
             let mut key = name.to_owned();
             key.make_ascii_lowercase();
-            if counts[&key] == 1 {
+            if unique_names.contains(&key) {
                 Some(name.to_owned())
             } else {
                 let occurrence = match occurrences.entry(key) {
@@ -258,14 +245,7 @@ fn curve_expression_assignment_indices(
         };
         let mut key = name.to_owned();
         key.make_ascii_lowercase();
-        match by_name.entry(key) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(ordinal));
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                *entry.get_mut() = None;
-            }
-        }
+        cadmpeg_core::decode::insert_unique(&mut by_name, key, ordinal);
     }
     let mut unique = BTreeMap::new();
     for (name, index) in &by_name {
@@ -277,7 +257,6 @@ fn curve_expression_assignment_indices(
     AssignmentIndices { by_name, unique }
 }
 
-/// The names an assignment reads whose assignment closes a cycle.
 fn curve_expression_cyclic_names(
     assignment: &crate::curve::CurveExpressionAssignment,
     assignment_ordinal: usize,
@@ -444,7 +423,7 @@ pub(super) fn transfer_curve_expression_features(
                 },
                 dependencies,
                 native_ref: curve_expression_record_id(record),
-            })?;
+            });
             transferred_parameter_count += 1;
         }
         let helix = crate::curve::expression_helix(ctx, record)?;
@@ -485,16 +464,13 @@ pub(super) fn transfer_curve_expression_features(
                 "curve_expression_helix",
                 Exactness::Derived,
             )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
             source_carriers.admit_curve(
                 ctx,
                 ir,
-                Curve {
-                    parameter_range: None,
-                    id: crate::identity::copy_checked_id(curve_id.as_str())?,
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-                    source_object: None,
-                },
+                Curve::new(
+                    crate::identity::copy_checked_id(curve_id.as_str())?,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+                ),
             )?;
             source_carriers.admit_procedural_curve(
                 ir,
@@ -536,7 +512,7 @@ pub(super) fn transfer_curve_expression_features(
         source_carriers.admit_feature(FeatureRecord {
             native_ref: Some(curve_expression_record_id(record)),
             ..FeatureRecord::new(feature_id, operation)
-        })?;
+        });
     }
     Ok(transferred_parameter_count)
 }

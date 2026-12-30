@@ -14,11 +14,10 @@ fn curve_id() -> CurveId {
 fn loft_path_carries_endpoints_inside_its_curve_object() {
     let path = LoftPath {
         path: Some(LoftPathCurve {
-            id: curve_id(),
             endpoints: Some([Some(0.0), Some(1.0)]),
+            ..LoftPathCurve::new(curve_id())
         }),
-        auxiliaries: Vec::new(),
-        flag: 4,
+        ..LoftPath::new(4)
     };
     let wire = json::to_value(&path).expect("serializes");
     assert_eq!(wire["path"]["curve"], "test:model:curve#path");

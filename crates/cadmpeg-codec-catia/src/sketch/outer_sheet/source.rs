@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-closed outer Fill inputs and directed planar boundary components.
 
-use cadmpeg_core::decode::{index_from_u32, index_from_u64, DecodeContext, View};
+use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::{segments_intersect, strictly_inside_polygon};
 
-use crate::boundary_roles::{
-    segments_intersect_or_touch, strictly_inside_planar_polygon, MAX_PLANAR_BOUNDARY_POINTS,
-};
-use crate::decode::ModelingGraphScope;
+use crate::boundary_roles::MAX_PLANAR_BOUNDARY_POINTS;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
+use crate::native::paired_records::pair_in_graph;
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph};
+use crate::object_graph::ModelingGraphScope;
 use crate::wire::source_frame::{compact, framed, identity};
 use crate::wire::tokens::read_catalog_entry;
 
@@ -43,20 +43,14 @@ fn allocate<T: Clone>(
     ctx.alloc_filled(count, value, RETAIN)
 }
 
-fn nested(entity: &CatiaEntityRecord) -> Option<(&[u8], &[u8])> {
+fn names<'a>(entity: &CatiaEntityRecord, catalog: &'a CatiaCatalog) -> Option<[&'a str; 2]> {
     let CatiaEntityRecordBody::Nested {
-        definition_prefix,
-        definition_suffix,
-        ..
+        definition_prefix, ..
     } = &entity.body
     else {
         return None;
     };
-    Some((definition_prefix, definition_suffix))
-}
-
-fn names<'a>(entity: &CatiaEntityRecord, catalog: &'a CatiaCatalog) -> Option<[&'a str; 2]> {
-    let mut prefix = View::over_retained(nested(entity)?.0);
+    let mut prefix = View::over_retained(definition_prefix);
     prefix.skip(2)?;
     let mut result = [""; 2];
     for name in &mut result {
@@ -71,52 +65,7 @@ fn names<'a>(entity: &CatiaEntityRecord, catalog: &'a CatiaCatalog) -> Option<[&
 }
 
 fn definition_identity(entity: &CatiaEntityRecord) -> Option<(u32, u32)> {
-    let suffix = View::over_retained(nested(entity)?.1);
-    let mut selected = None;
-    for at in suffix.end().checked_sub(6)?..suffix.end() {
-        let mut tail = suffix.child(at, suffix.end())?;
-        if tail.u8()? != 3 {
-            continue;
-        }
-        let Some(class) = compact(&mut tail) else {
-            continue;
-        };
-        if !tail.is_empty() {
-            continue;
-        }
-        let mut key = None;
-        for length in [15, 11] {
-            let candidate = (|| {
-                let mut words = suffix.child(at.checked_sub(length)?, at)?;
-                if words.u8()? != 0x80 {
-                    return None;
-                }
-                let value = words.u32_le()?;
-                if words.u8()? != 0x80 {
-                    return None;
-                }
-                words.u32_le()?;
-                if length == 15 {
-                    if words.u8()? != 0x80 {
-                        return None;
-                    }
-                    words.u32_le()?;
-                } else if words.u8()? != 0x81 {
-                    return None;
-                }
-                words.is_empty().then_some(value)
-            })();
-            if let Some(candidate) = candidate {
-                if key.replace(candidate).is_some() {
-                    return None;
-                }
-            }
-        }
-        if selected.replace((class, key?)).is_some() {
-            return None;
-        }
-    }
-    selected
+    entity.definition_class_and_key()
 }
 
 impl<'a, 's> Graph<'a, 's> {
@@ -133,28 +82,7 @@ impl<'a, 's> Graph<'a, 's> {
     }
 
     fn record(&self, id: u32) -> Option<Record<'a, 's>> {
-        let at = self
-            .entities
-            .binary_search_by_key(&id, |entity| entity.entity_id)
-            .ok()?;
-        if at
-            .checked_sub(1)
-            .and_then(|at| self.entities.get(at))
-            .is_some_and(|e| e.entity_id == id)
-            || self.entities.get(at + 1).is_some_and(|e| e.entity_id == id)
-        {
-            return None;
-        }
-        let entity = *self.entities.get(at)?;
-        let object = self.root.records.get(index_from_u64(entity.ordinal)?)?;
-        if object.id != entity.object_record
-            || object.parent != self.root.id
-            || object.ordinal != entity.ordinal
-            || object.entity_record() != Some(entity.id.as_str())
-            || object.entity_id() != Some(id)
-        {
-            return None;
-        }
+        let (entity, object) = pair_in_graph(self.root, &self.entities, id)?;
         let frame = framed(self.source, object.byte_offset, object.byte_len, 9)?;
         let mut children =
             frame
@@ -571,11 +499,8 @@ fn components(
     for (index, line) in lines.iter().enumerate() {
         if let Some(line) = line {
             let (start, end) = ports(line);
-            outgoing
-                .entry(start)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(index));
-            *incoming.entry(end).or_insert(0usize) += 1;
+            cadmpeg_core::decode::insert_unique(&mut outgoing, start, index);
+            cadmpeg_core::decode::insert_unique(&mut incoming, end, ());
         }
     }
     let mut seen = allocate(ctx, lines.len(), false)?;
@@ -601,7 +526,9 @@ fn components(
                 break false;
             };
             let (start, end) = ports(&line);
-            if outgoing.get(&start) != Some(&Some(current)) || incoming.get(&start) != Some(&1) {
+            if outgoing.get(&start) != Some(&Some(current))
+                || incoming.get(&start) != Some(&Some(()))
+            {
                 break false;
             }
             if end == initial {
@@ -628,6 +555,19 @@ fn components(
     if !valid_components(ctx, &result)? {
         result.clear();
     }
+    let scale = result
+        .iter()
+        .flatten()
+        .flat_map(|line| [line.start, line.end])
+        .chain(
+            lines
+                .iter()
+                .flatten()
+                .flat_map(|line| [line.start, line.end]),
+        )
+        .flat_map(|point| [point.u.abs(), point.v.abs()])
+        .fold(1.0, f64::max);
+    let tolerance = CONTOUR_TOLERANCE * scale;
     for line in lines.iter().flatten() {
         if result
             .iter()
@@ -642,13 +582,7 @@ fn components(
                 .zip(component.iter().cycle().skip(1))
                 .take(component.len())
             {
-                if segments_intersect_or_touch(
-                    line.start,
-                    line.end,
-                    vertex(a),
-                    vertex(b),
-                    CONTOUR_TOLERANCE,
-                ) {
+                if segments_intersect(line.start, line.end, vertex(a), vertex(b), tolerance) {
                     return Ok(Vec::new());
                 }
             }
@@ -679,17 +613,9 @@ fn valid_components(
     let coordinate_tolerance = CONTOUR_TOLERANCE * scale;
     let area_tolerance = coordinate_tolerance * scale;
     for (outer, component) in components.iter().enumerate() {
-        let area = component
-            .iter()
-            .zip(component.iter().cycle().skip(1))
-            .take(component.len())
-            .map(|(a, b)| {
-                let a = vertex(a);
-                let b = vertex(b);
-                a.u * b.v - a.v * b.u
-            })
-            .sum::<f64>();
-        if !area.is_finite() || area.abs() <= area_tolerance {
+        if cadmpeg_ir::numeric::planar::polygon_area_twice(&polygons[outer])
+            .is_none_or(|area| area.get().abs() <= area_tolerance)
+        {
             return Ok(false);
         }
         for (left, a) in component.iter().enumerate() {
@@ -709,7 +635,7 @@ fn valid_components(
                     }
                     let b0 = vertex(b);
                     let b1 = vertex(&candidate[(right + 1) % candidate.len()]);
-                    if segments_intersect_or_touch(a0, a1, b0, b1, coordinate_tolerance) {
+                    if segments_intersect(a0, a1, b0, b1, coordinate_tolerance) {
                         return Ok(false);
                     }
                 }
@@ -718,8 +644,8 @@ fn valid_components(
         for (index, other) in components.iter().enumerate().skip(outer + 1) {
             let polygon = &polygons[index];
             let reverse = &polygons[outer];
-            if strictly_inside_planar_polygon(vertex(&component[0]), polygon, coordinate_tolerance)
-                || strictly_inside_planar_polygon(vertex(&other[0]), reverse, coordinate_tolerance)
+            if strictly_inside_polygon(vertex(&component[0]), polygon, coordinate_tolerance)
+                || strictly_inside_polygon(vertex(&other[0]), reverse, coordinate_tolerance)
             {
                 return Ok(false);
             }
@@ -734,9 +660,9 @@ pub(super) fn plans(
     native: &CatiaNative,
     scope: &ModelingGraphScope,
     linear_tolerance: f64,
-) -> Result<Vec<SheetPlan>, CodecError> {
+) -> Result<(Vec<SheetPlan>, usize), CodecError> {
     if !linear_tolerance.is_finite() || linear_tolerance <= 0.0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let linear_tolerance = ENDPOINT_TOLERANCE.min(linear_tolerance);
     let mut by_graph = std::collections::BTreeMap::new();
@@ -749,18 +675,14 @@ pub(super) fn plans(
     let records = |id: &str| by_graph.get(id).into_iter().flatten().copied();
     let mut catalogs = std::collections::BTreeMap::new();
     for item in &native.catalogs {
-        catalogs
-            .entry(item.id.as_str())
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(item));
+        cadmpeg_core::decode::insert_unique(&mut catalogs, item.id.as_str(), item);
     }
-    let mut graph_counts = std::collections::BTreeMap::new();
-    for graph in &native.object_graphs {
-        *graph_counts.entry(graph.id.as_str()).or_insert(0usize) += 1;
-    }
+    let unique_graphs = cadmpeg_core::decode::unique_keys(
+        native.object_graphs.iter().map(|graph| graph.id.as_str()),
+    );
     let catalog =
         |graph: &CatiaObjectGraph| catalogs.get(graph.catalog.as_deref()?).copied().flatten();
-    let fill_count = native
+    let fill_count: usize = native
         .object_graphs
         .iter()
         .filter(|graph| scope.contains(&graph.id))
@@ -772,7 +694,7 @@ pub(super) fn plans(
         })
         .sum();
     if fill_count == 0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let mut result = allocate(
         ctx,
@@ -786,22 +708,31 @@ pub(super) fn plans(
         },
     )?;
     let mut count = 0;
+    let mut refused = 0;
     for graph in &native.object_graphs {
-        if !scope.contains(&graph.id) || graph_counts.get(graph.id.as_str()) != Some(&1) {
+        if !scope.contains(&graph.id) {
             continue;
         }
         let Some(catalog) = catalog(graph) else {
             continue;
         };
-        if !records(&graph.id).any(|entity| names(entity, catalog) == Some(["GSMFill", "GSMFill"]))
-        {
+        let graph_fills = records(&graph.id)
+            .filter(|entity| names(entity, catalog) == Some(["GSMFill", "GSMFill"]))
+            .count();
+        if graph_fills == 0 {
+            continue;
+        }
+        if !unique_graphs.contains(graph.id.as_str()) {
+            refused += graph_fills;
             continue;
         }
         let Some(graph_view) = framed(source, graph.byte_offset, graph.byte_len, 8) else {
+            refused += graph_fills;
             continue;
         };
         let selected = || records(&graph.id);
         let Some(first) = selected().next() else {
+            refused += graph_fills;
             continue;
         };
         let mut entities = allocate(ctx, selected().count(), first)?;
@@ -820,16 +751,19 @@ pub(super) fn plans(
                 continue;
             }
             let Some(fill) = graph.record(entity.entity_id) else {
+                refused += 1;
                 continue;
             };
             if let Some(plan) = graph.plan(ctx, fill, linear_tolerance)? {
                 result[count] = plan;
                 count += 1;
+            } else {
+                refused += 1;
             }
         }
     }
     result.truncate(count);
-    Ok(result)
+    Ok((result, refused))
 }
 
 #[cfg(test)]

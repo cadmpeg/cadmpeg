@@ -192,3 +192,34 @@ fn periodic_pcurve_seams_choose_the_same_one_sided_derivative() {
         }
     }
 }
+
+#[test]
+fn a_periodic_pcurve_that_goes_around_a_surface_advances_by_its_period() {
+    let weights = [None, Some(vec![1.0; 2])];
+    for (weights, start) in weights.into_iter().zip([0.0, 8.0]) {
+        let geometry = PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 8.0, 8.0],
+                vec![Point2::new(1.0, start), Point2::new(1.0, start + 8.0)],
+                weights,
+                true,
+            )
+            .unwrap(),
+        };
+        for parameter in [-9.0, -8.0, 0.0, 3.0, 8.0, 10.0, 24.0] {
+            assert_same(
+                pcurve_uv(Standard, &geometry, parameter).unwrap().get(),
+                Point2::new(1.0, start + parameter),
+                1.0e-12,
+            );
+            assert_same(
+                pcurve_tangent(Standard, &geometry, parameter)
+                    .unwrap()
+                    .get(),
+                Point2::new(0.0, 1.0),
+                1.0e-12,
+            );
+        }
+    }
+}

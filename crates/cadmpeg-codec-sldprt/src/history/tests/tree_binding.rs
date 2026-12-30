@@ -17,8 +17,6 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
-/// Appends the object `name` with the id `object_id`, which states its class
-/// by a serialized type token.
 fn push_token_named_object(payload: &mut Vec<u8>, name: &str, object_id: u32) {
     payload.extend_from_slice(&0x37a5u16.to_le_bytes());
     payload.extend_from_slice(&[
@@ -426,7 +424,7 @@ fn keywords_root_id_does_not_create_feature_parentage() {
         history.features[1].parent_source_id(),
         FeatureSource::from_value(1)
     );
-    assert!(crate::resolved_features::validate::validate_native(
+    assert!(crate::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir()

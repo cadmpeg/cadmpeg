@@ -1,7 +1,8 @@
 //! Generated Combine operand projection.
 
-use super::super::{combine_path, COMPACT_EDGE_VECTOR_MARKER};
+use super::super::combine_path;
 use super::{Feature, FeatureHistory, FeatureInputLane, FeatureSource};
+use crate::layout::identity_reference_header::MARKER_VALUE;
 use crate::resolved_features::feature_sources::FeatureIndex;
 use std::collections::BTreeMap;
 
@@ -45,7 +46,7 @@ fn combine_projection_binds_generated_target_and_tool_bodies() {
     for (marker, source, local_id) in [(12, 42u32, 6u32), (112, 43, 7)] {
         payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
         payload[marker - 8..marker - 4].copy_from_slice(&[0, 3, 0, 0]);
-        payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+        payload[marker..marker + 16].copy_from_slice(&MARKER_VALUE);
         let entry = marker + 18;
         payload[entry..entry + 4].copy_from_slice(&[0x32, 0x80, 0, 0]);
         payload[entry + 4..entry + 16].fill(1);

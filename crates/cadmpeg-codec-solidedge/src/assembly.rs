@@ -9,7 +9,8 @@
 //! the first file moniker of the site's link stream; CADIR states one path per
 //! document, and the relative moniker is the path a reader resolves against the
 //! assembly's own folder, which the decode does not know. A moniker that does
-//! not read leaves the definition without a path. An occurrence that does not
+//! not read leaves the definition without a path and with `unstated: members`. An
+//! occurrence that does not
 //! read adds `assembly.occurrence-unread`, a site whose link does not read adds
 //! `assembly.reference-unread`. The occurrence structure list (§9.4) states
 //! each occurrence's display state and suppression: an occurrence it does not
@@ -17,9 +18,9 @@
 //! so. Without the list, `IOT/Default` (§9.12) can state visibility. A document
 //! without either readable stream states neither and adds
 //! `assembly.visibility-unread` once. The state word states whether the
-//! occurrence is grounded, so it states no suppression; the relations of the
-//! document (`relations`) state the grounded joints and agree with it. A value
-//! that §9.2 does not give adds `assembly.grounding-unread`. A space map or
+//! occurrence is grounded, so it states no suppression; the ground relations of
+//! the document (`relations`) agree with it. A value that §9.2 does not give
+//! adds `assembly.grounding-unread`. A space map or
 //! type table stream that does not open adds `assembly.storage-unread`. A
 //! document with no references collection adds nothing.
 //!
@@ -28,7 +29,7 @@
 //! column vector, so its linear rows are the columns of `R`.
 
 mod attachments;
-pub(crate) mod collection;
+mod mirror;
 mod pattern;
 mod visibility;
 
@@ -37,31 +38,34 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
+use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{Identity, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::container::DocStreams;
-use crate::extents::MM_PER_M;
 use crate::layout::{
-    assembly_reference, assembly_reference_early_tail, file_moniker, file_moniker_extension,
-    link_stream_header, occurrence_structure_entry, occurrence_structure_header,
-    occurrence_structure_node, occurrence_structure_property,
+    assembly_reference, assembly_reference_early_tail, assembly_reference_middle_tail,
+    file_moniker, file_moniker_extension, link_stream_header, occurrence_structure_head,
+    occurrence_structure_header, occurrence_structure_placement, occurrence_structure_property,
 };
 use crate::loss::SolidEdgeLossCode;
+use crate::placement::placement;
 use crate::psm::{Cluster, ClusterMapError, TypeTable};
 
 mod relations;
 
-/// The class of the object that lists the occurrences.
 const COLLECTION_CLASS: &str = "References Collection Object";
-/// The class of an occurrence.
 pub(crate) const REFERENCE_CLASSES: [&str; 2] = ["CLSID_JAsmReference", "JAsmReference"];
-/// The class of a referenced document's site.
 pub(crate) const SITE_CLASSES: [&str; 2] = ["CLSID_JSite", "JSite"];
 /// The up-level counts of the absolute and the relative moniker (§9.3).
 const ABSOLUTE_UP_LEVEL: u16 = 0;
@@ -78,8 +82,17 @@ const MONIKER_VERSION: u16 = 0xDEAD;
 const EXTENSION_FIXED: usize = 6;
 /// The stream that lists the occurrences of an assembly (§9.4).
 const STRUCTURE_STREAM: &str = "Preview/Structure/IOT";
-/// The flag of a structure entry that marks a hidden occurrence (§9.4).
+/// The flag of a structure item that marks a hidden occurrence (§9.4).
 const HIDDEN_FLAG: u32 = 0x2;
+/// The flag that marks a structure item as a node (§9.4).
+const NODE_FLAG: u32 = 0x8000_0000;
+/// The flag of a structure entry that marks a placement block (§9.4).
+const PLACEMENT_FLAG: u32 = 0x8000;
+/// The first two words of a placement block (§9.4).
+const PLACEMENT_HEAD: [u32; 2] = [1, 1];
+/// The flag of a structure entry that marks one word before the placement
+/// block (§9.4).
+const EXTRA_WORD_FLAG: u32 = 0x8_0000;
 /// The bit of a structure item's detail word that marks a property list after
 /// the item's head (§9.4).
 const PROPERTY_LIST_FLAG: u32 = 0x1_0000;
@@ -91,11 +104,6 @@ const STATE_GROUNDED: u32 = 2;
 /// The state words of an occurrence that is not grounded (§9.2).
 const STATES_FREE: [u32; 2] = [1, 4];
 
-/// Largest [`Transform::rigid_deviation`] of a stored rotation.
-const EPS_ORTHO: f64 = 1e-6;
-/// Largest deviation of the stored trailing word from `1`.
-const EPS_UNIT: f64 = 1e-9;
-
 pub(crate) fn occurrence_id(object: u32) -> OccurrenceId {
     OccurrenceId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "occurrence"),
@@ -103,24 +111,114 @@ pub(crate) fn occurrence_id(object: u32) -> OccurrenceId {
     )
 }
 
-pub(crate) fn site_definition(site: u32) -> ProductDefinitionId {
+fn site_definition(site: u32) -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "external-document"),
         site,
     )
 }
 
-/// The listing of the first references collection of `cluster`, or `None`
-/// where the cluster holds none.
-fn listing<'a>(cluster: &Cluster<'a>, types: &TypeTable) -> Option<collection::Listing<'a>> {
+/// The external definitions of the documents that site objects name, one for
+/// each site.
+pub(crate) struct SiteDocuments {
+    /// Whether the document of each definition reads.
+    known: BTreeMap<ProductDefinitionId, bool>,
+    /// The `Attachments` table once it was asked for. It is empty when the
+    /// stream is absent or does not read.
+    attachments: Option<attachments::Attachments>,
+}
+
+impl SiteDocuments {
+    pub(crate) fn of(ir: &CadIr) -> Self {
+        let definitions = ir.model.product_definitions.iter();
+        Self {
+            known: definitions
+                .map(|definition| (definition.id.clone(), definition.unstated.is_none()))
+                .collect(),
+            attachments: None,
+        }
+    }
+
+    /// The definition of the document that site object `site` names, and
+    /// whether a path of it reads (§9.3). The first request adds the definition
+    /// to the model. A path that may be the short form adds a loss.
+    pub(crate) fn definition<'a>(
+        &mut self,
+        ctx: &DecodeContext<'a>,
+        streams: &DocStreams<'_, 'a>,
+        site: u32,
+        ir: &mut CadIr,
+        losses: &mut Vec<LossNote>,
+    ) -> Result<(ProductDefinitionId, bool), CodecError> {
+        let id = site_definition(site);
+        if let Some(read) = self.known.get(&id) {
+            return Ok((id, *read));
+        }
+        ctx.charge_entities(1, "project Solid Edge referenced document")?;
+        let link = streams
+            .read(ctx, &format!("JSite{site}/\u{1}Ole"))?
+            .and_then(|link| link_path(link.window()));
+        if link.as_ref().is_some_and(|link| link.short_assumed) {
+            losses.push(short_path_loss(site));
+        }
+        let path = match link {
+            Some(link) => Some(link.path),
+            None => self.attached_path(ctx, streams, site)?,
+        };
+        let read = path.is_some();
+        ir.model
+            .product_definitions
+            .push(external_document(site, path));
+        self.known.insert(id.clone(), read);
+        Ok((id, read))
+    }
+
+    /// The path that the `Attachments` stream states for `site`.
+    fn attached_path<'a>(
+        &mut self,
+        ctx: &DecodeContext<'a>,
+        streams: &DocStreams<'_, 'a>,
+        site: u32,
+    ) -> Result<Option<NonBlankString>, CodecError> {
+        if self.attachments.is_none() {
+            let stream = streams.read(ctx, attachments::STREAM)?;
+            let table = stream.and_then(|view| attachments::read(view.window()));
+            self.attachments = Some(table.unwrap_or_default());
+        }
+        let table = self.attachments.as_ref();
+        Ok(table.and_then(|table| table.path(site)).cloned())
+    }
+}
+
+/// Marks the root definition and its scope for an occurrence that is left out.
+fn mark_missing_occurrence(root: &ProductDefinitionId, ir: &mut CadIr) {
+    ir.scope_entry(root).unstated = Some(Unstated::Members);
+    let mut definitions = ir.model.product_definitions.iter_mut();
+    if let Some(definition) = definitions.find(|definition| definition.id == *root) {
+        definition.unstated = Some(Unstated::Members);
+    }
+}
+
+fn external_document(site: u32, path: Option<NonBlankString>) -> ProductDefinition {
+    let unstated = path.is_none().then_some(Unstated::Members);
+    let mut definition = ProductDefinition::new(
+        site_definition(site),
+        Storage::External(ExternalDocument {
+            path,
+            ..ExternalDocument::default()
+        }),
+    );
+    definition.unstated = unstated;
+    definition
+}
+
+fn listing<'a>(cluster: &Cluster<'a>, types: &TypeTable) -> Option<crate::collection::Listing<'a>> {
     cluster
         .objects()
         .find(|object| types.class_name(object.form, object.flags) == Some(COLLECTION_CLASS))
-        .map(|object| collection::listing(object.bytes))
+        .map(|object| crate::collection::listing(object.bytes))
 }
 
-/// The occurrence name that the entry text `text` of `object` states. A text
-/// that is not ASCII has no known code page and adds a loss.
 fn occurrence_name(object: u32, text: &[u8], losses: &mut Vec<LossNote>) -> Option<String> {
     if !text.is_ascii() {
         losses.push(
@@ -134,54 +232,36 @@ fn occurrence_name(object: u32, text: &[u8], losses: &mut Vec<LossNote>) -> Opti
     NonBlankString::new(String::from_utf8_lossy(text)).map(|name| name.as_str().to_owned())
 }
 
-/// One occurrence as stored.
+/// The offsets of an occurrence tail (§9.2).
+struct Tail {
+    site: usize,
+    rotation: usize,
+    translation: usize,
+    unit: usize,
+}
+
+/// The tails that precede the one of [`assembly_reference`], in reading order.
+const SHIFTED_TAILS: [Tail; 2] = [
+    Tail {
+        site: assembly_reference_middle_tail::SITE,
+        rotation: assembly_reference_middle_tail::ROTATION,
+        translation: assembly_reference_middle_tail::TRANSLATION,
+        unit: assembly_reference_middle_tail::UNIT,
+    },
+    Tail {
+        site: assembly_reference_early_tail::SITE,
+        rotation: assembly_reference_early_tail::ROTATION,
+        translation: assembly_reference_early_tail::TRANSLATION,
+        unit: assembly_reference_early_tail::UNIT,
+    },
+];
+
 struct Stored {
     site: u32,
-    shifted_tail: bool,
-    /// Whether the state word says the occurrence is grounded.
+    /// The bytes by which the tail precedes that of [`assembly_reference`].
+    tail_shift: Option<usize>,
     grounded: Option<bool>,
-    /// The placement, or the reason it is not stated.
     transform: Result<Transform, String>,
-}
-
-/// The matrix whose rotation, translation in metres and unit value are at the
-/// given offsets of `bytes`. Its linear part is as stored.
-fn stored_matrix(
-    bytes: &[u8],
-    rotation: usize,
-    translation: usize,
-    unit: usize,
-) -> Result<Transform, String> {
-    let (Some(r), Some(t), Some([unit])) = (
-        View::finite_f64s_le_at::<9>(bytes, rotation),
-        View::finite_f64s_le_at::<3>(bytes, translation),
-        View::finite_f64s_le_at::<1>(bytes, unit),
-    ) else {
-        return Err("the rotation or translation holds a value that is not finite".into());
-    };
-    if (unit - 1.0).abs() > EPS_UNIT {
-        return Err("the word after the translation is not 1".into());
-    }
-    // CADIR rows are the columns of the stored rotation (§9.2).
-    let rows = std::array::from_fn(|j| [r[j], r[3 + j], r[6 + j], t[j] * MM_PER_M]);
-    Transform::affine(rows).ok_or_else(|| "the placement is not finite".into())
-}
-
-/// The rigid placement that a stored matrix states.
-pub(super) fn rigid(stored: Transform) -> Option<Transform> {
-    stored.nearest_rigid(EPS_ORTHO).map(Transform::from)
-}
-
-/// The placement whose rotation, translation in metres and unit value are at
-/// the given offsets of `bytes`.
-pub(crate) fn placement(
-    bytes: &[u8],
-    rotation: usize,
-    translation: usize,
-    unit: usize,
-) -> Result<Transform, String> {
-    rigid(stored_matrix(bytes, rotation, translation, unit)?)
-        .ok_or_else(|| "the rotation is not orthonormal with determinant +1".into())
 }
 
 fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Stored, String> {
@@ -204,19 +284,12 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
     let site = View::u32_le_at(bytes, assembly_reference::SITE)
         .ok_or_else(|| "the site identifier is unreadable".to_owned())?;
     let site_check = |site| {
-        let object = cluster
-            .object(site)
-            .ok_or_else(|| format!("the site object {site:#x} is not in the cluster"))?;
-        if types
-            .class_name(object.form, object.flags)
-            .is_some_and(|name| SITE_CLASSES.contains(&name))
-        {
-            Ok(())
-        } else {
-            Err(format!("the object {site:#x} is not a site"))
-        }
+        cluster
+            .object_of_classes(types, site, &SITE_CLASSES)
+            .map(|_| ())
+            .ok_or_else(|| format!("the object {site:#x} is not a site of the cluster"))
     };
-    let (site, transform, shifted_tail) = match site_check(site) {
+    let (site, transform, tail_shift) = match site_check(site) {
         Ok(()) => (
             site,
             placement(
@@ -225,22 +298,18 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
                 assembly_reference::TRANSLATION,
                 assembly_reference::UNIT,
             ),
-            false,
+            None,
         ),
-        Err(reason) => {
-            let early_site = View::u32_le_at(bytes, assembly_reference_early_tail::SITE)
-                .filter(|site| site_check(*site).is_ok());
-            let early_transform = placement(
-                bytes,
-                assembly_reference_early_tail::ROTATION,
-                assembly_reference_early_tail::TRANSLATION,
-                assembly_reference_early_tail::UNIT,
-            );
-            match (early_site, early_transform) {
-                (Some(site), Ok(transform)) => (site, Ok(transform), true),
-                _ => return Err(reason),
-            }
-        }
+        Err(reason) => SHIFTED_TAILS
+            .iter()
+            .find_map(|tail| {
+                let site = View::u32_le_at(bytes, tail.site)?;
+                site_check(site).ok()?;
+                let transform = placement(bytes, tail.rotation, tail.translation, tail.unit);
+                let shift = assembly_reference::SITE - tail.site;
+                transform.is_ok().then_some((site, transform, Some(shift)))
+            })
+            .ok_or(reason)?,
     };
     let grounded = match View::u32_le_at(bytes, assembly_reference::STATE) {
         Some(STATE_GROUNDED) => Some(true),
@@ -249,7 +318,7 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
     };
     Ok(Stored {
         site,
-        shifted_tail,
+        tail_shift,
         grounded,
         transform,
     })
@@ -266,16 +335,16 @@ pub(super) struct MonikerPath {
 
 /// A referenced document path read from a site's link stream (§9.3).
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct LinkPath {
-    pub(crate) path: NonBlankString,
+struct LinkPath {
+    path: NonBlankString,
     /// Whether the `0xDEAD` Unicode extension did not read and the ANSI path
     /// was kept as a fallback that may be the short (8.3) form.
-    pub(crate) short_assumed: bool,
+    short_assumed: bool,
 }
 
 /// Loss note charged when a site's link stream falls back to its ANSI path
 /// because its Unicode extension does not read (§9.3).
-pub(crate) fn short_path_loss(site: u32) -> LossNote {
+fn short_path_loss(site: u32) -> LossNote {
     SolidEdgeLossCode::AssemblyReferenceUnread.note(format!(
         "the Unicode path extension of site object {site:#x} does not read; its ANSI path is \
          kept and may be the short form"
@@ -304,14 +373,9 @@ pub(super) fn moniker(bytes: &[u8], at: usize, relative: bool) -> Option<Moniker
     if !up_ok {
         return None;
     }
-    let length = usize::try_from(View::u32_le_at(
-        bytes,
-        at.checked_add(file_moniker::PATH_LEN)?,
-    )?)
-    .ok()?;
-    let start = at.checked_add(file_moniker::LEN)?;
-    let end = start.checked_add(length)?;
-    let (terminator, text) = bytes.get(start..end)?.split_last()?;
+    let (text, end) = crate::counted_span(bytes, at.checked_add(file_moniker::PATH_LEN)?, 1)?;
+    let length = text.len();
+    let (terminator, text) = text.split_last()?;
     if *terminator != 0 || text.contains(&0) {
         return None;
     }
@@ -378,35 +442,25 @@ fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
         base.checked_add(file_moniker_extension::SIZE)?,
     )?)
     .ok()?;
-    let count = usize::try_from(View::u32_le_at(
+    let (raw, end) = crate::counted_rows(
         bytes,
         base.checked_add(file_moniker_extension::PATH_BYTES)?,
-    )?)
-    .ok()?;
-    if size != count.checked_add(EXTENSION_FIXED)? || count % 2 != 0 {
+        base.checked_add(file_moniker_extension::LEN)?,
+        1,
+    )?;
+    if size != raw.len().checked_add(EXTENSION_FIXED)? {
         return None;
     }
-    let start = base.checked_add(file_moniker_extension::LEN)?;
-    let end = start.checked_add(count)?;
-    let raw = bytes.get(start..end)?;
-    let mut units = Vec::with_capacity(raw.len() / 2);
-    for pair in raw.chunks_exact(2) {
-        units.push(View::u16_le_at(pair, 0)?);
-    }
-    while units.last() == Some(&0) {
-        units.pop();
-    }
-    if units.contains(&0) {
+    let text = cadmpeg_core::decode::utf16le(raw)?;
+    let text = text.trim_end_matches('\0');
+    if text.contains('\0') {
         return None;
     }
-    let path = NonBlankString::new(String::from_utf16(&units).ok()?)?;
+    let path = NonBlankString::new(text)?;
     Some((path, end))
 }
 
-/// The document path of a site's link stream: the first moniker's path, or
-/// the second's where the first does not read. The second moniker is the next
-/// occurrence of the moniker CLSID after the first one's end.
-pub(crate) fn link_path(bytes: &[u8]) -> Option<LinkPath> {
+fn link_path(bytes: &[u8]) -> Option<LinkPath> {
     let from = match moniker(bytes, link_stream_header::LEN, false) {
         Some(found) => {
             return Some(LinkPath {
@@ -427,24 +481,62 @@ pub(crate) fn link_path(bytes: &[u8]) -> Option<LinkPath> {
     })
 }
 
-/// A structure item that states one object: the flags of a leaf entry, or
-/// `None` for a node, which states no flags.
-type StructureItem = (u32, Option<u32>);
+type StructureItem = (u32, u32);
 
-/// The end of the property list at `at`: a `u32` count `p` and `p` pairs of
-/// `u32`.
-fn property_list_end(bytes: &[u8], at: usize) -> Option<usize> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    let body = count.checked_mul(occurrence_structure_property::LEN)?;
-    let end = at.checked_add(4)?.checked_add(body)?;
+pub(super) fn push_timeline_container(
+    ir: &mut CadIr,
+    root: &ProductDefinitionId,
+    key: IdentityKey,
+    features: Vec<Feature>,
+) {
+    let id = ContainerId::from(Identity::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+        key,
+    ));
+    ir.design.containers.push(Container::Ordered {
+        id: id.clone(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: features
+            .iter()
+            .map(|feature| Member::Feature(feature.id.clone()))
+            .collect(),
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    ir.scope_entry(root).roots.push(id);
+    ir.design.features.extend(features);
+}
+
+/// The offset after the words and the placement block that follow the head of
+/// a structure entry at `at` (§9.4), or `None` where they do not read.
+fn structure_entry_end(bytes: &[u8], at: usize, flags: u32, detail: u32) -> Option<usize> {
+    let mut end = at;
+    if detail & EXTRA_WORDS_FLAG != 0 {
+        end = end.checked_add(8)?;
+    }
+    if flags & EXTRA_WORD_FLAG != 0 {
+        end = end.checked_add(4)?;
+    }
+    if flags & PLACEMENT_FLAG != 0 {
+        let head = [
+            View::u32_le_at(bytes, end)?,
+            View::u32_le_at(bytes, end.checked_add(4)?)?,
+        ];
+        if head != PLACEMENT_HEAD {
+            return None;
+        }
+        end = end.checked_add(occurrence_structure_placement::LEN)?;
+    }
     (end <= bytes.len()).then_some(end)
 }
 
 /// The item at `at` in `bytes` and the offset after it (§9.4), or `None` where
-/// it does not parse. A leaf entry is followed by its property list where its
-/// detail word has `PROPERTY_LIST_FLAG`. A node has the head
-/// `occurrence_structure_node`, the property list on the same condition, a
-/// `u32` member count and the members. Every object the items state is
+/// it does not parse. The head `occurrence_structure_head` is followed by the
+/// data of `structure_entry_end` on an entry, by the property list where the
+/// detail word has `PROPERTY_LIST_FLAG`, and by a `u32` member count and the
+/// members on a node. Every object the items state is
 /// appended to `objects`, the item's own first. A node nests one level of the
 /// session's recursion depth.
 fn structure_item(
@@ -456,11 +548,11 @@ fn structure_item(
     let Some(first) = View::u32_le_at(bytes, at) else {
         return Ok(None);
     };
-    let leaf = first != occurrence_structure_node::MARKER_VALUE;
+    let leaf = first & NODE_FLAG == 0;
     let (Some(detail), Some(object), Some(mut next)) = (
-        at.checked_add(occurrence_structure_node::DETAIL),
-        at.checked_add(occurrence_structure_node::OBJECT),
-        at.checked_add(occurrence_structure_node::LEN),
+        at.checked_add(occurrence_structure_head::DETAIL),
+        at.checked_add(occurrence_structure_head::OBJECT),
+        at.checked_add(occurrence_structure_head::LEN),
     ) else {
         return Ok(None);
     };
@@ -470,26 +562,23 @@ fn structure_item(
     ) else {
         return Ok(None);
     };
-    if leaf && detail & EXTRA_WORDS_FLAG != 0 {
-        let Some(end) = at.checked_add(occurrence_structure_entry::LEN) else {
+    if leaf {
+        let Some(end) = structure_entry_end(bytes, next, first, detail) else {
             return Ok(None);
         };
-        if end > bytes.len() {
-            return Ok(None);
-        }
         next = end;
     }
     if detail & PROPERTY_LIST_FLAG != 0 {
-        let Some(end) = property_list_end(bytes, next) else {
+        let Some((_, end)) = crate::counted_span(bytes, next, occurrence_structure_property::LEN)
+        else {
             return Ok(None);
         };
         next = end;
     }
+    objects.push((object, first));
     if leaf {
-        objects.push((object, Some(first)));
         return Ok(Some(next));
     }
-    objects.push((object, None));
     let _depth = ctx.enter_nested("Solid Edge occurrence structure nesting")?;
     let Some(members) = View::u32_le_at(bytes, next).and_then(|count| usize::try_from(count).ok())
     else {
@@ -498,16 +587,13 @@ fn structure_item(
     let Some(mut next) = next.checked_add(4) else {
         return Ok(None);
     };
-    // A member takes at least the 12 bytes of a node head.
     let room = bytes
         .len()
         .checked_sub(next)
-        .map(|rest| rest / occurrence_structure_node::LEN);
+        .map(|rest| rest / occurrence_structure_head::LEN);
     if room.is_none_or(|room| members > room) {
         return Ok(None);
     }
-    // The members are objects of the referenced document, not of this one: a
-    // nested item states none of this document's occurrences.
     let mut nested = Vec::new();
     for _ in 0..members {
         match structure_item(ctx, bytes, next, &mut nested)? {
@@ -519,12 +605,12 @@ fn structure_item(
 }
 
 /// The flags of each top-level item of an occurrence structure list (§9.4) by
-/// occurrence object, `None` for a node, or `None` where the stream does not
-/// parse to its end for its stated count or states an object twice.
+/// occurrence object, or `None` where the stream does not parse to its end for
+/// its stated count or states an object twice.
 fn structure_flags(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
-) -> Result<Option<BTreeMap<u32, Option<u32>>>, CodecError> {
+) -> Result<Option<BTreeMap<u32, u32>>, CodecError> {
     let Some(count) = View::u32_le_at(bytes, occurrence_structure_header::COUNT)
         .and_then(|count| usize::try_from(count).ok())
     else {
@@ -534,7 +620,7 @@ fn structure_flags(
     let room = bytes
         .len()
         .checked_sub(at)
-        .map(|rest| rest / occurrence_structure_node::LEN);
+        .map(|rest| rest / occurrence_structure_head::LEN);
     if room.is_none_or(|room| count > room) {
         return Ok(None);
     }
@@ -545,7 +631,6 @@ fn structure_flags(
             return Ok(None);
         };
         at = end;
-        // The first object is the item's own; the rest are nested members.
         let Some(&(object, entry)) = item.first() else {
             return Ok(None);
         };
@@ -556,17 +641,12 @@ fn structure_flags(
     Ok((at == bytes.len()).then_some(flags))
 }
 
-/// The object identifiers of the hidden occurrences, or `None` where the
-/// visibility stream is absent or does not read.
 fn hidden_occurrences<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &DocStreams<'_, 'a>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<BTreeSet<u32>>, CodecError> {
-    let Some(view) = snapshot
-        .stream(VISIBILITY_STREAM)
-        .and_then(|entry| snapshot.open(ctx, entry).ok())
-    else {
+    let Some(view) = snapshot.read(ctx, VISIBILITY_STREAM)? else {
         return Ok(None);
     };
     let Some(visibility) = visibility::read(ctx, view.window())? else {
@@ -582,11 +662,6 @@ fn hidden_occurrences<'a>(
     Ok(Some(visibility.hidden))
 }
 
-pub(crate) fn site_stream(site: u32) -> String {
-    format!("JSite{site}/\u{1}Ole")
-}
-
-/// Charge the occurrences of an assembly whose cluster does not open.
 pub(crate) fn cluster_unread(
     snapshot: &DocStreams<'_, '_>,
     reason: &str,
@@ -600,7 +675,6 @@ pub(crate) fn cluster_unread(
     }
 }
 
-/// State the occurrences of an assembly on the root definition.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -651,6 +725,7 @@ pub(crate) fn project(
             "the cluster holds {sites} site object(s), but the references collection states no \
              occurrences or does not read; no occurrences are transferred"
         )));
+        mark_missing_occurrence(root, ir);
     }
     let Some(listing) = listing else {
         snapshot.charge_mismatch(&[], losses);
@@ -666,11 +741,9 @@ pub(crate) fn project(
     }
     let use_collection = listing.entries.len() == listing.declared
         && listing.entries.iter().all(|entry| {
-            cluster.object(entry.object).is_some_and(|object| {
-                types
-                    .class_name(object.form, object.flags)
-                    .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
-            })
+            cluster
+                .object_of_classes(types, entry.object, &REFERENCE_CLASSES)
+                .is_some()
         });
     let mut names = BTreeMap::new();
     for entry in &listing.entries {
@@ -694,23 +767,13 @@ pub(crate) fn project(
             .collect()
     };
     snapshot.charge_mismatch(&ids, losses);
-    let mut definitions: BTreeMap<u32, ProductDefinitionId> = BTreeMap::new();
+    let mut documents = SiteDocuments::of(ir);
+    let mut unread_sites = BTreeSet::new();
     let mut placed = BTreeSet::new();
-    let mut new_definitions = Vec::new();
     let mut occurrences = Vec::new();
-    let stale = pattern::stale_references(cluster, types);
-    let mut attachments: Option<attachments::Attachments> = None;
-    let mut attachments_loaded = false;
     let mut placements = relations::Placements::new();
     let mut occurrence_designs = BTreeMap::new();
     for id in ids.into_iter().filter(|id| snapshot.lists(*id)) {
-        if stale.contains(&id) {
-            losses.push(SolidEdgeLossCode::AssemblyPatternUnread.note(format!(
-                "reference object {id:#x} is a stale pattern copy; it is not an occurrence and \
-                 is not transferred"
-            )));
-            continue;
-        }
         if !placed.insert(id) {
             losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
                 "occurrence object {id:#x} is listed twice; the second entry is not transferred"
@@ -723,99 +786,42 @@ pub(crate) fn project(
                 losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
                     "occurrence object {id:#x} does not read: {reason}; it is not transferred"
                 )));
+                mark_missing_occurrence(root, ir);
                 continue;
             }
         };
-        if stored.shifted_tail {
+        if let Some(shift) = stored.tail_shift {
             losses.push(SolidEdgeLossCode::AssemblyReferenceTailShifted.note(format!(
-                "occurrence object {id:#x} uses the tail 12 bytes earlier; its site and placement select this layout"
-            )));
-        }
-        if stored.grounded.is_none() {
-            losses.push(SolidEdgeLossCode::AssemblyGroundingUnread.note(format!(
-                "occurrence object {id:#x} has an unknown grounding state; grounding is not transferred"
+                "occurrence object {id:#x} uses the tail {shift} bytes earlier; its site and placement select this layout"
             )));
         }
         occurrence_designs.insert(
             occurrence_id(id),
             OccurrenceDesign {
                 grounded: stored.grounded,
-                configuration: None,
-                arrangements: Vec::new(),
-                flexible: None,
-                parameters: BTreeMap::new(),
+                ..OccurrenceDesign::default()
             },
         );
         ctx.charge_entities(1, "project Solid Edge occurrence")?;
-        let prototype = match definitions.get(&stored.site) {
-            Some(prototype) => prototype.clone(),
-            None => {
-                ctx.charge_entities(1, "project Solid Edge referenced document")?;
-                let mut link = snapshot
-                    .stream(&site_stream(stored.site))
-                    .and_then(|entry| snapshot.open(ctx, entry).ok())
-                    .and_then(|view| link_path(view.window()))
-                    .map(|found| {
-                        if found.short_assumed {
-                            losses.push(short_path_loss(stored.site));
-                        }
-                        found.path
-                    });
-                if link.is_none() {
-                    if !attachments_loaded {
-                        attachments_loaded = true;
-                        attachments = match snapshot.stream(attachments::STREAM) {
-                            Some(entry) => match snapshot.open(ctx, entry) {
-                                Ok(view) => attachments::read(view.window()),
-                                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                                Err(_) => None,
-                            },
-                            None => None,
-                        };
-                    }
-                    link = attachments
-                        .as_ref()
-                        .and_then(|table| table.path(stored.site))
-                        .cloned();
-                }
-                if link.is_none() {
-                    losses.push(SolidEdgeLossCode::AssemblyReferenceUnread.note(format!(
-                        "the link of site object {:#x} does not read; its occurrences are kept \
-                         without a document path",
-                        stored.site
-                    )));
-                }
-                let prototype = site_definition(stored.site);
-                new_definitions.push(ProductDefinition::new(
-                    prototype.clone(),
-                    Storage::External(ExternalDocument {
-                        path: link,
-                        ..ExternalDocument::default()
-                    }),
-                ));
-                definitions.insert(stored.site, prototype.clone());
-                prototype
-            }
-        };
-        let transform = match stored.transform {
-            Ok(transform) => Some(transform),
-            Err(reason) => {
-                losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
-                    "the placement of occurrence object {id:#x} does not read: {reason}; the \
-                     occurrence states no placement"
-                )));
-                None
-            }
-        };
+        let (prototype, read) = documents.definition(ctx, snapshot, stored.site, ir, losses)?;
+        if !read && unread_sites.insert(stored.site) {
+            losses.push(SolidEdgeLossCode::AssemblyReferenceUnread.note(format!(
+                "the link of site object {:#x} does not read; its occurrences are kept without a \
+                 document path",
+                stored.site
+            )));
+        }
+        let transform = stored.transform.as_ref().ok().copied();
+        let mut occurrence = Occurrence::new(occurrence_id(id), prototype, transform);
         placements.insert(
             id,
             relations::Placed {
                 occurrence: occurrence_id(id),
-                transform,
+                site: stored.site,
+                transform: stored.transform,
                 grounded: stored.grounded,
             },
         );
-        let mut occurrence = Occurrence::new(occurrence_id(id), prototype, transform);
         occurrence.name = names
             .get(&id)
             .and_then(|text| occurrence_name(id, text, losses));
@@ -824,15 +830,16 @@ pub(crate) fn project(
     if occurrences.is_empty() {
         return Ok(());
     }
-    let structure = match snapshot
-        .stream(STRUCTURE_STREAM)
-        .and_then(|entry| snapshot.open(ctx, entry).ok())
-    {
-        Some(view) => structure_flags(ctx, view.window())?,
-        None => None,
-    };
-    let hidden = if snapshot.stream(STRUCTURE_STREAM).is_none() {
-        hidden_occurrences(ctx, snapshot, losses)?
+    let has_structure = snapshot.stream(STRUCTURE_STREAM).is_some();
+    let structure = ctx
+        .run_part(|| match snapshot.read(ctx, STRUCTURE_STREAM)? {
+            Some(view) => structure_flags(ctx, view.window()),
+            None => Ok(None),
+        })?
+        .unwrap_or(None);
+    let hidden = if structure.is_none() {
+        ctx.run_part(|| hidden_occurrences(ctx, snapshot, losses))?
+            .unwrap_or(None)
     } else {
         None
     };
@@ -841,18 +848,30 @@ pub(crate) fn project(
             for (id, occurrence) in &mut occurrences {
                 let entry = flags.get(id);
                 occurrence.suppressed = Some(entry.is_none());
-                occurrence.visible = entry.copied().flatten().map(|bits| bits & HIDDEN_FLAG == 0);
+                occurrence.visible = entry.map(|bits| bits & HIDDEN_FLAG == 0);
             }
         }
         (None, Some(hidden)) => {
+            if has_structure {
+                losses.push(SolidEdgeLossCode::AssemblyVisibilityUnread.note(
+                    "the occurrence structure list does not read; occurrence visibility comes \
+                     from IOT/Default and suppression is not stated",
+                ));
+            }
             for (id, occurrence) in &mut occurrences {
                 occurrence.visible = Some(!hidden.contains(id));
             }
         }
-        (None, None) => losses.push(SolidEdgeLossCode::AssemblyVisibilityUnread.note(
-            "the occurrence structure list does not read; the occurrences state no suppression \
-             or visibility",
-        )),
+        (None, None) => {
+            let list = if has_structure {
+                "the occurrence structure list does not read"
+            } else {
+                "the document has no occurrence structure list"
+            };
+            losses.push(SolidEdgeLossCode::AssemblyVisibilityUnread.note(format!(
+                "{list}; the occurrences state no suppression or visibility"
+            )));
+        }
     }
     for (id, occurrence) in &mut occurrences {
         if snapshot.excludes(*id) {
@@ -877,29 +896,21 @@ pub(crate) fn project(
             .occurrences
             .extend(occurrences.iter().map(|occurrence| occurrence.id.clone()));
     }
-    if let Some(scope) = ir
-        .design
-        .scopes
-        .iter_mut()
-        .find(|scope| scope.definition == *root)
-    {
-        scope.occurrences.extend(occurrence_designs);
-    } else if !occurrence_designs.is_empty() {
-        ir.design.scopes.push(DesignScope {
-            definition: root.clone(),
-            occurrences: occurrence_designs,
-            roots: Vec::new(),
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: None,
-        });
+    if !occurrence_designs.is_empty() {
+        ir.scope_entry(root).occurrences.extend(occurrence_designs);
     }
-    ir.model.product_definitions.extend(new_definitions);
     ir.model.occurrences.extend(occurrences);
     pattern::project(cluster, types, &stated, root, ir, losses);
-    relations::project(ctx, token, (cluster, types), &placements, root, ir, losses)
+    let mirrored_copies = mirror::project(cluster, types, &placements, root, ir);
+    relations::project(
+        ctx,
+        token,
+        (cluster, types),
+        (&placements, &mirrored_copies),
+        root,
+        ir,
+        losses,
+    )
 }
 
 #[cfg(test)]

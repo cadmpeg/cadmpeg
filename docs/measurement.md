@@ -230,7 +230,7 @@ An inverted 3D curve passing within allowance of a cone apex, sphere pole, torus
 
 Domain rules:
 
-- **Unbounded plane:** One outer loop winds around a point of every other loop (non-nested holes). Polylines refine until chord midpoints deviate by at most `1e-3` of the loop UV diagonal.
+- **Unbounded plane:** One outer loop winds around a point of every other loop (non-nested holes). The point is the midpoint of the longest polyline segment, because loops can touch at their vertices. Polylines refine until chord midpoints deviate by at most `1e-3` of the loop UV diagonal.
 - **Cylinder, cone, periodic-directrix extrusion, and `u`-only periodic NURBS:** `m` non-contractible loops around the period select `m = 2` (band between loops, contractible holes), `m = 1` (cone region between loop and apex, including apex; degenerate apex loops are valid only here), or `m = 0` (planar rule over periodic lifts). Other counts yield `boundary.nesting-invalid`.
 - **Finite NURBS domain:** No rings yields `whole_surface`; a curve-bounded implicit outer yields `domain_exterior`; `FaceLoops::Classified` yields `nesting`; and `FaceLoops::Unspecified` yields `declared_orientation` (left of oriented loops, reaching natural edges when winding just left of a loop is zero). NURBS parameters count as periodic when flagged periodic or when clamped first and last pole columns match in weights and positions within `1e-6` of the control-net diagonal. Other periodic NURBS domains yield `region.domain-unsupported`.
 - **Sphere, ring torus, horn torus, and selected spindle-torus sheet:** No rings (or seam/synthesized only) yields `whole_surface` (`4*pi*R^2`, `4*pi^2*R*|r|`, or `2*pi * integral |r|*|R + r cos v| dv` via `closed_form`); other rings yield `declared_orientation`. Spindle torus (`R < |r|`) sheets use `cos a = -R/|r|`: apple `[-a, a]`, lemon `[a, 2*pi - a]`. A torus whose radii differ by at most the model tolerance (`|R - |r|| <= tol`) and that has no selected sheet is a horn torus: its tube touches the axis at the center, where `u` is not defined. A loop that returns from the center to the side it came from turns there in `u` with the region on its left; a loop that passes through the center keeps its `u`. Unselected spindle tori yield `region.domain-unsupported`. Ring and horn torus net loop shifts must sum to zero.
@@ -253,7 +253,7 @@ Confirmed faces drop `reading` and `candidates`. Conflicting faces report `consi
 
 **Evaluated constructions.** Curve-bounded constructions inherit their support chart. Without a solved cache, the IR model-surface evaluator directly evaluates:
 
-- NURBS-directrix extrusions with no separate carrier or directrix interval and no revision form (`u` along the directrix)
+- Extrusions with no separate carrier or directrix interval and no revision form (`u` along the directrix)
 - Linear sweeps of a directrix (`u` along the directrix)
 - Axis revolutions of a directrix (`u` as the angle with period `2*pi`, `v` along the directrix)
 - Offsets whose support chain ends at one of these constructions or at a NURBS carrier
@@ -268,7 +268,7 @@ The chart is the evaluated point and first partials under the body placement (`N
 
 **Procedural carrier sampling.** A procedural surface without an admitted measurement chart uses the IR's parameter-preserving surface sampler (shared with the STEP writer):
 
-- A successful fit supplies a NURBS chart whose sampled residual limit enters the face's `model_uncertainty`.
+- A successful fit supplies a NURBS chart. Measurement compares the chart with the surface at points of its own in each knot span, because the writers use the same fitter. The larger of the residual limit that the fitter states and the distance found enters the face's `model_uncertainty`. A surface without a point at a check is not fitted.
 - An unsuccessful fit retains the carrier's unavailable reason, and a session resource refusal ends the measurement.
 - A curve-bounded construction whose own boundary is the outer boundary is not sampled: its stored pcurves bound only its holes, so they do not define the patch domain, and the carrier retains `carrier.procedural-unevaluated`.
 - The fit of a constant-radius circular blend with no native construction uses the normal of its canal chart (pointing away from the ball center). At the middle of the fit's `u` domain, the section is an arc shorter than a half circle, so its midpoint lies away from the center beyond the chord between its `v` ends; where `S_u x S_v` points the other way, the fit records a reversed normal.
@@ -318,9 +318,9 @@ Face `orientation` compares `declared_normal` against `loop_normal` (`consistent
 
 Rows include `placement`: `{"space": "model"}`, `{"space": "occurrence", "occurrence": ID}`, `{"space": "instance", "chain": [ID, ...]}`, or `{"space": "stored"}`.
 
-In occurrence space (`--occurrence [PARENT...] TARGET`), bodies are placed via `T(top) o ... o T(TARGET) o Body.transform` (respecting nested occurrence transform overrides) across the target prototype and its subtree. The report includes an `occurrence` block (`occurrence`, `prototype`, `chain`, `transform`, `bodies`, breadth-first `descendants`). Placement failures emit no rows and populate `occurrence.unavailable` (`placement.occurrence-chain-broken`, `placement.occurrence-scale`, `placement.prototype-unresolved`, `placement.non-finite`, `placement.occurrence-body-repeated`, `placement.occurrence-empty`).
+In occurrence space (`--occurrence [PARENT...] TARGET`), bodies are placed via `T(top) o ... o T(TARGET) o Body.transform` (respecting the nested transform overrides of every occurrence above, the outermost first) across the target and its subtree. Each instance shows its prototype's bodies, or the bodies that a definition above it lists for it in `instance_bodies`. The query measures the instance it names and its subtree whether or not they are suppressed or inactive. The report includes an `occurrence` block (`occurrence`, `prototype`, `chain`, `transform`, `bodies`, breadth-first `descendants`). Placement failures emit no rows and populate `occurrence.unavailable` (`placement.occurrence-chain-broken`, `placement.occurrence-scale`, `placement.prototype-unresolved`, `placement.non-finite`, `placement.occurrence-body-repeated`, `placement.occurrence-empty`).
 
-With `--instances`, measurement enumerates every active, non-suppressed instance from each root definition (plus unlisted and root-owned bodies), places each body by `T(top) o ... o T(occurrence) o Body.transform` (respecting nested overrides and `instance_bodies`), emits one row per placed instance with `{"space": "instance", "chain": [ID, ...]}`, and totals `area`, `closed_volume`, and `bbox` across all instances. Enumeration failures emit no rows and report unavailable document totals with `placement.occurrence-chain-broken` (cycle), `placement.non-finite` (non-finite transform composition), or `evaluation.work-exhausted` (`> 2^20` instances). `diff --geometry` always runs in model space.
+With `--instances`, measurement enumerates every active, non-suppressed instance from each root definition (plus unlisted and root-owned bodies), without the occurrences that a feature after the rollback creates (`cadir-v11.md` §6.7; `--evaluation` measures its state with every occurrence), places each body by `T(top) o ... o T(occurrence) o Body.transform` (respecting nested overrides and `instance_bodies`), emits one row per placed instance with `{"space": "instance", "chain": [ID, ...]}`, and totals `area`, `closed_volume`, and `bbox` across all instances. Enumeration failures emit no rows and report unavailable document totals with `placement.occurrence-chain-broken` (cycle), `placement.non-finite` (non-finite transform composition), or `evaluation.work-exhausted` (`> 2^20` instances). `diff --geometry` always runs in model space.
 
 ## Shells, volume, centroid, and mass properties
 
@@ -349,12 +349,13 @@ Failing bodies include applicable `face_sense`, `loop_winding`, and `complement`
   - `second_moments`: `S - m m^T / V` (`mm5`).
   - `principal_moments` (sorted ascending via cyclic Jacobi) and unit `principal_axes` (largest-magnitude component positive; gaps within `1e-6 * max_moment + 2 * error_sum` return `mass.principal-axes-degenerate`).
   - With `--density VALUE` (positive `kg/m^3`): `mass = rho * V` (`kg`) and `inertia = rho * (tr(M) I - M)` (`kg.mm2`).
+  - `cadmpeg_measure::mass_properties` normalizes units (`kg`/`g`/`lb`, `mm`/`m`/`cm`/`in`, `mm3`/`m3`/`cm3`/`in3`, `kg/mm3`/`kg/m3`/`g/cm3`/`kg/in3`/`lb/in3`, `kg.mm2`/`kg.m2`/`kg.cm2`/`g.cm2`, `K`/`°C`), separates inertia reference points (centroid vs parent origin via explicit parallel-axis shift), rotates symmetric 3x3 tensors (`R T R^T`), attributes supplied assertions to their source, basis, and owner, reports stale/inconsistent values after density edits, and evaluates directional thermal-expansion tensors under temperature applicability intervals without treating missing units, conditions, or components as zero.
 
 ## Comparison
 
 ID-free comparison (`diff --geometry`) measures all bodies in model space and matches them geometrically:
 
-- **Placement class:** `trivial` (no occurrences, or all local identity-transform single-use occurrences) vs. `occurrences` (enumerates non-suppressed local occurrence paths up to `2^20` instances, comparing `instances` count and 1-to-1 `instance_placement` distances).
+- **Placement class:** `trivial` (no occurrences, or local prototypes only and each body placed exactly once at the identity by the enumeration of `--instances`) vs. `occurrences` (enumerates non-suppressed local occurrence paths up to `2^20` instances, comparing `instances` count and 1-to-1 `instance_placement` distances).
 - **Numeric tolerance:** `t = e_a + e_b + u_a + u_b + floor * max(|a|, |b|, L^d)` (default `floor = 1e-9`, `L` = larger document diagonal, `d` = quantity dimension).
 - **Body rows:** Compares `area`, `volume`, `centroid`, `area_centroid`, `length`, `bbox` (`equal` for two `tight` boxes, else `containment` using lower bounds), `closed`, and non-null `orientation.consistent`. Bodies with no numeric quantities compare signatures (kind, entity counts, `vertex_box`, reason codes).
 - **Classes and verdict:** Pairwise-compatible bodies pair in ID order (`compare.ambiguous-class` for non-transitive classes; `compare.unmeasured-body` if no comparable quantity). Verdict is `disagree` on any mismatch or unmatched body, `inconclusive` if any cause applies, else `agree`.
@@ -363,9 +364,9 @@ ID-free comparison (`diff --geometry`) measures all bodies in model space and ma
   - **Pairing:** Equal-signature groups with one body per document pair directly. In larger groups, two bodies pair when each is the other's strictly least distance, repeated until no pair forms.
   - **Distance metric:** Sums `|a - b| / max(|a|, |b|)` over `area` and `volume`, plus the largest corner offset over the larger box diagonal (`bbox`, else `vertex_box`), measured on both sides. No shared quantity means no distance, and a tie pairs neither body.
   - **Cause:** A signature pair with no disagreeing row is inconclusive (`compare.signature-pair`).
-- **Surface distance:** Tessellates each paired body's trimmed faces in model space and compares vertices and triangle centroids in both directions to the nearest triangle:
-  - **Tessellation parameters:** Uses chord deviation `0.001` of the larger body-box diagonal (or of `10` when that diagonal is `0`), clamped to `[0.001, 1]`, and angle `0.25` radians.
-  - **Tolerance:** Twice the chord, plus both mesh deviations, both linear tolerances, and the relative floor times the larger body-box diagonal.
+- **Surface distance:** Tessellates each paired body's trimmed faces and places the vertices in model space, then compares vertices and triangle centroids in both directions to the nearest triangle:
+  - **Tessellation parameters:** Uses model-space chord deviation `0.001` of the larger body-box diagonal (or of `10` when that diagonal is `0`), clamped to `[0.001, 1]`, divided by the body transform's largest stretch when positive, and angle `0.25` radians.
+  - **Tolerance:** The sum of each side's model-space chord bound (the local chord times its largest stretch, or `0` for a zero linear map) and scaled mesh deviation, both linear tolerances, and the relative floor times the larger body-box diagonal.
   - **Diagnostics:** A refused face, an exhausted refinement, a mesh that cannot be placed, or a mesh with no triangles gives `compare.surface-unverified`. For each refused, exhausted, or unplaceable face, `geometry.surface_diagnostics` lists `a`, `b`, `side`, `face`, `status`, and `reason`. The face is on body `a` when `side` is `a`, else on body `b`. A mesh that places no triangles gives `compare.surface-unverified` without a face row. This sampled check can miss differences between sample points.
 - **Work cap:** Candidate pair evaluations are filtered by signature and box overlap and capped at `max(2^20, k * total_bodies)` (`comparison.work`; refusal at stage `measure`).
 
@@ -423,17 +424,27 @@ Writer round-trip tests compare measured geometry via `cadmpeg_measure::test_sup
 | `orientation` | body | conflicting faces/shell | Closed body fails volume with `volume.orientation-conflict` or `volume.closure-flux`. |
 | `measurement_incomplete` | none | none | `info`: counts faces and bodies with checks skipped because the pass allowance or an item slice ran out. |
 
-The findings pass resolves face boundaries, regions, and witnesses, integrates areas and volume/closure fluxes on closed shells (using closed-form `h A / 3` and `n A` on planes), and uses the measurement pass allowance (`MAX_FACE_MEASURE_WORK` per face, `MAX_EDGE_MEASURE_WORK` per edge). Session resource refusals fail at stage `check`.
+The findings pass resolves face boundaries, regions, and witnesses, integrates areas and volume/closure fluxes on closed shells (using closed-form `h A / 3` and `n A` on planes), and uses the measurement pass allowance (`MAX_FACE_MEASURE_WORK` per face, `MAX_EDGE_MEASURE_WORK` per edge). Session resource refusals fail at stage `check`. A body with a declared measure is measured once under an allowance of its own, for the comparison and for these findings; the findings pass measures the edges and faces that this allowance did not finish, so a declared measure never hides a check.
 
 Unsupported geometry alone does not count toward `measurement_incomplete`. For example, a ring on a doubly periodic NURBS surface or a periodic NURBS surface with an implicit outer boundary has no supported region rule: the pass can check ring and pcurve order, but the loop normal and face flux remain indeterminate. A lower count does not imply that more orientations or volumes were determined.
 
-### Declared geometry quantities
+### Declared geometry quantities and control counts
 
-`check` compares `model.declared_measures` (from STEP validation properties) against measured body quantities (visible solid/sheet bodies for part targets; listed bodies for geometry targets). Scalars agree within `numeric_error + model_uncertainty + precision`; centroids use Euclidean distance with `precision * sqrt(3)`.
+The STEP reader compares supported assembly, PMI, and saved-view control counts
+and records discrete count measures (`DeclaredQuantity::Count`) for assembly
+`number of children` and saved-view `number of views`. Unresolved targets and
+invalid counts remain opaque. See
+[STEP control counts](formats/step.md#product-structure-assemblies-and-validation-properties).
 
-- `validation` (or absent `basis`) disagreement -> `declared_measure` error (fails check).
-- `cache` disagreement -> `declared_measure` warning.
-- Unresolved target, empty class, assembly target, or unavailable measurement (including wetted area on voided bodies) -> `declared_measure` warning.
+`check` compares `model.declared_measures` (from STEP validation properties) against measured body quantities (visible solid/sheet bodies for part targets; listed bodies for geometry targets), per-occurrence placements (`DeclaredTarget::Occurrence`), and discrete counts (`DeclaredQuantity::Count`). Scalars agree within `numeric_error + model_uncertainty + precision`; centroids use Euclidean distance with `precision * sqrt(3)` and report signed differences (`recovered - declared`) on each axis.
+
+- Assembly `number of children` mismatch (when `basis` is `validation` or absent) -> `declared_measure` **error** (fails `check`), naming the definition with both stated and recovered numbers.
+- PMI counts (annotations, dimensional locations, dimensional sizes, geometric tolerances, composite tolerances, datum features excluding datum targets, datum targets), saved-view counts, attribute counts, and ply counts -> `declared_measure` **warning** (does not fail `check`).
+- `validation` (or absent `basis`) geometric disagreement -> `declared_measure` **error** (fails `check`).
+- `cache` disagreement -> `declared_measure` **warning**.
+- Missing targets (`declared.target-unresolved`, `declared.no-members`, `declared.not-reported`) and incomparable scopes (`declared.target-state`, `declared.target-assembly`, `declared.void-shell`, `declared.aggregate-unavailable`, `declared.geometry-class`, `declared.per-path-unavailable`, `declared.subject-unavailable`) -> `declared_measure` **warning**.
+- When an assembly with repeated occurrences of a shared component carries only a root-level aggregate centroid and no per-occurrence declared measures, `check` reports `declared.per-path-unavailable` instead of inferring per-path agreement from the aggregate.
+- Structured comparison results (`cadmpeg_measure::compare_declared`) preserve source property, scope, units, declared value, computed value, tolerance, signed difference, and outcome class (`Matched`, `Mismatched`, `Missing`, `Incomparable`).
 
 ## Pass allowance and reader duties
 

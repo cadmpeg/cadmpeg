@@ -2,34 +2,29 @@
 //! Feature-owned joins from the legacy ASCII persistence graph.
 
 use crate::legacy::value_index;
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_core::decode::unique_btree_index;
+use std::collections::BTreeSet;
 
 use crate::curve::CurveTopologyRow;
-use crate::feature::dimensions::RoundDimensionRadius;
-use crate::legacy::{self, ObjectRecord, ObjectTree, Persistence};
+use crate::feature::dimensions::{round_radius, ModelDimension, RoundDimensionRadius};
+use crate::legacy::{self, ObjectTree, Persistence};
 
 const ROUND_SCHEMA_CLASS: i32 = 913;
 const DIMENSION_TYPE: i32 = 8;
-const ROUND_DIMENSION_KIND: i32 = 3;
 
-/// A legacy feature record whose schema class identifies a round operation.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LegacyRoundFeature {
-    /// Feature identifier from the direct feature node's id field.
     pub(crate) feature_id: u32,
-    /// Radius state joined from `Sld_FullData.dim_array`.
     pub(crate) radius: RoundDimensionRadius,
-    /// Feature-owned visible curve identities when their rows are unique.
     pub(crate) edge_ids: Option<Vec<u32>>,
-    /// Byte offset of the feature node.
     pub(crate) offset: usize,
 }
 
-/// Legacy feature joins needed by the neutral feature transfer.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct LegacyFeatureScan {
-    /// Unique legacy round feature records.
     pub(crate) rounds: Vec<LegacyRoundFeature>,
+    /// Feature identities that more than one round states.
+    pub(crate) repeated_ids: Vec<u32>,
 }
 
 type IntegerIndex<'a> = legacy::ValueIndex<'a, legacy::IntegerCode>;
@@ -42,7 +37,7 @@ struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
-    fn build(persistence: &'a Persistence) -> Option<Self> {
+    fn build(persistence: &'a Persistence) -> Self {
         let objects = ObjectTree::new(persistence.objects.iter().filter(|object| {
             matches!(
                 object.name.as_str(),
@@ -55,9 +50,6 @@ impl<'a> Index<'a> {
                     | "dim_dat_ptr"
             )
         }));
-        if objects.has_shared_offset() {
-            return None;
-        }
         let integers = value_index(persistence.integer_values.rows.iter().filter(|record| {
             matches!(record.name.as_str(), "id" | "type" | "dim_type" | "feat_id")
         }));
@@ -68,11 +60,11 @@ impl<'a> Index<'a> {
                 .iter()
                 .filter(|record| record.name == "value"),
         );
-        Some(Self {
+        Self {
             objects,
             integers,
             reals,
-        })
+        }
     }
 
     fn unique_integer_scalar(&self, parent: usize, name: &str) -> Option<i32> {
@@ -86,7 +78,6 @@ impl<'a> Index<'a> {
     }
 }
 
-/// Decode feature-owned round records from one legacy persistence graph.
 pub(crate) fn scan(
     persistence: &Persistence,
     topology_rows: &[CurveTopologyRow],
@@ -98,15 +89,11 @@ pub(crate) fn scan(
     {
         return LegacyFeatureScan::default();
     }
-    let Some(index) = Index::build(persistence) else {
-        return LegacyFeatureScan::default();
-    };
+    let index = Index::build(persistence);
     let Some(features_root) = index.objects.child(None, "Sld_Features") else {
         return LegacyFeatureScan::default();
     };
-    let radius_rows = full_data_dimension_rows(&index);
-    let mut rounds = BTreeMap::new();
-    let mut ambiguous_feature_ids = BTreeSet::new();
+    let dimensions = full_data_dimensions(&index);
     let feature_nodes = index
         .objects
         .children(Some(features_root.offset), "first_feat_ptr")
@@ -116,87 +103,64 @@ pub(crate) fn scan(
                 .objects
                 .children(Some(features_root.offset), "next_feat_ptr"),
         );
-    for feature in feature_nodes {
-        let Some(feature_id) = index
+    let rounds = feature_nodes.filter_map(|feature| {
+        let feature_id = index
             .unique_integer_scalar(feature.offset, "id")
-            .and_then(|value| u32::try_from(value).ok())
-        else {
-            continue;
-        };
-        let Some(feature_type_object) = index.objects.child(Some(feature.offset), "feat_type_ptr")
-        else {
-            continue;
-        };
-        let Some(schema_class) = index.unique_integer_scalar(feature_type_object.offset, "type")
-        else {
-            continue;
-        };
+            .and_then(|value| u32::try_from(value).ok())?;
+        let feature_type_object = index.objects.child(Some(feature.offset), "feat_type_ptr")?;
+        let schema_class = index.unique_integer_scalar(feature_type_object.offset, "type")?;
         if schema_class != ROUND_SCHEMA_CLASS {
-            continue;
+            return None;
         }
         let round = LegacyRoundFeature {
             feature_id,
-            radius: radius_rows
-                .as_deref()
-                .map_or(RoundDimensionRadius::NotPresent, |rows| {
-                    round_radius(rows, &index, feature_id)
-                }),
+            radius: round_radius(&dimensions, feature_id),
             edge_ids: unique_feature_edge_ids(topology_rows, feature_id),
             offset: feature.offset,
         };
-        match rounds.entry(feature_id) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(round);
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                entry.insert(round);
-                ambiguous_feature_ids.insert(feature_id);
-            }
+        Some((feature_id, round))
+    });
+    let mut scan = LegacyFeatureScan::default();
+    for (feature_id, round) in unique_btree_index(rounds) {
+        match round {
+            Some(round) => scan.rounds.push(round),
+            None => scan.repeated_ids.push(feature_id),
         }
     }
-    let mut visible_rounds = Vec::new();
-    visible_rounds.extend(rounds.into_iter().filter_map(|(feature_id, round)| {
-        (!ambiguous_feature_ids.contains(&feature_id)).then_some(round)
-    }));
-    LegacyFeatureScan {
-        rounds: visible_rounds,
-    }
+    scan
 }
 
-fn full_data_dimension_rows<'a>(index: &Index<'a>) -> Option<Vec<&'a ObjectRecord>> {
-    let root = index.objects.child(None, "Sld_FullData")?;
-    let array = index.objects.child(Some(root.offset), "dim_array")?;
-    index.objects.elements(array)
-}
-
-fn round_radius(
-    rows: &[&ObjectRecord],
-    index: &Index<'_>,
-    feature_id: u32,
-) -> RoundDimensionRadius {
-    let Ok(feature_id) = i32::try_from(feature_id) else {
-        return RoundDimensionRadius::NotPresent;
+fn full_data_dimensions(index: &Index<'_>) -> Vec<ModelDimension> {
+    let Some(rows) = (|| {
+        let root = index.objects.child(None, "Sld_FullData")?;
+        let array = index
+            .objects
+            .sole_complete_child(Some(root.offset), "dim_array")?;
+        index.objects.elements(array)
+    })() else {
+        return Vec::new();
     };
-    RoundDimensionRadius::from_values(
-        rows.iter()
-            .filter(|row| {
-                (
-                    index.unique_integer_scalar(row.offset, "type"),
-                    index.unique_integer_scalar(row.offset, "dim_type"),
-                    index.unique_integer_scalar(row.offset, "feat_id"),
-                ) == (
-                    Some(DIMENSION_TYPE),
-                    Some(ROUND_DIMENSION_KIND),
-                    Some(feature_id),
-                )
+    rows.iter()
+        .filter(|row| index.unique_integer_scalar(row.offset, "type") == Some(DIMENSION_TYPE))
+        .filter_map(|row| {
+            let dim_type = index
+                .unique_integer_scalar(row.offset, "dim_type")
+                .and_then(|value| u32::try_from(value).ok())?;
+            let feature_id = index
+                .unique_integer_scalar(row.offset, "feat_id")
+                .and_then(|value| u32::try_from(value).ok());
+            let value = index
+                .objects
+                .child(Some(row.offset), "dim_dat_ptr")
+                .and_then(|data| index.unique_real_scalar(data.offset, "value"));
+            Some(ModelDimension {
+                offset: row.offset,
+                dim_type,
+                feature_id,
+                value,
             })
-            .map(|row| {
-                index
-                    .objects
-                    .child(Some(row.offset), "dim_dat_ptr")
-                    .and_then(|data| index.unique_real_scalar(data.offset, "value"))
-            }),
-    )
+        })
+        .collect()
 }
 
 fn unique_feature_edge_ids(rows: &[CurveTopologyRow], feature_id: u32) -> Option<Vec<u32>> {
@@ -217,7 +181,7 @@ mod tests {
     use super::{scan, RoundDimensionRadius};
     use crate::curve::CurveTopologyRow;
     use crate::legacy::{ObjectPayload, Persistence};
-    use crate::test_support::{fixture_offset, integer_record, object, real_record};
+    use crate::test_support::{integer_record, object, real_record};
 
     fn persistence(radii: &[f64]) -> Persistence {
         let mut objects = vec![
@@ -311,9 +275,29 @@ mod tests {
     }
 
     #[test]
-    fn withholds_variable_round_radius() {
-        let result = scan(&persistence(&[2.0, 3.0]), &[topology(7)]);
-        assert_eq!(result.rounds[0].radius, RoundDimensionRadius::Ambiguous);
+    fn two_rounds_with_one_identity_are_named() {
+        let mut persistence = persistence(&[2.0]);
+        persistence.objects.extend([
+            object(
+                "second",
+                "next_feat_ptr",
+                Some("features"),
+                ObjectPayload::Arrow,
+            ),
+            object(
+                "second_type",
+                "feat_type_ptr",
+                Some("second"),
+                ObjectPayload::Arrow,
+            ),
+        ]);
+        persistence.integer_values.rows.extend([
+            integer_record("second", "id", 139, 50),
+            integer_record("second_type", "type", 913, 51),
+        ]);
+        let result = scan(&persistence, &[]);
+        assert!(result.rounds.is_empty());
+        assert_eq!(result.repeated_ids, [139]);
     }
 
     #[test]
@@ -323,17 +307,39 @@ mod tests {
     }
 
     #[test]
-    fn ignores_non_round_dimension_rows() {
+    fn reads_round_outside_shared_object_offset() {
         let mut persistence = persistence(&[2.0]);
-        persistence.integer_values.rows.retain(|record| {
-            !(record.parent == Some(fixture_offset("dimension_0")) && record.name == "dim_type")
-        });
-        let result = scan(&persistence, &[]);
-        assert_eq!(result.rounds[0].radius, RoundDimensionRadius::NotPresent);
+        let mut first = object("overlap_a", "other_a", None, ObjectPayload::Arrow);
+        first.offset = 9_999;
+        let mut second = object("overlap_b", "other_b", None, ObjectPayload::Arrow);
+        second.offset = 9_999;
+        persistence.objects.extend([first, second]);
+        let result = scan(&persistence, &[topology(7)]);
+        assert_eq!(result.rounds.len(), 1);
+        assert_eq!(result.rounds[0].feature_id, 139);
     }
 
     #[test]
-    fn ignores_persistence_without_feature_root() {
-        assert!(scan(&Persistence::default(), &[]).rounds.is_empty());
+    fn ignores_incomplete_second_dim_array() {
+        let mut persistence = persistence(&[2.0]);
+        let mut incomplete = object(
+            "dim_array_bad",
+            "dim_array",
+            Some("full_data"),
+            ObjectPayload::Array {
+                dimensions: vec![2],
+                elements: Vec::new(),
+            },
+        );
+        incomplete.offset = 8_888;
+        persistence.objects.push(incomplete);
+        let result = scan(&persistence, &[]);
+        assert_eq!(result.rounds.len(), 1);
+        assert_eq!(
+            result.rounds[0].radius,
+            RoundDimensionRadius::Constant(
+                cadmpeg_ir::scalar::PositiveReal::new(2.0).expect("positive radius")
+            )
+        );
     }
 }

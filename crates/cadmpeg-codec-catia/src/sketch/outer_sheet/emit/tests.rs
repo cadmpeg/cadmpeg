@@ -67,7 +67,7 @@ fn validate(ir: &mut CadIr, annotations: &AnnotationBuilder) {
     ir.finalize();
     cadmpeg_ir::examples::add_document_root(ir);
     let report =
-        cadmpeg_ir::validate::validate_neutral_with_annotations(ir, annotations.annotations())
+        cadmpeg_check::validate::validate_neutral_with_annotations(ir, annotations.annotations())
             .expect("validation completes");
     assert!(report.is_ok(), "{:?}", report.findings);
 }
@@ -279,7 +279,7 @@ fn source_scopes_and_existing_sheets_keep_distinct_entity_identities() {
 
 #[test]
 fn every_emitted_arena_refuses_an_existing_identity_before_mutation() {
-    use cadmpeg_ir::document::Topology;
+    use cadmpeg_ir::brep::Topology;
 
     let plans = [plan(vec![triangle(500, 0.0, 10)])];
     let mut prototype = CadIr::empty();

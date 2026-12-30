@@ -1,91 +1,123 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Base Features whose bodies a later timeline item consumes (§5.10).
+//! Base Features and derived base features whose bodies a later timeline item
+//! consumes (§5.10).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::state_view::StateBodies;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::queries::state_view::StateBodies;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
+use super::super::output_states::{Reported, Unbound};
 use super::super::state_picks::refresh_native_loss;
 use super::super::states::Scope;
-use super::UNREAD_BODIES;
+use super::{UNREAD_BODIES, UNREAD_DERIVE};
 use crate::loss::F3dLossCode;
 
-/// The body that the body-map pairs of each `(stream, entity suffix)` select,
-/// or `None` where they select several.
 pub(in crate::design_v11) type PairBodies = BTreeMap<(String, u64), Option<BodyId>>;
 
-/// The features whose operation [`restate`] states, each with the native
-/// options that it keeps.
+/// What the scopes of a document give of the bodies that are not current: the
+/// bodies that the body-map pairs select, those of the changed slots of each
+/// feature, and the features whose history is an inference.
+pub(in crate::design_v11) type NotCurrent<'a> = (
+    &'a PairBodies,
+    &'a BTreeMap<FeatureId, Vec<Reported>>,
+    &'a BTreeSet<FeatureId>,
+);
+
 #[derive(Default)]
-pub(crate) struct Restated(BTreeMap<FeatureId, BTreeSet<String>>);
+pub(crate) struct Restated {
+    /// The Base Features, with the native options that each one keeps.
+    base: BTreeMap<FeatureId, BTreeSet<String>>,
+    /// The derived base features that were native.
+    derived: BTreeSet<FeatureId>,
+}
 
 impl Restated {
-    /// Removes from `losses` what no longer holds for the restated features,
-    /// removes these features from `incomplete`, and adds those that keep no
-    /// native option to `cleared`.
     pub(crate) fn note(
         &self,
         losses: &mut Vec<LossNote>,
         incomplete: &mut BTreeSet<FeatureId>,
         cleared: &mut BTreeSet<FeatureId>,
     ) {
-        let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
-        for (id, remaining) in &self.0 {
+        for (id, remaining) in &self.base {
             refresh_native_loss(losses, id, remaining);
-            let message =
-                format!("feature {id}: the design operation does not state {UNREAD_BODIES}.");
-            losses.retain(|loss| loss.code != omitted || loss.message != message);
-            incomplete.remove(id);
+            if !state_bodies(losses, id) {
+                incomplete.remove(id);
+            }
             if remaining.is_empty() {
                 cleared.insert(id.clone());
             }
         }
+        let omitted = F3dLossCode::FeatureNativeValueOmitted.kind();
+        for id in &self.derived {
+            let prefix = format!("feature {id}: ");
+            losses.retain(|loss| loss.code != omitted || !loss.message.starts_with(&prefix));
+        }
     }
 }
 
-/// Records that a pair of `suffix` in `stream` selects `body`.
-pub(in crate::design_v11) fn pair(
-    pairs: &mut PairBodies,
-    stream: &str,
-    suffix: u64,
-    body: &BodyId,
-) {
-    pairs
-        .entry((stream.to_owned(), suffix))
-        .and_modify(|held| {
-            if held.as_ref() != Some(body) {
-                *held = None;
-            }
-        })
-        .or_insert_with(|| Some(body.clone()));
+/// Rewrite comma-separated operand descriptions inside
+/// `FeatureDesignOperandOmitted` losses emitted for `id`. Returns whether any
+/// operand remains in a loss for `id`.
+pub(crate) fn rewrite_omitted_operands(
+    losses: &mut Vec<LossNote>,
+    id: &FeatureId,
+    mut rewrite: impl for<'s> FnMut(&'s str) -> Option<&'s str>,
+) -> bool {
+    let omitted = F3dLossCode::FeatureDesignOperandOmitted;
+    let prefix = format!("feature {id}: the design operation does not state ");
+    let mut others = false;
+    losses.retain_mut(|loss| {
+        let named = loss
+            .message
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix('.'));
+        let Some(named) = named.filter(|_| loss.code == omitted.kind()) else {
+            return true;
+        };
+        let kept = named
+            .split(", ")
+            .filter_map(&mut rewrite)
+            .collect::<Vec<_>>()
+            .join(", ");
+        if kept.is_empty() {
+            return false;
+        }
+        others = true;
+        *loss = omitted.note(format!("{prefix}{kept}."));
+        true
+    });
+    others
 }
 
-/// States the bodies of each native Base Feature of `scope` whose body entity
-/// suffixes all select one body in `pairs`, or whose one suffix no pair names
-/// and whose state adds one body, where the state directly after
-/// the feature holds each of these bodies and the latest stored state before
-/// it holds none. Any other feature stays native and keeps its losses.
+/// Take the bodies out of the operands that the losses of `id` name as omitted,
+/// and return whether they name another one.
+fn state_bodies(losses: &mut Vec<LossNote>, id: &FeatureId) -> bool {
+    rewrite_omitted_operands(losses, id, |operand| {
+        (operand != UNREAD_BODIES).then_some(operand)
+    })
+}
+
 pub(in crate::design_v11) fn restate(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     scope: &Scope,
-    pairs: &PairBodies,
+    not_current: NotCurrent<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Restated, CodecError> {
     let mut restated = Restated::default();
-    let found = consumed_results(ctx, ir, scope, pairs)?;
+    let found = consumed_results(ctx, ir, scope, not_current)?;
     for Found {
         index,
         id,
@@ -94,13 +126,17 @@ pub(in crate::design_v11) fn restate(
     } in found.into_iter().rev()
     {
         let operation = &mut ir.design.features[index].definition.operation;
-        let FeatureOperation::Native {
-            native_options,
-            source_settings,
-            ..
-        } = operation
-        else {
-            continue;
+        let (native_options, source_settings) = match operation {
+            FeatureOperation::Native {
+                native_options,
+                source_settings,
+                ..
+            } => (native_options, source_settings),
+            FeatureOperation::Stored { bodies: stated, .. } => {
+                *stated = Some(bodies);
+                continue;
+            }
+            _ => continue,
         };
         let mut native_options = std::mem::take(native_options);
         native_options.remove(&suffix_option());
@@ -115,32 +151,86 @@ pub(in crate::design_v11) fn restate(
             source_settings: std::mem::take(source_settings),
             native_options,
         };
-        if assumed {
+        let Some(assumed) = assumed else {
+            losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+                "feature {id}: the design operation does not state {UNREAD_DERIVE}."
+            )));
+            restated.derived.insert(id);
+            continue;
+        };
+        if let Some(suffixes) = unnamed(&assumed) {
             losses.push(F3dLossCode::FeatureBaseFeatureStateBodyAssumed.note(format!(
-                "feature {id}: no body-map pair names the body entity suffix; the one body that the state after the feature adds is read as its result (DR-4190)"
+                "feature {id}: no body-map pair names {suffixes}; the state after the feature adds as many other bodies, which are read as its results (DR-4190)"
             )));
         }
-        restated.0.insert(id, remaining);
+        restated.base.insert(id, remaining);
     }
     Ok(restated)
 }
 
-/// A native Base Feature whose stored states give its bodies.
 struct Found {
-    /// The position of the feature in the design.
     index: usize,
     id: FeatureId,
     bodies: Vec<BodyId>,
-    /// No body-map pair names the body.
-    assumed: bool,
+    /// The body entity suffixes of a Base Feature that no pair names. `None`
+    /// for a derived base feature.
+    assumed: Option<BTreeSet<u64>>,
 }
 
-/// The features that [`restate`] states, last first.
+/// What a feature gives of its result bodies.
+enum Results<'a> {
+    /// The body entity suffixes of a Base Feature.
+    Suffixes(Vec<u64>),
+    /// The bodies that a derived base feature states, and those that its states
+    /// insert and that are not current.
+    Derived(&'a [BodyId], &'a [BodyId]),
+}
+
+impl<'a> Results<'a> {
+    fn of(operation: &'a FeatureOperation, unbound: Option<&'a Unbound>) -> Option<Self> {
+        if let Some(suffixes) = suffixes(operation) {
+            return Some(Self::Suffixes(suffixes));
+        }
+        let Some(Unbound::Derived {
+            inserted: consumed, ..
+        }) = unbound
+        else {
+            return None;
+        };
+        let stated: &[BodyId] = match operation {
+            FeatureOperation::Native { .. } => &[],
+            FeatureOperation::Stored {
+                bodies: Some(bodies),
+                ..
+            } => bodies.as_slice(),
+            _ => return None,
+        };
+        Some(Self::Derived(stated, consumed))
+    }
+}
+
+fn unnamed(suffixes: &BTreeSet<u64>) -> Option<String> {
+    match suffixes.iter().collect::<Vec<_>>().as_slice() {
+        [] => None,
+        [suffix] => Some(format!("the body entity suffix {suffix}")),
+        several => {
+            let several = several
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(format!(
+                "the body entity suffixes {several}, and no record states which body each of them selects"
+            ))
+        }
+    }
+}
+
 fn consumed_results(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     scope: &Scope,
-    pairs: &PairBodies,
+    (pairs, unbound, inferred): NotCurrent<'_>,
 ) -> Result<Vec<Found>, CodecError> {
     let mut found = Vec::new();
     let native = ir
@@ -149,46 +239,43 @@ fn consumed_results(
         .iter()
         .enumerate()
         .filter_map(|(index, feature)| {
-            let suffixes = suffixes(&feature.definition.operation)?;
-            Some((&feature.id, (index, suffixes)))
+            let unbound = unbound
+                .get(&feature.id)
+                .filter(|_| !inferred.contains(&feature.id))
+                .and_then(|reported| reported.iter().find(|reported| reported.id == feature.id))
+                .map(|reported| &reported.unbound);
+            let results = Results::of(&feature.definition.operation, unbound)?;
+            Some((&feature.id, (index, results)))
         })
         .collect::<BTreeMap<_, _>>();
     if native.is_empty() {
         return Ok(found);
     }
     let mut states = None;
-    // Each stored state is based on the state after it, so the walk from the
-    // last member finds that base in the cache of the resolver.
     for (at, member) in scope.members.iter().enumerate().rev() {
         let Member::Feature(id) = member else {
             continue;
         };
-        let (Some((stream, _)), Some((index, suffixes))) = (scope.items.get(id), native.get(id))
+        let (Some((stream, _)), Some((index, results))) = (scope.items.get(id), native.get(id))
         else {
             continue;
         };
         let states = states.get_or_insert_with(|| ScopeBodies::new(ctx, ir, scope));
-        let selected = suffixes
-            .iter()
-            .map(|suffix| pairs.get(&(stream.clone(), *suffix)))
-            .collect::<Vec<_>>();
-        let assumed = matches!(selected.as_slice(), [None]);
-        let bodies = if assumed {
-            inserted_body(states, at).map(|body| vec![body])
-        } else {
-            selected
-                .into_iter()
-                .map(|body| body.cloned().flatten())
-                .collect::<Option<Vec<_>>>()
+        let selected = match results {
+            Results::Suffixes(suffixes) => selected(states, at, pairs, stream, suffixes)
+                .map(|(bodies, assumed)| (bodies, Some(assumed))),
+            Results::Derived(stated, consumed) => {
+                derived(states, at, stated, consumed).map(|bodies| (bodies, None))
+            }
         };
-        let Some(bodies) = bodies else {
+        let Some((bodies, assumed)) = selected else {
             continue;
         };
         let distinct = bodies.iter().collect::<BTreeSet<_>>();
         if bodies.is_empty() || distinct.len() != bodies.len() {
             continue;
         }
-        ctx.charge_entities(1, "state F3D consumed Base Feature bodies")?;
+        ctx.charge_entities(1, "state F3D consumed feature bodies")?;
         if contributes(states, at, &distinct) {
             found.push(Found {
                 index: *index,
@@ -201,12 +288,66 @@ fn consumed_results(
     Ok(found)
 }
 
+fn selected(
+    states: &mut ScopeBodies<'_, '_>,
+    at: usize,
+    pairs: &PairBodies,
+    stream: &str,
+    suffixes: &[u64],
+) -> Option<(Vec<BodyId>, BTreeSet<u64>)> {
+    let mut named = Vec::with_capacity(suffixes.len());
+    let mut assumed = BTreeSet::new();
+    for suffix in suffixes {
+        match pairs.get(&(stream.to_owned(), *suffix)) {
+            Some(Some(body)) => named.push(Some(body.clone())),
+            Some(None) => return None,
+            None if assumed.insert(*suffix) => named.push(None),
+            None => return None,
+        }
+    }
+    let mut added = if assumed.is_empty() {
+        BTreeSet::new()
+    } else {
+        inserted_bodies(states, at)?
+    };
+    for body in named.iter().flatten() {
+        added.remove(body);
+    }
+    if added.len() != assumed.len() {
+        return None;
+    }
+    let mut added = added.into_iter();
+    let bodies = named
+        .into_iter()
+        .map(|body| body.or_else(|| added.next()))
+        .collect::<Option<Vec<_>>>()?;
+    Some((bodies, assumed))
+}
+
+/// The bodies `stated` of a derived base feature and the other bodies that the
+/// state after it adds. `None` where the state adds no other body, adds one
+/// that is not in `consumed`, or does not add each body of `stated`.
+fn derived(
+    states: &mut ScopeBodies<'_, '_>,
+    at: usize,
+    stated: &[BodyId],
+    consumed: &[BodyId],
+) -> Option<Vec<BodyId>> {
+    let mut added = inserted_bodies(states, at)?;
+    if !stated.iter().all(|body| added.remove(body))
+        || added.is_empty()
+        || !added.iter().all(|body| consumed.contains(body))
+    {
+        return None;
+    }
+    Some(stated.iter().cloned().chain(added).collect())
+}
+
 pub(super) fn suffix_option() -> CodecName {
     cadmpeg_ir::codec_name!("f3d:body_entity_suffixes")
 }
 
-/// The body entity suffixes of a native Base Feature.
-fn suffixes(operation: &FeatureOperation) -> Option<Vec<u64>> {
+pub(in crate::design_v11) fn suffixes(operation: &FeatureOperation) -> Option<Vec<u64>> {
     let FeatureOperation::Native { native_options, .. } = operation else {
         return None;
     };
@@ -223,27 +364,9 @@ fn suffixes(operation: &FeatureOperation) -> Option<Vec<u64>> {
         .collect()
 }
 
-/// Whether the state directly after the member at `at`, in each configuration
-/// that stores one, holds every one of `bodies`,
-/// and the latest stated state before it holds none.
 fn contributes(states: &mut ScopeBodies<'_, '_>, at: usize, bodies: &BTreeSet<&BodyId>) -> bool {
-    let held = |state: &HashSet<&str, FastBuildHasher>| {
-        bodies
-            .iter()
-            .filter(|body| state.contains(body.as_str()))
-            .count()
-    };
-    let after = states.after_indices(at);
-    if after.is_empty() {
+    if states.held_after(at, bodies) != bodies.len() {
         return false;
-    }
-    for eval_idx in after {
-        let Some(state) = states.resolve(eval_idx) else {
-            return false;
-        };
-        if held(state) != bodies.len() {
-            return false;
-        }
     }
     for before in (0..at).rev() {
         let earlier = states.after_indices(before);
@@ -254,7 +377,7 @@ fn contributes(states: &mut ScopeBodies<'_, '_>, at: usize, bodies: &BTreeSet<&B
             let Some(state) = states.resolve(eval_idx) else {
                 return false;
             };
-            if held(state) != 0 {
+            if bodies.iter().any(|body| state.contains(body.as_str())) {
                 return false;
             }
         }
@@ -263,10 +386,7 @@ fn contributes(states: &mut ScopeBodies<'_, '_>, at: usize, bodies: &BTreeSet<&B
     true
 }
 
-/// The one body that the state directly after the member at `at` holds and
-/// the latest stated state before it does not: the result of a Base Feature
-/// with one body entity suffix that no body-map pair names.
-fn inserted_body(states: &mut ScopeBodies<'_, '_>, at: usize) -> Option<BodyId> {
+fn inserted_bodies(states: &mut ScopeBodies<'_, '_>, at: usize) -> Option<BTreeSet<BodyId>> {
     let after = states.after_indices(at);
     let [after_idx] = after.as_slice() else {
         return None;
@@ -285,28 +405,31 @@ fn inserted_body(states: &mut ScopeBodies<'_, '_>, at: usize) -> Option<BodyId> 
             return None;
         }
     }
-    let mut inserted = inserted.into_iter();
-    let only = inserted.next().filter(|_| inserted.next().is_none())?;
-    BodyId::mint(only.to_owned()).ok()
+    inserted
+        .into_iter()
+        .map(|body| BodyId::mint(body).ok())
+        .collect()
 }
 
-/// The bodies of the stored states of a scope.
-struct ScopeBodies<'a, 'c> {
+pub(in crate::design_v11) struct ScopeBodies<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
     scope: &'a Scope,
-    /// The evaluations with content of the state after each feature.
     evaluations: BTreeMap<&'a FeatureId, Vec<usize>>,
     bodies: StateBodies<'a>,
 }
 
 impl<'a, 'c> ScopeBodies<'a, 'c> {
-    fn new(ctx: &'a DecodeContext<'c>, ir: &'a CadIr, scope: &'a Scope) -> Self {
+    pub(in crate::design_v11) fn new(
+        ctx: &'a DecodeContext<'c>,
+        ir: &'a CadIr,
+        scope: &'a Scope,
+    ) -> Self {
         let mut evaluations = BTreeMap::<_, Vec<_>>::new();
         for (index, evaluation) in ir.design.evaluations.iter().enumerate() {
             if evaluation.scope != scope.definition || evaluation.content.is_none() {
                 continue;
             }
-            if let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of {
+            if let Some(feature) = evaluation.of.state().and_then(Position::feature) {
                 evaluations.entry(feature).or_default().push(index);
             }
         }
@@ -318,12 +441,32 @@ impl<'a, 'c> ScopeBodies<'a, 'c> {
         }
     }
 
-    /// The stored states after the member at `at`.
     fn after_indices(&self, at: usize) -> Vec<usize> {
         let Member::Feature(feature) = &self.scope.members[at] else {
             return Vec::new();
         };
         self.evaluations.get(feature).cloned().unwrap_or_default()
+    }
+
+    /// The number of `bodies` that every stored state directly after the member
+    /// at `at` holds.
+    pub(in crate::design_v11) fn held_after(
+        &mut self,
+        at: usize,
+        bodies: &BTreeSet<&BodyId>,
+    ) -> usize {
+        let after = self.after_indices(at);
+        if after.is_empty() {
+            return 0;
+        }
+        let mut held = bodies.clone();
+        for evaluation in after {
+            let Some(state) = self.resolve(evaluation) else {
+                return 0;
+            };
+            held.retain(|body| state.contains(body.as_str()));
+        }
+        held.len()
     }
 
     fn resolve(&mut self, index: usize) -> Option<&HashSet<&'a str, FastBuildHasher>> {

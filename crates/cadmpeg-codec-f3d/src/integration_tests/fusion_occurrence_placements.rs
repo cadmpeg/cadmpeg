@@ -13,16 +13,12 @@ use crate::F3dCodec;
 
 const TOLERANCE_MM: f64 = 1e-9;
 
-/// One expected placement: the component name, the origin in millimetres,
-/// and the X and Y axes of the occurrence frame.
 type Placement = (&'static str, [f64; 3], [f64; 3], [f64; 3]);
 
 const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Y: [f64; 3] = [0.0, 1.0, 0.0];
 const MINUS_X: [f64; 3] = [-1.0, 0.0, 0.0];
 
-/// The occurrence B:1 that a 90 degree turn about Z and a translation move
-/// after its creation.
 const MOVED_B: Placement = ("B", [30.0, 15.0, 5.0], Y, MINUS_X);
 const ORIGIN_A: Placement = ("A", [0.0, 0.0, 0.0], X, Y);
 
@@ -30,7 +26,7 @@ fn decoded(bytes: &[u8]) -> cadmpeg_ir::DecodeResult {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     for code in [
         F3dLossCode::LocalOccurrenceUnplaced,
@@ -65,8 +61,6 @@ fn close(actual: [f64; 3], expected: [f64; 3]) -> bool {
         .all(|(actual, expected)| (actual - expected).abs() <= TOLERANCE_MM)
 }
 
-/// Each expected placement, in the containing component, names a distinct
-/// occurrence of its component, and every occurrence has one expected placement.
 fn assert_placements(result: &cadmpeg_ir::DecodeResult, expected: &[Placement]) {
     let model = &result.ir().model;
     assert_eq!(model.occurrences.len(), expected.len());
@@ -118,7 +112,6 @@ fn a_second_occurrence_takes_its_component_path_pose_over_its_closing_matrix() {
         &result,
         &[ORIGIN_A, MOVED_B, ("B", [-20.0, 0.0, 0.0], X, Y)],
     );
-    // The paste takes the browser name of the occurrence that it makes.
     let pasted = result
         .ir()
         .design
@@ -136,8 +129,66 @@ fn a_second_occurrence_takes_its_component_path_pose_over_its_closing_matrix() {
     assert!(current_poses(&result));
 }
 
-/// The component path from before the move into the component names the
-/// occurrence as root-contained.
+#[test]
+fn a_paste_places_the_occurrence_of_its_relation_at_any_pasted_placement() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+
+    const DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
+    let archive = include_bytes!("../../../../corpus/f3d/occurrence_moved_second_instance.f3d");
+    let bulk = std::cell::RefCell::new(Vec::new());
+    crate::test_support::zip_fixture::with_member(archive, DESIGN, |payload| {
+        *bulk.borrow_mut() = payload.to_vec();
+        payload.to_vec()
+    });
+    let bulk = bulk.into_inner();
+    let mut kind = Vec::new();
+    crate::test_support::lp_utf16(&mut kind, "CopyPaste");
+    let kinds = bulk
+        .windows(kind.len())
+        .enumerate()
+        .filter(|(_, window)| *window == kind)
+        .map(|(at, _)| at)
+        .collect::<Vec<_>>();
+    let [kind_at] = kinds[..] else {
+        panic!("one CopyPaste scope: {kinds:?}")
+    };
+    let translation_at = kind_at - 4 - 15 - 3 - 76 - 3 * 32 - 8;
+    let stored = f64::from_le_bytes(bulk[translation_at..translation_at + 8].try_into().unwrap());
+    assert!((stored + 1.5).abs() < TOLERANCE_MM);
+    let mut moved = bulk.clone();
+    moved[translation_at..translation_at + 8].copy_from_slice(&4.0_f64.to_le_bytes());
+
+    let mut placed = Vec::new();
+    for (payload, omitted) in [(&bulk, 0), (&moved, 1)] {
+        let result = decoded(&super::configuration_wire::replaced(
+            archive, DESIGN, payload,
+        ));
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("CopyPaste B:2"))
+            .expect("the paste of B:2");
+        let FeatureOperation::Place(place) = &feature.definition.operation else {
+            panic!("a place: {:?}", feature.definition.operation)
+        };
+        placed.push(place.occurrence.clone());
+        let losses = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind()
+                    && loss.message.contains(feature.id.as_str())
+                    && loss.message.contains("the pasted placement")
+            })
+            .count();
+        assert_eq!(losses, omitted);
+    }
+    assert_eq!(placed[0], placed[1]);
+}
+
 #[test]
 fn a_component_path_from_before_a_move_into_a_component_gives_no_pose() {
     const OUTER: Placement = ("Outer", [0.0, 80.0, 40.0], X, Y);
@@ -172,18 +223,30 @@ fn a_component_path_from_before_a_move_into_a_component_gives_no_pose() {
     }
 }
 
-fn messages(result: &cadmpeg_ir::DecodeResult, code: F3dLossCode) -> Vec<&str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+#[test]
+fn the_component_path_of_a_nested_copy_decides_against_its_operation_table() {
+    let result = decoded(include_bytes!(
+        "../../../../corpus/f3d/occurrence_nested_copy_moved.f3d"
+    ));
+    assert_placements(
+        &result,
+        &[
+            ("Outer", [100.0, 0.0, 0.0], Y, MINUS_X),
+            ("Leaf", [0.0, 0.0, 7.0], X, Y),
+            ("Leaf (1)", [5.0, 30.0, 9.0], X, Y),
+        ],
+    );
+    let overruled = result.report().losses.iter().any(|loss| {
+        loss.code == F3dLossCode::OperationPoseNative.kind()
+            && loss.message.contains("takes precedence")
+    });
+    assert!(overruled);
 }
 
-/// `archive` with the occurrence number `from` of the ACT instance record of
-/// `target` replaced by `to`.
+fn messages(result: &cadmpeg_ir::DecodeResult, code: F3dLossCode) -> Vec<&str> {
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
+}
+
 fn renumbered(archive: &[u8], target: u64, (from, to): (u32, u32)) -> Vec<u8> {
     let run = |number: u32| {
         let mut run = vec![1];
@@ -213,8 +276,6 @@ fn renumbered(archive: &[u8], target: u64, (from, to): (u32, u32)) -> Vec<u8> {
     )
 }
 
-/// Two ACT instance records have the number of `B:1`, so the number names
-/// neither occurrence and the elements of the record select `B:1`.
 #[test]
 fn a_number_of_two_occurrences_leaves_the_record_applied_with_a_loss() {
     const A_RECORD: u64 = 253;

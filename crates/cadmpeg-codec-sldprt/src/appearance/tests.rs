@@ -26,7 +26,6 @@ use crate::SldprtCodec;
 use cadmpeg_parasolid::test_support::parasolid::entity53_color;
 use cadmpeg_parasolid::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 
-/// The appearance definitions of a container whose one block, with no name, holds `payload`.
 fn definitions_of_block(payload: &[u8]) -> Vec<super::AppearanceDefinition> {
     let mut source = outer_header();
     source.extend(make_block(0x43, "", payload));
@@ -41,7 +40,6 @@ fn definitions_of_block(payload: &[u8]) -> Vec<super::AppearanceDefinition> {
     super::definitions(&ctx, &scan).unwrap()
 }
 
-/// The base color of the appearance that the first face binding of `result` names.
 fn bound_face_color(result: &DecodeResult) -> cadmpeg_ir::topology::Color {
     use cadmpeg_ir::appearance::AppearanceTarget;
 
@@ -69,6 +67,20 @@ fn appearance_from_nameless_block_keeps_source_owner() {
     let definitions = definitions_of_block(&payload);
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0].source_name.as_str(), "block@8");
+}
+
+#[test]
+fn appearance_definition_skips_non_empty_leading_cstring() {
+    let mut payload = b"moVisualProperties_c".to_vec();
+    payload.extend_from_slice(&[10, 20, 30, 0]);
+    payload.extend_from_slice(&0_u32.to_le_bytes());
+    payload.extend_from_slice(&0x00c0_c0c0_u32.to_le_bytes());
+    payload.extend_from_slice(&cstring("prefix"));
+    payload.extend_from_slice(&cstring("Brass"));
+    let definitions = definitions_of_block(&payload);
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(definitions[0].name, "Brass");
+    assert_eq!(definitions[0].packed_hex, "001e140a");
 }
 
 fn display_table(x: f32) -> Vec<u8> {
@@ -212,37 +224,6 @@ fn display_colors(bytes: Vec<u8>) -> Vec<[u8; 3]> {
 }
 
 const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
-
-#[test]
-fn packed_rgb_uses_low_to_high_red_green_blue_bytes() {
-    for (packed, expected) in [
-        (0x0000_00ff, [1.0, 0.0, 0.0]),
-        (0x0000_ff00, [0.0, 1.0, 0.0]),
-        (0x00ff_0000, [0.0, 0.0, 1.0]),
-    ] {
-        let color = super::packed_rgb(packed);
-        assert_eq!([color.r(), color.g(), color.b()], expected);
-    }
-}
-
-#[test]
-fn visual_states_feature_assignment_decodes_identity_and_color() {
-    let mut visual_states = Vec::new();
-    display_class(&mut visual_states, "moCompFeature_c");
-    visual_states.extend(feature_visual_record(36, 0x6a81_f0f4, [236, 255, 0]));
-    let mut source = outer_header();
-    source.extend(make_block(
-        0x42,
-        "ThirdPtyStore/VisualStates",
-        &visual_states,
-    ));
-
-    let assignments = super::feature_assignments(&crate::test_support::container::scan(&source));
-    assert_eq!(assignments.len(), 1);
-    assert_eq!(assignments[0].feature_source_id.value(), 36);
-    assert_eq!(assignments[0].feature_timestamp, 0x6a81_f0f4);
-    assert_eq!(assignments[0].packed_color, 0x0000_ffec);
-}
 
 #[test]
 fn display_body_and_face_assignments_use_structural_precedence() {
@@ -409,7 +390,7 @@ fn decode_preserves_ambiguous_materials_without_fabricating_ownership() {
 
     let moved = result.ir_mut().geometry.points[0].position().get();
     result.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x,
             moved.y,
             moved.z + 1.0,
@@ -446,10 +427,6 @@ fn decode_binds_entity53_color_to_face() {
     face_color_definition(&mut body_nodes);
     record_face_color(&mut body_nodes, 700, 10, 900, [0.25, 0.5, 0.75]);
     let body = body_nodes.stream_body();
-    // The fixture declares a `swVersion` so the exact loss count below stays a
-    // statement about appearance binding. Without one the part classifies as
-    // `sldprt:unknown` and picks up `source.dialect-unverified`, which has
-    // nothing to do with what this test asserts.
     let mut fixture = sldprt_with_body(&body);
     add_solidworks_version(&mut fixture, 13100);
     let mut cur = Cursor::new(fixture);
@@ -505,7 +482,8 @@ fn decode_does_not_bind_color_to_an_unemitted_face() {
             .count(),
         1
     );
-    let report = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let report =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
@@ -527,18 +505,6 @@ fn decode_binds_adjacent_entity53_color_to_disc14_face() {
         .unwrap();
     let color = bound_face_color(&result);
     assert_eq!([color.r(), color.g(), color.b()], [1.0, 0.125, 0.0]);
-}
-
-#[test]
-fn visual_property_keeps_lossless_packed_hex_alongside_color() {
-    let payload = material_payload("Steel", [32, 64, 128]);
-    let definitions = definitions_of_block(&payload);
-    assert_eq!(definitions.len(), 1);
-    assert_eq!(definitions[0].packed_hex, "00804020");
-    let color = definitions[0].color;
-    assert!((color.r() - 32.0 / 255.0).abs() < EPS_COLOR_COMPONENT);
-    assert!((color.g() - 64.0 / 255.0).abs() < EPS_COLOR_COMPONENT);
-    assert!((color.b() - 128.0 / 255.0).abs() < EPS_COLOR_COMPONENT);
 }
 
 #[test]
@@ -581,7 +547,7 @@ fn conflicting_feature_appearances_are_retained_as_unresolved_evidence() {
     eligible.insert(crate::brep::feature_source::FeatureSourceId::try_from(36).unwrap());
     let resolved = super::resolve_display_appearances(
         &ctx,
-        &super::feature_assignments(&scan),
+        &super::feature_assignments(&ctx, &scan, &[]).unwrap(),
         section,
         &display_faces,
         &eligible,
@@ -604,4 +570,101 @@ fn appearance_utf16_name_decodes() {
     let length = payload.len();
     payload[length - 2..].copy_from_slice(&0x0800_u16.to_le_bytes());
     assert_eq!(definitions_of_block(&payload)[0].name, "ࠀ");
+}
+
+#[test]
+fn conflicting_inline_face_or_body_appearances_are_reported() {
+    use std::collections::BTreeSet;
+    let mut display_face = Vec::new();
+    display_class(&mut display_face, "uoTempFaceTessData_c");
+    display_face.extend(1_u32.to_le_bytes());
+    display_face.extend(1_u32.to_le_bytes());
+    display_face.extend(display_table(0.0));
+    display_face.extend(inline_display_appearance("Red", [255, 0, 0]));
+    display_face.extend(inline_display_appearance("Blue", [0, 0, 255]));
+    let mut display_body = Vec::new();
+    display_class(&mut display_body, "uoTempFaceTessData_c");
+    display_body.extend(1_u32.to_le_bytes());
+    display_body.extend(1_u32.to_le_bytes());
+    display_body.extend(display_table(0.0));
+    display_class(&mut display_body, "uoBodyPropInfo_c");
+    display_body.extend(inline_display_appearance("Red", [255, 0, 0]));
+    display_body.extend(inline_display_appearance("Blue", [0, 0, 255]));
+    for (owner, display) in [
+        ("uoTempFaceTessData_c", display_face),
+        ("uoBodyPropInfo_c", display_body),
+    ] {
+        let mut source = outer_header();
+        source.extend(make_block(0x41, "Contents/DisplayLists", &display));
+        let scan = crate::test_support::container::scan(&source);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &source,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let section = scan
+            .sections()
+            .find(|section| section.name() == Some("Contents/DisplayLists"))
+            .unwrap();
+        let faces = crate::tessellation::section_display_faces(&ctx, section).unwrap();
+        let resolved =
+            super::resolve_display_appearances(&ctx, &[], section, &faces, &BTreeSet::new())
+                .unwrap();
+        assert_eq!(resolved.unresolved.len(), 1, "{owner}");
+        assert_eq!(resolved.unresolved[0].owner_class, owner);
+    }
+}
+
+#[test]
+fn feature_assignments_skips_inactive_configuration_visual_states() {
+    let mut active_vs = Vec::new();
+    display_class(&mut active_vs, "visStateKeyData_c");
+    active_vs.extend(cstring("<Default>_Display"));
+    display_class(&mut active_vs, "moCompFeature_c");
+    active_vs.extend(feature_visual_record(36, 10, [255, 0, 0]));
+    let mut inactive_vs = Vec::new();
+    display_class(&mut inactive_vs, "visStateKeyData_c");
+    inactive_vs.extend(cstring("<Other>_Display"));
+    display_class(&mut inactive_vs, "moCompFeature_c");
+    inactive_vs.extend(feature_visual_record(36, 10, [0, 255, 0]));
+    let mut source = outer_header();
+    source.extend(make_block(0x41, "ThirdPtyStore/VisualStates", &active_vs));
+    source.extend(make_block(
+        0x42,
+        "ThirdPtyStore/VisualStates__ZLB",
+        &inactive_vs,
+    ));
+    let scan = crate::test_support::container::scan(&source);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &source,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let config =
+        |id: u32, name: &str, active: bool| crate::design_read::configurations::Configuration {
+            id: cadmpeg_ir::design::ids::ConfigurationId::mint(format!(
+                "sldprt:model:configuration#{id}"
+            ))
+            .unwrap(),
+            ordinal: id,
+            active,
+            source_index: None,
+            name: Some(name.into()),
+            material: None,
+            properties: std::collections::BTreeMap::new(),
+            bodies: Some(
+                vec![cadmpeg_ir::ids::BodyId::mint(format!("sldprt:brep:body#{id}")).unwrap()]
+                    .try_into()
+                    .unwrap(),
+            ),
+            native_ref: None,
+        };
+    let configs = [config(1, "Default", true), config(2, "Other", false)];
+    let found = super::feature_assignments(&ctx, &scan, &configs).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].packed_hex, "000000ff");
 }

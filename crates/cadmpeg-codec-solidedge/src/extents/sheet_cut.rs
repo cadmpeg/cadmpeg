@@ -10,26 +10,23 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{is, optional_double_slot, Cluster, Object, TypeTable};
+use super::{Cluster, FeatureSlots, Object, TypeTable};
 use crate::layout::sheet_cutout_slots;
 use crate::loss::SolidEdgeLossCode;
+use crate::slots::is;
+use crate::slots::ScalarSlot::Double;
 
-/// The option value of a cut whose walls are square to the sheet.
 const OPTION_SQUARE: f64 = 181.0;
 
-/// The native option that keeps an option value the cut does not state.
 const OPTION_KEY: &str = "solidedge:sheet-cutout-option";
 
-/// Whether a sheet-metal feature that is not suppressed comes before `id`.
-/// The sheet-metal features are projected after the extents, so each one still
-/// has its unresolved operation here.
 fn follows_sheet_metal(ir: &CadIr, id: &FeatureId) -> bool {
     ir.design
         .features
         .iter()
         .take_while(|feature| feature.id != *id)
         .any(|feature| {
-            feature.suppressed != Some(Dimension::Literal(true))
+            !feature.is_suppressed()
                 && matches!(
                     feature.definition.operation,
                     FeatureOperation::SheetMetal(_)
@@ -41,9 +38,6 @@ fn follows_sheet_metal(ir: &CadIr, id: &FeatureId) -> bool {
         })
 }
 
-/// State the cut option of the sheet-metal cutout `object` on `operation`, and
-/// return the loss that names the assumed reading. `end` is the end of the
-/// function name plus the shift of the profile run.
 pub(super) fn state(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -56,13 +50,10 @@ pub(super) fn state(
     let FeatureOperation::Extrude(extrude) = operation else {
         return None;
     };
-    let option = optional_double_slot(
-        cluster,
-        types,
-        object,
-        end,
+    let option = FeatureSlots::new(cluster, types, object, end).optional_scalar(
         sheet_cutout_slots::CUT_OPTION,
         "cut option",
+        Double,
     );
     let along = "the cut is assumed to run along the profile normal";
     let reading = match option {

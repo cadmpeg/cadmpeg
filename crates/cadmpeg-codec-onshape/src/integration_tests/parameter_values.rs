@@ -154,8 +154,8 @@ fn refused_assignment_blocks_consumers_until_a_later_read_assignment() {
 #[test]
 fn valid_reassignment_drives_the_consuming_extrude_with_the_latest_value() {
     use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-    use cadmpeg_ir::design::edit::{evaluate, Value};
     use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
+    use cadmpeg_ir::design::expr_eval::{evaluate, Value};
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};

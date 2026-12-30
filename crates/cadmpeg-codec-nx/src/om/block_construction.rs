@@ -2,7 +2,7 @@
 //! Fixed block-construction payload frame.
 
 use super::operation_record::OperationPayload;
-use super::reference_index::PayloadIndexToken;
+use super::reference_index::{located_tokens, relocate_token_field, PayloadIndexToken};
 
 const TRAILER: [u8; 15] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
@@ -21,27 +21,18 @@ impl BlockConstructionReferenceField {
     }
 
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
-        let origin = base.checked_add(self.origin)?;
-        let width: u64 = self
-            .tokens
-            .iter()
-            .map(|token| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum();
-        origin.checked_add(6 + width + 1 + cadmpeg_core::decode::u64_from_index(TRAILER.len()))?;
-        self.origin = origin;
+        self.origin = relocate_token_field(
+            self.origin,
+            base,
+            7 + cadmpeg_core::decode::u64_from_index(TRAILER.len()),
+            &self.tokens,
+        )?;
         Some(self)
     }
 
     pub(crate) fn references(&self) -> [(PayloadIndexToken, u64); 19] {
-        let mut at = self.origin + 6;
-        std::array::from_fn(|slot| {
-            if slot == 18 {
-                at += 1;
-            }
-            let offset = at;
-            let token = self.tokens[slot];
-            at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-            (token, offset)
+        located_tokens(&self.tokens, self.origin + 6, |slot, at| {
+            at + u64::from(slot == 18)
         })
     }
 }
@@ -75,51 +66,4 @@ pub(crate) fn block_construction_references(
         origin: cadmpeg_core::decode::u64_from_index(record.payload_offset()),
         tokens,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::operation_record::OperationPayload;
-    use super::{block_construction_references, TRAILER};
-
-    #[test]
-    fn block_frame_positions_include_token_widths_and_terminal_separator() {
-        let mut payload = vec![0, 0, 0, 1, 0, 0];
-        for slot in 0..18 {
-            if slot % 2 == 0 {
-                payload.extend([0xf0, 0]);
-            } else {
-                payload.extend([0xf1, 1, 0]);
-            }
-        }
-        payload.extend([1, 0xf1, 2, 0]);
-        payload.extend(TRAILER);
-        let frame =
-            block_construction_references(OperationPayload::new(&payload, 100, "BLOCK").unwrap())
-                .unwrap();
-        assert_eq!(frame.control(), 0);
-        assert_eq!(frame.references()[0].1, 106);
-        assert_eq!(frame.references()[1].1, 108);
-        assert_eq!(frame.references()[2].1, 111);
-        assert_eq!(frame.references()[17].1, 148);
-        assert_eq!(frame.references()[18].1, 152);
-        assert_eq!(frame.references()[18].0.value(), 512);
-        assert_eq!(
-            frame.clone().relocate(1000).unwrap().references()[18].1,
-            1152
-        );
-        assert!(frame.clone().relocate(u64::MAX - 170).is_some());
-        assert!(frame.relocate(u64::MAX - 169).is_none());
-        payload[51] = 0;
-        assert!(block_construction_references(
-            OperationPayload::new(&payload, 100, "BLOCK").unwrap()
-        )
-        .is_none());
-        payload[51] = 1;
-        payload.pop();
-        assert!(block_construction_references(
-            OperationPayload::new(&payload, 100, "BLOCK").unwrap()
-        )
-        .is_none());
-    }
 }

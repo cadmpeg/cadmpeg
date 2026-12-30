@@ -6,18 +6,16 @@
 
 use super::instance::{read_status_instance, StatusInstance};
 use super::{
-    base, own_definition, positive, read_definition, BaseVersion, SchemaBase, SchemaPlan,
-    UnestablishedBase,
+    base, positive, read_definition, BaseVersion, SchemaBase, SchemaPlan, UnestablishedBase,
 };
-use crate::deltas::partition_prefix::PartitionPrefixState;
-use crate::deltas::pmark_state::PmarkState;
-use crate::deltas::section::{MapEntry, MapRead, SectionKind, TerminalBytes};
-use crate::deltas::transmit_state::TransmitState;
+use crate::records::deltas::partition_prefix::PartitionPrefixState;
+use crate::records::deltas::pmark_state::PmarkState;
+use crate::records::deltas::section::{MapEntry, MapRead, SectionKind, TerminalBytes};
+use crate::records::deltas::transmit_state::TransmitState;
 use crate::xmt::NonNullXmt;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -33,7 +31,6 @@ impl Definition {
     pub fn declaration(&self) -> Range<usize> {
         self.declaration.clone()
     }
-    /// Effective field list of the node type.
     pub(crate) fn plan(&self) -> &SchemaPlan {
         &self.plan
     }
@@ -182,86 +179,77 @@ struct Header {
     state: TransmitState,
     embedded: bool,
     maximum: u16,
+    body_offset: usize,
 }
 
-/// One parsed Deltas transmit-header reading.
 enum HeaderRead {
     /// The header names base 13006 and is valid.
     Accepted(Header),
-    /// The header names a numeric base other than 13006.
     UnestablishedBase {
         base: u32,
         body_offset: usize,
         embedded: bool,
     },
-    /// The header is incomplete or invalid.
     Stopped(StopReason),
 }
 
-/// The description, schema token, and embedded flag of one Deltas header.
-fn header_fields<'a>(view: &mut View<'a>) -> Option<(&'a str, &'a str, bool)> {
-    let length = usize::try_from(view.u32_be()?).ok()?;
-    let description = std::str::from_utf8(view.take(length)?).ok()?;
-    let length = usize::try_from(view.u32_be()?).ok()?;
-    let schema = std::str::from_utf8(view.take(length)?).ok()?;
-    let token = crate::find_schema_token(schema.as_bytes())?;
-    (token.value() == schema).then_some(())?;
-    let embedded = match schema.split('_').count() {
-        3 => false,
-        4 => true,
-        _ => return None,
-    };
-    Some((description, schema, embedded))
+fn truncated_unestablished_base(source: &[u8]) -> Option<HeaderRead> {
+    let (description, token, schema_end, embedded) = crate::stream::read_transmit_schema(source)?;
+    std::str::from_utf8(description).ok()?;
+    let schema_base = SchemaBase::parse(token.value())?;
+    if schema_base == SchemaBase::Known(BaseVersion::V13006) {
+        return None;
+    }
+    let body_offset = schema_end
+        .checked_add(if embedded { 2 } else { 0 })
+        .and_then(|at| at.checked_add(4))?;
+    Some(HeaderRead::UnestablishedBase {
+        base: schema_base.number(),
+        body_offset,
+        embedded,
+    })
 }
 
-fn header(view: &mut View<'_>) -> HeaderRead {
-    if view.take(2) != Some(b"PS") {
+fn header(source: &[u8]) -> HeaderRead {
+    if !source.starts_with(b"PS") {
         return HeaderRead::Stopped(StopReason::MissingHeader);
     }
-    let Some((description, schema, embedded)) = header_fields(view) else {
+    let Some(parsed) = crate::stream::read(source, crate::stream::TransmitForm::Transmit) else {
+        return truncated_unestablished_base(source)
+            .unwrap_or(HeaderRead::Stopped(StopReason::InvalidHeader));
+    };
+    let (Some(description), Some(schema), Some(user_fields)) = (
+        std::str::from_utf8(parsed.description).ok(),
+        parsed.schema,
+        parsed.user_fields,
+    ) else {
         return HeaderRead::Stopped(StopReason::InvalidHeader);
     };
-    let Some(schema_base) = SchemaBase::parse(schema) else {
+    let Some(schema_base) = SchemaBase::parse(schema.value()) else {
         return HeaderRead::Stopped(StopReason::InvalidHeader);
     };
-    let body_offset = view
-        .position()
-        .checked_add(if embedded { 2 } else { 0 })
-        .and_then(|at| at.checked_add(4));
-    let Some(body_offset) = body_offset else {
-        return HeaderRead::Stopped(StopReason::InvalidHeader);
-    };
+    let body_offset = parsed.body_offset();
     if schema_base != SchemaBase::Known(BaseVersion::V13006) {
         return HeaderRead::UnestablishedBase {
             base: schema_base.number(),
             body_offset,
-            embedded,
+            embedded: parsed.embedded,
         };
     }
-    let maximum = if embedded {
-        let Some(maximum) = view.u16_be() else {
-            return HeaderRead::Stopped(StopReason::InvalidHeader);
-        };
-        maximum
-    } else {
-        base::maximum(BaseVersion::V13006)
-    };
-    let Some(user_fields) = view.u32_be() else {
-        return HeaderRead::Stopped(StopReason::InvalidHeader);
-    };
-    if maximum < 4 || user_fields != 0 {
-        return HeaderRead::Stopped(StopReason::InvalidHeader);
-    }
+    let maximum = parsed
+        .maximum
+        .unwrap_or_else(|| base::maximum(BaseVersion::V13006));
     match TransmitState::new(
         description.to_owned(),
-        schema.to_owned(),
+        schema.value().to_owned(),
         maximum,
         user_fields,
     ) {
         Ok(state) => HeaderRead::Accepted(Header {
             state,
-            embedded,
+            embedded: parsed.embedded,
             maximum,
+            body_offset,
         }),
         Err(_) => HeaderRead::Stopped(StopReason::InvalidHeader),
     }
@@ -277,11 +265,9 @@ fn first_definition(
         let Some(count) = view.u8() else {
             return Ok(None);
         };
-        read_definition(view, BaseVersion::V13006, kind, count)?
+        read_definition(view, BaseVersion::V13006, kind, count)
     } else {
-        base::fields(BaseVersion::V13006, kind)
-            .map(|fields| own_definition(kind, fields))
-            .transpose()?
+        super::base_plan(BaseVersion::V13006, None, kind)?
     };
     if let Some(plan) = plan {
         if plan
@@ -390,6 +376,13 @@ impl OpenSection {
         }
     }
 
+    fn reset(&mut self, state: NodeState, start: usize) {
+        self.state = state;
+        self.start = start;
+        self.events.clear();
+        self.definitions.clear();
+    }
+
     fn push(&mut self, event: Event) {
         self.events.push(event);
     }
@@ -404,11 +397,11 @@ impl OpenSection {
         &mut self,
         view: &mut View<'_>,
         embedded: bool,
-        established: &BTreeMap<u16, Rc<Definition>>,
+        established: &[Option<Rc<Definition>>],
         kind: u16,
         start: usize,
     ) -> Result<Result<(), StopReason>, CodecError> {
-        let existing = if let Some(definition) = established.get(&kind) {
+        let existing = if let Some(Some(definition)) = established.get(usize::from(kind)) {
             Some(Rc::clone(definition))
         } else {
             self.definitions
@@ -496,16 +489,49 @@ impl<'s> DeltasRecords<'s> {
             DeltasEnd::Stopped { offset, .. } => offset..self.source.len(),
         }
     }
-    /// The numeric schema base other than `13006`, when the header stopped on
-    /// the base.
     #[must_use]
     pub(crate) fn unestablished_base(&self) -> Option<UnestablishedBase> {
         self.unestablished_base
     }
 
+    /// Inspect only the stream header to report an unestablished schema base,
+    /// without framing the events of the Deltas stream.
+    #[must_use]
+    pub(crate) fn header_unestablished_base(source: &[u8]) -> Option<UnestablishedBase> {
+        match header(source) {
+            HeaderRead::UnestablishedBase {
+                base,
+                body_offset,
+                embedded,
+            } => Some(UnestablishedBase {
+                base,
+                offset: body_offset,
+                embedded,
+            }),
+            HeaderRead::Accepted(_) | HeaderRead::Stopped(_) => None,
+        }
+    }
+
     /// Event counts of the stream.
-    pub fn census(&self) -> crate::deltas::census::Census<'_, 's> {
-        crate::deltas::census::Census::new(self)
+    pub fn census(&self) -> crate::records::deltas::census::Census<'_, 's> {
+        crate::records::deltas::census::Census::new(self)
+    }
+
+    /// Report whether `source` starts with a valid transmit header and
+    /// partition prefix without framing subsequent stream sections.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the prefix declares an invalid definition.
+    pub fn has_partition_prefix(source: &'s [u8]) -> Result<bool, CodecError> {
+        let HeaderRead::Accepted(header) = header(source) else {
+            return Ok(false);
+        };
+        let mut view = View::over_retained(source);
+        if view.seek(header.body_offset).is_none() {
+            return Ok(false);
+        }
+        Ok(prefix(&mut view, header.embedded)?.is_some())
     }
 
     /// Frame one Deltas stream.
@@ -521,8 +547,7 @@ impl<'s> DeltasRecords<'s> {
             end: DeltasEnd::Complete,
             unestablished_base: None,
         };
-        let mut view = View::over_retained(source);
-        let header = match header(&mut view) {
+        let header = match header(source) {
             HeaderRead::Accepted(header) => header,
             HeaderRead::UnestablishedBase {
                 base,
@@ -545,6 +570,14 @@ impl<'s> DeltasRecords<'s> {
                 return Ok(result);
             }
         };
+        let mut view = View::over_retained(source);
+        if view.seek(header.body_offset).is_none() {
+            result.end = DeltasEnd::Stopped {
+                offset: 0,
+                reason: StopReason::InvalidHeader,
+            };
+            return Ok(result);
+        }
         result.events.push(Event {
             range: 0..view.position(),
             content: EventContent::Header(header.state),
@@ -557,7 +590,7 @@ impl<'s> DeltasRecords<'s> {
             };
             return Ok(result);
         };
-        let mut established = BTreeMap::new();
+        let mut established: Vec<Option<Rc<Definition>>> = Vec::new();
         for definition in definitions {
             result.establish(&mut established, definition);
         }
@@ -577,7 +610,11 @@ impl<'s> DeltasRecords<'s> {
                         let closes = section.state.kind();
                         let section_start = section.start;
                         for definition in &section.definitions {
-                            established.insert(definition.plan.kind, Rc::clone(definition));
+                            let idx = usize::from(definition.plan.kind);
+                            if idx >= established.len() {
+                                established.resize(idx + 1, None);
+                            }
+                            established[idx] = Some(Rc::clone(definition));
                         }
                         result.definitions.append(&mut section.definitions);
                         result.events.append(&mut section.events);
@@ -599,7 +636,7 @@ impl<'s> DeltasRecords<'s> {
                                     };
                                     break;
                                 }
-                                section = OpenSection::new(NodeState::Map, start);
+                                section.reset(NodeState::Map, start);
                                 match read_map(&mut view, header.maximum) {
                                     Ok(map) => section.push(Event {
                                         range: start..view.position(),
@@ -636,7 +673,7 @@ impl<'s> DeltasRecords<'s> {
                                     };
                                     break;
                                 }
-                                section = OpenSection::new(NodeState::PmarkHead, start);
+                                section.reset(NodeState::PmarkHead, start);
                                 let Some(state) = PmarkState::read(&mut view) else {
                                     result.end = DeltasEnd::Stopped {
                                         offset: start,
@@ -682,18 +719,23 @@ impl<'s> DeltasRecords<'s> {
         Ok(result)
     }
 
-    fn establish(
-        &mut self,
-        established: &mut BTreeMap<u16, Rc<Definition>>,
-        definition: Definition,
-    ) {
+    fn establish(&mut self, established: &mut Vec<Option<Rc<Definition>>>, definition: Definition) {
+        let idx = usize::from(definition.plan.kind);
+        if idx >= established.len() {
+            established.resize(idx + 1, None);
+        }
         let definition = Rc::new(definition);
-        established.insert(definition.plan.kind, Rc::clone(&definition));
+        established[idx] = Some(Rc::clone(&definition));
         self.definitions.push(definition);
     }
 }
 
+pub(crate) mod census;
 pub mod node;
+pub mod partition_prefix;
+pub mod pmark_state;
+pub mod section;
+pub mod transmit_state;
 
 #[cfg(test)]
 mod tests;

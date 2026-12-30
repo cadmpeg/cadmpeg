@@ -70,7 +70,7 @@ fn count_framed_curve_transfer_reports_its_unverified_placement() {
                     scalar_tokens: Vec::new(),
                     references: Vec::new(),
                     opaque_spans: Vec::new(),
-                    reference_geometry: [0, 0],
+                    reference_geometry: [Some(0); 2],
                     offset: 20,
                     body_offset: 20,
                     suffix_offset: 20,
@@ -111,17 +111,13 @@ fn cap_ruling_requires_constant_angle_and_one_zero_station() {
         vec![[[0.0, 0.0], [0.0, 0.0]], [[0.0, 0.0], [0.0, 0.0]]],
     ] {
         scan.curves.two_chart_pcurves[0].samples = samples;
-        crate::decode::with_service_context(|ctx| {
-            assert!(super::cap_adjacent_cylinder_ruling(
-                ctx,
-                &scan,
-                &ModelSurfaceIndex::new(&ir.geometry.surfaces),
-                &scan.curves.two_chart_pcurves[0],
-                &crate::decode::source_carriers::SourceUnitCarriers::default()
-            )
-            .expect("bounded ruling")
-            .is_none());
-        });
+        assert!(super::cap_adjacent_cylinder_ruling(
+            &scan,
+            &ModelSurfaceIndex::new(&ir.geometry.surfaces),
+            &scan.curves.two_chart_pcurves[0],
+            &crate::decode::source_carriers::SourceUnitCarriers::default()
+        )
+        .is_none());
     }
 }
 
@@ -145,7 +141,6 @@ fn cap_ruling_rejects_duplicate_curve_identity() {
     });
 }
 
-/// Curve 9 maps through its one present chart until `withhold` names it.
 #[track_caller]
 fn assert_withholding_blocks_single_chart(
     withhold: impl FnOnce(&mut crate::container::ContainerScan<'static>),
@@ -162,22 +157,28 @@ fn assert_withholding_blocks_single_chart(
     crate::decode::with_service_context(|ctx| {
         let surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
         let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+        let unresolved = super::unresolved_plane_chart_ids(&scan, &carriers);
         assert!(matches!(
-            mapped_two_chart_endpoint_sets(ctx, &scan, &surfaces, &pcurve, &carriers)
+            mapped_two_chart_endpoint_sets(ctx, &scan, &surfaces, &unresolved, &pcurve, &carriers)
                 .expect("ordinary missing chart"),
             Some(TwoChartEndpointSets::Second(_))
         ));
         withhold(&mut scan);
         assert!(matches!(
-            map_two_chart_endpoint_sets(ctx, &scan, &surfaces, &pcurve, &carriers)
+            map_two_chart_endpoint_sets(ctx, &scan, &surfaces, &unresolved, &pcurve, &carriers)
                 .expect("explicitly withheld chart"),
             TwoChartMapping::Withheld
         ));
-        assert!(
-            mapped_two_chart_endpoint_sets(ctx, &scan, &surfaces, &pcurve, &carriers)
-                .expect("withheld endpoint sets")
-                .is_none()
-        );
+        assert!(mapped_two_chart_endpoint_sets(
+            ctx,
+            &scan,
+            &surfaces,
+            &unresolved,
+            &pcurve,
+            &carriers
+        )
+        .expect("withheld endpoint sets")
+        .is_none());
         scan.curves.two_chart_pcurves.push(pcurve);
         let (evidence, _) =
             pcurve_edge_endpoint_evidence_with_diagnostics(ctx, &scan, &ir, &carriers)

@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `SketchUp` `.skp` preamble detection, container opening, and inspection summary.
+
+use std::collections::BTreeMap;
+
+use cadmpeg_container::ArchiveSnapshot;
+use cadmpeg_core::container::{
+    ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel, VerbatimSize,
+};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::Confidence;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::{ContainerKind, ContainerSummary};
+
+use crate::classic::{self, ClassicHeader};
+use crate::dialect::{self, SkpDialect};
+use crate::loss::SkpLossCode;
+use crate::mfc::{read_mfc_utf16_string, MfcStringOutcome};
+use crate::vff::{self, VffHeader};
+
+/// 32-byte UTF-16LE MFC string `"SketchUp Model"`.
+pub(crate) const SKP_MAGIC_PREFIX: [u8; 32] = [
+    0xFF, 0xFE, 0xFF, 0x0E, b'S', 0x00, b'k', 0x00, b'e', 0x00, b't', 0x00, b'c', 0x00, b'h', 0x00,
+    b'U', 0x00, b'p', 0x00, b' ', 0x00, b'M', 0x00, b'o', 0x00, b'd', 0x00, b'e', 0x00, b'l', 0x00,
+];
+
+// resource-cap: MAX_VERSION_STRING_CHARS = 2
+const MAX_VERSION_STRING_CHARS: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SkpPreamble {
+    pub(crate) version: String,
+    pub(crate) body_offset: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PreambleOutcome {
+    Ok(SkpPreamble),
+    Truncated,
+    NotSkp,
+}
+
+pub(crate) enum OpenedKind<'a> {
+    Classic {
+        header: ClassicHeader,
+        root: View<'a>,
+    },
+    Vff {
+        header: VffHeader,
+        snapshot: ArchiveSnapshot<'a>,
+    },
+}
+
+pub(crate) struct OpenedSkp<'a> {
+    pub(crate) preamble: SkpPreamble,
+    pub(crate) kind: OpenedKind<'a>,
+    pub(crate) losses: Vec<LossNote>,
+}
+
+impl OpenedSkp<'_> {
+    pub(crate) const fn dialect(&self) -> SkpDialect {
+        match self.kind {
+            OpenedKind::Classic { .. } => SkpDialect::Classic,
+            OpenedKind::Vff { .. } => SkpDialect::Vff,
+        }
+    }
+}
+
+pub(crate) fn parse_preamble(root: View<'_>) -> PreambleOutcome {
+    let mut cursor = root;
+    let Some(magic) = cursor.array::<32>() else {
+        return PreambleOutcome::NotSkp;
+    };
+    if magic != SKP_MAGIC_PREFIX {
+        return PreambleOutcome::NotSkp;
+    }
+    let raw_version = match read_mfc_utf16_string(&mut cursor, MAX_VERSION_STRING_CHARS) {
+        MfcStringOutcome::Ok(text) => text,
+        MfcStringOutcome::Truncated => return PreambleOutcome::Truncated,
+        MfcStringOutcome::Malformed => return PreambleOutcome::NotSkp,
+    };
+    let Some(inner) = raw_version
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    else {
+        return PreambleOutcome::NotSkp;
+    };
+    if inner.is_empty()
+        || !inner
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+    {
+        return PreambleOutcome::NotSkp;
+    }
+    PreambleOutcome::Ok(SkpPreamble {
+        version: inner.to_owned(),
+        body_offset: cursor.position(),
+    })
+}
+
+pub(crate) fn detect(prefix: View<'_>) -> Confidence {
+    let preamble = match parse_preamble(prefix) {
+        PreambleOutcome::Ok(preamble) => preamble,
+        PreambleOutcome::Truncated => return Confidence::Medium,
+        PreambleOutcome::NotSkp => return Confidence::No,
+    };
+    let Some(after_preamble) = prefix.child(preamble.body_offset, prefix.end()) else {
+        return Confidence::Medium;
+    };
+    if after_preamble.remaining() == 0 {
+        return Confidence::Medium;
+    }
+    if vff::starts_with_vff_prefix(after_preamble) {
+        return vff::detect_prefix(after_preamble);
+    }
+    classic::detect_prefix(after_preamble)
+}
+
+pub(crate) fn detect_whole(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+) -> Result<Confidence, CodecError> {
+    match open(ctx, root) {
+        Ok(_) => Ok(Confidence::High),
+        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
+        Err(_) => Ok(Confidence::No),
+    }
+}
+
+pub(crate) fn open<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
+) -> Result<OpenedSkp<'a>, CodecError> {
+    let preamble = match parse_preamble(root) {
+        PreambleOutcome::Ok(preamble) => preamble,
+        PreambleOutcome::Truncated | PreambleOutcome::NotSkp => {
+            return Err(CodecError::WrongFormat(
+                "input does not open with a SketchUp Model header".into(),
+            ));
+        }
+    };
+    let after_preamble = root
+        .child(preamble.body_offset, root.end())
+        .ok_or_else(|| {
+            CodecError::WrongFormat("SketchUp file ends immediately after version header".into())
+        })?;
+    if vff::is_vff_magic(after_preamble) {
+        let header = vff::parse_header(after_preamble).ok_or_else(|| {
+            CodecError::WrongFormat("SketchUp VFF header is truncated or invalid".into())
+        })?;
+        let zip_view = root.child(header.zip_offset, root.end()).ok_or_else(|| {
+            CodecError::WrongFormat("SketchUp VFF embedded ZIP offset escapes input".into())
+        })?;
+        let snapshot = ArchiveSnapshot::new(ctx, zip_view).map_err(|error| match error {
+            CodecError::ResourceLimit(limit) => CodecError::ResourceLimit(limit),
+            CodecError::Io(io) => CodecError::Io(io),
+            _ => CodecError::WrongFormat(
+                "SketchUp VFF payload is not a readable embedded ZIP archive".into(),
+            ),
+        })?;
+        let mut losses = Vec::new();
+        if let Some(note) = snapshot.recovery_note() {
+            losses.push(SkpLossCode::ContainerNoncanonical.note(note));
+        }
+        return Ok(OpenedSkp {
+            preamble,
+            kind: OpenedKind::Vff { header, snapshot },
+            losses,
+        });
+    }
+
+    let header = classic::parse_header(after_preamble).ok_or_else(|| {
+        CodecError::WrongFormat("input does not match classic SketchUp CVersionMap framing".into())
+    })?;
+    Ok(OpenedSkp {
+        preamble,
+        kind: OpenedKind::Classic { header, root },
+        losses: Vec::new(),
+    })
+}
+
+pub(crate) fn summary(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+) -> Result<ContainerSummary, CodecError> {
+    let opened = open(ctx, root)?;
+    let dialect = opened.dialect();
+    let mut losses = opened.losses;
+    let mut declared = vec![(
+        cadmpeg_core::nonblank_const!("skp_version"),
+        opened.preamble.version.clone(),
+    )];
+
+    let (container_kind, entries) = match opened.kind {
+        OpenedKind::Vff { header, snapshot } => {
+            declared.push((
+                cadmpeg_core::nonblank_const!("vff_major"),
+                header.vff_major.to_string(),
+            ));
+            declared.push((
+                cadmpeg_core::nonblank_const!("vff_minor"),
+                header.vff_minor.to_string(),
+            ));
+            declared.push((
+                cadmpeg_core::nonblank_const!("zip_offset"),
+                header.zip_offset.to_string(),
+            ));
+            (
+                ContainerKind::Zip,
+                snapshot.container_entries(vff::entry_role),
+            )
+        }
+        OpenedKind::Classic { header, root } => {
+            let scan = classic::scan_structure(root, &header);
+            if scan.version_map.capped {
+                losses.push(SkpLossCode::VersionMapCapped.note(
+                    "classic CVersionMap scan reached its local work cap; trailing classes omitted",
+                ));
+            } else if !scan.version_map.terminated {
+                losses.push(SkpLossCode::VersionMapUnreadable.note(
+                    "classic CVersionMap ended before reaching End-Of-Version-Map terminator",
+                ));
+            }
+            if scan.version_map.entry_count > 0 {
+                declared.push((
+                    cadmpeg_core::nonblank_const!("version_map_entries"),
+                    scan.version_map.entry_count.to_string(),
+                ));
+            }
+            let header_size = header.version_map_offset.abs_diff(root.start());
+            let mut entries = vec![ContainerEntry {
+                name: "header".to_owned(),
+                role: ContainerRole::Metadata,
+                storage: EntryStorage::Verbatim {
+                    label: VerbatimLabel::None,
+                    size: VerbatimSize::Exact(u64_from_index(header_size)),
+                },
+                attributes: BTreeMap::new(),
+            }];
+            if scan.version_map.byte_len > 0 {
+                entries.push(ContainerEntry {
+                    name: "CVersionMap".to_owned(),
+                    role: ContainerRole::Metadata,
+                    storage: EntryStorage::Verbatim {
+                        label: VerbatimLabel::None,
+                        size: VerbatimSize::Exact(u64_from_index(scan.version_map.byte_len)),
+                    },
+                    attributes: BTreeMap::new(),
+                });
+            }
+            if let classic::ClassicThumbnail::Image { view, .. } = scan.thumbnail {
+                entries.push(ContainerEntry {
+                    name: "CDib".to_owned(),
+                    role: ContainerRole::PreviewImage,
+                    storage: EntryStorage::Verbatim {
+                        label: VerbatimLabel::None,
+                        size: VerbatimSize::Exact(u64_from_index(view.window().len())),
+                    },
+                    attributes: BTreeMap::new(),
+                });
+            }
+            let model_size = root.end().abs_diff(scan.model_offset);
+            entries.push(ContainerEntry {
+                name: "model_stream".to_owned(),
+                role: ContainerRole::ModelData,
+                storage: EntryStorage::Verbatim {
+                    label: VerbatimLabel::None,
+                    size: VerbatimSize::Exact(u64_from_index(model_size)),
+                },
+                attributes: BTreeMap::new(),
+            });
+            (ContainerKind::Flat, entries)
+        }
+    };
+
+    Ok(ContainerSummary::new(
+        dialect::layers(dialect, declared),
+        container_kind,
+        entries,
+        losses,
+        Vec::new(),
+    ))
+}
+
+pub(crate) fn insert_attribute(
+    attributes: &mut BTreeMap<NonBlankString, String>,
+    key: NonBlankString,
+    value: String,
+) {
+    if !value.is_empty() {
+        attributes.insert(key, value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_core::decode::View;
+
+    use super::{parse_preamble, PreambleOutcome};
+    use crate::test_support::{push_mfc_utf16, skp_preamble};
+
+    #[test]
+    fn parses_valid_and_rejects_malformed_preambles() {
+        let bytes = skp_preamble("23.2.0");
+        let PreambleOutcome::Ok(preamble) = parse_preamble(View::over_retained(&bytes)) else {
+            panic!("valid preamble should parse");
+        };
+        assert_eq!(preamble.version, "23.2.0");
+        assert_eq!(preamble.body_offset, bytes.len());
+
+        let truncated = &bytes[..36];
+        assert_eq!(
+            parse_preamble(View::over_retained(truncated)),
+            PreambleOutcome::Truncated
+        );
+
+        let mut bad_ver = Vec::new();
+        push_mfc_utf16(&mut bad_ver, "SketchUp Model");
+        push_mfc_utf16(&mut bad_ver, "23.2.0");
+        assert_eq!(
+            parse_preamble(View::over_retained(&bad_ver)),
+            PreambleOutcome::NotSkp
+        );
+    }
+}

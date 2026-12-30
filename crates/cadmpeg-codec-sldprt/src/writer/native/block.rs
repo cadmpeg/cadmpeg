@@ -3,7 +3,8 @@
 //! folder object writes (`docs/formats/sldprt.md` §2.3).
 
 use super::archive::Archive;
-use super::{CREATION_DATE, FILETIME, VERSION};
+use super::nodes::Node;
+use super::{Body, CREATION_DATE, FILETIME, VERSION};
 
 /// The schema byte of a named head: `0x40`, or `0xc0` for reference planes,
 /// the origin and lights.
@@ -29,7 +30,13 @@ pub(super) fn named(archive: &mut Archive, name: Option<&str>, schema: Schema, i
     named_with(archive, name, schema, id, 0);
 }
 
-/// [`named`] with the u32 after the identifier.
+/// The object of `node` and its head.
+pub(super) fn node(archive: &mut Archive, node: &Node, schema: Schema) -> u32 {
+    let index = archive.object(node.class);
+    named(archive, Some(node.name), schema, node.id);
+    index
+}
+
 pub(super) fn named_with(
     archive: &mut Archive,
     name: Option<&str>,
@@ -45,7 +52,6 @@ pub(super) fn named_operation(archive: &mut Archive, name: &str, id: u32, family
     head(archive, Some(name), Schema::Plain, id, family, 0);
 }
 
-/// A named head with `family` and `after_id`.
 fn head(
     archive: &mut Archive,
     name: Option<&str>,
@@ -70,18 +76,13 @@ fn head(
     archive.cstring("");
 }
 
-/// The fields of a block's tail that differ between objects.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Tail {
-    /// The u32 at block +20.
     pub(super) block_word: u32,
     /// The byte at tail +5, `1` or `3`.
     pub(super) kind: u8,
-    /// The u32 at tail +30.
     pub(super) word30: u32,
-    /// The u32 at tail +56.
     pub(super) word56: u32,
-    /// The u32 at tail +60.
     pub(super) word60: u32,
     /// Whether the block states the version and date it was created in at
     /// +29 and +33.
@@ -90,7 +91,6 @@ pub(super) struct Tail {
     pub(super) word64: u32,
 }
 
-/// The tail of most folders and features.
 pub(super) const TAIL: Tail = Tail {
     block_word: 101,
     kind: 1,
@@ -101,8 +101,6 @@ pub(super) const TAIL: Tail = Tail {
     word64: 1,
 };
 
-/// The tail of the folders the version adds to a part's tree: selection sets,
-/// notes and markups.
 pub(super) const ADDED_FOLDER_TAIL: Tail = Tail {
     block_word: 101,
     kind: 3,
@@ -154,22 +152,26 @@ pub(super) fn block_close(archive: &mut Archive, tail: Tail) {
     archive.u32(tail.word64);
 }
 
-/// A block with no inputs.
 pub(super) fn block(archive: &mut Archive, tail: Tail) {
     block_open(archive, 0);
     block_close(archive, tail);
 }
 
 /// A feature body head with *h* `0` or `1`, the *n* references `inputs`
-/// (when *h* is `1`), *f* `0`, the *m* identifiers `ids`, *t* `0`, *g* `0`,
-/// *e* `0` and *x* `0` (§2.3).
-pub(super) fn body_head(archive: &mut Archive, inputs: Option<&[u32]>, ids: &[u32]) {
+/// (when *h* is `1`), *f* `0`, the *m* identifiers `ids` and the words *t*,
+/// *g* and *e* (§2.3).
+pub(super) fn body_head(
+    archive: &mut Archive,
+    inputs: Option<&[u32]>,
+    ids: &[u32],
+    words: [u32; 3],
+) {
     let head = inputs.is_some();
     archive.zeros(6);
     archive.u16(u16::from(head));
     archive.u16(0);
     let inputs = inputs.unwrap_or_default();
-    let count = archive.count16(inputs.len(), "body head input count");
+    let count = archive.count(inputs.len(), "body head input count");
     archive.u16(count);
     for &input in inputs {
         archive.reference(input);
@@ -178,12 +180,29 @@ pub(super) fn body_head(archive: &mut Archive, inputs: Option<&[u32]>, ids: &[u3
     if head {
         archive.u16(0);
     }
-    let count = archive.count32(ids.len(), "body head identifier count");
+    let count = archive.count(ids.len(), "body head identifier count");
     archive.u32(count);
     archive.u32s(ids);
-    archive.u32s(&[0, 0, 0]);
+    archive.u32s(&words);
+}
+
+/// *x* `0` and the 24 bytes of a body head that has no per-body unit (§2.3).
+pub(super) fn body_head_end(archive: &mut Archive) {
     archive.u16(0);
     archive.u16(1);
     archive.zeros(18);
     archive.u32(1);
+}
+
+/// A `moPMarkRecord_c` of kind `x` that names `body` by identifier and GUID.
+pub(super) fn mark_record(archive: &mut Archive, x: u32, body: Option<&Body>) {
+    archive.object("moPMarkRecord_c");
+    archive.u32(x);
+    archive.zeros(44);
+    archive.u32(u32::from(body.is_some()));
+    if let Some(body) = body {
+        archive.u32(body.id);
+        archive.cstring(&body.guid);
+    }
+    archive.zeros(14);
 }

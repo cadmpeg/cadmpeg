@@ -10,7 +10,6 @@ use crate::native::{
     EntryFacts, EntryRecord, LinkTarget, ObjectRecord, PropertyFamily, PropertyRecord,
 };
 
-/// Write the legacy census from authoritative object, property, and entry records.
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     namespace: &mut NativeNamespace,
@@ -22,7 +21,6 @@ pub(crate) fn install(
     namespace.set_arena(ctx, "applications", &records)
 }
 
-/// Check the persisted census against the same authoritative records used for writing.
 pub(crate) fn matches_native<E: EntryFacts>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     namespace: &NativeNamespace,
@@ -44,8 +42,6 @@ pub(crate) fn matches_native<E: EntryFacts>(
     Ok(actual.next().is_none())
 }
 
-// Census records refer to authoritative bytes through identities, ranges and digests.
-// Absent object data uses zero offsets and the empty-byte digest.
 #[derive(Serialize)]
 struct ApplicationRecordWire<'a> {
     id: String,
@@ -94,13 +90,7 @@ fn wire_records<'a, E: EntryFacts>(
     properties: &'a [PropertyRecord],
     entries: &'a [E],
 ) -> Vec<ApplicationRecordWire<'a>> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let mut by_owner = crate::native::properties_by_owner(properties);
     let mut entry_index = HashMap::new();
     for entry in entries {
         entry_index.insert(entry.name(), entry);

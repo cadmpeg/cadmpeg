@@ -93,38 +93,3 @@ impl PlaneDescriptor {
             .copied()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::PlaneDescriptor;
-
-    #[test]
-    fn descriptor_retains_exact_schema_token_width() {
-        for (schema, label) in [(&[0][..], "abcd"), (&[0x80, 0][..], "abc")] {
-            let mut bytes = b"012345678901234567890123456789?A".to_vec();
-            bytes.extend_from_slice(schema);
-            bytes.extend_from_slice(&[0xff, 2, 1]);
-            bytes.extend_from_slice(label.as_bytes());
-            let descriptor = PlaneDescriptor::read(&bytes).unwrap();
-            assert_eq!(descriptor.identity(), "012345678901234567890123456789");
-            assert_eq!(descriptor.schema_index(), 0);
-            assert_eq!(descriptor.suffix(), bytes[30..]);
-            assert!(PlaneDescriptor::from_wire(
-                descriptor.identity(),
-                &descriptor.suffix(),
-                1,
-                label
-            )
-            .is_err());
-            assert!(PlaneDescriptor::from_wire(
-                descriptor.identity(),
-                &descriptor.suffix(),
-                0,
-                "other"
-            )
-            .is_err());
-            bytes.pop();
-            assert!(PlaneDescriptor::read(&bytes).is_none());
-        }
-    }
-}

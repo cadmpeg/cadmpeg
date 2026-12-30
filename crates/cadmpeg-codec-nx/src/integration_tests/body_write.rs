@@ -65,7 +65,7 @@ fn multiple_body_writes_form_one_checked_feature_result() {
     assert_eq!(writes[1]["body_identity"], 18);
     assert_eq!(writes[0]["operation_record"], writes[1]["operation_record"]);
     let (ir, _report, fidelity) = result.into_parts();
-    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity)
+    let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
         .expect("complete model/fidelity check");
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
@@ -78,4 +78,40 @@ fn multiple_body_writes_form_one_checked_feature_result() {
         .unwrap()
         .is_empty());
     });
+}
+
+#[test]
+fn named_operation_body_writes_charge_the_entity_budget() {
+    use cadmpeg_core::decode::ResourceDimension;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use std::io::Cursor;
+
+    let mut writes = Vec::new();
+    for id in 0x11u8..0x19 {
+        writes.extend([
+            0x01, 0x02, id, 0x31, 0x97, 0x75, 0x01, 0x02, 0x10, 0x41, 0xff,
+        ]);
+    }
+    let payload = crate::test_support::test_om::composed_feature_history_payload(
+        &[(&[0xff; 4], "BLOCK", writes)],
+        &[],
+    );
+    let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
+        "/Root/UG_PART/UG_PART",
+        payload,
+    )]);
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_entities = 5;
+    let error = crate::NxCodec
+        .decode(&mut Cursor::new(file), &options)
+        .expect_err("eight named body writes must exceed a 5-entity budget");
+    assert!(
+        matches!(
+            error,
+            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))
+                if limit.dimension == ResourceDimension::Entities
+                    && limit.operation == "NX operation body write"
+        ),
+        "{error:?}"
+    );
 }

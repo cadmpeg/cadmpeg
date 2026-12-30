@@ -6,11 +6,13 @@
 //! index as a u32 and the description length as a u16.
 
 use cadmpeg_core::decode::View;
+use cadmpeg_core::CodecError;
 
-use super::{write_index, Encoding, StringKind, TransmitStopReason as Stop};
+use super::{
+    transcode, write_index, Encoding, StringKind, TransmitStop, TransmitStopReason as Stop,
+};
 use crate::records::DataType;
 
-/// Which little-endian form a stream has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LittleEndianForm {
     /// `parasolid.md` §1.1.
@@ -20,7 +22,6 @@ pub(crate) enum LittleEndianForm {
 }
 
 impl LittleEndianForm {
-    /// The first byte of a stream of this form.
     pub(crate) const fn signature(self) -> u8 {
         match self {
             Self::Bare => b'B',
@@ -29,7 +30,6 @@ impl LittleEndianForm {
     }
 }
 
-/// A little-endian transmit stream.
 pub(crate) struct LittleEndian<'a> {
     pub(crate) view: View<'a>,
     form: LittleEndianForm,
@@ -42,6 +42,27 @@ impl<'a> LittleEndian<'a> {
             form,
         }
     }
+}
+
+/// Read `stream` into the neutral-binary encoding.
+///
+/// When the walk reaches the terminator, the unread tail is appended. A stop
+/// leaves that tail out; the caller decides whether a stop is an error.
+pub(crate) fn transcode_to_vec(
+    stream: &[u8],
+    form: LittleEndianForm,
+) -> Result<(Vec<u8>, Option<TransmitStop>), CodecError> {
+    let mut source = LittleEndian::new(stream, form);
+    let mut out = Vec::with_capacity(stream.len());
+    let stop = transcode(&mut source, |bytes| {
+        out.extend_from_slice(bytes);
+        Ok(())
+    })?
+    .stop;
+    if stop.is_none() {
+        out.extend_from_slice(source.view.unread());
+    }
+    Ok((out, stop))
 }
 
 impl Encoding for LittleEndian<'_> {
@@ -78,6 +99,10 @@ impl Encoding for LittleEndian<'_> {
 
     fn byte(&mut self) -> Result<u8, Stop> {
         self.view.u8().ok_or(Stop::Truncated)
+    }
+
+    fn transmit_flag(&mut self) -> Result<u8, Stop> {
+        self.byte()
     }
 
     fn short(&mut self) -> Result<u16, Stop> {

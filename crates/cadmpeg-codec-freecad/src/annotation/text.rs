@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The characters an annotation's stored text shows.
 
-/// The text of a stored line. `FreeCAD` before 0.20 stored a line that is not
-/// ASCII as Python's `unicode_escape` encoding, and still reads a line with
-/// `\x` in it so.
 pub(super) fn line(stored: &str) -> String {
     if !stored.contains("\\x") {
         return stored.to_owned();
@@ -47,8 +44,6 @@ pub(super) fn line(stored: &str) -> String {
     shown
 }
 
-/// The characters that the HTML of a rich annotation shows, a paragraph or a
-/// line break starting a line.
 pub(super) fn plain(html: &str) -> String {
     let mut reader = Reader {
         lines: Vec::new(),
@@ -123,11 +118,9 @@ pub(super) fn plain(html: &str) -> String {
     reader.lines.join("\n")
 }
 
-/// The lines read so far. The last one takes characters where it is `open`.
 struct Reader {
     lines: Vec<String>,
     open: bool,
-    /// The style keeps the spaces of a paragraph.
     keep_spaces: bool,
     block: Block,
 }
@@ -136,7 +129,6 @@ struct Reader {
 enum Block {
     Loose,
     Paragraph,
-    /// A line break in an empty paragraph only gives it height.
     Empty,
 }
 
@@ -177,8 +169,6 @@ impl Reader {
         }
     }
 
-    /// Ends the open line, and starts one for a paragraph, which has a line
-    /// of its own where it holds nothing too.
     fn block(&mut self, block: Block) {
         if self.open {
             self.trim();

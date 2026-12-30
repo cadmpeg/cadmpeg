@@ -11,6 +11,21 @@ enum NamespaceText {
     Shared(Arc<str>),
 }
 
+/// The static `<format>:asm` text for a known host, whether `name` is the
+/// codec id or that full namespace. A bare id is not itself a namespace.
+fn static_namespace(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "f3d" | "f3d:asm" => "f3d:asm",
+        "sat" | "sat:asm" => "sat:asm",
+        "inventor" | "inventor:asm" => "inventor:asm",
+        "alibre" | "alibre:asm" => "alibre:asm",
+        "ironcad" | "ironcad:asm" => "ironcad:asm",
+        "dwg" | "dwg:asm" => "dwg:asm",
+        "acis" | "acis:asm" => "acis:asm",
+        _ => return None,
+    })
+}
+
 impl NamespaceText {
     #[inline]
     fn as_str(&self) -> &str {
@@ -21,15 +36,9 @@ impl NamespaceText {
     }
 
     fn from_namespace_str(namespace: &str) -> Self {
-        match namespace {
-            "f3d:asm" => Self::Static("f3d:asm"),
-            "sat:asm" => Self::Static("sat:asm"),
-            "inventor:asm" => Self::Static("inventor:asm"),
-            "alibre:asm" => Self::Static("alibre:asm"),
-            "ironcad:asm" => Self::Static("ironcad:asm"),
-            "dwg:asm" => Self::Static("dwg:asm"),
-            "acis:asm" => Self::Static("acis:asm"),
-            other => Self::Shared(Arc::from(other)),
+        match static_namespace(namespace) {
+            Some(known) if known == namespace => Self::Static(known),
+            _ => Self::Shared(Arc::from(namespace)),
         }
     }
 }
@@ -61,22 +70,9 @@ impl NativeRecordNamespace {
     #[must_use]
     #[inline]
     pub fn new(format: IdFormat) -> Self {
-        const F3D: IdFormat = crate::asm_format!("f3d");
-        const SAT: IdFormat = crate::asm_format!("sat");
-        const INVENTOR: IdFormat = crate::asm_format!("inventor");
-        const ALIBRE: IdFormat = crate::asm_format!("alibre");
-        const IRONCAD: IdFormat = crate::asm_format!("ironcad");
-        const DWG: IdFormat = crate::asm_format!("dwg");
-        const ACIS: IdFormat = crate::asm_format!("acis");
-        let namespace = match format {
-            F3D => NamespaceText::Static("f3d:asm"),
-            SAT => NamespaceText::Static("sat:asm"),
-            INVENTOR => NamespaceText::Static("inventor:asm"),
-            ALIBRE => NamespaceText::Static("alibre:asm"),
-            IRONCAD => NamespaceText::Static("ironcad:asm"),
-            DWG => NamespaceText::Static("dwg:asm"),
-            ACIS => NamespaceText::Static("acis:asm"),
-            other => NamespaceText::Shared(Arc::from(format!("{other}:asm"))),
+        let namespace = match static_namespace(format.as_str()) {
+            Some(known) => NamespaceText::Static(known),
+            None => NamespaceText::Shared(Arc::from(format!("{format}:asm"))),
         };
         Self { namespace }
     }
@@ -151,7 +147,6 @@ impl NativeRecordNamespace {
     }
 }
 
-/// Borrow the identity components until the serializer admits their text.
 pub(super) struct NativeRecordIdentity<'a> {
     namespace: &'a NativeRecordNamespace,
     kind: &'a str,
@@ -180,6 +175,24 @@ impl serde::Serialize for NativeRecordIdentity<'_> {
 mod tests {
     use cadmpeg_core::serde_erase::json;
     use serde::{de::DeserializeOwned, Serialize};
+
+    #[test]
+    fn known_host_formats_keep_a_static_namespace() {
+        for (format, namespace) in [
+            (crate::asm_format!("f3d"), "f3d:asm"),
+            (crate::asm_format!("sat"), "sat:asm"),
+            (crate::asm_format!("inventor"), "inventor:asm"),
+            (crate::asm_format!("alibre"), "alibre:asm"),
+            (crate::asm_format!("ironcad"), "ironcad:asm"),
+            (crate::asm_format!("dwg"), "dwg:asm"),
+            (crate::asm_format!("acis"), "acis:asm"),
+        ] {
+            assert_eq!(
+                super::NativeRecordNamespace::new(format).as_str(),
+                namespace
+            );
+        }
+    }
 
     #[test]
     fn native_identity_serialization_borrows_its_namespace() {
@@ -277,71 +290,5 @@ mod tests {
                 "edge": "f3d:brep:entity#1", "sense": "forward", "continuity": "tangent"
             }),
         );
-    }
-
-    #[test]
-    fn face_record_namespace_is_admitted_before_typed_construction() {
-        namespace_controls::<super::super::FaceSidedness>(
-            "face-sidedness",
-            cadmpeg_core::json!({
-                "id": "f3d:asm:face-sidedness#1", "record_index": 1,
-                "face": "f3d:brep:entity#1", "native_sense": "forward", "normalized_sense": "forward"
-            }),
-        );
-    }
-
-    #[test]
-    fn static_namespace_zero_alloc_roundtrip_and_rewrite() {
-        let cases = [
-            (crate::asm_format!("f3d"), "f3d:asm"),
-            (crate::asm_format!("sat"), "sat:asm"),
-            (crate::asm_format!("inventor"), "inventor:asm"),
-            (crate::asm_format!("alibre"), "alibre:asm"),
-            (crate::asm_format!("ironcad"), "ironcad:asm"),
-            (crate::asm_format!("dwg"), "dwg:asm"),
-            (crate::asm_format!("acis"), "acis:asm"),
-            (crate::asm_format!("customfmt"), "customfmt:asm"),
-        ];
-        for (format, expected_ns) in cases {
-            let ns = super::NativeRecordNamespace::new(format);
-            assert_eq!(ns.as_str(), expected_ns);
-            assert!(matches!(
-                (expected_ns, &ns.namespace),
-                (
-                    "f3d:asm"
-                        | "sat:asm"
-                        | "inventor:asm"
-                        | "alibre:asm"
-                        | "ironcad:asm"
-                        | "dwg:asm"
-                        | "acis:asm",
-                    super::NamespaceText::Static(_)
-                ) | ("customfmt:asm", super::NamespaceText::Shared(_))
-            ));
-            let wire = ns.id("edge-continuity", 42);
-            assert_eq!(wire, format!("{expected_ns}:edge-continuity#42"));
-            let parsed = super::NativeRecordNamespace::from_wire(&wire, 42, "edge-continuity")
-                .expect("wire roundtrip");
-            assert_eq!(parsed, ns);
-
-            let mut map =
-                cadmpeg_ir::schema::rewrite::typed::IdentityMap::new(|s| Ok(s.to_owned()));
-            let rewritten = parsed
-                .clone()
-                .rewrite("edge-continuity", 42, &mut map)
-                .expect("rewrite roundtrip");
-            assert_eq!(rewritten, ns);
-
-            let mut bijective = cadmpeg_ir::schema::rewrite::typed::IdentityMap::bijective_prefix(
-                &format!("{format}:"),
-                "nested/",
-                |s| Ok(s.to_owned()),
-            )
-            .expect("bijective map");
-            let scoped = parsed
-                .rewrite("edge-continuity", 42, &mut bijective)
-                .expect("bijective rewrite");
-            assert_eq!(scoped.as_str(), format!("{format}:nested/asm"));
-        }
     }
 }

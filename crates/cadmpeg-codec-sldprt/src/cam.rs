@@ -7,11 +7,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::container::ContainerScan;
 use crate::loss::SldprtLossCode;
 
-/// The classes a member declares that hold a setup frame.
 const SETUP_FRAME_CLASSES: &[&str] = &["MWOpSetupOrigin", "MWOpSetupAxis"];
-/// The classes a member declares that hold post data.
 const POST_CLASSES: &[&str] = &["MWPost"];
-/// The classes a member declares that hold tool data.
 const TOOL_CLASSES: &[&str] = &[
     "MWActiveToolSet",
     "MWToolStation",
@@ -25,7 +22,6 @@ const TOOL_CLASSES: &[&str] = &[
     "MWTlProbeTool",
     "MWTlBarrelc",
 ];
-/// The classes a member declares that hold operations.
 const OPERATION_CLASSES: &[&str] = &[
     "MWFaceMillOp",
     "MWMillRoughOp",
@@ -33,9 +29,7 @@ const OPERATION_CLASSES: &[&str] = &[
     "MWCenterDrillOp",
     "MWDrillOp",
 ];
-/// The classes a member declares that hold toolpaths.
 const TOOLPATH_CLASSES: &[&str] = &["MWToolPath"];
-/// The classes a member declares whose records the decoder reads.
 const READ_CLASSES: &[&str] = &[
     "MWSetup",
     "MWWorkpieceOffset",
@@ -47,7 +41,6 @@ const READ_CLASSES: &[&str] = &[
     "CMillcStruct",
 ];
 
-/// The charge for one CAM member, naming what its payload leaves native.
 fn member_loss(name: &str, declarations: &records::Declarations<'_>) -> Option<LossNote> {
     let unread = match name {
         "ThirdPty/GSSLCAMWorksPDM" => {
@@ -183,15 +176,8 @@ fn transfer_member(
         ir.process
             .machines
             .push(cadmpeg_ir::process::tool::Machine {
-                id: id.clone(),
                 name,
-                job: None,
-                vendor: None,
-                model: None,
-                control: None,
-                linear_axes: None,
-                rotary_axes: None,
-                pockets: Vec::new(),
+                ..cadmpeg_ir::process::tool::Machine::new(id.clone())
             });
         machine = Some(id);
     }
@@ -204,24 +190,24 @@ fn transfer_member(
                 notes.push(SldprtLossCode::CamStockValueUnsupported.note(format!(
                     "CAM stock offsets in metres {offsets:?} exceed the model's length range"
                 )));
-                return Ok(());
+                None
+            } else {
+                Some(Choice {
+                    value: Some(StockRule::Relative(BoxOffsets::new(
+                        [
+                            dimensions[1].clone(),
+                            dimensions[3].clone(),
+                            dimensions[5].clone(),
+                        ],
+                        [
+                            dimensions[0].clone(),
+                            dimensions[2].clone(),
+                            dimensions[4].clone(),
+                        ],
+                    ))),
+                    ..Choice::new()
+                })
             }
-            Some(Choice {
-                value: Some(StockRule::Relative(BoxOffsets {
-                    low: [
-                        dimensions[1].clone(),
-                        dimensions[3].clone(),
-                        dimensions[5].clone(),
-                    ],
-                    high: [
-                        dimensions[0].clone(),
-                        dimensions[2].clone(),
-                        dimensions[4].clone(),
-                    ],
-                    corner: None,
-                })),
-                parameters: std::collections::BTreeSet::new(),
-            })
         }
         None => {
             notes.push(SldprtLossCode::CamStockRecordUnread.note(
@@ -233,26 +219,16 @@ fn transfer_member(
     let has_stock = stock.is_some();
     ctx.charge_entities(1, "admit SLDPRT CAM setup")?;
     ir.process.setups.push(Setup {
-        id: SetupId::mint(format!("sldprt:process:setup#{ordinal}")).map_err(|error| {
-            cadmpeg_core::CodecError::malformed(format_args!("CAM setup identity: {error}"))
-        })?,
-        scope: crate::decode::root_definition_id(),
-        name: None,
-        job: None,
-        axes: None,
-        steps: Vec::new(),
-        workpieces: Vec::new(),
-        fixtures: None,
         stock,
-        wcs: Wcs {
-            orientation: None,
-            origin: None,
-            placement: None,
-        },
-        work_offsets: Vec::new(),
         machine,
         unstated: Some(cadmpeg_ir::topology::Unstated::Members),
-        native_ref: None,
+        ..Setup::new(
+            SetupId::mint(format!("sldprt:process:setup#{ordinal}")).map_err(|error| {
+                cadmpeg_core::CodecError::malformed(format_args!("CAM setup identity: {error}"))
+            })?,
+            crate::assembly::root_definition_id(),
+            Wcs::new(),
+        )
     });
     if has_stock {
         notes.push(SldprtLossCode::CamStockSideOrderAssumed.note(
@@ -341,27 +317,6 @@ mod tests {
     use super::{member_loss, records::Declarations};
     use crate::test_support::carchive::declaration_with;
 
-    #[test]
-    fn exact_cam_members_report_what_they_leave_native() {
-        let version = member_loss("ThirdPty/GSSLCAMWorksPDM", &Declarations::of(&[0; 284]))
-            .expect("version note");
-        assert!(version.message.contains("product version"));
-        assert!(version.message.contains("no CAM record"));
-        let archive = member_loss("ThirdPty/GSSLMachineWorks", &Declarations::of(&[0; 60]))
-            .expect("archive note");
-        assert!(archive.message.contains("no setup record"));
-    }
-
-    #[test]
-    fn a_member_that_states_a_setup_names_its_other_classes() {
-        let mut bytes = declaration_with("MWSetup", 5, &[0; 8]);
-        bytes.extend(declaration_with("MWPost", 5, &[0; 8]));
-        let note = member_loss("ThirdPty/GSSLMachineWorks", &Declarations::of(&bytes))
-            .expect("archive note");
-        assert!(note.message.contains("owner objects and classes"));
-    }
-
-    /// The losses a part whose `GSSLMachineWorks` member is `member` reports.
     fn tool_and_crib_notes(member: &[u8]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         use crate::test_support::container::{make_block, native_envelope_fixture, outer_header};
         use crate::test_support::parasolid::{parasolid_with_body, triangle_body};
@@ -427,62 +382,6 @@ mod tests {
         assert_eq!(notes.len(), expected.len());
         for (note, code) in notes.iter().zip(expected) {
             assert_eq!(note.code, code.note("").code);
-        }
-    }
-
-    #[test]
-    fn native_post_note_names_the_class_and_the_unread_fields() {
-        let mut bytes = declaration_with("MWPost", 5, &[]);
-        bytes.extend(b"private-selector-path");
-        let mut notes = Vec::new();
-        super::notes_for_unread_records(&Declarations::of(&bytes), &mut notes);
-        assert_eq!(notes.len(), 1);
-        assert_eq!(
-            notes[0],
-            super::SldprtLossCode::CamPostNative.note(
-                "CAM declared classes: MWPost; the post-processor path and two label strings stay native because the member states no NC program that carries a post; the record's two selector words are unread",
-            ),
-        );
-    }
-
-    #[test]
-    fn a_declaration_selects_its_class_whatever_schema_it_stores() {
-        for (name, expected) in [
-            (
-                "MWOpSetupOrigin",
-                super::SldprtLossCode::CamSetupFrameNative,
-            ),
-            ("MWPost", super::SldprtLossCode::CamPostNative),
-        ] {
-            for schema in [1_u16, 4, 5, 6, 40, 0x100, 0x1234] {
-                let mut notes = Vec::new();
-                super::notes_for_unread_records(
-                    &Declarations::of(&declaration_with(name, schema, &[])),
-                    &mut notes,
-                );
-                assert_eq!(notes.len(), 1, "{name} schema {schema}");
-                assert_eq!(notes[0].code, expected.note("").code);
-            }
-        }
-    }
-
-    #[test]
-    fn tool_classes_are_reported_by_name_with_the_unread_parameters() {
-        for name in ["MWActiveToolSet", "MWToolStation", "MWTool"] {
-            for schema in [2_u16, 3, 8, 12, 13, 18] {
-                let mut notes = Vec::new();
-                super::notes_for_unread_records(
-                    &Declarations::of(&declaration_with(name, schema, &[])),
-                    &mut notes,
-                );
-                assert_eq!(notes.len(), 1, "{name} schema {schema}");
-                assert_eq!(
-                    notes[0],
-                    super::SldprtLossCode::CamToolsNative.note(format!(
-                        "CAM declared classes: {name}; tool membership, the tool and station numbers, and the cutter class are unread"
-                    )),
-                );
-            }
         }
     }
 
@@ -576,5 +475,34 @@ mod tests {
             })
             .expect("selection loss");
         assert!(selection.message.contains("MWBaseMachine"));
+    }
+
+    #[test]
+    fn setup_with_out_of_range_stock_keeps_setup_and_machine() {
+        use crate::layout::cam_workpiece_offset as layout;
+        let mut offset = [0_u8; layout::OFFSETS + 48];
+        for (slot, value) in offset[layout::OFFSETS..]
+            .chunks_exact_mut(8)
+            .zip([1.0e306_f64; 6])
+        {
+            slot.copy_from_slice(&value.to_le_bytes());
+        }
+        let mut bytes = declaration_with("MWSetup", 5, &[0; 8]);
+        bytes.extend(declaration_with("MWMachine", 5, &[0; 8]));
+        bytes.extend(declaration_with("MWWorkpieceOffset", 1, &offset));
+        let (ir, notes) = transfer_bytes(&bytes);
+        assert_eq!(ir.process.machines.len(), 1);
+        assert_eq!(ir.process.setups.len(), 1);
+        assert!(ir.process.setups[0].stock.is_none());
+        assert_eq!(
+            ir.process.setups[0].machine,
+            Some(ir.process.machines[0].id.clone())
+        );
+        assert!(notes.iter().any(|note| {
+            note.code
+                == super::SldprtLossCode::CamStockValueUnsupported
+                    .note("")
+                    .code
+        }));
     }
 }

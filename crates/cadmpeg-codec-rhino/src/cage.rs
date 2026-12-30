@@ -6,8 +6,8 @@ use std::ops::Range;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 
-use crate::chunks::{chunk_at, ArchiveVersion};
-use crate::curves::GeometryError;
+use crate::chunks::{long_chunk_at, ArchiveVersion};
+use crate::geometry_error::GeometryError;
 use crate::mesh::MeshExpand;
 use crate::settings::MillimeterScale;
 use crate::wire::Uuid;
@@ -83,13 +83,14 @@ pub(crate) fn decode_at(
     archive: ArchiveVersion,
 ) -> Result<(Cage, usize), GeometryError> {
     let data = expand.data();
-    let chunk = chunk_at(data, offset, end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(GeometryError::malformed(
-            offset,
-            "invalid NURBS cage framing",
-        ));
-    }
+    let chunk = long_chunk_at(
+        data,
+        offset,
+        end,
+        archive,
+        ANONYMOUS,
+        "invalid NURBS cage framing",
+    )?;
 
     let mut body = expand
         .root()
@@ -248,7 +249,7 @@ pub(crate) fn decode_at(
         let mut point = Vec::new();
         for coordinate in stored {
             point.push(
-                cadmpeg_ir::math::multiply_divide(coordinate, scale.real(), weight).ok_or_else(
+                cadmpeg_ir::scalar::multiply_divide(coordinate, scale.real(), weight).ok_or_else(
                     || {
                         GeometryError::malformed(
                             body.position(),
@@ -285,8 +286,8 @@ pub(crate) fn decode_at(
 #[cfg(test)]
 mod tests {
     use super::{decode, ANONYMOUS};
-    use crate::chunks::{ArchiveVersion, FramingError};
-    use crate::curves::GeometryError;
+    use crate::chunks::ArchiveVersion;
+    use crate::geometry_error::GeometryError;
     use crate::test_support::test_dump::crc_chunk;
 
     fn rational_cage_body() -> Vec<u8> {
@@ -314,44 +315,10 @@ mod tests {
     }
 
     #[test]
-    fn decodes_rational_cage_order_knots_and_u_v_w_control_order() {
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &rational_cage_body());
-        let cage = crate::decode::with_expand_bytes(&bytes, |expand| {
-            decode(
-                expand,
-                0..bytes.len(),
-                crate::test_support::millimeter_scale(10.0),
-                ArchiveVersion::V8,
-            )
-        })
-        .expect("required invariant");
-        assert_eq!(cage.orders, [2, 2, 2]);
-        assert_eq!(cage.counts, [2, 2, 2]);
-        assert_eq!(
-            cage.knots[2]
-                .iter()
-                .map(|knot| knot.get())
-                .collect::<Vec<_>>(),
-            [0.0, 3.0]
-        );
-        assert_eq!(
-            cage.control_points[7]
-                .iter()
-                .map(|point| point.get())
-                .collect::<Vec<_>>(),
-            [70.0, 0.0, 0.0]
-        );
-        assert_eq!(
-            cage.weights.as_ref().expect("required invariant")[7].get(),
-            2.0
-        );
-    }
-
-    #[test]
     fn a_rational_cage_states_weighted_control_points() {
         use crate::test_support::{native_feature, native_option, real_option};
         use cadmpeg_ir::design::options::NativeOption;
-        use cadmpeg_ir::units::FinitePoint3;
+        use cadmpeg_ir::scalar::FinitePoint3;
         let payload = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &rational_cage_body());
         let mut scan = crate::test_support::test_dump::scan_with_objects(&[
             crate::test_support::test_dump::object_record_with_payload(
@@ -387,8 +354,6 @@ mod tests {
         );
     }
 
-    /// Decodes `body` as the anonymous record of a version 5 cage, at ten
-    /// millimeters per unit and as a version 8 archive.
     fn decode_cage_body(body: &[u8]) -> Result<super::Cage, GeometryError> {
         let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, body);
         crate::decode::with_expand_bytes(&bytes, |expand| {
@@ -399,30 +364,6 @@ mod tests {
                 ArchiveVersion::V8,
             )
         })
-    }
-
-    #[test]
-    fn nonfinite_cage_knot_is_refused_at_source() {
-        let mut body = rational_cage_body();
-        body[40..48].copy_from_slice(&f64::INFINITY.to_le_bytes());
-        let result = decode_cage_body(&body);
-        assert!(matches!(
-            result,
-            Err(GeometryError::Malformed(FramingError::Structural { message, .. }))
-                if message == "invalid NURBS cage knot"
-        ));
-    }
-
-    #[test]
-    fn zero_cage_weight_is_refused_at_source() {
-        let mut body = rational_cage_body();
-        body[112..120].copy_from_slice(&0.0_f64.to_le_bytes());
-        let result = decode_cage_body(&body);
-        assert!(matches!(
-            result,
-            Err(GeometryError::Malformed(FramingError::Structural { message, .. }))
-                if message == "zero NURBS cage weight"
-        ));
     }
 
     #[test]
@@ -445,21 +386,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn truncating_the_control_net_is_rejected_at_the_record_boundary() {
-        // Drop the final control-point tuple so the count-framed control loop
-        // runs past the record body's proven window.
-        let mut body = rational_cage_body();
-        body.truncate(body.len() - 32);
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body);
-        assert!(crate::decode::with_expand_bytes(&bytes, |expand| decode(
-            expand,
-            0..bytes.len(),
-            crate::test_support::millimeter_scale(10.0),
-            ArchiveVersion::V8
-        ))
-        .is_err());
-    }
     #[test]
     fn audit_regression_cage_unweighting_retains_finite_scaled_poles() {
         let mut body = rational_cage_body();

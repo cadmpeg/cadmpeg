@@ -11,11 +11,14 @@ use cadmpeg_ir::transform::Transform;
 use serde::{ser::SerializeStruct, Serialize};
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, warn_direct_checksum, ArchiveVersion, BoundedReader,
-    FramingError,
+    checked_count_bytes, chunk_at, kept, long_chunk_at, open_long_chunk, warn_checksum,
+    ArchiveVersion, BoundedReader, FramingError,
 };
-use crate::container::{OpaqueRecord, Record};
-use crate::objects::{parse_class_wrapper_with_userdata, ClassUserdata, UserdataDescriptor};
+use crate::class_wrapper::{
+    parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataDescriptor,
+    UserdataSource,
+};
+use crate::records::{OpaqueRecord, Record};
 use crate::settings::{bbox, utf16_retained, MillimeterScale};
 use crate::wire::{uuid, Uuid};
 
@@ -35,6 +38,7 @@ const ANONYMOUS: u32 = 0x4000_8000;
 const MODEL_ATTRIBUTES: u32 = 0x4000_8002;
 // resource-cap: MAX_MEMBERS = 2
 const MAX_MEMBERS: usize = 1 << 20;
+const METERS: u32 = 4;
 const UNSET_POSITIVE_VALUE: f64 = 1.234_321_012_343_21e308;
 
 /// Semantic kind of an instance definition.
@@ -51,7 +55,6 @@ pub(crate) enum DefinitionKind {
     Unset,
 }
 
-/// Source unit metadata. The stored scale defines a physical unit only for custom units.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct UnitDetail {
     unit: u32,
@@ -83,6 +86,26 @@ impl UnitDetail {
         })
     }
 
+    fn from_legacy(unit: u32, meters_per_unit: f64) -> Self {
+        let unit = if unit == 11 {
+            if let Ok(custom) = Self::new(unit, meters_per_unit, String::new()) {
+                return custom;
+            }
+            METERS
+        } else {
+            unit
+        };
+        let (unit, scale) = i32::try_from(unit)
+            .ok()
+            .and_then(crate::settings::standard_scale)
+            .map_or((0, 1.0), |scale| (unit, scale / 1000.0));
+        Self {
+            unit,
+            meters_per_unit: UnitScale::OtherBits(scale.to_bits()),
+            custom_name: String::new(),
+        }
+    }
+
     #[cfg(test)]
     fn meters_per_unit_bits(&self) -> u64 {
         match self.meters_per_unit {
@@ -112,51 +135,33 @@ impl Serialize for UnitDetail {
     }
 }
 
-/// Content identity carried by an external file reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContentHash {
-    /// Referenced byte count.
     pub(crate) byte_count: u64,
-    /// Hash acquisition time.
     pub(crate) hash_time: u64,
-    /// Referenced content modification time.
     pub(crate) content_time: u64,
-    /// SHA-1 of the normalized file name.
     pub(crate) name_sha1: [u8; 20],
-    /// SHA-1 of the file content.
     pub(crate) content_sha1: [u8; 20],
 }
 
-/// Structured external file reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileReference {
-    /// Complete serialized range.
     pub(crate) source_range: Range<usize>,
-    /// Stored full path.
     pub(crate) full_path: String,
-    /// Stored relative path.
     pub(crate) relative_path: String,
-    /// Stored content identity.
     pub(crate) content_hash: ContentHash,
-    /// Raw path-status value.
     pub(crate) path_status: u32,
-    /// Optional embedded image/file component identity.
     pub(crate) embedded_file_id: Option<Uuid>,
 }
 
-/// Source of an instance-definition external link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LinkSource {
-    /// No linked path or structured file reference.
     None,
-    /// Legacy full path without a relative-path alternative.
     LegacyFull(NonBlankString),
-    /// Preferred legacy relative path, with an optional full-path alternative.
     LegacyRelative {
         relative_path: NonBlankString,
         full_path: Option<NonBlankString>,
     },
-    /// Structured `ON_FileReference` payload.
     Structured(FileReference),
 }
 
@@ -174,34 +179,20 @@ impl LinkSource {
     }
 }
 
-/// Complete parsed instance-definition table record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct InstanceDefinition {
-    /// Complete table-record range.
     pub(crate) source_range: Range<usize>,
-    /// Definition UUID.
     id: Uuid,
-    /// Ordered source member UUIDs.
     pub(crate) members: Vec<Uuid>,
-    /// Component archive index when present.
     pub(crate) index: Option<i32>,
-    /// Component name.
     pub(crate) name: String,
-    /// Description.
     pub(crate) description: String,
-    /// URL.
     pub(crate) url: String,
-    /// URL tag.
     pub(crate) url_tag: String,
-    /// Semantic definition kind.
     pub(crate) kind: DefinitionKind,
-    /// Definition units.
     pub(crate) units: UnitDetail,
-    /// Nested linked-definition depth.
     pub(crate) linked_depth: i32,
-    /// Linked-component appearance selector.
     pub(crate) linked_appearance: u32,
-    /// Exclusive linked-file source.
     pub(crate) link: LinkSource,
 }
 
@@ -220,35 +211,15 @@ impl InstanceDefinition {
         }
     }
 
-    fn legacy_linked_path(&self) -> &str {
-        match &self.link {
-            LinkSource::LegacyFull(path) => path.as_str(),
-            LinkSource::LegacyRelative {
-                full_path: Some(path),
-                ..
-            } => path.as_str(),
-            _ => "",
-        }
-    }
-
-    fn legacy_relative_linked_path(&self) -> &str {
-        match &self.link {
-            LinkSource::LegacyRelative { relative_path, .. } => relative_path.as_str(),
-            _ => "",
-        }
-    }
-
+    #[cfg(test)]
     fn legacy_relative_path(&self) -> bool {
         matches!(self.link, LinkSource::LegacyRelative { .. })
     }
 }
 
-/// Parsed and validated instance-reference payload.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct InstanceReference {
-    /// Referenced definition UUID.
     definition_id: Uuid,
-    /// Affine transform in source length units.
     transform: Transform,
 }
 
@@ -262,16 +233,11 @@ impl InstanceReference {
     }
 }
 
-/// Result of scanning the instance-definition table.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DefinitionScan {
-    /// Valid definitions in source order.
     definitions: Vec<InstanceDefinition>,
-    /// Definition UUIDs that were duplicated and are therefore ambiguous.
     ambiguous_ids: HashSet<Uuid>,
-    /// Union of member UUIDs from every safely parseable definition prefix.
     member_object_ids: HashSet<Uuid>,
-    /// Recoverable per-record diagnostics.
     diagnostics: Vec<DefinitionDiagnostic>,
 }
 
@@ -293,24 +259,16 @@ impl DefinitionScan {
     }
 }
 
-/// Result of scanning instance-definition records.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DefinitionParse {
-    /// Typed definitions and diagnostics.
     pub(crate) scan: DefinitionScan,
-    /// Complete records whose registered class payload was not admitted.
     pub(crate) opaque_records: Vec<OpaqueRecord>,
 }
 
-/// Recoverable instance-definition parser diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DefinitionDiagnostic {
-    /// Diagnostic with the classification supplied by its producer.
     pub(crate) diagnostic: RhinoDiagnostic,
-    /// Complete table-record range.
     source_range: Range<usize>,
-    /// The definition that did not parse, which its retained opaque record
-    /// keeps, and the cause of its give-up.
     pub(crate) given_up: Option<(Record, cadmpeg_ir::unknown::part::Cause)>,
 }
 
@@ -378,19 +336,17 @@ fn anonymous_versioned<'a>(
     verify_container_crc: bool,
     warnings: &mut Diagnostics,
 ) -> Result<(crate::chunks::Chunk, BoundedReader<'a>, (i32, i32)), FramingError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            format!("{label} is not anonymous"),
-        ));
-    }
+    let (chunk, payload, version) = crate::chunks::open_versioned_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        format!("{label} is not anonymous"),
+    )?;
     if verify_container_crc {
-        crate::chunks::warn_checksum(data, &chunk, label, warnings)?;
+        crate::chunks::warn_checksum(data, &chunk, &[], label, warnings)?;
     }
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let version = (payload.i32()?, payload.i32()?);
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok((chunk, payload, version))
 }
 
@@ -423,21 +379,6 @@ fn unit_detail<'a>(
     let unit = payload.u32()?;
     let meters_per_unit = payload.f64()?;
     let custom_name = utf16_retained(ctx, &mut payload, "Rhino instance unit name")?;
-    let standard_scale = if unit == 0 {
-        Some(1.0)
-    } else {
-        i32::try_from(unit)
-            .ok()
-            .and_then(crate::settings::standard_scale)
-            .map(|scale| scale / 1000.0)
-    };
-    if unit != 11
-        && (!custom_name.is_empty() || standard_scale.is_some_and(|scale| scale != meters_per_unit))
-    {
-        warnings.push_coded(RhinoLossCode::RedundantFieldRepaired, format_args!(
-            "redundant instance unit detail contradicts unit {unit}; meters-per-unit {meters_per_unit} and custom name {custom_name:?} retained"
-        ));
-    }
     payload.skip_remaining()?;
     UnitDetail::new(unit, meters_per_unit, custom_name)
         .map_err(|message| FramingError::structural(payload.position(), message))
@@ -450,14 +391,15 @@ fn model_component(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(Option<i32>, Uuid, String), FramingError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != MODEL_ATTRIBUTES || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            "missing model-component attributes",
-        ));
-    }
-    crate::chunks::warn_checksum(data, &chunk, "model-component attributes", warnings)?;
+    let chunk = long_chunk_at(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        MODEL_ATTRIBUTES,
+        "missing model-component attributes",
+    )?;
+    crate::chunks::warn_checksum(data, &chunk, &[], "model-component attributes", warnings)?;
     let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     let major = payload.i32()?;
     let minor = payload.i32()?;
@@ -519,7 +461,7 @@ fn model_component(
         }
     };
     payload.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok((index, id, name))
 }
 
@@ -540,14 +482,14 @@ pub(crate) fn file_reference<'a>(
     }
     let full_path = utf16_retained(ctx, &mut payload, "Rhino file reference full path")?;
     let relative_path = utf16_retained(ctx, &mut payload, "Rhino file reference relative path")?;
-    let hash = chunk_at(data, payload.position(), payload.end(), archive, false)?;
-    if hash.typecode != ANONYMOUS || hash.short() {
-        return Err(FramingError::structural(
-            payload.position(),
-            "missing content-hash chunk",
-        ));
-    }
-    let mut hash_payload = BoundedReader::new(data, hash.body().start, hash.body().end)?;
+    let (hash, mut hash_payload) = open_long_chunk(
+        data,
+        payload.position(),
+        payload.end(),
+        archive,
+        ANONYMOUS,
+        "missing content-hash chunk",
+    )?;
     let hash_major = hash_payload.i32()?;
     let hash_minor = hash_payload.i32()?;
     if hash_major != 1 || hash_minor < 0 {
@@ -561,14 +503,8 @@ pub(crate) fn file_reference<'a>(
     let content_time = hash_payload.u64()?;
     let mut read_sha1 =
         |payload: &mut BoundedReader<'a>| -> Result<([u8; 20], Range<usize>), FramingError> {
-            let digest = chunk_at(data, payload.position(), payload.end(), archive, false)?;
-            if digest.typecode != ANONYMOUS || digest.short() {
-                return Err(FramingError::structural(
-                    payload.position(),
-                    "missing SHA-1 chunk",
-                ));
-            }
-            crate::chunks::warn_checksum(data, &digest, "SHA-1 hash", warnings)?;
+            let digest = crate::chunks::anonymous_chunk(payload, archive, "missing SHA-1 chunk")?;
+            crate::chunks::warn_checksum(data, &digest, &[], "SHA-1 hash", warnings)?;
             let mut bytes = BoundedReader::new(data, digest.body().start, digest.body().end)?;
             let digest_major = bytes.i32()?;
             let digest_minor = bytes.i32()?;
@@ -580,7 +516,7 @@ pub(crate) fn file_reference<'a>(
             }
             let value = bytes.array()?;
             bytes.skip_remaining()?;
-            payload.skip(digest.next_offset() - payload.position())?;
+            payload.advance_past(&digest)?;
             Ok((value, digest.range()))
         };
     let (name_sha1, name_range) = read_sha1(&mut hash_payload)?;
@@ -593,14 +529,14 @@ pub(crate) fn file_reference<'a>(
         content_sha1,
     };
     hash_payload.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &hash,
         &[name_range, content_range],
         "content hash",
         warnings,
     )?;
-    payload.skip(hash.next_offset() - payload.position())?;
+    payload.advance_past(&hash)?;
     let path_status = payload.u32()?;
     let embedded_file_id = if version.1 >= 1 {
         Some(uuid(&mut payload)?)
@@ -608,7 +544,7 @@ pub(crate) fn file_reference<'a>(
         None
     };
     payload.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &chunk,
         std::slice::from_ref(&hash.range()),
@@ -650,7 +586,7 @@ fn skip_object_array(
             ));
         }
         ranges.push(chunk.range());
-        reader.skip(chunk.next_offset() - reader.position())?;
+        reader.advance_past(&chunk)?;
     }
     Ok(())
 }
@@ -705,11 +641,10 @@ fn reference_settings<'a>(
             }
 
             children.push(parent.range());
-            implementation_payload
-                .skip(parent.next_offset() - implementation_payload.position())?;
+            implementation_payload.advance_past(&parent)?;
         }
         implementation_payload.skip_remaining()?;
-        warn_direct_checksum(
+        warn_checksum(
             data,
             &implementation,
             &children,
@@ -719,7 +654,7 @@ fn reference_settings<'a>(
         implementation_range = Some(implementation.range());
     }
     payload.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &chunk,
         implementation_range.as_slice(),
@@ -740,7 +675,8 @@ fn parse_v5(
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let packed = reader.u8()?;
     let version = (packed >> 4, packed & 0x0f);
-    if version.0 != 1 || version.1 < 6 {
+    let minor = version.1;
+    if version.0 != 1 {
         return Err(FramingError::unsupported(
             reader.position(),
             "unsupported V5 definition version",
@@ -774,22 +710,31 @@ fn parse_v5(
     ) {
         legacy_linked_path.clear();
     }
-    reader.skip(48)?;
-    // The complete unit-detail child replaces these legacy unit fields.
-    reader.skip(12)?;
-    let legacy_relative_path = reader.bool()?;
+    if minor >= 1 {
+        reader.skip(48)?; // linked-file checksum
+    }
+    let legacy_unit = if minor >= 2 { reader.u32()? } else { 0 };
+    let (legacy_scale, legacy_relative_path) = if minor >= 3 {
+        (reader.f64()?, reader.bool()?)
+    } else {
+        (0.0, false)
+    };
     let legacy_relative_linked_path = if legacy_relative_path {
         std::mem::take(&mut legacy_linked_path)
     } else {
         String::new()
     };
-    let units = unit_detail(ctx, data, &mut reader, archive, warnings)?;
-    let linked_depth = reader.i32()?;
-    let mut linked_appearance = reader.u32()?;
+    let units = if minor >= 4 {
+        unit_detail(ctx, data, &mut reader, archive, warnings)?
+    } else {
+        UnitDetail::from_legacy(legacy_unit, legacy_scale)
+    };
+    let linked_depth = if minor >= 5 { reader.i32()? } else { 0 };
+    let mut linked_appearance = if minor >= 6 { reader.u32()? } else { 0 };
     if matches!(kind, DefinitionKind::Linked) && !matches!(linked_appearance, 1 | 2) {
         linked_appearance = if archive.value() < 50 { 1 } else { 2 };
     }
-    let file_reference = if version.1 >= 7 && reader.bool()? {
+    let file_reference = if minor >= 7 && reader.bool()? {
         Some(file_reference(ctx, data, &mut reader, archive, warnings)?)
     } else {
         None
@@ -886,7 +831,7 @@ fn parse_v6(
             linked_children.push(range);
         }
         linked.skip_remaining()?;
-        warn_direct_checksum(
+        warn_checksum(
             data,
             &linked_chunk,
             &linked_children,
@@ -900,7 +845,7 @@ fn parse_v6(
         None
     };
     reader.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &outer_chunk,
         &outer_children,
@@ -924,22 +869,6 @@ fn parse_v6(
     })
 }
 
-fn skip_definition_child(
-    data: &[u8],
-    reader: &mut BoundedReader<'_>,
-    archive: ArchiveVersion,
-    typecode: u32,
-) -> Result<(), FramingError> {
-    let child = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if child.typecode != typecode || child.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            "unexpected definition metadata child",
-        ));
-    }
-    reader.skip(child.next_offset() - reader.position())
-}
-
 fn extract_member_ids(
     data: &[u8],
     range: Range<usize>,
@@ -949,7 +878,7 @@ fn extract_member_ids(
     let mut outer = BoundedReader::new(data, range.start, range.end)?;
     if v5_layout {
         let packed = outer.u8()?;
-        if packed >> 4 != 1 || packed & 0x0f < 6 {
+        if packed >> 4 != 1 {
             return Err(FramingError::unsupported(
                 outer.position(),
                 "unsupported V5 definition version",
@@ -973,10 +902,19 @@ fn extract_member_ids(
         ));
     }
     outer.skip_remaining()?;
-    // Recovery needs the outer field boundaries, independent of metadata admission.
-    skip_definition_child(data, &mut reader, archive, MODEL_ATTRIBUTES)?;
-    reader.skip(4)?; // definition kind
-    skip_definition_child(data, &mut reader, archive, ANONYMOUS)?;
+    crate::chunks::skip_next_chunk(
+        &mut reader,
+        archive,
+        Some(MODEL_ATTRIBUTES),
+        "unexpected definition metadata child",
+    )?;
+    reader.skip(4)?;
+    crate::chunks::skip_next_chunk(
+        &mut reader,
+        archive,
+        Some(ANONYMOUS),
+        "unexpected definition metadata child",
+    )?;
     for _ in 0..3 {
         let count = usize::try_from(reader.u32()?).map_err(|_| FramingError::Overflow {
             offset: reader.position(),
@@ -986,7 +924,7 @@ fn extract_member_ids(
         })?;
         reader.skip(length)?;
     }
-    reader.skip(48)?; // bounding box
+    reader.skip(48)?;
     if reader.bool()? {
         members(&mut reader)
     } else {
@@ -1043,28 +981,24 @@ fn apply_idef_alternative_path(
     }
 
     let mut degraded = false;
-    for item in userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .filter(|item| {
-            item.class_uuid == IDEF_ALTERNATIVE_PATH_USERDATA
-                && item.item_uuid == IDEF_ALTERNATIVE_PATH_USERDATA
-                && (item.application_uuid.is_none()
-                    || item.application_uuid == Some(OPENNURBS5_APPLICATION))
-        })
-    {
-        let (path, relative) = match parse_idef_alternative_path(ctx, data, item, archive, warnings)
-        {
-            Ok(value) => value,
-            Err(error @ FramingError::Resource(_)) => return Err(error),
-            Err(error) => {
-                degraded = true;
-                warnings.push(format_args!(
-                    "instance-definition alternate-path userdata at offset {} was dropped: {error}",
-                    item.range.start
-                ));
-                continue;
-            }
+    for item in userdata_records(
+        userdata,
+        IDEF_ALTERNATIVE_PATH_USERDATA,
+        IDEF_ALTERNATIVE_PATH_USERDATA,
+        UserdataSource::StatedOrNone(OPENNURBS5_APPLICATION),
+    ) {
+        let parsed = parse_idef_alternative_path(ctx, data, item, archive, warnings);
+        let Some((path, relative)) = warnings.optional(
+            parsed,
+            None,
+            format_args!(
+                "instance-definition alternate-path userdata at offset {} was dropped",
+                item.range.start
+            ),
+        )?
+        else {
+            degraded = true;
+            continue;
         };
 
         let Some(path) = NonBlankString::new(path.trim()) else {
@@ -1116,9 +1050,12 @@ fn apply_idef_alternative_path(
     Ok(degraded)
 }
 
-/// Parses all instance-definition records without losing framing after a bad record.
 fn insert_opaque_index(indices: &mut BTreeSet<usize>, index: usize) {
     indices.insert(index);
+}
+
+fn packed_definition(archive: ArchiveVersion, first: u8) -> bool {
+    archive.value() <= 50 || (archive == ArchiveVersion::V6 && first != 0x00)
 }
 
 pub(crate) fn parse_definitions(
@@ -1146,8 +1083,7 @@ pub(crate) fn parse_definitions(
                 .get(class.class_data_range.start)
                 .copied()
                 .unwrap_or_default();
-            let v5_layout =
-                archive == ArchiveVersion::V5 || (archive == ArchiveVersion::V6 && first != 0x00);
+            let v5_layout = packed_definition(archive, first);
             let class_data_range = class.class_data_range.clone();
             let definition = if v5_layout {
                 parse_v5(
@@ -1179,7 +1115,6 @@ pub(crate) fn parse_definitions(
                 )?;
                 Ok((definition, userdata_degraded))
             });
-            // A definition that does not parse still names its members.
             if definition.is_err() {
                 match extract_member_ids(data, class_data_range, archive, v5_layout) {
                     Ok(member_ids) => result.scan.member_object_ids.extend(member_ids),
@@ -1198,62 +1133,59 @@ pub(crate) fn parse_definitions(
                 source_range: record.range.clone(),
                 given_up: None,
             }));
-        match parsed {
-            Ok((definition, userdata_degraded)) => {
-                if userdata_degraded {
-                    insert_opaque_index(&mut opaque_indices, source_order);
-                }
+        let Some((definition, userdata_degraded)) = kept(parsed, |error| {
+            result.scan.diagnostics.push(DefinitionDiagnostic {
+                diagnostic: RhinoDiagnostic {
+                    code: Some(RhinoLossCode::ContainerInstanceDefinitionDegraded),
+                    message: format!("instance definition retained: {error}"),
+                },
+                source_range: record.range.clone(),
+                given_up: Some((record.clone(), error.cause())),
+            });
+            insert_opaque_index(&mut opaque_indices, source_order);
+            Ok(())
+        })?
+        else {
+            continue;
+        };
+        if userdata_degraded {
+            insert_opaque_index(&mut opaque_indices, source_order);
+        }
 
-                result
-                    .scan
-                    .member_object_ids
-                    .extend(definition.members.iter().copied());
-                if let Some(&first) = seen.get(&definition.id) {
-                    insert_opaque_index(&mut opaque_indices, first);
-                    insert_opaque_index(&mut opaque_indices, source_order);
-                    let duplicate_message =
-                        || format!("duplicate instance definition UUID {}", definition.id);
-                    if !result.scan.ambiguous_ids.contains(&definition.id) {
-                        result.scan.ambiguous_ids.insert(definition.id);
+        result
+            .scan
+            .member_object_ids
+            .extend(definition.members.iter().copied());
+        if let Some(&first) = seen.get(&definition.id) {
+            insert_opaque_index(&mut opaque_indices, first);
+            insert_opaque_index(&mut opaque_indices, source_order);
+            let duplicate_message =
+                || format!("duplicate instance definition UUID {}", definition.id);
+            if !result.scan.ambiguous_ids.contains(&definition.id) {
+                result.scan.ambiguous_ids.insert(definition.id);
 
-                        result.scan.diagnostics.push(DefinitionDiagnostic {
-                            diagnostic: RhinoDiagnostic {
-                                code: Some(RhinoLossCode::ContainerInstanceDefinitionDegraded),
-                                message: duplicate_message(),
-                            },
-                            source_range: records[first].range.clone(),
-                            given_up: None,
-                        });
-                    }
-
-                    result.scan.diagnostics.push(DefinitionDiagnostic {
-                        diagnostic: RhinoDiagnostic {
-                            code: Some(RhinoLossCode::ContainerInstanceDefinitionDegraded),
-                            message: duplicate_message(),
-                        },
-                        source_range: record.range.clone(),
-                        given_up: None,
-                    });
-                } else {
-                    seen.insert(definition.id, source_order);
-
-                    result.scan.definitions.push(definition);
-                }
-            }
-            Err(FramingError::Resource(limit)) => {
-                return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
-            }
-            Err(error) => {
                 result.scan.diagnostics.push(DefinitionDiagnostic {
                     diagnostic: RhinoDiagnostic {
                         code: Some(RhinoLossCode::ContainerInstanceDefinitionDegraded),
-                        message: format!("instance definition retained: {error}"),
+                        message: duplicate_message(),
                     },
-                    source_range: record.range.clone(),
-                    given_up: Some((record.clone(), error.cause())),
+                    source_range: records[first].range.clone(),
+                    given_up: None,
                 });
-                insert_opaque_index(&mut opaque_indices, source_order);
             }
+
+            result.scan.diagnostics.push(DefinitionDiagnostic {
+                diagnostic: RhinoDiagnostic {
+                    code: Some(RhinoLossCode::ContainerInstanceDefinitionDegraded),
+                    message: duplicate_message(),
+                },
+                source_range: record.range.clone(),
+                given_up: None,
+            });
+        } else {
+            seen.insert(definition.id, source_order);
+
+            result.scan.definitions.push(definition);
         }
     }
     result
@@ -1275,7 +1207,6 @@ pub(crate) fn parse_definitions(
 // relative to the magnitude of the column it compares.
 const EPS_INVERSE_IDENTITY: f64 = 1.0e-6;
 
-/// Why an instance transform has no usable inverse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InverseRefusal {
     Inverse(cadmpeg_ir::transform::TransformError),
@@ -1293,8 +1224,6 @@ impl std::fmt::Display for InverseRefusal {
     }
 }
 
-/// Admits an instance transform whose inverse composes to identity. The reader
-/// and the writer apply the same test.
 pub(crate) fn check_invertible_affine(transform: Transform) -> Result<(), InverseRefusal> {
     let inverse = transform
         .try_inverse_affine()
@@ -1303,9 +1232,6 @@ pub(crate) fn check_invertible_affine(transform: Transform) -> Result<(), Invers
         .compose(transform)
         .map_err(InverseRefusal::Product)?;
     let source_rows = transform.affine_rows();
-    // The composition is exact, so a column states its inverse only to the
-    // relative precision of its own coefficients: a translation near the
-    // finite limit cancels to the units it cannot represent, not to zero.
     let tolerance: [f64; 4] = std::array::from_fn(|column| {
         EPS_INVERSE_IDENTITY
             * source_rows
@@ -1329,7 +1255,6 @@ pub(crate) fn check_invertible_affine(transform: Transform) -> Result<(), Invers
     Ok(())
 }
 
-/// Parses a packed major-1 instance-reference payload.
 pub(crate) fn parse_reference(
     data: &[u8],
     range: Range<usize>,
@@ -1376,18 +1301,16 @@ pub(crate) fn parse_reference(
     })
 }
 
-/// Converts source-unit translation coefficients to canonical millimeters.
 pub(crate) fn scale_translation(transform: Transform, scale: MillimeterScale) -> Option<Transform> {
     let rows = transform.affine_rows();
-    let translation = cadmpeg_ir::units::FiniteVector3::from_components(
-        crate::wire::scaled_coordinate(rows[0][3], scale).ok()?,
-        crate::wire::scaled_coordinate(rows[1][3], scale).ok()?,
-        crate::wire::scaled_coordinate(rows[2][3], scale).ok()?,
+    let translation = cadmpeg_ir::scalar::FiniteVector3::from_components(
+        crate::settings::scaled_coordinate(rows[0][3], scale).ok()?,
+        crate::settings::scaled_coordinate(rows[1][3], scale).ok()?,
+        crate::settings::scaled_coordinate(rows[2][3], scale).ok()?,
     );
     Some(transform.with_translation(translation))
 }
 
-/// Returns whether a class UUID denotes an instance reference.
 pub(crate) fn is_reference_class(class_uuid: Uuid) -> bool {
     class_uuid == INSTANCE_REFERENCE_UUID
 }

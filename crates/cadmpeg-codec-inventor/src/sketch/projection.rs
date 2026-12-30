@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Projection links from sketch curves to the model edges they follow.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
 use super::member_curve;
 use crate::pmdc::{
-    content_header, state_content_header, u32_list_with_context, Cursor, PmDcContentHeader,
-    PmDcReference, PmDcU32List,
+    content_header, state_content_header, u32_list, PmDcContentHeader, PmDcReference, PmDcU32List,
 };
+use crate::reader::Cursor;
 use crate::record_identity::RecordTypeId;
 
 pub(super) const TYPE: [u8; 16] = [
     0xf3, 0x16, 0xde, 0x64, 0xd1, 0x11, 0xa8, 0xf1, 0x00, 0x08, 0x38, 0xb1, 0xd2, 0xdd, 0xdc, 0x09,
 ];
+pub(crate) const SELECTOR_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d53);
 pub(super) const EDGE_ITEM_TYPE: [u8; 16] = [
     0x82, 0x69, 0x5c, 0x37, 0xd1, 0x11, 0x51, 0x6b, 0x00, 0x08, 0xa1, 0xba, 0x32, 0xa3, 0xdc, 0x09,
 ];
 
-/// The curve-kind code of a projection link tail, by the curve's record type.
 pub(super) fn kind_code(type_id: &RecordTypeId) -> Option<u16> {
     for (bytes, code) in [
         (super::LINE_TYPE, 23u16),
@@ -95,13 +95,12 @@ pub(crate) fn parse_link(
 }
 
 pub(crate) fn parse_edge_item(
-    ctx: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
 ) -> Result<EdgeItemPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
-    let indices = u32_list_with_context(ctx, &mut cursor, 2, "edge item index list")?;
+    let indices = u32_list(&mut cursor, 2, "edge item index list")?;
     let index_value = if indices.values().is_empty() {
         -1
     } else {
@@ -122,7 +121,7 @@ pub(crate) fn parse_selector_source(
     source: View<'_>,
     version: u8,
 ) -> Result<SelectorSourcePayload, CodecError> {
-    let source_index = crate::feature::edge_selection::historical::source(source, version)?;
+    let source_index = crate::pmdc::state_source_index(source, version)?;
     Ok(SelectorSourcePayload {
         save_version_major: version,
         source_index,

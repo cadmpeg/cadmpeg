@@ -424,6 +424,10 @@ class TestGeneratedIds(unittest.TestCase):
             checker.rust_constant_name("iges:5.3-fixed-ascii"),
             "IGES_5_3_FIXED_ASCII",
         )
+        self.assertEqual(
+            checker.rust_constant_name("3dxml:archive"),
+            "ID_3DXML_ARCHIVE",
+        )
 
     def test_generated_module_owns_the_registry_literal(self):
         outputs, failures = self.generate(self.rows())

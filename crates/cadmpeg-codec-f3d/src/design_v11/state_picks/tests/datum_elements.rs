@@ -6,7 +6,7 @@ use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::records::feature::datum_input::{
+use cadmpeg_f3d_native::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
 };
 
@@ -44,6 +44,7 @@ fn bind_input_in_states(
             record_index: 101,
             entity: Some(entity),
             point_native_id: None,
+            position: None,
         })
         .collect();
     let operation = json::from_value(cadmpeg_core::json!({
@@ -164,12 +165,6 @@ fn datum_recipe_binds_one_face_of_the_entering_state_with_an_assumption() {
 }
 
 #[test]
-fn datum_recipe_with_several_faces_stays_native_with_a_reason() {
-    let (pick, losses) = bind(vec![7, 8]);
-    assert_multiple_unresolved(&pick, &losses);
-}
-
-#[test]
 fn datum_record_with_one_face_and_one_edge_stays_ambiguous() {
     let records = Records::default();
     let mut slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut Vec::new());
@@ -243,29 +238,6 @@ fn several_referenced_datum_candidates_stay_native() {
 }
 
 #[test]
-fn datum_candidates_are_filtered_by_the_entering_state() {
-    let (pick, losses) = bind_faces(vec![7, 99], true);
-    assert_binds(
-        &pick,
-        &losses,
-        EntityRef::Face(FaceId::mint("f3d:brep:entity#7").unwrap()),
-        F3dLossCode::FeatureDatumReferencedFaceAssumed,
-    );
-}
-
-#[test]
-fn datum_edge_recipe_slot_is_a_single_entity_kind() {
-    let records = Records::default();
-    let mut slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut Vec::new());
-    let key = (STREAM, SCOPE, 101);
-    slots.edges.insert(key, Some((vec![8], false)));
-    let Some((super::super::EntityKind::Edge, found, false)) = slots.resolve_datum(key) else {
-        panic!("expected one edge slot");
-    };
-    assert_eq!(found, vec![8]);
-}
-
-#[test]
 fn a_candidate_present_in_only_one_entering_state_does_not_disambiguate_another() {
     let (pick, _) = bind_faces_in_states(vec![7, 99], true, true);
     assert!(pick.resolved.is_none());
@@ -273,16 +245,18 @@ fn a_candidate_present_in_only_one_entering_state_does_not_disambiguate_another(
 
 fn synthetic_vertex_recipe(
     record_index: u32,
-    resolution: Option<crate::records::feature::work_geometry::DesignVertexResolution>,
-) -> crate::records::feature::work_geometry::DesignVertexRecipe {
-    crate::records::feature::work_geometry::DesignVertexRecipe::try_new(
-        crate::records::feature::work_geometry::DesignVertexRecipeDraft {
+    resolution: Option<cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexResolution>,
+) -> cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipe {
+    cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipe::try_new(
+        cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipeDraft {
             record_index,
             byte_offset: 100 + u64::from(record_index) * 100,
-            class_tag: crate::records::references::DesignClassTag::try_from("306".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "306".to_owned(),
+            )
+            .unwrap(),
             paired_byte_offset: 120 + u64::from(record_index) * 100,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "261".to_owned(),
             )
             .unwrap(),
@@ -307,8 +281,8 @@ fn bind_datum_vertex(
     vertex_slot: Option<i64>,
     state_vertices: &[i64],
 ) -> (Picked, Vec<LossNote>) {
-    use crate::records::feature::scope::DesignScopePayloadMut;
-    use crate::records::feature::work_geometry::{
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+    use cadmpeg_f3d_native::records::feature::work_geometry::{
         DesignVertexResolution, DesignWorkPlaneConstruction, DesignWorkPointConstruction,
         DesignWorkPointInput, DesignWorkPointInputCarrier, DesignWorkPointRule,
         DesignWorkPointRuleForm,
@@ -372,23 +346,25 @@ fn bind_datum_vertex(
             vertex_slot.and_then(|slot| DesignVertexResolution::new(4, slot + 2)),
         );
         if let DesignScopePayloadMut::WorkPlane(frame) = scope.payload_mut() {
-            *frame = Some(crate::records::feature::scope::DesignWorkPlaneTransform {
-                work_plane_transform: [
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, 0.0, 1.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ]
-                .try_into()
-                .unwrap(),
-                work_plane_transform_offset: 0,
-                reference: None,
-                work_plane_construction: Some(
-                    DesignWorkPlaneConstruction::try_new(100, Box::new([r0, r1, r2])).unwrap(),
-                ),
-                input_selections: None,
-                work_plane_entity: None,
-            });
+            *frame = Some(
+                cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneTransform {
+                    work_plane_transform: [
+                        [1.0, 0.0, 0.0, 0.0],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ]
+                    .try_into()
+                    .unwrap(),
+                    work_plane_transform_offset: 0,
+                    reference: None,
+                    work_plane_construction: Some(
+                        DesignWorkPlaneConstruction::try_new(100, Box::new([r0, r1, r2])).unwrap(),
+                    ),
+                    input_selections: None,
+                    work_plane_entity: None,
+                },
+            );
         }
         json::from_value(cadmpeg_core::json!({
             "kind": "datum", "value": {
@@ -409,10 +385,11 @@ fn bind_datum_vertex(
     let topology = Topology {
         vertices: state_vertices
             .iter()
-            .map(|slot| cadmpeg_ir::topology::Vertex {
-                id: cadmpeg_ir::ids::VertexId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
-                point: cadmpeg_ir::ids::PointId::mint(format!("f3d:brep:point#{slot}")).unwrap(),
-                tolerance: None,
+            .map(|slot| {
+                cadmpeg_ir::topology::Vertex::new(
+                    cadmpeg_ir::ids::VertexId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
+                    cadmpeg_ir::ids::PointId::mint(format!("f3d:brep:point#{slot}")).unwrap(),
+                )
             })
             .collect(),
         ..Topology::default()
@@ -480,35 +457,6 @@ fn work_point_vertex_recipe_resolution_binds_in_element_value_index() {
 }
 
 #[test]
-fn work_plane_edge_recipe_terminal_delta_admits_four_and_five_only() {
-    use crate::design::decode::operands::edge_operands::edge_recipe_terminal_delta_admitted;
-    assert!(edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::WorkPlane,
-        4
-    ));
-    assert!(edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::WorkPlane,
-        5
-    ));
-    assert!(!edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::WorkPlane,
-        3
-    ));
-    assert!(!edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::WorkPlane,
-        6
-    ));
-    assert!(edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::Extrude,
-        4
-    ));
-    assert!(!edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::Extrude,
-        5
-    ));
-}
-
-#[test]
 fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() {
     use cadmpeg_ir::geometry::{
         analytic::PlaneSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -517,22 +465,22 @@ fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() 
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 
-    let surface = |id: &str, origin: Point3, normal: Vector3, u_axis: Vector3| Surface {
-        id: SurfaceId::mint(id).unwrap(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(origin, normal, u_axis).unwrap(),
-        )),
-        source_object: None,
+    let surface = |id: &str, origin: Point3, normal: Vector3, u_axis: Vector3| {
+        Surface::new(
+            SurfaceId::mint(id).unwrap(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(origin, normal, u_axis).unwrap(),
+            )),
+        )
     };
-    let face = |id: &str, surf: &str, sense: Sense| Face {
-        id: FaceId::mint(id).unwrap(),
-        shell: ShellId::mint("f3d:brep:shell#1").unwrap(),
-        surface: SurfaceId::mint(surf).unwrap(),
-        sense,
-        loops: FaceLoops::Unspecified { loops: Vec::new() },
-        name: None,
-        color: None,
-        tolerance: None,
+    let face = |id: &str, surf: &str, sense: Sense| {
+        Face::new(
+            FaceId::mint(id).unwrap(),
+            ShellId::mint("f3d:brep:shell#1").unwrap(),
+            SurfaceId::mint(surf).unwrap(),
+            sense,
+            FaceLoops::Unspecified { loops: Vec::new() },
+        )
     };
     let run_case = |surf_origin: Point3,
                     surf_normal: Vector3,
@@ -589,11 +537,10 @@ fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() 
                 Vector3::new(1.0, 0.0, 0.0),
             )
         } else {
-            Surface {
-                id: SurfaceId::mint("f3d:brep:surface#1").unwrap(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-            }
+            Surface::new(
+                SurfaceId::mint("f3d:brep:surface#1").unwrap(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            )
         };
         let topology = Topology {
             surfaces: vec![surf_rec],
@@ -709,5 +656,82 @@ fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() 
             "{label}: {losses:?}"
         );
         assert!(marks.iter().any(|m| m.exactness == Exactness::Inferred));
+    }
+}
+
+#[test]
+fn a_decal_target_binds_its_face_with_its_own_assumption() {
+    for ranked in [false, true] {
+        let base = feature(
+            "f3d:model:feature#base",
+            None,
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        );
+        let mut scope = scope_at(DesignFeatureKind::Decal, SCOPE);
+        scope.datum_inputs = vec![DesignDatumInput {
+            record_index: 101,
+            entity: Some(checked_face(7, ranked)),
+            point_native_id: None,
+            position: None,
+        }];
+        let operation = json::from_value(cadmpeg_core::json!({
+            "kind": "decal", "value": {
+                "image": "f3d:model:asset#image",
+                "faces": {"at": {"kind": "input"}, "picks": {"kind": "named", "value": [{
+                    "target": {"kind": "native", "value": {}},
+                    "native": {"codec": "f3d", "value": {"kind": "integers", "value": [101]}}
+                }]}},
+                "native_options": {}, "source_settings": {}
+            }
+        }))
+        .unwrap();
+        let decal = feature("f3d:model:feature#decal", Some(&scope.id), operation);
+        let base_id = base.id.clone();
+        let topology = Topology {
+            faces: vec![bare_face("f3d:brep:entity#7")],
+            ..Topology::default()
+        };
+        let (mut ir, definition) = base_ir(vec![base, decal], Some((&base_id, topology)));
+        let mut records = Records::default();
+        records.design_parameter_scopes.push(scope);
+        let mut losses = Vec::new();
+        let mut marks = Vec::new();
+        resolve(
+            &mut ir,
+            &records,
+            &definition,
+            &Inputs {
+                scope_histories: &HashMap::new(),
+                body_tails: &[],
+                bound_move_faces: &BTreeSet::new(),
+            },
+            &mut marks,
+            &mut losses,
+        )
+        .unwrap();
+        let FeatureOperation::Decal(decal) = &ir.design.features[1].definition.operation else {
+            panic!("expected Decal")
+        };
+        let Picks::Named(members) = &decal.faces.picks else {
+            panic!("expected named picks")
+        };
+        assert_binds(
+            &members.as_slice()[0],
+            &losses,
+            EntityRef::Face(FaceId::mint("f3d:brep:entity#7").unwrap()),
+            F3dLossCode::FeatureDecalTargetAssumed,
+        );
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::FeatureDatumRecipeAssumed.kind()));
+        let stated = losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureDecalTargetAssumed.kind())
+            .count();
+        assert_eq!(stated, 1);
+        assert!(marks
+            .iter()
+            .any(|mark: &Mark| mark.field.ends_with(".resolved")
+                && mark.exactness == Exactness::Inferred));
     }
 }

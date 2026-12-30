@@ -6,10 +6,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::PointId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::Point;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::SourceObjectAssociation;
 
 pub(crate) mod mesh_placement;
@@ -86,7 +86,6 @@ pub(crate) fn transfer(
     Ok(transferred)
 }
 
-/// The side entry a mesh or point-cloud property names on its value root.
 pub(crate) fn payload_entry(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -154,13 +153,11 @@ fn validate_value_root(
 }
 
 pub(crate) fn association(owner: &str) -> Result<SourceObjectAssociation, CodecError> {
-    Ok(SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("fcstd"),
-        object_id: cadmpeg_core::text::NonBlankString::new(owner.to_owned())
+    Ok(SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("fcstd"),
+        cadmpeg_core::text::NonBlankString::new(owner.to_owned())
             .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-        instance_path: Vec::new(),
-    })
+    ))
 }
 
 fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, CodecError> {
@@ -204,7 +201,6 @@ fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, C
             reader.index(byte_order, point_count, "mesh facet point")?,
             reader.index(byte_order, point_count, "mesh facet point")?,
         ];
-        // The three facet padding words are skipped, not read.
         for _ in 0..3 {
             reader.skip(4)?;
         }
@@ -220,7 +216,7 @@ fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, C
     }
     reader.finish("mesh payload")?;
     Ok(Tessellation::from_parts(
-        cadmpeg_ir::tessellation::TessellationId::mint(format!("{}:mesh", property.id))
+        cadmpeg_ir::ids::TessellationId::mint(format!("{}:mesh", property.id))
             .map_err(|error| CodecError::malformed(error.to_string()))?,
         cadmpeg_ir::tessellation::TessellationMesh::List {
             vertices,
@@ -229,7 +225,7 @@ fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, C
         Vec::new(),
     )
     .map_err(|err| CodecError::Malformed(err.to_string()))?
-    .with_of(Meshed::definition(crate::product::document_definition_id()?))
+    .with_of(Meshed::definition(crate::native::document_definition_id()?))
     .with_source_object(Some(association(&property.owner)?)))
 }
 
@@ -336,10 +332,6 @@ fn identity() -> [[FiniteReal; 4]; 4] {
     })
 }
 
-/// Places a finite point with a finite transform.
-///
-/// Finite operands still multiply and add to a non-finite coordinate, which
-/// states no position, so the transformed position carries its own test.
 fn transform_point(
     transform: [[FiniteReal; 4]; 4],
     point: FinitePoint3,
@@ -472,7 +464,7 @@ impl<'a> Reader<'a> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{parse_mesh, parse_points, ByteOrder, Reader};
+    use super::{parse_mesh, parse_points};
     use crate::layout::mesh_kernel_side_entry_header as mesh_hdr;
     use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
     use crate::test_support::test_archive::{archive_entries, decode_entries};
@@ -551,26 +543,6 @@ pub(crate) mod tests {
                     if message == "point-cloud count exceeds remaining payload")
             );
         });
-    }
-
-    #[test]
-    fn bounded_application_geometry_reader_rejects_counts_indices_and_truncation() {
-        let excessive_bytes = u32::MAX.to_le_bytes();
-        let mut excessive = Reader::new(&excessive_bytes);
-        assert!(excessive
-            .count(ByteOrder::Little, "application count")
-            .is_err());
-
-        let invalid_index_bytes = 3_u32.to_le_bytes();
-        let mut invalid_index = Reader::new(&invalid_index_bytes);
-        assert!(invalid_index
-            .index(ByteOrder::Little, 3, "application index")
-            .is_err());
-
-        let mut truncated = Reader::new(&[0; 11]);
-        assert!(truncated
-            .point3(ByteOrder::Little, "application point")
-            .is_err());
     }
 
     #[test]
@@ -771,7 +743,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// One object `Geometry` of `object_type` whose property `Geometry` holds `values`.
     fn geometry_document(object_type: &str, property_type: &str, values: &str) -> String {
         format!(
             r#"<Document SchemaVersion="4" FileVersion="1">

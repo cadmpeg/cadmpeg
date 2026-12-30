@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::native_base_feature;
-use crate::records::bodies::DesignBodyBinding;
 use cadmpeg_asm::brep::records::BodyNativeKey;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_ir::ids::BodyId;
 
 const BLOB: &str = "BREP.selected.smbh";
@@ -23,7 +23,7 @@ fn keyed(body: &BodyId, ordinal: u32, key: u64) -> BodyNativeKey {
     BodyNativeKey {
         record_index: ordinal + 1,
         source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-            crate::ids::ID_FORMAT,
+            cadmpeg_f3d_native::ids::ID_FORMAT,
         ),
         body: body.clone(),
         body_ordinal: ordinal,

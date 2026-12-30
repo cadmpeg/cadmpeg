@@ -14,7 +14,7 @@ use crate::design::units::Duration;
 use crate::scalar::{Angle, Length};
 
 /// How the tool enters and leaves each cut.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -38,7 +38,7 @@ pub struct Leads {
 /// A lead: a straight move tangent to an arc in the cutting plane, then a
 /// quarter arc in the vertical plane that lands the tool on the cutting level
 /// along the cut. A radius or length of 0 omits its motion.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -170,7 +170,7 @@ pub enum LeadAlong {
 }
 
 /// How the tool enters each level.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -238,7 +238,7 @@ pub enum PlungeKind {
 }
 
 /// How the tool moves between two passes on one level.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -337,7 +337,7 @@ pub enum RetractPolicy {
 
 /// The cycle values from which a drilling operation generates its cycles,
 /// or the touch rule of a probing operation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -420,7 +420,7 @@ pub enum ProbeAt {
 }
 
 /// How far a drilling cycle goes below the operation's `Bottom` height.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

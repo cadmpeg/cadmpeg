@@ -5,36 +5,30 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::decimal_number;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::tessellation::{ShadedVertex, Strip};
-use cadmpeg_ir::units::FinitePoint2;
 
+use super::{read_f32, read_u32};
 use crate::layout::{
     display_cache_face_header as face_hdr, display_cache_info_header as info_hdr,
     display_cache_level_header as level_hdr, display_cache_mesh_header as mesh_hdr,
 };
+use crate::units::MM_PER_M;
 
-/// Constant word at the start of every face header payload.
 const FACE_HDR_TAG: u32 = 0x46;
-/// Closing byte for mesh, face, level, and info records.
 const RECORD_END: u8 = 0xED;
-/// Vertex format flag carrying positions, normals, UVs, and one flag byte (`45 B`).
 pub(crate) const VERTEX_FORMAT_UV: u8 = 0x52;
-/// Vertex format flag carrying positions, normals, per-vertex `u32`, and one flag byte (`41 B`).
 pub(crate) const VERTEX_FORMAT_COLOR: u8 = 0x92;
 /// Strip-end sentinel written in the position coordinates.
 const STRIP_END_SENTINEL: f64 = f64::MAX;
 /// `f1` flag bit indicating the extra per-vertex `u32` lane in mesh version 3
 /// (and the overstated `mesh_sz` quirk in mesh version 1).
 const FLAG_EXTRA_U32: u8 = 0x02;
-/// Scale converting stored metres to IR millimetres.
-const MM_PER_METRE: f64 = 1000.0;
 
-/// Triangle indices and optional face `style_word` grouped by `face_num`.
 pub(crate) type FaceGroups = BTreeMap<u32, (Vec<u32>, Option<u32>)>;
 
-/// Decoded `L<k>-T1` display-mesh level built in a single pass directly into
-/// IR strip vertices (positions in millimetres).
 pub(crate) struct ParsedLevel {
     pub(crate) strips: Vec<Strip<ShadedVertex<Point3, Vector3>>>,
     pub(crate) uvs: Vec<FinitePoint2>,
@@ -43,12 +37,17 @@ pub(crate) struct ParsedLevel {
     pub(crate) grouped: FaceGroups,
     pub(crate) owner_ids: BTreeSet<u32>,
     pub(crate) all_have_owner_id: bool,
+    /// Whether a face states the style key that it inherits from its body.
+    pub(crate) inherits_body_style: bool,
     pub(crate) overstated_faces: usize,
     pub(crate) color_lane_faces: usize,
     pub(crate) skipped_strips: usize,
+    /// The vertices whose stored normal has no direction.
+    pub(crate) computed_normals: usize,
+    /// The faces that do not read and the first reason.
+    pub(crate) unread: Option<(usize, String)>,
 }
 
-/// Validate an unpacked `Display/Cache<n>/Info` stream strictly to exact EOF.
 pub(crate) fn parse_info(bytes: &[u8]) -> Result<(), String> {
     if bytes.len() < info_hdr::LEN + 1
         || bytes[info_hdr::MAGIC..info_hdr::MAGIC + 2] != info_hdr::MAGIC_VALUE
@@ -70,7 +69,6 @@ pub(crate) fn parse_info(bytes: &[u8]) -> Result<(), String> {
             bytes.len()
         ));
     }
-    // Validate the 6 bounding-box coordinates are readable.
     for index in 0..6 {
         let offset = info_hdr::LEN + index * 8;
         let _coord = read_f64(bytes, offset)?;
@@ -78,28 +76,10 @@ pub(crate) fn parse_info(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Select the finest `L<k>-T1` level name (lowest numeric `k`) from level names.
-pub(crate) fn finest_t1_level<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
-    names
-        .into_iter()
-        .filter_map(|name| {
-            let level = parse_t1_level_number(name)?;
-            Some((level, name))
-        })
-        .min_by_key(|(level, _)| *level)
-        .map(|(_, name)| name)
+pub(crate) fn t1_level_number(name: &str) -> Option<u32> {
+    decimal_number(name.strip_prefix('L')?.strip_suffix("-T1")?)
 }
 
-fn parse_t1_level_number(name: &str) -> Option<u32> {
-    let rest = name.strip_prefix('L')?.strip_suffix("-T1")?;
-    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    rest.parse().ok()
-}
-
-/// Parse an unpacked `L<k>-T1` level stream strictly to exact EOF directly into
-/// IR strip vertices and per-face triangle groups.
 pub(crate) fn parse_level(bytes: &[u8]) -> Result<ParsedLevel, String> {
     if bytes.len() < level_hdr::LEN + 1
         || bytes[level_hdr::MAGIC..level_hdr::MAGIC + 2] != level_hdr::MAGIC_VALUE
@@ -117,24 +97,50 @@ pub(crate) fn parse_level(bytes: &[u8]) -> Result<ParsedLevel, String> {
         grouped: BTreeMap::new(),
         owner_ids: BTreeSet::new(),
         all_have_owner_id: true,
+        inherits_body_style: false,
         overstated_faces: 0,
         color_lane_faces: 0,
         skipped_strips: 0,
+        computed_normals: 0,
+        unread: None,
     };
     while pos < bytes.len() && bytes[pos] != RECORD_END {
-        pos = parse_face(bytes, pos, &mut out, &mut next_tri)?;
+        match parse_face(bytes, pos, &mut out, &mut next_tri) {
+            Ok(next) => pos = next,
+            Err(error) => {
+                out.unread.get_or_insert((0, error)).0 += 1;
+                let Some(next) = stated_face_end(bytes, pos) else {
+                    break;
+                };
+                pos = next;
+            }
+        }
     }
-    if bytes.get(pos) != Some(&RECORD_END) {
-        return Err(format!("missing level closing byte at {pos}"));
+    if out.unread.is_none() && pos + 1 != bytes.len() {
+        out.unread = Some((0, format!("the level does not close at {pos}")));
     }
-    if pos + 1 != bytes.len() {
-        return Err(format!(
-            "trailing bytes after level close ({} vs {})",
-            pos + 1,
-            bytes.len()
-        ));
+    match out.unread {
+        Some((_, error)) if out.strips.is_empty() => Err(error),
+        _ => Ok(out),
     }
-    Ok(out)
+}
+
+/// The offset after the face record at `start`, from its stated sizes, when
+/// both closing bytes and the next record stand there.
+fn stated_face_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let size_at = |at| usize::try_from(View::u32_le_at(bytes, at)?).ok();
+    let mesh = start
+        .checked_add(face_hdr::LEN)?
+        .checked_add(size_at(start.checked_add(face_hdr::HDR_SIZE)?)?)?
+        .checked_sub(1)?;
+    let end = mesh
+        .checked_add(mesh_hdr::VERTEX_COUNT)?
+        .checked_add(size_at(mesh.checked_add(mesh_hdr::MESH_SIZE)?)?)?;
+    let closes = bytes.get(end.checked_sub(1)?..=end)? == [RECORD_END; 2];
+    let next = end.checked_add(1)?;
+    let follows = bytes.get(next..)?;
+    (closes && (follows == [RECORD_END] || follows.starts_with(&face_hdr::MAGIC_VALUE)))
+        .then_some(next)
 }
 
 fn parse_face(
@@ -174,6 +180,7 @@ fn parse_face(
         return Err(format!("unexpected face tag {tag:#x} at {payload_start}"));
     }
     let face_num = read_u32(bytes, payload_start + 4)?;
+    let mut inherits = false;
     let (style_word, owner_id) = match hdr_size {
         57 => (None, None),
         61 => (None, Some(read_u32(bytes, payload_start + 8)?)),
@@ -183,6 +190,7 @@ fn parse_face(
             ((sw != 0).then_some(sw), Some(oid))
         }
         69 => {
+            inherits = read_u32(bytes, payload_start + 8)? != 0;
             let sw = read_u32(bytes, payload_start + 12)?;
             let oid = read_u32(bytes, payload_start + 16)?;
             ((sw != 0).then_some(sw), Some(oid))
@@ -277,6 +285,7 @@ fn parse_face(
         return Err(format!("missing face closing byte at {mesh_end}"));
     }
 
+    out.inherits_body_style |= inherits;
     match owner_id {
         Some(oid) => {
             out.owner_ids.insert(oid);
@@ -328,11 +337,16 @@ fn flush_strip(
         *valid = true;
         return;
     }
-    let taken = std::mem::take(vertices);
-    let Some(built) = Strip::new(taken) else {
+    let Some(mut built) = Strip::new(std::mem::take(vertices)) else {
         strip_uvs.clear();
         return;
     };
+    let Some(computed) = compute_missing_normals(built.vertices_mut()) else {
+        out.skipped_strips += 1;
+        strip_uvs.clear();
+        return;
+    };
+    out.computed_normals += computed;
     let Ok(tri_count) = u32::try_from(built.triangle_count()) else {
         out.skipped_strips += 1;
         strip_uvs.clear();
@@ -364,6 +378,38 @@ fn flush_strip(
         entry.1 = style_word;
     }
     *next_tri = tri_end;
+}
+
+/// Gives each vertex without a stored direction the normal of a triangle of
+/// its strip, a triangle at the vertex first. Returns the count of these
+/// vertices, or `None` when no triangle has a normal.
+fn compute_missing_normals(vertices: &mut [ShadedVertex<Point3, Vector3>]) -> Option<usize> {
+    let missing: Vec<usize> = (0..vertices.len())
+        .filter(|&index| vertices[index].normal.unit().is_none())
+        .collect();
+    let mut first_of_strip = None;
+    for &index in &missing {
+        let normal = |first: usize| {
+            let [a, b, c] = vertices.get(first..first.checked_add(3)?)? else {
+                return None;
+            };
+            let side = if first.is_multiple_of(2) { 1.0 } else { -1.0 };
+            b.position
+                .vector_from(a.position)
+                .cross(c.position.vector_from(a.position))
+                .scale(side)
+                .unit()
+        };
+        let own = (0..=2)
+            .rev()
+            .filter_map(|back| index.checked_sub(back))
+            .find_map(normal);
+        if own.is_none() && first_of_strip.is_none() {
+            first_of_strip = Some((0..vertices.len()).find_map(normal)?);
+        }
+        vertices[index].normal = own.or(first_of_strip)?;
+    }
+    Some(missing.len())
 }
 
 fn read_strips_into(
@@ -402,24 +448,16 @@ fn read_strips_into(
         let ny = f64::from(read_f32(bytes, n_off + 4)?);
         let nz = f64::from(read_f32(bytes, n_off + 8)?);
         let position = Point3 {
-            x: px * MM_PER_METRE,
-            y: py * MM_PER_METRE,
-            z: pz * MM_PER_METRE,
+            x: px * MM_PER_M,
+            y: py * MM_PER_M,
+            z: pz * MM_PER_M,
         };
         let normal = Vector3 {
             x: nx,
             y: ny,
             z: nz,
         };
-        let norm_sq = normal.x * normal.x + normal.y * normal.y + normal.z * normal.z;
-        if !position.x.is_finite()
-            || !position.y.is_finite()
-            || !position.z.is_finite()
-            || !normal.x.is_finite()
-            || !normal.y.is_finite()
-            || !normal.z.is_finite()
-            || norm_sq == 0.0
-        {
+        if !position.is_finite() {
             valid = false;
             continue;
         }
@@ -452,22 +490,19 @@ fn read_strips_into(
     Ok(())
 }
 
-fn read_u32(bytes: &[u8], at: usize) -> Result<u32, String> {
-    View::u32_le_at(bytes, at).ok_or_else(|| format!("truncated u32 at {at}"))
-}
-
-fn read_f32(bytes: &[u8], at: usize) -> Result<f32, String> {
-    Ok(f32::from_bits(read_u32(bytes, at)?))
-}
-
 fn read_f64(bytes: &[u8], at: usize) -> Result<f64, String> {
     View::f64_le_at(bytes, at).ok_or_else(|| format!("truncated f64 at {at}"))
 }
 
 #[cfg(test)]
+mod tests;
+
+#[cfg(test)]
 pub(crate) struct SyntheticFace {
     pub(crate) face_num: u32,
     pub(crate) owner_id: Option<u32>,
+    /// The body style key of a 69-byte header, which needs `style_word`.
+    pub(crate) inherited: Option<u32>,
     pub(crate) style_word: Option<u32>,
     pub(crate) format: u8,
     pub(crate) overstate: bool,
@@ -480,6 +515,7 @@ pub(crate) fn synthetic_level(faces: &[SyntheticFace]) -> Vec<u8> {
         let SyntheticFace {
             face_num,
             owner_id,
+            inherited,
             style_word,
             format,
             overstate,
@@ -487,6 +523,7 @@ pub(crate) fn synthetic_level(faces: &[SyntheticFace]) -> Vec<u8> {
         let mver = u8::from(overstate);
         let f1 = if overstate { FLAG_EXTRA_U32 } else { 0u8 };
         let hdr_size = match (owner_id, style_word) {
+            (Some(_), Some(_)) if inherited.is_some() => 69u32,
             (None, None) => 57u32,
             (Some(_), None) => 61u32,
             (Some(_), Some(_)) => 65u32,
@@ -496,6 +533,9 @@ pub(crate) fn synthetic_level(faces: &[SyntheticFace]) -> Vec<u8> {
         out.extend_from_slice(&hdr_size.to_le_bytes());
         out.extend_from_slice(&FACE_HDR_TAG.to_le_bytes());
         out.extend_from_slice(&face_num.to_le_bytes());
+        if let Some(key) = inherited {
+            out.extend_from_slice(&key.to_le_bytes());
+        }
         if let Some(style) = style_word {
             out.extend_from_slice(&style.to_le_bytes());
         }
@@ -506,7 +546,6 @@ pub(crate) fn synthetic_level(faces: &[SyntheticFace]) -> Vec<u8> {
             out.extend_from_slice(&0.0f64.to_le_bytes());
         }
 
-        // 4 vertices: one triangle + strip-end sentinel
         let n = 4u32;
         let per_v = if format == VERTEX_FORMAT_COLOR {
             41u32
@@ -556,69 +595,4 @@ pub(crate) fn synthetic_level(faces: &[SyntheticFace]) -> Vec<u8> {
     }
     out.push(RECORD_END);
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn selects_finest_t1_level() {
-        assert_eq!(
-            finest_t1_level(["L2-T1", "L0-T0", "L1-T1", "Info"]),
-            Some("L1-T1")
-        );
-        assert_eq!(finest_t1_level(["L10-T1", "L2-T1"]), Some("L2-T1"));
-        assert_eq!(finest_t1_level(["L0-T0", "Info"]), None);
-    }
-
-    #[test]
-    fn parses_info_exact_eof() {
-        let mut bytes = vec![0x05, 0x00, 2, 2];
-        bytes.extend_from_slice(&85u32.to_le_bytes());
-        for v in [0.0f64, 0.0, 0.0, 0.1, 0.2, 0.3, 1.0, 1.0, 12.0, 12.0] {
-            bytes.extend_from_slice(&v.to_le_bytes());
-        }
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.push(RECORD_END);
-        parse_info(&bytes).unwrap();
-    }
-
-    #[test]
-    fn parses_all_header_sizes_and_quirks() {
-        let bytes = synthetic_level(&[
-            SyntheticFace {
-                face_num: 10,
-                owner_id: None,
-                style_word: None,
-                format: VERTEX_FORMAT_UV,
-                overstate: false,
-            },
-            SyntheticFace {
-                face_num: 20,
-                owner_id: Some(1),
-                style_word: None,
-                format: VERTEX_FORMAT_UV,
-                overstate: true,
-            },
-            SyntheticFace {
-                face_num: 30,
-                owner_id: Some(1),
-                style_word: Some(0x8000_0007),
-                format: VERTEX_FORMAT_COLOR,
-                overstate: false,
-            },
-        ]);
-        let level = parse_level(&bytes).unwrap();
-        assert_eq!(level.grouped.len(), 3);
-        assert!(!level.all_have_owner_id);
-        assert_eq!(level.owner_ids.into_iter().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(level.overstated_faces, 1);
-        assert_eq!(level.color_lane_faces, 1);
-        assert_eq!(level.grouped[&30].1, Some(0x8000_0007));
-        assert_eq!(level.strips.len(), 3);
-        assert_eq!(level.strips[0].vertices().len(), 3);
-        assert!(!level.all_have_uv);
-        assert!(level.uvs.is_empty());
-    }
 }

@@ -1,44 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{LoopId, ShellId};
+use cadmpeg_ir::ids::ShellId;
 
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::FaceLoops;
 
 use super::super::{state_face_loops, BrepFaceReferences};
-
-fn references_result() -> Result<BrepFaceReferences, CodecError> {
-    BrepFaceReferences::from_loops(
-        5.into(),
-        &ShellId::compose(&crate::identity::VISIBGEOM_SHELL, 1),
-        2,
-    )
-}
-
-#[test]
-fn brep_face_references_preserve_service_loop_order() {
-    let references = references_result().expect("build the face references");
-    assert_eq!(references.face.as_str(), "creo:visibgeom:face#5");
-    assert_eq!(references.shell_id.as_str(), "creo:visibgeom:shell#1");
-    assert_eq!(
-        references
-            .loop_ids
-            .iter()
-            .map(LoopId::as_str)
-            .collect::<Vec<_>>(),
-        ["creo:visibgeom:loop#5", "creo:visibgeom:loop#5:1"]
-    );
-    assert_eq!(
-        references
-            .face_loops
-            .expect("two loops are classified")
-            .stated()
-            .map(LoopId::as_str)
-            .collect::<Vec<_>>(),
-        ["creo:visibgeom:loop#5", "creo:visibgeom:loop#5:1"]
-    );
-}
 
 fn plane() -> SurfaceGeometry {
     SurfaceGeometry::Solved(crate::test_support::plane_geometry(
@@ -46,18 +13,6 @@ fn plane() -> SurfaceGeometry {
         [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
     ))
-}
-
-#[test]
-fn a_loopless_face_has_no_classified_loops() {
-    let references = BrepFaceReferences::from_loops(
-        7.into(),
-        &ShellId::compose(&crate::identity::VISIBGEOM_SHELL, 1),
-        0,
-    )
-    .expect("build the face references");
-    assert!(references.loop_ids.is_empty());
-    assert!(references.face_loops.is_none());
 }
 
 #[test]

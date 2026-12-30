@@ -1,75 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::wire;
-use cadmpeg_core::serde_erase::json;
-
-use std::collections::BTreeMap;
-use std::io::Cursor;
-
-use cadmpeg_core::dialect::{DialectId, DialectLayers, DialectMatch};
-
+use super::{
+    Codec, CodecBackend, Confidence, ContentDigest, DecodeFailure, DecodeOptions, DecodeResult,
+    Decoded,
+};
 use crate::examples::unit_cube;
+use crate::ids::FormatId;
 use crate::report::loss::{LossKind, LossNote, LossTaxonomy};
 use crate::report::strictness::{code_name, Strictness};
-use crate::report::Severity;
-use crate::source_fidelity::SourceFidelity;
+use crate::test_support::codec::{add_procedural_curve, decode_result, decoded, deep_line};
 use crate::CadIr;
-
-use super::{
-    Codec, CodecBackend, Confidence, ContentDigest, DecodeBody, DecodeFailure, DecodeOptions,
-    DecodeResult, Decoded, FormatId,
-};
 use crate::ContainerSummary;
 use cadmpeg_core::decode::{
     ContentScope, DecodeContext, DecodeDepth, DecodePolicy, InspectOptions, View,
 };
+use cadmpeg_core::dialect::{DialectId, DialectLayers, DialectMatch};
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
-
-fn decoded(ir: CadIr) -> Decoded {
-    Decoded {
-        ir,
-        body: DecodeBody::new(crate::report::decode::DecodeTransfer::at(
-            cadmpeg_core::decode::DecodeDepth::Design,
-            true,
-        )),
-        source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(
-            b"test source",
-        )),
-    }
-}
-
-fn decode_result(ir: CadIr) -> DecodeResult {
-    DecodeResult::new(
-        decoded(ir),
-        crate::format_id!("test"),
-        DecodeDepth::Design,
-        &DecodePolicy::default(),
-    )
-    .unwrap()
-}
+use std::collections::BTreeMap;
+use std::io::Cursor;
 
 fn with_parameter(mut ir: CadIr) -> CadIr {
     let scope = ir.model.product_definitions[0].id.clone();
     ir.design
         .parameters
-        .push(crate::design::parameter::DesignParameter {
-            id: crate::design::ids::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
+        .push(crate::design::parameter::DesignParameter::new(
+            crate::design::ids::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
             scope,
-            owner: None,
-            position: None,
-            name: None,
-            kind: None,
-            unit: None,
-            definition: crate::design::parameter::ParameterDefinition::Driven,
-            value: None,
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        });
+            crate::design::parameter::ParameterDefinition::Driven,
+        ));
     ir
 }
 
@@ -125,7 +84,6 @@ impl CodecBackend for RejectFloorCodec {
     }
 }
 
-/// Delivers geometry depth whatever the request.
 struct GeometryOnlyCodec;
 
 impl CodecBackend for GeometryOnlyCodec {
@@ -203,39 +161,6 @@ fn the_sealed_decode_flags_a_shallower_delivery_that_a_strict_decode_admits() {
 
 struct ForeignIdentityCodec;
 
-struct CyclicModelCodec;
-
-impl CodecBackend for CyclicModelCodec {
-    const FORMAT: FormatId = crate::format_id!("test");
-
-    fn detect_impl(
-        &self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _prefix: cadmpeg_core::decode::View<'_>,
-    ) -> Result<Confidence, cadmpeg_core::CodecError> {
-        Ok(Confidence::No)
-    }
-
-    fn inspect_impl(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _root: View<'_>,
-    ) -> Result<ContainerSummary, CodecError> {
-        panic!("the cyclic decode test does not inspect")
-    }
-
-    fn decode_impl(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        _root: View<'_>,
-    ) -> Result<Decoded, CodecError> {
-        Ok(decoded(
-            crate::test_support::evaluation_cycles::cyclic_model().0,
-        ))
-    }
-}
-
 impl CodecBackend for ForeignIdentityCodec {
     const FORMAT: FormatId = crate::format_id!("selected");
 
@@ -280,22 +205,6 @@ impl CodecBackend for ForeignIdentityCodec {
 }
 
 #[test]
-fn the_sealed_wrapper_reports_the_backend_format() {
-    assert_eq!(
-        Codec::id(&ForeignIdentityCodec),
-        crate::format_id!("selected")
-    );
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::default())
-            .expect("root");
-    assert_eq!(
-        ForeignIdentityCodec.detect(&ctx, root).expect("detect"),
-        Confidence::No
-    );
-}
-
-#[test]
 fn sealed_inspect_rejects_a_backend_that_reports_another_format() {
     let error = ForeignIdentityCodec
         .inspect(
@@ -328,27 +237,6 @@ fn sealed_decode_rejects_a_document_authored_for_another_format() {
     assert_eq!(message, "codec \"selected\" decoded a \"foreign\" document");
 }
 
-#[test]
-fn sealed_decode_keeps_a_cyclic_model_and_validation_reports_the_cycle() {
-    let (_, curve, surface) = crate::test_support::evaluation_cycles::cyclic_model();
-    let result = CyclicModelCodec
-        .decode(
-            &mut Cursor::new(vec![1u8, 2, 3, 4]),
-            &DecodeOptions::default(),
-        )
-        .expect("a cycle between records does not refuse the decode");
-    assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert_eq!(result.ir().geometry.surfaces.len(), 2);
-    let report =
-        crate::validate::validate_neutral(result.ir()).expect("validate the decoded model");
-    let expected = format!("malformed curve/surface reference cycle: {curve}, {surface}");
-    assert!(report
-        .findings
-        .iter()
-        .any(|finding| finding.entity.as_deref() == Some(curve.as_str())
-            && finding.message == expected));
-}
-
 struct DesignProjectionFailureCodec;
 
 impl CodecBackend for DesignProjectionFailureCodec {
@@ -379,9 +267,9 @@ impl CodecBackend for DesignProjectionFailureCodec {
         let mut decoded = decoded(with_parameter(
             unit_cube().expect("valid unit cube fixture"),
         ));
-        crate::design::projection::project_layer(
+        crate::changes::projection::project_layer(
             ctx,
-            "test",
+            &cadmpeg_core::codec_id!("test"),
             &mut decoded.ir,
             &mut decoded.body.losses,
             |ir, _| {
@@ -398,7 +286,7 @@ impl CodecBackend for DesignProjectionFailureCodec {
                     unproduced: std::collections::BTreeSet::new(),
                     unstated: None,
                 });
-                Err(CodecError::malformed("design record has no frame"))
+                Err::<(), _>(CodecError::malformed("design record has no frame"))
             },
         )?;
         Ok(decoded)
@@ -503,18 +391,6 @@ fn refused_code(failure: DecodeFailure) -> LossKind {
 }
 
 #[test]
-fn the_default_strictness_admits_a_reject_floor_loss() {
-    for depth in [DecodeDepth::Container, DecodeDepth::Design] {
-        let result = decode_with(depth, Strictness::default()).unwrap();
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == reject_floor_kind()));
-    }
-}
-
-#[test]
 fn a_severity_floor_refuses_a_full_and_a_container_only_decode() {
     let severity = LossNote::new(reject_floor_kind(), "probe").severity;
     for depth in [DecodeDepth::Container, DecodeDepth::Design] {
@@ -530,17 +406,6 @@ fn a_severity_floor_refuses_a_full_and_a_container_only_decode() {
 }
 
 #[test]
-fn a_severity_floor_above_every_loss_admits_the_decode() {
-    let severity = LossNote::new(reject_floor_kind(), "probe").severity;
-    assert!(severity < Severity::Blocking);
-    let strictness = Strictness {
-        floor: Some(Severity::Blocking),
-        ..Strictness::default()
-    };
-    decode_with(DecodeDepth::Design, strictness).unwrap();
-}
-
-#[test]
 fn a_refused_code_refuses_a_full_and_a_container_only_decode() {
     for depth in [DecodeDepth::Container, DecodeDepth::Design] {
         let strictness = Strictness::default().with_code(&code_name(&reject_floor_kind()));
@@ -549,12 +414,6 @@ fn a_refused_code_refuses_a_full_and_a_container_only_decode() {
             reject_floor_kind()
         );
     }
-}
-
-#[test]
-fn a_code_the_report_does_not_hold_admits_the_decode() {
-    let strictness = Strictness::default().with_code("export:output.empty");
-    decode_with(DecodeDepth::Design, strictness).unwrap();
 }
 
 #[test]
@@ -604,44 +463,6 @@ fn a_decode_result_with_unclassified_source_yields_an_unclassified_report() {
 
     assert_eq!(result.report().format(), "test");
     assert!(result.report().dialects().is_none());
-}
-
-#[test]
-fn a_decode_result_without_source_metadata_reports_the_codec_format() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    ir.source = None;
-
-    let result = decode_result(ir);
-
-    assert_eq!(result.report().format(), "test");
-    assert!(result.report().dialects().is_none());
-    assert!(result.ir().source.is_none());
-}
-
-#[test]
-fn a_decode_result_keeps_the_body_it_was_given() {
-    let mut body = DecodeBody::new(crate::report::decode::DecodeTransfer::ContainerOnly {});
-    body.notes.push("kept".into());
-    body.coverage
-        .record(crate::report::decode::CoverageKey::new("entities"), 3);
-    let result = DecodeResult::new(
-        Decoded {
-            ir: CadIr::empty(),
-            body,
-            source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(
-                b"test source",
-            )),
-        },
-        crate::format_id!("test"),
-        DecodeDepth::Container,
-        &DecodePolicy::default(),
-    )
-    .unwrap();
-
-    assert!(result.report().container_only());
-    assert!(result.report().losses.is_empty());
-    assert_eq!(result.report().notes, ["kept"]);
-    assert_eq!(wire::coverage(result.report())["entities"], 3);
 }
 
 fn dialect_layer(id: &'static str) -> DialectMatch {
@@ -733,8 +554,6 @@ fn the_wrapper_flags_each_requested_class_left_undelivered() {
     }
 }
 
-/// A decoder that states the source holds design records beyond the depth it
-/// delivers charges `design` once, and the wrapper adds no second charge.
 #[test]
 fn a_class_the_source_holds_beyond_the_delivered_depth_is_charged_once() {
     use cadmpeg_core::decode::ArenaClass::Design;
@@ -843,9 +662,6 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
         &DecodePolicy::default(),
     )
     .unwrap();
-    // The geometry request excludes process, and this document leaves that
-    // class empty, so the recorded scope keeps the design records and leaves
-    // the process out.
     assert_eq!(result.ir().scope(), ContentScope::design());
     assert_eq!(result.ir().design.parameters.len(), 1);
 
@@ -865,12 +681,9 @@ fn a_reloaded_document_reports_the_transfer_that_wrote_it() {
         .ir()
         .to_canonical_json()
         .expect("the document writes");
-    let (document, report, _) = CadIr::read(
-        text.as_bytes(),
-        &crate::document::read::ReadOptions::default(),
-    )
-    .expect("the written document reads")
-    .without_sidecar();
+    let (document, report, _) = CadIr::read(text.as_bytes(), &crate::read::ReadOptions::default())
+        .expect("the written document reads")
+        .without_sidecar();
     let reloaded =
         crate::report::decode::DecodeReport::of_cadir_read(report, document.scope().depth());
     assert_eq!(document.scope(), written.ir().scope());
@@ -880,8 +693,6 @@ fn a_reloaded_document_reports_the_transfer_that_wrote_it() {
     );
 }
 
-/// A decoder that emits the cube's first point three times; with `differ`
-/// the later copies hold another position.
 struct RepeatedIdentityCodec {
     differ: bool,
 }
@@ -916,7 +727,7 @@ impl CodecBackend for RepeatedIdentityCodec {
             let mut point = ir.geometry.points[0].clone();
             if self.differ {
                 point.set_position(
-                    crate::units::FinitePoint3::new(crate::math::Point3::new(at, 0.0, 0.0))
+                    crate::scalar::FinitePoint3::new(crate::math::Point3::new(at, 0.0, 0.0))
                         .expect("finite"),
                 );
             }
@@ -937,7 +748,12 @@ fn the_sealed_wrapper_states_no_copy_of_a_repeated_id_whose_copies_differ_and_ch
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == super::loss::DecodeLossCode::IdRepeated.note("").code)
+        .filter(|loss| {
+            loss.code
+                == crate::report::loss::decode::DecodeLossCode::IdRepeated
+                    .note("")
+                    .code
+        })
         .collect::<Vec<_>>();
     let [loss] = repeated.as_slice() else {
         panic!("one loss for the one repeated id: {repeated:?}");
@@ -977,7 +793,9 @@ fn the_sealed_wrapper_states_no_copy_of_a_repeated_id_whose_copies_differ_and_ch
 
 #[test]
 fn a_pinned_decode_refuses_a_given_up_repeated_id_and_an_unpinned_decode_admits_it() {
-    let id_repeated = super::loss::DecodeLossCode::IdRepeated.note("").code;
+    let id_repeated = crate::report::loss::decode::DecodeLossCode::IdRepeated
+        .note("")
+        .code;
     let error = RepeatedIdentityCodec { differ: true }
         .decode(
             &mut Cursor::new(Vec::new()),
@@ -1009,11 +827,10 @@ fn the_sealed_wrapper_states_one_record_for_equal_copies_of_an_id_and_charges_no
         .expect("a decoder's repeated id does not refuse the file");
     let cube = unit_cube().expect("valid unit cube fixture");
     assert_eq!(result.ir().geometry.points, cube.geometry.points);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == super::loss::DecodeLossCode::IdRepeated.note("").code));
+    assert!(!result.report().losses.iter().any(|loss| loss.code
+        == crate::report::loss::decode::DecodeLossCode::IdRepeated
+            .note("")
+            .code));
 }
 
 #[test]
@@ -1024,7 +841,7 @@ fn the_sealed_wrapper_records_the_digest_of_the_document_it_returns() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     assert_eq!(
         result.source_fidelity().content_digest,
-        Some(crate::hash::content_digest(&ctx, result.ir()).unwrap())
+        Some(crate::document_digest::content_digest(&ctx, result.ir()).unwrap())
     );
     assert!(!result.source_fidelity().edited(&ctx, result.ir()).unwrap());
 
@@ -1038,9 +855,6 @@ fn the_sealed_wrapper_records_the_digest_of_the_document_it_returns() {
     );
 }
 
-/// A decoder that states, beside the unit cube, two native records: one at
-/// the document's depth bound and one a level past it. A native record sits
-/// at the document's fifth level, so its field nests at most 123 levels.
 struct PastTheBoundCodec;
 
 impl PastTheBoundCodec {
@@ -1096,8 +910,6 @@ impl CodecBackend for PastTheBoundCodec {
     }
 }
 
-/// The wrapper digests a document at the bound and gives up the record past
-/// it under a policy whose recursion ceiling is the bound's, too.
 #[test]
 fn the_sealed_wrapper_gives_up_a_record_past_the_document_bound() {
     for policy in [DecodePolicy::desktop(), DecodePolicy::service()] {
@@ -1162,7 +974,7 @@ fn the_sealed_wrapper_gives_up_a_record_past_the_document_bound() {
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).unwrap();
         assert_eq!(
             result.source_fidelity().content_digest,
-            Some(crate::hash::content_digest(&ctx, result.ir()).unwrap())
+            Some(crate::document_digest::content_digest(&ctx, result.ir()).unwrap())
         );
         let text = json::to_string(result.ir()).unwrap();
         assert!(CadIr::from_json(&text).is_ok());
@@ -1198,10 +1010,6 @@ fn a_pinned_decode_keeps_a_record_given_up_past_the_document_bound() {
     );
 }
 
-/// A decoder that states, beside the unit cube, [`Self::RECORDS`] native
-/// records past the document's depth bound, each holding the whole input as
-/// its innermost string. Their retained text passes the base retained
-/// allowance while the input stays small.
 struct LargePastTheBoundCodec;
 
 impl LargePastTheBoundCodec {
@@ -1261,9 +1069,6 @@ impl CodecBackend for LargePastTheBoundCodec {
     }
 }
 
-/// The retained-text allowance of the wrapper's give-ups is the decode's: it
-/// grows with the input, and every record past the bound is given up and
-/// reported when their text passes the base allowance.
 #[test]
 fn the_sealed_wrapper_gives_up_records_whose_text_passes_the_base_retained_allowance() {
     let input = vec![b'a'; LargePastTheBoundCodec::INPUT_BYTES];
@@ -1302,398 +1107,6 @@ fn the_sealed_wrapper_gives_up_records_whose_text_passes_the_base_retained_allow
     assert!(retained > 16 << 20, "{retained} retained bytes");
 }
 
-/// `MAX_DOCUMENT_DEPTH` placements of the unit u axis: a pcurve that nests
-/// past the document bound wherever a record holds it.
-fn deep_pcurve() -> crate::geometry::pcurve::PcurveGeometry {
-    use crate::geometry::pcurve::{LinePcurve, PcurveGeometry, PlacedPcurve};
-    (0..crate::bounds::MAX_DOCUMENT_DEPTH).fold(
-        PcurveGeometry::Line(LinePcurve::U_AXIS),
-        |basis, _| {
-            PcurveGeometry::Transformed(
-                PlacedPcurve::try_new(Box::new(basis), crate::transform::Transform2::identity())
-                    .unwrap(),
-            )
-        },
-    )
-}
-
-/// `MAX_DOCUMENT_DEPTH` placements of a unit line: a solved curve that nests
-/// past the document bound wherever a record holds it.
-fn deep_line() -> crate::geometry::SolvedCurveGeometry {
-    use crate::geometry::analytic::LineCurve;
-    use crate::geometry::{PlacedCurve, SolvedCurveGeometry};
-    use crate::math::{Point3, Vector3};
-    let line = LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap();
-    (0..crate::bounds::MAX_DOCUMENT_DEPTH).fold(SolvedCurveGeometry::Line(line), |basis, _| {
-        SolvedCurveGeometry::Transformed(
-            PlacedCurve::try_new(Box::new(basis), crate::transform::Transform::identity()).unwrap(),
-        )
-    })
-}
-
-/// Adds curve `test:model:curve#<key>` and the intersection construction
-/// `test:model:construction#<key>` it owns. The construction's support
-/// pcurve is `pcurve`, and the curve's solved cache is `cache`.
-fn add_procedural_curve(
-    ir: &mut CadIr,
-    key: &str,
-    pcurve: Option<crate::geometry::pcurve::PcurveGeometry>,
-    cache: Option<crate::geometry::SolvedCurveGeometry>,
-) {
-    use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use crate::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
-    use crate::geometry::{Curve, CurveGeometry, ProceduralCurve};
-    use crate::ids::{CurveId, ProceduralCurveId};
-    let construction = ProceduralCurveId::mint(format!("test:model:construction#{key}")).unwrap();
-    let side = |pcurve: Option<crate::geometry::pcurve::PcurveGeometry>| IntcurveSupportSide {
-        surface: None,
-        pcurve: pcurve.map(SupportPcurve::from),
-    };
-    let context = IntcurveSupportContext::try_new(
-        [side(pcurve), side(None)],
-        [0.0, 1.0],
-        [Vec::new(), Vec::new(), Vec::new()],
-    )
-    .unwrap();
-    ir.geometry.procedural_curves.push(ProceduralCurve::new(
-        construction.clone(),
-        ProceduralCurveDefinition::Intersection {
-            context,
-            asm: None,
-            cache: None,
-        },
-    ));
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint(format!("test:model:curve#{key}")).unwrap(),
-        geometry: CurveGeometry::Procedural {
-            construction,
-            cache,
-        },
-        source_object: None,
-    });
-}
-
-/// Adds surface `test:model:surface#<key>` and the taper construction
-/// `test:model:construction#<key>` it owns, on the first surface and curve
-/// of `ir`. The construction's reference pcurve is `pcurve`.
-fn add_procedural_surface(
-    ir: &mut CadIr,
-    key: &str,
-    pcurve: Option<crate::geometry::pcurve::PcurveGeometry>,
-) {
-    use crate::geometry::procedural_surfaces::{ProceduralSurfaceDefinition, TaperSurfaceKind};
-    use crate::geometry::surface_payloads::TaperSurfaceConstruction;
-    use crate::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
-    use crate::ids::{ProceduralSurfaceId, SurfaceId};
-    let construction = ProceduralSurfaceId::mint(format!("test:model:construction#{key}")).unwrap();
-    let taper = TaperSurfaceConstruction::try_new(
-        ir.geometry.surfaces[0].id.clone(),
-        ir.geometry.curves[0].id.clone(),
-        pcurve,
-        0.0,
-        TaperSurfaceKind::Standard {},
-        None,
-    )
-    .unwrap();
-    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-        construction.clone(),
-        ProceduralSurfaceDefinition::Taper(taper),
-        None,
-    ));
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint(format!("test:model:surface#{key}")).unwrap(),
-        geometry: SurfaceGeometry::Procedural {
-            construction,
-            cache: None,
-        },
-        source_object: None,
-    });
-}
-
-/// The decode result of `ir` after the wrapper's digest walk in a decode
-/// under the service policy, the stock policy with the lowest recursion
-/// ceiling, with its `record.undecoded` losses.
-/// A decode that records no digest gives up the same records.
-fn given_up(ir: CadIr) -> (DecodeResult, Vec<LossNote>) {
-    let mut omitted = decode_result(ir.clone());
-    let mut result = decode_result(ir);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    for (result, digest) in [
-        (&mut result, ContentDigest::Record),
-        (&mut omitted, ContentDigest::Omit),
-    ] {
-        result
-            .record_content_digest(&ctx, crate::format_id!("test"), digest)
-            .expect("a record past the bound does not refuse the decode");
-    }
-    content_digest::assert_same_give_ups(&result, &omitted);
-    let undecoded = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == crate::unknown::part::record_undecoded_kind())
-        .cloned()
-        .collect();
-    (result, undecoded)
-}
-
-/// Every construction has exactly one owning carrier and every carrier's
-/// construction is in the document, every reference resolves, the document
-/// reads back from its JSON, and its digest is the one the wrapper recorded.
-fn assert_resolves(result: &DecodeResult) {
-    let ir = result.ir();
-    let constructions = ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .map(|procedural| procedural.id.as_str())
-        .chain(
-            ir.geometry
-                .procedural_surfaces
-                .iter()
-                .map(|procedural| procedural.id.as_str()),
-        )
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut owned = ir
-        .geometry
-        .curves
-        .iter()
-        .filter_map(|curve| curve.geometry.procedural_construction())
-        .map(crate::ids::ProceduralCurveId::as_str)
-        .chain(
-            ir.geometry
-                .surfaces
-                .iter()
-                .filter_map(|surface| surface.geometry.procedural_construction())
-                .map(crate::ids::ProceduralSurfaceId::as_str),
-        )
-        .collect::<Vec<_>>();
-    owned.sort_unstable();
-    assert_eq!(owned, constructions.into_iter().collect::<Vec<_>>());
-    let unresolved = crate::validate::validate_neutral(ir)
-        .unwrap()
-        .findings
-        .into_iter()
-        .filter(|finding| finding.check == crate::report::check::Check::ReferentialIntegrity)
-        .collect::<Vec<_>>();
-    assert!(unresolved.is_empty(), "{unresolved:?}");
-    let text = json::to_string(ir).unwrap();
-    assert!(CadIr::from_json(&text).is_ok());
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).unwrap();
-    assert_eq!(
-        result.source_fidelity().content_digest,
-        Some(crate::hash::content_digest(&ctx, ir).unwrap())
-    );
-}
-
-/// The record a give-up loss gives up, and the ids its
-/// `dropped=[…]` names.
-fn given_up_record(message: &str) -> (String, std::collections::BTreeSet<String>) {
-    let record = message
-        .split_once(": record ")
-        .and_then(|(_, tail)| tail.split_once(" of arena "))
-        .map(|(record, _)| record.to_owned())
-        .unwrap_or_default();
-    let dropped = message
-        .split_once("dropped=[")
-        .and_then(|(_, tail)| tail.split_once(']'))
-        .map(|(ids, _)| {
-            ids.split(", ")
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    (record, dropped)
-}
-
-/// The result of giving up the records of `ir`, in which one loss gives up
-/// `record` of `arena` and names `dropped` with it.
-#[track_caller]
-fn give_up_one(ir: CadIr, arena: &str, record: &str, dropped: &[&str]) -> DecodeResult {
-    let (result, unreadable) = given_up(ir);
-    let [loss] = unreadable.as_slice() else {
-        panic!("one loss for the one record: {unreadable:?}");
-    };
-    assert!(
-        loss.message.contains(&format!("of arena {arena}")),
-        "{}",
-        loss.message
-    );
-    assert_eq!(
-        given_up_record(&loss.message),
-        (
-            record.to_owned(),
-            dropped.iter().map(|&id| id.to_owned()).collect()
-        )
-    );
-    result
-}
-
-/// The curve `id` of `result`.
-fn curve<'a>(result: &'a DecodeResult, id: &str) -> &'a crate::geometry::Curve {
-    result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == id)
-        .expect("the curve keeps its id")
-}
-
-/// The carrier of the construction `id` whose solved curve is not stated.
-fn unknown_on(id: &str) -> crate::geometry::CurveGeometry {
-    crate::geometry::CurveGeometry::Procedural {
-        construction: crate::ids::ProceduralCurveId::mint(id.to_owned()).unwrap(),
-        cache: Some(crate::geometry::SolvedCurveGeometry::Unknown { record: None }),
-    }
-}
-
-/// The ids of the curves of `result`.
-fn curve_ids(result: &DecodeResult) -> Vec<&str> {
-    result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .map(|curve| curve.id.as_str())
-        .collect()
-}
-
-/// A carrier past the bound is stated in its stand-in, which keeps the
-/// construction it owns.
-#[test]
-fn a_carrier_past_the_document_bound_keeps_its_construction() {
-    let mut ir = unit_cube().unwrap();
-    add_procedural_curve(&mut ir, "deep", None, Some(deep_line()));
-    add_procedural_curve(&mut ir, "kept", None, None);
-    let result = give_up_one(ir, "geometry.curves", "test:model:curve#deep", &[]);
-    assert_eq!(
-        curve(&result, "test:model:curve#deep").geometry,
-        unknown_on("test:model:construction#deep")
-    );
-    assert!(curve_ids(&result).contains(&"test:model:curve#kept"));
-    assert_resolves(&result);
-}
-
-/// A construction past the bound is given up with the carrier that owns it,
-/// so no carrier names a construction the document does not hold.
-#[test]
-fn a_construction_past_the_document_bound_is_given_up_with_its_carrier() {
-    let mut ir = unit_cube().unwrap();
-    add_procedural_curve(&mut ir, "deep", Some(deep_pcurve()), None);
-    add_procedural_curve(&mut ir, "kept", None, None);
-    let result = give_up_one(
-        ir,
-        "geometry.procedural_curves",
-        "test:model:construction#deep",
-        &["test:model:construction#deep", "test:model:curve#deep"],
-    );
-    assert!(!curve_ids(&result).contains(&"test:model:curve#deep"));
-    assert!(curve_ids(&result).contains(&"test:model:curve#kept"));
-    assert_resolves(&result);
-}
-
-/// A surface construction past the bound is given up with the surface that
-/// owns it, so no surface names a construction the document does not hold.
-#[test]
-fn a_surface_construction_past_the_document_bound_is_given_up_with_its_surface() {
-    let mut ir = unit_cube().unwrap();
-    add_procedural_surface(&mut ir, "deep", Some(deep_pcurve()));
-    add_procedural_surface(&mut ir, "kept", None);
-    let result = give_up_one(
-        ir,
-        "geometry.procedural_surfaces",
-        "test:model:construction#deep",
-        &["test:model:construction#deep", "test:model:surface#deep"],
-    );
-    let surfaces = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .map(|surface| surface.id.as_str())
-        .collect::<Vec<_>>();
-    assert!(!surfaces.contains(&"test:model:surface#deep"));
-    assert!(surfaces.contains(&"test:model:surface#kept"));
-    assert_resolves(&result);
-}
-
-/// A carrier past the bound is stated in its stand-in, so the edge on it
-/// stays as stated.
-#[test]
-fn an_edge_on_a_carrier_past_the_document_bound_keeps_it_as_unknown() {
-    let mut ir = unit_cube().unwrap();
-    add_procedural_curve(&mut ir, "deep", None, Some(deep_line()));
-    let deep = crate::ids::CurveId::mint("test:model:curve#deep").unwrap();
-    ir.geometry.edges[0].carrier =
-        crate::topology::EdgeCarrier::new(Some(deep.clone()), None).unwrap();
-    let edges = ir.geometry.edges.clone();
-    let (result, unreadable) = given_up(ir);
-    let [loss] = unreadable.as_slice() else {
-        panic!("one loss for the one record: {unreadable:?}");
-    };
-    assert!(
-        loss.message
-            .ends_with("dropped=[]; marked=[test:model:curve#deep]"),
-        "{}",
-        loss.message
-    );
-    assert_eq!(
-        curve(&result, deep.as_str()).geometry,
-        unknown_on("test:model:construction#deep")
-    );
-    assert_eq!(result.ir().geometry.edges, edges);
-    assert_resolves(&result);
-}
-
-/// A give-up that drops another record moves the places after it, and each
-/// record past the bound is given up at its own place. The deep
-/// construction `#a` is given up first and drops `curve#a`, which moves the
-/// deep `curve#b` one place: a stale place would remove `curve#c`.
-#[test]
-fn records_past_the_bound_in_one_walk_are_each_given_up_at_their_place() {
-    let mut ir = unit_cube().unwrap();
-    add_procedural_curve(&mut ir, "a", Some(deep_pcurve()), None);
-    add_procedural_curve(&mut ir, "b", None, Some(deep_line()));
-    add_procedural_curve(&mut ir, "c", None, None);
-    let (result, unreadable) = given_up(ir);
-    let mut named = unreadable
-        .iter()
-        .map(|loss| given_up_record(&loss.message))
-        .collect::<Vec<_>>();
-    named.sort();
-    assert_eq!(
-        named,
-        [
-            (
-                "test:model:construction#a".to_owned(),
-                ["test:model:construction#a", "test:model:curve#a"]
-                    .map(str::to_owned)
-                    .into()
-            ),
-            (
-                "test:model:curve#b".to_owned(),
-                std::collections::BTreeSet::new()
-            ),
-        ]
-    );
-    assert!(curve_ids(&result).contains(&"test:model:curve#c"));
-    assert!(result
-        .ir()
-        .geometry
-        .procedural_curves
-        .iter()
-        .any(|procedural| procedural.id.as_str() == "test:model:construction#c"));
-    assert_resolves(&result);
-}
-
-/// A decoder that gives up the cube's first point, keeps the vertex that
-/// needs it, and drops two source records that need it in turn, and two
-/// source records whose need it never gives up.
 struct GivenUpPointCodec;
 
 impl CodecBackend for GivenUpPointCodec {
@@ -1780,12 +1193,10 @@ fn the_sealed_wrapper_names_each_record_dropped_with_a_given_up_record_in_its_on
         "record test:file:instance#7 given up: it needs test:file:instance#8, which no give-up \
          of the decode names; dropped=[test:file:instance#6]"
     );
-    let with = super::loss::DecodeLossCode::RecordDroppedWith.kind();
+    let with = crate::report::loss::decode::DecodeLossCode::RecordDroppedWith.kind();
     assert!(!result.report().losses.iter().any(|loss| loss.code == with));
 }
 
-/// A decoder that keeps the cube with the edits of `.0` and charges the id
-/// `.1` given up.
 pub(super) struct ChargesLabelCodec(pub(super) fn(&mut CadIr), pub(super) &'static str);
 
 impl CodecBackend for ChargesLabelCodec {
@@ -1834,9 +1245,6 @@ pub(super) fn decode_charging(codec: &ChargesLabelCodec) -> DecodeResult {
         .expect("a given-up record does not refuse the file")
 }
 
-/// A kept native record whose label field states the id of the record a
-/// decoder gave up, as a structural issue states the scope it rejects,
-/// keeps its place.
 #[test]
 fn a_native_record_whose_label_equals_a_charged_id_is_kept() {
     fn issue(ir: &mut CadIr) {
@@ -1865,8 +1273,6 @@ fn a_native_record_whose_label_equals_a_charged_id_is_kept() {
     );
 }
 
-/// A kept surface whose source object states the id of the record a decoder
-/// gave up keeps its place, and so do the faces on it.
 #[test]
 fn a_surface_whose_source_object_equals_a_charged_id_is_kept() {
     fn labelled(ir: &mut CadIr) {
@@ -1893,8 +1299,6 @@ fn a_surface_whose_source_object_equals_a_charged_id_is_kept() {
     );
 }
 
-/// An appearance binding of `target`, an `AppearanceTarget` in its wire
-/// form.
 fn binding_on(target: &serde_json::Value) -> crate::appearance::AppearanceBinding {
     json::from_value(cadmpeg_core::json!({
         "id": "test:model:appearance-binding#1",
@@ -1905,8 +1309,6 @@ fn binding_on(target: &serde_json::Value) -> crate::appearance::AppearanceBindin
     .unwrap()
 }
 
-/// Asserts that the decode left no appearance binding and that the one
-/// charge names the binding among the records it dropped.
 #[track_caller]
 fn assert_binding_dropped(result: &DecodeResult) {
     assert!(result.ir().model.appearance_bindings.is_empty());

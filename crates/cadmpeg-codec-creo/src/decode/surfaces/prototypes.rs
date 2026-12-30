@@ -1,35 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface prototype parameters and first-instance prototype surfaces.
 
+use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::normalize;
 use std::collections::BTreeMap;
+use std::ops::Range;
+
+use crate::uniqueness::UniqueById;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::legacy_geometry::LegacySurfaceNamespace;
 use crate::surface::cylinder_frame_readers::CylinderRotationFrame;
-use crate::surface::SurfaceParameterRecord;
+use crate::surface::revolution::complete_rows;
+use crate::surface::{SurfaceParameterRecord, SurfacePrototypeRecord};
 
-use super::super::native::annotate;
 use super::super::sweep::nurbs::interpolation_spline_surface;
-use crate::vecmath::{dot, local_system_lanes};
+use crate::vecmath::{cross, dot, local_system_lanes};
 
 const EPS_PROTOTYPE_AGREEMENT: f64 = 1.0e-10;
-
-fn push_prototype_loss(
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    code: crate::loss::CreoLossCode,
-    message: impl std::fmt::Display,
-) {
-    let message = format!("{message}");
-    losses.push(code.note(message));
-}
 
 pub(in super::super) fn prototype_scalar(
     record: &crate::surface::SurfacePrototypeRecord,
@@ -47,39 +42,27 @@ fn prototype_vector_array(
     record: &crate::surface::SurfacePrototypeRecord,
     name: &str,
 ) -> Option<Vec<[f64; 3]>> {
-    let field = record.field(name)?;
-    let crate::surface::SurfaceNamedValue::ScalarArray(array) = &field.value else {
+    let crate::surface::SurfaceNamedValue::ScalarArray(array) = &record.field(name)?.value else {
         return None;
     };
-    if array.count() != 3 {
-        return None;
-    }
-    let mut triples = Vec::new();
-    for coordinates in array.values().chunks_exact(3) {
-        let [Some(x), Some(y), Some(z)] = coordinates else {
-            return None;
-        };
-        triples.push([*x, *y, *z]);
-    }
-    Some(triples)
+    (array.count() == 3).then_some(())?;
+    array
+        .values()
+        .chunks_exact(3)
+        .map(|vector| Some([vector[0]?, vector[1]?, vector[2]?]))
+        .collect()
 }
 
 fn prototype_parameter_array(
     record: &crate::surface::SurfacePrototypeRecord,
     name: &str,
 ) -> Option<Vec<f64>> {
-    let field = record.field(name)?;
-    let crate::surface::SurfaceNamedValue::CountedScalarArray(array) = &field.value else {
-        return None;
-    };
-    let mut parameters = Vec::new();
-    for value in array.values() {
-        let Some(value) = value else {
-            return None;
-        };
-        parameters.push(*value);
+    match &record.field(name)?.value {
+        crate::surface::SurfaceNamedValue::CountedScalarArray(array) => {
+            array.values().iter().copied().collect()
+        }
+        _ => None,
     }
-    Some(parameters)
 }
 
 fn prototype_spline_nurbs(
@@ -135,17 +118,7 @@ pub(in super::super) type PrototypeLocalFrame = ([f64; 3], [f64; 3], [f64; 3]);
 fn prototype_local_frame(
     record: &crate::surface::SurfacePrototypeRecord,
 ) -> Option<PrototypeLocalFrame> {
-    let crate::surface::SurfaceNamedValue::ScalarArray(array) = &record.field("local_sys")?.value
-    else {
-        return None;
-    };
-    (array.dimensions() == 4 && array.count() == 3).then_some(())?;
-    let values: &[Option<f64>; 12] = array.values().try_into().ok()?;
-    let mut slots = [0.0; 12];
-    for (slot, value) in slots.iter_mut().zip(values) {
-        *slot = (*value)?;
-    }
-    slots.iter().all(|value| value.is_finite()).then_some(())?;
+    let slots = record.field("local_sys")?.value.local_system_slots()?;
     let [first, middle, third, origin] = local_system_lanes(slots);
     let first_norm = dot(first, first).sqrt();
     let reference = normalize(first)?;
@@ -171,9 +144,7 @@ fn prototype_local_frame(
             });
     let second = second_candidates.next()?;
     second_candidates.next().is_none().then_some(())?;
-    let axis = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(reference).cross(cadmpeg_ir::math::Vector3::from(second)),
-    ))?;
+    let axis = normalize(cross(reference, second))?;
     Some((origin, axis, reference))
 }
 
@@ -189,7 +160,7 @@ fn prototype_analytic_local_frame(
     };
     let Some(body) = field
         .body
-        .strip_prefix(&[crate::psb::token::SCALAR_BODY, 4, 3])
+        .strip_prefix(&crate::psb::token::LOCAL_SYSTEM_PREFIX)
     else {
         return Ok(generic);
     };
@@ -211,6 +182,39 @@ fn prototype_analytic_local_frame(
             let reference = [slots[0], slots[3], slots[6]];
             let axis = [slots[2], slots[5], slots[8]];
             return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
+        }
+        if matches!(
+            record.family,
+            crate::surface::SurfacePrototypeFamily::Torus(_)
+        ) {
+            if let Some((values, end)) =
+                crate::scalar::decode_positional_torus_local_system_prefix(body, &cache)
+            {
+                if (end == body.len() || body.get(end..) == Some(&[0xe1]))
+                    && crate::scalar::rotation_plane_axes(values.as_raw()).is_some()
+                {
+                    let slots = values.get();
+                    let reference = [slots[0], slots[3], slots[6]];
+                    let axis = [slots[2], slots[5], slots[8]];
+                    return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
+                }
+            }
+        }
+    }
+    if matches!(
+        record.family,
+        crate::surface::SurfacePrototypeFamily::Plane
+            | crate::surface::SurfacePrototypeFamily::Cylinder
+            | crate::surface::SurfacePrototypeFamily::Torus(_)
+    ) {
+        if let Some((values, end)) = crate::scalar::decode_grouped_frame_local_system_prefix(body) {
+            if end == body.len() || body.get(end..) == Some(&[0xe1]) {
+                if let Some((reference, axis)) = crate::scalar::rotation_plane_axes(values.as_raw())
+                {
+                    let slots = values.get();
+                    return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
+                }
+            }
         }
     }
     if !crate::scalar::axis_unit_matrix_body(body, &cache) {
@@ -244,37 +248,10 @@ fn prototype_analytic_local_frame(
     Ok(frame)
 }
 
-fn first_instance_surface_row(
-    rows: &[crate::surface::SurfaceRow],
-    frame_start: usize,
-    frame_end: usize,
-    prototype_offset: usize,
-    row_kind: crate::surface::SurfaceKind,
-) -> Option<&crate::surface::SurfaceRow> {
-    let previous = rows
-        .iter()
-        .filter(|row| {
-            row.offset >= frame_start && row.offset < frame_end && row.offset < prototype_offset
-        })
-        .max_by_key(|row| row.offset);
-    if previous.is_some_and(|row| row.kind == row_kind) {
-        return previous;
-    }
-    rows.iter()
-        .filter(|row| row.offset >= frame_start && row.offset < frame_end)
-        .filter(|row| row.offset > prototype_offset && row.kind == row_kind)
-        .min_by_key(|row| row.offset)
-}
-
-/// Bounds of the complete counted surface arrays in one section payload,
-/// relative to the section, or `None` when the scan holds no bytes.
-///
-/// A section whose declared extent runs past the scanned buffer is a refusal
-/// naming the section, its declared end, and the buffer length.
 fn section_complete_surface_arrays(
     scan: &ContainerScan<'_>,
     section: &crate::container::Section,
-) -> Result<Option<Vec<(usize, usize)>>, cadmpeg_core::CodecError> {
+) -> Result<Option<Vec<Range<usize>>>, cadmpeg_core::CodecError> {
     if scan.framing.data.is_empty() {
         return Ok(None);
     }
@@ -290,38 +267,27 @@ fn section_complete_surface_arrays(
     Ok(Some(crate::surface::complete_surface_array_bounds(payload)))
 }
 
-/// Bounds of the complete surface array that holds one prototype record.
-///
-/// `complete_bounds` is what [`section_complete_surface_arrays`] returns for
-/// `section`; `None` gives the whole section. `Ok(None)` states that no single
-/// complete surface array holds the prototype.
 fn surface_prototype_frame_bounds(
     section: &crate::container::Section,
-    complete_bounds: Option<&[(usize, usize)]>,
+    complete_bounds: Option<&[Range<usize>]>,
     prototype_offset: usize,
-) -> Result<Option<(usize, usize)>, cadmpeg_core::CodecError> {
+) -> Result<Option<Range<usize>>, cadmpeg_core::CodecError> {
     let Some(complete_bounds) = complete_bounds else {
-        return Ok(Some((section.offset(), section.end())));
+        return Ok(Some(section.offset()..section.end()));
     };
     let Some(relative_prototype_offset) = prototype_offset.checked_sub(section.offset()) else {
         return Ok(None);
     };
-    let mut matches = complete_bounds.iter().filter(|(start, end)| {
-        relative_prototype_offset >= *start && relative_prototype_offset < *end
-    });
-    let Some(&(start, end)) = matches.next() else {
+    let Some(frame) =
+        crate::surface::frame_containing(complete_bounds, relative_prototype_offset, |span| span)
+    else {
         return Ok(None);
     };
-    if matches.next().is_some() {
-        return Ok(None);
-    }
-    Ok(Some((
-        frame_bound(section, start)?,
-        frame_bound(section, end)?,
-    )))
+    Ok(Some(
+        frame_bound(section, frame.start)?..frame_bound(section, frame.end)?,
+    ))
 }
 
-/// Absolute address of an offset inside one section payload.
 fn frame_bound(
     section: &crate::container::Section,
     relative: usize,
@@ -358,24 +324,18 @@ impl<'a> SupportedPrototype<'a> {
     }
 }
 
-/// A prototype record, its first-instance row, and the section and absolute
-/// bounds of the surface array that hold it.
 pub(in super::super) type PrototypeAssociation<'a> = (
     SupportedPrototype<'a>,
     &'a crate::surface::SurfaceRow,
     &'a crate::container::Section,
-    (usize, usize),
+    Range<usize>,
 );
 
-/// Every surface prototype record that binds to exactly one first-instance row.
-///
-/// A section whose declared extent runs past the scanned buffer is a refusal,
-/// because the prototype frame it states cannot be read.
 pub(in super::super) fn unique_surface_prototype_associations<'a>(
     scan: &'a ContainerScan<'_>,
 ) -> Result<Vec<PrototypeAssociation<'a>>, cadmpeg_core::CodecError> {
     let mut associations = Vec::new();
-    let mut section_arrays = BTreeMap::<usize, Option<Vec<(usize, usize)>>>::new();
+    let mut section_arrays = BTreeMap::<usize, Option<Vec<Range<usize>>>>::new();
     for record in &scan.surfaces.prototype_records {
         let (prototype, row_kind) = match record.family {
             crate::surface::SurfacePrototypeFamily::Plane => (
@@ -415,15 +375,14 @@ pub(in super::super) fn unique_surface_prototype_associations<'a>(
                 entry.insert(section_complete_surface_arrays(scan, section)?)
             }
         };
-        let Some((adjacent_start, adjacent_end)) =
+        let Some(frame) =
             surface_prototype_frame_bounds(section, complete_bounds.as_deref(), record.offset)?
         else {
             continue;
         };
-        let Some(row) = first_instance_surface_row(
+        let Some(row) = crate::surface::first_instance_row(
             &scan.surfaces.rows,
-            adjacent_start,
-            adjacent_end,
+            &frame,
             record.offset,
             row_kind,
         ) else {
@@ -441,21 +400,14 @@ pub(in super::super) fn unique_surface_prototype_associations<'a>(
         {
             continue;
         }
-        associations.push((prototype, row, section, (adjacent_start, adjacent_end)));
+        associations.push((prototype, row, section, frame));
     }
-    let mut association_counts = BTreeMap::<usize, usize>::new();
-    for (_, row, _, _) in &associations {
-        let count = match association_counts.entry(row.offset) {
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0),
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-        };
-        *count += 1;
-    }
-    associations.retain(|(_, row, _, _)| association_counts.get(&row.offset) == Some(&1));
+    let unique_rows =
+        cadmpeg_core::decode::unique_keys(associations.iter().map(|(_, row, _, _)| row.offset));
+    associations.retain(|(_, row, _, _)| unique_rows.contains(&row.offset));
     Ok(associations)
 }
 
-/// The complete prototype local frame of each first-instance plane row.
 pub(in super::super) fn first_instance_plane_frames(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -478,8 +430,6 @@ pub(in super::super) fn first_instance_plane_frames(
     Ok(frames)
 }
 
-/// Return nonvisible plane frames keyed by unique surface identifier.
-/// A complete counted surface frame bounds each row and its prototype.
 pub(in super::super) fn first_instance_nonvisible_plane_frames(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -490,7 +440,7 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
         return Ok(frames);
     }
     let rows = &scan.surfaces.nonvisible_rows;
-    let mut bound = BTreeMap::<usize, Vec<&crate::surface::SurfacePrototypeRecord>>::new();
+    let mut bound = BTreeMap::new();
     for record in &scan.surfaces.nonvisible_prototype_records {
         if record.family != crate::surface::SurfacePrototypeFamily::Plane {
             continue;
@@ -532,11 +482,11 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
         if row.kind == crate::surface::SurfaceKind::Plane
             && crate::surface::unique_surface_row(rows, row.id) == Some(row)
         {
-            bound.entry(row.offset).or_default().push(record);
+            cadmpeg_core::decode::insert_unique(&mut bound, row.offset, record);
         }
     }
-    for (offset, records) in bound {
-        let [record] = records.as_slice() else {
+    for (offset, record) in bound {
+        let Some(record) = record else {
             continue;
         };
         let Some(row) = rows.iter().find(|row| row.offset == offset) else {
@@ -549,8 +499,6 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
     Ok(frames)
 }
 
-/// Whether a prototype local frame places the plane through `origin` with
-/// unit `normal`.
 pub(in super::super) fn frame_places_plane(
     (frame_origin, axis, _): PrototypeLocalFrame,
     origin: [f64; 3],
@@ -569,11 +517,35 @@ pub(in super::super) fn frame_places_plane(
         && dot(offset, normal).abs() <= EPS_PROTOTYPE_AGREEMENT * scale
 }
 
-/// Transfer one exact surface carrier per first-instance prototype record.
-///
-/// A prototype spline whose lanes the IR carrier refuses states no carrier.
-/// The model carries the surface row without it, so the refusal is a loss note
-/// naming the `VisibGeom` surface row and the prototype offset.
+fn first_instance_parameter<'a>(
+    scan: &'a ContainerScan<'_>,
+    row: &crate::surface::SurfaceRow,
+) -> Option<&'a SurfaceParameterRecord> {
+    crate::surface::unique_surface_parameter(&scan.surfaces.parameters, row.id)
+        .filter(|parameter| parameter.offset == row.offset)
+}
+
+fn complete_named_carrier<T>(
+    scan: &ContainerScan<'_>,
+    row: &crate::surface::SurfaceRow,
+    record: &SurfacePrototypeRecord,
+    read: fn(Option<&SurfaceParameterRecord>, &SurfacePrototypeRecord) -> Option<T>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Option<T> {
+    let parameter = first_instance_parameter(scan, row);
+    let stated = scan
+        .surfaces
+        .parameters
+        .iter()
+        .any(|candidate| candidate.surface_id == row.id);
+    (parameter.is_some() || !stated).then_some(())?;
+    let carrier = read(parameter, record)?;
+    if complete_rows::named_extent_assumed(row.kind, parameter, record) {
+        losses.push(complete_rows::extent_assumed_note(row.id, row.offset));
+    }
+    Some(carrier)
+}
+
 pub(in super::super) fn transfer_first_instance_prototype_surfaces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -586,6 +558,7 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
         return Ok(0);
     }
     let mut transferred = 0;
+    let mut section_replays = BTreeMap::<usize, SectionSplineReplays>::new();
     for (prototype, row, section, _) in unique_surface_prototype_associations(scan)? {
         let record = prototype.record();
         let geometry = match prototype {
@@ -624,7 +597,10 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                     )
                 });
                 let (origin, axis, reference, radius) = match named {
-                    Some(CylinderRotationFrame::Admitted(frame)) => (
+                    Some(
+                        CylinderRotationFrame::Admitted(frame)
+                        | CylinderRotationFrame::CompleteRow(frame),
+                    ) => (
                         frame.frame().origin(),
                         frame.frame().axis(),
                         frame.frame().ref_direction(),
@@ -658,32 +634,44 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 ))
             }
             SupportedPrototype::Torus(_) => {
-                let Some((origin, axis, reference)) =
-                    prototype_analytic_local_frame(ctx, record, row.id, losses)?
-                else {
-                    continue;
+                let parameter = first_instance_parameter(scan, row);
+                let complete =
+                    complete_named_carrier(scan, row, record, complete_rows::named_torus, losses);
+                let (origin, axis, reference, radius1, radius2) = if let Some(frame) = complete {
+                    (
+                        frame.frame().origin(),
+                        frame.frame().axis(),
+                        frame.frame().ref_direction(),
+                        frame.major_radius().get(),
+                        frame.minor_radius().get(),
+                    )
+                } else {
+                    let Some((origin, axis, reference)) =
+                        prototype_analytic_local_frame(ctx, record, row.id, losses)?
+                    else {
+                        continue;
+                    };
+                    let prototype_radii = match (
+                        prototype_scalar(record, "radius1")
+                            .filter(|radius| radius.is_finite() && *radius >= 0.0),
+                        prototype_scalar(record, "radius2")
+                            .filter(|radius| radius.is_finite() && *radius > 0.0),
+                    ) {
+                        (Some(radius1), Some(radius2)) => Some([radius1, radius2]),
+                        _ => None,
+                    };
+                    let radii = parameter
+                        .and_then(SurfaceParameterRecord::torus_radius_overrides)
+                        .map(|overrides| [overrides.radius1, overrides.radius2])
+                        .or(prototype_radii);
+                    let Some([radius1, radius2]) = radii else {
+                        continue;
+                    };
+                    (origin, axis, reference, radius1, radius2)
                 };
                 let point = Point3::from(origin);
                 let axis = Vector3::from(axis);
                 let reference = Vector3::from(reference);
-                let prototype_radii = match (
-                    prototype_scalar(record, "radius1")
-                        .filter(|radius| radius.is_finite() && *radius >= 0.0),
-                    prototype_scalar(record, "radius2")
-                        .filter(|radius| radius.is_finite() && *radius > 0.0),
-                ) {
-                    (Some(radius1), Some(radius2)) => Some([radius1, radius2]),
-                    _ => None,
-                };
-                let radii =
-                    crate::surface::unique_surface_parameter(&scan.surfaces.parameters, row.id)
-                        .filter(|parameter| parameter.offset == row.offset)
-                        .and_then(SurfaceParameterRecord::torus_radius_overrides)
-                        .map(|overrides| [overrides.radius1, overrides.radius2])
-                        .or(prototype_radii);
-                let Some([radius1, radius2]) = radii else {
-                    continue;
-                };
                 if radius1 == 0.0 {
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
                         match cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
@@ -705,13 +693,10 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 }
             }
             SupportedPrototype::Cone(_) => {
-                let Some(frame) = crate::surface::prototype_cone_frame(record).or_else(|| {
-                    crate::surface::unique_surface_parameter(&scan.surfaces.parameters, row.id)
-                        .filter(|parameter| parameter.offset == row.offset)
-                        .and_then(|parameter| {
-                            crate::surface::revolution::named_cone_frame(parameter, record)
-                        })
-                }) else {
+                let complete =
+                    complete_named_carrier(scan, row, record, complete_rows::named_cone, losses);
+                let Some(frame) = complete.or_else(|| crate::surface::prototype_cone_frame(record))
+                else {
                     continue;
                 };
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(super::apex_cone(
@@ -721,13 +706,15 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
             }
             SupportedPrototype::Spline(_) => {
                 let mut refusal = crate::lane_refusal::LaneRefusals::new();
+                if owns_spline_row(scan, section, row, &mut section_replays)? {
+                    continue;
+                }
                 let nurbs = prototype_spline_nurbs(ctx, record, &mut refusal)?;
                 let refused = refusal.take_records();
                 let Some(nurbs) = nurbs.filter(|_| refused.is_empty()) else {
                     if !refused.is_empty() {
-                        push_prototype_loss(
+                        crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred.push(
                             losses,
-                            crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
                             format_args!(
                                 "VisibGeom surface row {} states a spline prototype at offset {} \
                                  that forms no NURBS carrier: {}",
@@ -746,72 +733,96 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-            continue;
-        }
-        annotate(
-            annotations,
-            &id,
-            section.name(),
-            cadmpeg_core::decode::u64_from_index(record.offset),
-            "first_instance_surface_prototype",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        let is_plane = matches!(prototype, SupportedPrototype::Plane(_));
+        let admitted = source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "{}:{}",
-                        section.name(),
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id.clone(),
+            geometry,
+            CarrierRecord {
+                section: section.name(),
+                offset: record.offset,
+                tag: "first_instance_surface_prototype",
+                object: format_args!("{}:{}", section.name(), row.id),
             },
         )?;
-        transferred += 1;
+        if admitted && is_plane {
+            source_carriers.mark_prototype_plane(id);
+        }
+        transferred += usize::from(admitted);
     }
     Ok(transferred)
 }
 
-/// The section-relative rows, spline prototypes, and scalar cache of one
-/// section, read once for every positional spline replay in it.
 struct SectionSplineReplays {
     relative_rows: Vec<crate::surface::SurfaceRow>,
+    records: Vec<crate::surface::SurfacePrototypeRecord>,
     prototypes: crate::surface::SplineReplayPrototypes,
     cache: Option<crate::scalar::ScalarCache>,
 }
 
-/// Copy the surface rows inside `section` with section-relative offsets.
-fn relative_surface_rows(
-    rows: &[crate::surface::SurfaceRow],
-    section: &crate::container::Section,
-) -> Vec<crate::surface::SurfaceRow> {
-    let mut relative = Vec::new();
-    for candidate in rows.iter().filter(|row| section.contains(row.offset)) {
-        let Some(offset) = candidate.offset.checked_sub(section.offset()) else {
-            continue;
-        };
-        let mut row = candidate.clone();
-        row.offset = offset;
-        relative.push(row);
+impl SectionSplineReplays {
+    fn new(scan: &ContainerScan, section: &crate::container::Section) -> Self {
+        Self {
+            relative_rows: relative_records(
+                &scan.surfaces.rows,
+                section,
+                |row| row.offset,
+                |row, offset| row.offset = offset,
+            ),
+            records: relative_records(
+                &scan.surfaces.prototype_records,
+                section,
+                |record| record.offset,
+                |record, offset| record.offset = offset,
+            ),
+            prototypes: crate::surface::SplineReplayPrototypes::default(),
+            cache: None,
+        }
     }
-    relative
 }
 
-/// Transfer one exact surface carrier per positional spline replay.
-///
-/// A section whose declared extent runs past the scanned buffer is a refusal.
-/// A replay whose lanes the IR carrier refuses states no carrier: the model
-/// carries the surface row without it, so that refusal is a loss note naming
-/// the `VisibGeom` surface row and the parameter body offset.
+fn owns_spline_row(
+    scan: &ContainerScan,
+    section: &crate::container::Section,
+    row: &crate::surface::SurfaceRow,
+    sections: &mut BTreeMap<usize, SectionSplineReplays>,
+) -> Result<bool, cadmpeg_core::CodecError> {
+    let Some(payload) = crate::container::section_region(&scan.framing.data, section) else {
+        return Ok(false);
+    };
+    let Some(offset) = row.offset.checked_sub(section.offset()) else {
+        return Ok(false);
+    };
+    let state = sections
+        .entry(section.offset())
+        .or_insert_with(|| SectionSplineReplays::new(scan, section));
+    state
+        .prototypes
+        .owns_row(payload, &state.relative_rows, offset)
+}
+
+/// The records of a section, with offsets from the section start.
+fn relative_records<T: Clone>(
+    records: &[T],
+    section: &crate::container::Section,
+    offset: impl Fn(&T) -> usize,
+    place: impl Fn(&mut T, usize),
+) -> Vec<T> {
+    records
+        .iter()
+        .filter_map(|record| {
+            let at = offset(record);
+            section.contains(at).then_some(())?;
+            let relative = at.checked_sub(section.offset())?;
+            let mut record = record.clone();
+            place(&mut record, relative);
+            Some(record)
+        })
+        .collect()
+}
+
 pub(in super::super) fn transfer_positional_spline_replays(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -826,9 +837,6 @@ pub(in super::super) fn transfer_positional_spline_replays(
     let mut transferred = 0;
     let mut section_replays = BTreeMap::<usize, SectionSplineReplays>::new();
     for parameter in &scan.surfaces.parameters {
-        if parameter.boundary != crate::surface::SurfaceBodyBoundary::CompoundClose {
-            continue;
-        }
         let Some(row) =
             crate::surface::unique_surface_row(&scan.surfaces.rows, parameter.surface_id)
         else {
@@ -862,31 +870,40 @@ pub(in super::super) fn transfer_positional_spline_replays(
         };
         let SectionSplineReplays {
             relative_rows,
+            records,
             prototypes,
             cache,
         } = section_replays
             .entry(section_index)
-            .or_insert_with(|| SectionSplineReplays {
-                relative_rows: relative_surface_rows(&scan.surfaces.rows, section),
-                prototypes: crate::surface::SplineReplayPrototypes::default(),
-                cache: None,
-            });
-        let Some(prototype) = crate::surface::positional_spline_replay_prototype(
-            ctx,
-            payload,
-            relative_rows,
-            &relative_row,
-            prototypes,
-        )?
-        else {
+            .or_insert_with(|| SectionSplineReplays::new(scan, section));
+        let recognized = prototypes.owns_row(payload, relative_rows, relative_row_offset)?;
+        let complete = prototypes.complete_row(payload, relative_rows, relative_row_offset)?;
+        let inherited_extents = complete.is_some_and(|read| read.inherited_extents);
+        let replay = if let Some(read) = complete {
+            read.grid.clone()
+        } else if recognized
+            || parameter.boundary != crate::surface::SurfaceBodyBoundary::CompoundClose
+        {
             continue;
-        };
-        let cache =
-            cache.get_or_insert_with(|| crate::scalar::ScalarCache::from_section_checked(payload));
-        let Some(replay) =
-            crate::surface::decode_positional_spline_replay(&parameter.body, prototype, cache)?
-        else {
-            continue;
+        } else {
+            let Some(prototype) = crate::surface::associated_spline_replay_prototype(
+                payload,
+                relative_rows,
+                &relative_row,
+                records,
+                prototypes,
+            )?
+            else {
+                continue;
+            };
+            let cache =
+                cache.get_or_insert_with(|| crate::scalar::ScalarCache::from_section(payload));
+            let Some(replay) =
+                crate::surface::decode_positional_spline_replay(&parameter.body, prototype, cache)?
+            else {
+                continue;
+            };
+            replay
         };
         let mut refusal = crate::lane_refusal::LaneRefusals::new();
         let nurbs = interpolation_spline_surface(
@@ -901,9 +918,8 @@ pub(in super::super) fn transfer_positional_spline_replays(
         let refused = refusal.take_records();
         let Some(nurbs) = nurbs.filter(|_| refused.is_empty()) else {
             if !refused.is_empty() {
-                push_prototype_loss(
+                crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred.push(
                     losses,
-                    crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
                     format_args!(
                         "VisibGeom surface row {} states a positional spline replay at offset {} \
                          that forms no NURBS carrier: {}",
@@ -919,58 +935,31 @@ pub(in super::super) fn transfer_positional_spline_replays(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-            continue;
-        }
-        annotate(
-            annotations,
-            &id,
-            section.name(),
-            cadmpeg_core::decode::u64_from_index(parameter.body_offset),
-            "positional_spline_prototype_replay",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        if !source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "{}:{}",
-                        section.name(),
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+            CarrierRecord {
+                section: section.name(),
+                offset: parameter.body_offset,
+                tag: "positional_spline_prototype_replay",
+                object: format_args!("{}:{}", section.name(), row.id),
             },
-        )?;
+        )? {
+            continue;
+        }
+        if inherited_extents {
+            losses.push(crate::loss::CreoLossCode::SplineRowExtentsAssumed.note(format!(
+                "Spline surface {} assumes omitted array extents from the preceding complete spline row", row.id
+            )));
+        }
         transferred += 1;
     }
     Ok(transferred)
 }
 
-fn legacy_carrier_counts(ids: impl IntoIterator<Item = u32>) -> BTreeMap<u32, usize> {
-    let mut counts = BTreeMap::new();
-    for id in ids {
-        if let Some(count) = counts.get_mut(&id) {
-            *count += 1;
-        } else {
-            counts.insert(id, 1);
-        }
-    }
-    counts
-}
-
-/// Transfer one exact surface carrier per unique legacy ASCII carrier record.
-///
-/// A carrier spline whose lanes the IR carrier refuses states no carrier. The
-/// model carries the surface row without it, so the refusal is a loss note
-/// naming the surface row and the carrier offset.
 pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -985,22 +974,35 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
     ) {
         return Ok(0);
     }
-    let carrier_counts = legacy_carrier_counts(
-        scan.surfaces
-            .legacy_carriers
-            .iter()
-            .map(|carrier| carrier.surface_id),
-    );
+    let [visible, nonvisible] = [
+        LegacySurfaceNamespace::Visible,
+        LegacySurfaceNamespace::NonVisible,
+    ]
+    .map(|namespace| {
+        let carriers = scan.surfaces.legacy_carriers.iter();
+        UniqueById::new(
+            carriers.filter(|carrier| carrier.namespace == namespace),
+            |carrier| carrier.surface_id,
+        )
+    });
 
     let mut transferred = 0;
     for carrier in &scan.surfaces.legacy_carriers {
-        if carrier_counts.get(&carrier.surface_id) != Some(&1) {
+        let (carriers, rows, namespace) = match carrier.namespace {
+            LegacySurfaceNamespace::Visible => (
+                &visible,
+                &scan.surfaces.rows,
+                &crate::identity::VISIBGEOM_SURFACE,
+            ),
+            LegacySurfaceNamespace::NonVisible => (
+                &nonvisible,
+                &scan.surfaces.nonvisible_rows,
+                &crate::identity::NOVISGEOM_SURFACE,
+            ),
+        };
+        if carriers.get(carrier.surface_id).is_none() {
             continue;
         }
-        let rows = match carrier.namespace {
-            LegacySurfaceNamespace::Visible => &scan.surfaces.rows,
-            LegacySurfaceNamespace::NonVisible => &scan.surfaces.nonvisible_rows,
-        };
         let Some(row) = crate::surface::unique_surface_row(rows, carrier.surface_id) else {
             continue;
         };
@@ -1072,9 +1074,8 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
                 let refused = refusal.take_records();
                 let Some(nurbs) = nurbs.filter(|_| refused.is_empty()) else {
                     if !refused.is_empty() {
-                        push_prototype_loss(
+                        crate::loss::CreoLossCode::LegacySurfaceCarrierUnresolved.push(
                             losses,
-                            crate::loss::CreoLossCode::LegacySurfaceCarrierUnresolved,
                             format_args!(
                                 "{}{} states a legacy spline carrier at offset {} that forms no \
                                  NURBS carrier: {}",
@@ -1089,44 +1090,77 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
                 };
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
             }
+            crate::legacy_geometry::LegacySurfaceGeometry::Fillet(fillet)
+                if row.kind == crate::surface::SurfaceKind::Fillet =>
+            {
+                let Some(nurbs) =
+                    crate::decode::sweep::nurbs::rolling_ball_fillet_nurbs_surface(ctx, fillet)?
+                else {
+                    continue;
+                };
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
+            }
+            crate::legacy_geometry::LegacySurfaceGeometry::TabulatedCylinder {
+                frame,
+                directrix,
+                v_bounds,
+            } if matches!(row.kind, crate::surface::SurfaceKind::Extrusion(_)) => {
+                let Some(nurbs) =
+                    crate::decode::sweep::nurbs::legacy_tabulated_cylinder_nurbs_surface(
+                        *frame, directrix, *v_bounds,
+                    )
+                else {
+                    continue;
+                };
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
+            }
+            crate::legacy_geometry::LegacySurfaceGeometry::RuledSpline {
+                frame,
+                first,
+                second,
+                v_bounds,
+            } if matches!(row.kind, crate::surface::SurfaceKind::Extrusion(_)) => {
+                let Some(nurbs) = crate::decode::sweep::nurbs::legacy_ruled_spline_nurbs_surface(
+                    *frame, first, second, *v_bounds,
+                ) else {
+                    continue;
+                };
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
+            }
+            crate::legacy_geometry::LegacySurfaceGeometry::RevolvedSpline {
+                frame,
+                profile,
+                u_bounds,
+            } if row.kind == crate::surface::SurfaceKind::Revolution => {
+                let Some(nurbs) =
+                    crate::decode::sweep::nurbs::legacy_revolved_spline_nurbs_surface(
+                        ctx, *frame, profile, *u_bounds,
+                    )?
+                else {
+                    continue;
+                };
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
+            }
             _ => continue,
         };
-        let namespace = match carrier.namespace {
-            LegacySurfaceNamespace::Visible => &crate::identity::VISIBGEOM_SURFACE,
-            LegacySurfaceNamespace::NonVisible => &crate::identity::NOVISGEOM_SURFACE,
-        };
         let id = crate::identity::compose_checked::<SurfaceId>(namespace, carrier.surface_id)?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-            continue;
-        }
-        annotate(
-            annotations,
-            &id,
-            "legacy_ascii",
-            cadmpeg_core::decode::u64_from_index(carrier.offset),
-            "legacy_surface_prototype_carrier",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        transferred += usize::from(source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "{}{}",
-                        carrier.namespace.source_prefix(),
-                        carrier.surface_id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            CarrierRecord {
+                section: "legacy_ascii",
+                offset: carrier.offset,
+                tag: "legacy_surface_prototype_carrier",
+                object: format_args!(
+                    "{}{}",
+                    carrier.namespace.source_prefix(),
+                    carrier.surface_id
+                ),
             },
-        )?;
-        transferred += 1;
+        )?);
     }
     Ok(transferred)
 }

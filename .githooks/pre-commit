@@ -48,6 +48,12 @@ if staged_matches '^crates/cadmpeg-registry/docs/dialects?(-support)?\.toml$|^do
   python3 scripts/render-format-support.py --check
 fi
 
+# The tables that name every format come from each codec's format.toml.
+if staged_matches '^crates/cadmpeg-codec-[^/]+/format\.toml$|^crates/cadmpeg(-registry)?/Cargo\.toml$|^crates/cadmpeg-registry/src/descriptors/|^scripts/(test_)?format_manifests\.py$'; then
+  echo "pre-commit: scripts/format_manifests.py --check"
+  python3 scripts/format_manifests.py --check
+fi
+
 # Only run the Rust gate when the commit stages files that can change its
 # outcome: Rust sources, the manifests or lockfile, the Cargo config (aliases
 # and build flags), or the toolchain pin.

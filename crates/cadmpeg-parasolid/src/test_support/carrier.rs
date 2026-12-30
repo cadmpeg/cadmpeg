@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Embedded carrier-form transmit streams built from the emitter field order.
 //!
-//! The typed node field sequences mirror
-//! [`crate::xt::encode::body::write_body`]: a BODY carries six header
+//! The typed node field sequences use the embedded carrier form: a BODY carries six header
 //! references, two resolutions, three body links, its state, owner, body kind,
 //! nominal state, seven ownership references, and four index-map cells; a SHELL
 //! carries eight references; a REGION five references and its kind byte; a FACE
@@ -21,31 +20,20 @@ pub const TOKEN_SHEET: &str = "SCH_SW_32001_11000";
 /// The solid token with the base-11004 suffix, for wrong-base refusals.
 pub const TOKEN_WRONG_BASE: &str = "SCH_SW_33103_11004";
 
-/// The carrier description the emitter writes for a partition stream.
 const DESCRIPTION: &str = "partition body";
 
-/// The base-11000 null-real tolerance sentinel.
-const NULL_REAL: [u8; 8] = [0xc2, 0xbc, 0x92, 0x8f, 0x99, 0x6e, 0x00, 0x00];
+use crate::records::fields::NULL_REAL_BYTES as NULL_REAL;
 
-/// The body resolution values the emitter writes.
 const RESOLUTION_SIZE: f64 = 1000.0;
-/// The linear resolution the emitter writes.
 const RESOLUTION_LINEAR: f64 = 1.0e-8;
 
-/// The stream-local attribute of each typed node the fixtures write.
 const BODY_ATTR: u16 = 2;
-/// Second BODY attribute, for a repeated type.
 const SECOND_BODY_ATTR: u16 = 5;
-/// The SHELL attribute.
 const SHELL_ATTR: u16 = 3;
-/// The REGION attribute.
 const REGION_ATTR: u16 = 4;
-/// The FACE attribute.
 const FACE_ATTR: u16 = 6;
-/// The surface attribute a FACE names.
 const SURFACE_ATTR: u16 = 7;
 
-/// The optional first-use byte the emission writes before a typed node.
 fn first_use_byte(out: &mut Vec<u8>, marker: bool) {
     if marker {
         out.push(0xff);
@@ -57,7 +45,6 @@ fn pointer(out: &mut Vec<u8>, value: u16) {
     out.extend_from_slice(&value.to_be_bytes());
 }
 
-/// One BODY node in the emitter's field order.
 fn body(
     out: &mut Vec<u8>,
     marker: bool,
@@ -93,7 +80,6 @@ fn body(
     }
 }
 
-/// One SHELL node in the emitter's field order.
 fn shell(out: &mut Vec<u8>, marker: bool, attr: u16, node_id: u32, body_attr: u16) {
     out.extend_from_slice(&[0x00, 0x0d]);
     first_use_byte(out, marker);
@@ -104,7 +90,6 @@ fn shell(out: &mut Vec<u8>, marker: bool, attr: u16, node_id: u32, body_attr: u1
     }
 }
 
-/// One REGION node in the emitter's field order.
 fn region(out: &mut Vec<u8>, marker: bool, attr: u16, node_id: u32, body_attr: u16) {
     out.extend_from_slice(&[0x00, 0x13]);
     first_use_byte(out, marker);
@@ -116,9 +101,6 @@ fn region(out: &mut Vec<u8>, marker: bool, attr: u16, node_id: u32, body_attr: u
     out.push(b'S');
 }
 
-/// One FACE node in the emitter's field order.
-///
-/// The `loop` reference is the wire-zero cell the emitter writes.
 fn face(out: &mut Vec<u8>, marker: bool, attr: u16, node_id: u32, shell: u16) {
     out.extend_from_slice(&[0x00, 0x0e]);
     first_use_byte(out, marker);

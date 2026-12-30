@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{kinds, Construction, Relation, Subject};
+use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NameKind;
@@ -24,9 +24,8 @@ use cadmpeg_ir::design::selection::{
     Fragment, NativeOwner, PickDomain, PickTarget, Picked, Picks, SelectionRule, SetSelection,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength};
 
 use super::body::{self, input, Source, MM_PER_CM};
 use super::{read, selections};
@@ -35,47 +34,46 @@ use crate::design::feature_project::reverse_normal::{
 };
 use crate::design::feature_project::unstitch::known_unstitch_frame;
 use crate::loss::F3dLossCode;
-use crate::records::feature::body_ops::{
+use cadmpeg_f3d_native::records::feature::body_ops::{
     DesignCopyPasteBodiesOperation, DesignReverseNormalOperation,
 };
-use crate::records::feature::silhouette_split::DesignSilhouetteSplit;
-use crate::records::feature::surface_ops::{
+use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInputSelection;
+use cadmpeg_f3d_native::records::feature::silhouette_split::DesignSilhouetteSplit;
+use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignRuledSurfaceCorner, DesignRuledSurfaceMethod, DesignRuledSurfaceOperation,
     DesignSurfaceExtendOperation, DesignSurfaceStitchOperation, DesignSurfaceUntrimLoops,
     DesignSurfaceUntrimOperation, RuledInputDeviation,
 };
-use crate::records::feature::unstitch::DesignUnstitchOperation;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::unstitch::DesignUnstitchOperation;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
-/// A knit of the surface of each group. It merges coincident entities and
-/// makes a closed result solid.
 pub(super) fn stitch(
-    stored: &DesignSurfaceStitchOperation,
+    stored: Option<&DesignSurfaceStitchOperation>,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
     let elements = source.role_members(
         |role| role == DesignOperandRole::ROLE_0X5,
         "the stitched surfaces",
     );
-    let gap = stored.gap_tolerance.get() * MM_PER_CM;
-    let tolerance = NonNegativeLength::new(gap)
-        .map(|length| source.owned(length, gap, Quantity::LENGTH, stored.tolerance_record_index));
+    let tolerance = stored.and_then(|stored| {
+        let gap = stored.gap_tolerance.get() * MM_PER_CM;
+        let length = NonNegativeLength::new(gap)?;
+        Some(source.owned(length, gap, Quantity::LENGTH, stored.tolerance_record_index))
+    });
     if tolerance.is_none() {
         source.unstated("the gap tolerance");
     }
     FeatureOperation::Knit(Box::new(Knit {
-        elements,
         tolerance,
         simplify: Some(Dimension::Literal(true)),
-        healing: None,
-        federation: None,
-        output: SheetOutput {
-            solid: Some(Solidify::IfClosed),
-            boolean: None,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Knit::new(
+            elements,
+            SheetOutput {
+                solid: Some(Solidify::IfClosed),
+                ..SheetOutput::new()
+            },
+        )
     }))
 }
 
@@ -131,16 +129,11 @@ pub(super) fn unstitch(
         ),
     }
     FeatureOperation::UnsewFaces(Box::new(UnsewFaces {
-        faces: source.members(group, "the separated faces"),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..UnsewFaces::new(source.members(group, "the separated faces"))
     }))
 }
 
-/// The prologue separates the member faces of `group`: the ordered-reference
-/// table holds the group and its distinct face members alone, and the prologue
-/// names the group, one new body for each member, and at most one consumed
-/// body, which chain selection requires. No record plays two of these parts.
 fn separates_group(
     stored: &DesignUnstitchOperation,
     group: &DesignConstructionOperandGroup,
@@ -214,17 +207,13 @@ pub(super) fn extend(
         source.unstated("the method");
     }
     FeatureOperation::Extend(Box::new(Extend {
-        edges,
         limit,
         method,
-        output: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extend::new(edges)
     }))
 }
 
-/// An extension of the faces to their natural boundary. The loops that it
-/// removes are those of the loop groups, or the loops of one kind.
 pub(super) fn untrim(
     stored: Option<&DesignSurfaceUntrimOperation>,
     source: &mut Source<'_>,
@@ -262,7 +251,10 @@ pub(super) fn untrim(
             {
                 source.assume(
                     F3dLossCode::SurfaceUntrimStoredLoopGroupsAssumed,
-                    "the loop groups are assumed inactive beside the stored choice of loops (DR-600)",
+                    format_args!(
+                        "the loop groups {:?} are assumed inactive beside the stored choice of loops (DR-600)",
+                        stored.loop_group_record_indices
+                    ),
                 );
             }
             let loops = match stored.loops {
@@ -283,7 +275,9 @@ pub(super) fn untrim(
                         if value < 0.0 {
                             source.assume(
                                 F3dLossCode::SurfaceUntrimNegativeExtensionAssumed,
-                                "the negative distance is read as a signed extension of the outer boundary (DR-601)",
+                                format_args!(
+                                    "the distance {value} mm is read as a signed extension of the outer boundary (DR-601)"
+                                ),
                             );
                         }
                         native_options.insert(
@@ -309,17 +303,12 @@ pub(super) fn untrim(
         }
     }
     FeatureOperation::Extend(Box::new(Extend {
-        edges,
         limit: Some(ExtendLimit::Natural),
-        method: None,
-        output: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extend::new(edges)
     }))
 }
 
-/// A line swept along boundary edges, at an angle from the adjacent faces or
-/// from a direction.
 pub(super) fn ruled(
     stored: &DesignRuledSurfaceOperation,
     source: &mut Source<'_>,
@@ -407,26 +396,23 @@ pub(super) fn ruled(
         },
     };
     FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep {
-        section: ImplicitSection::Line {
-            mode,
-            lengths: [length, None],
-        },
-        spine: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        solution: None,
         corner: Some(match stored.corner {
             DesignRuledSurfaceCorner::Rounded => CornerTransition::Round,
             DesignRuledSurfaceCorner::Mitered => CornerTransition::Mitre,
         }),
-        output: SolidOutput {
-            body: Some(BodyForm::Sheet),
-            boolean: Some(Boolean::NewBody),
-        },
         native_options,
-        source_settings: NativeOptions::new(),
+        ..ImplicitSweep::new(
+            ImplicitSection::Line {
+                mode,
+                lengths: [length, None],
+            },
+            SpineLimits::new(),
+            SolidOutput {
+                body: Some(BodyForm::Sheet),
+                boolean: Some(Boolean::NewBody),
+                ..SolidOutput::new()
+            },
+        )
     }))
 }
 
@@ -435,30 +421,54 @@ fn direction(
     source: &mut Source<'_>,
 ) -> Construction<kinds::Direction> {
     let direction = stored.direction.as_ref();
-    let selector = source.records(
+    let resolved =
+        direction.and_then(|direction| source.owner_vector(direction.vector, &direction.frame));
+    let selector = selected_direction(
         direction.map(|direction| direction.selector_record_index),
-        "the direction",
+        direction.and_then(|direction| direction.selection.as_ref()),
+        resolved,
+        source,
     );
-    let resolved = direction.and_then(|direction| {
-        let [x, y, z] = direction.vector.map(FiniteReal::get);
-        UnitVector3::normalized(Vector3::new(x, y, z))
-    });
     if resolved.is_none() {
         source.unstated("the vector of the direction");
     }
-    Construction::new(
-        vec![input(selector, Some((Subject::Whole, Relation::Parallel)))],
-        resolved,
-    )
+    Construction::new(vec![selector], resolved)
 }
 
-/// A trim of the bodies of the first group by the members of the second. The
-/// scope lists the pieces of each region that it removes.
+fn selected_direction(
+    record: Option<u32>,
+    selection: Option<&DesignWorkPlaneInputSelection>,
+    vector: Option<UnitVector3>,
+    source: &mut Source<'_>,
+) -> ConstructionInput {
+    let (picks, reversed) = record
+        .map(|record| {
+            source
+                .read
+                .direction_pick(source.scope, record, selection, vector)
+        })
+        .map_or((Vec::new(), None), |(pick, reversed)| {
+            (vec![pick], reversed)
+        });
+    let selector = source.selection(picks, "the direction");
+    ConstructionInput {
+        reversed,
+        ..input(selector, Some((Subject::Whole, Relation::Parallel)))
+    }
+}
+
 pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
     let groups = source.read.groups(source.scope);
     let (target, tool) = match groups {
         [target, tool] if target.role() == DesignOperandRole::BODIES_A => {
             (Some(*target), Some(*tool))
+        }
+        [tool]
+            if source
+                .scope
+                .unclosed_group_precedes(tool.scope_reference_ordinal) =>
+        {
+            (None, Some(*tool))
         }
         [target] if target.role() == DesignOperandRole::BODIES_A => (Some(*target), None),
         _ => (None, None),
@@ -491,21 +501,14 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
     if kept.is_none() {
         source.unstated("the removed pieces");
     }
-    FeatureOperation::Split(Box::new(Split {
-        mode: SplitMode::ByTools {
-            targets: Some(targets),
-            tools,
-            method: None,
-            kept,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+        targets: Some(targets),
+        tools,
+        method: None,
+        kept,
+    })))
 }
 
-/// The pieces that the trim removes. Each is one of the numbered pieces of the
-/// face that its recipe names. A trim removes at least one piece, so an empty
-/// list is unread.
 fn removed(source: &Source<'_>) -> Option<Kept<Dimension<bool>>> {
     let operation = source.read.trim_cells(source.scope)?;
     if operation.removed_pieces.is_empty() {
@@ -529,8 +532,6 @@ fn removed(source: &Source<'_>) -> Option<Kept<Dimension<bool>>> {
     })
 }
 
-/// A split of the body of the scope's group along its silhouette. The scope
-/// stores the solved direction beside the record that gives it.
 pub(super) fn silhouette(
     stored: &DesignSilhouetteSplit,
     source: &mut Source<'_>,
@@ -540,11 +541,15 @@ pub(super) fn silhouette(
         .filter(|group| group.scope_reference_ordinal == 2);
     let targets = source.members(group, "the split body");
     let selector = source.scope.reference_members().values().nth(1).copied();
-    let selector = source.records(selector, "the direction");
-    let resolved = stored.carrier.as_ref().and_then(|carrier| {
-        let [x, y, z] = carrier.direction.map(FiniteReal::get);
-        UnitVector3::normalized(Vector3::new(x, y, z))
-    });
+    let resolved = stored
+        .carrier
+        .as_ref()
+        .and_then(|carrier| source.owner_vector(carrier.direction, &carrier.frame));
+    let selection = stored
+        .carrier
+        .as_ref()
+        .and_then(|carrier| carrier.selection.as_ref());
+    let selector = selected_direction(selector, selection, resolved, source);
     let kept = match stored.mode_word {
         0 => Some(Kept::All {
             form: Some(PieceForm::Faces),
@@ -566,23 +571,14 @@ pub(super) fn silhouette(
     if resolved.is_none() {
         source.unstated("the vector of the direction");
     }
-    FeatureOperation::Split(Box::new(Split {
-        mode: SplitMode::ByTools {
-            targets: Some(targets),
-            tools: SplitTool::Silhouette(Box::new(Construction::new(
-                vec![input(selector, Some((Subject::Whole, Relation::Parallel)))],
-                resolved,
-            ))),
-            method: None,
-            kept,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+        targets: Some(targets),
+        tools: SplitTool::Silhouette(Box::new(Construction::new(vec![selector], resolved))),
+        method: None,
+        kept,
+    })))
 }
 
-/// Whether the operand record of `pick` names no sketch, datum or origin
-/// entity.
 fn can_be_body(pick: &Picked) -> bool {
     match &pick.target {
         PickTarget::Native { within } => !matches!(
@@ -593,7 +589,6 @@ fn can_be_body(pick: &Picked) -> bool {
     }
 }
 
-/// A reversal of the normals of the bodies of the scope's group.
 pub(super) fn reverse_normal(
     stored: Option<&DesignReverseNormalOperation>,
     source: &mut Source<'_>,
@@ -648,6 +643,7 @@ pub(super) fn reverse_normal(
         return FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
             marker: None,
+            geometry: None,
             native_options: NativeOptions::from([(
                 cadmpeg_ir::codec_name!("f3d:bodies"),
                 NativeOption::Selection(bodies),
@@ -655,14 +651,9 @@ pub(super) fn reverse_normal(
             source_settings: NativeOptions::new(),
         };
     }
-    FeatureOperation::ReverseBodies(Box::new(ReverseBodies {
-        bodies,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::ReverseBodies(Box::new(ReverseBodies::new(bodies)))
 }
 
-/// A copy of the bodies whose entity ids end in the stored source suffixes.
 pub(super) fn copied_bodies(
     stored: Option<&DesignCopyPasteBodiesOperation>,
     source: &mut Source<'_>,
@@ -680,14 +671,10 @@ pub(super) fn copied_bodies(
     extract(picks, source)
 }
 
-/// A copy of the bodies `picks`.
 pub(super) fn extract(picks: Vec<Picked>, source: &mut Source<'_>) -> FeatureOperation {
-    FeatureOperation::Extract(Box::new(Extract {
-        source: source.selection(picks, "the copied bodies"),
-        reversed: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Extract(Box::new(Extract::new(
+        source.selection(picks, "the copied bodies"),
+    )))
 }
 
 #[cfg(test)]

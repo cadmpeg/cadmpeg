@@ -22,10 +22,6 @@ fn main() -> Result<(), SeedError> {
     Ok(())
 }
 
-// ============================================================================
-// F3D seeds
-// ============================================================================
-
 fn generate_f3d_seeds() -> Result<(), SeedError> {
     write_container_seeds("f3d", || {
         Ok(vec![
@@ -37,7 +33,7 @@ fn generate_f3d_seeds() -> Result<(), SeedError> {
             ),
             (
                 "synthetic_geometry",
-                seeds::f3d::f3d_with_smbh(&f3d::synthetic_geometry_smbh()?)?,
+                seeds::f3d::f3d_with_smbh(&seeds::f3d::synthetic_geometry_smbh()?)?,
             ),
             (
                 "synthetic_mixed",
@@ -50,147 +46,6 @@ fn generate_f3d_seeds() -> Result<(), SeedError> {
         ])
     })
 }
-
-mod f3d {
-    use cadmpeg_fuzz::seeds::f3d::{
-        push_tagged_f64, push_u8_string, smbh_header_prefix, t_end, t_ident, t_long, t_pos, t_ref,
-        t_subident, t_vec,
-    };
-
-    pub(super) fn synthetic_geometry_smbh() -> std::io::Result<Vec<u8>> {
-        let mut r = Vec::new();
-        t_ident(&mut r, "asmheader")?;
-        push_u8_string(&mut r, "231.6.3.65535")?;
-        t_end(&mut r);
-
-        t_ident(&mut r, "body")?;
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, 2);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_end(&mut r);
-
-        t_ident(&mut r, "region")?;
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, 3);
-        t_ref(&mut r, 1);
-        t_end(&mut r);
-
-        t_ident(&mut r, "shell")?;
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, 4);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, 2);
-        t_end(&mut r);
-
-        t_ident(&mut r, "face")?;
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, 5);
-        t_ref(&mut r, 3);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, 6);
-        r.push(0x0b);
-        r.push(0x0b);
-        t_end(&mut r);
-
-        t_ident(&mut r, "loop")?;
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, 7);
-        t_ref(&mut r, 4);
-        t_end(&mut r);
-
-        t_subident(&mut r, "plane")?;
-        t_ident(&mut r, "surface")?;
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_pos(&mut r, [0.0, 0.0, 0.0]);
-        t_vec(&mut r, [0.0, 0.0, 1.0]);
-        t_pos(&mut r, [1.0, 0.0, 0.0]);
-        r.push(0x0b);
-        t_end(&mut r);
-
-        let coedges = [(7i64, 8, 9, 10), (8, 9, 7, 11), (9, 7, 8, 12)];
-        for (_id, next, prev, edge) in coedges {
-            t_ident(&mut r, "coedge")?;
-            t_ref(&mut r, -1);
-            t_long(&mut r, -1);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, next);
-            t_ref(&mut r, prev);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, edge);
-            r.push(0x0b);
-            t_ref(&mut r, 5);
-            t_long(&mut r, 0);
-            t_ref(&mut r, -1);
-            t_end(&mut r);
-        }
-
-        let edges = [(10i64, 13, 14), (11, 14, 15), (12, 15, 13)];
-        for (_id, start, end) in edges {
-            t_ident(&mut r, "edge")?;
-            t_ref(&mut r, -1);
-            t_long(&mut r, -1);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, start);
-            push_tagged_f64(&mut r, 0.0);
-            t_ref(&mut r, end);
-            push_tagged_f64(&mut r, 1.0);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, -1);
-            r.push(0x0b);
-            push_u8_string(&mut r, "unknown")?;
-            t_end(&mut r);
-        }
-
-        let verts = [(13i64, 10, 16), (14, 11, 17), (15, 12, 18)];
-        for (_id, edge, point) in verts {
-            t_ident(&mut r, "vertex")?;
-            t_ref(&mut r, -1);
-            t_long(&mut r, -1);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, edge);
-            t_long(&mut r, 0);
-            t_ref(&mut r, point);
-            t_end(&mut r);
-        }
-
-        for p in [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
-            t_ident(&mut r, "point")?;
-            t_ref(&mut r, -1);
-            t_long(&mut r, -1);
-            t_ref(&mut r, -1);
-            t_pos(&mut r, p);
-            t_long(&mut r, 1);
-            t_end(&mut r);
-        }
-
-        t_ident(&mut r, "delta_state")?;
-        let mut out = smbh_header_prefix()?;
-        out.extend_from_slice(&r);
-        Ok(out)
-    }
-}
-
-// ============================================================================
-// SLDPRT seeds
-// ============================================================================
 
 fn generate_sldprt_seeds() -> Result<(), SeedError> {
     write_container_seeds("sldprt", || {
@@ -210,10 +65,6 @@ fn generate_sldprt_seeds() -> Result<(), SeedError> {
     })
 }
 
-// ============================================================================
-// CATIA seeds
-// ============================================================================
-
 fn generate_catia_seeds() -> Result<(), SeedError> {
     write_container_seeds("catia", || {
         Ok(vec![
@@ -224,10 +75,6 @@ fn generate_catia_seeds() -> Result<(), SeedError> {
         ])
     })
 }
-
-// ============================================================================
-// CREO seeds
-// ============================================================================
 
 fn generate_creo_seeds() -> Result<(), SeedError> {
     write_container_seeds("creo", || {
@@ -240,10 +87,6 @@ fn generate_creo_seeds() -> Result<(), SeedError> {
     })
 }
 
-// ============================================================================
-// NX seeds
-// ============================================================================
-
 fn generate_nx_seeds() -> Result<(), SeedError> {
     write_container_seeds("nx", || {
         Ok(vec![
@@ -254,10 +97,6 @@ fn generate_nx_seeds() -> Result<(), SeedError> {
         ])
     })
 }
-
-// ============================================================================
-// IR seeds
-// ============================================================================
 
 fn generate_ir_seeds() -> Result<(), SeedError> {
     let minimal = cadmpeg_ir::CadIr::empty().to_canonical_json()?;
@@ -364,10 +203,6 @@ fn replace_seed_directory(directory: &Path) -> Result<(), SeedError> {
     Ok(())
 }
 
-// ============================================================================
-// Mutated seeds: deterministic corruptions of every structurally valid seed
-// ============================================================================
-
 const MUTANT_SUFFIXES: [&str; 3] = [".mut_trunc", ".mut_flip", ".mut_lenmax"];
 
 /// For each seed emitted above, write three deterministic corruptions:
@@ -402,8 +237,6 @@ fn generate_mutated_seeds() -> Result<(), SeedError> {
         entries.sort();
         for path in entries {
             let data = fs::read(&path)?;
-            // Too small to have structure past the magic; corruptions would
-            // duplicate the existing bad-magic/truncation seeds.
             if data.len() < 32 {
                 continue;
             }
@@ -432,20 +265,17 @@ fn generate_mutated_seeds() -> Result<(), SeedError> {
     Ok(())
 }
 
-/// The UTF-8 file name of a seed path.
 fn seed_name(path: &Path) -> Result<&str, SeedError> {
     path.file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| format!("seed path has no UTF-8 file name: {}", path.display()).into())
 }
 
-/// Whether a seed path carries one of the generated mutant suffixes.
 fn is_mutant(path: &Path) -> Result<bool, SeedError> {
     let name = seed_name(path)?;
     Ok(MUTANT_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)))
 }
 
-/// Delete every generated mutant in one seed directory.
 fn remove_mutants(directory: &Path) -> Result<(), SeedError> {
     for entry in fs::read_dir(directory)? {
         let path = entry?.path();

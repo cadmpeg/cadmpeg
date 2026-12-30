@@ -9,13 +9,11 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 
-use super::text::{float, quoted, real};
-use crate::schema::physx::{find, holder, solver, split, Attribute, Holder, Value};
+use super::text::{api_schemas, float, quoted, real};
+use crate::schema::physx::{attributes, holder, solver, split, Attribute, Holder, Value};
 
-/// The delimiter of a relationship-target placeholder.
 pub(super) const MARK: char = '\u{1}';
 
-/// The placeholder of the prim of a target record.
 pub(super) fn placeholder(target: &SolverTarget) -> Option<String> {
     match target {
         SolverTarget::Occurrence { occurrence } => {
@@ -26,15 +24,10 @@ pub(super) fn placeholder(target: &SolverTarget) -> Option<String> {
     }
 }
 
-/// The placeholder of the prim of a joint: an assembly joint, or the design
-/// joint feature that shares its id.
 pub(super) fn joint_placeholder(joint: &str) -> String {
     format!("{MARK}joint:{joint}{MARK}")
 }
 
-/// Replaces the placeholders in `text` by the paths of `paths`, keyed by
-/// placeholder. A line with a placeholder that has no path is dropped.
-/// Returns the text and the number of dropped lines.
 pub(super) fn resolve(text: &str, paths: &BTreeMap<String, String>) -> (String, usize) {
     let mut out = String::with_capacity(text.len());
     let mut dropped = 0;
@@ -65,8 +58,6 @@ pub(super) fn resolve(text: &str, paths: &BTreeMap<String, String>) -> (String, 
     (out, dropped)
 }
 
-/// The holder of a settings record's schema, for a record of the solver
-/// that the schema belongs to.
 pub(super) fn settings_holder(settings: &SolverSettings) -> Option<Holder> {
     let base = split(&settings.schema).0;
     (solver(base) == Some(settings.solver.as_str()))
@@ -74,8 +65,6 @@ pub(super) fn settings_holder(settings: &SolverSettings) -> Option<Holder> {
         .flatten()
 }
 
-/// The text of a real value of `attribute` in scene units, or `None` when
-/// no unit of the attribute has the value's dimension.
 fn real_text(
     attribute: &Attribute,
     value: f64,
@@ -92,7 +81,7 @@ fn real_text(
     } else {
         1.0
     };
-    let scene = value / dimension.factor(length, 1.0, radians, 1.0);
+    let scene = crate::joint::to_scene(value, dimension.factor(length, 1.0, radians, 1.0))?;
     Some(if attribute.usd_type.starts_with("double") {
         real(scene)
     } else {
@@ -100,8 +89,6 @@ fn real_text(
     })
 }
 
-/// The value text of one property, or `None` when it does not fit its
-/// attribute.
 fn value_text(attribute: &Attribute, value: &SolverValue, length: f64) -> Option<String> {
     Some(match (attribute.value, value) {
         (Value::Bool, SolverValue::Bool { value }) => if *value { "1" } else { "0" }.to_owned(),
@@ -144,14 +131,13 @@ fn value_text(attribute: &Attribute, value: &SolverValue, length: f64) -> Option
     })
 }
 
-/// The applied-schema metadata and the property lines of a solver settings
-/// record, and the number of its properties that were not written.
 pub(super) fn lines(settings: &SolverSettings, length: f64) -> (String, Vec<String>, usize) {
     let (base, instance) = split(&settings.schema);
     let mut out = Vec::new();
     let mut unwritten = 0;
     for (name, value) in &settings.values {
-        let text = find(base, instance, name).and_then(|attribute| {
+        let found = attributes(base).find(|attribute| attribute.is_named(instance, name));
+        let text = found.and_then(|attribute| {
             let text = value_text(attribute, value, length)?;
             Some(if attribute.value == Value::Targets {
                 format!("rel {name} = {text}")
@@ -168,11 +154,7 @@ pub(super) fn lines(settings: &SolverSettings, length: f64) -> (String, Vec<Stri
             None => unwritten += 1,
         }
     }
-    (
-        format!("prepend apiSchemas = [{}]", quoted(&settings.schema)),
-        out,
-        unwritten,
-    )
+    (api_schemas(&[&settings.schema]), out, unwritten)
 }
 
 #[cfg(test)]

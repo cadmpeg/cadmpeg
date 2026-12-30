@@ -5,40 +5,34 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3, UnitVector3};
 
-use super::operation::{Operation, PatternLaw, Seed};
+use super::operation::{Operation, PatternLaw};
 use super::result::FeatureResult;
 use super::{
-    history, history_feature_id, result_from_collection, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex,
+    history, pattern, result_from_collection, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex,
 };
 use crate::design::ParameterValue;
 use crate::layout::pm_dc_pattern_suppression_pair as suppression_pair;
 use crate::layout::pm_dc_pattern_suppression_prefix as suppression;
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::{content_header, PmDcReference};
+use crate::reader::Cursor;
+use crate::units::point_mm;
 
-/// Slot of the reference that lists the copies a pattern leaves out.
 pub(crate) const SUPPRESSION_SLOT: usize = 1;
 
-/// Number of lead references of a pattern record before its tail.
 const HEAD_SLOTS: usize = 6;
 
-/// Internal centimetres to model millimetres.
-const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
-
-/// The tail references of a pattern record, in stored order.
 fn tail(source: &PmDcPatternFeature) -> &[PmDcReference] {
     source.property_slots.get(HEAD_SLOTS..).unwrap_or_default()
 }
 
-/// The property slot words of a pattern record that name records. An
-/// unqualified word in the tail of a circular pattern is a value.
 pub(crate) fn record_words(
-    source: &PmDcPatternFeature,
+    source: &super::PmDcPatternFeaturePayload,
 ) -> impl Iterator<Item = PmDcReference> + '_ {
     let circular = source.family == PmDcPatternFamily::Circular;
     source
@@ -49,7 +43,6 @@ pub(crate) fn record_words(
         .map(|(_, word)| *word)
 }
 
-/// Slot indices of the tail references of a circular-pattern record.
 pub(crate) fn tail_slots(source: &PmDcPatternFeature) -> impl Iterator<Item = usize> + '_ {
     (HEAD_SLOTS..source.property_slots.len())
         .filter(|slot| source.property_slots[*slot].qualified())
@@ -62,7 +55,21 @@ fn count_copies_match(source: &PmDcPatternFeature, count: u32) -> bool {
         .all(|reference| reference.index() == count)
 }
 
-/// The left-out copies that a suppression record lists.
+pub(super) fn suppression_pairs_valid(
+    pairs: &[[u32; 2]],
+    first_count: Option<u32>,
+    second_count: Option<u32>,
+) -> bool {
+    let mut distinct = HashSet::new();
+    pairs.iter().all(|pair| {
+        !pair.contains(&0)
+            && *pair != [1, 1]
+            && distinct.insert(*pair)
+            && first_count.is_none_or(|limit| pair[1] <= limit)
+            && second_count.is_none_or(|limit| pair[0] <= limit)
+    })
+}
+
 pub(super) fn read_suppression(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -97,11 +104,7 @@ pub(super) fn read_suppression(
         *pair = cursor.u32_array("suppressed instance coordinates")?;
     }
     cursor.finish("pattern suppressions")?;
-    let mut distinct = HashSet::new();
-    if pairs
-        .iter()
-        .any(|pair| pair.contains(&0) || *pair == [1, 1] || !distinct.insert(*pair))
-    {
+    if !suppression_pairs_valid(&pairs, None, None) {
         return Err(CodecError::malformed(
             "Inventor pattern suppression coordinates are invalid",
         ));
@@ -109,7 +112,6 @@ pub(super) fn read_suppression(
     Ok(pairs)
 }
 
-/// The angle parameter of a circular pattern, in radians.
 fn angle_at(
     source: &PmDcPatternFeature,
     ordinal: u32,
@@ -121,22 +123,16 @@ fn angle_at(
     }
 }
 
-/// The line of a work-axis property, in model millimetres.
 fn axis_line(
     origin: &[cadmpeg_ir::scalar::FiniteReal; 3],
     span: &[cadmpeg_ir::scalar::FiniteReal; 3],
 ) -> Option<(FinitePoint3, NonzeroVector3)> {
-    let point = FinitePoint3::new(Point3::new(
-        origin[0].get() * CENTIMETRE_TO_MILLIMETRE,
-        origin[1].get() * CENTIMETRE_TO_MILLIMETRE,
-        origin[2].get() * CENTIMETRE_TO_MILLIMETRE,
-    ))?;
+    let point = FinitePoint3::new(point_mm(origin))?;
     let direction =
         UnitVector3::normalized(Vector3::new(span[0].get(), span[1].get(), span[2].get()))?;
     Some((point, NonzeroVector3::from(direction)))
 }
 
-/// The left-out copies of a circular pattern, counted from zero along the ring.
 fn omitted(
     source: &PmDcPatternFeature,
     count: u32,
@@ -147,20 +143,17 @@ fn omitted(
         return Some(Vec::new());
     };
     let pairs = suppressions.get(&(source.identity.segment_token.as_str().to_owned(), ordinal))?;
-    let mut omitted = Vec::new();
-    for pair in pairs {
-        if pair[1] != 1 || pair[0] < 2 || pair[0] > count {
-            return None;
-        }
-        omitted.push(pair[0] - 1);
+    if !suppression_pairs_valid(pairs, Some(1), Some(count)) {
+        return None;
     }
-    Some(omitted)
+    Some(pairs.iter().map(|pair| pair[0] - 1).collect())
 }
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     source: &PmDcPatternFeature,
     index: &ProjectionIndex<'_>,
+    operands: &pattern::Operands,
     history: &history::History,
     suppressions: &HashMap<(String, u32), Vec<[u32; 2]>>,
 ) -> Option<Result<FeatureResult, CodecError>> {
@@ -171,8 +164,6 @@ pub(super) fn project(
     if !placement.model_history {
         return None;
     }
-    // The record's control byte states no field layout, and a pattern whose
-    // lead list holds operands states no fields of this form.
     if source.control != 0 || !source.properties.references().is_empty() {
         return None;
     }
@@ -200,7 +191,7 @@ pub(super) fn project(
                     model_value,
                     ..
                 } if nominal_value == model_value => {
-                    if count.replace(*model_value).is_some() {
+                    if count.replace((ordinal, *model_value)).is_some() {
                         return None;
                     }
                 }
@@ -218,8 +209,6 @@ pub(super) fn project(
                     }
                 }
                 PmDcFeaturePropertyKind::CircularPatternMode { .. } => modes += 1,
-                // Any flag whose meaning is not established may change the
-                // construction, so the pattern stays native.
                 PmDcFeaturePropertyKind::Boolean { value: false, .. } => {}
                 _ => return None,
             }
@@ -231,36 +220,21 @@ pub(super) fn project(
             }
             continue;
         }
-        // A tail reference of a kind this decoder does not read.
         return None;
     }
     if modes > 1 {
         return None;
     }
-    let count = count?;
+    let (count_record, count) = count?;
     let angle = angle?;
     let (origin, direction) = axis?;
     if count < 2 || angle.get() <= 0.0 || !count_copies_match(source, count) {
         return None;
     }
-    let mut seeds = Vec::new();
-    let mut distinct = HashSet::new();
-    for reference in source.participants.references() {
-        let ordinal = reference.record_ordinal()?;
-        if !history.seed(ordinal, placement)?.model_history || !distinct.insert(ordinal) {
-            return None;
-        }
-        let mut identity = source.identity.clone();
-        identity.record_ordinal = ordinal;
-        let id = match history_feature_id(&identity) {
-            Ok(id) => id,
-            Err(error) => return Some(Err(error)),
-        };
-        seeds.push(Seed::Feature(id));
-    }
-    if seeds.is_empty() {
-        return None;
-    }
+    let seeds = match pattern::feature_seeds(source, history, placement)? {
+        Ok(seeds) => seeds,
+        Err(error) => return Some(Err(error)),
+    };
     let omitted = omitted(source, count, suppressions)?;
     let result = match result_from_collection(ctx, &source.identity, collection?, index)? {
         Ok(result) => result,
@@ -279,6 +253,7 @@ pub(super) fn project(
         direction,
         angle,
         count,
+        count_parameter: pattern::count_parameter(source, count_record, count, index, operands),
         step,
         omitted,
     };
@@ -289,7 +264,6 @@ pub(super) fn project(
     Some(Ok(result))
 }
 
-/// The Boolean that slot `slot` names, when it states one.
 fn boolean_at<'a>(
     source: &PmDcPatternFeature,
     slot: usize,
@@ -349,8 +323,6 @@ fn native_reason<'a>(
     "construction operands are unresolved"
 }
 
-/// One loss per circular pattern that stays native, and one per assumption the
-/// projected patterns rest on.
 pub(crate) fn losses<'a>(
     sources: impl Iterator<Item = &'a PmDcPatternFeature>,
     nodes: super::node::Nodes<'_>,

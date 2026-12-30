@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "slvs"
+name = "SolveSpace"
+scopes = ["slvs"]
+codec = "SlvsCodec"
+extensions = ["slvs"]

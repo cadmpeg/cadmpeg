@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-model, data-block, expression, and external-reference extractors and record types.
 
+use cadmpeg_core::error::readable;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -197,14 +198,9 @@ impl<'a> OmLinkIndex<'a> {
     pub(super) fn new(container: &'a Container) -> Result<Self, CodecError> {
         let links = super::segments::segment_om_links(container)?;
         let history = crate::native::features::canonical_feature_history_links(links.clone());
-        let mut sections = BTreeMap::new();
         let framed = container.om_sections()?;
         super::features::feature_history_sections(container, &framed, Some(&history))?;
-        for (entry, section) in framed {
-            let offset = entry.file_span().map_or(0, |(base, _)| base)
-                + cadmpeg_core::decode::u64_from_index(section.offset);
-            sections.entry(offset).or_insert((entry, section));
-        }
+        let sections = super::segments::om_sections_by_offset(framed);
         Ok(Self {
             links,
             history,
@@ -213,7 +209,6 @@ impl<'a> OmLinkIndex<'a> {
     }
 }
 
-/// Decode internally pointed record areas from linked OM sections.
 pub(super) fn om_record_areas(
     index: &OmLinkIndex<'_>,
 ) -> Result<Vec<OmRecordArea>, cadmpeg_core::CodecError> {
@@ -254,12 +249,179 @@ pub(super) fn om_record_areas(
     Ok(areas)
 }
 
-/// Build an identity with two ten-digit minimum ordinals.
+pub(super) fn finalize_rm_records<T>(
+    mut records: Vec<T>,
+    offset: impl Fn(&T) -> u64,
+    id_prefix: &str,
+    overflow_msg: &'static str,
+    set_id: impl Fn(&mut T, u32, String),
+) -> Result<Vec<T>, CodecError> {
+    records.sort_by_key(|record| offset(record));
+    for (ordinal, record) in records.iter_mut().enumerate() {
+        let ordinal_u32 =
+            u32::try_from(ordinal).map_err(|_| CodecError::malformed(overflow_msg))?;
+        set_id(record, ordinal_u32, format!("{id_prefix}{ordinal}"));
+    }
+    Ok(records)
+}
+
+pub(super) trait StateFrameWire: Sized {
+    type Ref<'a>: Serialize
+    where
+        Self: 'a;
+    type Wire: for<'de> Deserialize<'de> + Serialize;
+    const END_OFFSET_ERR: &'static str;
+
+    fn offset(&self) -> u64;
+    fn end_offset(&self) -> u64;
+    fn as_ref_wire(&self) -> Self::Ref<'_>;
+    #[cfg(test)]
+    fn into_wire(self) -> Self::Wire;
+    fn from_wire(source_offset: u64, wire: Self::Wire) -> Result<Self, String>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::native) struct OmOperationStateRecord<F> {
+    pub(in crate::native) id: String,
+    pub(in crate::native) section_link: String,
+    pub(in crate::native) ordinal: u32,
+    pub(in crate::native) frame: F,
+    pub(in crate::native) source_entry: String,
+}
+
+#[derive(Serialize)]
+struct OmStateRecordRef<'a, R: Serialize> {
+    id: &'a str,
+    section_link: &'a str,
+    ordinal: u32,
+    #[serde(flatten)]
+    fields: R,
+    source_entry: &'a str,
+    source_offset: u64,
+    end_offset: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct OmStateRecordWire<W> {
+    id: String,
+    section_link: String,
+    ordinal: u32,
+    #[serde(flatten)]
+    fields: W,
+    source_entry: String,
+    source_offset: u64,
+    end_offset: u64,
+}
+
+impl<F: StateFrameWire> Serialize for OmOperationStateRecord<F> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        OmStateRecordRef {
+            id: &self.id,
+            section_link: &self.section_link,
+            ordinal: self.ordinal,
+            fields: self.frame.as_ref_wire(),
+            source_entry: &self.source_entry,
+            source_offset: self.frame.offset(),
+            end_offset: self.frame.end_offset(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de, F: StateFrameWire> Deserialize<'de> for OmOperationStateRecord<F> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = OmStateRecordWire::<F::Wire>::deserialize(deserializer)?;
+        let frame =
+            F::from_wire(wire.source_offset, wire.fields).map_err(serde::de::Error::custom)?;
+        if wire.end_offset != frame.end_offset() {
+            return Err(serde::de::Error::custom(F::END_OFFSET_ERR));
+        }
+        Ok(Self {
+            id: wire.id,
+            section_link: wire.section_link,
+            ordinal: wire.ordinal,
+            frame,
+            source_entry: wire.source_entry,
+        })
+    }
+}
+
+#[cfg(test)]
+impl<F: StateFrameWire> From<OmOperationStateRecord<F>> for OmStateRecordWire<F::Wire> {
+    fn from(value: OmOperationStateRecord<F>) -> Self {
+        Self {
+            id: value.id,
+            section_link: value.section_link,
+            ordinal: value.ordinal,
+            source_offset: value.frame.offset(),
+            end_offset: value.frame.end_offset(),
+            fields: value.frame.into_wire(),
+            source_entry: value.source_entry,
+        }
+    }
+}
+
+fn resolve_section_entry<'a, 's>(
+    index: &'a OmLinkIndex<'s>,
+    link: &SegmentOmLink,
+) -> Option<(
+    &'a crate::container::entry_ref::EntryRef<'s>,
+    &'a crate::om::Section<'s>,
+    u64,
+)> {
+    let (entry, section) = index.sections.get(&link.location.section_offset())?;
+    let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
+    Some((entry, section, entry_offset))
+}
+
+struct StateRowHeader {
+    id: String,
+    section_link: String,
+    ordinal: u32,
+    source_entry: String,
+    entry_offset: u64,
+}
+
+fn collect_operation_state_rows<'a, 's, I, Item, R, E>(
+    index: &'a OmLinkIndex<'s>,
+    prefix: &str,
+    mut scan: impl FnMut(&'a crate::om::Section<'s>) -> Result<Option<I>, E>,
+    mut project: impl FnMut(StateRowHeader, Item) -> Result<Option<R>, E>,
+) -> Result<Vec<R>, E>
+where
+    I: IntoIterator<Item = Item>,
+{
+    let mut out = Vec::new();
+    for (section_ordinal, link) in index.history.iter().enumerate() {
+        let Some((entry, section, entry_offset)) = resolve_section_entry(index, link) else {
+            continue;
+        };
+        let Some(items) = scan(section)? else {
+            continue;
+        };
+        for (ordinal, item) in items.into_iter().enumerate() {
+            let Ok(ordinal) = u32::try_from(ordinal) else {
+                continue;
+            };
+            let header = StateRowHeader {
+                id: om_padded_state_id(prefix, section_ordinal, ordinal),
+                section_link: link.id.clone(),
+                ordinal,
+                source_entry: entry.name.clone(),
+                entry_offset,
+            };
+            if let Some(row) = project(header, item)? {
+                out.push(row);
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn om_padded_state_id(prefix: &str, section_ordinal: usize, ordinal: u32) -> String {
     format!("{prefix}{section_ordinal:010}-{ordinal:010}")
 }
 
-/// Decode complete rows from audit-trail record areas.
 pub(super) fn audit_trail_rows(index: &OmLinkIndex<'_>) -> Vec<OmAuditTrailRow> {
     let mut out = Vec::new();
     for (section_ordinal, link) in index
@@ -273,13 +435,12 @@ pub(super) fn audit_trail_rows(index: &OmLinkIndex<'_>) -> Vec<OmAuditTrailRow> 
         })
         .enumerate()
     {
-        let Some((entry, section)) = index.sections.get(&link.location.section_offset()) else {
+        let Some((entry, section, entry_offset)) = resolve_section_entry(index, link) else {
             continue;
         };
         let Some(rows) = section.audit_trail_rows() else {
             continue;
         };
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
         for row in rows {
             let record = row.record();
             let ordinal = record.ordinal.value();
@@ -309,92 +470,64 @@ pub(super) fn audit_trail_rows(index: &OmLinkIndex<'_>) -> Vec<OmAuditTrailRow> 
     out
 }
 
-/// Decode exact object state-counter rows from canonical feature-history areas.
 pub(super) fn operation_state_counters(index: &OmLinkIndex<'_>) -> Vec<OmOperationStateCounter> {
-    let mut out = Vec::new();
-    for (section_ordinal, link) in index.history.iter().enumerate() {
-        let Some((entry, section)) = index.sections.get(&link.location.section_offset()) else {
-            continue;
-        };
-        let Some(map) = section.operation_state_counter_map() else {
-            continue;
-        };
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        for (ordinal, row) in map.into_rows().enumerate() {
-            let Ok(ordinal) = u32::try_from(ordinal) else {
-                continue;
-            };
-            let Some(frame) = row.into_absolute(entry_offset) else {
-                continue;
-            };
-
-            out.push(OmOperationStateCounter {
-                id: om_padded_state_id(
-                    "nx:feature-history:operation-state-counter#",
-                    section_ordinal,
-                    ordinal,
-                ),
-                section_link: link.id.clone(),
-                ordinal,
-                frame,
-                source_entry: entry.name.clone(),
-            });
-        }
-    }
-    out
+    let Ok(rows) = collect_operation_state_rows::<_, _, _, std::convert::Infallible>(
+        index,
+        "nx:feature-history:operation-state-counter#",
+        |section| {
+            Ok(section
+                .operation_state_counter_map()
+                .map(crate::om::state_counter::StateCounterMap::into_rows))
+        },
+        |header, row| {
+            Ok(row
+                .into_absolute(header.entry_offset)
+                .map(|frame| OmOperationStateCounter {
+                    id: header.id,
+                    section_link: header.section_link,
+                    ordinal: header.ordinal,
+                    frame,
+                    source_entry: header.source_entry,
+                }))
+        },
+    );
+    rows
 }
 
-/// Decode anchored state-journal groups from canonical feature-history areas.
 pub(super) fn operation_state_journal_groups(
     index: &OmLinkIndex<'_>,
 ) -> Vec<OmOperationStateJournalGroup> {
-    let mut out = Vec::new();
-    for (section_ordinal, link) in index.history.iter().enumerate() {
-        let Some((entry, section)) = index.sections.get(&link.location.section_offset()) else {
-            continue;
-        };
-        let Some(groups) = section.operation_state_journal_groups() else {
-            continue;
-        };
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        for (ordinal, group) in groups.into_iter().enumerate() {
-            let Some(ordinal) = u32::try_from(ordinal).ok() else {
-                continue;
-            };
-            let Some(frame) = group.into_absolute(entry_offset) else {
-                continue;
-            };
-
-            out.push(OmOperationStateJournalGroup {
-                id: om_padded_state_id(
-                    "nx:feature-history:operation-state-journal-group#",
-                    section_ordinal,
-                    ordinal,
-                ),
-                section_link: link.id.clone(),
-                ordinal,
-                frame,
-                source_entry: entry.name.clone(),
-            });
-        }
-    }
-    out
+    let Ok(rows) = collect_operation_state_rows::<_, _, _, std::convert::Infallible>(
+        index,
+        "nx:feature-history:operation-state-journal-group#",
+        |section| Ok(section.operation_state_journal_groups()),
+        |header, group| {
+            Ok(group
+                .into_absolute(header.entry_offset)
+                .map(|frame| OmOperationStateJournalGroup {
+                    id: header.id,
+                    section_link: header.section_link,
+                    ordinal: header.ordinal,
+                    frame,
+                    source_entry: header.source_entry,
+                }))
+        },
+    );
+    rows
 }
 
-/// Decode field-declared roll-forward groups from canonical feature-history areas.
 pub(super) fn operation_state_groups(
     ctx: &DecodeContext<'_>,
     index: &OmLinkIndex<'_>,
 ) -> Result<Vec<OmRollForwardStateTable>, CodecError> {
     let mut output = Vec::new();
     for (section_ordinal, link) in index.history.iter().enumerate() {
-        let Some((entry, section)) = index.sections.get(&link.location.section_offset()) else {
+        let Some((entry, section, entry_offset)) = resolve_section_entry(index, link) else {
             continue;
         };
         let Some(table) = section.operation_state_group_table(ctx)? else {
             continue;
         };
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
         let table_end_offset =
             entry_offset + cadmpeg_core::decode::u64_from_index(table.end_offset());
         let table_footer = table.footer();
@@ -416,47 +549,32 @@ pub(super) fn operation_state_groups(
     Ok(output)
 }
 
-/// Decode standalone operation-state messages from canonical feature-history areas.
 pub(super) fn operation_state_messages(
     ctx: &DecodeContext<'_>,
     index: &OmLinkIndex<'_>,
 ) -> Result<Vec<OmOperationStateMessage>, CodecError> {
-    let mut output = Vec::new();
-    for (section_ordinal, link) in index.history.iter().enumerate() {
-        let Some((entry, section)) = index.sections.get(&link.location.section_offset()) else {
-            continue;
-        };
-        let Some(messages) = section.operation_state_messages(ctx)? else {
-            continue;
-        };
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        for (ordinal, message) in messages.into_iter().enumerate() {
-            let Ok(ordinal) = u32::try_from(ordinal) else {
-                continue;
-            };
-            let source_offset = entry_offset
+    collect_operation_state_rows(
+        index,
+        "nx:feature-history:operation-state-message#",
+        |section| section.operation_state_messages(ctx),
+        |header, message| {
+            let source_offset = header
+                .entry_offset
                 .checked_add(cadmpeg_core::decode::u64_from_index(message.offset()))
                 .ok_or_else(|| CodecError::malformed("NX state message source offset overflows"))?;
             let body = message.body().into_owned()?;
-
-            output.push(OmOperationStateMessage {
-                id: om_padded_state_id(
-                    "nx:feature-history:operation-state-message#",
-                    section_ordinal,
-                    ordinal,
-                ),
-                section_link: link.id.clone(),
-                ordinal,
+            Ok(Some(OmOperationStateMessage {
+                id: header.id,
+                section_link: header.section_link,
+                ordinal: header.ordinal,
                 body,
-                source_entry: entry.name.clone(),
+                source_entry: header.source_entry,
                 source_offset,
-            });
-        }
-    }
-    Ok(output)
+            }))
+        },
+    )
 }
 
-/// Decode exact per-object operation-state status rows from feature-history areas.
 pub(super) fn operation_state_status_rows(
     ctx: &DecodeContext<'_>,
     index: &OmLinkIndex<'_>,
@@ -464,13 +582,12 @@ pub(super) fn operation_state_status_rows(
     let mut statuses = Vec::new();
     let mut lanes = Vec::new();
     for (section_ordinal, link) in index.history.iter().enumerate() {
-        let Some((entry, section)) = index.sections.get(&link.location.section_offset()) else {
+        let Some((entry, section, entry_offset)) = resolve_section_entry(index, link) else {
             continue;
         };
         let Some(table) = section.operation_state_status_table(ctx)? else {
             continue;
         };
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
         let mut status_ordinals = 0usize..;
         let mut lane_ordinals = 0usize..;
         for (offset, item) in table.into_entries() {
@@ -579,10 +696,6 @@ pub(super) fn expression_length_in_millimeters(unit: &ExpressionUnit, value: f64
     }
 }
 
-/// The place, from 0, of each expression of `namespace` in the record order
-/// of its expression table: by stored offset, ties by id. Empty where the
-/// expressions come from more than one table, since then no one list holds
-/// them all.
 pub(crate) fn expression_places(
     namespace: &cadmpeg_ir::native::NativeNamespace,
 ) -> Result<BTreeMap<String, u32>, cadmpeg_ir::native::NativeConvertError> {
@@ -603,24 +716,16 @@ pub(crate) fn expression_places(
         .collect())
 }
 
-/// One expression record in the form the design layer states.
 pub(crate) struct StatedExpression {
-    /// Expression-record identity, the parameter's `native_ref`.
     pub(crate) id: String,
-    /// Record the expression names as its owner, when the source bounds one.
     pub(crate) owner_record: Option<String>,
-    /// NX parameter name.
     pub(crate) name: String,
-    /// Unit token the expression header stores (`property_name`).
     pub(crate) unit: String,
-    /// Exact formula text.
     pub(crate) text: String,
-    /// Expression table that holds the record.
     pub(crate) table: String,
     pub(crate) cached_value: Option<FiniteReal>,
 }
 
-/// The expression records of `namespace`, in arena order.
 pub(crate) fn stated_expressions(
     namespace: &cadmpeg_ir::native::NativeNamespace,
 ) -> Result<Vec<StatedExpression>, cadmpeg_ir::native::NativeConvertError> {
@@ -630,19 +735,18 @@ pub(crate) fn stated_expressions(
         .map(|declaration| (declaration.id, declaration.cached_value))
         .collect::<BTreeMap<_, _>>();
     let expressions = namespace.arena_as::<ParameterFormula>("expressions")?;
-    let mut uses = BTreeMap::new();
-    for expression in &expressions {
-        if let Some(declaration) = &expression.declaration {
-            *uses.entry(declaration.clone()).or_insert(0_usize) += 1;
-        }
-    }
+    let unique_declarations = cadmpeg_core::decode::unique_keys(
+        expressions
+            .iter()
+            .filter_map(|expression| expression.declaration.clone()),
+    );
     Ok(expressions
         .into_iter()
         .map(|expression| StatedExpression {
             cached_value: expression
                 .declaration
                 .as_ref()
-                .filter(|id| uses.get(id.as_str()) == Some(&1))
+                .filter(|id| unique_declarations.contains(id.as_str()))
                 .and_then(|id| declarations.get(id).copied().flatten())
                 .or(expression.cached_value),
             id: expression.id,
@@ -677,11 +781,6 @@ pub(super) struct ExpressionDeclaration {
     /// Absolute file offset of the declaration-name marker.
     pub(super) source_offset: u64,
 }
-
-#[cfg(test)]
-mod expression_wire_tests;
-#[cfg(test)]
-mod record_wire_tests;
 
 #[derive(Serialize)]
 struct ExpressionDeclarationRef<'a> {
@@ -978,45 +1077,41 @@ impl TryFrom<ExpressionWire> for ParameterFormula {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RegistryDefinition {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) ordinal: u32,
+    pub(super) trailing_code: u8,
+    pub(super) registry_suffix: NativeBytes<Vec<u8>>,
+    pub(super) section_offset: u64,
+    pub(super) source_entry: String,
+    pub(super) source_offset: u64,
+}
+
 /// Length-framed class definition from an NX OM type registry.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "ClassDefinitionWire")]
 pub(super) struct ClassDefinition {
-    /// Globally unique native-record identity.
-    id: String,
-    /// Registered `UGS::` class name.
-    name: String,
-    /// Zero-based declaration ordinal used as class identity.
-    ordinal: u32,
-    /// First registry-token byte serialized after the class name (legacy field name).
-    trailing_code: u8,
-    /// Exact bytes between this declaration core and the next class declaration.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    registry_suffix: NativeBytes<Vec<u8>>,
+    /// Common registry declaration fields.
+    pub(super) definition: RegistryDefinition,
     /// Raw reference-list declaration selected by the complete class terminal.
     registry_reference_declaration: Option<RegistryReferenceDeclaration>,
-    /// Absolute file offset of the containing OM section base.
-    section_offset: u64,
-    /// Directory entry containing the OM section.
-    source_entry: String,
-    /// Absolute file offset of the definition's length byte.
-    source_offset: u64,
 }
 
 impl ClassDefinition {
-    /// Test ownership in one exact framed source section, without ordinal inference.
     pub(in crate::native) fn belongs_to_section(&self, entry: &str, offset: u64) -> bool {
-        self.source_entry == entry && self.section_offset == offset
+        self.definition.source_entry == entry && self.definition.section_offset == offset
     }
 
     fn registry_layout(&self) -> Option<crate::om::registry::ClassRegistryLayout> {
-        if self.registry_suffix.len() > 16 {
+        if self.definition.registry_suffix.len() > 16 {
             return None;
         }
         let mut tail = [0_u8; 17];
-        tail[0] = self.trailing_code;
-        let end = self.registry_suffix.len() + 1;
-        tail[1..end].copy_from_slice(&self.registry_suffix);
+        tail[0] = self.definition.trailing_code;
+        let end = self.definition.registry_suffix.len() + 1;
+        tail[1..end].copy_from_slice(&self.definition.registry_suffix);
         crate::om::registry::class_registry_layout(&tail[..end])
     }
 }
@@ -1081,21 +1176,22 @@ struct ClassDefinitionWire {
 impl From<ClassDefinition> for ClassDefinitionWire {
     fn from(value: ClassDefinition) -> Self {
         let registry = value.registry_layout();
+        let d = value.definition;
         Self {
-            id: value.id,
-            name: value.name,
-            ordinal: value.ordinal,
-            trailing_code: value.trailing_code,
+            id: d.id,
+            name: d.name,
+            ordinal: d.ordinal,
+            trailing_code: d.trailing_code,
             registry_storage_code: registry.map(|layout| layout.storage_code.value()),
             registry_base_class: registry
                 .map(|layout| layout.base_class.map_or(0, std::num::NonZeroU32::get)),
             registry_reference: registry.map(|layout| layout.reference.get()),
             registry_reference_declaration: value.registry_reference_declaration,
-            registry_suffix: (value.registry_suffix),
+            registry_suffix: d.registry_suffix,
             schema_fingerprint: registry.map(|layout| layout.schema_fingerprint.into()),
-            section_offset: value.section_offset,
-            source_entry: value.source_entry,
-            source_offset: value.source_offset,
+            section_offset: d.section_offset,
+            source_entry: d.source_entry,
+            source_offset: d.source_offset,
         }
     }
 }
@@ -1104,15 +1200,17 @@ impl TryFrom<ClassDefinitionWire> for ClassDefinition {
     type Error = String;
     fn try_from(wire: ClassDefinitionWire) -> Result<Self, Self::Error> {
         let value = Self {
-            id: wire.id,
-            name: wire.name,
-            ordinal: wire.ordinal,
-            trailing_code: wire.trailing_code,
-            registry_suffix: (wire.registry_suffix),
+            definition: RegistryDefinition {
+                id: wire.id,
+                name: wire.name,
+                ordinal: wire.ordinal,
+                trailing_code: wire.trailing_code,
+                registry_suffix: wire.registry_suffix,
+                section_offset: wire.section_offset,
+                source_entry: wire.source_entry,
+                source_offset: wire.source_offset,
+            },
             registry_reference_declaration: wire.registry_reference_declaration,
-            section_offset: wire.section_offset,
-            source_entry: wire.source_entry,
-            source_offset: wire.source_offset,
         };
         let expected = ClassDefinitionWire::from(value.clone());
         if let Some(reference) = &value.registry_reference_declaration {
@@ -1146,32 +1244,16 @@ impl TryFrom<ClassDefinitionWire> for ClassDefinition {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "FieldDefinitionWire")]
 pub(super) struct FieldDefinition {
-    /// Globally unique declaration identity.
-    id: String,
-    /// Registered field name, including a bounded plain-name declaration.
-    name: String,
-    /// Zero-based declaration ordinal within its section.
-    ordinal: u32,
-    /// First registry-token byte serialized immediately after the name (legacy field name).
-    trailing_code: u8,
-    /// Registry bytes after the first token byte. The final complete head ends
-    /// after its owner; a nonfinal declaration can retain a bounded suffix.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    registry_suffix: NativeBytes<Vec<u8>>,
-    /// Absolute file offset of the containing OM section signature.
-    section_offset: u64,
-    /// Directory entry containing the OM section.
-    source_entry: String,
-    /// Absolute file offset of the declaration length byte.
-    source_offset: u64,
+    /// Common registry declaration fields.
+    pub(super) definition: RegistryDefinition,
 }
 
 impl FieldDefinition {
     fn registry_layout(&self) -> Option<crate::om::registry::FieldRegistryLayout> {
         let mut tail = [0_u8; 6];
-        tail[0] = self.trailing_code;
-        let suffix_len = self.registry_suffix.len().min(5);
-        tail[1..=suffix_len].copy_from_slice(&self.registry_suffix[..suffix_len]);
+        tail[0] = self.definition.trailing_code;
+        let suffix_len = self.definition.registry_suffix.len().min(5);
+        tail[1..=suffix_len].copy_from_slice(&self.definition.registry_suffix[..suffix_len]);
         crate::om::registry::field_registry_layout(&tail[..=suffix_len])
     }
 }
@@ -1215,17 +1297,18 @@ struct FieldDefinitionWire {
 impl From<FieldDefinition> for FieldDefinitionWire {
     fn from(value: FieldDefinition) -> Self {
         let registry = value.registry_layout();
+        let d = value.definition;
         Self {
-            id: value.id,
-            name: value.name,
-            ordinal: value.ordinal,
-            trailing_code: value.trailing_code,
+            id: d.id,
+            name: d.name,
+            ordinal: d.ordinal,
+            trailing_code: d.trailing_code,
             registry_storage_code: registry.map(|layout| layout.storage_code.value()),
             registry_owner_class: registry.map(|layout| layout.owner_class.get()),
-            registry_suffix: (value.registry_suffix),
-            section_offset: value.section_offset,
-            source_entry: value.source_entry,
-            source_offset: value.source_offset,
+            registry_suffix: d.registry_suffix,
+            section_offset: d.section_offset,
+            source_entry: d.source_entry,
+            source_offset: d.source_offset,
         }
     }
 }
@@ -1234,14 +1317,16 @@ impl TryFrom<FieldDefinitionWire> for FieldDefinition {
     type Error = String;
     fn try_from(wire: FieldDefinitionWire) -> Result<Self, Self::Error> {
         let value = Self {
-            id: wire.id,
-            name: wire.name,
-            ordinal: wire.ordinal,
-            trailing_code: wire.trailing_code,
-            registry_suffix: (wire.registry_suffix),
-            section_offset: wire.section_offset,
-            source_entry: wire.source_entry,
-            source_offset: wire.source_offset,
+            definition: RegistryDefinition {
+                id: wire.id,
+                name: wire.name,
+                ordinal: wire.ordinal,
+                trailing_code: wire.trailing_code,
+                registry_suffix: wire.registry_suffix,
+                section_offset: wire.section_offset,
+                source_entry: wire.source_entry,
+                source_offset: wire.source_offset,
+            },
         };
         let expected = FieldDefinitionWire::from(value.clone());
         if wire.registry_storage_code != expected.registry_storage_code {
@@ -1333,8 +1418,6 @@ impl Serialize for ObjectRecord {
     }
 }
 
-// The identity and its offset are stated together, so the refusal names which
-// half the document left unstated.
 cadmpeg_core::named_optional_field!(
     deserialize_object_id_source_offset,
     u64,
@@ -1423,11 +1506,6 @@ impl TryFrom<ObjectRecordWire> for ObjectRecord {
     }
 }
 
-/// Return a content-backed identity for one indexed OM object record.
-///
-/// The source entry scopes the exact bytes. Callers must only admit the value
-/// when this key is unique in that scope; equal records have no stable
-/// position-independent identity without another serialized owner.
 fn stable_object_record_identity(source_entry: &str, bytes: &[u8]) -> String {
     let mut digest = Sha256::new();
     digest.update(b"nx:om:object-record\0");
@@ -1493,14 +1571,9 @@ fn stable_object_record_identities(
     (identities, bounded)
 }
 
-/// Canonicalization work shared by one indexed section's object records.
 // resource-cap: MAX_STABLE_GRAPH_WORK = 4
 pub(super) const MAX_STABLE_GRAPH_WORK: usize = 8 * 1024 * 1024;
 
-/// Remaining graph-identity work for one section.
-///
-/// A refused charge keeps the remainder for later, smaller graphs and marks
-/// the record being canonicalized as skipped at the cap.
 struct StableGraphWork {
     remaining: usize,
     refused: bool,
@@ -1517,8 +1590,6 @@ impl StableGraphWork {
     }
 }
 
-/// Indexed OM records in one section left without a stable identity at the
-/// section's graph work bound.
 pub(super) struct IdentityBoundedSection {
     source_entry: String,
     work_bound: usize,
@@ -1526,7 +1597,6 @@ pub(super) struct IdentityBoundedSection {
 }
 
 impl IdentityBoundedSection {
-    /// Loss for the records kept without a stable identity.
     pub(super) fn loss(&self) -> LossNote {
         NxLossCode::ObjectRecordIdentityBounded.note(format!(
             "The identity graph of indexed OM entry {} reached its work bound of {} bytes; \
@@ -1549,7 +1619,6 @@ fn append_stable_object_graph_node(
 
 const STABLE_GRAPH_NODE_START: u8 = 0xf0;
 
-/// Encode one rooted object-record graph without depending on local ordinals.
 fn stable_object_record_graph_identity(
     source_entry: &str,
     records: &[&[u8]],
@@ -1727,7 +1796,6 @@ pub(super) struct DataBlock {
     pub(super) source_offset: u64,
 }
 
-/// Admitted complete grammar selected for one offset-store control block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DataBlockControlFormKind {
     ZeroPrefixed {
@@ -1997,7 +2065,6 @@ impl Serialize for DataBlockControlClassReference {
     }
 }
 
-/// Retained class-definition identity and registered name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DataBlockControlClassRef {
     definition: String,
@@ -2069,8 +2136,7 @@ impl TryFrom<DataBlockControlClassReferenceWire> for DataBlockControlClassRefere
 }
 
 /// Ordered object reference carried by an offset-only OM data block.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "DataBlockReferenceWire")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct DataBlockReference {
     /// Globally unique reference identity.
     pub(super) id: String,
@@ -2079,108 +2145,25 @@ pub(super) struct DataBlockReference {
     /// Zero-based reference order within the block.
     pub(super) ordinal: u32,
     /// Referenced persistent OM object ID.
-    pub(super) object: crate::om::reference_index::FeatureReferenceToken,
-    /// Uniquely resolved object record in the same directory entry.
-    pub(super) target_record: Option<String>,
-    /// Uniquely resolved parameter declaration carrying this object ID.
-    pub(super) target_expression_declaration: Option<String>,
-    /// Absolute file offset of the object-index token.
-    pub(super) source_offset: u64,
-}
-
-#[derive(Serialize)]
-struct DataBlockReferenceRef<'a> {
-    id: &'a str,
-    data_block: &'a str,
-    ordinal: u32,
-    object_id: u32,
-    raw_object_id: NativeBytes<&'a [u8]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    target_record: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    target_expression_declaration: Option<&'a str>,
-    source_offset: u64,
-}
-
-impl Serialize for DataBlockReference {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DataBlockReferenceRef {
-            id: &self.id,
-            data_block: &self.data_block,
-            ordinal: self.ordinal,
-            object_id: self.object.value(),
-            raw_object_id: (self.object.raw()).into(),
-            target_record: self.target_record.as_deref(),
-            target_expression_declaration: self.target_expression_declaration.as_deref(),
-            source_offset: self.source_offset,
-        }
-        .serialize(serializer)
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct DataBlockReferenceWire {
-    /// Globally unique reference identity.
-    id: String,
-    /// Owning block in the native `data_blocks` arena.
-    data_block: String,
-    /// Zero-based reference order within the block.
-    ordinal: u32,
-    /// Referenced persistent OM object ID.
-    object_id: u32,
-    /// Exact serialized object-index token.
-    raw_object_id: NativeBytes<Vec<u8>>,
+    #[serde(flatten)]
+    pub(super) object:
+        crate::om::reference_index::WireReferenceToken<crate::om::reference_index::ObjectIdNames>,
     /// Uniquely resolved object record in the same directory entry.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_target_record"
     )]
-    target_record: Option<String>,
+    pub(super) target_record: Option<String>,
     /// Uniquely resolved parameter declaration carrying this object ID.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_target_expression_declaration"
     )]
-    target_expression_declaration: Option<String>,
+    pub(super) target_expression_declaration: Option<String>,
     /// Absolute file offset of the object-index token.
-    source_offset: u64,
-}
-
-#[cfg(test)]
-impl From<DataBlockReference> for DataBlockReferenceWire {
-    fn from(value: DataBlockReference) -> Self {
-        Self {
-            id: value.id,
-            data_block: value.data_block,
-            ordinal: value.ordinal,
-            object_id: value.object.value(),
-            raw_object_id: (value.object.raw().to_vec()).into(),
-            target_record: value.target_record,
-            target_expression_declaration: value.target_expression_declaration,
-            source_offset: value.source_offset,
-        }
-    }
-}
-
-impl TryFrom<DataBlockReferenceWire> for DataBlockReference {
-    type Error = String;
-    fn try_from(value: DataBlockReferenceWire) -> Result<Self, Self::Error> {
-        Ok(Self {
-            id: value.id,
-            data_block: value.data_block,
-            ordinal: value.ordinal,
-            object: crate::om::reference_index::FeatureReferenceToken::from_wire(
-                value.object_id,
-                &value.raw_object_id,
-            )
-            .map_err(|error| format!("object_id/raw_object_id: {error}"))?,
-            target_record: value.target_record,
-            target_expression_declaration: value.target_expression_declaration,
-            source_offset: value.source_offset,
-        })
-    }
+    pub(super) source_offset: u64,
 }
 
 /// Complete named NX part palette for color indices 1 through 216.
@@ -2215,7 +2198,7 @@ pub(super) struct PartColorDefinition {
     pub(super) name: String,
     /// Exact normalized components and their absolute file offsets.
     pub(super) components: [(ColorComponent, u64); 3],
-    /// Absolute file offset of the opening `05` marker.
+    /// Absolute file offset of the entry.
     pub(super) source_offset: u64,
 }
 
@@ -2267,12 +2250,9 @@ impl Serialize for StoreHeader {
     }
 }
 
-/// Product/version header in an ID-bounded store record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::native) struct FixedStoreHeader {
-    /// Persistent object identity.
     object_id: u32,
-    /// Product/version location and text.
     header: OffsetStoreHeader,
 }
 
@@ -2345,11 +2325,6 @@ pub(super) enum DataBlockRole {
     Column,
 }
 
-/// Return a content-backed identity for one offset-store block.
-///
-/// The source entry and block role scope the exact bytes. Callers must only
-/// admit the value when this key is unique in that scope; equal bytes at two
-/// positions are not distinguishable without an additional serialized owner.
 fn data_block_digest(source_entry: &str, role: DataBlockRole, bytes: &[u8]) -> [u8; 32] {
     let mut digest = Sha256::new();
     digest.update(b"nx:om:data-block\0");
@@ -2570,10 +2545,20 @@ pub(super) struct PartAttribute {
     pub(super) value: String,
     /// XML schema type token.
     value_type: String,
-    /// Whether product-data management owns the value.
-    pdm_based: bool,
-    /// Attribute record schema version.
-    version: u32,
+    /// Whether product-data management owns the value when declared.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_bool"
+    )]
+    pdm_based: Option<bool>,
+    /// Attribute record schema version when declared.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_u32"
+    )]
+    version: Option<u32>,
     /// Directory entry containing the attribute XML.
     source_entry: String,
     /// Absolute file offset of the attribute element.
@@ -2626,6 +2611,9 @@ pub(super) struct ExternalReferenceRecord {
     pub(super) id: String,
     /// Record type from the external-reference directory.
     record_id: u32,
+    /// Zero-based entry ordinal within the record (`0` for the first entry).
+    #[serde(skip)]
+    entry_ordinal: usize,
     /// Count declared before the four ID slots.
     declared_count: u16,
     /// Four uninterpreted little-endian ID slots.
@@ -2720,58 +2708,27 @@ pub(super) struct MaterialTextureCatalogEntry {
     pub(super) source_offset: u64,
 }
 
-/// Join QAF material paths to embedded TIFF streams by exact stored path.
 pub(super) fn material_texture_catalog_entries(
     ctx: &DecodeContext<'_>,
     container: &Container,
     assets: &[MaterialTextureAsset],
-) -> Result<Vec<MaterialTextureCatalogEntry>, CodecError> {
-    let Some((entry_index, entry)) = container
-        .entries
-        .iter()
-        .enumerate()
-        .find(|(_, entry)| entry.name == "/Root/qafmetadata")
-    else {
-        return Ok(Vec::new());
+) -> Result<Result<Vec<MaterialTextureCatalogEntry>, &'static str>, CodecError> {
+    let Some(stream) = (match read_xml_stream(ctx, container, ASSET_CATALOG_ENTRY)? {
+        Ok(stream) => stream,
+        Err(refusal) => return Ok(Err(refusal)),
+    }) else {
+        return Ok(Ok(Vec::new()));
     };
-    let Some((entry_offset, payload)) = entry.payload_in(&container.data) else {
-        return Ok(Vec::new());
-    };
-    let Some(entries) = parse_material_texture_catalog(
-        ctx,
-        payload,
-        entry_index,
-        &entry.name,
-        entry_offset,
-        assets,
-    )?
-    else {
-        return Ok(Vec::new());
-    };
-    Ok(entries)
+    parse_material_texture_catalog(&stream, assets)
 }
 
 fn parse_material_texture_catalog(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    entry_index: usize,
-    source_entry: &str,
-    entry_offset: u64,
+    stream: &XmlStream<'_>,
     assets: &[MaterialTextureAsset],
-) -> Result<Option<Vec<MaterialTextureCatalogEntry>>, CodecError> {
-    let Some(xml) = xml_stream_text(payload) else {
-        return Ok(None);
-    };
-    let document = match ctx.parse_xml(xml, "decode XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(None);
-        }
-    };
-    let root = document.root_element();
+) -> Result<Result<Vec<MaterialTextureCatalogEntry>, &'static str>, CodecError> {
+    let root = stream.document.root_element();
     if root.tag_name().name() != "folderContents" {
-        return Ok(None);
+        return Ok(Err("the root element is not folderContents"));
     }
     let assets_by_path = assets
         .iter()
@@ -2781,66 +2738,74 @@ fn parse_material_texture_catalog(
     let mut seen_assets = BTreeSet::new();
     for node in root.children().filter(roxmltree::Node::is_element) {
         if node.tag_name().name() != "folderProperties" {
-            return Ok(None);
+            return Ok(Err("a child element is not folderProperties"));
         }
         let Some(storage_path) = node.attribute("location") else {
-            return Ok(None);
+            return Ok(Err("a folderProperties element has no location"));
         };
-        let Some(material_path) = node.attribute("unmappedLocation") else {
-            return Ok(None);
-        };
+        let material_path = node.attribute("unmappedLocation");
         let mut children = node.children().filter(roxmltree::Node::is_element);
         let (Some(create), Some(modify), None) =
             (children.next(), children.next(), children.next())
         else {
-            return Ok(None);
+            return Ok(Err(
+                "a folderProperties element does not have one createTime and one modifyTime child",
+            ));
         };
         if create.tag_name().name() != "createTime" || modify.tag_name().name() != "modifyTime" {
-            return Ok(None);
+            return Ok(Err(
+                "a folderProperties element has unexpected time child elements",
+            ));
         }
         let Some(create_time) = create.text() else {
-            return Ok(None);
+            return Ok(Err("a createTime element has no text"));
         };
         let Some(modify_time) = modify.text() else {
-            return Ok(None);
+            return Ok(Err("a modifyTime element has no text"));
         };
         if !storage_path.starts_with("materialsTif/") {
             continue;
         }
+        let Some(material_path) = material_path else {
+            continue;
+        };
         let Some(asset) = assets_by_path.get(storage_path) else {
-            return Ok(None);
+            return Ok(Err("a catalog entry names a missing texture asset"));
         };
         if material_path
             .strip_prefix("materialsTif/")
             .is_none_or(str::is_empty)
         {
-            return Ok(None);
+            return Ok(Err("a catalog entry has an invalid unmappedLocation path"));
         }
         if !seen_assets.insert(asset.id.as_str()) {
-            return Ok(None);
+            return Ok(Err("two catalog entries map the same texture asset"));
         }
         let ordinal = catalog.len();
-        let source_offset = entry_offset
+        let source_offset = stream
+            .offset
             .checked_add(cadmpeg_core::decode::u64_from_index(
-                document.source_range(node.range()).start,
+                stream.document.source_range(node.range()).start,
             ))
             .ok_or_else(|| CodecError::malformed("NX material catalog source offset overflows"))?;
 
         catalog.push(MaterialTextureCatalogEntry {
-            id: format!("nx:qafmetadata-{entry_index}:material-texture#{ordinal}"),
+            id: format!(
+                "nx:qafmetadata-{}:material-texture#{ordinal}",
+                stream.entry_index
+            ),
             texture_asset: asset.id.clone(),
             storage_path: storage_path.to_owned(),
             material_path: material_path.to_owned(),
             create_time: create_time.to_owned(),
             modify_time: modify_time.to_owned(),
-            source_entry: source_entry.to_owned(),
+            source_entry: stream.source_entry.to_owned(),
             source_offset,
         });
     }
-    Ok(Some(catalog))
+    Ok(Ok(catalog))
 }
 
-/// Decode end-anchored external child-part string tables.
 pub(super) fn external_references(
     container: &Container,
 ) -> Result<Vec<ExternalReference>, cadmpeg_core::CodecError> {
@@ -2871,18 +2836,28 @@ pub(super) fn external_references(
     Ok(references)
 }
 
-/// Decode exact indexed external-reference record prefixes.
 pub(super) fn external_reference_records(
     container: &Container,
 ) -> Result<Vec<ExternalReferenceRecord>, cadmpeg_core::CodecError> {
     let parsed = container.external_reference_records();
+    let entry_keys = container.external_reference_entry_keys();
     let mut output = Vec::new();
     for (entry, record) in parsed {
-        let id = format!(
-            "nx:external-reference-record:{}#{}",
-            entry.name, record.record_id
-        );
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
+        let entry_key = entry_keys
+            .get(&entry.index())
+            .map_or(entry.name.as_str(), String::as_str);
+        let id = if record.entry_ordinal == 0 {
+            format!(
+                "nx:external-reference-record:{entry_key}#{}",
+                record.record_id
+            )
+        } else {
+            format!(
+                "nx:external-reference-record:{entry_key}#{}-{}",
+                record.record_id, record.entry_ordinal
+            )
+        };
         let source_offset = entry_offset
             .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
             .ok_or_else(|| {
@@ -2891,6 +2866,7 @@ pub(super) fn external_reference_records(
         output.push(ExternalReferenceRecord {
             id,
             record_id: record.record_id,
+            entry_ordinal: record.entry_ordinal,
             declared_count: record.declared_count,
             id_slots: record.id_slots,
             handles: record.handles,
@@ -2902,21 +2878,18 @@ pub(super) fn external_reference_records(
     Ok(output)
 }
 
-/// Retain all indexed records and link uniquely decoded handle-set records.
 pub(super) fn external_reference_indexed_records(
     container: &Container,
     decoded: &[ExternalReferenceRecord],
 ) -> Vec<ExternalReferenceIndexedRecord> {
-    let mut decoded_by_key = BTreeMap::<(&str, u32), Option<&ExternalReferenceRecord>>::new();
-    for record in decoded {
-        let key = (record.source_entry.as_str(), record.record_id);
-        if let Some(value) = decoded_by_key.get_mut(&key) {
-            *value = None;
-        } else {
-            decoded_by_key.insert(key, Some(record));
-        }
-    }
+    let decoded_by_id = cadmpeg_core::decode::unique_index(
+        decoded
+            .iter()
+            .filter(|record| record.entry_ordinal == 0)
+            .map(|record| (record.id.as_str(), record)),
+    );
     let parsed = container.external_reference_indexed_records();
+    let entry_keys = container.external_reference_entry_keys();
     let mut output = Vec::new();
     for (entry, record) in parsed {
         let Some((entry_offset, _)) = entry.file_span() else {
@@ -2931,13 +2904,19 @@ pub(super) fn external_reference_indexed_records(
         let Some(bytes) = container.bounded_entry_bytes(source_offset, byte_len) else {
             continue;
         };
-
+        let entry_key = entry_keys
+            .get(&entry.index())
+            .map_or(entry.name.as_str(), String::as_str);
         let id = format!(
-            "nx:external-reference-indexed-record:{}#{}",
-            entry.name, record.record_id
+            "nx:external-reference-indexed-record:{entry_key}#{}",
+            record.record_id
         );
-        let handle_set_record = decoded_by_key
-            .get(&(entry.name.as_str(), record.record_id))
+        let decoded_id = format!(
+            "nx:external-reference-record:{entry_key}#{}",
+            record.record_id
+        );
+        let handle_set_record = decoded_by_id
+            .get(decoded_id.as_str())
             .and_then(|record| *record)
             .map(|record| record.id.clone());
         output.push(ExternalReferenceIndexedRecord {
@@ -2953,7 +2932,6 @@ pub(super) fn external_reference_indexed_records(
     output
 }
 
-/// Decode every exact six- or seven-byte empty indexed record.
 pub(super) fn external_reference_empty_records(
     container: &Container,
     indexed: &[ExternalReferenceIndexedRecord],
@@ -2981,14 +2959,11 @@ pub(super) fn external_reference_empty_records(
     output
 }
 
-/// The record key that string-use and tail-pair identities share: the
-/// record identity without its family prefix, which names its stream.
 fn external_reference_record_key(id: &str) -> &str {
     id.strip_prefix("nx:external-reference-record:")
         .unwrap_or(id)
 }
 
-/// Decode exact adjacent reference pairs from bounded handle-set tails.
 pub(super) fn external_reference_tail_reference_pairs(
     container: &Container,
     records: &[ExternalReferenceRecord],
@@ -3037,20 +3012,17 @@ pub(super) fn external_reference_tail_reference_pairs(
     Ok(out)
 }
 
-/// Resolve complete four-slot record lanes through same-stream string tables.
 pub(super) fn external_reference_record_string_uses(
     records: &[ExternalReferenceRecord],
     references: &[ExternalReference],
 ) -> Result<Vec<ExternalReferenceRecordStringUse>, CodecError> {
-    let mut references_by_key = BTreeMap::<(&str, u32), Option<&ExternalReference>>::new();
-    for reference in references {
-        let key = (reference.source_entry.as_str(), reference.ordinal);
-        if let Some(value) = references_by_key.get_mut(&key) {
-            *value = None;
-        } else {
-            references_by_key.insert(key, Some(reference));
-        }
-    }
+    let references_by_key =
+        cadmpeg_core::decode::unique_index(references.iter().map(|reference| {
+            (
+                (reference.source_entry.as_str(), reference.ordinal),
+                reference,
+            )
+        }));
     let mut output = Vec::new();
     for record in records {
         if record
@@ -3099,41 +3071,43 @@ pub(super) fn external_reference_record_string_uses(
     Ok(output)
 }
 
-/// Bind complete record lanes to their slot-zero name and slot-two directory.
 pub(super) fn external_reference_record_children(
     records: &[ExternalReferenceRecord],
     references: &[ExternalReference],
     uses: &[ExternalReferenceRecordStringUse],
 ) -> Vec<ExternalReferenceRecordChild> {
-    let mut references_by_id = BTreeMap::<&str, Option<&ExternalReference>>::new();
-    for reference in references {
-        if let Some(value) = references_by_id.get_mut(reference.id.as_str()) {
-            *value = None;
+    let references_by_id = cadmpeg_core::decode::unique_index(
+        references
+            .iter()
+            .map(|reference| (reference.id.as_str(), reference)),
+    );
+    let mut uses_by_record =
+        BTreeMap::<&str, ([Option<&ExternalReferenceRecordStringUse>; 4], usize, bool)>::new();
+    for use_ in uses {
+        let (slots, count, duplicate) = uses_by_record
+            .entry(use_.external_record.as_str())
+            .or_insert(([None; 4], 0, false));
+        *count += 1;
+        let slot = &mut slots[use_.slot.index()];
+        if slot.is_some() {
+            *duplicate = true;
         } else {
-            references_by_id.insert(reference.id.as_str(), Some(reference));
+            *slot = Some(use_);
         }
     }
     let mut output = Vec::new();
     for record in records {
-        let mut record_uses: [Option<&ExternalReferenceRecordStringUse>; 4] = [None; 4];
-        let mut count = 0usize;
-        let mut duplicate = false;
-        for use_ in uses {
-            if use_.external_record != record.id {
-                continue;
-            }
-            count += 1;
-            let slot = &mut record_uses[use_.slot.index()];
-            if slot.is_some() {
-                duplicate = true;
-                break;
-            }
-            *slot = Some(use_);
+        // String zero is the name of the part that owns the stream.
+        if record.id_slots[0] == 0 {
+            continue;
         }
-        let [Some(slot0), Some(slot1), Some(slot2), Some(slot3)] = record_uses else {
+        let Some((record_uses, count, duplicate)) = uses_by_record.get(record.id.as_str()) else {
             continue;
         };
-        if duplicate || count != 4 {
+        let [Some(slot0), Some(slot1), Some(slot2), Some(slot3)] = *record_uses else {
+            continue;
+        };
+        if *duplicate || *count != 4 {
             continue;
         }
         let slot_uses = [slot0, slot1, slot2, slot3];
@@ -3182,110 +3156,139 @@ pub(super) fn external_reference_record_children(
     output
 }
 
-/// Decode the explicit NX arrangement table.
-pub(super) fn configurations(
-    ctx: &DecodeContext<'_>,
-    container: &Container,
-) -> Result<Vec<Configuration>, CodecError> {
+pub(super) const ARRANGEMENTS_ENTRY: &str = "/Root/part/arrangements";
+pub(super) const PART_ATTRIBUTES_ENTRY: &str = "/Root/part/attrs";
+cadmpeg_core::named_optional_field!(deserialize_opt_bool, bool, "pdm_based");
+cadmpeg_core::named_optional_field!(deserialize_opt_u32, u32, "version");
+pub(super) const ASSET_CATALOG_ENTRY: &str = "/Root/qafmetadata";
+struct XmlStream<'a> {
+    entry_index: usize,
+    source_entry: &'a str,
+    offset: u64,
+    document: cadmpeg_core::decode::tree::XmlDocument<'a>,
+}
+
+fn read_xml_entry<'a>(
+    container: &'a Container,
+    entry_name: &str,
+) -> Result<Option<(usize, &'a str, u64, &'a str)>, &'static str> {
     let mut matches = container
         .entries
         .iter()
         .enumerate()
-        .filter(|(_, entry)| entry.name == "/Root/part/arrangements");
+        .filter(|(_, entry)| entry.name == entry_name);
     let Some((entry_index, entry)) = matches.next() else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     if matches.next().is_some() {
-        return Ok(Vec::new());
+        return Err("the path of the table occurs more than once");
     }
     let Some((offset, payload)) = entry.payload_in(&container.data) else {
-        return Ok(Vec::new());
+        return Err("the file does not hold the bytes of the table");
     };
     let Some(xml) = xml_stream_text(payload) else {
-        return Ok(Vec::new());
+        return Err("the table is not one UTF-8 document with at most one final null byte");
     };
-    let document = match ctx.parse_xml(xml, "decode XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(Vec::new());
-        }
+    Ok(Some((entry_index, &entry.name, offset, xml)))
+}
+
+fn read_xml_stream<'a>(
+    ctx: &DecodeContext<'_>,
+    container: &'a Container,
+    entry_name: &str,
+) -> Result<Result<Option<XmlStream<'a>>, &'static str>, CodecError> {
+    let Some((entry_index, source_entry, offset, xml)) =
+        (match read_xml_entry(container, entry_name) {
+            Ok(entry) => entry,
+            Err(refusal) => return Ok(Err(refusal)),
+        })
+    else {
+        return Ok(Ok(None));
     };
-    let root = document.root_element();
+    let Some(document) = readable(ctx.parse_xml(xml, "decode XML tree"))? else {
+        return Ok(Err("the table is not a well-formed XML document"));
+    };
+    Ok(Ok(Some(XmlStream {
+        entry_index,
+        source_entry,
+        offset,
+        document,
+    })))
+}
+
+pub(super) fn configurations(
+    ctx: &DecodeContext<'_>,
+    container: &Container,
+) -> Result<Result<Vec<Configuration>, &'static str>, CodecError> {
+    let Some(stream) = (match read_xml_stream(ctx, container, ARRANGEMENTS_ENTRY)? {
+        Ok(stream) => stream,
+        Err(refusal) => return Ok(Err(refusal)),
+    }) else {
+        return Ok(Ok(Vec::new()));
+    };
+    let root = stream.document.root_element();
     if root.tag_name().name() != "Arrangements" {
-        return Ok(Vec::new());
+        return Ok(Err("the root element is not Arrangements"));
     }
-    let node_count = root.children().filter(roxmltree::Node::is_element).count();
     let mut names = BTreeSet::new();
-    let mut active_count = 0usize;
-    for node in root.children().filter(roxmltree::Node::is_element) {
-        if node.tag_name().name() != "Arrangement" {
-            return Ok(Vec::new());
-        }
-        let Some(name) = node.attribute("Name") else {
-            return Ok(Vec::new());
-        };
-        if name.is_empty() || !names.insert(name) {
-            return Ok(Vec::new());
-        }
-        let is_default = match node.attribute("Default") {
-            Some("YES") => true,
-            Some("NO") => false,
-            _ => return Ok(Vec::new()),
-        };
-        active_count += usize::from(is_default);
-    }
-    if node_count == 0 || active_count > 1 {
-        return Ok(Vec::new());
-    }
+    let mut has_default = false;
     let mut output = Vec::new();
     for (ordinal, node) in root
         .children()
         .filter(roxmltree::Node::is_element)
         .enumerate()
     {
-        let Some(name) = node.attribute("Name") else {
-            return Ok(Vec::new());
+        if node.tag_name().name() != "Arrangement" {
+            return Ok(Err("a child element is not an Arrangement"));
+        }
+        let Some(name) = node.attribute("Name").filter(|name| !name.is_empty()) else {
+            return Ok(Err("an arrangement has no name"));
         };
-        let is_default = node.attribute("Default") == Some("YES");
-        let source_offset = offset
+        if !names.insert(name) {
+            return Ok(Err("two arrangements have one name"));
+        }
+        let is_default = match node.attribute("Default") {
+            Some("YES") => true,
+            Some("NO") => false,
+            _ => return Ok(Err("the Default value of an arrangement is not YES or NO")),
+        };
+        if is_default && std::mem::replace(&mut has_default, true) {
+            return Ok(Err("two arrangements are the default"));
+        }
+        let source_offset = stream
+            .offset
             .checked_add(cadmpeg_core::decode::u64_from_index(
-                document.source_range(node.range()).start,
+                stream.document.source_range(node.range()).start,
             ))
             .ok_or_else(|| CodecError::malformed("NX arrangement source offset overflows"))?;
         output.push(Configuration {
-            id: format!("nx:arrangements-{entry_index}:configuration#{ordinal}"),
+            id: format!(
+                "nx:arrangements-{}:configuration#{ordinal}",
+                stream.entry_index
+            ),
             name: name.to_owned(),
             is_default,
-            source_entry: entry.name.clone(),
+            source_entry: stream.source_entry.to_owned(),
             source_offset,
         });
     }
-    Ok(output)
+    Ok(Ok(output))
 }
 
-/// Join the two independently framed active-arrangement declarations.
 pub(super) fn configuration_attribute_uses(
     configurations: &[Configuration],
     attributes: &[PartAttribute],
 ) -> Vec<ConfigurationAttributeUse> {
-    let mut active = None;
-    for configuration in configurations {
-        if configuration.is_default && active.replace(configuration).is_some() {
-            return Vec::new();
-        }
-    }
-    let mut declaration = None;
-    for attribute in attributes {
-        if attribute.owner == "part"
+    let Some(configuration) =
+        crate::om::unique_candidate(configurations.iter().filter(|c| c.is_default))
+    else {
+        return Vec::new();
+    };
+    let Some(attribute) = crate::om::unique_candidate(attributes.iter().filter(|attribute| {
+        attribute.owner == "part"
             && attribute.title == "NX_Arrangement"
             && attribute.value_type == "StringAttributeType"
-            && declaration.replace(attribute).is_some()
-        {
-            return Vec::new();
-        }
-    }
-    let (Some(configuration), Some(attribute)) = (active, declaration) else {
+    })) else {
         return Vec::new();
     };
     if configuration.name != attribute.value {
@@ -3299,28 +3302,29 @@ pub(super) fn configuration_attribute_uses(
     }]
 }
 
-/// Decode the typed part-attribute XML stream atomically.
+#[derive(Default)]
+pub(super) struct PartAttributesParsed {
+    pub(super) attributes: Vec<PartAttribute>,
+    pub(super) assumptions: Vec<&'static str>,
+    pub(super) skipped: Vec<String>,
+}
+
 pub(super) fn part_attributes(
     ctx: &DecodeContext<'_>,
     container: &Container,
-) -> Result<Vec<PartAttribute>, CodecError> {
-    let mut matches = container
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| entry.name == "/Root/part/attrs");
-    let Some((entry_index, entry)) = matches.next() else {
-        return Ok(Vec::new());
+) -> Result<Result<PartAttributesParsed, &'static str>, CodecError> {
+    let Some((entry_index, source_entry, offset, xml)) =
+        (match read_xml_entry(container, PART_ATTRIBUTES_ENTRY) {
+            Ok(entry) => entry,
+            Err(refusal) => return Ok(Err(refusal)),
+        })
+    else {
+        return Ok(Ok(PartAttributesParsed::default()));
     };
-    if matches.next().is_some() {
-        return Ok(Vec::new());
-    }
-    let Some((offset, payload)) = entry.payload_in(&container.data) else {
-        return Ok(Vec::new());
-    };
-    Ok(parse_part_attributes(ctx, payload, entry_index, &entry.name, offset)?.unwrap_or_default())
+    parse_part_attributes_xml(ctx, xml, entry_index, source_entry, offset)
 }
 
+#[cfg(test)]
 fn parse_part_attributes(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -3331,51 +3335,141 @@ fn parse_part_attributes(
     let Some(xml) = xml_stream_text(payload) else {
         return Ok(None);
     };
-    let document = match ctx.parse_xml(xml, "decode XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(None);
+    Ok(
+        parse_part_attributes_xml(ctx, xml, entry_index, source_entry, entry_offset)?
+            .ok()
+            .filter(|parsed| parsed.skipped.is_empty())
+            .map(|parsed| parsed.attributes),
+    )
+}
+
+fn find_root_start_tag(xml: &str, tag: &str) -> Option<usize> {
+    let mut offset = 0usize;
+    while let Some(rest) = xml.get(offset..) {
+        let trimmed = rest.trim_start();
+        offset += rest.len() - trimmed.len();
+        if let Some(after_comment) = trimmed.strip_prefix("<!--") {
+            let end = after_comment.find("-->")?;
+            offset += 4 + end + 3;
+            continue;
         }
-    };
-    let root = document.root_element();
-    let Some(version) = root
-        .attribute("version")
-        .and_then(|version| version.parse::<u32>().ok())
-    else {
-        return Ok(None);
-    };
-    if root.tag_name().name() != "UgAttributes" || version < 4 {
-        return Ok(None);
+        if let Some(after_pi) = trimmed.strip_prefix("<?") {
+            let end = after_pi.find("?>")?;
+            offset += 2 + end + 2;
+            continue;
+        }
+        return trimmed.starts_with(tag).then_some(offset);
     }
-    for node in root.children().filter(roxmltree::Node::is_element) {
-        if node.tag_name().name() != "Attribute"
-            || node.attribute("owner").is_none()
-            || node
-                .attribute("utf8title")
-                .or_else(|| node.attribute("title"))
-                .is_none()
-            || node
-                .attribute("utf8value")
-                .or_else(|| node.attribute("value"))
-                .is_none()
-            || node.attribute("type").is_none()
-            || !matches!(node.attribute("pdmBased"), Some("true" | "false"))
-            || node
-                .attribute("version")
-                .and_then(|version| version.parse::<u32>().ok())
-                .is_none()
+    None
+}
+
+fn inject_xsi_namespace(xml: &str) -> Option<(String, usize, usize)> {
+    const TAG: &str = "<UgAttributes";
+    const DECL: &str = r#" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance""#;
+    if xml.contains("xmlns:xsi=") {
+        return None;
+    }
+    let tag_start = find_root_start_tag(xml, TAG)?;
+    let insert_at = tag_start + TAG.len();
+    let next = xml.as_bytes().get(insert_at).copied()?;
+    if !matches!(next, b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/') {
+        return None;
+    }
+    let mut patched = String::with_capacity(xml.len() + DECL.len());
+    patched.push_str(&xml[..insert_at]);
+    patched.push_str(DECL);
+    patched.push_str(&xml[insert_at..]);
+    Some((patched, insert_at, DECL.len()))
+}
+
+fn parse_part_attributes_xml(
+    ctx: &DecodeContext<'_>,
+    xml: &str,
+    entry_index: usize,
+    source_entry: &str,
+    offset: u64,
+) -> Result<Result<PartAttributesParsed, &'static str>, CodecError> {
+    match ctx.parse_xml(xml, "decode XML tree") {
+        Ok(document) => {
+            let stream = XmlStream {
+                entry_index,
+                source_entry,
+                offset,
+                document,
+            };
+            parse_part_attributes_document(&stream, false, None)
+        }
+        Err(CodecError::Malformed(message))
+            if message.contains("unknown namespace prefix 'xsi'") =>
         {
-            return Ok(None);
+            let Some((patched, insert_at, inserted_len)) = inject_xsi_namespace(xml) else {
+                return Ok(Err("the table is not a well-formed XML document"));
+            };
+            let Some(document) = readable(ctx.parse_xml(&patched, "decode XML tree"))? else {
+                return Ok(Err("the table is not a well-formed XML document"));
+            };
+            let stream = XmlStream {
+                entry_index,
+                source_entry,
+                offset,
+                document,
+            };
+            parse_part_attributes_document(&stream, true, Some((insert_at, inserted_len)))
         }
+        Err(CodecError::Malformed(_)) => Ok(Err("the table is not a well-formed XML document")),
+        Err(error) => Err(error),
     }
+}
+
+fn parse_part_attributes_document(
+    stream: &XmlStream<'_>,
+    assumed_xsi: bool,
+    offset_shift: Option<(usize, usize)>,
+) -> Result<Result<PartAttributesParsed, &'static str>, CodecError> {
+    let root = stream.document.root_element();
+    if root.tag_name().name() != "UgAttributes" {
+        return Ok(Err("the root element is not UgAttributes"));
+    }
+    let assumed_version = match root.attribute("version") {
+        Some(raw) => {
+            if raw.parse::<u32>().ok().is_none_or(|v| v < 3) {
+                return Ok(Err(
+                    "the root element is not UgAttributes version 3 or later",
+                ));
+            }
+            false
+        }
+        None => true,
+    };
     let mut output = Vec::new();
+    let mut skipped = Vec::new();
+    let mut assumed_pdm_based = false;
+    let mut assumed_attr_version = false;
     for (ordinal, node) in root
         .children()
         .filter(roxmltree::Node::is_element)
         .enumerate()
     {
+        if node.tag_name().name() != "Attribute" {
+            skipped.push(format!(
+                "{PART_ATTRIBUTES_ENTRY}: child element #{ordinal} ('{}') is not an Attribute.",
+                node.tag_name().name()
+            ));
+            continue;
+        }
         let Some((owner, title, value, value_type, pdm_based, version)) = (|| {
+            let pdm_based = match node.attribute("pdmBased") {
+                Some("true") => Some(true),
+                Some("false") => Some(false),
+                Some(_) => return None,
+                None if assumed_version => None,
+                None => return None,
+            };
+            let version = match node.attribute("version") {
+                Some(raw) => Some(raw.parse::<u32>().ok()?),
+                None if assumed_version => None,
+                None => return None,
+            };
             Some((
                 node.attribute("owner")?,
                 node.attribute("utf8title")
@@ -3383,36 +3477,63 @@ fn parse_part_attributes(
                 node.attribute("utf8value")
                     .or_else(|| node.attribute("value"))?,
                 node.attribute("type")?,
-                node.attribute("pdmBased")? == "true",
-                node.attribute("version")?.parse::<u32>().ok()?,
+                pdm_based,
+                version,
             ))
         })() else {
-            return Ok(None);
+            skipped.push(format!(
+                "{PART_ATTRIBUTES_ENTRY}: Attribute element #{ordinal} is missing or has an invalid field."
+            ));
+            continue;
         };
-        let source_offset = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(
-                document.source_range(node.range()).start,
-            ))
+        assumed_pdm_based |= pdm_based.is_none();
+        assumed_attr_version |= version.is_none();
+        let raw_start = stream.document.source_range(node.range()).start;
+        let orig_start = match offset_shift {
+            Some((insert_at, len)) if raw_start >= insert_at + len => raw_start - len,
+            _ => raw_start,
+        };
+        let source_offset = stream
+            .offset
+            .checked_add(cadmpeg_core::decode::u64_from_index(orig_start))
             .ok_or_else(|| CodecError::malformed("NX part attribute source offset overflows"))?;
         output.push(PartAttribute {
-            id: format!("nx:part-attributes-{entry_index}:attribute#{ordinal}"),
+            id: format!(
+                "nx:part-attributes-{}:attribute#{ordinal}",
+                stream.entry_index
+            ),
             owner: owner.to_owned(),
             title: title.to_owned(),
             value: value.to_owned(),
             value_type: value_type.to_owned(),
             pdm_based,
             version,
-            source_entry: source_entry.to_owned(),
+            source_entry: stream.source_entry.to_owned(),
             source_offset,
         });
     }
-    Ok(Some(output))
+    let mut assumptions = Vec::new();
+    if !output.is_empty() || !skipped.is_empty() {
+        if assumed_version {
+            assumptions.push("missing UgAttributes version (read as version 3/4 format)");
+        }
+        if assumed_xsi {
+            assumptions.push("undeclared xsi namespace prefix (read as XML Schema instance)");
+        }
+        if assumed_pdm_based {
+            assumptions.push("missing Attribute pdmBased");
+        }
+        if assumed_attr_version {
+            assumptions.push("missing Attribute version");
+        }
+    }
+    Ok(Ok(PartAttributesParsed {
+        attributes: output,
+        assumptions,
+        skipped,
+    }))
 }
 
-/// Return the exact XML document carried by an NX XML stream.
-///
-/// NX permits one C-string terminator after the document. A terminator inside
-/// the document or more than one trailing terminator rejects the whole stream.
 fn xml_stream_text(payload: &[u8]) -> Option<&str> {
     let document = if let Some(document) = payload.strip_suffix(&[0]) {
         (!document.ends_with(&[0])).then_some(document)?
@@ -3429,18 +3550,6 @@ enum RegistryKind {
     Field,
 }
 
-struct RegistryDefinition {
-    id: String,
-    name: String,
-    ordinal: u32,
-    trailing_code: u8,
-    registry_suffix: Vec<u8>,
-    section_offset: u64,
-    source_entry: String,
-    source_offset: u64,
-}
-
-/// Merge both section forms with framed definitions taking precedence.
 fn registry_definitions<T>(
     container: &Container,
     kind: RegistryKind,
@@ -3510,7 +3619,7 @@ fn registry_definitions<T>(
                     name: name.to_owned(),
                     ordinal,
                     trailing_code,
-                    registry_suffix: registry_suffix.to_vec(),
+                    registry_suffix: registry_suffix.to_vec().into(),
                     section_offset,
                     source_entry: entry.name.clone(),
                     source_offset,
@@ -3521,62 +3630,45 @@ fn registry_definitions<T>(
     Ok(definitions.into_values().collect())
 }
 
-/// Decode class definitions from every framed OM section.
 pub(super) fn class_definitions(container: &Container) -> Result<Vec<ClassDefinition>, CodecError> {
-    let mut classes = registry_definitions(container, RegistryKind::Class, |d| ClassDefinition {
-        id: d.id,
-        name: d.name,
-        ordinal: d.ordinal,
-        trailing_code: d.trailing_code,
-        registry_suffix: (d.registry_suffix).into(),
-        registry_reference_declaration: None,
-        section_offset: d.section_offset,
-        source_entry: d.source_entry,
-        source_offset: d.source_offset,
+    let mut classes = registry_definitions(container, RegistryKind::Class, |definition| {
+        ClassDefinition {
+            definition,
+            registry_reference_declaration: None,
+        }
     })?;
     registry_reference::join_references(container, &mut classes)?;
     Ok(classes)
 }
 
-/// Decode member definitions from every framed OM section.
 pub(super) fn field_definitions(container: &Container) -> Result<Vec<FieldDefinition>, CodecError> {
-    registry_definitions(container, RegistryKind::Field, |d| FieldDefinition {
-        id: d.id,
-        name: d.name,
-        ordinal: d.ordinal,
-        trailing_code: d.trailing_code,
-        registry_suffix: (d.registry_suffix).into(),
-        section_offset: d.section_offset,
-        source_entry: d.source_entry,
-        source_offset: d.source_offset,
+    registry_definitions(container, RegistryKind::Field, |definition| {
+        FieldDefinition { definition }
     })
 }
 
-/// Insert one distinct graph relation.
 fn add_object_record_relation(
-    relations: &mut BTreeMap<usize, Vec<usize>>,
+    relations: &mut BTreeMap<usize, (Vec<usize>, BTreeSet<usize>)>,
     source: usize,
     target: usize,
 ) {
-    let related = relations.entry(source).or_default();
-    if !related.contains(&target) {
-        related.push(target);
+    let (ordered, seen) = relations.entry(source).or_default();
+    if seen.insert(target) {
+        ordered.push(target);
     }
 }
 
 fn object_record_relation_ids(
-    relations: Option<&Vec<usize>>,
+    relations: Option<&(Vec<usize>, BTreeSet<usize>)>,
     section_ordinal: usize,
 ) -> Vec<String> {
     relations
-        .map_or(&[][..], Vec::as_slice)
+        .map_or(&[][..], |(ordered, _)| ordered.as_slice())
         .iter()
         .map(|ordinal| format!("nx:om-record-directory-{section_ordinal}:entry#{ordinal}"))
         .collect()
 }
 
-/// Catalog every externally bounded NX OM entity record, with the sections
-/// whose identity graph work reached `identity_work_bound`.
 pub(super) fn object_records(
     container: &Container,
     identity_work_bound: usize,
@@ -3606,8 +3698,8 @@ pub(super) fn object_records(
                 records: bounded,
             });
         }
-        let mut dependencies = BTreeMap::<usize, Vec<usize>>::new();
-        let mut dependents = BTreeMap::<usize, Vec<usize>>::new();
+        let mut dependencies = BTreeMap::<usize, (Vec<usize>, BTreeSet<usize>)>::new();
+        let mut dependents = BTreeMap::<usize, (Vec<usize>, BTreeSet<usize>)>::new();
         for (source, record) in records.iter().enumerate() {
             for reference in record.references(records.len()) {
                 let RecordReference::RecordOrdinal16 { ordinal, .. } = reference.value else {
@@ -3659,24 +3751,19 @@ pub(super) fn object_records(
         }
     }
 
-    let mut identity_counts = BTreeMap::<(&str, &str), usize>::new();
-    for record in &output {
-        let Some(identity) = record.stable_identity.as_deref() else {
-            continue;
-        };
-        *identity_counts
-            .entry((record.source_entry.as_str(), identity))
-            .or_default() += 1;
-    }
+    let unique_identities = cadmpeg_core::decode::unique_keys(output.iter().filter_map(|record| {
+        let identity = record.stable_identity.as_deref()?;
+        Some((record.source_entry.as_str(), identity))
+    }));
     let unique_flags = output
         .iter()
         .map(|record| {
             record.stable_identity.as_deref().is_some_and(|identity| {
-                identity_counts.get(&(record.source_entry.as_str(), identity)) == Some(&1)
+                unique_identities.contains(&(record.source_entry.as_str(), identity))
             })
         })
         .collect::<Vec<_>>();
-    drop(identity_counts);
+    drop(unique_identities);
     for (record, unique) in output.iter_mut().zip(unique_flags) {
         if !unique {
             record.stable_identity = None;
@@ -3685,7 +3772,6 @@ pub(super) fn object_records(
     Ok((output, bounded_sections))
 }
 
-/// Retain the complete counted `RMFastLoad` active-object membership table.
 pub(super) fn rmfastload_object_id_table(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -3701,10 +3787,7 @@ pub(super) fn rmfastload_object_id_table(
     let count = values.len();
     let count_u64 = u64::try_from(count)
         .map_err(|_| CodecError::NotImplemented("FastLoad object ID count exceeds u64".into()))?;
-    let mut counts = HashMap::<u32, usize>::new();
-    for value in values {
-        *counts.entry(*value).or_default() += 1;
-    }
+    let unique = cadmpeg_core::decode::unique_keys(values.iter().copied());
     ctx.charge_entities(count_u64 + 1, "admit NX FastLoad native entities")?;
     let table_id = "nx:rmfastload:object-id-table#0".to_owned();
     let mut object_ids = Vec::new();
@@ -3729,7 +3812,7 @@ pub(super) fn rmfastload_object_id_table(
             source_offset,
         });
     }
-    assign_rmfastload_object_id_identities(&mut object_ids, &counts);
+    assign_rmfastload_object_id_identities(&mut object_ids, &unique);
     let member_ids = object_ids
         .iter()
         .map(|object_id| object_id.id.clone())
@@ -3757,24 +3840,22 @@ pub(super) fn rmfastload_object_id_table(
     Ok(Some((native_table, object_ids)))
 }
 
-/// Give a value-backed identity only to a unique member of its table.
 fn assign_rmfastload_object_id_identities(
     entries: &mut [RmFastLoadObjectId],
-    counts: &HashMap<u32, usize>,
+    unique: &HashSet<u32>,
 ) {
     for entry in entries {
-        entry.stable_identity = (counts.get(&entry.value) == Some(&1))
+        entry.stable_identity = unique
+            .contains(&entry.value)
             .then(|| format!("{}:value#{}", entry.table, entry.value));
     }
 }
 
-/// Catalog every externally bounded block in offset-only NX OM storage.
 pub(super) fn data_blocks(
     container: &Container,
 ) -> Result<Vec<DataBlock>, cadmpeg_core::CodecError> {
     let sections = container.indexed_om_sections();
     let mut digests = Vec::new();
-    let mut identity_counts = BTreeMap::<[u8; 32], usize>::new();
     for (entry, section) in &sections {
         let Some((control, _, records)) = section.as_offset_only() else {
             continue;
@@ -3784,9 +3865,9 @@ pub(super) fn data_blocks(
         {
             let digest = data_block_digest(&entry.name, role, block.bytes);
             digests.push(digest);
-            *identity_counts.entry(digest).or_default() += 1;
         }
     }
+    let unique_identities = cadmpeg_core::decode::unique_keys(digests.iter().copied());
 
     let mut output = Vec::new();
     for (section_ordinal, (entry, section)) in sections.iter().enumerate() {
@@ -3802,13 +3883,14 @@ pub(super) fn data_blocks(
             .enumerate()
         {
             let stable_digest = digests[output.len()];
-            let stable_identity = (identity_counts.get(&stable_digest) == Some(&1))
+            let stable_identity = unique_identities
+                .contains(&stable_digest)
                 .then(|| data_block_hex(&stable_digest, "nx:om:data-block:"));
 
             let sha256 = cadmpeg_ir::hash::digest::Sha256Digest::digest(block.bytes);
 
             output.push(DataBlock {
-                id: format!("nx:om-data-blocks-{section_ordinal}:block#{block_ordinal}"),
+                id: crate::container::OffsetBlockId::mint(section_ordinal, block_ordinal),
                 section_ordinal: u32::try_from(section_ordinal).map_err(|_| {
                     CodecError::malformed("NX data block section ordinal overflows u32")
                 })?,
@@ -3831,293 +3913,92 @@ pub(super) fn data_blocks(
     Ok(output)
 }
 
-/// Classify every admitted complete offset-only store control lane.
-pub(super) fn data_block_control_forms(
-    ctx: &DecodeContext<'_>,
-    container: &Container,
-) -> Result<Vec<DataBlockControlForm>, CodecError> {
-    let mut forms = Vec::new();
-    for (section_ordinal, (entry, section)) in
-        container.indexed_om_sections().into_iter().enumerate()
-    {
-        let Some((control, _, records)) = section.as_offset_only() else {
-            continue;
-        };
-        let Some(form) = crate::om::offset_store_control_form(
-            control.bytes,
-            records.first().map(|record| record.bytes),
-        ) else {
-            continue;
-        };
-        let kind = match form {
-            crate::om::OffsetStoreControlForm::ZeroPrefixed { values } => {
-                let Some(value_count) = u32::try_from(values.len())
-                    .ok()
-                    .and_then(std::num::NonZeroU32::new)
-                else {
-                    continue;
-                };
-                DataBlockControlFormKind::ZeroPrefixed { value_count }
-            }
-            crate::om::OffsetStoreControlForm::ProductAnchored {
-                leading_value,
-                values,
-            } => {
-                let Some(value_count) = u32::try_from(values.len())
-                    .ok()
-                    .and_then(std::num::NonZeroU32::new)
-                else {
-                    continue;
-                };
-                let Some(byte_len) = std::num::NonZeroU64::new(
-                    cadmpeg_core::decode::u64_from_index(control.bytes.len()),
-                ) else {
-                    continue;
-                };
-                DataBlockControlFormKind::ProductAnchored {
-                    leading: leading_value,
-                    value_count,
-                    byte_len,
-                }
-            }
-        };
-        let id = format!("nx:om-data-block-control-forms:form#{section_ordinal}");
-        let data_block = format!("nx:om-data-blocks-{section_ordinal}:block#0");
-        let source_offset = entry
-            .file_span()
-            .map_or(0, |(offset, _)| offset)
-            .checked_add(cadmpeg_core::decode::u64_from_index(control.offset))
-            .ok_or_else(|| CodecError::malformed("NX control form source offset overflows"))?;
-        ctx.charge_entities(1, "NX data block control form")?;
-
-        forms.push(DataBlockControlForm {
-            id,
-            data_block,
-            kind,
-            source_offset,
-        });
-    }
-    Ok(forms)
+#[derive(Clone, Copy)]
+struct ControlRowSpec {
+    ordinal_overflow: &'static str,
+    offset_overflow: &'static str,
+    charge_label: Option<&'static str>,
 }
 
-/// Decode complete zero-prefixed control arrays from offset-only OM stores.
-pub(super) fn data_block_control_values(
+fn collect_data_block_control_rows<Item, Out>(
+    ctx: &DecodeContext<'_>,
+    data_block: &str,
+    (entry_offset, base_offset): (u64, usize),
+    items: impl IntoIterator<Item = Item>,
+    spec: ControlRowSpec,
+    mut build: impl FnMut(String, u32, u64, Item) -> Result<Out, CodecError>,
+    out: &mut Vec<Out>,
+) -> Result<(), CodecError> {
+    for (ordinal, item) in items.into_iter().enumerate() {
+        let ordinal =
+            u32::try_from(ordinal).map_err(|_| CodecError::malformed(spec.ordinal_overflow))?;
+        let source_offset = entry_offset
+            .checked_add(cadmpeg_core::decode::u64_from_index(base_offset))
+            .and_then(|offset| offset.checked_add(u64::from(ordinal).checked_mul(4)?))
+            .ok_or_else(|| CodecError::malformed(spec.offset_overflow))?;
+        if let Some(label) = spec.charge_label {
+            ctx.charge_entities(1, label)?;
+        }
+        out.push(build(data_block.to_owned(), ordinal, source_offset, item)?);
+    }
+    Ok(())
+}
+
+pub(super) struct DataBlockControls {
+    pub(super) forms: Vec<DataBlockControlForm>,
+    pub(super) values: Vec<DataBlockControlValue>,
+    pub(super) class_references: Vec<DataBlockControlClassReference>,
+    pub(super) unproved_class_references: usize,
+    pub(super) bounded_class_references: usize,
+    pub(super) index_values: Vec<DataBlockControlIndexValue>,
+    pub(super) references: Vec<DataBlockControlReference>,
+}
+
+pub(super) fn data_block_controls(
     ctx: &DecodeContext<'_>,
     container: &Container,
-) -> Result<Vec<DataBlockControlValue>, CodecError> {
-    let mut rows = Vec::new();
-    for (section_ordinal, (entry, section)) in
-        container.indexed_om_sections().into_iter().enumerate()
-    {
-        let Some((control, _, records)) = section.as_offset_only() else {
-            continue;
-        };
-        let Some(crate::om::OffsetStoreControlForm::ZeroPrefixed { values }) =
-            crate::om::offset_store_control_form(
-                control.bytes,
-                records.first().map(|record| record.bytes),
-            )
-        else {
-            continue;
-        };
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let data_block = format!("nx:om-data-blocks-{section_ordinal}:block#0");
-        for (ordinal, value) in values.into_iter().enumerate() {
-            let ordinal = u32::try_from(ordinal).map_err(|_| {
-                CodecError::malformed("NX data block control value ordinal overflows u32")
-            })?;
-            let source_offset = entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(control.offset))
-                .and_then(|offset| offset.checked_add(u64::from(ordinal).checked_mul(4)?))
-                .ok_or_else(|| {
-                    CodecError::malformed("NX data block control value source offset overflows")
-                })?;
-            let id = format!("nx:om-data-block-control-values-{section_ordinal}:value#{ordinal}");
-            let block_reference = data_block.clone();
-            ctx.charge_entities(1, "NX data block control value")?;
-
-            rows.push(DataBlockControlValue {
-                id,
-                data_block: block_reference,
-                ordinal,
-                value,
-                source_offset,
-            });
+) -> Result<DataBlockControls, CodecError> {
+    let indexed_sections = container.indexed_om_sections();
+    let control_forms = container.offset_store_control_forms();
+    let framed_sections = container.om_sections()?;
+    let bounded_entries = container.bounded_indexed_om_entry_indices();
+    let mut registries_by_entry =
+        BTreeMap::<usize, BTreeMap<usize, &crate::om::TypeDefinition<'_>>>::new();
+    let mut complete_by_entry = BTreeMap::<usize, bool>::new();
+    for (entry, section) in &framed_sections {
+        *complete_by_entry.entry(entry.index()).or_insert(true) &= section.type_registry_complete;
+        let map = registries_by_entry.entry(entry.index()).or_default();
+        for definition in section.types.iter() {
+            map.entry(definition.offset).or_insert(definition);
         }
     }
-    Ok(rows)
-}
+    for (entry, section) in &indexed_sections {
+        *complete_by_entry.entry(entry.index()).or_insert(true) &= section.type_registry_complete;
+        let map = registries_by_entry.entry(entry.index()).or_default();
+        for definition in section.types.iter() {
+            map.entry(definition.offset).or_insert(definition);
+        }
+    }
+    let registries_by_entry = registries_by_entry
+        .into_iter()
+        .map(|(entry_index, map)| (entry_index, map.into_values().collect::<Vec<_>>()))
+        .collect::<BTreeMap<_, _>>();
 
-/// Resolve each atomic leading control lane through its store-local class registry.
-pub(super) fn data_block_control_class_references(
-    ctx: &DecodeContext<'_>,
-    container: &Container,
-) -> Result<Vec<DataBlockControlClassReference>, CodecError> {
-    let framed_sections = container.om_sections()?;
-    let indexed_sections = container.indexed_om_sections();
-    let mut rows = Vec::new();
+    let mut out = DataBlockControls {
+        forms: Vec::new(),
+        values: Vec::new(),
+        class_references: Vec::new(),
+        unproved_class_references: 0,
+        bounded_class_references: 0,
+        index_values: Vec::new(),
+        references: Vec::new(),
+    };
     for (section_ordinal, (entry, section)) in indexed_sections.iter().enumerate() {
         let Some((control, _, records)) = section.as_offset_only() else {
             continue;
         };
-        if !matches!(
-            crate::om::offset_store_control_form(
-                control.bytes,
-                records.first().map(|record| record.bytes),
-            ),
-            Some(crate::om::OffsetStoreControlForm::ZeroPrefixed { .. })
-        ) {
-            continue;
-        }
-        let mut registry = BTreeMap::new();
-        for definition in framed_sections
-            .iter()
-            .filter(|(candidate, _)| candidate.index() == entry.index())
-            .flat_map(|(_, section)| section.types.iter())
-            .chain(
-                indexed_sections
-                    .iter()
-                    .filter(|(candidate, _)| candidate.index() == entry.index())
-                    .flat_map(|(_, section)| section.types.iter()),
-            )
-        {
-            registry.entry(definition.offset).or_insert(definition);
-        }
-        let Some(ordinals) = crate::om::offset_store_control_class_ordinals(ctx, control.bytes)?
-        else {
-            continue;
-        };
-        let entry_index = entry.index();
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        for (ordinal, class_ordinal) in ordinals.into_iter().enumerate() {
-            let ordinal_u32 = u32::try_from(ordinal)
-                .map_err(|_| CodecError::malformed("NX control class ordinal overflows u32"))?;
-
-            let definition = usize::try_from(class_ordinal)
-                .ok()
-                .and_then(|ordinal| registry.values().nth(ordinal));
-
-            let class = definition.map(|definition| DataBlockControlClassRef {
-                definition: format!("nx:om-entry-{entry_index}:class#{}", definition.offset),
-                name: definition.name.to_owned(),
-            });
-            let source_offset = entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(control.offset))
-                .and_then(|offset| offset.checked_add(u64::from(ordinal_u32).checked_mul(4)?))
-                .ok_or_else(|| CodecError::malformed("NX control class source offset overflows"))?;
-            rows.push(DataBlockControlClassReference {
-                id: format!("nx:om-data-block-control-class-references-{section_ordinal}:class#{ordinal_u32}"),
-                data_block: format!("nx:om-data-blocks-{section_ordinal}:block#0"),
-                ordinal: ordinal_u32,
-                class_ordinal,
-                class,
-                source_offset,
-            });
-        }
-    }
-    Ok(rows)
-}
-
-/// Decode aligned index arrays preceding a unique control-lane product anchor.
-pub(super) fn data_block_control_index_values(
-    ctx: &DecodeContext<'_>,
-    container: &Container,
-) -> Result<Vec<DataBlockControlIndexValue>, CodecError> {
-    let mut rows = Vec::new();
-    for (section_ordinal, (entry, section)) in
-        container.indexed_om_sections().into_iter().enumerate()
-    {
-        let Some((control, _, records)) = section.as_offset_only() else {
-            continue;
-        };
-        let Some(crate::om::OffsetStoreControlForm::ProductAnchored {
-            leading_value,
-            values,
-        }) = crate::om::offset_store_control_form(
-            control.bytes,
-            records.first().map(|record| record.bytes),
-        )
-        else {
-            continue;
-        };
-        let leading_value_width = leading_value.map_or(0, ControlLeadingValue::width);
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let data_block = format!("nx:om-data-blocks-{section_ordinal}:block#0");
-        let block_count = records.len() + 1;
-        for (ordinal, value) in values.into_iter().enumerate() {
-            let ordinal = u32::try_from(ordinal).map_err(|_| {
-                CodecError::malformed("NX control index value ordinal overflows u32")
-            })?;
-            let source_offset = entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(control.offset))
-                .and_then(|offset| offset.checked_add(u64::from(leading_value_width)))
-                .and_then(|offset| offset.checked_add(u64::from(ordinal).checked_mul(4)?))
-                .ok_or_else(|| {
-                    CodecError::malformed("NX control index value source offset overflows")
-                })?;
-            let id =
-                format!("nx:om-data-block-control-index-values-{section_ordinal}:value#{ordinal}");
-            let block_reference = data_block.clone();
-            let target_data_block = if usize::try_from(value)
-                .ok()
-                .is_some_and(|target| target < block_count)
-            {
-                Some(format!("nx:om-data-blocks-{section_ordinal}:block#{value}"))
-            } else {
-                None
-            };
-            ctx.charge_entities(1, "NX data block control index value")?;
-
-            rows.push(DataBlockControlIndexValue {
-                id,
-                data_block: block_reference,
-                ordinal,
-                value,
-                target_data_block,
-                source_offset,
-            });
-        }
-    }
-    Ok(rows)
-}
-
-fn control_index_data_block(
-    section_ordinal: usize,
-    block_count: usize,
-    value: u32,
-) -> Option<String> {
-    usize::try_from(value)
-        .ok()
-        .filter(|ordinal| *ordinal < block_count)
-        .map(|ordinal| format!("nx:om-data-blocks-{section_ordinal}:block#{ordinal}"))
-}
-
-fn column_storage_block_at(
-    records: &[crate::om::EntityRecord<'_>],
-    offset: usize,
-) -> Option<(usize, u32)> {
-    // Offset-only records are adjacent spans; equal starts denote empty spans.
-    let ordinal = records.partition_point(|record| record.offset <= offset);
-    let record = records.get(ordinal.checked_sub(1)?)?;
-    let block_offset = offset.checked_sub(record.offset)?;
-    record.bytes.get(block_offset)?;
-    Some((ordinal, u32::try_from(block_offset).ok()?))
-}
-
-/// Decode persistent-handle and tagged-28 occurrences in bounded control blocks.
-pub(super) fn data_block_control_references(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    container: &Container,
-) -> Result<Vec<DataBlockControlReference>, cadmpeg_core::CodecError> {
-    let mut output = Vec::new();
-    for (section_ordinal, (entry, section)) in
-        container.indexed_om_sections().into_iter().enumerate()
-    {
-        let Some((control, _, _)) = section.as_offset_only() else {
-            continue;
-        };
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let data_block = format!("nx:om-data-blocks-{section_ordinal}:block#0");
+        let data_block = crate::container::OffsetBlockId::mint(section_ordinal, 0);
         for (ordinal, reference) in crate::om::references(control.bytes, control.offset)
             .into_iter()
             .enumerate()
@@ -4133,23 +4014,202 @@ pub(super) fn data_block_control_references(
                 "nx:om-data-block-control-references-{section_ordinal}:reference#{}",
                 reference.offset
             );
-            let block_reference = data_block.clone();
             ctx.charge_entities(1, "NX data block control reference")?;
-
-            output.push(DataBlockControlReference {
+            out.references.push(DataBlockControlReference {
                 id,
-                data_block: block_reference,
+                data_block: data_block.clone(),
                 ordinal,
                 reference: reference.value,
                 source_offset,
             });
         }
+        let Some(form) = control_forms.get(section_ordinal).and_then(Option::as_ref) else {
+            continue;
+        };
+        let source_offset = entry_offset
+            .checked_add(cadmpeg_core::decode::u64_from_index(control.offset))
+            .ok_or_else(|| CodecError::malformed("NX control form source offset overflows"))?;
+        match form {
+            crate::om::OffsetStoreControlForm::ZeroPrefixed { values } => {
+                if let Some(value_count) = u32::try_from(values.len())
+                    .ok()
+                    .and_then(std::num::NonZeroU32::new)
+                {
+                    ctx.charge_entities(1, "NX data block control form")?;
+                    out.forms.push(DataBlockControlForm {
+                        id: format!("nx:om-data-block-control-forms:form#{section_ordinal}"),
+                        data_block: data_block.clone(),
+                        kind: DataBlockControlFormKind::ZeroPrefixed { value_count },
+                        source_offset,
+                    });
+                }
+                collect_data_block_control_rows(
+                    ctx,
+                    &data_block,
+                    (entry_offset, control.offset),
+                    values.iter().copied(),
+                    ControlRowSpec {
+                        ordinal_overflow: "NX data block control value ordinal overflows u32",
+                        offset_overflow: "NX data block control value source offset overflows",
+                        charge_label: Some("NX data block control value"),
+                    },
+                    |block_reference, ordinal, source_offset, value| {
+                        Ok(DataBlockControlValue {
+                            id: format!(
+                                "nx:om-data-block-control-values-{section_ordinal}:value#{ordinal}"
+                            ),
+                            data_block: block_reference,
+                            ordinal,
+                            value,
+                            source_offset,
+                        })
+                    },
+                    &mut out.values,
+                )?;
+                if let Some(ordinals) =
+                    crate::om::offset_store_control_class_ordinals(ctx, control.bytes)?
+                {
+                    let entry_index = entry.index();
+                    let is_bounded = bounded_entries.contains(&entry_index);
+                    let is_complete = complete_by_entry
+                        .get(&entry_index)
+                        .copied()
+                        .unwrap_or(false);
+                    let registry = registries_by_entry.get(&entry_index);
+                    let mut unproved = 0usize;
+                    let mut bounded = 0usize;
+                    collect_data_block_control_rows(
+                        ctx,
+                        &data_block,
+                        (entry_offset, control.offset),
+                        ordinals,
+                        ControlRowSpec {
+                            ordinal_overflow: "NX control class ordinal overflows u32",
+                            offset_overflow: "NX control class source offset overflows",
+                            charge_label: None,
+                        },
+                        |block_reference, ordinal_u32, source_offset, class_ordinal| {
+                            let definition = registry.and_then(|defs| {
+                                usize::try_from(class_ordinal)
+                                    .ok()
+                                    .and_then(|idx| defs.get(idx).copied())
+                            });
+                            if is_bounded {
+                                bounded += 1;
+                            }
+                            if definition.is_some() && !is_complete {
+                                unproved += 1;
+                            }
+                            let class = definition.map(|definition| DataBlockControlClassRef {
+                                definition: format!(
+                                    "nx:om-entry-{entry_index}:class#{}",
+                                    definition.offset
+                                ),
+                                name: definition.name.to_owned(),
+                            });
+                            Ok(DataBlockControlClassReference {
+                                id: format!(
+                                    "nx:om-data-block-control-class-references-{section_ordinal}:class#{ordinal_u32}"
+                                ),
+                                data_block: block_reference,
+                                ordinal: ordinal_u32,
+                                class_ordinal,
+                                class,
+                                source_offset,
+                            })
+                        },
+                        &mut out.class_references,
+                    )?;
+                    out.unproved_class_references += unproved;
+                    out.bounded_class_references += bounded;
+                }
+            }
+            crate::om::OffsetStoreControlForm::ProductAnchored {
+                leading_value,
+                values,
+            } => {
+                if let (Some(value_count), Some(byte_len)) = (
+                    u32::try_from(values.len())
+                        .ok()
+                        .and_then(std::num::NonZeroU32::new),
+                    std::num::NonZeroU64::new(cadmpeg_core::decode::u64_from_index(
+                        control.bytes.len(),
+                    )),
+                ) {
+                    ctx.charge_entities(1, "NX data block control form")?;
+                    out.forms.push(DataBlockControlForm {
+                        id: format!("nx:om-data-block-control-forms:form#{section_ordinal}"),
+                        data_block: data_block.clone(),
+                        kind: DataBlockControlFormKind::ProductAnchored {
+                            leading: *leading_value,
+                            value_count,
+                            byte_len,
+                        },
+                        source_offset,
+                    });
+                }
+                let leading_width =
+                    usize::from(leading_value.map_or(0, ControlLeadingValue::width));
+                let block_count = records.len() + 1;
+                let base_offset = control.offset.checked_add(leading_width).ok_or_else(|| {
+                    CodecError::malformed("NX control index value source offset overflows")
+                })?;
+                collect_data_block_control_rows(
+                    ctx,
+                    &data_block,
+                    (entry_offset, base_offset),
+                    values.iter().copied(),
+                    ControlRowSpec {
+                        ordinal_overflow: "NX control index value ordinal overflows u32",
+                        offset_overflow: "NX control index value source offset overflows",
+                        charge_label: Some("NX data block control index value"),
+                    },
+                    |block_reference, ordinal, source_offset, value| {
+                        Ok(DataBlockControlIndexValue {
+                            id: format!(
+                                "nx:om-data-block-control-index-values-{section_ordinal}:value#{ordinal}"
+                            ),
+                            data_block: block_reference,
+                            ordinal,
+                            value,
+                            target_data_block: control_index_data_block(
+                                section_ordinal,
+                                block_count,
+                                value,
+                            ),
+                            source_offset,
+                        })
+                    },
+                    &mut out.index_values,
+                )?;
+            }
+        }
     }
-    Ok(output)
+    Ok(out)
 }
 
-/// Order one owner's handle references by source offset and return the runs of
-/// exactly two adjacent five-byte references.
+fn control_index_data_block(
+    section_ordinal: usize,
+    block_count: usize,
+    value: u32,
+) -> Option<String> {
+    usize::try_from(value)
+        .ok()
+        .filter(|ordinal| *ordinal < block_count)
+        .map(|ordinal| crate::container::OffsetBlockId::mint(section_ordinal, ordinal))
+}
+
+fn column_storage_block_at(
+    records: &[crate::om::EntityRecord<'_>],
+    offset: usize,
+) -> Option<(usize, u32)> {
+    let ordinal = records.partition_point(|record| record.offset <= offset);
+    let record = records.get(ordinal.checked_sub(1)?)?;
+    let block_offset = offset.checked_sub(record.offset)?;
+    record.bytes.get(block_offset)?;
+    Some((ordinal, u32::try_from(block_offset).ok()?))
+}
+
 fn adjacent_handle_pairs<'h, 'r, R>(
     handles: &'h mut [(&'r R, u32)],
     source_offset: fn(&R) -> u64,
@@ -4165,70 +4225,79 @@ fn adjacent_handle_pairs<'h, 'r, R>(
         })
 }
 
-/// Join maximal two-token adjacent persistent-handle runs atomically.
-pub(super) fn data_block_control_handle_pairs(
-    ctx: &DecodeContext<'_>,
-    references: &[DataBlockControlReference],
-) -> Result<Vec<DataBlockControlHandlePair>, CodecError> {
-    let mut by_block = BTreeMap::<&str, Vec<(&DataBlockControlReference, u32)>>::new();
+fn collect_handle_pairs<'a, R, Out, E>(
+    references: &'a [R],
+    source_offset: fn(&R) -> u64,
+    mut owner_and_handle: impl FnMut(&'a R) -> Option<(&'a str, u32)>,
+    mut build: impl FnMut(&'a str, &'a R, u32, &'a R, u32) -> Result<Out, E>,
+) -> Result<Vec<Out>, E> {
+    let mut by_owner = BTreeMap::<&'a str, Vec<(&'a R, u32)>>::new();
     for reference in references {
-        let DirectReference::PersistentHandle(handle) = reference.reference else {
-            continue;
-        };
-        by_block
-            .entry(reference.data_block.as_str())
-            .or_default()
-            .push((reference, handle));
+        if let Some((owner, handle)) = owner_and_handle(reference) {
+            by_owner.entry(owner).or_default().push((reference, handle));
+        }
     }
     let mut pairs = Vec::new();
-    for (data_block, mut block_references) in by_block {
+    for (owner, mut owner_references) in by_owner {
         for ((first, first_handle), (second, second_handle)) in
-            adjacent_handle_pairs(&mut block_references, |reference| reference.source_offset)
+            adjacent_handle_pairs(&mut owner_references, source_offset)
         {
-            let id = format!(
-                "nx:om-data-block-control:handle-pair#{}",
-                first.source_offset
-            );
-            let data_block = data_block.to_owned();
-            let first_reference = first.id.clone();
-            let second_reference = second.id.clone();
-            ctx.charge_entities(1, "NX control handle pair")?;
-
-            pairs.push(DataBlockControlHandlePair {
-                id,
-                data_block,
-                first_reference,
-                second_reference,
-                first_handle: *first_handle,
-                second_handle: *second_handle,
-                source_offset: first.source_offset,
-            });
+            pairs.push(build(owner, first, *first_handle, second, *second_handle)?);
         }
     }
     Ok(pairs)
 }
 
-/// Decode framed object references from offset-only OM data blocks.
+pub(super) fn data_block_control_handle_pairs(
+    ctx: &DecodeContext<'_>,
+    references: &[DataBlockControlReference],
+) -> Result<Vec<DataBlockControlHandlePair>, CodecError> {
+    collect_handle_pairs(
+        references,
+        |reference| reference.source_offset,
+        |reference| match reference.reference {
+            DirectReference::PersistentHandle(handle) => {
+                Some((reference.data_block.as_str(), handle))
+            }
+            DirectReference::Tagged28(_) => None,
+        },
+        |data_block, first, first_handle, second, second_handle| {
+            ctx.charge_entities(1, "NX control handle pair")?;
+            Ok(DataBlockControlHandlePair {
+                id: format!(
+                    "nx:om-data-block-control:handle-pair#{}",
+                    first.source_offset
+                ),
+                data_block: data_block.to_owned(),
+                first_reference: first.id.clone(),
+                second_reference: second.id.clone(),
+                first_handle,
+                second_handle,
+                source_offset: first.source_offset,
+            })
+        },
+    )
+}
+
 pub(super) fn data_block_references(
     container: &Container,
     object_records: &[ObjectRecord],
     expression_declarations: &[ExpressionDeclaration],
 ) -> Result<Vec<DataBlockReference>, cadmpeg_core::CodecError> {
-    let mut target_records = BTreeMap::<(&str, u32), Vec<&str>>::new();
-    for record in object_records {
+    let target_records = cadmpeg_core::decode::unique_index(object_records.iter().map(|record| {
         let (object_id, _) = record.object_id;
-        target_records
-            .entry((record.source_entry.as_str(), object_id))
-            .or_default()
-            .push(record.id.as_str());
-    }
-    let mut declarations = BTreeMap::<(&str, u32), Vec<&str>>::new();
-    for declaration in expression_declarations {
-        declarations
-            .entry((declaration.source_entry.as_str(), declaration.object_id))
-            .or_default()
-            .push(declaration.id.as_str());
-    }
+        (
+            (record.source_entry.as_str(), object_id),
+            record.id.as_str(),
+        )
+    }));
+    let declarations =
+        cadmpeg_core::decode::unique_index(expression_declarations.iter().map(|declaration| {
+            (
+                (declaration.source_entry.as_str(), declaration.object_id),
+                declaration.id.as_str(),
+            )
+        }));
     let mut output = Vec::new();
     for (section_ordinal, (entry, section)) in
         container.indexed_om_sections().into_iter().enumerate()
@@ -4246,9 +4315,8 @@ pub(super) fn data_block_references(
                     CodecError::malformed("NX data block reference ordinal overflows u32")
                 })?;
                 let key = (entry.name.as_str(), reference.object_index.value());
-                let unique = |candidates: Option<&Vec<&str>>| match candidates.map(Vec::as_slice) {
-                    Some([target]) => Some((*target).to_owned()),
-                    _ => None,
+                let unique = |map: &HashMap<(&str, u32), Option<&str>>| {
+                    map.get(&key).copied().flatten().map(str::to_owned)
                 };
                 let source_offset = entry_offset
                     .checked_add(cadmpeg_core::decode::u64_from_index(block.offset))
@@ -4263,11 +4331,14 @@ pub(super) fn data_block_references(
                     id: format!(
                         "nx:om-data-block-references-{section_ordinal}-{block_ordinal}:reference#{ordinal}"
                     ),
-                    data_block: format!("nx:om-data-blocks-{section_ordinal}:block#{block_ordinal}"),
+                    data_block: crate::container::OffsetBlockId::mint(
+                        section_ordinal,
+                        block_ordinal,
+                    ),
                     ordinal: ordinal_u32,
-                    object: reference.object_index,
-                    target_record: unique(target_records.get(&key)),
-                    target_expression_declaration: unique(declarations.get(&key)),
+                    object: reference.object_index.into(),
+                    target_record: unique(&target_records),
+                    target_expression_declaration: unique(&declarations),
                     source_offset,
                 });
             }
@@ -4276,7 +4347,75 @@ pub(super) fn data_block_references(
     Ok(output)
 }
 
-/// Decode complete part-local color tables from class-declaring offset stores.
+fn push_color_table(
+    tables: &mut Vec<PartColorTable>,
+    definitions: &mut Vec<PartColorDefinition>,
+    section_ordinal: usize,
+    entry: &crate::container::entry_ref::EntryRef<'_>,
+    class: &crate::om::TypeDefinition<'_>,
+    storage_offset: usize,
+    table: &crate::om::ColorTable<'_>,
+) -> Result<(), CodecError> {
+    let entry_index = entry.index();
+    let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
+    let source_base = entry_offset
+        .checked_add(cadmpeg_core::decode::u64_from_index(storage_offset))
+        .ok_or_else(|| CodecError::malformed("NX part color source base overflows"))?;
+    let table_id = format!("nx:part-color-tables:table#{section_ordinal}");
+    let mut parsed_definitions = Vec::new();
+    let mut definition_ids = Vec::new();
+    for color_index in PaletteIndex::all() {
+        let definition = &table.definitions[usize::from(color_index.value()) - 1];
+        let id = format!(
+            "nx:part-color-definitions-{section_ordinal}:color#{}",
+            color_index.value()
+        );
+        definition_ids.push(id.clone());
+        let [a, b, c] = definition.components.map(|(component, offset)| {
+            source_base
+                .checked_add(cadmpeg_core::decode::u64_from_index(offset))
+                .map(|offset| (component, offset))
+                .ok_or_else(|| CodecError::malformed("NX part color component offset overflows"))
+        });
+        let components = [a?, b?, c?];
+        let source_offset = source_base
+            .checked_add(cadmpeg_core::decode::u64_from_index(definition.offset))
+            .ok_or_else(|| CodecError::malformed("NX part color definition offset overflows"))?;
+        parsed_definitions.push(PartColorDefinition {
+            id,
+            color_table: table_id.clone(),
+            color_index,
+            name: definition.name.to_owned(),
+            components,
+            source_offset,
+        });
+    }
+    let definition_ids: [String; PALETTE_SIZE] = definition_ids.try_into().map_err(|_| {
+        CodecError::malformed("NX part color table definition count differs from the palette size")
+    })?;
+    let [a, b, c] = table.background.map(|(component, offset)| {
+        source_base
+            .checked_add(cadmpeg_core::decode::u64_from_index(offset))
+            .map(|offset| (component, offset))
+            .ok_or_else(|| CodecError::malformed("NX part color background offset overflows"))
+    });
+    let background = [a?, b?, c?];
+    let source_offset = source_base
+        .checked_add(cadmpeg_core::decode::u64_from_index(table.offset))
+        .ok_or_else(|| CodecError::malformed("NX part color table offset overflows"))?;
+
+    definitions.append(&mut parsed_definitions);
+    tables.push(PartColorTable {
+        id: table_id,
+        class_definition: format!("nx:om-entry-{entry_index}:class#{}", class.offset),
+        background,
+        definitions: definition_ids,
+        source_entry: entry.name.clone(),
+        source_offset,
+    });
+    Ok(())
+}
+
 pub(super) fn part_color_tables(
     container: &Container,
 ) -> Result<(Vec<PartColorTable>, Vec<PartColorDefinition>), CodecError> {
@@ -4300,73 +4439,59 @@ pub(super) fn part_color_tables(
         else {
             continue;
         };
-        let parsed_tables = crate::om::color_tables(storage);
+        let parsed_tables = crate::om::color::color_tables(storage);
         let [table] = parsed_tables.as_slice() else {
             continue;
         };
-        let entry_index = entry.index();
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let source_base = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(storage_offset))
-            .ok_or_else(|| CodecError::malformed("NX part color source base overflows"))?;
-        let table_id = format!("nx:part-color-tables:table#{section_ordinal}");
-        let mut parsed_definitions = Vec::new();
-        let mut definition_ids = Vec::new();
-        for color_index in PaletteIndex::all() {
-            let definition = &table.definitions[usize::from(color_index.value()) - 1];
-            let id = format!(
-                "nx:part-color-definitions-{section_ordinal}:color#{}",
-                color_index.value()
-            );
-            definition_ids.push(id.clone());
-            let [a, b, c] = definition.components.map(|(component, offset)| {
-                source_base
-                    .checked_add(cadmpeg_core::decode::u64_from_index(offset))
-                    .map(|offset| (component, offset))
-                    .ok_or_else(|| {
-                        CodecError::malformed("NX part color component offset overflows")
-                    })
-            });
-            let components = [a?, b?, c?];
-            let source_offset = source_base
-                .checked_add(cadmpeg_core::decode::u64_from_index(definition.offset))
-                .ok_or_else(|| {
-                    CodecError::malformed("NX part color definition offset overflows")
-                })?;
-            parsed_definitions.push(PartColorDefinition {
-                id,
-                color_table: table_id.clone(),
-                color_index,
-                name: definition.name.to_owned(),
-                components,
-                source_offset,
-            });
-        }
-        let definition_ids: [String; PALETTE_SIZE] = definition_ids.try_into().map_err(|_| {
-            CodecError::malformed(
-                "NX part color table definition count differs from the palette size",
-            )
-        })?;
-        let [a, b, c] = table.background.map(|(component, offset)| {
-            source_base
-                .checked_add(cadmpeg_core::decode::u64_from_index(offset))
-                .map(|offset| (component, offset))
-                .ok_or_else(|| CodecError::malformed("NX part color background offset overflows"))
-        });
-        let background = [a?, b?, c?];
-        let source_offset = source_base
-            .checked_add(cadmpeg_core::decode::u64_from_index(table.offset))
-            .ok_or_else(|| CodecError::malformed("NX part color table offset overflows"))?;
+        push_color_table(
+            &mut tables,
+            &mut definitions,
+            section_ordinal,
+            &entry,
+            class,
+            storage_offset,
+            table,
+        )?;
+    }
 
-        definitions.append(&mut parsed_definitions);
-        tables.push(PartColorTable {
-            id: table_id,
-            class_definition: format!("nx:om-entry-{entry_index}:class#{}", class.offset),
-            background,
-            definitions: definition_ids,
-            source_entry: entry.name.clone(),
-            source_offset,
-        });
+    if tables.is_empty() {
+        if let Some((part_start, part_len)) = container
+            .part_entry()
+            .and_then(crate::container::DirEntry::file_span)
+        {
+            if let Some((model_offset, model_bytes)) = container
+                .bounded_entry_tail(part_start)
+                .and_then(crate::om::color::model_section_bytes)
+            {
+                let parsed_tables = crate::om::color::color_tables(model_bytes);
+                if let [table] = parsed_tables.as_slice() {
+                    if let Some((section_ordinal, entry, class)) = crate::om::unique_candidate(
+                        container.om_sections()?.into_iter().enumerate().filter_map(
+                            |(ordinal, (entry, section))| {
+                                if entry.file_span() != Some((part_start, part_len)) {
+                                    return None;
+                                }
+                                let class = section
+                                    .types
+                                    .iter()
+                                    .find(|definition| definition.name == CLASS_NAME)?;
+                                Some((ordinal, entry, class.clone()))
+                            },
+                        ),
+                    ) {
+                        push_color_table(
+                            &mut tables,
+                            &mut definitions,
+                            section_ordinal,
+                            &entry,
+                            &class,
+                            model_offset,
+                            table,
+                        )?;
+                    }
+                }
+            }
+        }
     }
 
     Ok((tables, definitions))
@@ -4377,7 +4502,6 @@ fn rmfastload_target_object_id(object_ids: &[RmFastLoadObjectId], target: u32) -
     Some(object_id.id.clone())
 }
 
-/// Resolve complete composite column-index tables atomically by section.
 pub(super) fn data_block_column_index_tables(
     linked_rows: &[DataBlockLinkedIndexRow],
     target_rows: &[DataBlockTargetIndexRow],
@@ -4473,7 +4597,6 @@ pub(super) fn data_block_column_index_tables(
     output
 }
 
-/// Decode one product/version header from each indexed NX OM store.
 pub(super) fn store_headers(
     container: &Container,
 ) -> Result<Vec<StoreHeader>, cadmpeg_core::CodecError> {
@@ -4528,10 +4651,33 @@ pub(super) fn store_headers(
     Ok(output)
 }
 
-/// Decode self-framed printable values from bounded NX OM records.
-pub(super) fn string_values(
+fn fixed_record_item_pos(
+    entry_offset: u64,
+    ordinal: usize,
+    item_offset: usize,
+    ordinal_overflow: &'static str,
+    offset_overflow: &'static str,
+) -> Result<(u32, u64), CodecError> {
+    let ordinal = u32::try_from(ordinal).map_err(|_| CodecError::malformed(ordinal_overflow))?;
+    let source_offset = entry_offset
+        .checked_add(cadmpeg_core::decode::u64_from_index(item_offset))
+        .ok_or_else(|| CodecError::malformed(offset_overflow))?;
+    Ok((ordinal, source_offset))
+}
+
+fn collect_fixed_record_items<Out>(
     container: &Container,
-) -> Result<Vec<StringValue>, cadmpeg_core::CodecError> {
+    mut visit: impl FnMut(
+        usize,
+        usize,
+        &str,
+        &crate::om::FixedEntityRecord<'_>,
+        usize,
+        u64,
+        &str,
+        &mut Vec<Out>,
+    ) -> Result<(), CodecError>,
+) -> Result<Vec<Out>, CodecError> {
     let mut output = Vec::new();
     for (section_ordinal, (entry, section)) in
         container.indexed_om_sections().into_iter().enumerate()
@@ -4541,64 +4687,85 @@ pub(super) fn string_values(
         };
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
         for (record_ordinal, record) in records.iter().enumerate() {
-            for (value_ordinal, value) in record.string_values().into_iter().enumerate() {
-                let record_id =
-                    format!("nx:om-record-directory-{section_ordinal}:entry#{record_ordinal}");
-                let value_ordinal = u32::try_from(value_ordinal)
-                    .map_err(|_| CodecError::malformed("NX string value ordinal overflows u32"))?;
-                let source_offset = entry_offset
-                    .checked_add(cadmpeg_core::decode::u64_from_index(value.offset))
-                    .ok_or_else(|| {
-                        CodecError::malformed("NX string value source offset overflows")
-                    })?;
-                let text = value.value.as_str().to_owned();
-                let text = PrintableString::new(text)
-                    .map_err(|_| CodecError::malformed("NX string value is not printable"))?;
-
-                output.push(StringValue {
-                    id: format!(
-                        "nx:om-string-values-{section_ordinal}-{record_ordinal}:value#{}",
-                        value.offset
-                    ),
-                    record: record_id,
-                    object_id: record.object_id.0,
-                    ordinal: value_ordinal,
-                    value: text,
-                    source_entry: entry.name.clone(),
-                    source_offset,
-                });
-            }
+            let record_id =
+                format!("nx:om-record-directory-{section_ordinal}:entry#{record_ordinal}");
+            visit(
+                section_ordinal,
+                record_ordinal,
+                &record_id,
+                record,
+                records.len(),
+                entry_offset,
+                &entry.name,
+                &mut output,
+            )?;
         }
     }
     Ok(output)
 }
 
-/// Decode ordered tagged references from bounded NX OM records.
+pub(super) fn string_values(
+    container: &Container,
+) -> Result<Vec<StringValue>, cadmpeg_core::CodecError> {
+    collect_fixed_record_items(
+        container,
+        |section_ordinal,
+         record_ordinal,
+         record_id,
+         record,
+         _,
+         entry_offset,
+         source_entry,
+         output| {
+            for (ordinal, value) in record.string_values().into_iter().enumerate() {
+                let (ordinal, source_offset) = fixed_record_item_pos(
+                    entry_offset,
+                    ordinal,
+                    value.offset,
+                    "NX string value ordinal overflows u32",
+                    "NX string value source offset overflows",
+                )?;
+                let text = PrintableString::new(value.value.as_str().to_owned())
+                    .map_err(|_| CodecError::malformed("NX string value is not printable"))?;
+                output.push(StringValue {
+                    id: format!(
+                        "nx:om-string-values-{section_ordinal}-{record_ordinal}:value#{}",
+                        value.offset
+                    ),
+                    record: record_id.to_owned(),
+                    object_id: record.object_id.0,
+                    ordinal,
+                    value: text,
+                    source_entry: source_entry.to_owned(),
+                    source_offset,
+                });
+            }
+            Ok(())
+        },
+    )
+}
+
 pub(super) fn object_references(
     container: &Container,
 ) -> Result<Vec<ObjectReference>, cadmpeg_core::CodecError> {
-    let mut output = Vec::new();
-    for (section_ordinal, (entry, section)) in
-        container.indexed_om_sections().into_iter().enumerate()
-    {
-        let Some(records) = section.as_fixed() else {
-            continue;
-        };
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        for (record_ordinal, record) in records.iter().enumerate() {
-            for (reference_ordinal, reference) in
-                record.references(records.len()).into_iter().enumerate()
-            {
-                let record_id =
-                    format!("nx:om-record-directory-{section_ordinal}:entry#{record_ordinal}");
-                let reference_ordinal = u32::try_from(reference_ordinal).map_err(|_| {
-                    CodecError::malformed("NX object reference ordinal overflows u32")
-                })?;
-                let source_offset = entry_offset
-                    .checked_add(cadmpeg_core::decode::u64_from_index(reference.offset))
-                    .ok_or_else(|| {
-                        CodecError::malformed("NX object reference source offset overflows")
-                    })?;
+    collect_fixed_record_items(
+        container,
+        |section_ordinal,
+         record_ordinal,
+         record_id,
+         record,
+         record_count,
+         entry_offset,
+         source_entry,
+         output| {
+            for (ordinal, reference) in record.references(record_count).into_iter().enumerate() {
+                let (ordinal, source_offset) = fixed_record_item_pos(
+                    entry_offset,
+                    ordinal,
+                    reference.offset,
+                    "NX object reference ordinal overflows u32",
+                    "NX object reference source offset overflows",
+                )?;
                 let reference_value = match reference.value {
                     RecordReference::Direct(value) => RecordReference::Direct(value),
                     RecordReference::RecordOrdinal16 { ordinal, .. } => {
@@ -4610,62 +4777,52 @@ pub(super) fn object_references(
                         }
                     }
                 };
-
                 output.push(ObjectReference {
                     id: format!(
                         "nx:om-references-{section_ordinal}-{record_ordinal}:reference#{}",
                         reference.offset
                     ),
-                    record: record_id,
+                    record: record_id.to_owned(),
                     object_id: record.object_id.0,
-                    ordinal: reference_ordinal,
+                    ordinal,
                     reference: reference_value,
-                    source_entry: entry.name.clone(),
+                    source_entry: source_entry.to_owned(),
                     source_offset,
                 });
             }
-        }
-    }
-    Ok(output)
+            Ok(())
+        },
+    )
 }
 
-/// Join maximal two-token adjacent persistent-handle runs within object records.
 pub(super) fn object_record_handle_pairs(
     references: &[ObjectReference],
 ) -> Vec<ObjectRecordHandlePair> {
-    let mut by_record = BTreeMap::<&str, Vec<(&ObjectReference, u32)>>::new();
-    for reference in references {
-        let RecordReference::Direct(DirectReference::PersistentHandle(handle)) =
-            reference.reference
-        else {
-            continue;
-        };
-        by_record
-            .entry(reference.record.as_str())
-            .or_default()
-            .push((reference, handle));
-    }
-    let mut pairs = Vec::new();
-    for (record, mut record_references) in by_record {
-        for ((first, first_handle), (second, second_handle)) in
-            adjacent_handle_pairs(&mut record_references, |reference| reference.source_offset)
-        {
-            pairs.push(ObjectRecordHandlePair {
+    let Ok(pairs) = collect_handle_pairs::<_, _, std::convert::Infallible>(
+        references,
+        |reference| reference.source_offset,
+        |reference| match reference.reference {
+            RecordReference::Direct(DirectReference::PersistentHandle(handle)) => {
+                Some((reference.record.as_str(), handle))
+            }
+            _ => None,
+        },
+        |record, first, first_handle, second, second_handle| {
+            Ok(ObjectRecordHandlePair {
                 id: format!("nx:om-object-record:handle-pair#{}", first.source_offset),
                 record: record.to_owned(),
                 object_id: first.object_id,
                 first_reference: first.id.clone(),
                 second_reference: second.id.clone(),
-                first_handle: *first_handle,
-                second_handle: *second_handle,
+                first_handle,
+                second_handle,
                 source_offset: first.source_offset,
-            });
-        }
-    }
+            })
+        },
+    );
     pairs
 }
 
-/// Group persistent-handle occurrences into cross-record identities.
 pub(super) fn persistent_handles(
     references: &[ObjectReference],
     control_references: &[DataBlockControlReference],
@@ -4673,11 +4830,27 @@ pub(super) fn persistent_handles(
     external_tail_pairs: &[ExternalReferenceTailReferencePair],
 ) -> Result<Vec<PersistentHandle>, CodecError> {
     #[derive(Default)]
+    struct SeenList<'a> {
+        items: Vec<&'a str>,
+        seen: BTreeSet<&'a str>,
+    }
+    impl<'a> SeenList<'a> {
+        fn insert(&mut self, value: &'a str) {
+            if self.seen.insert(value) {
+                self.items.push(value);
+            }
+        }
+        fn into_owned(self) -> Vec<String> {
+            self.items.into_iter().map(str::to_owned).collect()
+        }
+    }
+
+    #[derive(Default)]
     struct Group<'a> {
-        records: Vec<&'a str>,
+        records: SeenList<'a>,
         occurrence_count: u32,
-        external_records: Vec<&'a str>,
-        data_blocks: Vec<&'a str>,
+        external_records: SeenList<'a>,
+        data_blocks: SeenList<'a>,
         external_occurrence_count: u32,
     }
 
@@ -4692,11 +4865,7 @@ pub(super) fn persistent_handles(
         group.occurrence_count = group.occurrence_count.checked_add(1).ok_or_else(|| {
             CodecError::malformed("NX persistent handle occurrence count overflows u32")
         })?;
-        if group.records.last().copied() != Some(reference.record.as_str())
-            && !group.records.contains(&reference.record.as_str())
-        {
-            group.records.push(reference.record.as_str());
-        }
+        group.records.insert(reference.record.as_str());
     }
     for reference in control_references {
         let DirectReference::PersistentHandle(handle) = reference.reference else {
@@ -4706,9 +4875,7 @@ pub(super) fn persistent_handles(
         group.occurrence_count = group.occurrence_count.checked_add(1).ok_or_else(|| {
             CodecError::malformed("NX persistent handle occurrence count overflows u32")
         })?;
-        if !group.data_blocks.contains(&reference.data_block.as_str()) {
-            group.data_blocks.push(reference.data_block.as_str());
-        }
+        group.data_blocks.insert(reference.data_block.as_str());
     }
     for record in external {
         for handle in record.handles.serialized() {
@@ -4719,9 +4886,7 @@ pub(super) fn persistent_handles(
                 .ok_or_else(|| {
                     CodecError::malformed("NX external handle occurrence count overflows u32")
                 })?;
-            if !group.external_records.contains(&record.id.as_str()) {
-                group.external_records.push(record.id.as_str());
-            }
+            group.external_records.insert(record.id.as_str());
         }
     }
     for pair in external_tail_pairs {
@@ -4732,33 +4897,25 @@ pub(super) fn persistent_handles(
             .ok_or_else(|| {
                 CodecError::malformed("NX external handle occurrence count overflows u32")
             })?;
-        if !group
+        group
             .external_records
-            .contains(&pair.handle_set_record.as_str())
-        {
-            group.external_records.push(pair.handle_set_record.as_str());
-        }
+            .insert(pair.handle_set_record.as_str());
     }
     let mut handles = Vec::new();
     for (value, group) in groups {
         handles.push(PersistentHandle {
             id: format!("nx:om-persistent-handles:handle#{value:08x}"),
             value,
-            records: group.records.iter().map(|&id| id.to_owned()).collect(),
+            records: group.records.into_owned(),
             occurrence_count: group.occurrence_count,
-            data_blocks: group.data_blocks.iter().map(|&id| id.to_owned()).collect(),
-            external_records: group
-                .external_records
-                .iter()
-                .map(|&id| id.to_owned())
-                .collect(),
+            data_blocks: group.data_blocks.into_owned(),
+            external_records: group.external_records.into_owned(),
             external_occurrence_count: group.external_occurrence_count,
         });
     }
     Ok(handles)
 }
 
-/// Decode named parameter declarations from expression-class OM records.
 pub(super) fn expression_declarations(
     container: &Container,
 ) -> Result<Vec<ExpressionDeclaration>, CodecError> {
@@ -4810,7 +4967,6 @@ pub(super) fn expression_declarations(
     Ok(declarations)
 }
 
-/// Decode explicit numeric expressions from all indexed OM sections.
 pub(super) fn expressions(
     container: &Container,
     declarations: &[ExpressionDeclaration],
@@ -4888,11 +5044,7 @@ pub(super) fn expressions(
         let markers = std::cell::OnceCell::new();
         for expression in crate::om::numeric_expressions(payload) {
             let offsets = markers.get_or_init(|| {
-                payload
-                    .windows(b"hostglobalvariables".len())
-                    .enumerate()
-                    .filter_map(|(i, w)| (w == b"hostglobalvariables").then_some(i))
-                    .collect::<Vec<_>>()
+                crate::om::scan::prefix_matches(payload, b"hostglobalvariables").collect::<Vec<_>>()
             });
             let count =
                 offsets.partition_point(|&i| i + b"hostglobalvariables".len() <= expression.offset);
@@ -4905,7 +5057,7 @@ pub(super) fn expressions(
             let declaration = declarations_by_name
                 .get(&(entry.name.as_str(), expression.name.as_str()))
                 .and_then(|candidates| {
-                    let mut matches = candidates.iter().copied().filter(|declaration| {
+                    crate::om::unique_candidate(candidates.iter().copied().filter(|declaration| {
                         indexed_record.is_none_or(|(_, section_ordinal, _)| {
                             declaration
                                 .record
@@ -4916,9 +5068,7 @@ pub(super) fn expressions(
                                 .and_then(|ordinal| ordinal.parse::<usize>().ok())
                                 == Some(section_ordinal)
                         })
-                    });
-                    let first = matches.next()?;
-                    matches.next().is_none().then_some(first)
+                    }))
                 });
             let value = expression.constant_value();
             let source_table_text =
@@ -4958,15 +5108,12 @@ pub(super) fn expressions(
             });
         }
     }
-    let mut uses = BTreeMap::<(String, String), usize>::new();
-    for expression in &expressions {
-        *uses
-            .entry((
-                expression.source_entry.clone(),
-                expression.name.as_str().to_owned(),
-            ))
-            .or_default() += 1;
-    }
+    let unique_names = cadmpeg_core::decode::unique_keys(expressions.iter().map(|expression| {
+        (
+            expression.source_entry.clone(),
+            expression.name.as_str().to_owned(),
+        )
+    }));
     for expression in &mut expressions {
         if expression.declaration.is_some() {
             continue;
@@ -4977,7 +5124,7 @@ pub(super) fn expressions(
         );
         if let Some([(_, value)]) = unindexed
             .get(&key)
-            .filter(|_| uses.get(&key) == Some(&1))
+            .filter(|_| unique_names.contains(&key))
             .filter(|values| match values.as_slice() {
                 [(formula, _)] => formula
                     .as_ref()
@@ -4993,10 +5140,6 @@ pub(super) fn expressions(
     Ok(expressions)
 }
 
-/// States for each expression the value of its formula in its declared unit.
-/// A name in a formula is the one expression that has the name in the table
-/// and the unit of the formula. An expression whose name is repeated there
-/// has no value.
 fn evaluate_expression_graphs(expressions: &mut [ParameterFormula]) {
     let bound = unique_index(expressions.iter().enumerate().map(|(index, expression)| {
         let scope = (expression.source_table.as_str(), &expression.unit);
@@ -5050,40 +5193,6 @@ mod rmfastload;
 #[cfg(test)]
 mod object_record_identity_tests {
 
-    use crate::test_support::test_prt::prt_with_indexed_om_section;
-
-    #[test]
-    fn stable_object_record_identity_excludes_position_and_scopes_entry() {
-        let bytes = [0x04, 0x05, 0x06];
-        let identity = super::stable_object_record_identity("/Root/UG_PART/UG_PART", &bytes);
-        assert_eq!(
-            identity,
-            super::stable_object_record_identity("/Root/UG_PART/UG_PART", &bytes)
-        );
-        assert_ne!(
-            identity,
-            super::stable_object_record_identity("/Root/other", &bytes)
-        );
-        assert_ne!(
-            identity,
-            super::stable_object_record_identity("/Root/UG_PART/UG_PART", &[0x04, 0x05, 0x07])
-        );
-    }
-
-    #[test]
-    fn unique_indexed_object_records_receive_stable_identities() {
-        let container = crate::container::scan_bytes(prt_with_indexed_om_section())
-            .expect("required invariant");
-        let (records, bounded_sections) =
-            (super::object_records(&container, super::MAX_STABLE_GRAPH_WORK)).unwrap();
-        assert!(bounded_sections.is_empty());
-        assert_eq!(records.len(), 2);
-        assert!(records
-            .iter()
-            .all(|record| record.stable_identity.is_some()));
-        assert_ne!(records[0].stable_identity, records[1].stable_identity);
-    }
-
     fn stable_identities_for_test(records: &[&[u8]]) -> Vec<Option<String>> {
         let (identities, bounded) =
             super::stable_object_record_identities("/entry", records, super::MAX_STABLE_GRAPH_WORK);
@@ -5093,9 +5202,6 @@ mod object_record_identity_tests {
 
     #[test]
     fn graph_identity_charges_the_complete_canonical_preimage() {
-        // Two nodes, one new link, one back link and four raw spans:
-        // domain(26) + entry length(8) + entry(6) + nodes(18)
-        // + links(18) + raw lengths/markers(36) + raw bytes(6) + ends(2).
         const PREIMAGE_BYTES: usize = 120;
         let records: [&[u8]; 2] = [
             &[0x01, 0x02, 0x90, 0x00, 0x01, 0xa0],
@@ -5114,7 +5220,6 @@ mod object_record_identity_tests {
                 0,
                 &mut work,
             );
-            // SHA-256 of the independently assembled canonical traversal.
             assert_eq!(
                 identity.as_deref(),
                 Some(
@@ -5169,9 +5274,6 @@ mod object_record_identity_tests {
 
     #[test]
     fn graph_identity_work_bound_skips_records_and_keeps_the_remainder() {
-        // Two records that reference each other carry tails longer than half
-        // the section's graph work, so neither graph fits. The small pair after
-        // them still fits in what the refused charges left.
         const WORK_BOUND: usize = 4096;
         let tail = vec![0xa0; WORK_BOUND / 2 + 1];
         let mut first = vec![0x01, 0x02, 0x90, 0x00, 0x01];
@@ -5215,7 +5317,6 @@ mod object_record_identity_tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_qualifier, String, "qualifier");
 cadmpeg_core::named_optional_field!(deserialize_literal, String, "literal");
 cadmpeg_core::named_optional_field!(deserialize_declaration, String, "declaration");

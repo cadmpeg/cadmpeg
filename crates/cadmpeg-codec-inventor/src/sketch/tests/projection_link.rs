@@ -12,9 +12,6 @@ use crate::sketch::projection::{
 };
 use crate::test_support::test_fixtures::{content, parse};
 
-/// Appends a projection link on the first square side, an edge item, and
-/// optionally the edge naming selector the item lists. Returns the native
-/// record id of the side.
 fn add_projection_link(
     inventory: &mut SketchInventory,
     item_sources: &[u32],
@@ -59,8 +56,8 @@ fn add_projection_link(
         item_bytes.extend_from_slice(&(-1i32).to_le_bytes());
     }
     item_bytes.extend_from_slice(&0u32.to_le_bytes());
-    let item = parse(&item_bytes, |ctx, source| {
-        parse_edge_item(ctx, source, 22).expect("edge item")
+    let item = parse(&item_bytes, |_, source| {
+        parse_edge_item(source, 22).expect("edge item")
     });
     inventory.edge_items.push(Located::new(
         item,
@@ -77,7 +74,7 @@ fn add_projection_link(
         });
         inventory.selector_sources.push(Located::new(
             selector,
-            RecordTypeId::from_bytes(crate::feature::edge_selection::SELECTOR_TYPE),
+            RecordTypeId::from_bytes(crate::sketch::projection::SELECTOR_TYPE),
             cadmpeg_ir::identity_key!("segment"),
             30,
         ));
@@ -108,10 +105,34 @@ fn a_projection_link_whose_source_does_not_resolve_counts_the_loss() {
         let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
         assert_eq!(projected.unresolved_projection_sources, 1);
         assert!(projected.reads.projected_edges.is_empty());
-        // The decode report charges this count as the loss below.
         assert_eq!(
             crate::loss::InventorLossCode::SketchProjectionSourceUnresolved.code(),
             "sketch.projection-source-unresolved"
         );
     }
+}
+
+#[test]
+fn null_edge_item_projection_link_records_a_sketch_issue() {
+    use cadmpeg_container::compound::{ledger::StreamLedger, CompoundSnapshot};
+    let mut link_bytes = content(0);
+    link_bytes.extend_from_slice(&3u32.to_le_bytes());
+    for reference in [1u32, 1, 0] {
+        link_bytes.extend_from_slice(&reference.to_le_bytes());
+    }
+    link_bytes.extend_from_slice(&23u16.to_le_bytes());
+    let file = crate::test_support::test_fixtures::primary_envelope_fixture_with_design_version(
+        &crate::test_support::test_fixtures::acis_sphere_kernel_stream(21_800),
+        &[(TYPE, link_bytes)],
+        22,
+    );
+    let arena = DecodeArena::new();
+    let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &DecodePolicy::service())
+        .expect("fixture context");
+    let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound snapshot");
+    let rse = crate::rse::RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default())
+        .expect("rse inventory");
+    let inventory = crate::sketch::inventory(&ctx, &rse).expect("sketch inventory");
+    assert_eq!(inventory.issues.len(), 1);
+    assert!(inventory.issues[0].detail.contains("null reference"));
 }

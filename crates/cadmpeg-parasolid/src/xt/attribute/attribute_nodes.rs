@@ -2,22 +2,22 @@
 //! Attribute records read from a terminated node sequence.
 
 use super::{
-    AttributeAction, AttributeDefinition, AttributeField, Entity51Record, EntityReferences,
-    FieldNamesRecord, LegalOwnerFlags, NameReferences,
+    AttributeAction, AttributeField, Entity51Record, EntityReferences, FieldNamesRecord,
+    NameReferences,
 };
 use crate::records::node_type::{ATTRIBUTE, ATTRIB_DEF, ATT_DEF_ID, FIELD_NAMES};
 use crate::records::primary::Node;
 use crate::records::{DataType, PrimaryRecords};
 use crate::xmt::{NonNullXmt, XmtTarget};
 use cadmpeg_core::printable::PrintableString;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
-/// Every `FIELD_NAMES` node with a unique index and a complete non-null name
-/// list.
 pub(super) fn field_names(primary: &PrimaryRecords<'_>) -> Vec<FieldNamesRecord> {
-    unique_nodes(primary, FIELD_NAMES)
-        .filter_map(|node| {
+    coalesce(
+        primary,
+        FIELD_NAMES,
+        |node| {
             let names = node
                 .pointer_list("names")?
                 .into_iter()
@@ -29,14 +29,17 @@ pub(super) fn field_names(primary: &PrimaryRecords<'_>) -> Vec<FieldNamesRecord>
                 xmt: NonNullXmt::try_from(node.index()).ok()?,
                 name_xmts: NameReferences::try_from(names).ok()?,
             })
-        })
-        .collect()
+        },
+        FieldNamesRecord::states_the_fields_of,
+    )
+    .records
 }
 
-/// Every `ATTRIBUTE` node with a unique index.
-pub(super) fn attributes(primary: &PrimaryRecords<'_>) -> Vec<Entity51Record> {
-    unique_nodes(primary, ATTRIBUTE)
-        .filter_map(|node| {
+pub(super) fn attributes(primary: &PrimaryRecords<'_>) -> Coalesced<Entity51Record> {
+    coalesce(
+        primary,
+        ATTRIBUTE,
+        |node| {
             Some(Entity51Record {
                 offset: node.range().start,
                 byte_len: node.range().len(),
@@ -52,39 +55,29 @@ pub(super) fn attributes(primary: &PrimaryRecords<'_>) -> Vec<Entity51Record> {
                 ])?,
                 trailing_references: EntityReferences::new(node.pointer_list("fields")?).ok()?,
             })
-        })
-        .collect()
+        },
+        Entity51Record::states_the_fields_of,
+    )
 }
 
-/// One `ATTRIB_DEF` node with its effective field list and ordered actions.
 pub(super) struct Declaration<'a> {
     /// Inflated-stream offset of the `00 50` definition tag.
     pub(super) offset: usize,
-    /// Stream-local definition record identity.
     pub(super) xmt: NonNullXmt,
-    /// Optional stream-local next-definition target.
     pub(super) next_definition_xmt: Option<XmtTarget>,
     /// Stream-local type-79 identifier identity.
     pub(super) identifier_xmt: NonNullXmt,
     /// Inflated-stream offset of the resolved `00 4f` identifier tag.
     pub(super) identifier_offset: usize,
-    /// Exact printable class name.
     pub(super) name: PrintableString<&'a str>,
-    /// Numeric attribute type identifier.
     pub(super) type_id: NonZeroU32,
-    /// Ordered actions for the eight logged event families.
     pub(super) action_codes: [AttributeAction; 8],
-    /// Optional stream-local field-name-list target.
     pub(super) field_names_xmt: Option<XmtTarget>,
-    /// Ordered legal-owner flags in the extent the effective field list
-    /// declares.
     pub(super) legal_owner_flags: Vec<bool>,
-    /// One serialized field code for every declared field.
     pub(super) field_codes: Vec<AttributeField>,
 }
 
 impl Declaration<'_> {
-    /// Whether `other` states the same fields, at any offset.
     pub(super) fn states_the_fields_of(&self, other: &Self) -> bool {
         self.next_definition_xmt == other.next_definition_xmt
             && self.identifier_xmt == other.identifier_xmt
@@ -96,12 +89,10 @@ impl Declaration<'_> {
     }
 }
 
-/// Every `ATTRIB_DEF` node with a unique index joined to the `ATT_DEF_ID` node
-/// it names, keeping the declared owner-flag extent.
 pub(super) fn declarations<'a>(
     bytes: &'a [u8],
     primary: &PrimaryRecords<'_>,
-) -> Vec<Declaration<'a>> {
+) -> Coalesced<Declaration<'a>> {
     let mut identifiers = BTreeMap::<u32, Option<(usize, PrintableString<&'a str>)>>::new();
     for node in primary.nodes().filter(|node| node.kind() == ATT_DEF_ID) {
         let identifier = node
@@ -109,13 +100,12 @@ pub(super) fn declarations<'a>(
             .and_then(|range| bytes.get(range))
             .and_then(|name| PrintableString::from_bytes(name).ok())
             .map(|name| (node.range().start, name));
-        identifiers
-            .entry(node.index())
-            .and_modify(|entry| *entry = None)
-            .or_insert(identifier);
+        cadmpeg_core::decode::insert_unique_with(&mut identifiers, node.index(), || identifier);
     }
-    unique_nodes(primary, ATTRIB_DEF)
-        .filter_map(|node| {
+    coalesce(
+        primary,
+        ATTRIB_DEF,
+        |node| {
             let identifier_xmt = node.pointer("identifier")?;
             let (identifier_offset, name) = identifiers.get(&identifier_xmt)?.as_ref()?;
             Some(Declaration {
@@ -146,51 +136,101 @@ pub(super) fn declarations<'a>(
                     .collect::<Result<Vec<_>, _>>()
                     .ok()?,
             })
-        })
+        },
+        Declaration::states_the_fields_of,
+    )
+}
+
+/// The type-99 field-name lists that the declarations reference.
+pub(super) fn name_lists(declarations: &[Declaration<'_>]) -> BTreeSet<u32> {
+    declarations
+        .iter()
+        .filter_map(|declaration| declaration.field_names_xmt)
+        .map(u32::from)
         .collect()
 }
 
-/// Every `ATTRIB_DEF` node with a unique index joined to the `ATT_DEF_ID` node
-/// it names; an index that two `ATT_DEF_ID` nodes share names no key.
-pub(super) fn definitions<'a>(
-    bytes: &'a [u8],
-    primary: &PrimaryRecords<'_>,
-) -> Vec<AttributeDefinition<'a>> {
-    declarations(bytes, primary)
-        .into_iter()
-        .filter_map(|declaration| {
-            let flags = declaration
-                .legal_owner_flags
-                .iter()
-                .map(|flag| u8::from(*flag))
-                .collect::<Vec<_>>();
-            Some(AttributeDefinition {
-                offset: declaration.offset,
-                xmt: declaration.xmt,
-                next_definition_xmt: declaration.next_definition_xmt,
-                identifier_xmt: declaration.identifier_xmt,
-                identifier_offset: declaration.identifier_offset,
-                name: declaration.name,
-                type_id: declaration.type_id,
-                action_codes: declaration.action_codes,
-                field_names_xmt: declaration.field_names_xmt,
-                legal_owner_flags: LegalOwnerFlags::try_from(flags.as_slice()).ok()?,
-                field_codes: declaration.field_codes,
-            })
-        })
-        .collect()
+/// The first record of an index, and the offsets of later copies of that record.
+pub(super) struct Coalesced<T> {
+    pub(super) records: Vec<T>,
+    /// Offsets of copies that state the same fields as the kept record.
+    pub(super) copy_offsets: Vec<usize>,
 }
 
-/// The nodes of `kind` whose index no other node of `kind` shares, counted
-/// before any field is read.
-fn unique_nodes<'p>(primary: &'p PrimaryRecords<'_>, kind: u16) -> impl Iterator<Item = Node<'p>> {
-    let mut counts = BTreeMap::<u32, usize>::new();
-    for node in primary.nodes().filter(|node| node.kind() == kind) {
-        *counts.entry(node.index()).or_default() += 1;
+/// Keeps the first node of an index when every node of that index parses and
+/// states the same fields. A node that does not parse, or a group whose fields
+/// differ, keeps nothing.
+fn coalesce<'p, T>(
+    primary: &'p PrimaryRecords<'_>,
+    kind: u16,
+    mut parse: impl FnMut(Node<'p>) -> Option<T>,
+    same: impl Fn(&T, &T) -> bool,
+) -> Coalesced<T> {
+    enum Group<T> {
+        First(T),
+        Duplicate { value: T, extra_offsets: Vec<usize> },
+        Rejected,
     }
-    primary
-        .nodes()
-        .filter(move |node| node.kind() == kind && counts.get(&node.index()) == Some(&1))
+
+    let mut order = Vec::new();
+    let mut groups = BTreeMap::<u32, Group<T>>::new();
+    for node in primary.nodes().filter(|node| node.kind() == kind) {
+        let index = node.index();
+        let offset = node.range().start;
+        match groups.entry(index) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                order.push(index);
+                let state = parse(node).map_or(Group::Rejected, Group::First);
+                entry.insert(state);
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                if matches!(entry.get(), Group::Rejected) {
+                    continue;
+                }
+                let Some(next) = parse(node) else {
+                    entry.insert(Group::Rejected);
+                    continue;
+                };
+                let state = match std::mem::replace(entry.get_mut(), Group::Rejected) {
+                    Group::First(value) if same(&value, &next) => Group::Duplicate {
+                        value,
+                        extra_offsets: vec![offset],
+                    },
+                    Group::Duplicate {
+                        value,
+                        mut extra_offsets,
+                    } if same(&value, &next) => {
+                        extra_offsets.push(offset);
+                        Group::Duplicate {
+                            value,
+                            extra_offsets,
+                        }
+                    }
+                    _ => Group::Rejected,
+                };
+                *entry.get_mut() = state;
+            }
+        }
+    }
+
+    let mut coalesced = Coalesced {
+        records: Vec::new(),
+        copy_offsets: Vec::new(),
+    };
+    for index in order {
+        match groups.remove(&index) {
+            Some(Group::First(value)) => coalesced.records.push(value),
+            Some(Group::Duplicate {
+                value,
+                extra_offsets,
+            }) => {
+                coalesced.copy_offsets.extend(extra_offsets);
+                coalesced.records.push(value);
+            }
+            Some(Group::Rejected) | None => {}
+        }
+    }
+    coalesced
 }
 
 #[cfg(test)]

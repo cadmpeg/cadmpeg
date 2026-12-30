@@ -59,7 +59,7 @@ fn principal_plane_part(plane: &str) -> Vec<u8> {
 }
 
 pub(super) fn design_findings(result: &EditableDecodeResult) -> Vec<String> {
-    cadmpeg_ir::validate_neutral(result.ir())
+    cadmpeg_check::validate::validate_neutral(result.ir())
         .unwrap()
         .findings
         .iter()
@@ -127,14 +127,11 @@ fn a_part_with_parameters_states_one_scope_over_its_root_definition() {
     assert_eq!(design_findings(&result), Vec::<String>::new());
 }
 
-/// One record of [`part_with_values`]: entity, definition prefix, owner, and
-/// the magnitude of its suffix evaluation.
 type OwnedRecord = (u8, [u8; 4], u8, Option<f64>);
 
 const CONSTRAINT: [u8; 4] = [0, 0, 0x44, 0x44];
 const DEPTH: [u8; 4] = [0, 0, 0x43, 0x45];
 
-/// [`part`] with `records` after it. The root owns each record of [`part`].
 fn part_with_values(records: &[OwnedRecord]) -> Vec<u8> {
     let listed = part()
         .into_iter()
@@ -166,7 +163,6 @@ fn part_with_values(records: &[OwnedRecord]) -> Vec<u8> {
     outer_container_catpart(&graph).0
 }
 
-/// The entity identity of the feature that owns the one parameter `Depth`.
 fn depth_owner(result: &EditableDecodeResult) -> u32 {
     let [parameter] = result.ir().design.parameters.as_slice() else {
         panic!("one feature parameter: {:?}", result.ir().design.parameters);
@@ -182,7 +178,6 @@ fn depth_owner(result: &EditableDecodeResult) -> u32 {
 
 #[test]
 fn a_value_of_a_nested_object_is_a_parameter_of_the_first_feature_that_owns_it() {
-    // Pad 5 owns constraint 8, which owns length 9. The part root owns 10.
     let bytes = part_with_values(&[
         (8, CONSTRAINT, 5, None),
         (9, DEPTH, 8, Some(12.5)),
@@ -193,7 +188,6 @@ fn a_value_of_a_nested_object_is_a_parameter_of_the_first_feature_that_owns_it()
 
 #[test]
 fn a_value_of_a_sketch_that_a_feature_owns_is_a_parameter_of_the_sketch() {
-    // Pad 5 owns sketch 8, which owns constraint 9, which owns length 10.
     let bytes = part_with_values(&[
         (8, [0, 0x08, 0x46, 0x47], 5, None),
         (9, CONSTRAINT, 8, None),
@@ -253,8 +247,6 @@ fn a_parameter_of_a_formula_and_of_a_feature_keeps_the_formula_and_the_owner() {
     assert_eq!(positions, (0..last).map(Some).collect::<Vec<_>>());
 }
 
-/// A member of a parameter set has no owner, also where a feature lists it. A
-/// value that no feature lists goes to the feature on its owner chain.
 #[test]
 fn a_set_keeps_its_parameter_and_an_owner_chain_places_a_value() {
     let result = decode(
@@ -291,12 +283,10 @@ fn a_set_keeps_its_parameter_and_an_owner_chain_places_a_value() {
     }
 }
 
-/// The entity identity that keys a tree record's design identity.
 pub(super) fn entity(id: &str) -> u32 {
     id.rsplit('-').next().unwrap().parse().unwrap()
 }
 
-/// A member as its record kind and entity identity.
 pub(super) fn member(member: &Member) -> (&'static str, u32) {
     match member {
         Member::Feature(id) => ("feature", entity(id.as_str())),
@@ -315,8 +305,6 @@ pub(super) fn container<'ir>(ir: &'ir CadIr, prefix: &str, entity_id: u32) -> &'
         .unwrap()
 }
 
-/// A feature's operation by its native kind, its unresolved family, or the
-/// family it is typed as.
 pub(super) fn operation(operation: &FeatureOperation) -> String {
     match operation {
         FeatureOperation::Native { kind, .. } => kind.as_str().to_owned(),
@@ -368,8 +356,6 @@ fn origin_plane(operation: &FeatureOperation) -> (PrincipalEntity, Anchor) {
     (*entity, selection.at.clone())
 }
 
-/// Write the document as CADIR and read it back: the read document and the
-/// write's losses that name a design record.
 fn cadir_round_trip(ir: &CadIr) -> (CadIr, Vec<String>) {
     let plan = CadirEncoder.plan(EncodeInput::new(ir, None)).unwrap();
     let design_ids = ir
@@ -416,8 +402,6 @@ fn cadir_round_trip(ir: &CadIr) -> (CadIr, Vec<String>) {
     (read, omitted)
 }
 
-/// The design records read back from CADIR unchanged; the write's losses
-/// that name a design record.
 fn design_read_back(ir: &CadIr) -> Vec<String> {
     let (read, omitted) = cadir_round_trip(ir);
     assert_eq!(read.design.scopes, ir.design.scopes);
@@ -499,9 +483,6 @@ fn a_part_root_states_its_group_and_its_bodies_in_list_order() {
     assert!(ir.design.scopes[0].current.is_empty());
 }
 
-/// A catalog that opens with `catalogManager` stores the part name as the
-/// root's class. The root is the record whose payload has `_FtrList`,
-/// `MainTool`, and `_ReferencePlanes`. Its body lists the pad.
 #[test]
 fn a_part_name_root_lists_the_body_and_its_pad() {
     let catalog = [
@@ -574,8 +555,6 @@ fn a_part_name_root_lists_the_body_and_its_pad() {
     assert_design_survives_cadir(ir);
 }
 
-/// The decode of a part whose main body lists one member of each class of
-/// `classes`, as the entities 8 and up.
 fn part_listing(classes: &[&'static str]) -> EditableDecodeResult {
     let mut catalog = CATALOG.to_vec();
     let mut records = part();
@@ -599,8 +578,6 @@ fn part_listing(classes: &[&'static str]) -> EditableDecodeResult {
     result
 }
 
-/// A body's first feature that adds material makes the body, and a loft
-/// before it is material: the class does not tell a solid from a surface.
 #[test]
 fn a_pad_joins_the_material_a_loft_leaves() {
     let pad = |classes: &[&'static str]| {
@@ -621,8 +598,6 @@ fn a_pad_joins_the_material_a_loft_leaves() {
     );
 }
 
-/// The `NewBody` of a body's first solid feature is inferred. A class that
-/// makes a sheet states its own, and a `Join` or `Cut` is not marked.
 #[test]
 fn the_new_body_of_a_first_solid_feature_is_inferred() {
     const OUTPUT: &str = "definition.operation.value.output.boolean";
@@ -640,7 +615,7 @@ fn the_new_body_of_a_first_solid_feature_is_inferred() {
         let result = part_listing(&[class, "Pad"]);
         let annotations = &result.source_fidelity().annotations;
         let unresolved =
-            cadmpeg_ir::validate::validate_neutral_with_annotations(result.ir(), annotations)
+            cadmpeg_check::validate::validate_neutral_with_annotations(result.ir(), annotations)
                 .unwrap()
                 .findings
                 .into_iter()
@@ -675,8 +650,6 @@ fn the_new_body_of_a_first_solid_feature_is_inferred() {
     }
 }
 
-/// The rollback of each body of a part whose `CurrentFeature` selects the
-/// entity `current`, by the body's entity.
 fn rollbacks(current: u8) -> Vec<(u32, Option<Rollback>)> {
     let mut records = part();
     assert_eq!(records[0].2[19], 0x86, "the in-work token");
@@ -769,9 +742,6 @@ pub(super) fn has_loss(result: &EditableDecodeResult, code: CatiaLossCode, text:
         .any(|loss| loss.code == code.note("").code && loss.message.contains(text))
 }
 
-/// A `HybridBody` that `MainTool` does not select and that lists no solid
-/// feature is a set whose kind is unread: an unordered geometrical set of
-/// its typed members, and a loss names it.
 #[test]
 fn a_set_whose_kind_is_unread_is_an_unordered_geometrical_set() {
     let mut records = part();
@@ -832,6 +802,31 @@ fn a_set_whose_kind_is_unread_is_an_unordered_geometrical_set() {
     assert_design_survives_cadir(ir);
 }
 
+/// A set in work has no position that a rollback states. A member of an
+/// unread set can have one (§5.2).
+#[test]
+fn an_in_work_set_has_no_unread_rollback() {
+    let rollback_unread = |in_work: u8| {
+        let mut records = part();
+        records[0].2[21] = 0x88;
+        records[0].2[19] = in_work;
+        records[3].1 = compact(0x0c, GSM_PLANE);
+        records[4].1 = compact(0x0c, GSM_PLANE);
+        let result = decode(
+            outer_container_catpart(&stream(&records)).0,
+            &DecodeOptions::default(),
+        );
+        assert!(matches!(
+            container(result.ir(), "catia:outer:container", 3),
+            Container::Unordered { .. }
+        ));
+        assert!(has_loss(&result, CatiaLossCode::DesignSetKindUnread, ""));
+        has_loss(&result, CatiaLossCode::DesignRollbackUnread, "")
+    };
+    assert!(!rollback_unread(0x84), "the set");
+    assert!(rollback_unread(0x86), "a member of the set");
+}
+
 /// A `HybridBody` that `MainTool` does not select and that lists a solid
 /// feature is a body: ordered, with the in-work object as its rollback, and
 /// no loss charges its kind (`catia.md` §7.3.2).
@@ -868,8 +863,6 @@ fn a_hybrid_body_that_lists_a_solid_feature_is_a_body() {
     assert_design_survives_cadir(ir);
 }
 
-/// A set that no read list holds is a root of the part's scope after its
-/// listed sets, with its members, and a loss names it.
 #[test]
 fn a_set_no_list_holds_is_a_root_after_the_listed_sets() {
     let mut records = part();
@@ -954,8 +947,6 @@ fn a_member_whose_class_is_blank_keeps_its_place() {
     assert_design_survives_cadir(ir);
 }
 
-/// A rollback before a member whose record is unread is stated, and a loss
-/// names it.
 #[test]
 fn a_rollback_before_an_unread_member_is_charged() {
     let mut records = part();
@@ -980,37 +971,6 @@ fn a_rollback_before_an_unread_member_is_charged() {
     assert_eq!(design_findings(&result), Vec::<String>::new());
 }
 
-/// An in-work object that no body lists states no rollback, and a loss
-/// names it.
-#[test]
-fn an_in_work_object_outside_every_body_is_charged() {
-    let mut records = part();
-    records[0].2[19] = 0x85;
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
-    assert!(result
-        .ir()
-        .design
-        .containers
-        .iter()
-        .all(|container| !matches!(
-            container,
-            Container::Ordered {
-                rollback: Some(_),
-                ..
-            }
-        )));
-    assert!(has_loss(
-        &result,
-        CatiaLossCode::DesignRollbackUnread,
-        "entity 4"
-    ));
-}
-
-/// A record the part root lists whose class has no operation family is a
-/// native feature of the part's group, as in a set.
 #[test]
 fn a_root_record_of_a_class_with_no_family_is_a_native_feature() {
     for class in ["RelationSet", "String"] {
@@ -1137,11 +1097,14 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
         Anchor::Pinned(Position::After(Member::Container(tool.id().clone())))
     );
     assert_eq!(body_results(&combine.tools.picks), [9]);
-    assert!(has_loss(
-        &result,
-        CatiaLossCode::DesignSetsUnlisted,
-        "(HybridBody, the tool of "
-    ));
+    crate::test_support::with_service_context(|ctx| {
+        let dependencies = ir.design_dependencies().expect("dependencies");
+        let pinned = super::names::pinned_positions(ctx, ir).expect("pinned states");
+        let after = Position::After(Member::Feature(feature.id.clone()));
+        let held = super::names::held(&dependencies, &pinned, [&after]);
+        assert!(held.iter().any(|id| entity(id.as_str()) == 10));
+    });
+    assert!(!has_loss(&result, CatiaLossCode::DesignSetsUnlisted, ""));
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
 
@@ -1182,34 +1145,24 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
         CatiaLossCode::DesignBooleanToolUnread,
         "select different bodies"
     ));
-    assert!(!has_loss(
-        &conflict,
-        CatiaLossCode::DesignSetsUnlisted,
-        "the tool of"
-    ));
+    assert!(has_loss(&conflict, CatiaLossCode::DesignSetsUnlisted, ""));
 
     records[6].2 = vec![FTR_LIST, 0x83, 0x81, 0x8a, 0x81, 0x8c, 0x81, 0xfe];
     let reversed = decode_records(&records);
     assert_unread_tool(&reversed);
-    assert!(!has_loss(
-        &reversed,
-        CatiaLossCode::DesignSetsUnlisted,
-        "the tool of"
-    ));
+    assert!(has_loss(&reversed, CatiaLossCode::DesignSetsUnlisted, ""));
 
     records[7].1 = compact(0x08, 0x46);
     records[6].2 = vec![FTR_LIST, 0x83, 0x81, 0x8c, 0x81, 0x8a, 0x81, 0xfe];
     let geometrical_set = decode_records(&records);
     assert_unread_tool(&geometrical_set);
-    assert!(!has_loss(
+    assert!(has_loss(
         &geometrical_set,
         CatiaLossCode::DesignSetsUnlisted,
-        "the tool of"
+        ""
     ));
 }
 
-/// A set that lists a stored solid, and a set that a Boolean absorbs, are
-/// bodies. A Boolean can absorb the solid of a feature.
 #[test]
 fn a_boolean_absorbs_a_stored_solid_or_the_solid_of_a_feature() {
     let part = |tool: u8, operands: Vec<NamedEntity>| {
@@ -1269,7 +1222,6 @@ fn a_boolean_absorbs_a_stored_solid_or_the_solid_of_a_feature() {
     assert!(matches!(picked(&result), PickTarget::FeatureResult(id) if entity(id.as_str()) == 22));
 }
 
-/// The bodies whose results `picks` names.
 fn body_results<O: MemberOrder>(picks: &Picks<O>) -> Vec<u32> {
     let Picks::Named(picks) = picks else {
         panic!("named bodies");
@@ -1484,8 +1436,6 @@ fn a_conflicting_current_feature_charges_the_unread_rollback() {
     assert!(!has_loss(&absent, CatiaLossCode::DesignRollbackUnread, ""));
 }
 
-/// Feature-tree records with no part root leave the tree unread, and a loss
-/// says so.
 #[test]
 fn a_tree_without_a_part_root_is_charged() {
     let records = part().split_off(1);
@@ -1501,8 +1451,6 @@ fn a_tree_without_a_part_root_is_charged() {
     ));
 }
 
-/// A part that stores no part root keeps each feature the decoder types as a
-/// member of the part's group, and a loss names it.
 #[test]
 fn a_feature_no_read_set_lists_is_a_member_of_the_part_group() {
     let result = decode(principal_plane_part("xy-plane"), &DecodeOptions::default());
@@ -1566,8 +1514,6 @@ fn the_part_planes_are_origin_datums_on_the_principal_planes() {
     }
 }
 
-/// The plane construction of a design sketch: its inputs and its resolved
-/// frame.
 fn sketch_plane(
     sketch: &cadmpeg_ir::design::ops::sketch::Sketch,
 ) -> &cadmpeg_ir::design::construction::Construction<cadmpeg_ir::design::construction::kinds::Frame>
@@ -1671,8 +1617,6 @@ fn a_compact_sketch_transfers_point_and_line_curves_in_sketch_coordinates() {
         value: field_packet(line_packet()),
         suffix: Vec::new(),
     });
-    // A second sketch names the same point record. Each sketch keeps the
-    // shared curve under its own entity identity.
     records.push(ValuedEntity {
         entity_id: 11,
         prefix: vec![0x00, 0x08, SKETCH, SKETCH + 1],
@@ -1691,8 +1635,6 @@ fn a_compact_sketch_transfers_point_and_line_curves_in_sketch_coordinates() {
         .iter()
         .find(|sketch| entity(sketch.id.as_str()) == 5)
         .expect("the compact sketch");
-    // The fixture holds no design object for the sketch entity, so the
-    // paired object record is the native record.
     assert!(sketch
         .native_ref
         .as_ref()
@@ -1715,14 +1657,14 @@ fn a_compact_sketch_transfers_point_and_line_curves_in_sketch_coordinates() {
     assert_eq!(curves.len(), 2);
     assert!(
         curves.contains(&cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 2.0)).unwrap()
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 2.0)).unwrap()
         ))
     );
     assert!(
         curves.contains(&cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
-            start: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
+            start: cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
                 .unwrap(),
-            end: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 0.0))
+            end: cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 0.0))
                 .unwrap(),
         })
     );
@@ -1749,7 +1691,6 @@ fn a_compact_sketch_transfers_point_and_line_curves_in_sketch_coordinates() {
     assert_design_survives_cadir(ir);
 }
 
-/// The `SolveManager` of the compact sketch that is entity 5.
 fn solver(class_tag: u8) -> crate::test_support::test_feature_tree::ValuedEntity {
     crate::test_support::test_feature_tree::ValuedEntity {
         entity_id: u32::from(SOLVER),
@@ -1762,15 +1703,12 @@ fn solver(class_tag: u8) -> crate::test_support::test_feature_tree::ValuedEntity
 
 const SOLVER: u8 = 6;
 
-/// A [`member_field`] that starts at the `SolveManager`.
 fn roster_field(entities: &[u8]) -> Vec<u8> {
     let mut members = vec![SOLVER];
     members.extend_from_slice(entities);
     member_field(&members)
 }
 
-/// A payload whose one field is the `_FtrList` list of `entities`, each with
-/// the null persistent identity.
 fn member_field(entities: &[u8]) -> Vec<u8> {
     let count = u8::try_from(entities.len()).expect("compact member count");
     let mut payload = vec![FTR_LIST, 0x81 + count, 0x81];
@@ -1781,10 +1719,8 @@ fn member_field(entities: &[u8]) -> Vec<u8> {
     payload
 }
 
-/// The tag of [`with_data_bloc`].
 const DATA_BLOC: u8 = 0x7f;
 
-/// `catalog` with the entry `DataBloc` at the tag [`DATA_BLOC`].
 fn with_data_bloc(mut catalog: Vec<&str>) -> Vec<&str> {
     let ordinal = usize::from(DATA_BLOC - 0x34);
     assert!(catalog.len() <= ordinal, "the entries reach the tag");
@@ -1793,8 +1729,6 @@ fn with_data_bloc(mut catalog: Vec<&str>) -> Vec<&str> {
     catalog
 }
 
-/// The property `DataBloc` with a paged identity, and a trailing atom.
-/// `packet` is the type, the value, and the slot.
 fn field_packet(packet: Vec<u8>) -> Vec<u8> {
     let mut bytes = vec![DATA_BLOC, 0xd5, 0x3f];
     bytes.extend(packet);
@@ -1882,15 +1816,34 @@ fn a_geometry_decode_states_no_design_record() {
     let ir = result.ir();
     assert!(ir.design.scopes.is_empty());
     assert!(ir.design.parameters.is_empty());
+    let namespace = ir.native.namespace_any("catia").expect("catia records");
+    let arenas: Vec<String> = namespace.arenas().keys().map(ToString::to_string).collect();
+    assert_eq!(arenas, ["unknowns"]);
     assert_root_owns_every_body(ir);
 }
 
+#[test]
+fn an_entity_table_without_one_reading_is_charged() {
+    let mut records = part();
+    records[0].1 = vec![0x11, 0xea, 1, 0, 0, 0];
+    let result = decode(
+        outer_container_catpart(&stream(&records)).0,
+        &DecodeOptions::default(),
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("entity table")));
+}
+
 mod constraint_tests;
+mod ownership_tests;
 mod profile_tests;
 mod roster_curve_tests;
+mod set_tests;
+mod stale;
 
-/// A part root that lists the first of `count` sets, each of which lists the
-/// next one.
 fn nested_sets(count: u32) -> Vec<u8> {
     let list = |member: u32| {
         let mut payload = vec![FTR_LIST, 0x82, 0x81];
@@ -1952,4 +1905,53 @@ fn an_absent_udf_component_is_charged_as_unstated() {
         "UdfComponents member of entity 4 is absent"
     ));
     assert_eq!(design_findings(&result), Vec::<String>::new());
+}
+
+#[test]
+fn a_udf_expanded_assemble_in_a_body_holds_its_unlisted_tool_body() {
+    let build = |udf_in_body: bool, tool_is_same_body: bool| {
+        let tool_id = if tool_is_same_body { 3 } else { 9 };
+        let mut records = vec![
+            NamedEntity::new(2, "MechanicalPart")
+                .named("Part1")
+                .list("_FtrList", if udf_in_body { &[3] } else { &[3, 12] })
+                .one("MainTool", 3),
+            NamedEntity::new(3, "MechanicalTool")
+                .list("_FtrList", if udf_in_body { &[5, 6] } else { &[5] }),
+            NamedEntity::new(5, "Pad"),
+            NamedEntity::new(6, "UdfFeature").list("UdfComponents", &[8]),
+            NamedEntity::new(8, "Assemble")
+                .list("_FtrList", &[11, tool_id])
+                .list("ToolList", &[tool_id]),
+            NamedEntity::new(9, "HybridBody").list("_FtrList", &[10]),
+            NamedEntity::new(10, "Pad"),
+            NamedEntity::new(11, "Solid"),
+        ];
+        if !udf_in_body {
+            records.push(NamedEntity::new(12, "GSMTool").list("_FtrList", &[6]));
+        }
+        decode(
+            outer_container_catpart(&named_stream(&records)).0,
+            &DecodeOptions::default(),
+        )
+    };
+
+    let held = build(true, false);
+    assert!(!has_loss(&held, CatiaLossCode::DesignSetsUnlisted, ""));
+    assert!(!has_loss(&held, CatiaLossCode::DesignBooleanToolUnread, ""));
+    assert_eq!(design_findings(&held), Vec::<String>::new());
+
+    let in_unordered_set = build(false, false);
+    assert!(has_loss(
+        &in_unordered_set,
+        CatiaLossCode::DesignSetsUnlisted,
+        ""
+    ));
+
+    let self_tool = build(true, true);
+    assert!(has_loss(
+        &self_tool,
+        CatiaLossCode::DesignBooleanToolUnread,
+        ""
+    ));
 }

@@ -19,8 +19,10 @@ keywords = ["cad", "iges", "geometry", "brep"]
 categories = ["encoding", "parser-implementations", "graphics"]
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-ir.workspace = true
+cadmpeg-lower.workspace = true
 memchr.workspace = true
 serde.workspace = true
 serde_json.workspace = true

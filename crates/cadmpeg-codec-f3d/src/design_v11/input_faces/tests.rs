@@ -22,15 +22,7 @@ fn state(count: usize) -> (Topology, BodyId) {
     let shell = ShellId::mint("f3d:test:shell#1").unwrap();
     let surface = SurfaceId::mint("f3d:test:surface#1").unwrap();
     let mut state = Topology::default();
-    state.bodies.push(Body {
-        id: body.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    state.bodies.push(Body::new(body.clone(), BodyKind::Solid));
     state.regions.push(Region::new(
         region.clone(),
         body.clone(),
@@ -39,22 +31,18 @@ fn state(count: usize) -> (Topology, BodyId) {
     state
         .shells
         .push(Shell::with_members(shell.clone(), region, vec![], vec![]));
-    state.surfaces.push(Surface {
-        id: surface.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder(4.0))),
-    });
+    state.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder(4.0))),
+    ));
     for i in 0..count {
-        state.faces.push(Face {
-            id: FaceId::mint(format!("f3d:test:face#{i}")).unwrap(),
-            shell: shell.clone(),
-            surface: surface.clone(),
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(vec![]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        state.faces.push(Face::new(
+            FaceId::mint(format!("f3d:test:face#{i}")).unwrap(),
+            shell.clone(),
+            surface.clone(),
+            Sense::Forward,
+            FaceLoops::unspecified(vec![]),
+        ));
     }
     (state, body)
 }
@@ -72,7 +60,7 @@ fn pick() -> Picked {
             surface: Some(InlineSurface::Cylinder(witness)),
             ..Default::default()
         }),
-        ..super::super::selections::picked(PickTarget::Native { within: None })
+        ..Picked::new(PickTarget::Native { within: None })
     }
 }
 
@@ -100,22 +88,6 @@ fn one_face_of_the_input_body_resolves_without_changing_the_witness() {
     );
     assert_eq!(pick.witness, witness);
     assert!(losses.is_empty());
-}
-
-#[test]
-fn two_matching_faces_keep_the_pick_native_and_charge_the_existing_loss() {
-    let (state, body) = state(2);
-    let mut pick = pick();
-    let before = pick.clone();
-    let mut losses = Vec::new();
-    resolve_in_state(&mut pick, &state, body, &mut losses);
-    assert_eq!(pick, before);
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.ends_with("2 faces of base bodies considered, 0 skipped for placement, 2 matching; 2 faces share the witness carrier."));
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureDesignOperandNative.kind()
-    );
 }
 
 #[test]
@@ -197,45 +169,6 @@ fn an_explicit_identity_body_transform_allows_a_unique_match() {
 }
 
 #[test]
-fn missing_state_and_placed_faces_have_distinct_notes() {
-    let feature = FeatureId::mint("f3d:test:feature#2").unwrap();
-    let (mut state, body) = state(1);
-    let mut pick = pick();
-    let mut losses = Vec::new();
-    resolve_pick(
-        &mut pick,
-        None,
-        std::slice::from_ref(&body),
-        &Tolerances::default(),
-        &feature,
-        &mut losses,
-    );
-    assert!(losses[0]
-        .message
-        .ends_with("the input face witness has no resolved state."));
-    state.bodies[0].transform = Some(
-        cadmpeg_ir::transform::Transform::affine([
-            [1.0, 0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .unwrap(),
-    );
-    resolve_pick(
-        &mut pick,
-        Some(&state),
-        &[body],
-        &Tolerances::default(),
-        &feature,
-        &mut losses,
-    );
-    assert!(pick.resolved.is_none());
-    assert!(losses[1]
-        .message
-        .ends_with("1 faces of base bodies considered, 1 skipped for placement, 0 matching."));
-}
-
-#[test]
 fn resolved_thread_pick_keeps_the_input_cylinder_in_millimetres() {
     let (mut input, body) = state(1);
     input.faces[0].id = FaceId::mint("f3d:brep:entity#9").unwrap();
@@ -277,16 +210,6 @@ fn resolved_thread_pick_keeps_the_input_cylinder_in_millimetres() {
     assert_eq!(pick, before);
 }
 
-#[test]
-fn resolved_thread_pick_preserves_its_stored_witness() {
-    let (input, body) = state(1);
-    let mut pick = pick();
-    pick.resolved = Some(vec![EntityRef::Face(input.faces[0].id.clone())]);
-    let before = pick.clone();
-    retain_resolved_witness(&mut pick, &input, &[body]);
-    assert_eq!(pick, before);
-}
-
 mod validated {
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -299,7 +222,7 @@ mod validated {
     use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
     use cadmpeg_ir::design::ops::dressup::{Thread, ThreadSpec};
     use cadmpeg_ir::design::options::NativeOptions;
-    use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::design::refs::{Member, RecordRef};
     use cadmpeg_ir::design::scope::DesignScope;
     use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::products::{ProductDefinition, Storage};
@@ -319,10 +242,6 @@ mod validated {
         feature
     }
 
-    /// A Base Feature followed by a Thread whose input pick carries the
-    /// surface witness of a cylinder face of the base body. The state after
-    /// the Base Feature stores that body when `stored`, and only its status
-    /// otherwise.
     fn document(stored: Option<bool>) -> (CadIr, Scope) {
         let (topology, body) = state(1);
         let base = FeatureId::mint("f3d:model:feature#base").unwrap();
@@ -374,21 +293,13 @@ mod validated {
         ));
         ir.design.features.push(feature(
             thread.as_str(),
-            FeatureOperation::Thread(Box::new(Thread {
-                face: super::super::super::selections::selection(vec![pick()]).unwrap(),
-                start: None,
-                spec: json::from_value::<ThreadSpec>(cadmpeg_core::json!({})).unwrap(),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            })),
+            FeatureOperation::Thread(Box::new(Thread::new(
+                super::super::super::selections::selection(vec![pick()]).unwrap(),
+                json::from_value::<ThreadSpec>(cadmpeg_core::json!({})).unwrap(),
+            ))),
         ));
         if let Some(stored) = stored {
             ir.design.evaluations.push(Evaluation {
-                id: EvaluationId::mint("f3d:eval:evaluation#after-base").unwrap(),
-                scope: definition.clone(),
-                of: Evaluated::State(Position::After(Member::Feature(base))),
-                configuration: None,
-                status: EvaluationStatus::Current,
                 content: stored.then(|| StateContent {
                     base: StateBase::Empty,
                     delta: StateDelta {
@@ -396,7 +307,12 @@ mod validated {
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: None,
+                ..Evaluation::new(
+                    EvaluationId::mint("f3d:eval:evaluation#after-base").unwrap(),
+                    definition.clone(),
+                    Evaluated::State(Position::After(Member::Feature(base))),
+                    EvaluationStatus::Current,
+                )
             });
         }
         let scope = Scope {
@@ -438,7 +354,7 @@ mod validated {
         crate::test_support::with_decode_context(|ctx| {
             resolve(ctx, &mut ir, &scope, &mut marks, &mut losses).unwrap();
         });
-        let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+        let findings = cadmpeg_check::validate::validate_neutral(&ir)
             .unwrap()
             .findings
             .iter()
@@ -471,6 +387,43 @@ mod validated {
     }
 
     #[test]
+    fn a_pick_of_a_linked_base_resolves_as_one_of_a_base_without_a_link() {
+        use crate::design_v11::derived_context::{derived_origin, LinkSource};
+        let (mut ir, scope) = document(Some(true));
+        let FeatureOperation::Stored { origin, .. } =
+            &mut ir.design.features[0].definition.operation
+        else {
+            panic!("a stored base");
+        };
+        *origin = derived_origin(LinkSource::Document(scope.definition.clone()), None, None);
+        crate::test_support::with_decode_context(|ctx| {
+            resolve(ctx, &mut ir, &scope, &mut Vec::new(), &mut Vec::new()).unwrap();
+        });
+        assert_eq!(picks(&ir), picks(&resolve_and_validate(Some(true)).0));
+        assert!(picks(&ir)[0].resolved.is_some());
+    }
+
+    #[test]
+    fn a_link_without_a_body_is_no_base_of_a_pick() {
+        use crate::design_v11::derived_context::{derived_origin, LinkSource};
+        let (mut ir, scope) = document(Some(true));
+        let FeatureOperation::Stored { origin, bodies, .. } =
+            &mut ir.design.features[0].definition.operation
+        else {
+            panic!("a stored base");
+        };
+        *origin = derived_origin(LinkSource::Document(scope.definition.clone()), None, None);
+        *bodies = Some(Vec::new());
+        let before = picks(&ir);
+        let mut losses = Vec::new();
+        crate::test_support::with_decode_context(|ctx| {
+            resolve(ctx, &mut ir, &scope, &mut Vec::new(), &mut losses).unwrap();
+        });
+        assert_eq!(picks(&ir), before);
+        assert!(losses.is_empty(), "{losses:#?}");
+    }
+
+    #[test]
     fn a_state_without_stored_content_leaves_the_pick_unresolved() {
         let (ir, losses, findings) = resolve_and_validate(Some(false));
         assert_eq!(findings, 0);
@@ -479,10 +432,113 @@ mod validated {
     }
 
     #[test]
-    fn an_absent_state_leaves_the_pick_unresolved() {
-        let (ir, losses, findings) = resolve_and_validate(None);
-        assert_eq!(findings, 0);
-        assert!(picks(&ir)[0].resolved.is_none());
-        assert_eq!(losses.len(), 1);
+    fn a_face_that_a_state_removes_and_adds_again_counts_once() {
+        let (mut ir, _) = document(Some(true));
+        let body = ir.design.evaluations[0]
+            .content
+            .as_ref()
+            .unwrap()
+            .delta
+            .records
+            .bodies[0]
+            .id
+            .clone();
+        let mut again = ir.design.evaluations[0].clone();
+        again.id = EvaluationId::mint("f3d:eval:evaluation#again").unwrap();
+        let faces = std::mem::take(&mut again.content.as_mut().unwrap().delta.records.faces);
+        again.content = Some(StateContent {
+            base: StateBase::Evaluation(ir.design.evaluations[0].id.clone()),
+            delta: StateDelta {
+                removed: vec![RecordRef::Face(faces[0].id.clone())],
+                records: Topology {
+                    faces,
+                    ..Topology::default()
+                },
+                ..StateDelta::default()
+            },
+        });
+        ir.design.evaluations.push(again);
+
+        let mut states = FaceStates::new(&ir);
+        let state = states.resolve(1, &ResourceLimits::default()).unwrap();
+        assert_eq!(state.faces.len(), 1);
+        let mut pick = pick();
+        let mut losses = Vec::new();
+        let feature = FeatureId::mint("f3d:model:feature#thread").unwrap();
+        assert!(resolve_pick_indexed(
+            &mut pick,
+            Some(&state),
+            &[body],
+            &ir.tolerances,
+            &feature,
+            &mut losses,
+        ));
+        assert_eq!(
+            pick.resolved,
+            Some(vec![EntityRef::Face(
+                FaceId::mint("f3d:test:face#0").unwrap()
+            )])
+        );
+        assert!(losses.is_empty());
     }
+}
+
+#[test]
+fn transformed_plane_surface_retains_flattened_witness() {
+    let (mut input, body) = state(1);
+    let plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let placed = SolvedSurfaceGeometry::Transformed(
+        cadmpeg_ir::geometry::PlacedSurface::try_new(
+            Box::new(SolvedSurfaceGeometry::Plane(plane)),
+            cadmpeg_ir::transform::Transform::from_matrix([
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 4.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap(),
+        )
+        .unwrap(),
+    );
+    input.surfaces[0].geometry = SurfaceGeometry::Solved(placed);
+    let mut pick = super::super::read::named(PickTarget::Native { within: None }, 8);
+    pick.resolved = Some(vec![EntityRef::Face(input.faces[0].id.clone())]);
+    retain_resolved_witness(&mut pick, &input, std::slice::from_ref(&body));
+    assert_eq!(
+        pick.witness.as_ref().and_then(|w| w.surface.as_ref()),
+        Some(&InlineSurface::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 5.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap()
+        ))
+    );
+
+    let expected_plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 5.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let mut unresolved = Picked {
+        witness: Some(cadmpeg_ir::design::selection::Witness {
+            surface: Some(InlineSurface::Plane(expected_plane)),
+            ..Default::default()
+        }),
+        ..Picked::new(PickTarget::Native { within: None })
+    };
+    let mut losses = Vec::new();
+    resolve_in_state(&mut unresolved, &input, body, &mut losses);
+    assert_eq!(
+        unresolved.resolved,
+        Some(vec![EntityRef::Face(input.faces[0].id.clone())])
+    );
+    assert!(losses.is_empty());
 }

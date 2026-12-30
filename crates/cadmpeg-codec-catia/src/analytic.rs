@@ -10,28 +10,74 @@
 //! decoded by `crate::families::standard::records::decode_curved` has a different layout, endianness,
 //! and axis reconstruction, and keeps its own reader.
 
+pub(crate) mod charts;
+
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{
-    NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
+    Angle, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 
 use crate::wire::cursor::Cursor;
 
-/// Keep the surface frame, with the reference reversed when the circle
-/// radius is negative: the circle then starts on the opposite side of the axis.
-pub(crate) fn signed_reference_frame(
-    mut frame: OrthonormalFrame3,
-    circle_radius: f64,
-) -> OrthonormalFrame3 {
-    if circle_radius.is_sign_negative() {
-        frame.reverse_reference();
-    }
-    frame
+/// The map from the stored chart of a surface record to the parameters of its
+/// carrier: `(stored - origin) * factor / divisor` on each axis.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ChartMap {
+    pub(crate) origin: [f64; 2],
+    pub(crate) factor: [f64; 2],
+    pub(crate) divisor: [f64; 2],
 }
 
-/// Validate an active angular interval and its centered full-turn chart domain.
+impl ChartMap {
+    pub(crate) const IDENTITY: Self = Self {
+        origin: [0.0; 2],
+        factor: [1.0; 2],
+        divisor: [1.0; 2],
+    };
+
+    /// The chart of a cone: arc lengths along the azimuth and slant lengths,
+    /// with the origin of the carrier at the lower slant limit.
+    pub(crate) fn cone(
+        azimuth_sense: f64,
+        angular_scale: PositiveReal,
+        slant_origin: f64,
+        radial_angle: f64,
+    ) -> Self {
+        Self {
+            origin: [0.0, slant_origin],
+            factor: [azimuth_sense, radial_angle.sin()],
+            divisor: [angular_scale.get(), 1.0],
+        }
+    }
+
+    /// A chart of arc lengths on circles with the radii `divisor`, with
+    /// `azimuth_factor` as the sense or the scale of its azimuth.
+    pub(crate) fn arc_lengths(azimuth_factor: f64, divisor: [f64; 2]) -> Self {
+        Self {
+            factor: [azimuth_factor, 1.0],
+            divisor,
+            ..Self::IDENTITY
+        }
+    }
+
+    pub(crate) fn point(&self, stored: [f64; 2]) -> [f64; 2] {
+        self.derivative(std::array::from_fn(|axis| stored[axis] - self.origin[axis]))
+    }
+
+    pub(crate) fn derivative(&self, stored: [f64; 2]) -> [f64; 2] {
+        std::array::from_fn(|axis| stored[axis] * self.factor[axis] / self.divisor[axis])
+    }
+}
+
+pub(crate) fn azimuth_sense(frame: &OrthonormalFrame3, direction_y: Vector3) -> f64 {
+    let normal = frame.reference().as_raw().cross(direction_y);
+    normal.dot(*frame.axis().as_raw()).signum()
+}
+
 pub(crate) fn periodic_angular_range_is_valid(range: [f64; 2], domain: [f64; 2]) -> bool {
     const TOLERANCE: f64 = 1.0e-12;
     let range_midpoint = (range[0] + range[1]) * 0.5;
@@ -45,8 +91,27 @@ pub(crate) fn periodic_angular_range_is_valid(range: [f64; 2], domain: [f64; 2])
         && (range_midpoint - domain_midpoint).abs() <= TOLERANCE
 }
 
-/// Validate an active tube-angle interval of a torus and its chart domain. A
-/// tube that crosses the axis has the arc outside the axis as its domain.
+pub(crate) fn angular_range_is_in_turn(range: [f64; 2], domain: [f64; 2]) -> bool {
+    periodic_angular_range_is_valid(range, domain)
+        || periodic_angular_range_is_valid(domain, domain)
+            && domain[0] <= range[0]
+            && range[0] < range[1]
+            && range[1] <= domain[1]
+}
+
+pub(crate) fn cone_radius_at(
+    reference_radius: f64,
+    radial_angle: Angle,
+    slant: f64,
+) -> Option<NonNegativeLength> {
+    const TOLERANCE: f64 = 1.0e-12;
+    let radius = slant.mul_add(radial_angle.get().cos(), reference_radius);
+    if radius.abs() <= TOLERANCE * reference_radius.abs().max(1.0) {
+        return Some(NonNegativeLength::ZERO);
+    }
+    NonNegativeLength::new(radius)
+}
+
 pub(crate) fn torus_tube_range_is_valid(
     [major_radius, minor_radius]: [f64; 2],
     range: [f64; 2],
@@ -64,7 +129,20 @@ pub(crate) fn torus_tube_range_is_valid(
         && (domain[1] - limit).abs() <= TOLERANCE
 }
 
-/// Validate the active azimuth and latitude intervals of a sphere chart.
+/// The chart origin that a sphere record repeats: the lower end of the
+/// full-turn chart whose middle is the middle of the azimuth range. A sphere
+/// with angular ranges outside the turn or outside the poles has none.
+pub(crate) fn sphere_chart_origin(
+    azimuth_range: [f64; 2],
+    latitude_range: [f64; 2],
+    construction_radius: PositiveLength,
+) -> Option<f64> {
+    let middle = (azimuth_range[0] + azimuth_range[1]) * 0.5;
+    let origin = construction_radius.get() * (middle - std::f64::consts::PI);
+    (sphere_angular_ranges_are_valid(azimuth_range, latitude_range) && origin.is_finite())
+        .then_some(origin)
+}
+
 pub(crate) fn sphere_angular_ranges_are_valid(
     azimuth_range: [f64; 2],
     latitude_range: [f64; 2],
@@ -76,15 +154,85 @@ pub(crate) fn sphere_angular_ranges_are_valid(
         && latitude_range[1] <= std::f64::consts::FRAC_PI_2
 }
 
-/// Cylinder from an already-decoded `origin` plus a direction frame.
-///
-/// Reads two direction rows `u`, `v` then the radius from `c`, which must be
-/// positioned at the first row (the row block is contiguous in every family,
-/// but its offset relative to `origin` is not, so the caller reads `origin`
-/// and positions `c` itself). The axis is `u × v` normalised and the
-/// zero-azimuth reference is `u` normalised; both fail on a degenerate frame.
-///
-/// The returned radius is the carrier's admitted positive radius.
+/// Whether a sphere class-`1d` great-circle pcurve maps intrinsic station `t`
+/// to chart coordinate `U = chart_shift + direction * t` instead of `U = t`.
+pub(crate) fn sphere_circle_uses_affine_station(equator_reflected: bool, direction: f64) -> bool {
+    equator_reflected || direction < 0.0
+}
+
+/// Largest rounding of a repeated field of a sphere class-`1d` pcurve.
+pub(crate) const SPHERE_CIRCLE_TOLERANCE: f64 = 1.0e-9;
+
+/// Whether the affine and circle expressions of a sphere class-`1d` pcurve
+/// agree with each other, with the chart scale of their sphere and with the
+/// length of the latitude chart.
+pub(crate) fn sphere_circle_expression_agrees(
+    [_, direction, zero0]: [f64; 3],
+    [scale, _, reciprocal, _, zero1]: [f64; 5],
+    sphere_scale: f64,
+    latitude_span: f64,
+) -> bool {
+    let near = |left: f64, right: f64| (left - right).abs() <= SPHERE_CIRCLE_TOLERANCE;
+    direction.abs() == 1.0
+        && zero0 == 0.0
+        && zero1 == 0.0
+        && scale > 0.0
+        && near(scale, sphere_scale)
+        && near(reciprocal, -direction / scale)
+        && near(latitude_span, std::f64::consts::TAU * scale)
+}
+
+/// Whether a sphere class-`1d` pcurve's chart bounds stay inside the sphere's
+/// azimuth range and start at its latitude chart origin.
+pub(crate) fn sphere_circle_within_chart(
+    u_bounds: [f64; 2],
+    v0: f64,
+    chart_scale: f64,
+    azimuth_range: [f64; 2],
+    chart_origin: f64,
+    u_relative_tolerance: f64,
+) -> bool {
+    let surface_u_bounds = azimuth_range.map(|angle| chart_scale * angle);
+    let u_scale = surface_u_bounds
+        .into_iter()
+        .chain(u_bounds)
+        .map(f64::abs)
+        .fold(1.0, f64::max);
+    let u_tolerance = u_relative_tolerance * u_scale;
+    u_bounds[0] >= surface_u_bounds[0] - u_tolerance
+        && u_bounds[1] <= surface_u_bounds[1] + u_tolerance
+        && (v0 - chart_origin).abs() <= SPHERE_CIRCLE_TOLERANCE
+}
+
+/// The intrinsic stations that the affine map of a sphere class-`1d` pcurve
+/// gives to the chart interval `range`.
+pub(crate) fn sphere_circle_stations(
+    range: [f64; 2],
+    chart_shift: f64,
+    direction: f64,
+) -> Option<IncreasingParameterInterval> {
+    let mut stations = range.map(|u| (u - chart_shift) * direction);
+    if direction < 0.0 {
+        stations.reverse();
+    }
+    IncreasingParameterInterval::new(stations)
+}
+
+/// Map an intrinsic station `t` on a sphere class-`1d` great-circle pcurve to
+/// its length-valued chart coordinate `U`.
+pub(crate) fn sphere_circle_chart_u(
+    equator_reflected: bool,
+    chart_shift: f64,
+    direction: f64,
+    station: f64,
+) -> f64 {
+    if sphere_circle_uses_affine_station(equator_reflected, direction) {
+        direction.mul_add(station, chart_shift)
+    } else {
+        station
+    }
+}
+
 pub(crate) fn cylinder_uvr(
     c: &mut Cursor,
     origin: FinitePoint3,

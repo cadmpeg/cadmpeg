@@ -14,12 +14,10 @@ fn pcurve_trim_range_stops_at_the_admitted_nesting_depth() {
             )
             .unwrap(),
         );
-        // The trim itself is one carrier, so the chain over it holds one less.
         let accepted = placed_pcurve(crate::geometry::MAX_GEOMETRY_NESTING - 1, trimmed.clone())
             .expect("admitted nesting");
         assert_eq!(accepted.trim_range(ctx).unwrap(), Some([0.25, 0.75]));
 
-        // Constructor admission also rejects a carrier beyond the inline bound.
         assert_eq!(
             placed_pcurve(crate::geometry::MAX_GEOMETRY_NESTING, trimmed),
             Err("PlacedPcurve.basis nests past the admitted inline basis depth")

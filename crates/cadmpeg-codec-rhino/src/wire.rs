@@ -1,66 +1,74 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Archive-wide wire primitives and checked numeric conversions.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::hash::Hash;
 
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_core::text::{hex_value, swap_guid_fields};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal, FiniteVector};
 
-use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::curves::GeometryError;
+use crate::chunks::{
+    bounded_count, checked_count_bytes, open_long_chunk, ArchiveVersion, BoundedReader, Chunk,
+    FramingError,
+};
+use crate::geometry_error::GeometryError;
 use crate::layout::uuid_wire_form as uuid_wire;
-use crate::settings::MillimeterScale;
 
-/// A UUID in canonical textual byte order.
+pub(crate) const ANONYMOUS: u32 = 0x4000_8000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Uuid {
     bytes: [u8; uuid_wire::LEN],
 }
 
+/// The key of a record: its UUID, or `place` for a record without a UUID or
+/// with the UUID of a record before it.
+pub(crate) fn record_key(seen: &mut HashSet<Uuid>, id: Uuid, place: fmt::Arguments<'_>) -> String {
+    if !id.is_nil() && seen.insert(id) {
+        id.to_string()
+    } else {
+        place.to_string()
+    }
+}
+
 impl Uuid {
-    /// Creates a UUID from bytes in canonical textual order.
     pub(crate) const fn from_canonical(bytes: [u8; uuid_wire::LEN]) -> Self {
         Self { bytes }
     }
 
+    pub(crate) fn from_text(text: &str) -> Option<Self> {
+        let mut digits = text
+            .trim()
+            .trim_matches(['{', '}'])
+            .bytes()
+            .filter(|byte| *byte != b'-')
+            .map(hex_value);
+        let mut bytes = [0; uuid_wire::LEN];
+        for byte in &mut bytes {
+            *byte = (digits.next()?? << 4) | digits.next()??;
+        }
+        digits.next().is_none().then_some(Self { bytes })
+    }
+
     /// Parses the mixed-endian UUID wire representation.
     pub(crate) fn from_wire(bytes: [u8; uuid_wire::LEN]) -> Self {
-        let mut canonical = [0; uuid_wire::LEN];
-        for index in 0..4 {
-            canonical[index] = bytes[3 - index];
+        Self {
+            bytes: swap_guid_fields(bytes),
         }
-        for index in 0..2 {
-            canonical[uuid_wire::DATA2 + index] = bytes[5 - index];
-            canonical[uuid_wire::DATA3 + index] = bytes[7 - index];
-        }
-        canonical[uuid_wire::DATA4..].copy_from_slice(&bytes[uuid_wire::DATA4..]);
-        Self { bytes: canonical }
     }
 
-    /// Inverse of [`Uuid::from_wire`].
     pub(crate) fn to_wire(self) -> [u8; uuid_wire::LEN] {
-        let mut wire = [0; uuid_wire::LEN];
-        for index in 0..4 {
-            wire[3 - index] = self.bytes[index];
-        }
-        for index in 0..2 {
-            wire[5 - index] = self.bytes[uuid_wire::DATA2 + index];
-            wire[7 - index] = self.bytes[uuid_wire::DATA3 + index];
-        }
-        wire[uuid_wire::DATA4..].copy_from_slice(&self.bytes[uuid_wire::DATA4..]);
-        wire
+        swap_guid_fields(self.bytes)
     }
 
-    /// Returns the nil UUID.
     pub(crate) const fn nil() -> Self {
         Self {
             bytes: [0; uuid_wire::LEN],
         }
     }
 
-    /// Returns whether this UUID is nil.
     pub(crate) fn is_nil(self) -> bool {
         self == Self::nil()
     }
@@ -97,20 +105,15 @@ pub(crate) fn uuid(reader: &mut BoundedReader<'_>) -> Result<Uuid, FramingError>
     Ok(Uuid::from_wire(reader.array()?))
 }
 
-/// Reads one archive boolean stored as a 32-bit integer flag.
 pub(crate) fn flag_i32(reader: &mut BoundedReader<'_>) -> Result<bool, FramingError> {
     Ok(reader.i32()? != 0)
 }
 
-/// Admits a finite `f64` and refuses a non-finite one at `offset`, the first
-/// byte of the value.
 pub(crate) fn finite(offset: usize, value: f64, label: &str) -> Result<FiniteReal, FramingError> {
     FiniteReal::new(value)
         .ok_or_else(|| FramingError::structural(offset, format!("{label} is not finite")))
 }
 
-/// Reads one `f64` and admits it finite, refusing a non-finite value at the
-/// value's first byte.
 pub(crate) fn read_finite(
     reader: &mut BoundedReader<'_>,
     label: &str,
@@ -120,80 +123,80 @@ pub(crate) fn read_finite(
     finite(offset, value, label)
 }
 
-/// Converts archive vector components to the model vector type.
+pub(crate) trait FiniteWireScalar: Sized + Copy {
+    const ZERO: Self;
+    fn read_finite_option(reader: &mut BoundedReader<'_>) -> Result<Option<Self>, FramingError>;
+}
+
+impl FiniteWireScalar for FiniteReal {
+    const ZERO: Self = Self::ZERO;
+    fn read_finite_option(reader: &mut BoundedReader<'_>) -> Result<Option<Self>, FramingError> {
+        Ok(Self::new(reader.f64()?))
+    }
+}
+
+impl FiniteWireScalar for FiniteBinary32 {
+    const ZERO: Self = Self::ZERO;
+    fn read_finite_option(reader: &mut BoundedReader<'_>) -> Result<Option<Self>, FramingError> {
+        Ok(Self::new(reader.f32()?))
+    }
+}
+
+pub(crate) fn read_finite_array<const N: usize, T: FiniteWireScalar>(
+    reader: &mut BoundedReader<'_>,
+    label: &str,
+) -> Result<[T; N], FramingError> {
+    let offset = reader.position();
+    let mut values = [T::ZERO; N];
+    let mut nonfinite = false;
+    for slot in &mut values {
+        match T::read_finite_option(reader)? {
+            Some(value) => *slot = value,
+            None => nonfinite = true,
+        }
+    }
+    if nonfinite {
+        return Err(FramingError::structural(
+            offset,
+            format!("{label} is not finite"),
+        ));
+    }
+    Ok(values)
+}
+
+pub(crate) fn increasing_interval(
+    value: FiniteVector<2>,
+    offset: usize,
+    label: &str,
+) -> Result<FiniteVector<2>, GeometryError> {
+    if value[0] < value[1] {
+        Ok(value)
+    } else {
+        Err(crate::geometry_error::error(offset, label))
+    }
+}
+
 pub(crate) fn vector(value: [f64; 3]) -> Vector3 {
     Vector3::new(value[0], value[1], value[2])
 }
 
-/// Why a scaled archive coordinate has no finite millimetre value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Unscaled {
-    /// The archive value is not finite.
-    NonFinite,
-    /// The archive value is finite, and its product with the unit scale
-    /// passes the range of an f64.
-    Overflow,
+const UNSET_MAGNITUDE: f64 = 1.234_321_012_343_21e308;
+
+pub(crate) fn is_unset(value: f64) -> bool {
+    value.abs() == UNSET_MAGNITUDE
 }
 
-impl Unscaled {
-    /// The charge of the refusal `error`: `error` for a non-finite archive
-    /// value, and `error` restated as a decoder bound for an overflow.
-    pub(crate) fn charge<E: DecoderBound>(self, error: E) -> E {
-        match self {
-            Self::NonFinite => error,
-            Self::Overflow => error.decoder_bound(),
-        }
-    }
-}
-
-/// A refusal that a decoder bound, and no broken rule, can cause.
 pub(crate) trait DecoderBound {
     /// The refusal restated as a decoder bound.
     fn decoder_bound(self) -> Self;
 }
 
-/// Multiplies an archive coordinate by a unit scale and admits the product
-/// when it is finite.
-///
-/// A `MillimeterScale` is finite and greater than zero, so a finite input
-/// value fails only by overflow.
-pub(crate) fn scaled_coordinate(
-    value: f64,
-    scale: MillimeterScale,
-) -> Result<FiniteReal, Unscaled> {
-    FiniteReal::new(value * scale.value()).ok_or(if value.is_finite() {
-        Unscaled::Overflow
-    } else {
-        Unscaled::NonFinite
-    })
-}
-
-/// Multiplies the three archive coordinates of a point by a unit scale and
-/// admits the product when every coordinate is finite.
-pub(crate) fn scaled_point(
-    value: [f64; 3],
-    scale: MillimeterScale,
-) -> Result<FinitePoint3, Unscaled> {
-    FinitePoint3::new(Point3::new(
-        value[0] * scale.value(),
-        value[1] * scale.value(),
-        value[2] * scale.value(),
-    ))
-    .ok_or(if value.iter().all(|value| value.is_finite()) {
-        Unscaled::Overflow
-    } else {
-        Unscaled::NonFinite
-    })
-}
-
-/// Whether two vectors agree on every component within a tolerance.
 pub(crate) fn close_vector(left: Vector3, right: Vector3, tolerance: f64) -> bool {
     (left.x - right.x).abs() <= tolerance
         && (left.y - right.y).abs() <= tolerance
         && (left.z - right.z).abs() <= tolerance
 }
 
-/// Reads a `width`-byte element count proven against the remaining window.
 pub(crate) fn element_count(
     reader: &mut BoundedReader<'_>,
     width: usize,
@@ -209,8 +212,6 @@ pub(crate) fn element_count(
     Ok(bytes / width)
 }
 
-/// Frames the anonymous chunk at `offset` and reads its version. Returns the
-/// body reader, the offset after the chunk, and the major and minor version.
 pub(crate) fn anonymous_record<'a>(
     data: &'a [u8],
     offset: usize,
@@ -218,18 +219,72 @@ pub(crate) fn anonymous_record<'a>(
     archive: ArchiveVersion,
     family: &str,
 ) -> Result<(BoundedReader<'a>, usize, i32, i32), GeometryError> {
-    const ANONYMOUS: u32 = 0x4000_8000;
-    let chunk = chunk_at(data, offset, end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(GeometryError::malformed(
-            offset,
-            format!("{family} is not anonymous"),
+    let (chunk, reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
+        data,
+        offset,
+        end,
+        archive,
+        format!("{family} is not anonymous"),
+    )?;
+    Ok((reader, chunk.next_offset(), major, minor))
+}
+
+impl DecoderBound for FramingError {
+    fn decoder_bound(self) -> Self {
+        match self {
+            Self::Structural { offset, message } => Self::Unsupported { offset, message },
+            Self::Unpositioned { message } => Self::Unbound { message },
+            other => other,
+        }
+    }
+}
+
+impl DecoderBound for GeometryError {
+    fn decoder_bound(self) -> Self {
+        match self {
+            Self::Malformed(error) => Self::Malformed(error.decoder_bound()),
+            other => other,
+        }
+    }
+}
+
+pub(crate) fn open_uuid_list<'a>(
+    reader: &mut BoundedReader<'a>,
+    archive: ArchiveVersion,
+    label: &str,
+) -> Result<(Chunk, BoundedReader<'a>, usize), FramingError> {
+    let (chunk, mut payload) = open_long_chunk(
+        reader.backing_bytes(),
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        format!("{label} wrapper is invalid"),
+    )?;
+    let version = (payload.i32()?, payload.i32()?);
+    if version.0 != 1 || version.1 < 0 {
+        return Err(FramingError::unsupported(
+            chunk.body().start,
+            format!("{label} version is unsupported"),
         ));
     }
-    let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
-    Ok((reader, chunk.next_offset(), major, minor))
+    let count = payload.i32()?;
+    let bytes = bounded_count(&payload, count, uuid_wire::LEN)?;
+    Ok((chunk, payload, bytes / uuid_wire::LEN))
+}
+
+pub(crate) fn read_uuid_list(
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+) -> Result<Vec<Uuid>, FramingError> {
+    let (chunk, mut payload, count) = open_uuid_list(reader, archive, "UUID list")?;
+    let mut values = Vec::new();
+    for _ in 0..count {
+        values.push(uuid(&mut payload)?);
+    }
+    payload.skip_remaining()?;
+    reader.advance_past(&chunk)?;
+    Ok(values)
 }
 
 #[cfg(test)]

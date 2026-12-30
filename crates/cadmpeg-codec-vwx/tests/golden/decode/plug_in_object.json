@@ -1,0 +1,540 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [
+        {
+          "id": "vwx:model:attribute#doc-0",
+          "name": "vwx.user_origin_mm",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "vector",
+              "value": [
+                10.0,
+                -20.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#doc-1",
+          "name": "vwx.secondary_units",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "Millimeters"
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r1-2",
+          "name": "vwx.layer.kind",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:layer:layer#r1"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "design"
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r1-3",
+          "name": "vwx.layer.order",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:layer:layer#r1"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r1-4",
+          "name": "vwx.layer.scale",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:layer:layer#r1"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 1.0
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r1-5",
+          "name": "vwx.layer.elevation_mm",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:layer:layer#r1"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r2-10",
+          "name": "vwx.class.line_weight_mils",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:class:layer#r2"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r2-6",
+          "name": "vwx.layer.kind",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:class:layer#r2"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "class"
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r2-7",
+          "name": "vwx.class.use_class_attrs",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:class:layer#r2"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r2-8",
+          "name": "vwx.class.fill_style",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:class:layer#r2"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r2-9",
+          "name": "vwx.class.pen_style",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:class:layer#r2"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#u102030405060708090a0b0c0d0e0003c-11",
+          "name": "Widget.Label",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "vwx:object:product#pio-u102030405060708090a0b0c0d0e0003c"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "Panel-A"
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#u102030405060708090a0b0c0d0e0003c-12",
+          "name": "Widget.Width",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "vwx:object:product#pio-u102030405060708090a0b0c0d0e0003c"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 120.5
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#u102030405060708090a0b0c0d0e0003c-13",
+          "name": "Widget.Count",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "vwx:object:product#pio-u102030405060708090a0b0c0d0e0003c"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 3
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [
+        {
+          "id": "vwx:model:occurrence#u102030405060708090a0b0c0d0e0003c",
+          "name": "Widget",
+          "overrides": [],
+          "prototype": "vwx:object:product#pio-u102030405060708090a0b0c0d0e0003c",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              15.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              25.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        }
+      ],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [
+        {
+          "id": "vwx:class:layer#r2",
+          "items": [
+            {
+              "entity": {
+                "kind": "occurrence",
+                "occurrence": "vwx:model:occurrence#u102030405060708090a0b0c0d0e0003c"
+              }
+            }
+          ],
+          "name": "None",
+          "visible": true
+        },
+        {
+          "id": "vwx:layer:layer#r1",
+          "items": [
+            {
+              "entity": {
+                "kind": "occurrence",
+                "occurrence": "vwx:model:occurrence#u102030405060708090a0b0c0d0e0003c"
+              }
+            }
+          ],
+          "name": "Objects",
+          "visible": true
+        }
+      ],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "vwx:model:product-definition#root",
+          "instance_bodies": [],
+          "occurrences": [
+            "vwx:model:occurrence#u102030405060708090a0b0c0d0e0003c"
+          ],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "mm"
+          }
+        },
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "vwx:object:product#pio-u102030405060708090a0b0c0d0e0003c",
+          "instance_bodies": [],
+          "kind": "object",
+          "occurrences": [],
+          "source_name": "Widget",
+          "storage": {
+            "kind": "embedded"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "vwx.angle_unit": "deg",
+        "vwx.body_endianness": "little",
+        "vwx.build": "100001",
+        "vwx.class_colors_resolved": "0",
+        "vwx.class_count": "1",
+        "vwx.compression": "uncompressed",
+        "vwx.doc_header_len": "2528",
+        "vwx.format_version": "232",
+        "vwx.header_kind": "modern-148",
+        "vwx.layer_child_count": "2",
+        "vwx.layer_count": "1",
+        "vwx.layer_refs_indexed": "1",
+        "vwx.name_count": "2",
+        "vwx.palette_count": "3",
+        "vwx.palette_in_use": "3",
+        "vwx.parasolid_stream_count": "0",
+        "vwx.primary_unit": "Millimeters",
+        "vwx.record_count": "11",
+        "vwx.record_header_len": "80",
+        "vwx.ref_table_declared": "32",
+        "vwx.ref_table_slots": "32",
+        "vwx.root_record_count": "7",
+        "vwx.root_user_data_tags": "DCDN",
+        "vwx.user_data_count": "1",
+        "vwx.user_origin_mm_x": "10",
+        "vwx.user_origin_mm_y": "-20",
+        "vwx.version_banner": "VectorWorks 232"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "build": "100001",
+              "compression": "uncompressed",
+              "format_version": "232"
+            },
+            "dialect": "vwx:document"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "build": "100001",
+            "compression": "uncompressed",
+            "format_version": "232"
+          },
+          "dialect": "vwx:document"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "preview.unavailable",
+            "kind": "object_records_untransferred",
+            "namespace": "vwx"
+          }
+        },
+        "message": "document carries no recognized preview image record",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "fbd86d994bf6df3377b9822fb06ebb27b767d503a333a694f990685df82fcb1d",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

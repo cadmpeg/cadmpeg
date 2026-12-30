@@ -40,7 +40,9 @@ mod area;
 mod body;
 mod boundary;
 mod budget;
+mod cached_values;
 mod canonical;
+mod checked_fit;
 pub mod compare;
 mod context;
 mod declared;
@@ -54,6 +56,7 @@ mod geom;
 mod instances;
 mod length;
 mod loss;
+pub mod mass_properties;
 mod mesh;
 mod occurrence;
 mod orientation;
@@ -79,29 +82,31 @@ pub use budget::{
     MEASURE_PASS_WORK_FLOOR,
 };
 
-/// Items below this count are measured on the calling thread.
 pub(crate) const MIN_PARALLEL_ITEMS: usize = 16;
 
-pub(crate) type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+pub(crate) type FastMap<K, V> =
+    std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 #[inline]
 pub(crate) fn fast_map<K, V>() -> FastMap<K, V> {
-    std::collections::HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default())
+    std::collections::HashMap::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default())
 }
 
 #[inline]
 pub(crate) fn fast_map_with_capacity<K, V>(capacity: usize) -> FastMap<K, V> {
     std::collections::HashMap::with_capacity_and_hasher(
         capacity,
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     )
 }
-pub use declared::{declared_findings, declared_findings_with_index};
-pub use select::{FaceFilter, RadiusRange, Selection, SurfaceKind};
-pub use session::{
-    body_boxes, check_findings, check_findings_with_index, findings, Density, MeasureError,
-    MeasureInput, MeasureOptions, Measurer,
+pub use body::Density;
+pub use declared::{
+    check_findings, check_findings_with_index, compare_declared, compare_declared_with_index,
+    declared_findings, declared_findings_with_index, ComparisonResult, ComparisonValue,
+    SignedDelta, ValidationComparison,
 };
+pub use select::{FaceFilter, RadiusRange, Selection, SurfaceKind};
+pub use session::{body_boxes, findings, MeasureError, MeasureInput, MeasureOptions, Measurer};
 pub use state::{state_body_boxes, state_document};
 
 /// Distinct bodies placed by active, non-suppressed root assembly instances.

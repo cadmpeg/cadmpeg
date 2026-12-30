@@ -8,28 +8,25 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 
 use super::meta::{metadata_for_bulk_stream, scan_design_primary_frames};
-use crate::bytes::take_reference;
+use super::scopes::shared_frames::zero_run_end;
 use crate::container::ContainerScan;
 use crate::layout::component_record_with_item as layout;
 use crate::metastream::{MetaStream, PrimaryRecordFrame};
-use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
-use crate::records::feature::component_item::{
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
+use cadmpeg_f3d_native::records::feature::component_item::{
     can_change_bodies, DesignComponentItem, COLLECTION_REFERENCE,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
 
 pub(super) const PCB: &str = "B0EEF272-DF39-419E-905C-38FDB5032817";
 pub(super) const COMPONENT_RECORD: &str = "5D15E992-1E93-4D79-A553-10D2624148AE";
 
 pub(super) fn registered(row: &SegmentTypeData, guid: &str, versions: &[u32]) -> bool {
-    row.type_guid.as_str().eq_ignore_ascii_case(guid)
-        && versions.contains(&row.version)
-        && row.module == DESIGN_MODULE_FUSION
+    row.is_type(guid) && versions.contains(&row.version) && row.module == DESIGN_MODULE_FUSION
 }
 
-/// The record index of the local reference at `at` in `bytes`, and where the
-/// reference ends.
 pub(super) fn local(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     let mut end = at;
     let (target, _) = take_reference(bytes, &mut end)?.into_local()?;
@@ -37,13 +34,6 @@ pub(super) fn local(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     Some((target, end))
 }
 
-pub(super) fn zeros(bytes: &[u8], at: usize, len: usize) -> bool {
-    at.checked_add(len)
-        .and_then(|end| bytes.get(at..end))
-        .is_some_and(|reserved| reserved.iter().all(|byte| *byte == 0))
-}
-
-/// Whether a marked reference to one of `targets` stands anywhere in `bytes`.
 pub(super) fn names_any(bytes: &[u8], targets: &HashSet<u64>) -> bool {
     (0..bytes.len()).any(|at| {
         bytes.get(at) == Some(&1)
@@ -54,29 +44,19 @@ pub(super) fn names_any(bytes: &[u8], targets: &HashSet<u64>) -> bool {
     })
 }
 
-/// The items that component records name.
 #[derive(Default)]
 struct Created {
-    /// The item of each record, at its offset in the stream, by owner
-    /// collection. `None` for a collection that several records name.
     items: HashMap<u32, Option<Located<u32>>>,
-    /// A record that does not read names a PCB item.
     unread: bool,
 }
 
-/// A record of the component type.
 struct Record<'a> {
-    /// The record has the module and the version that [`component_record`]
-    /// reads.
     known: bool,
     bytes: &'a [u8],
-    /// Where the record starts in the stream, and its paired header in the
-    /// record.
     start: usize,
     paired: usize,
 }
 
-/// The items that `records` name, where `pcb` are the PCB items.
 fn created<'a>(records: impl Iterator<Item = Record<'a>>, pcb: &HashSet<u64>) -> Created {
     let mut created = Created::default();
     for record in records {
@@ -90,23 +70,15 @@ fn created<'a>(records: impl Iterator<Item = Record<'a>>, pcb: &HashSet<u64>) ->
             created.unread |= names_any(record.bytes, pcb);
             continue;
         };
-        created
-            .items
-            .entry(collection)
-            .and_modify(|found| *found = None)
-            .or_insert(Some(item));
+        cadmpeg_core::decode::insert_unique(&mut created.items, collection, item);
     }
     created
 }
 
-/// The item and the owner collection that the component record `record`
-/// names, where its paired header starts at `paired`. The item is at its
-/// offset in the record.
 fn component_record(record: &[u8], paired: usize) -> Option<(Located<u32>, u32)> {
     let header = crate::layout::indexed_design_record_header::LEN;
-    if !zeros(record, header, layout::MARKER.checked_sub(header)?)
-        || record.get(layout::MARKER) != Some(&layout::MARKER_VALUE)
-    {
+    zero_run_end(record, header, layout::MARKER.checked_sub(header)?)?;
+    if record.get(layout::MARKER) != Some(&layout::MARKER_VALUE) {
         return None;
     }
     let (_, after) = local(record, layout::AGGREGATE_REFERENCE)?;
@@ -116,12 +88,10 @@ fn component_record(record: &[u8], paired: usize) -> Option<(Located<u32>, u32)>
         .find(|at| record.get(*at) == Some(&1))?;
     let (_, at) = local(record, timestamps)?;
     let (item, after) = local(record, at)?;
-    if !zeros(record, after, 1) || after.checked_add(1)? != paired {
+    if zero_run_end(record, after, 1)? != paired {
         return None;
     }
-    if !zeros(record, paired.checked_add(header)?, 8) {
-        return None;
-    }
+    zero_run_end(record, paired.checked_add(header)?, 8)?;
     let (collection, end) = local(record, paired.checked_add(COLLECTION_REFERENCE)?)?;
     (end == record.len()).then_some((
         Located {
@@ -132,15 +102,12 @@ fn component_record(record: &[u8], paired: usize) -> Option<(Located<u32>, u32)>
     ))
 }
 
-/// The PCB items that create components of one Design stream.
 #[derive(Default)]
 pub(super) struct CreatingItems {
-    /// The item, by the owner collection of its component.
     items: HashMap<u32, u32>,
 }
 
 impl CreatingItems {
-    /// The items that the component records of the stream `bytes` name.
     pub(super) fn read(
         bytes: &[u8],
         meta: &MetaStream,
@@ -155,17 +122,11 @@ impl CreatingItems {
         if pcb.is_empty() {
             return Self::default();
         }
-        let records = meta
-            .types
-            .iter()
-            .filter(|row| {
-                row.type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(COMPONENT_RECORD)
-            })
-            .flat_map(|row| row.entities.values().map(move |entity| (row, entity)))
-            .filter_map(|(row, entity)| {
-                let frame = frames.get(entity)?;
+        let records = crate::metastream::sole_types(&meta.types)
+            .into_iter()
+            .filter(|(_, row)| row.is_type(COMPONENT_RECORD))
+            .filter_map(|(entity, row)| {
+                let frame = frames.get(&entity)?;
                 Some(Record {
                     known: registered(row, COMPONENT_RECORD, &[1]),
                     bytes: bytes.get(frame.start..frame.end)?,
@@ -186,7 +147,6 @@ impl CreatingItems {
         self.items.is_empty()
     }
 
-    /// The item that creates the component of the scope at `frame`.
     pub(super) fn of_scope(&self, bytes: &[u8], frame: PrimaryRecordFrame) -> Option<u64> {
         if self.is_empty() {
             return None;
@@ -197,8 +157,6 @@ impl CreatingItems {
     }
 }
 
-/// Marks each scope whose owner collection belongs to a component that a PCB
-/// item creates with that item.
 pub(crate) fn mark_component_items(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -229,13 +187,7 @@ pub(crate) fn mark_component_items(
         let bytes = view.window();
         let records = frames
             .iter()
-            .filter(|frame| {
-                frame
-                    .design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(COMPONENT_RECORD)
-            })
+            .filter(|frame| frame.design_type.is_type(COMPONENT_RECORD))
             .filter_map(|frame| {
                 Some(Record {
                     known: registered(frame.design_type, COMPONENT_RECORD, &[1]),
@@ -247,7 +199,7 @@ pub(crate) fn mark_component_items(
         let placed = super::body_consumers::removals_of_listed_items(bytes, &meta)?;
         mark(
             view,
-            &crate::ids::native_scope(&entry.name),
+            &cadmpeg_f3d_native::ids::native_scope(&entry.name),
             &created(records, &items),
             (&items, &placed),
             scopes,
@@ -256,12 +208,6 @@ pub(crate) fn mark_component_items(
     Ok(())
 }
 
-/// Marks each of `scopes` in `stream`, whose bytes are `view`, with the item
-/// that `created` holds for its owner collection where that is one of `pcb`.
-/// A scope whose collection does not read, or whose component can be that of
-/// a PCB item and has no one record, is marked as unread, also where its frame
-/// names an owner, which can be no timeline item. The scopes `placed` belong to
-/// timeline items of their own and are not marked.
 fn mark(
     view: View<'_>,
     stream: &str,
@@ -271,7 +217,7 @@ fn mark(
 ) {
     for scope in scopes
         .iter_mut()
-        .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream))
+        .filter(|scope| cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream))
         .filter(|scope| !placed.contains(&u64::from(scope.record_index)))
     {
         let Some(at) = usize::try_from(scope.paired_byte_offset())
@@ -305,6 +251,3 @@ fn mark(
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -22,7 +22,7 @@ fn compound_weldment_member_preserves_outer_bytes_but_bounds_its_xt_entry() {
         7,
         0,
         payload.clone(),
-        None,
+        super::super::StreamPayload::Stored,
         &mut Vec::new(),
     )
     .unwrap();

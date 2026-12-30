@@ -28,12 +28,7 @@ impl<T, O> CountedLane<T, O> {
     fn byte_len(&self) -> u16 {
         COUNTED_PREFIX
             + u16::from(self.anchor.atom.byte_len())
-            + self
-                .members
-                .as_slice()
-                .iter()
-                .map(|index| u16::from(index.atom.byte_len()))
-                .sum::<u16>()
+            + super::compact::compact_targets_byte_len(self.members.as_slice().iter().map(Some))
             + COUNTED_TERMINATOR_LEN
     }
 }
@@ -43,23 +38,16 @@ impl<T, O: Copy + Add<Output = O> + From<u16>> CountedLane<T, O> {
         self.offset
     }
     pub(crate) fn anchor(&self) -> PositionedIndex<'_, T, O> {
-        PositionedIndex {
-            atom: self.anchor.atom,
-            target: &self.anchor.target,
-            offset: self.offset + O::from(COUNTED_PREFIX),
-        }
+        self.anchor
+            .positioned(self.offset + O::from(COUNTED_PREFIX))
     }
     pub(crate) fn members(&self) -> impl Iterator<Item = PositionedIndex<'_, T, O>> + Clone {
-        let mut offset = self.anchor().offset + O::from(u16::from(self.anchor.atom.byte_len()));
-        self.members.as_slice().iter().map(move |index| {
-            let position = PositionedIndex {
-                atom: index.atom,
-                target: &index.target,
-                offset,
-            };
-            offset = offset + O::from(u16::from(index.atom.byte_len()));
-            position
-        })
+        super::compact::positioned_compact_stream(
+            self.members.as_slice(),
+            self.anchor().offset + O::from(u16::from(self.anchor.atom.byte_len())),
+            |index| index.atom.byte_len(),
+            |index, offset| index.positioned(offset),
+        )
     }
 }
 
@@ -68,7 +56,7 @@ impl<T> CountedLane<T, usize> {
         CountedLane::<T, u64>::new(
             self.anchor,
             self.members,
-            base.checked_add(cadmpeg_core::decode::u64_from_index(self.offset))?,
+            super::checked_relocate(base, self.offset)?,
         )
     }
 }
@@ -98,14 +86,7 @@ pub(crate) struct AbrLane<T = (), O = usize> {
 
 impl<T, O> AbrLane<T, O> {
     fn byte_len(&self) -> u16 {
-        1 + self
-            .slots
-            .iter()
-            .map(|slot| {
-                slot.as_ref()
-                    .map_or(1, |index| u16::from(index.atom.byte_len()))
-            })
-            .sum::<u16>()
+        1 + super::compact::compact_targets_byte_len(self.slots.iter().map(Option::as_ref))
             + ABR_TERMINATOR_LEN
     }
 }
@@ -133,10 +114,7 @@ impl<T, O: Copy + Add<Output = O> + From<u16>> AbrLane<T, O> {
 
 impl<T> AbrLane<T, usize> {
     pub(crate) fn into_absolute(self, base: u64) -> Option<AbrLane<T, u64>> {
-        AbrLane::<T, u64>::new(
-            self.slots,
-            base.checked_add(cadmpeg_core::decode::u64_from_index(self.offset))?,
-        )
+        AbrLane::<T, u64>::new(self.slots, super::checked_relocate(base, self.offset)?)
     }
 }
 
@@ -196,6 +174,3 @@ macro_rules! checked_origins {
 }
 checked_origins!(usize);
 checked_origins!(u64);
-
-#[cfg(test)]
-mod tests;

@@ -66,7 +66,7 @@ Applies to `DiffuseColor`, `LineColorArray`, and `PointColorArray`. A count of o
 
 Cross-checked against code:
 
-- `crates/cadmpeg-codec-freecad/src/gui.rs` — The parser bounds each packed-colour record at 4 bytes after the little-endian count prefix.
+- `crates/cadmpeg-codec-freecad/src/gui/lists.rs` — The parser bounds each packed-colour record at 4 bytes after the little-endian count prefix.
 
 ## `link_array_side_entry_header`
 

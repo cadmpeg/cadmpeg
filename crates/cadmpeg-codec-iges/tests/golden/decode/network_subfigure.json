@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,7 +23,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -69,6 +75,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -448,7 +455,26 @@
       },
       "kind": "classified"
     },
-    "losses": [],
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "entity.retained-unprojected",
+            "kind": "record_not_typed",
+            "namespace": "iges"
+          }
+        },
+        "message": "IGES entity type 420 form 0 retained without neutral projection",
+        "provenance": {
+          "format": "iges",
+          "offset": 405,
+          "stream": "iges",
+          "tag": "directory_entry:D3"
+        },
+        "severity": "warning"
+      }
+    ],
     "notes": [
       "entities=2",
       "entity.320.form.0=1",
@@ -475,7 +501,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted",
+            "note": "native record retained; semantic projection emitted with an attributed loss",
             "target": "iges:entity:directory#3"
           },
           "source": "D3"

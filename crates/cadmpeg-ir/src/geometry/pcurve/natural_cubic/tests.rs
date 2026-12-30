@@ -17,7 +17,6 @@ fn through(points: &[[f64; 2]], spans: &[f64]) -> Option<PcurveNurbs> {
     PcurveNurbs::natural_cubic(&points, spans)
 }
 
-/// The four Bezier points of each span of the spline.
 fn pieces(points: &[[f64; 2]], spans: &[f64]) -> Vec<[[f64; 2]; 4]> {
     let curve = through(points, spans).expect("a spline through the points");
     HomogeneousSpline::from(&curve)

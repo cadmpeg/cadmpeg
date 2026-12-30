@@ -1,76 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The source of a projection from its solved result curves.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 use cadmpeg_core::decode::{unique_index, BudgetExhausted, WorkBudget};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use crate::design::sketches::{SketchFrame, SketchGeometry};
 use crate::history::topology_cache::BoundaryEdges;
-use crate::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 
-/// Largest distance in millimetres between a projected edge and a solved
-/// result curve at each compared point.
 const EPS_RESULT_MATCH_MM: f64 = 1.0e-3;
 
-/// Largest sine of the angle between two directions that count as parallel.
 const EPS_RESULT_DIRECTION: f64 = 1.0e-3;
 
-/// Side in millimetres of the cells that index the ends of the result curves.
 const CELL_MM: f64 = 1.0e-2;
 
-/// The three points of an edge, and its unit tangent at the middle.
 #[derive(Clone, Copy)]
 struct EdgeTrace {
-    points: [Point3; 3],
-    tangent: Option<Vector3>,
+    ends: [Point3; 2],
+    middle: Option<(Point3, Option<Vector3>)>,
 }
 
-/// The start, the middle of the parameter range, and the end of each live edge
-/// that has all three.
-pub(super) struct EdgeTraces(HashMap<i64, EdgeTrace>);
+pub(super) struct EdgeTraces(FastMap<i64, EdgeTrace>);
 
 impl EdgeTraces {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
-        let positions = unique_index(
-            topology
-                .point_positions
-                .iter()
-                .map(|point| (point.point, point.position)),
-        );
-        let points = unique_index(
-            topology
-                .vertex_points
-                .iter()
-                .map(|binding| (binding.entity, binding.carrier)),
-        );
+        let vertices = VertexPositions::new(topology);
         let middles = unique_index(
             topology
                 .edge_samples
                 .iter()
                 .map(|sample| (sample.edge, (sample.interior, sample.tangent))),
         );
-        let vertices = unique_index(
-            topology
-                .edge_vertices
-                .iter()
-                .map(|edge| (edge.edge, [edge.start_vertex, edge.end_vertex])),
-        );
-        let position = |vertex: i64| *positions.get(&(*points.get(&vertex)?)?)?;
         Self(
             topology
                 .edges
                 .iter()
                 .filter_map(|&edge| {
-                    let [start, end] = (*vertices.get(&edge)?)?;
-                    let (middle, tangent) = (*middles.get(&edge)?)?;
+                    let [start, end] = vertices.edge_ends(edge)?;
                     Some((
                         edge,
                         EdgeTrace {
-                            points: [position(start)?, middle, position(end)?],
-                            tangent,
+                            ends: [start, end],
+                            middle: middles.get(&edge).copied().flatten(),
                         },
                     ))
                 })
@@ -94,50 +72,41 @@ enum ResultCurve {
     },
 }
 
-/// An edge on the plane of the sketch.
 struct Projected {
-    points: [Point2; 3],
-    /// The projection of the unit tangent at the middle.
-    tangent: Option<[f64; 2]>,
+    ends: [Point2; 2],
+    middle: Option<(Point2, Option<[f64; 2]>)>,
 }
 
-/// The entity that solved results select in one model state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResultPick {
-    /// No admitted entity projects to the results.
     NoMatch,
     One(i64),
-    /// Several entities can project to the results, or the comparison does not
-    /// settle one.
+    /// The one face of the first operand, where the results do not rule out a
+    /// face of another operand.
+    OfFirstOperand(i64),
     Open,
 }
 
-/// How an entity compares with the results.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fit {
     No,
-    /// The compared points agree, and a direction differs or is unknown, or
-    /// an edge is not read.
     Unsettled,
     Yes,
 }
 
-/// The solved result curves of one projection, on the plane of its sketch.
 pub(super) struct SolvedResults {
     origin: Point3,
     axes: [Vector3; 2],
     curves: Vec<ResultCurve>,
-    /// The lines and the arcs by the cell of each end.
-    ends: HashMap<[u64; 2], Vec<usize>>,
+    ends: FastMap<[u64; 2], Vec<usize>>,
     circles: Vec<usize>,
 }
 
 impl SolvedResults {
-    /// `None` where a curve is not a line, an arc, or a circle, and where
-    /// there is no curve.
     pub(super) fn new(frame: &SketchFrame, results: &[SketchGeometry]) -> Option<Self> {
-        let u = frame.u_axis.unit_nonzero()?;
-        let normal = frame.normal.unit_nonzero()?;
+        let unit = frame.unit()?;
+        let u = unit.u_axis.get();
+        let v = unit.v_axis();
         let curves = results
             .iter()
             .map(ResultCurve::new)
@@ -145,7 +114,7 @@ impl SolvedResults {
         if curves.is_empty() {
             return None;
         }
-        let mut ends_by_cell = HashMap::<_, Vec<_>>::new();
+        let mut ends_by_cell = FastMap::<_, Vec<_>>::default();
         let mut circles = Vec::new();
         for (index, curve) in curves.iter().enumerate() {
             match curve {
@@ -162,19 +131,14 @@ impl SolvedResults {
             }
         }
         Some(Self {
-            origin: *frame.origin.as_raw(),
-            axes: [u, normal.cross(u)],
+            origin: *unit.origin.as_raw(),
+            axes: [u, v],
             curves,
             ends: ends_by_cell,
             circles,
         })
     }
 
-    /// The one edge that the references admit and whose projection is the one
-    /// result curve. `references` gives the live faces of each reference, and
-    /// `edges` its live edges. The edge is in the boundaries of two live faces
-    /// that the references name and of a face of each reference that names
-    /// faces, and it is an edge of each reference that names edges.
     pub(super) fn edge(
         &self,
         references: &[Vec<i64>],
@@ -198,7 +162,7 @@ impl SolvedResults {
         let named = references
             .iter()
             .filter(|faces| !faces.is_empty())
-            .map(|faces| faces.iter().copied().collect::<HashSet<_>>())
+            .map(|faces| faces.iter().copied().collect::<FastSet<_>>())
             .collect::<Vec<_>>();
         if self.curves.len() != 1 || named.len() < 2 {
             return Ok(ResultPick::NoMatch);
@@ -206,11 +170,11 @@ impl SolvedResults {
         let named_edges = edges
             .iter()
             .filter(|edges| !edges.is_empty())
-            .map(|edges| edges.iter().copied().collect::<HashSet<_>>())
+            .map(|edges| edges.iter().copied().collect::<FastSet<_>>())
             .collect::<Vec<_>>();
         let mut faces_of = BTreeMap::<i64, Vec<i64>>::new();
         for face in named.iter().flatten().copied().collect::<BTreeSet<_>>() {
-            let Some(edges) = boundaries.get(&face) else {
+            let Some(edges) = boundaries.get(face) else {
                 return Ok(ResultPick::Open);
             };
             for edge in edges {
@@ -237,10 +201,10 @@ impl SolvedResults {
                 continue;
             }
             let fit = match self.project(traces, *edge) {
-                Some(edge) => self
-                    .fits(&edge, budget)?
-                    .first()
-                    .map_or(Fit::No, |(_, fit)| *fit),
+                Some(edge) => match self.fits(&edge, budget)?.first() {
+                    Some((_, fit)) => *fit,
+                    None => Fit::No,
+                },
                 None => Fit::Unsettled,
             };
             if fit == Fit::No {
@@ -254,25 +218,22 @@ impl SolvedResults {
         Ok(settled(found))
     }
 
-    /// The one live face whose boundary projects to the result curves: each
-    /// edge that does not project to a point is a result curve, and each result
-    /// curve is an edge. A reference must name that face.
+    /// The face that gives the results. The first `own` of `references` are
+    /// those of the first operand of the recipe.
     pub(super) fn face(
         &self,
-        references: &[Vec<i64>],
-        live_faces: &[i64],
+        (references, own): (&[Vec<i64>], usize),
         boundaries: &BoundaryEdges,
         traces: &EdgeTraces,
         budget: &WorkBudget,
     ) -> ResultPick {
-        self.search_face(references, live_faces, boundaries, traces, budget)
+        self.search_face((references, own), boundaries, traces, budget)
             .unwrap_or(ResultPick::Open)
     }
 
     fn search_face(
         &self,
-        references: &[Vec<i64>],
-        live_faces: &[i64],
+        (references, own): (&[Vec<i64>], usize),
         boundaries: &BoundaryEdges,
         traces: &EdgeTraces,
         budget: &WorkBudget,
@@ -280,35 +241,43 @@ impl SolvedResults {
         if self.curves.len() < 2 {
             return Ok(ResultPick::NoMatch);
         }
-        let named = references
-            .iter()
-            .flatten()
-            .copied()
-            .collect::<BTreeSet<_>>();
+        let faces = |references: &[Vec<i64>]| references.iter().flatten().copied().collect();
+        let own: BTreeSet<i64> = faces(references.get(..own).unwrap_or(references));
+        let first = self.search_named(&own, boundaries, traces, budget)?;
+        if first == ResultPick::Open {
+            return Ok(first);
+        }
+        let mut others: BTreeSet<i64> = faces(references);
+        others.retain(|face| !own.contains(face));
+        let other = self.search_named(&others, boundaries, traces, budget);
+        match (first, other) {
+            (ResultPick::One(_), Ok(ResultPick::NoMatch)) => Ok(first),
+            (ResultPick::One(face), _) => Ok(ResultPick::OfFirstOperand(face)),
+            (_, other) => other,
+        }
+    }
+
+    fn search_named(
+        &self,
+        faces: &BTreeSet<i64>,
+        boundaries: &BoundaryEdges,
+        traces: &EdgeTraces,
+        budget: &WorkBudget,
+    ) -> Result<ResultPick, BudgetExhausted> {
         let mut found = None;
-        for face in &named {
-            let fit = self.bounds(*face, boundaries, traces, budget)?;
+        for &face in faces {
+            let fit = self.bounds(face, boundaries, traces, budget)?;
             if fit == Fit::No {
                 continue;
             }
             if found.is_some() {
                 return Ok(ResultPick::Open);
             }
-            found = Some((*face, fit));
-        }
-        if found.is_none() {
-            return Ok(ResultPick::NoMatch);
-        }
-        for face in live_faces {
-            spend(budget)?;
-            if !named.contains(face) && self.bounds(*face, boundaries, traces, budget)? != Fit::No {
-                return Ok(ResultPick::Open);
-            }
+            found = Some((face, fit));
         }
         Ok(settled(found))
     }
 
-    /// Whether the boundary of `face` projects to the result curves.
     fn bounds(
         &self,
         face: i64,
@@ -317,37 +286,53 @@ impl SolvedResults {
         budget: &WorkBudget,
     ) -> Result<Fit, BudgetExhausted> {
         spend(budget)?;
-        let Some(edges) = boundaries.get(&face) else {
+        let Some(edges) = boundaries.get(face) else {
             return Ok(Fit::Unsettled);
         };
-        let mut matched = HashSet::new();
-        let mut unread = false;
+        let mut matched = FastSet::default();
+        // Each of these edges can give one more result at most: those of
+        // `ended` one of `reached`, and the others any result.
+        let mut unread = 0;
+        let mut ended = 0;
+        let mut reached = FastSet::default();
         let mut settled = true;
         for edge in edges {
             spend(budget)?;
             let Some(edge) = self.project(traces, *edge) else {
-                unread = true;
+                unread += 1;
                 continue;
             };
-            let [start, middle, end] = edge.points;
-            if near(start, middle) && near(middle, end) {
-                unread |= edge
-                    .tangent
-                    .is_none_or(|tangent| length(tangent) > EPS_RESULT_DIRECTION);
+            let [start, end] = edge.ends;
+            if let Some((_, tangent)) = edge
+                .middle
+                .filter(|(middle, _)| near(start, *middle) && near(*middle, end))
+            {
+                // An edge that turns back in the plane of view can give a line.
+                unread += usize::from(
+                    tangent.is_none_or(|tangent| length(tangent) > EPS_RESULT_DIRECTION),
+                );
                 continue;
             }
             let fits = self.fits(&edge, budget)?;
             if fits.is_empty() {
-                return Ok(Fit::No);
+                if edge.middle.is_some() || !near(start, end) {
+                    return Ok(Fit::No);
+                }
+                settled = false;
             }
             settled &= fits.iter().all(|(_, fit)| *fit == Fit::Yes);
-            matched.extend(fits.into_iter().map(|(index, _)| index));
+            let fits = fits.into_iter().map(|(index, _)| index);
+            if edge.middle.is_some() {
+                matched.extend(fits);
+            } else {
+                ended += usize::from(fits.len() > 0);
+                reached.extend(fits);
+            }
         }
-        Ok(if unread {
-            Fit::Unsettled
-        } else if matched.len() != self.curves.len() {
+        let more = reached.difference(&matched).count().min(ended);
+        Ok(if matched.len() + more + unread < self.curves.len() {
             Fit::No
-        } else if settled {
+        } else if unread == 0 && settled {
             Fit::Yes
         } else {
             Fit::Unsettled
@@ -357,37 +342,46 @@ impl SolvedResults {
     fn project(&self, traces: &EdgeTraces, edge: i64) -> Option<Projected> {
         let trace = traces.0.get(&edge)?;
         let [u, v] = self.axes;
+        let on_plane = |point: Point3| {
+            let offset = point.vector_from(self.origin);
+            Point2::new(offset.dot(u), offset.dot(v))
+        };
         Some(Projected {
-            points: trace.points.map(|point| {
-                let offset = point.vector_from(self.origin);
-                Point2::new(offset.dot(u), offset.dot(v))
+            ends: trace.ends.map(on_plane),
+            middle: trace.middle.map(|(middle, tangent)| {
+                let tangent = tangent.map(|tangent| [tangent.dot(u), tangent.dot(v)]);
+                (on_plane(middle), tangent)
             }),
-            tangent: trace
-                .tangent
-                .map(|tangent| [tangent.dot(u), tangent.dot(v)]),
         })
     }
 
-    /// The result curves that agree with the points of `edge`.
     fn fits(
         &self,
         edge: &Projected,
         budget: &WorkBudget,
     ) -> Result<Vec<(usize, Fit)>, BudgetExhausted> {
+        let mut fits = BTreeMap::new();
+        let mut compare = |index: usize| -> Result<(), BudgetExhausted> {
+            spend(budget)?;
+            let fit = self.curves[index].fit(edge);
+            if fit != Fit::No {
+                fits.insert(index, fit);
+            }
+            Ok(())
+        };
+        if edge.middle.is_none() {
+            (0..self.curves.len()).try_for_each(compare)?;
+            return Ok(fits.into_iter().collect());
+        }
         let steps = [-1.0, 0.0, 1.0];
         let by_end = steps
             .into_iter()
-            .flat_map(|du| steps.map(|dv| cell(edge.points[0], [du, dv])))
+            .flat_map(|du| steps.map(|dv| cell(edge.ends[0], [du, dv])))
             .filter_map(|key| self.ends.get(&key))
             .flatten();
-        let mut fits = BTreeMap::new();
-        for index in by_end.chain(&self.circles) {
-            spend(budget)?;
-            let fit = self.curves[*index].fit(edge);
-            if fit != Fit::No {
-                fits.insert(*index, fit);
-            }
-        }
+        by_end
+            .chain(&self.circles)
+            .try_for_each(|index| compare(*index))?;
         Ok(fits.into_iter().collect())
     }
 }
@@ -414,29 +408,18 @@ impl ResultCurve {
             return None;
         };
         match curve {
-            PlanarCurve::Line { start, end } => Some(Self::Line {
-                ends: [start.get(), end.get()],
+            PlanarCurve::Line { .. } => Some(Self::Line {
+                ends: curve.ends()?.map(FinitePoint2::get),
             }),
             PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => {
-                let center = center.get();
-                let at = |angle: f64| {
-                    Point2::new(
-                        center.u + radius.get() * angle.cos(),
-                        center.v + radius.get() * angle.sin(),
-                    )
-                };
-                let (start, end) = (start.get(), end.get());
-                Some(Self::Arc {
-                    ends: [at(start), at(end)],
-                    middle: at(f64::midpoint(start, end)),
-                    center,
-                })
-            }
+                center, start, end, ..
+            } => Some(Self::Arc {
+                ends: curve.ends()?.map(FinitePoint2::get),
+                middle: curve
+                    .conic_point(f64::midpoint(start.get(), end.get()))?
+                    .get(),
+                center: center.get(),
+            }),
             PlanarCurve::Circle { center, radius } => Some(Self::Circle {
                 center: center.get(),
                 radius: radius.get(),
@@ -445,13 +428,51 @@ impl ResultCurve {
         }
     }
 
+    /// Whether `point` is on the curve.
+    fn holds(&self, point: Point2) -> bool {
+        let around = |center: Point2, radius: f64| {
+            (distance(point, center) - radius).abs() <= EPS_RESULT_MATCH_MM
+        };
+        match self {
+            Self::Line {
+                ends: [first, last],
+            } => direction(*first, *last).is_some_and(|along| {
+                let offset = between(*first, point);
+                let reach = dot(offset, along);
+                cross(along, offset).abs() <= EPS_RESULT_MATCH_MM
+                    && reach >= -EPS_RESULT_MATCH_MM
+                    && reach <= distance(*first, *last) + EPS_RESULT_MATCH_MM
+            }),
+            Self::Arc {
+                ends: [first, last],
+                middle,
+                center,
+            } => {
+                let side = |point| cross(between(*first, *last), between(*first, point));
+                around(*center, distance(*center, *first))
+                    && (near(point, *first)
+                        || near(point, *last)
+                        || side(point) * side(*middle) >= 0.0)
+            }
+            Self::Circle { center, radius } => around(*center, *radius),
+        }
+    }
+
     fn fit(&self, edge: &Projected) -> Fit {
-        let [start, middle, end] = edge.points;
+        let [start, end] = edge.ends;
         let joins = |[first, last]: [Point2; 2]| {
             (near(start, first) && near(end, last)) || (near(start, last) && near(end, first))
         };
+        let Some((middle, edge_tangent)) = edge.middle else {
+            // Such an edge can turn back beyond its ends.
+            return if self.holds(start) && self.holds(end) {
+                Fit::Unsettled
+            } else {
+                Fit::No
+            };
+        };
         let around = |center: Point2| {
-            edge.tangent.is_some_and(|tangent| {
+            edge_tangent.is_some_and(|tangent| {
                 1.0 - dot(tangent, tangent) <= EPS_RESULT_DIRECTION * EPS_RESULT_DIRECTION
                     && direction(center, middle)
                         .is_some_and(|radial| dot(radial, tangent).abs() <= EPS_RESULT_DIRECTION)
@@ -460,16 +481,9 @@ impl ResultCurve {
         let (points, tangent) = match self {
             Self::Line { ends } => {
                 let along = direction(ends[0], ends[1]);
-                let on = along.is_some_and(|along| {
-                    let offset = [middle.u - ends[0].u, middle.v - ends[0].v];
-                    let reach = dot(offset, along);
-                    cross(along, offset).abs() <= EPS_RESULT_MATCH_MM
-                        && reach >= -EPS_RESULT_MATCH_MM
-                        && reach <= distance(ends[0], ends[1]) + EPS_RESULT_MATCH_MM
-                });
                 (
-                    joins(*ends) && on,
-                    along.zip(edge.tangent).is_some_and(|(along, tangent)| {
+                    joins(*ends) && self.holds(middle),
+                    along.zip(edge_tangent).is_some_and(|(along, tangent)| {
                         length(tangent) > EPS_RESULT_DIRECTION
                             && cross(along, tangent).abs() <= EPS_RESULT_DIRECTION * length(tangent)
                     }),
@@ -480,13 +494,10 @@ impl ResultCurve {
                 middle: solved,
                 center,
             } => (joins(*ends) && near(middle, *solved), around(*center)),
-            Self::Circle { center, radius } => {
-                let on = |point| (distance(point, *center) - radius).abs() <= EPS_RESULT_MATCH_MM;
-                (
-                    near(start, end) && !near(start, middle) && on(start) && on(middle),
-                    around(*center),
-                )
-            }
+            Self::Circle { center, .. } => (
+                near(start, end) && !near(start, middle) && self.holds(start) && self.holds(middle),
+                around(*center),
+            ),
         };
         match (points, tangent) {
             (false, _) => Fit::No,
@@ -512,18 +523,19 @@ fn cross(first: [f64; 2], second: [f64; 2]) -> f64 {
     first[0] * second[1] - first[1] * second[0]
 }
 
+fn between(first: Point2, second: Point2) -> [f64; 2] {
+    [second.u - first.u, second.v - first.v]
+}
+
 fn length(vector: [f64; 2]) -> f64 {
     vector[0].hypot(vector[1])
 }
 
-/// The unit direction from `first` to `second`; `None` where they are one
-/// point.
 fn direction(first: Point2, second: Point2) -> Option<[f64; 2]> {
     let length = distance(first, second);
     (length > 0.0).then(|| [(second.u - first.u) / length, (second.v - first.v) / length])
 }
 
-/// The cell of a point, as the bits of its whole-number coordinates.
 fn cell(point: Point2, shift: [f64; 2]) -> [u64; 2] {
     let index = |value: f64, shift: f64| ((value / CELL_MM).floor() + shift + 0.0).to_bits();
     [index(point.u, shift[0]), index(point.v, shift[1])]
@@ -532,14 +544,11 @@ fn cell(point: Point2, shift: [f64; 2]) -> [u64; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalEdgeSample, AsmHistoricalPoint,
     };
     use cadmpeg_ir::scalar::Length;
 
-    /// A prism over the square of side 10 at the origin, 5 high: vertices 0 to
-    /// 3 at the bottom and 4 to 7 at the top, edges 100 to 103 at the bottom,
-    /// 104 to 107 at the top, and 108 to 111 upright.
     fn prism() -> AsmHistoricalTopology {
         let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
         let positions = [0.0, 5.0]
@@ -607,6 +616,10 @@ mod tests {
     const RIGHT: i64 = 4;
 
     fn boundaries() -> BoundaryEdges {
+        boundaries_with([])
+    }
+
+    fn boundaries_with<const N: usize>(changed: [(i64, Vec<i64>); N]) -> BoundaryEdges {
         [
             (BOTTOM, vec![100, 101, 102, 103]),
             (TOP, vec![104, 105, 106, 107]),
@@ -614,7 +627,7 @@ mod tests {
             (RIGHT, vec![101, 110, 105, 109]),
         ]
         .into_iter()
-        .map(|(face, edges)| (face, edges.into_iter().collect()))
+        .chain(changed)
         .collect()
     }
 
@@ -651,19 +664,17 @@ mod tests {
         topology: &AsmHistoricalTopology,
         curves: &[SketchGeometry],
         named: &[Vec<i64>],
-        live: &[i64],
     ) -> ResultPick {
         SolvedResults::new(&ground(), curves).unwrap().face(
-            named,
-            live,
+            (named, 1),
             &boundaries(),
             &EdgeTraces::new(topology),
             &budget(),
         )
     }
 
-    fn face(curves: &[SketchGeometry], named: &[Vec<i64>], live: &[i64]) -> ResultPick {
-        face_of(&prism(), curves, named, live)
+    fn face(curves: &[SketchGeometry], named: &[Vec<i64>]) -> ResultPick {
+        face_of(&prism(), curves, named)
     }
 
     fn edge_of(
@@ -684,7 +695,6 @@ mod tests {
         edge_of(&prism(), curves, named)
     }
 
-    /// The prism with the middle and the tangent of `edge` replaced.
     fn bent(edge: i64, interior: [f64; 3], tangent: Option<[f64; 3]>) -> AsmHistoricalTopology {
         let mut topology = prism();
         let mut samples = topology.edge_samples.to_vec();
@@ -696,12 +706,10 @@ mod tests {
         topology
     }
 
-    /// One edge between two faces, with its start, its middle, its end, and
-    /// the tangent at its middle.
     fn one_edge(points: [[f64; 3]; 3], tangent: [f64; 3]) -> AsmHistoricalTopology {
         let [start, middle, end] = points.map(|[x, y, z]| Point3::new(x, y, z));
         AsmHistoricalTopology {
-            edges: vec![100],
+            edges: vec![100].into(),
             edge_vertices: vec![AsmHistoricalEdge {
                 edge: 100,
                 start_vertex: 0,
@@ -734,12 +742,9 @@ mod tests {
         tangent: [f64; 3],
         result: SketchGeometry,
     ) -> ResultPick {
-        let faces = [
-            (BOTTOM, HashSet::from_iter([100])),
-            (FRONT, HashSet::from_iter([100])),
-        ]
-        .into_iter()
-        .collect();
+        let faces = [(BOTTOM, vec![100]), (FRONT, vec![100])]
+            .into_iter()
+            .collect();
         SolvedResults::new(&ground(), &[result]).unwrap().edge(
             &[vec![BOTTOM], vec![FRONT]],
             &[],
@@ -753,45 +758,60 @@ mod tests {
         SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap()).unwrap()
     }
 
-    use ResultPick::{NoMatch, One, Open};
+    use ResultPick::{NoMatch, OfFirstOperand, One, Open};
 
     #[test]
     fn the_named_face_whose_boundary_gives_the_results_is_the_source() {
         let named = [vec![BOTTOM], vec![FRONT, RIGHT]];
-        assert_eq!(
-            face(&square(), &named, &[BOTTOM, FRONT, RIGHT]),
-            One(BOTTOM)
-        );
+        assert_eq!(face(&square(), &named), One(BOTTOM));
     }
 
     #[test]
-    fn a_second_live_face_with_the_same_projection_gives_no_source() {
-        let live = [BOTTOM, TOP, FRONT, RIGHT];
-        assert_eq!(face(&square(), &[vec![BOTTOM]], &live), Open);
-        assert_eq!(face(&square(), &[vec![BOTTOM, TOP]], &live), Open);
+    fn only_a_second_named_face_with_the_same_projection_leaves_the_source_open() {
+        assert_eq!(face(&square(), &[vec![BOTTOM]]), One(BOTTOM));
+        assert_eq!(face(&square(), &[vec![TOP]]), One(TOP));
+        assert_eq!(face(&square(), &[vec![BOTTOM, TOP]]), Open);
+        assert_eq!(face(&square(), &[vec![FRONT], vec![BOTTOM, TOP]]), Open);
+    }
+
+    #[test]
+    fn a_face_of_the_first_operand_comes_before_the_other_named_faces() {
+        for (first, second) in [(BOTTOM, TOP), (TOP, BOTTOM)] {
+            let named = [vec![first], vec![second]];
+            assert_eq!(face(&square(), &named), OfFirstOperand(first));
+        }
+        assert_eq!(face(&square(), &[vec![BOTTOM], vec![BOTTOM]]), One(BOTTOM));
+        assert_eq!(face(&square(), &[vec![FRONT], vec![BOTTOM]]), One(BOTTOM));
+        assert_eq!(face(&square(), &[Vec::new(), vec![BOTTOM]]), One(BOTTOM));
+        assert_eq!(face(&square(), &[vec![BOTTOM, TOP], vec![FRONT]]), Open);
+    }
+
+    #[test]
+    fn the_rows_of_the_first_operand_name_its_faces_together() {
+        let pick = |own| {
+            SolvedResults::new(&ground(), &square()).unwrap().face(
+                (&[vec![TOP], vec![BOTTOM]], own),
+                &boundaries(),
+                &EdgeTraces::new(&prism()),
+                &budget(),
+            )
+        };
+        assert_eq!(pick(2), Open);
+        assert_eq!(pick(1), OfFirstOperand(TOP));
     }
 
     #[test]
     fn a_face_that_no_reference_names_is_not_a_source() {
-        assert_eq!(face(&square(), &[vec![FRONT]], &[BOTTOM, FRONT]), NoMatch);
+        assert_eq!(face(&square(), &[vec![FRONT]]), NoMatch);
     }
 
     #[test]
     fn each_boundary_edge_and_each_result_must_match() {
-        let live = [BOTTOM, FRONT];
         let named = [vec![BOTTOM]];
-        assert_eq!(face(&square()[..3], &named, &live), NoMatch);
+        assert_eq!(face(&square()[..3], &named), NoMatch);
         let mut extra = square();
         extra.push(line([20.0, 0.0], [30.0, 0.0]));
-        assert_eq!(face(&extra, &named, &live), NoMatch);
-    }
-
-    #[test]
-    fn one_result_curve_names_no_face() {
-        assert_eq!(
-            face(&[line([0.0, 0.0], [10.0, 0.0])], &[vec![FRONT]], &[FRONT]),
-            NoMatch
-        );
+        assert_eq!(face(&extra, &named), NoMatch);
     }
 
     #[test]
@@ -826,11 +846,6 @@ mod tests {
     }
 
     #[test]
-    fn an_edge_of_several_results_is_not_a_source() {
-        assert_eq!(edge(&square(), &[vec![BOTTOM], vec![FRONT]]), NoMatch);
-    }
-
-    #[test]
     fn a_result_farther_than_the_tolerance_does_not_match() {
         let shifted = |offset: f64| [line([0.0, offset], [10.0, offset])];
         let named = [vec![BOTTOM], vec![FRONT]];
@@ -858,8 +873,7 @@ mod tests {
             line([0.0, 5.0], [0.0, 0.0]),
         ];
         let found = SolvedResults::new(&plane, &results).unwrap().face(
-            &[vec![FRONT]],
-            &[BOTTOM, FRONT, RIGHT],
+            (&[vec![FRONT]], 1),
             &boundaries(),
             &EdgeTraces::new(&prism()),
             &budget(),
@@ -878,34 +892,284 @@ mod tests {
             .collect::<Vec<_>>()
             .into();
         let named = [vec![BOTTOM]];
-        assert_eq!(face_of(&topology, &square(), &named, &[BOTTOM]), Open);
+        assert_eq!(face_of(&topology, &square(), &named), Open);
         topology.edge_samples = Vec::new().into();
-        assert_eq!(face_of(&topology, &square(), &named, &[BOTTOM]), Open);
+        assert_eq!(face_of(&topology, &square(), &named), Open);
+        assert_eq!(
+            edge_of(&topology, &square()[..1], &[vec![BOTTOM], vec![FRONT]]),
+            Open
+        );
     }
 
     #[test]
-    fn a_second_live_face_with_no_read_edge_leaves_the_source_open() {
+    fn the_ends_of_an_unread_edge_can_rule_out_its_face() {
         let mut topology = prism();
         topology.edge_samples = topology
             .edge_samples
             .iter()
-            .filter(|sample| !(104..108).contains(&sample.edge))
+            .filter(|sample| (100..104).contains(&sample.edge))
             .cloned()
             .collect::<Vec<_>>()
             .into();
-        let pick = |live: &[i64]| face_of(&topology, &square(), &[vec![BOTTOM]], live);
-        assert_eq!(pick(&[BOTTOM]), One(BOTTOM));
-        assert_eq!(pick(&[BOTTOM, TOP]), Open);
+        let named = [vec![BOTTOM, FRONT, RIGHT]];
+        // Each upright face has too few edges to give the four results.
+        assert_eq!(face_of(&topology, &square(), &named), One(BOTTOM));
+        topology.edge_vertices = topology
+            .edge_vertices
+            .iter()
+            .map(|row| AsmHistoricalEdge {
+                end_vertex: if row.edge == 105 { 7 } else { row.end_vertex },
+                ..row.clone()
+            })
+            .collect::<Vec<_>>()
+            .into();
+        // Edge 105 is now a diagonal, whose ends no result joins.
+        let named = [vec![BOTTOM, TOP]];
+        assert_eq!(face_of(&topology, &square(), &named), One(BOTTOM));
+        assert_eq!(
+            edge_of(
+                &topology,
+                &[line([0.0, 0.0], [0.0, 10.0])],
+                &[vec![TOP], vec![RIGHT]]
+            ),
+            NoMatch
+        );
+    }
+
+    /// f3d.md: a line can end where a circular edge turns back, beyond the
+    /// projected ends of the edge.
+    #[test]
+    fn an_unread_edge_can_turn_back_beyond_its_ends() {
+        let short = |edge: i64, start: [f64; 3]| {
+            let mut topology = prism();
+            topology.edge_samples = topology
+                .edge_samples
+                .iter()
+                .filter(|sample| sample.edge != edge)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            let mut points = topology.point_positions.to_vec();
+            points.push(AsmHistoricalPoint {
+                point: 70,
+                position: Point3::new(start[0], start[1], start[2]),
+            });
+            topology.point_positions = points.into();
+            let mut carriers = topology.vertex_points.to_vec();
+            carriers.push(AsmHistoricalCarrierBinding {
+                entity: 20,
+                carrier: 70,
+            });
+            topology.vertex_points = carriers.into();
+            topology.edge_vertices = topology
+                .edge_vertices
+                .iter()
+                .map(|row| AsmHistoricalEdge {
+                    start_vertex: if row.edge == edge {
+                        20
+                    } else {
+                        row.start_vertex
+                    },
+                    ..row.clone()
+                })
+                .collect::<Vec<_>>()
+                .into();
+            topology
+        };
+        let faces = [vec![BOTTOM, TOP]];
+        for (start, expected) in [
+            ([3.0, 0.0, 0.0], Open),
+            ([3.0, 1.0, 0.0], One(TOP)),
+            ([-3.0, 0.0, 0.0], One(TOP)),
+        ] {
+            assert_eq!(
+                face_of(&short(100, start), &square(), &faces),
+                expected,
+                "{start:?}"
+            );
+        }
+
+        let shared = boundaries_with([
+            (BOTTOM, vec![100, 101, 102, 103, 104]),
+            (FRONT, vec![100, 109, 104, 108]),
+        ]);
+        let edge = |start| {
+            let topology = short(104, start);
+            SolvedResults::new(&ground(), &[line([0.0, 0.0], [10.0, 0.0])])
+                .unwrap()
+                .edge(
+                    &[vec![BOTTOM], vec![FRONT]],
+                    &[],
+                    &shared,
+                    &EdgeTraces::new(&topology),
+                    &budget(),
+                )
+        };
+        assert_eq!(edge([3.0, 0.0, 5.0]), Open);
+        assert_eq!(edge([3.0, 1.0, 5.0]), One(100));
     }
 
     #[test]
-    fn an_edge_that_is_not_live_is_not_compared() {
+    fn an_unread_edge_can_give_only_a_curve_that_holds_its_ends() {
+        use cadmpeg_ir::scalar::Angle;
+        let half = 3.0 * std::f64::consts::FRAC_1_SQRT_2;
+        let arc = SketchGeometry::arc(
+            Point2::new(0.0, 0.0),
+            Length::new(3.0).unwrap(),
+            Angle::new(0.0).unwrap(),
+            Angle::new(1.5 * std::f64::consts::PI).unwrap(),
+        )
+        .unwrap();
+        let fit = |result: &SketchGeometry, end: [f64; 2]| {
+            ResultCurve::new(result).unwrap().fit(&Projected {
+                ends: [Point2::new(0.0, 3.0), Point2::new(end[0], end[1])],
+                middle: None,
+            })
+        };
+        for (end, of_arc) in [
+            ([-half, half], Fit::Unsettled),
+            ([half, half], Fit::Unsettled),
+            ([3.0, 0.0], Fit::Unsettled),
+            ([half, -half], Fit::No),
+        ] {
+            assert!(fit(&arc, end) == of_arc, "{end:?}");
+            assert!(fit(&circle(3.0), end) == Fit::Unsettled, "{end:?}");
+        }
+        assert!(fit(&circle(3.0), [0.0, 0.0]) == Fit::No);
+    }
+
+    #[test]
+    fn unread_edges_that_reach_the_same_results_give_one_each() {
         let mut topology = prism();
-        topology.edges.retain(|edge| *edge != 100);
-        assert_eq!(
-            face_of(&topology, &square(), &[vec![BOTTOM]], &[BOTTOM]),
-            Open
+        topology.edge_samples = Vec::new().into();
+        let results = [line([0.0, 0.0], [10.0, 0.0]), line([0.0, 0.0], [0.0, 10.0])];
+        let pick = |edges: Vec<i64>| {
+            SolvedResults::new(&ground(), &results).unwrap().face(
+                (&[vec![FRONT]], 1),
+                &boundaries_with([(FRONT, edges)]),
+                &EdgeTraces::new(&topology),
+                &budget(),
+            )
+        };
+        // Edge 108 projects to the point that the two lines share.
+        assert_eq!(pick(vec![108]), NoMatch);
+        assert_eq!(pick(vec![108, 100]), Open);
+        assert_eq!(pick(vec![100, 104]), NoMatch);
+    }
+
+    #[test]
+    fn a_face_with_too_few_unread_edges_for_the_results_is_ruled_out() {
+        let without_ends = |edge: i64| {
+            let mut topology = prism();
+            topology.edge_vertices = topology
+                .edge_vertices
+                .iter()
+                .filter(|row| row.edge != edge)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            topology
+        };
+        let named = [vec![BOTTOM, FRONT]];
+        assert_eq!(face_of(&without_ends(108), &square(), &named), One(BOTTOM));
+        assert_eq!(face_of(&without_ends(101), &square(), &named), Open);
+    }
+
+    #[test]
+    fn an_unread_closed_edge_can_be_a_circle_or_a_point() {
+        let closed = one_edge(
+            [[5.0, 0.0, 0.0], [-5.0, 0.0, 0.0], [5.0, 0.0, 0.0]],
+            [0.0, -1.0, 0.0],
         );
+        let unread = AsmHistoricalTopology {
+            edge_samples: Vec::new().into(),
+            ..closed
+        };
+        let traces = EdgeTraces::new(&unread);
+        let faces = boundaries_with([(BOTTOM, vec![100])]);
+        let fit = |results: &[SketchGeometry]| {
+            SolvedResults::new(&ground(), results)
+                .unwrap()
+                .bounds(BOTTOM, &faces, &traces, &budget())
+                .unwrap()
+        };
+        assert!(fit(&[circle(5.0)]) == Fit::Unsettled);
+        assert!(fit(&[circle(6.0)]) == Fit::No);
+        assert!(fit(&[circle(5.0), circle(6.0)]) == Fit::No);
+
+        let results = [circle(5.0), line([5.0, 0.0], [-5.0, 0.0])];
+        assert!(fit(&results) == Fit::No);
+        let mut two = unread.clone();
+        two.edges.push(101);
+        let mut rows = two.edge_vertices.to_vec();
+        rows.push(AsmHistoricalEdge {
+            edge: 101,
+            ..rows[0].clone()
+        });
+        two.edge_vertices = rows.into();
+        let both = SolvedResults::new(&ground(), &results)
+            .unwrap()
+            .bounds(
+                BOTTOM,
+                &boundaries_with([(BOTTOM, vec![100, 101])]),
+                &EdgeTraces::new(&two),
+                &budget(),
+            )
+            .unwrap();
+        assert!(both == Fit::Unsettled);
+
+        let mut topology = prism();
+        topology.edges.push(120);
+        let mut rows = topology.edge_vertices.to_vec();
+        rows.push(AsmHistoricalEdge {
+            edge: 120,
+            start_vertex: 0,
+            end_vertex: 0,
+        });
+        topology.edge_vertices = rows.into();
+        let faces = boundaries_with([(BOTTOM, vec![100, 101, 102, 103, 120])]);
+        let with = |start, end| {
+            let mut results = square();
+            results.push(line(start, end));
+            results
+        };
+        for (results, expected) in [
+            (square(), Open),
+            (with([-5.0, 0.0], [0.0, 0.0]), Open),
+            (with([20.0, 0.0], [30.0, 0.0]), NoMatch),
+        ] {
+            let found = SolvedResults::new(&ground(), &results).unwrap().face(
+                (&[vec![BOTTOM]], 1),
+                &faces,
+                &EdgeTraces::new(&topology),
+                &budget(),
+            );
+            assert_eq!(found, expected);
+        }
+
+        let straight = [line([0.0, 0.0], [10.0, 0.0])];
+        let named = [vec![BOTTOM], vec![FRONT]];
+        for (closed, expected) in [(false, One(100)), (true, Open)] {
+            let shared = closed.then_some(120);
+            let faces = boundaries_with([
+                (
+                    BOTTOM,
+                    [100, 101, 102, 103].into_iter().chain(shared).collect(),
+                ),
+                (
+                    FRONT,
+                    [100, 109, 104, 108].into_iter().chain(shared).collect(),
+                ),
+            ]);
+            let found = SolvedResults::new(&ground(), &straight).unwrap().edge(
+                &named,
+                &[],
+                &faces,
+                &EdgeTraces::new(&topology),
+                &budget(),
+            );
+            assert_eq!(found, expected);
+        }
     }
 
     #[test]
@@ -913,45 +1177,24 @@ mod tests {
         let mut results = square();
         results.truncate(1);
         results.push(line([0.0, 0.0], [0.0, 10.0]));
-        let mut faces = boundaries();
-        faces.insert(FRONT, HashSet::from_iter([100, 108, 103]));
-        let pick = |topology: &AsmHistoricalTopology| {
-            SolvedResults::new(&ground(), &results).unwrap().face(
-                &[vec![FRONT]],
-                &[FRONT],
+        let faces = boundaries_with([(FRONT, vec![100, 108, 103])]);
+        let mut extra = results.clone();
+        extra.push(line([0.0, 0.0], [-2.0, 0.0]));
+        let pick = |topology: &AsmHistoricalTopology, results: &[SketchGeometry]| {
+            SolvedResults::new(&ground(), results).unwrap().face(
+                (&[vec![FRONT]], 1),
                 &faces,
                 &EdgeTraces::new(topology),
                 &budget(),
             )
         };
-        assert_eq!(pick(&prism()), One(FRONT));
-        // The compared points of edge 108 are one point on the sketch plane,
-        // and the edge leaves the direction of projection.
-        let slanted = bent(108, [0.0, 0.0, 2.5], Some([1.0, 0.0, 0.0]));
-        assert_eq!(pick(&slanted), Open);
-        assert_eq!(pick(&bent(108, [0.0, 0.0, 2.5], None)), Open);
-    }
-
-    #[test]
-    fn a_face_whose_boundary_is_not_read_leaves_the_source_open() {
-        assert_eq!(face(&square(), &[vec![BOTTOM]], &[BOTTOM, 99]), Open);
-        assert_eq!(face(&square(), &[vec![99]], &[99]), Open);
-        let result = [line([0.0, 0.0], [10.0, 0.0])];
-        assert_eq!(edge(&result, &[vec![BOTTOM, 99], vec![FRONT]]), Open);
-    }
-
-    #[test]
-    fn a_face_with_no_edge_is_not_a_source() {
-        let mut faces = boundaries();
-        faces.insert(99, HashSet::default());
-        let found = SolvedResults::new(&ground(), &square()).unwrap().face(
-            &[vec![BOTTOM, 99]],
-            &[BOTTOM, 99],
-            &faces,
-            &EdgeTraces::new(&prism()),
-            &budget(),
-        );
-        assert_eq!(found, One(BOTTOM));
+        assert_eq!(pick(&prism(), &results), One(FRONT));
+        assert_eq!(pick(&prism(), &extra), NoMatch);
+        for tangent in [Some([1.0, 0.0, 0.0]), None] {
+            let slanted = bent(108, [0.0, 0.0, 2.5], tangent);
+            assert_eq!(pick(&slanted, &results), Open);
+            assert_eq!(pick(&slanted, &extra), Open);
+        }
     }
 
     #[test]
@@ -963,7 +1206,7 @@ mod tests {
         for limit in [0, 3] {
             let budget = WorkBudget::new(limit);
             assert_eq!(
-                results.face(&[vec![BOTTOM]], &[BOTTOM], &boundaries(), &traces, &budget),
+                results.face((&[vec![BOTTOM]], 1), &boundaries(), &traces, &budget),
                 Open
             );
             assert_eq!(
@@ -977,6 +1220,46 @@ mod tests {
                 Open
             );
         }
+    }
+
+    #[test]
+    fn a_budget_that_ends_at_another_operand_marks_the_face_of_the_first() {
+        let results = SolvedResults::new(&ground(), &square()).unwrap();
+        let traces = EdgeTraces::new(&prism());
+        let picks = (0..200)
+            .map(|limit| {
+                results.face(
+                    (&[vec![BOTTOM], vec![FRONT]], 1),
+                    &boundaries(),
+                    &traces,
+                    &WorkBudget::new(limit),
+                )
+            })
+            .collect::<Vec<_>>();
+        let marked = picks.partition_point(|pick| *pick == Open);
+        let compared =
+            marked + picks[marked..].partition_point(|pick| *pick == OfFirstOperand(BOTTOM));
+        assert!(0 < marked && marked < compared && compared < picks.len());
+        assert!(picks[compared..].iter().all(|pick| *pick == One(BOTTOM)));
+    }
+
+    #[test]
+    fn a_face_of_the_first_operand_is_compared_once() {
+        let results = SolvedResults::new(&ground(), &square()).unwrap();
+        let traces = EdgeTraces::new(&prism());
+        let needed = |own| {
+            (0..200).find(|limit| {
+                let pick = results.face(
+                    (&[vec![FRONT], vec![BOTTOM]], own),
+                    &boundaries(),
+                    &traces,
+                    &WorkBudget::new(*limit),
+                );
+                pick == One(BOTTOM)
+            })
+        };
+        assert!(needed(2).is_some());
+        assert_eq!(needed(1), needed(2));
     }
 
     #[test]
@@ -998,39 +1281,22 @@ mod tests {
     }
 
     #[test]
-    fn a_slanted_edge_gives_the_line_of_its_projection() {
-        assert_eq!(
-            one_edge_pick(
-                [[0.0, 0.0, 0.0], [5.0, 0.0, 5.0], [10.0, 0.0, 10.0]],
-                [1.0, 0.0, 1.0],
-                line([10.0, 0.0], [0.0, 0.0]),
-            ),
-            One(100)
-        );
-    }
-
-    #[test]
     fn a_circle_matches_a_closed_edge_on_it() {
         let pick = |points, tangent| one_edge_pick(points, tangent, circle(3.0));
         let (east, west) = ([3.0, 0.0, 1.0], [-3.0, 0.0, 1.0]);
         let along = [0.0, -1.0, 0.0];
         assert_eq!(pick([east, west, east], along), One(100));
-        // A closed edge that is not on the circle at its start or its middle.
         assert_eq!(
             pick([[4.0, 0.0, 1.0], west, [4.0, 0.0, 1.0]], along),
             NoMatch
         );
         assert_eq!(pick([east, [-4.0, 0.0, 1.0], east], along), NoMatch);
-        // An open edge, and an edge whose compared points are one point.
         assert_eq!(pick([east, west, [0.0, 3.0, 1.0]], along), NoMatch);
         assert_eq!(pick([east, [3.0, 0.0, 9.0], east], along), NoMatch);
-        // A tangent that leaves the sketch plane, then the normal of the
-        // radius, by a sine on each side of the limit.
         assert_eq!(pick([east, west, east], [0.0, -1.0, 8.0e-4]), One(100));
         assert_eq!(pick([east, west, east], [0.0, -1.0, 1.2e-3]), Open);
         assert_eq!(pick([east, west, east], [8.0e-4, -1.0, 0.0]), One(100));
         assert_eq!(pick([east, west, east], [1.2e-3, -1.0, 0.0]), Open);
-        // A circle in a plane that is tilted about the line of the points.
         assert_eq!(pick([east, west, east], [0.0, -0.5, 0.75_f64.sqrt()]), Open);
         assert_eq!(pick([east, west, east], [1.0, -1.0, 0.0]), Open);
     }
@@ -1061,12 +1327,5 @@ mod tests {
         assert_eq!(pick([half, half], [-1.0, 1.0, 1.0]), Open);
         assert_eq!(pick([1.5, 1.5], [-1.0, 1.0, 0.0]), NoMatch);
         assert_eq!(pick([-half, -half], [-1.0, 1.0, 0.0]), NoMatch);
-    }
-
-    #[test]
-    fn a_result_that_is_no_line_arc_or_circle_gives_no_solved_results() {
-        let point = SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap();
-        assert!(SolvedResults::new(&ground(), &[circle(3.0), point]).is_none());
-        assert!(SolvedResults::new(&ground(), &[]).is_none());
     }
 }

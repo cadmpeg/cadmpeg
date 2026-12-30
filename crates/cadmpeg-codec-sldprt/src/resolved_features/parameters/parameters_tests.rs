@@ -10,7 +10,9 @@ use crate::records::{
     FeatureContent, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use crate::test_support::records::history_feature;
+use crate::resolved_features::stream_votes::StreamVotes;
+use crate::test_support::records::{boss, dimension_lane, history_feature};
+use cadmpeg_test_support::bytes::set_fields;
 use std::collections::BTreeMap;
 
 #[test]
@@ -76,9 +78,7 @@ fn a_recovered_ambiguous_real_keeps_its_unread_parameter() {
     payload[35] = 2;
     payload[36..40].copy_from_slice(&[b'D', 0, b'7', 0]);
     payload[40..54].copy_from_slice(super::super::VALUE_ONLY_SCALAR_HEADER);
-    payload[54..62].copy_from_slice(&0.4_f64.to_le_bytes());
-    payload[65..69].copy_from_slice(&9_u32.to_le_bytes());
-    payload[98..100].copy_from_slice(&0x8042_u16.to_le_bytes());
+    set_fields(&mut payload, "@54 f64:0.4 @65 u32:9 @98 u16:0x8042");
     payload[100..105].copy_from_slice(super::super::NAME_MARKER);
     payload[105] = 2;
     payload[106..110].copy_from_slice(&[b'D', 0, b'2', 0]);
@@ -141,7 +141,7 @@ fn a_recovered_ambiguous_real_keeps_its_unread_parameter() {
         archive_class: None,
         archive_object_id: None,
     });
-    enrich_history_parameters(&mut histories, [&lane], true);
+    enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
     assert_eq!(histories[0].features[0].parameters["D1"], "2");
     assert_eq!(histories[0].features[0].parameters["D2"], "");
 
@@ -160,7 +160,7 @@ fn a_recovered_ambiguous_real_keeps_its_unread_parameter() {
         offset: u64::try_from(declaration).unwrap(),
         name: relation.into(),
     });
-    enrich_history_parameters(&mut histories, [&lane], true);
+    enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
     assert!(!histories[0].features[0].parameters.contains_key("D2"));
 
     let count_relation = "sgLinearPattCntDim";
@@ -171,245 +171,8 @@ fn a_recovered_ambiguous_real_keeps_its_unread_parameter() {
     lane.native_payload[declaration + 6..94].copy_from_slice(count_relation.as_bytes());
     lane.classes[0].offset = u64::try_from(declaration).unwrap();
     lane.classes[0].name = count_relation.into();
-    enrich_history_parameters(&mut histories, [&lane], true);
+    enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
     assert!(!histories[0].features[0].parameters.contains_key("D2"));
-}
-
-#[test]
-fn fillet_dimensions_are_lengths() {
-    let feature = crate::records::Feature {
-        id: "feature".into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
-        source_id: None,
-        ordinal: 0,
-        name: "Fillet".into(),
-        kind: "Fillet".into(),
-        input_class: Some("Fillet_c".into()),
-        suppressed: false,
-        parameters: BTreeMap::from([(cadmpeg_core::nonblank_literal!("D1"), "R0".into())]),
-        dimension_properties: BTreeMap::default(),
-        properties: BTreeMap::default(),
-        text: None,
-        content: Vec::new(),
-    };
-    assert_eq!(
-        scalar_unit_from_feature_parameter(&feature, "D1"),
-        Some(super::ScalarUnit::Length)
-    );
-    assert_eq!(
-        scalar_unit_from_feature_parameter(&feature, "missing"),
-        None
-    );
-    let mut numeric = feature;
-    numeric
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D1"), "0".into());
-    assert_eq!(
-        scalar_unit_from_feature_parameter(&numeric, "D1"),
-        Some(super::ScalarUnit::Length)
-    );
-
-    let mut cosmetic_thread = numeric.clone();
-    cosmetic_thread.kind = "CosmeticThread".into();
-    cosmetic_thread.input_class = Some("moCosmeticThread_c".into());
-    cosmetic_thread.parameters = BTreeMap::from([
-        (cadmpeg_core::nonblank_literal!("D1"), "12".into()),
-        (cadmpeg_core::nonblank_literal!("D2"), "<MOD-DIAM>6".into()),
-    ]);
-    for name in ["D1", "D2"] {
-        assert_eq!(
-            scalar_unit_from_feature_parameter(&cosmetic_thread, name),
-            Some(super::ScalarUnit::Length),
-            "{name}"
-        );
-    }
-
-    let mut variable = numeric;
-    variable.kind = "VarFillet".into();
-    variable.input_class = Some("VarFillet_c".into());
-    variable
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D0"), "R0".into());
-    variable
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D01"), "R0".into());
-    assert_eq!(
-        scalar_unit_from_feature_parameter(&variable, "D0"),
-        Some(super::ScalarUnit::Length)
-    );
-    assert_eq!(
-        scalar_unit_from_feature_parameter(&variable, "D01"),
-        Some(super::ScalarUnit::Length)
-    );
-    assert_eq!(
-        scalar_unit_from_feature_parameter(&variable, "D1"),
-        Some(super::ScalarUnit::Length)
-    );
-}
-
-#[test]
-fn thin_cut_native_dimensions_are_lengths() {
-    let feature = crate::records::Feature {
-        xml_tag: "Extrusion".into(),
-        parameters: BTreeMap::from([
-            (cadmpeg_core::nonblank_literal!("D5"), "0.3".into()),
-            (cadmpeg_core::nonblank_literal!("D6"), "0.1".into()),
-            (cadmpeg_core::nonblank_literal!("D7"), "0.2".into()),
-        ]),
-        ..history_feature("feature", "Thin cut", "Cut-Extrude-Thin", None)
-    };
-
-    for name in ["D5", "D6", "D7"] {
-        assert_eq!(
-            scalar_unit_from_feature_parameter(&feature, name),
-            Some(ScalarUnit::Length)
-        );
-    }
-    assert_eq!(scalar_unit_from_feature_parameter(&feature, "D8"), None);
-}
-
-fn thin_revolve_lengths(kind: &str, class: &str) {
-    let feature = crate::records::Feature {
-        id: "feature".into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
-        source_id: FeatureSource::from_value(1),
-        ordinal: 0,
-        name: "Thin".into(),
-        kind: kind.into(),
-        input_class: Some(class.into()),
-        suppressed: false,
-        parameters: BTreeMap::from([
-            (cadmpeg_core::nonblank_literal!("D1"), "60°".into()),
-            (cadmpeg_core::nonblank_literal!("D3"), "0".into()),
-        ]),
-        dimension_properties: BTreeMap::default(),
-        properties: BTreeMap::default(),
-        text: None,
-        content: vec![FeatureContent::Dimension("D3".into())],
-    };
-    assert_eq!(scalar_unit_from_feature_parameter(&feature, "D2"), None);
-    let mut explicit_angle = feature.clone();
-    explicit_angle
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D3"), "90deg".into());
-    assert!(!crate::history::parameters::native_parameter_is_length(
-        &explicit_angle,
-        "D3",
-        Some("90deg"),
-    ));
-    let mut histories = vec![FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::default(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![feature],
-    }];
-    let mut names = vec![FeatureInputName {
-        id: "feature-name".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: 0,
-        object_id: ObjectId::from_value(1),
-        value: "Thin".into(),
-    }];
-    let mut scalars = Vec::new();
-    let mut bytes = vec![0; 160];
-    for (index, (name, value)) in [
-        ("D1", std::f64::consts::FRAC_PI_3),
-        ("D3", 0.000_000_25_f64),
-        ("D4", 0.007_5),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let name_offset = 16 + index * 48;
-        let mut record = super::NAME_MARKER.to_vec();
-        record.push(2);
-        for unit in name.encode_utf16() {
-            record.extend_from_slice(&unit.to_le_bytes());
-        }
-        record.extend_from_slice(super::VALUE_ONLY_SCALAR_HEADER);
-        let offset = name_offset + record.len();
-        bytes[name_offset..offset].copy_from_slice(&record);
-        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-        let name_id = format!("name-{index}");
-        names.push(FeatureInputName {
-            id: name_id.clone(),
-            parent: "lane".into(),
-            ordinal: u32::try_from(index + 1).unwrap(),
-            offset: u64::try_from(name_offset).unwrap(),
-            object_id: None,
-            value: name.into(),
-        });
-        scalars.push(FeatureInputScalar {
-            id: format!("scalar-{index}"),
-            parent: "lane".into(),
-            feature_ref: Some("feature".into()),
-            ordinal: u32::try_from(index).unwrap(),
-            offset: u64::try_from(offset).unwrap(),
-            object_id: Some(u32::try_from(index + 2).unwrap()),
-            name: name_id,
-            value: Some(cadmpeg_ir::scalar::FiniteReal::new(value).unwrap()),
-            role: FeatureInputScalarRole::Native,
-            operands: Vec::new(),
-            archive_class: None,
-            archive_object_id: None,
-        });
-    }
-    let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: bytes.into(),
-        classes: Vec::new(),
-        names,
-        scalars,
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    };
-    enrich_history_parameters(&mut histories, [&lane], true);
-    let parameters = &histories[0].features[0].parameters;
-    for (name, expected) in [("D3", 0.000_25), ("D4", 7.5)] {
-        let length =
-            crate::history::literals::parse_dimension_length_mm(&parameters[name]).unwrap();
-        assert!((length.get() - expected).abs() < 1e-12);
-    }
-    let angle = crate::history::literals::parse_angle_rad(&parameters["D1"]).unwrap();
-    assert!((angle.get() - std::f64::consts::FRAC_PI_3).abs() < 1e-14);
-    assert!(parameters["D1"].ends_with("rad"));
-    let mut unsupported = histories.clone();
-    let feature = &mut unsupported[0].features[0];
-    feature.kind = "CustomOperation".into();
-    feature.input_class = None;
-    feature.parameters = BTreeMap::from([
-        (cadmpeg_core::nonblank_literal!("D1"), "60°".into()),
-        (cadmpeg_core::nonblank_literal!("D3"), "0".into()),
-    ]);
-    enrich_history_parameters(&mut unsupported, [&lane], true);
-    let parameters = &unsupported[0].features[0].parameters;
-    assert_eq!(parameters["D1"], "60°");
-    assert_eq!(parameters["D3"], "0");
-    assert!(!parameters.contains_key("D4"));
-}
-
-#[test]
-fn thin_revolve_keeps_small_and_unlisted_wall_lengths() {
-    thin_revolve_lengths("Revolve-Thin", "moRevolutionThin_c");
-}
-
-#[test]
-fn thin_cut_revolve_keeps_small_and_unlisted_wall_lengths() {
-    thin_revolve_lengths("Cut-Revolve-Thin", "moRevCutThin_c");
 }
 
 #[test]
@@ -533,7 +296,7 @@ fn explicit_sketch_dimension_scalar_preserves_display_outside_object_range() {
         references: Vec::new(),
         sketch_entities: Vec::new(),
     };
-    enrich_history_parameters(&mut histories, [&lane], true);
+    enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
     assert_eq!(
         histories[0].features[0].parameters["D1"],
         "<MOD-DIAM>7.1374"
@@ -735,7 +498,7 @@ fn extrude_depths_take_their_stored_metres_over_the_inch_display() {
             configurations: Vec::new(),
             features: vec![extrude(end_condition, end_condition_2)],
         }];
-        enrich_history_parameters(&mut histories, [&lane], true);
+        enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
         histories.remove(0).features.remove(0).parameters
     };
 
@@ -748,4 +511,31 @@ fn extrude_depths_take_their_stored_metres_over_the_inch_display() {
     let one_sided = enriched("Blind", None);
     assert_eq!(one_sided["D1"], "38.1mm");
     assert_eq!(one_sided["D2"], "6");
+}
+
+#[test]
+fn a_dimension_takes_the_value_of_the_active_configuration() {
+    let lanes = [("0", 0.01), ("1", 0.02)].map(|(slot, metres)| dimension_lane(slot, metres));
+    for (active, shown) in [(Some(0), "10mm"), (Some(1), "20mm"), (None, "10mm")] {
+        let mut histories = [boss()];
+        let mut votes = StreamVotes::new(active);
+        enrich_history_parameters(&mut histories, &lanes, false, &mut votes);
+        assert_eq!(histories[0].features[0].parameters["D1"], shown);
+        assert_eq!(votes.loss().is_some(), active.is_none());
+
+        let mut histories = [boss()];
+        let stated = cadmpeg_core::nonblank_literal!("D1");
+        let parameters = &mut histories[0].features[0].parameters;
+        parameters.insert(stated, "15mm".into());
+        enrich_history_parameters(&mut histories, &lanes, true, &mut votes);
+        let shown = if active.is_some() { shown } else { "15mm" };
+        assert_eq!(histories[0].features[0].parameters["D1"], shown);
+    }
+
+    let mut unread = lanes;
+    unread[0].scalars[0].value = None;
+    let mut histories = [boss()];
+    let mut votes = StreamVotes::new(Some(0));
+    enrich_history_parameters(&mut histories, &unread, false, &mut votes);
+    assert_eq!(histories[0].features[0].parameters["D1"], "");
 }

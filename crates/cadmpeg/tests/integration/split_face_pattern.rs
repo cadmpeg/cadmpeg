@@ -48,8 +48,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::scalar::{Length, NonNegativeReal};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_test_support::design;
 use serde_json::Value;
 
@@ -197,8 +197,7 @@ fn picks(target: PickTarget) -> ConstructionInput {
             relation: Relation::Coincident,
         }),
         reference: Some(InputReference::Picks(design::picked(target))),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 
@@ -215,7 +214,7 @@ fn offset_of(distance: Dimension<Length>) -> ConstructionInput {
             },
         ))),
         value: Some(ScalarDimension::Length(distance)),
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 
@@ -266,38 +265,32 @@ fn bind_amount(ir: &mut CadIr, feature: &str, amount: Dimension<Length>) {
 }
 
 fn along_x(count: Dimension<u32>, pitch: Dimension<Length>) -> FeatureOperation {
-    FeatureOperation::Pattern(Box::new(Pattern {
-        seeds: PatternSeeds::Features {
+    FeatureOperation::Pattern(Box::new(Pattern::new(
+        PatternSeeds::Features {
             features: design::picked(PickTarget::FeatureResult(design::feature_id("Cut1"))),
             method: Some(PatternMethod::Identical),
         },
-        layout: PatternLayout::Linear(LinearLayout {
-            first: LinearRun {
-                direction: Construction {
-                    inputs: Vec::new(),
-                    after: Vec::new(),
-                    solution: None,
-                    mode: None,
-                    resolved: Some(UnitVector3::X_AXIS),
-                    resolved_in: BTreeMap::new(),
-                },
-                run: PatternRun {
-                    spacing: Spacing::Pitch {
-                        count: Some(count),
-                        pitch: Some(pitch),
-                    },
-                    sides: None,
-                    seed: None,
-                    increments: Vec::new(),
-                },
+        PatternLayout::Linear(LinearLayout::new(LinearRun {
+            direction: Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: Some(UnitVector3::X_AXIS),
+                resolved_in: BTreeMap::new(),
             },
-            second: None,
-            seed_only: None,
-        }),
-        instances: PatternInstances::Implicit(Vec::new()),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+            run: PatternRun {
+                spacing: Spacing::Pitch {
+                    count: Some(count),
+                    pitch: Some(pitch),
+                },
+                sides: None,
+                seed: None,
+                increments: Vec::new(),
+            },
+        })),
+        PatternInstances::Implicit(Vec::new()),
+    )))
 }
 
 fn acceptance(fusion: bool) -> CadIr {
@@ -356,35 +349,26 @@ fn acceptance(fusion: bool) -> CadIr {
     design::push_feature(
         &mut ir,
         "SplitPlane",
-        FeatureOperation::Datum(Box::new(Datum {
-            element: DatumElement::Plane(construction(
-                vec![offset_of(split_x)],
-                Some(frame.clone()),
-            )),
-            link: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        })),
+        FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(construction(
+            vec![offset_of(split_x)],
+            Some(frame.clone()),
+        ))))),
     );
     design::push_feature(
         &mut ir,
         "SplitFace1",
-        FeatureOperation::Split(Box::new(Split {
-            mode: SplitMode::ByTools {
-                targets: Some(witnessed(end_face(), witness([50.0, 20.0, 20.0]))),
-                tools: SplitTool::Plane(Box::new(construction(
-                    vec![picks(PickTarget::Datum {
-                        feature: design::feature_id("SplitPlane"),
-                        part: None,
-                    })],
-                    Some(frame),
-                ))),
-                method: Some(SplitMethod::Intersect),
-                kept: Some(Kept::All { form: None }),
-            },
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        })),
+        FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+            targets: Some(witnessed(end_face(), witness([50.0, 20.0, 20.0]))),
+            tools: SplitTool::Plane(Box::new(construction(
+                vec![picks(PickTarget::Datum {
+                    feature: design::feature_id("SplitPlane"),
+                    part: None,
+                })],
+                Some(frame),
+            ))),
+            method: Some(SplitMethod::Intersect),
+            kept: Some(Kept::All { form: None }),
+        }))),
     );
 
     design::push_sketch(
@@ -535,14 +519,11 @@ fn inactive_axis() -> LinearRun {
     LinearRun {
         direction: Construction {
             inputs: vec![ConstructionInput {
-                role: None,
-                reference: Some(InputReference::Picks(Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Unread,
-                    native: None,
-                })),
-                value: None,
-                reversed: None,
+                reference: Some(InputReference::Picks(Selection::new(
+                    Anchor::Input,
+                    Picks::Unread,
+                ))),
+                ..ConstructionInput::new()
             }],
             after: Vec::new(),
             solution: None,

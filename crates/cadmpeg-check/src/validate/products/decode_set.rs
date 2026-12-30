@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Decode sets (part 10, Scope and linkage; §2.2, §3.1, §8.1): the scope
+//! qualification of ids, and the keys of `SourceFidelity.file_digests`.
+
+use std::collections::{BTreeSet, HashMap};
+
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::{component, BodyId};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, ReachedIds, UsedRecord};
+use cadmpeg_ir::report::check::{Check, Finding};
+use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::source_fidelity::SourceFidelity;
+
+/// The keys of the document's component files: the `File` definitions with
+/// a source. The root definition qualifies no record (§2.2).
+pub(in crate::validate) fn file_keys(ir: &CadIr) -> BTreeSet<&str> {
+    ir.model
+        .product_definitions
+        .iter()
+        .filter_map(ProductDefinition::component_key)
+        .collect()
+}
+
+/// Every scope that holds `@` begins with the key of a `File` definition of
+/// the document (§2.2).
+pub(in crate::validate) fn check_qualified_scope(
+    file_keys: &BTreeSet<&str>,
+    id: &str,
+    findings: &mut Vec<Finding>,
+) {
+    if let Some(key) = component::key(id) {
+        if !file_keys.contains(key) {
+            crate::validate::record_finding(
+                findings,
+                Check::Identity,
+                Severity::Error,
+                Some(id),
+                cadmpeg_ir::rule!("products.entity-id-scope-key-names-no-file",
+                    "entity id's scope is qualified by `{key}@`, the key of no `File` definition of the document"
+                ),
+            );
+        }
+    }
+}
+
+/// The scope of every id of a record read from a component file begins with
+/// that file's definition key and `@` (§2.2, §3.1): the records of the
+/// file's design scope, and the bodies and records its definition owns. The
+/// `File` definition is a record of the placing file.
+pub(in crate::validate) fn check_component_records(
+    records: &cadmpeg_ir::queries::design::DesignRecords<'_>,
+    findings: &mut Vec<Finding>,
+) {
+    let ir = records.ir;
+    let files = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter_map(|definition| Some((definition, definition.component_key()?)))
+        .collect::<Vec<_>>();
+    if files.is_empty() {
+        return;
+    }
+    let topology = BodyIndex::new(&ir.geometry);
+    let design = DesignOwners::new(ir);
+    for (file, key) in files {
+        let mut owned = ComponentRecords::default();
+        for spanned in records
+            .spanned_definitions(file.id.as_str())
+            .iter()
+            .copied()
+        {
+            let Some(&definition) = records.definitions.get(spanned) else {
+                continue;
+            };
+            if definition.id != file.id {
+                owned.push(definition.id.as_str());
+                if definition.is_component_file() {
+                    continue;
+                }
+            }
+            owned.definition(definition);
+        }
+        owned.design_scope(&design, records, file);
+        let mut reached = ReachedIds::default();
+        for body in owned.bodies {
+            topology.walk(UsedRecord::Body(body), |record| {
+                reached.insert(record.as_str())
+            });
+        }
+        owned.ids.extend(reached);
+        for id in owned.ids {
+            if component::key(id) != Some(key) {
+                crate::validate::record_finding(
+                    findings,
+                    Check::Identity,
+                    Severity::Error,
+                    Some(id),
+                    cadmpeg_ir::rule!("products.component-record-scope-unqualified",
+                        "id of a record read from the component file of `{}` does not begin its scope with that file's key `{key}@`",
+                        file.id
+                    ),
+                );
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct ComponentRecords<'a> {
+    ids: BTreeSet<&'a str>,
+    bodies: Vec<&'a BodyId>,
+}
+
+impl<'a> ComponentRecords<'a> {
+    fn push(&mut self, id: &'a str) {
+        self.ids.insert(id);
+    }
+
+    fn definition(&mut self, definition: &'a ProductDefinition) {
+        for body in &definition.bodies {
+            self.push(body.as_str());
+            self.bodies.push(body);
+        }
+        for occurrence in &definition.occurrences {
+            self.push(occurrence.as_str());
+        }
+    }
+
+    fn design_scope(
+        &mut self,
+        design: &DesignOwners<'a>,
+        records: &cadmpeg_ir::queries::design::DesignRecords<'a>,
+        file: &ProductDefinition,
+    ) {
+        use cadmpeg_ir::design::container::Container;
+        use cadmpeg_ir::design::refs::Member;
+
+        let Some(&scope) = records.scopes.get(file.id.as_str()) else {
+            return;
+        };
+        let mut features = BTreeSet::new();
+        let mut visited = BTreeSet::new();
+        let mut pending = scope
+            .roots
+            .iter()
+            .map(cadmpeg_ir::design::ids::ContainerId::as_str)
+            .collect::<Vec<_>>();
+        while let Some(container) = pending.pop() {
+            if !visited.insert(container) {
+                continue;
+            }
+            self.push(container);
+            let members: Box<dyn Iterator<Item = &Member>> =
+                match records.containers.get(container).copied() {
+                    Some(Container::Ordered { members, .. }) => Box::new(members.iter()),
+                    Some(
+                        Container::Unordered { members, .. } | Container::Unstated { members, .. },
+                    ) => Box::new(members.iter()),
+                    None => continue,
+                };
+            for member in members {
+                match member {
+                    Member::Feature(feature) => {
+                        self.push(feature.as_str());
+                        features.insert(feature.as_str());
+                    }
+                    Member::Container(child) => pending.push(child.as_str()),
+                }
+            }
+        }
+        for feature in features {
+            for (sketches, children) in [
+                (&design.planar, &design.planar_children),
+                (&design.spatial, &design.spatial_children),
+            ] {
+                for &sketch in sketches.get(feature).into_iter().flatten() {
+                    self.push(sketch);
+                    self.ids
+                        .extend(children.get(sketch).into_iter().flatten().copied());
+                }
+            }
+        }
+        self.ids.extend(
+            design
+                .scoped
+                .get(file.id.as_str())
+                .into_iter()
+                .flatten()
+                .copied(),
+        );
+    }
+}
+
+type Children<'a> = HashMap<&'a str, Vec<&'a str>, cadmpeg_ir::identity_hash::FastBuildHasher>;
+
+#[derive(Default)]
+struct DesignOwners<'a> {
+    planar: Children<'a>,
+    spatial: Children<'a>,
+    planar_children: Children<'a>,
+    spatial_children: Children<'a>,
+    scoped: Children<'a>,
+}
+
+impl<'a> DesignOwners<'a> {
+    fn new(ir: &'a CadIr) -> Self {
+        let mut index = Self::default();
+        macro_rules! group {
+            ($map:ident, $key:ident, $($arena:ident),+) => {
+                $(for row in &ir.design.$arena {
+                    index.$map.entry(row.$key.as_str()).or_default().push(row.id.as_str());
+                })+
+            };
+        }
+        group!(planar, owner, sketches);
+        group!(spatial, owner, spatial_sketches);
+        group!(planar_children, sketch, sketch_entities, sketch_constraints);
+        group!(
+            spatial_children,
+            sketch,
+            spatial_sketch_entities,
+            spatial_sketch_constraints
+        );
+        group!(
+            scoped,
+            scope,
+            parameters,
+            evaluations,
+            configurations,
+            arrangements,
+            publications,
+            programs,
+            sheet_metal_rules,
+            welds,
+            cable_routes,
+            motion_studies,
+            motion_traces,
+            contact_sets,
+            configuration_rules
+        );
+        index
+    }
+}
+
+/// Every key of `SourceFidelity.file_digests` names a `File` definition
+/// read from a component file; the root definition has none (§8.1).
+pub(in crate::validate) fn check_file_digests(
+    ir: &CadIr,
+    fidelity: &SourceFidelity,
+    findings: &mut Vec<Finding>,
+) {
+    if fidelity.file_digests.is_empty() {
+        return;
+    }
+    let mut definitions =
+        HashMap::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default());
+    for definition in &ir.model.product_definitions {
+        definitions
+            .entry(definition.id.as_str())
+            .or_insert(&definition.storage);
+    }
+    for key in fidelity.file_digests.keys() {
+        let storage = definitions.get(key.as_str()).copied();
+        let mut report = |ruled: cadmpeg_ir::report::check::Ruled<'_>| {
+            crate::validate::record_finding(
+                findings,
+                Check::ReferentialIntegrity,
+                Severity::Error,
+                Some(key.as_str()),
+                ruled,
+            );
+        };
+        match storage {
+            Some(Storage::File {
+                source: Some(_), ..
+            }) => {}
+            Some(Storage::File { source: None, .. }) => report(cadmpeg_ir::rule!(
+                "products.file-digest-of-root",
+                "the sidecar states a file digest for the root definition, whose file `decode_digest` covers"
+            )),
+            Some(Storage::Embedded | Storage::External(_)) => report(cadmpeg_ir::rule!(
+                "products.file-digest-of-no-file",
+                "the sidecar states a file digest for a definition read from no file of its own"
+            )),
+            None => report(cadmpeg_ir::rule!(
+                "products.file-digest-of-no-definition",
+                "the sidecar states a file digest for no product definition of the document"
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

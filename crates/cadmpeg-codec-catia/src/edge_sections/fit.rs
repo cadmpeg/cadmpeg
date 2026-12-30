@@ -6,48 +6,44 @@
 //! are within the target distance.
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::eval::decode::{curve_point, curve_tangent, pcurve_uv};
+use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::geometry::pcurve::trace::{
+    parameter_rate, spline, trace, TraceLimits, TraceNode, TraceSpan,
+};
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::periods::lifted;
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 
-use super::support::{tangent_components, Foot, Support};
+use crate::support::{Foot, Support};
 
-/// The distance, in millimetres, between a fitted curve and the section at
-/// which a span is not split.
 pub(super) const FIT_TARGET_MM: f64 = 5.0e-5;
-/// Splits of one span between two display points.
-const SPLIT_DEPTH: usize = 7;
-/// Nodes of one fitted curve beyond its display points.
+const SPLIT_DEPTH: u32 = 7;
 const ADDED_NODES: usize = 256;
-/// Newton steps onto the section.
 const SECTION_STEPS: usize = 16;
-/// Largest move, in millimetres, of a settled section point.
 const SECTION_SETTLED_MM: f64 = 1.0e-7;
-/// Largest move, in millimetres, of a settled point between surfaces that
-/// touch, which do not fix it across their contact curve.
 const CONTACT_SETTLED_MM: f64 = 1.0e-5;
-/// Sine of the angle between two surfaces below which they touch.
-const CONTACT_SINE: f64 = 2.0e-2;
-/// Turn between two nodes beyond which the arc length estimate stops.
+pub(super) const CONTACT_SINE: f64 = 2.0e-2;
 const LARGEST_TURN: f64 = 2.5;
+const LARGEST_STRAY: f64 = 1.0e-3;
+const CORNER_STEPS: u32 = 10;
 
-/// A point of the section with the foot on each side.
 #[derive(Clone)]
 pub(super) struct SectionPoint {
     pub(super) point: Point3,
     pub(super) feet: Vec<Foot>,
-    /// Whether the surfaces touch here, so that they do not fix the point
-    /// across the section.
     pub(super) contact: bool,
 }
 
 impl SectionPoint {
-    /// The feet from which the feet of a near point are searched.
     pub(super) fn starts(&self) -> Vec<Option<Foot>> {
         self.feet.iter().copied().map(Some).collect()
     }
 
-    /// The unit tangent of the section, along `heading`.
     fn tangent(&self, heading: Vector3) -> Option<Vector3> {
         let direction = match self.feet.as_slice() {
             [first, second] if !self.contact => {
@@ -65,14 +61,12 @@ impl SectionPoint {
     }
 }
 
-/// The surfaces beside an edge.
 pub(super) struct Sides<'a, 'ctx, 'index, 'ir> {
     pub(super) ctx: &'a DecodeContext<'ctx>,
     pub(super) supports: Vec<&'a Support<'index, 'ir>>,
 }
 
 impl Sides<'_, '_, '_, '_> {
-    /// The point on every side nearest to `seed`.
     pub(super) fn section_point(
         &self,
         seed: Point3,
@@ -115,11 +109,9 @@ impl Sides<'_, '_, '_, '_> {
                 return Ok(last);
             }
         }
-        // The gap of two surfaces that touch still moves the point along them.
         Ok(last.filter(|at| at.contact))
     }
 
-    /// The distance from `point` to the farthest side.
     pub(super) fn distance(
         &self,
         point: Point3,
@@ -138,29 +130,21 @@ impl Sides<'_, '_, '_, '_> {
     }
 }
 
-/// The least step onto the tangent planes of both feet. Where the surfaces
-/// touch, it goes to the middle of their gap.
 fn section_step(point: Point3, first: &Foot, second: &Foot) -> (Vector3, bool) {
     let to_first = first.point.vector_from(point);
     let to_second = second.point.vector_from(point);
-    let sine = first.normal.cross(second.normal).norm();
-    if sine < CONTACT_SINE {
-        return ((to_first + to_second).scale(0.5), true);
-    }
-    let cosine = first.normal.dot(second.normal);
     let along = [to_first.dot(first.normal), to_second.dot(second.normal)];
-    let squared = sine * sine;
-    let step = first.normal.scale((along[0] - cosine * along[1]) / squared)
-        + second
-            .normal
-            .scale((along[1] - cosine * along[0]) / squared);
-    (step, false)
+    NormalPair::new([first.normal, second.normal])
+        .least_step(along, CONTACT_SINE * CONTACT_SINE)
+        .map_or_else(
+            || ((to_first + to_second).scale(0.5), true),
+            |step| (step, false),
+        )
 }
 
 #[derive(Clone)]
 struct Node {
     at: SectionPoint,
-    /// The curve passes here, which is a vertex at the ends.
     point: Point3,
     tangent: Vector3,
 }
@@ -231,18 +215,13 @@ fn cubic_weights(fraction: f64) -> [f64; 4] {
     ]
 }
 
-/// A fitted section curve.
 pub(super) struct Fit {
     pub(super) curve: NurbsCurve,
     pub(super) range: [f64; 2],
-    /// The largest measured distance to the section and to each side.
     pub(super) distance: f64,
-    spans: Vec<Span>,
-    knots: Vec<f64>,
+    pub(super) knots: Vec<f64>,
 }
 
-/// Fit the section through `track`, which starts and ends at `ends`. There is
-/// no fit when its distance exceeds `largest`.
 pub(super) fn fit(
     sides: &Sides<'_, '_, '_, '_>,
     track: &[SectionPoint],
@@ -325,27 +304,20 @@ pub(super) fn fit(
     }
     poles.extend(spans.last().map(|span| span.to.point));
     let range = [0.0, knots.last().copied().unwrap_or_default()];
-    Ok(
-        NurbsCurve::from_lanes(3, doubled(&knots), poles, None, false)
-            .ok()
-            .map(|curve| Fit {
-                curve,
-                range,
-                distance,
-                spans,
-                knots,
-            }),
+    Ok(NurbsCurve::from_lanes(
+        3,
+        crate::nurbs::clamped_uniform_knots(&knots, 4, 2),
+        poles,
+        None,
+        false,
     )
-}
-
-/// The knot vector of a cubic with a continuous tangent.
-fn doubled(knots: &[f64]) -> Vec<f64> {
-    let mut all = Vec::new();
-    for (index, &knot) in knots.iter().enumerate() {
-        let end = index == 0 || index + 1 == knots.len();
-        all.extend(std::iter::repeat_n(knot, if end { 4 } else { 2 }));
-    }
-    all
+    .ok()
+    .map(|curve| Fit {
+        curve,
+        range,
+        distance,
+        knots,
+    }))
 }
 
 fn nodes(track: &[SectionPoint], ends: [Point3; 2]) -> Option<Vec<Node>> {
@@ -395,7 +367,6 @@ fn nodes(track: &[SectionPoint], ends: [Point3; 2]) -> Option<Vec<Node>> {
         .collect()
 }
 
-/// The end tangent of the arc over `chord` whose other tangent is `tangent`.
 fn mirrored(chord: Vector3, tangent: Vector3) -> Option<Vector3> {
     let tangent = tangent.unit()?;
     let mirrored = chord.scale(2.0 * chord.dot(tangent)) - tangent;
@@ -406,70 +377,142 @@ fn mirrored(chord: Vector3, tangent: Vector3) -> Option<Vector3> {
     })
 }
 
-/// The parameter curve of `fit` on side `side`, with the largest measured
-/// distance between its image and the fitted curve.
+/// The image of `curve` on the support `side`, from the stations `parameters`
+/// and inside of the parameter ranges of the support, and its largest measured distance from the curve.
 pub(super) fn parameter_curve(
     sides: &Sides<'_, '_, '_, '_>,
-    fit: &Fit,
     side: usize,
-) -> Result<Option<(PcurveNurbs, f64)>, ResourceLimit> {
+    curve: &SolvedCurveGeometry,
+    parameters: &[f64],
+) -> Result<Option<(PcurveGeometry, f64)>, ResourceLimit> {
+    let ctx = sides.ctx;
     let support = sides.supports[side];
     let periods = support.periods();
-    let mut poles = Vec::<Point2>::new();
-    let mut distance = 0.0_f64;
-    for span in &fit.spans {
-        let start = poles.last().copied().unwrap_or(span.from.at.feet[side].uv);
-        let end = unwrapped(span.to.at.feet[side].uv, start, periods);
-        let mut inner = [start, end];
-        for ((node, pole), third) in [&span.from, &span.to]
-            .into_iter()
-            .zip(&mut inner)
-            .zip([span.length / 3.0, -span.length / 3.0])
-        {
-            let Some([du, dv]) = tangent_components(node.at.feet[side].partials, node.tangent)
-            else {
-                return Ok(None);
-            };
-            *pole = Point2::new(pole.u + third * du, pole.v + third * dv);
-        }
-        if poles.is_empty() {
-            poles.push(start);
-        }
-        let row = [start, inner[0], inner[1], end];
-        poles.extend(&row[1..]);
-        for fraction in [0.25, 0.5, 0.75] {
-            let weights = cubic_weights(fraction);
-            let at = |lane: fn(Point2) -> f64| {
-                row.iter()
-                    .zip(weights)
-                    .map(|(pole, weight)| lane(*pole) * weight)
-                    .sum::<f64>()
-            };
-            let uv = Point2::new(at(|pole| pole.u), at(|pole| pole.v));
-            let Some(image) = support.point(sides.ctx, uv)? else {
-                return Ok(None);
-            };
-            distance = distance.max(image.distance(span.point(fraction)));
-        }
-    }
-    let mut knots = Vec::new();
-    for (index, &knot) in fit.knots.iter().enumerate() {
-        let end = index == 0 || index + 1 == fit.knots.len();
-        knots.extend(std::iter::repeat_n(knot, if end { 4 } else { 3 }));
-    }
-    Ok(PcurveNurbs::from_lanes(3, knots, poles, None, false)
-        .ok()
-        .map(|curve| (curve, distance)))
-}
-
-/// `value` moved by whole periods to the sheet of `near`.
-fn unwrapped(value: Point2, near: Point2, periods: [Option<f64>; 2]) -> Point2 {
-    let lane = |value: f64, near: f64, period: Option<f64>| match period {
-        Some(period) => value + ((near - value) / period).round() * period,
-        None => value,
+    let at = |t: f64| finite_or_refusal(curve_point(ctx, curve, t));
+    let station = |t: f64, near: Option<Foot>, beside: Option<Point2>| {
+        let Some(point) = at(t)? else {
+            return Ok(None);
+        };
+        let Some(foot) = support.foot_beside(ctx, point.get(), near)? else {
+            return Ok(None);
+        };
+        let uv = beside.map_or(foot.uv, |beside| lifted(foot.uv, beside, periods));
+        let (uv, _) = support.held(uv);
+        let node = TraceNode {
+            tangent: finite_or_refusal(curve_tangent(ctx, curve, t))?
+                .and_then(|along| parameter_rate(foot.partials, along.get())),
+            ..TraceNode::new(t, uv)
+        };
+        Ok::<_, ResourceLimit>(Some((node, foot, foot.point.distance(point.get()))))
     };
-    Point2::new(
-        lane(value.u, near.u, periods[0]),
-        lane(value.v, near.v, periods[1]),
-    )
+    let miss = |uv: Point2, t: f64| {
+        Ok::<_, ResourceLimit>(match (support.point(ctx, uv)?, at(t)?) {
+            (Some(image), Some(point)) => image.distance(point.get()),
+            _ => f64::INFINITY,
+        })
+    };
+    let gap = |span: &TraceSpan, fraction: f64| {
+        let (uv, moved) = support.held(span.point(fraction));
+        if moved > LARGEST_STRAY {
+            return Ok(f64::INFINITY);
+        }
+        miss(uv, span.parameter(fraction))
+    };
+    // An end can lie at a point without a foot, so the walk starts between them.
+    let (before, inside, after) = match parameters {
+        [low, high] => (&parameters[..1], 0.5 * (low + high), &parameters[1..]),
+        _ => {
+            let (before, rest) = parameters.split_at(parameters.len() / 2);
+            let Some((&inside, after)) = rest.split_first() else {
+                return Ok(None);
+            };
+            (before, inside, after)
+        }
+    };
+    let Some((middle, foot, _)) = station(inside, None, None)? else {
+        return Ok(None);
+    };
+    // Where a carrier shrinks to a point, no foot gives the parameters. They
+    // are the limit along the edge, and such a point is an end of the edge.
+    let corner = |end: f64, (beside, foot): (TraceNode, Foot)| {
+        let (mut last, mut near) = (beside, foot);
+        for _ in 0..CORNER_STEPS {
+            match station(0.5 * (last.t + end), Some(near), Some(last.uv))? {
+                Some((node, foot, _)) if node.tangent.is_some() => (last, near) = (node, foot),
+                _ => break,
+            }
+        }
+        Ok::<_, ResourceLimit>(last.tangent.map(|rate| {
+            let rest = end - last.t;
+            let uv = Point2::new(last.uv.u + rest * rate.u, last.uv.v + rest * rate.v);
+            TraceNode {
+                tangent: Some(rate),
+                ..TraceNode::new(end, support.held(uv).0)
+            }
+        }))
+    };
+    let walk = |parameters: &mut dyn Iterator<Item = &f64>| {
+        let mut parameters = parameters.peekable();
+        let mut nodes = Vec::new();
+        let mut last = (middle, foot);
+        while let Some(&t) = parameters.next() {
+            let node = match station(t, Some(last.1), Some(last.0.uv))? {
+                Some((node, foot, _)) => {
+                    last = (node, foot);
+                    Some(node)
+                }
+                None if parameters.peek().is_none() => corner(t, last)?,
+                None => None,
+            };
+            let Some(node) = node else {
+                return Ok::<_, ResourceLimit>(None);
+            };
+            nodes.push(node);
+        }
+        Ok(Some(nodes))
+    };
+    let (Some(mut nodes), Some(after)) =
+        (walk(&mut before.iter().rev())?, walk(&mut after.iter())?)
+    else {
+        return Ok(None);
+    };
+    nodes.reverse();
+    nodes.push(middle);
+    nodes.extend(after);
+    let limits = TraceLimits {
+        gap: FIT_TARGET_MM,
+        depth: SPLIT_DEPTH,
+        nodes: nodes.len() + ADDED_NODES,
+    };
+    let traced = trace(&nodes, limits, gap, |span| {
+        let beside = span.point(0.5);
+        let near = support.foot_at(ctx, beside)?;
+        let middle = station(span.parameter(0.5), near, Some(beside))?;
+        Ok::<_, ResourceLimit>(middle.map(|(node, _, off)| (node, off)))
+    })?;
+    let Some(mut nurbs) = spline(&traced.nodes) else {
+        return Ok(None);
+    };
+    let held = nurbs.try_map_control_points_in_place(|pole| {
+        FinitePoint2::new(support.held(pole.get()).0).ok_or(())
+    });
+    if held.is_err() {
+        return Ok(None);
+    }
+    let image = PcurveGeometry::Nurbs { nurbs };
+    let off = |t: f64| match finite_or_refusal(pcurve_uv(ctx, &image, t))? {
+        Some(uv) => miss(uv.get(), t),
+        None => Ok(f64::INFINITY),
+    };
+    let mut distance = 0.0_f64;
+    for node in &traced.nodes {
+        distance = distance.max(off(node.t)?);
+    }
+    for pair in traced.nodes.windows(2) {
+        let span = TraceSpan::between(&pair[0], &pair[1]);
+        for fraction in [0.25, 0.5, 0.75] {
+            distance = distance.max(off(span.parameter(fraction))?);
+        }
+    }
+    Ok(Some((image, distance)))
 }

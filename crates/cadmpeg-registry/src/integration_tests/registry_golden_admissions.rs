@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use cadmpeg_core::dialect::{
-    Admission, DialectLayers, DialectMatch, FormatIdentity, LayerInstance,
+    Admission, DialectId, DialectLayers, DialectMatch, FormatIdentity, LayerInstance,
 };
 use cadmpeg_ir::report::loss::{LossNote, LossTaxonomy};
 use cadmpeg_parasolid::{Carrier, OwnedSchemaToken, DECLARED_CARRIER, DECLARED_SCHEMA};
@@ -109,7 +109,6 @@ fn validate_snapshot(
     Ok(occurrences.len())
 }
 
-/// The objects of a snapshot, each with its pointer.
 type Objects<'a> = Vec<(String, &'a serde_json::Map<String, serde_json::Value>)>;
 
 fn collect_layer_sets<'a>(
@@ -393,15 +392,11 @@ fn check_layer_set(
         );
         let read = registered_read(registry, layer, &occurrence.snapshot, &layer_pointer)?;
         if layer.format() == "parasolid" {
-            if (primary.format() == "nx" && !cfg!(feature = "nx"))
-                || (primary.format() == "sldprt" && !cfg!(feature = "sldprt"))
-                || (primary.format() == "ironcad" && !cfg!(feature = "ironcad"))
-                || (primary.format() == "xt" && !cfg!(feature = "xt"))
-            {
+            let Some(expected) =
+                classify_parasolid_layer(primary, layer, &occurrence.snapshot, &layer_pointer)?
+            else {
                 continue;
-            }
-            let expected =
-                classify_parasolid_layer(primary, layer, &occurrence.snapshot, &layer_pointer)?;
+            };
             if layer.dialect() != expected.dialect() || layer.admission() != expected.admission() {
                 return Err(AdmissionViolation::new(
                     &occurrence.snapshot,
@@ -448,23 +443,53 @@ fn registered_read(
         })
 }
 
+/// The Parasolid grammars that a host format verifies, or `None` for a host whose codec is not
+/// compiled in.
+macro_rules! verified_grammars {
+    ($feature:literal, $codec:path) => {{
+        #[cfg(feature = $feature)]
+        {
+            Some(<$codec>::VERIFIED_PARASOLID_GRAMMARS)
+        }
+        #[cfg(not(feature = $feature))]
+        {
+            None
+        }
+    }};
+}
+
+/// Every host format that classifies Parasolid layers.
+fn parasolid_hosts() -> [(&'static str, Option<&'static [DialectId]>); 5] {
+    [
+        ("nx", verified_grammars!("nx", cadmpeg_codec_nx::NxCodec)),
+        (
+            "sldprt",
+            verified_grammars!("sldprt", cadmpeg_codec_sldprt::SldprtCodec),
+        ),
+        (
+            "solidedge",
+            verified_grammars!("solidedge", cadmpeg_codec_solidedge::SolidEdgeCodec),
+        ),
+        (
+            "ironcad",
+            verified_grammars!("ironcad", cadmpeg_codec_ironcad::IronCadCodec),
+        ),
+        ("xt", verified_grammars!("xt", cadmpeg_codec_xt::XtCodec)),
+    ]
+}
+
+/// The layer as its host classifies it, or `None` if the codec of the host is not compiled in.
 fn classify_parasolid_layer(
     primary: &DialectMatch,
     layer: &DialectMatch,
     snapshot: &Path,
     pointer: &str,
-) -> Result<DialectMatch, AdmissionViolation> {
-    let verified = match primary.format() {
-        #[cfg(feature = "nx")]
-        "nx" => cadmpeg_codec_nx::NxCodec::VERIFIED_PARASOLID_GRAMMARS,
-        #[cfg(feature = "sldprt")]
-        "sldprt" => cadmpeg_codec_sldprt::SldprtCodec::VERIFIED_PARASOLID_GRAMMARS,
-        #[cfg(feature = "ironcad")]
-        "ironcad" => cadmpeg_codec_ironcad::IronCadCodec::VERIFIED_PARASOLID_GRAMMARS,
-        #[cfg(feature = "xt")]
-        "xt" => cadmpeg_codec_xt::XtCodec::VERIFIED_PARASOLID_GRAMMARS,
-        _ => {
-            return Err(AdmissionViolation::new(
+) -> Result<Option<DialectMatch>, AdmissionViolation> {
+    let (_, verified) = parasolid_hosts()
+        .into_iter()
+        .find(|(host, _)| *host == primary.format())
+        .ok_or_else(|| {
+            AdmissionViolation::new(
                 snapshot,
                 pointer,
                 format!(
@@ -472,8 +497,10 @@ fn classify_parasolid_layer(
                     primary.dialect(),
                     layer.dialect()
                 ),
-            ));
-        }
+            )
+        })?;
+    let Some(verified) = verified else {
+        return Ok(None);
     };
     let schema = layer.declared().get(DECLARED_SCHEMA).ok_or_else(|| {
         AdmissionViolation::new(
@@ -499,12 +526,12 @@ fn classify_parasolid_layer(
             ),
         )
     })?;
-    Ok(cadmpeg_parasolid::classify_layer(
+    Ok(Some(cadmpeg_parasolid::classify_layer(
         schema,
         &Carrier::new(carrier.clone()),
         LayerInstance::Sole,
         verified,
-    ))
+    )))
 }
 
 fn native_admission_compatible(read: ReadDisposition, admission: &Admission) -> bool {
@@ -521,23 +548,8 @@ fn native_admission_compatible(read: ReadDisposition, admission: &Admission) -> 
 
 fn check_parasolid_capabilities(registry: &RegistryRows) -> Result<(), AdmissionViolation> {
     let registry_path = Path::new("<embedded registry>");
-    for (host, verified) in [
-        #[cfg(feature = "nx")]
-        ("nx", cadmpeg_codec_nx::NxCodec::VERIFIED_PARASOLID_GRAMMARS),
-        #[cfg(feature = "sldprt")]
-        (
-            "sldprt",
-            cadmpeg_codec_sldprt::SldprtCodec::VERIFIED_PARASOLID_GRAMMARS,
-        ),
-        #[cfg(feature = "ironcad")]
-        (
-            "ironcad",
-            cadmpeg_codec_ironcad::IronCadCodec::VERIFIED_PARASOLID_GRAMMARS,
-        ),
-        #[cfg(feature = "xt")]
-        ("xt", cadmpeg_codec_xt::XtCodec::VERIFIED_PARASOLID_GRAMMARS),
-    ] {
-        for dialect in verified {
+    for (host, verified) in parasolid_hosts() {
+        for dialect in verified.into_iter().flatten() {
             let pointer = format!("/support/{}", dialect.as_str());
             let read = registry.get(dialect.as_str()).ok_or_else(|| {
                 AdmissionViolation::new(
@@ -684,6 +696,3 @@ fn collect_json_files(directory: &Path, files: &mut Vec<PathBuf>) {
         }
     }
 }
-
-#[cfg(all(test, feature = "nx", feature = "sldprt"))]
-mod tests;

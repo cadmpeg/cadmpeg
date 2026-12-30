@@ -13,6 +13,7 @@ use crate::layout::{
     loft_section_tail as tail, sweep_component_suffix as suffix,
 };
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
+use crate::sole::unanimous;
 use cadmpeg_core::decode::View;
 use std::collections::HashSet;
 
@@ -20,22 +21,15 @@ const COUNT: usize = std::mem::size_of::<u16>();
 const SECTION_COUNT: usize = std::mem::size_of::<u32>() + COUNT;
 pub(crate) const MIN_SECTIONS: u16 = 2;
 
-/// The section and guide operands of one loft record.
 #[derive(Debug, Clone, PartialEq)]
 struct Operands {
-    /// Section source IDs in stored order.
     sections: Vec<u32>,
-    /// Each guide curve. `None` is an entity-group child. `Some` is the source
-    /// ID of a component-profile child. `Err` is why the guide records do not read.
     guides: Result<Vec<Option<u32>>, &'static str>,
-    /// Whether a section or a guide reads through a component-source form no
-    /// stored surface confirms.
     short_form: bool,
-    /// Whether every section uses the header-word source placement.
+    guide_short_form: bool,
     all_reference: bool,
 }
 
-/// Which loft section tail follows a component source record.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SectionTail {
     /// Twenty zero bytes, a unit f64, and a body flag of `0`.
@@ -58,8 +52,6 @@ fn profile_source(payload: &[u8], prefix: usize) -> Option<(u32, usize, bool, bo
     Some((source, end, header_word, header_word))
 }
 
-/// A closed component profile: the source id, the offset after the suffix,
-/// whether the form is unconfirmed, and whether it is the header-word form.
 fn closed_profile(payload: &[u8], prefix: usize) -> Option<(u32, usize, bool, bool)> {
     let (source, record_end, placement_assumed, header_word) = profile_source(payload, prefix)?;
     let (suffix_start, tail) = section_tail_end(payload, record_end)?;
@@ -75,17 +67,12 @@ fn closed_profile(payload: &[u8], prefix: usize) -> Option<(u32, usize, bool, bo
         ))
 }
 
-/// A `moGeneralCurveRef_w` that holds a `moCompProfile_c`: the referenced
-/// source ID, the offset after the operand, whether the operand reads through
-/// an unconfirmed component-source form, and whether that form is the
-/// header-word placement with the component-reference tail.
 fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize, bool, bool)> {
     let child = class_body(payload, offset, "moGeneralCurveRef_w")?;
     let prefix = class_body(payload, child, "moCompProfile_c")?;
     closed_profile(payload, prefix)
 }
 
-/// The end of the loft section tail at `start`, and which tail is stored there.
 fn section_tail_end(payload: &[u8], start: usize) -> Option<(usize, SectionTail)> {
     let long = || {
         let frame = payload.get(start..start.checked_add(tail::LEN)?)?;
@@ -116,21 +103,11 @@ fn section_tail_end(payload: &[u8], start: usize) -> Option<(usize, SectionTail)
     long().or_else(short).or_else(reference)
 }
 
-/// The child of one guide curve.
 enum GuideChild {
-    /// A `moCompEntGroup_c` child with no component source record.
     EntityGroup,
-    /// A `moCompProfile_c` child, the source it names, and whether that child
-    /// reads through an unconfirmed component-source form.
     Profile { source: u32, short_form: bool },
 }
 
-/// A guide curve at `offset`. [`GuideChild::EntityGroup`] is a
-/// `moCompEntGroup_c` child with the ten-byte child prefix and no section
-/// source record. [`GuideChild::Profile`] is a `moCompProfile_c` child with
-/// that prefix, one complete source record, a section tail and the
-/// component-reference suffix. A high-bit class token matches any class name,
-/// so the entity-group form is tried first.
 fn guide_at(payload: &[u8], offset: usize) -> Option<GuideChild> {
     let body = class_body(payload, offset, "moWireContact_c")?;
     let reference = wire_contact_end(payload, body)?;
@@ -157,10 +134,6 @@ fn closes_component(payload: &[u8], end: usize) -> bool {
         })
 }
 
-/// The guide-curve count at `count`, when its guide curves follow it
-/// consecutively: the first immediately, each other immediately after the
-/// component-reference suffix that closes the one before it, and a suffix
-/// after the start of the last.
 fn guide_count(payload: &[u8], count: usize) -> Option<(Vec<Option<u32>>, bool)> {
     let declared = usize::from(View::u16_le_at(payload, count)?);
     let mut at = count.checked_add(COUNT)?;
@@ -192,7 +165,6 @@ fn guide_count(payload: &[u8], count: usize) -> Option<(Vec<Option<u32>>, bool)>
     Some((guides, short_form))
 }
 
-/// Whether a non-zero u32 and a u16 of the same value end at `at`.
 fn counts_before(payload: &[u8], at: usize) -> bool {
     let (Some(wide), Some(count)) = (
         at.checked_sub(SECTION_COUNT)
@@ -205,10 +177,6 @@ fn counts_before(payload: &[u8], at: usize) -> bool {
     count != 0 && wide == u32::from(count)
 }
 
-/// The operands of the loft whose name record is at `start`: those that
-/// begin at the first section-shaped operand before `bound` that two equal
-/// section counts precede. The object ends at the first name record after
-/// that operand, `next_name`.
 fn read_operands(
     payload: &[u8],
     start: usize,
@@ -221,7 +189,6 @@ fn read_operands(
     operands_at(scoped, first, next_name)
 }
 
-/// The operands whose first section operand is at `first`.
 fn operands_at(
     scoped: &[u8],
     first: usize,
@@ -252,11 +219,11 @@ fn operands_at(
         sections,
         guides,
         short_form: short_form || guide_short,
+        guide_short_form: guide_short,
         all_reference: reference_sections == usize::from(count),
     })
 }
 
-/// The first name record after `offset` whose object `ends` selects.
 fn next_name(lane: &FeatureInputLane, offset: usize, ends: impl Fn(Option<u32>) -> bool) -> usize {
     lane.names
         .iter()
@@ -268,14 +235,10 @@ fn next_name(lane: &FeatureInputLane, offset: usize, ends: impl Fn(Option<u32>) 
 }
 
 enum Unread {
-    /// No lane holds the loft record.
     Absent,
-    /// Why the loft keeps no sections.
     Reason(&'static str),
 }
 
-/// The operands every lane that holds `feature` agrees on. Lanes that agree
-/// on the sections and differ on the guide curves give the sections.
 fn consensus(
     feature: &Feature,
     histories: &[FeatureHistory],
@@ -325,33 +288,31 @@ fn consensus(
         return Err(Unread::Absent);
     };
     let first = first.clone().map_err(Unread::Reason)?;
-    if !votes.iter().all(|reading| {
-        reading
-            .as_ref()
-            .is_ok_and(|reading| reading.sections == first.sections)
-    }) {
+    let sections = votes
+        .iter()
+        .map(|reading| reading.as_ref().ok().map(|reading| &reading.sections));
+    if unanimous(sections).is_none() {
         return Err(Unread::Reason(
             "its configurations do not agree on its section records",
         ));
     }
-    let guides = if votes
-        .iter()
-        .flatten()
-        .all(|reading| reading.guides == first.guides)
-    {
-        first.guides
-    } else {
-        Err("its configurations do not agree on its guide-curve records")
-    };
+    let guides = unanimous(votes.iter().flatten().map(|reading| &reading.guides))
+        .cloned()
+        .unwrap_or(Err(
+            "its configurations do not agree on its guide-curve records",
+        ));
     Ok(Operands {
         sections: first.sections,
         guides,
         short_form: votes.iter().flatten().any(|reading| reading.short_form),
+        guide_short_form: votes
+            .iter()
+            .flatten()
+            .any(|reading| reading.guide_short_form),
         all_reference: votes.iter().flatten().all(|reading| reading.all_reference),
     })
 }
 
-/// The record of the sketch that the section with source ID `source` names.
 fn section_producer(
     source: u32,
     consumer: &Feature,
@@ -389,35 +350,27 @@ fn is_loft(feature: &Feature) -> bool {
     )
 }
 
-/// The operands of a loft that its lanes store.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoftOperands {
-    /// For each section in stored order, the record of its sketch or why it
-    /// names none; or why the section records do not read.
     pub(crate) sections: Result<Vec<Result<String, String>>, String>,
-    /// Each guide curve in stored order. `None` is an entity-group child whose
-    /// curves stay unread. `Some` is the sketch a component-profile child
-    /// names, or why that source names none.
     pub(crate) guides: Result<Vec<Option<Result<String, String>>>, &'static str>,
-    /// Whether a section or a guide reads through a component-source form no
-    /// stored surface confirms.
+    /// Whether a section or a guide has an assumed source form.
     pub(crate) short_form: bool,
+    /// Whether a guide has an assumed source form.
+    pub(crate) guide_short_form: bool,
 }
 
-/// Why a surface loft keeps its sections unread: its section list holds a
-/// section that does not use the header-word source placement.
 const SURFACE_SECTION_FORM: &str = "its sections do not use the header-word source placement";
 
-/// Loft operands whose sections and guides stay unread for `reason`.
 fn unread(reason: &'static str) -> LoftOperands {
     LoftOperands {
         sections: Err(reason.to_owned()),
         guides: Err(reason),
         short_form: false,
+        guide_short_form: false,
     }
 }
 
-/// The operands of the loft `record` that every lane that holds it stores.
 pub(crate) fn operands(
     record: &Feature,
     histories: &[FeatureHistory],
@@ -450,6 +403,7 @@ pub(crate) fn operands(
         sections: Ok(sections),
         guides,
         short_form: operands.short_form,
+        guide_short_form: operands.guide_short_form,
     })
 }
 

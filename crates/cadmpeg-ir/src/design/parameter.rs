@@ -5,6 +5,7 @@
 //! other parameters, and measurements of the geometry. Its value is the cache
 //! of that definition, in canonical units.
 
+use crate::design::names::NativeName;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
@@ -14,14 +15,13 @@ use serde::{Deserialize, Serialize};
 use super::expr::Expression;
 use super::ids::{ContainerId, ParameterProgramId};
 use super::options::NativeOptions;
-use super::units::{Unit, ValueKind};
+use super::units::{Quantity, Unit, ValueKind};
 use crate::design::ids::{FeatureId, ParameterId};
 use crate::ids::{AttributeId, Identity, ProductDefinitionId};
-use crate::pmi::LimitsAndFits;
 use crate::scalar::FiniteReal;
 
 /// A named value of a scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -130,6 +130,41 @@ pub struct DesignParameter {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(DesignParameter, DesignParameter, id);
+
+impl DesignParameter {
+    /// The parameter that a reference dimension of the feature `owner`
+    /// measures, with its measured `value` in the canonical unit of
+    /// `quantity` where the source stores one.
+    #[must_use]
+    pub fn driven(
+        id: ParameterId,
+        scope: ProductDefinitionId,
+        owner: FeatureId,
+        quantity: Quantity,
+        value: Option<FiniteReal>,
+    ) -> Self {
+        Self {
+            id,
+            scope,
+            owner: Some(ParameterOwner::Feature(owner)),
+            position: None,
+            name: None,
+            kind: Some(ValueKind::Quantity(quantity)),
+            unit: None,
+            definition: ParameterDefinition::Driven,
+            value: value.map(ParameterValue::Number),
+            display: None,
+            tolerance: None,
+            decimals: None,
+            comment: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        }
+    }
+}
+
 /// The record the source lists a parameter under.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -171,6 +206,17 @@ pub enum ParameterDefinition {
     /// The source holds the parameter with no value and no definition of it.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Unset,
+}
+
+impl ParameterDefinition {
+    /// The expression that defines the parameter.
+    #[must_use]
+    pub const fn expression(&self) -> Option<&Expression> {
+        match self {
+            Self::Expression(expression) => Some(expression),
+            Self::Driven | Self::Assigned(_) | Self::Unset => None,
+        }
+    }
 }
 
 /// A parameter's cached value; the variant follows the parameter's kind.
@@ -215,6 +261,9 @@ pub enum DimensionDisplay {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Tolerance {
     /// The limits less the nominal, in the canonical unit of the dimension's
     /// quantity.
@@ -282,6 +331,9 @@ impl Tolerance {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Deviations {
     /// The lower deviation.
     pub lower: FiniteReal,
@@ -303,10 +355,9 @@ impl Deviations {
     pub fn of_limit(nominal: FiniteReal, limit: FiniteReal) -> Option<FiniteReal> {
         let (nominal, limit) = (nominal.get(), limit.get());
         let difference = limit - nominal;
-        let shortest = (0..17)
-            .filter_map(|digits| format!("{difference:.digits$e}").parse::<f64>().ok())
-            .find(|deviation| (nominal + deviation).to_bits() == limit.to_bits());
-        FiniteReal::new(shortest.unwrap_or(difference))
+        FiniteReal::new(crate::math::shortest_decimal(difference, |deviation| {
+            (nominal + deviation).to_bits() == limit.to_bits()
+        }))
     }
 }
 
@@ -356,6 +407,7 @@ impl DeviationPair {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum FitDeviations {
     /// The designation's cell at the nominal in a published table the decoder
     /// holds.
@@ -371,6 +423,7 @@ pub enum FitDeviations {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum LimitSide {
     /// The nominal is the least permitted value.
     Minimum,
@@ -391,6 +444,69 @@ cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_tolerance<T>, T, "tolerance");
 cadmpeg_core::named_optional_field!(deserialize_unit<T>, T, "unit");
 cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");
+
+/// A limits-and-fits designation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+pub struct LimitsAndFits {
+    /// The fundamental deviation's letter, stored in capitals.
+    pub form_variance: cadmpeg_core::text::NonBlankString,
+    /// The feature the designation applies to.
+    pub zone: FitZone,
+    /// The tolerance grade.
+    pub grade: cadmpeg_core::text::NonBlankString,
+    /// The standard whose table defines the designation, where the source
+    /// names one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_fit_source"
+    )]
+    pub source: Option<FitStandard>,
+}
+
+impl LimitsAndFits {
+    /// Whether the fundamental deviation holds capital letters only.
+    #[must_use]
+    pub fn is_in_capitals(&self) -> bool {
+        self.form_variance
+            .as_str()
+            .bytes()
+            .all(|letter| letter.is_ascii_uppercase())
+    }
+}
+
+/// The feature a limits-and-fits designation applies to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+pub enum FitZone {
+    /// A hole.
+    Hole,
+    /// A shaft.
+    Shaft,
+}
+
+/// The standard whose table defines a limits-and-fits designation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+pub enum FitStandard {
+    /// ISO 286.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Iso286,
+    /// ANSI B4.1.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    AnsiB41,
+    /// The source's own name of another standard.
+    Native(Box<NativeName>),
+}
+
+cadmpeg_core::named_optional_field!(deserialize_fit_source, FitStandard, "source");
 
 #[cfg(test)]
 mod tests;

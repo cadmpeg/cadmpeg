@@ -2,20 +2,18 @@
 //! How far the linear part of a transform is from a scaled rotation and from
 //! a rotation, and the nearest rotation.
 
-use super::Transform;
+use super::{Transform, Transform2};
 use crate::math::portable::Portable;
-use crate::math::{power_of_two_bound, power_of_two_product, scale_power_of_two, Vector3};
+use crate::math::{power_of_two_product, Vector3};
+use crate::scalar::FiniteVector3;
 use crate::scalar::PositiveReal;
-use crate::units::{FiniteVector3, ProperRigidTransform};
+use crate::scalar::{power_of_two_bound, scale_power_of_two};
+use crate::transform::ProperRigidTransform;
 
-/// The largest [`Transform::rigid_deviation`] of a rigid transform.
 pub(super) const EPS_RIGID: f64 = 1.0e-9;
 
-/// The dot products of the three linear columns: the matrix `LᵀL`.
 struct Gram {
-    /// `x·x`, `y·y` and `z·z`.
     squares: [f64; 3],
-    /// `x·y`, `x·z` and `y·z`.
     products: [f64; 3],
 }
 
@@ -29,7 +27,6 @@ impl Gram {
         }
     }
 
-    /// The largest entry of `|LᵀL − square · I|`.
     fn deviation_from(&self, square: f64) -> f64 {
         self.squares
             .iter()
@@ -45,8 +42,6 @@ impl Gram {
         x + ((y - x) + (z - x)) / 3.0
     }
 
-    /// The largest eigenvalue, by the trigonometric solution of the
-    /// characteristic cubic.
     fn largest_eigenvalue(&self) -> f64 {
         let mean = self.mean_square();
         let [xy, xz, yz] = self.products;
@@ -118,6 +113,18 @@ impl Transform {
         Gram::of(self.linear_columns().map(FiniteVector3::get)).deviation_from(1.0)
     }
 
+    /// Whether a linear part that is rigid within `tolerance`, measured by
+    /// [`Self::rigid_deviation`], is a reflection. `None` when it is not rigid.
+    #[must_use]
+    pub fn rigid_mirrored(self, tolerance: f64) -> Option<bool> {
+        if self.rigid_deviation() > tolerance {
+            return None;
+        }
+        let [x, y, z] = self.linear_columns().map(FiniteVector3::get);
+        let determinant = x.cross(y).dot(z);
+        (determinant != 0.0).then_some(determinant < 0.0)
+    }
+
     /// The right-handed rigid transform that this one states with a rounding
     /// of at most `tolerance`, measured by [`Self::rigid_deviation`].
     ///
@@ -140,7 +147,7 @@ impl Transform {
         for _ in 0..STEPS {
             columns = closer_to_rotation(columns);
         }
-        let mut rows = self.rows;
+        let mut rows = self.affine_rows();
         for (column, vector) in columns.into_iter().enumerate() {
             for (row, component) in rows.iter_mut().zip([vector.x, vector.y, vector.z]) {
                 row[column] = component;
@@ -161,13 +168,12 @@ impl Transform {
             return Some((rigid, PositiveReal::ONE));
         }
         let scale = self.similarity(tolerance)?.scale;
-        let mut rows = self.rows;
+        let mut rows = self.affine_rows();
         for row in &mut rows {
             for value in &mut row[..3] {
                 *value /= scale.get();
             }
         }
-        // The fit limits the deviation of the quotient.
         let rigid = Self::affine(rows)?.nearest_rigid(f64::INFINITY)?;
         Some((rigid, scale))
     }
@@ -185,12 +191,9 @@ impl Transform {
         Some(self.nearest_rigid(tolerance).map_or(self, Self::from))
     }
 
-    /// The Gram matrix of the linear part divided by `2^exponent`, which puts
-    /// its largest coefficient in `[0.5, 1)`, and that exponent. A zero linear
-    /// part has none.
     fn scaled_gram(self) -> Option<(Gram, i32)> {
         let largest = self
-            .rows
+            .affine_rows()
             .iter()
             .flat_map(|row| &row[..3])
             .fold(0.0_f64, |largest, value| largest.max(value.abs()));
@@ -204,8 +207,6 @@ impl Transform {
     }
 }
 
-/// One Newton–Schulz step `R (3 I − RᵀR) / 2` to the orthogonal matrix nearest
-/// to the columns of `R`.
 fn closer_to_rotation(columns: [Vector3; 3]) -> [Vector3; 3] {
     let Gram {
         squares,
@@ -221,6 +222,84 @@ fn closer_to_rotation(columns: [Vector3; 3]) -> [Vector3; 3] {
         corrected(y, [xy, squares[1], yz]),
         corrected(z, [xz, yz, squares[2]]),
     ]
+}
+
+struct Gram2 {
+    squares: [f64; 2],
+    product: f64,
+}
+
+impl Gram2 {
+    fn of([x, y]: [[f64; 2]; 2]) -> Self {
+        let dot = |left: [f64; 2], right: [f64; 2]| left[0] * right[0] + left[1] * right[1];
+        Self {
+            squares: [dot(x, x), dot(y, y)],
+            product: dot(x, y),
+        }
+    }
+
+    fn deviation_from(&self, square: f64) -> f64 {
+        (self.squares[0] - square)
+            .abs()
+            .max((self.squares[1] - square).abs())
+            .max(self.product.abs())
+    }
+
+    fn mean_square(&self) -> f64 {
+        let [x, y] = self.squares;
+        f64::midpoint(x, y)
+    }
+}
+
+impl Transform2 {
+    /// The uniform scale of the linear part, where its deviation from a
+    /// similarity is at most `tolerance`.
+    ///
+    /// A mirrored map is a similarity; [`Similarity::mirrored`] states it. A
+    /// tolerance of infinity gives the best scale of every map. A zero linear
+    /// part has no scale.
+    #[must_use]
+    pub fn similarity(self, tolerance: f64) -> Option<Similarity> {
+        let (gram, exponent) = self.scaled_gram()?;
+        let square = gram.mean_square();
+        let deviation = gram.deviation_from(square) / square;
+        if deviation > tolerance {
+            return None;
+        }
+        Some(Similarity {
+            scale: PositiveReal::new(scale_power_of_two(square.sqrt(), exponent)?.get())?,
+            deviation,
+            mirrored: self.orientation().is_some_and(|sign| sign < 0.0),
+        })
+    }
+
+    /// The largest entry of `|LᵀL − I|` for the linear part `L`: zero for a
+    /// rotation and for a reflection.
+    #[must_use]
+    pub fn rigid_deviation(self) -> f64 {
+        let [[a, b, _], [c, d, _]] = self.rows;
+        Gram2::of([[a, c], [b, d]]).deviation_from(1.0)
+    }
+
+    /// Whether this is a finite, right-handed rigid transform.
+    #[must_use]
+    pub fn is_proper_rigid(self) -> bool {
+        let [[a, b, _], [c, d, _]] = self.rows;
+        self.rigid_deviation() <= EPS_RIGID && a * d - b * c > 0.0
+    }
+
+    fn scaled_gram(self) -> Option<(Gram2, i32)> {
+        let [[a, b, _], [c, d, _]] = self.rows;
+        let largest = [a, b, c, d]
+            .into_iter()
+            .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+        let exponent = power_of_two_bound(largest)?;
+        let scaled = |value| power_of_two_product(value, -exponent);
+        Some((
+            Gram2::of([[scaled(a), scaled(c)], [scaled(b), scaled(d)]]),
+            exponent,
+        ))
+    }
 }
 
 #[cfg(test)]

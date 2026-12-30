@@ -106,11 +106,8 @@ fn class25_use_values(frame: &ConsolidatedRawFrame<u64>, terminal: u8) -> Option
 }
 
 fn class25_frame_end(start: u64, frame: &ConsolidatedRawFrame<u64>) -> Option<u64> {
-    let payload_len = u8::try_from(frame.payload.len()).ok()?;
-    start
-        .checked_add(4)?
-        .checked_add(u64_from_index(frame.token_len()))?
-        .checked_add(u64::from(payload_len))
+    u8::try_from(frame.payload.len()).ok()?;
+    start.checked_add(frame.byte_len()?)
 }
 
 fn valid_class25_use_pair(
@@ -225,7 +222,6 @@ pub(super) fn derive(
     Ok(relations)
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_adjacent_uses,
     [Class25UseFrame; 2],

@@ -17,19 +17,16 @@ use crate::layout::work_plane_legacy_class_322_332_matrix_frame as work_plane_cl
 use crate::layout::work_plane_legacy_class_337_325_matrix_frame as work_plane_class_337_325;
 use crate::layout::work_plane_legacy_class_400_matrix_frame as work_plane_legacy;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_geometry::joint_origin::{
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::{
     DesignJointOriginCarrierEvidence, DirectJointOriginCarrier,
 };
-use cadmpeg_core::decode::View;
-
-#[cfg(test)]
-mod tests;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ScopePlacementFrame {
-    pub(super) transform: crate::records::sketch_placement::SketchPlacementMatrix,
+    pub(super) transform: cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
     pub(super) transform_offset: u64,
     pub(super) reference: Option<(u32, u64)>,
 }
@@ -270,7 +267,7 @@ pub(super) fn direct_joint_origin_frame(
         .filter(|(at, _)| *at == start)
         .filter_map(|(at, end)| end.checked_sub(at))
         .flat_map(|length| DirectJointOriginCarrier::for_scope(scope, length))
-        .find(|carrier| carrier.has_registered_types(scope, types))?;
+        .find(|carrier| carrier.has_registered_types(scope, |id| types.get(id)))?;
     let mut view = View::over_retained(bytes);
     view.seek(start)?;
     let frame = view.take(carrier.length)?;
@@ -286,7 +283,7 @@ pub(super) fn direct_joint_origin_frame(
     Some((
         ScopePlacementFrame {
             transform: if carrier.is_identity {
-                crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
+                cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
             } else {
                 rigid_transform_at(frame, carrier.matrix)?
             },

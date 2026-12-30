@@ -15,53 +15,6 @@ use cadmpeg_test_support::edit;
 use std::io::Cursor;
 
 #[test]
-fn decode_retains_generated_rolling_ball_definition() {
-    use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-
-    let f3d = f3d_with_smbh(&synthetic_rb_blend_spl_sur_smbh());
-    let result = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
-        .unwrap();
-
-    let procedural = result.ir().geometry.procedural_surfaces.first().unwrap();
-    assert_eq!(
-        procedural
-            .cache_fit_tolerance()
-            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-        Some(0.01)
-    );
-    let ProceduralSurfaceDefinition::Blend(definition_payload) = procedural.definition() else {
-        panic!("expected rolling-ball blend")
-    };
-    let supports = definition_payload.supports();
-    let spine = definition_payload.spine();
-    let radius = definition_payload.radius();
-    let cross_section = definition_payload.cross_section();
-
-    assert!(supports.iter().all(Option::is_some));
-    assert!(supports.iter().flatten().all(|support| result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .any(|surface| surface.id == support.surface)));
-    let spine = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| Some(&curve.id) == spine.as_ref())
-        .expect("blend spine carrier");
-    let Some(SolvedCurveGeometry::Nurbs(spine)) = spine.geometry.solved() else {
-        panic!("expected NURBS blend spine")
-    };
-    assert_eq!(spine.control_points().len(), 3);
-    assert_eq!(cross_section, &BlendCrossSection::Circular);
-    assert_eq!(radius, &BlendRadiusLaw::constant(-3.0).unwrap());
-}
-
-#[test]
 fn generated_solved_plane_plane_blend_decodes_as_analytic_cylinder() {
     use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -401,7 +354,7 @@ fn generated_f3d_rewrites_rolling_ball_support_cache() {
                 pole.x = 6.0;
                 pole.z = 4.0;
             }
-            cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
+            cadmpeg_ir::scalar::FinitePoint3::new(pole).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )

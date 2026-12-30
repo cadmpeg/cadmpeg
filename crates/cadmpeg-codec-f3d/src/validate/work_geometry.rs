@@ -2,8 +2,10 @@
 //! Validation of work point, work plane, and vertex recipe constructions.
 
 use super::{design_stream, Ctx};
-use crate::{design, records};
+use crate::design;
+use crate::design::decode::operands::work_constructions::Registrations;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records;
 
 pub(super) fn valid_work_point_construction(
     ctx: &Ctx,
@@ -16,10 +18,7 @@ pub(super) fn valid_work_point_construction(
     let native = ctx.native;
     if construction.point_record_byte_offset >= construction.position_offset
         || construction.position_offset >= construction.reference_type_offset
-        || !scope
-            .reference_members()
-            .values()
-            .any(|value| value == &construction.point_record_index)
+        || !scope.names_record(construction.point_record_index)
         || ctx
             .records_by_index
             .get(&(native_stream, construction.point_record_index))
@@ -39,10 +38,7 @@ pub(super) fn valid_work_point_construction(
             let header = ctx
                 .records_by_index
                 .get(&(native_stream, input.record_index()));
-            Ok(scope
-                .reference_members()
-                .values()
-                .any(|value| value == &input.record_index())
+            Ok(scope.names_record(input.record_index())
                 && input.reference_offset > construction.reference_type_offset
                 && header.is_some() && match input.carrier() {
                 None => true,
@@ -65,18 +61,12 @@ pub(super) fn valid_work_point_construction(
                     selection,
                 }) => {
                     header.is_some_and(|header| {
-                        header.class_tag == selection.class_tag
+                        header.class_tag == *selection.class_tag()
                             && selection.asset_id_offset() > header.byte_offset
-                    }) && u32::try_from(selection.primary_identity)
-                        .ok()
-                        .and_then(|identity| identity.checked_add(1))
+                    }) && ctx
+                        .entity_scopes
+                        .work_plane(native_stream, selection.primary_identity)
                         == Some(selection.work_plane_scope_record_index)
-                        && native.design_parameter_scopes.iter().any(|plane| {
-                            design_stream(&plane.id) == native_stream
-                                && plane.kind()
-                                    == crate::records::feature::scope::DesignFeatureKind::WorkPlane
-                                && plane.record_index == selection.work_plane_scope_record_index
-                        })
                 }
                 Some(
                     records::feature::work_geometry::DesignWorkPointInputCarrier::OriginPlane {
@@ -97,7 +87,7 @@ pub(super) fn valid_work_point_construction(
                                 crate::design::decode::meta::OriginEntity::Axis(_) => None,
                             });
                     header.is_some_and(|header| {
-                        header.class_tag == selection.class_tag
+                        header.class_tag == *selection.class_tag()
                             && selection.asset_id_offset() > header.byte_offset
                     }) && expected_plane == Some(selection.plane)
                 }
@@ -107,7 +97,7 @@ pub(super) fn valid_work_point_construction(
                     },
                 ) => {
                     header.is_some_and(|header| {
-                        header.class_tag == selection.class_tag
+                        header.class_tag == *selection.class_tag()
                             && selection.asset_id_offset() > header.byte_offset
                     }) && u32::try_from(selection.point_persistent_id).is_ok()
                         && !selection.point_native_id.trim().is_empty()
@@ -122,178 +112,136 @@ pub(super) fn valid_work_point_construction(
         })
 }
 
-/// Whether the inputs of a `WorkPlane` frame are members of its reference
-/// table in table order and of the one form that its placement `refType`
-/// reads: for `refType` 2 and 3 entity selections, each registered as an input
-/// selection, with its identity after its record header and, where the record
-/// headers of its identity record and of the next record are stored, between
-/// them and ending at the next; for `refType` 11 recipe selections, each
-/// registered as a recipe selection, whose face or vertex recipe follows its
-/// record header with no stored header of a record outside its recipe
-/// envelope between.
 fn valid_input_selections(
     ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,
     native_stream: &str,
+    registrations: &Registrations<'_>,
+    stream_offsets: &[(u64, u32)],
     (ref_type, selections): (u32, &[records::feature::scope::DesignWorkPlaneInput]),
 ) -> bool {
     use crate::design::decode::operands::work_constructions as constructions;
     use crate::design::decode::placement_construction::work_planes::{
-        ANGLE_REF_TYPE, TANGENT_REF_TYPE,
+        ANGLE_REF_TYPE, LINE_ANGLE_REF_TYPE, OFFSET_REF_TYPE, PATH_REF_TYPE, TANGENT_REF_TYPE,
     };
     use records::feature::scope::DesignWorkPlaneInput;
     use records::recipes::ConstructionRecipeKind;
-    let Some(bulk_entry_name) = native_stream
-        .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
-    else {
-        return false;
-    };
-    let registrations =
-        constructions::stream_registrations(&ctx.native.design_types, &bulk_entry_name);
     let header = |record: u32| ctx.records_by_index.get(&(native_stream, record));
     let mut members = scope.reference_members().values();
-    !selections.is_empty()
-        && selections.iter().all(|selection| {
-            let record = selection.record_index();
-            if !members.any(|member| *member == record) {
-                return false;
+    !selections.is_empty() && selections.iter().all(|selection| {
+        let record = selection.record_index();
+        if !members.any(|member| *member == record) {
+            return false;
+        }
+        let Some(start) = header(record).map(|header| header.byte_offset) else {
+            return false;
+        };
+        match (ref_type, selection) {
+            (
+                ANGLE_REF_TYPE | LINE_ANGLE_REF_TYPE | OFFSET_REF_TYPE,
+                DesignWorkPlaneInput::Entity(entity),
+            ) => {
+                let offset = entity.primary_identity_offset;
+                constructions::registered_input_selection(registrations, record)
+                    && start < offset
+                    && record
+                        .checked_add(3)
+                        .and_then(header)
+                        .is_none_or(|identity| identity.byte_offset < offset)
+                    && record
+                        .checked_add(4)
+                        .and_then(header)
+                        .is_none_or(|next| offset.checked_add(8) == Some(next.byte_offset))
             }
-            let Some(start) = header(record).map(|header| header.byte_offset) else {
-                return false;
-            };
-            match (ref_type, selection) {
-                (ANGLE_REF_TYPE, DesignWorkPlaneInput::Entity(entity)) => {
-                    let offset = entity.primary_identity_offset;
-                    constructions::registered_input_selection(&registrations, record)
-                        && start < offset
-                        && record
-                            .checked_add(3)
-                            .and_then(header)
-                            .is_none_or(|identity| identity.byte_offset < offset)
-                        && record
-                            .checked_add(4)
-                            .and_then(header)
-                            .is_none_or(|next| offset.checked_add(8) == Some(next.byte_offset))
-                }
-                (
-                    crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE,
-                    DesignWorkPlaneInput::Entity(entity),
-                ) => {
-                    let offset = entity.primary_identity_offset;
-                    constructions::registered_input_selection(&registrations, record)
-                        && start < offset
-                        && record
-                            .checked_add(3)
-                            .and_then(header)
-                            .is_none_or(|identity| identity.byte_offset < offset)
-                        && record
-                            .checked_add(4)
-                            .and_then(header)
-                            .is_none_or(|next| offset.checked_add(8) == Some(next.byte_offset))
-                }
-                (
-                    crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE,
-                    DesignWorkPlaneInput::SketchProfile(profile),
-                ) => {
-                    let offset = profile.sketch_record_offset;
-                    constructions::registered_sketch_profile(&registrations, record)
-                        && profile.sketch_record_index != 0
-                        && start < offset
-                        && record
-                            .checked_add(1)
-                            .and_then(header)
-                            .is_none_or(|nested| nested.byte_offset < offset)
-                }
-                (
-                    ANGLE_REF_TYPE
-                    | crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE,
-                    DesignWorkPlaneInput::SketchCurve(curve),
-                ) => {
-                    let offset = curve.sketch_placement_offset;
-                    constructions::registered_path_curve_selection(&registrations, record)
-                        && curve.sketch_placement_record != 0
-                        && curve.curve_identity != 0
-                        && start < offset
-                        && record
-                            .checked_add(3)
-                            .and_then(header)
-                            .is_none_or(|identity| identity.byte_offset < offset)
-                        && record
-                            .checked_add(4)
-                            .and_then(header)
-                            .is_none_or(|next| offset.checked_add(16) == Some(next.byte_offset))
-                }
-                (TANGENT_REF_TYPE, DesignWorkPlaneInput::Recipe(input)) => {
-                    let envelope =
-                        |index: u32| (0..=3).any(|delta| record.checked_add(delta) == Some(index));
-                    let mut named = ctx
-                        .native
-                        .construction_recipes
-                        .iter()
-                        .filter(|recipe| design_stream(&recipe.id) == native_stream)
-                        .filter(|recipe| recipe.id == input.recipe_id);
-                    constructions::registered_recipe_selection(&registrations, record)
-                        && matches!(
-                            input.recipe_kind,
-                            ConstructionRecipeKind::Face | ConstructionRecipeKind::Vertex
-                        )
-                        && matches!(
-                            (named.next(), named.next()),
-                            (Some(recipe), None)
-                                if recipe.kind == input.recipe_kind
-                                    && start < recipe.byte_offset
-                                    && !ctx.records_by_index.iter().any(|((stream, index), other)| {
-                                        *stream == native_stream
-                                            && !envelope(*index)
-                                            && start < other.byte_offset
-                                            && other.byte_offset < recipe.byte_offset
-                                    })
-                        )
-                }
-                _ => false,
+            (OFFSET_REF_TYPE, DesignWorkPlaneInput::SketchProfile(profile)) => {
+                let offset = profile.sketch_record_offset;
+                constructions::registered_sketch_profile(registrations, record)
+                    && profile.sketch_record_index != 0
+                    && start < offset
+                    && record
+                        .checked_add(1)
+                        .and_then(header)
+                        .is_none_or(|nested| nested.byte_offset < offset)
             }
-        })
+            (
+                ANGLE_REF_TYPE | LINE_ANGLE_REF_TYPE | PATH_REF_TYPE,
+                DesignWorkPlaneInput::SketchCurve(curve),
+            ) => {
+                let offset = curve.sketch_placement_offset;
+                constructions::registered_path_curve_selection(registrations, record)
+                    && curve.sketch_placement_record != 0
+                    && curve.curve_identity != 0
+                    && start < offset
+                    && record
+                        .checked_add(3)
+                        .and_then(header)
+                        .is_none_or(|identity| identity.byte_offset < offset)
+                    && record
+                        .checked_add(4)
+                        .and_then(header)
+                        .is_none_or(|next| offset.checked_add(16) == Some(next.byte_offset))
+            }
+            (TANGENT_REF_TYPE, DesignWorkPlaneInput::Recipe(input)) => {
+                let envelope =
+                    |index: u32| (0..=3).any(|delta| record.checked_add(delta) == Some(index));
+                let mut named = ctx
+                    .native
+                    .construction_recipes
+                    .iter()
+                    .filter(|recipe| design_stream(&recipe.id) == native_stream)
+                    .filter(|recipe| recipe.id == input.recipe_id);
+                constructions::registered_recipe_selection(registrations, record)
+                    && matches!(
+                        input.recipe_kind,
+                        ConstructionRecipeKind::Face | ConstructionRecipeKind::Vertex
+                    )
+                    && matches!(
+                        (named.next(), named.next()),
+                        (Some(recipe), None)
+                            if recipe.kind == input.recipe_kind
+                                && start < recipe.byte_offset
+                                && {
+                                    let from =
+                                        stream_offsets.partition_point(|&(off, _)| off <= start);
+                                    !stream_offsets[from..]
+                                        .iter()
+                                        .take_while(|&&(off, _)| off < recipe.byte_offset)
+                                        .any(|&(_, index)| !envelope(index))
+                                }
+                    )
+            }
+            _ => false,
+        }
+    })
 }
 
-/// Whether the plane entity of the frame of `scope` is absent, or the
-/// constructed plane entity directly before the scope.
+/// Whether the plane entity of the frame of `scope` is absent, or a constructed
+/// plane entity.
 fn valid_plane_entity(
-    ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,
-    native_stream: &str,
+    registrations: Option<&Registrations<'_>>,
 ) -> bool {
-    use crate::design::decode::{
-        operands::work_constructions::stream_registrations,
-        placement_construction::work_planes::is_entity_before_scope,
-    };
+    use crate::design::decode::placement_construction::work_planes::is_plane_entity;
     let Some(entity) = scope
         .work_plane_frame()
         .and_then(|frame| frame.work_plane_entity)
     else {
         return true;
     };
-    native_stream
-        .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
-        .is_some_and(|entry| {
-            is_entity_before_scope(
-                &stream_registrations(&ctx.native.design_types, &entry),
-                entity,
-                scope.record_index,
-            )
-        })
+    registrations.is_some_and(|registrations| is_plane_entity(registrations, entity))
 }
 
 pub(super) fn valid_work_plane_construction(
     ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,
     native_stream: &str,
+    registrations: Option<&Registrations<'_>>,
+    stream_offsets: &[(u64, u32)],
 ) -> bool {
     let Some(frame) = scope.work_plane_frame() else {
         return true;
     };
-    if !valid_plane_entity(ctx, scope, native_stream) {
+    if !valid_plane_entity(scope, registrations) {
         return false;
     }
     let placements = &ctx.native.design_placement_constructions;
@@ -312,16 +260,20 @@ pub(super) fn valid_work_plane_construction(
         .as_ref()
             == Some(&solved)
             && frame.input_selections.as_ref().is_none_or(|selections| {
-                crate::design::decode::placement_construction::work_planes::unique_placement(
-                    scope, placements,
-                )
-                .is_some_and(|placement| {
-                    valid_input_selections(
-                        ctx,
-                        scope,
-                        native_stream,
-                        (placement.fields.ref_type.value, selections),
+                registrations.is_some_and(|registrations| {
+                    crate::design::decode::placement_construction::work_planes::unique_placement(
+                        scope, placements,
                     )
+                    .is_some_and(|placement| {
+                        valid_input_selections(
+                            ctx,
+                            scope,
+                            native_stream,
+                            registrations,
+                            stream_offsets,
+                            (placement.fields.ref_type.value, selections),
+                        )
+                    })
                 })
             })
             && frame
@@ -358,8 +310,6 @@ pub(super) fn valid_work_plane_construction(
     )
 }
 
-/// Whether `construction` is the three-point construction of `scope` whose
-/// construction reference is `reference`.
 fn valid_three_point_plane(
     ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,
@@ -384,12 +334,10 @@ fn valid_three_point_plane(
         return false;
     };
     let transform_offset = frame.work_plane_transform_offset;
-    let Some(owner) = ctx.native.design_parameter_owners.iter().find(|owner| {
-        design_stream(owner.id()) == native_stream
-            && owner.record_index() == *extra_offset
-            && owner.scope_record_index() == scope.record_index
-            && owner.evaluated_value().get() == 0.0
-    }) else {
+    let Some(owner) = scope
+        .owners_at(*extra_offset, &ctx.native.design_parameter_owners)
+        .find(|owner| owner.evaluated_value().get() == 0.0)
+    else {
         return false;
     };
 
@@ -443,16 +391,17 @@ pub(super) fn valid_vertex_recipe(
             let state_id = resolution.state_id;
             let vertex_slot = resolution.vertex_slot();
             let histories = ctx.documents.of(&scope.id);
-            let mut states = histories
-                .iter()
-                .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-                .filter(|(_, state)| state.state_id == state_id);
-            states.next().is_some_and(|(history, state)| {
-                states.next().is_none()
-                    && history.topology(state).map_or_else(
+            histories.iter().any(|history| {
+                let mut states = history
+                    .states()
+                    .iter()
+                    .filter(|state| state.state_id == state_id);
+                states.any(|state| {
+                    history.topology(state).map_or_else(
                         || ctx.documents.is_finalized(&scope.id),
                         |topology| topology.vertices.contains(&vertex_slot),
                     )
+                })
             })
         }
     };

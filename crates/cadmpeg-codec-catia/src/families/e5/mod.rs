@@ -9,17 +9,16 @@ pub(crate) mod early_form;
 pub(crate) mod graph;
 pub(crate) mod limit_program;
 mod parameters;
-pub(in crate::families) mod records;
+pub(crate) mod records;
 mod ruled;
 mod select;
 pub(crate) mod support;
-mod sweeps;
+pub(in crate::families) mod sweeps;
 
 fn finite_f64_le(view: &mut View<'_>) -> Option<FiniteReal> {
     FiniteReal::new(view.f64_le()?)
 }
 
-/// Read `count` values of `stride` stored bytes each.
 fn read_lane<'a, T>(
     view: &mut View<'a>,
     count: usize,
@@ -35,16 +34,14 @@ fn read_lane<'a, T>(
     Some(values)
 }
 
-/// Repeat strictly increasing knots by multiplicity. Returns the flat knot
-/// vector with its control count when `degree` admits that count and `admits`
-/// accepts the flat knot count and control count.
 fn expand_knots<T: Copy + PartialOrd>(
     degree: u32,
     knots: &[T],
     multiplicities: &[u32],
     admits: impl Fn(usize, usize) -> bool,
 ) -> Option<(Vec<T>, usize)> {
-    if knots.len() != multiplicities.len()
+    if knots.len() < 2
+        || knots.len() != multiplicities.len()
         || knots.windows(2).any(|pair| pair[0] >= pair[1])
         || multiplicities.contains(&0)
     {

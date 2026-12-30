@@ -5,85 +5,30 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set::{self, Flips};
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{FaceLoops, PcurveUse, Sense};
 use cadmpeg_ir::CadIr;
 
-const CURVED_EDGE_SUBDIVISIONS: u32 = 16;
-const PLANAR_SOURCE_ROUNDOFF_FACTOR: f64 = 3.0;
-const PLANAR_CURVE_FIT_TOLERANCE_MM: f64 = 0.002;
+use crate::places::Places;
 
 pub(super) fn repair(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    places: &Places,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<usize, CodecError> {
-    let curves: HashMap<_, _> = ir
-        .geometry
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, &curve.geometry))
-        .collect();
-    let pcurves: HashMap<_, _> = ir
-        .geometry
-        .pcurves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect();
-    let edges: HashMap<_, _> = ir
-        .geometry
-        .edges
-        .iter()
-        .enumerate()
-        .map(|(i, edge)| (&edge.id, i))
-        .collect();
-    let coedges: HashMap<_, _> = ir
-        .geometry
-        .coedges
-        .iter()
-        .enumerate()
-        .map(|(i, coedge)| (&coedge.id, i))
-        .collect();
-    let loops: HashMap<_, _> = ir
-        .geometry
-        .loops
-        .iter()
-        .enumerate()
-        .map(|(i, boundary)| (&boundary.id, i))
-        .collect();
-    let surfaces: HashMap<_, _> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect();
-    let point_positions: HashMap<_, _> = ir
-        .geometry
-        .points
-        .iter()
-        .map(|point| (&point.id, point.position().get()))
-        .collect();
-    let vertex_positions: HashMap<_, _> = ir
-        .geometry
-        .vertices
-        .iter()
-        .filter_map(|vertex| {
-            point_positions
-                .get(&vertex.point)
-                .map(|point| (&vertex.id, *point))
-        })
-        .collect();
     let mut uses = HashMap::<usize, Vec<(usize, bool)>>::new();
     for coedge in &ir.geometry.coedges {
-        let (Some(&edge), Some(&boundary)) =
-            (edges.get(&coedge.edge), loops.get(&coedge.owner_loop))
-        else {
+        let (Some(&edge), Some(&boundary)) = (
+            places.edges.get(&coedge.edge),
+            places.loops.get(&coedge.owner_loop),
+        ) else {
             continue;
         };
         uses.entry(edge)
@@ -96,181 +41,126 @@ pub(super) fn repair(
         let Some(face_loops) = face.loops.boundary().filter(|loops| loops.len() >= 2) else {
             continue;
         };
-        let Some(surface) = surfaces.get(&face.surface) else {
+        let Some(surface) = places.surface(ir, &face.surface) else {
             continue;
         };
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = surface else {
-            continue;
+        let plane = match surface {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => Some(plane),
+            SurfaceGeometry::Solved(
+                SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_),
+            ) => None,
+            _ => continue,
         };
         let mut rows = Vec::new();
         for id in face_loops {
-            let Some(&boundary) = loops.get(id) else {
-                continue;
+            let on_edges = places
+                .uses(ir, id)
+                .is_some_and(|uses| uses.iter().all(|(coedge, _)| coedge.use_curve.is_none()));
+            let ring = if on_edges {
+                places.loop_ring(EvaluationAdmission::Decode(ctx), ir, id)?
+            } else {
+                None
             };
-            let mut points = Vec::new();
-            for id in ir.geometry.loops[boundary].coedges() {
-                let Some(&index) = coedges.get(id) else {
-                    points.clear();
-                    break;
-                };
-                let coedge = &ir.geometry.coedges[index];
-                let Some(&edge_index) = edges.get(&coedge.edge) else {
-                    points.clear();
-                    break;
-                };
-                let edge = &ir.geometry.edges[edge_index];
-                let (Some(curve), Some(range), Some(ends)) = (
-                    edge.curve().and_then(|id| curves.get(id)),
-                    edge.param_range(),
-                    &edge.ends,
-                ) else {
-                    points.clear();
-                    break;
-                };
-                if coedge.use_curve.is_some() {
-                    points.clear();
-                    break;
-                }
-                let [mut start, mut end] = range.get();
-                let vertex = if coedge.sense == Sense::Reversed {
-                    std::mem::swap(&mut start, &mut end);
-                    &ends.end
-                } else {
-                    &ends.start
-                };
-                let samples =
-                    if matches!(curve, CurveGeometry::Solved(SolvedCurveGeometry::Line(_))) {
-                        1
-                    } else {
-                        CURVED_EDGE_SUBDIVISIONS
-                    };
-                for sample in 0..samples {
-                    let point = if sample == 0 {
-                        let Some(point) = vertex_positions.get(vertex) else {
-                            points.clear();
-                            break;
-                        };
-                        *point
-                    } else {
-                        let fraction = f64::from(sample) / f64::from(samples);
-                        let Some(point) = cadmpeg_ir::eval::finite_or_refusal(
-                            cadmpeg_ir::eval::decode::outer_refusal(
-                                cadmpeg_ir::eval::decode::curve_point(
-                                    ctx,
-                                    curve,
-                                    start * (1.0 - fraction) + end * fraction,
-                                ),
-                            )?,
-                        )?
-                        else {
-                            points.clear();
-                            break;
-                        };
-                        point.get()
-                    };
-                    let Some(point) = project_source_point(point, plane) else {
-                        points.clear();
-                        break;
-                    };
-                    points.push(point);
-                }
-                if points.is_empty() {
-                    break;
-                }
-            }
-            rows.push((id.clone(), points));
+            let points = ring
+                .filter(|ring| !ring.has_chord)
+                .and_then(|ring| match plane {
+                    Some(plane) => ring
+                        .points
+                        .into_iter()
+                        .map(|point| crate::boundary_roles::project_source_point(point, plane))
+                        .collect::<Option<Vec<_>>>(),
+                    None => Some(ring.points),
+                });
+            rows.push((id.clone(), points.unwrap_or_default()));
         }
         let classified =
-            crate::boundary_roles::classify_planar_boundaries(surface, &rows, refusal)?;
+            crate::families::standard::decode::classify_surface_boundaries(surface, &rows, refusal);
         let FaceLoops::Classified { outer, inner } = &classified else {
             continue;
         };
-        let Some(outer_index) = rows.iter().position(|(id, _)| id == outer) else {
-            continue;
-        };
-        let outer_area = signed_area(&rows[outer_index].1, plane);
-        for inner in inner {
-            let Some(inner_index) = rows.iter().position(|(id, _)| id == inner) else {
+        if let Some(plane) = plane {
+            let Some(outer_index) = rows.iter().position(|(id, _)| id == outer) else {
                 continue;
             };
-            let inner_area = signed_area(&rows[inner_index].1, plane);
-            let opposite = outer_area.is_sign_positive() != inner_area.is_sign_positive();
-            uses.insert(
-                constraint,
-                vec![(loops[outer], false), (loops[inner], opposite)],
-            );
-            constraint += 1;
+            let outer_area = signed_area(&rows[outer_index].1, plane);
+            for inner in inner {
+                let Some(inner_index) = rows.iter().position(|(id, _)| id == inner) else {
+                    continue;
+                };
+                let inner_area = signed_area(&rows[inner_index].1, plane);
+                let opposite = outer_area.is_sign_positive() != inner_area.is_sign_positive();
+                uses.insert(
+                    constraint,
+                    vec![
+                        (places.loops[outer], false),
+                        (places.loops[inner], opposite),
+                    ],
+                );
+                constraint += 1;
+            }
         }
         roles.push((face_index, classified));
     }
     if roles.is_empty() {
         return Ok(0);
     }
-    let Some(flips) = solve_boundary_orientation_constraints(ctx, ir.geometry.loops.len(), &uses)?
-    else {
-        return Ok(0);
-    };
+    let Orientation {
+        flips,
+        mut unsettled,
+    } = settle_orientation(&vec![None; ir.geometry.loops.len()], &uses);
     let unstated = |image: &PcurveUse| {
-        pcurves
+        places
+            .pcurves
             .get(&image.pcurve)
-            .and_then(|curve| curve.parameter_range())
+            .and_then(|&place| ir.geometry.pcurves[place].parameter_range())
             .and_then(|range| DirectedParameterRange::new(range.get()).ok())
             .map(Some)
             .ok_or(())
     };
-    let mut boundary_plans = Vec::new();
-    let mut coedge_plans = Vec::new();
+    let mut plans = Vec::new();
     for (index, loop_) in ir.geometry.loops.iter().enumerate() {
-        if !flips[index] {
+        let group = flips.groups[index];
+        if !flips.flipped[index] || unsettled[group] {
             continue;
         }
-        if loop_.coedges().is_empty() {
-            return Ok(0);
-        }
-        for id in loop_.coedges() {
-            let index = coedges[id];
-            let coedge = &ir.geometry.coedges[index];
-            let mut images = coedge.pcurves.clone();
-            if coedge.use_curve.is_some() || reverse_uses(&mut images, unstated).is_err() {
-                return Ok(0);
+        let reversed = || {
+            let mut uses = Vec::with_capacity(loop_.coedges().len());
+            for id in loop_.coedges() {
+                let index = places.coedges[id];
+                let coedge = &ir.geometry.coedges[index];
+                let mut images = coedge.pcurves.clone();
+                if coedge.use_curve.is_some() || reverse_uses(&mut images, unstated).is_err() {
+                    return None;
+                }
+                uses.push((index, images));
             }
-            coedge_plans.push((index, images));
+            let mut boundary = loop_.boundary.clone();
+            (!uses.is_empty() && boundary.reverse(unstated).is_ok()).then_some((uses, boundary))
+        };
+        match reversed() {
+            Some((uses, boundary)) => plans.push((index, uses, boundary)),
+            None => unsettled[group] = true,
         }
-        let mut boundary = loop_.boundary.clone();
-        if boundary.reverse(unstated).is_err() {
-            return Ok(0);
-        }
-        boundary_plans.push((index, boundary));
     }
+    let settled = |index: usize| !unsettled[flips.groups[index]];
+    plans.retain(|(index, _, _)| settled(*index));
+    roles.retain(|(_, role)| role.stated().all(|id| settled(places.loops[id])));
     let changed = roles
         .iter()
         .filter(|(index, role)| ir.geometry.faces[*index].loops != *role)
         .count();
-    for (index, images) in coedge_plans {
-        let coedge = &mut ir.geometry.coedges[index];
-        coedge.sense = coedge.sense.reversed();
-        coedge.pcurves = images;
-    }
-    for (index, boundary) in boundary_plans {
+    for (index, uses, boundary) in plans {
+        for (index, images) in uses {
+            let coedge = &mut ir.geometry.coedges[index];
+            coedge.sense = coedge.sense.reversed();
+            coedge.pcurves = images;
+        }
         ir.geometry.loops[index].boundary = boundary;
     }
     for (index, role) in roles {
         ir.geometry.faces[index].loops = role;
     }
     Ok(changed)
-}
-
-fn project_source_point(point: Point3, plane: &PlaneSurface) -> Option<Point3> {
-    let origin = plane.origin().get();
-    let normal = *plane.frame().axis().as_raw();
-    let distance = point.vector_from(origin).dot(normal);
-    let scale = [point.x, point.y, point.z, origin.x, origin.y, origin.z]
-        .into_iter()
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    let tolerance = (PLANAR_SOURCE_ROUNDOFF_FACTOR * f64::from(f32::EPSILON) * scale)
-        .max(PLANAR_CURVE_FIT_TOLERANCE_MM);
-    (distance.abs() <= tolerance).then(|| point.translated(normal, -distance))
 }
 
 fn signed_area(points: &[Point3], plane: &PlaneSurface) -> f64 {
@@ -289,88 +179,60 @@ fn signed_area(points: &[Point3], plane: &PlaneSurface) -> f64 {
         * 0.5
 }
 
-/// Whether each boundary reverses so that every edge used twice is used once in
-/// each direction. `None` when no choice does that, or an edge has more uses.
-fn solve_boundary_orientation_constraints(
-    ctx: &DecodeContext<'_>,
-    boundary_count: usize,
-    edge_uses: &HashMap<usize, Vec<(usize, bool)>>,
-) -> Result<Option<Vec<bool>>, CodecError> {
-    let mut constraints = ctx.alloc_filled(
-        boundary_count,
-        Vec::<(usize, bool)>::new(),
-        "catia standard boundary constraints",
-    )?;
-    for uses in edge_uses.values() {
-        let [(left_node, left_reversed), (right_node, right_reversed)] = uses.as_slice() else {
-            if uses.len() == 1 {
-                continue;
-            }
-            return Ok(None);
-        };
-        if *left_node >= boundary_count || *right_node >= boundary_count {
-            return Ok(None);
-        }
-        let parity = left_reversed == right_reversed;
-        if left_node == right_node {
-            if parity {
-                return Ok(None);
-            }
-        } else {
-            constraints[*left_node].push((*right_node, parity));
-            constraints[*right_node].push((*left_node, parity));
-        }
-    }
+struct Orientation {
+    flips: Flips,
+    unsettled: Vec<bool>,
+}
 
-    let mut flips = ctx.alloc_filled(boundary_count, None, "catia standard boundary flips")?;
-    let mut result = Vec::new();
-    for root in 0..boundary_count {
-        if let Some(flip) = flips[root] {
-            result.push(flip);
-            continue;
-        }
-        flips[root] = Some(false);
-        let mut stack = Vec::new();
-        stack.push((root, false));
-        while let Some((face, flip)) = stack.pop() {
-            for &(neighbor, parity) in &constraints[face] {
-                let required = flip ^ parity;
-                match flips[neighbor] {
-                    Some(existing) if existing != required => return Ok(None),
-                    Some(_) => {}
-                    None => {
-                        flips[neighbor] = Some(required);
-                        stack.push((neighbor, required));
-                    }
-                }
+fn settle_orientation(
+    seeds: &[Option<bool>],
+    edge_uses: &HashMap<usize, Vec<(usize, bool)>>,
+) -> Orientation {
+    let mut pairs = Vec::new();
+    let mut crowded = Vec::new();
+    for uses in edge_uses.values() {
+        match uses.as_slice() {
+            [] | [_] => {}
+            [(left, left_reversed), (right, right_reversed)] => {
+                pairs.push((*left, *right, left_reversed == right_reversed));
             }
+            uses => crowded.extend(uses.iter().map(|(user, _)| *user)),
         }
-        result.push(false);
     }
-    Ok(Some(result))
+    let flips = disjoint_set::flips(seeds, pairs.iter().copied());
+    let mut unsettled = vec![false; seeds.len()];
+    let conflicting = flips.conflicts.iter().map(|&position| pairs[position].0);
+    for index in conflicting.chain(crowded) {
+        unsettled[flips.groups[index]] = true;
+    }
+    Orientation { flips, unsettled }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{project_source_point, solve_boundary_orientation_constraints};
+    use super::settle_orientation;
+    use crate::boundary_roles::project_source_point;
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::math::{Point3, Vector3};
     use std::collections::HashMap;
 
     #[test]
-    fn boundary_orientation_constraints_retain_the_flip_assignment() {
+    fn a_contradiction_holds_back_only_the_loops_it_joins() {
         let edge_uses = HashMap::from([
             (0, vec![(0, false), (1, false)]),
-            (1, vec![(1, false), (2, true)]),
+            (1, vec![(0, false), (1, true)]),
+            (2, vec![(2, false), (3, true), (4, true)]),
+            (3, vec![(5, true), (6, true)]),
         ]);
 
+        let orientation = settle_orientation(&[None; 7], &edge_uses);
         assert_eq!(
-            crate::test_support::with_service_context(|ctx| {
-                solve_boundary_orientation_constraints(ctx, 4, &edge_uses)
-            })
-            .expect("solve boundary orientation constraints"),
-            Some(vec![false, true, true, false])
+            orientation.unsettled,
+            [true, false, true, true, true, false, false]
         );
+        assert_eq!(orientation.flips.groups[1], 0);
+        assert_eq!(orientation.flips.groups[6], 5);
+        assert!(orientation.flips.flipped[6]);
     }
 
     #[test]
@@ -385,5 +247,181 @@ mod tests {
             .expect("source float roundoff");
         assert!(projected.distance(Point3::new(1.0, 12.7, 2.0)) < 1e-12);
         assert!(project_source_point(Point3::new(1.0, 12.71, 2.0), &plane).is_none());
+    }
+
+    #[test]
+    fn cylindrical_face_with_two_arc_hole_is_classified_by_repair() {
+        use super::repair;
+        use crate::places::Places;
+        use cadmpeg_ir::document::CadIr;
+        use cadmpeg_ir::geometry::analytic::CylinderSurface;
+        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+        use cadmpeg_ir::geometry::{
+            Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+            SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{
+            CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
+        };
+        use cadmpeg_ir::scalar::FinitePoint3;
+        use cadmpeg_ir::topology::{
+            Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, Point, Sense,
+            Vertex,
+        };
+
+        let radius = 10.0_f64;
+        let on_cyl =
+            |theta: f64, z: f64| Point3::new(radius * theta.cos(), radius * theta.sin(), z);
+        let mut ir = CadIr::empty();
+        let surf_id = SurfaceId::mint("catia:test:cyl#0").expect("surf");
+        ir.geometry.surfaces.push(Surface::new(
+            surf_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    radius,
+                )
+                .expect("cylinder"),
+            )),
+        ));
+        let face_id = FaceId::mint("catia:test:face#0").expect("face");
+        let shell_id = ShellId::mint("catia:test:shell#0").expect("shell");
+        let outer_id = LoopId::mint("catia:test:loop#outer").expect("outer");
+        let inner_id = LoopId::mint("catia:test:loop#inner").expect("inner");
+
+        let add_vertex = |ir: &mut CadIr, tag: &str, pt: Point3| {
+            let pid = PointId::mint(format!("catia:test:point#{tag}")).expect("pid");
+            let vid = VertexId::mint(format!("catia:test:vertex#{tag}")).expect("vid");
+            ir.geometry.points.push(Point::new(
+                pid.clone(),
+                FinitePoint3::new(pt).expect("finite"),
+                None,
+            ));
+            ir.geometry.vertices.push(Vertex::new(vid.clone(), pid));
+            vid
+        };
+        let add_edge = |ir: &mut CadIr,
+                        tag: &str,
+                        curve: CurveGeometry,
+                        range: [f64; 2],
+                        ends: [VertexId; 2]| {
+            let cid = CurveId::mint(format!("catia:test:curve#{tag}")).expect("cid");
+            let eid = EdgeId::mint(format!("catia:test:edge#{tag}")).expect("eid");
+            ir.geometry.curves.push(Curve::new(cid.clone(), curve));
+            let mut edge = Edge::new(
+                eid.clone(),
+                EdgeCarrier::new(Some(cid), Some(range)).expect("carrier"),
+            );
+            edge.ends = Some(EdgeEnds {
+                start: ends[0].clone(),
+                end: ends[1].clone(),
+            });
+            ir.geometry.edges.push(edge);
+            eid
+        };
+        let add_loop = |ir: &mut CadIr, lid: &LoopId, edges: Vec<(EdgeId, String)>| {
+            let mut coedges = Vec::new();
+            for (eid, tag) in edges {
+                let ceid = CoedgeId::mint(format!("catia:test:coedge#{tag}")).expect("ceid");
+                ir.geometry.coedges.push(Coedge::new(
+                    ceid.clone(),
+                    lid.clone(),
+                    eid,
+                    ceid.clone(),
+                    Sense::Forward,
+                ));
+                coedges.push(ceid);
+            }
+            ir.geometry.loops.push(Loop {
+                id: lid.clone(),
+                face: face_id.clone(),
+                boundary: LoopBoundary::Ring(
+                    cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new()).expect("ring"),
+                ),
+            });
+        };
+
+        let ov = [
+            on_cyl(-0.5, -2.0),
+            on_cyl(0.5, -2.0),
+            on_cyl(0.5, 2.0),
+            on_cyl(-0.5, 2.0),
+        ];
+        let ov_ids: Vec<_> = ov
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| add_vertex(&mut ir, &format!("o{i}"), p))
+            .collect();
+        let mut outer_edges = Vec::new();
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            let d = ov[j].vector_from(ov[i]);
+            let len = d.norm();
+            let line = crate::test_support::test_geometry::line_curve(ov[i], d.scale(1.0 / len));
+            let eid = add_edge(
+                &mut ir,
+                &format!("o{i}"),
+                line,
+                [0.0, len],
+                [ov_ids[i].clone(), ov_ids[j].clone()],
+            );
+            outer_edges.push((eid, format!("o{i}")));
+        }
+        add_loop(&mut ir, &outer_id, outer_edges);
+
+        // Two-vertex hole bounded by two curved degree-1 NURBS arcs on the cylinder.
+        let h0 = add_vertex(&mut ir, "h0", on_cyl(-0.1, 0.0));
+        let h1 = add_vertex(&mut ir, "h1", on_cyl(0.1, 0.0));
+        let arc_top = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 0.5, 1.0, 1.0],
+                vec![on_cyl(-0.1, 0.0), on_cyl(0.0, 0.5), on_cyl(0.1, 0.0)],
+                None,
+                false,
+            )
+            .expect("top arc"),
+        ));
+        let arc_bot = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 0.5, 1.0, 1.0],
+                vec![on_cyl(0.1, 0.0), on_cyl(0.0, -0.5), on_cyl(-0.1, 0.0)],
+                None,
+                false,
+            )
+            .expect("bot arc"),
+        ));
+        let e_top = add_edge(&mut ir, "ht", arc_top, [0.0, 1.0], [h0.clone(), h1.clone()]);
+        let e_bot = add_edge(&mut ir, "hb", arc_bot, [0.0, 1.0], [h1, h0]);
+        add_loop(
+            &mut ir,
+            &inner_id,
+            vec![(e_top, "ht".to_owned()), (e_bot, "hb".to_owned())],
+        );
+
+        ir.geometry.faces.push(Face::new(
+            face_id,
+            shell_id,
+            surf_id,
+            Sense::Forward,
+            FaceLoops::unspecified(vec![outer_id.clone(), inner_id.clone()]),
+        ));
+        let places = Places::new(&ir);
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let classified = crate::test_support::with_service_context(|ctx| {
+            repair(ctx, &mut ir, &places, &mut refusal)
+        })
+        .expect("repair succeeds");
+        assert_eq!(classified, 1);
+        assert_eq!(
+            ir.geometry.faces[0].loops,
+            FaceLoops::Classified {
+                outer: outer_id,
+                inner: vec![inner_id],
+            }
+        );
     }
 }

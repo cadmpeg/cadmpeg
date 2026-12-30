@@ -42,26 +42,24 @@ fn nurbs_sense_sample(lower: f64, upper: f64) -> (f64, f64) {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum PcurveAdmission<'a> {
-    Existing(
-        &'a crate::decode::source_carriers::SourceUnitCarriers,
-        &'a SurfaceId,
-    ),
-    Pending(
-        &'a crate::decode::source_carriers::SourceUnitCarriers,
-        &'a SurfaceGeometry,
-    ),
+/// A pcurve of a body that a feature sweeps, with the offset of the feature.
+pub(super) struct SweptPcurve {
+    pub(super) id: PcurveId,
+    pub(super) source_offset: usize,
+    pub(super) geometry: PcurveGeometry,
 }
 
 pub(super) fn add_extrusion_pcurve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
-    admission: PcurveAdmission<'_>,
-    id: PcurveId,
-    source_offset: usize,
-    geometry: PcurveGeometry,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    surface_id: &SurfaceId,
+    SweptPcurve {
+        id,
+        source_offset,
+        geometry,
+    }: SweptPcurve,
 ) -> Result<PcurveId, cadmpeg_core::CodecError> {
     let parameter_range = match &geometry {
         PcurveGeometry::Nurbs { nurbs } => usize::try_from(nurbs.degree())
@@ -91,27 +89,21 @@ pub(super) fn add_extrusion_pcurve(
         metadata: PcurveMetadata::general(
             None,
             Some(
-                cadmpeg_ir::units::FiniteVector::new(parameter_range)
+                cadmpeg_ir::scalar::FiniteVector::new(parameter_range)
                     .ok_or(PcurveMetadata::NON_FINITE_PARAMETER_RANGE)
                     .map_err(cadmpeg_core::CodecError::malformed)?,
             ),
             None,
         ),
     };
-    match admission {
-        PcurveAdmission::Pending(source_carriers, source_surface) => {
-            source_carriers.admit_pcurve_with_source_surface(ctx, ir, pcurve, source_surface)?;
-        }
-        PcurveAdmission::Existing(source_carriers, surface_id) => {
-            source_carriers.admit_pcurve(ctx, ir, pcurve, surface_id)?;
-        }
+    if !source_carriers.admit_pcurve(ctx, ir, pcurve, surface_id)? {
+        return Err(cadmpeg_core::CodecError::malformed(
+            "a trim of a swept body has a coordinate with no finite value in millimetres",
+        ));
     }
     Ok(id)
 }
 
-/// The full turn of `point` about `axis` as a pcurve on `surface`: a circle on
-/// a plane, and a line at a constant second parameter on a surface of
-/// revolution.
 fn revolution_boundary_pcurve(
     surface: &SurfaceGeometry,
     point: [f64; 3],
@@ -176,7 +168,6 @@ fn revolution_boundary_pcurve(
     })
 }
 
-/// Whether `point` is on either sheet of `torus`.
 fn is_on_torus(torus: &TorusSurface, point: Point3) -> bool {
     let from_center = point.vector_from(torus.center().get());
     let axis = *torus.frame().axis().as_raw();
@@ -210,7 +201,6 @@ pub(in super::super) fn revolved_brep_surface(
     revolved_section_surface(transform, geometry, axis)
 }
 
-/// An endpoint boundary of a revolved profile segment.
 #[derive(Clone, Copy)]
 pub(in super::super) enum RevolutionBoundary {
     Start,
@@ -218,7 +208,6 @@ pub(in super::super) enum RevolutionBoundary {
 }
 
 impl RevolutionBoundary {
-    /// The boundary key used in native identities.
     pub(super) const fn key(self) -> &'static str {
         match self {
             Self::Start => "start",
@@ -226,7 +215,6 @@ impl RevolutionBoundary {
         }
     }
 
-    /// The other endpoint boundary.
     pub(super) const fn opposite(self) -> Self {
         match self {
             Self::Start => Self::End,

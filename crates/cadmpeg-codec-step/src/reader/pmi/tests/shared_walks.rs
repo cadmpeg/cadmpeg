@@ -13,8 +13,6 @@ const TAIL: &str = "ENDSEC;END-ISO-10303-21;";
 const LEVELS: u64 = 40;
 const TOP: u64 = LEVELS + 1;
 
-/// `#1` is `bottom`; `#2` to `#{TOP}` each name the one before twice, so a
-/// walk that revisits shared records takes `2^LEVELS` steps.
 fn doubling_exchange(bottom: &str, root: &str) -> Exchange {
     let mut source = format!("{HEADER}#1={bottom};");
     for id in 2..=TOP {
@@ -34,14 +32,21 @@ fn measure_id_walk_visits_shared_records_once() {
     );
     crate::test_support::with_service_context(b"", |_, ctx| {
         let mut measure_ids = BTreeSet::new();
-        super::super::collect_measure_ids(
-            &Value::Reference(100),
-            &exchange,
-            &mut BTreeSet::new(),
-            &mut measure_ids,
+        let mut visited = BTreeSet::new();
+        let mut modifiers = BTreeSet::new();
+        let mut typed = std::collections::HashSet::new();
+        let mut losses = Vec::new();
+        let mut walk = super::super::CharacteristicWalk {
+            exchange: &exchange,
+            visited: &mut visited,
+            measure_ids: &mut measure_ids,
+            modifiers: &mut modifiers,
+            typed: &mut typed,
+            losses: &mut losses,
             ctx,
-        )
-        .expect("the walk fits");
+        };
+        super::super::collect_measure_ids(&Value::Reference(100), &mut walk)
+            .expect("the walk fits");
         assert_eq!(measure_ids, BTreeSet::from([1]));
     });
 }

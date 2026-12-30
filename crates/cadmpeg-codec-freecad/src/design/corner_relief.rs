@@ -12,27 +12,23 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
 use super::bend::Bend;
-use super::bend_wall::{self, holds, StoredShapes, EPS_PERPENDICULAR, EPS_VERTEX_MM};
+use super::bend_wall::{self, holds, StoredShapes};
 use super::operand::{Links, ReadSelection};
-use super::{property, ObjectRecord, PropertyRecord};
+use super::{ObjectRecord, PropertyRecord};
+use crate::native::property;
+use crate::native::{COINCIDENT_MM as EPS_VERTEX_MM, PERPENDICULAR_TOLERANCE as EPS_PERPENDICULAR};
 
-/// A corner relief, or why it stays native.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadCornerRelief {
-    /// The scalar properties of the object, by name.
     pub(super) parameters: BTreeMap<NonBlankString, String>,
     pub(super) cut: Result<ReadCut, &'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadCut {
-    /// The two edges of the `baseObject` property.
     pub(super) edges: [ReadSelection; 2],
     pub(super) form: ReliefForm,
-    /// The `Size` property: the distance from the centre to the farthest point
-    /// of the outline.
     pub(super) size: PositiveLength,
-    /// The diameter of a round relief, and the side of a square one.
     pub(super) measure: PositiveLength,
     pub(super) k_factor: FiniteReal,
 }
@@ -44,8 +40,6 @@ pub(super) enum ReliefForm {
 }
 
 impl ReliefForm {
-    /// The diameter or the side of an outline whose farthest point is `size`
-    /// from its centre.
     fn measure(self, size: PositiveLength) -> Option<PositiveLength> {
         PositiveLength::new(match self {
             Self::Round => 2.0 * size.get(),
@@ -54,7 +48,6 @@ impl ReliefForm {
     }
 }
 
-/// Whether `object` is a corner relief of the `SheetMetal` add-on.
 pub(super) fn is_corner_relief(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     bend_wall::is_command(
         object,
@@ -80,7 +73,7 @@ fn read_cut(
     owned: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Result<ReadCut, &'static str>, CodecError> {
-    let form = match super::enumeration_label(ctx, owned, "ReliefSketch")?.as_deref() {
+    let form = match super::enumeration_label(owned, "ReliefSketch") {
         Some("Circle") => ReliefForm::Round,
         Some("Square") => ReliefForm::Square,
         Some("Circle-Scaled" | "Square-Scaled" | "Weld-Scaled") => {
@@ -119,7 +112,6 @@ fn read_cut(
     }))
 }
 
-/// Each of the two edges that `selection` names, as its own selection.
 fn pair(selection: &ReadSelection) -> Option<[ReadSelection; 2]> {
     let (_, numbers) = bend_wall::element_numbers(selection, "Edge")?;
     let [Some(link)] = selection.links.as_slice() else {
@@ -143,13 +135,9 @@ const NO_SHAPE: &str = "its shape or that of its sheet is not decoded";
 const NO_CORNER: &str = "its edges are not where two perpendicular bends of its sheet meet";
 const NO_MATCH: &str = "its stored shape does not agree with its properties";
 
-/// The corner where two bends of one sheet meet.
 struct Corner<'a> {
-    /// The common end of the two lines.
     at: Point3,
-    /// The direction of each line away from the corner.
     along: [Vector3; 2],
-    /// The length of each line.
     length: [f64; 2],
     bends: [Bend<'a>; 2],
 }
@@ -182,11 +170,6 @@ impl<'a> Corner<'a> {
             })
     }
 
-    /// The vertices that a relief of `form` and `size` leaves where its outline
-    /// crosses the ends of the two bends, and those of its own on the face
-    /// between the bends. The outline is centred where the centre lines of the
-    /// two bends cross in the flat state. `None` where it does not reach that
-    /// face, or passes the end of a bend.
     fn vertices(&self, form: ReliefForm, size: f64) -> Option<Vec<Point3>> {
         let half = [0, 1].map(|index| 0.5 * self.bends[index].developed);
         let through = self.bends[0].through;
@@ -200,7 +183,6 @@ impl<'a> Corner<'a> {
                 }
             };
             let distance = reach - half[1 - index];
-            // A round outline that does not reach the line has no reach.
             if !(distance > EPS_VERTEX_MM && distance < self.length[index] - EPS_VERTEX_MM) {
                 return None;
             }
@@ -226,7 +208,6 @@ impl<'a> Corner<'a> {
 }
 
 impl StoredShapes<'_> {
-    /// Compares `cut` with the shape of `object`.
     pub(super) fn settle_relief(&self, object: &str, cut: &ReadCut) -> Result<(), &'static str> {
         let mut bends = Vec::new();
         for edge in &cut.edges {

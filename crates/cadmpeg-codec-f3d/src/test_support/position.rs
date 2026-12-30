@@ -1,7 +1,7 @@
 use crate::design::decode::scopes::position::TYPE_GUID;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 pub(crate) const OCCURRENCE_KEY: &str = "11111111-2222-4333-8444-555555555555";
 
@@ -39,11 +39,12 @@ pub(crate) fn fixture(
     bytes.resize(tail + 72, 0);
     bytes[tail + 30..tail + 34].copy_from_slice(&u32::MAX.to_le_bytes());
     super::indexed_header(&mut bytes, *b"258", 500);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
         DesignFeatureKind::native("Position"),
         500,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.class_tag = "257".to_owned().try_into().unwrap();
@@ -64,14 +65,6 @@ pub(crate) fn fixture(
     )
 }
 
-pub(crate) fn append_locator(
-    bytes: &mut Vec<u8>,
-    types: &mut crate::design::decode::meta::StreamTypes<'static>,
-    backlink: u32,
-) {
-    append_locator_path(bytes, types, backlink, &[OCCURRENCE_KEY], &[]);
-}
-
 pub(crate) fn append_locator_path(
     bytes: &mut Vec<u8>,
     types: &mut crate::design::decode::meta::StreamTypes<'static>,
@@ -79,21 +72,58 @@ pub(crate) fn append_locator_path(
     keys: &[&str],
     lists: &[&[&str]],
 ) {
+    append_locator_paths(bytes, types, (700, backlink), &[keys], lists);
+}
+
+fn append_locator_paths(
+    bytes: &mut Vec<u8>,
+    types: &mut crate::design::decode::meta::StreamTypes<'static>,
+    (first, backlink): (u32, u32),
+    paths: &[&[&str]],
+    lists: &[&[&str]],
+) {
+    let count = u32::try_from(paths.len()).unwrap();
+    let wrapper = first + 1 + count;
     let mut locator = Vec::new();
-    super::indexed_header(&mut locator, *b"259", 700);
+    super::indexed_header(&mut locator, *b"259", first);
     locator.extend_from_slice(&[0; 28]);
     locator.extend_from_slice(&3_u32.to_le_bytes());
     locator.extend_from_slice(&[0; 13]);
     super::push_marked_reference(&mut locator, 900);
     locator.extend_from_slice(&[1, 0]);
     super::push_marked_reference(&mut locator, backlink);
-    super::push_marked_reference(&mut locator, 702);
+    super::push_marked_reference(&mut locator, wrapper);
     locator.extend_from_slice(&2_u32.to_le_bytes());
     locator.extend_from_slice(&[0; 2]);
     assert_eq!(locator.len(), 97);
     bytes.extend_from_slice(&locator);
-    super::lp_ascii(bytes, "260");
-    bytes.extend_from_slice(&701_u64.to_le_bytes());
+    for (record, keys) in (first + 1..).zip(paths) {
+        push_path_record(bytes, record, keys, lists);
+        types.insert(
+            u64::from(record),
+            (
+                cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
+                1,
+            ),
+        );
+    }
+    super::indexed_header(bytes, *b"261", wrapper);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.push(1);
+    bytes.extend_from_slice(&count.to_le_bytes());
+    for record in first + 1..wrapper {
+        super::push_marked_reference(bytes, record);
+    }
+    super::indexed_header(bytes, *b"262", wrapper + 1);
+    types.insert(
+        u64::from(first),
+        ("2E3AC990-483D-4A55-8662-C064B976A957", 5),
+    );
+}
+
+fn push_path_record(bytes: &mut Vec<u8>, record: u32, keys: &[&str], lists: &[&[&str]]) {
+    cadmpeg_test_support::bytes::push_lp(bytes, "260");
+    bytes.extend_from_slice(&u64::from(record).to_le_bytes());
     bytes.extend_from_slice(&[0; 6]);
     bytes.extend_from_slice(&u32::try_from(keys.len()).unwrap().to_le_bytes());
     for key in keys {
@@ -115,25 +145,72 @@ pub(crate) fn append_locator_path(
             super::lp_utf16(bytes, key);
         }
     }
-    super::indexed_header(bytes, *b"261", 702);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    super::push_marked_reference(bytes, 701);
-    super::indexed_header(bytes, *b"262", 703);
-    types.insert(700, ("2E3AC990-483D-4A55-8662-C064B976A957", 5));
-    types.insert(
-        701,
-        (
-            crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
-            1,
-        ),
-    );
 }
 
-/// A Position record without ordered references. A joint is its references,
-/// its selector, and one freedom per entry; a freedom is its optional
-/// reference, its reference word, its code, and its value.
+pub(crate) fn append_identity_locator_path(
+    bytes: &mut Vec<u8>,
+    types: &mut crate::design::decode::meta::StreamTypes<'static>,
+    version: u32,
+    keys: &[&str],
+) {
+    append_identity_locator_paths(bytes, types, version, &[keys]);
+}
+
+pub(crate) fn append_identity_locator_paths(
+    bytes: &mut Vec<u8>,
+    types: &mut crate::design::decode::meta::StreamTypes<'static>,
+    version: u32,
+    paths: &[&[&str]],
+) {
+    append_identity_locator_paths_at(bytes, types, version, 700, paths);
+}
+
+pub(crate) fn append_identity_locator_paths_at(
+    bytes: &mut Vec<u8>,
+    types: &mut crate::design::decode::meta::StreamTypes<'static>,
+    version: u32,
+    first: u32,
+    paths: &[&[&str]],
+) {
+    use crate::layout::assembly_operand_path_wrapper as wrapper;
+    use crate::layout::assembly_wide_operand_path_identity_locator as wide;
+    let start = bytes.len();
+    append_locator_paths(bytes, types, (first, 500), paths, &[]);
+    let wrapper_record = first + 1 + u32::try_from(paths.len()).unwrap();
+    bytes[start + wide::DISCRIMINATOR..start + wide::DISCRIMINATOR + 4]
+        .copy_from_slice(&1_u32.to_le_bytes());
+    let path = start + wide::LEN;
+    let mut wrapper_at = path;
+    for record in first + 1..wrapper_record {
+        wrapper_at = crate::metastream::next_indexed_record_offset(bytes, wrapper_at + 1).unwrap();
+        types.insert(
+            u64::from(record),
+            ("96CBEA21-17E0-4BCB-BA77-04EA87B47934", 4),
+        );
+    }
+    bytes[wrapper_at + wrapper::CONSTANT_ONE_BYTE] = 0;
+    types.insert(
+        u64::from(wrapper_record),
+        ("FF415D89-A1DB-44AC-B824-E9A772B86ED4", 1),
+    );
+    if version < 6 {
+        let mut ordinary = Vec::new();
+        super::indexed_header(&mut ordinary, *b"259", first);
+        ordinary.extend_from_slice(&[0; 10]);
+        super::push_marked_reference(&mut ordinary, 900);
+        ordinary.extend_from_slice(&[1, 0]);
+        super::push_marked_reference(&mut ordinary, 500);
+        super::push_marked_reference(&mut ordinary, wrapper_record);
+        ordinary.extend_from_slice(&1_u32.to_le_bytes());
+        ordinary.extend_from_slice(&[0; 2]);
+        bytes.splice(start..path, ordinary);
+        types.insert(
+            u64::from(first),
+            ("2E3AC990-483D-4A55-8662-C064B976A957", 3),
+        );
+    }
+}
+
 pub(crate) struct Record<'a> {
     pub(crate) version: u32,
     pub(crate) flag: bool,
@@ -142,17 +219,15 @@ pub(crate) struct Record<'a> {
     pub(crate) rows: &'a [(u8, u32, Option<Matrix>)],
 }
 
-/// Row-major coefficients.
 type Matrix = [[f64; 4]; 4];
 
 pub(crate) type Freedom = (Option<u32>, u32, u32, f64);
 
-/// The bytes of the reference to `target` in one of its two spellings.
 pub(crate) fn reference(target: u32, typed: bool) -> Vec<u8> {
     let mut bytes = vec![1];
     bytes.extend_from_slice(&u64::from(target).to_le_bytes());
     if typed {
-        super::lp_ascii(&mut bytes, "2E3AC990-483D-4A55-8662-C064B976A957");
+        cadmpeg_test_support::bytes::push_lp(&mut bytes, "2E3AC990-483D-4A55-8662-C064B976A957");
     }
     bytes.extend_from_slice(&[0; 2]);
     bytes
@@ -187,7 +262,6 @@ impl Record<'_> {
         }
     }
 
-    /// The scope frame of record 500, and the offset of its joint count.
     pub(crate) fn bytes(&self) -> (Vec<u8>, usize) {
         let mut bytes = Vec::new();
         super::indexed_header(&mut bytes, *b"257", 500);
@@ -248,8 +322,6 @@ impl Record<'_> {
     }
 }
 
-/// The record 500, a version-6 Position without rows and ordered references,
-/// whose two headers have the class tag `class`.
 pub(crate) fn without_references(class: [u8; 3]) -> Vec<u8> {
     let (mut bytes, _) = Record {
         version: 6,

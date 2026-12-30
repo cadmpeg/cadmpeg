@@ -4,8 +4,6 @@
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{sole_operation, wire};
 
-/// The Split Face of `bytes` projects its curve along the normal of its Sketch,
-/// and no loss calls the cut assumed.
 fn assert_projected_along_sketch_normal(bytes: &'static [u8]) {
     let result = super::corpus_decode(bytes);
     let losses = &result.report().losses;
@@ -38,8 +36,6 @@ fn a_circle_in_an_inclined_sketch_cuts_along_its_own_sketch_normal() {
     ));
 }
 
-/// The included line rises through its Sketch plane, so its cut along the
-/// normal of that plane is an assumption.
 #[test]
 fn a_line_of_a_spatial_sketch_is_assumed_to_cut_along_the_stored_sketch_normal() {
     let result = super::corpus_decode(include_bytes!(

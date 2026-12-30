@@ -178,13 +178,13 @@ Spec §5.1 · layout: byte offsets · size: 24 B
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 4 | 4 | `node_id` | `u32` | big | spec | \| SHELL (13) \| `node_id +4`, `attributes +8` |
 | 8 | 2 | `attributes` | `xmt_ref` | big | spec | `attributes +8`, `body_ref +10` |
-| 10 | 2 | `body_ref` | `xmt_ref` | big | spec | `body_ref +10`, `next_shell +12` (=1) |
-| 12 | 2 | `next_shell` | `xmt_ref` | big | spec | `next_shell +12` (=1), `first_face +14` |
+| 10 | 2 | `body_ref` | `xmt_ref` | big | spec | `body_ref +10`, `next_shell +12` |
+| 12 | 2 | `next_shell` | `xmt_ref` | big | spec | `next_shell +12`, `first_face +14` |
 | 14 | 2 | `first_face` | `xmt_ref` | big | spec | `first_face +14`, sentinels `+16/+18` (=1) |
 | 16 | 2 | `sentinel_16` | `xmt_ref` | big | spec | sentinels `+16/+18` (=1), `region_ref +20` |
 | 18 | 2 | `sentinel_18` | `xmt_ref` | big | spec | sentinels `+16/+18` (=1), `region_ref +20` |
 | 20 | 2 | `region_ref` | `xmt_ref` | big | spec | `region_ref +20`, `face_anchor +22` |
-| 22 | 2 | `face_anchor` | `xmt_ref` | big | spec | `face_anchor +22` (`1` or `first_face`) |
+| 22 | 2 | `face_anchor` | `xmt_ref` | big | spec | `face_anchor +22` (`1` or a FACE) |
 
 Unstated regions:
 
@@ -340,7 +340,7 @@ The compact partition record ends after `scale`, closing the §4.1 length of 53.
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 19 | 2 | `section` | `xmt_ref` | big | spec | `section` ref `+19` |
-| 21 | 24 | `sweep` | `f64[3]` | big | spec | `sweep:v` at `+21` in meters |
+| 21 | 24 | `sweep` | `f64[3]` | big | spec | `sweep:v` at `+21` |
 | 45 | 8 | `scale` | `f64` | big | spec | `scale:f64 +45` |
 
 Unstated regions:
@@ -455,7 +455,7 @@ Offsets are relative to `pre`, the end of the `count` and `xmt` fields. The Hvec
 
 Cross-checked against code:
 
-- `crates/cadmpeg-parasolid/src/xt/carrier/intersection/chart_samples.rs` — The parser's sentinel matches the stated absent-parameter pair.
+- `crates/cadmpeg-parasolid/src/records/fields.rs` — The parser's sentinel matches the stated absent-parameter pair.
 
 ## `nurbs_surface_descriptor_prefix`
 
@@ -524,7 +524,6 @@ Offsets are relative to the byte after the two-byte type tag, with short XMT ref
 
 Parsed by:
 - `crates/cadmpeg-parasolid/src/xt/emitted/spline.rs`
-- `crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -546,7 +545,6 @@ Offsets are relative to the byte after the type tag and the optional envelope es
 
 Parsed by:
 - `crates/cadmpeg-parasolid/src/xt/emitted/spline.rs`
-- `crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -560,7 +558,7 @@ Spec §6.3 · layout: byte offsets · size: 6 B
 The counted description starts immediately after this fixed prefix. Its byte length excludes the prefix and the following counted schema.
 
 Parsed by:
-- `crates/cadmpeg-parasolid/src/xt/stream.rs`
+- `crates/cadmpeg-parasolid/src/stream.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -574,7 +572,7 @@ Spec §4.2 · layout: byte offsets · size: 21 B
 Relative to the endpoint of the five variable-width XMT indices, excluding the type tag and first-use schema information.
 
 Parsed by:
-- `crates/cadmpeg-parasolid/src/deltas/pmark_state.rs`
+- `crates/cadmpeg-parasolid/src/records/deltas/pmark_state.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

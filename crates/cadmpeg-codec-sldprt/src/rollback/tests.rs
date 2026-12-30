@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_parasolid::deltas::replay::MainLineError;
 use cadmpeg_parasolid::records::DeltasRecords;
 use cadmpeg_parasolid::test_support::test_pmarks;
 
@@ -13,15 +14,11 @@ use super::{
 use crate::carchive::reader::MarkOwner;
 use crate::layout::pmark_record_head as head;
 
-/// The map index of `moPMarkRecord_c` in the synthetic class maps.
 const MARK_INDEX: u32 = 0x2b;
-/// The node index of the initial mark in the synthetic deltas transmit.
 const INITIAL_XMT: u32 = 40_000;
-/// The current and initial mark ids `test_pmarks` writes.
 const CURRENT_ID: u32 = 0x1234_5678;
 const INITIAL_ID: u32 = 0x1234_5677;
 
-/// A record head: mark, form and form word at their table offsets.
 fn record_head(mark: u32, form: u32, form_word: u32) -> Vec<u8> {
     let mut bytes = vec![0; head::LEN];
     for (at, value) in [
@@ -34,7 +31,6 @@ fn record_head(mark: u32, form: u32, form_word: u32) -> Vec<u8> {
     bytes
 }
 
-/// A `ResolvedFeatures` stream: the map count, a u16, then `objects`.
 fn resolved(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut bytes = 9_u32.to_le_bytes().to_vec();
     bytes.extend_from_slice(&[0, 0]);
@@ -93,8 +89,6 @@ fn a_class_index_past_the_short_range_takes_the_long_token() {
     assert!(mark_records(&stream, MARK_INDEX).is_empty());
 }
 
-/// A deltas transmit at the current mark whose preceding mark is the initial
-/// mark.
 fn two_mark_transmit() -> Vec<u8> {
     let mut bytes = test_pmarks::prefix(INITIAL_XMT);
     bytes.extend(test_pmarks::TERMINATOR);
@@ -117,6 +111,7 @@ fn the_deltas_prefix_gives_the_current_mark_and_the_main_line() {
         Some(MarkChain {
             current: CURRENT_ID,
             main: vec![CURRENT_ID, INITIAL_ID],
+            broken: None,
         })
     );
     let lone = test_pmarks::complete(test_pmarks::prefix(1));
@@ -125,15 +120,33 @@ fn the_deltas_prefix_gives_the_current_mark_and_the_main_line() {
         Some(MarkChain {
             current: CURRENT_ID,
             main: vec![CURRENT_ID],
+            broken: None,
         })
     );
     assert_eq!(mark_chain(&DeltasRecords::read(b"XX").unwrap()), None);
+}
+
+#[test]
+fn a_position_against_a_main_line_that_lacks_a_mark_is_unread() {
+    let cut = test_pmarks::prefix(INITIAL_XMT);
+    let chain = mark_chain(&DeltasRecords::read(&cut).unwrap()).unwrap();
+    assert_eq!(chain.main, [CURRENT_ID]);
+    let error = MainLineError::MissingMark { xmt: INITIAL_XMT };
+    assert_eq!(chain.broken, Some(error));
+    assert_eq!(
+        join(&chain, &records(&[CURRENT_ID, INITIAL_ID]), &[]),
+        Reading::Unread(Unread::MainLineBroken {
+            current: CURRENT_ID,
+            error,
+        })
+    );
 }
 
 fn chain(main: &[u32]) -> MarkChain {
     MarkChain {
         current: main[0],
         main: main.to_vec(),
+        broken: None,
     }
 }
 

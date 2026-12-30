@@ -4,25 +4,27 @@
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::FixedScalarFrame;
-use crate::bytes::lp_ascii_filtered_view;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::extrude::DesignExtrudeExtent;
-use crate::records::feature::extrude::DesignExtrudePrologue;
-use crate::records::feature::fixed_parameters::DesignFixedChamferDistance;
-use crate::records::feature::fixed_parameters::DesignFixedChamferParameters;
-use crate::records::feature::fixed_parameters::DesignFixedExtrudeDistance;
-use crate::records::feature::fixed_parameters::DesignFixedExtrudeParameters;
-use crate::records::feature::fixed_parameters::DesignFixedExtrudeScalar;
-use crate::records::feature::fixed_parameters::DesignFixedFilletGroup;
-use crate::records::feature::fixed_parameters::DesignFixedFilletParameters;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::DesignParameter;
-use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::chamfer_set::DesignChamferSetSpec;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeExtent;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologue;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedChamferDistance;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedChamferParameters;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedExtrudeDistance;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedExtrudeParameters;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedExtrudeScalar;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedFilletGroup;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedFilletParameters;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::parameters::DesignParameter;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
 
 /// Fixed scalar lanes of a distance Extrude. A one-sided or symmetric Extrude
@@ -35,7 +37,7 @@ pub(super) fn exact_fixed_extrude_parameters(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
-    parameter_owners: &[crate::records::parameters::DesignParameterOwner],
+    parameter_owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
 ) -> Option<DesignFixedExtrudeParameters> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Extrude) {
         return None;
@@ -59,7 +61,7 @@ fn exact_ordered_fixed_extrude_lanes(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
-    parameter_owners: &[crate::records::parameters::DesignParameterOwner],
+    parameter_owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
 ) -> Option<DesignFixedExtrudeParameters> {
     let lane_count = match scope
         .extrude_prologue()
@@ -117,22 +119,7 @@ fn exact_ordered_fixed_extrude_lanes(
             return None;
         }
         seen_fixed_ordinals[ordinal] = true;
-        let source_kind = parameter_owners
-            .iter()
-            .find(|owner| {
-                native_stream(owner.id()) == native_stream(&scope.id)
-                    && owner.scope_record_index() == scope.record_index
-                    && owner.record_index() == record_index
-            })
-            .and_then(|owner| {
-                parameters
-                    .iter()
-                    .find(|parameter| {
-                        native_stream(&parameter.id) == native_stream(&scope.id)
-                            && parameter.record_index == owner.parameter_record_index()
-                    })
-                    .map(crate::records::parameters::DesignParameter::source_kind)
-            });
+        let source_kind = linked_source_kind(scope, record_index, parameters, parameter_owners);
         let scalar = DesignFixedExtrudeScalar {
             value: lane.value,
             record_index,
@@ -146,7 +133,7 @@ fn exact_ordered_fixed_extrude_lanes(
             })
         };
         let lane_kind = match source_kind {
-            Some(kind) => kind.as_str(),
+            Some(kind) => kind,
             None if swapped_two_lane => match lane.ordinal {
                 0 => "TaperAngle",
                 _ => "AlongDistance",
@@ -190,42 +177,32 @@ fn exact_ordered_fixed_extrude_lanes(
     })
 }
 
-/// Lane owners that a one-sided reference-aware Extrude prologue names.
 struct ReferenceAwareLaneOwners {
-    /// Nullable slot zero: the start offset.
     profile_offset: Option<u32>,
-    /// Nullable slot two: the first-side distance.
     along_distance: Option<u32>,
-    /// Nullable slot five: the first-side taper.
     taper_angle: Option<u32>,
-    /// First reference of a first-side extent `2` target payload: the
-    /// termination offset.
     side_one_offset: Option<u32>,
     side_two_offset: Option<u32>,
     against_distance: Option<u32>,
     side_two_taper_angle: Option<u32>,
 }
 
-/// Read the seven nullable reference slots after the profile normal of a
-/// one-sided distance or to-face reference-aware Extrude.
-///
-/// The slot run must end at the stored first-side extent value, which
-/// excludes the shape-target form.
 fn reference_aware_lane_owners(
     bytes: &[u8],
     prologue: DesignExtrudePrologue,
 ) -> Option<ReferenceAwareLaneOwners> {
     let DesignExtrudePrologue::ReferenceAware {
-        operation_offset,
+        common,
         extent,
-        side_extent_discriminators,
-        side_extent_discriminator_offsets,
         first_side_target_ordinal: None,
         ..
     } = prologue
     else {
         return None;
     };
+    let operation_offset = common.operation_offset;
+    let side_extent_discriminators = common.side_extent_discriminators;
+    let side_extent_discriminator_offsets = common.side_extent_discriminator_offsets;
     if !matches!(
         extent,
         DesignExtrudeExtent::OneSidedDistance
@@ -302,9 +279,23 @@ fn reference_aware_lane_owners(
     })
 }
 
-/// Assign every fixed scalar lane owned by the scope to the prologue slot
-/// that names it. A lane that no slot names, or whose linked parameter has
-/// another source kind, leaves the lanes unassigned.
+fn linked_source_kind<'a>(
+    scope: &DesignParameterScope,
+    record_index: u32,
+    parameters: &'a [DesignParameter],
+    parameter_owners: &[DesignParameterOwner],
+) -> Option<&'a str> {
+    let owner = scope.owners_at(record_index, parameter_owners).next()?;
+    let stream = native_stream(&scope.id);
+    parameters
+        .iter()
+        .find(|parameter| {
+            parameter.record_index == owner.parameter_record_index()
+                && native_stream(&parameter.id) == stream
+        })
+        .map(DesignParameter::source_kind_str)
+}
+
 fn exact_named_fixed_extrude_lanes(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -312,24 +303,8 @@ fn exact_named_fixed_extrude_lanes(
     owners: &ReferenceAwareLaneOwners,
     (parameters, parameter_owners): (&[DesignParameter], &[DesignParameterOwner]),
 ) -> Option<DesignFixedExtrudeParameters> {
-    let linked_source_kind = |record_index: u32| {
-        parameter_owners
-            .iter()
-            .find(|owner| {
-                native_stream(owner.id()) == native_stream(&scope.id)
-                    && owner.scope_record_index() == scope.record_index
-                    && owner.record_index() == record_index
-            })
-            .and_then(|owner| {
-                parameters
-                    .iter()
-                    .find(|parameter| {
-                        native_stream(&parameter.id) == native_stream(&scope.id)
-                            && parameter.record_index == owner.parameter_record_index()
-                    })
-                    .map(DesignParameter::source_kind)
-            })
-    };
+    let linked_source_kind =
+        |record_index: u32| linked_source_kind(scope, record_index, parameters, parameter_owners);
     let mut parameters = DesignFixedExtrudeParameters {
         along_distance: None,
         taper_angle: None,
@@ -369,7 +344,7 @@ fn exact_named_fixed_extrude_lanes(
         } else {
             return None;
         };
-        if linked_source_kind(*record_index).is_some_and(|kind| kind.as_str() != expected_kind) {
+        if linked_source_kind(*record_index).is_some_and(|kind| kind != expected_kind) {
             return None;
         }
         if owners.against_distance == Some(*record_index) {
@@ -470,7 +445,7 @@ pub(super) fn exact_fixed_fillet_parameters(
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<DesignFixedFilletParameters> {
-    use crate::records::feature::fixed_parameters::{
+    use cadmpeg_f3d_native::records::feature::fixed_parameters::{
         DesignFixedFilletIntermediate, DesignFixedFilletLaw, DesignFixedFilletScalar,
     };
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet) {
@@ -508,11 +483,7 @@ pub(super) fn exact_fixed_fillet_parameters(
     } else if lanes.len() % 2 == 0 {
         let scope_stream = native_stream(&scope.id);
         let lane_kind = |lane: u32| -> Option<Option<&str>> {
-            let mut matching_owners = parameter_owners.iter().filter(|owner| {
-                (scope_stream.is_none() || native_stream(owner.id()) == scope_stream)
-                    && owner.scope_record_index() == scope.record_index
-                    && owner.record_index() == lane
-            });
+            let mut matching_owners = scope.owners_at(lane, parameter_owners);
             let owner = matching_owners.next();
             if matching_owners.next().is_some() {
                 return None;
@@ -566,21 +537,19 @@ pub(super) fn exact_fixed_fillet_parameters(
     Some(DesignFixedFilletParameters { groups })
 }
 
+/// The fixed lanes of a Chamfer. `specs` are the specifications that the scope
+/// states; the one that names both lanes gives them their roles.
 pub(super) fn exact_fixed_chamfer_parameters(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameter_owners: &[DesignParameterOwner],
+    specs: impl Iterator<Item = DesignChamferSetSpec>,
 ) -> Option<DesignFixedChamferParameters> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Chamfer) {
         return None;
     }
-    let stream = native_stream(&scope.id);
-    if parameter_owners.iter().any(|owner| {
-        stream.is_some()
-            && native_stream(owner.id()) == stream
-            && owner.scope_record_index() == scope.record_index
-    }) {
+    if scope.owners_among(parameter_owners).next().is_some() {
         return None;
     }
     let mut lanes = [None; 2];
@@ -605,70 +574,69 @@ pub(super) fn exact_fixed_chamfer_parameters(
         })
     });
     let first = distances.next()??;
-    Some(match distances.next() {
-        Some(Some(second)) => DesignFixedChamferParameters::TwoDistances { first, second },
-        None => DesignFixedChamferParameters::EqualDistance { distance: first },
-        Some(None) => return None,
-    })
-}
-
-/// The one positive angle owner of a `Revolve` scope at `local_ordinal`: zero
-/// for travel in the revolution direction, one for the opposite side.
-pub(super) fn unique_revolve_angle_owner<'a>(
-    scope: &DesignParameterScope,
-    parameter_owners: &'a [DesignParameterOwner],
-    record_index: Option<u32>,
-    local_ordinal: u32,
-) -> Option<&'a DesignParameterOwner> {
-    revolve_angle_owner(
-        scope,
-        parameter_owners,
-        record_index,
-        local_ordinal,
-        |angle| angle > 0.0,
-    )
-}
-
-/// The angle owner at local ordinal zero that a referenced-angle `Revolve`
-/// scope names; its angle can be negative.
-pub(super) fn referenced_revolve_angle_owner<'a>(
-    scope: &DesignParameterScope,
-    parameter_owners: &'a [DesignParameterOwner],
-    record_index: u32,
-) -> Option<&'a DesignParameterOwner> {
-    revolve_angle_owner(scope, parameter_owners, Some(record_index), 0, |_| true)
-}
-
-/// The zero-valued owner at local ordinal zero that a to-object `Revolve`
-/// scope names.
-pub(super) fn to_object_revolve_owner<'a>(
-    scope: &DesignParameterScope,
-    parameter_owners: &'a [DesignParameterOwner],
-    record_index: u32,
-) -> Option<&'a DesignParameterOwner> {
-    revolve_angle_owner(scope, parameter_owners, Some(record_index), 0, |value| {
-        value == 0.0
-    })
-}
-
-fn revolve_angle_owner<'a>(
-    scope: &DesignParameterScope,
-    parameter_owners: &'a [DesignParameterOwner],
-    record_index: Option<u32>,
-    local_ordinal: u32,
-    admits: impl Fn(f64) -> bool,
-) -> Option<&'a DesignParameterOwner> {
-    let mut candidates = parameter_owners.iter().filter(|owner| {
-        native_stream(owner.id()) == native_stream(&scope.id)
-            && owner.scope_record_index() == scope.record_index
-            && scope
-                .reference_members()
-                .values()
-                .any(|value| value == &owner.record_index())
-            && record_index.is_none_or(|index| owner.record_index() == index)
-            && owner.local_ordinal() == local_ordinal
-            && admits(owner.evaluated_value().get())
+    let Some(second) = distances.next() else {
+        return Some(DesignFixedChamferParameters::EqualDistance { distance: first });
+    };
+    let second = second?;
+    let mut named = specs.filter_map(|spec| {
+        let lane = |record: u32| {
+            [&first, &second]
+                .into_iter()
+                .find(|lane| lane.record_index == record)
+                .cloned()
+        };
+        match spec {
+            DesignChamferSetSpec::EqualDistance { .. } => None,
+            DesignChamferSetSpec::TwoDistances {
+                first_owner_record_index,
+                second_owner_record_index,
+            } => Some(DesignFixedChamferParameters::TwoDistances {
+                first: lane(first_owner_record_index)?,
+                second: lane(second_owner_record_index)?,
+            }),
+            DesignChamferSetSpec::DistanceAngle {
+                distance_owner_record_index,
+                angle_owner_record_index,
+            } => Some(DesignFixedChamferParameters::DistanceAngle {
+                distance: lane(distance_owner_record_index)?,
+                angle: lane(angle_owner_record_index)?,
+            }),
+        }
     });
-    let angle = candidates.next()?;
-    candidates.next().is_none().then_some(angle)
+    match (named.next(), named.next()) {
+        (Some(parameters), None) => Some(parameters),
+        _ => Some(DesignFixedChamferParameters::Unnamed { first, second }),
+    }
+}
+
+/// The value that an angle owner of a `Revolve` can hold.
+#[derive(Clone, Copy)]
+pub(super) enum RevolveAngleRule {
+    Positive,
+    Any,
+    Zero,
+}
+
+impl RevolveAngleRule {
+    fn admits(self, angle: f64) -> bool {
+        match self {
+            Self::Positive => angle > 0.0,
+            Self::Any => true,
+            Self::Zero => angle == 0.0,
+        }
+    }
+}
+
+pub(super) fn revolve_angle_owner<'a>(
+    scope: &DesignParameterScope,
+    parameter_owners: &'a [DesignParameterOwner],
+    record_index: Option<u32>,
+    local_ordinal: u32,
+    rule: RevolveAngleRule,
+) -> Option<&'a DesignParameterOwner> {
+    sole(scope.referenced_owners(parameter_owners).filter(|owner| {
+        record_index.is_none_or(|index| owner.record_index() == index)
+            && owner.local_ordinal() == local_ordinal
+            && rule.admits(owner.evaluated_value().get())
+    }))
 }

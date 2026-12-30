@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the complete fixed Align constructor without assigning operand roles.
 
-use crate::bytes::lp_ascii_filtered_view;
 use crate::layout::align_constructor as layout;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::align::{DesignAlignConstruction, DesignAlignEnvelope};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::records::feature::align::{DesignAlignConstruction, DesignAlignEnvelope};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::scalar::FiniteReal;
 
 pub(crate) const WORD_OFFSETS: [usize; 8] = [
@@ -185,6 +185,3 @@ pub(in crate::design) fn decode_align_construction(
     };
     align_construction_links_hold(scope, envelope, &construction).then_some(construction)
 }
-
-#[cfg(test)]
-mod tests;

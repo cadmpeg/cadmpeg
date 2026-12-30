@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{
-    picks, Assumption, Context, FeatureOperation, NativeOptions, OnshapeLossCode, Reading, Source,
-    Value,
-};
+use super::{picks, Context, FeatureOperation, OnshapeLossCode, Reading, Source, Value};
 use cadmpeg_ir::design::ops::body::{
     DeleteFaces, Heal, Kept, Split, SplitMethod, SplitMode, SplitTool, ToolExtension,
 };
@@ -35,60 +32,69 @@ fn controls(source: &Source<'_>, allowed: &[&str]) -> Reading<()> {
     Ok(())
 }
 
-/// The indices of the earlier `NEW` surface extrudes whose bodies `query` selects, when it
-/// selects nothing else.
-pub(super) fn extruded_sheets(
-    query: &Value,
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> Option<Vec<usize>> {
-    let leaves = crate::reader::query::resolved_leaves(query).ok()?;
-    if leaves.is_empty() {
-        return None;
+struct ToolQuery<'a> {
+    query: &'a Value,
+    leaves: Vec<Value>,
+}
+
+impl ToolQuery<'_> {
+    fn non_solid_kind(&self) -> bool {
+        matches!(
+            self.query["entityType"].as_str(),
+            Some("FACE" | "EDGE" | "PLANE" | "SKETCH")
+        )
     }
-    leaves
-        .iter()
-        .map(|leaf| {
-            if leaf["entityType"] != "BODY" || leaf["queryType"] != "SWEPT_BODY" {
-                return None;
-            }
-            let [operation] = leaf["operationId"].as_array()?.as_slice() else {
-                return None;
-            };
-            let native = operation.as_str()?.strip_suffix(".opExtrude")?;
-            let id = crate::reader::id("feature", native);
-            context.sources.features.iter().position(|candidate| {
-                candidate.id == id
-                    && candidate.ordinal < source.ordinal
-                    && candidate.kind() == Some("extrude")
-                    && candidate.peek_tag("bodyType") == Some("SURFACE")
-                    && candidate.peek_tag("surfaceOperationType") == Some("NEW")
-            })
-        })
-        .collect()
 }
 
 const SHEET_OMITTED: &str = "the rollback states omit the sheet tool, also directly after the \
                              surface extrude that creates it; the sheet is read as present at \
                              the split";
 
-/// How the rollback states hold the sheet bodies that a split tool selects.
 enum SheetTool {
     Listed,
-    /// No state lists the sheet, so its absence at the split does not show that it was consumed.
     Omitted,
+}
+
+fn extruded_sheet_creator(
+    leaf: &Value,
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Option<usize> {
+    if leaf["entityType"] != "BODY" || leaf["queryType"] != "SWEPT_BODY" {
+        return None;
+    }
+    let [operation] = leaf["operationId"].as_array()?.as_slice() else {
+        return None;
+    };
+    let native = operation.as_str()?.strip_suffix(".opExtrude")?;
+    let id = crate::reader::id("feature", native);
+    context.sources.features.iter().position(|candidate| {
+        candidate.id == id
+            && candidate.ordinal < source.ordinal
+            && candidate.kind() == Some("extrude")
+            && candidate.peek_tag("bodyType") == Some("SURFACE")
+            && candidate.peek_tag("surfaceOperationType") == Some("NEW")
+    })
 }
 
 fn sheet_tool(
     source: &Source<'_>,
     context: &Context<'_, '_>,
     ids: &[&str],
-    queries: &[Value],
+    queries: &[ToolQuery<'_>],
     input: &[String],
 ) -> Option<SheetTool> {
+    if queries.is_empty() {
+        return None;
+    }
     let mut creators = Vec::new();
-    for query in queries {
-        creators.extend(extruded_sheets(query, source, context)?);
+    for entry in queries {
+        if entry.leaves.is_empty() {
+            return None;
+        }
+        for leaf in &entry.leaves {
+            creators.push(extruded_sheet_creator(leaf, source, context)?);
+        }
     }
     let lists = |bodies: &[String], id: &str| bodies.iter().any(|body| body == id);
     let absent: Vec<_> = ids.iter().filter(|id| !lists(input, id)).collect();
@@ -109,11 +115,7 @@ fn sheet_tool(
         .then_some(SheetTool::Omitted)
 }
 
-pub(super) fn project(
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> Reading<(FeatureOperation, Option<Assumption>)> {
-    let mut assumed = None;
+pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     match source.kind() {
         Some("deleteFace") => {
             controls(source, &["deleteFaceType", "entities", "includeFillet"])?;
@@ -127,12 +129,14 @@ pub(super) fn project(
                 _ => return Err("deleteFace: gap closure mode is unresolved".into()),
             };
             let operation = FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-                faces: picks::selected_in(source, "entities", context.state(source).as_deref())?,
                 heal: Some(heal),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..DeleteFaces::new(picks::selected_in(
+                    source,
+                    "entities",
+                    context.state(source).as_deref(),
+                )?)
             }));
-            Ok((operation, None))
+            Ok(operation)
         }
         Some("split" | "splitPart") => {
             controls(
@@ -169,10 +173,24 @@ pub(super) fn project(
             } else {
                 None
             };
-            if plane.is_none() && crate::reader::features::parameter(source.record, tool).is_ok() {
-                let parameter = crate::reader::features::parameter(source.record, tool)?;
-                for query in crate::reader::rows(parameter, "queries")? {
-                    for leaf in crate::reader::query::resolved_leaves(query)? {
+            let tool_queries = if plane.is_none() {
+                if let Ok(parameter) = crate::reader::features::parameter(source.record, tool) {
+                    crate::reader::rows(parameter, "queries")?
+                        .iter()
+                        .map(|query| {
+                            let leaves = crate::reader::query::resolved_leaves(query)?;
+                            Ok::<_, crate::reader::refusal::Refusal>(ToolQuery { query, leaves })
+                        })
+                        .collect::<Reading<Vec<_>>>()?
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+            if plane.is_none() {
+                for entry in &tool_queries {
+                    for leaf in &entry.leaves {
                         let operations = leaf.get("operationId").and_then(Value::as_array);
                         let has_plane = operations.is_some_and(|ids| {
                             ids.iter()
@@ -221,18 +239,11 @@ pub(super) fn project(
             let retained = source.flag("keepTools")?;
             if !face && !retained && plane.is_none() {
                 let ids = picks::ids(source, tool)?;
-                let queries = crate::reader::rows(
-                    crate::reader::features::parameter(source.record, tool)?,
-                    "queries",
-                )?;
                 let non_solid = !ids.is_empty()
                     && (ids.iter().all(|id| context.states_sketch(id))
-                        || queries.iter().all(|q| {
-                            matches!(q["bodyType"].as_str(), Some("SHEET" | "WIRE"))
-                                || matches!(
-                                    q["entityType"].as_str(),
-                                    Some("FACE" | "EDGE" | "PLANE" | "SKETCH")
-                                )
+                        || tool_queries.iter().all(|entry| {
+                            matches!(entry.query["bodyType"].as_str(), Some("SHEET" | "WIRE"))
+                                || entry.non_solid_kind()
                         }));
                 if !non_solid {
                     let state = crate::reader::features::load(
@@ -244,10 +255,10 @@ pub(super) fn project(
                     if ids.is_empty() {
                         return Err("tool: the split tool selection is empty".into());
                     }
-                    match sheet_tool(source, context, &ids, queries, &state.input.bodies) {
+                    match sheet_tool(source, context, &ids, &tool_queries, &state.input.bodies) {
                         Some(SheetTool::Listed) => {}
                         Some(SheetTool::Omitted) => {
-                            assumed = Some((OnshapeLossCode::SplitToolStateAssumed, SHEET_OMITTED));
+                            source.assume(OnshapeLossCode::SplitToolStateAssumed, SHEET_OMITTED);
                         }
                         None => {
                             state
@@ -272,9 +283,16 @@ pub(super) fn project(
             let kept = if crate::reader::features::parameter(source.record, "keepBothSides").is_ok()
                 && !source.flag("keepBothSides")?
             {
-                let front = crate::reader::features::parameter(source.record, "keepFront").is_ok()
-                    && source.flag("keepFront")?;
-                // The Onshape Front plane has the normal -Y, and `XzPlane` has +Y.
+                let stated = crate::reader::features::parameter(source.record, "keepFront").is_ok();
+                let front = source.flag("keepFront")?;
+                source.assume(
+                    OnshapeLossCode::SplitSideAssumed,
+                    if stated {
+                        "the front side is read as the side the tool's oriented normal points to"
+                    } else {
+                        "an absent keepFront is read as false; the front side is read as the side the tool's oriented normal points to"
+                    },
+                );
                 let opposite = plane.as_deref() == Some("Front");
                 Kept::Side {
                     side: super::Dimension::Literal(front == opposite),
@@ -301,23 +319,16 @@ pub(super) fn project(
                         use cadmpeg_ir::design::construction::{
                             Construction, ConstructionInput, InputReference,
                         };
-                        ProjectionDirection::Along(Construction {
-                            inputs: vec![ConstructionInput {
-                                role: None,
-                                reference: Some(InputReference::Picks(picks::selected_in(
-                                    source,
-                                    "directionQuery",
-                                    context.state(source).as_deref(),
-                                )?)),
-                                value: None,
-                                reversed: None,
-                            }],
-                            after: Vec::new(),
-                            solution: None,
-                            mode: None,
-                            resolved: None,
-                            resolved_in: std::collections::BTreeMap::new(),
-                        })
+                        let picks = picks::selected_in(
+                            source,
+                            "directionQuery",
+                            context.state(source).as_deref(),
+                        )?;
+                        let input = ConstructionInput {
+                            reference: Some(InputReference::Picks(picks)),
+                            ..ConstructionInput::new()
+                        };
+                        ProjectionDirection::Along(Construction::new(vec![input], None))
                     }
                     None => return Err("split: FACE projectionType is absent".into()),
                     _ => return Err("split: unknown projectionType".into()),
@@ -343,39 +354,64 @@ pub(super) fn project(
             }
             source.usage.ignore_false(&["useSketchPlaneDirection"]);
             source.usage.ignore_empty_queries(&["directionQuery"]);
-            let operation = FeatureOperation::Split(Box::new(Split {
-                mode: SplitMode::ByTools {
-                    targets: Some(picks::selected_in(
-                        source,
-                        targets,
-                        context.state(source).as_deref(),
-                    )?),
-                    tools: if plane.is_some() {
-                        SplitTool::Plane(Box::new(
-                            picks::plane_construction(source, tool)?
-                                .ok_or("tool: the selected datum plane is unresolved")?,
-                        ))
-                    } else {
-                        SplitTool::Geometry {
-                            tools: picks::selected_in(
-                                source,
-                                tool,
-                                context.state(source).as_deref(),
-                            )?,
-                            extend: Some(if source.flag("extendToCompletion")? {
-                                ToolExtension::Extended { method: None }
-                            } else {
-                                ToolExtension::Off
-                            }),
-                        }
-                    },
-                    method: Some(method),
-                    kept: Some(kept),
+            let operation = FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+                targets: Some(picks::selected_in(
+                    source,
+                    targets,
+                    context.state(source).as_deref(),
+                )?),
+                tools: if plane.is_some() {
+                    SplitTool::Plane(Box::new(
+                        picks::plane_construction(source, tool, true)?
+                            .ok_or("tool: the selected datum plane is unresolved")?,
+                    ))
+                } else {
+                    SplitTool::Geometry {
+                        tools: picks::selected_in(source, tool, context.state(source).as_deref())?,
+                        extend: Some(if source.flag("extendToCompletion")? {
+                            ToolExtension::Extended { method: None }
+                        } else {
+                            ToolExtension::Off
+                        }),
+                    }
                 },
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            }));
-            Ok((operation, assumed))
+                method: Some(method),
+                kept: Some(kept),
+            })));
+            let consumed: Vec<String> = if !face && !retained {
+                tool_queries
+                    .iter()
+                    .filter(|entry| {
+                        (matches!(entry.query["bodyType"].as_str(), Some("SHEET" | "WIRE"))
+                            || (!entry.leaves.is_empty()
+                                && entry.leaves.iter().all(|leaf| {
+                                    extruded_sheet_creator(leaf, source, context).is_some()
+                                })))
+                            && !entry.non_solid_kind()
+                    })
+                    .flat_map(|entry| {
+                        entry.query["deterministicIds"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                    })
+                    .filter_map(Value::as_str)
+                    .filter(|id| !context.states_sketch(id))
+                    .map(str::to_owned)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if !consumed.is_empty() {
+                source.assume(
+                    OnshapeLossCode::SplitConsumedToolRetained,
+                    format!(
+                        "split retains sheet or wire body tools consumed by the source: {}",
+                        consumed.join(", ")
+                    ),
+                );
+            }
+            Ok(operation)
         }
         _ => Err("feature type is unresolved".into()),
     }

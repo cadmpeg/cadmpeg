@@ -21,7 +21,7 @@ fn decode(bytes: &[u8], demand: DecodeDemand) -> DecodeResult {
             },
         )
         .unwrap();
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result
 }
@@ -193,7 +193,7 @@ fn only_the_active_configuration_survives() {
     let (configured, _) = super::configuration_wire::fixture(true);
     let source = configured
         .source_fidelity()
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .unwrap();
     compare(source.data().unwrap());
 }

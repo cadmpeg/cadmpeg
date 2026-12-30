@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::geometry::intersection_curves::IntcurveSupportSide;
 use crate::geometry::pcurve::PcurveGeometry;
-use crate::geometry::procedural_curves::{DirectedParameterRange, SupportPcurve};
+use crate::geometry::procedural_curves::SupportPcurve;
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
+use crate::scalar::ParameterInterval;
 use crate::test_support::nurbs::pcurve;
-use crate::topology::ParameterInterval;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn numerical_audit_identity_map_keeps_a_small_finite_parameter() {
     let side = IntcurveSupportSide {
-        surface: None,
         pcurve: Some(SupportPcurve::new(
             PcurveGeometry::Nurbs { nurbs: pcurve() },
             Some(DirectedParameterRange::new([0.0, 1e308]).unwrap()),
         )),
+        ..IntcurveSupportSide::new()
     };
     let parameter = 1e-308;
     let mapped = side
@@ -31,11 +32,11 @@ fn support_mapping_preserves_decreasing_parameter_direction() {
     }
     assert!(serde_json::from_str::<DirectedParameterRange>("[2.0,2.0]").is_err());
     let side = IntcurveSupportSide {
-        surface: None,
         pcurve: Some(SupportPcurve::new(
             PcurveGeometry::Nurbs { nurbs: pcurve() },
             Some(DirectedParameterRange::new([5.0, 2.0]).unwrap()),
         )),
+        ..IntcurveSupportSide::new()
     };
     assert_eq!(
         side.pcurve_parameter(ParameterInterval::new([0.0, 1.0]).unwrap(), 0.0)
@@ -66,11 +67,11 @@ fn finite_support_endpoints_do_not_require_a_representable_span() {
         ([-f64::MAX, f64::MAX], [f64::MAX, -f64::MAX], 0.0),
     ] {
         let side = IntcurveSupportSide {
-            surface: None,
             pcurve: Some(SupportPcurve::new(
                 PcurveGeometry::Nurbs { nurbs: pcurve() },
                 Some(DirectedParameterRange::new(mapped).unwrap()),
             )),
+            ..IntcurveSupportSide::new()
         };
         assert_eq!(
             side.pcurve_parameter(ParameterInterval::new(solved).unwrap(), solved[0])
@@ -98,11 +99,11 @@ fn finite_support_endpoints_do_not_require_a_representable_span() {
 #[test]
 fn support_mapping_preserves_endpoints_despite_subtraction_cancellation() {
     let side = IntcurveSupportSide {
-        surface: None,
         pcurve: Some(SupportPcurve::new(
             PcurveGeometry::Nurbs { nurbs: pcurve() },
             Some(DirectedParameterRange::new([1e16, 1.0]).unwrap()),
         )),
+        ..IntcurveSupportSide::new()
     };
     assert_eq!(
         side.pcurve_parameter(ParameterInterval::new([0.0, 1.0]).unwrap(), 0.0)
@@ -119,14 +120,14 @@ fn support_mapping_preserves_endpoints_despite_subtraction_cancellation() {
 #[test]
 fn an_unstated_discontinuity_list_is_not_a_stated_empty_list() {
     use crate::geometry::intersection_curves::IntcurveSupportContext;
-    use crate::topology::IncreasingParameterInterval;
+    use crate::scalar::IncreasingParameterInterval;
 
     let side = |range| IntcurveSupportSide {
-        surface: None,
         pcurve: Some(SupportPcurve::new(
             PcurveGeometry::Nurbs { nurbs: pcurve() },
             range,
         )),
+        ..IntcurveSupportSide::new()
     };
     let sides = [
         side(Some(DirectedParameterRange::new([1.0, 0.0]).unwrap())),
@@ -156,35 +157,4 @@ fn an_unstated_discontinuity_list_is_not_a_stated_empty_list() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("discontinuities"), "{error}");
-}
-
-#[test]
-fn a_support_context_holds_its_admitted_interval_and_discontinuities() {
-    use crate::geometry::intersection_curves::IntcurveSupportContext;
-
-    let sides = std::array::from_fn(|_| IntcurveSupportSide {
-        surface: None,
-        pcurve: None,
-    });
-    let context =
-        IntcurveSupportContext::try_new(sides, [2.0, 5.0], [vec![2.5], vec![], vec![3.0, 4.0]])
-            .unwrap();
-    assert_eq!(
-        context.parameter_range(),
-        ParameterInterval::new([2.0, 5.0]).unwrap()
-    );
-    assert_eq!(
-        FiniteReal::raw_lanes(context.discontinuities().expect("stated discontinuities")),
-        [vec![2.5], vec![], vec![3.0, 4.0]]
-    );
-    let wire = json::to_value(&context).unwrap();
-    assert_eq!(wire["parameter_range"], cadmpeg_core::json!([2.0, 5.0]));
-    assert_eq!(
-        wire["discontinuities"],
-        cadmpeg_core::json!([[2.5], [], [3.0, 4.0]])
-    );
-    assert_eq!(
-        json::from_value::<IntcurveSupportContext>(wire).unwrap(),
-        context
-    );
 }

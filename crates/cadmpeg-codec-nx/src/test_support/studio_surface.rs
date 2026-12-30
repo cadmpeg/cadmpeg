@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic complete Studio allocation from the independently checked byte grammar.
 
+use cadmpeg_test_support::bytes::push_fields;
+
 pub(crate) fn payload() -> Vec<u8> {
     let mut bytes = vec![0x14, 0, 0, 1, 0];
     for index in 1..=3u8 {
@@ -36,9 +38,10 @@ pub(crate) fn payload() -> Vec<u8> {
     for index in 26..=28u8 {
         bytes.extend([0xf0, index]);
     }
-    bytes.extend([
-        1, 1, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 1, 2,
-    ]);
+    push_fields(
+        &mut bytes,
+        "01 01 ff ff ff ff ff ff ff ff ff 00 00 00 00 01 02",
+    );
     bytes
 }
 
@@ -51,7 +54,6 @@ pub(crate) fn prt() -> Vec<u8> {
     super::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)])
 }
 
-/// The common envelope and counted SKIN branch grammar, with no Studio lane.
 pub(crate) fn skin_prt() -> Vec<u8> {
     let studio = payload();
     let mut skin = studio[..109].to_vec();

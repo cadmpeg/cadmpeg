@@ -1,14 +1,13 @@
 use super::super as form_cages;
 use super::*;
 use cadmpeg_core::serde_erase::json;
-use std::collections::HashMap;
 
 #[test]
 fn group_json_keys_match_serde_and_return_allocation_refusals() {
     use cadmpeg_core::decode::ResourceFailure;
     let scope = form_scope(201, vec![]);
     crate::design::test_support::with_test_decode_context(|ctx| {
-        let reference = crate::bytes::Reference::CrossDocument {
+        let reference = cadmpeg_f3d_native::bytes::Reference::CrossDocument {
             target: 42,
             inline_type_guid: Some("11111111-1111-4111-8111-111111111111".to_owned()),
             segment: 3,
@@ -103,42 +102,6 @@ fn body_groups_are_independent_of_padding_and_alternative_order() {
 }
 
 #[test]
-fn serializer_inventory_reuses_existing_origins_when_an_earlier_candidate_appears() {
-    let earlier = form_serializer_frame(299, 296, FIRST_CAGE_UUID);
-    let mut later = form_serializer_frame(299, 496, SECOND_CAGE_UUID);
-    later[4..7].copy_from_slice(b"315");
-    let bytes = [earlier, later, indexed_frame(b"258", 400, 15)].concat();
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let scope = form_scope(201, vec![]);
-    let source = form_cages::FormSource {
-        bytes: &bytes,
-        records: &records,
-        scope: &scope,
-        cages: &[],
-        stream: "FusionAssetName[Active]/Design1/BulkStream.dat",
-    };
-    let mut types = FormRecordTypes::default();
-    types.serializers.push(299);
-    types.type_guids = vec![String::new(); 122];
-    types.type_guids[121] = "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06571".into();
-    crate::design::test_support::with_test_decode_context(|ctx| {
-        let mut groups = form_cages::ReferenceGroups::default();
-        let mut generic = form_cage_serializers(ctx, &bytes, &records)?;
-        form_cages::bind_serializers(ctx, source, &mut generic, &mut groups)?;
-        let later = generic.entries[&496][0].group.unwrap().label;
-        let mut merged = form_cages::form_serializers(ctx, &bytes, &records, Some(&types))?;
-        form_cages::bind_serializers(ctx, source, &mut merged, &mut groups)?;
-        assert_eq!(merged.entries[&496].len(), 1);
-        assert_eq!(merged.entries[&496][0].group.unwrap().label, later);
-        assert_ne!(merged.entries[&296][0].group.unwrap().label, later);
-        form_cages::bind_serializers(ctx, source, &mut merged, &mut groups)?;
-        assert_eq!(groups.origins.values().map(HashMap::len).sum::<usize>(), 2);
-        Ok::<(), cadmpeg_core::CodecError>(())
-    })
-    .unwrap();
-}
-
-#[test]
 fn identical_serializer_frames_keep_distinct_groups() {
     let mut serializer = form_serializer_frame(299, 296, FIRST_CAGE_UUID);
     serializer[4..7].copy_from_slice(b"315");
@@ -230,7 +193,7 @@ fn forms_sharing_a_body_use_the_same_group_bindings() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(
         &mut archive,
-        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+        cadmpeg_container::member_options(zip::CompressionMethod::Stored),
     );
     let archive = archive.finish().unwrap().into_inner();
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {

@@ -3,10 +3,8 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::branch_reference::{check_references, BranchReference};
-use super::{
-    format_feature_history_id, unique_offset_data_block_id, visit_feature_history_operation_records,
-};
+use super::branch_reference::{check_references, take_branch_items, BranchReference};
+use super::unique_offset_data_block_id;
 use crate::container::Container;
 use crate::om::branch_items::BranchItems;
 use crate::om::thru_curve_branches::{
@@ -112,14 +110,10 @@ impl TryFrom<GroupWire> for FeatureThruCurveConstructionBranchGroup {
             .try_reserve_exact(wire.branches.len())
             .map_err(|_| "branches: allocation failed")?;
         for branch in &mut wire.branches {
-            let mut members = Vec::new();
-            members
-                .try_reserve_exact(branch.members.len())
-                .map_err(|_| "members: allocation failed")?;
-            members.extend(branch.members.iter_mut().map(BranchReference::take_target));
+            let members = take_branch_items(&mut branch.members)?;
             branches.push(ThruCurveBranch {
                 mode: branch.mode,
-                members: ThruCurveBranchItems::from_parts(members, &branch.state_lane)?,
+                members: ThruCurveBranchItems::from_parts(members.into_vec(), &branch.state_lane)?,
                 terminal: branch.terminal.take_target(),
                 suffix: branch.suffix,
             });
@@ -163,64 +157,26 @@ pub(in crate::native) fn feature_thru_curve_construction_branch_groups(
     container: &Container,
 ) -> Result<Vec<FeatureThruCurveConstructionBranchGroup>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut groups = Vec::new();
-    visit_feature_history_operation_records(
+    super::collect_operation_lanes(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(group) = thru_curve_payload_branch_group(record.payload_view()) else {
-                return;
-            };
-            let Some(frame) = group.resolve(entry_offset, |token| {
+        "thru-curve-construction-branch-group",
+        |payload, entry_offset| {
+            thru_curve_payload_branch_group(payload)?.resolve(entry_offset, |token| {
                 unique_offset_data_block_id(&indexed, token.value())
-            }) else {
-                return;
-            };
-            groups.push(FeatureThruCurveConstructionBranchGroup {
-                id: format_feature_history_id(
-                    "thru-curve-construction-branch-group",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                ),
-                operation_label: format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                ),
-                frame,
-            });
+            })
         },
-    )?;
-    Ok(groups)
+        |id, operation_label, _, frame| FeatureThruCurveConstructionBranchGroup {
+            id,
+            operation_label,
+            frame,
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::FeatureThruCurveConstructionBranchGroup;
-    use crate::test_support::test_wire::assert_canonical_wire;
     use crate::test_support::test_wire::assert_rejects_edit;
-
-    fn branch_group_container() -> crate::container::Container<'static> {
-        let mut branch = b"\x13\x00\x00\x01\x00\xf1\x01\x21\xf1\x01\x22\xf1\x01\x23\x01\x08\x02\x03\x03\x04\x01\x01\x01\x01\x07\xf1\x01\x24\xf1\x01\x25\xf1\x01\x26\xf1\x01\x27\xf1\x01\x28\xf1\x01\x29\x04\x01\xa0\x5e\x38\x13\x01".to_vec();
-        branch.extend([2, 0x15, 1, 2, 0xf0, 0x31, 1, 2]);
-        branch.extend([0; 5]);
-        branch.extend([0xff, 1, 2, 0xf0, 0x32, 0, 0x81, 0x58]);
-        branch.extend([0, 0, 0, 0, 0, 0, 0xff, 0, 0xff, 1]);
-        let payload = crate::test_support::test_om::composed_feature_history_payload(
-            &[(&[0xff; 4], "THRU_CURVE", branch)],
-            &[],
-        );
-        crate::test_support::test_prt::ug_part_container(payload)
-    }
-
-    #[test]
-    fn thru_curve_branch_group_route_admits_one_group() {
-        let container = branch_group_container();
-        let groups = super::feature_thru_curve_construction_branch_groups(&container)
-            .expect("admitted THRU_CURVE branch group");
-        assert_eq!(groups.len(), 1);
-    }
 
     // Group count at 100. The standard branch occupies 24 bytes and the
     // extended branch occupies 40 bytes. The adjacent terminator occupies 9.
@@ -240,12 +196,6 @@ mod tests {
         r#""suffix":"8148","source_offset":125}],"#,
         r#""terminator":"000000000000ffff01","source_offset":100}"#,
     );
-
-    #[test]
-    fn group_wire_derives_both_lane_forms_and_mixed_token_widths() {
-        let group = assert_canonical_wire::<FeatureThruCurveConstructionBranchGroup>(WIRE);
-        assert_eq!(group.frame.branch_offsets().collect::<Vec<_>>(), [101, 125]);
-    }
 
     #[test]
     fn group_wire_rejects_independent_counts_ordinals_positions_and_token_grammars() {

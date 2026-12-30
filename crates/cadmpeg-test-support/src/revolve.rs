@@ -7,8 +7,6 @@ use std::ops::RangeInclusive;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::math::Point3;
 
-/// Half turns from `atan2`'s range to the far end of a travel of at most one
-/// turn on either side of zero.
 const HALF_TURNS_REACHED: i32 = 3;
 
 /// `point` turned right-handed about `axis` by `radians`.
@@ -49,10 +47,6 @@ pub fn swept_box(
     (low, high)
 }
 
-/// The ends of the travel and every angle inside it where a coordinate of
-/// `point` is stationary. Each coordinate of a turned point is
-/// `c + a cos θ + b sin θ`, which is stationary at `atan2(b, a)` plus whole half
-/// turns.
 fn extreme_angles(point: Point3, axis: &AxisValue, travel: &RangeInclusive<f64>) -> Vec<f64> {
     let direction = *axis.direction.as_raw();
     let offset = point.vector_from(axis.origin.get());
@@ -81,7 +75,7 @@ mod tests {
 
     use cadmpeg_ir::design::construction::AxisValue;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     use super::{swept_box, turned};
 

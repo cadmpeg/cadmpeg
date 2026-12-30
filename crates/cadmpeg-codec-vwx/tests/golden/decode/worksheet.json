@@ -1,0 +1,300 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [
+        {
+          "id": "vwx:model:attribute#doc-0",
+          "name": "vwx.user_origin_mm",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "vector",
+              "value": [
+                10.0,
+                -20.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#doc-1",
+          "name": "vwx.secondary_units",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "Millimeters"
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "vwx:model:product-definition#root",
+          "instance_bodies": [],
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "mm"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {
+      "vwx": {
+        "worksheets": [
+          {
+            "cols": 2,
+            "db_row_cells": 0,
+            "formula_cells": 0,
+            "id": "vwx:native:worksheet#1",
+            "kind": "worksheet",
+            "name": "Schedule",
+            "non_empty_cells": 2,
+            "number_cells": 1,
+            "rows": 2,
+            "sample_cells": [
+              {
+                "kind": 0,
+                "slot": 4,
+                "value": "Qty"
+              },
+              {
+                "kind": 2,
+                "slot": 5,
+                "value": 42.0
+              }
+            ],
+            "text_cells": 1
+          },
+          {
+            "id": "vwx:native:worksheet_placement#2",
+            "kind": "worksheet_placement",
+            "worksheet_ref": 14
+          },
+          {
+            "cols": 2,
+            "id": "vwx:native:worksheet_subrow#3",
+            "kind": "worksheet_subrow",
+            "rows": 3
+          }
+        ]
+      }
+    },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "vwx.angle_unit": "deg",
+        "vwx.body_endianness": "little",
+        "vwx.build": "100001",
+        "vwx.class_count": "0",
+        "vwx.compression": "uncompressed",
+        "vwx.doc_header_len": "2528",
+        "vwx.format_version": "232",
+        "vwx.header_kind": "modern-148",
+        "vwx.layer_count": "0",
+        "vwx.name_count": "1",
+        "vwx.palette_count": "0",
+        "vwx.parasolid_stream_count": "0",
+        "vwx.primary_unit": "Millimeters",
+        "vwx.record_count": "5",
+        "vwx.record_header_len": "80",
+        "vwx.ref_table_declared": "0",
+        "vwx.ref_table_slots": "0",
+        "vwx.root_record_count": "5",
+        "vwx.user_data_count": "0",
+        "vwx.user_origin_mm_x": "10",
+        "vwx.user_origin_mm_y": "-20",
+        "vwx.version_banner": "VectorWorks 232"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "build": "100001",
+              "compression": "uncompressed",
+              "format_version": "232"
+            },
+            "dialect": "vwx:document"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "build": "100001",
+            "compression": "uncompressed",
+            "format_version": "232"
+          },
+          "dialect": "vwx:document"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "preview.unavailable",
+            "kind": "object_records_untransferred",
+            "namespace": "vwx"
+          }
+        },
+        "message": "document carries no recognized preview image record",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "worksheets.native",
+            "kind": "object_records_untransferred",
+            "namespace": "vwx"
+          }
+        },
+        "message": "worksheets retained as compact native summaries because CADIR has no document spreadsheet arena",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "8718ad913735fbb62b193ed9ece410681f11f2b8d94cf8b49b29c3a232b52ad1",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

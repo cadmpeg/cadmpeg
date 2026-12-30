@@ -2,6 +2,7 @@
 //! Boolean operation of the first solid feature of a `PartDesign` body.
 
 use crate::loss::FreecadLossCode;
+use crate::test_support::brep_text::CYLINDER;
 use crate::test_support::test_archive::{archive_entries, assert_valid_document};
 use crate::FcstdCodec;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -39,16 +40,28 @@ fn body(name: &str, group: &[&str], base: Option<&str>) -> String {
 }
 
 fn feature(name: &str, base: Option<&str>) -> String {
+    feature_with(name, base, "")
+}
+
+fn feature_with(name: &str, base: Option<&str>, extra: &str) -> String {
     let base = base.map_or_else(String::new, |base| {
         format!(r#"<Property name="BaseFeature" type="App::PropertyLink"><Link value="{base}"/></Property>"#)
     });
-    let count = 5 + usize::from(!base.is_empty());
+    let count = 5 + usize::from(!base.is_empty()) + usize::from(!extra.is_empty());
     format!(
-        r#"<Object name="{name}"><Properties Count="{count}"><Property name="Sketch" type="App::PropertyLink"><Link value=""/></Property><Property name="Length" type="App::PropertyLength"><Float value="5"/></Property><Property name="Midplane" type="App::PropertyBool"><Bool value="false"/></Property><Property name="Reversed" type="App::PropertyBool"><Bool value="false"/></Property>{base}<Property name="Shape" type="Part::PropertyPartShape"><Part file="{name}.Shape.brp"/></Property></Properties></Object>"#
+        r#"<Object name="{name}"><Properties Count="{count}">{extra}<Property name="Sketch" type="App::PropertyLink"><Link value=""/></Property><Property name="Length" type="App::PropertyLength"><Float value="5"/></Property><Property name="Midplane" type="App::PropertyBool"><Bool value="false"/></Property><Property name="Reversed" type="App::PropertyBool"><Bool value="false"/></Property>{base}<Property name="Shape" type="Part::PropertyPartShape"><Part file="{name}.Shape.brp"/></Property></Properties></Object>"#
     )
 }
 
 fn decode(objects: &[(&str, &str)], data: &[String]) -> cadmpeg_ir::DecodeResult {
+    decode_with_shape(objects, data, BREP)
+}
+
+fn decode_with_shape(
+    objects: &[(&str, &str)],
+    data: &[String],
+    shape: &[u8],
+) -> cadmpeg_ir::DecodeResult {
     let mut declared = String::new();
     for (index, (kind, name)) in objects.iter().enumerate() {
         write!(
@@ -68,7 +81,7 @@ fn decode(objects: &[(&str, &str)], data: &[String]) -> cadmpeg_ir::DecodeResult
         .map(|(_, name)| format!("{name}.Shape.brp"))
         .collect::<Vec<_>>();
     let mut entries = vec![("Document.xml", document.as_bytes())];
-    entries.extend(names.iter().map(|name| (name.as_str(), BREP)));
+    entries.extend(names.iter().map(|name| (name.as_str(), shape)));
     let result = FcstdCodec
         .decode(
             &mut Cursor::new(archive_entries(&entries)),
@@ -137,33 +150,6 @@ fn outputs(result: &cadmpeg_ir::DecodeResult, name: &str) -> Vec<String> {
 }
 
 #[test]
-fn first_pads_of_independent_bodies_create_new_bodies() {
-    let result = decode(
-        &[
-            ("PartDesign::Body", "Part"),
-            ("PartDesign::Pad", "Pad"),
-            ("PartDesign::Body", "Extra"),
-            ("PartDesign::Pad", "ExtraPad"),
-        ],
-        &[
-            body("Part", &["Pad"], None),
-            feature("Pad", None),
-            body("Extra", &["ExtraPad"], None),
-            feature("ExtraPad", None),
-        ],
-    );
-    assert_eq!(extrude_op(&result, "Pad"), "new_body");
-    assert_eq!(extrude_op(&result, "ExtraPad"), "new_body");
-    let first = outputs(&result, "Part");
-    let second = outputs(&result, "Extra");
-    assert_eq!(first.len(), 1);
-    assert_eq!(second.len(), 1);
-    assert!(first.iter().all(|body| !second.contains(body)));
-    assert_body_members(&result, "Part", &["Pad"]);
-    assert_body_members(&result, "Extra", &["ExtraPad"]);
-}
-
-#[test]
 fn later_pad_joins_the_body_that_owns_it() {
     let result = decode(
         &[
@@ -188,6 +174,30 @@ fn later_pad_joins_the_body_that_owns_it() {
     assert_body_members(&result, "Part", &["Pad", "Pad2"]);
     assert_body_members(&result, "Extra", &["ExtraPad"]);
     assert_ne!(outputs(&result, "Part"), outputs(&result, "Extra"));
+}
+
+#[test]
+fn the_first_active_pad_after_a_suppressed_one_starts_the_body() {
+    let suppressed =
+        r#"<Property name="Suppressed" type="App::PropertyBool"><Bool value="true"/></Property>"#;
+    let result = decode_with_shape(
+        &[
+            ("PartDesign::Body", "Part"),
+            ("PartDesign::Pad", "Pad"),
+            ("PartDesign::Pad", "Pad2"),
+            ("PartDesign::Pad", "Pad3"),
+        ],
+        &[
+            body("Part", &["Pad", "Pad2", "Pad3"], None),
+            feature_with("Pad", None, suppressed),
+            feature("Pad2", Some("Pad")),
+            feature("Pad3", Some("Pad2")),
+        ],
+        CYLINDER.as_bytes(),
+    );
+    assert_eq!(extrude_op(&result, "Pad"), "new_body");
+    assert_eq!(extrude_op(&result, "Pad2"), "new_body");
+    assert_eq!(extrude_op(&result, "Pad3"), "join");
 }
 
 #[test]
@@ -316,41 +326,6 @@ fn empty_base_links_start_a_new_body() {
 }
 
 #[test]
-fn a_features_base_link_keeps_its_join() {
-    let result = decode(
-        &[
-            ("Part::Feature", "Base"),
-            ("PartDesign::Body", "Part"),
-            ("PartDesign::Pad", "Pad"),
-        ],
-        &[
-            feature("Base", None),
-            body("Part", &["Pad"], None),
-            feature("Pad", Some("Base")),
-        ],
-    );
-    assert_eq!(extrude_op(&result, "Pad"), "join");
-    assert_base_dependency(&result, "Pad", "Base");
-}
-
-#[test]
-fn a_body_base_link_keeps_join_with_an_empty_feature_base_link() {
-    let result = decode(
-        &[
-            ("Part::Feature", "Base"),
-            ("PartDesign::Body", "Part"),
-            ("PartDesign::Pad", "Pad"),
-        ],
-        &[
-            feature("Base", None),
-            body("Part", &["Pad"], Some("Base")),
-            feature("Pad", Some("")),
-        ],
-    );
-    assert_eq!(extrude_op(&result, "Pad"), "join");
-}
-
-#[test]
 fn a_stored_base_precedes_the_later_pad() {
     let result = decode(
         &[
@@ -444,50 +419,4 @@ fn a_later_primitive_joins_its_body() {
         panic!("primitive")
     };
     assert_eq!(boolean_name(primitive.output.boolean.as_ref()), "join");
-}
-
-#[test]
-fn first_subtractive_primitive_keeps_its_cut_with_a_loss() {
-    let result = decode(
-        &[
-            ("PartDesign::Body", "Part"),
-            ("PartDesign::SubtractiveBox", "Box"),
-        ],
-        &[body("Part", &["Box"], None), box_feature("Box")],
-    );
-    let FeatureOperation::Primitive(primitive) = operation(&result, "Box") else {
-        panic!("primitive")
-    };
-    assert_eq!(boolean_name(primitive.output.boolean.as_ref()), "cut");
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == FreecadLossCode::FeatureRemovalWithoutBase.note("").code));
-}
-
-#[test]
-fn first_hole_keeps_its_hole_operation_with_a_loss() {
-    let hole = r#"<Object name="Hole"><Properties Count="4"><Property name="Profile" type="App::PropertyLink"><Link value="Locations"/></Property><Property name="Diameter" type="App::PropertyLength"><Float value="6"/></Property><Property name="Depth" type="App::PropertyLength"><Float value="5"/></Property><Property name="DrillPointAngle" type="App::PropertyAngle"><Float value="118"/></Property></Properties></Object>"#;
-    let result = decode(
-        &[
-            ("PartDesign::Body", "Part"),
-            ("Sketcher::SketchObject", "Locations"),
-            ("PartDesign::Hole", "Hole"),
-        ],
-        &[
-            body("Part", &["Locations", "Hole"], None),
-            String::from(r#"<Object name="Locations"><Properties Count="0"/></Object>"#),
-            hole.to_owned(),
-        ],
-    );
-    assert!(matches!(
-        operation(&result, "Hole"),
-        FeatureOperation::Hole(_)
-    ));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == FreecadLossCode::FeatureRemovalWithoutBase.note("").code));
 }

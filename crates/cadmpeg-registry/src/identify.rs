@@ -6,7 +6,7 @@ use std::io::SeekFrom;
 use cadmpeg_container::compound::read_detection_prefix;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions, View};
 use cadmpeg_core::{CodecError, ReadSeek};
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ContainerSummary;
 
 use crate::{ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, Selection};
@@ -62,6 +62,23 @@ pub enum InspectError {
     },
 }
 
+/// Reads up to [`DETECTION_PREFIX_LEN`] bytes from `source` and resolves the
+/// source against `catalog`.
+///
+/// Leaves `source` positioned after the detection prefix; callers that need
+/// to re-read from the beginning seek to `0`.
+pub fn read_and_resolve_seekable_source<'a>(
+    catalog: &'a InputCatalog,
+    ctx: &DecodeContext<'_>,
+    source: &mut dyn ReadSeek,
+    forced: Option<ForcedInput>,
+) -> Result<(Vec<u8>, ResolvedSource<'a>), ResolveSourceError> {
+    let prefix = read_detection_prefix(ctx, source, DETECTION_PREFIX_LEN)?;
+    let resolved =
+        catalog.resolve_seekable_source(ctx, View::over_retained(&prefix), source, forced)?;
+    Ok((prefix, resolved))
+}
+
 /// Resolves and inspects exactly one source against a caller-held catalog.
 ///
 /// Equal-confidence ambiguity is a resolution error, and an explicit
@@ -79,11 +96,11 @@ pub fn resolve_and_inspect_with(
         limits: options.limits,
     };
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
-    let prefix = read_prefix(&ctx, source)?;
-    let resolved =
-        catalog.resolve_seekable_source(&ctx, View::over_retained(&prefix), source, forced);
+    source.seek(SeekFrom::Start(0))?;
+    let resolved = read_and_resolve_seekable_source(catalog, &ctx, source, forced);
     ctx.finish_session()?;
-    match resolved? {
+    let (_prefix, resolved) = resolved?;
+    match resolved {
         ResolvedSource::Native { codec, selection } => {
             match inspect_codec(codec, source, options)? {
                 Ok(summary) => Ok(Inspected {
@@ -110,17 +127,6 @@ fn inspect_codec(
 ) -> std::io::Result<Result<ContainerSummary, CodecError>> {
     source.seek(SeekFrom::Start(0))?;
     Ok(codec.inspect(source, options))
-}
-
-/// Reads the detection window and leaves `source` at the start.
-///
-/// Bounded by the inspection's own input limit as well as the window: a
-/// caller that capped the input has capped what detection may look at too.
-fn read_prefix(ctx: &DecodeContext<'_>, source: &mut dyn ReadSeek) -> Result<Vec<u8>, CodecError> {
-    source.seek(SeekFrom::Start(0))?;
-    let prefix = read_detection_prefix(ctx, source, DETECTION_PREFIX_LEN)?;
-    source.seek(SeekFrom::Start(0))?;
-    Ok(prefix)
 }
 
 #[cfg(test)]
@@ -215,10 +221,6 @@ mod tests {
         file
     }
 
-    /// The per-format fixture table and the case it drives.
-    ///
-    /// Gated once, on the features that contribute a fixture, so a build
-    /// carrying none of them compiles without an empty table to walk.
     #[cfg(any(
         feature = "rhino",
         feature = "iges",
@@ -235,7 +237,6 @@ mod tests {
         use super::{inspection, run, InputCatalog, Inspected};
         use crate::Selection;
 
-        /// One fixture and the dialect its codec classifies.
         struct Case {
             bytes: &'static [u8],
             format: &'static str,
@@ -311,8 +312,6 @@ mod tests {
             ]
         }
 
-        /// One fixture per format: identification names the resolver's winner
-        /// and settles its dialect.
         #[test]
         fn a_fixture_of_each_format_identifies_to_its_codec_dialect() {
             let cases = cases();
@@ -397,12 +396,6 @@ mod tests {
         );
     }
 
-    /// A budget too small to rebuild the container keeps the prefix evidence
-    /// and reports no dialect.
-    ///
-    /// The prefix still names the format at high confidence; only the
-    /// reconstruction that would settle the dialect is refused. Reporting a
-    /// dialect here would be reporting one nothing read.
     #[cfg(feature = "rhino")]
     #[test]
     fn an_exhausted_budget_keeps_the_format_and_reports_the_failure() {
@@ -413,8 +406,6 @@ mod tests {
         let bytes = include_bytes!("../../cadmpeg-codec-rhino/tests/golden/fixtures/arc.3dm");
         let starved = InspectOptions {
             limits: ResourceLimits {
-                // Enough for the 32-byte archive header the prefix detector
-                // reads, far short of the whole file the inspection acquires.
                 max_input_bytes: 64,
                 ..ResourceLimits::desktop()
             },
@@ -434,8 +425,6 @@ mod tests {
         assert_eq!(*confidence, Confidence::High);
         assert!(matches!(error, CodecError::ResourceLimit(_)), "{error}");
 
-        // The same bytes under the default budget do settle the dialect, so
-        // the difference above is the budget and not the fixture.
         assert!(run(bytes, &inspection()).is_ok());
     }
 
@@ -450,12 +439,83 @@ mod tests {
         }
     }
 
-    /// Bytes no codec recognizes produce no candidates at all.
     #[test]
     fn an_unrecognized_prefix_names_nothing() {
         assert!(matches!(
             run(b"not a CAD file at all\n", &inspection()),
             Err(InspectError::Unrecognized)
         ));
+    }
+
+    #[cfg(feature = "alibre")]
+    #[test]
+    fn alibre_ad_drw_extension_and_compound_container_resolve_unambiguously() {
+        use cadmpeg_test_support::bytes::{put_u16, put_u32};
+        use cadmpeg_test_support::compound::directory_entry;
+
+        let catalog = InputCatalog::with_builtins();
+        let alibre = catalog
+            .descriptors()
+            .find(|descriptor| descriptor.format_id() == cadmpeg_ir::format_id!("alibre"))
+            .expect("alibre descriptor registered");
+        assert!(
+            alibre.extensions().contains(&"ad_drw"),
+            "alibre extensions: {:?}",
+            alibre.extensions()
+        );
+
+        // Minimal MS-CFB v3 with Root Entry -> DRAWING_DATA + VERSION (both regular 4096-byte streams).
+        let mut file = vec![0_u8; 512 * 19];
+        file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+        put_u16(&mut file, 24, 0x003e);
+        put_u16(&mut file, 26, 3);
+        put_u16(&mut file, 28, 0xfffe);
+        put_u16(&mut file, 30, 9);
+        put_u16(&mut file, 32, 6);
+        put_u32(&mut file, 44, 1);
+        put_u32(&mut file, 48, 0);
+        put_u32(&mut file, 56, 4096);
+        put_u32(&mut file, 60, 0xffff_fffe);
+        put_u32(&mut file, 68, 0xffff_fffe);
+        for i in 0..109 {
+            put_u32(&mut file, 76 + i * 4, 0xffff_ffff);
+        }
+        put_u32(&mut file, 76, 17);
+
+        let dir = &mut file[512..1024];
+        for entry in dir.chunks_exact_mut(128) {
+            entry[68..80].fill(0xff);
+        }
+        // "VERSION" (len 7) < "DRAWING_DATA" (len 12) in MS-CFB length-first order.
+        directory_entry(dir, 0, "Root Entry", 5, 1, 0xffff_fffe, 0);
+        directory_entry(dir, 1, "VERSION", 2, 0xffff_ffff, 1, 4096);
+        put_u32(&mut dir[128..256], 72, 2); // VERSION.right = DRAWING_DATA
+        directory_entry(dir, 2, "DRAWING_DATA", 2, 0xffff_ffff, 9, 4096);
+
+        let fat = &mut file[18 * 512..19 * 512];
+        fat.fill(0xff);
+        put_u32(fat, 0, 0xffff_fffe);
+        for s in 1..8 {
+            put_u32(fat, s * 4, u32::try_from(s + 1).unwrap());
+        }
+        put_u32(fat, 8 * 4, 0xffff_fffe);
+        for s in 9..16 {
+            put_u32(fat, s * 4, u32::try_from(s + 1).unwrap());
+        }
+        put_u32(fat, 16 * 4, 0xffff_fffe);
+        put_u32(fat, 17 * 4, 0xffff_fffd);
+
+        let inspected = run(&file, &inspection()).expect("alibre drawing inspects unambiguously");
+        assert_eq!(inspected.format, cadmpeg_ir::format_id!("alibre"));
+        assert_eq!(
+            inspected
+                .summary
+                .dialects()
+                .expect("dialects")
+                .primary()
+                .dialect()
+                .as_str(),
+            "alibre:ad-drw"
+        );
     }
 }

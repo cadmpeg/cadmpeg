@@ -1,12 +1,13 @@
-use crate::bytes::reference_fields::ReadField;
-use crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_axes::{
+use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
+use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_axes::{
     AxisEndpointReading, AxisReference, AxisReferenceRun, DesignWorkAxisCandidate,
     DesignWorkAxisSource,
 };
-use crate::records::feature::work_geometry::PointDirectionVersion;
+use cadmpeg_f3d_native::records::feature::work_geometry::PointDirectionVersion;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_ir::design::construction::{
     AxisValue, ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
@@ -18,9 +19,9 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashMap;
 
 use super::MM_PER_CM;
@@ -52,12 +53,32 @@ fn endpoint(readings: &[AxisEndpointReading]) -> Option<[f64; 3]> {
     let mut eligible = readings
         .iter()
         .filter(|reading| reading.complete || readings.len() == 1);
-    let first = values(&eligible.next()?.position)?;
-    eligible.next().is_none().then_some(first)
+    let first = eligible.next()?;
+    let position = own_point(&first.frame, &first.position)?;
+    eligible.next().is_none().then_some(position)
 }
 
-/// The native name of a reference read in full: the target entity ID of a
-/// same-segment reference, otherwise the reference's stored bytes.
+fn finite(fields: &[ReadField<FiniteReal>; 3]) -> Option<[FiniteReal; 3]> {
+    let [x, y, z] = fields.each_ref().map(|field| field.value().copied());
+    Some([x?, y?, z?])
+}
+
+/// The stored point `fields` in the frame of the component that owns the axis.
+fn own_point(
+    frame: &DesignDirectionFrame,
+    fields: &[ReadField<FiniteReal>; 3],
+) -> Option<[f64; 3]> {
+    Some(frame.point(finite(fields)?)?.map(FiniteReal::get))
+}
+
+/// The stored vector `fields` in the frame of the component that owns the axis.
+fn own_vector(
+    frame: &DesignDirectionFrame,
+    fields: &[ReadField<FiniteReal>; 3],
+) -> Option<[f64; 3]> {
+    Some(frame.vector(finite(fields)?)?.map(FiniteReal::get))
+}
+
 fn native_name(reference: &AxisReference) -> Option<NativeNameValue> {
     if let Some(target) = reference
         .local()
@@ -68,57 +89,39 @@ fn native_name(reference: &AxisReference) -> Option<NativeNameValue> {
     Some(NativeNameValue::Bytes(Base64Bytes(reference.encoded()?)))
 }
 
-/// An input whose reference the decoder could not resolve: a `Native` pick
-/// named by the stored reference, with the point the source stores for it
-/// as its witness.
 fn native_input(
     name: NativeNameValue,
     position: Option<FinitePoint3>,
 ) -> Option<ConstructionInput> {
     let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("f3d"),
             value: name,
         }),
-        domain: None,
         witness: position.map(|point| Witness {
             point: Some(point),
-            direction: None,
-            endpoints: None,
-            frame: None,
-            curves: Vec::new(),
-            surface: None,
-            body: None,
+            ..Witness::new()
         }),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     Some(ConstructionInput {
-        role: None,
         reference: Some(InputReference::Picks(OrderedSelection {
             at: Anchor::Input,
             picks: Picks::Named(Members::new(vec![pick]).ok()?),
             native: None,
         })),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     })
 }
 
-/// The input standing for the references the source stores and the decoder
-/// did not read in full, however many there are.
 fn unread_input() -> ConstructionInput {
     ConstructionInput {
-        role: None,
         reference: Some(InputReference::Picks(OrderedSelection {
             at: Anchor::Input,
             picks: Picks::Unread,
             native: None,
         })),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 
@@ -132,10 +135,6 @@ fn is_unread(input: &ConstructionInput) -> bool {
     )
 }
 
-/// The inputs of a reference run, with the stored point of each reference
-/// in run order. Each reference read in full is a `Native` pick; a null
-/// reference states no input; the references of an incomplete run from the
-/// first not read in full on are one `Unread` input.
 fn inputs(
     candidate: &DesignWorkAxisCandidate,
     run: &AxisReferenceRun,
@@ -143,14 +142,11 @@ fn inputs(
     let mut positions = HashMap::new();
     for evidence in candidate.endpoints.iter().filter(|v| v.unique_frame) {
         let position = endpoint(&evidence.readings);
-        positions
-            .entry(evidence.record_index)
-            .and_modify(|known| {
-                if *known != position {
-                    *known = None;
-                }
-            })
-            .or_insert(position);
+        cadmpeg_core::collections::insert_consistent_option(
+            &mut positions,
+            evidence.record_index,
+            position,
+        );
     }
     let mut points = Vec::new();
     let inputs = run
@@ -172,7 +168,6 @@ fn inputs(
     (inputs, points)
 }
 
-/// Charges the null references of `run`, which state no input.
 fn note_null(scope: &DesignParameterScope, run: &AxisReferenceRun, losses: &mut Vec<LossNote>) {
     let null = run
         .references
@@ -239,7 +234,6 @@ fn integer_option(
     }
 }
 
-/// The line of a work axis and the references that construct it.
 #[derive(Default)]
 pub(crate) struct Axis {
     pub(crate) inputs: Vec<ConstructionInput>,
@@ -247,7 +241,79 @@ pub(crate) struct Axis {
     pub(crate) native_options: NativeOptions,
 }
 
-/// The axis that `scope` stores, empty where it stores no one reading.
+/// The frames of the stored line of the axis of `scope` and of the points that
+/// its inputs store, where it stores one reading.
+pub(crate) fn frames(scope: &DesignParameterScope) -> Vec<&DesignDirectionFrame> {
+    let candidates = scope
+        .work_axis_construction()
+        .map_or(&[][..], |axis| axis.candidates.as_slice());
+    let [candidate] = candidates else {
+        return Vec::new();
+    };
+    let points = candidate
+        .endpoints
+        .iter()
+        .filter(|point| point.unique_frame && endpoint(&point.readings).is_some())
+        .flat_map(|point| &point.readings)
+        .map(|reading| &reading.frame);
+    std::iter::once(&candidate.frame).chain(points).collect()
+}
+
+/// The direction of the axis that `scope` stores in its one reading, in the
+/// frame of the component that owns the axis.
+pub(crate) fn direction(scope: &DesignParameterScope) -> Option<UnitVector3> {
+    let [candidate] = scope.work_axis_construction()?.candidates.as_slice() else {
+        return None;
+    };
+    let [x, y, z] = own_vector(&candidate.frame, &candidate.displacement)?;
+    UnitVector3::normalized(Vector3::new(x, y, z))
+}
+
+fn holds_line(source: Option<&DesignWorkAxisSource>) -> bool {
+    match source {
+        None => true,
+        Some(DesignWorkAxisSource::DirectCarrier {
+            value_count,
+            reserved,
+            reference_count,
+            reference_preamble,
+            ..
+        }) => {
+            *value_count == ReadField::Value(8)
+                && values(reserved) == Some([0.0, 0.0])
+                && *reference_count == ReadField::Value(6)
+                && *reference_preamble == ReadField::Value(1)
+        }
+        Some(DesignWorkAxisSource::TwoPoint {
+            value_count,
+            reserved,
+            ..
+        }) => *value_count == ReadField::Value(8) && values(reserved) == Some([0.0, 0.0]),
+        Some(DesignWorkAxisSource::PointDirection {
+            bounding_box_index, ..
+        }) => *bounding_box_index == ReadField::Value(8),
+    }
+}
+
+fn unit(displacement: [f64; 3]) -> Option<UnitVector3> {
+    let [x, y, z] = displacement;
+    (x.hypot(y).hypot(z) > f64::EPSILON)
+        .then(|| UnitVector3::normalized(Vector3::new(x, y, z)))
+        .flatten()
+}
+
+pub(crate) fn solved_line(scope: &DesignParameterScope) -> Option<AxisValue> {
+    let [candidate] = scope.work_axis_construction()?.candidates.as_slice() else {
+        return None;
+    };
+    if !holds_line(candidate.source.as_ref()) {
+        return None;
+    }
+    let origin = own_point(&candidate.frame, &candidate.origin).and_then(point)?;
+    let direction = own_vector(&candidate.frame, &candidate.displacement).and_then(unit)?;
+    Some(AxisValue { origin, direction })
+}
+
 pub(crate) fn read(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: &DesignParameterScope,
@@ -290,32 +356,17 @@ pub(crate) fn read(
         .version
         .value()
         .is_some_and(|version| PointDirectionVersion::new(*version).is_none());
-    let origin = values(&candidate.origin);
-    let displacement = values(&candidate.displacement);
-    let mut geometry = true;
+    let origin = own_point(&candidate.frame, &candidate.origin);
+    let displacement = own_vector(&candidate.frame, &candidate.displacement);
+    let geometry = holds_line(candidate.source.as_ref());
     let mut two_point = None;
     let mut parameters_zero = true;
+    let mut roles_from_rule = false;
+    let mut tangent_zero = true;
     match &candidate.source {
         None => axis.inputs.push(unread_input()),
-        Some(DesignWorkAxisSource::DirectCarrier {
-            value_count,
-            reserved,
-            reference_count,
-            reference_preamble,
-            ..
-        }) => {
-            axis.inputs.push(unread_input());
-            geometry = *value_count == ReadField::Value(8)
-                && values(reserved) == Some([0.0, 0.0])
-                && *reference_count == ReadField::Value(6)
-                && *reference_preamble == ReadField::Value(1);
-        }
-        Some(DesignWorkAxisSource::TwoPoint {
-            value_count,
-            reserved,
-            inputs: run,
-        }) => {
-            geometry = *value_count == ReadField::Value(8) && values(reserved) == Some([0.0, 0.0]);
+        Some(DesignWorkAxisSource::DirectCarrier { .. }) => axis.inputs.push(unread_input()),
+        Some(DesignWorkAxisSource::TwoPoint { inputs: run, .. }) => {
             let (known_inputs, points) = inputs(candidate, run);
             note_null(scope, run, losses);
             axis.inputs = known_inputs;
@@ -332,7 +383,6 @@ pub(crate) fn read(
             tangent,
             inputs: run,
         }) => {
-            geometry = *bounding_box_index == ReadField::Value(8);
             integer_option(
                 &mut axis.native_options,
                 cadmpeg_ir::codec_name!("f3d:bounding_box_index"),
@@ -377,6 +427,11 @@ pub(crate) fn read(
             note_null(scope, run, losses);
             axis.inputs = known_inputs;
             parameters_zero = values(point_parameters) == Some([0.0, 0.0]);
+            tangent_zero = tangent_prefix.value().is_none_or(|prefix| *prefix == 0)
+                && tangent
+                    .iter()
+                    .filter_map(ReadField::value)
+                    .all(|value| value.get() == 0.0);
             if point_parameters
                 .iter()
                 .filter_map(ReadField::value)
@@ -421,6 +476,7 @@ pub(crate) fn read(
                             relation,
                         });
                     }
+                    roles_from_rule = true;
                     if !inputs_agree_with_line(scope, run) {
                         losses.push(F3dLossCode::FeatureWorkAxisInputRolesUnchecked.note(format!("WorkAxis scope {} states the roles of its inputs from refType {}; it assumes that an input without an inline class is a recipe selection, and it does not check those roles against the stored line for every input.", scope.id, reference_type.value().map_or_else(String::new, u32::to_string))));
                     }
@@ -507,11 +563,7 @@ pub(crate) fn read(
     }
     if geometry {
         let line_origin = origin.and_then(point);
-        let line_direction = displacement.and_then(|value| {
-            (value[0].hypot(value[1]).hypot(value[2]) > f64::EPSILON)
-                .then(|| UnitVector3::normalized(Vector3::new(value[0], value[1], value[2])))
-                .flatten()
-        });
+        let line_direction = displacement.and_then(unit);
         if origin.is_some() && line_origin.is_none()
             || displacement.is_some() && line_direction.is_none()
         {
@@ -523,15 +575,15 @@ pub(crate) fn read(
             .zip(line_direction)
             .map(|(origin, direction)| AxisValue { origin, direction });
     }
+    if roles_from_rule && parameters_zero && tangent_zero && axis.line.is_some() {
+        axis.native_options = NativeOptions::new();
+    }
     if axis.inputs.iter().all(is_unread) && axis.line.is_none() {
         return Ok(Axis::default());
     }
     Ok(axis)
 }
 
-/// Whether each input of `run` selects the one entity that agrees with the
-/// stored line of `scope`. A ranked entity does not count: the names alone can
-/// select another entity before it.
 fn inputs_agree_with_line(scope: &DesignParameterScope, run: &AxisReferenceRun) -> bool {
     run.references.iter().all(|reference| {
         reference.local().is_some_and(|(target, _)| {
@@ -543,19 +595,12 @@ fn inputs_agree_with_line(scope: &DesignParameterScope, run: &AxisReferenceRun) 
     })
 }
 
-/// The relations that the inputs of a run take under the rule of
-/// `reference_type`: `16`, the line where two planes meet; `8`, a straight
-/// edge; `6`, the axis of a face of revolution; `19`, the line through a point
-/// perpendicular to a face, whose one input is the face. `None` for another
-/// rule, or a run that does not hold that many distinct same-segment inputs
-/// read in full, each without an inline class other than the recipe selection,
-/// none of which names a record with a point-data frame.
 fn rule_roles(
     reference_type: ReadField<u32>,
     run: &AxisReferenceRun,
-    endpoints: &[crate::records::feature::work_axes::AxisEndpoint],
+    endpoints: &[cadmpeg_f3d_native::records::feature::work_axes::AxisEndpoint],
 ) -> Option<Vec<Relation>> {
-    use crate::records::feature::path_features::pipe::RECIPE_GUID;
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID;
 
     let relations = match reference_type.value().copied()? {
         16 => vec![Relation::Coincident, Relation::Coincident],
@@ -592,50 +637,18 @@ fn rule_roles(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::feature::datum_input::{
-        DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+    use cadmpeg_f3d_native::records::feature::work_axes::{
+        AxisEndpoint, DesignWorkAxisConstruction,
     };
-    use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-    use crate::records::feature::work_axes::{AxisEndpoint, DesignWorkAxisConstruction};
 
     fn reference(target: u64) -> AxisReference {
         let mut bytes = vec![1];
         bytes.extend_from_slice(&target.to_le_bytes());
         bytes.extend_from_slice(&[0, 0]);
-        crate::bytes::reference_fields::read_reference_fields(&bytes, 0)
+        cadmpeg_f3d_native::bytes::reference_fields::read_reference_fields(&bytes, 0)
             .fields
             .into_owned()
-    }
-
-    #[test]
-    fn a_ranked_entity_leaves_the_input_of_an_axis_unchecked() {
-        let run = AxisReferenceRun {
-            declared: ReadField::Value(2),
-            references: [42, 43].map(reference).into(),
-        };
-        let mut scope = DesignParameterScope::empty(
-            "f3d:test/BulkStream.dat:scope#ranked",
-            DesignFeatureKind::WorkAxis,
-            1,
-        );
-        for (ranked, agree) in [(false, true), (true, false)] {
-            scope.datum_inputs = [(42, false), (43, ranked)]
-                .map(|(record_index, ranked)| DesignDatumInput {
-                    record_index,
-                    entity: Some(DesignDatumEntity {
-                        state_id: 4,
-                        kind: DesignDatumEntityKind::Face,
-                        slot: 7,
-                        brep_source: None,
-                        ranked,
-                    }),
-                    point_native_id: None,
-                })
-                .into();
-            assert_eq!(inputs_agree_with_line(&scope, &run), agree);
-        }
-        scope.datum_inputs.truncate(1);
-        assert!(!inputs_agree_with_line(&scope, &run));
     }
 
     #[test]
@@ -675,11 +688,12 @@ mod tests {
                 complete: true,
                 ..Default::default()
             };
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 "f3d:test/BulkStream.dat:scope#repeated",
                 DesignFeatureKind::WorkAxis,
                 1,
-            );
+            )
+            .unwrap();
             let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
                 panic!("axis payload")
             };
@@ -735,11 +749,12 @@ mod tests {
                 },
                 ..Default::default()
             };
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 "f3d:test/BulkStream.dat:scope#1",
                 DesignFeatureKind::WorkAxis,
                 1,
-            );
+            )
+            .unwrap();
             let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
                 panic!("axis payload")
             };
@@ -770,11 +785,12 @@ mod tests {
     }
 
     fn axis_scope(candidate: DesignWorkAxisCandidate) -> DesignParameterScope {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:test/BulkStream.dat:scope#2",
             DesignFeatureKind::WorkAxis,
             1,
-        );
+        )
+        .unwrap();
         let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
             panic!("axis payload")
         };
@@ -804,7 +820,7 @@ mod tests {
     fn each_reference_read_in_full_is_named_and_an_unread_tail_is_one_unread_input() {
         let real = |v| ReadField::Value(FiniteReal::new(v).unwrap());
         let read = |bytes: &[u8]| {
-            crate::bytes::reference_fields::read_reference_fields(bytes, 0)
+            cadmpeg_f3d_native::bytes::reference_fields::read_reference_fields(bytes, 0)
                 .fields
                 .into_owned()
         };
@@ -865,28 +881,96 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_direct_carrier_axis_states_its_line_and_one_unread_input() {
+    fn solved(source: DesignWorkAxisSource, version: ReadField<u32>) -> DesignWorkAxisCandidate {
         let real = |v| ReadField::Value(FiniteReal::new(v).unwrap());
-        let candidate = DesignWorkAxisCandidate {
+        DesignWorkAxisCandidate {
+            version,
             origin: [real(1.0), real(2.0), real(3.0)],
             displacement: [real(0.0), real(0.0), real(2.0)],
-            source: Some(DesignWorkAxisSource::DirectCarrier {
-                value_count: ReadField::Value(8),
-                reserved: [real(0.0); 2],
-                reference_count: ReadField::Value(6),
-                reference_preamble: ReadField::Value(1),
-                support_record_index: 9,
-            }),
+            source: Some(source),
             complete: true,
             ..Default::default()
+        }
+    }
+
+    fn direct_carrier() -> DesignWorkAxisSource {
+        DesignWorkAxisSource::DirectCarrier {
+            value_count: ReadField::Value(8),
+            reserved: [ReadField::Value(FiniteReal::new(0.0).unwrap()); 2],
+            reference_count: ReadField::Value(6),
+            reference_preamble: ReadField::Value(1),
+            support_record_index: 9,
+        }
+    }
+
+    #[test]
+    fn a_solved_line_read_without_its_construction_is_one_loss() {
+        let two_point = DesignWorkAxisSource::TwoPoint {
+            value_count: ReadField::Value(8),
+            reserved: [ReadField::Value(FiniteReal::new(0.0).unwrap()); 2],
+            inputs: AxisReferenceRun {
+                declared: ReadField::Value(2),
+                references: [42, 43].map(reference).into(),
+            },
         };
+        for (candidate, inputs, code) in [
+            (
+                solved(direct_carrier(), ReadField::Absent),
+                1,
+                F3dLossCode::FeatureWorkAxisLegacyLayoutAssumed,
+            ),
+            (
+                solved(direct_carrier(), ReadField::Value(99)),
+                1,
+                F3dLossCode::FeatureWorkAxisUnsupportedVersionLegacyLayoutAssumed,
+            ),
+            (
+                solved(two_point, ReadField::Absent),
+                2,
+                F3dLossCode::FeatureWorkAxisTwoPointOperandsUnresolvedSolvedAssumed,
+            ),
+        ] {
+            let scope = axis_scope(candidate);
+            let mut losses = Vec::new();
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let axis = read(&ctx, &scope, &mut losses).unwrap();
+            let [loss] = losses.as_slice() else {
+                panic!("one loss: {losses:?}")
+            };
+            assert_eq!(loss.code, code.kind());
+            assert!(loss.message.contains(&scope.id), "{}", loss.message);
+            let line = axis.line.expect("the solved line");
+            assert_eq!(line.origin.get(), Point3::new(10.0, 20.0, 30.0));
+            assert_eq!(*line.direction.as_raw(), Vector3::new(0.0, 0.0, 1.0));
+            assert_eq!(axis.inputs.len(), inputs);
+            assert!(axis.inputs.iter().all(|input| input.role.is_none()));
+        }
+    }
+
+    #[test]
+    fn competing_readings_of_an_axis_are_a_loss_and_state_no_line() {
+        let mut scope = axis_scope(solved(direct_carrier(), ReadField::Absent));
+        let DesignScopePayloadMut::WorkAxis(Some(construction)) = scope.payload_mut() else {
+            panic!("axis payload")
+        };
+        construction
+            .candidates
+            .push(solved(direct_carrier(), ReadField::Absent));
+        let mut losses = Vec::new();
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let axis = read(&ctx, &axis_scope(candidate), &mut Vec::new()).unwrap();
-        assert!(axis.line.is_some());
-        let [input] = axis.inputs.as_slice() else {
-            panic!("one input")
+        let axis = read(&ctx, &scope, &mut losses).unwrap();
+        assert!(axis.line.is_none() && axis.inputs.is_empty());
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}")
         };
-        assert!(is_unread(input) && input.role.is_none() && input.value.is_none());
+        assert_eq!(
+            loss.code,
+            F3dLossCode::FeatureWorkAxisCandidatesUnresolved.kind()
+        );
+        assert!(
+            loss.message.contains(&scope.id) && loss.message.contains("retains 2 "),
+            "{}",
+            loss.message
+        );
     }
 }

@@ -1,47 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `Mesh` schema (spec §12) as a triangle list.
 //!
-//! Each face of three or more vertices becomes a fan of triangles from its
-//! first vertex. A `leftHanded` mesh reverses each triangle, so every
-//! triangle runs counterclockwise about its front side.
+//! Each face of three or more vertices becomes the triangles that cover it. A
+//! `leftHanded` mesh reverses each triangle, so every triangle runs
+//! counterclockwise about its front side.
 
 use std::collections::BTreeSet;
 
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::unknown::part::Cause;
 
-use crate::schema::{attribute, index, integers, reals, token, vectors3, Issues};
-use crate::stage::{Prim, Stage};
+use crate::schema::{choice, index, integers, read_attribute, token, vectors3, Issues};
+use crate::stage::{Prim, Resolved, Stage};
+use crate::text::syntax::{MetaValue, Value};
 
-/// Shading normals of a triangle list.
+// resource-cap: MAX_CLIPPED_FACE = 4
+const MAX_CLIPPED_FACE: usize = 8192;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Normals {
     None,
-    /// One normal per point.
     Vertex(Vec<[f64; 3]>),
-    /// One normal per triangle corner.
     Corner(Vec<[f64; 3]>),
 }
 
-/// One named set of texture coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextureCoordinates {
-    /// The primvar name without the `primvars:` namespace.
     pub(crate) name: String,
-    /// `true` for one value per point, `false` for one per triangle corner.
     pub(crate) per_vertex: bool,
     pub(crate) values: Vec<[f64; 2]>,
 }
 
-/// One face geometry subset in triangle terms.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Subset {
     pub(crate) path: String,
     pub(crate) family: Option<String>,
-    /// Strictly increasing triangle ordinals.
     pub(crate) triangles: Vec<u32>,
 }
 
-/// A mesh read as triangles, in scene units.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MeshData {
     pub(crate) colors: Option<(cadmpeg_ir::tessellation::ColorAddressing, Vec<[f64; 4]>)>,
@@ -50,21 +46,15 @@ pub(crate) struct MeshData {
     pub(crate) points: Vec<[f64; 3]>,
     pub(crate) triangles: Vec<[u32; 3]>,
     pub(crate) normals: Normals,
-    /// The authored subdivision scheme, when it is not `none`.
     pub(crate) subdivision: Option<String>,
-    /// Faces that are not part of the surface: below three vertices, or
-    /// indexing no point.
     pub(crate) rejected_faces: usize,
+    pub(crate) approximated_faces: usize,
     pub(crate) subsets: Vec<Subset>,
-    /// Subsets that overlap another subset or name no face.
     pub(crate) dropped_subsets: Vec<String>,
-    /// Normals with an interpolation or a count that does not map to the
-    /// triangles.
     pub(crate) dropped_normals: bool,
     pub(crate) texture_coordinates: Vec<TextureCoordinates>,
-    /// Texture-coordinate primvars with an interpolation or a count that
-    /// does not map to the triangles, by primvar name.
     pub(crate) dropped_texture_coordinates: Vec<String>,
+    pub(crate) unread_tokens: Vec<String>,
 }
 
 /// Interpolation of a primvar (§11.1).
@@ -76,27 +66,116 @@ enum Interpolation {
     FaceVarying,
 }
 
-fn interpolation(prim: &Prim<'_>, name: &str, fallback: Interpolation) -> Option<Interpolation> {
-    match prim.attribute_metadata_text(name, "interpolation") {
-        None => Some(fallback),
-        Some("constant") => Some(Interpolation::Constant),
-        Some("uniform") => Some(Interpolation::Uniform),
-        Some("vertex" | "varying") => Some(Interpolation::Vertex),
-        Some("faceVarying") => Some(Interpolation::FaceVarying),
-        Some(_) => None,
+/// The number of elements of a mesh for each interpolation.
+struct Elements {
+    points: usize,
+    faces: usize,
+    corners: usize,
+}
+
+impl Elements {
+    const fn count(&self, interpolation: Interpolation) -> usize {
+        match interpolation {
+            Interpolation::Constant => 1,
+            Interpolation::Uniform => self.faces,
+            Interpolation::Vertex => self.points,
+            Interpolation::FaceVarying => self.corners,
+        }
     }
 }
 
-/// One triangle with the face it came from and the face-vertex index of
-/// each corner.
+/// One corner of a triangle: its point, its face, and its face-vertex.
+#[derive(Clone, Copy)]
 struct Corner {
+    point: usize,
     face: usize,
-    face_vertices: [usize; 3],
+    face_vertex: usize,
 }
 
-/// Reads `prim` as a mesh, or returns why it has no points or faces: it is
-/// unreadable where a value is malformed or a face does not index three
-/// points, and undecoded where it states no points or faces.
+/// A primvar with one value per element of its interpolation (§11.1).
+struct Primvar<const N: usize> {
+    interpolation: Interpolation,
+    values: Vec<[f64; N]>,
+}
+
+impl<const N: usize> Primvar<N> {
+    /// The primvar `name`, or `None` when it has no value, as an empty array
+    /// with no indices has. A primvar whose
+    /// values are not one finite tuple for each of the `expected` elements
+    /// is an error.
+    fn read(
+        prim: &Prim<'_>,
+        name: &str,
+        unauthored: Interpolation,
+        expected: impl FnOnce(Interpolation) -> usize,
+        issues: &mut Issues,
+    ) -> Result<Option<Self>, ()> {
+        let stated = |name: &str| !matches!(prim.resolve(name), None | Some(Resolved::Blocked));
+        if !stated(name) {
+            return Ok(None);
+        }
+        let expected_type = format_args!("expected {N}-component reals");
+        let read = |value: &crate::text::value::Typed| {
+            let flat = value.reals().filter(|_| value.width() == N)?;
+            Some(flat.as_chunks::<N>().0.to_vec())
+        };
+        let mut values: Vec<[f64; N]> =
+            read_attribute(prim, name, issues, expected_type, read).ok_or(())?;
+        let one = |item: &MetaValue| matches!(item, MetaValue::Value(Value::Number(size)) if size.integer == Some(1));
+        let size = prim.attribute_metadata(name, "elementSize");
+        if size.is_some_and(|item| !one(&item.value)) {
+            return Err(());
+        }
+        let indices = format!("{name}:indices");
+        if stated(&indices) {
+            values = integers(prim, &indices, issues)
+                .ok_or(())?
+                .iter()
+                .map(|at| values.get(index(*at)?).copied())
+                .collect::<Option<_>>()
+                .ok_or(())?;
+        } else if values.is_empty() {
+            return Ok(None);
+        }
+        let interpolation = if prim.attribute_metadata(name, "interpolation").is_none() {
+            unauthored
+        } else {
+            match prim.attribute_metadata_text(name, "interpolation") {
+                Some("constant") => Interpolation::Constant,
+                Some("uniform") => Interpolation::Uniform,
+                Some("vertex" | "varying") => Interpolation::Vertex,
+                Some("faceVarying") => Interpolation::FaceVarying,
+                _ => return Err(()),
+            }
+        };
+        let finite = values.iter().flatten().all(|value| value.is_finite());
+        (finite && values.len() == expected(interpolation))
+            .then_some(Some(Self {
+                interpolation,
+                values,
+            }))
+            .ok_or(())
+    }
+
+    fn at(&self, corner: Corner) -> [f64; N] {
+        self.values[match self.interpolation {
+            Interpolation::Constant => 0,
+            Interpolation::Uniform => corner.face,
+            Interpolation::Vertex => corner.point,
+            Interpolation::FaceVarying => corner.face_vertex,
+        }]
+    }
+
+    /// The values per point, or else per corner, and whether per point.
+    fn spread(self, corners: &[[Corner; 3]]) -> (bool, Vec<[f64; N]>) {
+        if self.interpolation == Interpolation::Vertex {
+            return (true, self.values);
+        }
+        let corners = corners.iter().flatten();
+        (false, corners.map(|corner| self.at(*corner)).collect())
+    }
+}
+
 pub(crate) fn read(
     stage: &Stage<'_>,
     prim: &Prim<'_>,
@@ -113,7 +192,15 @@ pub(crate) fn read(
         .into_iter()
         .filter_map(index)
         .collect();
-    let left_handed = token(prim, "orientation", issues).as_deref() == Some("leftHanded");
+    let mut unread_tokens = Vec::new();
+    let left_handed = choice(
+        prim,
+        "orientation",
+        &[("rightHanded", false), ("leftHanded", true)],
+        issues,
+        &mut unread_tokens,
+    )
+    .unwrap_or(false);
     let subdivision = match token(prim, "subdivisionScheme", issues) {
         Some(scheme) if scheme == "none" => None,
         Some(scheme) => Some(scheme),
@@ -122,6 +209,9 @@ pub(crate) fn read(
     let mut triangles = Vec::new();
     let mut corners = Vec::new();
     let mut rejected_faces = 0;
+    let mut approximated_faces = 0;
+    let mut ring = Vec::new();
+    let mut cuts = Vec::new();
     let mut start = 0_usize;
     let mut face_triangles: Vec<Vec<u32>> = Vec::new();
     for (face, count) in counts.iter().enumerate() {
@@ -134,14 +224,14 @@ pub(crate) fn read(
             rejected_faces += counts.len() - face;
             break;
         };
-        let vertices: Option<Vec<u32>> = indices
+        let vertices: Option<Vec<(usize, u32)>> = indices
             .get(start..end)
             .unwrap_or_default()
             .iter()
             .map(|value| {
                 index(*value)
                     .filter(|vertex| *vertex < points.len())
-                    .and_then(|vertex| u32::try_from(vertex).ok())
+                    .and_then(|vertex| Some((vertex, u32::try_from(vertex).ok()?)))
             })
             .collect();
         let face_start = start;
@@ -153,11 +243,22 @@ pub(crate) fn read(
             rejected_faces += 1;
             continue;
         };
-        for corner in 1..vertices.len() - 1 {
+        ring.clear();
+        cuts.clear();
+        ring.extend(
+            vertices
+                .iter()
+                .filter_map(|(vertex, _)| points.get(*vertex))
+                .map(|[x, y, z]| Point3::new(*x, *y, *z)),
+        );
+        if !cadmpeg_tessellate::polygon(&ring, MAX_CLIPPED_FACE, &mut cuts) {
+            approximated_faces += 1;
+        }
+        for [first, second, third] in cuts.iter().copied() {
             let (second, third) = if left_handed {
-                (corner + 1, corner)
+                (third, second)
             } else {
-                (corner, corner + 1)
+                (second, third)
             };
             let Ok(ordinal) = u32::try_from(triangles.len()) else {
                 rejected_faces += 1;
@@ -166,13 +267,18 @@ pub(crate) fn read(
             if let Some(list) = face_triangles.last_mut() {
                 list.push(ordinal);
             }
-            triangles.push([vertices[0], vertices[second], vertices[third]]);
-            corners.push(Corner {
+            let triangle = [first, second, third];
+            triangles.push(triangle.map(|at| vertices[at].1));
+            corners.push(triangle.map(|at| Corner {
+                point: vertices[at].0,
                 face,
-                face_vertices: [face_start, face_start + second, face_start + third],
-            });
+                face_vertex: face_start + at,
+            }));
         }
     }
+    // A face that the mesh states is a face of a subset, also when the end of
+    // the face-vertices cuts it off.
+    face_triangles.resize(counts.len(), Vec::new());
     if points.is_empty() || triangles.is_empty() {
         return Err(if rejected_faces > 0 {
             Cause::Unreadable
@@ -180,41 +286,40 @@ pub(crate) fn read(
             Cause::Undecoded
         });
     }
-    let (normals, dropped_normals) = normals(prim, &points, &counts, &corners, issues);
+    let elements = Elements {
+        points: points.len(),
+        faces: counts.len(),
+        corners: indices.len(),
+    };
+    let (normals, dropped_normals) = match normals(prim, &elements, issues) {
+        Ok(None) => (Normals::None, false),
+        Ok(Some(normals)) => match normals.spread(&corners) {
+            (true, values) => (Normals::Vertex(values), false),
+            (false, values) => (Normals::Corner(values), false),
+        },
+        Err(()) => (Normals::None, true),
+    };
     let (subsets, dropped_subsets) = subsets(stage, prim, &face_triangles, issues);
     let mut texture_coordinates = Vec::new();
     let mut dropped_texture_coordinates = Vec::new();
     for name in texture_coordinate_primvars(prim) {
-        let mapped = reals(prim, name, 2, issues).and_then(|flat| {
-            let values = flat
-                .chunks_exact(2)
-                .map(|chunk| [chunk[0], chunk[1]])
-                .collect();
-            mapped(
-                prim,
-                name,
-                values,
-                Interpolation::Constant,
-                (points.len(), &counts, &corners),
-                issues,
-            )
-        });
+        let count = |interpolation| elements.count(interpolation);
+        let primvar = Primvar::read(prim, name, Interpolation::Constant, count, issues);
         let short = name.strip_prefix("primvars:").unwrap_or(name).to_owned();
-        match mapped {
-            Some(Mapped::Vertex(values)) => texture_coordinates.push(TextureCoordinates {
-                name: short,
-                per_vertex: true,
-                values,
-            }),
-            Some(Mapped::Corner(values)) => texture_coordinates.push(TextureCoordinates {
-                name: short,
-                per_vertex: false,
-                values,
-            }),
-            None => dropped_texture_coordinates.push(short),
+        match primvar {
+            Ok(None) => {}
+            Ok(Some(primvar)) => {
+                let (per_vertex, values) = primvar.spread(&corners);
+                texture_coordinates.push(TextureCoordinates {
+                    name: short,
+                    per_vertex,
+                    values,
+                });
+            }
+            Err(()) => dropped_texture_coordinates.push(short),
         }
     }
-    let color_data = mesh_colors(prim, points.len(), &counts, &triangles, &corners, issues);
+    let color_data = mesh_colors(prim, &elements, &corners, issues);
     Ok(MeshData {
         colors: color_data.colors,
         color: color_data.color,
@@ -224,11 +329,13 @@ pub(crate) fn read(
         normals,
         subdivision,
         rejected_faces,
+        approximated_faces,
         subsets,
         dropped_subsets,
         dropped_normals,
         texture_coordinates,
         dropped_texture_coordinates,
+        unread_tokens,
     })
 }
 
@@ -257,89 +364,19 @@ pub(crate) fn texture_coordinate_primvars<'p>(prim: &Prim<'p>) -> Vec<&'p str> {
         .collect()
 }
 
-/// Primvar values mapped to the triangles.
-enum Mapped<const N: usize> {
-    /// One value per point.
-    Vertex(Vec<[f64; N]>),
-    /// One value per triangle corner.
-    Corner(Vec<[f64; N]>),
-}
-
-/// The values of primvar `name` mapped to the triangle list, after its
-/// `:indices` selectors, or `None` when its interpolation or count does not
-/// map. `topology` is the point count, the face vertex counts, and the
-/// triangle corners.
-fn mapped<const N: usize>(
-    prim: &Prim<'_>,
-    name: &str,
-    values: Vec<[f64; N]>,
-    fallback: Interpolation,
-    (point_count, counts, corners): (usize, &[i128], &[Corner]),
-    issues: &mut Issues,
-) -> Option<Mapped<N>> {
-    let values = match integers(prim, &format!("{name}:indices"), issues) {
-        Some(selectors) => selectors
-            .iter()
-            .map(|selector| index(*selector).and_then(|selector| values.get(selector).copied()))
-            .collect::<Option<Vec<_>>>()?,
-        None => values,
-    };
-    match interpolation(prim, name, fallback)? {
-        Interpolation::Vertex => (values.len() == point_count).then_some(Mapped::Vertex(values)),
-        Interpolation::Constant => values
-            .first()
-            .map(|value| Mapped::Corner(corners.iter().flat_map(|_| [*value; 3]).collect())),
-        Interpolation::Uniform => (values.len() == counts.len()).then(|| {
-            Mapped::Corner(
-                corners
-                    .iter()
-                    .flat_map(|corner| [values[corner.face]; 3])
-                    .collect(),
-            )
-        }),
-        Interpolation::FaceVarying => corners
-            .iter()
-            .flat_map(|corner| {
-                corner
-                    .face_vertices
-                    .map(|vertex| values.get(vertex).copied())
-            })
-            .collect::<Option<Vec<_>>>()
-            .map(Mapped::Corner),
-    }
-}
-
-/// The normals of the triangle list and whether authored normals were
-/// dropped. `primvars:normals` overrides `normals` (§11.3).
+/// The normals of a mesh. `primvars:normals` overrides `normals` (§11.3).
 fn normals(
     prim: &Prim<'_>,
-    points: &[[f64; 3]],
-    counts: &[i128],
-    corners: &[Corner],
+    elements: &Elements,
     issues: &mut Issues,
-) -> (Normals, bool) {
-    let (name, fallback) = if prim.has_attribute("primvars:normals") {
+) -> Result<Option<Primvar<3>>, ()> {
+    let (name, unauthored) = if prim.has_attribute("primvars:normals") {
         ("primvars:normals", Interpolation::Constant)
-    } else if prim.has_attribute("normals") {
-        ("normals", Interpolation::Vertex)
     } else {
-        return (Normals::None, false);
+        ("normals", Interpolation::Vertex)
     };
-    let Some(values) = vectors3(prim, name, issues) else {
-        return (Normals::None, true);
-    };
-    match mapped(
-        prim,
-        name,
-        values,
-        fallback,
-        (points.len(), counts, corners),
-        issues,
-    ) {
-        Some(Mapped::Vertex(values)) => (Normals::Vertex(values), false),
-        Some(Mapped::Corner(values)) => (Normals::Corner(values), false),
-        None => (Normals::None, true),
-    }
+    let count = |interpolation| elements.count(interpolation);
+    Primvar::read(prim, name, unauthored, count, issues)
 }
 
 /// The face subsets of a mesh in triangle terms, and the subsets that could
@@ -366,13 +403,11 @@ fn subsets(
             continue;
         }
         let faces = integers(subset, "indices", issues).unwrap_or_default();
-        let mut triangles: Vec<u32> = faces
-            .iter()
-            .filter_map(|face| index(*face))
-            .filter_map(|face| face_triangles.get(face))
-            .flatten()
-            .copied()
-            .collect();
+        let named = |face: &i128| face_triangles.get(index(*face)?);
+        if faces.iter().any(|face| named(face).is_none()) {
+            issues.malformed(subset, "indices", "an index names no face of the mesh");
+        }
+        let mut triangles: Vec<u32> = faces.iter().filter_map(named).flatten().copied().collect();
         triangles.sort_unstable();
         triangles.dedup();
         if triangles.is_empty() || triangles.iter().any(|triangle| claimed.contains(triangle)) {
@@ -389,66 +424,58 @@ fn subsets(
     (kept, dropped)
 }
 
-struct ColorPrimvar<const N: usize> {
-    interpolation: Interpolation,
-    values: Vec<[f64; N]>,
+/// The `primvars:displayColor` and `primvars:displayOpacity` of a prim
+/// (§11.1).
+struct DisplayColor {
+    color: Option<Primvar<3>>,
+    opacity: Option<Primvar<1>>,
+    dropped: Vec<String>,
 }
 
-fn color_primvar<const N: usize>(
-    prim: &Prim<'_>,
-    name: &str,
-    points: usize,
-    counts: &[i128],
-    issues: &mut Issues,
-) -> Result<Option<ColorPrimvar<N>>, ()> {
-    if !prim.has_attribute(name) {
-        return Ok(None);
-    }
-    if let Some(meta) = prim.attribute_metadata(name, "elementSize") {
-        use crate::text::syntax::{MetaValue, Value};
-        if !matches!(&meta.value, MetaValue::Value(Value::Number(n)) if n.integer == Some(1)) {
-            return Err(());
+impl DisplayColor {
+    fn read(
+        prim: &Prim<'_>,
+        expected: impl Fn(Interpolation) -> usize,
+        issues: &mut Issues,
+    ) -> Self {
+        fn primvar<const N: usize>(
+            prim: &Prim<'_>,
+            name: &str,
+            expected: impl Fn(Interpolation) -> usize,
+            issues: &mut Issues,
+            dropped: &mut Vec<String>,
+        ) -> Option<Primvar<N>> {
+            let attribute = format!("primvars:{name}");
+            let unauthored = Interpolation::Constant;
+            let read = Primvar::read(prim, &attribute, unauthored, expected, issues);
+            read.unwrap_or_else(|()| {
+                dropped.push(name.to_owned());
+                None
+            })
+        }
+        let mut dropped = Vec::new();
+        Self {
+            color: primvar(prim, "displayColor", &expected, issues, &mut dropped),
+            opacity: primvar(prim, "displayOpacity", &expected, issues, &mut dropped),
+            dropped,
         }
     }
-    let flat = reals(prim, name, N, issues).ok_or(())?;
-    let values: Vec<[f64; N]> = flat
-        .chunks_exact(N)
-        .map(|chunk| std::array::from_fn(|i| chunk[i]))
-        .collect();
-    let values = if prim.has_attribute(&format!("{name}:indices")) {
-        integers(prim, &format!("{name}:indices"), issues)
-            .ok_or(())?
-            .iter()
-            .map(|i| index(*i).and_then(|i| values.get(i).copied()))
-            .collect::<Option<Vec<_>>>()
-            .ok_or(())?
-    } else {
-        values
-    };
-    if prim.attribute_metadata(name, "interpolation").is_some()
-        && prim
-            .attribute_metadata_text(name, "interpolation")
-            .is_none()
-    {
-        return Err(());
+
+    fn at(&self, corner: Corner) -> [f64; 4] {
+        let color = self.color.as_ref();
+        let [r, g, b] = color.map_or(crate::color::UNSTATED, |color| color.at(corner));
+        let [a] = (self.opacity.as_ref()).map_or([1.0], |opacity| opacity.at(corner));
+        [r, g, b, a]
     }
-    let interpolation = interpolation(prim, name, Interpolation::Constant).ok_or(())?;
-    let expected = match interpolation {
-        Interpolation::Constant => 1,
-        Interpolation::Uniform => counts.len(),
-        Interpolation::Vertex => points,
-        Interpolation::FaceVarying => counts
-            .iter()
-            .try_fold(0usize, |n, count| n.checked_add(index(*count)?))
-            .ok_or(())?,
-    };
-    if values.len() != expected || values.iter().flatten().any(|v| !v.is_finite()) {
-        return Err(());
+
+    fn constant(&self) -> Option<[f64; 4]> {
+        let first = Corner {
+            point: 0,
+            face: 0,
+            face_vertex: 0,
+        };
+        (self.color.is_some() || self.opacity.is_some()).then(|| self.at(first))
     }
-    Ok(Some(ColorPrimvar {
-        interpolation,
-        values,
-    }))
 }
 
 struct MeshColorData {
@@ -459,137 +486,54 @@ struct MeshColorData {
 
 fn mesh_colors(
     prim: &Prim<'_>,
-    points: usize,
-    counts: &[i128],
-    triangles: &[[u32; 3]],
-    corners: &[Corner],
+    elements: &Elements,
+    corners: &[[Corner; 3]],
     issues: &mut Issues,
 ) -> MeshColorData {
     use cadmpeg_ir::tessellation::ColorAddressing;
-    let mut dropped = Vec::new();
-    let mut read = |name: &str, result: Result<_, ()>| match result {
-        Ok(value) => value,
-        Err(()) => {
-            dropped.push(name.to_owned());
-            None
-        }
-    };
-    let color = read(
-        "displayColor",
-        color_primvar::<3>(prim, "primvars:displayColor", points, counts, issues),
+    let display = DisplayColor::read(prim, |interpolation| elements.count(interpolation), issues);
+    let color = display.color.as_ref().map(|color| color.interpolation);
+    let opacity = display
+        .opacity
+        .as_ref()
+        .map(|opacity| opacity.interpolation);
+    let varies = |by| color == Some(by) || opacity == Some(by);
+    let (point, face) = (
+        varies(Interpolation::Vertex),
+        varies(Interpolation::Uniform),
     );
-    let opacity = match color_primvar::<1>(prim, "primvars:displayOpacity", points, counts, issues)
-    {
-        Ok(value) => value,
-        Err(()) => {
-            dropped.push("displayOpacity".to_owned());
-            None
-        }
-    };
-    let ci = color
-        .as_ref()
-        .map_or(Interpolation::Constant, |v| v.interpolation);
-    let oi = opacity
-        .as_ref()
-        .map_or(Interpolation::Constant, |v| v.interpolation);
-    let addressing = match (ci, oi) {
-        (Interpolation::Constant, Interpolation::Constant) => None,
-        (Interpolation::FaceVarying, _)
-        | (_, Interpolation::FaceVarying)
-        | (Interpolation::Vertex, Interpolation::Uniform)
-        | (Interpolation::Uniform, Interpolation::Vertex) => Some(ColorAddressing::Corner),
-        (Interpolation::Vertex, _) | (_, Interpolation::Vertex) => Some(ColorAddressing::Vertex),
-        _ => Some(ColorAddressing::Triangle),
-    };
-    let sample = |interpolation, vertex: usize, face: usize, corner: usize| match interpolation {
-        Interpolation::Constant => 0,
-        Interpolation::Uniform => face,
-        Interpolation::Vertex => vertex,
-        Interpolation::FaceVarying => corner,
-    };
-    let value = |vertex, face, corner| {
-        let [r, g, b] = color.as_ref().map_or(crate::color::UNSTATED, |v| {
-            v.values[sample(ci, vertex, face, corner)]
-        });
-        let [a] = opacity
-            .as_ref()
-            .map_or([1.0], |v| v.values[sample(oi, vertex, face, corner)]);
-        [r, g, b, a]
-    };
-    let Some(addressing) = addressing else {
-        return MeshColorData {
-            color: (color.is_some() || opacity.is_some()).then(|| value(0, 0, 0)),
-            colors: None,
-            dropped,
-        };
-    };
-    let values = match addressing {
-        ColorAddressing::Vertex => Some((0..points).map(|v| value(v, 0, 0)).collect()),
-        ColorAddressing::Triangle => Some(corners.iter().map(|c| value(0, c.face, 0)).collect()),
-        ColorAddressing::Corner => triangles
-            .iter()
-            .zip(corners)
-            .flat_map(|(triangle, c)| {
-                (0..3).map(|i| {
-                    Some(value(
-                        usize::try_from(triangle[i]).ok()?,
-                        c.face,
-                        c.face_vertices[i],
-                    ))
-                })
+    let colors = if varies(Interpolation::FaceVarying) || (point && face) {
+        let corners = corners.iter().flatten();
+        let values = corners.map(|corner| display.at(*corner)).collect();
+        Some((ColorAddressing::Corner, values))
+    } else if point {
+        let at = |point| {
+            display.at(Corner {
+                point,
+                face: 0,
+                face_vertex: 0,
             })
-            .collect(),
+        };
+        let values = (0..elements.points).map(at).collect();
+        Some((ColorAddressing::Vertex, values))
+    } else if face {
+        let values = corners.iter().map(|[first, ..]| display.at(*first));
+        Some((ColorAddressing::Triangle, values.collect()))
+    } else {
+        None
     };
-    if values.is_none() {
-        if color.is_some() {
-            dropped.push("displayColor".to_owned());
-        }
-        if opacity.is_some() {
-            dropped.push("displayOpacity".to_owned());
-        }
-    }
     MeshColorData {
-        color: None,
-        colors: values.map(|values| (addressing, values)),
-        dropped,
+        color: display.constant().filter(|_| colors.is_none()),
+        colors,
+        dropped: display.dropped,
     }
 }
 
-/// The constant display color and opacity of a gprim, when constant.
-/// Returns the color and whether a non-constant one was dropped.
+/// The display color of a prim that is no mesh, which holds one color, and
+/// whether a stated color or opacity was dropped.
 pub(crate) fn display_color(prim: &Prim<'_>, issues: &mut Issues) -> (Option<[f64; 4]>, bool) {
-    let mut dropped = false;
-    let mut constant = |name: &str, width: usize, issues: &mut Issues| -> Option<Vec<f64>> {
-        let value = attribute(prim, name, issues)?;
-        let reals = value.reals()?.to_vec();
-        let interpolation = interpolation(prim, name, Interpolation::Constant);
-        if reals.len() == width
-            || (interpolation == Some(Interpolation::Constant) && reals.len() > width)
-        {
-            reals.get(..width).map(<[f64]>::to_vec)
-        } else {
-            dropped |= !reals.is_empty();
-            None
-        }
-    };
-    let color = constant("primvars:displayColor", 3, issues);
-    let opacity = constant("primvars:displayOpacity", 1, issues);
-    let color = match (color, opacity) {
-        (None, None) => None,
-        (color, opacity) => {
-            let [r, g, b] = match color.as_deref() {
-                Some([r, g, b]) => [*r, *g, *b],
-                _ => crate::color::UNSTATED,
-            };
-            let a = opacity
-                .as_deref()
-                .and_then(<[f64]>::first)
-                .copied()
-                .unwrap_or(1.0);
-            Some([r, g, b, a])
-        }
-    };
-    (color, dropped)
+    let display = DisplayColor::read(prim, |_| 1, issues);
+    (display.constant(), !display.dropped.is_empty())
 }
 
 #[cfg(test)]

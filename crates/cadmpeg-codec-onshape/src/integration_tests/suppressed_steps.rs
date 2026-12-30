@@ -23,7 +23,6 @@ fn unresolved(feature: &mut Value) {
         json!([{"deterministicIds": [], "queryString": QUERY}]);
 }
 
-/// The messages of the losses of `Corner round` under `code`.
 fn losses<'r>(result: &'r DecodeResult, code: &str) -> Vec<&'r str> {
     result
         .report()
@@ -169,7 +168,6 @@ fn a_later_fillet_reads_the_body_that_a_suppressed_fillet_leaves_unchanged() {
     review::validate(result);
 }
 
-/// The suppressed hole `Bore` under the name `Corner round`, with the added parameters.
 fn suppressed_hole(end: &str, added: &[Value]) -> DecodeResult {
     review::decode(&review::edit(&fixture("hole"), |path, value| {
         if path.ends_with("/features.json") {
@@ -196,7 +194,7 @@ fn assert_named_once(result: &DecodeResult, key: &str) {
 }
 
 #[test]
-fn a_suppressed_hole_names_a_control_that_it_does_not_store() {
+fn a_suppressed_hole_names_the_depth_reference_that_it_does_not_store() {
     let result = suppressed_hole(
         "BLIND",
         &[
@@ -206,7 +204,11 @@ fn a_suppressed_hole_names_a_control_that_it_does_not_store() {
     );
     let operation = review::design_operation(result.ir(), "Bore");
     assert_eq!(operation["kind"], "hole", "{operation}");
-    assert_named_once(&result, "depthToTip");
+    let assumed = losses(&result, "onshape/history.hole-default-assumed");
+    assert!(
+        matches!(assumed.as_slice(), [loss] if loss.contains("depthToTip")),
+        "{assumed:?}"
+    );
     review::validate(result);
 }
 

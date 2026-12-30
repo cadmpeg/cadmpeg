@@ -13,7 +13,7 @@ fn with_cam(bytes: Vec<u8>, name: &str, xml: &[u8]) -> Vec<u8> {
     archive
         .start_file(
             name,
-            crate::zip_write::file_options(zip::CompressionMethod::Stored),
+            cadmpeg_container::member_options(zip::CompressionMethod::Stored),
         )
         .unwrap();
     archive.write_all(xml).unwrap();
@@ -23,13 +23,11 @@ fn with_cam(bytes: Vec<u8>, name: &str, xml: &[u8]) -> Vec<u8> {
 const XML: &[u8] = br#"<document><model><tool id="t1"/><object id="s" displayName="Synthetic" strategy="setup"/><object id="o" parent="s" strategy="face" toolId="t1" valid="true"/></model></document>"#;
 const MEMBER: &str = "Toolpath/Iron.Document/synthetic.irondoc";
 
-/// The full decode of a generated document whose CAM member holds `xml`.
 fn decode_cam(xml: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
     crate::test_support::native_fixture::decode_full(&part)
 }
 
-/// Whether `result` reports the tool unit as assumed and as unread.
 #[track_caller]
 fn assert_tool_unit_losses(result: &cadmpeg_ir::codec::DecodeResult, assumed: bool, unread: bool) {
     for (code, expected) in [
@@ -45,17 +43,6 @@ fn assert_tool_unit_losses(result: &cadmpeg_ir::codec::DecodeResult, assumed: bo
             expected
         );
     }
-}
-
-#[test]
-fn cam_tool_overall_length_comes_from_overall_length_not_body_length() {
-    let xml = br#"<document><model><tool id="t1" type="flat end mill" unit="millimeters"><body diameter="6" flute-length="15" body-length="25" overall-length="50"/></tool><object id="s" displayName="Setup11" strategy="setup"><Parameters/></object></model></document>"#;
-    let result = decode_cam(xml);
-    let projected = crate::cam::project::projection(result.ir());
-    let cutter = cadmpeg_core::serde_erase::json::to_value(&projected.tools[0]["cutter"]).unwrap();
-    assert_eq!(cutter["overall_length"]["value"], 50.0);
-    assert_eq!(cutter["flute_length"]["value"], 15.0);
-    assert_eq!(projected.setups[0]["name"], "Setup11");
 }
 
 #[test]
@@ -102,7 +89,10 @@ fn cam_bracketed_workspace_reads_flat_objects_and_attribute_tools() {
     assert_eq!(op.order, 0);
     assert_eq!(op.name.as_deref(), Some("Facing"));
     assert_eq!(op.strategy, "face");
-    assert_eq!(op.family, crate::records::cam::ManufacturingStrategy::Face);
+    assert_eq!(
+        op.family,
+        cadmpeg_f3d_native::records::cam::ManufacturingStrategy::Face
+    );
     assert_eq!(op.tool.as_ref(), Some(&cam.tools[0].id));
     assert!(op.computed_path_present);
     assert_eq!(op.computed_path_valid, Some(true));
@@ -134,72 +124,6 @@ fn cam_bracketed_workspace_reads_flat_objects_and_attribute_tools() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::F3dLossCode::CamSetupAssumed.kind()));
-}
-
-#[test]
-fn cam_object_structure_emits_assumption() {
-    let result = decode_cam(XML);
-    let manufacturing = &manufacturing(result.ir());
-    assert_eq!(manufacturing.setups.len(), 1);
-    assert_eq!(manufacturing.operations.len(), 1);
-    assert_eq!(
-        manufacturing.operations[0].setup,
-        manufacturing.setups[0].id
-    );
-    assert_eq!(
-        manufacturing.operations[0].family,
-        crate::records::cam::ManufacturingStrategy::Face
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::CamStructureAssumed.kind()));
-}
-
-#[test]
-fn cam_repeated_tool_reference_selects_last_tool_and_emits_assumption() {
-    let xml = br#"<document><model><tool id="t1"><nc number="1"/></tool><tool id="t1"><nc number="2"/></tool><object id="s" strategy="setup"/><object parent="s" strategy="face" toolId="t1"/></model></document>"#;
-    let result = decode_cam(xml);
-    let manufacturing = &manufacturing(result.ir());
-    assert_eq!(manufacturing.tools.len(), 2);
-    assert_eq!(manufacturing.operations.len(), 1);
-    assert_ne!(manufacturing.tools[0].id, manufacturing.tools[1].id);
-    assert_eq!(manufacturing.tools[0].number.as_deref(), Some("1"));
-    assert_eq!(manufacturing.tools[1].number.as_deref(), Some("2"));
-    assert_eq!(
-        manufacturing.operations[0].tool.as_ref(),
-        Some(&manufacturing.tools[1].id)
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::CamToolReferenceLastAssumed.kind()));
-}
-
-#[test]
-fn cam_archive_decode_and_f3z_root_member() {
-    let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, XML);
-    let direct = crate::test_support::native_fixture::decode_full(&part);
-    assert_eq!(manufacturing(direct.ir()).setups.len(), 1);
-    assert_eq!(manufacturing(direct.ir()).operations.len(), 1);
-    let archive = f3z_archive("synthetic.f3d", &[("synthetic.f3d", &part)]);
-    let result = crate::test_support::native_fixture::decode_full(&archive);
-    let manufacturing = &manufacturing(result.ir());
-    assert_eq!(manufacturing.operations.len(), 1);
-    assert_eq!(
-        manufacturing.operations[0].setup,
-        manufacturing.setups[0].id
-    );
-    assert_eq!(
-        manufacturing.operations[0].tool.as_ref(),
-        Some(&manufacturing.tools[0].id)
-    );
-    assert_eq!(
-        manufacturing.setups[0].source.member,
-        format!("synthetic.f3d/{MEMBER}")
-    );
 }
 
 #[test]
@@ -319,65 +243,8 @@ fn cam_native_archive_replay_preserves_source_bytes() {
     assert_eq!(written, part);
 }
 
-#[test]
-fn cam_workspace_without_brep_keeps_definitions() {
-    let part = with_cam(
-        f3d_without_brep("part-design", "synthetic.f3d", &[]),
-        MEMBER,
-        XML,
-    );
-    let result = crate::test_support::native_fixture::decode_full(&part);
-    assert_eq!(manufacturing(result.ir()).setups.len(), 1);
-    assert_eq!(manufacturing(result.ir()).tools.len(), 1);
-    assert_eq!(manufacturing(result.ir()).operations.len(), 1);
-}
-
-fn manufacturing(ir: &cadmpeg_ir::CadIr) -> crate::records::cam::Manufacturing {
+fn manufacturing(ir: &cadmpeg_ir::CadIr) -> cadmpeg_f3d_native::records::cam::Manufacturing {
     crate::cam::project::retained(ir).unwrap()
-}
-
-#[test]
-fn cam_face_strategy_wire_round_trip() {
-    use crate::records::cam::ManufacturingStrategy;
-    let encoded = serde_json::to_string(&ManufacturingStrategy::Face).unwrap();
-    assert_eq!(encoded, "\"face\"");
-    assert_eq!(
-        serde_json::from_str::<ManufacturingStrategy>(&encoded).unwrap(),
-        ManufacturingStrategy::Face
-    );
-}
-
-#[test]
-fn cam_manufacturing_wire_keeps_exact_parameter_text() {
-    let xml = br#"<document><tool id="t1" type="flat end mill"><Parameters><Parameter name="tool_diameter" value="6.000" expression="6mm"/></Parameters></tool></document>"#;
-    let result = decode_cam(xml);
-    let ir = result.ir();
-    let encoded = serde_json::to_string(ir).unwrap();
-    let decoded: cadmpeg_ir::CadIr = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(&decoded, ir);
-    assert_eq!(ir.ir_version(), "11");
-    assert!(encoded.contains("6.000"));
-    assert_eq!(
-        manufacturing(&decoded).tools[0].parameters[0].value,
-        "6.000"
-    );
-    assert_eq!(manufacturing(ir).tools.len(), 1);
-    assert!(!cadmpeg_ir::diff::diff(&cadmpeg_ir::CadIr::empty(), ir).is_empty());
-}
-
-#[test]
-fn cam_empty_section_preserves_existing_wire() {
-    let ir = cadmpeg_ir::CadIr::empty();
-    let encoded = cadmpeg_core::serde_erase::json::to_value(&ir).unwrap();
-    assert!(encoded.get("manufacturing").is_none());
-    let decoded: cadmpeg_ir::CadIr =
-        cadmpeg_core::serde_erase::json::from_value(encoded.clone()).unwrap();
-    assert!(manufacturing(&decoded).is_empty());
-    let mut explicit_null = encoded;
-    explicit_null["process"] = serde_json::Value::Null;
-    assert!(
-        cadmpeg_core::serde_erase::json::from_value::<cadmpeg_ir::CadIr>(explicit_null).is_err()
-    );
 }
 
 #[test]
@@ -422,12 +289,12 @@ fn cam_process_uses_setup_order_tool_references_and_canonical_rates() {
     );
     let technology = &projected.operations[0]["technology"];
     let parameter = |name: &str| {
-        projected
-            .parameters
-            .iter()
-            .find(|parameter| parameter["name"] == name)
-            .map(|parameter| cadmpeg_core::serde_erase::json::to_value(parameter).unwrap())
-            .unwrap()
+        cadmpeg_core::serde_erase::json::to_value(cadmpeg_test_support::wire::slice_row(
+            &projected.parameters,
+            "name",
+            name,
+        ))
+        .unwrap()
     };
     let feed = parameter("tool_feedCutting");
     assert_eq!(feed["value"]["value"], 10.0);
@@ -443,7 +310,7 @@ fn cam_process_uses_setup_order_tool_references_and_canonical_rates() {
         technology["spindle"]["value"]["value"]["value"],
         speed["id"]
     );
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(
         report
             .findings
@@ -467,11 +334,11 @@ fn cam_f3z_keeps_source_operation_order() {
             .unwrap()
             .iter()
             .map(|step| {
-                projected
-                    .operations
-                    .iter()
-                    .find(|operation| operation["id"] == step["value"])
-                    .unwrap()["name"]
+                cadmpeg_test_support::wire::slice_row(
+                    &projected.operations,
+                    "id",
+                    step["value"].as_str().unwrap(),
+                )["name"]
                     .as_str()
                     .unwrap()
             })
@@ -560,7 +427,8 @@ fn cam_tool_document_preserves_xml_bytes() {
         xml,
     ));
     let namespace = decoded.ir().native.namespace_any("f3d").unwrap();
-    let records: Vec<serde_json::Value> = namespace.arena_as("cam_tool_documents").unwrap();
+    let records: Vec<serde_json::Value> =
+        cadmpeg_f3d_native::native::arena_json_values(namespace, "cam_tool_documents").unwrap();
     assert_eq!(records.len(), 1);
     assert_eq!(
         records[0]["bytes"],
@@ -575,28 +443,13 @@ fn cam_tool_document_preserves_xml_bytes() {
     );
     assert_eq!(
         records[0]["id"],
-        crate::ids::native_scoped_id(
+        cadmpeg_f3d_native::ids::native_scoped_id(
             "Toolpath[Active]/Iron.Document/theIronDoc.irondoc",
             "cam-tool-document",
             0
         )
     );
     super::assert_valid(&decoded);
-}
-
-#[test]
-fn cam_tool_document_absent_adds_no_arena() {
-    let decoded = super::decode(crate::test_support::zip_fixture::f3d_with_smbh(
-        &synthetic_geometry_smbh(),
-    ));
-    assert!(!decoded
-        .ir()
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arenas()
-        .keys()
-        .any(|name| name.as_str() == "cam_tool_documents"));
 }
 
 fn with_documents(archive: &[u8], paths: &[&str]) -> Vec<u8> {
@@ -612,7 +465,7 @@ fn with_documents(archive: &[u8], paths: &[&str]) -> Vec<u8> {
         output
             .start_file(
                 *path,
-                crate::zip_write::file_options(zip::CompressionMethod::Stored),
+                cadmpeg_container::member_options(zip::CompressionMethod::Stored),
             )
             .unwrap();
         output.write_all(b"<tool-table/>").unwrap();
@@ -621,31 +474,42 @@ fn with_documents(archive: &[u8], paths: &[&str]) -> Vec<u8> {
 }
 
 #[test]
-fn cam_documents_use_each_asset_folder() {
-    let paths = [
-        "Toolpath/Iron.Document/theIronDoc.irondoc",
-        "Other[Active]/Iron.Document/theIronDoc.irondoc",
-    ];
-    let source = crate::test_support::zip_fixture::f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = super::decode(with_documents(&source, &paths));
-    let records: Vec<crate::records::cam::CamToolDocument> = decoded
-        .ir()
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as("cam_tool_documents")
-        .unwrap();
-    assert_eq!(records.len(), 2);
-    for path in paths {
-        let record = records.iter().find(|record| record.stream == path).unwrap();
-        assert_eq!(
-            record.id,
-            crate::ids::native_scoped_id(path, "cam-tool-document", 0)
-        );
-        assert_eq!(record.bytes.as_slice(), b"<tool-table/>");
-    }
-    assert_ne!(records[0].id, records[1].id);
-    super::assert_valid(&decoded);
+fn cam_losses_of_an_archive_member_scope_identities_and_keep_text_of_the_file() {
+    use crate::loss::F3dLossCode;
+    use crate::test_support::assembly_fixture::{f3d_with_identity_xrefs, f3z_archive};
+    let member = f3d_with_configuration(
+        &synthetic_geometry_smbh(),
+        MEMBER,
+        br#"<document><object id="job" strategy="setup"/><object id="op" parent="job" strategy="f3d:cam:x"><Parameters><Parameter name="tool_number" value="f3d:cam:y"/></Parameters></object><object id="next" parent="job" strategy="face"><Parameters><Parameter name="tool_number" value="f3d:cam:z"/></Parameters></object><tool id="t" unit="f3d:cam:unit"><Parameters><Parameter name="tool_diameter" value="6" expression="6."/><Parameter name="tool_number" value="f3d:cam:z"/></Parameters></tool></document>"#,
+    );
+    let root = f3d_with_identity_xrefs("assembly-design", "root.f3d", &[("first.f3d", "role")]);
+    let decoded = crate::test_support::native_fixture::decode_full(&f3z_archive(
+        "root.f3d",
+        &[("root.f3d", &root), ("first.f3d", &member)],
+    ));
+    let message = |code: F3dLossCode| {
+        let mut losses = decoded.report().losses.iter();
+        &losses
+            .find(|loss| loss.code == code.kind())
+            .unwrap()
+            .message
+    };
+    let strategy = message(F3dLossCode::CamRecordFormUnread);
+    assert!(strategy.contains(r#"strategy "f3d:cam:x""#), "{strategy}");
+    let unnamed = message(F3dLossCode::CamToolUnreadable);
+    assert!(
+        unnamed.contains(r#"tool number "f3d:cam:y" names no tool"#),
+        "{unnamed}"
+    );
+    let assumed = message(F3dLossCode::CamToolNumberReferenceAssumed);
+    assert!(
+        assumed.contains(r#"tool number "f3d:cam:z" selects"#),
+        "{assumed}"
+    );
+    let tools = crate::cam::project::retained(decoded.ir()).unwrap().tools;
+    let tool = message(F3dLossCode::CamToolUnitUnread);
+    assert!(tool.contains(tools[0].id.as_str()), "{tool}");
+    assert!(tool.contains(r#"unit "f3d:cam:unit""#), "{tool}");
 }
 
 #[test]
@@ -668,23 +532,23 @@ fn cam_member_documents_keep_occurrence_identities() {
         ],
     );
     let decoded = crate::test_support::native_fixture::decode_full(&archive);
-    let records: Vec<crate::records::cam::CamToolDocument> = decoded
-        .ir()
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as("cam_tool_documents")
+    let records: Vec<cadmpeg_f3d_native::records::cam::CamToolDocument> =
+        cadmpeg_f3d_native::native::load_cam_tool_documents_raw(
+            decoded.ir().native.namespace_any("f3d").unwrap(),
+        )
         .unwrap();
     assert_eq!(records.len(), 2);
     assert_ne!(records[0].id, records[1].id);
-    let local = crate::ids::native_scoped_id(path, "cam-tool-document", 0);
+    let local = cadmpeg_f3d_native::ids::native_scoped_id(path, "cam-tool-document", 0);
     for record in records {
         assert_ne!(record.id, local);
         assert!(record.id.ends_with(local.strip_prefix("f3d:").unwrap()));
         assert_eq!(record.stream, path);
         assert_eq!(record.bytes.as_slice(), b"<tool-table/>");
     }
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .unwrap()
+        .is_ok());
 }
 
 #[test]

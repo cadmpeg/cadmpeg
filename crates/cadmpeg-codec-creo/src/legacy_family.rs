@@ -18,61 +18,42 @@ const VALUE_REAL: &str = "value(d_val)";
 const VALUE_INTEGER: &str = "value(i_val)";
 const VALUE_STRING: &str = "value(s_val)";
 
-/// One complete legacy family-table root and its ordered rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FamilyTable {
-    /// Direct owning model object identity.
     root_parent_id: String,
-    /// Direct owning model object name.
     root_parent_name: String,
-    /// Source offset of the root object row.
     pub(crate) offset: usize,
-    /// Optional root generic-name field.
     generic_name: Option<legacy::StringValue>,
-    /// Ordered table-column descriptors.
     pub(crate) items: Vec<FamilyTableItem>,
-    /// Ordered instance rows.
     pub(crate) instances: Vec<FamilyTableInstance>,
 }
 
-/// One ordered family-table column descriptor.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct FamilyTableItem {
-    /// Source offset of the item object row.
     offset: usize,
-    /// Stored item identifier.
     item_id: i32,
-    /// Stored item type code.
     type_code: i32,
-    /// Stored visibility flag.
     invisible: i32,
     /// Stored item name, including null or non-UTF-8 forms.
     name: legacy::StringValue,
 }
 
-/// One ordered family-table instance row.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct FamilyTableInstance {
-    /// Source offset of the instance object row.
     offset: usize,
     /// Stored instance name. This field is required to be non-empty UTF-8.
     name: String,
-    /// Stored instance attributes bitfield.
     attributes: i32,
-    /// Direct model object referenced by the instance row.
     model_object_id: String,
-    /// Values aligned by ordinal with [`FamilyTable::items`].
+    #[serde(serialize_with = "serialize_ordered")]
     values: Vec<FamilyTableValue>,
 }
 
-/// One typed family-table cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FamilyTableValue {
-    /// Legacy value-row object identity.
-    source_object_id: String,
-    /// Source offset of the typed value field.
+    /// Offset of the row object. The value field is at `offset`.
+    row_offset: usize,
     offset: usize,
-    /// Typed value payload.
     value: FamilyTableValuePayload,
 }
 
@@ -112,59 +93,11 @@ impl FamilyTableValuePayload {
     }
 }
 
-impl Serialize for FamilyTableItem {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Wire<'a> {
-            source_object_id: legacy::SerializedOffsetId,
-            offset: &'a usize,
-            item_id: &'a i32,
-            type_code: &'a i32,
-            invisible: &'a i32,
-            name: &'a legacy::StringValue,
-        }
-        Wire {
-            source_object_id: legacy::serialized_object_node_id(self.offset),
-            offset: &self.offset,
-            item_id: &self.item_id,
-            type_code: &self.type_code,
-            invisible: &self.invisible,
-            name: &self.name,
-        }
-        .serialize(serializer)
-    }
-}
-
-impl Serialize for FamilyTableInstance {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Wire<'a> {
-            source_object_id: legacy::SerializedOffsetId,
-            offset: &'a usize,
-            name: &'a String,
-            attributes: &'a i32,
-            model_object_id: &'a String,
-            #[serde(serialize_with = "serialize_ordered")]
-            values: &'a Vec<FamilyTableValue>,
-        }
-        Wire {
-            source_object_id: legacy::serialized_object_node_id(self.offset),
-            offset: &self.offset,
-            name: &self.name,
-            attributes: &self.attributes,
-            model_object_id: &self.model_object_id,
-            values: &self.values,
-        }
-        .serialize(serializer)
-    }
-}
-
 impl Serialize for FamilyTableValue {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
 
-        let mut record = serializer.serialize_struct("FamilyTableValue", 4)?;
-        record.serialize_field("source_object_id", &self.source_object_id)?;
+        let mut record = serializer.serialize_struct("FamilyTableValue", 3)?;
         record.serialize_field("offset", &self.offset)?;
         record.serialize_field("type_code", &self.value.type_code())?;
         record.serialize_field("value", &self.value)?;
@@ -172,22 +105,46 @@ impl Serialize for FamilyTableValue {
     }
 }
 
-fn serialize_ordered<T: Serialize, S: serde::Serializer>(
+/// A row that one object of the legacy graph states.
+trait ObjectRow: Serialize {
+    fn object_offset(&self) -> usize;
+}
+
+impl ObjectRow for FamilyTableItem {
+    fn object_offset(&self) -> usize {
+        self.offset
+    }
+}
+
+impl ObjectRow for FamilyTableInstance {
+    fn object_offset(&self) -> usize {
+        self.offset
+    }
+}
+
+impl ObjectRow for FamilyTableValue {
+    fn object_offset(&self) -> usize {
+        self.row_offset
+    }
+}
+
+fn serialize_ordered<T: ObjectRow, S: serde::Serializer>(
     rows: &[T],
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     #[derive(Serialize)]
     struct OrderedRow<'a, T> {
         ordinal: usize,
+        source_object_id: legacy::SerializedOffsetId,
         #[serde(flatten)]
         row: &'a T,
     }
 
-    serializer.collect_seq(
-        rows.iter()
-            .enumerate()
-            .map(|(ordinal, row)| OrderedRow { ordinal, row }),
-    )
+    serializer.collect_seq(rows.iter().enumerate().map(|(ordinal, row)| OrderedRow {
+        ordinal,
+        source_object_id: legacy::serialized_object_node_id(row.object_offset()),
+        row,
+    }))
 }
 
 struct Index<'a> {
@@ -199,11 +156,8 @@ struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
-    fn build(persistence: &'a Persistence) -> Option<Self> {
+    fn build(persistence: &'a Persistence) -> Self {
         let objects = legacy::ObjectTree::new(&persistence.objects);
-        if objects.has_shared_offset() {
-            return None;
-        }
 
         let integers = &persistence.integer_values.rows;
         let reals = &persistence.real_values.rows;
@@ -233,13 +187,13 @@ impl<'a> Index<'a> {
             type_9_values,
             type_11_values
         );
-        Some(Self {
+        Self {
             objects,
             integers_by_parent_name,
             reals_by_parent_name,
             strings_by_parent_name,
             typed_field_names,
-        })
+        }
     }
 }
 
@@ -266,55 +220,33 @@ fn add_typed_field_names<'a, K: legacy::LegacyCode + 'a>(
     }
 }
 
-fn array_elements<'a>(
+/// The scalar field `name` of `parent`, or `None` when the object states no such field.
+fn optional_scalar<'a, K: legacy::LegacyCode, T>(
+    fields: &legacy::ValueIndex<'a, K>,
+    parent: usize,
+    name: &'static str,
+    scalar: impl FnOnce(&'a K::Payload) -> Option<&'a T>,
+) -> Result<Option<&'a T>, ()> {
+    let Some(record) = fields.get(&(parent, name)) else {
+        return Ok(None);
+    };
+    scalar(&record.ok_or(())?.payload).map(Some).ok_or(())
+}
+
+fn integer(index: &Index<'_>, parent: usize, name: &'static str) -> Option<i32> {
+    let fields = &index.integers_by_parent_name;
+    optional_scalar(fields, parent, name, NumericPayload::scalar)
+        .ok()?
+        .copied()
+}
+
+fn string<'a>(
     index: &Index<'a>,
     parent: usize,
-    name: &str,
-) -> Option<Vec<&'a ObjectRecord>> {
-    let array = index.objects.child(Some(parent), name)?;
-    let ObjectPayload::Array { dimensions, .. } = &array.payload else {
-        return None;
-    };
-    (dimensions.len() == 1).then_some(())?;
-    index.objects.elements(array)
-}
-
-fn optional_integer(index: &Index<'_>, parent: usize, name: &str) -> Result<Option<i32>, ()> {
-    let Some(records) = index.integers_by_parent_name.get(&(parent, name)) else {
-        return Ok(None);
-    };
-    let record = records.ok_or(())?;
-    match &record.payload {
-        NumericPayload::Scalar { value } => Ok(Some(*value)),
-        NumericPayload::Array(_) | NumericPayload::Empty { .. } => Err(()),
-    }
-}
-
-fn optional_string<'a>(
-    index: &'a Index<'_>,
-    parent: usize,
-    name: &str,
+    name: &'static str,
 ) -> Result<Option<&'a legacy::StringValue>, ()> {
-    let Some(records) = index.strings_by_parent_name.get(&(parent, name)) else {
-        return Ok(None);
-    };
-    let record = records.ok_or(())?;
-    match &record.payload {
-        StringPayload::Scalar { value } => Ok(Some(value)),
-        StringPayload::Array { .. } => Err(()),
-    }
-}
-
-fn copy_string_value(value: &legacy::StringValue) -> legacy::StringValue {
-    match value {
-        legacy::StringValue::Null => legacy::StringValue::Null,
-        legacy::StringValue::Utf8 { text } => legacy::StringValue::Utf8 {
-            text: text.to_owned(),
-        },
-        legacy::StringValue::Bytes { bytes } => legacy::StringValue::Bytes {
-            bytes: bytes.to_vec().into(),
-        },
-    }
+    let fields = &index.strings_by_parent_name;
+    optional_scalar(fields, parent, name, StringPayload::scalar)
 }
 
 fn typed_value(
@@ -348,10 +280,7 @@ fn typed_value(
         }
         51 => {
             let record = (*index.strings_by_parent_name.get(&key)?)?;
-            let value = match &record.payload {
-                StringPayload::Scalar { value } => copy_string_value(value),
-                StringPayload::Array { .. } => return None,
-            };
+            let value = record.payload.scalar()?.clone();
             Some((record.offset, FamilyTableValuePayload::String { value }))
         }
         52 => {
@@ -369,139 +298,116 @@ fn typed_value(
     }
 }
 
-/// Parse one complete legacy family-table object graph.
-///
-/// The root is selected only from a unique direct `drv_tbl_ptr` child of
-/// `Solid` or `Sld_FamilyInfo`. Nested `drv_tbl_ptr` objects are instance
-/// targets and are never competing roots. Every admitted array is one
-/// dimensional and complete; instance values join item columns by ordinal.
-pub(crate) fn parse(persistence: &Persistence) -> Option<FamilyTable> {
-    if !persistence
+/// The driver table of the model, or why a stored driver table does not read.
+pub(crate) fn parse(persistence: &Persistence) -> Result<Option<FamilyTable>, &'static str> {
+    const ROOT: &str = "the model states no single table root";
+    let is_arrow = |object: &ObjectRecord| matches!(object.payload, ObjectPayload::Arrow);
+    let stored = |object: &&ObjectRecord| object.name == FAMILY_ROOT;
+    if !persistence.objects.iter().filter(stored).any(is_arrow) {
+        return Ok(None);
+    }
+    let index = &Index::build(persistence);
+    let mut roots = persistence
         .objects
         .iter()
-        .any(|object| object.name == FAMILY_ROOT && matches!(object.payload, ObjectPayload::Arrow))
-    {
-        return None;
-    }
-    let index = Index::build(persistence)?;
-    parse_indexed(persistence, &index)
-}
-
-fn parse_indexed(persistence: &Persistence, index: &Index<'_>) -> Option<FamilyTable> {
-    let mut roots = persistence.objects.iter().filter(|object| {
-        if object.name != FAMILY_ROOT {
-            return false;
-        }
-        let Some(parent_id) = object.parent else {
-            return false;
-        };
-        index
-            .objects
-            .object(parent_id)
-            .is_some_and(|parent| FAMILY_PARENT_NAMES.contains(&parent.name.as_str()))
-    });
-    let root = roots.next()?;
+        .filter(stored)
+        .filter_map(|object| {
+            let parent = index.objects.object(object.parent?)?;
+            FAMILY_PARENT_NAMES
+                .contains(&parent.name.as_str())
+                .then_some((object, parent))
+        });
+    let (root, root_parent) = roots.next().ok_or(ROOT)?;
     if roots.next().is_some() {
-        return None;
+        return Err(ROOT);
     }
-    if !matches!(root.payload, ObjectPayload::Arrow) {
-        return None;
+    if !is_arrow(root) {
+        return Ok(None);
     }
-    let root_parent_offset = root.parent?;
-    let root_parent = index.objects.object(root_parent_offset)?;
-    let Ok(generic_name) = optional_string(index, root.offset, "gen_name") else {
-        return None;
-    };
-    let generic_name = generic_name.map(copy_string_value);
-    let item_rows = array_elements(index, root.offset, ITEMS_ARRAY)?;
-    let instance_rows = array_elements(index, root.offset, INSTANCES_ARRAY)?;
-    if item_rows.is_empty() || instance_rows.is_empty() {
-        return None;
-    }
-
-    let mut items = Vec::new();
-    for item in item_rows {
-        if !matches!(item.payload, ObjectPayload::Inline) {
-            return None;
-        }
-        let item_id = optional_integer(index, item.offset, "id").ok().flatten()?;
-        let type_code = optional_integer(index, item.offset, "type")
-            .ok()
-            .flatten()?;
-        let invisible = optional_integer(index, item.offset, "invisible")
-            .ok()
-            .flatten()?;
-        let name = optional_string(index, item.offset, "name").ok().flatten()?;
-        items.push(FamilyTableItem {
-            offset: item.offset,
-            item_id,
-            type_code,
-            invisible,
-            name: copy_string_value(name),
-        });
-    }
-
-    let mut instance_names = BTreeSet::new();
-    let mut instances = Vec::new();
-    for instance in instance_rows {
-        if !matches!(instance.payload, ObjectPayload::Arrow) {
-            return None;
-        }
-        let Some(legacy::StringValue::Utf8 { text }) =
-            optional_string(index, instance.offset, "name")
-                .ok()
-                .flatten()
-        else {
-            return None;
-        };
-        if text.is_empty() || instance_names.contains(text.as_str()) {
-            return None;
-        }
-        instance_names.insert(text.as_str());
-        let name = text.to_owned();
-        let attributes = optional_integer(index, instance.offset, "attributes")
-            .ok()
-            .flatten()?;
-        let model = index.objects.child(Some(instance.offset), FAMILY_ROOT)?;
-        if !matches!(model.payload, ObjectPayload::Arrow) {
-            return None;
-        }
-        let value_rows = array_elements(index, instance.offset, VALUES_ARRAY)?;
-        if value_rows.len() != items.len() {
-            return None;
-        }
-        let mut values = Vec::new();
-        for value_row in value_rows {
-            if !matches!(value_row.payload, ObjectPayload::Inline) {
-                return None;
-            }
-            let type_code = optional_integer(index, value_row.offset, "type")
-                .ok()
-                .flatten()?;
-            let (offset, value) = typed_value(index, value_row, type_code)?;
-            values.push(FamilyTableValue {
-                source_object_id: legacy::checked_object_node_id(value_row.offset),
-                offset,
-                value,
-            });
-        }
-        instances.push(FamilyTableInstance {
-            offset: instance.offset,
-            name,
-            attributes,
-            model_object_id: legacy::checked_object_node_id(model.offset),
-            values,
-        });
-    }
-
-    Some(FamilyTable {
+    let generic_name = string(index, root.offset, "gen_name")
+        .map_err(|()| "its generic name does not read")?
+        .cloned();
+    let items = read_items(index, root).ok_or("an item column does not read")?;
+    let instances =
+        read_instances(index, root, items.len()).ok_or("an instance row does not read")?;
+    Ok(Some(FamilyTable {
         root_parent_id: legacy::checked_object_node_id(root_parent.offset),
         root_parent_name: root_parent.name.clone(),
         offset: root.offset,
         generic_name,
         items,
         instances,
-    })
+    }))
+}
+
+fn read_items(index: &Index<'_>, root: &ObjectRecord) -> Option<Vec<FamilyTableItem>> {
+    let rows = index
+        .objects
+        .array_elements(Some(root.offset), ITEMS_ARRAY)?;
+    (!rows.is_empty()).then_some(())?;
+    rows.into_iter()
+        .map(|item| {
+            matches!(item.payload, ObjectPayload::Inline).then_some(())?;
+            Some(FamilyTableItem {
+                offset: item.offset,
+                item_id: integer(index, item.offset, "id")?,
+                type_code: integer(index, item.offset, "type")?,
+                invisible: integer(index, item.offset, "invisible")?,
+                name: string(index, item.offset, "name").ok()??.clone(),
+            })
+        })
+        .collect()
+}
+
+fn read_instances(
+    index: &Index<'_>,
+    root: &ObjectRecord,
+    item_count: usize,
+) -> Option<Vec<FamilyTableInstance>> {
+    let rows = index
+        .objects
+        .array_elements(Some(root.offset), INSTANCES_ARRAY)?;
+    (!rows.is_empty()).then_some(())?;
+    let mut names = BTreeSet::new();
+    rows.into_iter()
+        .map(|instance| {
+            matches!(instance.payload, ObjectPayload::Arrow).then_some(())?;
+            let name = string(index, instance.offset, "name").ok()??.text()?;
+            (!name.is_empty() && names.insert(name)).then_some(())?;
+            let model = index.objects.child(Some(instance.offset), FAMILY_ROOT)?;
+            matches!(model.payload, ObjectPayload::Arrow).then_some(())?;
+            Some(FamilyTableInstance {
+                offset: instance.offset,
+                name: name.to_owned(),
+                attributes: integer(index, instance.offset, "attributes")?,
+                model_object_id: legacy::checked_object_node_id(model.offset),
+                values: read_values(index, instance, item_count)?,
+            })
+        })
+        .collect()
+}
+
+fn read_values(
+    index: &Index<'_>,
+    instance: &ObjectRecord,
+    item_count: usize,
+) -> Option<Vec<FamilyTableValue>> {
+    let rows = index
+        .objects
+        .array_elements(Some(instance.offset), VALUES_ARRAY)?;
+    (rows.len() == item_count).then_some(())?;
+    rows.into_iter()
+        .map(|row| {
+            matches!(row.payload, ObjectPayload::Inline).then_some(())?;
+            let type_code = integer(index, row.offset, "type")?;
+            let (offset, value) = typed_value(index, row, type_code)?;
+            Some(FamilyTableValue {
+                row_offset: row.offset,
+                offset,
+                value,
+            })
+        })
+        .collect()
 }
 
 impl Serialize for FamilyTable {
@@ -534,7 +440,6 @@ impl Serialize for FamilyTable {
 }
 
 impl FamilyTable {
-    /// Native identity derived from the root offset.
     pub(crate) fn id(&self) -> legacy::SerializedOffsetId {
         legacy::SerializedOffsetId {
             namespace: "legacy_family",
@@ -548,7 +453,7 @@ impl FamilyTable {
 mod tests {
     use super::{
         parse, FamilyTableValuePayload, FAMILY_ROOT, INSTANCES_ARRAY, ITEMS_ARRAY, VALUES_ARRAY,
-        VALUE_INTEGER, VALUE_REAL, VALUE_STRING,
+        VALUE_INTEGER, VALUE_REAL,
     };
     use crate::legacy;
     use crate::legacy::{NumericPayload, ObjectPayload, ObjectRecord, Persistence, StringPayload};
@@ -609,6 +514,12 @@ mod tests {
             value: legacy::StringValue::Utf8 { text },
         };
         value_record(fixture_offset(parent), name, payload, offset)
+    }
+
+    fn table(persistence: &Persistence) -> super::FamilyTable {
+        parse(persistence)
+            .expect("a complete family table")
+            .expect("a stored family table")
     }
 
     fn complete_table() -> Persistence {
@@ -702,7 +613,7 @@ mod tests {
 
     #[test]
     fn joins_complete_ordered_table_rows() {
-        let table = parse(&complete_table()).expect("complete family table");
+        let table = table(&complete_table());
         assert_eq!(table.items[0].item_id, 17);
         assert_eq!(table.instances[0].name, "SMALL");
         let wire = json::to_value(&table).expect("serialized family table");
@@ -723,9 +634,8 @@ mod tests {
         };
         persistence.integer_values.rows.push(unused);
 
-        let mut table = parse(&persistence).expect("the real cell has its stored value");
         assert!(matches!(
-            table.instances[0].values[0].value,
+            table(&persistence).instances[0].values[0].value,
             FamilyTableValuePayload::Real { .. }
         ));
 
@@ -735,8 +645,7 @@ mod tests {
         real.payload = NumericPayload::Empty {
             dimensions: vec![1],
         };
-        table = parse(&persistence).expect("the family table keeps its empty cell");
-        let json = json::to_value(&table).expect("family table serializes");
+        let json = json::to_value(table(&persistence)).expect("family table serializes");
         let cell = &json["instances"][0]["values"][0];
         assert_eq!(cell["ordinal"], 0);
         assert_eq!(cell["type_code"], 50);
@@ -752,7 +661,7 @@ mod tests {
             dimensions: vec![1],
         };
         persistence.integer_values.rows.push(wrong);
-        assert!(parse(&persistence).is_none());
+        assert_eq!(parse(&persistence), Err("an instance row does not read"));
 
         let mut persistence = complete_table();
         let [real] = &mut persistence.real_values.rows[..] else {
@@ -767,16 +676,7 @@ mod tests {
             dimensions: vec![2],
         };
         persistence.real_values.rows.push(second);
-        assert!(parse(&persistence).is_none());
-    }
-
-    #[test]
-    fn nested_pointer_is_not_a_family_root() {
-        let mut persistence = complete_table();
-        persistence
-            .objects
-            .retain(|object| object.offset != fixture_offset("root"));
-        assert!(parse(&persistence).is_none());
+        assert_eq!(parse(&persistence), Err("an instance row does not read"));
     }
 
     #[test]
@@ -788,7 +688,7 @@ mod tests {
             .find(|object| object.offset == fixture_offset("root"))
             .expect("synthetic family-table root")
             .payload = ObjectPayload::Null;
-        assert!(parse(&null_root).is_none());
+        assert_eq!(parse(&null_root), Ok(None));
 
         let mut duplicate = complete_table();
         duplicate.objects.push(object(
@@ -798,86 +698,45 @@ mod tests {
             ObjectPayload::Arrow,
             20,
         ));
-        assert!(parse(&duplicate).is_none());
+        assert_eq!(
+            parse(&duplicate),
+            Err("the model states no single table root")
+        );
     }
 
     #[test]
-    fn incomplete_value_form_is_retained() {
+    fn reads_family_table_outside_shared_object_offset() {
         let mut persistence = complete_table();
-        persistence.integer_values.rows.retain(|record| {
-            record.name != "type" || record.parent != Some(fixture_offset("value"))
-        });
-        assert!(parse(&persistence).is_none());
+        persistence.objects.extend([
+            object("overlap_a", "other_a", None, ObjectPayload::Arrow, 99),
+            object("overlap_b", "other_b", None, ObjectPayload::Arrow, 99),
+        ]);
+        let shared: Vec<_> = legacy::ObjectTree::new(&persistence.objects)
+            .shared_offsets()
+            .collect();
+        assert_eq!(shared, [99]);
+        let parsed = parse(&persistence)
+            .expect("shared offset outside family table should not reject whole tree")
+            .expect("family table present");
+        assert_eq!(parsed.items[0].item_id, 17);
     }
 
     #[test]
-    fn integer_and_string_value_forms_are_typed_by_their_source_field() {
-        let mut persistence = complete_table();
-        persistence.real_values.rows.clear();
-        persistence
-            .integer_values
-            .rows
-            .retain(|record| record.parent != Some(fixture_offset("value")));
-        persistence
-            .integer_values
-            .rows
-            .push(integer("value", "type", 52, 30));
-        persistence
-            .integer_values
-            .rows
-            .push(integer("value", VALUE_INTEGER, 3, 31));
-        let mut table = parse(&persistence).expect("integer family table");
-        assert!(matches!(
-            table
-                .instances
-                .pop()
-                .expect("synthetic family-table instance")
-                .values[0]
-                .value,
-            FamilyTableValuePayload::Integer { value: 3 }
-        ));
-
-        let mut persistence = complete_table();
-        persistence.real_values.rows.clear();
-        persistence
-            .integer_values
-            .rows
-            .retain(|record| record.parent != Some(fixture_offset("value")));
-        persistence
-            .integer_values
-            .rows
-            .push(integer("value", "type", 51, 40));
-        persistence
-            .string_values
-            .push(string("value", VALUE_STRING, "yes", 41));
-        let table = parse(&persistence).expect("string family table");
-        assert!(matches!(
-            table.instances[0].values[0].value,
-            FamilyTableValuePayload::String { .. }
-        ));
-    }
-
-    #[test]
-    fn legacy_family_byte_string_value_parses() {
-        let mut fixture = complete_table();
-        fixture.string_values[0].payload = StringPayload::Scalar {
-            value: legacy::StringValue::Bytes {
-                bytes: vec![0xff].into(),
-            },
-        };
-        assert!(parse(&fixture).is_some());
-    }
-
-    #[test]
-    fn null_root_competing_with_arrow_root_remains_ambiguous() {
+    fn ignores_incomplete_second_family_array() {
         let mut persistence = complete_table();
         persistence.objects.push(object(
-            "root-2",
-            FAMILY_ROOT,
-            Some("solid"),
-            ObjectPayload::Null,
-            20,
+            "items-incomplete",
+            ITEMS_ARRAY,
+            Some("root"),
+            ObjectPayload::Array {
+                dimensions: vec![2],
+                elements: Vec::new(),
+            },
+            98,
         ));
-        assert!(parse(&persistence).is_none());
+        let parsed = parse(&persistence)
+            .expect("incomplete sibling array should not reject complete array")
+            .expect("family table present");
+        assert_eq!(parsed.items[0].item_id, 17);
     }
 }

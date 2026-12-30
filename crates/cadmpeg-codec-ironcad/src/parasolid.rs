@@ -4,15 +4,19 @@
 //! Each record decodes as one neutral-binary transmit through the shared XT
 //! driver of `cadmpeg_parasolid`.
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::attributes::SourceAttribute;
-use cadmpeg_ir::document::{CadIr, SourceMeta, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, StreamName, UnknownRecord};
 use cadmpeg_parasolid::records::PrimaryRecords;
+use cadmpeg_parasolid::stream::{description_kind, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
@@ -20,42 +24,30 @@ use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles,
     XtScopeRole,
 };
-use cadmpeg_parasolid::xt::issue::{completion_bound_facts, intersection_rejection_message};
+use cadmpeg_parasolid::xt::issue::{completion_losses, XtCompletionLoss};
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
-use cadmpeg_parasolid::xt::policy::{
-    EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
-    XtProjectionSite,
-};
-use cadmpeg_parasolid::xt::stream::{description_kind, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
+use cadmpeg_parasolid::xt::XtDecode;
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
 use std::collections::BTreeMap;
 
 use crate::loss::IronCadLossCode;
 
-/// Identity format of the entities that the transmit decode mints.
 const BUILDER_FORMAT: &str = "ironcad:";
 
-/// The B-rep arenas, attributes, loss texts, and given-up parts of one decoded
-/// transmit.
 #[derive(Debug, Default)]
 pub(crate) struct TransmitGeometry {
-    /// Bodies, topology, and carriers in millimetres.
     pub(crate) geometry: Topology,
-    /// Records that retain the transmit bytes of untyped carriers.
     pub(crate) unknowns: Vec<UnknownRecord>,
-    /// The attributes of the bodies and of their topology.
     pub(crate) attributes: Vec<SourceAttribute>,
-    /// The code and the text of the loss of each withheld or assumed record.
-    pub(crate) losses: Vec<(IronCadLossCode, String)>,
-    /// The parts of the transmit the decode gives up.
+    pub(crate) losses: Vec<LossNote>,
     pub(crate) given_up: Vec<GivenUpPart>,
+    pub(crate) framed_with_nodes: bool,
 }
 
-/// The identity profile of a decoded transmit: one `ironcad:brep` scope.
 struct TransmitIdentity;
 
 impl XtIdentityProfile for TransmitIdentity {
@@ -77,11 +69,9 @@ impl XtIdentityProfile for TransmitIdentity {
     }
 }
 
-/// The identity and annotation profiles of a decoded transmit.
 const PROFILES: XtProfiles<'static> =
     XtProfiles::new(&TransmitIdentity, &ParasolidAnnotationProfile);
 
-/// Decodes the bodies of one native binary Parasolid record.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     bytes: View<'_>,
@@ -110,7 +100,7 @@ fn transmit(
     neutral: &[u8],
     name: &StreamName,
 ) -> Result<TransmitGeometry, CodecError> {
-    let header = cadmpeg_parasolid::xt::stream::read(neutral, TransmitForm::Transmit)
+    let header = cadmpeg_parasolid::stream::read(neutral, TransmitForm::Transmit)
         .ok_or_else(|| CodecError::malformed("neutral Parasolid transmit has no header"))?;
     let frames = PrimaryRecords::read(neutral)?.is_some_and(|records| records.is_terminated());
     if !frames {
@@ -154,27 +144,34 @@ fn transmit(
         profile: &ParasolidFixedLayout,
         hooks: &mut host,
     };
+    let has_nodes = !cadmpeg_parasolid::stream::holds_no_node(neutral);
     let mut decoded = match cadmpeg_parasolid::xt::driver::decode(ctx, &streams, &mut xt_host)? {
         Ok(decoded) => decoded,
         Err(refused) => {
             return Ok(TransmitGeometry {
                 given_up: refused.given_up,
+                framed_with_nodes: has_nodes,
                 ..TransmitGeometry::default()
             })
         }
     };
-    let completion = cadmpeg_parasolid::xt::emitted::project::site::complete_boundaries(
+    let (mut carrier_losses, completion_messages) = decoded.complete_embedded_boundaries(
         ctx,
-        None,
-        &mut decoded,
-        &CompletionPolicy(ParasolidProjectionPolicy::new(PROFILES)),
+        PROFILES,
         name,
-        &mut Admission(ctx),
-    )?;
-    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
-        ctx,
-        &mut decoded.ir,
-        &decoded.completed_rail_orders,
+        "admit IronCAD B-rep entity",
+        &cadmpeg_ir::identity_namespace!("ironcad", "brep", "torus-sheet"),
+        |loss| match loss {
+            cadmpeg_parasolid::xt::driver::CarrierLoss::SupportPcurvesCleared(msg) => {
+                IronCadLossCode::ParasolidBodyPartial.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetUnresolved(msg) => {
+                IronCadLossCode::SurfaceTorusSheetUnresolved.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetAssumed(msg) => {
+                IronCadLossCode::SurfaceTorusSheetAssumed.note(msg)
+            }
+        },
     )?;
     let mut given_up = std::mem::take(&mut decoded.given_up);
     let mut losses: Vec<String> = decoded
@@ -188,135 +185,43 @@ fn transmit(
         .map(|loss| loss.message)
         .collect();
     let facts = &decoded.losses;
-    losses.extend(
-        facts
-            .primary
-            .iter()
-            .filter(|fact| fact.states_loss())
-            .map(ToString::to_string),
-    );
+    losses.extend(facts.primary.iter().map(ToString::to_string));
     losses.extend(decoded.projection_issues.iter().map(ToString::to_string));
     losses.extend(
         facts
             .native
             .iter()
             .chain(&facts.transfer)
-            .filter(|fact| fact.states_loss())
             .map(ToString::to_string),
     );
-    let facts = completion_bound_facts(&decoded.ir, &decoded.stats);
-    losses.extend(facts.bounded_message());
-    losses.extend(facts.unresolved_message());
-    losses.extend(intersection_rejection_message(
-        decoded.stats.counts.intersection_rejections,
-    ));
-    losses.extend(completion_messages(completion));
+    losses
+        .extend(completion_losses(&decoded.ir, &decoded.stats).map(XtCompletionLoss::into_message));
+    losses.extend(completion_messages);
     let partial = losses
         .into_iter()
-        .map(|text| (IronCadLossCode::ParasolidBodyPartial, text));
-    let unresolved = host.unresolved.iter().map(|fact| {
-        let code = IronCadLossCode::ParasolidAttributeUnresolved;
-        (code, fact.message())
-    });
+        .map(|text| IronCadLossCode::ParasolidBodyPartial.note(text));
+    let unresolved = host
+        .unresolved
+        .iter()
+        .map(|fact| IronCadLossCode::ParasolidAttributeUnresolved.note(fact.message()));
     Ok(TransmitGeometry {
         geometry: decoded.ir.geometry,
         unknowns: decoded.unknowns,
         attributes: decoded.ir.model.attributes,
-        losses: partial.chain(unresolved).collect(),
+        losses: partial
+            .chain(carrier_losses.drain(..))
+            .chain(unresolved)
+            .collect(),
         given_up,
+        framed_with_nodes: has_nodes,
     })
 }
 
-/// The projection policy of the boundary completion: the shared policy, with
-/// the host-composed keys of the derived seams, pcurves and closed-edge
-/// points.
-struct CompletionPolicy(ParasolidProjectionPolicy<'static>);
-
-impl EmittedProjectionHost for CompletionPolicy {
-    fn profiles(&self) -> XtProfiles<'_> {
-        self.0.profiles()
-    }
-
-    fn identity_key(
-        &self,
-        site: XtProjectionSite,
-        candidate: &IdentityCandidate<'_>,
-    ) -> XtKeySources {
-        if candidate.composite.is_some() {
-            return XtKeySources::Composite;
-        }
-        self.0.identity_key(site, candidate)
-    }
-
-    fn annotation_label(&self, site: XtProjectionSite) -> Option<&'static str> {
-        self.0.annotation_label(site)
-    }
-
-    fn annotation_exactness(&self, site: XtProjectionSite) -> Option<XtExactness> {
-        self.0.annotation_exactness(site)
-    }
-
-    fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
-        self.0.annotation_fields(site)
-    }
-}
-
-/// Charges each derived entity against the decode budget.
-struct Admission<'a, 'ctx>(&'a DecodeContext<'ctx>);
-
-impl cadmpeg_parasolid::xt::emitted::project::EdgeAdmission for Admission<'_, '_> {
-    fn admit_entity(&mut self) -> Result<(), CodecError> {
-        self.0.charge_entities(1, "admit IronCAD B-rep entity")?;
-        Ok(())
-    }
-}
-
-/// What the boundary completion of a transmit approximated or refused.
-fn completion_messages(
-    completion: cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion,
-) -> Vec<String> {
-    let mut messages = Vec::new();
-    if completion.refined > 0 {
-        messages.push(format!(
-            "{} surface-intersection chart(s) carry a cubic cache refined onto the intersection of their supports",
-            completion.refined
-        ));
-    }
-    messages.extend(completion.blends.issues.iter().map(ToString::to_string));
-    if completion.blends.dropped.support > 0 {
-        messages.push(format!(
-            "{} intersection support pcurve(s) on a newly cached blend do not move to the cache parameters and are removed",
-            completion.blends.dropped.support
-        ));
-    }
-    if completion.blends.dropped.coedges > 0 {
-        messages.push(format!(
-            "{} coedge(s) of a face on a newly cached blend give up a pcurve that does not move to the cache parameters by inversion of the edge curve",
-            completion.blends.dropped.coedges
-        ));
-    }
-    if completion.fitted > 0 {
-        messages.push(format!(
-            "{} surface-parameter curve(s) carry a fitted cubic cache within {} mm",
-            completion.fitted,
-            cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM
-        ));
-    }
-    messages.extend(completion.derived.refusals);
-    messages
-}
-
-/// The host state of one transmit decode.
 struct TransmitHost {
-    /// Provenance stream of the decoded entities.
     name: StreamName,
-    /// Entity count already charged against the decode budget.
     admitted_entities: u64,
-    /// Whether an unknown record already retains the transmit bytes.
     retained: bool,
-    /// The attribute records of the transmit, until they attach.
     attributes: Vec<StreamAttributes>,
-    /// The attribute records and fields that do not resolve.
     unresolved: Vec<AttributeUnresolved>,
 }
 
@@ -380,10 +285,6 @@ impl XtHostHooks for TransmitHost {
         Ok(())
     }
 
-    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
-        &[cadmpeg_core::decode::ArenaClass::Model]
-    }
-
     fn retain_stream_data(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -391,16 +292,13 @@ impl XtHostHooks for TransmitHost {
         stream: &XtStream<'_>,
         unknown: &mut UnknownRecord,
     ) -> Result<(), CodecError> {
-        if unknown.data().is_some() || self.retained {
-            return Ok(());
-        }
-        ctx.retain_bytes(
-            u64_from_index(stream.bytes.len()),
+        XtDecode::retain_stream_once(
+            ctx,
+            &mut self.retained,
+            stream.bytes,
             "retain IronCAD Parasolid transmit bytes",
-        )?;
-        unknown.retain_data(stream.bytes.to_vec());
-        self.retained = true;
-        Ok(())
+            unknown,
+        )
     }
 
     fn stream_name(&self, _stream_index: usize, _stream: &XtStream<'_>) -> Option<StreamName> {
@@ -408,8 +306,6 @@ impl XtHostHooks for TransmitHost {
     }
 }
 
-/// Moves every identity of `decoded` into the `ironcad` namespace, under
-/// `namespace` when the scene holds more than one part result.
 pub(crate) fn qualify(
     ctx: &DecodeContext<'_>,
     decoded: TransmitGeometry,
@@ -426,6 +322,7 @@ pub(crate) fn qualify(
         attributes,
         losses,
         mut given_up,
+        framed_with_nodes,
     } = decoded;
     let geometry = geometry.rewrite_identities(ctx, &mut map)?;
     let attributes = attributes.rewrite_identities(ctx, &mut map)?;
@@ -448,11 +345,10 @@ pub(crate) fn qualify(
         attributes,
         losses,
         given_up,
+        framed_with_nodes,
     })
 }
 
-/// The identity prefix that replaces the builder's format, under `namespace`
-/// when the scene holds more than one part result.
 pub(crate) fn identity_prefix(namespace: Option<&str>) -> String {
     match namespace {
         Some(namespace) => format!("ironcad:brep/{namespace}/"),
@@ -460,7 +356,9 @@ pub(crate) fn identity_prefix(namespace: Option<&str>) -> String {
     }
 }
 
-/// `message` with each builder identity prefix replaced by `prefix`.
 pub(crate) fn rewrite_message(message: &str, prefix: &str) -> String {
     message.replace(BUILDER_FORMAT, prefix)
 }
+
+#[cfg(test)]
+mod tests;

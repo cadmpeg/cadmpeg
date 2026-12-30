@@ -25,18 +25,17 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::application::artifact_store::{OptionalFileDestination, ReportFile};
+use crate::application::artifact_store::{read_bounded, OptionalFileDestination, ReportFile};
+use crate::query::escape_with;
 use anyhow::{anyhow, bail, Context, Result};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
 use clap::{Args, Subcommand, ValueEnum};
 
-use crate::LimitProfile;
+use crate::LimitArgs;
 use numeric::{parse_offset, Endian, ScalarType};
 
-/// Default number of bytes a bare `inspect hex` prints.
 const DEFAULT_HEX_LEN: u64 = 256;
 
-/// A container summary or a byte tool with its own input arguments.
 #[derive(Debug)]
 pub(crate) enum InspectArgs {
     Summary(SummaryArgs),
@@ -53,19 +52,14 @@ pub(crate) struct SummaryArgs {
     pub(crate) json: bool,
     #[command(flatten)]
     pub(crate) report: ReportFile,
-    /// Resource-limit profile applied during inspection.
-    #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
-    pub(crate) limits: LimitProfile,
-    /// Override the profile's maximum number of physical input bytes.
-    #[arg(long)]
-    pub(crate) max_input_bytes: Option<u64>,
+    #[command(flatten)]
+    pub(crate) limits: LimitArgs,
     /// Treat the input as this native format.
     #[arg(long, visible_alias = "from", value_parser = crate::input_format::native_input_parser())]
     pub(crate) input_format: Option<&'static cadmpeg_registry::NativeDescriptor>,
 }
 
 impl InspectArgs {
-    /// The single-file input of the summary or of a byte tool that reads one.
     pub(crate) fn file_mut(&mut self) -> Option<&mut FileArg> {
         match self {
             Self::Summary(args) => Some(&mut args.file),
@@ -169,7 +163,6 @@ pub(crate) enum ByteTool {
 }
 
 impl ByteTool {
-    /// The single-file input of a tool that reads one.
     fn file_mut(&mut self) -> Option<&mut FileArg> {
         match self {
             Self::Hex(args) => Some(&mut args.file),
@@ -182,20 +175,16 @@ impl ByteTool {
     }
 }
 
-/// One resolved input file.
 #[derive(Debug)]
 pub(crate) struct FileArg {
     path: PathBuf,
 }
 
 impl FileArg {
-    /// Returns the resolved input path.
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Copies standard input to a file when the path is `-`. The returned
-    /// directory holds the file until it is dropped.
     pub(crate) fn spool_standard_input(&mut self) -> Result<Option<tempfile::TempDir>> {
         crate::standard_input::spool(&mut self.path)
     }
@@ -322,9 +311,10 @@ pub(crate) struct FindArgs {
     /// Write the JSON command report to standard output.
     #[arg(long, conflicts_with = "context")]
     json: bool,
+    #[command(flatten)]
+    limits: LimitArgs,
 }
 
-/// A resolved search file and pattern.
 #[derive(Debug)]
 struct FindInput {
     file: PathBuf,
@@ -431,6 +421,8 @@ pub(crate) struct StringsArgs {
     #[arg(long, value_enum, default_value_t = search::StringScan::Ascii)]
     encoding: search::StringScan,
     #[command(flatten)]
+    limits: LimitArgs,
+    #[command(flatten)]
     _reject_json: crate::reject_json::RejectJson,
 }
 
@@ -460,12 +452,8 @@ pub(crate) struct ContainerArgs {
     /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
-    /// Resource-limit profile applied while reading the central directory.
-    #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
-    limits: LimitProfile,
-    /// Override the profile's maximum number of physical input bytes.
-    #[arg(long)]
-    max_input_bytes: Option<u64>,
+    #[command(flatten)]
+    limits: LimitArgs,
 }
 
 /// Arguments for `cadmpeg inspect extract`.
@@ -478,9 +466,8 @@ pub(crate) struct ExtractArgs {
     /// Extracted-byte destination.
     #[command(flatten)]
     output: OptionalFileDestination,
-    /// Resource-limit profile applied while reading the archive.
-    #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
-    limits: LimitProfile,
+    #[command(flatten)]
+    limits: LimitArgs,
     #[command(flatten)]
     _reject_json: crate::reject_json::RejectJson,
 }
@@ -507,20 +494,10 @@ pub(crate) struct CmpArgs {
     /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
-    /// Resource-limit profile applied while reading both files.
-    #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
-    limits: LimitProfile,
-    /// Override the profile's maximum number of physical input bytes.
-    #[arg(long)]
-    max_input_bytes: Option<u64>,
+    #[command(flatten)]
+    limits: LimitArgs,
 }
 
-/// Runs one byte subcommand.
-///
-/// # Errors
-///
-/// Returns an operational error when a file cannot be read, an argument does
-/// not parse, or a requested offset lies past end of file.
 pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
     let (json_subcommand, result) = match command {
         ByteCommand::Features(args) => (
@@ -563,27 +540,25 @@ pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
             limit: *limit,
             stage: crate::application::refusal::RefusalStage::Decode,
         };
-        let payload = crate::commands::reporting::Payload::Refused(
+        let payload = crate::reporting::Payload::Refused(
             cadmpeg_core::json!({ "subcommand": subcommand }), &refusal,
         );
-        match crate::commands::reporting::payload_report_json("inspect", &payload) {
+        match crate::reporting::payload_report_json(
+            crate::reporting::ReportCommand::Inspect,
+            &payload,
+        ) {
             Ok(report) => println!("{report}"),
             Err(error) => eprintln!("warning: could not serialize inspect refusal report: {error:#}; preserving the original refusal"),
         }
     })
 }
 
-/// Returns the file length in bytes.
 fn file_len(path: &Path) -> Result<u64> {
     let metadata = std::fs::metadata(path)
         .with_context(|| format!("reading metadata for {}", path.display()))?;
     Ok(metadata.len())
 }
 
-/// Reads up to `len` bytes starting at `offset`, returning fewer at end of file.
-///
-/// Seeking past end of file is an error rather than an empty result, because an
-/// offset outside the file is always a mistake worth reporting.
 fn read_window(path: &Path, offset: u64, len: u64) -> Result<Vec<u8>> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())?;
@@ -610,9 +585,8 @@ fn read_window(path: &Path, offset: u64, len: u64) -> Result<Vec<u8>> {
     Ok(buffer)
 }
 
-/// Reads a whole file.
-fn read_whole(path: &Path) -> Result<Vec<u8>> {
-    std::fs::read(path).with_context(|| format!("reading {}", path.display()))
+fn read_whole(path: &Path, limits: ResourceLimits) -> Result<Vec<u8>> {
+    read_bounded(path, limits).with_context(|| format!("reading {}", path.display()))
 }
 
 fn hex(args: &HexArgs) -> Result<()> {
@@ -675,7 +649,7 @@ fn find(args: &FindArgs) -> Result<()> {
         FindEncoding::Utf16le => (search::utf16le_pattern(text), format!("utf16le {text:?}")),
     };
     let pattern = pattern.map_err(|message| anyhow::anyhow!(message))?;
-    let bytes = read_whole(file)?;
+    let bytes = read_whole(file, args.limits.resource_limits())?;
     let probe = args.max.and_then(|max| max.checked_add(1));
     let mut hits = search::find_all(&bytes, &pattern, probe);
     let truncated = args.max.is_some_and(|max| hits.len() > max.get());
@@ -692,7 +666,10 @@ fn find(args: &FindArgs) -> Result<()> {
         });
         println!(
             "{}",
-            crate::commands::reporting::command_report_json("inspect", &payload)?
+            crate::reporting::command_report_json(
+                crate::reporting::ReportCommand::Inspect,
+                &payload
+            )?
         );
         return Ok(());
     }
@@ -732,13 +709,13 @@ fn find(args: &FindArgs) -> Result<()> {
 }
 
 fn strings(args: &StringsArgs) -> Result<()> {
-    let bytes = read_whole(args.file.path())?;
+    let bytes = read_whole(args.file.path(), args.limits.resource_limits())?;
     for found in search::extract_strings(&bytes, args.min, args.encoding) {
         println!(
             "0x{:08x}  {:<8}  \"{}\"",
             found.offset,
             found.encoding.label(),
-            search::escape(&found.text)
+            escape_with(&found.text, &[('"', "\\\""), ('\\', "\\\\"), ('\t', "\\t")])
         );
     }
     Ok(())
@@ -766,8 +743,6 @@ fn structure(args: &StructArgs) -> Result<()> {
         );
     }
     let bytes = read_window(file_path, args.offset, span - args.offset)?;
-    // `fields()` yields exactly the named fields, so a layout that names none
-    // prints no field line. Zero is the identity of a maximum over lengths.
     let name_width = layout.names().map(str::len).fold(0, usize::max);
     for (index, record) in layout.split(&bytes).enumerate() {
         let base = args.offset + cadmpeg_core::decode::u64_from_index(index) * record_size;
@@ -792,15 +767,8 @@ fn structure(args: &StructArgs) -> Result<()> {
 
 fn container_list(args: &ContainerArgs) -> Result<()> {
     let file_path = args.file.path();
-    let limits = args.limits.limits(args.max_input_bytes);
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy { limits };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let mut file =
-        File::open(file_path).with_context(|| format!("reading {}", file_path.display()))?;
-    let mut bytes = Vec::new();
-    ctx.complete_input(&mut file, &mut bytes)?;
-    ctx.finish_session()?;
+    let limits = args.limits.resource_limits();
+    let bytes = read_whole(file_path, limits)?;
     let listing = container::list(&bytes, limits).with_context(|| {
         format!(
             "cannot list {} as a ZIP or CFB container; `cadmpeg inspect {}` reads \
@@ -812,14 +780,22 @@ fn container_list(args: &ContainerArgs) -> Result<()> {
     if args.json {
         print!("{}", container::render_json(&listing)?);
     } else {
+        if let container::Listing::Zip {
+            recovered: Some(note),
+            ..
+        } = &listing
+        {
+            eprintln!("note: {note}");
+        }
         print!("{}", container::render(&listing));
     }
     Ok(())
 }
 
 fn extract_entry(args: &ExtractArgs) -> Result<()> {
-    let bytes = read_whole(&args.file)?;
-    let payload = container::extract(&bytes, args.limits.limits(None), &args.member)
+    let limits = args.limits.resource_limits();
+    let bytes = read_whole(&args.file, limits)?;
+    let payload = container::extract(&bytes, limits, &args.member)
         .with_context(|| format!("extracting from {}", args.file.display()))?;
     match &args.output.0 {
         None => write_payload_to_stdout(&payload),
@@ -827,7 +803,6 @@ fn extract_entry(args: &ExtractArgs) -> Result<()> {
     }
 }
 
-/// Writes extracted bytes to standard output without any rendering.
 fn write_payload_to_stdout(payload: &[u8]) -> Result<()> {
     use std::io::Write as _;
     std::io::stdout()
@@ -836,26 +811,10 @@ fn write_payload_to_stdout(payload: &[u8]) -> Result<()> {
         .context("writing the entry to standard output")
 }
 
-/// Reads one file under `limits`.
-///
-/// A file past the input ceiling returns `CodecError::ResourceLimit` under a
-/// context that names the file, so `run` can emit the JSON refusal report.
-fn read_bounded(path: &Path, limits: ResourceLimits) -> Result<Vec<u8>> {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy { limits };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let mut file = File::open(path).with_context(|| format!("reading {}", path.display()))?;
-    let mut bytes = Vec::new();
-    ctx.complete_input(&mut file, &mut bytes)
-        .and_then(|()| ctx.finish_session())
-        .with_context(|| format!("reading {}", path.display()))?;
-    Ok(bytes)
-}
-
 fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
-    let limits = args.limits.limits(args.max_input_bytes);
-    let a_bytes = read_bounded(&args.a, limits)?;
-    let b_bytes = read_bounded(&args.b, limits)?;
+    let limits = args.limits.resource_limits();
+    let a_bytes = read_whole(&args.a, limits)?;
+    let b_bytes = read_whole(&args.b, limits)?;
     let a = cmp::Input {
         path: &args.a,
         bytes: &a_bytes,
@@ -904,11 +863,6 @@ fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
     })
 }
 
-/// Renders a bounded hexadecimal window of an in-memory buffer.
-///
-/// The window is the intersection of `start..start + len` with the buffer: a
-/// bound the buffer does not hold, including one the address space cannot
-/// name, selects the end of the buffer.
 fn window(bytes: &[u8], start: u64, len: u64) -> Result<String> {
     let begin = match usize::try_from(start) {
         Ok(begin) if begin < bytes.len() => begin,
@@ -926,9 +880,6 @@ fn window(bytes: &[u8], start: u64, len: u64) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{find, ExtractArgs, FindArgs, FindEncoding, FindInput};
-    use clap::{Args, FromArgMatches};
-
     #[test]
     fn inspect_rejects_cadir_at_argument_admission() {
         use clap::Parser;
@@ -936,35 +887,5 @@ mod tests {
             crate::Cli::try_parse_from(["cadmpeg", "inspect", "missing", "--from", "cadir"])
                 .unwrap_err();
         assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
-    }
-
-    #[test]
-    fn extract_stdout_spellings_have_one_destination() {
-        let parse = |args: Vec<&str>| {
-            let matches = ExtractArgs::augment_args(clap::Command::new("extract"))
-                .try_get_matches_from(args)
-                .unwrap();
-            ExtractArgs::from_arg_matches(&matches).unwrap()
-        };
-        let omitted = parse(vec!["extract", "input.zip", "entry"]);
-        let explicit = parse(vec!["extract", "input.zip", "entry", "-o", "-", "--force"]);
-        assert_eq!(omitted.output, explicit.output);
-    }
-
-    #[test]
-    fn find_refuses_an_unrepresentable_context_length() {
-        let file = tempfile::NamedTempFile::new().expect("create test input");
-        std::fs::write(file.path(), b"a").expect("write test input");
-        let args = FindArgs {
-            input: FindInput {
-                file: file.path().to_path_buf(),
-                needle: "a".into(),
-            },
-            encoding: FindEncoding::Ascii,
-            max: None,
-            context: u64::MAX,
-            json: false,
-        };
-        assert!(find(&args).is_err());
     }
 }

@@ -1,0 +1,2187 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [
+        {
+          "kind": "ordered",
+          "value": {
+            "folders": [],
+            "id": "vwx:design:container#u102030405060708090a0b0c0d0e00037",
+            "kind": "timeline",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "vwx:design:feature#u102030405060708090a0b0c0d0e00037.sketch"
+              },
+              {
+                "kind": "feature",
+                "value": "vwx:design:feature#u102030405060708090a0b0c0d0e00037"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "ordered",
+          "value": {
+            "folders": [],
+            "id": "vwx:design:container#u102030405060708090a0b0c0d0e00039",
+            "kind": "timeline",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "vwx:design:feature#u102030405060708090a0b0c0d0e00039.sketch"
+              },
+              {
+                "kind": "feature",
+                "value": "vwx:design:feature#u102030405060708090a0b0c0d0e00039"
+              }
+            ]
+          }
+        }
+      ],
+      "evaluations": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "extrude",
+              "value": {
+                "direction": {
+                  "kind": "profile_normal"
+                },
+                "native_options": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "profile": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch",
+                          "value": "vwx:design:sketch#u102030405060708090a0b0c0d0e00037.sketch"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {},
+                "span": {
+                  "end": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "literal",
+                      "value": 10.0
+                    }
+                  },
+                  "kind": "between",
+                  "start": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0.0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "id": "vwx:design:feature#u102030405060708090a0b0c0d0e00037"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "vwx:design:sketch#u102030405060708090a0b0c0d0e00037.sketch"
+            }
+          },
+          "id": "vwx:design:feature#u102030405060708090a0b0c0d0e00037.sketch"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "revolve",
+              "value": {
+                "axis": {
+                  "after": [],
+                  "inputs": [],
+                  "resolved": {
+                    "direction": {
+                      "x": 0.0,
+                      "y": 1.0,
+                      "z": 0.0
+                    },
+                    "origin": {
+                      "x": 2.0,
+                      "y": 0.0,
+                      "z": 0.0
+                    }
+                  },
+                  "resolved_in": {}
+                },
+                "native_options": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "profile": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch",
+                          "value": "vwx:design:sketch#u102030405060708090a0b0c0d0e00039.sketch"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {},
+                "span": {
+                  "end": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "literal",
+                      "value": 6.283185307179586
+                    }
+                  },
+                  "kind": "between",
+                  "start": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0.0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "id": "vwx:design:feature#u102030405060708090a0b0c0d0e00039"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "vwx:design:sketch#u102030405060708090a0b0c0d0e00039.sketch"
+            }
+          },
+          "id": "vwx:design:feature#u102030405060708090a0b0c0d0e00039.sketch"
+        }
+      ],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [
+        [
+          {
+            "kind": "body",
+            "value": "vwx:u102030405060708090a0b0c0d0e00037:body#0"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "vwx:design:feature#u102030405060708090a0b0c0d0e00037",
+                "kind": "body",
+                "role": {
+                  "kind": "body"
+                }
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "body",
+            "value": "vwx:u102030405060708090a0b0c0d0e00039:body#0"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "vwx:design:feature#u102030405060708090a0b0c0d0e00039",
+                "kind": "body",
+                "role": {
+                  "kind": "body"
+                }
+              }
+            }
+          }
+        ]
+      ],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "container",
+                  "value": "vwx:design:container#u102030405060708090a0b0c0d0e00037"
+                }
+              },
+              "bodies": [
+                "vwx:u102030405060708090a0b0c0d0e00037:body#0"
+              ],
+              "poses": [],
+              "status": "current"
+            },
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "container",
+                  "value": "vwx:design:container#u102030405060708090a0b0c0d0e00039"
+                }
+              },
+              "bodies": [
+                "vwx:u102030405060708090a0b0c0d0e00039:body#0"
+              ],
+              "poses": [],
+              "status": "current"
+            }
+          ],
+          "definition": "vwx:model:product-definition#root",
+          "occurrences": {},
+          "roots": [
+            "vwx:design:container#u102030405060708090a0b0c0d0e00037",
+            "vwx:design:container#u102030405060708090a0b0c0d0e00039"
+          ],
+          "unproduced": []
+        }
+      ],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 5.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "vwx:design:sketch_entity#u102030405060708090a0b0c0d0e00037.e0",
+          "native_options": {},
+          "roles": [],
+          "sketch": "vwx:design:sketch#u102030405060708090a0b0c0d0e00037.sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 5.0,
+                  "v": 4.0
+                },
+                "start": {
+                  "u": 5.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "vwx:design:sketch_entity#u102030405060708090a0b0c0d0e00037.e1",
+          "native_options": {},
+          "roles": [],
+          "sketch": "vwx:design:sketch#u102030405060708090a0b0c0d0e00037.sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 4.0
+                },
+                "start": {
+                  "u": 5.0,
+                  "v": 4.0
+                }
+              }
+            }
+          },
+          "id": "vwx:design:sketch_entity#u102030405060708090a0b0c0d0e00037.e2",
+          "native_options": {},
+          "roles": [],
+          "sketch": "vwx:design:sketch#u102030405060708090a0b0c0d0e00037.sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 4.0
+                }
+              }
+            }
+          },
+          "id": "vwx:design:sketch_entity#u102030405060708090a0b0c0d0e00037.e3",
+          "native_options": {},
+          "roles": [],
+          "sketch": "vwx:design:sketch#u102030405060708090a0b0c0d0e00037.sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 5.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 2.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "vwx:design:sketch_entity#u102030405060708090a0b0c0d0e00039.e0",
+          "native_options": {},
+          "roles": [],
+          "sketch": "vwx:design:sketch#u102030405060708090a0b0c0d0e00039.sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 5.0,
+                  "v": 4.0
+                },
+                "start": {
+                  "u": 5.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "vwx:design:sketch_entity#u102030405060708090a0b0c0d0e00039.e1",
+          "native_options": {},
+          "roles": [],
+          "sketch": "vwx:design:sketch#u102030405060708090a0b0c0d0e00039.sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 2.0,
+                  "v": 4.0
+                },
+                "start": {
+                  "u": 5.0,
+                  "v": 4.0
+                }
+              }
+            }
+          },
+          "id": "vwx:design:sketch_entity#u102030405060708090a0b0c0d0e00039.e2",
+          "native_options": {},
+          "roles": [],
+          "sketch": "vwx:design:sketch#u102030405060708090a0b0c0d0e00039.sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 2.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 2.0,
+                  "v": 4.0
+                }
+              }
+            }
+          },
+          "id": "vwx:design:sketch_entity#u102030405060708090a0b0c0d0e00039.e3",
+          "native_options": {},
+          "roles": [],
+          "sketch": "vwx:design:sketch#u102030405060708090a0b0c0d0e00039.sketch",
+          "source_settings": {}
+        }
+      ],
+      "sketches": [
+        {
+          "id": "vwx:design:sketch#u102030405060708090a0b0c0d0e00037.sketch",
+          "loops": [],
+          "native_options": {},
+          "owner": "vwx:design:feature#u102030405060708090a0b0c0d0e00037.sketch",
+          "plane": {
+            "after": [],
+            "inputs": [],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        },
+        {
+          "id": "vwx:design:sketch#u102030405060708090a0b0c0d0e00039.sketch",
+          "loops": [],
+          "native_options": {},
+          "owner": "vwx:design:feature#u102030405060708090a0b0c0d0e00039.sketch",
+          "plane": {
+            "after": [],
+            "inputs": [],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        }
+      ],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:body#0",
+          "kind": "solid"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:body#0",
+          "kind": "solid"
+        }
+      ],
+      "coedges": [
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#27",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#33",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#32",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#76",
+          "sense": "forward"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#13",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#34",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#32",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#47",
+          "sense": "forward"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#29",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#35",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#32",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#80",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#7",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#36",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#32",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#67",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#38",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#44",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#43",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#75",
+          "sense": "forward"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#19",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#45",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#43",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#58",
+          "sense": "forward"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#40",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#46",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#43",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#81",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#13",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#47",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#43",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#34",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#49",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#55",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#54",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#74",
+          "sense": "forward"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#25",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#56",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#54",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#69",
+          "sense": "forward"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#51",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#57",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#54",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#82",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#19",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#58",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#54",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#45",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#60",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#66",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#65",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#73",
+          "sense": "forward"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#7",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#67",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#65",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#36",
+          "sense": "forward"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#62",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#68",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#65",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#83",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#25",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#69",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#65",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#56",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#60",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#73",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#72",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#66",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#49",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#74",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#72",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#55",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#38",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#75",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#72",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#44",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#27",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#76",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#72",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#33",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#29",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#80",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#79",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#35",
+          "sense": "forward"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#40",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#81",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#79",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#46",
+          "sense": "forward"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#51",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#82",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#79",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#57",
+          "sense": "forward"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00037:edge#62",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:coedge#83",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00037:loop#79",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00037:coedge#68",
+          "sense": "forward"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00039:edge#5",
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:coedge#14",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00039:loop#13",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00039:coedge#18",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00039:edge#5",
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:coedge#18",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00039:loop#17",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00039:coedge#14",
+          "sense": "forward"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00039:edge#7",
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:coedge#20",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00039:loop#19",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00039:coedge#24",
+          "sense": "reversed"
+        },
+        {
+          "edge": "vwx:u102030405060708090a0b0c0d0e00039:edge#7",
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:coedge#24",
+          "owner_loop": "vwx:u102030405060708090a0b0c0d0e00039:loop#23",
+          "pcurves": [],
+          "radial_next": "vwx:u102030405060708090a0b0c0d0e00039:coedge#20",
+          "sense": "forward"
+        }
+      ],
+      "curves": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 5.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:curve#12"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 5.0,
+                "y": 4.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:curve#18"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 4.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:curve#24"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:curve#26"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 10.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:curve#28"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 5.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:curve#37"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 5.0,
+                "y": 0.0,
+                "z": 10.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:curve#39"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 5.0,
+                "y": 4.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:curve#48"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 5.0,
+                "y": 4.0,
+                "z": 10.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:curve#50"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 4.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:curve#59"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:curve#6"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 4.0,
+                "z": 10.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:curve#61"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "center": {
+                "x": 2.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 3.0,
+              "ref_direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:curve#4"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "center": {
+                "x": 2.0,
+                "y": 4.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 3.0,
+              "ref_direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:curve#6"
+        }
+      ],
+      "edges": [
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00037:curve#12",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:u102030405060708090a0b0c0d0e00037:vertex#11",
+            "start": "vwx:u102030405060708090a0b0c0d0e00037:vertex#9"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:edge#13"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00037:curve#18",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:u102030405060708090a0b0c0d0e00037:vertex#17",
+            "start": "vwx:u102030405060708090a0b0c0d0e00037:vertex#15"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:edge#19"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00037:curve#24",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:u102030405060708090a0b0c0d0e00037:vertex#23",
+            "start": "vwx:u102030405060708090a0b0c0d0e00037:vertex#21"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:edge#25"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00037:curve#26",
+            "param_range": [
+              0.0,
+              5.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:u102030405060708090a0b0c0d0e00037:vertex#9",
+            "start": "vwx:u102030405060708090a0b0c0d0e00037:vertex#3"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:edge#27"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00037:curve#28",
+            "param_range": [
+              0.0,
+              5.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:u102030405060708090a0b0c0d0e00037:vertex#11",
+            "start": "vwx:u102030405060708090a0b0c0d0e00037:vertex#5"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:edge#29"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00037:curve#37",
+            "param_range": [
+              0.0,
+              4.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:u102030405060708090a0b0c0d0e00037:vertex#15",
+            "start": "vwx:u102030405060708090a0b0c0d0e00037:vertex#9"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:edge#38"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00037:curve#39",
+            "param_range": [
+              0.0,
+              4.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:u102030405060708090a0b0c0d0e00037:vertex#17",
+            "start": "vwx:u102030405060708090a0b0c0d0e00037:vertex#11"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:edge#40"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00037:curve#48",
+            "param_range": [
+              0.0,
+              5.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:u102030405060708090a0b0c0d0e00037:vertex#21",
+            "start": "vwx:u102030405060708090a0b0c0d0e00037:vertex#15"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:edge#49"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00037:curve#50",
+            "param_range": [
+              0.0,
+              5.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:u102030405060708090a0b0c0d0e00037:vertex#23",
+            "start": "vwx:u102030405060708090a0b0c0d0e00037:vertex#17"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:edge#51"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00037:curve#59",
+            "param_range": [
+              0.0,
+              4.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:u102030405060708090a0b0c0d0e00037:vertex#3",
+            "start": "vwx:u102030405060708090a0b0c0d0e00037:vertex#21"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:edge#60"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00037:curve#61",
+            "param_range": [
+              0.0,
+              4.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:u102030405060708090a0b0c0d0e00037:vertex#5",
+            "start": "vwx:u102030405060708090a0b0c0d0e00037:vertex#23"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:edge#62"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00037:curve#6",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:u102030405060708090a0b0c0d0e00037:vertex#5",
+            "start": "vwx:u102030405060708090a0b0c0d0e00037:vertex#3"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:edge#7"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00039:curve#4"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:edge#5"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:u102030405060708090a0b0c0d0e00039:curve#6"
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:edge#7"
+        }
+      ],
+      "faces": [
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:face#31",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "vwx:u102030405060708090a0b0c0d0e00037:loop#32"
+          },
+          "sense": "forward",
+          "shell": "vwx:u102030405060708090a0b0c0d0e00037:shell#1",
+          "surface": "vwx:u102030405060708090a0b0c0d0e00037:surface#30"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:face#42",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "vwx:u102030405060708090a0b0c0d0e00037:loop#43"
+          },
+          "sense": "forward",
+          "shell": "vwx:u102030405060708090a0b0c0d0e00037:shell#1",
+          "surface": "vwx:u102030405060708090a0b0c0d0e00037:surface#41"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:face#53",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "vwx:u102030405060708090a0b0c0d0e00037:loop#54"
+          },
+          "sense": "forward",
+          "shell": "vwx:u102030405060708090a0b0c0d0e00037:shell#1",
+          "surface": "vwx:u102030405060708090a0b0c0d0e00037:surface#52"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:face#64",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "vwx:u102030405060708090a0b0c0d0e00037:loop#65"
+          },
+          "sense": "forward",
+          "shell": "vwx:u102030405060708090a0b0c0d0e00037:shell#1",
+          "surface": "vwx:u102030405060708090a0b0c0d0e00037:surface#63"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:face#71",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "vwx:u102030405060708090a0b0c0d0e00037:loop#72"
+          },
+          "sense": "forward",
+          "shell": "vwx:u102030405060708090a0b0c0d0e00037:shell#1",
+          "surface": "vwx:u102030405060708090a0b0c0d0e00037:surface#70"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:face#78",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "vwx:u102030405060708090a0b0c0d0e00037:loop#79"
+          },
+          "sense": "forward",
+          "shell": "vwx:u102030405060708090a0b0c0d0e00037:shell#1",
+          "surface": "vwx:u102030405060708090a0b0c0d0e00037:surface#77"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:face#11",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "vwx:u102030405060708090a0b0c0d0e00039:loop#12",
+              "vwx:u102030405060708090a0b0c0d0e00039:loop#13"
+            ]
+          },
+          "sense": "forward",
+          "shell": "vwx:u102030405060708090a0b0c0d0e00039:shell#1",
+          "surface": "vwx:u102030405060708090a0b0c0d0e00039:surface#10"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:face#16",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "vwx:u102030405060708090a0b0c0d0e00039:loop#17",
+              "vwx:u102030405060708090a0b0c0d0e00039:loop#19"
+            ]
+          },
+          "sense": "forward",
+          "shell": "vwx:u102030405060708090a0b0c0d0e00039:shell#1",
+          "surface": "vwx:u102030405060708090a0b0c0d0e00039:surface#15"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:face#22",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "vwx:u102030405060708090a0b0c0d0e00039:loop#23",
+              "vwx:u102030405060708090a0b0c0d0e00039:loop#25"
+            ]
+          },
+          "sense": "forward",
+          "shell": "vwx:u102030405060708090a0b0c0d0e00039:shell#1",
+          "surface": "vwx:u102030405060708090a0b0c0d0e00039:surface#21"
+        }
+      ],
+      "loops": [
+        {
+          "boundary": {
+            "coedges": [
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#33",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#34",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#35",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#36"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "vwx:u102030405060708090a0b0c0d0e00037:face#31",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:loop#32"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#44",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#45",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#46",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#47"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "vwx:u102030405060708090a0b0c0d0e00037:face#42",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:loop#43"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#55",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#56",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#57",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#58"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "vwx:u102030405060708090a0b0c0d0e00037:face#53",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:loop#54"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#66",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#67",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#68",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#69"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "vwx:u102030405060708090a0b0c0d0e00037:face#64",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:loop#65"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#73",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#74",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#75",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#76"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "vwx:u102030405060708090a0b0c0d0e00037:face#71",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:loop#72"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#80",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#81",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#82",
+              "vwx:u102030405060708090a0b0c0d0e00037:coedge#83"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "vwx:u102030405060708090a0b0c0d0e00037:face#78",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:loop#79"
+        },
+        {
+          "boundary": {
+            "kind": "vertex",
+            "pcurves": [],
+            "vertex": "vwx:u102030405060708090a0b0c0d0e00039:vertex#3"
+          },
+          "face": "vwx:u102030405060708090a0b0c0d0e00039:face#11",
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:loop#12"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "vwx:u102030405060708090a0b0c0d0e00039:coedge#14"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "vwx:u102030405060708090a0b0c0d0e00039:face#11",
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:loop#13"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "vwx:u102030405060708090a0b0c0d0e00039:coedge#18"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "vwx:u102030405060708090a0b0c0d0e00039:face#16",
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:loop#17"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "vwx:u102030405060708090a0b0c0d0e00039:coedge#20"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "vwx:u102030405060708090a0b0c0d0e00039:face#16",
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:loop#19"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "vwx:u102030405060708090a0b0c0d0e00039:coedge#24"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "vwx:u102030405060708090a0b0c0d0e00039:face#22",
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:loop#23"
+        },
+        {
+          "boundary": {
+            "kind": "vertex",
+            "pcurves": [],
+            "vertex": "vwx:u102030405060708090a0b0c0d0e00039:vertex#9"
+          },
+          "face": "vwx:u102030405060708090a0b0c0d0e00039:face#22",
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:loop#25"
+        }
+      ],
+      "pcurves": [],
+      "points": [
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:point#10",
+          "position": {
+            "x": 5.0,
+            "y": 0.0,
+            "z": 10.0
+          }
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:point#14",
+          "position": {
+            "x": 5.0,
+            "y": 4.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:point#16",
+          "position": {
+            "x": 5.0,
+            "y": 4.0,
+            "z": 10.0
+          }
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:point#2",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:point#20",
+          "position": {
+            "x": 0.0,
+            "y": 4.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:point#22",
+          "position": {
+            "x": 0.0,
+            "y": 4.0,
+            "z": 10.0
+          }
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:point#4",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 10.0
+          }
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:point#8",
+          "position": {
+            "x": 5.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:point#2",
+          "position": {
+            "x": 2.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:point#8",
+          "position": {
+            "x": 2.0,
+            "y": 4.0,
+            "z": 0.0
+          }
+        }
+      ],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [
+        {
+          "body": "vwx:u102030405060708090a0b0c0d0e00037:body#0",
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:region#0",
+          "shells": [
+            "vwx:u102030405060708090a0b0c0d0e00037:shell#1"
+          ]
+        },
+        {
+          "body": "vwx:u102030405060708090a0b0c0d0e00039:body#0",
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:region#0",
+          "shells": [
+            "vwx:u102030405060708090a0b0c0d0e00039:shell#1"
+          ]
+        }
+      ],
+      "shells": [
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:shell#1",
+          "members": [],
+          "region": "vwx:u102030405060708090a0b0c0d0e00037:region#0"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:shell#1",
+          "members": [],
+          "region": "vwx:u102030405060708090a0b0c0d0e00039:region#0"
+        }
+      ],
+      "subds": [],
+      "surfaces": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:surface#30"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 5.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:surface#41"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 5.0,
+                "y": 4.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:surface#52"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 4.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:surface#63"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:surface#70"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 10.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:surface#77"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 2.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:surface#10"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "cylinder",
+              "origin": {
+                "x": 2.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "radius": 3.0,
+              "ref_direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:surface#15"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 2.0,
+                "y": 4.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            }
+          },
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:surface#21"
+        }
+      ],
+      "vertices": [
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:vertex#11",
+          "point": "vwx:u102030405060708090a0b0c0d0e00037:point#10"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:vertex#15",
+          "point": "vwx:u102030405060708090a0b0c0d0e00037:point#14"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:vertex#17",
+          "point": "vwx:u102030405060708090a0b0c0d0e00037:point#16"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:vertex#21",
+          "point": "vwx:u102030405060708090a0b0c0d0e00037:point#20"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:vertex#23",
+          "point": "vwx:u102030405060708090a0b0c0d0e00037:point#22"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:vertex#3",
+          "point": "vwx:u102030405060708090a0b0c0d0e00037:point#2"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:vertex#5",
+          "point": "vwx:u102030405060708090a0b0c0d0e00037:point#4"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00037:vertex#9",
+          "point": "vwx:u102030405060708090a0b0c0d0e00037:point#8"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:vertex#3",
+          "point": "vwx:u102030405060708090a0b0c0d0e00039:point#2"
+        },
+        {
+          "id": "vwx:u102030405060708090a0b0c0d0e00039:vertex#9",
+          "point": "vwx:u102030405060708090a0b0c0d0e00039:point#8"
+        }
+      ]
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [
+        {
+          "id": "vwx:model:attribute#doc-0",
+          "name": "vwx.user_origin_mm",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "vector",
+              "value": [
+                10.0,
+                -20.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#doc-1",
+          "name": "vwx.secondary_units",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "Millimeters"
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r1-2",
+          "name": "vwx.layer.kind",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:layer:layer#r1"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "design"
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r1-3",
+          "name": "vwx.layer.order",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:layer:layer#r1"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r1-4",
+          "name": "vwx.layer.scale",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:layer:layer#r1"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 1.0
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r1-5",
+          "name": "vwx.layer.elevation_mm",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:layer:layer#r1"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [
+        {
+          "id": "vwx:layer:layer#r1",
+          "items": [
+            {
+              "entity": {
+                "body": "vwx:u102030405060708090a0b0c0d0e00037:body#0",
+                "kind": "body"
+              }
+            },
+            {
+              "entity": {
+                "body": "vwx:u102030405060708090a0b0c0d0e00039:body#0",
+                "kind": "body"
+              }
+            }
+          ],
+          "name": "Profiles",
+          "visible": true
+        }
+      ],
+      "product_definitions": [
+        {
+          "bodies": [
+            "vwx:u102030405060708090a0b0c0d0e00037:body#0",
+            "vwx:u102030405060708090a0b0c0d0e00039:body#0"
+          ],
+          "bom_properties": {},
+          "id": "vwx:model:product-definition#root",
+          "instance_bodies": [],
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "mm"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "vwx.angle_unit": "deg",
+        "vwx.body_endianness": "little",
+        "vwx.build": "100001",
+        "vwx.class_count": "0",
+        "vwx.compression": "uncompressed",
+        "vwx.doc_header_len": "2528",
+        "vwx.emitted_body_count": "2",
+        "vwx.emitted_layer_linked_count": "2",
+        "vwx.feature_count": "4",
+        "vwx.format_version": "232",
+        "vwx.header_kind": "modern-148",
+        "vwx.layer_child_count": "3",
+        "vwx.layer_count": "1",
+        "vwx.name_count": "0",
+        "vwx.palette_count": "0",
+        "vwx.parasolid_stream_count": "0",
+        "vwx.primary_unit": "Millimeters",
+        "vwx.record_count": "9",
+        "vwx.record_header_len": "80",
+        "vwx.ref_table_declared": "0",
+        "vwx.ref_table_slots": "0",
+        "vwx.root_record_count": "2",
+        "vwx.sketch_count": "2",
+        "vwx.user_data_count": "0",
+        "vwx.user_origin_mm_x": "10",
+        "vwx.user_origin_mm_y": "-20",
+        "vwx.version_banner": "VectorWorks 232"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "build": "100001",
+              "compression": "uncompressed",
+              "format_version": "232"
+            },
+            "dialect": "vwx:document"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "build": "100001",
+            "compression": "uncompressed",
+            "format_version": "232"
+          },
+          "dialect": "vwx:document"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "preview.unavailable",
+            "kind": "object_records_untransferred",
+            "namespace": "vwx"
+          }
+        },
+        "message": "document carries no recognized preview image record",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": true,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "76eda1bab952c43b125307fb088eac660f16c8f79cf71d6e740ae19bc5411581",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

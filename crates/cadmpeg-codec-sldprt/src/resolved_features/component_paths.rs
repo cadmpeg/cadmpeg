@@ -5,12 +5,12 @@ use super::scalars::FeatureObjects;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Role};
 use crate::layout::component_edge_type_signature as signature;
+use crate::records::is_dissected_profile_feature;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane};
+use crate::sole::unanimous;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{HashMap, HashSet};
 
-/// The object source of the feature that `component` names.
 fn component_source(component: &FeatureInputComponentPathEntry) -> Option<u32> {
     View::u32_le_at(
         component.type_signature.as_ref(),
@@ -18,7 +18,17 @@ fn component_source(component: &FeatureInputComponentPathEntry) -> Option<u32> {
     )
 }
 
-pub(super) fn component_path_features(
+pub(super) fn same_component_path_semantics(
+    left: &[FeatureInputComponentPathEntry],
+    right: &[FeatureInputComponentPathEntry],
+) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(left, right)| {
+            component_source(left) == component_source(right) && left.local_id == right.local_id
+        })
+}
+
+pub(crate) fn component_path_features(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'_>,
 ) -> Vec<String> {
@@ -35,7 +45,6 @@ pub(super) fn component_path_features(
     result
 }
 
-/// The features of the last component of the path that names any.
 pub(super) fn path_terminal<'a>(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'a>,
@@ -63,9 +72,7 @@ pub(super) fn component_feature_precedes(
     }
 }
 
-/// The features that `components` name and that precede the consumer, in path
-/// order.
-pub(super) fn component_path_input_features(
+pub(crate) fn component_path_input_features(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'_>,
     consumer_ref: &str,
@@ -90,16 +97,11 @@ pub(super) fn component_path_input_features(
     producers
 }
 
-pub(crate) fn surface_selection_producer_features(
-    components: &[FeatureInputComponentPathEntry],
-    terminal_feature_ref: Option<&str>,
-    features: &FeatureIndex<'_>,
-) -> Vec<String> {
-    let mut producers = component_path_features(components, features);
-    if let Some(terminal) = terminal_feature_ref {
-        if !producers.iter().any(|producer| producer == terminal) {
-            producers.push(terminal.to_owned());
-        }
+/// `producers` with the feature `named` that the selection names besides its
+/// path.
+pub(crate) fn with_named_producer(mut producers: Vec<String>, named: Option<&str>) -> Vec<String> {
+    if let Some(named) = named.filter(|named| producers.iter().all(|producer| producer != named)) {
+        producers.push(named.to_owned());
     }
     producers
 }
@@ -112,8 +114,6 @@ pub(crate) fn component_path_terminal_feature(
     Some(terminal.feature.id.clone())
 }
 
-/// The record of the profile of each extrusion that every lane places beside
-/// the same profile, by record id.
 pub(crate) fn adjacent_extrusion_profiles<'a>(
     histories: &'a [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -148,12 +148,12 @@ pub(crate) fn adjacent_extrusion_profiles<'a>(
             let kind = native_object_class(feature.input_class.as_deref().unwrap_or_default());
             if is_profile_feature_object(feature) {
                 NativeClassKind::ProfileFeature
-            } else if kind == NativeClassKind::Unknown
-                && (matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
-                    || objects
-                        .names()
-                        .of(feature)
-                        .is_some_and(|name| feature_inline_operation_fields(lane, name).is_some()))
+            } else if kind == NativeClassKind::SurfaceExtrusion
+                || kind == NativeClassKind::Unknown
+                    && (matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
+                        || objects.names().of(feature).is_some_and(|name| {
+                            feature_inline_operation_fields(lane, name).is_some()
+                        }))
             {
                 NativeClassKind::Extrusion
             } else {
@@ -338,8 +338,6 @@ pub(super) fn profile_owns_intervening_sketch_blocks<'a>(
     referenced_definitions.is_empty() || referenced_definitions == definitions
 }
 
-/// A block instance's profile feature where each lane that names the
-/// instance places it in a uniquely owned block sequence before an extrusion.
 pub(crate) fn sketch_block_hosts<'a>(
     histories: &'a [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -372,13 +370,12 @@ pub(crate) fn sketch_block_hosts<'a>(
                     })
                     .unwrap_or(objects.len());
                 let blocks = &objects[index + 1..end];
-                // A profile that lists its block definitions owns them whatever feature follows.
                 let listed =
                     !blocks.is_empty() && profile.properties.contains_key("DissectableChildren");
                 if !listed
                     && objects
                         .get(end)
-                        .and_then(|(_, feature)| crate::classification::classify(feature))
+                        .and_then(|(_, feature)| crate::records::classify(feature))
                         != Some(crate::classification::FeatureClass::Extrude)
                     || objects
                         .get(index + 1)
@@ -439,17 +436,6 @@ pub(crate) fn sketch_block_hosts<'a>(
         .collect()
 }
 
-pub(crate) fn is_dissected_profile_feature(feature: &crate::records::Feature) -> bool {
-    feature.properties.get("Description") == Some(&feature.name)
-        && feature
-            .name
-            .rsplit_once('<')
-            .and_then(|(_, suffix)| suffix.strip_suffix('>'))
-            .is_some_and(is_decimal_digits)
-}
-
-/// Mark each unbound sketch that repeats the profile of the one sketch feature
-/// it names.
 pub(crate) fn project_dissected_sketches(
     nodes: &mut [Node],
     histories: &[crate::records::FeatureHistory],
@@ -468,14 +454,11 @@ pub(crate) fn project_dissected_sketches(
         {
             continue;
         }
-        let mut owners = node
+        let owners = node
             .references
             .iter()
             .filter(|reference| planar.contains(*reference));
-        let Some(owner) = owners.next() else {
-            continue;
-        };
-        if owners.all(|other| other == owner) {
+        if let Some(owner) = unanimous(owners) {
             node.role = Role::Dissected(owner.clone());
         }
     }
@@ -539,9 +522,6 @@ pub(crate) fn compact_edge_selection_set_value(
     }
     value
 }
-
-#[cfg(test)]
-mod component_paths_tests;
 
 #[cfg(test)]
 mod tests;

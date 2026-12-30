@@ -9,22 +9,15 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::{ArenaClass, ContentScope, DecodeContext};
 use cadmpeg_core::CodecError;
 
-use super::loss::{value_unwritable, ExportLossCode};
+use super::loss::{ExportLossCode, ListedExportLoss};
 use super::{CadirEncoder, EncoderBackend};
+use crate::arenas::DifferingCopies;
+use crate::arenas::{Arena, Seed};
+use crate::brep::Topology;
 use crate::design::evaluation::StateDelta;
-use crate::document::{ArenaName, CadIr, DifferingCopies, ScopeViolation, Topology};
-use crate::give_up::{Arena, Seed};
+use crate::document::{ArenaName, CadIr, ScopeViolation};
 use crate::report::loss::LossNote;
 
-/// A copy of `ir` that states each id of an arena once, holds no record its
-/// scope excludes and no procedural construction without one owning
-/// carrier, and links no record the write leaves out, with the losses of
-/// what the copy leaves out, or `None` where `ir` is already such a
-/// document.
-///
-/// # Errors
-///
-/// A native record whose text no longer reads as an object.
 pub(super) fn canonical_form(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -42,16 +35,12 @@ pub(super) fn canonical_form(
     Ok(Some((written, losses)))
 }
 
-/// Whether an arena of `ir` holds a record of a class its scope excludes or
-/// a reference into one. The write states the scope as given.
 fn holds_out_of_scope(ir: &CadIr) -> bool {
     ir.scope_violations()
         .iter()
         .any(|violation| !matches!(violation, ScopeViolation::Unmet { .. }))
 }
 
-/// Keeps the first copy in arena order of each id an arena states more than
-/// once, and charges `export:record.invalid` for each id whose copies differ.
 fn repeated_ids(ir: &mut CadIr) -> Vec<LossNote> {
     ir.repeated_ids(DifferingCopies::First)
         .into_iter()
@@ -68,7 +57,6 @@ fn repeated_ids(ir: &mut CadIr) -> Vec<LossNote> {
         .collect()
 }
 
-/// The `export:record.invalid` code of a record of `arena`.
 pub(super) fn record_invalid_code(arena: &Arena) -> ExportLossCode {
     match arena {
         Arena::Home { home, field } => ArenaName::record_kind(home, field)
@@ -77,8 +65,6 @@ pub(super) fn record_invalid_code(arena: &Arena) -> ExportLossCode {
     }
 }
 
-/// Each procedural construction of `geometry` without one owning carrier:
-/// no carrier, or more than one, names it.
 fn unowned_constructions(geometry: &Topology) -> Vec<Seed> {
     if geometry.procedural_surfaces.is_empty() && geometry.procedural_curves.is_empty() {
         return Vec::new();
@@ -114,8 +100,6 @@ fn unowned_constructions(geometry: &Topology) -> Vec<Seed> {
     unowned
 }
 
-/// Whether a procedural construction of `ir`, of its geometry or of the
-/// delta of one of its stored states, has no one owning carrier.
 fn holds_unowned_constructions(ir: &CadIr) -> bool {
     if !unowned_constructions(&ir.geometry).is_empty() {
         return true;
@@ -133,8 +117,6 @@ fn holds_unowned_constructions(ir: &CadIr) -> bool {
         .any(|geometry| !unowned_constructions(geometry).is_empty())
 }
 
-/// The stored state of `field`, `evaluations` of the design or `states` of
-/// the process, whose id is `id`.
 fn stored_state(field: &'static str, id: &str) -> Seed {
     let home = if field == "evaluations" {
         "design"
@@ -147,35 +129,16 @@ fn stored_state(field: &'static str, id: &str) -> Seed {
     }
 }
 
-/// The delta of each stored state of `ir`, with the state.
 fn stored_deltas(ir: &CadIr) -> Vec<(Seed, &StateDelta)> {
-    let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
-        let content = evaluation.content.as_ref()?;
-        Some((
-            stored_state("evaluations", evaluation.id.as_str()),
-            &content.delta,
-        ))
-    });
-    let states = ir.process.states.iter().filter_map(|stored| {
-        let content = stored.content.as_ref()?;
-        Some((stored_state("states", stored.id.as_str()), &content.delta))
-    });
-    evaluations.chain(states).collect()
+    crate::document::stored_deltas(ir)
+        .map(|(field, id, delta)| (stored_state(field, id), delta))
+        .collect()
 }
 
-/// The records of the delta of each stored state of `ir`, with the state.
 fn stored_deltas_mut(ir: &mut CadIr) -> Vec<(Seed, &mut Topology)> {
-    let evaluations = ir.design.evaluations.iter_mut().filter_map(|evaluation| {
-        let state = stored_state("evaluations", evaluation.id.as_str());
-        let content = evaluation.content.as_mut()?;
-        Some((state, &mut content.delta.records))
-    });
-    let states = ir.process.states.iter_mut().filter_map(|stored| {
-        let state = stored_state("states", stored.id.as_str());
-        let content = stored.content.as_mut()?;
-        Some((state, &mut content.delta.records))
-    });
-    evaluations.chain(states).collect()
+    crate::document::stored_deltas_mut(ir)
+        .map(|(field, id, delta)| (stored_state(field, id), &mut delta.records))
+        .collect()
 }
 
 /// Copies into the delta of each stored state, for each procedural
@@ -185,7 +148,7 @@ fn stored_deltas_mut(ir: &mut CadIr) -> Vec<(Seed, &mut Topology)> {
 /// with an equal copy, so the state holds what the source stored, and the
 /// construction has its one owning carrier in the delta (§5.4).
 fn adopt_base_owners(ir: &mut CadIr) {
-    use crate::design::edit::states::ids;
+    use crate::queries::entities::ids;
 
     let mut adopted: Vec<(Seed, Topology)> = Vec::new();
     for (state, delta) in stored_deltas(ir) {
@@ -247,8 +210,6 @@ fn adopt_base_owners(ir: &mut CadIr) {
     }
 }
 
-/// The first carrier of `carriers` in identity order that names
-/// `construction` through `names` and whose id `excluded` does not hold.
 fn first_owner<T: crate::schema::ArenaRecord + Clone>(
     carriers: &[T],
     construction: &str,
@@ -330,13 +291,8 @@ fn shared_constructions(geometry: &mut Topology, place: &str) -> Vec<LossNote> {
     losses
 }
 
-/// A construction that more than one carrier names, the carrier that keeps
-/// it, and the carriers stated without it.
 type Shared = (String, String, Vec<String>);
 
-/// Applies `release` to each carrier of `carriers` that names, through
-/// `construction`, a construction of `held` that a carrier before it in
-/// identity order names, and returns each construction so shared.
 fn release_shared<T: crate::schema::ArenaRecord>(
     carriers: &mut [T],
     held: &BTreeSet<String>,
@@ -391,7 +347,8 @@ fn without_unowned_constructions(
         if unowned.is_empty() {
             break;
         }
-        let removed = crate::give_up::drop_records(ctx, ir, unowned)?;
+        let removed =
+            crate::give_up::release_records(ctx, ir, unowned, crate::give_up::ReleaseMode::Drop)?;
         if removed.is_empty() {
             break;
         }
@@ -447,7 +404,6 @@ fn without_unowned_constructions(
     Ok(losses)
 }
 
-/// The ids of `ids`, in order, separated by commas.
 pub(super) fn listed(ids: &BTreeSet<String>) -> String {
     ids.iter()
         .map(String::as_str)
@@ -495,7 +451,7 @@ fn out_of_scope(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Vec<LossNote>
         )));
         dropped.extend(omitted.into_iter().map(str::to_owned));
     }
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         format,
         "writes without its reference to a record out of the document's scope each record \
          that held one",
@@ -504,9 +460,6 @@ fn out_of_scope(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Vec<LossNote>
     Ok(losses)
 }
 
-/// Drops the records `held` excludes and each record that needs one, and
-/// returns the records it states without a reference or in their partial
-/// forms.
 fn drop_excluded(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -525,7 +478,9 @@ fn drop_excluded(
             .filter(|class| !held.holds(*class))
             .flat_map(|class| ir.arenas().seeds_of(class)),
     );
-    for (_, released) in crate::give_up::drop_records(ctx, ir, seeds)? {
+    for (_, released) in
+        crate::give_up::release_records(ctx, ir, seeds, crate::give_up::ReleaseMode::Drop)?
+    {
         marked.extend(released.marked);
     }
     Ok(marked)

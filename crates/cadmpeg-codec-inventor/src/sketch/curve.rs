@@ -19,6 +19,10 @@ pub(crate) fn is_non_geometric(entity: &PmDcSketchEntity) -> bool {
     )
 }
 
+pub(super) fn is_curve(entity: &PmDcSketchEntity) -> bool {
+    !is_non_geometric(entity) && !matches!(entity.kind, PmDcSketchEntityKind::Point { .. })
+}
+
 pub(crate) fn relation_stays_native(
     constraint: &super::PmDcSketchConstraint,
     mut non_geometric: impl FnMut(crate::pmdc::PmDcReference) -> bool,
@@ -65,7 +69,9 @@ fn native_reason(
             "block member link retains instance membership; placed member curves have separate identities",
         ),
         PmDcSketchEntityKind::Spline { .. } => super::spline::native_reason(entity, entities),
-        PmDcSketchEntityKind::MemberCurve { data } => Some(data.native_reason()),
+        PmDcSketchEntityKind::MemberCurve { .. } => {
+            super::member_curve::native_reason(entity, entities)
+        }
         PmDcSketchEntityKind::Ellipse { .. }
             if !closed_ellipse(entity) && !bounded_ellipse(entity) =>
         {
@@ -83,36 +89,51 @@ pub(crate) fn native_losses(entities: &[PmDcSketchEntity]) -> Vec<LossNote> {
     native_loss_notes(entities, &HashSet::new())
 }
 
-/// Curve losses for a sketch inventory. A polygon whose stored sides are one
-/// regular polygon is the lines of that polygon, so it is not a native curve.
-pub(crate) fn native_losses_of(inventory: &SketchInventory) -> Vec<LossNote> {
-    let established = super::polygon::classify(inventory);
-    native_loss_notes(&inventory.entities, &established.entities)
+/// The losses of the entity records that no neutral statement covers.
+/// `stated` holds the native identifiers of the records without a curve that
+/// the projection states. It is `None` for a decode that does not project the
+/// design and so cannot tell which of these records are native.
+pub(crate) fn native_losses_of(
+    inventory: &SketchInventory,
+    stated: Option<&HashSet<String>>,
+) -> Vec<LossNote> {
+    let mut established = super::polygon::classify(inventory).entities;
+    established.extend(
+        inventory
+            .entities
+            .iter()
+            .filter(|entity| {
+                is_non_geometric(entity)
+                    && stated.is_none_or(|stated| stated.contains(&entity.id()))
+            })
+            .map(|entity| {
+                (
+                    entity.identity.segment_token.as_str(),
+                    entity.identity.record_ordinal,
+                )
+            }),
+    );
+    native_loss_notes(&inventory.entities, &established)
 }
 
 fn native_loss_notes(
     entities: &[PmDcSketchEntity],
-    established_polygons: &HashSet<(&str, u32)>,
+    established: &HashSet<(&str, u32)>,
 ) -> Vec<LossNote> {
-    let sources = if entities
-        .iter()
-        .any(|entity| matches!(entity.kind, PmDcSketchEntityKind::Spline { .. }))
-    {
-        cadmpeg_core::decode::unique_index(entities.iter().map(|entity| {
-            (
-                (
-                    entity.identity.segment_token.as_str(),
-                    entity.identity.record_ordinal,
-                ),
-                entity,
-            )
-        }))
+    let sources = if entities.iter().any(|entity| {
+        matches!(
+            entity.kind,
+            PmDcSketchEntityKind::Spline { .. } | PmDcSketchEntityKind::MemberCurve { .. }
+        )
+    }) {
+        crate::record_identity::record_index(entities)
     } else {
         HashMap::new()
     };
     let mut counts = BTreeMap::new();
+    let mut fitted = 0usize;
     for entity in entities {
-        if established_polygons.contains(&(
+        if established.contains(&(
             entity.identity.segment_token.as_str(),
             entity.identity.record_ordinal,
         )) {
@@ -133,8 +154,17 @@ fn native_loss_notes(
             *counts
                 .entry((code, entity.identity.type_id.as_str(), reason))
                 .or_insert(0usize) += 1;
+        } else if matches!(&entity.kind, PmDcSketchEntityKind::MemberCurve { data }
+            if data.meets_its_ends_by_fit(entity, &sources))
+        {
+            fitted += 1;
         }
     }
+    let fitted = (fitted > 0).then(|| {
+        InventorLossCode::SketchMemberCurveFitted.note(format!(
+            "{fitted} sketch curve(s) are kernel spline curves that meet their stored end points only within their fit tolerance; the sketch states the kernel curve."
+        ))
+    });
     counts
         .into_iter()
         .map(|((code, record_type, reason), count)| {
@@ -142,13 +172,20 @@ fn native_loss_notes(
                 "Retained {count} Inventor sketch entity record(s) of type {record_type}: {reason}."
             ))
         })
+        .chain(fitted)
         .collect()
 }
 
 pub(crate) fn member_losses(
     inventory: &SketchInventory,
     document: &RseInventory<'_>,
+    projected_text_members: &[(String, u32)],
+    projected_text_count: usize,
 ) -> Vec<LossNote> {
+    let projected_text_keys = projected_text_members
+        .iter()
+        .map(|(token, ordinal)| (token.as_str(), *ordinal))
+        .collect::<HashSet<_>>();
     let known = inventory
         .entities
         .iter()
@@ -176,9 +213,10 @@ pub(crate) fn member_losses(
                     ))
                 })
         })
-        .filter(|key| !known.contains(key))
+        .filter(|key| !known.contains(key) && !projected_text_keys.contains(key))
         .collect::<HashSet<_>>();
     let mut losses = super::box_member::role_losses(&inventory.text_members);
+    losses.extend(super::text::style_loss(projected_text_count));
     if unresolved.is_empty() {
         return losses;
     }
@@ -250,22 +288,18 @@ pub(super) fn member_loss_counts<'a>(
         ))
     }));
     let missing = unresolved.iter().filter(|key| !seen.contains(*key)).count();
-    if missing != 0 {
-        losses.push(InventorLossCode::SketchMemberNative.note(format!(
+    losses.extend(
+        InventorLossCode::SketchMemberNative.counted(missing, |missing| {
+            format!(
             "Retained {missing} Inventor sketch member reference(s) whose source record is absent."
-        )));
-    }
+        )
+        }),
+    );
     losses
 }
 
-/// The unqualified constraint-header word that geometric relations store in
-/// the parameter field. The word is a parameter reference only when its top
-/// bit is set; an unqualified word is a plain number and names no parameter.
 const NO_PARAMETER: u32 = 16;
 
-/// Whether a constraint-header parameter word names no parameter: the null
-/// word or the unqualified plain word geometric relations store. Other
-/// unqualified words do not occur in the records read and stay native.
 fn names_no_parameter(parameter: super::PmDcReference) -> bool {
     parameter.index() == 0 || (!parameter.qualified() && parameter.index() == NO_PARAMETER)
 }
@@ -303,15 +337,7 @@ pub(crate) fn relation_losses(inventory: &SketchInventory) -> Vec<LossNote> {
     }) {
         return Vec::new();
     }
-    let sources = cadmpeg_core::decode::unique_index(inventory.entities.iter().map(|source| {
-        (
-            (
-                source.identity.segment_token.as_str(),
-                source.identity.record_ordinal,
-            ),
-            source,
-        )
-    }));
+    let sources = crate::record_identity::record_index(&inventory.entities);
     let mut losses = Vec::new();
     let mut native_count = 0usize;
     for constraint in &inventory.constraints {
@@ -330,11 +356,9 @@ pub(crate) fn relation_losses(inventory: &SketchInventory) -> Vec<LossNote> {
             native_count += 1;
         }
     }
-    if native_count != 0 {
-        losses.push(InventorLossCode::SketchMidpointCurveNative.note(format!(
+    losses.extend(InventorLossCode::SketchMidpointCurveNative.counted(native_count, |native_count| format!(
             "Retained {native_count} Inventor midpoint relation(s): control values or curve locus semantics remain unresolved."
         )));
-    }
     losses
 }
 

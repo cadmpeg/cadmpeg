@@ -2,7 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -659,8 +662,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          15.0
+                          15.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#LinearPatternForwardEdge:Shape:LinearPatternForwardEdge.Shape.brp:3%3A3%3A1"
                       }
@@ -675,8 +678,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          20.0
+                          20.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#LinearPatternForwardEdge:Shape:LinearPatternForwardEdge.Shape.brp:5%3A3%3A1"
                       }
@@ -755,8 +758,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          20.0
+                          20.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#LinearPatternForwardEdge:Shape:LinearPatternForwardEdge.Shape.brp:22%3A3%3A1"
                       }
@@ -771,8 +774,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          15.0
+                          15.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#LinearPatternForwardEdge:Shape:LinearPatternForwardEdge.Shape.brp:21%3A3%3A1"
                       }
@@ -3020,6 +3023,8 @@
           }
         }
       ],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [
         [
           {
@@ -3772,7 +3777,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -5038,6 +5044,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },

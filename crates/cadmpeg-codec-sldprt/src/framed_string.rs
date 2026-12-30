@@ -1,38 +1,88 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Framed counted-`CString` reader.
+//! The framed counted `CString` (MFC archive form), read in one place.
 //!
 //! The framed string form is the marker `ff fe ff`, a short, `u16` or `u32`
 //! count frame, and the counted UTF-16LE code units. A count byte below `ff`
 //! is the unit count; `ff` selects a little-endian `u16` count, and `ffff`
-//! selects a little-endian `u32` count. The reader bounds-checks `count * 2`
-//! against the unread bytes before touching them, decodes UTF-16 directly
-//! from the borrowed code units, and rejects unpaired surrogates.
+//! selects a little-endian `u32` count. [`text_range`] finds the code units,
+//! [`text_at`] decodes them without a charge, and [`read_framed_string`] and
+//! [`string_at`] decode them in a decode context. The decoders reject unpaired
+//! surrogates.
 
-use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
+use std::ops::Range;
+
+use cadmpeg_core::decode::{bounded_len, u64_from_index, utf16le, DecodeContext, ParseError, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
-/// One decoded framed string with the offset of its framing marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FramedString {
-    /// The decoded text.
     pub(crate) value: String,
-    /// The offset of the framing marker.
     pub(crate) offset: usize,
 }
 
-/// Marker opening a framed string.
 pub(crate) const MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
-/// Count byte selecting the `u16` count frame.
 const WIDE_COUNT: u8 = 0xff;
-/// Count selecting the `u32` count frame.
 const FAR_COUNT: u16 = 0xffff;
 
-/// Read one framed string at the view position.
-///
-/// Returns `None` when the marker is absent, leaving the view at the entry
-/// position. A present marker with a truncated frame or invalid code units is
-/// a failed read: the view rolls back to the marker offset and the error
-/// carries the read location.
+pub(crate) fn encode_units(units: &[u16]) -> Option<Vec<u8>> {
+    let mut encoded = MARKER.to_vec();
+    let len = units.len();
+    if let Some(count) = u8::try_from(len).ok().filter(|&count| count < WIDE_COUNT) {
+        encoded.push(count);
+    } else if let Some(count) = u16::try_from(len).ok().filter(|&count| count < FAR_COUNT) {
+        encoded.push(WIDE_COUNT);
+        encoded.extend_from_slice(&count.to_le_bytes());
+    } else {
+        let count = u32::try_from(len).ok()?;
+        encoded.push(WIDE_COUNT);
+        encoded.extend_from_slice(&FAR_COUNT.to_le_bytes());
+        encoded.extend_from_slice(&count.to_le_bytes());
+    }
+    encoded.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
+    Some(encoded)
+}
+
+pub(crate) fn text_range(bytes: &[u8], at: usize) -> Option<Range<usize>> {
+    if !bytes.get(at..)?.starts_with(&MARKER) {
+        return None;
+    }
+    let mut view = View::over_retained(bytes);
+    view.seek(at.checked_add(MARKER.len())?)?;
+    let units = bounded_len(unit_count(&mut view).ok()?, 2, view.remaining())?;
+    let start = view.position();
+    Some(start..start.checked_add(units.checked_mul(2)?)?)
+}
+
+pub(crate) fn text_at(bytes: &[u8], at: usize) -> Option<(String, usize)> {
+    let range = text_range(bytes, at)?;
+    let end = range.end;
+    Some((utf16le(bytes.get(range)?)?, end))
+}
+
+/// Reads the packed colour and material-name byte range of a `moVisualProperties_c` body:
+/// packed colour (`u32`), two `u32` words, a leading `CString`, then the material `CString`.
+pub(crate) fn visual_head(bytes: &[u8], at: usize) -> Option<(u32, Range<usize>, usize)> {
+    let packed_color = View::u32_le_at(bytes, at)?;
+    let leading = text_range(bytes, at.checked_add(12)?)?;
+    let name = text_range(bytes, leading.end)?;
+    let end = name.end;
+    Some((packed_color, name, end))
+}
+
+pub(crate) fn string_at(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    at: usize,
+) -> Result<Option<(String, usize)>, CodecError> {
+    let mut view = View::over_retained(bytes);
+    if view.seek(at).is_none() {
+        return Ok(None);
+    }
+    let text = readable(read_framed_string(ctx, &mut view))?.flatten();
+    Ok(text.map(|text| (text.value, view.position())))
+}
+
 pub(crate) fn read_framed_string(
     ctx: &DecodeContext<'_>,
     view: &mut View<'_>,
@@ -58,31 +108,31 @@ pub(crate) fn read_framed_string(
     read.map(Some)
 }
 
-/// Read the count frame and code units after an accepted marker.
+fn unit_count(view: &mut View<'_>) -> Result<u64, ParseError> {
+    let first = view.req_u8()?;
+    if first != WIDE_COUNT {
+        return Ok(u64::from(first));
+    }
+    let second = view.req_u16_le()?;
+    if second != FAR_COUNT {
+        return Ok(u64::from(second));
+    }
+    Ok(u64::from(view.req_u32_le()?))
+}
+
 fn read_after_marker(
     ctx: &DecodeContext<'_>,
     view: &mut View<'_>,
     start: usize,
 ) -> Result<FramedString, CodecError> {
-    let first = view.req_u8()?;
-    let count = if first == WIDE_COUNT {
-        let second = view.req_u16_le()?;
-        if second == FAR_COUNT {
-            u64::from(view.req_u32_le()?)
-        } else {
-            u64::from(second)
-        }
-    } else {
-        u64::from(first)
-    };
-    let units = bounded_len(count, 2, view.remaining()).ok_or_else(|| {
+    let units = bounded_len(unit_count(view)?, 2, view.remaining()).ok_or_else(|| {
         CodecError::malformed("SLDPRT framed string count exceeds its unread bytes")
     })?;
     let byte_len = units.checked_mul(2).ok_or_else(|| {
         CodecError::malformed("SLDPRT framed string length overflows its byte window")
     })?;
     let raw = view.req_take(byte_len)?;
-    let value = ctx.utf16le_text(raw, units, false, "decode SLDPRT framed string")?;
+    let value = cadmpeg_core::decode::utf16le_text(raw, units, false)?;
     ctx.retain_bytes(u64_from_index(value.len()), "retain SLDPRT framed string")?;
     Ok(FramedString {
         value,
@@ -92,7 +142,7 @@ fn read_after_marker(
 
 #[cfg(test)]
 mod tests {
-    use super::{read_framed_string, FAR_COUNT, MARKER, WIDE_COUNT};
+    use super::{read_framed_string, text_at, text_range, FAR_COUNT, MARKER, WIDE_COUNT};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     fn decode(
@@ -159,6 +209,7 @@ mod tests {
             let (result, end) = decode(&bytes);
             let framed = result.expect("valid short frame").expect("marker present");
             assert_eq!(framed.value, text);
+            assert_eq!(text_at(&bytes, 0), Some((text.to_owned(), bytes.len())));
             assert_eq!(framed.offset, 0);
             assert_eq!(end, bytes.len());
         }
@@ -172,6 +223,7 @@ mod tests {
             let (result, end) = decode(&bytes);
             let framed = result.expect("valid wide frame").expect("marker present");
             assert_eq!(framed.value, text);
+            assert_eq!(text_range(&bytes, 0), Some(6..bytes.len()));
             assert_eq!(framed.offset, 0);
             assert_eq!(end, bytes.len());
         }
@@ -183,6 +235,7 @@ mod tests {
         let (result, end) = decode(&bytes);
         let framed = result.expect("valid far frame").expect("marker present");
         assert_eq!(framed.value, "abc");
+        assert_eq!(text_range(&bytes, 0), Some(10..bytes.len()));
         assert_eq!(framed.offset, 0);
         assert_eq!(end, bytes.len());
     }
@@ -192,6 +245,7 @@ mod tests {
         for bytes in [vec![], vec![0xff, 0xfe], vec![0x00, 0x01, 0x02, 0x03]] {
             let (result, position) = decode(&bytes);
             assert!(result.expect("absent marker is not a failure").is_none());
+            assert_eq!(text_range(&bytes, 0), None);
             assert_eq!(position, 0);
         }
     }
@@ -237,6 +291,7 @@ mod tests {
         for bytes in cases {
             let (result, position) = decode(&bytes);
             assert!(result.is_err(), "truncated frame is a failed read");
+            assert_eq!(text_range(&bytes, 0), None);
             assert_eq!(position, 0);
         }
         let mut prefixed = vec![0x11, 0x22];
@@ -266,6 +321,7 @@ mod tests {
                 matches!(result, Err(cadmpeg_core::CodecError::Malformed(_))),
                 "unpaired surrogates are rejected"
             );
+            assert_eq!(text_at(&bytes, 0), None);
             assert_eq!(position, 0);
         }
     }

@@ -7,8 +7,6 @@ use crate::sketch::read::ReadSketch;
 use super::ProfileIndex;
 
 impl ProfileIndex<'_> {
-    /// Every associative curve name of `sketch` that `profile` selects,
-    /// ascending.
     pub(in crate::feature) fn curve_names(
         &self,
         token: &str,
@@ -46,7 +44,7 @@ impl ProfileIndex<'_> {
         let Some(entity) = self.by_id.get(id) else {
             return false;
         };
-        if entity.sketch != sketch.id || entity.construction {
+        if entity.sketch != sketch.id || entity.is_construction() {
             return false;
         }
         contains_entity(profile, &sketch.id, id)
@@ -73,6 +71,3 @@ fn contains_entity(
                 .any(|piece| piece.entity.as_str() == entity),
         })
 }
-
-#[cfg(test)]
-mod tests;

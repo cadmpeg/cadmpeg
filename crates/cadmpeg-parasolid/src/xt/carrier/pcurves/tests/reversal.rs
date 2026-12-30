@@ -32,9 +32,9 @@ fn an_offset_pcurve_that_ends_at_the_start_vertex_is_reversed() {
         let support = SurfaceId::mint("test:model:entity#nx:test:offset-orientation-support")
             .expect("identity grammar");
         let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: support.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            support.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -42,8 +42,7 @@ fn an_offset_pcurve_that_ends_at_the_start_vertex_is_reversed() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let first = cadmpeg_ir::eval::decode::pcurve_uv(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
             &pcurve,

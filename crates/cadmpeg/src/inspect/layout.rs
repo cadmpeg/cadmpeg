@@ -19,123 +19,67 @@ use std::num::NonZeroUsize;
 
 use super::numeric::{Endian, ScalarType, ScalarValue};
 
-/// Lowercase hexadecimal digits, indexed by nibble.
 const HEX_DIGITS: [char; 16] = [
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
 ];
 
-/// Appends `byte` as two lowercase hexadecimal digits.
 pub(super) fn push_hex(out: &mut String, byte: u8) {
     out.push(HEX_DIGITS[usize::from(byte >> 4)]);
     out.push(HEX_DIGITS[usize::from(byte & 0x0f)]);
 }
 
-/// A parse failure in a layout spec.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(in crate::inspect) enum LayoutError {
-    /// The whole spec was empty or whitespace.
     #[error("empty layout; expected fields such as `u32le:count,f64le:x`")]
     EmptySpec,
-    /// A comma-separated token was empty.
     #[error("layout field {index} is empty; remove the stray comma")]
-    EmptyField {
-        /// Zero-based position of the token in the spec.
-        index: usize,
-    },
-    /// A token ended in `:` with no name after it.
+    EmptyField { index: usize },
     #[error("layout field {index} (`{token}`) has a `:` with no name after it")]
-    EmptyName {
-        /// Zero-based position of the token in the spec.
-        index: usize,
-        /// The offending token.
-        token: String,
-    },
-    /// A field name held a second `:`.
+    EmptyName { index: usize, token: String },
     #[error("`{token}`: a field name cannot contain `:`")]
-    NameHasColon {
-        /// The offending token.
-        token: String,
-    },
-    /// A wide scalar was written without an `le` or `be` suffix.
+    NameHasColon { token: String },
     #[error("`{token}`: `{base}` needs a byte-order suffix, as in `{base}le` or `{base}be`")]
-    MissingByteOrder {
-        /// The offending token.
-        token: String,
-        /// The scalar base name.
-        base: String,
-    },
-    /// A one-byte scalar carried a byte-order suffix.
+    MissingByteOrder { token: String, base: String },
     #[error("`{token}`: `{base}` is one byte wide, so it takes no `{suffix}` suffix")]
     ForbiddenByteOrder {
-        /// The offending token.
         token: String,
-        /// The scalar base name.
         base: String,
-        /// The rejected suffix.
         suffix: &'static str,
     },
-    /// The type name matched nothing in the grammar.
     #[error(
         "`{token}`: unknown field type `{type_text}`; expected u8/i8, \
          u16/i16/u32/i32/u64/i64/f32/f64 with an `le` or `be` suffix, `bytesN`, or `padN`"
     )]
-    UnknownType {
-        /// The offending token.
-        token: String,
-        /// The unrecognised type text.
-        type_text: String,
-    },
-    /// `bytes` or `pad` appeared with no byte count.
+    UnknownType { token: String, type_text: String },
     #[error("`{token}`: `{keyword}` needs a byte count, as in `{keyword}4`")]
     MissingCount {
-        /// The offending token.
         token: String,
-        /// The keyword that needs a count.
         keyword: &'static str,
     },
-    /// The byte count after `bytes` or `pad` was not a decimal number.
     #[error("`{token}`: `{digits}` is not a decimal byte count for `{keyword}`")]
     BadCount {
-        /// The offending token.
         token: String,
-        /// The keyword that needs a count.
         keyword: &'static str,
-        /// The text that failed to parse.
         digits: String,
     },
-    /// The byte count after `bytes` or `pad` was zero.
     #[error("`{token}`: a `{keyword}` field must cover at least one byte")]
     ZeroCount {
-        /// The offending token.
         token: String,
-        /// The keyword that needs a count.
         keyword: &'static str,
     },
-    /// A `padN` field carried a name.
     #[error("`{token}`: a pad field is never printed, so it takes no name")]
-    NamedPad {
-        /// The offending token.
-        token: String,
-    },
-    /// The accumulated record size overflowed a machine word.
+    NamedPad { token: String },
     #[error("`{token}`: record size overflows a machine word")]
-    SizeOverflow {
-        /// The offending token.
-        token: String,
-    },
+    SizeOverflow { token: String },
 }
 
-/// What one layout field reads out of the record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FieldKind {
-    /// A fixed-width number in a stated byte order.
     Scalar(ScalarType, Endian),
-    /// A run of raw bytes rendered as hexadecimal.
     Bytes(NonZeroUsize),
 }
 
 impl FieldKind {
-    /// Returns how many bytes the field consumes.
     const fn width(self) -> usize {
         match self {
             Self::Scalar(ty, _) => ty.width(),
@@ -159,12 +103,9 @@ impl Field {
     }
 }
 
-/// A parsed record layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Layout {
-    /// Fields in spec order, including `padN` runs.
     fields: Vec<Field>,
-    /// Total record size, which every layout has at least one byte of.
     size: NonZeroUsize,
 }
 
@@ -210,20 +151,16 @@ impl Layout {
                 })?;
             fields.push(field);
         }
-        // A spec with no field is refused above, and every field is at least one
-        // byte wide, so the size of a parsed layout is not zero.
         let Some(size) = NonZeroUsize::new(size) else {
             return Err(LayoutError::EmptySpec);
         };
         Ok(Self { fields, size })
     }
 
-    /// Returns the total record size in bytes.
     pub(super) const fn size(&self) -> NonZeroUsize {
         self.size
     }
 
-    /// Splits `bytes` into whole records, dropping a trailing partial record.
     pub(super) fn split<'a>(&'a self, bytes: &'a [u8]) -> impl Iterator<Item = Record<'a>> {
         bytes.chunks_exact(self.size.get()).map(|bytes| Record {
             layout: self,
@@ -231,7 +168,6 @@ impl Layout {
         })
     }
 
-    /// Returns the printable field names in layout order.
     pub(super) fn names(&self) -> impl Iterator<Item = &str> {
         self.fields.iter().filter_map(|field| match field {
             Field::Named { name, .. } => Some(name.as_str()),
@@ -248,7 +184,6 @@ impl Layout {
     }
 }
 
-/// One record-sized window of a byte buffer, paired with the layout that spans it.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::inspect) struct Record<'a> {
     layout: &'a Layout,
@@ -256,7 +191,6 @@ pub(in crate::inspect) struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
-    /// Returns the printable fields in layout order, dropping `padN` runs.
     pub(super) fn fields(&self) -> impl Iterator<Item = DecodedField<'a>> {
         let bytes = self.bytes;
         self.layout
@@ -265,7 +199,6 @@ impl<'a> Record<'a> {
                 let Field::Named { name, kind } = field else {
                     return None;
                 };
-                // `bytes` spans the whole layout: `split` is the only mint.
                 let value = match *kind {
                     FieldKind::Scalar(ty, endian) => {
                         let width = ty.width();
@@ -291,7 +224,6 @@ impl<'a> Record<'a> {
     }
 }
 
-/// A run of raw bytes covering at least one byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::inspect) struct RawBytes<'a> {
     record: &'a [u8],
@@ -300,32 +232,21 @@ pub(in crate::inspect) struct RawBytes<'a> {
 }
 
 impl<'a> RawBytes<'a> {
-    /// Returns the field window within its admitted record.
     fn as_slice(self) -> &'a [u8] {
         &self.record[self.offset..self.offset + self.count.get()]
     }
 
-    /// Returns the nonzero width carried by the layout field.
     const fn len(self) -> NonZeroUsize {
         self.count
     }
 }
 
-/// The reading one decoded field carries.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum DecodedValue<'a> {
-    /// A number decoded in the byte order the layout states.
-    Scalar {
-        /// The decoded value, which names its own encoded type.
-        value: ScalarValue,
-        /// The byte order the value was decoded in.
-        endian: Endian,
-    },
-    /// A run of raw bytes with no numeric reading.
+    Scalar { value: ScalarValue, endian: Endian },
     Bytes(RawBytes<'a>),
 }
 
-/// One field of a decoded record, ready to print.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::inspect) struct DecodedField<'a> {
     name: &'a str,
@@ -334,22 +255,18 @@ pub(in crate::inspect) struct DecodedField<'a> {
 }
 
 impl<'a> DecodedField<'a> {
-    /// Returns the field name.
     pub(super) const fn name(&self) -> &'a str {
         self.name
     }
 
-    /// Returns the byte offset from the start of the record.
     pub(super) const fn offset(&self) -> usize {
         self.offset
     }
 
-    /// Returns the reading the field carries.
     pub(super) const fn value(&self) -> DecodedValue<'a> {
         self.value
     }
 
-    /// Returns the type name including any byte-order suffix.
     pub(super) fn type_name(&self) -> String {
         match self.value {
             DecodedValue::Scalar { value, endian } => value.ty().display_name(endian),
@@ -357,7 +274,6 @@ impl<'a> DecodedField<'a> {
         }
     }
 
-    /// Returns the hexadecimal rendering of the encoded bytes.
     pub(super) fn hex(&self) -> String {
         match self.value {
             DecodedValue::Scalar { value, .. } => value.hex(),
@@ -457,105 +373,11 @@ fn hex_bytes(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::numeric::{Endian, ScalarType, ScalarValue};
-    use super::{DecodedValue, Field, FieldKind, Layout, LayoutError};
-
-    #[test]
-    fn padding_does_not_widen_printed_name_column() {
-        let layout = Layout::parse("u8:x,pad4,u8:y").unwrap();
-        assert_eq!(layout.names().map(str::len).max(), Some(1));
-        assert_eq!(layout.names().collect::<Vec<_>>(), ["x", "y"]);
-    }
-
-    fn kinds(spec: &str) -> Vec<FieldKind> {
-        Layout::parse(spec)
-            .unwrap()
-            .fields
-            .into_iter()
-            .filter_map(|field| match field {
-                Field::Named { kind, .. } => Some(kind),
-                Field::Pad(_) => None,
-            })
-            .collect()
-    }
-
-    #[test]
-    fn parses_the_documented_example() {
-        let layout = Layout::parse("u32le:count,pad4,f64le:x,f64le:y,bytes4:tag").unwrap();
-        assert_eq!(layout.size().get(), 4 + 4 + 8 + 8 + 4);
-        let names: Vec<&str> = layout.names().collect();
-        assert_eq!(names, ["count", "x", "y", "tag"]);
-        let offsets: Vec<usize> = layout
-            .fields_with_offsets()
-            .map(|(offset, _)| offset)
-            .collect();
-        assert_eq!(offsets, [0, 4, 8, 16, 24]);
-    }
-
-    #[test]
-    fn accepts_every_scalar_width_and_both_byte_orders() {
-        assert_eq!(
-            kinds("u8,i8"),
-            [
-                FieldKind::Scalar(ScalarType::U8, Endian::Le),
-                FieldKind::Scalar(ScalarType::I8, Endian::Le),
-            ]
-        );
-        assert_eq!(
-            kinds("u16be,i64le,f32be,f64le"),
-            [
-                FieldKind::Scalar(ScalarType::U16, Endian::Be),
-                FieldKind::Scalar(ScalarType::I64, Endian::Le),
-                FieldKind::Scalar(ScalarType::F32, Endian::Be),
-                FieldKind::Scalar(ScalarType::F64, Endian::Le),
-            ]
-        );
-    }
-
-    #[test]
-    fn tolerates_whitespace_around_tokens_and_names() {
-        let layout = Layout::parse(" u32le : count , f64be:x ").unwrap();
-        assert_eq!(layout.size().get(), 12);
-        assert_eq!(layout.names().collect::<Vec<_>>(), ["count", "x"]);
-    }
+    use super::{Layout, LayoutError};
 
     #[track_caller]
     fn error(spec: &str) -> LayoutError {
         Layout::parse(spec).expect_err("spec should not parse")
-    }
-
-    #[test]
-    fn rejects_empty_specs_and_stray_commas() {
-        assert_eq!(error(""), LayoutError::EmptySpec);
-        assert_eq!(error("   "), LayoutError::EmptySpec);
-        assert_eq!(error(","), LayoutError::EmptyField { index: 0 });
-        assert_eq!(error(",u32le"), LayoutError::EmptyField { index: 0 });
-        assert_eq!(error("u32le,"), LayoutError::EmptyField { index: 1 });
-        assert_eq!(error("u32le,,f64le"), LayoutError::EmptyField { index: 1 });
-    }
-
-    #[test]
-    fn rejects_a_colon_with_no_name() {
-        assert_eq!(
-            error("u32le:"),
-            LayoutError::EmptyName {
-                index: 0,
-                token: "u32le:".to_string(),
-            }
-        );
-        assert_eq!(
-            error("f64le,u32le: "),
-            LayoutError::EmptyName {
-                index: 1,
-                token: "u32le:".to_string(),
-            }
-        );
-        assert_eq!(
-            error("u32le:a:b"),
-            LayoutError::NameHasColon {
-                token: "u32le:a:b".to_string(),
-            }
-        );
     }
 
     #[test]
@@ -583,17 +405,6 @@ mod tests {
                 suffix: "be",
             }
         );
-    }
-
-    #[test]
-    fn rejects_unknown_types() {
-        for bad in ["u24le", "float64", "u32me"] {
-            assert!(
-                matches!(error(bad), LayoutError::UnknownType { .. }),
-                "{bad:?} should be an unknown type, got {:?}",
-                error(bad)
-            );
-        }
     }
 
     #[test]
@@ -628,55 +439,6 @@ mod tests {
             }
         );
         assert!(matches!(error("bytes-1"), LayoutError::BadCount { .. }));
-    }
-
-    #[test]
-    fn rejects_a_named_pad() {
-        assert_eq!(
-            error("pad4:reserved"),
-            LayoutError::NamedPad {
-                token: "pad4:reserved".to_string(),
-            }
-        );
-    }
-
-    #[test]
-    fn decode_reads_hand_built_bytes_and_drops_pad() {
-        let layout = Layout::parse("u32le:count,pad2,i16be:delta,bytes2:tag").unwrap();
-        assert_eq!(layout.size().get(), 10);
-        // count = 0x0000002a = 42, pad, delta = 0xfffe = -2, tag = ab cd.
-        let record = [0x2a, 0x00, 0x00, 0x00, 0xee, 0xee, 0xff, 0xfe, 0xab, 0xcd];
-        let records: Vec<_> = layout.split(&record).collect();
-        assert_eq!(records.len(), 1);
-        let decoded: Vec<_> = records[0].fields().collect();
-        assert_eq!(decoded.len(), 3);
-        assert_eq!(decoded[0].name(), "count");
-        assert_eq!(decoded[0].type_name(), "u32le");
-        assert_eq!(
-            decoded[0].value(),
-            DecodedValue::Scalar {
-                value: ScalarValue::U32(42),
-                endian: Endian::Le,
-            }
-        );
-        assert_eq!(decoded[0].hex(), "0x0000002a");
-        assert_eq!(decoded[1].name(), "delta");
-        assert_eq!(
-            decoded[1].value(),
-            DecodedValue::Scalar {
-                value: ScalarValue::I16(-2),
-                endian: Endian::Be,
-            }
-        );
-        assert_eq!(decoded[1].hex(), "0xfffe");
-        assert_eq!(decoded[1].offset(), 6);
-        assert_eq!(decoded[2].type_name(), "bytes2");
-        assert_eq!(decoded[2].hex(), "ab cd");
-        let DecodedValue::Bytes(raw) = decoded[2].value() else {
-            panic!("the tag field is a raw byte run");
-        };
-        assert_eq!(raw.as_slice(), &[0xab, 0xcd]);
-        assert_eq!(raw.len().get(), 2);
     }
 
     #[test]

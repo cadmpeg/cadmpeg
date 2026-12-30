@@ -1,11 +1,7 @@
 use super::super::{
-    dimensioned_arc_native_geometry, extended_radial_circle_index,
-    extended_terminal_repeated_radial_circle_index, terminal_repeated_radial_circle_pairs,
-    DimensionedCurveNative,
+    dimensioned_arc_native_geometry, terminal_repeated_radial_circle_pairs, DimensionedCurveNative,
 };
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, SketchInputLink};
-use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
-use crate::test_support::sketch_records::marker_payload;
 
 #[test]
 fn arc_dimension_center_requires_one_matching_radial_witness() {
@@ -22,7 +18,7 @@ fn arc_dimension_center_requires_one_matching_radial_witness() {
         constructed_marker.feature_ref = Some("feature".into());
         constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
         constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
+            coordinates_m.and_then(cadmpeg_ir::scalar::FiniteVector::new);
         constructed_marker.links = None;
         constructed_marker
     };
@@ -80,7 +76,7 @@ fn arc_dimension_uses_two_endpoint_markers_for_a_bounded_arc() {
         );
         constructed_marker.feature_ref = Some("feature".into());
         constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(coordinates_m);
+        constructed_marker.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new(coordinates_m);
         constructed_marker.links = None;
         constructed_marker
     };
@@ -91,7 +87,7 @@ fn arc_dimension_uses_two_endpoint_markers_for_a_bounded_arc() {
             SketchInputEntity::new(marker_id, marker_parent, 1, 10, SketchInputKind::Arc);
         constructed_marker.feature_ref = Some("feature".into());
         constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.0, 0.0]);
+        constructed_marker.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.0]);
         constructed_marker.links = crate::records::SketchInputLinks::new(
             0,
             vec![
@@ -137,7 +133,7 @@ fn arc_dimension_uses_two_endpoint_markers_for_a_bounded_arc() {
     assert_eq!(arc.endpoints, Some(["start".into(), "end".into()]));
 
     let mut invalid_end = lane.sketch_entities[2].clone();
-    invalid_end.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.0, 0.004]);
+    invalid_end.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.004]);
     let invalid_lane = FeatureInputLane {
         sketch_entities: vec![center, lane.sketch_entities[1].clone(), invalid_end],
         ..lane
@@ -165,7 +161,7 @@ fn terminal_radial_address_resolves_every_consecutive_equal_radius_pair() {
         constructed_marker.feature_ref = Some("feature".into());
         constructed_marker = constructed_marker.with_test_identity(Some(object_index), None);
         constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(coordinates_m);
+        constructed_marker.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new(coordinates_m);
         constructed_marker.links = None;
         constructed_marker
     };
@@ -200,54 +196,4 @@ fn terminal_radial_address_resolves_every_consecutive_equal_radius_pair() {
     );
     assert!(terminal_repeated_radial_circle_pairs(roster.len() - 1, &roster, 0.0025).is_none());
     assert!(terminal_repeated_radial_circle_pairs(roster.len(), &roster, 0.003).is_none());
-}
-
-#[test]
-fn extended_terminal_radial_record_carries_a_one_based_roster_address() {
-    let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 112);
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&12u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&12u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&(-1i32).to_le_bytes());
-    payload[76..78].copy_from_slice(&11u16.to_le_bytes());
-    for at in (78..94).step_by(4) {
-        payload[at..at + 4].copy_from_slice(&(-2i32).to_le_bytes());
-    }
-
-    assert_eq!(
-        extended_terminal_repeated_radial_circle_index(&payload, 0),
-        Some(12)
-    );
-    payload[58..60].copy_from_slice(&13u16.to_le_bytes());
-    assert_eq!(
-        extended_terminal_repeated_radial_circle_index(&payload, 0),
-        None
-    );
-}
-
-#[test]
-fn duplicated_extended_curve_address_identifies_a_radial_circle_roster() {
-    let mut payload = marker_payload(
-        LEGACY_EXTENDED_SKETCH_MARKER,
-        112 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
-    );
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&7u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&7u16.to_le_bytes());
-    payload[68..72].copy_from_slice(&1u32.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[80..84].copy_from_slice(&1u32.to_le_bytes());
-    payload[112..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-
-    assert_eq!(extended_radial_circle_index(&payload, 0), Some(7));
-    payload[66..68].copy_from_slice(&8u16.to_le_bytes());
-    assert_eq!(extended_radial_circle_index(&payload, 0), None);
 }

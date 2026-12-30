@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse exact legacy As-built assembly alignment frames.
 
-use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_prefix;
 use crate::design::decode::operands::face_operand_frames::parse_face_operand;
 use crate::layout::assembly_as_built_421_frame_297 as as_built_421_frame_297;
@@ -9,7 +8,11 @@ use crate::layout::assembly_as_built_421_frame_327 as as_built_421_frame_327;
 use crate::layout::assembly_as_built_421_frame_376 as as_built_421_frame_376;
 use crate::layout::assembly_as_built_421_frame_448 as as_built_421_frame_448;
 use crate::layout::assembly_as_built_421_scope as as_built_421;
-use crate::records::{
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::identity::located_references_at;
+use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
     feature::{
         assembly::{
@@ -22,19 +25,17 @@ use crate::records::{
     parameters::DesignParameterOwner,
     recipes::ConstructionRecipe,
 };
-use cadmpeg_core::decode::View;
 
 use super::scopes::hole::exact_hole_construction;
 use super::scopes::point_data::exact_point_data_construction;
 use super::scopes::shared_frames::exact_indexed_header_at;
-use super::scopes::shared_frames::marked_record_reference;
 use super::scopes::shared_frames::rigid_transform_at;
 use crate::metastream::IndexedRecordOffsets;
 
 pub(in crate::design::decode) struct LegacyAsBuilt421Alignment {
     pub(super) angle: f64,
     pub(super) offset: [f64; 3],
-    pub(super) owners: Vec<crate::records::identity::Located<u32>>,
+    pub(super) owners: Vec<cadmpeg_f3d_native::records::identity::Located<u32>>,
     pub(super) limits: DesignAssemblyLimits,
 }
 
@@ -43,24 +44,15 @@ pub(super) fn exact_legacy_as_built_421_alignment(
     scope: &DesignParameterScope,
     lanes: &[&DesignParameterOwner],
 ) -> Option<LegacyAsBuilt421Alignment> {
-    let generation = crate::design::assembly::legacy_as_built_421_generation(
-        scope.frame_length(),
-        scope.class_tag.as_str(),
-        scope.paired_class_tag.as_str(),
-    )?;
+    let generation = crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope)?;
     let references = scope.reference_members().located_rows()?;
-    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt
-        || lanes.len() != 6
-        || references.len() != 11
-    {
+    if lanes.len() != 6 || references.len() != 11 {
         return None;
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
     if usize::try_from(scope.paired_byte_offset()).ok()? != start.checked_add(as_built_421::LEN)?
         || scope.reference_count_offset()
             != u64::try_from(start.checked_add(as_built_421::REFERENCE_COUNT)?).ok()?
-        || View::u32_le_at(bytes, start.checked_add(as_built_421::REFERENCE_COUNT)?)?
-            != as_built_421::REFERENCE_COUNT_VALUE
         || View::u32_le_at(bytes, start.checked_add(as_built_421::KIND_LENGTH)?)?
             != as_built_421::KIND_LENGTH_VALUE
         || scope.feature_ordinal_offset()
@@ -68,15 +60,13 @@ pub(super) fn exact_legacy_as_built_421_alignment(
     {
         return None;
     }
-    for (ordinal, reference) in references.iter().enumerate() {
-        let reference_at = start
-            .checked_add(as_built_421::REFERENCE_ENTRIES.checked_add(ordinal.checked_mul(11)?)?)?;
-        if marked_record_reference(bytes, reference_at)? != reference.value
-            || bytes.get(reference_at.checked_add(5)?..reference_at.checked_add(11)?)? != [0; 6]
-            || reference.offset != u64::try_from(reference_at.checked_add(1)?).ok()?
-        {
-            return None;
-        }
+    let (stored, _) = located_references_at(
+        bytes,
+        start.checked_add(as_built_421::REFERENCE_COUNT)?,
+        false,
+    )?;
+    if stored != references {
+        return None;
     }
     if bytes.get(
         start.checked_add(as_built_421::KIND_LENGTH)?..start.checked_add(as_built_421::KIND)?,
@@ -141,7 +131,7 @@ pub(super) fn exact_legacy_as_built_421_alignment(
         ],
         owners: [angle, offset_x, offset_y, offset_z]
             .into_iter()
-            .map(|owner| crate::records::identity::Located {
+            .map(|owner| cadmpeg_f3d_native::records::identity::Located {
                 value: owner.record_index(),
                 offset: owner.evaluated_value_offset(),
             })
@@ -163,33 +153,19 @@ pub(super) fn exact_legacy_as_built_421_solved_frame(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
 ) -> Option<DesignAssemblySolvedFrame> {
-    let generation = crate::design::assembly::legacy_as_built_421_generation(
-        scope.frame_length(),
-        scope.class_tag.as_str(),
-        scope.paired_class_tag.as_str(),
-    )?;
+    let generation = crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope)?;
     let references = scope.reference_members().located_rows()?;
     let [_, _, _, _, _, _, _, _, frame_reference, _, _] = references else {
         return None;
     };
-    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt {
-        return None;
-    }
     let frame_record_index = frame_reference.value;
     let expected_class_tag = generation.frame_class_tag();
-    let mut frame_candidates =
-        records
-            .offsets(frame_record_index)
-            .iter()
-            .copied()
-            .filter(|frame_start| {
-                exact_indexed_header_at(bytes, *frame_start, frame_record_index).as_deref()
-                    == Some(expected_class_tag)
-            });
-    let frame_start = frame_candidates.next()?;
-    if frame_candidates.next().is_some() {
-        return None;
-    }
+    let frame_start = sole(records.offsets(frame_record_index).iter().copied().filter(
+        |frame_start| {
+            exact_indexed_header_at(bytes, *frame_start, frame_record_index).as_deref()
+                == Some(expected_class_tag)
+        },
+    ))?;
     let frame_length = generation.frame_length();
     let matrix_prefix = generation.matrix_prefix();
     let transform_offset = generation.matrix_offset();
@@ -234,8 +210,6 @@ pub(super) fn exact_legacy_as_built_421_solved_frame(
     })
 }
 
-/// Maximum component error accepted when a legacy hole direction is compared
-/// with the solved connector frame's third basis column.
 const EPS_LEGACY_AS_BUILT_DIRECTION: f64 = 1.0e-10;
 
 /// Decode the two ordered construction/face-selection pairs of a 421-byte
@@ -257,19 +231,14 @@ pub(super) fn exact_legacy_as_built_421_operands(
 > {
     let mut input_loss = None;
     let operands = (|| {
-    let generation = crate::design::assembly::legacy_as_built_421_generation(
-        scope.frame_length(),
-        scope.class_tag.as_str(),
-        scope.paired_class_tag.as_str(),
-    )?;
+    let generation = crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope)?;
     let references = scope.reference_members().located_rows()?;
     let [point_reference, first_selection_reference, hole_reference, second_selection_reference, _, _, _, _, frame_reference, _, _] =
         references
     else {
         return None;
     };
-    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt
-        || solved_frame.reference_record_index != frame_reference.value
+    if solved_frame.reference_record_index != frame_reference.value
     {
         return None;
     }
@@ -278,7 +247,7 @@ pub(super) fn exact_legacy_as_built_421_operands(
     let hole_record_index = hole_reference.value;
     let second_selection_record_index = second_selection_reference.value;
     let point = exact_point_data_construction(bytes, records, &[point_record_index], stream_types)?;
-    let hole = match exact_hole_construction(ctx, bytes, records, scope, stream_types, &crate::records::feature::scope::DesignFeatureKind::AsBuilt) {
+    let hole = match exact_hole_construction(ctx, bytes, records, scope, stream_types, &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt) {
         Ok(Some(hole)) => hole,
         Ok(None) => return None,
         Err(error) => return Some(Err(error)),
@@ -298,7 +267,7 @@ pub(super) fn exact_legacy_as_built_421_operands(
             .rule
             .inputs()
             .iter()
-            .map(crate::records::feature::work_geometry::DesignWorkPointInput::record_index)
+            .map(cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInput::record_index)
             .eq([first_selection_record_index])
     {
         return None;
@@ -351,7 +320,7 @@ recipes,
     let point_class_tag = indexed_class_at(bytes, point.point_record_byte_offset)?;
     let hole_class_tag = indexed_class_at(bytes, hole.point_record_byte_offset)?;
     Some(Ok(
-        crate::records::feature::assembly::DesignAssemblyLegacyOperands::new(
+        cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyLegacyOperands::new(
             DesignAssemblyLegacyOperand {
                 construction_class_tag: point_class_tag.try_into().ok()?,
                 construction: Box::new(point),

@@ -7,19 +7,15 @@ use std::num::{NonZeroU32, NonZeroUsize};
 
 const FIELD_START_PROBE_LIMIT: usize = 256;
 
-/// Encoding family of a value in an OM registry declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RegistryTokenForm {
-    /// One direct byte in `00..7f`.
     Direct,
-    /// `80..8f` followed by one low byte, with a one-based decoded value.
     Compact,
     /// `90`, `a0..af`, or `f1` followed by a big-endian `u16`, with a
     /// one-based decoded value.
     Wide,
 }
 
-/// A decoded registry value retains the encoding family that bounded it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RegistryToken(RegistryValue);
 
@@ -47,7 +43,7 @@ impl RegistryToken {
         }
     }
 
-    fn width(self) -> usize {
+    pub(crate) fn width(self) -> usize {
         match self.form() {
             RegistryTokenForm::Direct => 1,
             RegistryTokenForm::Compact => 2,
@@ -56,37 +52,23 @@ impl RegistryToken {
     }
 }
 
-/// Complete class-registry tail following one `UGS::` class name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ClassRegistryLayout {
-    /// Registry storage code.
     pub(crate) storage_code: RegistryToken,
-    /// One-based base-class ordinal; absent for the root.
     pub(crate) base_class: Option<NonZeroU32>,
-    /// Opaque eight-byte class signature.
     pub(crate) schema_fingerprint: [u8; 8],
-    /// Registry reference-list ordinal.
     pub(crate) reference: NonZeroU32,
 }
 
-/// Complete member-registry head following one member name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FieldRegistryLayout {
-    /// Registry storage code.
     pub(crate) storage_code: RegistryToken,
-    /// One-based declaring-class ordinal.
     pub(crate) owner_class: NonZeroU32,
 }
 
-/// Class declarations and the first byte of the following member registry.
-///
-/// The boundary is retained because the member registry follows the class
-/// registry, while the class list itself does not contain the reference-list
-/// declarations that precede it.
 pub(super) struct TypeRegistry<'a> {
     pub(super) definitions: Vec<TypeDefinition<'a>>,
     pub(super) field_start: usize,
-    /// Owner count proven by the complete reference/class registry grammar.
     pub(super) field_owner_count: Option<NonZeroUsize>,
 }
 
@@ -102,15 +84,15 @@ impl RegistryDeclaration<'_> {
     }
 }
 
-fn registry_token_at(tail: &[u8], offset: usize) -> Option<RegistryToken> {
+pub(crate) fn registry_token_at(tail: &[u8], offset: usize) -> Option<RegistryToken> {
     let prefix = *tail.get(offset)?;
-    let value = match prefix {
-        0x00..=0x7f => RegistryValue::Direct(prefix),
-        0x80..=0x8f => {
-            let low = *tail.get(offset + 1)?;
-            RegistryValue::Compact(u16::from(prefix - 0x80) * 256 + u16::from(low) + 1)
-        }
-        0x90 | 0xa0..=0xaf | 0xf1 => {
+    let width = super::state_index::index_token_width(prefix)?;
+    let value = match width {
+        1 => RegistryValue::Direct(prefix),
+        2 => RegistryValue::Compact(
+            u16::from(prefix - 0x80) * 256 + u16::from(*tail.get(offset + 1)?) + 1,
+        ),
+        3 => {
             let high = u32::from(*tail.get(offset + 1)?);
             let low = u32::from(*tail.get(offset + 2)?);
             RegistryValue::Wide(((u32::from(prefix & 0x0f) << 16) | (high << 8) | low) + 1)
@@ -168,7 +150,6 @@ fn registry_declaration_at<'a>(
     })
 }
 
-/// One raw reference-list declaration, separate from a class declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ReferenceDeclaration<'a> {
     pub(crate) offset: usize,
@@ -176,7 +157,6 @@ pub(crate) struct ReferenceDeclaration<'a> {
     pub(crate) code: u8,
 }
 
-/// Recover the unique maximal reference run ending immediately before a class.
 pub(crate) fn reference_declarations(preclass: &[u8]) -> Option<Vec<ReferenceDeclaration<'_>>> {
     let mut end = preclass.len().checked_sub(1)?;
     if preclass.get(end) != Some(&0x01) {
@@ -311,9 +291,6 @@ fn field_registry_start(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
     })
 }
 
-/// Parse the complete reference/class registry when its explicit terminators
-/// and class tails are present. Older or partial layouts use the historical
-/// scanner and retain its exact suffix bytes.
 pub(super) fn type_registry(bytes: &[u8], start: usize, end: usize) -> TypeRegistry<'_> {
     for at in start..end {
         if registry_declaration_at(bytes, at, end, b"UGS::").is_some() {
@@ -369,25 +346,12 @@ pub(super) fn field_definitions(
     end: usize,
     owner_count: Option<NonZeroUsize>,
 ) -> Result<Vec<FieldDefinition<'_>>, CodecError> {
-    let mut out = Vec::new();
-    let mut search = start;
-    let mut limit = start
-        .checked_add(256)
-        .ok_or_else(|| CodecError::Malformed("NX field search offset overflow".into()))?
-        .min(end);
-    while let Some((definition, at)) = (search..limit).find_map(|at| {
-        field_definition_at(bytes, at, end, owner_count).map(|definition| (definition, at))
-    }) {
-        let core_end = at + definition.name.len() + 2;
-        search = at + definition.name.len() + 1 + definition.registry_tail.len();
-        limit = core_end
-            .checked_add(256)
-            .ok_or_else(|| CodecError::Malformed("NX field search offset overflow".into()))?
-            .min(end);
-        out.push(definition);
+    if start > end {
+        return Err(CodecError::Malformed(
+            "NX field search offset overflow".into(),
+        ));
     }
-    bound_field_registry_tails(bytes, &mut out);
-    Ok(expand_field_registry(bytes, out, owner_count))
+    Ok(all_field_definitions(bytes, start, end, owner_count))
 }
 
 pub(super) fn all_field_definitions(
@@ -410,7 +374,6 @@ pub(super) fn all_field_definitions(
     expand_field_registry(bytes, out, owner_count)
 }
 
-/// Split only an exactly consumed, bounded post-member declaration lane.
 fn following_field_definitions(
     bytes: &[u8],
     start: usize,
@@ -510,7 +473,6 @@ fn field_definition_at(
         }
         name_end.checked_add(width)?
     } else {
-        // A partial legacy registry proves the counted name, not its owner.
         name_end.checked_add(1)?
     };
     Some(FieldDefinition {

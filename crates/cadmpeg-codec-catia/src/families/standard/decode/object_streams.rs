@@ -17,27 +17,19 @@ use crate::families::object_frames::{object_stream_frames, ObjectFrame};
 use crate::nurbs::LaneRefusals;
 use crate::wire::records::{consolidated_records_in_sources, ConsolidatedRecord, SourceExtent};
 
-/// One object run with its frames.
 pub(super) struct ObjectRun<'a> {
     pub(super) bytes: Cow<'a, [u8]>,
     pub(super) frames: Vec<ObjectFrame>,
-    /// The id of each face and of the surface that it names.
     pub(super) face_surfaces: Vec<(u32, u32)>,
 }
 
 pub(super) struct ObjectStreams<'a> {
     pub(super) streams: Vec<&'a [u8]>,
     pub(super) runs: Vec<ObjectRun<'a>>,
-    /// Object ids that more than one run holds.
     pub(super) repeated_ids: HashSet<u32>,
-    /// Object ids whose records differ.
     pub(super) conflicting_ids: HashSet<u32>,
-    /// The limit curves of the rolling-ball jets of the streams, then of the
-    /// consolidated records of the file.
     pub(super) limit_curves: Vec<NurbsCurve>,
-    /// What the reads of the streams refused.
     pub(super) stream_refusals: LaneRefusals,
-    /// What the reads of the consolidated records refused.
     pub(super) record_refusals: LaneRefusals,
 }
 
@@ -81,8 +73,6 @@ impl<'a> ObjectStreams<'a> {
     }
 }
 
-/// The object ids that more than one run holds, and those whose records
-/// differ.
 fn shared_ids(runs: &[ObjectRun<'_>]) -> (HashSet<u32>, HashSet<u32>) {
     let mut objects = HashMap::<u32, (usize, &[u8])>::new();
     let mut repeated = HashSet::new();

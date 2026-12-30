@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The value of a `CLSID_JDim` object (`docs/formats/solidedge.md` §7.1).
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{DecodeContext, View};
 
+use crate::counted_span;
 use crate::layout::{
-    dimension, dimension_compact, dimension_legacy_289, dimension_legacy_325, dimension_older_358,
-    dimension_older_402, dimension_older_410, dimension_older_423, dimension_older_434,
-    dimension_older_450,
+    dimension, dimension_compact, dimension_legacy_289, dimension_legacy_317, dimension_legacy_325,
+    dimension_older_348, dimension_older_358, dimension_older_402, dimension_older_410,
+    dimension_older_423, dimension_older_434, dimension_older_450, sketch_dim_header,
 };
 
-/// The offsets of one dimension layout: marker, target, repeated target and
-/// value.
 struct Form {
     marker: usize,
     marker_value: u32,
@@ -19,7 +18,6 @@ struct Form {
     value: usize,
 }
 
-/// The layouts, in the order they are tried: `p` = 148, 144, 128, 124, 116.
 const FORMS: [Form; 5] = [
     Form {
         marker: dimension::MARKER,
@@ -69,7 +67,6 @@ fn read(bytes: &[u8], form: &Form) -> Option<f64> {
     View::f64_le_at(bytes, form.value).filter(|value| value.is_finite())
 }
 
-/// The value of a dimension object's bytes, or `None` where no layout holds.
 pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
     FORMS.iter().find_map(|form| read(bytes, form)).or_else(|| {
         let form = match bytes.len() {
@@ -94,6 +91,20 @@ pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
                 target_repeat: dimension_older_358::TARGET_REPEAT,
                 value: dimension_older_358::VALUE,
             },
+            263 | 341 | 348 => Form {
+                marker: dimension_older_348::MARKER,
+                marker_value: dimension_older_348::MARKER_VALUE,
+                target: dimension_older_348::TARGET,
+                target_repeat: dimension_older_348::TARGET_REPEAT,
+                value: dimension_older_348::VALUE,
+            },
+            317 => Form {
+                marker: dimension_legacy_317::MARKER,
+                marker_value: dimension_legacy_317::MARKER_VALUE,
+                target: dimension_legacy_317::TARGET,
+                target_repeat: dimension_legacy_317::TARGET_REPEAT,
+                value: dimension_legacy_317::VALUE,
+            },
             325 | 332 => Form {
                 marker: dimension_legacy_325::MARKER,
                 marker_value: dimension_legacy_325::MARKER_VALUE,
@@ -114,110 +125,146 @@ pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::value;
+const STATE_DRIVING: u8 = 0x01;
+const EPS_DIAMETER_M: f64 = 1e-6;
 
-    /// A `size`-byte dimension object with the target at `p` (§7.1).
-    fn object(size: usize, p: usize, repeat: u32, stored: f64) -> Vec<u8> {
-        let mut bytes = vec![0; size];
-        bytes[p - 4..p].copy_from_slice(&1_u32.to_le_bytes());
-        bytes[p..p + 4].copy_from_slice(&0x2a_u32.to_le_bytes());
-        bytes[p + 50..p + 54].copy_from_slice(&repeat.to_le_bytes());
-        bytes[p + 54..p + 62].copy_from_slice(&stored.to_le_bytes());
-        bytes
+/// The diameter, in metres, of a diameter dimension with the header value and
+/// the trailing value of `bytes`, where `circle` is the diameter of its circle
+/// (§5.5), and whether only the driving state of the header states it. The
+/// trailing value of a driven dimension can be zero and is then not stated.
+pub(crate) fn diameter(
+    bytes: &[u8],
+    header: Option<f64>,
+    tail: Option<f64>,
+    circle: Option<f64>,
+) -> Option<(f64, bool)> {
+    let driving = bytes
+        .get(sketch_dim_header::STATE)
+        .map(|state| state & STATE_DRIVING != 0);
+    if let Some(tail) = tail.filter(|tail| *tail != 0.0 || driving != Some(false)) {
+        return Some((tail, false));
     }
-
-    const LAYOUTS: [(usize, usize); 7] = [
-        (466, 148),
-        (459, 148),
-        (455, 144),
-        (434, 128),
-        (423, 124),
-        (402, 116),
-        (395, 116),
-    ];
-
-    #[test]
-    fn every_layout_holds_the_value_after_the_repeated_target() {
-        for (size, p) in LAYOUTS {
-            assert_eq!(value(&object(size, p, 0x2a, 0.0125)), Some(0.0125));
-        }
+    let header = header?;
+    let fits = circle.and_then(|circle| {
+        [2.0 * header, header]
+            .into_iter()
+            .find(|diameter| (diameter - circle).abs() <= EPS_DIAMETER_M)
+    });
+    if let Some(diameter) = fits {
+        return Some((diameter, false));
     }
-
-    #[test]
-    fn a_target_that_does_not_repeat_holds_no_value() {
-        for (size, p) in LAYOUTS {
-            assert_eq!(value(&object(size, p, 0x2b, 0.0125)), None);
-        }
-    }
-    fn assert_legacy_form(size: usize, target: usize, repeat: usize) {
-        let mut bytes = vec![0; size];
-        bytes[target - 4..target].copy_from_slice(&1_u32.to_le_bytes());
-        bytes[target..target + 4].copy_from_slice(&42_u32.to_le_bytes());
-        bytes[repeat..repeat + 4].copy_from_slice(&42_u32.to_le_bytes());
-        bytes[repeat + 4..repeat + 12].copy_from_slice(&0.0125_f64.to_le_bytes());
-        assert_eq!(value(&bytes), Some(0.0125));
-        for length in [size - 1, size + 1] {
-            let mut changed = bytes.clone();
-            changed.resize(length, 0);
-            assert_eq!(value(&changed), None);
-        }
-        for stored in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            let mut changed = bytes.clone();
-            changed[repeat + 4..repeat + 12].copy_from_slice(&stored.to_le_bytes());
-            assert_eq!(value(&changed), None);
-        }
-        let mut changed = bytes.clone();
-        changed[target..target + 4].fill(0);
-        changed[repeat..repeat + 4].fill(0);
-        assert_eq!(value(&changed), None);
-        bytes[repeat..repeat + 4].copy_from_slice(&43_u32.to_le_bytes());
-        assert_eq!(value(&bytes), None);
-        bytes[repeat..repeat + 4].copy_from_slice(&42_u32.to_le_bytes());
-        bytes[target - 4..target].fill(0);
-        assert_eq!(value(&bytes), None);
-    }
-
-    #[test]
-    fn longer_legacy_dimensions_hold_the_value_at_the_shorter_form_offsets() {
-        assert_legacy_form(332, 96, 138);
-        assert_legacy_form(296, 92, 126);
-    }
-
-    #[test]
-    fn legacy_325_dimension_requires_its_length_marker_targets_and_finite_value() {
-        assert_legacy_form(325, 96, 138);
-    }
-
-    #[test]
-    fn legacy_289_dimension_requires_its_length_marker_targets_and_finite_value() {
-        assert_legacy_form(289, 92, 126);
-    }
-
-    #[test]
-    fn older_fixed_length_dimensions_require_length_marker_targets_and_finite_value() {
-        for (size, p) in [(450, 140), (410, 120), (358, 108)] {
-            let bytes = object(size, p, 0x2a, 0.0125);
-            assert_eq!(value(&bytes), Some(0.0125));
-            for length in [size - 1, size + 1] {
-                let mut changed = bytes.clone();
-                changed.resize(length, 0);
-                assert_eq!(value(&changed), None);
-            }
-            for stored in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-                let mut changed = bytes.clone();
-                changed[p + 54..p + 62].copy_from_slice(&stored.to_le_bytes());
-                assert_eq!(value(&changed), None);
-            }
-            let mut changed = bytes.clone();
-            changed[p..p + 4].fill(0);
-            changed[p + 50..p + 54].fill(0);
-            assert_eq!(value(&changed), None);
-            assert_eq!(value(&object(size, p, 0x2b, 0.0125)), None);
-            let mut changed = bytes;
-            changed[p - 4..p].fill(0);
-            assert_eq!(value(&changed), None);
-        }
-    }
+    Some((if driving? { 2.0 * header } else { header }, true))
 }
+
+const JDIM_MARKER: [u8; 2] = [0x01, 0x00];
+const JDIM_TAIL_KIND_PLAIN: u8 = 0x01;
+const JDIM_TAIL_KIND_ALT: u8 = 0x0F;
+const JDIM_TAIL_STR_ORDER: [u8; 5] = [0x10, 0x04, 0x02, 0x01, 0x08];
+const JDIM_TAIL_COMMENT_BIT: u8 = 0x10;
+const JDIM_TAIL_KNOWN_BITS: u8 = 0x1F;
+const JDIM_TAIL_MAX_BACKSCAN: usize = 300;
+const JDIM_TAIL_MIN_ZERO_LEN: usize = 36;
+const JDIM_TAIL_MAX_ZERO_LEN: usize = 74;
+// resource-cap: MAX_JDIM_STR_UNITS = 1
+const MAX_JDIM_STR_UNITS: usize = 128;
+
+/// Reads the trailing `(f64 value, 0x01 0x00 <kind> <flags>, optional UTF-16LE
+/// strings, zero tail)` block of a `CLSID_JDim` object.
+pub(crate) fn parse_jdim_tail(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+) -> Option<(f64, Option<String>)> {
+    let len = bytes.len();
+    // A mark without strings, and the value before it.
+    let plain = |end: usize| {
+        let mark = end.checked_sub(4)?;
+        let bare = bytes[mark..mark + 2] == JDIM_MARKER
+            && matches!(bytes[mark + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
+            && bytes[mark + 3] == 0;
+        let value = View::f64_le_at(bytes, mark.checked_sub(8)?)?;
+        (bare && value.is_finite()).then_some((value, None))
+    };
+    if let Some(tail) = plain(len) {
+        return Some(tail);
+    }
+    for tlen in (JDIM_TAIL_MIN_ZERO_LEN..=JDIM_TAIL_MAX_ZERO_LEN).step_by(2) {
+        let Some(end) = len.checked_sub(tlen) else {
+            break;
+        };
+        if end < 20 {
+            break;
+        }
+        if bytes[end] > 3
+            || bytes[end + 1..end + 4] != [0, 0, 0]
+            || bytes[end + 4..].iter().any(|byte| *byte != 0)
+        {
+            continue;
+        }
+        if let Some(tail) = plain(end) {
+            return Some(tail);
+        }
+        let floor = end
+            .checked_sub(JDIM_TAIL_MAX_BACKSCAN)
+            .unwrap_or(16)
+            .max(16);
+        let Some(mut scan) = end.checked_sub(6) else {
+            continue;
+        };
+        while scan >= floor {
+            if bytes[scan..scan + 2] == JDIM_MARKER
+                && matches!(bytes[scan + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
+            {
+                let flags = bytes[scan + 3];
+                if flags != 0 && (flags & !JDIM_TAIL_KNOWN_BITS) == 0 {
+                    let mut comment = None;
+                    if parse_jdim_tail_strings(ctx, bytes, scan + 4, end, flags, &mut comment) {
+                        if let Some(value) =
+                            View::f64_le_at(bytes, scan - 8).filter(|v| v.is_finite())
+                        {
+                            return Some((value, comment));
+                        }
+                    }
+                }
+            }
+            if scan == 0 {
+                break;
+            }
+            scan -= 1;
+        }
+    }
+    None
+}
+
+fn parse_jdim_tail_strings(
+    _ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    mut at: usize,
+    end: usize,
+    flags: u8,
+    comment: &mut Option<String>,
+) -> bool {
+    *comment = None;
+    for bit in JDIM_TAIL_STR_ORDER {
+        if flags & bit == 0 {
+            continue;
+        }
+        let Some((raw, next)) = bytes.get(..end).and_then(|tail| counted_span(tail, at, 2)) else {
+            return false;
+        };
+        let units = raw.len() / 2;
+        if units == 0 || units > MAX_JDIM_STR_UNITS {
+            return false;
+        }
+        let Ok(text) = cadmpeg_core::decode::utf16le_text(raw, units, false) else {
+            return false;
+        };
+        if bit == JDIM_TAIL_COMMENT_BIT && !text.is_empty() {
+            *comment = Some(text);
+        }
+        at = next;
+    }
+    at == end
+}
+
+#[cfg(test)]
+mod tests;

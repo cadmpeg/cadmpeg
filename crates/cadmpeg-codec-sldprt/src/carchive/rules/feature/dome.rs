@@ -5,8 +5,6 @@
 use super::{feature, framed_tail_from, isclass, FRAME_REACH, GORDON_FRAME_REACH, PMARK};
 use crate::carchive::reader::{bad, Reader, Res, V};
 
-/// The bytes between a dome's or Gordon surface's feature block and its
-/// mark record.
 const DOME_LEAD: usize = 58;
 
 /// `moDome_c`, `moPPGordonFeature_c`: a feature, 58 bytes, a mark record
@@ -26,7 +24,6 @@ pub(crate) fn dome(r: &mut Reader<'_>, class: &str) -> Res<V> {
     let (before_frame, reach): (&[&str], usize) = if class == "moPPGordonFeature_c" {
         (&["moCompFace_c"], GORDON_FRAME_REACH)
     } else if class == "moDome_c" {
-        // The dome's faces.
         (&["suObList"], FRAME_REACH)
     } else {
         (&[], FRAME_REACH)

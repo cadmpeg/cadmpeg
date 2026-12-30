@@ -1,35 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Writes a body's B-rep as a `BrepArray` prim (spec §17).
+//! Writes a body's B-rep as a `PrelimBrep` prim (spec §17).
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::topology::Body;
 
 use super::brep::FaceMeshes;
-use super::text::{quoted, Integers, Reals};
-use super::{records, Placement, Writer, AHEAD_FACES};
+use super::text::{api_schemas, quoted, Integers, Reals};
+use super::{records, Patch, Placement, Writer, AHEAD_FACES};
 use crate::brep::convert::{evaluate, nurbs_only, surface_domain};
 use crate::brep::solid::{
-    Curves, Packed, EDGE_CURVE_API, SURFACE_API, TRIM_CURVE_API, VERTEX_POINT_API,
+    exact, Curves, Packed, EDGE_CURVE_API, SURFACE_API, TRIM_CURVE_API, VERTEX_POINT_API,
 };
 use crate::brep::{Brep, Catalog};
 use cadmpeg_ir::math::portable::Portable;
 
-/// The arrays of a `BrepArray` prim and the IR face of each of its faces.
 pub(super) struct BrepPrim {
     bounds: Option<[[f64; 3]; 2]>,
     trimmed: bool,
-    properties: Result<super::text::Finished, Box<Packed>>,
+    carriers: Vec<&'static str>,
+    properties: Result<super::text::Finished, Box<(Packed, Vec<exact::Instance>)>>,
     pub(super) faces: Vec<cadmpeg_ir::ids::FaceId>,
+    edges: Vec<(cadmpeg_ir::ids::EdgeId, usize)>,
+    vertices: Vec<(cadmpeg_ir::ids::VertexId, usize)>,
 }
 
-/// The `BrepArray` prim name of a body written with fallback prims.
+/// The records of a body, and the same B-rep with NURBS carriers only.
+struct Conversion {
+    records: Brep,
+    nurbs: crate::brep::convert::Converted,
+}
+
 pub(super) const PRIM_NAME: &str = "Brep";
 
-/// The largest distance between two trim curves of a loop that join, as a
-/// fraction of the larger side of the parameter domain of the face surface.
 const TRIM_JOIN: f64 = 1e-9;
 
-/// Whether the trim curves of each loop of `brep`, a NURBS form with a trim
-/// curve for each oriented edge, join end to start within [`TRIM_JOIN`].
 fn loops_join(brep: &Brep) -> bool {
     let ends = |oriented: usize| {
         let (Catalog::Nurbs, index) = brep.oriented_edges.get(oriented)?.pcurve? else {
@@ -66,8 +70,6 @@ fn loops_join(brep: &Brep) -> bool {
     })
 }
 
-/// The binary32 value nearest `value` that does not lie on the inner side
-/// of it: below for a lower bound, above for an upper bound.
 fn outward(value: f64, upper: bool) -> f32 {
     let rounded = crate::text::value::round_f32(value);
     let inside = if upper {
@@ -76,7 +78,7 @@ fn outward(value: f64, upper: bool) -> f32 {
         f64::from(rounded) > value
     };
     if !inside {
-        return if rounded == 0.0 { 0.0 } else { rounded };
+        return crate::text::value::unsigned_zero(rounded);
     }
     let bits = rounded.to_bits();
     let away = (rounded >= 0.0) == upper;
@@ -110,14 +112,14 @@ struct Job<'ir> {
     has_wires: bool,
 }
 
-/// Geometry and losses in body order. Naming, placement and material paths
-/// depend on the parent prim and are resolved only at emission.
 pub(super) struct Prepared<'ir> {
     pub(super) body: &'ir cadmpeg_ir::ids::BodyId,
     pub(super) prims: Vec<super::Geometry<'ir>>,
     pub(super) breps: Vec<String>,
     pub(super) untrimmed_breps: Vec<String>,
     pub(super) pole_breps: Vec<String>,
+    pub(super) unprojected_guides: usize,
+    pub(super) outside_pcurve_ranges: usize,
     pub(super) faults: super::brep::FaceFaults,
     pub(super) tessellated: bool,
 }
@@ -139,6 +141,8 @@ impl<'ir> Prepared<'ir> {
             breps: Vec::new(),
             untrimmed_breps: Vec::new(),
             pole_breps: Vec::new(),
+            unprojected_guides: 0,
+            outside_pcurve_ranges: 0,
             faults: super::brep::FaceFaults::default(),
             tessellated: false,
         };
@@ -146,12 +150,16 @@ impl<'ir> Prepared<'ir> {
         if exact_brep && !job.faces.is_empty() {
             batch.set_options(super::brep::pcurve_options(index, job.display));
             if let Some(mut exported) = records::export(index, body, batch) {
-                if exported.placed_skipped && Self::joined_trims(units, &exported).is_none() {
-                    let placed = records::export_placed(index, body, exported.meshes.clone());
+                let mut converted = Self::convert_exported(units, &exported);
+                if exported.placed_skipped && !Self::joined(&converted) {
                     if let Some(placed) =
-                        placed.filter(|placed| Self::joined_trims(units, placed) == Some(true))
+                        records::export_placed(index, body, exported.meshes.clone())
                     {
-                        exported = placed;
+                        let placed_converted = Self::convert_exported(units, &placed);
+                        if Self::joined(&placed_converted) {
+                            exported = placed;
+                            converted = placed_converted;
+                        }
                     }
                 }
                 meshes = std::mem::take(&mut exported.meshes);
@@ -166,7 +174,8 @@ impl<'ir> Prepared<'ir> {
                             2
                         }
                 };
-                if let Some(packed) = result.packed(units, body, exported, holding, brep_depth) {
+                if let Some(packed) = result.packed(body, exported, converted, holding, brep_depth)
+                {
                     result.prims.push(Geometry::Brep(packed));
                 }
             }
@@ -179,11 +188,27 @@ impl<'ir> Prepared<'ir> {
         } else if !job.faces.is_empty() {
             let mut meshed = Vec::new();
             for &(face, nurbs, whole) in &job.faces {
-                match nurbs {
-                    Some(surface) if whole || !exact => {
-                        result.prims.push(Geometry::Patch(face, surface));
-                    }
-                    _ => meshed.push(&face.id),
+                let positive = nurbs.is_some_and(|surface| {
+                    surface.weights().is_none_or(|rows| {
+                        rows.iter()
+                            .flatten()
+                            .copied()
+                            .all(|weight| records::positive_weight(weight).is_some())
+                    })
+                });
+                let patch = match nurbs.filter(|_| positive) {
+                    Some(surface) if whole => Some((surface, None)),
+                    Some(surface) if !exact => super::trims::trim_loops(index, face, surface)
+                        .map(|loops| (surface, Some(loops))),
+                    _ => None,
+                };
+                match patch {
+                    Some((surface, trims)) => result.prims.push(Geometry::Patch(Patch {
+                        face,
+                        surface,
+                        trims,
+                    })),
+                    None => meshed.push(&face.id),
                 }
             }
             if !meshed.is_empty() {
@@ -226,23 +251,21 @@ impl<'ir> Prepared<'ir> {
         result
     }
 
-    /// Whether the trim curves of each loop of the NURBS form of `exported`
-    /// join end to start, or `None` when `exported` has no NURBS form with
-    /// trim curves.
-    fn joined_trims(units: f64, exported: &records::Exported) -> Option<bool> {
+    fn convert_exported(units: f64, exported: &records::Exported) -> Result<Conversion, String> {
         let records = exported.brep.divided(units);
-        let converted = nurbs_only(&records)
-            .ok()
-            .filter(|converted| converted.trimmed)?;
-        Some(loops_join(&converted.brep))
+        let nurbs = nurbs_only(&records)?;
+        Ok(Conversion { records, nurbs })
     }
 
-    /// The `BrepArray` arrays of the exported B-rep of `body`.
+    fn joined(converted: &Result<Conversion, String>) -> bool {
+        matches!(converted, Ok(Conversion { nurbs, .. }) if nurbs.trimmed && loops_join(&nurbs.brep))
+    }
+
     fn packed(
         &mut self,
-        units: f64,
         body: &Body,
         exported: records::Exported,
+        converted: Result<Conversion, String>,
         holding: bool,
         target_depth: usize,
     ) -> Option<Box<BrepPrim>> {
@@ -254,8 +277,17 @@ impl<'ir> Prepared<'ir> {
             ));
             return None;
         }
-        let records = exported.brep.divided(units);
-        let converted = match crate::brep::convert::nurbs_only(&records) {
+        if exported.unwritten.outer_loops > 0 {
+            self.breps.push(format!(
+                "{name}: {} faces do not tell which of their loops is the outer one",
+                exported.unwritten.outer_loops
+            ));
+            return None;
+        }
+        let Conversion {
+            records,
+            nurbs: converted,
+        } = match converted {
             Ok(converted) => converted,
             Err(reason) => {
                 self.breps.push(format!("{name}: {reason}"));
@@ -268,19 +300,25 @@ impl<'ir> Prepared<'ir> {
         if exported.unwritten.pole_uses > 0 {
             self.pole_breps.push(name.clone());
         }
+        self.unprojected_guides += converted.unprojected_guides;
+        self.outside_pcurve_ranges += exported.unwritten.outside_pcurve_ranges;
         let mut packed = Packed::default();
         if let Err(reason) = packed.push(&converted.brep, converted.trimmed) {
             self.breps.push(format!("{name}: {reason}"));
             return None;
         }
+        let carriers = exact::instances(&records, &converted.brep);
         Some(Box::new(BrepPrim {
+            carriers: carriers.iter().map(|instance| instance.name).collect(),
             bounds: packed.bounds(),
             trimmed: packed.trim_curves.is_some(),
             properties: super::Emitter::properties_at_depth(target_depth, holding, |out| {
-                brep_properties(out, &packed);
+                brep_properties(out, &packed, &carriers);
             })
-            .ok_or_else(|| Box::new(packed)),
+            .ok_or_else(|| Box::new((packed, carriers))),
             faces: exported.faces,
+            edges: exported.edges,
+            vertices: exported.vertices,
         }))
     }
 }
@@ -324,9 +362,7 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
                         .is_some_and(cadmpeg_ir::topology::FaceBoundary::is_empty)
                         || super::whole_domain_of(self.index, face, nurbs)
                 });
-                let patch = nurbs
-                    .filter(|_| whole || super::trims::trim_loops_of(self.index, face).is_some());
-                (face, patch, whole)
+                (face, nurbs, whole)
             })
             .collect();
         let display = self
@@ -346,7 +382,6 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
 }
 
 impl<'ir> Writer<'ir, '_> {
-    /// Batch whole bodies up to and including the one that reaches the face target.
     pub(super) fn mesh_ahead(&mut self, bodies: &[QueuedBody<'ir>], target: usize) -> usize {
         self.mesh_ahead_with_workers(bodies, target, cadmpeg_core::parallelism::parallelism())
     }
@@ -357,78 +392,32 @@ impl<'ir> Writer<'ir, '_> {
         target: usize,
         workers: usize,
     ) -> usize {
-        // Every body of a batch may run at once, a large one beside others.
         const IN_FLIGHT: u64 = 256 << 20;
         const FACE_WEIGHT: u64 = 64 << 10;
         let mut jobs = Vec::new();
         let mut face_count = 0;
-        if workers <= 1 || bodies.len() < 4 {
-            for &queued in bodies {
-                let job = BodyJobPrep {
-                    index: &self.index,
-                    positions: &self.positions,
-                    body_tessellations: &self.body_tessellations,
-                    mesh_options: &self.mesh_options,
-                }
-                .prepare(queued);
+        let wave_len = if workers <= 1 || bodies.len() < 4 {
+            1
+        } else {
+            self.index.child_lists();
+            workers.checked_mul(2).unwrap_or(workers).max(16)
+        };
+        'waves: for wave in bodies.chunks(wave_len) {
+            let prep = BodyJobPrep {
+                index: &self.index,
+                positions: &self.positions,
+                body_tessellations: &self.body_tessellations,
+                mesh_options: &self.mesh_options,
+            };
+            let prepared = Schedule::at_once(workers).map(wave.len(), |at| prep.prepare(wave[at]));
+            for job in prepared {
                 face_count += job.faces.len();
                 self.mesh_options
-                    .entry(queued.body.id.clone())
+                    .entry(job.body.id.clone())
                     .or_insert(job.display);
                 jobs.push(job);
                 if face_count >= target {
-                    break;
-                }
-            }
-        } else {
-            self.index.child_lists();
-            let wave_len = workers.checked_mul(2).unwrap_or(workers).max(16);
-            for chunk in bodies.chunks(wave_len) {
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let collected = std::sync::Mutex::new(Vec::new());
-                let prep = BodyJobPrep {
-                    index: &self.index,
-                    positions: &self.positions,
-                    body_tessellations: &self.body_tessellations,
-                    mesh_options: &self.mesh_options,
-                };
-                let worker = || {
-                    let mut local = Vec::new();
-                    loop {
-                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&queued) = chunk.get(idx) else {
-                            break;
-                        };
-                        local.push((idx, prep.prepare(queued)));
-                    }
-                    collected
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(local);
-                };
-                let helpers = workers.min(chunk.len()).max(1) - 1;
-                cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
-                let mut ordered: Vec<Option<Job<'ir>>> = (0..chunk.len()).map(|_| None).collect();
-                for part in collected
-                    .into_inner()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                {
-                    for (idx, job) in part {
-                        ordered[idx] = Some(job);
-                    }
-                }
-                for job in ordered.into_iter().flatten() {
-                    face_count += job.faces.len();
-                    self.mesh_options
-                        .entry(job.body.id.clone())
-                        .or_insert(job.display);
-                    jobs.push(job);
-                    if face_count >= target {
-                        break;
-                    }
-                }
-                if face_count >= target {
-                    break;
+                    break 'waves;
                 }
             }
         }
@@ -451,7 +440,6 @@ impl<'ir> Writer<'ir, '_> {
         jobs.len()
     }
 
-    /// Writes `packed` as a `BrepArray` prim named `name`.
     pub(super) fn brep_array_prim(
         &mut self,
         brep: BrepPrim,
@@ -459,19 +447,17 @@ impl<'ir> Writer<'ir, '_> {
         body: &Body,
         placement: &Placement<'_>,
     ) {
-        let mut schemas = vec![VERTEX_POINT_API, EDGE_CURVE_API, SURFACE_API];
+        let mut schemas = [VERTEX_POINT_API, EDGE_CURVE_API, SURFACE_API]
+            .map(str::to_owned)
+            .to_vec();
         if brep.trimmed {
-            schemas.push(TRIM_CURVE_API);
+            schemas.push(TRIM_CURVE_API.to_owned());
+        }
+        for name in &brep.carriers {
+            schemas.push(format!("{}{name}", exact::API_PREFIX));
         }
         let mut placement = placement.clone();
-        placement.metadata.push(format!(
-            "prepend apiSchemas = [{}]",
-            schemas
-                .iter()
-                .map(|schema| quoted(schema))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
+        placement.metadata.push(api_schemas(&schemas));
         let binding = self.binding_path(&body.id);
         self.geometry_head(
             crate::brep::solid::PRIM_TYPE,
@@ -479,6 +465,9 @@ impl<'ir> Writer<'ir, '_> {
             &placement,
             binding.as_deref(),
         );
+        if self.tracks {
+            self.hold_elements(&brep);
+        }
         if let Some([min, max]) = brep.bounds {
             let low = min.map(|value| outward(value, false));
             let high = max.map(|value| outward(value, true));
@@ -487,7 +476,7 @@ impl<'ir> Writer<'ir, '_> {
         self.color_primvars(self.display.color(&body.id));
         match brep.properties {
             Ok(properties) => self.out.append(properties),
-            Err(packed) => brep_properties(&mut self.out, &packed),
+            Err(arrays) => brep_properties(&mut self.out, &arrays.0, &arrays.1),
         }
         self.drain_stream();
         self.face_subsets(&brep.faces);
@@ -496,21 +485,14 @@ impl<'ir> Writer<'ir, '_> {
     }
 }
 
-fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
+fn brep_properties(out: &mut super::Emitter, packed: &Packed, carriers: &[exact::Instance]) {
     use super::text::{BoolToken, ConstToken};
-    out.values(
-        "uniform double[] brep:intersectTol3d",
-        &packed.intersect_tol,
-        "",
-        &Reals,
-    );
-    out.values("uniform double3[] brep:extent", &packed.extent, "", &Reals);
-    out.values(
-        "uniform uint[] brep:regionCount",
-        &packed.region_count,
-        "",
-        &Integers,
-    );
+    if let [tolerance] = packed.intersect_tol.as_slice() {
+        out.line(&format!(
+            "uniform double brep:intersectTol3d = {}",
+            super::real(*tolerance)
+        ));
+    }
     out.values(
         "uniform uint[] region:shellCount",
         &packed.region_shell_count,
@@ -705,8 +687,66 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
     if let Some(trims) = &packed.trim_curves {
         curves(out, "brep:curveUv:nurb", trims, "double2");
     }
+    for carrier in carriers {
+        exact_carriers(out, carrier);
+    }
 }
+
+fn exact_carriers(out: &mut super::Emitter, carrier: &exact::Instance) {
+    for (field, value) in [
+        ("elementType", carrier.element),
+        ("carrierType", carrier.carrier),
+    ] {
+        out.line(&format!(
+            "uniform token {} = {}",
+            carrier.property(field),
+            quoted(value)
+        ));
+    }
+    out.values(
+        &format!("uniform int[] {}", carrier.property("elementIndices")),
+        &carrier.elements,
+        "",
+        &Integers,
+    );
+    for (type_name, field, values) in [
+        ("point3d", "origin", &carrier.origin),
+        ("vector3d", "axis", &carrier.axis),
+        ("vector3d", "refDirection", &carrier.reference),
+    ] {
+        if !values.is_empty() {
+            let name = format!("uniform {type_name}[] {}", carrier.property(field));
+            out.values(&name, values, "", &Reals);
+        }
+    }
+    for (field, values) in [
+        ("radius", &carrier.radius),
+        ("secondaryRadius", &carrier.second_radius),
+        ("semiAngle", &carrier.semi_angle),
+    ] {
+        if !values.is_empty() {
+            let name = format!("uniform double[] {}", carrier.property(field));
+            out.values(&name, values, "", &Reals);
+        }
+    }
+}
+
 impl Writer<'_, '_> {
+    fn hold_elements(&mut self, brep: &BrepPrim) {
+        use crate::design::{EDGE, FACE, VERTEX};
+        let path = self.out.path();
+        for (index, face) in brep.faces.iter().enumerate() {
+            self.scene.hold(face.as_str(), &path, FACE, Some(index));
+        }
+        for (edge, index) in &brep.edges {
+            self.scene.hold(edge.as_str(), &path, EDGE, Some(*index));
+        }
+        for (vertex, index) in &brep.vertices {
+            self.scene
+                .hold(vertex.as_str(), &path, VERTEX, Some(*index));
+        }
+    }
+
     /// Writes a `GeomSubset` of the faces of each material that an
     /// appearance binding binds to faces (spec §17.4).
     fn face_subsets(&mut self, faces: &[cadmpeg_ir::ids::FaceId]) {
@@ -720,27 +760,11 @@ impl Writer<'_, '_> {
         let mut names = super::Names::default();
         for (path, indices) in groups {
             let name = names.unique(path.rsplit('/').next().unwrap_or("Faces"));
-            self.prim_head(
-                "def GeomSubset",
-                &name,
-                &["prepend apiSchemas = [\"MaterialBindingAPI\"]".to_owned()],
-            );
-            self.out.open();
-            self.out.line("uniform token elementType = \"face\"");
-            self.out.line("uniform token familyName = \"materialBind\"");
-            self.out.array(
-                "int[] indices",
-                &indices.iter().map(ToString::to_string).collect::<Vec<_>>(),
-                "",
-            );
-            self.out.line(&format!("rel material:binding = <{path}>"));
-            self.out.close();
+            self.geom_subset(&name, "materialBind", &indices, Some(&path));
         }
     }
 }
 
-/// Writes packed NURBS curves under `prefix`, with control vertices of
-/// `point_type`.
 fn curves<const N: usize>(
     out: &mut super::Emitter,
     prefix: &str,

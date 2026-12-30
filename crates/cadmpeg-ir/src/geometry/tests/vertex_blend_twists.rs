@@ -26,9 +26,6 @@ fn vertex_blend_twists_preserve_exact_forms_and_reject_count_conflicts() {
             value
         );
     }
-    // A count that disagrees with the form has no spelling: each form names
-    // exactly the entries it carries, and the native integer forms 0, 1 and 3
-    // are the names none, one and two.
     for invalid in [
         cadmpeg_core::json!({ "kind": "none", "twist": point }),
         cadmpeg_core::json!({ "kind": "one", "twists": [point] }),

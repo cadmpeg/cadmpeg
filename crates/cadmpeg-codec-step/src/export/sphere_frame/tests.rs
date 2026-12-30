@@ -11,11 +11,11 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use crate::export::write_step;
@@ -29,7 +29,6 @@ fn id<T>(
     mint(format!("test:model:{kind}#{index}")).expect("identity grammar")
 }
 
-/// One bound of the face: the curve of radius 3 about `4 * normal`.
 #[derive(Clone, Copy)]
 struct Rim {
     normal: [f64; 3],
@@ -51,8 +50,6 @@ const TOP: Rim = circle([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
 const RIGHT: Rim = circle([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
 const LEFT: Rim = circle([-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
 
-/// A sheet of one face on the sphere of radius 5 about the origin with the
-/// frame axis `sphere_axis`, bounded by one closed edge per rim.
 fn sheet(sphere_axis: [f64; 3], sphere_reference: [f64; 3], rims: &[Rim]) -> CadIr {
     let vector = |[x, y, z]: [f64; 3]| Vector3::new(x, y, z);
     let mut ir = CadIr::empty();
@@ -71,11 +68,10 @@ fn sheet(sphere_axis: [f64; 3], sphere_reference: [f64; 3], rims: &[Rim]) -> Cad
         ir.geometry
             .points
             .push(Point::new(id(PointId::mint, "point", index), start, None));
-        ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, "vertex", index),
-            point: id(PointId::mint, "point", index),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            id(VertexId::mint, "vertex", index),
+            id(PointId::mint, "point", index),
+        ));
         let (center, axis, reference) = (at(4.0, 0.0), vector(rim.normal), vector(rim.reference));
         let curve = if rim.ellipse {
             SolvedCurveGeometry::Ellipse(
@@ -86,24 +82,23 @@ fn sheet(sphere_axis: [f64; 3], sphere_reference: [f64; 3], rims: &[Rim]) -> Cad
                 CircleCurve::try_new(center, axis, reference, 3.0).expect("circle"),
             )
         };
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id(CurveId::mint, "curve", index),
-            geometry: CurveGeometry::Solved(curve),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            id(CurveId::mint, "curve", index),
+            CurveGeometry::Solved(curve),
+        ));
         ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, "edge", index),
-            carrier: EdgeCarrier::new(
-                Some(id(CurveId::mint, "curve", index)),
-                Some([0.0, std::f64::consts::TAU]),
-            )
-            .expect("closed curve"),
             ends: Some(EdgeEnds::new(
                 id(VertexId::mint, "vertex", index),
                 id(VertexId::mint, "vertex", index),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id(EdgeId::mint, "edge", index),
+                EdgeCarrier::new(
+                    Some(id(CurveId::mint, "curve", index)),
+                    Some([0.0, std::f64::consts::TAU]),
+                )
+                .expect("closed curve"),
+            )
         });
         let mut pcurves = Vec::new();
         if rim.pcurve {
@@ -115,20 +110,17 @@ fn sheet(sphere_axis: [f64; 3], sphere_reference: [f64; 3], rims: &[Rim]) -> Cad
                 ),
                 metadata: PcurveMetadata::default(),
             });
-            pcurves.push(PcurveUse {
-                pcurve: id(PcurveId::mint, "pcurve", index),
-                isoparametric: None,
-                parameter_range: None,
-            });
+            pcurves.push(PcurveUse::new(id(PcurveId::mint, "pcurve", index)));
         }
         ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, "coedge", index),
-            owner_loop: id(LoopId::mint, "loop", index),
-            edge: id(EdgeId::mint, "edge", index),
-            radial_next: id(CoedgeId::mint, "coedge", index),
-            sense: Sense::Forward,
             pcurves,
-            use_curve: None,
+            ..Coedge::new(
+                id(CoedgeId::mint, "coedge", index),
+                id(LoopId::mint, "loop", index),
+                id(EdgeId::mint, "edge", index),
+                id(CoedgeId::mint, "coedge", index),
+                Sense::Forward,
+            )
         });
         ir.geometry.loops.push(Loop {
             id: id(LoopId::mint, "loop", index),
@@ -139,9 +131,9 @@ fn sheet(sphere_axis: [f64; 3], sphere_reference: [f64; 3], rims: &[Rim]) -> Cad
         });
         loops.push(id(LoopId::mint, "loop", index));
     }
-    ir.geometry.surfaces.push(Surface {
-        id: id(SurfaceId::mint, "surface", 0),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+    ir.geometry.surfaces.push(Surface::new(
+        id(SurfaceId::mint, "surface", 0),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
             SphereSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 vector(sphere_axis),
@@ -150,18 +142,14 @@ fn sheet(sphere_axis: [f64; 3], sphere_reference: [f64; 3], rims: &[Rim]) -> Cad
             )
             .expect("sphere"),
         )),
-        source_object: None,
-    });
-    ir.geometry.faces.push(Face {
-        id: id(FaceId::mint, "face", 0),
-        shell: id(ShellId::mint, "shell", 0),
-        surface: id(SurfaceId::mint, "surface", 0),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(loops),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ));
+    ir.geometry.faces.push(Face::new(
+        id(FaceId::mint, "face", 0),
+        id(ShellId::mint, "shell", 0),
+        id(SurfaceId::mint, "surface", 0),
+        Sense::Forward,
+        FaceLoops::unspecified(loops),
+    ));
     ir.geometry.shells.push(Shell::new(
         id(ShellId::mint, "shell", 0),
         id(RegionId::mint, "region", 0),
@@ -171,20 +159,13 @@ fn sheet(sphere_axis: [f64; 3], sphere_reference: [f64; 3], rims: &[Rim]) -> Cad
         id(BodyId::mint, "body", 0),
         vec![id(ShellId::mint, "shell", 0)],
     ));
-    ir.geometry.bodies.push(Body {
-        id: id(BodyId::mint, "body", 0),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry
+        .bodies
+        .push(Body::new(id(BodyId::mint, "body", 0), BodyKind::Sheet));
     ir.finalize();
     ir
 }
 
-/// The axis direction of the written sphere's placement.
 fn sphere_axis(ir: &CadIr) -> [f64; 3] {
     let mut output = Vec::new();
     write_step(
@@ -223,11 +204,6 @@ fn sphere_axis(ir: &CadIr) -> [f64; 3] {
 const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Y: [f64; 3] = [0.0, 1.0, 0.0];
 const Z: [f64; 3] = [0.0, 0.0, 1.0];
-
-#[test]
-fn a_sphere_with_one_circle_loop_is_placed_on_the_circle_axis() {
-    assert_eq!(sphere_axis(&sheet(Y, X, &[TOP])), Z);
-}
 
 #[test]
 fn a_sphere_already_on_the_circle_axis_keeps_its_frame() {

@@ -9,15 +9,17 @@ use cadmpeg_ir::StreamName;
 
 use crate::brep::feature_source::FeatureSourceId;
 use crate::container::{ContainerScan, Section};
+use crate::framed_string::visual_head;
 use crate::layout::display_lists_inline_visual_properties_prefix as inline_visual;
 use crate::layout::visual_states_feature_appearance_prefix as feature_visual;
+use crate::sole::sole;
 use crate::tessellation::DisplayFace;
 
+pub(crate) mod face_colors;
 pub(crate) mod visual_states;
 
 const VISUAL_PROPERTIES_CLASS: &[u8] = b"moVisualProperties_c";
 
-/// One decoded visual-property definition. Ownership is stored separately.
 #[derive(Debug, Clone)]
 pub(crate) struct AppearanceDefinition {
     pub(crate) name: String,
@@ -50,11 +52,6 @@ pub(crate) struct FeatureAppearanceAssignment {
     record_offset: usize,
 }
 
-/// One appearance binding the decoder does not resolve to a neutral target.
-///
-/// The record carries the owner class, the source identity, the appearance
-/// index, the reason it stays unresolved, and the source offset, so the
-/// diagnostic names the exact record instead of dropping it silently.
 #[derive(Debug, Clone)]
 pub(crate) struct UnresolvedAppearanceBinding {
     pub(crate) owner_class: String,
@@ -110,31 +107,20 @@ pub(crate) fn definitions(
 }
 
 fn definition_at(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     section: Section<'_>,
     packed_offset: usize,
     record_offset: usize,
 ) -> Result<Option<AppearanceDefinition>, cadmpeg_core::CodecError> {
     let bytes = section.payload();
-    let Some(packed_color) = View::u32_le_at(bytes, packed_offset) else {
+    let Some((packed_color, name_range, _)) = visual_head(bytes, packed_offset) else {
         return Ok(None);
     };
-    let name_header = packed_offset + 16;
-    if bytes.get(name_header..name_header + 3) != Some(&[0xff, 0xfe, 0xff]) {
-        return Ok(None);
-    }
-    let Some(count) = bytes.get(name_header + 3).map(|count| usize::from(*count)) else {
+    let Some(raw_name) = bytes.get(name_range) else {
         return Ok(None);
     };
-    let start = name_header + 4;
-    let Some(raw_name) = count
-        .checked_mul(2)
-        .and_then(|length| start.checked_add(length))
-        .and_then(|end| bytes.get(start..end))
-    else {
-        return Ok(None);
-    };
-    let decoded = match ctx.utf16le_text(raw_name, count, false, "decode SLDPRT appearance name") {
+    let count = raw_name.len() / 2;
+    let decoded = match cadmpeg_core::decode::utf16le_text(raw_name, count, false) {
         Ok(text) => text,
         Err(cadmpeg_core::CodecError::Malformed(_)) => return Ok(None),
         Err(error) => return Err(error),
@@ -183,14 +169,54 @@ fn inline_definitions(
     Ok(definitions)
 }
 
-/// Decode body/default and face-local assignments from `DisplayLists`.
 fn display_assignments(
     ctx: &DecodeContext<'_>,
     section: Section<'_>,
     faces: &[DisplayFace],
-) -> Result<Vec<DisplayAppearanceAssignment>, cadmpeg_core::CodecError> {
+) -> Result<
+    (
+        Vec<DisplayAppearanceAssignment>,
+        Vec<UnresolvedAppearanceBinding>,
+    ),
+    cadmpeg_core::CodecError,
+> {
     let classes = crate::tessellation::class_intervals(section.payload());
     let mut assignments = Vec::new();
+    let mut unresolved = Vec::new();
+    let mut pick = |definitions: Vec<AppearanceDefinition>,
+                    owner_class: &str,
+                    identity: String,
+                    appearance_index: usize| {
+        if definitions.len() > 1 {
+            let first = &definitions[0];
+            // Compare the full 32-bit packed colour (matching
+            // `resolve_display_appearances`) so a differing top byte is not
+            // silently treated as equal.
+            if definitions
+                .iter()
+                .all(|definition| definition.packed_hex == first.packed_hex)
+            {
+                return Some(first.clone());
+            }
+            let offsets = definitions
+                .iter()
+                .map(|definition| definition.record_offset.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            unresolved.push(UnresolvedAppearanceBinding {
+                owner_class: owner_class.to_owned(),
+                identity,
+                appearance_index,
+                reason: format!(
+                    "conflicting inline visual-property definitions disagree on color at offsets {offsets}"
+                ),
+                source_offset: first.record_offset,
+                packed_hex: Some(first.packed_hex.clone()),
+            });
+            return None;
+        }
+        sole(definitions)
+    };
     for (table_index, face) in faces.iter().enumerate() {
         let Some(class) = classes
             .get(classes.partition_point(|class| class.content.end() <= face.table.start()))
@@ -208,10 +234,15 @@ fn display_assignments(
             face.metadata.start(),
             face.metadata.end().min(class.content.end()),
         )?;
-        if definitions.len() == 1 {
-            let Some(definition) = definitions.into_iter().next() else {
-                continue;
-            };
+        if let Some(definition) = pick(
+            definitions,
+            "uoTempFaceTessData_c",
+            format!(
+                "{}::DisplayFace[{table_index}]",
+                section.source_stream().as_str()
+            ),
+            table_index,
+        ) {
             assignments.push(DisplayAppearanceAssignment {
                 target: DisplayAppearanceTarget::Face(table_index),
                 definition,
@@ -228,9 +259,18 @@ fn display_assignments(
         let previous_body_end = std::mem::replace(&mut body_end, class.content.end());
         let definitions =
             inline_definitions(ctx, section, class.content.start(), class.content.end())?;
-        if definitions.len() != 1 {
+        let Some(definition) = pick(
+            definitions,
+            "uoBodyPropInfo_c",
+            format!(
+                "{}@{}",
+                section.source_stream().as_str(),
+                class.class_offset
+            ),
+            0,
+        ) else {
             continue;
-        }
+        };
         let first = by_start.partition_point(|(_, face)| face.table.start() < previous_body_end);
         let mut face_indexes: Vec<_> = by_start[first..]
             .iter()
@@ -240,20 +280,20 @@ fn display_assignments(
             .collect();
         face_indexes.sort_unstable();
         if !face_indexes.is_empty() {
-            let Some(definition) = definitions.into_iter().next() else {
-                continue;
-            };
             assignments.push(DisplayAppearanceAssignment {
                 target: DisplayAppearanceTarget::Body(face_indexes),
                 definition,
             });
         }
     }
-    Ok(assignments)
+    Ok((assignments, unresolved))
 }
 
-/// Decode feature-source assignments from `ThirdPtyStore/VisualStates`.
-pub(crate) fn feature_assignments(scan: &ContainerScan) -> Vec<FeatureAppearanceAssignment> {
+pub(crate) fn feature_assignments(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    configurations: &[crate::design_read::configurations::Configuration],
+) -> Result<Vec<FeatureAppearanceAssignment>, cadmpeg_core::CodecError> {
     let mut assignments = Vec::new();
     for section in scan.sections().filter(|section| {
         matches!(
@@ -262,6 +302,11 @@ pub(crate) fn feature_assignments(scan: &ContainerScan) -> Vec<FeatureAppearance
         )
     }) {
         let bytes = section.payload();
+        if !configurations.is_empty()
+            && visual_states::selected_bodies(ctx, bytes, configurations)?.is_none()
+        {
+            continue;
+        }
         let classes = crate::tessellation::class_intervals(bytes);
         let finder = memchr::memmem::Finder::new(&feature_visual::MARKER_VALUE);
         let mut cursor = 0;
@@ -303,7 +348,7 @@ pub(crate) fn feature_assignments(scan: &ContainerScan) -> Vec<FeatureAppearance
             };
             let Some(feature_timestamp) =
                 View::u32_le_at(record, feature_visual::FEATURE_TIMESTAMP)
-                    .filter(|value| *value != 0 && *value != u32::MAX)
+                    .filter(|value| FeatureSourceId::try_from(*value).is_ok())
             else {
                 continue;
             };
@@ -324,10 +369,9 @@ pub(crate) fn feature_assignments(scan: &ContainerScan) -> Vec<FeatureAppearance
             });
         }
     }
-    assignments
+    Ok(assignments)
 }
 
-/// Resolve the verified `DisplayLists` precedence: body, feature, then face.
 pub(crate) fn resolve_display_appearances(
     ctx: &DecodeContext<'_>,
     features: &[FeatureAppearanceAssignment],
@@ -335,7 +379,7 @@ pub(crate) fn resolve_display_appearances(
     faces: &[DisplayFace],
     eligible_features: &BTreeSet<FeatureSourceId>,
 ) -> Result<ResolvedDisplayAppearances, cadmpeg_core::CodecError> {
-    let native_assignments = display_assignments(ctx, section, faces)?;
+    let (native_assignments, mut unresolved) = display_assignments(ctx, section, faces)?;
     let mut by_face = BTreeMap::new();
     for assignment in &native_assignments {
         if let DisplayAppearanceTarget::Body(face_indexes) = &assignment.target {
@@ -362,7 +406,6 @@ pub(crate) fn resolve_display_appearances(
             .push(assignment);
     }
     let mut matched_feature_sources = BTreeSet::new();
-    let mut unresolved = Vec::new();
     let mut faces_by_source = BTreeMap::<FeatureSourceId, Vec<usize>>::new();
     for (table_index, face) in faces.iter().enumerate() {
         if let Some(source_id) = face.feature_source_id() {

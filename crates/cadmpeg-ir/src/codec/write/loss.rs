@@ -17,12 +17,9 @@ use super::WritePath;
 
 const NAMESPACE: LossNamespace<'static> = crate::loss_namespace!("export");
 
-/// A stable, machine-readable identifier for one wrapper-charged export loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExportLossCode {
-    /// The write path does not represent a non-empty model arena.
     ArenaOmitted(EntityKind),
-    /// The writer does not represent a product the decode skipped.
     ProductOmitted,
     /// The output holds a record of this kind as the source file stores it,
     /// without the document's edit (§3.4, Paths item 4).
@@ -100,7 +97,6 @@ pub(crate) enum ExportLossCode {
 }
 
 impl ExportLossCode {
-    /// The stable string identifier. This is the gating contract.
     const fn code(self) -> &'static str {
         match self {
             Self::ArenaOmitted(_) => "arena.omitted",
@@ -168,7 +164,6 @@ impl ExportLossCode {
         }
     }
 
-    /// Shared category of the omitted arena's content.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         let kind = match self {
             Self::ArenaOmitted(kind) | Self::EditDropped(kind) | Self::RecordInvalid(kind) => kind,
@@ -221,7 +216,7 @@ impl ExportLossCode {
             EntityKind::ProductDefinition | EntityKind::Occurrence => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
-            EntityKind::Drawing | EntityKind::DeclaredMeasure => {
+            EntityKind::Drawing | EntityKind::DeclaredMeasure | EntityKind::SavedView => {
                 LossTaxonomy::MetadataNotTransferred
             }
             EntityKind::PmiAnnotation => LossTaxonomy::PmiOmitted,
@@ -243,7 +238,13 @@ impl ExportLossCode {
             | EntityKind::DesignConfiguration
             | EntityKind::DesignArrangement
             | EntityKind::DesignPublication
-            | EntityKind::DesignEvaluation => LossTaxonomy::ParametricRecordOmitted,
+            | EntityKind::DesignEvaluation
+            | EntityKind::DesignWeld
+            | EntityKind::DesignCableRoute
+            | EntityKind::DesignMotionStudy
+            | EntityKind::DesignMotionTrace
+            | EntityKind::DesignContactSet
+            | EntityKind::DesignConfigurationRules => LossTaxonomy::ParametricRecordOmitted,
             EntityKind::Appearance | EntityKind::AppearanceBinding => {
                 LossTaxonomy::MaterialNotTransferred
             }
@@ -275,10 +276,24 @@ impl ExportLossCode {
         NamespacedLossKind::new(NAMESPACE, self.code(), self.shared_taxonomy()).into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
+}
+
+/// Sorted, deduplicated list of ids, or `None` when `ids` is empty.
+pub fn sorted_unique_ids<I, S>(ids: I) -> Option<Vec<String>>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<String>,
+{
+    let mut ids = ids.into_iter().map(Into::into).collect::<Vec<String>>();
+    if ids.is_empty() {
+        return None;
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Some(ids)
 }
 
 /// `export:native.records-omitted`: the writer dropped these records of its
@@ -291,12 +306,7 @@ where
     I: IntoIterator<Item = S>,
     S: Into<String>,
 {
-    let mut ids = ids.into_iter().map(Into::into).collect::<Vec<String>>();
-    if ids.is_empty() {
-        return None;
-    }
-    ids.sort_unstable();
-    ids.dedup();
+    let ids = sorted_unique_ids(ids)?;
     Some(
         ExportLossCode::NativeRecordsOmitted
             .note(format!(
@@ -308,79 +318,70 @@ where
     )
 }
 
-/// `export:evaluation.missing`: the writer writes no item for these
-/// features. The message gives the count and then every id, sorted (§3.2).
-/// `None` when `ids` is empty.
-#[must_use]
-pub fn evaluation_missing<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::EvaluationMissing, format, reason, ids)
+/// Export loss codes whose message states a `format` write, a `reason`, and a
+/// sorted, deduplicated list of entries (§3.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListedExportLoss {
+    /// `export:evaluation.missing`: the writer writes no item for these features.
+    EvaluationMissing,
+    /// `export:evaluation.stale`: stale or failed states written without a stale mark.
+    EvaluationStale,
+    /// `export:parameter.flattened`: parameters written as cached values (§5.13).
+    ParameterFlattened,
+    /// `export:parameter.renamed`: parameters written under other names (§5.13).
+    ParameterRenamed,
+    /// `export:record.residual-unavailable`: unstated residual byte positions (§3.4).
+    RecordResidualUnavailable,
+    /// `export:value.unwritable`: values written without an unwritable binding (§3.2).
+    ValueUnwritable,
+    /// `export:value.quantized`: values written at coarser resolution (§3.2).
+    ValueQuantized,
+    /// `export:link.unwritten`: links naming the source file instead of output (§3.4).
+    LinkUnwritten,
+    /// `export:definition.placed`: unplaced definitions written placed (§3.4).
+    DefinitionPlaced,
+    /// `export:fit.restated`: fit deviations restated as dimension's own (§5.12).
+    FitRestated,
+    /// `export:fit.dropped`: fits written without tolerance (§5.12).
+    FitDropped,
+    /// `export:feature.lowered`: features lowered to target constructions (§3.4).
+    FeatureLowered,
+    /// `export:dependency.cycle-broken`: dependency cycles broken at these entries (§3.4).
+    DependencyCycleBroken,
+    /// `export:edit.dropped`: records of this kind written unedited (§3.4).
+    EditDropped(EntityKind),
 }
 
-/// `export:evaluation.stale`: the target has no stale mark, and the writer
-/// writes these states, whose status is `Stale` or `Failed`, without one.
-/// The message gives the count and then every entry, sorted (§3.2). `None`
-/// when `ids` is empty.
-#[must_use]
-pub fn evaluation_stale<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::EvaluationStale, format, reason, ids)
-}
+impl ListedExportLoss {
+    const fn code(self) -> ExportLossCode {
+        match self {
+            Self::EvaluationMissing => ExportLossCode::EvaluationMissing,
+            Self::EvaluationStale => ExportLossCode::EvaluationStale,
+            Self::ParameterFlattened => ExportLossCode::ParameterFlattened,
+            Self::ParameterRenamed => ExportLossCode::ParameterRenamed,
+            Self::RecordResidualUnavailable => ExportLossCode::RecordResidualUnavailable,
+            Self::ValueUnwritable => ExportLossCode::ValueUnwritable,
+            Self::ValueQuantized => ExportLossCode::ValueQuantized,
+            Self::LinkUnwritten => ExportLossCode::LinkUnwritten,
+            Self::DefinitionPlaced => ExportLossCode::DefinitionPlaced,
+            Self::FitRestated => ExportLossCode::FitRestated,
+            Self::FitDropped => ExportLossCode::FitDropped,
+            Self::FeatureLowered => ExportLossCode::FeatureLowered,
+            Self::DependencyCycleBroken => ExportLossCode::DependencyCycleBroken,
+            Self::EditDropped(kind) => ExportLossCode::EditDropped(kind),
+        }
+    }
 
-/// `export:parameter.flattened`: the writer writes these parameters as their
-/// cached values, or not at all where they have none (§5.13).
-#[must_use]
-pub fn parameter_flattened<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::ParameterFlattened, format, reason, ids)
-}
-
-/// `export:parameter.renamed`: the writer writes these parameters under
-/// other names. Each entry names the parameter and both names (§5.13).
-#[must_use]
-pub fn parameter_renamed<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::ParameterRenamed, format, reason, ids)
-}
-
-/// `export:record.residual-unavailable`: the format specification states no
-/// value for byte positions of these records (§3.4, Residual bytes).
-#[must_use]
-pub fn record_residual_unavailable<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(
-        ExportLossCode::RecordResidualUnavailable,
-        format,
-        reason,
-        ids,
-    )
-}
-
-/// `export:value.unwritable`: the writer writes these values without a
-/// binding the target cannot hold. Each entry names the record and the
-/// binding (§3.2).
-#[must_use]
-pub fn value_unwritable<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::ValueUnwritable, format, reason, ids)
+    /// Formats a loss note listing `ids` sorted and deduplicated after their
+    /// count. Returns `None` when `ids` is empty.
+    #[must_use]
+    pub fn note<I, S>(self, format: &str, reason: &str, ids: I) -> Option<LossNote>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        listed(self.code(), format, reason, ids)
+    }
 }
 
 /// The message of a write loss that states what the `format` writer does,
@@ -392,12 +393,7 @@ where
     I: IntoIterator<Item = S>,
     S: Into<String>,
 {
-    let mut ids = ids.into_iter().map(Into::into).collect::<Vec<String>>();
-    if ids.is_empty() {
-        return None;
-    }
-    ids.sort_unstable();
-    ids.dedup();
+    let ids = sorted_unique_ids(ids)?;
     Some(format!(
         "the {format} write {reason} ({}): {}",
         ids.len(),
@@ -405,37 +401,17 @@ where
     ))
 }
 
-/// One note of `code` that lists every entry of `ids`, sorted, after their
-/// count.
-fn listed<I, S>(code: ExportLossCode, format: &str, reason: &str, ids: I) -> Option<LossNote>
+pub(super) fn listed<I, S>(
+    code: ExportLossCode,
+    format: &str,
+    reason: &str,
+    ids: I,
+) -> Option<LossNote>
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,
 {
     listed_message(format, reason, ids).map(|message| code.note(message))
-}
-
-/// `export:value.quantized`: the writer writes these values at a coarser
-/// resolution than the document states. Each entry names the record and the
-/// value (§3.2).
-#[must_use]
-pub fn value_quantized<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::ValueQuantized, format, reason, ids)
-}
-
-/// `export:link.unwritten`: each of these links of a patched file names the
-/// file the source names, not the caller's output name (§3.4, Paths item 4).
-#[must_use]
-pub fn link_unwritten<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::LinkUnwritten, format, reason, ids)
 }
 
 /// `export:output.unwritten`: the output of `definition` is not written, for
@@ -445,53 +421,6 @@ pub(super) fn output_unwritten(format: &str, definition: &str, cause: &str) -> L
     ExportLossCode::OutputUnwritten.note(format!(
         "the {format} write holds no output of definition {definition}: {cause}"
     ))
-}
-
-/// `export:record.unheld`: no output of the encode set holds these records,
-/// or the output that holds each holds it without the records of other
-/// outputs it names. Each entry names the record and each record of another
-/// output that it needs, with that output's name (§3.4, Encode sets).
-#[must_use]
-pub(super) fn record_unheld<I, S>(format: &str, reason: &str, entries: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::RecordUnheld, format, reason, entries)
-}
-
-/// `export:definition.placed`: the target cannot hold a definition that no
-/// occurrence places, and the writer writes these definitions placed (§3.4,
-/// Encode sets).
-#[must_use]
-pub fn definition_placed<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::DefinitionPlaced, format, reason, ids)
-}
-
-/// `export:fit.restated`: the writer writes the deviations of these
-/// parameters' fits as the dimensions' own (§5.12).
-#[must_use]
-pub fn fit_restated<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::FitRestated, format, reason, ids)
-}
-
-/// `export:fit.dropped`: the writer writes these parameters' fits as no
-/// tolerance (§5.12).
-#[must_use]
-pub fn fit_dropped<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::FitDropped, format, reason, ids)
 }
 
 /// `export:general_tolerance.dropped`: the annotation is written without the
@@ -510,42 +439,6 @@ pub fn general_tolerance_dropped(
         }
         None => format!("{format} writes {annotation} without its general tolerance"),
     })
-}
-
-/// `export:feature.lowered`: the writer writes these features as equivalent
-/// constructions of the target's own features (§3.4, Lowering a typed operation).
-#[must_use]
-pub fn feature_lowered<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::FeatureLowered, format, reason, ids)
-}
-
-/// `export:dependency.cycle-broken`: the target cannot hold a dependency
-/// cycle, and the writer drops one edge of each cycle at these entries
-/// (§3.4, Dependency cycles).
-#[must_use]
-pub fn dependency_cycle_broken<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::DependencyCycleBroken, format, reason, ids)
-}
-
-/// `export:edit.dropped`: the output holds these records of `kind` as the
-/// source file stores them, without the document's edit (§3.4, Paths item 4).
-/// Each entry names a record, or the file where the writer's digests do not
-/// isolate the record.
-#[must_use]
-pub fn edit_dropped<I, S>(kind: EntityKind, format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::EditDropped(kind), format, reason, ids)
 }
 
 /// `export:edit.dropped` for one record, or the file, with a message that
@@ -581,14 +474,14 @@ pub fn solid_partial(format: &str, region: &crate::ids::RegionId, form: &str) ->
 }
 
 /// The losses of a writer that omits every partial face and writes no region
-/// [`crate::document::Topology::complete_shells`] does not answer for as a
+/// [`crate::topology::ChildLists::complete_shells`] does not answer for as a
 /// solid: `export:face.partial` naming each such face and
 /// `export:solid.partial` naming each such region, with `form` saying what the
 /// writer writes for it (§3.4, Content the target cannot hold).
 #[must_use]
 pub fn partial_topology_omitted(
     format: &str,
-    geometry: &crate::document::Topology,
+    geometry: &crate::brep::Topology,
     form: &str,
 ) -> Vec<LossNote> {
     let faces = geometry
@@ -633,8 +526,10 @@ pub fn edit_unverified(message: impl Into<String>) -> LossNote {
 /// bytes of an `untyped` record, and `export:source.unchecked` beside it for a
 /// patch. Each note names the records and the classes they can hold (§3.4,
 /// Paths).
-#[must_use]
-pub fn carried_source_losses(fidelity: Option<&SourceFidelity>, path: &WritePath) -> Vec<LossNote> {
+pub(super) fn carried_source_losses(
+    fidelity: Option<&SourceFidelity>,
+    path: &WritePath,
+) -> Vec<LossNote> {
     let patched = match path {
         WritePath::Synthesized { .. } => return Vec::new(),
         WritePath::VerbatimReplay => false,
@@ -673,7 +568,6 @@ pub(super) fn dropped_source_loss(fidelity: Option<&SourceFidelity>) -> Option<L
     )))
 }
 
-/// Each `untyped` retained record of `fidelity`, with the classes it can hold.
 fn untyped_records(fidelity: Option<&SourceFidelity>) -> Vec<String> {
     fidelity
         .into_iter()

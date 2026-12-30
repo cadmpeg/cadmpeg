@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reference target contracts and their diagnostic labels.
+use crate::directory::DirectoryEntry;
 use serde::{Serialize, Serializer};
 use std::fmt;
 
-/// A reference target contract with its stable diagnostic form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReferenceExpectation {
     Type {
@@ -18,7 +18,6 @@ pub(crate) enum ReferenceExpectation {
     Named(ExpectationLabel),
 }
 
-/// A semantic or annotated reference target label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExpectationLabel {
     Type406Form11OrType212GeneralNote,
@@ -45,6 +44,28 @@ pub(crate) enum ExpectationLabel {
     Type302MatchingForm,
     StructureNotPermitted,
     Type410OrType402Form3419,
+}
+
+impl ReferenceExpectation {
+    /// Whether `target` has a type and a form that the expectation spells out.
+    /// A label spells out neither.
+    pub(super) fn names(&self, target: &DirectoryEntry) -> bool {
+        match self {
+            Self::Type { entity_type, forms } => {
+                target.entity_type == *entity_type
+                    && (forms.is_empty() || forms.contains(&target.form))
+            }
+            Self::AnyOf {
+                first,
+                second,
+                rest,
+            } => [first, second]
+                .into_iter()
+                .chain(rest)
+                .any(|entity_type| target.entity_type == *entity_type),
+            Self::Named(_) => false,
+        }
+    }
 }
 
 impl fmt::Display for ExpectationLabel {

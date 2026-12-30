@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::decode;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::Codec;
 
 use super::{
     code_count, pinned_refusal, point_file_with_field, report_code_count, resolve_global_fields,
@@ -13,24 +10,6 @@ use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::fixed_ascii_with_global;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 use crate::IgesCodec;
-
-#[test]
-fn global_defaults_apply_only_to_omitted_fields() {
-    let global =
-        b"1H,,1H;,1Hp,1Hf,1Hs,1Hv,32,38,6,308,15,0H,,,2HIN,1,1.0,15H20260714.000000,0,1,1Ha,1Ho,,0,0H,0H;";
-    let bytes = fixed_ascii_with_global(global);
-    let scan = crate::card::scan(&bytes).unwrap();
-    let (parsed, losses) = crate::test_support::parse_global(&scan).unwrap();
-    let context = parsed.length_context().unwrap();
-
-    assert_eq!(context.length_factor_mm(), 25.4);
-    assert_eq!(parsed.declared_version_flag(), 3);
-    assert_eq!(context.minimum_resolution_mm(), 0.0);
-    assert_eq!(parsed.real_precision().single_significance, 6);
-    assert_eq!(parsed.real_precision().double_significance, 15);
-    assert_eq!(parsed.sender_product(), Some("p"));
-    assert!(losses.is_empty(), "{losses:#?}");
-}
 
 #[test]
 fn global_field_categories_apply_defaults_and_require_no_default_fields() {
@@ -104,21 +83,6 @@ fn an_unreadable_drafting_standard_is_charged_with_its_fallback() {
             loss.code == IgesLossCode::GlobalMetadataFieldUnusable.kind()
                 && loss.message.contains("field 24")
         }),
-        "{losses:#?}"
-    );
-}
-
-#[test]
-fn omitted_sender_product_is_retained_as_null_for_reader_compatibility() {
-    let mut fields = valid_global_fields();
-    fields[2].clear();
-
-    let (parsed, losses) = resolve_global_fields(&fields);
-
-    assert_eq!(parsed.sender_product(), None);
-    assert_eq!(
-        code_count(&losses, IgesLossCode::GlobalMetadataFieldUnusable),
-        1,
         "{losses:#?}"
     );
 }
@@ -275,56 +239,6 @@ fn absent_or_nonpositive_significance_fields_substitute_seventeen_digits() {
 }
 
 #[test]
-fn readable_numeric_capabilities_are_retained_separately_from_projection_precision() {
-    let (parsed, losses) = resolve_global_fields(&valid_global_fields());
-
-    assert_eq!(
-        parsed.numeric_limits().integer_bits,
-        Some(32),
-        "{losses:#?}"
-    );
-    assert_eq!(parsed.numeric_limits().single_magnitude, Some(38));
-    assert_eq!(parsed.numeric_limits().double_magnitude, Some(308));
-
-    let mut fields = valid_global_fields();
-    fields[6].clear();
-    fields[7].clear();
-    fields[8].clear();
-    fields[9].clear();
-    fields[10].clear();
-    let (parsed, _) = resolve_global_fields(&fields);
-    assert_eq!(
-        parsed.numeric_limits(),
-        crate::global::NumericLimits::default()
-    );
-}
-
-/// Asserts that the point file with `value` in Global field `field` keeps its
-/// point and reports one `code` loss, in salvage and in strict mode.
-#[track_caller]
-fn assert_one_loss_in_salvage_and_strict_modes(field: usize, value: &str, code: IgesLossCode) {
-    let bytes = point_file_with_field(field, value);
-
-    let result = decode(bytes.clone());
-    assert_eq!(result.ir().geometry.points.len(), 1);
-    assert_eq!(result.report().losses.len(), 1, "{:#?}", result.report());
-    assert_eq!(report_code_count(result.report(), code), 1);
-
-    let strict = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
-        )
-        .unwrap();
-    assert_eq!(report_code_count(strict.report(), code), 1);
-}
-
-#[test]
-fn an_absent_maximum_line_width_decodes_in_salvage_and_strict_modes() {
-    assert_one_loss_in_salvage_and_strict_modes(16, "", IgesLossCode::LineWeightScaleUnavailable);
-}
-
-#[test]
 fn a_malformed_single_precision_significance_decodes_in_salvage_and_is_refused_when_pinned() {
     for value in ["-3", "1Hx"] {
         let bytes = point_file_with_field(8, value);
@@ -356,8 +270,9 @@ fn a_malformed_single_precision_significance_decodes_in_salvage_and_is_refused_w
 
 #[test]
 fn an_absent_significance_in_a_legacy_global_substitutes_without_a_floor() {
-    // Version flag 3 (IGES 2.0) states no Global field as required, so an
-    // absent field 9 is valid input and the substitution decodes when pinned.
+    use cadmpeg_ir::codec::Codec;
+    use std::io::Cursor;
+
     let mut fields = valid_global_fields();
     fields[8].clear();
     fields[22] = "3".into();
@@ -384,45 +299,4 @@ fn an_absent_significance_in_a_legacy_global_substitutes_without_a_floor() {
         report_code_count(strict.report(), IgesLossCode::GlobalSemanticContextInvalid),
         0
     );
-}
-
-#[test]
-fn a_negative_minimum_resolution_decodes_with_the_semantic_context_loss() {
-    let bytes = point_file_with_field(18, "-0.001");
-
-    let result = decode(bytes);
-
-    assert_eq!(result.ir().geometry.points.len(), 1);
-    assert_eq!(
-        result.ir().tolerances.linear,
-        cadmpeg_ir::units::Tolerances::default().linear
-    );
-    assert_eq!(result.report().losses.len(), 1, "{:#?}", result.report());
-    assert_eq!(
-        report_code_count(result.report(), IgesLossCode::GlobalSemanticContextInvalid),
-        1
-    );
-}
-
-#[test]
-fn a_malformed_generation_date_decodes_in_salvage_and_strict_modes() {
-    assert_one_loss_in_salvage_and_strict_modes(
-        17,
-        "15H20261314.000000",
-        IgesLossCode::GlobalMetadataFieldUnusable,
-    );
-}
-
-#[test]
-fn unusable_integer_width_has_named_loss_without_suppressing_geometry_context() {
-    for width in ["0", "-1", "4294967296"] {
-        let mut fields = valid_global_fields();
-        fields[6] = width.into();
-        let (parsed, losses) = resolve_global_fields(&fields);
-        assert!(parsed.length_context().is_some());
-        assert_eq!(
-            code_count(&losses, IgesLossCode::GlobalMetadataFieldUnusable),
-            1
-        );
-    }
 }

@@ -13,20 +13,16 @@ const PARTS: [&str; 4] = [
     "corpus/sldprt/extrude_two_dir_unequal.SLDPRT",
 ];
 
-/// Corpus parts whose extrusion ends at a vertex.
 const VERTEX_PARTS: [&str; 2] = [
     "corpus/sldprt/extrude_up_to_vertex_high.SLDPRT",
     "corpus/sldprt/extrude_up_to_vertex_low.SLDPRT",
 ];
 
-/// The archive walk reads the extrusion block of each part instead of
-/// stopping on it.
 #[test]
 fn a_74_byte_extrusion_block_does_not_stop_the_walk() {
     walks_past_the_extrusion_block(&PARTS);
 }
 
-/// The walk reads the block of an extrusion that ends at a vertex.
 #[test]
 fn an_up_to_vertex_extrusion_block_does_not_stop_the_walk() {
     walks_past_the_extrusion_block(&VERTEX_PARTS);

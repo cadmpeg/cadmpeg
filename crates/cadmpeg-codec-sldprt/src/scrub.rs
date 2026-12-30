@@ -2,15 +2,18 @@
 //! Conservative compound property-value scrubbing.
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
+use cadmpeg_container::property_set::frame::Section;
+use cadmpeg_container::property_set::value::{unit_width, Form, StoredText, Value, ValueHeader};
+use cadmpeg_container::property_set::{
+    DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY, SUMMARY_INFORMATION,
+    USER_DEFINED_PROPERTIES,
+};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 
-use crate::layout::{
-    oleps_property_identifier_offset as directory, oleps_property_set_header as set_header,
-    oleps_section_descriptor as descriptor, oleps_stream_header as header,
-    oleps_typed_value_header as typed,
-};
+use crate::property_sections::{open, stated_code_page};
+use crate::sole::sole;
 
 /// An audit that deliberately excludes source values.
 #[derive(Debug, Serialize)]
@@ -23,11 +26,13 @@ pub struct ScrubReport {
     pub unchecked: Vec<String>,
 }
 
-/// Patch supported property values without reallocating model streams.
-pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
+/// Patch supported property values under `policy` without reallocating model streams.
+pub fn scrub_with_policy(
+    bytes: &[u8],
+    policy: &DecodePolicy,
+) -> Result<(Vec<u8>, ScrubReport), CodecError> {
     let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy)?;
+    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, policy)?;
     let snapshot = CompoundSnapshot::new(&ctx, root)?;
     snapshot.require_canonical()?;
     let mut output = bytes.to_vec();
@@ -41,10 +46,36 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
             continue;
         };
         let name = stream.path();
-        if xml_carrier(name) {
+        let is_xml = xml_carrier(name);
+        if is_xml
+            || matches!(
+                name.trim_start_matches('\u{5}'),
+                "SummaryInformation" | "DocumentSummaryInformation"
+            )
+        {
             let original = snapshot.open(&ctx, stream)?;
             let mut patched = original.window().to_vec();
-            xml_properties(&ctx, &mut patched, name, &mut report);
+            let opened = open(original);
+            let is_binary_header = matches!(original.window().get(..2), Some([0xfe, 0xff]));
+            if is_xml && opened.is_err() && !is_binary_header {
+                xml_properties(&ctx, &mut patched, name, &mut report);
+            } else {
+                let start = report.changed.len();
+                let read = ctx.run_part(|| match opened {
+                    Ok(set) => properties(&ctx, original, set, &mut patched, name, &mut report),
+                    Err(error) => Err(error),
+                })?;
+                if read.is_err() {
+                    report.changed.truncate(start);
+                    report
+                        .unchecked
+                        .push(format!("{name}: malformed property set"));
+                    continue;
+                }
+                report
+                    .unchecked
+                    .push(format!("{name}: header and unused bytes"));
+            }
             let mut offset = 0;
             for chunk in snapshot.stream_chunks(stream)? {
                 let end = offset + chunk.window().len();
@@ -53,196 +84,83 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
             }
             continue;
         }
-        if !matches!(
-            name.trim_start_matches('\u{5}'),
-            "SummaryInformation" | "DocumentSummaryInformation"
-        ) {
-            report.unchecked.push(name.to_owned());
-            continue;
-        }
-        let original = snapshot.open(&ctx, stream)?;
-        let mut patched = original.window().to_vec();
-        let start = report.changed.len();
-        if properties(&mut patched, name, &mut report).is_none() {
-            report.changed.truncate(start);
-            report
-                .unchecked
-                .push(format!("{name}: malformed property set"));
-            continue;
-        }
-        let mut offset = 0;
-        for chunk in snapshot.stream_chunks(stream)? {
-            let end = offset + chunk.window().len();
-            output[chunk.start()..chunk.end()].copy_from_slice(&patched[offset..end]);
-            offset = end;
-        }
-        report
-            .unchecked
-            .push(format!("{name}: header and unused bytes"));
+        report.unchecked.push(name.to_owned());
     }
     report.clean = report.unchecked.is_empty();
     Ok((output, report))
 }
 
-fn word(bytes: &[u8], offset: usize) -> Option<usize> {
-    let mut view = View::over_retained(bytes);
-    view.skip(offset)?;
-    usize::try_from(view.u32_le()?).ok()
+/// Patch supported property values under [`DecodePolicy::service`] without
+/// reallocating model streams.
+pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
+    scrub_with_policy(bytes, &DecodePolicy::service())
 }
 
-fn short(bytes: &[u8], offset: usize) -> Option<u16> {
-    let mut view = View::over_retained(bytes);
-    view.skip(offset)?;
-    view.u16_le()
-}
-
-fn properties(bytes: &mut [u8], name: &str, report: &mut ScrubReport) -> Option<()> {
-    if short(bytes, header::BYTE_ORDER)? != header::BYTE_ORDER_VALUE
-        || short(bytes, header::VERSION)? > 1
-    {
-        return None;
-    }
-    let sections = word(bytes, header::SECTION_COUNT)?;
-    if !(1..=2).contains(&sections) {
-        return None;
-    }
-    let mut previous_end = header::LEN + sections * descriptor::LEN;
-    for section in 0..sections {
-        let descriptor = header::LEN + section * descriptor::LEN;
-        let guid =
-            bytes.get(descriptor + descriptor::FMTID..descriptor + descriptor::SECTION_OFFSET)?;
-        let known =
-            guid == [
-                0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27,
-                0xb3, 0xd9,
-            ] || guid
-                == [
-                    0x02, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b,
-                    0x2c, 0xf9, 0xae,
-                ]
-                || guid
-                    == [
-                        0x05, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00,
-                        0x2b, 0x2c, 0xf9, 0xae,
-                    ];
-        let base = word(bytes, descriptor + descriptor::SECTION_OFFSET)?;
-        let size = word(bytes, base + set_header::SIZE)?;
-        let end = base.checked_add(size)?;
-        if base < previous_end || end > bytes.len() || size < set_header::LEN {
-            return None;
-        }
-        previous_end = end;
-        if !known {
+fn properties(
+    ctx: &DecodeContext<'_>,
+    stream: View<'_>,
+    set: cadmpeg_container::property_set::frame::PropertySetStream<'_>,
+    patched: &mut [u8],
+    name: &str,
+    report: &mut ScrubReport,
+) -> Result<(), CodecError> {
+    for (index, entry) in set.sections().enumerate() {
+        if !matches!(
+            entry.fmtid,
+            SUMMARY_INFORMATION | DOCUMENT_SUMMARY_INFORMATION | USER_DEFINED_PROPERTIES
+        ) {
             report
                 .unchecked
-                .push(format!("{name}: section {section}: unknown FMTID"));
+                .push(format!("{name}: section {index}: unknown FMTID"));
             continue;
         }
-        let set = bytes.get_mut(base..end)?;
-        let count = word(set, set_header::PROPERTY_COUNT)?;
-        View::over_retained(set).counted(u64::try_from(count).ok()?, directory::LEN)?;
-        let directory_end = set_header::LEN.checked_add(count.checked_mul(directory::LEN)?)?;
-        let entry_offset = |index| set_header::LEN + index * directory::LEN;
-        let mut previous = directory_end;
-        let mut codepage = None;
-        for index in 0..count {
-            let entry = entry_offset(index);
-            let pid = word(set, entry + directory::PID)?;
-            let offset = word(set, entry + directory::VALUE_OFFSET)?;
-            let next = if index + 1 == count {
-                size
-            } else {
-                word(set, entry_offset(index + 1) + directory::VALUE_OFFSET)?
-            };
-            if offset < previous
-                || !offset.is_multiple_of(typed::LEN)
-                || next <= offset
-                || next > size
-            {
-                return None;
-            }
-            previous = next;
-            if pid == 1 {
-                let control = set.get(offset..next)?;
-                if codepage.is_some()
-                    || short(control, typed::TYPE)? != 2
-                    || short(control, typed::PADDING)? != typed::PADDING_VALUE
-                {
-                    return None;
-                }
-                let encoding = short(control, typed::LEN)?;
-                if !matches!(encoding, 65001 | 1200) {
-                    return None;
-                }
-                codepage = Some(encoding);
-            }
-        }
-        let codepage = codepage?;
-        for index in 0..count {
-            let entry = entry_offset(index);
-            let pid = word(set, entry + directory::PID)?;
-            let offset = word(set, entry + directory::VALUE_OFFSET)?;
-            let next = if index + 1 == count {
-                size
-            } else {
-                word(set, entry_offset(index + 1) + directory::VALUE_OFFSET)?
-            };
-            let value = set.get_mut(offset..next)?;
-            let field = format!("{name}: section {section}: PID {pid}");
-            if pid == 0 {
+        let slots = Section::read(stream, entry.offset)?.slots(ctx)?;
+        let code_page = stated_code_page(&slots)?;
+        for slot in slots.iter() {
+            let field = format!("{name}: section {index}: PID {}", slot.id);
+            if slot.id == PID_DICTIONARY {
                 report.unchecked.push(format!(
                     "{field}: dictionary; design name dependencies not proven absent"
                 ));
                 continue;
             }
-            if pid == 1 {
+            if slot.id == PID_CODE_PAGE {
                 report
                     .unchecked
                     .push(format!("{field}: codepage control retained"));
                 continue;
             }
-            let kind = short(value, typed::TYPE)?;
-            if short(value, typed::PADDING)? != typed::PADDING_VALUE {
-                return None;
-            }
-            let length = match kind {
-                0 | 1 => continue,
-                2 | 11 => 2,
-                3 | 4 | 19 => 4,
-                5 | 7 | 20 | 21 | 64 => 8,
-                30 | 31 => {
-                    let count = word(value, typed::LEN)?;
-                    let width = if kind == 31 || codepage == 1200 { 2 } else { 1 };
-                    let length = count.checked_mul(width)?;
-                    if count == 0 {
-                        return None;
-                    }
-                    let payload = typed::LEN + size_of::<u32>();
-                    let data = value.get_mut(payload..payload.checked_add(length)?)?;
-                    let before = data.to_vec();
-                    for character in data.chunks_exact_mut(width) {
-                        character.fill(0);
-                        character[0] = b' ';
-                    }
-                    data[length - width..].fill(0);
-                    if data != before {
-                        report.changed.push(field);
-                    }
-                    continue;
-                }
-                _ => {
+            let mut cursor = slot.view;
+            let type_code = ValueHeader::read_padded(&mut cursor)?.type_code;
+            match Form::of(type_code) {
+                Form::Binary | Form::Clipboard | Form::Guid | Form::Vector | Form::Unknown => {
                     report.unchecked.push(format!("{field}: unsupported type"));
                     continue;
                 }
+                _ => {}
+            }
+            let start = cursor.position();
+            let (start, width, units) = match Value::read(&mut cursor, type_code, code_page)? {
+                Value::Text(StoredText { view, code_page }) => {
+                    let width = unit_width(code_page);
+                    (view.start(), width, view.window().len() / width)
+                }
+                _ => (start, 1, 0),
             };
-            let payload = value.get_mut(typed::LEN..typed::LEN + length)?;
-            if payload.iter().any(|byte| *byte != 0) {
-                payload.fill(0);
+            let range = start - stream.start()..slot.view.end() - stream.start();
+            let bytes = &mut patched[range.clone()];
+            bytes.fill(0);
+            for (index, unit) in bytes.chunks_exact_mut(width).take(units).enumerate() {
+                if index + 1 < units {
+                    unit[0] = b' ';
+                }
+            }
+            if patched[range.clone()] != stream.window()[range] {
                 report.changed.push(field);
             }
         }
     }
-    Some(())
+    Ok(())
 }
 
 fn xml_carrier(name: &str) -> bool {
@@ -272,9 +190,6 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
             .push(format!("{name}: unsupported XML encoding"));
         return;
     };
-    // A document type declaration can declare entities whose replacement text
-    // differs from the bytes in the stream, and its recovery path parses a
-    // rewritten copy, so no value range is proven to be the stored string.
     if text.contains("<!DOCTYPE") {
         report
             .unchecked
@@ -297,37 +212,35 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "property")
     {
-        let mut values = property.children().filter(roxmltree::Node::is_element);
-        let value = values.next();
+        let mut fpvals = Vec::new();
+        let value = sole(
+            property
+                .children()
+                .filter(roxmltree::Node::is_element)
+                .filter(|child| {
+                    if child.tag_name().name() == "FPVals" && child.tag_name().namespace().is_none()
+                    {
+                        fpvals.push(*child);
+                        false
+                    } else {
+                        true
+                    }
+                }),
+        );
         let equation = property.attributes().any(|attribute| {
             !matches!(attribute.name(), "name" | "pid" | "fmtid" | "IsEquation")
                 || (attribute.name() == "IsEquation" && attribute.value() != "False")
         });
-        let Some(value) = value.filter(|_| !equation && values.next().is_none()) else {
+        let Some(value) = value.filter(|_| !equation) else {
             report
                 .unchecked
                 .push(format!("{name}: XML formula or unsupported property"));
             continue;
         };
-        if value.tag_name().namespace()
-            != Some("http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes")
-            || !matches!(value.tag_name().name(), "lpstr" | "lpwstr" | "bstr")
-            || value.attributes().len() != 0
-            || value.children().any(|node| !node.is_text())
-        {
-            report
-                .unchecked
-                .push(format!("{name}: unsupported XML value"));
-            continue;
-        }
-        for node in value.children() {
-            let range = document.source_range(node.range());
-            match text.get(range.clone()) {
-                Some(raw) if !raw.contains(['<', '>']) => ranges.push(range),
-                Some(_) => report.unchecked.push(format!("{name}: XML CDATA retained")),
-                None => report
-                    .unchecked
-                    .push(format!("{name}: XML value outside the stream")),
+        push_xml_value_ranges(&document, text, name, value, false, &mut ranges, report);
+        for cache in fpvals {
+            for child in cache.children().filter(roxmltree::Node::is_element) {
+                push_xml_value_ranges(&document, text, name, child, true, &mut ranges, report);
             }
         }
     }
@@ -341,6 +254,41 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
     report
         .unchecked
         .push(format!("{name}: XML names, dependencies and other content"));
+}
+
+fn push_xml_value_ranges(
+    document: &cadmpeg_core::decode::tree::XmlDocument<'_>,
+    text: &str,
+    name: &str,
+    value: roxmltree::Node<'_, '_>,
+    allow_fpval: bool,
+    ranges: &mut Vec<std::ops::Range<usize>>,
+    report: &mut ScrubReport,
+) {
+    let is_vtype_string = value.tag_name().namespace()
+        == Some("http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes")
+        && matches!(value.tag_name().name(), "lpstr" | "lpwstr" | "bstr");
+    let is_fpval =
+        allow_fpval && value.tag_name().namespace().is_none() && value.tag_name().name() == "FPVal";
+    if (!is_vtype_string && !is_fpval)
+        || value.attributes().len() != 0
+        || value.children().any(|node| !node.is_text())
+    {
+        report
+            .unchecked
+            .push(format!("{name}: unsupported XML value"));
+        return;
+    }
+    for node in value.children() {
+        let range = document.source_range(node.range());
+        match text.get(range.clone()) {
+            Some(raw) if !raw.contains(['<', '>']) => ranges.push(range),
+            Some(_) => report.unchecked.push(format!("{name}: XML CDATA retained")),
+            None => report
+                .unchecked
+                .push(format!("{name}: XML value outside the stream")),
+        }
+    }
 }
 
 #[cfg(test)]

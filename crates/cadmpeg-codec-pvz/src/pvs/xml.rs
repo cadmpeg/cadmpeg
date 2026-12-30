@@ -6,11 +6,13 @@
 
 use std::rc::Rc;
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, Part};
 use roxmltree::Node;
 
 use super::{ChildOccurrence, Definition, DefinitionRole, Placement, Property, Residue, Structure};
+use crate::loss::PvzLossCode;
 
 const ROOT: &str = "PV_FILE";
 const SECTION_INDEX: &str = "section_index";
@@ -23,16 +25,10 @@ const PROPERTY_COMPONENT_REF: &str = "property_component_ref";
 const PROPERTY: &str = "property";
 /// The general property stream has the empty name (§3.3).
 const GENERAL_STREAM: &str = "";
-/// Root attribute that names the structure form.
 const ATTRIBUTE_TYPE: &[u8] = b"type";
-/// Value of [`ATTRIBUTE_TYPE`] on a structure member.
 const TYPE_PVS: &[u8] = b"PVS";
-/// Root attribute that holds the generation digits.
 const ATTRIBUTE_VERSION: &[u8] = b"version";
 
-/// The `version` attribute value of the `<PV_FILE type="PVS">` start tag
-/// that opens `bytes`. Reads the start tag only, so a prefix of the member
-/// suffices.
 pub(super) fn declared_version(bytes: &[u8]) -> Option<&[u8]> {
     let mut rest = bytes.strip_prefix(super::XML_PREFIX)?;
     let mut kind = None;
@@ -70,8 +66,11 @@ pub(super) fn declared_version(bytes: &[u8]) -> Option<&[u8]> {
     (kind == Some(TYPE_PVS)).then_some(version).flatten()
 }
 
-/// Decodes an XML structure member.
-pub(super) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Structure, CodecError> {
+pub(super) fn read(
+    ctx: &DecodeContext<'_>,
+    name: &str,
+    bytes: &[u8],
+) -> Result<Structure, CodecError> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| CodecError::malformed("XML structure member is not valid UTF-8"))?;
     let document = ctx.parse_xml(text, "PVZ XML structure member")?;
@@ -82,9 +81,8 @@ pub(super) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Structure, C
         ));
     }
     let mut residue = Residue::default();
-    let general: Rc<str> = Rc::from(GENERAL_STREAM);
     let mut definitions = Vec::new();
-    let mut property_sets = Vec::new();
+    let mut property_sections = Vec::new();
     for section in root.children().filter(Node::is_element) {
         match section.tag_name().name() {
             SECTION_INDEX => {}
@@ -97,15 +95,7 @@ pub(super) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Structure, C
                     }
                 }
             }
-            SECTION_PROPERTIES => {
-                for set in section.children().filter(Node::is_element) {
-                    if set.tag_name().name() == PROPERTY_COMPONENT_REF {
-                        property_sets.push(set);
-                    } else {
-                        residue.xml_element(set.tag_name().name());
-                    }
-                }
-            }
+            SECTION_PROPERTIES => property_sections.push(section),
             other => residue.xml_element(other),
         }
     }
@@ -120,37 +110,65 @@ pub(super) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Structure, C
             occurrence.definition
         )));
     }
-    let mut cursor = 0_usize;
-    for set in property_sets {
-        let step = match set.attribute("index_offset") {
-            Some(text) => index(text, "index_offset")?,
-            None => 1,
-        };
-        cursor = cursor
-            .checked_add(step)
-            .filter(|next| (1..=count).contains(next))
-            .ok_or_else(|| {
-                CodecError::malformed("XML property_component_ref advances past the components")
-            })?;
-        for property in set.children().filter(Node::is_element) {
-            if property.tag_name().name() != PROPERTY {
-                residue.xml_element(property.tag_name().name());
-                continue;
-            }
-            if let Some(definition) = definitions.get_mut(cursor - 1) {
-                definition.properties.push(Property {
-                    stream: Rc::clone(&general),
-                    name: required(property, "name")?.into(),
-                    value: required(property, "value")?.into(),
-                });
-            }
-        }
+    let mut given_up = Vec::new();
+    for section in property_sections {
+        let stored = document.source_range(section.range());
+        let part = Part::at(
+            "pvz",
+            "pvs-stream",
+            u64_from_index(stored.start),
+            bytes.get(stored).unwrap_or_default(),
+            [ArenaClass::Model],
+        )
+        .in_stream(crate::ids::member_stream_name(name));
+        ctx.decode_part(part, Cause::Unreadable, &mut given_up, || {
+            properties(section, &mut definitions, &mut residue)
+        })?;
     }
     Ok(Structure {
         definitions,
         residue,
-        given_up: Vec::new(),
+        given_up,
     })
+}
+
+fn properties(
+    section: Node<'_, '_>,
+    definitions: &mut [Definition],
+    residue: &mut Residue,
+) -> Result<(), CodecError> {
+    let general: Rc<str> = Rc::from(GENERAL_STREAM);
+    let mut assigned = Vec::new();
+    let mut local = Residue::default();
+    let mut cursor = 0_usize;
+    for set in section.children().filter(Node::is_element) {
+        if set.tag_name().name() != PROPERTY_COMPONENT_REF {
+            local.xml_element(set.tag_name().name());
+            continue;
+        }
+        let step = match set.attribute("index_offset") {
+            Some(text) => index(text, "index_offset")?,
+            None => 1,
+        };
+        cursor = super::properties::advance(cursor, step, definitions.len())?;
+        for property in set.children().filter(Node::is_element) {
+            if property.tag_name().name() != PROPERTY {
+                local.xml_element(property.tag_name().name());
+                continue;
+            }
+            assigned.push((
+                cursor - 1,
+                Property {
+                    stream: Rc::clone(&general),
+                    name: required(property, "name")?.into(),
+                    value: required(property, "value")?.into(),
+                },
+            ));
+        }
+    }
+    super::properties::assign(definitions, assigned);
+    residue.absorb(local);
+    Ok(())
 }
 
 fn component_definition(
@@ -169,7 +187,9 @@ fn component_definition(
             SHAPE_SOURCE => {
                 let member: Rc<str> = required(child, "file_name")?.into();
                 if child.attribute("bbox").is_some() {
-                    residue.bounds += 1;
+                    residue
+                        .tally
+                        .add(PvzLossCode::StructureBoundsNotTransferred, 1);
                 }
                 if definition.geometry.replace(member).is_some() {
                     return Err(CodecError::malformed(format_args!(
@@ -216,7 +236,6 @@ fn index(text: &str, attribute: &str) -> Result<usize, CodecError> {
     })
 }
 
-/// Parses exactly `N` comma-separated reals.
 fn reals<const N: usize>(text: &str, attribute: &str) -> Result<[f64; N], CodecError> {
     let invalid = || {
         CodecError::malformed(format_args!(

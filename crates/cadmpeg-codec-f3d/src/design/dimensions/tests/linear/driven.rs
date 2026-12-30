@@ -6,21 +6,18 @@ use super::{
     exact_pair, ExactPair, Point2, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
 use crate::design::dimensions::TypedFrameConflicts;
-use crate::design::sketches::SketchLocus;
 use crate::design::test_support::typed_annotation_of;
-use crate::records::dimensions::{
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
 };
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 
-/// The 129-byte linear measurement, then the text frame's style byte, four
-/// style values, its byte and its zero byte.
 fn styled(style: u8) -> Vec<u8> {
     measured(style, 0.0)
 }
 
-/// [`styled`], with the measured value `cm` in the linear measurement.
-pub(super) fn measured(style: u8, cm: f64) -> Vec<u8> {
+pub(in super::super) fn measured(style: u8, cm: f64) -> Vec<u8> {
     let mut bytes = vec![0; 129];
     bytes[97..105].copy_from_slice(&cm.to_le_bytes());
     bytes.push(style);
@@ -29,30 +26,30 @@ pub(super) fn measured(style: u8, cm: f64) -> Vec<u8> {
     bytes
 }
 
-/// The annotation frame of the fixture's dimension, with text style `style`.
 fn annotation(stream: &str, style: u8) -> DesignDimensionAnnotationFrame {
     annotation_of(stream, styled(style))
 }
 
-/// The annotation frame of the fixture's dimension, whose measurement and
-/// text frame are `annotation_bytes`.
 fn annotation_of(stream: &str, annotation_bytes: Vec<u8>) -> DesignDimensionAnnotationFrame {
     let owner_reference_at = 74 + u64_from_index(annotation_bytes.len()) + 1;
-    let operand =
-        |index: u32, at: u64| crate::records::dimensions::DesignDimensionAnnotationOperand {
+    let operand = |index: u32, at: u64| {
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
             geometry_record_index: std::num::NonZeroU32::new(index),
             geometry_reference_offset: at + 1,
             role: 1,
             role_offset: at + 11,
-        };
+        }
+    };
     DesignDimensionAnnotationFrame::try_new(
-        crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
             id: format!("{stream}:design-dimension-annotation-frame#50"),
             companion_record_index: None,
             governing_companion_record_index: 22,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "256".to_owned(),
+            )
+            .unwrap(),
             record_index: 50,
             frame_length: 300,
             operands: vec![operand(0, 24), operand(40, 39), operand(41, 54)],
@@ -65,12 +62,14 @@ fn annotation_of(stream: &str, annotation_bytes: Vec<u8>) -> DesignDimensionAnno
             return_members: [40, 41]
                 .into_iter()
                 .zip([owner_reference_at + 15, owner_reference_at + 26])
-                .map(|(value, offset)| crate::records::identity::Located {
-                    value: std::num::NonZeroU32::new(value).unwrap(),
-                    offset,
-                })
+                .map(
+                    |(value, offset)| cadmpeg_f3d_native::records::identity::Located {
+                        value: std::num::NonZeroU32::new(value).unwrap(),
+                        offset,
+                    },
+                )
                 .collect(),
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "257".to_owned(),
             )
             .unwrap(),
@@ -82,14 +81,10 @@ fn annotation_of(stream: &str, annotation_bytes: Vec<u8>) -> DesignDimensionAnno
     .unwrap()
 }
 
-/// The presentation frame of the fixture's dimension, with text style
-/// `style` after an empty property block.
 fn presentation(stream: &str, style: u8) -> DesignDimensionPresentationFrame {
     presentation_of(stream, styled(style))
 }
 
-/// The presentation frame of the fixture's dimension, whose measurement and
-/// text frame `bytes` follow an empty property block.
 fn presentation_of(stream: &str, bytes: Vec<u8>) -> DesignDimensionPresentationFrame {
     let mut presentation_bytes = vec![0];
     presentation_bytes.extend(bytes);
@@ -120,10 +115,12 @@ fn a_driven_parameter_makes_its_constraint_driven() {
     } = exact_pair();
     let driven = parameter
         .clone()
-        .with_flags(crate::records::parameters::DesignParameterFlags {
-            driven: true,
-            ..Default::default()
-        })
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: true,
+                ..Default::default()
+            },
+        )
         .unwrap();
     let driven_constraints = project_dimension_constraints(
         &crate::design::dimensions::DimensionConstraintInputs {
@@ -265,9 +262,6 @@ fn a_driven_presentation_frame_binds_operands_at_its_measured_value() {
     assert!(definitions(0).is_empty());
 }
 
-/// A parameter of a driven dimension is driven: its record's trailer states
-/// the driven flag, or its annotation or presentation frame stores the driven
-/// text style.
 #[test]
 fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
     let ExactPair {
@@ -278,13 +272,15 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
     } = exact_pair();
     let flagged = parameter
         .clone()
-        .with_flags(crate::records::parameters::DesignParameterFlags {
-            driven: true,
-            ..Default::default()
-        })
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: true,
+                ..Default::default()
+            },
+        )
         .unwrap();
     let measurement =
-        |record: &crate::records::parameters::DesignParameter,
+        |record: &cadmpeg_f3d_native::records::parameters::DesignParameter,
          annotation_frames: &[DesignDimensionAnnotationFrame],
          presentation_frames: &[DesignDimensionPresentationFrame]| {
             let parameters = crate::design::parameters::read(
@@ -311,8 +307,6 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
     assert!(driven(&[annotation(stream, 1)], &[]).is_some());
     assert!(driven(&[], &[presentation(stream, 1)]).is_some());
 
-    // The record's literal is 2 mm; the frames measure 2.5 mm. The measured
-    // value is the frame's, in mm, whichever frame or flag states the state.
     assert_eq!(
         driven(&[annotation_of(stream, measured(1, 0.25))], &[]),
         Some(Some(2.5))
@@ -325,8 +319,6 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
         measurement(&flagged, &[annotation_of(stream, measured(0, 0.25))], &[]),
         Some(Some(2.5))
     );
-    // A driven parameter with no frame states no measured value, and a
-    // driving one states none.
     assert_eq!(measurement(&flagged, &[], &[]), Some(None));
     assert_eq!(
         driven(&[annotation_of(stream, measured(0, 0.25))], &[]),
@@ -350,13 +342,13 @@ fn a_driven_dimension_projects_using_its_frame_measurement_not_its_stale_record(
     } = exact_pair();
     let flagged = parameter
         .clone()
-        .with_flags(crate::records::parameters::DesignParameterFlags {
-            driven: true,
-            ..Default::default()
-        })
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: true,
+                ..Default::default()
+            },
+        )
         .unwrap();
-    // Move the second point so the solved distance is 2.5 mm while the raw
-    // parameter record still holds its stale 2.0 mm literal.
     entities[1].geometry =
         crate::design::sketches::SketchGeometry::point(cadmpeg_ir::math::Point2::new(2.5, 0.0))
             .unwrap();
@@ -395,9 +387,64 @@ fn a_driven_dimension_projects_using_its_frame_measurement_not_its_stale_record(
     )));
 }
 
-/// A typed-reference frame that measures the solved geometry gives its
-/// parameter the stored driven style also where the relation of the parameter
-/// comes from another frame.
+#[test]
+fn driven_owner_scoped_dimension_uses_measured_frame_value() {
+    let ExactPair {
+        stream,
+        placement,
+        parameter,
+        owner,
+        companion,
+        entities,
+        points,
+        ..
+    } = exact_pair();
+    let stale = parameter
+        .clone()
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let line = SketchEntity::new(
+        cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:model:sketch-entity#line").unwrap(),
+        entities[0].sketch.clone(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(4.0, 0.0)).unwrap(),
+    );
+    let project = |cm: f64| {
+        crate::design::dimensions::project_dimension_constraints(
+            &crate::design::dimensions::DimensionConstraintInputs {
+                placements: std::slice::from_ref(&placement),
+                parameters: std::slice::from_ref(&stale),
+                owners: std::slice::from_ref(&owner),
+                pairs: &[],
+                groups: &[],
+                annotation_frames: &[],
+                null_pairs: &[],
+                companions: std::slice::from_ref(&companion),
+                recipe_records: &[],
+                points: &points,
+                curves: &[],
+                entities: std::slice::from_ref(&line),
+            },
+            &[presentation_of(stream, measured(1, cm))],
+            &[],
+            EPS_DIMENSION_PROJECTION_LINEAR,
+        )
+        .0
+    };
+    assert!(project(0.4).iter().any(|constraint| matches!(
+        constraint.definition,
+        crate::design::sketches::SketchConstraintDefinition::DistanceLoci { .. }
+    )));
+    assert!(!project(0.3).iter().any(|constraint| matches!(
+        constraint.definition,
+        crate::design::sketches::SketchConstraintDefinition::DistanceLoci { .. }
+    )));
+}
+
 #[test]
 fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
     let ExactPair {
@@ -442,4 +489,123 @@ fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
             "style {style}: {constraints:#?}"
         );
     }
+}
+
+#[test]
+fn driven_radial_helpers_use_measured_frame_value() {
+    use crate::design::dimensions::{
+        annotation_frame_readings, frame_measures_circle, repeats_a_radial_size,
+        states_size_of_circle,
+    };
+    use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let ExactPair {
+        stream,
+        parameter,
+        owner,
+        ..
+    } = exact_pair();
+    let stale = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
+            id: parameter.id.clone(),
+            byte_offset: 0,
+            class_tag: parameter.class_tag.clone(),
+            record_index: parameter.record_index,
+            source_ordinal: parameter.source_ordinal,
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
+                "Radial Dimension-4".into(),
+                Some(owner.record_index()),
+                None,
+            )
+            .unwrap(),
+            expression: "2 mm".into(),
+            expression_offset: 40,
+            source_kind_offset: 60,
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
+                value: "mm".into(),
+                offset: 70,
+            }),
+            name: "d4".into(),
+            name_offset: 80,
+            evaluated_value: 0.2,
+            evaluated_value_offset: 90,
+        },
+    )
+    .unwrap()
+    .with_flags(
+        cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+            driven: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut bytes = vec![0u8; 172];
+    bytes[145..153].copy_from_slice(&0.1_f64.to_le_bytes());
+    bytes[153] = 1;
+    bytes[170] = 1;
+    let frame = annotation_of(stream, bytes);
+    let circle = |record_index: u32, radius: f64| SketchCurveIdentity {
+        id: format!("{stream}:curve#{record_index}"),
+        record_index,
+        owner_reference: Some(100),
+        geometry_group: None,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "375".to_owned(),
+        )
+        .unwrap(),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::MIN,
+        secondary_id: 0,
+        geometry: Some(
+            SketchCurveGeometry::arc(
+                Point3::new(f64::from(record_index), 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+                0.0,
+                std::f64::consts::TAU,
+            )
+            .unwrap(),
+        ),
+        planar_z_noise: None,
+        tail_marker: Some(0),
+        construction: Some(false),
+        fixed: Some(false),
+    };
+    let (first, second, large) = (circle(1, 1.0), circle(2, 1.0), circle(3, 2.0));
+    let mut parameters = std::collections::HashMap::new();
+    parameters.insert((stream, stale.record_index), &stale);
+    let readings = annotation_frame_readings(
+        stream,
+        std::slice::from_ref(&frame),
+        std::slice::from_ref(&owner),
+        &parameters,
+    );
+    assert!(states_size_of_circle(stream, &stale, &first, &readings));
+    assert!(repeats_a_radial_size(
+        stream,
+        &stale,
+        [&first, &second].into_iter(),
+        &readings,
+    ));
+    assert!(frame_measures_circle(
+        stream, &frame, &stale, &first, &readings
+    ));
+    assert!(!frame_measures_circle(
+        stream, &frame, &stale, &large, &readings
+    ));
+    let empty = std::collections::HashMap::new();
+    assert!(!states_size_of_circle(stream, &stale, &first, &empty));
+    assert!(!repeats_a_radial_size(
+        stream,
+        &stale,
+        [&first, &second].into_iter(),
+        &empty,
+    ));
+    assert!(!frame_measures_circle(
+        stream, &frame, &stale, &first, &empty
+    ));
 }

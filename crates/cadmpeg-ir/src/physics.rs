@@ -15,18 +15,25 @@ use crate::ids::{
     ArticulationId, BodyId, ColliderId, MassPropertiesId, OccurrenceId, PhysicalMaterialId,
     PhysicsSceneId, ProductDefinitionId, RigidBodyId,
 };
+use crate::physics::material_data::MaterialData;
 use crate::references::InstanceTarget;
+use crate::scalar::UnitVector3;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{NonNegativeReal, PositiveReal};
 use crate::transform::Transform;
-use crate::units::UnitVector3;
-use crate::units::{FinitePoint3, FiniteVector3};
 
+pub mod material_data;
 pub mod solver;
+
+/// Conversion factor from kilograms per cubic metre (`kg/m^3`) to CADIR's
+/// kilograms per cubic millimetre (`kg/mm^3`).
+pub const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
 
 /// The model entity that a physical record describes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PhysicsTarget {
     /// One body, in its own coordinates.
     Body {
@@ -46,9 +53,10 @@ pub enum PhysicsTarget {
 }
 
 /// Bulk and contact properties of a material.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PhysicalMaterial {
     /// Globally unique material identity.
     pub id: PhysicalMaterialId,
@@ -87,12 +95,22 @@ pub struct PhysicalMaterial {
         deserialize_with = "deserialize_restitution"
     )]
     pub restitution: Option<NonNegativeReal>,
+    /// Engineering data of the material.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_data"
+    )]
+    pub data: Option<Box<MaterialData>>,
 }
 
+entity_schema!(PhysicalMaterial, PhysicalMaterial);
+
 /// Principal moments of inertia about the center of mass.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PrincipalInertia {
     /// Moments about the three principal axes, in kilogram square
     /// millimetres.
@@ -115,6 +133,7 @@ pub struct PrincipalInertia {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct MassProperties {
     /// Globally unique record identity.
     pub id: MassPropertiesId,
@@ -157,10 +176,29 @@ pub struct MassProperties {
     pub material: Option<PhysicalMaterialId>,
 }
 
+entity_schema!(MassProperties, MassProperties);
+
+impl MassProperties {
+    /// A record that states nothing of `target` yet.
+    #[must_use]
+    pub const fn new(id: MassPropertiesId, target: InstanceTarget<PhysicsTarget>) -> Self {
+        Self {
+            id,
+            target,
+            mass: None,
+            density: None,
+            center_of_mass: None,
+            inertia: None,
+            material: None,
+        }
+    }
+}
+
 /// A target that moves as one rigid body in a simulation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RigidBody {
     /// Globally unique record identity.
     pub id: RigidBodyId,
@@ -190,11 +228,16 @@ pub struct RigidBody {
     pub starts_asleep: bool,
 }
 
+entity_schema!(RigidBody, RigidBody);
+
 /// The shape a collider gives its target's geometry, or a primitive shape
 /// stated in the target's coordinates in place of its geometry.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ColliderShape {
     /// The geometry itself.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -261,9 +304,10 @@ impl ColliderShape {
 }
 
 /// Geometry that a simulation uses for contact.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Collider {
     /// Globally unique record identity.
     pub id: ColliderId,
@@ -284,11 +328,14 @@ pub struct Collider {
     pub material: Option<PhysicalMaterialId>,
 }
 
+entity_schema!(Collider, Collider);
+
 /// A tree of rigid bodies that the joints connect and that a simulation
 /// solves as one system.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Articulation {
     /// Globally unique record identity.
     pub id: ArticulationId,
@@ -297,10 +344,13 @@ pub struct Articulation {
     pub root: InstanceTarget<PhysicsTarget>,
 }
 
+entity_schema!(Articulation, Articulation);
+
 /// A simulated world: the gravity that acts on its rigid bodies.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PhysicsScene {
     /// Globally unique scene identity.
     pub id: PhysicsSceneId,
@@ -329,11 +379,12 @@ pub struct PhysicsScene {
     pub gravity_magnitude: Option<NonNegativeReal>,
 }
 
-mod identity_rewrite;
+entity_schema!(PhysicsScene, PhysicsScene);
+
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
+cadmpeg_core::named_optional_field!(deserialize_data<T>, T, "data");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_density, PositiveReal, "density");
 cadmpeg_core::named_optional_field!(

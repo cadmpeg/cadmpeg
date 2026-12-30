@@ -12,6 +12,7 @@ use cadmpeg_core::CodecError;
 
 use super::super::base_feature::{timestamp_table, DURATION, EPOCH};
 use super::super::frames::DesignRecords;
+use super::super::shapes::{SketchPointShape, SketchRelationShape};
 use super::super::sketch::{
     CurveGeometry, Entity, OriginPlane, PlannedSketch, RelationKind, Support,
 };
@@ -21,35 +22,25 @@ use super::{count, Context, AGGREGATE};
 use crate::writer::generate::presentation::TypeRow;
 use cadmpeg_ir::math::portable::Portable;
 
-/// The first persistent point and curve identity of a design's sketches.
 const FIRST_IDENTITY: u64 = 100;
 /// The record of type `0C5DAB90-715E-49EA-A56E-E30F2328F43E` the sketch
 /// collection names.
 const CURVE_COLLECTION: u32 = 22;
 /// The component record (type `5D15E992-1E93-4D79-A553-10D2624148AE`).
 pub(super) const COMPONENT: u32 = 205;
-/// The owner collection.
 pub(super) const OWNER_COLLECTION: u32 = 199;
 /// The secondary identity of every written sketch curve, the null value; a
 /// profile-loop entry, its side face's curve record and its sketch links
 /// store the curve's (f3d.md §3.1, "Tracked results of a profile with
 /// circular holes" and "Sketch links of the start cap").
 pub(in crate::writer::generate::design) const CURVE_SECONDARY_IDENTITY: u64 = 0;
-/// The first origin plane record, `XY`; `XZ` and `YZ` follow.
 pub(super) const ORIGIN_PLANES: u32 = 29;
-/// The family name of a `Sketch` scope.
-pub(super) const FAMILY: &str = "Sketch";
-/// The zero GUID of a scope frame.
+pub(in crate::writer::generate::design) const FAMILY: &str = "Sketch";
 pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
-/// The `EntityGenesis` value of a container, a point and a line.
 const GENESIS: u64 = 2;
-/// The `EntityGenesis` value of a circular curve.
 const CIRCULAR_GENESIS: u64 = 0;
-/// The sketch word of a container in the `EntityGenesis` form.
 const SKETCH_WORD: u32 = 7;
-/// The flags and state of the origin point.
 const ORIGIN_FLAGS: [u8; 8] = [0, 0, 0, 1, 1, 1, 0, 0];
-/// The flag bytes of the placement tracking flag.
 const TRACKING_FLAGS: [u8; 3] = [1, 1, 0];
 /// The relation masks of f3d.md §3.1, "Sketch relations".
 const COINCIDENT: u64 = 0x1;
@@ -66,14 +57,11 @@ const SYMMETRIC: u64 = 0x400;
 const EQUAL_RADIUS: u64 = 0x800;
 const MIDPOINT: u64 = 0x1000;
 
-/// The record indices of one `Sketch` item.
 #[derive(Clone, Debug)]
 pub(in crate::writer::generate::design) struct SketchRecords {
     pub(in crate::writer::generate::design) container: u32,
     frame: u32,
-    /// The origin point and its companion.
     origin: [u32; 2],
-    /// Each point and its companion.
     points: Vec<[u32; 2]>,
     curves: Vec<u32>,
     relations: Vec<u32>,
@@ -93,47 +81,35 @@ pub(in crate::writer::generate::design) struct SketchRecords {
     target: u32,
     second_identity: u32,
     dimensions: Vec<DimensionRecords>,
-    /// The scope of the `WorkPlane` item whose plane the sketch lies on.
     pub(in crate::writer::generate::design) plane_scope: Option<u32>,
 }
 
-/// The record indices of one sketch dimension.
 #[derive(Clone, Copy, Debug)]
 struct DimensionRecords {
     frame: u32,
     parameter: u32,
     owner: u32,
     companion: u32,
-    /// Whether it is a driven dimension.
     driven: bool,
 }
 
 impl SketchRecords {
-    /// The owners of the sketch's dimension parameters, in local-ordinal
-    /// order.
     pub(in crate::writer::generate::design) fn owners(&self) -> impl Iterator<Item = u32> + '_ {
         self.dimensions.iter().map(|dimension| dimension.owner)
     }
 
-    /// The parameters of the sketch's dimensions.
     pub(in crate::writer::generate::design) fn parameters(&self) -> impl Iterator<Item = u32> + '_ {
         self.dimensions.iter().map(|dimension| dimension.parameter)
     }
 }
 
-/// The records of the design's `Sketch` items.
 #[derive(Clone, Debug, Default)]
 pub(in crate::writer::generate::design) struct SketchRoster {
     pub(in crate::writer::generate::design) items: Vec<SketchRecords>,
-    /// The `SketchesRoot` node, where the design writes a sketch.
     root: Option<u32>,
 }
 
 impl SketchRoster {
-    /// The records of `planned`, which lies on the plane of the `WorkPlane`
-    /// scope `plane_scope` or on an origin plane, from record `next` in
-    /// creation order, with their type rows pushed to `rows`, after the items
-    /// allocated before. Returns the next free index.
     pub(super) fn allocate(
         &mut self,
         planned: &PlannedSketch<'_>,
@@ -223,7 +199,6 @@ impl SketchRoster {
         Ok(next)
     }
 
-    /// Whether a `Sketch` item writes a dimension.
     pub(super) fn has_dimensions(&self) -> bool {
         self.items.iter().any(|item| !item.dimensions.is_empty())
     }
@@ -233,8 +208,6 @@ impl SketchRoster {
     }
 }
 
-/// Every record of the `Sketch` items of `ctx`, the `SketchesRoot` node and
-/// the sketch collection.
 pub(super) fn write(
     ctx: &Context<'_>,
     sketches: &[PlannedSketch<'_>],
@@ -305,9 +278,6 @@ pub(super) fn write(
     Ok(())
 }
 
-/// The persistent identity (`crv_primary_id`) of curve `curve` of sketch
-/// `sketch` of `sketches`, which [`write`] gives in item order from
-/// [`FIRST_IDENTITY`]: each item's origin point, points and curves.
 pub(in crate::writer::generate::design) fn curve_identity(
     sketches: &[PlannedSketch<'_>],
     sketch: usize,
@@ -326,8 +296,6 @@ pub(in crate::writer::generate::design) fn curve_identity(
         .ok_or_else(|| CodecError::NotImplemented("sketch identity overflow".into()))
 }
 
-/// The persistent identity (`pt_tag`) of point `point` of sketch `sketch`
-/// of `sketches`, which [`write`] gives after the item's origin point.
 pub(super) fn point_identity(
     sketches: &[PlannedSketch<'_>],
     sketch: usize,
@@ -355,25 +323,24 @@ const fn relation_row(kind: RelationKind) -> TypeRow {
     }
 }
 
-/// The class tags of the records of a `Sketch` item.
 pub(super) struct Classes {
-    pub(super) object: crate::records::references::DesignClassTag,
-    scope: crate::records::references::DesignClassTag,
-    container: crate::records::references::DesignClassTag,
-    member: crate::records::references::DesignClassTag,
-    frame: crate::records::references::DesignClassTag,
-    point: crate::records::references::DesignClassTag,
-    companion: crate::records::references::DesignClassTag,
-    pub(super) stamps: crate::records::references::DesignClassTag,
-    pub(super) item_companion: crate::records::references::DesignClassTag,
-    tracked: crate::records::references::DesignClassTag,
-    path: crate::records::references::DesignClassTag,
-    identity: crate::records::references::DesignClassTag,
-    pub(super) placement: crate::records::references::DesignClassTag,
-    pub(super) tracking_flag: crate::records::references::DesignClassTag,
-    transform: crate::records::references::DesignClassTag,
-    target: crate::records::references::DesignClassTag,
-    root: crate::records::references::DesignClassTag,
+    pub(super) object: cadmpeg_f3d_native::records::references::DesignClassTag,
+    scope: cadmpeg_f3d_native::records::references::DesignClassTag,
+    container: cadmpeg_f3d_native::records::references::DesignClassTag,
+    member: cadmpeg_f3d_native::records::references::DesignClassTag,
+    frame: cadmpeg_f3d_native::records::references::DesignClassTag,
+    point: cadmpeg_f3d_native::records::references::DesignClassTag,
+    companion: cadmpeg_f3d_native::records::references::DesignClassTag,
+    pub(super) stamps: cadmpeg_f3d_native::records::references::DesignClassTag,
+    pub(super) item_companion: cadmpeg_f3d_native::records::references::DesignClassTag,
+    tracked: cadmpeg_f3d_native::records::references::DesignClassTag,
+    path: cadmpeg_f3d_native::records::references::DesignClassTag,
+    identity: cadmpeg_f3d_native::records::references::DesignClassTag,
+    pub(super) placement: cadmpeg_f3d_native::records::references::DesignClassTag,
+    pub(super) tracking_flag: cadmpeg_f3d_native::records::references::DesignClassTag,
+    transform: cadmpeg_f3d_native::records::references::DesignClassTag,
+    target: cadmpeg_f3d_native::records::references::DesignClassTag,
+    root: cadmpeg_f3d_native::records::references::DesignClassTag,
 }
 
 impl Classes {
@@ -401,22 +368,16 @@ impl Classes {
     }
 }
 
-/// Writes the records of one `Sketch` item.
 struct Item<'a> {
     ctx: &'a Context<'a>,
     classes: &'a Classes,
     records: &'a SketchRecords,
     planned: &'a PlannedSketch<'a>,
-    /// The item's ordinal in the `Sketch` family and in the sketch
-    /// collection, from `1`.
     ordinal: u32,
-    /// Whether the item stands after the timeline marker.
     rolled_back: bool,
 }
 
 impl Item<'_> {
-    /// The item's records, with point and curve identities from `identity`.
-    /// Returns the next free identity.
     fn write(&self, out: &mut DesignRecords, mut identity: u64) -> Result<u64, RecordFailure> {
         #[cfg(test)]
         if let Some(error) = super::super::requested_record_failure(&self.planned.failure_id()) {
@@ -493,17 +454,14 @@ impl Item<'_> {
         .ok_or_else(|| CodecError::malformed(format_args!("sketch entity {entity:?}")))
     }
 
-    /// The sketch container: the `EntityGenesis` primary record with the
-    /// relation run and an empty dimension-frame run, then its Geometry
-    /// member listing the origin point, the points and the curves.
     fn container(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let (records, classes) = (self.records, self.classes);
         out.record(&classes.container, records.container)
             .zeros(9)
             .byte(1)
             .u32(1);
-        genesis(out, GENESIS)?;
-        out.lp_utf16(&format!("0_{}", records.container))?
+        out.genesis(GENESIS)?
+            .lp_utf16(&format!("0_{}", records.container))?
             .u32(u32::MAX)
             .u32(u32::MAX)
             .byte(1)
@@ -551,8 +509,6 @@ impl Item<'_> {
         Ok(())
     }
 
-    /// The sketch frame record: the identity marker on `XY`, else the
-    /// placement's matrix.
     fn frame(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         out.record(&self.classes.frame, self.records.frame)
             .zeros(10);
@@ -572,7 +528,6 @@ impl Item<'_> {
         Ok(())
     }
 
-    /// The construction plane the sketch lies on.
     fn plane(
         &self,
         index: usize,
@@ -590,9 +545,6 @@ impl Item<'_> {
             .ok_or_else(|| CodecError::malformed(format_args!("construction plane {index}")))
     }
 
-    /// The row-major matrix the placement and the frame record store: the
-    /// fixed matrix of an origin plane, `None` for the identity of `XY`, or
-    /// the frame of a construction plane.
     fn matrix(&self) -> Result<Option<[f64; 16]>, CodecError> {
         Ok(match self.planned.support {
             Support::Origin(plane) => matrix(plane),
@@ -600,7 +552,6 @@ impl Item<'_> {
         })
     }
 
-    /// The Design entity ID of the plane the sketch lies on.
     fn entity(&self) -> Result<u64, CodecError> {
         Ok(match self.planned.support {
             Support::Origin(plane) => u64::from(ORIGIN_PLANES + plane.ordinal()),
@@ -608,7 +559,6 @@ impl Item<'_> {
         })
     }
 
-    /// The origin and the two axes the placement transform stores.
     fn transform(&self) -> Result<[f64; 9], CodecError> {
         Ok(match self.planned.support {
             Support::Origin(plane) => transform(plane),
@@ -620,9 +570,6 @@ impl Item<'_> {
         })
     }
 
-    /// A point in the `EntityGenesis` form with its companion, which lists
-    /// `curves`. The origin point stores Fusion's origin flags and state `0`;
-    /// the other points store zero flags and state `1`.
     fn point(
         &self,
         out: &mut DesignRecords,
@@ -637,35 +584,21 @@ impl Item<'_> {
             identity,
             origin,
         } = point;
-        out.record(&classes.point, record).zeros(9).byte(1).u32(2);
-        genesis(out, GENESIS)?;
-        property(out, "pt_tag", identity)?;
-        out.reference(companion)
-            .raw(&if origin { ORIGIN_FLAGS } else { [0; 8] })
-            .f64(at[0])
-            .f64(at[1])
-            .f64(0.0)
-            .u64(0)
-            .byte(u8::from(!origin))
-            .zeros(12)
-            .f32(1.0)
-            .f32(1.0)
-            .raw(&[0, 1, 0, 0, 0])
-            .reference(companion)
-            .reference(self.records.container);
-        out.record(&classes.companion, companion)
-            .zeros(10)
-            .u32(count(curves.len())?);
-        for curve in curves {
-            out.reference(*curve);
-        }
-        out.byte(0).reference(record);
-        Ok(())
+        out.sketch_point(&SketchPointShape {
+            class: &classes.point,
+            record,
+            genesis: Some(GENESIS),
+            identity,
+            companion,
+            companion_padding: 0,
+            flags: if origin { ORIGIN_FLAGS } else { [0; 8] },
+            at: [at[0], at[1], 0.0],
+            closure: (0, u8::from(!origin)),
+            owner: self.records.container,
+        })?;
+        out.sketch_point_companion(&classes.companion, companion, false, curves, record)
     }
 
-    /// A line or circular curve in the `EntityGenesis` form: the analytic
-    /// payload in cm on the sketch plane, its point references, and the
-    /// common curve tail.
     fn curve(
         &self,
         out: &mut DesignRecords,
@@ -680,15 +613,12 @@ impl Item<'_> {
             }
         };
         let payload = curve_payload(&curve.geometry, &self.planned.points)?;
-        // A class is looked up where the design writes a record of its type:
-        // the type table lists the types of the written records.
-        out.record(&self.ctx.class(row.guid)?, record)
-            .zeros(9)
-            .byte(1)
-            .u32(3);
-        genesis(out, genesis_value)?;
-        property(out, "crv_primary_id", identity)?;
-        property(out, "crv_secondary_id", CURVE_SECONDARY_IDENTITY)?;
+        out.sketch_curve_head(
+            &self.ctx.class(row.guid)?,
+            record,
+            Some(genesis_value),
+            [identity, CURVE_SECONDARY_IDENTITY],
+        )?;
         for value in payload {
             out.f64(value);
         }
@@ -696,27 +626,13 @@ impl Item<'_> {
         for point in &references {
             out.reference(self.record_of(Entity::Point(*point))?);
         }
-        let curve_flag = u8::from(!self.planned.relations.is_empty());
-        let pad = if references.len() == 1 { 5 } else { 3 };
-        out.zeros(pad)
-            .byte(curve_flag)
-            .byte(0)
-            .zeros(2)
-            .u32(u32::from(curve.construction))
-            .byte(1)
+        out.zeros(if references.len() == 1 { 2 } else { 0 })
+            .sketch_curve_members(9, curve.construction, !self.planned.relations.is_empty())
             .zeros(4)
-            .byte(1)
-            .zeros(12)
-            .f32(1.0)
-            .f32(1.0)
-            .zeros(5)
             .reference(self.records.container);
         Ok(())
     }
 
-    /// The relations: members in ascending record index with their relation
-    /// ordinals, the container, the mask, and the members in semantic order.
-    /// Returns the number of relation ordinals each member has taken.
     fn relations(&self, out: &mut DesignRecords) -> Result<HashMap<u32, u32>, CodecError> {
         let mut named = HashMap::<u32, u32>::new();
         for (relation, record) in self.planned.relations.iter().zip(&self.records.relations) {
@@ -733,33 +649,29 @@ impl Item<'_> {
                 _ => None,
             };
             let row = relation_row(relation.kind);
-            out.record(&self.ctx.class(row.guid)?, *record)
-                .zeros(8)
-                .byte(1)
-                .u32(count(ascending.len())?);
-            for member in &ascending {
-                let ordinal = named.entry(*member).or_insert(0);
-                out.reference(*member).u32(*ordinal);
-                *ordinal += 1;
-            }
-            out.byte(0);
-            for flag in tangent.into_iter().flatten() {
-                out.byte(flag);
-            }
-            out.reference(self.records.container)
-                .u64(mask(relation.kind))
-                .u32(count(semantic.len())?);
-            for member in &semantic {
-                out.reference(*member);
-            }
-            out.byte(0);
+            let members = ascending
+                .iter()
+                .map(|member| {
+                    let ordinal = named.entry(*member).or_insert(0);
+                    *ordinal += 1;
+                    (*member, *ordinal - 1)
+                })
+                .collect::<Vec<_>>();
+            out.sketch_relation(&SketchRelationShape {
+                class: &self.ctx.class(row.guid)?,
+                record: *record,
+                members: &members,
+                genesis: None,
+                subclass: tangent.as_ref().map_or(&[], |flags| flags.as_slice()),
+                references: &[self.records.container],
+                state: mask(relation.kind),
+                results: &semantic,
+                last: 0,
+            })?;
         }
         Ok(named)
     }
 
-    /// The `Sketch` scope with its 78-byte item tail, the scope's
-    /// record-timestamp table, item-tail companion and tracked-results
-    /// table.
     fn scope(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let (records, classes) = (self.records, self.classes);
         let stamp = self.ctx.values.stamps.scope;
@@ -819,7 +731,6 @@ impl Item<'_> {
         Ok(())
     }
 
-    /// The placement path and its records.
     fn path_records(&self) -> PathRecords {
         let records = self.records;
         PathRecords {
@@ -835,8 +746,6 @@ impl Item<'_> {
         }
     }
 
-    /// The placement path, its record-timestamp table and item-tail
-    /// companion, and the first tracked identity of the sketch's plane.
     fn placement_path(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         placement_path(
             self.ctx,
@@ -847,9 +756,6 @@ impl Item<'_> {
         )
     }
 
-    /// The placement on the origin plane, its record-timestamp table,
-    /// item-tail companion and tracking flag, the placement transform, its
-    /// target and the second tracked identity.
     fn placement(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let (records, classes) = (self.records, self.classes);
         let stamp = self.ctx.values.stamps.scope;
@@ -914,9 +820,6 @@ impl Item<'_> {
 /// The u32 at offset 219 of a `Sketch` item's placement path.
 const SKETCH_PATH_WORD: u32 = 4;
 
-/// The records of a placement path: the path, its record-timestamp table and
-/// item-tail companion, the two tracked entity identities, the placement
-/// transform and its target, and the scope of the item that owns them.
 pub(super) struct PathRecords {
     /// The u32 at offset 219 of the path.
     pub(super) word: u32,
@@ -930,8 +833,6 @@ pub(super) struct PathRecords {
     pub(super) second_identity: u32,
 }
 
-/// The placement path of `records`, its record-timestamp table and
-/// item-tail companion, and its first tracked identity naming `entity`.
 pub(super) fn placement_path(
     ctx: &Context<'_>,
     classes: &Classes,
@@ -978,8 +879,6 @@ pub(super) fn placement_path(
     Ok(())
 }
 
-/// The placement transform of `records` with the origin and two axes
-/// `triples`, its target, and the second tracked identity naming `entity`.
 pub(super) fn placement_transform(
     classes: &Classes,
     out: &mut DesignRecords,
@@ -1001,12 +900,10 @@ pub(super) fn placement_transform(
     identity(classes, out, records.second_identity, entity);
 }
 
-/// A tracked entity identity naming the Design entity `entity`.
 fn identity(classes: &Classes, out: &mut DesignRecords, record: u32, entity: u64) {
     out.record(&classes.identity, record).zeros(10).u64(entity);
 }
 
-/// The records a placement's base level names.
 pub(super) struct PlacementBase {
     pub(super) placement: u32,
     pub(super) path: u32,
@@ -1016,9 +913,6 @@ pub(super) struct PlacementBase {
     pub(super) scope: u32,
 }
 
-/// The base level of a placement after its `values` list, its paired
-/// header and the owner collection reference, then its record-timestamp table
-/// of `stamped` entries, item-tail companion and tracking flag.
 pub(super) fn placement_tail(
     out: &mut DesignRecords,
     classes: &Classes,
@@ -1060,16 +954,12 @@ pub(super) fn placement_tail(
     Ok(())
 }
 
-/// The records a scope's 78-byte feature item tail names.
 pub(super) struct ItemTail {
     pub(super) scope: u32,
-    /// The family ordinal of the item, from `1`.
     pub(super) ordinal: u32,
     pub(super) tracked: u32,
     pub(super) companion: u32,
     pub(super) stamps: u32,
-    /// Whether the item stands after the timeline marker: its rolled-back
-    /// flag `s1`.
     pub(super) rolled_back: bool,
 }
 
@@ -1100,7 +990,6 @@ pub(super) fn item_tail(out: &mut DesignRecords, classes: &Classes, tail: &ItemT
         .reference(OWNER_COLLECTION);
 }
 
-/// The 53-byte tracked-results table with no entry and next key `1`.
 pub(super) fn tracked_results(out: &mut DesignRecords, classes: &Classes, record: u32) {
     out.record(&classes.tracked, record)
         .zeros(10)
@@ -1110,9 +999,8 @@ pub(super) fn tracked_results(out: &mut DesignRecords, classes: &Classes, record
         .zeros(9);
 }
 
-/// The 96-byte analytic payload of a line or circular curve in cm on the
-/// sketch plane, with its points from `points`.
 fn curve_payload(geometry: &CurveGeometry, points: &[[f64; 2]]) -> Result<[f64; 12], CodecError> {
+    use crate::writer::primitives::{sketch_arc_scalars, sketch_line_scalars};
     let at = |index: usize| {
         points
             .get(index)
@@ -1124,12 +1012,13 @@ fn curve_payload(geometry: &CurveGeometry, points: &[[f64; 2]]) -> Result<[f64; 
             let ([x0, y0], [x1, y1]) = (at(start)?, at(end)?);
             let (dx, dy) = (x1 - x0, y1 - y0);
             let length = dx.portable_hypot(dy);
-            let (ux, uy) = if length > 0.0 {
-                (dx / length, dy / length)
-            } else {
-                (1.0, 0.0)
-            };
-            [x0, y0, 0.0, dx, dy, 0.0, ux, uy, 0.0, 0.0, 0.0, 1.0]
+            if length == 0.0 || !length.is_finite() {
+                return Err(CodecError::malformed(
+                    "zero-length sketch line has no unit direction",
+                ));
+            }
+            let (ux, uy) = (dx / length, dy / length);
+            sketch_line_scalars([x0, y0, 0.0], [dx, dy, 0.0], [ux, uy, 0.0], [0.0, 0.0, 1.0])
         }
         CurveGeometry::Arc {
             center,
@@ -1138,61 +1027,43 @@ fn curve_payload(geometry: &CurveGeometry, points: &[[f64; 2]]) -> Result<[f64; 
             ..
         } => {
             let [cx, cy] = at(center)?;
-            [
-                cx, cy, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, radius, angles[0], angles[1],
-            ]
+            sketch_arc_scalars(
+                [cx, cy, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                radius,
+                angles[0],
+                angles[1],
+            )
         }
         CurveGeometry::Circle { center, radius } => {
             let [cx, cy] = at(center)?;
-            [
-                cx,
-                cy,
-                0.0,
-                0.0,
-                0.0,
-                1.0,
-                1.0,
-                0.0,
-                0.0,
+            sketch_arc_scalars(
+                [cx, cy, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
                 radius,
                 0.0,
                 std::f64::consts::TAU,
-            ]
+            )
         }
     })
 }
 
-/// One point record and its companion.
 struct PointRecord {
     record: u32,
     companion: u32,
-    /// The point in sketch coordinates in cm.
     at: [f64; 2],
     identity: u64,
     origin: bool,
 }
 
-/// The 33-byte item-tail companion with item word `0`.
 pub(super) fn item_companion(
     out: &mut DesignRecords,
-    class: &crate::records::references::DesignClassTag,
+    class: &cadmpeg_f3d_native::records::references::DesignClassTag,
     record: u32,
 ) {
     out.record(class, record).zeros(9).byte(1).zeros(8).u32(0);
-}
-
-/// The `EntityGenesis` property of type `IntrinsicMetaTypeuint64`.
-pub(super) fn genesis(out: &mut DesignRecords, value: u64) -> Result<(), CodecError> {
-    property(out, "EntityGenesis", value)
-}
-
-/// A property of type `IntrinsicMetaTypeuint64`: its LP-ASCII name and type
-/// and the u64 value.
-fn property(out: &mut DesignRecords, name: &str, value: u64) -> Result<(), CodecError> {
-    out.lp_ascii(name)?
-        .lp_ascii("IntrinsicMetaTypeuint64")?
-        .u64(value);
-    Ok(())
 }
 
 fn mask(kind: RelationKind) -> u64 {
@@ -1213,8 +1084,6 @@ fn mask(kind: RelationKind) -> u64 {
     }
 }
 
-/// The row-major matrix a placement on `plane` stores; `None` for the
-/// identity of `XY`.
 pub(super) fn matrix(plane: OriginPlane) -> Option<[f64; 16]> {
     match plane {
         OriginPlane::Xy => None,
@@ -1227,8 +1096,22 @@ pub(super) fn matrix(plane: OriginPlane) -> Option<[f64; 16]> {
     }
 }
 
-/// The origin and the two axes the placement transform of `plane` stores.
 pub(super) fn transform(plane: OriginPlane) -> [f64; 9] {
     let [o, u, v] = plane.entity_frame();
     [o[0], o[1], o[2], u[0], u[1], u[2], v[0], v[1], v[2]]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn curve_payload_refuses_zero_length_line() {
+        let line = CurveGeometry::Line { start: 0, end: 0 };
+        let points = [[1.0, 2.0]];
+        assert!(
+            curve_payload(&line, &points).is_err(),
+            "zero-length line must be refused instead of fabricating direction (1, 0)"
+        );
+    }
 }

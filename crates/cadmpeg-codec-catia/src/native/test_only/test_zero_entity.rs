@@ -395,8 +395,6 @@ fn validate_zero_entity_model_curve(
     }
 }
 
-/// The endpoint candidates the native decode derives from `runs`, under its
-/// bound.
 pub(super) fn validate_zero_entity_records(
     records: &[CatiaZeroEntityRecord],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {

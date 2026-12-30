@@ -230,78 +230,6 @@
       },
       "message": "CRC mismatch at offset 1418 for typecode 0x20008070: expected 0x0, got 0x3d8e7ff3",
       "severity": "error"
-    },
-    {
-      "code": {
-        "kind": "namespaced",
-        "value": {
-          "code": "container.scan-diagnostic",
-          "kind": "decode_diagnostic",
-          "namespace": "rhino"
-        }
-      },
-      "message": "object at 177 has nil object UUID",
-      "severity": "warning"
-    },
-    {
-      "code": {
-        "kind": "namespaced",
-        "value": {
-          "code": "container.scan-diagnostic",
-          "kind": "decode_diagnostic",
-          "namespace": "rhino"
-        }
-      },
-      "message": "object at 314 has nil object UUID",
-      "severity": "warning"
-    },
-    {
-      "code": {
-        "kind": "namespaced",
-        "value": {
-          "code": "container.scan-diagnostic",
-          "kind": "decode_diagnostic",
-          "namespace": "rhino"
-        }
-      },
-      "message": "object at 659 has nil object UUID",
-      "severity": "warning"
-    },
-    {
-      "code": {
-        "kind": "namespaced",
-        "value": {
-          "code": "container.scan-diagnostic",
-          "kind": "decode_diagnostic",
-          "namespace": "rhino"
-        }
-      },
-      "message": "object at 840 has nil object UUID",
-      "severity": "warning"
-    },
-    {
-      "code": {
-        "kind": "namespaced",
-        "value": {
-          "code": "container.scan-diagnostic",
-          "kind": "decode_diagnostic",
-          "namespace": "rhino"
-        }
-      },
-      "message": "object at 1197 has nil object UUID",
-      "severity": "warning"
-    },
-    {
-      "code": {
-        "kind": "namespaced",
-        "value": {
-          "code": "container.scan-diagnostic",
-          "kind": "decode_diagnostic",
-          "namespace": "rhino"
-        }
-      },
-      "message": "object at 1418 has nil object UUID",
-      "severity": "warning"
     }
   ],
   "notes": [
@@ -311,12 +239,6 @@
     "CRC mismatch at offset 659 for typecode 0x20008070: expected 0x0, got 0x5010a2d6",
     "CRC mismatch at offset 840 for typecode 0x20008070: expected 0x0, got 0x966b1368",
     "CRC mismatch at offset 1197 for typecode 0x20008070: expected 0x0, got 0xc25c0543",
-    "CRC mismatch at offset 1418 for typecode 0x20008070: expected 0x0, got 0x3d8e7ff3",
-    "object at 177 has nil object UUID",
-    "object at 314 has nil object UUID",
-    "object at 659 has nil object UUID",
-    "object at 840 has nil object UUID",
-    "object at 1197 has nil object UUID",
-    "object at 1418 has nil object UUID"
+    "CRC mismatch at offset 1418 for typecode 0x20008070: expected 0x0, got 0x3d8e7ff3"
   ]
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Threads in the v11 design layer (§6.4).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -13,46 +13,37 @@ use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use super::read::Read;
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadEnd};
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::thread::{
+    DesignThreadConstruction, DesignThreadEnd, DesignThreadForm,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 mod helix_hand;
 
-pub(super) fn result_scope<'a>(
-    hole: &'a DesignParameterScope,
-    scopes: &'a [DesignParameterScope],
-) -> Option<&'a DesignParameterScope> {
-    use crate::records::feature::scope::DesignFeatureKind;
-
-    if hole.kind() != DesignFeatureKind::Hole {
-        return None;
-    }
-    let stream = native_stream(&hole.id)?;
-    let mut threads = scopes.iter().filter(|scope| {
-        native_stream(&scope.id) == Some(stream)
-            && scope
-                .thread_construction()
-                .and_then(|stored| stored.form.hole_reference())
-                .is_some_and(|reference| reference.value.get() == hole.record_index)
-    });
-    let thread = threads.next()?;
-    (threads.next().is_none()
-        && hole.history_state_id().is_some()
+/// Whether the state after `thread` follows the state after `hole` on the same
+/// result bodies. A result without a current body has the ids of its slots,
+/// where the history of neither scope is inferred.
+pub(super) fn continues(hole: &DesignParameterScope, thread: &DesignParameterScope) -> bool {
+    let consumed = || {
+        !hole.unbound_outputs.is_empty()
+            && thread.unbound_outputs == hole.unbound_outputs
+            && !hole.history_inferred
+            && !thread.history_inferred
+    };
+    hole.history_state_id().is_some()
         && thread.previous_history_state_id() == hole.history_state_id()
         && thread.history_state_id().is_some()
-        && !hole.output_bodies.is_empty()
-        && thread.output_bodies == hole.output_bodies)
-        .then_some(thread)
+        && thread.output_bodies == hole.output_bodies
+        && (!hole.output_bodies.is_empty() || consumed())
 }
 
-/// A thread of the faces of its groups. A thread that names a hole is the
-/// hole's (`of_hole`).
 pub(super) fn thread(
     stored: &DesignThreadConstruction,
     source: &mut Source<'_>,
@@ -60,7 +51,7 @@ pub(super) fn thread(
     if stored.form.hole_reference().is_some() {
         return None;
     }
-    detail(stored, source.scope, source);
+    let hand = detail(stored, source.scope, "value.spec.hand", source);
     let face = source.listed(
         stored.face_group_record_indices.iter().copied(),
         "the threaded face",
@@ -74,22 +65,16 @@ pub(super) fn thread(
     if length.is_none() {
         source.unstated("the length");
     }
-    let mut native_options = options(stored);
+    let mut native_options = options(stored, true);
     if matches!(length, Some(ThreadLength::Blind(_))) {
         native_options.extend(measured_end(stored, source));
     }
     Some(FeatureOperation::Thread(Box::new(Thread {
-        face,
-        start: None,
-        spec: spec_with_geometric_hand(stored, length, source.read),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Thread::new(face, spec(stored, hand, length))
     })))
 }
 
-/// State on `hole` the one thread of the stream that names it. The bore of a
-/// hole without a stored diameter is assumed to be the minor diameter of its
-/// thread.
 pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
     let threads = source.read.threads(source.scope);
     let [(scope, stored)] = threads else {
@@ -98,7 +83,7 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         }
         return;
     };
-    detail(stored, scope, source);
+    let hand = detail(stored, scope, "value.thread.hand", source);
     let length = length_owner(scope, source.read).and_then(|record| {
         let value = source
             .read
@@ -109,11 +94,14 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         let literal = PositiveLength::new(value)?;
         Some(source.listed_in(literal, value, Quantity::LENGTH, scope.record_index, record))
     });
-    let thread = spec_with_geometric_hand(
-        stored,
-        extent(stored, scope, source.read, length),
-        source.read,
-    );
+    let length = extent(stored, scope, source.read, length);
+    if length.is_none() {
+        source.unstated("the length of the thread");
+    }
+    if matches!(length, Some(ThreadLength::Blind(_))) {
+        hole.native_options.extend(measured_end(stored, source));
+    }
+    let thread = spec(stored, hand, length);
     if let HoleShape::Bore(Bore { diameter, .. }) = &mut hole.shape {
         if diameter.is_none() && thread.minor_diameter.is_some() {
             diameter.clone_from(&thread.minor_diameter);
@@ -125,19 +113,19 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
     }
     hole.standard = None;
     hole.thread = Some(thread);
-    if stored.external() == Some(false) {
-        hole.native_options.extend(flank_angle(stored));
-    } else {
-        hole.native_options.extend(options(stored));
-    }
+    hole.native_options
+        .extend(options(stored, stored.external() != Some(false)));
 }
 
-/// Note what the operation does not state of the thread of `scope`.
+/// The hand of a thread: the one it stores, else that of the helical faces of
+/// its bodies, which `hand_field` marks as inferred. Reports what the thread
+/// does not state.
 fn detail(
     stored: &DesignThreadConstruction,
     scope: &DesignParameterScope,
+    hand_field: &'static str,
     source: &mut Source<'_>,
-) {
+) -> Option<Hand> {
     let starts_off = source
         .read
         .local_owner(scope, 0)
@@ -145,19 +133,37 @@ fn detail(
     if starts_off {
         source.unstated("the start of the thread");
     }
-    let hand = stored
+    let stated = stored
         .extended
         .as_ref()
-        .and_then(|extended| extended.right_handed);
+        .and_then(|extended| extended.right_handed)
+        .map(|right| if right { Hand::Right } else { Hand::Left });
+    let hand = stated.or_else(|| {
+        helix_hand::hand(
+            &helix_hand::paths(source.read.procedural_surfaces(scope)),
+            stored,
+        )
+    });
     let mut unread = Vec::new();
     if stored.external().is_none() {
         unread.push("its side");
     }
-    if hand.is_none() {
-        unread.push("its hand");
+    if stated.is_none() {
+        if hand.is_some() {
+            source.mark(hand_field, Exactness::Inferred);
+            source.assume(
+                F3dLossCode::ThreadDetailNative,
+                format_args!(
+                    "its thread {} does not state its hand; the hand is that of the helical faces of the final model",
+                    scope.id
+                ),
+            );
+        } else {
+            unread.push("its hand");
+        }
     }
     if unread.is_empty() {
-        return;
+        return hand;
     }
     let text = format!(
         "its thread {} does not state {}; the thread specification leaves it unread",
@@ -165,15 +171,19 @@ fn detail(
         unread.join(" or "),
     );
     source.assume(F3dLossCode::ThreadDetailNative, text);
+    hand
 }
 
-/// Report each thread that names a hole whose feature does not state it.
-pub(super) fn unowned(
+/// A Design stream and the record index of a hole scope in it.
+type HoleKey<'a> = (&'a str, u32);
+
+/// The scopes of the threads that name a hole, each with that hole: first those
+/// whose hole feature states its thread, then the others.
+fn named_by_hole<'a>(
     features: &[Feature],
-    scopes: &[DesignParameterScope],
-    losses: &mut Vec<LossNote>,
-) {
-    let mut named = scopes
+    scopes: &'a [DesignParameterScope],
+) -> [Vec<(HoleKey<'a>, &'a DesignParameterScope)>; 2] {
+    let named = scopes
         .iter()
         .filter_map(|scope| {
             let hole = scope.thread_construction()?.form.hole_reference()?;
@@ -181,7 +191,7 @@ pub(super) fn unowned(
         })
         .collect::<Vec<_>>();
     if named.is_empty() {
-        return;
+        return [Vec::new(), Vec::new()];
     }
     let tapped = features
         .iter()
@@ -195,8 +205,96 @@ pub(super) fn unowned(
         .filter(|scope| tapped.contains(scope.id.as_str()))
         .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
         .collect::<BTreeSet<_>>();
-    named.retain(|(hole, _)| !tapped.contains(hole));
-    losses.extend(named.into_iter().map(|(_, thread)| {
+    let (stated, unstated) = named
+        .into_iter()
+        .partition(|(hole, _)| tapped.contains(hole));
+    [stated, unstated]
+}
+
+/// The ASM histories of the parameter scopes, by scope id: those of the root
+/// document and those of the archive members. A projection that walks no states
+/// has neither.
+pub(super) type ScopeHistories<'a> = [Option<&'a HashMap<String, String>>; 2];
+
+/// The ids of the thread scopes whose hole feature states their thread, each
+/// with whether that feature also states their suppression state and result.
+/// The result of the hole is that of its one thread in the same history of
+/// `histories`; a suppressed pair has none. A stream with a thread scope without
+/// a construction gives `false`, because that scope can name the hole too.
+pub(super) fn stated_by_hole<'a>(
+    features: &[Feature],
+    stored: &[crate::design::features::Feature<'_>],
+    scopes: &'a [DesignParameterScope],
+    histories: ScopeHistories<'_>,
+) -> BTreeMap<&'a str, bool> {
+    let [stated, _] = named_by_hole(features, scopes);
+    if stated.is_empty() {
+        return BTreeMap::new();
+    }
+    let suppressed = stored
+        .iter()
+        .filter_map(|entry| {
+            let key = (native_stream(&entry.scope.id)?, entry.scope.record_index);
+            Some((key, entry.suppressed))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let unread = scopes
+        .iter()
+        .filter(|scope| {
+            scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Thread
+                && scope.thread_construction().is_none()
+        })
+        .filter_map(|scope| native_stream(&scope.id))
+        .collect::<BTreeSet<_>>();
+    let holes = scopes
+        .iter()
+        .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
+        .collect::<BTreeMap<_, _>>();
+    let single_threads = cadmpeg_core::decode::unique_keys(stated.iter().map(|(hole, _)| *hole));
+    let history = |scope: &DesignParameterScope| {
+        histories
+            .into_iter()
+            .flatten()
+            .find_map(|all| all.get(&scope.id))
+    };
+    let walked = histories.into_iter().any(|all| all.is_some());
+    let same_history = |hole: &DesignParameterScope, thread: &DesignParameterScope| {
+        !walked || (history(hole).is_some() && history(hole) == history(thread))
+    };
+    let no_state = |scope: &DesignParameterScope| {
+        scope.history_state_id().is_none() && scope.previous_history_state_id().is_none()
+    };
+    stated
+        .into_iter()
+        .map(|((stream, hole), thread)| {
+            let alone = single_threads.contains(&(stream, hole));
+            let own = suppressed.get(&(stream, thread.record_index));
+            let same_result =
+                holes
+                    .get(&(stream, hole))
+                    .zip(own)
+                    .is_some_and(|(scope, suppressed)| {
+                        if *suppressed {
+                            no_state(scope) && no_state(thread)
+                        } else {
+                            alone && continues(scope, thread) && same_history(scope, thread)
+                        }
+                    });
+            let whole =
+                same_result && own == suppressed.get(&(stream, hole)) && !unread.contains(stream);
+            (thread.id.as_str(), whole)
+        })
+        .collect()
+}
+
+/// Report each thread that names a hole whose feature does not state it.
+pub(super) fn unowned(
+    features: &[Feature],
+    scopes: &[DesignParameterScope],
+    losses: &mut Vec<LossNote>,
+) {
+    let [_, unstated] = named_by_hole(features, scopes);
+    losses.extend(unstated.into_iter().map(|(_, thread)| {
         F3dLossCode::ThreadHoleNative.note(format!(
             "Thread {} retains its specification natively because its owning Hole has no admitted v11 construction.",
             thread.id
@@ -204,14 +302,10 @@ pub(super) fn unowned(
     }));
 }
 
-/// The owner record of the length of the thread of `scope`, its second scalar.
 fn length_owner(scope: &DesignParameterScope, read: &Read<'_>) -> Option<u32> {
     Some(read.local_owner(scope, 1)?.record_index())
 }
 
-/// The length of the thread of `scope`: the stored choice of the full length,
-/// else `length`, else the full length of a thread whose references are its
-/// face groups alone.
 fn extent(
     stored: &DesignThreadConstruction,
     scope: &DesignParameterScope,
@@ -249,7 +343,6 @@ fn extent(
     }
 }
 
-/// The end of its face that a thread of a stored length is measured from.
 fn measured_end(
     stored: &DesignThreadConstruction,
     source: &mut Source<'_>,
@@ -262,11 +355,11 @@ fn measured_end(
         DesignThreadEnd::High => cadmpeg_core::nonblank_literal!("high"),
         DesignThreadEnd::Low => cadmpeg_core::nonblank_literal!("low"),
     };
-    if stored.extended.is_none() {
+    if stored.form != DesignThreadForm::StandardExtended || stored.extended.is_none() {
         source.assume(
             F3dLossCode::ThreadEndAssumed,
             format_args!(
-                "its length is read as measured from the {} end of its face, which the second byte of its construction marker states in the extended form (DR-142)",
+                "its length is read as measured from the {} end of its face, which the second byte of its construction marker states in the extended standard form (DR-142)",
                 text.as_str()
             ),
         );
@@ -277,67 +370,47 @@ fn measured_end(
     ))
 }
 
-fn options(stored: &DesignThreadConstruction) -> NativeOptions {
-    let mut options = flank_angle(stored);
-    options.extend(stored.external().into_iter().map(|external| {
+fn options(stored: &DesignThreadConstruction, include_external: bool) -> NativeOptions {
+    let angle = Angle::new(stored.angle.degrees().to_radians()).map(|angle| {
         (
-            cadmpeg_ir::codec_name!("f3d:external"),
-            NativeOption::Bool(Dimension::Literal(external)),
+            cadmpeg_ir::codec_name!("f3d:flank_angle"),
+            NativeOption::Angle(Dimension::Literal(angle)),
         )
-    }));
-    options
-}
-
-/// The stored angle between the flanks, in radians.
-fn flank_angle(stored: &DesignThreadConstruction) -> NativeOptions {
-    Angle::new(stored.angle.degrees().to_radians())
-        .into_iter()
-        .map(|angle| {
+    });
+    let external = include_external
+        .then(|| stored.external())
+        .flatten()
+        .map(|external| {
             (
-                cadmpeg_ir::codec_name!("f3d:flank_angle"),
-                NativeOption::Angle(Dimension::Literal(angle)),
+                cadmpeg_ir::codec_name!("f3d:external"),
+                NativeOption::Bool(Dimension::Literal(external)),
             )
-        })
-        .collect()
+        });
+    angle.into_iter().chain(external).collect()
 }
 
-fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> ThreadSpec {
+fn spec(
+    stored: &DesignThreadConstruction,
+    hand: Option<Hand>,
+    length: Option<ThreadLength>,
+) -> ThreadSpec {
     let millimetres = |value| PositiveLength::new(value * MM_PER_CM).map(Dimension::Literal);
     ThreadSpec {
         standard: Some(StandardSize {
-            standard: stored.profile.clone(),
-            kind: None,
             size: Some(Dimension::Literal(stored.designation.clone())),
             class: Some(stored.class.clone()),
+            ..StandardSize::new(stored.profile.clone())
         }),
         major_diameter: millimetres(stored.diameters.major()),
         minor_diameter: millimetres(stored.diameters.minor()),
         pitch_diameter: millimetres(stored.diameters.pitch()),
         pitch: millimetres(stored.pitch.get()),
-        hand: stored
-            .extended
-            .as_ref()
-            .and_then(|extended| extended.right_handed)
-            .map(|right| if right { Hand::Right } else { Hand::Left }),
+        hand,
         length,
         modeled: Some(Dimension::Literal(stored.modeled)),
+        ..ThreadSpec::new()
     }
-}
-
-/// The thread specification, with the hand of the helical faces of the final
-/// model when the stored construction does not state it.
-fn spec_with_geometric_hand(
-    stored: &DesignThreadConstruction,
-    length: Option<ThreadLength>,
-    read: &Read<'_>,
-) -> ThreadSpec {
-    let mut projected = spec(stored, length);
-    if projected.hand.is_none() {
-        let helices = helix_hand::paths(read.procedural_surfaces());
-        projected.hand = helix_hand::hand(&helices, stored);
-    }
-    projected
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

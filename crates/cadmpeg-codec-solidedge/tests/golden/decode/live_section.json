@@ -1,0 +1,330 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [
+        {
+          "id": "solidedge:brep:body#8589934594",
+          "kind": "solid"
+        }
+      ],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [
+        {
+          "id": "solidedge:brep:face#8589934596",
+          "loops": {
+            "kind": "unspecified",
+            "loops": []
+          },
+          "sense": "forward",
+          "shell": "solidedge:brep:shell#8589934595",
+          "surface": "solidedge:brep:surface#8589934597"
+        }
+      ],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [
+        {
+          "body": "solidedge:brep:body#8589934594",
+          "id": "solidedge:brep:region#8589934594",
+          "shells": [
+            "solidedge:brep:shell#8589934595"
+          ]
+        }
+      ],
+      "shells": [
+        {
+          "id": "solidedge:brep:shell#8589934595",
+          "members": [],
+          "region": "solidedge:brep:region#8589934594"
+        }
+      ],
+      "subds": [],
+      "surfaces": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "center": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "sphere",
+              "radius": 7.0,
+              "ref_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "solidedge:brep:surface#8589934597"
+        }
+      ],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [
+            "solidedge:brep:body#8589934594"
+          ],
+          "bom_properties": {},
+          "id": "solidedge:model:product-definition#root",
+          "instance_bodies": [],
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {},
+      "identity": {
+        "dialects": {
+          "extra": [
+            {
+              "admission": {
+                "kind": "residual"
+              },
+              "declared": {
+                "carrier": "PARASOLID/STREAM0.P_B",
+                "schema": "SCH_999_13006"
+              },
+              "dialect": "parasolid:format-13006"
+            }
+          ],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {},
+            "dialect": "solidedge:cfb"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-11,
+      "linear": 0.00001
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    }
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [
+          {
+            "admission": {
+              "kind": "residual"
+            },
+            "declared": {
+              "carrier": "PARASOLID/STREAM0.P_B",
+              "schema": "SCH_999_13006"
+            },
+            "dialect": "parasolid:format-13006"
+          }
+        ],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {},
+          "dialect": "solidedge:cfb"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "units.unread",
+            "kind": "metadata_not_transferred",
+            "namespace": "solidedge"
+          }
+        },
+        "message": "PSMcluster0 has no complete property set with index 2, and no other complete set stores DefaultDistancePrimary; the document unit system is not transferred",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "partition.primary-state-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "solidedge"
+          }
+        },
+        "message": "primary partition has no paired delta stream; whether another saved delta or rollback state exists is unconfirmed",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.navigator-absent",
+            "kind": "decode_diagnostic",
+            "namespace": "solidedge"
+          }
+        },
+        "message": "the document has feature objects and no part feature navigator; the feature order is not transferred",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.kernel-dialect-unverified",
+            "kind": "source_dialect_unverified",
+            "namespace": "solidedge"
+          }
+        },
+        "message": "The Parasolid stream at PARASOLID/STREAM0.P_B declares schema \"SCH_999_13006\", which maps to the named `parasolid:format-13006` row, but the host did not verify that row's schema grammar. It was admitted without substituting another schema grammar; bounded structural recovery retains the source stream.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "face.producer-unlinked",
+            "kind": "metadata_not_transferred",
+            "namespace": "solidedge"
+          }
+        },
+        "message": "1 surviving face(s) carry no resolved producing feature in the ordered timeline before rollback",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "display.stream-unread",
+            "kind": "metadata_not_transferred",
+            "namespace": "solidedge"
+          }
+        },
+        "message": "explicit body style 0x80000003 for owner body 105 matches no decoded body; it is not transferred",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "attributes.decode-pending",
+            "kind": "attributes_not_transferred",
+            "namespace": "solidedge"
+          }
+        },
+        "message": "1 body(ies) carry no style binding",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": true,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "413d400ed2adebd524ec0323c7086f138bba07284d5a5afd030b98ad39babd2d",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

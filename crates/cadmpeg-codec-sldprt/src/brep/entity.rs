@@ -2,12 +2,12 @@
 //! The `SolidWorks` facts that the attribute records of one stream state:
 //! face colours, face and body identities, body modifiers, and face keys.
 
+use crate::sole::unanimous_by;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::topology::Color;
 use cadmpeg_parasolid::xt::attribute::{real_values_at, AttributeFacts, Entity51Record};
 
-/// Named ATTRIBUTE family whose inline `REAL_VALUES` child carries face color.
 const FACE_COLOR_FAMILY: &str = "SDL/TYSA_COLOUR";
 
 #[derive(Debug, Clone)]
@@ -30,19 +30,14 @@ pub(crate) struct FaceColorVersion {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Facts {
-    /// Face-color links whose current framed records conflict.
     pub(super) unresolved_face_colors: usize,
-    /// Version of every face record that can carry a color.
     pub(super) face_color_versions: Vec<FaceColorVersion>,
     pub(super) face_colors: Vec<FaceColor>,
-    /// Per-face producing-feature identities carried by Parasolid attributes.
     pub(super) face_atoms: Vec<super::attrib::RawFaceAtom>,
     pub(super) face_payloads: Vec<(u32, Vec<u32>)>,
     pub(super) body_payloads: Vec<(u32, Vec<u32>)>,
-    /// Per-face `DisplayLists` table keys carried by Parasolid attributes.
     pub(super) face_keys: Vec<(u32, Vec<u32>)>,
-    /// Body-to-history ordinals carried by Parasolid attributes.
-    pub(super) body_modifiers: Vec<super::attrib::BodyModifier>,
+    pub(super) body_modifiers: Vec<(u32, Option<super::feature_source::FeatureSourceId>)>,
 }
 
 /// The `00 53` record of three unit-interval components at `offset`: its
@@ -56,22 +51,17 @@ fn color_record(bytes: &[u8], offset: usize) -> Option<(u32, Color, usize)> {
     Some((u32::from(xmt), Color::new(red, green, blue, 1.0)?, end))
 }
 
-/// The first byte after an attribute record.
 fn record_end(record: &Entity51Record) -> usize {
     record.offset + record.byte_len
 }
 
-/// One colour record linked to an attribute record.
 #[derive(Debug, Clone, Copy)]
 struct LinkedColor {
     color: Color,
     offset: usize,
-    /// The sequence of the attribute record that the colour record follows.
     parent_seq: u32,
 }
 
-/// The colour records that follow each attribute record, by the identity of
-/// that record or of one that it references, and by colour identity.
 fn linked_colors(
     bytes: &[u8],
     records: &[Entity51Record],
@@ -109,25 +99,18 @@ fn linked_colors(
     colors
 }
 
-/// The colour that the candidates of the latest parent agree on.
 fn current_linked_color(candidates: &[LinkedColor]) -> Option<LinkedColor> {
     let latest = candidates
         .iter()
         .map(|candidate| candidate.parent_seq)
         .max()?;
-    let mut current = candidates
+    let current = candidates
         .iter()
         .copied()
         .filter(|candidate| candidate.parent_seq == latest);
-    let first = current.next()?;
-    current
-        .all(|candidate| candidate.color == first.color)
-        .then_some(first)
+    unanimous_by(current, |other, first| other.color == first.color)
 }
 
-/// The facts of a stream whose type-81 records are `records` and whose
-/// attribute facts are `attributes`. Attribute chains state no body
-/// membership: the typed BODY, SHELL and REGION nodes own that relation.
 pub(crate) fn metadata(
     bytes: &[u8],
     records: &[Entity51Record],

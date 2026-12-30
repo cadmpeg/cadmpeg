@@ -7,6 +7,23 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash};
 
 /// Keeps `value` for `key` while each insert for the key states an equal
+/// option. Any differing value (including `None` against `Some`, or `Some`
+/// against `None`) leaves the key with `None`.
+pub fn insert_consistent_option<K: Eq + Hash, V: PartialEq, S: BuildHasher>(
+    map: &mut HashMap<K, Option<V>, S>,
+    key: K,
+    value: Option<V>,
+) {
+    map.entry(key)
+        .and_modify(|held| {
+            if *held != value {
+                *held = None;
+            }
+        })
+        .or_insert(value);
+}
+
+/// Keeps `value` for `key` while each insert for the key states an equal
 /// value. A different value leaves the key with `None`.
 /// [`unique_index`](crate::decode::unique_index) gives an equal repeat `None`
 /// too.
@@ -15,14 +32,71 @@ pub fn insert_consistent<K: Eq + Hash, V: PartialEq, S: BuildHasher>(
     key: K,
     value: V,
 ) {
+    insert_consistent_option(map, key, Some(value));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn insert_consistent_option_poisons_on_any_disagreement() {
+        let mut map = HashMap::new();
+        insert_consistent_option(&mut map, "same", Some(1));
+        insert_consistent_option(&mut map, "same", Some(1));
+        assert_eq!(map["same"], Some(1));
+
+        insert_consistent_option(&mut map, "diff", Some(1));
+        insert_consistent_option(&mut map, "diff", Some(2));
+        assert_eq!(map["diff"], None);
+
+        insert_consistent_option(&mut map, "some_then_none", Some(1));
+        insert_consistent_option(&mut map, "some_then_none", None);
+        assert_eq!(map["some_then_none"], None);
+
+        insert_consistent_option(&mut map, "none_then_some", None);
+        insert_consistent_option(&mut map, "none_then_some", Some(1));
+        assert_eq!(map["none_then_some"], None);
+
+        insert_consistent_option(&mut map, "both_none", None::<i32>);
+        insert_consistent_option(&mut map, "both_none", None);
+        assert_eq!(map["both_none"], None);
+
+        insert_consistent(&mut map, "plain", 7);
+        insert_consistent(&mut map, "plain", 7);
+        assert_eq!(map["plain"], Some(7));
+        insert_consistent(&mut map, "plain", 8);
+        assert_eq!(map["plain"], None);
+    }
+}
+
+/// The first value that a source states for a key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstStated<V> {
+    /// The value that the source states first.
+    pub value: V,
+    /// Whether the source states a different value for the key later.
+    pub contested: bool,
+}
+
+/// Keeps the first value for `key` and marks it when `value` differs from it.
+/// [`insert_consistent`] is for a key that has no reading once its values
+/// differ.
+pub fn insert_first<K: Eq + Hash, V: PartialEq, S: BuildHasher>(
+    map: &mut HashMap<K, FirstStated<V>, S>,
+    key: K,
+    value: V,
+) {
     match map.entry(key) {
         Entry::Vacant(entry) => {
-            entry.insert(Some(value));
+            entry.insert(FirstStated {
+                value,
+                contested: false,
+            });
         }
         Entry::Occupied(mut entry) => {
-            if entry.get().as_ref().is_some_and(|held| *held != value) {
-                entry.insert(None);
-            }
+            let held = entry.get_mut();
+            held.contested |= held.value != value;
         }
     }
 }

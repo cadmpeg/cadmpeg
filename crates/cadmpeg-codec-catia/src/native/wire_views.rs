@@ -4,18 +4,18 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
-use serde::Serialize;
+use cadmpeg_ir::scalar::FiniteVector;
+use serde::{Deserialize, Serialize};
 
 use super::owner_chart::CatiaOwnerChartRelation;
 use super::{
-    slice_is_empty, CatiaCircleLayout, CatiaConsolidatedCircle, CatiaConsolidatedCylinder,
-    CatiaConsolidatedCylinderPayload, CatiaConsolidatedCylinderPayloadWire,
-    CatiaConsolidatedOwnerPacket, CatiaConsolidatedParameterPoint, CatiaConsolidatedPlaneCarrier,
-    CatiaFaceNodeRelation, CatiaOwnerBoundaryCycle, CatiaOwnerIdentityEncoding,
-    CatiaOwnerIdentityTarget, CatiaOwnerNumericTail, CatiaOwnerPacketPayload,
-    CatiaOwnerReferenceEncoding, ConsolidatedFrameFlag, ConsolidatedFrameWidth,
+    slice_is_empty, CatiaConsolidatedCircle, CatiaConsolidatedOwnerPacket,
+    CatiaConsolidatedParameterPoint, CatiaConsolidatedPlaneCarrier, CatiaFaceNodeRelation,
+    CatiaOwnerBoundaryCycle, CatiaOwnerIdentityEncoding, CatiaOwnerIdentityTarget,
+    CatiaOwnerNumericTail, CatiaOwnerPacketPayload, CatiaOwnerReferenceEncoding,
+    ConsolidatedFrameFlag, ConsolidatedFrameWidth,
 };
+use crate::families::b2::records::CatiaCircleLayout;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -118,7 +118,7 @@ struct CatiaConsolidatedCircleWireRef<'a> {
     frame_token: u8,
     center_pair: &'a FiniteVector<2>,
     radius: &'a cadmpeg_ir::scalar::PositiveLength,
-    range: &'a cadmpeg_ir::topology::IncreasingParameterInterval,
+    range: &'a cadmpeg_ir::scalar::IncreasingParameterInterval,
     full_circle: bool,
     chart_shift: &'a FiniteReal,
 }
@@ -138,66 +138,6 @@ impl Serialize for CatiaConsolidatedCircle {
             range: &self.range,
             full_circle: self.full_circle(),
             chart_shift: &self.chart_shift,
-        }
-        .serialize(serializer)
-    }
-}
-
-#[derive(Serialize)]
-struct CatiaConsolidatedCylinderWireRef<'a> {
-    id: &'a str,
-    byte_offset: u64,
-    header: crate::wire::records::WidthCodedToken,
-    layout: u8,
-    origin: &'a FiniteVector<3>,
-    radius: &'a cadmpeg_ir::scalar::PositiveLength,
-    u_range: &'a cadmpeg_ir::topology::IncreasingParameterInterval,
-    v_range: &'a cadmpeg_ir::topology::IncreasingParameterInterval,
-    payload: CatiaConsolidatedCylinderPayloadWire,
-}
-
-impl Serialize for CatiaConsolidatedCylinder {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        let payload = match &self.payload {
-            CatiaConsolidatedCylinderPayload::Layout52 {
-                frame_token,
-                axis,
-                reference_direction,
-            }
-            | CatiaConsolidatedCylinderPayload::Layout5a {
-                frame_token,
-                axis,
-                reference_direction,
-            } => CatiaConsolidatedCylinderPayloadWire::Resolved {
-                frame_token: *frame_token,
-                axis: *axis,
-                reference_direction: *reference_direction,
-            },
-            CatiaConsolidatedCylinderPayload::RangeOrigin {
-                stored_vector,
-                axis,
-                reference_direction,
-                range_origin,
-            } => CatiaConsolidatedCylinderPayloadWire::RangeOrigin {
-                stored_vector: *stored_vector,
-                axis: *axis,
-                reference_direction: *reference_direction,
-                range_origin: *range_origin,
-            },
-        };
-        CatiaConsolidatedCylinderWireRef {
-            id: &self.id,
-            byte_offset: self.byte_offset,
-            header: self.header,
-            layout: self.payload.layout(),
-            origin: &self.origin,
-            radius: &self.radius,
-            u_range: &self.u_range,
-            v_range: &self.v_range,
-            payload,
         }
         .serialize(serializer)
     }
@@ -230,14 +170,31 @@ impl Serialize for CatiaConsolidatedParameterPoint {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+pub(super) struct ConsolidatedFrameHeaderWire {
+    pub(super) byte_offset: u64,
+    pub(super) width: ConsolidatedFrameWidth,
+    pub(super) flag: ConsolidatedFrameFlag,
+    pub(super) header_token: u32,
+}
+
+impl ConsolidatedFrameHeaderWire {
+    pub(super) fn from_frame(frame: &crate::wire::records::ConsolidatedRawFrame<u64>) -> Self {
+        Self {
+            byte_offset: frame.pos,
+            width: frame.width(),
+            flag: frame.flag,
+            header_token: frame.header_token(),
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct CatiaConsolidatedPlaneCarrierWireRef<'a> {
     id: &'a str,
-    byte_offset: u64,
+    #[serde(flatten)]
+    header: ConsolidatedFrameHeaderWire,
     byte_len: u64,
-    width: ConsolidatedFrameWidth,
-    flag: ConsolidatedFrameFlag,
-    header_token: u32,
     selector: u8,
     payload: &'a crate::families::b2::records::B2PlaneCarrierPayload,
 }
@@ -249,11 +206,13 @@ impl Serialize for CatiaConsolidatedPlaneCarrier {
     {
         CatiaConsolidatedPlaneCarrierWireRef {
             id: &self.id,
-            byte_offset: self.byte_offset,
+            header: ConsolidatedFrameHeaderWire {
+                byte_offset: self.byte_offset,
+                width: self.width,
+                flag: self.flag,
+                header_token: self.header_token,
+            },
             byte_len: self.byte_len,
-            width: self.width,
-            flag: self.flag,
-            header_token: self.header_token,
             selector: self.payload.selector(),
             payload: &self.payload,
         }

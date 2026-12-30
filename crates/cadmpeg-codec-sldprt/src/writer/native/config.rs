@@ -7,21 +7,18 @@ use cadmpeg_core::CodecError;
 use crate::layout::atom_data;
 
 use super::archive::{Archive, ClassMap};
-use super::block::{block, block_close, block_open, named, named_with, Schema, Tail, TAIL};
+use super::block::{block, block_close, block_open, named, named_with, node, Schema, Tail, TAIL};
 use super::detailing::{Detail, DETAILING_14000};
+use super::nodes::{self, Node};
 use super::tree::{unit_component, PartRefs};
-use super::{ids, Body, Facts, FILETIME, PLANE_HALF_EXTENT, TIME_STAMP, VERSION};
+use super::{Body, Facts, FILETIME, PLANE_HALF_EXTENT, TIME_STAMP, VERSION};
 
-/// The u32 after the part's identifier in its named head.
 const PART_HEAD_WORD: u32 = 0x100;
 
-/// The first object identifier the part's bodies and atoms take.
 pub(super) const FIRST_BODY_ID: u32 = 101;
 
-/// Density in kg/m³.
 const DENSITY: f64 = 1000.0;
 
-/// The colours a `moTransRefPlaneData_c` writes (`0x00BBGGRR`).
 const PLANE_COLOUR: u32 = 0x00f7_8553;
 const PLANE_EDGE_COLOUR: u32 = 0x0067_2305;
 
@@ -42,8 +39,6 @@ const VIEW_LIST_END: [u32; 2] = [50, 108];
 const THREAD_DATA_ZEROS: usize = 13;
 const THREAD_DATA_WORDS: [u32; 3] = [1, 0, 0];
 
-/// The view index the first annotation view takes; the notes-area view
-/// follows the two annotation views.
 const FIRST_ANNOTATION_VIEW: u32 = 200;
 const NOTES_AREA_VIEW: u32 = FIRST_ANNOTATION_VIEW + 2;
 
@@ -57,11 +52,8 @@ const NOTES_AREA_BYTE: u8 = 4;
 const VIEW_SCALE: f64 = 1.0;
 const NOTES_AREA_SCALE: f64 = 0.8;
 
-/// The `gcCurvatureObject_c` values.
 const CURVATURE: [f64; 5] = [1000.0, 31.6, 4.0, 1.2, 1.0];
 
-/// The standard views every part lists: name and, for all but the first, the
-/// orientation rows.
 const VIEWS: [(&str, Option<[f64; 9]>); 10] = [
     ("*Normal To", None),
     ("*Front", None),
@@ -126,8 +118,6 @@ const VIEWS: [(&str, Option<[f64; 9]>); 10] = [
     ),
 ];
 
-/// Writes the stream and returns it with the class map it ends with and the
-/// indices the tree refers to.
 pub(super) fn config(facts: &Facts<'_>) -> Result<(Vec<u8>, ClassMap, PartRefs), CodecError> {
     let mut a = Archive::new();
     a.object("moPart_c");
@@ -217,7 +207,7 @@ pub(super) fn config(facts: &Facts<'_>) -> Result<(Vec<u8>, ClassMap, PartRefs),
     a.zeros(THREAD_DATA_ZEROS);
     a.u32s(&THREAD_DATA_WORDS);
     a.object("moPrtExplViewManager_c");
-    named(&mut a, None, Schema::Plain, ids::EXPLODED_VIEWS);
+    named(&mut a, None, Schema::Plain, nodes::EXPLODED_VIEWS.id);
     block(&mut a, Tail { word64: 0, ..TAIL });
     a.zeros(8);
     a.bytes(&[0xff; 8]);
@@ -305,10 +295,8 @@ struct Unit {
     words: [u32; 4],
 }
 
-/// The base words of most units.
 const UNIT_WORDS: [u32; 4] = [1, 0, 1, 1];
 
-/// The step value most units state.
 const UNIT_STEP: f64 = 0.01;
 
 /// The angle a unit states after its decimal places: the little-endian f64
@@ -423,7 +411,6 @@ const UNITS: [Unit; 15] = [
     },
 ];
 
-/// The length unit (millimetres) and its dual unit (inches).
 const LENGTH: Unit = Unit {
     class: "moLengthUserUnits_c",
     kind: 3,
@@ -443,7 +430,6 @@ const DUAL_LENGTH: Unit = Unit {
 const MILLIMETRE: u16 = 0;
 const INCH: u16 = 3;
 
-/// The u16 values a unit class adds.
 fn unit_word(class: &str) -> Option<u16> {
     match class {
         "moUnitSysUnits_c" => Some(4),
@@ -453,7 +439,6 @@ fn unit_word(class: &str) -> Option<u16> {
     }
 }
 
-/// A unit's base form and block-container fields.
 fn unit_base(a: &mut Archive, unit: &Unit) {
     a.u32(unit.kind);
     a.u32(1);
@@ -467,7 +452,6 @@ fn unit_base(a: &mut Archive, unit: &Unit) {
     a.u16(0);
 }
 
-/// A length unit in millimetres with its inch dual unit written in place.
 fn length_unit(a: &mut Archive) {
     a.object(LENGTH.class);
     unit_base(a, &LENGTH);
@@ -512,8 +496,6 @@ fn transformed_planes(a: &mut Archive) {
     a.u32(0);
 }
 
-/// `moMaterial_c`: its density parameter, model data, the body count, u32
-/// and, with bodies, a visual-properties body.
 fn material(a: &mut Archive, bodies: usize) {
     a.object("moMaterial_c");
     a.object("moDensityParameter_c");
@@ -523,7 +505,7 @@ fn material(a: &mut Archive, bodies: usize) {
     a.u8(0);
     a.object("uoModelData_c");
     a.zeros(6);
-    let count = a.count32(bodies, "body count");
+    let count = a.count(bodies, "body count");
     a.u32(count);
     a.u32(u32::from(bodies != 0));
     if bodies != 0 {
@@ -546,7 +528,7 @@ fn body_record(a: &mut Archive, facts: &Facts<'_>, body: &Body, document: &mut O
     unit_component(a, body.id);
     a.object("moFaceRef_c");
     a.u32s(&[1, 0, 1, 0, 0]);
-    a.bytes(&FACE_REF_MARKER);
+    a.bytes(&crate::layout::identity_reference_header::MARKER_VALUE);
     a.u16(0);
     a.object("moSimpleSurfIdRep_c");
     a.u16(0);
@@ -565,11 +547,6 @@ fn body_record(a: &mut Archive, facts: &Facts<'_>, body: &Body, document: &mut O
     a.u32(0);
     index
 }
-
-/// The 16 bytes every face and edge reference header holds (§2.3).
-const FACE_REF_MARKER: [u8; 16] = [
-    0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54,
-];
 
 /// The part's own document as a `moExtObject_c` (§2.3): its path and name,
 /// u16 `2`, a byte, a u32, three empty `CString` values, eighteen bytes,
@@ -607,7 +584,7 @@ fn relations(a: &mut Archive) {
             Detail::Run(length) => a.zeros(length),
             Detail::Text(text) => a.cstring(text),
             Detail::UnitNames(names) => {
-                let count = a.count32(names.len(), "unit name count");
+                let count = a.count(names.len(), "unit name count");
                 a.u32(count);
                 for name in names {
                     a.cstring(name);
@@ -625,8 +602,6 @@ fn relations(a: &mut Archive) {
     }
 }
 
-/// The unit base form that follows each length unit of the detailing
-/// settings in place.
 const DETAIL_STEP_UNIT: Unit = Unit {
     class: "",
     kind: 2,
@@ -638,9 +613,7 @@ const DETAIL_STEP_UNIT: Unit = Unit {
 /// One light of the environment folder: the feature and its own fields
 /// (§2.3).
 struct Light {
-    class: &'static str,
-    name: &'static str,
-    id: u32,
+    node: Node,
     colour: [f64; 3],
     flags: [u32; 5],
     switched: u32,
@@ -649,18 +622,14 @@ struct Light {
 
 const LIGHTS: [Light; 3] = [
     Light {
-        class: "moAmbientLight_c",
-        name: "Ambient",
-        id: ids::AMBIENT,
+        node: nodes::AMBIENT,
         colour: [0.3, 0.0, 0.0],
         flags: [0x00ff_ffff, 0, 1, 0, 1],
         switched: 1,
         direction: None,
     },
     Light {
-        class: "moDirectionLight_c",
-        name: "Directional1",
-        id: ids::DIRECTIONAL_1,
+        node: nodes::DIRECTIONAL_1,
         colour: [0.0, 0.4, 0.4],
         flags: [0x00ff_ffff, 0, 1, 0, 1],
         switched: 0,
@@ -671,9 +640,7 @@ const LIGHTS: [Light; 3] = [
         ]),
     },
     Light {
-        class: "moDirectionLight_c",
-        name: "Directional2",
-        id: ids::DIRECTIONAL_2,
+        node: nodes::DIRECTIONAL_2,
         colour: [0.02, 0.5, 0.4],
         flags: [0x00ff_ffff, 0, 0, 0, 1],
         switched: 0,
@@ -685,24 +652,15 @@ const LIGHTS: [Light; 3] = [
     },
 ];
 
-/// The light's name string, after its own colour fields.
 const LIGHT_NAME: &str = "UnNamed";
 const AMBIENT_NAME: &str = "Ambient-1";
 
-/// The `moEnvFolder_c` with its lights as inputs. Returns its map index.
 fn environment(a: &mut Archive) -> u32 {
-    let index = a.object("moEnvFolder_c");
-    named(
-        a,
-        Some("Lights, Cameras and Scene"),
-        Schema::Plain,
-        ids::LIGHTS,
-    );
-    let lights = a.count16(LIGHTS.len(), "light count");
+    let index = node(a, &nodes::LIGHTS, Schema::Plain);
+    let lights = a.count(LIGHTS.len(), "light count");
     block_open(a, lights);
     for light in &LIGHTS {
-        a.object(light.class);
-        named(a, Some(light.name), Schema::Geometric, light.id);
+        node(a, &light.node, Schema::Geometric);
         block(a, Tail { word64: 0, ..TAIL });
         a.f64s(&light.colour);
         a.u32s(&light.flags);
@@ -833,12 +791,10 @@ fn block_manager(a: &mut Archive) {
     a.cstring("");
 }
 
-/// The sketch-block manager's identifier.
 const BLOCK_MANAGER_ID: u32 = 100;
 
 /// The sketch-block manager's `moPMarkRecord_c` *X* (§2.3), which writes a
 /// further u32 `1`.
 const MARK_KIND: u32 = 4;
 
-/// The u32 the sketch-block manager writes before its identifier count.
 const BLOCK_MANAGER_WORD: u32 = 199;

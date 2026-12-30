@@ -1,161 +1,147 @@
 # cadmpeg
 
-cadmpeg is a standalone command-line tool and Rust library that compiles parametric CAD design history across native formats, and inspects, measures, and exports native CAD files.
+cadmpeg is a compiler for CAD designs. It decodes and lowers SolidWorks, Fusion, CATIA, NX, Inventor, FreeCAD, and dozens of other formats through CADIR, an intermediate representation for geometry, sketches, parameters, feature trees, and assemblies.
 
-Decoders translate native CAD files into neutral CADIR v11. CADIR represents feature trees, sketches, constraints, expressions, configurations, persistent topological references, and stored geometry. Each writer translates the supported subset of that design into its target format. cadmpeg needs no embedded solid-modeling kernel or CAD application. It also exports geometry and product data to formats such as STEP, IGES, Rhino, OpenUSD, and Parasolid.
+Built clean-room in Rust ([LEGAL.md](LEGAL.md)), cadmpeg runs as a CLI or a library to convert designs across formats, inspect containers and feature timelines, measure parts, diff models, and edit parameters.
 
-Native CAD formats are proprietary and sparsely documented. cadmpeg implements standalone decoders and writers in Rust using legally possessed CAD files and public specifications. Vendor SDKs, decompiled binaries, and confidential material are prohibited ([LEGAL.md](LEGAL.md)).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/inspect-dark.svg">
+  <img alt="The bytes of an Inventor file, the features cadmpeg reads from them, and the part" src="docs/images/inspect-light.svg">
+</picture>
 
 ## Install
 
-Homebrew (macOS):
-
 ```sh
+# macOS
 brew install cadmpeg/tap/cadmpeg
-```
 
-Shell installer (macOS, Linux):
-
-```sh
+# macOS and Linux
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/cadmpeg/cadmpeg/releases/latest/download/cadmpeg-installer.sh | sh
-```
 
-PowerShell (Windows):
-
-```powershell
+# Windows
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/cadmpeg/cadmpeg/releases/latest/download/cadmpeg-installer.ps1 | iex"
+
+# Rust 1.89 or later
+cargo install cadmpeg
 ```
 
-From source (Rust 1.89 or later):
+## Usage
 
 ```sh
-git clone https://github.com/cadmpeg/cadmpeg
-cd cadmpeg
-cargo install --path crates/cadmpeg
+# Convert
+cadmpeg convert part.f3d -o part.solidcraft
+cadmpeg convert part.sldprt -o part.step
+
+# Inspect and query
+cadmpeg inspect part.sldprt         # container structure and format dialect
+cadmpeg query features part.sldprt  # feature timeline
+cadmpeg query params part.sldprt    # parameters and expressions
+cadmpeg measure part.sldprt         # volume, area, centroid, bounding box
+
+# Validate, compare, and edit
+cadmpeg check part.sldprt
+cadmpeg diff a.f3d b.step --geometry
+cadmpeg edit part.f3d --set width=30mm -o part.solidcraft
 ```
 
-## Quick start
-
-Inspect a container and detect its dialect:
-
-```sh
-cadmpeg inspect part.sldprt
-```
-
-Convert a native file to STEP:
-
-```sh
-cadmpeg convert part.f3d -o part.step
-```
-
-```text
-decode report (f3d): depth=geometry, geometry_transferred=true
-...
-check: OK (0 error(s), 0 warning(s))
-wrote part.step (... entities, sha256 ...)
-```
-
-Measure a single face or all cylindrical faces:
-
-```sh
-cadmpeg measure part.step --face face#46
-cadmpeg measure part.step --faces --kind cylinder --tsv
-```
-
-Compare geometry between two files, such as a native part and its STEP export:
-
-```sh
-cadmpeg diff part.f3d part.step --geometry
-```
-
-List the design parameters, then change the pad length and save the edited history as CADIR:
-
-```sh
-cadmpeg query params corpus/freecad_fcstd/fixtures/design_history.FCStd
-cadmpeg edit corpus/freecad_fcstd/fixtures/design_history.FCStd --set Pad.Length=12mm -o history.cadir.json
-cadmpeg query history history.cadir.json
-```
-
-An edit can leave stored geometry stale. Check the `EDIT` column of `cadmpeg formats` before selecting an output format. `cadmpeg query lowering REPORT` lists editable, frozen, and omitted features when the writer reports them.
-
-[`crates/cadmpeg/README.md`](crates/cadmpeg/README.md) documents every command.
-
-Measurement definitions, tolerances, and unavailable-quantity codes are specified in [`docs/measurement.md`](docs/measurement.md).
+See the [CLI guide](crates/cadmpeg/README.md) for all subcommands and options.
 
 ## Format support
 
-Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg inspect <file>` for file-specific capabilities and dialect detection.
-
 <!-- generated: capability-lines -->
 
-| Format                                                                                                        | Level | Stage          | Write |
-| ------------------------------------------------------------------------------------------------------------- | ----- | -------------- | ----- |
-| [IGES](docs/format-support.md#iges)                                                                           | L9    | Writes back    | Yes   |
-| [STEP Part 21](docs/format-support.md#step-part-21)                                                           | L8    | Full document  | Yes   |
-| [FreeCAD `.FCStd`](docs/format-support.md#freecad-fcstd)                                                      | L5    | Shape complete | Yes   |
-| [Fusion 360 `.f3d`](docs/format-support.md#fusion-360-f3d)                                                    | L5    | Shape complete | Yes   |
-| [SolidCraft `.sc` and `.solidcraft`](docs/format-support.md#solidcraft-sc-and-solidcraft)                     | L5    | Shape complete | Yes   |
-| [Alibre Design `.AD_PRT` and `.AD_ASM`](docs/format-support.md#alibre-design-ad_prt-and-ad_asm)               | L4    | Design records | No    |
-| [Onshape bundle](docs/format-support.md#onshape-bundle)                                                       | L4    | Design records | No    |
-| [SolidWorks `.sldprt`](docs/format-support.md#solidworks-sldprt)                                              | L4    | Design records | Yes   |
-| [ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams](docs/format-support.md#asmacis-bare-satsmtsmbsab-streams) | L3    | Model          | No    |
-| [Autodesk Inventor `.ipt` and `.iam`](docs/format-support.md#autodesk-inventor-ipt-and-iam)                   | L3    | Model          | No    |
-| [CATIA V5 `.CATPart`](docs/format-support.md#catia-v5-catpart)                                                | L3    | Model          | No    |
-| [Creo View `.pvz`](docs/format-support.md#creo-view-pvz)                                                      | L3    | Model          | No    |
-| [IronCAD `.ics`](docs/format-support.md#ironcad-ics)                                                          | L3    | Model          | No    |
-| [Rhino `.3dm`](docs/format-support.md#rhino-3dm)                                                              | L3    | Model          | Yes   |
-| [Siemens NX `.prt`](docs/format-support.md#siemens-nx-prt)                                                    | L3    | Model          | No    |
-| [OpenUSD layers](docs/format-support.md#openusd-layers)                                                       | L2    | Geometry       | Yes   |
-| [Solid Edge `.par`, `.psm`, and `.asm`](docs/format-support.md#solid-edge-par-psm-and-asm)                    | L2    | Geometry       | No    |
-| [SolidWorks eDrawings `.eprt` and `.easm`](docs/format-support.md#solidworks-edrawings-eprt-and-easm)         | L2    | Geometry       | No    |
-| [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                          | L1    | Opened         | No    |
-| [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                   | L0    | Parsed         | Yes   |
+| Design formats                                                                                 | Level | Read geometry | Read design | Write geometry | Write design |
+| ---------------------------------------------------------------------------------------------- | :---: | :-----------: | :---------: | :------------: | :----------: |
+| [SolidCraft](docs/format-support.md#solidcraft-sc-and-solidcraft) `.sc` `.solidcraft`          |   L5  |       ●       |      ●      |       ●        |      ◐       |
+| [FreeCAD](docs/format-support.md#freecad-fcstd) `.FCStd`                                       |   L5  |       ●       |      ●      |       ◐        |      ◐       |
+| [Fusion](docs/format-support.md#fusion-360-f3d) `.f3d` `.f3z`                                  |   L5  |       ●       |      ●      |       ◐        |      ◐       |
+| [SolidWorks](docs/format-support.md#solidworks-sldprt) `.sldprt` `.sldasm` `.slddrw`           |   L4  |       ●       |      ●      |       ◐        |      ◐       |
+| [Alibre](docs/format-support.md#alibre-design-ad_prt-and-ad_asm) `.AD_PRT` `.AD_ASM` `.ad_drw` |   L4  |       ●       |      ●      |                |              |
+| [Onshape](docs/format-support.md#onshape-bundle) `.onshape-bundle`                             |   L4  |       ●       |      ●      |                |              |
+| [Shapr3D](docs/format-support.md#shapr3d-shapr) `.shapr`                                       |   L4  |       ●       |      ●      |                |              |
+| [Rhino](docs/format-support.md#rhino-3dm) `.3dm`                                               |   L3  |       ●       |      ◐      |       ◐        |              |
+| [CATIA](docs/format-support.md#catia-v5-catpart) `.CATPart` `.catproduct` `.catdrawing`        |   L3  |       ●       |      ◐      |                |              |
+| [Inventor](docs/format-support.md#autodesk-inventor-ipt-and-iam) `.ipt` `.iam` `.idw` `.ipn`   |   L3  |       ●       |      ◐      |                |              |
+| [IronCAD](docs/format-support.md#ironcad-ics) `.ics` `.icd`                                    |   L3  |       ●       |      ◐      |                |              |
+| [NX](docs/format-support.md#siemens-nx-prt) `.prt`                                             |   L3  |       ●       |      ◐      |                |              |
+| [AutoCAD DWG](docs/format-support.md#autocad-dwg) `.dwg`                                       |   L3  |       ●       |             |                |              |
+| [SketchUp](docs/format-support.md#sketchup-skp) `.skp` `.skb`                                  |   L3  |       ●       |             |                |              |
+| [Vectorworks](docs/format-support.md#vectorworks-vwx) `.vwx`                                   |   L2  |       ◐       |      ◐      |                |              |
+| [Solid Edge](docs/format-support.md#solid-edge-par-psm-and-asm) `.par` `.psm` `.asm` `.dft`    |   L2  |       ◐       |             |                |              |
+| [Creo](docs/format-support.md#creo-parametric-prt) `.prt` `.asm` `.drw`                        |   L1  |       ◐       |      ◐      |                |              |
+| [IDF](docs/format-support.md#intermediate-data-format-emn-and-emp) `.emn` `.emp`               |   L0  |               |      ◐      |                |              |
+
+| Geometry formats                                                                                    | Level | Read geometry | Write geometry |
+| --------------------------------------------------------------------------------------------------- | :---: | :-----------: | :------------: |
+| [IGES](docs/format-support.md#iges) `.iges` `.igs`                                                  |   L9  |       ●       |       ●        |
+| [STEP](docs/format-support.md#step-part-21) `.step` `.stp` `.stpz` `.stpa` `.stpx` `.stpxz`         |   L8  |       ●       |       ●        |
+| [Open CASCADE BRep](docs/format-support.md#open-cascade-brep-brep-and-brp) `.brep` `.brp`           |   L3  |       ●       |       ◐        |
+| [ACIS](docs/format-support.md#asmacis-bare-satsmtsmbsab-streams) `.sat` `.sab` `.smt` `.smb`        |   L3  |       ●       |                |
+| [Creo View](docs/format-support.md#creo-view-pvz) `.pvz`                                            |   L3  |       ●       |                |
+| [USD](docs/format-support.md#openusd-layers) `.usd` `.usda` `.usdc` `.usdz`                         |   L2  |       ◐       |       ◐        |
+| [eDrawings](docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw) `.easm` `.edrw` `.eprt` |   L2  |       ◐       |                |
+| [SVG](docs/format-support.md#scalable-vector-graphics-svg) `.svg`                                   |   L2  |       ◐       |                |
+| [JT](docs/format-support.md#siemens-jt-jt) `.jt`                                                    |   L1  |       ◐       |                |
+| [Parasolid](docs/format-support.md#parasolid-transmit-files) `.x_b` `.x_t` `.xmt_bin` `.xmt_txt`    |   L0  |       ◐       |       ◐        |
+
+Container parsed (L0): [3DXML](docs/format-support.md#3dxml-3dxml), [ArchiCAD](docs/format-support.md#graphisoft-archicad-pln-and-pla), [ASCON KOMPAS-3D](docs/format-support.md#ascon-kompas-3d-m3d-a3d-and-cdw), [AutoCAD DXF](docs/format-support.md#autocad-dxf), [Autodesk Alias WIRE](docs/format-support.md#autodesk-alias-wire), [Autodesk DWF](docs/format-support.md#autodesk-dwf-dwf-and-dwfx), [Autodesk Navisworks](docs/format-support.md#autodesk-navisworks-nwd-and-nwc), [BRL-CAD](docs/format-support.md#brl-cad-g), [C3D Labs Geometric Kernel](docs/format-support.md#c3d-labs-geometric-kernel-c3d), [CATIA CGR](docs/format-support.md#catia-graphical-representation-cgr), [CATIA V4](docs/format-support.md#catia-v4-model-and-exp), [FBX](docs/format-support.md#fbx-fbx), [IDX](docs/format-support.md#prostep-ivip-edmd--idx-idx), [IFC](docs/format-support.md#industry-foundation-classes-ifc-and-ifczip), [Kubotek KeyCreator / CADKEY](docs/format-support.md#kubotek-keycreator--cadkey-ckd), [MicroStation DGN](docs/format-support.md#bentley-microstation-dgn), [OpenSCAD](docs/format-support.md#openscad-csg-and-scad), [Plasticity](docs/format-support.md#plasticity-plasticity), [PRC](docs/format-support.md#prc-and-3d-pdf-prc-and-pdf), [PTC Creo Elements/Direct](docs/format-support.md#ptc-creo-elementsdirect-pkg-bdl-sdpc-and-sdac), [QIF](docs/format-support.md#quality-information-framework-qif), [Revit](docs/format-support.md#autodesk-revit-rvt-and-rfa), [SolveSpace](docs/format-support.md#solvespace-slvs), [SpaceClaim / Discovery](docs/format-support.md#ansys-spaceclaim-and-discovery), [TopSolid](docs/format-support.md#topsolid-topprt-topasm-and-top), [U3D](docs/format-support.md#universal-3d-and-3d-pdf-u3d-and-pdf), [VDA-FS](docs/format-support.md#vda-fs-vda), [ZW3D](docs/format-support.md#zw3d-z3-z3prt-and-z3asm).
 
 <!-- /generated: capability-lines -->
 
-Profiles and scoring rules are documented in [docs/format-support.md](docs/format-support.md); byte-level format specifications and open items are in [`docs/formats/`](docs/formats/).
+[Support levels](docs/format-support.md#levels) are cumulative across each format's declared dialects, from L0 to L9. Capabilities above a format's cumulative score appear as extras in the tables above. Byte-level format specifications and open items are in [`docs/formats/`](docs/formats/).
 
-## Pipeline
+## Architecture
 
 ```text
-input file -> container decoder -> format decoder -> CADIR -> validator -> exporter -> output + reports
+ .f3d     ─┐                            ┌─  .solidcraft
+ .sldprt  ─┼─ decode ─▶ CADIR ─▶ lower ─┼─  .FCStd
+ .CATPart ─┘                            └─  .step
 ```
 
-- [CADIR version 11](docs/cad-ir.md) and [specification](docs/cadir-v11.md)
-- [Upgrading from CADIR 10](docs/upgrading-to-cadir-11.md)
-- [Architecture](docs/architecture.md)
-- [Roadmap](docs/roadmap.md)
+Every decoder emits CADIR v11 as flat, typed entity arenas linked by persistent IDs, paired with a source-fidelity sidecar for provenance and retained native records. Each writer lowers that model into its target format, so codecs compose through one IR instead of pairwise converters.
 
-## Development
+cadmpeg embeds no solid-modeling kernel. Native CAD files store evaluated B-rep geometry alongside their design history, which `measure`, `diff --geometry`, and geometry writers read directly. Parametric writers lower construction steps and symbolic topological references into the target format so the target CAD engine rebuilds the solid on open. When a feature has no native equivalent, lowering freezes only the required dependency boundary and records the cut in the export report.
 
-Build and run the fast test suite from the repository root:
+Run `cadmpeg dump` to emit canonical CADIR JSON. See [docs/architecture.md](docs/architecture.md) and the [CADIR v11 specification](docs/cadir-v11.md).
+
+## Library
+
+Depend on `cadmpeg-registry` for format detection across all codecs (disable default features to pick specific formats), or use individual `cadmpeg-codec-*` crates directly.
 
 ```sh
-cargo build --workspace
-cargo test-workspace
+cargo add cadmpeg-registry cadmpeg-core cadmpeg-ir
 ```
 
-Run an end-to-end smoke test:
+```rust
+use std::fs::File;
 
-```sh
-cargo run -p cadmpeg-ir --example emit_cube > cube.cadir.json
-cadmpeg convert cube.cadir.json -f step -o cube.step
+use cadmpeg_core::decode::InspectOptions;
+use cadmpeg_registry::{headline_level, resolve_and_inspect_with, InputCatalog};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let catalog = InputCatalog::with_builtins();
+    let mut input = File::open("part.f3d")?;
+    let inspected =
+        resolve_and_inspect_with(&catalog, &mut input, None, &InspectOptions::default())?;
+
+    println!("format: {}", inspected.format);
+    if let Some(level) = headline_level(inspected.format.as_str()) {
+        println!("support level: L{level}");
+    }
+    Ok(())
+}
 ```
+
+- [`cadmpeg-registry`](crates/cadmpeg-registry/README.md): format detection, container inspection, encoder construction, and validation.
+- [`cadmpeg-ir`](crates/cadmpeg-ir/README.md): `CadIr` v11 document model, codec traits, structural diff, and JSON schema.
+- [`cadmpeg-core`](crates/cadmpeg-core/README.md): decode budgets, container views, and options shared across codecs.
 
 ## Contributing
 
-Public test files are the primary need. Files dedicated to the public domain under CC0 can be contributed to the [corpus](corpus/README.md). Maintainer-curated NIST MBE PMI specimens follow a separate track under `LicenseRef-NIST-PD` ([corpus/nist-pmi/README.md](corpus/nist-pmi/README.md)).
+Public CAD test files under CC0 are welcome through the [corpus donation guide](corpus/README.md). For codec, specification, CLI, or IR work, see [CONTRIBUTING.md](CONTRIBUTING.md) and the [roadmap](docs/roadmap.md).
 
-Code and specification work:
+All decoder and format specification work follows the clean-room rules in [LEGAL.md](LEGAL.md).
 
-- Implement or extend a codec from its format specification.
-- Settle an open format item with byte-backed evidence.
-- Contribute to validators, exporters, IR tooling, corpus tooling, or the CLI.
+## License
 
-Pull requests require a DCO sign-off. Decoder and specification changes also require a provenance declaration. AI-assisted contributions are accepted when reviewed and concise, under the same clean-room rules: never pass vendor SDK material through a model. See [CONTRIBUTING.md](CONTRIBUTING.md), [LEGAL.md](LEGAL.md), and the [roadmap](docs/roadmap.md).
-
-## Licensing
-
-Code is licensed under [Apache-2.0](LICENSE). Documentation and format specifications are licensed under [CC BY 4.0](LICENSE-docs).
-
-SolidWorks, Rhino, CATIA, Autodesk Fusion, Autodesk Inventor, Creo, NX, Parasolid, ShapeManager, ACIS, and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See [LEGAL.md](LEGAL.md).
+Code is licensed under [Apache-2.0](LICENSE). Documentation and format specifications are licensed under [CC BY 4.0](LICENSE-docs). Product names are trademarks of their respective owners. cadmpeg is unaffiliated with any CAD vendor.

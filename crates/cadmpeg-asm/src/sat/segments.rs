@@ -2,12 +2,10 @@
 //! Bound concatenated text streams and keep their reference tables disjoint.
 
 use super::{is_ws, Record, Token};
+use crate::kernel_header::KernelFamily;
 use cadmpeg_core::CodecError;
 use std::ops::Range;
 
-/// A complete four-word header at a record boundary. Once the declared
-/// record count is met, intervening full lines without record delimiters are
-/// descriptive text rather than another record in that table.
 pub(super) fn next_header(bytes: &[u8], start: usize, table_complete: bool) -> Option<usize> {
     let mut pos = start;
     while pos < bytes.len() {
@@ -32,7 +30,11 @@ pub(super) fn next_header(bytes: &[u8], start: usize, table_complete: bool) -> O
             .split(|byte| is_ws(*byte))
             .filter(|word| !word.is_empty());
         let fields: [Option<&[u8]>; 4] = std::array::from_fn(|_| words.next());
-        if fields[0].is_some_and(|word| matches!(word, b"End-of-ASM-data" | b"End-of-ACIS-data")) {
+        if fields[0].is_some_and(|word| {
+            KernelFamily::BOTH
+                .iter()
+                .any(|family| word == family.end_record().as_bytes())
+        }) {
             return None;
         }
         if fields[0].is_some_and(|word| word.len() >= 3)
@@ -66,19 +68,7 @@ pub(super) fn next_header(bytes: &[u8], start: usize, table_complete: bool) -> O
 }
 
 fn definition_count(records: &[Record]) -> usize {
-    records
-        .iter()
-        .map(|record| {
-            record
-                .tokens
-                .windows(2)
-                .filter(|tokens| {
-                    matches!(tokens,
-        [Token::SubtypeOpen, Token::Ident(name) | Token::SubIdent(name)] if name != "ref")
-                })
-                .count()
-        })
-        .sum()
+    crate::nurbs::toks::definitions(records).count()
 }
 
 fn scoped_reference(value: i64, base: usize, len: usize, total: usize) -> Option<i64> {
@@ -98,9 +88,6 @@ fn scoped_reference(value: i64, base: usize, len: usize, total: usize) -> Option
     i64::try_from(target).ok()
 }
 
-/// Rebase entity and subtype references after every segment boundary is known.
-/// An out-of-table reference stays outside the combined table; it cannot bind
-/// a record or construction in a neighboring stream.
 pub(super) fn rebase(records: &mut [Record], segments: &[Range<usize>]) -> Result<(), CodecError> {
     if segments.len() <= 1 {
         return Ok(());

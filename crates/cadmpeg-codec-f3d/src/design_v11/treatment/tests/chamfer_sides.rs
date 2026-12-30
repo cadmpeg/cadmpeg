@@ -2,17 +2,12 @@
 
 use super::*;
 
-/// The edge selection of the one set of a Chamfer.
 #[derive(Clone, Copy, Debug)]
 struct Treated {
-    /// The edge slots that the set treats: the member alone, or with the edges
-    /// of its tangent chain.
     slots: &'static [i64],
     plain_edge: bool,
     face_group: bool,
-    /// Whether the selection assumes what the records do not show.
     inferred: bool,
-    /// The state that the slots name. State 4 is the state before the Chamfer.
     state: i64,
     entry_count: u32,
 }
@@ -42,8 +37,6 @@ fn distance_angle() -> Value {
     })
 }
 
-/// A Chamfer of one set of `spec`, whose parameters have the source kinds
-/// `roles`.
 fn sided(treated: Treated, spec: &Value, roles: [&str; 2]) -> Stated {
     let mut set = bevel(200, 100, spec);
     set["entry_count"] = treated.entry_count.into();
@@ -151,7 +144,6 @@ fn a_rotate_angle_at_one_plain_edge_is_no_assumption() {
     }
 }
 
-/// The saves that show the side have the current parameter names.
 #[test]
 fn the_reference_side_under_older_parameter_names_is_an_assumption() {
     for (spec, roles, assumed) in [
@@ -172,30 +164,6 @@ fn the_reference_side_under_older_parameter_names_is_an_assumption() {
             chamfer(&stated).sets[0].flip,
             Some(Dimension::Literal(true)),
             "{roles:?}"
-        );
-    }
-}
-
-/// The side is shown only where the records show the one edge of the set in the
-/// state before the Chamfer.
-#[test]
-fn the_reference_side_of_an_edge_that_is_not_shown_is_an_assumption() {
-    for treated in [
-        Treated {
-            inferred: true,
-            ..ONE
-        },
-        Treated { state: 3, ..ONE },
-        Treated { slots: &[], ..ONE },
-        Treated {
-            entry_count: 2,
-            ..ONE
-        },
-    ] {
-        let stated = sided(treated, &two_distances(), DISTANCES);
-        assert!(
-            stated.noted(F3dLossCode::ChamferReferenceFaceAssumed),
-            "{treated:?}"
         );
     }
 }

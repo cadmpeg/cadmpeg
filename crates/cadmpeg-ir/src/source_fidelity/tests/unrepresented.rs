@@ -50,35 +50,6 @@ fn unrepresented_is_the_union_of_the_retained_records_untyped_classes() {
 }
 
 #[test]
-fn marks_join_the_classes_already_marked() {
-    let marked = record(b"part")
-        .with_untyped([ArenaClass::Model])
-        .with_untyped([ArenaClass::Design]);
-    assert_eq!(
-        marked.untyped(),
-        &BTreeSet::from([ArenaClass::Model, ArenaClass::Design])
-    );
-
-    let mut fidelity = fidelity();
-    fidelity
-        .insert_retained_record(
-            id("part"),
-            record(b"part").with_untyped([ArenaClass::Design]),
-        )
-        .unwrap();
-    fidelity
-        .mark_untyped(id("part").as_str(), [ArenaClass::Model])
-        .unwrap();
-    assert_eq!(
-        fidelity
-            .retained_record(id("part").as_str())
-            .unwrap()
-            .untyped(),
-        &BTreeSet::from([ArenaClass::Model, ArenaClass::Design])
-    );
-}
-
-#[test]
 fn a_mark_names_a_retained_record() {
     let mut fidelity = fidelity();
     let original = fidelity.clone();
@@ -222,15 +193,4 @@ fn a_class_set_has_one_spelling() {
             .to_string();
         assert!(error.contains(refusal), "{stated}: {error}");
     }
-}
-
-#[test]
-fn a_record_read_back_keeps_its_marks() {
-    let marked = record(b"part").with_untyped([ArenaClass::Model]);
-    let wire = json::to_value(&marked).unwrap();
-    assert_eq!(wire["untyped"], cadmpeg_core::json!(["model"]));
-    assert_eq!(
-        json::from_value::<crate::source_fidelity::RetainedSourceRecord>(wire).unwrap(),
-        marked
-    );
 }

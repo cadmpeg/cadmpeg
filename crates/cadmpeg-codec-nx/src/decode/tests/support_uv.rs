@@ -4,6 +4,7 @@
 use crate::test_support::decode_prt;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use crate::test_support::test_streams::prt_with_ext11_intersection;
@@ -30,8 +31,7 @@ fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
         let mut result = EditableDecodeResult::from(result);
         let validated_id = result.ir().geometry.procedural_curves[0].id.clone();
         let unvalidated_id =
-            ProceduralCurveId::mint("test:model:entity#synthetic:unvalidated-support-uv")
-                .expect("identity grammar");
+            mint::<ProceduralCurveId>("test:model:entity#synthetic:unvalidated-support-uv");
         let mut unvalidated = result.ir().geometry.procedural_curves[0].clone();
         unvalidated.id = unvalidated_id.clone();
         {
@@ -45,7 +45,7 @@ fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
                 .unwrap()
                 .clone();
             carrier.id =
-                cadmpeg_ir::ids::CurveId::mint("test:model:curve#unvalidated-support-uv").unwrap();
+                mint::<cadmpeg_ir::ids::CurveId>("test:model:curve#unvalidated-support-uv");
             let cadmpeg_ir::geometry::CurveGeometry::Procedural { construction, .. } =
                 &mut carrier.geometry
             else {
@@ -83,7 +83,7 @@ fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
                             nurbs
                                 .try_map_control_points(|_, point| {
                                     let point = point.get();
-                                    cadmpeg_ir::units::FinitePoint2::new(
+                                    cadmpeg_ir::scalar::FinitePoint2::new(
                                         cadmpeg_ir::math::Point2::new(point.u + 100.0, point.v),
                                     )
                                     .ok_or(())
@@ -338,25 +338,19 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
     const GEOMETRY_WORK: usize = 2_048;
 
     crate::test_support::with_decode_context(|geometry_ctx| {
-        let support = SurfaceId::mint("test:model:entity#synthetic:seeded-offset-support")
-            .expect("identity grammar");
-        let offset =
-            SurfaceId::mint("test:model:entity#synthetic:seeded-offset").expect("identity grammar");
+        let support = mint::<SurfaceId>("test:model:entity#synthetic:seeded-offset-support");
+        let offset = mint::<SurfaceId>("test:model:entity#synthetic:seeded-offset");
         let offset_construction =
-            ProceduralSurfaceId::mint("test:model:entity#synthetic:seeded-offset-construction")
-                .expect("identity grammar");
-        let plane = SurfaceId::mint("test:model:entity#synthetic:seeded-intersection-plane")
-            .expect("identity grammar");
-        let curve = CurveId::mint("test:model:entity#synthetic:seeded-intersection-curve")
-            .expect("identity grammar");
+            mint::<ProceduralSurfaceId>("test:model:entity#synthetic:seeded-offset-construction");
+        let plane = mint::<SurfaceId>("test:model:entity#synthetic:seeded-intersection-plane");
+        let curve = mint::<CurveId>("test:model:entity#synthetic:seeded-intersection-curve");
         let procedural_id =
-            ProceduralCurveId::mint("test:model:entity#synthetic:seeded-intersection")
-                .expect("identity grammar");
+            mint::<ProceduralCurveId>("test:model:entity#synthetic:seeded-intersection");
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         ir.geometry.surfaces.extend([
-            Surface {
-                id: support.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            Surface::new(
+                support.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                     NurbsSurface::from_lanes(
                         cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
                             3,
@@ -381,19 +375,17 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
                     )
                     .expect("valid seeded offset support"),
                 )),
-                source_object: None,
-            },
-            Surface {
-                id: offset.clone(),
-                geometry: SurfaceGeometry::Procedural {
+            ),
+            Surface::new(
+                offset.clone(),
+                SurfaceGeometry::Procedural {
                     construction: offset_construction.clone(),
                     cache: None,
                 },
-                source_object: None,
-            },
-            Surface {
-                id: plane.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            ),
+            Surface::new(
+                plane.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.45),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -401,8 +393,7 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
+            ),
         ]);
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             offset_construction,
@@ -421,12 +412,10 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
             ),
             None,
         ));
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         let _attached = ir.geometry.add_procedural_curve(
             &curve,
             ProceduralCurve::new(
@@ -436,11 +425,11 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
                         [
                             IntcurveSupportSide {
                                 surface: Some(offset.clone()),
-                                pcurve: None,
+                                ..IntcurveSupportSide::new()
                             },
                             IntcurveSupportSide {
                                 surface: Some(plane),
-                                pcurve: None,
+                                ..IntcurveSupportSide::new()
                             },
                         ],
                         [0.0, 1.0],
@@ -484,8 +473,6 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
         )];
         let limited_ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut limited = ir.clone();
-        // The original slice cannot admit the typed carrier walk: the lane
-        // reports its exhausted geometry work and the session continues.
         let exhausted =
             cadmpeg_parasolid::xt::carrier::support_uv::complete_coupled_support_uv_with_geometry_budget_for_test(
                 &limited_ctx,
@@ -590,8 +577,6 @@ fn support_uv_validation_skips_pending_lanes_after_local_geometry_exhaustion() {
         json::to_value(&result.ir().geometry.procedural_curves).unwrap(),
         lanes_before
     );
-    // A loose-fit/prior-validation certificate cannot rescue a structural
-    // contradiction, even when numerical work has no allowance left.
     let constant_side = 0;
     {
         let mut ir = result.ir_mut();
@@ -610,7 +595,7 @@ fn support_uv_validation_skips_pending_lanes_after_local_geometry_exhaustion() {
             };
             nurbs
                 .try_map_control_points(|_, _| {
-                    cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0., 0.))
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0., 0.))
                         .ok_or(())
                 })
                 .unwrap();
@@ -666,8 +651,6 @@ fn support_uv_validation_reports_an_exhausted_lane_slice() {
             context.parameter_range().endpoints(),
         )
     };
-    // A placed carrier charges one geometry work unit per evaluation; the
-    // decoded plane charges none. The identity placement keeps every point.
     {
         let mut ir = result.ir_mut();
         let surface = ir
@@ -708,8 +691,6 @@ fn support_uv_validation_reports_an_exhausted_lane_slice() {
     crate::test_support::with_decode_context(|ctx| {
         let support_budget =
             WorkBudget::new(cadmpeg_parasolid::xt::carrier::support_uv::MAX_SUPPORT_UV_SAMPLES);
-        // The model slice has no work left but has refused no charge, so the
-        // lane is admitted with an empty child slice.
         let geometry_budget =
             cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(ctx, 0);
         assert!(!geometry_budget.exhausted());
@@ -728,8 +709,6 @@ fn support_uv_validation_reports_an_exhausted_lane_slice() {
         assert!(validation.endpoint_witnesses.is_empty());
         assert!(ctx.resource_refusal().is_none());
     });
-    // The skipped lane keeps its pcurve. The plane lane needs no geometry work,
-    // so it is still validated against the samples.
     assert!(support_lane_is_charted(result.ir()));
 
     crate::test_support::with_decode_context(|ctx| {
@@ -753,6 +732,5 @@ fn support_uv_validation_reports_an_exhausted_lane_slice() {
             .expect("a lane slice with work validates the lane");
         assert!(!validation.lane_geometry_exhausted);
     });
-    // With work, the samples invalidate the same lane.
     assert!(!support_lane_is_charted(result.ir()));
 }

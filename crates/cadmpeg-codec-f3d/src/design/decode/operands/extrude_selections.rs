@@ -2,36 +2,36 @@
 //! Extrude selection groups, members, and identity frames.
 
 use super::construction_groups::take_record_reference;
-use super::face_sources::indexed_operand_headers;
-use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
+use super::face_sources::OperandHeaderIndex;
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::native_stream;
 use crate::layout::{
     extrude_selection_member_fixed_frame as extrude_member,
     typed_reference_extrude_selection_group_prefix as typed_group,
 };
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
-use crate::records::sketch_relations::SketchRelationOperand;
-use crate::records::topology::construction::DesignConstructionOperandIdentity;
-use crate::records::topology::extrude_selection::{
-    DesignExtrudeSelectionGroup, DesignExtrudeSelectionMember, DesignExtrudeSelectionScopeTail,
-};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::local_reference_len;
+use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::located_references_at;
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeSelectionGroup, DesignExtrudeSelectionMember, DesignExtrudeSelectionScopeTail,
+};
 use std::collections::{HashMap, HashSet};
 
-/// Decode compact counted selections in Extrude and Emboss scopes.
 pub(crate) fn decode_extrude_selection_groups(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignExtrudeSelectionGroup>, CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
     for scope in scopes.iter().filter(|scope| {
         design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude)
@@ -82,7 +82,7 @@ pub(super) fn parse_extrude_selection_group(
 ) -> Result<Option<DesignExtrudeSelectionGroup>, CodecError> {
     let wire = (|| -> Option<
         Result<
-            crate::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire,
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire,
             CodecError,
         >,
     > {
@@ -91,56 +91,39 @@ pub(super) fn parse_extrude_selection_group(
         if bytes.get(start + typed_group::ZERO_RUN_10..scope_reference_at)? != [0; 10] {
             return None;
         }
-        // Every reference of one group uses one spelling; the scope
-        // reference selects it.
-        let typed = crate::bytes::typed_local_reference_target(bytes, scope_reference_at).is_some();
-        let width = if typed {
-            crate::bytes::TYPED_LOCAL_REFERENCE_LEN
-        } else {
-            11
-        };
-        let reference = |at: usize| crate::bytes::local_reference_target(bytes, at, typed);
+        let typed = cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, scope_reference_at).is_some();
+        let width = local_reference_len(typed);
+        let reference = |at: usize| cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, typed);
         if reference(scope_reference_at)? != scope.record_index {
             return None;
         }
         let member_count_at = scope_reference_at + width;
-        let member_count = usize::try_from(View::u32_le_at(bytes, member_count_at)?).ok()?;
-        let mut position = member_count_at.checked_add(4)?;
-        // A count the remaining bytes cannot supply is corrupt and must not
-        // reach the allocator.
-        if member_count == 0 || member_count > bytes.len().checked_sub(position)? / width {
+        let (run, position) = located_references_at(bytes, member_count_at, typed)?;
+        if run.is_empty() {
             return None;
         }
-        let mut members = Vec::new();
-        let mut member_offsets = Vec::new();
-        for _ in 0..member_count {
-            members.push(reference(position)?);
-            member_offsets.push(u64::try_from(position + 1).ok()?);
-            position = position.checked_add(width)?;
-        }
+        let (members, member_offsets) = run
+            .into_iter()
+            .map(|member| (member.value, member.offset))
+            .unzip::<_, _, Vec<_>, Vec<_>>();
         let opaque_index = View::u32_le_at(bytes, position)?;
         let opaque_scalar = View::f64_le_at(bytes, position + 4)?;
-        if View::u32_le_at(bytes, position + 12)? != opaque_index
-            || reference(position + 16)? != header.record_index.checked_add(2)?
-        {
+        if View::u32_le_at(bytes, position + 12)? != opaque_index {
             return None;
         }
-        // Two zero bytes or, in the plain form, `01 + u8 variant + 00`
-        // follow the first nested reference.
-        let after_first = position + 16 + width;
-        let (variant, second_at) = match bytes.get(after_first..after_first + 3)? {
-            [0, 0, _] => (None, after_first + 2),
-            [1, variant @ (0 | 1), 0] if !typed => (Some(*variant != 0), after_first + 3),
+        let close = super::tail_marker::exact_selection_close(
+            bytes,
+            position + 16,
+            header.record_index,
+            scope.record_index,
+            None,
+        )?;
+        let variant = match close.separator {
+            [0, 0] => None,
+            [1, variant @ (0 | 1), 0] if !typed => Some(*variant != 0),
             _ => return None,
         };
-        let scope_at = second_at + width + 1;
-        if reference(second_at)? != header.record_index.checked_add(1)?
-            || bytes.get(second_at + width) != Some(&0)
-            || reference(scope_at)? != scope.record_index
-        {
-            return None;
-        }
-        let paired_at = scope_at.checked_add(width)?;
+        let paired_at = close.paired_at;
         let (paired_class_tag, after_paired_tag) =
             lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
         if View::u32_le_at(bytes, after_paired_tag)? != header.record_index {
@@ -149,7 +132,7 @@ pub(super) fn parse_extrude_selection_group(
         let paired_class_tag =
             crate::design::decode::text::class_tag_from_view(paired_class_tag).ok()?;
         Some(Ok(
-            crate::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire {
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire {
                 id: String::new(),
                 scope_record_index: scope.record_index,
                 scope_reference_ordinal,
@@ -176,14 +159,12 @@ pub(super) fn parse_extrude_selection_group(
     Ok(DesignExtrudeSelectionGroup::try_from(wire?).ok())
 }
 
-/// Decode the fixed-width records named by Extrude selection groups.
 pub(crate) fn decode_extrude_selection_members(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
     groups: &[DesignExtrudeSelectionGroup],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignExtrudeSelectionMember>, CodecError> {
-    let headers = indexed_operand_headers(headers);
     let extrude_scopes = scopes
         .iter()
         .filter_map(|scope| {
@@ -233,8 +214,65 @@ pub(crate) fn decode_extrude_selection_members(
     Ok(out)
 }
 
-/// Resolve selection-member local identities against persistent point and
-/// curve identities owned by the Extrude scope's selected Sketch.
+pub(crate) fn member_geometry(
+    member: &DesignExtrudeSelectionMember,
+    stream: &str,
+    sketch: u32,
+    points: &[SketchPoint],
+    curves: &[SketchCurveIdentity],
+) -> Option<SketchRelationOperand> {
+    let point_operands = points.iter().filter_map(|point| {
+        (native_stream(&point.id) == Some(stream)
+            && (point.owner_reference.is_none() || point.owner_reference == Some(sketch))
+            && point.persistent_id() == Some(member.local_id))
+        .then_some(SketchRelationOperand::Point {
+            record_index: point.record_index,
+            persistent_id: point.persistent_id(),
+        })
+    });
+    let curve_operands = curves.iter().filter_map(|curve| {
+        (native_stream(&curve.id) == Some(stream)
+            && (curve.owner_reference.is_none() || curve.owner_reference == Some(sketch))
+            && (curve.primary_id.get() == member.local_id
+                || curve.secondary_id != 0 && curve.secondary_id == member.local_id))
+            .then_some(SketchRelationOperand::Curve {
+                record_index: curve.record_index,
+                primary_id: curve.primary_id.get(),
+                secondary_id: curve.secondary_id,
+            })
+    });
+    let mut matches = point_operands.chain(curve_operands);
+    let resolved = matches.next()?;
+    matches.next().is_none().then_some(resolved)
+}
+
+pub(crate) fn member_identities<'a>(
+    member: &DesignExtrudeSelectionMember,
+    stream: &str,
+    identities: &'a [DesignConstructionOperandIdentity],
+) -> Vec<&'a DesignConstructionOperandIdentity> {
+    let mut matches = identities
+        .iter()
+        .filter(|identity| {
+            native_stream(&identity.id) == Some(stream)
+                && identity.following_record_index() == member.record_index()
+                && identity.following_byte_offset() == member.byte_offset()
+                && identity.persistent_identity().is_some_and(|persistent| {
+                    persistent.local_id == member.local_id
+                        && persistent.asset_id == member.asset_id
+                        && persistent.context_id == member.context_id
+                })
+        })
+        .collect::<Vec<_>>();
+    matches.sort_by_key(|identity| {
+        identity
+            .wrappers()
+            .first()
+            .map(|wrapper| wrapper.byte_offset)
+    });
+    matches
+}
+
 pub(crate) fn bind_extrude_selection_geometry(
     members: &mut [DesignExtrudeSelectionMember],
     groups: &[DesignExtrudeSelectionGroup],
@@ -270,39 +308,10 @@ pub(crate) fn bind_extrude_selection_geometry(
         let Ok(entity_suffix) = u32::try_from(*entity_suffix) else {
             continue;
         };
-        let point_operands = points.iter().filter_map(|point| {
-            (native_stream(&point.id) == Some(stream)
-                && (point.owner_reference.is_none()
-                    || point.owner_reference == Some(entity_suffix))
-                && point.persistent_id() == Some(member.local_id))
-            .then_some(SketchRelationOperand::Point {
-                record_index: point.record_index,
-                persistent_id: point.persistent_id(),
-            })
-        });
-        let curve_operands = curves.iter().filter_map(|curve| {
-            (native_stream(&curve.id) == Some(stream)
-                && (curve.owner_reference.is_none()
-                    || curve.owner_reference == Some(entity_suffix))
-                && (curve.primary_id.get() == member.local_id
-                    || curve.secondary_id != 0 && curve.secondary_id == member.local_id))
-                .then_some(SketchRelationOperand::Curve {
-                    record_index: curve.record_index,
-                    primary_id: curve.primary_id.get(),
-                    secondary_id: curve.secondary_id,
-                })
-        });
-        let mut matches = point_operands.chain(curve_operands);
-        if let (Some(resolved), None) = (matches.next(), matches.next()) {
-            member.resolved_geometry = Some(resolved);
-        } else {
-            member.resolved_geometry = None;
-        }
+        member.resolved_geometry = member_geometry(member, stream, entity_suffix, points, curves);
     }
 }
 
-/// Bind selection members to construction-operand identity chains that
-/// terminate at the same fixed persistent identity record.
 pub(crate) fn bind_extrude_selection_identities(
     members: &mut [DesignExtrudeSelectionMember],
     identities: &[DesignConstructionOperandIdentity],
@@ -311,26 +320,7 @@ pub(crate) fn bind_extrude_selection_identities(
         let Some(stream) = native_stream(&member.id) else {
             continue;
         };
-        let mut matches = identities
-            .iter()
-            .filter(|identity| {
-                native_stream(&identity.id) == Some(stream)
-                    && identity.following_record_index() == member.record_index()
-                    && identity.following_byte_offset() == member.byte_offset()
-                    && identity.persistent_identity().is_some_and(|persistent| {
-                        persistent.local_id == member.local_id
-                            && persistent.asset_id == member.asset_id
-                            && persistent.context_id == member.context_id
-                    })
-            })
-            .collect::<Vec<_>>();
-        matches.sort_by_key(|identity| {
-            identity
-                .wrappers()
-                .first()
-                .map(|wrapper| wrapper.byte_offset)
-        });
-        member.operand_identity_ids = matches
+        member.operand_identity_ids = member_identities(member, stream, identities)
             .into_iter()
             .map(|identity| identity.id.clone())
             .collect();
@@ -346,7 +336,7 @@ pub(super) fn parse_extrude_selection_member(
     let start = usize::try_from(header.byte_offset).ok()?;
     let member = parse_extrude_identity_member(bytes, start, Some(group.scope_record_index))?;
     DesignExtrudeSelectionMember::try_new(
-        crate::records::topology::extrude_selection::DesignExtrudeSelectionMemberDraft {
+        cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionMemberDraft {
             id: String::new(),
             group_record_index: group.record_index,
             group_member_ordinal,
@@ -372,9 +362,7 @@ pub(super) fn parse_extrude_selection_member(
     .ok()
 }
 
-/// Width of a same-segment marked reference.
 pub(super) const MARKED_REFERENCE_LEN: usize = 11;
-/// Bytes between the two chain references of a selection-member scope tail.
 pub(super) const EXTRUDE_SCOPE_TAIL_SEPARATOR: [u8; 3] = [1, 0, 0];
 
 pub(super) struct ParsedExtrudeIdentityMember {
@@ -437,8 +425,6 @@ pub(super) fn parse_extrude_selection_scope_tail(
     ))
 }
 
-/// Fields shared by every selection-member tail form: the identity run up to
-/// and including the optional-slot marker.
 pub(super) struct ExtrudeIdentityFrame {
     pub(super) local_id: u64,
     pub(super) asset_id: String,
@@ -485,7 +471,6 @@ pub(super) fn parse_extrude_identity_frame(
     })
 }
 
-/// Longest extended selection-member tail that a following record header ends.
 pub(super) const EXTRUDE_EXTENDED_TAIL_MAX: usize = 1024;
 
 /// End of an extended selection-member tail that starts at `tail_start`.
@@ -511,10 +496,6 @@ pub(super) fn extended_extrude_tail_end(bytes: &[u8], tail_start: usize) -> Opti
     (bytes.len() > tail_start && !typed_length(bytes.len())).then_some((0, bytes.len()))
 }
 
-/// Parse a selection-member identity frame.
-///
-/// `scope_record_index` names the scope that owns the selection group; the
-/// scope-tail and extended-tail forms are admitted only when it is given.
 pub(super) fn parse_extrude_identity_member(
     bytes: &[u8],
     start: usize,
@@ -657,7 +638,8 @@ pub(super) fn parse_extrude_identity_member_exact(
 }
 
 pub(super) struct ParsedEdgeIdentityMember {
-    pub(super) layout: crate::records::topology::edge_identity::DesignEdgeIdentityLayout,
+    pub(super) layout:
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityLayout,
     pub(super) local_id: u64,
     pub(super) asset_id: String,
     pub(super) asset_id_offset: u64,
@@ -669,7 +651,7 @@ pub(super) fn parse_edge_identity_member(
     bytes: &[u8],
     start: usize,
 ) -> Option<ParsedEdgeIdentityMember> {
-    use crate::records::topology::edge_identity::DesignEdgeIdentityLayout;
+    use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityLayout;
     let layout = if bytes.get(start + 11..start + 23) == Some(&[0; 12]) {
         DesignEdgeIdentityLayout::Full
     } else if bytes.get(start + 11..start + 22) == Some(&[0; 11]) {

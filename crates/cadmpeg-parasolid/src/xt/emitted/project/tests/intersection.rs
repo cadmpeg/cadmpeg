@@ -19,12 +19,13 @@ fn an_off_contract_support_pcurve_is_cleared_and_a_matching_one_kept() {
     use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
     use cadmpeg_ir::math::{Point2, Vector3};
 
-    let plane = |key: &str, normal: Vector3, u_axis: Vector3| Surface {
-        id: SurfaceId::mint(format!("test:model:entity#synthetic:{key}")).unwrap(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(Point3::new(0.0, 0.0, 0.0), normal, u_axis).unwrap(),
-        )),
+    let plane = |key: &str, normal: Vector3, u_axis: Vector3| {
+        Surface::new(
+            SurfaceId::mint(format!("test:model:entity#synthetic:{key}")).unwrap(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(Point3::new(0.0, 0.0, 0.0), normal, u_axis).unwrap(),
+            )),
+        )
     };
     let floor = plane(
         "floor",
@@ -43,6 +44,7 @@ fn an_off_contract_support_pcurve_is_cleared_and_a_matching_one_kept() {
     let side = |surface: &Surface, pcurve: PcurveGeometry| IntcurveSupportSide {
         surface: Some(surface.id.clone()),
         pcurve: Some(pcurve.into()),
+        ..IntcurveSupportSide::new()
     };
     let context = IntcurveSupportContext::try_new(
         [
@@ -64,11 +66,9 @@ fn an_off_contract_support_pcurve_is_cleared_and_a_matching_one_kept() {
             cache: None,
         },
     ));
-    ir.geometry.curves.push(Curve {
-        id: CurveId::mint("test:model:entity#synthetic:meet-curve").unwrap(),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("test:model:entity#synthetic:meet-curve").unwrap(),
+        CurveGeometry::Procedural {
             construction,
             cache: Some(SolvedCurveGeometry::Nurbs(test_nurbs_curve(
                 1,
@@ -77,7 +77,7 @@ fn an_off_contract_support_pcurve_is_cleared_and_a_matching_one_kept() {
                 None,
             ))),
         },
-    });
+    ));
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();

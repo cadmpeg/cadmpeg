@@ -12,15 +12,13 @@ mod source;
 mod stock;
 mod tool;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec_id;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ProgramId, SetupId};
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
@@ -37,12 +35,11 @@ use cadmpeg_ir::topology::Unstated;
 
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, EntryRecord, ObjectRecord, PropertyRecord};
+use crate::property_type::{link_form, LinkForm};
 use operation::operation_id;
 use parameter::{Fields, Owner, Parameters};
 use source::Graph;
 
-/// Whether the document stores a CAM object. A `Path::Feature` with no proxy
-/// is a stored path, not a job or an operation.
 pub(crate) fn holds_manufacturing(objects: &[ObjectRecord], properties: &[PropertyRecord]) -> bool {
     let typed = objects
         .iter()
@@ -56,7 +53,6 @@ pub(crate) fn holds_manufacturing(objects: &[ObjectRecord], properties: &[Proper
     })
 }
 
-/// The function steps, by the class names of the workbench.
 fn is_function(class: &str) -> bool {
     matches!(class, "Stop" | "Comment" | "Fixture")
 }
@@ -65,14 +61,9 @@ fn is_job(class: &str) -> bool {
     class == "ObjectJob"
 }
 
-/// Reads jobs, tools, and operations into `ir.process`. Returns the objects
-/// whose expression bindings it reads: a record or a parameter holds each, or a
-/// loss names it.
-///
-/// A design-depth caller has already projected design features, so a pick can
-/// name one. Geometry depth does not call this.
 pub(crate) fn project(
     ir: &mut CadIr,
+    schema: crate::persistence::Vocabulary,
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
     entries: &[EntryRecord],
@@ -81,8 +72,8 @@ pub(crate) fn project(
     if !holds_manufacturing(objects, properties) {
         return Ok(HashSet::new());
     }
-    let mut parameters = Parameters::new(Graph::new(ir, objects, properties, entries), ir);
-    let scope = crate::product::document_definition_id()?;
+    let mut parameters = Parameters::new(Graph::new(ir, schema, objects, properties, entries), ir);
+    let scope = crate::native::document_definition_id()?;
     let scoped = ir.design.scopes.iter().any(|item| item.definition == scope);
     let mut bits = BTreeMap::new();
     let mut controllers = Vec::new();
@@ -152,45 +143,35 @@ pub(crate) fn project(
     Ok(read)
 }
 
-/// The most groups, or modifiers, that nest in one another. A group is three
-/// levels of the 128 that a document may nest.
 const DEPTH: usize = 32;
 
-/// A step of a job's operation list.
 enum StepRef<'a> {
     Operation(&'a ObjectRecord),
     Function(&'a ObjectRecord),
     Folder(String, Vec<StepRef<'a>>),
 }
 
-/// The operations whose path a modifier takes.
 struct Inputs<'a> {
     operations: Vec<&'a ObjectRecord>,
-    /// An input is no operation of the modifier's setup.
     lost: bool,
 }
 
-/// The steps that jobs have claimed.
 #[derive(Default)]
 struct Steps<'a> {
-    /// The job of each step.
     claimed: HashMap<&'a str, &'a str>,
-    /// The inputs of each modifier.
     inputs: HashMap<&'a str, Inputs<'a>>,
 }
 
-/// The objects an operation takes the path of, where it is a modifier: one
-/// whose `Base` links whole objects.
 fn inputs<'a>(graph: &Graph<'a>, object: &ObjectRecord) -> Option<Vec<&'a ObjectRecord>> {
     let base = graph.names.property(object, "Base")?;
-    let whole = base.type_name.starts_with("App::PropertyLink")
-        && !base.type_name.starts_with("App::PropertyLinkSub");
+    let whole = matches!(
+        link_form(&base.type_name),
+        Some(LinkForm::Link | LinkForm::LinkList)
+    );
     whole.then(|| graph.links(object, "Base"))
 }
 
 impl<'a> Steps<'a> {
-    /// Claims the operation and its inputs for the job, inputs first. An
-    /// operation is in one setup, and takes no path that takes its own.
     fn claim(
         &mut self,
         parameters: &mut Parameters<'a>,
@@ -318,15 +299,12 @@ impl<'a> Steps<'a> {
     }
 }
 
-/// A job: one setup, and the program that outputs it.
 struct Job<'a> {
     object: &'a ObjectRecord,
     setup: SetupId,
     program: ProgramId,
     steps: Vec<StepRef<'a>>,
-    /// The operations, each after its inputs.
     operations: Vec<&'a ObjectRecord>,
-    /// The setup sheet, the stock, and the clones that no other job holds.
     held: HashSet<&'a str>,
     unstated: bool,
 }
@@ -380,8 +358,6 @@ impl<'a> Job<'a> {
         give(parameters, object, detail);
     }
 
-    /// Reads the values of a setup sheet, a stock, or a clone that the job
-    /// alone holds.
     fn rest(&self, fields: &mut Fields<'_, 'a>) {
         if self.held.contains(fields.object.id().as_str()) {
             fields.rest();
@@ -459,41 +435,36 @@ impl<'a> Job<'a> {
         fields.rest();
         unstated |= fields.unstated;
         ir.process.setups.push(Setup {
-            id: self.setup.clone(),
-            scope: scope.clone(),
             name: Some(name.clone()),
             job,
             axes,
             steps: listed,
             workpieces: workpieces.setups,
-            fixtures: None,
             stock: stock.map(chosen),
-            wcs: Wcs {
-                orientation: Some(chosen(WcsOrientation::Model)),
-                origin: Some(chosen(WcsOrigin::ModelOrigin)),
-                placement: None,
-            },
             work_offsets,
-            machine: None,
             unstated: unstated.then_some(Unstated::Members),
             native_ref: native_record_id(self.object.id().clone()),
+            ..Setup::new(
+                self.setup.clone(),
+                scope.clone(),
+                Wcs {
+                    orientation: Some(chosen(WcsOrientation::Model)),
+                    origin: Some(chosen(WcsOrigin::ModelOrigin)),
+                    ..Wcs::new()
+                },
+            )
         });
         ir.process.programs.push(Program {
-            id: self.program,
             name: Some(name),
             steps: vec![ProgramStep::Setup(self.setup)],
             post,
-            machine: None,
-            output,
-            unstated: None,
             native_ref: native_record_id(self.object.id().clone()),
+            ..Program::new(self.program, output)
         });
         Ok(())
     }
 }
 
-/// The job's kind and the motion it is programmed for. A new job stores `2D`
-/// whatever its operations move, so `2D` states no motion.
 fn job_type(fields: &mut Fields<'_, '_>) -> (Option<Choice<JobKind>>, Option<AxisClass>) {
     let Some(option) = fields.option("JobType") else {
         return (None, None);
@@ -510,11 +481,11 @@ fn job_type(fields: &mut Fields<'_, '_>) -> (Option<Choice<JobKind>>, Option<Axi
     let kind = (kind.is_some() || !parameters.is_empty()).then_some(Choice {
         value: kind,
         parameters,
+        ..Choice::new()
     });
     (kind, axes)
 }
 
-/// The work offset of a fixture's G code: G54 is the first.
 fn work_offset(code: &str) -> Option<WorkOffset> {
     let number = match code.strip_prefix("G59.") {
         Some(tenth) => 6 + tenth.parse::<u32>().ok().filter(|n| (1..=9).contains(n))?,
@@ -570,8 +541,6 @@ fn read_steps<'a>(
     Ok(read)
 }
 
-/// Reads a function step. The step has no name, so the object's label is a
-/// parameter of the setup. Its path is what its function outputs.
 fn function(fields: &mut Fields<'_, '_>) -> Option<FunctionStep> {
     let class = fields.parameters.graph.class(fields.object)?;
     let native = |text: &str| NonBlankString::new(text).map(NcFunction::Native);
@@ -601,22 +570,17 @@ fn function(fields: &mut Fields<'_, '_>) -> Option<FunctionStep> {
     fields.held(&["Label"]);
     fields.rest();
     Some(FunctionStep {
-        function: function?,
         suppressed,
         native_ref: native_record_id(fields.object.id().clone()),
+        ..FunctionStep::new(function?)
     })
 }
 
-/// The negation of `Active`.
 fn suppressed(fields: &mut Fields<'_, '_>) -> Option<ProcessDimension<bool>> {
-    fields.boolean("Active").map(|active| match active {
-        Dimension::Literal(active) => Dimension::Literal(!active),
-        Dimension::Parameter(active) => Dimension::Negated(active),
-        Dimension::Negated(inactive) => Dimension::Parameter(inactive),
-    })
+    let active = fields.boolean("Active")?;
+    Some(active.opposite(|active| !active))
 }
 
-/// A loss that no record's fields charge.
 fn give(parameters: &mut Parameters<'_>, object: &ObjectRecord, detail: &str) {
     let label = parameters.graph.label(object);
     let note = FreecadLossCode::ProcessOperandNotTransferred
@@ -627,18 +591,12 @@ fn give(parameters: &mut Parameters<'_>, object: &ObjectRecord, detail: &str) {
 fn chosen<T>(value: T) -> Choice<T> {
     Choice {
         value: Some(value),
-        parameters: BTreeSet::new(),
+        ..Choice::new()
     }
 }
 
 fn native_name(value: &str) -> Result<NativeName, CodecError> {
-    Ok(NativeName {
-        codec: codec_id!("fcstd"),
-        value: NativeNameValue::Text(
-            NonBlankString::new(value)
-                .ok_or_else(|| CodecError::malformed("empty process text"))?,
-        ),
-    })
+    crate::facts::native_name(value).ok_or_else(|| CodecError::malformed("empty process text"))
 }
 
 fn split_output(path: &str) -> ProgramOutput {
@@ -660,61 +618,16 @@ fn split_output(path: &str) -> ProgramOutput {
         filename: NonBlankString::new(filename),
         folder,
         extension: extension.and_then(NonBlankString::new),
-        unit: None,
+        ..ProgramOutput::new()
     }
 }
 
 fn blank_output() -> ProgramOutput {
-    ProgramOutput {
-        filename: None,
-        folder: None,
-        extension: None,
-        unit: None,
-    }
+    ProgramOutput::new()
 }
 
 fn blank_technology() -> Technology {
-    Technology {
-        feeds: BTreeMap::new(),
-        spindle: None,
-        spindle_direction: None,
-        coolant: None,
-        stepover: None,
-        stepdown: None,
-        stock_to_leave_radial: None,
-        stock_to_leave_axial: None,
-        tolerance: None,
-        cut_mode: None,
-        stepdown_rule: None,
-        stepover_rule: None,
-        multiple_depths: None,
-        finishing_stepdown: None,
-        finishing_stepover: None,
-        compensation: None,
-        repeat_final_pass: None,
-        closed_pass_overlap: None,
-        corners: None,
-        roughing_passes: None,
-        finishing_passes: None,
-        pass_transition: None,
-        reduce_feed: None,
-        pass_angle: None,
-        roughing_pass_count: None,
-        tabs: None,
-        chamfer: None,
-        jet_cut: None,
-        rest: None,
-        helix_rise: None,
-        thread_hand: None,
-        thread_depth: None,
-        thread_infeed_angle: None,
-        angular_stepover: None,
-        axial_offset: None,
-        intermediate_stepdown: None,
-        stepdown_count: None,
-        bottom_up: None,
-        turning_side: None,
-    }
+    Technology::new()
 }
 
 #[cfg(test)]

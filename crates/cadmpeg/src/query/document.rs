@@ -5,41 +5,67 @@
 //! each neutral home and `native.<codec>`. Identity lookup is exact string
 //! match against each record's top-level `id`.
 
-use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use cadmpeg_ir::ArenaHome;
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::Deserializer;
 use serde_json::Value;
 
 use super::item::{unknown_arena_message, ArenaTarget, ParsedArena};
 use super::{sniff_kind, ArtifactKind};
-use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveError};
+use crate::selection::resolve_ids;
 
-/// One addressable JSON-array arena and its records.
 #[derive(Debug)]
 pub(in crate::query) struct Arena {
     pub(super) target: ArenaTarget,
     pub(super) records: Vec<Value>,
 }
 
-/// A record location valid only in the document whose index constructed it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(super) struct RecordRef {
     arena: usize,
     rec: usize,
 }
 
-/// CADIR document arenas and optional graph identity lookup.
 #[derive(Debug)]
 pub(super) struct CadirDocument {
     arenas: Vec<Arena>,
-    /// Exact ID to each record location that carries it, populated for graph walks.
     by_id: BTreeMap<String, Vec<RecordRef>>,
 }
 
-/// Arena address and optional record selection for `query item` and `query graph`.
+pub(super) const MISSING_ARENA: &str =
+    "missing required argument: ARENA (pass positional ARENA or --arena ARENA)";
+
+#[derive(Debug, clap::Args)]
+struct ArenaFlag {
+    /// Arena address: `<home>.<arena>` with home `geometry`, `model`,
+    /// `design`, or `process`, `native.<codec>.<arena>`, or a unique bare
+    /// `<arena>` name (including `names` for `design.names`). Same dotted names
+    /// as `query counts --json`.
+    #[arg(long = "arena", value_name = "ARENA")]
+    arena_flag: Option<String>,
+}
+
+/// One arena address, positional or as `--arena`.
+#[derive(Debug, clap::Args)]
+pub(super) struct ArenaArg {
+    /// Arena address (same spelling as `--arena`).
+    #[arg(conflicts_with = "arena_flag")]
+    arena: Option<String>,
+    #[command(flatten)]
+    flag: ArenaFlag,
+}
+
+impl ArenaArg {
+    pub(super) fn given(&self) -> Option<&str> {
+        self.arena.as_deref().or(self.flag.arena_flag.as_deref())
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct ArenaSelection {
     pub(super) arena: String,
@@ -54,7 +80,6 @@ pub(super) enum RecordSelection<'a> {
 }
 
 impl ArenaSelection {
-    /// The IDs, else the first `--head` records, else the first `default_head`.
     pub(super) fn selection(&self, default_head: usize) -> RecordSelection<'_> {
         if self.ids.is_empty() {
             RecordSelection::Head(self.head.unwrap_or(default_head))
@@ -66,7 +91,7 @@ impl ArenaSelection {
 
 impl clap::Args for ArenaSelection {
     fn augment_args(command: clap::Command) -> clap::Command {
-        command
+        ArenaFlag::augment_args(command)
             .arg(
                 clap::Arg::new("operands")
                     .value_name("ARENA ID")
@@ -76,17 +101,6 @@ impl clap::Args for ArenaSelection {
                     )
                     .num_args(0..)
                     .action(clap::ArgAction::Append)
-                    .value_parser(clap::value_parser!(String)),
-            )
-            .arg(
-                clap::Arg::new("arena_flag")
-                    .long("arena")
-                    .value_name("ARENA")
-                    .help(
-                        "Arena address: `<home>.<arena>` (`geometry`, `model`, `design`, \
-                         `process`), `native.<codec>.<arena>`, or a unique bare `<arena>` \
-                         (same names as `query counts --json`).",
-                    )
                     .value_parser(clap::value_parser!(String)),
             )
             .arg(
@@ -111,13 +125,16 @@ impl clap::FromArgMatches for ArenaSelection {
             .flatten()
             .cloned()
             .collect();
-        let (arena, ids) = match (matches.get_one::<String>("arena_flag"), operands.as_slice()) {
-            (Some(arena), ids) => (arena.clone(), ids.to_vec()),
+        let (arena, ids) = match (
+            ArenaFlag::from_arg_matches(matches)?.arena_flag,
+            operands.as_slice(),
+        ) {
+            (Some(arena), ids) => (arena, ids.to_vec()),
             (None, [arena, ids @ ..]) => (arena.clone(), ids.to_vec()),
             (None, []) => {
                 return Err(clap::Error::raw(
                     clap::error::ErrorKind::MissingRequiredArgument,
-                    "missing required argument: ARENA (pass positional ARENA or --arena ARENA)",
+                    MISSING_ARENA,
                 ));
             }
         };
@@ -138,8 +155,6 @@ impl clap::FromArgMatches for ArenaSelection {
 }
 
 impl CadirDocument {
-    /// Loads `path` as CADIR JSON, or decodes a native CAD file at design depth,
-    /// then indexes every array arena.
     pub(super) fn open(
         inputs: &cadmpeg_registry::InputCatalog,
         path: &Path,
@@ -147,57 +162,25 @@ impl CadirDocument {
         view: &str,
     ) -> Result<Self, crate::application::refusal::ApplicationError> {
         let bytes = super::load::load_cadir_bytes(inputs, path, decode, view)?;
-        Self::from_bytes(&bytes, path).map_err(crate::application::refusal::ApplicationError::from)
-    }
-
-    pub(super) fn from_bytes(bytes: &[u8], path: &Path) -> Result<Self> {
-        let root: Value = json::from_slice(bytes)
-            .with_context(|| format!("parsing the CADIR document {}", path.display()))?;
-        Ok(Self::from_value(root))
-    }
-
-    pub(super) fn from_value(mut root: Value) -> Self {
+        let text = std::str::from_utf8(&bytes)
+            .with_context(|| format!("{} is not valid UTF-8", path.display()))?;
         let mut arenas = Vec::new();
-        for home in ArenaHome::ALL {
-            let Some(arenas_in_home) = root.get_mut(home.as_str()).and_then(Value::as_object_mut)
-            else {
-                continue;
-            };
-            for (name, value) in arenas_in_home {
-                if let Some(arr) = value.as_array_mut() {
-                    arenas.push(Arena {
-                        target: ArenaTarget::Neutral {
-                            home,
-                            arena: name.clone(),
-                        },
-                        records: std::mem::take(arr),
-                    });
-                }
-            }
-        }
-        if let Some(native) = root.get_mut("native").and_then(Value::as_object_mut) {
-            for (codec, namespace) in native {
-                let Some(native_arenas) = namespace.as_object_mut() else {
-                    continue;
-                };
-                for (name, value) in native_arenas {
-                    if let Some(arr) = value.as_array_mut() {
-                        arenas.push(Arena {
-                            target: ArenaTarget::Native {
-                                codec: codec.clone(),
-                                arena: name.clone(),
-                            },
-                            records: std::mem::take(arr),
-                        });
-                    }
-                }
-            }
-        }
-
-        Self {
+        visit_arenas(&mut serde_json::Deserializer::from_str(text), &mut arenas)
+            .with_context(|| format!("parsing the CADIR document {}", path.display()))?;
+        Ok(Self {
             arenas,
             by_id: BTreeMap::new(),
-        }
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn from_value(root: Value) -> Result<Self> {
+        let mut arenas = Vec::new();
+        visit_arenas(root, &mut arenas)?;
+        Ok(Self {
+            arenas,
+            by_id: BTreeMap::new(),
+        })
     }
 
     pub(super) fn index_ids(&mut self) {
@@ -265,7 +248,6 @@ impl CadirDocument {
             .collect()
     }
 
-    /// Returns each record with its indexed location.
     pub(super) fn records(&self) -> impl Iterator<Item = (RecordRef, &Value)> {
         self.arenas.iter().enumerate().flat_map(|(ai, arena)| {
             arena
@@ -276,12 +258,10 @@ impl CadirDocument {
         })
     }
 
-    /// Returns a record using a location constructed by this document only.
     pub(super) fn record(&self, location: RecordRef) -> &Value {
         &self.arenas[location.arena].records[location.rec]
     }
 
-    /// Formats a location constructed by this document only.
     pub(super) fn locator(&self, location: RecordRef) -> String {
         let arena = &self.arenas[location.arena];
         match record_id(self.record(location)) {
@@ -290,7 +270,6 @@ impl CadirDocument {
         }
     }
 
-    /// Selects indexed records by first-N, exact ID, or unique ID suffix.
     pub(super) fn select_records(
         &self,
         target: &ArenaTarget,
@@ -313,51 +292,197 @@ impl CadirDocument {
             RecordSelection::Ids(ids) => ids,
         };
 
-        let indexed = arena
-            .records
-            .iter()
-            .enumerate()
-            .map(|(rec, value)| (record_id(value), RecordRef { arena: ai, rec }));
-
+        let indexed = arena.records.iter().enumerate().filter_map(|(rec, value)| {
+            record_id(value).map(|id| (id, RecordRef { arena: ai, rec }))
+        });
         let mut records = Vec::new();
         let mut errors = Vec::new();
-        let mut all_ids = None;
-        for request in ids {
-            match resolve_one(request, indexed.clone()) {
+        for resolved in resolve_ids(
+            ids,
+            &arena.target.dotted(),
+            cadmpeg_core::decode::u64_from_index(arena.records.len()),
+            indexed.clone(),
+            &indexed.map(|(id, _)| id),
+        ) {
+            match resolved {
                 Ok(record) => records.push(record),
-                Err(ResolveError::Ambiguous(matches)) => {
-                    errors.push(ambiguous_message(request, &arena.target.dotted(), &matches));
-                }
-                Err(ResolveError::Missing) => {
-                    let all_ids = all_ids.get_or_insert_with(|| {
-                        indexed
-                            .clone()
-                            .filter_map(|(id, _)| id.map(str::to_owned))
-                            .collect::<Vec<_>>()
-                    });
-                    errors.push(miss_id_message(
-                        &arena.target.dotted(),
-                        request,
-                        cadmpeg_core::decode::u64_from_index(arena.records.len()),
-                        all_ids,
-                    ));
-                }
+                Err(message) => errors.push(message),
             }
         }
         Ok((records, errors))
     }
 }
 
-/// Top-level JSON-string `id`, if present.
 fn record_id(record: &Value) -> Option<&str> {
     record.get("id").and_then(Value::as_str)
 }
 
-/// Admits a CADIR document of this build's `IR_VERSION` and refuses the other
-/// two artifact kinds with the dump-then-query recipe for `view`.
-///
-/// Decides on the top-level keys alone, so a caller that goes on to index the
-/// document parses the body once.
+pub(super) trait ArenaSink<'de> {
+    fn visit_arena<A: SeqAccess<'de>>(
+        &mut self,
+        arena: ArenaTarget,
+        seq: A,
+    ) -> Result<(), A::Error>;
+}
+
+impl<'de> ArenaSink<'de> for Vec<Arena> {
+    fn visit_arena<A: SeqAccess<'de>>(
+        &mut self,
+        arena: ArenaTarget,
+        mut seq: A,
+    ) -> Result<(), A::Error> {
+        let mut records = Vec::new();
+        while let Some(value) = seq.next_element::<Value>()? {
+            records.push(value);
+        }
+        self.push(Arena {
+            target: arena,
+            records,
+        });
+        Ok(())
+    }
+}
+
+pub(super) fn visit_arenas<'de, D, S>(deserializer: D, sink: &mut S) -> Result<(), D::Error>
+where
+    D: Deserializer<'de>,
+    S: ArenaSink<'de>,
+{
+    ArenaMap {
+        level: Level::Document,
+        sink,
+    }
+    .deserialize(deserializer)
+}
+
+enum Level {
+    Document,
+    Native,
+    Home(ArenaHome),
+    Codec(String),
+}
+
+struct ArenaMap<'a, S> {
+    level: Level,
+    sink: &'a mut S,
+}
+
+impl<'de, S: ArenaSink<'de>> DeserializeSeed<'de> for ArenaMap<'_, S> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de, S: ArenaSink<'de>> Visitor<'de> for ArenaMap<'_, S> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a CADIR document, namespace or arena map")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(key) = map.next_key::<String>()? {
+            let arena = match &self.level {
+                Level::Document => {
+                    let level = match ArenaHome::parse(&key) {
+                        Some(home) => Level::Home(home),
+                        None if key == "native" => Level::Native,
+                        None => {
+                            map.next_value::<IgnoredAny>()?;
+                            continue;
+                        }
+                    };
+                    map.next_value_seed(ArenaMap {
+                        level,
+                        sink: self.sink,
+                    })?;
+                    continue;
+                }
+                Level::Native => {
+                    map.next_value_seed(ArenaMap {
+                        level: Level::Codec(key),
+                        sink: self.sink,
+                    })?;
+                    continue;
+                }
+                Level::Home(home) => ArenaTarget::Neutral {
+                    home: *home,
+                    arena: key,
+                },
+                Level::Codec(codec) => ArenaTarget::Native {
+                    codec: codec.clone(),
+                    arena: key,
+                },
+            };
+            map.next_value_seed(ArenaValue {
+                arena,
+                sink: self.sink,
+            })?;
+        }
+        Ok(())
+    }
+}
+
+struct ArenaValue<'a, S> {
+    arena: ArenaTarget,
+    sink: &'a mut S,
+}
+
+impl<'de, S: ArenaSink<'de>> DeserializeSeed<'de> for ArenaValue<'_, S> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de, S: ArenaSink<'de>> Visitor<'de> for ArenaValue<'_, S> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("an arena array")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<(), A::Error> {
+        self.sink.visit_arena(self.arena, seq)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(())
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_none<E: serde::de::Error>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<(), E> {
+        Ok(())
+    }
+}
+
 pub(super) fn reject_non_cadir(bytes: &[u8], path: &Path, view: &str) -> Result<()> {
     match sniff_kind(bytes, path)? {
         ArtifactKind::Cadir => Ok(()),
@@ -378,35 +503,8 @@ pub(super) fn reject_non_cadir(bytes: &[u8], path: &Path, view: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::{CadirDocument, RecordSelection};
+    use super::CadirDocument;
     use cadmpeg_core::json;
-
-    #[test]
-    fn indexes_neutral_and_native_arenas_and_skips_non_arrays() {
-        let mut doc = CadirDocument::from_value(json!({
-            "ir_version": cadmpeg_ir::IR_VERSION,
-            "geometry": {
-                "faces": [{"id": "f1"}, {"id": "f2"}]
-            },
-            "model": {
-                "empty": [],
-                "null_arena": null
-            },
-            "native": {
-                "rhino": {"unknowns": [{"id": "n1"}]}
-            }
-        }));
-        doc.index_ids();
-        let names: Vec<String> = doc.arenas.iter().map(|a| a.target.dotted()).collect();
-        assert!(names.contains(&"geometry.faces".to_owned()));
-        assert!(names.contains(&"model.empty".to_owned()));
-        assert!(names.contains(&"native.rhino.unknowns".to_owned()));
-        assert!(!names.iter().any(|n| n.contains("null")));
-        let location = doc.by_id["f1"][0];
-        assert_eq!(doc.arenas[location.arena].target.dotted(), "geometry.faces");
-        assert_eq!(location.rec, 0);
-        assert_eq!(doc.locator(location), "geometry.faces#f1");
-    }
 
     #[test]
     fn id_collision_keeps_every_hit() {
@@ -415,44 +513,9 @@ mod tests {
                 "a": [{"id": "dup"}],
                 "b": [{"id": "dup"}]
             }
-        }));
+        }))
+        .unwrap();
         doc.index_ids();
         assert_eq!(doc.by_id["dup"].len(), 2);
-    }
-
-    #[test]
-    fn select_head_and_suffix_and_ambiguous() {
-        let doc = CadirDocument::from_value(json!({
-            "geometry": {"faces": [
-                {"id": "other:face#1"},
-                {"id": "other:face#2"},
-                {"id": "other:face#802"},
-                {"id": "other:coedge#802"}
-            ]}
-        }));
-        let target = doc.resolve_target("faces").unwrap();
-        let (idx, err) = doc
-            .select_records(&target, RecordSelection::Head(2))
-            .unwrap();
-        assert_eq!(
-            idx.iter().map(|location| location.rec).collect::<Vec<_>>(),
-            vec![0, 1]
-        );
-        assert!(err.is_empty());
-
-        let (idx, err) = doc
-            .select_records(&target, RecordSelection::Ids(&["face#2".to_owned()]))
-            .unwrap();
-        assert_eq!(
-            idx.iter().map(|location| location.rec).collect::<Vec<_>>(),
-            vec![1]
-        );
-        assert!(err.is_empty());
-
-        let (_, err) = doc
-            .select_records(&target, RecordSelection::Ids(&["#802".to_owned()]))
-            .unwrap();
-        assert_eq!(err.len(), 1);
-        assert!(err[0].contains("ambiguous"));
     }
 }

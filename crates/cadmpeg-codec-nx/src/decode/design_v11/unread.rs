@@ -10,9 +10,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::operation::{Operands, Stated};
 use super::parameters::Parameters;
 use crate::loss::NxLossCode;
-use crate::native::operation::{Definition, History, Operation};
+use crate::native::operation::{Definition, History, Operation, SketchEntityContent};
+use crate::om::operation_state::OperationState;
 
-/// Operation labels, each with the number of operations it names.
 #[derive(Default)]
 struct Labels<'a>(BTreeMap<&'a str, usize>);
 
@@ -35,18 +35,16 @@ impl<'a> Labels<'a> {
     }
 }
 
-/// The unread operations and sketch entities of one history.
 #[derive(Default)]
 pub(super) struct Unread<'a> {
     native: Labels<'a>,
     unresolved: Labels<'a>,
     incomplete: Labels<'a>,
     sketch_entities: usize,
+    sketches: usize,
 }
 
 impl<'a> Unread<'a> {
-    /// Notes what `stated` leaves unread of `operation`. A history node holds
-    /// no construction to read.
     pub(super) fn note(&mut self, operation: &'a Operation, stated: &Stated) {
         match &stated.operation {
             FeatureOperation::Native { .. } => {
@@ -59,22 +57,44 @@ impl<'a> Unread<'a> {
             _ => {}
         }
         if let Definition::Sketch(sketch) = &operation.definition {
-            self.sketch_entities += sketch.entities.len();
+            self.sketches += 1;
+            self.sketch_entities += sketch
+                .entities
+                .iter()
+                .filter(|entity| matches!(entity.content, SketchEntityContent::Native(_)))
+                .count();
         }
     }
 
-    /// Charges what was noted, and the states and values of `history` and
-    /// `parameters` that the decoder does not read.
     pub(super) fn charge(
         &self,
         history: &History,
         parameters: &Parameters,
         losses: &mut Vec<LossNote>,
     ) {
-        if !history.operations.is_empty() {
+        let unstated = history
+            .operations
+            .iter()
+            .filter(|operation| {
+                let state = operation.state;
+                state.and_then(OperationState::suppressed).is_none()
+            })
+            .count();
+        if unstated != 0 {
             losses.push(NxLossCode::FeatureSuppressionUnresolved.note(format!(
-                "The decoder reads no suppression state of the {} NX feature operation(s).",
-                history.operations.len()
+                "The decoder reads no suppression state of the {unstated} NX feature operation(s)."
+            )));
+        }
+        let counted = |test: fn(OperationState) -> bool| {
+            let states = history.operations.iter().filter_map(|record| record.state);
+            states.filter(|state| test(*state)).count()
+        };
+        let failed = counted(OperationState::failed);
+        let following = counted(OperationState::follows_current_feature);
+        if failed + following != 0 {
+            losses.push(NxLossCode::FeatureStateOmitted.note(format!(
+                "{failed} NX feature operation(s) failed or give a warning, and {following} follow \
+                 the current feature. The decoder states neither."
             )));
         }
         if !history.arrangements.is_empty() {
@@ -116,6 +136,12 @@ impl<'a> Unread<'a> {
             losses.push(NxLossCode::SketchNativeSemantics.note(format!(
                 "{} NX sketch entit(ies) state their native class and no solved curve.",
                 self.sketch_entities
+            )));
+        }
+        if self.sketches != 0 {
+            losses.push(NxLossCode::SketchConstraintsUnread.note(format!(
+                "The decoder reads no constraint and no dimension of the {} NX sketch(es).",
+                self.sketches
             )));
         }
     }

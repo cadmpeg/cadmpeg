@@ -1,48 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{combine_operation_identity_role, CombineOperandRole};
-use crate::test_support::{indexed_header, lp_ascii, push_marked_reference, with_another_property};
+use super::browser_node;
+use crate::design::decode::meta::StreamTypes;
+use crate::design::test_support::indexed_record_offsets_for_test;
+use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
+use cadmpeg_f3d_native::records::presentation::{
+    BODY_PRESENTATION_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID,
+};
 
-const SELECTION: u32 = 92;
-
-/// The operation-identity record of an operand, with a `flag` property of the
-/// type `flag.0` and the value `flag.1`.
-fn operand(flag: Option<(&str, &[u8])>) -> Vec<u8> {
-    let mut record = Vec::new();
-    indexed_header(&mut record, *b"283", 91);
-    record.extend_from_slice(&[0; 9]);
-    record.push(1);
-    record.extend_from_slice(&u32::from(flag.is_some()).to_le_bytes());
-    if let Some((type_name, value)) = flag {
-        lp_ascii(&mut record, "DcFeatureOperationIdFlag");
-        lp_ascii(&mut record, type_name);
-        record.extend_from_slice(value);
-    }
-    record.extend_from_slice(&1u32.to_le_bytes());
-    push_marked_reference(&mut record, SELECTION);
-    record
-}
+const NODE: u32 = 30;
 
 #[test]
-fn the_operation_flag_separates_a_tool_from_the_target_beside_another_property() {
-    let target = operand(None);
-    let tool = operand(Some(("IntrinsicMetaTypeuint64", &7u64.to_le_bytes())));
-    for (target, tool) in [
-        (target.clone(), tool.clone()),
-        (
-            with_another_property(&target, 21),
-            with_another_property(&tool, 21),
-        ),
-    ] {
-        assert!(matches!(
-            combine_operation_identity_role(&target, SELECTION),
-            Some(CombineOperandRole::Target)
-        ));
-        assert!(matches!(
-            combine_operation_identity_role(&tool, SELECTION),
-            Some(CombineOperandRole::Tool { identity: 7 })
-        ));
-    }
-    let untyped = operand(Some(("IntrinsicMetaTypebool", &[1])));
-    assert!(combine_operation_identity_role(&untyped, SELECTION).is_none());
+fn a_record_of_another_registered_type_is_no_body_node() {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"257", NODE);
+    bytes.extend_from_slice(&[0; 10]);
+    lp_utf16(&mut bytes, "11111111-2222-4333-8444-555555555555");
+    bytes.extend_from_slice(&[0, 1]);
+    push_reference_u64(&mut bytes, 50);
+    push_reference_u64(&mut bytes, 60);
+    indexed_header(&mut bytes, *b"262", NODE);
+    let records = indexed_record_offsets_for_test(&bytes);
+    let entity = |guid: Option<&'static str>| {
+        let types = guid
+            .map(|guid| (u64::from(NODE), (guid, 1)))
+            .into_iter()
+            .collect::<StreamTypes<'_>>();
+        browser_node((&bytes, &records, &types), NODE).map(|node| node.body_entity_suffix)
+    };
+    assert_eq!(entity(Some(BROWSER_NODE_TYPE_GUID)), Some(50));
+    assert_eq!(entity(None), Some(50));
+    assert_eq!(entity(Some(BODY_PRESENTATION_BASE_TYPE_GUID)), None);
 }

@@ -7,6 +7,7 @@ use crate::decode::section::{SectionEntity, SectionGeometry};
 use crate::feature::definitions::*;
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn opaque_owner(id: u32, selector: u32, offset: usize) -> SegmentRow {
@@ -26,7 +27,6 @@ fn opaque_owner(id: u32, selector: u32, offset: usize) -> SegmentRow {
 }
 
 fn definition(circles: bool, selector: u32) -> FeatureDefinition {
-    // These are authored source-model rows, not serialized corpus records.
     let rows = if circles {
         vec![
             SegmentRow::Circle(FeatureCircleSegment {
@@ -108,10 +108,14 @@ fn definition(circles: bool, selector: u32) -> FeatureDefinition {
 }
 
 fn emit(definition: &FeatureDefinition) -> Vec<SectionEntity> {
+    emit_with_solved(definition, &BTreeSet::new())
+}
+
+fn emit_with_solved(definition: &FeatureDefinition, solved: &BTreeSet<u32>) -> Vec<SectionEntity> {
     let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("conic-owner", &[]));
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    let sketch = SketchId::mint("creo:model:sketch#offset:731").expect("authored sketch");
+    let sketch = mint::<SketchId>("creo:model:sketch#offset:731");
     let table = definition.segments.as_ref().expect("authored source table");
     let unique: BTreeSet<_> = table.rows.unique_ids().collect();
     let ambiguous = table.rows.ids().filter(|id| !unique.contains(id)).collect();
@@ -136,7 +140,7 @@ fn emit(definition: &FeatureDefinition) -> Vec<SectionEntity> {
                 unique_saved_ids: &empty_ids,
                 ambiguous_segment_ids: &ambiguous,
                 complete_segment_table: table.is_complete(),
-                solved: &empty_ids,
+                solved,
                 retained_circle_source: None,
                 segment_geometries: &empty_solved_geometries,
                 resolved_segment_geometries: &empty_solved_geometries,
@@ -190,7 +194,7 @@ fn unplaced_section_keeps_local_line_and_reports_missing_model_curve() {
     let unique = BTreeSet::from([7]);
     let scan = crate::test_support::empty_container_scan();
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let sketch = SketchId::mint("creo:model:sketch#71").expect("valid sketch");
+    let sketch = mint::<SketchId>("creo:model:sketch#71");
     let mut losses = Vec::new();
     let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let (entities, _) = crate::decode::with_service_context(|ctx| {
@@ -253,13 +257,14 @@ pub(in crate::decode) fn authored_conic_incidence() -> Vec<SectionRelation> {
         .into_iter()
         .map(|entity| (entity.id, entity.geometry))
         .collect();
-    let sketch = SketchId::mint("creo:model:sketch#offset:731").expect("authored sketch");
+    let sketch = mint::<SketchId>("creo:model:sketch#offset:731");
     crate::decode::with_service_context(|ctx| {
         super::skamp_constraints::section_skamp_constraints_for_geometry(
             ctx,
             &definition,
             &sketch,
             Some(&geometry),
+            None,
         )
     })
     .expect("retain source-backed incidence")
@@ -277,6 +282,15 @@ fn complete_conic_owners_emit_conic_for_every_uninterpreted_selector() {
             .iter()
             .all(|entity| emitted_kind(entity) == "conic"));
     }
+}
+
+#[test]
+fn a_conic_of_the_solved_entity_table_is_no_construction_geometry() {
+    let construction: Vec<_> = emit_with_solved(&definition(false, 0), &BTreeSet::from([41]))
+        .iter()
+        .map(|entity| (entity.id.as_str().ends_with("41"), entity.construction))
+        .collect();
+    assert_eq!(construction, [(true, false), (false, true)]);
 }
 
 #[test]
@@ -325,13 +339,14 @@ fn explicit_circle_owner_still_allows_source_backed_concentric_constraint() {
         .into_iter()
         .map(|entity| (entity.id, entity.geometry))
         .collect();
-    let sketch = SketchId::mint("creo:model:sketch#offset:731").expect("authored sketch");
+    let sketch = mint::<SketchId>("creo:model:sketch#offset:731");
     let constraints = crate::decode::with_service_context(|ctx| {
         super::skamp_constraints::section_skamp_constraints_for_geometry(
             ctx,
             &definition,
             &sketch,
             Some(&geometry),
+            None,
         )
     })
     .expect("explicit circular owner control");
@@ -368,7 +383,7 @@ fn conic_incidence_retains_its_entities_instead_of_false_concentric() {
     assert_eq!(native_kind, "creo:skamp:0");
     assert!(*indexed);
     assert!(parameter.is_none());
-    let sketch = SketchId::mint("creo:model:sketch#offset:731").expect("authored sketch");
+    let sketch = mint::<SketchId>("creo:model:sketch#offset:731");
     assert_eq!(
         entities,
         &vec![

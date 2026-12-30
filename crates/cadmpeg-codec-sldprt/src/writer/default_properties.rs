@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::attributes::{AttributeValue, SourceAttribute};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::Annotations;
@@ -15,18 +16,17 @@ use crate::container::{
     Block, BlockName, ContainerScan, PayloadFamily, Section, SolidWorksEnvelopeScan,
 };
 use crate::metadata::{
-    is_saved_property_attribute as is_property, is_saved_property_owner as is_owner,
+    configuration_properties, is_saved_property_attribute as is_property,
+    is_saved_property_owner as is_owner,
 };
+use crate::records::FeatureHistory;
 
 const UNIT_PREFIX: &str = "sldprt:metadata:source_linear_unit_code#";
 const BLOCK_PREFIX: &str = "sldprt:file:block#";
 
-/// The saved-property attributes that the carriers among some retained
-/// records store, as the full decoder reads them, and the source offsets of
-/// those carriers.
 pub(crate) struct StoredProperties {
     attributes: Rc<crate::metadata::SavedPropertyProjection>,
-    carriers: HashSet<usize>,
+    scan: ContainerScan<'static>,
 }
 
 type AdmittedMember = (String, String, Sha256Digest);
@@ -88,28 +88,50 @@ impl PropertyReads {
             let projections = image.map_or(&self.projections, |image| &image.properties);
             projections.read(ctx, &scan)
         })?;
-        Ok(StoredProperties {
-            attributes,
-            carriers: scan.blocks.iter().map(|block| block.offset).collect(),
-        })
+        Ok(StoredProperties { attributes, scan })
     }
 }
 
-/// Each saved-property attribute the write does not write as the document
-/// states it, and what the output holds for it. No serializer writes a saved
-/// property: `opaque_blocks` emits each carrier block the source fidelity
-/// holds bytes of as stored, so the output holds the properties a decode
-/// reads from those bytes, `stored`.
-pub(super) fn unwritten(ir: &CadIr, stored: &StoredProperties) -> BTreeMap<String, Held> {
-    changed(
+pub(super) fn unwritten(
+    ir: &CadIr,
+    stored: &StoredProperties,
+    histories: &[FeatureHistory],
+) -> Result<BTreeMap<String, Held>, CodecError> {
+    let owners = configuration_properties::owners(&stored.scan, histories)?;
+    let on_configurations = ir
+        .model
+        .attributes
+        .iter()
+        .filter(|attribute| {
+            is_property(attribute)
+                && matches!(attribute.target.entity, AttributeTarget::Configuration(_))
+        })
+        .map(|attribute| attribute.id.as_str())
+        .collect::<HashSet<_>>();
+    let (bound, facts) = stored
+        .attributes
+        .rows
+        .iter()
+        .partition::<Vec<_>, _>(|row| on_configurations.contains(row.id.as_str()));
+    let bound = bound
+        .into_iter()
+        .map(|row| {
+            configuration_properties::bound(row, &owners).map_or(Cow::Borrowed(row), Cow::Owned)
+        })
+        .collect::<Vec<_>>();
+    let carriers = stored
+        .scan
+        .blocks
+        .iter()
+        .map(|block| block.offset)
+        .collect();
+    Ok(changed(
         &ir.model.attributes,
-        &stored.attributes.rows,
-        &stored.carriers,
-    )
+        facts.into_iter().chain(bound.iter().map(AsRef::as_ref)),
+        &carriers,
+    ))
 }
 
-/// The saved-property carriers among `records`: each retained block with
-/// bytes whose stream a saved-property owner names, at its source offset.
 fn carrier_scan(
     records: &[crate::SourceRecord<'_>],
     annotations: &Annotations,
@@ -155,13 +177,9 @@ fn carrier_scan(
     }
 }
 
-/// Each saved-property attribute, and each unit mirror of a carrier in
-/// `carriers`, that `stated` and `stored` do not hold alike, by id from
-/// either side: held as stored when `stored` has the id. An id stated twice
-/// on a side counts as changed.
-fn changed(
-    stated: &[SourceAttribute],
-    stored: &[SourceAttribute],
+fn changed<'a>(
+    stated: impl IntoIterator<Item = &'a SourceAttribute>,
+    stored: impl IntoIterator<Item = &'a SourceAttribute>,
     carriers: &HashSet<usize>,
 ) -> BTreeMap<String, Held> {
     let owned = |attribute: &&SourceAttribute| {
@@ -194,7 +212,6 @@ fn changed(
         .collect()
 }
 
-/// The source section ordinal a unit-mirror id names.
 fn unit_mirror_owner(id: &str) -> Option<usize> {
     id.strip_prefix(UNIT_PREFIX)?
         .split_once(':')?
@@ -203,13 +220,12 @@ fn unit_mirror_owner(id: &str) -> Option<usize> {
         .ok()
 }
 
-/// The attributes of `attributes` that `owned` selects, by id.
-fn rows(
-    attributes: &[SourceAttribute],
-    owned: impl Fn(&&SourceAttribute) -> bool,
-) -> BTreeMap<&str, Vec<&SourceAttribute>> {
+fn rows<'a>(
+    attributes: impl IntoIterator<Item = &'a SourceAttribute>,
+    owned: impl Fn(&&'a SourceAttribute) -> bool,
+) -> BTreeMap<&'a str, Vec<&'a SourceAttribute>> {
     let mut rows = BTreeMap::<_, Vec<_>>::new();
-    for attribute in attributes.iter().filter(owned) {
+    for attribute in attributes.into_iter().filter(owned) {
         rows.entry(attribute.id.as_str())
             .or_default()
             .push(attribute);

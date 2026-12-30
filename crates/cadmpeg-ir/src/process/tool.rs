@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::num::NonZeroU32;
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{guid_bytes, guid_text, NonBlankString};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -34,7 +34,7 @@ pub type PLength = Option<ProcessDimension<Length>>;
 pub type PAngle = Option<ProcessDimension<Angle>>;
 
 /// A cutting tool of the document tool table.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -123,6 +123,8 @@ pub struct Tool {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Tool, ProcessTool, id);
+
 /// The ISO 14649-111 and 14649-121 tool classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -204,47 +206,16 @@ pub struct Uuid(pub [u8; 16]);
 one_zero_wrapper!(Uuid);
 
 impl Uuid {
-    const GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
-
     fn parse(text: &str) -> Option<Self> {
-        let groups = text.split('-').collect::<Vec<_>>();
-        if groups.len() != Self::GROUPS.len()
-            || groups
-                .iter()
-                .zip(Self::GROUPS)
-                .any(|(group, length)| group.len() != length)
-        {
-            return None;
-        }
-        let digits = groups.concat();
-        let mut bytes = [0_u8; 16];
-        for (byte, pair) in bytes.iter_mut().zip(digits.as_bytes().chunks_exact(2)) {
-            let [high, low] = pair else {
-                return None;
-            };
-            *byte = (nibble(*high)? << 4) | nibble(*low)?;
-        }
-        Some(Self(bytes))
-    }
-}
-
-fn nibble(digit: u8) -> Option<u8> {
-    match digit {
-        b'0'..=b'9' => Some(digit - b'0'),
-        b'a'..=b'f' => Some(digit - b'a' + 10),
-        _ => None,
+        guid_bytes(text)
+            .filter(|_| !text.bytes().any(|byte| byte.is_ascii_uppercase()))
+            .map(Self)
     }
 }
 
 impl fmt::Display for Uuid {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, byte) in self.0.iter().enumerate() {
-            if matches!(index, 4 | 6 | 8 | 10) {
-                formatter.write_str("-")?;
-            }
-            write!(formatter, "{byte:02x}")?;
-        }
-        Ok(())
+        formatter.write_str(&guid_text(self.0))
     }
 }
 
@@ -279,7 +250,7 @@ impl JsonSchema for Uuid {
 }
 
 /// A tool's vendor and the vendor's product id.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -309,7 +280,7 @@ pub struct ToolCatalog {
 }
 
 /// The NC numbers of a tool, a preset, or a machine pocket.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -431,7 +402,7 @@ pub struct Cutter {
 
 /// A turning tool's insert, typed on its ISO 1832 designation. A dimension
 /// the insert states is not repeated in the tool's cutter.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -516,7 +487,7 @@ pub struct TurningInsert {
 }
 
 /// The profile of a tool holder.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -540,7 +511,7 @@ pub struct HolderSection {
 }
 
 /// A tool's usage with its own technology.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -582,8 +553,10 @@ pub struct Preset {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Preset, ProcessPreset, id);
+
 /// A machine.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -644,6 +617,8 @@ pub struct Machine {
     /// The machine's tool table.
     pub pockets: Vec<ToolPocket>,
 }
+
+arena_record!(Machine, ProcessMachine, id);
 
 /// Whether a machine controls rotary axes. It states neither their
 /// directions nor their kinematic order.

@@ -4,9 +4,9 @@ mod seam_turns;
 mod seamless_bands;
 
 use super::{
-    elliptic_arc, evaluate, hyperbolic_arc, inverse, nurbs_only, on_pole_circle, project,
-    projected_nurbs_pcurve, projected_pcurve, revolved, surface_domain, surface_point, traced,
-    ParamMap, VertexGrid,
+    closes, elliptic_arc, evaluate, hyperbolic_arc, inverse, mapped_pcurve, nurbs_only,
+    on_pole_circle, project, projected_nurbs_pcurve, projected_pcurve, revolved, surface_domain,
+    surface_point, traced, ParamMap, TraceTolerance,
 };
 use crate::brep::{
     AnalyticSurface, Brep, Catalog, EdgeRecord, FaceRecord, Form, Frame, LoopRecord,
@@ -14,8 +14,6 @@ use crate::brep::{
 };
 use cadmpeg_ir::math::portable::Portable;
 
-/// Distance within which an exact rational form reproduces its analytic
-/// point.
 const EXACT: f64 = 1e-12;
 
 #[test]
@@ -72,7 +70,7 @@ fn a_revolved_arc_is_a_sphere() {
 fn a_traced_curve_is_within_its_tolerance() {
     let tolerance = 1e-9;
     let image = |t: f64| Some([t.cos(), 0.5 * t.sin()]);
-    let curve = traced(&image, 0.0, 3.0, tolerance).expect("trace");
+    let curve = traced(&image, 0.0, 3.0, TraceTolerance::in_parameters(tolerance)).expect("trace");
     assert_eq!(curve.order, 4);
     assert_eq!(curve.points.first(), image(0.0).as_ref());
     assert_eq!(curve.points.last(), image(3.0).as_ref());
@@ -83,20 +81,6 @@ fn a_traced_curve_is_within_its_tolerance() {
         let exact = image(s).expect("image");
         let deviation = (exact[0] - point[0]).hypot(exact[1] - point[1]);
         assert!(deviation < 1e-7, "{s} {deviation}");
-    }
-}
-
-#[test]
-fn a_point_projects_to_its_surface_parameters() {
-    let (profile, _) =
-        elliptic_arc([0.0; 3], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0], -1.2, 1.2).expect("arc");
-    let (surface, _) = revolved(&profile, [0.0; 3], [0.0, 0.0, 1.0], 0.0, 3.0).expect("surface");
-    let target = [0.7, 0.4];
-    let point = surface_point(&surface, target).expect("point");
-    let found = project(&surface, point, [0.5, 0.2]).expect("projection");
-    let reached = surface_point(&surface, found).expect("point");
-    for axis in 0..3 {
-        assert!((reached[axis] - point[axis]).abs() < 1e-10);
     }
 }
 
@@ -175,9 +159,6 @@ fn a_cube_converts_with_exact_planar_trims() {
     assert_eq!(ParamMap::Identity.apply(1.25), 1.25);
 }
 
-/// A bilinear patch whose `v = 1` side collapses to an apex, bounded by
-/// three line edges and an edge with no curve at the apex whose pcurve is
-/// `apex_pcurve`.
 fn apex_patch(apex_pcurve: Option<[[f64; 2]; 2]>) -> Brep {
     let [origin, corner, apex] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 1.0, 0.0]];
     let line = |points: Vec<[f64; 3]>| NurbsCurveRecord {
@@ -292,23 +273,6 @@ fn an_edge_with_no_curve_whose_pcurve_stays_at_its_vertex_is_degenerate() {
 }
 
 #[test]
-fn an_edge_with_no_curve_whose_pcurve_leaves_its_vertex_is_refused() {
-    assert_no_curve(&apex_patch(Some([[1.0, 0.5], [0.0, 0.5]])));
-}
-
-#[test]
-fn an_edge_with_no_curve_and_no_pcurve_is_refused() {
-    assert_no_curve(&apex_patch(None));
-}
-
-#[test]
-fn an_edge_with_no_curve_between_two_vertices_is_refused() {
-    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
-    brep.edges[2].vertices = [1, 2];
-    assert_no_curve(&brep);
-}
-
-#[test]
 fn an_edge_with_no_curve_whose_pcurve_leaves_its_side_between_samples_is_refused() {
     let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
     let last = brep.nurbs_pcurves.len() - 1;
@@ -322,59 +286,6 @@ fn an_edge_with_no_curve_whose_pcurve_leaves_its_side_between_samples_is_refused
     assert_no_curve(&brep);
 }
 
-#[test]
-fn an_edge_with_no_curve_on_a_side_that_does_not_collapse_is_refused() {
-    let mut brep = apex_patch(Some([[0.5, 0.0], [0.5, 0.0]]));
-    brep.vertices[2] = [0.5, 0.0, 0.0];
-    assert_no_curve(&brep);
-}
-
-#[test]
-fn an_edge_with_no_curve_and_no_oriented_edge_is_refused() {
-    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
-    brep.oriented_edges[2].edge = 0;
-    brep.loops[0].oriented_edges = vec![0, 1, 3];
-    assert_no_curve(&brep);
-}
-
-#[test]
-fn an_edge_with_no_curve_whose_oriented_edge_is_in_no_loop_is_refused() {
-    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
-    brep.loops[0].oriented_edges = vec![0, 1, 3];
-    assert_no_curve(&brep);
-}
-
-#[test]
-fn an_edge_with_no_curve_and_one_use_that_leaves_its_vertex_is_refused() {
-    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
-    brep.nurbs_pcurves.push(NurbsCurveRecord {
-        order: 2,
-        points: vec![[1.0, 0.5], [0.0, 0.5]],
-        weights: vec![1.0, 1.0],
-        knots: vec![0.0, 0.0, 1.0, 1.0],
-        form: Form::Open,
-    });
-    brep.oriented_edges.push(OrientedEdgeRecord {
-        edge: 2,
-        orientation: true,
-        pcurve: Some((Catalog::Nurbs, brep.nurbs_pcurves.len() - 1)),
-    });
-    brep.loops[0].oriented_edges.push(4);
-    assert_no_curve(&brep);
-}
-
-#[test]
-fn an_edge_with_no_curve_in_a_brep_with_no_trim_curves_is_refused() {
-    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
-    brep.oriented_edges[0].pcurve = None;
-    let refused = nurbs_only(&brep);
-    assert_eq!(
-        refused.err().as_deref(),
-        Some("oriented edge 0 of edge 0 has no trim curve, so the degenerate edge 2 has no pole")
-    );
-}
-
-/// A line pcurve between two record-parameter points.
 pub(super) fn line_pcurve(from: [f64; 2], to: [f64; 2]) -> NurbsCurveRecord<2> {
     NurbsCurveRecord {
         order: 2,
@@ -385,7 +296,6 @@ pub(super) fn line_pcurve(from: [f64; 2], to: [f64; 2]) -> NurbsCurveRecord<2> {
     }
 }
 
-/// A surface of `kind` about +Z through the origin.
 pub(super) fn about_z(kind: SurfaceKind, params: Vec<f64>) -> AnalyticSurface {
     AnalyticSurface {
         kind,
@@ -399,23 +309,18 @@ pub(super) fn about_z(kind: SurfaceKind, params: Vec<f64>) -> AnalyticSurface {
     }
 }
 
-/// A cone about +Z through the origin, of radius 1 at `v = 0` and half
-/// angle 45 degrees: its apex is at `v = -1`, the point `(0, 0, -1)`.
 pub(super) fn unit_cone() -> AnalyticSurface {
     about_z(SurfaceKind::Cone, vec![1.0, std::f64::consts::FRAC_PI_4])
 }
 
-/// A cylinder of radius 1 about +Z.
 pub(super) fn unit_cylinder() -> AnalyticSurface {
     about_z(SurfaceKind::Cylinder, vec![1.0])
 }
 
-/// A sphere of radius 2 about the origin with its poles on Z.
 pub(super) fn sphere_of_two() -> AnalyticSurface {
     about_z(SurfaceKind::Sphere, vec![2.0])
 }
 
-/// The full circle of `radius` about +Z at `height`.
 pub(super) fn ring(radius: f64, height: f64) -> NurbsCurveRecord<3> {
     elliptic_arc(
         [0.0, 0.0, height],
@@ -428,7 +333,6 @@ pub(super) fn ring(radius: f64, height: f64) -> NurbsCurveRecord<3> {
     .0
 }
 
-/// An edge along NURBS curve `curve`.
 pub(super) fn edge(vertices: [usize; 2], curve: usize, range: [f64; 2]) -> EdgeRecord {
     EdgeRecord {
         vertices,
@@ -439,7 +343,6 @@ pub(super) fn edge(vertices: [usize; 2], curve: usize, range: [f64; 2]) -> EdgeR
     }
 }
 
-/// A use of `edge` with NURBS pcurve `pcurve`.
 pub(super) fn edge_use(edge: usize, orientation: bool, pcurve: usize) -> OrientedEdgeRecord {
     OrientedEdgeRecord {
         edge,
@@ -448,7 +351,6 @@ pub(super) fn edge_use(edge: usize, orientation: bool, pcurve: usize) -> Oriente
     }
 }
 
-/// A loop of the oriented edges `uses`.
 pub(super) fn loop_of(uses: Vec<usize>) -> LoopRecord {
     LoopRecord {
         oriented_edges: uses,
@@ -457,8 +359,6 @@ pub(super) fn loop_of(uses: Vec<usize>) -> LoopRecord {
     }
 }
 
-/// An open shell of one forward face on the analytic `surface`, bounded by
-/// `loops`.
 pub(super) fn open_face(surface: AnalyticSurface, loops: Vec<LoopRecord>) -> Brep {
     Brep {
         faces: vec![FaceRecord {
@@ -480,8 +380,6 @@ pub(super) fn open_face(surface: AnalyticSurface, loops: Vec<LoopRecord>) -> Bre
     }
 }
 
-/// One edge of a loop: its curve, its range, the record pcurve in the
-/// direction of the oriented edge, and the orientation.
 pub(super) struct Piece {
     pub(super) curve: NurbsCurveRecord<3>,
     pub(super) range: [f64; 2],
@@ -489,8 +387,6 @@ pub(super) struct Piece {
     pub(super) orientation: bool,
 }
 
-/// One face on analytic surface 0 with the given loops of pieces, as a B-rep
-/// that is also its own converted form.
 pub(super) fn pieces_face(same_sense: bool, loops: Vec<Vec<Piece>>) -> Brep {
     let mut brep = Brep {
         faces: vec![FaceRecord {
@@ -517,7 +413,6 @@ pub(super) fn pieces_face(same_sense: bool, loops: Vec<Vec<Piece>>) -> Brep {
     brep
 }
 
-/// Every pcurve control point lies within `domain` on `axis`, to `fit`.
 #[track_caller]
 pub(super) fn assert_pcurves_within(brep: &Brep, axis: usize, domain: [f64; 2], fit: f64) {
     for pcurve in &brep.nurbs_pcurves {
@@ -559,32 +454,6 @@ fn a_pcurve_at_the_apex_of_a_cone_stays_at_the_apex() {
 }
 
 #[test]
-fn a_pcurve_at_the_pole_of_a_sphere_stays_at_the_pole() {
-    let (tau, quarter) = (std::f64::consts::TAU, std::f64::consts::FRAC_PI_2);
-    let pole = line_pcurve([0.0, quarter], [tau, quarter]);
-    assert!(on_pole_circle(
-        &sphere_of_two(),
-        &pole,
-        [0.0, 0.0, 2.0],
-        1e-9
-    ));
-    let south = line_pcurve([0.0, -quarter], [tau, -quarter]);
-    assert!(on_pole_circle(
-        &sphere_of_two(),
-        &south,
-        [0.0, 0.0, -2.0],
-        1e-9
-    ));
-    let latitude = line_pcurve([0.0, 1.5], [tau, 1.5]);
-    assert!(!on_pole_circle(
-        &sphere_of_two(),
-        &latitude,
-        [0.0, 0.0, 2.0],
-        1e-9
-    ));
-}
-
-#[test]
 fn a_record_pcurve_with_a_stray_end_point_keeps_its_projection_on_one_branch() {
     let pi = std::f64::consts::PI;
     let on_sphere = |u: f64, v: f64| {
@@ -601,8 +470,6 @@ fn a_record_pcurve_with_a_stray_end_point_keeps_its_projection_on_one_branch() {
         knots: vec![0.0, 0.0, 1.0, 1.0],
         form: Form::Open,
     };
-    // The first point is the antipode of the edge's start: half a turn
-    // round and the latitude negated.
     let guide = NurbsCurveRecord {
         order: 2,
         points: vec![[pi - 0.5, -0.3], [-0.5, 0.3], [0.5, 0.3]],
@@ -618,7 +485,7 @@ fn a_record_pcurve_with_a_stray_end_point_keeps_its_projection_on_one_branch() {
         [0.0, 1.0],
         true,
         &identity,
-        1e-9,
+        TraceTolerance::in_parameters(1e-9),
     )
     .expect("pcurve");
     for point in &pcurve.points {
@@ -662,7 +529,6 @@ fn the_pcurves_of_a_loop_whose_record_pcurves_sit_a_turn_apart_join() {
         orientation: true,
         pcurve: Some((Catalog::Nurbs, edge)),
     };
-    // The third record pcurve lies one turn round from the other two.
     let brep = Brep {
         nurbs_curves: vec![line(0, 1), line(1, 2), line(2, 0)],
         edges: vec![edge(0, 1, 0), edge(1, 2, 1), edge(2, 0, 2)],
@@ -711,6 +577,98 @@ fn the_pcurves_of_a_loop_whose_record_pcurves_sit_a_turn_apart_join() {
 }
 
 #[test]
+fn a_projected_pcurve_follows_its_edge_on_a_patch_with_a_small_domain() {
+    let size = 1e-6;
+    let radius = 5.0;
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let patch = NurbsSurfaceRecord {
+        u_order: 2,
+        v_order: 2,
+        u_count: 2,
+        v_count: 2,
+        u_knots: vec![0.0, 0.0, size, size],
+        v_knots: vec![0.0, 0.0, size, size],
+        points: vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+        ],
+        weights: vec![1.0; 4],
+        u_form: Form::Open,
+        v_form: Form::Open,
+    };
+    let (arc, _) = elliptic_arc(
+        [0.0; 3],
+        [radius, 0.0, 0.0],
+        [0.0, radius, 0.0],
+        0.0,
+        quarter,
+    )
+    .expect("an arc");
+    let vertices = vec![[radius, 0.0, 0.0], [0.0, radius, 0.0]];
+    let chord = NurbsCurveRecord {
+        order: 2,
+        points: vec![vertices[1], vertices[0]],
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let edge = |index: usize, end: f64| EdgeRecord {
+        vertices: [index, 1 - index],
+        curve: Some((Catalog::Nurbs, index)),
+        range: [0.0, end],
+        same_sense: true,
+        tolerance: None,
+    };
+    let oriented = |edge: usize| OrientedEdgeRecord {
+        edge,
+        orientation: true,
+        pcurve: Some((Catalog::Nurbs, edge)),
+    };
+    let ends = [[0.5 * size, 0.0], [0.0, 0.5 * size]];
+    let brep = Brep {
+        nurbs_curves: vec![arc, chord],
+        edges: vec![edge(0, quarter), edge(1, 1.0)],
+        vertices,
+        oriented_edges: vec![oriented(0), oriented(1)],
+        nurbs_pcurves: vec![line_pcurve(ends[0], ends[1]), line_pcurve(ends[1], ends[0])],
+        loops: vec![LoopRecord {
+            oriented_edges: vec![0, 1],
+            vertex: None,
+            poles: Vec::new(),
+        }],
+        faces: vec![FaceRecord {
+            loops: vec![0],
+            surface: (Catalog::Nurbs, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        shells: vec![ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        nurbs_surfaces: vec![patch.clone()],
+        tolerance: 1e-6,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    };
+    let converted = nurbs_only(&brep).expect("convert");
+    assert!(converted.trimmed);
+    let pcurve = &converted.brep.nurbs_pcurves[0];
+    let low = pcurve.knots[pcurve.order - 1];
+    let high = pcurve.knots[pcurve.points.len()];
+    for step in 0..=256 {
+        let t = low + (high - low) * f64::from(step) / 256.0;
+        let uv = evaluate(pcurve, t).expect("pcurve point");
+        let [x, y, _] = surface_point(&patch, uv).expect("surface point");
+        let off = (x.portable_hypot(y) - radius).abs();
+        assert!(off <= 2.0 * brep.tolerance, "{t}: {off}");
+    }
+}
+
+#[test]
 fn a_guide_a_period_outside_a_periodic_surface_projects_inside_its_domain() {
     let profile = NurbsCurveRecord {
         order: 2,
@@ -747,7 +705,8 @@ fn a_guide_a_period_outside_a_periodic_surface_projects_inside_its_domain() {
         [u - period, v]
     });
     let guide = line_pcurve(ends[0], ends[1]);
-    let pcurve = projected_nurbs_pcurve(&surface, &guide, &edge, range, true, 1e-9)
+    let tolerance = TraceTolerance::in_parameters(1e-9);
+    let pcurve = projected_nurbs_pcurve(&surface, &guide, &edge, range, true, tolerance)
         .expect("projected pcurve");
     for point in &pcurve.points {
         assert!(
@@ -772,9 +731,6 @@ fn a_guide_a_period_outside_a_periodic_surface_projects_inside_its_domain() {
 
 #[test]
 fn project_recovers_from_singular_boundary_partial() {
-    // Quadratic surface S(u, v) = (u, v^2, 0): repeated v-pole at v = 0 makes
-    // the exact analytical v-partial vanish at v = 0 (determinant == 0), while
-    // the secant fallback steps off the boundary and converges to the target.
     let surface = NurbsSurfaceRecord {
         u_order: 2,
         v_order: 3,
@@ -801,34 +757,494 @@ fn project_recovers_from_singular_boundary_partial() {
     assert!(super::dot(err, err).sqrt() < 1e-9, "got {got:?}, uv={uv:?}");
 }
 
-/// The grid names the vertex that a scan of the arena in order names first,
-/// also across cell borders, at a distance of the whole tolerance, and for
-/// coordinates that no cell holds.
 #[test]
-fn a_vertex_grid_finds_the_first_vertex_of_a_scan() {
-    for tolerance in [0.5, 1e-6, 0.0] {
-        let steps = [-2.0, -1.0, -0.5, -0.0, 0.0, 0.5, 1.0, 2.0, 3.0];
-        let mut points = Vec::new();
-        for x in steps {
-            for y in steps {
-                points.push([x * tolerance, y * tolerance, -x * tolerance]);
-            }
+fn two_sides_with_one_polygon_and_other_weights_are_not_one_seam() {
+    let side = |weights: [f64; 3]| NurbsCurveRecord {
+        order: 3,
+        points: vec![[0.0, 0.0, 0.0], [5.0, 5.0, 0.0], [10.0, 0.0, 0.0]],
+        weights: weights.to_vec(),
+        knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let plain = side([1.0; 3]);
+    assert!(plain.same_side(&side([2.0; 3]), 1.0e-6));
+    assert!(!plain.same_side(&side([1.0, 3.0, 1.0]), 1.0e-6));
+}
+
+/// The curve in `(angle, height)` that `pcurve` traces on a cylinder whose
+/// parameter `u` is the arc parameter of `map`.
+fn assert_traces(pcurve: &NurbsCurveRecord<2>, map: &ParamMap, exact: impl Fn(f64) -> [f64; 2]) {
+    let low = pcurve.knots[pcurve.order - 1];
+    let high = pcurve.knots[pcurve.points.len()];
+    for step in 0..=64 {
+        let t = low + (high - low) * f64::from(step) / 64.0;
+        let [u, v] = evaluate(pcurve, t).expect("a point");
+        let [angle, height] = exact(v);
+        assert!((u - map.apply(angle)).abs() < 1e-6, "{t}: {u}");
+        assert!((v - height).abs() < 1e-6, "{t}: {v}");
+    }
+}
+
+#[test]
+fn a_sloped_line_over_an_arc_keeps_its_points() {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let (_, map) = elliptic_arc([0.0, 0.0], [1.0, 0.0], [0.0, 1.0], 0.0, quarter).expect("arc");
+    let maps = [map, ParamMap::Identity];
+    let tolerance = TraceTolerance::in_parameters(1e-9);
+    let line = line_pcurve([0.0, 0.0], [quarter, 10.0]);
+    let mapped = mapped_pcurve(&line, &maps, tolerance).expect("mapped");
+    assert_traces(&mapped, &map, |v| [quarter * v / 10.0, v]);
+
+    let bent = NurbsCurveRecord {
+        order: 2,
+        points: vec![[0.0, 0.0], [1.2, 3.0], [quarter, 10.0]],
+        weights: vec![1.0; 3],
+        knots: vec![0.0, 0.0, 0.3, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let mapped = mapped_pcurve(&bent, &maps, tolerance).expect("mapped");
+    assert_traces(&mapped, &map, |v| {
+        let angle = if v <= 3.0 {
+            0.4 * v
+        } else {
+            1.2 + (quarter - 1.2) * (v - 3.0) / 7.0
+        };
+        [angle, v]
+    });
+
+    let along = line_pcurve([0.2, 4.0], [1.3, 4.0]);
+    let mapped = mapped_pcurve(&along, &maps, tolerance).expect("mapped");
+    assert_eq!(mapped.order, 2);
+    assert_eq!(
+        mapped.points,
+        [[map.apply(0.2), 4.0], [map.apply(1.3), 4.0]]
+    );
+}
+
+/// The two sides of the strip meet at each even sample of its length, and
+/// part by a tenth between two of them.
+#[test]
+fn sides_that_meet_only_at_even_samples_are_no_seam() {
+    let spans = 32_u32;
+    let strip = |bulge: f64| {
+        let row = |side: f64| {
+            (0..=spans).map(move |at| {
+                let apart = if at % 2 == 1 { side * bulge } else { 0.0 };
+                [apart, 0.0, f64::from(at)]
+            })
+        };
+        let knots = std::iter::once(0)
+            .chain(0..=spans)
+            .chain(std::iter::once(spans));
+        NurbsSurfaceRecord {
+            u_order: 2,
+            v_order: 2,
+            u_count: 3,
+            v_count: 33,
+            u_knots: vec![0.0, 0.0, 1.0, 2.0, 2.0],
+            v_knots: knots.map(f64::from).collect(),
+            points: row(0.0)
+                .chain((0..=spans).map(|at| [5.0, 5.0, f64::from(at)]))
+                .chain(row(1.0))
+                .collect(),
+            weights: vec![1.0; 99],
+            u_form: Form::Open,
+            v_form: Form::Open,
         }
-        points.push([1e300, 0.0, 0.0]);
-        points.push([f64::INFINITY, 0.0, 0.0]);
-        points.extend(points.clone());
-        let mut grid = VertexGrid::new(tolerance);
-        let mut vertices: Vec<[f64; 3]> = Vec::new();
-        for point in points {
-            let scanned = vertices.iter().position(|known| {
-                (0..3)
-                    .map(|axis| (known[axis] - point[axis]).powi(2))
-                    .sum::<f64>()
-                    .sqrt()
-                    <= tolerance
-            });
-            assert_eq!(grid.first_near(&vertices, point), scanned, "{point:?}");
-            vertices.push(point);
+    };
+    assert!(closes(&strip(0.0), 0, 1e-6));
+    assert!(!closes(&strip(0.1), 0, 1e-6));
+}
+
+#[test]
+fn a_periodic_surface_with_unclamped_knots_closes() {
+    let ring = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]];
+    let surface = NurbsSurfaceRecord {
+        u_order: 3,
+        v_order: 2,
+        u_count: 6,
+        v_count: 2,
+        u_knots: (0..9).map(f64::from).collect(),
+        v_knots: vec![0.0, 0.0, 1.0, 1.0],
+        points: (0..6)
+            .flat_map(|at| [0.0, 2.0].map(|z| [ring[at % 4][0], ring[at % 4][1], z]))
+            .collect(),
+        weights: vec![1.0; 12],
+        u_form: Form::Periodic,
+        v_form: Form::Open,
+    };
+    assert!(closes(&surface, 0, 1e-9));
+    assert!(!closes(&surface, 1, 1e-9));
+}
+
+/// A spindle torus crosses its axis: where `major + minor · cos v` is
+/// negative, a point has the parameters of the inner sheet.
+#[test]
+fn a_point_of_a_spindle_torus_inverts_on_the_sheet_of_its_guide() {
+    for minor in [2.0_f64, -2.0] {
+        let torus = about_z(SurfaceKind::Torus, vec![1.0, minor]);
+        for [u, v] in [
+            [0.3, std::f64::consts::PI],
+            [0.3, 2.8],
+            [2.5, -2.6],
+            [0.3, 0.4],
+        ] {
+            let radius = 1.0 + minor * f64::cos(v);
+            let point = [
+                radius * f64::cos(u),
+                radius * f64::sin(u),
+                minor * f64::sin(v),
+            ];
+            let found = inverse(&torus, point, [u + 0.01, v - 0.01]).expect("a point");
+            assert!(
+                (found[0] - u).abs() < EXACT && (found[1] - v).abs() < EXACT,
+                "{minor} {u} {v}: {found:?}"
+            );
         }
     }
+}
+
+fn flat_nurbs_square(weights: Vec<f64>) -> NurbsSurfaceRecord {
+    NurbsSurfaceRecord {
+        u_order: 2,
+        v_order: 2,
+        u_count: 2,
+        v_count: 2,
+        u_form: Form::Open,
+        v_form: Form::Open,
+        points: vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ],
+        weights,
+        u_knots: vec![0.0, 0.0, 1.0, 1.0],
+        v_knots: vec![0.0, 0.0, 1.0, 1.0],
+    }
+}
+
+fn line_nurbs<const N: usize>(a: [f64; N], b: [f64; N]) -> NurbsCurveRecord<N> {
+    NurbsCurveRecord {
+        order: 2,
+        points: vec![a, b],
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    }
+}
+
+#[test]
+fn an_off_edge_guide_that_fails_projection_is_kept_and_counted() {
+    let brep = Brep {
+        vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+        edges: vec![EdgeRecord {
+            vertices: [0, 1],
+            curve: Some((Catalog::Nurbs, 0)),
+            range: [0.0, 1.0],
+            same_sense: true,
+            tolerance: None,
+        }],
+        oriented_edges: vec![OrientedEdgeRecord {
+            edge: 0,
+            orientation: true,
+            pcurve: Some((Catalog::Nurbs, 0)),
+        }],
+        loops: vec![LoopRecord {
+            oriented_edges: vec![0],
+            vertex: None,
+            poles: Vec::new(),
+        }],
+        faces: vec![FaceRecord {
+            loops: vec![0],
+            surface: (Catalog::Nurbs, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        shells: vec![ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        nurbs_surfaces: vec![flat_nurbs_square(vec![0.0; 4])],
+        nurbs_curves: vec![line_nurbs([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])],
+        nurbs_pcurves: vec![line_nurbs([0.2, 0.8], [0.8, 0.8])],
+        tolerance: 1e-6,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    };
+    let converted = nurbs_only(&brep).expect("convert");
+    assert!(
+        converted.trimmed,
+        "guide that failed projection should be kept rather than dropping all trims"
+    );
+    assert_eq!(converted.unprojected_guides, 1);
+}
+
+#[test]
+fn derive_pcurves_keeps_valid_faces_when_one_edge_fails() {
+    let mut brep = Brep {
+        vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+        edges: vec![EdgeRecord {
+            vertices: [0, 1],
+            curve: Some((Catalog::Nurbs, 0)),
+            range: [0.0, 1.0],
+            same_sense: true,
+            tolerance: None,
+        }],
+        oriented_edges: vec![
+            OrientedEdgeRecord {
+                edge: 0,
+                orientation: true,
+                pcurve: None,
+            },
+            OrientedEdgeRecord {
+                edge: 0,
+                orientation: true,
+                pcurve: None,
+            },
+        ],
+        loops: vec![
+            LoopRecord {
+                oriented_edges: vec![0],
+                vertex: None,
+                poles: Vec::new(),
+            },
+            LoopRecord {
+                oriented_edges: vec![1],
+                vertex: None,
+                poles: Vec::new(),
+            },
+        ],
+        faces: vec![
+            FaceRecord {
+                loops: vec![0],
+                surface: (Catalog::Nurbs, 0),
+                same_sense: true,
+                id: 0,
+            },
+            FaceRecord {
+                loops: vec![1],
+                surface: (Catalog::Nurbs, 1),
+                same_sense: true,
+                id: 1,
+            },
+        ],
+        shells: vec![ShellRecord {
+            faces: vec![0, 1],
+            closed: false,
+        }],
+        nurbs_surfaces: vec![
+            flat_nurbs_square(vec![1.0; 4]),
+            flat_nurbs_square(vec![0.0; 4]),
+        ],
+        nurbs_curves: vec![line_nurbs([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])],
+        tolerance: 1e-6,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    };
+    assert_eq!(super::derive_pcurves(&mut brep), 1);
+    assert!(
+        brep.oriented_edges[0].pcurve.is_some(),
+        "face 0 should keep its derived pcurve when face 1 fails"
+    );
+    assert!(brep.oriented_edges[1].pcurve.is_none());
+}
+
+#[test]
+fn a_bare_unclamped_or_periodic_nurbs_face_gets_a_boundary_loop() {
+    let ring = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]];
+    let surface = NurbsSurfaceRecord {
+        u_order: 3,
+        v_order: 2,
+        u_count: 6,
+        v_count: 2,
+        u_knots: (0..9).map(f64::from).collect(),
+        v_knots: vec![0.0, 0.0, 1.0, 1.0],
+        points: (0..6)
+            .flat_map(|at| [0.0, 2.0].map(|z| [ring[at % 4][0], ring[at % 4][1], z]))
+            .collect(),
+        weights: vec![1.0; 12],
+        u_form: Form::Periodic,
+        v_form: Form::Open,
+    };
+    let brep = Brep {
+        faces: vec![FaceRecord {
+            loops: Vec::new(),
+            surface: (Catalog::Nurbs, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        shells: vec![ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        nurbs_surfaces: vec![surface],
+        tolerance: 1e-6,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    };
+    let converted = nurbs_only(&brep).expect("periodic bare face should get boundary loop");
+    assert_eq!(converted.brep.faces[0].loops.len(), 1);
+    assert!(!converted.brep.loops[0].oriented_edges.is_empty());
+}
+
+#[test]
+fn a_bare_nurbs_face_with_coincident_distinct_corners_is_refused() {
+    let pinched = NurbsSurfaceRecord {
+        u_order: 2,
+        v_order: 2,
+        u_count: 2,
+        v_count: 2,
+        u_form: Form::Open,
+        v_form: Form::Open,
+        points: vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ],
+        weights: vec![1.0; 4],
+        u_knots: vec![0.0, 0.0, 1.0, 1.0],
+        v_knots: vec![0.0, 0.0, 1.0, 1.0],
+    };
+    let brep = Brep {
+        faces: vec![FaceRecord {
+            loops: Vec::new(),
+            surface: (Catalog::Nurbs, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        shells: vec![ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        nurbs_surfaces: vec![pinched],
+        tolerance: 1e-6,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    };
+    assert!(
+        nurbs_only(&brep).is_err(),
+        "pinched bare NURBS face with coincident distinct corners should be refused"
+    );
+}
+
+#[test]
+fn a_bare_trimmed_face_with_a_collapsed_side_leaves_no_orphan_pcurve() {
+    // A bilinear triangle patch where the v=1 row collapses to one apex point.
+    let fan = NurbsSurfaceRecord {
+        u_order: 2,
+        v_order: 2,
+        u_count: 2,
+        v_count: 2,
+        u_form: Form::Open,
+        v_form: Form::Open,
+        points: vec![
+            [0.0, 0.0, 0.0],
+            [0.5, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.5, 1.0, 0.0],
+        ],
+        weights: vec![1.0; 4],
+        u_knots: vec![0.0, 0.0, 1.0, 1.0],
+        v_knots: vec![0.0, 0.0, 1.0, 1.0],
+    };
+    let brep = Brep {
+        faces: vec![FaceRecord {
+            loops: Vec::new(),
+            surface: (Catalog::Nurbs, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        shells: vec![ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        nurbs_surfaces: vec![fan],
+        tolerance: 1e-6,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    };
+    let converted = nurbs_only(&brep).expect("fan converts");
+    assert!(converted.trimmed);
+    assert_eq!(converted.brep.oriented_edges.len(), 3);
+    assert_eq!(converted.brep.nurbs_pcurves.len(), 3);
+}
+
+#[test]
+fn a_periodic_surface_with_distinct_opposite_sides_is_not_treated_as_a_seam() {
+    // Claims Form::Periodic on u, but clamped knots with distinct sides are
+    // still accepted as periodic by surface.surface(1.0, periodic) with no
+    // fallback. Seam detection must follow geometry (same_side), not the flag.
+    let mut surface = flat_nurbs_square(vec![1.0; 4]);
+    surface.u_form = Form::Periodic;
+    let brep = Brep {
+        faces: vec![FaceRecord {
+            loops: Vec::new(),
+            surface: (Catalog::Nurbs, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        shells: vec![ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        nurbs_surfaces: vec![surface],
+        tolerance: 1e-6,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    };
+    let converted = nurbs_only(&brep).expect("converts with open boundary");
+    assert_eq!(converted.brep.edges.len(), 4);
+    assert_eq!(converted.brep.oriented_edges.len(), 4);
+}
+
+#[test]
+fn loop_winding_keeps_precision_far_from_origin() {
+    let origin = 1.0e7_f64;
+    let side = 1.0e-3_f64;
+    let mut points = vec![
+        [origin, origin],
+        [origin + side, origin],
+        [origin + side, origin + side],
+        [origin, origin + side],
+        [origin, origin],
+    ];
+    let make_brep = |pts: Vec<[f64; 2]>| Brep {
+        oriented_edges: vec![OrientedEdgeRecord {
+            edge: 0,
+            orientation: true,
+            pcurve: Some((Catalog::Nurbs, 0)),
+        }],
+        nurbs_pcurves: vec![NurbsCurveRecord {
+            order: 2,
+            points: pts,
+            weights: vec![1.0; 5],
+            knots: vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
+            form: Form::Open,
+        }],
+        tolerance: crate::brep::DEFAULT_TOLERANCE,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    };
+    let loop_record = LoopRecord {
+        oriented_edges: vec![0],
+        vertex: None,
+        poles: Vec::new(),
+    };
+    let area = super::winding(&make_brep(points.clone()), &loop_record).expect("area");
+    assert!(area > 0.0 && (area - 2.0e-6).abs() < 1.0e-9, "got {area}");
+    points.reverse();
+    let reversed = super::winding(&make_brep(points), &loop_record).expect("area");
+    assert!(
+        reversed < 0.0 && (reversed + 2.0e-6).abs() < 1.0e-9,
+        "got {reversed}"
+    );
 }

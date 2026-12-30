@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "solidedge"
+name = "Solid Edge"
+scopes = ["solidedge"]
+codec = "SolidEdgeCodec"
+extensions = ["par", "psm", "asm", "dft"]

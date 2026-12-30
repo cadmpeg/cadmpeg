@@ -2,32 +2,37 @@
 //! Generated designs whose Design stream stores appearance records beside the
 //! body-presentation record of the generated body.
 
+use super::lp_utf16;
 use super::protein_fixture::{generated_colored_instance_properties, GENERATED_COLOR};
 use super::streams_fixture::{
     design_metastream_with_records, generated_design_bulkstream, generated_design_types,
     GeneratedDesignMetastreamVariant,
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-use super::{lp_ascii, lp_utf16};
-use crate::records::presentation::{
+use cadmpeg_f3d_native::records::presentation::{
     APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
     BODY_PRESENTATION_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
 };
+use cadmpeg_test_support::bytes::push_lp;
 
-/// The generated body and the browser-node GUID that names it.
 const BODY: u64 = 985;
 const NODE_GUID: &str = "ABCD0000-1111-8222-A333-444444444444";
-/// The visual token of the generated body-presentation record.
 pub(crate) const BODY_VISUAL: &str = "11111111-2222-3333-4444-555555555555";
 pub(crate) const FACE_GUID: &str = "9a771b97-502c-4105-8693-54105a75c1dc";
 
 const APPEARANCE_RECORD: u64 = 1985;
 const MATERIAL_RECORD: u64 = 1986;
 
-/// The visual token and the colour of an appearance of an archive.
+const SNAPSHOT_MAP: u64 = 1987;
+/// The list entity of the snapshot body map, which follows the map.
+const LIST_RECORD: u64 = SNAPSHOT_MAP + 1;
+/// The generated Body container.
+const CONTAINER: u64 = 7;
+/// The BREP blob that a snapshot body map names.
+const SNAPSHOT_BLOB: &str = "BREP.synthetic.smb";
+
 pub(crate) type Asset<'a> = (&'a str, [f64; 4]);
 
-/// The type registration of an appearance record.
 #[derive(Clone, Copy)]
 pub(crate) struct RecordType {
     pub(crate) guid: &'static str,
@@ -35,21 +40,12 @@ pub(crate) struct RecordType {
     pub(crate) version: u32,
 }
 
-/// An earlier version of the body-presentation record.
 pub(crate) const EARLIER_BODY_PRESENTATION: RecordType = RecordType {
     guid: BODY_PRESENTATION_TYPE_GUID,
     base: BODY_PRESENTATION_BASE_TYPE_GUID,
     version: BODY_PRESENTATION_TYPE_VERSION - 1,
 };
 
-/// The record that sets an appearance on a feature.
-pub(crate) const FEATURE_APPEARANCE: RecordType = RecordType {
-    guid: "BFB592FE-03DD-4DAA-A4AC-14D02ABB672A",
-    base: "5662F619-2281-4AD9-93DC-1FCFDA1062E7",
-    version: 0,
-};
-
-/// Type GUID, base type GUID, version, module, and entities.
 type TypeRow = (
     &'static str,
     &'static str,
@@ -58,7 +54,6 @@ type TypeRow = (
     &'static [u64],
 );
 
-/// A generated Design stream with its type rows and primary record index.
 struct Design {
     bulk: Vec<u8>,
     records: Vec<(u64, u64)>,
@@ -75,7 +70,6 @@ impl Design {
         }
     }
 
-    /// Insert `bytes` at `at`, and move the records that start there or later.
     fn insert(&mut self, at: usize, bytes: &[u8]) {
         self.bulk.splice(at..at, bytes.iter().copied());
         let added = u64::try_from(bytes.len()).expect("inserted length");
@@ -86,17 +80,15 @@ impl Design {
         }
     }
 
-    /// Register `entity` as a record of `of`, and return its indexed header.
     fn register(&mut self, of: RecordType, entity: u64, entities: &'static [u64]) -> Vec<u8> {
         let mut header = Vec::new();
-        lp_ascii(&mut header, &(256 + self.types.len()).to_string());
+        push_lp(&mut header, (256 + self.types.len()).to_string());
         header.extend_from_slice(&entity.to_le_bytes());
         self.types
             .push((of.guid, of.base, of.version, "Body", entities));
         header
     }
 
-    /// Give the body-presentation records the type version `version`.
     fn set_body_version(&mut self, version: u32) {
         for row in &mut self.types {
             if row.0 == BODY_PRESENTATION_TYPE_GUID {
@@ -105,7 +97,6 @@ impl Design {
         }
     }
 
-    /// Replace the first string `from` of the body record by `to`.
     fn replace_in_body(&mut self, from: &str, to: &str) {
         let (ordinal, start) = self.body_record();
         let end = usize::try_from(self.records[ordinal + 1].1).expect("record offset");
@@ -137,44 +128,107 @@ impl Design {
         (ordinal, start)
     }
 
+    /// Replace the modern body map by a snapshot map with the same pair, which
+    /// names [`SNAPSHOT_BLOB`].
+    fn store_snapshot_map(&mut self) {
+        use crate::design::body::{
+            BODY_MAP_CARRIER_TYPE_GUID, SNAPSHOT_BODY_LIST_TYPE_GUID,
+            SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID,
+        };
+        use crate::test_support::push_reference_u64;
+
+        let row = self
+            .types
+            .iter_mut()
+            .find(|row| row.0 == BODY_MAP_CARRIER_TYPE_GUID)
+            .expect("the generated body map");
+        let [carrier] = *row.4 else {
+            panic!("one generated body map")
+        };
+        (row.0, row.2, row.4) = (SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID, 1, &[SNAPSHOT_MAP]);
+        let list = (
+            SNAPSHOT_BODY_LIST_TYPE_GUID,
+            "",
+            0,
+            "Body",
+            &[LIST_RECORD][..],
+        );
+        self.types.push(list);
+        assert_eq!(self.records[0], (carrier, 0));
+        self.records[0].0 = SNAPSHOT_MAP;
+        let end = usize::try_from(self.records[1].1).expect("record offset");
+        // The class tag and the entity.
+        let mut map = self.bulk[..7].to_vec();
+        map.extend_from_slice(&SNAPSHOT_MAP.to_le_bytes());
+        map.extend_from_slice(&[0; 6]);
+        push_reference_u64(&mut map, LIST_RECORD);
+        map.extend_from_slice(&1_u32.to_le_bytes());
+        map.extend_from_slice(&42_u64.to_le_bytes());
+        map.extend_from_slice(&BODY.to_le_bytes());
+        push_reference_u64(&mut map, CONTAINER);
+        map.push(0);
+        lp_utf16(&mut map, SNAPSHOT_BLOB);
+        let length = map.len();
+        self.bulk.splice(..end, map);
+        for (_, offset) in &mut self.records[1..] {
+            let moved = usize::try_from(*offset).expect("record offset") - end + length;
+            *offset = u64::try_from(moved).expect("record offset");
+        }
+    }
+
     fn archive(&self, smbh: &[u8], visuals: &[&str]) -> Vec<u8> {
         let assets = visuals.iter().map(|visual| (*visual, GENERATED_COLOR));
         self.archive_with_assets(smbh, &assets.collect::<Vec<_>>())
     }
 
+    /// As [`Design::archive`], with the BREP blob that a snapshot map names.
+    fn snapshot_archive(&self, smb: &[u8], visuals: &[&str]) -> Vec<u8> {
+        use crate::test_support::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries;
+
+        let assets = visuals.iter().map(|visual| (*visual, GENERATED_COLOR));
+        f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries(
+            &[],
+            &asset_properties(&assets.collect::<Vec<_>>()),
+            &self.bulk,
+            &design_metastream_with_records(&self.types, &self.records),
+            &[(
+                &format!("FusionAssetName[Active]/Breps.BlobParts/{SNAPSHOT_BLOB}"),
+                smb,
+            )],
+        )
+    }
+
     fn archive_with_assets(&self, smbh: &[u8], assets: &[Asset<'_>]) -> Vec<u8> {
-        let properties = assets
-            .iter()
-            .map(|(visual, color)| generated_colored_instance_properties(visual, *color))
-            .collect::<Vec<_>>();
         f3d_with_smbh_and_instance_properties_and_design_with_metastream(
             smbh,
-            &properties,
+            &asset_properties(assets),
             &self.bulk,
             &design_metastream_with_records(&self.types, &self.records),
         )
     }
 }
 
-/// One face entry of a body-presentation record.
+fn asset_properties(assets: &[Asset<'_>]) -> Vec<Vec<u8>> {
+    assets
+        .iter()
+        .map(|(visual, color)| generated_colored_instance_properties(visual, *color))
+        .collect()
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct FaceEntry {
     pub(crate) face_guid: &'static str,
     pub(crate) color: [f32; 3],
-    /// The inline type GUID of the reference to record `target`.
     pub(crate) type_guid: Option<&'static str>,
     pub(crate) target: u64,
     pub(crate) form: u8,
     pub(crate) visual: &'static str,
     pub(crate) library: &'static str,
     pub(crate) selector: &'static str,
-    /// The two values after the selector.
     pub(crate) end: [f32; 2],
 }
 
 impl FaceEntry {
-    /// An entry without an inline type GUID, which names `visual` and stores
-    /// the default colour.
     pub(crate) const fn new(visual: &'static str) -> Self {
         Self {
             face_guid: FACE_GUID,
@@ -198,7 +252,7 @@ impl FaceEntry {
         entry.push(1);
         entry.extend_from_slice(&self.target.to_le_bytes());
         if let Some(type_guid) = self.type_guid {
-            lp_ascii(&mut entry, type_guid);
+            push_lp(&mut entry, type_guid);
         }
         entry.extend_from_slice(&[0, 0, self.form]);
         lp_utf16(&mut entry, self.visual);
@@ -212,26 +266,42 @@ impl FaceEntry {
     }
 }
 
-/// An archive whose body-presentation record of type version `version` holds
-/// `entry`. A material record with the browser-node GUID of the body
-/// precedes the body record, as in a design with one component.
 pub(crate) fn f3d_with_painted_face(smbh: &[u8], entry: &FaceEntry, version: u32) -> Vec<u8> {
     f3d_with_face_entries(smbh, std::slice::from_ref(entry), version)
 }
 
-/// As [`f3d_with_painted_face`], with several entries.
 pub(crate) fn f3d_with_face_entries(smbh: &[u8], faces: &[FaceEntry], version: u32) -> Vec<u8> {
     f3d_with_face_entries_of_two_bodies(smbh, faces, &[], version)
 }
 
-/// As [`f3d_with_face_entries`], with a body-presentation record of another
-/// body that stores the entries `others`.
 pub(crate) fn f3d_with_face_entries_of_two_bodies(
     smbh: &[u8],
     faces: &[FaceEntry],
     others: &[FaceEntry],
     version: u32,
 ) -> Vec<u8> {
+    let (design, visuals) = design_with_face_entries_of_two_bodies(faces, others, version);
+    design.archive(smbh, &visuals)
+}
+
+/// As [`f3d_with_face_entries_of_two_bodies`], with a snapshot body map in
+/// place of the modern one.
+pub(crate) fn f3d_with_face_entries_and_a_snapshot_map(
+    smb: &[u8],
+    faces: &[FaceEntry],
+    others: &[FaceEntry],
+    version: u32,
+) -> Vec<u8> {
+    let (mut design, visuals) = design_with_face_entries_of_two_bodies(faces, others, version);
+    design.store_snapshot_map();
+    design.snapshot_archive(smb, &visuals)
+}
+
+fn design_with_face_entries_of_two_bodies(
+    faces: &[FaceEntry],
+    others: &[FaceEntry],
+    version: u32,
+) -> (Design, Vec<&'static str>) {
     let mut design = Design::generated();
     design.set_body_version(version);
     let (_, start) = design.body_record();
@@ -293,37 +363,9 @@ pub(crate) fn f3d_with_face_entries_of_two_bodies(
             visuals.push(face.visual);
         }
     }
-    design.archive(smbh, &visuals)
+    (design, visuals)
 }
 
-/// How the body-presentation record of an earlier type version states the
-/// appearance of the material of its body.
-#[derive(Clone, Copy)]
-pub(crate) struct MaterialAppearance {
-    /// Whether the browser-node GUID of the record names its body.
-    pub(crate) names_body: bool,
-    /// Whether the archive holds the appearance.
-    pub(crate) asset: bool,
-    /// The type version of the record.
-    pub(crate) version: u32,
-}
-
-/// An archive whose body-presentation record has an earlier type version and
-/// stores the physical-material library id after its visual token.
-pub(crate) fn f3d_with_material_appearance(smbh: &[u8], stated: MaterialAppearance) -> Vec<u8> {
-    let mut design = Design::generated();
-    design.replace_in_body(APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID);
-    if !stated.names_body {
-        design.replace_in_body(NODE_GUID, "BCDE0000-1111-8222-A333-444444444444");
-    }
-    design.set_body_version(stated.version);
-    let visuals: &[&str] = if stated.asset { &[BODY_VISUAL] } else { &[] };
-    design.archive(smbh, visuals)
-}
-
-/// An archive whose body-presentation record of type version `version` ends
-/// with the appearance entry of its body, which stores the default colour and
-/// `library`, and the bytes `tail`.
 pub(crate) fn f3d_with_body_entry(
     smbh: &[u8],
     version: u32,
@@ -356,30 +398,10 @@ pub(crate) fn f3d_with_body_entry(
     design.archive(smbh, &[BODY_VISUAL])
 }
 
-/// An archive whose body-presentation record stores `physical` as the library
-/// id and the token of the physical material, and `visual` as the library id
-/// of the visual token.
-pub(crate) fn f3d_with_body_libraries(
-    smbh: &[u8],
-    physical: (&str, &str),
-    visual: &str,
-) -> Vec<u8> {
-    let mut design = Design::generated();
-    let (physical, token) = physical;
-    design.replace_in_body("PrismMaterial-018", token);
-    design.replace_in_body(PHYSICAL_MATERIAL_LIBRARY_ID, physical);
-    design.replace_in_body(APPEARANCE_LIBRARY_ID, visual);
-    design.archive(smbh, &[BODY_VISUAL])
-}
-
-/// An archive whose body-presentation record stores the visual token `visual`
-/// before the library id `library`.
 pub(crate) fn f3d_with_body_visual(smbh: &[u8], visual: &str, library: &str) -> Vec<u8> {
     f3d_with_body_visual_and_assets(smbh, visual, library, &[(visual, GENERATED_COLOR)])
 }
 
-/// As [`f3d_with_body_visual`], with the appearances `assets`, all of one
-/// preset.
 pub(crate) fn f3d_with_body_visual_and_assets(
     smbh: &[u8],
     visual: &str,
@@ -392,14 +414,11 @@ pub(crate) fn f3d_with_body_visual_and_assets(
     design.archive_with_assets(smbh, assets)
 }
 
-/// An archive with a further record of type `of`, which stores `visual` after
-/// the browser-node GUID of the body.
 pub(crate) fn f3d_with_appearance_record(smbh: &[u8], of: RecordType, visual: &str) -> Vec<u8> {
     let assets = [(BODY_VISUAL, GENERATED_COLOR), (visual, GENERATED_COLOR)];
     f3d_with_appearance_record_and_assets(smbh, of, visual, &assets)
 }
 
-/// As [`f3d_with_appearance_record`], with the appearances `assets`.
 pub(crate) fn f3d_with_appearance_record_and_assets(
     smbh: &[u8],
     of: RecordType,

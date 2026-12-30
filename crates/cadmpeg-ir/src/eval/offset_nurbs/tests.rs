@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::geometry::analytic::{EllipseCurve, LineCurve};
+use crate::geometry::analytic::LineCurve;
 use crate::ids::CurveId;
 use crate::math::{Point3, Vector3};
 
@@ -10,13 +10,11 @@ const UP: Vector3 = Vector3 {
     z: 1.0,
 };
 
-/// A spline in the plane `z = 0` with every knot of `knots` given as often as it repeats.
 fn spline(degree: u32, knots: Vec<f64>, poles: &[[f64; 2]]) -> SolvedCurveGeometry {
     let poles = poles.iter().map(|&[x, y]| Point3::new(x, y, 0.0)).collect();
     SolvedCurveGeometry::Nurbs(NurbsCurve::from_lanes(degree, knots, poles, None, false).unwrap())
 }
 
-/// A cubic of two spans.
 fn two_spans() -> SolvedCurveGeometry {
     spline(
         3,
@@ -26,16 +24,7 @@ fn two_spans() -> SolvedCurveGeometry {
 }
 
 fn ellipse() -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Ellipse(
-        EllipseCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            UP,
-            Vector3::new(1.0, 0.0, 0.0),
-            6.0,
-            2.0,
-        )
-        .unwrap(),
-    )
+    crate::test_support::xy_ellipse(Point3::new(1.0, 2.0, 3.0), 6.0, 2.0)
 }
 
 fn fit(
@@ -60,8 +49,6 @@ fn fit(
     .unwrap()
 }
 
-/// The largest distance between the fit and the offset over `count` even steps of the domain. The
-/// offset is computed here from the point and the tangent of the source.
 fn deviation(
     source: &SolvedCurveGeometry,
     normal: Vector3,
@@ -79,10 +66,14 @@ fn deviation(
     (0..=count)
         .map(|step| {
             let t = start + (end - start) * f64::from(step) / f64::from(count);
-            let point = curve_point_solved(standard, source, t).unwrap().get();
-            let across = normal.cross(curve_tangent_solved(standard, source, t).unwrap().get());
+            let point = curve_point(standard, source, t).unwrap().get();
+            let across = normal.cross(
+                curve_derivative(standard, source, t, crate::eval::CurveDerivative::First)
+                    .unwrap()
+                    .get(),
+            );
             let exact = point.translated(across, distance / across.norm());
-            let fitted = curve_point_solved(standard, &curve, t).unwrap().get();
+            let fitted = curve_point(standard, &curve, t).unwrap().get();
             fitted.distance(exact)
         })
         .fold(0.0, f64::max)
@@ -100,7 +91,6 @@ fn the_fit_of_a_spline_offset_reaches_the_tolerance_of_the_document() {
     }
 }
 
-/// The offset is as long as its source needs, however many spans that has.
 #[test]
 fn a_spline_of_many_spans_has_a_fitted_offset() {
     const SPANS: u32 = 2_000;
@@ -120,8 +110,6 @@ fn a_spline_of_many_spans_has_a_fitted_offset() {
     assert!(deviation(&source, UP, 0.5, &fit, 20_000) <= linear);
 }
 
-/// Two cubic pieces meet in one direction at different speeds, which a knot of full multiplicity
-/// allows. The offset has no jump there.
 #[test]
 fn a_knot_of_full_multiplicity_without_a_corner_does_not_stop_the_fit() {
     let source = spline(
@@ -143,7 +131,6 @@ fn a_knot_of_full_multiplicity_without_a_corner_does_not_stop_the_fit() {
     assert!(deviation(&source, UP, 0.75, &fit, 5_000) <= linear);
 }
 
-/// The two sides of a corner have offsets apart from each other, so no curve joins them.
 #[test]
 fn a_corner_of_the_source_has_no_fit() {
     let source = spline(

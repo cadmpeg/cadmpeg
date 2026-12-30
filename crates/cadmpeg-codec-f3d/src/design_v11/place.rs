@@ -10,25 +10,38 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::InstanceIndex;
-use cadmpeg_ir::design::ops::assembly::{ComponentInstance, ComponentPattern, Place, PlaceSet};
+use cadmpeg_ir::design::ops::assembly::{
+    ComponentInstance, ComponentPattern, MirrorComponents, MirrorResult, Place, PlaceSet,
+};
 use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::selection::{PickTarget, Witness};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::transform::Transform;
 
-use super::body::Source;
+use super::body::{input, Source, MM_PER_CM};
 use super::joint::Places;
+use super::read::named;
 use super::records::Records;
+use crate::design::datum::Frame;
 use crate::design::features::{composed_name_loss, stored_name};
-use crate::ids::native_stream;
-use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
-use cadmpeg_ir::design::construction::{kinds, Construction, PostStep};
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
+    DesignDerivedInstanceConstruction, DesignPlacedOccurrences,
+};
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, PlaneValue, PostStep, Relation, Subject,
+};
 use cadmpeg_ir::design::ops::assembly::PlacementBase;
 
-/// Project creation groups and bind occurrence-transfer carriers.
 pub(super) fn creations(
     features: &mut [Feature],
     containers: &[Container],
@@ -43,28 +56,27 @@ pub(super) fn creations(
     let mut carriers = HashMap::new();
     for carrier in &records.design_component_occurrences {
         if let Some(stream) = native_stream(&carrier.id) {
-            carriers
-                .entry((stream, carrier.record_index))
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(carrier));
+            cadmpeg_core::decode::insert_unique(
+                &mut carriers,
+                (stream, carrier.record_index),
+                carrier,
+            );
         }
     }
     let mut occurrences = HashMap::new();
     for occurrence in places.occurrences {
         if let Some(native) = occurrence.native_ref.as_ref() {
-            occurrences
-                .entry(native.as_str())
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(occurrence));
+            cadmpeg_core::decode::insert_unique(&mut occurrences, native.as_str(), occurrence);
         }
     }
     let mut groups = HashMap::new();
     for group in &records.design_new_components {
         if let Some(stream) = native_stream(&group.id) {
-            groups
-                .entry((stream, u64::from(group.record_index)))
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(group));
+            cadmpeg_core::decode::insert_unique(
+                &mut groups,
+                (stream, u64::from(group.record_index)),
+                group,
+            );
         }
     }
     let scopes = records
@@ -94,11 +106,11 @@ pub(super) fn creations(
             continue;
         };
         if let Some(placed) = &scope.placed_occurrences {
-            existing.extend(placed.occurrences.iter().cloned());
+            existing.extend(placed.occurrences.iter().skip(seed_count(scope)).cloned());
         }
     }
     let mut candidates = HashMap::new();
-    let mut count = HashMap::<OccurrenceId, usize>::new();
+    let mut placed = HashMap::<OccurrenceId, Option<()>>::new();
     for feature in features.iter() {
         if !listed.contains(&feature.id) {
             continue;
@@ -124,24 +136,24 @@ pub(super) fn creations(
         };
         if existing.contains(&occurrence.id)
             || !places
-                .owners
-                .get(&occurrence.id)
-                .is_some_and(|owner| spanned.contains(*owner))
+                .owner(&occurrence.id)
+                .is_some_and(|owner| spanned.contains(owner))
         {
             continue;
         }
-        *count.entry(occurrence.id.clone()).or_default() += 1;
+        cadmpeg_core::decode::insert_unique(&mut placed, occurrence.id.clone(), ());
         candidates.insert(
             feature.id.clone(),
             (stream.as_str(), group, carrier, occurrence.id.clone()),
         );
     }
-    candidates.retain(|_, (_, _, _, occurrence)| count.get(occurrence) == Some(&1));
+    candidates.retain(|_, (_, _, _, occurrence)| placed.get(occurrence) == Some(&Some(())));
     let by_feature = features
         .iter()
         .map(|feature| (&feature.id, feature))
         .collect::<HashMap<_, _>>();
     let mut moves = HashMap::new();
+    let mut ambiguous = std::collections::HashSet::new();
     for feature in features.iter() {
         let Some(scope) = feature
             .native_ref
@@ -186,12 +198,17 @@ pub(super) fn creations(
             .filter_map(|native| occurrences.get(native).and_then(|occurrence| *occurrence))
             .filter(|occurrence| {
                 places
-                    .owners
-                    .get(&occurrence.id)
-                    .is_some_and(|owner| spanned.contains(*owner))
+                    .owner(&occurrence.id)
+                    .is_some_and(|owner| spanned.contains(owner))
             });
-        if let (Some(occurrence), None) = (joined.next(), joined.next()) {
-            moves.insert(feature.id.clone(), occurrence.id.clone());
+        match (joined.next(), joined.next()) {
+            (Some(occurrence), None) => {
+                moves.insert(feature.id.clone(), occurrence.id.clone());
+            }
+            (Some(_), Some(_)) => {
+                ambiguous.insert(feature.id.clone());
+            }
+            (None, _) => {}
         }
     }
     for container in containers {
@@ -240,8 +257,17 @@ pub(super) fn creations(
             else {
                 continue;
             };
-            if intent.component_record_index == Some(*component) {
-                moves.insert(id.clone(), (*occurrence).clone());
+            if intent.component_record_index == Some(*component) && !ambiguous.contains(id) {
+                match moves.get(id) {
+                    None => {
+                        moves.insert(id.clone(), (*occurrence).clone());
+                    }
+                    Some(existing) if existing == *occurrence => {}
+                    Some(_) => {
+                        moves.remove(id);
+                        ambiguous.insert(id.clone());
+                    }
+                }
             }
         }
     }
@@ -251,26 +277,26 @@ pub(super) fn creations(
             continue;
         };
         feature.definition.operation = FeatureOperation::Place(Box::new(Place {
-            occurrence: occurrence.clone(),
-            placement: None,
-            scale: None,
-            base: None,
-            constraints: Vec::new(),
-            packaged: None,
-            native_options: NativeOptions::new(),
             source_settings: NativeOptions::from([(
                 cadmpeg_ir::codec_name!("f3d:item_kind"),
                 NativeOption::Text(Dimension::Literal(item_kind.clone())),
             )]),
+            ..Place::new(occurrence.clone())
         }));
         feature.native_ref = cadmpeg_ir::native::native_record_id(group.id.clone());
     }
     moves
 }
 
-/// The name of a component in the browser. A linked design has the display name
-/// of its document, which is its label, over the name that its root component
-/// stores. A label that is the path of the document stands for no display name.
+/// Whether `place` is a cut-and-paste, which gives its occurrence another
+/// owner.
+pub(super) fn is_cut_paste(place: &Place) -> bool {
+    matches!(
+        place.source_settings.get(&cadmpeg_ir::codec_name!("f3d:item_kind")),
+        Some(NativeOption::Text(Dimension::Literal(kind))) if kind.as_str() == "CutPaste"
+    )
+}
+
 fn component_name(definition: &ProductDefinition) -> Option<&str> {
     let stored = definition.source_name.as_deref();
     let document = match &definition.storage {
@@ -285,10 +311,6 @@ fn component_name(definition: &ProductDefinition) -> Option<&str> {
         .or(stored)
 }
 
-/// Give each item that inserts, pastes or cuts one occurrence the name that
-/// Fusion shows: the stored kind spelling and the name of the occurrence. Each
-/// name is composed and charged; an item whose occurrence has no known name
-/// keeps the kind spelling and the ordinal.
 pub(super) fn names(
     features: &mut [Feature],
     occurrences: &[Occurrence],
@@ -359,8 +381,6 @@ pub(super) fn names(
     }
 }
 
-/// The occurrences that the scope places. A source whose record joins no
-/// occurrence is an insert member of its own.
 pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
     if source.scope.kind_name() == "CutPaste" {
         let intent = source.scope.occurrence_transfer_intent.as_ref()?;
@@ -429,22 +449,19 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 options.remove(&cadmpeg_ir::codec_name!("f3d:target_transform_cm"));
             }
             return Some(FeatureOperation::Place(Box::new(Place {
-                occurrence: occurrence.clone(),
                 base: placement.as_ref().map(|_| PlacementBase::Parent),
                 placement,
-                scale: None,
-                constraints: Vec::new(),
-                packaged: None,
                 native_options: options,
                 source_settings: NativeOptions::from([(
                     cadmpeg_ir::codec_name!("f3d:item_kind"),
                     NativeOption::Text(Dimension::Literal(NonBlankString::new("CutPaste")?)),
                 )]),
+                ..Place::new(occurrence.clone())
             })));
         }
         let mode = match intent.mode {
-            crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Copy => "copy",
-            crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Reparent => "reparent",
+            cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Copy => "copy",
+            cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Reparent => "reparent",
         };
         options.insert(
             cadmpeg_ir::codec_name!("f3d:mode"),
@@ -469,6 +486,7 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
         return Some(FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("f3d:CutPaste"),
             marker: None,
+            geometry: None,
             native_options: options,
             source_settings: NativeOptions::new(),
         });
@@ -494,6 +512,9 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
             source.scope.kind_name(),
         )?)),
     )]);
+    if let Some(mirror) = mirror(source, placed, &source_settings) {
+        return Some(mirror);
+    }
     Some(match occurrences.as_slice() {
         [] => {
             let sources = placed.unjoined.len() + placed.occurrences.len();
@@ -504,14 +525,8 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
             })
         }
         [occurrence] if placed.complete() => FeatureOperation::Place(Box::new(Place {
-            occurrence: occurrence.clone(),
-            placement: None,
-            scale: None,
-            base: None,
-            constraints: Vec::new(),
-            packaged: None,
-            native_options: NativeOptions::new(),
             source_settings,
+            ..Place::new(occurrence.clone())
         })),
         _ => {
             let mut native_options = NativeOptions::new();
@@ -531,45 +546,219 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 occurrences,
                 native_options,
                 source_settings,
+                ..PlaceSet::new()
             }))
         }
     })
 }
 
-/// A pattern whose seed and instances are component occurrences.
+/// The largest distance, in millimetres, between the stored origin of a
+/// mirrored occurrence and the reflection of its seed's origin.
+const EPS_MIRRORED_ORIGIN_MM: f64 = 1.0e-5;
+
+/// The largest distance between a stored unit axis of a mirrored occurrence
+/// and the reflection of the axis of its seed.
+const EPS_MIRRORED_AXIS: f64 = 1.0e-6;
+
+/// The mirror that a step of a component-mirror item states: its result is
+/// the opposite-hand copy of one seed.
+fn mirror(
+    source: &mut Source<'_>,
+    placed: &DesignPlacedOccurrences,
+    source_settings: &NativeOptions,
+) -> Option<FeatureOperation> {
+    const SEED: &str = "the mirrored component";
+    const PLANE: &str = "the mirror plane";
+    let scope = source.scope;
+    let construction = scope.derived_instance_construction()?;
+    let step = construction.component_mirror.as_ref()?;
+    let [result] = placed.occurrences.as_slice() else {
+        return None;
+    };
+    if !placed.complete() || !source.read.places_occurrence(result) {
+        return None;
+    }
+    let seed_occurrence = placed.mirror_seed.as_ref()?;
+    let Some((seed, holder)) =
+        source
+            .read
+            .held_component(&step.seed_path, seed_occurrence, source.component)
+    else {
+        source.unread.push(SEED);
+        return None;
+    };
+    let framed = step
+        .plane
+        .as_ref()
+        .and_then(|plane| Frame::from(plane.placement).plane(&source.read.tolerances))
+        .filter(|plane| mirrors(construction, plane));
+    let moved = holder != Some(Transform::identity());
+    let confirmed = framed
+        .as_ref()
+        .is_some_and(|plane| turns(construction, plane));
+    let resolved = framed
+        .zip(holder)
+        .and_then(|(plane, holder)| super::pattern_layouts::placed(plane, Some(holder)));
+    if step.plane.is_some() && resolved.is_none() {
+        source.unstated("the position of the mirror plane");
+    }
+    if resolved.is_some() && moved {
+        source.assume(
+            F3dLossCode::FeatureMirrorPlaneFrameAssumed,
+            "the frame of the mirror plane is read in the component that contains the mirrored component, and the placement of that component takes it into the component of the feature (DR-4625)",
+        );
+    } else if resolved.is_some() && !confirmed {
+        source.assume(
+            F3dLossCode::FeatureMirrorPlaneFrameAssumed,
+            "the axes of the mirrored component and of its copy do not confirm the mirror plane; its frame is read in the component that contains the mirrored component (DR-4625)",
+        );
+    }
+    let pick = step.plane.as_ref().map(|plane| {
+        let record = plane.selection_record_index;
+        plane
+            .identity
+            .and_then(|identity| {
+                source
+                    .read
+                    .identified_plane(scope, source.component, record, identity)
+            })
+            .unwrap_or_else(|| {
+                let mut pick = named(PickTarget::Native { within: None }, record);
+                pick.witness = resolved.as_ref().map(|plane| Witness {
+                    point: Some(plane.origin),
+                    direction: Some(plane.normal),
+                    ..Witness::default()
+                });
+                pick
+            })
+    });
+    let selection = source.selection(pick.into_iter().collect(), PLANE);
+    Some(FeatureOperation::MirrorComponents(Box::new(
+        MirrorComponents {
+            results: vec![MirrorResult::new(result.clone())],
+            source_settings: source_settings.clone(),
+            ..MirrorComponents::new(
+                source.selection(vec![seed], SEED),
+                Construction::new(
+                    vec![input(
+                        selection,
+                        Some((Subject::Whole, Relation::Coincident)),
+                    )],
+                    resolved,
+                ),
+            )
+        },
+    )))
+}
+
+/// Whether `plane` takes the origin of the seed of `construction` to the
+/// origin of its result.
+fn mirrors(construction: &DesignDerivedInstanceConstruction, plane: &PlaneValue) -> bool {
+    let origin =
+        |rows: [[f64; 4]; 4]| Vector3::new(rows[0][3], rows[1][3], rows[2][3]).scale(MM_PER_CM);
+    let Some(result) = construction.placement_for(construction.primary_reference.target) else {
+        return false;
+    };
+    let seed = origin(construction.context_placement.value());
+    let at = plane.origin.get();
+    let at = Vector3::new(at.x, at.y, at.z);
+    let reflected = at + reflected(seed - at, plane);
+    (reflected - origin(result.value())).norm() <= EPS_MIRRORED_ORIGIN_MM
+}
+
+/// Whether `plane` takes the axes of the seed of `construction` to the axes
+/// of its result, whose definition is reversed along its own z axis.
+fn turns(construction: &DesignDerivedInstanceConstruction, plane: &PlaneValue) -> bool {
+    let Some(result) = construction.placement_for(construction.primary_reference.target) else {
+        return false;
+    };
+    let seed = construction.context_placement.value();
+    let result = result.value();
+    let axis = |rows: &[[f64; 4]; 4], column: usize| {
+        Vector3::new(rows[0][column], rows[1][column], rows[2][column])
+    };
+    [1.0, 1.0, -1.0]
+        .into_iter()
+        .enumerate()
+        .all(|(column, sign)| {
+            let turned = axis(&result, column).scale(sign);
+            (reflected(axis(&seed, column), plane) - turned).norm() <= EPS_MIRRORED_AXIS
+        })
+}
+
+/// The reflection of the direction `vector` across `plane`.
+fn reflected(vector: Vector3, plane: &PlaneValue) -> Vector3 {
+    let normal = *plane.normal.as_raw();
+    vector - normal.scale(2.0 * vector.dot(normal))
+}
+
+fn seed_count(scope: &DesignParameterScope) -> usize {
+    match scope.payload() {
+        DesignScopePayload::RPattern(_)
+        | DesignScopePayload::RectangularPattern(_)
+        | DesignScopePayload::CPattern(_)
+        | DesignScopePayload::CircularPattern(_) => scope
+            .component_pattern
+            .as_ref()
+            .map_or(1, |run| run.seeds.len().max(1)),
+        _ => 0,
+    }
+}
+
+fn seeds_and_copies(scope: &DesignParameterScope) -> (&[OccurrenceId], &[OccurrenceId], usize) {
+    let seed_count = seed_count(scope).max(1);
+    let (seeds, copies) = scope
+        .placed_occurrences
+        .as_ref()
+        .and_then(|placed| placed.occurrences.split_at_checked(seed_count))
+        .unwrap_or((&[], &[]));
+    (seeds, copies, seed_count)
+}
+
+pub(super) fn instances(
+    index: impl Fn(u32) -> Option<InstanceIndex>,
+    source: &Source<'_>,
+) -> Vec<ComponentInstance> {
+    let (_, copies, seed_count) = seeds_and_copies(source.scope);
+    (1..)
+        .zip(copies.chunks_exact(seed_count))
+        .filter(|(_, copies)| {
+            copies
+                .iter()
+                .all(|copy| source.read.places_occurrence(copy))
+        })
+        .filter_map(|(position, copies)| {
+            Some(ComponentInstance {
+                occurrences: copies.to_vec(),
+                ..ComponentInstance::new(index(position)?)
+            })
+        })
+        .collect()
+}
+
 pub(super) fn pattern(
     layout: PatternLayout,
-    index: impl Fn(u32) -> Option<InstanceIndex>,
+    instances: Vec<ComponentInstance>,
     native_options: NativeOptions,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
     const SEED: &str = "the seed component";
     let placed = source.scope.placed_occurrences.as_ref();
-    let seed = placed
-        .and_then(|placed| placed.occurrences.first())
-        .and_then(|seed| source.read.component(seed, source.component));
-    let seeds = source.selection(seed.into_iter().collect(), SEED);
-    let generated = placed.map_or(&[][..], |placed| placed.occurrences.get(1..).unwrap_or(&[]));
-    let instances = (1..)
-        .zip(generated)
-        .filter(|(_, occurrence)| source.read.places_occurrence(occurrence))
-        .filter_map(|(position, occurrence)| {
-            Some(ComponentInstance {
-                index: index(position)?,
-                occurrences: vec![occurrence.clone()],
-            })
-        })
-        .collect::<Vec<_>>();
+    let (seeds, _, seed_count) = seeds_and_copies(source.scope);
+    let seeds = seeds
+        .iter()
+        .map(|seed| source.read.component(seed, source.component))
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default();
+    let seeds = source.selection(seeds, SEED);
     let stored = placed.map_or(0, |placed| placed.occurrences.len() + placed.unjoined.len());
-    if instances.len() + 1 < stored.max(2) {
+    if (instances.len() + 1) * seed_count < stored.max(2 * seed_count) {
         source.unstated("an instance of the pattern");
     }
     FeatureOperation::ComponentPattern(Box::new(ComponentPattern {
-        seeds,
-        layout,
         instances,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..ComponentPattern::new(seeds, layout)
     }))
 }
 

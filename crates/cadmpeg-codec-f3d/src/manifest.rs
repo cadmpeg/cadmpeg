@@ -7,9 +7,10 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::utf16::Utf16View;
 use crate::layout::manifest_lineage_suffix as lineage_suffix;
 use cadmpeg_core::text::is_guid_hyphenated;
+use cadmpeg_f3d_native::bytes::utf16::Utf16View;
+use cadmpeg_f3d_native::bytes::{push_count, push_lp_text, push_lp_utf16};
 
 // resource-cap: MAX_MANIFEST_STRING_UNITS = 2
 pub(crate) const MAX_MANIFEST_STRING_UNITS: usize = 4 * 1024;
@@ -20,9 +21,6 @@ const MAX_ASSET_FOLDERS: usize = 64;
 // resource-cap: MAX_TOP_LEVEL_MANIFEST_BYTES = 2
 const MAX_TOP_LEVEL_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 const DESIGN_ASSET_TYPE: &str = "FusionAssetType";
-/// The top-level manifest version whose layout this codec declares. Every
-/// other readable version is parsed with the same layout and classified on the
-/// recovery row.
 pub(crate) const TOP_LEVEL_MANIFEST_VERSION: &str = "3-2-0-0";
 
 fn parse_malformed(field: &str, message: impl std::fmt::Display) -> CodecError {
@@ -38,15 +36,8 @@ pub(crate) const GENERATED_ASSET_FOLDER_GUID: &str = "00000000-0000-4000-8000-00
 pub(crate) const GENERATED_ASSET_GUID: &str = "00000000-0000-4000-8000-000000000004";
 const GENERATED_PHYSICAL_CHANGE_GUID: &str = "00000000-0000-4000-8000-000000000005";
 
-/// Fields from the top-level manifest that govern asset-folder ownership.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TopLevelManifest {
-    /// Leading length-prefixed ASCII version field, as the cursor read it.
-    ///
-    /// [`parse_top_level`] reads every manifest with the `3-2-0-0` layout and
-    /// keeps whatever version the field declared, so this is the reading rather
-    /// than a constant. It is the evidence the dialect match records, kept
-    /// beside the parse instead of re-derived at the report boundary.
     version: Option<String>,
     asset_folder_bases: Vec<String>,
     pub(crate) reference_extension: std::ops::Range<usize>,
@@ -60,7 +51,6 @@ struct AssetTail<'a> {
 }
 
 impl TopLevelManifest {
-    /// The version field the top-level manifest declared, verbatim.
     pub(crate) fn declared_version(&self) -> Option<&str> {
         self.version.as_deref()
     }
@@ -78,7 +68,6 @@ enum MetadataString {
     Guid,
 }
 
-/// Prefix fields that identify one asset manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AssetManifestHeader<'a> {
     base_name: Utf16View<'a>,
@@ -86,13 +75,10 @@ struct AssetManifestHeader<'a> {
     kind: AssetKind<'a>,
 }
 
-/// The manifest-selected Design asset folder and the asset's primary GUID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignAssetFolder {
     pub(crate) folder: String,
     pub(crate) asset_guid: String,
-    /// The other archive folder of the same listed base, which holds no
-    /// `Manifest.dat`, when the base resolves to both `<base>` and `<base>[Active]`.
     pub(crate) shadowed_folder: Option<String>,
 }
 
@@ -272,15 +258,6 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Parse the top-level `Manifest.dat` header, capability registry, and exact
-/// asset-folder tail.
-///
-/// The version field selects no layout. Every version is parsed with
-/// the `3-2-0-0` layout. `FusionDocType`, `.f3d`, the registry grammar and the
-/// exact asset-folder tail establish the layout. Descriptive string payloads
-/// do not control folder ownership. A
-/// failed attempt remains a structural error and names the declared version
-/// alongside the failed layout diagnosis.
 pub(crate) fn parse_top_level(bytes: &[u8]) -> Result<TopLevelManifest, CodecError> {
     let parsed = (|| {
         if bytes.len() > MAX_TOP_LEVEL_MANIFEST_BYTES {
@@ -300,7 +277,7 @@ pub(crate) fn parse_top_level(bytes: &[u8]) -> Result<TopLevelManifest, CodecErr
         let mut diagnostics = Vec::new();
         let parsed_body = parse_top_level_body(bytes, cursor, &mut diagnostics);
         let (tail, reference_extension) = parsed_body.map_err(|error| {
-            if matches!(error, CodecError::ResourceLimit(_)) {
+            if error.is_fatal() {
                 error
             } else {
                 parse_malformed("top-level manifest", format_args!(
@@ -336,7 +313,6 @@ pub(crate) fn parse_top_level(bytes: &[u8]) -> Result<TopLevelManifest, CodecErr
     parsed
 }
 
-/// The `3-2-0-0` top-level manifest layout after the version field.
 fn parse_top_level_body<'a>(
     bytes: &'a [u8],
     mut cursor: Cursor<'a>,
@@ -405,7 +381,6 @@ fn parse_top_level_body<'a>(
     Ok((bases, start..end))
 }
 
-/// The asset-folder base run of the one exact tail framing.
 fn parse_asset_tail(bytes: &[u8], start: usize) -> Result<(AssetTail<'_>, usize), CodecError> {
     let mut selected = None;
     let mut deepest_error: Option<(usize, CodecError)> = None;
@@ -421,7 +396,7 @@ fn parse_asset_tail(bytes: &[u8], start: usize) -> Result<(AssetTail<'_>, usize)
         let mut cursor = Cursor::from_offset(bytes, at)?;
         let candidate = match parse_asset_tail_at(&mut cursor) {
             Ok(candidate) => candidate,
-            Err(error) if matches!(error, CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => {
                 let offset = cursor.position();
                 if deepest_error
@@ -454,7 +429,6 @@ fn parse_asset_tail(bytes: &[u8], start: usize) -> Result<(AssetTail<'_>, usize)
     })
 }
 
-/// Require a nonempty ASCII URN beginning `urn:`.
 fn expect_lineage_urn(lineage_urn: Utf16View<'_>) -> Result<(), CodecError> {
     if lineage_urn.len() <= 4
         || !lineage_urn
@@ -472,7 +446,6 @@ fn expect_lineage_urn(lineage_urn: Utf16View<'_>) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// Append `count` unique asset-folder bases from `cursor`.
 fn take_asset_folder_bases<'a>(
     cursor: &mut Cursor<'a>,
     count: usize,
@@ -561,12 +534,8 @@ fn parse_asset_tail_at<'a>(cursor: &mut Cursor<'a>) -> Result<AssetTail<'a>, Cod
     Ok(tail)
 }
 
-/// Fusion subtype of the root Design asset of a document that lists no
-/// Fusion asset with an empty subtype.
 const BOARD_DESIGN_SUBTYPE: &str = "PCBAssetSubType";
 
-/// Resolve the unique Design archive folder through the top-level folder run
-/// and each listed folder's asset-manifest header.
 pub(crate) fn resolve_design_folder<'a, 'n>(
     manifest: &TopLevelManifest,
     entry_names: impl IntoIterator<Item = &'n str>,
@@ -711,7 +680,7 @@ fn parse_asset_header(bytes: &[u8]) -> Result<AssetManifestHeader<'_>, CodecErro
                 None
             }
             _ => parse_current_design_asset(&mut cursor).map_err(|error| {
-                if matches!(error, CodecError::ResourceLimit(_)) {
+                if error.is_fatal() {
                     error
                 } else {
                     parse_malformed("Fusion asset manifest",
@@ -837,7 +806,6 @@ fn parse_revision_ten_design_asset(cursor: &mut Cursor<'_>) -> Result<(), CodecE
     Ok(())
 }
 
-/// Encode the current top-level manifest form for a counted asset-folder run.
 pub(crate) fn encode_top_level(
     active_asset_guid: &str,
     asset_folder_bases: &[&str],
@@ -881,11 +849,7 @@ pub(crate) fn encode_top_level(
         ("SimFluidDynamics", 2),
         ("SimStructuralAttributes", 10_002),
     ];
-    push_count(
-        &mut out,
-        registry.len(),
-        "top-level manifest registry count",
-    )?;
+    push_count(&mut out, registry.len(), "top-level manifest registry")?;
     for (name, value) in registry {
         push_ascii(&mut out, name)?;
         push_u32(&mut out, value);
@@ -896,7 +860,7 @@ pub(crate) fn encode_top_level(
     push_count(
         &mut out,
         asset_folder_bases.len(),
-        "top-level manifest asset-folder count",
+        "top-level manifest asset-folder",
     )?;
     for base in asset_folder_bases {
         push_utf16(&mut out, base)?;
@@ -907,7 +871,6 @@ pub(crate) fn encode_top_level(
     Ok(out)
 }
 
-/// Encode a complete current-generation Design asset manifest.
 pub(crate) fn encode_design_asset(
     base_name: &str,
     primary_guid: &str,
@@ -915,7 +878,6 @@ pub(crate) fn encode_design_asset(
     encode_design_asset_with_subtype(base_name, primary_guid, "")
 }
 
-/// Encode a Design per-asset manifest whose subtype field holds `subtype`.
 pub(crate) fn encode_design_asset_with_subtype(
     base_name: &str,
     primary_guid: &str,
@@ -934,7 +896,7 @@ pub(crate) fn encode_design_asset_with_subtype(
         ("Server", 36),
         ("VolField", 4),
     ];
-    push_count(&mut out, capabilities.len(), "asset capability count")?;
+    push_count(&mut out, capabilities.len(), "asset capability")?;
     for (name, value) in capabilities {
         push_ascii(&mut out, name)?;
         push_u32(&mut out, value);
@@ -952,7 +914,7 @@ pub(crate) fn encode_design_asset_with_subtype(
         "FusionACTSegmentType",
         "FusionBrowserSegmentType",
     ];
-    push_count(&mut out, segment_types.len(), "asset segment-type count")?;
+    push_count(&mut out, segment_types.len(), "asset segment-type")?;
     for (ordinal, name) in segment_types.into_iter().enumerate() {
         push_count(&mut out, ordinal, "asset segment-type ordinal")?;
         push_ascii(&mut out, name)?;
@@ -961,7 +923,6 @@ pub(crate) fn encode_design_asset_with_subtype(
     Ok(out)
 }
 
-/// Encode the framed prefix shared by every per-asset manifest.
 pub(crate) fn encode_asset_header(
     base_name: &str,
     primary_guid: &str,
@@ -989,11 +950,6 @@ pub(crate) fn generated_top_level() -> Result<Vec<u8>, CodecError> {
     encode_top_level(GENERATED_ASSET_FOLDER_GUID, &[GENERATED_DESIGN_ASSET_BASE])
 }
 
-/// The generated top-level manifest with its version field replaced.
-///
-/// Nothing else moves: every field after the version is the byte sequence
-/// [`generated_top_level`] wrote, so the archive differs from a known-version
-/// archive in the declared version alone.
 #[cfg(test)]
 pub(crate) fn generated_top_level_with_version(version: &str) -> Vec<u8> {
     let bytes = generated_top_level().expect("generated top-level manifest");
@@ -1084,30 +1040,18 @@ fn push_ascii(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
             format!("invalid value {value:?}"),
         ));
     }
-    push_count(out, value.len(), "manifest ASCII string length")?;
-    out.extend_from_slice(value.as_bytes());
-    Ok(())
+    push_lp_text(out, value)
 }
 
 fn push_utf16(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
-    let units = value.encode_utf16().collect::<Vec<_>>();
-    if units.len() > MAX_MANIFEST_STRING_UNITS {
+    let units = value.encode_utf16().count();
+    if units > MAX_MANIFEST_STRING_UNITS {
         return Err(malformed(
             "manifest UTF-16 string",
-            format!("{} code units exceed the limit", units.len()),
+            format!("{units} code units exceed the limit"),
         ));
     }
-    push_count(out, units.len(), "manifest UTF-16 string length")?;
-    for unit in units {
-        out.extend_from_slice(&unit.to_le_bytes());
-    }
-    Ok(())
-}
-
-fn push_count(out: &mut Vec<u8>, value: usize, field: &str) -> Result<(), CodecError> {
-    let value = u32::try_from(value).map_err(|_| malformed(field, "value does not fit u32"))?;
-    push_u32(out, value);
-    Ok(())
+    push_lp_utf16(out, value)
 }
 
 fn push_u32(out: &mut Vec<u8>, value: u32) {

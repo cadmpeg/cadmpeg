@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read-only decoder for PTC Creo Parametric and Pro/ENGINEER `.prt` files
-//! stored in the PSB container (`#UGC:1` and `#UGC:2`).
+//! Read-only decoder for PTC Creo Parametric and Pro/ENGINEER `.prt`, `.asm`,
+//! and `.drw` files stored in the PSB container (`#UGC:1` and `#UGC:2`).
 //!
 //! [`CreoCodec`] implements [`cadmpeg_ir::codec::Codec`]: it detects the UGC
-//! signature (distinguishing Creo `.prt` files from Siemens NX `.prt` files),
-//! enumerates named sections, and decodes supported geometry, topology,
-//! sketches, and design records into [`cadmpeg_ir::document::CadIr`].
+//! signature (distinguishing Creo `.prt` files from Siemens NX `.prt` files
+//! and Creo `.asm` files from Solid Edge `.asm` files), enumerates named
+//! sections, and decodes supported geometry, topology, sketches, assembly
+//! structures, drawing sheet metadata, and design records into
+//! [`cadmpeg_ir::document::CadIr`].
 //!
 //! <!-- generated: capability creo -->
 //! Support: L1 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#creo-parametric-prt)).
@@ -44,11 +46,12 @@
 //! with analytic intersections and pcurves, `SolidPrimdata` triangle strips,
 //! a root product identity occurrence, placed section sketches, and typed
 //! features, parameters, and expressions. Recognized PSB geometry sections are
-//! retained as [`cadmpeg_ir::unknown::UnknownRecord`] values. Unresolved
+//! retained as [`cadmpeg_ir::native::unknown::UnknownRecord`] values. Unresolved
 //! prototype instances, curve families, face bindings, and feature evaluations
 //! are recorded in the decode report.
 
 mod assembly;
+mod attributes;
 mod axis;
 mod compress;
 mod container;
@@ -58,6 +61,7 @@ mod datum;
 mod decode;
 mod dialect;
 mod double_xar;
+mod drawing;
 mod feature;
 mod general_tolerance;
 mod identity;
@@ -69,15 +73,20 @@ mod legacy;
 mod legacy_family;
 mod legacy_feature;
 mod legacy_geometry;
+mod linear_system;
 mod loop_array;
 mod loss;
+mod model_accuracy;
 mod placement;
+mod plane;
 mod primdata;
 mod psb;
 mod reference;
 mod scalar;
+mod summary;
 mod surface;
 mod topology;
+mod uniqueness;
 mod vecmath;
 
 #[doc(hidden)]
@@ -85,11 +94,11 @@ pub mod fuzz;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
-/// Keep a refusal that a caller reports after it leaves an `Option` chain.
 fn capture_refusal<T>(
     refusal: &mut Option<CodecError>,
     result: Result<T, CodecError>,
@@ -97,7 +106,7 @@ fn capture_refusal<T>(
     result.map_err(|error| *refusal = Some(error)).ok()
 }
 
-/// Codec for Creo Parametric and Pro/ENGINEER PSB `.prt` files.
+/// Codec for Creo Parametric and Pro/ENGINEER PSB `.prt`, `.asm`, and `.drw` files.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CreoCodec;
 
@@ -111,7 +120,8 @@ impl CodecBackend for CreoCodec {
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
         let prefix = prefix.window();
         // UGC signatures identify the Creo/Pro-E PSB container and
-        // distinguish it from a Siemens NX `.prt` sharing the extension.
+        // distinguish it from a Siemens NX `.prt` or Solid Edge `.asm`
+        // sharing the extension.
         if container::looks_like_creo(prefix) {
             Ok(Confidence::High)
         } else {
@@ -126,7 +136,7 @@ impl CodecBackend for CreoCodec {
     ) -> Result<ContainerSummary, CodecError> {
         let scan = container::scan_bytes(ctx, root.window())?;
         let classification = dialect::classify(&scan)?;
-        Ok(container::summarize(&scan, classification))
+        Ok(summary::summarize(&scan, classification))
     }
 
     fn decode_impl(

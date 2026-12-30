@@ -1,40 +1,44 @@
 //! Marker arc, circle and rectangle profile resolution.
 
 use super::compact_reference_planes::principal_sketch_frame;
+use super::curve_cells::{
+    curve_body, identity, marker_locus, wide_curve_body, ArcTail, CurveHead, Locus,
+};
+use super::datums::{offset_frame, place_chains};
 use super::endpoints::{
-    compact_legacy_code_one_line_endpoint_indices, compact_legacy_curve_endpoint_indices,
-    distinct_one_based_u16_endpoint_pair, distinct_u16_endpoints, marker_profile_curve_role,
-    minor_arc_angles, minor_arc_geometry, one_based_u16_endpoint_pair, unique_arc_center_marker,
+    arc_from, common_radius, compact_legacy_code_one_line_endpoint_indices,
+    compact_legacy_curve_endpoint_indices, distinct_one_based_u16_endpoint_pair,
+    distinct_u16_endpoints, marker_profile_curve_role, minor_arc, minor_arc_geometry,
+    one_based_u16_endpoint_pair, same_relative_radius, unique_arc_center_marker,
     wide_indexed_curve_endpoint_indices,
 };
-use super::grid::quantize;
+use super::grid::{native_cell, QUANTUM};
 use super::markers::{
-    compact_legacy_marker_body, finite_coordinate_pair, marker_head, marker_native_code,
-    sketch_marker_follows, sketch_marker_prefix_at,
+    compact_legacy_marker_body, finite_coordinate_pair, has_prefix, marker_head,
+    marker_native_code, sketch_marker_follows, sketch_marker_prefix_at,
 };
 use super::reference_geometry::reference_plane_frame_key;
 use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjectNames;
-use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, MINUS_TWO_QUAD, SKETCH_MARKER};
+use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
 use crate::design_read::nodes::{Node, Plane, PlaneReference, Role};
 use crate::design_read::sketches::{
     SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
 };
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
+use crate::sole::{same_ends, sole};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain, Link};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::borrow::Borrow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-const EPS_CURVE_POSITION: f64 = 1.0e-8;
 const EPS_CURVE_GEOMETRY: f64 = 1.0e-9;
-const EPS_CURVES_STORED_OFFSET_PLANE_NORMAL: f64 = 1.0e-8;
-const EPS_CURVES_STORED_OFFSET_PLANE_U_AXIS: f64 = 1.0e-9;
 
 #[derive(Clone, Copy, Debug)]
 struct CircularArcWitness<'a> {
@@ -58,8 +62,6 @@ pub(crate) struct SketchPlaneFrame {
     pub(super) normal: Vector3,
     pub(super) u_axis: Vector3,
     pub(super) u_axis_source: SketchPlaneUAxisSource,
-    /// The principal plane whose frame this is, when the frame comes from a
-    /// principal-plane feature rather than from a stored or derived frame.
     pub(super) principal: Option<crate::classification::PrincipalPlane>,
 }
 
@@ -94,21 +96,11 @@ impl SketchPlaneFrame {
 }
 
 fn current_linked_semicircle_record(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset..offset + SKETCH_MARKER.len()) == Some(SKETCH_MARKER)
-        && marker_native_code(payload, offset) == Some(2)
-        && payload.get(offset + 23..offset + 27) == Some(&[0x05, 0x00, 0x01, 0x00])
-        && marker_profile_curve_role(payload, offset) == Some(1)
-        && payload.get(offset + 29..offset + 31) == Some(&1u16.to_le_bytes())
-        && payload.get(offset + 31..offset + 39)
-            == Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        && payload.get(offset + 48..offset + 56) == Some(&1.0f64.to_le_bytes())
-        && payload.get(offset + 56..offset + 64) == Some(&[0; 8])
+    has_prefix(payload, offset, SKETCH_MARKER)
+        && CurveHead::at(payload, offset) == Some(CurveHead(2, Locus::Geometry, 1, 1, 0x04))
+        && wide_curve_body(payload, offset, 1)
+        && matches!(ArcTail::at(payload, offset, 64), Some(ArcTail(1, _, 0)))
         && payload.get(offset + 64..offset + 66) != payload.get(offset + 66..offset + 68)
-        && payload.get(offset + 68..offset + 72) == Some(&1u32.to_le_bytes())
-        && payload.get(offset + 72..offset + 80) == Some(&(-1.0f64).to_le_bytes())
-        && payload.get(offset + 80..offset + 84) == Some(&1u32.to_le_bytes())
-        && payload.get(offset + 86..offset + 102) == Some(&MINUS_TWO_QUAD)
-        && payload.get(offset + 102..offset + 104) == Some(&[0; 2])
 }
 
 pub(super) fn resolve_two_center_semicircle_profile(
@@ -188,7 +180,7 @@ pub(super) fn resolve_two_center_semicircle_profile(
     }
     let mut centers = Vec::new();
     for (center_index, (center_ref, center)) in points.iter().enumerate() {
-        let mut pairs = points
+        let pairs = points
             .iter()
             .enumerate()
             .filter(|(index, _)| *index != center_index)
@@ -203,37 +195,33 @@ pub(super) fn resolve_two_center_semicircle_profile(
                             (first.1.u + second.1.u) * 0.5,
                             (first.1.v + second.1.v) * 0.5,
                         );
-                        let first_radius = (first.1.u - center.u).hypot(first.1.v - center.v);
-                        let second_radius = (second.1.u - center.u).hypot(second.1.v - center.v);
+                        let ends = [first.1, second.1].map(<[f64; 2]>::from);
+                        let radius = common_radius(
+                            ends,
+                            (*center).into(),
+                            tolerance,
+                            same_dimension_length,
+                        )?;
                         (same_dimension_length(midpoint.u, center.u)
-                            && same_dimension_length(midpoint.v, center.v)
-                            && first_radius > tolerance
-                            && same_dimension_length(first_radius, second_radius))
+                            && same_dimension_length(midpoint.v, center.v))
                         .then_some((
                             [first.0.as_str(), second.0.as_str()],
                             [first.1, second.1],
-                            first_radius,
+                            radius,
                         ))
                     })
             });
-        let Some((endpoint_refs, endpoints, radius)) = pairs.next() else {
+        let Some((endpoint_refs, endpoints, radius)) = sole(pairs) else {
             continue;
         };
-        if pairs.next().is_some() {
-            continue;
-        }
-        let mut linked_records = records.iter().copied().filter(|record| {
+        let Some(record) = sole(records.iter().copied().filter(|record| {
             record
                 .links()
                 .iter()
                 .any(|link| link.entity_ref.as_str() == center_ref.as_str())
-        });
-        let Some(record) = linked_records.next() else {
+        })) else {
             continue;
         };
-        if linked_records.next().is_some() {
-            continue;
-        }
         centers.push((
             record.id(),
             center_ref.as_str(),
@@ -424,21 +412,7 @@ pub(super) fn tangent_bounded_curve(
     }
     let scale = (chord[0] * chord[0] + chord[1] * chord[1]) / denominator;
     let center = Point2::new(start.u + normal[0] * scale, start.v + normal[1] * scale);
-    let radius = (start.u - center.u).hypot(start.v - center.v);
-    let end_radius = (end.u - center.u).hypot(end.v - center.v);
-    if !radius.is_finite() || radius <= tolerance || !same_dimension_length(radius, end_radius) {
-        return None;
-    }
-    let first = (start.v - center.v).atan2(start.u - center.u);
-    let second = (end.v - center.v).atan2(end.u - center.u);
-    let (start_angle, end_angle, _) = minor_arc_angles(first, second);
-    SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center,
-        radius: Length::new(radius)?,
-        start_angle: Angle::new(start_angle)?,
-        end_angle: Angle::new(end_angle)?,
-    })
-    .ok()
+    minor_arc(start, end, center, tolerance, same_dimension_length).map(|(geometry, _)| geometry)
 }
 
 pub(super) fn slot_curve_and_center_indices(
@@ -490,10 +464,10 @@ struct SlotReferenceLayout {
 
 fn slot_curve_reference_cells(payload: &[u8], offset: usize) -> Option<SlotReferenceLayout> {
     if marker_native_code(payload, offset).is_none()
-        || payload.get(offset + 23..offset + 29) != Some(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00])
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
+        || !matches!(
+            CurveHead::at(payload, offset),
+            Some(CurveHead(_, Locus::Geometry, 1, _, 0x04))
+        )
     {
         return None;
     }
@@ -610,14 +584,14 @@ pub(super) fn resolve_slot_marker_arcs(
         return;
     };
     let cycle_entities = [first, second, third, fourth];
-    let mut native_arcs = cycle_entities.iter().filter(|index| {
+    let native_arcs = cycle_entities.iter().filter(|index| {
         matches!((
             entities[**index].geometry).definition(),
             SketchGeometryDefinition::Native { ref native_kind }
                 if native_kind == "sldprt:marker-geometry:2"
         )
     });
-    let mut resolved_arcs = cycle_entities.iter().filter(|index| {
+    let resolved_arcs = cycle_entities.iter().filter(|index| {
         matches!(
             (entities[**index].geometry).definition(),
             SketchGeometryDefinition::Arc { .. }
@@ -633,12 +607,9 @@ pub(super) fn resolve_slot_marker_arcs(
             )
         })
         .count();
-    let (Some(target), Some(resolved_arc)) = (native_arcs.next(), resolved_arcs.next()) else {
+    let (Some(target), Some(resolved_arc)) = (sole(native_arcs), sole(resolved_arcs)) else {
         return;
     };
-    if native_arcs.next().is_some() || resolved_arcs.next().is_some() {
-        return;
-    }
     if lines != 2 {
         return;
     }
@@ -667,11 +638,11 @@ pub(super) fn resolve_slot_marker_arcs(
     let endpoint_not_shared = |entity: usize, other: usize| {
         let entity = endpoint_refs(entity)?;
         let other = endpoint_refs(other)?;
-        let mut unique = entity
-            .into_iter()
-            .filter(|endpoint| !other.contains(endpoint));
-        let endpoint = unique.next()?;
-        unique.next().is_none().then_some(endpoint)
+        sole(
+            entity
+                .into_iter()
+                .filter(|endpoint| !other.contains(endpoint)),
+        )
     };
     let previous = cycle_entities[(target_position + 3) % 4];
     let previous_other = cycle_entities[(target_position + 2) % 4];
@@ -709,16 +680,15 @@ pub(super) fn resolve_slot_marker_arcs(
     else {
         return;
     };
-    let mut remaining = centers.into_iter().filter(|center| {
+    let Some(center) = sole(centers.into_iter().filter(|center| {
         !same_dimension_length(center.u, used.u) || !same_dimension_length(center.v, used.v)
-    });
-    let Some(center) = remaining.next() else {
+    })) else {
         return;
     };
-    if remaining.next().is_some() {
-        return;
-    }
-    let Some(geometry) = minor_arc_geometry(start, end, center, tolerance) else {
+    let away = (end.u - start.u) * (used.v - start.v) - (end.v - start.v) * (used.u - start.u);
+    let same_radius = same_relative_radius(tolerance);
+    let Some((geometry, _)) = arc_from(start, end, center, tolerance, same_radius, |_| away > 0.0)
+    else {
         return;
     };
     let endpoint_refs = vec![start_ref.to_owned(), end_ref.to_owned()];
@@ -726,12 +696,9 @@ pub(super) fn resolve_slot_marker_arcs(
     entities[*target].geometry = geometry;
 }
 
-/// The profile lines and arcs of a set of sketch entities, by the markers at
-/// their ends.
 struct EndpointCurves<'a> {
     lines: HashMap<&'a str, Vec<usize>>,
     witnesses: Vec<CircularArcWitness<'a>>,
-    /// Positions in `witnesses`.
     witnesses_by_endpoint: HashMap<&'a str, Vec<usize>>,
 }
 
@@ -781,7 +748,6 @@ impl<'a> EndpointCurves<'a> {
         curves
     }
 
-    /// The lines that end at one of `endpoints`, in entity order.
     fn lines_at(&self, endpoints: [&str; 2]) -> BTreeSet<usize> {
         endpoints
             .iter()
@@ -791,7 +757,6 @@ impl<'a> EndpointCurves<'a> {
             .collect()
     }
 
-    /// The arcs that share an end with one of `lines`, in entity order.
     fn witnesses_along(
         &self,
         lines: &BTreeSet<usize>,
@@ -839,7 +804,7 @@ fn closed_cycle_marker_arc_geometry(
     };
     let target_lines = curves.lines_at(target_endpoints);
     let witnesses = curves.witnesses_along(&target_lines, entities);
-    let mut candidates = witnesses.into_iter().filter_map(|witness| {
+    sole(witnesses.into_iter().filter_map(|witness| {
         if witness.index == target_index
             || witness.sketch != &target.sketch
             || !witness.radius.is_finite()
@@ -898,14 +863,10 @@ fn closed_cycle_marker_arc_geometry(
                                 ) else {
                                     return false;
                                 };
-                                (same_dimension_length(start.u, first.u)
-                                    && same_dimension_length(start.v, first.v)
-                                    && same_dimension_length(end.u, second.u)
-                                    && same_dimension_length(end.v, second.v))
-                                    || (same_dimension_length(start.u, second.u)
-                                        && same_dimension_length(start.v, second.v)
-                                        && same_dimension_length(end.u, first.u)
-                                        && same_dimension_length(end.v, first.v))
+                                same_ends([start, end], [first, second], |a, b| {
+                                    same_dimension_length(a.u, b.u)
+                                        && same_dimension_length(a.v, b.v)
+                                })
                             }
                             _ => false,
                         }
@@ -952,9 +913,7 @@ fn closed_cycle_marker_arc_geometry(
             witness.center,
             tolerance,
         )
-    });
-    let geometry = candidates.next()?;
-    candidates.next().is_none().then_some(geometry)
+    }))
 }
 
 pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], tolerance: f64) {
@@ -1125,12 +1084,8 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
         entities[index].geometry = geometry;
     }
     for entity in entities {
-        let SketchGeometryDefinition::Arc {
-            center,
-            radius,
-            start_angle,
-            ..
-        } = *entity.geometry.definition()
+        let (SketchGeometryDefinition::Arc { .. }, Some([geometry_start, _])) =
+            (entity.geometry.definition(), entity.geometry.ends())
         else {
             continue;
         };
@@ -1140,10 +1095,6 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
         let (Some(first), Some(second)) = (points.get(first_ref), points.get(second_ref)) else {
             continue;
         };
-        let geometry_start = Point2::new(
-            center.u + radius.get() * start_angle.get().cos(),
-            center.v + radius.get() * start_angle.get().sin(),
-        );
         let first_distance = (geometry_start.u - first.u).hypot(geometry_start.v - first.v);
         let second_distance = (geometry_start.u - second.u).hypot(geometry_start.v - second.v);
         if second_distance < first_distance {
@@ -1158,7 +1109,6 @@ pub(super) fn closed_marker_profiles<E: Borrow<SketchEntity>>(
     closed_marker_profiles_with_policy(entities, true)
 }
 
-/// Recover closed curve cycles when endpoint markers are shared by construction geometry.
 pub(super) fn closed_marker_profiles_allowing_shared_endpoints<E: Borrow<SketchEntity>>(
     entities: &[E],
 ) -> Vec<Vec<SketchEntityUse>> {
@@ -1186,6 +1136,7 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
             matches!(
                 entity.geometry.definition(),
                 SketchGeometryDefinition::Circle { .. }
+                    | SketchGeometryDefinition::Ellipse { bounds: None, .. }
             )
         })
         .map(|entity| {
@@ -1198,11 +1149,16 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
     let mut curves = Vec::new();
     let mut ends = Vec::new();
     for entity in drawn {
-        let joins = is_line(entity)
-            || matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Arc { .. }
-            );
+        let joins = matches!(
+            entity.geometry.definition(),
+            SketchGeometryDefinition::Line { .. }
+                | SketchGeometryDefinition::Arc { .. }
+                | SketchGeometryDefinition::Ellipse {
+                    bounds: Some(_),
+                    ..
+                }
+                | SketchGeometryDefinition::Nurbs { .. }
+        );
         if let ([start, end], true) = (entity.endpoint_refs.as_slice(), joins) {
             curves.push(entity);
             ends.push([start.as_str(), end.as_str()]);
@@ -1218,7 +1174,16 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
             Chain::Branched(_) | Chain::Open(_) => {}
         }
     }
-    loops.retain(|links| links.len() > 1 && bounds_area(links, |curve| is_line(curves[curve])));
+    let is_spline = |curve: usize| {
+        matches!(
+            curves[curve].geometry.definition(),
+            SketchGeometryDefinition::Nurbs { .. }
+        )
+    };
+    loops.retain(|links| {
+        (links.len() > 1 || is_spline(links[0].curve))
+            && bounds_area(links, |curve| is_line(curves[curve]))
+    });
     loops.sort_by_key(|links| links[0].curve);
     for links in loops {
         let mut profile = links
@@ -1228,16 +1193,12 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
                 reversed: link.reversed,
             })
             .collect::<Vec<_>>();
-        orient_profile_arcs_by_geometry(&mut profile, entities);
+        orient_profile_curves_by_geometry(&mut profile, entities);
         profiles.push(profile);
     }
     profiles
 }
 
-/// The loops of a part in which construction geometry shares the markers of
-/// the profile. Each walk starts with the first curve that is left and takes
-/// the first that is left at each marker; one that does not close uses its
-/// curves up.
 fn first_free_loops(ends: &[[&str; 2]], part: Vec<usize>) -> Vec<Vec<Link>> {
     let mut left = part.into_iter().collect::<BTreeSet<_>>();
     let mut beside = HashMap::<&str, Vec<usize>>::new();
@@ -1273,12 +1234,9 @@ fn first_free_loops(ends: &[[&str; 2]], part: Vec<usize>) -> Vec<Vec<Link>> {
     loops
 }
 
-/// Largest gap, in millimetres, at which two profile curve ends form one junction.
 const EPS_CURVES_PROFILE_JUNCTION_MM: f64 = 1.0e-6;
 
-/// Reverse each arc use whose stored sweep runs opposite to its endpoint
-/// references, so that its geometric start meets the preceding curve's end.
-fn orient_profile_arcs_by_geometry<E: Borrow<SketchEntity>>(
+fn orient_profile_curves_by_geometry<E: Borrow<SketchEntity>>(
     profile: &mut [SketchEntityUse],
     entities: &[E],
 ) {
@@ -1288,38 +1246,19 @@ fn orient_profile_arcs_by_geometry<E: Borrow<SketchEntity>>(
         .collect::<HashMap<_, _>>();
     let oriented = |use_: &SketchEntityUse, reversed: bool| -> Option<(Point2, Point2)> {
         let entity = by_id.get(&use_.entity)?;
-        let (start, end) = match *entity.geometry.definition() {
-            SketchGeometryDefinition::Line { start, end } => (start.get(), end.get()),
-            SketchGeometryDefinition::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => {
-                let center = center.get();
-                let radius = radius.get();
-                let at = |angle: f64| {
-                    Point2::new(
-                        center.u + radius * angle.cos(),
-                        center.v + radius * angle.sin(),
-                    )
-                };
-                (at(start_angle.get()), at(end_angle.get()))
-            }
-            _ => return None,
-        };
+        let [start, end] = entity.geometry.ends()?;
         Some(if reversed { (end, start) } else { (start, end) })
     };
     let gap = |left: Point2, right: Point2| (left.u - right.u).hypot(left.v - right.v);
     let count = profile.len();
     for index in 0..count {
-        let is_arc = by_id.get(&profile[index].entity).is_some_and(|entity| {
+        let is_line = by_id.get(&profile[index].entity).is_some_and(|entity| {
             matches!(
                 *entity.geometry.definition(),
-                SketchGeometryDefinition::Arc { .. }
+                SketchGeometryDefinition::Line { .. }
             )
         });
-        if !is_arc {
+        if is_line {
             continue;
         }
         let previous = &profile[(index + count - 1) % count];
@@ -1351,29 +1290,11 @@ pub(super) fn fitted_marker_circle(points: &[Point2], tolerance: f64) -> Option<
     };
     for (second_index, second) in rest.iter().enumerate() {
         for third in &rest[second_index + 1..] {
-            let determinant = 2.0
-                * (first.u * (second.v - third.v)
-                    + second.u * (third.v - first.v)
-                    + third.u * (first.v - second.v));
-            if !determinant.is_finite() || determinant.abs() <= tolerance * tolerance {
+            let Some((center, radius)) = circle::through(*first, *second, *third) else {
                 continue;
-            }
-            let first_norm = first.u * first.u + first.v * first.v;
-            let second_norm = second.u * second.u + second.v * second.v;
-            let third_norm = third.u * third.u + third.v * third.v;
-            let center = Point2::new(
-                (first_norm * (second.v - third.v)
-                    + second_norm * (third.v - first.v)
-                    + third_norm * (first.v - second.v))
-                    / determinant,
-                (first_norm * (third.u - second.u)
-                    + second_norm * (first.u - third.u)
-                    + third_norm * (second.u - first.u))
-                    / determinant,
-            );
-            let radius = (first.u - center.u).hypot(first.v - center.v);
-            if radius.is_finite()
-                && radius > tolerance
+            };
+            let center = center.get();
+            if radius > tolerance
                 && points.iter().all(|point| {
                     same_dimension_length((point.u - center.u).hypot(point.v - center.v), radius)
                 })
@@ -1385,7 +1306,6 @@ pub(super) fn fitted_marker_circle(points: &[Point2], tolerance: f64) -> Option<
     None
 }
 
-/// The first node of each record.
 fn nodes_by_record(nodes: &[Node]) -> HashMap<&str, &Node> {
     let mut by_record = HashMap::new();
     for node in nodes {
@@ -1394,29 +1314,6 @@ fn nodes_by_record(nodes: &[Node]) -> HashMap<&str, &Node> {
     by_record
 }
 
-/// The u axis that an offset plane stores with its own frame (`sldprt.md` §2,
-/// offset reference planes). The decoder takes it only when the stored normal
-/// points the way of the normal the plane inherits and the axis lies in that
-/// plane, so that the derived frame stays admissible.
-fn stored_offset_plane_u_axis(
-    (normal, u_axis): (Vector3, Vector3),
-    inherited_normal: Vector3,
-) -> Option<Vector3> {
-    let lengths = [inherited_normal.norm(), normal.norm(), u_axis.norm()];
-    if !lengths
-        .iter()
-        .all(|length| length.is_finite() && *length > f64::EPSILON)
-    {
-        return None;
-    }
-    let codirectional = inherited_normal.dot(normal)
-        >= (1.0 - EPS_CURVES_STORED_OFFSET_PLANE_NORMAL) * lengths[0] * lengths[1];
-    let in_plane = inherited_normal.dot(u_axis).abs()
-        <= EPS_CURVES_STORED_OFFSET_PLANE_U_AXIS * lengths[0] * lengths[2];
-    (codirectional && in_plane).then_some(u_axis)
-}
-
-/// The frame that the node states for its plane.
 fn stated_plane_frame(node: &Node) -> Option<SketchPlaneFrame> {
     match &node.role {
         Role::Plane(Plane::Principal(plane)) => Some(SketchPlaneFrame::principal(*plane)),
@@ -1436,87 +1333,94 @@ fn stated_plane_frame(node: &Node) -> Option<SketchPlaneFrame> {
     }
 }
 
+pub(crate) fn reference_plane_frame(
+    reference: &PlaneReference,
+    frames: &HashMap<&FeatureId, SketchPlaneFrame>,
+) -> Option<SketchPlaneFrame> {
+    match reference {
+        PlaneReference::Feature(plane) => frames.get(plane).copied(),
+        PlaneReference::Support(frame) => Some(SketchPlaneFrame::from_frame(
+            (
+                frame.origin().get(),
+                frame.normal().get(),
+                frame.u_axis().get(),
+            ),
+            SketchPlaneUAxisSource::ResolvedSupportPlane,
+        )),
+        PlaneReference::Face => None,
+    }
+}
+
+pub(crate) fn node_plane_frames(nodes: &[Node]) -> HashMap<&FeatureId, SketchPlaneFrame> {
+    let stated = nodes
+        .iter()
+        .filter_map(|node| Some((&node.id, stated_plane_frame(node)?)))
+        .collect::<HashMap<_, _>>();
+    let mut offsets = Vec::new();
+    for node in nodes {
+        if let Role::Plane(Plane::Offset {
+            reference: Some(reference),
+            distance,
+            stored,
+        }) = &node.role
+        {
+            offsets.push((&node.id, reference, *distance, *stored));
+        }
+    }
+    let index = offsets
+        .iter()
+        .enumerate()
+        .map(|(index, (id, ..))| (*id, index))
+        .collect::<HashMap<_, _>>();
+    let place = |index: usize, source: SketchPlaneFrame| {
+        let (_, _, distance, stored) = offsets.get(index)?;
+        let (origin, normal, u_axis) = offset_frame(source.as_tuple(), *distance, *stored);
+        Some(SketchPlaneFrame {
+            origin,
+            normal,
+            u_axis,
+            principal: None,
+            ..source
+        })
+    };
+    let mut placed = offsets
+        .iter()
+        .enumerate()
+        .map(|(index, (_, reference, ..))| place(index, reference_plane_frame(reference, &stated)?))
+        .collect::<Vec<_>>();
+    place_chains(
+        &mut placed,
+        |child| match offsets.get(child)?.1 {
+            PlaneReference::Feature(plane) => index.get(plane).copied(),
+            PlaneReference::Support(_) | PlaneReference::Face => None,
+        },
+        place,
+    );
+    let mut frames = stated;
+    for ((id, ..), frame) in offsets.iter().zip(placed) {
+        if let Some(frame) = frame {
+            frames.insert(*id, frame);
+        }
+    }
+    frames
+}
+
 pub(super) fn sketch_plane_frames(
     nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
 ) -> HashMap<u32, SketchPlaneFrame> {
     let by_record = nodes_by_record(nodes);
-    let mut source_by_node = HashMap::new();
+    let frames = node_plane_frames(nodes);
+    let mut by_source = HashMap::new();
     for feature in histories.iter().flat_map(|history| &history.features) {
-        let Some((id, source)) = by_record
+        if let Some((source, frame)) = by_record
             .get(feature.id.as_str())
-            .and_then(|node| Some((node.id.as_str(), feature.source_value()?)))
-        else {
-            continue;
-        };
-        source_by_node.entry(id).or_insert(source);
-    }
-    let mut frames_by_node = HashMap::new();
-    for node in nodes {
-        if let Some(frame) = stated_plane_frame(node) {
-            frames_by_node.insert(node.id.as_str(), frame);
-        }
-    }
-    loop {
-        let mut derived = Vec::new();
-        for node in nodes
-            .iter()
-            .filter(|node| !frames_by_node.contains_key(node.id.as_str()))
+            .and_then(|node| Some((feature.source_value()?, *frames.get(&node.id)?)))
         {
-            let Role::Plane(Plane::Offset {
-                reference: Some(reference),
-                distance,
-                stored,
-            }) = &node.role
-            else {
-                continue;
-            };
-            let frame = match reference {
-                PlaneReference::Feature(plane) => frames_by_node.get(plane.as_str()).copied(),
-                PlaneReference::Support(frame) => Some(SketchPlaneFrame::from_frame(
-                    (
-                        frame.origin().get(),
-                        frame.normal().get(),
-                        frame.u_axis().get(),
-                    ),
-                    SketchPlaneUAxisSource::ResolvedSupportPlane,
-                )),
-                PlaneReference::Face => None,
-            };
-            let Some(frame) = frame else {
-                continue;
-            };
-            derived.push((
-                node.id.as_str(),
-                SketchPlaneFrame {
-                    origin: Point3::new(
-                        frame.origin.x + frame.normal.x * distance.get(),
-                        frame.origin.y + frame.normal.y * distance.get(),
-                        frame.origin.z + frame.normal.z * distance.get(),
-                    ),
-                    u_axis: stored
-                        .and_then(|stored| stored_offset_plane_u_axis(stored, frame.normal))
-                        .unwrap_or(frame.u_axis),
-                    principal: None,
-                    ..frame
-                },
-            ));
-        }
-        if derived.is_empty() {
-            break;
-        }
-        for (id, frame) in derived {
-            frames_by_node.insert(id, frame);
+            by_source.entry(source).or_insert(frame);
         }
     }
-    let mut frames = HashMap::new();
-    for (node, source) in source_by_node {
-        let Some(frame) = frames_by_node.get(node).copied() else {
-            continue;
-        };
-        frames.insert(source, frame);
-    }
-    frames
+    by_source
 }
 
 pub(crate) fn lane_sketch_plane_frames(
@@ -1567,8 +1471,6 @@ pub(super) fn ordered_rectangle_corners(points: &[Point2]) -> Option<[Point2; 4]
     ordered_corners(points, |left, right| left == right)
 }
 
-/// The corners of the axis-aligned rectangle that `points` state, in order
-/// around it, when `same` tells its two coordinates apart in each axis.
 fn ordered_corners(points: &[Point2], same: impl Fn(f64, f64) -> bool) -> Option<[Point2; 4]> {
     let [_, _, _, _] = points else {
         return None;
@@ -1696,8 +1598,7 @@ pub(super) fn indexed_rectangle_from_line_cycle(
             .then_some(RectangleLineRecord::CurrentWide {
                 endpoints,
                 code: marker_native_code(payload, offset),
-                alternate_locus: payload.get(offset + 23..offset + 27)
-                    == Some(&[0x05, 0x00, 0x01, 0x00]),
+                alternate_locus: marker_locus(payload, offset) == Some(Locus::Geometry),
             })
         })();
         if let Some(record) = record {
@@ -1791,18 +1692,14 @@ pub(super) fn indexed_rectangle_from_line_cycle(
         let candidate = (|| {
             let marker = match endpoint_space {
                 EndpointSpace::Roster => *roster.get(usize::try_from(*vertex).ok()?)?,
-                EndpointSpace::Object => {
-                    let mut candidates = markers.iter().copied().filter(|marker| {
-                        marker.object_index() == Some(*vertex)
-                            && marker.coordinates_m.is_some()
-                            && matches!(
-                                marker.kind(),
-                                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                            )
-                    });
-                    let marker = candidates.next()?;
-                    candidates.next().is_none().then_some(marker)?
-                }
+                EndpointSpace::Object => sole(markers.iter().copied().filter(|marker| {
+                    marker.object_index() == Some(*vertex)
+                        && marker.coordinates_m.is_some()
+                        && matches!(
+                            marker.kind(),
+                            SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+                        )
+                }))?,
             };
             (matches!(
                 marker.kind(),
@@ -1837,92 +1734,50 @@ pub(super) fn indexed_rectangle_from_line_cycle(
             ]
         }
         [_, _, _] => {
-            let axis_aligned = (|| {
-                let mut u = [0.0; 3];
-                let mut v = [0.0; 3];
-                let mut u_len = 0;
-                let mut v_len = 0;
-                for (_, [point_u, point_v]) in known {
-                    if u[..u_len]
-                        .iter()
-                        .all(|candidate| !same_dimension_length(*candidate, *point_u))
-                    {
-                        u[u_len] = *point_u;
-                        u_len += 1;
-                    }
-                    if v[..v_len]
-                        .iter()
-                        .all(|candidate| !same_dimension_length(*candidate, *point_v))
-                    {
-                        v[v_len] = *point_v;
-                        v_len += 1;
-                    }
-                }
-                u[..u_len].sort_by(f64::total_cmp);
-                v[..v_len].sort_by(f64::total_cmp);
-                let ([u0, u1], [v0, v1]) = (&u[..u_len], &v[..v_len]) else {
-                    return None;
-                };
-                let products = [
-                    Point2::new(*u0, *v0),
-                    Point2::new(*u1, *v0),
-                    Point2::new(*u1, *v1),
-                    Point2::new(*u0, *v1),
-                ];
-                let mut occupied = [false; 4];
-                for (_, [point_u, point_v]) in known {
-                    let mut matches = products.iter().enumerate().filter(|(_, product)| {
-                        same_dimension_length(product.u, *point_u)
-                            && same_dimension_length(product.v, *point_v)
-                    });
-                    let (index, _) = matches.next()?;
-                    if matches.next().is_some() || occupied[index] {
-                        return None;
-                    }
-                    occupied[index] = true;
-                }
-                (occupied.iter().filter(|occupied| **occupied).count() == 3).then_some(products)
-            })();
-            if let Some(corners) = axis_aligned {
-                corners
-            } else {
-                let missing = *vertices
+            let mut u = [0.0; 3];
+            let mut v = [0.0; 3];
+            let mut u_len = 0;
+            let mut v_len = 0;
+            for (_, [point_u, point_v]) in known {
+                if u[..u_len]
                     .iter()
-                    .find(|vertex| known.iter().all(|(known, _)| known != *vertex))?;
-                let mut neighbors = edges
+                    .all(|candidate| !same_dimension_length(*candidate, *point_u))
+                {
+                    u[u_len] = *point_u;
+                    u_len += 1;
+                }
+                if v[..v_len]
                     .iter()
-                    .filter(|edge| edge.contains(&missing))
-                    .map(|edge| edge[usize::from(edge[0] == missing)]);
-                let (Some(first_neighbor), Some(second_neighbor), None) =
-                    (neighbors.next(), neighbors.next(), neighbors.next())
-                else {
-                    return None;
-                };
-                let opposite = *vertices.iter().find(|vertex| {
-                    **vertex != missing && **vertex != first_neighbor && **vertex != second_neighbor
-                })?;
-                let coordinates = |vertex| {
-                    known
-                        .iter()
-                        .find_map(|(known, coordinates)| (*known == vertex).then_some(*coordinates))
-                };
-                let [first_u, first_v] = coordinates(first_neighbor)?;
-                let [second_u, second_v] = coordinates(second_neighbor)?;
-                let [opposite_u, opposite_v] = coordinates(opposite)?;
-                let inferred = [
-                    first_u + second_u - opposite_u,
-                    first_v + second_v - opposite_v,
-                ];
-                let [(_, first), (_, second), (_, third)] = known else {
-                    return None;
-                };
-                [
-                    Point2::new(first[0], first[1]),
-                    Point2::new(second[0], second[1]),
-                    Point2::new(third[0], third[1]),
-                    Point2::new(inferred[0], inferred[1]),
-                ]
+                    .all(|candidate| !same_dimension_length(*candidate, *point_v))
+                {
+                    v[v_len] = *point_v;
+                    v_len += 1;
+                }
             }
+            u[..u_len].sort_by(f64::total_cmp);
+            v[..v_len].sort_by(f64::total_cmp);
+            let ([u0, u1], [v0, v1]) = (&u[..u_len], &v[..v_len]) else {
+                return None;
+            };
+            let products = [
+                Point2::new(*u0, *v0),
+                Point2::new(*u1, *v0),
+                Point2::new(*u1, *v1),
+                Point2::new(*u0, *v1),
+            ];
+            let mut occupied = [false; 4];
+            for (_, [point_u, point_v]) in known {
+                let matches = products.iter().enumerate().filter(|(_, product)| {
+                    same_dimension_length(product.u, *point_u)
+                        && same_dimension_length(product.v, *point_v)
+                });
+                let (index, _) = sole(matches)?;
+                if occupied[index] {
+                    return None;
+                }
+                occupied[index] = true;
+            }
+            products
         }
         [(_, first), (_, second), (_, third), (_, fourth)] => [
             Point2::new(first[0], first[1]),
@@ -1968,8 +1823,7 @@ pub(super) fn compact_legacy_rectangle_line_endpoints(
         || marker_profile_curve_role(payload, offset) != Some(1)
         || payload.get(offset + 25..offset + 27) != Some(&1u16.to_le_bytes())
         || payload.get(offset + 31..offset + 42) != Some(&[0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-        || payload.get(offset + 46..offset + 50) != Some(&1u32.to_le_bytes())
-        || payload.get(offset + 50..offset + 58) != Some(&(-1.0f64).to_le_bytes())
+        || !curve_body(payload, offset, 42, 1)
     {
         return None;
     }
@@ -1980,16 +1834,31 @@ pub(super) fn legacy_extended_rectangle_line_endpoints(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
-        || !matches!(marker_native_code(payload, offset), Some(1 | 2))
-        || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
-        || payload.get(offset + 27..offset + 29) != Some(&1u16.to_le_bytes())
-        || payload.get(offset + 29..offset + 31) != Some(&1u16.to_le_bytes())
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
-        || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
-        || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
+    if marker_locus(payload, offset) == Some(Locus::Geometry) {
+        return None;
+    }
+    compact_rectangle_line_endpoints(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
+}
+
+pub(super) fn current_compact_rectangle_line_endpoints(
+    payload: &[u8],
+    offset: usize,
+) -> Option<[u32; 2]> {
+    compact_rectangle_line_endpoints(payload, offset, SKETCH_MARKER)?;
+    one_based_u16_endpoint_pair(payload, offset, 56)
+}
+
+fn compact_rectangle_line_endpoints(
+    payload: &[u8],
+    offset: usize,
+    marker: &[u8],
+) -> Option<[u32; 2]> {
+    if !marker_head(payload, offset, marker)
+        || !matches!(
+            CurveHead::at(payload, offset),
+            Some(CurveHead(1 | 2, _, 1, 1, 0x04))
+        )
+        || !curve_body(payload, offset, 56, 1)
         || payload.get(offset + 72..offset + 74) != Some(&[0; 2])
     {
         return None;
@@ -2003,50 +1872,15 @@ pub(super) fn legacy_extended_rectangle_line_endpoints(
         .then_some(endpoints)
 }
 
-pub(super) fn current_compact_rectangle_line_endpoints(
-    payload: &[u8],
-    offset: usize,
-) -> Option<[u32; 2]> {
-    if !marker_head(payload, offset, SKETCH_MARKER)
-        || !matches!(marker_native_code(payload, offset), Some(1 | 2))
-        || !matches!(
-            payload.get(offset + 23..offset + 27),
-            Some([0x04, 0x00, 0x02, 0x00] | [0x05, 0x00, 0x01, 0x00])
-        )
-        || marker_profile_curve_role(payload, offset) != Some(1)
-        || payload.get(offset + 29..offset + 31) != Some(&1u16.to_le_bytes())
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
-        || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
-        || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
-        || payload.get(offset + 72..offset + 74) != Some(&[0; 2])
-    {
-        return None;
-    }
-    let endpoints = one_based_u16_endpoint_pair(payload, offset, 56)?;
-    let terminal_state = View::u16_le_at(payload, offset + 74)?;
-    let continued = sketch_marker_follows(payload, offset, 84);
-    let terminal = payload.get(offset + 72..offset + 84) == Some(&[0; 12]);
-    (matches!(terminal_state, 0 | 2) && endpoints[0] != endpoints[1] && (continued || terminal))
-        .then_some(endpoints)
-}
-
 pub(super) fn current_wide_rectangle_line_endpoints(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + SKETCH_MARKER.len()) != Some(SKETCH_MARKER)
-        || !matches!(marker_native_code(payload, offset), Some(1 | 2))
+    if !has_prefix(payload, offset, SKETCH_MARKER)
         || !matches!(
-            payload.get(offset + 23..offset + 27),
-            Some([0x04, 0x00, 0x02, 0x00] | [0x05, 0x00, 0x01, 0x00])
+            CurveHead::at(payload, offset),
+            Some(CurveHead(1 | 2, _, 1, 1, 0x04))
         )
-        || marker_profile_curve_role(payload, offset) != Some(1)
-        || payload.get(offset + 29..offset + 31) != Some(&1u16.to_le_bytes())
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
         || wide_indexed_curve_endpoint_indices(payload, offset).is_none()
         || !sketch_marker_follows(payload, offset, 92)
     {
@@ -2058,17 +1892,11 @@ pub(super) fn current_wide_rectangle_line_endpoints(
 pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
     payload: &[u8],
     marker: &SketchInputEntity,
-) -> Option<cadmpeg_ir::units::FiniteVector<2>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<2>> {
     let offset = usize::try_from(marker.offset()).ok()?;
     if marker.kind() != SketchInputKind::LineOrCircle
         || !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
-        || marker_native_code(payload, offset) != Some(2)
-        || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
-        || marker_profile_curve_role(payload, offset) != Some(1)
-        || payload.get(offset + 29..offset + 31) != Some(&[0; 2])
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
+        || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 0, 0x04))
         || payload.get(offset + 56..offset + 58) != Some(&[0x1e, 0x00])
     {
         return None;
@@ -2079,9 +1907,7 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
         let identity_end = payload.get(offset + 100..offset + 136) == Some(&[0; 36])
             && payload.get(offset + 136..offset + 140) == Some(&1u32.to_le_bytes())
             && payload.get(offset + 140..offset + 142) == Some(&[0; 2])
-            && payload
-                .get(offset + 142..offset + 146)
-                .is_some_and(|identity| identity != [0; 4] && identity != [0xff; 4])
+            && identity(payload, offset + 142).is_some()
             && sketch_marker_follows(payload, offset, 146);
         let terminal_end = payload.get(offset + 100..offset + 142) == Some(&[0; 42])
             && payload.get(offset + 142..offset + 146) == Some(&[0xff; 4])
@@ -2113,28 +1939,18 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     markers: &[&'a SketchInputEntity],
     dimensions_mm: &[f64],
 ) -> Option<[&'a SketchInputEntity; 4]> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-    const QUANTUM: f64 = EPS_CURVE_POSITION;
     if dimensions_mm.len() < 2 {
         return None;
     }
-    // A corner is a grid cell that holds exactly one marker.
     let mut cells = HashMap::<(i64, i64), Option<&'a SketchInputEntity>>::new();
     for marker in markers {
-        let Some([u, v]) = marker
+        let Some(cell) = marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .and_then(|stored| native_cell(stored.get()).cells())
         else {
             continue;
         };
-        let Some(cell) = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM).cells()
-        else {
-            continue;
-        };
-        cells
-            .entry(cell)
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(*marker));
+        cadmpeg_core::decode::insert_unique(&mut cells, cell, *marker);
     }
     let corners = cells
         .iter()
@@ -2147,7 +1963,6 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     for row in rows.values_mut() {
         row.sort_unstable();
     }
-    // The dimensions whose length a span of grid cells matches, by span.
     let mut matching = HashMap::<i64, Vec<usize>>::new();
     let mut dimensions_of = |cells: i64| -> Vec<usize> {
         matching
@@ -2166,7 +1981,6 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
             })
             .clone()
     };
-    // Two distinct dimensions give the two spans.
     let distinct_pair = |first: &[usize], second: &[usize]| {
         first
             .iter()
@@ -2210,16 +2024,15 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     selected
 }
 
-fn ordered_compact_line_profile(
-    lines: &[(
-        SketchEntityId,
-        &SketchInputEntity,
-        &SketchInputEntity,
-        Point2,
-        Point2,
-    )],
-) -> Option<Vec<SketchEntityUse>> {
-    // Adding zero gives both zeros one form.
+pub(super) type CompactLine<'a> = (
+    SketchEntityId,
+    &'a SketchInputEntity,
+    &'a SketchInputEntity,
+    Point2,
+    Point2,
+);
+
+fn ordered_compact_line_profile(lines: &[CompactLine<'_>]) -> Option<Vec<SketchEntityUse>> {
     let ends = lines
         .iter()
         .map(|line| [line.3, line.4].map(|at| [at.u, at.v].map(|x| (x + 0.0).to_bits())))
@@ -2240,13 +2053,7 @@ fn ordered_compact_line_profile(
 }
 
 pub(super) fn complete_ordered_compact_line_profile(
-    lines: &[(
-        SketchEntityId,
-        &SketchInputEntity,
-        &SketchInputEntity,
-        Point2,
-        Point2,
-    )],
+    lines: &[CompactLine<'_>],
     marker_count: usize,
 ) -> Option<Vec<SketchEntityUse>> {
     if lines.len() != marker_count {
@@ -2260,16 +2067,14 @@ pub(super) fn compact_line_region_addresses(
     payload: &[u8],
 ) -> Result<Option<Vec<u16>>, CodecError> {
     const NAME: &[u8] = b"moSketchRegion_c";
-    let mut matches = payload
-        .windows(NAME.len())
-        .enumerate()
-        .filter_map(|(offset, bytes)| (bytes == NAME).then_some(offset));
-    let Some(offset) = matches.next() else {
+    let Some(offset) = sole(
+        payload
+            .windows(NAME.len())
+            .enumerate()
+            .filter_map(|(offset, bytes)| (bytes == NAME).then_some(offset)),
+    ) else {
         return Ok(None);
     };
-    if matches.next().is_some() {
-        return Ok(None);
-    }
     let Some(header) = offset.checked_add(NAME.len()) else {
         return Ok(None);
     };

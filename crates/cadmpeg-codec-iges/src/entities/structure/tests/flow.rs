@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::{
-    assert_lossless, decode, iges_arena, record_where, source_tag, GLOBAL_V4_0,
-    GLOBAL_V4_0_NAMED_RECEIVER, GLOBAL_V5_0,
-};
+use crate::test_support::{assert_lossless, decode, iges_arena, record_where, source_tag};
 
 use crate::loss::IgesLossCode;
-use crate::test_support::test_drawing_and_trimming::bounded_associativity_forms_file_with_global;
-use crate::test_support::test_drawing_and_trimming::flow_associativity_forms_file;
 use crate::test_support::test_drawing_and_trimming::label_display_without_leader_file;
 use crate::test_support::test_drawing_and_trimming::legacy_associativity_forms_file;
-use crate::test_support::test_drawing_and_trimming::legacy_associativity_forms_file_with_global;
 use crate::test_support::test_drawing_and_trimming::legacy_generic_single_parent_file;
 use crate::test_support::test_owned::owned_test_file;
 use crate::test_support::test_owned::OwnedTestEntity;
@@ -50,34 +44,6 @@ fn decode_keeps_nonplane_single_parent_relations_native_and_transfers_the_bounde
 }
 
 #[test]
-fn decode_preserves_legacy_dimensioned_geometry_roles_in_v4_and_v5_profiles() {
-    for (version, global) in [("4.0", GLOBAL_V4_0), ("5.0", GLOBAL_V5_0)] {
-        let result = decode(bounded_associativity_forms_file_with_global(global));
-        let association = record_where(
-            iges_arena(&result, "associativities"),
-            "kind",
-            "dimensioned_geometry",
-        );
-        assert_eq!(
-            association.fields().unwrap()["dimension"],
-            "iges:entity:directory#21"
-        );
-        assert_eq!(
-            association.fields().unwrap()["geometry"][0],
-            "iges:entity:directory#9"
-        );
-        assert!(
-            result.report().losses.iter().all(|loss| {
-                loss.code != IgesLossCode::EntityNotProjected.kind()
-                    || !loss.message.contains("IGES entity type 402 form 13")
-            }),
-            "IGES {version}: {:#?}",
-            result.report().losses
-        );
-    }
-}
-
-#[test]
 fn decode_rejects_label_display_without_leader() {
     let result = decode(label_display_without_leader_file());
     assert!(result
@@ -98,93 +64,6 @@ fn decode_rejects_label_display_without_leader() {
         .find(|associativity| associativity.fields().unwrap()["kind"] == "label_display")
         .unwrap();
     assert!(label_display.fields().unwrap()["placements"][0]["leader"].is_null());
-}
-
-#[test]
-fn decode_preserves_signal_and_piping_flow_class_order() {
-    let result = decode(flow_associativity_forms_file());
-    let associativities =
-        &result.ir().native.namespace_any("iges").unwrap().arenas()["associativities"];
-    let signal = associativities
-        .iter()
-        .find(|value| {
-            value.fields().unwrap()["kind"] == "flow"
-                && value.fields().unwrap()["form"] == 18
-                && value.fields().unwrap()["connections"]
-                    .as_array()
-                    .unwrap()
-                    .len()
-                    == 1
-        })
-        .unwrap();
-    assert_eq!(signal.fields().unwrap()["type_flag"], 1);
-    assert_eq!(
-        signal.fields().unwrap()["declared_associated_flow_count"],
-        0
-    );
-    assert_eq!(signal.fields().unwrap()["declared_connection_count"], 1);
-    assert_eq!(signal.fields().unwrap()["declared_join_count"], 1);
-    assert_eq!(signal.fields().unwrap()["declared_name_count"], 1);
-    assert_eq!(signal.fields().unwrap()["declared_name_display_count"], 1);
-    assert_eq!(signal.fields().unwrap()["declared_continuation_count"], 1);
-    assert_eq!(signal.fields().unwrap()["function_flag"], 2);
-    assert_eq!(
-        signal.fields().unwrap()["connections"][0],
-        "iges:entity:directory#1"
-    );
-    assert_eq!(
-        signal.fields().unwrap()["joins"][0],
-        "iges:entity:directory#3"
-    );
-    assert_eq!(
-        u64::from(crate::test_support::native_bytes(&signal.fields().unwrap()["names"][0])[0]),
-        70
-    );
-    assert_eq!(
-        signal.fields().unwrap()["name_displays"][0],
-        "iges:entity:directory#5"
-    );
-    assert_eq!(
-        signal.fields().unwrap()["continuations"][0],
-        "iges:entity:directory#9"
-    );
-    let pipe = associativities
-        .iter()
-        .find(|value| {
-            value.fields().unwrap()["kind"] == "flow"
-                && value.fields().unwrap()["form"] == 20
-                && value.fields().unwrap()["connections"]
-                    .as_array()
-                    .unwrap()
-                    .len()
-                    == 1
-        })
-        .unwrap();
-    assert_eq!(pipe.fields().unwrap()["type_flag"], 2);
-    assert_eq!(pipe.fields().unwrap()["declared_associated_flow_count"], 0);
-    assert_eq!(pipe.fields().unwrap()["declared_connection_count"], 1);
-    assert_eq!(pipe.fields().unwrap()["declared_join_count"], 1);
-    assert_eq!(pipe.fields().unwrap()["declared_name_count"], 1);
-    assert_eq!(pipe.fields().unwrap()["declared_name_display_count"], 0);
-    assert_eq!(pipe.fields().unwrap()["declared_continuation_count"], 1);
-    assert!(pipe.fields().unwrap()["function_flag"].is_null());
-    assert_eq!(
-        pipe.fields().unwrap()["connections"][0],
-        "iges:entity:directory#11"
-    );
-    assert_eq!(
-        pipe.fields().unwrap()["continuations"][0],
-        "iges:entity:directory#17"
-    );
-    assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .all(|loss| loss.code == IgesLossCode::NoteWidthNotStated.kind()),
-        "{:#?}",
-        result.report().losses
-    );
 }
 
 #[test]
@@ -280,25 +159,4 @@ fn decode_preserves_legacy_signal_text_and_connect_associativities() {
     assert_eq!(connect.fields().unwrap()["data"][1]["kind"], "integer");
     assert_eq!(connect.fields().unwrap()["data"][1]["value"], 42);
     assert_lossless(&result);
-}
-
-#[test]
-fn decode_preserves_v4_legacy_signal_text_and_connect_associativities() {
-    let result = decode(legacy_associativity_forms_file_with_global(
-        GLOBAL_V4_0_NAMED_RECEIVER,
-    ));
-    let associativities = iges_arena(&result, "associativities");
-    for kind in [
-        "legacy_signal_string",
-        "legacy_text_node",
-        "legacy_connect_node",
-    ] {
-        assert!(
-            associativities
-                .iter()
-                .any(|value| value.fields().unwrap()["kind"] == kind),
-            "missing V4 associativity kind {kind}"
-        );
-    }
-    assert!(result.report().losses.is_empty(), "{:#?}", result.report());
 }

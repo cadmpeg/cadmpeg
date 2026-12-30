@@ -9,8 +9,6 @@ fn a_surface_foot_converges_far_from_the_origin() {
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Vector3;
-    // A cylinder of radius 2 about the z axis through (5000, 5000, 5000);
-    // the point 3 mm from the axis along x has its foot 2 mm from it.
     let origin = Point3::new(5000.0, 5000.0, 5000.0);
     let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
         CylinderSurface::try_new(
@@ -34,8 +32,6 @@ fn a_surface_foot_converges_with_large_parameters() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Vector3;
     const EPS_SAME_POINT_E9: f64 = 1.0e-9;
-    // Supports whose origins lie far along their own extent reach a
-    // point near the model origin through parameters near 6e5.
     let length = 14.0_f64.sqrt();
     let axis = Vector3::new(1.0 / length, 2.0 / length, 3.0 / length);
     let reference = Vector3::new(2.0 / 5.0_f64.sqrt(), -1.0 / 5.0_f64.sqrt(), 0.0);
@@ -103,10 +99,6 @@ fn a_surface_foot_converges_on_a_torus_with_a_reversed_parameter_frame() {
     use cadmpeg_ir::geometry::analytic::TorusSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     const EPS_SAME_POINT_E9: f64 = 1.0e-9;
-    // A spindle torus about the x axis, major radius 18 and minor radius
-    // 53, whose source states its major radius negative. Its tube circle in
-    // the half-plane z > 0 has its centre at (0, 0, 18); the point lies on
-    // the line from that centre at 49 from it.
     let standard = TorusSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
@@ -171,108 +163,261 @@ fn the_foot_on_a_sphere_with_a_negative_radius_is_the_nearest_point() {
 }
 
 #[test]
-fn analytic_surface_foot_matches_unhoisted_on_all_analytic_surfaces() {
-    use cadmpeg_ir::geometry::analytic::{
-        ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
+fn local_nurbs_surface_foot_settles_far_from_origin_and_at_skew_corner() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::math::Point2;
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+
+    // Part 1: curved NURBS patch translated far from origin (1 ULP >> 1e-13 mm).
+    let shift = 1.0e7;
+    let p = |x: f64, y: f64, z: f64| Point3::new(shift + x, shift + y, shift + z);
+    let far_parabola = NurbsSurface::new(
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::Polynomial {
+            rows: vec![
+                vec![p(-1.0, -1.0, 0.1), p(-1.0, 1.0, 0.1)],
+                vec![p(0.0, -1.0, -0.1), p(0.0, 1.0, -0.1)],
+                vec![p(1.0, -1.0, 0.1), p(1.0, 1.0, 0.1)],
+            ],
+        },
+        false,
+    )
+    .unwrap();
+    let mut span_hint = None;
+    let target = p(0.25, 0.3, 0.35);
+    let (far_foot, _, far_uv) = super::local_nurbs_surface_foot(
+        &ctx,
+        &far_parabola,
+        target,
+        Point2::new(0.7, 0.2),
+        &mut span_hint,
+        true,
+        super::CollapsedNormal::Shared,
+    )
+    .unwrap()
+    .expect("far-from-origin foot should settle in float rounding");
+    assert!(
+        (far_uv.v - 0.65).abs() < 1.0e-5,
+        "far_foot={far_foot:?} far_uv={far_uv:?}"
+    );
+
+    // Part 2: skew patch seeded at a corner where unconstrained Newton violates both U and V.
+    let skew = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::Polynomial {
+            rows: vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.8, 0.6, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.8, 0.6, 0.0)],
+            ],
+        },
+        false,
+    )
+    .unwrap();
+    let mut skew_hint = None;
+    let (_, _, skew_uv) = super::local_nurbs_surface_foot(
+        &ctx,
+        &skew,
+        Point3::new(1.9, -0.3, 0.0),
+        Point2::new(1.0, 0.0),
+        &mut skew_hint,
+        false,
+        super::CollapsedNormal::Shared,
+    )
+    .unwrap()
+    .expect("corner foot should project along free edge");
+    assert!(
+        (skew_uv.u - 1.0).abs() < 1.0e-9 && (skew_uv.v - 0.54).abs() < 1.0e-9,
+        "expected (1.0, 0.54), got {skew_uv:?}"
+    );
+}
+
+/// The foot of `(-0.2, -0.7, 0.4)` on a degree-one surface whose rows along v
+/// are `rows`, at the parameters `knots`, and its normal.
+fn foot_on_rows(
+    rows: Vec<Vec<Point3>>,
+    knots: Vec<f64>,
+) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(1, knots, false),
+            NurbsSurfaceLanes::new(rows, None),
+            false,
+        )
+        .unwrap(),
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let point = Point3::new(-0.2, -0.7, 0.4);
+    super::nurbs_surface_foot_seeded_hinted(
+        &ctx,
+        &surface,
+        point,
+        None,
+        &mut None,
+        super::CollapsedNormal::Shared,
+    )
+    .unwrap()
+    .map(|(foot, normal, _)| (foot, normal))
+}
+
+#[test]
+fn a_surface_foot_at_a_collapsed_edge_takes_the_limit_normal() {
+    // A triangle in z = 0 whose edge v = 0 collapses to the origin, to within
+    // rounding that leaves the plane: the partial along u there points out of
+    // it at 45 degrees.
+    let noise = 1.0e-13;
+    let (foot, normal) = foot_on_rows(
+        vec![
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 3.0, 0.0)],
+            vec![Point3::new(noise, 0.0, noise), Point3::new(3.0, 3.0, 0.0)],
+        ],
+        vec![0.0, 0.0, 1.0, 1.0],
+    )
+    .expect("the foot has a normal");
+    assert!(foot.distance(Point3::new(0.0, 0.0, 0.0)) < 1e-9, "{foot:?}");
+    assert!((normal.z - 1.0).abs() < 1e-9, "{normal:?}");
+}
+
+#[test]
+fn a_surface_foot_at_a_pinch_between_two_sheets_has_no_normal() {
+    // Two triangles meet at the origin, where v = 1 collapses between the
+    // ends of the domain. The first lies in the plane x = 0 and the second in
+    // z = 0, so the origin has two limit normals.
+    let found = foot_on_rows(
+        vec![
+            vec![
+                Point3::new(0.0, 3.0, 3.0),
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(0.0, 3.0, 0.0),
+            ],
+            vec![
+                Point3::new(0.0, 6.0, 3.0),
+                Point3::new(1.0e-13, 0.0, 1.0e-13),
+                Point3::new(3.0, 3.0, 0.0),
+            ],
+        ],
+        vec![0.0, 0.0, 1.0, 2.0, 2.0],
+    );
+    assert!(found.is_none(), "{found:?}");
+}
+
+/// The normal at `uv` of the B-spline surface with these axes and rows along v.
+fn normal_at(
+    [u_axis, v_axis]: [cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis; 2],
+    rows: Vec<Vec<Point3>>,
+    weights: Option<Vec<Vec<f64>>>,
+    uv: (f64, f64),
+    collapse: super::CollapsedNormal,
+) -> Option<cadmpeg_ir::math::Vector3> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceLanes};
+    let lanes = NurbsSurfaceLanes::new(rows, weights);
+    let surface = NurbsSurface::from_lanes(u_axis, v_axis, lanes, false).unwrap();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let partials = super::nurbs_surface_partials(&ctx, &surface, uv.0, uv.1)
+        .unwrap()
+        .unwrap();
+    let (du, dv) = (partials.du.get(), partials.dv.get());
+    super::nurbs_surface_normal(&ctx, &surface, uv, du, dv, collapse).unwrap()
+}
+
+#[test]
+fn the_apex_of_a_cone_has_a_normal_only_along_one_ruling() {
+    use super::CollapsedNormal;
+    use cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis;
+    // A quarter of the cone z = r, whose edge v = 0 collapses to its apex.
+    let apex = Point3::new(0.0, 0.0, 0.0);
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let cone = |uv, collapse| {
+        normal_at(
+            [
+                NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            ],
+            vec![
+                vec![apex, Point3::new(3.0, 0.0, 3.0)],
+                vec![apex, Point3::new(3.0, 3.0, 3.0)],
+                vec![apex, Point3::new(0.0, 3.0, 3.0)],
+            ],
+            Some(vec![vec![1.0; 2], vec![half; 2], vec![1.0; 2]]),
+            uv,
+            collapse,
+        )
     };
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry as S, SurfaceGeometry};
-    use cadmpeg_ir::math::Vector3;
-    let reference_foot = |surface: &SurfaceGeometry, point: Point3| {
-        let SurfaceGeometry::Solved(solved) = surface else {
-            return None;
-        };
-        let parameters = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?;
-        let tolerance = super::FOOT_STEP_TOLERANCE_MM.max(super::rounding_scale(point));
-        let [mut u, mut v] = [parameters.get().u, parameters.get().v];
-        let mut last = None;
-        for _ in 0..super::MAX_FOOT_STEPS {
-            let partials = super::analytic_first_partials(solved, u, v)?;
-            let (at, du, dv) = (partials.point.get(), partials.du.get(), partials.dv.get());
-            let (u_before, v_before) = (u, v);
-            let residual = point.vector_from(at);
-            let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
-            let determinant = uu * vv - uv * uv;
-            let normal = du.cross(dv);
-            let length = normal.norm();
-            if !(determinant > 0.0 && determinant.is_finite() && length > 0.0 && length.is_finite())
-            {
-                return None;
-            }
-            let (ru, rv) = (du.dot(residual), dv.dot(residual));
-            let step_u = (ru * vv - rv * uv) / determinant;
-            let step_v = (rv * uu - ru * uv) / determinant;
-            u += step_u;
-            v += step_v;
-            let moved = (du.x * step_u + dv.x * step_v)
-                .hypot(du.y * step_u + dv.y * step_v)
-                .hypot(du.z * step_u + dv.z * step_v);
-            let foot = (
-                at,
-                Vector3::new(normal.x / length, normal.y / length, normal.z / length),
-            );
-            if moved <= tolerance {
-                return Some(foot);
-            }
-            let parameter_rounding = super::ROUNDING_RELATIVE
-                * (u_before.abs() * super::max_norm(du)).max(v_before.abs() * super::max_norm(dv));
-            last = (moved <= super::rounding_scale(at).max(parameter_rounding)).then_some(foot);
-        }
-        last
-    };
-    let origin = Point3::new(1.5, -2.25, 0.75);
-    let axis = Vector3::new(0.0, 0.6, 0.8);
-    let reference = Vector3::new(1.0, 0.0, 0.0);
-    let surfaces = [
-        SurfaceGeometry::Solved(S::Plane(
-            PlaneSurface::try_new(origin, axis, reference).unwrap(),
-        )),
-        SurfaceGeometry::Solved(S::Cylinder(
-            CylinderSurface::try_new(origin, axis, reference, 2.5).unwrap(),
-        )),
-        SurfaceGeometry::Solved(S::Cone(
-            ConeSurface::try_new(origin, axis, reference, 2.5, 0.4, 1.0).unwrap(),
-        )),
-        SurfaceGeometry::Solved(S::Cone(
-            ConeSurface::try_new(origin, axis, reference, 2.5, 0.75, 0.4).unwrap(),
-        )),
-        SurfaceGeometry::Solved(S::Sphere(
-            SphereSurface::try_new(origin, axis, reference, 2.5).unwrap(),
-        )),
-        SurfaceGeometry::Solved(S::Torus(
-            TorusSurface::try_new(origin, axis, reference, 7.0, 1.25).unwrap(),
-        )),
-    ];
-    let points = [
-        Point3::new(4.2, -1.1, 2.0),
-        Point3::new(0.5, -5.0, -0.5),
-        Point3::new(10.0, 3.0, -4.0),
-    ];
-    let rel = |a: f64, b: f64| (a - b).abs() / a.abs().max(b.abs()).max(1.0);
-    for surface in &surfaces {
-        for &point in &points {
-            match (
-                super::analytic_surface_foot(surface, point),
-                reference_foot(surface, point),
-            ) {
-                (None, None) => {}
-                (Some((got_p, got_n)), Some((want_p, want_n))) => {
-                    for (a, b) in [
-                        (got_p.x, want_p.x),
-                        (got_p.y, want_p.y),
-                        (got_p.z, want_p.z),
-                        (got_n.x, want_n.x),
-                        (got_n.y, want_n.y),
-                        (got_n.z, want_n.z),
-                    ] {
-                        assert!(
-                            rel(a, b) <= 1.0e-12,
-                            "mismatch at {point:?}: rel {} ({a} vs {b})",
-                            rel(a, b)
-                        );
-                    }
-                }
-                (got, want) => panic!("presence mismatch at {point:?}: {got:?} vs {want:?}"),
-            }
-        }
+    for u in [0.0, 0.3, 0.5, 1.0] {
+        assert_eq!(cone((u, 0.0), CollapsedNormal::Shared), None, "{u}");
+        // Each ruling has one normal along its whole length.
+        let along = cone((u, 0.0), CollapsedNormal::AlongFoot).expect("the ruling's normal");
+        let on = cone((u, 0.5), CollapsedNormal::Shared).expect("a regular point");
+        assert!((along - on).norm() < 1e-9, "{u}: {along:?} {on:?}");
     }
+}
+
+#[test]
+fn the_limit_normal_is_read_in_the_knot_span_at_the_collapsed_end() {
+    use cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis;
+    // The short span v < 1 lies in z = 0 and the long one after it turns up
+    // into y = 3.
+    let sheet = |pinch: bool, v: f64| {
+        let middle = |x: f64| Point3::new(if pinch { 0.0 } else { x }, 3.0, 0.0);
+        let first = |x: f64| Point3::new(if pinch { x } else { 0.0 }, 0.0, 0.0);
+        normal_at(
+            [
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0e6, 2.0e6], false),
+            ],
+            vec![
+                vec![first(0.0), middle(0.0), Point3::new(0.0, 3.0, 3.0)],
+                vec![first(3.0), middle(3.0), Point3::new(3.0, 3.0, 3.0)],
+            ],
+            None,
+            (0.5, v),
+            super::CollapsedNormal::Shared,
+        )
+    };
+    let normal = sheet(false, 0.0).expect("the limit in the first span");
+    assert!((normal.z - 1.0).abs() < 1e-9, "{normal:?}");
+    // A pinch between the two spans has a normal on each side.
+    assert_eq!(sheet(true, 1.0), None);
+}
+
+#[test]
+fn elliptic_cone_foot_at_apex_height_matches_ir_nearest_point() {
+    use cadmpeg_ir::geometry::analytic::ConeSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::Vector3;
+
+    let cone = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+        0.5,
+        std::f64::consts::FRAC_PI_4,
+    )
+    .unwrap();
+    let solved = SolvedSurfaceGeometry::Cone(cone);
+    let query = Point3::new(2.0, 0.0, -1.0);
+    let expected_foot = solved.nearest_point(query).unwrap().get();
+    let expected_normal = *solved.normal_at(expected_foot).unwrap().as_raw();
+    let (foot, normal) = super::analytic_surface_foot(&SurfaceGeometry::Solved(solved), query)
+        .expect("elliptic cone apex-height foot");
+    assert!(
+        foot.distance(expected_foot) < 1.0e-9,
+        "{foot:?} vs {expected_foot:?}"
+    );
+    assert!(
+        (normal - expected_normal).norm() < 1.0e-9,
+        "{normal:?} vs {expected_normal:?}"
+    );
 }

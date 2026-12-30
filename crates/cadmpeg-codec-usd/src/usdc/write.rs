@@ -8,59 +8,46 @@
 //! arrays of 16 or more elements are compressed (spec §9.7).
 
 mod encode;
-mod values;
+pub(super) mod values;
 
-type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use cadmpeg_core::CodecError;
 
-use crate::stage::resolve_relative;
+use super::join_path;
+use super::sections::{
+    ATTRIBUTE, FIELD_RUN_END, PRIM, PSEUDO_ROOT, RELATIONSHIP, VARIANT, VARIANT_SET,
+};
+use super::value::ty;
 use crate::text::grammar::DOCUMENTATION_KEY;
 use crate::text::syntax::{
     AttributeField, AttributeSpec, AttributeValue, Dictionary, DictionaryValue, Layer, ListOp,
-    MetaItem, MetaValue, PathList, PrimBody, PrimSpec, PropertySpec, RelationshipField,
-    RelationshipSpec, Specifier, Value, Variability,
+    MetaItem, MetaValue, Numbers, Packed, PathList, PrimBody, PrimSpec, PropertySpec,
+    RelationshipField, RelationshipSpec, Specifier, Value, Variability,
 };
-use values::{rep, ty, ListItem};
+use crate::text::value::ValueType;
+use values::{rep, ListItem};
 
-/// The crate version this writer writes.
 pub(crate) const VERSION: [u8; 3] = [0, 8, 0];
-/// The bootstrap header identifier.
 const IDENTIFIER: &[u8; 8] = b"PXR-USDC";
-/// The length of the bootstrap header.
 const HEADER_LEN: usize = 88;
-/// The offset of the table-of-contents offset in the header.
 const TOC_OFFSET: usize = 16;
-/// The path index that no path tree item names: the empty path.
 const EMPTY_PATH: u32 = 1;
-/// The end of a field-set run.
-const RUN_END: u32 = u32::MAX;
-
-/// Spec types (spec §9.5).
-const ATTRIBUTE: u32 = 1;
-const PRIM: u32 = 6;
-const PSEUDO_ROOT: u32 = 7;
-const RELATIONSHIP: u32 = 8;
-const VARIANT: u32 = 10;
-const VARIANT_SET: u32 = 11;
 
 pub(super) fn unsupported(what: &str) -> CodecError {
     CodecError::NotImplemented(format!("{what} has no USDC 0.8.0 form in this writer"))
 }
 
-/// One node of the path tree.
 struct PathNode {
     element: u32,
     property: bool,
     children: Vec<usize>,
 }
 
-/// The tables and value bytes of a layer being written.
 pub(super) struct Crate {
     out: Vec<u8>,
     tokens: Vec<String>,
     token_index: FastMap<String, u32>,
-    /// The token index of each string.
     strings: Vec<u32>,
     string_index: FastMap<String, u32>,
     paths: Vec<PathNode>,
@@ -70,65 +57,42 @@ pub(super) struct Crate {
     field_sets: Vec<u32>,
     field_set_index: FastMap<Vec<u32>, u32>,
     specs: Vec<(u32, u32, u32)>,
-    /// A token or string table outgrew 32-bit indices.
     overflowed: bool,
-    /// The fields left out because their value has no USDC 0.8.0 form in
-    /// this writer, each as its spec path and field.
     left_out: Vec<String>,
 }
 
-/// The path index, signed element token, and jump of each path item.
 type PathItems = (Vec<u32>, Vec<i32>, Vec<i32>);
 
-/// The fields of one spec, by name.
 type Fields = Vec<(String, u64)>;
 
-fn index(value: usize) -> Result<u32, CodecError> {
+fn table_index(value: usize) -> Result<u32, CodecError> {
     u32::try_from(value).map_err(|_| unsupported("a table above 2^32 entries"))
 }
 
-/// The elements of an absolute path, each with whether it names a
-/// property; a variant selection `{set=variant}` is its own element.
+/// The elements of an absolute path, each with whether it is a property. A
+/// variant selection `{set=variant}` is one element, and its names can hold
+/// a dot.
 fn elements(path: &str) -> Result<Vec<(String, bool)>, CodecError> {
     let malformed = || CodecError::malformed(format_args!("the path <{path}> is not absolute"));
-    let body = path.strip_prefix('/').ok_or_else(malformed)?;
-    let (prims, property) = match body.find('.') {
-        Some(at) => (&body[..at], Some(&body[at + 1..])),
-        None => (body, None),
-    };
+    let mut rest = path.strip_prefix('/').ok_or_else(malformed)?;
     let mut out = Vec::new();
-    for segment in prims.split('/').filter(|segment| !segment.is_empty()) {
-        let mut rest = segment;
-        while !rest.is_empty() {
-            if rest.starts_with('{') {
-                let end = rest.find('}').ok_or_else(malformed)? + 1;
-                out.push((rest[..end].to_owned(), false));
-                rest = &rest[end..];
-            } else {
-                let end = rest.find('{').unwrap_or(rest.len());
-                out.push((rest[..end].to_owned(), false));
-                rest = &rest[end..];
+    while let Some(first) = rest.chars().next() {
+        let end = match first {
+            '/' => {
+                rest = &rest[1..];
+                continue;
             }
-        }
-    }
-    if let Some(property) = property {
-        out.push((property.to_owned(), true));
+            '.' => {
+                out.push((rest[1..].to_owned(), true));
+                break;
+            }
+            '{' => rest.find('}').ok_or_else(malformed)? + 1,
+            _ => rest.find(['/', '{', '.']).unwrap_or(rest.len()),
+        };
+        out.push((rest[..end].to_owned(), false));
+        rest = &rest[end..];
     }
     Ok(out)
-}
-
-/// The text path of `element` under `parent`. [`elements`] gives no
-/// relationship target element `[...]`, which a read path table can hold.
-fn child_path(parent: &str, element: &str, property: bool) -> String {
-    if property {
-        format!("{parent}.{element}")
-    } else if parent == "/" {
-        format!("/{element}")
-    } else if element.starts_with('{') || parent.ends_with('}') {
-        format!("{parent}{element}")
-    } else {
-        format!("{parent}/{element}")
-    }
 }
 
 impl Crate {
@@ -194,13 +158,10 @@ impl Crate {
         index
     }
 
-    /// The index of the empty path, which names no prim.
     pub(super) const fn empty_path() -> u32 {
         EMPTY_PATH
     }
 
-    /// The index of `path`, which is absolute or empty, adding an absolute
-    /// path and its ancestors.
     pub(super) fn path(&mut self, path: &str) -> Result<u32, CodecError> {
         if path.is_empty() {
             return Ok(EMPTY_PATH);
@@ -211,7 +172,7 @@ impl Crate {
         let mut parent = 0_usize;
         let mut text = "/".to_owned();
         for (element, property) in elements(path)? {
-            text = child_path(&text, &element, property);
+            text = join_path(&text, &element, property);
             parent = match self.path_index.get(&text) {
                 Some(index) => usize::try_from(*index)
                     .map_err(|_| unsupported("a path table above the address space"))?,
@@ -224,12 +185,12 @@ impl Crate {
                         children: Vec::new(),
                     });
                     self.paths[parent].children.push(index);
-                    self.path_index.insert(text.clone(), index_value(index)?);
+                    self.path_index.insert(text.clone(), table_index(index)?);
                     index
                 }
             };
         }
-        index_value(parent)
+        table_index(parent)
     }
 
     fn field_set(&mut self, fields: Fields) -> Result<u32, CodecError> {
@@ -239,7 +200,7 @@ impl Crate {
             let field = match self.field_index.get(&(name, value)) {
                 Some(field) => *field,
                 None => {
-                    let field = index(self.fields.len())?;
+                    let field = table_index(self.fields.len())?;
                     self.fields.push((name, value));
                     self.field_index.insert((name, value), field);
                     field
@@ -250,9 +211,9 @@ impl Crate {
         if let Some(set) = self.field_set_index.get(&run) {
             return Ok(*set);
         }
-        let set = index(self.field_sets.len())?;
+        let set = table_index(self.field_sets.len())?;
         self.field_sets.extend_from_slice(&run);
-        self.field_sets.push(RUN_END);
+        self.field_sets.push(FIELD_RUN_END);
         self.field_set_index.insert(run, set);
         Ok(set)
     }
@@ -264,8 +225,6 @@ impl Crate {
         Ok(())
     }
 
-    /// `lowered`, or `None` with `field` recorded as left out when its value
-    /// has no USDC form ([`unsupported`]).
     fn or_left_out<T>(
         &mut self,
         lowered: Result<T, CodecError>,
@@ -281,8 +240,6 @@ impl Crate {
         }
     }
 
-    /// The fields of the metadata `items`, list operations of one key
-    /// joined into one field. A key with no USDC form is left out.
     fn metadata(&mut self, items: &[MetaItem], anchor: &str) -> Result<Fields, CodecError> {
         let mut keys: Vec<&str> = Vec::new();
         let mut groups: FastMap<&str, Vec<&MetaItem>> = FastMap::default();
@@ -296,7 +253,7 @@ impl Crate {
         let mut out = Vec::new();
         for key in keys {
             let group = groups.remove(key).unwrap_or_default();
-            let fields = self.metadata_field(key, &group, anchor);
+            let fields = self.metadata_field(key, &group);
             if let Some(fields) = self.or_left_out(fields, || format!("{anchor} metadata {key}"))? {
                 out.extend(fields);
             }
@@ -304,12 +261,7 @@ impl Crate {
         Ok(out)
     }
 
-    fn metadata_field(
-        &mut self,
-        key: &str,
-        group: &[&MetaItem],
-        anchor: &str,
-    ) -> Result<Fields, CodecError> {
+    fn metadata_field(&mut self, key: &str, group: &[&MetaItem]) -> Result<Fields, CodecError> {
         let last = &group[group.len() - 1].value;
         let field = |name: &str, value: u64| Ok(vec![(name.to_owned(), value)]);
         match (key, last) {
@@ -326,33 +278,15 @@ impl Crate {
             }
             ("references" | "payload", _) => {
                 let payload = key == "payload";
-                let mut parts = Vec::new();
-                for item in group {
-                    let (MetaValue::References(list) | MetaValue::Payloads(list)) = &item.value
-                    else {
-                        continue;
-                    };
-                    let mut absolute_items = Vec::new();
-                    for reference in list {
-                        let mut reference = reference.clone();
-                        if reference.asset.is_none() {
-                            reference.prim_path = reference
-                                .prim_path
-                                .map(|path| resolve_relative(anchor, &path));
-                        }
-                        absolute_items.push(reference);
-                    }
-                    parts.push((item.list_op, absolute_items));
-                }
-                let borrowed: Vec<(Option<ListOp>, Vec<ListItem<'_>>)> = parts
+                let parts: Vec<(Option<ListOp>, Vec<ListItem<'_>>)> = group
                     .iter()
-                    .map(|(op, list)| {
-                        (
-                            *op,
-                            list.iter()
-                                .map(|reference| ListItem::Reference(reference, payload))
-                                .collect(),
-                        )
+                    .filter_map(|item| match &item.value {
+                        MetaValue::References(list) | MetaValue::Payloads(list) => {
+                            let list = list.iter();
+                            let items = list.map(|item| ListItem::Reference(item, payload));
+                            Some((item.list_op, items.collect()))
+                        }
+                        _ => None,
                     })
                     .collect();
                 let list_type = if payload {
@@ -360,17 +294,14 @@ impl Crate {
                 } else {
                     ty::REFERENCE_LIST_OP
                 };
-                field(key, self.list_op(list_type, &borrowed)?)
+                field(key, self.list_op(list_type, &parts)?)
             }
             ("inherits" | "specializes", _) => {
                 let parts: Vec<(Option<ListOp>, Vec<String>)> = group
                     .iter()
                     .map(|item| {
                         let paths = match &item.value {
-                            MetaValue::Paths(paths) => paths
-                                .iter()
-                                .map(|path| resolve_relative(anchor, path))
-                                .collect(),
+                            MetaValue::Paths(paths) => paths.clone(),
                             _ => Vec::new(),
                         };
                         (item.list_op, paths)
@@ -382,8 +313,8 @@ impl Crate {
             ("variantSets", _) => {
                 let parts: Vec<(Option<ListOp>, Vec<String>)> = group
                     .iter()
-                    .map(|item| (item.list_op, names(&item.value)))
-                    .collect();
+                    .map(|item| Ok((item.list_op, names(&item.value)?)))
+                    .collect::<Result<_, CodecError>>()?;
                 let borrowed = borrow(&parts, ListItem::String);
                 field(
                     "variantSetNames",
@@ -451,8 +382,8 @@ impl Crate {
             (_, MetaValue::Value(_)) if group.iter().any(|item| item.list_op.is_some()) => {
                 let parts: Vec<(Option<ListOp>, Vec<String>)> = group
                     .iter()
-                    .map(|item| (item.list_op, names(&item.value)))
-                    .collect();
+                    .map(|item| Ok((item.list_op, names(&item.value)?)))
+                    .collect::<Result<_, CodecError>>()?;
                 let borrowed = borrow(&parts, ListItem::Token);
                 field(key, self.list_op(ty::TOKEN_LIST_OP, &borrowed)?)
             }
@@ -461,7 +392,6 @@ impl Crate {
         }
     }
 
-    /// A metadata value, typed as the field schema types `key`.
     fn metadata_value(&mut self, key: &str, value: &Value) -> Result<u64, CodecError> {
         let declared = match key {
             "kind" | "upAxis" | "defaultPrim" | "interpolation" | "colorSpace" | "renderType" => {
@@ -472,17 +402,19 @@ impl Crate {
             "instanceable" | "active" | "hidden" => "bool",
             "displayName" | "displayGroup" | "documentation" | "comment" => "string",
             "elementSize" => "int",
-            "apiSchemas" | "allowedTokens" => {
-                return Ok(self.token_vector(&names(&MetaValue::Value(value.clone()))));
-            }
+            "apiSchemas" | "allowedTokens" => return Ok(self.token_vector(&list_names(value)?)),
             _ => match value {
                 Value::String(_) => "string",
                 Value::Asset(_) => "asset",
                 Value::Identifier(word) if word == "true" || word == "false" => "bool",
-                Value::Number(number) if number.integer.is_some() => "int",
-                Value::Number(_) => "double",
-                Value::List(_) => {
-                    return Ok(self.token_vector(&names(&MetaValue::Value(value.clone()))));
+                Value::Number(number) => number.integer.map_or("double", |integer| {
+                    integer_type(&[integer]).unwrap_or("double")
+                }),
+                Value::List(_) => return Ok(self.token_vector(&list_names(value)?)),
+                Value::Packed(packed) => {
+                    let name = array_type(packed)
+                        .ok_or_else(|| unsupported(&format!("the metadata `{key}`")))?;
+                    return self.typed_value(value, name, true);
                 }
                 _ => return Err(unsupported(&format!("the metadata `{key}`"))),
             },
@@ -506,7 +438,7 @@ impl Crate {
     }
 
     fn prim(&mut self, prim: &PrimSpec, parent: &str) -> Result<(), CodecError> {
-        let path = child_path(parent, &prim.name, false);
+        let path = join_path(parent, &prim.name, false);
         let specifier = match prim.specifier {
             Specifier::Def => 0,
             Specifier::Over => 1,
@@ -528,8 +460,6 @@ impl Crate {
         self.spec(&path, fields, PRIM)
     }
 
-    /// Writes the children, properties, and variant sets of the prim or
-    /// variant at `path`, and returns the fields that order them.
     fn body(&mut self, body: &PrimBody, path: &str) -> Result<Fields, CodecError> {
         let mut fields = Vec::new();
         let children: Vec<String> = body
@@ -688,10 +618,7 @@ impl Crate {
                 AttributeField::Connect(list) => {
                     let paths = match list {
                         PathList::None => Vec::new(),
-                        PathList::Paths(paths) => paths
-                            .iter()
-                            .map(|target| resolve_relative(prim, target))
-                            .collect(),
+                        PathList::Paths(paths) => paths.clone(),
                     };
                     connections.push((statement.list_op, paths));
                 }
@@ -720,8 +647,6 @@ impl Crate {
         if first.custom {
             fields.push(("custom".to_owned(), rep(ty::BOOL, 1, false, true)));
         }
-        // A relationship spec states its variability: a reader takes an
-        // absent one as varying.
         fields.push((
             "variability".to_owned(),
             rep(ty::VARIABILITY, u64::from(!first.varying), false, true),
@@ -735,18 +660,13 @@ impl Crate {
                 RelationshipField::Targets(list) => {
                     let paths = match list {
                         PathList::None => Vec::new(),
-                        PathList::Paths(paths) => paths
-                            .iter()
-                            .map(|target| resolve_relative(prim, target))
-                            .collect(),
+                        PathList::Paths(paths) => paths.clone(),
                     };
                     targets.push((statement.list_op, paths));
                 }
-                // The reader takes a `.default` target as the target path
-                // it names, as it takes the bracket form.
                 RelationshipField::BracketTarget(target)
                 | RelationshipField::DefaultTarget(target) => {
-                    targets.push((statement.list_op, vec![resolve_relative(prim, target)]));
+                    targets.push((statement.list_op, vec![target.clone()]));
                 }
             }
         }
@@ -785,7 +705,7 @@ impl Crate {
         let mut jumps = Vec::new();
         for (at, node) in order.iter().enumerate() {
             let entry = &self.paths[*node];
-            indices.push(index_value(*node)?);
+            indices.push(table_index(*node)?);
             let token = i32::try_from(entry.element)
                 .map_err(|_| unsupported("a token table above 2^31 entries"))?;
             elements.push(if entry.property { -token } else { token });
@@ -802,8 +722,6 @@ impl Crate {
         Ok((indices, elements, jumps))
     }
 
-    /// The structural sections and the table of contents, after the value
-    /// bytes.
     fn finish(mut self) -> Result<Vec<u8>, CodecError> {
         if self.overflowed {
             return Err(unsupported("a token table above 2^32 entries"));
@@ -834,7 +752,7 @@ impl Crate {
         let start = self.out.len();
         self.out.extend_from_slice(&size(self.fields.len()));
         let names: Vec<u32> = self.fields.iter().map(|(name, _)| *name).collect();
-        encode::indices(&names, &mut self.out)?;
+        encode::integers(&names, &mut self.out)?;
         let reps: Vec<u8> = self
             .fields
             .iter()
@@ -847,14 +765,14 @@ impl Crate {
 
         let start = self.out.len();
         self.out.extend_from_slice(&size(self.field_sets.len()));
-        encode::indices(&self.field_sets, &mut self.out)?;
+        encode::integers(&self.field_sets, &mut self.out)?;
         sections.push(("FIELDSETS", start, self.out.len() - start));
 
         let start = self.out.len();
         let (indices, elements, jumps) = self.path_items()?;
         self.out.extend_from_slice(&size(self.paths.len()));
         self.out.extend_from_slice(&size(indices.len()));
-        encode::indices(&indices, &mut self.out)?;
+        encode::integers(&indices, &mut self.out)?;
         encode::integers(&elements, &mut self.out)?;
         encode::integers(&jumps, &mut self.out)?;
         sections.push(("PATHS", start, self.out.len() - start));
@@ -864,9 +782,9 @@ impl Crate {
         let paths: Vec<u32> = self.specs.iter().map(|spec| spec.0).collect();
         let sets: Vec<u32> = self.specs.iter().map(|spec| spec.1).collect();
         let kinds: Vec<u32> = self.specs.iter().map(|spec| spec.2).collect();
-        encode::indices(&paths, &mut self.out)?;
-        encode::indices(&sets, &mut self.out)?;
-        encode::indices(&kinds, &mut self.out)?;
+        encode::integers(&paths, &mut self.out)?;
+        encode::integers(&sets, &mut self.out)?;
+        encode::integers(&kinds, &mut self.out)?;
         sections.push(("SPECS", start, self.out.len() - start));
 
         let toc = self.out.len();
@@ -885,27 +803,61 @@ impl Crate {
     }
 }
 
-fn index_value(value: usize) -> Result<u32, CodecError> {
-    index(value)
+/// The narrowest crate type that holds `integers`.
+fn integer_type(integers: &[i128]) -> Option<&'static str> {
+    ["int", "int64", "uint64"].into_iter().find(|name| {
+        ValueType::parse(name)
+            .is_some_and(|ty| integers.iter().all(|value| ty.component.holds(*value)))
+    })
 }
 
-/// The names of a token or string list value.
-fn names(value: &MetaValue) -> Vec<String> {
+/// The crate type of the elements of a numeric metadata array, whose text
+/// form states no type.
+fn array_type(packed: &Packed) -> Option<&'static str> {
+    let integers = match &packed.numbers {
+        Numbers::Integers(integers) | Numbers::Literals { integers, .. } => Some(integers),
+        _ => None,
+    };
+    let scalar = integers.map_or(Some("double"), |integers| integer_type(integers))?;
+    Some(match (packed.rows, packed.width, scalar) {
+        (Some(2), 4, _) => "matrix2d",
+        (Some(3), 9, _) => "matrix3d",
+        (Some(4), 16, _) => "matrix4d",
+        (None, 1, scalar) => scalar,
+        (None, 2, "int") => "int2",
+        (None, 3, "int") => "int3",
+        (None, 4, "int") => "int4",
+        (None, 2, "double") => "double2",
+        (None, 3, "double") => "double3",
+        (None, 4, "double") => "double4",
+        _ => return None,
+    })
+}
+
+fn names(value: &MetaValue) -> Result<Vec<String>, CodecError> {
     match value {
-        MetaValue::Names(names) => names.clone(),
-        MetaValue::Value(Value::List(items)) => items
-            .iter()
-            .filter_map(|item| match item {
-                Value::String(text) | Value::Identifier(text) => Some(text.clone()),
-                _ => None,
-            })
-            .collect(),
-        MetaValue::Value(Value::String(text)) => vec![text.clone()],
-        _ => Vec::new(),
+        MetaValue::Names(names) => Ok(names.clone()),
+        MetaValue::Value(value) => list_names(value),
+        _ => Ok(Vec::new()),
     }
 }
 
-/// List-operation parts of owned items as borrowed list items.
+fn list_names(value: &Value) -> Result<Vec<String>, CodecError> {
+    let items = match value {
+        Value::List(items) => items.as_slice(),
+        item => std::slice::from_ref(item),
+    };
+    let name = |item: &Value| match item {
+        Value::String(text) | Value::Identifier(text) => Some(text.clone()),
+        _ => None,
+    };
+    items
+        .iter()
+        .map(name)
+        .collect::<Option<_>>()
+        .ok_or_else(|| unsupported("a metadata list of values that are not names"))
+}
+
 fn borrow<'a>(
     parts: &'a [(Option<ListOp>, Vec<String>)],
     item: impl Fn(&'a str) -> ListItem<'a>,
@@ -916,9 +868,6 @@ fn borrow<'a>(
         .collect()
 }
 
-/// `layer` as a USDC 0.8.0 layer, and the fields left out because their
-/// value has no USDC 0.8.0 form in this writer, each as its spec path and
-/// field.
 pub(crate) fn write(layer: &Layer) -> Result<(Vec<u8>, Vec<String>), CodecError> {
     let mut out = Crate::new();
     out.layer(layer)?;
@@ -926,11 +875,13 @@ pub(crate) fn write(layer: &Layer) -> Result<(Vec<u8>, Vec<String>), CodecError>
     Ok((out.finish()?, left_out))
 }
 
-/// Compress scalar index lanes before the property walk assigns offsets.
 pub(crate) fn compress_indices(stored: &mut [crate::text::syntax::Value]) {
     use crate::text::syntax::{Numbers, Packed, Value};
     for value in stored {
-        let Value::Packed(Packed { width: 1, numbers }) = value else {
+        let Value::Packed(Packed {
+            width: 1, numbers, ..
+        }) = value
+        else {
             continue;
         };
         let Numbers::DirectU32(values) = numbers else {
@@ -942,7 +893,7 @@ pub(crate) fn compress_indices(stored: &mut [crate::text::syntax::Value]) {
             continue;
         }
         let mut body = Vec::new();
-        if encode::indices(values, &mut body).is_ok() {
+        if encode::integers(values, &mut body).is_ok() {
             *numbers = Numbers::DirectCompressedI32 {
                 len: values.len(),
                 body,

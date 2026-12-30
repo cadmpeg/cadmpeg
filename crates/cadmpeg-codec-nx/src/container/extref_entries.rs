@@ -4,142 +4,137 @@
 use cadmpeg_core::decode::View;
 
 use crate::layout::extrefstream_handle_set_record as handle_set;
+use crate::om::state_index::StateIndexToken;
 
-/// Persistent-handle token: `e0, handle:u32 BE`.
 const HANDLE_TOKEN_LEN: usize = 5;
 const HANDLE_TOKEN_TAG: u8 = 0xe0;
-/// Byte that opens an entry and that can end a record.
 const ENTRY_MARKER: u8 = 1;
 
-/// Tail-token length selected by its lead byte.
+/// The length of the token that states `handles` handles: one byte below 127,
+/// and two bytes up to 4095. `None` for a number that neither form states.
+pub(super) fn count_token_len(handles: usize) -> Option<usize> {
+    match handles {
+        1..=0x7e => Some(1),
+        0x7f..=0x0fff => Some(2),
+        _ => None,
+    }
+}
+
 fn tail_token_len(lead: u8) -> Option<usize> {
     match lead {
         0x80..=0x9f => Some(2),
         0xa0..=0xbf => Some(3),
         0xc0..=0xdf => Some(4),
-        HANDLE_TOKEN_TAG => Some(HANDLE_TOKEN_LEN),
+        HANDLE_TOKEN_TAG | 0xff => Some(HANDLE_TOKEN_LEN),
         _ => None,
     }
 }
 
-/// One entry: `01, slot[4]:u32 LE, 01, count:u8, (e0 handle)[count-1], count, token*`.
-fn entry(view: &mut View<'_>) -> Option<[u32; 4]> {
-    if view.u8()? != ENTRY_MARKER {
+fn entry_prefix<'a>(view: &mut View<'a>) -> Option<([u32; 4], &'a [u8])> {
+    let header = view.take(handle_set::COUNT - handle_set::MARKER_A)?;
+    if header.first() != Some(&ENTRY_MARKER) {
         return None;
     }
     let mut slots = [0; 4];
-    for slot in &mut slots {
-        *slot = view.u32_le()?;
+    for (i, slot) in slots.iter_mut().enumerate() {
+        *slot = View::u32_le_at(header, handle_set::ID_SLOTS - handle_set::MARKER_A + i * 4)?;
     }
-    if view.u8()? != ENTRY_MARKER {
+    if header.get(handle_set::MARKER_B - handle_set::MARKER_A) != Some(&ENTRY_MARKER) {
         return None;
     }
-    let count = view.u8().filter(|count| *count >= 2)?;
-    for _ in 1..count {
-        if view.u8()? != HANDLE_TOKEN_TAG {
+    let token = StateIndexToken::read_at(view.unread(), 0)?;
+    let handle_token_count = usize::try_from(token.object_number()?)
+        .ok()
+        .filter(|count| *count > 0)?;
+    let count_len = count_token_len(handle_token_count)?;
+    let count = view.take(count_len)?;
+    if count != token.raw() {
+        return None;
+    }
+    let handle_bytes = view.take(handle_token_count.checked_mul(HANDLE_TOKEN_LEN)?)?;
+    for token in handle_bytes.as_chunks::<HANDLE_TOKEN_LEN>().0 {
+        if token[0] != HANDLE_TOKEN_TAG {
             return None;
         }
-        view.skip(HANDLE_TOKEN_LEN - 1)?;
     }
-    if view.u8()? != count {
+    if view.take(count_len)? != count {
         return None;
     }
+    Some((slots, handle_bytes))
+}
+
+pub(super) struct ParsedExtrefEntry<'a> {
+    pub(super) entry_offset: usize,
+    pub(super) id_slots: [u32; 4],
+    pub(super) handle_bytes: &'a [u8],
+    pub(super) tail_byte_len: usize,
+}
+
+pub(super) struct ParsedExtrefRecord<'a> {
+    pub(super) declared_count: u16,
+    pub(super) entries: Vec<ParsedExtrefEntry<'a>>,
+    /// Whether the entries are the declared ones and fill the record.
+    pub(super) complete: bool,
+}
+
+/// Skip the tokens of an entry tail. `None` where a byte starts no token.
+fn skip_tail(view: &mut View<'_>) -> Option<()> {
     while let Some(&lead) = view.unread().first() {
         if lead == ENTRY_MARKER {
             break;
         }
         view.skip(tail_token_len(lead)?)?;
     }
-    Some(slots)
+    Some(())
 }
 
-/// Ordered string-table slots of every entry, or `None` when any byte of the
-/// record falls outside the grammar.
-///
-/// A record is `01 00 00 00, n:u16 BE, entry[n-1]`, optionally followed by
-/// one `01` byte at the record end.
-pub(super) fn record_entries(record: &[u8]) -> Option<Vec<[u32; 4]>> {
+/// The entries of a handle-set record up to the first bytes of another form.
+/// These bytes are part of the tail of the last entry.
+pub(super) fn parse_record(record: &[u8]) -> Option<ParsedExtrefRecord<'_>> {
     let mut view = View::over_retained(record);
     if view.array::<{ handle_set::N }>()? != [1, 0, 0, 0] {
         return None;
     }
-    let declared = usize::from(view.u16_be()?).checked_sub(1)?;
-    let bounded = view.counted(u64::try_from(declared).ok()?, handle_set::LEN)?;
-    let mut entries = Vec::with_capacity(bounded.get());
-    for _ in 0..declared {
-        entries.push(entry(&mut view)?);
+    let declared_count = view.u16_be()?;
+    let declared = usize::from(declared_count.max(1) - 1);
+    let mut entries = Vec::new();
+    let mut tail_start = view.position();
+    let mut framed = true;
+    while framed && entries.len() < declared.max(1) {
+        let entry_start = view.position();
+        let Some((id_slots, handle_bytes)) = entry_prefix(&mut view) else {
+            break;
+        };
+        tail_start = view.position();
+        framed = skip_tail(&mut view).is_some();
+        entries.push(ParsedExtrefEntry {
+            entry_offset: if entries.is_empty() {
+                0
+            } else {
+                entry_start.checked_sub(handle_set::MARKER_A)?
+            },
+            id_slots,
+            handle_bytes,
+            tail_byte_len: view.position().checked_sub(tail_start)?,
+        });
     }
-    match view.unread() {
-        [] | [ENTRY_MARKER] => Some(entries),
-        _ => None,
+    let complete =
+        framed && entries.len() == declared && matches!(view.unread(), [] | [ENTRY_MARKER]);
+    if !complete {
+        if let Some(last) = entries.last_mut() {
+            last.tail_byte_len = record.len().checked_sub(tail_start)?;
+        }
     }
+    Some(ParsedExtrefRecord {
+        declared_count,
+        entries,
+        complete,
+    })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::record_entries;
-    use crate::test_support::test_bytes::with_byte;
-
-    fn entry(slots: [u32; 4], handles: &[u32], tail: &[u8]) -> Vec<u8> {
-        let mut bytes = vec![1];
-        for slot in slots {
-            bytes.extend(slot.to_le_bytes());
-        }
-        let count = u8::try_from(handles.len() + 1).unwrap();
-        bytes.extend([1, count]);
-        for handle in handles {
-            bytes.push(0xe0);
-            bytes.extend(handle.to_be_bytes());
-        }
-        bytes.push(count);
-        bytes.extend(tail);
-        bytes
-    }
-
-    fn record(entries: &[Vec<u8>], terminator: bool) -> Vec<u8> {
-        let mut bytes = vec![1, 0, 0, 0];
-        bytes.extend(u16::try_from(entries.len() + 1).unwrap().to_be_bytes());
-        for entry in entries {
-            bytes.extend(entry);
-        }
-        if terminator {
-            bytes.push(1);
-        }
-        bytes
-    }
-
-    #[test]
-    fn entries_follow_tail_tokens_of_every_lead_width() {
-        let tail = [
-            0xe0, 0, 0, 0, 9, 0xc4, 1, 2, 3, 0xab, 1, 2, 0x81, 7, 0xe0, 0, 0, 0, 10,
-        ];
-        let bytes = record(
-            &[
-                entry([1, 2, 3, 4], &[5, 6], &tail),
-                entry([7, 2, 3, 4], &[5], &[]),
-            ],
-            true,
-        );
-        assert_eq!(
-            record_entries(&bytes),
-            Some(vec![[1, 2, 3, 4], [7, 2, 3, 4]])
-        );
-        let unterminated = record(&[entry([1, 2, 3, 4], &[5], &tail)], false);
-        assert_eq!(record_entries(&unterminated), Some(vec![[1, 2, 3, 4]]));
-    }
-
-    #[test]
-    fn records_outside_the_grammar_have_no_entries() {
-        let valid = entry([1, 2, 3, 4], &[5, 6], &[0xc4, 1, 2, 3]);
-        let mut unknown_token = valid.clone();
-        unknown_token.push(0x7f);
-        for bytes in [
-            record(&[with_byte(&valid, 29, 9)], true),
-            record(&[valid.clone(), valid.clone()], false)[..20].to_vec(),
-            [record(std::slice::from_ref(&valid), true), vec![1]].concat(),
-            record(&[unknown_token], false),
-        ] {
-            assert_eq!(record_entries(&bytes), None);
-        }
-    }
+pub(super) fn record_entries(record: &[u8]) -> Option<Vec<[u32; 4]>> {
+    let parsed = parse_record(record)?;
+    parsed
+        .complete
+        .then(|| parsed.entries.iter().map(|entry| entry.id_slots).collect())
 }

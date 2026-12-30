@@ -10,13 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Body, Sense, Shell};
 
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::failure::Outcome;
 use volume::{Member, VolumeInput};
 
 use crate::aggregate::{BoxUnion, ReadingSum};
-use crate::edges::EdgeGeometry;
-use crate::face::{box_value, FaceResult};
+use crate::boundary::EdgeGeometry;
+use crate::edges::box_value;
+use crate::face::FaceResult;
 use crate::geom::Aabb;
 use crate::owners::Owners;
 use crate::reason::{CaveatCode, UnavailableReason};
@@ -28,20 +29,25 @@ use crate::value::{
     measured, BoxKind, BoxValue, Candidate, Errors, Method, Quantity, Scalar, Unavailable, Unit,
 };
 
-/// Open edges a shell row lists.
 const LISTED_OPEN_EDGES: usize = 16;
 
-/// What a body row reads.
 pub(crate) struct BodyInput<'a, 'ir> {
     pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) faces: &'a FastMap<&'ir str, FaceResult<'ir>>,
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
-    /// The reference point of each body's fluxes.
     pub(crate) origins: &'a FastMap<&'ir str, Point3>,
-    /// The placement of each body.
     pub(crate) placements: &'a FastMap<&'ir str, Outcome<Placement>>,
-    /// The material density of mass and inertia.
-    pub(crate) density: Option<crate::session::Density>,
+    pub(crate) density: Option<crate::body::Density>,
+}
+
+pub(crate) fn shell_closed<'ir>(
+    owners: &Owners<'_, 'ir>,
+    faces: &FastMap<&'ir str, FaceResult<'ir>>,
+    edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
+    shell: &'ir Shell,
+) -> bool {
+    !owners.stated_shell_faces(&shell.id).is_empty()
+        && closure(owners, faces, edges, shell).closed()
 }
 
 impl<'a> BodyInput<'a, '_> {
@@ -102,7 +108,6 @@ impl<'a> BodyInput<'a, '_> {
                 Some(Ok(placement)) => placement.model_term(dimension, value),
                 _ => 0.0,
             };
-            // Without a body box, the union of the faces' reading boxes.
             let diagonal = match &bbox {
                 Quantity::Measured(bbox) => Ok(std::iter::once(bbox.value())
                     .chain(bbox.candidates().iter().map(Candidate::value))
@@ -114,7 +119,7 @@ impl<'a> BodyInput<'a, '_> {
                     .map(|member| member.result.reading_boxes().copied().reduce(Aabb::union))
                     .collect::<Option<Vec<_>>>()
                     .and_then(|boxes| boxes.into_iter().reduce(Aabb::union))
-                    .map(|union| union.diagonal())
+                    .map(Aabb::diagonal)
                     .ok_or_else(|| {
                         Unavailable::aggregate(
                             unavailable.category(),
@@ -206,9 +211,6 @@ impl<'a> BodyInput<'a, '_> {
         row
     }
 
-    /// Why the volume readings of a body whose shells are closed conflict:
-    /// an orientation conflict or a closure flux above its tolerance.
-    /// `None` for a body with no shell, an open shell, or no conflict.
     pub(crate) fn volume_conflict(&self, body: &Body) -> Option<VolumeConflict> {
         let shells = self.shells(body);
         if shells.is_empty() {
@@ -250,7 +252,6 @@ impl<'a> BodyInput<'a, '_> {
         })
     }
 
-    /// The body's member box and vertex box.
     pub(crate) fn boxes(&self, body: &Body) -> BodyBox {
         let id = body.id.as_str();
         let face_ids: Vec<&str> = self.owners.body_faces(id).collect();
@@ -262,7 +263,6 @@ impl<'a> BodyInput<'a, '_> {
         }
     }
 
-    /// The union of the face boxes, else of the edge boxes.
     fn bbox(&self, id: &str, faces: &[&str], edges: &[&str]) -> Quantity<BoxValue> {
         let mut union = BoxUnion::new();
         if faces.is_empty() {
@@ -293,9 +293,6 @@ impl<'a> BodyInput<'a, '_> {
         union.finish(Some(id), "the body has no bounded member")
     }
 
-    /// The box of the body's placed vertex points; `None` for a body with
-    /// no vertex. Its model uncertainty is the larger of the document's
-    /// linear tolerance and the vertex tolerances.
     fn vertex_box(&self, body: &Body) -> Option<Quantity<BoxValue>> {
         let id = body.id.as_str();
         let points = self.owners.body_vertex_points(id);
@@ -322,7 +319,6 @@ impl<'a> BodyInput<'a, '_> {
         ))
     }
 
-    /// The body's faces with their shell positions in region order.
     fn members(&self, body: &Body) -> Vec<Member<'a>> {
         let mut members = Vec::new();
         let mut position = 0;
@@ -349,10 +345,6 @@ impl<'a> BodyInput<'a, '_> {
         members
     }
 
-    /// Shell rows in region order; a shell is closed when every edge its
-    /// coedges use is used by exactly two of them with opposite senses and
-    /// no face's region reaches a natural domain edge. None for a body that
-    /// does not state every child.
     fn shells(&self, body: &Body) -> Vec<ShellMeasures> {
         let mut rows = Vec::new();
         let Some(regions) = self.owners.complete_body_shells(&body.id) else {
@@ -392,15 +384,12 @@ impl<'a> BodyInput<'a, '_> {
     }
 }
 
-/// Why a body's volume readings conflict.
 pub(crate) struct VolumeConflict {
     pub(crate) reason: crate::reason::UnavailableReason,
     pub(crate) message: String,
-    /// The faces or the shell the conflict names.
     pub(crate) related: Vec<String>,
 }
 
-/// `−1` under a reflecting body placement, else `1`.
 fn handedness<E>(placement: Option<&Result<Placement, E>>) -> f64 {
     match placement {
         Some(Ok(placement)) if placement.reflection => -1.0,
@@ -408,23 +397,17 @@ fn handedness<E>(placement: Option<&Result<Placement, E>>) -> f64 {
     }
 }
 
-/// The open edges of a shell and its faces that reach a natural domain
-/// edge.
 pub(crate) struct Closure<'ir> {
     pub(crate) open: Vec<&'ir str>,
     pub(crate) natural_edge_faces: Vec<String>,
 }
 
 impl Closure<'_> {
-    /// Whether the shell is closed.
     pub(crate) fn closed(&self) -> bool {
         self.open.is_empty() && self.natural_edge_faces.is_empty()
     }
 }
 
-/// The closure of a shell: every edge its coedges use, except degenerate
-/// edges, is used by exactly two of them with opposite senses, and no face's
-/// region reaches a natural domain edge.
 pub(crate) fn closure<'ir>(
     owners: &Owners<'_, 'ir>,
     faces: &FastMap<&'ir str, FaceResult<'_>>,
@@ -467,5 +450,25 @@ pub(crate) fn closure<'ir>(
     Closure {
         open,
         natural_edge_faces,
+    }
+}
+
+/// A material density in kilograms per cubic metre: finite and positive.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Density(f64);
+
+impl Density {
+    /// The density `kilograms_per_cubic_metre`, absent unless it is finite
+    /// and positive.
+    #[must_use]
+    pub fn new(kilograms_per_cubic_metre: f64) -> Option<Self> {
+        (kilograms_per_cubic_metre.is_finite() && kilograms_per_cubic_metre > 0.0)
+            .then_some(Self(kilograms_per_cubic_metre))
+    }
+
+    /// The density in kilograms per cubic metre.
+    #[must_use]
+    pub const fn get(self) -> f64 {
+        self.0
     }
 }

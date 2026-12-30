@@ -4,6 +4,7 @@
 mod assembly;
 pub(crate) mod body;
 pub(crate) mod body_consumers;
+mod body_recipe_table;
 pub(crate) mod body_reference_tails;
 pub(crate) mod canvas;
 pub(crate) mod component_bodies;
@@ -15,11 +16,12 @@ pub(crate) mod configuration_root;
 pub(crate) mod decal;
 pub(crate) mod deleted_members;
 pub(crate) mod derived_base;
+pub(crate) mod derived_context;
 pub(crate) mod dimension_frames;
 mod entity_offsets;
 pub(crate) mod external_derive;
 pub(crate) mod hidden_occurrences;
-mod image;
+pub(crate) mod image;
 pub(crate) mod inline_mesh;
 mod item_tail;
 pub(crate) mod joint_motion;
@@ -27,17 +29,21 @@ pub(crate) mod mesh;
 pub(crate) mod mesh_operations;
 pub(crate) mod meta;
 pub(crate) mod new_component;
+pub(crate) mod occurrence_path;
 pub(crate) mod operands;
+pub(crate) mod own_reference;
 pub(crate) mod parameters;
 mod patch;
 pub(crate) mod placement_construction;
 pub(crate) mod presentation;
 pub(crate) mod record;
+pub(crate) mod removed_occurrences;
 pub(crate) mod scope_tables;
 pub(crate) mod scopes;
 mod sheet_metal_rule_record;
 pub(crate) mod sheet_metal_settings;
 pub(crate) mod sketch;
+pub(crate) mod sketch_component_place;
 pub(crate) mod sketch_derivations;
 pub(crate) mod sketch_owners;
 pub(crate) mod surface_trim;
@@ -46,19 +52,40 @@ pub(crate) mod timeline_group;
 pub(crate) mod units;
 pub(crate) mod up_axis;
 
-/// A cheap identity of a table: its length and up to five evenly spaced items,
-/// folded by `mix`.
-fn sampled_fingerprint<T>(items: &[T], mix: impl Fn(u64, &T) -> u64) -> u64 {
-    let last = items.len().checked_sub(1);
-    [
-        Some(0),
-        Some(items.len() / 4),
-        Some(items.len() / 2),
-        Some(items.len() * 3 / 4),
-        last,
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(|idx| items.get(idx))
-    .fold(cadmpeg_core::decode::u64_from_index(items.len()), mix)
+pub(super) struct SliceCache<V> {
+    entry: Option<(usize, usize, u64, V)>,
+}
+
+impl<V> SliceCache<V> {
+    pub(super) const fn new() -> Self {
+        Self { entry: None }
+    }
+
+    pub(super) fn with<T, R>(
+        &mut self,
+        items: &[T],
+        fingerprint: impl FnOnce(&[T]) -> u64,
+        build: impl FnOnce() -> V,
+        read: impl FnOnce(&mut V) -> R,
+    ) -> R {
+        let key = (items.as_ptr().addr(), items.len(), fingerprint(items));
+        let entry = match self.entry.take() {
+            Some(entry) if (entry.0, entry.1, entry.2) == key => entry,
+            _ => (key.0, key.1, key.2, build()),
+        };
+        let slot = self.entry.insert(entry);
+        read(&mut slot.3)
+    }
+}
+
+pub(super) fn decode_design_bulk_streams(
+    scan: &crate::container::ContainerScan<'_>,
+    mut visit: impl FnMut(usize, &str, &[u8]) -> Result<(), cadmpeg_core::CodecError>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    for (entry_ordinal, entry) in scan.entries.iter().enumerate().filter(|(_, entry)| {
+        scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
+    }) {
+        visit(entry_ordinal, &entry.name, scan.entry_bytes(&entry.name)?)?;
+    }
+    Ok(())
 }

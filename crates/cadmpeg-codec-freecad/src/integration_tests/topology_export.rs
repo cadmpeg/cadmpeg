@@ -276,12 +276,8 @@ fn topology_export_reports_unwritten_arenas_and_geometry() {
     ir.model
         .physical_materials
         .push(cadmpeg_ir::physics::PhysicalMaterial {
-            id: material_id.clone(),
             name: Some("Material".to_owned()),
-            density: None,
-            static_friction: None,
-            dynamic_friction: None,
-            restitution: None,
+            ..cadmpeg_ir::physics::PhysicalMaterial::new(material_id.clone())
         });
     let pmi_id = cadmpeg_ir::ids::PmiId::mint("test:model:pmi#datum").unwrap();
     ir.model.pmi.push(cadmpeg_ir::pmi::PmiAnnotation::new(
@@ -334,8 +330,6 @@ fn topology_export_reports_unwritten_arenas_and_geometry() {
     }
 }
 
-/// The view provider of a body states the colour and the visibility that a
-/// binding alone states of the body.
 #[test]
 fn topology_export_states_the_display_of_a_bound_appearance() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();

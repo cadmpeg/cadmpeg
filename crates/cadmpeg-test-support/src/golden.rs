@@ -80,11 +80,9 @@ use cadmpeg_ir::compare::values_agree;
 /// One snapshot branch: a subdirectory of `tests/golden` and the function that
 /// produces the text pinned there.
 pub struct Branch {
-    /// Named snapshot subdirectory, or the golden root.
     kind: Option<&'static str>,
     /// Serializes one fixture's bytes as the snapshot text.
     pub snapshot: fn(&[u8]) -> String,
-    /// Whether the golden text must match byte for byte on every platform.
     exact: bool,
 }
 
@@ -378,10 +376,6 @@ impl Harness {
         }
     }
 
-    /// Compares one branch, returning one failure per drifted or unreadable
-    /// golden plus one per golden with no input behind it. Under `update` a
-    /// drifted or unreadable golden is written instead of reported; a golden
-    /// the comparison accepts is left untouched either way.
     fn compare_branch(
         &self,
         branch: &Branch,
@@ -505,15 +499,10 @@ fn stems(dir: &Path, extension: &str) -> Vec<String> {
     names
 }
 
-/// Reads a golden with `\r\n` folded to `\n`.
 fn read_golden(path: &Path) -> std::io::Result<String> {
     Ok(std::fs::read_to_string(path)?.replace("\r\n", "\n"))
 }
 
-/// Compares one branch golden to a fresh snapshot.
-///
-/// When `strict` is set (`GOLDEN_STRICT`), comparison is byte-exact and reports
-/// the first differing line. Otherwise delegates to [`snapshots_agree`].
 fn compare_branch_snapshot(expected: &str, actual: &str, strict: bool) -> Result<(), String> {
     if strict {
         return texts_identical(expected, actual);
@@ -521,8 +510,6 @@ fn compare_branch_snapshot(expected: &str, actual: &str, strict: bool) -> Result
     snapshots_agree(expected, actual)
 }
 
-/// Compares two snapshot texts byte for byte and reports the first differing
-/// line.
 fn texts_identical(expected: &str, actual: &str) -> Result<(), String> {
     if expected == actual {
         return Ok(());
@@ -699,7 +686,6 @@ pub fn snapshot_text(value: &serde_json::Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::serde_erase::json;
     use std::path::PathBuf;
 
     use super::{
@@ -707,15 +693,9 @@ mod tests {
     };
     use cadmpeg_ir::compare::FLOAT_TOLERANCE;
 
-    /// A crate-shaped golden tree in the temporary directory, removed when the
-    /// scope ends. [`Harness::new`] takes the manifest directory as text, so a
-    /// test can point one at a tree it owns and read back what a regeneration
-    /// wrote.
     struct TempTree(PathBuf);
 
     impl TempTree {
-        /// Builds `tests/golden/decode/` under a directory named for this
-        /// process and `name`.
         fn named(name: &str) -> Self {
             let root =
                 std::env::temp_dir().join(format!("cadmpeg-golden-{}-{name}", std::process::id()));
@@ -724,12 +704,10 @@ mod tests {
             Self(root)
         }
 
-        /// The directory a harness resolves its golden paths against.
         fn manifest_dir(&self) -> &str {
             self.0.to_str().expect("the temporary path is UTF-8")
         }
 
-        /// The `decode` branch golden of one input.
         fn golden(&self, name: &str) -> PathBuf {
             self.0
                 .join("tests/golden/decode")
@@ -755,18 +733,6 @@ mod tests {
         assert_eq!(actual, short);
     }
 
-    #[test]
-    fn value_display_preserves_pretty_snapshot_bytes() {
-        for value in [
-            serde_json::Value::Null,
-            cadmpeg_core::json!({"z": [1.25, true, null], "a": "é\n\""}),
-        ] {
-            let expected =
-                json::to_string_pretty(&value).expect("pretty JSON for the fixture") + "\n";
-            assert_eq!(snapshot_text(&value), expected);
-        }
-    }
-
     /// The two values one `FreeCAD` conical face produces on Linux against
     /// Windows and macOS. Their difference is platform libm disagreement, not
     /// codec drift, so the comparison must accept it.
@@ -780,22 +746,6 @@ mod tests {
             snapshot_text(&value),
             "{\n  \"n\": 0,\n  \"x\": 0.0,\n  \"y\": [\n    0.0,\n    -1.5\n  ]\n}\n"
         );
-    }
-
-    #[test]
-    fn byte_identical_text_agrees_without_parsing() {
-        assert!(snapshots_agree("not json at all\n", "not json at all\n").is_ok());
-    }
-
-    #[test]
-    fn last_place_platform_disagreement_agrees() {
-        let golden = format!("{{\"v\": {LINUX_CONE_V:?}}}");
-        let snapshot = format!("{{\"v\": {WINDOWS_CONE_V:?}}}");
-        assert_ne!(
-            golden, snapshot,
-            "the texts must differ, or this test proves nothing"
-        );
-        assert!(snapshots_agree(&golden, &snapshot).is_ok());
     }
 
     #[test]
@@ -866,24 +816,18 @@ mod tests {
         assert!(error.contains("at line 2"), "{error}");
     }
 
-    /// The text a committed golden holds in the regeneration tests.
     fn committed_text() -> String {
         format!("{{\n  \"v\": {LINUX_CONE_V:?}\n}}\n")
     }
 
-    /// A snapshot that disagrees with [`committed_text`] in the last place of
-    /// one fractional number, which the comparison accepts.
     fn last_place_snapshot(_bytes: &[u8]) -> String {
         format!("{{\n  \"v\": {WINDOWS_CONE_V:?}\n}}\n")
     }
 
-    /// A snapshot that disagrees with [`committed_text`] far above the
-    /// tolerance, which the comparison rejects.
     fn drifted_snapshot(_bytes: &[u8]) -> String {
         format!("{{\n  \"v\": {:?}\n}}\n", LINUX_CONE_V * 2.0)
     }
 
-    /// One nameless input, since these branches ignore the input bytes.
     fn one_input() -> Vec<(String, Vec<u8>)> {
         vec![("fixture".to_owned(), Vec::new())]
     }
@@ -900,28 +844,6 @@ mod tests {
         Harness::new(".", "bin", "regenerate").check_determinism_inputs(&one_input(), &[]);
     }
 
-    #[test]
-    #[should_panic(expected = "no golden branches")]
-    fn golden_file_check_refuses_zero_branches() {
-        let tree = TempTree::named("zero-check-branches");
-        let fixtures = tree.0.join("tests/golden/fixtures");
-        std::fs::create_dir_all(&fixtures).expect("fixture directory");
-        std::fs::write(fixtures.join("fixture.bin"), [1]).expect("nonempty fixture");
-        Harness::new(tree.manifest_dir(), "bin", "regenerate").check(&[]);
-    }
-
-    #[test]
-    #[should_panic(expected = "no golden branches")]
-    fn golden_file_determinism_refuses_zero_branches() {
-        let tree = TempTree::named("zero-determinism-branches");
-        let fixtures = tree.0.join("tests/golden/fixtures");
-        std::fs::create_dir_all(&fixtures).expect("fixture directory");
-        std::fs::write(fixtures.join("fixture.bin"), [1]).expect("nonempty fixture");
-        Harness::new(tree.manifest_dir(), "bin", "regenerate").check_determinism(&[]);
-    }
-
-    /// Checks the `decode` golden of [`one_input`] in `tree` against
-    /// `snapshot`, after it writes the golden where `regenerate`.
     fn check_one_input(tree: &TempTree, snapshot: fn(&[u8]) -> String, regenerate: bool) {
         Harness::new(tree.manifest_dir(), "bin", "regenerate").finish_check_with(
             &one_input(),

@@ -22,12 +22,9 @@ pub fn identities<T: RewriteIdentities>(
     rewritten
 }
 
-/// Fewest records of one arena that worker threads rewrite.
 const PARALLEL_RECORDS: usize = 256;
-/// Fewest and most records that one task rewrites.
 const TASK_RECORDS: [usize; 2] = [128, 2048];
 
-/// The records of one task, before or after their rewrite.
 enum Task<T> {
     Waiting(Vec<T>),
     Finished(Result<Vec<T>, CodecError>),
@@ -59,18 +56,13 @@ pub fn arena<'m, T: RewriteIdentities + Send>(
             records.by_ref().take(size).collect(),
         )));
     }
-    let forks = ctx.fork_each(workers, &tasks, |local, task| {
+    ctx.fork_prefix(workers, &tasks, |local, task| {
         let mut task = lock(task);
         if let Task::Waiting(records) = &mut *task {
             *task = Task::Finished(run(local, std::mem::take(records), map()));
         }
         Some(())
     });
-    for fork in &forks {
-        if !ctx.commit_fork(fork) {
-            break;
-        }
-    }
     for task in tasks {
         rewritten.extend(
             match task.into_inner().unwrap_or_else(PoisonError::into_inner) {

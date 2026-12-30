@@ -2,50 +2,31 @@
 //! The stated wire forms of §2.5, checked against what the design types write
 //! and read.
 
+use crate::test_support::design_root;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::json;
 
-use super::fixtures::{self, feature, id, length, parameter_ref, picked};
+use super::fixtures::{self, parameter_ref};
 use crate::design::construction::SourceMode;
-use crate::design::dimension::Dimension;
-use crate::design::expr::{self, AddOp, Expression, ExpressionDialect, MulOp, Neutral, Node};
+use crate::design::expr::{self, AddOp, Expression, MulOp, Neutral, Node};
 use crate::design::names::{NameTable, SplitSide, TopoName};
-use crate::design::ops::sketch::SketchLoop;
-use crate::design::options::{Boolean, BooleanOp, Hand};
+use crate::design::options::{Boolean, BooleanOp};
 use crate::design::refs::{EntityRef, Evaluated, StateRef};
 use crate::design::selection::{
-    BoundaryUse, Keyed, Members, Ordered, PickDomain, PickKey, PickResolution, PickTarget, Picked,
-    Picks, Unordered, UnresolvedPick, UnresolvedPickReason, Witness,
+    Keyed, Members, Ordered, PickDomain, PickKey, PickResolution, PickTarget, Picked, Picks,
+    Unordered, UnresolvedPick, UnresolvedPickReason, Witness,
 };
 use crate::design::units::{Duration, Unit, UnitSymbol};
 use crate::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
 use crate::geometry::{InlineCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point3, Vector3};
-use crate::scalar::Length;
+use crate::scalar::FinitePoint3;
+use crate::scalar::UnitVector3;
+use crate::test_support::design_root::{feature, id, picked};
 use crate::test_support::round_trip::{read_desktop, refuses, to_value};
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
-use crate::units::UnitVector3;
-
-#[test]
-fn the_examples_of_section_2_5() {
-    assert_eq!(to_value(&Hand::Left), json!("left"));
-    let literal = Dimension::<Length>::Literal(length(2.5));
-    assert_eq!(to_value(&literal), json!({"kind": "literal", "value": 2.5}));
-    assert_eq!(
-        to_value(&Picks::<Ordered>::Unread),
-        json!({"kind": "unread"})
-    );
-    assert_eq!(
-        to_value(&Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: None
-        }),
-        json!({"kind": "apply", "op": {"kind": "cut"}})
-    );
-}
 
 #[test]
 fn a_neutral_expression_is_text_with_side_lists() {
@@ -68,7 +49,7 @@ fn a_neutral_expression_is_text_with_side_lists() {
 
 #[test]
 fn maps_are_objects_or_sorted_pairs_and_refuse_a_repeated_key() {
-    let mode = fixtures::source_mode();
+    let mode = design_root::source_mode();
     let written = json::to_string(&mode).unwrap();
     assert!(
         written.contains("\"source_settings\":{}"),
@@ -100,18 +81,13 @@ fn maps_are_objects_or_sorted_pairs_and_refuse_a_repeated_key() {
 #[test]
 fn an_omitted_optional_field_refuses_null_and_unknown_fields_are_refused() {
     let tool = json!({"kind": "tool", "value": "test:design:feature#1"});
-    let state = StateRef {
-        configuration: None,
-        of: Evaluated::Tool(feature(1)),
-    };
+    let state = StateRef::new(Evaluated::Tool(feature(1)));
     assert_eq!(to_value(&state), json!({"of": tool}));
     refuses::<StateRef>(&json!({"configuration": null, "of": tool}).to_string());
     refuses::<StateRef>(&json!({"of": tool, "colour": 3}).to_string());
-    // An internally tagged enum.
     refuses::<Boolean>(r#"{"kind": "apply", "op": {"kind": "cut"}, "targets": null}"#);
     refuses::<Boolean>(r#"{"kind": "apply", "op": {"kind": "cut"}, "extra": 1}"#);
     refuses::<Boolean>(r#"{"kind": "new_body", "extra": 1}"#);
-    // An adjacently tagged enum.
     refuses::<TopoName>(
         r#"{"kind": "root", "value": {"container": "test:design:container#1"}, "extra": 1}"#,
     );
@@ -126,12 +102,12 @@ fn an_omitted_optional_field_refuses_null_and_unknown_fields_are_refused() {
 
 #[test]
 fn a_set_refuses_a_repeated_member_and_an_unsorted_array() {
-    let leaf = to_value(&fixtures::generated(1));
+    let leaf = to_value(&design_root::generated(1));
     let merged = json!({"kind": "merged", "value": {"from": [leaf, leaf]}}).to_string();
     assert!(refuses::<TopoName>(&merged).contains("twice"), "{merged}");
     let mut merged = to_value(&TopoName::Merged {
         feature: None,
-        from: BTreeSet::from([fixtures::generated(1), fixtures::generated(2)]),
+        from: BTreeSet::from([design_root::generated(1), design_root::generated(2)]),
     });
     merged["value"]["from"].as_array_mut().unwrap().reverse();
     let merged = merged.to_string();
@@ -141,35 +117,10 @@ fn a_set_refuses_a_repeated_member_and_an_unsorted_array() {
     );
 }
 
-/// Every `Option` field is omitted for `None` and refuses `null`, and every
-/// list, map, and set field is always written and refuses omission.
-#[test]
-fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
-    let merged = TopoName::Merged {
-        feature: None,
-        from: BTreeSet::new(),
-    };
-    assert_eq!(
-        to_value(&merged),
-        json!({"kind": "merged", "value": {"from": []}})
-    );
-    refuses::<TopoName>(r#"{"kind": "merged", "value": {"from": [], "feature": null}}"#);
-    refuses::<TopoName>(r#"{"kind": "merged", "value": {}}"#);
-    let entity = to_value(&fixtures::generated(1));
-    assert_eq!(
-        to_value(&picked(1)),
-        json!({"target": {"kind": "entity", "value": entity}})
-    );
-}
-
-/// `side` and `piece` are separate keys. Each may be present alone, both may
-/// be present, and neither key is written when absent. An omitted `side`
-/// reads as absence. An explicit null is refused, and under a permissive
-/// read it is repaired to absence, on the same rule as `piece`.
 #[test]
 fn a_split_states_side_and_piece_as_separate_keys() {
     const NULL_RULE: &str = "this key states a value or is left out; it does not state null";
-    let from = to_value(&fixtures::generated(1));
+    let from = to_value(&design_root::generated(1));
     for (piece, side) in [
         (None, None),
         (Some(3), None),
@@ -178,7 +129,7 @@ fn a_split_states_side_and_piece_as_separate_keys() {
     ] {
         let name = TopoName::Split {
             feature: None,
-            from: Box::new(fixtures::generated(1)),
+            from: Box::new(design_root::generated(1)),
             piece,
             side,
         };
@@ -249,8 +200,6 @@ fn a_split_states_side_and_piece_as_separate_keys() {
     );
 }
 
-/// "A number has one zero: −0 equals 0, a float zero is written `0.0`, and a
-/// writer never writes −0."
 #[test]
 fn negative_zero_is_never_written() {
     for zero in [0.0, -0.0] {
@@ -263,8 +212,6 @@ fn negative_zero_is_never_written() {
     assert_eq!(json::to_string(&read_back).unwrap(), "0.0");
 }
 
-/// "A `symbol` is the wire name of a `UnitSymbol` variant". Every variant's
-/// wire name has no underscore and is the symbol the text prints.
 #[test]
 fn a_unit_symbol_has_one_spelling() {
     for &symbol in UnitSymbol::ALL {
@@ -277,10 +224,6 @@ fn a_unit_symbol_has_one_spelling() {
     }
 }
 
-/// Members are distinct by identity, `(target, context, native, domain)`; two
-/// picks that differ only in their witness are one member. Equality reads the
-/// whole pick and order reads only its key, so a pick has no order of its own
-/// and every sort and set of picks goes through the key.
 #[test]
 fn members_are_distinct_by_identity_not_by_witness() {
     let pick = fixtures::picks_full().remove(1);
@@ -371,7 +314,7 @@ fn a_native_pick_with_no_name_is_identified_by_its_witness() {
     );
 
     let at_point = Witness {
-        point: Some(fixtures::point(1.0, 0.0, 0.0)),
+        point: Some(design_root::point(1.0, 0.0, 0.0)),
         ..empty.clone()
     };
     let along = Witness {
@@ -384,11 +327,11 @@ fn a_native_pick_with_no_name_is_identified_by_its_witness() {
     assert_eq!(set.as_slice()[0].witness.as_ref(), Some(&along));
 
     let at_zero = Witness {
-        point: Some(fixtures::point(0.0, 0.0, 0.0)),
+        point: Some(design_root::point(0.0, 0.0, 0.0)),
         ..empty.clone()
     };
     let at_negative_zero = Witness {
-        point: Some(fixtures::point(-0.0, 0.0, 0.0)),
+        point: Some(design_root::point(-0.0, 0.0, 0.0)),
         ..empty.clone()
     };
     assert_eq!(
@@ -424,8 +367,6 @@ fn a_native_pick_with_no_name_is_identified_by_its_witness() {
     );
 }
 
-/// A carrier written through another form orders as written: a circle
-/// compares its `axis` before its `radius`, the order of its wire fields.
 #[test]
 fn a_witness_carrier_orders_by_its_written_fields() {
     let circle = |axis_z: f64, radius: f64| Witness {
@@ -450,8 +391,6 @@ fn a_witness_carrier_orders_by_its_written_fields() {
     assert_eq!(set.as_slice()[0].witness.as_ref(), Some(&down));
 }
 
-/// An unordered member list sorts by `(target, context, native, domain)` and
-/// reads only in that order; an ordered one keeps source order.
 #[test]
 fn unordered_members_sort_by_identity_and_ordered_members_keep_order() {
     let mut late = picked(1);
@@ -483,8 +422,6 @@ fn unordered_members_sort_by_identity_and_ordered_members_keep_order() {
     assert!(refuses::<Members<Picked, Ordered>>(&doubled).contains("twice"));
 }
 
-/// A witness body is the document's `Topology`: it writes the document's
-/// form, and reading it attaches each procedural carrier to its owner.
 #[test]
 fn a_witness_body_is_the_document_topology() {
     let body = fixtures::witness_body();
@@ -532,22 +469,6 @@ fn a_witness_carrier_is_an_inline_carrier() {
     let mut refused = value;
     refused["surface"] = to_value(&SolvedSurfaceGeometry::Unknown { record: None });
     refuses::<Witness>(&refused.to_string());
-}
-
-#[test]
-fn a_dimension_binds_a_parameter_or_its_negation() {
-    let parameter = Dimension::<Length>::Parameter(id("parameter", 1));
-    assert_eq!(
-        to_value(&parameter),
-        json!({"kind": "parameter", "value": "test:design:parameter#1"})
-    );
-    let negated = Dimension::<bool>::Negated(id("parameter", 1));
-    assert_eq!(to_value(&negated)["kind"], json!("negated"));
-    assert_eq!(
-        to_value(&ExpressionDialect::SolidWorks),
-        json!({"kind": "solid_works"})
-    );
-    assert_eq!(to_value(&crate::codec_id!("sldprt")), json!("sldprt"));
 }
 
 #[test]
@@ -610,103 +531,6 @@ fn a_native_arm_that_holds_a_codec_name_refuses_other_text() {
 }
 
 #[test]
-fn unit_system_omits_an_unstated_angle_and_refuses_null() {
-    use crate::design::units::{UnitSymbol, UnitSystem};
-    let units = UnitSystem {
-        length: UnitSymbol::In,
-        angle: None,
-        mass: None,
-        time: None,
-    };
-    let value = cadmpeg_core::serde_erase::json::to_value(&units).unwrap();
-    assert_eq!(value, cadmpeg_core::json!({"length": "in"}));
-    assert_eq!(
-        cadmpeg_core::serde_erase::json::from_value::<UnitSystem>(value).unwrap(),
-        units
-    );
-    refuses::<UnitSystem>(r#"{"length":"in","angle":null}"#);
-}
-
-/// A boundary use states its direction and its ends only where the source
-/// gives them, and refuses `null` for either.
-#[test]
-fn a_boundary_use_omits_an_unstated_direction_and_fragment_ends() {
-    let whole = BoundaryUse::whole(id("sketch-entity", 1));
-    let entity = to_value(&whole.entity);
-    assert_eq!(to_value(&whole), json!({"entity": entity}));
-    let piece = fixtures::sketch_region().outer.remove(1);
-    let written = to_value(&piece);
-    assert_eq!(written["reversed"], json!(true));
-    assert_eq!(
-        written["fragment"],
-        json!({"index": 0, "count": 2, "ends": [{"u": 1.0, "v": 0.0}, {"u": 1.0, "v": 2.0}]})
-    );
-    assert_eq!(
-        read_desktop::<BoundaryUse>(&written.to_string()).unwrap(),
-        piece
-    );
-    refuses::<BoundaryUse>(&json!({"entity": entity, "reversed": null}).to_string());
-    refuses::<BoundaryUse>(&json!({"entity": entity, "direction": "reverse"}).to_string());
-    let point = json!({"u": 1.0, "v": 0.0});
-    refuses::<BoundaryUse>(&json!({"entity": entity, "ends": [point, point]}).to_string());
-    let fragment = |ends: serde_json::Value| {
-        json!({"entity": entity, "fragment": {"index": 0, "count": 2, "ends": ends}}).to_string()
-    };
-    refuses::<BoundaryUse>(&fragment(serde_json::Value::Null));
-    refuses::<BoundaryUse>(&fragment(json!([point])));
-}
-
-/// A loop of a sketch's inventory is `unread` with no value, or its boundary.
-#[test]
-fn a_sketch_loop_is_unread_or_a_boundary() {
-    assert_eq!(to_value(&SketchLoop::Unread), json!({"kind": "unread"}));
-    let entity = to_value(&id::<crate::design::ids::SketchEntityId>(
-        "sketch-entity",
-        1,
-    ));
-    assert_eq!(
-        to_value(&SketchLoop::Boundary(vec![BoundaryUse::whole(id(
-            "sketch-entity",
-            1
-        ))])),
-        json!({"kind": "boundary", "value": [{"entity": entity}]})
-    );
-    refuses::<SketchLoop>(r#"{"kind": "unread", "value": []}"#);
-    refuses::<SketchLoop>(r#"{"kind": "unread", "value": null}"#);
-    refuses::<SketchLoop>(r#"{"kind": "boundary"}"#);
-    refuses::<SketchLoop>(r#"{"kind": "boundary", "value": [], "extra": 1}"#);
-}
-
-/// A region picked by loop index writes every index list, also an empty one.
-#[test]
-fn a_loop_region_pick_names_its_loops_by_index() {
-    let sketch = id::<crate::design::ids::SketchId>("sketch", 1);
-    let target = PickTarget::SketchLoopRegion {
-        sketch: sketch.clone(),
-        outer: 0,
-        holes: Vec::new(),
-    };
-    let sketch = to_value(&sketch);
-    assert_eq!(
-        to_value(&target),
-        json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0, "holes": []}})
-    );
-    refuses::<PickTarget>(
-        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0}}).to_string(),
-    );
-    refuses::<PickTarget>(
-        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": -1, "holes": []}})
-            .to_string(),
-    );
-    refuses::<PickTarget>(
-        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0, "holes": [], "loops": []}})
-            .to_string(),
-    );
-}
-
-/// `Picked.resolution` records alias and structured unresolved evidence, and
-/// rejects null fields or extra payloads.
-#[test]
 fn a_pick_resolution_keeps_structured_alias_and_unresolved_forms() {
     let edge = EntityRef::Edge(id("edge", 1));
     let mut alias = picked(1);
@@ -724,9 +548,9 @@ fn a_pick_resolution_keeps_structured_alias_and_unresolved_forms() {
     ] {
         let mut unresolved = picked(2);
         unresolved.resolution = Some(PickResolution::Unresolved(UnresolvedPick {
-            reason,
             candidates: (reason == UnresolvedPickReason::MultipleCandidates)
                 .then(|| vec![edge.clone()]),
+            ..UnresolvedPick::new(reason)
         }));
         let written = json::to_string(&unresolved).unwrap();
         let back: Picked = read_desktop(&written).unwrap();

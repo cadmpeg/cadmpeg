@@ -20,7 +20,8 @@ mod reader;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
@@ -61,7 +62,7 @@ impl CodecBackend for OnshapeCodec {
         let bundle = archive::Bundle::open(ctx, root)?;
         let manifest = bundle.json("manifest.json")?;
         dialect::validate(manifest)?;
-        Ok(ContainerSummary::classified(
+        Ok(ContainerSummary::new(
             dialect::layers(manifest["schema"].as_str()),
             ContainerKind::Zip,
             bundle
@@ -74,11 +75,11 @@ impl CodecBackend for OnshapeCodec {
     fn decode_impl(
         &self,
         ctx: &DecodeContext<'_>,
-        token: NativeToken,
+        _token: NativeToken,
         root: View<'_>,
     ) -> Result<Decoded, CodecError> {
         let mut report = reader::Report::default();
-        let mut model = reader::read(ctx, token, root, self.step_decoder, &mut report)?;
+        let mut model = reader::read(ctx, root, self.step_decoder, &mut report)?;
         let mut layers = dialect::layers(report.schema.as_deref());
         if let Some(nested) = model.ir.source.as_ref().and_then(|s| s.dialects()) {
             for matched in nested.iter() {
@@ -97,9 +98,7 @@ impl CodecBackend for OnshapeCodec {
             .take()
             .map(|s| s.attributes)
             .unwrap_or_default();
-        model.ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
-            layers, attributes,
-        ));
+        model.ir.source = Some(cadmpeg_ir::SourceMeta::classified(layers, attributes));
         model.body.losses.extend(report.notes);
         model.source_fidelity.decode_digest =
             cadmpeg_ir::SourceFidelity::for_root(root).decode_digest;

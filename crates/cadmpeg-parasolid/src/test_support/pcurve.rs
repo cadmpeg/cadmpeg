@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::pcurve::{
 };
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::topology::PcurveUse;
+use cadmpeg_ir::topology::{PcurveUse, Sense};
 
 /// The example cube with a line pcurve use on its first coedge, with no
 /// range. The line runs parallel to the coedge edge in the face plane,
@@ -30,11 +30,40 @@ pub fn offset_line_pcurve_cube(offset: f64) -> Result<CadIr, FixtureError> {
         ),
         metadata: PcurveMetadata::default(),
     });
-    ir.geometry.coedges[0].pcurves = vec![PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    ir.geometry.coedges[0].pcurves = vec![PcurveUse::new(id)];
+    Ok(ir)
+}
+
+/// The example cube with a line pcurve use on each coedge. Parameters 0 and 1 of
+/// each line lie at the start and end of its edge, so the line of a reversed
+/// coedge runs against it. Where `stated`, each use states its interval in the
+/// direction of its coedge.
+///
+/// # Errors
+///
+/// Returns a [`FixtureError`] when a coedge states no such line.
+pub fn edge_line_pcurves_cube(stated: bool) -> Result<CadIr, FixtureError> {
+    let mut ir = cadmpeg_ir::examples::unit_cube().stated("the example cube")?;
+    for index in 0..ir.geometry.coedges.len() {
+        let [start, end] = coedge_ends(&ir, index)?;
+        let id = PcurveId::mint(format!("test:cube:pcurve#edge-line-{index}"))
+            .stated("identity grammar")?;
+        ir.geometry.pcurves.push(Pcurve {
+            id: id.clone(),
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(start, Point2::new(end.u - start.u, end.v - start.v))
+                    .stated("a line pcurve")?,
+            ),
+            metadata: PcurveMetadata::default(),
+        });
+        let coedge = &mut ir.geometry.coedges[index];
+        coedge.pcurves = vec![if stated {
+            PcurveUse::over(id, [0.0, 1.0], coedge.sense == Sense::Reversed)
+                .stated("a directed range")?
+        } else {
+            PcurveUse::new(id)
+        }];
+    }
     Ok(ir)
 }
 
@@ -63,11 +92,7 @@ pub fn diameter_circle_pcurve_cube() -> CadIr {
         ),
         metadata: PcurveMetadata::default(),
     });
-    ir.geometry.coedges[0].pcurves = vec![PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    ir.geometry.coedges[0].pcurves = vec![PcurveUse::new(id)];
     ir
 }
 
@@ -121,11 +146,7 @@ pub fn polar_ray_pcurve_cube() -> Result<(CadIr, usize), FixtureError> {
         geometry: PcurveGeometry::PolarNurbs { nurbs },
         metadata: PcurveMetadata::default(),
     });
-    ir.geometry.coedges[index].pcurves = vec![PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    ir.geometry.coedges[index].pcurves = vec![PcurveUse::new(id)];
     Ok((ir, index))
 }
 

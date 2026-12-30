@@ -10,11 +10,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use cadmpeg_ir::design::edit::ResolvedOccurrence;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::ProductDefinition;
+use cadmpeg_ir::queries::ResolvedOccurrence;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, Storage};
 use cadmpeg_registry::InputCatalog;
@@ -46,11 +45,8 @@ const BOM_HEADER: &[&str] = &[
     "active_count",
 ];
 
-/// Separates the occurrences of a path in TSV, as `measure --instances` does.
 const PATH_SEPARATOR: &str = " > ";
 
-/// Relative tolerance of a transform that the source stores in single
-/// precision.
 const SINGLE_PRECISION_TOLERANCE: f64 = 1.0e-5;
 
 /// Arguments for `query assembly`.
@@ -80,7 +76,6 @@ pub(crate) struct AssemblyArgs {
     decode: super::load::QueryDecodeArgs,
 }
 
-/// Runs `query assembly`.
 pub(super) fn run(inputs: &InputCatalog, args: &AssemblyArgs) -> Result<(), ApplicationError> {
     let ir = semantic::load_design(inputs, &args.file, &args.decode, "assembly")?;
     render(&ir, args).map_err(ApplicationError::from)
@@ -99,34 +94,14 @@ fn render(ir: &CadIr, args: &AssemblyArgs) -> Result<()> {
         .map(|request| select_configuration(ir, "--config", request, scope.as_ref()))
         .transpose()
         .map_err(anyhow::Error::msg)?;
-    let roots = match scope {
-        Some(scope) => vec![scope],
-        None => roots(ir),
-    };
-    let mut definitions = BTreeMap::new();
-    let mut owners = BTreeMap::new();
-    for definition in &ir.model.product_definitions {
-        definitions.entry(&definition.id).or_insert(definition);
-        for id in &definition.occurrences {
-            owners.entry(id).or_insert(&definition.id);
+    let mut walk = Walk::of(ir, requested.map(|record| &record.id));
+    match &scope {
+        Some(scope) => walk.definition(scope)?,
+        None => {
+            for root in walk.roots() {
+                walk.definition(root)?;
+            }
         }
-    }
-    let mut walk = Walk {
-        definitions,
-        owners,
-        names: ir
-            .model
-            .occurrences
-            .iter()
-            .rev()
-            .map(|o| (&o.id, o.name.as_deref()))
-            .collect(),
-        ir,
-        requested: requested.map(|record| &record.id),
-        rows: Vec::new(),
-    };
-    for root in &roots {
-        walk.definition(root, &[], &mut BTreeSet::new())?;
     }
     let table = if args.bom {
         bom_table(&walk.rows)?
@@ -134,6 +109,28 @@ fn render(ir: &CadIr, args: &AssemblyArgs) -> Result<()> {
         instance_table(walk.rows)
     };
     semantic::emit(args.json, &table)
+}
+
+// resource-cap: MAX_ASSEMBLY_ROWS = N
+const MAX_ASSEMBLY_ROWS: usize = 1 << 20;
+// resource-cap: MAX_ASSEMBLY_DEPTH = N
+const MAX_ASSEMBLY_DEPTH: usize = 1 << 10;
+
+/// Components that repeat at each level multiply the paths, so a small
+/// document can hold more of them than a table can. Each row repeats its
+/// path, so a deep chain does the same.
+fn admit_row(listed: usize, depth: usize) -> Result<()> {
+    anyhow::ensure!(
+        listed < MAX_ASSEMBLY_ROWS,
+        "the assembly has more than {MAX_ASSEMBLY_ROWS} placed occurrences; \
+         pass --scope to list one product definition"
+    );
+    anyhow::ensure!(
+        depth <= MAX_ASSEMBLY_DEPTH,
+        "the assembly nests occurrences more than {MAX_ASSEMBLY_DEPTH} levels deep; \
+         pass --scope to list one product definition"
+    );
+    Ok(())
 }
 
 struct Instance {
@@ -155,96 +152,114 @@ struct Walk<'a> {
     owners: BTreeMap<&'a OccurrenceId, &'a ProductDefinitionId>,
     names: BTreeMap<&'a OccurrenceId, Option<&'a str>>,
     requested: Option<&'a ConfigurationId>,
+    rolled_back: BTreeSet<&'a OccurrenceId>,
     rows: Vec<Instance>,
 }
 
-/// The product definitions no occurrence places in any configuration or
-/// arrangement, else the first definition that owns occurrences.
-fn roots(ir: &CadIr) -> Vec<ProductDefinitionId> {
-    let mut used: BTreeSet<&ProductDefinitionId> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect();
-    let overrides = ir
-        .design
-        .configurations
-        .iter()
-        .map(|configuration| &configuration.overrides)
-        .chain(
-            ir.design
-                .arrangements
-                .iter()
-                .map(|arrangement| &arrangement.overrides),
-        );
-    for overrides in overrides {
-        used.extend(
-            overrides
-                .occurrences
-                .values()
-                .filter_map(|entry| entry.prototype.as_ref()),
-        );
-    }
-    let mut ids: Vec<_> = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| !used.contains(&definition.id))
-        .map(|definition| definition.id.clone())
-        .collect();
-    ids.sort();
-    if !ids.is_empty() {
-        return ids;
-    }
-    let mut owners: Vec<_> = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| !definition.occurrences.is_empty())
-        .map(|definition| definition.id.clone())
-        .collect();
-    owners.sort();
-    owners.truncate(1);
-    owners
-}
-
-impl Walk<'_> {
-    fn definition(
-        &mut self,
-        id: &ProductDefinitionId,
-        ancestors: &[OccurrenceId],
-        seen: &mut BTreeSet<ProductDefinitionId>,
-    ) -> Result<()> {
-        if !seen.insert(id.clone()) {
-            return Ok(());
+impl<'a> Walk<'a> {
+    fn of(ir: &'a CadIr, requested: Option<&'a ConfigurationId>) -> Self {
+        let mut definitions = BTreeMap::new();
+        let mut owners = BTreeMap::new();
+        for definition in &ir.model.product_definitions {
+            definitions.entry(&definition.id).or_insert(definition);
+            for id in &definition.occurrences {
+                owners.entry(id).or_insert(&definition.id);
+            }
         }
-        let listed = self
-            .definitions
-            .get(id)
-            .copied()
-            .map_or(&[][..], |d| d.occurrences.as_slice());
-        for occurrence in listed {
-            let mut path = ancestors.to_vec();
+        let occurrences = ir.model.occurrences.iter().rev();
+        Self {
+            ir,
+            definitions,
+            owners,
+            names: occurrences.map(|o| (&o.id, o.name.as_deref())).collect(),
+            requested,
+            rolled_back: ir.rolled_back_occurrences(),
+            rows: Vec::new(),
+        }
+    }
+
+    /// The definitions that no other places, and one of each cycle that
+    /// none of them reaches.
+    fn roots(&self) -> Vec<&'a ProductDefinitionId> {
+        let mut placed: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for occurrence in &self.ir.model.occurrences {
+            placed
+                .entry(&occurrence.id)
+                .or_default()
+                .push(&occurrence.prototype);
+        }
+        let design = &self.ir.design;
+        let overrides = design
+            .configurations
+            .iter()
+            .map(|configuration| &configuration.overrides)
+            .chain(
+                design
+                    .arrangements
+                    .iter()
+                    .map(|arrangement| &arrangement.overrides),
+            );
+        for (occurrence, entry) in overrides.flat_map(|overrides| &overrides.occurrences) {
+            placed
+                .entry(occurrence)
+                .or_default()
+                .extend(&entry.prototype);
+        }
+        // The ids that no id before them reaches.
+        let unreached = |ids: Vec<&'a ProductDefinitionId>| {
+            let mut reached = BTreeSet::new();
+            let mut heads = Vec::new();
+            for id in ids {
+                if !reached.insert(id) {
+                    continue;
+                }
+                heads.push(id);
+                let mut open = vec![id];
+                while let Some(next) = open.pop() {
+                    let listed = self.definitions.get(next).map(|d| &d.occurrences);
+                    let targets = listed.into_iter().flatten().filter_map(|id| placed.get(id));
+                    open.extend(targets.flatten().copied().filter(|id| reached.insert(*id)));
+                }
+            }
+            heads
+        };
+        let mut heads = unreached(self.definitions.keys().copied().collect());
+        // A later head can reach an earlier one, and never the reverse.
+        heads.reverse();
+        let mut roots = unreached(heads);
+        roots.sort();
+        roots
+    }
+
+    /// Adds the occurrences below `root` in order. An occurrence that places
+    /// a definition of its own path is the last of its path.
+    fn definition(&mut self, root: &ProductDefinitionId) -> Result<()> {
+        let mut path = Vec::new();
+        let mut open = vec![(root.clone(), 0)];
+        while let Some((id, next)) = open.last_mut() {
+            let listed = self.definitions.get(id).map(|d| &d.occurrences);
+            let Some(occurrence) = listed.and_then(|listed| listed.get(*next)) else {
+                open.pop();
+                path.pop();
+                continue;
+            };
+            *next += 1;
             path.push(occurrence.clone());
             let prototype = self.visit(&path)?;
-            self.definition(&prototype, &path, seen)?;
+            if open.iter().any(|(id, _)| *id == prototype) {
+                path.pop();
+            } else {
+                open.push((prototype, 0));
+            }
         }
-        seen.remove(id);
         Ok(())
     }
 
     fn visit(&mut self, path: &[OccurrenceId]) -> Result<ProductDefinitionId> {
+        admit_row(self.rows.len(), path.len())?;
         let ir = self.ir;
         let id = path.last().context("an occurrence path is empty")?;
-        let steps = OccurrencePath(
-            path.iter()
-                .map(|occurrence| PathStep {
-                    occurrence: StepRef::Occurrence(occurrence.clone()),
-                    configuration: None,
-                })
-                .collect(),
-        );
+        let steps = path.iter().cloned().collect();
         let levels = ir
             .resolved_occurrences(&steps, self.requested)?
             .with_context(|| format!("occurrence {} is not in the document", id.as_str()))?;
@@ -267,11 +282,14 @@ impl Walk<'_> {
                 .map(|at| path[at].as_str().to_owned()),
             prototype: last.prototype.as_str().to_owned(),
             prototype_name: definition
-                .and_then(|d| d.label.as_ref().or(d.source_name.as_ref()))
-                .filter(|name| !name.trim().is_empty())
-                .cloned(),
+                .and_then(ProductDefinition::name)
+                .map(str::to_owned),
             external_doc: definition.and_then(|definition| external_doc(&definition.storage)),
-            suppressed: suppressed(&self.definitions, owner, &levels),
+            suppressed: if path.iter().any(|id| self.rolled_back.contains(id)) {
+                Some(true)
+            } else {
+                suppressed(&self.definitions, owner, &levels)
+            },
             visible: visible(&levels),
             transform_kind: composed(&levels).map(transform_kind),
         });
@@ -279,9 +297,19 @@ impl Walk<'_> {
     }
 }
 
-/// `Some(true)` where an occurrence is suppressed or a definition it uses
-/// is inactive, `Some(false)` where every occurrence states that it is not
-/// suppressed, else unknown.
+fn tristate(values: impl Iterator<Item = Option<bool>>, dominant: bool) -> Option<bool> {
+    let mut all_opposite = true;
+    for value in values {
+        if value == Some(dominant) {
+            return Some(dominant);
+        }
+        if value != Some(!dominant) {
+            all_opposite = false;
+        }
+    }
+    all_opposite.then_some(!dominant)
+}
+
 fn suppressed(
     definitions: &BTreeMap<&ProductDefinitionId, &ProductDefinition>,
     owner: Option<&ProductDefinitionId>,
@@ -289,29 +317,14 @@ fn suppressed(
 ) -> Option<bool> {
     let inactive =
         |id: &ProductDefinitionId| definitions.get(id).is_some_and(|d| d.active == Some(false));
-    if owner.is_some_and(inactive)
-        || levels
-            .iter()
-            .any(|level| level.suppressed == Some(true) || inactive(&level.prototype))
-    {
+    if owner.is_some_and(inactive) || levels.iter().any(|level| inactive(&level.prototype)) {
         return Some(true);
     }
-    levels
-        .iter()
-        .all(|level| level.suppressed == Some(false))
-        .then_some(false)
+    tristate(levels.iter().map(|level| level.suppressed), true)
 }
 
-/// `Some(false)` where an occurrence is hidden, `Some(true)` where every
-/// occurrence states that it is visible, else unknown.
 fn visible(levels: &[ResolvedOccurrence]) -> Option<bool> {
-    if levels.iter().any(|level| level.visible == Some(false)) {
-        return Some(false);
-    }
-    levels
-        .iter()
-        .all(|level| level.visible == Some(true))
-        .then_some(true)
+    tristate(levels.iter().map(|level| level.visible), false)
 }
 
 fn composed(levels: &[ResolvedOccurrence]) -> Option<Transform> {
@@ -339,8 +352,6 @@ fn external_doc(storage: &Storage) -> Option<String> {
         })
 }
 
-/// `identity`, `rigid`, `similarity`, or `affine`, within the tolerance of
-/// a single-precision source.
 fn transform_kind(transform: Transform) -> &'static str {
     if transform == Transform::identity() {
         return "identity";
@@ -385,8 +396,6 @@ fn instance_table(instances: Vec<Instance>) -> Table {
     }
 }
 
-/// One row per prototype. `active_count` counts the instances not known to
-/// be suppressed.
 fn bom_table(instances: &[Instance]) -> Result<Table> {
     let mut totals: BTreeMap<&str, (&Instance, usize, usize)> = BTreeMap::new();
     for instance in instances {
@@ -431,6 +440,31 @@ mod tests {
 
     fn kind(rows: [[f64; 4]; 3]) -> &'static str {
         Transform::affine(rows).map_or("invalid", transform_kind)
+    }
+
+    #[test]
+    fn the_table_refuses_the_row_after_its_last_and_the_level_below_its_deepest() {
+        admit_row(MAX_ASSEMBLY_ROWS - 1, MAX_ASSEMBLY_DEPTH).unwrap();
+        let rows = admit_row(MAX_ASSEMBLY_ROWS, 1).unwrap_err().to_string();
+        assert!(rows.contains("1048576 placed occurrences"), "{rows}");
+        let depth = admit_row(0, MAX_ASSEMBLY_DEPTH + 1)
+            .unwrap_err()
+            .to_string();
+        assert!(depth.contains("1024 levels"), "{depth}");
+    }
+
+    #[test]
+    fn a_visit_refuses_a_path_below_the_deepest_level() {
+        let ir = CadIr::empty();
+        let id = OccurrenceId::mint("synthetic:test:occurrence#o").unwrap();
+        let visit = |levels| {
+            let path = vec![id.clone(); levels];
+            Walk::of(&ir, None).visit(&path).unwrap_err().to_string()
+        };
+        let deepest = visit(MAX_ASSEMBLY_DEPTH);
+        assert!(deepest.contains("not in the document"), "{deepest}");
+        let deeper = visit(MAX_ASSEMBLY_DEPTH + 1);
+        assert!(deeper.contains("1024 levels"), "{deeper}");
     }
 
     #[test]

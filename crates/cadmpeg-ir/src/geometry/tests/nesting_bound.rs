@@ -13,8 +13,6 @@ use crate::math::{Point3, Vector3};
 use crate::transform::{Transform, Transform2};
 use cadmpeg_core::serde_erase::json;
 
-/// A chain of `placements` placements over a plane leaf, or the constructor's
-/// refusal at the placement that would pass the bound.
 fn placed_plane(placements: usize) -> Result<SolvedSurfaceGeometry, &'static str> {
     let mut geometry = SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(
@@ -33,8 +31,6 @@ fn placed_plane(placements: usize) -> Result<SolvedSurfaceGeometry, &'static str
     Ok(geometry)
 }
 
-/// A chain of `placements` placements over a line leaf, or the constructor's
-/// refusal at the placement that would pass the bound.
 fn placed_line(placements: usize) -> Result<SolvedCurveGeometry, &'static str> {
     let mut geometry = SolvedCurveGeometry::Line(
         LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
@@ -49,11 +45,6 @@ fn placed_line(placements: usize) -> Result<SolvedCurveGeometry, &'static str> {
     Ok(geometry)
 }
 
-/// A chain that uses each of the three pcurve nesting carriers in turn, so the
-/// admitted depth is the count of all three together and not of one of them.
-///
-/// Each carrier's constructor refuses the chain that would pass the bound, so
-/// the refusal names whichever of the three the next carrier would be.
 fn nested_pcurve(carriers: usize) -> Result<PcurveGeometry, &'static str> {
     let mut geometry = PcurveGeometry::Line(LinePcurve::U_AXIS);
     for index in 0..carriers {
@@ -94,7 +85,6 @@ fn a_curve_placement_chain_one_past_the_bound_is_refused() {
 #[test]
 fn a_pcurve_nesting_chain_one_past_the_bound_is_refused() {
     assert!(nested_pcurve(MAX_GEOMETRY_NESTING).is_ok());
-    // 256 carriers cycle Transformed, Trimmed, Offset, so the 257th is a trim.
     assert_eq!(
         nested_pcurve(MAX_GEOMETRY_NESTING + 1),
         Err("TrimmedPcurve.basis nests past the admitted inline basis depth")
@@ -147,8 +137,6 @@ fn deserialization_refuses_a_surface_placement_past_the_bound() {
     );
 }
 
-/// Coordinate scaling keeps every trimmed, offset and placed layer, so a
-/// chain at the bound stays at it and one more layer is still refused.
 #[test]
 fn a_scaled_pcurve_chain_at_the_bound_keeps_its_depth() {
     let mut chain = nested_pcurve(MAX_GEOMETRY_NESTING).expect("admitted nesting");

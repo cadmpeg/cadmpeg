@@ -35,13 +35,13 @@ use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Coedge, Face};
 
-use crate::body::closure;
+use crate::body::shell_closed;
+use crate::boundary::EdgeGeometry;
 use crate::boundary::FaceFrame;
 use crate::budget::PassAllowance;
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
-use crate::edges::EdgeGeometry;
 use crate::face::{FaceResult, Verdict};
 use crate::failure::{settle, Measure, Outcome};
 use crate::owners::Owners;
@@ -49,17 +49,14 @@ use crate::report::{NormalReading, RegionRule, Witness, WitnessKind};
 use crate::tolerance::TANGENT_WITNESS_ANGLE;
 use crate::MIN_PARALLEL_ITEMS;
 
-/// What the witness passes read.
 pub(crate) struct WitnessInput<'a, 'ir> {
     pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
     pub(crate) pass: &'a PassAllowance,
     pub(crate) eval: Eval<'a, 'ir>,
-    /// The placement of each body.
     pub(crate) placements: &'a FastMap<&'ir str, Outcome<Placement>>,
 }
 
-/// The sign of an oriented normal reading.
 fn sign(reading: NormalReading) -> f64 {
     match reading {
         NormalReading::Reversed => -1.0,
@@ -67,8 +64,7 @@ fn sign(reading: NormalReading) -> f64 {
     }
 }
 
-/// Whether a face's reading is established.
-fn established(result: &FaceResult<'_>) -> bool {
+pub(crate) fn established(result: &FaceResult<'_>) -> bool {
     match result.verdict {
         Verdict::Confirmed => true,
         Verdict::Settled => {
@@ -79,33 +75,23 @@ fn established(result: &FaceResult<'_>) -> bool {
     }
 }
 
-/// One edge's vote on a face's declared reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Vote {
     Agree,
     Disagree,
 }
 
-/// The votes the witness passes computed, by edge and by the two faces in
-/// the order the vote reads them.
 type Votes<'ir> = FastMap<VoteKey<'ir>, KnownVote>;
 
-/// A vote computed before it is asked again.
 struct KnownVote {
     vote: Option<Vote>,
-    /// Work a worker thread did for the vote that the pass has not charged
-    /// yet: the first ask charges it.
     due: usize,
 }
 
-/// An edge and the two faces it votes on, in the order the vote reads them.
 type VoteKey<'ir> = (&'ir str, &'ir str, &'ir str);
 
-/// One face side of a vote: its chart, allowance and declared normal sign.
 type Side<'ir> = (Chart<'ir>, f64, f64);
 
-/// The unit oriented normal of a face at a model point, or `None` at a
-/// singular point or where the point does not invert onto the chart.
 fn normal(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -132,8 +118,6 @@ fn normal(
 }
 
 impl<'ir> WitnessInput<'_, 'ir> {
-    /// Settle every unconfirmed face that a tangent edge or its shell's
-    /// sign decides.
     pub(crate) fn run(
         &self,
         faces: &mut FastMap<&'ir str, FaceResult<'ir>>,
@@ -164,13 +148,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         Ok(())
     }
 
-    /// Keep the votes that `tangent` asks of `pending` faces against their
-    /// neighbours established now, computed on worker threads while the pass
-    /// can fund a full face slice. Each vote runs under a full face slice
-    /// from the context's current state, and is kept where its slice and
-    /// session refused nothing. `vote_of` charges its work when the vote is
-    /// first asked, so that the pass charges the same work in the same order
-    /// for every number of worker threads.
     fn prefill_tangent_votes(
         &self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
@@ -219,8 +196,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         votes.extend(computed.into_iter().flatten());
     }
 
-    /// The votes `face_id` asks: one per edge it shares with an established
-    /// face, in the order of its boundary coedges, with the two faces' sides.
     fn asked_votes<'s>(
         &'s self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
@@ -270,7 +245,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         asked
     }
 
-    /// The tangent-edge verdict of one unconfirmed face, if its edges vote.
     fn tangent(
         &self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
@@ -305,24 +279,27 @@ impl<'ir> WitnessInput<'_, 'ir> {
         }))
     }
 
-    /// Settle the unconfirmed faces of one sphere that their shared edges
-    /// link. Returns whether any face settled.
     fn shared_spheres(
         &self,
         faces: &mut FastMap<&'ir str, FaceResult<'ir>>,
         votes: &mut Votes<'ir>,
     ) -> Result<bool, ResourceLimit> {
-        let mut groups: BTreeMap<&'ir str, &'ir str> = faces
+        let members: Vec<&'ir str> = faces
             .iter()
             .filter(|(_, result)| {
                 result.verdict == Verdict::Unconfirmed
                     && matches!(result.chart, Some(Chart::Sphere(_)))
             })
-            .map(|(id, _)| (*id, *id))
+            .map(|(id, _)| *id)
             .collect();
+        let index_of: FastMap<&'ir str, usize> = members
+            .iter()
+            .enumerate()
+            .map(|(index, &id)| (id, index))
+            .collect();
+        let mut parent: Vec<usize> = (0..members.len()).collect();
         let mut witnesses: BTreeMap<&'ir str, &'ir str> = BTreeMap::new();
-        let members: Vec<&'ir str> = groups.keys().copied().collect();
-        for face_id in members {
+        for (face_index, &face_id) in members.iter().enumerate() {
             let Some(face) = self.owners.face(face_id) else {
                 continue;
             };
@@ -340,29 +317,29 @@ impl<'ir> WitnessInput<'_, 'ir> {
                     let Some(other_face) = self.opposite_face(face_id, face, coedge) else {
                         continue;
                     };
+                    let Some(&other_index) = index_of.get(other_face) else {
+                        continue;
+                    };
                     let (Some(first), Some(second)) = (faces.get(face_id), faces.get(other_face))
                     else {
                         continue;
                     };
                     let key = (coedge.edge.as_str(), face_id, other_face);
-                    if !groups.contains_key(other_face)
-                        || !same_sphere(first, second)
+                    if !same_sphere(first, second)
                         || self.linked_vote(votes, key, first, second)? != Some(Vote::Agree)
                     {
                         continue;
                     }
-                    let keep = group_of(&groups, face_id);
-                    let merged = group_of(&groups, other_face);
-                    groups.insert(merged, keep);
+                    cadmpeg_ir::disjoint_set::union(&mut parent, face_index, other_index);
                     witnesses.insert(face_id, coedge.edge.as_str());
                     witnesses.insert(other_face, coedge.edge.as_str());
                 }
             }
         }
-        let mut components: BTreeMap<&'ir str, Vec<&'ir str>> = BTreeMap::new();
-        for face in groups.keys() {
+        let mut components: BTreeMap<usize, Vec<&'ir str>> = BTreeMap::new();
+        for (index, &face) in members.iter().enumerate() {
             components
-                .entry(group_of(&groups, face))
+                .entry(cadmpeg_ir::disjoint_set::root(&mut parent, index))
                 .or_default()
                 .push(face);
         }
@@ -391,8 +368,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         Ok(settled)
     }
 
-    /// The other face of a non-seam edge that exactly two coedges with
-    /// opposite senses use.
     fn opposite_face(
         &self,
         face_id: &str,
@@ -412,7 +387,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         (other_face != face_id).then_some(other_face)
     }
 
-    /// The vote of an edge on two faces under their declared normals.
     fn linked_vote(
         &self,
         votes: &mut Votes<'ir>,
@@ -442,8 +416,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         self.vote_of(votes, key, edge, &sides)
     }
 
-    /// The vote of `key`'s edge: the known one, else computed under a face
-    /// slice of its own and kept where nothing was refused.
     fn vote_of(
         &self,
         votes: &mut Votes<'ir>,
@@ -471,8 +443,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         Ok(vote)
     }
 
-    /// Settle the one unconfirmed face of each closed shell whose other
-    /// faces are established, by the sign of the shell's volume.
     fn shell_signs(&self, faces: &mut FastMap<&'ir str, FaceResult<'ir>>) {
         let mut shells: BTreeSet<&'ir str> = BTreeSet::new();
         for (id, result) in faces.iter() {
@@ -487,16 +457,12 @@ impl<'ir> WitnessInput<'_, 'ir> {
             let Some(shell) = self.owners.shell(shell_id) else {
                 continue;
             };
-            let Some(region) = self.owners.region(shell.region.as_str()) else {
+            let Some(body) = self.owners.body_owners.of_shell(&shell.id) else {
                 continue;
             };
-            let roles = bodies.entry(region.body.as_str()).or_insert_with(|| {
+            let roles = bodies.entry(body.as_str()).or_insert_with(|| {
                 let mut roles = BTreeMap::new();
-                for group in self
-                    .owners
-                    .complete_body_shells(&region.body)
-                    .unwrap_or_default()
-                {
+                for group in self.owners.complete_body_shells(body).unwrap_or_default() {
                     for (i, id) in group.iter().enumerate() {
                         roles.entry(id.as_str()).or_insert(i == 0);
                     }
@@ -506,9 +472,7 @@ impl<'ir> WitnessInput<'_, 'ir> {
             let Some(&outer) = roles.get(shell_id) else {
                 continue;
             };
-            if let Some((face, verdict)) =
-                self.shell_sign(faces, shell, region.body.as_str(), outer)
-            {
+            if let Some((face, verdict)) = self.shell_sign(faces, shell, body.as_str(), outer) {
                 if let Some(result) = faces.get_mut(face) {
                     result.settle_reading(
                         verdict,
@@ -523,7 +487,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         }
     }
 
-    /// The shell-sign verdict of a shell's one unconfirmed face.
     fn shell_sign(
         &self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
@@ -532,7 +495,7 @@ impl<'ir> WitnessInput<'_, 'ir> {
         outer: bool,
     ) -> Option<(&'ir str, Verdict)> {
         let shell_faces = self.owners.stated_shell_faces(&shell.id);
-        if shell_faces.is_empty() || !closure(self.owners, faces, self.edges, shell).closed() {
+        if !shell_closed(self.owners, faces, self.edges, shell) {
             return None;
         }
         let handedness = match self.placements.get(body) {
@@ -548,12 +511,7 @@ impl<'ir> WitnessInput<'_, 'ir> {
                 return None;
             };
             let sigma = handedness * sign(result.row.orientation.declared_normal);
-            let area = result
-                .row
-                .measures
-                .area
-                .measured()
-                .map_or(0.0, |area| area.value().value.get());
+            let area = result.row.measures.area.measured()?.value().value.get();
             error += flux.declared.volume_error() + area * result.tau_b;
             if result.verdict == Verdict::Unconfirmed {
                 if unconfirmed.is_some() {
@@ -580,16 +538,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
     }
 }
 
-/// The representative of a face's linked group.
-fn group_of<'ir>(groups: &BTreeMap<&'ir str, &'ir str>, face: &'ir str) -> &'ir str {
-    let mut current = face;
-    while let Some(parent) = groups.get(current).filter(|parent| **parent != current) {
-        current = parent;
-    }
-    current
-}
-
-/// Whether two faces rest on one sphere within their boundary allowances.
 fn same_sphere(first: &FaceResult<'_>, second: &FaceResult<'_>) -> bool {
     let (Some(Chart::Sphere(a)), Some(Chart::Sphere(b))) = (&first.chart, &second.chart) else {
         return false;
@@ -598,7 +546,6 @@ fn same_sphere(first: &FaceResult<'_>, second: &FaceResult<'_>) -> bool {
     a.center.distance(b.center) <= allowance && (a.radius.abs() - b.radius.abs()).abs() <= allowance
 }
 
-/// The reading the total area of linked faces of one sphere leaves.
 fn shared_sphere_verdict(
     faces: &FastMap<&str, FaceResult<'_>>,
     members: &[&str],
@@ -630,9 +577,6 @@ fn shared_sphere_verdict(
     }
 }
 
-/// The vote of one edge: its two vertices and its midpoint, each with both
-/// faces' oriented normals. A singular point is skipped except the
-/// midpoint, which every vote needs.
 fn edge_vote(
     eval: &Eval<'_, '_>,
     edge: &EdgeGeometry<'_>,
@@ -675,7 +619,7 @@ mod tests {
 
     use super::{KnownVote, Vote, WitnessInput};
     use crate::budget::PassAllowance;
-    use crate::canonical::placement::Placement;
+    use crate::cached_values::Placement;
     use crate::canonical::Carrier;
     use crate::context::{Eval, Work};
     use crate::edges::measure_edge;
@@ -717,7 +661,6 @@ mod tests {
         let sides = [1.0e-6; 2].map(|alpha| (chart.clone(), alpha, 1.0));
         let key = (record.id.as_str(), "first", "second");
         let (edges, placements) = (fast_map(), fast_map());
-        // What asking the vote twice gives, each time under a pass of `allowance`.
         let ask_twice = |allowance: usize, known: Option<KnownVote>| {
             let mut votes = fast_map();
             votes.extend(known.map(|known| (key, known)));
@@ -747,5 +690,101 @@ mod tests {
                 "{allowance}"
             );
         }
+    }
+
+    #[test]
+    fn shell_sign_refuses_to_settle_when_a_face_area_is_missing() {
+        use crate::face::{FaceFlux, FaceInput};
+        use crate::reason::UnavailableReason;
+        use crate::value::{Quantity, Unavailable};
+
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let owners = Owners::new(&ir);
+        let ctx = service_context();
+        let pass = PassAllowance::new(1 << 30);
+        let identity = Placement::identity();
+        let mut edges = fast_map();
+        for edge in &ir.geometry.edges {
+            let slice = pass.edge_slice();
+            let eval = Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
+            };
+            edges.insert(
+                edge.id.as_str(),
+                measure_edge(&eval, &owners, edge, &Ok(identity), Work::Row).unwrap(),
+            );
+        }
+        let mut faces = fast_map();
+        let body = &ir.geometry.bodies[0];
+        let shell = &ir.geometry.shells[0];
+        for face in &ir.geometry.faces {
+            let slice = pass.face_slice();
+            let eval = Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
+            };
+            let input = FaceInput {
+                work: Work::Body,
+                owners: &owners,
+                edges: &edges,
+                fidelity: None,
+                body: Some(body.id.as_str()),
+                placement: Ok(identity),
+                flux_origin: Some(cadmpeg_ir::math::Point3::new(-5.0, -5.0, -5.0)),
+            };
+            let mut result = input
+                .measure(&eval, face, crate::face::FaceNeeds::Report)
+                .unwrap();
+            result.verdict = super::Verdict::Confirmed;
+            faces.insert(face.id.as_str(), result);
+        }
+        let first_id = ir.geometry.faces[0].id.as_str();
+        let second_id = ir.geometry.faces[1].id.as_str();
+        for face in &ir.geometry.faces {
+            let entry = faces.get_mut(face.id.as_str()).unwrap();
+            entry.flux = Some(Ok(FaceFlux {
+                declared: crate::flux::Flux::ZERO,
+                complement: None,
+            }));
+        }
+        let target = faces.get_mut(first_id).unwrap();
+        target.verdict = super::Verdict::Unconfirmed;
+        let sigma = super::sign(target.row.orientation.declared_normal);
+        let mut decl = crate::flux::Flux::ZERO;
+        decl.value[0] = 10.0 * sigma;
+        let mut comp = crate::flux::Flux::ZERO;
+        comp.value[0] = 10.0 * sigma;
+        target.flux = Some(Ok(FaceFlux {
+            declared: decl,
+            complement: Some(comp),
+        }));
+        let established_missing_area = faces.get_mut(second_id).unwrap();
+        established_missing_area.row.measures.area = Quantity::Unavailable(Unavailable::new(
+            UnavailableReason::QuadratureNotConverged,
+            Some(second_id),
+            "missing area",
+        ));
+        established_missing_area.tau_b = 100.0;
+
+        let slice = pass.face_slice();
+        let placements = fast_map();
+        let input = WitnessInput {
+            owners: &owners,
+            edges: &edges,
+            pass: &pass,
+            eval: Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
+            },
+            placements: &placements,
+        };
+        assert_eq!(
+            input.shell_sign(&faces, shell, body.id.as_str(), true),
+            None
+        );
     }
 }

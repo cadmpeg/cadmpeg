@@ -2,6 +2,16 @@
 //! `SolidWorks` parametric construction-history records.
 #![deny(clippy::disallowed_methods)]
 
+use crate::classification::classify_type_token;
+use crate::classification::classify_xml_element;
+use crate::classification::native_object_class;
+use crate::classification::FeatureClass;
+use crate::classification::FeatureInputClassRole;
+use crate::classification::FeatureInputRelationFamily;
+use crate::classification::NativeClassKind;
+use crate::classification::PrincipalPlane;
+use crate::sole::unanimous;
+use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::brep::feature_source::FeatureSourceId;
@@ -81,7 +91,6 @@ mod pmi_display_text_wire {
         display_text_offset: Option<u64>,
     }
 
-    // Serde passes the field by reference to this adapter.
     pub(super) fn serialize<S: Serializer>(
         display: &impl Borrow<Option<(String, u64)>>,
         serializer: S,
@@ -108,7 +117,6 @@ mod pmi_display_text_wire {
         }
     }
 
-    // Each optional key below names itself in whatever it refuses.
     cadmpeg_core::named_optional_field!(deserialize_display_text, String, "display_text");
     cadmpeg_core::named_optional_field!(
         deserialize_display_text_offset,
@@ -121,7 +129,6 @@ fn default_pmi_item_count() -> NonZeroU32 {
     NonZeroU32::MIN
 }
 
-// Serde's `skip_serializing_if` contract passes the field by reference.
 fn is_one(value: impl std::borrow::Borrow<NonZeroU32>) -> bool {
     value.borrow().get() == 1
 }
@@ -163,11 +170,11 @@ impl Configuration {
     /// The configuration's index `N`, which names its `Config-N` streams: the
     /// stored `SourceIndex`, else the decimal Keywords `id` (`sldprt.md` §2).
     pub(crate) fn partition_index(&self) -> Option<u32> {
-        self.source_index.or_else(|| {
-            self.properties
-                .get("id")
-                .and_then(|value| value.parse().ok())
-        })
+        self.source_index.or_else(|| self.stated_id()?.parse().ok())
+    }
+
+    pub(crate) fn stated_id(&self) -> Option<&str> {
+        self.properties.get("id").map(String::as_str)
     }
 }
 
@@ -196,7 +203,6 @@ impl Serialize for FeatureSource {
 }
 
 impl FeatureSource {
-    /// The native identifier, when this source is not the reserved marker.
     pub(crate) fn id(self) -> Option<FeatureSourceId> {
         match self {
             Self::Reserved => None,
@@ -204,12 +210,10 @@ impl FeatureSource {
         }
     }
 
-    /// The native identifier value, when this source is not the reserved marker.
     pub(crate) fn value(self) -> Option<u32> {
         self.id().map(FeatureSourceId::value)
     }
 
-    /// The source for a native identifier value, when the value is a real identifier.
     pub(crate) fn from_value(value: u32) -> Option<Self> {
         FeatureSourceId::try_from(value).ok().map(Self::Id)
     }
@@ -244,10 +248,8 @@ impl From<FeatureSource> for String {
     }
 }
 
-/// The wire spelling of the reserved feature-source marker.
 const RESERVED_FEATURE_SOURCE: &str = "-1";
 
-/// A construction-tree parent reference.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TreeParent {
     Record {
@@ -286,7 +288,6 @@ mod tree_parent_wire {
         parent_source_id: Option<super::FeatureSource>,
     }
 
-    // Serde's field adapter borrows the complete optional parent field.
     pub(super) fn serialize<S: Serializer>(
         parent: &impl Borrow<Option<TreeParent>>,
         serializer: S,
@@ -318,7 +319,6 @@ mod tree_parent_wire {
         })
     }
 
-    // Each optional key below names itself in whatever it refuses.
     cadmpeg_core::named_optional_field!(deserialize_tree_parent, String, "tree_parent");
     cadmpeg_core::named_optional_field!(
         deserialize_parent_source_id,
@@ -327,13 +327,9 @@ mod tree_parent_wire {
     );
 }
 
-/// The Keywords element whose `id` indexes a drawing layer instead of naming a
-/// feature object.
 pub(crate) const LAYER_XML_TAG: &str = "Layer";
 
 impl Feature {
-    /// The source identifier as text: `-1` for the reserved one, and the
-    /// record id without one.
     pub(crate) fn source_text(&self) -> String {
         match self.source_id {
             Some(FeatureSource::Reserved) => "-1".to_owned(),
@@ -350,17 +346,10 @@ impl Feature {
             .unwrap_or(self.ordinal)
     }
 
-    /// Whether the record stands for a feature object, whose source `id` is
-    /// then an identity in the space of feature objects. A layer `id` indexes
-    /// the layers of its document.
     pub(crate) fn names_object(&self) -> bool {
         self.xml_tag != LAYER_XML_TAG
     }
 
-    /// The source identity under which the record names one feature object.
-    ///
-    /// The reserved `-1` marker and the index of a layer name no object, so
-    /// they take no part in the identity space of feature objects.
     pub(crate) fn object_identity(&self) -> Option<FeatureSource> {
         self.source_id
             .filter(|source| *source != FeatureSource::Reserved && self.names_object())
@@ -374,44 +363,18 @@ impl Feature {
         self.tree_parent.as_ref().and_then(TreeParent::source_id)
     }
 
-    /// The value of [`Feature::object_identity`].
     pub(crate) fn source_value(&self) -> Option<u32> {
         self.object_identity().and_then(FeatureSource::value)
     }
 
-    /// Whether the record states any of the properties `keys`.
     pub(crate) fn states_any(&self, keys: &[&str]) -> bool {
         keys.iter().any(|key| self.properties.contains_key(*key))
     }
 }
 
-/// The revolution axis, filled from the feature-input lane.
 pub(crate) const REVOLUTION_AXIS_PROPERTIES: [&str; 2] = ["AxisOrigin", "AxisDirection"];
-/// The translation of a move-face feature, filled from the feature-input lane.
 pub(crate) const MOVE_FACE_PROPERTIES: [&str; 2] = ["Mode", "Direction"];
-/// The end condition whose absence makes the decoder fill an extrusion's
-/// termination from the feature-input lane.
 pub(crate) const EXTRUSION_TERMINATION_GATE: [&str; 1] = ["EndCondition"];
-/// The record fields of a circular pattern the decoder fills from its walked
-/// object: the axis, the seed's source id, and the names of the dimensions
-/// that hold the count and the angle.
-pub(crate) const CIRCULAR_PATTERN_WALKED_PROPERTIES: [&str; 5] = [
-    "AxisOrigin",
-    "AxisDirection",
-    CIRCULAR_PATTERN_SEED_SOURCES,
-    CIRCULAR_PATTERN_COUNT_DIMENSION,
-    CIRCULAR_PATTERN_ANGLE_DIMENSION,
-];
-
-/// The source ids of a walked circular pattern's seeds.
-pub(crate) const CIRCULAR_PATTERN_SEED_SOURCES: &str = "SeedSources";
-
-/// The name of the dimension that holds a walked circular pattern's count.
-pub(crate) const CIRCULAR_PATTERN_COUNT_DIMENSION: &str = "CountDimension";
-
-/// The name of the dimension that holds a walked circular pattern's angle.
-pub(crate) const CIRCULAR_PATTERN_ANGLE_DIMENSION: &str = "AngleDimension";
-
 /// One parametric construction-history feature (e.g. an extrude or fillet operation).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Feature {
@@ -547,8 +510,6 @@ pub(crate) struct FeatureHistory {
 }
 
 impl FeatureHistory {
-    /// The one feature of each object identifier. `None` marks an identifier
-    /// that more than one feature states.
     pub(crate) fn features_by_source(&self) -> HashMap<u32, Option<&Feature>> {
         unique_index(
             self.features
@@ -558,8 +519,6 @@ impl FeatureHistory {
     }
 }
 
-/// The features of `histories`, each with the index of its history and its
-/// index in it.
 pub(crate) fn indexed_features(
     histories: &[FeatureHistory],
 ) -> impl Iterator<Item = ((usize, usize), &Feature)> {
@@ -569,11 +528,6 @@ pub(crate) fn indexed_features(
     })
 }
 
-/// Every history's features by record id, and in history order.
-///
-/// Record ids are unique in decoded and written histories. When a native
-/// record set repeats one, the first feature with it is kept, as a history
-/// order search would find it.
 pub(crate) struct HistoryFeatures<'a> {
     by_id: HashMap<&'a str, &'a Feature>,
     in_order: Vec<&'a Feature>,
@@ -600,7 +554,6 @@ impl<'a> HistoryFeatures<'a> {
         self.by_id.get(id).copied()
     }
 
-    /// The kept features, in history order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &'a Feature> + '_ {
         self.in_order.iter().copied()
     }
@@ -658,7 +611,7 @@ pub(crate) struct FeatureInputLane {
 #[derive(Deserialize)]
 pub(crate) struct FeatureInputLaneWire {
     /// Stable source-derived identifier for this feature-input record.
-    id: String,
+    pub(crate) id: String,
     /// Configuration this input lane applies to, when the source scoped inputs
     /// per configuration; `None` when the lane applies to all configurations.
     #[serde(
@@ -666,109 +619,56 @@ pub(crate) struct FeatureInputLaneWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_configuration"
     )]
-    configuration: Option<String>,
+    pub(crate) configuration: Option<String>,
     /// Complete native feature-input byte stream, retained undecoded for
     /// parametric replay and native rewrite.
-    native_payload: NativeBytes<Vec<u8>>,
+    pub(crate) native_payload: NativeBytes<Vec<u8>>,
     /// Class declarations used by object instances in this lane.
     #[serde(default)]
-    classes: Vec<FeatureInputClass>,
+    pub(crate) classes: Vec<FeatureInputClass>,
     /// Serialized object names in this lane.
     #[serde(default)]
-    names: Vec<FeatureInputName>,
+    pub(crate) names: Vec<FeatureInputName>,
     /// Named scalar values in this lane.
     #[serde(default)]
-    scalars: Vec<FeatureInputScalar>,
+    pub(crate) scalars: Vec<FeatureInputScalar>,
     /// Relation-class declarations bound to their attached scalar records.
     #[serde(default)]
-    relation_bindings: Vec<FeatureInputRelationBinding>,
+    pub(crate) relation_bindings: Vec<FeatureInputRelationBinding>,
     /// Compact relation instances grouped by feature and operand identity.
     #[serde(default)]
-    relation_instances: Vec<FeatureInputRelationInstanceWire>,
+    pub(crate) relation_instances: Vec<FeatureInputRelationInstanceWire>,
     /// Compact body-selection vectors owned by feature objects in this lane.
     #[serde(default)]
-    body_selections: Vec<FeatureInputBodySelection>,
+    pub(crate) body_selections: Vec<FeatureInputBodySelection>,
     /// Compact edge-selection vectors owned by feature objects in this lane.
     #[serde(default)]
-    edge_selections: Vec<FeatureInputEdgeSelection>,
+    pub(crate) edge_selections: Vec<FeatureInputEdgeSelection>,
     /// Compact surface-component selections owned by feature objects in this lane.
     #[serde(default)]
-    surface_selections: Vec<FeatureInputSurfaceSelection>,
+    pub(crate) surface_selections: Vec<FeatureInputSurfaceSelection>,
     /// Persistent identities of surfaces produced by regenerated features.
     #[serde(default)]
-    generated_surface_identities: Vec<FeatureInputGeneratedSurfaceIdentity>,
+    pub(crate) generated_surface_identities: Vec<FeatureInputGeneratedSurfaceIdentity>,
     /// Native entity-reference cells in byte order.
     #[serde(default)]
-    references: Vec<FeatureInputReference>,
+    pub(crate) references: Vec<FeatureInputReference>,
     /// Typed sketch-entity markers located within `native_payload`.
     #[serde(default)]
-    sketch_entities: Vec<SketchInputEntityWire>,
+    pub(crate) sketch_entities: Vec<SketchInputEntityWire>,
 }
 
 impl FeatureInputLane {
-    /// The part of the lane identifier that names the lane in the identifiers of
-    /// its records.
     pub(crate) fn key(&self) -> &str {
         self.id
             .rsplit_once('#')
             .map_or(self.id.as_str(), |(_, key)| key)
     }
-}
 
-impl FeatureInputLaneWire {
-    pub(crate) fn admit(self) -> Result<FeatureInputLane, cadmpeg_core::CodecError> {
-        let relations = self
-            .relation_instances
-            .into_iter()
-            .map(FeatureInputRelationInstanceWire::admit)
-            .collect::<Result<Vec<_>, _>>()?;
-        let entities = sketch_entities_from_wire(self.sketch_entities, &self.native_payload)
-            .map_err(cadmpeg_core::CodecError::malformed)?;
-        Ok(FeatureInputLane {
-            id: self.id,
-            configuration: self.configuration,
-            native_payload: (self.native_payload),
-            classes: self.classes,
-            names: self.names,
-            scalars: self.scalars,
-            relation_bindings: self.relation_bindings,
-            relation_instances: relations,
-            body_selections: self.body_selections,
-            edge_selections: self.edge_selections,
-            surface_selections: self.surface_selections,
-            generated_surface_identities: self.generated_surface_identities,
-            references: self.references,
-            sketch_entities: entities,
-        })
-    }
-}
-
-impl TryFrom<FeatureInputLaneWire> for FeatureInputLane {
-    type Error = String;
-    fn try_from(wire: FeatureInputLaneWire) -> Result<Self, Self::Error> {
-        let sketch_entities =
-            sketch_entities_from_wire(wire.sketch_entities, &wire.native_payload)?;
-        let relation_instances = wire
-            .relation_instances
-            .into_iter()
-            .map(FeatureInputRelationInstance::try_from)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            id: wire.id,
-            configuration: wire.configuration,
-            native_payload: (wire.native_payload),
-            classes: wire.classes,
-            names: wire.names,
-            scalars: wire.scalars,
-            relation_bindings: wire.relation_bindings,
-            relation_instances,
-            body_selections: wire.body_selections,
-            edge_selections: wire.edge_selections,
-            surface_selections: wire.surface_selections,
-            generated_surface_identities: wire.generated_surface_identities,
-            references: wire.references,
-            sketch_entities,
-        })
+    /// Whether this is the stream of the configuration in `slot`.
+    pub(crate) fn is_of(&self, slot: Option<usize>) -> bool {
+        let own = self.configuration.as_deref();
+        slot.is_some() && own.and_then(|own| own.parse().ok()) == slot
     }
 }
 
@@ -885,7 +785,6 @@ pub(crate) struct FeatureInputSurfaceSelection {
     pub(crate) components: Vec<FeatureInputComponentPathEntry>,
 }
 
-/// Form of a retained surface-component selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureInputSurfaceSelectionKind {
     Component,
@@ -914,7 +813,6 @@ mod surface_selection_kind_wire {
         endpoint_selector: Option<u32>,
     }
 
-    // Serde field adapters borrow the field even when its type is Copy.
     pub(super) fn serialize<S: Serializer>(
         kind: &impl Borrow<FeatureInputSurfaceSelectionKind>,
         serializer: S,
@@ -939,7 +837,6 @@ mod surface_selection_kind_wire {
         })
     }
 
-    // Each optional key below names itself in whatever it refuses.
     cadmpeg_core::named_optional_field!(deserialize_endpoint_selector, u32, "endpoint_selector");
 }
 
@@ -1054,17 +951,8 @@ pub(crate) struct FeatureInputRelationInstanceWire {
 
 impl FeatureInputRelationInstanceWire {
     pub(crate) fn admit(self) -> Result<FeatureInputRelationInstance, cadmpeg_core::CodecError> {
-        Ok(FeatureInputRelationInstance {
-            id: self.id,
-            parent: self.parent,
-            ordinal: self.ordinal,
-            offset: self.offset,
-            family: self.family,
-            class_ref: self.class_ref,
-            feature_ref: self.feature_ref,
-            scalars: self.scalars.admit()?,
-            operands: self.operands,
-        })
+        self.try_into()
+            .map_err(|error: String| cadmpeg_core::CodecError::malformed(error))
     }
 }
 
@@ -1079,7 +967,10 @@ impl TryFrom<FeatureInputRelationInstanceWire> for FeatureInputRelationInstance 
             family: wire.family,
             class_ref: wire.class_ref,
             feature_ref: wire.feature_ref,
-            scalars: wire.scalars.into_checked()?,
+            scalars: wire
+                .scalars
+                .into_checked()
+                .map_err(|error| format!("relation instance: {error}"))?,
             operands: wire.operands,
         })
     }
@@ -1097,26 +988,6 @@ impl FeatureInputRelationInstance {
     pub(crate) fn display_scalar_ref(&self) -> Option<&str> {
         self.scalars.display()
     }
-}
-
-/// Native sketch-relation family.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum FeatureInputRelationFamily {
-    /// Diameter of one circular sketch entity.
-    CircleDiameter,
-    /// Distance between two line loci.
-    LineLineDistance,
-    /// Distance between two point loci.
-    PointPointDistance,
-    /// Distance between a point locus and a line locus.
-    PointLineDistance,
-    /// Horizontal distance between two point loci.
-    PointPointHorizontalDistance,
-    /// Vertical distance between two point loci.
-    PointPointVerticalDistance,
-    /// Angle between two entity loci.
-    Angle,
 }
 
 /// One native entity-reference cell in a feature-input stream.
@@ -1173,6 +1044,19 @@ pub(crate) struct FeatureInputName {
     pub(crate) value: String,
 }
 
+impl FeatureInputName {
+    /// Where the name ends in its stream: behind the class token, the string marker, the count byte
+    /// and the UTF-16 code units.
+    pub(crate) fn end(&self) -> Option<usize> {
+        const HEAD: usize = 6;
+        let text = self.value.encode_utf16().count().checked_mul(2)?;
+        usize::try_from(self.offset)
+            .ok()?
+            .checked_add(HEAD)?
+            .checked_add(text)
+    }
+}
+
 /// The native object identifier trailing a serialized object name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
@@ -1184,7 +1068,6 @@ pub(crate) enum ObjectId {
 }
 
 impl ObjectId {
-    /// The identifier, when the trailer names a native object.
     fn id(self) -> Option<FeatureSourceId> {
         match self {
             Self::Absent => None,
@@ -1192,12 +1075,10 @@ impl ObjectId {
         }
     }
 
-    /// The identifier value, when the trailer names a native object.
     pub(crate) fn value(self) -> Option<u32> {
         self.id().map(FeatureSourceId::value)
     }
 
-    /// The trailer for a raw identifier value.
     #[cfg(test)]
     pub(crate) fn from_value(value: u32) -> Option<Self> {
         FeatureSourceId::try_from(value).ok().map(Self::Id)
@@ -1308,7 +1189,6 @@ pub(crate) enum ArchiveParameterClass {
 }
 
 impl ArchiveParameterClass {
-    /// The class a parameter object's class name names.
     pub(crate) fn from_class_name(name: &str) -> Option<Self> {
         Some(match name {
             "moLengthParameter_c" => Self::Length,
@@ -1322,9 +1202,20 @@ impl ArchiveParameterClass {
 
 #[cfg(test)]
 impl FeatureInputScalar {
-    /// Local sketch-entity indices carried by D6 dimension operands.
     pub(crate) fn entity_indices(&self) -> Vec<u16> {
         scalar_operands_wire::entity_indices(&self.operands)
+    }
+}
+
+/// Refuse a stated value of a field that the other fields derive.
+fn refuse_other<T: PartialEq, E: serde::de::Error>(
+    stated: Option<T>,
+    derived: impl FnOnce() -> T,
+    message: &'static str,
+) -> Result<(), E> {
+    match stated {
+        Some(stated) if stated != derived() => Err(E::custom(message)),
+        _ => Ok(()),
     }
 }
 
@@ -1382,18 +1273,14 @@ mod scalar_operands_wire {
         deserializer: D,
     ) -> Result<Vec<FeatureInputOperand>, D::Error> {
         let wire = Wire::deserialize(deserializer)?;
-        if wire
-            .entity_indices
-            .is_some_and(|indices| indices != entity_indices(&wire.operands))
-        {
-            return Err(serde::de::Error::custom(
-                "entity_indices must match the D6 operands",
-            ));
-        }
+        super::refuse_other(
+            wire.entity_indices,
+            || entity_indices(&wire.operands),
+            "entity_indices must match the D6 operands",
+        )?;
         Ok(wire.operands)
     }
 
-    // Each optional key below names itself in whatever it refuses.
     cadmpeg_core::named_optional_field!(deserialize_entity_indices, Vec<u16>, "entity_indices");
 }
 
@@ -1464,8 +1351,8 @@ impl FeatureInputClass {
 }
 
 mod feature_class_wire {
-    use super::FeatureInputClassRole;
     use crate::classification::native_object_class;
+    use crate::classification::FeatureInputClassRole;
     use serde::{ser::SerializeMap, Deserialize, Deserializer, Serializer};
 
     #[derive(Deserialize)]
@@ -1486,68 +1373,39 @@ mod feature_class_wire {
         deserializer: D,
     ) -> Result<String, D::Error> {
         let wire = Wire::deserialize(deserializer)?;
-        if wire
-            .role
-            .is_some_and(|role| role != native_object_class(&wire.name).role())
-        {
-            return Err(serde::de::Error::custom(
-                "role must match the native class name",
-            ));
-        }
+        super::refuse_other(
+            wire.role,
+            || native_object_class(&wire.name).role(),
+            "role must match the native class name",
+        )?;
         Ok(wire.name)
     }
 
-    // Each optional key below names itself in whatever it refuses.
     cadmpeg_core::named_optional_field!(deserialize_role, FeatureInputClassRole, "role");
-}
-
-/// Design-intent role declared by a feature-input class.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum FeatureInputClassRole {
-    /// Modeling operation or construction feature.
-    Feature,
-    /// Sketch container.
-    Sketch,
-    /// Sketch geometry handle.
-    SketchEntity,
-    /// Geometric sketch relation.
-    SketchConstraint,
-    /// Driving or driven dimension.
-    Dimension,
-    /// Scalar feature parameter.
-    Parameter,
-    /// Reference to another model object.
-    Reference,
-    /// Supporting serialization object.
-    Auxiliary,
-    /// Class with no typed role.
-    #[default]
-    Native,
 }
 
 /// One typed sketch-entity marker inside a native feature-input stream.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct SketchInputEntity {
     /// Globally unique deterministic identifier for this native record.
-    id: String,
+    pub(crate) id: String,
     /// Owning feature-input lane record id.
-    parent: String,
+    pub(crate) parent: String,
     /// Native history feature whose serialized object interval contains this marker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) feature_ref: Option<String>,
     /// Position of this marker within the owning `FeatureInputLane`, in stream order.
-    ordinal: u32,
+    pub(crate) ordinal: u32,
     /// Byte offset of this marker within `FeatureInputLane::native_payload`.
-    offset: u64,
+    pub(crate) offset: u64,
     /// Feature-local object index stored immediately before the marker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    object_index: Option<u32>,
+    pub(crate) object_index: Option<u32>,
     /// Feature-local object identifier stored in the marker trailer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    local_id: Option<u32>,
+    pub(crate) local_id: Option<u32>,
     /// Sketch-entity kind this marker identifies.
-    kind: SketchInputKind,
+    pub(crate) kind: SketchInputKind,
     /// The stored kind a list-curve reading replaced (DI-77).
     #[serde(skip)]
     pub(crate) listed_curve: Option<ListedCurveOverride>,
@@ -1556,7 +1414,7 @@ pub(crate) struct SketchInputEntity {
     pub(crate) state_value: Option<cadmpeg_ir::scalar::FiniteReal>,
     /// Two little-endian coordinate fields stored by geometry-handle marker families, in metres.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) coordinates_m: Option<cadmpeg_ir::units::FiniteVector<2>>,
+    pub(crate) coordinates_m: Option<cadmpeg_ir::scalar::FiniteVector<2>>,
     /// The side words of a 92-byte profile line record (`docs/formats/sldprt.md` §5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) line_sides: Option<LineSides>,
@@ -1606,74 +1464,51 @@ pub(crate) struct SketchInputEntityWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_feature_ref"
     )]
-    feature_ref: Option<String>,
+    pub(crate) feature_ref: Option<String>,
     /// Position of this marker within the owning `FeatureInputLane`, in stream order.
-    ordinal: u32,
+    pub(crate) ordinal: u32,
     /// Byte offset of this marker within `FeatureInputLane::native_payload`.
-    offset: u64,
+    pub(crate) offset: u64,
     /// Feature-local object index stored immediately before the marker.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_object_index"
     )]
-    object_index: Option<u32>,
+    pub(crate) object_index: Option<u32>,
     /// Feature-local object identifier stored in the marker trailer.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_local_id"
     )]
-    local_id: Option<u32>,
+    pub(crate) local_id: Option<u32>,
     /// Sketch-entity kind this marker identifies.
-    kind: SketchInputKind,
+    pub(crate) kind: SketchInputKind,
     /// Little-endian state scalar at the marker layout's state slot.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_state_value"
     )]
-    state_value: Option<cadmpeg_ir::scalar::FiniteReal>,
+    pub(crate) state_value: Option<cadmpeg_ir::scalar::FiniteReal>,
     /// Two little-endian coordinate fields stored by geometry-handle marker families, in metres.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_coordinates_m"
     )]
-    coordinates_m: Option<cadmpeg_ir::units::FiniteVector<2>>,
+    pub(crate) coordinates_m: Option<cadmpeg_ir::scalar::FiniteVector<2>>,
     /// The side words of a 92-byte profile line record.
     #[serde(default, deserialize_with = "deserialize_line_sides")]
-    line_sides: Option<LineSides>,
+    pub(crate) line_sides: Option<LineSides>,
     /// Resolved links and their selector from the reference-bearing layout.
     #[serde(flatten, with = "sketch_input_links_wire")]
-    links: Option<SketchInputLinks>,
+    pub(crate) links: Option<SketchInputLinks>,
 }
 
-// The optional key names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_line_sides, LineSides, "line_sides");
 
-fn sketch_entities_from_wire(
-    wire: Vec<SketchInputEntityWire>,
-    payload: &[u8],
-) -> Result<Vec<SketchInputEntity>, String> {
-    let Some(parent) = wire.first().map(|entity| entity.parent.as_str()) else {
-        return Ok(Vec::new());
-    };
-    let listed = crate::resolved_features::markers::admit_sketch_input_entities(payload, parent)
-        .map_err(|error| error.to_string())?
-        .into_iter()
-        .filter_map(|entity| entity.listed_curve.map(|listed| (entity.offset(), listed)))
-        .collect::<HashMap<_, _>>();
-    wire.into_iter()
-        .map(|entity| {
-            let mut entity = SketchInputEntity::try_from_wire(entity, payload)?;
-            entity.listed_curve = listed.get(&entity.offset()).copied();
-            Ok(entity)
-        })
-        .collect()
-}
-
-/// A selector paired with a nonempty collection of resolved marker links.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchInputLinks {
     selector: u16,
@@ -1685,7 +1520,6 @@ impl SketchInputLinks {
         (!entries.is_empty()).then_some(Self { selector, entries })
     }
 
-    /// The layout selector this marker's links were read under.
     pub(crate) fn selector(&self) -> u16 {
         self.selector
     }
@@ -1713,7 +1547,6 @@ mod sketch_input_links_wire {
         link_selector: Option<u16>,
     }
 
-    // Serde field adapters borrow the complete optional links field.
     pub(super) fn serialize<S: Serializer>(
         links: &impl Borrow<Option<SketchInputLinks>>,
         serializer: S,
@@ -1740,7 +1573,6 @@ mod sketch_input_links_wire {
         }
     }
 
-    // Each optional key below names itself in whatever it refuses.
     cadmpeg_core::named_optional_field!(deserialize_link_selector, u16, "link_selector");
 }
 
@@ -1749,17 +1581,14 @@ impl SketchInputEntity {
         self.links.as_ref().map_or(&[], SketchInputLinks::entries)
     }
 
-    /// Globally unique deterministic identifier for this native record.
     pub(crate) fn id(&self) -> &str {
         &self.id
     }
 
-    /// Owning feature-input lane record id.
     pub(crate) fn parent(&self) -> &str {
         &self.parent
     }
 
-    /// Sketch-entity kind this marker identifies.
     pub(crate) fn kind(&self) -> SketchInputKind {
         self.kind
     }
@@ -1770,20 +1599,16 @@ impl SketchInputEntity {
         self.listed_curve.map_or(self.kind, |listed| listed.stored)
     }
 
-    /// Reclassifies this marker once its payload neighbourhood identifies a
-    /// narrower entity family than the marker prefix alone.
     pub(crate) fn reclassify(&mut self, kind: SketchInputKind) {
         self.kind = kind;
     }
 
     #[cfg(test)]
-    /// Sets the record identity on a cloned fixture.
     pub(crate) fn set_test_id(&mut self, id: impl Into<String>) {
         self.id = id.into();
     }
 
     #[cfg(test)]
-    /// Sets the owning lane on a cloned fixture.
     pub(crate) fn set_test_parent(&mut self, parent: impl Into<String>) {
         self.parent = parent.into();
     }
@@ -1796,23 +1621,19 @@ impl SketchInputEntity {
         self.offset
     }
 
-    /// Returns the feature-local object index.
     pub(crate) fn object_index(&self) -> Option<u32> {
         self.object_index
     }
 
-    /// Returns the feature-local object identifier.
     pub(crate) fn local_id(&self) -> Option<u32> {
         self.local_id
     }
 
-    /// The side words of this marker when it is a 92-byte record.
     pub(crate) fn line_sides(&self) -> Option<LineSides> {
         self.line_sides
     }
 
     #[cfg(test)]
-    /// Sets the identity fields on a cloned fixture.
     pub(crate) fn with_test_identity(
         &self,
         object_index: Option<u32>,
@@ -1822,101 +1643,6 @@ impl SketchInputEntity {
         updated.object_index = object_index;
         updated.local_id = local_id;
         updated
-    }
-
-    pub(crate) fn try_from_wire(
-        wire: SketchInputEntityWire,
-        payload: &[u8],
-    ) -> Result<Self, String> {
-        let mut entity = Self::try_new(
-            wire.id,
-            wire.parent,
-            wire.ordinal,
-            wire.offset,
-            wire.kind,
-            payload,
-        )
-        .map_err(str::to_string)?;
-        if wire.object_index != entity.object_index {
-            return Err(
-                "SolidWorks feature-input object index does not match its native payload".into(),
-            );
-        }
-        if wire.local_id != entity.local_id {
-            return Err(
-                "SolidWorks feature-input local object id does not match its native payload".into(),
-            );
-        }
-        entity.feature_ref = wire.feature_ref;
-        entity.state_value = wire.state_value;
-        entity.coordinates_m = wire.coordinates_m;
-        if wire.line_sides != entity.line_sides {
-            return Err(
-                "SolidWorks feature-input line side words do not match its native payload".into(),
-            );
-        }
-        entity.links = wire.links;
-        Ok(entity)
-    }
-
-    pub(crate) fn try_new(
-        id: String,
-        parent: String,
-        ordinal: u32,
-        offset: u64,
-        kind: SketchInputKind,
-        payload: &[u8],
-    ) -> Result<Self, &'static str> {
-        let position = usize::try_from(offset).map_err(|_| "sketch entity offset exceeds usize")?;
-        if position >= payload.len()
-            || !crate::resolved_features::markers::sketch_marker_at(payload, position)
-        {
-            return Err("sketch entity offset is not a marker in native_payload");
-        }
-        Ok(Self {
-            id,
-            parent,
-            feature_ref: None,
-            ordinal,
-            offset,
-            object_index: crate::resolved_features::markers::marker_object_index(payload, position),
-            local_id: crate::resolved_features::markers::marker_local_id(payload, position),
-            kind,
-            listed_curve: None,
-            state_value: None,
-            coordinates_m: None,
-            line_sides: crate::resolved_features::markers::marker_line_sides(payload, position),
-            links: None,
-        })
-    }
-
-    /// Re-admit this record against the payload it references.
-    ///
-    /// The nested native arena is mutable after deserialization, so the
-    /// checked JSON route alone does not protect `store` or native rewrite.
-    /// Keep the payload-derived marker identity tied to the record at every
-    /// outbound boundary.
-    pub(crate) fn validate_against_payload(&self, payload: &[u8]) -> Result<(), &'static str> {
-        let expected = Self::try_new(
-            self.id.clone(),
-            self.parent.clone(),
-            self.ordinal,
-            self.offset,
-            self.kind,
-            payload,
-        )?;
-        if self.object_index != expected.object_index {
-            return Err("SolidWorks feature-input object index does not match its native payload");
-        }
-        if self.local_id != expected.local_id {
-            return Err(
-                "SolidWorks feature-input local object id does not match its native payload",
-            );
-        }
-        if self.line_sides != expected.line_sides {
-            return Err("SolidWorks feature-input line side words do not match its native payload");
-        }
-        Ok(())
     }
 
     #[cfg(test)]
@@ -2022,7 +1748,6 @@ impl From<SketchInputKind> for SketchInputKindWire {
 }
 
 impl SketchInputKind {
-    /// Maps a code in the geometry-marker namespace.
     pub(crate) fn from_native_code(code: u32) -> Self {
         use sketch_code::{LowMarkerCode, NativeSketchCode};
         match NativeSketchCode::try_from(code) {
@@ -2034,7 +1759,6 @@ impl SketchInputKind {
         }
     }
 
-    /// Retains a code whose handle layout does not assign geometry semantics.
     pub(crate) fn from_handle_code(code: u32) -> Self {
         match sketch_code::NativeSketchCode::try_from(code) {
             Ok(code) => Self::Native(code),
@@ -2042,7 +1766,6 @@ impl SketchInputKind {
         }
     }
 
-    /// Maps a marker code using its layout to separate geometry and relation handles.
     pub(crate) fn from_native_code_and_layout(code: u32, coordinate_bearing: bool) -> Self {
         if code == 0 || (coordinate_bearing && code <= 3) {
             return Self::from_native_code(code);
@@ -2051,7 +1774,6 @@ impl SketchInputKind {
             .map_or_else(|| Self::from_native_code(code), Self::Relation)
     }
 
-    /// Returns the stored code; the marker layout selects its namespace.
     pub(crate) fn native_code(self) -> u32 {
         match self {
             Self::Point => 0,
@@ -2064,9 +1786,6 @@ impl SketchInputKind {
         }
     }
 
-    /// Whether this marker owns constraint semantics that require a neutral
-    /// projection. Dimensional marker handles are operands of scalar-bearing
-    /// relation instances and do not independently encode a constraint.
     pub(crate) fn owns_constraint(self) -> bool {
         match self {
             Self::Relation(
@@ -2082,8 +1801,14 @@ impl SketchInputKind {
 }
 
 /// Relation kind carried by a non-coordinate sketch marker.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(rename_all = "snake_case")]
+#[wire(
+    repr = u32,
+    start = 1,
+    method = native_code,
+    error = "invalid sketch relation code"
+)]
 pub(crate) enum SketchRelationKind {
     /// Linear distance.
     Distance,
@@ -2258,188 +1983,99 @@ pub(crate) enum SketchRelationKind {
 }
 
 impl SketchRelationKind {
-    /// Decodes relation codes `1..85`.
     fn from_native_code(code: u32) -> Option<Self> {
-        Some(match code {
-            1 => Self::Distance,
-            2 => Self::Angle,
-            3 => Self::Radius,
-            4 => Self::Horizontal,
-            5 => Self::Vertical,
-            6 => Self::Tangent,
-            7 => Self::Parallel,
-            8 => Self::Perpendicular,
-            9 => Self::Coincident,
-            10 => Self::Concentric,
-            11 => Self::Symmetric,
-            12 => Self::Midpoint,
-            13 => Self::AtIntersection,
-            14 => Self::Equal,
-            15 => Self::Diameter,
-            16 => Self::OffsetEdge,
-            17 => Self::Fixed,
-            18 => Self::ArcAngle90,
-            19 => Self::ArcAngle180,
-            20 => Self::ArcAngle270,
-            21 => Self::ArcAngleTop,
-            22 => Self::ArcAngleBottom,
-            23 => Self::ArcAngleLeft,
-            24 => Self::ArcAngleRight,
-            25 => Self::HorizontalPoints,
-            26 => Self::VerticalPoints,
-            27 => Self::Collinear,
-            28 => Self::Coradial,
-            29 => Self::SnapGrid,
-            30 => Self::SnapLength,
-            31 => Self::SnapAngle,
-            32 => Self::UseEdge,
-            33 => Self::EllipseAngle90,
-            34 => Self::EllipseAngle180,
-            35 => Self::EllipseAngle270,
-            36 => Self::EllipseAngleTop,
-            37 => Self::EllipseAngleBottom,
-            38 => Self::EllipseAngleLeft,
-            39 => Self::EllipseAngleRight,
-            40 => Self::AtPierce,
-            41 => Self::DoubleDistance,
-            42 => Self::MergePoints,
-            43 => Self::AngleThreePoint,
-            44 => Self::ArcLength,
-            45 => Self::Normal,
-            46 => Self::NormalPoints,
-            47 => Self::SketchOffset,
-            48 => Self::AlongX,
-            49 => Self::AlongY,
-            50 => Self::AlongZ,
-            51 => Self::AlongXPoints,
-            52 => Self::AlongYPoints,
-            53 => Self::AlongZPoints,
-            54 => Self::ParallelYz,
-            55 => Self::ParallelZx,
-            56 => Self::Intersection,
-            57 => Self::Patterned,
-            58 => Self::IsoByPoint,
-            59 => Self::SameIsoparametric,
-            60 => Self::FitSpline,
-            61 => Self::EqualCurvature,
-            62 => Self::EqualTangent,
-            63 => Self::TangentFace,
-            64 => Self::AlongX3d,
-            65 => Self::AlongY3d,
-            66 => Self::AlongXPoints3d,
-            67 => Self::AlongYPoints3d,
-            68 => Self::Traction,
-            69 => Self::BeltTraction,
-            70 => Self::BlockFixedLock,
-            71 => Self::BlockNormalLock,
-            72 => Self::BlockRotateLock,
-            73 => Self::FakeSlotConstraint,
-            74 => Self::FixedSlot,
-            75 => Self::SameSlots,
-            76 => Self::LinearPatternCount,
-            77 => Self::CircularPatternCount,
-            78 => Self::RadialOffset,
-            79 => Self::PlanarOffset,
-            80 => Self::EqualCurvature3dAligned,
-            81 => Self::FlangeFaceDistance,
-            82 => Self::ConicRho,
-            83 => Self::C3Touch,
-            84 => Self::DoubleAngle,
-            85 => Self::SameCurveLength,
-            _ => return None,
-        })
+        Self::try_from(code).ok()
     }
+}
 
-    /// Returns the serialized relation code.
-    pub(crate) fn native_code(self) -> u32 {
-        match self {
-            Self::Distance => 1,
-            Self::Angle => 2,
-            Self::Radius => 3,
-            Self::Horizontal => 4,
-            Self::Vertical => 5,
-            Self::Tangent => 6,
-            Self::Parallel => 7,
-            Self::Perpendicular => 8,
-            Self::Coincident => 9,
-            Self::Concentric => 10,
-            Self::Symmetric => 11,
-            Self::Midpoint => 12,
-            Self::AtIntersection => 13,
-            Self::Equal => 14,
-            Self::Diameter => 15,
-            Self::OffsetEdge => 16,
-            Self::Fixed => 17,
-            Self::ArcAngle90 => 18,
-            Self::ArcAngle180 => 19,
-            Self::ArcAngle270 => 20,
-            Self::ArcAngleTop => 21,
-            Self::ArcAngleBottom => 22,
-            Self::ArcAngleLeft => 23,
-            Self::ArcAngleRight => 24,
-            Self::HorizontalPoints => 25,
-            Self::VerticalPoints => 26,
-            Self::Collinear => 27,
-            Self::Coradial => 28,
-            Self::SnapGrid => 29,
-            Self::SnapLength => 30,
-            Self::SnapAngle => 31,
-            Self::UseEdge => 32,
-            Self::EllipseAngle90 => 33,
-            Self::EllipseAngle180 => 34,
-            Self::EllipseAngle270 => 35,
-            Self::EllipseAngleTop => 36,
-            Self::EllipseAngleBottom => 37,
-            Self::EllipseAngleLeft => 38,
-            Self::EllipseAngleRight => 39,
-            Self::AtPierce => 40,
-            Self::DoubleDistance => 41,
-            Self::MergePoints => 42,
-            Self::AngleThreePoint => 43,
-            Self::ArcLength => 44,
-            Self::Normal => 45,
-            Self::NormalPoints => 46,
-            Self::SketchOffset => 47,
-            Self::AlongX => 48,
-            Self::AlongY => 49,
-            Self::AlongZ => 50,
-            Self::AlongXPoints => 51,
-            Self::AlongYPoints => 52,
-            Self::AlongZPoints => 53,
-            Self::ParallelYz => 54,
-            Self::ParallelZx => 55,
-            Self::Intersection => 56,
-            Self::Patterned => 57,
-            Self::IsoByPoint => 58,
-            Self::SameIsoparametric => 59,
-            Self::FitSpline => 60,
-            Self::EqualCurvature => 61,
-            Self::EqualTangent => 62,
-            Self::TangentFace => 63,
-            Self::AlongX3d => 64,
-            Self::AlongY3d => 65,
-            Self::AlongXPoints3d => 66,
-            Self::AlongYPoints3d => 67,
-            Self::Traction => 68,
-            Self::BeltTraction => 69,
-            Self::BlockFixedLock => 70,
-            Self::BlockNormalLock => 71,
-            Self::BlockRotateLock => 72,
-            Self::FakeSlotConstraint => 73,
-            Self::FixedSlot => 74,
-            Self::SameSlots => 75,
-            Self::LinearPatternCount => 76,
-            Self::CircularPatternCount => 77,
-            Self::RadialOffset => 78,
-            Self::PlanarOffset => 79,
-            Self::EqualCurvature3dAligned => 80,
-            Self::FlangeFaceDistance => 81,
-            Self::ConicRho => 82,
-            Self::C3Touch => 83,
-            Self::DoubleAngle => 84,
-            Self::SameCurveLength => 85,
-        }
+pub(crate) fn is_dissected_profile_feature(feature: &crate::records::Feature) -> bool {
+    feature.properties.get("Description") == Some(&feature.name)
+        && feature
+            .name
+            .rsplit_once('<')
+            .and_then(|(_, suffix)| suffix.strip_suffix('>'))
+            .is_some_and(is_decimal_digits)
+}
+
+pub(crate) fn variable_fillet_dimension_index_for_feature(
+    feature: &crate::records::Feature,
+    name: &str,
+) -> Option<usize> {
+    if name == "D1" && !feature.parameters.contains_key("D01") {
+        // SW2013-era lanes use D1 for the second variable-radius control.
+        return Some(1);
     }
+    let suffix = name.strip_prefix("D0")?;
+    if suffix.is_empty() {
+        return Some(0);
+    }
+    if suffix.starts_with('0') || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse().ok()
+}
+
+pub(crate) fn classify(feature: &Feature) -> Option<FeatureClass> {
+    let evidence = [
+        classify_input_class(feature.input_class.as_deref()),
+        classify_xml_element(&feature.xml_tag),
+        classify_type_token(&feature.kind),
+    ];
+    unanimous(evidence.into_iter().flatten())
+}
+
+pub(crate) fn principal_plane(feature: &Feature) -> Option<PrincipalPlane> {
+    if native_object_class(feature.input_class.as_deref()?) != NativeClassKind::ReferencePlane
+        || !feature.parameters.is_empty()
+        || !feature.properties.is_empty()
+    {
+        return None;
+    }
+    PrincipalPlane::from_ordinal(feature.source_value()?)
+}
+
+pub(crate) fn principal_plane_with_siblings(
+    feature: &Feature,
+    siblings: &[Feature],
+) -> Option<PrincipalPlane> {
+    let is_builtin_plane = |candidate: &Feature| {
+        classify(candidate) == Some(FeatureClass::ReferencePlane)
+            && candidate.parameters.is_empty()
+            && candidate.properties.is_empty()
+    };
+    let complete_triplet = |start: u32| {
+        (start..start + 3).all(|source| {
+            siblings.iter().any(|candidate| {
+                candidate.source_value() == Some(source) && is_builtin_plane(candidate)
+            })
+        })
+    };
+    if !complete_triplet(2) {
+        return (!complete_triplet(3))
+            .then(|| principal_plane(feature))
+            .flatten();
+    }
+    if !is_builtin_plane(feature) {
+        return None;
+    }
+    PrincipalPlane::from_ordinal(feature.source_value()?)
+}
+
+pub(crate) fn makes_curve(record: &Feature) -> bool {
+    record.input_class.as_deref() == Some("moRefCurve_c")
+        || matches!(
+            classify(record),
+            Some(
+                FeatureClass::Helix
+                    | FeatureClass::ProjectedCurve
+                    | FeatureClass::CompositeCurve
+                    | FeatureClass::EquationCurve
+            )
+        )
+}
+
+fn classify_input_class(class: Option<&str>) -> Option<FeatureClass> {
+    native_object_class(class?).feature()
 }
 
 #[cfg(test)]
@@ -2528,34 +2164,6 @@ mod tests {
     }
 
     #[test]
-    fn feature_source_native_arena_record_keeps_wire_spelling() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-        #[derive(serde::Serialize)]
-        struct SourceRecord {
-            id: &'static str,
-            source_id: super::FeatureSource,
-        }
-
-        let record = SourceRecord {
-            id: "sldprt:history:feature#41",
-            source_id: super::FeatureSource::Id(super::FeatureSourceId::try_from(41).unwrap()),
-        };
-        let arena_name = "features";
-        let arena = DecodeArena::new();
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        let (service, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        namespace
-            .set_arena(&service, arena_name, std::slice::from_ref(&record))
-            .unwrap();
-        assert_eq!(
-            json::to_value(&namespace.arenas()[arena_name][0]).unwrap(),
-            json::to_value(&record).unwrap()
-        );
-    }
-
-    #[test]
     fn native_operand_wire_rejects_reserved_tags() {
         for tag in [0x0000, 0xffff, 0x80d6, 0x80e1] {
             assert!(json::from_value::<super::FeatureInputOperandKind>(
@@ -2566,29 +2174,6 @@ mod tests {
         let wire = cadmpeg_core::json!({"native": 0x812a});
         let kind: super::FeatureInputOperandKind = json::from_value(wire.clone()).unwrap();
         assert_eq!(json::to_value(kind).unwrap(), wire);
-    }
-
-    #[test]
-    fn surface_selection_kind_preserves_the_endpoint_wire() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Selection {
-            #[serde(flatten, with = "super::surface_selection_kind_wire")]
-            kind: super::FeatureInputSurfaceSelectionKind,
-        }
-        for wire in [
-            cadmpeg_core::json!({}),
-            cadmpeg_core::json!({"endpoint_selector": 0}),
-        ] {
-            let selection: Selection = json::from_value(wire.clone()).unwrap();
-            assert_eq!(
-                matches!(
-                    selection.kind,
-                    super::FeatureInputSurfaceSelectionKind::ExtrusionEndpoint { .. }
-                ),
-                wire.get("endpoint_selector").is_some(),
-            );
-            assert_eq!(json::to_value(selection).unwrap(), wire);
-        }
     }
 
     #[test]
@@ -2611,74 +2196,6 @@ mod tests {
     }
 
     #[test]
-    fn pmi_display_text_wire_refuses_null_for_either_key() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Display {
-            #[serde(flatten, with = "super::pmi_display_text_wire")]
-            value: Option<(String, u64)>,
-        }
-        for wire in [
-            cadmpeg_core::json!({"display_text": null, "display_text_offset": null}),
-            cadmpeg_core::json!({"display_text": null, "display_text_offset": 17}),
-            cadmpeg_core::json!({"display_text": "25 mm", "display_text_offset": null}),
-        ] {
-            assert!(json::from_value::<Display>(wire.clone()).is_err(), "{wire}");
-        }
-        let absent: Display = json::from_value(cadmpeg_core::json!({})).unwrap();
-        assert!(absent.value.is_none());
-    }
-
-    #[test]
-    fn tree_parent_wire_refuses_null_for_either_key() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Parent {
-            #[serde(flatten, with = "super::tree_parent_wire")]
-            parent: Option<super::TreeParent>,
-        }
-        for wire in [
-            cadmpeg_core::json!({"tree_parent": null}),
-            cadmpeg_core::json!({"parent_source_id": null}),
-            cadmpeg_core::json!({"tree_parent": "record", "parent_source_id": null}),
-        ] {
-            assert!(json::from_value::<Parent>(wire.clone()).is_err(), "{wire}");
-        }
-        let absent: Parent = json::from_value(cadmpeg_core::json!({})).unwrap();
-        assert!(absent.parent.is_none());
-    }
-
-    #[test]
-    fn surface_selection_kind_wire_refuses_a_null_selector() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Selection {
-            #[serde(flatten, with = "super::surface_selection_kind_wire")]
-            kind: super::FeatureInputSurfaceSelectionKind,
-        }
-        assert!(
-            json::from_value::<Selection>(cadmpeg_core::json!({"endpoint_selector": null}))
-                .is_err()
-        );
-        let absent: Selection = json::from_value(cadmpeg_core::json!({})).unwrap();
-        assert_eq!(
-            absent.kind,
-            super::FeatureInputSurfaceSelectionKind::Component
-        );
-    }
-
-    #[test]
-    fn scalar_operands_wire_refuses_null_entity_indices() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Operands {
-            #[serde(flatten, with = "super::scalar_operands_wire")]
-            operands: Vec<super::FeatureInputOperand>,
-        }
-        assert!(
-            json::from_value::<Operands>(cadmpeg_core::json!({"entity_indices": null})).is_err()
-        );
-        let absent: Operands = json::from_value(cadmpeg_core::json!({})).unwrap();
-        assert!(absent.operands.is_empty());
-    }
-
-    #[test]
     fn scalar_unread_object_id_and_value_are_absent_not_null() {
         let base = cadmpeg_core::json!({
             "id": "scalar", "parent": "lane", "ordinal": 0, "offset": 0,
@@ -2694,43 +2211,16 @@ mod tests {
     }
 
     #[test]
-    fn feature_class_wire_refuses_a_null_role() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Class {
-            #[serde(flatten, with = "super::feature_class_wire")]
-            name: String,
-        }
-        assert!(json::from_value::<Class>(
-            cadmpeg_core::json!({"name": "sgEntHandle", "role": null})
-        )
-        .is_err());
-        let absent: Class = json::from_value(cadmpeg_core::json!({"name": "sgEntHandle"})).unwrap();
-        assert_eq!(absent.name, "sgEntHandle");
-    }
-
-    #[test]
-    fn sketch_input_links_wire_refuses_a_null_selector() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Links {
-            #[serde(flatten, with = "super::sketch_input_links_wire")]
-            links: Option<super::SketchInputLinks>,
-        }
-        assert!(json::from_value::<Links>(
-            cadmpeg_core::json!({"links": [], "link_selector": null})
-        )
-        .is_err());
-        let absent: Links = json::from_value(cadmpeg_core::json!({})).unwrap();
-        assert!(absent.links.is_none());
-    }
-
-    #[test]
     fn class_role_wire_is_derived_from_name() {
         let wire = cadmpeg_core::json!({
             "id": "class", "parent": "lane", "ordinal": 0, "offset": 0,
             "name": "sgEntHandle", "role": "sketch_entity"
         });
         let class: super::FeatureInputClass = json::from_value(wire.clone()).unwrap();
-        assert_eq!(class.role(), super::FeatureInputClassRole::SketchEntity);
+        assert_eq!(
+            class.role(),
+            crate::classification::FeatureInputClassRole::SketchEntity
+        );
         assert_eq!(json::to_value(class).unwrap(), wire);
         let mut inconsistent = wire;
         inconsistent["role"] = cadmpeg_core::json!("feature");
@@ -2758,28 +2248,6 @@ mod tests {
         assert!(json::from_value::<Operands>(inconsistent).is_err());
         let empty: Operands = json::from_value(cadmpeg_core::json!({})).unwrap();
         assert_eq!(json::to_value(empty).unwrap(), cadmpeg_core::json!({}));
-    }
-
-    #[test]
-    fn tree_parent_preserves_record_and_source_wire_forms() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Parent {
-            #[serde(flatten, with = "super::tree_parent_wire")]
-            parent: Option<super::TreeParent>,
-        }
-        for wire in [
-            cadmpeg_core::json!({}),
-            cadmpeg_core::json!({"tree_parent": "record"}),
-            cadmpeg_core::json!({"parent_source_id": "7"}),
-            cadmpeg_core::json!({"tree_parent": "record", "parent_source_id": "7"}),
-        ] {
-            let parent: Parent = json::from_value(wire.clone()).unwrap();
-            assert_eq!(
-                parent.parent.is_none(),
-                wire.as_object().unwrap().is_empty()
-            );
-            assert_eq!(json::to_value(parent).unwrap(), wire);
-        }
     }
 
     #[test]
@@ -2869,60 +2337,6 @@ mod tests {
         assert!(SketchInputLinks::new(3, Vec::new()).is_none());
     }
 
-    #[test]
-    fn feature_input_marker_coordinate_wire_proof() {
-        use super::{FeatureInputLane, SketchInputEntity, SketchInputKind};
-
-        let mut payload = [0u8; 39].to_vec();
-        payload[..5].copy_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
-        payload[5..13].fill(0xff);
-        payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-        let mut entity = SketchInputEntity::try_new(
-            "marker".into(),
-            "lane".into(),
-            0,
-            0,
-            SketchInputKind::Point,
-            &payload,
-        )
-        .expect("marker fixture");
-        entity.coordinates_m = cadmpeg_ir::units::FiniteVector::new([1.25, -2.5]);
-        let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
-            native_payload: (payload).into(),
-            classes: Vec::new(),
-            names: Vec::new(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: vec![entity],
-        };
-        let mut wire = json::to_value(&lane).expect("native JSON");
-        let record = &wire["sketch_entities"][0];
-        assert_eq!(record["coordinates_m"], cadmpeg_core::json!([1.25, -2.5]));
-        assert_eq!(
-            record.to_string(),
-            r#"{"coordinates_m":[1.25,-2.5],"id":"marker","kind":"point","offset":0,"ordinal":0,"parent":"lane"}"#
-        );
-        let restored: FeatureInputLane =
-            json::from_value(wire.clone()).expect("native JSON round trip");
-        assert_eq!(json::to_value(restored).expect("native JSON"), wire);
-        wire["sketch_entities"][0]["coordinates_m"] = cadmpeg_core::json!([1.25, "bad"]);
-        let refusal = json::from_value::<FeatureInputLane>(wire)
-            .expect_err("invalid coordinate")
-            .to_string();
-        assert_eq!(
-            refusal,
-            "coordinates_m: invalid type: string \"bad\", expected f64"
-        );
-    }
-
     use super::{SketchInputKind, SketchRelationKind};
 
     #[test]
@@ -2980,27 +2394,6 @@ mod tests {
     }
 
     #[test]
-    fn scalar_bearing_instances_own_dimensional_constraints() {
-        for relation in [
-            SketchRelationKind::Distance,
-            SketchRelationKind::Angle,
-            SketchRelationKind::Radius,
-            SketchRelationKind::Diameter,
-        ] {
-            assert!(!SketchInputKind::Relation(relation).owns_constraint());
-        }
-        assert!(SketchInputKind::Relation(SketchRelationKind::Horizontal).owns_constraint());
-        assert!(SketchInputKind::from_native_code(86).owns_constraint());
-        assert!(!SketchInputKind::Point.owns_constraint());
-    }
-
-    /// Every flattened record reader names the key it refuses.
-    ///
-    /// Serde buffers a flattened field's keys into its own content map before
-    /// the reader runs, so no path a surrounding deserializer tracks reaches
-    /// inside one. The key reaches the refusal because the reading declaration
-    /// states it.
-    #[test]
     fn a_flattened_record_reader_names_the_null_key_it_refuses() {
         #[derive(serde::Deserialize)]
         struct Display {
@@ -3053,7 +2446,6 @@ mod tests {
         states_the_key("link_selector", &refusal::<Links>("link_selector"));
     }
 
-    /// A top-level optional key on a record names itself in its refusal.
     #[test]
     fn a_top_level_record_key_names_itself_in_its_refusal() {
         for key in ["source_index", "material"] {
@@ -3100,7 +2492,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_source_index, u32, "source_index");
 cadmpeg_core::named_optional_field!(deserialize_material, String, "material");
 cadmpeg_core::named_optional_field!(deserialize_source_id, FeatureSource, "source_id");
@@ -3128,6 +2519,6 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(
     deserialize_coordinates_m,
-    cadmpeg_ir::units::FiniteVector<2>,
+    cadmpeg_ir::scalar::FiniteVector<2>,
     "coordinates_m"
 );

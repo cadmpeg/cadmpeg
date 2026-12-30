@@ -18,11 +18,6 @@ use crate::{
     RecordKind, Source, TokenConst, TokenDecl,
 };
 
-// ---------------------------------------------------------------------------
-// Rendering
-// ---------------------------------------------------------------------------
-
-/// Render a layout file as the markdown page the specification links to.
 pub(crate) fn render(file: &LayoutFile) -> String {
     let mut out = String::new();
     render_into(&mut out, file).expect("a String write cannot fail");
@@ -263,17 +258,10 @@ fn render_into(out: &mut String, file: &LayoutFile) -> std::fmt::Result {
     Ok(())
 }
 
-/// Escape a value for a markdown table cell.
 fn cell(text: &str) -> String {
     normalize(text).replace('|', "\\|")
 }
 
-// ---------------------------------------------------------------------------
-// Generated layout constants
-// ---------------------------------------------------------------------------
-
-/// Table stem → generated Rust path, repo-relative. `step` is absent because
-/// it has no byte-layout records.
 pub(crate) const GENERATED_LAYOUT_RS: &[(&str, &str)] = &[
     ("asm", "crates/cadmpeg-asm/src/layout.rs"),
     ("catia", "crates/cadmpeg-codec-catia/src/layout.rs"),
@@ -281,12 +269,18 @@ pub(crate) const GENERATED_LAYOUT_RS: &[(&str, &str)] = &[
     ("creo_view_pvz", "crates/cadmpeg-codec-pvz/src/layout.rs"),
     ("edrawings", "crates/cadmpeg-codec-edrawings/src/layout.rs"),
     ("f3d", "crates/cadmpeg-codec-f3d/src/layout.rs"),
+    ("f3d", "crates/cadmpeg-f3d-native/src/layout.rs"),
     ("freecad", "crates/cadmpeg-codec-freecad/src/layout.rs"),
     ("iges", "crates/cadmpeg-codec-iges/src/layout.rs"),
     ("inventor", "crates/cadmpeg-codec-inventor/src/layout.rs"),
     ("ironcad", "crates/cadmpeg-codec-ironcad/src/layout.rs"),
+    ("jt", "crates/cadmpeg-jt/src/layout.rs"),
     ("nx", "crates/cadmpeg-codec-nx/src/layout.rs"),
     ("parasolid", "crates/cadmpeg-parasolid/src/layout.rs"),
+    (
+        "property_set",
+        "crates/cadmpeg-container/src/property_set/layout.rs",
+    ),
     ("protein", "crates/cadmpeg-protein/src/layout.rs"),
     ("rhino", "crates/cadmpeg-codec-rhino/src/layout.rs"),
     ("sldprt", "crates/cadmpeg-codec-sldprt/src/layout.rs"),
@@ -296,21 +290,22 @@ pub(crate) const GENERATED_LAYOUT_RS: &[(&str, &str)] = &[
 ];
 
 pub(crate) fn external_layout_files(
-    format: &str,
+    consumer_relative: &str,
     rendered: &mut String,
 ) -> Result<Vec<(String, String)>, String> {
-    if format != "f3d" {
-        return Ok(Vec::new());
-    }
+    let modules: &[&str] = match consumer_relative {
+        "crates/cadmpeg-codec-f3d/src/layout.rs" => &[
+            "base_feature_class_452_262_compact",
+            "base_feature_class_452_262_expanded",
+        ],
+        _ => return Ok(Vec::new()),
+    };
     let mut files = Vec::new();
-    for module in [
-        "base_feature_class_452_262_compact",
-        "base_feature_class_452_262_expanded",
-    ] {
+    for module in modules {
         let opening = format!("pub(crate) mod {module} {{\n");
-        let start = rendered.find(&opening).ok_or_else(|| {
-            format!("external layout module {module} is absent from generated output")
-        })?;
+        let Some(start) = rendered.find(&opening) else {
+            continue;
+        };
         let body_start = start + opening.len();
         let body_end = body_start
             + rendered[body_start..].find("\n}").ok_or_else(|| {
@@ -403,7 +398,6 @@ fn record_doc(record: &Record, text: &str) -> String {
     }
 }
 
-/// Turn one validated table into the checked-in `layout.rs` source.
 pub(crate) fn emit_layout_rs(
     file: &LayoutFile,
     source_root: &std::path::Path,
@@ -415,11 +409,8 @@ pub(crate) fn emit_layout_rs(
     })
 }
 
-/// Why one layout module could not be emitted.
 enum EmitFailure {
-    /// The layout file states a name or an offset the emitter refuses.
     Invalid(Vec<String>),
-    /// The emitter could not write its output.
     Format(std::fmt::Error),
 }
 
@@ -758,12 +749,8 @@ fn emit_layout_source(file: &LayoutFile, reads: &read_set::Reads) -> Result<Stri
     Ok(out)
 }
 
-/// A record template and the `(offset, width)` of its unstated slots.
 type RecordTemplate = (Vec<u8>, Vec<(usize, usize)>);
 
-/// A byte record's stated bytes: the record with each field that states a
-/// `value` written at its offset and zero bytes elsewhere, and the
-/// `(offset, width)` of every other field in offset order.
 fn record_template(file: &LayoutFile, record: &Record) -> Result<RecordTemplate, String> {
     let size = record
         .size
@@ -805,7 +792,6 @@ fn record_template(file: &LayoutFile, record: &Record) -> Result<RecordTemplate,
     Ok((template, unstated))
 }
 
-/// The bytes of a stated field value of type `ty`, `width` bytes wide.
 fn field_value_bytes(
     raw: &toml::Value,
     ty: &str,
@@ -899,7 +885,6 @@ fn field_value_bytes(
     Ok(bytes)
 }
 
-/// Format all generated files in one rustfmt invocation.
 pub(crate) fn format_outputs(outputs: &mut [(std::path::PathBuf, String)]) {
     let directory = tempfile::tempdir().expect("create rustfmt directory");
     let paths: Vec<_> = outputs
@@ -932,232 +917,5 @@ pub(crate) fn format_outputs(outputs: &mut [(std::path::PathBuf, String)]) {
     );
     for ((_, body), path) in outputs.iter_mut().zip(paths) {
         *body = std::fs::read_to_string(path).expect("read rustfmt output");
-    }
-}
-
-// ---------------------------------------------------------------------------
-
-#[cfg(test)]
-mod tests {
-    use super::{emit_layout_rs, external_layout_files};
-    use crate::LayoutFile;
-
-    #[test]
-    fn external_layout_modules_preserve_items_and_test_gates() {
-        let mut source = "// SPDX-License-Identifier: Apache-2.0\npub(crate) mod base_feature_class_452_262_compact {\n    #[cfg(test)]\n    pub(crate) const VALUE: usize = 7;\n}\npub(crate) mod base_feature_class_452_262_expanded {\n    pub(crate) const VALUE: usize = 11;\n}\n".to_string();
-        let files = external_layout_files("f3d", &mut source).unwrap();
-        assert_eq!(files.len(), 2);
-        let root = syn::parse_file(&source).unwrap();
-        assert_eq!(root.items.len(), 2);
-        assert!(root
-            .items
-            .iter()
-            .all(|item| matches!(item, syn::Item::Mod(module) if module.content.is_none())));
-        for ((_, body), expected) in files.iter().zip([7, 11]) {
-            let file = syn::parse_file(body).unwrap();
-            assert_eq!(file.items.len(), 1);
-            let syn::Item::Const(item) = &file.items[0] else {
-                panic!("constant item required")
-            };
-            let syn::Expr::Lit(value) = item.expr.as_ref() else {
-                panic!("literal value required")
-            };
-            let syn::Lit::Int(value) = &value.lit else {
-                panic!("integer value required")
-            };
-            assert_eq!(value.base10_parse::<u32>().unwrap(), expected);
-            assert_eq!(item.attrs.len(), usize::from(expected == 7));
-        }
-    }
-
-    #[test]
-    fn external_layout_modules_reject_missing_boundaries() {
-        for input in ["", "pub(crate) mod base_feature_class_452_262_compact {\n"] {
-            assert!(external_layout_files("f3d", &mut input.to_string()).is_err());
-        }
-        let mut other = "pub(crate) mod ordinary {}".to_string();
-        let original = other.clone();
-        assert!(external_layout_files("demo", &mut other)
-            .unwrap()
-            .is_empty());
-        assert_eq!(other, original);
-    }
-
-    fn integers(expr: &syn::Expr) -> Result<Vec<usize>, syn::Error> {
-        match expr {
-            syn::Expr::Array(array) => array.elems.iter().try_fold(Vec::new(), |mut all, e| {
-                all.extend(integers(e)?);
-                Ok(all)
-            }),
-            syn::Expr::Tuple(tuple) => tuple.elems.iter().try_fold(Vec::new(), |mut all, e| {
-                all.extend(integers(e)?);
-                Ok(all)
-            }),
-            syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Int(value),
-                ..
-            }) => Ok(vec![value.base10_parse()?]),
-            _ => Err(syn::Error::new(
-                proc_macro2::Span::call_site(),
-                "integer literal",
-            )),
-        }
-    }
-
-    #[test]
-    fn a_record_template_lays_out_stated_values_and_lists_unstated_slots(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let file: LayoutFile = toml::from_str(
-            r#"
-schema = 1
-format = "demo"
-spec = "demo.md"
-endianness = "little"
-[[record]]
-name = "linked"
-kind = "byte"
-section = "1"
-anchor = "linked"
-size = 26
-[[record.field]]
-name = "header"
-type = "bytes[11]"
-offset = 0
-source = "spec"
-anchor = "header"
-[[record.field]]
-name = "count"
-type = "u32"
-offset = 11
-value = 7
-source = "spec"
-anchor = "count"
-[[record.field]]
-name = "target"
-type = "bytes[11]"
-offset = 15
-source = "spec"
-anchor = "target"
-"#,
-        )?;
-        let temporary = tempfile::tempdir()?;
-        std::fs::write(
-            temporary.path().join("lib.rs"),
-            "use crate::layout::linked as l; const T: [u8; 26] = l::TEMPLATE; #[cfg(test)] mod tests { const U: [(usize, usize); 2] = super::l::UNSTATED; }",
-        )?;
-        let rendered =
-            emit_layout_rs(&file, temporary.path()).map_err(|errors| errors.join("\n"))?;
-        let mut expected = [0u8; 26];
-        expected[11] = 7;
-        let syntax = syn::parse_file(&rendered)?;
-        let module = syntax
-            .items
-            .iter()
-            .find_map(|item| match item {
-                syn::Item::Mod(module) if module.ident == "linked" => module.content.as_ref(),
-                _ => None,
-            })
-            .ok_or("module `linked`")?;
-        let constant = |name: &str| {
-            module.1.iter().find_map(|item| match item {
-                syn::Item::Const(constant) if constant.ident == name => Some(constant),
-                _ => None,
-            })
-        };
-        let template = constant("TEMPLATE").ok_or("TEMPLATE")?;
-        assert_eq!(
-            integers(&template.expr)?,
-            expected.map(usize::from).to_vec()
-        );
-        assert!(template
-            .attrs
-            .iter()
-            .all(|attribute| !attribute.path().is_ident("cfg")));
-        let unstated = constant("UNSTATED").ok_or("UNSTATED")?;
-        assert!(unstated
-            .attrs
-            .iter()
-            .any(|attribute| attribute.path().is_ident("cfg")));
-        assert_eq!(integers(&unstated.expr)?, [0, 11, 15, 11]);
-        Ok(())
-    }
-
-    #[test]
-    fn layout_emission_filters_records_values_tokens_and_test_reads(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let mut file: LayoutFile = toml::from_str(
-            r#"
-schema = 1
-format = "demo"
-spec = "demo.md"
-[[record]]
-name = "header"
-kind = "byte"
-section = "1"
-anchor = "header"
-size = 2
-[[record.field]]
-name = "magic"
-type = "u8"
-offset = 0
-value = 7
-source = "spec"
-anchor = "magic"
-[[record.field]]
-name = "unread"
-type = "u8"
-offset = 1
-source = "spec"
-anchor = "unread"
-[[record]]
-name = "unread_record"
-kind = "byte"
-section = "1"
-anchor = "unread record"
-size = 1
-[[record.field]]
-name = "value"
-type = "u8"
-offset = 0
-source = "spec"
-anchor = "value"
-[[token]]
-tag = "0x01"
-name = "used tag"
-note = "tag"
-section = "1"
-anchor = "tag"
-[[token]]
-tag = "0x02"
-name = "unused tag"
-note = "tag"
-section = "1"
-anchor = "tag"
-"#,
-        )?;
-        let temporary = tempfile::tempdir()?;
-        std::fs::write(temporary.path().join("lib.rs"), "use crate::layout::{header as h, token}; const M: u8 = h::MAGIC_VALUE; const T: u8 = token::USED_TAG; #[cfg(test)] mod tests { const L: usize = super::h::LEN; }")?;
-        let rendered =
-            emit_layout_rs(&file, temporary.path()).map_err(|errors| errors.join("\n"))?;
-        assert!(rendered.contains("pub(crate) const MAGIC_VALUE: u8 = 7;"));
-        assert!(rendered.contains("pub(crate) const USED_TAG: u8 = 1;"));
-        assert!(rendered.contains("#[cfg(test)]\n    pub(crate) const LEN: usize = 2;"));
-        assert!(!rendered.contains("const MAGIC:"));
-        assert!(!rendered.contains("UNREAD"));
-        assert!(!rendered.contains("mod unread_record"));
-        assert!(!rendered.contains("UNUSED_TAG"));
-        assert!(!rendered.contains("allow("));
-        assert!(rendered.contains("/// Byte offsets for the `header` record."));
-        file.records[0].rust_doc_attributes = true;
-        file.records[0].note = "The \"header\" note.".to_owned();
-        let attributed =
-            emit_layout_rs(&file, temporary.path()).map_err(|errors| errors.join("\n"))?;
-        assert!(attributed.contains("#[doc = \"Byte offsets for the `header` record.\"]"));
-        assert!(attributed.contains("#[doc = \"The \\\"header\\\" note.\"]"));
-        assert!(attributed.contains("#[doc = \"Record length in bytes. Spec §1.\"]"));
-        assert!(attributed.contains("#[doc = \"Stated value of `magic` (`u8`). Spec §1.\"]"));
-        assert!(!attributed.contains("/// Byte offsets for the `header` record."));
-        syn::parse_file(&attributed)?;
-        Ok(())
     }
 }

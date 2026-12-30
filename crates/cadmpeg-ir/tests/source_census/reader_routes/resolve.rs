@@ -6,23 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{PathShape, SourceIndex, SymbolKey, SymbolKind};
 use crate::roots::crate_of;
 
-/// A file or crate, a module scope in it, and a name.
 type ScopedName = (String, Vec<String>, String);
 
-/// The source index keyed the way resolution reads it.
 pub(super) struct Lookups {
-    /// The symbol, import, and macro-type counts the tables were built from.
     sizes: (usize, usize, usize),
-    /// Positions of non-glob imports, by file, scope, and alias.
     explicit: BTreeMap<ScopedName, Vec<usize>>,
-    /// Positions of glob imports, by file and scope.
     globs: BTreeMap<(String, Vec<String>), Vec<usize>>,
-    /// Distinct symbols, by crate, scope, and name.
     symbols: BTreeMap<ScopedName, Vec<SymbolKey>>,
-    /// Macro declarations as type symbols, by crate, scope, and name.
     macro_types: BTreeMap<ScopedName, Vec<SymbolKey>>,
-    /// The least (scope length, file) of the symbols and imports under each
-    /// crate and scope prefix.
     module_sources: BTreeMap<(String, Vec<String>), (usize, String)>,
 }
 
@@ -97,7 +88,6 @@ impl Lookups {
         )
     }
 
-    /// Whether these tables were built from `index` as it stands.
     pub(super) fn indexes(&self, index: &SourceIndex) -> bool {
         self.sizes == Self::sizes_of(index)
     }
@@ -115,8 +105,6 @@ impl Lookups {
         }
     }
 
-    /// Positions of the non-glob imports binding `alias` in module `scope` of
-    /// the file `path`.
     pub(super) fn explicit(&self, path: &str, scope: &[String], alias: &str) -> &[usize] {
         self.explicit
             .get(&(path.to_owned(), scope.to_vec(), alias.to_owned()))
@@ -131,7 +119,6 @@ impl Lookups {
             .unwrap_or_default()
     }
 
-    /// The distinct symbols named `name` in module `scope` of the crate of `path`.
     fn symbols(&self, path: &str, scope: &[String], name: &str) -> &[SymbolKey] {
         self.symbols
             .get(&(crate_of(path), scope.to_vec(), name.to_owned()))
@@ -155,13 +142,8 @@ impl Lookups {
 
 #[derive(Debug, Clone)]
 pub(super) enum ResolvedPath {
-    /// A standard or external path. Only the exact canonical paths below are
-    /// granted a keyless/value contract; an arbitrary qualified basename is
-    /// never enough.
     External(Vec<String>),
-    /// A declaration in one of the scanned source modules.
     Local(SymbolKey),
-    /// The syntax did not resolve uniquely in the lexical source index.
     Unknown,
 }
 
@@ -195,8 +177,6 @@ fn external_root(name: &str) -> bool {
     )
 }
 
-/// `segments` as an external path when its root binds its real crate from
-/// `source_path`; a root something else can bind there resolves to nothing.
 fn external(
     source_path: &str,
     segments: &[String],
@@ -319,9 +299,6 @@ fn resolve_absolute_path(
     if external_root(first) {
         return external(source_path, segments, true, index);
     }
-    // A leading `::` starts at the crate or extern prelude root. Lexical
-    // imports in the current source module must not rewrite it: consulting
-    // them would let an unrelated alias certify an absolute path.
     let root_path = module_context_path(source_path, &[], index);
     let Some(symbol) = index.lookups().symbols(&root_path, &[], first).first() else {
         return ResolvedPath::Unknown;

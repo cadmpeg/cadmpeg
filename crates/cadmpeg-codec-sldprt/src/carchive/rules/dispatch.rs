@@ -4,7 +4,6 @@ use super::{
 };
 use crate::carchive::reader::{Reader, Res, V};
 
-/// The rule for objects of `class`.
 pub(crate) fn rule(class: &str) -> Option<RuleFn> {
     if class.starts_with("moMate") && !class.ends_with("_c")
         || matches!(
@@ -77,7 +76,12 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moSurfaceBodyRef_w" => |r| feature::bodyref(r),
         "moDerivedFeatRef_w" => |r| refs::derivedfeatref(r),
         "moBendSketchLineData_c" => |r| feature::bendsketchline(r),
-        "moBlend_c" => |r| either(r, feature::blend, feature::loft::loft),
+        // moBlend_c shares loft::loft as its sole rule reader.
+        "moBlend_c" => |r| {
+            let value = feature::loft::loft(r)?;
+            feature::loft::note_merge(r);
+            Ok(value)
+        },
         "moBlendCut_c" => |r| feature::loft::loft(r),
         "moBoss_c" => |r| feature::extrusion(r, "moExtrusion_c"),
         "moCStringHandle_c" => |r| idrep::cstringhandle(r),
@@ -92,6 +96,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moCombineBodies_c" => |r| feature::combine(r),
         "moCommentsFolder_c" => |r| feature::nonefolder(r, "moCommentsFolder_c"),
         "moCompBody_c" => |r| feature::compbody(r),
+        "moCompCoordSys_c" => |r| feature::table_pattern::compcoordsys(r),
+        "moCoordSysRef_w" => |r| feature::table_pattern::coordsysref(r),
+        "moCoordSys_c" => |r| feature::table_pattern::coordsys(r),
         "moCompEdge_c" => |r| feature::compedge(r),
         "moCompTempSlotAxis_c" => |r| feature::compedge(r),
         "moCompMultiEdge_c" => |r| feature::compmultiedge(r),
@@ -164,11 +171,12 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moDeleteBodyData_c" => |r| feature::deletebodydata(r),
         "moUiBend_c" => |r| feature::uibend(r),
         "moDirectionSpec_c" => |r| feature::directionspec(r),
-        "moDraft_c" => |r| feature::framedfeature(r),
+        "moDraft_c" => |r| feature::draft::draft(r),
         "moSM3dBend_c" => |r| feature::framedfeature(r),
         "moSMMiteredFlange_c" => |r| feature::framedfeature(r),
         "moSketchBend_c" => |r| feature::framedfeature(r),
-        "moEmboss_c" | "moDeform_c" => |r| feature::framedfeature(r),
+        "moEmboss_c" => |r| feature::wrap::wrap(r),
+        "moDeform_c" => |r| feature::framedfeature(r),
         "moDimText_c" => |r| sketch::dimtext(r),
         "moDimController" => |r| feature::dim_controller(r),
         "moAEMRotationalMotor" => |r| feature::motion_feature(r),
@@ -239,15 +247,23 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moFeatGraphicsBodyFolder_c" => |r| feature::ftrfolder(r, "moFtrFolder_c"),
         "moMeshBodyFeatureFolder_c" => |r| feature::feature(r, "moMeshBodyFeatureFolder_c"),
         "moStock_c" => |r| feature::feature(r, "moStock_c"),
-        "moMeshFeatureContainer_c" => |r| feature::meshcontainer(r),
-        "moMeshBodyFeature_c" => |r| feature::meshbody(r),
+        "moMeshFeatureContainer_c" => {
+            |r| feature::mesh_feature(r, "moMeshFeatureContainer_c", 0, "count", false)
+        }
+        "moMeshBodyFeature_c" => |r| {
+            feature::mesh_feature(
+                r,
+                "moMeshBodyFeature_c",
+                feature::MESH_BODY_HEAD,
+                "index",
+                true,
+            )
+        },
         "moFeatSolidBodyFolder_c" => |r| feature::zero12(r, None),
         "moFeatSurfaceBodyFolder_c" => |r| feature::zero12(r, None),
         "moFeatureDimHandle_c" => |r| feature::dimension::featdimhandle(r),
         "moRefDimHandle_c" => |r| feature::dimension::refdimhandle(r),
-        "moRefDim2E_c" | "moRefDim1E_c" => {
-            |r| either(r, feature::dimension::refdim2e, refdim::refdim)
-        }
+        "moRefDim2E_c" | "moRefDim1E_c" => |r| refdim::refdim(r),
         "moFilletSurfIdRep_c" => |r| idrep::rep(r),
         "moFixedRefPlnData_c" => |r| feature::ref_plane::refplndata(r),
         "moFlatPattern_c" => |r| sheetmetal::flatpattern(r),
@@ -259,7 +275,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moFromEndSpec_c" => |r| endspec::fromendspec(r),
         "moFromSktEnt3IntSurfIdRep_c" => |r| idrep::rep(r),
         "moFromSktTopSurfIdRep_c" => |r| idrep::rep(r),
-        "moPLine_c" => |r| feature::surfacefeature(r),
+        "moPLine_c" => |r| feature::split_line::split_line(r),
         "moPLineProject_c" => |r| feature::plineproject(r),
         "moPLineSurfIdRep_c" => |r| idrep::rep(r),
         "moPLineProjIdRep_c" => |r| idrep::rep(r),
@@ -267,7 +283,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moCopySurfIdRep_c" => |r| idrep::rep(r),
         "moMoldPartingLine_c" => |r| feature::surfacefeature(r),
         "moMoldShutOffSrf_c" => |r| feature::framedfeature(r),
-        "moSweepRefSurface_c" => |r| feature::framedfeature(r),
+        "moSweepRefSurface_c" => |r| feature::surfacesweep(r),
         "moBlendRefSurface_c" => |r| feature::framedfeature(r),
         "moBlendRefSurfIdKeeper_c" => |r| feature::blendkeeper(r),
         "moSewRefSurface_c" => |r| feature::framedfeature(r),
@@ -277,7 +293,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moDelFace_c" => |r| feature::framedfeature(r),
         "moDelFaceData_c" => |r| contact::delfacedata(r),
         "moOffsetSurfData_c" => |r| contact::delfacedata(r),
-        "moCurveContact_c" => |r| contact::curvecontact(r),
+        "moCurveContact_c" => |r| {
+            feature::counted_ptrs(r, feature::COUNTED_PTR_LIMIT, "curve contact count").map(V::from)
+        },
         "moCurveContactData_c" => |r| contact::curvecontactdata(r),
         "moContactData_c" => |r| contact::contactdata(r),
         "moFillRefSurface_c" => |r| feature::framedfeature(r),
@@ -364,7 +382,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moLineAxisData_c" => |r| feature::lineaxis(r),
         "moPlaneInterAxisData_c" => |r| feature::ref_plane::planeinteraxis(r),
         "moPlanePtAxisData_c" => |r| feature::ref_plane::planeinteraxis(r),
-        "moLineBackedUpData_c" => |r| ctx::linebackup(r),
+        "moLineBackedUpData_c" => |r| ctx::segmentbackup(r),
         "moLineRef_w" => |r| sketch::sketchextref(r),
         "moProfileRef_w" => |r| sketch::sketchextref(r),
         "moLoopRef_c" => |r| refs::ref_(r),
@@ -380,7 +398,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moMaterialFolder_c" => |r| feature::matfolder(r),
         "moMaterial_c" => |r| config::material(r),
         "moMatrixIndexHelper_c" => |r| feature::matrixhelper(r),
-        "moMirPatternSurfIdRep_c" => |r| idrep::rep(r),
+        "moMirPatternSurfIdRep_c" | "moMirPatternSurfIdRep2_c" => |r| idrep::rep(r),
         "moMirrorCompFeatData_c" => |r| feature::mirrorcompdata(r),
         "moMirrorCompFeat_c" => |r| feature::mirrorcomp(r),
         "moMirrorPattern_c" => |r| feature::pattern::featpattern(r),
@@ -413,7 +431,10 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moAssembly_c" => |r| config::part(r),
         "moReference_c" => |r| feature::component_reference(r),
         "moReferencePattern_c" => |r| feature::component_reference(r),
-        "moToolboxPartSpecArray_c" => |r| feature::toolbox_spec_array(r),
+        "moToolboxPartSpecArray_c" => |r| {
+            feature::counted_ptrs(r, feature::COUNTED_PTR_LIMIT, "toolbox specification count")
+                .map(V::from)
+        },
         "moToolboxPartSpec_c" => |r| feature::toolbox_spec(r),
         "moSmartPartData_c" => |r| feature::smart_part_data(r),
         "moPerBodyChooserDataWithFileName_c" => |r| feature::perbody(r),
@@ -480,7 +501,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moRevolvSurfData_c" => |r| feature::revolvsurfdata(r),
         "moExtruRefSurfIdKeeper_c" => |r| feature::surfidkeeper(r),
         "moExtendRefSurfIdKeeper_c" => |r| feature::extendkeeper(r),
-        "moExtendRefSurfaceData_c" => |r| feature::extenddata(r),
+        "moExtendRefSurfaceData_c" => |r| feature::surface_extension::extenddata(r),
         "moRevolvRefSurfIdKeeper_c" => |r| feature::surfidkeeper(r),
         "moOffsetRefSurfIdKeeper_c" => |r| feature::surfidkeeper(r),
         "moSweepRefSurfIdKeeper_c" => |r| feature::surfidkeeper(r),
@@ -523,6 +544,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moPPGordonFeature_c" => |r| feature::dome::dome(r, "moPPGordonFeature_c"),
         "moRib_c" => |r| feature::dome::dome(r, "moRib_c"),
         "moAPattern_c" => |r| feature::fillpattern(r),
+        "moAllRangeDim_c" => |r| feature::table_pattern::all_range_dim(r),
+        "moTablePatternItemId_c" => |r| feature::table_pattern::table_pattern_item(r),
+        "moTablePattern_c" => |r| feature::pattern::featpattern(r),
         "moShell_c" => |r| either(r, feature::shell, feature::framedfeature),
         "moSegmEdgeIdRep_c" => |r| idrep::rep(r),
         "moSimpleSurfIdRep_c" => |r| idrep::rep(r),
@@ -564,7 +588,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moTempAxisRef_w" => |r| sketch::tempaxis(r),
         "moTrimRefSurface_c" | "moUnTrimRefSurf_c" => |r| feature::framedfeature(r),
         "moUnTrimRefSurfIdKeeper_c" => |r| feature::extendkeeper(r),
-        "moUnTrimRefSurfData_c" => |r| feature::extenddata(r),
+        "moUnTrimRefSurfData_c" => |r| feature::surface_extension::extenddata(r),
         "moSurfCut_c" => |r| feature::framedfeature(r),
         "moReplaceFace_c" => |r| feature::framedfeature(r),
         "moTrimWireExtEdgeIdRep_c" => |r| idrep::rep(r),
@@ -686,8 +710,6 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
     })
 }
 
-/// The value of `first` at the reader's position, or, where `first` refuses
-/// the bytes, the value of `second` read from the same position.
 fn either(r: &mut Reader<'_>, first: RuleFn, second: RuleFn) -> Res<V> {
     match r.attempt(first)? {
         Ok(value) => Ok(value),

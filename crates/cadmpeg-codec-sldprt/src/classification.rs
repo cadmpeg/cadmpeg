@@ -2,21 +2,25 @@
 //! Structural classification of native feature-history objects.
 #![deny(clippy::disallowed_methods)]
 
-use crate::records::Feature;
-use crate::records::{FeatureInputClassRole, FeatureInputRelationFamily};
+use serde::{Deserialize, Serialize};
 
-/// Canonical role of a built-in reference plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrincipalPlane {
-    /// Front plane through the model origin.
     Front,
-    /// Top plane through the model origin.
     Top,
-    /// Right plane through the model origin.
     Right,
 }
 
-/// Semantic family established by native record identity.
+impl PrincipalPlane {
+    pub(crate) const ALL: [Self; 3] = [Self::Front, Self::Top, Self::Right];
+
+    pub(crate) fn from_ordinal(ordinal: u32) -> Option<Self> {
+        Self::ALL
+            .get(usize::try_from(ordinal.checked_sub(2)?).ok()?)
+            .copied()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureClass {
     Sketch,
@@ -65,12 +69,9 @@ pub(crate) enum FeatureClass {
     Thread,
 }
 
-/// Semantic kind of a serialized native object class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeClassKind {
-    /// A native modeling operation identified by its semantic feature family.
     Operation(FeatureClass),
-    /// A native planar-surface construction feature with defining selections.
     PlanarSurface,
     Extrusion,
     SurfaceExtrusion,
@@ -200,7 +201,6 @@ impl NativeClassKind {
     }
 }
 
-/// What a feature-tree node that models nothing holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TreeNodeRole {
     Annotations,
@@ -234,7 +234,18 @@ pub(crate) enum TreeNodeRole {
     Tables,
 }
 
-/// Resolve a serialized class name through the format-wide object taxonomy.
+pub(crate) fn are_variants(left: &str, right: &str) -> bool {
+    let kind = |name| match name {
+        "moBossThin_c" | "moCutThin_c" => NativeClassKind::Extrusion,
+        _ => native_object_class(name),
+    };
+    let left = kind(left);
+    matches!(
+        left,
+        NativeClassKind::Extrusion | NativeClassKind::ProfileFeature
+    ) && left == kind(right)
+}
+
 pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
     match name {
         "moExtrusion_c" | "moICE_c" | "moCut_c" => NativeClassKind::Extrusion,
@@ -272,6 +283,7 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moMirrorPattern_c" | "moMirrorSolid_c" => NativeClassKind::MirrorPattern,
         "moAPattern_c" => NativeClassKind::Operation(FeatureClass::Pattern),
         "moSketchPattern_c" => NativeClassKind::Operation(FeatureClass::Pattern),
+        "moTablePattern_c" => NativeClassKind::Operation(FeatureClass::Pattern),
         "moMoldShutOffSrf_c" => NativeClassKind::Operation(FeatureClass::FilledSurface),
         "moCompositeCurve_c" => NativeClassKind::Operation(FeatureClass::CompositeCurve),
         "moCombineBodies_c" => NativeClassKind::Combine,
@@ -433,77 +445,11 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         | "moSketchRegion_c"
         | "moSurfaceIdRep_c"
         | "moMirPatternSurfIdRep_c"
+        | "moMirPatternSurfIdRep2_c"
         | "moWzdHoleSurfIdRep_c"
         | "sgExtEnt_c" => NativeClassKind::Auxiliary,
         _ => NativeClassKind::Unknown,
     }
-}
-
-/// Classify a feature from serialized object identity, never its display name.
-pub(crate) fn classify(feature: &Feature) -> Option<FeatureClass> {
-    let evidence = [
-        classify_input_class(feature.input_class.as_deref()),
-        classify_xml_element(&feature.xml_tag),
-        classify_type_token(&feature.kind),
-    ];
-    let mut classes = evidence.into_iter().flatten();
-    let first = classes.next()?;
-    classes.all(|class| class == first).then_some(first)
-}
-
-/// Classify a built-in principal plane from its native class and reserved identity.
-pub(crate) fn principal_plane(feature: &Feature) -> Option<PrincipalPlane> {
-    if native_object_class(feature.input_class.as_deref()?) != NativeClassKind::ReferencePlane
-        || !feature.parameters.is_empty()
-        || !feature.properties.is_empty()
-    {
-        return None;
-    }
-    match feature.source_value()? {
-        2 => Some(PrincipalPlane::Front),
-        3 => Some(PrincipalPlane::Top),
-        4 => Some(PrincipalPlane::Right),
-        _ => None,
-    }
-}
-
-/// Classify a built-in principal plane from a complete reserved-identity triplet.
-pub(crate) fn principal_plane_with_siblings(
-    feature: &Feature,
-    siblings: &[Feature],
-) -> Option<PrincipalPlane> {
-    let is_builtin_plane = |candidate: &Feature| {
-        classify(candidate) == Some(FeatureClass::ReferencePlane)
-            && candidate.parameters.is_empty()
-            && candidate.properties.is_empty()
-    };
-    let complete_triplet = |start: u32| {
-        (start..start + 3).all(|source| {
-            siblings.iter().any(|candidate| {
-                candidate.source_value() == Some(source) && is_builtin_plane(candidate)
-            })
-        })
-    };
-    let start = if complete_triplet(2) {
-        2
-    } else if complete_triplet(3) {
-        return None;
-    } else {
-        return principal_plane(feature);
-    };
-    if !is_builtin_plane(feature) {
-        return None;
-    }
-    match feature.source_value()?.checked_sub(start)? {
-        0 => Some(PrincipalPlane::Front),
-        1 => Some(PrincipalPlane::Top),
-        2 => Some(PrincipalPlane::Right),
-        _ => None,
-    }
-}
-
-fn classify_input_class(class: Option<&str>) -> Option<FeatureClass> {
-    native_object_class(class?).feature()
 }
 
 pub(crate) fn classify_xml_element(tag: &str) -> Option<FeatureClass> {
@@ -587,17 +533,58 @@ pub(crate) fn classify_type_token(kind: &str) -> Option<FeatureClass> {
     })
 }
 
+/// Design-intent role declared by a feature-input class.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FeatureInputClassRole {
+    /// Modeling operation or construction feature.
+    Feature,
+    /// Sketch container.
+    Sketch,
+    /// Sketch geometry handle.
+    SketchEntity,
+    /// Geometric sketch relation.
+    SketchConstraint,
+    /// Driving or driven dimension.
+    Dimension,
+    /// Scalar feature parameter.
+    Parameter,
+    /// Reference to another model object.
+    Reference,
+    /// Supporting serialization object.
+    Auxiliary,
+    /// Class with no typed role.
+    #[default]
+    Native,
+}
+
+/// Native sketch-relation family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FeatureInputRelationFamily {
+    /// Diameter of one circular sketch entity.
+    CircleDiameter,
+    /// Distance between two line loci.
+    LineLineDistance,
+    /// Distance between two point loci.
+    PointPointDistance,
+    /// Distance between a point locus and a line locus.
+    PointLineDistance,
+    /// Horizontal distance between two point loci.
+    PointPointHorizontalDistance,
+    /// Vertical distance between two point loci.
+    PointPointVerticalDistance,
+    /// Angle between two entity loci.
+    Angle,
+}
+
 #[cfg(test)]
 mod tests {
-    use super::TreeNodeRole;
-    use super::{
-        classify, native_object_class, principal_plane_with_siblings, FeatureClass, NativeClassKind,
-    };
+    use super::FeatureClass;
     use crate::classification::PrincipalPlane;
     use crate::records::Feature;
-    use crate::records::FeatureInputClassRole;
-    use crate::records::FeatureInputRelationFamily;
     use crate::records::FeatureSource;
+    use crate::records::{classify, principal_plane_with_siblings};
     use crate::test_support::history::bare_feature;
 
     fn feature(xml_tag: &str, name: &str, kind: &str, input_class: Option<&str>) -> Feature {
@@ -663,142 +650,6 @@ mod tests {
     }
 
     #[test]
-    fn operation_classes_classify_without_localized_type_tokens() {
-        for (class, expected) in [
-            ("moHoleWzd_c", FeatureClass::Hole),
-            ("moRevolution_c", FeatureClass::Revolve),
-            ("moRevCut_c", FeatureClass::Revolve),
-            ("moRefAxis_c", FeatureClass::ReferenceAxis),
-            ("moMirrorPattern_c", FeatureClass::Pattern),
-            ("moMirrorSolid_c", FeatureClass::Pattern),
-            ("moUnTrimRefSurf_c", FeatureClass::ExtendSurface),
-            ("moBending_c", FeatureClass::Flex),
-            ("moDome_c", FeatureClass::Dome),
-            ("moRib_c", FeatureClass::Rib),
-            ("moBlendRefSurface_c", FeatureClass::Loft),
-            ("moNetBlend_c", FeatureClass::Loft),
-            ("moSweepThread_c", FeatureClass::Thread),
-            ("moWeldMemberFeat_c", FeatureClass::Sweep),
-            ("moExtruRefSurface_c", FeatureClass::Extrude),
-            ("moCirPattern_c", FeatureClass::Pattern),
-            ("moCoordSys_c", FeatureClass::CoordinateSystem),
-            ("moPLine_c", FeatureClass::SplitFace),
-            ("moScale_c", FeatureClass::Scale),
-            ("moSculpt_c", FeatureClass::Intersect),
-            ("moRevolvRefSurf_c", FeatureClass::Revolve),
-            ("moAPattern_c", FeatureClass::Pattern),
-            ("moSketchPattern_c", FeatureClass::Pattern),
-            ("moMoldShutOffSrf_c", FeatureClass::FilledSurface),
-            ("moCompositeCurve_c", FeatureClass::CompositeCurve),
-            ("moReplaceFace_c", FeatureClass::ReplaceFace),
-        ] {
-            assert_eq!(
-                classify(&feature("Feature", "localized", "localized", Some(class))),
-                Some(expected),
-                "{class}"
-            );
-        }
-    }
-
-    #[test]
-    fn operation_tokens_classify_generic_feature_elements() {
-        for (kind, expected) in [
-            ("Dome", FeatureClass::Dome),
-            ("Rib", FeatureClass::Rib),
-            ("Surface-Trim", FeatureClass::TrimSurface),
-            ("Surface-Knit", FeatureClass::KnitSurface),
-            ("Surface-Fill", FeatureClass::FilledSurface),
-            ("Surface-Extend", FeatureClass::ExtendSurface),
-            ("Surface-Offset", FeatureClass::OffsetSurface),
-            ("SurfaceCut", FeatureClass::CutWithSurface),
-            ("Body-Move/Copy", FeatureClass::MoveBody),
-            ("Scale", FeatureClass::Scale),
-            ("3DPoint", FeatureClass::ReferencePoint),
-            ("Coordinate System", FeatureClass::CoordinateSystem),
-            ("Split Line", FeatureClass::SplitFace),
-            ("Intersect", FeatureClass::Intersect),
-        ] {
-            assert_eq!(
-                classify(&feature("Feature", "localized", kind, None)),
-                Some(expected),
-                "{kind}"
-            );
-        }
-    }
-
-    #[test]
-    fn operation_class_taxonomy_preserves_family_identity() {
-        for (name, kind, feature) in [
-            (
-                "moDome_c",
-                NativeClassKind::Operation(FeatureClass::Dome),
-                FeatureClass::Dome,
-            ),
-            ("moBlendCut_c", NativeClassKind::LoftCut, FeatureClass::Loft),
-            (
-                "moBlendRefSurface_c",
-                NativeClassKind::SurfaceLoft,
-                FeatureClass::Loft,
-            ),
-            (
-                "moExtruRefSurface_c",
-                NativeClassKind::SurfaceExtrusion,
-                FeatureClass::Extrude,
-            ),
-            (
-                "moCirPattern_c",
-                NativeClassKind::CircularPattern,
-                FeatureClass::Pattern,
-            ),
-            (
-                "moPLine_c",
-                NativeClassKind::Operation(FeatureClass::SplitFace),
-                FeatureClass::SplitFace,
-            ),
-            (
-                "moScale_c",
-                NativeClassKind::Operation(FeatureClass::Scale),
-                FeatureClass::Scale,
-            ),
-        ] {
-            let class = native_object_class(name);
-            assert_eq!(class, kind, "{name}");
-            assert_eq!(class.role(), FeatureInputClassRole::Feature, "{name}");
-            assert_eq!(class.feature(), Some(feature), "{name}");
-            assert_eq!(class.tree_node(), None, "{name}");
-        }
-
-        let planar_surface = native_object_class("moPlanarSurface_c");
-        assert_eq!(planar_surface, NativeClassKind::PlanarSurface);
-        assert_eq!(planar_surface.role(), FeatureInputClassRole::Feature);
-        assert_eq!(planar_surface.feature(), None);
-        assert_eq!(planar_surface.tree_node(), None);
-    }
-
-    #[test]
-    fn serialized_type_tokens_classify_generic_feature_elements() {
-        for (kind, class) in [
-            ("Helix/Spiral", FeatureClass::Helix),
-            ("Surface-Sweep", FeatureClass::Sweep),
-            ("Thicken", FeatureClass::Thicken),
-        ] {
-            assert_eq!(
-                classify(&feature("Feature", "localized display name", kind, None)),
-                Some(class),
-                "{kind}"
-            );
-        }
-    }
-
-    #[test]
-    fn hole_wizard_element_is_a_hole_independent_of_display_language() {
-        assert_eq!(
-            classify(&feature("HoleWizard", "localized", "localized", None)),
-            Some(FeatureClass::Hole)
-        );
-    }
-
-    #[test]
     fn conflicting_native_identities_are_not_classified() {
         assert_eq!(
             classify(&feature(
@@ -809,206 +660,5 @@ mod tests {
             )),
             None
         );
-    }
-
-    #[test]
-    fn native_taxonomy_carries_orthogonal_object_semantics() {
-        let plane = native_object_class("moRefPlane_c");
-        assert_eq!(plane, NativeClassKind::ReferencePlane);
-        assert_eq!(plane.role(), FeatureInputClassRole::Reference);
-        assert_eq!(plane.feature(), Some(FeatureClass::ReferencePlane));
-        assert_eq!(plane.tree_node(), None);
-
-        let folder = native_object_class("moSolidBodyFolder_c");
-        assert_eq!(folder.role(), FeatureInputClassRole::Auxiliary);
-        assert_eq!(folder.feature(), None);
-        assert_eq!(folder.tree_node(), Some(TreeNodeRole::SolidBodies));
-
-        let markup = native_object_class("moInkMarkupFolder_c");
-        assert_eq!(markup.role(), FeatureInputClassRole::Auxiliary);
-        assert_eq!(markup.tree_node(), Some(TreeNodeRole::Markups));
-
-        for class in ["moMirPatternSurfIdRep_c", "moWzdHoleSurfIdRep_c"] {
-            let output = native_object_class(class);
-            assert_eq!(output.role(), FeatureInputClassRole::Auxiliary, "{class}");
-            assert_eq!(output.feature(), None, "{class}");
-            assert_eq!(output.tree_node(), None, "{class}");
-        }
-
-        for class in ["moCosmeticThread_c", "moDerivedCosmeticThread_c"] {
-            let thread = native_object_class(class);
-            assert_eq!(thread, NativeClassKind::CosmeticThread, "{class}");
-            assert_eq!(thread.role(), FeatureInputClassRole::Feature, "{class}");
-            assert_eq!(
-                thread.feature(),
-                Some(FeatureClass::CosmeticThread),
-                "{class}"
-            );
-            assert_eq!(thread.tree_node(), None, "{class}");
-        }
-
-        for (class, role) in [
-            ("moAmbientLight_c", TreeNodeRole::AmbientLight),
-            ("moDetailFolder_c", TreeNodeRole::Details),
-            ("moDirectionLight_c", TreeNodeRole::DirectionalLight),
-            ("moEnvFolder_c", TreeNodeRole::LightsAndCameras),
-            ("moSensor_c", TreeNodeRole::Sensors),
-            ("moSensorFolder_c", TreeNodeRole::Sensors),
-            ("moFtrFolder_c", TreeNodeRole::FeatureFolder),
-            ("moFoldUpDownSketchFolder_c", TreeNodeRole::FeatureFolder),
-            ("moRefPlaneFtrFolder_c", TreeNodeRole::FeatureFolder),
-            ("moRefAxisFtrFolder_c", TreeNodeRole::FeatureFolder),
-            ("moRefPointFtrFolder_c", TreeNodeRole::FeatureFolder),
-            ("moProfileFtrFolder_c", TreeNodeRole::FeatureFolder),
-            ("moCurveFtrFolder_c", TreeNodeRole::FeatureFolder),
-            ("moFeatSolidBodyFolder_c", TreeNodeRole::SolidBodies),
-            ("moFeatGraphicsBodyFolder_c", TreeNodeRole::SolidBodies),
-            ("moPointLight_c", TreeNodeRole::PointLight),
-            ("moSpotLight_c", TreeNodeRole::SpotLight),
-            ("moCutListFolder_c", TreeNodeRole::CutListItem),
-            ("moTableFolder_c", TreeNodeRole::Tables),
-            ("moConfigTableFolder_c", TreeNodeRole::Tables),
-            ("moConfigTableFeature_c", TreeNodeRole::Tables),
-            ("moDesignTableFeature_c", TreeNodeRole::Tables),
-            ("moMeasurementFolder_c", TreeNodeRole::Measurements),
-            ("moMoldSrfBodyFolder_c", TreeNodeRole::SurfaceBodies),
-            ("moPosGroupFolder_c", TreeNodeRole::MateReferences),
-            ("moNativeConfigurationTableFeature_c", TreeNodeRole::Tables),
-            ("moMateReferenceGroupFolder_c", TreeNodeRole::MateReferences),
-            ("moMateCoincident", TreeNodeRole::MateReferences),
-            ("moMateConcentric", TreeNodeRole::MateReferences),
-            ("moMeshBodyFeatureFolder_c", TreeNodeRole::SolidBodies),
-            ("moLiveSectionFolder_c", TreeNodeRole::LiveSections),
-            ("moInkMarkupView_c", TreeNodeRole::Markups),
-        ] {
-            let folder = native_object_class(class);
-            assert_eq!(folder.role(), FeatureInputClassRole::Auxiliary, "{class}");
-            assert_eq!(folder.feature(), None, "{class}");
-            assert_eq!(folder.tree_node(), Some(role), "{class}");
-        }
-
-        let origin = native_object_class("moOriginProfileFeature_c");
-        assert_eq!(origin, NativeClassKind::OriginProfileFeature);
-        assert_eq!(origin.role(), FeatureInputClassRole::Feature);
-        assert_eq!(origin.feature(), None);
-        assert_eq!(origin.tree_node(), Some(TreeNodeRole::ModelOrigin));
-
-        for (name, kind, feature) in [
-            (
-                "moSketchBlockDef_c",
-                NativeClassKind::SketchBlockDefinition,
-                FeatureClass::SketchBlockDefinition,
-            ),
-            (
-                "moSketchBlockInst_c",
-                NativeClassKind::SketchBlockInstance,
-                FeatureClass::SketchBlockInstance,
-            ),
-        ] {
-            let block = native_object_class(name);
-            assert_eq!(block, kind, "{name}");
-            assert_eq!(block.role(), FeatureInputClassRole::Feature, "{name}");
-            assert_eq!(block.feature(), Some(feature), "{name}");
-        }
-
-        for name in [
-            "moCompReferenceCurve_c",
-            "moCompSurfaceBody_c",
-            "moConstSurfRef_w",
-            "moEndPointRef_w",
-            "moGeneralCurveRef_w",
-            "moLineRef_w",
-            "moSingleFaceRef_w",
-            "moSolidRef_w",
-        ] {
-            let reference = native_object_class(name);
-            assert_eq!(reference, NativeClassKind::Reference, "{name}");
-            assert_eq!(reference.role(), FeatureInputClassRole::Reference, "{name}");
-        }
-
-        let relation = native_object_class("sgPntPntDist");
-        assert_eq!(
-            relation,
-            NativeClassKind::SketchRelation(FeatureInputRelationFamily::PointPointDistance)
-        );
-        let diameter = native_object_class("sgCircleDim");
-        assert_eq!(
-            diameter,
-            NativeClassKind::SketchRelation(FeatureInputRelationFamily::CircleDiameter)
-        );
-        assert_eq!(diameter.role(), FeatureInputClassRole::SketchConstraint);
-
-        for name in [
-            "sgArcHandle",
-            "sgEntHandle",
-            "sgLineHandle",
-            "sgPointHandle",
-            "sgSplineHandle",
-        ] {
-            let entity = native_object_class(name);
-            assert_eq!(entity, NativeClassKind::SketchEntity, "{name}");
-            assert_eq!(entity.role(), FeatureInputClassRole::SketchEntity, "{name}");
-        }
-
-        for name in [
-            "AngleDim_c",
-            "moDisplayAngularDim_c",
-            "moDisplayDim_c",
-            "moDisplayLinearPattCntDim_c",
-            "moNumberDim_c",
-            "moScalerDim_c",
-            "moSkDimHandleLinearPattCnt_c",
-            "moSkDimHandleOffset_c",
-            "sgDimEntityHelpData_c",
-            "sgLinearPattCntDim",
-            "sgOffsetDim",
-            "sgSkOffsetDim",
-        ] {
-            let dimension = native_object_class(name);
-            assert_eq!(dimension, NativeClassKind::Dimension, "{name}");
-            assert_eq!(dimension.role(), FeatureInputClassRole::Dimension, "{name}");
-        }
-
-        assert_eq!(
-            native_object_class("futureClass_c"),
-            NativeClassKind::Unknown
-        );
-    }
-
-    #[test]
-    fn every_known_feature_class_has_projection_role() {
-        for name in [
-            "moExtrusion_c",
-            "moICE_c",
-            "moCut_c",
-            "Fillet_c",
-            "VarFillet_c",
-            "Chamfer_c",
-            "moOriginProfileFeature_c",
-            "moProfileFeature_c",
-            "mo3DProfileFeature_c",
-            "moSketchBlockDef_c",
-            "moSketchBlockInst_c",
-            "moRefPlane_c",
-            "moThicken_c",
-            "moSweep_c",
-            "moSweepRefSurface_c",
-            "moHelix_c",
-            "moLPattern_c",
-            "moCurvePattern_c",
-            "moCombineBodies_c",
-            "moDeleteBody_c",
-        ] {
-            let class = native_object_class(name);
-            assert!(
-                class.feature().is_some() || class.tree_node().is_some(),
-                "missing projection role for {name}"
-            );
-            assert_ne!(
-                class.role(),
-                FeatureInputClassRole::Native,
-                "missing role for {name}"
-            );
-        }
     }
 }

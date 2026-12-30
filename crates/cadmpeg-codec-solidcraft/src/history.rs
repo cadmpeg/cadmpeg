@@ -18,88 +18,116 @@ mod assembly;
 mod bind;
 mod constraints;
 mod expr;
-mod make;
+mod fabrication;
+mod fields;
+pub(crate) mod make;
+mod motion;
 pub(crate) mod names;
 mod operations;
+mod records;
+mod routes;
+mod rules;
 mod sketch;
+mod welds;
 
+pub(crate) fn is_reserved_name(name: &str) -> bool {
+    expr::is_reserved_name(name)
+}
+
+pub(crate) fn origin_plane(name: &str) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+    let frame = sketch::origin_plane(name)?;
+    Some((frame.origin, frame.x, frame.normal()))
+}
+
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::changes::projection::project_layer;
+use cadmpeg_ir::codec_id;
 use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, FrameValue};
-use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, NameTable, TopoName};
+use cadmpeg_ir::design::names::{NameEntry, NameTable, TopoName};
 use cadmpeg_ir::design::ops::shared::{Limit, RadialDimension, Span};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityRole, Planar, PlanarCurve, Sketch, SketchEntity,
     SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::ops::swept::{
-    Extrude, ExtrudeDirection, ExtrudeOrigin, Primitive, PrimitiveShape, Revolve,
+    DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft, Primitive,
+    PrimitiveShape, Revolve,
 };
-use cadmpeg_ir::design::options::{NativeOptions, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::regions::linear_form::LinearForm;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
+use cadmpeg_ir::design::stated_relation::{CurvePoint, EntityClass};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::Exactness;
 use serde_json::{Map, Value};
 
+use crate::document::{is_list, list};
 use crate::loss::SolidcraftLossCode;
 use constraints::DimensionParameter;
 use expr::{Kind, Scope};
+use records::{Decoded, Records};
 use sketch::{Frame, V3};
-
-/// What decoding the history gave.
-#[derive(Debug, Default)]
-pub(crate) struct Outcome {
-    /// The losses of the history.
-    pub(crate) losses: Vec<LossNote>,
-}
 
 fn malformed(error: impl std::fmt::Display) -> CodecError {
     CodecError::malformed(format_args!("solidcraft history record: {error}"))
 }
 
-/// Counts of the history's untransferred content.
 #[derive(Default)]
 struct Tally {
+    /// Feature records without an id of their own.
+    nameless: usize,
     native: BTreeMap<String, usize>,
     unresolved: usize,
     curves: usize,
+    selections: usize,
     planes: usize,
     native_constraints: usize,
     dropped_constraints: usize,
+    parameters_undecoded: usize,
+    unlinked_parameters: usize,
+    rounded_counts: usize,
+    unit_param_assumed: bool,
+    power_sign_assumed: bool,
+    revolve_side_assumed: bool,
+    omitted: Vec<Omitted>,
 }
 
-/// A sketch the later features can use: its frame, points, and record.
+#[derive(Debug)]
+struct Omitted {
+    owner: String,
+    fields: Vec<String>,
+}
+
 struct SketchUse {
     frame: Frame,
     points: Vec<Option<sketch::SketchPoint>>,
     body: Value,
-    /// The ids of the curves that are neutral entities.
     entities: BTreeSet<String>,
 }
 
-/// The state of one walk over the feature records.
 struct Walk<'w, 'c> {
     ctx: &'w DecodeContext<'c>,
     scope: Scope,
@@ -108,28 +136,45 @@ struct Walk<'w, 'c> {
     tally: Tally,
     sketches: BTreeMap<u64, SketchUse>,
     planes: BTreeMap<u64, Frame>,
-    /// The feature that owns each model parameter, by parameter name.
+    axes: assembly::ResolvedAxes,
     owners: BTreeMap<String, u64>,
-    /// The parameters of dimensions without a design parameter, with their
-    /// sketch features.
     dimension_parameters: Vec<(u64, DimensionParameter)>,
-    /// The features in timeline order, with their record ids and components.
+    formulas: Vec<expr::Owned>,
     features: Vec<(u64, u64, Feature)>,
-    /// Extrude face-name flags, by source feature id.
     faces: BTreeMap<u64, names::ExtrudeFace>,
-    /// Timeline index of each feature id, in document order.
     order: BTreeMap<u64, usize>,
-    /// The feature that creates each source body name.
-    bodies: BTreeMap<String, u64>,
-    /// Count parameters stored as integers.
+    /// The names of the bodies that the features so far make.
+    bodies: bind::BodyNames,
     integers: BTreeSet<String>,
-    /// The replay class of each decoded feature.
     replays: BTreeMap<u64, crate::seed_replay::SeedReplay>,
 }
 
-/// Decodes the feature history of `document` into `ir`. `outputs` maps a
-/// feature id to the bodies of the final state that it made, and
-/// `components` a component id to the bodies it owns.
+/// What decoding the product structure and the feature history gave.
+#[derive(Default)]
+pub(crate) struct History {
+    /// The annotations of the feature history.
+    pub(crate) annotations: AnnotationBuilder,
+    /// The classes of the content that no neutral record states, beside that
+    /// of the joints.
+    pub(crate) unread: BTreeSet<ArenaClass>,
+    /// Whether the `assembly` section holds content that no neutral record
+    /// states.
+    pub(crate) unread_joints: bool,
+    /// The sections of the design's other records that hold content that no
+    /// neutral record states.
+    pub(crate) unread_sections: BTreeSet<&'static str>,
+    /// Whether the `timeline_groups` section holds content that no neutral
+    /// folder states.
+    pub(crate) unread_timeline_groups: bool,
+    /// Persistent face-name catalog from the decoded timeline.
+    pub(crate) face_names: names::FaceNameCatalog,
+}
+
+/// Decodes the product structure of `document` into `ir` and, at design depth,
+/// its feature history. The history is one part: where it does not decode, the
+/// product structure and the model stand. `outputs` maps a feature id to the
+/// bodies of the final state that it made, and `components` a component id to
+/// the bodies it owns.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     document: &Map<String, Value>,
@@ -137,68 +182,268 @@ pub(crate) fn decode(
     outputs: &BTreeMap<u64, Vec<BodyId>>,
     components: &BTreeMap<u64, Vec<BodyId>>,
     ir: &mut CadIr,
-    annotations: &mut AnnotationBuilder,
-) -> Result<Outcome, CodecError> {
-    let mut outcome = Outcome::default();
+    losses: &mut Vec<LossNote>,
+) -> Result<History, CodecError> {
     let migrated = crate::migrate::upgrade(version, document);
     let document = migrated.as_ref().unwrap_or(document);
-    let Some(features) = document.get("features").and_then(Value::as_array) else {
-        return Ok(outcome);
-    };
-    ctx.charge_entities(u64_from_index(features.len()), "solidcraft feature history")?;
-    let params = document
-        .get("params")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    let designs = ctx.depth() >= DecodeDepth::Design;
-    let scope = Scope::of(params);
-    let integers = bind::integer_names(&scope, features);
-    let bodies = bind::body_creators(features);
-    let mut walk = Walk {
-        ctx,
-        scope,
-        ir,
-        tally: Tally::default(),
-        sketches: BTreeMap::new(),
-        planes: BTreeMap::new(),
-        owners: BTreeMap::new(),
-        dimension_parameters: Vec::new(),
-        features: Vec::new(),
-        faces: BTreeMap::new(),
-        order: BTreeMap::new(),
-        bodies,
-        integers,
-        replays: BTreeMap::new(),
-        annotations,
-    };
-    // Below design depth the document gives its product structure alone.
-    if !designs {
-        let assembled = walk.assembly(document, components)?;
-        outcome.losses.extend(assembled.losses);
-        return Ok(outcome);
+    let mut history = History::default();
+    let features = list(document, "features");
+    let params = list(document, "params");
+    for (names, class) in [
+        (["features", "params"], ArenaClass::Design),
+        (["components", "occurrences"], ArenaClass::Model),
+    ] {
+        if !names.iter().all(|name| is_list(document, name)) {
+            history.unread.insert(class);
+        }
     }
-    let mut seen = BTreeSet::new();
-    for record in features {
-        let Some(feature_id) = record.get("id").and_then(Value::as_u64) else {
-            continue;
+    ctx.charge_entities(u64_from_index(features.len()), "solidcraft feature history")?;
+    let mut structure = assembly::Assembly { ctx, ir }.decode_structure(document, components)?;
+    losses.append(&mut structure.losses);
+    if structure.unread_occurrences {
+        history.unread.insert(ArenaClass::Model);
+    }
+    if ctx.depth() < DecodeDepth::Design {
+        let mut assembled = assembly::Assembly { ctx, ir }.decode_joints(
+            document,
+            &assembly::ResolvedAxes::default(),
+            None,
+        )?;
+        losses.append(&mut assembled.losses);
+        history.unread_joints = assembled.unread_joints || !assembled.joints.is_empty();
+        if !(features.is_empty() && params.is_empty()) {
+            history.unread.insert(ArenaClass::Design);
+        }
+        return Ok(history);
+    }
+    let has_joints = document
+        .get("assembly")
+        .and_then(|assembly| assembly.get("joints"))
+        .and_then(Value::as_array)
+        .is_some_and(|joints| !joints.is_empty());
+    let projected = project_layer(ctx, &codec_id!("solidcraft"), ir, losses, |ir, losses| {
+        let mut annotations = AnnotationBuilder::new();
+        let scope = Scope::of(params);
+        let integers = bind::integer_names(&scope, features);
+        let mut walk = Walk {
+            ctx,
+            scope,
+            ir,
+            tally: Tally::default(),
+            sketches: BTreeMap::new(),
+            planes: BTreeMap::new(),
+            axes: assembly::ResolvedAxes::default(),
+            owners: BTreeMap::new(),
+            dimension_parameters: Vec::new(),
+            formulas: Vec::new(),
+            features: Vec::new(),
+            faces: BTreeMap::new(),
+            order: BTreeMap::new(),
+            bodies: bind::BodyNames::default(),
+            integers,
+            replays: BTreeMap::new(),
+            annotations: &mut annotations,
         };
-        if !seen.insert(feature_id) {
-            return Err(malformed(format_args!(
-                "two features have the id {feature_id}"
+        let mut seen = BTreeSet::new();
+        for record in features {
+            let feature_id = record.get("id").and_then(Value::as_u64);
+            let Some(feature_id) = feature_id.filter(|id| seen.insert(*id)) else {
+                walk.tally.nameless += 1;
+                walk.bodies.read(None, record);
+                continue;
+            };
+            walk.feature(feature_id, record)?;
+            walk.bodies.read(Some(feature_id), record);
+        }
+        let records = Records {
+            root: make::product_id("0"),
+            scope: &walk.scope,
+            faces: names::FaceCatalog {
+                faces: &walk.faces,
+                order: &walk.order,
+                bodies: &walk.bodies,
+            },
+            sketches: &walk.sketches,
+            bodies: &walk.bodies,
+            occurrences: walk
+                .ir
+                .model
+                .occurrences
+                .iter()
+                .map(|occurrence| occurrence.id.clone())
+                .collect(),
+        };
+        let mut assembled = assembly::Assembly { ctx, ir: walk.ir }.decode_joints(
+            document,
+            &walk.axes,
+            Some(&records),
+        )?;
+        losses.append(&mut assembled.losses);
+        let mut unread_sections = BTreeSet::new();
+        let mut kept = Kept {
+            losses,
+            omitted: &mut walk.tally.omitted,
+            unread_sections: &mut unread_sections,
+        };
+        let motions = std::mem::take(&mut assembled.motions);
+        let motion = SolidcraftLossCode::MotionUndecoded;
+        walk.formulas.extend(motions.formulas);
+        assembled
+            .joints
+            .extend(kept.keep(motion, motions.couplings, |link| link.id.as_str()));
+        let design = &mut walk.ir.design;
+        design.motion_studies = kept.keep(motion, motions.studies, |study| study.id.as_str());
+        design.motion_traces = kept.keep(motion, motions.traces, |trace| trace.id.as_str());
+        design.contact_sets = kept.keep(motion, motions.contacts, |set| set.id.as_str());
+        design.welds = kept.keep(
+            SolidcraftLossCode::WeldUndecoded,
+            welds::decode(&records, document),
+            |weld| weld.id.as_str(),
+        );
+        design.cable_routes = kept.keep(
+            SolidcraftLossCode::CableRouteUndecoded,
+            routes::decode(&records, document),
+            |route| route.id.as_str(),
+        );
+        let (rules, unread_rules) = rules::decode(&records, document);
+        design.configuration_rules.extend(rules);
+        kept.keep(
+            SolidcraftLossCode::ConfigurationUndecoded,
+            unread_rules,
+            |()| "a configuration rule",
+        );
+        ctx.charge_entities(
+            u64_from_index(
+                design.welds.len()
+                    + design.cable_routes.len()
+                    + design.motion_studies.len()
+                    + design.motion_traces.len()
+                    + design.contact_sets.len(),
+            ),
+            "solidcraft design records",
+        )?;
+        let unread_joints = assembled.unread_joints || unread_sections.remove("assembly");
+        let (folders, unread_timeline_groups) = timeline_folders(document, &walk.order);
+        if unread_timeline_groups {
+            losses.push(SolidcraftLossCode::DocumentSectionUndecoded.note(
+                "some timeline_groups entries cannot be represented as contiguous timeline \
+                 folders and stay in the retained section",
+            ));
+        }
+        walk.design(params, outputs, assembled, folders)?;
+        losses.extend(walk.tally.losses());
+        let unread = walk.tally.unread();
+        let face_names = names::FaceNameCatalog::new(walk.faces, walk.order, walk.bodies);
+        Ok(Projected {
+            annotations,
+            unread,
+            unread_joints,
+            unread_timeline_groups,
+            unread_sections,
+            face_names,
+        })
+    })?;
+    let unread = match projected {
+        Some(projected) => {
+            history.annotations = projected.annotations;
+            history.unread_joints = projected.unread_joints;
+            history.unread_timeline_groups = projected.unread_timeline_groups;
+            history.unread_sections = projected.unread_sections;
+            history.face_names = projected.face_names;
+            projected.unread
+        }
+        None => {
+            history.unread_joints |= has_joints;
+            history.unread_timeline_groups |= document.contains_key("timeline_groups");
+            history.unread_sections.extend(RECORD_SECTIONS);
+            true
+        }
+    };
+    if unread {
+        history.unread.insert(ArenaClass::Design);
+    }
+    Ok(history)
+}
+
+/// The sections whose records decode only at design depth, beside the
+/// timeline.
+pub(crate) const RECORD_SECTIONS: &[&str] = &[
+    "welds",
+    "weld_bodies",
+    "weld_sequence",
+    "cable_routes",
+    "configs",
+];
+
+/// What the feature history gave where it decoded.
+struct Projected {
+    annotations: AnnotationBuilder,
+    unread: bool,
+    unread_joints: bool,
+    unread_timeline_groups: bool,
+    unread_sections: BTreeSet<&'static str>,
+    face_names: names::FaceNameCatalog,
+}
+
+/// Where the parts of design records that no neutral record states go.
+struct Kept<'a> {
+    losses: &'a mut Vec<LossNote>,
+    omitted: &'a mut Vec<Omitted>,
+    unread_sections: &'a mut BTreeSet<&'static str>,
+}
+
+impl Kept<'_> {
+    /// The records of `decoded`, with a loss of `code` for the rest.
+    fn keep<T>(
+        &mut self,
+        code: SolidcraftLossCode,
+        decoded: Decoded<T>,
+        owner: impl Fn(&T) -> &str,
+    ) -> Vec<T> {
+        self.unread_sections.extend(decoded.unread_sections);
+        if !decoded.dropped.is_empty() {
+            self.losses.push(code.note(format!(
+                "{} have no neutral form and stay in the retained section",
+                decoded.dropped.join(", ")
             )));
         }
-        walk.feature(feature_id, record)?;
+        let mut records = Vec::new();
+        for (record, fields) in decoded.records {
+            if !fields.is_empty() {
+                self.omitted.push(Omitted {
+                    owner: owner(&record).to_owned(),
+                    fields,
+                });
+            }
+            records.push(record);
+        }
+        records
     }
-    let mut assembled = walk.assembly(document, components)?;
-    outcome.losses.append(&mut assembled.losses);
-    walk.design(params, outputs, components, assembled)?;
-    outcome.losses.extend(walk.tally.losses());
-    Ok(outcome)
 }
 
 impl Tally {
+    /// Whether the document holds history content that no record of the design
+    /// states.
+    fn unread(&self) -> bool {
+        self.nameless
+            + self.omitted.len()
+            + self.curves
+            + self.dropped_constraints
+            + self.planes
+            + self.parameters_undecoded
+            + self.unlinked_parameters
+            > 0
+    }
+
     fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
+        if self.nameless > 0 {
+            losses.push(SolidcraftLossCode::HistoryUndecoded.note(format!(
+                "{} feature records have no id that reads, or that of an earlier record, and stay \
+                 in the retained document",
+                self.nameless
+            )));
+        }
         if !self.native.is_empty() {
             let total: usize = self.native.values().sum();
             losses.push(SolidcraftLossCode::HistoryUndecoded.note(format!(
@@ -218,11 +463,23 @@ impl Tally {
                     .join(", ")
             )));
         }
+        for Omitted { owner, fields } in &self.omitted {
+            losses.push(SolidcraftLossCode::NativeValueOmitted.note(format!(
+                "{owner}: {} have no native option and stay in the retained document",
+                fields.join(", ")
+            )));
+        }
         if self.curves > 0 {
             losses.push(SolidcraftLossCode::SketchCurveUntyped.note(format!(
-                "{} sketch curves (periodic splines, splines with tangent handles) have no \
-                 neutral entity and stay in the retained document",
+                "{} sketch curves (periodic splines, splines with tangent handles, arcs that do \
+                 not end on their circle) have no neutral entity and stay in the retained document",
                 self.curves
+            )));
+        }
+        if self.selections > 0 {
+            losses.push(SolidcraftLossCode::SelectionUnread.note(format!(
+                "{} selections hold a name that is not read, or no name",
+                self.selections
             )));
         }
         if self.native_constraints + self.dropped_constraints > 0 {
@@ -247,17 +504,129 @@ impl Tally {
                 self.planes
             )));
         }
+        if self.parameters_undecoded > 0 {
+            losses.push(SolidcraftLossCode::ParametersUndecoded.note(format!(
+                "{} parameter expressions did not evaluate and keep no cached value",
+                self.parameters_undecoded
+            )));
+        }
+        if self.unlinked_parameters > 0 {
+            losses.push(SolidcraftLossCode::ParametersUndecoded.note(format!(
+                "{} sketch dimensions name a parameter that could not be linked because its \
+                 quantity does not match or it did not evaluate",
+                self.unlinked_parameters
+            )));
+        }
+        if self.rounded_counts > 0 {
+            losses.push(SolidcraftLossCode::HistoryPatternCountRounded.note(format!(
+                "{} pattern count expressions were not whole and were rounded to the nearest \
+                 integer",
+                self.rounded_counts
+            )));
+        }
+        if self.unit_param_assumed {
+            losses.push(SolidcraftLossCode::HistoryUnitParamAssumed.note(
+                "a parameter with the name of a unit was read as the parameter both alone and \
+                 after a number",
+            ));
+        }
+        if self.power_sign_assumed {
+            losses.push(
+                SolidcraftLossCode::HistoryPowerSignAssumed
+                    .note("an unparenthesized minus before a power operator was read as (-a)^b"),
+            );
+        }
+        if self.revolve_side_assumed {
+            losses.push(SolidcraftLossCode::HistoryRevolveSideAssumed.note(
+                "a partial revolve profile spanned the axis, so its side was chosen from the \
+                 mean of its bounding curve endpoints",
+            ));
+        }
         losses
     }
 }
 
-/// A revolve profile within this distance of its axis, in millimetres, is on it.
 pub(crate) const PROFILE_ON_AXIS_MM: f64 = 1.0e-9;
 
-/// How far past a full turn a revolve angle may round and still be one.
-const FULL_TURN_ROUNDING: f64 = 1.0e-12;
+/// The fields of one run of a rectangular pattern record.
+pub(crate) struct RunFields {
+    pub(crate) direction: &'static str,
+    pub(crate) count: &'static str,
+    pub(crate) spacing: &'static str,
+    /// [`COUNT_EXTENT`] where `extent` states the run instead of `spacing`.
+    pub(crate) distance: &'static str,
+    pub(crate) extent: &'static str,
+    pub(crate) alignment: &'static str,
+    pub(crate) reversed: &'static str,
+}
 
-/// The operation kinds this decoder gives neutral semantics.
+pub(crate) const RUN_FIELDS: [RunFields; 2] = [
+    RunFields {
+        direction: "dir1",
+        count: "count1",
+        spacing: "spacing1",
+        distance: "distance1",
+        extent: "extent1",
+        alignment: "alignment",
+        reversed: "reversed",
+    },
+    RunFields {
+        direction: "dir2",
+        count: "count2",
+        spacing: "spacing2",
+        distance: "distance2",
+        extent: "extent2",
+        alignment: "alignment2",
+        reversed: "reversed2",
+    },
+];
+pub(crate) const COUNT_EXTENT: &str = "count_extent";
+
+const BOOLEAN_OPS: [(&str, BooleanOp); 3] = [
+    ("join", BooleanOp::Join),
+    ("cut", BooleanOp::Cut),
+    ("intersect", BooleanOp::Intersect),
+];
+
+/// The name of `operation` in a record. `None` for one that no record states.
+pub(crate) fn boolean_name(operation: &BooleanOp) -> Option<&'static str> {
+    let mut operations = BOOLEAN_OPS.iter();
+    operations
+        .find(|(_, op)| op == operation)
+        .map(|(name, _)| *name)
+}
+
+/// How far a sketch point may lie from the end or centre of the curve that it
+/// defines.
+pub(crate) const POINT_ROLE_AGREEMENT_MM: f64 = 1.0e-5;
+
+/// How far, in radians, the rounding of its source moves a full turn.
+/// `writer::expr::turn_degrees` uses the tighter 1e-9 deg band so bound angles near `TAU` stay parameterized; literal and bound spans give the same result in sketch and body patterns.
+const FULL_TURN_ROUNDING: f64 = 1.0e-9;
+
+pub(crate) fn curve_side(geometry: Option<&PlanarCurve>, reversed: bool) -> Option<&'static str> {
+    match geometry {
+        Some(PlanarCurve::Line { .. }) => Some(if reversed { "right" } else { "left" }),
+        Some(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. }) => {
+            Some(if reversed { "outside" } else { "inside" })
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn is_full_turn(angle: f64) -> bool {
+    (angle.abs() - TAU).abs() <= FULL_TURN_ROUNDING
+}
+
+/// `angle`, in radians, with a full turn made exact.
+pub(crate) fn rounded_turn(angle: f64) -> f64 {
+    if is_full_turn(angle) {
+        TAU.copysign(angle)
+    } else {
+        angle
+    }
+}
+
 const TYPED: &[&str] = &[
     "sketch",
     "extrude",
@@ -279,6 +648,8 @@ const TYPED: &[&str] = &[
     "sweep",
     "loft",
     "construction_plane",
+    "construction_axis",
+    "sheet_contour",
     "coil",
     "offset_face",
     "delete_face",
@@ -287,11 +658,16 @@ const TYPED: &[&str] = &[
     "split_face",
     "draft",
     "thread",
+    "cell_grid",
+    "living_hinge",
+    "finger_joint",
+    "tab_slot",
 ];
 
 impl Walk<'_, '_> {
     fn feature(&mut self, feature_id: u64, record: &Value) -> Result<(), CodecError> {
         self.order.insert(feature_id, self.order.len());
+        self.scope.enter(feature_id.to_string());
         let kind = record
             .get("type")
             .and_then(Value::as_str)
@@ -321,35 +697,120 @@ impl Walk<'_, '_> {
                 self.planes.insert(feature_id, frame);
             }
         }
+        if kind == "construction_axis" {
+            if let Some(line) = record
+                .get("def")
+                .and_then(|def| sketch::construction_axis(def, &self.scope, &self.planes))
+            {
+                let component = record.get("component").and_then(Value::as_u64).unwrap_or(0);
+                self.axes.insert(
+                    feature_id,
+                    component,
+                    record.get("name").and_then(Value::as_str),
+                    line,
+                );
+            }
+        }
         let operation = match kind {
             "sketch" => self.sketch(record, &key, feature_id)?,
-            "extrude" => extrude(record, &self.scope, &self.sketches, &self.bodies),
-            "revolve" => revolve(record, &self.scope, &self.sketches, &self.bodies),
+            "extrude" => extrude(
+                record,
+                &self.scope,
+                &self.sketches,
+                &self.bodies,
+                &self.ir.design.sketch_entities,
+            ),
+            "revolve" => revolve(
+                record,
+                &self.scope,
+                &self.sketches,
+                &self.bodies,
+                &self.ir.design.sketch_entities,
+                &mut self.tally.revolve_side_assumed,
+            ),
             "box" | "cylinder" | "cone" | "sphere" | "torus" => {
                 primitive(kind, record, &self.scope, &self.bodies)
             }
-            _ => operations::Inputs {
-                scope: &self.scope,
-                planes: &self.planes,
-                sketches: &self.sketches,
-                faces: names::FaceCatalog {
-                    faces: &self.faces,
-                    order: &self.order,
-                },
-                integers: &self.integers,
-                replays: &self.replays,
-                bodies: &self.bodies,
+            _ => {
+                let inputs = operations::Inputs {
+                    scope: &self.scope,
+                    planes: &self.planes,
+                    sketches: &self.sketches,
+                    faces: names::FaceCatalog {
+                        faces: &self.faces,
+                        order: &self.order,
+                        bodies: &self.bodies,
+                    },
+                    integers: &self.integers,
+                    replays: &self.replays,
+                    bodies: &self.bodies,
+                    unread: Cell::new(0),
+                    omitted: RefCell::new(Vec::new()),
+                };
+                let operation = inputs.operation(kind, record);
+                if operation.is_some() {
+                    self.tally.selections += inputs.unread.get();
+                    let omitted = inputs.omitted.into_inner();
+                    if !omitted.is_empty() {
+                        self.tally.omitted.push(Omitted {
+                            owner: format!("feature {feature_id}"),
+                            fields: omitted,
+                        });
+                    }
+                }
+                operation
             }
-            .operation(kind, record),
         };
+        let (rounded, unit_param, power_sign) = self.scope.take_assumptions();
+        self.tally.rounded_counts += rounded;
+        self.tally.unit_param_assumed |= unit_param;
+        self.tally.power_sign_assumed |= power_sign;
+        let formulas = self.scope.take_formulas();
+        let unread_bodies = self.bodies.take_unread();
         let operation = match operation {
-            Some(operation) => operation,
+            Some(operation) => {
+                if make::unknown_operation(record) {
+                    self.tally.omitted.push(Omitted {
+                        owner: format!("feature {feature_id}"),
+                        fields: vec!["operation".to_owned()],
+                    });
+                }
+                let unread_profile = match &operation {
+                    FeatureOperation::Extrude(extrude) => Some(&extrude.profile.picks),
+                    FeatureOperation::Revolve(revolve) => Some(&revolve.profile.picks),
+                    _ => None,
+                }
+                .map_or(0, |picks| match picks {
+                    cadmpeg_ir::design::selection::Picks::Named(members) => members
+                        .as_slice()
+                        .iter()
+                        .filter(|pick| {
+                            matches!(
+                                pick.target,
+                                cadmpeg_ir::design::selection::PickTarget::Native { .. }
+                            )
+                        })
+                        .count(),
+                    _ => 0,
+                });
+                self.tally.selections += unread_bodies + unread_profile;
+                self.formulas.push((key.clone(), formulas));
+                operation
+            }
             None => {
                 if TYPED.contains(&kind) {
                     self.tally.unresolved += 1;
                 }
                 *self.tally.native.entry(kind.to_owned()).or_default() += 1;
-                native(kind, record)?
+                let make::Stated { options, omitted } =
+                    make::options(record, &["id", "name", "type", "suppressed"]);
+                if !omitted.is_empty() {
+                    self.tally.omitted.push(Omitted {
+                        owner: format!("feature {feature_id}"),
+                        fields: omitted,
+                    });
+                }
+                native(kind, options)?
             }
         };
         self.replays
@@ -361,7 +822,6 @@ impl Walk<'_, '_> {
             feature_id,
             record.get("component").and_then(Value::as_u64).unwrap_or(0),
             Feature {
-                id: make::feature_id(&key),
                 name: record
                     .get("name")
                     .and_then(Value::as_str)
@@ -371,17 +831,7 @@ impl Walk<'_, '_> {
                     .get("suppressed")
                     .and_then(Value::as_bool)
                     .map(Dimension::Literal),
-                definition: FeatureDefinition {
-                    operation,
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
+                ..Feature::new(make::feature_id(&key), FeatureDefinition::new(operation))
             },
         ));
         Ok(())
@@ -400,8 +850,6 @@ impl Walk<'_, '_> {
         let frame = record
             .get("plane")
             .and_then(|plane| sketch::plane(plane, &self.scope, &self.planes, 0));
-        // A frame the upgrade of an earlier format wrote is derived from the
-        // format's own rule, so its placement says so.
         let upgraded = record
             .get("plane")
             .and_then(|plane| plane.get("migrated"))
@@ -427,6 +875,7 @@ impl Walk<'_, '_> {
                     names::FaceCatalog {
                         faces: &self.faces,
                         order: &self.order,
+                        bodies: &self.bodies,
                     },
                 )
             }) {
@@ -442,30 +891,20 @@ impl Walk<'_, '_> {
             u64_from_index(curves.len() + points.len()),
             "solidcraft sketch",
         )?;
-        self.ir.design.sketches.push(Sketch {
-            loops: Vec::new(),
-            id: sketch_id.clone(),
-            owner: make::feature_id(key),
-            // The owning feature has the name.
-            name: None,
-            plane: SketchPlane::Placed(Box::new(placed)),
-            origin: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        });
+        self.ir.design.sketches.push(Sketch::new(
+            sketch_id.clone(),
+            make::feature_id(key),
+            SketchPlane::Placed(Box::new(placed)),
+            SketchSolve::new(EvaluationStatus::Current),
+        ));
         if upgraded {
             self.annotations
                 .field_exactness(sketch_id.as_ref(), "plane", Exactness::Derived)?;
         }
-        let mut loci = constraints::Loci::default();
+        let mut loci = constraints::Loci::new(key);
         let mut typed = BTreeSet::new();
-        // The roles each point has on the curves that are neutral entities.
         let mut roles: BTreeMap<u64, Vec<EntityRole<Planar>>> = BTreeMap::new();
+        let mut placing = Vec::new();
         for (index, curve) in (0_u64..).zip(curves) {
             let entity = curve
                 .get("id")
@@ -483,7 +922,17 @@ impl Walk<'_, '_> {
                     role,
                 });
             }
+            if sketch::infinite_line(curve) {
+                loci.endless.insert(index);
+                placing.extend(
+                    ["a", "b"]
+                        .iter()
+                        .filter_map(|field| Some((index, curve.get(*field)?.as_u64()?))),
+                );
+            }
             loci.curves.insert(index, entity_id.clone());
+            loci.classes
+                .insert(entity_id.clone(), EntityClass::from(&geometry));
             typed.insert(curve_id.to_owned());
             self.ir.design.sketch_entities.push(entity_record(
                 entity_id,
@@ -494,7 +943,6 @@ impl Walk<'_, '_> {
                 flag("centerline").then_some(true),
             ));
         }
-        // A midpoint names its point as an entity, so the origin needs one.
         let origin_named = body
             .get("constraints")
             .and_then(Value::as_array)
@@ -504,12 +952,34 @@ impl Walk<'_, '_> {
                         && constraint.get("p").and_then(Value::as_u64) == Some(0)
                 })
             });
+        let mut constrained = constraints::point_operands(body);
+        constrained.extend((0_u64..).zip(&points).filter_map(|(index, point)| {
+            let point = point.as_ref()?;
+            (point.fixed && point.id != "origin").then_some(index)
+        }));
+        let on_endless = constraints::points_on(body, &loci.endless);
+        let placed =
+            cadmpeg_core::decode::unique_index(placing.iter().map(|&(_, point)| (point, ())));
+        let only_placing: BTreeSet<u64> = placed
+            .iter()
+            .filter(|(_, once)| once.is_some())
+            .map(|(&point, _)| point)
+            .filter(|point| !roles.contains_key(point) && !constrained.contains(point))
+            .collect();
+        let has_origin = points
+            .first()
+            .and_then(Option::as_ref)
+            .is_some_and(|point| point.id == "origin");
+        placing.retain(|(_, point)| !only_placing.contains(point) || (*point == 0 && has_origin));
         let mut origin = None;
         for (index, point) in (0_u64..).zip(&points) {
             let Some(point) = point else {
                 continue;
             };
             let is_origin = point.id == "origin";
+            if !is_origin && only_placing.contains(&index) {
+                continue;
+            }
             let held = roles.remove(&index).unwrap_or_default();
             if is_origin && held.is_empty() && !origin_named {
                 continue;
@@ -520,15 +990,27 @@ impl Walk<'_, '_> {
             };
             let entity_id = make::entity_id(&format!("{key}:{}", point.id));
             loci.points.insert(index, entity_id.clone());
+            loci.positions.insert(entity_id.clone(), point.pos);
+            if point.fixed && !is_origin {
+                loci.fixed.insert(index, point.id.clone());
+            }
+            for EntityRole { of, role } in &held {
+                if let Some(point) = CurvePoint::of_role(role) {
+                    loci.roles.insert((of.clone(), point), entity_id.clone());
+                }
+            }
             if is_origin {
                 origin = Some(entity_id.clone());
             }
+            let helper = is_origin
+                || (held.is_empty()
+                    && (placed.contains_key(&index) || on_endless.contains(&index)));
             self.ir.design.sketch_entities.push(entity_record(
                 entity_id,
                 &sketch_id,
                 PlanarCurve::Point(position),
                 held,
-                is_origin.then_some(true),
+                helper.then_some(true),
                 None,
             ));
         }
@@ -538,7 +1020,7 @@ impl Walk<'_, '_> {
             loci: &loci,
             scope: &self.scope,
         }
-        .relations(body, origin.as_ref());
+        .relations(body, origin.as_ref(), &placing);
         self.ir
             .design
             .sketch_constraints
@@ -554,6 +1036,13 @@ impl Walk<'_, '_> {
         }
         self.tally.native_constraints += relations.native;
         self.tally.dropped_constraints += relations.dropped;
+        self.tally.unlinked_parameters += relations.unlinked_params;
+        self.tally
+            .omitted
+            .extend(relations.omitted.into_iter().map(|(name, fields)| Omitted {
+                owner: format!("constraint {name} of feature {feature_id}"),
+                fields,
+            }));
         if let Some(frame) = frame {
             self.sketches.insert(
                 feature_id,
@@ -569,7 +1058,6 @@ impl Walk<'_, '_> {
     }
 }
 
-/// The roles the points of a curve record have on it.
 fn curve_roles(curve: &Value) -> Vec<(u64, DefiningRole)> {
     let index = |field: &str| curve.get(field).and_then(Value::as_u64);
     let ends = |start: Option<u64>, end: Option<u64>| {
@@ -583,6 +1071,7 @@ fn curve_roles(curve: &Value) -> Vec<(u64, DefiningRole)> {
     };
     let centre = || index("c").map(|point| (point, DefiningRole::Center));
     match curve.get("type").and_then(Value::as_str) {
+        Some("line") if sketch::infinite_line(curve) => Vec::new(),
         Some("line" | "conic") => ends(index("a"), index("b")),
         Some("arc") => ends(index("a"), index("b"))
             .into_iter()
@@ -609,20 +1098,13 @@ fn entity_record(
     centerline: Option<bool>,
 ) -> SketchEntity<Planar> {
     SketchEntity {
-        id,
-        sketch: sketch.clone(),
-        definition: EntityDefinition::Free(geometry),
         roles,
         construction,
         centerline,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..SketchEntity::new(id, sketch.clone(), EntityDefinition::Free(geometry))
     }
 }
 
-/// The canonical unit of a quantity, or the unit the record declares.
 fn unit_of(kind: Kind, declared: Option<&str>) -> Option<Unit> {
     let default = match kind {
         Kind::Length => UnitSymbol::Mm,
@@ -641,12 +1123,8 @@ fn value_kind(kind: Kind) -> ValueKind {
     })
 }
 
-/// The source text `text`, which reads the parameters `references`.
 fn source_expression(text: &str, references: &BTreeSet<String>) -> Expression {
-    let reference = |name: &str| ParameterRef {
-        target: RefTarget::Parameter(make::parameter_id(name)),
-        through: None,
-    };
+    let reference = |name: &str| ParameterRef::new(RefTarget::Parameter(make::parameter_id(name)));
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut placed = Vec::new();
     let mut at = 0;
@@ -667,8 +1145,6 @@ fn source_expression(text: &str, references: &BTreeSet<String>) -> Expression {
 }
 
 impl Walk<'_, '_> {
-    /// Records `feature_id` as the owner of each model parameter that a
-    /// field of its record names as its whole expression.
     fn claim(&mut self, value: &Value, feature_id: u64) {
         match value {
             Value::String(text) => {
@@ -690,9 +1166,6 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// Adds the design parameters: the document's `params` records, then
-    /// the parameters of dimensions without one. A model parameter that a
-    /// feature names is owned by that feature.
     fn parameters(
         &mut self,
         params: &[Value],
@@ -710,12 +1183,20 @@ impl Walk<'_, '_> {
             .collect();
         let names: BTreeSet<&str> = records.iter().map(|(name, _, _)| *name).collect();
         let dimensions = std::mem::take(&mut self.dimension_parameters);
+        let formulas: Vec<_> = std::mem::take(&mut self.formulas)
+            .into_iter()
+            .flat_map(|(feature, formulas)| {
+                formulas
+                    .into_iter()
+                    .map(move |held| (feature.clone(), held))
+            })
+            .collect();
         self.ctx.charge_entities(
-            u64_from_index(records.len() + dimensions.len()),
+            u64_from_index(records.len() + dimensions.len() + formulas.len()),
             "solidcraft parameters",
         )?;
-        let mut positions: BTreeMap<Option<u64>, u32> = BTreeMap::new();
-        let mut position = |owner: Option<u64>| -> Result<u32, CodecError> {
+        let mut positions: BTreeMap<Option<String>, u32> = BTreeMap::new();
+        let mut position = |owner: Option<String>| -> Result<u32, CodecError> {
             let next = positions.entry(owner).or_insert(0);
             let current = *next;
             *next = current
@@ -734,9 +1215,15 @@ impl Walk<'_, '_> {
                 .collect();
             let (value, node) = match self.scope.definition(name) {
                 Some((value, kind, node)) => (Some((value, kind)), node),
-                None => (None, None),
+                None => {
+                    self.tally.parameters_undecoded += 1;
+                    (None, None)
+                }
             };
             let declared = param.get("unit").and_then(Value::as_str);
+            let declared_kind = value
+                .map(|(_, kind)| kind)
+                .or_else(|| declared.and_then(expr::unit).map(|(kind, _)| kind));
             let integer = self
                 .integers
                 .contains(name)
@@ -760,26 +1247,20 @@ impl Walk<'_, '_> {
                 source_settings.insert(key, flag);
             }
             self.ir.design.parameters.push(DesignParameter {
-                id,
-                scope: definition.clone(),
                 owner: owner
                     .map(|feature| ParameterOwner::Feature(make::feature_id(&feature.to_string()))),
-                position: Some(position(owner)?),
+                position: Some(position(owner.map(|owner| owner.to_string()))?),
                 name: make::text(name),
                 kind: if integer.is_some() {
                     Some(ValueKind::Integer)
                 } else {
-                    value.map(|(_, kind)| value_kind(kind))
+                    declared_kind.map(value_kind)
                 },
                 unit: if integer.is_some() {
                     None
                 } else {
-                    value.and_then(|(_, kind)| unit_of(kind, declared))
+                    declared_kind.and_then(|kind| unit_of(kind, declared))
                 },
-                definition: ParameterDefinition::Expression(match node {
-                    Some(node) => Expression::Neutral(Neutral(node)),
-                    None => source_expression(text, &references),
-                }),
                 value: if let Some(integer) = integer {
                     Some(ParameterValue::Integer(integer))
                 } else {
@@ -787,17 +1268,53 @@ impl Walk<'_, '_> {
                         .and_then(|(value, _)| FiniteReal::new(value))
                         .map(ParameterValue::Number)
                 },
-                display: None,
-                tolerance: None,
-                decimals: None,
                 comment: param
                     .get("comment")
                     .and_then(Value::as_str)
                     .filter(|comment| !comment.is_empty())
                     .map(str::to_owned),
-                native_options: NativeOptions::new(),
                 source_settings,
-                native_ref: None,
+                ..DesignParameter::new(
+                    id,
+                    definition.clone(),
+                    ParameterDefinition::Expression(match node {
+                        Some(node) => Expression::Neutral(Neutral(node)),
+                        None => source_expression(text, &references),
+                    }),
+                )
+            });
+        }
+        let (rounded, unit_param, power_sign) = self.scope.take_assumptions();
+        self.tally.rounded_counts += rounded;
+        self.tally.unit_param_assumed |= unit_param;
+        self.tally.power_sign_assumed |= power_sign;
+        for (feature, (id, formula)) in formulas {
+            self.annotations
+                .field_exactness(id.as_ref(), "value", Exactness::Derived)?;
+            let number = FiniteReal::new(formula.value).map(ParameterValue::Number);
+            let count = formula.count.then(|| bind::whole_count(formula.value));
+            self.ir.design.parameters.push(DesignParameter {
+                owner: Some(ParameterOwner::Feature(make::feature_id(&feature))),
+                position: Some(position(Some(feature))?),
+                name: make::text(&formula.name()),
+                kind: Some(if formula.count {
+                    ValueKind::Integer
+                } else {
+                    value_kind(formula.kind)
+                }),
+                unit: unit_of(formula.kind, None),
+                value: count.flatten().map(ParameterValue::Integer).or(number),
+                ..DesignParameter::new(
+                    id,
+                    definition.clone(),
+                    ParameterDefinition::Expression(match formula.node {
+                        Some(node) => Expression::Neutral(Neutral(node)),
+                        None => {
+                            let references = self.scope.references(&formula.text);
+                            source_expression(&formula.text, &references.into_iter().collect())
+                        }
+                    }),
+                )
             });
         }
         for (feature, parameter) in dimensions {
@@ -821,49 +1338,47 @@ impl Walk<'_, '_> {
                 })
             };
             self.ir.design.parameters.push(DesignParameter {
-                id: parameter.id,
-                scope: definition.clone(),
                 owner: Some(ParameterOwner::Feature(make::feature_id(
                     &feature.to_string(),
                 ))),
-                position: Some(position(Some(feature))?),
+                position: Some(position(Some(feature.to_string()))?),
                 name: make::text(&parameter.name),
                 kind: Some(value_kind(kind)),
                 unit: Some(unit),
-                definition: stated,
                 value: FiniteReal::new(parameter.value).map(ParameterValue::Number),
-                display: None,
-                tolerance: None,
-                decimals: None,
-                comment: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-                native_ref: None,
+                ..DesignParameter::new(parameter.id, definition.clone(), stated)
             });
         }
         Ok(())
     }
 
-    /// States the design scope of the root definition: its timeline of
-    /// features, its group of joints, the bodies each feature made, and the
-    /// parameters.
+    /// Whether the design states a record that is no feature or parameter.
+    fn states_records(&self) -> bool {
+        let design = &self.ir.design;
+        !(design.welds.is_empty()
+            && design.cable_routes.is_empty()
+            && design.configuration_rules.is_empty()
+            && design.motion_studies.is_empty()
+            && design.motion_traces.is_empty()
+            && design.contact_sets.is_empty())
+    }
+
     fn design(
         &mut self,
         params: &[Value],
         outputs: &BTreeMap<u64, Vec<BodyId>>,
-        components: &BTreeMap<u64, Vec<BodyId>>,
         assembled: assembly::Outcome,
+        folders: Vec<Folder>,
     ) -> Result<(), CodecError> {
         let root = make::product_id("0");
         self.parameters(params, &root)?;
-        let known: BTreeSet<ProductDefinitionId> = self
+        let span: BTreeSet<String> = self
             .ir
-            .model
-            .product_definitions
-            .iter()
-            .map(|definition| definition.id.clone())
+            .spanned_definitions(&root)
+            .into_iter()
+            .map(str::to_owned)
             .collect();
-        let spanned = known.len() > 1;
+        let several = span.len() > 1;
         let owned: BTreeSet<BodyId> = self
             .ir
             .model
@@ -871,24 +1386,13 @@ impl Walk<'_, '_> {
             .iter()
             .flat_map(|definition| definition.bodies.iter().cloned())
             .collect();
-        let ownership: BTreeMap<_, BTreeSet<_>> = components
-            .iter()
-            .map(|(id, bodies)| (*id, bodies.iter().collect()))
-            .collect();
         let mut produced = Vec::new();
         let mut names = BTreeMap::new();
         let mut features = Vec::new();
         for (record, component, mut feature) in std::mem::take(&mut self.features) {
             let made = outputs.get(&record).map_or(&[][..], Vec::as_slice);
-            // A component owns the feature when it owns all that it made.
             let definition = make::product_id(&component.to_string());
-            let owns = ownership.get(&component);
-            if spanned
-                && known.contains(&definition)
-                && made
-                    .iter()
-                    .all(|body| owns.is_some_and(|set| set.contains(body)))
-            {
+            if several && span.contains(definition.as_str()) {
                 feature.component = Some(definition);
             }
             for (index, body) in (0_u32..).zip(made.iter().filter(|body| owned.contains(*body))) {
@@ -896,21 +1400,15 @@ impl Walk<'_, '_> {
                 names.insert(
                     EntityRef::Body(body.clone()),
                     NameEntry {
-                        name: Some(TopoName::Generated {
-                            kind: NameKind::Body,
-                            feature: feature.id.clone(),
-                            role: Some(GenerationRole::Body),
-                            generator: None,
-                            index: Some(index),
-                        }),
-                        native: None,
+                        name: Some(TopoName::made_body(feature.id.clone(), Some(index))),
+                        ..NameEntry::new()
                     },
                 );
             }
             features.push(feature);
         }
         let mut joints = assembled.joints;
-        if spanned {
+        if several {
             for joint in &mut joints {
                 joint.component = Some(root.clone());
             }
@@ -919,25 +1417,21 @@ impl Walk<'_, '_> {
             && joints.is_empty()
             && assembled.grounded.is_empty()
             && self.ir.design.parameters.is_empty()
+            && !self.states_records()
         {
             return Ok(());
         }
-        let produced_ids: BTreeSet<_> = produced.iter().collect();
-        let unproduced = owned
-            .into_iter()
-            .filter(|body| !produced_ids.contains(body))
-            .collect();
         let mut roots = Vec::new();
         let mut current = Vec::new();
         if let Some(last) = features.last() {
             let timeline = make::container_id("timeline")
                 .ok_or_else(|| malformed("the timeline has no identity"))?;
             current.push(CurrentState {
-                at: Position::After(Member::Feature(last.id.clone())),
                 bodies: produced,
-                poses: BTreeMap::new(),
-                status: EvaluationStatus::Current,
-                native_ref: None,
+                ..CurrentState::new(
+                    Position::After(Member::Feature(last.id.clone())),
+                    EvaluationStatus::Current,
+                )
             });
             self.ir.design.containers.push(Container::Ordered {
                 id: timeline.clone(),
@@ -947,74 +1441,439 @@ impl Walk<'_, '_> {
                     .iter()
                     .map(|feature| Member::Feature(feature.id.clone()))
                     .collect(),
-                folders: Vec::new(),
+                folders,
                 rollback: Some(Rollback::End),
                 placement: None,
             });
             roots.push(timeline);
         }
+        self.ir.design.features.extend(features);
         if !joints.is_empty() {
             let group = make::container_id("joints")
                 .ok_or_else(|| malformed("the joint group has no identity"))?;
-            self.ir.design.containers.push(Container::Unordered {
-                id: group.clone(),
-                name: None,
-                kind: UnorderedKind::Group,
-                members: joints
-                    .iter()
-                    .map(|joint| Member::Feature(joint.id.clone()))
-                    .collect(),
-            });
+            self.ir.design.add_feature_group(group.clone(), joints);
             roots.push(group);
         }
-        self.ir.design.features.extend(features);
-        self.ir.design.features.extend(joints);
         self.ir.design.names = NameTable::from(names);
-        self.ir.design.scopes.push(DesignScope {
-            definition: root,
+        let mut scope = DesignScope {
             roots,
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
             occurrences: assembled
                 .grounded
                 .into_iter()
-                .map(|occurrence| {
-                    (
-                        occurrence,
-                        OccurrenceDesign {
-                            configuration: None,
-                            arrangements: Vec::new(),
-                            grounded: Some(true),
-                            flexible: None,
-                            parameters: BTreeMap::new(),
-                        },
-                    )
-                })
+                .map(|occurrence| (occurrence, OccurrenceDesign::grounded()))
                 .collect(),
             current,
-            unproduced,
-            unstated: None,
-        });
+            ..DesignScope::new(root)
+        };
+        scope.unproduced = self.ir.unproduced_bodies(&scope);
+        self.ir.design.scopes.push(scope);
         Ok(())
     }
 }
 
-/// The length link of `expr` when it is the parameter whose value is `stored`.
+fn timeline_folders(
+    document: &Map<String, Value>,
+    order: &BTreeMap<u64, usize>,
+) -> (Vec<Folder>, bool) {
+    if !is_list(document, "timeline_groups") {
+        return (Vec::new(), true);
+    }
+    let mut folders: Vec<Folder> = Vec::new();
+    let mut unread = false;
+    for group in list(document, "timeline_groups") {
+        let Some(object) = group.as_object() else {
+            unread = true;
+            continue;
+        };
+        let extra = object.iter().any(|(key, value)| {
+            !value.is_null() && !matches!(key.as_str(), "id" | "name" | "features" | "parent")
+        });
+        let has_parent = object.get("parent").is_some_and(|parent| !parent.is_null());
+        if extra || has_parent {
+            unread = true;
+            continue;
+        }
+        let Some(ids) = object.get("features").and_then(Value::as_array) else {
+            unread = true;
+            continue;
+        };
+        if ids.is_empty() {
+            unread = true;
+            continue;
+        }
+        let mut indices = BTreeSet::new();
+        let mut valid = true;
+        for id in ids {
+            let Some(index) = id
+                .as_u64()
+                .and_then(|id| order.get(&id).copied())
+                .and_then(|index| u32::try_from(index).ok())
+            else {
+                valid = false;
+                break;
+            };
+            if !indices.insert(index) {
+                valid = false;
+                break;
+            }
+        }
+        if !valid {
+            unread = true;
+            continue;
+        }
+        let (Some(&first), Some(&last)) = (indices.first(), indices.last()) else {
+            unread = true;
+            continue;
+        };
+        if usize::try_from(last - first).ok() != Some(indices.len() - 1) {
+            unread = true;
+            continue;
+        }
+        let folder = Folder {
+            name: object
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned),
+            ..Folder::new(first, last)
+        };
+        if folders.iter().any(|existing| existing.crosses(&folder)) {
+            unread = true;
+            continue;
+        }
+        folders.push(folder);
+    }
+    (folders, unread)
+}
+
+/// The dimension that holds `stored`, which is the value of `expr` or its
+/// opposite.
 fn linked_length(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<Length>> {
-    bind::length_link(scope, expr, stored).or_else(|| make::length(stored))
+    bind::magnitude_link(scope, expr, Kind::Length, stored).or_else(|| make::length(stored))
+}
+
+/// Like [`linked_length`], for an angle.
+fn linked_angle(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<Angle>> {
+    bind::magnitude_link(scope, expr, Kind::Angle, stored).or_else(|| make::angle(stored))
+}
+
+type SketchEntityMap<'a> = BTreeMap<&'a SketchEntityId, &'a SketchEntity<Planar>>;
+
+fn region_targets(
+    profiles: Option<&Value>,
+    sketch_id: &SketchId,
+    sketch_entities: &[SketchEntity<Planar>],
+    match_face: impl Fn(
+        usize,
+        &[&cadmpeg_ir::design::regions::Face],
+        &SketchEntityMap<'_>,
+    ) -> Option<usize>,
+) -> Option<Vec<cadmpeg_ir::design::selection::PickTarget>> {
+    use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
+    let count = profiles?.get("loops")?.as_array()?.len();
+    if count == 0 {
+        return None;
+    }
+    let arrangement =
+        cadmpeg_ir::design::regions::Arrangement::new(sketch_entities, sketch_id).ok()?;
+    let faces = arrangement.faces().ok()?;
+    let face_refs: Vec<_> = faces.faces().iter().collect();
+    let entities: SketchEntityMap<'_> = sketch_entities
+        .iter()
+        .rev()
+        .map(|entity| (&entity.id, entity))
+        .collect();
+    let to_uses = |edges: &[cadmpeg_ir::design::regions::FaceUse]| {
+        edges
+            .iter()
+            .map(|usage| BoundaryUse {
+                fragment: usage.fragment,
+                reversed: Some(usage.reversed),
+                ..BoundaryUse::new(usage.entity.clone())
+            })
+            .collect()
+    };
+    let mut targets = Vec::with_capacity(count);
+    for loop_index in 0..count {
+        let matched = face_refs[match_face(loop_index, &face_refs, &entities)?];
+        let outer = to_uses(&matched.outer);
+        let holes = matched.holes.iter().map(|hole| to_uses(hole)).collect();
+        targets.push(PickTarget::SketchRegion {
+            sketch: sketch_id.clone(),
+            region: SketchRegion {
+                outer,
+                holes,
+                ..SketchRegion::new()
+            },
+        });
+    }
+    Some(targets)
+}
+
+/// How far apart (in mm) two line endpoints may lie to count as the same
+/// segment when ignoring an unselected duplicate copy of a selected curve.
+const DUPLICATE_LINE_TOLERANCE: f64 = 1.0e-9;
+
+fn line_endpoints(
+    entity: &SketchEntity<Planar>,
+) -> Option<(cadmpeg_ir::math::Point2, cadmpeg_ir::math::Point2)> {
+    let geometry = match &entity.definition {
+        EntityDefinition::Free(curve) => Some(curve),
+        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+    }?;
+    match geometry {
+        PlanarCurve::Line { start, end } => Some((start.get(), end.get())),
+        _ => None,
+    }
+}
+
+fn without_duplicate_lines(
+    sketch_entities: &[SketchEntity<Planar>],
+    selected: &BTreeSet<&str>,
+) -> Option<Vec<SketchEntity<Planar>>> {
+    let close = |a: cadmpeg_ir::math::Point2, b: cadmpeg_ir::math::Point2| {
+        (a.u - b.u).hypot(a.v - b.v) <= DUPLICATE_LINE_TOLERANCE
+    };
+    let selected_lines: Vec<_> = sketch_entities
+        .iter()
+        .filter(|entity| {
+            entity
+                .id
+                .as_str()
+                .rsplit_once("%3A")
+                .is_some_and(|(_, name)| selected.contains(name))
+        })
+        .filter_map(line_endpoints)
+        .collect();
+    if selected_lines.is_empty() {
+        return None;
+    }
+    let mut dropped = false;
+    let filtered: Vec<_> = sketch_entities
+        .iter()
+        .filter(|entity| {
+            let is_selected = entity
+                .id
+                .as_str()
+                .rsplit_once("%3A")
+                .is_some_and(|(_, name)| selected.contains(name));
+            if is_selected {
+                return true;
+            }
+            if let Some((a, b)) = line_endpoints(entity) {
+                let duplicate = selected_lines.iter().any(|&(sa, sb)| {
+                    (close(a, sa) && close(b, sb)) || (close(a, sb) && close(b, sa))
+                });
+                if duplicate {
+                    dropped = true;
+                    return false;
+                }
+            }
+            true
+        })
+        .cloned()
+        .collect();
+    dropped.then_some(filtered)
+}
+
+fn decode_profile(
+    record: &Value,
+    sketch: u64,
+    sketch_entities: &[SketchEntity<Planar>],
+) -> Option<cadmpeg_ir::design::selection::Selection<cadmpeg_ir::design::selection::Ordered>> {
+    use cadmpeg_ir::design::selection::PickTarget;
+    let profiles = record.get("profiles");
+    let kind = profiles.and_then(|p| p.get("type")).and_then(Value::as_str);
+    let sketch_id = make::sketch_id(&sketch.to_string());
+    let match_sided = |want_sides: &BTreeMap<&str, &str>,
+                       want_curves: Option<&BTreeSet<&str>>,
+                       face_refs: &[&cadmpeg_ir::design::regions::Face],
+                       entities: &SketchEntityMap<'_>| {
+        let mut matched_index = None;
+        for (index, face) in face_refs.iter().enumerate() {
+            if face.pinched || face.outer.iter().any(|usage| usage.doubled) {
+                continue;
+            }
+            let mut got = BTreeMap::new();
+            let mut valid = true;
+            for usage in &face.outer {
+                let Some((_, name)) = usage.entity.as_str().rsplit_once("%3A") else {
+                    valid = false;
+                    break;
+                };
+                let Some(entity) = entities.get(&usage.entity).copied() else {
+                    valid = false;
+                    break;
+                };
+                let geometry = match &entity.definition {
+                    EntityDefinition::Free(curve) => Some(curve),
+                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+                };
+                let Some(side) = curve_side(geometry, usage.reversed) else {
+                    valid = false;
+                    break;
+                };
+                got.entry(name)
+                    .and_modify(|existing| {
+                        if *existing != side {
+                            *existing = "both";
+                        }
+                    })
+                    .or_insert(side);
+            }
+            if !valid || got != *want_sides {
+                continue;
+            }
+            if let Some(want_curves) = want_curves {
+                let got_curves: BTreeSet<&str> = got.keys().copied().collect();
+                if got_curves != *want_curves {
+                    continue;
+                }
+            }
+            if matched_index.is_some() {
+                return None;
+            }
+            matched_index = Some(index);
+        }
+        matched_index
+    };
+    match kind {
+        None | Some("all") => return operations::profile(record, sketch),
+        Some("curves") => {
+            let loops = profiles
+                .and_then(|p| p.get("loops"))
+                .and_then(Value::as_array);
+            if let Some([only_loop]) = loops.map(Vec::as_slice) {
+                if let Some([only_curve]) = only_loop.as_array().map(Vec::as_slice) {
+                    if let Some(name) = only_curve.as_str() {
+                        let entity_id = make::entity_id(&format!("{sketch}:{name}"));
+                        if sketch_entities.iter().any(|e| e.id == entity_id) {
+                            return make::named(vec![PickTarget::SketchEntity(entity_id)]);
+                        }
+                    }
+                }
+            }
+            let sides = profiles
+                .and_then(|p| p.get("sides"))
+                .filter(|v| !v.is_null())
+                .and_then(Value::as_array);
+            let match_curves = |loop_index: usize,
+                                face_refs: &[&cadmpeg_ir::design::regions::Face],
+                                entities: &SketchEntityMap<'_>| {
+                let loop_curves = loops?.get(loop_index)?.as_array()?;
+                let mut want_curves = BTreeSet::new();
+                for entry in loop_curves {
+                    want_curves.insert(entry.as_str()?);
+                }
+                if want_curves.is_empty() {
+                    return None;
+                }
+                if let Some(sides) = sides {
+                    if sides.len() != loops?.len() {
+                        return None;
+                    }
+                    let entries = sides.get(loop_index)?.as_array()?;
+                    let mut want_sides = BTreeMap::new();
+                    for entry in entries {
+                        want_sides
+                            .insert(entry.get("curve")?.as_str()?, entry.get("side")?.as_str()?);
+                    }
+                    if want_sides.is_empty() {
+                        return None;
+                    }
+                    return match_sided(&want_sides, Some(&want_curves), face_refs, entities);
+                }
+                let mut matched_index = None;
+                for (index, face) in face_refs.iter().enumerate() {
+                    if face.pinched || face.outer.iter().any(|usage| usage.doubled) {
+                        continue;
+                    }
+                    let mut got_curves = BTreeSet::new();
+                    let mut valid = true;
+                    for usage in &face.outer {
+                        let Some((_, name)) = usage.entity.as_str().rsplit_once("%3A") else {
+                            valid = false;
+                            break;
+                        };
+                        got_curves.insert(name);
+                    }
+                    if !valid || got_curves != want_curves {
+                        continue;
+                    }
+                    if matched_index.is_some() {
+                        return None;
+                    }
+                    matched_index = Some(index);
+                }
+                matched_index
+            };
+            let decoded_loops = region_targets(profiles, &sketch_id, sketch_entities, match_curves)
+                .or_else(|| {
+                    let mut selected = BTreeSet::new();
+                    for loop_val in loops? {
+                        for entry in loop_val.as_array()? {
+                            selected.insert(entry.as_str()?);
+                        }
+                    }
+                    let filtered = without_duplicate_lines(sketch_entities, &selected)?;
+                    region_targets(profiles, &sketch_id, &filtered, match_curves)
+                });
+            if let Some(targets) = decoded_loops {
+                return make::named(targets);
+            }
+        }
+        Some("sided_curves") => {
+            let loops = profiles
+                .and_then(|p| p.get("loops"))
+                .and_then(Value::as_array);
+            let decoded_loops = region_targets(
+                profiles,
+                &sketch_id,
+                sketch_entities,
+                |loop_index, face_refs, entities| {
+                    let entries = loops?.get(loop_index)?.as_array()?;
+                    let mut want = BTreeMap::new();
+                    for entry in entries {
+                        want.insert(entry.get("curve")?.as_str()?, entry.get("side")?.as_str()?);
+                    }
+                    if want.is_empty() {
+                        return None;
+                    }
+                    match_sided(&want, None, face_refs, entities)
+                },
+            );
+            if let Some(targets) = decoded_loops {
+                return make::named(targets);
+            }
+        }
+        _ => {}
+    }
+    operations::profile(record, sketch)
 }
 
 fn extrude(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
+    sketch_entities: &[SketchEntity<Planar>],
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     if record.get("thin").is_some_and(|thin| !thin.is_null()) || !sketches.contains_key(&sketch) {
         return None;
     }
     let extent = record.get("extent")?;
+    let unset = |field: &str| match extent.get(field) {
+        None | Some(Value::Null | Value::Bool(false)) => true,
+        Some(value) => scope.eval_json(value, Kind::Length) == Some(0.0),
+    };
+    if !["to2", "to_offset2", "symmetric_offset"]
+        .into_iter()
+        .all(unset)
+    {
+        return None;
+    }
+    let second_through_all = !unset("through_all2");
     let through_all = extent.get("through_all").and_then(Value::as_bool) == Some(true);
     let to_object = extent.get("to").is_some_and(|to| !to.is_null());
     let mut reversed = extent.get("direction").and_then(Value::as_str) == Some("negative");
@@ -1064,7 +1923,12 @@ fn extrude(
             )?))
         }
     };
-    let span = if symmetric {
+    let span = if second_through_all {
+        if symmetric || second.is_some() {
+            return None;
+        }
+        Span::between(Limit::ThroughAll, termination()?)
+    } else if symmetric {
         match distance {
             Some(distance) => {
                 let measure = if total {
@@ -1089,9 +1953,6 @@ fn extrude(
             Some(first) => {
                 let end_abs = first.abs();
                 let start_abs = second.abs();
-                // Direction fixes the sides, and a sign only turns its own
-                // side over; the second side follows the first across the
-                // sketch plane only for a design that says so.
                 let negative = extent.get("direction").and_then(Value::as_str) == Some("negative");
                 let first = if negative { -first } else { first };
                 let follows =
@@ -1107,7 +1968,6 @@ fn extrude(
                 } else {
                     -second
                 };
-                // The first side is along the direction, the second against.
                 if other < 0.0 && first > 0.0 {
                     reversed = false;
                 } else if other > 0.0 && first < 0.0 {
@@ -1128,28 +1988,65 @@ fn extrude(
     } else {
         Span::one_side(termination()?)
     };
+    let (draft, native_options) = extrude_draft(extent, scope, &span)?;
     Some(FeatureOperation::Extrude(Box::new(Extrude {
-        profile: operations::profile(record, sketch)?,
         loops: operations::loop_nesting(record),
         direction: Some(ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(reversed)),
         }),
         origin: Some(start(record, scope, reversed)?),
         span: Some(span),
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: make::output(record, bodies),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        draft,
+        native_options,
+        ..Extrude::new(
+            decode_profile(record, sketch, sketch_entities)?,
+            make::output(record, bodies),
+        )
     })))
 }
 
-/// The start of an extrude: its profile plane, or that plane at its start
-/// offset. A From Object start, or an offset that does not resolve, has no
-/// neutral start. A reversed extrude stores the evaluated offset: the writer
-/// negates a bound name, and that would apply the sign twice.
+fn extrude_draft(
+    extent: &Value,
+    scope: &Scope,
+    span: &Span<Length>,
+) -> Option<(Option<ExtrudeDraft>, NativeOptions)> {
+    let taper = |field: &str| match extent.get(field).filter(|taper| !taper.is_null()) {
+        Some(taper) => Some(Some(
+            bind::signed_angle(scope, taper)?.opposite(Angle::negated),
+        )),
+        None => Some(None),
+    };
+    let mut options = NativeOptions::new();
+    let mut keep = |field: &str| {
+        if let Some((name, option)) =
+            make::codec_name(field).zip(extent.get(field).and_then(make::option))
+        {
+            options.insert(name, option);
+        }
+    };
+    let end = taper("taper")?;
+    let two_sided =
+        matches!(span, Span::Between { start, .. } if !matches!(**start, Limit::AtOrigin));
+    let start = if two_sided {
+        taper("taper2")?.or_else(|| end.clone())
+    } else {
+        keep("taper2");
+        None
+    };
+    let draft = ExtrudeDraft::for_span(
+        Some(span),
+        end,
+        start,
+        false,
+        Some(DraftNeutral::Origin),
+        Some(HoleDraft::WithRegion),
+    );
+    if draft.is_some() {
+        keep("corner");
+    }
+    Some((draft, options))
+}
+
 fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin> {
     let extent = record.get("extent")?;
     if extent.get("from").is_some_and(|from| !from.is_null()) {
@@ -1158,18 +2055,16 @@ fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin>
     Some(match extent.get("start_offset") {
         None | Some(Value::Null) => ExtrudeOrigin::ProfilePlane,
         Some(offset) => {
-            let distance = if reversed {
-                make::length(scope.eval_json(offset, Kind::Length)?)?
+            let along_normal = bind::signed_length(scope, offset)?;
+            ExtrudeOrigin::Offset(if reversed {
+                along_normal.opposite(Length::negated)
             } else {
-                bind::signed_length(scope, offset)
-                    .or_else(|| make::length(scope.eval_json(offset, Kind::Length)?))?
-            };
-            ExtrudeOrigin::Offset(distance)
+                along_normal
+            })
         }
     })
 }
 
-/// The model-space axis of a revolve.
 fn revolve_axis(
     axis: &Value,
     frame: &Frame,
@@ -1215,6 +2110,10 @@ fn revolve_axis(
                 frame.direction([end[0] - start[0], end[1] - start[1]]),
             ))
         }
+        "line" => Some((
+            sketch::numbers3(axis.get("origin"))?,
+            sketch::numbers3(axis.get("dir"))?,
+        )),
         _ => None,
     }
 }
@@ -1223,7 +2122,9 @@ fn revolve(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
+    sketch_entities: &[SketchEntity<Planar>],
+    revolve_side_assumed: &mut bool,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     let SketchUse {
@@ -1244,51 +2145,63 @@ fn revolve(
     );
     let ranges = profile_ranges(record, body, points, toward_normal)?;
     let mut reversed = turns_from_normal(&ranges);
-    let mut angle = scope.eval_json(record.get("angle")?, Kind::Angle)?;
+    let angle_expr = record.get("angle")?;
+    let mut angle = scope.eval_json(angle_expr, Kind::Angle)?;
     let second = record.get("angle2").filter(|value| !value.is_null());
     if angle < 0.0 && second.is_none() {
         reversed = !reversed;
         angle = -angle;
     }
-    let turn = |angle: f64| {
-        (angle > 0.0 && angle <= TAU + FULL_TURN_ROUNDING)
-            .then(|| make::angle(angle.min(TAU)))
-            .flatten()
+    let turn = |expr: &Value, angle: f64| {
+        let angle = rounded_turn(angle);
+        (angle > 0.0 && angle <= TAU).then(|| linked_angle(scope, expr, angle))?
     };
-    let span = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
-        Span::symmetric(turn(angle)?, SymmetricMeasure::Total)
+    let (span, total_turn) = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
+        (
+            Span::symmetric(turn(angle_expr, angle)?, SymmetricMeasure::Total),
+            rounded_turn(angle),
+        )
     } else if let Some(second) = second {
-        let second = scope.eval_json(second, Kind::Angle)?;
-        Span::between(Limit::Amount(turn(second)?), Limit::Amount(turn(angle)?))
+        let start_angle = scope.eval_json(second, Kind::Angle)?;
+        let start = turn(second, start_angle)?;
+        (
+            Span::between(
+                Limit::Amount(start),
+                Limit::Amount(turn(angle_expr, angle)?),
+            ),
+            rounded_turn(start_angle + angle),
+        )
     } else {
-        Span::one_side(Limit::Amount(turn(angle)?))
+        (
+            Span::one_side(Limit::Amount(turn(angle_expr, angle)?)),
+            rounded_turn(angle),
+        )
     };
+    let spans_axis = ranges
+        .iter()
+        .flatten()
+        .any(|&value| value < -PROFILE_ON_AXIS_MM)
+        && ranges
+            .iter()
+            .flatten()
+            .any(|&value| value > PROFILE_ON_AXIS_MM);
+    let profile = decode_profile(record, sketch, sketch_entities)?;
+    let axis = make::axis(origin, if reversed { axis.map(|c| -c) } else { axis })?;
+    if spans_axis && total_turn < TAU {
+        *revolve_side_assumed = true;
+    }
     Some(FeatureOperation::Revolve(Box::new(Revolve {
-        profile: operations::profile(record, sketch)?,
         loops: operations::loop_nesting(record),
-        axis: Some(make::axis(
-            origin,
-            if reversed { axis.map(|c| -c) } else { axis },
-        )?),
+        axis: Some(axis),
         span: Some(span),
-        fit: None,
-        output: make::output(record, bodies),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Revolve::new(profile, make::output(record, bodies))
     })))
 }
 
-/// Whether a positive turn about an axis moves the centre of a profile against
-/// the normal of its sketch, where `ranges` holds the least and the greatest
-/// value of [`LinearForm::toward_normal`] on each curve that bounds the
-/// profile. The sum of these values has the sign of the side of the centre. A
-/// centre on the axis turns toward the normal.
 pub(crate) fn turns_from_normal(ranges: &[[f64; 2]]) -> bool {
     ranges.iter().flatten().sum::<f64>() < -PROFILE_ON_AXIS_MM
 }
 
-/// The least and the greatest value that `form` has on each curve that bounds
-/// the profiles of a revolve. `None` where no curve has them.
 fn profile_ranges(
     record: &Value,
     sketch: &Value,
@@ -1331,7 +2244,6 @@ fn profile_ranges(
     (!ranges.is_empty()).then_some(ranges)
 }
 
-/// A placement whose z axis is `axis` and whose origin is `origin`.
 fn placement(origin: V3, axis: V3) -> Option<FrameValue> {
     let z = make::unit3(axis)?;
     FrameValue::from_axes(
@@ -1345,17 +2257,14 @@ fn primitive(
     kind: &str,
     record: &Value,
     scope: &Scope,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
 ) -> Option<FeatureOperation> {
     let length = |key: &str| {
         scope
             .eval_json(record.get(key)?, Kind::Length)
             .filter(|value| *value > 0.0)
     };
-    let positive = |key: &str| {
-        let value = length(key)?;
-        bind::length_link(scope, record.get(key)?, value).or_else(|| make::positive(value))
-    };
+    let positive = |key: &str| bind::positive_length(scope, record.get(key)?);
     let radius = |key: &str| positive(key).map(RadialDimension::Radius);
     let full = || make::angle(TAU);
     let upright =
@@ -1376,7 +2285,6 @@ fn primitive(
                     corner[1] - w / 2.0,
                     corner[2] - h / 2.0,
                 ];
-                // A size link would not move the corner frame of a centred box.
                 [make::positive(l)?, make::positive(w)?, make::positive(h)?]
             } else {
                 [positive("length")?, positive("width")?, positive("height")?]
@@ -1401,16 +2309,18 @@ fn primitive(
             axial()?,
         ),
         "cone" => {
-            let top = scope
-                .eval_json(record.get("top_radius")?, Kind::Length)
-                .and_then(make::non_negative)?;
+            let bounded = |key: &str, value: f64| {
+                let literal = make::non_negative(value)?;
+                Some(RadialDimension::Radius(
+                    bind::signed_link(scope, record.get(key)?, Kind::Length).unwrap_or(literal),
+                ))
+            };
+            let top = scope.eval_json(record.get("top_radius")?, Kind::Length)?;
             (
                 PrimitiveShape::Cone {
                     radii: [
-                        Some(RadialDimension::Radius(
-                            length("radius").and_then(make::non_negative)?,
-                        )),
-                        Some(RadialDimension::Radius(top)),
+                        Some(bounded("radius", length("radius")?)?),
+                        Some(bounded("top_radius", top)?),
                     ],
                     height: Some(positive("height")?),
                     angle: Some(full()?),
@@ -1440,24 +2350,19 @@ fn primitive(
         _ => return None,
     };
     Some(FeatureOperation::Primitive(Box::new(Primitive {
-        shape,
-        // The identity placement is absent.
         placement: (!frame.is_identity()).then(|| make::frame(frame)),
-        output: make::output(record, bodies),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Primitive::new(shape, make::output(record, bodies))
     })))
 }
 
-/// A native operation of `kind` with the record's scalar fields and its
-/// short lists.
-fn native(kind: &str, record: &Value) -> Result<FeatureOperation, CodecError> {
+fn native(kind: &str, native_options: NativeOptions) -> Result<FeatureOperation, CodecError> {
     Ok(FeatureOperation::Native {
         kind: make::codec_name(kind)
             .or_else(|| make::codec_name("unknown"))
             .ok_or_else(|| malformed("a feature type has no name"))?,
         marker: None,
-        native_options: make::options(record, &["id", "name", "type", "suppressed"]),
+        geometry: None,
+        native_options,
         source_settings: NativeOptions::new(),
     })
 }

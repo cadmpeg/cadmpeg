@@ -3,63 +3,41 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::nurbs::{linear_knots, NurbsCurve};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_parasolid::geometry::nurbs::BCurve;
+use cadmpeg_ir::numeric::minimum::{sampled, Minimum};
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_parasolid::geometry::nurbs::{self, BCurve};
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
+use cadmpeg_parasolid::xt::carrier::offset::{model_support_parameters, solved_surface_parameters};
 
-use crate::geometry::{self, Nodes};
+use crate::carrier;
+use crate::carrier::Nodes;
+use crate::geometry;
+use crate::polyline::{halve, Middle, MAX_POINTS};
 
-const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
-
-/// Largest distance, millimetres, between the sampled polyline and the
-/// evaluated curve at a segment midpoint, when the document states a looser
-/// linear tolerance than the sampling needs. The caller's target is the
-/// smaller of this and half the document tolerance. Tolerant edges also
-/// admit this distance between an endpoint and the sampled curve.
 pub(crate) const FIT_TOLERANCE_MM: f64 = 1.0e-4;
 
-/// Segments sampled per knot span before midpoint refinement.
 const SEED_SEGMENTS_PER_SPAN: usize = 4;
 
-/// Midpoint bisections applied to one seed segment. A segment still
-/// outside the fit tolerance at this depth is kept, and the sampled fit
-/// tolerance states its midpoint departure.
 // resource-cap: MAX_DEPTH = 4
 const MAX_DEPTH: u32 = 12;
 
-/// Points one sampled polyline may hold. A segment still outside the fit
-/// tolerance at the limit is kept, and the sampled fit tolerance states its
-/// midpoint departure. A seeding that alone needs more points leaves the edge
-/// without a sampled carrier.
-// resource-cap: MAX_SAMPLE_POINTS = 4
-const MAX_SAMPLE_POINTS: usize = 16_384;
-
-/// The fewest seed segments.
 const MIN_SEED_SEGMENTS: usize = 8;
 
-/// The model-space polyline of a tolerant edge's `SP_CURVE`.
 pub(crate) struct Sampled {
     pub(crate) curve: NurbsCurve,
-    /// Largest distance, millimetres, from an edge endpoint to the sampled
-    /// curve that the trim admits.
     pub(crate) fit_tolerance: f64,
-    /// Largest midpoint departure of the polyline from the evaluated curve,
-    /// millimetres.
     pub(crate) departure: f64,
-    /// Whether the support is a construction that the model evaluates.
     pub(crate) through_construction: bool,
 }
 
-/// The `SP_CURVE` node a tolerant edge's fins state, the index of the node
-/// that states it, and the parameter range its trimmed curve restricts it to.
 pub(crate) fn locate<'a>(
     nodes: &Nodes<'a>,
     first_fin: Node<'a>,
@@ -77,16 +55,11 @@ pub(crate) fn locate<'a>(
             if basis.kind() != kind::SP_CURVE {
                 return None;
             }
-            let range = (stated.kind() == kind::TRIMMED_CURVE)
-                .then(|| Some([stated.real("parm_1")?, stated.real("parm_2")?]))
-                .flatten()
-                .map(|[a, b]| [a.min(b), a.max(b)])
-                .filter(|[low, high]| low.is_finite() && high.is_finite() && low < high);
+            let range = geometry::trim_limits(*stated).map(ascending);
             Some((basis, stated.index(), range))
         })
 }
 
-/// Sample the carrier named by an EDGE, including its trim wrapper.
 pub(crate) fn edge_sample(
     ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,
@@ -98,43 +71,43 @@ pub(crate) fn edge_sample(
     if basis.kind() != kind::SP_CURVE {
         return Ok(None);
     }
-    let range = if source.kind() == kind::TRIMMED_CURVE {
-        let Some([a, b]) = source
-            .real("parm_1")
-            .zip(source.real("parm_2"))
-            .map(|(a, b)| [a, b])
-        else {
-            return Ok(None);
-        };
-        if !a.is_finite() || !b.is_finite() || a == b {
-            return Ok(None);
-        }
-        Some([a.min(b), a.max(b)])
-    } else {
-        None
-    };
+    let range = geometry::trim_limits(source).map(ascending);
+    if source.kind() == kind::TRIMMED_CURVE && range.is_none() {
+        return Ok(None);
+    }
     sample(ctx, nodes, basis, range, target, model)
 }
 
-/// A support's stored parameters as the IR's: planes state metres on both
-/// axes, cylinders and cones an angle and a distance in metres.
-fn ir_parameters(surface: &SolvedSurfaceGeometry, uv: Point2) -> Option<FinitePoint2> {
-    let point = match surface {
-        SolvedSurfaceGeometry::Plane(_) => Point2::new(uv.u * MM_PER_METRE, uv.v * MM_PER_METRE),
-        SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
-            Point2::new(uv.u, uv.v * MM_PER_METRE)
-        }
-        SolvedSurfaceGeometry::Sphere(_)
-        | SolvedSurfaceGeometry::Torus(_)
-        | SolvedSurfaceGeometry::Nurbs(_) => uv,
-        _ => return None,
-    };
-    FinitePoint2::new(point)
+pub(crate) fn ascending([a, b]: [f64; 2]) -> [f64; 2] {
+    [a.min(b), a.max(b)]
 }
 
-/// The model-space polyline of the `SP_CURVE` node `sp`, restricted to
-/// `range` of its parameter when stated. Absent when the support or the
-/// parameter-space curve does not resolve.
+/// The curve that `sp` states in the serialized parameters of its surface.
+fn stored_pcurve(nodes: &Nodes<'_>, sp: Node<'_>) -> Option<PcurveNurbs> {
+    match nurbs::b_curve_of(nodes, *nodes.get(&sp.pointer("b_curve")?)?)? {
+        BCurve::Planar(curve) => Some(curve),
+        BCurve::Spatial(_) => None,
+    }
+}
+
+/// The curve of `sp` in the parameters of the model surface `surface`. Absent
+/// when that surface has no parameter map.
+pub(crate) fn model_pcurve(
+    nodes: &Nodes<'_>,
+    sp: Node<'_>,
+    index: &ModelIndex<'_>,
+    surface: &SurfaceId,
+) -> Option<PcurveNurbs> {
+    let mut pcurve = stored_pcurve(nodes, sp)?;
+    pcurve
+        .try_map_control_points_in_place(|point| {
+            let uv = point.get();
+            model_support_parameters(index, surface, [uv.u, uv.v]).ok_or(())
+        })
+        .ok()?;
+    Some(pcurve)
+}
+
 pub(crate) fn sample(
     ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,
@@ -146,18 +119,16 @@ pub(crate) fn sample(
     let support = sp
         .pointer("surface")
         .and_then(|index| nodes.get(&index).copied())
-        .and_then(|node| geometry::surface(nodes, node));
-    let Some(BCurve::Planar(stored)) = sp
-        .pointer("b_curve")
-        .and_then(|index| nodes.get(&index).copied())
-        .and_then(|node| geometry::b_curve(nodes, node))
-    else {
-        return Ok(None);
-    };
-    let mut pcurve = stored;
+        .and_then(|node| carrier::surface(nodes, node));
     if let Some(SurfaceGeometry::Solved(support)) = support {
+        let Some(mut pcurve) = stored_pcurve(nodes, sp) else {
+            return Ok(None);
+        };
         if pcurve
-            .try_map_control_points_in_place(|point| ir_parameters(&support, point.get()).ok_or(()))
+            .try_map_control_points_in_place(|point| {
+                let uv = point.get();
+                solved_surface_parameters(&support, [uv.u, uv.v]).ok_or(())
+            })
             .is_err()
         {
             return Ok(None);
@@ -167,20 +138,9 @@ pub(crate) fn sample(
     let Some((index, surface)) = model else {
         return Ok(None);
     };
-    if pcurve
-        .try_map_control_points_in_place(|point| {
-            let uv = point.get();
-            cadmpeg_parasolid::xt::carrier::offset::model_support_parameters(
-                index,
-                surface,
-                [uv.u, uv.v],
-            )
-            .ok_or(())
-        })
-        .is_err()
-    {
+    let Some(pcurve) = model_pcurve(nodes, sp, index, surface) else {
         return Ok(None);
-    }
+    };
     sample_polyline(ctx, &pcurve, range, target, true, |uv| {
         let point =
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::model_surface_point_by_id(
@@ -199,20 +159,10 @@ pub(crate) fn sample(
 /// (`docs/formats/solidedge.md` §12).
 const SPINE_PARAMETER_DEPARTURE: f64 = 0.03;
 
-/// Coarse stations of the search for the spine parameter of one edge end.
 const STATION_SEEDS: u32 = 16;
 
-/// Interval reductions of the search for the spine parameter of one edge end.
 const STATION_REDUCTIONS: u32 = 64;
 
-/// The model-space polyline of the `SP_CURVE` node `sp` on a blend whose spine
-/// is a chart, between the model-space `ends` of its edge. The stored spine
-/// parameter departs from the parameter of the chart. Each end takes the spine
-/// parameter whose blend point is nearest to it, and the departure varies
-/// linearly between the ends. The section parameter runs from either support,
-/// and the direction that reaches both ends closest is read. Absent when the
-/// support is not such a blend, the stored curve is rational, or an evaluation
-/// fails.
 pub(crate) fn sample_on_chart_blend(
     ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,
@@ -237,12 +187,7 @@ pub(crate) fn sample_on_chart_blend(
     let Some(base) = base else {
         return Ok(None);
     };
-    let Some(BCurve::Planar(stored)) = sp
-        .pointer("b_curve")
-        .and_then(|index| nodes.get(&index).copied())
-        .and_then(|node| geometry::b_curve(nodes, node))
-        .filter(|curve| !matches!(curve, BCurve::Planar(curve) if curve.weights().is_some()))
-    else {
+    let Some(stored) = stored_pcurve(nodes, sp).filter(|curve| curve.weights().is_none()) else {
         return Ok(None);
     };
     let Some([low, high]) = active_range(&stored, range) else {
@@ -280,12 +225,12 @@ pub(crate) fn sample_on_chart_blend(
             for ((departure, uv), vertex) in departures.iter_mut().zip(stated).zip(vertices) {
                 let v = if reversed { 1.0 - uv.v } else { uv.v };
                 let reach = SPINE_PARAMETER_DEPARTURE * (uv.u - base).abs();
-                let (u, distance) = nearest_station(uv.u, reach, |u| {
+                let nearest = nearest_station(uv.u, reach, |u| {
                     Ok(surface_point(Point2::new(u, v))?
                         .map_or(f64::INFINITY, |point| point.distance(vertex)))
                 })?;
-                *departure = u - uv.u;
-                miss = miss.max(distance);
+                *departure = nearest.parameter - uv.u;
+                miss = miss.max(nearest.value);
             }
             if miss.is_finite() && best.is_none_or(|(known, _, _)| miss < known) {
                 best = Some((miss, departures, reversed));
@@ -301,51 +246,32 @@ pub(crate) fn sample_on_chart_blend(
     sample_polyline(ctx, &pcurve, range, target, true, surface_point)
 }
 
-/// The parameter within `reach` of `centre` where `distance` is least, with
-/// that distance.
+/// The least `distance` within `reach` of `centre`, which is preferred among
+/// equals.
 fn nearest_station(
     centre: f64,
     reach: f64,
     distance: impl Fn(f64) -> Result<f64, CodecError>,
-) -> Result<(f64, f64), CodecError> {
-    let mut best = (centre, distance(centre)?);
+) -> Result<Minimum, CodecError> {
+    let centre = Minimum {
+        parameter: centre,
+        value: distance(centre)?,
+    };
     if reach.is_nan() || reach <= 0.0 {
-        return Ok(best);
+        return Ok(centre);
     }
-    let step = 2.0 * reach / f64::from(STATION_SEEDS);
-    for seed in 0..=STATION_SEEDS {
-        let at = centre - reach + step * f64::from(seed);
-        let found = distance(at)?;
-        if found < best.1 {
-            best = (at, found);
-        }
-    }
-    let [mut low, mut high] = [
-        (best.0 - step).max(centre - reach),
-        (best.0 + step).min(centre + reach),
-    ];
-    for _ in 0..STATION_REDUCTIONS {
-        let third = (high - low) / 3.0;
-        let [left, right] = [low + third, high - third];
-        let [at_left, at_right] = [distance(left)?, distance(right)?];
-        for found in [(left, at_left), (right, at_right)] {
-            if found.1 < best.1 {
-                best = found;
-            }
-        }
-        if at_left <= at_right {
-            high = right;
-        } else {
-            low = left;
-        }
-    }
-    Ok(best)
+    let least = sampled(
+        [centre.parameter - reach, centre.parameter + reach],
+        STATION_SEEDS,
+        STATION_REDUCTIONS,
+        f64::NEG_INFINITY,
+        distance,
+    )?;
+    Ok(least
+        .filter(|least| least.value < centre.value)
+        .unwrap_or(centre))
 }
 
-/// The polynomial `curve` with its first coordinate moved by a departure that
-/// varies linearly over `range`, and its second coordinate `v` read as `1 - v`
-/// when `reversed`. A spline reproduces a linear function from its values at
-/// the knot averages of its poles.
 fn departed_lane(
     curve: &PcurveNurbs,
     [low, high]: [f64; 2],
@@ -369,7 +295,6 @@ fn departed_lane(
     Some(departed)
 }
 
-/// The knot domain of `pcurve` restricted to `range`.
 fn active_range(pcurve: &PcurveNurbs, range: Option<[f64; 2]>) -> Option<[f64; 2]> {
     let knots = pcurve.knots();
     let degree = usize::try_from(pcurve.degree()).ok()?;
@@ -379,9 +304,6 @@ fn active_range(pcurve: &PcurveNurbs, range: Option<[f64; 2]>) -> Option<[f64; 2
     (low.is_finite() && high.is_finite() && low < high).then_some([low, high])
 }
 
-/// Samples `pcurve`, in the IR's parameters of `support`, over `range` (its
-/// knot domain when absent) and bisects every segment whose midpoint departs
-/// from its chord by more than `target`.
 fn polyline(
     ctx: &DecodeContext<'_>,
     support: &SolvedSurfaceGeometry,
@@ -390,9 +312,9 @@ fn polyline(
     target: f64,
 ) -> Result<Option<Sampled>, CodecError> {
     sample_polyline(ctx, pcurve, range, target, false, |uv| {
-        let point = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::decode::surface_point_solved(ctx, support, uv.u, uv.v),
-        )?;
+        let point = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
+            ctx, support, uv.u, uv.v,
+        ))?;
         Ok(point.map(FinitePoint3::get))
     })
 }
@@ -416,7 +338,7 @@ fn sample_polyline(
     let Some(seeds) = spans
         .checked_mul(SEED_SEGMENTS_PER_SPAN)
         .map(|count| count.max(MIN_SEED_SEGMENTS))
-        .filter(|count| *count < MAX_SAMPLE_POINTS)
+        .filter(|count| *count < MAX_POINTS)
     else {
         return Ok(None);
     };
@@ -454,113 +376,60 @@ fn sample_polyline(
         parameters[step] = parameter;
         points[step] = point;
     }
-    let mut fit_tolerance = FIT_TOLERANCE_MM;
-    let mut departure = 0.0_f64;
-    let mut refined_parameters = vec![parameters[0]];
-    let mut refined_points = vec![points[0]];
-    for index in 1..parameters.len() {
-        // Every segment still to seed and every pending segment keeps at
-        // least its end point.
-        let reserved = parameters.len() - 1 - index;
-        let mut pending = vec![(
-            parameters[index - 1],
-            points[index - 1],
-            parameters[index],
-            points[index],
-            0_u32,
-        )];
-        while let Some((start, from, end, to, depth)) = pending.pop() {
-            let middle = 0.5 * (start + end);
-            let midpoint = if middle > start && middle < end {
-                point_at(middle)?
-            } else {
-                None
-            };
-            if through_construction && midpoint.is_none() && middle > start && middle < end {
-                return Ok(None);
+    let Some(halved) = halve(
+        &parameters,
+        &points,
+        |_| 0.0,
+        target,
+        MAX_DEPTH,
+        |span| {
+            if !span.divides() {
+                return Ok(Middle::Keep);
             }
-            let sagitta = midpoint.map(|point| {
-                let chord = Point3::new(
-                    0.5 * (from.x + to.x),
-                    0.5 * (from.y + to.y),
-                    0.5 * (from.z + to.z),
-                );
-                (point, point.distance(chord))
-            });
-            let split = match sagitta {
-                Some((point, distance)) if distance > target => {
-                    if depth < MAX_DEPTH
-                        && refined_points.len() + pending.len() + reserved + 2 <= MAX_SAMPLE_POINTS
-                    {
-                        Some(point)
-                    } else {
-                        // A segment at the bisection cap is kept; the stated
-                        // tolerance covers its departure.
-                        fit_tolerance = fit_tolerance.max(distance);
-                        departure = departure.max(distance);
-                        None
-                    }
-                }
-                Some((_, distance)) => {
-                    departure = departure.max(distance);
-                    None
-                }
-                None => None,
-            };
-            match split {
-                Some(point) => {
-                    pending.push((middle, point, end, to, depth + 1));
-                    pending.push((start, from, middle, point, depth + 1));
-                }
-                None => {
-                    refined_parameters.push(end);
-                    refined_points.push(to);
-                }
-            }
-        }
-    }
+            Ok(match point_at(span.middle())? {
+                Some(point) => Middle::At(point),
+                None if through_construction => Middle::Refuse,
+                None => Middle::Keep,
+            })
+        },
+    )?
+    else {
+        return Ok(None);
+    };
     ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(refined_points.len()),
+        cadmpeg_core::decode::u64_from_index(halved.points.len()),
         "sample tolerant edge carrier",
     )?;
-    let last = refined_points.len() - 1;
-    let knot_count = refined_points.len() + 2;
-    let mut knot_values = Vec::with_capacity(knot_count);
-    knot_values.push(refined_parameters[0]);
-    knot_values.extend_from_slice(&refined_parameters);
-    knot_values.push(refined_parameters[last]);
-    let closed = refined_points[0] == refined_points[last];
-    let Ok(curve) = NurbsCurve::from_lanes(1, knot_values, refined_points, None, closed) else {
+    let knots = linear_knots(halved.parameters);
+    let Ok(curve) = NurbsCurve::from_lanes(1, knots, halved.points, None, false) else {
         return Ok(None);
     };
     Ok(Some(Sampled {
         curve,
-        fit_tolerance,
-        departure,
+        fit_tolerance: FIT_TOLERANCE_MM.max(halved.stopped),
+        departure: halved.departure,
         through_construction,
     }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ir_parameters, nearest_station, polyline, FIT_TOLERANCE_MM, MAX_SAMPLE_POINTS};
+    use super::{nearest_station, polyline, FIT_TOLERANCE_MM, MAX_POINTS};
     const TARGET_MM: f64 = 5.0e-6;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::math::{Point2, Point3};
+    use cadmpeg_ir::scalar::FinitePoint2;
 
     const EPS_POINT: f64 = 1.0e-9;
 
     #[test]
     fn a_station_search_stays_within_its_reach() {
         for (least, expected) in [(1.032, 1.03), (0.968, 0.97), (1.011, 1.011)] {
-            let (station, distance) =
-                nearest_station(1.0, 0.03, |at| Ok((at - least).abs())).unwrap();
-            assert!((station - expected).abs() < EPS_POINT);
-            assert!((distance - (least - expected).abs()).abs() < EPS_POINT);
+            let nearest = nearest_station(1.0, 0.03, |at| Ok((at - least).abs())).unwrap();
+            assert!((nearest.parameter - expected).abs() < EPS_POINT);
+            assert!((nearest.value - (least - expected).abs()).abs() < EPS_POINT);
         }
     }
 
@@ -579,38 +448,26 @@ mod tests {
     }
 
     fn plane() -> SolvedSurfaceGeometry {
-        SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 5.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-        )
+        cadmpeg_test_support::model::xy_plane_at(Point3::new(0.0, 0.0, 5.0))
     }
 
     fn cylinder() -> SolvedSurfaceGeometry {
-        SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                10.0,
-            )
-            .expect("cylinder"),
-        )
+        cadmpeg_test_support::model::z_cylinder(10.0)
     }
 
     fn map(surface: &SolvedSurfaceGeometry, mut pcurve: PcurveNurbs) -> PcurveNurbs {
         pcurve
-            .try_map_control_points_in_place(|point| ir_parameters(surface, point.get()).ok_or(()))
+            .try_map_control_points_in_place(|point| {
+                let uv = point.get();
+                super::solved_surface_parameters(surface, [uv.u, uv.v]).ok_or(())
+            })
             .expect("mapped");
         pcurve
     }
 
     #[test]
     fn edge_owned_pcurves_sample_plane_and_cylinder_with_trim() {
-        use crate::geometry::Nodes;
+        use crate::carrier::Nodes;
         use cadmpeg_parasolid::records::PrimaryRecords;
         for cylinder in [false, true] {
             for trimmed in [false, true] {
@@ -737,8 +594,8 @@ mod tests {
         let sampled = polyline(&ctx, &surface, &pcurve, None, 1.0e-15)
             .expect("evaluation")
             .expect("polyline");
-        assert!(sampled.curve.control_points().len() <= MAX_SAMPLE_POINTS);
-        assert!(sampled.curve.control_points().len() > MAX_SAMPLE_POINTS / 2);
+        assert!(sampled.curve.control_points().len() <= MAX_POINTS);
+        assert!(sampled.curve.control_points().len() > MAX_POINTS / 2);
         assert!(sampled.departure > 1.0e-15);
         ctx.finish_session().expect("session");
     }

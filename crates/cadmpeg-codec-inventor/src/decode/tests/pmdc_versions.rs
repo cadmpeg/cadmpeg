@@ -7,8 +7,6 @@ use crate::test_support::test_fixtures::{
 };
 use crate::InventorCodec;
 
-/// The ratio parameter graph with the content-header stamps that its segment
-/// major version stores after the parameter's `source_index`.
 fn stamped_ratio_parameter_records(stamps: &[i32]) -> [([u8; 16], Vec<u8>); 6] {
     let mut records = crate::design::ratio_parameter_records();
     let parameter = &mut records[3].1;

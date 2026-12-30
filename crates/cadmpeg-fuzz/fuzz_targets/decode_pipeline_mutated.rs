@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Mutates container bytes, then runs detection, inspection, and decoding with
-//! the registered container codecs, including STEP, IGES, SAT, and USD. The first
-//! input byte selects deterministic mutation and truncation strategies. Codec
-//! errors are expected; panics are failures.
+//! the registered container codecs. The first input byte selects deterministic
+//! mutation and truncation strategies. Codec errors are expected; panics are
+//! failures.
 
 #![no_main]
 
@@ -11,34 +11,121 @@ use std::io::Cursor;
 #[cfg(feature = "alibre")]
 use cadmpeg_codec_alibre::AlibreCodec;
 
+#[cfg(feature = "3dxml")]
+use cadmpeg_codec_3dxml::ThreeDxmlCodec;
+#[cfg(feature = "brep")]
+use cadmpeg_codec_brep::BrepCodec;
+#[cfg(feature = "brlcad")]
+use cadmpeg_codec_brlcad::BrlcadCodec;
+#[cfg(feature = "c3d")]
+use cadmpeg_codec_c3d::C3dCodec;
 #[cfg(feature = "catia")]
 use cadmpeg_codec_catia::CatiaCodec;
+#[cfg(feature = "catiav4")]
+use cadmpeg_codec_catiav4::CatiaV4Codec;
+#[cfg(feature = "cgr")]
+use cadmpeg_codec_cgr::CgrCodec;
+#[cfg(feature = "cocreate")]
+use cadmpeg_codec_cocreate::CoCreateCodec;
+
+#[cfg(feature = "ckd")]
+use cadmpeg_codec_ckd::CkdCodec;
 #[cfg(feature = "creo")]
 use cadmpeg_codec_creo::CreoCodec;
+#[cfg(feature = "dgn")]
+use cadmpeg_codec_dgn::DgnCodec;
+#[cfg(feature = "dwf")]
+use cadmpeg_codec_dwf::DwfCodec;
+#[cfg(feature = "dwg")]
+use cadmpeg_codec_dwg::DwgCodec;
+#[cfg(feature = "dxf")]
+use cadmpeg_codec_dxf::DxfCodec;
 #[cfg(feature = "edrawings")]
 use cadmpeg_codec_edrawings::EdrawingsCodec;
 #[cfg(feature = "f3d")]
 use cadmpeg_codec_f3d::F3dCodec;
+#[cfg(feature = "fbx")]
+use cadmpeg_codec_fbx::FbxCodec;
 #[cfg(feature = "freecad")]
 use cadmpeg_codec_freecad::FcstdCodec;
+#[cfg(feature = "idf")]
+use cadmpeg_codec_idf::IdfCodec;
+
+#[cfg(feature = "idx")]
+use cadmpeg_codec_idx::IdxCodec;
+#[cfg(feature = "ifc")]
+use cadmpeg_codec_ifc::IfcCodec;
 #[cfg(feature = "iges")]
 use cadmpeg_codec_iges::IgesCodec;
 #[cfg(feature = "inventor")]
 use cadmpeg_codec_inventor::InventorCodec;
+#[cfg(feature = "ironcad")]
+use cadmpeg_codec_ironcad::IronCadCodec;
+#[cfg(feature = "jt")]
+use cadmpeg_codec_jt::JtCodec;
+#[cfg(feature = "kompas")]
+use cadmpeg_codec_kompas::KompasCodec;
+#[cfg(feature = "nwd")]
+use cadmpeg_codec_nwd::NwdCodec;
 #[cfg(feature = "nx")]
 use cadmpeg_codec_nx::NxCodec;
+#[cfg(feature = "onshape")]
+use cadmpeg_codec_onshape::OnshapeCodec;
+#[cfg(feature = "openscad")]
+use cadmpeg_codec_openscad::OpenScadCodec;
+#[cfg(feature = "plasticity")]
+use cadmpeg_codec_plasticity::PlasticityCodec;
+#[cfg(feature = "pln")]
+use cadmpeg_codec_pln::PlnCodec;
+#[cfg(feature = "prc")]
+use cadmpeg_codec_prc::PrcCodec;
 #[cfg(feature = "pvz")]
 use cadmpeg_codec_pvz::PvzCodec;
+#[cfg(feature = "qif")]
+use cadmpeg_codec_qif::QifCodec;
 #[cfg(feature = "rhino")]
 use cadmpeg_codec_rhino::RhinoCodec;
+#[cfg(feature = "rvt")]
+use cadmpeg_codec_rvt::RvtCodec;
 #[cfg(feature = "sat")]
 use cadmpeg_codec_sat::SatCodec;
+#[cfg(feature = "scdoc")]
+use cadmpeg_codec_scdoc::ScdocCodec;
+#[cfg(feature = "shapr3d")]
+use cadmpeg_codec_shapr3d::Shapr3dCodec;
+#[cfg(feature = "skp")]
+use cadmpeg_codec_skp::SkpCodec;
 #[cfg(feature = "sldprt")]
 use cadmpeg_codec_sldprt::SldprtCodec;
+#[cfg(feature = "slvs")]
+use cadmpeg_codec_slvs::SlvsCodec;
+#[cfg(feature = "solidcraft")]
+use cadmpeg_codec_solidcraft::SolidcraftCodec;
+#[cfg(feature = "solidedge")]
+use cadmpeg_codec_solidedge::SolidEdgeCodec;
 #[cfg(feature = "step")]
 use cadmpeg_codec_step::StepCodec;
+#[cfg(feature = "topsolid")]
+use cadmpeg_codec_topsolid::TopSolidCodec;
+#[cfg(feature = "u3d")]
+use cadmpeg_codec_u3d::U3dCodec;
+
+#[cfg(feature = "svg")]
+use cadmpeg_codec_svg::SvgCodec;
 #[cfg(feature = "usd")]
 use cadmpeg_codec_usd::UsdCodec;
+#[cfg(feature = "vda")]
+use cadmpeg_codec_vda::VdaCodec;
+#[cfg(feature = "vwx")]
+use cadmpeg_codec_vwx::VwxCodec;
+#[cfg(feature = "wire")]
+use cadmpeg_codec_wire::WireCodec;
+#[cfg(feature = "xt")]
+use cadmpeg_codec_xt::XtCodec;
+#[cfg(feature = "zw3d")]
+use cadmpeg_codec_zw3d::Zw3dCodec;
+#[cfg(feature = "onshape")]
+use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use cadmpeg_core::decode::InspectOptions;
@@ -111,6 +198,92 @@ fuzz_target!(|data: &[u8]| {
         Box::new(UsdCodec),
         #[cfg(feature = "step")]
         Box::new(StepCodec::default()),
+        #[cfg(feature = "ironcad")]
+        Box::new(IronCadCodec),
+        #[cfg(feature = "solidedge")]
+        Box::new(SolidEdgeCodec),
+        #[cfg(feature = "solidcraft")]
+        Box::new(SolidcraftCodec),
+        #[cfg(feature = "shapr3d")]
+        Box::new(Shapr3dCodec),
+        #[cfg(feature = "skp")]
+        Box::new(SkpCodec),
+        #[cfg(feature = "vwx")]
+        Box::new(VwxCodec),
+        #[cfg(feature = "prc")]
+        Box::new(PrcCodec),
+        #[cfg(feature = "rvt")]
+        Box::new(RvtCodec),
+        #[cfg(feature = "dwg")]
+        Box::new(DwgCodec),
+        #[cfg(feature = "dwf")]
+        Box::new(DwfCodec),
+        #[cfg(feature = "fbx")]
+        Box::new(FbxCodec),
+        #[cfg(feature = "vda")]
+        Box::new(VdaCodec),
+        #[cfg(feature = "nwd")]
+        Box::new(NwdCodec),
+        #[cfg(feature = "ckd")]
+        Box::new(CkdCodec),
+        #[cfg(feature = "c3d")]
+        Box::new(C3dCodec),
+        #[cfg(feature = "zw3d")]
+        Box::new(Zw3dCodec),
+        #[cfg(feature = "plasticity")]
+        Box::new(PlasticityCodec),
+        #[cfg(feature = "dgn")]
+        Box::new(DgnCodec),
+        #[cfg(feature = "catiav4")]
+        Box::new(CatiaV4Codec),
+        #[cfg(feature = "wire")]
+        Box::new(WireCodec),
+        #[cfg(feature = "scdoc")]
+        Box::new(ScdocCodec),
+        #[cfg(feature = "dxf")]
+        Box::new(DxfCodec),
+        #[cfg(feature = "pln")]
+        Box::new(PlnCodec),
+        #[cfg(feature = "slvs")]
+        Box::new(SlvsCodec),
+        #[cfg(feature = "ifc")]
+        Box::new(IfcCodec),
+        #[cfg(feature = "idf")]
+        Box::new(IdfCodec),
+        #[cfg(feature = "idx")]
+        Box::new(IdxCodec),
+        #[cfg(feature = "openscad")]
+        Box::new(OpenScadCodec),
+        #[cfg(feature = "svg")]
+        Box::new(SvgCodec),
+        #[cfg(feature = "cocreate")]
+        Box::new(CoCreateCodec),
+        #[cfg(feature = "kompas")]
+        Box::new(KompasCodec),
+        #[cfg(feature = "topsolid")]
+        Box::new(TopSolidCodec),
+        #[cfg(feature = "cgr")]
+        Box::new(CgrCodec),
+        #[cfg(feature = "brep")]
+        Box::new(BrepCodec),
+        #[cfg(feature = "u3d")]
+        Box::new(U3dCodec),
+        #[cfg(feature = "qif")]
+        Box::new(QifCodec),
+        #[cfg(feature = "brlcad")]
+        Box::new(BrlcadCodec),
+        #[cfg(feature = "xt")]
+        Box::new(XtCodec),
+        #[cfg(feature = "jt")]
+        Box::new(JtCodec),
+        #[cfg(feature = "3dxml")]
+        Box::new(ThreeDxmlCodec),
+        #[cfg(feature = "onshape")]
+        Box::new(OnshapeCodec::new(|ctx, view| {
+            let step = StepCodec::default();
+            let token = Codec::native_token(&step);
+            CodecBackend::decode_impl(&step, ctx, token, view)
+        })),
     ];
 
     for codec in codecs {

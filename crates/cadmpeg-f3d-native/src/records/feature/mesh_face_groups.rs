@@ -1,0 +1,74 @@
+use crate::records::entity_header::SegmentTypeData;
+use crate::records::feature::scope::DesignFeatureKind;
+use crate::records::identity::Located;
+use serde::{Deserialize, Serialize};
+
+pub const SCOPE_TYPES: &[(&str, u32, DesignFeatureKind)] = &[
+    (
+        "CA2AE956-FD81-4EBD-A601-F93A0F335722",
+        3,
+        DesignFeatureKind::GenerateFaceGroups,
+    ),
+    (
+        "8136D47E-3955-4682-8BD7-B353B7B45624",
+        1,
+        DesignFeatureKind::CombineFaceGroups,
+    ),
+];
+
+pub fn registered_kind(info: &SegmentTypeData) -> Option<DesignFeatureKind> {
+    SCOPE_TYPES
+        .iter()
+        .find(|(guid, version, _)| {
+            info.is_registered_as((guid, *version, "Fusion"))
+                && info.has_base("90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF")
+        })
+        .map(|(_, _, kind)| kind.clone())
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignMeshFaceGroups {
+    /// The owner records of the bounds of a generation, without its null
+    /// references. `None` where a reference names no record of the stream.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bound_owners: Vec<Option<u32>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_method_code"
+    )]
+    pub method_code: Option<Located<u32>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_group_hint"
+    )]
+    pub group_hint: Option<Located<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_related_mesh"
+    )]
+    pub related_mesh: Option<Located<u32>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_source_mesh"
+    )]
+    pub source_mesh: Option<Located<u32>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_group_count"
+    )]
+    pub group_count: Option<Located<u32>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Located<String>>,
+}
+
+cadmpeg_core::named_optional_field!(deserialize_method_code, Located<u32>, "method_code");
+cadmpeg_core::named_optional_field!(deserialize_group_hint, Located<String>, "group_hint");
+cadmpeg_core::named_optional_field!(deserialize_related_mesh, Located<u32>, "related_mesh");
+cadmpeg_core::named_optional_field!(deserialize_source_mesh, Located<u32>, "source_mesh");
+cadmpeg_core::named_optional_field!(deserialize_group_count, Located<u32>, "group_count");

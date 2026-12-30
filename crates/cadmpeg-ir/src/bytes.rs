@@ -9,7 +9,6 @@ use std::fmt;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{de::Visitor, Deserializer, Serializer};
 
-/// Serializes bytes as a standard, padded base64 string.
 pub(crate) fn serialize<S>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
@@ -21,88 +20,92 @@ struct Base64Text<'a>(&'a [u8]);
 
 impl fmt::Display for Base64Text<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const INPUT_CHUNK: usize = 768;
-        const OUTPUT_CHUNK: usize = 1024;
-        if self.0.len() >= 1 << 20
-            && cadmpeg_core::parallelism() > 1
-            && !cfg!(target_arch = "wasm32")
-        {
-            return encode_parallel(self.0, cadmpeg_core::parallelism(), formatter);
-        }
-        let mut output = [0u8; OUTPUT_CHUNK];
-        for chunk in self.0.chunks(INPUT_CHUNK) {
-            let used = STANDARD
-                .encode_slice(chunk, &mut output)
-                .map_err(|_| fmt::Error)?;
-            let text = std::str::from_utf8(&output[..used]).map_err(|_| fmt::Error)?;
-            formatter.write_str(text)?;
-        }
-        Ok(())
+        encode_base64(
+            self.0,
+            cadmpeg_core::parallelism(),
+            1 << 20,
+            false,
+            || fmt::Error,
+            |text| formatter.write_str(text),
+        )
     }
 }
 
-fn encode_parallel(bytes: &[u8], workers: usize, out: &mut dyn fmt::Write) -> fmt::Result {
-    // Only the last chunk may need padding. Eight full chunks encode to 32 MiB.
-    let size = 3 * bytes.len().div_ceil(12).min(1 << 20);
+fn encodes_in_parallel(bytes: &[u8], workers: usize) -> bool {
+    bytes.len() >= 1 << 20 && workers > 1 && !cfg!(target_arch = "wasm32")
+}
+
+fn encode_base64<E>(
+    bytes: &[u8],
+    workers: usize,
+    triples: usize,
+    large_buffer: bool,
+    on_error: fn() -> E,
+    mut write: impl FnMut(&str) -> Result<(), E>,
+) -> Result<(), E> {
+    if encodes_in_parallel(bytes, workers) {
+        return encode_parallel(bytes, workers, triples, write);
+    }
+    if large_buffer {
+        let mut output = String::with_capacity(4 * triples.min(bytes.len().div_ceil(3)));
+        for chunk in bytes.chunks(3 * triples) {
+            output.clear();
+            STANDARD.encode_string(chunk, &mut output);
+            write(&output)?;
+        }
+        return Ok(());
+    }
+    let mut output = [0u8; 1024];
+    for chunk in bytes.chunks(768) {
+        let used = STANDARD
+            .encode_slice(chunk, &mut output)
+            .map_err(|_| on_error())?;
+        let text = std::str::from_utf8(&output[..used]).map_err(|_| on_error())?;
+        write(text)?;
+    }
+    Ok(())
+}
+
+fn encode_parallel<E>(
+    bytes: &[u8],
+    workers: usize,
+    triples: usize,
+    mut write: impl FnMut(&str) -> Result<(), E>,
+) -> Result<(), E> {
+    let size = 3 * bytes.len().div_ceil(12).min(triples);
     let mut written = Ok(());
     cadmpeg_core::parallelism::stream(
         bytes.len().div_ceil(size),
         workers,
         cadmpeg_core::parallelism::Window {
             items: 7,
-            weight: 32 << 20,
+            weight: 8 * 4 * triples,
         },
         |at| STANDARD.encode(&bytes[at * size..bytes.len().min((at + 1) * size)]),
         String::len,
         |_, text| {
-            written = out.write_str(&text);
+            written = write(&text);
             written.is_ok()
         },
     );
     written
 }
 
-/// Streams `bytes` as a standard, padded base64 string directly to `writer`
-/// in chunks of at most 2 MiB, avoiding a full-payload encoded buffer.
 pub(crate) fn write_base64_streaming(
     bytes: &[u8],
     writer: &mut dyn std::io::Write,
     workers: usize,
 ) -> std::io::Result<()> {
-    const STREAM_INPUT_CHUNK: usize = 3 * (512 << 10);
-    if bytes.len() >= 1 << 20 && workers > 1 && !cfg!(target_arch = "wasm32") {
-        let size = 3 * bytes.len().div_ceil(12).min(512 << 10);
-        let mut outcome: std::io::Result<()> = Ok(());
-        cadmpeg_core::parallelism::stream(
-            bytes.len().div_ceil(size),
-            workers,
-            cadmpeg_core::parallelism::Window {
-                items: 7,
-                weight: 16 << 20,
-            },
-            |at| STANDARD.encode(&bytes[at * size..bytes.len().min((at + 1) * size)]),
-            String::len,
-            |_, text| {
-                if let Err(err) = writer.write_all(text.as_bytes()) {
-                    outcome = Err(err);
-                    false
-                } else {
-                    true
-                }
-            },
-        );
-        return outcome;
-    }
-    let mut output = String::with_capacity(2 << 20);
-    for chunk in bytes.chunks(STREAM_INPUT_CHUNK) {
-        output.clear();
-        STANDARD.encode_string(chunk, &mut output);
-        writer.write_all(output.as_bytes())?;
-    }
-    Ok(())
+    encode_base64(
+        bytes,
+        workers,
+        512 << 10,
+        true,
+        || std::io::Error::other("base64 encoding failed"),
+        |text| writer.write_all(text.as_bytes()),
+    )
 }
 
-/// Deserializes a standard, padded base64 string into bytes.
 pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
 where
     D: Deserializer<'de>,
@@ -141,6 +144,26 @@ where
     }
 
     deserializer.deserialize_str(Base64Visitor)
+}
+
+pub(crate) mod arc_bytes {
+    use std::sync::Arc;
+
+    use serde::{Deserializer, Serializer};
+
+    pub(crate) fn serialize<S>(bytes: &Arc<[u8]>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        super::serialize(bytes, serializer)
+    }
+
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Arc<[u8]>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        super::deserialize(deserializer).map(Arc::from)
+    }
 }
 
 #[cfg(test)]

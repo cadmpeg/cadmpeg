@@ -2,27 +2,31 @@
 //! Selected faces of a `MoveFace` or `OffsetFaces` feature, from the transitions
 //! that move them and from the bounded-face recipes of the group members.
 
-use crate::history::face_motion::FaceMotion;
-use crate::history::{
-    body_closures::stable_ref,
-    face_resolution::effective_faces,
-    surface_rows::{Carrier, StateRows},
+use crate::design::face_resolve::effective_faces;
+use crate::history::body_closures::stable_ref;
+use crate::history::face_boundaries::{
+    face_delta_across_state_chain, FaceDeltaSummary as FaceChanges,
 };
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::face::DesignFaceOperand;
-use cadmpeg_ir::geometry::parallel;
+use crate::history::face_motion::FaceMotion;
+use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmHistoricalCone, AsmHistoricalTopology, AsmHistory,
+};
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashSet};
 
-/// Millimetres between a stored surface position and the position the motion
-/// states.
 const FACE_MOTION_POSITION_TOLERANCE: f64 = 1.0e-6;
-/// Sine of the angle between two directions that a motion leaves unchanged.
 const FACE_MOTION_DIRECTION_TOLERANCE: f64 = 1.0e-9;
+
+fn same_half_angle(before: &AsmHistoricalCone, after: &AsmHistoricalCone) -> bool {
+    (after.half_angle - before.half_angle).abs() <= FACE_MOTION_DIRECTION_TOLERANCE
+}
 
 fn same_direction(left: Vector3, right: Vector3) -> Option<bool> {
     let sense = parallel::directions(
@@ -33,9 +37,6 @@ fn same_direction(left: Vector3, right: Vector3) -> Option<bool> {
     Some(sense == Some(Sense::Forward))
 }
 
-/// Whether a surface row follows the motion. A row carries the rigid copy of
-/// its surface, so a translation moves the origin of a plane whose translation
-/// lies in the plane.
 fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> bool {
     let close = |value: f64| value.abs() <= FACE_MOTION_POSITION_TOLERANCE;
     match (motion, before, after) {
@@ -47,21 +48,33 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
             Carrier::Plane(before),
             Carrier::Plane(after),
         ) => {
-            let shift = after.origin.vector_from(before.origin);
-            same_direction(before.normal, after.normal) == Some(true)
-                && (shift - direction.get().scale(distance.get())).norm()
-                    <= FACE_MOTION_POSITION_TOLERANCE
+            let Some(normal) = before.normal.unit() else {
+                return false;
+            };
+            let shift = direction.get().scale(distance.get());
+            let plane_shift = shift.dot(normal);
+            plane_shift.abs() > FACE_MOTION_POSITION_TOLERANCE
+                && same_direction(before.normal, after.normal) == Some(true)
+                && close(after.origin.vector_from(before.origin).dot(normal) - plane_shift)
         }
         (FaceMotion::Transform { transform }, Carrier::Plane(before), Carrier::Plane(after)) => {
-            let (Some(origin), Some(normal)) = (
+            let (Some(origin), Some(normal), Some(unit_before), Some(unit_after)) = (
                 transform.apply_point(before.origin),
                 transform.apply_normal(before.normal),
+                before.normal.unit(),
+                after.normal.unit(),
             ) else {
                 return false;
             };
-            (after.origin.vector_from(before.origin).norm() > FACE_MOTION_POSITION_TOLERANCE
+            (after
+                .origin
+                .vector_from(before.origin)
+                .dot(unit_before)
+                .abs()
+                > FACE_MOTION_POSITION_TOLERANCE
                 || same_direction(before.normal, after.normal) == Some(false))
-                && origin.get().vector_from(after.origin).norm() <= FACE_MOTION_POSITION_TOLERANCE
+                && origin.get().vector_from(after.origin).dot(unit_after).abs()
+                    <= FACE_MOTION_POSITION_TOLERANCE
                 && same_direction(*normal.as_raw(), after.normal) == Some(true)
         }
         (
@@ -105,7 +118,7 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
         ) => {
             let shift = after.apex.vector_from(before.apex);
             same_direction(before.axis, after.axis) == Some(true)
-                && close(after.half_angle - before.half_angle)
+                && same_half_angle(before, after)
                 && (shift - direction.get().scale(distance.get())).norm()
                     <= FACE_MOTION_POSITION_TOLERANCE
         }
@@ -120,7 +133,7 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
                 || same_direction(before.axis, after.axis) == Some(false))
                 && apex.get().vector_from(after.apex).norm() <= FACE_MOTION_POSITION_TOLERANCE
                 && same_direction(axis.get(), after.axis) == Some(true)
-                && close(after.half_angle - before.half_angle)
+                && same_half_angle(before, after)
         }
         (FaceMotion::Offset { distance }, Carrier::Plane(before), Carrier::Plane(after)) => {
             let Some(normal) = before.normal.unit() else {
@@ -141,12 +154,22 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
                     <= FACE_MOTION_POSITION_TOLERANCE
                 && close((after.radius - before.radius).abs() - distance.get().abs())
         }
+        (FaceMotion::Offset { distance }, Carrier::Cone(before), Carrier::Cone(after)) => {
+            let Some(axis) = before.axis.unit() else {
+                return false;
+            };
+            // The apex moves along the axis, and the distance between the two
+            // surfaces is the part of that shift across them.
+            let shift = after.apex.vector_from(before.apex);
+            same_direction(before.axis, after.axis) == Some(true)
+                && close(after.half_angle - before.half_angle)
+                && shift.cross(axis).norm() <= FACE_MOTION_POSITION_TOLERANCE
+                && close((shift.dot(axis) * before.half_angle.sin()).abs() - distance.get().abs())
+        }
         _ => false,
     }
 }
 
-/// A rotation as the complete matrix that it states. Every other motion is
-/// its own statement.
 fn complete_motion(motion: &FaceMotion) -> Option<FaceMotion> {
     let FaceMotion::Rotate {
         axis_origin,
@@ -164,9 +187,6 @@ fn complete_motion(motion: &FaceMotion) -> Option<FaceMotion> {
     })
 }
 
-/// Whether a cylinder row is unchanged by a translation along its axis. The
-/// row states the whole surface, which a shift along the axis maps onto
-/// itself, so the row can belong to a moved face without following the shift.
 fn row_slides(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> bool {
     let (
         FaceMotion::Translate { direction, .. },
@@ -186,35 +206,36 @@ fn row_slides(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> b
         && direction.get().cross(axis).norm() <= FACE_MOTION_DIRECTION_TOLERANCE
 }
 
-/// Faces of the input state that the motion moves, sorted: the updated faces
-/// whose plane, cylinder or cone row follows the motion. `None` when an updated
-/// face has no such row in either state, the motion is an offset and a row is
-/// a cone, or the distance is zero. The
-/// list is empty when no updated row follows the motion.
 fn moved_faces(
     motion: &FaceMotion,
-    updated: &BTreeSet<i64>,
+    changes: &FaceChanges,
     input: &AsmHistoricalTopology,
     output: &AsmHistoricalTopology,
 ) -> Option<Vec<i64>> {
-    moved_faces_and_blends(motion, updated, input, output).map(|rows| rows.moved)
+    let mut moved = moved_faces_and_blends(motion, &changes.updated, input, output)?.moved;
+    let rows = StateRows::new(input);
+    let carriers = moved
+        .iter()
+        .filter_map(|&face| rows.moving_carrier(face))
+        .collect::<Vec<_>>();
+    let merged = changes.deleted.iter().copied().filter(|face| {
+        input.faces.contains(face)
+            && !output.faces.contains(face)
+            && rows
+                .moving_carrier(*face)
+                .is_some_and(|before| carriers.iter().any(|&other| rows_equal(before, other)))
+    });
+    moved.extend(merged);
+    moved.sort_unstable();
+    Some(moved)
 }
 
-/// The faces that a motion moves, and the faces that it may move.
 struct MovedFaces {
-    /// The faces whose rows follow the motion.
     moved: Vec<i64>,
-    /// The moved faces that lie on a cone. Such a face that follows
-    /// the motion is carried by the selected face that it adjoins, so it is
-    /// not a member of the group.
     blends: Vec<i64>,
-    /// The faces whose cylinder row a translation along its axis leaves
-    /// unchanged.
     slid: Vec<i64>,
 }
 
-/// The moved faces of `moved_faces` with the faces that lie on a cone and the
-/// faces whose rows a translation leaves unchanged.
 fn moved_faces_and_blends(
     motion: &FaceMotion,
     updated: &BTreeSet<i64>,
@@ -244,9 +265,6 @@ fn moved_faces_and_blends(
         let blend = [before, after]
             .iter()
             .any(|carrier| matches!(carrier, Carrier::Cone(_)));
-        if blend && matches!(motion, FaceMotion::Offset { .. }) {
-            return None;
-        }
         if row_follows(before, after, motion) {
             moved.push(face);
             if blend {
@@ -263,13 +281,6 @@ fn moved_faces_and_blends(
     })
 }
 
-/// Faces of the input state that a `MoveFace` or `OffsetFaces` feature selects,
-/// sorted.
-///
-/// The motion moves every selected face, and a face tangent to a selected face
-/// can move with it. When no face is deleted and every updated face has a plane
-/// or cylinder row, the moved faces therefore hold the whole selection, so a
-/// moved set with one face per distinct member is the selection.
 #[cfg(test)]
 fn moved_face_selection(
     members: &[u32],
@@ -287,46 +298,27 @@ fn moved_face_selection(
     )
 }
 
-/// Whether two rows state the same surface.
 fn rows_equal(before: Carrier<'_>, after: Carrier<'_>) -> bool {
-    let close = |value: f64| value.abs() <= FACE_MOTION_POSITION_TOLERANCE;
-    match (before, after) {
-        (Carrier::Plane(before), Carrier::Plane(after)) => {
-            let planes = before.point_normal().zip(after.point_normal());
-            planes
-                .and_then(|(before, after)| {
-                    parallel::planes(before, after, FACE_MOTION_DIRECTION_TOLERANCE)
-                })
-                .is_some_and(|(sense, distance)| sense == Sense::Forward && close(distance))
-        }
-        (Carrier::Cylinder(before), Carrier::Cylinder(after)) => {
-            let axes = before.axis_line().zip(after.axis_line());
-            close(after.radius - before.radius)
-                && axes
-                    .and_then(|(before, after)| {
-                        parallel::lines(before, after, FACE_MOTION_DIRECTION_TOLERANCE)
-                    })
-                    .is_some_and(|(sense, distance)| sense == Sense::Forward && close(distance))
-        }
-        (Carrier::Cone(before), Carrier::Cone(after)) => {
-            same_direction(before.axis, after.axis) == Some(true)
-                && close(after.half_angle - before.half_angle)
-                && after.apex.vector_from(before.apex).norm() <= FACE_MOTION_POSITION_TOLERANCE
-        }
-        _ => false,
-    }
+    before.same_surface(
+        after,
+        FACE_MOTION_POSITION_TOLERANCE,
+        FACE_MOTION_DIRECTION_TOLERANCE,
+    ) == Some(Sense::Forward)
 }
 
-/// The deleted input faces that the motion moves and the transitions insert
-/// again, and the deleted input faces that nothing replaces. A deleted face
-/// that an inserted face repeats unchanged is a rebuilt neighbour.
-/// `None` when a deleted face has no plane, cylinder or cone row.
+struct DeletedFaces {
+    recreated: Vec<i64>,
+    recreated_cones: Vec<i64>,
+    resting: Vec<i64>,
+    vanished: Vec<i64>,
+}
+
 fn deleted_faces(
     motion: &FaceMotion,
     changes: &FaceChanges,
     input: &AsmHistoricalTopology,
     output: &AsmHistoricalTopology,
-) -> Option<(Vec<i64>, Vec<i64>)> {
+) -> Option<DeletedFaces> {
     let input_rows = StateRows::new(input);
     let output_rows = StateRows::new(output);
     let inserted = changes
@@ -335,8 +327,12 @@ fn deleted_faces(
         .filter(|face| output.faces.contains(face))
         .filter_map(|&face| output_rows.moving_carrier(face))
         .collect::<Vec<_>>();
-    let mut recreated = Vec::new();
-    let mut vanished = Vec::new();
+    let mut deleted = DeletedFaces {
+        recreated: Vec::new(),
+        recreated_cones: Vec::new(),
+        resting: Vec::new(),
+        vanished: Vec::new(),
+    };
     for &face in changes
         .deleted
         .iter()
@@ -347,16 +343,154 @@ fn deleted_faces(
             .iter()
             .any(|&after| row_follows(before, after, motion))
         {
-            recreated.push(face);
+            if matches!(before, Carrier::Cone(_)) {
+                deleted.recreated_cones.push(face);
+            } else {
+                deleted.recreated.push(face);
+            }
         } else if !inserted.iter().any(|&after| rows_equal(before, after)) {
-            vanished.push(face);
+            deleted.vanished.push(face);
+        } else if inserted
+            .iter()
+            .any(|&after| row_slides(before, after, motion))
+        {
+            deleted.resting.push(face);
         }
     }
-    Some((recreated, vanished))
+    Some(deleted)
 }
 
-/// The selection of a group from the faces that the transitions update,
-/// delete and insert.
+/// The faces that the transitions of a group change, by the part that each can
+/// have in the selection of its distinct members.
+struct GroupFit {
+    /// Faces that follow the motion, without the cones of [`Self::cones`].
+    carried: BTreeSet<i64>,
+    /// Cones that follow a move, as members or beside one.
+    cones: BTreeSet<i64>,
+    /// Cylinders that a translation along their axis leaves unchanged.
+    slid: BTreeSet<i64>,
+    /// Such cylinders that a transition deletes and stores again.
+    resting: BTreeSet<i64>,
+    /// Deleted faces that no inserted face replaces.
+    vanished: BTreeSet<i64>,
+    members: usize,
+}
+
+impl GroupFit {
+    fn read(
+        members: &[u32],
+        motion: &FaceMotion,
+        changes: &FaceChanges,
+        input: &AsmHistoricalTopology,
+        output: &AsmHistoricalTopology,
+    ) -> Option<Self> {
+        let motion = &complete_motion(motion)?;
+        let updated = moved_faces_and_blends(motion, &changes.updated, input, output)?;
+        let deleted = deleted_faces(motion, changes, input, output)?;
+        let mut carried = updated
+            .moved
+            .into_iter()
+            .chain(deleted.recreated)
+            .collect::<BTreeSet<_>>();
+        let mut cones = updated
+            .blends
+            .into_iter()
+            .chain(deleted.recreated_cones)
+            .collect::<BTreeSet<_>>();
+        if matches!(motion, FaceMotion::Offset { .. }) {
+            // A cone beside an offset face does not move across itself.
+            carried.append(&mut cones);
+        } else {
+            carried.retain(|face| !cones.contains(face));
+        }
+        Some(Self {
+            carried,
+            cones,
+            slid: updated.slid.into_iter().collect(),
+            resting: deleted.resting.into_iter().collect(),
+            vanished: deleted.vanished.into_iter().collect(),
+            members: members.iter().collect::<HashSet<_>>().len(),
+        })
+    }
+
+    /// Members beyond the faces that follow the motion on another carrier than
+    /// a cone.
+    fn missing(&self) -> Option<usize> {
+        self.members.checked_sub(self.carried.len())
+    }
+
+    fn candidates(&self) -> [&BTreeSet<i64>; 4] {
+        [&self.cones, &self.slid, &self.resting, &self.vanished]
+    }
+
+    /// Whether a cone and another face can take the same member. Cones that
+    /// number the missing members take them when the other faces are too few to.
+    fn is_open(&self) -> bool {
+        let unchanged = !(self.slid.is_empty() && self.resting.is_empty());
+        let others = self.slid.len() + self.resting.len() + self.vanished.len();
+        self.missing().is_some_and(|missing| {
+            missing > 0
+                && self.cones.len() + others > missing
+                && (self.cones.len() != missing || others >= missing)
+                && !self.carried.is_empty()
+                && !self.cones.is_empty()
+                && (unchanged || self.cones.len() == missing && self.vanished.len() >= missing)
+        })
+    }
+
+    fn stated(&self) -> Option<Vec<i64>> {
+        let missing = self.missing()?;
+        if self.is_open() || self.members == 0 {
+            return None;
+        }
+        let with = |extra: &[&BTreeSet<i64>]| {
+            let extra = extra.iter().copied().flatten().collect::<BTreeSet<_>>();
+            (extra.len() == missing).then(|| {
+                let faces = self.carried.iter().chain(extra).copied();
+                faces.collect::<BTreeSet<_>>().into_iter().collect()
+            })
+        };
+        if missing == 0 {
+            return with(&[]);
+        }
+        if self.carried.is_empty() {
+            return with(&[&self.cones]);
+        }
+        with(&[&self.slid])
+            .or_else(|| with(&[&self.vanished]))
+            .or_else(|| with(&[&self.slid, &self.vanished]))
+            .or_else(|| with(&[&self.cones]))
+            .or_else(|| with(&self.candidates()))
+    }
+
+    /// Whether `face` moves or is a candidate for a member.
+    fn has(&self, face: i64) -> bool {
+        if self.carried.is_empty() {
+            return self.cones.contains(&face);
+        }
+        self.carried.contains(&face) || self.candidates().iter().any(|part| part.contains(&face))
+    }
+
+    /// Whether `faces` can be the selection that the transitions show. Beside
+    /// a cone, another moved face can be a tangent neighbour of a member too.
+    fn admits(&self, faces: &[i64]) -> bool {
+        let carried = if self.cones.is_empty() {
+            self.carried.iter().all(|face| faces.contains(face))
+        } else {
+            let moves = |face: &i64| self.carried.contains(face) || self.cones.contains(face);
+            faces.iter().any(moves)
+        };
+        carried && faces.len() == self.members && faces.iter().all(|&face| self.has(face))
+    }
+
+    /// Whether the count leaves the selection open and `face` is in no
+    /// selection that the transitions show.
+    fn excludes(&self, face: i64) -> bool {
+        self.is_open() && !self.has(face)
+    }
+}
+
+#[cfg(test)]
 fn selection_among(
     members: &[u32],
     motion: &FaceMotion,
@@ -364,51 +498,9 @@ fn selection_among(
     input: &AsmHistoricalTopology,
     output: &AsmHistoricalTopology,
 ) -> Option<Vec<i64>> {
-    let motion = &complete_motion(motion)?;
-    let MovedFaces {
-        mut moved,
-        blends,
-        slid,
-    } = moved_faces_and_blends(motion, &changes.updated, input, output)?;
-    let (recreated, vanished) = deleted_faces(motion, changes, input, output)?;
-    moved.extend(recreated);
-    moved.sort_unstable();
-    let distinct_members = members.iter().collect::<HashSet<_>>().len();
-    if blends.is_empty() && !moved.is_empty() && moved.len() == distinct_members {
-        return Some(moved);
-    }
-    let carried = moved
-        .iter()
-        .copied()
-        .filter(|face| !blends.contains(face))
-        .collect::<Vec<_>>();
-    if !carried.is_empty() && carried.len() == distinct_members {
-        return Some(carried);
-    }
-    for extra in [
-        slid.clone(),
-        vanished.clone(),
-        slid.iter().chain(&vanished).copied().collect(),
-    ] {
-        if !carried.is_empty()
-            && !extra.is_empty()
-            && carried.len() + extra.len() == distinct_members
-        {
-            let mut selected = carried.clone();
-            selected.extend(extra);
-            selected.sort_unstable();
-            return Some(selected);
-        }
-    }
-    (!moved.is_empty() && moved.len() == distinct_members).then_some(moved)
+    GroupFit::read(members, motion, changes, input, output)?.stated()
 }
 
-/// Faces of the input state that a one-member group selects when the motion
-/// moves several faces of one surface, sorted.
-///
-/// The faces of one surface move together. The moved set is the selection
-/// when every moved face lies on one input surface and one recipe reference of
-/// the member names exactly the moved faces.
 fn shared_surface_selection(
     members: &[u32],
     moved: &[i64],
@@ -428,11 +520,14 @@ fn shared_surface_selection(
         return None;
     };
     let rows = StateRows::new(input);
-    let surfaces = moved
+    let carriers = moved
         .iter()
-        .map(|face| rows.surface(*face))
-        .collect::<Option<BTreeSet<_>>>()?;
-    if surfaces.len() != 1 {
+        .map(|&face| rows.moving_carrier(face))
+        .collect::<Option<Vec<_>>>()?;
+    if carriers
+        .windows(2)
+        .any(|pair| matches!(*pair, [left, right] if !rows_equal(left, right)))
+    {
         return None;
     }
     let moved_set: BTreeSet<i64> = moved.iter().copied().collect();
@@ -450,54 +545,6 @@ fn shared_surface_selection(
         .then(|| moved.to_vec())
 }
 
-/// Faces that the transitions from the input state to the output state touch.
-struct FaceChanges {
-    /// Faces that keep their identity and change.
-    updated: BTreeSet<i64>,
-    /// Input faces that the transitions delete.
-    deleted: BTreeSet<i64>,
-    /// Output faces that the transitions insert.
-    inserted: BTreeSet<i64>,
-}
-
-impl FaceChanges {
-    fn updated(updated: &BTreeSet<i64>) -> Self {
-        Self {
-            updated: updated.clone(),
-            deleted: BTreeSet::new(),
-            inserted: BTreeSet::new(),
-        }
-    }
-}
-
-/// Faces that the transitions from `previous_state_id` to `state` update,
-/// delete and insert, or `None` when the transitions form no chain.
-fn face_changes(
-    _histories: &[AsmHistory],
-    history: &AsmHistory,
-    state: &AsmDeltaState,
-    previous_state_id: i64,
-) -> Option<FaceChanges> {
-    let mut changes = FaceChanges::updated(&BTreeSet::new());
-    let mut next = state.state_id;
-    if next == previous_state_id {
-        return Some(changes);
-    }
-    let mut states = crate::history_records::states::history_state_index(history);
-    while next != previous_state_id {
-        // Removing the row also rejects cycles.
-        let transition = states.remove(&next)??.transition.as_ref()?;
-        next = transition.previous_state_id?;
-        let faces = &transition.topology.faces;
-        changes.updated.extend(faces.updated.iter().copied());
-        changes.deleted.extend(faces.deleted.iter().copied());
-        changes.inserted.extend(faces.inserted.iter().copied());
-    }
-    Some(changes)
-}
-
-/// Faces of the input state that the bounded-face recipes of a `MoveFace` or
-/// `OffsetFaces` group select, sorted: one distinct face per distinct member.
 fn recipe_face_selection(
     members: &[u32],
     operands: &[&DesignFaceOperand],
@@ -528,35 +575,23 @@ fn recipe_face_selection(
     (!faces.is_empty()).then(|| faces.into_iter().collect())
 }
 
-/// The selection of a group from its direct transition reading, its member
-/// recipes, and the shared-surface reading. The shared-surface reading is
-/// taken only when neither of the others states a selection.
 fn group_selection(
-    direct: Option<Vec<i64>>,
+    fit: Option<&GroupFit>,
     recipes: Option<Vec<i64>>,
     shared: impl FnOnce() -> Option<Vec<i64>>,
 ) -> Option<Vec<i64>> {
-    let moved = match (direct, &recipes) {
-        (Some(direct), _) => Some(direct),
-        (None, None) => shared(),
-        (None, Some(_)) => None,
-    };
-    agreed_selection(moved, recipes)
-}
-
-/// The selection that the transitions and the member recipes state. Two
-/// different selections state none.
-fn agreed_selection(moved: Option<Vec<i64>>, recipes: Option<Vec<i64>>) -> Option<Vec<i64>> {
-    match (moved, recipes) {
-        (Some(moved), Some(recipes)) => (moved == recipes).then_some(moved),
-        (moved, recipes) => moved.or(recipes),
+    let stated = fit.and_then(GroupFit::stated);
+    match (fit, recipes) {
+        (_, None) => shared().or(stated),
+        (Some(fit), Some(recipes)) if fit.admits(&recipes) => Some(recipes),
+        (Some(fit), Some(_)) if fit.is_open() => None,
+        (_, Some(recipes)) => stated.is_none().then_some(recipes),
     }
 }
 
 pub(crate) fn selected(
     members: &[u32],
     motion: &FaceMotion,
-    histories: &[AsmHistory],
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous: &AsmDeltaState,
@@ -567,7 +602,6 @@ pub(crate) fn selected(
     selected_in_topologies(
         members,
         motion,
-        histories,
         history,
         (state, previous),
         (&input, &output),
@@ -575,20 +609,60 @@ pub(crate) fn selected(
     )
 }
 
-pub(crate) fn selected_in_topologies(
-    members: &[u32],
-    motion: &FaceMotion,
-    histories: &[AsmHistory],
+fn kept_changes(
     history: &AsmHistory,
     (state, previous): (&AsmDeltaState, &AsmDeltaState),
     (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
+) -> Option<FaceChanges> {
+    let mut changes = face_delta_across_state_chain(history, state, previous.state_id)?;
+    changes
+        .updated
+        .retain(|face| input.faces.contains(face) && output.faces.contains(face));
+    Some(changes)
+}
+
+/// What the transitions of a group show about one face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GroupFace {
+    /// The face moves or is a candidate for a member.
+    Shown,
+    /// The selection is open, and the face is in none that the transitions show.
+    Excluded,
+    /// The transitions decide nothing about the face.
+    Undecided,
+}
+
+/// What the transitions of the group show about `face`.
+pub(crate) fn group_face(
+    face: i64,
+    members: &[u32],
+    motion: &FaceMotion,
+    history: &AsmHistory,
+    states: (&AsmDeltaState, &AsmDeltaState),
+    (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
+) -> GroupFace {
+    let fit = kept_changes(history, states, (input, output))
+        .and_then(|changes| GroupFit::read(members, motion, &changes, input, output));
+    match fit {
+        Some(fit) if fit.has(face) => GroupFace::Shown,
+        Some(fit) if fit.excludes(face) => GroupFace::Excluded,
+        _ => GroupFace::Undecided,
+    }
+}
+
+pub(crate) fn selected_in_topologies(
+    members: &[u32],
+    motion: &FaceMotion,
+    history: &AsmHistory,
+    states: (&AsmDeltaState, &AsmDeltaState),
+    (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
     operands: &[&DesignFaceOperand],
 ) -> Option<Vec<i64>> {
-    let changes = face_changes(histories, history, state, previous.state_id)?;
-    let direct = selection_among(members, motion, &changes, input, output);
+    let changes = kept_changes(history, states, (input, output))?;
+    let fit = GroupFit::read(members, motion, &changes, input, output);
     let recipes = recipe_face_selection(members, operands, input);
-    group_selection(direct, recipes, || {
-        let moved = moved_faces(motion, &changes.updated, input, output)?;
+    group_selection(fit.as_ref(), recipes, || {
+        let moved = moved_faces(motion, &changes, input, output)?;
         shared_surface_selection(members, &moved, operands, input)
     })
 }

@@ -1,0 +1,1 @@
+A FreeCAD Draft clone outside a CAM job now decodes as a feature that links the object it copies, at the clone's own placement. The decoder compares the stored shape of the clone with that of its source. A clone that is scaled, that has several sources, that is fused, or that does not match stays native with the loss `feature.clone-not-transferred`, which names the cause.

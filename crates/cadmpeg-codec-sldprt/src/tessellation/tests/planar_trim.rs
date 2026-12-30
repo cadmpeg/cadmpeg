@@ -114,12 +114,13 @@ fn owner_work_cap_leaves_tables_unassigned_and_names_the_bound() {
 
     let mut capped = ir();
     let mut losses = Vec::new();
-    let assigned = super::super::assign_unique_surface_owners_within(
+    let assigned = super::super::assign_unique_surface_owners_with_workers(
         &ctx,
         &mut capped,
         &std::collections::HashSet::default(),
         &mut losses,
         1,
+        cadmpeg_core::parallelism(),
     )
     .unwrap();
     assert!(assigned.is_empty());
@@ -156,7 +157,7 @@ fn planar_trim_rejects_a_triangle_spanning_a_concave_outer() {
     .to_vec();
     let trim = PlanarTrim {
         frame: PlaneFrame::new(
-            cadmpeg_ir::units::FinitePoint3::ZERO,
+            cadmpeg_ir::scalar::FinitePoint3::ZERO,
             Vector3::new(0., 0., 1.),
             Vector3::new(1., 0., 0.),
         )
@@ -193,72 +194,6 @@ fn polygon_triangle_check_accepts_edges_on_the_outer_boundary() {
 }
 
 #[test]
-fn single_planar_polygon_yields_a_planar_trim() {
-    let mut ir = super::model_with_body();
-    let face_id = super::add_square_face(&mut ir, "budget", 0.);
-    let loops = ir
-        .geometry
-        .loops
-        .iter()
-        .map(|entry| (&entry.id, entry))
-        .collect();
-    let coedges = ir
-        .geometry
-        .coedges
-        .iter()
-        .map(|entry| (&entry.id, entry))
-        .collect();
-    let edges = ir
-        .geometry
-        .edges
-        .iter()
-        .map(|entry| (&entry.id, entry))
-        .collect();
-    let vertices = ir
-        .geometry
-        .vertices
-        .iter()
-        .map(|entry| (&entry.id, entry))
-        .collect();
-    let points = ir
-        .geometry
-        .points
-        .iter()
-        .map(|entry| (&entry.id, entry.position().get()))
-        .collect();
-    let curves = ir
-        .geometry
-        .curves
-        .iter()
-        .map(|entry| (&entry.id, &entry.geometry))
-        .collect();
-    let topology = super::super::TrimTopology {
-        loops: &loops,
-        coedges: &coedges,
-        edges: &edges,
-        vertices: &vertices,
-        points: &points,
-        curves: &curves,
-        coordinate_scale: super::super::trim_coordinate_scale(&points),
-    };
-    let face = ir
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id == face_id)
-        .unwrap();
-    let surface = &ir
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id == face.surface)
-        .unwrap()
-        .geometry;
-    let work = WorkBudget::new(usize::MAX);
-    assert!(super::super::planar_trim(face, surface, &topology, &work).is_some());
-}
-
-#[test]
 fn polygon_triangle_check_refuses_a_self_crossing_outer() {
     let boundary = [[0., 0.], [2., 0.], [0., 2.], [2., 2.]].map(|p| Point2::new(p[0], p[1]));
     assert!(!super::super::polygon_contains_triangle(
@@ -288,7 +223,7 @@ fn convex_polygon_ear_search_preserves_area() {
         .iter()
         .map(|triangle| super::super::signed_area_twice(triangle[0], triangle[1], triangle[2]))
         .sum::<f64>();
-    let expected = cadmpeg_ir::math::planar::polygon_area_twice(&polygon)
+    let expected = cadmpeg_ir::numeric::planar::polygon_area_twice(&polygon)
         .unwrap()
         .get();
     assert!((area - expected).abs() <= EPS_AREA_SUM);

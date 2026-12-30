@@ -16,12 +16,12 @@ rust-version.workspace = true
 exclude = ["tests/golden/**"]
 
 [dependencies]
+cadmpeg-brep.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
-cadmpeg-derive.workspace = true
 cadmpeg-ir.workspace = true
+cadmpeg-lower.workspace = true
 crc32fast.workspace = true
-flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -29,7 +29,9 @@ roxmltree.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-test-features.workspace = true
+flate2.workspace = true
 # Test-only golden harness and round-trip helpers.
 cadmpeg-test-support = { workspace = true }
 # Measured round-trip assertions on written documents.

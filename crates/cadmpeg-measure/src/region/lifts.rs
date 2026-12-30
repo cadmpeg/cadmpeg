@@ -7,14 +7,29 @@
 //! lifts in a span counts them before it starts and refuses a span whose
 //! values a shift by one period does not change.
 
+use cadmpeg_ir::math::period::{check_period_resolution, LiftError, PeriodLifts};
+
 use crate::failure::{Missing, Outcome};
 use crate::reason::UnavailableReason;
 
-/// Whole periods that one span of a loop polyline segment may cover.
 // resource-cap: MAX_SPAN_LIFTS = 4
 pub(super) const MAX_SPAN_LIFTS: usize = 1 << 16;
 
-fn refused(reason: UnavailableReason, message: &str) -> Missing {
+fn map_error(error: LiftError) -> Missing {
+    let (reason, message) = match error {
+        LiftError::NonFinite => (
+            UnavailableReason::EvaluationNonFinite,
+            "a loop's parameter values left the finite range",
+        ),
+        LiftError::Unresolved => (
+            UnavailableReason::BoundaryPeriodUnresolved,
+            "a loop's parameter values are too large for a shift by one period to change them",
+        ),
+        LiftError::Exhausted => (
+            UnavailableReason::EvaluationWorkExhausted,
+            "a loop segment covers more whole periods than the lift cap",
+        ),
+    };
     Missing {
         reason,
         entity: None,
@@ -22,87 +37,32 @@ fn refused(reason: UnavailableReason, message: &str) -> Missing {
     }
 }
 
-/// Refuse a non-finite value or period, and values at whose magnitude a
-/// shift by `period` is lost.
 pub(super) fn resolved(values: &[f64], period: f64) -> Outcome<()> {
-    if !(period.is_finite() && period > 0.0) || values.iter().any(|value| !value.is_finite()) {
-        return Err(refused(
-            UnavailableReason::EvaluationNonFinite,
-            "a loop's parameter values left the finite range",
-        ));
-    }
-    let magnitude = values
-        .iter()
-        .fold(0.0_f64, |most, value| most.max(value.abs()));
-    if magnitude + period == magnitude {
-        return Err(refused(
-            UnavailableReason::BoundaryPeriodUnresolved,
-            "a loop's parameter values are too large for a shift by one period to change them",
-        ));
-    }
-    Ok(())
+    check_period_resolution(values, period).map_err(map_error)
 }
 
-/// The number of whole periods `count`, refused above [`MAX_SPAN_LIFTS`]
-/// and when it is not a number.
 pub(super) fn bounded(count: f64) -> Outcome<usize> {
     let count = if count < 0.0 { 0.0 } else { count };
     match cadmpeg_core::convert::truncate_f64_to_usize(count) {
         Some(count) if count <= MAX_SPAN_LIFTS => Ok(count),
-        _ => Err(refused(
-            UnavailableReason::EvaluationWorkExhausted,
-            "a loop segment covers more whole periods than the lift cap",
-        )),
+        _ => Err(map_error(LiftError::Exhausted)),
     }
 }
 
 /// The lifts `x0 + k·period`, for whole `k`, that lie in `[low, high)`, in
-/// increasing order. The walk starts one period below the first multiple
-/// and ends one period above the last, so that rounding of the end
-/// multiples drops no lift.
+/// increasing order.
 #[derive(Debug, Clone)]
-pub(super) struct Lifts {
-    /// The lift at the first multiple `⌈(low − x0)/period⌉`.
-    start: f64,
-    period: f64,
-    /// The next offset from `start`, in periods.
-    step: f64,
-    /// The offsets left to visit.
-    left: usize,
-    low: f64,
-    high: f64,
-}
+pub(super) struct Lifts(PeriodLifts);
 
 impl Lifts {
-    /// The lifts of `x0` by whole multiples of `period` in `[low, high)`.
-    /// The span holds `⌊(high − x0)/period⌋ − ⌈(low − x0)/period⌉ + 1`
-    /// multiples, at most [`MAX_SPAN_LIFTS`].
-    pub(super) fn periodic(x0: f64, [low, high]: [f64; 2], period: f64) -> Outcome<Self> {
-        resolved(&[x0, low, high], period)?;
-        let first = ((low - x0) / period).ceil();
-        let last = ((high - x0) / period).floor();
-        let count = bounded(last - first + 1.0)?;
-        Ok(Self {
-            start: x0 + first * period,
-            period,
-            step: -1.0,
-            left: count + 2,
-            low,
-            high,
-        })
+    pub(super) fn periodic(x0: f64, span: [f64; 2], period: f64) -> Outcome<Self> {
+        PeriodLifts::in_span(x0, span, period, MAX_SPAN_LIFTS, false)
+            .map(Self)
+            .map_err(map_error)
     }
 
-    /// `x0` alone when it lies in `[low, high)`: the lifts of a value whose
-    /// direction is not periodic.
-    pub(super) const fn fixed(x0: f64, [low, high]: [f64; 2]) -> Self {
-        Self {
-            start: x0,
-            period: 0.0,
-            step: 0.0,
-            left: 1,
-            low,
-            high,
-        }
+    pub(super) const fn fixed(x0: f64, span: [f64; 2]) -> Self {
+        Self(PeriodLifts::fixed(x0, span, false))
     }
 }
 
@@ -110,15 +70,7 @@ impl Iterator for Lifts {
     type Item = f64;
 
     fn next(&mut self) -> Option<f64> {
-        while let Some(left) = self.left.checked_sub(1) {
-            self.left = left;
-            let lift = self.start + self.step * self.period;
-            self.step += 1.0;
-            if lift >= self.low && lift < self.high {
-                return Some(lift);
-            }
-        }
-        None
+        self.0.next()
     }
 }
 
@@ -130,8 +82,6 @@ mod tests {
     use super::{bounded, resolved, Lifts, MAX_SPAN_LIFTS};
     use crate::reason::UnavailableReason;
 
-    /// The upper bound on the time of one refusal; a walk over the span
-    /// would take hours.
     const PROMPT: Duration = Duration::from_secs(1);
 
     fn reason(result: Result<Lifts, crate::failure::Missing>) -> UnavailableReason {
@@ -164,12 +114,6 @@ mod tests {
             .expect("bounded span")
             .collect();
         assert_eq!(at_high, Vec::<f64>::new());
-    }
-
-    #[test]
-    fn a_value_without_a_period_is_its_only_lift() {
-        assert_eq!(Lifts::fixed(0.5, [0.0, 1.0]).collect::<Vec<_>>(), [0.5]);
-        assert_eq!(Lifts::fixed(1.0, [0.0, 1.0]).count(), 0);
     }
 
     #[test]

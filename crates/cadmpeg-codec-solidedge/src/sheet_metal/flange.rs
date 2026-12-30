@@ -14,64 +14,62 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendPosition, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum, RadiusSide, Relief,
-    ReliefShape, SheetMetal, SheetMetalKind,
+    BendAllowance, BendPosition, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum,
+    RadiusSide, Relief, ReliefShape, SheetMetal, SheetMetalKind,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::OrderedSelection;
+use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength};
 
 use super::{
-    code_of, millimetres, option_key, positive, METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION,
-    METHOD_NEUTRAL_FACTOR,
+    allowance, code_of, governing_rule, governing_rule_id, millimetres, option_key,
+    METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION, METHOD_NEUTRAL_FACTOR,
 };
-use crate::extents::{dimension_slot, double_slot, is, named, named_of_class, slot, MM_PER_M};
-use crate::features::{feature_id, feature_indices, part_functions, Listed};
+use crate::extents::{named_of_class, nonnegative_length, positive_length, slot, FeatureSlots};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_line, sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::ScalarSlot::{self, Double, JDim};
+use crate::slots::{is, named, single_side};
+use crate::units::MM_PER_M;
 
-/// The function of a flange.
 const FUNCTION: &str = "JMMultiFlangeFunction";
-/// The class of the object that binds a flange value to a document variable.
 const RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
 
 /// Rounding tolerance of the setback from the end an offset and a width leave
 /// free, in millimetres.
 const EPS_SETBACK: f64 = 1e-9;
 
-/// The extent kinds.
+/// List header words preceding the edge-proxy list at `end + 60` (§15.3).
+const EDGE_LIST_TAG: u32 = 0x8000_0010;
+const EDGE_LIST_MARK: u32 = 0x8000_0000;
+const EDGE_SLOT_STRIDE: usize = 20;
+// resource-cap: MAX_FLANGE_EDGES = 1
+const MAX_FLANGE_EDGES: usize = 256;
+
 const EXTENT_FULL: f64 = 134.0;
 const EXTENT_CENTRED: f64 = 135.0;
 const EXTENT_OFFSET_FROM_START: f64 = 138.0;
 const EXTENT_OFFSET_FROM_END: f64 = 139.0;
 const EXTENT_FROM_ENDS: f64 = 140.0;
-/// The side value that turns the flange towards the base face normal.
-const SIDE_TOWARDS_NORMAL: f64 = 2.0;
-/// The side value that turns the flange against the base face normal.
-const SIDE_AGAINST_NORMAL: f64 = 1.0;
-/// The material side values.
 const MATERIAL_INSIDE: f64 = 1.0;
 const MATERIAL_OUTSIDE: f64 = 2.0;
 const MATERIAL_BEND_OUTSIDE: f64 = 9.0;
-/// The relief types.
 const RELIEF_NONE: f64 = 53.0;
 const RELIEF_SQUARE: f64 = 51.0;
 const RELIEF_ROUND: f64 = 52.0;
 
-/// The losses of one flange.
 struct Losses<'a> {
     notes: &'a mut Vec<LossNote>,
-    /// Whether the flange states a field that the feature does not.
     dropped: bool,
 }
 
-/// The value of `result`, or `None` and a loss for its reason.
 fn take<T>(losses: &mut Losses<'_>, object: u32, result: Result<T, String>) -> Option<T> {
     match result {
         Ok(value) => Some(value),
@@ -82,13 +80,11 @@ fn take<T>(losses: &mut Losses<'_>, object: u32, result: Result<T, String>) -> O
     }
 }
 
-/// Report a stated field that the feature does not hold.
 fn unread(losses: &mut Losses<'_>, object: u32, reason: &str) {
     losses.dropped = true;
     reported(losses, object, reason);
 }
 
-/// Report a stated field that the feature holds in another form.
 fn reported(losses: &mut Losses<'_>, object: u32, reason: &str) {
     losses
         .notes
@@ -97,8 +93,6 @@ fn reported(losses: &mut Losses<'_>, object: u32, reason: &str) {
         )));
 }
 
-/// The flange object identifiers that a relation binds to a document
-/// variable.
 fn bound_objects(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
     cluster
         .objects()
@@ -114,24 +108,6 @@ fn bound_objects(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
         .collect()
 }
 
-fn positive_length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>, String> {
-    positive(metres).ok_or_else(|| format!("the {what} {metres} is not positive"))
-}
-
-fn bend_radius(metres: f64) -> Result<Dimension<NonNegativeLength>, String> {
-    PositiveLength::new(metres * MM_PER_M)
-        .map(|radius| Dimension::Literal(NonNegativeLength::from(radius)))
-        .ok_or_else(|| format!("the bend radius {metres} is not positive"))
-}
-
-fn setback(metres: f64, what: &str) -> Result<Dimension<NonNegativeLength>, String> {
-    NonNegativeLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is negative"))
-}
-
-/// The angle the flange turns through from the plane of the face that bounds
-/// its edge: the half turn less the entered angle.
 fn turn(entered: f64) -> Result<Dimension<Angle>, String> {
     if entered <= 0.0 || entered >= std::f64::consts::PI {
         return Err(format!("the entered angle {entered} is not in (0, pi)"));
@@ -146,51 +122,124 @@ struct Slots<'a, 'b> {
     types: &'a TypeTable,
     object: &'a Object<'b>,
     end: usize,
+    edge_count: usize,
+    edge_shift: usize,
 }
 
-impl Slots<'_, '_> {
-    fn double(&self, after: usize, what: &str) -> Result<f64, String> {
-        double_slot(self.cluster, self.types, self.object, self.end, after, what)
+impl<'a, 'b> Slots<'a, 'b> {
+    fn new(
+        cluster: &'a Cluster<'b>,
+        types: &'a TypeTable,
+        object: &'a Object<'b>,
+        end: usize,
+    ) -> Self {
+        let edge_count = Self::detect_edge_count(object.bytes, end);
+        let edge_shift = (edge_count - 1) * EDGE_SLOT_STRIDE;
+        Self {
+            cluster,
+            types,
+            object,
+            end,
+            edge_count,
+            edge_shift,
+        }
     }
 
-    fn jdim(&self, after: usize, what: &str) -> Result<f64, String> {
-        dimension_slot(self.cluster, self.types, self.object, self.end, after, what)
+    fn detect_edge_count(bytes: &[u8], end: usize) -> usize {
+        let Some(header_at) = end.checked_add(flange_slots::EDGE - 12) else {
+            return 1;
+        };
+        let (Some(tag), Some((rows, _)), Some(mark)) = (
+            View::u32_le_at(bytes, header_at),
+            crate::counted_rows(bytes, header_at + 4, header_at + 12, EDGE_SLOT_STRIDE),
+            View::u32_le_at(bytes, header_at + 8),
+        ) else {
+            return 1;
+        };
+        let count = rows.len() / EDGE_SLOT_STRIDE;
+        if tag == EDGE_LIST_TAG && mark == EDGE_LIST_MARK && (2..=MAX_FLANGE_EDGES).contains(&count)
+        {
+            count
+        } else {
+            1
+        }
     }
 
-    /// Whether a relation binds the object in the slot to a document variable.
+    fn shifted(&self, after: usize) -> usize {
+        after + self.edge_shift
+    }
+
+    fn raw_slot(&self, after: usize) -> Result<u32, String> {
+        slot(self.object, self.end, self.shifted(after))
+    }
+
+    fn slots(&self) -> FeatureSlots<'a, 'b> {
+        FeatureSlots::new(self.cluster, self.types, self.object, self.end)
+    }
+
+    fn scalar(&self, after: usize, what: &str, kind: ScalarSlot) -> Result<f64, String> {
+        self.slots().scalar(self.shifted(after), what, kind)
+    }
+
     fn bound(&self, after: usize, bound: &BTreeSet<u32>) -> Result<bool, String> {
-        Ok(bound.contains(&slot(self.object, self.end, after)?))
+        Ok(bound.contains(&self.raw_slot(after)?))
     }
 
     fn edges(&self) -> Result<(OrderedSelection, bool), String> {
-        let id = slot(self.object, self.end, flange_slots::EDGE)?;
-        let proxy = named_of_class(self.cluster, self.types, id, "edge", PROXY_CLASS)?;
-        sheet_edges(&proxy)
+        if self.edge_count == 1 {
+            let id = slot(self.object, self.end, flange_slots::EDGE)?;
+            let proxy = named_of_class(self.cluster, self.types, id, "edge", PROXY_CLASS)?;
+            self.cluster.charge_scan(&proxy)?;
+            return sheet_edges(&proxy);
+        }
+        let mut combined = Vec::new();
+        let mut all_stated = true;
+        for index in 0..self.edge_count {
+            let id = slot(
+                self.object,
+                self.end,
+                flange_slots::EDGE + index * EDGE_SLOT_STRIDE,
+            )?;
+            let proxy = named_of_class(self.cluster, self.types, id, "edge", PROXY_CLASS)?;
+            self.cluster.charge_scan(&proxy)?;
+            let (selection, stated) =
+                sheet_edges::<cadmpeg_ir::design::selection::Ordered>(&proxy)?;
+            all_stated &= stated;
+            if let Picks::Named(members) = selection.picks {
+                combined.extend(members.into_vec());
+            }
+        }
+        let members = Members::new(combined)
+            .map_err(|_| "the flange edge proxies hold no stated edges".to_owned())?;
+        Ok((
+            Selection::new(Anchor::Input, Picks::Named(members)),
+            all_stated,
+        ))
     }
 
-    /// The length of the stored edge, in millimetres.
     fn edge_length(&self) -> Result<f64, String> {
+        if self.edge_count != 1 {
+            return Err("offset width is not defined across multiple flange edges".to_owned());
+        }
         let id = slot(self.object, self.end, flange_slots::EDGE)?;
         let (proxy, _) = named(self.cluster, self.types, id, "edge")?;
+        self.cluster.charge_scan(&proxy)?;
+        if !crate::proxy::selects_one_edge(&proxy) {
+            return Err("offset width is not defined across multiple flange edges".to_owned());
+        }
         edge_line(proxy.bytes)
             .map(|line| line.length)
             .ok_or_else(|| "the edge object does not store a straight edge".to_owned())
     }
 }
 
-/// The unread-edge selection: a flange states its edge as unread where the
-/// proxy does not read.
 fn unread_edges() -> OrderedSelection {
-    cadmpeg_ir::design::selection::Selection {
-        at: cadmpeg_ir::design::selection::Anchor::Input,
-        picks: cadmpeg_ir::design::selection::Picks::Unread,
-        native: None,
-    }
+    cadmpeg_ir::design::selection::Selection::new(
+        cadmpeg_ir::design::selection::Anchor::Input,
+        cadmpeg_ir::design::selection::Picks::Unread,
+    )
 }
 
-/// The relief of a flange, and the names of its dimensions that store zero.
-/// The IR holds only positive dimensions, so a zero stays a native option and
-/// adds `sheet-metal.flange-field-unread`.
 fn relief(
     slots: &Slots<'_, '_>,
     shift: usize,
@@ -201,7 +250,7 @@ fn relief(
     losses: &mut Losses<'_>,
 ) -> Option<(Relief, Vec<&'static str>)> {
     let after = flange_slots::RELIEF_TYPE + shift;
-    let code = match slots.double(after, "relief type") {
+    let code = match slots.scalar(after, "relief type", Double) {
         Ok(code) => code,
         Err(reason) => {
             unread(losses, object, &reason);
@@ -228,32 +277,34 @@ fn relief(
         if governed && matches!(slots.bound(after, bound), Ok(true)) {
             return None;
         }
-        let metres = match slots.double(after, what) {
+        let metres = match slots.scalar(after, what, Double) {
             Ok(metres) => metres,
             Err(reason) => {
                 unread(losses, object, &reason);
                 return None;
             }
         };
-        if let Ok(false) = slots.bound(after, bound) {
+        if governed && matches!(slots.bound(after, bound), Ok(false)) {
             overrides.push(name);
         }
-        if metres < 0.0 {
-            unread(losses, object, &format!("the {what} {metres} is negative"));
-            return None;
+        match nonnegative_length(metres, what) {
+            Err(reason) => {
+                unread(losses, object, &reason);
+                None
+            }
+            Ok(Dimension::Literal(length)) if length.get() == 0.0 => {
+                zeros.push(name);
+                reported(
+                    losses,
+                    object,
+                    &format!(
+                        "the {what} is zero, which the relief cannot hold; it stays a native option"
+                    ),
+                );
+                None
+            }
+            Ok(_) => positive_length(metres, what).ok(),
         }
-        if metres == 0.0 {
-            zeros.push(name);
-            reported(
-                losses,
-                object,
-                &format!(
-                    "the {what} is zero, which the relief cannot hold; it stays a native option"
-                ),
-            );
-            return None;
-        }
-        positive(metres)
     };
     let width = length(flange_slots::RELIEF_WIDTH, "relief width", "relief_width");
     let depth = length(
@@ -264,15 +315,15 @@ fn relief(
     let relief = Relief {
         shape,
         width,
-        width_ratio: None,
         depth,
+        ..Relief::new()
     };
     Some((relief, zeros))
 }
 
-/// The bend method of the flange and the value it selects, as native options
-/// (§15.3). A flange whose method and value follow the document variables of a
-/// stated rule adds no option.
+/// The allowance that the bend method of the flange and the value it selects
+/// give, which are also native options (§15.3). A flange whose method and value
+/// follow the document variables of a stated rule has none.
 fn bend_method(
     slots: &Slots<'_, '_>,
     shift: usize,
@@ -281,24 +332,49 @@ fn bend_method(
     governed: bool,
     options: &mut NativeOptions,
     losses: &mut Losses<'_>,
-) {
+) -> Option<BendAllowance> {
     let method_at = flange_slots::BEND_METHOD + shift;
-    let Some(code) = take(losses, object, slots.double(method_at, "bend method")) else {
-        return;
-    };
-    let (name, what, value_at) = if is(code, METHOD_NEUTRAL_FACTOR) {
+    let deduction_at = flange_slots::BEND_DEDUCTION + shift;
+    let allowance_at = flange_slots::BEND_ALLOWANCE + shift;
+    // Older/neutral-factor-only documents leave all three bend-method slots
+    // null (0) and store only `NEUTRAL_FACTOR` (§15.1, §15.3).
+    if slots.raw_slot(method_at) == Ok(0)
+        && slots.raw_slot(deduction_at) == Ok(0)
+        && slots.raw_slot(allowance_at) == Ok(0)
+    {
+        let follows_nf = matches!(slots.bound(flange_slots::NEUTRAL_FACTOR, bound), Ok(true));
+        if governed && follows_nf {
+            return None;
+        }
+        let value = take(
+            losses,
+            object,
+            slots.scalar(flange_slots::NEUTRAL_FACTOR, "neutral factor", Double),
+        )
+        .and_then(FiniteReal::new)?;
+        if let Some(key) = option_key("neutral_factor") {
+            options.insert(key, NativeOption::Real(Dimension::Literal(value)));
+        }
+        return allowance(METHOD_NEUTRAL_FACTOR, value.get());
+    }
+    let method = take(
+        losses,
+        object,
+        slots.scalar(method_at, "bend method", Double),
+    )?;
+    let (name, what, value_at) = if is(method, METHOD_NEUTRAL_FACTOR) {
         (
             "neutral_factor",
             "neutral factor",
             flange_slots::NEUTRAL_FACTOR,
         )
-    } else if is(code, METHOD_BEND_DEDUCTION) {
+    } else if is(method, METHOD_BEND_DEDUCTION) {
         (
             "bend_deduction",
             "bend deduction",
             flange_slots::BEND_DEDUCTION + shift,
         )
-    } else if is(code, METHOD_BEND_ALLOWANCE) {
+    } else if is(method, METHOD_BEND_ALLOWANCE) {
         (
             "bend_allowance",
             "bend allowance",
@@ -308,38 +384,35 @@ fn bend_method(
         unread(
             losses,
             object,
-            &format!("the bend method {code} is not a method of §15.1"),
+            &format!("the bend method {method} is not a method of §15.1"),
         );
-        return;
+        return None;
     };
     let follows = |after: usize| matches!(slots.bound(after, bound), Ok(true));
-    let own = !follows(method_at) || !follows(value_at);
-    if governed && !own {
-        return;
+    if governed && follows(method_at) && follows(value_at) {
+        return None;
     }
-    if let (Some(key), Some(code)) = (option_key("bend_method"), code_of(code)) {
+    if let (Some(key), Some(code)) = (option_key("bend_method"), code_of(method)) {
         options.insert(key, NativeOption::Integer(Dimension::Literal(code)));
     }
-    let value = take(losses, object, slots.double(value_at, what)).and_then(|value| {
-        if value_at == flange_slots::NEUTRAL_FACTOR {
-            FiniteReal::new(value).map(|value| NativeOption::Real(Dimension::Literal(value)))
-        } else {
-            millimetres(value).map(|value| NativeOption::Length(Dimension::Literal(value)))
-        }
-    });
-    if let (Some(key), Some(value)) = (option_key(name), value) {
-        options.insert(key, value);
-    }
-    let source = if own {
-        "the flange sets its own bend method or value, which governs in place of the rule allowance"
+    let value = take(losses, object, slots.scalar(value_at, what, Double))?;
+    let option = if value_at == flange_slots::NEUTRAL_FACTOR {
+        FiniteReal::new(value).map(|value| NativeOption::Real(Dimension::Literal(value)))
     } else {
-        "the document states no rule for the bend method of the flange"
+        millimetres(value).map(|value| NativeOption::Length(Dimension::Literal(value)))
     };
-    losses
-        .notes
-        .push(SolidEdgeLossCode::SheetMetalBendValueUnstated.note(format!(
-            "{source}; feature object {object:#x} states the {what} method only as native options"
-        )));
+    if let (Some(key), Some(option)) = (option_key(name), option) {
+        options.insert(key, option);
+    }
+    let allowance = allowance(method, value);
+    if allowance.is_none() {
+        unread(
+            losses,
+            object,
+            &format!("the {what} {value} gives no length in millimetres"),
+        );
+    }
+    allowance
 }
 
 /// The setbacks of an offset and a width along the edge (§15.3): the offset
@@ -354,18 +427,17 @@ fn offset_width(
     let offset = take(
         losses,
         object,
-        slots.jdim(flange_slots::PARTIAL_WIDTH, "offset"),
+        slots.scalar(flange_slots::PARTIAL_WIDTH, "offset", JDim),
     )?;
     let width = take(
         losses,
         object,
         slots
-            .jdim(flange_slots::WIDTH, "width")
+            .scalar(flange_slots::WIDTH, "width", JDim)
             .and_then(|metres| positive_length(metres, "width").map(|_| metres)),
     )?;
     let length = take(losses, object, slots.edge_length())?;
     let mut rest = length - (offset + width) * MM_PER_M;
-    // A width that ends at the edge end leaves no setback, within rounding.
     if (-EPS_SETBACK..0.0).contains(&rest) {
         rest = 0.0;
     }
@@ -412,7 +484,7 @@ fn flange(
     let height_datum = take(
         losses,
         object,
-        slots.double(flange_slots::DIMENSION_SIDE, "dimension side"),
+        slots.scalar(flange_slots::DIMENSION_SIDE, "dimension side", Double),
     )
     .and_then(|code| {
         if is(code, 97.0) {
@@ -432,18 +504,20 @@ fn flange(
         losses,
         object,
         slots
-            .jdim(flange_slots::LENGTH, "length")
+            .scalar(flange_slots::LENGTH, "length", JDim)
             .and_then(|metres| positive_length(metres, "flange length")),
     )
     .map(FlangeHeight::Distance);
     let angle = take(
         losses,
         object,
-        slots.jdim(flange_slots::ANGLE, "angle").and_then(turn),
+        slots
+            .scalar(flange_slots::ANGLE, "angle", JDim)
+            .and_then(turn),
     );
     // A value bound to a document variable follows the rule (§15.3), which
     // the feature states as `None`.
-    let governed = !ir.design.sheet_metal_rules.is_empty();
+    let governed = governing_rule(ir).is_some();
     let radius_bound = slots.bound(flange_slots::RADIUS, bound);
     let radius = if governed && matches!(radius_bound, Ok(true)) {
         None
@@ -452,33 +526,33 @@ fn flange(
             losses,
             object,
             slots
-                .double(flange_slots::RADIUS, "bend radius")
-                .and_then(bend_radius),
+                .scalar(flange_slots::RADIUS, "bend radius", Double)
+                .and_then(|metres| nonnegative_length(metres, "bend radius")),
         )
     };
     let mut overrides = Vec::new();
-    if radius.is_some() && matches!(radius_bound, Ok(false)) {
+    if governed && radius.is_some() && matches!(radius_bound, Ok(false)) {
         overrides.push("bend_radius");
     }
-    let side = take(losses, object, slots.double(flange_slots::SIDE, "side"));
-    match side {
-        Some(side) if is(side, SIDE_TOWARDS_NORMAL) => {}
-        Some(side) if is(side, SIDE_AGAINST_NORMAL) => unread(
+    let side = take(
+        losses,
+        object,
+        slots.scalar(flange_slots::SIDE, "side", Double),
+    );
+    match side.map(single_side) {
+        Some(Ok(false)) => {}
+        Some(Ok(true)) => unread(
             losses,
             object,
             "the side value 1 turns the flange against the base face normal, which the flange does not state",
         ),
-        Some(side) => unread(
-            losses,
-            object,
-            &format!("the side value {side} is not 1 or 2"),
-        ),
+        Some(Err(reason)) => unread(losses, object, &reason),
         None => {}
     }
     let position = take(
         losses,
         object,
-        slots.double(flange_slots::MATERIAL_SIDE, "material side"),
+        slots.scalar(flange_slots::MATERIAL_SIDE, "material side", Double),
     )
     .and_then(|code| {
         if is(code, MATERIAL_INSIDE) {
@@ -498,7 +572,7 @@ fn flange(
     let extent = take(
         losses,
         object,
-        slots.double(flange_slots::EXTENT, "extent kind"),
+        slots.scalar(flange_slots::EXTENT, "extent kind", Double),
     );
     let shift = match extent {
         Some(kind) if is(kind, EXTENT_CENTRED) => Some(flange_centred_extension::LEN),
@@ -518,7 +592,7 @@ fn flange(
             losses,
             object,
             slots
-                .jdim(flange_slots::PARTIAL_WIDTH, "partial width")
+                .scalar(flange_slots::PARTIAL_WIDTH, "partial width", JDim)
                 .and_then(|metres| positive_length(metres, "partial width")),
         )
         .map(|width| FlangeWidth::Centered { width: Some(width) }),
@@ -530,15 +604,15 @@ fn flange(
                 losses,
                 object,
                 slots
-                    .jdim(flange_slots::PARTIAL_WIDTH, "start setback")
-                    .and_then(|metres| setback(metres, "start setback")),
+                    .scalar(flange_slots::PARTIAL_WIDTH, "start setback", JDim)
+                    .and_then(|metres| nonnegative_length(metres, "start setback")),
             );
             let second = take(
                 losses,
                 object,
                 slots
-                    .jdim(flange_slots::WIDTH, "end setback")
-                    .and_then(|metres| setback(metres, "end setback")),
+                    .scalar(flange_slots::WIDTH, "end setback", JDim)
+                    .and_then(|metres| nonnegative_length(metres, "end setback")),
             );
             first
                 .zip(second)
@@ -580,7 +654,7 @@ fn flange(
         options.push((flange_slots::CORNER_RELIEF + shift, "corner_relief", 56.0));
     }
     for (after, name, default) in options {
-        let Some(value) = take(losses, object, slots.double(after, name)) else {
+        let Some(value) = take(losses, object, slots.scalar(after, name, Double)) else {
             continue;
         };
         if is(value, default) {
@@ -599,7 +673,7 @@ fn flange(
             native_options.insert(key, NativeOption::Length(Dimension::Literal(zero)));
         }
     }
-    if let Some(shift) = shift {
+    let allowance = if let Some(shift) = shift {
         bend_method(
             slots,
             shift,
@@ -608,47 +682,43 @@ fn flange(
             governed,
             &mut native_options,
             losses,
-        );
+        )
     } else {
         unread(
             losses,
             object,
             "the bend method is at an offset that the extent kind selects, and the extent kind does not read",
         );
-    }
+        None
+    };
     for name in overrides {
         if let Some(key) = option_key(&format!("{name}_overrides_rule")) {
             native_options.insert(key, NativeOption::Bool(Dimension::Literal(true)));
         }
     }
     SheetMetal {
-        kind: SheetMetalKind::Flange(Flange {
-            edges,
+        native_options,
+        allowance,
+        ..SheetMetal::new(SheetMetalKind::Flange(Flange {
             height,
             angle,
             width,
-            bend: BendSpec {
-                radius,
-                radius_side: Some(RadiusSide::Inside),
-                relief,
-            },
-            rule: ir
-                .design
-                .sheet_metal_rules
-                .first()
-                .map(|rule| rule.id.clone()),
+            rule: governing_rule_id(ir),
             height_datum,
             position,
-            outline: None,
-        }),
-        native_options,
-        source_settings: NativeOptions::new(),
+            ..Flange::new(
+                edges,
+                BendSpec {
+                    radius,
+                    radius_side: Some(RadiusSide::Inside),
+                    relief,
+                    ..BendSpec::new()
+                },
+            )
+        }))
     }
 }
 
-/// State each flange feature. A slot that does not read adds
-/// `sheet-metal.flange-field-unread`. The feature is marked as incomplete
-/// where it does not hold a stated field in any form.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -656,37 +726,28 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = feature_indices(&ir.design.features);
     let mut bound = None;
-    for (object_id, _, object, end) in
-        part_functions(cluster, types, listed, |function| function == FUNCTION)
-    {
-        let bound = bound.get_or_insert_with(|| bound_objects(cluster, types));
-        let slots = Slots {
-            cluster,
-            types,
-            object: &object,
-            end,
-        };
-        let mut found = Losses {
-            notes: losses,
-            dropped: false,
-        };
-        let operation = FeatureOperation::SheetMetal(Box::new(flange(
-            &slots, object_id, ir, bound, &mut found,
-        )));
-        let dropped = found.dropped;
-        let id = feature_id(object_id);
-        if let Some(feature) = feature_indices
-            .get(&id)
-            .and_then(|&index| ir.design.features.get_mut(index))
-        {
-            feature.definition.operation = operation;
-            if dropped {
-                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-            }
-        }
-    }
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |name| name == FUNCTION,
+        ir,
+        losses,
+        |_, _, object, end, ir, losses| {
+            let bound = bound.get_or_insert_with(|| bound_objects(cluster, types));
+            let slots = Slots::new(cluster, types, object, end);
+            let mut found = Losses {
+                notes: losses,
+                dropped: false,
+            };
+            let flange = flange(&slots, object.id, ir, bound, &mut found);
+            Ok((
+                FeatureOperation::SheetMetal(Box::new(flange)),
+                found.dropped,
+            ))
+        },
+    );
 }
 
 #[cfg(test)]

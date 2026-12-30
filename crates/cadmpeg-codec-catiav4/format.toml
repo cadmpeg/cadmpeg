@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "catiav4"
+name = "CATIA V4"
+scopes = ["catiav4"]
+codec = "CatiaV4Codec"
+extensions = ["model", "exp"]

@@ -10,7 +10,6 @@ use std::ops::Add;
 pub(crate) mod scan;
 
 u8_discriminator! {
-    /// Position in the four-reference column-row lane.
     #[derive(PartialOrd, Ord)]
     pub(crate) ColumnRowSlot {
         Zero = 0,
@@ -98,20 +97,23 @@ impl<T, O: Copy + Add<Output = O> + From<u8>> IndexRow<T, O> {
 
 impl<T> IndexRow<T, usize> {
     pub(crate) fn into_absolute(self, base: u64) -> Option<IndexRow<T, u64>> {
-        let offset = base.checked_add(cadmpeg_core::decode::u64_from_index(self.offset))?;
-        IndexRow::<T, u64>::new(self.first_index, self.flag, self.indices, offset)
+        IndexRow::<T, u64>::new(
+            self.first_index,
+            self.flag,
+            self.indices,
+            super::checked_relocate(base, self.offset)?,
+        )
     }
 }
 
 impl<O> IndexRow<(), O> {
     pub(crate) fn try_resolve<U>(
         self,
-        mut resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
+        resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
     ) -> Option<IndexRow<U, O>> {
-        let [a, b, c, d] = self.indices.map(|index| index.try_resolve(&mut resolve));
         Some(IndexRow {
             offset: self.offset,
-            indices: [a?, b?, c?, d?],
+            indices: super::compact::try_resolve_array(self.indices, resolve)?,
             first_index: self.first_index,
             flag: self.flag,
         })
@@ -170,12 +172,10 @@ impl<T, O: Copy + Add<Output = O> + From<u8>> LinkedRow<T, O> {
         }
     }
     pub(crate) fn target_index(&self) -> PositionedIndex<'_, T, O> {
-        PositionedIndex {
-            atom: self.target_index.atom,
-            target: &self.target_index.target,
-            offset: self.offset
+        self.target_index.positioned(
+            self.offset
                 + O::from(LINKED_PREFIX_LEN + self.first_index.byte_len() + LINKED_MIDDLE_LEN + 1),
-        }
+        )
     }
     pub(crate) fn indices(&self) -> [PositionedIndex<'_, T, O>; 3] {
         positions(&self.indices, self.offset + O::from(self.indices_start()))
@@ -184,7 +184,6 @@ impl<T, O: Copy + Add<Output = O> + From<u8>> LinkedRow<T, O> {
 
 impl<T> LinkedRow<T, usize> {
     pub(crate) fn into_absolute(self, base: u64) -> Option<LinkedRow<T, u64>> {
-        let offset = base.checked_add(cadmpeg_core::decode::u64_from_index(self.offset))?;
         LinkedRow::<T, u64>::new(
             self.first_index,
             self.discriminator,
@@ -192,7 +191,7 @@ impl<T> LinkedRow<T, usize> {
             self.indices,
             self.flag,
             self.mode,
-            offset,
+            super::checked_relocate(base, self.offset)?,
         )
     }
 }
@@ -203,10 +202,9 @@ impl<O> LinkedRow<(), O> {
         mut resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
     ) -> Option<LinkedRow<U, O>> {
         let target_index = self.target_index.try_resolve(&mut resolve)?;
-        let [a, b, c] = self.indices.map(|index| index.try_resolve(&mut resolve));
         Some(LinkedRow {
             offset: self.offset,
-            indices: [a?, b?, c?],
+            indices: super::compact::try_resolve_array(self.indices, resolve)?,
             first_index: self.first_index,
             discriminator: self.discriminator,
             flag: self.flag,
@@ -248,11 +246,8 @@ impl<T, O: Copy + Add<Output = O> + From<u8>> TargetRow<T, O> {
         self.offset
     }
     pub(crate) fn target_index(&self) -> PositionedIndex<'_, T, O> {
-        PositionedIndex {
-            atom: self.target_index.atom,
-            target: &self.target_index.target,
-            offset: self.offset + O::from(TARGET_PREFIX_LEN),
-        }
+        self.target_index
+            .positioned(self.offset + O::from(TARGET_PREFIX_LEN))
     }
     pub(crate) fn indices(&self) -> [PositionedIndex<'_, T, O>; 3] {
         positions(&self.indices, self.offset + O::from(self.indices_start()))
@@ -261,8 +256,12 @@ impl<T, O: Copy + Add<Output = O> + From<u8>> TargetRow<T, O> {
 
 impl<T> TargetRow<T, usize> {
     pub(crate) fn into_absolute(self, base: u64) -> Option<TargetRow<T, u64>> {
-        let offset = base.checked_add(cadmpeg_core::decode::u64_from_index(self.offset))?;
-        TargetRow::<T, u64>::new(self.target_index, self.indices, self.mode, offset)
+        TargetRow::<T, u64>::new(
+            self.target_index,
+            self.indices,
+            self.mode,
+            super::checked_relocate(base, self.offset)?,
+        )
     }
 }
 
@@ -272,10 +271,9 @@ impl<O> TargetRow<(), O> {
         mut resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
     ) -> Option<TargetRow<U, O>> {
         let target_index = self.target_index.try_resolve(&mut resolve)?;
-        let [a, b, c] = self.indices.map(|index| index.try_resolve(&mut resolve));
         Some(TargetRow {
             offset: self.offset,
-            indices: [a?, b?, c?],
+            indices: super::compact::try_resolve_array(self.indices, resolve)?,
             mode: self.mode,
             target_index,
         })

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Fuzz target for `cadmpeg_ir::validate::validate_neutral`.
+//! Fuzz target for `cadmpeg_check::validate::validate_neutral`.
 //!
 //! Feeds arbitrary bytes through UTF-8 decoding, JSON deserialization into
 //! `CadIr`, then validation. Contract: no input may panic. Malformed JSON must
@@ -7,7 +7,7 @@
 
 #![no_main]
 
-use cadmpeg_ir::validate::validate_neutral;
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_ir::CadIr;
 use libfuzzer_sys::fuzz_target;
 

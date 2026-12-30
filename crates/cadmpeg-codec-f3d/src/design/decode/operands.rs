@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse edge, face, and body operand frames and recipe structure.
 
+pub(crate) mod axis_lines;
 pub(crate) mod body_recipes;
 pub(crate) mod construction_groups;
 pub(crate) mod datum_inputs;
@@ -12,7 +13,9 @@ pub(crate) mod face_operand_frames;
 pub(crate) mod face_operands;
 pub(crate) mod face_sources;
 pub(crate) mod fillets;
+pub(crate) mod limit_places;
 pub(crate) mod loft_carriers;
+pub(crate) mod native_profiles;
 pub(crate) mod operand_candidates;
 pub(crate) mod recipe_operands;
 pub(crate) mod recipe_structure;
@@ -23,6 +26,7 @@ pub(crate) mod work_constructions;
 pub(crate) mod extrude_extent;
 mod fillet_variable_groups;
 mod split_groups;
+pub(in crate::design::decode) mod tail_marker;
 
 pub(crate) mod compact_owner;
 mod tracking_registration;

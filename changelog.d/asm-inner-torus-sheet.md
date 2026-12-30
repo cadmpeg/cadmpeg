@@ -1,0 +1,1 @@
+- f3d, inventor: faces on the inner sheet of a self-intersecting torus keep the sense that the file states.

@@ -26,7 +26,7 @@ enum Metadata {
 fn definition(id: [u8; 16], member: [u8; 16], metadata: Metadata) -> Vec<u8> {
     let archive = ArchiveVersion::V8;
     let versions = [1_i32.to_le_bytes(), 0_i32.to_le_bytes()].concat();
-    let mut component = versions.clone();
+    let mut component = versions;
     component.push(if matches!(metadata, Metadata::InvalidComponentStatus) {
         3
     } else {
@@ -34,7 +34,7 @@ fn definition(id: [u8; 16], member: [u8; 16], metadata: Metadata) -> Vec<u8> {
     });
     component.push(1);
     component.extend(id);
-    component.extend([0, 0, 0]); // absent component type, index, and name
+    component.extend([0, 0, 0]);
     let component = bytes::crc_chunk(archive, 0x4000_8002, &component);
     let units = match metadata {
         Metadata::InvalidCustomScale => bytes::unit_detail(archive, 11, 0.0),
@@ -86,22 +86,8 @@ fn definition(id: [u8; 16], member: [u8; 16], metadata: Metadata) -> Vec<u8> {
     tail.push(1);
     tail.extend(1_i32.to_le_bytes());
     tail.extend(member);
-    tail.push(0); // no linked payload
-    let kind = 1_u32.to_le_bytes();
-    let direct = [versions.as_slice(), &kind, &tail].concat();
-    let mut outer = [versions, component, kind.to_vec(), units, tail].concat();
-    outer.extend(crc32fast::hash(&direct).to_le_bytes());
-    let mut class_data = bytes::long_chunk(archive, 0x4000_8000, &outer);
-    class_data.extend(0_u32.to_le_bytes());
-    let class = [
-        bytes::crc_chunk(archive, 0x0002_fffb, &bytes::INSTANCE_DEFINITION_CLASS),
-        bytes::long_chunk(archive, 0x0002_fffc, &class_data),
-        bytes::short_chunk(archive, 0x8002_7fff, 0),
-    ]
-    .concat();
-    let mut record = bytes::long_chunk(archive, 0x0002_7ffa, &class);
-    record.extend(0_u32.to_le_bytes());
-    bytes::long_chunk(archive, 0x2000_8076, &record)
+    tail.push(0);
+    bytes::static_definition_record(archive, &component, &units, &tail)
 }
 
 fn point(id: [u8; 16], x: f64) -> Vec<u8> {
@@ -269,8 +255,31 @@ fn bounded_definition_members_do_not_become_ordinary_geometry_after_metadata_fai
         }
         let reread = CadIr::from_json(&json::to_string(decoded.ir()).unwrap()).unwrap();
         for ir in [decoded.ir(), &reread] {
-            assert_eq!(ir.geometry.points.len(), 1, "{metadata:?}");
-            assert_eq!(ir.geometry.points[0].position().get().x, 9.0);
+            // A definition that reads and that no reference names holds its
+            // member itself. The root holds only the ordinary point.
+            let stated = usize::from(matches!(metadata, Metadata::Valid));
+            let (root, definitions): (Vec<_>, Vec<_>) = ir
+                .model
+                .product_definitions
+                .iter()
+                .partition(|definition| definition.is_root());
+            let holds = |product: &cadmpeg_ir::products::ProductDefinition, object: [u8; 16]| {
+                let [body] = product.bodies.as_slice() else {
+                    panic!("{metadata:?}: one body");
+                };
+                body.as_str().contains(&Uuid::from_wire(object).to_string())
+            };
+            assert!(holds(root[0], ordinary), "{metadata:?}");
+            assert_eq!(definitions.len(), stated, "{metadata:?}");
+            assert!(definitions.iter().all(|block| holds(block, member)));
+            let mut stored: Vec<_> = ir
+                .geometry
+                .points
+                .iter()
+                .map(|point| point.position().get().x)
+                .collect();
+            stored.sort_by(f64::total_cmp);
+            assert_eq!(stored, [3.0, 9.0][1 - stated..], "{metadata:?}");
         }
         assert!(
             scan.definitions

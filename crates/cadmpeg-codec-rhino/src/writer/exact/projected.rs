@@ -19,44 +19,26 @@
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use cadmpeg_ir::geometry::nurbs::bezier::{split, value};
+use cadmpeg_ir::geometry::nurbs::bezier::{bernstein_product, split, value};
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::{conic_arcs, joined};
 
-/// The local parameter, as a fraction of a piece, within which the edge
-/// meets the boundary of an arc where it is cut.
 const BREAK_PARAMETER_TOLERANCE: f64 = 1e-12;
-/// The smallest ratio of a weight of the pcurve to its largest weight.
 const MIN_WEIGHT_RATIO: f64 = 1e-6;
-/// Most halvings of a piece whose denominator has a coefficient below
-/// [`MIN_WEIGHT_RATIO`].
 // resource-cap: MAX_WEIGHT_HALVINGS = N
 const MAX_WEIGHT_HALVINGS: usize = 16;
-/// The widest angle about the axis that the control polygon of one piece
-/// spans.
 const PIECE_SWEEP: f64 = FRAC_PI_2;
-/// Most halvings of a piece whose control polygon spans more than
-/// [`PIECE_SWEEP`] about the axis, or has a control point at or past the
-/// apex of a cone.
 // resource-cap: MAX_SWEEP_HALVINGS = N
 const MAX_SWEEP_HALVINGS: usize = 16;
-/// The distance from the axis, as a fraction of the support's radius at the
-/// control point, within which the control point has no angle about the
-/// axis.
 const AXIS_CLEARANCE: f64 = 1e-6;
-/// The relative slack within which a piece's pcurve stays in its arc.
 const SPAN_SLACK: f64 = 1e-9;
-/// The fractions of a piece at which its pcurve is checked against it.
 const SAMPLES: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
-/// Most pieces of one projected edge.
 // resource-cap: MAX_PROJECTED_PIECES = N
 const MAX_PROJECTED_PIECES: usize = 4096;
 
-/// A cylinder or a cone of circular section by its origin, its orthonormal
-/// frame, its radius at the origin, and the slope of its radius along `z`.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::writer) struct Support {
     pub(in crate::writer) origin: Point3,
@@ -67,9 +49,6 @@ pub(in crate::writer) struct Support {
     pub(in crate::writer) slope: f64,
 }
 
-/// One Bézier piece of the edge in the support frame, with homogeneous
-/// lanes `[X, Y, Z, W]`, its angle about the axis at its start, and the
-/// angles of its control points relative to that start.
 #[derive(Clone, Debug)]
 struct Piece {
     domain: [f64; 2],
@@ -79,9 +58,6 @@ struct Piece {
     end: f64,
 }
 
-/// An edge on a cylinder or a cone cut into Bézier pieces whose control
-/// polygons each span at most [`PIECE_SWEEP`] about the axis, with
-/// continuous angles from piece to piece.
 #[derive(Clone, Debug)]
 pub(in crate::writer) struct Projection {
     pieces: Vec<Piece>,
@@ -90,7 +66,6 @@ pub(in crate::writer) struct Projection {
     tolerance: f64,
 }
 
-/// `angle` moved by whole turns into `(-π, π]`.
 fn wrapped(angle: f64) -> f64 {
     let wrapped = (angle + PI).rem_euclid(TAU) - PI;
     if wrapped <= -PI {
@@ -100,39 +75,9 @@ fn wrapped(angle: f64) -> f64 {
     }
 }
 
-/// The binomial coefficients of `degree`.
-fn binomials(degree: usize) -> Vec<f64> {
-    let mut row = vec![1.0];
-    for _ in 0..degree {
-        let mut next = vec![1.0; row.len() + 1];
-        for index in 1..row.len() {
-            next[index] = row[index - 1] + row[index];
-        }
-        row = next;
-    }
-    row
-}
-
-/// The Bernstein coefficients of the product of two Bernstein polynomials.
-fn product(left: &[f64], right: &[f64]) -> Vec<f64> {
-    let (first, second) = (left.len() - 1, right.len() - 1);
-    let (left_binomials, right_binomials, binomials) = (
-        binomials(first),
-        binomials(second),
-        binomials(first + second),
-    );
-    (0..=first + second)
-        .map(|index| {
-            (0..=index.min(first))
-                .filter(|i| index - i <= second)
-                .map(|i| {
-                    left_binomials[i] * right_binomials[index - i] / binomials[index]
-                        * left[i]
-                        * right[index - i]
-                })
-                .sum()
-        })
-        .collect()
+fn product(left: &[f64], right: &[f64]) -> Result<Vec<f64>, String> {
+    bernstein_product(left, right)
+        .ok_or_else(|| "a coefficient of the projected pcurve is not finite".into())
 }
 
 /// Adds to `roots` each parameter in `[lo, hi]` at which the Bernstein
@@ -196,8 +141,6 @@ fn sign_changes(
 }
 
 impl Projection {
-    /// The edge `spline`, a clamped spline over the edge's range, on
-    /// `support`, which its pcurve meets within `tolerance`.
     pub(in crate::writer) fn new(
         spline: &HomogeneousSpline,
         support: &Support,
@@ -253,10 +196,6 @@ impl Projection {
         Ok(projection)
     }
 
-    /// Adds the Bézier piece `poles` over `domain`, starting at the angle
-    /// `start`, halved until each part spans at most [`PIECE_SWEEP`] and has
-    /// each control point on the near side of the apex; the angle at its
-    /// end.
     fn fit(
         &mut self,
         poles: Vec<[f64; 4]>,
@@ -313,7 +252,6 @@ impl Projection {
         self.fit(right, [middle, domain[1]], turned, depth + 1)
     }
 
-    /// The angle and the height of the edge's start and end.
     pub(in crate::writer) fn ends(&self) -> [Point2; 2] {
         let height = |pole: Option<&[f64; 4]>| pole.map_or(0.0, |pole| pole[2] / pole[3]);
         let (first, last) = (self.pieces.first(), self.pieces.last());
@@ -329,7 +267,6 @@ impl Projection {
         ]
     }
 
-    /// The box in angle and height that holds the control polygons.
     pub(in crate::writer) fn hull(&self) -> ([f64; 2], [f64; 2]) {
         let mut u = [f64::INFINITY, f64::NEG_INFINITY];
         let mut v = [f64::INFINITY, f64::NEG_INFINITY];
@@ -346,17 +283,13 @@ impl Projection {
         (u, v)
     }
 
-    /// Moves every angle by `turns` whole turns.
-    pub(in crate::writer) fn shift(&mut self, turns: f64) {
+    pub(in crate::writer) fn shift(&mut self, turn: f64) {
         for piece in &mut self.pieces {
-            piece.start += turns * TAU;
-            piece.end += turns * TAU;
+            piece.start += turn;
+            piece.end += turn;
         }
     }
 
-    /// The pcurve in the parameters of the support's NURBS patch over the
-    /// angular interval `angles`, whose height is its own parameter, running
-    /// along the edge, or backward when `reversed`.
     pub(in crate::writer) fn pcurve(
         &self,
         angles: [f64; 2],
@@ -421,7 +354,6 @@ impl Projection {
     }
 }
 
-/// The pcurve of a projected edge as its pieces are added.
 struct Built {
     radius: f64,
     slope: f64,
@@ -431,9 +363,6 @@ struct Built {
 }
 
 impl Built {
-    /// Appends the pcurve of the edge piece `poles` over `domain`, which
-    /// lies in the arc over the angles `span`, halved until its weights are
-    /// positive.
     fn add(
         &mut self,
         poles: &[[f64; 4]],
@@ -451,7 +380,7 @@ impl Built {
             })
             .collect::<Vec<_>>();
         let weights = poles.iter().map(|pole| pole[3]).collect::<Vec<_>>();
-        let common = product(&denominator, &weights);
+        let common = product(&denominator, &weights)?;
         let largest = common
             .iter()
             .fold(0.0_f64, |largest, weight| largest.max(weight.abs()));
@@ -486,8 +415,8 @@ impl Built {
             })
             .collect::<Vec<_>>();
         let heights = poles.iter().map(|pole| pole[2]).collect::<Vec<_>>();
-        let along = product(&numerator, &weights);
-        let up = product(&heights, &denominator);
+        let along = product(&numerator, &weights)?;
+        let up = product(&heights, &denominator)?;
         let degree = 2 * (poles.len() - 1);
         let pcurve = (0..=degree)
             .map(|index| [along[index], up[index], 0.0, common[index]])

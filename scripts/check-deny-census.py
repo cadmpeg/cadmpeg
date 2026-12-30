@@ -31,16 +31,37 @@ _SPEC.loader.exec_module(SOURCE_POLICY)
 ABSENT_KEY_ROOT = "crates"
 
 
-ABSENT_KEY_EXCEPTIONS = {
-    "crates/cadmpeg-codec-f3d/src/records/topology/face.rs:postlude_value":
-        "the key states a scalar run, not an option: its reader reads a Vec<i32>, "
-        "which refuses null, and reads the empty run as None",
-    "crates/cadmpeg-codec-f3d/src/records/feature/scope.rs:previous_history_state_id_offset":
-        "the writer states this key for every scope as a u64 and the format spells "
-        "the absent preceding state as offset 0, which no record header can occupy; "
-        "serialize_absent_u64_offset and deserialize_absent_u64_offset are that one "
-        "spelling, and neither an absent key nor null is admitted",
-}
+_FAMILIES_SPEC = importlib.util.spec_from_file_location(
+    "deny_codec_families", Path(__file__).with_name("ci_codec_families.py")
+)
+if _FAMILIES_SPEC is None or _FAMILIES_SPEC.loader is None:
+    raise SystemExit("cannot load the codec family ownership map")
+CODEC_FAMILIES = importlib.util.module_from_spec(_FAMILIES_SPEC)
+sys.modules[_FAMILIES_SPEC.name] = CODEC_FAMILIES
+_FAMILIES_SPEC.loader.exec_module(CODEC_FAMILIES)
+
+
+def _family_exceptions(codec: str, entries: dict[str, str]) -> dict[str, str]:
+    return {
+        f"crates/{crate}/{rel}": reason
+        for crate in CODEC_FAMILIES.family_crates(codec)
+        for rel, reason in entries.items()
+    }
+
+
+ABSENT_KEY_EXCEPTIONS = _family_exceptions(
+    "f3d",
+    {
+        "src/records/topology/face.rs:postlude_value":
+            "the key states a scalar run, not an option: its reader reads a Vec<i32>, "
+            "which refuses null, and reads the empty run as None",
+        "src/records/feature/scope.rs:previous_history_state_id_offset":
+            "the writer states this key for every scope as a u64 and the format spells "
+            "the absent preceding state as offset 0, which no record header can occupy; "
+            "serialize_absent_u64_offset and deserialize_absent_u64_offset are that one "
+            "spelling, and neither an absent key nor null is admitted",
+    },
+)
 
 
 COMMAND_REPORT_PROJECTION = (
@@ -97,6 +118,20 @@ ITEM_RE = re.compile(
 DECLARATION_OR_ATTRIBUTE = re.compile(
     r"#\s*\[|\b(?:pub(?:\s*\([^)]*\))?\s+)?(?:struct|enum|type)\s+\$?\w+"
 )
+
+
+FORWARD_MACRO_RE = re.compile(r"\bforward_to_deserialize_any\s*!\s*\{")
+
+
+def blank_forward_macros(code):
+    """Replace `forward_to_deserialize_any! { ... }` bodies with spaces so
+    `struct`/`enum` token names are not parsed as item declarations."""
+    for match in reversed(list(FORWARD_MACRO_RE.finditer(code))):
+        close = SOURCE_POLICY.matching_close(code, match.end() - 1)
+        if close is not None:
+            inner = re.sub(r"[^\n]", " ", code[match.end():close])
+            code = code[:match.end()] + inner + code[close:]
+    return code
 
 
 class Item:
@@ -197,6 +232,7 @@ def collect_items(path):
     if "struct" not in source and "enum" not in source and "type" not in source:
         return []
     code, _ = SOURCE_POLICY.production_source(source)
+    code = blank_forward_macros(code)
     if "struct" not in code and "enum" not in code and "type" not in code:
         return []
     offsets, scopes = lexical_scopes(code)

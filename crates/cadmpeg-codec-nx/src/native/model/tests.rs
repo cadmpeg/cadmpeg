@@ -2,6 +2,7 @@ use super::terminal_feature_body_ids;
 use crate::native::segments::{SegmentBodyBinding, SegmentBodyLineageStatus};
 use crate::parasolid::StreamKind;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeSet;
 
 #[test]
@@ -30,7 +31,7 @@ fn terminal_body_selection_joins_statuses_by_binding_identity() {
             .into_iter()
             .collect::<BTreeSet<_>>();
         let statuses = [status(&bindings[1], true), status(&bindings[0], false)];
-        let selected = BTreeSet::from([BodyId::mint("nx:s1:body#0").unwrap()]);
+        let selected = BTreeSet::from([mint::<BodyId>("nx:s1:body#0")]);
         assert_eq!(
             terminal_feature_body_ids(&emitted, &bindings, &statuses),
             Some(selected)

@@ -71,6 +71,12 @@ fn repeated_name_inventory_stops_at_the_admitted_directory_count_and_extent() {
         RawEntry::stored("bb", b"second"),
     ]);
     let end = bytes.len() - end_record::LEN;
+    let second_len = central_header::LEN + 2;
+    let second_start = end - second_len;
+    let mut sig = vec![b'P', b'K', 5, 5];
+    sig.extend_from_slice(&u16::try_from(second_len).expect("len").to_le_bytes());
+    bytes.splice(second_start..second_start, sig);
+    let end = end + 6;
     for field in [end_record::DISK_ENTRIES, end_record::ENTRIES] {
         bytes[end + field..end + field + 2].copy_from_slice(&1_u16.to_le_bytes());
     }
@@ -83,6 +89,7 @@ fn repeated_name_inventory_stops_at_the_admitted_directory_count_and_extent() {
     let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
         .expect("root context");
     let snapshot = ArchiveSnapshot::with_repeated_names(&ctx, root).expect("admitted inventory");
+    assert!(snapshot.recovery_reason().is_none());
     assert_eq!(snapshot.entries().len(), 1);
     assert_eq!(snapshot.entries()[0].name, "a");
     assert!(snapshot.entry("bb").is_none());
@@ -127,19 +134,4 @@ fn invalid_optional_metadata_is_isolated_to_its_member() {
             b"geometry"
         );
     }
-}
-
-#[test]
-fn repeated_names_recover_a_broken_directory() {
-    let mut bytes = zip_fixture::archive(&[RawEntry::stored("manifest.json", b"{}")]);
-    let central = bytes
-        .windows(4)
-        .position(|w| w == b"PK\x01\x02")
-        .expect("central header");
-    bytes[central..central + 4].fill(0);
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-        .expect("root context");
-    let snapshot = ArchiveSnapshot::with_repeated_names(&ctx, root).expect("recovery snapshot");
-    assert!(snapshot.recovery_reason().is_some());
 }

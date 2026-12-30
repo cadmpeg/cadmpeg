@@ -16,6 +16,8 @@ pub(crate) enum IronCadLossCode {
     KernelUnrecognized,
     KernelPrologueUnreadable,
     KernelDialectUnverified,
+    HeaderMetadataUnresolved,
+    HeaderToleranceUnresolved,
     DialectLayerCollision,
     ParasolidBodyPartial,
     ParasolidAttributeUnresolved,
@@ -23,13 +25,20 @@ pub(crate) enum IronCadLossCode {
     BodyExtensionsRetained,
     BodyPartitionUnread,
     FeatureShapeRetained,
+    GeometryFramedWithoutCarriers,
     FaceBoundaryUnstated,
+    FacesNotEmitted,
     SurfaceUntyped,
+    SurfaceTorusSheetUnresolved,
+    SurfaceTorusSheetAssumed,
     CurveUndecoded,
     CurveApproximated,
     PcurveUndecoded,
     UseCurveIntervalInvalid,
     HelixAxisAssumed,
+    IntersectionWayAssumed,
+    GeometrySupportChartUnresolved,
+    GeometrySharedPcurveUnitConflict,
     PlacementBoundByOrder,
     PlacementBoundByIdentity,
     PlacementUnbound,
@@ -42,6 +51,12 @@ pub(crate) enum IronCadLossCode {
     UnitsUnrecognized,
     UnitsScaleConflict,
     SceneStreamsPending,
+    DrawingSheetsNotTransferred,
+    DrawingViewsNotTransferred,
+    DrawingDimensionsNotTransferred,
+    DrawingAnnotationsNotTransferred,
+    DrawingReferencedScenesExternal,
+    DrawingStreamsPending,
 }
 }
 
@@ -69,6 +84,14 @@ impl IronCadLossCode {
                 "source.kernel-dialect-unverified",
                 LossTaxonomy::SourceDialectUnverified,
             ),
+            Self::HeaderMetadataUnresolved => (
+                "header.metadata-unresolved",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::HeaderToleranceUnresolved => (
+                "header.tolerance-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::DialectLayerCollision => (
                 "source.dialect-layer-collision",
                 LossTaxonomy::DecodeDiagnostic,
@@ -94,11 +117,27 @@ impl IronCadLossCode {
                 "body.feature-shape-retained",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::GeometryFramedWithoutCarriers => (
+                "geometry.framed-without-carriers",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::FaceBoundaryUnstated => (
                 "face.boundary-unstated",
                 LossTaxonomy::TopologyNotTransferred,
             ),
+            Self::FacesNotEmitted => (
+                "topology.faces-not-emitted",
+                LossTaxonomy::TopologyNotTransferred,
+            ),
             Self::SurfaceUntyped => ("surface.untyped", LossTaxonomy::GeometryNotTransferred),
+            Self::SurfaceTorusSheetUnresolved => (
+                "surface.torus-sheet-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceTorusSheetAssumed => (
+                "surface.torus-sheet-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::CurveUndecoded => (
                 "geometry.procedural-curve-undecoded",
                 LossTaxonomy::ProceduralReduced,
@@ -118,6 +157,18 @@ impl IronCadLossCode {
             Self::HelixAxisAssumed => (
                 "geometry.helix-axis-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::IntersectionWayAssumed => (
+                "geometry.intersection-way-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::GeometrySupportChartUnresolved => (
+                "geometry.support-chart-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::GeometrySharedPcurveUnitConflict => (
+                "geometry.shared-pcurve-unit-conflict",
+                LossTaxonomy::GeometryNotTransferred,
             ),
             Self::PlacementBoundByOrder => {
                 ("placement.bound-by-order", LossTaxonomy::DecodeDiagnostic)
@@ -155,12 +206,40 @@ impl IronCadLossCode {
                 "scene.decode-pending",
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
+            Self::DrawingSheetsNotTransferred => (
+                "drawing.sheets-not-transferred",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingViewsNotTransferred => (
+                "drawing.views-not-transferred",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingDimensionsNotTransferred => (
+                "drawing.dimensions-not-transferred",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingAnnotationsNotTransferred => (
+                "drawing.annotations-not-transferred",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingReferencedScenesExternal => (
+                "drawing.referenced-scenes-external",
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
+            Self::DrawingStreamsPending => (
+                "drawing.decode-pending",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
         };
-        LossNote::new(
+        let note = LossNote::new(
             NamespacedLossKind::new(NAMESPACE, code, taxonomy)
                 .with_strict_floor(self.strict_floor()),
             message,
-        )
+        );
+        match self {
+            Self::GeometryFramedWithoutCarriers => note.with_severity(Severity::Blocking),
+            _ => note,
+        }
     }
 
     /// The strict floor `ironcad.md` (Strict floors) states: a compound-file

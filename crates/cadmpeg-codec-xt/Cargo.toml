@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "cadmpeg-codec-xt"
-description = "Decode and write standalone Parasolid transmit files (.x_b)."
+description = "Decode and write standalone Parasolid transmit files (.x_b, .x_t, .xmt_bin, .xmt_txt)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -20,6 +20,7 @@ cadmpeg-ir.workspace = true
 cadmpeg-parasolid.workspace = true
 
 [dev-dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-test-features.workspace = true
 cadmpeg-parasolid = { workspace = true, features = ["test-support"] }
 cadmpeg-test-support.workspace = true

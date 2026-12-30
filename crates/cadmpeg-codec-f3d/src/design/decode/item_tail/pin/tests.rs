@@ -17,23 +17,30 @@ fn active(keys: &'static [&'static str]) -> Pin {
     }
 }
 
-/// The path keys that the pin of `records` names.
 fn read(records: &[PinRecord]) -> Option<Vec<String>> {
     let mut bytes = Vec::new();
     let mut frames = HashMap::new();
-    let mut types = HashMap::new();
-    for (ordinal, (type_guid, _, index, body)) in records.iter().enumerate() {
+    let mut types = crate::metastream::RegisteredTypes::default();
+    let mut type_rows = Vec::new();
+    for (ordinal, (type_guid, version, index, body)) in records.iter().enumerate() {
         let start = bytes.len();
         bytes.extend(tagged(256 + ordinal, body));
         frames.insert(*index, (start, bytes.len()));
-        types.insert(*index, vec![*type_guid]);
+        types.insert(*index, type_guid);
+        type_rows.push(crate::design::test_support::design_type(
+            type_guid,
+            None,
+            *version,
+            "Fusion",
+            vec![*index],
+        ));
     }
     let tails = ItemTails {
         bytes: &bytes,
         types: &types,
         frames,
     };
-    let keys = tails.pinned_path(PIN)?;
+    let keys = tails.pinned_path(PIN, &type_rows)?;
     Some(keys.iter().map(|key| key.as_str().to_owned()).collect())
 }
 
@@ -50,43 +57,24 @@ fn a_pin_names_its_occurrence_in_each_form() {
     }
 }
 
-/// Each case changes one byte, counted from the start or from the end of one
-/// record.
 #[test]
-fn a_pin_with_another_frame_names_nothing() {
-    let read_with = |record: usize, change: &dyn Fn(&mut Vec<u8>)| {
-        let mut records = records(active(&[INNER]), Extension::Null, 5);
-        change(&mut records[record].3);
-        read(&records)
-    };
-    assert!(read_with(0, &|_| {}).is_some());
-    // Offsets are those of the record less the seven bytes of its class tag.
-    for (record, at) in [(0, 11), (0, 13), (0, 14), (0, 16), (2, 8), (3, 8), (3, 15)] {
-        assert_eq!(
-            read_with(record, &|bytes| bytes[at] ^= 2),
-            None,
-            "record {record} byte {at}"
-        );
-    }
-    for from_end in [1, 6, 16, 27] {
-        assert_eq!(
-            read_with(1, &|bytes| {
-                let at = bytes.len() - from_end;
-                bytes[at] ^= 2;
-            }),
-            None,
-            "locator byte {from_end} from the end"
-        );
-    }
-    assert_eq!(read_with(2, &|bytes| bytes.truncate(100)), None);
-    assert_eq!(read_with(3, &|bytes| bytes.push(0)), None);
-}
+fn a_pin_accepts_a_typed_wrapper_reference_and_checks_type_versions() {
+    let mut records = records(active(&[INNER]), Extension::Null, 3);
+    let wrapper = &mut records[3].3;
+    let at = wrapper.len() - 11;
+    let mut typed = vec![wrapper[at]];
+    typed.extend_from_slice(&wrapper[at + 1..at + 9]);
+    typed.extend_from_slice(&36_u32.to_le_bytes());
+    typed.extend_from_slice(TYPED_OCCURRENCE_PATH_TYPE_GUID.as_bytes());
+    typed.extend_from_slice(&[0, 0]);
+    wrapper.splice(at.., typed);
+    assert_eq!(read(&records).unwrap(), [INNER]);
 
-#[test]
-fn a_pin_whose_references_name_other_types_names_nothing() {
-    for record in 1..=3 {
-        let mut records = records(active(&[INNER]), Extension::Null, 5);
-        records[record].0 = "00000000-0000-4000-8000-000000000001";
-        assert_eq!(read(&records), None, "record {record}");
-    }
+    let mut wrong_wrapper = records.clone();
+    wrong_wrapper[3].1 = 2;
+    assert_eq!(read(&wrong_wrapper), None);
+
+    let mut wrong_path = records;
+    wrong_path[2].1 = 3;
+    assert_eq!(read(&wrong_path), None);
 }

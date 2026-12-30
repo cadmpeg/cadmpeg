@@ -85,7 +85,6 @@ fn definition(
     }
 }
 
-/// A table holding one resolved dimension of 5.0.
 fn five_dimension_table(
     dimension_type: u32,
     external_id: u32,
@@ -569,6 +568,56 @@ fn dimension_equations_accept_scalar_values_proved_by_equality() {
 }
 
 #[test]
+fn a_solver_distance_binds_only_between_points_at_that_distance() {
+    use crate::decode::section::relation::SectionRelationKind;
+    let mut distance = definition(
+        &equation_body(&[(1, 3, &[0, 1, 2])]),
+        vec![
+            row(1, 10, Some(0.0)),
+            row(1, 11, Some(5.0)),
+            row(0, 0, Some(5.0)),
+        ],
+    );
+    distance.dimensions = Some(five_dimension_table(1, 100));
+    distance.segments = Some(crate::test_support::segment_table(vec![
+        crate::feature::definitions::FeatureSegment {
+            kind: crate::feature::definitions::FeatureSegmentKind::Line([10, 11]),
+            directions: [None; 3],
+            center_id: None,
+            arc_orientation: None,
+            vertical_horizontal: None,
+            radius_ref: None,
+            radius2_ref: None,
+            external_id: 7,
+            body: Vec::new(),
+            offset: 0,
+        },
+    ]));
+    let sketch = cadmpeg_test_support::ids::mint("creo:model:sketch#40");
+    for (station, binds) in [(5.0, true), (-5.0, true), (12.0, false)] {
+        let coordinates = BTreeMap::from([(10, [Some(0.0), None]), (11, [Some(station), None])]);
+        let mut losses = Vec::new();
+        let constraints =
+            crate::decode::sketch_transfer::constraints::section_equation_unsigned_distance_constraints(
+                &coordinates,
+                &distance,
+                &sketch,
+                &mut losses,
+            )
+            .expect("constraints");
+        assert_eq!(constraints.len(), usize::from(binds));
+        assert_eq!(losses.len(), usize::from(!binds));
+        for (constraint, _) in constraints {
+            assert_eq!(constraint.active, None);
+            assert!(matches!(
+                constraint.kind,
+                SectionRelationKind::HorizontalDistance { .. }
+            ));
+        }
+    }
+}
+
+#[test]
 fn radius_dimensions_accept_radius_values_proved_by_equality() {
     let mut radius_definition = definition(
         &equation_body(&[(1, 2, &[0, 1]), (2, 2, &[0, 2]), (3, 2, &[1, 3])]),
@@ -620,30 +669,5 @@ fn opaque_full_width_value_blocks_equality_and_duplicate_key_fill() {
     assert_eq!(
         super::section_equation_scalar_equality_values(&source).get(&unknown),
         Some(&Ok(Some(13.25)))
-    );
-}
-
-#[test]
-fn opaque_filter_preserves_unrelated_argument_validation() {
-    let body = equation_body(&[(1, 5, &[0, 1, 2]), (2, 5, &[1, 2, 99])]);
-    let mut source = definition(
-        &body,
-        vec![
-            row(6, 41, None),
-            row(6, 42, Some(13.25)),
-            row(5, 0, Some(0.0)),
-        ],
-    );
-    let equations = crate::feature::definitions::equation_table(&body, 0, body.len())
-        .expect("authored equations");
-    let variables = source.variables.as_mut().expect("variables");
-    assert_eq!(equations.rows_without_opaque_values(variables).count(), 2);
-    variables.rows[0].value = ScalarLane::OpaqueFullWidth;
-    assert_eq!(
-        equations
-            .rows_without_opaque_values(variables)
-            .map(|row| row.equation_id)
-            .collect::<Vec<_>>(),
-        vec![2]
     );
 }

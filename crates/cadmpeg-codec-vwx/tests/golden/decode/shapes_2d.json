@@ -1,0 +1,2304 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [
+        {
+          "id": "vwx:object:body#u102030405060708090a0b0c0d0e0005a",
+          "kind": "wire"
+        },
+        {
+          "id": "vwx:object:body#u102030405060708090a0b0c0d0e0005b",
+          "kind": "wire"
+        },
+        {
+          "id": "vwx:object:body#u102030405060708090a0b0c0d0e0005c",
+          "kind": "wire"
+        },
+        {
+          "id": "vwx:object:body#u102030405060708090a0b0c0d0e0005d",
+          "kind": "wire"
+        },
+        {
+          "id": "vwx:object:body#u102030405060708090a0b0c0d0e0005e",
+          "kind": "wire"
+        },
+        {
+          "id": "vwx:object:body#u102030405060708090a0b0c0d0e0005f",
+          "kind": "wire"
+        },
+        {
+          "id": "vwx:object:body#u102030405060708090a0b0c0d0e00060",
+          "kind": "wire"
+        },
+        {
+          "id": "vwx:object:body#u102030405060708090a0b0c0d0e00061",
+          "kind": "wire"
+        }
+      ],
+      "coedges": [],
+      "curves": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005a.s0",
+          "parameter_range": [
+            0.0,
+            12.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005a"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 5.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005b.s0",
+          "parameter_range": [
+            0.0,
+            10.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005b"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 5.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005b.s1",
+          "parameter_range": [
+            0.0,
+            4.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005b"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 9.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005b.s2",
+          "parameter_range": [
+            0.0,
+            10.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005b"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 9.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005b.s3",
+          "parameter_range": [
+            0.0,
+            4.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005b"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "center": {
+                "x": 19.0,
+                "y": 2.0,
+                "z": 0.0
+              },
+              "kind": "ellipse",
+              "major_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "major_radius": 4.0,
+              "minor_radius": 2.0
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005c.s0",
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005c"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 1.0,
+                "y": 12.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s0",
+          "parameter_range": [
+            0.0,
+            10.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "center": {
+                "x": 11.0,
+                "y": 13.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 1.0,
+              "ref_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s1",
+          "parameter_range": [
+            4.71238898038469,
+            6.283185307179586
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 12.0,
+                "y": 13.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s2",
+          "parameter_range": [
+            0.0,
+            6.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "center": {
+                "x": 11.0,
+                "y": 19.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 1.0,
+              "ref_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s3",
+          "parameter_range": [
+            0.0,
+            1.5707963267948966
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 11.0,
+                "y": 20.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s4",
+          "parameter_range": [
+            0.0,
+            10.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "center": {
+                "x": 1.0,
+                "y": 19.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 1.0,
+              "ref_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s5",
+          "parameter_range": [
+            1.5707963267948966,
+            3.141592653589793
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 19.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s6",
+          "parameter_range": [
+            0.0,
+            6.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "center": {
+                "x": 1.0,
+                "y": 13.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 1.0,
+              "ref_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s7",
+          "parameter_range": [
+            3.141592653589793,
+            4.71238898038469
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "center": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 10.0,
+              "ref_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e0005f.s0",
+          "parameter_range": [
+            0.0,
+            1.5707963267948966
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005f"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 25.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e00060.s0",
+          "parameter_range": [
+            0.0,
+            6.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00060"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -0.5144957554275265,
+                "y": 0.8574929257125441,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 6.0,
+                "y": 25.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e00060.s1",
+          "parameter_range": [
+            0.0,
+            5.830951894845301
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00060"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -0.5144957554275265,
+                "y": -0.8574929257125441,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 3.0,
+                "y": 30.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e00060.s2",
+          "parameter_range": [
+            0.0,
+            5.830951894845301
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00060"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 30.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s0",
+          "parameter_range": [
+            0.0,
+            18.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "center": {
+                "x": 48.0,
+                "y": 2.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 2.0,
+              "ref_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s1",
+          "parameter_range": [
+            4.71238898038469,
+            6.283185307179586
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 50.0,
+                "y": 2.0000000000000004,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s2",
+          "parameter_range": [
+            0.0,
+            18.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 50.0,
+                "y": 20.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s3",
+          "parameter_range": [
+            0.0,
+            20.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 30.0,
+                "y": 20.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s4",
+          "parameter_range": [
+            0.0,
+            20.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 36.0,
+                "y": 6.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s5",
+          "parameter_range": [
+            0.0,
+            8.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 44.0,
+                "y": 6.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s6",
+          "parameter_range": [
+            0.0,
+            8.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 44.0,
+                "y": 14.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s7",
+          "parameter_range": [
+            0.0,
+            8.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 36.0,
+                "y": 14.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s8",
+          "parameter_range": [
+            0.0,
+            8.0
+          ],
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005a.s0",
+            "param_range": [
+              0.0,
+              12.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005a.v1",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005a.v0"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005a.s0"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005b.s0",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005b.v1",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005b.v0"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005b.s0"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005b.s1",
+            "param_range": [
+              0.0,
+              4.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005b.v2",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005b.v1"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005b.s1"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005b.s2",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005b.v3",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005b.v2"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005b.s2"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005b.s3",
+            "param_range": [
+              0.0,
+              4.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005b.v0",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005b.v3"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005b.s3"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005c.s0"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005c.s0"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s0",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v1",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v0"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s0"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s1",
+            "param_range": [
+              4.71238898038469,
+              6.283185307179586
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v2",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v1"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s1"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s2",
+            "param_range": [
+              0.0,
+              6.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v3",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v2"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s2"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s3",
+            "param_range": [
+              0.0,
+              1.5707963267948966
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v4",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v3"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s3"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s4",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v5",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v4"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s4"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s5",
+            "param_range": [
+              1.5707963267948966,
+              3.141592653589793
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v6",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v5"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s5"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s6",
+            "param_range": [
+              0.0,
+              6.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v7",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v6"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s6"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005d.s7",
+            "param_range": [
+              3.141592653589793,
+              4.71238898038469
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v0",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v7"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s7"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e0005f.s0",
+            "param_range": [
+              0.0,
+              1.5707963267948966
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005f.v1",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005f.v0"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005f.s0"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e00060.s0",
+            "param_range": [
+              0.0,
+              6.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e00060.v1",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e00060.v0"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00060.s0"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e00060.s1",
+            "param_range": [
+              0.0,
+              5.830951894845301
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e00060.v2",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e00060.v1"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00060.s1"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e00060.s2",
+            "param_range": [
+              0.0,
+              5.830951894845301
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e00060.v0",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e00060.v2"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00060.s2"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s0",
+            "param_range": [
+              0.0,
+              18.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v1",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v0"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s0"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s1",
+            "param_range": [
+              4.71238898038469,
+              6.283185307179586
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v2",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v1"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s1"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s2",
+            "param_range": [
+              0.0,
+              18.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v3",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v2"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s2"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s3",
+            "param_range": [
+              0.0,
+              20.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v4",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v3"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s3"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s4",
+            "param_range": [
+              0.0,
+              20.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v0",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v4"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s4"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s5",
+            "param_range": [
+              0.0,
+              8.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v6",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v5"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s5"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s6",
+            "param_range": [
+              0.0,
+              8.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v7",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v6"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s6"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s7",
+            "param_range": [
+              0.0,
+              8.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v8",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v7"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s7"
+        },
+        {
+          "carrier": {
+            "curve": "vwx:object:curve#u102030405060708090a0b0c0d0e00061.s8",
+            "param_range": [
+              0.0,
+              8.0
+            ]
+          },
+          "ends": {
+            "end": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v5",
+            "start": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v8"
+          },
+          "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s8"
+        }
+      ],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005a.v0",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005a"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005a.v1",
+          "position": {
+            "x": 12.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005a"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005b.v0",
+          "position": {
+            "x": 0.0,
+            "y": 5.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005b"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005b.v1",
+          "position": {
+            "x": 10.0,
+            "y": 5.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005b"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005b.v2",
+          "position": {
+            "x": 10.0,
+            "y": 9.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005b"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005b.v3",
+          "position": {
+            "x": 0.0,
+            "y": 9.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005b"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v0",
+          "position": {
+            "x": 1.0,
+            "y": 12.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v1",
+          "position": {
+            "x": 11.0,
+            "y": 12.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v2",
+          "position": {
+            "x": 12.0,
+            "y": 13.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v3",
+          "position": {
+            "x": 12.0,
+            "y": 19.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v4",
+          "position": {
+            "x": 11.0,
+            "y": 20.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v5",
+          "position": {
+            "x": 1.0,
+            "y": 20.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v6",
+          "position": {
+            "x": 0.0,
+            "y": 19.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v7",
+          "position": {
+            "x": 0.0,
+            "y": 13.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005d"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005e",
+          "position": {
+            "x": -3.0,
+            "y": 7.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005e"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005f.v0",
+          "position": {
+            "x": 10.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005f"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e0005f.v1",
+          "position": {
+            "x": 6.123233995736766e-16,
+            "y": 10.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e0005f"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e00060.v0",
+          "position": {
+            "x": 0.0,
+            "y": 25.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00060"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e00060.v1",
+          "position": {
+            "x": 6.0,
+            "y": 25.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00060"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e00060.v2",
+          "position": {
+            "x": 3.0,
+            "y": 30.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00060"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v0",
+          "position": {
+            "x": 30.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v1",
+          "position": {
+            "x": 48.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v2",
+          "position": {
+            "x": 50.0,
+            "y": 1.9999999999999996,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v3",
+          "position": {
+            "x": 50.0,
+            "y": 20.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v4",
+          "position": {
+            "x": 30.0,
+            "y": 20.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v5",
+          "position": {
+            "x": 36.0,
+            "y": 6.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v6",
+          "position": {
+            "x": 44.0,
+            "y": 6.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v7",
+          "position": {
+            "x": 44.0,
+            "y": 14.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        },
+        {
+          "id": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v8",
+          "position": {
+            "x": 36.0,
+            "y": 14.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "vwx",
+            "instance_path": [],
+            "object_id": "u102030405060708090a0b0c0d0e00061"
+          }
+        }
+      ],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [
+        {
+          "body": "vwx:object:body#u102030405060708090a0b0c0d0e0005a",
+          "id": "vwx:object:region#u102030405060708090a0b0c0d0e0005a",
+          "shells": [
+            "vwx:object:shell#u102030405060708090a0b0c0d0e0005a"
+          ]
+        },
+        {
+          "body": "vwx:object:body#u102030405060708090a0b0c0d0e0005b",
+          "id": "vwx:object:region#u102030405060708090a0b0c0d0e0005b",
+          "shells": [
+            "vwx:object:shell#u102030405060708090a0b0c0d0e0005b"
+          ]
+        },
+        {
+          "body": "vwx:object:body#u102030405060708090a0b0c0d0e0005c",
+          "id": "vwx:object:region#u102030405060708090a0b0c0d0e0005c",
+          "shells": [
+            "vwx:object:shell#u102030405060708090a0b0c0d0e0005c"
+          ]
+        },
+        {
+          "body": "vwx:object:body#u102030405060708090a0b0c0d0e0005d",
+          "id": "vwx:object:region#u102030405060708090a0b0c0d0e0005d",
+          "shells": [
+            "vwx:object:shell#u102030405060708090a0b0c0d0e0005d"
+          ]
+        },
+        {
+          "body": "vwx:object:body#u102030405060708090a0b0c0d0e0005e",
+          "id": "vwx:object:region#u102030405060708090a0b0c0d0e0005e",
+          "shells": [
+            "vwx:object:shell#u102030405060708090a0b0c0d0e0005e"
+          ]
+        },
+        {
+          "body": "vwx:object:body#u102030405060708090a0b0c0d0e0005f",
+          "id": "vwx:object:region#u102030405060708090a0b0c0d0e0005f",
+          "shells": [
+            "vwx:object:shell#u102030405060708090a0b0c0d0e0005f"
+          ]
+        },
+        {
+          "body": "vwx:object:body#u102030405060708090a0b0c0d0e00060",
+          "id": "vwx:object:region#u102030405060708090a0b0c0d0e00060",
+          "shells": [
+            "vwx:object:shell#u102030405060708090a0b0c0d0e00060"
+          ]
+        },
+        {
+          "body": "vwx:object:body#u102030405060708090a0b0c0d0e00061",
+          "id": "vwx:object:region#u102030405060708090a0b0c0d0e00061",
+          "shells": [
+            "vwx:object:shell#u102030405060708090a0b0c0d0e00061"
+          ]
+        }
+      ],
+      "shells": [
+        {
+          "id": "vwx:object:shell#u102030405060708090a0b0c0d0e0005a",
+          "members": [
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005a.s0",
+              "kind": "wire_edge"
+            }
+          ],
+          "region": "vwx:object:region#u102030405060708090a0b0c0d0e0005a"
+        },
+        {
+          "id": "vwx:object:shell#u102030405060708090a0b0c0d0e0005b",
+          "members": [
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005b.s0",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005b.s1",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005b.s2",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005b.s3",
+              "kind": "wire_edge"
+            }
+          ],
+          "region": "vwx:object:region#u102030405060708090a0b0c0d0e0005b"
+        },
+        {
+          "id": "vwx:object:shell#u102030405060708090a0b0c0d0e0005c",
+          "members": [
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005c.s0",
+              "kind": "wire_edge"
+            }
+          ],
+          "region": "vwx:object:region#u102030405060708090a0b0c0d0e0005c"
+        },
+        {
+          "id": "vwx:object:shell#u102030405060708090a0b0c0d0e0005d",
+          "members": [
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s0",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s1",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s2",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s3",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s4",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s5",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s6",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005d.s7",
+              "kind": "wire_edge"
+            }
+          ],
+          "region": "vwx:object:region#u102030405060708090a0b0c0d0e0005d"
+        },
+        {
+          "id": "vwx:object:shell#u102030405060708090a0b0c0d0e0005e",
+          "members": [
+            {
+              "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005e",
+              "kind": "free_vertex"
+            }
+          ],
+          "region": "vwx:object:region#u102030405060708090a0b0c0d0e0005e"
+        },
+        {
+          "id": "vwx:object:shell#u102030405060708090a0b0c0d0e0005f",
+          "members": [
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e0005f.s0",
+              "kind": "wire_edge"
+            }
+          ],
+          "region": "vwx:object:region#u102030405060708090a0b0c0d0e0005f"
+        },
+        {
+          "id": "vwx:object:shell#u102030405060708090a0b0c0d0e00060",
+          "members": [
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00060.s0",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00060.s1",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00060.s2",
+              "kind": "wire_edge"
+            }
+          ],
+          "region": "vwx:object:region#u102030405060708090a0b0c0d0e00060"
+        },
+        {
+          "id": "vwx:object:shell#u102030405060708090a0b0c0d0e00061",
+          "members": [
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s0",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s1",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s2",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s3",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s4",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s5",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s6",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s7",
+              "kind": "wire_edge"
+            },
+            {
+              "id": "vwx:object:edge#u102030405060708090a0b0c0d0e00061.s8",
+              "kind": "wire_edge"
+            }
+          ],
+          "region": "vwx:object:region#u102030405060708090a0b0c0d0e00061"
+        }
+      ],
+      "subds": [],
+      "surfaces": [],
+      "vertices": [
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005a.v0",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005a.v0"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005a.v1",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005a.v1"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005b.v0",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005b.v0"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005b.v1",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005b.v1"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005b.v2",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005b.v2"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005b.v3",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005b.v3"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v0",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v0"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v1",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v1"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v2",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v2"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v3",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v3"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v4",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v4"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v5",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v5"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v6",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v6"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005d.v7",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005d.v7"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005e",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005e"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005f.v0",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005f.v0"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e0005f.v1",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e0005f.v1"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e00060.v0",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e00060.v0"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e00060.v1",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e00060.v1"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e00060.v2",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e00060.v2"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v0",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v0"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v1",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v1"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v2",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v2"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v3",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v3"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v4",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v4"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v5",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v5"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v6",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v6"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v7",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v7"
+        },
+        {
+          "id": "vwx:object:vertex#u102030405060708090a0b0c0d0e00061.v8",
+          "point": "vwx:object:point#u102030405060708090a0b0c0d0e00061.v8"
+        }
+      ]
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [
+        {
+          "id": "vwx:model:attribute#doc-0",
+          "name": "vwx.user_origin_mm",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "vector",
+              "value": [
+                10.0,
+                -20.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#doc-1",
+          "name": "vwx.secondary_units",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "Millimeters"
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r1-2",
+          "name": "vwx.layer.kind",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:layer:layer#r1"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "design"
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r1-3",
+          "name": "vwx.layer.order",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:layer:layer#r1"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r1-4",
+          "name": "vwx.layer.scale",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:layer:layer#r1"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 1.0
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#r1-5",
+          "name": "vwx.layer.elevation_mm",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "vwx:layer:layer#r1"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [
+        {
+          "id": "vwx:layer:layer#r1",
+          "items": [
+            {
+              "entity": {
+                "body": "vwx:object:body#u102030405060708090a0b0c0d0e0005a",
+                "kind": "body"
+              }
+            },
+            {
+              "entity": {
+                "body": "vwx:object:body#u102030405060708090a0b0c0d0e0005b",
+                "kind": "body"
+              }
+            },
+            {
+              "entity": {
+                "body": "vwx:object:body#u102030405060708090a0b0c0d0e0005c",
+                "kind": "body"
+              }
+            },
+            {
+              "entity": {
+                "body": "vwx:object:body#u102030405060708090a0b0c0d0e0005d",
+                "kind": "body"
+              }
+            },
+            {
+              "entity": {
+                "body": "vwx:object:body#u102030405060708090a0b0c0d0e0005e",
+                "kind": "body"
+              }
+            },
+            {
+              "entity": {
+                "body": "vwx:object:body#u102030405060708090a0b0c0d0e0005f",
+                "kind": "body"
+              }
+            },
+            {
+              "entity": {
+                "body": "vwx:object:body#u102030405060708090a0b0c0d0e00060",
+                "kind": "body"
+              }
+            },
+            {
+              "entity": {
+                "body": "vwx:object:body#u102030405060708090a0b0c0d0e00061",
+                "kind": "body"
+              }
+            }
+          ],
+          "name": "Shapes",
+          "visible": true
+        }
+      ],
+      "product_definitions": [
+        {
+          "bodies": [
+            "vwx:object:body#u102030405060708090a0b0c0d0e0005a",
+            "vwx:object:body#u102030405060708090a0b0c0d0e0005b",
+            "vwx:object:body#u102030405060708090a0b0c0d0e0005c",
+            "vwx:object:body#u102030405060708090a0b0c0d0e0005d",
+            "vwx:object:body#u102030405060708090a0b0c0d0e0005e",
+            "vwx:object:body#u102030405060708090a0b0c0d0e0005f",
+            "vwx:object:body#u102030405060708090a0b0c0d0e00060",
+            "vwx:object:body#u102030405060708090a0b0c0d0e00061"
+          ],
+          "bom_properties": {},
+          "id": "vwx:model:product-definition#root",
+          "instance_bodies": [],
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "mm"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "vwx.angle_unit": "deg",
+        "vwx.body_endianness": "little",
+        "vwx.build": "100001",
+        "vwx.class_count": "0",
+        "vwx.compression": "uncompressed",
+        "vwx.doc_header_len": "2528",
+        "vwx.format_version": "232",
+        "vwx.header_kind": "modern-148",
+        "vwx.layer_child_count": "9",
+        "vwx.layer_count": "1",
+        "vwx.name_count": "0",
+        "vwx.palette_count": "0",
+        "vwx.parasolid_stream_count": "0",
+        "vwx.primary_unit": "Millimeters",
+        "vwx.record_count": "13",
+        "vwx.record_header_len": "80",
+        "vwx.ref_table_declared": "0",
+        "vwx.ref_table_slots": "0",
+        "vwx.root_record_count": "2",
+        "vwx.user_data_count": "0",
+        "vwx.user_origin_mm_x": "10",
+        "vwx.user_origin_mm_y": "-20",
+        "vwx.version_banner": "VectorWorks 232",
+        "vwx.wire_body_count": "8"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "build": "100001",
+              "compression": "uncompressed",
+              "format_version": "232"
+            },
+            "dialect": "vwx:document"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "build": "100001",
+            "compression": "uncompressed",
+            "format_version": "232"
+          },
+          "dialect": "vwx:document"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "preview.unavailable",
+            "kind": "object_records_untransferred",
+            "namespace": "vwx"
+          }
+        },
+        "message": "document carries no recognized preview image record",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": true,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "5759fa2408bd0495cd9b2faf66ec88133dc6462a0982465554b6f883f61c6b0d",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

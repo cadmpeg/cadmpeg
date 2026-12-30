@@ -85,12 +85,9 @@ fn wire_with_vertex_free_edge(curve: SolvedCurveGeometry) -> (CadIr, String) {
     let mut ir = source_less(&synthetic_wire_body_smbh());
     ir.native = cadmpeg_ir::native::Native::default();
     let curve_id = CurveId::mint("generated:test:vertex-free-curve#0").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(curve),
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(curve_id.clone(), CurveGeometry::Solved(curve)));
     let edge = &mut ir.geometry.edges[0];
     edge.carrier = EdgeCarrier::new(Some(curve_id), None).expect("a curve without a range");
     edge.ends = None;
@@ -172,6 +169,37 @@ fn a_vertex_free_edge_on_a_closed_curve_is_written_with_one_vertex_at_its_start(
 }
 
 #[test]
+fn a_vertex_free_edge_whose_ends_meet_within_the_allowance_is_written() {
+    for (gap, tolerance, written) in [
+        (0.005, None, true),
+        (0.02, None, false),
+        (0.02, Some(0.05), true),
+    ] {
+        let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            5.0,
+        )
+        .expect("circle");
+        let (mut ir, _) = wire_with_vertex_free_edge(SolvedCurveGeometry::Circle(circle));
+        let edge = &mut ir.geometry.edges[0];
+        let curve = edge.curve().cloned();
+        let range = [0.0, std::f64::consts::TAU - gap / 5.0];
+        edge.carrier = EdgeCarrier::new(curve, Some(range)).expect("a stated range");
+        edge.tolerance = tolerance.and_then(cadmpeg_ir::scalar::PositiveLength::new);
+        let edges = ir.geometry.edges.len();
+        let (report, decoded) = write(&ir);
+        assert_eq!(
+            decoded.geometry.edges.len(),
+            if written { edges } else { edges - 1 },
+            "{gap} {tolerance:?}: {:#?}",
+            report.losses
+        );
+    }
+}
+
+#[test]
 fn a_vertex_free_edge_on_an_open_curve_is_omitted_with_a_loss() {
     let line = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -243,29 +271,33 @@ fn a_document_asset_is_dropped_by_name() {
 
 #[test]
 fn a_pole_loop_is_dropped_and_its_face_written() {
-    use cadmpeg_ir::topology::{FaceLoops, Loop, LoopBoundary, Point, Vertex};
+    use cadmpeg_ir::topology::{FaceLoops, Loop, LoopBoundary, PcurveUse, Point, Vertex};
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
     let face = ir.geometry.faces[0].id.clone();
     let point = cadmpeg_ir::ids::PointId::mint("generated:test:pole-point#0").expect("identity");
     let vertex = cadmpeg_ir::ids::VertexId::mint("generated:test:pole#0").expect("identity");
     let pole = cadmpeg_ir::ids::LoopId::mint("generated:test:pole-loop#0").expect("identity");
+    let pcurve = source_less(&synthetic_geometry_with_pcurve_smbh())
+        .geometry
+        .pcurves
+        .remove(0);
+    let pcurve_use = PcurveUse::new(pcurve.id.clone());
+    ir.geometry.pcurves.push(pcurve);
     ir.geometry.points.push(Point::new(
         point.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.5, 0.5, 0.0)).expect("finite"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.5, 0.5, 0.0)).expect("finite"),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
     ir.geometry.loops.push(Loop {
         id: pole.clone(),
         face: face.clone(),
         boundary: LoopBoundary::Vertex {
             vertex,
-            pcurves: Vec::new(),
+            pcurves: vec![pcurve_use],
         },
     });
     match &mut ir.geometry.faces[0].loops {
@@ -292,7 +324,29 @@ fn a_pole_loop_is_dropped_and_its_face_written() {
         "{:#?}",
         report.losses
     );
+    assert!(
+        !charges(
+            &report,
+            &F3dLossCode::WriterPcurveOmitted.kind().to_string()
+        ),
+        "{:#?}",
+        report.losses
+    );
     assert_eq!(decoded.geometry.faces.len(), faces);
+}
+
+#[test]
+fn a_wire_body_is_written_whatever_the_order_of_its_edge_table() {
+    let mut ir = source_less(&synthetic_wire_body_smbh());
+    ir.native = cadmpeg_ir::native::Native::default();
+    let mut second = ir.geometry.edges[0].clone();
+    second.id = cadmpeg_ir::ids::EdgeId::mint("generated:test:edge#1").expect("identity");
+    ir.geometry.shells[0].add_wire_edge(second.id.clone());
+    ir.geometry.edges.insert(0, second);
+    let (report, decoded) = write(&ir);
+    assert!(report.losses.is_empty(), "{:#?}", report.losses);
+    assert_eq!(decoded.geometry.bodies.len(), 1);
+    assert_eq!(decoded.geometry.shells[0].wire_edges().count(), 2);
 }
 
 #[test]
@@ -306,7 +360,8 @@ fn an_open_edge_with_no_stated_range_is_written_between_its_vertices() {
         .map(|edge| {
             (
                 edge.id.to_string(),
-                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
             )
         })
         .collect::<Vec<_>>();
@@ -378,15 +433,16 @@ fn an_open_edge_whose_vertex_misses_its_spline_is_written_with_record_invalid() 
         .find(|row| row.id == point)
         .expect("the end point");
     let position = row.position().get();
-    // The fixture's line runs along x; the vertex moves 1 mm off it.
     *row = cadmpeg_ir::topology::Point::new(
         point,
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(position.x, position.y + 1.0, position.z))
-            .expect("finite"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(
+            position.x,
+            position.y + 1.0,
+            position.z,
+        ))
+        .expect("finite"),
         None,
     );
-    // The writer states a range from the vertices' feet on a line or conic
-    // only; on a spline the edge keeps no range.
     ir.geometry
         .curves
         .iter_mut()
@@ -413,12 +469,10 @@ fn geometry_of_a_design_with_no_body_is_named_as_not_written() {
         Vector3::new(1.0, 0.0, 0.0),
     )
     .expect("line");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("generated:test:loose-line#0").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("generated:test:loose-line#0").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+    ));
     let report = assert_written_with_loss(
         &ir,
         None,
@@ -457,8 +511,6 @@ fn a_body_without_a_retained_key_takes_a_key_no_other_body_holds() {
     );
 }
 
-/// The unit cube with the surface of each face not named in `kept` replaced
-/// by an undecoded carrier, which F3D has no form for.
 fn cube_with_unknown_surfaces(kept: &[&str]) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
     let replaced = ir
@@ -488,8 +540,6 @@ fn cube_with_unknown_surfaces(kept: &[&str]) -> CadIr {
     ir
 }
 
-/// Face `face` of the unit cube on a rolling-ball blend with no solved cache,
-/// whose construction F3D cannot write without one.
 fn cube_with_cacheless_blend(face: usize) -> CadIr {
     use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -533,7 +583,7 @@ fn cube_with_cacheless_blend(face: usize) -> CadIr {
 
 fn assert_valid(ir: &CadIr) {
     let validation =
-        cadmpeg_ir::validate::validate_neutral(ir).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "validation findings: {:#?}",
@@ -565,53 +615,6 @@ fn a_face_on_a_carrier_with_no_form_is_dropped_and_the_body_written_as_a_sheet()
     );
     assert_eq!(decoded.geometry.faces.len(), 5);
     assert_valid(&decoded);
-}
-
-#[test]
-fn a_face_on_an_extrusion_without_the_native_interval_is_dropped() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
-    use cadmpeg_ir::geometry::{ProceduralSurface, SurfaceGeometry};
-    use cadmpeg_ir::units::FiniteVector3;
-
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
-    let construction =
-        cadmpeg_ir::ids::ProceduralSurfaceId::mint("generated:test:extrusion#0").expect("identity");
-    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-        construction.clone(),
-        ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
-            ir.geometry.curves[0].id.clone(),
-            None,
-            FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("finite direction"),
-            None,
-            None,
-        )),
-        None,
-    ));
-    let face = ir.geometry.faces[0].id.to_string();
-    let surface = ir.geometry.faces[0].surface.clone();
-    ir.geometry
-        .surfaces
-        .iter_mut()
-        .find(|row| row.id == surface)
-        .expect("the face's surface")
-        .geometry = SurfaceGeometry::Procedural {
-        construction,
-        cache: None,
-    };
-    let report = assert_written_with_loss(
-        &ir,
-        None,
-        &F3dLossCode::WriterFaceOmitted.kind().to_string(),
-        &format!("face {face} (surface {surface})"),
-    );
-    assert!(
-        !charges(&report, &F3dLossCode::WriterBodyOmitted.kind().to_string()),
-        "{:#?}",
-        report.losses
-    );
-    let (_, decoded) = write(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 5);
 }
 
 #[test]
@@ -667,6 +670,30 @@ fn a_face_on_an_edge_with_no_curve_form_is_dropped() {
 }
 
 #[test]
+fn the_faces_on_an_offset_curve_without_a_solved_form_are_written() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+    let curve = cadmpeg_test_support::cacheless::state_first_edge_as_an_offset(&mut ir);
+    let report = assert_written_with_loss(
+        &ir,
+        None,
+        &F3dLossCode::WriterEdgeCurvesFitted.kind().to_string(),
+        curve.as_str(),
+    );
+    assert!(
+        !charges(&report, &F3dLossCode::WriterFaceOmitted.kind().to_string()),
+        "{:#?}",
+        report.losses
+    );
+    let (_, decoded) = write(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 6);
+    assert_eq!(
+        decoded.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
+    );
+    assert_valid(&decoded);
+}
+
+#[test]
 fn faces_left_apart_are_written_in_separate_shells() {
     let ir = cube_with_unknown_surfaces(&["top face", "bottom face"]);
     let (report, decoded) = write(&ir);
@@ -691,35 +718,13 @@ fn faces_left_apart_are_written_in_separate_shells() {
         );
     }
     let validation =
-        cadmpeg_ir::validate::validate_neutral(&decoded).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(&decoded).expect("validate the neutral model");
     assert!(
         !validation.findings.iter().any(|finding| finding.check
             == cadmpeg_ir::report::check::Check::ShellTopology
             && finding.severity == cadmpeg_ir::report::Severity::Error),
         "{:#?}",
         validation.findings
-    );
-}
-
-#[test]
-fn a_body_with_no_writable_face_is_still_dropped() {
-    let ir = cube_with_unknown_surfaces(&[]);
-    let body = ir.geometry.bodies[0].id.to_string();
-    let report = assert_written_with_loss(
-        &ir,
-        None,
-        &F3dLossCode::WriterBodyOmitted.kind().to_string(),
-        &body,
-    );
-    assert!(
-        charges(&report, "export/output.empty"),
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        !charges(&report, &F3dLossCode::WriterFaceOmitted.kind().to_string()),
-        "{:#?}",
-        report.losses
     );
 }
 
@@ -738,6 +743,155 @@ fn a_carrier_whose_encoding_fails_still_drops_its_body() {
         !charges(&report, &F3dLossCode::WriterFaceOmitted.kind().to_string()),
         "{:#?}",
         report.losses
+    );
+}
+
+#[test]
+fn bounded_hyperbola_edge_keeps_its_faces() {
+    use cadmpeg_ir::geometry::analytic::HyperbolaCurve;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+    let edge = &mut ir.geometry.edges[0];
+    let curve = edge.curve().cloned().expect("a cube edge curve");
+    edge.carrier =
+        cadmpeg_ir::topology::EdgeCarrier::new(Some(curve.clone()), Some([0.0, 1.0])).unwrap();
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|row| row.id == curve)
+        .expect("the edge's curve")
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
+        HyperbolaCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            1.0,
+        )
+        .unwrap(),
+    ));
+    let (_, decoded) = write(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 6);
+}
+
+#[test]
+fn cacheless_intersection_curve_is_fitted_and_keeps_its_faces() {
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+    use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+    use cadmpeg_ir::geometry::{ProceduralCurve, SolvedSurfaceGeometry};
+    use cadmpeg_ir::math::Point2;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+    let edge = ir.geometry.edges[0].clone();
+    let curve_id = edge.curve().cloned().expect("a cube edge curve");
+    let ends = edge.ends.clone().expect("cube edge ends");
+    let face_surface = ir
+        .geometry
+        .coedges
+        .iter()
+        .find(|coedge| coedge.edge == edge.id)
+        .and_then(|coedge| {
+            ir.geometry
+                .loops
+                .iter()
+                .find(|lp| lp.id == coedge.owner_loop)
+                .and_then(|lp| ir.geometry.faces.iter().find(|face| face.id == lp.face))
+        })
+        .map(|face| face.surface.clone())
+        .expect("adjacent face surface");
+    let Some(SolvedSurfaceGeometry::Plane(plane)) = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == face_surface)
+        .and_then(|surface| surface.geometry.solved())
+    else {
+        panic!("cube face should be a plane");
+    };
+    let origin = plane.origin().get();
+    let normal = *plane.frame().axis().as_raw();
+    let u_axis = *plane.frame().reference().as_raw();
+    let v_axis = normal.cross(u_axis);
+    let vertex_uv = |vertex_id: &cadmpeg_ir::ids::VertexId| {
+        let p = ir
+            .geometry
+            .vertices
+            .iter()
+            .find(|v| &v.id == vertex_id)
+            .and_then(|v| ir.geometry.points.iter().find(|pt| pt.id == v.point))
+            .expect("vertex point")
+            .position()
+            .get();
+        let d = Vector3::new(p.x - origin.x, p.y - origin.y, p.z - origin.z);
+        Point2::new(d.dot(u_axis), d.dot(v_axis))
+    };
+    let uv0 = vertex_uv(&ends.start);
+    let uv1 = vertex_uv(&ends.end);
+    let range = edge.param_range().expect("cube edge range").get();
+    let span = range[1] - range[0];
+    let line_pcurve = LinePcurve::try_new(
+        Point2::new(
+            uv0.u - (uv1.u - uv0.u) * range[0] / span,
+            uv0.v - (uv1.v - uv0.v) * range[0] / span,
+        ),
+        Point2::new((uv1.u - uv0.u) / span, (uv1.v - uv0.v) / span),
+    )
+    .expect("line pcurve along edge");
+    let construction =
+        cadmpeg_ir::ids::ProceduralCurveId::mint("generated:test:intersection#0").unwrap();
+    let context = IntcurveSupportContext::without_discontinuities(
+        [
+            IntcurveSupportSide {
+                surface: Some(face_surface),
+                pcurve: Some(SupportPcurve {
+                    geometry: PcurveGeometry::Line(line_pcurve),
+                    parameter_range: None,
+                }),
+                ..IntcurveSupportSide::new()
+            },
+            IntcurveSupportSide::new(),
+        ],
+        range,
+    )
+    .unwrap();
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction.clone(),
+        ProceduralCurveDefinition::SurfaceCurve {
+            family: SurfaceCurveFamily::Parametric {
+                context,
+                tail: None,
+            },
+            fit_tolerance: None,
+        },
+    ));
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|row| row.id == curve_id)
+        .unwrap()
+        .geometry = CurveGeometry::Procedural {
+        construction,
+        cache: None,
+    };
+    let (report, decoded) = write(&ir);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code == F3dLossCode::WriterEdgeCurvesFitted.kind()
+                && loss
+                    .message
+                    .contains("fitted to it within the model tolerance")
+        }),
+        "{:#?}",
+        report.losses
+    );
+    assert_eq!(decoded.geometry.faces.len(), 6);
+    assert_eq!(decoded.geometry.bodies.len(), 1);
+    assert_eq!(
+        decoded.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
     );
 }
 

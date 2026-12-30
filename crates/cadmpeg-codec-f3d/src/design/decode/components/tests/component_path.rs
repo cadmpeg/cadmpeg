@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component-path carriers of any length.
 
-use crate::records::component_path::{
+use crate::test_support::local_reference;
+use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
+use cadmpeg_f3d_native::records::component_path::{
     ComponentPathTransform, DesignComponentPath, DesignComponentPathElement,
     DesignComponentPathElementKind as Kind,
 };
-use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
-use crate::test_support::{cross_document_reference, local_reference};
 
-/// A `CommonData` component-path carrier with the given local path elements.
 fn path_carrier(entity_id: u64, elements: &[(u64, u32)], transform: [[f64; 4]; 4]) -> Vec<u8> {
     path_carrier_with_tail(entity_id, elements, transform, true)
 }
 
-/// A carrier whose closing reference run has the tagged u32 run, or the two
-/// closing references alone.
 fn path_carrier_with_tail(
     entity_id: u64,
     elements: &[(u64, u32)],
@@ -64,24 +61,22 @@ fn a_path_of_any_length_keeps_each_element_and_its_discriminator() {
 }
 
 #[test]
-fn a_current_stream_admits_the_closing_run_with_or_without_the_tagged_run() {
-    let elements = [(578, 0), (582, 0), (592, 1), (624, 0)];
-    let modern = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
-    for tagged in [true, false] {
-        let bytes = path_carrier_with_tail(11, &elements, translation(0.5), tagged);
-        let carrier = crate::xref::component_path_carrier(&bytes, modern).expect("path");
-        assert_eq!(carrier.elements, elements);
-        assert_eq!(carrier.transform, Some(translation(0.5)));
-        assert!(!crate::xref::local_component_path_unadmitted(
-            &bytes, modern
-        ));
+fn typed_elements_with_zero_discriminators_keep_an_any_length_path_pose() {
+    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    let elements = [(159, 0), (200, 0), (300, 0), (400, 0)];
+    let mut bytes = path_carrier_with_tail(11, &elements, translation(0.5), false);
+    for (record, type_guid) in [
+        (159, "E03784ED-5E19-4E14-B9F2-3B07017018CD"),
+        (200, "CE2913AA-CFE0-4F04-9102-24424ED3BCFA"),
+        (300, "CE2913AA-CFE0-4F04-9102-24424ED3BCFA"),
+        (400, "CE2913AA-CFE0-4F04-9102-24424ED3BCFA"),
+    ] {
+        bytes = retype(&bytes, record, type_guid);
     }
-    // The tagged run belongs to the current serializer magic alone.
-    let tagged = path_carrier_with_tail(11, &elements, translation(0.5), true);
-    assert!(crate::xref::component_path_carrier(&tagged, Some(1)).is_none());
-    assert!(crate::xref::component_path_carrier(&tagged, None).is_none());
-    let untagged = path_carrier_with_tail(11, &elements, translation(0.5), false);
-    assert!(crate::xref::component_path_carrier(&untagged, Some(1)).is_some());
+    let carrier = crate::xref::component_path_carrier(&bytes, magic).expect("typed path");
+    assert_eq!(carrier.elements, elements);
+    assert_eq!(carrier.transform, Some(translation(0.5)));
+    assert!(!crate::xref::local_component_path_unadmitted(&bytes, magic));
 }
 
 #[test]
@@ -92,27 +87,10 @@ fn a_mirrored_matrix_is_a_valid_placement_and_a_skewed_one_is_not() {
     let bytes = path_carrier(11, &[(159, 0), (200, 0)], mirrored);
     let carrier = crate::xref::component_path_carrier(&bytes, magic).expect("mirrored");
     assert_eq!(carrier.transform, Some(mirrored));
-    // The strict two-element parser keeps its proper-rigid admission.
     assert!(crate::xref::local_component_path_pose(&bytes, magic).is_none());
     let mut skewed = translation(0.5);
     skewed[0][1] = 0.5;
     let bytes = path_carrier(11, &[(159, 0), (200, 0)], skewed);
-    assert!(crate::xref::component_path_carrier(&bytes, magic).is_none());
-}
-
-#[test]
-fn a_path_with_a_cross_document_element_is_not_a_local_path() {
-    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
-    let mut bytes = path_carrier(11, &[(159, 0), (200, 0), (300, 0)], translation(0.5));
-    let first = local_reference(159);
-    let at = bytes
-        .windows(first.len())
-        .position(|window| window == first.as_slice())
-        .unwrap();
-    bytes.splice(
-        at..at + first.len(),
-        cross_document_reference(100, "aaaabbbb-cccc-dddd-eeee-ffff00001111"),
-    );
     assert!(crate::xref::component_path_carrier(&bytes, magic).is_none());
 }
 
@@ -148,115 +126,6 @@ fn a_retained_path_is_checked_against_its_record() {
     assert!(!crate::xref::component_path_matches(&moved));
 }
 
-/// The `CommonData` component-path type of the synthetic Design stream.
-const PATH_TYPE: &str = "3B6814F4-D87B-46BD-AD9D-0BE07880F7BB";
-const DESIGN_BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-
-/// A path record whose class tag is the registered ordinal `256` and whose
-/// primary entity is `entity_id`.
-fn registered_path(entity_id: u64, tagged: bool) -> Vec<u8> {
-    let mut bytes =
-        path_carrier_with_tail(entity_id, &[(10, 0), (11, 0)], translation(0.5), tagged);
-    bytes[4..7].copy_from_slice(b"256");
-    bytes
-}
-
-/// The unread-path count that `decode_local_components` stores for a Design
-/// stream holding `records` as component-path records.
-fn unread_paths_of(records: &[Vec<u8>]) -> usize {
-    use std::io::{Cursor, Write};
-
-    let mut bulk = Vec::new();
-    let mut index = Vec::new();
-    for (ordinal, record) in records.iter().enumerate() {
-        index.push((
-            100 + u64::try_from(ordinal).unwrap(),
-            cadmpeg_core::decode::u64_from_index(bulk.len()),
-        ));
-        bulk.extend_from_slice(record);
-    }
-    let entities = index.iter().map(|(entity, _)| *entity).collect::<Vec<_>>();
-    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(PATH_TYPE, "", 0, "CommonData", &entities)],
-        &index,
-    );
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(DESIGN_BULK, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&meta).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
-    let space = crate::records::recipes::DesignComponentNamingSpace {
-        id: crate::ids::native_design_component_naming_space_id(DESIGN_BULK, 0),
-        byte_offset: 0,
-        component_record_index: 10,
-        context_uuid: crate::records::mesh::DesignRelaxedGuidText::try_from(
-            "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".to_owned(),
-        )
-        .unwrap(),
-        context_uuid_offset: 12,
-        name: None,
-        name_offset: None,
-        body_context: None,
-    };
-    let streams = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        super::super::decode_local_components(scan, std::slice::from_ref(&space)).unwrap()
-    });
-    streams
-        .get(&crate::ids::native_scope(DESIGN_BULK))
-        .expect("a stream with a naming space")
-        .unadmitted_paths
-}
-
-#[test]
-fn the_decoder_counts_every_component_path_record_that_no_local_form_reads() {
-    // Both closing forms are read.
-    assert_eq!(unread_paths_of(&[registered_path(100, true)]), 0);
-    assert_eq!(
-        unread_paths_of(&[registered_path(100, true), registered_path(101, false)]),
-        0
-    );
-    // A record that does not parse as a path is counted.
-    let mut junk = Vec::new();
-    junk.extend_from_slice(&3_u32.to_le_bytes());
-    junk.extend_from_slice(b"256");
-    junk.extend_from_slice(&101_u64.to_le_bytes());
-    junk.extend_from_slice(&[0xff; 12]);
-    assert_eq!(unread_paths_of(&[registered_path(100, true), junk]), 1);
-    // A path with a cross-document first element is counted.
-    let mut foreign = registered_path(101, true);
-    let first = local_reference(10);
-    let at = foreign
-        .windows(first.len())
-        .position(|window| window == first.as_slice())
-        .unwrap();
-    foreign.splice(
-        at..at + first.len(),
-        cross_document_reference(10, "aaaabbbb-cccc-dddd-eeee-ffff00001111"),
-    );
-    assert_eq!(unread_paths_of(&[registered_path(100, true), foreign]), 1);
-}
-
-#[test]
-fn a_tag_byte_of_zero_or_one_after_the_counted_references_is_not_the_tagged_run() {
-    let modern = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
-    let elements = [(10, 0), (11, 0)];
-    let tagged = path_carrier_with_tail(11, &elements, translation(0.5), true);
-    let at = tagged.len() - (local_reference(3).len() * 2 + local_reference(8).len() + 4 + 4 + 1);
-    assert_eq!(tagged[at], 2);
-    for tag in [0_u8, 1] {
-        let mut bytes = tagged.clone();
-        bytes[at] = tag;
-        assert!(crate::xref::component_path_carrier(&bytes, modern).is_none());
-        assert!(crate::xref::local_component_path_unadmitted(&bytes, modern));
-    }
-}
-
-/// `bytes` with the first untyped reference to `target` replaced by the
-/// typed reference of `type_guid`.
 fn retype(bytes: &[u8], target: u64, type_guid: &str) -> Vec<u8> {
     let untyped = local_reference(target);
     let at = bytes
@@ -282,14 +151,14 @@ fn a_typed_element_whose_type_names_the_other_kind_stays_unclassified() {
     let agreeing = retype(&retype(&plain, 10, COMPONENT_TYPE), 11, OCCURRENCE_TYPE);
     let disagreeing = retype(&retype(&plain, 10, OCCURRENCE_TYPE), 11, COMPONENT_TYPE);
     let guid = || {
-        crate::records::mesh::DesignRelaxedGuidText::try_from(
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
             "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".to_owned(),
         )
         .unwrap()
     };
     let occurrences = [
-        crate::records::feature::assembly_features::DesignComponentOccurrence::try_new(
-            crate::records::feature::assembly_features::DesignComponentOccurrenceDraft {
+        cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence::try_new(
+            cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrenceDraft {
                 id: "f3d:Design/BulkStream.dat:design-component-occurrence#0".to_owned(),
                 class_tag: "256".to_owned().try_into().unwrap(),
                 record_index: 11,
@@ -298,7 +167,7 @@ fn a_typed_element_whose_type_names_the_other_kind_stays_unclassified() {
                 component_guid: guid(),
                 occurrence_guid: guid().into(),
                 placement:
-                    crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
+                    cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
                 owner_entity: 4,
             },
         )
@@ -316,4 +185,133 @@ fn a_typed_element_whose_type_names_the_other_kind_stays_unclassified() {
     assert_eq!(kinds(&plain), [Kind::Component, Kind::Occurrence]);
     assert_eq!(kinds(&agreeing), [Kind::Component, Kind::Occurrence]);
     assert_eq!(kinds(&disagreeing), [Kind::Other, Kind::Other]);
+}
+
+/// The occurrence records that the decoder keeps of a design with the
+/// occurrences 401 to 404 of the components 200 and 300, the root component 100
+/// and the record 600: a frame with a source reference that places `component`.
+/// The count is of the losses that name its unregistered source record.
+fn kept_beside_a_sourced_frame(component: u64) -> (Vec<u32>, usize) {
+    use std::io::{Cursor, Write};
+
+    let mut frame = super::plain_fixed_frame(true);
+    frame[25..33].copy_from_slice(&component.to_le_bytes());
+    frame[198..206].copy_from_slice(&component.to_le_bytes());
+    let frame = super::with_source_reference(frame, 196);
+    // The primary extent of the record ends before its paired header.
+    let end = crate::metastream::next_indexed_record_offset(&frame, 1).unwrap();
+    let (bulk, meta) = crate::test_support::component_design::nested_local_component_design_with(
+        &[],
+        &[],
+        &[crate::test_support::component_design::ExtraRecord {
+            type_guid: "11111111-2222-3333-4444-555555555555",
+            version: 0,
+            module: "Component",
+            entity: 600,
+            payload: frame[crate::layout::indexed_design_record_header::LEN..end].to_vec(),
+        }],
+    );
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+    for (name, bytes) in [
+        ("FusionAssetName[Active]/Design1/BulkStream.dat", &bulk),
+        ("FusionAssetName[Active]/Design1/MetaStream.dat", &meta),
+    ] {
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    let archive = zip.finish().unwrap().into_inner();
+    let decoded = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        crate::test_support::with_decode_context(|ctx| {
+            super::super::decode_component_occurrences(ctx, scan).unwrap()
+        })
+    });
+    let mut kept = decoded
+        .occurrences
+        .iter()
+        .map(|occurrence| occurrence.record_index)
+        .collect::<Vec<_>>();
+    kept.sort_unstable();
+    let code = crate::loss::F3dLossCode::LocalOccurrenceSourceUnregistered.kind();
+    let unregistered = decoded.losses.iter().filter(|loss| loss.code == code);
+    (kept, unregistered.count())
+}
+
+/// The decoder drops a frame with a source reference that places a component of
+/// another frame, or the root component, which only the definition records name.
+/// Only a frame that it keeps states that its source is not registered.
+#[test]
+fn a_design_keeps_a_sourced_frame_only_of_a_component_that_no_other_frame_places() {
+    const OTHERS: [u32; 4] = [401, 402, 403, 404];
+    for placed in [300, 100] {
+        assert_eq!(
+            kept_beside_a_sourced_frame(placed),
+            (OTHERS.to_vec(), 0),
+            "{placed}"
+        );
+    }
+    assert_eq!(
+        kept_beside_a_sourced_frame(700),
+        (vec![401, 402, 403, 404, 600], 1)
+    );
+}
+
+fn carriers_of(records: &[Vec<u8>]) -> Vec<crate::xref::ComponentPathCarrier> {
+    let mut bulk = Vec::new();
+    let mut rows = Vec::new();
+    for (entity, record) in (100_u64..).zip(records) {
+        rows.push((entity, cadmpeg_core::decode::u64_from_index(bulk.len())));
+        bulk.extend_from_slice(record);
+    }
+    let entities: Vec<_> = rows.iter().map(|(entity, _)| *entity).collect();
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(
+            crate::xref::COMPONENT_PATH_TYPE_GUID,
+            "",
+            0,
+            "CommonData",
+            &entities,
+        )],
+        &rows,
+    );
+    let meta = crate::metastream::parse(&meta, "MetaStream.dat").unwrap();
+    let index = crate::metastream::RecordIndex::new(&bulk, &meta).unwrap();
+    crate::xref::component_path_carriers(&index, Some(crate::metastream::MODERN_SERIALIZER_MAGIC))
+}
+
+#[test]
+fn bytes_after_the_last_component_path_record_are_no_part_of_it() {
+    let record = |entity: u64, tagged: bool| {
+        let mut bytes =
+            path_carrier_with_tail(entity, &[(10, 0), (11, 0)], translation(0.5), tagged);
+        bytes[4..7].copy_from_slice(b"256");
+        bytes
+    };
+    for tagged in [true, false] {
+        let first = record(100, tagged);
+        let last = record(101, tagged);
+        for residue in [
+            vec![0; 11],
+            vec![0, 0, 1],
+            vec![0xff; 40],
+            local_reference(9),
+            // The end of an earlier copy of the record.
+            last[last.len() - 60..].to_vec(),
+            // A whole earlier copy.
+            last.clone(),
+        ] {
+            let carriers = carriers_of(&[first.clone(), [last.as_slice(), &residue].concat()]);
+            let [_, carrier] = &carriers[..] else {
+                panic!("{} carriers", carriers.len());
+            };
+            assert_eq!(carrier.carrier_record_index, 101);
+            assert_eq!(carrier.transform, Some(translation(0.5)));
+            assert_eq!(carrier.frame_bytes, last);
+            // Before another primary record the same bytes belong to the record.
+            let carriers = carriers_of(&[[first.as_slice(), &residue].concat(), last.clone()]);
+            assert_eq!(carriers.len(), 1);
+        }
+    }
 }

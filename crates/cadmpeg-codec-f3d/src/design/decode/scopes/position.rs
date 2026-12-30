@@ -1,26 +1,32 @@
-use super::assembly_operand_paths::{exact_position_operand_path, StreamTypes};
-use crate::bytes::reference_fields::{read_reference_fields, ReferenceFields};
+use super::assembly_operand_paths::{
+    admitted_position_path, position_operand_path, PositionLocators, PositionPath,
+    WIDE_PATH_LOCATOR_TYPE_GUID,
+};
+use super::shared_frames::zeros;
+use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
+use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
-    captured_position_matrix as matrix, captured_position_prefix as prefix,
-    captured_position_row as row, captured_position_suffix as suffix, captured_position_v4 as v4,
+    captured_position_prefix as prefix, captured_position_row as row,
+    captured_position_suffix as suffix, captured_position_v4 as v4,
+    captured_position_v4_path_wrapper as v4_wrapper,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::position::{
+use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReferenceFields};
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
+use cadmpeg_f3d_native::records::feature::position::{
     suffix_zero_counts, DesignCapturedFreedom, DesignCapturedJoint, DesignCapturedPosition,
     DesignCapturedPositions, DesignCapturedPrefix, DesignPositionVersion, FREEDOM_FIXED_LEN,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use std::collections::BTreeSet;
 
 pub(crate) const TYPE_GUID: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
-/// The operation base type of the scope classes. Its version selects the end of
-/// the Position suffix.
-const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
+pub(crate) const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
 pub(crate) const KIND: &str = "Position";
 pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
@@ -35,22 +41,18 @@ pub(super) fn registered(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
 ) -> Option<DesignPositionVersion> {
-    let (guid, version) = types.get(&u64::from(scope.record_index))?;
+    let (guid, version) = types.get(u64::from(scope.record_index))?;
     guid.eq_ignore_ascii_case(TYPE_GUID)
-        .then(|| DesignPositionVersion::try_from(*version).ok())
+        .then(|| DesignPositionVersion::try_from(version).ok())
         .flatten()
 }
 
-/// The version of the operation base type, when the segment has one type row for
-/// it.
-pub(super) fn operation_base_version(
-    rows: &std::collections::HashMap<u32, &crate::records::entity_header::SegmentType>,
+pub(crate) fn operation_base_version<'a>(
+    rows: impl IntoIterator<Item = &'a cadmpeg_f3d_native::records::entity_header::SegmentTypeData>,
 ) -> Option<u32> {
-    let mut rows = rows.values().filter(|row| {
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(OPERATION_BASE_TYPE_GUID)
-    });
+    let mut rows = rows
+        .into_iter()
+        .filter(|row| row.is_type(OPERATION_BASE_TYPE_GUID));
     let version = rows.next()?.version;
     rows.next().is_none().then_some(version)
 }
@@ -67,8 +69,6 @@ pub(super) fn admits_locator_version(position: DesignPositionVersion, locator: u
 /// operation base type.
 const LONG_SUFFIX_ZEROS: usize = suffix::ZERO_TAIL_VALUE.len();
 
-/// Whether the target reference of `row` stores the text of a type GUID after
-/// its record index.
 fn stores_inline_guid(bytes: &[u8], row: &DesignCapturedPosition) -> bool {
     usize::try_from(row.target.offset)
         .ok()
@@ -77,23 +77,66 @@ fn stores_inline_guid(bytes: &[u8], row: &DesignCapturedPosition) -> bool {
         == Some(suffix::IDENTITY_LENGTH_VALUE)
 }
 
+fn names_registered_records(positions: &DesignCapturedPositions, types: &StreamTypes<'_>) -> bool {
+    let is = |record: u64, expected: &str| {
+        types
+            .get(record)
+            .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(expected))
+    };
+    let joints = positions.prefix.iter().flat_map(|prefix| &prefix.joints);
+    positions
+        .rows
+        .iter()
+        .all(|row| is(u64::from(row.target.value), WIDE_PATH_LOCATOR_TYPE_GUID))
+        && joints
+            .flat_map(|joint| {
+                joint
+                    .references
+                    .iter()
+                    .zip([JOINT_TYPE_GUID, WIDE_PATH_LOCATOR_TYPE_GUID])
+            })
+            .all(|(reference, expected)| {
+                reference
+                    .local()
+                    .is_some_and(|(target, _)| is(target, expected))
+            })
+}
+
+/// Whether the zero-marker wrapper of `path` names several path records.
+pub(super) fn joins_path_records(bytes: &[u8], path: &DesignAssemblyOperandPath) -> bool {
+    let link = path.link();
+    path.record_index.checked_add(1) < Some(link.wrapper_record_index)
+        && usize::try_from(link.wrapper_byte_offset)
+            .ok()
+            .and_then(|at| at.checked_add(v4_wrapper::MARKER))
+            .and_then(|at| bytes.get(at))
+            == Some(&v4_wrapper::MARKER_VALUE)
+}
+
 /// The loss for the assumptions that read `positions` (DR-4471).
 pub(super) fn assumptions(
     bytes: &[u8],
     scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
     positions: &DesignCapturedPositions,
+    path_set_aside: bool,
 ) -> Option<LossNote> {
+    let registered = names_registered_records(positions, types);
     let mut assumed = Vec::new();
     match (&positions.prefix, positions.class_version) {
         (None, _) => assumed.push(
             "the one row is read at its fixed place, with its path locator, after a prefix that is not read".to_owned(),
         ),
-        (Some(_), DesignPositionVersion::V4 | DesignPositionVersion::V5) => assumed.push(format!(
-            "the prefix, the rows, the suffix and each path locator that is read have the layout of class version {}",
-            u32::from(positions.class_version)
-        )),
+        (Some(_), DesignPositionVersion::V4 | DesignPositionVersion::V5) => {
+            if !registered {
+                assumed.push(format!(
+                    "a row or a joint of class version {} names a record of another type than that of its slot",
+                    u32::from(positions.class_version)
+                ));
+            }
+        }
         (Some(prefix), DesignPositionVersion::V6) => {
-            if prefix.flag {
+            if prefix.flag && !registered {
                 assumed
                     .push("the set flag byte adds a zero word before the joint count".to_owned());
             }
@@ -109,6 +152,22 @@ pub(super) fn assumptions(
                 );
             }
         }
+    }
+    if positions
+        .paths
+        .iter()
+        .any(|path| joins_path_records(bytes, path))
+    {
+        assumed.push(
+            "the path records of one wrapper are read as one path in the order of the references (DR-550)"
+                .to_owned(),
+        );
+    }
+    if path_set_aside {
+        assumed.push(
+            "a locator path has priority over another complete path: first a path of one record or of a marker-one wrapper, then a path of several records of a zero-marker wrapper, then a path whose wrapper ends the stream (DR-550)"
+                .to_owned(),
+        );
     }
     if positions.rows.iter().any(|row| row.flag) {
         assumed.push("the set flag byte of a row does not change the row".to_owned());
@@ -129,30 +188,10 @@ pub(super) fn assumptions(
     })
 }
 
-/// The loss for those of `records`, the Position records of one stream, that no
-/// scope of the stream reads.
-pub(super) fn records_without_scope(
-    records: impl Iterator<Item = u32>,
-    scopes: &[DesignParameterScope],
-    stream: &str,
-) -> Option<LossNote> {
-    let mut unread = records.collect::<BTreeSet<_>>();
-    for scope in scopes {
-        unread.remove(&scope.record_index);
-    }
-    let first = unread.first()?;
-    Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
-        "{} Position records of {stream}, the first of them record {first}, have no admitted scope frame; their captured rows are not read.",
-        unread.len()
-    )))
-}
-
-/// The result of `reading`, whose charges stay only when it reads the rows. A
-/// budget that refuses a charge leaves the Position unread.
-fn attempt(
+fn attempt<T>(
     ctx: &DecodeContext<'_>,
-    reading: impl FnOnce(&DecodeContext<'_>) -> Result<Option<DesignCapturedPositions>, CodecError>,
-) -> Result<Option<DesignCapturedPositions>, CodecError> {
+    reading: impl FnOnce(&DecodeContext<'_>) -> Result<Option<T>, CodecError>,
+) -> Result<Option<T>, CodecError> {
     let arena = DecodeArena::new();
     let read = ctx.try_transaction(&arena, |task| match reading(task) {
         Ok(Some(positions)) => Ok(positions),
@@ -166,6 +205,18 @@ fn attempt(
     }
 }
 
+/// The locators of the paths that [`join_paths`] reads, by the row target.
+#[derive(Default)]
+pub(in crate::design) struct OpenPaths(Vec<(Located<u32>, PositionLocators)>);
+
+impl OpenPaths {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// The captured positions of `scope`, and the paths that wait for
+/// [`join_paths`].
 pub(in crate::design) fn decode(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -173,7 +224,7 @@ pub(in crate::design) fn decode(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
     operation_base: Option<u32>,
-) -> Result<Option<DesignCapturedPositions>, CodecError> {
+) -> Result<Option<(DesignCapturedPositions, OpenPaths)>, CodecError> {
     let Some(version) = registered(scope, types) else {
         return Ok(None);
     };
@@ -214,8 +265,6 @@ pub(in crate::design) fn decode(
     }
 }
 
-/// `positions` with the operand path of each row target; `None` when the record
-/// does not fill its scope.
 fn with_paths(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -223,34 +272,81 @@ fn with_paths(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
     mut positions: DesignCapturedPositions,
-) -> Result<Option<DesignCapturedPositions>, CodecError> {
+) -> Result<Option<(DesignCapturedPositions, OpenPaths)>, CodecError> {
+    let mut open = OpenPaths::default();
     let mut by_target = std::collections::BTreeMap::new();
     for position in &mut positions.rows {
         position.path_index = match by_target.entry(position.target.value) {
             std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
             std::collections::btree_map::Entry::Vacant(entry) => {
-                let path = exact_position_operand_path(
-                    ctx,
-                    bytes,
-                    records,
-                    scope,
-                    types,
-                    &position.target,
-                )?;
-                let index = path.map(|path| {
-                    let index = positions.paths.len();
-                    positions.paths.push(path);
-                    index
-                });
-                entry.insert(index);
-                index
+                let read =
+                    position_operand_path(ctx, bytes, records, scope, types, &position.target)?;
+                let (index, locators) = match read {
+                    PositionPath::Common(path, locators) => {
+                        positions.paths.push(*path);
+                        (positions.paths.len().checked_sub(1), locators)
+                    }
+                    PositionPath::Other(locators) => (None, locators),
+                };
+                if !locators.is_empty() {
+                    open.0.push((position.target, locators));
+                }
+                *entry.insert(index)
             }
         };
     }
-    Ok(positions.valid_for_scope(scope).then_some(positions))
+    Ok(positions
+        .valid_for_scope(scope)
+        .then_some((positions, open)))
 }
 
-/// The `count` rows that fill `view`.
+/// Gives the rows of `positions` the paths of `open` that the budget holds, and
+/// says whether a path has priority over another complete path. Each scope of
+/// the stream reads its own rows and paths before this.
+pub(super) fn join_paths(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+    positions: &mut DesignCapturedPositions,
+    open: OpenPaths,
+) -> bool {
+    let mut set_aside = false;
+    let mut joined = std::collections::BTreeMap::new();
+    let mut read = positions
+        .paths
+        .iter()
+        .map(|path| path.link().locator_record_index)
+        .collect::<std::collections::BTreeSet<_>>();
+    for (target, locators) in open.0 {
+        if !read.insert(target.value) {
+            set_aside = true;
+        } else if let Some((path, preferred)) =
+            admitted_position_path(ctx, bytes, scope, types, &target, locators)
+        {
+            set_aside |= preferred;
+            joined.insert(target.value, path);
+        }
+    }
+    if joined.is_empty() {
+        return set_aside;
+    }
+    joined.extend(
+        std::mem::take(&mut positions.paths)
+            .into_iter()
+            .map(|path| (path.link().locator_record_index, path)),
+    );
+    let mut indices = std::collections::BTreeMap::new();
+    for position in &mut positions.rows {
+        let target = position.target.value;
+        position.path_index = *indices.entry(target).or_insert_with(|| {
+            positions.paths.push(joined.remove(&target)?);
+            positions.paths.len().checked_sub(1)
+        });
+    }
+    set_aside
+}
+
 fn read_rows(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -283,16 +379,14 @@ fn read_rows(
     Ok(view.is_empty().then_some(rows))
 }
 
-/// The offset of the null GUID text whose Position suffix ends at `end`.
 fn suffix_identity_at(bytes: &[u8], end: usize, operation_base: Option<u32>) -> Option<usize> {
     suffix_zero_counts(operation_base)
         .iter()
         .find_map(|zeros| identity_before_zeros(bytes, end, *zeros))
 }
 
-/// The offset of the null GUID text that `zeros` zero bytes before `end` follow.
-fn identity_before_zeros(bytes: &[u8], end: usize, zeros: usize) -> Option<usize> {
-    let at = end.checked_sub(suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + zeros)?;
+fn identity_before_zeros(bytes: &[u8], end: usize, zero_run: usize) -> Option<usize> {
+    let at = end.checked_sub(suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + zero_run)?;
     let mut tail = View::over_retained(bytes).child(at, end)?;
     if tail.u32_le()? != suffix::IDENTITY_LENGTH_VALUE {
         return None;
@@ -302,11 +396,10 @@ fn identity_before_zeros(bytes: &[u8], end: usize, zeros: usize) -> Option<usize
             return None;
         }
     }
-    (tail.take(zeros)?.iter().all(|byte| *byte == 0) && tail.is_empty()).then_some(at)
+    zeros(&mut tail, zero_run)?;
+    tail.is_empty().then_some(at)
 }
 
-/// Whether an empty reference table counted at `count_at` follows a Position
-/// suffix.
 pub(super) fn empty_reference_table_at(
     bytes: &[u8],
     count_at: usize,
@@ -316,8 +409,6 @@ pub(super) fn empty_reference_table_at(
         && suffix_identity_at(bytes, count_at, operation_base).is_some()
 }
 
-/// The end of the rows of a scope whose reference count is at the end of
-/// `bytes`.
 fn rows_end(
     bytes: &[u8],
     version: DesignPositionVersion,
@@ -333,7 +424,6 @@ fn rows_end(
     }
 }
 
-/// The prefix, the view that starts at the first row, and the row count.
 fn read_prefix<'a>(
     ctx: &DecodeContext<'_>,
     bytes: &'a [u8],
@@ -358,19 +448,12 @@ fn joint_list<'a>(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let mut view = View::over_retained(bytes).child(start, bytes.len())?;
     view.seek(start.checked_add(prefix::ZERO_RUN)?)?;
-    if view.take(prefix::ZERO_RUN_VALUE.len())? != prefix::ZERO_RUN_VALUE {
-        return None;
-    }
-    let flag = match view.u8()? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
+    let presence_at = view.position().checked_add(prefix::ZERO_RUN_VALUE.len())?;
+    skip_empty_prologue(&mut view)?;
+    let flag = bytes.get(presence_at) == Some(&1);
     let version_word = matches!(version, DesignPositionVersion::V6);
-    for present in [flag, version_word] {
-        if present && view.u32_le()? != prefix::ZERO_WORD_VALUE {
-            return None;
-        }
+    if version_word && view.u32_le()? != prefix::ZERO_WORD_VALUE {
+        return None;
     }
     let count = view.u32_le()?;
     let count = view.counted(u64::from(count), JOINT_MIN_LEN)?.get();
@@ -398,9 +481,7 @@ fn single_row<'a>(
     Some((view, count))
 }
 
-/// Two null references, the selector, and the freedom count.
 const JOINT_MIN_LEN: usize = 2 + 4 + 4;
-/// A freedom with a null reference.
 const FREEDOM_MIN_LEN: usize = FREEDOM_FIXED_LEN + 1;
 
 fn read_joint(
@@ -429,7 +510,6 @@ fn read_joint(
     })
 }
 
-/// Charge one record of a joint list and the text of its `encoded` bytes.
 fn keep<T>(ctx: &DecodeContext<'_>, encoded: usize) -> Option<()> {
     ctx.retain_bytes(
         u64_from_index(std::mem::size_of::<T>() + 2 * encoded),
@@ -490,20 +570,13 @@ fn read_row(bytes: &[u8], view: &mut View<'_>) -> Option<DesignCapturedPosition>
     };
     view.seek(read.end)?;
     let matrix = match view.u8()? {
-        0 => {
-            let offset = u64_from_index(view.position());
+        0 => Some(Located::read(view, |view| {
             let mut values = [FiniteReal::ZERO; 16];
-            let mut coefficients =
-                view.child(view.position(), view.position().checked_add(matrix::LEN)?)?;
             for value in &mut values {
-                *value = FiniteReal::new(coefficients.f64_le()?)?;
+                *value = FiniteReal::new(view.f64_le()?)?;
             }
-            view.seek(coefficients.position())?;
-            Some(Located {
-                value: values,
-                offset,
-            })
-        }
+            Some(values)
+        })?),
         1 => None,
         _ => return None,
     };

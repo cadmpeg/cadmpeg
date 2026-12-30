@@ -92,12 +92,22 @@ class BuildManifestTests(unittest.TestCase):
                 captured.append((cmd, kwargs["env"], kwargs["cwd"]))
                 if sys.platform != "win32" and len(captured) == 1:
                     log = Path(kwargs["env"]["CI_RUSTC_LOG"])
-                    log.write_text("cadmpeg_ir\tlib\t8.10\t6.00\t0.5\t10.0\n", encoding="utf-8")
+                    log.write_text(
+                        "start\tcadmpeg_ir\tlib\t7.50\t30\t\t\tfalse\t0.5\t\t15\tfreecad\n"
+                        "finish\tcadmpeg_ir\tlib\t7.50\t30\t6.00\t0\tfalse\t0.5\t10.0\t15\tfreecad\n",
+                        encoding="utf-8",
+                    )
                 stdout = test_stdout if len(captured) == 1 else example_stdout
                 return subprocess.CompletedProcess(cmd, 0, stdout=stdout)
 
             buf = io.StringIO()
-            with patch.dict(os.environ, {"CI_RUNNER_RAM_GIB": "15"}, clear=False):
+            runner_temp = root / "runner-temp"
+            with patch.dict(
+                os.environ,
+                {"CI_RUNNER_RAM_GIB": "15", "RUNNER_TEMP": str(runner_temp)},
+                clear=False,
+            ):
+                os.environ.pop("CI_RUSTC_LOG", None)
                 with patch.object(MODULE.subprocess, "run", side_effect=fake_run):
                     with redirect_stdout(buf):
                         MODULE.build_manifest(manifest_path)
@@ -113,9 +123,14 @@ class BuildManifestTests(unittest.TestCase):
                 if sys.platform != "win32":
                     self.assertEqual(env["RUSTC_WRAPPER"], str(ci_cargo.low_ram_rustc_wrapper()))
                     self.assertEqual(env["CI_RUSTC_MEMORY_GIB"], str(15 - ci_cargo.RESERVED_RAM_GIB))
-                    self.assertFalse(Path(env["CI_RUSTC_LOCK_FILE"]).parent.exists())
+                    lock_dir = Path(env["CI_RUSTC_LOCK_FILE"]).parent
+                    log_path = Path(env["CI_RUSTC_LOG"])
+                    self.assertFalse(lock_dir.exists())
+                    self.assertFalse(log_path.resolve().is_relative_to(lock_dir.resolve()))
+                    self.assertTrue(log_path.is_file())
             if sys.platform != "win32":
                 self.assertIn("rustc memory budget: 1 units", buf.getvalue())
+                self.assertIn("[telemetry] start\tcadmpeg_ir\tlib", buf.getvalue())
 
 
 class RunTestManifestTests(unittest.TestCase):

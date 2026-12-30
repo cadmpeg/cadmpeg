@@ -1,38 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Selections of the operands of projected features.
 
-use crate::history_records::AsmHistoricalFaceSample;
+use cadmpeg_f3d_native::history_records::AsmHistoricalFaceSample;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, PickTarget, Picked, Picks, Selection, Witness,
 };
 
 pub(super) type Projected<T> = Result<T, &'static str>;
 
-pub(super) fn picked(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Projected<Selection<O>> {
     Selection::named(Anchor::Input, picks)
 }
 
 pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Unread)
 }
 
-/// The geometry that an input state holds for a face.
 pub(super) fn face_witness(sample: &AsmHistoricalFaceSample) -> Witness {
     Witness {
         surface: Some(sample.surface.inline()),
@@ -40,7 +23,6 @@ pub(super) fn face_witness(sample: &AsmHistoricalFaceSample) -> Witness {
     }
 }
 
-/// A sketch outside the timeline is selected from the current scope.
 pub(super) fn profile_anchor(
     mut selection: cadmpeg_ir::design::selection::OrderedSelection,
     unordered: &std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
@@ -69,7 +51,7 @@ mod tests {
     #[test]
     fn profiles_of_unordered_sketches_use_current_scope() {
         let sketch = cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#1").unwrap();
-        let selection = selection(vec![picked(PickTarget::Sketch(sketch.clone()))]).unwrap();
+        let selection = selection(vec![Picked::new(PickTarget::Sketch(sketch.clone()))]).unwrap();
         assert_eq!(
             profile_anchor(
                 selection.clone(),
@@ -102,7 +84,7 @@ mod tests {
                 )),
             },
         ] {
-            let selection = selection(vec![picked(target)]).unwrap();
+            let selection = selection(vec![Picked::new(target)]).unwrap();
             let anchored = profile_anchor(
                 selection.clone(),
                 &std::collections::BTreeSet::from([sketch.clone()]),

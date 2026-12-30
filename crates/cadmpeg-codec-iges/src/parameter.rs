@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter Data assembly and count-driven token spans.
 
-use crate::card::{
-    hollerith_marker, right_justified_number, CardScan, FramingDefect, FramingRecoveries,
-    PhysicalLine, Section,
-};
+pub(crate) mod attribute_table;
 
-use crate::directory::{DirectoryEntry, QuarantinedDirectoryRecord, SeqIndex};
+use crate::card::{
+    counted_string, right_justified_number, CardScan, CardWidth, CountedString, CountedStringFault,
+    FramingDefect, FramingRecoveries, PhysicalLine, Section,
+};
+use pointers::CurveUses;
+
+use crate::directory::{
+    negated_sequence, stated_sequence, DirectoryEntry, QuarantinedDirectoryRecord, SeqIndex,
+};
 use crate::global::{GlobalTable, NumericLimits, RealPrecision, ResolvedGlobal};
 use crate::loss::IgesLossCode;
+use crate::profile::general_note_form_admitted;
 use cadmpeg_core::decode::bounded_len;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -18,6 +25,8 @@ use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
+
+pub(crate) mod pointers;
 
 struct BackPointer(Option<u32>);
 
@@ -37,12 +46,16 @@ pub(crate) enum TokenValue {
     Omitted,
     Integer(i64),
     Real(FiniteReal),
-    String(cadmpeg_ir::native::bytes::NativeBytes),
+    String(Box<cadmpeg_ir::native::bytes::NativeBytes>),
     /// The field boundaries are known, but its literal cannot be interpreted.
     Unreadable(ParameterDefect),
 }
 
 impl TokenValue {
+    pub(crate) fn string(bytes: Vec<u8>) -> Self {
+        Self::String(Box::new(bytes.into()))
+    }
+
     fn as_integer(&self) -> Option<i64> {
         match self {
             Self::Integer(value) => Some(*value),
@@ -73,16 +86,57 @@ impl TokenValue {
     }
 }
 
-/// Typed value and its half-open offset in the assembled 64-column stream.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Token {
     pub(crate) value: TokenValue,
-    pub(crate) span: Range<usize>,
+    span_start: u32,
+    span_end: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<Token>() == 24);
+
+impl Token {
+    fn new(value: TokenValue, span: Range<usize>) -> Result<Self, TokenizeFailure> {
+        let span_start = u32::try_from(span.start).map_err(|_| {
+            TokenizeFailure::Error(CodecError::malformed("IGES parameter record exceeds 4 GiB"))
+        })?;
+        let span_end = u32::try_from(span.end).map_err(|_| {
+            TokenizeFailure::Error(CodecError::malformed("IGES parameter record exceeds 4 GiB"))
+        })?;
+        Ok(Self {
+            value,
+            span_start,
+            span_end,
+        })
+    }
+
+    #[inline]
+    pub(crate) const fn span_start(&self) -> usize {
+        cadmpeg_core::decode::index_from_u32(self.span_start)
+    }
+
+    #[inline]
+    pub(crate) const fn span_end(&self) -> usize {
+        cadmpeg_core::decode::index_from_u32(self.span_end)
+    }
+
+    #[inline]
+    pub(crate) fn span(&self) -> Range<usize> {
+        self.span_start()..self.span_end()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_test(value: TokenValue, span: Range<usize>) -> Self {
+        Self {
+            value,
+            span_start: u32::try_from(span.start).expect("test token span fits u32"),
+            span_end: u32::try_from(span.end).expect("test token span fits u32"),
+        }
+    }
 }
 
 impl Serialize for Token {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Members in ascending key order need no reordering by the canonical writer.
         #[derive(Serialize)]
         struct Wire<'a> {
             end: usize,
@@ -90,26 +144,23 @@ impl Serialize for Token {
             value: &'a TokenValue,
         }
         Wire {
-            end: self.span.end,
-            start: self.span.start,
+            end: self.span_end(),
+            start: self.span_start(),
             value: &self.value,
         }
         .serialize(serializer)
     }
 }
 
-/// One entity's assembled Parameter Data.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ParameterRecord {
     pub(crate) directory_sequence: u32,
     pub(crate) line_range: Range<u32>,
     pub(crate) bytes: Vec<u8>,
     tokens: Vec<Token>,
-    /// Exclusive end of the entity-specific Parameter Data sequence.
-    ///
-    /// `tokens` retains the complete record so native preservation and
-    /// relationship analysis can inspect trailing pointer groups. Entity
-    /// accessors stop at this boundary.
+    token_count: usize,
+    unreadable_defects: Option<Box<[(usize, ParameterDefect)]>>,
+    recovered_reals: Option<Box<[(usize, u32, u32)]>>,
     parameter_end: usize,
     pub(crate) comment: Vec<u8>,
 }
@@ -153,7 +204,6 @@ impl TrailingPointerGroups {
     }
 }
 
-/// Fully resolved trailing pointer groups.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedGroups {
     pub(crate) token_start: usize,
@@ -179,35 +229,56 @@ pub(crate) enum TrailingPointerAnalysis {
     Ambiguous { candidates: usize, valid: usize },
 }
 
-/// Each Parameter Data record's trailing pointer analysis, keyed by Directory
-/// sequence, and the property attachments that analysis states.
 #[derive(Debug, Default)]
 pub(crate) struct TrailingPointers {
     pub(crate) analysis: BTreeMap<u32, TrailingPointerAnalysis>,
-    /// For each property, the records whose unambiguous trailing property
-    /// group names it, in ascending record sequence.
     pub(crate) property_owners: BTreeMap<u32, Vec<u32>>,
 }
 
 impl TrailingPointers {
     fn new(analysis: BTreeMap<u32, TrailingPointerAnalysis>) -> Self {
-        let mut property_owners = BTreeMap::<u32, Vec<u32>>::new();
-        for (sequence, record) in &analysis {
-            let TrailingPointerAnalysis::Unambiguous(groups) = record else {
-                continue;
-            };
-            for property in groups.properties() {
-                let owners = property_owners.entry(*property).or_default();
-                if owners.last() != Some(sequence) {
-                    owners.push(*sequence);
-                }
-            }
-        }
         Self {
+            property_owners: pointer_owners(&analysis, ResolvedGroups::properties),
             analysis,
-            property_owners,
         }
     }
+}
+
+/// The records whose trailing pointers name each target, in sequence order.
+/// `pointers` selects one of the two groups.
+pub(crate) fn pointer_owners(
+    analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
+    pointers: fn(&ResolvedGroups) -> &[u32],
+) -> BTreeMap<u32, Vec<u32>> {
+    let mut owners_by_target = BTreeMap::<u32, Vec<u32>>::new();
+    for (sequence, record) in analysis {
+        for target in record.groups().map_or(&[][..], pointers) {
+            let owners = owners_by_target.entry(*target).or_default();
+            if owners.last() != Some(sequence) {
+                owners.push(*sequence);
+            }
+        }
+    }
+    owners_by_target
+}
+
+impl TrailingPointerAnalysis {
+    /// The trailing pointer groups whose place is certain and whose pointers
+    /// all resolve.
+    pub(crate) const fn groups(&self) -> Option<&ResolvedGroups> {
+        match self {
+            Self::Unambiguous(groups) => Some(groups),
+            Self::Macro | Self::SingleInvalid(_) | Self::Ambiguous { .. } => None,
+        }
+    }
+}
+
+/// The trailing pointer groups of the record at `sequence`.
+pub(crate) fn trailing_groups(
+    analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
+    sequence: u32,
+) -> Option<&ResolvedGroups> {
+    analysis.get(&sequence)?.groups()
 }
 
 #[cfg(test)]
@@ -231,7 +302,7 @@ impl TrailingPointerAnalysis {
         }
     }
 
-    fn groups(&self) -> Option<TrailingPointerGroups> {
+    fn pointer_groups(&self) -> Option<TrailingPointerGroups> {
         match self {
             Self::Unambiguous(groups) => {
                 let pointers = |sequences: &[u32], start| {
@@ -273,6 +344,41 @@ pub(crate) struct OverdeclaredCount {
     pub(crate) present: usize,
 }
 
+/// A count field and the fixed-width items that it declares.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CountedList {
+    pub(crate) count: usize,
+    items: usize,
+    stride: usize,
+    whole: bool,
+}
+
+impl CountedList {
+    /// Items of `stride` fields that follow the count at once.
+    pub(crate) const fn after(count: usize, stride: usize) -> Self {
+        Self {
+            count,
+            items: count + 1,
+            stride,
+            whole: false,
+        }
+    }
+
+    /// The same list with its first item at `items`.
+    pub(crate) const fn at(self, items: usize) -> Self {
+        Self { items, ..self }
+    }
+
+    /// The same list where the record end completes no item, because fields
+    /// of another list follow or each field is its own list.
+    pub(crate) const fn whole(self) -> Self {
+        Self {
+            whole: true,
+            ..self
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DefaultTailCount {
     Held(usize),
@@ -285,6 +391,61 @@ impl ParameterRecord {
         &self.tokens
     }
 
+    /// Release the lexical token buffer after geometry projection has consumed
+    /// it, preserving any unreadable-field defects for loss reporting.
+    pub(crate) fn clear_tokens(&mut self) {
+        if self.tokens.is_empty() {
+            return;
+        }
+        let defects: Vec<(usize, ParameterDefect)> = self
+            .tokens
+            .iter()
+            .enumerate()
+            .filter_map(|(index, token)| match token.value {
+                TokenValue::Unreadable(defect) => Some((index, defect)),
+                _ => None,
+            })
+            .collect();
+        self.unreadable_defects = (!defects.is_empty()).then(|| defects.into_boxed_slice());
+        self.tokens = Vec::new();
+    }
+
+    pub(crate) fn for_each_unreadable_defect(
+        &self,
+        mut visit: impl FnMut(usize, ParameterDefect) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        if let Some(defects) = &self.unreadable_defects {
+            for &(index, defect) in defects {
+                visit(index, defect)?;
+            }
+            return Ok(());
+        }
+        for (index, token) in self.tokens.iter().enumerate() {
+            if let TokenValue::Unreadable(defect) = token.value {
+                visit(index, defect)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn for_each_recovered_real(
+        &self,
+        mut visit: impl FnMut(usize, &str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        let Some(recovered) = &self.recovered_reals else {
+            return Ok(());
+        };
+        for &(index, start, end) in recovered {
+            let source = self
+                .bytes
+                .get(usize::try_from(start).unwrap_or(0)..usize::try_from(end).unwrap_or(0))
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .unwrap_or_default();
+            visit(index, source)?;
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn from_test_tokens(
         directory_sequence: u32,
@@ -294,11 +455,15 @@ impl ParameterRecord {
         tokens: Vec<Token>,
         comment: Vec<u8>,
     ) -> Self {
+        let token_count = tokens.len();
         Self {
             directory_sequence,
             line_range,
             bytes,
             tokens,
+            token_count,
+            unreadable_defects: None,
+            recovered_reals: None,
             parameter_end,
             comment,
         }
@@ -324,8 +489,6 @@ impl ParameterRecord {
         self.raw_value(index)?.as_integer()
     }
 
-    /// The value at `index`, or `default` for an omitted or absent field.
-    /// Tokens at or after the parameter end give `None`.
     fn defaulted<'a, T>(
         &'a self,
         index: usize,
@@ -359,9 +522,6 @@ impl ParameterRecord {
         self.defaulted(index, default, TokenValue::as_number)
     }
 
-    /// Return the sending-system significance for a real token. A `D`
-    /// exponent selects double precision; every other real syntax selects
-    /// single precision. Integer tokens are exact and have no such bound.
     pub(crate) fn number_uncertainty(
         &self,
         index: usize,
@@ -369,13 +529,98 @@ impl ParameterRecord {
         precision: RealPrecision,
     ) -> f64 {
         self.number_significance_with(index, precision)
-            .map_or(0.0, |digits| {
-                if value == 0.0 {
-                    0.0
-                } else {
-                    0.5 * 10.0_f64.powf(value.abs().log10().floor() - f64::from(digits) + 1.0)
+            .map_or(0.0, |digits| uncertainty_for_digits(value, digits))
+    }
+
+    /// Effective decimal significance for verifying a `PROP3 = 0` rational
+    /// weight claim: non-`D` weight tokens written with more significant
+    /// digits than `single_significance` are compared up to those written
+    /// digits (capped at `double_significance`).
+    pub(crate) fn rational_weight_digits(
+        &self,
+        weight_start: usize,
+        count: usize,
+        precision: RealPrecision,
+    ) -> u32 {
+        let Some(weight_end) = weight_start.checked_add(count) else {
+            return precision.single_significance;
+        };
+        let max_written = (weight_start..weight_end)
+            .filter_map(|index| {
+                let token = self.token(index)?;
+                if !matches!(token.value, TokenValue::Real(_)) {
+                    return None;
                 }
+                let bytes = self.bytes.get(token.span())?;
+                if bytes.iter().any(|byte| matches!(byte, b'D' | b'd')) {
+                    return None;
+                }
+                decimal_significant_digits(bytes)
             })
+            .max()
+            .unwrap_or(0);
+        precision
+            .single_significance
+            .max(max_written.min(precision.double_significance))
+    }
+
+    pub(crate) fn weight_uncertainty(
+        &self,
+        index: usize,
+        value: f64,
+        non_double_digits: u32,
+        precision: RealPrecision,
+    ) -> f64 {
+        let Some(token) = self.token(index) else {
+            return 0.0;
+        };
+        if !matches!(token.value, TokenValue::Real(_)) {
+            return 0.0;
+        }
+        let Some(bytes) = self.bytes.get(token.span()) else {
+            return 0.0;
+        };
+        let digits = if bytes.iter().any(|byte| matches!(byte, b'D' | b'd')) {
+            precision.double_significance
+        } else {
+            non_double_digits
+        };
+        uncertainty_for_digits(value, digits)
+    }
+
+    pub(crate) fn unit_component_uncertainty(
+        &self,
+        index: usize,
+        value: f64,
+        precision: RealPrecision,
+    ) -> f64 {
+        let base = self.number_uncertainty(index, value, precision);
+        let floor = self
+            .number_significance_with(index, precision)
+            .map_or(0.0, |digits| 0.5 * 10.0_f64.powf(-f64::from(digits)));
+        base.max(floor)
+    }
+
+    pub(crate) fn decimal_token_rounding_uncertainty(
+        &self,
+        index: usize,
+        value: f64,
+        precision: RealPrecision,
+    ) -> f64 {
+        let base = self.number_uncertainty(index, value, precision);
+        let Some(token) = self.token(index) else {
+            return base;
+        };
+        if !matches!(token.value, TokenValue::Real(_)) {
+            return base;
+        }
+        let Some(bytes) = self.bytes.get(token.span()) else {
+            return base;
+        };
+        let Some(written) = decimal_token_half_ulp(bytes) else {
+            return base;
+        };
+        base.max(written)
     }
 
     fn number_significance_with(&self, index: usize, precision: RealPrecision) -> Option<u32> {
@@ -383,14 +628,86 @@ impl ParameterRecord {
         if !matches!(token.value, TokenValue::Real(_)) {
             return None;
         }
-        let bytes = self.bytes.get(token.span.clone())?;
+        let bytes = self.bytes.get(token.span())?;
         if bytes.iter().any(|byte| matches!(byte, b'D' | b'd')) {
             Some(precision.double_significance)
         } else {
             Some(precision.single_significance)
         }
     }
+}
 
+fn uncertainty_for_digits(value: f64, digits: u32) -> f64 {
+    if value == 0.0 {
+        0.0
+    } else {
+        0.5 * 10.0_f64.powf(value.abs().log10().floor() - f64::from(digits) + 1.0)
+    }
+}
+
+fn split_decimal_token(bytes: &[u8]) -> Option<(Vec<u8>, Vec<u8>, i32)> {
+    let trimmed = bytes
+        .iter()
+        .copied()
+        .skip_while(|byte| *byte == b' ')
+        .collect::<Vec<_>>();
+    let end = trimmed
+        .iter()
+        .rposition(|byte| *byte != b' ')
+        .map_or(0, |index| index + 1);
+    let slice = &trimmed[..end];
+    let slice = slice
+        .strip_prefix(b"+")
+        .or_else(|| slice.strip_prefix(b"-"))
+        .unwrap_or(slice);
+    let (mantissa, exponent) = match slice
+        .iter()
+        .position(|byte| matches!(byte, b'E' | b'e' | b'D' | b'd'))
+    {
+        Some(pos) => {
+            let exp_str = std::str::from_utf8(&slice[pos + 1..]).ok()?;
+            (&slice[..pos], exp_str.parse::<i32>().ok()?)
+        }
+        None => (slice, 0_i32),
+    };
+    let dot = mantissa.iter().position(|byte| *byte == b'.')?;
+    let int_part = &mantissa[..dot];
+    let frac_part = &mantissa[dot + 1..];
+    if !int_part.iter().all(u8::is_ascii_digit) || !frac_part.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Some((int_part.to_vec(), frac_part.to_vec(), exponent))
+}
+
+fn decimal_significant_digits(bytes: &[u8]) -> Option<u32> {
+    let (int_part, frac_part, _) = split_decimal_token(bytes)?;
+    let mut digits = int_part
+        .iter()
+        .chain(frac_part.iter())
+        .skip_while(|byte| **byte == b'0');
+    let count = digits.next().map_or(0usize, |_| 1 + digits.count());
+    u32::try_from(count).ok().filter(|count| *count > 0)
+}
+
+fn decimal_token_half_ulp(bytes: &[u8]) -> Option<f64> {
+    let (int_part, frac_part, exponent) = split_decimal_token(bytes)?;
+    let frac_len = i32::try_from(frac_part.len()).ok()?;
+    let power = exponent.checked_sub(frac_len)?;
+    if power > -7 {
+        return None;
+    }
+    let digits: Vec<u8> = int_part.iter().chain(frac_part.iter()).copied().collect();
+    let first_nonzero = digits.iter().position(|byte| *byte != b'0')?;
+    let last_nonzero = digits.iter().rposition(|byte| *byte != b'0')?;
+    let min_significant = if power <= -9 { 4 } else { 5 };
+    if last_nonzero + 1 - first_nonzero < min_significant {
+        return None;
+    }
+    let half_ulp = 0.5 * 10.0_f64.powi(power);
+    (half_ulp.is_finite() && half_ulp > 0.0).then_some(half_ulp)
+}
+
+impl ParameterRecord {
     pub(crate) fn string(&self, index: usize) -> Option<&[u8]> {
         self.value(index)?.as_string()
     }
@@ -399,21 +716,14 @@ impl ParameterRecord {
         self.defaulted(index, &[], TokenValue::as_string)
     }
 
-    /// Return a nonnegative declared list count only when at least that many
-    /// tokens remain in this record. Each list item consumes one or more
-    /// tokens, so this is a format-derived upper bound for every count-driven
-    /// loop before its entity-specific stride is validated.
     pub(crate) fn count(&self, index: usize) -> Option<usize> {
         self.count_with_stride(index, 1)
     }
 
-    /// Return a nonnegative declared count only when all fixed-width items fit.
     fn count_with_stride(&self, index: usize, stride: usize) -> Option<usize> {
         self.count_with_stride_before(index, stride, self.parameter_end())
     }
 
-    /// Return a nonnegative declared count only when all fixed-width items fit
-    /// before the entity-specific end of the parameter sequence.
     pub(crate) fn count_with_stride_before(
         &self,
         index: usize,
@@ -424,8 +734,6 @@ impl ParameterRecord {
         self.count_with_stride_at(index, item_start, stride, end)
     }
 
-    /// Return a nonnegative declared count only when all fixed-width items fit
-    /// from an explicit item start before the entity-specific end.
     pub(crate) fn count_with_stride_at(
         &self,
         index: usize,
@@ -433,138 +741,63 @@ impl ParameterRecord {
         stride: usize,
         end: usize,
     ) -> Option<usize> {
-        let count = self
-            .integer(index)
-            .and_then(|value| usize::try_from(value).ok())?;
-        let required = count.checked_mul(stride)?;
+        let list = CountedList::after(index, stride).at(item_start).whole();
+        match self.counted(list, end) {
+            DefaultTailCount::Held(count) => Some(count),
+            DefaultTailCount::Overdeclared(_) | DefaultTailCount::Unreadable => None,
+        }
+    }
+
+    /// Returns a bounds-checked cursor over token indices `[start, limit)`.
+    pub(crate) const fn cursor_within(&self, start: usize, limit: usize) -> TokenCursor<'_> {
+        TokenCursor {
+            record: self,
+            pos: start,
+            limit,
+        }
+    }
+
+    /// The items of `list` that the record holds before the entity-specific
+    /// end. A list that runs to the record end holds its final item in whole
+    /// or in part, because the record delimiter supplies every remaining field
+    /// under IGES 5.3 §2.2.3. A list that a trailing suffix follows holds only
+    /// its complete items.
+    pub(crate) fn counted(&self, list: CountedList, end: usize) -> DefaultTailCount {
         let end = end.min(self.parameter_end());
-        end.checked_sub(item_start)
-            .filter(|available| required <= *available)
-            .map(|_| count)
-    }
-
-    /// Report the declared count before the entity-specific end when the final
-    /// item may omit trailing defaulted fields at the record delimiter.
-    pub(crate) fn count_with_stride_before_default_tail(
-        &self,
-        index: usize,
-        stride: usize,
-        end: usize,
-    ) -> DefaultTailCount {
-        match index.checked_add(1) {
-            Some(item_start) => {
-                self.count_with_stride_before_default_tail_at(index, item_start, stride, end)
-            }
-            None => DefaultTailCount::Unreadable,
-        }
-    }
-
-    /// Report the declared count when the record delimiter defaults no field
-    /// of the list, so every declared item must be present whole.
-    pub(crate) fn count_with_stride_at_complete(
-        &self,
-        index: usize,
-        item_start: usize,
-        stride: usize,
-        end: usize,
-    ) -> DefaultTailCount {
-        if stride == 0 {
-            return DefaultTailCount::Unreadable;
-        }
-        let Some(count) = self
-            .integer(index)
+        let Some(declared) = self
+            .integer(list.count)
+            .filter(|_| list.count < end)
             .and_then(|value| usize::try_from(value).ok())
         else {
             return DefaultTailCount::Unreadable;
         };
-        let Some(available) = end.min(self.parameter_end()).checked_sub(item_start) else {
-            return if count == 0 {
-                DefaultTailCount::Held(0)
-            } else {
-                DefaultTailCount::Overdeclared(OverdeclaredCount {
-                    declared: count,
-                    present: 0,
-                })
-            };
-        };
-        let present = available.div_euclid(stride);
-        if count <= present {
-            DefaultTailCount::Held(count)
+        let available = (list.items..end).len();
+        let present = if list.whole || end < self.token_count {
+            available / list.stride
         } else {
-            DefaultTailCount::Overdeclared(OverdeclaredCount {
-                declared: count,
-                present,
-            })
-        }
-    }
-
-    /// Report the declared count before the entity-specific end from an
-    /// explicit item start.
-    pub(crate) fn count_with_stride_before_default_tail_at(
-        &self,
-        index: usize,
-        item_start: usize,
-        stride: usize,
-        end: usize,
-    ) -> DefaultTailCount {
-        let Some(count) = self
-            .integer(index)
-            .and_then(|value| usize::try_from(value).ok())
-        else {
-            return DefaultTailCount::Unreadable;
+            available.div_ceil(list.stride)
         };
-        let Some(present) = self.items_before_default_tail_at(item_start, stride, end) else {
-            return DefaultTailCount::Unreadable;
-        };
-        if count <= present {
-            DefaultTailCount::Held(count)
+        if declared <= present {
+            DefaultTailCount::Held(declared)
         } else {
-            DefaultTailCount::Overdeclared(OverdeclaredCount {
-                declared: count,
-                present,
-            })
+            DefaultTailCount::Overdeclared(OverdeclaredCount { declared, present })
         }
-    }
-
-    /// Return the fixed-width items the record holds from `item_start` and
-    /// before the entity-specific end. A list that runs to the record end
-    /// holds its final item in whole or in part, because the record delimiter
-    /// supplies every remaining field under IGES 5.3 §2.2.3. A list that a
-    /// trailing suffix follows holds only its complete items.
-    fn items_before_default_tail_at(
-        &self,
-        item_start: usize,
-        stride: usize,
-        end: usize,
-    ) -> Option<usize> {
-        if stride == 0 {
-            return None;
-        }
-        let end = end.min(self.parameter_end());
-        let available = end.checked_sub(item_start)?;
-        Some(if end < self.tokens.len() {
-            available / stride
-        } else {
-            available.div_ceil(stride)
-        })
     }
 }
 
-/// Whether any successfully tokenized ordinary Parameter Data real uses the
-/// IGES double-precision exponent spelling.
 pub(crate) fn uses_double_precision(records: &[ParameterRecord]) -> bool {
     records.iter().any(|record| {
         record.tokens.iter().any(|token| {
             matches!(&token.value, TokenValue::Real(_))
                 && record
                     .bytes
-                    .get(token.span.clone())
+                    .get(token.span())
                     .is_some_and(|bytes| bytes.iter().any(|byte| matches!(byte, b'D' | b'd')))
         })
     })
 }
 
-trait DirectoryMap {
+pub(crate) trait DirectoryMap {
     fn entry(&self, sequence: u32) -> Option<&DirectoryEntry>;
 }
 
@@ -646,10 +879,6 @@ fn analyze_trailing_pointer_groups_from_end(
     directory: &impl DirectoryMap,
     primary_end: Option<usize>,
 ) -> TrailingPointerAnalysis {
-    // IGES defines the group order and pointer classes, but the entity table
-    // supplies NV when it defines the primary layout. Use that table boundary
-    // before applying the generic CADIR recovery for an entity without a
-    // registered layout.
     let mut candidates = match primary_end {
         Some(start) => {
             let prefix = non_integer_prefix(record);
@@ -667,8 +896,7 @@ fn analyze_trailing_pointer_groups_from_end(
         for index in 0..record.tokens.len() {
             let kind = record
                 .raw_integer(index)
-                .and_then(|value| u32::try_from(value).ok())
-                .filter(|sequence| sequence % 2 == 1)
+                .and_then(stated_sequence)
                 .and_then(|sequence| directory.entry(sequence))
                 .map(|entry| entry.entity_type);
             invalid[0] += usize::from(!matches!(kind, Some(212 | 312 | 402)));
@@ -728,276 +956,46 @@ fn analyze_trailing_pointer_groups_from_end(
     }
 }
 
-/// Return `NV + 1`, the token index at which the trailing pointer groups
-/// start, for an entity layout established in the supported format tables.
-///
-/// The entity type token is index zero. Type 102 §4.4 has `N` at index 1 and
-/// `N` constituent pointers at indexes 2 through `N + 1`, so its groups start
-/// at token `N + 2`. Type 106 uses the IP-dependent tuple spans in §§4.6–4.11:
-/// IP 1 starts at token 4 with width 2, IP 2 starts at token 3 with width 3,
-/// and IP 3 starts at token 3 with width 6. Type 110 §4.13 has six primary
-/// coordinates in Forms 0–2, so its additional-pointer groups start at token
-/// seven. Type 116 §4.16 has three coordinates and a display pointer, so its
-/// groups start at token five even when that pointer is zero or defaulted.
-/// Type 123 §4.20 has three primary values, so its groups start at token four.
-/// Type 402 Forms 1, 7, 14, and 15 use `N` plus `N` member pointers, so their
-/// groups start at token `N + 2`.
-/// Type 402 Form 5 puts `N` at index 1 and seven fields per label placement,
-/// so its groups start at token `2 + 7*N`.
-/// Type 402 Form 6 fixes index 1 to one, puts the visible-entity count `N1` at
-/// index 2, and lists the view plus `N1` entities, so its groups start at
-/// token `4 + N1`.
-/// Type 402 Form 3 puts positive `N1` and nonnegative `N2` at indexes 1 and 2,
-/// followed by `N1` view pointers and `N2` entity pointers, so its groups start
-/// at token `3 + N1 + N2`. Form 4 uses five fields per view block, so its groups
-/// start at token `3 + 5*N1 + N2`.
-/// Type 402 Forms 2 and 12 put the positive entry count `N` at index 1 and
-/// store a name/pointer pair per entry, so their groups start at token
-/// `2 + 2*N`.
-/// Type 406 Form 1 puts positive `NP` at index 1 and stores `NP` level numbers,
-/// so its groups start at token `2 + NP`.
-/// Type 406 Form 2 fixes `NP=3` at index 1 and stores the three restriction
-/// values at indexes 2 through 4, so its groups start at token five.
-/// Type 406 Form 3 fixes `NP=2` at index 1 and stores its function code and
-/// description at indexes 2 and 3, so its groups start at token four.
-/// Type 406 Form 6 fixes `NP=5` at index 1 and stores five fixed values, so its
-/// groups start at token seven.
-/// Type 406 Forms 18, 19, 20, and 21 fix `NP=1` at index 1 and store one
-/// fixed value at index 2, so their groups start at token three. Form 22 fixes
-/// `NP=9` and stores its nine fixed values at indexes 2 through 10, so its
-/// groups start at token eleven. Form 23 fixes `NP=2` and stores `TYPE` and
-/// `NAME` at indexes 2 and 3, so its groups start at token four.
-/// Type 406 Form 8 fixes `NP=1` at index 1 and stores its pin number at index
-/// 2, so its groups start at token three.
-/// Type 406 Form 9 fixes `NP=4` at index 1 and stores four part-number strings
-/// at indexes 2 through 5, so its groups start at token six.
-/// Type 406 Form 10 fixes `NP=6` at index 1 and stores six hierarchy values
-/// at indexes 2 through 7, so its groups start at token eight.
-/// Type 406 Form 12 puts positive `NP` at index 1 and stores `NP` external
-/// reference file-name strings, so its groups start at token `2 + NP`.
-/// Type 406 Form 13 permits `NP=2` or `NP=3` at index 1 and stores the
-/// nominal size and name at indexes 2 and 3, with the optional standard at
-/// index 4 for `NP=3`, so its groups start at token four or five.
-/// Type 406 Form 14 puts positive `NP` at index 1 and stores `NP` flow-line
-/// specification strings, so its groups start at token `2 + NP`.
-/// Type 406 Form 15 fixes `NP=1` at index 1 and stores the name at index 2,
-/// so its groups start at token three.
-/// Type 406 Forms 16 and 17 fix `NP=2` at index 1 and store two drawing
-/// property fields at indexes 2 and 3, so their groups start at token four.
-/// Type 406 Form 24 puts `NLD` at index 2 and stores four fields per level
-/// definition, so its groups start at token `3 + 4*NLD`; `NP` is `1 + 4*NLD`.
-/// Type 406 Form 25 puts `NV` at index 3 and stores one level number per value,
-/// so its groups start at token `4 + NV`; `NP` is `2 + NV`.
-/// Type 406 Form 26 fixes `NP=3` at index 1 and stores three fixed values,
-/// so its groups start at token five.
-/// Type 406 Form 28 fixes `NP=6` at index 1 and stores `SPOS`, `UI`, `CHRSET`,
-/// `USTRING`, `FFLAG`, and `PREC` at indexes 2 through 7, so its groups start
-/// at token eight. `CHRSET` may be empty and then defaults to standard ASCII.
-/// Type 406 Form 29 fixes `NP=8` at index 1 and stores `SFLAG`, `TYP`, `TPFLAG`,
-/// `UTOL`, `LTOL`, `SSPFLG`, `FFLAG`, and `PREC` at indexes 2 through 9, so its
-/// groups start at token ten. `TPFLAG` may be omitted and then defaults to 2.
-/// Type 406 Form 31 fixes `NP=8` at index 1 and stores four two-coordinate box
-/// corners at indexes 2 through 9, so its groups start at token ten.
-/// Type 406 Form 32 fixes `NP=3` at index 1 and stores `NAME`, `ORG`, and
-/// `DATE` at indexes 2 through 4, so its groups start at token five.
-/// Type 406 Form 33 fixes `NP=2` at index 1 and stores `SNUM` and `SID` at
-/// indexes 2 and 3, so its groups start at token four.
-/// Type 406 Form 36 permits `NP=1` for a curve or `NP=2` for a surface and
-/// stores `CLOSEDU` and, for a surface, `CLOSEDV`, so its groups start at
-/// token `2 + NP`.
-/// Type 402 Form 13 fixes `ND` to one, puts the positive geometry count `NG` at
-/// index 2, and lists the dimension plus `NG` geometry pointers, so its groups
-/// start at token `4 + NG`.
-/// Type 402 Form 18 fixes `NCF` to two, puts the six class counts at indexes
-/// 2 through 7, and stores the six class lists after the two flags at indexes
-/// 8 and 9, so its groups start at token
-/// `10 + NF + NC + NJ + NN + NT + NP`. Zero class counts are valid.
-/// Type 402 Form 20 fixes `NCF` to one, puts the six class counts at indexes
-/// 2 through 7, and stores the six class lists after the type flag at index 8,
-/// so its groups start at token
-/// `9 + NF + NC + NJ + NN + NT + NP`. Zero class counts are valid.
-/// Type 402 Form 8 puts `NS`, `N1`, `N2`, and `N3` at indexes 1 through 4,
-/// followed by the four counted classes, so its groups start at token
-/// `5 + NS + N1 + N2 + N3`.
-/// Type 402 Form 10 puts `NP` and `NTD` at indexes 1 and 2, `NP` point
-/// pointers at index 3, and one seven-field text description, so its groups
-/// start at token `10 + NP`.
-/// Type 402 Form 11 puts `NC` and `NP` at indexes 1 and 2, followed by `NC`
-/// point pointers and `NP` data values, so its groups start at token
-/// `3 + NC + NP`.
-/// Type 406 Forms 34 and 35 put `NP = 1 + 3*ND` at index 1, `ND` at index 2,
-/// and one three-integer text-score range per specification, so their groups
-/// start at token `3 + 3*ND`.
-/// Type 406 Form 30 fixes `NP = 14`, puts `K` at index 13, and appends three
-/// supplemental-note fields per `K`, so its groups start at token `14 + 3*K`.
-/// Type 406 Form 27 puts `NV` at index 3 and stores `NV` `(TYP, VAL)` pairs
-/// from index 4, so its groups start at token `4 + 2*NV`; `NP` must equal
-/// `2 + 2*NV`.
-/// Type 406 Form 11 puts `ND` and `NI` at indexes 3 and 4, followed by `NI`
-/// type slots, `NI` count slots, the concatenated independent values, and
-/// `ND` values at every Cartesian point, so its groups start after that
-/// complete nested span.
-/// Type 402 Form 9 requires `NP=1`, puts `NC` at index 2, the parent at index 3,
-/// and `NC` child pointers at indexes 4 through `3 + NC`, so its groups start
-/// at token `4 + NC`.
-/// Type 230 Forms 0 and 1 put the island count at index 8 and consume one
-/// pointer per island, so their groups start at token `9 + N`; Form 0 allows
-/// zero islands and Form 1 requires at least one island.
-/// Type 320 Form 0 puts `NA` at index 3 and `NC` after the fixed `TF`, `PRD`,
-/// and `DPTR` fields, so its groups start at token `8 + NA + NC` after the
-/// entity type token. Both counts may be zero when their lists fit.
-/// Type 184 Forms 0 and 1 put `N` at index 1, followed by `N` item pointers
-/// and `N` transformation pointers, so their groups start at token `2 + 2*N`.
-/// Type 214 Forms 1 through 12 put `N` at index 1 and store `N` pairs of
-/// segment-tail coordinates after the fixed fields, so their groups start at
-/// token `7 + 2*N`.
-/// Type 218 Form 0 stores two fixed pointers and starts its groups at token 3;
-/// Form 1 stores three fixed pointers and starts its groups at token 4.
-/// Type 412 Form 0 puts `LC` at index 11, followed by the fixed `DDF` flag and
-/// `LC` position numbers, so its groups start at token `13 + LC`.
-/// Type 414 Form 0 puts `LC` at index 9, followed by the fixed `DDF` flag and
-/// `LC` position numbers, so its groups start at token `11 + LC`.
-/// Type 420 Form 0 puts `NC` at index 11 and stores one connect-point pointer
-/// per count, so its groups start at token `12 + NC`.
-/// Type 430 Forms 0 and 1 put the solid pointer at index 1, so their groups
-/// start at token 2.
-/// Type 408 Form 0 stores a definition pointer, three translation values, and
-/// an optional scale at indexes 1 through 5, so its groups start at token 6.
-/// Type 410 Form 0 stores eight view fields at indexes 1 through 8, so its
-/// groups start at token 9; Form 1 stores twenty-two perspective fields, so
-/// its groups start at token 23.
-/// Type 416 Forms 0, 2, and 4 store two identifier strings at indexes 1 and 2,
-/// so their groups start at token 3; Forms 1 and 3 store one identifier string
-/// at index 1, so their groups start at token 2.
-/// Type 132 Form 0 stores fourteen fixed primary fields, so its groups start
-/// at token 15.
-/// Type 402 Form 19 puts the block count at index 1 and stores six fields per
-/// view/segment block, so its groups start at token `2 + 6*N`.
-/// Type 406 Form 4 stores three fixed primary fields, so its groups start at
-/// token 4.
-/// Type 202 Form 0 stores eight fixed primary fields, so its groups start at
-/// token nine.
-/// Type 204 Form 0 stores seven fixed primary fields, so its groups start at
-/// token eight.
-/// Type 206 Form 0 stores five fixed primary fields, so its groups start at
-/// token six.
-/// Type 216 Forms 0 through 2 store five fixed primary fields, so their groups
-/// start at token six.
-/// Type 220 Form 0 stores three fixed primary fields, so its groups start at
-/// token four.
-/// Type 222 Form 0 stores four fixed primary fields, so its groups start at
-/// token five. Form 1 stores one additional fixed leader pointer, so its
-/// groups start at token six.
-/// Type 100 Form 0 stores seven fixed primary fields, so its groups start at
-/// token eight.
-/// Type 104 Forms 0 through 3 store eleven fixed primary fields, so their
-/// groups start at token twelve.
-/// Type 140 Form 0 stores five fixed primary fields, so its groups start at
-/// token six.
-/// Type 308 Form 0 puts the member count at index 3 and stores one pointer per
-/// member, so its groups start at token `4 + N`.
-/// Type 302 Forms 5001 through 9999 put the class count at index 1 and repeat
-/// `BP`, `OR`, `N`, and `N` item-type fields per class, so their groups start at
-/// token `2 + sum(3 + N)`.
-/// Type 316 Form 0 puts the unit-entry count at index 1 and stores three fields
-/// per entry, so its groups start at token `2 + 3*NP`.
-/// Type 322 Forms 0 through 2 put the attribute count at index 3 and store a
-/// three-field descriptor plus its form-specific values per attribute.
-/// Type 108 Forms -1 through 1 store nine fixed primary fields, so their
-/// groups start at token ten.
-/// Type 312 Forms 0 and 1 store ten fixed primary fields, so their groups
-/// start at token eleven.
-/// Type 314 Form 0 stores three color coordinates and an optional color name,
-/// so its groups start at token five after the explicit name slot.
-/// Type 304 Form 1 stores four fixed values, so its groups start at token five;
-/// Form 2 stores `M` segment lengths and one hexadecimal pattern, so its groups
-/// start at token `M + 3`.
-/// Type 310 Form 0 puts `N` at index 5. Each character adds four fields and
-/// three fields per pen motion, so its groups start after the complete nested
-/// character and motion span.
-/// Type 114 Form 0 puts `M` and `N` at indexes 3 and 4 and stores a complete
-/// `(M + 1) * (N + 1)` grid of 48-value patch and placeholder blocks, so its
-/// groups start at token `7 + M + N + 48*(M + 1)*(N + 1)`.
-/// Type 128 Forms 0 through 9 define `K1`, `K2`, `M1`, `M2`, `A`, `B`, and `C`,
-/// so their groups start at token `16 + A + B + 4*C`, with
-/// `A = 1 + K1 + M1`, `B = 1 + K2 + M2`, and `C = (K1 + 1) * (K2 + 1)`.
-/// Type 144 Form 0 puts the inner-boundary count at index 3, so its groups
-/// start at token `5 + N2` after the entity type token.
-/// Type 143 Form 0 puts the boundary count at index 3, so its groups start at
-/// token `4 + N` after the entity type token.
-/// Type 141 Form 0 puts the model-curve count at index 4. Each item consumes
-/// three fields plus its `K` parameter-curve pointers, so its groups start at
-/// token `5 + 3*N + sum(K(i))` after the entity type token.
-/// Type 142 Form 0 stores five fixed primary fields, so its groups start at
-/// token 6.
-/// Type 208 Form 0 puts the nonnegative leader count `N` at index 6 and the
-/// `N` leader pointers at indexes 7 through `6 + N`, so its groups start at
-/// token `7 + N`; zero leaders are valid.
-/// Type 210 Form 0 puts the positive leader count `N` at index 2 and the `N`
-/// leader pointers at indexes 3 through `2 + N`, so its groups start at token
-/// `3 + N`.
-/// Type 212 Forms 0 through 8, 100 through 102, and 105 put the positive
-/// string count `NS` at index 1 and store twelve tokens per text string, so
-/// their groups start at token `2 + 12*NS`.
-/// Type 213 Form 0 puts the positive string count `NS` at index 12 and stores
-/// twenty tokens per text string, so its groups start at token `13 + 20*NS`.
-/// Type 228 standard and implementor-defined forms put the positive geometry
-/// count `N` at index 2 and the nonnegative leader count `L` after the geometry
-/// pointers, so their groups start at token `4 + N + L`.
-/// Type 126 Forms 0 through 5 define `K`, `M`, and `A = 1 + K + M`, so their
-/// groups start at token `18 + 5*K + M`.
-/// Type 112 Form 0 puts `N` at index 4 and stores thirteen primary tokens per
-/// segment after the first breakpoint, so its groups start at token
-/// `18 + 13*N`.
-/// Type 130 Form 0 has fourteen fixed primary fields, so its groups start at
-/// token 15.
-/// Type 150 Form 0 has twelve fixed primary fields, so its groups start at
-/// token 13.
-/// Type 152 Form 0 has thirteen fixed primary fields, so its groups start at
-/// token 14.
-/// Type 154 Form 0 has eight fixed primary fields, so its groups start at
-/// token 9.
-/// Type 156 Form 0 has nine fixed primary fields, so its groups start at
-/// token 10.
-/// Type 158 Form 0 has four fixed primary fields, so its groups start at
-/// token 5.
-/// Type 160 Form 0 has eight fixed primary fields, so its groups start at
-/// token 9.
-/// Type 168 Form 0 has twelve fixed primary fields, so its groups start at
-/// token 13.
-/// Type 162 Forms 0 and 1 have eight fixed primary fields, so their groups
-/// start at token 9.
-/// Type 164 Form 0 has five fixed primary fields, so its groups start at
-/// token 6.
-/// Type 124 Forms 0, 1, 10, 11, and 12 have twelve fixed primary fields, so
-/// their groups start at token 13.
-/// Type 118 Forms 0 and 1 have four fixed primary fields, so their groups
-/// start at token 5.
-/// Type 120 Form 0 has four fixed primary fields, so its groups start at token
-/// 5.
-/// Type 122 Form 0 has four fixed primary fields, so its groups start at token
-/// 5.
-/// Type 182 Form 0 has four fixed primary fields, so its groups start at token
-/// 5.
-/// Type 186 Form 0 puts the void-shell count at index 3 and stores one
-/// `(VOID, VOF)` pair per void shell, so its groups start at token `4 + 2*N`.
-/// Type 502 Form 1 puts the positive vertex count at index 1 and stores three
-/// coordinates per vertex, so its groups start at token `2 + 3*N`.
-/// Type 504 Form 1 puts the positive edge count at index 1 and stores five
-/// fields per edge, so its groups start at token `2 + 5*N`.
-/// Type 508 Form 1 puts the positive edge-use count at index 1. Each use has
-/// five fixed fields followed by `2*K` parameter-curve fields, so its groups
-/// start after the complete nested use sequence.
-/// Type 510 Form 1 puts the positive loop count at index 2 after the surface
-/// pointer and stores one loop pointer per count, so its groups start at token
-/// `4 + N`.
-/// Type 514 Forms 1 and 2 put the positive face-use count at index 1 and store
-/// two fields per face use, so their groups start at token `2 + 2*N`.
-/// Type 180 Forms 0 and 1 put the postorder length `N` at index 1 and store
-/// `N` operation-or-operand terms, so their groups start at token `N + 2`.
-/// Layouts not represented here use generic CADIR recovery. A malformed known
-/// layout returns the record end as a sentinel and never enables generic
-/// recovery.
+/// Bounds-checked cursor over a [`ParameterRecord`] token slice within `limit`.
+pub(crate) struct TokenCursor<'a> {
+    record: &'a ParameterRecord,
+    pos: usize,
+    limit: usize,
+}
+
+impl TokenCursor<'_> {
+    pub(crate) const fn pos(&self) -> usize {
+        self.pos
+    }
+
+    pub(crate) fn count(&mut self) -> Option<usize> {
+        if self.pos >= self.limit {
+            return None;
+        }
+        let value = declared_count(self.record, self.pos)?;
+        self.pos = self.pos.checked_add(1)?;
+        Some(value)
+    }
+
+    pub(crate) fn positive_count(&mut self) -> Option<usize> {
+        self.count().filter(|count| *count > 0)
+    }
+
+    pub(crate) fn take(&mut self, len: usize) -> Option<Range<usize>> {
+        let start = self.pos;
+        let end = start.checked_add(len)?;
+        if end > self.limit {
+            return None;
+        }
+        self.pos = end;
+        Some(start..end)
+    }
+
+    pub(crate) fn skip(&mut self, len: usize) -> Option<()> {
+        self.take(len).map(|_| ())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct SignalStringLayout {
     signal_names: Range<usize>,
@@ -1007,27 +1005,22 @@ pub(crate) struct SignalStringLayout {
 }
 
 impl SignalStringLayout {
-    /// Signal name token indices.
     pub(crate) fn signal_names(&self) -> Range<usize> {
         self.signal_names.clone()
     }
 
-    /// Connection token indices.
     pub(crate) fn connections(&self) -> Range<usize> {
         self.connections.clone()
     }
 
-    /// Schematic geometry token indices.
     pub(crate) fn schematic(&self) -> Range<usize> {
         self.schematic.clone()
     }
 
-    /// Physical geometry token indices.
     pub(crate) fn physical(&self) -> Range<usize> {
         self.physical.clone()
     }
 
-    /// First token after the primary fields.
     pub(crate) fn primary_end(&self) -> usize {
         self.physical.end
     }
@@ -1039,17 +1032,14 @@ pub(crate) struct TextNodeLayout {
 }
 
 impl TextNodeLayout {
-    /// Geometry token indices.
     pub(crate) fn geometry(&self) -> Range<usize> {
         self.geometry.clone()
     }
 
-    /// First text description token.
     pub(crate) fn description_start(&self) -> usize {
         self.geometry.end
     }
 
-    /// First token after the primary fields.
     pub(crate) fn primary_end(&self) -> usize {
         self.geometry.end + 7
     }
@@ -1062,51 +1052,39 @@ pub(crate) struct ConnectNodeLayout {
 }
 
 impl ConnectNodeLayout {
-    /// Point pointer token indices.
     pub(crate) fn points(&self) -> Range<usize> {
         self.points.clone()
     }
 
-    /// Connection data token indices.
     pub(crate) fn data(&self) -> Range<usize> {
         self.data.clone()
     }
 
-    /// First token after the primary fields.
     pub(crate) fn primary_end(&self) -> usize {
         self.data.end
     }
 }
 
-/// The nonnegative integer at `index`.
 fn declared_count(record: &ParameterRecord, index: usize) -> Option<usize> {
     record
         .integer(index)
         .and_then(|value| usize::try_from(value).ok())
 }
 
-/// The positive integer at `index`.
 fn positive_count(record: &ParameterRecord, index: usize) -> Option<usize> {
     declared_count(record, index).filter(|count| *count > 0)
 }
 
-/// The token index `end` computes when the record holds that many tokens, else
-/// the record end.
 fn bounded_end(record: &ParameterRecord, end: impl FnOnce() -> Option<usize>) -> usize {
     end()
         .filter(|end| *end <= record.tokens.len())
         .unwrap_or(record.tokens.len())
 }
 
-/// The token index after `count` items of `stride` tokens from `start`, bounded
-/// by the record end.
 fn list_end(record: &ParameterRecord, count: Option<usize>, start: usize, stride: usize) -> usize {
     bounded_end(record, || count?.checked_mul(stride)?.checked_add(start))
 }
 
-/// The token index after `count` variable-width items from `start`. `next`
-/// returns the index after the item at its argument. An item that does not fit
-/// gives the record end.
 fn walked_end(
     record: &ParameterRecord,
     start: usize,
@@ -1120,8 +1098,6 @@ fn walked_end(
         .unwrap_or(record.tokens.len())
 }
 
-/// `end` when Parameter 1 holds the property count it implies, else the record
-/// end.
 fn property_list_end(record: &ParameterRecord, end: usize) -> usize {
     match end
         .checked_sub(2)
@@ -1133,46 +1109,40 @@ fn property_list_end(record: &ParameterRecord, end: usize) -> usize {
 }
 
 pub(crate) fn signal_string_layout(record: &ParameterRecord) -> Option<SignalStringLayout> {
-    let signal_name_count = declared_count(record, 1)?;
-    let connection_count = declared_count(record, 2)?;
-    let schematic_count = declared_count(record, 3)?;
-    let physical_count = declared_count(record, 4)?;
-    let signal_names_start: usize = 5;
-    let connections_start = signal_names_start.checked_add(signal_name_count)?;
-    let schematic_start = connections_start.checked_add(connection_count)?;
-    let physical_start = schematic_start.checked_add(schematic_count)?;
-    let primary_end = physical_start.checked_add(physical_count)?;
-    (primary_end <= record.parameter_end()).then_some(SignalStringLayout {
-        signal_names: signal_names_start..connections_start,
-        connections: connections_start..schematic_start,
-        schematic: schematic_start..physical_start,
-        physical: physical_start..primary_end,
+    let mut cursor = record.cursor_within(1, record.parameter_end());
+    let counts = [
+        cursor.count()?,
+        cursor.count()?,
+        cursor.count()?,
+        cursor.count()?,
+    ];
+    Some(SignalStringLayout {
+        signal_names: cursor.take(counts[0])?,
+        connections: cursor.take(counts[1])?,
+        schematic: cursor.take(counts[2])?,
+        physical: cursor.take(counts[3])?,
     })
 }
 
 pub(crate) fn text_node_layout(record: &ParameterRecord) -> Option<TextNodeLayout> {
-    let geometry_count = declared_count(record, 1)?;
-    let text_description_count = declared_count(record, 2)?;
-    let geometry_start: usize = 3;
-    let description_start = geometry_start.checked_add(geometry_count)?;
-    let primary_end = description_start.checked_add(7)?;
-    (text_description_count == 1 && primary_end <= record.parameter_end()).then_some(
-        TextNodeLayout {
-            geometry: geometry_start..description_start,
-        },
-    )
+    let mut cursor = record.cursor_within(1, record.parameter_end());
+    let geometry_count = cursor.count()?;
+    let text_description_count = cursor.count()?;
+    if text_description_count != 1 {
+        return None;
+    }
+    let geometry = cursor.take(geometry_count)?;
+    cursor.skip(7)?;
+    Some(TextNodeLayout { geometry })
 }
 
 pub(crate) fn connect_node_layout(record: &ParameterRecord) -> Option<ConnectNodeLayout> {
-    let point_count = declared_count(record, 1)?;
-    let data_count = declared_count(record, 2)?;
-    let points_start: usize = 3;
-    let data_start = points_start.checked_add(point_count)?;
-    let primary_end = data_start.checked_add(data_count)?;
-    (primary_end <= record.parameter_end()).then_some(ConnectNodeLayout {
-        points: points_start..data_start,
-        data: data_start..primary_end,
-    })
+    let mut cursor = record.cursor_within(1, record.parameter_end());
+    let point_count = cursor.count()?;
+    let data_count = cursor.count()?;
+    let points = cursor.take(point_count)?;
+    let data = cursor.take(data_count)?;
+    Some(ConnectNodeLayout { points, data })
 }
 
 fn signal_string_primary_end(record: &ParameterRecord) -> usize {
@@ -1187,9 +1157,12 @@ fn connect_node_primary_end(record: &ParameterRecord) -> usize {
     connect_node_layout(record).map_or(record.tokens.len(), |layout| layout.primary_end())
 }
 
+/// Returns `NV + 1`, the token index where trailing pointer groups start, for
+/// an entity layout in `entity_primary_end_for_global_table_in` (see
+/// `docs/formats/iges.md`). A malformed known layout returns `record.tokens.len()`.
 pub(crate) fn entity_primary_end_for_global_table(
     record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
+    directory: &impl DirectoryMap,
     global_table: GlobalTable,
 ) -> Option<usize> {
     entity_primary_end_for_global_table_in(record, directory, global_table)
@@ -1204,19 +1177,19 @@ fn entity_primary_end_for_global_table_in(
     match (entry.entity_type, entry.form) {
         (102, 0) | (402, 1 | 7 | 14 | 15) => Some(counted_primary_end(record)),
         (402, 5) => Some(list_end(record, positive_count(record, 1), 2, 7)),
-        (402, 6) => Some(view_list_primary_end(record)),
+        (402, 6) => Some(guarded_list_end(record, 1, 2, false, 4, 1)),
         (402, 3) => Some(view_visibility_primary_end(record, 1, global_table)),
         (402, 4) => Some(view_visibility_primary_end(record, 5, global_table)),
         (402, 2 | 12) => Some(list_end(record, positive_count(record, 1), 2, 2)),
         (402, 8) => Some(signal_string_primary_end(record)),
         (402, 10) => Some(text_node_primary_end(record)),
         (402, 11) => Some(connect_node_primary_end(record)),
-        (402, 13) => Some(dimensioned_geometry_primary_end(record)),
-        (402, 16) => Some(planar_associativity_primary_end(record)),
+        (402, 13) => Some(guarded_list_end(record, 1, 2, true, 4, 1)),
+        (402, 16) => Some(guarded_list_end(record, 1, 2, true, 4, 1)),
         (402, 18) => Some(flow_associativity_primary_end(record, 2)),
         (402, 19) => Some(list_end(record, positive_count(record, 1), 2, 6)),
         (402, 20) => Some(flow_associativity_primary_end(record, 1)),
-        (402, 21) => Some(new_dimensioned_geometry_primary_end(record)),
+        (402, 21) => Some(guarded_list_end(record, 1, 2, true, 6, 5)),
         (404, 0 | 1) => Some(drawing_primary_end(record, entry.form)),
         (406, 1 | 14) => Some(counted_primary_end(record)),
         (406, 2) => Some(property_primary_end(record, 3, 5)),
@@ -1249,13 +1222,13 @@ fn entity_primary_end_for_global_table_in(
             2,
             1,
         )),
-        (406, 30) => Some(dimension_display_primary_end(record)),
+        (406, 30) => Some(guarded_list_end(record, 14, 13, false, 14, 3)),
         (406, 34 | 35) => Some(text_score_primary_end(record)),
         (406, 27) => Some(generic_data_primary_end(record)),
         (406, 5001..=9999) => Some(counted_primary_end(record)),
         (402, 9) => Some(single_parent_primary_end(record)),
         (230, 0..=1) => Some(list_end(record, declared_count(record, 8), 9, 1)),
-        (228, 0..=3 | 5001..=9999) => Some(general_symbol_primary_end(record)),
+        (228, 0..=3 | 5001..=9999) => Some(two_list_primary_end(record, 2, true, 0, false)),
         (134, 0) => Some(fixed_primary_end(record, 5)),
         (136, 0) => Some(list_end(record, declared_count(record, 2), 4, 1)),
         (138, 0) => Some(nodal_displacement_primary_end(record)),
@@ -1288,7 +1261,7 @@ fn entity_primary_end_for_global_table_in(
         (186, 0) => Some(list_end(record, record.count_with_stride(3, 2), 4, 2)),
         (502, 1) => Some(list_end(record, positive_count(record, 1), 2, 3)),
         (504, 1) => Some(list_end(record, positive_count(record, 1), 2, 5)),
-        (508, 1) => Some(loop_primary_end(record)),
+        (508, 1) => Some(curve_uses_primary_end(record, CurveUses::LOOP)),
         (510, 1) => Some(list_end(record, positive_count(record, 2), 4, 1)),
         (514, 1 | 2) => Some(list_end(record, positive_count(record, 1), 2, 2)),
         (312, 0..=1) => Some(fixed_primary_end(record, 11)),
@@ -1298,7 +1271,7 @@ fn entity_primary_end_for_global_table_in(
         (310, 0) => Some(text_font_primary_end(record)),
         (316, 0) => Some(list_end(record, positive_count(record, 1), 2, 3)),
         (322, 0..=2) => Some(attribute_table_definition_primary_end(record, entry.form)),
-        (320, 0) => Some(network_subfigure_primary_end(record)),
+        (320, 0) => Some(two_list_primary_end(record, 3, false, 3, false)),
         (184, 0 | 1) => Some(list_end(record, positive_count(record, 1), 2, 2)),
         (214, 1..=12) => Some(list_end(record, positive_count(record, 1), 7, 2)),
         (218, 0) => Some(fixed_primary_end(record, 3)),
@@ -1312,7 +1285,7 @@ fn entity_primary_end_for_global_table_in(
         (410, 1) => Some(fixed_primary_end(record, 23)),
         (416, 0 | 2 | 4) => Some(fixed_primary_end(record, 3)),
         (416, 1 | 3) => Some(fixed_primary_end(record, 2)),
-        (106, form) if crate::entities::copious::expected_interpretation(form).is_some() => {
+        (106, form) if crate::copious_form::expected_interpretation(form).is_some() => {
             Some(copious_primary_end(record, form))
         }
         (110, 0..=2) => Some(7),
@@ -1320,8 +1293,8 @@ fn entity_primary_end_for_global_table_in(
         (114, 0) => Some(parametric_spline_surface_primary_end(record)),
         (116, 0) => Some(5),
         (123, 0) => Some(4),
-        (126, 0..=5) => Some(rational_bspline_curve_primary_end(record)),
-        (128, 0..=9) => Some(rational_bspline_surface_primary_end(record)),
+        (126, 0..=5) => Some(SplineLayout::<1>::end(record, 3)),
+        (128, 0..=9) => Some(SplineLayout::<2>::end(record, 0)),
         (130, 0) => Some(fixed_primary_end(record, 15)),
         (190, 0) => Some(fixed_primary_end(record, 3)),
         (190, 1) => Some(fixed_primary_end(record, 4)),
@@ -1339,7 +1312,7 @@ fn entity_primary_end_for_global_table_in(
             2,
             1,
         )),
-        (141, 0) => Some(boundary_primary_end(record)),
+        (141, 0) => Some(curve_uses_primary_end(record, CurveUses::BOUNDARY)),
         (142, 0) => Some(fixed_primary_end(record, 6)),
         (100, 0) => Some(fixed_primary_end(record, 8)),
         (140, 0) => Some(fixed_primary_end(record, 6)),
@@ -1347,7 +1320,9 @@ fn entity_primary_end_for_global_table_in(
         (302, 5001..=9999) => Some(associativity_definition_primary_end(record)),
         (208, 0) => Some(list_end(record, declared_count(record, 6), 7, 1)),
         (210, 0) => Some(list_end(record, positive_count(record, 2), 3, 1)),
-        (212, 0..=8 | 100..=102 | 105) => Some(list_end(record, positive_count(record, 1), 2, 12)),
+        (212, form) if general_note_form_admitted(form) => {
+            Some(list_end(record, positive_count(record, 1), 2, 12))
+        }
         (213, 0) => Some(list_end(record, positive_count(record, 12), 13, 20)),
         (143, 0) => Some(bounded_surface_primary_end(record)),
         (144, 0) => Some(trimmed_surface_primary_end(record)),
@@ -1357,8 +1332,6 @@ fn entity_primary_end_for_global_table_in(
 }
 
 #[cfg(test)]
-// Keep the legacy test fixture adapter global_table-explicit so it cannot be used
-// by production assembly when a file's resolved global_table is available.
 fn entity_primary_end(
     record: &ParameterRecord,
     directory: &BTreeMap<u32, &DirectoryEntry>,
@@ -1411,9 +1384,6 @@ fn counted_primary_end(record: &ParameterRecord) -> usize {
         .unwrap_or(record.tokens.len())
 }
 
-/// Primary parameter end of an Entity 406 property whose property count is
-/// fixed by its form. `property_count` is the documented Parameter 1 value and
-/// `primary_end` the token index the primary parameters end at.
 fn property_primary_end(
     record: &ParameterRecord,
     property_count: i64,
@@ -1538,18 +1508,23 @@ fn tabular_data_primary_end(record: &ParameterRecord) -> usize {
     property_list_end(record, end)
 }
 
-fn view_list_primary_end(record: &ParameterRecord) -> usize {
-    if record.integer(1) != Some(1) {
+fn guarded_list_end(
+    record: &ParameterRecord,
+    expected_tag: i64,
+    count_index: usize,
+    positive: bool,
+    start: usize,
+    stride: usize,
+) -> usize {
+    if record.integer(1) != Some(expected_tag) {
         return record.tokens.len();
     }
-    list_end(record, declared_count(record, 2), 4, 1)
-}
-
-fn planar_associativity_primary_end(record: &ParameterRecord) -> usize {
-    if record.integer(1) != Some(1) {
-        return record.tokens.len();
-    }
-    list_end(record, positive_count(record, 2), 4, 1)
+    let count = if positive {
+        positive_count(record, count_index)
+    } else {
+        declared_count(record, count_index)
+    };
+    list_end(record, count, start, stride)
 }
 
 pub(crate) fn view_visibility_entity_count(
@@ -1595,20 +1570,6 @@ fn lep_artwork_stackup_primary_end(record: &ParameterRecord) -> usize {
     property_list_end(record, list_end(record, positive_count(record, 3), 4, 1))
 }
 
-fn dimensioned_geometry_primary_end(record: &ParameterRecord) -> usize {
-    if record.integer(1) != Some(1) {
-        return record.tokens.len();
-    }
-    list_end(record, positive_count(record, 2), 4, 1)
-}
-
-fn new_dimensioned_geometry_primary_end(record: &ParameterRecord) -> usize {
-    if record.integer(1) != Some(1) {
-        return record.tokens.len();
-    }
-    list_end(record, positive_count(record, 2), 6, 5)
-}
-
 fn flow_associativity_primary_end(record: &ParameterRecord, context_count: i64) -> usize {
     if record.integer(1) != Some(context_count) {
         return record.tokens.len();
@@ -1630,13 +1591,6 @@ fn text_score_primary_end(record: &ParameterRecord) -> usize {
     property_list_end(record, list_end(record, positive_count(record, 2), 3, 3))
 }
 
-fn dimension_display_primary_end(record: &ParameterRecord) -> usize {
-    if record.integer(1) != Some(14) {
-        return record.tokens.len();
-    }
-    list_end(record, declared_count(record, 13), 14, 3)
-}
-
 fn single_parent_primary_end(record: &ParameterRecord) -> usize {
     if record.integer(1) != Some(1) {
         return record.tokens.len();
@@ -1646,21 +1600,31 @@ fn single_parent_primary_end(record: &ParameterRecord) -> usize {
         .unwrap_or(record.tokens.len())
 }
 
-fn general_symbol_primary_end(record: &ParameterRecord) -> usize {
-    bounded_end(record, || {
-        let geometry_count = positive_count(record, 2)?;
-        let leader_count_index = geometry_count.checked_add(3)?;
-        let leader_count = declared_count(record, leader_count_index)?;
-        leader_count_index.checked_add(1)?.checked_add(leader_count)
-    })
-}
-
-fn network_subfigure_primary_end(record: &ParameterRecord) -> usize {
-    bounded_end(record, || {
-        let member_count = declared_count(record, 3)?;
-        let connect_count = declared_count(record, member_count.checked_add(7)?)?;
-        member_count.checked_add(connect_count)?.checked_add(8)
-    })
+fn two_list_primary_end(
+    record: &ParameterRecord,
+    first_count_index: usize,
+    first_positive: bool,
+    gap_after_first: usize,
+    second_positive: bool,
+) -> usize {
+    let mut cursor = record.cursor_within(first_count_index, record.tokens.len());
+    let end = (|| {
+        let first = if first_positive {
+            cursor.positive_count()?
+        } else {
+            cursor.count()?
+        };
+        cursor.skip(gap_after_first)?;
+        cursor.skip(first)?;
+        let second = if second_positive {
+            cursor.positive_count()?
+        } else {
+            cursor.count()?
+        };
+        cursor.skip(second)?;
+        Some(cursor.pos())
+    })();
+    end.unwrap_or(record.tokens.len())
 }
 
 fn associativity_definition_primary_end(record: &ParameterRecord) -> usize {
@@ -1695,43 +1659,12 @@ pub(crate) fn drawing_primary_end(record: &ParameterRecord, form: i64) -> usize 
 }
 
 fn attribute_table_definition_primary_end(record: &ParameterRecord, form: i64) -> usize {
-    let Some(attribute_count) = positive_count(record, 3) else {
-        return record.tokens.len();
-    };
-    let value_stride = match form {
-        0 => 0,
-        1 => 1,
-        2 => 2,
-        _ => return record.tokens.len(),
-    };
-    walked_end(record, 4, attribute_count, |cursor| {
-        let value_count = record
-            .integer_or(cursor + 2, 1)
-            .and_then(|value| usize::try_from(value).ok())?;
-        cursor
-            .checked_add(3)?
-            .checked_add(value_count.checked_mul(value_stride)?)
-    })
-}
-
-fn attribute_table_definition_values_per_row(record: &ParameterRecord) -> Option<usize> {
-    let attribute_count = positive_count(record, 3)?;
-    let mut cursor = 4_usize;
-    let mut values_per_row = 0_usize;
-    for attribute_index in 0..attribute_count {
-        let count_index = cursor.checked_add(2)?;
-        record.tokens.get(cursor)?;
-        record.tokens.get(cursor + 1)?;
-        let value_count = match record.tokens.get(count_index) {
-            Some(_) => record.integer_or(count_index, 1),
-            None if attribute_index + 1 == attribute_count => Some(1),
-            None => None,
-        }
-        .and_then(|value| usize::try_from(value).ok())?;
-        values_per_row = values_per_row.checked_add(value_count)?;
-        cursor = count_index.checked_add(1)?;
-    }
-    Some(values_per_row)
+    let end = record.tokens.len();
+    attribute_table::attributes(record, form, end)
+        .filter(|(attributes, _)| {
+            !attributes.is_empty() && attributes.iter().all(|stated| stated.count.is_some())
+        })
+        .map_or(end, |(_, after)| after.min(end))
 }
 
 fn attribute_table_instance_primary_end(
@@ -1740,12 +1673,7 @@ fn attribute_table_instance_primary_end(
     directory: &impl DirectoryMap,
     records: &impl RecordMap,
 ) -> usize {
-    let Some(definition_sequence) = entry
-        .structure
-        .checked_neg()
-        .and_then(|value| u32::try_from(value).ok())
-        .filter(|sequence| sequence % 2 == 1)
-    else {
+    let Some(definition_sequence) = negated_sequence(entry.structure) else {
         return record.tokens.len();
     };
     let Some(definition_entry) = directory
@@ -1757,42 +1685,83 @@ fn attribute_table_instance_primary_end(
     let Some(definition_record) = records.record(definition_entry.sequence) else {
         return record.tokens.len();
     };
-    let Some(values_per_row) = attribute_table_definition_values_per_row(definition_record) else {
-        return record.tokens.len();
-    };
-    let (value_start, row_count) = if entry.form == 0 {
-        (1_usize, 1_usize)
-    } else {
-        let Some(row_count) = positive_count(record, 1) else {
-            return record.tokens.len();
-        };
-        (2, row_count)
-    };
-    list_end(record, Some(row_count), value_start, values_per_row)
+    let end = record.tokens.len();
+    if entry.form != 0 && positive_count(record, 1).is_none() {
+        return end;
+    }
+    attribute_table::values_per_row(definition_record, definition_record.tokens.len())
+        .and_then(|width| attribute_table::instance_values(record, entry.form, width, end))
+        .map_or(end, |values| values.end)
 }
 
-fn loop_primary_end(record: &ParameterRecord) -> usize {
-    let Some(use_count) = positive_count(record, 1) else {
+fn curve_uses_primary_end(record: &ParameterRecord, uses: CurveUses) -> usize {
+    let Some(count) = positive_count(record, uses.count) else {
         return record.tokens.len();
     };
-    walked_end(record, 2, use_count, |index| {
-        let parameter_curve_count = declared_count(record, index.checked_add(4)?)?;
-        let start = index.checked_add(5)?;
-        parameter_curve_count.checked_mul(2)?.checked_add(start)
+    walked_end(record, uses.first(), count, |start| {
+        uses.next(start, declared_count(record, uses.pcurve_count(start)?)?)
     })
 }
 
-fn rational_bspline_curve_primary_end(record: &ParameterRecord) -> usize {
-    let (Some(k), Some(degree)) = (declared_count(record, 1), declared_count(record, 2)) else {
-        return record.tokens.len();
-    };
-    if k < degree {
-        return record.tokens.len();
+/// Where the fields of a rational B-spline record stand. A Type 126 curve has
+/// one direction and a Type 128 surface has two.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SplineLayout<const DIRECTIONS: usize> {
+    pub(crate) degrees: [usize; DIRECTIONS],
+    pub(crate) pole_counts: [usize; DIRECTIONS],
+    pub(crate) knots: [Range<usize>; DIRECTIONS],
+    pub(crate) weights: Range<usize>,
+    pub(crate) poles: Range<usize>,
+    pub(crate) range_start: usize,
+}
+
+impl<const DIRECTIONS: usize> SplineLayout<DIRECTIONS> {
+    /// The layout that the upper indices and degrees of `record` declare. A
+    /// record that declares fewer poles than one span needs has none.
+    pub(crate) fn declared(record: &ParameterRecord) -> Option<Self> {
+        let mut degrees = [0; DIRECTIONS];
+        let mut pole_counts = [0; DIRECTIONS];
+        let mut knots = std::array::from_fn(|_| 0..0);
+        // The knots follow the upper indices, the degrees and the 4 flags of a
+        // curve or the 5 flags of a surface.
+        let mut next = 4 + 3 * DIRECTIONS;
+        for direction in 0..DIRECTIONS {
+            let last = declared_count(record, 1 + direction)?;
+            let degree = declared_count(record, 1 + DIRECTIONS + direction)?;
+            if last < degree {
+                return None;
+            }
+            let start = next;
+            next = start
+                .checked_add(last)?
+                .checked_add(degree)?
+                .checked_add(2)?;
+            degrees[direction] = degree;
+            pole_counts[direction] = last.checked_add(1)?;
+            knots[direction] = start..next;
+        }
+        let pole_count = pole_counts
+            .iter()
+            .try_fold(1_usize, |total, count| total.checked_mul(*count))?;
+        let poles_start = next.checked_add(pole_count)?;
+        let range_start = poles_start.checked_add(pole_count.checked_mul(3)?)?;
+        Some(Self {
+            degrees,
+            pole_counts,
+            knots,
+            weights: next..poles_start,
+            poles: poles_start..range_start,
+            range_start,
+        })
     }
-    k.checked_mul(5)
-        .and_then(|span| span.checked_add(degree))
-        .and_then(|span| span.checked_add(18))
-        .unwrap_or(record.tokens.len())
+
+    /// The end of the fields that follow the poles, which are a parameter range
+    /// for each direction and `rest` more.
+    fn end(record: &ParameterRecord, rest: usize) -> usize {
+        Self::declared(record)
+            .and_then(|layout| layout.range_start.checked_add(2 * DIRECTIONS + rest))
+            .unwrap_or(record.tokens.len())
+    }
 }
 
 fn parametric_spline_curve_primary_end(record: &ParameterRecord) -> usize {
@@ -1822,64 +1791,20 @@ fn parametric_spline_surface_primary_end(record: &ParameterRecord) -> usize {
         .unwrap_or(record.tokens.len())
 }
 
-fn rational_bspline_surface_primary_end(record: &ParameterRecord) -> usize {
-    let (Some(k1), Some(k2), Some(m1), Some(m2)) = (
-        declared_count(record, 1),
-        declared_count(record, 2),
-        declared_count(record, 3),
-        declared_count(record, 4),
-    ) else {
-        return record.tokens.len();
-    };
-    if k1 < m1 || k2 < m2 {
-        return record.tokens.len();
-    }
-    let Some(a) = k1.checked_add(m1).and_then(|value| value.checked_add(1)) else {
-        return record.tokens.len();
-    };
-    let Some(b) = k2.checked_add(m2).and_then(|value| value.checked_add(1)) else {
-        return record.tokens.len();
-    };
-    let Some(c) = k1.checked_add(1).and_then(|u_count| {
-        k2.checked_add(1)
-            .and_then(|v_count| u_count.checked_mul(v_count))
-    }) else {
-        return record.tokens.len();
-    };
-    c.checked_mul(4)
-        .and_then(|span| span.checked_add(16))
-        .and_then(|span| span.checked_add(a))
-        .and_then(|span| span.checked_add(b))
-        .unwrap_or(record.tokens.len())
-}
-
 fn bounded_surface_primary_end(record: &ParameterRecord) -> usize {
-    declared_count(record, 3)
-        .and_then(|boundary_count| boundary_count.checked_add(4))
-        .unwrap_or(record.tokens.len())
-}
-
-fn boundary_primary_end(record: &ParameterRecord) -> usize {
-    let Some(segment_count) = positive_count(record, 4) else {
-        return record.tokens.len();
-    };
-    (0..segment_count)
-        .try_fold(5_usize, |index, _| {
-            let pcurve_count = declared_count(record, index + 2)?;
-            index.checked_add(3)?.checked_add(pcurve_count)
-        })
+    declared_count(record, pointers::BOUNDED_COUNT)
+        .and_then(|boundary_count| boundary_count.checked_add(pointers::BOUNDED_BOUNDARIES))
         .unwrap_or(record.tokens.len())
 }
 
 fn trimmed_surface_primary_end(record: &ParameterRecord) -> usize {
-    declared_count(record, 3)
-        .and_then(|inner_count| inner_count.checked_add(5))
+    declared_count(record, pointers::TRIMMED_INNER_COUNT)
+        .and_then(|inner_count| inner_count.checked_add(pointers::TRIMMED_INNER_BOUNDARIES))
         .unwrap_or(record.tokens.len())
 }
 
 fn copious_primary_end(record: &ParameterRecord, form: i64) -> usize {
-    let Some(expected_interpretation) = crate::entities::copious::expected_interpretation(form)
-    else {
+    let Some(expected_interpretation) = crate::copious_form::expected_interpretation(form) else {
         return record.tokens.len();
     };
     let Some(interpretation) = record.integer(1) else {
@@ -1925,10 +1850,6 @@ fn pointer_group_candidate_with_prefix(
     let property_count = record
         .raw_integer(property_count_index)
         .and_then(|value| usize::try_from(value).ok())?;
-    // A table-defined primary boundary is exact, so an explicitly encoded
-    // `0,0` suffix is a valid empty pair of groups. Generic recovery has no
-    // evidence for such a boundary and must not infer one from arbitrary
-    // zeros inside an entity's primary data.
     if !allow_empty && association_count == 0 && property_count == 0 {
         return None;
     }
@@ -1981,14 +1902,11 @@ fn groups_for_candidate(
         let mut pointers = Vec::new();
         for token_index in range {
             let raw_pointer = record.raw_integer(token_index)?;
-            let resolved = u32::try_from(raw_pointer)
-                .ok()
-                .filter(|sequence| sequence % 2 == 1)
-                .filter(|sequence| {
-                    directory
-                        .entry(*sequence)
-                        .is_some_and(|entry| admitted(entry.entity_type))
-                });
+            let resolved = stated_sequence(raw_pointer).filter(|sequence| {
+                directory
+                    .entry(*sequence)
+                    .is_some_and(|entry| admitted(entry.entity_type))
+            });
             pointers.push(TrailingPointer {
                 token_index,
                 raw_pointer,
@@ -2013,7 +1931,6 @@ fn groups_for_candidate(
     })
 }
 
-/// Why one entity's Parameter Data has no typed tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParameterDefect {
     HollerithCountUnreadable,
@@ -2046,74 +1963,89 @@ impl Serialize for ParameterDefect {
 }
 
 impl ParameterDefect {
-    fn key(self) -> &'static str {
+    const fn metadata(self) -> (&'static str, &'static str) {
         match self {
-            Self::HollerithCountUnreadable => "hollerith-count-unreadable",
-            Self::HollerithCountZero => "hollerith-count-zero",
-            Self::HollerithPayloadTruncated => "hollerith-payload-truncated",
-            Self::HollerithHeaderCrossesCard => "hollerith-header-crosses-card",
-            Self::HollerithForbiddenByte => "hollerith-forbidden-byte",
-            Self::NumericCrossesCard => "numeric-crosses-card",
-            Self::NumericContainsBlanks => "numeric-contains-blanks",
-            Self::TokenNotAscii => "token-not-ascii",
-            Self::TokenNotANumber => "token-not-a-number",
-            Self::NumericOutOfRange => "numeric-out-of-range",
-            Self::DelimiterMissing => "delimiter-missing",
-            Self::MacroHeaderMalformed => "macro-header-malformed",
-            Self::MacroArgumentListMissing => "macro-argument-list-missing",
-            Self::MacroEntityTypeOutOfRange => "macro-entity-type-out-of-range",
-            Self::MacroStatementEmpty => "macro-statement-empty",
-            Self::MacroTerminatorMissing => "macro-terminator-missing",
-            Self::EntityTypeTokenMismatch => "entity-type-token-mismatch",
-            Self::DeclaredCardMissing => "declared-card-missing",
-            Self::NoOwnedCards => "no-owned-cards",
-            Self::DeclaredCountZero => "declared-count-zero",
-            Self::OwnershipConflict => "ownership-conflict",
+            Self::HollerithCountUnreadable => (
+                "hollerith-count-unreadable",
+                "a Hollerith byte count is unreadable",
+            ),
+            Self::HollerithCountZero => ("hollerith-count-zero", "a Hollerith byte count is zero"),
+            Self::HollerithPayloadTruncated => (
+                "hollerith-payload-truncated",
+                "a Hollerith payload is truncated",
+            ),
+            Self::HollerithHeaderCrossesCard => (
+                "hollerith-header-crosses-card",
+                "a Hollerith count and H delimiter cross a card boundary",
+            ),
+            Self::HollerithForbiddenByte => (
+                "hollerith-forbidden-byte",
+                "a Hollerith string contains a byte forbidden by the effective specification family",
+            ),
+            Self::NumericCrossesCard => (
+                "numeric-crosses-card",
+                "a numeric field or its delimiter crosses a card boundary",
+            ),
+            Self::NumericContainsBlanks => (
+                "numeric-contains-blanks",
+                "a numeric field contains embedded or trailing blanks",
+            ),
+            Self::TokenNotAscii => ("token-not-ascii", "a token is not ASCII"),
+            Self::TokenNotANumber => ("token-not-a-number", "a token is not a number"),
+            Self::NumericOutOfRange => (
+                "numeric-out-of-range",
+                "a numeric token exceeds the sender range declared in Global fields 7, 8, or 10",
+            ),
+            Self::DelimiterMissing => ("delimiter-missing", "a delimiter is missing"),
+            Self::MacroHeaderMalformed => (
+                "macro-header-malformed",
+                "a Type 306 header is not `306,MACRO,entity-type,argument-list`",
+            ),
+            Self::MacroArgumentListMissing => (
+                "macro-argument-list-missing",
+                "a Type 306 MACRO statement has no argument list",
+            ),
+            Self::MacroEntityTypeOutOfRange => (
+                "macro-entity-type-out-of-range",
+                "a Type 306 macro entity type is outside the assigned macro ranges",
+            ),
+            Self::MacroStatementEmpty => (
+                "macro-statement-empty",
+                "a Type 306 language statement is empty",
+            ),
+            Self::MacroTerminatorMissing => (
+                "macro-terminator-missing",
+                "a Type 306 Parameter Data record has no ENDM statement",
+            ),
+            Self::EntityTypeTokenMismatch => (
+                "entity-type-token-mismatch",
+                "the first token disagrees with the Directory Entry entity type",
+            ),
+            Self::DeclaredCardMissing => (
+                "declared-card-missing",
+                "a declared Parameter Data card does not exist",
+            ),
+            Self::NoOwnedCards => ("no-owned-cards", "no Parameter Data card is owned"),
+            Self::DeclaredCountZero => (
+                "declared-count-zero",
+                "the Directory Entry declares zero Parameter Data cards",
+            ),
+            Self::OwnershipConflict => (
+                "ownership-conflict",
+                "Parameter Data card ownership conflicts",
+            ),
         }
     }
 
-    pub(crate) fn describe(self) -> &'static str {
-        match self {
-            Self::HollerithCountUnreadable => "a Hollerith byte count is unreadable",
-            Self::HollerithCountZero => "a Hollerith byte count is zero",
-            Self::HollerithPayloadTruncated => "a Hollerith payload is truncated",
-            Self::HollerithHeaderCrossesCard => {
-                "a Hollerith count and H delimiter cross a card boundary"
-            }
-            Self::HollerithForbiddenByte => {
-                "a Hollerith string contains a byte forbidden by the effective specification family"
-            }
-            Self::NumericCrossesCard => "a numeric field or its delimiter crosses a card boundary",
-            Self::NumericContainsBlanks => "a numeric field contains embedded or trailing blanks",
-            Self::TokenNotAscii => "a token is not ASCII",
-            Self::TokenNotANumber => "a token is not a number",
-            Self::NumericOutOfRange => {
-                "a numeric token exceeds the sender range declared in Global fields 7, 8, or 10"
-            }
-            Self::DelimiterMissing => "a delimiter is missing",
-            Self::MacroHeaderMalformed => {
-                "a Type 306 header is not `306,MACRO,entity-type,argument-list`"
-            }
-            Self::MacroArgumentListMissing => "a Type 306 MACRO statement has no argument list",
-            Self::MacroEntityTypeOutOfRange => {
-                "a Type 306 macro entity type is outside the assigned macro ranges"
-            }
-            Self::MacroStatementEmpty => "a Type 306 language statement is empty",
-            Self::MacroTerminatorMissing => {
-                "a Type 306 Parameter Data record has no ENDM statement"
-            }
-            Self::EntityTypeTokenMismatch => {
-                "the first token disagrees with the Directory Entry entity type"
-            }
-            Self::DeclaredCardMissing => "a declared Parameter Data card does not exist",
-            Self::NoOwnedCards => "no Parameter Data card is owned",
-            Self::DeclaredCountZero => "the Directory Entry declares zero Parameter Data cards",
-            Self::OwnershipConflict => "Parameter Data card ownership conflicts",
-        }
+    const fn key(self) -> &'static str {
+        self.metadata().0
+    }
+
+    pub(crate) const fn describe(self) -> &'static str {
+        self.metadata().1
     }
 }
 
-/// One entity's Parameter Data whose tokens were not recovered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct QuarantinedParameterRecord {
     pub(crate) sequence: u32,
@@ -2143,8 +2075,6 @@ impl QuarantinedParameterRecord {
         }
     }
 
-    /// The byte length of the owned cards from [`Self::source_offset`], where
-    /// the record owns a card.
     pub(crate) fn source_length(&self) -> Option<u64> {
         match &self.ownership {
             QuarantinedCards::Owned { length, .. } => Some(*length),
@@ -2190,133 +2120,11 @@ impl QuarantinedParameterRecord {
     }
 }
 
-/// A tokenizer stop: a source defect at an offset, or a codec error.
 enum TokenizeFailure {
     Defect(ParameterDefect, usize),
     Error(CodecError),
 }
 
-fn layout_hollerith(bytes: &[u8], start: usize) -> Result<Option<(usize, usize)>, CodecError> {
-    let Some(cursor) = hollerith_marker(bytes, start) else {
-        return Ok(None);
-    };
-    let count = std::str::from_utf8(&bytes[start..cursor])
-        .map_err(|_| CodecError::Malformed("IGES Hollerith count is not ASCII".into()))?
-        .parse::<usize>()
-        .map_err(|_| CodecError::Malformed("IGES Hollerith count is out of range".into()))?;
-    if count == 0 {
-        return Err(CodecError::Malformed(
-            "IGES Hollerith count must be positive".into(),
-        ));
-    }
-    let payload_start = cursor
-        .checked_add(1)
-        .ok_or_else(|| CodecError::Malformed("IGES Hollerith payload offset overflows".into()))?;
-    let payload_end = payload_start
-        .checked_add(count)
-        .ok_or_else(|| CodecError::Malformed("IGES Hollerith payload length overflows".into()))?;
-    bytes
-        .get(payload_start..payload_end)
-        .ok_or_else(|| CodecError::Malformed("IGES Hollerith payload is truncated".into()))?;
-    Ok(Some((cursor + 1, payload_end)))
-}
-
-fn push_card_slice(
-    card: &mut [u8; 64],
-    card_len: &mut usize,
-    mut rest: &[u8],
-    emit: &mut impl FnMut(&[u8]) -> Result<(), CodecError>,
-) -> Result<(), CodecError> {
-    while !rest.is_empty() {
-        if *card_len == 64 {
-            emit(card)?;
-            *card_len = 0;
-        }
-        let take = (64 - *card_len).min(rest.len());
-        card[*card_len..*card_len + take].copy_from_slice(&rest[..take]);
-        *card_len += take;
-        rest = &rest[take..];
-    }
-    Ok(())
-}
-
-/// Lay out an entity's logical Parameter Data into 64-column payloads.
-///
-/// A Hollerith header is kept together while its counted payload may cross a
-/// card. Numeric fields are moved to the next card when their delimiter would
-/// otherwise cross the card boundary. Bytes after the record delimiter are
-/// comment payload and may use the remaining card space without token rules.
-pub(crate) fn for_each_parameter_card(
-    bytes: &[u8],
-    mut emit: impl FnMut(&[u8]) -> Result<(), CodecError>,
-) -> Result<(), CodecError> {
-    let mut fields = Vec::new();
-    let mut cursor = 0_usize;
-    loop {
-        let start = cursor;
-        let mut end = cursor;
-        if let Some((_, payload_end)) = layout_hollerith(bytes, cursor)? {
-            end = payload_end;
-        }
-        while end < bytes.len() && !matches!(bytes[end], b',' | b';') {
-            end += 1;
-        }
-        let delimiter = bytes.get(end).ok_or_else(|| {
-            CodecError::Malformed("IGES Parameter Data delimiter is missing".into())
-        })?;
-        end += 1;
-        fields.push(start..end);
-        cursor = end;
-        if *delimiter == b';' {
-            break;
-        }
-    }
-
-    let mut card = [b' '; 64];
-    let mut card_len = 0_usize;
-
-    for field in fields.iter().map(|range| &bytes[range.clone()]) {
-        let leading = field
-            .iter()
-            .position(|byte| !byte.is_ascii_whitespace())
-            .unwrap_or(field.len());
-        let header_end = if leading < field.len() {
-            layout_hollerith(field, leading)?.map(|(header_end, _)| header_end)
-        } else {
-            None
-        };
-        let minimum = header_end.unwrap_or(field.len());
-        if minimum > 64 {
-            return Err(CodecError::Malformed(
-                "IGES generated Parameter Data field exceeds one card".into(),
-            ));
-        }
-        if card_len + minimum > 64 {
-            card[card_len..].fill(b' ');
-            emit(&card)?;
-            card_len = 0;
-        }
-        push_card_slice(&mut card, &mut card_len, field, &mut emit)?;
-    }
-
-    push_card_slice(&mut card, &mut card_len, &bytes[cursor..], &mut emit)?;
-    if card_len > 0 {
-        emit(&card[..card_len])?;
-    }
-    Ok(())
-}
-
-/// Lay out an entity's logical Parameter Data into 64-column payloads.
-pub(crate) fn layout_parameter_cards(bytes: &[u8]) -> Result<Vec<Vec<u8>>, CodecError> {
-    let mut cards = Vec::with_capacity(bytes.len() / 64 + 1);
-    for_each_parameter_card(bytes, |card| {
-        cards.push(card.to_vec());
-        Ok(())
-    })?;
-    Ok(cards)
-}
-
-/// Both parse results of the Parameter Data section.
 pub(crate) struct ParameterAssembly {
     pub(crate) records: Vec<ParameterRecord>,
     pub(crate) trailing: TrailingPointers,
@@ -2332,63 +2140,71 @@ fn back_pointer(line: &PhysicalLine<'_>) -> Option<u32> {
     right_justified_number(&field[1..])
 }
 
-/// Whether a card of the non-decreasing `card_boundaries` ends after `start`
-/// and no later than `end`.
-fn card_boundary_within(card_boundaries: &[usize], start: usize, end: usize) -> bool {
-    let next = card_boundaries.partition_point(|boundary| *boundary <= start);
-    card_boundaries
-        .get(next)
-        .is_some_and(|boundary| *boundary <= end)
+fn string_payload(string: CountedString) -> Result<Range<usize>, ParameterDefect> {
+    match string.payload {
+        Err(CountedStringFault::Count) => Err(ParameterDefect::HollerithCountUnreadable),
+        Err(CountedStringFault::Truncated) => Err(ParameterDefect::HollerithPayloadTruncated),
+        Ok(payload) if payload.is_empty() => Err(ParameterDefect::HollerithCountZero),
+        Ok(payload) => Ok(payload),
+    }
 }
 
 fn hollerith(
     bytes: &[u8],
-    card_boundaries: &[usize],
     start: usize,
+    parameter_delimiter: u8,
+    record_delimiter: u8,
     global_table: GlobalTable,
 ) -> Result<Option<(Token, usize)>, TokenizeFailure> {
-    let Some(cursor) = hollerith_marker(bytes, start) else {
+    let Some(string) = counted_string(bytes, start) else {
         return Ok(None);
     };
-    if card_boundary_within(card_boundaries, start, cursor) {
-        return Err(TokenizeFailure::Defect(
-            ParameterDefect::HollerithHeaderCrossesCard,
-            start,
-        ));
+    let header_end = string.header_end;
+    let payload = match string_payload(string) {
+        Ok(payload) => payload,
+        Err(ParameterDefect::HollerithCountZero)
+            if bytes
+                .get(header_end)
+                .copied()
+                .is_some_and(|byte| byte == parameter_delimiter || byte == record_delimiter) =>
+        {
+            let defect = if CardWidth::PARAMETER.crosses(start..header_end) {
+                ParameterDefect::HollerithHeaderCrossesCard
+            } else {
+                ParameterDefect::HollerithCountZero
+            };
+            return Ok(Some((
+                Token::new(TokenValue::Unreadable(defect), start..header_end)?,
+                header_end,
+            )));
+        }
+        Err(defect) => return Err(TokenizeFailure::Defect(defect, start)),
+    };
+    let end = payload.end;
+    if CardWidth::PARAMETER.crosses(start..header_end) {
+        return Ok(Some((
+            Token::new(
+                TokenValue::Unreadable(ParameterDefect::HollerithHeaderCrossesCard),
+                start..end,
+            )?,
+            end,
+        )));
     }
-    let unreadable_count =
-        || TokenizeFailure::Defect(ParameterDefect::HollerithCountUnreadable, start);
-    let count = std::str::from_utf8(&bytes[start..cursor])
-        .map_err(|_| unreadable_count())?
-        .parse::<usize>()
-        .map_err(|_| unreadable_count())?;
-    if count == 0 {
-        return Err(TokenizeFailure::Defect(
-            ParameterDefect::HollerithCountZero,
-            start,
-        ));
-    }
-    let end = cursor
-        .checked_add(1)
-        .and_then(|payload_start| payload_start.checked_add(count))
-        .ok_or_else(unreadable_count)?;
-    let payload = bytes.get(cursor + 1..end).ok_or(TokenizeFailure::Defect(
-        ParameterDefect::HollerithPayloadTruncated,
-        start,
-    ))?;
-    if payload.iter().copied().any(|byte| {
-        !byte.is_ascii() || (byte.is_ascii_control() && !matches!(global_table, GlobalTable::V4_0))
-    }) {
-        return Err(TokenizeFailure::Defect(
-            ParameterDefect::HollerithForbiddenByte,
-            start,
-        ));
+    let payload = &bytes[payload];
+    if payload
+        .iter()
+        .any(|byte| global_table.string_byte_is_forbidden(*byte))
+    {
+        return Ok(Some((
+            Token::new(
+                TokenValue::Unreadable(ParameterDefect::HollerithForbiddenByte),
+                start..end,
+            )?,
+            end,
+        )));
     }
     Ok(Some((
-        Token {
-            value: TokenValue::String(payload.to_vec().into()),
-            span: start..end,
-        },
+        Token::new(TokenValue::string(payload.to_vec()), start..end)?,
         end,
     )))
 }
@@ -2432,26 +2248,10 @@ fn macro_hollerith_end(
     bytes: &[u8],
     start: usize,
 ) -> Result<Option<usize>, (ParameterDefect, usize)> {
-    let Some(cursor) = hollerith_marker(bytes, start) else {
-        return Ok(None);
-    };
-    let count = std::str::from_utf8(&bytes[start..cursor])
-        .ok()
-        .and_then(|text| text.parse::<usize>().ok())
-        .ok_or((ParameterDefect::HollerithCountUnreadable, start))?;
-    if count == 0 {
-        return Err((ParameterDefect::HollerithCountZero, start));
-    }
-    let payload_start = cursor
-        .checked_add(1)
-        .ok_or((ParameterDefect::HollerithPayloadTruncated, start))?;
-    let payload_end = payload_start
-        .checked_add(count)
-        .ok_or((ParameterDefect::HollerithPayloadTruncated, start))?;
-    if bytes.get(payload_start..payload_end).is_none() {
-        return Err((ParameterDefect::HollerithPayloadTruncated, start));
-    }
-    Ok(Some(payload_end))
+    counted_string(bytes, start)
+        .map(|string| string_payload(string).map(|payload| payload.end))
+        .transpose()
+        .map_err(|defect| (defect, start))
 }
 
 fn macro_next_field(
@@ -2639,26 +2439,23 @@ fn tokenize_macro(
                 MacroDataError::Error(error) => TokenizeFailure::Error(error),
             }
         })?;
-    let mut tokens = vec![Token {
-        value: TokenValue::Integer(306),
-        span: data.entity_type_span,
-    }];
+    let mut tokens = vec![Token::new(TokenValue::Integer(306), data.entity_type_span)?];
     if let Some(span) = data
         .statement_spans
         .first()
         .map(|statement| data.header_payload_start..statement.end)
         .filter(|span| span.start < span.end)
     {
-        tokens.push(Token {
-            value: TokenValue::String(bytes[span.clone()].to_vec().into()),
+        tokens.push(Token::new(
+            TokenValue::string(bytes[span.clone()].to_vec()),
             span,
-        });
+        )?);
     }
     for span in data.statement_spans.iter().skip(1) {
-        tokens.push(Token {
-            value: TokenValue::String(bytes[span.clone()].to_vec().into()),
-            span: span.clone(),
-        });
+        tokens.push(Token::new(
+            TokenValue::string(bytes[span.clone()].to_vec()),
+            span.clone(),
+        )?);
     }
     Ok((tokens, data.record_end))
 }
@@ -2759,7 +2556,7 @@ fn numeric_with_limits(
     bytes: &[u8],
     span: Range<usize>,
     limits: NumericLimits,
-) -> Result<Token, TokenizeFailure> {
+) -> Result<(Token, bool), TokenizeFailure> {
     let start = span.start;
     let raw = &bytes[span.clone()];
     let first = raw
@@ -2767,10 +2564,7 @@ fn numeric_with_limits(
         .position(|byte| *byte != b' ')
         .unwrap_or(raw.len());
     if first == raw.len() {
-        return Ok(Token {
-            value: TokenValue::Omitted,
-            span,
-        });
+        return Ok((Token::new(TokenValue::Omitted, span)?, false));
     }
     let text_bytes = &raw[first..];
     if text_bytes.contains(&b' ') {
@@ -2785,42 +2579,24 @@ fn numeric_with_limits(
     let real = text
         .bytes()
         .any(|byte| matches!(byte, b'.' | b'E' | b'e' | b'D' | b'd'));
-    let value = if real {
-        let shape = decimal_shape(text_bytes).ok_or_else(not_a_number)?;
+    let (value, recovered) = if real {
+        let (parse_text, recovered) = match decimal_shape(text_bytes) {
+            Some(shape) => (text, (shape, false)),
+            None => {
+                let prefix = crate::global::recovered_real_prefix(text).ok_or_else(not_a_number)?;
+                let shape = decimal_shape(prefix.as_bytes()).ok_or_else(not_a_number)?;
+                (prefix, (shape, true))
+            }
+        };
+        let (shape, recovered) = recovered;
         if !real_within_limits(shape, limits) {
             return Err(TokenizeFailure::Defect(
                 ParameterDefect::NumericOutOfRange,
                 start,
             ));
         }
-        let parsed = if !text_bytes.iter().any(|byte| matches!(byte, b'D' | b'd')) {
-            text.parse::<f64>().ok()
-        } else if text_bytes.len() <= 64 {
-            let mut buffer = [0_u8; 64];
-            for (dst, &src) in buffer[..text_bytes.len()].iter_mut().zip(text_bytes) {
-                *dst = if matches!(src, b'D' | b'd') {
-                    b'E'
-                } else {
-                    src
-                };
-            }
-            std::str::from_utf8(&buffer[..text_bytes.len()])
-                .ok()
-                .and_then(|normalized| normalized.parse::<f64>().ok())
-        } else {
-            let normalized: String = text
-                .bytes()
-                .map(|byte| {
-                    char::from(if matches!(byte, b'D' | b'd') {
-                        b'E'
-                    } else {
-                        byte
-                    })
-                })
-                .collect();
-            normalized.parse::<f64>().ok()
-        };
-        TokenValue::Real(parsed.and_then(FiniteReal::new).ok_or_else(not_a_number)?)
+        let parsed = crate::global::parse_real_text(parse_text).ok_or_else(not_a_number)?;
+        (TokenValue::Real(parsed), recovered)
     } else {
         let value = text.parse::<i64>().map_err(|_| not_a_number())?;
         if limits
@@ -2832,39 +2608,50 @@ fn numeric_with_limits(
                 start,
             ));
         }
-        TokenValue::Integer(value)
+        (TokenValue::Integer(value), false)
     };
-    Ok(Token { value, span })
+    Ok((Token::new(value, span)?, recovered))
+}
+
+struct Tokenized {
+    tokens: Vec<Token>,
+    end: usize,
+    recovered_reals: Vec<(usize, u32, u32)>,
 }
 
 fn tokenize_with_limits(
     bytes: &[u8],
-    card_boundaries: &[usize],
     parameter_delimiter: u8,
     record_delimiter: u8,
     global_table: GlobalTable,
     limits: NumericLimits,
-) -> Result<(Vec<Token>, usize), TokenizeFailure> {
+) -> Result<Tokenized, TokenizeFailure> {
     let mut tokens = Vec::new();
+    let mut recovered_reals = Vec::new();
     let mut cursor = 0_usize;
     loop {
         while bytes.get(cursor) == Some(&b' ') {
             cursor += 1;
         }
         if bytes.get(cursor) == Some(&record_delimiter) {
-            return Ok((tokens, cursor + 1));
+            return Ok(Tokenized {
+                tokens,
+                end: cursor + 1,
+                recovered_reals,
+            });
         }
         if bytes.get(cursor) == Some(&parameter_delimiter) {
-            tokens.push(Token {
-                value: TokenValue::Omitted,
-                span: cursor..cursor,
-            });
+            tokens.push(Token::new(TokenValue::Omitted, cursor..cursor)?);
             cursor += 1;
             continue;
         }
-        let (token, end) = if let Some(value) =
-            hollerith(bytes, card_boundaries, cursor, global_table)?
-        {
+        let (token, end) = if let Some(value) = hollerith(
+            bytes,
+            cursor,
+            parameter_delimiter,
+            record_delimiter,
+            global_table,
+        )? {
             value
         } else {
             let end = bytes[cursor..]
@@ -2889,14 +2676,19 @@ fn tokenize_with_limits(
                     .iter()
                     .position(|byte| !byte.is_ascii_whitespace())
                     .unwrap_or(span.len());
-            if first_value < end && card_boundary_within(card_boundaries, first_value, end) {
+            if first_value < end && CardWidth::PARAMETER.crosses(first_value..end + 1) {
                 return Err(TokenizeFailure::Defect(
                     ParameterDefect::NumericCrossesCard,
                     first_value,
                 ));
             }
             let token = match numeric_with_limits(bytes, span.clone(), limits) {
-                Ok(token) => token,
+                Ok((token, recovered)) => {
+                    if recovered {
+                        recovered_reals.push((tokens.len(), token.span_start, token.span_end));
+                    }
+                    token
+                }
                 Err(TokenizeFailure::Defect(defect, _))
                     if matches!(
                         defect,
@@ -2906,10 +2698,7 @@ fn tokenize_with_limits(
                             | ParameterDefect::NumericOutOfRange
                     ) =>
                 {
-                    Token {
-                        value: TokenValue::Unreadable(defect),
-                        span,
-                    }
+                    Token::new(TokenValue::Unreadable(defect), span)?
                 }
                 Err(error) => return Err(error),
             };
@@ -2918,7 +2707,13 @@ fn tokenize_with_limits(
         tokens.push(token);
         match bytes.get(end).copied() {
             Some(value) if value == parameter_delimiter => cursor = end + 1,
-            Some(value) if value == record_delimiter => return Ok((tokens, end + 1)),
+            Some(value) if value == record_delimiter => {
+                return Ok(Tokenized {
+                    tokens,
+                    end: end + 1,
+                    recovered_reals,
+                })
+            }
             _ => {
                 return Err(TokenizeFailure::Defect(
                     ParameterDefect::DelimiterMissing,
@@ -2929,54 +2724,41 @@ fn tokenize_with_limits(
     }
 }
 
-/// The tokens of an entity's assembled Parameter Data `bytes`, read as the
-/// decoder read them under `global`. Every Parameter Data card contributes
-/// its 64 data columns, so a card boundary falls at each multiple of 64.
-/// `None` when the bytes do not tokenize, as for a quarantined record.
 pub(crate) fn reread(bytes: &[u8], global: &ResolvedGlobal) -> Option<Vec<Token>> {
-    let card_boundaries = (64..bytes.len())
-        .step_by(64)
-        .chain(std::iter::once(bytes.len()))
-        .collect::<Vec<_>>();
     tokenize_with_limits(
         bytes,
-        &card_boundaries,
         global.parameter_delimiter,
         global.record_delimiter,
         global.global_table(),
         global.numeric_limits(),
     )
     .ok()
-    .map(|(tokens, _)| tokens)
+    .map(|tokenized| tokenized.tokens)
 }
 
 #[cfg(test)]
 fn tokenize(
     bytes: &[u8],
-    card_boundaries: &[usize],
     parameter_delimiter: u8,
     record_delimiter: u8,
     global_table: GlobalTable,
 ) -> Result<(Vec<Token>, usize), TokenizeFailure> {
     tokenize_with_limits(
         bytes,
-        card_boundaries,
         parameter_delimiter,
         record_delimiter,
         global_table,
         NumericLimits::default(),
     )
+    .map(|tokenized| (tokenized.tokens, tokenized.end))
 }
 
-/// The Directory-declared Parameter Data range, when the declaration is usable.
 enum DeclaredRange {
     Usable(Range<u32>),
     CardMissing,
     Unusable,
 }
 
-/// Positional sequences make the Parameter Data census contiguous, so a
-/// declared range names existing cards exactly when it lies inside `census`.
 fn declared_range(entry: &DirectoryEntry, census: &Range<u32>) -> DeclaredRange {
     let start = u32::try_from(entry.parameter_start)
         .ok()
@@ -2987,8 +2769,6 @@ fn declared_range(entry: &DirectoryEntry, census: &Range<u32>) -> DeclaredRange 
     let (Some(start), Some(count)) = (start, count) else {
         return DeclaredRange::Unusable;
     };
-    // `Range<u32>` states its own length as an index; an empty or inverted
-    // census states zero cards.
     let cards = census.len();
     if bounded_len(u64::from(count), 1, cards).is_none() {
         return DeclaredRange::CardMissing;
@@ -3002,7 +2782,6 @@ fn declared_range(entry: &DirectoryEntry, census: &Range<u32>) -> DeclaredRange 
     DeclaredRange::Usable(start..end)
 }
 
-/// The contiguous head of the run of cards whose back-pointer names one entry.
 fn contiguous_run(cards: &[u32]) -> Vec<u32> {
     let mut run = Vec::<u32>::new();
     for sequence in cards {
@@ -3018,10 +2797,6 @@ fn contiguous_run(cards: &[u32]) -> Vec<u32> {
     run
 }
 
-/// The Directory Entries whose declared ranges claim a card in common.
-///
-/// A start-ordered sweep over the ranges marks every participant: an overlap
-/// marks the later range and the range holding the highest end so far.
 fn overlapping_ranges(declared: &BTreeMap<u32, Range<u32>>) -> BTreeSet<u32> {
     let mut ordered = Vec::new();
     ordered.extend(
@@ -3048,9 +2823,6 @@ fn overlapping_ranges(declared: &BTreeMap<u32, Range<u32>>) -> BTreeSet<u32> {
     overlapping
 }
 
-/// The Parameter Data cards of one scan with their back-pointers, indexed by
-/// sequence. Framing makes each card's sequence its position in the section,
-/// counted from 1, so the cards are those numbered `1..=len`.
 struct ParameterCards<'s, 'a> {
     lines: Vec<&'s PhysicalLine<'a>>,
     back_pointers: Vec<Option<u32>>,
@@ -3066,25 +2838,10 @@ impl<'s, 'a> ParameterCards<'s, 'a> {
             debug_assert_eq!(usize::try_from(sequence).ok(), Some(lines.len() + 1));
             lines.push(line);
         }
-        let back_pointers = if lines.len() < BACK_POINTER_CHUNK {
-            lines.iter().map(|line| back_pointer(line)).collect()
-        } else {
-            let chunks: Vec<_> = lines.chunks(BACK_POINTER_CHUNK).collect();
-            let chunk_fn = |at: usize| -> Vec<Option<u32>> {
-                chunks[at].iter().map(|line| back_pointer(line)).collect()
-            };
-            let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-                chunks.len(),
-                &chunk_fn,
-                || Some(()),
-                |(): &(), at| chunk_fn(at),
-            );
-            let mut back_pointers = Vec::with_capacity(lines.len());
-            for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
-                back_pointers.extend(chunk);
-            }
-            back_pointers
-        };
+        let mut back_pointers = Vec::with_capacity(lines.len());
+        back_pointers.extend(
+            Schedule::default().map_chunks(&lines, BACK_POINTER_CHUNK, |line| back_pointer(line)),
+        );
         Self {
             lines,
             back_pointers,
@@ -3106,7 +2863,6 @@ impl<'s, 'a> ParameterCards<'s, 'a> {
             .flatten()
     }
 
-    /// The sequences of the cards, `1..len + 1`, or `0..0` without cards.
     fn census(&self) -> Result<Range<u32>, CodecError> {
         if self.lines.is_empty() {
             return Ok(0..0);
@@ -3118,7 +2874,6 @@ impl<'s, 'a> ParameterCards<'s, 'a> {
         Ok(1..end)
     }
 
-    /// Each card with its sequence and back-pointer, in sequence order.
     fn iter(&self) -> impl Iterator<Item = (u32, &'s PhysicalLine<'a>, Option<u32>)> + '_ {
         (1_u32..)
             .zip(&self.lines)
@@ -3129,26 +2884,19 @@ impl<'s, 'a> ParameterCards<'s, 'a> {
 
 struct OwnedParameterBytes {
     bytes: Vec<u8>,
-    card_boundaries: Vec<usize>,
 }
 
 fn owned_bytes(cards: &[u32], lines: &ParameterCards<'_, '_>) -> OwnedParameterBytes {
     let mut bytes = Vec::with_capacity(cards.len().checked_mul(64).unwrap_or(0));
-    let mut card_boundaries = Vec::with_capacity(cards.len());
     for sequence in cards {
         let Some(line) = lines.get(*sequence) else {
             continue;
         };
         bytes.extend(line.payload.get(..64).unwrap_or_default());
-        card_boundaries.push(bytes.len());
     }
-    OwnedParameterBytes {
-        bytes,
-        card_boundaries,
-    }
+    OwnedParameterBytes { bytes }
 }
 
-/// The source offset of `offset` inside the assembled 64-column card stream.
 fn stream_offset(offset: usize, cards: &[u32], lines: &ParameterCards<'_, '_>) -> Option<u64> {
     let line = lines.get(*cards.get(offset / 64)?)?;
     line.offset
@@ -3202,17 +2950,12 @@ fn quarantine(
     })
 }
 
-/// One entity's resolved Parameter Data ownership.
 struct Ownership<'a> {
     entry: &'a DirectoryEntry,
     cards: Vec<u32>,
     quarantine: Option<ParameterDefect>,
 }
 
-/// Resolve which Parameter Data cards each Directory Entry owns.
-///
-/// The declared range applies first, then the back-pointer census, and a
-/// conflict between the two statements quarantines both entities.
 fn resolve_ownership<'a>(
     directory: &'a [DirectoryEntry],
     lines: &ParameterCards<'_, '_>,
@@ -3227,8 +2970,6 @@ fn resolve_ownership<'a>(
         }
     }
     let census = lines.census()?;
-    // The back-pointer runs serve only entries without a usable declared
-    // range, so the census is grouped by owner on first use.
     let named_by = std::cell::OnceCell::<BTreeMap<u32, Vec<u32>>>::new();
     let named_by = || {
         named_by.get_or_init(|| {
@@ -3255,8 +2996,6 @@ fn resolve_ownership<'a>(
         }
     }
     let mut conflicted = overlapping_ranges(&declared);
-    // Every usable declared range lies inside the census, so each claimed
-    // card has a slot.
     let mut claimed = vec![None::<u32>; lines.lines.len()];
     for (sequence, range) in &declared {
         if conflicted.contains(sequence) {
@@ -3378,16 +3117,13 @@ fn range_to_cards(range: Range<u32>) -> Vec<u32> {
     cards
 }
 
-/// One entity's Parameter Data, read or quarantined.
 enum Assembled {
     Record(ParameterRecord),
     Quarantined(QuarantinedParameterRecord),
 }
 
-/// Most entities one worker of [`assemble`] tokenizes at a time.
 const TOKENIZE_CHUNK: usize = 256;
 
-/// Reads the cards `owned` names as one entity's Parameter Data.
 fn assemble_owned(
     owned: &Ownership<'_>,
     lines: &ParameterCards<'_, '_>,
@@ -3407,17 +3143,25 @@ fn assemble_owned(
             global.parameter_delimiter,
             global.record_delimiter,
         )
+        .map(|(tokens, end)| Tokenized {
+            tokens,
+            end,
+            recovered_reals: Vec::new(),
+        })
     } else {
         tokenize_with_limits(
             &owned_bytes.bytes,
-            &owned_bytes.card_boundaries,
             global.parameter_delimiter,
             global.record_delimiter,
             global.global_table(),
             global.numeric_limits(),
         )
     };
-    let (tokens, record_end) = match tokenized {
+    let Tokenized {
+        tokens,
+        end: record_end,
+        recovered_reals,
+    } = match tokenized {
         Ok(value) => value,
         Err(TokenizeFailure::Error(error)) => return Err(error),
         Err(TokenizeFailure::Defect(defect, offset)) => return quarantined(defect, Some(offset)),
@@ -3426,7 +3170,7 @@ fn assemble_owned(
     {
         return quarantined(
             ParameterDefect::EntityTypeTokenMismatch,
-            tokens.first().map(|token| token.span.start),
+            tokens.first().map(Token::span_start),
         );
     }
     let line_start = owned.cards.first().copied().unwrap_or_default();
@@ -3436,7 +3180,8 @@ fn assemble_owned(
             .ok_or_else(|| CodecError::malformed("IGES parameter card sequence overflow"))?,
         None => line_start,
     };
-    let parameter_end = tokens.len();
+    let token_count = tokens.len();
+    let parameter_end = token_count;
     Ok(Assembled::Record(ParameterRecord {
         directory_sequence: entry.sequence,
         line_range: line_start..line_end,
@@ -3447,6 +3192,9 @@ fn assemble_owned(
             .to_vec(),
         bytes: owned_bytes.bytes,
         tokens,
+        token_count,
+        unreadable_defects: None,
+        recovered_reals: (!recovered_reals.is_empty()).then(|| recovered_reals.into_boxed_slice()),
         parameter_end,
     }))
 }
@@ -3465,30 +3213,15 @@ pub(crate) fn assemble(
     );
     let mut recoveries = FramingRecoveries::default();
     let ownership = resolve_ownership(directory, &lines, &mut recoveries)?;
-    // Each entity reads only its own cards, so chunks of entities tokenize
-    // on worker threads; the results join in entity order, and the first
-    // error in that order is the one a serial pass returns.
-    let chunks = ownership.chunks(TOKENIZE_CHUNK).collect::<Vec<_>>();
-    let chunk = |at: usize| -> Result<Vec<Assembled>, CodecError> {
-        chunks[at]
-            .iter()
-            .map(|owned| assemble_owned(owned, &lines, global))
-            .collect()
-    };
-    let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-        chunks.len(),
-        &chunk,
-        || Some(()),
-        |(): &(), at| chunk(at),
-    );
+    let assembled = Schedule::default().map_chunks(&ownership, TOKENIZE_CHUNK, |owned| {
+        assemble_owned(owned, &lines, global)
+    });
     let mut records = Vec::new();
     let mut quarantined = Vec::new();
-    for assembled in ordered.serial.into_iter().chain(ordered.parallel) {
-        for assembled in assembled? {
-            match assembled {
-                Assembled::Record(record) => records.push(record),
-                Assembled::Quarantined(record) => quarantined.push(record),
-            }
+    for assembled in assembled {
+        match assembled? {
+            Assembled::Record(record) => records.push(record),
+            Assembled::Quarantined(record) => quarantined.push(record),
         }
     }
     let trailing_pointer_analysis = {
@@ -3499,62 +3232,28 @@ pub(crate) fn assemble(
                 .map(|record| (record.directory_sequence, record)),
         );
         let global_table = global.global_table();
-        let analyzed: Vec<(u32, TrailingPointerAnalysis)> =
-            if records.len() < TRAILING_ANALYSIS_CHUNK {
-                records
-                    .iter()
-                    .map(|record| {
-                        (
-                            record.directory_sequence,
-                            analyze_trailing_pointer_groups_with_records_for_global_table(
-                                record,
-                                &entries,
-                                &record_by_directory,
-                                global_table,
-                            ),
-                        )
-                    })
-                    .collect()
-            } else {
-                let record_chunks: Vec<_> = records.chunks(TRAILING_ANALYSIS_CHUNK).collect();
-                let chunk_fn = |at: usize| -> Vec<(u32, TrailingPointerAnalysis)> {
-                    record_chunks[at]
-                        .iter()
-                        .map(|record| {
-                            (
-                                record.directory_sequence,
-                                analyze_trailing_pointer_groups_with_records_for_global_table(
-                                    record,
-                                    &entries,
-                                    &record_by_directory,
-                                    global_table,
-                                ),
-                            )
-                        })
-                        .collect()
-                };
-                let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-                    record_chunks.len(),
-                    &chunk_fn,
-                    || Some(()),
-                    |(): &(), at| chunk_fn(at),
-                );
-                let mut out = Vec::with_capacity(records.len());
-                for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
-                    out.extend(chunk);
-                }
-                out
-            };
+        let analyzed = Schedule::default()
+            .map_chunks(&records, TRAILING_ANALYSIS_CHUNK, |record| {
+                (
+                    record.directory_sequence,
+                    analyze_trailing_pointer_groups_with_records_for_global_table(
+                        record,
+                        &entries,
+                        &record_by_directory,
+                        global_table,
+                    ),
+                )
+            })
+            .collect::<Vec<_>>();
         let unique_sorted = records
             .windows(2)
             .all(|pair| pair[0].directory_sequence < pair[1].directory_sequence);
         let mut map = BTreeMap::new();
         if unique_sorted {
             for (record, (sequence, analysis)) in records.iter_mut().zip(analyzed) {
-                record.parameter_end = match &analysis {
-                    TrailingPointerAnalysis::Unambiguous(groups) => groups.token_start,
-                    _ => record.tokens.len(),
-                };
+                record.parameter_end = analysis
+                    .groups()
+                    .map_or(record.tokens.len(), |groups| groups.token_start);
                 map.insert(sequence, analysis);
             }
         } else {
@@ -3562,12 +3261,7 @@ pub(crate) fn assemble(
                 map.insert(sequence, analysis);
             }
             for record in &mut records {
-                record.parameter_end = map
-                    .get(&record.directory_sequence)
-                    .and_then(|analysis| match analysis {
-                        TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                        _ => None,
-                    })
+                record.parameter_end = trailing_groups(&map, record.directory_sequence)
                     .map_or(record.tokens.len(), |groups| groups.token_start);
             }
         }
@@ -3608,9 +3302,6 @@ pub(crate) fn assemble(
     })
 }
 
-/// `records` keyed by their Directory Entry sequence; a later record of a
-/// repeated sequence replaces an earlier one. The map is built in bulk from
-/// the sorted keys.
 pub(crate) fn by_directory(records: &[ParameterRecord]) -> BTreeMap<u32, &ParameterRecord> {
     records
         .iter()
@@ -3625,7 +3316,7 @@ pub(crate) fn summary_notes(records: &[ParameterRecord]) -> Vec<String> {
         "parameter_tokens={}",
         records
             .iter()
-            .map(|record| record.tokens.len())
+            .map(|record| record.token_count)
             .sum::<usize>()
     ));
     notes.push(format!(
@@ -3644,7 +3335,3 @@ mod counted_list_tests;
 mod quarantine_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod type228_tests;
-#[cfg(test)]
-mod type230_tests;

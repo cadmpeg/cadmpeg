@@ -42,12 +42,6 @@ pub(crate) mod file_header {
 pub(crate) mod uuid_wire_form {
     /// Record length in bytes. Spec §3.3.
     pub(crate) const LEN: usize = 16;
-    /// Offset of `data2` (`u16`, little-endian). Spec §3.3.
-    pub(crate) const DATA2: usize = 4;
-    /// Offset of `data3` (`u16`, little-endian). Spec §3.3.
-    pub(crate) const DATA3: usize = 6;
-    /// Offset of `data4` (`bytes[8]`). Spec §3.3.
-    pub(crate) const DATA4: usize = 8;
 }
 
 /// Byte offsets for the `long_chunk_header_narrow` record.

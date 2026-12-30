@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from scripts import ci_codec_families, ci_fuzz
 from scripts.ci_fuzz import command, target_sources
 
 
@@ -17,6 +18,13 @@ class FuzzGateTests(unittest.TestCase):
         self.assertIn('generate_comprehensive_seeds', check)
         self.assertNotIn('catia_b5', check)
         self.assertIn('--lib', check)
+
+    def test_selected_target_required_features_are_enabled(self):
+        check = command(['step'])
+        self.assertIn('onshape_codec', check)
+        features = check[check.index('--features') + 1].split(',')
+        self.assertIn('step', features)
+        self.assertIn('onshape', features)
 
     def test_shared_changes_keep_full_gate(self):
         self.assertIn('--all-targets', command([]))
@@ -47,6 +55,30 @@ class FuzzGateTests(unittest.TestCase):
     def test_unresolved_module_uses_full_gate(self):
         with patch('scripts.ci_fuzz.target_sources', side_effect=ValueError):
             self.assertIn('--all-targets', command(['inventor']))
+
+    def test_codec_family_helper_identifier_selects_fuzz_target(self):
+        with TemporaryDirectory() as folder:
+            fuzz = Path(folder)
+            targets = fuzz / 'fuzz_targets'
+            targets.mkdir()
+            (targets / 'helper_only.rs').write_text('use cadmpeg_f3d_native::ids::RecordId;\n')
+            (targets / 'other.rs').write_text('use cadmpeg_codec_catia::CatiaCodec;\n')
+            manifest = fuzz / 'Cargo.toml'
+            manifest.write_text(
+                '[features]\ndefault = []\nf3d = []\n'
+                '[[bin]]\nname = "helper_only"\npath = "fuzz_targets/helper_only.rs"\n'
+                '[[bin]]\nname = "other"\npath = "fuzz_targets/other.rs"\n'
+            )
+            with patch.object(ci_fuzz, 'FUZZ', fuzz), \
+                    patch.object(ci_fuzz, 'MANIFEST', manifest), \
+                    patch.dict(
+                        ci_codec_families.CODEC_FAMILIES,
+                        {'f3d': ('cadmpeg-codec-f3d', 'cadmpeg-f3d-native')},
+                        clear=True,
+                    ):
+                check = command(['f3d'])
+            self.assertIn('helper_only', check)
+            self.assertNotIn('other', check)
 
 
 if __name__ == '__main__':

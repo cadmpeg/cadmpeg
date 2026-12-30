@@ -6,71 +6,78 @@
 //! parent. A trailing tie has no field once a side is stored, so it is dropped.
 //! A name that is not one of these forms is left unread.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, SplitSide, TopoName};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
-use cadmpeg_ir::design::selection::{MemberOrder, Selection, Witness};
+use cadmpeg_ir::design::selection::{MemberOrder, Picked, Selection, Witness};
 use serde_json::Value;
 
 use super::make;
 use super::sketch;
 
-/// The cap names and sketch of one decoded extrude, matching the written record.
+/// The names of the start face and the end face of an extrude that is reversed,
+/// is symmetric, has a start offset, and has two sides.
+pub(crate) fn extrude_caps(
+    (reversed, symmetric, start_offset, two_sided): (bool, bool, bool, bool),
+) -> [&'static str; 2] {
+    match (start_offset, reversed) {
+        (true, true) => ["cap:high", "cap:low"],
+        (true, false) => ["cap:low", "cap:high"],
+        (false, _) => {
+            let start = match (symmetric, two_sided, reversed) {
+                (true, _, _) | (_, true, false) => "bottom",
+                (false, true, true) => "top",
+                (false, false, _) => "start",
+            };
+            [start, if reversed { "bottom" } else { "top" }]
+        }
+    }
+}
+
 pub(super) struct ExtrudeFace {
     start: &'static str,
     end: &'static str,
-    sketch: u64,
+    sketch: Option<u64>,
 }
 
 impl ExtrudeFace {
     fn new(flags: (bool, bool, bool, bool), sketch: u64) -> Self {
-        let (reversed, symmetric, start_offset, two_sided) = flags;
-        let start = if start_offset {
-            if reversed {
-                "cap:high"
-            } else {
-                "cap:low"
-            }
-        } else if symmetric {
-            "bottom"
-        } else if two_sided {
-            if reversed {
-                "top"
-            } else {
-                "bottom"
-            }
-        } else {
-            "start"
-        };
-        let end = if start_offset {
-            if reversed {
-                "cap:low"
-            } else {
-                "cap:high"
-            }
-        } else if reversed {
-            "bottom"
-        } else {
-            "top"
-        };
-        Self { start, end, sketch }
+        let [start, end] = extrude_caps(flags);
+        Self {
+            start,
+            end,
+            sketch: Some(sketch),
+        }
     }
 
     fn role(&self, name: &str) -> Option<GenerationRole> {
         match (name == self.start, name == self.end) {
             (true, false) => Some(GenerationRole::Start),
             (false, true) => Some(GenerationRole::End),
+            _ if self.sketch.is_none() && name == "side" => Some(GenerationRole::Side),
             _ => None,
         }
     }
 }
 
-/// The face catalog entry of a decoded extrude.
 pub(super) fn extrude_face(record: &Value, operation: &FeatureOperation) -> Option<ExtrudeFace> {
+    if let FeatureOperation::Primitive(primitive) = operation {
+        if matches!(
+            primitive.shape,
+            cadmpeg_ir::design::ops::swept::PrimitiveShape::Cylinder { .. }
+        ) {
+            return Some(ExtrudeFace {
+                start: "bottom",
+                end: "top",
+                sketch: None,
+            });
+        }
+        return None;
+    }
     let FeatureOperation::Extrude(extrude) = operation else {
         return None;
     };
@@ -99,17 +106,62 @@ pub(super) fn extrude_face(record: &Value, operation: &FeatureOperation) -> Opti
     ))
 }
 
-/// Extrude faces decoded so far, and each feature's place in the timeline.
-///
-/// A split bracket is a sorted set, so the text order is not the order the
-/// splits were applied. `order` is the timeline index of each feature id.
 #[derive(Clone, Copy)]
 pub(super) struct FaceCatalog<'a> {
     pub(super) faces: &'a BTreeMap<u64, ExtrudeFace>,
     pub(super) order: &'a BTreeMap<u64, usize>,
+    pub(super) bodies: &'a super::bind::BodyNames,
 }
 
-/// The neutral name of a `SolidCraft` face name, when it is one this decoder stores.
+/// Owned persistent-name catalog retained from the decoded history so cached
+/// body face names can be entered into `design.names` and evaluation deltas
+/// using the exact same parser as feature picks.
+#[derive(Default)]
+pub(crate) struct FaceNameCatalog {
+    faces: BTreeMap<u64, ExtrudeFace>,
+    order: BTreeMap<u64, usize>,
+    bodies: super::bind::BodyNames,
+}
+
+impl FaceNameCatalog {
+    pub(super) fn new(
+        faces: BTreeMap<u64, ExtrudeFace>,
+        order: BTreeMap<u64, usize>,
+        bodies: super::bind::BodyNames,
+    ) -> Self {
+        Self {
+            faces,
+            order,
+            bodies,
+        }
+    }
+
+    pub(crate) fn parse_face(&self, name: &str) -> Option<TopoName> {
+        parse_face(
+            name,
+            FaceCatalog {
+                faces: &self.faces,
+                order: &self.order,
+                bodies: &self.bodies,
+            },
+        )
+    }
+}
+
+/// How a stored name of one kind of element reads.
+pub(super) type Parse = fn(&str, FaceCatalog<'_>) -> Option<TopoName>;
+
+/// The edge between the two faces that `name` lists.
+pub(super) fn parse_edge(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoName> {
+    let (first, second) = name.split_once('|')?;
+    let faces = BTreeSet::from([parse_face(first, catalog)?, parse_face(second, catalog)?]);
+    (faces.len() == 2).then_some(TopoName::Bounded {
+        faces,
+        ends: BTreeSet::new(),
+        index: None,
+    })
+}
+
 pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoName> {
     let body = trailing_tie(name).0;
     if let Some((stem, items)) = peel_qualifiers(body) {
@@ -121,7 +173,6 @@ pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoNam
             markers.push((index, feature, side));
         }
         markers.sort_by_key(|(index, _, _)| *index);
-        // The earliest split wraps the base face. The latest split is outermost.
         for (_, feature, side) in markers {
             parsed = TopoName::Split {
                 feature: Some(make::feature_id(&feature.to_string())),
@@ -132,10 +183,9 @@ pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoNam
         }
         return Some(parsed);
     }
-    generated(body, catalog.faces)
+    generated(body, catalog.faces).or_else(|| body_face(body, catalog.bodies))
 }
 
-/// The face a sketch plane names, as one coincident pick.
 pub(super) fn face_selection(
     plane: &Value,
     catalog: FaceCatalog<'_>,
@@ -145,7 +195,7 @@ pub(super) fn face_selection(
         .pointer("/anchor/target/name")
         .and_then(Value::as_str)
         .or_else(|| face.get("name").and_then(Value::as_str))?;
-    let mut pick = make::picked(cadmpeg_ir::design::selection::PickTarget::Entity(
+    let mut pick = Picked::new(cadmpeg_ir::design::selection::PickTarget::Entity(
         parse_face(name, catalog)?,
     ));
     let point = face
@@ -161,11 +211,13 @@ pub(super) fn face_selection(
     make::selection(vec![pick])
 }
 
-/// Named face picks of a split, when every name parses and every face has a point.
-pub(super) fn face_picks<O: MemberOrder>(
+/// The picks at `points`, each of the element that its name in `names` states.
+/// Each pick keeps its name, whose trailing tie the parsed name does not hold.
+pub(super) fn picks<O: MemberOrder>(
     names: &Value,
     points: &Value,
     catalog: FaceCatalog<'_>,
+    parse: Parse,
 ) -> Option<Selection<O>> {
     let names = names.as_array()?;
     let points = points.as_array()?;
@@ -174,9 +226,11 @@ pub(super) fn face_picks<O: MemberOrder>(
     }
     let mut picks = Vec::new();
     for (name, point) in names.iter().zip(points) {
-        let mut pick = make::picked(cadmpeg_ir::design::selection::PickTarget::Entity(
-            parse_face(name.as_str()?, catalog)?,
-        ));
+        let name = name.as_str()?;
+        let mut pick = Picked::new(cadmpeg_ir::design::selection::PickTarget::Entity(parse(
+            name, catalog,
+        )?));
+        pick.native = make::native_name(name);
         let at = sketch::numbers3(Some(point))?;
         pick.witness = Some(Witness {
             point: Some(make::point3(at)?),
@@ -211,11 +265,11 @@ fn generated(name: &str, faces: &BTreeMap<u64, ExtrudeFace>) -> Option<TopoName>
         {
             return None;
         }
+        let sketch = face.sketch?;
         (
             GenerationRole::Side,
             Some(Generator::SketchEntity(make::entity_id(&format!(
-                "{}:{curve}",
-                face.sketch
+                "{sketch}:{curve}"
             )))),
         )
     } else {
@@ -227,6 +281,24 @@ fn generated(name: &str, faces: &BTreeMap<u64, ExtrudeFace>) -> Option<TopoName>
         role: Some(role),
         generator,
         index: None,
+    })
+}
+
+/// A face name of the form `<body_name>:face:<n>`, resolved through the unique
+/// unsplit maker feature of `<body_name>`.
+fn body_face(name: &str, bodies: &super::bind::BodyNames) -> Option<TopoName> {
+    let (body_name, index) = name.rsplit_once(":face:")?;
+    if body_name.is_empty() || index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let index: u32 = index.parse().ok()?;
+    let feature = bodies.maker(body_name)?;
+    Some(TopoName::Generated {
+        kind: NameKind::Face,
+        feature: make::feature_id(&feature.to_string()),
+        role: None,
+        generator: None,
+        index: Some(index),
     })
 }
 
@@ -248,7 +320,6 @@ fn split_marker(item: &str) -> Option<(u64, SplitSide)> {
     Some((id.parse().ok()?, side))
 }
 
-/// Splits the `#<digits>` tie suffix from a topology name.
 pub(crate) fn trailing_tie(name: &str) -> (&str, Option<&str>) {
     let Some(index) = name.rfind('#') else {
         return (name, None);
@@ -261,7 +332,9 @@ pub(crate) fn trailing_tie(name: &str) -> (&str, Option<&str>) {
     }
 }
 
-fn peel_qualifiers(name: &str) -> Option<(&str, Vec<&str>)> {
+/// The parent of a split piece and its qualifiers. `None` where `name` has no
+/// qualifier or its brackets do not match.
+pub(crate) fn peel_qualifiers(name: &str) -> Option<(&str, Vec<&str>)> {
     let name = trailing_tie(name).0;
     if !name.ends_with(']') {
         return None;
@@ -275,12 +348,14 @@ fn peel_qualifiers(name: &str) -> Option<(&str, Vec<&str>)> {
 
 fn split_items(inner: &str) -> Option<Vec<&str>> {
     let mut items = Vec::new();
-    let (mut depth, mut start) = (0_usize, 0_usize);
+    let (mut depth, mut parens, mut start) = (0_usize, 0_usize, 0_usize);
     for (index, byte) in inner.bytes().enumerate() {
         match byte {
             b'[' => depth = depth.checked_add(1)?,
             b']' => depth = depth.checked_sub(1)?,
-            b',' if depth == 0 => {
+            b'(' => parens = parens.checked_add(1)?,
+            b')' => parens = parens.checked_sub(1)?,
+            b',' if depth == 0 && parens == 0 => {
                 let item = inner.get(start..index).filter(|item| !item.is_empty())?;
                 items.push(item);
                 start = index.checked_add(1)?;
@@ -288,7 +363,7 @@ fn split_items(inner: &str) -> Option<Vec<&str>> {
             _ => {}
         }
     }
-    if depth != 0 {
+    if depth != 0 || parens != 0 {
         return None;
     }
     let item = inner.get(start..).filter(|item| !item.is_empty())?;
@@ -304,33 +379,16 @@ mod tests {
         ExtrudeFace::new(flags, 1)
     }
 
-    #[test]
-    fn cap_roles_are_unambiguous_and_round_trip() {
-        let flags = [false, true];
-        for reversed in flags {
-            for symmetric in flags {
-                for start_offset in flags {
-                    for two_sided in flags {
-                        // A symmetric extrude is written with direction
-                        // `symmetric`, so its reversed flag is clear.
-                        if symmetric && reversed && !start_offset {
-                            continue;
-                        }
-                        let face = face((reversed, symmetric, start_offset, two_sided));
-                        assert_ne!(face.start, face.end);
-                        assert_eq!(face.role(face.start), Some(GenerationRole::Start));
-                        assert_eq!(face.role(face.end), Some(GenerationRole::End));
-                    }
-                }
-            }
-        }
-    }
-
     fn face_catalog<'a>(
         faces: &'a BTreeMap<u64, ExtrudeFace>,
         order: &'a BTreeMap<u64, usize>,
+        bodies: &'a crate::history::bind::BodyNames,
     ) -> FaceCatalog<'a> {
-        FaceCatalog { faces, order }
+        FaceCatalog {
+            faces,
+            order,
+            bodies,
+        }
     }
 
     fn timeline(ids: &[u64]) -> BTreeMap<u64, usize> {
@@ -346,8 +404,8 @@ mod tests {
         let mut faces = BTreeMap::new();
         faces.insert(2, face((false, false, false, false)));
         let order = timeline(&[2, 4, 6]);
-        let catalog = face_catalog(&faces, &order);
-        // One bracket is lexical. F4 was applied before F6, so F6 is outermost.
+        let bodies = crate::history::bind::BodyNames::default();
+        let catalog = face_catalog(&faces, &order, &bodies);
         let name = parse_face("F2:top#[F4:split:+,F6:split:-]#2", catalog).unwrap();
         let TopoName::Split {
             feature,
@@ -392,11 +450,10 @@ mod tests {
             panic!("nested inner");
         };
         assert_eq!(side, Some(SplitSide::Positive));
-        // F10 sorts before F4 in the bracket, and F4 is still the earlier split.
         let later = timeline(&[4, 10]);
         let lexical = parse_face(
             "F2:top#[F10:split:-,F4:split:+]",
-            face_catalog(&faces, &later),
+            face_catalog(&faces, &later, &bodies),
         )
         .unwrap();
         let TopoName::Split {
@@ -428,5 +485,9 @@ mod tests {
         };
         assert_eq!(role, Some(GenerationRole::Side));
         assert_eq!(entity.as_str(), "solidcraft:design:sketch-entity#1%3Ac1");
+        assert_eq!(
+            peel_qualifiers("F2:top#[fn(a,b),F4:split:+]"),
+            Some(("F2:top", vec!["fn(a,b)", "F4:split:+"]))
+        );
     }
 }

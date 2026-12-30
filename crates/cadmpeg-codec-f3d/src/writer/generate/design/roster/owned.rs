@@ -10,6 +10,7 @@ use cadmpeg_core::CodecError;
 use super::super::base_feature::timestamp_table;
 use super::super::frames::DesignRecords;
 use super::super::parameters::OwnedParameter;
+use super::super::shapes::ParameterShape;
 use super::super::types;
 use super::sketches::OWNER_COLLECTION;
 use super::{Context, PARAMETER_COLLECTION, PARAMETER_DISCRIMINATOR};
@@ -25,23 +26,17 @@ fn expression_trailer(driven: bool) -> [u8; trailer::LEN] {
     bytes
 }
 
-/// One owned parameter's records and where its owner sits.
 pub(super) struct Owned<'a> {
     pub(super) owner: u32,
     pub(super) parameter: u32,
     pub(super) companion: u32,
-    /// The owning item's scope.
     pub(super) scope: u32,
-    /// The owner's position in the scope's owners, from `0`.
     pub(super) local: u32,
-    /// The parameter's source kind.
     pub(super) kind: &'a str,
     pub(super) value: &'a OwnedParameter,
-    /// Whether it is the parameter of a driven dimension.
     pub(super) driven: bool,
 }
 
-/// The owner, the parameter and the companion of `owned`.
 pub(super) fn write(
     ctx: &Context<'_>,
     out: &mut DesignRecords,
@@ -75,22 +70,21 @@ pub(super) fn write(
         .header(&ctx.class(types::DATA_MODEL_OBJECT.guid)?, owner)
         .zeros(8)
         .reference(OWNER_COLLECTION);
-    out.record(&ctx.class(types::PARAMETER.guid)?, parameter)
-        .zeros(11)
-        .u32(PARAMETER_DISCRIMINATOR.code())
-        .byte(0)
-        .lp_utf16(value.comment.as_deref().unwrap_or_default())?
-        .u32(value.ordinal)
-        .reference(owner)
-        .lp_utf16(&value.expression)?
-        .raw(&expression_trailer(driven))
-        .lp_utf16(kind)?
-        .u32(0)
-        .lp_utf16(value.unit.name())?
-        .lp_utf16(&value.name)?
-        .f64(value.value)
-        .byte(0)
-        .reference(PARAMETER_COLLECTION);
+    out.parameter(&ParameterShape {
+        class: &ctx.class(types::PARAMETER.guid)?,
+        record: parameter,
+        discriminator: PARAMETER_DISCRIMINATOR.code(),
+        comment: value.comment.as_deref().unwrap_or_default(),
+        ordinal: value.ordinal,
+        owner: Some(owner),
+        expression: &value.expression,
+        trailer: &expression_trailer(driven),
+        kind,
+        unit: value.unit.name(),
+        name: &value.name,
+        value: value.value,
+        collection: PARAMETER_COLLECTION,
+    })?;
     timestamp_table(
         out,
         &ctx.class(types::RECORD_TIMESTAMPS.guid)?,

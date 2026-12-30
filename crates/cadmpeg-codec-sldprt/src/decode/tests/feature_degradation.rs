@@ -10,7 +10,6 @@ use crate::test_support::container::sldprt_with_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
-/// Each invalid expression remains on the native record named by its design feature.
 fn assert_native_dimensions(ir: &cadmpeg_ir::CadIr, expected: &[(&str, &str, &str)]) {
     let native = crate::test_support::native::sldprt_native(ir);
     for &(name, dimension, expression) in expected {
@@ -35,7 +34,6 @@ fn assert_native_dimensions(ir: &cadmpeg_ir::CadIr, expected: &[(&str, &str, &st
     }
 }
 
-/// Decodes the triangle part whose Keywords are `keywords`.
 fn decode_keywords_part(keywords: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
@@ -127,4 +125,38 @@ fn decode_retains_invalid_feature_directions_and_angles_as_native() {
             Some("0,0,0")
         );
     }
+}
+
+fn assumed_class_notes(source: Vec<u8>) -> Vec<String> {
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let notes = decoded.report().losses.iter();
+    notes
+        .filter(|note| note.code.local_code() == "feature.class-assumed")
+        .map(|note| note.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_class_that_only_the_kind_or_the_dimensions_suggest_charges_a_loss() {
+    use crate::test_support::history::{sldprt_with_keyword_classes, sldprt_with_keywords};
+
+    let keywords = br#"<Keywords>
+        <Feature Name="First" Type="Rib" id="1"/>
+        <Feature Name="Second" Type="Rib" id="2"/>
+    </Keywords>"#;
+    let class = "moRib_c";
+    let one = sldprt_with_keyword_classes(keywords, &[(class, "First", 1)]);
+    let both = sldprt_with_keyword_classes(keywords, &[(class, "First", 1), (class, "Second", 2)]);
+    let [note] = assumed_class_notes(one).try_into().unwrap();
+    assert!(note.contains("Second"));
+    assert!(assumed_class_notes(both).is_empty());
+
+    let shaped = sldprt_with_keywords(
+        br#"<Keywords>
+        <Feature Name="Edge" Type="Local" id="1"><Dimension Name="D1">2mm</Dimension><Dimension Name="D2">45deg</Dimension></Feature>
+    </Keywords>"#,
+    );
+    assert_eq!(assumed_class_notes(shaped).len(), 1);
 }

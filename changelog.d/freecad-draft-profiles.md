@@ -1,0 +1,1 @@
+A FreeCAD extrusion or revolution of a filled Draft rectangle, circle, polygon, or wire now has its profile, as a sketch of the saved outline. The same is true for a Draft text that the Part workbench extrudes. The report says that the curves do not follow the Draft object's own values.

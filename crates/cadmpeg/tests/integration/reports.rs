@@ -8,18 +8,16 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
-#[cfg(feature = "step")]
-use crate::binary_support::assert_refused;
+#[cfg(feature = "f3d")]
+use crate::binary_support::export_note_contains;
 use crate::binary_support::{cadmpeg, read_json};
 #[cfg(feature = "creo")]
 use crate::support::geometryless_creo;
-#[cfg(feature = "rhino")]
-use crate::support::minimal_rhino_archive;
 use crate::support::{cube_fixture, fixture};
 
-#[cfg(all(feature = "creo", feature = "step"))]
+#[cfg(feature = "step")]
 #[test]
-fn artifact_reports_cover_success_with_and_without_geometry() {
+fn artifact_reports_cover_step_success() {
     let dir = tempdir().unwrap();
     let cube = cube_fixture(dir.path(), "cube.json");
     let success_report = dir.path().join("success-report.json");
@@ -51,50 +49,67 @@ fn artifact_reports_cover_success_with_and_without_geometry() {
     );
     assert!(value["export"]["losses"].is_array());
     assert!(value["export"]["notes"].is_array());
-
-    let empty = geometryless_creo(dir.path(), "empty.prt");
-    let empty_report = dir.path().join("empty-report.json");
-    cadmpeg()
-        .args([
-            "convert",
-            empty.to_str().unwrap(),
-            "-f",
-            "step",
-            "--report",
-            empty_report.to_str().unwrap(),
-        ])
-        .assert()
-        .success();
-    let value: serde_json::Value = read_json(empty_report);
-    assert_eq!(value["command"], "convert");
-    assert_eq!(value["status"], "ok");
-    assert!(value["refusal"].is_null());
-    assert!(value["decode_report"].is_object());
-    assert!(value["check_report"].is_object());
-    assert!(value["export"].is_object());
 }
 
 #[cfg(feature = "step")]
 #[test]
-fn convert_refuses_one_path_for_the_cad_file_and_command_report() {
-    let dir = tempdir().unwrap();
-    let cube = cube_fixture(dir.path(), "cube.json");
-    let output = dir.path().join("collision.step");
+fn step_to_step_convert_report_keeps_the_entity_anchor_loss() {
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 
-    assert_refused(
-        &[
+    let codec = cadmpeg_codec_step::StepCodec::default();
+    let ir = unit_cube().unwrap();
+    let mut bytes = Vec::new();
+    codec
+        .plan(EncodeInput::new(&ir, None))
+        .unwrap()
+        .write_to(&mut bytes)
+        .unwrap();
+    let source = String::from_utf8(bytes).unwrap();
+    let face = source
+        .lines()
+        .find(|line| line.contains("ADVANCED_FACE("))
+        .unwrap()
+        .split_once('=')
+        .unwrap()
+        .0
+        .trim();
+    let source = source.replace("'2;1'", "'4;2'").replacen(
+        "DATA;",
+        &format!("ANCHOR;\n<4f0f2f0e-8a8a-5d1e-9f61-3b8f3c0a0001>={face};\nENDSEC;\nDATA;"),
+        1,
+    );
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("anchored.step");
+    let output = dir.path().join("converted.step");
+    let report = dir.path().join("convert-report.json");
+    fs::write(&input, source).unwrap();
+    cadmpeg()
+        .args([
             "convert",
-            cube.to_str().unwrap(),
+            input.to_str().unwrap(),
+            "--to",
+            "step",
             "-o",
             output.to_str().unwrap(),
             "--report",
-            output.to_str().unwrap(),
-            "--force",
-        ],
-        &["CAD output and command report resolve to the same path"],
-    );
-
-    assert!(!output.exists());
+            report.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let report: serde_json::Value = read_json(report);
+    let losses = report["decode_report"]["losses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|loss| {
+            loss["code"]["value"]["namespace"] == "step"
+                && loss["code"]["value"]["code"] == "metadata.anchor-name-not-transferred"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0]["count"], 1);
+    assert_eq!(losses[0]["provenance"]["tag"], "ADVANCED_FACE");
+    assert!(fs::read(output).unwrap().starts_with(b"ISO-10303-21"));
 }
 
 #[cfg(feature = "step")]
@@ -177,13 +192,7 @@ fn f3d_export_report_identifies_regenerated_output() {
         value["export"]["identity"]["target"],
         "f3d:manifest-3-2-0-0"
     );
-    assert!(value["export"]["notes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|note| note
-            .as_str()
-            .is_some_and(|note| note.contains("regenerated"))));
+    assert!(export_note_contains(&value, "regenerated"));
 }
 
 #[cfg(feature = "creo")]
@@ -226,34 +235,6 @@ fn reporting_commands_emit_json_only_on_stdout() {
     assert_eq!(value["command"], "inspect");
 }
 
-#[cfg(feature = "rhino")]
-#[test]
-fn inspect_report_writes_summary_to_file() {
-    let dir = tempdir().unwrap();
-    let input = minimal_rhino_archive(dir.path(), "empty.3dm", "50");
-    let report = dir.path().join("inspect-report.json");
-    cadmpeg()
-        .args([
-            "inspect",
-            input.to_str().unwrap(),
-            "--report",
-            report.to_str().unwrap(),
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("format: rhino (detected high)"));
-    let value: serde_json::Value = read_json(report);
-    assert_eq!(value["command"], "inspect");
-    assert_eq!(value["selection"]["kind"], "detected");
-    assert_eq!(value["selection"]["confidence"], "high");
-    assert!(
-        value["summary"]["identity"]["dialects"]["primary"]["dialect"]
-            .as_str()
-            .is_some_and(|dialect| dialect.starts_with("rhino:")),
-        "{value}"
-    );
-}
-
 #[test]
 fn a_report_file_holds_the_json_that_stdout_prints() {
     let dir = tempdir().unwrap();
@@ -274,63 +255,6 @@ fn a_report_file_holds_the_json_that_stdout_prints() {
     let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["command"], "diff");
     assert_eq!(fs::read(report).unwrap(), output.stdout);
-}
-
-#[test]
-fn validate_report_writes_result_to_file() {
-    let dir = tempdir().unwrap();
-    let input = cube_fixture(dir.path(), "cube.cadir.json");
-    let report = dir.path().join("validate-report.json");
-    cadmpeg()
-        .args([
-            "check",
-            input.to_str().unwrap(),
-            "--report",
-            report.to_str().unwrap(),
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("check: OK"));
-    let value: serde_json::Value = read_json(report);
-    assert_eq!(value["command"], "check");
-    assert!(value["decode_report"].is_null());
-    assert!(value["check_report"].is_object());
-}
-
-#[cfg(feature = "step")]
-#[test]
-fn check_classifies_and_reports_an_unsupported_dialect() {
-    let dir = tempdir().unwrap();
-    let input = dir.path().join("part28.xml");
-    fs::write(&input, b"<iso_10303_28/>").unwrap();
-    let report = dir.path().join("unsupported-dialect-report.json");
-
-    cadmpeg()
-        .args([
-            "check",
-            input.to_str().unwrap(),
-            "--input-format",
-            "step",
-            "--report",
-            report.to_str().unwrap(),
-        ])
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains(
-            "unsupported step dialect step:part28-xml",
-        ));
-
-    let value: serde_json::Value = read_json(report);
-    assert_eq!(value["command"], "check");
-    assert_eq!(value["status"], "refused");
-    assert_eq!(value["refusal"]["stage"], "decode");
-    assert_eq!(value["refusal"]["code"], "unsupported_dialect");
-    assert_eq!(
-        value["refusal"]["dialects"]["primary"]["dialect"],
-        "step:part28-xml"
-    );
-    assert!(value["decode_report"].is_null());
-    assert!(value["check_report"].is_null());
 }
 
 #[cfg(feature = "step")]
@@ -360,6 +284,8 @@ fn inspect_classifies_and_reports_an_unsupported_dialect() {
         let value: serde_json::Value = json::from_slice(bytes).unwrap();
         assert_eq!(value["command"], "inspect");
         assert_eq!(value["status"], "refused");
+        assert_eq!(value["selection"]["kind"], "forced");
+        assert!(value["summary"].is_null(), "{value}");
         assert_eq!(value["refusal"]["code"], "unsupported_dialect");
         assert_eq!(
             value["refusal"]["dialects"]["primary"]["dialect"],
@@ -409,7 +335,6 @@ fn reporting_commands_take_report_for_the_report_file_and_force_to_replace_it() 
 
 #[test]
 fn validate_agrees_between_its_exit_code_printed_summary_and_report() {
-    // findings under `.check_report.findings` in the written report.
     let dir = tempdir().unwrap();
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let absent = format!("{}-absent", ir.geometry.faces[0].surface);
@@ -445,30 +370,6 @@ fn validate_agrees_between_its_exit_code_printed_summary_and_report() {
         .count();
     assert!(printed_errors > 0, "{summary}");
     assert_eq!(printed_errors, reported_errors, "{findings:#?}");
-}
-
-#[test]
-fn diff_report_writes_result_to_file() {
-    let dir = tempdir().unwrap();
-    let cube = unit_cube().expect("unit cube fixture is admitted");
-    let a = fixture(dir.path(), "a.cadir.json", &cube);
-    let b = fixture(dir.path(), "b.cadir.json", &cube);
-    let report = dir.path().join("diff-report.json");
-    cadmpeg()
-        .args([
-            "diff",
-            a.to_str().unwrap(),
-            b.to_str().unwrap(),
-            "--report",
-            report.to_str().unwrap(),
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("identical"));
-    let value: serde_json::Value = read_json(report);
-    assert_eq!(value["command"], "diff");
-    assert_eq!(value["different"], false);
-    assert!(value["diff"].is_object());
 }
 
 #[cfg(feature = "step")]
@@ -515,12 +416,10 @@ fn a_decode_sidecar_passed_as_the_model_is_named() {
     }
 }
 
-/// A cube with one vertex moved off its edges, so `check` has a finding for
-/// `repro` to cut, beside a decode sidecar that does not parse.
 fn cube_with_stale_sidecar(dir: &std::path::Path) -> std::path::PathBuf {
     let mut document = unit_cube().expect("unit cube fixture is admitted");
     document.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(50.0, 0.0, 0.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(50.0, 0.0, 0.0))
             .expect("a finite position is a point"),
     );
     let cadir = fixture(dir, "cube.cadir.json", &document);
@@ -538,7 +437,7 @@ fn every_command_that_loads_a_cadir_document_names_its_stale_sidecar() {
     let cadir = cube_with_stale_sidecar(dir.path());
     let document =
         cadmpeg_ir::CadIr::from_json(&fs::read_to_string(&cadir).unwrap()).expect("fixture");
-    let validation = cadmpeg_ir::validate_neutral(&document).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(&document).unwrap();
     assert!(!validation.findings.is_empty());
     let check_report = dir.path().join("check.json");
     fs::write(

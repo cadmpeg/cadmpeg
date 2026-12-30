@@ -12,15 +12,12 @@ use crate::test_support::container::sldprt_with_body;
 use crate::test_support::parasolid::{triangle_sheet, Triangle};
 use crate::SldprtCodec;
 
-/// The unchecked discriminator `U` at `+19` of an `OFFSET_SURF`.
 fn unchecked_offset(nodes: &mut XtNodes, xmt: u16, support: u16, distance: f64) {
     nodes
         .offset_surface(xmt, support, distance)
         .byte_at(19, b'U');
 }
 
-/// Decode the triangle at `origin` on the surface 3 that `supports` adds, and
-/// return the model and the face surface.
 fn decode_face_on(
     origin: [f64; 3],
     supports: impl FnOnce(&mut XtNodes),

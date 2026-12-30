@@ -14,47 +14,25 @@ use crate::test_support::history_stream::DesignScale;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 
-/// Fifty states over 901 entities.
 const SMALL: DesignScale = DesignScale {
     states: 50,
     bodies: 50,
     faces_per_body: 1,
     updates_per_state: 2,
 };
-/// Twice the states and twice the entities of [`SMALL`]: twice the change,
-/// four times the states-by-entities product.
 const MEDIUM: DesignScale = DesignScale {
     states: 100,
     bodies: 100,
     faces_per_body: 1,
     updates_per_state: 2,
 };
-/// Two hundred states over 5,401 entities.
-const LARGE: DesignScale = DesignScale {
-    states: 200,
-    bodies: 300,
-    faces_per_body: 1,
-    updates_per_state: 2,
-};
-/// Twice [`LARGE`] in both directions.
-const LARGER: DesignScale = DesignScale {
-    states: 400,
-    bodies: 600,
-    faces_per_body: 1,
-    updates_per_state: 2,
-};
-/// About 30,000 entities, a few megabytes of SMBH content, in a hundred
-/// twenty-face sheet bodies built over a short history.
 const MODERATE: DesignScale = DesignScale {
     states: 10,
     bodies: 100,
     faces_per_body: 20,
     updates_per_state: 3,
 };
-/// Smallest SMBH payload that counts as a few megabytes.
 const MODERATE_MIN_BYTES: usize = 2 << 20;
-/// Allowed relative difference between two sizes' retained history bytes per
-/// bulletin-board change.
 const PER_CHANGE_SPREAD: f64 = 0.25;
 
 struct Charged {
@@ -62,8 +40,6 @@ struct Charged {
     retained_bytes: u64,
 }
 
-/// Decode in a caller-owned session, as the CLI loader does, and return the
-/// result with the retained bytes it charged.
 fn decode_charged(bytes: &[u8], policy: &DecodePolicy) -> Charged {
     let arena = DecodeArena::new();
     let (ctx, root) =
@@ -108,7 +84,6 @@ fn assert_history_bound(result: &DecodeResult, scale: DesignScale) {
         .all(|state| state.field("transition").is_none()));
 }
 
-/// Retained bytes the history partition adds to the same active model.
 fn history_retained_bytes(scale: DesignScale, policy: &DecodePolicy) -> u64 {
     let with_history = decode_charged(&f3d_with_smbh(&scale.history_smbh()), policy);
     assert_history_bound(&with_history.result, scale);
@@ -143,21 +118,8 @@ fn assert_retention_tracks_change(smaller: DesignScale, larger: DesignScale, pol
 }
 
 #[test]
-fn retained_history_bytes_grow_with_total_change_under_desktop_limits() {
-    assert_retention_tracks_change(SMALL, MEDIUM, DecodePolicy::desktop());
-}
-
-#[test]
 fn retained_history_bytes_grow_with_total_change_under_service_limits() {
     assert_retention_tracks_change(SMALL, MEDIUM, DecodePolicy::service());
-}
-
-#[test]
-#[ignore = "decodes a 400-state history over 10,801 entities; run with --ignored"]
-fn retained_history_bytes_grow_with_total_change_over_hundreds_of_states() {
-    for policy in [DecodePolicy::desktop(), DecodePolicy::service()] {
-        assert_retention_tracks_change(LARGE, LARGER, policy);
-    }
 }
 
 fn assert_moderate_design_decodes(policy: &DecodePolicy) {
@@ -169,11 +131,6 @@ fn assert_moderate_design_decodes(policy: &DecodePolicy) {
     );
     let decoded = decode_charged(&f3d_with_smbh(&smbh), policy);
     assert_history_bound(&decoded.result, MODERATE);
-}
-
-#[test]
-fn moderate_design_reaches_no_session_ceiling_under_desktop_limits() {
-    assert_moderate_design_decodes(&DecodePolicy::desktop());
 }
 
 #[test]

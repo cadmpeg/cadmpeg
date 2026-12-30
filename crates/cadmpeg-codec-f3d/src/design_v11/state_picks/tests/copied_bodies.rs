@@ -8,7 +8,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picked, SetSelection};
 use super::*;
 use crate::design_v11::body::tests::Document;
 use crate::design_v11::{read, selections};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
 const CREATOR: u32 = 5;
 
@@ -60,9 +60,6 @@ impl Resolved {
     }
 }
 
-/// Resolves the paste of the bodies with the suffixes 41 and 42, which the
-/// body map binds to the slots 600 and 601, in a scope whose operand record 41
-/// selects slot 9. `input` is the stored state before the paste.
 fn paste(input: Option<Topology>) -> Resolved {
     let creator = scope_at(DesignFeatureKind::Extrude, CREATOR);
     let copies = serde_json::from_str(
@@ -78,9 +75,6 @@ fn paste(input: Option<Topology>) -> Resolved {
     Resolved::new(&extract.source, marks, losses)
 }
 
-/// `operation` of `scope` after its picks resolve in the state `input` that
-/// `creator` leaves, where the body map binds the suffixes 41 and 42 to the
-/// slots 600 and 601.
 fn settled(
     creator: DesignParameterScope,
     scope: DesignParameterScope,
@@ -109,9 +103,10 @@ fn settled(
     };
     records.design_body_bindings[1].asm_body_key = 10;
     let mut marks = Vec::new();
-    let mut losses = vec![F3dLossCode::FeatureDesignOperandNative.note(format!(
-        "feature {paste_id}: the design operation states all or part of source in the terms of the source alone."
-    ))];
+    let mut losses = vec![crate::design_v11::state_picks::native_operand_loss(
+        &paste_id,
+        &BTreeSet::from(["source".to_owned()]),
+    )];
     resolve(
         &mut ir,
         &records,
@@ -172,10 +167,9 @@ fn a_paste_source_outside_the_input_state_keeps_its_native_operand() {
     }
 }
 
-/// The source of a moved body, which the link of its result names.
 #[test]
 fn the_source_of_a_moved_body_resolves_in_the_input_state() {
-    use crate::records::feature::base_feature::{
+    use cadmpeg_f3d_native::records::feature::base_feature::{
         DesignBaseFeatureConstruction, DesignBaseFeatureEntry, DesignMovedBody,
     };
     let creator = scope_at(DesignFeatureKind::Extrude, CREATOR);
@@ -192,13 +186,13 @@ fn the_source_of_a_moved_body_resolves_in_the_input_state() {
             owner_reference_offset: 0,
             copy_sources: Vec::new(),
             owner_timeline_name: None,
-            moved_bodies: vec![DesignMovedBody {
-                source: crate::records::identity::Located {
+            moved_bodies: vec![DesignMovedBody::placed(
+                cadmpeg_f3d_native::records::identity::Located {
                     value: 41,
                     offset: 0,
                 },
-                transform: None,
-            }],
+                None,
+            )],
         })),
         SCOPE,
     );
@@ -208,12 +202,7 @@ fn the_source_of_a_moved_body_resolves_in_the_input_state() {
         tessellations: Vec::new(),
         origin: StoredOrigin::Linked(Box::new(Link {
             source: Some(selections::selection(picks).unwrap()),
-            document: None,
-            transform: None,
-            scale: None,
-            associative: None,
-            state: None,
-            native_ref: None,
+            ..Link::new()
         })),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

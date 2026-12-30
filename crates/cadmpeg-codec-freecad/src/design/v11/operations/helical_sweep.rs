@@ -3,22 +3,18 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::PostStep;
 use cadmpeg_ir::design::ops::swept::{
     HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixTaper, SpiralLaw,
 };
-use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength, PositiveLength};
 
 use crate::design::helical_sweep::{ReadHelicalSweep, ReadHelixMode};
 
 use super::{
     axis_frame, kinds, sloped, stated_boolean, BodyForm, Construction, ConstructionInput,
-    Dimension, FeatureOperation, InputReference, LossNote, NativeOption, SolidOutput, Stating,
+    FeatureOperation, InputReference, LossNote, NativeOption, SolidOutput, Stating,
 };
 
-/// The design sweep of `read`, and whether a stored operand is not in it. A
-/// value `Mode` does not drive follows from the stated ones.
 pub(super) fn state(
     read: &ReadHelicalSweep,
     stating: &Stating<'_>,
@@ -103,17 +99,11 @@ pub(super) fn state(
             .reference
             .iter()
             .map(|selection| ConstructionInput {
-                role: None,
                 reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
-                value: None,
-                reversed: None,
+                ..ConstructionInput::new()
             })
             .collect(),
-        after: if read.reversed {
-            vec![PostStep::Flip(stating.flag("Reversed", true))]
-        } else {
-            Vec::new()
-        },
+        after: stating.flips("Reversed", read.reversed),
         solution: None,
         mode: None,
         resolved,
@@ -136,23 +126,20 @@ pub(super) fn state(
         );
     }
     let operation = FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-        section: HelicalSection::Profile(profile),
-        helix: Helix {
-            placement,
-            start: None,
-            shape,
-            hand: Some(Dimension::Literal(if read.left_handed {
-                Hand::Left
-            } else {
-                Hand::Right
-            })),
-        },
-        output: SolidOutput {
-            body: Some(BodyForm::Solid),
-            boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
-        },
         native_options,
         source_settings,
+        ..HelicalSweep::new(
+            HelicalSection::Profile(profile),
+            Helix {
+                hand: Some(stating.hand(read.left_handed)),
+                ..Helix::new(placement, shape)
+            },
+            SolidOutput {
+                body: Some(BodyForm::Solid),
+                boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
+                ..SolidOutput::new()
+            },
+        )
     }));
     (
         operation,

@@ -5,51 +5,18 @@ use anyhow::anyhow;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::report::MeasureReport;
 use cadmpeg_measure::{FaceFilter, RadiusRange, Selection, SurfaceKind};
-use clap::{Args, ValueEnum};
+use clap::builder::{PossibleValuesParser, TypedValueParser as _};
+use clap::Args;
 
 use crate::application::refusal::ApplicationError;
 use crate::selection::{select, Candidate, Selector};
 
-/// A canonical surface kind on the command line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum KindArg {
-    /// A plane.
-    Plane,
-    /// A circular cylinder.
-    Cylinder,
-    /// A cone.
-    Cone,
-    /// A sphere.
-    Sphere,
-    /// A torus.
-    Torus,
-    /// A NURBS surface.
-    Nurbs,
-    /// A polygonal surface.
-    Polygonal,
-    /// A procedural surface.
-    Procedural,
-    /// An unknown surface.
-    Unknown,
+fn kind_parser() -> impl clap::builder::TypedValueParser<Value = SurfaceKind> {
+    PossibleValuesParser::new(SurfaceKind::ALL.map(SurfaceKind::as_str)).try_map(|text| {
+        SurfaceKind::parse(&text).ok_or_else(|| format!("unknown surface kind: {text}"))
+    })
 }
 
-impl From<KindArg> for SurfaceKind {
-    fn from(kind: KindArg) -> Self {
-        match kind {
-            KindArg::Plane => Self::Plane,
-            KindArg::Cylinder => Self::Cylinder,
-            KindArg::Cone => Self::Cone,
-            KindArg::Sphere => Self::Sphere,
-            KindArg::Torus => Self::Torus,
-            KindArg::Nurbs => Self::Nurbs,
-            KindArg::Polygonal => Self::Polygonal,
-            KindArg::Procedural => Self::Procedural,
-            KindArg::Unknown => Self::Unknown,
-        }
-    }
-}
-
-/// A radius range: `MIN..MAX`, `MIN..`, `..MAX`, or `R`.
 #[derive(Debug, Clone)]
 pub(crate) struct RadiusArg {
     text: String,
@@ -60,12 +27,12 @@ fn radius_bound(text: &str) -> Result<Option<cadmpeg_ir::scalar::NonNegativeLeng
     if text.is_empty() {
         return Ok(None);
     }
-    let value: f64 = text
-        .parse()
-        .map_err(|_| format!("{text:?} is not a number"))?;
-    cadmpeg_ir::scalar::NonNegativeLength::new(value)
-        .map(Some)
-        .ok_or_else(|| format!("{text:?} is not a finite non-negative length"))
+    crate::parse_f64(
+        text,
+        cadmpeg_ir::scalar::NonNegativeLength::new,
+        "a finite non-negative length",
+    )
+    .map(Some)
 }
 
 fn parse_radius(text: &str) -> Result<RadiusArg, String> {
@@ -110,7 +77,6 @@ pub(crate) struct HistoryArgs {
 }
 
 impl HistoryArgs {
-    /// Whether the command reads design records.
     pub(crate) fn needs_design(&self) -> bool {
         self.evaluation.is_some() || self.config.is_some() || self.reject_stale
     }
@@ -154,8 +120,8 @@ pub(crate) struct SelectionArgs {
     #[arg(long = "edges")]
     all_edges: bool,
     /// Keep face rows of these canonical surface kinds.
-    #[arg(long, value_enum, value_delimiter = ',', value_name = "KIND")]
-    kind: Vec<KindArg>,
+    #[arg(long, value_parser = kind_parser(), value_delimiter = ',', value_name = "KIND")]
+    kind: Vec<SurfaceKind>,
     /// Keep face rows whose radius lies in RANGE: `MIN..MAX`, `MIN..`,
     /// `..MAX`, or `R`. The radius is a cylinder's radius, a sphere's radius
     /// or a torus's tube radius; other faces never match.
@@ -163,7 +129,6 @@ pub(crate) struct SelectionArgs {
     radius: Option<RadiusArg>,
 }
 
-/// The one table `--tsv` prints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Level {
     Bodies,
@@ -173,22 +138,18 @@ pub(super) enum Level {
 }
 
 impl SelectionArgs {
-    /// Whether a face selector or filter is given.
     pub(super) fn face_level(&self) -> bool {
         !self.faces.is_empty() || self.all_faces || !self.kind.is_empty() || self.radius.is_some()
     }
 
-    /// Whether an edge selector is given.
     pub(super) fn edge_level(&self) -> bool {
         !self.edges.is_empty() || self.all_edges
     }
 
-    /// Whether a surface selector is given.
     pub(super) fn surface_level(&self) -> bool {
         !self.surfaces.is_empty()
     }
 
-    /// The number of row levels other than bodies the selectors select.
     pub(super) fn levels(&self) -> usize {
         [self.face_level(), self.edge_level(), self.surface_level()]
             .into_iter()
@@ -208,8 +169,6 @@ impl SelectionArgs {
         }
     }
 
-    /// Resolve every selector against `ir`. Every unresolved or ambiguous
-    /// selector is reported before the command exits.
     pub(super) fn resolve(&self, ir: &CadIr) -> Result<Selection, ApplicationError> {
         let mut errors = Vec::new();
         let bodies = resolve_all(
@@ -282,22 +241,17 @@ impl SelectionArgs {
             all_faces: self.all_faces,
             all_edges: self.all_edges,
             face_filter: FaceFilter {
-                kinds: self.kind.iter().copied().map(SurfaceKind::from).collect(),
+                kinds: self.kind.clone(),
                 radius: self.radius.as_ref().map(|radius| radius.range),
             },
         })
     }
 
-    /// The note printed when a face or edge selection matches no row.
     pub(super) fn empty_note(&self, report: &MeasureReport) -> Option<String> {
         if self.face_level() && report.faces().is_empty() {
             let mut filters = Vec::new();
             if !self.kind.is_empty() {
-                let kinds: Vec<&str> = self
-                    .kind
-                    .iter()
-                    .map(|kind| SurfaceKind::from(*kind).as_str())
-                    .collect();
+                let kinds: Vec<&str> = self.kind.iter().copied().map(SurfaceKind::as_str).collect();
                 filters.push(format!("--kind {}", kinds.join(",")));
             }
             if let Some(radius) = &self.radius {
@@ -316,7 +270,6 @@ impl SelectionArgs {
     }
 }
 
-/// The arena a selector reads, for messages.
 #[derive(Clone, Copy)]
 struct Arena {
     kind: &'static str,
@@ -324,8 +277,6 @@ struct Arena {
     path: &'static str,
 }
 
-/// Resolve each request against the arena's IDs, once per distinct ID,
-/// recording each failure.
 fn resolve_all<'a, T: Clone + 'a>(
     requests: &[String],
     arena: Arena,
@@ -342,8 +293,6 @@ fn resolve_all<'a, T: Clone + 'a>(
     resolved
 }
 
-/// Resolve each request against the arena's IDs in request order, one ID
-/// per request, by [`crate::selection`], recording each failure.
 fn resolve_each<'a, T: Clone + 'a>(
     requests: &[String],
     arena: Arena,

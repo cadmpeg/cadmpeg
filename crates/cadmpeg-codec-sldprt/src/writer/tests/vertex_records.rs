@@ -19,10 +19,7 @@ fn emitted_vertex_records_keep_body_ownership_and_optional_tolerance() {
         }
         let stream = cadmpeg_parasolid::xt::encode::write_transmit_stream(
             &ir,
-            &crate::writer::emitter_profile(
-                cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
-                0.001,
-            ),
+            &crate::writer::emitter_profile(),
         )
         .unwrap();
         let mut native = crate::test_support::container::outer_header();
@@ -39,7 +36,9 @@ fn emitted_vertex_records_keep_body_ownership_and_optional_tolerance() {
         assert_eq!(geometry.faces.len(), 6);
         assert_eq!(geometry.edges.len(), 12);
         assert_eq!(geometry.vertices.len(), 8);
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+            .unwrap()
+            .is_ok());
         for vertex in &geometry.vertices {
             match (vertex.tolerance, tolerance) {
                 (None, None) => {}

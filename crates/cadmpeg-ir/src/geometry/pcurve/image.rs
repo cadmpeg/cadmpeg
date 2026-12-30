@@ -5,7 +5,7 @@
 //! `t` is the point that the curve has at `t`, but for the [`Departure`]. The
 //! caller compares the departure with the limits of its format.
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{
     CirclePcurve, EllipsePcurve, HyperbolaPcurve, LinePcurve, ParabolaPcurve, PcurveGeometry,
@@ -17,14 +17,10 @@ use crate::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use crate::geometry::SolvedCurveGeometry;
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
-use crate::units::{NonzeroPoint2, OrthonormalFrame3};
+use crate::scalar::{NonzeroPoint2, OrthonormalFrame3};
 
-/// The sine of a tilt that the admission of a frame does not resolve.
 const EPS_FRAME_TILT: f64 = 1.0e-9;
-/// The part of a turn within which a point of a meridian is a pole.
 const EPS_POLE: f64 = 1.0e-12;
-/// The part of the change of a cone radius over one unit of a line within
-/// which a point of the line is the apex.
 const EPS_APEX: f64 = 1.0e-6;
 
 /// A pcurve and the distance of its curve from the surface.
@@ -60,7 +56,6 @@ impl Departure {
     }
 }
 
-/// A conic as `center + a·cos t·x + b·sin t·y`.
 struct Conic {
     center: Point3,
     axis: Vector3,
@@ -96,14 +91,11 @@ impl Conic {
     }
 }
 
-/// The angle at the parameter zero of a line that turns by `turn` for each
-/// radian, moved by whole turns so that the angle at `at` is in `(-π, π]`.
 fn principal_start(start: f64, turn: f64, at: f64) -> f64 {
     let turns = ((turn.mul_add(at, start) - PI) / TAU).ceil();
     start - turns * TAU
 }
 
-/// `direction` scaled to the length one.
 fn unit(direction: Point2) -> Point2 {
     let length = (direction.u * direction.u + direction.v * direction.v).sqrt();
     Point2::new(direction.u / length, direction.v / length)
@@ -157,12 +149,7 @@ impl PlaneSurface {
             SolvedCurveGeometry::Parabola(parabola) => {
                 let ([vertex, x, y], departure) = conic(parabola.vertex().get(), parabola.frame());
                 let focal = parabola.focal_distance().get();
-                // A curve has at `t` the coordinates `focal·t²` and `2·focal·t`.
-                // A pcurve has `t²/(4·focal)` and `t`, so the axes hold the rest.
-                let speed = 2.0 * focal;
-                let x = Point2::new(speed * speed * x.u, speed * speed * x.v);
-                let y = Point2::new(speed * y.u, speed * y.v);
-                let pcurve = ParabolaPcurve::try_new(vertex, x, y, focal);
+                let pcurve = ParabolaPcurve::with_curve_parameter(vertex, x, y, focal);
                 (pcurve.map(PcurveGeometry::Parabola), departure)
             }
             SolvedCurveGeometry::Hyperbola(hyperbola) => {
@@ -200,9 +187,6 @@ impl PlaneSurface {
         Ok(pcurve.ok().map(|pcurve| CurveImage { pcurve, departure }))
     }
 
-    /// The center and the axes of a conic in the plane, and the departure of
-    /// the conic. The second axis is perpendicular to the first, on the side
-    /// that the direction of the conic states.
     fn conic_frame(&self, center: Point3, frame: &OrthonormalFrame3) -> ([Point2; 3], Departure) {
         let normal = *self.frame().axis().as_raw();
         let axis = *frame.axis().as_raw();
@@ -327,7 +311,6 @@ impl RevolvedForm {
         .map(Some)
     }
 
-    /// The image of a conic about the axis.
     fn parallel(&self, conic: &Conic, at: f64) -> Option<CurveImage> {
         let relative = conic.center.vector_from(self.origin);
         let height = relative.dot(self.z);
@@ -344,8 +327,6 @@ impl RevolvedForm {
                         (sine.portable_hypot(cosine) - radius.abs()).abs(),
                     )
                 };
-                // The circle meets the plane of the profile on both sides of
-                // the axis. The side of the profile center comes first.
                 let near = conic.semiaxes[0].copysign(if offset == 0.0 { radius } else { offset });
                 let (near, far) = (station(near), station(-near));
                 let (v, local, mismatch) = if far.2 < near.2 { far } else { near };
@@ -357,7 +338,6 @@ impl RevolvedForm {
             (side * (conic.x.dot(self.y) / ratio) + 0.0).portable_atan2(side * conic.x.dot(self.x));
         let turn = 1.0_f64.copysign(conic.axis.dot(self.z));
         let (sin, cos) = u.portable_sin_cos();
-        // The semiaxes of the conic turned level, against those of the section.
         let level = Point2::new(conic.x.dot(self.x), conic.x.dot(self.y));
         let length = level.u.portable_hypot(level.v);
         let (x, y) = (level.u / length, level.v / length);
@@ -379,7 +359,6 @@ impl RevolvedForm {
         })
     }
 
-    /// The image of a circle in a plane through the axis.
     fn meridian(&self, circle: &Conic, at: f64) -> Option<CurveImage> {
         let RevolvedProfile::Circular { offset, radius } = self.profile else {
             return None;
@@ -387,8 +366,6 @@ impl RevolvedForm {
         let side = 1.0_f64.copysign(radius);
         let relative = circle.center.vector_from(self.origin);
         let (outward, gap) = if offset == 0.0 {
-            // Both halves of the great circle have an angle. The image takes
-            // the one that the circle is on at `at`, or enters from a pole.
             let equator = self.z.cross(circle.axis).unit()?;
             let (sin, cos) = at.portable_sin_cos();
             let (x, y) = (circle.x.dot(equator), circle.y.dot(equator));
@@ -425,7 +402,6 @@ impl RevolvedForm {
         })
     }
 
-    /// The image of a generator of a cylinder or a cone.
     fn generator(&self, line: &LineCurve, at: f64) -> Option<CurveImage> {
         let RevolvedProfile::Ruled { slope, ratio, .. } = self.profile else {
             return None;
@@ -436,7 +412,6 @@ impl RevolvedForm {
         let height = rate.mul_add(at, start);
         let local = self.radius_at(height);
         let radial = relative + direction.scale(at) - self.z.scale(height);
-        // The point has no angle at the apex. There the direction states it.
         let lean = slope * rate;
         let (witness, side) = if local.abs() > EPS_APEX * lean.abs() {
             (radial, 1.0_f64.copysign(local))
@@ -458,7 +433,6 @@ impl RevolvedForm {
         })
     }
 
-    /// The image of an ellipse that a plane cuts from a circular cylinder.
     fn section(&self, ellipse: &Conic, radius: f64) -> Option<CurveImage> {
         let relative = ellipse.center.vector_from(self.origin);
         let first = ellipse.x.scale(ellipse.semiaxes[0]);
@@ -487,6 +461,64 @@ impl RevolvedForm {
                 tilt: 0.0,
             },
         })
+    }
+}
+
+/// The parameters in `range`, farther than `margin` from its ends, at which a
+/// great circle meets the axis. Its latitude is `phase` plus the parameter.
+pub fn meridian_poles(
+    [start, end]: [f64; 2],
+    phase: f64,
+    margin: f64,
+) -> impl Iterator<Item = f64> {
+    let first = ((start + phase - FRAC_PI_2) / PI).ceil();
+    std::iter::successors(Some(first), |&step| {
+        Some(step + 1.0).filter(|next| *next > step)
+    })
+    .map(move |step| step * PI + FRAC_PI_2 - phase)
+    .take_while(move |pole| *pole < end - margin)
+    .filter(move |pole| *pole > start + margin)
+}
+
+impl LinePcurve {
+    /// The pieces over `range` of a path in the chart of a sphere, each with
+    /// the line whose latitude stays within the poles. A path along which the
+    /// angle changes has one piece. A pole splits nothing off within the angle
+    /// `margin` of an end of the path.
+    pub fn pieces_between_poles(
+        &self,
+        range: [f64; 2],
+        margin: f64,
+    ) -> impl Iterator<Item = (Self, [f64; 2])> {
+        let (line, origin) = (*self, self.origin().get());
+        let rate = *self.direction().as_raw();
+        let speed = rate.v.abs();
+        let turned = range.map(|at| at * speed);
+        let poles = (rate.u == 0.0)
+            .then(|| meridian_poles(turned, origin.v * rate.v.signum(), margin))
+            .into_iter()
+            .flatten()
+            .map(move |pole| pole / speed);
+        poles
+            .chain(std::iter::once(range[1]))
+            .scan(range[0], |from, to| Some([std::mem::replace(from, to), to]))
+            .map(move |piece| {
+                let latitude = rate.v.mul_add(piece[0].midpoint(piece[1]), origin.v);
+                let half_turns = (latitude / PI).round();
+                if rate.u != 0.0 || half_turns == 0.0 {
+                    return (line, piece);
+                }
+                let (origin, rate) = if half_turns.rem_euclid(2.0) == 0.0 {
+                    (Point2::new(origin.u, origin.v - half_turns * PI), rate)
+                } else {
+                    let opposite = if origin.u > 0.0 { -PI } else { PI };
+                    (
+                        Point2::new(origin.u + opposite, half_turns * PI - origin.v),
+                        Point2::new(0.0, -rate.v),
+                    )
+                };
+                (Self::try_new(origin, rate).unwrap_or(line), piece)
+            })
     }
 }
 

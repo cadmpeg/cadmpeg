@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact legacy class 383, 388 and 412 assembly operand paths.
 
-use cadmpeg_core::decode::{index_from_u32, u64_from_index};
+use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
-use super::assembly_operand_paths::{envelope_search_start, separate_envelopes, unique_envelope};
+use super::assembly_operand_paths::{
+    envelope_search_start, path_locator_body, separate_envelopes, unique_envelope,
+};
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_record_frame;
 use super::shared_frames::exact_same_segment_record_reference;
@@ -24,22 +27,18 @@ use crate::layout::assembly_legacy_class_412_path_425 as class_412_path;
 use crate::layout::assembly_operand_path_locator as path_locator;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly::DesignAssemblyOperandFrame;
-use crate::records::feature::assembly::DesignAssemblyOperandPath;
-use crate::records::feature::assembly::DesignAssemblyOperandPathLink;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandFrame;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPathLink;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 
 pub(super) fn exact_legacy_class_388_scope(
     bytes: &[u8],
     scope: &DesignParameterScope,
 ) -> Option<()> {
-    if scope.class_tag.as_str() != "388"
-        || scope.paired_class_tag.as_str() != "266"
-        || scope.frame_length() != u64_from_index(class_388_assemble::LEN)
-        || scope.reference_members().len()
-            != index_from_u32(class_388_assemble::REFERENCE_COUNT_VALUE)
+    if scope.reference_members().len() != index_from_u32(class_388_assemble::REFERENCE_COUNT_VALUE)
     {
         return None;
     }
@@ -195,31 +194,15 @@ pub(super) fn exact_legacy_class_383_operand_paths(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     frames: &[DesignAssemblyOperandFrame; 2],
-) -> Result<Option<[DesignAssemblyOperandPath; 2]>, CodecError> {
-    (|| {
-        if !crate::design::assembly::legacy_class_383_258_scope(
-            scope.frame_length(),
-            scope.class_tag.as_str(),
-            scope.paired_class_tag.as_str(),
-        ) || scope.reference_members().len() != 38
-        {
-            return None;
-        }
-        let [first, second] = CLASS_383_OPERAND_SPECS;
-        Some(Ok([
-            match exact_legacy_class_383_operand_path(bytes, records, scope, &frames[0], first) {
-                Ok(Some(value)) => value,
-                Ok(None) => return None,
-                Err(error) => return Some(Err(error)),
-            },
-            match exact_legacy_class_383_operand_path(bytes, records, scope, &frames[1], second) {
-                Ok(Some(value)) => value,
-                Ok(None) => return None,
-                Err(error) => return Some(Err(error)),
-            },
-        ]))
-    })()
-    .transpose()
+) -> Option<[DesignAssemblyOperandPath; 2]> {
+    if scope.reference_members().len() != 38 {
+        return None;
+    }
+    let [first, second] = CLASS_383_OPERAND_SPECS;
+    Some([
+        exact_legacy_class_383_operand_path(bytes, records, scope, &frames[0], first)?,
+        exact_legacy_class_383_operand_path(bytes, records, scope, &frames[1], second)?,
+    ])
 }
 
 fn exact_legacy_class_383_operand_path(
@@ -228,339 +211,301 @@ fn exact_legacy_class_383_operand_path(
     scope: &DesignParameterScope,
     frame: &DesignAssemblyOperandFrame,
     spec: LegacyClass383OperandSpec,
-) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
-    (|| {
-        let member = |ordinal| scope.reference_members().values().nth(ordinal).copied();
-        let leading_record_index = member(spec.leading_ordinal)?;
-        let leading_identity_record_index = member(spec.leading_identity_ordinal)?;
-        let child_record_index = member(spec.child_ordinal)?;
-        let child_identity_record_index = member(spec.child_identity_ordinal)?;
-        let first_face_record_index = member(spec.first_face_ordinal)?;
-        let first_face_identity_record_index = member(spec.first_face_identity_ordinal)?;
-        let second_face_record_index = member(spec.second_face_ordinal)?;
-        let second_face_identity_record_index = member(spec.second_face_identity_ordinal)?;
-        let carrier_record_index = member(spec.carrier_ordinal)?;
-        let [Some(a), Some(b), Some(c), Some(d)] =
-            [0, 1, 2, 3].map(|ordinal| member(spec.placement_owner_start.checked_add(ordinal)?))
-        else {
-            return None;
-        };
-        let placement_owners = [a, b, c, d];
-        let (leading_at, leading_paired_at) = exact_record_frame(
-            bytes,
-            records,
-            leading_record_index,
-            ["387", "258"],
-            class_383_leading::LEN,
-        )?;
-        let (leading_identity_at, _) = exact_record_frame(
-            bytes,
-            records,
-            leading_identity_record_index,
-            ["359", "258"],
-            class_383_identity::LEN,
-        )?;
-        let (child_at, child_paired_at) = exact_record_frame(
-            bytes,
-            records,
-            child_record_index,
-            ["387", "258"],
-            class_383_child::LEN,
-        )?;
-        let (child_identity_at, _) = exact_record_frame(
-            bytes,
-            records,
-            child_identity_record_index,
-            ["359", "258"],
-            class_383_identity::LEN,
-        )?;
-        let (first_face_at, _) = exact_record_frame(
-            bytes,
-            records,
-            first_face_record_index,
-            ["394", "258"],
-            class_383_face::LEN,
-        )?;
-        let (first_face_identity_at, _) = exact_record_frame(
-            bytes,
-            records,
-            first_face_identity_record_index,
-            ["359", "258"],
-            class_383_identity::LEN,
-        )?;
-        let (second_face_at, _) = exact_record_frame(
-            bytes,
-            records,
-            second_face_record_index,
-            ["394", "258"],
-            class_383_face::LEN,
-        )?;
-        let (second_face_identity_at, _) = exact_record_frame(
-            bytes,
-            records,
-            second_face_identity_record_index,
-            ["359", "258"],
-            class_383_identity::LEN,
-        )?;
-        let (carrier_at, carrier_paired_at) = exact_record_frame(
-            bytes,
-            records,
-            carrier_record_index,
-            ["378", "258"],
-            class_383_carrier::LEN,
-        )?;
-        let structural_checks = [
-            leading_paired_at == leading_at.checked_add(class_383_leading::LEN)?,
-            child_paired_at == child_at.checked_add(class_383_child::LEN)?,
-            marked_record_reference(
-                bytes,
-                leading_at.checked_add(class_383_leading::IDENTITY_REFERENCE)?,
-            ) == Some(leading_identity_record_index),
-            marked_record_reference(
-                bytes,
-                leading_at.checked_add(class_383_leading::SCOPE_REFERENCE)?,
-            ) == Some(scope.record_index),
-            marked_record_reference(
-                bytes,
-                child_at.checked_add(class_383_child::IDENTITY_REFERENCE)?,
-            ) == Some(child_identity_record_index),
-            marked_record_reference(
-                bytes,
-                child_at.checked_add(class_383_child::LEADING_REFERENCE)?,
-            ) == Some(leading_record_index),
-            marked_record_reference(
-                bytes,
-                child_at.checked_add(class_383_child::SCOPE_REFERENCE)?,
-            ) == Some(scope.record_index),
-            marked_record_reference(
-                bytes,
-                first_face_at.checked_add(class_383_face::IDENTITY_REFERENCE)?,
-            ) == Some(first_face_identity_record_index),
-            marked_record_reference(
-                bytes,
-                first_face_at.checked_add(class_383_face::SCOPE_REFERENCE)?,
-            ) == Some(scope.record_index),
-            marked_record_reference(
-                bytes,
-                second_face_at.checked_add(class_383_face::IDENTITY_REFERENCE)?,
-            ) == Some(second_face_identity_record_index),
-            marked_record_reference(
-                bytes,
-                second_face_at.checked_add(class_383_face::SCOPE_REFERENCE)?,
-            ) == Some(scope.record_index),
-            marked_record_reference(
-                bytes,
-                leading_identity_at.checked_add(class_383_identity::SCOPE_REFERENCE)?,
-            ) == Some(scope.record_index),
-            marked_record_reference(
-                bytes,
-                child_identity_at.checked_add(class_383_identity::SCOPE_REFERENCE)?,
-            ) == Some(scope.record_index),
-            marked_record_reference(
-                bytes,
-                first_face_identity_at.checked_add(class_383_identity::SCOPE_REFERENCE)?,
-            ) == Some(scope.record_index),
-            marked_record_reference(
-                bytes,
-                second_face_identity_at.checked_add(class_383_identity::SCOPE_REFERENCE)?,
-            ) == Some(scope.record_index),
-            marked_record_reference(
-                bytes,
-                carrier_at.checked_add(class_383_carrier::CHILD_REFERENCE)?,
-            ) == Some(child_record_index),
-            marked_record_reference(
-                bytes,
-                carrier_at.checked_add(class_383_carrier::SECOND_FACE_REFERENCE)?,
-            ) == Some(second_face_record_index),
-            marked_record_reference(
-                bytes,
-                carrier_at.checked_add(class_383_carrier::FIRST_FACE_REFERENCE)?,
-            ) == Some(first_face_record_index),
-            marked_record_reference(
-                bytes,
-                carrier_at.checked_add(class_383_carrier::REPEATED_CHILD_REFERENCE)?,
-            ) == Some(child_record_index),
-            marked_record_reference(
-                bytes,
-                carrier_at.checked_add(class_383_carrier::REPEATED_FIRST_FACE_REFERENCE)?,
-            ) == Some(first_face_record_index),
-            marked_record_reference(
-                bytes,
-                carrier_at.checked_add(class_383_carrier::REPEATED_SECOND_FACE_REFERENCE)?,
-            ) == Some(second_face_record_index),
-            marked_record_reference(
-                bytes,
-                carrier_at.checked_add(class_383_carrier::SCOPE_REFERENCE)?,
-            ) == Some(scope.record_index),
-            carrier_paired_at == carrier_at.checked_add(class_383_carrier::LEN)?,
-            rigid_transform_at(bytes, carrier_at.checked_add(class_383_carrier::TRANSFORM)?)?
-                == frame.transform,
-        ];
-        if structural_checks.iter().any(|check| !check) {
-            return None;
-        }
-        for (ordinal, record_index) in placement_owners.into_iter().enumerate() {
-            if marked_record_reference(
-                bytes,
-                carrier_at.checked_add(
-                    class_383_carrier::PLACEMENT_OWNER_REFERENCES
-                        .checked_add(ordinal * ASSEMBLY_MARKED_REFERENCE_LEN)?,
-                )?,
-            ) != Some(record_index)
-            {
-                return None;
-            }
-        }
-        let (
-            leading_occurrence_guid,
-            leading_identity_guid,
-            occurrence_guid_offset,
-            identity_guid_offset,
-        ) = match exact_legacy_class_383_identity_guids(bytes, leading_identity_at) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        for identity_at in [
-            child_identity_at,
-            first_face_identity_at,
-            second_face_identity_at,
-        ] {
-            let (occurrence_guid, identity_guid, _, _) =
-                match exact_legacy_class_383_identity_guids(bytes, identity_at) {
-                    Ok(Some(value)) => value,
-                    Ok(None) => return None,
-                    Err(error) => return Some(Err(error)),
-                };
-            if occurrence_guid != leading_occurrence_guid || identity_guid != leading_identity_guid
-            {
-                return None;
-            }
-        }
-        let scope_at = usize::try_from(scope.byte_offset()).ok()?;
-        let locator_reference_at = scope_at.checked_add(spec.scope_operand_reference_offset)?;
-        let (locator_record_index, locator_reference_offset) =
-            exact_same_segment_record_reference(bytes, locator_reference_at)?;
-        if locator_record_index != carrier_record_index {
-            return None;
-        }
-        let (scope_record_index, locator_scope_reference_offset) =
-            exact_same_segment_record_reference(
-                bytes,
-                carrier_at.checked_add(class_383_carrier::SCOPE_REFERENCE)?,
-            )?;
-        if scope_record_index != scope.record_index {
-            return None;
-        }
-        let (_, wrapper_reference_offset) = exact_same_segment_record_reference(
+) -> Option<DesignAssemblyOperandPath> {
+    let member = |ordinal| scope.reference_members().values().nth(ordinal).copied();
+    let leading_record_index = member(spec.leading_ordinal)?;
+    let leading_identity_record_index = member(spec.leading_identity_ordinal)?;
+    let child_record_index = member(spec.child_ordinal)?;
+    let child_identity_record_index = member(spec.child_identity_ordinal)?;
+    let first_face_record_index = member(spec.first_face_ordinal)?;
+    let first_face_identity_record_index = member(spec.first_face_identity_ordinal)?;
+    let second_face_record_index = member(spec.second_face_ordinal)?;
+    let second_face_identity_record_index = member(spec.second_face_identity_ordinal)?;
+    let carrier_record_index = member(spec.carrier_ordinal)?;
+    let [Some(a), Some(b), Some(c), Some(d)] =
+        [0, 1, 2, 3].map(|ordinal| member(spec.placement_owner_start.checked_add(ordinal)?))
+    else {
+        return None;
+    };
+    let placement_owners = [a, b, c, d];
+    let (leading_at, leading_paired_at) = exact_record_frame(
+        bytes,
+        records,
+        leading_record_index,
+        ["387", "258"],
+        class_383_leading::LEN,
+    )?;
+    let (leading_identity_at, _) = exact_record_frame(
+        bytes,
+        records,
+        leading_identity_record_index,
+        ["359", "258"],
+        class_383_identity::LEN,
+    )?;
+    let (child_at, child_paired_at) = exact_record_frame(
+        bytes,
+        records,
+        child_record_index,
+        ["387", "258"],
+        class_383_child::LEN,
+    )?;
+    let (child_identity_at, _) = exact_record_frame(
+        bytes,
+        records,
+        child_identity_record_index,
+        ["359", "258"],
+        class_383_identity::LEN,
+    )?;
+    let (first_face_at, _) = exact_record_frame(
+        bytes,
+        records,
+        first_face_record_index,
+        ["394", "258"],
+        class_383_face::LEN,
+    )?;
+    let (first_face_identity_at, _) = exact_record_frame(
+        bytes,
+        records,
+        first_face_identity_record_index,
+        ["359", "258"],
+        class_383_identity::LEN,
+    )?;
+    let (second_face_at, _) = exact_record_frame(
+        bytes,
+        records,
+        second_face_record_index,
+        ["394", "258"],
+        class_383_face::LEN,
+    )?;
+    let (second_face_identity_at, _) = exact_record_frame(
+        bytes,
+        records,
+        second_face_identity_record_index,
+        ["359", "258"],
+        class_383_identity::LEN,
+    )?;
+    let (carrier_at, carrier_paired_at) = exact_record_frame(
+        bytes,
+        records,
+        carrier_record_index,
+        ["378", "258"],
+        class_383_carrier::LEN,
+    )?;
+    let structural_checks = [
+        leading_paired_at == leading_at.checked_add(class_383_leading::LEN)?,
+        child_paired_at == child_at.checked_add(class_383_child::LEN)?,
+        marked_record_reference(
             bytes,
             leading_at.checked_add(class_383_leading::IDENTITY_REFERENCE)?,
-        )?;
-        DesignAssemblyOperandPath::try_new(
-            DesignAssemblyOperandPathLink {
-                locator_reference_offset,
-                locator_record_index,
-                locator_class_tag: "378".to_owned().try_into().ok()?,
-                locator_byte_offset: u64::try_from(carrier_at).ok()?,
-                locator_scope_reference_offset,
-                wrapper_record_index: leading_identity_record_index,
-                wrapper_reference_offset,
-                wrapper_class_tag: "359".to_owned().try_into().ok()?,
-                wrapper_byte_offset: u64::try_from(leading_identity_at).ok()?,
-                path_reference_offset: occurrence_guid_offset,
-            },
-            leading_identity_record_index,
-            "359".to_owned().try_into().ok()?,
-            u64::try_from(leading_identity_at).ok()?,
-            vec![crate::records::identity::Located {
-                value: leading_occurrence_guid.into(),
-                offset: occurrence_guid_offset,
-            }],
-            vec![crate::records::identity::Located {
-                value: leading_identity_guid,
-                offset: identity_guid_offset,
-            }],
+        ) == Some(leading_identity_record_index),
+        marked_record_reference(
+            bytes,
+            leading_at.checked_add(class_383_leading::SCOPE_REFERENCE)?,
+        ) == Some(scope.record_index),
+        marked_record_reference(
+            bytes,
+            child_at.checked_add(class_383_child::IDENTITY_REFERENCE)?,
+        ) == Some(child_identity_record_index),
+        marked_record_reference(
+            bytes,
+            child_at.checked_add(class_383_child::LEADING_REFERENCE)?,
+        ) == Some(leading_record_index),
+        marked_record_reference(
+            bytes,
+            child_at.checked_add(class_383_child::SCOPE_REFERENCE)?,
+        ) == Some(scope.record_index),
+        marked_record_reference(
+            bytes,
+            first_face_at.checked_add(class_383_face::IDENTITY_REFERENCE)?,
+        ) == Some(first_face_identity_record_index),
+        marked_record_reference(
+            bytes,
+            first_face_at.checked_add(class_383_face::SCOPE_REFERENCE)?,
+        ) == Some(scope.record_index),
+        marked_record_reference(
+            bytes,
+            second_face_at.checked_add(class_383_face::IDENTITY_REFERENCE)?,
+        ) == Some(second_face_identity_record_index),
+        marked_record_reference(
+            bytes,
+            second_face_at.checked_add(class_383_face::SCOPE_REFERENCE)?,
+        ) == Some(scope.record_index),
+        marked_record_reference(
+            bytes,
+            leading_identity_at.checked_add(class_383_identity::SCOPE_REFERENCE)?,
+        ) == Some(scope.record_index),
+        marked_record_reference(
+            bytes,
+            child_identity_at.checked_add(class_383_identity::SCOPE_REFERENCE)?,
+        ) == Some(scope.record_index),
+        marked_record_reference(
+            bytes,
+            first_face_identity_at.checked_add(class_383_identity::SCOPE_REFERENCE)?,
+        ) == Some(scope.record_index),
+        marked_record_reference(
+            bytes,
+            second_face_identity_at.checked_add(class_383_identity::SCOPE_REFERENCE)?,
+        ) == Some(scope.record_index),
+        marked_record_reference(
+            bytes,
+            carrier_at.checked_add(class_383_carrier::CHILD_REFERENCE)?,
+        ) == Some(child_record_index),
+        marked_record_reference(
+            bytes,
+            carrier_at.checked_add(class_383_carrier::SECOND_FACE_REFERENCE)?,
+        ) == Some(second_face_record_index),
+        marked_record_reference(
+            bytes,
+            carrier_at.checked_add(class_383_carrier::FIRST_FACE_REFERENCE)?,
+        ) == Some(first_face_record_index),
+        marked_record_reference(
+            bytes,
+            carrier_at.checked_add(class_383_carrier::REPEATED_CHILD_REFERENCE)?,
+        ) == Some(child_record_index),
+        marked_record_reference(
+            bytes,
+            carrier_at.checked_add(class_383_carrier::REPEATED_FIRST_FACE_REFERENCE)?,
+        ) == Some(first_face_record_index),
+        marked_record_reference(
+            bytes,
+            carrier_at.checked_add(class_383_carrier::REPEATED_SECOND_FACE_REFERENCE)?,
+        ) == Some(second_face_record_index),
+        marked_record_reference(
+            bytes,
+            carrier_at.checked_add(class_383_carrier::SCOPE_REFERENCE)?,
+        ) == Some(scope.record_index),
+        carrier_paired_at == carrier_at.checked_add(class_383_carrier::LEN)?,
+        rigid_transform_at(bytes, carrier_at.checked_add(class_383_carrier::TRANSFORM)?)?
+            .agrees_with(frame.transform),
+    ];
+    if structural_checks.iter().any(|check| !check) {
+        return None;
+    }
+    for (ordinal, record_index) in placement_owners.into_iter().enumerate() {
+        if marked_record_reference(
+            bytes,
+            carrier_at.checked_add(
+                class_383_carrier::PLACEMENT_OWNER_REFERENCES
+                    .checked_add(ordinal * ASSEMBLY_MARKED_REFERENCE_LEN)?,
+            )?,
+        ) != Some(record_index)
+        {
+            return None;
+        }
+    }
+    let guids = |at| {
+        identity_guid_pair(
+            bytes,
+            at,
+            class_383_identity::OCCURRENCE_GUID,
+            class_383_identity::IDENTITY_GUID,
         )
-        .ok()
-        .map(Ok)
-    })()
-    .transpose()
-}
-
-fn exact_legacy_class_383_identity_guids(
-    bytes: &[u8],
-    start: usize,
-) -> Result<
-    Option<(
-        crate::records::mesh::DesignRelaxedGuidText,
-        crate::records::mesh::DesignRelaxedGuidText,
-        u64,
-        u64,
-    )>,
-    CodecError,
-> {
-    identity_guid_pair(
+    };
+    let (
+        leading_occurrence_guid,
+        leading_identity_guid,
+        occurrence_guid_offset,
+        identity_guid_offset,
+    ) = guids(leading_identity_at)?;
+    for identity_at in [
+        child_identity_at,
+        first_face_identity_at,
+        second_face_identity_at,
+    ] {
+        let (occurrence_guid, identity_guid, _, _) = guids(identity_at)?;
+        if occurrence_guid != leading_occurrence_guid || identity_guid != leading_identity_guid {
+            return None;
+        }
+    }
+    let scope_at = usize::try_from(scope.byte_offset()).ok()?;
+    let locator_reference_at = scope_at.checked_add(spec.scope_operand_reference_offset)?;
+    let (locator_record_index, locator_reference_offset) =
+        exact_same_segment_record_reference(bytes, locator_reference_at)?;
+    if locator_record_index != carrier_record_index {
+        return None;
+    }
+    let (scope_record_index, locator_scope_reference_offset) = exact_same_segment_record_reference(
         bytes,
-        start,
-        class_383_identity::OCCURRENCE_GUID,
-        class_383_identity::IDENTITY_GUID,
+        carrier_at.checked_add(class_383_carrier::SCOPE_REFERENCE)?,
+    )?;
+    if scope_record_index != scope.record_index {
+        return None;
+    }
+    let (_, wrapper_reference_offset) = exact_same_segment_record_reference(
+        bytes,
+        leading_at.checked_add(class_383_leading::IDENTITY_REFERENCE)?,
+    )?;
+    DesignAssemblyOperandPath::try_new(
+        DesignAssemblyOperandPathLink {
+            locator_reference_offset,
+            locator_record_index,
+            locator_class_tag: "378".to_owned().try_into().ok()?,
+            locator_byte_offset: u64::try_from(carrier_at).ok()?,
+            locator_scope_reference_offset,
+            wrapper_record_index: leading_identity_record_index,
+            wrapper_reference_offset,
+            wrapper_class_tag: "359".to_owned().try_into().ok()?,
+            wrapper_byte_offset: u64::try_from(leading_identity_at).ok()?,
+            path_reference_offset: occurrence_guid_offset,
+        },
+        leading_identity_record_index,
+        "359".to_owned().try_into().ok()?,
+        u64::try_from(leading_identity_at).ok()?,
+        vec![cadmpeg_f3d_native::records::identity::Located {
+            value: leading_occurrence_guid.into(),
+            offset: occurrence_guid_offset,
+        }],
+        vec![cadmpeg_f3d_native::records::identity::Located {
+            value: leading_identity_guid,
+            offset: identity_guid_offset,
+        }],
     )
+    .ok()
 }
 
 struct LegacyClass412Path {
     record_index: u32,
     byte_offset: u64,
-    occurrence_guid: crate::records::identity::Located<crate::records::mesh::DesignRelaxedGuidText>,
-    identity_guids:
-        Vec<crate::records::identity::Located<crate::records::mesh::DesignRelaxedGuidText>>,
+    occurrence_guid: cadmpeg_f3d_native::records::identity::Located<
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+    >,
+    identity_guids: Vec<
+        cadmpeg_f3d_native::records::identity::Located<
+            cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+        >,
+    >,
 }
 
 pub(super) fn exact_legacy_class_388_operand_paths(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-) -> Result<Option<[DesignAssemblyOperandPath; 2]>, CodecError> {
-    let parsed = (|| {
-        if !matches!(
-            crate::design::assembly::AssemblyScopeGeneration::new(
-                scope.frame_length(),
-                scope.class_tag.as_str(),
-                scope.paired_class_tag.as_str()
+) -> Option<[DesignAssemblyOperandPath; 2]> {
+    if scope.reference_members().len() != index_from_u32(class_388_assemble::REFERENCE_COUNT_VALUE)
+    {
+        return None;
+    }
+    let scope_at = usize::try_from(scope.byte_offset()).ok()?;
+    let search_start = envelope_search_start(scope)?;
+    let operand_path = |relative_offset: usize| {
+        let (locator_record_index, locator_reference_offset) =
+            exact_same_segment_record_reference(bytes, scope_at.checked_add(relative_offset)?)?;
+        unique_envelope(records, locator_record_index, search_start, |locator_at| {
+            exact_legacy_class_388_operand_path_envelope(
+                bytes,
+                records,
+                scope,
+                locator_record_index,
+                locator_reference_offset,
+                locator_at,
             )
-            .operand_frame_variant(),
-            Some(crate::design::assembly::AssemblyOperandFrameVariant::LegacyClass388)
-        ) || scope.reference_members().len()
-            != index_from_u32(class_388_assemble::REFERENCE_COUNT_VALUE)
-        {
-            return None;
-        }
-        let scope_at = usize::try_from(scope.byte_offset()).ok()?;
-        let search_start = envelope_search_start(scope)?;
-        let operand_path = |relative_offset: usize| {
-            let (locator_record_index, locator_reference_offset) =
-                exact_same_segment_record_reference(bytes, scope_at.checked_add(relative_offset)?)?;
-            unique_envelope(records, locator_record_index, search_start, |locator_at| {
-                exact_legacy_class_388_operand_path_envelope(
-                    bytes,
-                    records,
-                    scope,
-                    locator_record_index,
-                    locator_reference_offset,
-                    locator_at,
-                )
-            })
-            .transpose()
-        };
-        let paths = match (
-            operand_path(class_388_assemble::OPERAND_PATH_LOCATOR_REFERENCES)?,
-            operand_path(class_388_assemble::OPERAND_PATH_LOCATOR_REFERENCES + 11)?,
-        ) {
-            (Ok(first), Ok(second)) => [first, second],
-            (Err(error), _) | (_, Err(error)) => return Some(Err(error)),
-        };
-        separate_envelopes(bytes, &paths).then_some(Ok(paths))
-    })();
-    parsed.transpose()
+        })
+    };
+    let paths = [
+        operand_path(class_388_assemble::OPERAND_PATH_LOCATOR_REFERENCES)?,
+        operand_path(class_388_assemble::OPERAND_PATH_LOCATOR_REFERENCES + 11)?,
+    ];
+    separate_envelopes(bytes, &paths).then_some(paths)
 }
 
 fn exact_legacy_class_388_operand_path_envelope(
@@ -570,50 +515,38 @@ fn exact_legacy_class_388_operand_path_envelope(
     locator_record_index: u32,
     locator_reference_offset: u64,
     locator_at: usize,
-) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
-    let parsed = (|| {
-        let locator_class_tag = exact_indexed_header_at(bytes, locator_at, locator_record_index)?;
-        if locator_class_tag != "451"
-            || next_indexed_record_offset(bytes, locator_at.checked_add(1)?)?
-                != locator_at.checked_add(path_locator::LEN)?
-            || bytes.get(
-                locator_at.checked_add(path_locator::ZERO_RUN_10)?
-                    ..locator_at.checked_add(path_locator::NONZERO_RECORD_REFERENCE)?,
-            )? != [0; 10]
-            || exact_same_segment_record_reference(
-                bytes,
-                locator_at.checked_add(path_locator::NONZERO_RECORD_REFERENCE)?,
-            )?
-            .0 == 0
-            || bytes.get(locator_at.checked_add(path_locator::ZERO_32)?) != Some(&0)
-            || rigid_transform_at(bytes, locator_at.checked_add(path_locator::TRANSFORM)?).is_none()
-            || bytes.get(locator_at.checked_add(path_locator::ZERO_161)?) != Some(&0)
-        {
-            return None;
-        }
-        let (scope_record_index, locator_scope_reference_offset) =
-            exact_same_segment_record_reference(
-                bytes,
-                locator_at.checked_add(path_locator::SCOPE_BACKLINK)?,
-            )?;
-        if scope_record_index != scope.record_index {
-            return None;
-        }
-        let (wrapper_record_index, wrapper_reference_offset) = exact_same_segment_record_reference(
-            bytes,
-            locator_at.checked_add(path_locator::WRAPPER_REFERENCE)?,
-        )?;
-        if wrapper_record_index == 0
-            || View::u32_le_at(bytes, locator_at.checked_add(path_locator::CONSTANT_TWO)?)? != 2
-            || bytes.get(
-                locator_at.checked_add(path_locator::ZERO_TAIL_2)?
-                    ..locator_at.checked_add(path_locator::LEN)?,
-            )? != [0; 2]
-        {
-            return None;
-        }
-        let locator_end = locator_at.checked_add(path_locator::LEN)?;
-        let mut wrapper_candidates = records
+) -> Option<DesignAssemblyOperandPath> {
+    let locator_class_tag = exact_indexed_header_at(bytes, locator_at, locator_record_index)?;
+    if locator_class_tag != "451"
+        || next_indexed_record_offset(bytes, locator_at.checked_add(1)?)?
+            != locator_at.checked_add(path_locator::LEN)?
+    {
+        return None;
+    }
+    path_locator_body(bytes, locator_at)?;
+    let (scope_record_index, locator_scope_reference_offset) = exact_same_segment_record_reference(
+        bytes,
+        locator_at.checked_add(path_locator::SCOPE_BACKLINK)?,
+    )?;
+    if scope_record_index != scope.record_index {
+        return None;
+    }
+    let (wrapper_record_index, wrapper_reference_offset) = exact_same_segment_record_reference(
+        bytes,
+        locator_at.checked_add(path_locator::WRAPPER_REFERENCE)?,
+    )?;
+    if wrapper_record_index == 0
+        || View::u32_le_at(bytes, locator_at.checked_add(path_locator::CONSTANT_TWO)?)? != 2
+        || bytes.get(
+            locator_at.checked_add(path_locator::ZERO_TAIL_2)?
+                ..locator_at.checked_add(path_locator::LEN)?,
+        )? != [0; 2]
+    {
+        return None;
+    }
+    let locator_end = locator_at.checked_add(path_locator::LEN)?;
+    let wrapper_at = sole(
+        records
             .offsets(wrapper_record_index)
             .iter()
             .copied()
@@ -621,117 +554,94 @@ fn exact_legacy_class_388_operand_path_envelope(
             .filter(|wrapper_at| {
                 exact_indexed_header_at(bytes, *wrapper_at, wrapper_record_index).as_deref()
                     == Some("369")
-            });
-        let wrapper_at = wrapper_candidates.next()?;
-        if wrapper_candidates.next().is_some() {
+            }),
+    )?;
+    let wrapper_class_tag = exact_indexed_header_at(bytes, wrapper_at, wrapper_record_index)?;
+    if bytes.get(
+        wrapper_at.checked_add(11)?
+            ..wrapper_at.checked_add(class_369_wrapper_one::WRAPPER_MARKER)?,
+    )? != [0; 10]
+        || bytes.get(wrapper_at.checked_add(class_369_wrapper_one::WRAPPER_MARKER)?) != Some(&1)
+    {
+        return None;
+    }
+    let (path_references, _) = located_references_at(
+        bytes,
+        wrapper_at.checked_add(class_369_wrapper_one::PATH_COUNT)?,
+        false,
+    )?;
+    let path_count = u32::try_from(path_references.len()).ok()?;
+    let wrapper_length = match path_count {
+        class_369_wrapper_one::PATH_COUNT_VALUE => class_369_wrapper_one::LEN,
+        class_369_wrapper_two::PATH_COUNT_VALUE => class_369_wrapper_two::LEN,
+        _ => return None,
+    };
+    let wrapper_end = wrapper_at.checked_add(wrapper_length)?;
+    if next_indexed_record_offset(bytes, wrapper_at.checked_add(1)?)? != wrapper_end
+        || wrapper_record_index
+            != locator_record_index
+                .checked_add(path_count)?
+                .checked_add(1)?
+    {
+        return None;
+    }
+    let mut path_at = next_indexed_record_offset(bytes, locator_end)?;
+    let mut path_records = [None, None];
+    let mut final_path_reference_offset = None;
+    for (ordinal, reference) in (0..path_count).zip(&path_references) {
+        let path_record_index = locator_record_index.checked_add(ordinal)?.checked_add(1)?;
+        if exact_indexed_header_at(bytes, path_at, path_record_index).as_deref() != Some("412") {
             return None;
         }
-        let wrapper_class_tag = exact_indexed_header_at(bytes, wrapper_at, wrapper_record_index)?;
-        if bytes.get(
-            wrapper_at.checked_add(11)?
-                ..wrapper_at.checked_add(class_369_wrapper_one::WRAPPER_MARKER)?,
-        )? != [0; 10]
-            || bytes.get(wrapper_at.checked_add(class_369_wrapper_one::WRAPPER_MARKER)?) != Some(&1)
-        {
+        let path_end = next_indexed_record_offset(bytes, path_at.checked_add(1)?)?;
+        let path = exact_legacy_class_412_path(bytes, path_at, path_record_index, path_end)?;
+        path_records[usize::try_from(ordinal).ok()?] = Some(path);
+        if reference.value != path_record_index {
             return None;
         }
-        let path_count = View::u32_le_at(
-            bytes,
-            wrapper_at.checked_add(class_369_wrapper_one::PATH_COUNT)?,
-        )?;
-        let (wrapper_length, path_reference_offset) = match path_count {
-            value if value == class_369_wrapper_one::PATH_COUNT_VALUE => (
-                class_369_wrapper_one::LEN,
-                class_369_wrapper_one::PATH_REFERENCE,
-            ),
-            value if value == class_369_wrapper_two::PATH_COUNT_VALUE => (
-                class_369_wrapper_two::LEN,
-                class_369_wrapper_two::PATH_REFERENCES,
-            ),
-            _ => return None,
-        };
-        let wrapper_end = wrapper_at.checked_add(wrapper_length)?;
-        if next_indexed_record_offset(bytes, wrapper_at.checked_add(1)?)? != wrapper_end
-            || wrapper_record_index
-                != locator_record_index
-                    .checked_add(path_count)?
-                    .checked_add(1)?
-        {
-            return None;
-        }
-        let mut path_at = next_indexed_record_offset(bytes, locator_end)?;
-        let mut path_records = [None, None];
-        let mut final_path_reference_offset = None;
-        for ordinal in 0..path_count {
-            let path_record_index = locator_record_index.checked_add(ordinal)?.checked_add(1)?;
-            if exact_indexed_header_at(bytes, path_at, path_record_index).as_deref() != Some("412")
-            {
+        if ordinal + 1 == path_count {
+            if path_end != wrapper_at {
                 return None;
             }
-            let path_end = next_indexed_record_offset(bytes, path_at.checked_add(1)?)?;
-            let path =
-                match exact_legacy_class_412_path(bytes, path_at, path_record_index, path_end) {
-                    Ok(Some(path)) => path,
-                    Ok(None) => return None,
-                    Err(error) => return Some(Err(error)),
-                };
-            path_records[usize::try_from(ordinal).ok()?] = Some(path);
-            let (referenced_path_record_index, reference_offset) =
-                exact_same_segment_record_reference(
-                    bytes,
-                    wrapper_at
-                        .checked_add(path_reference_offset)?
-                        .checked_add(usize::try_from(ordinal).ok()?.checked_mul(11)?)?,
-                )?;
-            if referenced_path_record_index != path_record_index {
-                return None;
-            }
-            if ordinal + 1 == path_count {
-                if path_end != wrapper_at {
-                    return None;
-                }
-                final_path_reference_offset = Some(reference_offset);
-            } else {
-                path_at = path_end;
-            }
+            final_path_reference_offset = Some(reference.offset);
+        } else {
+            path_at = path_end;
         }
-        let final_index = usize::try_from(path_count).ok()?.checked_sub(1)?;
-        let final_path = path_records[final_index].take()?;
+    }
+    let final_index = usize::try_from(path_count).ok()?.checked_sub(1)?;
+    let final_path = path_records[final_index].take()?;
 
-        let mut occurrence_guids = Vec::new();
-        for path in path_records.into_iter().flatten() {
-            occurrence_guids.push(crate::records::identity::Located {
-                value: path.occurrence_guid.value.into(),
-                offset: path.occurrence_guid.offset,
-            });
-        }
-        occurrence_guids.push(crate::records::identity::Located {
-            value: final_path.occurrence_guid.value.into(),
-            offset: final_path.occurrence_guid.offset,
+    let mut occurrence_guids = Vec::new();
+    for path in path_records.into_iter().flatten() {
+        occurrence_guids.push(cadmpeg_f3d_native::records::identity::Located {
+            value: path.occurrence_guid.value.into(),
+            offset: path.occurrence_guid.offset,
         });
-        DesignAssemblyOperandPath::try_new(
-            DesignAssemblyOperandPathLink {
-                locator_reference_offset,
-                locator_record_index,
-                locator_class_tag: locator_class_tag.try_into().ok()?,
-                locator_byte_offset: u64::try_from(locator_at).ok()?,
-                locator_scope_reference_offset,
-                wrapper_record_index,
-                wrapper_reference_offset,
-                wrapper_class_tag: wrapper_class_tag.try_into().ok()?,
-                wrapper_byte_offset: u64::try_from(wrapper_at).ok()?,
-                path_reference_offset: final_path_reference_offset?,
-            },
-            final_path.record_index,
-            "412".to_owned().try_into().ok()?,
-            final_path.byte_offset,
-            occurrence_guids,
-            final_path.identity_guids,
-        )
-        .ok()
-        .map(Ok)
-    })();
-    parsed.transpose()
+    }
+    occurrence_guids.push(cadmpeg_f3d_native::records::identity::Located {
+        value: final_path.occurrence_guid.value.into(),
+        offset: final_path.occurrence_guid.offset,
+    });
+    DesignAssemblyOperandPath::try_new(
+        DesignAssemblyOperandPathLink {
+            locator_reference_offset,
+            locator_record_index,
+            locator_class_tag: locator_class_tag.try_into().ok()?,
+            locator_byte_offset: u64::try_from(locator_at).ok()?,
+            locator_scope_reference_offset,
+            wrapper_record_index,
+            wrapper_reference_offset,
+            wrapper_class_tag: wrapper_class_tag.try_into().ok()?,
+            wrapper_byte_offset: u64::try_from(wrapper_at).ok()?,
+            path_reference_offset: final_path_reference_offset?,
+        },
+        final_path.record_index,
+        "412".to_owned().try_into().ok()?,
+        final_path.byte_offset,
+        occurrence_guids,
+        final_path.identity_guids,
+    )
+    .ok()
 }
 
 fn exact_legacy_class_412_path(
@@ -739,81 +649,64 @@ fn exact_legacy_class_412_path(
     start: usize,
     record_index: u32,
     end: usize,
-) -> Result<Option<LegacyClass412Path>, CodecError> {
-    let parsed = (|| {
-        if exact_indexed_header_at(bytes, start, record_index)?.as_str() != "412"
-            || end != start.checked_add(class_412_path::LEN)?
-            || bytes.get(start.checked_add(11)?..start.checked_add(class_412_path::PATH_MARKER)?)?
-                != [0; 10]
-            || bytes.get(start.checked_add(class_412_path::PATH_MARKER)?)
-                != Some(&class_412_path::PATH_MARKER_VALUE)
-            || bytes.get(
-                start.checked_add(class_412_path::PATH_MARKER + 1)?
-                    ..start.checked_add(class_412_path::OCCURRENCE_GUID)?,
-            )? != [0; 3]
-            || View::u64_le_at(
-                bytes,
-                start.checked_add(class_412_path::IDENTITY_SEPARATOR)?,
-            )? != class_412_path::IDENTITY_SEPARATOR_VALUE
-            || View::u32_le_at(bytes, start.checked_add(class_412_path::PATH_TAIL_COUNT)?)?
-                != class_412_path::PATH_TAIL_COUNT_VALUE
-            || bytes.get(start.checked_add(class_412_path::PATH_TAIL_COUNT + 4)?..end)? != [0; 8]
-        {
-            return None;
-        }
-        let (occurrence_guid, occurrence_end) = match fixed_relaxed_guid_text(
+) -> Option<LegacyClass412Path> {
+    if exact_indexed_header_at(bytes, start, record_index)?.as_str() != "412"
+        || end != start.checked_add(class_412_path::LEN)?
+        || bytes.get(start.checked_add(11)?..start.checked_add(class_412_path::PATH_MARKER)?)?
+            != [0; 10]
+        || bytes.get(start.checked_add(class_412_path::PATH_MARKER)?)
+            != Some(&class_412_path::PATH_MARKER_VALUE)
+        || bytes.get(
+            start.checked_add(class_412_path::PATH_MARKER + 1)?
+                ..start.checked_add(class_412_path::OCCURRENCE_GUID)?,
+        )? != [0; 3]
+        || View::u64_le_at(
             bytes,
-            start.checked_add(class_412_path::OCCURRENCE_GUID)?,
-        ) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
+            start.checked_add(class_412_path::IDENTITY_SEPARATOR)?,
+        )? != class_412_path::IDENTITY_SEPARATOR_VALUE
+        || View::u32_le_at(bytes, start.checked_add(class_412_path::PATH_TAIL_COUNT)?)?
+            != class_412_path::PATH_TAIL_COUNT_VALUE
+        || bytes.get(start.checked_add(class_412_path::PATH_TAIL_COUNT + 4)?..end)? != [0; 8]
+    {
+        return None;
+    }
+    let (occurrence_guid, occurrence_end) =
+        fixed_relaxed_guid_text(bytes, start.checked_add(class_412_path::OCCURRENCE_GUID)?)?;
+    if occurrence_end != start.checked_add(class_412_path::FIRST_IDENTITY_GUID)? {
+        return None;
+    }
+    let identity_offsets = [
+        class_412_path::FIRST_IDENTITY_GUID,
+        class_412_path::SECOND_IDENTITY_GUID,
+        class_412_path::THIRD_IDENTITY_GUID,
+        class_412_path::FOURTH_IDENTITY_GUID,
+    ];
+    let mut identity_guids = Vec::new();
+    for (ordinal, relative_offset) in identity_offsets.iter().copied().enumerate() {
+        let identity_at = start.checked_add(relative_offset)?;
+        let (identity_guid, identity_end) = fixed_relaxed_guid_text(bytes, identity_at)?;
+        let expected_end = match ordinal {
+            0 => class_412_path::SECOND_IDENTITY_GUID,
+            1 => class_412_path::IDENTITY_SEPARATOR,
+            2 => class_412_path::FOURTH_IDENTITY_GUID,
+            3 => class_412_path::PATH_TAIL_COUNT,
+            _ => return None,
         };
-        if occurrence_end != start.checked_add(class_412_path::FIRST_IDENTITY_GUID)? {
+        if identity_end != start.checked_add(expected_end)? {
             return None;
         }
-        let identity_offsets = [
-            class_412_path::FIRST_IDENTITY_GUID,
-            class_412_path::SECOND_IDENTITY_GUID,
-            class_412_path::THIRD_IDENTITY_GUID,
-            class_412_path::FOURTH_IDENTITY_GUID,
-        ];
-        let mut identity_guids = Vec::new();
-        for (ordinal, relative_offset) in identity_offsets.iter().copied().enumerate() {
-            let identity_at = start.checked_add(relative_offset)?;
-            let (identity_guid, identity_end) = match fixed_relaxed_guid_text(bytes, identity_at) {
-                Ok(Some(value)) => value,
-                Ok(None) => return None,
-                Err(error) => return Some(Err(error)),
-            };
-            let expected_end = match ordinal {
-                0 => class_412_path::SECOND_IDENTITY_GUID,
-                1 => class_412_path::IDENTITY_SEPARATOR,
-                2 => class_412_path::FOURTH_IDENTITY_GUID,
-                3 => class_412_path::PATH_TAIL_COUNT,
-                _ => return None,
-            };
-            if identity_end != start.checked_add(expected_end)? {
-                return None;
-            }
-            identity_guids.push(crate::records::identity::Located {
-                value: identity_guid,
-                offset: u64::try_from(identity_at.checked_add(4)?).ok()?,
-            });
-        }
-        Some(Ok(LegacyClass412Path {
-            record_index,
-            byte_offset: u64::try_from(start).ok()?,
-            occurrence_guid: crate::records::identity::Located {
-                value: occurrence_guid,
-                offset: u64::try_from(start.checked_add(class_412_path::OCCURRENCE_GUID + 4)?)
-                    .ok()?,
-            },
-            identity_guids,
-        }))
-    })();
-    parsed.transpose()
+        identity_guids.push(cadmpeg_f3d_native::records::identity::Located {
+            value: identity_guid,
+            offset: u64::try_from(identity_at.checked_add(4)?).ok()?,
+        });
+    }
+    Some(LegacyClass412Path {
+        record_index,
+        byte_offset: u64::try_from(start).ok()?,
+        occurrence_guid: cadmpeg_f3d_native::records::identity::Located {
+            value: occurrence_guid,
+            offset: u64::try_from(start.checked_add(class_412_path::OCCURRENCE_GUID + 4)?).ok()?,
+        },
+        identity_guids,
+    })
 }
-
-#[cfg(test)]
-mod tests;

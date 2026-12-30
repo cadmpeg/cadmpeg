@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use crate::wire::bytes::{AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::{
     parse_consolidated_allocation_record, records_are_contiguous, stated_journal_start,
-    ConsolidatedRecord, SourceExtent,
+    stream_bytes, ConsolidatedRecord, SourceExtent,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -20,7 +20,6 @@ enum AddressTarget {
 struct AllocationLocation {
     scope: usize,
     address: Option<u64>,
-    /// Whether no other record has the source offset or the address.
     unique: bool,
 }
 
@@ -38,11 +37,6 @@ impl<'a> AllocationJournal<'a> {
         Self::build(None, records)
     }
 
-    /// Build an allocation journal that bridges skipped width-4 allocation
-    /// frames (such as `Flag13` governing roots) across logical gaps inside
-    /// a source stream while keeping the same source-prefix address scope. The
-    /// addresses of a source that states its journal count from the journal
-    /// start.
     pub(crate) fn with_sources(
         data: &[u8],
         sources: &[Vec<SourceExtent>],
@@ -80,10 +74,10 @@ impl<'a> AllocationJournal<'a> {
                     bridge_allocation_gap(data, extents, start, record.source_range().start)
                 });
                 if let (Some(_), Some(delta)) = (previous, bridged_increment) {
-                    address = address.and_then(|value| apply_signed_delta(value, delta));
+                    address = address.and_then(|value| value.checked_add_signed(delta));
                 } else {
                     scope = index;
-                    address = apply_signed_delta(0, bridged_increment.unwrap_or(0));
+                    address = 0_u64.checked_add_signed(bridged_increment.unwrap_or(0));
                     if seen_sources.insert(record.source_index()) {
                         source_prefix_scopes.insert(scope);
                     }
@@ -91,7 +85,7 @@ impl<'a> AllocationJournal<'a> {
             }
             address = address
                 .zip(record.token().allocation_delta())
-                .and_then(|(value, delta)| apply_signed_delta(value, delta));
+                .and_then(|(value, delta)| value.checked_add_signed(delta));
             let Some(value) = address else {
                 locations.push(AllocationLocation {
                     scope,
@@ -171,9 +165,6 @@ impl<'a> AllocationJournal<'a> {
         )
     }
 
-    /// Resolve a payload reference of the record at `origin`. A backward form
-    /// counts addresses back from the origin. A forward form names the address
-    /// `value + 1` past the origin.
     pub(crate) fn resolve_reference(
         &self,
         origin: usize,
@@ -197,8 +188,6 @@ impl<'a> AllocationJournal<'a> {
         self.resolve_address(origin, target)
     }
 
-    /// Resolve a one-byte reference by record count in a run whose addresses
-    /// are unknown.
     fn resolve_unaddressed(
         &self,
         origin: usize,
@@ -217,14 +206,45 @@ impl<'a> AllocationJournal<'a> {
         self.record_in_scope(origin, target)
     }
 
+    pub(crate) fn prev_contiguous(
+        &self,
+        origin: usize,
+        reference: AllocationReference,
+    ) -> Option<&'a ConsolidatedRecord> {
+        prev_contiguous_record(
+            self.records,
+            origin,
+            reference,
+            self.resolve_reference(origin, reference),
+        )
+    }
+
     fn record_in_scope(&self, origin: usize, target: usize) -> Option<&'a ConsolidatedRecord> {
         (self.locations.get(origin)?.scope == self.locations.get(target)?.scope)
             .then(|| self.records.get(target))?
     }
 }
 
-/// Bind `slot` to `index`. A slot that an earlier record holds becomes
-/// ambiguous, and the result is this record with the earlier one.
+/// Returns `records[origin - 1]` when `reference` is backward distance 1,
+/// resolves to that exact record, and the pair is physically contiguous.
+pub(in crate::families) fn prev_contiguous_record<'a>(
+    records: &'a [ConsolidatedRecord],
+    origin: usize,
+    reference: AllocationReference,
+    resolved: Option<&'a ConsolidatedRecord>,
+) -> Option<&'a ConsolidatedRecord> {
+    if reference.encoding != AllocationReferenceEncoding::BackwardDistance || reference.value != 1 {
+        return None;
+    }
+    let resolved = resolved?;
+    let prev = origin.checked_sub(1)?;
+    let pair = records.get(prev..=origin)?;
+    (pair[0].source_index() == resolved.source_index()
+        && pair[0].source_range().start == resolved.source_range().start
+        && records_are_contiguous(pair))
+    .then_some(&pair[0])
+}
+
 fn claim<K>(slot: Entry<'_, K, AddressTarget>, index: usize) -> [Option<usize>; 2] {
     match slot {
         Entry::Vacant(slot) => {
@@ -238,9 +258,6 @@ fn claim<K>(slot: Entry<'_, K, AddressTarget>, index: usize) -> [Option<usize>; 
     }
 }
 
-/// Walk a logical byte gap inside one record source and return the signed sum
-/// of its allocation deltas when every byte of the gap is closed by valid
-/// consolidated allocation frames.
 fn bridge_allocation_gap(
     data: &[u8],
     extents: &[SourceExtent],
@@ -250,42 +267,11 @@ fn bridge_allocation_gap(
     if start >= end {
         return None;
     }
-    let gap_len = end - start;
-    // Copy only the bounded logical gap bytes (handles extent-spanning gaps too).
-    let mut logical = 0usize;
-    let mut gap = Vec::new();
-    let mut borrowed: Option<&[u8]> = None;
-    for extent in extents {
-        let range = extent.range();
-        let ext_len = range.end.checked_sub(range.start)?;
-        let ext_end = logical.checked_add(ext_len)?;
-        if ext_end > start && logical < end {
-            let copy_start = start.max(logical) - logical;
-            let copy_end = end.min(ext_end) - logical;
-            let slice = data.get(range.start + copy_start..range.start + copy_end)?;
-            if borrowed.is_none() && gap.is_empty() && slice.len() == gap_len {
-                borrowed = Some(slice);
-                break;
-            }
-            if gap.is_empty() {
-                gap.reserve(gap_len);
-            }
-            gap.extend_from_slice(slice);
-        }
-        logical = ext_end;
-        if logical >= end {
-            break;
-        }
-    }
-    let bytes = match borrowed {
-        Some(slice) => slice,
-        None if gap.len() == gap_len => gap.as_slice(),
-        None => return None,
-    };
+    let bytes = stream_bytes(data, extents.iter().map(SourceExtent::range), start..end)?;
     let mut pos = 0usize;
     let mut total = 0_i64;
     while pos < bytes.len() {
-        let rec = parse_consolidated_allocation_record(bytes, pos, bytes.len())?;
+        let rec = parse_consolidated_allocation_record(&bytes, pos, bytes.len())?;
         total = total.checked_add(rec.token().allocation_delta()?)?;
         let next = rec.range()?.end;
         if next <= pos {
@@ -294,14 +280,6 @@ fn bridge_allocation_gap(
         pos = next;
     }
     Some(total)
-}
-
-fn apply_signed_delta(address: u64, delta: i64) -> Option<u64> {
-    if delta >= 0 {
-        address.checked_add(u64::try_from(delta).ok()?)
-    } else {
-        address.checked_sub(delta.unsigned_abs())
-    }
 }
 
 #[cfg(test)]

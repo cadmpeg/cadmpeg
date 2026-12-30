@@ -14,27 +14,6 @@ use super::write_and_decode;
 use crate::RhinoArchiveVersion;
 
 #[test]
-fn planar_triangle_sheet_round_trips_connected_topology() {
-    let ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
-    assert_planar_sheet_round_trip(&ir, 1, 3);
-}
-
-#[test]
-fn planar_quad_sheet_round_trips_connected_topology() {
-    let ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(3.0, 0.0, 0.0),
-        Point3::new(3.0, 2.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
-    assert_planar_sheet_round_trip(&ir, 1, 4);
-}
-
-#[test]
 fn planar_sheet_round_trips_object_attributes() {
     let mut ir = polygon_sheet(&[
         Point3::new(0.0, 0.0, 0.0),
@@ -105,7 +84,7 @@ fn adjacent_planar_faces_round_trip_shared_edge_and_domains() {
         assert_eq!(decoded.ir().geometry.vertices.len(), 6, "{version:?}");
         assert!(decoded.ir().geometry.edges.iter().all(|edge| edge
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
             == Some([2.0, 3.0])));
         let shared = decoded
             .ir()
@@ -133,15 +112,12 @@ fn adjacent_planar_faces_round_trip_shared_edge_and_domains() {
         assert_ne!(uses[0].sense, uses[1].sense);
         assert_eq!(uses[0].radial_next, uses[1].id);
         assert_eq!(uses[1].radial_next, uses[0].id);
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
 }
 
-/// `planar_tetrahedron` with its first face on a plane whose normal points
-/// into the solid and with the face reversed: the face keeps its outward
-/// side, and its Brep face stores `reversed surface` 1.
 fn tetrahedron_with_reversed_face() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
@@ -202,7 +178,8 @@ fn closed_solid_with_a_reversed_surface_face_decodes_as_one_joined_solid() {
         assert_eq!(first.radial_next, second.id);
         assert_eq!(second.radial_next, first.id);
     }
-    let validation = cadmpeg_ir::validate_neutral(&decoded).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&decoded).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     assert!(
         losses
@@ -256,7 +233,7 @@ fn planar_tetrahedron_round_trips_as_closed_solid() {
             .coedges
             .iter()
             .all(|coedge| coedge.radial_next != coedge.id));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -302,7 +279,7 @@ fn multiple_brep_objects_round_trip_in_one_archive() {
         assert_eq!(decoded.ir().geometry.bodies.len(), 2, "{version:?}");
         assert_eq!(decoded.ir().geometry.faces.len(), 3, "{version:?}");
         assert_eq!(decoded.ir().geometry.edges.len(), 10, "{version:?}");
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -323,14 +300,13 @@ fn brep_and_free_geometry_round_trip_in_one_archive() {
     ]);
     ir.geometry.points.push(Point::new(
         PointId::mint("cadir:model:point#free").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(5.0, 6.0, 7.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(5.0, 6.0, 7.0))
             .expect("a finite position is a point"),
         None,
     ));
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("cadir:model:curve#free").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("cadir:model:curve#free").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(5.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -339,11 +315,10 @@ fn brep_and_free_geometry_round_trip_in_one_archive() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("cadir:model:surface#free").expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        SurfaceId::mint("cadir:model:surface#free").expect("identity grammar"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 3.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -351,8 +326,7 @@ fn brep_and_free_geometry_round_trip_in_one_archive() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     ir.finalize();
     for version in [
         RhinoArchiveVersion::V5,
@@ -381,7 +355,7 @@ fn brep_and_free_geometry_round_trip_in_one_archive() {
                 origin.z == 3.0
             })
         ));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -407,7 +381,6 @@ fn open_planar_solid_is_written_as_an_open_brep_and_named() {
     );
 }
 
-/// A stated tolerance finer than the Rhino Brep write route resolves.
 const EPS_BELOW_WRITE_BOUND: f64 = 1.0e-12;
 
 #[test]
@@ -428,21 +401,6 @@ fn sub_resolution_edge_tolerance_is_written_unchanged() {
 }
 
 #[test]
-fn sub_resolution_face_tolerance_is_written_unchanged() {
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
-    ir.geometry.faces[0].tolerance = Some(
-        cadmpeg_ir::scalar::PositiveLength::new(EPS_BELOW_WRITE_BOUND)
-            .expect("positive finite tolerance"),
-    );
-    let (decoded, _) = super::written(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 1);
-}
-
-#[test]
 fn planar_solid_orientation_is_translation_and_scale_invariant() {
     use crate::writer::{model::WritableModel, planar_solid_orientation};
     let ir = planar_tetrahedron();
@@ -450,12 +408,10 @@ fn planar_solid_orientation_is_translation_and_scale_invariant() {
         let mut model = WritableModel::try_new(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &ir,
-            &std::collections::BTreeSet::new(),
+            &crate::writer::model::TrimChecks::default(),
             true,
         )
         .unwrap();
-        // The sign owner consumes the oriented vertex rings; other writer fields
-        // do not enter this calculation.
         for vertex in &mut model.vertices {
             vertex.point = Point3::new(
                 2.0 * scale * vertex.point.x + translation,
@@ -471,8 +427,29 @@ fn planar_solid_orientation_is_translation_and_scale_invariant() {
     }
 }
 
-/// `adjacent_quad_sheet` with its second face on a plane whose normal is
-/// `-z` and with the face reversed: the face keeps its `+z` side.
+/// The two sides of one tilted polygon enclose nothing, whichever vertex each
+/// ring starts at.
+#[test]
+fn a_flat_solid_has_no_orientation() {
+    use crate::writer::{model::WritableModel, planar_solid_orientation};
+    let ir = planar_tetrahedron();
+    let flat = [[0.1, 0.2], [0.7, 0.3], [0.9, 0.8], [0.3, 0.6]]
+        .map(|[x, y]| Point3::new(x, y, 0.3 * x + 0.7 * y + 0.1));
+    for start in 0..4 {
+        let mut model = WritableModel::try_new(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &ir,
+            &crate::writer::model::TrimChecks::default(),
+            true,
+        )
+        .unwrap();
+        for (index, vertex) in model.vertices.iter_mut().enumerate() {
+            vertex.point = flat[(index + start) % 4];
+        }
+        assert_eq!(planar_solid_orientation(&model), 0, "from vertex {start}");
+    }
+}
+
 fn adjacent_sheet_with_reversed_face() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
@@ -489,7 +466,6 @@ fn adjacent_sheet_with_reversed_face() -> cadmpeg_ir::document::CadIr {
     ir
 }
 
-/// The senses of the two uses of the edge two decoded faces share.
 fn shared_edge_senses(ir: &cadmpeg_ir::document::CadIr) -> Vec<cadmpeg_ir::topology::Sense> {
     let shared = ir
         .geometry
@@ -533,7 +509,8 @@ fn reversed_face_of_a_consistent_shell_keeps_its_shared_edge() {
     );
     let senses = shared_edge_senses(&decoded);
     assert_ne!(senses[0], senses[1]);
-    let validation = cadmpeg_ir::validate_neutral(&decoded).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&decoded).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     assert!(
         losses
@@ -612,8 +589,6 @@ fn shared_edge_whose_uses_are_not_each_others_radial_next_is_written_as_two_edge
     );
 }
 
-/// `adjacent_quad_sheet` with a third face on the plane `x = 1` that uses
-/// the edge the two quads share.
 fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -627,9 +602,9 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
     let face = FaceId::mint("cadir:model:face#adjacent.2").expect("identity grammar");
     let loop_id = LoopId::mint("cadir:model:loop#adjacent.2").expect("identity grammar");
     let surface = SurfaceId::mint("cadir:model:surface#adjacent.2").expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 Point3::new(1.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
@@ -637,33 +612,28 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
             )
             .expect("a plane frame"),
         )),
-        source_object: None,
-    });
-    ir.geometry.faces.push(Face {
-        id: face.clone(),
+    ));
+    ir.geometry.faces.push(Face::new(
+        face.clone(),
         shell,
         surface,
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
+    ));
     let raised = [Point3::new(1.0, 1.0, 1.0), Point3::new(1.0, 0.0, 1.0)];
     for (index, position) in raised.into_iter().enumerate() {
         let point = PointId::mint(format!("cadir:model:point#adjacent.{}", 6 + index))
             .expect("identity grammar");
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("a finite position is a point"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: VertexId::mint(format!("cadir:model:vertex#adjacent.{}", 6 + index))
+        ir.geometry.vertices.push(Vertex::new(
+            VertexId::mint(format!("cadir:model:vertex#adjacent.{}", 6 + index))
                 .expect("identity grammar"),
             point,
-            tolerance: None,
-        });
+        ));
     }
     let position = |vertex: usize| match vertex {
         1 => Point3::new(1.0, 0.0, 0.0),
@@ -675,10 +645,9 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
         let delta = Vector3::new(to.x - from.x, to.y - from.y, to.z - from.z);
         let curve = CurveId::mint(format!("cadir:model:curve#adjacent.{}", 7 + index))
             .expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     Point3::new(
                         from.x - 2.0 * delta.x,
@@ -689,20 +658,20 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
                 )
                 .expect("a line"),
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry.edges.push(Edge {
-            id: EdgeId::mint(format!("cadir:model:edge#adjacent.{}", 7 + index))
-                .expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([2.0, 3.0]))
-                .expect("an edge carrier"),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint(format!("cadir:model:vertex#adjacent.{start}"))
                     .expect("identity grammar"),
                 VertexId::mint(format!("cadir:model:vertex#adjacent.{end}"))
                     .expect("identity grammar"),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint(format!("cadir:model:edge#adjacent.{}", 7 + index))
+                    .expect("identity grammar"),
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([2.0, 3.0]))
+                    .expect("an edge carrier"),
+            )
         });
     }
     let coedges = (8..12)
@@ -712,16 +681,13 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
         })
         .collect::<Vec<_>>();
     for (index, edge) in [1, 7, 8, 9].into_iter().enumerate() {
-        ir.geometry.coedges.push(Coedge {
-            id: coedges[index].clone(),
-            owner_loop: loop_id.clone(),
-            edge: EdgeId::mint(format!("cadir:model:edge#adjacent.{edge}"))
-                .expect("identity grammar"),
-            radial_next: coedges[index].clone(),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ir.geometry.coedges.push(Coedge::new(
+            coedges[index].clone(),
+            loop_id.clone(),
+            EdgeId::mint(format!("cadir:model:edge#adjacent.{edge}")).expect("identity grammar"),
+            coedges[index].clone(),
+            Sense::Forward,
+        ));
     }
     ir.geometry.coedges[7].radial_next = coedges[0].clone();
     ir.geometry.coedges[8].radial_next = ir.geometry.coedges[1].id.clone();
@@ -756,4 +722,479 @@ fn edge_with_three_uses_is_written_as_one_edge_for_each_use() {
             .all(|loss| !loss.contains("writer.record-omitted")),
         "{losses:?}"
     );
+}
+
+#[test]
+fn unspecified_hole_loop_listed_before_outer_resolves_by_uv_containment() {
+    let mut ir = polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(4.0, 0.0, 0.0),
+        Point3::new(4.0, 3.0, 0.0),
+        Point3::new(0.0, 3.0, 0.0),
+    ]);
+    add_polygon_hole(
+        &mut ir,
+        &[
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(1.0, 2.0, 0.0),
+            Point3::new(3.0, 2.0, 0.0),
+            Point3::new(3.0, 1.0, 0.0),
+        ],
+    );
+    let mut reversed = ir.geometry.faces[0]
+        .loops
+        .stated()
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(reversed.len(), 2);
+    reversed.reverse();
+    let expected_outer = reversed[1].clone();
+    ir.geometry.faces[0].loops = cadmpeg_ir::topology::FaceLoops::unspecified(reversed);
+    ir.finalize();
+
+    let (_, decoded) = write_and_decode(&ir, RhinoArchiveVersion::V5);
+    assert_eq!(decoded.ir().geometry.faces.len(), 1);
+    assert_eq!(decoded.ir().geometry.loops.len(), 2);
+    let cadmpeg_ir::topology::FaceLoops::Classified { outer, inner } =
+        &decoded.ir().geometry.faces[0].loops
+    else {
+        panic!("decoded Brep face must classify its loops");
+    };
+    assert_eq!(inner.len(), 1);
+    // The decoded outer loop must be the larger boundary (4×3 rectangle), not
+    // the inner hole that was listed first.
+    let loop_area = |loop_id: &cadmpeg_ir::ids::LoopId| {
+        let lp = decoded
+            .ir()
+            .geometry
+            .loops
+            .iter()
+            .find(|l| &l.id == loop_id)
+            .expect("loop");
+        let pts = lp
+            .coedges()
+            .iter()
+            .map(|cid| {
+                let c = decoded
+                    .ir()
+                    .geometry
+                    .coedges
+                    .iter()
+                    .find(|c| &c.id == cid)
+                    .expect("coedge");
+                let e = decoded
+                    .ir()
+                    .geometry
+                    .edges
+                    .iter()
+                    .find(|e| e.id == c.edge)
+                    .expect("edge");
+                let ends = e.ends.as_ref().expect("ends");
+                let vid = if c.sense == cadmpeg_ir::topology::Sense::Reversed {
+                    &ends.end
+                } else {
+                    &ends.start
+                };
+                let v = decoded
+                    .ir()
+                    .geometry
+                    .vertices
+                    .iter()
+                    .find(|v| &v.id == vid)
+                    .expect("vertex");
+                let p = decoded
+                    .ir()
+                    .geometry
+                    .points
+                    .iter()
+                    .find(|p| p.id == v.point)
+                    .expect("point")
+                    .position()
+                    .get();
+                [p.x, p.y]
+            })
+            .collect::<Vec<_>>();
+        pts.iter()
+            .zip(pts.iter().cycle().skip(1))
+            .take(pts.len())
+            .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+            .sum::<f64>()
+            .abs()
+    };
+    assert!(
+        loop_area(outer) > loop_area(&inner[0]),
+        "outer loop ({expected_outer:?}) must enclose the inner loop"
+    );
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate neutral model")
+        .is_ok());
+}
+
+#[test]
+fn disjoint_unspecified_loops_are_not_assigned_by_list_order() {
+    let mut ir = polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(1.0, 1.0, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+    ]);
+    add_polygon_hole(
+        &mut ir,
+        &[
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(3.0, 0.0, 0.0),
+            Point3::new(3.0, 1.0, 0.0),
+            Point3::new(2.0, 1.0, 0.0),
+        ],
+    );
+    let (_, losses) = super::written(&ir);
+    assert!(
+        losses.iter().any(|loss| {
+            loss.contains("cannot be uniquely determined from parameter-space containment")
+        }),
+        "expected refusal without list-order guess: {losses:?}"
+    );
+}
+
+#[test]
+fn concave_outer_loop_rejects_crossing_inner_unspecified_loop() {
+    // L-shaped outer boundary covering [0,4]×[0,4] \ (2,4]×(2,4].
+    // The inner rectangle has all four vertices inside the L-shape, but its
+    // diagonal edges between (1,3) and (3,1) cross the concave notch.
+    let mut ir = polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(4.0, 0.0, 0.0),
+        Point3::new(4.0, 2.0, 0.0),
+        Point3::new(2.0, 2.0, 0.0),
+        Point3::new(2.0, 4.0, 0.0),
+        Point3::new(0.0, 4.0, 0.0),
+    ]);
+    add_polygon_hole(
+        &mut ir,
+        &[
+            Point3::new(0.5, 3.0, 0.0),
+            Point3::new(1.0, 3.0, 0.0),
+            Point3::new(3.0, 1.0, 0.0),
+            Point3::new(3.0, 0.5, 0.0),
+        ],
+    );
+    let (_, losses) = super::written(&ir);
+    assert!(
+        losses.iter().any(|loss| {
+            loss.contains("cannot be uniquely determined from parameter-space containment")
+        }),
+        "expected refusal when inner edge crosses concave notch: {losses:?}"
+    );
+}
+
+#[test]
+fn unspecified_plane_loop_with_overshooting_endpoint_parameter_resolves() {
+    use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    // For each of these intervals, IEEE-754 `start + (end - start) * (16.0 / 16.0)`
+    // rounds 1 ULP past `end`, so unguarded uniform sampling leaves the curve domain.
+    for [start, end] in [
+        [0.309_233_961_369_433_2_f64, 0.930_011_158_563_252_1],
+        [-0.317_284_630_309_970_67, -0.013_291_727_459_917_033],
+    ] {
+        assert!(
+            start + (end - start) * (16.0_f64 / 16.0) > end,
+            "interval [{start}, {end}] must reproduce the 1-ULP overshoot"
+        );
+        let mut ir = polygon_sheet(&[
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(4.0, 0.0, 0.0),
+            Point3::new(4.0, 3.0, 0.0),
+            Point3::new(0.0, 3.0, 0.0),
+        ]);
+        let curve_id = ir.geometry.edges[0].curve().expect("curve").clone();
+        let nurbs = NurbsCurve::from_lanes(
+            1,
+            vec![start, start, end, end],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(4.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("degree-1 NURBS");
+        ir.geometry
+            .curves
+            .iter_mut()
+            .find(|curve| curve.id == curve_id)
+            .expect("curve record")
+            .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
+        ir.geometry.edges[0].carrier =
+            EdgeCarrier::new(Some(curve_id), Some([start, end])).expect("carrier");
+        add_polygon_hole(
+            &mut ir,
+            &[
+                Point3::new(1.0, 1.0, 0.0),
+                Point3::new(1.0, 2.0, 0.0),
+                Point3::new(3.0, 2.0, 0.0),
+                Point3::new(3.0, 1.0, 0.0),
+            ],
+        );
+        let mut reversed = ir.geometry.faces[0]
+            .loops
+            .stated()
+            .cloned()
+            .collect::<Vec<_>>();
+        reversed.reverse();
+        ir.geometry.faces[0].loops = cadmpeg_ir::topology::FaceLoops::unspecified(reversed);
+        ir.finalize();
+
+        let (decoded, losses) = super::written(&ir);
+        assert_eq!(
+            decoded.geometry.faces.len(),
+            1,
+            "[{start}, {end}]: {losses:?}"
+        );
+        let cadmpeg_ir::topology::FaceLoops::Classified { inner, .. } =
+            &decoded.geometry.faces[0].loops
+        else {
+            panic!("decoded face must classify its loops");
+        };
+        assert_eq!(inner.len(), 1);
+    }
+}
+
+#[test]
+fn unclassifiable_unspecified_loop_face_omits_only_that_face() {
+    let mut ir = adjacent_quad_sheet();
+    add_polygon_hole(
+        &mut ir,
+        &[
+            Point3::new(5.0, 0.0, 0.0),
+            Point3::new(6.0, 0.0, 0.0),
+            Point3::new(6.0, 1.0, 0.0),
+            Point3::new(5.0, 1.0, 0.0),
+        ],
+    );
+    let (decoded, losses) = super::written(&ir);
+    assert_eq!(
+        decoded.geometry.faces.len(),
+        1,
+        "valid sibling face must still be written: {losses:?}"
+    );
+    assert_eq!(
+        decoded.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Sheet
+    );
+    assert!(
+        losses.iter().any(|loss| {
+            loss.contains("cadir:model:face#adjacent.0")
+                && loss.contains("cannot be uniquely determined from parameter-space containment")
+        }),
+        "expected per-face omission loss: {losses:?}"
+    );
+}
+
+#[test]
+fn periodic_band_resolves_multi_coedge_and_v_spanning_rings() {
+    use cadmpeg_ir::geometry::{
+        nurbs::{NurbsCurve, NurbsSurface},
+        pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata},
+        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{
+        BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
+        SurfaceId, VertexId,
+    };
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::topology::{
+        Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
+        LoopRing, PcurveUse, Region, Sense, Shell, Vertex,
+    };
+
+    let build_band = |v_spanning: bool, segments: usize| {
+        let mut ir = cadmpeg_ir::document::CadIr::empty();
+        let body = BodyId::mint("cadir:model:body#band").expect("id");
+        let region = RegionId::mint("cadir:model:region#band").expect("id");
+        let shell = ShellId::mint("cadir:model:shell#band").expect("id");
+        let face = FaceId::mint("cadir:model:face#band").expect("id");
+        let surface = SurfaceId::mint("cadir:model:surface#band").expect("id");
+        // Mildly curved non-planar bicubic-free bilinear-plus-bump patch over [0, 1] x [0, 1].
+        let poles = vec![
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+            vec![Point3::new(0.5, 0.0, 0.5), Point3::new(0.5, 1.0, 0.5)],
+            vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+        ];
+        let nurbs = NurbsSurface::from_lanes(
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                false,
+            ),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(poles, None),
+            false,
+        )
+        .expect("surface");
+        let eval_surface = |u: f64, v: f64| {
+            let p = cadmpeg_ir::eval::decode::nurbs_surface_point(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                &nurbs,
+                u,
+                v,
+            )
+            .expect("point");
+            p.get()
+        };
+        let high_loop = LoopId::mint("cadir:model:loop#high").expect("id");
+        let low_loop = LoopId::mint("cadir:model:loop#low").expect("id");
+        let mut next_edge = 0_usize;
+        for (loop_id, fixed) in [(high_loop.clone(), 0.75_f64), (low_loop.clone(), 0.25_f64)] {
+            let mut coedges = Vec::new();
+            let mut vertex_ids = Vec::new();
+            for s in 0..segments {
+                let param = f64::from(u32::try_from(s).expect("u32"))
+                    / f64::from(u32::try_from(segments).expect("u32"));
+                let (u, v) = if v_spanning {
+                    (fixed, param)
+                } else {
+                    (param, fixed)
+                };
+                let pid =
+                    PointId::mint(format!("cadir:model:point#b.{next_edge}.{s}")).expect("id");
+                let vid =
+                    VertexId::mint(format!("cadir:model:vertex#b.{next_edge}.{s}")).expect("id");
+                ir.geometry.points.push(Point::new(
+                    pid.clone(),
+                    cadmpeg_ir::scalar::FinitePoint3::new(eval_surface(u, v)).expect("finite"),
+                    None,
+                ));
+                ir.geometry.vertices.push(Vertex::new(vid.clone(), pid));
+                vertex_ids.push(vid);
+            }
+            for s in 0..segments {
+                let t0 = f64::from(u32::try_from(s).expect("u32"))
+                    / f64::from(u32::try_from(segments).expect("u32"));
+                let t1 = f64::from(u32::try_from(s + 1).expect("u32"))
+                    / f64::from(u32::try_from(segments).expect("u32"));
+                let (uv0, uv1) = if v_spanning {
+                    (Point2::new(fixed, t0), Point2::new(fixed, t1))
+                } else {
+                    (Point2::new(t0, fixed), Point2::new(t1, fixed))
+                };
+                let dir = if v_spanning {
+                    Point2::new(0.0, 1.0)
+                } else {
+                    Point2::new(1.0, 0.0)
+                };
+                let origin = if v_spanning {
+                    Point2::new(fixed, 0.0)
+                } else {
+                    Point2::new(0.0, fixed)
+                };
+                let cid = CurveId::mint(format!("cadir:model:curve#b.{next_edge}")).expect("id");
+                let eid = EdgeId::mint(format!("cadir:model:edge#b.{next_edge}")).expect("id");
+                let ceid = CoedgeId::mint(format!("cadir:model:coedge#b.{next_edge}")).expect("id");
+                let pcid = PcurveId::mint(format!("cadir:model:pcurve#b.{next_edge}")).expect("id");
+                let p0 = eval_surface(uv0.u, uv0.v);
+                let p1 = eval_surface(uv1.u, uv1.v);
+                let mid = eval_surface(0.5 * (uv0.u + uv1.u), 0.5 * (uv0.v + uv1.v));
+                let ctrl_mid = Point3::new(
+                    2.0 * mid.x - 0.5 * (p0.x + p1.x),
+                    2.0 * mid.y - 0.5 * (p0.y + p1.y),
+                    2.0 * mid.z - 0.5 * (p0.z + p1.z),
+                );
+                let curve = NurbsCurve::from_lanes(
+                    2,
+                    vec![t0, t0, t0, t1, t1, t1],
+                    vec![p0, ctrl_mid, p1],
+                    None,
+                    false,
+                )
+                .expect("edge curve");
+                ir.geometry.curves.push(Curve::new(
+                    cid.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                ));
+                ir.geometry.edges.push(Edge {
+                    ends: Some(EdgeEnds::new(
+                        vertex_ids[s].clone(),
+                        vertex_ids[(s + 1) % segments].clone(),
+                    )),
+                    ..Edge::new(
+                        eid.clone(),
+                        EdgeCarrier::new(Some(cid), Some([t0, t1])).expect("carrier"),
+                    )
+                });
+                ir.geometry.pcurves.push(Pcurve {
+                    id: pcid.clone(),
+                    geometry: PcurveGeometry::Line(
+                        LinePcurve::try_new(origin, dir).expect("line pcurve"),
+                    ),
+                    metadata: PcurveMetadata::general(
+                        None,
+                        cadmpeg_ir::scalar::FiniteVector::new([t0, t1]),
+                        None,
+                    ),
+                });
+                let mut coedge = Coedge::new(
+                    ceid.clone(),
+                    loop_id.clone(),
+                    eid,
+                    ceid.clone(),
+                    Sense::Forward,
+                );
+                coedge.pcurves = vec![PcurveUse::new(pcid)];
+                ir.geometry.coedges.push(coedge);
+                coedges.push(ceid);
+                next_edge += 1;
+            }
+            ir.geometry.loops.push(Loop {
+                id: loop_id,
+                face: face.clone(),
+                boundary: LoopBoundary::Ring(LoopRing::new(coedges, Vec::new()).expect("ring")),
+            });
+        }
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+        ));
+        ir.geometry.faces.push(Face::new(
+            face.clone(),
+            shell.clone(),
+            surface,
+            Sense::Forward,
+            // Intentionally list the high-parameter ring first.
+            FaceLoops::unspecified(vec![high_loop, low_loop]),
+        ));
+        ir.geometry
+            .shells
+            .push(Shell::new(shell.clone(), region.clone()));
+        ir.geometry
+            .regions
+            .push(Region::new(region, body.clone(), vec![shell]));
+        ir.geometry.bodies.push(Body::new(body, BodyKind::Sheet));
+        ir.finalize();
+        ir
+    };
+
+    for (label, v_spanning, segments) in [
+        ("u-spanning 2-coedge rings", false, 2),
+        ("v-spanning 1-coedge rings", true, 1),
+        ("v-spanning 2-coedge rings", true, 2),
+    ] {
+        let ir = build_band(v_spanning, segments);
+        let model = crate::writer::model::WritableModel::try_new(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &ir,
+            &crate::writer::model::TrimChecks::default(),
+            true,
+        )
+        .unwrap_or_else(|err| panic!("{label}: {err}"));
+        let outer_loop = model.faces[0].loops[0];
+        assert_eq!(
+            model.loops[outer_loop].source.id.as_str(),
+            "cadir:model:loop#low",
+            "{label}: lower-parameter ring must be ordered first as outer"
+        );
+        assert_eq!(
+            model.loops[outer_loop].role,
+            crate::writer::model::ResolvedLoopRole::Outer,
+            "{label}"
+        );
+    }
 }

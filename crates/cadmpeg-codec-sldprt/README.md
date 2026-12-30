@@ -1,6 +1,6 @@
 # cadmpeg-codec-sldprt
 
-`cadmpeg-codec-sldprt` reads SolidWorks part files (`.sldprt`) and the component structure of assembly files (`.sldasm`) into [`cadmpeg-ir`][ir], and writes supported IR edits back to `.sldprt`.
+`cadmpeg-codec-sldprt` reads SolidWorks part files (`.sldprt`), the component structure of assembly files (`.sldasm`), and sheets, templates, sheet preview images, document metadata, and external model references of drawing files (`.slddrw`) into [`cadmpeg-ir`][ir], and writes supported IR edits back to `.sldprt`.
 
 Transferred domains include B-rep topology, analytic and NURBS geometry, display meshes, appearances, selected document attributes, Keywords XML feature history, and ResolvedFeatures sketch records.
 
@@ -59,6 +59,15 @@ Typed geometry transfer covers:
 - validated surface-intersection curves.
 
 Other carrier families remain opaque with source bytes attached. Procedural constructions retain their support surfaces even when no topological face references them.
+
+### Feature targets
+
+An extrusion, revolution, sweep, loft, rib or hole whose target is unread states every input body as its target where exactly one solid exists before it. The proof uses the order of the features, the effect of each operation on the number of solids, and the number of solids that the file saves for the active configuration. A resolved selection stays as it is.
+
+- The saved count is used only where the decoder reads every body of the active partition and the rollback position. Surface bodies are not solids.
+- A cut, a hole or a shell can split a solid. A fillet, a chamfer, a draft or a flange keeps it. A suppressed feature has no effect. A pattern of features has the effect of its seeds.
+- A join, a combine or a body deletion can decrease the count, so it hides the count before it. An operation with no established effect does the same.
+- The proof does not decode the stored feature-scope or merge-result fields.
 
 ## Encode
 

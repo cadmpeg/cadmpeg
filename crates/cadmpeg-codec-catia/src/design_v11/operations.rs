@@ -35,14 +35,11 @@ use super::datums;
 use super::selections::{self, unread_construction, Place};
 use crate::operation::{BooleanKind, Curve, Effect, Operation, ToolBody};
 
-/// The design operation and whether the feature leaves a stored operand unread.
 pub(super) struct Stated {
     pub(super) operation: FeatureOperation,
     pub(super) unstated: Option<Unstated>,
 }
 
-/// The design operation of `operation` at `place`. `options` are the options
-/// of an operation that the decoder admits from a design object.
 pub(super) fn design(
     operation: &Operation,
     place: Place<'_>,
@@ -78,61 +75,28 @@ fn feature_operation(
             SolidOutput {
                 body: Some(BodyForm::Sheet),
                 boolean: Some(Boolean::NewBody),
+                ..SolidOutput::new()
             },
             place,
         ),
-        Operation::Revolve { effect } => FeatureOperation::Revolve(Box::new(Revolve {
-            profile: unread(place),
-            loops: None,
-            axis: None,
-            span: None,
-            fit: None,
-            output: solid(*effect, place),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
-        Operation::Sweep { effect } => FeatureOperation::Sweep(Box::new(Sweep {
-            section: SweepSection::Profile(unread(place)),
-            path: unread(place),
-            controls: SweepControls {
-                orientation: None,
-                twist: None,
-                scaling: None,
-            },
-            guides: Vec::new(),
-            extent: None,
-            placement: None,
-            limits: SpineLimits {
-                start: None,
-                end: None,
-            },
-            transition: None,
-            output: solid(*effect, place),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+        Operation::Revolve { effect } => {
+            FeatureOperation::Revolve(Box::new(Revolve::new(unread(place), solid(*effect, place))))
+        }
+        Operation::Sweep { effect } => FeatureOperation::Sweep(Box::new(Sweep::new(
+            SweepSection::Profile(unread(place)),
+            unread(place),
+            SweepControls::new(),
+            SpineLimits::new(),
+            solid(*effect, place),
+        ))),
         Operation::Stiffener => FeatureOperation::Rib(Box::new(Rib {
-            profile: unread(place),
-            thickness: None,
-            growth: None,
-            flipped: None,
-            extent: None,
-            draft: None,
-            thickness_at: None,
-            root_fillet: None,
-            extend_profile: None,
             boolean: Some(boolean(Effect::Add, place)),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Rib::new(unread(place))
         })),
         Operation::Loft => FeatureOperation::unresolved(OperationFamily::Loft),
         Operation::EdgeFillet => fillet(FilletSet::Edges {
             edges: unread(place),
-            section: FilletSection {
-                size: None,
-                profile: None,
-                weight: None,
-            },
+            section: FilletSection::new(),
             spine: None,
             hold: [None, None],
         }),
@@ -143,134 +107,59 @@ fn feature_operation(
         }),
         Operation::FaceFillet => FeatureOperation::unresolved(OperationFamily::Fillet),
         Operation::Chamfer => FeatureOperation::Chamfer(Box::new(Chamfer {
-            sets: vec![ChamferSet {
-                edges: unread(place),
-                size: None,
-                reference: None,
-                flip: None,
-                measure: None,
-            }],
-            controls: BlendControls::default(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            sets: vec![ChamferSet::new(unread(place))],
+            ..Chamfer::new(BlendControls::default())
         })),
-        Operation::Shell => FeatureOperation::Shell(Box::new(ShellFeature {
-            bodies: None,
-            removed: unread(place),
-            thickness: None,
-            faces: Vec::new(),
-            join: None,
-            face_meeting: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+        Operation::Shell => FeatureOperation::Shell(Box::new(ShellFeature::new(unread(place)))),
         Operation::Draft => FeatureOperation::Draft(Box::new(Draft {
             sets: vec![DraftSet {
                 faces: Some(unread(place)),
-                fixed: None,
-                angle: None,
+                ..DraftSet::new()
             }],
-            pull: None,
-            neutral: None,
-            parting: None,
-            steps: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Draft::new()
         })),
-        Operation::ThickSurface => FeatureOperation::Thicken(Box::new(Thicken {
-            faces: unread(place),
-            thickness: None,
-            join: None,
-            boolean: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+        Operation::ThickSurface => FeatureOperation::Thicken(Box::new(Thicken::new(unread(place)))),
         Operation::OffsetSurface => offset(
             OffsetResult::Copy(SheetOutput {
                 solid: Some(Solidify::Sheet),
                 boolean: Some(Boolean::NewBody),
+                ..SheetOutput::new()
             }),
             place,
         ),
         Operation::Thickness => offset(OffsetResult::Move {}, place),
         Operation::Hole => hole(place),
-        Operation::Thread => FeatureOperation::Thread(Box::new(Thread {
-            face: unread(place),
-            start: None,
-            spec: ThreadSpec {
-                standard: None,
-                major_diameter: None,
-                minor_diameter: None,
-                pitch_diameter: None,
-                pitch: None,
-                hand: None,
-                length: None,
-                modeled: None,
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+        Operation::Thread => {
+            FeatureOperation::Thread(Box::new(Thread::new(unread(place), ThreadSpec::new())))
+        }
         Operation::Pattern => FeatureOperation::unresolved(OperationFamily::Pattern),
         Operation::Template => FeatureOperation::unresolved(OperationFamily::TemplateInstance),
         Operation::Boolean { kind, tool } => combine(*kind, tool.as_ref(), place)?,
         Operation::Split => split(selections::own_body(place)?, place),
         Operation::SurfaceSplit => split(unread(place), place),
-        Operation::Trim => FeatureOperation::Split(Box::new(Split {
-            mode: SplitMode::Mutual {
-                elements: unread(place),
-                kept: None,
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+        Operation::Trim => FeatureOperation::Split(Box::new(Split::new(SplitMode::Mutual {
+            elements: unread(place),
+            kept: None,
+        }))),
         Operation::RemoveFace => FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-            faces: unread(place),
             heal: Some(Heal::Extend),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..DeleteFaces::new(unread(place))
         })),
-        Operation::Fill => FeatureOperation::Patch(Box::new(Patch {
-            bounds: PatchBounds::Loops {
-                outer: vec![PatchEdge {
-                    curve: unread(place),
-                    condition: None,
-                }],
+        Operation::Fill => FeatureOperation::Patch(Box::new(Patch::new(
+            PatchBounds::Loops {
+                outer: vec![PatchEdge::new(unread(place))],
                 inner: Vec::new(),
             },
-            passing: None,
-            planar: None,
-            simplified: None,
-            output: SheetOutput {
-                solid: None,
-                boolean: None,
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+            SheetOutput::new(),
+        ))),
         Operation::Join => knit(None, Some(Boolean::NewBody), place),
         Operation::CloseSurface => knit(Some(Solidify::CapPlanarOpenings), None, place),
-        Operation::SewSurface => FeatureOperation::Graft(Box::new(Graft {
-            body: selections::own_body(place)?,
-            sheet: unread(place),
-            flip: None,
-            simplify: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
-        Operation::Extract => FeatureOperation::Extract(Box::new(Extract {
-            source: unread(place),
-            reversed: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
-        Operation::Extrapolate => FeatureOperation::Extend(Box::new(Extend {
-            edges: unread(place),
-            limit: None,
-            method: None,
-            output: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+        Operation::SewSurface => FeatureOperation::Graft(Box::new(Graft::new(
+            selections::own_body(place)?,
+            unread(place),
+        ))),
+        Operation::Extract => FeatureOperation::Extract(Box::new(Extract::new(unread(place)))),
+        Operation::Extrapolate => FeatureOperation::Extend(Box::new(Extend::new(unread(place)))),
         Operation::Transform => FeatureOperation::unresolved(OperationFamily::TransformBodies),
         Operation::Shape(family) => FeatureOperation::unresolved(*family),
         Operation::Stored | Operation::StoredSolid => FeatureOperation::Stored {
@@ -280,23 +169,20 @@ fn feature_operation(
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         },
-        Operation::Wall => FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::Wall {
+        Operation::Wall => {
+            FeatureOperation::SheetMetal(Box::new(SheetMetal::new(SheetMetalKind::Wall {
                 profile: unread(place),
                 thickness: None,
                 side: None,
                 rule: None,
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+            })))
+        }
         Operation::SheetMetal => FeatureOperation::unresolved(OperationFamily::SheetMetal),
         Operation::Native { class } => native(class)?,
         Operation::Unread => native(PLACEHOLDER_CLASS)?,
     })
 }
 
-/// The class of the native placeholder for a member whose record is unread.
 const PLACEHOLDER_CLASS: &str = "feature";
 
 fn native(class: &str) -> Result<FeatureOperation, CodecError> {
@@ -310,8 +196,6 @@ const fn unread<O: MemberOrder>(place: Place<'_>) -> Selection<O> {
     selections::unread(place.anchor())
 }
 
-/// A solid feature of a body combines with that body, and the first of a
-/// body with no material makes the body.
 pub(super) const fn boolean(effect: Effect, place: Place<'_>) -> Boolean {
     match (effect, place) {
         (Effect::Add, Place::Body { first: true, .. }) => Boolean::NewBody,
@@ -320,9 +204,6 @@ pub(super) const fn boolean(effect: Effect, place: Place<'_>) -> Boolean {
     }
 }
 
-/// The field of a solid feature's `NewBody`. The file stores no Boolean: the
-/// value follows from the order of the body's members. A class that makes a
-/// sheet or a surface states its own.
 pub(super) fn inferred_boolean(operation: &FeatureOperation) -> Option<&'static str> {
     const OUTPUT: &str = "definition.operation.value.output.boolean";
     const RIB: &str = "definition.operation.value.boolean";
@@ -355,130 +236,72 @@ const fn targets(place: Place<'_>) -> Option<Targets> {
     }
 }
 
-const fn solid(effect: Effect, place: Place<'_>) -> SolidOutput {
+fn solid(effect: Effect, place: Place<'_>) -> SolidOutput {
     SolidOutput {
-        body: None,
         boolean: Some(boolean(effect, place)),
+        ..SolidOutput::new()
     }
 }
 
 fn extrude(output: SolidOutput, place: Place<'_>) -> FeatureOperation {
-    FeatureOperation::Extrude(Box::new(Extrude {
-        profile: unread(place),
-        loops: None,
-        direction: None,
-        origin: None,
-        span: None,
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Extrude(Box::new(Extrude::new(unread(place), output)))
 }
 
 fn curve(kind: Curve, place: Place<'_>) -> FeatureOperation {
-    let helix = |shape| {
-        CurveDefinition::Helix(Helix {
-            placement: unread_construction(place.anchor()),
-            start: None,
-            shape,
-            hand: None,
-        })
-    };
-    let operand = || CombineOperand {
-        curve: unread(place),
-        direction: None,
-    };
-    FeatureOperation::Curve(Box::new(CurveFeature {
-        definition: match kind {
-            Curve::Line => CurveDefinition::Constructed(unread_construction(place.anchor())),
-            Curve::Helix => helix(HelixShape::Helix {
-                law: None,
-                taper: None,
-            }),
-            Curve::Spiral => helix(HelixShape::Spiral { law: None }),
-            Curve::Intersection => CurveDefinition::Intersection {
-                first: unread(place),
-                second: unread(place),
-            },
-            Curve::Projection => CurveDefinition::Projection {
-                source: unread(place),
-                onto: unread(place),
-                direction: None,
-            },
-            Curve::Combined => CurveDefinition::Combined {
-                first: operand(),
-                second: operand(),
-                nearest: None,
-            },
+    let helix =
+        |shape| CurveDefinition::Helix(Helix::new(unread_construction(place.anchor()), shape));
+    let operand = || CombineOperand::new(unread(place));
+    FeatureOperation::Curve(Box::new(CurveFeature::new(match kind {
+        Curve::Line => CurveDefinition::Constructed(unread_construction(place.anchor())),
+        Curve::Helix => helix(HelixShape::Helix {
+            law: None,
+            taper: None,
+        }),
+        Curve::Spiral => helix(HelixShape::Spiral { law: None }),
+        Curve::Intersection => CurveDefinition::Intersection {
+            first: unread(place),
+            second: unread(place),
         },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+        Curve::Projection => CurveDefinition::Projection {
+            source: unread(place),
+            onto: unread(place),
+            direction: None,
+        },
+        Curve::Combined => CurveDefinition::Combined {
+            first: operand(),
+            second: operand(),
+            nearest: None,
+        },
+    })))
 }
 
 fn fillet(set: FilletSet) -> FeatureOperation {
     FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![set],
-        controls: BlendControls::default(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Fillet::new(BlendControls::default())
     }))
 }
 
 pub(super) const fn blend_controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
+    BlendControls::new()
 }
 fn offset(result: OffsetResult, place: Place<'_>) -> FeatureOperation {
     FeatureOperation::Offset(Box::new(Offset {
-        sets: vec![OffsetSet {
-            faces: unread(place),
-            distance: None,
-        }],
-        result,
-        join: None,
-        face_meeting: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        sets: vec![OffsetSet::new(unread(place))],
+        ..Offset::new(result)
     }))
 }
 
 fn hole(place: Place<'_>) -> FeatureOperation {
     FeatureOperation::Hole(Box::new(Hole {
-        positions: HolePositions::Points {
-            points: unread(place),
-            centers: None,
-        },
-        start: None,
-        direction: None,
-        shape: HoleShape::Bore(Bore {
-            diameter: None,
-            head: None,
-            taper: None,
-            bottom: None,
-            near_chamfer: None,
-            neck_chamfer: None,
-            far_chamfer: None,
-        }),
-        extent: None,
-        standard: None,
-        thread: None,
         targets: targets(place),
-        series: Vec::new(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Hole::new(
+            HolePositions::Points {
+                points: unread(place),
+                centers: None,
+            },
+            HoleShape::Bore(Bore::new()),
+        )
     }))
 }
 
@@ -486,36 +309,28 @@ fn split(
     targets: cadmpeg_ir::design::selection::SetSelection,
     place: Place<'_>,
 ) -> FeatureOperation {
-    FeatureOperation::Split(Box::new(Split {
-        mode: SplitMode::ByTools {
-            targets: Some(targets),
-            tools: SplitTool::Geometry {
-                tools: unread(place),
-                extend: None,
-            },
-            method: None,
-            kept: None,
+    FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+        targets: Some(targets),
+        tools: SplitTool::Geometry {
+            tools: unread(place),
+            extend: None,
         },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+        method: None,
+        kept: None,
+    })))
 }
 
 fn knit(solid: Option<Solidify>, boolean: Option<Boolean>, place: Place<'_>) -> FeatureOperation {
-    FeatureOperation::Knit(Box::new(Knit {
-        elements: unread(place),
-        tolerance: None,
-        simplify: None,
-        healing: None,
-        federation: None,
-        output: SheetOutput { solid, boolean },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Knit(Box::new(Knit::new(
+        unread(place),
+        SheetOutput {
+            solid,
+            boolean,
+            ..SheetOutput::new()
+        },
+    )))
 }
 
-/// A Boolean acts on the body that lists it and absorbs its tool, whose
-/// result it picks at the tool's rollback position.
 fn combine(
     kind: BooleanKind,
     tool: Option<&ToolBody>,
@@ -533,7 +348,6 @@ fn combine(
     };
     Ok(FeatureOperation::Combine(Box::new(Combine {
         target: Some(selections::own_body(place)?),
-        tools,
         op: Some(match kind {
             BooleanKind::Add => BooleanOp::Join,
             BooleanKind::Remove => BooleanOp::Cut,
@@ -541,9 +355,7 @@ fn combine(
             BooleanKind::Assemble => BooleanOp::Assemble,
         }),
         tools_after: Some(ToolDisposition::Absorbed),
-        new_component: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Combine::new(tools)
     })))
 }
 

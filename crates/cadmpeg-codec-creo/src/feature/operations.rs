@@ -1,46 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-state recipes, operation names, and model reference names.
 
-#[cfg(test)]
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::schema::SchemaClass;
 use crate::psb;
 
-/// Exact procedural recipe stored in a feature-state record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureRecipe {
-    /// Additive linear section sweep named `protextrude`.
     ProtrudeExtrude,
-    /// Subtractive linear section sweep named `cutextrude`.
     CutExtrude,
-    /// Additive rotational section sweep named `protrevolve`.
     ProtrudeRevolve,
-    /// Subtractive rotational section sweep named `cutrevolve`.
     CutRevolve,
 }
 
-/// Geometry family selected by a procedural feature recipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureRecipeKind {
-    /// Linear section sweep.
     Extrude,
-    /// Rotational section sweep.
     Revolve,
 }
 
-/// Boolean effect selected by a procedural feature recipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureRecipeEffect {
-    /// Material-adding operation.
     Protrude,
-    /// Material-removing operation.
     Cut,
 }
 
 impl FeatureRecipe {
-    /// Exact stored recipe name without its NUL terminator.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::ProtrudeExtrude => "protextrude",
@@ -50,7 +36,6 @@ impl FeatureRecipe {
         }
     }
 
-    /// Section-sweep geometry family.
     pub(crate) const fn kind(self) -> FeatureRecipeKind {
         match self {
             Self::ProtrudeExtrude | Self::CutExtrude => FeatureRecipeKind::Extrude,
@@ -58,7 +43,6 @@ impl FeatureRecipe {
         }
     }
 
-    /// Boolean effect of the section sweep.
     pub(crate) const fn effect(self) -> FeatureRecipeEffect {
         match self {
             Self::ProtrudeExtrude | Self::ProtrudeRevolve => FeatureRecipeEffect::Protrude,
@@ -74,12 +58,9 @@ const FEATURE_RECIPES: &[(&[u8], FeatureRecipe)] = &[
     (b"cutrevolve\0", FeatureRecipe::CutRevolve),
 ];
 
-/// Stored identifier keyword, preserving `id` versus `ID`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IdKeyword {
-    /// Lowercase `id`.
     Id,
-    /// Uppercase `ID`.
     ID,
 }
 
@@ -100,17 +81,13 @@ impl IdKeyword {
     }
 }
 
-/// Source of a feature-operation display name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OperationName {
-    /// Stored `<Kind> id <N>` display name.
     Stored {
         /// Exact stored operation-name bytes excluding the NUL terminator.
         bytes: Vec<u8>,
-        /// Stored identifier keyword.
         keyword: IdKeyword,
     },
-    /// Derived operation name with no stored display name.
     Derived,
 }
 
@@ -140,16 +117,11 @@ impl OperationName {
     }
 }
 
-/// Operation-family kind named by a feature-state record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OperationKind {
-    /// Family name taken from a stored display name.
     Stored(String),
-    /// Linear section-sweep family.
     Extrude,
-    /// Rotational section-sweep family.
     Revolve,
-    /// Consensus or conflict fallback.
     Native,
 }
 
@@ -171,34 +143,20 @@ impl OperationKind {
     }
 }
 
-/// DEPDB recipe prefix pairing a schema class with a parent feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DepdbPrefix {
-    /// Root feature-definition schema class.
     pub(crate) schema: SchemaClass,
-    /// Previous or parent feature identifier.
     pub(crate) parent: u32,
 }
 
-/// Resolution of a feature's procedural recipe in one stored source state.
-///
-/// A source state that competes with another may still name the recipe it
-/// stored; that candidate is source evidence, not a resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecipeState {
-    /// No recipe is stored.
     None,
-    /// One recipe is resolved.
     Resolved(FeatureRecipe),
-    /// Competing recipes prevent resolution.
-    Conflicting {
-        /// Candidate retained by this source state.
-        candidate: Option<FeatureRecipe>,
-    },
+    Conflicting { candidate: Option<FeatureRecipe> },
 }
 
 impl RecipeState {
-    /// Resolved recipe available to geometry consumers.
     #[cfg(test)]
     pub(super) fn resolved(self) -> Option<FeatureRecipe> {
         match self {
@@ -207,7 +165,6 @@ impl RecipeState {
         }
     }
 
-    /// Stored recipe candidate retained for source records.
     pub(crate) fn candidate(self) -> Option<FeatureRecipe> {
         match self {
             Self::Resolved(recipe) => Some(recipe),
@@ -216,7 +173,6 @@ impl RecipeState {
         }
     }
 
-    /// Whether competing recipes prevent resolution.
     pub(crate) fn is_conflicting(self) -> bool {
         matches!(self, Self::Conflicting { .. })
     }
@@ -228,22 +184,14 @@ impl From<Option<FeatureRecipe>> for RecipeState {
     }
 }
 
-/// Resolution of a feature's procedural recipe across its stored states.
-///
-/// The projection selects one state per feature, so competing recipes leave
-/// no candidate to carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecipeResolution {
-    /// No recipe is stored.
     None,
-    /// One recipe is resolved.
     Resolved(FeatureRecipe),
-    /// Competing recipes prevent resolution.
     Conflicting,
 }
 
 impl RecipeResolution {
-    /// Resolved recipe available to geometry consumers.
     pub(crate) fn resolved(self) -> Option<FeatureRecipe> {
         match self {
             Self::Resolved(recipe) => Some(recipe),
@@ -251,7 +199,6 @@ impl RecipeResolution {
         }
     }
 
-    /// Whether competing recipes prevent resolution.
     pub(crate) fn is_conflicting(self) -> bool {
         matches!(self, Self::Conflicting)
     }
@@ -274,43 +221,31 @@ impl From<RecipeState> for RecipeResolution {
 }
 
 mod sealed {
-    /// Closed set of procedural recipe forms.
     pub(crate) trait Sealed {}
 
     impl Sealed for super::RecipeState {}
     impl Sealed for super::RecipeResolution {}
 }
 
-/// Stored or resolved procedural recipe form.
 pub(crate) trait RecipeForm: sealed::Sealed {}
 
 impl RecipeForm for RecipeState {}
 impl RecipeForm for RecipeResolution {}
 
-/// One stored feature-state record, before current-state selection.
 pub(crate) type FeatureOperationState = FeatureOperation<RecipeState>;
 
-/// Feature-operation family named by a feature-state record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureOperation<R: RecipeForm = RecipeResolution> {
-    /// Numeric feature identifier following `id` in the stored name.
     pub(crate) feature_id: u32,
-    /// Operation-family kind.
     pub(crate) kind: OperationKind,
-    /// Display-name source.
     pub(crate) name: OperationName,
-    /// Procedural recipe resolution for this state.
     pub(crate) recipe: R,
-    /// Multiple stored display states prevent a unique current-state selection.
     pub(crate) display_state_conflict: bool,
-    /// DEPDB recipe prefix, when present.
     pub(crate) depdb: Option<DepdbPrefix>,
-    /// Byte offset of the operation name in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureOperationState {
-    /// Project one selected source state onto the current-state operation.
     fn project(&self) -> FeatureOperation {
         FeatureOperation {
             feature_id: self.feature_id,
@@ -343,78 +278,41 @@ impl<R: RecipeForm> FeatureOperation<R> {
     }
 }
 
-/// Feature name joined to its model feature identifier by `mdl_feat_ref_info_new`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureReferenceName {
-    /// Numeric model feature identifier.
     pub(crate) feature_id: u32,
-    /// Exact stored feature-name bytes excluding the NUL terminator.
     pub(crate) name_bytes: Vec<u8>,
-    /// Reference-database object identifier.
     pub(crate) own_reference_id: u32,
-    /// Stored reference type.
     pub(crate) reference_type: u32,
     /// Byte offset of the `f7 0x71` entry header.
     pub(crate) offset: usize,
 }
 
-#[cfg(test)]
-impl FeatureReferenceName {
-    /// Stored name decoded with replacement for invalid UTF-8 sequences.
-    pub(crate) fn name(&self) -> Cow<'_, str> {
-        String::from_utf8_lossy(&self.name_bytes)
-    }
+pub(crate) fn reference_names(payload: &[u8]) -> Vec<FeatureReferenceName> {
+    (0..payload.len())
+        .filter_map(|offset| reference_name(payload, offset))
+        .collect()
 }
 
-/// Decode structurally closed feature-name entries from model reference data.
-pub(crate) fn reference_names(payload: &[u8]) -> Vec<FeatureReferenceName> {
-    let mut names = Vec::new();
-    let Some(last) = payload.len().checked_sub(2) else {
-        return names;
-    };
-    for offset in 0..last {
-        if payload.get(offset..offset + 2) != Some(&[psb::token::ENTITY_REF, 0x71]) {
-            continue;
-        }
-        let (own_reference_id, after_reference) = psb::compact_int(payload, offset + 2);
-        let (reference_type, after_type) = psb::compact_int(payload, after_reference);
-        let (feature_id, name_start) = psb::compact_int(payload, after_type);
-        if after_reference == offset + 2
-            || after_type == after_reference
-            || name_start == after_type
-            || feature_id == 0
-        {
-            continue;
-        }
-        let Some(name_end) = payload
-            .get(name_start..)
-            .and_then(|tail| tail.iter().take(256).position(|byte| *byte == 0))
-            .map(|relative| name_start + relative)
-        else {
-            continue;
-        };
-        let name_bytes = &payload[name_start..name_end];
-        if name_bytes.is_empty() || name_bytes.iter().any(u8::is_ascii_control) {
-            continue;
-        }
-        let (first_close, after_first_close) = psb::compact_int(payload, name_end + 1);
-        let (second_close, after_second_close) = psb::compact_int(payload, after_first_close);
-        if after_first_close == name_end + 1
-            || after_second_close == after_first_close
-            || first_close != own_reference_id
-            || second_close != own_reference_id
-        {
-            continue;
-        }
-        names.push(FeatureReferenceName {
-            feature_id,
-            name_bytes: name_bytes.to_vec(),
-            own_reference_id,
-            reference_type,
-            offset,
-        });
-    }
-    names
+fn reference_name(payload: &[u8], offset: usize) -> Option<FeatureReferenceName> {
+    let row = payload.get(offset..)?;
+    let after_class = row.strip_prefix(&[psb::token::ENTITY_REF, 0x71])?;
+    let (own_reference_id, next) = psb::compact_int(after_class, 0)?;
+    let (reference_type, next) = psb::compact_int(after_class, next)?;
+    let (feature_id, name_start) = psb::compact_int(after_class, next)?;
+    (feature_id != 0).then_some(())?;
+    let name = after_class.get(name_start..)?;
+    let name = &name[..name.iter().take(256).position(|byte| *byte == 0)?];
+    (!name.is_empty() && !name.iter().any(u8::is_ascii_control)).then_some(())?;
+    let (first_close, next) = psb::compact_int(after_class, name_start + name.len() + 1)?;
+    let (second_close, _) = psb::compact_int(after_class, next)?;
+    ([first_close, second_close] == [own_reference_id; 2]).then(|| FeatureReferenceName {
+        feature_id,
+        name_bytes: name.to_vec(),
+        own_reference_id,
+        reference_type,
+        offset,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -426,53 +324,31 @@ struct FeatureRecipeBinding {
 }
 
 fn recipe_bindings(payload: &[u8]) -> Vec<(u32, FeatureRecipeBinding)> {
-    let mut bindings = Vec::new();
-    for marker in 0..payload.len() {
-        if payload.get(marker) != Some(&psb::token::ENTITY_REF) {
-            continue;
-        }
-        let Ok((_, after_marker)) = psb::reference_id(payload, marker + 1) else {
-            continue;
-        };
-        let (feature_id, after_feature) = psb::compact_int(payload, after_marker);
-        let (schema_class, after_schema) = psb::compact_int(payload, after_feature);
-        if after_feature == after_marker
-            || after_schema == after_feature
-            || !matches!(schema_class, 916 | 917)
-            || payload.get(after_schema) != Some(&0xf6)
-        {
-            continue;
-        }
-        let (parent_feature_id, display_start) = psb::compact_int(payload, after_schema + 1);
-        let Some(display_end) = payload
-            .get(display_start..)
-            .and_then(|bytes| bytes.iter().take(96).position(|byte| *byte == 0))
-            .map(|relative| display_start + relative)
-        else {
-            continue;
-        };
-        let recipe_start = display_end + 3;
-        if display_end == display_start
-            || payload.get(display_end + 1..recipe_start) != Some(&[0xf6, 0x00])
-        {
-            continue;
-        }
-        if let Some((_, recipe)) = FEATURE_RECIPES
-            .iter()
-            .find(|(name, _)| payload.get(recipe_start..recipe_start + name.len()) == Some(*name))
-        {
-            bindings.push((
-                feature_id,
-                FeatureRecipeBinding {
-                    recipe: *recipe,
-                    root_schema_class: SchemaClass::from(schema_class),
-                    parent_feature_id,
-                    offset: marker,
-                },
-            ));
-        }
-    }
-    bindings
+    (0..payload.len())
+        .filter_map(|marker| recipe_binding(payload, marker))
+        .collect()
+}
+
+fn recipe_binding(payload: &[u8], marker: usize) -> Option<(u32, FeatureRecipeBinding)> {
+    let (_, after_marker) = psb::entity_ref(payload, marker)?;
+    let (feature_id, next) = psb::compact_int(payload, after_marker)?;
+    let (schema_class, next) = psb::compact_int(payload, next)?;
+    (matches!(schema_class, 916 | 917) && payload.get(next) == Some(&0xf6)).then_some(())?;
+    let (parent_feature_id, display_start) = psb::compact_int(payload, next + 1)?;
+    let display = payload.get(display_start..)?;
+    let length = display.iter().take(96).position(|byte| *byte == 0)?;
+    (length > 0).then_some(())?;
+    let recipe_name = display[length..].strip_prefix(&[0x00, 0xf6, 0x00])?;
+    let (_, recipe) = FEATURE_RECIPES
+        .iter()
+        .find(|(name, _)| recipe_name.starts_with(name))?;
+    let binding = FeatureRecipeBinding {
+        recipe: *recipe,
+        root_schema_class: SchemaClass::from(schema_class),
+        parent_feature_id,
+        offset: marker,
+    };
+    Some((feature_id, binding))
 }
 
 fn agreeing_recipe_binding(bindings: &[FeatureRecipeBinding]) -> Option<FeatureRecipeBinding> {
@@ -524,14 +400,10 @@ fn conflicting_recipe_features(bindings: &[(u32, FeatureRecipeBinding)]) -> BTre
     conflicting
 }
 
-/// Value ranges of `tm_sec`, `tm_min`, `tm_hour`, `tm_mday`, and `tm_mon`.
 const TIMESTAMP_FIELD_RANGES: [std::ops::RangeInclusive<u32>; 5] =
     [0..=60, 0..=59, 0..=23, 1..=31, 0..=11];
-/// Compact `tm_year` occupies one or two bytes.
 const TIMESTAMP_YEAR_MAX_BYTES: usize = 2;
 
-/// Whether a complete compact `modif_time` compound
-/// `e2 <tm_sec> <tm_min> <tm_hour> <tm_mday> <tm_mon> <tm_year>` ends at `end`.
 fn timestamp_ends_at(payload: &[u8], end: usize) -> bool {
     let shortest = 1 + TIMESTAMP_FIELD_RANGES.len() + 1;
     (shortest..shortest + TIMESTAMP_YEAR_MAX_BYTES).any(|length| {
@@ -543,18 +415,15 @@ fn timestamp_ends_at(payload: &[u8], end: usize) -> bool {
         }
         let mut cursor = start + 1;
         for range in &TIMESTAMP_FIELD_RANGES {
-            match psb::complete_compact_int(payload, cursor) {
+            match psb::compact_int(payload, cursor) {
                 Some((value, next)) if range.contains(&value) => cursor = next,
                 _ => return false,
             }
         }
-        psb::complete_compact_int(payload, cursor).is_some_and(|(_, next)| next == end)
+        psb::compact_int(payload, cursor).is_some_and(|(_, next)| next == end)
     })
 }
 
-/// Start of an `item_name` that follows its compact `modif_time` compound.
-/// `family_start` is the first byte of the backward family-byte run; only the
-/// compact `tm_year` can join that run.
 fn item_name_after_timestamp(
     payload: &[u8],
     family_start: usize,
@@ -579,11 +448,8 @@ pub(crate) fn operation_states(payload: &[u8]) -> Vec<FeatureOperationState> {
     let bound_recipes = recipe_bindings(payload);
     let conflicting_features = conflicting_recipe_features(&bound_recipes);
     let mut first_bindings = BTreeMap::new();
-    let mut repeated = BTreeSet::new();
+    let repeated = cadmpeg_core::decode::repeated_keys(bound_recipes.iter().map(|(id, _)| *id));
     for &(feature_id, binding) in &bound_recipes {
-        if first_bindings.contains_key(&feature_id) {
-            repeated.insert(feature_id);
-        }
         first_bindings.entry(feature_id).or_insert(binding);
     }
     let mut displayed = BTreeSet::new();
@@ -682,24 +548,12 @@ pub(crate) fn operation_states(payload: &[u8]) -> Vec<FeatureOperationState> {
         });
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
-    let mut display_counts = BTreeMap::<u32, usize>::new();
-    for operation in result
-        .iter()
-        .filter(|operation| operation.display_name_stored())
-    {
-        match display_counts.entry(operation.feature_id) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-        }
-    }
-    let mut conflicting_display_features = BTreeSet::new();
-    for (feature_id, count) in display_counts {
-        if count > 1 {
-            conflicting_display_features.insert(feature_id);
-        }
-    }
+    let conflicting_display_features = cadmpeg_core::decode::repeated_keys(
+        result
+            .iter()
+            .filter(|operation| operation.display_name_stored())
+            .map(|operation| operation.feature_id),
+    );
     for operation in &mut result {
         operation.display_state_conflict =
             conflicting_display_features.contains(&operation.feature_id);
@@ -707,7 +561,6 @@ pub(crate) fn operation_states(payload: &[u8]) -> Vec<FeatureOperationState> {
     result
 }
 
-/// Decode one unambiguous or consensus operation projection per feature identifier.
 pub(crate) fn operations(payload: &[u8]) -> Vec<FeatureOperation> {
     project_states(&operation_states(payload))
 }
@@ -743,29 +596,5 @@ pub(crate) fn project_states(states: &[FeatureOperationState]) -> Vec<FeatureOpe
 
 #[cfg(test)]
 mod tests {
-    mod current_operations;
     mod item_names;
-
-    use super::reference_names;
-    use std::borrow::Cow;
-
-    #[test]
-    fn reference_names_read_one_entry() {
-        let data = b"\xf7\x71\x01\x05\x02Name\0\x01\x01";
-        assert_eq!(reference_names(data).len(), 1);
-    }
-
-    #[test]
-    fn reference_name_text_follows_stored_bytes() {
-        let data = b"\xf7\x71\x01\x05\x02N\xff\0\x01\x01";
-        let mut names = reference_names(data);
-        let [record] = names.as_mut_slice() else {
-            panic!("one closed reference name");
-        };
-        assert_eq!(record.name_bytes, b"N\xff");
-        assert_eq!(record.name(), "N\u{fffd}");
-        assert!(matches!(record.name(), Cow::Owned(_)));
-        record.name_bytes = b"Renamed".to_vec();
-        assert_eq!(record.name(), Cow::Borrowed("Renamed"));
-    }
 }

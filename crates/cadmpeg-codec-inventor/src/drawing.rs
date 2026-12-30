@@ -9,6 +9,7 @@ mod validate;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::report::loss::LossNote;
@@ -20,55 +21,10 @@ use crate::container::InventorContainer;
 use crate::loss::InventorLossCode;
 use crate::native::StructuralIssueRecord;
 use crate::records::meta_section_part;
-use crate::rse::{SegmentKind, SegmentMetaState};
+use crate::rse::{Family, SegmentKind, SegmentMetaState};
 
-pub(crate) use records::Record;
+pub(crate) use records::{Fields, Record};
 pub(crate) use validate::validate_native;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Family {
-    #[serde(rename = "DlDocDcSegmentType")]
-    Document,
-    #[serde(rename = "DlBRxSegmentType")]
-    Browser,
-    #[serde(rename = "DlDirectorySegmentType")]
-    Directory,
-    #[serde(rename = "AppSegmentType")]
-    Application,
-    #[serde(rename = "DlSheetDcSegmentType")]
-    Sheet,
-    #[serde(rename = "DlSheetSmSegmentType")]
-    SheetCache,
-    #[serde(rename = "DlSheetDlSegmentType")]
-    SheetDisplay,
-}
-
-impl Family {
-    pub(crate) fn from_type_name(name: &str) -> Option<Self> {
-        match name {
-            "DlDocDcSegmentType" => Some(Self::Document),
-            "DlBRxSegmentType" => Some(Self::Browser),
-            "DlDirectorySegmentType" => Some(Self::Directory),
-            "AppSegmentType" => Some(Self::Application),
-            "DlSheetDcSegmentType" => Some(Self::Sheet),
-            "DlSheetSmSegmentType" => Some(Self::SheetCache),
-            "DlSheetDlSegmentType" => Some(Self::SheetDisplay),
-            _ => None,
-        }
-    }
-
-    pub(crate) const fn type_name(self) -> &'static str {
-        match self {
-            Self::Document => "DlDocDcSegmentType",
-            Self::Browser => "DlBRxSegmentType",
-            Self::Directory => "DlDirectorySegmentType",
-            Self::Application => "AppSegmentType",
-            Self::Sheet => "DlSheetDcSegmentType",
-            Self::SheetCache => "DlSheetSmSegmentType",
-            Self::SheetDisplay => "DlSheetDlSegmentType",
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MetadataReference {
@@ -84,11 +40,8 @@ pub(crate) struct MetadataReference {
 impl MetadataReference {
     pub(crate) fn valid(&self) -> Result<bool, CodecError> {
         let mut view = cadmpeg_core::decode::View::over_retained(&self.payload);
-        match crate::records::references::Entry::read(&mut view) {
-            Ok(entry) => Ok(entry == self.entry && view.is_empty()),
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-            Err(_) => Ok(false),
-        }
+        let entry = readable(crate::records::references::Entry::read(&mut view))?;
+        Ok(entry.is_some_and(|entry| entry == self.entry && view.is_empty()))
     }
 }
 
@@ -98,14 +51,10 @@ pub(crate) struct Inventory<'a> {
     pub(crate) references: Vec<MetadataReference>,
     pub(crate) reference_tables: Vec<references::Tables>,
     pub(crate) issues: Vec<StructuralIssueRecord>,
-    /// The parts the inventory gave up, for the decode to commit.
     pub(crate) given_up: Vec<GivenUpPart>,
     sections: Vec<PartOutcome<'a>>,
-    /// The give-ups and dependent notes of the refused records.
     refusals: Vec<LossNote>,
-    /// The id that names each refused record, by segment token and ordinal.
     refused: BTreeMap<(String, u32), String>,
-    /// Given-up table parts by segment token and metadata section.
     failed_sections: BTreeMap<(String, u8), String>,
     segment_count: usize,
     record_count: usize,
@@ -144,10 +93,6 @@ impl Inventory<'_> {
         Ok(())
     }
 
-    /// Refuses `record`, whose payload starts at `offset` of its expanded
-    /// bulk stream, for its references. A record that fails only for a link
-    /// to a given-up record is dropped with that record; any other record
-    /// gives up its payload as a part that drops the record.
     fn refuse_references(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -203,12 +148,10 @@ impl Inventory<'_> {
 
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
-        if self.segment_count != 0 {
-            losses.push(InventorLossCode::DrawingNativeOnly.note(format!(
+        losses.extend(InventorLossCode::DrawingNativeOnly.counted(self.segment_count, |count| format!(
                 "{} drawing segments and {} records remain native; drawing semantics are unresolved",
-                self.segment_count, self.record_count
+                count, self.record_count
             )));
-        }
         losses.extend(self.refusals.iter().cloned());
         losses
     }
@@ -221,11 +164,12 @@ pub(crate) fn inventory<'a>(
 ) -> Result<Inventory<'a>, CodecError> {
     let mut inventory = Inventory::default();
     let mut offsets = BTreeMap::new();
-    let drawing_document = container
-        .rse
-        .segments
-        .iter()
-        .any(|segment| segment.kind == SegmentKind::Drawing(Family::Document));
+    let drawing_document = container.rse.segments.iter().any(|segment| {
+        matches!(
+            segment.kind,
+            SegmentKind::Drawing(family) if family != Family::Application
+        )
+    });
     for segment in &container.rse.segments {
         let token = segment.pair.token.as_str();
         let drawing = drawing_document && matches!(segment.kind, SegmentKind::Drawing(_));
@@ -475,6 +419,3 @@ pub(crate) fn inventory<'a>(
     }
     Ok(inventory)
 }
-
-#[cfg(test)]
-mod tests;

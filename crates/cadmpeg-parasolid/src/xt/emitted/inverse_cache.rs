@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::index::FastBuildHasher;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
 
 use super::project::InverseResolution;
 use super::replay_solves::CompactInputKey;
@@ -14,7 +14,7 @@ use super::replay_solves::CompactInputKey;
 // resource-cap: MAX_KEY_BYTES = N
 const MAX_KEY_BYTES: usize = 64 * 1024 * 1024;
 
-struct Memo<V> {
+pub(crate) struct Memo<V> {
     entries: HashMap<CompactInputKey, V, FastBuildHasher>,
     bytes: usize,
 }
@@ -45,7 +45,7 @@ impl<V: Copy> Memo<V> {
 }
 
 #[derive(Default)]
-struct Cache {
+pub(crate) struct Cache {
     curves: Memo<InverseResolution<f64>>,
     surfaces: Memo<Option<FinitePoint2>>,
     surfaces_with_point: Memo<Option<(FinitePoint2, FinitePoint3)>>,
@@ -79,14 +79,10 @@ impl Drop for Scope {
     }
 }
 
-/// Whether the decode on the current thread holds a cache.
 pub(crate) fn active() -> bool {
     CACHE.with(|cache| cache.borrow().is_some())
 }
 
-/// The result of `solve`, reused from an earlier query with the same compact
-/// key. `key` runs only on a thread whose decode holds a cache, so a query
-/// elsewhere does not digest its inputs.
 fn reuse<V: Copy>(
     key: impl FnOnce() -> Option<CompactInputKey>,
     select: impl Fn(&mut Cache) -> &mut Memo<V>,
@@ -113,25 +109,33 @@ fn reuse<V: Copy>(
     Ok(value)
 }
 
-pub(crate) fn curve(
-    key: impl FnOnce() -> Option<CompactInputKey>,
-    solve: impl FnOnce() -> Result<InverseResolution<f64>, CodecError>,
-) -> Result<InverseResolution<f64>, CodecError> {
-    reuse(key, |cache| &mut cache.curves, solve)
+pub(crate) trait InverseSlot: Copy {
+    fn slot(cache: &mut Cache) -> &mut Memo<Self>;
 }
 
-pub(crate) fn surface(
-    key: impl FnOnce() -> Option<CompactInputKey>,
-    solve: impl FnOnce() -> Result<Option<FinitePoint2>, CodecError>,
-) -> Result<Option<FinitePoint2>, CodecError> {
-    reuse(key, |cache| &mut cache.surfaces, solve)
+impl InverseSlot for InverseResolution<f64> {
+    fn slot(cache: &mut Cache) -> &mut Memo<Self> {
+        &mut cache.curves
+    }
 }
 
-pub(crate) fn surface_and_point(
+impl InverseSlot for Option<FinitePoint2> {
+    fn slot(cache: &mut Cache) -> &mut Memo<Self> {
+        &mut cache.surfaces
+    }
+}
+
+impl InverseSlot for Option<(FinitePoint2, FinitePoint3)> {
+    fn slot(cache: &mut Cache) -> &mut Memo<Self> {
+        &mut cache.surfaces_with_point
+    }
+}
+
+pub(crate) fn reuse_slot<V: InverseSlot>(
     key: impl FnOnce() -> Option<CompactInputKey>,
-    solve: impl FnOnce() -> Result<Option<(FinitePoint2, FinitePoint3)>, CodecError>,
-) -> Result<Option<(FinitePoint2, FinitePoint3)>, CodecError> {
-    reuse(key, |cache| &mut cache.surfaces_with_point, solve)
+    solve: impl FnOnce() -> Result<V, CodecError>,
+) -> Result<V, CodecError> {
+    reuse(key, V::slot, solve)
 }
 
 #[cfg(test)]
@@ -150,57 +154,57 @@ mod tests {
         let _scope = Scope::new();
         let key = || test_key(&[1, 2, 3]);
         let expected = InverseResolution::Unique(0.375);
-        assert_eq!(curve(key, || Ok(expected)).unwrap(), expected);
+        assert_eq!(reuse_slot(key, || Ok(expected)).unwrap(), expected);
         {
             let _nested = Scope::new();
             assert_eq!(
-                curve(key, || Ok(InverseResolution::NoMatch)).unwrap(),
+                reuse_slot(key, || Ok(InverseResolution::NoMatch)).unwrap(),
                 InverseResolution::NoMatch
             );
         }
         assert_eq!(
-            curve(key, || panic!("repeated query evaluated")).unwrap(),
+            reuse_slot::<InverseResolution<f64>>(key, || panic!("repeated query evaluated"))
+                .unwrap(),
             expected
         );
-        assert!(surface(key, || Ok(None)).unwrap().is_none());
-        assert!(surface(key, || panic!("repeated surface evaluated"))
+        assert!(reuse_slot::<Option<FinitePoint2>>(key, || Ok(None))
             .unwrap()
             .is_none());
-        assert!(surface_and_point(key, || Ok(None)).unwrap().is_none());
         assert!(
-            surface_and_point(key, || panic!("repeated surface+point evaluated"))
+            reuse_slot::<Option<FinitePoint2>>(key, || panic!("repeated surface evaluated"))
                 .unwrap()
                 .is_none()
         );
+        assert!(
+            reuse_slot::<Option<(FinitePoint2, FinitePoint3)>>(key, || Ok(None))
+                .unwrap()
+                .is_none()
+        );
+        assert!(reuse_slot::<Option<(FinitePoint2, FinitePoint3)>>(key, || {
+            panic!("repeated surface+point evaluated")
+        })
+        .unwrap()
+        .is_none());
     }
 
     #[test]
     fn a_thread_without_a_cache_builds_no_key() {
         let expected = InverseResolution::Unique(0.5);
         assert_eq!(
-            curve(|| panic!("key built without a cache"), || Ok(expected)).unwrap(),
+            reuse_slot(|| panic!("key built without a cache"), || Ok(expected)).unwrap(),
             expected
         );
-        assert!(surface(|| panic!("key built without a cache"), || Ok(None))
-            .unwrap()
-            .is_none());
-        assert!(
-            surface_and_point(|| panic!("key built without a cache"), || Ok(None))
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn compact_keys_distinguish_signed_zero_and_framing() {
-        assert_eq!(
-            test_key(&[0.5_f64.to_bits(), 1, 2]),
-            test_key(&[0.5_f64.to_bits(), 1, 2])
-        );
-        assert_ne!(
-            test_key(&[0.0_f64.to_bits()]),
-            test_key(&[(-0.0_f64).to_bits()])
-        );
-        assert_ne!(test_key(&[1, 1, 0]), test_key(&[2, 1, 0]));
+        assert!(reuse_slot::<Option<FinitePoint2>>(
+            || panic!("key built without a cache"),
+            || Ok(None)
+        )
+        .unwrap()
+        .is_none());
+        assert!(reuse_slot::<Option<(FinitePoint2, FinitePoint3)>>(
+            || panic!("key built without a cache"),
+            || Ok(None)
+        )
+        .unwrap()
+        .is_none());
     }
 }

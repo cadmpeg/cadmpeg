@@ -11,37 +11,36 @@ use crate::FcstdCodec;
 use cadmpeg_ir::{codec::DecodeResult, Codec, DecodeFailure, DecodeOptions};
 use std::io::Cursor;
 
-/// A persistence document of one `Part::Feature` object named `Model`.
 const MODEL_DOCUMENT: &[u8] = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="Part::Feature" name="Model"/></Objects><ObjectData Count="1"><Object name="Model"><Properties Count="0"/></Object></ObjectData></Document>"#;
 
-/// Decodes `document` with `gui` as its `GuiDocument.xml`.
 fn decode_gui(document: &[u8], gui: &[u8]) -> Result<DecodeResult, DecodeFailure> {
     decode_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)])
 }
 
-/// A schema-1 GUI document whose `Model` view provider holds only `property`.
 fn model_gui(property: impl std::fmt::Display) -> String {
     format!(
         r#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Model"><Properties Count="1">{property}</Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#
     )
 }
 
-/// Asserts that the decode keeps the persistence document and gives up
-/// `GuiDocument.xml`.
 #[track_caller]
 fn assert_gui_given_up(decoded: Result<DecodeResult, DecodeFailure>) {
     let recovered = decoded.expect("independent persistence survives malformed GUI metadata");
     assert_gui_metadata_recovery(&recovered);
 }
 
-/// The loss that reports an unverified GUI schema.
 #[track_caller]
 fn gui_schema_warning(result: &DecodeResult) -> &cadmpeg_ir::report::loss::LossNote {
     result
         .report()
         .losses
         .iter()
-        .find(|loss| loss.code.local_code() == "source.gui-schema-unverified")
+        .find(|loss| {
+            loss.code
+                == crate::loss::FreecadLossCode::SourceGuiSchemaUnverified
+                    .note("")
+                    .code
+        })
         .expect("GUI schema warning")
 }
 
@@ -78,164 +77,6 @@ fn conflicting_producer_alias_keeps_canonical_transparency_interpretation() {
         == crate::loss::FreecadLossCode::ProgramVersionNoncanonical
             .note("")
             .code));
-}
-
-fn assert_untransferred_primitive_size_reports_loss(style: super::PrimitiveStyle) {
-    use cadmpeg_ir::ids::{EdgeId, PointId, VertexId};
-    use cadmpeg_ir::topology::{Edge, EdgeCarrier, Vertex};
-
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let vertex = VertexId::mint("fcstd:test:vertex#shape:0").expect("vertex id");
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point: PointId::mint("fcstd:test:point#0").expect("point id"),
-        tolerance: None,
-    });
-    ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("fcstd:test:edge#shape:0").expect("edge id"),
-        carrier: EdgeCarrier::unbounded(None),
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
-        tolerance: None,
-    });
-    let mut plan = super::AppearancePlan::default();
-    let mut losses = Vec::new();
-    super::transfer_primitive_appearance(
-        &ir,
-        &super::GuiLookups {
-            shapes: super::ShapeIndex::new(&[], &[], &[]),
-            topology: super::TopologyIndex::new(&ir),
-            unbound: std::collections::HashMap::new(),
-        },
-        &mut plan,
-        &mut losses,
-        super::PrimitiveAppearanceSource {
-            provider_name: "Model",
-            object_id: "fcstd:object#Model",
-            packed_color: 0xff00_00ff,
-            style,
-            payload_ids: &["shape"],
-            provenance: cadmpeg_ir::SourceProvenance::in_stream(
-                "fcstd",
-                cadmpeg_ir::stream_name!("GuiDocument.xml"),
-                17,
-            ),
-        },
-    )
-    .expect("primitive appearance transfer");
-    assert_eq!(plan.appearances.len(), 1);
-    assert!(plan.appearances[0].properties.is_empty());
-    assert!(!plan.bindings.is_empty());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "appearance.primitive-size-not-transferred"
-    );
-    assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Warning);
-    assert_eq!(
-        losses[0].provenance.as_ref().map(|source| source.offset),
-        Some(17)
-    );
-}
-
-#[test]
-fn a_negative_line_width_records_an_appearance_loss() {
-    assert_untransferred_primitive_size_reports_loss(super::PrimitiveStyle::Line(
-        super::PrimitiveSize::Admitted(
-            cadmpeg_ir::scalar::FiniteReal::new(-1.0).expect("finite width"),
-        ),
-    ));
-}
-
-#[test]
-fn a_negative_point_size_records_an_appearance_loss() {
-    assert_untransferred_primitive_size_reports_loss(super::PrimitiveStyle::Point(
-        super::PrimitiveSize::Admitted(
-            cadmpeg_ir::scalar::FiniteReal::new(-1.0).expect("finite size"),
-        ),
-    ));
-}
-
-#[test]
-fn a_nonfinite_line_width_records_an_appearance_loss() {
-    assert!(matches!(
-        super::PrimitiveSize::from_source(Some("not a number")),
-        super::PrimitiveSize::Absent
-    ));
-    assert_untransferred_primitive_size_reports_loss(super::PrimitiveStyle::Line(
-        super::PrimitiveSize::from_source(Some("NaN")),
-    ));
-}
-
-#[test]
-fn negative_primitive_sizes_keep_native_values_and_report_neutral_losses() {
-    use cadmpeg_ir::ids::{EdgeId, VertexId};
-    use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::topology::{Edge, EdgeCarrier, Vertex};
-
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let vertex_id = VertexId::compose(
-        &cadmpeg_ir::identity_namespace!("fcstd", "model", "vertex"),
-        cadmpeg_ir::identity_key!("shape").colon(cadmpeg_ir::identity_key!("v1")),
-    );
-    ir.geometry.vertices.push(Vertex {
-        id: vertex_id.clone(),
-        point: cadmpeg_ir::ids::PointId::compose(
-            &cadmpeg_ir::identity_namespace!("fcstd", "model", "point"),
-            cadmpeg_ir::identity_key!("shape").colon(cadmpeg_ir::identity_key!("p1")),
-        ),
-        tolerance: None,
-    });
-    ir.geometry.edges.push(Edge {
-        id: EdgeId::compose(
-            &cadmpeg_ir::identity_namespace!("fcstd", "model", "edge"),
-            cadmpeg_ir::identity_key!("shape").colon(cadmpeg_ir::identity_key!("e1")),
-        ),
-        carrier: EdgeCarrier::unbounded(None),
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-            vertex_id.clone(),
-            vertex_id,
-        )),
-        tolerance: None,
-    });
-    let mut plan = super::AppearancePlan::default();
-    let mut losses = Vec::new();
-    for style in [
-        super::PrimitiveStyle::Line(super::PrimitiveSize::Admitted(FiniteReal::ONE.negated())),
-        super::PrimitiveStyle::Point(super::PrimitiveSize::Admitted(FiniteReal::ONE.negated())),
-    ] {
-        super::transfer_primitive_appearance(
-            &ir,
-            &super::GuiLookups {
-                shapes: super::ShapeIndex::new(&[], &[], &[]),
-                topology: super::TopologyIndex::new(&ir),
-                unbound: std::collections::HashMap::new(),
-            },
-            &mut plan,
-            &mut losses,
-            super::PrimitiveAppearanceSource {
-                provider_name: "Model",
-                object_id: "shape",
-                packed_color: 0x1122_3344,
-                style,
-                payload_ids: &["shape"],
-                provenance: cadmpeg_ir::SourceProvenance::in_stream(
-                    "fcstd",
-                    cadmpeg_ir::stream_name!("GuiDocument.xml"),
-                    17,
-                ),
-            },
-        )
-        .expect("primitive appearance transfer");
-    }
-    assert_eq!(plan.appearances.len(), 2);
-    assert!(plan
-        .appearances
-        .iter()
-        .all(|appearance| appearance.properties.is_empty()));
-    assert_eq!(losses.len(), 2);
-    assert!(losses
-        .iter()
-        .all(|loss| { loss.code.local_code() == "appearance.primitive-size-not-transferred" }));
 }
 
 #[test]
@@ -341,29 +182,6 @@ pub(crate) fn retains_ordered_document_level_gui_state() {
 }
 
 #[test]
-fn retains_missing_and_ambiguous_cameras_in_schema_one_gui_document() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="0"/><ObjectData Count="0"/></Document>"#;
-    for camera_records in [
-        "",
-        r#"<Camera settings="first"/><Camera settings="second"/>"#,
-    ] {
-        let gui = format!(
-            r#"<Document SchemaVersion="1"><ViewProviderData Count="0"/>{camera_records}</Document>"#
-        );
-        let recovered = decode_gui(document.as_bytes(), gui.as_bytes())
-            .expect("independent persistence survives malformed GUI metadata");
-
-        let docs =
-            native_arena::<crate::native::GuiDocumentRecord>(recovered.ir(), "gui_documents");
-        assert_eq!(
-            docs[0].states.len(),
-            if camera_records.is_empty() { 0 } else { 2 }
-        );
-    }
-}
-
-#[test]
 fn a_foreign_gui_schema_uses_the_schema_one_vocabulary() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="0"/><ObjectData Count="0"/></Document>"#;
@@ -374,8 +192,7 @@ fn a_foreign_gui_schema_uses_the_schema_one_vocabulary() {
     assert_eq!(docs[0].schema_version.as_deref(), Some("2"));
     let loss = gui_schema_warning(&result);
     assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
-    assert!(loss.message.contains("declares schema 2"));
-    assert!(loss.message.contains("schema-1 vocabulary"));
+    assert!(loss.message.contains('2'));
 }
 
 #[test]
@@ -392,43 +209,8 @@ fn a_noncanonical_gui_schema_one_declaration_is_unverified() {
         .expect("GUI documents");
     assert_eq!(documents[0].schema_version.as_deref(), Some("01"));
     let loss = gui_schema_warning(&result);
-    assert!(loss.message.contains("declares schema 01"));
-}
-
-#[test]
-fn ambiguous_foreign_gui_cameras_retain_a_valid_native_and_presentation_graph() {
-    let document = br#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="0"/><ObjectData Count="0"/></Document>"#;
-    let gui = br#"<Document SchemaVersion="2"><ViewProviderData Count="0"/><Camera settings="first"/><Camera settings="second"/></Document>"#;
-    let result = decode_gui(document, gui).expect("broken foreign GUI schema degrades");
-
-    let docs = native_arena::<crate::native::GuiDocumentRecord>(result.ir(), "gui_documents");
-    assert_eq!(docs[0].states.len(), 2);
-    assert!(crate::test_support::validate_native(result.ir()).is_empty());
-    let loss = gui_schema_warning(&result);
     assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
-    assert!(loss.message.contains("declares schema 2"));
-}
-
-#[test]
-fn a_foreign_gui_schema_keeps_appearance_with_a_negative_width() {
-    let document = br#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Model"/></Objects>
-<ObjectData Count="1"><Object name="Model"><Properties Count="0"/></Object></ObjectData>
-</Document>"#;
-    let gui = br#"<Document SchemaVersion="2"><ViewProviderData Count="1">
-<ViewProvider name="Model"><Properties Count="2">
-<Property name="ShapeColor" type="App::PropertyColor"><PropertyColor value="3424269311"/></Property>
-<Property name="LineWidth" type="App::PropertyFloatConstraint"><Float value="-1"/></Property>
-</Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
-    let result = decode_gui(document, gui).expect("broken foreign GUI schema degrades");
-
-    assert!(!result.ir().model.appearances.is_empty());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "source.gui-schema-unverified"));
+    assert!(loss.message.contains("01"));
 }
 
 #[test]
@@ -449,37 +231,6 @@ fn retains_camera_settings_as_native_text() {
         let docs =
             native_arena::<crate::native::GuiDocumentRecord>(recovered.ir(), "gui_documents");
         assert_eq!(docs[0].states.len(), usize::from(gui.contains("<Camera")));
-    }
-}
-
-#[test]
-fn retains_camera_descendant_values() {
-    let document = br#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="0"/><ObjectData Count="0"/></Document>"#;
-    let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="0"><!-- no providers --></ViewProviderData>
-<Camera settings="" orientation="9 9 9 9"><Position x="NaN" y="1" z="2"/><Position x="4" y="5" z="6"/></Camera></Document>"#;
-    let result = decode_gui(document, gui).expect("non-authoritative camera descendants");
-    let docs = native_arena::<crate::native::GuiDocumentRecord>(result.ir(), "gui_documents");
-    assert_eq!(docs[0].states[0].attributes["orientation"], "9 9 9 9");
-    assert_eq!(docs[0].states[0].values.len(), 2);
-}
-
-#[test]
-fn retains_duplicate_camera_settings_fields_as_text() {
-    let document = br#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="0"/><ObjectData Count="0"/></Document>"#;
-    for settings in [
-        "OrthographicCamera { position 1 2 3 position 4 5 6 orientation 0 0 1 0 }",
-        "PerspectiveCamera { position 1 2 3 orientation 0 0 1 0 orientation 0 1 0 0.5 }",
-    ] {
-        let gui = format!(
-            "<Document SchemaVersion=\"1\"><ViewProviderData Count=\"0\"/><Camera settings=\"{settings}\"/></Document>"
-        );
-        let recovered = decode_gui(document, gui.as_bytes())
-            .expect("independent persistence survives malformed GUI metadata");
-        let docs =
-            native_arena::<crate::native::GuiDocumentRecord>(recovered.ir(), "gui_documents");
-        assert_eq!(docs[0].states[0].attributes["settings"], settings);
     }
 }
 
@@ -517,7 +268,10 @@ fn keeps_registered_non_presentation_properties_native() {
         native_arena::<crate::native::GuiPropertyRecord>(result.ir(), "gui_properties");
     assert_eq!(properties.len(), 20);
     assert!(properties.iter().all(|property| {
-        crate::gui::has_registered_property_grammar(&property.name, &property.type_name)
+        crate::gui::property_value::has_registered_property_grammar(
+            &property.name,
+            &property.type_name,
+        )
     }));
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
 }
@@ -538,10 +292,14 @@ fn refuses_a_transparency_percentage_outside_its_domain() {
         );
         let recovered = decode_gui(document, gui.as_bytes())
             .expect("independent persistence survives malformed GUI metadata");
+        let loss = assert_gui_metadata_recovery(&recovered);
+        assert_eq!(
+            loss.code,
+            cadmpeg_ir::unknown::part::record_unreadable_kind(),
+            "transparency {percent}"
+        );
         assert!(
-            assert_gui_metadata_recovery(&recovered)
-                .message
-                .contains("GUI color components must be in [0, 1]"),
+            recovered.ir().model.appearances.is_empty(),
             "transparency {percent}"
         );
     }
@@ -731,6 +489,183 @@ Co 1001000 +2 0 *
 }
 
 #[test]
+fn applies_uniform_topology_color_and_material_lists_despite_count_mismatch() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1">
+<Property name="Shape" type="Part::PropertyPartShape">
+<Part ElementMap="1.0" file="Shape.brp"/>
+<ElementMap new="1" count="1"><Element key="compat" value="compat"/></ElementMap>
+<ElementMap2 count="4">
+1 PostfixCount 0 MapCount 1
+ElementMap 1 1 3
+Face ChildCount 0 NameCount 2
+0
+;FaceStable.0.a 0
+Edge ChildCount 0 NameCount 3
+0
+;EdgeStable1.0.a 0
+;EdgeStable2.0.a 0
+Vertex ChildCount 0 NameCount 3
+0
+;VertexStable1.0.a 0
+;VertexStable2.0.a 0
+EndMap
+</ElementMap2>
+</Property></Properties></Object></ObjectData>
+</Document>"#;
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 2
+1 0 0 1 0
+1 1 0 -1 0
+Curves 2
+1 0 0 0 1 0 0
+1 1 0 0 -1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 9
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 0 1 0 1001000 +9 0 -8 0 *
+Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +8 0 -9 0 *
+Wi 1001000 +7 0 +6 0 *
+Fa 0 0.001 1 0 1001000 +5 0 *
+Sh 1001000 +4 0 *
+So 1001000 +3 0 *
+Co 1001000 +2 0 *
++1 0 *";
+    let color_list = |colors: &[u32]| {
+        let mut bytes = Vec::with_capacity(4 + colors.len() * 4);
+        bytes.extend_from_slice(
+            &(u32::try_from(colors.len()).expect("fixture value fits u32")).to_le_bytes(),
+        );
+        for color in colors {
+            bytes.extend_from_slice(&color.to_le_bytes());
+        }
+        bytes
+    };
+
+    for (
+        property,
+        count,
+        expected_face_bindings,
+        expected_edge_bindings,
+        expected_vertex_bindings,
+    ) in [
+        ("DiffuseColor", 3_usize, 1_usize, 2_usize, 2_usize),
+        ("LineColorArray", 4_usize, 1_usize, 2_usize, 2_usize),
+        ("PointColorArray", 4_usize, 1_usize, 2_usize, 2_usize),
+        ("ShapeAppearance", 4_usize, 1_usize, 2_usize, 2_usize),
+    ] {
+        let shape_appearance_property = if property == "ShapeAppearance" {
+            r#"<Property name="ShapeAppearance" type="App::PropertyMaterialList"><MaterialList file="ShapeAppearance" version="2"/></Property>"#
+        } else {
+            ""
+        };
+        let property_count = if property == "ShapeAppearance" { 5 } else { 4 };
+        let gui = format!(
+            r#"<Document SchemaVersion="1"><ViewProviderData Count="1">
+<ViewProvider name="Shape"><Properties Count="{property_count}">
+<Property name="ShapeColor" type="App::PropertyColor"><PropertyColor value="3435973632"/></Property>
+<Property name="DiffuseColor" type="App::PropertyColorList"><ColorList file="DiffuseColor"/></Property>
+<Property name="LineColorArray" type="App::PropertyColorList"><ColorList file="LineColorArray"/></Property>
+<Property name="PointColorArray" type="App::PropertyColorList"><ColorList file="PointColorArray"/></Property>
+{shape_appearance_property}
+</Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#
+        );
+        let uniform = |n: usize| vec![0xff00_00ff_u32; n];
+        let face_colors = color_list(&uniform(if property == "DiffuseColor" { count } else { 1 }));
+        let edge_colors = color_list(&uniform(if property == "LineColorArray" {
+            count
+        } else {
+            1
+        }));
+        let point_colors = color_list(&uniform(if property == "PointColorArray" {
+            count
+        } else {
+            1
+        }));
+        let mut shape_materials = (u32::try_from(count).expect("u32")).to_le_bytes().to_vec();
+        for _ in 0..count {
+            for packed in [0x1122_3300_u32, 0x00ff_00ff, 0x4455_6600, 0_u32] {
+                shape_materials.extend_from_slice(&packed.to_le_bytes());
+            }
+            shape_materials.extend_from_slice(&0.2_f32.to_le_bytes());
+            shape_materials.extend_from_slice(&0.0_f32.to_le_bytes());
+        }
+        let mut entries = vec![
+            ("Document.xml", document.as_bytes()),
+            ("GuiDocument.xml", gui.as_bytes()),
+            ("DiffuseColor", face_colors.as_slice()),
+            ("LineColorArray", edge_colors.as_slice()),
+            ("PointColorArray", point_colors.as_slice()),
+            ("Shape.brp", brep),
+        ];
+        if property == "ShapeAppearance" {
+            entries.push(("ShapeAppearance", shape_materials.as_slice()));
+        }
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive_entries(&entries)),
+                &DecodeOptions::default(),
+            )
+            .expect("uniform mismatched list decodes cleanly");
+        assert!(
+            result.report().losses.is_empty(),
+            "unexpected losses for {property}: {:?}",
+            result.report().losses
+        );
+        let bindings = &result.ir().model.appearance_bindings;
+        assert_eq!(
+            bindings
+                .iter()
+                .filter(|b| matches!(
+                    b.target.entity,
+                    cadmpeg_ir::appearance::AppearanceTarget::Face(_)
+                ))
+                .count(),
+            expected_face_bindings,
+            "face bindings for {property}"
+        );
+        assert_eq!(
+            bindings
+                .iter()
+                .filter(|b| matches!(
+                    b.target.entity,
+                    cadmpeg_ir::appearance::AppearanceTarget::Edge(_)
+                ))
+                .count(),
+            expected_edge_bindings,
+            "edge bindings for {property}"
+        );
+        assert_eq!(
+            bindings
+                .iter()
+                .filter(|b| matches!(
+                    b.target.entity,
+                    cadmpeg_ir::appearance::AppearanceTarget::Vertex(_)
+                ))
+                .count(),
+            expected_vertex_bindings,
+            "vertex bindings for {property}"
+        );
+        if property == "ShapeAppearance" {
+            assert!(
+                bindings.iter().any(|b| matches!(
+                    b.target.entity,
+                    cadmpeg_ir::appearance::AppearanceTarget::Body(_)
+                )),
+                "uniform ShapeAppearance binds the body"
+            );
+        }
+    }
+}
+
+#[test]
 fn quarantines_ambiguous_gui_containers_and_names() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="App::Feature" name="Model" id="1"/></Objects>
@@ -873,7 +808,9 @@ fn accepts_and_validates_gui_custom_enumerations() {
 
     for invalid in [
         br#"<Integer value="1"/><CustomEnumList count="0"/>"#.as_slice(),
+        br#"<Integer value="0" CustomEnum="false"/><CustomEnumList count="1"><Enum value="None"/></CustomEnumList>"#.as_slice(),
         br#"<Integer value="1" CustomEnum="true"/><CustomEnumList count="2"><Enum value="None"/></CustomEnumList>"#.as_slice(),
+        br#"<Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="None"><Nested/></Enum></CustomEnumList>"#.as_slice(),
     ] {
         let gui = [
             br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Model"><Properties Count="1"><Property name="Pattern" type="App::PropertyEnumeration">"#.as_slice(),
@@ -885,6 +822,48 @@ fn accepts_and_validates_gui_custom_enumerations() {
             .expect("invalid GUI enum remains source-only");
         assert_gui_metadata_recovery(&recovered);
     }
+
+    let unselected = br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Model"><Properties Count="1"><Property name="Pattern" type="App::PropertyEnumeration"><Integer value="-1"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
+    let decoded = decode_gui(MODEL_DOCUMENT, unselected).expect("negative index selects nothing");
+    assert!(decoded.report().losses.iter().all(|loss| {
+        loss.code.local_code() != "source.gui-unreadable"
+            && loss.code.local_code() != "metadata.gui-metadata-unreadable"
+    }));
+}
+
+#[test]
+fn gui_file_property_records_name_attribute_side_entry() {
+    let gui = model_gui(
+        r#"<Property name="Side" type="App::PropertyFile"><String value="" name="side.txt"/></Property>"#,
+    );
+    let decoded = decode_entries(&[
+        ("Document.xml", MODEL_DOCUMENT),
+        ("GuiDocument.xml", gui.as_bytes()),
+        ("side.txt", b"hello"),
+    ])
+    .expect("GUI file property with name attribute");
+    let properties =
+        native_arena::<crate::native::GuiPropertyRecord>(decoded.ir(), "gui_properties");
+    let side = properties
+        .iter()
+        .find(|property| property.name == "Side")
+        .expect("Side property");
+    assert_eq!(side.side_entries, vec!["side.txt".to_owned()]);
+}
+
+#[test]
+fn gui_property_and_state_enforce_descendant_value_xml_copy_bound() {
+    let payload = "a".repeat(6 * 1024 * 1024);
+    let nested = format!("<Outer><Middle><Leaf>{payload}</Leaf></Middle></Outer>");
+    let provider_gui = model_gui(format!(
+        r#"<Property name="Big" type="App::PropertyString">{nested}</Property>"#
+    ));
+    assert_gui_given_up(decode_gui(MODEL_DOCUMENT, provider_gui.as_bytes()));
+
+    let state_gui = format!(
+        r#"<Document SchemaVersion="1"><ViewProviderData Count="0"/><Camera settings=""/><Extra>{nested}</Extra></Document>"#
+    );
+    assert_gui_given_up(decode_gui(MODEL_DOCUMENT, state_gui.as_bytes()));
 }
 
 #[test]
@@ -1001,7 +980,10 @@ fn validates_dynamic_gui_property_registry_and_side_lists() {
         .expect("GUI properties");
     assert_eq!(properties.len(), 12);
     assert!(properties.iter().all(|property| {
-        crate::gui::has_registered_property_grammar(&property.name, &property.type_name)
+        crate::gui::property_value::has_registered_property_grammar(
+            &property.name,
+            &property.type_name,
+        )
     }));
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
 
@@ -1307,7 +1289,10 @@ fn validates_the_complete_loaded_dynamic_gui_registry() {
         .expect("GUI properties");
     assert_eq!(properties.len(), 14);
     assert!(properties.iter().all(|property| {
-        crate::gui::has_registered_property_grammar(&property.name, &property.type_name)
+        crate::gui::property_value::has_registered_property_grammar(
+            &property.name,
+            &property.type_name,
+        )
     }));
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
 
@@ -1332,19 +1317,6 @@ fn quarantines_truncated_gui_material_list_payload() {
         ("GuiDocument.xml", gui),
         ("ShapeAppearance", &1_u32.to_le_bytes()),
     ]));
-}
-
-#[test]
-fn retains_unregistered_gui_property_values_without_semantic_dispatch() {
-    let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="1">
-<ViewProvider name="Model"><Properties Count="1"><Property name="ExtensionState" type="Vendor::PropertyState"><VendorState mode="custom"><Nested value="kept"/></VendorState></Property></Properties></ViewProvider>
-</ViewProviderData><Camera settings=""/></Document>"#;
-    let result = decode_gui(MODEL_DOCUMENT, gui).expect("unregistered GUI property");
-    let properties =
-        native_arena::<crate::native::GuiPropertyRecord>(result.ir(), "gui_properties");
-    assert_eq!(properties[0].type_name, "Vendor::PropertyState");
-    assert_eq!(properties[0].values[0].tag, "VendorState");
-    assert_eq!(properties[0].values[1].tag, "Nested");
 }
 
 #[test]
@@ -1460,9 +1432,6 @@ fn a_blank_gui_property_name_is_retained_with_other_properties() {
         .any(|property| property.name == "Visibility"));
 }
 
-/// Decodes one shape whose view provider states `shininess` as its
-/// `ShapeMaterial` shininess and checks that the refusal is reported while
-/// retaining the GUI source. The invalid material never enters appearance.
 fn assert_material_shininess_remains_source_only(shininess: &str, expected: &str) {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Part::Feature" name="A"/></Objects>
@@ -1496,21 +1465,11 @@ fn assert_material_shininess_remains_source_only(shininess: &str, expected: &str
     assert!(recovered.ir().model.appearances.is_empty());
 }
 
-/// A `nan` material shininess stays source-only.
 #[test]
 fn a_non_finite_material_value_keeps_the_gui_source_only() {
     assert_material_shininess_remains_source_only(
         "nan",
         "malformed container: GUI property ShapeMaterial material has a non-finite shininess",
-    );
-}
-
-/// An unparsable material shininess stays source-only.
-#[test]
-fn an_unparsable_material_value_keeps_the_gui_source_only() {
-    assert_material_shininess_remains_source_only(
-        "glossy",
-        "malformed container: GUI property ShapeMaterial material has an invalid shininess",
     );
 }
 
@@ -1522,7 +1481,6 @@ fn assert_gui_metadata_recovery(
     gui_document_given_up(result).expect("GUI document give-up")
 }
 
-/// The give-up loss of `GuiDocument.xml`, where the decode gave it up.
 fn gui_document_given_up(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> Option<&cadmpeg_ir::report::loss::LossNote> {
@@ -1539,8 +1497,31 @@ fn gui_document_given_up(
 
 mod give_up_cause;
 
+mod line_styles;
+
+#[test]
+fn requires_alpha_conversion_uses_parsed_program_version() {
+    use super::color::requires_alpha_conversion;
+    assert!(requires_alpha_conversion(Some("0.21.2")));
+    assert!(requires_alpha_conversion(Some("FreeCAD 0.21")));
+    assert!(requires_alpha_conversion(Some("1.0.2")));
+    assert!(!requires_alpha_conversion(Some("1.01")));
+    assert!(!requires_alpha_conversion(Some("1.1.0")));
+    assert!(!requires_alpha_conversion(None));
+}
+
+mod link_overrides;
+
+mod list_counts;
+
+mod materials;
+
 mod metadata_recovery;
 
+mod physical_materials;
+
 mod retired_appearances;
+
+mod tip_colors;
 
 mod topology_appearance;

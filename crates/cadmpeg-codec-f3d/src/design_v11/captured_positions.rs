@@ -1,77 +1,225 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored rows of a captured Position in the v11 design layer.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
+use cadmpeg_f3d_native::records::feature::position::{
+    DesignCapturedPosition, DesignCapturedPositions,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::{CodecName, NativeNameValue};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::selection::{
+    Anchor, OccurrencePath, PathStep, Picked, SetSelection, StepRef,
+};
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::report::loss::LossNote;
 
-use crate::records::feature::position::DesignCapturedPositions;
-use crate::records::feature::scope::DesignParameterScope;
+use super::grounded::Targets;
+use crate::loss::F3dLossCode;
 
-/// What the native operation states of a captured Position.
-pub(super) struct Stated {
-    /// `None` when the budget refuses the rows.
-    pub(super) options: Option<NativeOptions>,
-    /// The stored values that the operation does not state.
-    pub(super) omitted: String,
+/// The captured rows of one feature.
+pub(super) struct Captured<'a> {
+    pub(super) feature: FeatureId,
+    pub(super) component: ProductDefinitionId,
+    pub(super) scope: &'a DesignParameterScope,
+    pub(super) positions: &'a DesignCapturedPositions,
+    /// The operation has no other loss.
+    pub(super) silent: bool,
 }
 
+/// States the captured rows of each feature as native options. Each feature gets
+/// its rows together with the paths of its bound occurrences. Then a feature that
+/// the budget refused gets its rows alone. The other paths come last.
 pub(super) fn state(
     ctx: &DecodeContext<'_>,
-    scope: &DesignParameterScope,
-    positions: &DesignCapturedPositions,
-) -> Stated {
-    let rows = positions.rows.len();
-    let (options, stated) = match options(ctx, positions) {
-        Ok(options) => (
-            Some(options),
-            format!("states the occurrences of its {rows} captured rows only as record numbers"),
-        ),
-        Err(limit) => (
-            None,
-            format!(
-                "does not state its {rows} captured rows, because the {} budget cannot hold them",
-                limit.dimension.as_str()
+    captured: &[Captured<'_>],
+    targets: &Targets<'_>,
+    features: &mut [Feature],
+    losses: &mut Vec<LossNote>,
+) {
+    let read = captured
+        .iter()
+        .map(|captured| {
+            let paths = captured.positions.paths.iter();
+            let paths = paths.map(|operand| captured.path(targets, operand));
+            (captured.positions, paths.collect())
+        })
+        .collect::<Vec<_>>();
+    let mut stated = captured
+        .iter()
+        .zip(admitted(ctx, &read))
+        .map(|(captured, rows)| (&captured.feature, (captured, rows)))
+        .collect::<BTreeMap<_, _>>();
+    for feature in features {
+        let Some((captured, rows)) = stated.remove(&feature.id) else {
+            continue;
+        };
+        let refused = rows.is_err();
+        let (options, stated) = match rows {
+            Ok(paths) => {
+                let (options, counts) = options(captured.positions, paths);
+                (options, stated_counts(&counts))
+            }
+            Err(limit) => (
+                NativeOptions::new(),
+                format!(
+                    "does not state its {} captured rows, because the {} budget cannot hold them, and ",
+                    captured.positions.rows.len(),
+                    limit.dimension.as_str()
+                ),
             ),
-        ),
-    };
-    let prefix = positions.prefix.as_ref().map_or_else(
-        || "the unread bytes before the row".to_owned(),
-        |prefix| format!("the {} joints that the scope lists", prefix.joints.len()),
-    );
-    Stated {
-        options,
-        omitted: format!(
-            "the design operation {stated}, and states neither the flags of the scope and its rows, {prefix}, nor its {} referenced records",
-            scope.reference_members().len()
-        ),
+        };
+        if refused || captured.silent {
+            losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                "feature {}: {}.",
+                feature.id,
+                captured.omitted(&stated)
+            )));
+        }
+        if let FeatureOperation::Native { native_options, .. }
+        | FeatureOperation::Unresolved { native_options, .. } = &mut feature.definition.operation
+        {
+            for (key, option) in options {
+                native_options.entry(key).or_insert(option);
+            }
+        }
     }
 }
 
-/// Each captured row as an option of the native operation. No operation of
-/// CADIR v11 states captured poses, so the operation stays native.
-///
-/// A `row:N` option is a list of the record number that row `N` selects, then
-/// the list of its sixteen row-major matrix coefficients. The list holds only
-/// the record number where the row omits its matrix. A refused budget leaves
-/// every row out.
-fn options(
-    ctx: &DecodeContext<'_>,
-    positions: &DesignCapturedPositions,
-) -> Result<NativeOptions, ResourceLimit> {
-    let bytes = positions
+impl Captured<'_> {
+    fn path(
+        &self,
+        targets: &Targets<'_>,
+        operand: &DesignAssemblyOperandPath,
+    ) -> Option<OccurrencePath> {
+        if !operand.occurrence_lists().is_empty() {
+            return None;
+        }
+        let keys = operand
+            .occurrence_guids()
+            .iter()
+            .map(|key| key.value.as_str().to_ascii_lowercase())
+            .collect::<Vec<_>>();
+        targets.path(
+            &self.component,
+            cadmpeg_f3d_native::ids::native_stream(&self.scope.id)?,
+            &keys,
+        )
+    }
+
+    fn omitted(&self, stated: &str) -> String {
+        let prefix = self.positions.prefix.as_ref().map_or_else(
+            || "the unread bytes before the row".to_owned(),
+            |prefix| format!("the {} joints that the scope lists", prefix.joints.len()),
+        );
+        format!(
+            "the design operation {stated}states neither the flags of the scope and its rows, {prefix}, nor its {} referenced records",
+            self.scope.reference_members().len()
+        )
+    }
+}
+
+/// The rows without a component selection, and the rows whose selection has a
+/// native step.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Counts {
+    unresolved: usize,
+    linked: usize,
+}
+
+fn stated_counts(counts: &Counts) -> String {
+    [
+        (counts.unresolved, "only as record numbers"),
+        (
+            counts.linked,
+            "in part only as stored keys of a linked design",
+        ),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count != 0)
+    .map(|(count, form)| format!("states the occurrences of {count} captured rows {form}, and "))
+    .collect::<Vec<_>>()
+    .concat()
+}
+
+fn path_bytes(path: &OccurrencePath) -> u64 {
+    let steps = path.0.iter().map(|step| {
+        let length = match &step.occurrence {
+            StepRef::Occurrence(id) => id.as_str().len(),
+            StepRef::Native(name) => match &name.value {
+                NativeNameValue::Text(text) => text.as_str().len(),
+                _ => 0,
+            },
+        };
+        u64_from_index(std::mem::size_of::<PathStep>() + length)
+    });
+    u64_from_index(std::mem::size_of::<Picked>()) + steps.sum::<u64>()
+}
+
+fn row_bytes(positions: &DesignCapturedPositions) -> u64 {
+    positions
         .rows
         .iter()
         .map(|row| {
             let values = 8 + row.matrix.as_ref().map_or(0, |matrix| matrix.value.len());
             u64_from_index(values) * u64_from_index(std::mem::size_of::<NativeOption>())
         })
-        .sum::<u64>();
-    ctx.admit_optional(bytes, 0, "state F3D captured-position options")?;
+        .sum()
+}
+
+type Paths = Vec<Option<OccurrencePath>>;
+
+/// The path of each row that the budget holds, or the refusal of the rows, for
+/// each item of `read` with the paths of its path records.
+fn admitted<'p>(
+    ctx: &DecodeContext<'_>,
+    read: &'p [(&DesignCapturedPositions, Paths)],
+) -> Vec<Result<Paths, ResourceLimit>> {
+    let admit = |bytes| ctx.admit_optional(bytes, 0, "state F3D captured-position options");
+    let path_of = |paths: &'p [Option<OccurrencePath>], row: &DesignCapturedPosition| {
+        row.path_index.and_then(|index| paths.get(index)?.as_ref())
+    };
+    let mut stated = read
+        .iter()
+        .map(|(positions, paths)| {
+            let bound = positions
+                .rows
+                .iter()
+                .map(|row| path_of(paths, row).filter(|_| row.occurrence.is_some()));
+            let path_bytes = bound.clone().flatten().map(path_bytes).sum::<u64>();
+            admit(row_bytes(positions) + path_bytes)?;
+            Ok(bound.map(Option::<&OccurrencePath>::cloned).collect())
+        })
+        .collect::<Vec<Result<Paths, ResourceLimit>>>();
+    for ((positions, _), stated) in read.iter().zip(&mut stated) {
+        if stated.is_err() {
+            *stated = admit(row_bytes(positions)).map(|()| vec![None; positions.rows.len()]);
+        }
+    }
+    for ((positions, paths), stated) in read.iter().zip(&mut stated) {
+        let stated = stated.as_mut().into_iter().flatten();
+        for (row, stated) in positions.rows.iter().zip(stated) {
+            if stated.is_none() {
+                *stated = path_of(paths, row)
+                    .filter(|path| admit(path_bytes(path)).is_ok())
+                    .cloned();
+            }
+        }
+    }
+    stated
+}
+
+fn options(positions: &DesignCapturedPositions, paths: Paths) -> (NativeOptions, Counts) {
     let codec = cadmpeg_ir::codec_id!("f3d");
     let mut options = NativeOptions::new();
-    for (ordinal, row) in positions.rows.iter().enumerate() {
+    let mut counts = Counts::default();
+    for (ordinal, (row, path)) in positions.rows.iter().zip(paths).enumerate() {
         let mut members = vec![NativeOption::Integer(Dimension::Literal(i64::from(
             row.target.value,
         )))];
@@ -84,20 +232,34 @@ fn options(
                     .collect(),
             )
         }));
+        if let Some(path) = path {
+            counts.linked += usize::from(
+                path.0
+                    .iter()
+                    .any(|step| matches!(step.occurrence, StepRef::Native(_))),
+            );
+            members.push(NativeOption::Selection(SetSelection::one(
+                Anchor::Input,
+                Picked::component(path),
+            )));
+        } else {
+            counts.unresolved += 1;
+        }
         if let Some(key) = CodecName::new(&codec, &format!("row:{ordinal}")) {
             options.insert(key, NativeOption::List(members));
         }
     }
-    Ok(options)
+    (options, counts)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::feature::position::{
-        DesignCapturedPosition, DesignCapturedPrefix, DesignPositionVersion,
+    use cadmpeg_f3d_native::records::feature::position::{
+        DesignCapturedPrefix, DesignPositionVersion,
     };
-    use crate::records::identity::Located;
+    use cadmpeg_f3d_native::records::identity::Located;
+    use cadmpeg_ir::ids::OccurrenceId;
     use cadmpeg_ir::scalar::FiniteReal;
 
     #[test]
@@ -129,8 +291,14 @@ mod tests {
             ],
             paths: Vec::new(),
         };
-        let options =
-            crate::test_support::with_decode_context(|ctx| options(ctx, &positions)).unwrap();
+        let (options, counts) = options(&positions, vec![None, None]);
+        assert_eq!(
+            counts,
+            Counts {
+                unresolved: 2,
+                linked: 0
+            }
+        );
         let key = |name: &str| CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name).unwrap();
         let target = NativeOption::Integer(Dimension::Literal(700));
         let matrix = coefficients
@@ -145,14 +313,173 @@ mod tests {
         let mut policy = cadmpeg_core::decode::DecodePolicy::service();
         policy.limits.max_retained_bytes = 64;
         crate::test_support::with_decode_policy(&policy, |ctx| {
-            let (_, scope, _) = crate::test_support::position::fixture(&[]);
-            let stated = state(ctx, &scope, &positions);
-            assert!(stated.options.is_none());
-            assert!(stated
-                .omitted
-                .contains("does not state its 2 captured rows"));
-            assert!(stated.omitted.contains("the 0 joints that the scope lists"));
+            let stated = admitted(ctx, &[(&positions, Vec::new())]);
+            assert_eq!(
+                stated[0].as_ref().map_err(|limit| limit.dimension),
+                Err(cadmpeg_core::decode::ResourceDimension::RetainedBytes)
+            );
             assert!(ctx.resource_refusal().is_none());
         });
+    }
+
+    #[test]
+    fn the_omitted_text_counts_unresolved_rows_and_rows_with_native_steps() {
+        let row = |target| DesignCapturedPosition {
+            flag: false,
+            target: Located {
+                value: target,
+                offset: 0,
+            },
+            matrix: None,
+            path_index: Some(0),
+            occurrence: None,
+        };
+        let positions = DesignCapturedPositions {
+            class_version: DesignPositionVersion::V6,
+            operation_base_version: None,
+            prefix: Some(DesignCapturedPrefix::default()),
+            rows: vec![row(1), row(2), row(3)],
+            paths: Vec::new(),
+        };
+        let name = cadmpeg_ir::design::names::NativeName::text(
+            cadmpeg_ir::codec_id!("f3d"),
+            cadmpeg_core::nonblank_literal!("inner"),
+        );
+        let native = PathStep::new(StepRef::Native(name));
+        let linked = OccurrencePath(vec![native]);
+        let (_, counts) = options(&positions, vec![None, None, Some(linked.clone())]);
+        assert_eq!(
+            counts,
+            Counts {
+                unresolved: 2,
+                linked: 1
+            }
+        );
+        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+        let values = 3 * 8 * std::mem::size_of::<NativeOption>();
+        policy.limits.max_retained_bytes = u64_from_index(values) + path_bytes(&linked) - 1;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let paths = vec![Some(linked.clone())];
+            let stated = admitted(ctx, &[(&positions, paths)]).remove(0).unwrap();
+            assert_eq!(stated, [None, None, None]);
+        });
+        assert!(!stated_counts(&counts).is_empty());
+        assert_eq!(stated_counts(&Counts::default()), "");
+    }
+
+    #[test]
+    fn bound_rows_state_the_complete_occurrence_selection_and_count_only_unbound_rows() {
+        let outer = OccurrenceId::mint("f3d:model:occurrence#outer").unwrap();
+        let inner = OccurrenceId::mint("f3d:model:occurrence#inner").unwrap();
+        let path = [outer, inner].into_iter().collect::<OccurrencePath>();
+        let row = DesignCapturedPosition {
+            flag: false,
+            target: Located {
+                value: 700,
+                offset: 0,
+            },
+            matrix: None,
+            path_index: Some(0),
+            occurrence: None,
+        };
+        let mut positions = DesignCapturedPositions {
+            class_version: DesignPositionVersion::V6,
+            operation_base_version: None,
+            prefix: Some(DesignCapturedPrefix::default()),
+            rows: vec![row.clone(), row],
+            paths: Vec::new(),
+        };
+        let key = |name: &str| CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name).unwrap();
+        let selected = NativeOption::Selection(SetSelection::one(
+            Anchor::Input,
+            Picked::component(path.clone()),
+        ));
+        for unresolved in 0..=2 {
+            for (ordinal, row) in positions.rows.iter_mut().enumerate() {
+                row.path_index = (ordinal >= unresolved).then_some(0);
+            }
+            let stated = crate::test_support::with_decode_context(|ctx| {
+                let paths = vec![Some(path.clone())];
+                admitted(ctx, &[(&positions, paths)]).remove(0).unwrap()
+            });
+            let (options, missing) = options(&positions, stated);
+            assert_eq!(
+                missing,
+                Counts {
+                    unresolved,
+                    linked: 0
+                }
+            );
+            for ordinal in 0..2 {
+                let mut members = vec![NativeOption::Integer(Dimension::Literal(700))];
+                if ordinal >= unresolved {
+                    members.push(selected.clone());
+                }
+                assert_eq!(
+                    options[&key(&format!("row:{ordinal}"))],
+                    NativeOption::List(members)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_path_with_native_steps_takes_no_budget_of_a_later_feature() {
+        let bound = OccurrenceId::mint("f3d:model:occurrence#bound").unwrap();
+        let positions = |bound: Option<&OccurrenceId>| DesignCapturedPositions {
+            class_version: DesignPositionVersion::V6,
+            operation_base_version: None,
+            prefix: Some(DesignCapturedPrefix::default()),
+            rows: vec![DesignCapturedPosition {
+                flag: false,
+                target: Located {
+                    value: 700,
+                    offset: 0,
+                },
+                matrix: None,
+                path_index: Some(0),
+                occurrence: bound.cloned(),
+            }],
+            paths: Vec::new(),
+        };
+        let name = cadmpeg_ir::design::names::NativeName::text(
+            cadmpeg_ir::codec_id!("f3d"),
+            cadmpeg_core::nonblank_literal!("inner"),
+        );
+        let linked = OccurrencePath(vec![PathStep::new(StepRef::Native(name))]);
+        let local = [bound.clone()].into_iter().collect::<OccurrencePath>();
+        let (early, late) = (positions(None), positions(Some(&bound)));
+        let paths = |path: &OccurrencePath| vec![Some(path.clone())];
+        let check = |read: &[(&DesignCapturedPositions, Paths)], limit, expected: [_; 2]| {
+            let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+            policy.limits.max_retained_bytes = limit;
+            crate::test_support::with_decode_policy(&policy, |ctx| {
+                let stated = admitted(ctx, read);
+                let stated = stated
+                    .iter()
+                    .map(|rows| Some(rows.as_ref().ok()?[0].is_some()));
+                assert_eq!(stated.collect::<Vec<_>>(), expected, "{limit}");
+                assert!(ctx.resource_refusal().is_none());
+            });
+        };
+        let rows = row_bytes(&early);
+        let (bound, native) = (path_bytes(&local), path_bytes(&linked));
+        assert!(native < bound && bound < rows);
+        let read = [(&early, paths(&linked)), (&late, paths(&local))];
+        check(&read, rows - 1, [None, None]);
+        check(&read, 2 * rows - 1, [Some(true), None]);
+        check(&read, 2 * rows, [Some(false), Some(false)]);
+        check(&read, 2 * rows + bound, [Some(false), Some(true)]);
+        check(
+            &read,
+            2 * rows + bound + native - 1,
+            [Some(false), Some(true)],
+        );
+        check(&read, 2 * rows + bound + native, [Some(true), Some(true)]);
+        let read = [(&late, paths(&local)), (&late, paths(&local))];
+        check(&read, rows + bound - 1, [Some(false), None]);
+        check(&read, 2 * rows + bound - 1, [Some(true), None]);
+        check(&read, 2 * rows + bound, [Some(true), Some(false)]);
+        check(&read, 2 * (rows + bound), [Some(true), Some(true)]);
     }
 }

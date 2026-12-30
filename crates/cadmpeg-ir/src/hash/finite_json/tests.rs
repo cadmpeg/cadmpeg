@@ -61,8 +61,6 @@ fn scalars() -> Scalars {
     }
 }
 
-/// The value equals `expected`, and so does its text, which tells negative
-/// zero from zero and an integer from an integral float.
 fn assert_value<T: Serialize>(value: &T, expected: &Value) {
     let actual = to_json_value(value).unwrap();
     assert_eq!(&actual, expected);
@@ -90,8 +88,9 @@ fn to_json_value_matches_serde_json_on_a_document() {
 #[test]
 fn every_writer_writes_negative_zero_as_zero() {
     let mut text = Vec::new();
-    super::write_serde_json(
+    super::write_json(
         super::admission::CanonicalAdmission::unlimited(),
+        super::JsonFloats::SerdeJson,
         None,
         &mut text,
         &[-0.0_f64, 0.0],

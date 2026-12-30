@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::transform::Transform;
+use crate::transform::{Transform, Transform2};
 
 const EPS_ROUNDING: f64 = 1.0e-14;
 
-/// The linear part by its rows, with the translation `[7, 8, 9]`.
 fn map([x, y, z]: [[f64; 3]; 3]) -> Transform {
     Transform::affine([
         [x[0], x[1], x[2], 7.0],
@@ -13,7 +12,6 @@ fn map([x, y, z]: [[f64; 3]; 3]) -> Transform {
     .expect("finite coefficients")
 }
 
-/// `factor` times the rotation of the unit quaternion `(1, 2, 3, 4) / √30`.
 fn turned(factor: f64) -> [[f64; 3]; 3] {
     [[-10.0, 2.0, 11.0], [10.0, -5.0, 10.0], [5.0, 14.0, 2.0]]
         .map(|row| row.map(|value| factor * value / 15.0))
@@ -44,8 +42,6 @@ fn a_mirrored_map_is_a_similarity_that_states_its_mirror() {
 
 #[test]
 fn the_deviation_counts_unequal_lengths_and_skew() {
-    // Column lengths 1 and 1 + 2e-6: the squares differ from their mean by
-    // 8e-6 / 3 at most.
     let stretched = map([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0 + 2.0e-6]]);
     let deviation = 8.0e-6 / 3.0;
     assert!(stretched.similarity(0.99 * deviation).is_none());
@@ -69,7 +65,6 @@ fn a_flat_map_has_a_best_scale_and_a_zero_map_has_none() {
 
 #[test]
 fn the_largest_stretch_is_the_largest_singular_value() {
-    // The shear [[1, 1], [0, 1]] stretches by the golden ratio.
     let golden = f64::midpoint(1.0, 5.0_f64.sqrt());
     let shear = map([[1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
     assert!((shear.largest_stretch() - golden).abs() <= EPS_ROUNDING);
@@ -96,7 +91,6 @@ fn a_proper_rigid_transform_is_its_own_nearest_rigid_transform() {
 
 #[test]
 fn a_rounded_rotation_becomes_the_nearest_rotation() {
-    // Each coefficient to four decimals, as a text file states it.
     let exact = turned(1.0);
     let rounded = map(exact.map(|row| row.map(|value| (value * 1.0e4).round() / 1.0e4)));
     assert!(!rounded.is_proper_rigid());
@@ -113,8 +107,6 @@ fn a_rounded_rotation_becomes_the_nearest_rotation() {
 
 #[test]
 fn the_nearest_rotation_of_a_symmetric_stretch_is_the_identity() {
-    // The polar factor of a symmetric positive definite matrix is the
-    // identity.
     let stretch = map([[1.03, 0.01, 0.0], [0.01, 0.98, -0.02], [0.0, -0.02, 1.01]]);
     let rigid = stretch.nearest_rigid(0.1).expect("a small stretch");
     let identity = Transform::identity().with_translation(stretch.translation());
@@ -181,4 +173,60 @@ fn a_scale_and_an_overflow_are_not_rigid() {
     assert!(map(turned(1.001)).nearest_rigid(1.0e-3).is_none());
     assert_eq!(map(turned(1.0e200)).rigid_deviation(), f64::INFINITY);
     assert!(!map(turned(1.0e200)).is_proper_rigid());
+}
+
+#[test]
+fn planar_similarity_and_rigid_classification_handle_scale_and_overflow() {
+    for scale in [1.0e-200, 1.0e-13, 1.0, 25.4, 3.0e200] {
+        let rotated = Transform2::affine([[0.0, -scale, 3.0], [scale, 0.0, -4.0]]).unwrap();
+        let fit = rotated.similarity(0.0).expect("scaled quarter turn");
+        assert_eq!(fit.scale.get(), scale);
+        assert_eq!(fit.deviation, 0.0);
+        assert!(!fit.mirrored);
+
+        let reflected = Transform2::affine([[scale, 0.0, 0.0], [0.0, -scale, 0.0]]).unwrap();
+        let fit = reflected.similarity(0.0).expect("scaled reflection");
+        assert_eq!(fit.scale.get(), scale);
+        assert!(fit.mirrored);
+    }
+
+    let col1 = Transform2::affine([[1.0, 0.0, 0.0], [0.0, 1.0 + 1.0e-6, 0.0]]).unwrap();
+    let col0 = Transform2::affine([[1.0 + 1.0e-6, 0.0, 0.0], [0.0, 1.0, 0.0]]).unwrap();
+    assert_eq!(col1.similarity(1.0e-5), col0.similarity(1.0e-5));
+
+    let sheared_large = Transform2::affine([[1.0e155, 0.6e155, 0.0], [0.0, 0.8e155, 0.0]]).unwrap();
+    assert!(sheared_large.similarity(1.0e-6).is_none());
+    assert!(!sheared_large.is_proper_rigid());
+    assert_eq!(sheared_large.rigid_deviation(), f64::INFINITY);
+
+    let quarter = Transform2::affine([[0.0, -1.0, 2.0], [1.0, 0.0, 3.0]]).unwrap();
+    assert!(quarter.is_proper_rigid());
+    assert_eq!(quarter.rigid_deviation(), 0.0);
+
+    let mirror = Transform2::affine([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]).unwrap();
+    assert!(!mirror.is_proper_rigid());
+    assert_eq!(mirror.rigid_deviation(), 0.0);
+
+    let zero = Transform2::affine([[0.0, 0.0, 1.0], [0.0, 0.0, 2.0]]).unwrap();
+    assert!(zero.similarity(f64::INFINITY).is_none());
+}
+
+#[test]
+fn rigid_within_classifies_proper_reflected_and_non_rigid_transforms() {
+    assert_eq!(map(turned(1.0)).rigid_mirrored(1.0e-9), Some(false));
+    assert_eq!(map(turned(-1.0)).rigid_mirrored(1.0e-9), Some(true));
+    assert_eq!(map(turned(1.001)).rigid_mirrored(1.0e-5), None);
+    let slightly_perturbed = map([[1.0, 1.0e-6, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+    assert_eq!(slightly_perturbed.rigid_mirrored(1.0e-7), None);
+    assert_eq!(slightly_perturbed.rigid_mirrored(1.0e-5), Some(false));
+}
+
+#[test]
+fn columns_that_are_all_longer_by_almost_the_tolerance_are_rigid() {
+    let long = 1.0 + 0.45e-9;
+    let scaled = |z: f64| map([[long, 0.0, 0.0], [0.0, long, 0.0], [0.0, 0.0, z * long]]);
+    assert_eq!(scaled(1.0).rigid_mirrored(1.0e-9), Some(false));
+    assert_eq!(scaled(-1.0).rigid_mirrored(1.0e-9), Some(true));
+    assert!(scaled(1.0).is_proper_rigid());
+    assert!(!scaled(-1.0).is_proper_rigid());
 }

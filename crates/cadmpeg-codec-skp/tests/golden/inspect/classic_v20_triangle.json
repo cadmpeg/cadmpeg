@@ -1,0 +1,63 @@
+{
+  "container_kind": "flat",
+  "entries": [
+    {
+      "attributes": {},
+      "kind": "none",
+      "name": "header",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 102
+      }
+    },
+    {
+      "attributes": {},
+      "kind": "none",
+      "name": "CVersionMap",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 485
+      }
+    },
+    {
+      "attributes": {},
+      "kind": "none",
+      "name": "CDib",
+      "role": "preview-image",
+      "size": {
+        "kind": "exact",
+        "size": 33
+      }
+    },
+    {
+      "attributes": {},
+      "kind": "none",
+      "name": "model_stream",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 1619
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "skp_version": "20.1.1",
+          "version_map_entries": "14"
+        },
+        "dialect": "skp:classic"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": []
+}

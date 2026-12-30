@@ -8,7 +8,8 @@
 //! face the plane through it with its outward normal, and a cylindrical face
 //! its axis.
 
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_ir::index::records::TopologyRecords;
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::refs::EntityRef;
@@ -17,29 +18,24 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::topology::Sense;
 
 use crate::assembly::{Datum, DatumKind, Datums};
-use crate::autograph::{Autograph, FaceRecord};
+use crate::autograph::Autograph;
+use crate::operands::{Elements, NoConnector, NoConnectors};
+use crate::stored_body::plane_value;
 
-/// The datum of each named face of `ir`, by the inline signature of its face
-/// record, in the frame of the part. A face whose record is not one of
-/// `autograph`, or whose surface is neither a plane nor a cylinder, has none. A
-/// face record that a later feature split names no single face: it has no
-/// datum, and its signature is in the second result.
-pub(crate) fn datums(ir: &CadIr, autograph: &Autograph) -> (Datums, BTreeSet<String>) {
+fn word(geometry: Option<&SolvedSurfaceGeometry>) -> &'static str {
+    match geometry {
+        Some(SolvedSurfaceGeometry::Cone(_)) => "cone",
+        Some(SolvedSurfaceGeometry::Sphere(_)) => "sphere",
+        Some(SolvedSurfaceGeometry::Torus(_)) => "torus",
+        Some(SolvedSurfaceGeometry::Nurbs(_)) => "spline surface",
+        _ => "surface of another kind",
+    }
+}
+
+pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
     let split = crate::selections::split_records(ir);
-    let surfaces: BTreeMap<_, _> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect();
-    let faces: BTreeMap<_, _> = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| (&face.id, face))
-        .collect();
-    let mut out = Datums::new();
-    let mut repeated = BTreeSet::new();
+    let records = TopologyRecords::new(&ir.geometry);
+    let mut stated = BTreeMap::new();
     for (entity, entry) in ir.design.names.entries() {
         let (EntityRef::Face(id), Some(native)) = (entity, &entry.native) else {
             continue;
@@ -58,57 +54,59 @@ pub(crate) fn datums(ir: &CadIr, autograph: &Autograph) -> (Datums, BTreeSet<Str
         if split.contains(&number) {
             continue;
         }
-        let Some(face) = faces.get(id) else {
+        let Some(face) = records.faces(id.as_str()) else {
             continue;
         };
-        let Some(geometry) = surfaces
-            .get(&face.surface)
-            .and_then(|surface| surface.solved())
-        else {
-            continue;
+        let geometry = records
+            .surfaces(face.surface.as_str())
+            .and_then(|surface| surface.geometry.solved());
+        let datum = |kind, origin, direction| Datum {
+            kind,
+            origin,
+            direction,
+            reference: None,
+            name: entry.name.clone(),
         };
-        let datum = match geometry {
-            SolvedSurfaceGeometry::Plane(plane) => {
-                let origin = plane.origin().get();
-                let normal = plane.frame().axis().as_raw();
+        let element = match geometry {
+            Some(SolvedSurfaceGeometry::Plane(plane)) => {
+                let (origin, normal) = plane_value(plane);
                 let sign = match face.sense {
                     Sense::Forward => 1.0,
                     Sense::Reversed => -1.0,
                 };
-                Datum {
-                    kind: DatumKind::Plane,
-                    origin: [origin.x, origin.y, origin.z],
-                    direction: [sign * normal.x, sign * normal.y, sign * normal.z],
-                    reference: None,
-                    name: entry.name.clone(),
-                }
+                Ok(datum(
+                    DatumKind::Plane,
+                    origin,
+                    normal.map(|value| sign * value),
+                ))
             }
-            SolvedSurfaceGeometry::Cylinder(cylinder) => {
-                let origin = cylinder.origin().get();
-                let axis = cylinder.frame().axis().as_raw();
-                Datum {
-                    kind: DatumKind::Axis,
-                    origin: [origin.x, origin.y, origin.z],
-                    direction: [axis.x, axis.y, axis.z],
-                    reference: None,
-                    name: entry.name.clone(),
-                }
-            }
-            _ => continue,
+            Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => Ok(datum(
+                DatumKind::Axis,
+                cylinder.origin().get().into(),
+                (*cylinder.frame().axis().as_raw()).into(),
+            )),
+            other => Err(NoConnector::Surface(word(other))),
         };
-        // Two faces that one signature names are named by neither.
-        let signature = record.signature();
-        if out.insert(signature.clone(), datum).is_some() {
-            repeated.insert(signature);
+        cadmpeg_core::decode::insert_unique(&mut stated, record.signature(), element);
+    }
+    let mut out = Datums::new();
+    let mut refused = NoConnectors::new();
+    for (signature, element) in stated {
+        match element {
+            Some(Ok(datum)) => {
+                out.insert(signature, datum);
+            }
+            Some(Err(reason)) => {
+                refused.insert(signature, reason);
+            }
+            None => {}
         }
     }
-    for signature in repeated {
-        out.remove(&signature);
+    for record in split.iter().filter_map(|number| autograph.face(*number)) {
+        refused.insert(record.signature(), NoConnector::Split);
     }
-    let split = split
-        .iter()
-        .filter_map(|number| autograph.face(*number))
-        .map(FaceRecord::signature)
-        .collect();
-    (out, split)
+    Elements {
+        datums: out,
+        refused,
+    }
 }

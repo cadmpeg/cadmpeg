@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The result that each transferred body is (`catia.md` §7.7, Bodies).
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::WorkBudget;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::topology::Face;
 
@@ -14,34 +15,27 @@ use crate::native::named_records::NamedRecords;
 use crate::native::CatiaNative;
 use crate::surfacic_mesh::e5_face_record_id;
 
-/// The most tags that the reader reads for each member that a result lists and
-/// for each tag that a member has. A member can have any number of tags, and
-/// any number of results can list it.
 // resource-cap: MAX_TAG_READS_PER_LISTED_ITEM = 4
 const MAX_TAG_READS_PER_LISTED_ITEM: usize = 16;
 
-/// The record of a result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Producer {
     pub(crate) entity: u32,
-    /// The entity that owns the record: the feature of a result with a record
-    /// of its own.
     pub(crate) owner: Option<u32>,
 }
 
-/// The producer of each body of `geometry`, in body order.
 pub(crate) fn read(
     reports: &[NamingReport],
     named: &NamedRecords<'_>,
     native: &CatiaNative,
     geometry: &Topology,
-) -> Vec<Option<Producer>> {
-    let entities = results(reports, &body_tags(geometry));
+) -> (Vec<Option<Producer>>, bool) {
+    let (entities, bounded) = results(reports, &body_tags(geometry));
     let root = part_root(native.feature_containers.iter());
     let (Some(root), true) = (root, entities.iter().any(Option::is_some)) else {
-        return vec![None; entities.len()];
+        return (vec![None; entities.len()], bounded);
     };
-    entities
+    let producers = entities
         .into_iter()
         .map(|entity| {
             let record = named.record(&root.object_graph, entity?)?;
@@ -50,12 +44,11 @@ pub(crate) fn read(
                 owner: record.object.owner_entity_id(),
             })
         })
-        .collect()
+        .collect();
+    (producers, bounded)
 }
 
-/// The entity of the last result that lists every tag of each body. A body
-/// without tags has none.
-fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> Vec<Option<u32>> {
+fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> (Vec<Option<u32>>, bool) {
     let holders = bodies
         .iter()
         .enumerate()
@@ -63,7 +56,7 @@ fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> Vec<Option<u32>
         .collect::<HashMap<_, _>>();
     let mut found = vec![None; bodies.len()];
     if holders.is_empty() {
-        return found;
+        return (found, false);
     }
     let listed = |report: &NamingReport| {
         let members = report.results.iter().map(|result| result.members.len());
@@ -76,7 +69,7 @@ fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> Vec<Option<u32>
         .sum::<usize>()
         .checked_mul(MAX_TAG_READS_PER_LISTED_ITEM);
     let Some(work) = limit.map(WorkBudget::new) else {
-        return found;
+        return (found, true);
     };
     let mut left = bodies.iter().filter(|tags| !tags.is_empty()).count();
     let results = reports
@@ -94,7 +87,7 @@ fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> Vec<Option<u32>
                 continue;
             };
             if !work.charge_by(member.tags.len()) {
-                return found;
+                return (found, true);
             }
             listed.extend(
                 member
@@ -114,11 +107,9 @@ fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> Vec<Option<u32>
             }
         }
     }
-    found
+    (found, false)
 }
 
-/// The face tags of each body, in body order. A body with a face without a tag
-/// or with a tag of another body has none.
 fn body_tags(geometry: &Topology) -> Vec<HashSet<u32>> {
     let bodies = geometry
         .bodies
@@ -126,21 +117,12 @@ fn body_tags(geometry: &Topology) -> Vec<HashSet<u32>> {
         .enumerate()
         .map(|(at, body)| (&body.id, at))
         .collect::<HashMap<_, _>>();
-    let regions = geometry
-        .regions
-        .iter()
-        .filter_map(|region| Some((&region.id, *bodies.get(&region.body)?)))
-        .collect::<HashMap<_, _>>();
-    let shells = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
-        .collect::<HashMap<_, _>>();
+    let owners = geometry.body_owners();
     let mut tags = vec![HashSet::new(); geometry.bodies.len()];
     let mut holders = HashMap::new();
     let mut unread = HashSet::new();
     for (face, tag) in face_tags(geometry) {
-        let Some(&body) = shells.get(&face.shell) else {
+        let Some(&body) = owners.of_face(face).and_then(|body| bodies.get(body)) else {
             continue;
         };
         let Some(tag) = tag else {
@@ -159,21 +141,16 @@ fn body_tags(geometry: &Topology) -> Vec<HashSet<u32>> {
     tags
 }
 
-/// Each face with its kernel tag.
 pub(super) fn face_tags(geometry: &Topology) -> impl Iterator<Item = (&Face, Option<u32>)> {
-    let surfaces = geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect::<HashMap<_, _>>();
-    geometry
-        .faces
-        .iter()
-        .map(move |face| (face, face_tag(face, surfaces.get(&face.surface).copied())))
+    let records = TopologyRecords::new(geometry);
+    geometry.faces.iter().map(move |face| {
+        (
+            face,
+            face_tag(face, records.surfaces(face.surface.as_str())),
+        )
+    })
 }
 
-/// The kernel tag of a face: the tag of its carrier or its own, or the identity
-/// of its record in an object stream.
 fn face_tag(face: &Face, surface: Option<&Surface>) -> Option<u32> {
     if let Some(record) = e5_face_record_id(face) {
         return Some(record);

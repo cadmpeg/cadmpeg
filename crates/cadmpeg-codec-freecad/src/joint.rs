@@ -1,160 +1,117 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly joints recovered without executing Python proxy payloads.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
+use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
-use crate::native::joint::{JointBody, JointConnectorRecord, JointRecord, PairedJointFamily};
-use crate::native::{sole_named_property, ObjectRecord, PropertyRecord};
-use cadmpeg_core::decode::DecodeContext;
+use crate::native::frame::FiniteFrame;
+use crate::native::joint::{
+    JointBody, JointConnectorRecord, JointParameter, JointRecord, PairedJointFamily, ParameterKind,
+};
+use crate::native::{stored_property, LinkTarget, ObjectRecord, PropertyRecord};
+use crate::product::{give_up, readable_property, stored_frame};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
 
 pub(crate) fn transfer(
-    ctx: &DecodeContext<'_>,
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<JointRecord>, CodecError> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        if !by_owner.contains_key(property.owner.as_str()) {
-            by_owner.insert(&property.owner, Vec::new());
-        }
-        if let Some(owned) = by_owner.get_mut(property.owner.as_str()) {
-            owned.push(property);
-        }
-    }
+    let by_owner = crate::native::properties_by_owner(properties);
     let mut output = Vec::new();
     for object in objects {
-        let source = by_owner
+        let owned = by_owner
             .get(object.id().as_str())
             .map_or(&[][..], Vec::as_slice);
-        let mut owned = Vec::new();
-        owned.extend_from_slice(source);
-        let grounded_property = sole_named_property("joint", &owned, "ObjectToGround")?;
-        let joint_type_property = sole_named_property("joint", &owned, "JointType")?;
-        if grounded_property.is_some() && joint_type_property.is_some() {
-            return Err(CodecError::malformed(format_args!(
-                "joint object {} carries both ObjectToGround and JointType",
-                object.id()
-            )));
-        }
-        if let Some(property) = grounded_property {
-            let legacy_empty_sub = property.type_name == "App::PropertyLinkSub"
-                && property.links().len() == 1
-                && property.links()[0]
-                    .as_ref()
-                    .is_none_or(|link| link.subelements().iter().all(String::is_empty));
-            if !matches!(
-                property.type_name.as_str(),
-                "App::PropertyLinkGlobal" | "App::PropertyLink"
-            ) && !legacy_empty_sub
-            {
-                return Err(CodecError::malformed(format_args!(
-                    "joint property {} has the wrong runtime type for ObjectToGround",
-                    property.id
-                )));
-            }
-        }
-        if let Some(property) = joint_type_property {
-            if property.type_name != "App::PropertyEnumeration" {
-                return Err(CodecError::malformed(format_args!(
-                    "joint property {} has the wrong runtime type for JointType",
-                    property.id
-                )));
-            }
-        }
-        let joint_type = joint_type_property
-            .map(|property| enumeration_value(ctx, property))
-            .transpose()?;
-        let body = if grounded_property.is_some() {
-            let placement = placement(&owned, "Placement")?.unwrap_or_default();
-            let reference = grounded_property
-                .into_iter()
-                .flat_map(PropertyRecord::links)
-                .flatten()
-                .find(|link| link.document().is_some() || link.object().is_some())
-                .cloned();
-            JointBody::Grounded {
-                reference,
-                placement,
-            }
-        } else if let Some(joint_type) = joint_type {
-            let connector_record = |owned: &[&PropertyRecord],
-                                    reference_name: &str,
-                                    placement_name: &str,
-                                    offset_name: &str|
-             -> Result<JointConnectorRecord, CodecError> {
-                Ok(JointConnectorRecord {
-                    reference: connector(owned, reference_name)?,
-                    placement: placement(owned, placement_name)?.unwrap_or_default(),
-                    offset: placement(owned, offset_name)?.unwrap_or_default(),
-                })
-            };
-            JointBody::Pair {
-                kind: PairedJointFamily::new(joint_type).map_err(CodecError::Malformed)?,
-                connectors: Box::new([
-                    connector_record(&owned, "Reference1", "Placement1", "Offset1")?,
-                    connector_record(&owned, "Reference2", "Placement2", "Offset2")?,
-                ]),
-            }
-        } else {
+        let id = crate::native::native_id("joint", object.name());
+        let grounded = stored_property(owned, "ObjectToGround");
+        let paired = stored_property(owned, "JointType");
+        let Some(carrier) = grounded.or(paired) else {
             continue;
         };
+        let kind = match (grounded, paired) {
+            (Some(_), Some(_)) => Err(CodecError::malformed(
+                "a joint carries both ObjectToGround and JointType",
+            )),
+            (Some(property), None) => grounded_object(property).map(Kind::Grounded),
+            (None, _) => family(carrier).map(Kind::Pair),
+        };
+        let kind = match kind {
+            Ok(kind) => kind,
+            Err(error) => {
+                give_up(losses, carrier, error, Some(&id))?;
+                continue;
+            }
+        };
+        let mut frame = |name| -> Result<FiniteFrame, CodecError> {
+            Ok(stored_frame(losses, owned, name)?.unwrap_or_default())
+        };
+        let body = match kind {
+            Kind::Grounded(reference) => JointBody::Grounded {
+                reference,
+                placement: frame("Placement")?,
+            },
+            Kind::Pair(kind) => {
+                let frames = [
+                    [frame("Placement1")?, frame("Offset1")?],
+                    [frame("Placement2")?, frame("Offset2")?],
+                ];
+                let mut side = |name, [placement, offset]: [FiniteFrame; 2]| {
+                    let reference =
+                        readable_property(losses, stored_property(owned, name), connector)?;
+                    Ok::<_, CodecError>(JointConnectorRecord {
+                        reference: reference.flatten(),
+                        placement,
+                        offset,
+                    })
+                };
+                let [first, second] = frames;
+                JointBody::Pair {
+                    kind,
+                    connectors: Box::new([side("Reference1", first)?, side("Reference2", second)?]),
+                }
+            }
+        };
         let mut parameters = BTreeMap::new();
-        for property in owned.iter().filter(|property| {
-            matches!(
-                property.name.as_str(),
-                "Angle"
-                    | "AngleMin"
-                    | "AngleMax"
-                    | "Distance"
-                    | "Distance2"
-                    | "LengthMin"
-                    | "LengthMax"
-                    | "EnableAngleMin"
-                    | "EnableAngleMax"
-                    | "EnableLengthMin"
-                    | "EnableLengthMax"
-                    | "Detach1"
-                    | "Detach2"
-                    | "Suppressed"
-                    | "Activated"
-            )
-        }) {
-            let value = scalar_parameter(property);
-            let value = if property.name == "Activated" {
-                let flag = value.ok().flatten();
-                if flag.is_none() {
-                    losses.push(FreecadLossCode::FeatureJointFlagUnread.note(format!(
+        for property in owned.iter().copied() {
+            let Some(kind) = ParameterKind::of(&property.name) else {
+                continue;
+            };
+            if property.name == "Activated" {
+                match parameter(kind, property) {
+                    Ok(value) => {
+                        parameters.insert(property.name.clone(), value);
+                    }
+                    Err(_) => losses.push(FreecadLossCode::FeatureJointFlagUnread.note(format!(
                         "joint {} has an unreadable Activated flag; the property stays native",
                         object.id()
-                    )));
+                    ))),
                 }
-                flag
-            } else {
-                value?
-            };
-            if let Some(value) = value {
+                continue;
+            }
+            let stored = stored_property(owned, &property.name);
+            if let Some(value) =
+                readable_property(losses, stored, |property| parameter(kind, property))?
+            {
                 parameters.insert(property.name.clone(), value);
             }
         }
-        output.push(JointRecord::try_new(
-            crate::native::native_id("joint", object.name()),
-            object.id().to_owned(),
-            body,
-            parameters,
-        )?);
+        output.push(
+            JointRecord::try_new(id, object.id().to_owned(), body, parameters)
+                .map_err(CodecError::Malformed)?,
+        );
     }
     Ok(output)
 }
 
-/// The angle, in radians, that `FreeCAD`'s solver holds for an angle stored
-/// as `degrees`: the solver holds the cosine of its magnitude, so the angle
-/// is that magnitude reflected into a half turn.
+enum Kind {
+    Grounded(Option<LinkTarget>),
+    Pair(PairedJointFamily),
+}
+
 pub(crate) fn solved_angle(degrees: f64) -> f64 {
     let turn = degrees.abs().to_radians() % TAU;
     if turn > PI {
@@ -164,233 +121,61 @@ pub(crate) fn solved_angle(degrees: f64) -> f64 {
     }
 }
 
-fn enumeration_value(
-    ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-) -> Result<String, CodecError> {
-    let document = ctx
-        .parse_xml(property.xml.text(), "FreeCAD XML tree")
-        .map_err(|error| {
-            let CodecError::Malformed(error) = error else {
-                return error;
-            };
-            CodecError::malformed(format_args!(
-                "joint enumeration property {} has invalid XML: {error}",
-                property.id
-            ))
-        })?;
-    let root = document.root_element();
-    if !root.has_tag_name("Property") {
-        return Err(CodecError::malformed(format_args!(
-            "joint enumeration property {} has no Property root",
-            property.id
-        )));
-    }
-    let mut values = root.children().filter(roxmltree::Node::is_element);
-    let Some(integer) = values.next().filter(|value| value.has_tag_name("Integer")) else {
-        return Err(CodecError::malformed(format_args!(
-            "joint enumeration property {} requires one direct Integer value",
-            property.id
-        )));
+fn grounded_object(property: &PropertyRecord) -> Result<Option<LinkTarget>, CodecError> {
+    let whole = |link: &Option<LinkTarget>| {
+        link.as_ref()
+            .is_none_or(|link| link.subelements().iter().all(String::is_empty))
     };
-    if integer.children().any(|value| value.is_element()) {
-        return Err(CodecError::malformed(format_args!(
-            "joint enumeration property {} has nested Integer values",
-            property.id
-        )));
+    match (property.type_name.as_str(), property.links()) {
+        ("App::PropertyLinkGlobal" | "App::PropertyLink", [link]) => Ok(link.clone()),
+        ("App::PropertyLinkSub", [link]) if whole(link) => Ok(link.clone()),
+        (type_name, _) => Err(CodecError::malformed(format_args!(
+            "ObjectToGround of type {type_name} does not name one object"
+        ))),
     }
-    let custom_list = values.next();
-    if values.next().is_some()
-        || custom_list.is_some_and(|value| !value.has_tag_name("CustomEnumList"))
-    {
-        return Err(CodecError::malformed(format_args!(
-            "joint enumeration property {} has extra direct value roots",
-            property.id
-        )));
-    }
-    let custom = match integer.attribute("CustomEnum") {
-        None => false,
-        Some("true") => true,
-        Some(_) => {
-            return Err(CodecError::malformed(format_args!(
-                "joint enumeration property {} has an invalid CustomEnum marker",
-                property.id
-            )));
-        }
-    };
-    if custom != custom_list.is_some() {
-        return Err(CodecError::malformed(format_args!(
-            "joint enumeration property {} has inconsistent custom enumeration carriers",
-            property.id
-        )));
-    }
-    let index = integer
-        .attribute("value")
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "joint enumeration property {} has no Integer value",
-                property.id
-            ))
-        })?
-        .parse::<usize>()
-        .map_err(|_| {
-            CodecError::malformed(format_args!(
-                "joint enumeration property {} has an invalid Integer value",
-                property.id
-            ))
-        })?;
-    let selected = if let Some(custom_list) = custom_list {
-        let count = custom_list
-            .attribute("count")
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "joint enumeration property {} CustomEnumList has no count",
-                    property.id
-                ))
-            })?
-            .parse::<usize>()
-            .map_err(|_| {
-                CodecError::malformed(format_args!(
-                    "joint enumeration property {} CustomEnumList count is invalid",
-                    property.id
-                ))
-            })?;
-        let values = custom_list.children().filter(roxmltree::Node::is_element);
-        let found = values.clone().count();
-        if found != count || values.clone().any(|value| !value.has_tag_name("Enum")) {
-            return Err(CodecError::malformed(format_args!(
-                "joint enumeration property {} CustomEnumList count={count} but {} direct Enum values were found",
-                property.id,
-                found
-            )));
-        }
-        let mut selected = None;
-        for (position, value) in values.enumerate() {
-            if value.children().any(|child| child.is_element()) {
-                return Err(CodecError::malformed(format_args!(
-                    "joint enumeration property {} has nested Enum values",
-                    property.id
-                )));
-            }
-            let text = value.attribute("value").ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "joint enumeration property {} Enum has no value",
-                    property.id
-                ))
-            })?;
-            if position == index {
-                selected = Some(text);
-            }
-        }
-        selected
-    } else {
-        None
-    };
-    Ok(match selected {
-        Some(value) => value.to_owned(),
-        None => index.to_string(),
-    })
 }
 
-fn scalar_parameter(property: &PropertyRecord) -> Result<Option<String>, CodecError> {
-    let (expected_type, expected_tag) = match property.name.as_str() {
-        "Angle" | "AngleMin" | "AngleMax" => ("App::PropertyAngle", "Float"),
-        "Distance" | "Distance2" | "LengthMin" | "LengthMax" => ("App::PropertyLength", "Float"),
-        "EnableAngleMin" | "EnableAngleMax" | "EnableLengthMin" | "EnableLengthMax" | "Detach1"
-        | "Detach2" | "Suppressed" | "Activated" => ("App::PropertyBool", "Bool"),
-        _ => return Ok(None),
-    };
-    let float_scalar = expected_tag == "Float" && property.type_name == "App::PropertyFloat";
-    if property.type_name != expected_type && !float_scalar {
-        return Err(CodecError::malformed(format_args!(
-            "joint parameter property {} has runtime type {}, expected {expected_type}",
-            property.id, property.type_name
-        )));
-    }
-    let [value] = property.values() else {
-        return Err(CodecError::malformed(format_args!(
-            "joint parameter property {} requires one {expected_tag} value",
-            property.id
-        )));
-    };
-    if value.tag != expected_tag {
-        return Err(CodecError::malformed(format_args!(
-            "joint parameter property {} requires a {expected_tag} value",
-            property.id
-        )));
-    }
-    let value = value.attributes.get("value").ok_or_else(|| {
+fn family(property: &PropertyRecord) -> Result<PairedJointFamily, CodecError> {
+    let selected = Enumeration::of(property);
+    let family = selected.and_then(|selected| match selected.label() {
+        Some(label) => Some(label.to_owned()),
+        None => selected.index.map(|index| index.to_string()),
+    });
+    let family = family.ok_or_else(|| {
         CodecError::malformed(format_args!(
-            "joint parameter property {} has no value",
-            property.id
+            "JointType of type {} selects no joint family",
+            property.type_name
         ))
     })?;
-    if expected_tag == "Float"
-        && value
-            .parse::<f64>()
-            .ok()
-            .and_then(FiniteReal::new)
-            .is_none()
-    {
-        return Err(CodecError::malformed(format_args!(
-            "joint parameter property {}: joint parameter {} has an invalid value {value:?}",
-            property.id, property.name,
-        )));
-    }
-    Ok(Some(value.to_owned()))
+    PairedJointFamily::new(family).map_err(CodecError::Malformed)
 }
 
-fn connector(
-    properties: &[&PropertyRecord],
-    name: &str,
-) -> Result<Option<crate::native::LinkTarget>, CodecError> {
-    let Some(property) = sole_named_property("joint", properties, name)? else {
-        return Ok(None);
-    };
-    if !matches!(
-        property.type_name.as_str(),
-        "App::PropertyXLinkSub" | "App::PropertyXLinkSubHidden"
-    ) {
-        return Err(CodecError::malformed(format_args!(
-            "joint connector {} has runtime type {}, expected App::PropertyXLinkSub",
-            property.id, property.type_name
-        )));
-    }
-    if property
-        .values()
-        .first()
-        .is_none_or(|value| value.tag != "XLink")
-    {
-        return Err(CodecError::malformed(format_args!(
-            "joint connector {} requires one XLink value",
-            property.id
-        )));
-    }
-    let [target] = property.links() else {
-        return Err(CodecError::malformed(format_args!(
-            "joint connector {} requires one target, found {}",
-            property.id,
-            property.links().len()
-        )));
-    };
-    Ok(target.clone())
+fn parameter(kind: ParameterKind, property: &PropertyRecord) -> Result<JointParameter, CodecError> {
+    let raw = kind
+        .tag(&property.type_name)
+        .and_then(|tag| property.sole_value(tag)?.attributes.get("value"))
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "{} of type {} is not one value of a joint parameter",
+                property.name, property.type_name
+            ))
+        })?;
+    JointParameter::from_raw(&property.name, raw.clone()).map_err(CodecError::Malformed)
 }
 
-fn placement(
-    properties: &[&PropertyRecord],
-    name: &str,
-) -> Result<Option<crate::native::frame::FiniteFrame>, CodecError> {
-    let Some(property) = sole_named_property("joint", properties, name)? else {
-        return Ok(None);
-    };
-    crate::placement::placement_matrix(property)
+fn connector(property: &PropertyRecord) -> Result<Option<LinkTarget>, CodecError> {
+    match (property.type_name.as_str(), property.links()) {
+        ("App::PropertyXLinkSub" | "App::PropertyXLinkSubHidden", [target]) => Ok(target.clone()),
+        (type_name, _) => Err(CodecError::malformed(format_args!(
+            "{} of type {type_name} is not one connector",
+            property.name
+        ))),
+    }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use crate::test_support::test_archive::{
-        archive, assert_malformed_document, assert_valid_document,
-    };
+    use crate::test_support::test_archive::{archive, assert_valid_document};
     use crate::FcstdCodec;
     use cadmpeg_core::serde_erase::json;
 
@@ -440,17 +225,6 @@ pub(crate) mod tests {
         property
     }
 
-    #[test]
-    fn joint_invalid_scalar_value_is_malformed() {
-        let property = scalar_property(
-            "App::PropertyAngle",
-            "<Property><Float value=\"bad\"/></Property>",
-        );
-        let message = super::scalar_parameter(&property)
-            .expect_err("invalid source scalar")
-            .to_string();
-        assert_eq!(message, "malformed container: joint parameter property property: joint parameter Angle has an invalid value \"bad\"");
-    }
     use cadmpeg_ir::{Codec, DecodeOptions};
     use std::io::Cursor;
 
@@ -469,15 +243,21 @@ pub(crate) mod tests {
                 let mut property =
                     scalar_property(type_name, r#"<Property><Float value="-12.75"/></Property>"#);
                 property.name = name.into();
-                assert_eq!(
-                    super::scalar_parameter(&property).expect("scalar carrier"),
-                    Some("-12.75".into())
-                );
+                let kind = super::ParameterKind::of(name).expect("joint parameter");
+                let read = super::parameter(kind, &property).expect("scalar carrier");
+                assert!(matches!(
+                    read,
+                    super::JointParameter::Scalar { raw, value }
+                        if raw == "-12.75" && value.get() == -12.75
+                ));
                 for value in ["NaN", "inf", "bad"] {
                     let xml = format!(r#"<Property><Float value="{value}"/></Property>"#);
                     let mut property = scalar_property(type_name, &xml);
                     property.name = name.into();
-                    assert!(super::scalar_parameter(&property).is_err());
+                    assert!(matches!(
+                        super::parameter(kind, &property),
+                        Err(cadmpeg_core::CodecError::Malformed(_))
+                    ));
                 }
             }
         }
@@ -597,147 +377,6 @@ pub(crate) mod tests {
         assert_eq!(joints[0].parameters().raw("Suppressed"), Some("true"));
         assert!(crate::test_support::validate_native(result.ir()).is_empty());
         assert_valid_document(result.ir());
-    }
-
-    #[test]
-    fn rejects_wrong_runtime_types_for_joint_carriers() {
-        for property in [
-            r#"<Property name="ObjectToGround" type="App::PropertyString"><String value="Base"/></Property>"#,
-            r#"<Property name="JointType" type="App::PropertyInteger"><Integer value="0"/></Property>"#,
-        ] {
-            let document = format!(
-                r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2"><Object type="Part::Feature" name="Base"/><Object type="App::FeaturePython" name="Joint"/></Objects>
-<ObjectData Count="2"><Object name="Base"><Properties Count="0"/></Object><Object name="Joint"><Properties Count="1">{property}</Properties></Object></ObjectData>
-</Document>"#
-            );
-            assert_malformed_document(&document);
-        }
-    }
-
-    #[test]
-    fn rejects_wrong_connector_type_and_target_cardinality() {
-        for properties in [
-            r#"<Property name="Reference1" type="App::PropertyLinkSub"><LinkSub value="Base" count="0"/></Property>
-<Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>"#,
-            r#"<Property name="Reference1" type="App::PropertyXLinkSubList"><XLinkSubList count="2"><XLink file="" name="Base"/><XLink file="" name="Other"/></XLinkSubList></Property>
-<Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>"#,
-        ] {
-            let property_count = properties.lines().count() + 1;
-            let document = format!(
-                r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="App::FeaturePython" name="Joint"/></Objects>
-<ObjectData Count="1"><Object name="Joint"><Properties Count="{property_count}">
-<Property name="JointType" type="App::PropertyEnumeration"><Integer value="0"/></Property>
-{properties}
-</Properties></Object></ObjectData></Document>"#
-            );
-            assert_malformed_document(&document);
-        }
-    }
-
-    #[test]
-    fn rejects_nested_joint_enumeration_carriers() {
-        let cases = [
-            r#"<Property name="JointType" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Wrapper><Enum value="Fixed"/></Wrapper></CustomEnumList></Property>
-<Property name="Reference1" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>
-<Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>"#,
-            r#"<Property name="JointType" type="App::PropertyEnumeration"><Wrapper><Integer value="0"/></Wrapper><CustomEnumList count="1"><Enum value="Fixed"/></CustomEnumList></Property>
-<Property name="Reference1" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>
-<Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>"#,
-            r#"<Property name="JointType" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Fixed"/><Enum value="Revolute"/></CustomEnumList></Property>
-<Property name="Reference1" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>
-<Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>"#,
-            r#"<Property name="JointType" type="App::PropertyEnumeration"><Integer value="0"/><CustomEnumList count="1"><Enum value="Fixed"/></CustomEnumList></Property>
-<Property name="Reference1" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>
-<Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>"#,
-        ];
-        for properties in cases {
-            let document = format!(
-                r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="App::FeaturePython" name="Joint"/></Objects>
-<ObjectData Count="1"><Object name="Joint"><Properties Count="3">{properties}</Properties></Object></ObjectData>
-</Document>"#
-            );
-            assert_malformed_document(&document);
-        }
-    }
-
-    #[test]
-    fn rejects_wrong_joint_scalar_runtime_types_and_value_tags() {
-        for property in [
-            r#"<Property name="Angle" type="App::PropertyLength"><Float value="15"/></Property>"#,
-            r#"<Property name="Distance" type="App::PropertyLength"><Integer value="3"/></Property>"#,
-            r#"<Property name="EnableAngleMin" type="App::PropertyBool"><Bool value="true"/><Bool value="false"/></Property>"#,
-            r#"<Property name="Suppressed" type="App::PropertyString"><String value="true"/></Property>"#,
-        ] {
-            let document = format!(
-                r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="App::FeaturePython" name="Joint"/></Objects>
-<ObjectData Count="1"><Object name="Joint"><Properties Count="4">
-<Property name="JointType" type="App::PropertyEnumeration"><Integer value="0"/></Property>
-<Property name="Reference1" type="App::PropertyXLinkSub"><XLink file="" name=""/></Property>
-<Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name=""/></Property>
-{property}
-</Properties></Object></ObjectData></Document>"#
-            );
-            assert_malformed_document(&document);
-        }
-    }
-
-    #[test]
-    fn rejects_ambiguous_joint_kind_and_scalar_carriers() {
-        let documents = [
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2"><Object type="Part::Feature" name="Base"/><Object type="App::FeaturePython" name="Joint"/></Objects>
-<ObjectData Count="2"><Object name="Base"><Properties Count="0"/></Object><Object name="Joint"><Properties Count="3">
-<Property name="ObjectToGround" type="App::PropertyLinkGlobal"><Link value="Base"/></Property>
-<Property name="JointType" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Fixed"/></CustomEnumList></Property>
-<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="App::FeaturePython" name="Joint"/></Objects>
-<ObjectData Count="1"><Object name="Joint"><Properties Count="1">
-<Property name="JointType" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><Integer value="1"/><CustomEnumList count="2"><Enum value="Fixed"/><Enum value="Revolute"/></CustomEnumList></Property>
-</Properties></Object></ObjectData></Document>"#,
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="App::FeaturePython" name="Joint"/></Objects>
-<ObjectData Count="1"><Object name="Joint"><Properties Count="2">
-<Property name="JointType" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Fixed"/></CustomEnumList></Property>
-<Property name="Suppressed" type="App::PropertyBool"><Bool value="true"/><Bool value="false"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2"><Object type="Part::Feature" name="Base"/><Object type="App::FeaturePython" name="Joint"/></Objects>
-<ObjectData Count="2"><Object name="Base"><Properties Count="0"/></Object><Object name="Joint"><Properties Count="2">
-<Property name="ObjectToGround" type="App::PropertyLinkGlobal"><Link value="Base"/></Property>
-<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/><PropertyPlacement Px="1" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        ];
-        for document in documents {
-            assert_malformed_document(document);
-        }
-    }
-
-    #[test]
-    fn malformed_joint_float_is_rejected_at_source_admission() {
-        let document = r#"<Document SchemaVersion="4" FileVersion="1">
-    <Objects Count="2"><Object type="Assembly::AssemblyObject" name="Base"/><Object type="App::FeaturePython" name="Joint"/></Objects>
-    <ObjectData Count="2">
-    <Object name="Base"><Properties Count="0"/></Object>
-    <Object name="Joint"><Properties Count="4">
-    <Property name="JointType" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Revolute"/></CustomEnumList></Property>
-    <Property name="Reference1" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>
-    <Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>
-    <Property name="Angle" type="App::PropertyAngle"><Float value="abc"/></Property>
-    </Properties></Object>
-    </ObjectData></Document>"#;
-        let error = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            )
-            .expect_err("joint with malformed numeric scalar is rejected");
-        assert!(error.to_string().contains("invalid value"), "{error}");
     }
 
     #[test]

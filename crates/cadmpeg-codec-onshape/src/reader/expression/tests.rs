@@ -80,3 +80,64 @@ fn a_variable_spans_its_mark_and_its_qualified_name() {
         .collect::<Vec<_>>();
     assert_eq!(found, [("#a", "a"), ("# table.b", "table.b")]);
 }
+
+#[test]
+fn yard_micron_and_revolution_units_evaluate_and_track_dependencies() {
+    use super::{evaluate, stored, Dimension};
+    use crate::reader::parameter::{self, Kind, Parameter, Row};
+    let mut history = crate::reader::history::History::default();
+    let row = cadmpeg_core::json!({"parameterId": "value", "value": 10.0, "units": "millimeter"});
+    let var_id = parameter::mint("a").unwrap();
+    history.parameters.push(Parameter {
+        id: var_id.clone(),
+        owner: None,
+        name: "a".to_owned(),
+        dimension: Dimension::Length,
+        value: Some(10.0),
+        definition: super::Definition::stated("10 mm".to_owned()),
+        kind: Kind::Variable {
+            display_unit: Some("mm".to_owned()),
+            description: None,
+            active: true,
+            reference: None,
+        },
+        row: Row::new(&row, Dimension::Length, 0, 0),
+    });
+    for (source, dimension, expected, unit) in [
+        ("1 yd", Dimension::Length, 914.4, "yd"),
+        ("1 yard", Dimension::Length, 914.4, "yd"),
+        ("500 um", Dimension::Length, 0.5, "um"),
+        ("500 micron", Dimension::Length, 0.5, "um"),
+        ("500 micrometer", Dimension::Length, 0.5, "um"),
+        ("2 rev", Dimension::Angle, 4.0 * std::f64::consts::PI, "rev"),
+        (
+            "0.5 revolution",
+            Dimension::Angle,
+            std::f64::consts::PI,
+            "rev",
+        ),
+    ] {
+        let evaluated =
+            evaluate(source, dimension, &history).unwrap_or_else(|e| panic!("{source}: {e}"));
+        assert!(
+            (evaluated.value - expected).abs() < 1e-9,
+            "{source}: got {} expected {expected}",
+            evaluated.value
+        );
+        assert_eq!(evaluated.display_unit.as_deref(), Some(unit), "{source}");
+    }
+    let dependent = evaluate("#a + 500 um", Dimension::Length, &history)
+        .unwrap_or_else(|e| panic!("#a + 500 um: {e}"));
+    assert!((dependent.value - 10.5).abs() < 1e-9);
+    assert_eq!(dependent.dependencies, vec![var_id]);
+    for (unit_word, dimension, expected) in [
+        ("yard", Dimension::Length, 914.4),
+        ("micron", Dimension::Length, 0.001),
+        ("micrometer", Dimension::Length, 0.001),
+        ("revolution", Dimension::Angle, std::f64::consts::TAU),
+    ] {
+        let param = cadmpeg_core::json!({"value": 1.0, "units": unit_word});
+        let got = stored(&param, dimension).unwrap_or_else(|| panic!("stored {unit_word}"));
+        assert!((got - expected).abs() < 1e-9, "{unit_word}: {got}");
+    }
+}

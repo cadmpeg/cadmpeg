@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Session-backed entry points for edge-range orientation tests.
 
-use super::{orient_edge_range_for_geometry_with_budget, CurvePointCache, EdgeGeometryRange};
+use super::{
+    orient_edge_range_for_geometry_with_budget, CurvePointCache, EdgeEnds, EdgeGeometryRange,
+};
 use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -16,7 +18,7 @@ pub fn orient_edge_range(
     range: [f64; 2],
     start: &VertexId,
     end: &VertexId,
-    edge_tolerance: Option<f64>,
+    edge_tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
 ) -> Result<Option<([f64; 2], bool)>, CodecError> {
     let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
     let Some(carrier) = ir
@@ -46,9 +48,7 @@ pub fn orient_edge_range(
                 .map(cadmpeg_ir::scalar::PositiveLength::get),
         ))
     };
-    let (Some((start_position, start_tolerance)), Some((end_position, end_tolerance))) =
-        (vertex_position(start), vertex_position(end))
-    else {
+    let (Some(start), Some(end)) = (vertex_position(start), vertex_position(end)) else {
         return Ok(None);
     };
     let procedural_curve = ir
@@ -62,13 +62,12 @@ pub fn orient_edge_range(
             geometry,
             curve,
             range,
-            start_position,
-            start_tolerance,
-            end_position,
-            end_tolerance,
-            edge_tolerance,
-            cache_fit_tolerance: None,
-            document_tolerance: ir.tolerances.linear.get(),
+            ends: EdgeEnds::new(
+                [start, end],
+                edge_tolerance,
+                None,
+                ir.tolerances.linear.get(),
+            ),
             procedural_curve,
         },
         &mut curve_point_cache,

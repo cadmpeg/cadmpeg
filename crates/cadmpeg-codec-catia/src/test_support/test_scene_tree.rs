@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic scene trees of `MainDataStream`.
 
-/// A `BagRep` header that lists `child_count` children.
 pub(crate) fn build_bagrep_header(ident: u32, flag: u8, vis_byte: u8, child_count: u32) -> Vec<u8> {
     let mut out = vec![0x00, flag, 0x04, 0x04, 0xfd, 0xff];
     out.extend(1_u32.to_be_bytes());
@@ -13,7 +12,6 @@ pub(crate) fn build_bagrep_header(ident: u32, flag: u8, vis_byte: u8, child_coun
     out
 }
 
-/// A representation span with `fbb_count` face rows.
 pub(crate) fn build_rep95_leaf(cgm_slot: u32, fbb_count: usize) -> Vec<u8> {
     let mut inner = vec![0x00, 0x30, 0x04, 0x04, 0xfd, 0xff];
     inner.extend(1_u32.to_be_bytes());
@@ -31,7 +29,6 @@ pub(crate) fn build_rep95_leaf(cgm_slot: u32, fbb_count: usize) -> Vec<u8> {
     out
 }
 
-/// A `MainDataStream` that opens with `body`.
 pub(crate) fn mds_from_body(body: Vec<u8>) -> Vec<u8> {
     let mut mds = vec![0xa3, 0xff];
     let total = u32::try_from(4 + body.len()).expect("u32");
@@ -40,8 +37,6 @@ pub(crate) fn mds_from_body(body: Vec<u8>) -> Vec<u8> {
     mds
 }
 
-/// A node of `entity` with its children, and the bytes that end the tree after
-/// a root node.
 pub(crate) fn scene_node(entity: u32, shown: bool, children: &[Vec<u8>]) -> Vec<u8> {
     let count = u32::try_from(children.len()).expect("bounded child count");
     let mut node = build_bagrep_header(entity, 0x30, u8::from(shown), count);
@@ -54,7 +49,6 @@ pub(crate) fn scene_node(entity: u32, shown: bool, children: &[Vec<u8>]) -> Vec<
     node
 }
 
-/// The offset of the first face row of each representation span.
 pub(crate) fn face_starts(mds: &[u8]) -> Vec<usize> {
     let row = [0x30, 0x04, 0x04, 0xff, 0xff, 0x80, 0x80, 0x80];
     let rows = (0..mds.len())

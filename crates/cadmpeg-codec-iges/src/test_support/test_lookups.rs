@@ -33,7 +33,6 @@ pub(crate) fn coedge_by_id<'a>(ir: &'a CadIr, id: &str) -> &'a Coedge {
         .unwrap_or_else(|| panic!("no coedge {id}"))
 }
 
-/// The first loop that `face` states.
 #[track_caller]
 pub(crate) fn first_loop<'a>(ir: &'a CadIr, face: &Face) -> &'a Loop {
     ir.geometry
@@ -43,7 +42,6 @@ pub(crate) fn first_loop<'a>(ir: &'a CadIr, face: &Face) -> &'a Loop {
         .unwrap_or_else(|| panic!("no first loop of {}", face.id.as_str()))
 }
 
-/// The first coedge of `loop_`.
 #[track_caller]
 pub(crate) fn first_coedge<'a>(ir: &'a CadIr, loop_: &Loop) -> &'a Coedge {
     ir.geometry
@@ -53,7 +51,6 @@ pub(crate) fn first_coedge<'a>(ir: &'a CadIr, loop_: &Loop) -> &'a Coedge {
         .unwrap_or_else(|| panic!("no first coedge of {}", loop_.id.as_str()))
 }
 
-/// The role that the face of `loop_` gives it.
 pub(crate) fn loop_role(ir: &CadIr, loop_: &Loop) -> LoopBoundaryRole {
     ir.geometry
         .faces

@@ -125,7 +125,6 @@ pub(in crate::native) fn verify(
                 bytes
             }
         };
-        // Retained data is inflated. Its container offset is a different coordinate space.
         let owner = DeltasRecords::read(bytes)?;
         let mut derived = ParasolidDeltasEvents::default();
         deltas_events_for_stream(&owner, ordinal, &mut derived)?;
@@ -238,12 +237,14 @@ fn compare_arena<'a, T: Serialize + 'a>(
 }
 
 fn push_info(findings: &mut Vec<Finding>, id: String, message: std::fmt::Arguments<'_>) {
+    let message = format!("{id}: {message}");
     findings.push(Finding {
-        related: Vec::new(),
-        check: Check::NativeLinks,
-        rule: cadmpeg_ir::rule_name!("nx/deltas_source.retained-stream-admission"),
-        severity: Severity::Info,
-        message: format!("{id}: {message}"),
         entity: Some(id),
+        ..Finding::new(
+            Check::NativeLinks,
+            cadmpeg_ir::rule_name!("nx/deltas_source.retained-stream-admission"),
+            Severity::Info,
+            message,
+        )
     });
 }

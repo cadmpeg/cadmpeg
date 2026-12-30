@@ -27,7 +27,6 @@ fn malformed(message: impl Into<String>) -> TreeError {
     TreeError(CodecError::Malformed(message.into()))
 }
 
-/// Modelling kernel named by a record header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kernel {
     Acis,
@@ -45,48 +44,31 @@ impl Kernel {
     }
 }
 
-/// One kernel record of the tree.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct KernelRecord<'a> {
     pub(crate) kernel: Kernel,
-    /// The item before the record in its node is a node that holds records,
-    /// and no pair holds the record in its child node.
     pub(crate) follows_node: bool,
     /// The low byte of `marker` is `0x01`, and the header words at `words`
     /// and `reserved` equal `1, 1, 1, 0`.
     pub(crate) canonical_header: bool,
-    /// The assembly that holds the record's pair, as an index into
-    /// [`Tree::assemblies`].
     pub(crate) assembly: Option<usize>,
-    /// The offset in the payload where the record ends.
     pub(crate) end: usize,
-    /// The offset in the payload where the node before the record starts,
-    /// when [`Self::follows_node`] holds.
     pub(crate) child_start: Option<usize>,
     pub(crate) bytes: View<'a>,
 }
 
-/// The kernel records of a `Brep Data` payload and the assemblies that hold
-/// their pairs.
 #[derive(Debug)]
 pub(crate) struct Tree<'a> {
-    /// The kernel records in stored order.
     pub(crate) records: Vec<KernelRecord<'a>>,
-    /// The nodes below the scene root that hold pairs, in the order they end.
     pub(crate) assemblies: Vec<Assembly>,
 }
 
-/// A node below the scene root that holds pairs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Assembly {
-    /// The assembly that holds this node, as an index into
-    /// [`Tree::assemblies`].
     pub(crate) parent: Option<usize>,
-    /// The offset in the payload where the node ends.
     pub(crate) end: usize,
 }
 
-/// One node below the scene root, in the order the nodes open.
 struct Node {
     start: usize,
     end: usize,
@@ -94,16 +76,11 @@ struct Node {
     holds_pair: bool,
 }
 
-/// One open node of the walk.
 struct Level {
     start: usize,
     end: usize,
-    /// The node below the scene root that the level reads, in opening order.
     node: Option<usize>,
-    /// The node holds a record at any depth.
     holds_record: bool,
-    /// The start of the last closed item of the node, when that item is a
-    /// node that holds records.
     after_node: Option<usize>,
 }
 
@@ -119,9 +96,6 @@ impl Level {
     }
 }
 
-/// Reads every kernel record of a `Brep Data` payload in stored order, and
-/// the assemblies that hold their pairs. The node that the payload holds is
-/// the scene root.
 pub(crate) fn read(payload: View<'_>) -> Result<Tree<'_>, TreeError> {
     let mut cursor = payload;
     let mut levels = vec![Level::new(payload.start(), payload.end(), None)];
@@ -205,8 +179,6 @@ pub(crate) fn read(payload: View<'_>) -> Result<Tree<'_>, TreeError> {
     Ok(assemble(records, &mut nodes, &closed_nodes))
 }
 
-/// Reads each pair and each node that the child node of a pair holds as part
-/// of that part's feature tree.
 fn within_parts(
     records: &mut [KernelRecord<'_>],
     nodes: &mut [Node],
@@ -236,8 +208,6 @@ fn within_parts(
     }
 }
 
-/// Numbers the nodes that hold pairs in the order they end, and refers each
-/// record and each assembly to its assembly by that number.
 fn assemble<'a>(
     mut records: Vec<KernelRecord<'a>>,
     nodes: &mut [Node],
@@ -286,7 +256,6 @@ fn assemble<'a>(
     }
 }
 
-/// The low byte of a kernel record marker.
 const MARKER_LOW_BYTE: u8 = 0x01;
 
 fn kernel_record(whole: View<'_>) -> Result<KernelRecord<'_>, TreeError> {

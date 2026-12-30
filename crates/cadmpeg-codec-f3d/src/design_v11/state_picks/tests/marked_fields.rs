@@ -14,8 +14,8 @@ use super::{
     OperationFamily, ProductDefinitionId, Records, SCOPE,
 };
 use crate::design_v11::exactness::annotate;
+use crate::design_v11::state_picks::ScopePickRequest;
 
-/// [`super::super::resolve`], where each mark names a field of its record.
 #[track_caller]
 pub(super) fn resolve(
     ir: &mut CadIr,
@@ -25,13 +25,17 @@ pub(super) fn resolve(
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
-    let cleared = super::super::resolve(ir, records, scope_definition, inputs, marks, losses)?;
-    assert_marks_name_fields(ir, marks);
-    Ok(cleared)
+    resolve_with_head_consumed(
+        ir,
+        records,
+        scope_definition,
+        inputs,
+        &BTreeMap::new(),
+        marks,
+        losses,
+    )
 }
 
-/// [`super::super::resolve_with_head_consumed`], where each mark names a field
-/// of its record.
 #[track_caller]
 pub(super) fn resolve_with_head_consumed(
     ir: &mut CadIr,
@@ -42,12 +46,28 @@ pub(super) fn resolve_with_head_consumed(
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
-    let cleared = super::super::resolve_with_head_consumed(
+    let request = ScopePickRequest {
+        scope_definition,
+        inputs: *inputs,
+        head_consumed,
+        head_working: &BTreeSet::new(),
+        placed_sources: &BTreeSet::new(),
+    };
+    resolve_request(ir, records, &request, marks, losses)
+}
+
+pub(super) fn resolve_request(
+    ir: &mut CadIr,
+    records: &Records,
+    request: &ScopePickRequest<'_>,
+    marks: &mut Vec<Mark>,
+    losses: &mut Vec<LossNote>,
+) -> Result<BTreeSet<FeatureId>, CodecError> {
+    let cleared = super::super::resolve(
         ir,
         records,
-        scope_definition,
-        inputs,
-        head_consumed,
+        request,
+        &cadmpeg_core::decode::ResourceLimits::default(),
         marks,
         losses,
     )?;
@@ -55,13 +75,10 @@ pub(super) fn resolve_with_head_consumed(
     Ok(cleared)
 }
 
-/// Each path that `marks` annotate in a feature or a sketch entity of `ir`
-/// names a field of its serialized form. The paths of derived sketch sources
-/// that start at `sketch_entity` are left out.
 #[track_caller]
 fn assert_marks_name_fields(ir: &CadIr, marks: &[Mark]) {
     let mut annotations = Annotations::default();
-    annotate(ir, &mut annotations, marks.to_vec()).unwrap();
+    annotate(ir, &mut annotations, marks.to_vec(), &BTreeSet::new()).unwrap();
     let design = &ir.design;
     let features = design
         .features
@@ -96,12 +113,10 @@ const FACE: u32 = 101;
 const EDGE: u32 = 102;
 const BODY: u32 = 103;
 
-/// A selection in the input state whose one pick is the operand `record`.
 fn picks(record: u32) -> Value {
     json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": [native(record)]}})
 }
 
-/// A construction whose one input picks the operand `record`.
 fn through(record: u32) -> Value {
     json!({
         "inputs": [{
@@ -113,14 +128,11 @@ fn through(record: u32) -> Value {
     })
 }
 
-/// The variant `kind` of an enum that writes its tag among the fields of
-/// `content`.
 fn tagged(kind: &str, mut content: Value) -> Value {
     content["kind"] = json!(kind);
     content
 }
 
-/// The fields `resolved` of the operand picks in `value`, which is at `path`.
 fn resolved_fields(value: &Value, path: &str, found: &mut BTreeSet<String>) {
     if value.get("target").is_some() && value.get("native").is_some() {
         found.insert(format!("{path}.resolved"));
@@ -141,8 +153,6 @@ fn resolved_fields(value: &Value, path: &str, found: &mut BTreeSet<String>) {
     }
 }
 
-/// Resolve the operation `kind` with the content `value`. Each operand pick of
-/// `value` resolves, and the marks name the fields that state it.
 #[track_caller]
 fn assert_each_pick_is_marked(kind: &str, value: Value) {
     let mut operation = json!({"kind": kind});
@@ -246,6 +256,15 @@ fn extrude_and_revolve_picks_are_marked() {
             }),
         );
     }
+    let to_point = json!({"kind": "to_point", "value": through(EDGE)});
+    assert_each_pick_is_marked(
+        "extrude",
+        json!({
+            "profile": picks(FACE),
+            "span": {"kind": "between", "start": {"kind": "at_origin"}, "end": to_point},
+            "output": {"boolean": boolean()}
+        }),
+    );
     assert_each_pick_is_marked(
         "revolve",
         json!({

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_asm::asm_header;
+
 use crate::test_support::smbh_blocks_fixture::{
     generated_curve_block, generated_pcurve_block, generated_rational_surface_block,
     generated_surface_block,
@@ -9,19 +11,14 @@ use crate::test_support::smbh_geometry_fixture::{
 };
 use crate::test_support::smbh_records::{push_entity_head, push_generated_plane, solved_records};
 use crate::test_support::tokens_fixture::{
-    push_native_enum, push_tagged_i64, push_u8_string, t_dbl, t_end, t_ident, t_long, t_pos,
-    t_u16_string, t_vec,
+    push_native_enum, push_tagged_i64, push_u8_string, t_dbl, t_end, t_ident, t_long, t_pos, t_ref,
+    t_subident, t_u16_string, t_vec,
 };
 
 pub(crate) fn synthetic_cyl_spl_sur_smbh() -> Vec<u8> {
     synthetic_cyl_spl_sur_with_cache_smbh(true)
 }
 
-/// Append the head of the shared revision-gated surface tail. Form `0` stores
-/// the solved cache followed by its fit tolerance; form `2` stores the U
-/// parameter interval and the V parameter interval in the optional bool-gated
-/// encoding, then the U closure, V closure, U singularity, and V singularity
-/// enums. Every slot carries a distinct value so a reordering fails loudly.
 pub(super) fn append_revision_surface_tail_head(
     bytes: &mut Vec<u8>,
     form: i64,
@@ -42,8 +39,6 @@ pub(super) fn append_revision_surface_tail_head(
     }
 }
 
-/// Append the six counted discontinuity arrays and the boolean closing the
-/// shared revision-gated surface tail.
 pub(super) fn append_revision_surface_tail_discontinuities(bytes: &mut Vec<u8>) {
     append_generated_float_arrays(
         bytes,
@@ -52,8 +47,6 @@ pub(super) fn append_revision_surface_tail_discontinuities(bytes: &mut Vec<u8>) 
     bytes.push(0x0b);
 }
 
-/// The discontinuity arrays `append_revision_surface_tail_discontinuities`
-/// writes.
 pub(crate) fn expected_revision_surface_tail_discontinuities() -> [Vec<f64>; 6] {
     [
         vec![0.25],
@@ -65,7 +58,6 @@ pub(crate) fn expected_revision_surface_tail_discontinuities() -> [Vec<f64>; 6] 
     ]
 }
 
-/// The parameterization `append_revision_surface_tail_head` writes for form `2`.
 pub(crate) fn expected_revision_surface_tail_parameterization(
 ) -> cadmpeg_ir::geometry::revision_forms::RevisionSurfaceParameterization {
     cadmpeg_ir::geometry::revision_forms::RevisionSurfaceParameterization {
@@ -94,11 +86,6 @@ pub(crate) fn synthetic_versioned_cyl_spl_sur_with_trailing_token_smbh() -> Vec<
     bytes
 }
 
-/// A revision-gated `cyl_spl_sur` closing with the shared surface tail. Its
-/// directrix scope carries a surface block and a trailing scalar of its own, so
-/// a decoder that locates the face cache by scanning the scope rather than by
-/// parsing the tail picks that block up and reads its trailing scalar as the
-/// fit tolerance.
 pub(crate) fn synthetic_versioned_cyl_spl_sur_with_tail_smbh(tail_form: i64) -> Vec<u8> {
     mixed_smbh_with_spline_surface("cyl_spl_sur", |surface| {
         t_long(surface, 23100);
@@ -148,17 +135,6 @@ pub(crate) fn synthetic_exact_spl_sur_smbh(name: &str) -> Vec<u8> {
         }
         t_long(surface, 7);
     })
-}
-
-pub(crate) fn synthetic_exact_spl_sur_with_decoy_sense_smbh() -> Vec<u8> {
-    let mut bytes = synthetic_exact_spl_sur_smbh("exact_spl_sur");
-    let marker = b"\x0f\x0d\x0dexact_spl_sur";
-    let subtype = bytes
-        .windows(marker.len())
-        .position(|window| window == marker)
-        .expect("generated exact spline-surface subtype");
-    bytes.splice(subtype..subtype, [0x0a, 0x0b]);
-    bytes
 }
 
 pub(crate) fn synthetic_ruled_spl_sur_smbh(name: &str, include_cache: bool) -> Vec<u8> {
@@ -243,22 +219,17 @@ pub(crate) fn synthetic_taper_spl_sur_smbh(name: &str) -> Vec<u8> {
                 t_dbl(surface, 0.8);
                 t_dbl(surface, 1.25);
             }
-            // "taper_spl_sur", and any taper name outside this set, states no
-            // extra field. The decode assertion in the calling test then fails.
             _ => {}
         }
     })
 }
 
-/// The solved surface cache, its fit tolerance, and the six discontinuity
-/// arrays, of which the first holds one value.
 fn push_generated_surface_tail(bytes: &mut Vec<u8>, tolerance: f64) {
     bytes.extend_from_slice(&generated_surface_block());
     t_dbl(bytes, tolerance);
     append_generated_float_arrays(bytes, [&[0.25], &[], &[], &[], &[], &[]]);
 }
 
-/// The four tagged vectors `+x`, `+y`, `+z` and `-x`.
 fn push_four_directions(bytes: &mut Vec<u8>) {
     for direction in [
         [1.0, 0.0, 0.0],
@@ -270,8 +241,6 @@ fn push_four_directions(bytes: &mut Vec<u8>) {
     }
 }
 
-/// The profile member of a loft section or a compound loft scale, through its
-/// second trailing curve.
 fn append_generated_loft_member(bytes: &mut Vec<u8>, direction: bool) {
     t_long(bytes, 1);
     t_long(bytes, 9);
@@ -420,6 +389,70 @@ pub(crate) fn synthetic_helix_surface_smbh(circular: bool) -> Vec<u8> {
             }
         },
     )
+}
+
+pub(crate) fn synthetic_helix_taper_spl_sur_smbh() -> Vec<u8> {
+    let mut bytes = synthetic_mixed_smbh();
+    let start = asm_header::record_stream_start(&bytes).unwrap();
+    let limit = asm_header::solved_record_limit(&bytes).unwrap();
+    let records = cadmpeg_asm::test_support::sab::frame(
+        &bytes,
+        start,
+        limit,
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+    )
+    .unwrap();
+    let old = &records[9];
+
+    let mut surface = Vec::new();
+    t_subident(&mut surface, "spline");
+    t_ident(&mut surface, "surface");
+    t_ref(&mut surface, -1);
+    t_long(&mut surface, -1);
+    t_ref(&mut surface, -1);
+    surface.push(0x0f);
+    t_ident(&mut surface, "ortho_spl_sur");
+    t_long(&mut surface, 22_601);
+    t_ident(&mut surface, "plane");
+    t_pos(&mut surface, [1.0, -2.0, 3.0]);
+    t_vec(&mut surface, [0.0, 0.0, 1.0]);
+    t_vec(&mut surface, [1.0, 0.0, 0.0]);
+    surface.push(0x0b);
+    surface.extend_from_slice(&[0x0b; 4]);
+
+    t_ident(&mut surface, "intcurve");
+    surface.push(0x0b);
+    surface.push(0x0f);
+    t_ident(&mut surface, "helix_int_cur");
+    t_long(&mut surface, 22_601);
+    for angle in [0.0, 6.0] {
+        surface.push(0x0a);
+        t_dbl(&mut surface, angle);
+    }
+    t_pos(&mut surface, [1.0, 2.0, 3.0]);
+    t_vec(&mut surface, [2.0, 0.0, 0.0]);
+    t_vec(&mut surface, [0.0, 2.0, 0.0]);
+    t_vec(&mut surface, [0.0, 0.0, 4.0]);
+    t_dbl(&mut surface, 0.0);
+    t_vec(&mut surface, [0.0, 0.0, 1.0]);
+    for sentinel in ["null_surface", "null_surface", "nullbs", "nullbs"] {
+        t_ident(&mut surface, sentinel);
+    }
+    surface.push(0x10);
+
+    for endpoint in [0.5, 1.0] {
+        surface.push(0x0a);
+        t_dbl(&mut surface, endpoint);
+    }
+    surface.extend_from_slice(&generated_pcurve_block());
+    t_dbl(&mut surface, 1.0);
+    append_revision_surface_tail_head(&mut surface, 0, 0.002);
+    append_revision_surface_tail_discontinuities(&mut surface);
+    surface.push(0x0a);
+    surface.push(0x10);
+    t_end(&mut surface);
+    bytes.splice(old.offset..old.offset + old.len, surface);
+    bytes
 }
 
 pub(crate) fn synthetic_minimal_deformable_surface_smbh() -> Vec<u8> {
@@ -599,8 +632,6 @@ pub(crate) fn synthetic_referenced_t_spl_sur_smbh() -> Vec<u8> {
     t_end(&mut surface);
     bytes.splice(old_offset..old_offset + old_len, surface);
     let records = solved_records(&bytes);
-    // Resolve the fixture's unique shared definition in framed token order,
-    // including nested definitions and excluding reference wrappers.
     let definitions: Vec<&str> = records
         .iter()
         .flat_map(|record| record.tokens.windows(2))
@@ -719,13 +750,6 @@ pub(crate) fn synthetic_explicit_surface_sweep_smbh() -> Vec<u8> {
 
 pub(crate) fn synthetic_law_driven_sweep_smbh() -> Vec<u8> {
     synthetic_law_driven_sweep_smbh_with_law_slots(None, None)
-}
-
-pub(crate) fn synthetic_text_law_driven_sweep_smbh() -> Vec<u8> {
-    synthetic_law_driven_sweep_smbh_with_law_slots(
-        Some("0.008726867790758789*X"),
-        Some("VEC(1,1,1)"),
-    )
 }
 
 pub(crate) fn synthetic_revision_text_law_sweep_smbh() -> Vec<u8> {
@@ -862,7 +886,6 @@ pub(crate) fn synthetic_compound_loft_smbh() -> Vec<u8> {
     })
 }
 
-/// Six counted arrays, in order.
 pub(super) fn append_generated_float_arrays(bytes: &mut Vec<u8>, arrays: [&[f64]; 6]) {
     for values in arrays {
         append_generated_float_array(bytes, values);

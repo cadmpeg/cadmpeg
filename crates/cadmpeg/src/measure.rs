@@ -33,23 +33,20 @@ pub(crate) use args::{HistoryArgs, SelectionArgs};
 use crate::application::artifact_store::ReportDestination;
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, DepthReport, RefusalStage};
-use crate::commands::report_failure;
-use crate::commands::reporting::listing::FullReport;
-use crate::commands::reporting::{command_report_json, print_decode_report, write_json_report};
 use crate::loader;
+use crate::reporting::listing::FullReport;
+use crate::reporting::{
+    command_report_json, print_decode_report, report_failure, write_payload_report, FailureOptions,
+    Payload, ReportCommand,
+};
 
-/// How the command prints its result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Output {
-    /// Human-readable blocks.
     Text,
-    /// One tab-separated table.
     Tsv,
-    /// The JSON command report.
     Json,
 }
 
-/// One `measure` invocation.
 pub(crate) struct MeasureCommand<'a> {
     pub(crate) path: &'a Path,
     pub(crate) selection: &'a SelectionArgs,
@@ -59,15 +56,12 @@ pub(crate) struct MeasureCommand<'a> {
     pub(crate) options: DecodeOptions,
     pub(crate) profile: WorkProfile,
     pub(crate) density: Option<cadmpeg_measure::Density>,
-    /// Tessellate every body in scope and report each face.
     pub(crate) mesh: bool,
-    /// Chord deviation of `--mesh`, in model length units.
     pub(crate) chord: Option<f64>,
-    /// Angular tolerance of `--mesh`, in radians.
     pub(crate) angle: Option<f64>,
-    /// Refuse a measurement that charges `measure:output.empty`.
     pub(crate) reject_empty: bool,
     pub(crate) history: &'a HistoryArgs,
+    pub(crate) verbose: bool,
 }
 
 /// Where the measured document came from.
@@ -109,21 +103,21 @@ fn input_summary(document: &LoadedDocument) -> InputSummary<'_> {
     }
 }
 
-/// Measure a CAD file and print the result.
 pub(crate) fn measure(
     inputs: &InputCatalog,
     command: &MeasureCommand<'_>,
 ) -> Result<ExitCode, ApplicationError> {
     let json = command.output == Output::Json;
+    let full = FullReport::of(command.report, command.verbose);
     let result = (|| {
-        crate::commands::admit_report_destination(
+        crate::reporting::admit_report_destination(
             command.report,
-            Some(crate::commands::REPORT_ON_STDOUT_ADVICE),
+            Some(crate::reporting::REPORT_ON_STDOUT_ADVICE),
         )?;
         if let Some(report) = command.report.and_then(ReportDestination::file) {
             report
                 .check(command.path)
-                .map_err(|error| crate::commands::report_destination_refused(&error))?;
+                .map_err(|error| crate::reporting::report_destination_refused(&error))?;
         }
         if command.output == Output::Tsv && command.selection.levels() > 1 {
             return Err(
@@ -133,10 +127,10 @@ pub(crate) fn measure(
         let mut loaded =
             loader::load_artifact(inputs, command.path, &command.options, command.forced)?;
         if let Some(report) = loaded.decode_report() {
-            print_decode_report(&mut io::stderr(), report, FullReport::of(command.report))?;
+            print_decode_report(&mut io::stderr(), report, full)?;
         }
         if command.history.needs_design() {
-            require_design(&loaded, command.path)?;
+            require_depth(&loaded, command.path, DecodeDepth::Design)?;
         }
         let selected =
             history::select(&mut loaded, command.history, &command.options.policy.limits)?;
@@ -197,17 +191,23 @@ pub(crate) fn measure(
                 mesh: mesh_report.as_ref(),
             },
         };
-        write_json_report(command.path, command.report, "measure", &payload)?;
+        write_payload_report(
+            command.path,
+            command.report,
+            ReportCommand::Measure,
+            &Payload::Ok(&payload),
+            None,
+        )?;
         let mut stdout = io::stdout();
         match command.output {
-            Output::Json => writeln!(stdout, "{}", command_report_json("measure", &payload)?)?,
+            Output::Json => writeln!(
+                stdout,
+                "{}",
+                command_report_json(ReportCommand::Measure, &payload)?
+            )?,
             Output::Tsv => match &mesh_report {
                 Some(mesh_report) => mesh::write_tsv(&mut stdout, mesh_report)?,
-                None => write!(
-                    stdout,
-                    "{}",
-                    render::tsv(&report, command.selection.level())
-                )?,
+                None => render::write_tsv(&mut stdout, &report, command.selection.level())?,
             },
             Output::Text => {
                 if let Some(state) = &selected {
@@ -221,21 +221,26 @@ pub(crate) fn measure(
         }
         Ok(ExitCode::SUCCESS)
     })();
-    report_failure(result, command.path, command.report, "measure", json, false)
+    report_failure(
+        result,
+        command.path,
+        FailureOptions {
+            json,
+            verbose: command.verbose,
+            ..FailureOptions::new(command.report, ReportCommand::Measure)
+        },
+    )
 }
 
-/// The decode policy and work profile one measurement session runs under.
 #[derive(Clone, Copy)]
 struct Session<'a> {
     options: &'a DecodeOptions,
     profile: WorkProfile,
     density: Option<cadmpeg_measure::Density>,
-    /// Refuse a measurement that charges `measure:output.empty`.
     reject_empty: bool,
 }
 
 impl Session<'_> {
-    /// The measurement's strictness.
     fn strictness(self) -> Strictness {
         if self.reject_empty {
             Strictness::default().with_code("measure:output.empty")
@@ -245,53 +250,26 @@ impl Session<'_> {
     }
 }
 
-/// Refuse a document that holds no geometry, for `diff --geometry`. The
-/// refusal names `path`.
-fn require_geometry(loaded: &LoadedDocument, path: &Path) -> Result<(), ApplicationError> {
-    if loaded.ir.scope().model {
-        return Ok(());
-    }
-    Err(insufficient_depth(
-        loaded,
-        path,
-        DecodeDepth::Geometry,
-        DecodeDepth::Container,
-    ))
-}
-
-/// Refuse a document whose recorded scope excludes design, for `diff --design`
-/// and for `measure` with a history selector.
-///
-/// A native file decoded at design depth keeps `scope.design` even when its
-/// design arenas are empty. Only a document that recorded a shallower scope
-/// is refused. The refusal names `path`.
-pub(crate) fn require_design(loaded: &LoadedDocument, path: &Path) -> Result<(), ApplicationError> {
-    if loaded.ir.scope().design {
-        return Ok(());
-    }
-    Err(insufficient_depth(
-        loaded,
-        path,
-        DecodeDepth::Design,
-        loaded.ir.scope().depth(),
-    ))
-}
-
-fn insufficient_depth(
+/// Refuses a document that does not hold a decode of `needed` depth.
+pub(crate) fn require_depth(
     loaded: &LoadedDocument,
     path: &Path,
     needed: DecodeDepth,
-    recorded: DecodeDepth,
-) -> ApplicationError {
-    ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
-        input: Some(path.display().to_string()),
-        depth: DepthReport { needed, recorded },
-        decode_report: loaded.reported_decode().cloned(),
-    })
-    .with_load(loaded)
+) -> Result<(), ApplicationError> {
+    let recorded = loaded.ir.scope().depth();
+    if recorded >= needed {
+        return Ok(());
+    }
+    Err(
+        ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
+            input: Some(path.display().to_string()),
+            depth: DepthReport { needed, recorded },
+            decode_report: loaded.reported_decode().cloned(),
+        })
+        .with_load(loaded),
+    )
 }
 
-/// Measure the loaded document under one session.
 fn run(
     session: Session<'_>,
     loaded: &LoadedDocument,
@@ -344,3 +322,5 @@ fn run(
     })()
     .map_err(|error: ApplicationError| error.with_load(loaded))
 }
+
+impl crate::reporting::ReportBody for MeasurePayload<'_> {}

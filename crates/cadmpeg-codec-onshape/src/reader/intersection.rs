@@ -3,8 +3,18 @@
 //! come from stored carriers, never a tessellation or a collection of samples.
 use super::Mapping;
 
-/// Arithmetic roundoff units admitted before a root or discriminant is ambiguous.
-pub(super) const ROUNDOFF_FACTOR: f64 = 64.0;
+/// The relative error that the arithmetic on stored numbers leaves.
+pub(super) const ROUNDOFF: f64 = 64.0 * f64::EPSILON;
+
+/// The largest magnitude among `coordinates`, at least one.
+pub(super) fn extent(coordinates: impl IntoIterator<Item = f64>) -> f64 {
+    coordinates.into_iter().map(f64::abs).fold(1.0, f64::max)
+}
+
+/// The error that such arithmetic leaves on a length built from `coordinates`.
+pub(super) fn coordinate_roundoff(coordinates: impl IntoIterator<Item = f64>) -> f64 {
+    ROUNDOFF * extent(coordinates)
+}
 
 pub(super) fn roots(coefficients: &[f64]) -> Mapping<Vec<f64>> {
     if coefficients.iter().any(|v| !v.is_finite()) {
@@ -20,7 +30,7 @@ pub(super) fn roots(coefficients: &[f64]) -> Mapping<Vec<f64>> {
     if normalized.iter().any(|n| !n.is_finite()) {
         return Err("the analytic intersection normalization exceeds the finite range".into());
     }
-    let result = match normalized.as_slice() {
+    let mut result = match normalized.as_slice() {
         [] => Vec::new(),
         [c0] => vec![-c0],
         [c0, c1] => quadratic(*c1, *c0)?,
@@ -34,13 +44,10 @@ pub(super) fn roots(coefficients: &[f64]) -> Mapping<Vec<f64>> {
             // the biquadratic form applies, and the residual check below proves
             // each root against the stored coefficients.
             let q_scale = c3.abs().powi(3) / 8.0 + (c3 * c2).abs() / 2.0 + c1.abs();
-            if depressed_q.abs() <= ROUNDOFF_FACTOR * f64::EPSILON * q_scale {
+            if depressed_q.abs() <= ROUNDOFF * q_scale {
                 for z in quadratic(depressed_p, depressed_r)? {
                     if z != 0.0
-                        && z.abs()
-                            <= ROUNDOFF_FACTOR
-                                * f64::EPSILON
-                                * (depressed_p.abs() + depressed_r.abs()).max(1.0)
+                        && z.abs() <= ROUNDOFF * (depressed_p.abs() + depressed_r.abs()).max(1.0)
                     {
                         return Err(
                             "the analytic intersection is tangent within arithmetic roundoff"
@@ -74,15 +81,29 @@ pub(super) fn roots(coefficients: &[f64]) -> Mapping<Vec<f64>> {
     if result.iter().any(|v| !v.is_finite()) {
         return Err("the analytic intersection roots are unresolved".into());
     }
-    for root in &result {
-        let residual = coefficients.iter().rev().fold(0.0, |sum, c| sum * root + c);
+    let at = |root: f64| coefficients.iter().rev().fold(0.0, |sum, c| sum * root + c);
+    for root in &mut result {
+        // The closed forms cancel. Newton steps that make the residual smaller
+        // give back the digits.
+        for _ in 0..4 {
+            let (_, slope) = coefficients
+                .iter()
+                .rev()
+                .fold((0.0, 0.0), |(sum, slope), c| {
+                    (sum * *root + c, slope * *root + sum)
+                });
+            let next = *root - at(*root) / slope;
+            if at(next).abs() >= at(*root).abs() || !next.is_finite() {
+                break;
+            }
+            *root = next;
+        }
+        let residual = at(*root);
         let magnitude = coefficients
             .iter()
             .rev()
             .fold(0.0, |sum, c| sum * root.abs() + c.abs());
-        if !residual.is_finite()
-            || !magnitude.is_finite()
-            || residual.abs() > ROUNDOFF_FACTOR * f64::EPSILON * magnitude
+        if !residual.is_finite() || !magnitude.is_finite() || residual.abs() > ROUNDOFF * magnitude
         {
             return Err("the analytic intersection root residual is unresolved".into());
         }
@@ -91,7 +112,7 @@ pub(super) fn roots(coefficients: &[f64]) -> Mapping<Vec<f64>> {
 }
 fn quadratic(b: f64, c: f64) -> Mapping<Vec<f64>> {
     let discriminant = b * b - 4.0 * c;
-    let uncertainty = ROUNDOFF_FACTOR * f64::EPSILON * (b * b + 4.0 * c.abs());
+    let uncertainty = ROUNDOFF * (b * b + 4.0 * c.abs());
     if discriminant != 0.0 && discriminant.abs() <= uncertainty {
         return Err("the analytic intersection is tangent within arithmetic roundoff".into());
     }
@@ -110,8 +131,7 @@ fn cubic(c2: f64, c1: f64, c0: f64) -> Mapping<Vec<f64>> {
     let depressed_q = 2.0 * c2 * c2 * c2 / 27.0 - c2 * c1 / 3.0 + c0;
     let discriminant =
         depressed_q * depressed_q / 4.0 + depressed_p * depressed_p * depressed_p / 27.0;
-    let uncertainty = ROUNDOFF_FACTOR
-        * f64::EPSILON
+    let uncertainty = ROUNDOFF
         * (depressed_q * depressed_q / 4.0
             + (depressed_p * depressed_p * depressed_p / 27.0).abs());
     if discriminant != 0.0 && discriminant.abs() <= uncertainty {
@@ -120,11 +140,18 @@ fn cubic(c2: f64, c1: f64, c0: f64) -> Mapping<Vec<f64>> {
         );
     }
     if discriminant >= 0.0 {
-        let u = (-depressed_q / 2.0 + discriminant.sqrt()).cbrt();
-        let v = (-depressed_q / 2.0 - discriminant.sqrt()).cbrt();
-        let mut result = vec![u + v - c2 / 3.0];
+        // The two cube roots have the product -p / 3. The larger one has no
+        // cancellation, and it gives the other.
+        let half = -depressed_q / 2.0;
+        let root = if half == 0.0 {
+            0.0
+        } else {
+            let larger = (half + discriminant.sqrt().copysign(half)).cbrt();
+            larger - depressed_p / (3.0 * larger)
+        };
+        let mut result = vec![root - c2 / 3.0];
         if discriminant == 0.0 {
-            result.push(-(u + v) / 2.0 - c2 / 3.0);
+            result.push(-root / 2.0 - c2 / 3.0);
         }
         Ok(result)
     } else {
@@ -136,5 +163,23 @@ fn cubic(c2: f64, c1: f64, c0: f64) -> Mapping<Vec<f64>> {
         Ok((0..3)
             .map(|i| radius * (phase - std::f64::consts::TAU * f64::from(i) / 3.0).cos() - c2 / 3.0)
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::roots;
+
+    #[test]
+    fn a_cubic_with_one_real_root_keeps_its_digits_beside_a_small_linear_term() {
+        for sign in [1.0, -1.0] {
+            let found = roots(&[sign, 0.001, 0.0, 1.0]).unwrap();
+            assert_eq!(found.len(), 1);
+            assert!(
+                (found[0] + sign * 0.999_666_777_8).abs() < 1e-6,
+                "{found:?}"
+            );
+        }
+        assert_eq!(roots(&[0.0, 1.0, 0.0, 1.0]).unwrap(), [0.0]);
     }
 }

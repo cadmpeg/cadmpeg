@@ -10,83 +10,56 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::pcurve_uv;
-use cadmpeg_ir::eval::edge_range::{conic_angle, forward_range, model_curve_period, whole_range};
-use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id};
+use cadmpeg_ir::eval::edge_range::{
+    conic_angle, forward_range, model_curve_period, seam_allowance, whole_range,
+};
+use cadmpeg_ir::eval::model_curve_point_by_id;
+use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::minimum::sampled_spans;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
 use crate::count::{ceil_count, exceeds_limit};
-use crate::face::Refusal;
 use crate::plane::{distance, dot, mid3, sub, Uv};
+use crate::refusal::Refusal;
 use crate::surface::Carrier;
 
-/// Seed segments of a curve of a kind with no seeding rule.
 const SEEDS: usize = 8;
-/// Largest seed segment count of one edge.
 // resource-cap: MAX_SEEDS = N
 const MAX_SEEDS: usize = 256;
-/// Ratio of a loop's parameter area to its squared extent below which the
-/// loop has no area.
 const ZERO_AREA_RATIO: f64 = 1e-9;
-/// Deepest bisection of one edge segment.
 // resource-cap: MAX_DEPTH = N
 const MAX_DEPTH: u32 = 18;
-/// Largest sample count of one edge.
 // resource-cap: MAX_EDGE_SAMPLES = N
 const MAX_EDGE_SAMPLES: usize = 1 << 17;
-/// Evaluation work the samples of one edge may spend. The samples belong to
-/// the edge, not to the face that first reads them, so every face that
-/// shares the edge reads the same samples in any meshing order.
 const EDGE_WORK: usize = 1 << 28;
-/// Ternary-search steps of a curve-parameter projection.
-const NEAREST_STEPS: usize = 100;
-/// Samples of the coarse search of a curve-parameter projection.
-const NEAREST_SAMPLES: u8 = 64;
-/// Ratio of a pcurve point's distance from its edge point to the surface
-/// size above which the pcurve is not used for that coedge.
+/// Golden-section steps of a curve-parameter projection.
+const NEAREST_STEPS: u32 = 100;
+const NEAREST_SAMPLES: u32 = 64;
 const PCURVE_MISMATCH: f64 = 1e-3;
-/// Ratio of the distance between a loop's end and start points to the
-/// surface size below which they are one point.
 const JUNCTION_POINT_RATIO: f64 = 1e-9;
-/// Ratio of a loop's closing parameter gap to its parameter extent below
-/// which the gap lies between two coedge traces that meet at one vertex.
 const JUNCTION_GAP_RATIO: f64 = 1e-2;
-/// Samples of a parameter segment tested for lying on a pole.
 const POLE_LINE_SAMPLES: u8 = 8;
-/// Ratio of the parameter gap between the traces of two consecutive
-/// coedges to their parameter scale below which they meet at one point.
 const MEET_RATIO: f64 = 1e-7;
-/// Ratio of the across-pole displacement of a loop's closure to its
-/// along-pole displacement below which the closure runs along a pole line.
 const POLE_LINE_SLOPE: f64 = 1e-3;
-/// Factor by which a first coedge traced again from the loop's end must
-/// narrow its widest gap from the surface to replace the first trace.
 const RESEED_GAIN: f64 = 0.5;
-/// Ratio of a half chord's length to the chord tolerance below which the
-/// half chord has no direction for the turn test.
 const TURN_LENGTH_RATIO: f64 = 1e-6;
 
-/// The samples of one edge, from its start vertex to its end vertex.
 #[derive(Debug)]
 pub(crate) struct EdgeSamples {
-    /// Curve parameters, increasing; empty for a degenerate edge.
     pub(crate) params: Vec<f64>,
     pub(crate) points: Vec<Point3>,
-    /// The edge has no curve, or is closed on one vertex on a curve of one
-    /// point at that vertex and states no parameter range: its samples are
-    /// its two vertices.
     pub(crate) degenerate: bool,
     pub(crate) refinement_exhausted: bool,
 }
 
-/// The samples of an edge, or why it has none.
 pub(crate) type Sampled = Result<Arc<EdgeSamples>, Refusal>;
 
-/// Edge samples by edge identity, shared by the faces of one model.
 #[derive(Debug, Default)]
 pub(crate) struct EdgeCache {
     edges: HashMap<String, Sampled>,
@@ -110,20 +83,12 @@ impl EdgeCache {
     }
 }
 
-/// The sampling state of one model.
 pub(crate) struct Sampler<'t, 'ir> {
     pub(crate) index: &'t ModelIndex<'ir>,
     pub(crate) work: &'t WorkBudget,
-    /// The admission each evaluation of a boundary runs under.
     pub(crate) admission: EvaluationAdmission<'t, 't>,
     pub(crate) chord: f64,
     pub(crate) angle: f64,
-}
-
-fn resource(limit: impl std::fmt::Debug) -> Refusal {
-    Refusal::new(format!(
-        "an evaluation exceeded a resource limit: {limit:?}"
-    ))
 }
 
 fn circle_radius(geometry: &SolvedCurveGeometry) -> Option<f64> {
@@ -136,11 +101,6 @@ fn circle_radius(geometry: &SolvedCurveGeometry) -> Option<f64> {
     }
 }
 
-/// The segments of a circular arc of `span` radians: the eighth-turn seeds
-/// of any other curve, halved until each segment meets the limits. Arcs
-/// whose seams lie a quarter turn apart then put their vertices in the
-/// same directions, so the rings of a narrow annulus nest and a strip
-/// between holes keeps a ring vertex for its seam.
 fn circle_segments(radius: f64, span: f64, chord: f64, angle: f64) -> Option<usize> {
     let slack = 1.0 + crate::count::SPLIT_RATIO;
     let sag_step = 2.0
@@ -159,7 +119,6 @@ fn circle_segments(radius: f64, span: f64, chord: f64, angle: f64) -> Option<usi
     Some(count.max(2))
 }
 
-/// The solved form of a curve, looking through placements.
 fn basis(geometry: &SolvedCurveGeometry) -> &SolvedCurveGeometry {
     match geometry {
         SolvedCurveGeometry::Transformed(placed) => basis(placed.basis()),
@@ -167,8 +126,6 @@ fn basis(geometry: &SolvedCurveGeometry) -> &SolvedCurveGeometry {
     }
 }
 
-/// The samples of `edge` to the `chord` and `angle` limits, under the
-/// edge's own work budget.
 pub(crate) fn samples<'t>(
     index: &'t ModelIndex<'_>,
     admission: EvaluationAdmission<'t, 't>,
@@ -189,11 +146,10 @@ pub(crate) fn samples<'t>(
 
 impl Sampler<'_, '_> {
     pub(crate) fn curve_point(&self, curve: &CurveId, t: f64) -> Result<Option<Point3>, Refusal> {
-        finite_or_refusal(self.admission.within_work_slice(self.work, |admission| {
+        crate::eval_in_slice(self.admission, self.work, |admission| {
             model_curve_point_by_id(admission, self.index, curve, t)
-        }))
-        .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
-        .map_err(resource)
+        })
+        .map(|point| point.map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     fn vertex_point(&self, vertex: &cadmpeg_ir::ids::VertexId) -> Result<Point3, Refusal> {
@@ -210,44 +166,43 @@ impl Sampler<'_, '_> {
         Ok(point.position().get())
     }
 
-    /// The parameter in `domain` of the curve point nearest `point`.
+    fn edge_reach(&self, edge: &Edge, vertex: &cadmpeg_ir::ids::VertexId) -> f64 {
+        [
+            edge.tolerance.map(|tolerance| tolerance.magnitude().get()),
+            self.index
+                .vertices(vertex.as_str(), StandardIndex)
+                .and_then(|vertex| vertex.tolerance)
+                .map(|tolerance| tolerance.magnitude().get()),
+        ]
+        .into_iter()
+        .flatten()
+        .fold(self.chord, f64::max)
+    }
+
     fn nearest(
         &self,
         curve: &CurveId,
         point: Point3,
         domain: [f64; 2],
-    ) -> Result<Option<f64>, Refusal> {
-        let gap = |t: f64| -> Result<Option<f64>, Refusal> {
-            Ok(self.curve_point(curve, t)?.map(|on| distance(on, point)))
+    ) -> Result<Option<(f64, f64)>, Refusal> {
+        let gap = |t: f64| -> Result<f64, Refusal> {
+            let on = self.curve_point(curve, t)?;
+            Ok(on.map_or(f64::INFINITY, |on| distance(on, point)))
         };
-        let span = domain[1] - domain[0];
-        let step = span / f64::from(NEAREST_SAMPLES);
-        let mut best: Option<(f64, f64)> = None;
-        for sample in 0..=NEAREST_SAMPLES {
-            let t = domain[0] + step * f64::from(sample);
-            if let Some(value) = gap(t)? {
-                if best.is_none_or(|(_, nearest)| value < nearest) {
-                    best = Some((t, value));
-                }
+        let (knots, samples) = match self
+            .index
+            .curves(curve.as_str(), StandardIndex)
+            .and_then(|carrier| carrier.geometry.solved())
+        {
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                (nurbs.knots().as_slice(), NEAREST_SAMPLES / 4)
             }
-        }
-        let Some((t, _)) = best else {
-            return Ok(None);
+            _ => (&[][..], NEAREST_SAMPLES),
         };
-        let (mut low, mut high) = (t - step, t + step);
-        for _ in 0..NEAREST_STEPS {
-            let first = low + (high - low) / 3.0;
-            let second = high - (high - low) / 3.0;
-            match (gap(first)?, gap(second)?) {
-                (Some(a), Some(b)) if a <= b => high = second,
-                (Some(_), Some(_)) => low = first,
-                _ => break,
-            }
-        }
-        Ok(Some(f64::midpoint(low, high)))
+        let nearest = sampled_spans(domain, knots, samples, NEAREST_STEPS, 0.0, gap)?;
+        Ok(nearest.map(|nearest| (nearest.parameter, nearest.value)))
     }
 
-    /// The parameter range of an edge, from the model or from its vertices.
     fn range(&self, edge: &Edge, curve: &CurveId) -> Result<[f64; 2], Refusal> {
         if let Some(range) = edge.param_range() {
             return Ok(range.get());
@@ -264,46 +219,75 @@ impl Sampler<'_, '_> {
         };
         let start = self.vertex_point(&ends.start)?;
         let end = self.vertex_point(&ends.end)?;
+        let off =
+            |place: &str| Refusal::new(format!("the edge {} {place} is off its curve", edge.id));
         if let Some(SolvedCurveGeometry::Line(line)) = geometry {
             let origin = line.origin().get();
             let direction = cadmpeg_ir::math::Vector3::from(line.direction());
-            let along = |point: Point3| dot(sub(point, origin), direction);
-            return Ok([along(start), along(end)]);
+            let along = |point: Point3, vertex: &cadmpeg_ir::ids::VertexId, place: &str| {
+                let t = dot(sub(point, origin), direction);
+                let on = Point3::new(
+                    origin.x + direction.x * t,
+                    origin.y + direction.y * t,
+                    origin.z + direction.z * t,
+                );
+                (distance(on, point) <= self.edge_reach(edge, vertex))
+                    .then_some(t)
+                    .ok_or_else(|| off(place))
+            };
+            return Ok([
+                along(start, &ends.start, "start")?,
+                along(end, &ends.end, "end")?,
+            ]);
         }
         let domain = whole()?;
         let period = model_curve_period(self.index, curve);
         let closed = ends.start == ends.end;
         if closed && period.is_none() {
+            let reach = self.edge_reach(edge, &ends.start);
+            let at_start = self
+                .curve_point(curve, domain[0])?
+                .is_some_and(|on| distance(on, start) <= reach);
+            let on_curve = at_start
+                || self
+                    .nearest(curve, start, domain)?
+                    .is_some_and(|(_, gap)| gap <= reach);
+            if !on_curve {
+                return Err(off("start"));
+            }
             return Ok(domain);
         }
-        // A construction has its own parameter, which the angle is not.
         let conic = geometry.filter(|_| {
             self.index
                 .procedural_curves_for_curve(curve.as_str(), StandardIndex)
                 .is_none()
         });
-        let parameter = |point: Point3, place: &str| -> Result<f64, Refusal> {
-            let nearest = match conic.and_then(|conic| conic_angle(conic, point)) {
-                Some(angle) => Some(angle),
+        let parameter = |point: Point3,
+                         vertex: &cadmpeg_ir::ids::VertexId,
+                         place: &str|
+         -> Result<f64, Refusal> {
+            let found = match conic.and_then(|conic| conic_angle(conic, point)) {
+                Some(angle) => self
+                    .curve_point(curve, angle)?
+                    .map(|on| (angle, distance(on, point))),
                 None => self.nearest(curve, point, domain)?,
             };
-            nearest.ok_or_else(|| {
-                Refusal::new(format!("the edge {} {place} is off its curve", edge.id))
-            })
+            match found {
+                Some((t, gap)) if gap <= self.edge_reach(edge, vertex) => Ok(t),
+                _ => Err(off(place)),
+            }
         };
-        let first = parameter(start, "start")?;
+        let first = parameter(start, &ends.start, "start")?;
         let last = if closed {
             first
         } else {
-            parameter(end, "end")?
+            parameter(end, &ends.end, "end")?
         };
         Ok(period
-            .and_then(|period| forward_range([first, last], period, 0.0))
+            .and_then(|period| forward_range([first, last], period, seam_allowance(period)))
             .unwrap_or([first, last]))
     }
 
-    /// The samples of `edge`, from the cache or sampled to the chord and
-    /// angle limits.
     pub(crate) fn edge(&self, cache: &EdgeCache, edge: &Edge) -> Sampled {
         match cache.edges.get(edge.id.as_str()) {
             Some(sampled) => sampled.clone(),
@@ -361,9 +345,6 @@ impl Sampler<'_, '_> {
         Ok(Arc::new(samples))
     }
 
-    /// Whether `curve` is a degenerate curve, one point, that lies at
-    /// `vertex` within the largest of the tolerances of `edge` and `vertex`
-    /// and the chord tolerance.
     fn is_point_at(
         &self,
         curve: &CurveId,
@@ -378,17 +359,7 @@ impl Sampler<'_, '_> {
             return Ok(false);
         };
         let at = self.vertex_point(vertex)?;
-        let reach = [
-            edge.tolerance.map(|tolerance| tolerance.magnitude().get()),
-            self.index
-                .vertices(vertex.as_str(), StandardIndex)
-                .and_then(|vertex| vertex.tolerance)
-                .map(|tolerance| tolerance.magnitude().get()),
-        ]
-        .into_iter()
-        .flatten()
-        .fold(self.chord, f64::max);
-        Ok(distance(point, at) <= reach)
+        Ok(distance(point, at) <= self.edge_reach(edge, vertex))
     }
 
     fn sample(
@@ -405,8 +376,6 @@ impl Sampler<'_, '_> {
                 Refusal::new(format!("the curve of edge {} has no point at {t}", edge.id))
             })
         };
-        // Seeds keep a closed or wiggly curve from collapsing into one chord
-        // whose midpoint happens to lie on it.
         let geometry = self
             .index
             .curves(curve.as_str(), StandardIndex)
@@ -498,7 +467,6 @@ impl Sampler<'_, '_> {
             }
         }
         if params.len() == 2 && !matches!(geometry.map(basis), Some(SolvedCurveGeometry::Line(_))) {
-            // A curved edge has at least one interior sample.
             let middle = low + span / 2.0;
             params.insert(1, middle);
             points.insert(1, point(middle)?);
@@ -511,7 +479,6 @@ impl Sampler<'_, '_> {
         })
     }
 
-    /// Appends the samples after `a` up to and including `b`.
     fn bisect(
         &self,
         point: &dyn Fn(f64) -> Result<Point3, Refusal>,
@@ -520,7 +487,6 @@ impl Sampler<'_, '_> {
         depth: u32,
         output: (&mut Vec<f64>, &mut Vec<Point3>, &mut bool),
     ) -> Result<(), Refusal> {
-        // The caller refuses an edge with more samples than the cap.
         if output.0.len() > MAX_EDGE_SAMPLES {
             return Ok(());
         }
@@ -528,8 +494,6 @@ impl Sampler<'_, '_> {
         let on = point(middle)?;
         let chord_mid = mid3(a.1, b.1);
         let sag = distance(on, chord_mid);
-        // The two half chords turn by half the turn of the curve between the
-        // ends.
         let (first, second) = (sub(on, a.1), sub(b.1, on));
         let floor = TURN_LENGTH_RATIO * self.chord;
         let (a2, b2) = (dot(first, first), dot(second, second));
@@ -564,32 +528,24 @@ impl Sampler<'_, '_> {
     }
 }
 
-/// One coedge traced in the parameter plane, in traversal order.
 #[derive(Debug, Clone)]
 pub(crate) struct Traced<'ir> {
     pub(crate) coedge: &'ir Coedge,
     pub(crate) uv: Vec<Uv>,
     pub(crate) points: Vec<Point3>,
-    /// Curve parameters in traversal order; empty for a degenerate edge.
     pub(crate) params: Vec<f64>,
     pub(crate) degenerate: bool,
-    /// The trace comes from the coedge's pcurve.
     pub(crate) from_pcurve: bool,
     pub(crate) refinement_exhausted: bool,
 }
 
-/// A loop in the parameter plane.
 #[derive(Debug, Clone)]
 pub(crate) struct TracedLoop<'ir> {
     pub(crate) coedges: Vec<Traced<'ir>>,
-    /// The parameter displacement from the loop's start to its end.
     pub(crate) closure: Uv,
-    /// The loop ends and starts on two branches of one pole and has no
-    /// regular junction to start from; it closes along the pole line.
     pub(crate) closes_at_pole: bool,
 }
 
-/// The directed samples of `coedge`.
 fn directed(samples: &EdgeSamples, coedge: &Coedge) -> (Vec<f64>, Vec<Point3>) {
     let mut params = samples.params.clone();
     let mut points = samples.points.clone();
@@ -600,7 +556,6 @@ fn directed(samples: &EdgeSamples, coedge: &Coedge) -> (Vec<f64>, Vec<Point3>) {
     (params, points)
 }
 
-/// Traces a ring loop of a face on `carrier`.
 pub(crate) fn trace<'ir>(
     sampler: &Sampler<'_, 'ir>,
     cache: &EdgeCache,
@@ -634,9 +589,6 @@ pub(crate) fn trace<'ir>(
             refinement_exhausted: samples.refinement_exhausted,
         });
     }
-    // The loop's first sample has no seed and can land on another turn of
-    // a surface wound many times; the loop's end seeds its first coedge
-    // again, and the trace that lies nearer its samples stands.
     let end = traced.last().and_then(|last| last.uv.last()).copied();
     if let (true, Some(end), Some(first)) = (traced.len() > 1, end, traced.first()) {
         if !first.from_pcurve && !first.degenerate {
@@ -660,17 +612,12 @@ pub(crate) fn trace<'ir>(
     closure = closure_of(&traced);
     let mut closes_at_pole = false;
     if closure != [0.0, 0.0] && pole_closure(carrier, &traced, closure, sampler.chord)? {
-        // A loop that starts on a pole restarts at a junction off it, so
-        // that its pole crossing joins two coedges inside the loop.
         if let Some(start) = regular_junction(carrier, &traced)? {
             traced.rotate_left(start);
             closure = closure_of(&traced);
         } else {
             closes_at_pole = true;
             closure = [0.0, 0.0];
-            // Every junction lies on a pole, as for a lune between two
-            // meridians: the loop takes the side of the seam its direction
-            // selects.
             let polygon: Vec<Uv> = traced
                 .iter()
                 .flat_map(|coedge| coedge.uv.iter().copied())
@@ -685,6 +632,7 @@ pub(crate) fn trace<'ir>(
             closure = snapped;
         }
     }
+    span_degenerate(carrier, &mut traced)?;
     Ok(TracedLoop {
         coedges: traced,
         closure,
@@ -692,8 +640,6 @@ pub(crate) fn trace<'ir>(
     })
 }
 
-/// The parameters of each of `points` in turn, each projection seeded by the
-/// one before and the first by `seed`.
 fn invert_lane(
     carrier: &Carrier<'_, '_>,
     points: &[Point3],
@@ -714,8 +660,6 @@ fn invert_lane(
     Ok(lane)
 }
 
-/// The largest distance between a sample and the surface point at its
-/// parameters.
 fn widest_gap(carrier: &Carrier<'_, '_>, uv: &[Uv], points: &[Point3]) -> Result<f64, Refusal> {
     let mut widest = 0.0_f64;
     for (at, point) in uv.iter().zip(points) {
@@ -727,10 +671,6 @@ fn widest_gap(carrier: &Carrier<'_, '_>, uv: &[Uv], points: &[Point3]) -> Result
     Ok(widest)
 }
 
-/// The closure of a loop that ends `closure` from its start at its start
-/// point, when the displacement is a whole number of periods, zero on an
-/// axis with no period, up to a gap between the traces of two coedges that
-/// meet there: small against the loop's parameter extent.
 fn junction_closure(
     traced: &[Traced<'_>],
     closure: Uv,
@@ -755,7 +695,7 @@ fn junction_closure(
     let mut snapped = [0.0; 2];
     for axis in 0..2 {
         if let Some(period) = periods[axis] {
-            snapped[axis] = (closure[axis] / period).round() * period;
+            snapped[axis] = whole_periods(closure[axis], period);
         }
         let gap = closure[axis] - snapped[axis];
         if gap.abs() > JUNCTION_GAP_RATIO * extent[axis].max(extent[1 - axis]) {
@@ -765,8 +705,6 @@ fn junction_closure(
     Some(snapped)
 }
 
-/// The first coedge after the first that starts where its predecessor ends,
-/// at a point where neither surface parameter is singular.
 fn regular_junction(
     carrier: &Carrier<'_, '_>,
     traced: &[Traced<'_>],
@@ -789,9 +727,6 @@ fn regular_junction(
     Ok(None)
 }
 
-/// Whether a loop whose trace ends `closure` from its start meets its start
-/// along a pole line: the displacement runs along one parameter, and the
-/// surface stays within `chord` of the loop's start point across it.
 fn pole_closure(
     carrier: &Carrier<'_, '_>,
     traced: &[Traced<'_>],
@@ -824,7 +759,6 @@ fn pole_closure(
     Ok(true)
 }
 
-/// Whether `displacement` runs along one surface parameter.
 fn along_one_parameter(displacement: Uv) -> bool {
     (0..2).any(|axis| {
         displacement[axis] != 0.0
@@ -841,10 +775,6 @@ fn closure_of(traced: &[Traced<'_>]) -> Uv {
     }
 }
 
-/// A loop that passes through a pole of a periodic parameter and ends a
-/// whole period from its start is a seam-cut loop: its parameter jumps at
-/// the pole. The coedges after the pole move back by that period, so that
-/// the loop closes and its two seam uses lie a period apart.
 fn unwind_at_pole(
     carrier: &Carrier<'_, '_>,
     traced: &mut [Traced<'_>],
@@ -879,10 +809,6 @@ fn unwind_at_pole(
     Ok(())
 }
 
-/// A closed loop with no area that passes through a pole runs out and back
-/// along a seam, as a sphere bounded by one meridian does. The coedges after
-/// the pole move by the period whose sign makes the loop run with the face
-/// on its left.
 fn open_at_pole(
     carrier: &Carrier<'_, '_>,
     traced: &mut [Traced<'_>],
@@ -892,18 +818,22 @@ fn open_at_pole(
         .iter()
         .flat_map(|coedge| coedge.uv.iter().copied())
         .collect();
-    let extent = polygon
-        .iter()
-        .flat_map(|uv| uv.iter().map(|value| value.abs()))
-        .fold(1.0, f64::max);
-    if crate::plane::signed_area(&polygon).abs() > ZERO_AREA_RATIO * extent * extent {
+    if bounded_area(&polygon).is_some() {
         return Ok(());
     }
     shift_at_pole(carrier, traced, left)
 }
 
-/// Moves the coedges after the first pole junction of a periodic parameter
-/// by the period whose sign makes the loop run with the face on its left.
+/// The signed area of `polygon`, `None` where it is zero to within rounding.
+fn bounded_area(polygon: &[Uv]) -> Option<f64> {
+    let extent = polygon
+        .iter()
+        .flat_map(|uv| uv.iter().map(|value| value.abs()))
+        .fold(1.0, f64::max);
+    let area = crate::plane::signed_area(polygon);
+    (area.abs() > ZERO_AREA_RATIO * extent * extent).then_some(area)
+}
+
 fn shift_at_pole(
     carrier: &Carrier<'_, '_>,
     traced: &mut [Traced<'_>],
@@ -934,8 +864,7 @@ fn shift_at_pole(
                         })
                     })
                     .collect();
-                let area = crate::plane::signed_area(&shifted);
-                if (area > 0.0) == left && area != 0.0 {
+                if bounded_area(&shifted).is_some_and(|area| (area > 0.0) == left) {
                     for coedge in &mut traced[at..] {
                         for uv in &mut coedge.uv {
                             uv[axis] += sign * period;
@@ -949,8 +878,6 @@ fn shift_at_pole(
     Ok(())
 }
 
-/// The pcurve image of a coedge's samples, or `None` when it has no single
-/// pcurve use that lies on its edge.
 fn pcurve_trace(
     sampler: &Sampler<'_, '_>,
     carrier: &Carrier<'_, '_>,
@@ -967,23 +894,47 @@ fn pcurve_trace(
     let (Some(first), Some(last)) = (params.first(), params.last()) else {
         return Ok(None);
     };
-    let range = use_.parameter_range.map_or(
-        [*first, *last],
-        cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
-    );
+    let edge = [*first, *last];
+    if let Some(range) = use_.parameter_range {
+        return pcurve_image(sampler, carrier, pcurve, range.endpoints(), params, points);
+    }
+    if let Some(uv) = pcurve_image(sampler, carrier, pcurve, edge, params, points)? {
+        return Ok(Some(uv));
+    }
+    // The range of the pcurve does not state which way the coedge runs.
+    let Some([start, end]) = pcurve.stated_range_of(use_) else {
+        return Ok(None);
+    };
+    for range in [[start, end], [end, start]] {
+        if range == edge {
+            continue;
+        }
+        if let Some(uv) = pcurve_image(sampler, carrier, pcurve, range, params, points)? {
+            return Ok(Some(uv));
+        }
+    }
+    Ok(None)
+}
+
+fn pcurve_image(
+    sampler: &Sampler<'_, '_>,
+    carrier: &Carrier<'_, '_>,
+    pcurve: &Pcurve,
+    range: [f64; 2],
+    params: &[f64],
+    points: &[Point3],
+) -> Result<Option<Vec<Uv>>, Refusal> {
+    let (Some(first), Some(last)) = (params.first(), params.last()) else {
+        return Ok(None);
+    };
     let span = last - first;
     let mut out = Vec::new();
     for (t, point) in params.iter().zip(points) {
         let fraction = if span == 0.0 { 0.0 } else { (t - first) / span };
         let s = range[0] + (range[1] - range[0]) * fraction;
-        let uv = finite_or_refusal(
-            sampler
-                .admission
-                .within_work_slice(sampler.work, |admission| {
-                    pcurve_uv(admission, &pcurve.geometry, s)
-                }),
-        )
-        .map_err(resource)?;
+        let uv = crate::eval_in_slice(sampler.admission, sampler.work, |admission| {
+            pcurve_uv(admission, &pcurve.geometry, s)
+        })?;
         let Some(uv) = uv else {
             return Ok(None);
         };
@@ -999,10 +950,7 @@ fn pcurve_trace(
     Ok(Some(out))
 }
 
-/// Unwraps periodic parameters along the loop and places singular and
-/// degenerate samples.
 fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Refusal> {
-    // Singular axes per sample.
     let mut singular: Vec<Vec<[bool; 2]>> = Vec::new();
     for coedge in traced.iter() {
         if !carrier.has_singularities() {
@@ -1015,8 +963,6 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
         }
         singular.push(lane);
     }
-    // Continuity: each sample takes the branch nearest the last sample whose
-    // parameter is defined. A pcurve trace moves as a whole.
     let mut reference: [Option<f64>; 2] = [None, None];
     for (coedge, flags) in traced.iter_mut().zip(&singular) {
         for axis in 0..2 {
@@ -1056,8 +1002,6 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
             }
         }
     }
-    // A singular parameter takes the value of its nearest regular sample in
-    // the same coedge.
     for (coedge, flags) in traced.iter_mut().zip(&singular) {
         for axis in 0..2 {
             let regular: Vec<usize> = (0..coedge.uv.len())
@@ -1079,7 +1023,10 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
             }
         }
     }
-    // A degenerate coedge runs between the ends of its neighbours.
+    span_degenerate(carrier, traced)
+}
+
+fn span_degenerate(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Refusal> {
     let count = traced.len();
     for at in 0..count {
         if !traced[at].degenerate {
@@ -1089,11 +1036,15 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
         let after = traced[(at + 1) % count].uv.first().copied();
         let coedge = &mut traced[at];
         if let (Some(before), Some(after)) = (before, after) {
-            let start = coedge.uv.first().copied().unwrap_or(before);
-            coedge.uv = vec![
-                [before[0], carrier.nearest_branch(1, start[1], before[1])],
-                [after[0], carrier.nearest_branch(1, start[1], after[1])],
-            ];
+            let place = coedge.uv.first().copied().unwrap_or(before);
+            let along_v = carrier.singular(place, 1)? && !carrier.singular(place, 0)?;
+            let across = usize::from(!along_v);
+            coedge.uv = [before, after]
+                .map(|mut end| {
+                    end[across] = carrier.nearest_branch(across, place[across], end[across]);
+                    end
+                })
+                .to_vec();
             let point = coedge.points.first().copied();
             if let Some(point) = point {
                 coedge.points = vec![point, point];

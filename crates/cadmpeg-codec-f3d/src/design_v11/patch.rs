@@ -15,7 +15,7 @@ use cadmpeg_ir::design::selection::{Ordered, Picks, Unordered};
 use super::body::{Listed, Source};
 use super::read::{Read, Together};
 use crate::design::patch::{self, Bounds, Condition};
-use crate::records::feature::surface_ops::DesignSurfacePatchNormalState;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfacePatchNormalState;
 
 pub(super) fn patch(
     ctx: &DecodeContext<'_>,
@@ -71,8 +71,10 @@ pub(super) fn patch(
             let outer = segments
                 .iter()
                 .map(|segment| PatchEdge {
-                    curve: source.members(Some(segment.curve), "a segment of the boundary"),
                     condition: condition(segment.condition, source),
+                    ..PatchEdge::new(
+                        source.members(Some(segment.curve), "a segment of the boundary"),
+                    )
                 })
                 .collect();
             let sides = segments
@@ -89,13 +91,10 @@ pub(super) fn patch(
             path(outer)
         }
         Some(Bounds::Path(group)) => path(vec![PatchEdge {
-            curve: source.members(Some(group), "the boundary"),
             condition: Some(SectionCondition::Free { support: None }),
+            ..PatchEdge::new(source.members(Some(group), "the boundary"))
         }]),
-        None => path(vec![PatchEdge {
-            curve: source.unread("the boundary"),
-            condition: None,
-        }]),
+        None => path(vec![PatchEdge::new(source.unread("the boundary"))]),
     };
     let mut passing = Listed::default();
     for group in &stored.passing {
@@ -105,17 +104,17 @@ pub(super) fn patch(
         );
     }
     Ok(FeatureOperation::Patch(Box::new(Patch {
-        bounds,
         passing: (!passing.is_empty())
             .then(|| source.combined(passing, true, "the elements that the patch passes through")),
-        planar: None,
-        simplified: None,
-        output: SheetOutput {
-            solid: Some(Solidify::Sheet),
-            boolean: Some(Boolean::NewBody),
-        },
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Patch::new(
+            bounds,
+            SheetOutput {
+                solid: Some(Solidify::Sheet),
+                boolean: Some(Boolean::NewBody),
+                ..SheetOutput::new()
+            },
+        )
     })))
 }
 

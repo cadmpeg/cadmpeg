@@ -4,9 +4,6 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::math::Point3;
 
-/// Each part extrudes a block up to a vertex of an earlier step. The STEP
-/// twins put the top of the block at z 10 mm and 22 mm, level with the corner
-/// (10, 10, z) of the step.
 #[test]
 fn an_up_to_vertex_extrude_states_the_position_of_its_vertex() {
     for (file, top) in [

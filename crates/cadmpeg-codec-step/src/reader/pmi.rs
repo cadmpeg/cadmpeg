@@ -13,13 +13,15 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::parameter::{DeviationPair, FitDeviations, Tolerance};
+use cadmpeg_ir::design::parameter::{FitDeviations, Tolerance};
+use cadmpeg_ir::design::parameter::{FitZone, LimitsAndFits};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
+use cadmpeg_ir::pmi::stated::StatedTolerance;
 use cadmpeg_ir::pmi::{
-    DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits, Movable,
-    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
+    DatumReference, DimensionModifier, GeometricToleranceKind, Movable, PmiAnnotation,
+    PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
@@ -33,19 +35,24 @@ use crate::pmi_words;
 
 use super::decode_text;
 use super::geometry::GeometryData;
-use super::topology::TopologyData;
 use super::StageOutcome;
 
 mod annotations;
 mod aspects;
+pub(super) mod counts;
+mod datum_references;
 mod datum_targets;
 pub(crate) mod dimensions;
 mod frames;
+mod general_tolerance;
+mod notes;
 mod presentations;
+mod qualifications;
 mod zones;
 
 use annotations::{AnnotationDraft, Annotations};
-use aspects::{unresolved, Aspects};
+use aspects::unresolved;
+pub(super) use aspects::Aspects;
 use dimensions::Sides;
 pub(super) use frames::place_on_drawings;
 pub(super) use presentations::settle_strokes;
@@ -55,8 +62,6 @@ struct MeasureContext<'a> {
     length_scale: f64,
     angle_scale: f64,
     losses: &'a mut Vec<LossNote>,
-    /// The measure that each completed record evaluated to under these
-    /// scales.
     measured: BTreeMap<u64, Option<PmiValue>>,
 }
 
@@ -77,12 +82,18 @@ fn collect_pmi_references(
 pub(super) fn decode(
     exchange: &Exchange,
     geometry: &GeometryData,
-    topology: &TopologyData,
     products: &BTreeMap<u64, ProductDefinitionId>,
+    prototypes: &BTreeMap<u64, ProductDefinitionId>,
+    aspects: &mut Aspects<'_>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<Outcome>, CodecError> {
-    if !exchange.has_entity_matching(is_pmi_entity_name) {
+    let notes = notes::properties(exchange);
+    let has_general_tolerance = general_tolerance::has_properties(exchange);
+    if notes.is_empty()
+        && !has_general_tolerance
+        && !exchange.has_entity_matching(is_pmi_entity_name)
+    {
         return Ok(StageOutcome {
             value: Outcome::default(),
             claims: Claims::default(),
@@ -93,9 +104,17 @@ pub(super) fn decode(
     let mut typed = HashSet::new();
     let mut losses = Vec::new();
     let mut annotations = Annotations::default();
+    let decoded_general = general_tolerance::Reader {
+        exchange,
+        geometry,
+        by_shape: products,
+        by_definition: prototypes,
+        typed: &mut typed,
+        losses: &mut losses,
+    }
+    .read(ir, ctx)?;
     let mut parameters =
         datum_targets::parameters(exchange, geometry, &mut typed, &mut losses, ctx)?;
-    let mut aspects = Aspects::new(exchange, topology, ir, ctx)?;
     let characteristic_values =
         characteristic_values(exchange, geometry, &mut typed, &mut losses, ctx)?;
     for (id, record) in exchange.entities("DATUM") {
@@ -270,9 +289,11 @@ pub(super) fn decode(
         typed.extend(datum_records);
     }
 
+    let qualifications = qualifications::by_measure(exchange);
     let statements = dimensions::StatementReader {
         exchange,
         geometry,
+        qualifications: &qualifications,
         typed: &mut typed,
         losses: &mut losses,
     }
@@ -355,7 +376,6 @@ pub(super) fn decode(
         else {
             continue;
         };
-        // The entity of an angular kind is that kind's own name.
         let replaceable = !matches!(
             kind,
             PmiDimensionKind::AngularSize
@@ -420,7 +440,7 @@ pub(super) fn decode(
         if name_is_kind && definition.dimension == kind {
             name = None;
         }
-        let dimension_targets = dimension_targets(id, record, &mut aspects, ctx)?;
+        let dimension_targets = dimension_targets(id, record, aspects, &mut losses, ctx)?;
         definition.first_side = dimension_targets.first_side;
         if matches!(definition.dimension, PmiDimensionKind::CurveLength { .. }) {
             let path = match dimensions::path(record) {
@@ -576,9 +596,12 @@ pub(super) fn decode(
                 .flatten();
             if let (Some(lower), Some(upper)) = (lower, upper) {
                 let annotation = &mut ir.model.pmi[index.get()];
-                if let Some(why) =
-                    deviation_quantity_mismatch(&annotation.definition, &lower, &upper)
-                {
+                let stated = StatedTolerance::Deviations { lower, upper };
+                let quantity = match &annotation.definition {
+                    PmiDefinition::Dimension(dimension) => dimension.quantity(),
+                    _ => None,
+                };
+                if let Err(why) = stated.check(quantity) {
                     exchange.lost().give_up_for(
                         id,
                         Cause::Unreadable,
@@ -586,7 +609,7 @@ pub(super) fn decode(
                             "PLUS_MINUS_TOLERANCE #{id}: {why}; the dimension has no tolerance from it"
                         )),
                     );
-                } else if state_deviations(annotation, lower, upper) {
+                } else if state_deviations(annotation, stated) {
                     typed.insert(id);
                     typed.extend(refs);
                     toleranced.extend(dimension_id);
@@ -652,10 +675,18 @@ pub(super) fn decode(
     }
 
     let mut theoretical = BTreeMap::<u64, &str>::new();
+    let mut general_marked = BTreeSet::<u64>::new();
     for (&id, values) in &characteristic_values {
         let mut notes = values.modifiers.iter();
         if let Some(note) = notes.find(|note| pmi_words::is_theoretical(note)) {
             theoretical.insert(id, note);
+        }
+        if values
+            .modifiers
+            .iter()
+            .any(|note| pmi_words::is_general_tolerance_note(note))
+        {
+            general_marked.insert(id);
         }
         if values.limited {
             stated.insert(id);
@@ -678,6 +709,14 @@ pub(super) fn decode(
             state_theoretical(annotation, text, stated.contains(&id));
         }
     }
+    general_tolerance::apply_to_dimensions(
+        &decoded_general,
+        &general_marked,
+        &stated,
+        &annotations,
+        ir,
+        &mut losses,
+    );
 
     for id in exchange.matching_entity_ids(|name| tolerance_kind(Some(name)).is_some()) {
         let Some(record) = exchange.records().get(id) else {
@@ -707,8 +746,12 @@ pub(super) fn decode(
             .map_or(record.parameters(), |partial| partial.parameters.as_slice());
         let refs = collect_pmi_references(reference_values, ctx)?;
         let mut measurements = measure_context(geometry, id, &mut losses);
-        let magnitude = first_measure(reference_values, exchange, &mut measurements, ctx)?;
-        let magnitude = magnitude.and_then(cadmpeg_ir::pmi::PmiMagnitude::new);
+        let magnitude = reference_values
+            .get(2)
+            .map(|value| measure(value, exchange, &mut measurements, ctx))
+            .transpose()?
+            .flatten()
+            .and_then(cadmpeg_ir::pmi::PmiMagnitude::new);
         let stated = reference_values
             .get(2)
             .is_some_and(|value| !matches!(value, Value::Omitted));
@@ -765,19 +808,32 @@ pub(super) fn decode(
                 )
             })
         })?
-        .and_then(|id| {
-            annotations
-                .get(id)
-                .map(|index| &ir.model.pmi[index.get()].id)
-        })
-        .cloned();
+        .map(pmi_id)
+        .or_else(|| {
+            let (references, records) = datum_references::listed(
+                datum_system_parameter(record)?,
+                exchange,
+                &annotations,
+                aspects,
+            )?;
+            typed.extend(records);
+            let system = PmiId::from(ids::presentation(kind!("datum-system"), id));
+            let draft = AnnotationDraft {
+                name: None,
+                targets: Vec::new(),
+                visible: None,
+                definition: PmiDefinition::DatumSystem { references },
+            };
+            ir.model.pmi.push(draft.annotation(system.clone()));
+            Some(system)
+        });
         let datums_unread = names_datums && datum_system.is_none();
         let targets = tolerance_targets(
             id,
             record,
             products,
             &annotations,
-            &mut aspects,
+            aspects,
             &mut losses,
             ctx,
         )?;
@@ -851,10 +907,19 @@ pub(super) fn decode(
         geometry,
         ir,
         &annotations,
-        &mut aspects,
+        aspects,
         &mut typed,
         ctx,
     )?);
+    notes::Reader {
+        exchange,
+        by_shape: products,
+        by_definition: prototypes,
+        aspects,
+        typed: &mut typed,
+        losses: &mut losses,
+    }
+    .read(notes, ir, &mut annotations, ctx)?;
     let hidden = hidden_presentation_annotation_ids(exchange, ctx)?;
     let presentations = presentations::read(
         presentations::Source {
@@ -865,19 +930,27 @@ pub(super) fn decode(
         },
         ir,
         &mut annotations,
-        &mut aspects,
+        aspects,
         &mut typed,
         &mut losses,
         ctx,
     )?;
     for (id, statements) in &statements {
         statements.apply_format(*id, ir, &mut typed, &mut losses);
+        statements.claim_qualifications(&qualifications, &mut typed);
     }
-    let (claims, aspect_losses) = aspects.finish();
+    qualifications::state(
+        &qualifications,
+        exchange,
+        &annotations,
+        ir,
+        &mut typed,
+        &mut losses,
+    );
+    let (claims, aspect_losses) = aspects.take_outcome();
     typed.extend(claims);
     losses.extend(aspect_losses);
     mark_characteristic_representations(exchange, &annotations, &mut typed, ctx)?;
-    // Two passes can read one string.
     let mut strings = BTreeSet::new();
     losses.retain(|loss| {
         loss.code != StepLossCode::MetadataStringInvalid.kind()
@@ -891,9 +964,6 @@ pub(super) fn decode(
     })
 }
 
-/// Add a tolerance to a dimension, or join a designation and deviations
-/// that two records state for it; `false` where the dimension already holds
-/// a tolerance this one cannot join.
 fn set_dimension_tolerance(definition: &mut PmiDefinition, value: Tolerance) -> bool {
     let PmiDefinition::Dimension(dimension) = definition else {
         return false;
@@ -922,66 +992,36 @@ fn set_dimension_tolerance(definition: &mut PmiDefinition, value: Tolerance) -> 
     true
 }
 
-/// State the deviations of a `PLUS_MINUS_TOLERANCE` on its dimension; `false`
-/// where the dimension already holds a tolerance they cannot join. Two equal
-/// deviations are no tolerance and stay native.
-fn state_deviations(annotation: &mut PmiAnnotation, lower: PmiValue, upper: PmiValue) -> bool {
-    match DeviationPair::new(lower.value, upper.value) {
-        DeviationPair::Ordered(deviations) | DeviationPair::Reversed(deviations) => {
-            set_dimension_tolerance(
-                &mut annotation.definition,
-                Tolerance::Deviations(deviations),
-            )
-        }
-        DeviationPair::Equal(_) => {
-            let lower_name = cadmpeg_ir::codec_name!("step:lower_deviation");
-            let PmiDefinition::Dimension(PmiDimension {
-                tolerance:
-                    None
-                    | Some(Tolerance::Fit {
-                        deviations: None, ..
-                    }),
-                ..
-            }) = &annotation.definition
-            else {
-                return false;
-            };
-            if annotation.native_options.contains_key(&lower_name) {
-                return false;
-            }
-            for (name, value) in [
-                (lower_name, lower),
-                (cadmpeg_ir::codec_name!("step:upper_deviation"), upper),
-            ] {
-                annotation
-                    .native_options
-                    .insert(name, NativeOption::measured(value));
-            }
-            true
-        }
+fn state_deviations(annotation: &mut PmiAnnotation, stated: StatedTolerance) -> bool {
+    if let Some(deviations) = stated.deviations(None) {
+        return set_dimension_tolerance(
+            &mut annotation.definition,
+            Tolerance::Deviations(deviations),
+        );
     }
-}
-
-/// Why the deviations `lower` and `upper` cannot tolerance the dimension
-/// `definition`, where their quantities disagree.
-fn deviation_quantity_mismatch(
-    definition: &PmiDefinition,
-    lower: &PmiValue,
-    upper: &PmiValue,
-) -> Option<&'static str> {
-    if lower.quantity != upper.quantity {
-        return Some("dimension tolerance quantities disagree");
-    }
-    let PmiDefinition::Dimension(dimension) = definition else {
-        return None;
+    let lower_name = cadmpeg_ir::codec_name!("step:lower_deviation");
+    let PmiDefinition::Dimension(PmiDimension {
+        tolerance: None
+        | Some(Tolerance::Fit {
+            deviations: None, ..
+        }),
+        ..
+    }) = &annotation.definition
+    else {
+        return false;
     };
-    dimension
-        .quantity()
-        .is_some_and(|quantity| quantity != lower.quantity)
-        .then_some("dimension tolerance quantity disagrees with its kind or nominal")
+    if annotation.native_options.contains_key(&lower_name) {
+        return false;
+    }
+    let names = [lower_name, cadmpeg_ir::codec_name!("step:upper_deviation")];
+    for (name, value) in names.into_iter().zip(stated.values()) {
+        annotation
+            .native_options
+            .insert(name, NativeOption::measured(value));
+    }
+    true
 }
 
-/// The zone a `LIMITS_AND_FITS` zone variance names, where it names one.
 pub(crate) fn named_zone(zone_variance: &str) -> Option<FitZone> {
     let zone = zone_variance.trim();
     if zone.eq_ignore_ascii_case("hole") {
@@ -1012,6 +1052,9 @@ fn step_fit(
     } else {
         (form_variance, grade.trim())
     };
+    if grade.is_empty() || !grade.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
     let zone = if letters.is_empty() || !letters.chars().all(|c| c.is_ascii_alphabetic()) {
         return None;
     } else if let Some(zone) = named {
@@ -1024,79 +1067,53 @@ fn step_fit(
         return None;
     };
     Some(LimitsAndFits {
-        form_variance: NonBlankString::new(letters.to_ascii_uppercase())?,
-        zone,
-        grade: NonBlankString::new(grade)?,
         source: pmi_words::fit_standard(source),
+        ..LimitsAndFits::new(
+            NonBlankString::new(letters.to_ascii_uppercase())?,
+            zone,
+            NonBlankString::new(grade)?,
+        )
     })
 }
 
-/// A dimension admitted from its characteristic values, with the native
-/// values its annotation keeps.
 struct AdmittedDimension {
     dimension: PmiDimension,
     native_options: cadmpeg_ir::design::options::NativeOptions,
     source_settings: cadmpeg_ir::design::options::NativeOptions,
 }
 
-/// Admit a dimension of `kind` with its nominal, its limits, and its
-/// dimensional notes, refusing quantities that disagree with the kind.
-///
-/// Limits about a nominal are its deviations, displayed as limits
-/// (`step:tolerance_display`); limits with no nominal, and equal limits, state
-/// no deviations and stay native. [`state_theoretical`] states the `theoretical` note.
 fn admit_dimension(
     kind: &PmiDimensionKind,
     nominal: Option<PmiValue>,
     limits: Option<(PmiValue, PmiValue)>,
     notes: &[String],
-) -> Result<AdmittedDimension, String> {
-    let expected = kind.quantity().or(nominal.map(|value| value.quantity));
-    if nominal.is_some_and(|value| Some(value.quantity) != expected) {
-        return Err("dimension nominal quantity disagrees with its kind".into());
-    }
+) -> Result<AdmittedDimension, &'static str> {
+    let stated = limits.map(|(lower, upper)| StatedTolerance::Limits { lower, upper });
+    let mut dimension = PmiDimension::admit(kind.clone(), nominal, stated)?;
     let mut native_options = cadmpeg_ir::design::options::NativeOptions::new();
     let mut source_settings = cadmpeg_ir::design::options::NativeOptions::new();
-    let mut tolerance = None;
-    if let Some((lower, upper)) = limits {
-        if lower.quantity != upper.quantity {
-            return Err("dimension tolerance quantities disagree".into());
-        }
-        if expected.is_some_and(|quantity| lower.quantity != quantity) {
-            return Err("dimension tolerance quantity disagrees with its kind or nominal".into());
-        }
-        if lower.value.get() > upper.value.get() {
-            return Err("dimension lower limit exceeds its upper limit".into());
-        }
-        let pair = nominal
-            .and_then(|nominal| DeviationPair::of_limits(nominal.value, lower.value, upper.value));
-        if let Some(DeviationPair::Ordered(deviations) | DeviationPair::Reversed(deviations)) = pair
-        {
-            tolerance = Some(Tolerance::Deviations(deviations));
-            source_settings.insert(
-                cadmpeg_ir::codec_name!("step:tolerance_display"),
-                NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
-                    "limits"
-                ))),
-            );
-        } else {
-            for (name, limit) in [
-                (cadmpeg_ir::codec_name!("step:lower_limit"), lower),
-                (cadmpeg_ir::codec_name!("step:upper_limit"), upper),
-            ] {
-                native_options.insert(name, NativeOption::measured(limit));
-            }
+    if dimension.tolerance.is_some() {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("step:tolerance_display"),
+            NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
+                "limits"
+            ))),
+        );
+    } else if let Some((lower, upper)) = limits {
+        for (name, limit) in [
+            (cadmpeg_ir::codec_name!("step:lower_limit"), lower),
+            (cadmpeg_ir::codec_name!("step:upper_limit"), upper),
+        ] {
+            native_options.insert(name, NativeOption::measured(limit));
         }
     }
-    let modifiers = notes
+    dimension.modifiers = notes
         .iter()
-        .filter(|note| !pmi_words::is_theoretical(note))
+        .filter(|note| {
+            !pmi_words::is_theoretical(note) && !pmi_words::is_general_tolerance_note(note)
+        })
         .filter_map(|note| pmi_words::dimension_modifier(note))
         .collect();
-    let mut dimension = PmiDimension::new(kind.clone());
-    dimension.nominal = nominal.map(Dimension::Literal);
-    dimension.tolerance = tolerance;
-    dimension.modifiers = modifiers;
     Ok(AdmittedDimension {
         dimension,
         native_options,
@@ -1104,9 +1121,6 @@ fn admit_dimension(
     })
 }
 
-/// States the `theoretical` note or qualifier `text` on a dimension that holds
-/// its other tolerances. A dimension whose source states none is basic. Where
-/// the source states one that the dimension does not hold, the text stays native.
 fn state_theoretical(annotation: &mut PmiAnnotation, text: &str, stated: bool) {
     let PmiDefinition::Dimension(dimension) = &mut annotation.definition else {
         return;
@@ -1171,11 +1185,9 @@ fn mark_characteristic_representations(
     Ok(())
 }
 
-/// The targets of a dimension and the sides they divide into.
 struct DimensionTargets {
     targets: Vec<InstanceTarget<PmiTarget>>,
     first_side: Option<NonZeroU32>,
-    /// Why `targets` do not divide into the sides that the source states.
     unstated: Option<SidesUnstated>,
 }
 
@@ -1183,9 +1195,7 @@ struct DimensionTargets {
 enum SidesUnstated {
     /// One aspect is both sides, which `dimensional_location` WR1 excludes.
     OneAspect,
-    /// An attribute is no reference.
     NoReference,
-    /// An attribute names a record that is no decoded aspect.
     NoAspect,
 }
 
@@ -1199,12 +1209,11 @@ impl SidesUnstated {
     }
 }
 
-/// The targets of the relating aspect before those of the related aspect. An
-/// attribute that names no aspect leaves the sides unstated.
 fn dimension_targets(
     id: u64,
     record: &RawRecord,
     aspects: &mut Aspects<'_>,
+    losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<DimensionTargets, CodecError> {
     let stated = dimensions::sides(record);
@@ -1218,17 +1227,17 @@ fn dimension_targets(
             aspects.is_aspect(*relating) && aspects.is_aspect(*related)
         }
     });
-    match sides {
-        Some(Sides::Size(aspect)) => Ok(DimensionTargets {
+    let result = match sides {
+        Some(Sides::Size(aspect)) => DimensionTargets {
             targets: aspects.resolve(aspect, ctx)?,
             first_side: None,
             unstated: None,
-        }),
-        Some(Sides::Location(relating, related)) if relating == related => Ok(DimensionTargets {
+        },
+        Some(Sides::Location(relating, related)) if relating == related => DimensionTargets {
             targets: aspects.resolve(relating, ctx)?,
             first_side: None,
             unstated: Some(SidesUnstated::OneAspect),
-        }),
+        },
         Some(Sides::Location(relating, related)) => {
             let mut targets = aspects.resolve(relating, ctx)?;
             let first = targets.len();
@@ -1241,11 +1250,11 @@ fn dimension_targets(
                 .ok()
                 .and_then(NonZeroU32::new)
                 .filter(|_| first < targets.len());
-            Ok(DimensionTargets {
+            DimensionTargets {
                 targets,
                 first_side,
                 unstated: None,
-            })
+            }
         }
         None => {
             let mut targets = Vec::new();
@@ -1257,16 +1266,68 @@ fn dimension_targets(
                     }
                 }
             }
-            Ok(DimensionTargets {
+            DimensionTargets {
                 targets,
                 first_side: None,
                 unstated: Some(unaspected),
-            })
+            }
+        }
+    };
+    charge_missing_path_occurrences("dimension", id, &result.targets, losses);
+    Ok(result)
+}
+
+fn charge_missing_path_occurrences(
+    kind: &str,
+    id: u64,
+    targets: &[InstanceTarget<PmiTarget>],
+    losses: &mut Vec<LossNote>,
+) {
+    let mut seen = BTreeSet::new();
+    for target in targets {
+        let Some(path) = &target.path else {
+            continue;
+        };
+        for step in &path.0 {
+            if let cadmpeg_ir::design::selection::StepRef::Native(name) = &step.occurrence {
+                let occ = match &name.value {
+                    cadmpeg_ir::design::names::NativeNameValue::Text(text) => {
+                        text.as_str().to_owned()
+                    }
+                    other => format!("{other:?}"),
+                };
+                if seen.insert(occ.clone()) {
+                    let entity = target_summary(&target.entity);
+                    losses.push(StepLossCode::PmiAspectUnresolved.note(format!(
+                        "{kind} #{id} references missing occurrence {occ} on target {entity}"
+                    )));
+                }
+            }
         }
     }
 }
 
-/// The targets that `toleranced_shape_aspect` names.
+fn target_summary(target: &PmiTarget) -> String {
+    match target {
+        PmiTarget::Body { body } => format!("body {body}"),
+        PmiTarget::Face { face } => format!("face {face}"),
+        PmiTarget::Edge { edge } => format!("edge {edge}"),
+        PmiTarget::Vertex { vertex } => format!("vertex {vertex}"),
+        PmiTarget::Point { point } => format!("point {point}"),
+        PmiTarget::Curve { curve } => format!("curve {curve}"),
+        PmiTarget::Surface { surface } => format!("surface {surface}"),
+        PmiTarget::Tessellation { tessellation } => format!("tessellation {tessellation}"),
+        PmiTarget::Product { product } => format!("product {product}"),
+        PmiTarget::Occurrence { occurrence } => format!("occurrence {occurrence}"),
+        PmiTarget::Annotation { annotation } => format!("annotation {annotation}"),
+        PmiTarget::Feature { feature } => format!("feature {feature}"),
+        PmiTarget::ViewElement { view, .. } => format!("view element in {view}"),
+        PmiTarget::Subd { subd } => format!("subd {subd}"),
+        PmiTarget::External { document, object } => format!("external {document}#{object}"),
+        PmiTarget::Unresolved { native } => format!("unresolved {native:?}"),
+    }
+}
+
 fn tolerance_targets(
     id: u64,
     record: &RawRecord,
@@ -1285,9 +1346,7 @@ fn tolerance_targets(
         })]);
     }
     let named = aspects.exchange.records().get(target);
-    let is = |matches: fn(&str) -> bool| {
-        named.is_some_and(|record| record.partials.iter().any(|partial| matches(&partial.name)))
-    };
+    let is = |matches: fn(&str) -> bool| named.is_some_and(|record| record.any_partial(matches));
     if is(is_dimension_name) {
         if !is(is_shape_aspect_name) {
             if annotations.get(target).is_some() {
@@ -1300,12 +1359,14 @@ fn tolerance_targets(
             )));
         }
         return Ok(match named {
-            Some(dimension) => dimension_targets(target, dimension, aspects, ctx)?.targets,
+            Some(dimension) => dimension_targets(target, dimension, aspects, losses, ctx)?.targets,
             None => Vec::new(),
         });
     }
     if is(is_shape_aspect_name) {
-        return aspects.resolve(target, ctx);
+        let targets = aspects.resolve(target, ctx)?;
+        charge_missing_path_occurrences("geometric tolerance", id, &targets, losses);
+        return Ok(targets);
     }
     losses.push(StepLossCode::PmiProductTargetUnresolved.note(format!(
         "geometric tolerance #{id} names #{target}, which is no shape aspect and no decoded product"
@@ -1313,8 +1374,6 @@ fn tolerance_targets(
     Ok(vec![InstanceTarget::new(unresolved(target))])
 }
 
-/// Joins each lower segment of a composite tolerance to its upper segment. The
-/// relating tolerance is the upper segment.
 fn attach_segments(
     exchange: &Exchange,
     ir: &mut CadIr,
@@ -1394,8 +1453,6 @@ fn attach_segments(
     }
 }
 
-/// The references of one compartment, or why they are not all of those that
-/// it states.
 fn datum_references_for_compartment(
     value: &Value,
     precedence: NonZeroU32,
@@ -1464,9 +1521,8 @@ fn datum_references_for_compartment(
             }
             typed.extend([element_id, datum]);
             output.push(DatumReference {
-                datum: pmi_id(datum),
-                precedence,
                 modifiers,
+                ..DatumReference::new(pmi_id(datum), precedence)
             });
         }
         return Ok(if output.is_empty() || output.len() != members.len() {
@@ -1479,19 +1535,18 @@ fn datum_references_for_compartment(
     }
     let mut unread = None;
     if let Some(base) = base {
-        visit_datum_ids(base, ctx, &mut |datum| {
+        for datum in super::reference::entities(base, ctx, "step_pmi_datum_id_walk") {
+            let datum = datum?;
             if annotations.get(datum).is_none() {
                 unread.get_or_insert(datum);
-                return Ok(());
+                continue;
             }
             typed.insert(datum);
             output.push(DatumReference {
-                datum: pmi_id(datum),
-                precedence,
                 modifiers: compartment_modifiers.clone(),
+                ..DatumReference::new(pmi_id(datum), precedence)
             });
-            Ok(())
-        })?;
+        }
     }
     Ok(match (unread, output.len()) {
         (Some(datum), _) => Err(format!(
@@ -1523,24 +1578,6 @@ fn is_common_datum_list(value: Option<&Value>) -> bool {
     matches!(value, Some(Value::Typed(kind, _)) if kind == "COMMON_DATUM_LIST")
 }
 
-fn visit_datum_ids(
-    value: &Value,
-    ctx: &DecodeContext<'_>,
-    visitor: &mut impl FnMut(u64) -> Result<(), CodecError>,
-) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_pmi_datum_id_walk")?;
-    match value {
-        Value::Reference(id) => visitor(*id)?,
-        Value::List(values) => {
-            for value in values {
-                visit_datum_ids(value, ctx, visitor)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
 fn datum_modifier(
     value: &Value,
     exchange: &Exchange,
@@ -1563,10 +1600,13 @@ fn datum_modifier(
                 return Ok(None);
             };
             let word = partial.parameters.first().and_then(ValueExt::enumeration);
-            let measure_id = partial.parameters.get(1).and_then(ValueExt::reference);
-            let value = match measure_id {
-                Some(id) => measure(&Value::Reference(id), exchange, measurements, ctx)?,
-                None => None,
+            let stated = partial.parameters.get(1);
+            let measure_id = stated.and_then(ValueExt::reference);
+            let value = match stated {
+                Some(value @ (Value::Reference(_) | Value::Typed(..))) => {
+                    measure(value, exchange, measurements, ctx)?
+                }
+                _ => None,
             };
             let modifier = word.and_then(|word| pmi_words::valued_datum_modifier(word, value));
             if matches!(modifier, None | Some(DatumModifier::Native(_))) {
@@ -1576,6 +1616,11 @@ fn datum_modifier(
             } else {
                 typed.insert(*id);
                 typed.extend(measure_id);
+                if measure_id.is_none() {
+                    measurements.losses.push(StepLossCode::PmiLengthUnitUnresolved.note(format!(
+                        "DATUM_REFERENCE_MODIFIER_WITH_VALUE #{id} states a length without a unit; the document length scale was used"
+                    )));
+                }
             }
             Ok(modifier)
         }
@@ -1637,8 +1682,6 @@ fn hidden_presentation_annotation_ids(
     Ok(hidden)
 }
 
-/// The attribute that `entity` introduces at `index`, after the `inherited`
-/// attributes of a simple instance.
 fn introduced<'a>(
     record: &'a RawRecord,
     entity: &str,
@@ -1652,7 +1695,7 @@ fn introduced<'a>(
     }
 }
 
-fn pmi_id(id: u64) -> PmiId {
+pub(super) fn pmi_id(id: u64) -> PmiId {
     PmiId::from(ids::presentation(kind!("pmi"), id))
 }
 
@@ -1666,23 +1709,14 @@ fn datum_identification_parameter(record: &RawRecord) -> Option<&Value> {
 
 fn datum_system_parameter(record: &RawRecord) -> Option<&Value> {
     match record.simple_name() {
-        Some(name) if is_datum_referenced_tolerance_name(name) => record.parameter(4),
+        Some(name)
+            if pmi_words::tolerance_kind(name)
+                .is_some_and(|kind| pmi_words::tolerance_needs_datums(&kind)) =>
+        {
+            record.parameter(4)
+        }
         _ => named_parameter(record, "GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE", 0),
     }
-}
-
-fn is_datum_referenced_tolerance_name(name: &str) -> bool {
-    matches!(
-        name,
-        "ANGULARITY_TOLERANCE"
-            | "CIRCULAR_RUNOUT_TOLERANCE"
-            | "COAXIALITY_TOLERANCE"
-            | "CONCENTRICITY_TOLERANCE"
-            | "PARALLELISM_TOLERANCE"
-            | "PERPENDICULARITY_TOLERANCE"
-            | "SYMMETRY_TOLERANCE"
-            | "TOTAL_RUNOUT_TOLERANCE"
-    )
 }
 
 fn datum_target_identification_parameter(record: &RawRecord) -> Option<&Value> {
@@ -1690,6 +1724,10 @@ fn datum_target_identification_parameter(record: &RawRecord) -> Option<&Value> {
         .partial("DATUM_TARGET")
         .and_then(|partial| partial.parameters.last())
         .or_else(|| record.parameter(4))
+}
+
+fn is_datum_feature_name(name: &str) -> bool {
+    name == "DATUM_FEATURE" || name.ends_with("_WITH_DATUM_FEATURE")
 }
 
 fn is_datum_target_name(name: &str) -> bool {
@@ -1843,10 +1881,10 @@ fn shape_aspect_parameter(record: &RawRecord, index: usize) -> Option<&Value> {
 }
 
 fn is_measure_record(record: &RawRecord) -> bool {
-    record.partials.iter().any(|partial| {
-        partial.name == "MEASURE_REPRESENTATION_ITEM"
-            || partial.name == "MEASURE_WITH_UNIT"
-            || partial.name.ends_with("_MEASURE_WITH_UNIT")
+    record.any_partial(|name| {
+        name == "MEASURE_REPRESENTATION_ITEM"
+            || name == "MEASURE_WITH_UNIT"
+            || name.ends_with("_MEASURE_WITH_UNIT")
     })
 }
 
@@ -1878,8 +1916,6 @@ fn dimension_kind(name: &str) -> Option<PmiDimensionKind> {
     }
 }
 
-/// The partial that names the dimension and its kind. A size or a location
-/// partial beside a more specific one is its supertype.
 fn dimension_descriptor(record: &RawRecord) -> Option<(&str, PmiDimensionKind)> {
     let mut descriptor = None;
     for partial in &record.partials {
@@ -1895,25 +1931,7 @@ fn dimension_descriptor(record: &RawRecord) -> Option<(&str, PmiDimensionKind)> 
 }
 
 fn tolerance_kind(name: Option<&str>) -> Option<GeometricToleranceKind> {
-    use GeometricToleranceKind as Kind;
-    Some(match name? {
-        "STRAIGHTNESS_TOLERANCE" => Kind::Straightness,
-        "FLATNESS_TOLERANCE" => Kind::Flatness,
-        "ROUNDNESS_TOLERANCE" => Kind::Roundness,
-        "CYLINDRICITY_TOLERANCE" => Kind::Cylindricity,
-        "COAXIALITY_TOLERANCE" => Kind::Coaxiality,
-        "LINE_PROFILE_TOLERANCE" => Kind::LineProfile,
-        "SURFACE_PROFILE_TOLERANCE" => Kind::SurfaceProfile,
-        "ANGULARITY_TOLERANCE" => Kind::Angularity,
-        "PERPENDICULARITY_TOLERANCE" => Kind::Perpendicularity,
-        "PARALLELISM_TOLERANCE" => Kind::Parallelism,
-        "POSITION_TOLERANCE" => Kind::Position,
-        "CONCENTRICITY_TOLERANCE" => Kind::Concentricity,
-        "SYMMETRY_TOLERANCE" => Kind::Symmetry,
-        "CIRCULAR_RUNOUT_TOLERANCE" => Kind::CircularRunout,
-        "TOTAL_RUNOUT_TOLERANCE" => Kind::TotalRunout,
-        _ => return None,
-    })
+    pmi_words::tolerance_kind(name?)
 }
 
 fn tolerance_modifiers(
@@ -1930,6 +1948,17 @@ fn tolerance_modifiers(
         for value in &partial.parameters {
             modifier_values(value, &mut modifiers, ctx)?;
         }
+    }
+    if let Some(word) =
+        named_parameter(record, "MODIFIED_GEOMETRIC_TOLERANCE", 0).and_then(ValueExt::enumeration)
+    {
+        let words = pmi_words::limit_condition(word).unwrap_or(std::slice::from_ref(&word));
+        modifiers.extend(
+            words
+                .iter()
+                .copied()
+                .filter_map(pmi_words::tolerance_modifier),
+        );
     }
     if tolerance_target(record)
         .and_then(|target| exchange.records().get(target))
@@ -1974,7 +2003,6 @@ fn modifier_values(
 struct CharacteristicValues {
     nominal: Option<PmiValue>,
     limits: Option<(PmiValue, PmiValue)>,
-    /// The source states a limit, which `limits` may not hold.
     limited: bool,
     modifiers: Vec<String>,
 }
@@ -2003,26 +2031,25 @@ fn characteristic_values(
             continue;
         };
         let representation = first_matching(record_values(record), ctx, |id| {
-            exchange.records().get(id).is_some_and(|record| {
-                record
-                    .partials
-                    .iter()
-                    .any(|partial| partial.name == "SHAPE_DIMENSION_REPRESENTATION")
-            })
+            exchange
+                .records()
+                .get(id)
+                .is_some_and(|record| record.partial("SHAPE_DIMENSION_REPRESENTATION").is_some())
         })?;
         let representation_items = representation
             .and_then(|id| exchange.records().get(id))
-            .and_then(|record| {
-                record
-                    .partials
-                    .iter()
-                    .find(|partial| partial.name == "SHAPE_DIMENSION_REPRESENTATION")
-                    .and_then(|partial| partial.parameters.get(1))
-                    .and_then(ValueExt::list)
-            });
+            .and_then(super::representation::item_values);
         let parameters = representation_items
             .map_or(MeasureParameters::Record(record), MeasureParameters::Items);
-        let values = characteristic_measure_values(&parameters, exchange, &mut measurements, ctx)?;
+        let mut modifiers = BTreeSet::new();
+        let values = characteristic_measure_values(
+            &parameters,
+            exchange,
+            &mut measurements,
+            &mut modifiers,
+            typed,
+            ctx,
+        )?;
         let mut nominals = Vec::new();
         let mut lower_limits = Vec::new();
         let mut upper_limits = Vec::new();
@@ -2071,19 +2098,6 @@ fn characteristic_values(
                 None
             }
         };
-        let mut modifiers = BTreeSet::new();
-        let mut visited = HashSet::new();
-        parameters.visit(|value| {
-            dimension_modifiers(
-                value,
-                exchange,
-                &mut visited,
-                &mut modifiers,
-                typed,
-                losses,
-                ctx,
-            )
-        })?;
         let modifiers: Vec<String> = modifiers.into_iter().collect();
         if nominal.is_some() || limited || !modifiers.is_empty() {
             let previous = result
@@ -2129,105 +2143,6 @@ fn characteristic_values(
     Ok(result)
 }
 
-fn dimension_modifiers(
-    value: &Value,
-    exchange: &Exchange,
-    visited: &mut HashSet<u64>,
-    output: &mut BTreeSet<String>,
-    typed: &mut HashSet<u64>,
-    losses: &mut Vec<LossNote>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let _depth = ctx.enter_nested("step_dimension_modifier_walk")?;
-    let Some(id) = value.reference() else {
-        return Ok(());
-    };
-    if !visited.insert(id) {
-        return Ok(());
-    }
-    let Some(record) = exchange.records().get(id) else {
-        return Ok(());
-    };
-    if let Some(partial) = record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "DESCRIPTIVE_REPRESENTATION_ITEM")
-    {
-        let simple = record.simple_name().is_some();
-        let name = if simple {
-            partial.parameters.first()
-        } else {
-            named_parameter(record, "REPRESENTATION_ITEM", 0)
-        };
-        let name = name.and_then(|value| {
-            decode_text(
-                exchange,
-                value,
-                losses,
-                id,
-                "dimension modifier role",
-                StepLossCode::MetadataStringInvalid,
-            )
-        });
-        if name
-            .as_deref()
-            .is_some_and(|name| name.eq_ignore_ascii_case("dimensional note"))
-        {
-            let description = partial
-                .parameters
-                .get(usize::from(simple))
-                .and_then(|value| {
-                    decode_text(
-                        exchange,
-                        value,
-                        losses,
-                        id,
-                        "dimension modifier",
-                        StepLossCode::MetadataStringInvalid,
-                    )
-                })
-                .filter(|value| !value.trim().is_empty());
-            if let Some(description) = description {
-                output.insert(description);
-                typed.insert(id);
-            } else {
-                losses.push(
-                    StepLossCode::PmiDimensionModifierUnresolved
-                        .note(format!("dimensional note #{id} has no modifier value")),
-                );
-            }
-        }
-    } else if let Some(partial) = record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "COMPOUND_REPRESENTATION_ITEM")
-    {
-        let index = usize::from(record.simple_name().is_some());
-        if let Some(items) = partial.parameters.get(index) {
-            let mut complete = true;
-            let mut any = false;
-            for item in references(items, ctx) {
-                let item = item?;
-                dimension_modifiers(
-                    &Value::Reference(item),
-                    exchange,
-                    visited,
-                    output,
-                    typed,
-                    losses,
-                    ctx,
-                )?;
-                complete &= typed.contains(&item);
-                any = true;
-            }
-            if complete && any {
-                typed.insert(id);
-            }
-        }
-    }
-    Ok(())
-}
-
 enum MeasureParameters<'a> {
     Items(&'a [Value]),
     Record(&'a RawRecord),
@@ -2254,7 +2169,6 @@ impl MeasureParameters<'_> {
     }
 }
 
-/// A measure item. `value` is absent where the item does not read.
 struct NamedMeasure {
     name: Option<String>,
     value: Option<PmiValue>,
@@ -2264,13 +2178,22 @@ fn characteristic_measure_values(
     parameters: &MeasureParameters<'_>,
     exchange: &Exchange,
     measurements: &mut MeasureContext<'_>,
+    modifiers: &mut BTreeSet<String>,
+    typed: &mut HashSet<u64>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Vec<NamedMeasure>, CodecError> {
     let mut measure_ids = BTreeSet::new();
     let mut visited = BTreeSet::new();
-    parameters.visit(|parameter| {
-        collect_measure_ids(parameter, exchange, &mut visited, &mut measure_ids, ctx)
-    })?;
+    let mut walk = CharacteristicWalk {
+        exchange,
+        visited: &mut visited,
+        measure_ids: &mut measure_ids,
+        modifiers,
+        typed,
+        losses: measurements.losses,
+        ctx,
+    };
+    parameters.visit(|parameter| collect_measure_ids(parameter, &mut walk))?;
     let mut values = Vec::new();
     for id in measure_ids {
         let value = measure(&Value::Reference(id), exchange, measurements, ctx)?;
@@ -2294,28 +2217,99 @@ fn characteristic_measure_values(
     Ok(values)
 }
 
-/// Collects the measure records that `value` reaches through other records.
-/// `visited` holds every record already walked, so each is walked once.
+struct CharacteristicWalk<'a, 'ctx> {
+    exchange: &'a Exchange,
+    visited: &'a mut BTreeSet<u64>,
+    measure_ids: &'a mut BTreeSet<u64>,
+    modifiers: &'a mut BTreeSet<String>,
+    typed: &'a mut HashSet<u64>,
+    losses: &'a mut Vec<LossNote>,
+    ctx: &'a DecodeContext<'ctx>,
+}
+
 fn collect_measure_ids(
     value: &Value,
-    exchange: &Exchange,
-    visited: &mut BTreeSet<u64>,
-    measure_ids: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
+    walk: &mut CharacteristicWalk<'_, '_>,
 ) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_pmi_measure_id_walk")?;
+    let _nested = walk.ctx.enter_nested("step_pmi_measure_id_walk")?;
     match value {
         Value::Reference(id) => {
-            if !visited.insert(*id) {
+            if !walk.visited.insert(*id) {
                 return Ok(());
             }
-            if let Some(record) = exchange.records().get(*id) {
+            if let Some(record) = walk.exchange.records().get(*id) {
                 if is_measure_record(record) {
-                    measure_ids.insert(*id);
+                    walk.measure_ids.insert(*id);
+                } else if let Some(partial) = record
+                    .partials
+                    .iter()
+                    .find(|partial| partial.name == "DESCRIPTIVE_REPRESENTATION_ITEM")
+                {
+                    let simple = record.simple_name().is_some();
+                    let name = super::decode_metadata_name(
+                        walk.exchange,
+                        record,
+                        *id,
+                        &[],
+                        "dimension modifier role",
+                        walk.losses,
+                    );
+                    if name
+                        .as_deref()
+                        .is_some_and(|name| name.eq_ignore_ascii_case("dimensional note"))
+                    {
+                        let description = partial
+                            .parameters
+                            .get(usize::from(simple))
+                            .and_then(|value| {
+                                decode_text(
+                                    walk.exchange,
+                                    value,
+                                    walk.losses,
+                                    *id,
+                                    "dimension modifier",
+                                    StepLossCode::MetadataStringInvalid,
+                                )
+                            })
+                            .filter(|value| !value.trim().is_empty());
+                        if let Some(description) = description {
+                            walk.modifiers.insert(description);
+                            walk.typed.insert(*id);
+                        } else {
+                            walk.losses.push(
+                                StepLossCode::PmiDimensionModifierUnresolved
+                                    .note(format!("dimensional note #{id} has no modifier value")),
+                            );
+                        }
+                    }
+                } else if let Some(partial) = record
+                    .partials
+                    .iter()
+                    .find(|partial| partial.name == "COMPOUND_REPRESENTATION_ITEM")
+                {
+                    let index = usize::from(record.simple_name().is_some());
+                    if let Some(items) = partial.parameters.get(index) {
+                        let mut complete = true;
+                        let mut any = false;
+                        for item in references(items, walk.ctx) {
+                            let item = item?;
+                            collect_measure_ids(&Value::Reference(item), walk)?;
+                            complete &= walk.typed.contains(&item);
+                            any = true;
+                        }
+                        if complete && any {
+                            walk.typed.insert(*id);
+                        }
+                    }
+                    for (param_index, parameter) in partial.parameters.iter().enumerate() {
+                        if param_index != index {
+                            collect_measure_ids(parameter, walk)?;
+                        }
+                    }
                 } else {
                     for partial in &record.partials {
                         for parameter in &partial.parameters {
-                            collect_measure_ids(parameter, exchange, visited, measure_ids, ctx)?;
+                            collect_measure_ids(parameter, walk)?;
                         }
                     }
                 }
@@ -2323,12 +2317,10 @@ fn collect_measure_ids(
         }
         Value::List(values) => {
             for value in values {
-                collect_measure_ids(value, exchange, visited, measure_ids, ctx)?;
+                collect_measure_ids(value, walk)?;
             }
         }
-        Value::Typed(_, value) => {
-            collect_measure_ids(value, exchange, visited, measure_ids, ctx)?;
-        }
+        Value::Typed(_, value) => collect_measure_ids(value, walk)?,
         _ => {}
     }
     Ok(())
@@ -2340,29 +2332,14 @@ fn measure_item_name(
     exchange: &Exchange,
     losses: &mut Vec<LossNote>,
 ) -> Option<String> {
-    record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "REPRESENTATION_ITEM")
-        .and_then(|partial| partial.parameters.first())
-        .or_else(|| {
-            record
-                .partials
-                .iter()
-                .find(|partial| partial.name == "MEASURE_REPRESENTATION_ITEM")
-                .and_then(|partial| partial.parameters.first())
-        })
-        .and_then(|value| {
-            decode_text(
-                exchange,
-                value,
-                losses,
-                id,
-                "measure item name",
-                StepLossCode::MetadataStringInvalid,
-            )
-        })
-        .filter(|name| !name.is_empty())
+    super::decode_metadata_name(
+        exchange,
+        record,
+        id,
+        &["MEASURE_REPRESENTATION_ITEM"],
+        "measure item name",
+        losses,
+    )
 }
 
 fn measure_context<'a>(
@@ -2376,20 +2353,6 @@ fn measure_context<'a>(
         losses,
         measured: BTreeMap::new(),
     }
-}
-
-fn first_measure<'a>(
-    values: impl IntoIterator<Item = &'a Value>,
-    exchange: &Exchange,
-    measurements: &mut MeasureContext<'_>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<PmiValue>, CodecError> {
-    for value in values {
-        if let Some(measured) = measure(value, exchange, measurements, ctx)? {
-            return Ok(Some(measured));
-        }
-    }
-    Ok(None)
 }
 
 fn measure(
@@ -2453,6 +2416,12 @@ fn measure_inner(
                     break;
                 }
             }
+            let unit = record
+                .partials
+                .iter()
+                .flat_map(|partial| &partial.parameters)
+                .filter_map(Value::reference)
+                .find_map(|unit| Some((unit, unit_quantity(exchange.records().get(unit)?)?)));
             let quantity = quantity.unwrap_or_else(|| {
                 if record
                     .partials
@@ -2467,21 +2436,10 @@ fn measure_inner(
                 {
                     PmiQuantity::Angle
                 } else {
-                    PmiQuantity::Ratio
+                    unit.map_or(PmiQuantity::Ratio, |(_, quantity)| quantity)
                 }
             });
-            let unit = record
-                .partials
-                .iter()
-                .flat_map(|partial| &partial.parameters)
-                .filter_map(Value::reference)
-                .find(|unit| {
-                    exchange.records().get(*unit).is_some_and(|record| {
-                        record.partials.iter().any(|partial| {
-                            matches!(partial.name.as_str(), "LENGTH_UNIT" | "PLANE_ANGLE_UNIT")
-                        })
-                    })
-                });
+            let unit = unit.map(|(unit, _)| unit);
             let scale = match quantity {
                 PmiQuantity::Length => {
                     let resolved = match unit {
@@ -2496,9 +2454,17 @@ fn measure_inner(
                     if let Some(scale) = resolved {
                         scale.get()
                     } else {
-                        measurements.losses.push(StepLossCode::PmiLengthUnitUnresolved.note(format!(
-                                "PMI length measure #{id} unit scale did not resolve; the document length scale was used"
-                            )));
+                        let message = match unit {
+                            Some(unit) => format!(
+                                "PMI length measure #{id} unit #{unit} scale did not resolve; the document length scale was used"
+                            ),
+                            None => format!(
+                                "PMI length measure #{id} has no unit reference; the document length scale was used"
+                            ),
+                        };
+                        measurements
+                            .losses
+                            .push(StepLossCode::PmiLengthUnitUnresolved.note(message));
                         measurements.length_scale
                     }
                 }
@@ -2515,9 +2481,17 @@ fn measure_inner(
                     if let Some(scale) = resolved {
                         scale.get()
                     } else {
-                        measurements.losses.push(StepLossCode::PmiAngleUnitUnresolved.note(format!(
-                                "PMI angle measure #{id} unit scale did not resolve; the document plane-angle scale was used"
-                            )));
+                        let message = match unit {
+                            Some(unit) => format!(
+                                "PMI angle measure #{id} unit #{unit} scale did not resolve; the document plane-angle scale was used"
+                            ),
+                            None => format!(
+                                "PMI angle measure #{id} has no unit reference; the document plane-angle scale was used"
+                            ),
+                        };
+                        measurements
+                            .losses
+                            .push(StepLossCode::PmiAngleUnitUnresolved.note(message));
                         measurements.angle_scale
                     }
                 }
@@ -2554,6 +2528,17 @@ fn measure_inner(
         }
         _ => None,
     })
+}
+
+/// The quantity of a length or plane angle unit.
+fn unit_quantity(unit: &RawRecord) -> Option<PmiQuantity> {
+    if unit.partial("LENGTH_UNIT").is_some() {
+        Some(PmiQuantity::Length)
+    } else if unit.partial("PLANE_ANGLE_UNIT").is_some() {
+        Some(PmiQuantity::Angle)
+    } else {
+        None
+    }
 }
 
 fn measure_quantity(

@@ -12,30 +12,37 @@
 //! display settings stay in the retained `point_clouds` section.
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::json;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{IdentityKey, PointCloudId, ProductDefinitionId};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::point_cloud::PointCloud;
-use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::transform::Transform;
 use serde_json::Value;
 
+use crate::history::make;
 use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
+use crate::section::{record_key, SectionOutcome};
 
-/// The blob magic of a point cloud.
 const MAGIC: &[u8; 8] = b"SCPNTS01";
-/// Most points one cloud may hold, as the application limits it.
 // resource-cap: MAX_POINTS = 2
 const MAX_POINTS: usize = 20_000_000;
 
-/// A cloud's points and colours.
 struct Raw {
     positions: Vec<[f32; 3]>,
-    colors: Vec<[u8; 3]>,
+    /// One colour for each point, or none. `None` for colours that do not read.
+    colors: Option<Vec<Color>>,
 }
 
-/// The points of a `SCPNTS01` blob.
+/// The number of points whose coordinates take `bytes` bytes.
+fn point_count(bytes: usize) -> Option<usize> {
+    (bytes.is_multiple_of(12) && bytes / 12 <= MAX_POINTS).then_some(bytes / 12)
+}
+
 fn blob(bytes: &[u8]) -> Option<Raw> {
     let mut view = View::over_retained(bytes);
     if view.take(MAGIC.len())? != MAGIC {
@@ -57,20 +64,13 @@ fn blob(bytes: &[u8]) -> Option<Raw> {
     let positions = positions(view.take(coordinates)?)?;
     Some(Raw {
         positions,
-        colors: if colored {
-            colors(view.unread())
-        } else {
-            Vec::new()
-        },
+        colors: colors(view.unread(), if colored { count } else { 0 }),
     })
 }
 
 fn positions(bytes: &[u8]) -> Option<Vec<[f32; 3]>> {
-    if !bytes.len().is_multiple_of(12) {
-        return None;
-    }
+    let mut out = Vec::with_capacity(point_count(bytes.len())?);
     let mut view = View::over_retained(bytes);
-    let mut out = Vec::with_capacity(bytes.len() / 12);
     while view.remaining() > 0 {
         let point = [view.f32_le()?, view.f32_le()?, view.f32_le()?];
         if !point.iter().all(|coordinate| coordinate.is_finite()) {
@@ -81,14 +81,37 @@ fn positions(bytes: &[u8]) -> Option<Vec<[f32; 3]>> {
     Some(out)
 }
 
-fn colors(bytes: &[u8]) -> Vec<[u8; 3]> {
+/// The `count` colours that `bytes` holds in full.
+fn colors(bytes: &[u8], count: usize) -> Option<Vec<Color>> {
+    if bytes.len() != count.checked_mul(3)? {
+        return None;
+    }
     bytes
         .chunks_exact(3)
-        .map(|rgb| [rgb[0], rgb[1], rgb[2]])
+        .map(|rgb| {
+            let [r, g, b] = [rgb[0], rgb[1], rgb[2]].map(|channel| f64::from(channel) / 255.0);
+            Color::new(r, g, b, 1.0)
+        })
         .collect()
 }
 
-/// Standard base64, with or without padding.
+/// The points in the design: moved by the cloud's `origin`, then by its
+/// `transform`.
+fn placed(record: &Value, points: &[[f32; 3]]) -> Option<Vec<FinitePoint3>> {
+    let origin = vector(record.get("origin"))?;
+    let transform = match record.get("transform") {
+        None | Some(Value::Null) => Transform::identity(),
+        Some(rows) => make::affine(make::matrix(rows)?)?,
+    };
+    points
+        .iter()
+        .map(|point| {
+            let [x, y, z] = std::array::from_fn(|axis| origin[axis] + f64::from(point[axis]));
+            transform.apply_point(Point3::new(x, y, z))
+        })
+        .collect()
+}
+
 pub(crate) fn base64(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let mut bits = 0_u32;
@@ -112,155 +135,103 @@ pub(crate) fn base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The points of the cloud record `record`.
 fn raw<'a>(
     ctx: &DecodeContext<'a>,
     package: Option<&Package<'a>>,
     record: &Value,
 ) -> Result<Option<Raw>, CodecError> {
     if let Some(name) = record.get("points_blob").and_then(Value::as_str) {
-        let Some(package) = package.filter(|package| package.contains(name)) else {
+        let Some(package) = package else {
             return Ok(None);
         };
-        return Ok(blob(package.member(ctx, name)?.window()));
+        let member = package.readable_member(ctx, name)?;
+        return Ok(member.and_then(|member| blob(member.window())));
     }
-    let Some(points) = record
-        .get("points")
-        .and_then(Value::as_str)
-        .and_then(base64)
+    let bytes = |field: &str| record.get(field).and_then(Value::as_str).and_then(base64);
+    Ok(bytes("points")
         .and_then(|bytes| positions(&bytes))
-    else {
-        return Ok(None);
-    };
-    let colors = record
-        .get("colors")
-        .and_then(Value::as_str)
-        .and_then(base64)
-        .map(|bytes| colors(&bytes))
-        .unwrap_or_default();
-    Ok(Some(Raw {
-        positions: points,
-        colors,
-    }))
+        .map(|positions| Raw {
+            colors: match record.get("colors") {
+                None | Some(Value::Null) => Some(Vec::new()),
+                Some(text) if text == "" => Some(Vec::new()),
+                Some(_) => bytes("colors").and_then(|bytes| colors(&bytes, positions.len())),
+            },
+            positions,
+        }))
 }
 
 fn vector(value: Option<&Value>) -> Option<[f64; 3]> {
     let value = value?;
-    if let Some(array) = value.as_array() {
-        return Some([
-            array.first()?.as_f64()?,
-            array.get(1)?.as_f64()?,
-            array.get(2)?.as_f64()?,
-        ]);
-    }
-    Some([
-        value.get("x")?.as_f64()?,
-        value.get("y")?.as_f64()?,
-        value.get("z")?.as_f64()?,
-    ])
-}
-
-/// The rows of the cloud's rigid move, identity when it has none.
-fn transform(record: &Value) -> Option<[[f64; 4]; 3]> {
-    let identity = [
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ];
-    let Some(rows) = record.get("transform").and_then(Value::as_array) else {
-        return Some(identity);
+    let at = |index: usize, key: &str| {
+        match value.as_array() {
+            Some(array) => array.get(index),
+            None => value.get(key),
+        }?
+        .as_f64()
     };
-    let mut out = identity;
-    for (row, target) in rows.iter().take(3).zip(&mut out) {
-        for (index, slot) in target.iter_mut().enumerate() {
-            *slot = row.as_array()?.get(index)?.as_f64()?;
-        }
-    }
-    Some(out)
+    Some([at(0, "x")?, at(1, "y")?, at(2, "z")?])
 }
 
-/// The point clouds of `document`, placed in the design.
 pub(crate) fn clouds<'a>(
     ctx: &DecodeContext<'a>,
     package: Option<&Package<'a>>,
     document: &serde_json::Map<String, Value>,
     ir: &mut CadIr,
-) -> Result<Vec<LossNote>, CodecError> {
-    let mut losses = Vec::new();
+) -> Result<SectionOutcome, CodecError> {
     let namespace = cadmpeg_ir::identity_namespace!("solidcraft", "design", "point-cloud");
-    // The design is the root definition, whose frame holds the points.
     let root = ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("solidcraft", "design", "product"),
         IdentityKey::encode_segment("0"),
     );
-    let Some(records) = document.get("point_clouds").and_then(Value::as_array) else {
-        return Ok(losses);
-    };
+    let (mut outcome, records) = SectionOutcome::of(document, "point_clouds");
     for (index, record) in records.iter().enumerate() {
-        let key = record
-            .get("id")
-            .and_then(Value::as_u64)
-            .map_or_else(|| index.to_string(), |id| id.to_string());
+        outcome.expect_fields(
+            record,
+            &[
+                "id",
+                "name",
+                "origin",
+                "transform",
+                "points_blob",
+                "points",
+                "colors",
+            ],
+        );
+        let key = record_key(index, record);
         let name = record.get("name").and_then(Value::as_str).unwrap_or("");
-        let placed = raw(ctx, package, record)?;
-        let (Some(raw), Some(origin), Some(rows)) =
-            (placed, vector(record.get("origin")), transform(record))
-        else {
-            losses.push(SolidcraftLossCode::DocumentSectionUndecoded.note(format!(
-                "the points of cloud {name:?} do not decode, so it stays in the retained section"
-            )));
+        let mut lose = |what: &str| {
+            outcome.unread = true;
+            outcome
+                .losses
+                .push(SolidcraftLossCode::DocumentSectionUndecoded.note(format!(
+                    "{what} of cloud {name:?} do not decode, so they stay in the retained section"
+                )));
+        };
+        let Some(raw) = raw(ctx, package, record)? else {
+            lose("the points");
             continue;
         };
         ctx.charge_entities(u64_from_index(raw.positions.len()), "decode point cloud")?;
-        let placed: Vec<Value> = raw
-            .positions
-            .iter()
-            .map(|point| {
-                let local = [
-                    origin[0] + f64::from(point[0]),
-                    origin[1] + f64::from(point[1]),
-                    origin[2] + f64::from(point[2]),
-                ];
-                let at = |row: usize| {
-                    rows[row][0] * local[0]
-                        + rows[row][1] * local[1]
-                        + rows[row][2] * local[2]
-                        + rows[row][3]
-                };
-                json!({"x": at(0), "y": at(1), "z": at(2)})
-            })
-            .collect();
-        let colors: Vec<Value> = raw
-            .colors
-            .iter()
-            .map(|[r, g, b]| {
-                json!({
-                    "r": f64::from(*r) / 255.0,
-                    "g": f64::from(*g) / 255.0,
-                    "b": f64::from(*b) / 255.0,
-                    "a": 1.0,
-                })
-            })
-            .collect();
-        let id = PointCloudId::compose(&namespace, IdentityKey::encode_segment(&key));
-        let wire = json!({
-            "id": id,
-            "definition": root,
-            "name": name,
-            "positions": placed,
-            "normals": [],
-            "colors": colors,
-            "channels": [],
+        let Some(positions) = placed(record, &raw.positions) else {
+            lose("the origin and transform");
+            continue;
+        };
+        let colors = raw.colors.unwrap_or_else(|| {
+            lose("the colors");
+            Vec::new()
         });
-        match cadmpeg_core::serde_erase::json::from_value::<PointCloud>(wire) {
-            Ok(cloud) => ir.model.point_clouds.push(cloud),
-            Err(error) => losses.push(
-                SolidcraftLossCode::DocumentSectionUndecoded
-                    .note(format!("cloud {name:?} has no neutral form: {error}")),
-            ),
-        }
+        ir.model.point_clouds.push(PointCloud {
+            name: NonBlankString::new(name),
+            positions,
+            colors,
+            ..PointCloud::new(
+                PointCloudId::compose(&namespace, IdentityKey::encode_segment(&key)),
+                root.clone(),
+            )
+        });
+        outcome.read_blob(record, "points_blob");
     }
-    Ok(losses)
+    Ok(outcome)
 }
 
 #[cfg(test)]
@@ -278,10 +249,20 @@ mod tests {
         bytes.extend_from_slice(&[255, 0, 0, 0, 255, 0]);
         let raw = blob(&bytes).unwrap();
         assert_eq!(raw.positions, [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
-        assert_eq!(raw.colors, [[255, 0, 0], [0, 255, 0]]);
+        let colors =
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].map(|[r, g, b]| Color::new(r, g, b, 1.0).unwrap());
+        assert_eq!(raw.colors.unwrap(), colors);
         assert_eq!(base64("AQID").unwrap(), [1, 2, 3]);
         assert_eq!(base64("AQI=").unwrap(), [1, 2]);
         assert!(blob(&bytes[..bytes.len() - 1]).is_none());
         assert!(base64("A*ID").is_none());
+    }
+
+    #[test]
+    fn a_cloud_holds_whole_points_up_to_the_limit() {
+        assert_eq!(point_count(24), Some(2));
+        assert_eq!(point_count(25), None);
+        assert_eq!(point_count(12 * MAX_POINTS), Some(MAX_POINTS));
+        assert_eq!(point_count(12 * MAX_POINTS + 12), None);
     }
 }

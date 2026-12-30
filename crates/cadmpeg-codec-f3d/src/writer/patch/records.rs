@@ -1,198 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record patchers that apply validated edit sets to archive bytes.
 
-use cadmpeg_core::decode::{index_from_u32, u64_from_index};
+use cadmpeg_core::decode::u64_from_index;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::records::{
-    act::{ActComponentLink, ActEntity},
-    references::{DesignMaterialAssignment, LostEdgeReference},
-    sketch_geometry::SketchCurveGeometry,
-};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
 
-use super::edits::{
-    BodyMemberEdit, ByteEdit, ConstructionRecipeEdit, DesignTypeEdit, EntityHeaderEdit,
-    HistoryEdits, PersistentReferenceEdit, SketchCurveEdit, SketchPointEdit,
-};
+use super::edits::{member_offset, BodyMemberEdit, ByteEdit, HistoryEdits, SketchCurveEdit};
+use crate::writer::primitives::sketch_curve_scalars;
 use cadmpeg_asm::edit::AsmEditSet;
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
 use cadmpeg_asm::sab::Record;
+use cadmpeg_asm::units::LEN_TO_MM;
 
 const EPS_RECORDS_LINE_SCALAR_COUNT_E9: f64 = 1.0e-9;
 
-pub(super) fn patch_material_assignments(
-    bytes: &mut [u8],
-    edits: &[DesignMaterialAssignment],
-) -> Result<(), CodecError> {
-    for assignment in edits {
-        let suffix_start = usize::try_from(assignment.entity_suffix_offset).map_err(|_| {
-            CodecError::Malformed("material-assignment suffix offset exceeds address space".into())
-        })?;
-        bytes
-            .get_mut(suffix_start..suffix_start + 8)
-            .ok_or_else(|| CodecError::Malformed("material-assignment suffix is truncated".into()))?
-            .copy_from_slice(&assignment.entity_id.suffix().to_le_bytes());
-        patch_utf16_if_changed(
-            bytes,
-            assignment.entity_id_offset,
-            assignment.entity_id.as_str(),
-            "material-assignment entity id",
-        )?;
-        patch_utf16_if_changed(
-            bytes,
-            assignment.visual_guid_offset,
-            &assignment.visual_guid,
-            "material-assignment visual token",
-        )?;
-        if let Some(field) = &assignment.physical_token {
-            patch_utf16_if_changed(
-                bytes,
-                field.offset,
-                &field.value,
-                "material-assignment physical token",
-            )?;
-        }
-        if let Some(field) = &assignment.visual_preset {
-            patch_utf16_if_changed(
-                bytes,
-                field.offset,
-                &field.value,
-                "material-assignment visual preset",
-            )?;
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn patch_lost_edge_references(
-    bytes: &mut [u8],
-    edits: &[LostEdgeReference],
-) -> Result<(), CodecError> {
-    for reference in edits {
-        patch_bytes_at(
-            bytes,
-            reference.class_tag_offset(),
-            reference.class_tag.as_bytes(),
-            "lost-edge class tag",
-        )?;
-        patch_bytes_at(
-            bytes,
-            reference.record_index_offset(),
-            &reference.record_index.to_le_bytes(),
-            "lost-edge record index",
-        )?;
-    }
-    Ok(())
-}
-
-pub(super) fn patch_act_entities(bytes: &mut [u8], edits: &[ActEntity]) -> Result<(), CodecError> {
-    for entity in edits {
-        let encoded_id = entity
-            .entity_id()
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect::<Vec<_>>();
-        for offset in [
-            entity.table_entity_id_offset(),
-            entity.channel_entity_id_offset(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            patch_bytes_at(bytes, offset, &encoded_id, "ACT entity id")?;
-        }
-        for guid in entity.channel_group().channels().values() {
-            let encoded = guid
-                .value
-                .as_str()
-                .encode_utf16()
-                .flat_map(u16::to_le_bytes)
-                .collect::<Vec<_>>();
-            patch_bytes_at(bytes, guid.offset, &encoded, "ACT channel GUID")?;
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn patch_act_guids(bytes: &mut [u8], edits: &[ByteEdit]) -> Result<(), CodecError> {
-    for edit in edits {
-        patch_bytes_at(bytes, edit.offset, &edit.value, "ACT GUID")?;
-    }
-    Ok(())
-}
-
-pub(super) fn patch_act_links(
-    bytes: &mut [u8],
-    edits: &[ActComponentLink],
-) -> Result<(), CodecError> {
-    for root in edits {
-        for (offset, value, field) in [
-            (
-                root.layout().instance_root_record_offset(),
-                root.references.instance_root,
-                "ACT instance-root reference",
-            ),
-            (
-                root.layout().tracked_entity_record_offset(),
-                root.references.tracked_entity,
-                "ACT tracked-entity reference",
-            ),
-            (
-                root.layout().components_root_record_offset(),
-                root.references.components_root,
-                "ACT components-root reference",
-            ),
-            (
-                root.layout().registry_flag_offset(),
-                root.registry_flag.code(),
-                "ACT registry flag",
-            ),
-        ] {
-            patch_bytes_at(bytes, offset, &value.to_le_bytes(), field)?;
-        }
-        patch_utf16_if_changed(
-            bytes,
-            root.layout().entity_id_offset(),
-            root.layout().entity_id(),
-            "ACT component-link entity id",
-        )?;
-        patch_utf16_if_changed(
-            bytes,
-            root.layout().display_name_offset(),
-            root.layout().display_name(),
-            "ACT component-link display name",
-        )?;
-    }
-    Ok(())
-}
-
-fn patch_utf16_if_changed(
-    bytes: &mut [u8],
-    offset: u64,
-    value: &str,
-    field: &str,
-) -> Result<(), CodecError> {
-    let encoded = value
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect::<Vec<_>>();
-    patch_bytes_at(bytes, offset, &encoded, field)
-}
-
 pub(crate) fn native_stream(id: &str, delimiter: &str) -> Result<String, CodecError> {
-    let Some((stream, _)) = id
-        .strip_prefix(crate::ids::SCHEME_PREFIX)
-        .and_then(|id| id.rsplit_once(delimiter))
-    else {
-        return Err(CodecError::malformed(format_args!(
-            "invalid native record id {id}"
-        )));
-    };
-    crate::ids::decode_identity_key_component(stream)
+    id.rsplit_once(delimiter)
+        .and_then(|(stream, _)| cadmpeg_f3d_native::ids::stream_entry_name(stream))
         .ok_or_else(|| CodecError::malformed(format_args!("invalid native record id {id}")))
+}
+
+pub(super) fn patch_byte_edits(bytes: &mut [u8], edits: &[ByteEdit]) -> Result<(), CodecError> {
+    for edit in edits {
+        patch_bytes_at(bytes, edit.offset, &edit.value, edit.field)?;
+    }
+    Ok(())
+}
+
+fn payload_at<'a>(
+    bytes: &'a mut [u8],
+    offset: u64,
+    len: usize,
+    field: &str,
+) -> Result<&'a mut [u8], CodecError> {
+    usize::try_from(offset)
+        .ok()
+        .and_then(|start| bytes.get_mut(start..)?.get_mut(..len))
+        .ok_or_else(|| CodecError::malformed(format_args!("{field} is outside its stream")))
 }
 
 fn patch_bytes_at(
@@ -201,55 +48,7 @@ fn patch_bytes_at(
     encoded: &[u8],
     field: &str,
 ) -> Result<(), CodecError> {
-    let start = usize::try_from(offset)
-        .map_err(|_| CodecError::malformed(format_args!("{field} offset exceeds address space")))?;
-    bytes
-        .get_mut(start..start + encoded.len())
-        .ok_or_else(|| CodecError::malformed(format_args!("{field} is truncated")))?
-        .copy_from_slice(encoded);
-    Ok(())
-}
-
-pub(super) fn patch_design_types(
-    bytes: &mut [u8],
-    edits: &[DesignTypeEdit],
-) -> Result<(), CodecError> {
-    for edit in edits {
-        for (offset, encoded) in edit.integers.iter().chain(&edit.strings) {
-            let start = usize::try_from(*offset).map_err(|_| {
-                CodecError::Malformed("design-type offset exceeds address space".into())
-            })?;
-            bytes
-                .get_mut(start..start + encoded.len())
-                .ok_or_else(|| CodecError::Malformed("design-type field is truncated".into()))?
-                .copy_from_slice(encoded);
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn patch_entity_headers(
-    bytes: &mut [u8],
-    edits: &[EntityHeaderEdit],
-) -> Result<(), CodecError> {
-    for edit in edits {
-        if let Some(reference) = &edit.record_reference {
-            patch_bytes_at(
-                bytes,
-                reference.offset,
-                &reference.value.to_le_bytes(),
-                "entity-header record reference",
-            )?;
-        }
-        for reference in &edit.references {
-            patch_bytes_at(
-                bytes,
-                reference.offset,
-                &reference.value.to_le_bytes(),
-                "entity-header child reference",
-            )?;
-        }
-    }
+    payload_at(bytes, offset, encoded.len(), field)?.copy_from_slice(encoded);
     Ok(())
 }
 
@@ -258,25 +57,15 @@ pub(super) fn patch_body_members(
     edits: &[BodyMemberEdit],
 ) -> Result<(), CodecError> {
     for edit in edits {
-        let offset = edit.offset;
-        let entity_suffix = edit.entity_suffix;
-        let flags = edit.flags;
-        let start = usize::try_from(offset).map_err(|_| {
-            CodecError::Malformed("design-body-member offset exceeds address space".into())
-        })?;
-        if bytes.get(start) != Some(&1) {
+        let member = payload_at(bytes, edit.offset, 11, "design-body member")?;
+        if member[0] != 1 {
             return Err(CodecError::malformed(format_args!(
-                "design-body-member at byte {start} has no presence marker"
+                "design-body-member at byte {} has no presence marker",
+                edit.offset
             )));
         }
-        bytes
-            .get_mut(start + 1..start + 9)
-            .ok_or_else(|| CodecError::Malformed("design-body-member id is truncated".into()))?
-            .copy_from_slice(&entity_suffix.to_le_bytes());
-        bytes
-            .get_mut(start + 9..start + 11)
-            .ok_or_else(|| CodecError::Malformed("design-body-member flags are truncated".into()))?
-            .copy_from_slice(&flags.to_le_bytes());
+        member[1..9].copy_from_slice(&edit.entity_suffix.to_le_bytes());
+        member[9..].copy_from_slice(&edit.flags.to_le_bytes());
     }
     Ok(())
 }
@@ -286,7 +75,6 @@ pub(super) fn patch_body_visibilities(
     edits: &[super::edits::BodyVisibilityEdit],
 ) -> Result<(), CodecError> {
     for edit in edits {
-        // A shown body needs both flags. A settled display flag alone hides one.
         let node = (edit.hidden_flag, !edit.visible);
         let flags = match edit.display {
             Some(display) if edit.visible || !display.is_settled() => {
@@ -296,16 +84,13 @@ pub(super) fn patch_body_visibilities(
             None => vec![node],
         };
         for (offset, value) in flags {
-            let at = usize::try_from(offset).map_err(|_| {
-                CodecError::Malformed("body-visibility offset exceeds address space".into())
-            })?;
-            let flag = bytes
-                .get_mut(at)
-                .filter(|flag| **flag <= 1)
-                .ok_or_else(|| {
-                    CodecError::Malformed("body-visibility flag is missing or invalid".into())
-                })?;
-            *flag = u8::from(value);
+            let flag = payload_at(bytes, offset, 1, "body-visibility flag")?;
+            if flag[0] > 1 {
+                return Err(CodecError::Malformed(
+                    "body-visibility flag is invalid".into(),
+                ));
+            }
+            flag[0] = u8::from(value);
         }
     }
     Ok(())
@@ -316,24 +101,19 @@ pub(super) fn patch_design_body_keys(
     edits: &BTreeSet<(u64, u64)>,
 ) -> Result<(), CodecError> {
     for &(offset, key) in edits {
-        let at = usize::try_from(offset).map_err(|_| {
-            CodecError::Malformed("Design body-key offset exceeds address space".into())
-        })?;
-        bytes
-            .get_mut(at..at + 8)
-            .ok_or_else(|| CodecError::Malformed("Design body-map key is truncated".into()))?
-            .copy_from_slice(&key.to_le_bytes());
+        patch_bytes_at(bytes, offset, &key.to_le_bytes(), "Design body-map key")?;
     }
     Ok(())
 }
 
-/// Applies `patch` to the record of each edit. `family` names the edit in the
-/// refusal for a missing record.
+/// Patches the ASM records that `edits` name by their index. `family` names
+/// the edit in a refusal, and `heads` the records that can take it.
 fn patch_asm_records<T>(
     bytes: &mut [u8],
     edits: &BTreeMap<usize, T>,
     family: &str,
-    patch: impl Fn(&mut [u8], &AsmEditSet, &Record, usize, &T) -> Result<(), CodecError>,
+    heads: &[&str],
+    patch: impl Fn(&mut [u8], &AsmEditSet, &Record, &T) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     if edits.is_empty() {
         return Ok(());
@@ -345,7 +125,13 @@ fn patch_asm_records<T>(
                     "F3D {family} record {record_index} is missing"
                 ))
             })?;
-            patch(bytes, asm_edits, record, *record_index, edit)?;
+            if !heads.contains(&record.head()) {
+                return Err(CodecError::malformed(format_args!(
+                    "F3D {family} record {record_index} is {}",
+                    record.head()
+                )));
+            }
+            patch(bytes, asm_edits, record, edit)?;
         }
         Ok(())
     })
@@ -359,12 +145,8 @@ pub(super) fn patch_body_native_keys(
         bytes,
         edits,
         "body-key",
-        |bytes, asm_edits, record, record_index, key| {
-            if record.head() != "body" {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D body-key record {record_index} is not a body"
-                )));
-            }
+        &["body"],
+        |bytes, asm_edits, record, key| {
             asm_edits.patch_integer_field(bytes, record, 1, 0x04, *key)?;
             Ok(())
         },
@@ -379,13 +161,8 @@ pub(super) fn patch_transform_hints(
         bytes,
         edits,
         "transform-hint",
-        |bytes, asm_edits, record, record_index, flags| {
-            if !record.name.ends_with("transform") {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D transform-hint record {record_index} is {}, not a transform",
-                    record.head()
-                )));
-            }
+        &["transform"],
+        |bytes, asm_edits, record, flags| {
             for (index, flag) in (5usize..=7).zip(flags) {
                 asm_edits.patch_boolean_field(bytes, record, index, *flag)?;
             }
@@ -402,13 +179,8 @@ pub(super) fn patch_tolerant_coedge_parameters(
         bytes,
         edits,
         "tolerant-coedge",
-        |bytes, asm_edits, record, record_index, range| {
-            if record.head() != "tcoedge" {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D tolerant-coedge record {record_index} is {}",
-                    record.head()
-                )));
-            }
+        &["tcoedge"],
+        |bytes, asm_edits, record, range| {
             for (index, value) in [(11usize, range[0]), (12, range[1])] {
                 let offset = asm_edits.required_payload_field(bytes, record, index, 0x06)?;
                 AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
@@ -426,13 +198,8 @@ pub(super) fn patch_wire_topologies(
         bytes,
         edits,
         "wire",
-        |bytes, asm_edits, record, record_index, side| {
-            if record.head() != "wire" {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D wire record {record_index} is {}",
-                    record.head()
-                )));
-            }
+        &["wire"],
+        |bytes, asm_edits, record, side| {
             let is_in = matches!(side, cadmpeg_asm::brep::records::WireSide::In);
             asm_edits.patch_boolean_field(bytes, record, 7, is_in)?;
             Ok(())
@@ -448,76 +215,12 @@ pub(super) fn patch_edge_ownerships(
         bytes,
         edits,
         "edge-ownership",
-        |bytes, asm_edits, record, record_index, owner| {
-            if !matches!(record.head(), "edge" | "tedge") {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D edge-ownership record {record_index} is {}",
-                    record.head()
-                )));
-            }
+        &["edge", "tedge"],
+        |bytes, asm_edits, record, owner| {
             asm_edits.patch_integer_field(bytes, record, 7, 0x0c, *owner)?;
             Ok(())
         },
     )
-}
-
-pub(super) fn patch_construction_recipes(
-    bytes: &mut [u8],
-    edits: &[ConstructionRecipeEdit],
-) -> Result<(), CodecError> {
-    for edit in edits {
-        if let Some(record_index) = &edit.record_index {
-            let offset = record_index.offset;
-            let record_index = record_index.value;
-            let start = usize::try_from(offset).map_err(|_| {
-                CodecError::Malformed("construction-recipe offset exceeds address space".into())
-            })?;
-            bytes
-                .get_mut(start..start + 4)
-                .ok_or_else(|| {
-                    CodecError::Malformed("construction-recipe record index is truncated".into())
-                })?
-                .copy_from_slice(&record_index.to_le_bytes());
-        }
-        if let Some(design_id) = &edit.design_id {
-            let offset = design_id.offset;
-            let encoded = &design_id.value;
-            let start = usize::try_from(offset).map_err(|_| {
-                CodecError::Malformed(
-                    "construction-recipe design-id offset exceeds address space".into(),
-                )
-            })?;
-            bytes
-                .get_mut(start..start + encoded.len())
-                .ok_or_else(|| {
-                    CodecError::Malformed("construction-recipe design id is truncated".into())
-                })?
-                .copy_from_slice(encoded);
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn patch_persistent_references(
-    bytes: &mut [u8],
-    edits: &[PersistentReferenceEdit],
-) -> Result<(), CodecError> {
-    for edit in edits {
-        let record_offset = edit.offset;
-        let value_offset = edit.identity_offset;
-        let value = edit.identity;
-        let start = usize::try_from(record_offset)
-            .ok()
-            .and_then(|offset| offset.checked_add(index_from_u32(value_offset)))
-            .ok_or_else(|| {
-                CodecError::Malformed("persistent-reference offset exceeds address space".into())
-            })?;
-        bytes
-            .get_mut(start..start + 8)
-            .ok_or_else(|| CodecError::Malformed("persistent-reference value is truncated".into()))?
-            .copy_from_slice(&value.to_le_bytes());
-    }
-    Ok(())
 }
 
 pub(super) fn patch_history_states(
@@ -533,9 +236,7 @@ pub(super) fn patch_history_states(
             .ok_or_else(|| {
                 CodecError::Malformed("ASM preamble offset exceeds address space".into())
             })?;
-        let size = history.stream_size;
-        let entry_count = history.history_entry_count;
-        for (ordinal, value) in [(0, size), (1, size), (3, entry_count)] {
+        for (ordinal, value) in (0..).zip(history.preamble.words()) {
             AsmEditSet::patch_tagged_i64(bytes, start, ordinal, 0x04, value)?;
         }
     }
@@ -583,136 +284,40 @@ pub(super) fn patch_history_states(
     Ok(())
 }
 
-pub(super) fn patch_sketch_points(
-    bytes: &mut [u8],
-    edits: &[SketchPointEdit],
-) -> Result<(), CodecError> {
-    for edit in edits {
-        let record_offset = edit.offset;
-        let coordinate_offset = edit.coordinate_offset;
-        let coordinates = &edit.coordinates;
-        let start = usize::try_from(record_offset)
-            .ok()
-            .and_then(|record| record.checked_add(index_from_u32(coordinate_offset)))
-            .ok_or_else(|| {
-                CodecError::Malformed("sketch-point offset exceeds address space".into())
-            })?;
-        let payload = bytes.get_mut(start..start + 16).ok_or_else(|| {
-            CodecError::Malformed("sketch-point coordinate payload is outside BulkStream".into())
-        })?;
-        payload[..8].copy_from_slice(&(coordinates.u / LEN_TO_MM).to_le_bytes());
-        payload[8..].copy_from_slice(&(coordinates.v / LEN_TO_MM).to_le_bytes());
-    }
-    Ok(())
-}
-
 pub(crate) fn patch_sketch_curves(
     bytes: &mut [u8],
     edits: &[SketchCurveEdit],
 ) -> Result<(), CodecError> {
     for edit in edits {
-        let record_offset = edit.offset;
-        let geometry_offset = edit.geometry_offset;
-        let geometry = &edit.geometry;
-        let start = usize::try_from(record_offset)
-            .ok()
-            .and_then(|record| record.checked_add(index_from_u32(geometry_offset)))
-            .ok_or_else(|| {
+        let start =
+            usize::try_from(member_offset(edit.offset, edit.geometry_offset)?).map_err(|_| {
                 CodecError::Malformed("sketch-curve offset exceeds address space".into())
             })?;
-        let (values, scalar_count) = match geometry {
-            SketchCurveGeometry::Line {
-                start: line_start,
-                end,
-                direction,
-                normal,
-            } => {
-                let line_start = line_start.get();
-                let end = end.get();
-                let direction = direction.as_raw();
-                let normal = normal.as_raw();
-                let scalar_count = line_scalar_count(bytes, start)?;
-                if scalar_count == 9 && (normal.x != 0.0 || normal.y != 0.0 || normal.z != 1.0) {
-                    return Err(CodecError::NotImplemented(
-                        "F3D compact planar-line edits require the implicit +Z normal".into(),
-                    ));
-                }
-                (
-                    [
-                        line_start.x / LEN_TO_MM,
-                        line_start.y / LEN_TO_MM,
-                        line_start.z / LEN_TO_MM,
-                        (end.x - line_start.x) / LEN_TO_MM,
-                        (end.y - line_start.y) / LEN_TO_MM,
-                        (end.z - line_start.z) / LEN_TO_MM,
-                        direction.x,
-                        direction.y,
-                        direction.z,
-                        normal.x,
-                        normal.y,
-                        normal.z,
-                    ],
-                    scalar_count,
-                )
-            }
-            SketchCurveGeometry::Conic { .. } => {
+        if let SketchCurveGeometry::Nurbs { geometry, .. } = &edit.geometry {
+            patch_sketch_nurbs(
+                bytes,
+                start,
+                geometry.fit_tolerance().get(),
+                geometry.knots(),
+                geometry.poles(),
+            )?;
+            continue;
+        }
+        let values = sketch_curve_scalars(&edit.geometry).ok_or_else(|| {
+            CodecError::NotImplemented("F3D sketch conic and ellipse edits have no writer".into())
+        })?;
+        let mut scalar_count = values.len();
+        if let SketchCurveGeometry::Line { normal, .. } = &edit.geometry {
+            let normal = normal.as_raw();
+            scalar_count = line_scalar_count(bytes, start)?;
+            if scalar_count == 9 && [normal.x, normal.y, normal.z] != [0.0, 0.0, 1.0] {
                 return Err(CodecError::NotImplemented(
-                    "F3D sketch conic edits have no writer".into(),
+                    "F3D compact planar-line edits require the implicit +Z normal".into(),
                 ));
             }
-            SketchCurveGeometry::Arc {
-                center,
-                normal,
-                reference_direction,
-                radius,
-                start_angle,
-                end_angle,
-            } => {
-                let center = center.as_raw();
-                let normal = normal.as_raw();
-                let reference_direction = reference_direction.as_raw();
-                (
-                    [
-                        center.x / LEN_TO_MM,
-                        center.y / LEN_TO_MM,
-                        center.z / LEN_TO_MM,
-                        normal.x,
-                        normal.y,
-                        normal.z,
-                        reference_direction.x,
-                        reference_direction.y,
-                        reference_direction.z,
-                        radius.get() / LEN_TO_MM,
-                        start_angle.get(),
-                        end_angle.get(),
-                    ],
-                    12,
-                )
-            }
-            SketchCurveGeometry::Ellipse { .. } => {
-                return Err(CodecError::NotImplemented(
-                    "F3D sketch ellipse edits have no writer".into(),
-                ));
-            }
-            SketchCurveGeometry::Nurbs { geometry, .. } => {
-                let knots = geometry.knots();
-                patch_sketch_nurbs(
-                    bytes,
-                    start,
-                    geometry.fit_tolerance().get(),
-                    knots,
-                    geometry.poles(),
-                )?;
-                continue;
-            }
-        };
-        let payload = bytes
-            .get_mut(start..start + scalar_count * 8)
-            .ok_or_else(|| {
-                CodecError::Malformed("sketch-curve analytic payload is outside BulkStream".into())
-            })?;
+        }
         for (ordinal, value) in values.into_iter().take(scalar_count).enumerate() {
-            payload[ordinal * 8..ordinal * 8 + 8].copy_from_slice(&value.to_le_bytes());
+            AsmEditSet::patch_f64_payload(bytes, start + ordinal * 8, value)?;
         }
     }
     Ok(())
@@ -736,8 +341,9 @@ fn line_scalar_count(bytes: &[u8], values_at: usize) -> Result<usize, CodecError
             return Ok(12);
         }
     }
-    if bytes.get(marker_at) == Some(&1) && bytes.get(marker_at + 5..marker_at + 11) == Some(&[0; 6])
-    {
+    if [false, true].iter().any(|&typed| {
+        cadmpeg_f3d_native::bytes::local_reference_target(bytes, marker_at, typed).is_some()
+    }) {
         return Ok(9);
     }
     Err(CodecError::Malformed(
@@ -750,10 +356,14 @@ fn patch_sketch_nurbs(
     start: usize,
     fit_tolerance: f64,
     knots: &[f64],
-    poles: &crate::records::sketch_geometry::SketchNurbsPoles,
+    poles: &cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles,
 ) -> Result<(), CodecError> {
-    let fit_at = start + 94;
-    let knots_at = start + 114;
+    let shift = start
+        .checked_sub(133)
+        .ok_or_else(|| CodecError::Malformed("sketch NURBS starts before its record".into()))?;
+    let (_, _, members) = crate::design::decode::sketch::read_sketch_nurbs(&bytes[shift..], shift)?
+        .ok_or_else(|| CodecError::Malformed("sketch NURBS payload has no form".into()))?;
+    let (fit_at, knots_at) = (shift + members.fit_tolerance, shift + members.knots + 12);
     let weights_header = knots_at + knots.len() * 8;
     let weights_at = weights_header + 12;
     let points_header = weights_at + poles.weights().len() * 8;
@@ -782,98 +392,4 @@ fn patch_sketch_nurbs(
         }
     }
     Ok(())
-}
-
-pub(super) fn patch_sketch_relations(
-    bytes: &mut [u8],
-    edits: &[Vec<ByteEdit>],
-) -> Result<(), CodecError> {
-    for edit in edits {
-        for member in edit {
-            patch_bytes_at(bytes, member.offset, &member.value, "sketch-relation value")?;
-        }
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{patch_material_assignments, patch_sketch_curves};
-    use crate::records::references::DesignMaterialAssignment;
-    use cadmpeg_core::serde_erase::json;
-
-    const SUFFIX_AT: usize = 0;
-    const ENTITY_ID_AT: usize = 8;
-    const VISUAL_GUID_AT: usize = 18;
-    const PHYSICAL_TOKEN_AT: usize = 90;
-
-    fn utf16(value: &str) -> Vec<u8> {
-        value.encode_utf16().flat_map(u16::to_le_bytes).collect()
-    }
-
-    fn assignment_document(located: bool) -> serde_json::Value {
-        let mut document = cadmpeg_core::json!({
-            "id": "material#0",
-            "asm_body_key": 42,
-            "asm_body_key_offset": 200,
-            "entity_suffix_offset": SUFFIX_AT,
-            "entity_id": "0_985",
-            "entity_id_offset": ENTITY_ID_AT,
-            "visual_guid": "11111111-2222-3333-4444-555555555555",
-            "visual_guid_offset": VISUAL_GUID_AT,
-            "physical_token": "Prism-002"
-        });
-        if located {
-            document["physical_token_offset"] = PHYSICAL_TOKEN_AT.into();
-        }
-        document
-    }
-
-    #[test]
-    fn every_admitted_material_physical_token_is_patched_into_the_source_bytes() {
-        let error = json::from_value::<DesignMaterialAssignment>(assignment_document(false))
-            .expect_err("a token the patch cannot write is not admitted")
-            .to_string();
-        assert!(error.contains("physical_token"), "{error}");
-        assert!(error.contains("physical_token_offset"), "{error}");
-
-        let assignment: DesignMaterialAssignment =
-            json::from_value(assignment_document(true)).expect("located material token");
-        let mut bytes = vec![0u8; 128];
-        patch_material_assignments(&mut bytes, std::slice::from_ref(&assignment))
-            .expect("patch material assignment");
-        let token = utf16("Prism-002");
-        assert_eq!(
-            &bytes[PHYSICAL_TOKEN_AT..PHYSICAL_TOKEN_AT + token.len()],
-            &token[..]
-        );
-        assert_eq!(&bytes[ENTITY_ID_AT..VISUAL_GUID_AT], &utf16("0_985")[..]);
-        assert_eq!(&bytes[SUFFIX_AT..SUFFIX_AT + 8], &985u64.to_le_bytes()[..]);
-    }
-
-    #[test]
-    fn a_sketch_ellipse_edit_is_refused_and_leaves_the_bytes() {
-        let geometry = crate::records::sketch_geometry::SketchCurveGeometry::ellipse(
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            [
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
-            ],
-            [20.0, 10.0],
-            [0.0, 1.0],
-        )
-        .unwrap();
-        let mut bytes = vec![0; 256];
-        let error = patch_sketch_curves(
-            &mut bytes,
-            &[crate::writer::patch::edits::SketchCurveEdit {
-                offset: 0,
-                geometry_offset: 133,
-                geometry,
-            }],
-        )
-        .expect_err("ellipse edits have no writer");
-        assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
-        assert!(bytes.iter().all(|byte| *byte == 0));
-    }
 }

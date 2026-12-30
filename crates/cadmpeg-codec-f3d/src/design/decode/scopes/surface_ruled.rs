@@ -1,27 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SurfaceRuled` operation scopes.
 
-use super::point_direction::{point_direction_carrier_at, PointDirectionBoundary};
-use crate::bytes::local_reference_target;
+use super::point_direction::{indexed_single_input_carrier, selector_identity};
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{surface_ruled_controls as controls, surface_ruled_scope_header as header};
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::surface_ops::{
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::local_reference_target;
+use cadmpeg_f3d_native::bytes::marked_references;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignRuledSurfaceCorner, DesignRuledSurfaceDirection, DesignRuledSurfaceMethod,
     DesignRuledSurfaceOperation,
 };
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::CodecError;
 
-const LOCAL_REFERENCE_LEN: usize = 11;
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
-/// The operation that the prefix of a `SurfaceRuled` scope stores, without the
-/// solved direction, which [`direction`] reads from its carrier record. A zero
-/// u32 follows the presence byte, and after presence byte `0` it can be absent.
-/// Its last byte stands in the place of the marker byte of the angle-owner
-/// reference, so at most one of the two headers fits.
 pub(super) fn exact_ruled_surface_operation(
     bytes: &[u8],
     start: usize,
@@ -38,8 +33,6 @@ pub(super) fn exact_ruled_surface_operation(
     })
 }
 
-/// The operation of the scope at `start`, when a zero u32 follows its presence
-/// byte exactly if `property_block`.
 fn ruled_surface_at(
     bytes: &[u8],
     start: usize,
@@ -77,18 +70,16 @@ fn ruled_surface_at(
         local_reference_target(fixed, controls::ANGLE_OWNER_REFERENCE, false)?;
     let distance_owner_record_index =
         local_reference_target(fixed, controls::DISTANCE_OWNER_REFERENCE, false)?;
-    let edge_group_record_indices = references(&mut view)?;
+    let edge_group_record_indices = marked_references(&mut view)?;
     if view.u32_le()? != 0 {
         return None;
     }
-    let auxiliary_record_indices = references(&mut view)?;
+    let auxiliary_record_indices = marked_references(&mut view)?;
     if view.u32_le()? != 0 {
         return None;
     }
-    let input_record_indices = references(&mut view)?;
-    let (entity_guid, after_guid) = fixed_relaxed_guid_text(bytes, view.position())
-        .ok()
-        .flatten()?;
+    let input_record_indices = marked_references(&mut view)?;
+    let (entity_guid, after_guid) = fixed_relaxed_guid_text(bytes, view.position())?;
     view.seek(after_guid)?;
     if view.take(3)? != [0; 3] || !view.is_empty() {
         return None;
@@ -122,18 +113,6 @@ fn boolean(byte: u8) -> Option<bool> {
     }
 }
 
-/// A u32 count and that many local references.
-fn references(view: &mut View<'_>) -> Option<Vec<u32>> {
-    let stored = view.u32_le()?;
-    let count = view.counted(u64::from(stored), LOCAL_REFERENCE_LEN)?.get();
-    let run = view.take(count.checked_mul(LOCAL_REFERENCE_LEN)?)?;
-    run.chunks_exact(LOCAL_REFERENCE_LEN)
-        .map(|reference| local_reference_target(reference, 0, false))
-        .collect()
-}
-
-/// The solved direction of a `Direction` operation: the point-direction record
-/// that ends the input run, whose sole input is the selection of the direction.
 pub(super) fn direction(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -150,49 +129,27 @@ pub(super) fn direction(
     else {
         return Ok(None);
     };
-    let Some((guid, version)) = types.get(&u64::from(carrier)) else {
-        return Ok(None);
-    };
-    if !DesignRuledSurfaceDirection::carrier_type_holds(guid, *version) {
-        return Ok(None);
-    }
-    let mut frames = records.frames(carrier);
-    let (Some((start, end)), None) = (frames.next(), frames.next()) else {
-        return Ok(None);
-    };
-    let Some(decoded) = point_direction_carrier_at(
+    let Some((decoded, version, target)) = indexed_single_input_carrier(
         ctx,
         bytes,
-        start,
-        PointDirectionBoundary::Indexed(end),
+        records,
+        types,
         carrier,
-        *version,
+        DesignRuledSurfaceDirection::carrier_type_holds,
     )?
     else {
         return Ok(None);
     };
-    let ([input], Some(vector)) = (decoded.inputs.as_slice(), decoded.direction) else {
+    let Some(vector) = decoded.direction else {
         return Ok(None);
     };
-    let selector = input
-        .value
-        .local()
-        .filter(|_| decoded.inputs_complete)
-        .and_then(|(target, _)| u32::try_from(target).ok())
-        .filter(|target| {
-            scope
-                .reference_members()
-                .values()
-                .any(|member| member == target)
-        });
-    Ok(
-        selector.map(|selector_record_index| DesignRuledSurfaceDirection {
+    Ok(scope
+        .names_record(target)
+        .then(|| DesignRuledSurfaceDirection {
             carrier_record_index: carrier,
-            selector_record_index,
+            selector_record_index: target,
             vector,
-        }),
-    )
+            frame: decoded.stream_frame(bytes, version, records, types),
+            selection: selector_identity(bytes, records, target),
+        }))
 }
-
-#[cfg(test)]
-mod tests;

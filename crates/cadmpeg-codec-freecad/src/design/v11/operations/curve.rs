@@ -26,10 +26,8 @@ use super::{
     OperationFamily, Stating, UnitVector3,
 };
 
-const FULL_TURN_TOLERANCE: f64 = 1e-9;
+use crate::native::FULL_TURN_RAD;
 
-/// The design curve of `read`, and whether a stored operand is not in it. A
-/// curve that no definition holds has its operands as options.
 pub(super) fn state(
     read: &ReadCurve,
     stating: &Stating<'_>,
@@ -125,7 +123,6 @@ pub(super) fn state(
     (curve(definition, NativeOptions::new()), false)
 }
 
-/// The arc about the z axis of the object's frame. A whole turn is a circle.
 fn circle(
     stating: &Stating<'_>,
     radius: PositiveLength,
@@ -147,7 +144,7 @@ fn circle(
             ))
         };
         let turn = (angles[1].get() - angles[0].get()).rem_euclid(TAU);
-        if turn <= FULL_TURN_TOLERANCE || TAU - turn <= FULL_TURN_TOLERANCE {
+        if turn <= FULL_TURN_RAD || TAU - turn <= FULL_TURN_RAD {
             return Some(CurveValue::Circle {
                 center,
                 normal,
@@ -208,8 +205,6 @@ fn circle(
     }
 }
 
-/// The point at `position` in `frame`, whose coordinates are the properties
-/// `names`.
 fn point(
     stating: &Stating<'_>,
     frame: Option<&Construction<kinds::Frame>>,
@@ -254,7 +249,7 @@ fn input(
         role: Some(InputRole { subject, relation }),
         reference,
         value,
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 
@@ -280,13 +275,11 @@ fn identity() -> Construction<kinds::Frame> {
 
 fn curve(definition: CurveDefinition, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Curve(Box::new(CurveFeature {
-        definition,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..CurveFeature::new(definition)
     }))
 }
 
-/// The design helix of `read`, and whether a stored operand is not in it.
 pub(super) fn helix(
     read: &ReadHelix,
     stating: &Stating<'_>,
@@ -348,7 +341,6 @@ pub(super) fn helix(
         );
     }
     let definition = CurveDefinition::Helix(Helix {
-        placement: stating.frame(losses).unwrap_or_else(identity),
         start: Some(HelixStart::Radius {
             radius: Some(RadialDimension::Radius(stating.dimension(
                 "Radius",
@@ -357,14 +349,12 @@ pub(super) fn helix(
             ))),
             angle: Some(Dimension::Literal(Angle::ZERO)),
         }),
-        shape,
         hand: Some(Dimension::Literal(hand)),
+        ..Helix::new(stating.frame(losses).unwrap_or_else(identity), shape)
     });
     (curve(definition, native_options), unstated)
 }
 
-/// The design intersection of the two shapes of `read`, and whether a stored
-/// operand is not in it.
 pub(super) fn section(
     read: &ReadSection,
     stating: &Stating<'_>,
@@ -393,7 +383,6 @@ pub(super) fn section(
     (curve(definition, native_options), false)
 }
 
-/// The design projection of `read`, and whether a stored operand is not in it.
 pub(super) fn projection(
     read: &ReadProjection,
     stating: &Stating<'_>,

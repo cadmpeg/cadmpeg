@@ -7,7 +7,6 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PlacedPcurve,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
@@ -17,6 +16,7 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -30,20 +30,12 @@ fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &st
     mint(format!("test:model:placed-trim#{key}")).unwrap()
 }
 
-/// A sheet on the unit cylinder about `z` under a uniform scale of 2, over
-/// the basis parameters `u ∈ [0, π/2]` and `v ∈ [0, 1]`. Each coedge has a
-/// placed line pcurve under the identity map that lies `0.25` above its side
-/// in `v`. The pcurves lie off their edges, and the placement is no proper
-/// rigid move, so the face does not mesh, and its trim curves can come only
-/// from the placed pcurves, each the edge curve's image on the angle branch
-/// of its pcurve.
 fn scaled_patch() -> CadIr {
     let offset = 0.25;
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: id(SurfaceId::mint, "surface"),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+    ir.geometry.surfaces.push(Surface::new(
+        id(SurfaceId::mint, "surface"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
             PlacedSurface::try_new(
                 Box::new(SolvedSurfaceGeometry::Cylinder(
                     CylinderSurface::try_new(
@@ -63,7 +55,7 @@ fn scaled_patch() -> CadIr {
             )
             .unwrap(),
         )),
-    });
+    ));
     let corners = [
         ("a", Point3::new(2.0, 0.0, 0.0)),
         ("b", Point3::new(0.0, 2.0, 0.0)),
@@ -73,14 +65,12 @@ fn scaled_patch() -> CadIr {
     for (key, position) in corners {
         ir.geometry.points.push(Point::new(
             id(PointId::mint, key),
-            cadmpeg_ir::units::FinitePoint3::new(position).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).unwrap(),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, key),
-            point: id(PointId::mint, key),
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(id(VertexId::mint, key), id(PointId::mint, key)));
     }
     let circle = |height: f64| {
         SolvedCurveGeometry::Circle(
@@ -98,7 +88,6 @@ fn scaled_patch() -> CadIr {
             LineCurve::try_new(Point3::new(x, y, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         )
     };
-    // (side, curve, edge range, ends, coedge sense, pcurve origin, pcurve direction)
     let sides = [
         (
             "bottom",
@@ -138,20 +127,19 @@ fn scaled_patch() -> CadIr {
         ),
     ];
     for (side, curve, range, [start, end], sense, origin, direction) in sides {
-        ir.geometry.curves.push(Curve {
-            id: id(CurveId::mint, side),
-            source_object: None,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(curve),
-        });
+        ir.geometry.curves.push(Curve::new(
+            id(CurveId::mint, side),
+            CurveGeometry::Solved(curve),
+        ));
         ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, side),
-            carrier: EdgeCarrier::new(Some(id(CurveId::mint, side)), Some(range)).unwrap(),
             ends: Some(EdgeEnds::new(
                 id(VertexId::mint, start),
                 id(VertexId::mint, end),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id(EdgeId::mint, side),
+                EdgeCarrier::new(Some(id(CurveId::mint, side)), Some(range)).unwrap(),
+            )
         });
         ir.geometry.pcurves.push(Pcurve {
             id: id(PcurveId::mint, side),
@@ -171,17 +159,17 @@ fn scaled_patch() -> CadIr {
             metadata: PcurveMetadata::general(None, None, None),
         });
         ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, side),
-            owner_loop: id(LoopId::mint, "loop"),
-            edge: id(EdgeId::mint, side),
-            radial_next: id(CoedgeId::mint, side),
-            sense,
             pcurves: vec![PcurveUse {
-                pcurve: id(PcurveId::mint, side),
-                isoparametric: None,
                 parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
+                ..PcurveUse::new(id(PcurveId::mint, side))
             }],
-            use_curve: None,
+            ..Coedge::new(
+                id(CoedgeId::mint, side),
+                id(LoopId::mint, "loop"),
+                id(EdgeId::mint, side),
+                id(CoedgeId::mint, side),
+                sense,
+            )
         });
     }
     ir.geometry.loops.push(Loop {
@@ -198,16 +186,13 @@ fn scaled_patch() -> CadIr {
             .unwrap(),
         ),
     });
-    ir.geometry.faces.push(Face {
-        id: id(FaceId::mint, "face"),
-        shell: id(ShellId::mint, "shell"),
-        surface: id(SurfaceId::mint, "surface"),
-        sense: Sense::Forward,
-        loops: FaceLoops::classified(id(LoopId::mint, "loop"), Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(Face::new(
+        id(FaceId::mint, "face"),
+        id(ShellId::mint, "shell"),
+        id(SurfaceId::mint, "surface"),
+        Sense::Forward,
+        FaceLoops::classified(id(LoopId::mint, "loop"), Vec::new()),
+    ));
     ir.geometry.shells.push(Shell::new(
         id(ShellId::mint, "shell"),
         id(RegionId::mint, "region"),
@@ -218,13 +203,8 @@ fn scaled_patch() -> CadIr {
         vec![id(ShellId::mint, "shell")],
     ));
     ir.geometry.bodies.push(Body {
-        id: id(BodyId::mint, "sheet"),
-        kind: BodyKind::Sheet,
-        transform: None,
         name: Some("Patch".to_owned()),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(id(BodyId::mint, "sheet"), BodyKind::Sheet)
     });
     ir.finalize();
     ir

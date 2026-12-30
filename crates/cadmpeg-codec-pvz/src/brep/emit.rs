@@ -7,73 +7,61 @@
 //! is turned (see [`topology::resolve`]); coedge senses and pcurve ranges
 //! follow that traversal.
 
-use cadmpeg_ir::math::array::cross;
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_ir::math::array::{cross, distance, dot, norm, scale};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry as IrCurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry as IrSurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, LoopId, PcurveId, PointId, RegionId,
     ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, ParameterInterval, PcurveUse, Point, Region, Sense, Shell, Vertex,
+    LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
-use super::eval::{curve_interval, dot, nearest_distance, norm, scale};
+use super::eval::{curve_interval, nearest_distance};
 use super::frames::{self, CarrierRefusal, CurveChart, SurfaceChart, UvMap, MILLIMETRES_PER_METRE};
 use super::model::{CurveGeometry, ExactModel, SurfaceGeometry, Vec2, Vec3};
-use super::resolve::{domain_point, PcurveSlot, ENDPOINT_TOLERANCE};
+use super::residue;
+use super::resolve::{domain_point, PcurveSlot};
 use super::topology::{self, Topology};
-use crate::loss::PvzLossCode;
+use crate::loss::{LossTally, PvzLossCode};
+use crate::tolerance::ENDPOINT_TOLERANCE;
 
-/// Factor between a measured endpoint residual and the face tolerance that
-/// admits it.
 const RESIDUAL_MARGIN: f64 = 1.5;
-/// Factor between the spread of the ends joined into a vertex and the
-/// vertex tolerance.
 const SPREAD_MARGIN: f64 = 1.5;
-/// Chord midpoints of one polyline pcurve that its fit tolerance is
-/// measured at.
 const CHORD_SAMPLES: usize = 64;
-/// Loop samples of a face that vote on the side of its embedded B-spline.
 const SIDE_SAMPLES: usize = 16;
-/// Smallest `|n·n'|` of two unit normals that votes on the side.
 const SIDE_AGREEMENT: f64 = 0.5;
-/// Pcurve-domain distance between the ends of a pcurve above which a coedge
-/// on a collapsed edge spans a chart singularity.
 const DOMAIN_EXTENT_TOLERANCE: f64 = 1.0e-9;
 
-/// Destination of the neutral records of one exact stream.
 pub(crate) struct Sink<'s> {
-    /// Neutral topology the records are appended to.
-    pub(crate) geometry: &'s mut cadmpeg_ir::document::Topology,
-    /// Exactness and provenance of the records.
+    pub(crate) geometry: &'s mut cadmpeg_ir::brep::Topology,
     pub(crate) annotations: &'s mut AnnotationBuilder,
-    /// Losses of the stream.
     pub(crate) losses: &'s mut Vec<LossNote>,
-    /// Source stream that provenance offsets refer to.
     pub(crate) stream: &'s StreamHandle,
-    /// Name of the geometry member that holds the stream.
     pub(crate) member: &'s str,
 }
 
-/// Identities of the records of one exact stream, keyed under `scope`.
 struct Ids<'k> {
     scope: &'k IdentityKey,
 }
@@ -109,7 +97,6 @@ impl Ids<'_> {
         )
     }
 
-    /// The body of the open shells of a stream that also has closed shells.
     fn sheet_body(&self) -> BodyId {
         BodyId::compose(
             &cadmpeg_ir::identity_namespace!("pvz", "model", "body"),
@@ -122,7 +109,6 @@ impl Ids<'_> {
     }
 }
 
-/// Arena lengths before the stream's records were appended.
 #[derive(Debug, Clone, Copy)]
 struct Arenas {
     loops: usize,
@@ -130,42 +116,16 @@ struct Arenas {
     faces: usize,
 }
 
-/// How the coedges of one face carry pcurves into its neutral surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum PcurveTransfer {
-    /// The pcurves of the face slot, through this map.
     Mapped(UvMap),
-    /// No pcurve is written.
     Omitted,
 }
 
-/// The neutral carrier of one face.
 struct FaceCarrier {
     geometry: SolvedSurfaceGeometry,
     transfer: PcurveTransfer,
-    /// Sign of the domain normal against the neutral surface normal.
     side: f64,
-}
-
-/// Counts that become one loss note per code.
-#[derive(Default)]
-struct LossTally {
-    counts: BTreeMap<PvzLossCode, usize>,
-}
-
-impl LossTally {
-    fn add(&mut self, code: PvzLossCode, count: usize) {
-        if count > 0 {
-            *self.counts.entry(code).or_default() += count;
-        }
-    }
-
-    fn notes(self, sink: &mut Sink<'_>) {
-        for (code, count) in self.counts {
-            sink.losses
-                .push(code.note(code.tally_message(sink.member, count)));
-        }
-    }
 }
 
 fn finite_point(value: Vec3) -> Result<FinitePoint3, CodecError> {
@@ -178,9 +138,6 @@ fn annotation_error(error: impl std::fmt::Display) -> CodecError {
     CodecError::malformed(format_args!("pvz exact annotation: {error}"))
 }
 
-/// Writes the neutral B-rep of `exact` and returns its bodies: a solid body
-/// of the closed shells and a sheet body of the open shells, the solid
-/// first. A stream without a face that has a loop has no body.
 pub(crate) fn emit(
     ctx: &DecodeContext<'_>,
     exact: &ExactModel,
@@ -190,7 +147,6 @@ pub(crate) fn emit(
     emit_with_work(ctx, exact, scope, sink, topology::work_limit(exact))
 }
 
-/// [`emit`] with the derived-search work limit `work`.
 fn emit_with_work(
     ctx: &DecodeContext<'_>,
     exact: &ExactModel,
@@ -198,16 +154,26 @@ fn emit_with_work(
     sink: &mut Sink<'_>,
     work: usize,
 ) -> Result<Vec<BodyId>, CodecError> {
+    sink.losses
+        .extend(residue::unread_records(ctx, exact, sink.member)?);
+    sink.losses
+        .extend(residue::unknown_bits(ctx, exact, sink.member)?);
+    sink.losses
+        .extend(residue::unbounded_faces(ctx, exact, sink.member)?);
     let mut tally = LossTally::default();
     tally.add(PvzLossCode::ExactRecordUninterpreted, exact.opaque.len());
-    let unbounded = exact
-        .faces
-        .iter()
-        .filter(|face| face.loops.is_empty())
-        .count();
-    tally.add(PvzLossCode::ExactFaceUnboundedOmitted, unbounded);
-    if unbounded == exact.faces.len() {
-        tally.notes(sink);
+    if exact.faces.iter().all(|face| face.loops.is_empty()) {
+        let face_id = |index| Ids { scope }.face(Ids::pair(index, 0));
+        sink.losses.extend(residue::left_out_faces(
+            ctx,
+            exact,
+            sink.member,
+            None,
+            None,
+            face_id,
+        )?);
+        sink.losses
+            .extend(tally.notes(&format!("geometry member {:?}: ", sink.member)));
         return Ok(Vec::new());
     }
     let topology = topology::resolve(exact, work)?;
@@ -222,8 +188,24 @@ fn emit_with_work(
         dropped: BTreeSet::new(),
     };
     let bodies = writer.write()?;
-    let Writer { tally, sink, .. } = writer;
-    tally.notes(sink);
+    let Writer {
+        tally, sink, ids, ..
+    } = writer;
+    let open = sink
+        .geometry
+        .bodies
+        .iter()
+        .find(|body| body.kind == BodyKind::Sheet && bodies.contains(&body.id));
+    sink.losses.extend(residue::left_out_faces(
+        ctx,
+        exact,
+        sink.member,
+        Some(&topology),
+        open.map(|body| &body.id),
+        |index| ids.face(Ids::pair(index, 0)),
+    )?);
+    sink.losses
+        .extend(tally.notes(&format!("geometry member {:?}: ", sink.member)));
     Ok(bodies)
 }
 
@@ -234,7 +216,6 @@ struct Writer<'w, 's, 'c, 'k> {
     ids: Ids<'k>,
     sink: &'w mut Sink<'s>,
     tally: LossTally,
-    /// Coedges left out of their loops, keyed by loop and position.
     dropped: BTreeSet<(usize, usize)>,
 }
 
@@ -278,8 +259,6 @@ impl Writer<'_, '_, '_, '_> {
         self.write_shells(first)
     }
 
-    /// The neutral carrier of every face with a loop, written to the surface
-    /// arena. A face without a loop bounds no region and has none.
     fn write_surfaces(&mut self) -> Result<Vec<Option<FaceCarrier>>, CodecError> {
         let mut carriers = Vec::new();
         for (index, face) in self.exact.faces.iter().enumerate() {
@@ -294,11 +273,10 @@ impl Writer<'_, '_, '_, '_> {
                 None => SolvedSurfaceGeometry::Unknown { record: None },
             };
             self.ctx.charge_entities(1, "pvz exact surface")?;
-            self.sink.geometry.surfaces.push(Surface {
-                id: id.clone(),
-                geometry: IrSurfaceGeometry::Solved(geometry),
-                source_object: None,
-            });
+            self.sink.geometry.surfaces.push(Surface::new(
+                id.clone(),
+                IrSurfaceGeometry::Solved(geometry),
+            ));
             self.sink.annotations.note(
                 &id,
                 self.sink.stream,
@@ -320,7 +298,6 @@ impl Writer<'_, '_, '_, '_> {
         Ok(carriers)
     }
 
-    /// Chooses the neutral carrier of a face and how its pcurves transfer.
     fn face_carrier(&mut self, index: usize) -> Result<Option<FaceCarrier>, CodecError> {
         let face = &self.exact.faces[index];
         let slot = self.topology.faces[index].slot;
@@ -378,7 +355,13 @@ impl Writer<'_, '_, '_, '_> {
             },
             (geometry, Some(PcurveSlot::Secondary)) => {
                 if edgeless {
-                    return Ok(self.embedded_fallback(index, CarrierRefusal::Untyped, embedded()));
+                    return Ok(self.embedded_fallback(
+                        index,
+                        CarrierRefusal::Frame(
+                            "an analytic face with secondary pcurves has an edgeless coedge",
+                        ),
+                        embedded(),
+                    ));
                 }
                 if let SurfaceGeometry::Torus(torus) = geometry {
                     if norm(torus.major_cos) <= norm(torus.minor_cos) {
@@ -421,7 +404,6 @@ impl Writer<'_, '_, '_, '_> {
         })
     }
 
-    /// The embedded B-spline as the face carrier, with the secondary pcurves.
     fn embedded_fallback(
         &mut self,
         index: usize,
@@ -462,11 +444,6 @@ impl Writer<'_, '_, '_, '_> {
         }
     }
 
-    /// Sign of the embedded B-spline normal against the neutral analytic
-    /// normal: the majority over up to [`SIDE_SAMPLES`] loop samples of the
-    /// face where both normals exist and agree or disagree by at least
-    /// [`SIDE_AGREEMENT`]. A sample where a normal vanishes, such as a cone
-    /// apex, does not vote.
     fn secondary_side(&self, index: usize, chart: &SurfaceChart) -> Result<f64, CodecError> {
         let face = &self.exact.faces[index];
         let points: Vec<Vec2> = self.topology.faces[index]
@@ -520,10 +497,6 @@ impl Writer<'_, '_, '_, '_> {
         Ok(if votes < 0 { -1.0 } else { 1.0 })
     }
 
-    /// Coedges on a collapsed singular edge whose ends are one vertex, away
-    /// from a chart singularity: their face carrier takes no pcurve for them,
-    /// or their pcurve has no extent in the domain. A loop keeps at least one
-    /// coedge.
     fn degenerate_coedges(&self, carriers: &[Option<FaceCarrier>]) -> BTreeSet<(usize, usize)> {
         let mut dropped = BTreeSet::new();
         for (face, carrier) in self.topology.faces.iter().zip(carriers) {
@@ -544,7 +517,7 @@ impl Writer<'_, '_, '_, '_> {
                             == self.topology.slot_vertex.get(2 * edge + 1);
                         let extent = loop_topology.coedges[*position]
                             .uv_ends
-                            .map_or(0.0, |[start, end]| super::eval::distance(start, end));
+                            .map_or(0.0, |[start, end]| distance(start, end));
                         let singular_chart = matches!(carrier.transfer, PcurveTransfer::Mapped(_))
                             && extent > DOMAIN_EXTENT_TOLERANCE;
                         self.topology.singular_edges.contains(&edge)
@@ -565,8 +538,6 @@ impl Writer<'_, '_, '_, '_> {
         dropped
     }
 
-    /// Edges written for the coedges, in index order: each referenced edge
-    /// record, or the coincident partner it is written as.
     fn used_edges(&self) -> BTreeSet<usize> {
         self.exact
             .loops
@@ -609,19 +580,16 @@ impl Writer<'_, '_, '_, '_> {
             };
             let id = self.ids.curve(*edge);
             self.ctx.charge_entities(1, "pvz exact curve")?;
-            self.sink.geometry.curves.push(Curve {
-                id: id.clone(),
-                geometry: IrCurveGeometry::Solved(chart.geometry.clone()),
-                parameter_range: None,
-                source_object: None,
-            });
+            self.sink.geometry.curves.push(Curve::new(
+                id.clone(),
+                IrCurveGeometry::Solved(chart.geometry.clone()),
+            ));
             self.located(&id, record.offset, "0x14");
             charts.insert(*edge, chart);
         }
         Ok(charts)
     }
 
-    /// Writes edges and returns the vertices they bound.
     fn write_edges(
         &mut self,
         used: &BTreeSet<usize>,
@@ -638,6 +606,10 @@ impl Writer<'_, '_, '_, '_> {
             PvzLossCode::ExactEdgeUsesMerged,
             self.topology.partners.len(),
         );
+        self.tally.add(
+            PvzLossCode::ExactEdgePartnerAssumed,
+            self.topology.contested_partners,
+        );
         for edge in used {
             let record = &self.exact.edges[*edge];
             let start = self.topology.slot_vertex[2 * edge];
@@ -647,13 +619,12 @@ impl Writer<'_, '_, '_, '_> {
                     EdgeCarrier::Curve(self.ids.curve(*edge))
                 }
                 Some(chart) => {
-                    match curve_interval(&record.geometry).map(|range| chart.interval(range)) {
-                        Some(range) if range[0] <= range[1] => {
-                            let interval =
-                                ParameterInterval::new(range).map_err(CodecError::malformed)?;
-                            EdgeCarrier::Bounded(self.ids.curve(*edge), interval)
-                        }
-                        _ => EdgeCarrier::Curve(self.ids.curve(*edge)),
+                    match curve_interval(&record.geometry)
+                        .map(|range| chart.interval(range))
+                        .and_then(|range| ParameterInterval::new(range).ok())
+                    {
+                        Some(interval) => EdgeCarrier::Bounded(self.ids.curve(*edge), interval),
+                        None => EdgeCarrier::Curve(self.ids.curve(*edge)),
                     }
                 }
                 None => EdgeCarrier::Free,
@@ -662,8 +633,6 @@ impl Writer<'_, '_, '_, '_> {
             let merged = merged.contains(edge);
             self.ctx.charge_entities(1, "pvz exact edge")?;
             self.sink.geometry.edges.push(Edge {
-                id: id.clone(),
-                carrier,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     self.ids.vertex(start),
                     self.ids.vertex(end),
@@ -675,6 +644,7 @@ impl Writer<'_, '_, '_, '_> {
                         )
                     })
                     .flatten(),
+                ..Edge::new(id.clone(), carrier)
             });
             self.located(&id, record.offset, "0x14");
             if merged {
@@ -690,13 +660,11 @@ impl Writer<'_, '_, '_, '_> {
                 .edge(cadmpeg_ir::identity_key!("free").colon(Ids::pair(*loop_index, *position)));
             self.ctx.charge_entities(1, "pvz exact edge")?;
             self.sink.geometry.edges.push(Edge {
-                id: id.clone(),
-                carrier: EdgeCarrier::Free,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     self.ids.vertex(start),
                     self.ids.vertex(end),
                 )),
-                tolerance: None,
+                ..Edge::new(id.clone(), EdgeCarrier::Free)
             });
             self.derived(&id);
             vertices.extend([start, end]);
@@ -706,6 +674,12 @@ impl Writer<'_, '_, '_, '_> {
 
     fn write_vertices(&mut self, used: &BTreeSet<usize>) -> Result<(), CodecError> {
         for vertex in used {
+            if self.topology.unplaced.contains(vertex) {
+                return Err(CodecError::NotImplemented(format!(
+                    "exact-stream vertex {vertex} has no position: no edge at it has a curve that \
+                     evaluates, and no coedge at it has a pcurve that evaluates"
+                )));
+            }
             let point_id = self.ids.point(*vertex);
             let position = finite_point(self.topology.vertices[*vertex])?;
             let tolerance = (self.topology.vertex_spread[*vertex] * SPREAD_MARGIN)
@@ -719,9 +693,8 @@ impl Writer<'_, '_, '_, '_> {
             self.derived(&point_id);
             let id = self.ids.vertex(*vertex);
             self.sink.geometry.vertices.push(Vertex {
-                id: id.clone(),
-                point: point_id,
                 tolerance: cadmpeg_ir::scalar::PositiveLength::new(tolerance),
+                ..Vertex::new(id.clone(), point_id)
             });
             self.derived(&id);
             self.sink
@@ -732,7 +705,6 @@ impl Writer<'_, '_, '_, '_> {
         Ok(())
     }
 
-    /// Writes loops, coedges, pcurves, and faces.
     fn write_faces(&mut self, carriers: &[Option<FaceCarrier>]) -> Result<(), CodecError> {
         let first_coedge = self.sink.geometry.coedges.len();
         let mut open_loops = 0;
@@ -839,17 +811,18 @@ impl Writer<'_, '_, '_, '_> {
                         }
                         self.ctx.charge_entities(1, "pvz exact coedge")?;
                         self.sink.geometry.coedges.push(Coedge {
-                            id: coedge_id.clone(),
-                            owner_loop: loop_id.clone(),
-                            edge: edge_id.clone(),
-                            radial_next: coedge_id.clone(),
-                            sense: if along {
-                                Sense::Forward
-                            } else {
-                                Sense::Reversed
-                            },
                             pcurves,
-                            use_curve: None,
+                            ..Coedge::new(
+                                coedge_id.clone(),
+                                loop_id.clone(),
+                                edge_id.clone(),
+                                coedge_id.clone(),
+                                if along {
+                                    Sense::Forward
+                                } else {
+                                    Sense::Reversed
+                                },
+                            )
                         });
                         self.located(&coedge_id, source.offset, "0x11");
                         ring.push(coedge_id);
@@ -887,14 +860,14 @@ impl Writer<'_, '_, '_, '_> {
                 };
                 self.ctx.charge_entities(1, "pvz exact face")?;
                 self.sink.geometry.faces.push(Face {
-                    id: face_id.clone(),
-                    shell: self.ids.shell(0),
-                    surface: self.ids.surface(index),
-                    sense,
-                    loops,
-                    name: None,
-                    color: None,
                     tolerance,
+                    ..Face::new(
+                        face_id.clone(),
+                        self.ids.shell(0),
+                        self.ids.surface(index),
+                        sense,
+                        loops,
+                    )
                 });
                 self.located(&face_id, record.offset, "0x13");
                 if !face_topology.side_derived {
@@ -990,71 +963,97 @@ impl Writer<'_, '_, '_, '_> {
             DirectedParameterRange::from_finite_endpoints(ends).ok()
         });
         Ok(PcurveUse {
-            pcurve: id,
-            isoparametric: None,
             parameter_range,
+            ..PcurveUse::new(id)
         })
     }
 
-    /// Groups the neutral faces into shells by shared edges and writes shells,
-    /// regions, and the body. A shell is closed where it uses an edge and each
-    /// edge it uses, other than a singular one, has two uses.
     fn write_shells(&mut self, first: Arenas) -> Result<Vec<BodyId>, CodecError> {
         let geometry = &self.sink.geometry;
         let faces = &geometry.faces[first.faces..];
         let loops = &geometry.loops[first.loops..];
         let coedges = &geometry.coedges[first.coedges..];
         let shell_of_face = connected_faces(faces, loops, coedges, &[], Join::Edge);
-        let face_shells: BTreeMap<&FaceId, usize> = faces
+        let face_shells: HashMap<&FaceId, usize, FastBuildHasher> = faces
             .iter()
             .map(|face| &face.id)
             .zip(shell_of_face.iter().copied())
             .collect();
-        let loop_shells: BTreeMap<&LoopId, usize> = loops
-            .iter()
-            .filter_map(|loop_| Some((&loop_.id, *face_shells.get(&loop_.face)?)))
-            .collect();
-        let mut uses: BTreeMap<&EdgeId, (usize, usize)> = BTreeMap::new();
-        for coedge in coedges {
-            if let Some(&shell) = loop_shells.get(&coedge.owner_loop) {
-                uses.entry(&coedge.edge).or_insert((shell, 0)).1 += 1;
-            }
-        }
+        let loop_shells = loops_from_faces(&face_shells, loops);
         let singular: BTreeSet<EdgeId> = self
             .topology
             .singular_edges
             .iter()
             .map(|edge| self.ids.edge(*edge))
             .collect();
-        let mut closed = vec![None; faces.len()];
-        closed.truncate(shell_of_face.iter().max().map_or(0, |last| last + 1));
-        for (edge, (shell, uses)) in uses {
-            let closed = closed[shell].get_or_insert(true);
-            *closed &= uses == 2 || singular.contains(edge);
+        let shell_count = shell_of_face.iter().max().map_or(0, |last| last + 1);
+        let mut balances: Vec<cadmpeg_ir::topology::edge_balance::EdgeBalance<&EdgeId>> = (0
+            ..shell_count)
+            .map(|_| cadmpeg_ir::topology::edge_balance::EdgeBalance::default())
+            .collect();
+        for coedge in coedges {
+            if singular.contains(&coedge.edge) {
+                continue;
+            }
+            if let Some(&shell) = loop_shells.get(&coedge.owner_loop) {
+                balances[shell].add(&coedge.edge, coedge.sense);
+            }
         }
+        let closed: Vec<Option<bool>> = balances
+            .iter()
+            .map(cadmpeg_ir::topology::edge_balance::EdgeBalance::closes)
+            .collect();
         let solid = self.ids.body();
         let sheet = if closed.contains(&Some(true)) {
             self.ids.sheet_body()
         } else {
             self.ids.body()
         };
+        let shell_of = |face: usize, region: usize| {
+            face_shells
+                .get(&self.ids.face(Ids::pair(face, region)))
+                .copied()
+        };
+        let mut exteriors: BTreeMap<usize, usize> = BTreeMap::new();
+        for (face, exterior) in &self.topology.voids {
+            let Some(exterior) = shell_of(*exterior, 0) else {
+                continue;
+            };
+            let regions = self.topology.faces[*face].regions.len().max(1);
+            let shells = (0..regions).filter_map(|region| shell_of(*face, region));
+            exteriors.extend(shells.map(|shell| (shell, exterior)));
+        }
+        self.tally
+            .add(PvzLossCode::ExactShellVoidAssumed, exteriors.len());
+        let mut void_shells: BTreeMap<RegionId, Vec<ShellId>> = BTreeMap::new();
+        for (void, exterior) in &exteriors {
+            void_shells
+                .entry(self.ids.region(*exterior))
+                .or_default()
+                .push(self.ids.shell(*void));
+        }
         let mut regions: [Vec<RegionId>; 2] = [Vec::new(), Vec::new()];
         for (shell, closed) in closed.into_iter().enumerate() {
             let closed = closed == Some(true);
             let body = if closed { &solid } else { &sheet };
             let shell_id = self.ids.shell(shell);
-            let region_id = self.ids.region(shell);
-            self.ctx.charge_entities(2, "pvz exact shell")?;
+            let region_id = self.ids.region(*exteriors.get(&shell).unwrap_or(&shell));
+            self.ctx.charge_entities(1, "pvz exact shell")?;
             self.sink
                 .geometry
                 .shells
                 .push(Shell::new(shell_id.clone(), region_id.clone()));
             self.derived(&shell_id);
-            self.sink.geometry.regions.push(Region::new(
-                region_id.clone(),
-                body.clone(),
-                vec![shell_id],
-            ));
+            if exteriors.contains_key(&shell) {
+                continue;
+            }
+            self.ctx.charge_entities(1, "pvz exact region")?;
+            let mut shells = vec![shell_id];
+            shells.extend(void_shells.remove(&region_id).unwrap_or_default());
+            self.sink
+                .geometry
+                .regions
+                .push(Region::new(region_id.clone(), body.clone(), shells));
             self.derived(&region_id);
             regions[usize::from(!closed)].push(region_id);
         }
@@ -1074,15 +1073,7 @@ impl Writer<'_, '_, '_, '_> {
                 continue;
             }
             self.ctx.charge_entities(1, "pvz exact body")?;
-            self.sink.geometry.bodies.push(Body {
-                id: id.clone(),
-                kind,
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            });
+            self.sink.geometry.bodies.push(Body::new(id.clone(), kind));
             self.derived(&id);
             bodies.push(id);
         }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! T-spline subtransforms and surface constructions.
 
-use super::legacy_cache::{CacheContract, LegacyCache, LegacyCacheSlot, ProceduralGeometryError};
+use super::legacy_cache::{CacheContract, ProceduralGeometryError};
 use super::revision_forms::RevisionSurfaceForm;
 use crate::scalar::FiniteReal;
 #[cfg(feature = "schema")]
@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "i64", into = "i64")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct SubtypeTableIndex(i64);
 
 one_zero_wrapper!(SubtypeTableIndex);
@@ -59,7 +61,15 @@ impl From<SubtypeTableIndex> for i64 {
 }
 
 /// An inline T-spline program and its non-empty companion values.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "InlineTSplineSubtransform"))]
 #[serde(
@@ -67,6 +77,7 @@ impl From<SubtypeTableIndex> for i64 {
     rename = "inline",
     try_from = "InlineTSplineSubtransformWire"
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub struct InlineTSplineSubtransform {
     /// Line-oriented topology and geometry program.
     pub program: cadmpeg_core::text::NonBlankString,
@@ -130,6 +141,7 @@ impl InlineTSplineSubtransform {
 #[derive(Debug, Clone, PartialEq, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "TSplineSubtransformWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum TSplineSubtransform {
     /// Inline line-oriented T-spline program and companion values.
     Inline(InlineTSplineSubtransform),
@@ -216,15 +228,14 @@ impl TSplineSubtransform {
 }
 
 /// Complete native `t_spl_sur` wrapper.
-#[derive(Debug, Clone, PartialEq, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(
-    try_from = "TSplineSurfaceConstructionWire",
-    into = "TSplineSurfaceConstructionWire"
-)]
+#[serde(try_from = "TSplineSurfaceConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TSplineSurfaceConstruction {
-    /// Ordered U and V native parameter intervals.
-    pub(super) parameter_ranges: [crate::topology::ParameterInterval; 2],
+    /// U and V native parameter intervals, `None` in a direction where the
+    /// source records none.
+    pub(super) parameter_ranges: [Option<crate::scalar::ParameterInterval>; 2],
     /// Native T-spline type integer.
     pub(super) type_code: i64,
     /// Inline or referenced shared subtransform object.
@@ -252,7 +263,7 @@ impl TSplineSurfaceConstruction {
     /// Admit finite ordered ranges, finite discontinuities, a valid revision
     /// cache, and a resolved subtransform.
     pub fn try_new(
-        parameter_ranges: [[f64; 2]; 2],
+        parameter_ranges: [Option<[f64; 2]>; 2],
         type_code: i64,
         subtransform: TSplineSubtransform,
         trailing_value: i64,
@@ -260,13 +271,14 @@ impl TSplineSurfaceConstruction {
         discontinuity_flag: bool,
         cache: Option<CacheContract<RevisionSurfaceForm>>,
     ) -> Result<Self, ProceduralGeometryError> {
-        let parameter_ranges = [
-            crate::topology::ParameterInterval::new(parameter_ranges[0])
-                .map_err(ProceduralGeometryError::Payload)?,
-            crate::topology::ParameterInterval::new(parameter_ranges[1])
-                .map_err(ProceduralGeometryError::Payload)?,
-        ];
-        let discontinuities = FiniteReal::lanes(discontinuities).ok_or(
+        let [u, v] = parameter_ranges.map(|range| {
+            range
+                .map(crate::scalar::ParameterInterval::new)
+                .transpose()
+                .map_err(ProceduralGeometryError::Payload)
+        });
+        let parameter_ranges = [u?, v?];
+        let discontinuities = FiniteReal::admit(discontinuities).ok_or(
             ProceduralGeometryError::Payload("T-spline discontinuities must be finite"),
         )?;
         let cache = cache
@@ -287,8 +299,8 @@ impl TSplineSurfaceConstruction {
         })
     }
 
-    /// Return ordered U and V intervals.
-    pub fn parameter_ranges(&self) -> [crate::topology::ParameterInterval; 2] {
+    /// Return the recorded U and V intervals.
+    pub fn parameter_ranges(&self) -> [Option<crate::scalar::ParameterInterval>; 2] {
         self.parameter_ranges
     }
 
@@ -323,13 +335,14 @@ impl TSplineSurfaceConstruction {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "TSplineSurfaceConstruction"))]
 #[serde(deny_unknown_fields)]
 pub(super) struct TSplineSurfaceConstructionWire {
-    /// Ordered U and V native parameter intervals.
-    pub(super) parameter_ranges: [[f64; 2]; 2],
+    /// U and V native parameter intervals, `None` in a direction where the
+    /// source records none.
+    pub(super) parameter_ranges: [Option<[f64; 2]>; 2],
     /// Native T-spline type integer.
     pub(super) type_code: i64,
     /// Inline or referenced shared subtransform object.
@@ -369,19 +382,7 @@ impl TryFrom<TSplineSurfaceConstructionWire> for TSplineSurfaceConstruction {
     }
 }
 
-impl TSplineSurfaceConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    /// Mutable legacy solved-cache slot, absent when a revision-gated form
-    /// states the tolerance instead.
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
-    }
-}
+super::legacy_cache::owns_legacy_cache!(contract: TSplineSurfaceConstruction);
 
 cadmpeg_core::named_optional_field!(deserialize_separator, bool, "separator");
 cadmpeg_core::named_optional_field!(

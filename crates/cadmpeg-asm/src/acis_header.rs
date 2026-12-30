@@ -10,9 +10,7 @@ use crate::kernel_header::RefWidth;
 use crate::sab::{lex, Lexed};
 use cadmpeg_core::decode::View;
 
-use crate::kernel_header::{
-    read_string_region, BinaryHeader, HeaderRegion, KernelFamily, KernelHeader,
-};
+use crate::kernel_header::{read_string_region, BinaryHeader, KernelFamily, KernelHeader};
 use crate::layout::acisheader_binaryfile4 as acis_bf4;
 
 /// Exact binary ACIS magic, without a width suffix.
@@ -40,10 +38,9 @@ pub fn parse(bytes: &[u8]) -> Option<BinaryHeader> {
         linear: None,
         angular: None,
     };
-    let HeaderRegion {
-        strings: [family, version, date],
-        doubles: [scale, linear, angular],
-    } = read_string_region(bytes, acis_bf4::LEN);
+    let region = read_string_region(bytes, acis_bf4::LEN);
+    let [family, version, date] = region.text();
+    let [scale, linear, angular] = region.doubles;
     header.product_family = family;
     header.product_version = version;
     header.save_date = date;
@@ -57,13 +54,9 @@ pub fn parse(bytes: &[u8]) -> Option<BinaryHeader> {
     })
 }
 
-/// Tag of the false flag that states the absence of the key string.
 const KEY_FLAG_FALSE: u8 = 0x0b;
-/// Tag of the true flag that announces the key string.
 const KEY_FLAG_TRUE: u8 = 0x0a;
 
-/// Offset past the key that closes the header of a save format with extended
-/// records: a false flag, or a true flag and one string.
 pub(crate) fn skip_key(bytes: &[u8], position: usize) -> usize {
     match bytes.get(position) {
         Some(&KEY_FLAG_FALSE) => position + 1,
@@ -78,18 +71,6 @@ pub(crate) fn skip_key(bytes: &[u8], position: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::{parse, MAGIC};
-
-    #[test]
-    fn acis_header_reads_the_product_string() {
-        let mut bytes = MAGIC.to_vec();
-        bytes.resize(crate::layout::acisheader_binaryfile4::LEN, 0);
-        bytes.extend_from_slice(&[7, 4]);
-        bytes.extend_from_slice(b"ACIS");
-        assert_eq!(
-            parse(&bytes).unwrap().metadata.product_family.as_deref(),
-            Some("ACIS")
-        );
-    }
 
     #[test]
     fn parses_32_bit_acis_header_and_record_boundary() {
@@ -119,6 +100,44 @@ mod tests {
         assert_eq!(header.metadata.save_format_version, Some(21_800));
         assert_eq!(header.metadata.entity_count, Some(2));
         assert_eq!(header.metadata.flags, Some(13));
+        assert_eq!(header.record_stream_start(&bytes), Some(record_start));
+        assert_eq!(header.solved_record_limit(&bytes), Some(history_start));
+    }
+
+    #[test]
+    fn extended_history_boundary_resolves_interned_names() {
+        let mut bytes = Vec::from(MAGIC.as_slice());
+        for value in [1_500_u32, 0, 1, 1] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in ["ACIS", "15.0 synthetic", "Synthetic"] {
+            bytes.push(0x07);
+            bytes.push(u8::try_from(value.len()).expect("short string"));
+            bytes.extend_from_slice(value.as_bytes());
+        }
+        for value in [10.0_f64, 1.0e-6, 1.0e-10] {
+            bytes.push(0x06);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        // Extended header key string: absent (0x0b = false).
+        bytes.push(0x0b);
+        let record_start = bytes.len();
+        let mut first = b"point%".to_vec();
+        first.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.push(0x0d);
+        bytes.push(u8::try_from(first.len()).expect("short name"));
+        bytes.extend_from_slice(&first);
+        bytes.push(0x11);
+        let history_start = bytes.len();
+        let mut boundary = b"delta_state%".to_vec();
+        boundary.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.push(0x0d);
+        bytes.push(u8::try_from(boundary.len()).expect("short name"));
+        bytes.extend_from_slice(&boundary);
+        bytes.push(0x11);
+
+        let header = parse(&bytes).expect("extended ACIS header");
+        assert!(header.metadata.has_extended_records());
         assert_eq!(header.record_stream_start(&bytes), Some(record_start));
         assert_eq!(header.solved_record_limit(&bytes), Some(history_start));
     }

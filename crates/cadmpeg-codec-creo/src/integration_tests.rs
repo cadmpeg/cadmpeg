@@ -1,32 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end Creo decode contracts.
 
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
+
+mod appearance;
+mod construction_planes;
+mod cylinder_rows;
 mod general_tolerance;
+mod hole_places;
 mod pmi;
+mod pmi_notes;
+mod revolved_rows;
+mod row_owners;
+mod ruled_surfaces;
+mod sketch_arc_sense;
 
 use crate::test_support::positional_cylinder_frame;
 use crate::test_support::visible_surface;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::build_prt;
-use crate::test_support::closed_plane_visibgeom;
 use crate::test_support::jpeg_payload;
 use crate::test_support::push_generated_topology_row;
-use crate::test_support::push_named_analytic_prototype;
 use crate::test_support::test_design as design;
 use crate::test_support::visibgeom_payload;
-use cadmpeg_core::container::ContainerRole;
 
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
-use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::SketchRelation;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::BodyKind;
@@ -34,7 +41,6 @@ use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::CreoCodec;
 
-/// The transferred curve with source identity `curve_id`.
 #[track_caller]
 fn visibgeom_curve(geometry: &Topology, curve_id: u32) -> &Curve {
     let id = format!("creo:visibgeom:curve#{curve_id}");
@@ -42,7 +48,6 @@ fn visibgeom_curve(geometry: &Topology, curve_id: u32) -> &Curve {
     curve.unwrap_or_else(|| panic!("no curve {id}"))
 }
 
-/// The pcurve of `curve_id` on face `face_id`, after the face itself transfers.
 #[track_caller]
 fn visibgeom_face_pcurve(geometry: &Topology, curve_id: u32, face_id: u32) -> &Pcurve {
     let face = format!("creo:visibgeom:face#{face_id}");
@@ -67,22 +72,25 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 }
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace_any("creo").is_some());
 }
 
-/// One decode of the part serves every check of its B-rep.
 #[test]
 fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/nist-pmi/creo/nist_ctc_01_asme1_rd_cr10030.prt.5");
     let result = decode(std::fs::read(path).expect("read NIST CTC-01 Creo part"));
-    let fidelity =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
-            .expect("validate the model and fidelity");
+    let fidelity = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+    )
+    .expect("validate the model and fidelity");
     assert!(fidelity.is_ok(), "{fidelity:#?}");
     assert!(result.ir().native.namespace_any("creo").is_some());
+    sketch_arc_sense::nist_ctc_01_saved_arc_keeps_its_left_half(&result);
     nist_ctc_01_surface_frames_and_boundary_vertex_match_source(&result);
     nist_ctc_01_rounded_hexagon_has_oblique_cylinder_intersection(&result);
     nist_ctc_01_cylinder_intersections_have_surface_curves(&result);
@@ -98,8 +106,6 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     nist_ctc_01_definition_states_its_general_tolerance(result.ir());
 }
 
-/// The binary record: 0.1 for one decimal place to 1e-6 for six, and half a
-/// degree from one decimal place on.
 fn nist_ctc_01_definition_states_its_general_tolerance(ir: &cadmpeg_ir::CadIr) {
     use cadmpeg_ir::products::{AngularGeneral, LinearGeneral};
 
@@ -129,60 +135,6 @@ fn nist_ctc_01_definition_states_its_general_tolerance(ir: &cadmpeg_ir::CadIr) {
             assert!((stated.lower.get() + expected).abs() <= 1e-12);
         }
     }
-}
-
-fn closed_plane_brep() -> Vec<u8> {
-    build_prt("integration", &[("VisibGeom", closed_plane_visibgeom())])
-}
-
-#[test]
-fn psb_pipeline_aligns_detection_inspection_layout_and_section_roles() {
-    let bytes = build_prt(
-        "integration",
-        &[
-            ("ND:0:VisibGeom:1", visibgeom_payload(7, 9)),
-            ("AllFeatur", b"feature bytes".to_vec()),
-            ("THMB_IMG_MAIN", jpeg_payload()),
-        ],
-    );
-    assert_eq!(
-        cadmpeg_test_support::detection::confidence(&CreoCodec, &bytes),
-        Confidence::High
-    );
-    let summary = CreoCodec
-        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-        .expect("Creo inspection");
-    assert_eq!(summary.format(), "creo");
-    assert_eq!(summary.container_kind, "psb");
-    assert_eq!(summary.entries.len(), 3);
-    assert!(summary.notes.iter().any(|note| note.contains("layout: ND")));
-    assert!(summary
-        .notes
-        .iter()
-        .any(|note| note.contains("srf_array=7")));
-    assert!(summary
-        .entries
-        .iter()
-        .any(|entry| entry.role == ContainerRole::Thumbnail));
-}
-
-#[test]
-fn visible_geometry_pipeline_places_a_complete_analytic_prototype() {
-    let mut payload = b"srf_array\0\xf8\x01".to_vec();
-    payload.extend_from_slice(&[7, 0x24, 4, 0x01, 0, 0]);
-    push_named_analytic_prototype(&mut payload, "cylinder", &[("radius", 1.0)]);
-    payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
-
-    let result = decode(build_prt("integration", &[("ND:0:VisibGeom:0", payload)]));
-    assert!(result.report().geometry_transferred());
-    assert!(result.ir().geometry.surfaces.iter().any(|surface| {
-        matches!(surface.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))
-        if {
-            let radius = cylinder_surface.radius().get();
-            radius == 1.0
-        })
-    }));
-    assert_valid(&result);
 }
 
 fn nist_ctc_01_surface_frames_and_boundary_vertex_match_source(result: &EditableDecodeResult) {
@@ -349,79 +301,6 @@ fn nist_ctc_01_surface_frames_and_boundary_vertex_match_source(result: &Editable
 }
 
 #[test]
-fn topology_pipeline_reconstructs_a_closed_plane_intersection_solid() {
-    let result = decode(closed_plane_brep());
-    assert_eq!(result.ir().geometry.points.len(), 4);
-    assert_eq!(result.ir().geometry.vertices.len(), 4);
-    assert_eq!(result.ir().geometry.edges.len(), 6);
-    assert_eq!(result.ir().geometry.faces.len(), 4);
-    assert_eq!(result.ir().geometry.coedges.len(), 12);
-    assert_eq!(result.ir().geometry.pcurves.len(), 12);
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert_eq!(
-        result.ir().geometry.bodies[0].kind,
-        cadmpeg_ir::topology::BodyKind::Solid
-    );
-    assert_valid(&result);
-}
-
-#[test]
-fn rotation_plane_pipeline_shares_boundary_and_origin_admission() {
-    for trailing_scalar in [false, true] {
-        let mut payload = b"srf_array\0\xf8\x01".to_vec();
-        payload.extend_from_slice(&[7, 0x22, 4, 1, 0, 0]);
-        payload.extend_from_slice(&[0x0f; 10]);
-        payload.push(0xe3);
-        for (index, value) in [0.6_f64, 0.0, 0.8, 0.0, 0.0, 0.0, 0.8, 0.0, -0.6]
-            .into_iter()
-            .enumerate()
-        {
-            if value == 0.0 {
-                payload.push(if index == 4 { 0x10 } else { 0x18 });
-            } else {
-                let bytes = value.to_be_bytes();
-                payload.push(if value > 0.0 { 0x41 } else { 0x45 });
-                payload.extend_from_slice(&bytes[1..if value > 0.0 { 8 } else { 7 }]);
-            }
-        }
-        payload.extend_from_slice(&[0x2d, 0x10, 0, 0, 0, 0, 0, 0]);
-        payload.extend_from_slice(&[0x8b, 0, 0, 0, 0, 0, 0]);
-        payload.extend_from_slice(&[0x46, 0x20, 0, 0, 0, 0, 0, 0]);
-        if trailing_scalar {
-            payload.push(0x0f);
-        }
-        payload.push(0xe3);
-        payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
-        let result = decode(build_prt("integration", &[("VisibGeom", payload)]));
-        let plane =
-            result
-                .ir()
-                .geometry
-                .surfaces
-                .iter()
-                .find_map(|surface| match &surface.geometry {
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => Some(plane),
-                    _ => None,
-                });
-        if trailing_scalar {
-            assert!(plane.is_none());
-            assert!(result.report().losses.iter().any(|loss| {
-                loss.code == crate::loss::CreoLossCode::PlaneLocalSystemUnresolved.kind()
-            }));
-            assert!(result.report().losses.iter().any(|loss| {
-                loss.code == crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred.kind()
-            }));
-        } else {
-            assert_eq!(
-                plane.expect("placed plane").origin().get(),
-                cadmpeg_ir::math::Point3::new(4.0, 2.0, -8.0)
-            );
-        }
-        assert_valid(&result);
-    }
-}
-
-#[test]
 fn plane_carrier_report_excludes_untransferred_rows() {
     let fixture = include_bytes!("../tests/golden/fixtures/axis_aligned_plane.prt");
     for compatible in [true, false] {
@@ -432,9 +311,7 @@ fn plane_carrier_report_excludes_untransferred_rows() {
                 .windows(prefix.len())
                 .position(|bytes| bytes == prefix)
                 .expect("literal envelope prefix");
-            input[offset + 12] = 0x43;
-            input[offset + 13] = 0xf0;
-            input[offset + 15] = 0x0f;
+            set_fields(&mut input[offset..], "@12 43 f0 @15 0f");
         }
         let result = decode(input);
         let transferred = result
@@ -466,105 +343,6 @@ fn plane_carrier_report_excludes_untransferred_rows() {
         assert_eq!(result.report().geometry_transferred(), compatible);
         assert_valid(&result);
     }
-}
-
-#[test]
-fn datum_pipeline_merges_placed_geometry_with_ordered_feature_history() {
-    let mut datum = b"srf_array\0\xf8\x01".to_vec();
-    datum.extend([4, 0x22, 4, 1, 1, 0]);
-    datum.extend([0x0f; 4]);
-    for value in [2.0_f64, 0.0, 3.0, -2.0, 0.0, -3.0] {
-        if value == 0.0 {
-            datum.push(0x0f);
-        } else {
-            let mut bytes = value.to_be_bytes();
-            bytes[0] = if value.is_sign_negative() { 0x2d } else { 0x46 };
-            datum.extend(bytes);
-        }
-    }
-    let result = decode(build_prt(
-        "integration",
-        &[
-            ("ActDatums", datum),
-            ("MdlStatus", b"Round id 3\0Datum Plane id 4\0".to_vec()),
-        ],
-    ));
-    let datum_feature = design::feature(result.ir(), 4);
-    assert!(design::datum_plane(datum_feature).is_some());
-    assert!(result.ir().geometry.surfaces.iter().any(|surface| {
-        matches!(
-            surface.geometry,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-        )
-    }));
-    assert_valid(&result);
-}
-
-#[test]
-fn featdefs_pipeline_projects_mixed_sketch_entities_and_native_constraints() {
-    let mut payload =
-        b"feat_defs_40\0segtab_ptr\0\xf8\x05\xf7\x01\xfb\xe2schema\xf2\xf7\x01\xe2".to_vec();
-    payload.extend_from_slice(&[2, 0, 0, 0, 7, 8, 0xf6, 0, 0, 0xf6, 0xf6, 42, 0xe2, 0xe3]);
-    payload.extend_from_slice(&[3, 0, 0, 0, 8, 9, 10, 1, 0, 11, 12, 43, 0xe2, 0xe3]);
-    payload.extend_from_slice(&[2, 0, 0, 0, 9, 10, 0xf6, 0, 0, 0xf6, 0xf6, 0x80, 0xe3, 0xe2]);
-    payload.extend_from_slice(&[0xe3, 0xe2, 0, 0xf6, 0xe2, 0xc0, 0x80]);
-    payload.extend_from_slice(&[2, 0, 0, 0, 11, 12, 0xf6, 0, 0, 0xf6, 0xf6, 0, 0xe2]);
-    payload.extend_from_slice(&[0xe3, 0xe2, 0, 0xf6, 0xe2]);
-    payload.extend_from_slice(&[5, 1, 0, 0xe4, 13, 0xe4, 0xf6, 0, 2, 0xf6, 0xf6, 4, 0xe2]);
-    payload.extend_from_slice(b"dimtab_ptr\0");
-
-    let result = decode(build_prt("integration", &[("FeatDefs", payload)]));
-    assert_eq!(result.ir().design.sketches.len(), 1);
-    for id in ["42", "43", "227", "0", "4"] {
-        let id = format!("creo:featdefs:sketch_entity#40:{id}");
-        assert!(
-            result
-                .ir()
-                .design
-                .sketch_entities
-                .iter()
-                .any(|entity| entity.id.as_str() == id),
-            "{id}"
-        );
-    }
-    assert!(result
-        .ir()
-        .design
-        .sketch_constraints
-        .iter()
-        .any(|constraint| matches!(constraint.relation, SketchRelation::Native { .. })));
-    assert_valid(&result);
-}
-
-#[test]
-fn featdefs_pipeline_retains_solver_relations_and_resolved_dimension_inputs() {
-    let mut payload = b"feat_defs_40\0relat_ptr\0\xf4\x04\xf8\x04\xf7\x6a\xfb\xe2\
-        \xe0\x01id\0\xe0\x01used\0\xe0\x01type\0\xf1\xf7\x6a\xe2\
-        \x34\x00\x05\x01\xf6\xe4\x00\xe6\x0f\x10\x0f\xe4\x00\x00\x00\xe2\
-        \x35\x01\x07\x29\x32\xf6\x00\xe6\x0f\x10\x0f\xe4\x01\x2a\x03\xe2"
-        .to_vec();
-    payload.extend_from_slice(
-        b"skamp_ptr\0\xf3\xf8\x01\xf7\x6b\xfb\xe2\
-          \xe0\x01id\0\x05\xe0\x01type\0\x02\xe0\x01flags\0\x03\
-          \xe0\x01status\0\x04\xe0\x01items\0\xf8\x01\xf7\x6c\xfb\xe2\
-          \xe0\x01ent_id\0\x2a\xe0\x01sense\0\x01\xf1\xf7\x6c\xe2\
-          \xf3\xf7\x6b\xe2\
-          triples_ptr\0\xf4\x04\xf8\x02\xf7\x6d\xfb\xe2\
-          \xe0\x01rel_id\0\x07\xe0\x01eqn_id\0\x08\xe0\x01skamp_id\0\x05\
-          \xf1\xf7\x6d\xe2\xf6\x09\x05\xe2",
-    );
-    let result = decode(build_prt("integration", &[("FeatDefs", payload)]));
-    let sketches = &result.ir().native.namespace_any("creo").unwrap().arenas()["sketches"];
-    assert_eq!(sketches.len(), 1);
-    let fields = sketches[0].fields().unwrap();
-    let headers = fields["table_headers"].as_array().unwrap();
-    assert!(headers
-        .iter()
-        .any(|header| header["kind"] == "solver_incidences"));
-    assert!(headers
-        .iter()
-        .any(|header| header["kind"] == "relation_triples"));
-    assert_valid(&result);
 }
 
 #[test]
@@ -600,6 +378,7 @@ fn container_only_pipeline_preserves_geometry_thumbnail_and_design_sections() {
 }
 
 mod assembly;
+mod legacy_assembly;
 
 mod carrier_rejection;
 
@@ -609,81 +388,22 @@ mod recovery;
 
 mod principal_units;
 
-#[test]
-fn rotation_cylinder_pipeline_requires_the_stored_envelope_and_radius() {
-    fn payload(radius: f64) -> Vec<u8> {
-        fn scalar(bytes: &mut Vec<u8>, value: f64) {
-            let raw = value.to_be_bytes();
-            assert_eq!(raw[0], 0x40);
-            bytes.push(0x2d);
-            bytes.extend_from_slice(&raw[1..]);
-        }
-        let mut bytes = b"srf_array\0\xf8\x02".to_vec();
-        bytes.extend_from_slice(&[7, 0x24, 4, 1, 0, 0, 0x18, 0xe4, 0x12]);
-        for value in [4.0, 4.0, 6.0, 8.0, 6.0, 8.0, 12.0] {
-            scalar(&mut bytes, value);
-        }
-        bytes.extend_from_slice(&[0xf7, 0x25, 0xe3]);
-        bytes.extend_from_slice(&[0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f]);
-        for value in [4.0, 6.0, 8.0] {
-            scalar(&mut bytes, value);
-        }
-        bytes.extend_from_slice(if radius == 2.0 {
-            &[0x2f, 0x00, 0x00]
-        } else {
-            &[0x2f, 0x08, 0x00]
-        });
-        bytes.push(0xe3);
-        bytes.extend_from_slice(&[8, 0x22, 4, 1, 0, 0]);
-        bytes.extend_from_slice(&[0x18; 10]);
-        bytes.extend_from_slice(&[
-            0xe3, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0xe1, 0xf7, 0x25, 0xe3,
-        ]);
-        bytes.extend_from_slice(b"crv_array\0\xf3\xf8\0");
-        bytes
-    }
-    for radius in [2.0, 3.0] {
-        let result = decode(build_prt(
-            "integration",
-            &[("ND:0:VisibGeom:0", payload(radius))],
-        ));
-        let cylinders = result
-            .ir()
-            .geometry
-            .surfaces
-            .iter()
-            .filter_map(|surface| match &surface.geometry {
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-                    Some(cylinder)
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert!(result.ir().geometry.surfaces.iter().any(|surface| {
-            surface.id.as_str() == "creo:visibgeom:surface#8"
-                && matches!(&surface.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane))
-                    if plane.origin().get() == cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
-        }));
-        if radius == 2.0 {
-            assert_eq!(cylinders.len(), 1);
-            assert_eq!(cylinders[0].radius().get(), 2.0);
-            assert_eq!(cylinders[0].origin().get(), [4.0, 6.0, 8.0].into());
-            assert_eq!(
-                *cylinders[0].frame().axis().as_raw(),
-                [0.0, 0.0, 1.0].into()
-            );
-            assert_eq!(
-                *cylinders[0].frame().reference().as_raw(),
-                [1.0, 0.0, 0.0].into()
-            );
-        } else {
-            assert!(cylinders.is_empty());
-            assert!(result.report().losses.iter().any(|loss| {
-                loss.code == crate::loss::CreoLossCode::CylinderRotationEnvelopeUnresolved.kind()
-            }));
-        }
-        assert_valid(&result);
-    }
+fn unresolved_rotation_losses(
+    losses: &[cadmpeg_ir::report::loss::LossNote],
+    id: u32,
+) -> Vec<&cadmpeg_ir::report::loss::LossNote> {
+    losses
+        .iter()
+        .filter(|loss| {
+            [
+                crate::loss::CreoLossCode::CylinderRotationFrameUnresolved.kind(),
+                crate::loss::CreoLossCode::RevolutionCarrierUnresolved.kind(),
+                crate::loss::CreoLossCode::CylinderRotationEnvelopeUnresolved.kind(),
+            ]
+            .contains(&loss.code)
+                && loss.message.starts_with(&format!("Cylinder {id} "))
+        })
+        .collect()
 }
 
 #[test]
@@ -770,9 +490,10 @@ fn compact_rotation_cylinder_decode_and_validation_share_admission() {
                     assert_eq!(*cylinder.frame().axis().as_raw(), [0.0, -1.0, 0.0].into());
                 }
             } else {
-                assert!(result.report().losses.iter().any(|loss| {
-                    loss.code == crate::loss::CreoLossCode::CylinderRotationFrameUnresolved.kind()
-                }));
+                for id in [9, 11] {
+                    let losses = unresolved_rotation_losses(&result.report().losses, id);
+                    assert_eq!(losses.len(), 1, "{section} {losses:#?}");
+                }
                 for id in [9, 11] {
                     assert!(!result.ir().geometry.surfaces.iter().any(|surface| {
                         surface.id.as_str() == format!("creo:{namespace}:surface#{id}")
@@ -901,12 +622,6 @@ fn floating_cylinder_instances_share_bounded_frame_admission() {
             let mut matrix = vec![tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x0f, 0x18, 0xe5, 0x10, 0x10];
             matrix.extend_from_slice(&[tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x18]);
             if refusal == 5 || refusal == 6 {
-                // A rotation whose axis tilts by 0.5 rad refuses the carrier:
-                // neither the coordinate-axis production (the axis is no
-                // coordinate axis) nor the complete-rotation production (the
-                // tilted carrier disagrees with the stored corners) admits
-                // it. Columns u=(cos,sin,0), v=(0,0,1), n=(sin,-cos,0) in
-                // row-major slots, tilted in opposite directions.
                 let (sin, cos) = if refusal == 5 {
                     (-0.5_f64).sin_cos()
                 } else {
@@ -982,12 +697,61 @@ fn floating_cylinder_instances_share_bounded_frame_admission() {
                 }
             }
             if refusal != 0 {
-                assert!(result.report().losses.iter().any(|loss| {
-                    loss.code == crate::loss::CreoLossCode::CylinderRotationFrameUnresolved.kind()
-                }));
+                for id in [9, 11] {
+                    let losses = unresolved_rotation_losses(&result.report().losses, id);
+                    assert_eq!(losses.len(), 1, "{section} {losses:#?}");
+                }
             }
         }
     }
+}
+
+#[test]
+fn a_complete_rotation_frame_wins_over_a_coordinate_axis_frame() {
+    use crate::surface::cylinder_frame_readers::{
+        bounded_rotation_cylinder_frame, bounded_rotation_envelope,
+    };
+    let mut envelope = vec![0x18, 0x41, 0xe0, 0, 0, 0, 0, 0, 0, 0x12, 0x2f, 0x10, 0];
+    // The outline is 2^-13 off the patch, so the row has no complete-row reading.
+    envelope.extend([0x41, 0x20, 0, 0, 0, 0, 0, 0, 0x18]);
+    envelope.extend([0x41, 0xe0, 0, 0, 0, 0, 0, 0]);
+    envelope.extend([0x2f, 0, 0, 0x2f, 0, 0, 0x2f, 0x10, 0]);
+    let (bounds, corners, _) =
+        bounded_rotation_envelope(&envelope, &crate::scalar::ScalarCache::default())
+            .expect("coordinate-axis envelope");
+    let identity = cadmpeg_ir::scalar::FiniteVector::new([
+        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+    ])
+    .expect("finite frame");
+    let coordinate_axis = bounded_rotation_cylinder_frame(bounds, corners, identity, 2.0)
+        .expect("coordinate-axis frame");
+    assert_eq!(coordinate_axis.length().expect("bounded frame").get(), 4.5);
+
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend([9, 0x24, 4, 0xf6, 0, 0]);
+    payload.extend(envelope);
+    payload.extend(b"\xe0\x00srf_prim_ptr(cylinder)\0\xe3\xe0\x02local_sys\0\xf9\x04\x03");
+    payload.extend([0x0f, 0x18, 0x19, 0x80, 0, 0, 0, 0, 0, 0]);
+    payload.extend([0x18, 0x0f, 0x18]);
+    payload.extend([0x32, 0x80, 0, 0, 0, 0, 0, 0, 0x18, 0x0f]);
+    payload.extend([0x18, 0x18, 0x18]);
+    payload.extend(b"\xe0\x02radius\0\x2f\x00\x00\xe1crv_array\0\xf3\xf8\0");
+    let result = decode(build_prt("c", &[("ND:0:VisibGeom:0", payload)]));
+    assert_valid(&result);
+    assert!(unresolved_rotation_losses(&result.report().losses, 9).is_empty());
+    let native = result
+        .ir()
+        .native
+        .namespace_any("creo")
+        .expect("native Creo");
+    let row = native.arenas()["surface_parameters"][0]
+        .fields()
+        .expect("surface parameter fields");
+    assert_eq!(
+        row["positional_cylinder_frame"]["length"],
+        cadmpeg_core::json!(3.5),
+        "{row:#?}"
+    );
 }
 
 #[test]
@@ -1010,12 +774,11 @@ fn subunit_rotation_pipeline_uses_the_shared_frame_gate() {
         }
         payload.extend(b"\xe0\x02radius\0\x2f\x00\x00\xe1crv_array\0\xf3\xf8\0");
         let mut active = b"srf_array\0\xf8\x01".to_vec();
-        active.extend([9, 0x22, 4, 0xf6, 0, 7]);
-        active.extend([
-            0x18, 0x18, 0x2f, 0, 0, 0x2f, 0, 0, 0x18, 0x2f, 0x08, 0, 0x2f, 0x10, 0, 0x2f, 0, 0,
-            0x0f, 0x2f, 0x10, 0,
-        ]);
-        active.push(0xe3);
+        push_fields(
+            &mut active,
+            "09 22 04 f6 00 07 18 18 2f 00 00 2f 00 00 18 2f 08 00 2f 10 00 2f 00 00 0f 2f 10 \
+                 00 e3",
+        );
         active.extend(&frame);
         if trailing {
             active.push(0x18);
@@ -1203,7 +966,7 @@ fn angular_wall_chart_pipeline_requires_a_complete_rotation() {
 }
 
 #[test]
-fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
+fn a_complete_angular_row_keeps_its_stored_rotation() {
     fn scalar(bytes: &mut Vec<u8>, value: f64) {
         let raw = value.to_be_bytes();
         if value == 0.0 {
@@ -1211,8 +974,6 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
         } else if value == 1.0 {
             bytes.push(0x0f);
         } else if raw[0] == 0xbf && (0xdf..=0xfc).contains(&raw[1]) {
-            // Negative values between about -0.49 and -1.9 are dictionary
-            // tokens: the opener carries the second IEEE byte.
             bytes.push(raw[1] - 0x2d);
             bytes.extend_from_slice(&raw[2..]);
         } else {
@@ -1220,8 +981,6 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
             bytes.extend_from_slice(&raw[1..]);
         }
     }
-    // The envelope of the rectangle `rect` under the angular chart whose first
-    // two columns are `rotation`'s and whose origin is `origin`.
     fn envelope(rotation: [f64; 9], origin: [f64; 3], rect: [f64; 4]) -> [f64; 10] {
         let [u0, v0, u1, v1] = rect;
         let corner = |u: f64, v: f64| -> [f64; 3] {
@@ -1249,20 +1008,14 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
         }
         values
     }
-    // Both readings below decode the same bytes: the support-frame production
-    // reads `wall`'s first row as zero and negates the origin, so its chart
-    // differs from the angular chart, which owns the stored envelope.
     let wall = [1.0, 0.0, 0.0, 0.0, 0.8, -0.6, 0.0, 0.6, 0.8];
-    // A rotation about Z; the production's chart is the mirror of the angular
-    // chart, and over a rectangle centred on the origin both span one box.
     let turn = [0.8, -0.6, 0.0, 0.6, 0.8, 0.0, 0.0, 0.0, 1.0];
     let cases = [
-        // (rotation, origin, rectangle, outcome)
-        (wall, [7.0, 11.0, 13.0], [0.0, 0.0, 4.0, 6.0], "rotation"),
-        (wall, [0.0, 0.0, 0.0], [0.0, 0.0, 4.0, 6.0], "rotation"),
-        (turn, [0.0, 0.0, 0.0], [-1.0, -1.0, 1.0, 1.0], "refused"),
+        (wall, [7.0, 11.0, 13.0], [0.0, 0.0, 4.0, 6.0]),
+        (wall, [0.0, 0.0, 0.0], [0.0, 0.0, 4.0, 6.0]),
+        (turn, [0.0, 0.0, 0.0], [-1.0, -1.0, 1.0, 1.0]),
     ];
-    for (rotation, origin, rect, outcome) in cases {
+    for (rotation, origin, rect) in cases {
         let mut payload = b"srf_array\0\xf8\x01".to_vec();
         payload.extend_from_slice(&[9, 0x22, 4, 1, 1, 0]);
         for value in envelope(rotation, origin, rect) {
@@ -1290,49 +1043,18 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
             .iter()
             .filter(|loss| loss.message.contains("Plane 9 local system"))
             .collect::<Vec<_>>();
-        match outcome {
-            "rotation" => {
-                let plane = plane.expect("rotation kept");
-                assert_eq!(plane.origin().get(), origin.into());
-                let normal = plane.frame().axis().as_raw();
-                assert!(normal.x.abs() < 1.0e-12);
-                assert!((normal.y + 0.6).abs() < 1.0e-12);
-                assert!((normal.z - 0.8).abs() < 1.0e-12);
-                assert!(losses.is_empty());
-            }
-            _ => {
-                // Both reproduce the envelope with different charts: no
-                // carrier, the bytes stay native, and one attributed loss.
-                // The rotation and the production are both refused, so the
-                // frame bytes stay in the native parameter body. The flat
-                // envelope still yields its axis-aligned plane; neither
-                // chart's reference direction is used.
-                let native = result
-                    .ir()
-                    .native
-                    .namespace_any("creo")
-                    .expect("native Creo");
-                let local_system = native.arenas()["plane_local_systems"]
-                    .first()
-                    .expect("retained local system");
-                assert!(local_system.fields().expect("fields")["u_axis"].is_null());
-                let body = crate::test_support::native_bytes(
-                    &local_system.fields().expect("fields")["body"],
-                );
-                let mut frame = Vec::new();
-                for value in rotation.into_iter().chain(origin) {
-                    scalar(&mut frame, value);
-                }
-                assert!(body.ends_with(&frame));
-                let plane = plane.expect("envelope-only plane");
-                assert_eq!(plane.origin().get(), [0.0, 0.0, 0.0].into());
-                assert_eq!(losses.len(), 1);
-                assert_eq!(
-                    losses[0].code,
-                    crate::loss::CreoLossCode::PlaneAngularFrameUnresolved.kind()
-                );
+        let plane = plane.expect("stored rotation");
+        assert_eq!(plane.origin().get(), origin.into());
+        let [ux, _, nx, uy, _, ny, uz, _, nz] = rotation;
+        for (actual, stored) in [
+            (plane.frame().axis().as_raw(), [nx, ny, nz]),
+            (plane.frame().reference().as_raw(), [ux, uy, uz]),
+        ] {
+            for (actual, stored) in [actual.x, actual.y, actual.z].into_iter().zip(stored) {
+                assert!((actual - stored).abs() < 1.0e-12);
             }
         }
+        assert!(losses.is_empty());
     }
 }
 
@@ -1425,9 +1147,7 @@ fn positive_lower_bend_pipeline_reconciles_named_and_inline_carriers() {
                         None,
                     );
                     assert_eq!(
-                        crate::surface::cylinder_frame_readers::rotation_cylinder_parameter_bounds(
-                            &envelope, frame,
-                        ),
+                        crate::surface::bends::parameter_bounds(&envelope, frame,),
                         Some([[lower, std::f64::consts::FRAC_PI_2], [0.0, 5.0]])
                     );
                 }
@@ -1711,8 +1431,6 @@ fn nist_ctc_01_disjoint_planar_regions_keep_their_bores(result: &EditableDecodeR
     }
 }
 
-/// The native model has a 2 mm blind cut that its STEP twin lacks. The cut
-/// removes its bottom faces' area times its depth from the STEP volume.
 fn nist_ctc_01_closed_solid_volume_accounts_for_native_blind_cut(result: &EditableDecodeResult) {
     const UNOWNED_SOURCE_FACES: [u32; 4] = [336, 409, 476, 543];
     const STEP_TWIN_VOLUME_MM3: f64 = 14_644_820.506;

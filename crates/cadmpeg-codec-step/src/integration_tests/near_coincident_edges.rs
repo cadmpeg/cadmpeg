@@ -3,9 +3,9 @@
 
 use cadmpeg_ir::geometry::{analytic::CircleCurve, Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Point, Shell};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::exchange::export;
@@ -45,9 +45,9 @@ fn arc_wire(gap: f64, closed: bool) -> CadIr {
     }
     ir.geometry.points = points;
     ir.geometry.vertices = vertices;
-    ir.geometry.curves = vec![Curve {
-        id: curve_id,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ir.geometry.curves = vec![Curve::new(
+        curve_id,
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -56,9 +56,7 @@ fn arc_wire(gap: f64, closed: bool) -> CadIr {
             )
             .expect("circle"),
         )),
-        parameter_range: None,
-        source_object: None,
-    }];
+    )];
     ir.geometry.shells = vec![Shell::with_wire_edge(
         ir.geometry.shells[0].id.clone(),
         ir.geometry.regions[0].id.clone(),
@@ -402,9 +400,6 @@ fn a_short_arc_near_the_periodic_seam_keeps_its_parameter_midpoint() {
     assert!(point.position().get().distance(expected) <= UNCERTAINTY);
 }
 
-/// An open edge whose ends coincide, with no parameter of its curve strictly
-/// between its ends, is written as one edge and named, where the file was
-/// refused.
 #[test]
 fn an_open_edge_with_no_interior_parameter_is_written_unsplit() {
     let mut ir = arc_wire(UNCERTAINTY * 0.5, false);

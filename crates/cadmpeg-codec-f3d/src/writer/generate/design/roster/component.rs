@@ -8,6 +8,7 @@
 use cadmpeg_core::CodecError;
 
 use super::super::frames::{Bind, DesignRecords};
+use super::super::sketch::OriginPlane;
 use super::segment::SegmentKind;
 use super::{
     count, Context, ACT_COMPONENT, AGGREGATE, ASSET_MANAGER, ASSET_SETTINGS, CONTEXT, DESIGN_OWNER,
@@ -15,19 +16,12 @@ use super::{
 };
 use crate::layout;
 
-/// The ancestor type of the aggregate's paired header.
 const AGGREGATE_BASE: &str = "42054630-20A0-40E1-B969-CFE9E742F5C9";
-/// The physical-material library of the aggregate and the body references.
 pub(super) const MATERIAL_LIBRARY: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
-/// The physical material of the aggregate and the body references.
 pub(super) const MATERIAL: &str = "PrismMaterial-022";
-/// The component colour: one value of the 0.01 grid Fusion's components use.
 const COLOUR: [f32; 4] = [1.0, 0.69, 0.7, 1.0];
-/// The ACT instance root.
 pub(super) const ACT_INSTANCE_ROOT: u32 = 6;
 
-/// The instance GUIDs of the Protein package's physical material and
-/// appearance, and the package's basename.
 pub(super) struct Assets {
     pub(super) material: String,
     pub(super) appearance: String,
@@ -128,9 +122,6 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Co
     Ok(())
 }
 
-/// The component aggregate with no property group: the prefix through the
-/// code-unit count of the component name, the name, a zero byte and the
-/// root instance.
 fn aggregate(
     ctx: &Context<'_>,
     out: &mut DesignRecords,
@@ -214,15 +205,10 @@ fn aggregate(
             ),
         ],
     )?;
-    for unit in name.encode_utf16() {
-        out.raw(&unit.to_le_bytes());
-    }
-    out.byte(0).reference(ROOT_INSTANCE);
+    out.code_units(name).byte(0).reference(ROOT_INSTANCE);
     Ok(())
 }
 
-/// The origin point, the axes `X`, `Y`, `Z` and the planes `XY`, `XZ`,
-/// `YZ`, at the origin.
 fn origin(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> {
     let zero = [0.0; 3];
     ctx.templated(
@@ -278,30 +264,29 @@ fn origin(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> 
             ],
         )?;
     }
-    let planes = [
-        ("XY", [1.0, 0.0, -0.0], [-0.0, 1.0, 0.0]),
-        ("XZ", [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-        ("YZ", [-0.0, 1.0, 0.0], [0.0, -0.0, 1.0]),
-    ];
-    for (index, (name, u, v)) in (29..).zip(&planes) {
+    for (index, plane) in (29..).zip([OriginPlane::Xy, OriginPlane::Xz, OriginPlane::Yz]) {
+        let [origin, u, v] = plane.entity_frame();
         ctx.templated(
             out,
             index,
             &layout::base_feature_origin_plane::TEMPLATE,
             &layout::base_feature_origin_plane::UNSTATED,
             &[
-                (layout::base_feature_origin_plane::ORIGIN, Bind::F64s(&zero)),
+                (
+                    layout::base_feature_origin_plane::ORIGIN,
+                    Bind::F64s(&origin),
+                ),
                 (
                     layout::base_feature_origin_plane::U_DIRECTION,
-                    Bind::F64s(u),
+                    Bind::F64s(&u),
                 ),
                 (
                     layout::base_feature_origin_plane::V_DIRECTION,
-                    Bind::F64s(v),
+                    Bind::F64s(&v),
                 ),
                 (
                     layout::base_feature_origin_plane::NAME_CODE_UNITS,
-                    Bind::Units(name),
+                    Bind::Units(plane.name()),
                 ),
                 (
                     layout::base_feature_origin_plane::ASSET_SETTINGS,

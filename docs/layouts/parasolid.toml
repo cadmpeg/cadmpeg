@@ -647,7 +647,7 @@ note = "Type tag, XMT index, and the `node_id:u32` at record offset +4."
 name = "shell_node"
 kind = "byte"
 section = "5.1"
-anchor = "| SHELL (13)  | `node_id +4`, `attributes +8`, `body_ref +10`, `next_shell +12` (=1), `first_face +14`, sentinels `+16/+18` (=1), `region_ref +20`, `face_anchor +22` (`1` or `first_face`) |"
+anchor = "| SHELL (13)  | `node_id +4`, `attributes +8`, `body_ref +10`, `next_shell +12`, `first_face +14`, sentinels `+16/+18` (=1), `region_ref +20`, `face_anchor +22` (`1` or a FACE) |"
 size = 24
 endianness = "big"
 
@@ -670,14 +670,14 @@ name = "body_ref"
 offset = 10
 type = "xmt_ref"
 source = "spec"
-anchor = "`body_ref +10`, `next_shell +12` (=1)"
+anchor = "`body_ref +10`, `next_shell +12`"
 
 [[record.field]]
 name = "next_shell"
 offset = 12
 type = "xmt_ref"
 source = "spec"
-anchor = "`next_shell +12` (=1), `first_face +14`"
+anchor = "`next_shell +12`, `first_face +14`"
 
 [[record.field]]
 name = "first_face"
@@ -712,7 +712,7 @@ name = "face_anchor"
 offset = 22
 type = "xmt_ref"
 source = "spec"
-anchor = "`face_anchor +22` (`1` or `first_face`)"
+anchor = "`face_anchor +22` (`1` or a FACE)"
 
 [[record.gap]]
 offset = 0
@@ -1112,7 +1112,7 @@ note = "Type tag, XMT index, `node_id`, and the §5.1 common header through `sen
 name = "swept_surf_payload"
 kind = "byte"
 section = "6.1"
-anchor = "**SWEPT_SURF (67):** `section` ref `+19`, `sweep:v` at `+21` in meters, and `scale:f64 +45`."
+anchor = "**SWEPT_SURF (67):** `section` ref `+19`, `sweep:v` at `+21`, and `scale:f64 +45` in meters, which can be null."
 size = 53
 endianness = "big"
 note = "The compact partition record ends after `scale`, closing the §4.1 length of 53."
@@ -1129,7 +1129,7 @@ name = "sweep"
 offset = 21
 type = "f64[3]"
 source = "spec"
-anchor = "`sweep:v` at `+21` in meters"
+anchor = "`sweep:v` at `+21`"
 
 [[record.field]]
 name = "scale"
@@ -1466,8 +1466,8 @@ anchor = "parameter_error[2]:f64 (sentinel pair -31415800000000.0)"
 note = "Offset derived by laying the stated ordered field list out from `pre`; it closes the stated `pre+52` Hvec block start exactly."
 
 [[record.code]]
-path = "crates/cadmpeg-parasolid/src/xt/carrier/intersection/chart_samples.rs"
-contains = "const MISSING_PARAMETER: f64 = -31_415_800_000_000.0;"
+path = "crates/cadmpeg-parasolid/src/records/fields.rs"
+contains = "pub const NULL_REAL: f64 = -31_415_800_000_000.0;"
 note = "The parser's sentinel matches the stated absent-parameter pair."
 
 [[record]]
@@ -1675,7 +1675,7 @@ note = "Type tag and the encoded XMT identity."
 
 [[record]]
 name = "b_curve_short"
-parsed_by = ["crates/cadmpeg-parasolid/src/xt/emitted/spline.rs", "crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs"]
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/spline.rs"
 kind = "byte"
 section = "6.2"
 anchor = "B_SURFACE / B_CURVE are compact: header through sense `+18`, then `nurbs` ref `+19` and `data` ref `+21`"
@@ -1727,7 +1727,7 @@ note = "Owner, next, previous, and fourth common-header references."
 
 [[record]]
 name = "bspline_vertices_header"
-parsed_by = ["crates/cadmpeg-parasolid/src/xt/emitted/spline.rs", "crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs"]
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/spline.rs"
 kind = "byte"
 section = "6.7"
 anchor = "A type-45 control-value node is `002d [ff], double_count:u32 BE, xmt, value[double_count]:f64 BE`."
@@ -1759,7 +1759,7 @@ anchor = "Types 45, 125, 126, 135, and 136 may place an `ff` envelope escape bef
 
 [[record]]
 name = "parasolid_transmit_prefix"
-parsed_by = "crates/cadmpeg-parasolid/src/xt/stream.rs"
+parsed_by = "crates/cadmpeg-parasolid/src/stream.rs"
 kind = "byte"
 section = "6.3"
 anchor = "The counted description in the physical Parasolid transmit header selects the Hvec row width."
@@ -1784,7 +1784,7 @@ anchor = "The big-endian u32 at offset 2 after `PS` counts the description bytes
 
 [[record]]
 name = "pmark_scalar_tail"
-parsed_by = "crates/cadmpeg-parasolid/src/deltas/pmark_state.rs"
+parsed_by = "crates/cadmpeg-parasolid/src/records/deltas/pmark_state.rs"
 kind = "byte"
 section = "4.2"
 anchor = "A PMARK scalar tail starts immediately after the five encoded indices."

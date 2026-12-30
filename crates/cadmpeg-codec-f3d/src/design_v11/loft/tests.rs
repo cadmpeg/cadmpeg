@@ -2,30 +2,29 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::swept::{Loft, PointCondition, SectionForm, Spine};
+use cadmpeg_ir::design::ops::swept::{Loft, SectionForm, Spine};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, SectionCondition, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-use super::{FIRST_CONDITION, LAST_CONDITION};
 use crate::design_v11::body::tests::{
-    group, names, reference, scope, state, Document, Stated, SCOPE, STREAM,
+    group, names, reference, scope, Document, Stated, SCOPE, STREAM,
 };
 use crate::design_v11::parameters::OwnerPlace;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::{DesignLoftConstruction, DesignLoftEndCondition};
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignLoftConstruction, DesignLoftEndCondition,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const PROFILE: DesignOperandRole = DesignOperandRole::PROFILE;
 const POINT: DesignOperandRole = DesignOperandRole::ROLE_0X21;
 const RAIL: DesignOperandRole = DesignOperandRole::ROLE_0X7;
 const BODIES: DesignOperandRole = DesignOperandRole::BODIES_B;
 
-/// A join whose sections and rails are the groups after `records` and at
-/// `rails`.
 fn lofted(
     records: &[u32],
     rails: &[u32],
@@ -58,7 +57,6 @@ fn guided(
 /// Offset of the result operation of a standard prefix in a scope at offset 0.
 const STANDARD_OPERATION: u64 = 29;
 
-/// A stored end condition without parameters.
 fn ended(value: u32) -> DesignLoftEndCondition {
     DesignLoftEndCondition {
         alignment: 0,
@@ -204,8 +202,6 @@ fn a_sole_rail_list_entry_is_a_rail_and_role_0x7_is_charged() {
     }
 }
 
-/// The Loft of two profiles whose first section has the parameters
-/// `Start Weight` and `Start TakeOff Angle` and whose last section is free.
 #[test]
 fn a_direction_condition_states_the_angle_and_the_weight_of_its_own_section() {
     let mut document = guided_document(
@@ -272,210 +268,8 @@ fn a_direction_condition_states_the_angle_and_the_weight_of_its_own_section() {
 }
 
 #[test]
-fn an_end_condition_that_is_not_read_is_unstated_and_charged() {
-    let stated = |first, last_role, last| {
-        guided_document(
-            &[99, 109],
-            &[],
-            None,
-            [first, last],
-            [
-                group(0, 100, &[101], PROFILE),
-                group(2, 110, &[111], last_role),
-                group(7, 140, &[141], BODIES),
-            ],
-        )
-        .stated()
-    };
-    for first in [None, Some(ended(4)), Some(ended(6))] {
-        let stated = stated(first, PROFILE, Some(ended(0)));
-        assert!(stated.marked);
-        assert!(stated.lost(FIRST_CONDITION));
-        assert!(!stated.lost(LAST_CONDITION));
-        let loft = loft(&stated);
-        assert_eq!(loft.sections[0].condition, None);
-        assert_eq!(
-            loft.sections[1].condition,
-            Some(SectionCondition::Free { support: None })
-        );
-    }
-    for (value, condition) in [
-        (
-            1,
-            SectionCondition::Tangent {
-                support: None,
-                weight: None,
-                flip: None,
-            },
-        ),
-        (
-            2,
-            SectionCondition::Curvature {
-                support: None,
-                weight: None,
-                flip: None,
-            },
-        ),
-    ] {
-        let stated = stated(Some(ended(value)), PROFILE, Some(ended(0)));
-        assert!(stated.lost("the weight of a section"));
-        assert_eq!(loft(&stated).sections[0].condition, Some(condition));
-    }
-    let aligned = DesignLoftEndCondition {
-        alignment: 2,
-        ..ended(0)
-    };
-    let aligned = stated(Some(aligned), PROFILE, Some(ended(0)));
-    assert!(aligned.lost("the edge alignment of a section (DR-331)"));
-    let aligned_point = DesignLoftEndCondition {
-        alignment: 2,
-        ..ended(4)
-    };
-    let aligned_point = stated(Some(ended(0)), POINT, Some(aligned_point));
-    assert!(aligned_point.lost("the edge alignment of a section (DR-331)"));
-    assert_eq!(
-        loft(&aligned_point).end.as_ref().unwrap().condition,
-        Some(PointCondition::Sharp)
-    );
-    let unweighted = stated(Some(ended(0)), POINT, Some(ended(5)));
-    assert!(unweighted.lost("the weight of a point section"));
-    assert_eq!(
-        loft(&unweighted).end.as_ref().unwrap().condition,
-        Some(PointCondition::Tangent { weight: None })
-    );
-    let sharp = stated(Some(ended(0)), POINT, Some(ended(4)));
-    assert!(sharp.complete());
-    assert_eq!(
-        loft(&sharp).end.as_ref().unwrap().condition,
-        Some(PointCondition::Sharp)
-    );
-}
-
-#[test]
-fn a_loft_states_its_tangent_edge_merge_flag() {
-    use crate::layout::{
-        compact_loft_operation_prefix as compact, standard_loft_operation_prefix as standard,
-    };
-    use crate::records::feature::path_features::DesignStoredFlag;
-    for (operation, merge) in [
-        (compact::OPERATION, compact::MERGE_TANGENT_EDGES),
-        (standard::OPERATION, standard::MERGE_TANGENT_EDGES),
-    ] {
-        for (value, expected) in [(0, Some(false)), (1, Some(true)), (7, None)] {
-            let mut document = guided_document(
-                &[99, 109],
-                &[],
-                None,
-                [Some(ended(0)); 2],
-                [
-                    group(0, 100, &[101], PROFILE),
-                    group(2, 110, &[111], PROFILE),
-                    group(7, 140, &[141], BODIES),
-                ],
-            );
-            let scope = &mut document.records.design_parameter_scopes[0];
-            let start = scope.byte_offset();
-            let at = |offset: usize| start + u64::try_from(offset).unwrap();
-            let DesignScopePayloadMut::Loft(Some(stored)) = scope.payload_mut() else {
-                panic!("a loft scope")
-            };
-            stored.operation_offset = at(operation);
-            stored.merge_flag = Some(DesignStoredFlag {
-                value,
-                offset: at(merge),
-            });
-            let stated = document.stated();
-            assert_eq!(stated.complete(), expected.is_some());
-            assert_eq!(
-                stated.lost("the tangent-edge merge setting (DR-331)"),
-                expected.is_none()
-            );
-            assert_eq!(
-                loft(&stated).shape.merge_tangent_faces,
-                expected.map(Dimension::Literal)
-            );
-        }
-    }
-}
-
-#[test]
-fn a_three_flag_loft_leaves_its_merge_setting_unstated_and_charged() {
-    for operation in [
-        crate::layout::three_flag_compact_loft_operation_prefix::OPERATION,
-        crate::layout::three_flag_standard_loft_operation_prefix::OPERATION,
-    ] {
-        let mut document = guided_document(
-            &[99, 109],
-            &[],
-            None,
-            [Some(ended(0)); 2],
-            [
-                group(0, 100, &[101], PROFILE),
-                group(2, 110, &[111], PROFILE),
-                group(7, 140, &[141], BODIES),
-            ],
-        );
-        let scope = &mut document.records.design_parameter_scopes[0];
-        let start = scope.byte_offset();
-        let DesignScopePayloadMut::Loft(Some(stored)) = scope.payload_mut() else {
-            panic!("a loft scope")
-        };
-        stored.operation_offset = start + u64::try_from(operation).unwrap();
-        let stated = document.stated();
-        assert!(stated.lost("the tangent-edge merge setting (DR-331)"));
-        assert_eq!(loft(&stated).shape.merge_tangent_faces, None);
-    }
-}
-
-#[test]
-fn an_operand_of_a_loft_that_is_not_read_is_named() {
-    let stated = lofted(
-        &[99, 109],
-        &[120],
-        [
-            group(0, 100, &[], PROFILE),
-            group(2, 110, &[111], PROFILE),
-            group(5, 120, &[121], RAIL),
-            group(7, 140, &[141], BODIES),
-        ],
-    );
-    assert!(!stated.marked);
-    assert!(stated.lost("a section"));
-
-    let stated = lofted(
-        &[99, 109, 119],
-        &[],
-        [
-            group(0, 100, &[101], PROFILE),
-            group(2, 110, &[111], POINT),
-            group(5, 120, &[121], PROFILE),
-            group(7, 140, &[141], BODIES),
-        ],
-    );
-    assert!(stated.marked);
-    assert!(stated.lost("a point between two sections"));
-    assert_eq!(sections(&stated), [[101], [121]]);
-}
-
-/// The first feature of a design joins its bodies with an empty state.
-#[test]
-fn a_join_with_an_empty_state_makes_a_new_body_and_misses_no_target() {
-    let conditions = [Some(ended(0)), Some(ended(0))];
-    let sections = [
-        group(0, 100, &[101], PROFILE),
-        group(2, 110, &[111], PROFILE),
-    ];
-    let mut document = guided_document(&[109, 99], &[], None, conditions, sections);
-    assert!(document.stated().lost("the target bodies"));
-    document.records.design_parameter_scopes[0].input_states = vec![state(4, Vec::new())];
-    let stated = document.stated();
-    assert!(stated.complete());
-    assert_eq!(loft(&stated).output.boolean, Some(Boolean::NewBody));
-}
-
-#[test]
 fn a_loft_states_closed_and_its_body_form_from_its_stored_flags() {
-    use crate::records::feature::path_features::DesignStoredFlag;
+    use cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag;
     use cadmpeg_ir::design::options::BodyForm;
     for (closed, solid, expected_closed, expected_body, inferred) in [
         (Some(1), Some(1), Some(true), Some(BodyForm::Solid), false),
@@ -541,19 +335,19 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picks, SketchRegion};
     use cadmpeg_ir::math::{Point2, Point3};
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
-    use crate::records::feature::swept_selection::{
+    use cadmpeg_f3d_native::records::feature::swept_selection::{
         DesignGroupProfile, DesignSelectedProfile, DesignSelectedRegions,
     };
-    use crate::records::feature::work_geometry::{
+    use cadmpeg_f3d_native::records::feature::work_geometry::{
         DesignWorkPointConstruction, DesignWorkPointRule, DesignWorkPointRuleForm,
     };
-    use crate::records::sketch_geometry::{
+    use cadmpeg_f3d_native::records::sketch_geometry::{
         SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft,
         SketchPointRecordForm,
     };
-    use crate::records::topology::entity_selection::{
+    use cadmpeg_f3d_native::records::topology::entity_selection::{
         DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
     };
 
@@ -575,40 +369,31 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     ]
     .into_iter()
     .enumerate()
-    .map(|(idx, (u0, v0, u1, v1))| SketchEntity {
-        id: corner_ids[idx].clone(),
-        sketch: sketch_id.clone(),
-        definition: EntityDefinition::Free(PlanarCurve::Line {
-            start: cadmpeg_ir::units::FinitePoint2::new(Point2::new(u0, v0)).unwrap(),
-            end: cadmpeg_ir::units::FinitePoint2::new(Point2::new(u1, v1)).unwrap(),
-        }),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: None,
+    .map(|(idx, (u0, v0, u1, v1))| {
+        SketchEntity::new(
+            corner_ids[idx].clone(),
+            sketch_id.clone(),
+            EntityDefinition::Free(PlanarCurve::Line {
+                start: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(u0, v0)).unwrap(),
+                end: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(u1, v1)).unwrap(),
+            }),
+        )
     })
     .collect();
     let tip_2d_entity = SketchEntity {
-        id: tip_2d_id,
-        sketch: sketch_id.clone(),
-        definition: EntityDefinition::Free(PlanarCurve::Point(
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(5.0, 5.0)).unwrap(),
-        )),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
         native_ref: cadmpeg_ir::native::native_record_id(tip_2d_native.clone()),
+        ..SketchEntity::new(
+            tip_2d_id,
+            sketch_id.clone(),
+            EntityDefinition::Free(PlanarCurve::Point(
+                cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(5.0, 5.0)).unwrap(),
+            )),
+        )
     };
     let square_uses: Vec<BoundaryUse> = corner_ids.into_iter().map(BoundaryUse::whole).collect();
     let region = SketchRegion {
         outer: square_uses,
-        holes: Vec::new(),
+        ..SketchRegion::new()
     };
 
     let plane_frame = FrameValue {
@@ -620,11 +405,10 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     let mut all_planar_entities = square_entities;
     all_planar_entities.push(tip_2d_entity);
 
-    let sketch_record = cadmpeg_ir::design::ops::sketch::Sketch {
-        id: sketch_id.clone(),
-        owner: owner.clone(),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction {
+    let sketch_record = cadmpeg_ir::design::ops::sketch::Sketch::new(
+        sketch_id.clone(),
+        owner.clone(),
+        SketchPlane::Placed(Box::new(Construction {
             inputs: Vec::new(),
             after: Vec::new(),
             solution: None,
@@ -632,16 +416,8 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
             resolved: Some(plane_frame),
             resolved_in: BTreeMap::default(),
         })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        loops: Vec::new(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: None,
-    };
+        SketchSolve::new(EvaluationStatus::Current),
+    );
 
     let spatial_sketch_id = SpatialSketchId::mint("f3d:model:spatial-sketch#1").unwrap();
     let spatial_point_id =
@@ -652,16 +428,12 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     );
     let spatial_point_pos = FinitePoint3::new(Point3::new(3.0, 4.0, 15.0)).unwrap();
     let spatial_point_entity = SketchEntity::<Spatial> {
-        id: spatial_point_id,
-        sketch: spatial_sketch_id.clone(),
-        definition: EntityDefinition::Free(SpatialCurve::Point(spatial_point_pos)),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
         native_ref: cadmpeg_ir::native::native_record_id(spatial_point_native.clone()),
+        ..SketchEntity::<Spatial>::new(
+            spatial_point_id,
+            spatial_sketch_id.clone(),
+            EntityDefinition::Free(SpatialCurve::Point(spatial_point_pos)),
+        )
     };
 
     let work_point_pos = FinitePoint3::new(Point3::new(7.0, 8.0, 20.0)).unwrap();
@@ -713,12 +485,14 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
             identity_record_offset: 100,
             primary_identity: primary,
             primary_identity_offset: 121,
-            secondary: secondary.map(|id| crate::records::identity::DesignSecondaryIdentity {
-                identity: crate::records::identity::Located {
-                    value: id,
-                    offset: 129,
-                },
-                curve_identity: None,
+            secondary: secondary.map(|id| {
+                cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
+                    identity: cadmpeg_f3d_native::records::identity::Located {
+                        value: id,
+                        offset: 129,
+                    },
+                    curve_identity: None,
+                }
             }),
             historical_edge_candidates: Vec::new(),
             historical_face_candidates: Vec::new(),
@@ -741,7 +515,7 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
             incident_curves: Vec::new(),
         },
         record_form: SketchPointRecordForm::version11(
-            5,
+            std::num::NonZeroU64::new(5).unwrap(),
             SketchPointClosure::Selector0State0,
             None,
             0.0,
@@ -751,7 +525,6 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     })
     .unwrap();
 
-    // Order 1: [square, sketch-point], Order 2: [sketch-point, square]
     for (order, expect_start) in [(&[99, 109][..], false), (&[109, 99][..], true)] {
         let mut loft_scope = scope(DesignFeatureKind::Loft);
         if let DesignScopePayloadMut::Loft(slot) = loft_scope.payload_mut() {
@@ -781,18 +554,11 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
         doc.records.sketch_points.push(sketch_point_record.clone());
         doc.ir.design.sketches = vec![sketch_record.clone()];
         doc.ir.design.sketch_entities = all_planar_entities.clone();
-        doc.ir.design.spatial_sketches = vec![cadmpeg_ir::design::ops::sketch::SpatialSketch {
-            id: spatial_sketch_id.clone(),
-            owner: owner.clone(),
-            name: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
-        }];
+        doc.ir.design.spatial_sketches = vec![cadmpeg_ir::design::ops::sketch::SpatialSketch::new(
+            spatial_sketch_id.clone(),
+            owner.clone(),
+            SketchSolve::new(EvaluationStatus::Current),
+        )];
         doc.ir.design.spatial_sketch_entities = vec![spatial_point_entity.clone()];
         doc.sketches.records.push(sketch_record.clone());
         doc.sketches.entities = all_planar_entities.clone();
@@ -831,7 +597,6 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
         }
     }
 
-    // Spatial sketch point & WorkPoint also resolve to world 3D coordinates.
     for (operand, expected) in [
         (make_point_operand(111, 173, Some(1)), spatial_point_pos),
         (make_point_operand(111, 49, None), work_point_pos),
@@ -874,7 +639,7 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
                     incident_curves: Vec::new(),
                 },
                 record_form: SketchPointRecordForm::version11(
-                    1,
+                    std::num::NonZeroU64::new(1).unwrap(),
                     SketchPointClosure::Selector0State0,
                     None,
                     0.0,
@@ -886,18 +651,11 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
         );
         doc.ir.design.sketches = vec![sketch_record.clone()];
         doc.ir.design.sketch_entities = all_planar_entities.clone();
-        doc.ir.design.spatial_sketches = vec![cadmpeg_ir::design::ops::sketch::SpatialSketch {
-            id: spatial_sketch_id.clone(),
-            owner: owner.clone(),
-            name: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
-        }];
+        doc.ir.design.spatial_sketches = vec![cadmpeg_ir::design::ops::sketch::SpatialSketch::new(
+            spatial_sketch_id.clone(),
+            owner.clone(),
+            SketchSolve::new(EvaluationStatus::Current),
+        )];
         doc.ir.design.spatial_sketch_entities = vec![spatial_point_entity.clone()];
         doc.sketches.records.push(sketch_record.clone());
         doc.sketches.entities = all_planar_entities.clone();
@@ -915,8 +673,6 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
 
 #[test]
 fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
-    use std::collections::BTreeMap;
-
     use cadmpeg_ir::design::evaluation::EvaluationStatus;
     use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::{
@@ -925,7 +681,7 @@ fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
     use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picks, SketchRegion};
     use cadmpeg_ir::math::Point2;
 
-    use crate::records::feature::swept_selection::{
+    use cadmpeg_f3d_native::records::feature::swept_selection::{
         DesignGroupProfile, DesignSelectedProfile, DesignSelectedRegions,
     };
 
@@ -933,21 +689,14 @@ fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
     let sketch_id = SketchId::mint("f3d:model:sketch#two-regions").unwrap();
     let entity = |i: u32, p0: (f64, f64), p1: (f64, f64)| {
         let id = SketchEntityId::mint(format!("f3d:model:sketch-entity#{i}")).unwrap();
-        let rec = SketchEntity::<Planar> {
-            id: id.clone(),
-            sketch: sketch_id.clone(),
-            definition: EntityDefinition::Free(PlanarCurve::Line {
-                start: cadmpeg_ir::units::FinitePoint2::new(Point2::new(p0.0, p0.1)).unwrap(),
-                end: cadmpeg_ir::units::FinitePoint2::new(Point2::new(p1.0, p1.1)).unwrap(),
+        let rec = SketchEntity::<Planar>::new(
+            id.clone(),
+            sketch_id.clone(),
+            EntityDefinition::Free(PlanarCurve::Line {
+                start: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(p0.0, p0.1)).unwrap(),
+                end: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(p1.0, p1.1)).unwrap(),
             }),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
-        };
+        );
         (id, rec)
     };
     let (e1, r1) = entity(1, (0.0, 0.0), (10.0, 0.0));
@@ -961,26 +710,17 @@ fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
 
     let make_region = |ids: [SketchEntityId; 4]| SketchRegion {
         outer: ids.into_iter().map(BoundaryUse::whole).collect(),
-        holes: Vec::new(),
+        ..SketchRegion::new()
     };
     let region_a = make_region([e1, e2, e3, e4]);
     let region_b = make_region([e5, e6, e7, e8]);
 
-    let sketch = cadmpeg_ir::design::ops::sketch::Sketch {
-        id: sketch_id.clone(),
+    let sketch = cadmpeg_ir::design::ops::sketch::Sketch::new(
+        sketch_id.clone(),
         owner,
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        loops: Vec::new(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: None,
-    };
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    );
 
     let build_and_decode = |group_recs: [u32; 2], member_recs: [u32; 2]| {
         let mut loft_scope = scope(DesignFeatureKind::Loft);

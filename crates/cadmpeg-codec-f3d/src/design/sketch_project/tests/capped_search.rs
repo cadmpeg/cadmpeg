@@ -2,15 +2,13 @@
 
 use super::*;
 
-/// A spatial sketch whose closed-profile search exceeds its local cap keeps
-/// its entities, has no profiles, and reports the capped search as a loss.
 #[test]
 fn capped_spatial_profile_search_reports_a_loss() {
     let placement = DesignSketchPlacement {
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             100,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
-                crate::records::sketch_placement::SketchPlacementMatrix::try_from([
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
+                cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::try_from([
                     [1.0, 0.0, 0.0, 0.0],
                     [0.0, 1.0, 0.0, 0.0],
                     [0.0, 0.0, 1.0, 0.0],
@@ -22,16 +20,22 @@ fn capped_spatial_profile_search_reports_a_loss() {
         .unwrap(),
         id: "f3d:Design/BulkStream.dat:placement#100".into(),
         scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_42".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "Sketch_42".to_owned(),
+        )
+        .expect("valid entity ID"),
         visibility: None,
         display_name: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "300".to_owned(),
+        )
+        .unwrap(),
         record_index: 100,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "259".to_owned(),
+        )
+        .unwrap(),
     };
-    // The search charges one unit for each of the segments.
     let curves = (0..8_u32)
         .map(|index| {
             let x = f64::from(index) * 10.0;
@@ -44,8 +48,10 @@ fn capped_spatial_profile_search_reports_a_loss() {
                 record_index,
                 owner_reference: Some(42),
                 geometry_group: None,
-                class_tag: crate::records::references::DesignClassTag::try_from("308".to_owned())
-                    .unwrap(),
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "308".to_owned(),
+                )
+                .unwrap(),
                 byte_offset: u64::from(record_index),
                 geometry_offset: 133,
                 entity_genesis: None,

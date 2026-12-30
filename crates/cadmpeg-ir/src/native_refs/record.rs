@@ -1,115 +1,96 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The `native_ref` values of one record of any type, read from its
-//! serialization.
+//! Walk string values of a serialized record, either all values or only those
+//! directly under one field name.
 
 use serde::de::value::Error;
 use serde::ser::{self, Serialize};
 
-/// The key under which a record states the native record it projects.
 const NATIVE_REF: &str = "native_ref";
 
-/// Calls `found` with each text value that `value` states under a field or
-/// a map key `native_ref`, at any depth.
-///
-/// # Errors
-///
-/// An error that the serialization of `value` raises.
 pub(crate) fn of_record<T: Serialize + ?Sized>(
     value: &T,
     found: &mut dyn FnMut(&str),
 ) -> Result<(), Error> {
-    value.serialize(Walker {
+    let mut walker = Walker {
         found,
+        filter_key: Some(NATIVE_REF),
         keyed: false,
+    };
+    value.serialize(&mut walker)
+}
+
+pub(crate) fn walk_all(
+    value: &dyn cadmpeg_core::serde_erase::ErasedSerialize,
+    found: &mut dyn FnMut(&str),
+) -> Result<(), Error> {
+    let mut walker = Walker {
+        found,
+        filter_key: None,
+        keyed: true,
+    };
+    cadmpeg_core::serde_erase::serialize_with(&mut walker, |serializer| {
+        serializer.serialize_erased(value)
     })
 }
 
-/// A serializer of one value, which a `native_ref` key holds where `keyed`
-/// is set.
 struct Walker<'a, 'f> {
     found: &'a mut (dyn FnMut(&str) + 'f),
+    filter_key: Option<&'static str>,
     keyed: bool,
 }
 
-/// A serializer of the members of one compound value.
-struct Members<'a, 'f> {
-    found: &'a mut (dyn FnMut(&str) + 'f),
-    /// Whether the key of the map entry whose value comes next is
-    /// `native_ref`.
-    keyed: bool,
-}
+impl Walker<'_, '_> {
+    fn child<T: Serialize + ?Sized>(&mut self, keyed: bool, value: &T) -> Result<(), Error> {
+        let previous = std::mem::replace(&mut self.keyed, keyed);
+        let result = value.serialize(&mut *self);
+        self.keyed = previous;
+        result
+    }
 
-impl<'a, 'f> Walker<'a, 'f> {
-    fn members(self) -> Members<'a, 'f> {
-        Members {
-            found: self.found,
-            keyed: false,
-        }
+    fn member<T: Serialize + ?Sized>(&mut self, key: Option<&str>, value: &T) -> Result<(), Error> {
+        let keyed = self.filter_key.is_none_or(|filter| key == Some(filter));
+        self.child(keyed, value)
     }
 }
 
-impl<'a, 'f> ser::Serializer for Walker<'a, 'f> {
+macro_rules! ignore_scalars {
+    ($($name:ident($ty:ty)),* $(,)?) => {
+        $(fn $name(self, _: $ty) -> Result<(), Error> { Ok(()) })*
+    };
+}
+
+macro_rules! member_methods {
+    ($($name:ident($($arg:ty),*)),* $(,)?) => {
+        $(fn $name(self, $(_: $arg),*) -> Result<Self, Error> { Ok(self) })*
+    };
+}
+
+impl ser::Serializer for &mut Walker<'_, '_> {
     type Ok = ();
     type Error = Error;
-    type SerializeSeq = Members<'a, 'f>;
-    type SerializeTuple = Members<'a, 'f>;
-    type SerializeTupleStruct = Members<'a, 'f>;
-    type SerializeTupleVariant = Members<'a, 'f>;
-    type SerializeMap = Members<'a, 'f>;
-    type SerializeStruct = Members<'a, 'f>;
-    type SerializeStructVariant = Members<'a, 'f>;
+    type SerializeSeq = Self;
+    type SerializeTuple = Self;
+    type SerializeTupleStruct = Self;
+    type SerializeTupleVariant = Self;
+    type SerializeMap = Self;
+    type SerializeStruct = Self;
+    type SerializeStructVariant = Self;
 
-    fn serialize_bool(self, _: bool) -> Result<(), Error> {
-        Ok(())
-    }
-
-    fn serialize_i8(self, _: i8) -> Result<(), Error> {
-        Ok(())
-    }
-
-    fn serialize_i16(self, _: i16) -> Result<(), Error> {
-        Ok(())
-    }
-
-    fn serialize_i32(self, _: i32) -> Result<(), Error> {
-        Ok(())
-    }
-
-    fn serialize_i64(self, _: i64) -> Result<(), Error> {
-        Ok(())
-    }
-
-    fn serialize_i128(self, _: i128) -> Result<(), Error> {
-        Ok(())
-    }
-
-    fn serialize_u8(self, _: u8) -> Result<(), Error> {
-        Ok(())
-    }
-
-    fn serialize_u16(self, _: u16) -> Result<(), Error> {
-        Ok(())
-    }
-
-    fn serialize_u32(self, _: u32) -> Result<(), Error> {
-        Ok(())
-    }
-
-    fn serialize_u64(self, _: u64) -> Result<(), Error> {
-        Ok(())
-    }
-
-    fn serialize_u128(self, _: u128) -> Result<(), Error> {
-        Ok(())
-    }
-
-    fn serialize_f32(self, _: f32) -> Result<(), Error> {
-        Ok(())
-    }
-
-    fn serialize_f64(self, _: f64) -> Result<(), Error> {
-        Ok(())
-    }
+    ignore_scalars!(
+        serialize_bool(bool),
+        serialize_i8(i8),
+        serialize_i16(i16),
+        serialize_i32(i32),
+        serialize_i64(i64),
+        serialize_i128(i128),
+        serialize_u8(u8),
+        serialize_u16(u16),
+        serialize_u32(u32),
+        serialize_u64(u64),
+        serialize_u128(u128),
+        serialize_f32(f32),
+        serialize_f64(f64),
+    );
 
     fn serialize_char(self, value: char) -> Result<(), Error> {
         self.serialize_str(value.encode_utf8(&mut [0; 4]))
@@ -166,64 +147,22 @@ impl<'a, 'f> ser::Serializer for Walker<'a, 'f> {
         _: &'static str,
         value: &T,
     ) -> Result<(), Error> {
-        value.serialize(Walker {
-            found: self.found,
-            keyed: false,
-        })
+        let keyed = self.filter_key.is_none();
+        self.child(keyed, value)
     }
 
-    fn serialize_seq(self, _: Option<usize>) -> Result<Members<'a, 'f>, Error> {
-        Ok(self.members())
-    }
-
-    fn serialize_tuple(self, _: usize) -> Result<Members<'a, 'f>, Error> {
-        Ok(self.members())
-    }
-
-    fn serialize_tuple_struct(self, _: &'static str, _: usize) -> Result<Members<'a, 'f>, Error> {
-        Ok(self.members())
-    }
-
-    fn serialize_tuple_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Members<'a, 'f>, Error> {
-        Ok(self.members())
-    }
-
-    fn serialize_map(self, _: Option<usize>) -> Result<Members<'a, 'f>, Error> {
-        Ok(self.members())
-    }
-
-    fn serialize_struct(self, _: &'static str, _: usize) -> Result<Members<'a, 'f>, Error> {
-        Ok(self.members())
-    }
-
-    fn serialize_struct_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Members<'a, 'f>, Error> {
-        Ok(self.members())
-    }
+    member_methods!(
+        serialize_seq(Option<usize>),
+        serialize_tuple(usize),
+        serialize_tuple_struct(&'static str, usize),
+        serialize_tuple_variant(&'static str, u32, &'static str, usize),
+        serialize_map(Option<usize>),
+        serialize_struct(&'static str, usize),
+        serialize_struct_variant(&'static str, u32, &'static str, usize),
+    );
 }
 
-impl Members<'_, '_> {
-    /// Reads `value`, which the key `key` holds where there is one.
-    fn member<T: Serialize + ?Sized>(&mut self, key: Option<&str>, value: &T) -> Result<(), Error> {
-        value.serialize(Walker {
-            found: &mut *self.found,
-            keyed: key == Some(NATIVE_REF),
-        })
-    }
-}
-
-impl ser::SerializeSeq for Members<'_, '_> {
+impl ser::SerializeSeq for &mut Walker<'_, '_> {
     type Ok = ();
     type Error = Error;
 
@@ -236,7 +175,7 @@ impl ser::SerializeSeq for Members<'_, '_> {
     }
 }
 
-impl ser::SerializeTuple for Members<'_, '_> {
+impl ser::SerializeTuple for &mut Walker<'_, '_> {
     type Ok = ();
     type Error = Error;
 
@@ -249,7 +188,7 @@ impl ser::SerializeTuple for Members<'_, '_> {
     }
 }
 
-impl ser::SerializeTupleStruct for Members<'_, '_> {
+impl ser::SerializeTupleStruct for &mut Walker<'_, '_> {
     type Ok = ();
     type Error = Error;
 
@@ -262,7 +201,7 @@ impl ser::SerializeTupleStruct for Members<'_, '_> {
     }
 }
 
-impl ser::SerializeTupleVariant for Members<'_, '_> {
+impl ser::SerializeTupleVariant for &mut Walker<'_, '_> {
     type Ok = ();
     type Error = Error;
 
@@ -275,24 +214,29 @@ impl ser::SerializeTupleVariant for Members<'_, '_> {
     }
 }
 
-impl ser::SerializeMap for Members<'_, '_> {
+impl ser::SerializeMap for &mut Walker<'_, '_> {
     type Ok = ();
     type Error = Error;
 
     fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Error> {
+        let Some(filter) = self.filter_key else {
+            return Ok(());
+        };
         let mut keyed = false;
-        let mut probe = |text: &str| keyed = text == NATIVE_REF;
-        key.serialize(Walker {
+        let mut probe = |text: &str| keyed = text == filter;
+        let mut key_walker = Walker {
             found: &mut probe,
+            filter_key: None,
             keyed: true,
-        })?;
+        };
+        key.serialize(&mut key_walker)?;
         self.keyed = keyed;
         Ok(())
     }
 
     fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
-        let keyed = std::mem::take(&mut self.keyed);
-        self.member(keyed.then_some(NATIVE_REF), value)
+        let keyed = self.filter_key.is_none() || std::mem::take(&mut self.keyed);
+        self.child(keyed, value)
     }
 
     fn end(self) -> Result<(), Error> {
@@ -300,7 +244,7 @@ impl ser::SerializeMap for Members<'_, '_> {
     }
 }
 
-impl ser::SerializeStruct for Members<'_, '_> {
+impl ser::SerializeStruct for &mut Walker<'_, '_> {
     type Ok = ();
     type Error = Error;
 
@@ -317,7 +261,7 @@ impl ser::SerializeStruct for Members<'_, '_> {
     }
 }
 
-impl ser::SerializeStructVariant for Members<'_, '_> {
+impl ser::SerializeStructVariant for &mut Walker<'_, '_> {
     type Ok = ();
     type Error = Error;
 

@@ -1,11 +1,9 @@
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::primitives::DesignSphereLocalFrameAssumption;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+use cadmpeg_f3d_native::records::feature::primitives::DesignSphereLocalFrameAssumption;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
-use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_ir::report::loss::LossNote;
 
 pub(crate) fn bind(
@@ -17,40 +15,20 @@ pub(crate) fn bind(
         if scope.kind() != DesignFeatureKind::SpherePrimitive {
             continue;
         }
-        let stream = native_stream(&scope.id).map(str::to_owned);
         let id = scope.id.clone();
+        let frame = match scope.payload() {
+            DesignScopePayload::SpherePrimitive(Some(sphere)) => sphere
+                .placement_record_index
+                .and_then(|record| super::sole_record(scope, record, placements))
+                .and_then(super::support_frame),
+            _ => None,
+        };
         let DesignScopePayloadMut::SpherePrimitive(Some(sphere)) = scope.payload_mut() else {
             continue;
         };
         let Some(reference) = sphere.placement_record_index else {
             continue;
         };
-        let mut candidates = placements.iter().filter(|placement| {
-            stream
-                .as_deref()
-                .is_some_and(|stream| native_stream(&placement.id) == Some(stream))
-                && placement.record_index == u64::from(reference)
-        });
-        let placement = candidates.next().filter(|_| candidates.next().is_none());
-        let frame = placement.and_then(|placement| {
-            let strict = super::checked_solved_frame(placement);
-            let assumed = strict.is_none()
-                || placement.fields.inferred_x_axis.value != 0
-                || placement.fields.inferred_z_axis.value != 0;
-            let frame = strict.or_else(|| {
-                placement.fields.matrix.or_else(|| {
-                    placement
-                        .fields
-                        .identity
-                        .filter(|identity| identity.value)
-                        .map(|identity| crate::records::identity::Located {
-                            value: SketchPlacementMatrix::IDENTITY,
-                            offset: identity.offset,
-                        })
-                })
-            })?;
-            Some((frame, assumed))
-        });
         match frame {
             Some((frame, assumed)) => {
                 sphere.support_transform = Some(frame);

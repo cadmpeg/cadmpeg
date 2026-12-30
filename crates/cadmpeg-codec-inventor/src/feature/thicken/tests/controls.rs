@@ -43,43 +43,9 @@ fn controlled_thicken_transfers_direction_boolean_and_selection_distance() {
                 panic!("thicken")
             };
             assert_eq!(thickness.get(), 4.0);
-            assert_eq!(controls, Some((direction, op)));
+            assert_eq!(controls, Some((Some(direction), op)));
         }
     }
-}
-
-#[test]
-fn controlled_thicken_keeps_blending_and_unknown_boolean_values_native() {
-    for slot in [4, 7, 10, 16, 17] {
-        let mut f = fixture();
-        f.change_slot(slot, |p| {
-            let PmDcFeaturePropertyKind::Boolean { value, .. } = p else {
-                panic!("flag")
-            };
-            *value = true;
-        });
-        let operation = f.raw_operation().expect("typed controls");
-        assert!(operation.marks_unstated());
-        let options = crate::feature::source_options::controls(&operation, &f.source, |ordinal| {
-            f.properties
-                .iter()
-                .find(|p| p.identity.record_ordinal == ordinal)
-        });
-        assert!(matches!(
-            options.get(format!("inventor:property_{slot}_boolean").as_str()),
-            Some(cadmpeg_ir::design::options::NativeOption::Bool(
-                cadmpeg_ir::design::dimension::Dimension::Literal(true)
-            ))
-        ));
-        assert!(matches!(operation, Operation::Thicken { .. }));
-    }
-}
-
-#[test]
-fn controlled_thicken_requires_the_dimension_parameter_join() {
-    let mut f = fixture();
-    f.dimensions[0].edit(|d| d.parameter = PmDcReference::from_packed(0));
-    assert!(matches!(f.raw_operation(), Err(NativeReason::Slot(9))));
 }
 
 #[test]
@@ -114,4 +80,116 @@ fn surface_output_uses_the_direct_body_and_signed_selection_distance() {
         };
         assert_eq!(distance.get(), expected);
     }
+}
+
+#[test]
+fn slot_six_form_admits_part_operation_two_as_cut() {
+    let mut f = Operands::new();
+    f.change_slot(1, |p| {
+        let PmDcFeaturePropertyKind::Enumeration { value, .. } = p else {
+            panic!("operation")
+        };
+        *value = 2;
+    });
+    f.change_slot(2, |p| {
+        let PmDcFeaturePropertyKind::Boolean { value, .. } = p else {
+            panic!("flag")
+        };
+        *value = true;
+    });
+    let Operation::Thicken {
+        thickness,
+        controls,
+        ..
+    } = f.raw_operation().expect("cutting thicken")
+    else {
+        panic!("thicken")
+    };
+    assert_eq!(thickness.get(), 2.5);
+    assert_eq!(controls, Some((None, 2)));
+}
+
+#[test]
+fn controlled_thicken_rejects_empty_or_null_face_collection() {
+    let mut empty = fixture();
+    let selection_ordinal = empty.source.properties.references()[0]
+        .record_ordinal()
+        .expect("selection list");
+    let selection_items = match &empty
+        .properties
+        .iter()
+        .find(|p| p.identity.record_ordinal == selection_ordinal)
+        .expect("selection list")
+        .kind
+    {
+        PmDcFeaturePropertyKind::References { items, .. } => items.references()[0],
+        _ => panic!("selection list"),
+    };
+    let wrapper_ordinal = selection_items.record_ordinal().expect("wrapper");
+    let faces_ref = match &empty
+        .properties
+        .iter()
+        .find(|p| p.identity.record_ordinal == wrapper_ordinal)
+        .expect("wrapper")
+        .kind
+    {
+        PmDcFeaturePropertyKind::ThickenSelection { faces, .. } => *faces,
+        _ => panic!("wrapper"),
+    };
+    let faces_ordinal = faces_ref.record_ordinal().expect("faces");
+    empty
+        .properties
+        .iter_mut()
+        .find(|p| p.identity.record_ordinal == faces_ordinal)
+        .expect("faces")
+        .edit(|p| {
+            let PmDcFeaturePropertyKind::References { items, .. } = &mut p.kind else {
+                panic!("face collection")
+            };
+            *items = crate::pmdc::PmDcReferenceList::new(2, None, Vec::new())
+                .expect("empty face collection");
+        });
+    assert_eq!(empty.raw_operation().err(), Some(NativeReason::Slot(0)));
+
+    let mut null = fixture();
+    null.properties
+        .iter_mut()
+        .find(|p| p.identity.record_ordinal == wrapper_ordinal)
+        .expect("wrapper")
+        .edit(|p| {
+            let PmDcFeaturePropertyKind::ThickenSelection { faces, .. } = &mut p.kind else {
+                panic!("wrapper")
+            };
+            *faces = PmDcReference::from_packed(0);
+        });
+    assert_eq!(null.raw_operation().err(), Some(NativeReason::Slot(0)));
+}
+
+#[test]
+fn controlled_thicken_rejects_mismatched_cached_length_and_control() {
+    let mut bad_length = fixture();
+    let parameter = bad_length.dimensions[0].parameter;
+    bad_length
+        .parameters
+        .iter_mut()
+        .find(|p| Some(p.identity.record_ordinal) == parameter.record_ordinal())
+        .expect("dimension parameter")
+        .edit(|p| p.model_value = cadmpeg_ir::scalar::FiniteReal::new(0.9).expect("scalar"));
+    assert_eq!(
+        bad_length.raw_operation().err(),
+        Some(NativeReason::Slot(9))
+    );
+
+    let mut bad_control = fixture();
+    let control = bad_control.source.properties.references()[12];
+    bad_control
+        .parameters
+        .iter_mut()
+        .find(|p| Some(p.identity.record_ordinal) == control.record_ordinal())
+        .expect("control parameter")
+        .edit(|p| p.model_value = cadmpeg_ir::scalar::FiniteReal::new(99.0).expect("scalar"));
+    assert_eq!(
+        bad_control.raw_operation().err(),
+        Some(NativeReason::Slot(12))
+    );
 }

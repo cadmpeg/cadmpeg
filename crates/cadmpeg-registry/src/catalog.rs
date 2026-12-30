@@ -7,32 +7,12 @@
 //! format at once — and it settles nothing about a dialect.
 //! [`crate::resolve_and_inspect_with`] opens the resolved container.
 
+use crate::descriptors::ForcedInput;
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{Codec, Confidence, FormatId};
+use cadmpeg_ir::codec::{Codec, Confidence};
+use cadmpeg_ir::ids::FormatId;
 
-/// Explicit input selection that bypasses content detection.
-#[derive(Debug, Clone, Copy)]
-pub enum ForcedInput {
-    /// Force the registered native codec witnessed by this descriptor.
-    Codec(&'static crate::descriptors::NativeDescriptor),
-    /// Force CADIR JSON parsing.
-    Cadir,
-}
-
-impl PartialEq for ForcedInput {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Codec(left), Self::Codec(right)) => std::ptr::eq(*left, *right),
-            (Self::Cadir, Self::Cadir) => true,
-            (Self::Codec(_), Self::Cadir) | (Self::Cadir, Self::Codec(_)) => false,
-        }
-    }
-}
-
-impl Eq for ForcedInput {}
-
-/// A built input descriptor's neutral or native capability.
 enum InputKind {
     Neutral {
         descriptor: &'static crate::descriptors::FormatDescriptor,
@@ -66,15 +46,6 @@ impl InputDescriptor {
         }
     }
 
-    pub(crate) fn scan_zip_match(&self, name: &str) -> bool {
-        match &self.kind {
-            InputKind::Native { native, .. } => {
-                native.zip_scan_probe.is_some_and(|probe| probe(name))
-            }
-            InputKind::Neutral { .. } => false,
-        }
-    }
-
     pub(crate) fn scan(
         &self,
         input: View<'_>,
@@ -83,7 +54,7 @@ impl InputDescriptor {
         if let InputKind::Native { native, .. } = &self.kind {
             return native.scan_with_budget(input, budget);
         }
-        crate::scan::no_design_scan(self.format_id().as_str(), budget)
+        crate::descriptors::no_design_scan(self.format_id().as_str(), budget)
     }
 
     /// Decoder and inspector implementation for a native format.
@@ -145,6 +116,23 @@ pub enum DetectionOutcome<'a> {
     Ambiguous(AmbiguousDetection),
 }
 
+impl<'a> DetectionOutcome<'a> {
+    /// The source that this outcome selects, or `none` where it selects none.
+    fn resolved_or(
+        self,
+        none: Result<ResolvedSource<'a>, ResolveSourceError>,
+    ) -> Result<ResolvedSource<'a>, ResolveSourceError> {
+        match self {
+            Self::None => none,
+            Self::Detected { codec, confidence } => Ok(ResolvedSource::Native {
+                codec,
+                selection: Selection::Detected { confidence },
+            }),
+            Self::Ambiguous(tie) => Err(ResolveSourceError::Ambiguous(tie)),
+        }
+    }
+}
+
 /// How a native codec was selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Selection {
@@ -194,9 +182,6 @@ pub enum ResolveSourceError {
     Ambiguous(AmbiguousDetection),
 }
 
-/// States that every registered format descriptor declares one input extension
-/// or more. `InputDescriptor::extensions` reads the same list, so the built-in
-/// catalog carries no descriptor without an extension.
 const fn every_descriptor_states_an_extension() -> bool {
     let descriptors = crate::descriptors::FORMAT_DESCRIPTORS;
     let mut index = 0;
@@ -227,28 +212,7 @@ impl InputCatalog {
                         crate::descriptors::FormatKind::Neutral { .. } => {
                             InputKind::Neutral { descriptor }
                         }
-                        #[cfg(any(
-                            feature = "fcstd",
-                            feature = "f3d",
-                            feature = "solidedge",
-                            feature = "ironcad",
-                            feature = "inventor",
-                            feature = "sldprt",
-                            feature = "catia",
-                            feature = "creo",
-                            feature = "nx",
-                            feature = "rhino",
-                            feature = "step",
-                            feature = "iges",
-                            feature = "sat",
-                            feature = "xt",
-                            feature = "pvz",
-                            feature = "edrawings",
-                            feature = "alibre",
-                            feature = "usd",
-                            feature = "onshape",
-                            feature = "solidcraft"
-                        ))]
+                        #[cfg(feature = "_codec")]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
                             codec: (native.decoder)(),
@@ -259,8 +223,6 @@ impl InputCatalog {
         }
     }
 
-    /// Every codec's judgement, strongest first. A codec whose judgement
-    /// fails other than on I/O or a resource ceiling does not apply.
     fn ranked(
         &self,
         judge: impl Fn(&dyn Codec) -> Result<Confidence, CodecError>,
@@ -327,7 +289,8 @@ impl InputCatalog {
     }
 
     /// Resolves seekable source evidence beyond the leading window when needed.
-    /// ZIP directory evidence is acquired without reading member payloads. The
+    /// ZIP directory evidence is acquired without reading member payloads. Where
+    /// the directory settles no format, the first bytes of each member can. The
     /// original source position and prefix remain available for input completion.
     /// When nothing is recognized and the prefix holds the whole source, every
     /// codec judges the whole source once more.
@@ -345,14 +308,7 @@ impl InputCatalog {
         let Some(whole) = WholeInput::of_source(prefix, source)? else {
             return resolved;
         };
-        match self.detect_whole(ctx, whole)? {
-            DetectionOutcome::None => resolved,
-            DetectionOutcome::Detected { codec, confidence } => Ok(ResolvedSource::Native {
-                codec,
-                selection: Selection::Detected { confidence },
-            }),
-            DetectionOutcome::Ambiguous(tie) => Err(ResolveSourceError::Ambiguous(tie)),
-        }
+        self.detect_whole(ctx, whole)?.resolved_or(resolved)
     }
 
     fn resolve_with_archive_probe<'a>(
@@ -363,17 +319,7 @@ impl InputCatalog {
         forced: Option<ForcedInput>,
     ) -> Result<ResolvedSource<'a>, ResolveSourceError> {
         let initial = self.resolve_source(ctx, prefix, forced);
-        let probe = forced.is_none()
-            && match &initial {
-                Ok(ResolvedSource::Unrecognized) => true,
-                Ok(ResolvedSource::Native {
-                    selection: Selection::Detected { confidence },
-                    ..
-                }) => *confidence == Confidence::Low,
-                Err(ResolveSourceError::Ambiguous(tie)) => tie.confidence() == Confidence::Low,
-                _ => false,
-            };
-        if !probe {
+        if forced.is_some() || is_proven(&initial) {
             return initial;
         }
         let image = match cadmpeg_container::ArchiveSnapshot::detection_image(ctx, source) {
@@ -384,9 +330,29 @@ impl InputCatalog {
         let Some(image) = image else {
             return initial;
         };
-        match self.resolve_source(ctx, View::over_retained(&image), None) {
+        let resolved = match self.resolve_source(ctx, View::over_retained(&image), None) {
             Ok(ResolvedSource::Unrecognized) => initial,
             resolved => resolved,
+        };
+        if is_proven(&resolved) {
+            return resolved;
+        }
+        let mut claims = Vec::new();
+        let searched =
+            cadmpeg_container::ArchiveSnapshot::source_has_member(ctx, source, |name, start| {
+                claims.extend(
+                    self.descriptors
+                        .iter()
+                        .filter_map(InputDescriptor::codec)
+                        .filter(|codec| codec.is_package_member(name, start))
+                        .map(|codec| (codec, Confidence::Medium)),
+                );
+                !claims.is_empty()
+            });
+        match searched {
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error.into()),
+            Err(_) => resolved,
+            Ok(_) => outcome(claims).resolved_or(resolved),
         }
     }
 
@@ -419,18 +385,28 @@ impl InputCatalog {
                 })
             }
             Some(ForcedInput::Cadir) => Ok(ResolvedSource::Cadir),
-            None => match self.detect(ctx, prefix)? {
-                DetectionOutcome::None if is_cadir_prefix(prefix.window()) => {
-                    Ok(ResolvedSource::Cadir)
-                }
-                DetectionOutcome::None => Ok(ResolvedSource::Unrecognized),
-                DetectionOutcome::Detected { codec, confidence } => Ok(ResolvedSource::Native {
-                    codec,
-                    selection: Selection::Detected { confidence },
-                }),
-                DetectionOutcome::Ambiguous(tie) => Err(ResolveSourceError::Ambiguous(tie)),
-            },
+            None => {
+                self.detect(ctx, prefix)?
+                    .resolved_or(Ok(if is_cadir_prefix(prefix.window()) {
+                        ResolvedSource::Cadir
+                    } else {
+                        ResolvedSource::Unrecognized
+                    }))
+            }
         }
+    }
+}
+
+/// Whether evidence stronger than a bare container signature settled `resolved`.
+fn is_proven(resolved: &Result<ResolvedSource<'_>, ResolveSourceError>) -> bool {
+    match resolved {
+        Ok(ResolvedSource::Unrecognized) => false,
+        Ok(ResolvedSource::Native {
+            selection: Selection::Detected { confidence },
+            ..
+        }) => *confidence > Confidence::Low,
+        Err(ResolveSourceError::Ambiguous(tie)) => tie.confidence() > Confidence::Low,
+        _ => true,
     }
 }
 
@@ -467,7 +443,8 @@ pub(crate) fn is_cadir_prefix(prefix: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     mod seekable;
-    use super::{ForcedInput, InputCatalog, ResolvedSource};
+    use super::{InputCatalog, ResolvedSource};
+    use crate::descriptors::ForcedInput;
 
     fn resolve<'a>(
         catalog: &'a InputCatalog,
@@ -486,15 +463,8 @@ mod tests {
         result
     }
 
-    /// The built-in descriptor of `format`, which reads `extensions`.
-    #[cfg(any(
-        feature = "edrawings",
-        feature = "inventor",
-        feature = "ironcad",
-        feature = "pvz",
-        feature = "solidedge",
-        feature = "usd"
-    ))]
+    #[cfg(feature = "_codec")]
+    #[allow(dead_code)] // A build can hold only codecs whose tests are elsewhere.
     #[track_caller]
     fn registered_descriptor<'a>(
         catalog: &'a InputCatalog,
@@ -509,8 +479,8 @@ mod tests {
         descriptor
     }
 
-    /// Asserts that detection selects the native `format` codec for `source`.
-    #[cfg(any(feature = "edrawings", feature = "pvz", feature = "usd"))]
+    #[cfg(feature = "_codec")]
+    #[allow(dead_code)] // A build can hold only codecs whose tests are elsewhere.
     #[track_caller]
     fn assert_detected_as(catalog: &InputCatalog, source: &[u8], format: &str) {
         let ResolvedSource::Native { codec, selection } =
@@ -525,24 +495,6 @@ mod tests {
                 confidence: cadmpeg_ir::codec::Confidence::High
             }
         );
-    }
-
-    /// The rendered format rows retain the input catalog's readable formats
-    /// and extension data while adding write capability.
-    #[test]
-    fn format_rows_preserve_the_readable_input_catalog() {
-        let catalog = InputCatalog::with_builtins();
-        let rows = crate::views::format_rows(&catalog);
-        assert_eq!(rows.len(), catalog.descriptors().count());
-        assert!(!rows.is_empty());
-        assert!(rows.iter().all(|row| !row.extensions.is_empty()));
-        for row in rows {
-            let input = catalog
-                .descriptors()
-                .find(|descriptor| descriptor.format_id() == row.id)
-                .expect("each format row comes from an input descriptor");
-            assert_eq!(row.extensions, input.extensions());
-        }
     }
 
     #[cfg(all(feature = "fcstd", feature = "f3d"))]
@@ -576,6 +528,31 @@ mod tests {
         if cfg!(feature = "solidcraft") {
             expected.push("solidcraft");
         }
+        if cfg!(feature = "shapr3d") {
+            expected.push("shapr3d");
+        }
+        if cfg!(feature = "3dxml") {
+            expected.push("3dxml");
+        }
+        if cfg!(feature = "scdoc") {
+            expected.push("scdoc");
+        }
+        if cfg!(feature = "ifc") {
+            expected.push("ifc");
+        }
+        if cfg!(feature = "dwf") {
+            expected.push("dwf");
+        }
+        if cfg!(feature = "cocreate") {
+            expected.push("cocreate");
+        }
+        if cfg!(feature = "kompas") {
+            expected.push("kompas");
+        }
+        if cfg!(feature = "topsolid") {
+            expected.push("topsolid");
+        }
+        expected.sort_unstable();
         assert_eq!(
             tie.candidates()
                 .iter()
@@ -630,66 +607,317 @@ mod tests {
         assert!(matches!(error, CodecError::ResourceLimit(found) if found == limit));
     }
 
-    #[cfg(feature = "step")]
+    #[cfg(feature = "shapr3d")]
     #[test]
-    fn step_is_registered_as_a_reader() {
-        assert!(InputCatalog::with_builtins()
-            .descriptors()
-            .any(|descriptor| descriptor.format_id().as_str() == "step"
-                && descriptor.codec().is_some()));
-    }
-
-    #[cfg(feature = "solidedge")]
-    #[test]
-    fn solid_edge_is_registered_as_a_read_only_family_codec() {
+    fn shapr3d_is_registered_as_a_read_only_codec() {
         let catalog = InputCatalog::with_builtins();
-        let descriptor =
-            registered_descriptor(&catalog, "solidedge", &["par", "psm", "asm", "dft"]);
+        let descriptor = registered_descriptor(&catalog, "shapr3d", &["shapr"]);
         assert!(descriptor.codec().is_some());
-        assert!(crate::Format::from_name("solidedge")
+        assert!(crate::Format::from_name("shapr3d")
             .expect("registry loads")
             .is_none());
     }
 
-    #[cfg(feature = "ironcad")]
+    #[cfg(feature = "vwx")]
     #[test]
-    fn ironcad_is_registered_as_a_read_only_family_codec() {
+    fn vwx_is_registered_as_a_read_only_codec() {
         let catalog = InputCatalog::with_builtins();
-        let descriptor = registered_descriptor(&catalog, "ironcad", &["ics"]);
+        let descriptor = registered_descriptor(&catalog, "vwx", &["vwx"]);
         assert!(descriptor.codec().is_some());
-        assert!(crate::Format::from_name("ironcad")
+        assert!(crate::Format::from_name("vwx")
             .expect("registry loads")
             .is_none());
     }
 
-    #[cfg(feature = "inventor")]
+    #[cfg(feature = "3dxml")]
     #[test]
-    fn inventor_is_registered_as_a_read_only_family_codec() {
+    fn a_3dxml_source_resolves_to_the_read_only_3dxml_codec() {
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
         let catalog = InputCatalog::with_builtins();
-        let descriptor = registered_descriptor(&catalog, "inventor", &["ipt", "iam"]);
-        assert!(descriptor.codec().is_some());
-        assert_eq!(descriptor.format_id(), cadmpeg_ir::format_id!("inventor"));
+        registered_descriptor(&catalog, "3dxml", &["3dxml", "3dxc"]);
+        assert!(crate::Format::from_name("3dxml")
+            .expect("registry loads")
+            .is_none());
+
+        let package = archive(&[
+            RawEntry::stored(
+                "Manifest.xml",
+                b"<?xml version=\"1.0\"?><Manifest><Root>Part.3dxml</Root></Manifest>",
+            ),
+            RawEntry::stored(
+                "Part.3dxml",
+                b"<Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"/>",
+            ),
+        ]);
+        assert_detected_as(&catalog, &package, "3dxml");
+
+        let authored_package = archive(&[
+            RawEntry::stored(
+                "Manifest.xml",
+                b"<?xml version=\"1.0\"?><Manifest><Root>Asm.3dxml</Root><WithAuthoringData>true</WithAuthoringData></Manifest>",
+            ),
+            RawEntry::stored(
+                "Asm.3dxml",
+                b"<Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"><ProductStructure root=\"1\"><VPMReference id=\"1\" name=\"Asm\"/></ProductStructure></Model_3dxml>",
+            ),
+            RawEntry::stored("Part.CATPart", b"V5_CFV2\x00part"),
+        ]);
+        assert_detected_as(&catalog, &authored_package, "3dxml");
+
+        let threedxc_package = archive(&[
+            RawEntry::stored(
+                "3dxc.xml",
+                b"<?xml version=\"1.0\"?><Package_3dxc xmlns=\"http://www.3ds.com/xsd/3DXC\"><ProductStructure root=\"1\"><VPMReference id=\"1\" name=\"Bracket\"/></ProductStructure></Package_3dxc>",
+            ),
+            RawEntry::stored("Bracket.CATPart", b"V5_CFV2\x00bracket"),
+        ]);
+        assert_detected_as(&catalog, &threedxc_package, "3dxml");
+
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\"?><Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"/>",
+            "3dxml",
+        );
+
+        #[cfg(feature = "pvz")]
+        {
+            let pvz_package = archive(&[
+                RawEntry::stored(
+                    "model.pvs",
+                    br#"<PV_FILE type="PVS" version="0302"><section_structure/></PV_FILE>"#,
+                ),
+                RawEntry::stored("model.ol", b"OL\x00synthetic"),
+            ]);
+            assert_detected_as(&catalog, &pvz_package, "pvz");
+        }
     }
 
-    #[cfg(feature = "iges")]
+    #[cfg(feature = "dwf")]
     #[test]
-    fn iges_is_registered_as_a_reader() {
-        assert!(InputCatalog::with_builtins()
-            .descriptors()
-            .any(|descriptor| descriptor.format_id().as_str() == "iges"
-                && descriptor.codec().is_some()));
+    fn dwf_sources_resolve_and_disambiguate_against_other_zip_codecs() {
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "dwf", &["dwf", "dwfx"]);
+        assert!(crate::Format::from_name("dwf")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::from_name("dwfx")
+            .expect("registry loads")
+            .is_none());
+
+        assert_detected_as(&catalog, b"(DWF V00.55)(Title 'Plan')(EndOfDWF)", "dwf");
+
+        let v6_unprefixed = archive(&[
+            RawEntry::stored(
+                "manifest.xml",
+                br#"<?xml version="1.0"?><dwf:Manifest version="6.0" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"><dwf:Sections/></dwf:Manifest>"#,
+            ),
+            RawEntry::stored(
+                "com.autodesk.dwf.eModel_01/model.w3d",
+                b";; HSF V10.00 \nZpayload",
+            ),
+        ]);
+        assert_detected_as(&catalog, &v6_unprefixed, "dwf");
+
+        let mut v6_prefixed = b"(DWF V06.00)".to_vec();
+        v6_prefixed.extend_from_slice(&v6_unprefixed);
+        assert_detected_as(&catalog, &v6_prefixed, "dwf");
+
+        let dwfx = archive(&[
+            RawEntry::stored(
+                "[Content_Types].xml",
+                br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="w3d" ContentType="application/x-w3d"/></Types>"#,
+            ),
+            RawEntry::stored(
+                "_rels/.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.autodesk.com/dwfx/2007/relationships/documentsequence" Target="/dwf/documents/1/documentSequence.ds"/></Relationships>"#,
+            ),
+            RawEntry::stored(
+                "dwf/documents/1/manifest.xml",
+                br#"<dwf:Manifest version="6.01" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"/>"#,
+            ),
+        ]);
+        assert_detected_as(&catalog, &dwfx, "dwf");
     }
 
-    /// A package whose leading member is an `eModel` stream that opens with
-    /// the HSF comment resolves to the read-only eDrawings codec at high
-    /// confidence.
+    #[cfg(feature = "qif")]
+    #[test]
+    fn a_qif_source_resolves_to_the_read_only_qif_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "qif", &["qif"]);
+        assert!(crate::Format::from_name("qif")
+            .expect("registry loads")
+            .is_none());
+
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><QIFDocument xmlns=\"http://qifstandards.org/xsd/qif3\" versionQIF=\"3.0.0\"/>",
+            "qif",
+        );
+        assert_detected_as(
+            &catalog,
+            b"\xef\xbb\xbf<!-- qif --><qif:QIFDocument xmlns:qif=\"http://qifstandards.org/xsd/qif3\" versionQIF=\"3.0.0\"/>",
+            "qif",
+        );
+        assert!(matches!(
+            resolve(
+                &catalog,
+                b"<?xml version=\"1.0\"?><widget xmlns=\"http://example.com/ns\"/>",
+                None
+            )
+            .expect("non-qif xml"),
+            ResolvedSource::Unrecognized
+        ));
+    }
+
+    #[cfg(feature = "fbx")]
+    #[test]
+    fn fbx_sources_resolve_and_disambiguate_against_other_codecs() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "fbx", &["fbx"]);
+        assert!(crate::Format::from_name("fbx")
+            .expect("registry loads")
+            .is_none());
+
+        let mut fbx_binary = b"Kaydara FBX Binary  \x00\x1a\x00".to_vec();
+        fbx_binary.extend_from_slice(&7400_u32.to_le_bytes());
+        fbx_binary.extend_from_slice(&[0_u8; 13]);
+        assert_detected_as(&catalog, &fbx_binary, "fbx");
+
+        let fbx_ascii = b"; FBX 7.4.0 project file\nFBXHeaderExtension: {\n\tFBXHeaderVersion: 1003\n\tFBXVersion: 7400\n}\nObjects: {\n}\n";
+        assert_detected_as(&catalog, fbx_ascii, "fbx");
+
+        #[cfg(feature = "usd")]
+        {
+            let usda = b"#usda 1.0\n(\n    metersPerUnit = 0.001\n)\ndef Xform \"World\" {}\n";
+            assert_detected_as(&catalog, usda, "usd");
+        }
+    }
+
+    #[cfg(feature = "vda")]
+    #[test]
+    fn vda_sources_resolve_and_disambiguate_against_other_ascii_codecs() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "vda", &["vda"]);
+        assert!(crate::Format::from_name("vda")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::from_name("vdafs")
+            .expect("registry loads")
+            .is_none());
+
+        let vda_v1 = b"\
+H1      = HEADER / 2                                                    00000010\n\
+VDA-FS 1.0 REGISTRY TEST                                                00000020\n\
+AUTHOR = TEST                                                           00000030\n\
+P1      = POINT / 0.0, 0.0, 0.0                                         00000040\n\
+END                                                                     00000050\n";
+        assert_detected_as(&catalog, vda_v1, "vda");
+
+        #[cfg(feature = "iges")]
+        {
+            let iges = concat!(
+                "                                                                        S      1\n",
+                "1H,,1H;,4Htest,8Htest.igs,4Hnone,4Hnone,32,38,6,308,15,,1.0,2,2HMM,1,   G      1\n",
+                "0.01,100.0,4Hnone,4Hnone,11,0,15H20260101.000000;                       G      2\n",
+                "     116       1       0       0       0       0       0       000000000D      1\n",
+                "     116       0       0       1       0                               0D      2\n",
+                "116,0.0,0.0,0.0,0;                                                     1P      1\n",
+                "S      1G      2D      2P      1                                        T      1\n",
+            );
+            assert_detected_as(&catalog, iges.as_bytes(), "iges");
+        }
+    }
+
+    #[cfg(feature = "skp")]
+    #[test]
+    fn skp_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "skp", &["skp", "skb"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("skp")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::from_name("sketchup")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "prc")]
+    #[test]
+    fn prc_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "prc", &["prc", "pdf"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("prc")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "jt")]
+    #[test]
+    fn jt_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "jt", &["jt"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("jt")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "dwg")]
+    #[test]
+    fn dwg_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "dwg", &["dwg"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("dwg")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "zw3d")]
+    #[test]
+    fn zw3d_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "zw3d", &["z3", "z3prt", "z3asm"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("zw3d")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "plasticity")]
+    #[test]
+    fn plasticity_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "plasticity", &["plasticity"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("plasticity")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "dgn")]
+    #[test]
+    fn dgn_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "dgn", &["dgn"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("dgn")
+            .expect("registry loads")
+            .is_none());
+    }
+
     #[cfg(feature = "edrawings")]
     #[test]
     fn an_edrawings_package_resolves_to_the_read_only_edrawings_codec() {
         use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 
         let catalog = InputCatalog::with_builtins();
-        registered_descriptor(&catalog, "edrawings", &["easm", "eprt"]);
+        registered_descriptor(&catalog, "edrawings", &["easm", "edrw", "eprt"]);
 
         let package = archive(&[
             RawEntry::stored(
@@ -700,10 +928,16 @@ synthetic",
             RawEntry::stored("scene.xml", b"<SceneData/>"),
         ]);
         assert_detected_as(&catalog, &package, "edrawings");
+
+        let mut prefixed = Vec::with_capacity(92 + package.len());
+        prefixed.extend_from_slice(b"[\x01\x00\x00\x00\xbe\r2008+ archive");
+        prefixed.extend_from_slice(&[0_u8; 68]);
+        prefixed.extend_from_slice(&0x7fff_ffff_u32.to_le_bytes());
+        prefixed.extend_from_slice(&package);
+        assert_detected_as(&catalog, &prefixed, "edrawings");
+        assert_detected_as(&catalog, b";; HSF V20.90 \nZ", "edrawings");
     }
 
-    /// A package whose leading member is a signed `.pvs` member resolves to
-    /// the read-only PVZ codec at high confidence.
     #[cfg(feature = "pvz")]
     #[test]
     fn a_signed_pvz_package_resolves_to_the_read_only_pvz_codec() {
@@ -723,8 +957,83 @@ synthetic",
         assert_detected_as(&catalog, &package, "pvz");
     }
 
-    /// A USDA layer resolves to the USD codec at high confidence, and `usd`
-    /// names a writable format.
+    #[cfg(all(feature = "creo", feature = "solidedge"))]
+    #[test]
+    fn creo_and_solidedge_disambiguate_shared_asm_extension_by_content() {
+        use cadmpeg_test_support::bytes::{put_u16, put_u32};
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "creo", &["prt", "asm", "drw"]);
+        registered_descriptor(&catalog, "solidedge", &["par", "psm", "asm", "dft"]);
+
+        assert_detected_as(
+            &catalog,
+            b"#UGC:2 ASSEMBLY 2033 1760 805\n#-END_OF_UGC_HEADER\n",
+            "creo",
+        );
+        assert_detected_as(
+            &catalog,
+            b"#UGC:2 DRAWING 2033 1760 805\n#-END_OF_UGC_HEADER\n",
+            "creo",
+        );
+
+        let mut se_asm = compound_fixture();
+        let dir = &mut se_asm[512..1024];
+        // Solid Edge assembly root CLSID {00c6bf00-483b-11ce-951a-08003601be52}.
+        let clsid: [u8; 16] = [
+            0x00, 0xbf, 0xc6, 0x00, 0x3b, 0x48, 0xce, 0x11, 0x95, 0x1a, 0x08, 0x00, 0x36, 0x01,
+            0xbe, 0x52,
+        ];
+        dir[80..96].copy_from_slice(&clsid);
+        directory_entry(dir, 1, "PSMroots", 2, 0xffff_ffff, 1, 4096);
+        put_u32(dir, 128 + 72, 2);
+        directory_entry(dir, 2, "JSitesList", 2, 0xffff_ffff, 0xffff_fffe, 0);
+        put_u16(&mut se_asm, 26, 3);
+        assert_detected_as(&catalog, &se_asm, "solidedge");
+    }
+
+    #[cfg(feature = "rvt")]
+    #[test]
+    fn rvt_is_registered_as_a_read_only_codec() {
+        use cadmpeg_test_support::bytes::put_u32;
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "rvt", &["rvt", "rfa"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("rvt")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("revit").expect("registry loads"));
+        assert!(crate::Format::is_known_name("rfa").expect("registry loads"));
+
+        // A CFB carrying Revit root streams resolves uniquely to `rvt` without colliding
+        // with other CFB codecs.
+        let mut rvt_cfb = compound_fixture();
+        let dir = &mut rvt_cfb[512..1024];
+        directory_entry(dir, 1, "BasicFileInfo", 2, 0xffff_ffff, 1, 4096);
+        put_u32(dir, 128 + 72, 2);
+        directory_entry(dir, 2, "RevitPreview4.0", 2, 0xffff_ffff, 0xffff_fffe, 0);
+        assert_detected_as(&catalog, &rvt_cfb, "rvt");
+    }
+
+    #[cfg(feature = "idx")]
+    #[test]
+    fn an_idx_document_resolves_to_the_read_only_idx_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "idx", &["idx"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("idx")
+            .expect("registry loads")
+            .is_none());
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\"?><foundation:EDMDDataSet xmlns:foundation=\"http://www.prostep.org/EDMD/Foundation\"><foundation:Header><foundation:Version>4.5</foundation:Version></foundation:Header></foundation:EDMDDataSet>",
+            "idx",
+        );
+    }
+
     #[cfg(feature = "usd")]
     #[test]
     fn a_usda_layer_resolves_to_the_usd_codec() {
@@ -735,6 +1044,143 @@ synthetic",
             Some(crate::Format::Usd)
         );
         assert_detected_as(&catalog, b"#usda 1.0\ndef Xform \"A\"\n{\n}\n", "usd");
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn an_svg_document_resolves_to_the_read_only_svg_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "svg", &["svg"]);
+        assert!(crate::Format::from_name("svg")
+            .expect("embedded registry loads")
+            .is_none());
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10mm\" height=\"10mm\"/>",
+            "svg",
+        );
+        assert!(matches!(
+            resolve(
+                &catalog,
+                b"<?xml version=\"1.0\"?><UnknownDocument xmlns=\"urn:example:unknown\"/>",
+                None
+            )
+            .expect("unknown xml must not match svg"),
+            ResolvedSource::Unrecognized
+        ));
+        #[cfg(feature = "qif")]
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\"?><QIFDocument xmlns=\"http://qifstandards.org/xsd/qif3\"/>",
+            "qif",
+        );
+        #[cfg(not(feature = "qif"))]
+        assert!(matches!(
+            resolve(
+                &catalog,
+                b"<?xml version=\"1.0\"?><QIFDocument xmlns=\"http://qifstandards.org/xsd/qif3\"/>",
+                None
+            )
+            .expect("qif xml must not match svg"),
+            ResolvedSource::Unrecognized
+        ));
+    }
+
+    #[cfg(feature = "xt")]
+    #[test]
+    fn parasolid_xmt_bin_and_xmt_txt_resolve_to_the_xt_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "xt", &["x_b", "x_t", "xmt_bin", "xmt_txt"]);
+        assert_eq!(
+            crate::Format::from_name("xt").expect("embedded registry loads"),
+            Some(crate::Format::Xt)
+        );
+        assert_eq!(
+            crate::Format::from_extension("xmt_bin"),
+            Some(crate::Format::Xt)
+        );
+        assert_eq!(crate::Format::from_extension("xmt_txt"), None);
+        assert_eq!(
+            crate::Format::read_only_extension("xmt_txt"),
+            Some(crate::Format::Xt)
+        );
+
+        let banner = concat!(
+            "**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz**************************\n",
+            "**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789**************************\n",
+        );
+        let xmt_bin = format!(
+            "{banner}**PART1;\nFORMAT=binary;GUISE=transmit;FILE=part.xmt_bin;\n\
+             **PART2;\nSCH=SCH_999_13006;USFLD_SIZE=0;\n\
+             **END_OF_HEADER*****************************************************************\nPS"
+        );
+        let xmt_txt = format!(
+            "{banner}**PART1;\nFORMAT=text;GUISE=transmit;FILE=part.xmt_txt;\n\
+             **PART2;\nSCH=SCH_999_13006;USFLD_SIZE=0;\n\
+             **END_OF_HEADER*****************************************************************\nT"
+        );
+        assert_detected_as(&catalog, xmt_bin.as_bytes(), "xt");
+        assert_detected_as(&catalog, xmt_txt.as_bytes(), "xt");
+    }
+
+    #[cfg(feature = "cocreate")]
+    #[test]
+    fn cocreate_sources_resolve_and_disambiguate_against_creo_and_zip_codecs() {
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "cocreate", &["pkg", "bdl", "sdpc", "sdac"]);
+        assert!(crate::Format::from_name("cocreate")
+            .expect("embedded registry loads")
+            .is_none());
+
+        assert_detected_as(
+            &catalog,
+            b"SD-Package 3.0\nproduct: Creo Elements/Direct Modeling 20.5\nunits: mm\n",
+            "cocreate",
+        );
+        assert_detected_as(
+            &catalog,
+            b"SD-PartContent 4.2\nproduct: PESD SolidDesigner\nunits: mm\n",
+            "cocreate",
+        );
+        assert_detected_as(
+            &catalog,
+            b"(SD-AssemblyContent 20.4)\n(:product \"Creo Elements/Direct Modeling\")\n",
+            "cocreate",
+        );
+
+        let bundle_zip = archive(&[
+            RawEntry::stored(
+                "contents",
+                b"contents\nproduct: Creo Elements/Direct Modeling 20.5\ntype: bundle\n",
+            ),
+            RawEntry::stored(
+                "part.sdpc",
+                b"SD-PartContent 4.2\nproduct: SolidDesigner\nunits: mm\n",
+            ),
+        ]);
+        assert_detected_as(&catalog, &bundle_zip, "cocreate");
+
+        #[cfg(feature = "creo")]
+        {
+            assert_detected_as(&catalog, b"#UGC:1 PART 100 200\n", "creo");
+        }
+
+        #[cfg(feature = "pvz")]
+        {
+            let pvz = archive(&[
+                RawEntry::stored("model.pvs", b"PV-PVS0304\0"),
+                RawEntry::stored("model.ol", b"DIV-OL09BL\0"),
+            ]);
+            assert_detected_as(&catalog, &pvz, "pvz");
+        }
+
+        assert!(matches!(
+            resolve(&catalog, b"contents\nchapter 1: generic plain text\n", None)
+                .expect("plain text must not match cocreate"),
+            ResolvedSource::Unrecognized
+        ));
     }
 
     #[test]
@@ -780,20 +1226,385 @@ synthetic",
             Err(ResolveSourceError::Unregistered(id)) if id == cadmpeg_ir::format_id!("step")));
     }
 
+    #[cfg(feature = "nwd")]
     #[test]
-    fn resolve_source_distinguishes_cadir_from_unrecognized_bytes() {
+    fn nwd_sources_resolve_and_disambiguate_against_other_codecs() {
+        use cadmpeg_test_support::bytes::put_u32;
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+
         let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "nwd", &["nwd", "nwc"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("nwd")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("navisworks").expect("registry loads"));
+        assert!(crate::Format::is_known_name("nwc").expect("registry loads"));
+
+        assert_detected_as(
+            &catalog,
+            b"#LcUStream-V1.1 binary double release C lichunk-007 navisworks:448 lizlib\nLcOpPublish\0Title=Model\0",
+            "nwd",
+        );
+        assert_detected_as(
+            &catalog,
+            b"#LcUStream-V1.1 binary double release C lichunk-007 nwc:448 lizlib\nLcNwc\0SourceFile=a.rvt\0",
+            "nwd",
+        );
+        assert_detected_as(&catalog, b"NavisWorks NWD V2024\nTitle=Labeled\0", "nwd");
+
+        // Navisworks-specific CFB resolves to `nwd`, while Revit CFB stays `rvt`.
+        let mut nwd_cfb = compound_fixture();
+        let dir = &mut nwd_cfb[512..1024];
+        directory_entry(dir, 1, "NwdDocument", 2, 0xffff_ffff, 1, 4096);
+        assert_detected_as(&catalog, &nwd_cfb, "nwd");
+
+        #[cfg(feature = "rvt")]
+        {
+            let mut rvt_cfb = compound_fixture();
+            let dir = &mut rvt_cfb[512..1024];
+            directory_entry(dir, 1, "BasicFileInfo", 2, 0xffff_ffff, 1, 4096);
+            put_u32(dir, 128 + 72, 2);
+            directory_entry(dir, 2, "RevitPreview4.0", 2, 0xffff_ffff, 0xffff_fffe, 0);
+            assert_detected_as(&catalog, &rvt_cfb, "rvt");
+        }
+
+        #[cfg(feature = "dwf")]
+        {
+            assert_detected_as(&catalog, b"(DWF V00.55)(Title 'Sheet')(EndOfDWF)", "dwf");
+        }
+    }
+
+    #[cfg(feature = "brlcad")]
+    #[test]
+    fn a_brlcad_source_resolves_to_the_read_only_brlcad_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "brlcad", &["g"]);
+        assert!(crate::Format::from_name("brlcad")
+            .expect("registry loads")
+            .is_none());
+
+        // Minimal BRL-CAD v5 8-byte Header Object (`v......5`).
+        let v5_hdr: [u8; 8] = [0x76, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x35];
+        assert_detected_as(&catalog, &v5_hdr, "brlcad");
+
+        // Minimal BRL-CAD v4 128-byte ID_IDENT granule.
+        let mut v4_hdr = [0_u8; 128];
+        v4_hdr[0] = b'I';
+        v4_hdr[1] = 1; // mm
+        v4_hdr[2..4].copy_from_slice(b"v4");
+        v4_hdr[8..18].copy_from_slice(b"V4 Fixture");
+        assert_detected_as(&catalog, &v4_hdr, "brlcad");
+
+        // Unrelated bytes must not match brlcad.
         assert!(matches!(
-            resolve(&catalog, b" \n{\"ir_version\": 1}", None).unwrap(),
-            ResolvedSource::Cadir
-        ));
-        assert!(matches!(
-            resolve(&catalog, b"\xef\xbb\xbf\t{\"ir_version\": 1}", None).unwrap(),
-            ResolvedSource::Cadir
-        ));
-        assert!(matches!(
-            resolve(&catalog, b"not CAD or JSON", None).unwrap(),
+            resolve(&catalog, b"not a brlcad database\n", None).expect("non-brlcad"),
             ResolvedSource::Unrecognized
         ));
+    }
+
+    #[cfg(feature = "ckd")]
+    #[test]
+    fn ckd_sources_resolve_and_disambiguate_against_other_codecs() {
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "ckd", &["ckd"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("ckd")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("keycreator").expect("registry loads"));
+        assert!(crate::Format::is_known_name("cadkey").expect("registry loads"));
+        assert!(crate::Format::is_known_name("kubotek").expect("registry loads"));
+
+        assert_detected_as(
+            &catalog,
+            b"KeyCreator CKD V2024.0\nTitle=Manifold\0Units=mm\0EntityTable\0",
+            "ckd",
+        );
+        assert_detected_as(&catalog, b"CADKEY\0CKD\x0019.0\0EntityTable\0", "ckd");
+
+        // KeyCreator CFB resolves to `ckd`.
+        let mut ckd_cfb = compound_fixture();
+        let dir = &mut ckd_cfb[512..1024];
+        directory_entry(dir, 1, "KeyCreator", 2, 0xffff_ffff, 1, 4096);
+        assert_detected_as(&catalog, &ckd_cfb, "ckd");
+
+        // Bare ACIS SAT/SAB resolves to `sat`, never `ckd`.
+        #[cfg(feature = "sat")]
+        {
+            use super::Selection;
+            use cadmpeg_ir::codec::Confidence;
+
+            let mut sab = b"ACIS BinaryFile".to_vec();
+            for word in [21_800_u32, 0, 1, 0] {
+                sab.extend_from_slice(&word.to_le_bytes());
+            }
+            assert_detected_as(&catalog, &sab, "sat");
+            let ResolvedSource::Native { codec, selection } = resolve(
+                &catalog,
+                b"700 0 1 0\n4 ACIS 3 7.0 9 Synthetic\n1 1e-6 1e-10\nEnd-of-ACIS-data\n",
+                None,
+            )
+            .expect("bare text SAT resolves") else {
+                panic!("bare text SAT must resolve to native sat codec");
+            };
+            assert_eq!(codec.id(), cadmpeg_ir::format_id!("sat"));
+            assert_eq!(
+                selection,
+                Selection::Detected {
+                    confidence: Confidence::Medium
+                }
+            );
+        }
+
+        // IronCAD CFB resolves to `ironcad`, never `ckd`.
+        #[cfg(feature = "ironcad")]
+        {
+            use cadmpeg_test_support::bytes::put_u32;
+
+            let mut ic_cfb = compound_fixture();
+            let dir = &mut ic_cfb[512..1024];
+            // IronCAD scene root CLSID {0002c52b-0000-0000-c000-000000000046}
+            dir[80..96].copy_from_slice(&[
+                0x2b, 0xc5, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x46,
+            ]);
+            directory_entry(dir, 1, "Brep Data", 2, 0xffff_ffff, 1, 4096);
+            put_u32(dir, 128 + 72, 2);
+            directory_entry(dir, 2, "Shape Data", 2, 0xffff_ffff, 0xffff_fffe, 0);
+            put_u32(dir, 256 + 72, 3);
+            directory_entry(dir, 3, "Document Data", 2, 0xffff_ffff, 0xffff_fffe, 0);
+            assert_detected_as(&catalog, &ic_cfb, "ironcad");
+        }
+    }
+
+    #[cfg(feature = "kompas")]
+    #[test]
+    fn kompas_sources_resolve_and_disambiguate_against_other_codecs() {
+        use cadmpeg_test_support::bytes::put_u32;
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "kompas", &["m3d", "a3d", "cdw"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("kompas")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("kompas3d").expect("registry loads"));
+        assert!(crate::Format::is_known_name("m3d").expect("registry loads"));
+        assert!(crate::Format::is_known_name("a3d").expect("registry loads"));
+        assert!(crate::Format::is_known_name("cdw").expect("registry loads"));
+
+        // Modern KOMPAS-3D v17+ ZIP resolves to `kompas`.
+        let kompas_zip = archive(&[
+            RawEntry::stored(
+                "MetaInfo",
+                br#"<?xml version="1.0" encoding="utf-8"?><MetaInfo kompasVersion="V22.0" docType="part"/>"#,
+            ),
+            RawEntry::stored(
+                "MetaProductInfo",
+                br#"<?xml version="1.0" encoding="utf-8"?><MetaProductInfo docType="m3d" name="Bracket"/>"#,
+            ),
+            RawEntry::stored("Model", b"C3D\x00stub"),
+        ]);
+        assert_detected_as(&catalog, &kompas_zip, "kompas");
+
+        // Legacy KOMPAS-3D OLE2 CFBF resolves to `kompas`.
+        let mut kompas_cfb = compound_fixture();
+        let dir = &mut kompas_cfb[512..1024];
+        directory_entry(dir, 1, "MetaInfo", 2, 0xffff_ffff, 1, 4096);
+        put_u32(dir, 128 + 72, 2);
+        directory_entry(dir, 2, "FileHeader", 2, 0xffff_ffff, 0xffff_fffe, 0);
+        assert_detected_as(&catalog, &kompas_cfb, "kompas");
+
+        // DWF ZIP stays `dwf` when both codecs are enabled.
+        #[cfg(feature = "dwf")]
+        {
+            let dwf_zip = archive(&[
+                RawEntry::stored(
+                    "manifest.xml",
+                    br#"<?xml version="1.0"?><dwf:Manifest version="6.0" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"/>"#,
+                ),
+                RawEntry::stored("com.autodesk.dwf.eModel_01/model.w3d", b";; HSF V10.00 \n"),
+            ]);
+            assert_detected_as(&catalog, &dwf_zip, "dwf");
+        }
+
+        // IronCAD CFB stays `ironcad` when both codecs are enabled.
+        #[cfg(feature = "ironcad")]
+        {
+            let mut ironcad_cfb = compound_fixture();
+            let dir = &mut ironcad_cfb[512..1024];
+            directory_entry(dir, 1, "ICDrawing", 2, 0xffff_ffff, 1, 4096);
+            put_u32(dir, 128 + 72, 2);
+            directory_entry(dir, 2, "Document Data", 2, 0xffff_ffff, 0xffff_fffe, 0);
+            assert_detected_as(&catalog, &ironcad_cfb, "ironcad");
+        }
+    }
+
+    #[cfg(feature = "c3d")]
+    #[test]
+    fn c3d_sources_resolve_and_disambiguate_against_other_codecs() {
+        use std::io::{Cursor, Write as _};
+        use zip::write::SimpleFileOptions;
+        use zip::{CompressionMethod, ZipWriter};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "c3d", &["c3d"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("c3d")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("c3dlabs").expect("registry loads"));
+
+        // Versioned binary C3D stream (LE, mode 0x01, v2024.1.0).
+        let mut binary_c3d = Vec::new();
+        binary_c3d.extend_from_slice(b"C3D\0\x00\x01");
+        binary_c3d.extend_from_slice(&2024_u16.to_le_bytes());
+        binary_c3d.extend_from_slice(&1_u16.to_le_bytes());
+        binary_c3d.extend_from_slice(&0_u16.to_le_bytes());
+        binary_c3d.extend_from_slice(&0_u16.to_le_bytes());
+        binary_c3d.extend_from_slice(&0_u16.to_le_bytes());
+        binary_c3d.extend_from_slice(b"MbModel\0MbSolid\0");
+        assert_detected_as(&catalog, &binary_c3d, "c3d");
+
+        // ASCII labeled C3D stream.
+        assert_detected_as(
+            &catalog,
+            b"#C3D-V2024.1 ascii double\nSECTION TOPOLOGY\nMbModel\nMbSolid\nEND_SECTION\n",
+            "c3d",
+        );
+
+        // ZIP-wrapped C3D stream.
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            writer
+                .start_file(
+                    "model.c3d",
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+                )
+                .expect("start file");
+            writer.write_all(&binary_c3d).expect("write c3d");
+            writer.finish().expect("finish zip");
+        }
+        assert_detected_as(&catalog, &cursor.into_inner(), "c3d");
+
+        // Biomechanics `.c3d` (byte 1 == 0x50) must NOT resolve to `c3d`.
+        let mut biomech = vec![0u8; 512];
+        biomech[0] = 0x02;
+        biomech[1] = 0x50;
+        assert!(matches!(
+            resolve(&catalog, &biomech, None).expect("biomech"),
+            ResolvedSource::Unrecognized
+        ));
+
+        // Parasolid XT and ACIS SAT remain cleanly disambiguated.
+        #[cfg(feature = "xt")]
+        {
+            let xt = concat!(
+                "**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz**************************\n",
+                "**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789**************************\n",
+                "**PART1;\nFORMAT=text;GUISE=transmit;FILE=part.x_t;\n",
+                "**PART2;\nSCH=SCH_999_13006;USFLD_SIZE=0;\n",
+                "**END_OF_HEADER*****************************************************************\nT",
+            );
+            assert_detected_as(&catalog, xt.as_bytes(), "xt");
+        }
+
+        #[cfg(feature = "sat")]
+        {
+            assert_detected_as(&catalog, b"ACIS BinaryFile\x00\x00\x00\x00", "sat");
+            let sat_text = b"700 0 1 0\n10 test 12 ACIS 7.0 NT 24 Mon Jan 01 00:00:00 2024\n\
+1 9.9999999999999995e-07 1e-10\nEnd-of-ACIS-data\n";
+            match resolve(&catalog, sat_text, None).expect("sat text resolves") {
+                ResolvedSource::Native { codec, .. } => {
+                    assert_eq!(codec.id().as_str(), "sat");
+                }
+                _ => panic!("expected native sat match for text SAT"),
+            }
+        }
+    }
+
+    #[cfg(feature = "topsolid")]
+    #[test]
+    fn topsolid_sources_resolve_and_disambiguate_against_other_codecs() {
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "topsolid", &["topprt", "topasm", "top"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("topsolid")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("topprt").expect("registry loads"));
+        assert!(crate::Format::is_known_name("topasm").expect("registry loads"));
+
+        let v7_part_zip = archive(&[
+            RawEntry::stored(
+                "TopSolid/manifest.xml",
+                br#"<?xml version="1.0"?><TopSolidDocument Version="7.18" DocumentType="Part"><Header><Application>TopSolid 7.18</Application></Header></TopSolidDocument>"#,
+            ),
+            RawEntry::stored(
+                "TopSolid/BrepData.x_t",
+                b"**ABCDEFGHIJKLMNOPQRSTUVWXYZ**\n**PART1;SCH=SCH_3401176_13006;\n**END_OF_DATA**\n",
+            ),
+        ]);
+        assert_detected_as(&catalog, &v7_part_zip, "topsolid");
+
+        let v7_asm_zip = archive(&[
+            RawEntry::stored(
+                "TopSolid.manifest",
+                br#"<?xml version="1.0"?><AssemblyDocument xmlns="http://schemas.topsolid.com/v7/assembly" Version="7.19" DocumentType="Assembly"/>"#,
+            ),
+            RawEntry::stored(
+                "TopSolid.Cad.Assembly/AssemblyConstraints.xml",
+                b"<AssemblyConstraints/>",
+            ),
+        ]);
+        assert_detected_as(&catalog, &v7_asm_zip, "topsolid");
+
+        assert_detected_as(
+            &catalog,
+            b"TopSolid 7.18 TopPrt TopSolid.Cad.Design\nTitle=Shaft\0",
+            "topsolid",
+        );
+        assert_detected_as(
+            &catalog,
+            b"Missler TopSolid V6.24 Top6\nTitle=Mold\0",
+            "topsolid",
+        );
+
+        let mut v6_cfb = compound_fixture();
+        let dir = &mut v6_cfb[512..1024];
+        directory_entry(dir, 1, "TopSolid6", 2, 0xffff_ffff, 1, 4096);
+        assert_detected_as(&catalog, &v6_cfb, "topsolid");
+
+        #[cfg(feature = "dwf")]
+        {
+            let dwf_zip = archive(&[
+                RawEntry::stored(
+                    "manifest.xml",
+                    br#"<dwf:Manifest version="6.0" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"/>"#,
+                ),
+                RawEntry::stored(
+                    "com.autodesk.dwf.eModel_01/model.w3d",
+                    b";; HSF V10.00 \nZpayload",
+                ),
+            ]);
+            assert_detected_as(&catalog, &dwf_zip, "dwf");
+        }
+
+        #[cfg(feature = "ironcad")]
+        {
+            let mut icd_cfb = compound_fixture();
+            let dir = &mut icd_cfb[512..1024];
+            directory_entry(dir, 1, "ICDrawing", 2, 0xffff_ffff, 1, 4096);
+            assert_detected_as(&catalog, &icd_cfb, "ironcad");
+        }
     }
 }

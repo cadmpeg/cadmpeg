@@ -4,70 +4,49 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::drawings::{DrawingDefinition, DrawingId};
+use cadmpeg_ir::drawings::DrawingDefinition;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{CurveId, PmiId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::pmi::{DimensionDisplay, Placement, PmiDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
 
 use super::super::geometry::GeometryData;
+use super::super::placement2::{placement2, placement2_references, Placement2};
 use super::super::{named_parameter, representation, step_instance_id, RecordExt, ValueExt};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord};
 
-/// The difference of unit axis components, and of lengths in millimetres, that
-/// stored decimal text makes between equal values.
 const AGREEMENT: f64 = 1.0e-9;
 
-/// A presentation whose text has a two-dimensional placement.
 pub(in crate::reader) struct FlatPlacement {
     pub(super) annotation: PmiId,
-    /// The callout and the occurrences of the presentation.
     pub(super) items: Vec<u64>,
     pub(super) transform: Transform,
-    /// Whether the placement states its x axis.
     pub(super) turned: bool,
 }
 
-/// The `AXIS2_PLACEMENT_2D` `id` in the plane z = 0, in millimetres, and
-/// whether it states its x axis.
 pub(super) fn flat_placement(
     exchange: &Exchange,
     geometry: &GeometryData,
     id: u64,
 ) -> Option<(Transform, bool)> {
-    let record = exchange.records().get(id)?;
-    let point = named_parameter(record, "AXIS2_PLACEMENT_2D", 1)?.reference()?;
-    let [x, y] = pair(exchange, point, "CARTESIAN_POINT")?;
+    let (point, direction) = placement2_references(exchange.records().get(id)?)?;
     let scale = geometry.units.length([id, point]).get();
-    let direction = named_parameter(record, "AXIS2_PLACEMENT_2D", 2).and_then(ValueExt::reference);
-    let [cos, sin] = match direction {
-        Some(direction) => {
-            let [x, y] = pair(exchange, direction, "DIRECTION")?;
-            let length = x.hypot(y);
-            [x / length, y / length]
-        }
-        None => [1.0, 0.0],
-    };
+    let Placement2 {
+        origin: [x, y],
+        x_axis: [cos, sin],
+    } = placement2(exchange, id, scale)?;
     let transform = Transform::affine([
-        [cos, -sin, 0.0, x * scale],
-        [sin, cos, 0.0, y * scale],
+        [cos, -sin, 0.0, x],
+        [sin, cos, 0.0, y],
         [0.0, 0.0, 1.0, 0.0],
     ])?;
     Some((transform, direction.is_some()))
-}
-
-fn pair(exchange: &Exchange, id: u64, entity: &str) -> Option<[f64; 2]> {
-    let record = exchange.records().get(id)?;
-    let values = named_parameter(record, entity, 1)?.list()?;
-    match values {
-        [x, y] => Some([x.number()?, y.number()?]),
-        _ => None,
-    }
 }
 
 fn column(transform: Transform, index: usize) -> [f64; 3] {
@@ -87,13 +66,17 @@ fn plane_coordinates(plane: Transform, point: [f64; 3]) -> Option<FiniteVector<2
     FiniteVector::new([dot(offset, column(plane, 0)), dot(offset, column(plane, 1))])
 }
 
-/// `carrier` as a point of `plane`, moved along its normal to the carrier, and
-/// its rotation in the plane. `None` where their normals differ.
+pub(super) fn vectors_agree(left: [f64; 3], right: [f64; 3]) -> bool {
+    let difference = difference(left, right);
+    dot(difference, difference).sqrt() <= AGREEMENT
+}
+
+pub(super) fn transforms_agree(left: Transform, right: Transform) -> bool {
+    (0..4).all(|index| vectors_agree(column(left, index), column(right, index)))
+}
+
 pub(super) fn in_plane(plane: Transform, carrier: Transform) -> Option<Placement> {
-    let agree = |axis| {
-        let difference = difference(column(plane, axis), column(carrier, axis));
-        dot(difference, difference).sqrt() <= AGREEMENT
-    };
+    let agree = |axis| vectors_agree(column(plane, axis), column(carrier, axis));
     if !agree(2) {
         return None;
     }
@@ -123,17 +106,9 @@ pub(super) fn in_plane(plane: Transform, carrier: Transform) -> Option<Placement
 }
 
 pub(super) fn unstated_display() -> DimensionDisplay {
-    DimensionDisplay {
-        number_format: None,
-        negated: None,
-        line_directions: None,
-        anchors: Vec::new(),
-        line_at: None,
-    }
+    DimensionDisplay::new()
 }
 
-/// The vertices of the one polyline `curves` holds, in the plane of
-/// `placement`.
 pub(super) fn leader_path(
     ir: &CadIr,
     placement: Option<&Placement>,
@@ -166,7 +141,6 @@ pub(super) fn leader_path(
         .collect()
 }
 
-/// Whether `target` lies at the last point of `path` and not at its first.
 pub(super) fn nearer_to_end(
     path: &[FiniteVector<2>],
     placement: Option<&Placement>,
@@ -188,21 +162,17 @@ pub(super) fn nearer_to_end(
     distance(path.last()) < distance(path.first())
 }
 
-/// The sheet or the view that lists an annotation.
 struct Frame {
     id: DrawingId,
     axes: Option<Axes>,
 }
 
-/// The axes of the frame in the coordinates that the annotation is listed in.
 #[derive(Clone, Copy)]
 struct Axes {
     origin: [f64; 2],
-    /// The turn from the listed coordinates to the frame.
     turn: f64,
 }
 
-/// The one turn at which sheets list each view.
 fn turns(ir: &CadIr) -> BTreeMap<&DrawingId, Option<f64>> {
     let mut turns = BTreeMap::new();
     for drawing in &ir.model.drawings {
@@ -222,8 +192,6 @@ fn turns(ir: &CadIr) -> BTreeMap<&DrawingId, Option<f64>> {
     turns
 }
 
-/// Places each presentation with a two-dimensional text on the one sheet or
-/// view that lists it. `corners` are the lower-left corners of the sheets.
 pub(in crate::reader) fn place_on_drawings(
     exchange: &Exchange,
     corners: &BTreeMap<u64, [f64; 2]>,
@@ -309,8 +277,6 @@ fn is_sheet(record: &RawRecord) -> bool {
         || record.partial("PRESENTATION_AREA").is_some()
 }
 
-/// The frames that list each annotation: a sheet or a view by its own items,
-/// and a view by the two-dimensional draughting model its camera images.
 fn frames(
     exchange: &Exchange,
     corners: &BTreeMap<u64, [f64; 2]>,
@@ -357,12 +323,9 @@ fn frames(
 }
 
 fn items_of(record: &RawRecord) -> Option<Vec<u64>> {
-    let items = representation::item_values(record)
-        .or_else(|| record.parameter(1).and_then(ValueExt::list))?;
-    Some(items.iter().filter_map(ValueExt::reference).collect())
+    Some(representation::items(record)?.collect())
 }
 
-/// The items of the draughting model that the mapped item `item` images.
 fn imaged_items(exchange: &Exchange, item: u64) -> Vec<u64> {
     let mapped = exchange.records().get(item).and_then(|record| {
         let source = match record.simple_name() {

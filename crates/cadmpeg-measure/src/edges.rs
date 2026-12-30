@@ -9,6 +9,9 @@
 //! An edge with no vertex admits its curve record's whole domain where the
 //! record is closed.
 
+use crate::boundary::EdgeGeometry;
+use crate::value::BoundaryBox;
+use crate::value::BoxValue;
 use std::sync::Arc;
 
 use cadmpeg_core::decode::ResourceLimit;
@@ -19,16 +22,15 @@ use cadmpeg_ir::topology::{Edge, EdgeCarrier};
 
 use crate::bbox::{curve_box, point_box, CurveBox};
 use crate::boundary::pcurve::{Span, UseFrame};
+use crate::cached_values::Placement;
 use crate::canonical::curve::{CurveChart, CurveShape};
-use crate::canonical::placement::Placement;
 use crate::canonical::{exactness, Carrier};
 use crate::context::{Eval, Work};
-use crate::face::box_value;
 use crate::failure::{settle, Measure, MeasureFailure, Missing, Outcome};
 use crate::geom::{combine, Aabb};
 use crate::length::{curve_length, Length};
 use crate::owners::Owners;
-use crate::quadrature::{extrema, integrate, Target};
+use crate::quadrature::{extrema, integrate_point, RuleSpec, Target, GK15};
 use crate::reason::UnavailableReason;
 use crate::report::{
     CurveKind, EdgeMeasures, EdgeParameters, PlacementClass, RowStatus, StatusTally,
@@ -36,37 +38,16 @@ use crate::report::{
 use crate::tolerance::{allowance, model_tolerance};
 use crate::value::{measured, BoxKind, Errors, Method, Point, Quantity, Scalar, SourceField, Unit};
 
-/// One edge's geometry in model space.
-pub(crate) struct EdgeGeometry<'ir> {
-    pub(crate) edge: &'ir Edge,
-    pub(crate) tau: f64,
-    pub(crate) curve: Outcome<Arc<CurveChart<'ir>>>,
-    /// The interval from the edge's start to its end.
-    pub(crate) interval: Outcome<[f64; 2]>,
-    pub(crate) length: Outcome<Length>,
-    pub(crate) bbox: Outcome<CurveBox>,
-    pub(crate) start: Option<Point3>,
-    pub(crate) end: Option<Point3>,
-    pub(crate) degenerate: bool,
-    /// Whether the body placement moves the edge's points.
-    pub(crate) placed: bool,
-    /// Why the body placement does not resolve.
-    pub(crate) unplaced: Option<Missing>,
-}
-
 impl EdgeGeometry<'_> {
-    /// Whether the edge starts and ends at one vertex, or has no vertex.
     pub(crate) fn closed(&self) -> bool {
         closed(self.edge)
     }
 }
 
-/// Whether an edge starts and ends at one vertex, or has no vertex.
 fn closed(edge: &Edge) -> bool {
     edge.ends.as_ref().is_none_or(|ends| ends.start == ends.end)
 }
 
-/// Whether an edge starts and ends at one vertex.
 fn single_vertex(edge: &Edge) -> bool {
     edge.ends
         .as_ref()
@@ -77,7 +58,6 @@ fn missing(reason: UnavailableReason, entity: &str, message: &str) -> MeasureFai
     MeasureFailure::unavailable(reason, Some(entity), message.to_owned())
 }
 
-/// Measure one edge placed by `body`.
 pub(crate) fn measure_edge<'a, 'ir>(
     eval: &Eval<'_, '_>,
     owners: &'a Owners<'a, 'ir>,
@@ -103,13 +83,13 @@ pub(crate) fn measure_edge<'a, 'ir>(
         edge.end()
             .and_then(|vertex| vertex_tolerance(vertex.as_str())),
     ];
-    let alpha = allowance(linear, local.into_iter().flatten());
     let fit = edge
         .carrier
         .curve()
         .and_then(|curve| owners.curve(curve.as_str()))
         .and_then(|curve| owners.curve_cache_fit(curve))
         .map(|fit| fit * placement.scale);
+    let alpha = allowance(linear, local.into_iter().flatten().chain(fit));
     let tau = model_tolerance(linear, local.into_iter().flatten().chain(fit));
     let start = edge
         .start()
@@ -237,7 +217,6 @@ pub(crate) fn measure_edge<'a, 'ir>(
     })
 }
 
-/// The ends of an edge with no 3D curve.
 struct PcurveEnds {
     placement: Placement,
     alpha: f64,
@@ -246,16 +225,12 @@ struct PcurveEnds {
     end: Point3,
 }
 
-/// The length, box and degeneracy of an edge traced by its pcurves.
 struct Trace {
     length: Length,
     bbox: CurveBox,
     degenerate: bool,
 }
 
-/// Trace an edge with no 3D curve through the pcurve uses of its first
-/// coedge that has any, mapped through that coedge's face surface. `None`
-/// when no coedge of the edge has a pcurve.
 fn pcurve_trace<'a>(
     eval: &Eval<'_, '_>,
     owners: &'a Owners<'a, '_>,
@@ -283,10 +258,7 @@ fn pcurve_trace<'a>(
         })?;
     let carrier = Carrier::resolve_in(owners, surface, ends.placement)?;
     let chart = &carrier.chart()?.clone().collapsing_within(ends.tau);
-    let (start, end) = match coedge.sense {
-        cadmpeg_ir::topology::Sense::Forward => (ends.start, ends.end),
-        cadmpeg_ir::topology::Sense::Reversed => (ends.end, ends.start),
-    };
+    let [start, end] = coedge.sense.along([ends.start, ends.end]);
     let frame = UseFrame {
         owners,
         chart,
@@ -295,7 +267,9 @@ fn pcurve_trace<'a>(
         end,
         closed: closed(edge),
         curve: None,
-        edge_range: edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge_range: edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
     };
     let resolved = frame.resolve(eval, &coedge.pcurves, true)?;
     let scale = start.distance(end).max(ends.alpha);
@@ -315,13 +289,14 @@ fn pcurve_trace<'a>(
     for span in &resolved.spans {
         let mut charge = |units| eval.charge(units);
         let mut speed = |t: f64| -> Measure<[f64; 1]> { Ok([velocity(span, t)?.1.norm()]) };
-        let integral = integrate(
+        let integral = integrate_point(
             &mut charge,
             &mut speed,
-            span.t0.min(span.t1),
-            span.t0.max(span.t1),
+            None,
+            [span.t0.min(span.t1), span.t0.max(span.t1)],
             &span.breaks(),
-            Target::outer([scale]),
+            &GK15,
+            RuleSpec::gk15(Target::outer([scale])),
         )?;
         if !integral.converged {
             return Err(MeasureFailure::unavailable(
@@ -433,7 +408,13 @@ fn interval(
             let t = parameter(start, seed)?;
             return Ok([t, t + period]);
         }
-        return closed_domain(domain);
+        let [lower, upper] = closed_domain(domain)?;
+        if chart.point(eval, lower)?.distance(start) > alpha {
+            return Err(unresolved(
+                "a closed edge's vertex does not lie at the curve's closing point",
+            ));
+        }
+        return Ok([lower, upper]);
     }
     let t_start = parameter(start, seed)?;
     let t_end = parameter(end, domain.map_or(t_start, |[_, upper]| upper))?;
@@ -455,7 +436,6 @@ fn interval(
 }
 
 impl EdgeGeometry<'_> {
-    /// The edge row.
     pub(crate) fn row(
         &self,
         owners: &Owners<'_, '_>,
@@ -597,7 +577,6 @@ impl EdgeGeometry<'_> {
     }
 }
 
-/// Kind-specific curve parameters in model space.
 fn curve_parameters(chart: &CurveChart<'_>) -> EdgeParameters {
     let id = chart.id();
     let method = if chart.placement.class == crate::report::PlacementClass::Identity {
@@ -664,6 +643,24 @@ fn curve_parameters(chart: &CurveChart<'_>) -> EdgeParameters {
             EdgeParameters::None {}
         }
     }
+}
+
+pub(crate) fn box_value(aabb: Aabb, kind: BoxKind, boundary: Option<Aabb>) -> Option<BoxValue> {
+    let min = Point::new(aabb.min_point())?.value;
+    let max = Point::new(aabb.max_point())?.value;
+    let boundary = match boundary {
+        Some(boundary) => Some(BoundaryBox {
+            min: Point::new(boundary.min_point())?.value,
+            max: Point::new(boundary.max_point())?.value,
+        }),
+        None => None,
+    };
+    Some(BoxValue {
+        min,
+        max,
+        kind,
+        boundary,
+    })
 }
 
 #[cfg(test)]

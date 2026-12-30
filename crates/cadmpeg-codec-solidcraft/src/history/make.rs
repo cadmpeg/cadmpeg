@@ -2,21 +2,24 @@
 //! Neutral design values: identities, coordinates, constructions,
 //! selections, and native options.
 
+use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{
-    ContainerId, FeatureId, ParameterId, SketchConstraintId, SketchEntityId, SketchId,
+    CableRouteId, ConfigurationRulesId, ContactSetId, ContainerId, FeatureId, MotionStudyId,
+    MotionTraceId, ParameterId, SketchConstraintId, SketchEntityId, SketchId, WeldId,
 };
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
 };
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
-use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector3};
+use cadmpeg_ir::transform::Transform;
 use serde_json::Value;
 
 use super::sketch::{Frame, V3};
@@ -39,6 +42,13 @@ minter!(constraint_id, SketchConstraintId, "sketch-constraint");
 minter!(parameter_id, ParameterId, "parameter");
 minter!(product_id, ProductDefinitionId, "product");
 minter!(occurrence_id, OccurrenceId, "occurrence");
+minter!(attribute_id, AttributeId, "attribute");
+minter!(weld_id, WeldId, "weld");
+minter!(route_id, CableRouteId, "cable-route");
+minter!(study_id, MotionStudyId, "motion-study");
+minter!(trace_id, MotionTraceId, "motion-trace");
+minter!(contact_id, ContactSetId, "contact-set");
+minter!(rules_id, ConfigurationRulesId, "configuration-rules");
 
 pub(super) fn container_id(key: &str) -> Option<ContainerId> {
     ContainerId::mint(format!("solidcraft:design:container#{key}")).ok()
@@ -87,7 +97,22 @@ pub(super) fn angle(value: f64) -> Option<Dimension<Angle>> {
     Angle::new(value).map(Dimension::Literal)
 }
 
-/// The right-handed frame of a sketch plane.
+const AFFINE_EPSILON: f64 = 1.0e-9;
+
+/// The rows of a stored 4 by 4 matrix, or its columns.
+pub(crate) fn matrix(value: &Value) -> Option<[[f64; 4]; 4]> {
+    cadmpeg_core::serde_erase::json::from_value(value.clone()).ok()
+}
+
+/// The affine map of the rows of a matrix. `None` where the last row is not
+/// that of an affine map.
+pub(crate) fn affine([x, y, z, last]: [[f64; 4]; 4]) -> Option<Transform> {
+    last.iter()
+        .zip([0.0, 0.0, 0.0, 1.0])
+        .all(|(value, affine)| (value - affine).abs() <= AFFINE_EPSILON)
+        .then(|| Transform::affine([x, y, z]))?
+}
+
 pub(super) fn frame_value(frame: &Frame) -> Option<FrameValue> {
     Some(FrameValue {
         origin: point3(frame.origin)?,
@@ -143,81 +168,63 @@ pub(super) fn plane(value: &Frame) -> Option<Construction<kinds::Plane>> {
     })
 }
 
-pub(super) fn picked(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
-/// A selection of `picks` at the state entering the feature; `None` for a
-/// list that names one target twice.
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Option<Selection<O>> {
     Selection::named(Anchor::Input, picks).ok()
 }
 
 pub(super) fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Option<Selection<O>> {
-    selection(targets.into_iter().map(picked).collect())
+    selection(targets.into_iter().map(Picked::new).collect())
 }
 
-/// A selection the decoder does not resolve, kept as the source's own text.
 pub(super) fn unread<O: MemberOrder>(source: String) -> Option<Selection<O>> {
     Some(Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
         native: Some(vec![source].try_into().ok()?),
+        ..Selection::new(Anchor::Input, Picks::Unread)
     })
 }
 
-/// The boolean of a record's `operation`.
 pub(super) fn boolean_op(record: &Value) -> Option<BooleanOp> {
-    match record.get("operation").and_then(Value::as_str) {
-        Some("join") => Some(BooleanOp::Join),
-        Some("cut") => Some(BooleanOp::Cut),
-        Some("intersect") => Some(BooleanOp::Intersect),
-        _ => None,
+    let name = record.get("operation")?.as_str()?;
+    let mut operations = super::BOOLEAN_OPS.into_iter();
+    operations
+        .find(|(stated, _)| *stated == name)
+        .map(|(_, op)| op)
+}
+
+pub(super) fn unknown_operation(record: &Value) -> bool {
+    match record.get("operation") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(name)) if name == "new_body" => false,
+        Some(_) => boolean_op(record).is_none(),
     }
 }
 
-/// The output of a solid operation: a new body, or the record's boolean.
-///
-/// A join, cut, or intersect names its bodies in `targets`, or in
-/// `participants` when `targets` is empty. Each name is the feature that
-/// created that body. A star, a blank, or a name with no creator leaves the
-/// whole list unread.
-pub(super) fn output(
-    record: &Value,
-    bodies: &std::collections::BTreeMap<String, u64>,
-) -> SolidOutput {
+pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOutput {
     let solid_extrude = record["type"] == "extrude"
-        && matches!(
-            record["operation"].as_str(),
-            Some("new_body" | "join" | "cut" | "intersect")
-        )
+        && (record["operation"] == "new_body" || boolean_op(record).is_some())
         && matches!(
             record["profiles"]["type"].as_str(),
             Some("all" | "curves" | "sided_curves")
         )
-        && record["thin"].is_null()
-        && record["extent"]["taper"].is_null()
-        && record["extent"]["taper2"].is_null();
-    SolidOutput {
-        body: solid_extrude.then_some(BodyForm::Solid),
-        boolean: Some(
+        && record["thin"].is_null();
+    let boolean = if unknown_operation(record) {
+        None
+    } else {
+        Some(
             boolean_op(record).map_or(Boolean::NewBody, |op| Boolean::Apply {
                 op,
                 targets: Some(body_targets(record, bodies)),
             }),
-        ),
+        )
+    };
+    SolidOutput {
+        body: solid_extrude.then_some(BodyForm::Solid),
+        boolean,
+        ..SolidOutput::new()
     }
 }
 
-fn body_targets(record: &Value, bodies: &std::collections::BTreeMap<String, u64>) -> Targets {
+pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> Targets {
     let listed = record
         .get("targets")
         .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
@@ -228,80 +235,85 @@ fn body_targets(record: &Value, bodies: &std::collections::BTreeMap<String, u64>
     else {
         return Targets::unread(Anchor::Input);
     };
-    let mut picks = Vec::new();
-    for name in names {
-        let Some(name) = name
-            .as_str()
-            .filter(|name| !name.is_empty() && *name != "*")
-        else {
-            return Targets::unread(Anchor::Input);
-        };
-        let Some(id) = bodies.get(name) else {
-            return Targets::unread(Anchor::Input);
-        };
-        picks.push(picked(PickTarget::FeatureResult(feature_id(
-            &id.to_string(),
-        ))));
+    if names[..] == [json!("*")] {
+        return Targets::unread(Anchor::Input);
     }
-    selection(picks).map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected)
+    bodies
+        .selection(names)
+        .map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected)
 }
 
-/// The scalar as a native option; a blank text has none.
 pub(super) fn option(value: &Value) -> Option<NativeOption> {
     Some(match value {
         Value::Bool(value) => NativeOption::Bool(Dimension::Literal(*value)),
-        Value::Number(number) => match number.as_i64() {
-            Some(integer) => NativeOption::Integer(Dimension::Literal(integer)),
-            None => NativeOption::Real(Dimension::Literal(FiniteReal::new(number.as_f64()?)?)),
-        },
-        Value::String(value) => NativeOption::Text(Dimension::Literal(text(value)?)),
+        Value::Number(number) => {
+            if let Some(integer) = number.as_i64() {
+                NativeOption::Integer(Dimension::Literal(integer))
+            } else if let Some(unsigned) = number.as_u64() {
+                NativeOption::unsigned(unsigned)
+            } else {
+                NativeOption::Real(Dimension::Literal(FiniteReal::new(number.as_f64()?)?))
+            }
+        }
+        Value::String(value) => NativeOption::text(value.as_str()),
         Value::Null | Value::Array(_) | Value::Object(_) => return None,
     })
 }
 
-/// The longest list or record that a native operation keeps as text.
 const NATIVE_TEXT_LIMIT: usize = 1024;
 
-/// The fields of `record` not in `skip`, as native options. A list or a
-/// record is kept as its text when it is short.
-pub(super) fn options(record: &Value, skip: &[&str]) -> NativeOptions {
-    let mut options = NativeOptions::new();
-    let Some(object) = record.as_object() else {
-        return options;
-    };
-    for (key, value) in object {
-        if skip.contains(&key.as_str()) {
+#[derive(Default)]
+pub(super) struct Stated {
+    pub(super) options: NativeOptions,
+    pub(super) omitted: Vec<String>,
+}
+
+pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
+    let mut stated = Stated::default();
+    for (key, value) in record.as_object().into_iter().flatten() {
+        if skip.contains(&key.as_str()) || value.is_null() {
             continue;
         }
-        let value = match value {
+        let option = match value {
             Value::Array(_) | Value::Object(_) => {
                 let source = value.to_string();
-                if source.len() > NATIVE_TEXT_LIMIT {
-                    continue;
-                }
-                option(&Value::String(source))
+                (source.len() <= NATIVE_TEXT_LIMIT).then(|| NativeOption::text(source))
             }
             _ => option(value),
         };
-        if let (Some(name), Some(value)) = (codec_name(key), value) {
-            options.insert(name, value);
+        match codec_name(key).zip(option) {
+            Some((name, option)) => {
+                stated.options.insert(name, option);
+            }
+            None => stated.omitted.push(key.clone()),
         }
     }
-    options
+    stated
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use cadmpeg_ir::design::options::{BodyForm, NativeOption};
 
-    use cadmpeg_core::json;
-    use cadmpeg_ir::design::options::BodyForm;
+    use super::{json, option, output};
 
-    use super::output;
+    #[test]
+    fn an_unsigned_above_i64_keeps_its_decimal() {
+        assert_eq!(
+            option(&json!(i64::MAX)),
+            Some(NativeOption::Integer(
+                cadmpeg_ir::design::dimension::Dimension::Literal(i64::MAX)
+            ))
+        );
+        assert_eq!(
+            option(&json!(u64::MAX)),
+            Some(NativeOption::text("18446744073709551615"))
+        );
+    }
 
     #[test]
     fn solid_extrudes_require_a_known_operation_and_profile() {
-        let bodies = BTreeMap::new();
+        let bodies = super::super::bind::BodyNames::default();
         let record = json!({
             "type":"extrude", "operation":"new_body", "profiles":{"type":"all"},
             "extent":{"direction":"positive", "distance":"Depth"}
@@ -313,7 +325,6 @@ mod tests {
             ("operation", json!("other")),
             ("profiles", json!({"type":"other"})),
             ("thin", json!({"thickness":"1 mm"})),
-            ("extent", json!({"distance":"Depth", "taper":"1 deg"})),
         ] {
             let mut ambiguous = record.clone();
             ambiguous[key] = value;

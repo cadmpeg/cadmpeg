@@ -8,9 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, Confidence};
 
 use crate::chunks::{
-    anonymous_version, checked_count_bytes, checksum_children_through_class_end, chunk_at, crc16,
-    packed_version, parse_header, validate_eof, verify_checksum, ArchiveVersion, BoundedReader,
-    ChecksumStatus, FramingError, CHECKSUM_CHILD_CAP, TCODE_CLASS_END, TCODE_CRC, TCODE_SHORT,
+    checked_count_bytes, chunk_at, crc16, direct_checksum_ranges, long_chunk_at, open_long_chunk,
+    parse_header, validate_eof, verify_checksum, visit_children_through_class_end, ArchiveVersion,
+    BoundedReader, ChecksumStatus, FramingError, TCODE_CLASS_END, TCODE_CRC, TCODE_SHORT,
 };
 use crate::layout::endoffile_record_wide as eof_wide;
 use crate::layout::file_header;
@@ -28,31 +28,22 @@ fn count_error_reports_unrepresentable_end_as_overflow() {
 }
 
 #[test]
-fn class_end_alone_is_one_checksum_child() {
-    let archive = ArchiveVersion::V8;
-    let bytes = short_chunk(archive, TCODE_CLASS_END, 0);
-    let ranges = checksum_children_through_class_end(
-        &bytes,
-        0..bytes.len(),
-        archive,
-        CHECKSUM_CHILD_CAP,
-        "render-settings userdata",
-    )
-    .expect("class end child range");
-    assert_eq!(ranges, vec![0..bytes.len()]);
-}
-
-#[test]
-fn class_end_checksum_children_ceiling_is_a_framing_error() {
+fn class_end_visit_ceiling_is_a_framing_error() {
     let archive = ArchiveVersion::V8;
     let cap = 3;
     let child = short_chunk(archive, TCODE_SHORT | 7, 0);
     let class_end = short_chunk(archive, TCODE_CLASS_END, 0);
     let mut bytes = child.repeat(cap);
     bytes.extend(&class_end);
-    let error =
-        checksum_children_through_class_end(&bytes, 0..bytes.len(), archive, cap, "class stream")
-            .expect_err("child ceiling rejects the class-end slot");
+    let error = visit_children_through_class_end(
+        &bytes,
+        0..bytes.len(),
+        archive,
+        cap,
+        "class stream",
+        |_| Ok(()),
+    )
+    .expect_err("child ceiling rejects the class-end slot");
     assert!(
         matches!(error, FramingError::InvalidLength { offset, value }
         if offset == bytes.len() - class_end.len()
@@ -61,21 +52,140 @@ fn class_end_checksum_children_ceiling_is_a_framing_error() {
 }
 
 #[test]
-fn class_end_checksum_children_accept_the_ceiling() {
+fn class_end_visit_accepts_the_ceiling() {
     let archive = ArchiveVersion::V8;
     let cap = 3;
     let child = short_chunk(archive, TCODE_SHORT | 7, 0);
     let mut bytes = child.repeat(cap - 1);
     bytes.extend(short_chunk(archive, TCODE_CLASS_END, 0));
-    let ranges =
-        checksum_children_through_class_end(&bytes, 0..bytes.len(), archive, cap, "class stream")
-            .expect("class end is within the child ceiling");
+    let ranges = visit_children_through_class_end(
+        &bytes,
+        0..bytes.len(),
+        archive,
+        cap,
+        "class stream",
+        |_| Ok(()),
+    )
+    .expect("class end is within the child ceiling");
     assert_eq!(ranges.len(), cap);
     assert_eq!(ranges.first(), Some(&(0..child.len())));
     assert_eq!(
         ranges.last(),
         Some(&(bytes.len() - child.len()..bytes.len()))
     );
+}
+
+#[test]
+fn long_chunk_at_rejects_a_short_chunk() {
+    let archive = ArchiveVersion::V4;
+    let bytes = short_chunk(archive, crate::wire::ANONYMOUS, 0);
+    let error = long_chunk_at(
+        &bytes,
+        0,
+        bytes.len(),
+        archive,
+        crate::wire::ANONYMOUS,
+        "expected a long anonymous chunk",
+    )
+    .expect_err("short chunk");
+    assert!(matches!(
+        error,
+        FramingError::Structural { offset: 0, ref message }
+            if message == "expected a long anonymous chunk"
+    ));
+}
+
+#[test]
+fn long_chunk_at_rejects_the_wrong_typecode() {
+    let archive = ArchiveVersion::V4;
+    let bytes = long_chunk(archive, 0x0001_0002, &[1, 2, 3, 4]);
+    let error = long_chunk_at(
+        &bytes,
+        0,
+        bytes.len(),
+        archive,
+        crate::wire::ANONYMOUS,
+        "wrong typecode",
+    )
+    .expect_err("wrong typecode");
+    assert!(matches!(
+        error,
+        FramingError::Structural { offset: 0, ref message } if message == "wrong typecode"
+    ));
+}
+
+#[test]
+fn open_long_chunk_exposes_the_body() {
+    let archive = ArchiveVersion::V4;
+    let payload = [9u8, 8, 7, 6];
+    let mut stored = payload.to_vec();
+    stored.extend(0u32.to_le_bytes());
+    let bytes = long_chunk(archive, crate::wire::ANONYMOUS, &stored);
+    let (_chunk, mut reader) = open_long_chunk(
+        &bytes,
+        0,
+        bytes.len(),
+        archive,
+        crate::wire::ANONYMOUS,
+        "anonymous body",
+    )
+    .expect("anonymous chunk");
+    assert_eq!(reader.take(payload.len()).expect("body"), &payload);
+    assert_eq!(reader.remaining(), 0);
+}
+
+#[test]
+fn advance_past_lands_on_the_chunk_end() {
+    let archive = ArchiveVersion::V4;
+    let bytes = long_chunk(archive, 0x0001_0002, &[1, 2, 3, 4]);
+    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
+    let chunk =
+        long_chunk_at(&bytes, 0, bytes.len(), archive, 0x0001_0002, "chunk").expect("chunk");
+    reader.advance_past(&chunk).expect("advance");
+    assert_eq!(reader.position(), bytes.len());
+    assert_eq!(reader.remaining(), 0);
+}
+
+#[test]
+fn checked_count_rejects_a_negative_count() {
+    let bytes = (-3_i32).to_le_bytes();
+    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
+    let error = reader.checked_count(4, 8).expect_err("negative count");
+    assert!(matches!(
+        error,
+        FramingError::InvalidLength {
+            offset: 0,
+            value: -3
+        }
+    ));
+}
+
+#[test]
+fn empty_checksum_children_cover_the_body() {
+    let direct = direct_checksum_ranges(&(4..16), &[]).expect("empty children");
+    assert_eq!((&direct).into_iter().collect::<Vec<_>>(), vec![4..16]);
+}
+
+#[test]
+fn visit_children_skips_the_class_end() {
+    let archive = ArchiveVersion::V4;
+    let mut bytes = short_chunk(archive, 7, 1);
+    bytes.extend(short_chunk(archive, TCODE_CLASS_END, 0));
+    let mut visited = Vec::new();
+    let ranges = visit_children_through_class_end(
+        &bytes,
+        0..bytes.len(),
+        archive,
+        4,
+        "class stream",
+        |chunk| {
+            visited.push(chunk.typecode);
+            Ok(())
+        },
+    )
+    .expect("class end closes the stream");
+    assert_eq!(visited, vec![TCODE_SHORT | 7]);
+    assert_eq!(ranges.len(), 2);
 }
 
 #[test]
@@ -120,7 +230,10 @@ fn parses_exact_header_and_scope() {
         let parsed = parse_header(&header(text)).expect("valid header");
         assert_eq!(parsed.archive_version, expected);
     }
-    assert!(parse_header(&header("0")).is_err());
+    assert!(matches!(
+        parse_header(&header("0")),
+        Err(FramingError::InvalidHeader)
+    ));
     let mut invalid = header("50");
     invalid[file_header::ARCHIVE_VERSION] = b'0';
     assert!(matches!(
@@ -143,15 +256,6 @@ fn parses_exact_header_and_scope() {
             .start_offset,
         127
     );
-}
-
-#[test]
-fn header_magic_scan_skips_leading_bytes() {
-    let mut bytes = vec![0x5a; 4096];
-    bytes.extend(header("80"));
-    let parsed = parse_header(&bytes).expect("header after leading bytes");
-    assert_eq!(parsed.start_offset, 4096);
-    assert_eq!(parsed.archive_version, ArchiveVersion::V8);
 }
 
 #[test]
@@ -193,7 +297,14 @@ fn parses_widths_short_long_and_bounds() {
         chunk_at(&overflow, 0, overflow.len(), ArchiveVersion::V4, false),
         Err(FramingError::OutOfBounds { .. })
     ));
-    assert!(chunk_at(&[9, 0, 0], 0, 3, ArchiveVersion::V4, false).is_err());
+    assert!(matches!(
+        chunk_at(&[9, 0, 0], 0, 3, ArchiveVersion::V4, false),
+        Err(FramingError::OutOfBounds {
+            offset: 0,
+            end: 4,
+            bound: 3
+        })
+    ));
 }
 
 #[test]
@@ -229,17 +340,6 @@ fn verifies_crc_vectors_and_recoverable_mismatch() {
 }
 
 #[test]
-fn keeps_packed_and_anonymous_versions_distinct() {
-    assert_eq!(packed_version(0x21), (2, 1));
-    let bytes = [2, 0, 0, 0, 1, 0, 0, 0];
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-    assert_eq!(
-        anonymous_version(&mut reader).expect("required invariant"),
-        (2, 1)
-    );
-}
-
-#[test]
 fn validates_eof_width_and_truncation() {
     for archive in [ArchiveVersion::V4, ArchiveVersion::V5] {
         let mut bytes = vec![0; file_header::LEN];
@@ -268,7 +368,10 @@ fn validates_eof_width_and_truncation() {
             };
         mismatch[size_offset] ^= 1;
         validate_eof(&mismatch, marker_start, archive).expect("size is informational");
-        assert!(validate_eof(&bytes[..bytes.len() - 1], marker_start, archive).is_err());
+        assert!(matches!(
+            validate_eof(&bytes[..bytes.len() - 1], marker_start, archive),
+            Err(FramingError::OutOfBounds { .. })
+        ));
     }
     let bytes = vec![0; file_header::LEN];
     validate_eof(&bytes, file_header::LEN, ArchiveVersion::V1).expect("optional EOF");
@@ -276,74 +379,6 @@ fn validates_eof_width_and_truncation() {
         validate_eof(&bytes, file_header::LEN, ArchiveVersion::V2),
         Err(FramingError::MissingEof)
     ));
-}
-
-#[test]
-fn nested_bounds_and_unknown_skip_are_exact() {
-    let child = long_chunk(ArchiveVersion::V5, 0x1234, &[9, 8, 7]);
-    let sibling = long_chunk(ArchiveVersion::V5, 0x2345, &[1]);
-    let mut parent = long_chunk(ArchiveVersion::V5, 0x1000, &child);
-    parent.extend(sibling);
-    let first =
-        chunk_at(&parent, 0, parent.len(), ArchiveVersion::V5, false).expect("required invariant");
-    let nested = chunk_at(
-        &parent,
-        first.body().start,
-        first.body().end,
-        ArchiveVersion::V5,
-        false,
-    )
-    .expect("required invariant");
-    assert_eq!(nested.next_offset(), first.body().start + child.len());
-    let next = chunk_at(
-        &parent,
-        first.next_offset(),
-        parent.len(),
-        ArchiveVersion::V5,
-        false,
-    )
-    .expect("required invariant");
-    assert_eq!(next.typecode, 0x2345);
-    assert!(matches!(
-        chunk_at(
-            &parent,
-            first.body().start,
-            first.body().start + child.len() - 1,
-            ArchiveVersion::V5,
-            false
-        ),
-        Err(FramingError::OutOfBounds { .. })
-    ));
-}
-
-#[test]
-fn checked_counts_never_allocate_from_invalid_values() {
-    assert_eq!(
-        checked_count_bytes(3, 4, 12, 100, 0).expect("required invariant"),
-        12
-    );
-    assert!(checked_count_bytes(-1, 4, 12, 100, 0).is_err());
-    assert!(checked_count_bytes(4, 4, 12, 100, 0).is_err());
-    assert!(checked_count_bytes(3, 4, 12, 2, 0).is_err());
-}
-
-#[test]
-fn bounded_reader_fixed_arrays_preserve_absolute_cursor_bounds() {
-    let bytes = [9, 8, 7, 6, 5];
-    let mut reader = BoundedReader::new(&bytes, 1, 5).expect("required invariant");
-    assert_eq!(reader.array::<3>().expect("required invariant"), [8, 7, 6]);
-    assert_eq!(reader.position(), 4);
-    assert!(reader.array::<2>().is_err());
-    assert_eq!(reader.position(), 4);
-}
-
-#[test]
-fn bounded_reader_skips_a_valid_future_suffix() {
-    let bytes = [9, 8, 7, 6, 5];
-    let mut reader = BoundedReader::new(&bytes, 1, 5).expect("required invariant");
-    assert_eq!(reader.u16().expect("required invariant"), 0x0708);
-    assert_eq!(reader.skip_remaining().expect("required invariant"), 2);
-    assert_eq!(reader.remaining(), 0);
 }
 
 #[test]

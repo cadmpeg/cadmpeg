@@ -24,13 +24,13 @@ pub(crate) struct MoveFaceCore(
 fn deserialize_core<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<NativeBytes<Vec<u8>>, D::Error> {
-    let bytes = NativeBytes::<Vec<u8>>::deserialize(d)?;
-    let view = CoreView::parse(&bytes)
-        .ok_or_else(|| serde::de::Error::custom("core: invalid complete core"))?;
-    if view.byte_len != bytes.len() {
-        return Err(serde::de::Error::custom("core: bytes after terminal frame"));
-    }
-    Ok(bytes)
+    super::operation_core::deserialize_validated_bytes(d, |bytes| {
+        let view = CoreView::parse(bytes).ok_or("core: invalid complete core")?;
+        if view.byte_len != bytes.len() {
+            return Err("core: bytes after terminal frame");
+        }
+        Ok(())
+    })
 }
 
 impl MoveFaceCore {
@@ -39,7 +39,6 @@ impl MoveFaceCore {
     }
 }
 
-/// Borrowed positions are valid only after every component, row and suffix admits.
 pub(crate) struct CoreView<'a> {
     bytes: &'a [u8],
     selectors: [u8; 3],
@@ -102,10 +101,7 @@ impl<'a> CoreView<'a> {
             r.image()?;
         }
         r.fixed(b"\0\0\0\0\0\0")?;
-        r.inherited_prefix([0, 0])?;
-        r.feature()?;
-        r.feature()?;
-        r.fixed(b"\x01\x03\x02")?;
+        r.inherited_tail([0, 0])?;
         r.take(9)?;
         r.repeated_ordinal()?;
         r.feature()?;

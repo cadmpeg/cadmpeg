@@ -2,25 +2,21 @@
 //! Edges that edge recipes name by a reference of their own.
 
 use super::one_side_recipes::{bind_recipe, Names};
-use crate::history::own_edge::own_edge;
-use crate::history::selection::EdgeContextIndex;
-use crate::history_records::{
-    AsmHistoricalCoedge, AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation,
-    AsmHistoricalTopology,
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
+    AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
-/// Two faces of a sheet, each with one free edge, and their common edge.
 const FACES: [i64; 2] = [10, 20];
 const FREE: [i64; 2] = [30, 32];
 const COMMON: i64 = 31;
 
-/// The sheet with a name on each face, and the name `edge` on each of `named`.
 fn sheet(named: &[i64]) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
-        faces: FACES.to_vec(),
-        edges: vec![FREE[0], COMMON, FREE[1]],
+        faces: FACES.to_vec().into(),
+        edges: vec![FREE[0], COMMON, FREE[1]].into(),
         ..AsmHistoricalTopology::default()
     };
     let tag = |entity_kind, entity_ref, token: &str| AsmHistoricalPersistentSubentityTag {
@@ -77,15 +73,11 @@ const REFERENCES: [Names<'static>; 3] = [
     &[("second", &[50])],
 ];
 
-/// The program of a recipe whose prelude counts one face.
 const FREE_EDGE: [i32; 19] = [
     0, -1, 1, 1, -1, 2, -1, 1, 1, -1, 0, 0, -1, 1, 1, -1, 0, 0, -1,
 ];
-/// The program of a recipe whose prelude counts two faces.
 const TWO_FACES: [i32; 17] = [0, -1, 2, 1, -1, 2, -1, 1, -1, 2, 1, -1, 2, -1, 0, 0, -1];
 
-/// The edge that a `Loft` recipe `program` selects where `named` carry the
-/// name of its reference to the edge.
 fn selected(program: &[i32], named: &[i64]) -> Option<i64> {
     let (edge, notes) = selected_in(DesignFeatureKind::Loft, program, &REFERENCES, sheet(named));
     assert!(notes.is_empty(), "{notes:?}");
@@ -103,8 +95,6 @@ fn selected_in(
     (operand.resolved_edge_slot, notes)
 }
 
-/// The sheet whose first free edge carries the name `edge`, and whose second
-/// face and its free edge carry the names of the first ones under `reference`.
 fn sheet_with_second_names(reference: i64) -> AsmHistoricalTopology {
     let mut topology = sheet(&[FREE[0]]);
     let second = topology
@@ -145,62 +135,172 @@ fn a_negative_design_reference_names_no_edge_and_no_face() {
 }
 
 #[test]
-fn two_edges_with_the_names_are_no_own_edge() {
-    let references: [Names<'_>; 3] = [
-        &[("edge", &[50, 60])],
-        &[("first", &[50, 60])],
-        &[("second", &[50])],
-    ];
-    let own = |topology: &AsmHistoricalTopology| {
-        let (operand, _) = bind_recipe(
-            DesignFeatureKind::Loft,
-            &FREE_EDGE,
-            &references,
-            topology.clone(),
-            sheet(&[]),
-        );
-        own_edge(&operand, topology, &EdgeContextIndex::new(topology))
-    };
-    assert_eq!(own(&sheet(&[FREE[0]])), Some(FREE[0]));
-    assert_eq!(own(&sheet_with_second_names(60)), None);
-}
-
-#[test]
 fn a_recipe_that_counts_one_face_names_a_free_edge() {
     assert_eq!(selected(&FREE_EDGE, &[FREE[0]]), Some(FREE[0]));
-    // Of the edges that carry the name, one is free and bounds the face.
     assert_eq!(selected(&FREE_EDGE, &[FREE[0], COMMON]), Some(FREE[0]));
     assert_eq!(selected(&FREE_EDGE, &[COMMON]), None);
     assert_eq!(selected(&FREE_EDGE, &[]), None);
 }
 
 #[test]
-fn an_edge_away_from_the_counted_face_is_not_selected() {
-    let references: [Names<'_>; 3] = [
-        &[("edge", &[50])],
-        &[("first", &[50])],
-        &[("no face", &[50])],
-    ];
-    let (edge, _) = selected_in(
-        DesignFeatureKind::Loft,
-        &FREE_EDGE,
-        &references,
-        sheet(&[FREE[1]]),
-    );
-    assert_eq!(edge, None);
+fn a_recipe_that_counts_two_faces_names_their_common_edge() {
+    assert_eq!(selected(&TWO_FACES, &[COMMON]), Some(COMMON));
+    assert_eq!(selected(&TWO_FACES, &[FREE[0], COMMON]), Some(COMMON));
 }
 
+const FIRST_NAME: &str = "history.edge-first-name-assumed";
+
+const TWO_NAMES: [Names<'static>; 3] = [
+    &[("edge", &[50, 60])],
+    &[("first", &[50, 60])],
+    &[("second", &[50])],
+];
+
 #[test]
-fn a_sweep_path_and_a_loft_section_take_the_edge_of_their_own_reference() {
-    // The faces of the recipe admit both free edges, and the counted face one.
-    for kind in [DesignFeatureKind::Sweep, DesignFeatureKind::Loft] {
-        let selected = selected_in(kind, &FREE_EDGE, &REFERENCES, sheet(&FREE));
-        assert_eq!(selected, (Some(FREE[0]), Vec::new()));
+fn a_pipe_recipe_names_its_path_edge() {
+    for (program, edge) in [(&FREE_EDGE[..], FREE[0]), (&TWO_FACES[..], COMMON)] {
+        let before = sheet(&[FREE[0], COMMON]);
+        let selected = selected_in(DesignFeatureKind::Pipe, program, &REFERENCES, before);
+        assert_eq!(selected, (Some(edge), Vec::new()));
     }
 }
 
 #[test]
-fn a_recipe_that_counts_two_faces_names_their_common_edge() {
-    assert_eq!(selected(&TWO_FACES, &[COMMON]), Some(COMMON));
-    assert_eq!(selected(&TWO_FACES, &[FREE[0], COMMON]), Some(COMMON));
+fn the_first_design_reference_selects_among_equal_evidence() {
+    for kind in [DesignFeatureKind::Sweep, DesignFeatureKind::Loft] {
+        let selected = selected_in(kind, &FREE_EDGE, &TWO_NAMES, sheet_with_second_names(60));
+        assert_eq!(selected, (Some(FREE[0]), vec![FIRST_NAME.to_owned()]));
+    }
+}
+
+#[test]
+fn two_edges_of_the_first_design_reference_select_nothing() {
+    let selected = selected_in(
+        DesignFeatureKind::Loft,
+        &FREE_EDGE,
+        &REFERENCES,
+        sheet_with_second_names(50),
+    );
+    assert_eq!(selected, (None, Vec::new()));
+}
+
+#[test]
+fn the_tag_with_the_complete_reference_list_of_the_name_selects_the_edge() {
+    let selected = |name: &'static [i64], list: &[i64]| {
+        let mut before = sheet_with_second_names(50);
+        for tag in &mut before.persistent_subentity_tags {
+            if tag.entity_ref == FREE[1] {
+                tag.design_references = list.into();
+            }
+        }
+        let own = [("edge", name)];
+        let references: [Names<'_>; 3] = [&own, &[("first", &[50])], &[("second", &[50])]];
+        selected_in(DesignFeatureKind::Loft, &FREE_EDGE, &references, before)
+    };
+    assert_eq!(selected(&[50, 60], &[50, 60]), (Some(FREE[1]), Vec::new()));
+    assert_eq!(
+        selected(&[50, -60], &[50, -60]),
+        (Some(FREE[1]), Vec::new())
+    );
+    assert_eq!(
+        selected(&[50], &[50, -60]),
+        (Some(FREE[0]), vec![FIRST_NAME.to_owned()])
+    );
+}
+
+#[test]
+fn the_edges_that_the_clauses_name_at_the_ends_select_the_edge() {
+    const ENDS: [i32; 39] = [
+        0, -1, 1, 1, -1, 2, -1, 1, 1, -1, 2, 2, -1, 0, 0, -1, 0, -1, 0, 0, -1, 0, -1, 1, 1, -1, 2,
+        3, -1, 0, 0, -1, 0, -1, 0, 0, -1, 0, -1,
+    ];
+    const NEIGHBORS: [i64; 2] = [40, 41];
+    let bound = |name: &'static [i64], list: &[i64], met: [i64; 2]| {
+        let own = [("edge", name)];
+        let references: [Names<'_>; 4] = [
+            &own,
+            &[("first", &[50])],
+            &[("left", &[50])],
+            &[("right", &[50])],
+        ];
+        let mut before = sheet_with_second_names(50);
+        for tag in &mut before.persistent_subentity_tags {
+            if tag.entity_ref == FREE[0] {
+                tag.design_references = list.into();
+            }
+        }
+        before.edges.extend(NEIGHBORS);
+        before.vertices.extend(1..=8);
+        let ends = [
+            (FREE[0], 1, 2),
+            (FREE[1], 3, 4),
+            (NEIGHBORS[0], met[0], 7),
+            (NEIGHBORS[1], 8, met[1]),
+        ];
+        for (edge, start_vertex, end_vertex) in ends {
+            before.edge_vertices.push(AsmHistoricalEdge {
+                edge,
+                start_vertex,
+                end_vertex,
+            });
+        }
+        for (entity_ref, token) in NEIGHBORS.into_iter().zip(["left", "right"]) {
+            before
+                .persistent_subentity_tags
+                .push(AsmHistoricalPersistentSubentityTag {
+                    entity_kind: AsmHistoricalEntityKind::Edge,
+                    entity_ref,
+                    selector: 1,
+                    token: token.into(),
+                    token_integer: 0,
+                    discriminator: 0,
+                    design_references: vec![50].into(),
+                    ordinal: 0,
+                });
+        }
+        selected_in(DesignFeatureKind::Loft, &ENDS, &references, before)
+    };
+    let selected = |met| bound(&[50], &[50], met);
+    assert_eq!(selected([1, 2]), (Some(FREE[0]), Vec::new()));
+    assert_eq!(selected([4, 3]), (Some(FREE[1]), Vec::new()));
+    assert_eq!(selected([1, 3]), (None, Vec::new()));
+
+    let listed = |met| bound(&[50, 60], &[50, 60], met);
+    assert_eq!(listed([1, 2]), (Some(FREE[0]), Vec::new()));
+    assert_eq!(listed([4, 3]), (Some(FREE[0]), vec![FIRST_NAME.to_owned()]));
+    assert_eq!(listed([1, 3]), (Some(FREE[0]), vec![FIRST_NAME.to_owned()]));
+}
+
+#[test]
+fn a_proof_from_the_plain_faces_precedes_an_assumed_name() {
+    const PROGRAM: [i32; 19] = [
+        0, -1, 1, 1, -1, 2, -1, 1, 2, -1, 0, 0, -1, 1, 2, -1, 0, 0, -1,
+    ];
+    let mut before = sheet_with_second_names(60);
+    for row in &mut before.loop_coedges {
+        row.member_refs.truncate(1);
+    }
+    for row in &mut before.coedge_topology {
+        row.next = row.coedge;
+        row.previous = row.coedge;
+    }
+    for (face, discriminator, ordinal) in [(FACES[0], 5, 1), (FACES[1], 0, 0)] {
+        before
+            .persistent_subentity_tags
+            .push(AsmHistoricalPersistentSubentityTag {
+                entity_kind: AsmHistoricalEntityKind::Face,
+                entity_ref: face,
+                selector: 1,
+                token: "recipe".into(),
+                token_integer: 0,
+                discriminator,
+                design_references: vec![23].into(),
+                ordinal,
+            });
+    }
+    before
+        .persistent_subentity_tags
+        .sort_by_key(|tag| tag.entity_ref);
+    let selected = selected_in(DesignFeatureKind::Loft, &PROGRAM, &TWO_NAMES, before);
+    assert_eq!(selected, (Some(FREE[1]), Vec::new()));
 }

@@ -124,7 +124,7 @@ Spec §7 · layout: byte offsets · size: 20 B
 One of the two places the specification states a record body size outright.
 
 Parsed by:
-- `crates/cadmpeg-codec-rhino/src/objects.rs`
+- `crates/cadmpeg-codec-rhino/src/class_wrapper.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

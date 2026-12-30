@@ -14,7 +14,8 @@ use crate::design::ids::ParameterId;
 use crate::design::options::{LimitOffset, NativeOptions, PathRef, SymmetricMeasure};
 use crate::design::selection::{OrderedSelection, SetSelection};
 use crate::scalar::{
-    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveReal,
+    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveLength,
+    PositiveReal,
 };
 
 /// A size measured on the radius or on the diameter, as the source states
@@ -116,10 +117,28 @@ impl<Q> Span<Q> {
 
     /// The `amount` that the source stores for both sides equally.
     pub fn symmetric(amount: Dimension<Q>, measure: SymmetricMeasure) -> Self {
+        Self::symmetric_partial(Some(amount), Some(measure))
+    }
+
+    /// Both sides of the origin equally where the amount or its measure is
+    /// not stated.
+    pub fn symmetric_partial(
+        amount: Option<Dimension<Q>>,
+        measure: Option<SymmetricMeasure>,
+    ) -> Self {
         Self::Symmetric {
-            amount: Some(amount),
-            measure: Some(measure),
+            amount,
+            measure,
             limit: None,
+        }
+    }
+
+    /// Both sides of the origin equally to a mirrored `limit`.
+    pub fn symmetric_limit(limit: Limit<Q>) -> Self {
+        Self::Symmetric {
+            amount: None,
+            measure: None,
+            limit: Some(Box::new(limit)),
         }
     }
 
@@ -184,8 +203,9 @@ pub enum Limit<Q> {
             deserialize_with = "deserialize_extend"
         )]
         extend: Option<Dimension<bool>>,
-        /// Where `target` picks bodies, whether the limit is the far side of
-        /// the body the profile meets.
+        /// Whether the limit is the farthest of the places where the profile
+        /// meets the target along the travel, or the nearest. On a body these
+        /// are its far side and its near side.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -202,6 +222,21 @@ pub enum Limit<Q> {
     /// A limit the source states but the decoder did not read.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Unread,
+}
+
+impl<Q> Span<Q> {
+    /// The signed amount of a span that reaches from the operation's origin
+    /// to one side, and whether that side is the one against the direction.
+    pub fn one_sided(&self) -> Option<(&Dimension<Q>, bool)> {
+        let Self::Between { start, end } = self else {
+            return None;
+        };
+        match (start.as_ref(), end.as_ref()) {
+            (Limit::AtOrigin, Limit::Amount(amount)) => Some((amount, false)),
+            (Limit::Amount(amount), Limit::AtOrigin) => Some((amount, true)),
+            _ => None,
+        }
+    }
 }
 
 /// A function of a quantity along a path parameter from 0 to 1.
@@ -405,7 +440,7 @@ pub enum CompositeStage {
 }
 
 /// One or two runs, each along its own direction.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -431,7 +466,7 @@ pub struct LinearLayout {
 }
 
 /// An angular run about `axis` and an optional radial run outward from it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -458,7 +493,7 @@ pub struct CircularLayout {
 }
 
 /// The seeds reflected across `plane`. Its one instance is the reflection.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -478,7 +513,7 @@ pub struct MirrorLayout {
 /// `count` instances, the seed included: instance i, for i from 0 to count −
 /// 1, is the seed scaled uniformly by 1 + i (factor − 1)/(count − 1) about
 /// `center`, so the last is scaled by `factor`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -858,7 +893,7 @@ pub enum PathReference {
 }
 
 /// A change of a seed parameter per coordinate along a run.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -876,7 +911,7 @@ pub struct Increment {
 }
 
 /// One run of a dimension pattern.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -893,7 +928,7 @@ pub struct DimensionRun {
 }
 
 /// A table pattern: one row per instance, with a value per table dimension.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -905,7 +940,7 @@ pub struct DimensionTable {
 }
 
 /// One instance of a table pattern.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -946,7 +981,7 @@ pub enum PairElement {
 }
 
 /// A joint: a relation between two connectors, a design feature.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1264,7 +1299,7 @@ pub enum JointMotion {
 }
 
 /// The displacement of a motion joint's second connector from the first.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1348,7 +1383,7 @@ pub enum AxisLimits {
 }
 
 /// A range; it holds at least one bound.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{Q}Bounds"))]
 #[serde(
@@ -1442,8 +1477,85 @@ pub enum Coupling {
         )]
         pitch: Option<Dimension<Length>>,
     },
+    /// The second joint's coordinate is `ratio` times the first's, plus
+    /// `offset`.
+    Linear {
+        /// The coordinate of each joint that the relation couples.
+        axes: [DriveAxis; 2],
+        /// The change of the second coordinate per unit of the first, in
+        /// radians or millimetres.
+        ratio: FiniteReal,
+        /// The second coordinate where the first is zero, in radians or
+        /// millimetres.
+        offset: FiniteReal,
+    },
+    /// A cam that turns with the first joint and a follower that moves with
+    /// the second, held in contact.
+    Cam(Box<Cam>),
     /// A source coupling whose meaning is not established.
     Native(NonBlankString),
+}
+
+/// A cam and its follower.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub struct Cam {
+    /// The closed profile of the cam. `None` where the source keeps only
+    /// `lift`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_profile"
+    )]
+    pub profile: Option<OrderedSelection>,
+    /// What touches the profile.
+    pub follower: CamFollower,
+    /// The coordinate of the second joint that the cam moves.
+    pub axis: DriveAxis,
+    /// The follower's tip or roller centre, where the follower swings about
+    /// its joint's axis.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_tip"
+    )]
+    pub tip: Option<JointConnector>,
+    /// Whether the follower comes to the cam from the opposite side of its
+    /// line, or swings to it the other way.
+    pub reversed: bool,
+    /// The second joint's coordinate at equal steps of one turn of the
+    /// first joint, from its zero, in radians or millimetres: a cache of
+    /// the profile. Empty where the source stores none.
+    pub lift: Vec<FiniteReal>,
+}
+
+/// What touches the profile of a cam.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum CamFollower {
+    /// A point.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Knife,
+    /// A roller.
+    Roller {
+        /// The roller's radius.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_radius"
+        )]
+        radius: Option<Dimension<PositiveLength>>,
+    },
+    /// A flat face square to the follower's line.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Flat,
+    /// A follower that the source does not state.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Unread,
 }
 
 /// A motor or spring on one degree of freedom of a motion joint. Its output is
@@ -1451,7 +1563,7 @@ pub enum Coupling {
 /// velocity)`, limited to `max_force`, with positions in radians or
 /// millimetres, velocities per second, and every coefficient in canonical
 /// units.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1499,7 +1611,9 @@ pub struct JointDrive {
 
 /// The degree of freedom a drive acts on, an axis of the first connector's
 /// frame.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1698,6 +1812,9 @@ pub enum PathRollControl {
     },
 }
 
+cadmpeg_core::named_optional_field!(deserialize_profile<T>, T, "profile");
+cadmpeg_core::named_optional_field!(deserialize_radius<T>, T, "radius");
+cadmpeg_core::named_optional_field!(deserialize_tip<T>, T, "tip");
 cadmpeg_core::named_optional_field!(deserialize_alignment<T>, T, "alignment");
 cadmpeg_core::named_optional_field!(deserialize_angle<T>, T, "angle");
 cadmpeg_core::named_optional_field!(deserialize_axes<T>, T, "axes");

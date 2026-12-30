@@ -4,19 +4,13 @@
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::driver::XtStats;
-use cadmpeg_parasolid::xt::issue::{
-    completion_bound_facts, intersection_rejection_message, XtLoss, XtProjectIssue,
-};
+use cadmpeg_parasolid::xt::issue::{self, XtCompletionLoss, XtLoss, XtProjectIssue};
 use cadmpeg_parasolid::xt::topology::FaceLoopFailure;
 
 use crate::loss::SldprtLossCode;
 
-/// Maps one shared decode fact to the SLDPRT loss vocabulary.
-pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
+pub(super) fn xt_loss(fact: &XtLoss) -> LossNote {
     use SldprtLossCode as Code;
-    if !fact.states_loss() {
-        return None;
-    }
     let code = match fact {
         XtLoss::PrimaryEdgeUnresolved { .. }
         | XtLoss::PrimaryNodeUnresolved { .. }
@@ -30,17 +24,21 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::SchemaBaseUnestablished { .. } => Code::KernelSchemaBaseUnestablished,
         XtLoss::SchemaFieldListsAssumed { .. } => Code::KernelSchemaFieldsAssumed,
         XtLoss::CarrierBlendSubtypeAssumed { .. }
+        | XtLoss::CarrierSweptScaleAssumed { .. }
         | XtLoss::CarrierSpunFrameAssumed { .. }
         | XtLoss::CarrierMeshReceiveAssumed { .. }
         | XtLoss::CarrierPolylineParameterAssumed { .. }
         | XtLoss::IntersectionTerminatorChordAssumed { .. }
+        | XtLoss::ChartParametersAssumed { .. }
         | XtLoss::ChartTrimBounded { .. }
         | XtLoss::PcurveDomainExtended { .. }
         | XtLoss::CarrierBlendSectionOrderAssumed { .. }
         | XtLoss::IntersectionOffEdgeBoundaryAssumed { .. }
+        | XtLoss::IntersectionCacheToleranceRaised { .. }
         | XtLoss::IntersectionSeamArcAssumed { .. }
         | XtLoss::IntersectionChartCountAssumed { .. } => Code::GeometryCarrierAssumed,
         XtLoss::CarrierPolylineNotTransferred { .. }
+        | XtLoss::CarrierSurfaceProfileUnresolved { .. }
         | XtLoss::IntersectionRecordUnresolved { .. }
         | XtLoss::IntersectionIdentityDuplicated { .. } => Code::GeometryCarrierNotTransferred,
         XtLoss::CarrierMeshNotTransferred { .. } => Code::GeometryMeshBodyNotTransferred,
@@ -54,15 +52,16 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::EdgeIntervalReanchored { .. } => Code::TopologyEdgeIntervalReanchored,
         XtLoss::EdgeIntervalOffChart { .. } => Code::TopologyEdgeIntervalOffChart,
         XtLoss::EdgeIntervalDropped { .. } => Code::TopologyEdgeIntervalDropped,
+        XtLoss::RingEdgeStartConflict { .. } => Code::TopologyRingEdgeStartConflict,
+        XtLoss::PcurveIntervalDropped { .. } => Code::TopologyPcurveIntervalDropped,
         XtLoss::FinPcurveIncidenceAssumed { .. } => Code::TopologyFinPcurveIncidenceAssumed,
         XtLoss::TopologyShellWithheld { .. } => Code::TopologyOwnershipWithheld,
         XtLoss::BodyResolutionInvalid { .. } => Code::BodyResolutionInvalid,
         XtLoss::BodyResolutionUnread { .. } => Code::BodyResolutionUnread,
     };
-    Some(code.note(fact.to_string()))
+    code.note(fact.to_string())
 }
 
-/// Maps one shared projection decision to the SLDPRT loss vocabulary.
 pub(super) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     let code = match issue {
         XtProjectIssue::FaceLoopUnresolved {
@@ -84,24 +83,21 @@ pub(super) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     code.note(issue.to_string())
 }
 
-/// The losses of the bounded geometry phases that stopped at their limits and
-/// of the intersection lanes that geometric completion left incomplete.
 pub(super) fn completion_losses(ir: &CadIr, stats: &XtStats) -> Vec<LossNote> {
     use SldprtLossCode as Code;
-    let facts = completion_bound_facts(ir, stats);
-    let bounded = facts
-        .bounded_message()
-        .map(|message| Code::GeometryCompletionBudgetExhausted.note(message));
-    let unresolved = facts
-        .unresolved_message()
-        .map(|message| Code::GeometryPcurveNotTransferred.note(message));
-    bounded.into_iter().chain(unresolved).collect()
-}
-
-/// The loss for intersection constructions the shared driver refused.
-pub(super) fn intersection_rejection_loss(stats: &XtStats) -> Option<LossNote> {
-    intersection_rejection_message(stats.counts.intersection_rejections)
-        .map(|message| SldprtLossCode::GeometryCarrierNotTransferred.note(message))
+    issue::completion_losses(ir, stats)
+        .map(|loss| match loss {
+            XtCompletionLoss::PhasesBounded(message) => {
+                Code::GeometryCompletionBudgetExhausted.note(message)
+            }
+            XtCompletionLoss::LanesUnresolved(message) => {
+                Code::GeometryPcurveNotTransferred.note(message)
+            }
+            XtCompletionLoss::IntersectionsRejected(message) => {
+                Code::GeometryCarrierNotTransferred.note(message)
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

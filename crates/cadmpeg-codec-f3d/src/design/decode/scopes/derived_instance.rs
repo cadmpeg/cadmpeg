@@ -2,25 +2,29 @@
 
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 
+use super::parameter_scope::ItemForm;
+use crate::design::decode::scope_tables::SCOPE_MEMBER_BYTE;
 use crate::layout::{
     derived_instance_count_prefix as count_prefix, derived_instance_guid_trailer as guid_trailer,
     derived_instance_matrix as matrix_layout, derived_instance_prefix as prefix_layout,
-    derived_instance_prefix_flagged as flagged_layout,
     derived_instance_reference as reference_layout, derived_instance_reference_pair as pair_layout,
     derived_instance_source_entry_prefix as entry_layout,
     derived_instance_suffix_prefix as suffix_layout, indexed_design_record_header as header_layout,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::bytes::{take_reference, Reference};
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignDerivedInstanceAuxiliaryPair, DesignDerivedInstanceCarrier,
     DesignDerivedInstanceConstruction, DesignDerivedInstancePlacement,
     DesignDerivedInstanceReference, DesignDerivedInstanceRelation, DesignDerivedInstanceSource,
     DesignDerivedInstanceSourcePlacement, DERIVED_INSTANCE_RELATION_TYPE_GUID,
     OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::mesh::{DesignGuidText, DesignRelaxedGuidText};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::mesh::{DesignGuidText, DesignRelaxedGuidText};
 
 const SCOPE_TYPE_GUID: &str = "66E375EA-40F1-4115-8D83-0F23DD30593E";
 
@@ -37,6 +41,14 @@ impl From<CodecError> for ReadError {
 
 type ReadResult<T> = Result<T, ReadError>;
 
+fn of_form<T>(read: ReadResult<T>) -> Result<Option<T>, CodecError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(ReadError::Form) => Ok(None),
+        Err(ReadError::Codec(error)) => Err(error),
+    }
+}
+
 pub(super) fn construction(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -47,11 +59,7 @@ pub(super) fn construction(
     if scope.kind() != DesignFeatureKind::DerivedInstance {
         return Ok(None);
     }
-    match read_construction(ctx, bytes, records, scope, occurrences) {
-        Ok(value) => Ok(Some(value)),
-        Err(ReadError::Form) => Ok(None),
-        Err(ReadError::Codec(error)) => Err(error),
-    }
+    of_form(read_construction(ctx, bytes, records, scope, occurrences))
 }
 
 fn read_construction(
@@ -72,7 +80,7 @@ fn read_construction(
     .map_err(|_| ReadError::Form)?;
     let frame = bytes.get(origin..end).ok_or(ReadError::Form)?;
     let prefix = frame.get(..reference_at).ok_or(ReadError::Form)?;
-    let mut at = prologue_start(prefix)?;
+    let mut at = empty_prologue_end(prefix, 0).ok_or(ReadError::Form)?;
     let reference = read_reference(ctx, prefix, &mut at)?;
     let count = read_count(prefix, &mut at, entry_layout::LEN)?;
     let mut placements = members(
@@ -140,7 +148,7 @@ fn read_construction(
     let context_placement = read_placement(prefix, origin, &mut at)?;
     let guid_at = at;
     let (guid, guid_end) =
-        crate::bytes::lp_utf16_bounded(prefix, guid_at + guid_trailer::GUID, 36..=36)
+        cadmpeg_f3d_native::bytes::lp_utf16_bounded(prefix, guid_at + guid_trailer::GUID, 36..=36)
             .ok_or(ReadError::Form)?;
     ctx.retain_bytes(u64_from_index(guid.len()), "F3D derived trailer GUID")?;
     let trailer_guid = DesignRelaxedGuidText::try_from(guid).map_err(|_| ReadError::Form)?;
@@ -205,28 +213,8 @@ fn read_construction(
         context_placement,
         trailer_guid,
         sources,
+        component_mirror: None,
     })
-}
-
-/// The offset of the marked prologue reference of a counted prefix: after ten
-/// zero bytes, or after nine zero bytes, the extension flag and four zero bytes.
-fn prologue_start(prefix: &[u8]) -> ReadResult<usize> {
-    let zeros = prefix
-        .get(header_layout::LEN..flagged_layout::EXTENSION_FLAG)
-        .ok_or(ReadError::Form)?;
-    if zeros.iter().any(|byte| *byte != 0) {
-        return Err(ReadError::Form);
-    }
-    match prefix.get(flagged_layout::EXTENSION_FLAG) {
-        Some(0) => Ok(prefix_layout::REFERENCE_MARKER),
-        Some(1)
-            if prefix.get(flagged_layout::EXTENSION_FLAG + 1..flagged_layout::REFERENCE_MARKER)
-                == Some(&[0; 4]) =>
-        {
-            Ok(flagged_layout::REFERENCE_MARKER)
-        }
-        _ => Err(ReadError::Form),
-    }
 }
 
 fn members<T: Clone>(
@@ -268,8 +256,18 @@ fn read_reference(
     at: &mut usize,
 ) -> ReadResult<DesignDerivedInstanceReference> {
     let mut end = *at;
-    let reference = crate::bytes::take_reference(bytes, &mut end).ok_or(ReadError::Form)?;
-    let (target, type_guid) = reference.local().ok_or(ReadError::Form)?;
+    let reference = take_reference(bytes, &mut end)
+        .and_then(Reference::into_local)
+        .ok_or(ReadError::Form)?;
+    let owned = owned_reference(ctx, reference)?;
+    *at = end;
+    Ok(owned)
+}
+
+fn owned_reference(
+    ctx: &DecodeContext<'_>,
+    (target, type_guid): StepReference<'_>,
+) -> ReadResult<DesignDerivedInstanceReference> {
     let type_guid = match type_guid {
         None => None,
         Some(guid) => {
@@ -283,7 +281,6 @@ fn read_reference(
             Some(DesignGuidText::try_from(text).map_err(|_| ReadError::Form)?)
         }
     };
-    *at = end;
     Ok(DesignDerivedInstanceReference { target, type_guid })
 }
 
@@ -298,7 +295,8 @@ fn read_placement(
         [1] => Ok(DesignDerivedInstancePlacement::Identity { flag_offset }),
         [0] => {
             let offset = u64_from_index(origin.checked_add(*at).ok_or(ReadError::Form)?);
-            let scalars = crate::bytes::f64s_at::<16>(bytes, *at).ok_or(ReadError::Form)?;
+            let scalars =
+                cadmpeg_f3d_native::bytes::f64s_at::<16>(bytes, *at).ok_or(ReadError::Form)?;
             take(bytes, at, matrix_layout::LEN)?;
             let mut value = [[cadmpeg_ir::scalar::FiniteReal::ZERO; 4]; 4];
             for (target, scalar) in value.iter_mut().flatten().zip(scalars) {
@@ -319,42 +317,22 @@ fn read_relation(
     record_index: u32,
     occurrences: &[DesignComponentOccurrence],
 ) -> ReadResult<Option<DesignDerivedInstanceRelation>> {
-    let mut found = None;
-    for origin in records.offsets(record_index) {
-        let Some(end) = origin
-            .checked_add(1)
-            .and_then(|at| next_indexed_record_offset(bytes, at))
-        else {
-            continue;
-        };
-        let Some(frame) = bytes.get(*origin..end) else {
-            continue;
-        };
-        match relation_frame(ctx, frame, scope.record_index, SCOPE_TYPE_GUID) {
-            Ok(value) => {
-                if found.is_some() {
-                    return Ok(None);
-                }
-                found = Some(value);
-            }
-            Err(ReadError::Form) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    let Some(mut relation) = found else {
+    let owned = |step: &OccurrenceStepView<'_>| step.is_of(scope.record_index, SCOPE_TYPE_GUID);
+    let Some(found) = sole(relations(bytes, records, record_index, bytes.len(), owned)) else {
         return Ok(None);
     };
+    let mut relation = owned_relation(ctx, &found.step)?;
     if !relation
         .carrier_reference
         .matches_type(OCCURRENCE_PLACEMENT_TYPE_GUID)
     {
         return Ok(Some(relation));
     }
-    let Some(stream) = crate::ids::native_stream(&scope.id) else {
+    let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) else {
         return Ok(Some(relation));
     };
     let mut candidates = occurrences.iter().filter(|candidate| {
-        crate::ids::native_stream(&candidate.id) == Some(stream)
+        cadmpeg_f3d_native::ids::native_stream(&candidate.id) == Some(stream)
             && u64::from(candidate.record_index) == relation.carrier_reference.target
     });
     let Some(carrier) = candidates.next() else {
@@ -376,76 +354,178 @@ fn read_relation(
         component_guid: carrier.component_guid.clone(),
         occurrence_guid: carrier.occurrence_guid.clone(),
         transform: carrier.transform().map_or(
-            crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+            cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
             |matrix| matrix.value,
         ),
     });
     Ok(Some(relation))
 }
 
-fn relation_frame(
+pub(in crate::design::decode) struct OccurrenceStep {
+    pub(in crate::design::decode) relation: DesignDerivedInstanceRelation,
+    pub(in crate::design::decode) member_byte: bool,
+    /// The no-result flag and the rolled-back flag of the item.
+    pub(in crate::design::decode) flags: [bool; 2],
+}
+
+pub(in crate::design::decode) fn occurrence_step(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
-    scope_record_index: u32,
+    owner: u32,
     owner_type: &str,
+) -> Result<Option<OccurrenceStep>, CodecError> {
+    of_form(step_frame(ctx, frame, owner, owner_type))
+}
+
+/// The target and the stated type of a local reference.
+pub(in crate::design::decode) type StepReference<'a> = (u64, Option<&'a str>);
+
+/// The relation record that ties a placement carrier to the timeline item that
+/// made its occurrence.
+pub(in crate::design::decode) struct OccurrenceStepView<'a> {
+    pub(in crate::design::decode) carrier: StepReference<'a>,
+    pub(in crate::design::decode) middle: StepReference<'a>,
+    pub(in crate::design::decode) scope: StepReference<'a>,
+    member_byte: bool,
+    flags: [bool; 2],
+}
+
+/// The readings of `frame` as an occurrence relation, without and with the
+/// member byte. The item can be suppressed or rolled back.
+fn step_views(frame: &[u8]) -> impl Iterator<Item = OccurrenceStepView<'_>> {
+    [false, true].into_iter().filter_map(|member_byte| {
+        if frame.get(header_layout::LEN..prefix_layout::REFERENCE_MARKER)? != [0; 10] {
+            return None;
+        }
+        let mut at = prefix_layout::REFERENCE_MARKER;
+        let reference = |at: &mut usize| take_reference(frame, at)?.into_local();
+        let carrier = reference(&mut at)?;
+        if member_byte && take(frame, &mut at, 1).ok()? != [SCOPE_MEMBER_BYTE] {
+            return None;
+        }
+        let &[no_result @ (0 | 1), rolled_back @ (0 | 1)] = take(frame, &mut at, 2).ok()? else {
+            return None;
+        };
+        let middle = reference(&mut at)?;
+        if take(frame, &mut at, 1).ok()? != [0] {
+            return None;
+        }
+        let scope = reference(&mut at)?;
+        (at == frame.len()).then_some(OccurrenceStepView {
+            carrier,
+            middle,
+            scope,
+            member_byte,
+            flags: [no_result == 1, rolled_back == 1],
+        })
+    })
+}
+
+impl OccurrenceStepView<'_> {
+    /// Whether the item has a result and is not rolled back.
+    pub(super) fn is_settled(&self) -> bool {
+        self.flags == [false; 2]
+    }
+
+    fn is_of(&self, owner: u32, owner_type: &str) -> bool {
+        let (target, type_guid) = self.scope;
+        target == u64::from(owner)
+            && type_guid.is_none_or(|guid| guid.eq_ignore_ascii_case(owner_type))
+    }
+
+    /// Whether the carrier reference states no other type than an occurrence placement.
+    pub(super) fn names_placement(&self) -> bool {
+        self.carrier
+            .1
+            .is_none_or(|guid| guid.eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID))
+    }
+}
+
+/// An occurrence relation of a stream, from its indexed header to its paired
+/// header.
+pub(super) struct Relation<'a> {
+    pub(super) at: usize,
+    pub(super) paired: usize,
+    pub(super) step: OccurrenceStepView<'a>,
+}
+
+/// The records `index` before `end` that read as an occurrence relation which
+/// `accept` admits.
+pub(super) fn relations<'a>(
+    bytes: &'a [u8],
+    records: &'a IndexedRecordOffsets,
+    index: u32,
+    end: usize,
+    accept: impl Fn(&OccurrenceStepView<'_>) -> bool + 'a,
+) -> impl Iterator<Item = Relation<'a>> + 'a {
+    records
+        .offsets(index)
+        .iter()
+        .copied()
+        .take_while(move |at| *at < end)
+        .filter_map(move |at| {
+            let paired = paired_after(bytes, records, at, index)?;
+            let step = step_views(bytes.get(at..paired)?).find(&accept)?;
+            Some(Relation { at, paired, step })
+        })
+}
+
+/// The paired header that ends the record at `at`, when it is the next record
+/// of the stream.
+pub(super) fn paired_after(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    at: usize,
+    index: u32,
+) -> Option<usize> {
+    let after = at.checked_add(1)?;
+    next_indexed_record_offset(bytes, after)
+        .filter(|paired| records.first_at_or_after(after, index) == Some(*paired))
+}
+
+/// The occurrence relation that `frame` holds in `form`, whichever timeline
+/// item its scope reference names.
+pub(in crate::design::decode) fn settled_step(
+    frame: &[u8],
+    form: ItemForm,
+) -> Option<OccurrenceStepView<'_>> {
+    use crate::layout::{
+        derived_instance_relation_310_57 as plain, derived_instance_relation_58 as marked,
+        derived_instance_relation_typed_177 as typed,
+    };
+    let lengths: &[usize] = match form {
+        ItemForm::Marked => &[marked::LEN],
+        ItemForm::Slotted => &[plain::LEN],
+        ItemForm::Unslotted => &[plain::LEN, typed::LEN],
+    };
+    lengths.contains(&frame.len()).then_some(())?;
+    step_views(frame).find(OccurrenceStepView::is_settled)
+}
+
+fn owned_relation(
+    ctx: &DecodeContext<'_>,
+    step: &OccurrenceStepView<'_>,
 ) -> ReadResult<DesignDerivedInstanceRelation> {
-    if frame.get(header_layout::LEN..prefix_layout::REFERENCE_MARKER) != Some(&[0; 10]) {
-        return Err(ReadError::Form);
-    }
-    let mut at = prefix_layout::REFERENCE_MARKER;
-    let carrier_reference = read_reference(ctx, frame, &mut at)?;
-    match frame.get(at) {
-        Some(0) => {
-            if take(frame, &mut at, 2)? != [0; 2] {
-                return Err(ReadError::Form);
-            }
-        }
-        Some(1) => {
-            if take(frame, &mut at, 3)? != [1, 0, 0] {
-                return Err(ReadError::Form);
-            }
-        }
-        _ => return Err(ReadError::Form),
-    }
-    let middle_reference = read_reference(ctx, frame, &mut at)?;
-    if take(frame, &mut at, 1)? != [0] {
-        return Err(ReadError::Form);
-    }
-    let scope_reference = read_reference(ctx, frame, &mut at)?;
-    if at != frame.len()
-        || scope_reference.target != u64::from(scope_record_index)
-        || !scope_reference.matches_type(owner_type)
-    {
-        return Err(ReadError::Form);
-    }
     Ok(DesignDerivedInstanceRelation {
-        carrier_reference,
-        middle_reference,
-        scope_reference,
+        carrier_reference: owned_reference(ctx, step.carrier)?,
+        middle_reference: owned_reference(ctx, step.middle)?,
+        scope_reference: owned_reference(ctx, step.scope)?,
         carrier: None,
     })
 }
 
-/// The plain relation of a creation step, with whether its carrier reference
-/// is followed by the flagged separator `01 00 00` of the 58-byte form.
-pub(in crate::design::decode) fn group_relation(
+fn step_frame(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
-    group_record_index: u32,
-    group_type: &str,
-) -> Result<Option<(DesignDerivedInstanceRelation, bool)>, CodecError> {
-    match relation_frame(ctx, frame, group_record_index, group_type) {
-        Ok(relation)
-            if relation.carrier_reference.type_guid.is_none()
-                && relation.middle_reference.type_guid.is_none()
-                && relation.scope_reference.type_guid.is_none() =>
-        {
-            let flagged =
-                frame.get(prefix_layout::REFERENCE_MARKER + reference_layout::LEN) == Some(&1);
-            Ok(Some((relation, flagged)))
-        }
-        Ok(_) => Ok(None),
-        Err(ReadError::Form) => Ok(None),
-        Err(ReadError::Codec(error)) => Err(error),
-    }
+    owner: u32,
+    owner_type: &str,
+) -> ReadResult<OccurrenceStep> {
+    let step = step_views(frame)
+        .find(|step| step.is_of(owner, owner_type))
+        .ok_or(ReadError::Form)?;
+    Ok(OccurrenceStep {
+        relation: owned_relation(ctx, &step)?,
+        member_byte: step.member_byte,
+        flags: step.flags,
+    })
 }

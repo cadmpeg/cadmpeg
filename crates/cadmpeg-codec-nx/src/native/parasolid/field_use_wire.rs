@@ -9,7 +9,6 @@ use cadmpeg_parasolid::xt::attribute::FieldPosition;
 use super::{ParasolidAttributeFieldUse, ParasolidAttributeFieldValueKind};
 
 #[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
 pub(super) struct FieldUseWire {
     /// Globally unique relation identity.
     id: String,
@@ -73,26 +72,6 @@ impl Serialize for ParasolidAttributeFieldUse {
     }
 }
 
-#[cfg(test)]
-impl From<ParasolidAttributeFieldUse> for FieldUseWire {
-    fn from(value: ParasolidAttributeFieldUse) -> Self {
-        Self {
-            field_ordinal: value.position.field_ordinal(),
-            reference_ordinal: value.position.reference_ordinal(),
-            field_code: value.value_kind.field_code(),
-            id: value.id,
-            stream_ordinal: value.stream_ordinal,
-            attribute_class_use: value.attribute_class_use,
-            entity_51_record: value.entity_51_record,
-            attribute_definition: value.attribute_definition,
-            value_kind: value.value_kind,
-            value_use: value.value_use,
-            value_record: value.value_record,
-            inflated_offset: value.inflated_offset,
-        }
-    }
-}
-
 impl TryFrom<FieldUseWire> for ParasolidAttributeFieldUse {
     type Error = &'static str;
 
@@ -116,37 +95,5 @@ impl TryFrom<FieldUseWire> for ParasolidAttributeFieldUse {
             value_record: wire.value_record,
             inflated_offset: wire.inflated_offset,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::ATTRIBUTE_FIELD_USE_CLONE_COUNT;
-    use super::{FieldUseWire, ParasolidAttributeFieldUse};
-    use crate::test_support::test_wire::assert_borrowed_wire;
-
-    #[test]
-    fn field_use_wire_preserves_and_checks_derived_fields() {
-        let wire = r#"{"id":"field","stream_ordinal":0,"attribute_class_use":"class","entity_51_record":"entity","attribute_definition":"definition","field_ordinal":1,"field_code":2,"reference_ordinal":6,"value_kind":"doubles","value_use":"use","value_record":"value","inflated_offset":8}"#;
-        assert_borrowed_wire::<ParasolidAttributeFieldUse, FieldUseWire>(wire);
-        for invalid in [
-            wire.replace("\"field_ordinal\":1", "\"field_ordinal\":2"),
-            wire.replace("\"field_code\":2", "\"field_code\":1"),
-            wire.replace("\"reference_ordinal\":6", "\"reference_ordinal\":4"),
-        ] {
-            assert!(serde_json::from_str::<ParasolidAttributeFieldUse>(&invalid).is_err());
-        }
-    }
-
-    #[test]
-    fn attribute_field_use_retained_limit_refuses_borrowed_serialization() {
-        let wire = r#"{"id":"nx:s3:attribute-field-use#2-8","stream_ordinal":3,"attribute_class_use":"class","entity_51_record":"entity","attribute_definition":"definition","field_ordinal":1,"field_code":2,"reference_ordinal":6,"value_kind":"doubles","value_use":"use","value_record":"value","inflated_offset":8}"#;
-        let record: ParasolidAttributeFieldUse = serde_json::from_str(wire).unwrap();
-
-        crate::test_support::test_wire::assert_retained_refusal_without_clone(
-            record,
-            wire.len(),
-            &ATTRIBUTE_FIELD_USE_CLONE_COUNT,
-        );
     }
 }

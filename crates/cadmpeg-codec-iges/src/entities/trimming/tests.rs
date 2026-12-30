@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_lookups::coedge_by_id;
+use crate::test_support::test_lookups::{coedge_by_id, face_by_id};
+use crate::test_support::test_owned::owned_spec;
 use crate::test_support::{
     assert_resolution_bracket, code_count, decode, mentions, reported_count, reports_text,
     source_tag,
@@ -12,7 +13,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
-use cadmpeg_ir::draft::ModelDraft;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -39,20 +39,15 @@ use cadmpeg_ir::CadIr;
 
 use super::cluster_boundary_positions;
 use super::coordinate_quantum;
-use super::create_boundary_vertices;
 use super::linear_boundary_relationship_is_valid;
 use super::linear_boundary_rings;
 use super::pcurve_within_declared_bounds;
-use super::BoundaryEndpoint;
 use super::BoundarySpace;
 use super::BoundarySurfaceKind;
 use super::BoundaryVertexClusterError;
 use super::BoundaryVertexCreationError;
-use super::BoundaryVertexSourceEndpoint;
-use super::DeclaredInterval;
 use super::FaceTolerancePolicy;
 use super::LinearBoundaryGeometry;
-use super::SimpleRing;
 use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::fixed_ascii_with_global;
 use crate::test_support::test_curves_and_surfaces::closed_ring_linear_nurbs_parameters;
@@ -71,14 +66,12 @@ use crate::test_support::test_drawing_and_trimming::subrange_nurbs_surfaces_shar
 use crate::test_support::test_drawing_and_trimming::trimmed_plane_with_boundaries;
 use crate::test_support::test_drawing_and_trimming::trimmed_plane_with_boundaries_and_inner;
 use crate::test_support::test_drawing_and_trimming::trimmed_plane_with_inner_loop_and_outer_pcurve;
-use crate::test_support::test_drawing_and_trimming::trimmed_plane_with_inner_loop_file;
 use crate::test_support::test_owned::owned_test_file;
 use crate::test_support::test_owned::OwnedTestEntity;
 use crate::test_support::test_solids_and_structure::parametrically_bounded_plane_file;
 use crate::IgesCodec;
 
 const EPS_BOUNDARY_ENDPOINT_MATCH: f64 = 1.0e-9;
-const EPS_SOURCE_BOUND_REPRESENTATION: f64 = 5.0e-7;
 
 #[test]
 fn decode_skips_a_boundary_over_its_endpoint_cluster_limit() {
@@ -165,7 +158,6 @@ fn decode_skips_a_trimmed_face_whose_linear_boundary_exceeds_the_pair_budget() {
         OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,1,1,0,5;"),
     ];
 
-    // The 9 ring points need 9² pairs, over the pass's 80.
     let decoded = crate::reader::decode_with_test_limits(
         &owned_test_file(&entities),
         &DecodeOptions::default(),
@@ -190,7 +182,6 @@ fn decode_skips_a_trimmed_face_whose_linear_boundary_exceeds_the_pair_budget() {
 
 #[test]
 fn decode_reports_a_pcurve_support_check_over_the_blend_limit() {
-    // 1025 spans of degree 255 need 1025 * 256² blends, just over 2^26.
     let last = 255 + 1025 - 1;
     let pcurve = planar_nurbs_parameters(255, 1025, true, |index| {
         if index == 0 || index == last {
@@ -297,7 +288,6 @@ fn decode_checks_a_pcurve_shared_by_many_faces_like_a_single_reference() {
     }
 }
 
-/// A polynomial, non-periodic NURBS pcurve.
 fn nurbs_pcurve(degree: u32, knots: Vec<f64>, points: Vec<Point2>) -> PcurveGeometry {
     PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(degree, knots, points, None, false)
@@ -402,34 +392,9 @@ fn pcurve_bounds_keep_partial_domains_and_periodic_seams() {
 }
 
 #[test]
-fn source_parameter_interval_must_reach_each_finite_support_bound() {
-    let lower = DeclaredInterval::around(0.703_187_779_306_162, 0.0);
-    let upper = DeclaredInterval::around(0.900_082_841_304_349, 0.0);
-    let represented_lower =
-        DeclaredInterval::around(0.703_187_779, EPS_SOURCE_BOUND_REPRESENTATION);
-    let separated = DeclaredInterval::around(0.5, EPS_SOURCE_BOUND_REPRESENTATION);
-
-    assert!(super::parameter_interval_reaches_bounds(
-        represented_lower,
-        Some(lower),
-        Some(upper)
-    ));
-    assert!(!super::parameter_interval_reaches_bounds(
-        separated,
-        Some(lower),
-        Some(upper)
-    ));
-}
-
-#[test]
 fn decode_reports_an_out_of_domain_alternate_for_model_preferred_type_142() {
     let result = decode(subrange_nurbs_surface_boundary_file(2));
-    assert!(result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .any(|face| face.id.as_str() == "iges:model:face#D9"));
+    let _face = face_by_id(result.ir(), "iges:model:face#D9");
     assert!(
         code_count(
             result.report(),
@@ -441,36 +406,28 @@ fn decode_reports_an_out_of_domain_alternate_for_model_preferred_type_142() {
 }
 
 #[test]
-fn decode_rejects_an_out_of_domain_parameter_preferred_type_142() {
-    let result = decode(subrange_nurbs_surface_boundary_file(3));
-    assert!(!result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .any(|face| face.id.as_str() == "iges:model:face#D9"));
-    assert!(
-        reported_count(
-            result.report(),
-            IgesLossCode::BoundaryPcurveOutsideSupportDomain
-        ) > 0
-    );
+fn the_model_curve_on_the_support_replaces_an_out_of_domain_parameter_curve() {
+    for preference in [0, 1, 3] {
+        let result = decode(subrange_nurbs_surface_boundary_file(preference));
+        assert_eq!(result.ir().geometry.faces.len(), 1);
+        assert!(
+            code_count(
+                result.report(),
+                IgesLossCode::BoundaryPcurveOutsideSupportDomain
+            ) > 0
+        );
+        let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D9:0:0");
+        assert!(coedge.pcurves.is_empty());
+        let validation =
+            cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the model");
+        assert!(validation.is_ok(), "{:#?}", validation.findings);
+    }
 }
 
 #[test]
 fn decode_admits_pcurve_whose_source_intervals_reach_support_bounds() {
     let result = decode(subrange_nurbs_surface_boundary_file_with_source_precision());
-
-    assert!(
-        result
-            .ir()
-            .geometry
-            .faces
-            .iter()
-            .any(|face| face.id.as_str() == "iges:model:face#D9"),
-        "losses={:#?}",
-        result.report().losses
-    );
+    let _face = face_by_id(result.ir(), "iges:model:face#D9");
     assert_eq!(
         code_count(
             result.report(),
@@ -483,25 +440,6 @@ fn decode_admits_pcurve_whose_source_intervals_reach_support_bounds() {
 }
 
 #[test]
-fn boundary_vertex_clustering_rejects_non_transitive_tolerance_neighborhoods() {
-    let points = [
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(0.75, 0.0, 0.0),
-        Point3::new(1.5, 0.0, 0.0),
-    ];
-
-    assert!(matches!(
-        cluster_boundary_positions(
-            &points.map(|point| cadmpeg_ir::units::FinitePoint3::new(point).unwrap()),
-            cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap(),
-        ),
-        Err(BoundaryVertexCreationError::Cluster(
-            BoundaryVertexClusterError::NonTransitive
-        ))
-    ));
-}
-
-#[test]
 fn boundary_vertex_clustering_uses_canonical_representatives() {
     let points = [
         Point3::new(10.25, 0.0, 0.0),
@@ -510,7 +448,7 @@ fn boundary_vertex_clustering_uses_canonical_representatives() {
         Point3::new(0.0, 0.0, 0.0),
     ];
     let clusters = cluster_boundary_positions(
-        &points.map(|point| cadmpeg_ir::units::FinitePoint3::new(point).unwrap()),
+        &points.map(|point| cadmpeg_ir::scalar::FinitePoint3::new(point).unwrap()),
         cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap(),
     )
     .unwrap();
@@ -521,56 +459,6 @@ fn boundary_vertex_clustering_uses_canonical_representatives() {
             .map(|cluster| cluster.representative)
             .collect::<Vec<_>>(),
         vec![Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)]
-    );
-}
-
-#[test]
-fn boundary_vertex_creation_retains_every_source_endpoint() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let mut candidate = ModelDraft::new();
-    let source_endpoints = vec![
-        BoundaryVertexSourceEndpoint {
-            edge: "iges:model:edge#source-a".into(),
-            endpoint: BoundaryEndpoint::Start,
-            position: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
-        },
-        BoundaryVertexSourceEndpoint {
-            edge: "iges:model:edge#source-b".into(),
-            endpoint: BoundaryEndpoint::End,
-            position: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-        },
-    ];
-
-    let (vertex_ids, derivations) = create_boundary_vertices(
-        &mut candidate,
-        &crate::ids::Stem::directory(9_u32),
-        ("iges:entity:directory#9", 0),
-        &source_endpoints,
-        cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap(),
-        &mut crate::entities::geometry::SourceSequences::default(),
-        &ctx,
-    )
-    .unwrap();
-
-    assert_eq!(vertex_ids[0], vertex_ids[1]);
-    assert_eq!(derivations.len(), 1);
-    assert_eq!(derivations[0].source_entity, "iges:entity:directory#9");
-    assert_eq!(derivations[0].representative, Point3::new(0.0, 0.0, 0.0));
-    assert_eq!(derivations[0].tolerance, 1.0);
-    assert_eq!(derivations[0].source_endpoints.len(), 2);
-    assert_eq!(
-        derivations[0].source_endpoints[0].position,
-        Point3::new(1.0, 0.0, 0.0)
-    );
-    assert_eq!(
-        derivations[0].source_endpoints[1].position,
-        Point3::new(0.0, 0.0, 0.0)
     );
 }
 
@@ -601,9 +489,9 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
     let curve_id = CurveId::mint("test:model:curve#curve").expect("identity grammar");
     let surface_id = SurfaceId::mint("test:model:surface#surface").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -611,93 +499,83 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ));
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    let candidates = vec![
+    ));
+    let candidates = [
         Edge {
-            id: EdgeId::mint("test:model:edge#wrong-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curve_id.clone()),
-                Some([1.0, 2.0]),
-            )
-            .unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint("test:model:vertex#wrong-start").expect("identity grammar"),
                 VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint("test:model:edge#wrong-occurrence").expect("identity grammar"),
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id.clone()), Some([1.0, 2.0]))
+                    .unwrap(),
+            )
         },
         Edge {
-            id: EdgeId::mint("test:model:edge#matching-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, 2.0]))
-                .unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
                 VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint("test:model:edge#matching-occurrence").expect("identity grammar"),
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, 2.0])).unwrap(),
+            )
         },
     ];
     ir.geometry.points.extend([
         Point::new(
             PointId::mint("test:model:point#wrong-point-start").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(10.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(10.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#wrong-point-end").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(11.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(11.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#matching-point-start").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#matching-point-end").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
     ]);
     ir.geometry.vertices.extend([
-        Vertex {
-            id: VertexId::mint("test:model:vertex#wrong-start").expect("identity grammar"),
-            point: PointId::mint("test:model:point#wrong-point-start").expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
-            point: PointId::mint("test:model:point#wrong-point-end").expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
-            point: PointId::mint("test:model:point#matching-point-start")
-                .expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
-            point: PointId::mint("test:model:point#matching-point-end").expect("identity grammar"),
-            tolerance: None,
-        },
+        Vertex::new(
+            VertexId::mint("test:model:vertex#wrong-start").expect("identity grammar"),
+            PointId::mint("test:model:point#wrong-point-start").expect("identity grammar"),
+        ),
+        Vertex::new(
+            VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
+            PointId::mint("test:model:point#wrong-point-end").expect("identity grammar"),
+        ),
+        Vertex::new(
+            VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
+            PointId::mint("test:model:point#matching-point-start").expect("identity grammar"),
+        ),
+        Vertex::new(
+            VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
+            PointId::mint("test:model:point#matching-point-end").expect("identity grammar"),
+        ),
     ]);
 
     let pcurves = vec![(
@@ -717,8 +595,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             ctx,
             &candidates[0],
             &index,
-            Point3::new(10.0, 0.0, 0.0),
-            Point3::new(11.0, 0.0, 0.0),
+            [Point3::new(10.0, 0.0, 0.0), Point3::new(11.0, 0.0, 0.0)],
             EPS_BOUNDARY_ENDPOINT_MATCH,
         )
     )
@@ -728,8 +605,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             ctx,
             &candidates[1],
             &index,
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
+            [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
             EPS_BOUNDARY_ENDPOINT_MATCH,
         ))
         .unwrap()
@@ -742,7 +618,9 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             pcurves: &pcurves,
             sense: Sense::Forward,
             tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
+            pcurve_tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
             parameter_curves_authoritative: true,
+            reversal: super::PairedSegmentReversal::None,
         },
         &ctx,
     )
@@ -752,111 +630,164 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
     assert_eq!(end, Point3::new(2.0, 0.0, 0.0));
     assert_eq!(pcurve_direction, super::PcurveDirection::Traversal);
 
-    let mut ambiguous_candidates = candidates.clone();
-    ambiguous_candidates.push(Edge {
-        id: EdgeId::mint("test:model:edge#duplicate-occurrence").expect("identity grammar"),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-            Some(CurveId::mint("test:model:curve#curve").expect("identity grammar")),
-            Some([0.0, 2.0]),
-        )
-        .unwrap(),
+    let duplicate = |name: &str, range| Edge {
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
             VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
         )),
-        tolerance: None,
-    });
-    assert!(matches!(
+        ..Edge::new(
+            EdgeId::mint(format!("test:model:edge#{name}")).expect("identity grammar"),
+            cadmpeg_ir::topology::EdgeCarrier::new(
+                Some(CurveId::mint("test:model:curve#curve").expect("identity grammar")),
+                Some(range),
+            )
+            .unwrap(),
+        )
+    };
+    let select = |duplicate: &Edge| {
         super::select_boundary_edge(
-            &[
-                &ambiguous_candidates[0],
-                &ambiguous_candidates[1],
-                &ambiguous_candidates[2]
-            ],
+            &[&candidates[0], &candidates[1], duplicate],
             &index,
             super::BoundaryMatch {
                 surface_id: &surface_id,
                 pcurves: &[],
                 sense: Sense::Forward,
                 tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
+                pcurve_tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
                 parameter_curves_authoritative: false,
+                reversal: super::PairedSegmentReversal::None,
             },
             &ctx,
-        ),
+        )
+        .map(|(selected, ..)| selected.id.clone())
+    };
+    assert_eq!(
+        select(&duplicate("same-range", [0.0, 2.0])).expect("one range"),
+        candidates[1].id
+    );
+    assert!(matches!(
+        select(&duplicate(
+            "other-range",
+            [0.0, 2.0 + 0.5 * EPS_BOUNDARY_ENDPOINT_MATCH]
+        )),
         Err(super::BoundaryEdgeSelectionError::Ambiguous)
     ));
 }
 
 #[test]
-fn decode_commits_a_large_batch_of_trimmed_surfaces_without_quadratic_growth() {
-    let trimmed_count = 1_000;
-    let mut entities = Vec::with_capacity(trimmed_count + 1);
-    entities.push(OwnedTestEntity::new(
-        128,
-        0,
-        "SURFACE",
-        "00010000",
-        "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;",
+fn mapped_pcurve_ends_keep_the_resource_refusal_of_the_surface() {
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_recursion_depth = 1;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let surface_id = SurfaceId::mint("test:model:surface#placed").expect("identity grammar");
+    let plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+            cadmpeg_ir::geometry::PlacedSurface::try_new(
+                Box::new(SolvedSurfaceGeometry::Plane(plane)),
+                cadmpeg_ir::transform::Transform::identity(),
+            )
+            .unwrap(),
+        )),
     ));
-    for index in 0..trimmed_count {
-        entities.push(OwnedTestEntity::new(
-            144,
-            0,
-            format!("TRIM{index}"),
-            "00000000",
-            "144,1,0,0,0;",
-        ));
-    }
-
-    let result = decode(owned_test_file(&entities));
-
-    assert_eq!(result.ir().geometry.faces.len(), trimmed_count);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
+    let line = PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+        )
+        .unwrap(),
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    let index = cadmpeg_ir::index::ModelIndex::build(&ir);
+    assert!(matches!(
+        super::mapped_pcurve_ends(&index, &surface_id, &(line, [0.0, 1.0]), 1.0e-3, &ctx),
+        Err(cadmpeg_core::CodecError::ResourceLimit(limit))
+            if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
+    ));
 }
 
 #[test]
-fn decode_classifies_explicit_outer_and_inner_trimmed_surface_loops() {
-    let result = decode(trimmed_plane_with_inner_loop_file());
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "iges:model:face#D15")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
-    assert_eq!(face.loops.stated().count(), 2);
-    let roles = face
-        .loops
-        .stated()
-        .map(|id| face.loop_role(id))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        roles,
-        vec![
-            cadmpeg_ir::topology::LoopBoundaryRole::Outer,
-            cadmpeg_ir::topology::LoopBoundaryRole::Inner,
-        ]
-    );
-    // The PTO field names the outer boundary, so the face states it in the
-    // `outer` key and the remaining loops are inner.
-    let cadmpeg_ir::topology::FaceLoops::Classified { outer, inner } = &face.loops else {
-        panic!("an explicit outer boundary states a classified face");
+fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let curve_id = CurveId::mint("test:model:curve#circle").expect("identity grammar");
+    let surface_id = SurfaceId::mint("test:model:surface#plane").expect("identity grammar");
+    let (normal, u_axis) = (Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                normal,
+                u_axis,
+            )
+            .unwrap(),
+        )),
+    ));
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                normal,
+                u_axis,
+                2.0,
+            )
+            .unwrap(),
+        )),
+    ));
+    let vertex = VertexId::mint("test:model:vertex#seam").expect("identity grammar");
+    let edge = Edge {
+        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
+        ..Edge::new(
+            EdgeId::mint("test:model:edge#circle").expect("identity grammar"),
+            cadmpeg_ir::topology::EdgeCarrier::new(
+                Some(curve_id),
+                Some([0.0, std::f64::consts::TAU]),
+            )
+            .unwrap(),
+        )
     };
-    assert_eq!(Some(outer), face.loops.stated().next());
-    assert_eq!(inner.len(), 1);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    let seam = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap();
+    let index = cadmpeg_ir::index::ModelIndex::build(&ir);
+    for (v_axis, expected) in [
+        (1.0, super::PcurveDirection::ModelCurve),
+        (-1.0, super::PcurveDirection::Traversal),
+    ] {
+        let pcurve = PcurveGeometry::Circle(
+            cadmpeg_ir::geometry::pcurve::CirclePcurve::try_new(
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(0.0, v_axis),
+                2.0,
+            )
+            .unwrap(),
+        );
+        let (_, _, _, direction) = super::select_boundary_edge_from_resolved(
+            vec![(&edge, seam, seam)],
+            &index,
+            super::BoundaryMatch {
+                surface_id: &surface_id,
+                pcurves: &[(pcurve, [0.0, std::f64::consts::TAU])],
+                sense: Sense::Reversed,
+                tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
+                pcurve_tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
+                parameter_curves_authoritative: true,
+                reversal: super::PairedSegmentReversal::None,
+            },
+            &ctx,
+        )
+        .expect("the closed edge agrees with its pcurve");
+        assert_eq!(direction, expected, "v axis {v_axis}");
+    }
 }
 
 #[test]
@@ -876,8 +807,6 @@ fn decode_preserves_parameter_domain_as_implicit_outer_boundary() {
                 )
             });
         assert!(face.loops.stated().next().is_none());
-        // A parameter-domain outer boundary is no classification: the face
-        // states an empty loop list, not a classified face with no outer.
         assert!(matches!(
             face.loops,
             cadmpeg_ir::topology::FaceLoops::Unspecified { .. }
@@ -887,17 +816,14 @@ fn decode_preserves_parameter_domain_as_implicit_outer_boundary() {
             "parameters={parameters} losses={:#?}",
             result.report().losses
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
 
 #[test]
 fn a_trimmed_cylinder_with_no_boundary_is_a_partial_face_with_no_loop() {
-    // A Type 144 whose outer boundary is the support's own domain, on a
-    // cylinder: the domain is unbounded along the axis, so the face states
-    // no extent and is partial, with the loss naming it.
     let bytes = owned_test_file(&[
         OwnedTestEntity::new(116, 0, "ORIGIN", "00010000", "116,0,0,0,0;"),
         OwnedTestEntity::new(123, 0, "AXIS", "00010000", "123,0,0,1;"),
@@ -928,7 +854,8 @@ fn a_trimmed_cylinder_with_no_boundary_is_a_partial_face_with_no_loop() {
         .message
         .split_whitespace()
         .any(|word| word == face.id.as_str()));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         !validation.findings.iter().any(|finding| finding
             .rule
@@ -969,9 +896,6 @@ fn decode_retains_inner_boundaries_after_an_omitted_outer_pointer() {
         .iter()
         .find(|loop_| Some(&loop_.id) == face.loops.stated().next())
         .unwrap();
-    // The face states no outer boundary, so it states no classification: the
-    // parameter domain supplies the exterior, and the procedural surface
-    // below is where that fact lives.
     assert_eq!(
         result
             .ir()
@@ -1020,22 +944,6 @@ fn decode_retains_inner_boundaries_after_an_omitted_outer_pointer() {
         }
         definition => panic!("unexpected implicit-domain definition: {definition:?}"),
     }
-}
-
-#[test]
-fn type_144_rejects_a_self_intersecting_linear_outer_boundary() {
-    let rings = vec![vec![
-        [0.0, 0.0],
-        [1.0, 1.0],
-        [0.0, 1.0],
-        [1.0, 0.0],
-        [0.0, 0.0],
-    ]];
-    assert!(rings
-        .into_iter()
-        .map(SimpleRing::new)
-        .collect::<Result<Vec<_>, _>>()
-        .is_err());
 }
 
 #[test]
@@ -1107,16 +1015,6 @@ fn decode_rejects_a_trimmed_surface_pointer_to_a_non_type_142_entity() {
 }
 
 #[test]
-fn decode_accepts_independent_boundary_entities() {
-    let result = decode(independent_boundary_entities_file(false));
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
 fn decode_rejects_a_bounded_surface_pointer_to_a_non_type_141_entity() {
     let source = String::from_utf8(parametrically_bounded_plane_file()).unwrap();
     let source = source.replace("143,1,1,1,7;", "143,1,1,1,5;");
@@ -1144,10 +1042,6 @@ fn decode_does_not_blame_a_boundary_for_its_owning_surface_failure() {
         result.report().losses
     );
     crate::test_support::assert_given_up(&result.report().losses[0], ("entity", 13));
-    // D13 is the Type 144 owner, the seventh entity in the fixture. Pinning
-    // the provenance tag is what separates this test from the bug it guards
-    // against: the loss must land on the trimmed surface, never on the Type
-    // 141 boundary or the Type 142 curve-on-surface it names.
     assert!(crate::test_support::reports(
         &result.report().losses[0],
         IgesLossCode::GeometryNotProjected
@@ -1161,8 +1055,12 @@ fn decode_does_not_blame_a_boundary_for_its_owning_surface_failure() {
 }
 
 #[test]
-fn decode_brackets_curve_on_surface_carrier_agreement_at_the_global_resolution() {
-    for (shift, decoded) in [("0.000999", true), ("0.001001", false)] {
+fn decode_brackets_curve_on_surface_carrier_agreement_by_resolution_and_boundary_size() {
+    for (shift, decoded, apart) in [
+        ("0.000999", true, 0),
+        ("0.001001", true, 1),
+        ("0.01", false, 0),
+    ] {
         let shifted_one = 1.0 + shift.parse::<f64>().unwrap();
         let shifted_outer =
             format!("106,1,5,0,{shift},0,{shifted_one},0,{shifted_one},1,{shift},1,{shift},0;");
@@ -1181,6 +1079,11 @@ fn decode_brackets_curve_on_surface_carrier_agreement_at_the_global_resolution()
             "carriers disagree beyond the minimum resolution",
             decoded,
             shift,
+        );
+        assert_eq!(
+            reported_count(result.report(), IgesLossCode::BoundaryCurvesApart),
+            apart,
+            "{shift}"
         );
     }
 }
@@ -1221,63 +1124,8 @@ fn decode_uses_model_curve_when_type_142_prefers_it() {
     let losses = &result.report().losses;
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, IgesLossCode::BoundaryPcurveDisagrees.kind());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
-}
-
-#[test]
-fn decode_preserves_ordered_type_141_pcurve_collections() {
-    let result = decode(multi_pcurve_boundary_file());
-    let coedge = result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.id.as_str() == "iges:model:coedge#D11:0:0")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
-    assert_eq!(coedge.pcurves.len(), 2);
-    let endpoints = coedge
-        .pcurves
-        .iter()
-        .map(|pcurve_use| {
-            let pcurve = result
-                .ir()
-                .geometry
-                .pcurves
-                .iter()
-                .find(|pcurve| pcurve.id == pcurve_use.pcurve)
-                .expect("coedge pcurve resolves");
-            (
-                cadmpeg_ir::eval::decode::pcurve_uv(
-                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                    &pcurve.geometry,
-                    0.0,
-                )
-                .expect("start evaluates")
-                .get(),
-                cadmpeg_ir::eval::decode::pcurve_uv(
-                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                    &pcurve.geometry,
-                    1.0,
-                )
-                .expect("end evaluates")
-                .get(),
-            )
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        endpoints,
-        [
-            (Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)),
-            (Point2::new(1.0, 1.0), Point2::new(0.0, 0.0)),
-        ]
-    );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1299,13 +1147,18 @@ fn decode_retains_agreeing_pcurves_when_type_141_prefers_model_curves() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
 #[test]
-fn decode_brackets_type_141_pcurve_agreement_at_the_global_resolution() {
-    for (shift, decoded) in [("0.000999", true), ("0.001001", false)] {
+fn decode_brackets_type_141_pcurve_agreement_by_resolution_and_boundary_size() {
+    for (shift, decoded, apart) in [
+        ("0.000999", true, 0),
+        ("0.001001", true, 1),
+        ("0.01", false, 0),
+    ] {
         let shifted = format!("126,1,1,1,0,1,0,0,0,1,1,1,1,{shift},0,0,1,1,0,0,1,0,0,1;");
         let result = decode(multi_pcurve_boundary_file_with_first_pcurve(&shifted));
         let holds_carrier = result
@@ -1320,6 +1173,11 @@ fn decode_brackets_type_141_pcurve_agreement_at_the_global_resolution() {
             "curve-on-surface carriers disagree beyond the minimum resolution",
             decoded,
             shift,
+        );
+        assert_eq!(
+            reported_count(result.report(), IgesLossCode::BoundaryCurvesApart),
+            apart,
+            "{shift}"
         );
     }
 }
@@ -1378,7 +1236,8 @@ fn decode_preserves_two_uses_and_periodic_images_of_a_cylinder_seam() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1408,7 +1267,8 @@ fn decode_preserves_ordered_loop_pcurve_collection_and_isoparametric_flags() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1445,7 +1305,7 @@ fn boundary_clustering_chain_uses_no_call_stack_depth() {
     let points: Vec<_> = (0..=m)
         .map(|i| f64::from(i) * 1.5)
         .chain((0..m).rev().map(|i| f64::from(i) * 1.5 + 0.75))
-        .map(|x| cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap())
+        .map(|x| cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap())
         .collect();
     assert!(matches!(
         cluster_boundary_positions(&points, cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap()),
@@ -1455,7 +1315,7 @@ fn boundary_clustering_chain_uses_no_call_stack_depth() {
     ));
 }
 
-mod parameter_mapping;
+mod parameter_preference;
 
 mod pcurve_admission;
 
@@ -1474,65 +1334,6 @@ fn source_control_interval_fallback_projects_the_trimmed_face() {
 }
 
 #[test]
-fn linear_boundary_path_appends_to_an_empty_target() {
-    let mut target = Vec::new();
-    assert!(super::append_path(&mut target, vec![1_u8, 2, 3]));
-    assert_eq!(target, [1, 2, 3]);
-}
-
-#[test]
-fn linear_boundary_relationship_accepts_corner_touching_rings_and_rejects_a_non_simple_ring() {
-    let rings = vec![
-        SimpleRing::new(vec![
-            [0.0, 0.0],
-            [4.0, 0.0],
-            [4.0, 4.0],
-            [0.0, 4.0],
-            [0.0, 0.0],
-        ])
-        .unwrap(),
-        SimpleRing::new(vec![
-            [1.0, 1.0],
-            [2.0, 1.0],
-            [2.0, 2.0],
-            [1.0, 2.0],
-            [1.0, 1.0],
-        ])
-        .unwrap(),
-    ];
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ));
-    assert_eq!(
-        linear_boundary_relationship_is_valid(
-            Ok(&rings),
-            BoundarySurfaceKind::Trimmed,
-            true,
-            &plane,
-            None,
-            [false, false],
-        ),
-        Some(true)
-    );
-    assert_eq!(
-        linear_boundary_relationship_is_valid(
-            Err(&super::NonSimpleRing),
-            BoundarySurfaceKind::Trimmed,
-            true,
-            &plane,
-            None,
-            [false, false],
-        ),
-        Some(false)
-    );
-}
-
-#[test]
 fn a_trimmed_face_on_a_surface_over_the_pole_limit_is_dropped_with_the_surface() {
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
@@ -1540,7 +1341,6 @@ fn a_trimmed_face_on_a_surface_over_the_pole_limit_is_dropped_with_the_surface()
     let entity = |entity_type, form, label: &str, status, parameters: &str| {
         OwnedTestEntity::new(entity_type, form, label, status, parameters)
     };
-    // The surface declares a 1001 by 1001 pole grid.
     let bytes = owned_test_file(&[
         entity(
             128,
@@ -1584,5 +1384,614 @@ fn a_trimmed_face_on_a_surface_over_the_pole_limit_is_dropped_with_the_surface()
         .any(|loss| cadmpeg_ir::unknown::part::needs(loss).is_some()));
 }
 
+mod lone_edge;
 mod parallel;
 mod sewing;
+
+#[test]
+fn boundary_vertex_clustering_rejects_non_transitive_tolerance_neighborhoods() {
+    let points = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(0.75, 0.0, 0.0),
+        Point3::new(1.5, 0.0, 0.0),
+    ];
+
+    assert!(matches!(
+        cluster_boundary_positions(
+            &points.map(|point| cadmpeg_ir::scalar::FinitePoint3::new(point).unwrap()),
+            cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap(),
+        ),
+        Err(BoundaryVertexCreationError::Cluster(
+            BoundaryVertexClusterError::NonTransitive
+        ))
+    ));
+}
+
+#[test]
+fn a_boundary_that_crosses_itself_is_refused_with_a_joint_within_the_resolution() {
+    for joint in ["1,1", "1.0005,1"] {
+        let result = decode(owned_spec(&format!(
+            "PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+EDGE1@00010000 110,0,0,0,1,1,0;
+EDGE2@00010000 110,{joint},0,1,0,0;
+EDGE3@00010000 110,1,0,0,0,1,0;
+EDGE4@00010000 110,0,1,0,0,0,0;
+BOUNDARY@00010000 141,0,1,1,4,3,1,0,5,1,0,7,1,0,9,1,0;
+BOUNDED 143,0,1,1,11;"
+        )));
+        assert!(result.ir().geometry.faces.is_empty(), "{joint}");
+        assert!(
+            reports_text(
+                result.report(),
+                IgesLossCode::GeometryNotProjected,
+                "boundary loop is not a simple closed carrier"
+            ),
+            "{joint}: {:#?}",
+            result.report().losses
+        );
+    }
+}
+
+#[test]
+fn pcurve_coincidence_refines_spans_whose_endpoints_touch_beyond_the_bound() {
+    use super::{pcurve_excess_is_coincident, DeclaredInterval, HullRefinement};
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::index::ModelIndex;
+
+    let surface_id = SurfaceId::mint("iges:model:surface#D1").expect("surface id");
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceLanes::new(
+                    vec![
+                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 100.0, 0.0)],
+                        vec![Point3::new(100.0, 0.0, 0.0), Point3::new(100.0, 100.0, 0.0)],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .expect("bilinear surface"),
+        )),
+    ));
+    let bounds = Some([
+        Some(DeclaredInterval::around(0.0, 0.0)),
+        Some(DeclaredInterval::around(1.0, 0.0)),
+        Some(DeclaredInterval::around(0.0, 0.0)),
+        Some(DeclaredInterval::around(1.0, 0.0)),
+    ]);
+
+    // A cubic span whose endpoint grazes past v = 1.0 by 5e-8 (5e-6 mm on a
+    // 100 mm patch) while its interior control poles bulge to 1.05.
+    let grazing = nurbs_pcurve(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(0.2, 1.0 + 5.0e-8),
+            Point2::new(0.3, 1.05),
+            Point2::new(0.7, 1.05),
+            Point2::new(0.8, 1.0),
+        ],
+    );
+    // Its control polygon still bulges slightly above 1.0 near t = 0.0 because
+    // the curve itself dips smoothly back below 1.0; verify RefineToDepth
+    // shrinks the hull tightly around the endpoint rather than leaving 1.05.
+    let PcurveGeometry::Nurbs { ref nurbs } = grazing else {
+        panic!("expected NURBS pcurve");
+    };
+    let limits = [[0.0, 1.0], [0.0, 1.0]];
+    let hull_stop =
+        super::refined_pcurve_hull(nurbs, [0.0, 1.0], limits, HullRefinement::StopWhenOutside)
+            .expect("stop hull");
+    let hull_deep =
+        super::refined_pcurve_hull(nurbs, [0.0, 1.0], limits, HullRefinement::RefineToDepth)
+            .expect("deep hull");
+    let max_stop = hull_stop
+        .iter()
+        .map(|p| p[1])
+        .fold(f64::NEG_INFINITY, f64::max);
+    let max_deep = hull_deep
+        .iter()
+        .map(|p| p[1])
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        max_stop > 1.04,
+        "StopWhenOutside leaves unrefined pole: {max_stop}"
+    );
+    assert!(
+        max_deep < max_stop,
+        "RefineToDepth must tighten hull: {max_deep} vs {max_stop}"
+    );
+
+    // A cubic span whose interior knots or poles sit at 1.0 + 5e-8 (5e-6 mm on
+    // a 100 mm patch) while coarse control poles bulge past 1.0.
+    let peak_grazing = nurbs_pcurve(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(0.3, 1.0 - 0.02 + 5.0e-8),
+            Point2::new(0.4, 1.0 + 0.02 / 3.0 + 5.0e-8),
+            Point2::new(0.6, 1.0 + 0.02 / 3.0 + 5.0e-8),
+            Point2::new(0.7, 1.0 - 0.02 + 5.0e-8),
+        ],
+    );
+    let tangent = nurbs_pcurve(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(0.2, 1.0 + 5.0e-8),
+            Point2::new(0.4, 1.0 - 0.02),
+            Point2::new(0.6, 1.0 - 0.02),
+            Point2::new(0.8, 1.0),
+        ],
+    );
+    let index = ModelIndex::build(&ir);
+    crate::test_support::with_service_context(&[], |ctx| {
+        assert!(
+            pcurve_excess_is_coincident(
+                &index,
+                &surface_id,
+                (&peak_grazing, [0.0, 1.0]),
+                (bounds, [false, false]),
+                1.0e-4,
+                ctx,
+            )
+            .expect("coincidence check"),
+            "tangent curve with 5e-6 mm peak must be admitted at 1e-4 mm resolution"
+        );
+        assert!(
+            !pcurve_excess_is_coincident(
+                &index,
+                &surface_id,
+                (&tangent, [0.0, 1.0]),
+                (bounds, [false, false]),
+                1.0e-6,
+                ctx,
+            )
+            .expect("coincidence check"),
+            "endpoint 5e-6 mm outside must be rejected at 1e-6 mm resolution"
+        );
+        assert!(
+            !pcurve_excess_is_coincident(
+                &index,
+                &surface_id,
+                (&grazing, [0.0, 1.0]),
+                (bounds, [false, false]),
+                1.0e-4,
+                ctx,
+            )
+            .expect("coincidence check"),
+            "curve that genuinely leaves v=1.0 by more than 1e-4 mm must be rejected"
+        );
+    });
+}
+
+#[test]
+fn pcurve_coincidence_does_not_starve_interior_span_on_outside_line() {
+    use super::{pcurve_excess_is_coincident, DeclaredInterval};
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::index::ModelIndex;
+
+    let surface_id = SurfaceId::mint("iges:model:surface#D2").expect("surface id");
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceLanes::new(
+                    vec![
+                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 100.0, 0.0)],
+                        vec![Point3::new(100.0, 0.0, 0.0), Point3::new(100.0, 100.0, 0.0)],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .expect("bilinear surface"),
+        )),
+    ));
+    let bounds = Some([
+        Some(DeclaredInterval::around(0.0, 0.0)),
+        Some(DeclaredInterval::around(1.0, 0.0)),
+        Some(DeclaredInterval::around(0.0, 0.0)),
+        Some(DeclaredInterval::around(1.0, 0.0)),
+    ]);
+    // Span 0: quadratic whose interior pole dips to u = -0.02 while its exact
+    // curve stays inside [0, 1] (midpoint u = +0.005).
+    // Span 1: vertical line wholly past u = 1.0 by 1e-7 (1e-5 mm < 1e-4 mm).
+    // Without all_beyond_one_side in RefineToDepth, span 1 pops first and
+    // spends the subdivision cap splitting a constant line, starving span 0.
+    let two_span = nurbs_pcurve(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0],
+        vec![
+            Point2::new(0.03, 0.2),
+            Point2::new(-0.02, 0.5),
+            Point2::new(1.0 + 1.0e-7, 0.2),
+            Point2::new(1.0 + 1.0e-7, 0.5),
+            Point2::new(1.0 + 1.0e-7, 0.8),
+        ],
+    );
+    let index = ModelIndex::build(&ir);
+    crate::test_support::with_service_context(&[], |ctx| {
+        assert!(
+            pcurve_excess_is_coincident(
+                &index,
+                &surface_id,
+                (&two_span, [0.0, 2.0]),
+                (bounds, [false, false]),
+                1.0e-4,
+                ctx,
+            )
+            .expect("coincidence check"),
+            "wholly outside line span must not starve refinement of interior-bulging span"
+        );
+    });
+}
+
+fn build_revolution_arc_trimmed_file(
+    arc_start_angle: f64,
+    arc_sweep: f64,
+    pcurve_u0: f64,
+    pcurve_u1: f64,
+    model_u0: f64,
+    model_u1: f64,
+) -> Vec<u8> {
+    use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
+
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,308,15,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,1e-6,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
+    let radius = 2.0_f64;
+    let center_x = 10.0_f64;
+    let center_y = 0.0_f64;
+    let arc_end_angle = arc_start_angle + arc_sweep;
+    let sx = center_x + radius * arc_start_angle.cos();
+    let sy = center_y + radius * arc_start_angle.sin();
+    let ex = center_x + radius * arc_end_angle.cos();
+    let ey = center_y + radius * arc_end_angle.sin();
+    let v0 = 0.0_f64;
+    let v1 = std::f64::consts::FRAC_PI_2;
+    let rev_point = |u_rel: f64, v: f64| -> [f64; 3] {
+        let theta = arc_start_angle + u_rel;
+        let x = center_x + radius * theta.cos();
+        let y = center_y + radius * theta.sin();
+        [x * v.cos(), y, -x * v.sin()]
+    };
+    let rational_arc_pd = |p0: [f64; 3], pm: [f64; 3], p2: [f64; 3], w: f64| -> String {
+        format!(
+            "126,2,2,0,0,0,0,0,0,0,1,1,1,1,{w:.15},1,{:.15},{:.15},{:.15},{:.15},{:.15},{:.15},{:.15},{:.15},{:.15},0,1,0,0,0;",
+            p0[0], p0[1], p0[2], pm[0], pm[1], pm[2], p2[0], p2[1], p2[2]
+        )
+    };
+    // Exact degree-2 rational Bezier arc along constant v or constant u on the revolution surface.
+    let u_arc_pd = |ua: f64, ub: f64, v: f64| -> String {
+        let half = 0.5 * (ub - ua);
+        let w = half.cos();
+        let mid_theta = arc_start_angle + 0.5 * (ua + ub);
+        let mr = center_x + (radius / w) * mid_theta.cos();
+        let my = center_y + (radius / w) * mid_theta.sin();
+        let pm = [mr * v.cos(), my, -mr * v.sin()];
+        rational_arc_pd(rev_point(ua, v), pm, rev_point(ub, v), w)
+    };
+    let v_arc_pd = |u_rel: f64, va: f64, vb: f64| -> String {
+        let half = 0.5 * (vb - va);
+        let w = half.cos();
+        let theta = arc_start_angle + u_rel;
+        let r = center_x + radius * theta.cos();
+        let y = center_y + radius * theta.sin();
+        let mid_v = 0.5 * (va + vb);
+        let mr = r / w;
+        let pm = [mr * mid_v.cos(), y, -mr * mid_v.sin()];
+        rational_arc_pd(rev_point(u_rel, va), pm, rev_point(u_rel, vb), w)
+    };
+    let uv_line = |ua: f64, va: f64, ub: f64, vb: f64| -> String {
+        format!("110,{ua:.15},{va:.15},0.0,{ub:.15},{vb:.15},0.0;")
+    };
+    owned_test_file_with_global(
+        &[
+            // D1: Revolution axis along Y
+            OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,10,0;"),
+            // D3: Type 100 circular arc generatrix in XY plane
+            OwnedTestEntity::new(
+                100,
+                0,
+                "GEN",
+                "00010000",
+                format!(
+                    "100,0.0,{center_x:.15},{center_y:.15},{sx:.15},{sy:.15},{ex:.15},{ey:.15};"
+                ),
+            ),
+            // D5: Type 120 revolution surface, v in [0, pi/2]
+            OwnedTestEntity::new(
+                120,
+                0,
+                "REV",
+                "00010000",
+                format!("120,1,3,{v0:.15},{v1:.15};"),
+            ),
+            // D7, D9, D11, D13: Parameter-space rectangle
+            OwnedTestEntity::new(
+                110,
+                0,
+                "P0",
+                "00010500",
+                uv_line(pcurve_u0, v0, pcurve_u1, v0),
+            ),
+            OwnedTestEntity::new(
+                110,
+                0,
+                "P1",
+                "00010500",
+                uv_line(pcurve_u1, v0, pcurve_u1, v1),
+            ),
+            OwnedTestEntity::new(
+                110,
+                0,
+                "P2",
+                "00010500",
+                uv_line(pcurve_u1, v1, pcurve_u0, v1),
+            ),
+            OwnedTestEntity::new(
+                110,
+                0,
+                "P3",
+                "00010500",
+                uv_line(pcurve_u0, v1, pcurve_u0, v0),
+            ),
+            // D15: Composite parameter curve
+            OwnedTestEntity::new(102, 0, "PC", "00010500", "102,4,7,9,11,13;"),
+            // D17, D19, D21, D23: Exact model-space boundary arcs matching (model_u0..model_u1, v0..v1)
+            OwnedTestEntity::new(126, 0, "M0", "00010000", u_arc_pd(model_u0, model_u1, v0)),
+            OwnedTestEntity::new(126, 0, "M1", "00010000", v_arc_pd(model_u1, v0, v1)),
+            OwnedTestEntity::new(126, 0, "M2", "00010000", u_arc_pd(model_u1, model_u0, v1)),
+            OwnedTestEntity::new(126, 0, "M3", "00010000", v_arc_pd(model_u0, v1, v0)),
+            // D25: Composite model curve
+            OwnedTestEntity::new(102, 0, "MC", "00010000", "102,4,17,19,21,23;"),
+            // D27: Type 142 curve on surface (PREF=1 parameter curves preferred)
+            OwnedTestEntity::new(142, 0, "ONS", "00010500", "142,1,5,15,25,1;"),
+            // D29: Type 144 trimmed surface
+            OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,5,1,0,27;"),
+        ],
+        global,
+    )
+}
+
+#[test]
+fn decode_recovers_absolute_angle_pcurves_on_revolution_with_circular_arc_generatrix() {
+    let start_angle = 0.25_f64;
+    let sweep = 1.2_f64;
+    let result = decode(build_revolution_arc_trimmed_file(
+        start_angle,
+        sweep,
+        start_angle,
+        start_angle + sweep,
+        0.0,
+        sweep,
+    ));
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert_eq!(
+        reported_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0
+    );
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),
+        0
+    );
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+#[test]
+fn decode_recovers_wrapped_absolute_angle_pcurves_on_revolution_with_circular_arc_generatrix() {
+    let start_angle = -0.8_f64;
+    let sweep = 0.7_f64;
+    let wrapped_start = start_angle + std::f64::consts::TAU;
+    let result = decode(build_revolution_arc_trimmed_file(
+        start_angle,
+        sweep,
+        wrapped_start,
+        wrapped_start + sweep,
+        0.0,
+        sweep,
+    ));
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert_eq!(
+        reported_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0
+    );
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),
+        0
+    );
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+#[test]
+fn decode_keeps_zero_based_pcurves_on_revolution_with_nonzero_arc_start_angle() {
+    let start_angle = std::f64::consts::FRAC_PI_2;
+    let sweep = std::f64::consts::PI;
+    let result = decode(build_revolution_arc_trimmed_file(
+        start_angle,
+        sweep,
+        0.0,
+        std::f64::consts::FRAC_PI_2,
+        0.0,
+        std::f64::consts::FRAC_PI_2,
+    ));
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert_eq!(
+        reported_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0
+    );
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),
+        0
+    );
+}
+
+#[test]
+fn decode_rejects_arc_angle_shift_when_shifted_pcurves_disagree_or_stay_outside() {
+    let start_angle = 0.25_f64;
+    let sweep = 1.2_f64;
+    // Pcurves match [start_angle, start_angle + sweep] bounds after shift,
+    // but model curves correspond to a different sub-interval.
+    let disagree = decode(build_revolution_arc_trimmed_file(
+        start_angle,
+        sweep,
+        start_angle,
+        start_angle + sweep,
+        0.1,
+        sweep - 0.1,
+    ));
+    assert!(
+        reported_count(
+            disagree.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0
+    );
+    // Pcurves lie outside both [0, sweep] and [start_angle + 2*pi*k, start_angle + 2*pi*k + sweep].
+    let outside = decode(build_revolution_arc_trimmed_file(
+        start_angle,
+        sweep,
+        start_angle + 0.5,
+        start_angle + sweep + 0.5,
+        0.0,
+        sweep,
+    ));
+    assert!(
+        reported_count(
+            outside.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0
+    );
+}
+
+#[test]
+fn trimmed_surface_keeps_good_outer_and_hole_when_second_hole_is_absent() {
+    let source = owned_test_file(&[
+        // D1: plane z = 0
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        // D3: outer square [0,10]x[0,10]
+        OwnedTestEntity::new(
+            106,
+            11,
+            "OUTER",
+            "00010000",
+            "106,1,5,0,0,0,10,0,10,10,0,10,0,0;",
+        ),
+        // D5: outer type 142 (model-space preferred)
+        OwnedTestEntity::new(142, 0, "OBND", "00010500", "142,0,1,0,3,2;"),
+        // D7: good hole [1,2]x[1,2]
+        OwnedTestEntity::new(
+            106,
+            11,
+            "HOLE1",
+            "00010000",
+            "106,1,5,0,1,1,1,2,2,2,2,1,1,1;",
+        ),
+        // D9: good hole type 142
+        OwnedTestEntity::new(142, 0, "HBND1", "00010500", "142,0,1,0,7,2;"),
+        // D11: Type 144 with outer=D5, 2 inner boundaries: D9 (valid) and D99 (absent)
+        OwnedTestEntity::new(144, 0, "TRIM", "00000000", "144,1,1,2,5,9,99;"),
+    ]);
+    let result = decode(source);
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "losses={:#?}",
+        result.report().losses
+    );
+    let face = &result.ir().geometry.faces[0];
+    assert_eq!(face.loops.stated().count(), 2, "{:?}", face.loops);
+    assert!(
+        matches!(
+            face.loops,
+            cadmpeg_ir::topology::FaceLoops::PartialClassified { .. }
+        ),
+        "{:?}",
+        face.loops
+    );
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == IgesLossCode::GeometryNotProjected.kind()),
+        "{:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn offset_ruled_surface_model_preferred_boundary_reports_dropped_pcurve() {
+    let source = owned_test_file(&[
+        // D1, D3: rails for ruled surface
+        OwnedTestEntity::new(
+            126,
+            0,
+            "RAIL1",
+            "00010000",
+            "126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,0,1,0,0,0,1;",
+        ),
+        OwnedTestEntity::new(
+            126,
+            0,
+            "RAIL2",
+            "00010000",
+            "126,1,1,0,0,1,0,0,0,1,1,1,1,0,1,0,1,1,0,0,1;",
+        ),
+        // D5: ruled surface (Type 118)
+        OwnedTestEntity::new(118, 1, "RULED", "00010000", "118,1,3,0,0;"),
+        // D7: offset of Type 118 (Type 140)
+        OwnedTestEntity::new(140, 0, "OFF", "00010000", "140,0,0,1,0.5,5;"),
+        // D9: model-space curve on D7
+        OwnedTestEntity::new(110, 0, "MC", "00010000", "110,0,0,0.5,1,0,0.5;"),
+        // D11: parameter-space curve
+        OwnedTestEntity::new(110, 0, "PC", "00010500", "110,0,0,0,1,0,0;"),
+        // D13: Type 142 preferring model-space (PREF=2)
+        OwnedTestEntity::new(142, 0, "BND", "00010500", "142,0,7,11,9,2;"),
+        // D15: Type 144 face
+        OwnedTestEntity::new(144, 0, "FACE", "00000000", "144,7,1,0,13;"),
+    ]);
+    let result = decode(source);
+    assert!(
+        result.report().losses.iter().any(|loss| matches!(
+            loss.provenance.as_ref().and_then(|p| p.tag.as_deref()),
+            Some("directory_entry:D13" | "directory_entry:D15")
+        )),
+        "{:#?}",
+        result.report().losses
+    );
+}

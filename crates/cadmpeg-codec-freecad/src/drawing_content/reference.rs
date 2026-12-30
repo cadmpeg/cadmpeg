@@ -6,46 +6,44 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Edge, Face, Point, Vertex};
+use cadmpeg_ir::scalar::NonzeroVector;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::NonzeroVector;
 
-use crate::brep::TextCurve;
+use cadmpeg_brep::TextCurve;
 
 pub(super) struct Sources<'a> {
     edges: BTreeMap<&'a str, Vec<(usize, &'a Edge, &'a Curve)>>,
     vertices: BTreeMap<&'a VertexId, Point3>,
     complete: bool,
+    incomplete_owners: BTreeSet<&'a str>,
     surfaces: BTreeMap<&'a str, Vec<&'a Surface>>,
 }
 
 impl<'a> Sources<'a> {
-    pub(super) fn new(
-        curves: &'a [Curve],
-        edges: &'a [Edge],
-        vertices: &'a [Vertex],
-        points: &[Point],
-        surfaces: &'a [Surface],
-        faces: &[Face],
-        unplaced: bool,
-    ) -> Self {
-        let points = points
+    pub(super) fn new(geometry: &'a cadmpeg_ir::brep::Topology) -> Self {
+        let points = geometry
+            .points
             .iter()
             .map(|point| (&point.id, point.position().get()))
             .collect::<BTreeMap<_, _>>();
-        let vertices = vertices
+        let vertices = geometry
+            .vertices
             .iter()
             .filter_map(|vertex| Some((&vertex.id, *points.get(&vertex.point)?)))
             .collect();
-        let used = faces
+        let used = geometry
+            .faces
             .iter()
             .map(|face| &face.surface)
             .collect::<BTreeSet<_>>();
-        let surfaces = surfaces
+        let surfaces = geometry
+            .surfaces
             .iter()
             .filter(|surface| used.contains(&surface.id))
             .collect::<Vec<_>>();
-        let complete = unplaced
+        let mut complete = geometry.bodies.iter().all(|body| body.transform.is_none())
             && surfaces.len() == used.len()
             && surfaces
                 .iter()
@@ -59,16 +57,17 @@ impl<'a> Sources<'a> {
                     .push(surface);
             }
         }
-        let curves = curves
+        let curves = geometry
+            .curves
             .iter()
             .map(|curve| (&curve.id, curve))
             .collect::<BTreeMap<_, _>>();
-        let mut complete = complete;
         let mut by_owner = BTreeMap::<_, Vec<_>>::new();
-        for (i, edge) in edges.iter().enumerate() {
+        let mut missing_curve_edges = BTreeSet::new();
+        for (i, edge) in geometry.edges.iter().enumerate() {
             let Some(&curve) = edge.curve().and_then(|id| curves.get(id)) else {
-                complete = false;
-                break;
+                missing_curve_edges.insert(&edge.id);
+                continue;
             };
             if let Some(source) = &curve.source_object {
                 by_owner
@@ -77,15 +76,55 @@ impl<'a> Sources<'a> {
                     .push((i, edge, curve));
             }
         }
+        let mut incomplete_owners = BTreeSet::new();
+        if !missing_curve_edges.is_empty() {
+            let surface_owner = geometry
+                .surfaces
+                .iter()
+                .filter_map(|surface| {
+                    Some((
+                        &surface.id,
+                        surface.source_object.as_ref()?.object_id.as_str(),
+                    ))
+                })
+                .collect::<BTreeMap<_, _>>();
+            let face_owner = geometry
+                .faces
+                .iter()
+                .filter_map(|face| Some((&face.id, *surface_owner.get(&face.surface)?)))
+                .collect::<BTreeMap<_, _>>();
+            let loop_owner = geometry
+                .loops
+                .iter()
+                .filter_map(|loop_record| {
+                    Some((&loop_record.id, *face_owner.get(&loop_record.face)?))
+                })
+                .collect::<BTreeMap<_, _>>();
+            let mut attributed = BTreeSet::new();
+            for coedge in &geometry.coedges {
+                if !missing_curve_edges.contains(&coedge.edge) {
+                    continue;
+                }
+                if let Some(&owner) = loop_owner.get(&coedge.owner_loop) {
+                    incomplete_owners.insert(owner);
+                    attributed.insert(&coedge.edge);
+                } else {
+                    complete = false;
+                }
+            }
+            if attributed.len() != missing_curve_edges.len() {
+                complete = false;
+            }
+        }
         Self {
             edges: by_owner,
             vertices,
             complete,
+            incomplete_owners,
             surfaces: by_source,
         }
     }
 
-    /// Project the edges of the objects `owners` names into `view`.
     pub(super) fn project(
         &self,
         direction: &NonzeroVector<3>,
@@ -95,12 +134,15 @@ impl<'a> Sources<'a> {
         if !self.complete || owners.is_empty() {
             return None;
         }
-        let normal = Vector3::from(*direction.as_raw()).unit()?;
-        let horizontal = Vector3::from(*x_direction.as_raw());
-        let horizontal = (horizontal - normal.scale(normal.dot(horizontal))).unit()?;
+        let normal = UnitVector3::normalized(Vector3::from(*direction.as_raw()))?;
+        let horizontal = normal.perpendicular_direction(Vector3::from(*x_direction.as_raw()))?;
+        let [normal, horizontal] = [normal, horizontal].map(|axis| *axis.as_raw());
         let vertical = normal.cross(horizontal);
         let mut selected = Vec::new();
         for owner in owners.iter().copied().collect::<BTreeSet<_>>() {
+            if self.incomplete_owners.contains(owner) {
+                return None;
+            }
             selected.extend_from_slice(self.edges.get(owner)?);
             for surface in self.surfaces.get(owner).into_iter().flatten() {
                 if !bounded_by_edges(surface.geometry.solved()?, normal) {
@@ -197,11 +239,9 @@ impl<'a> Sources<'a> {
     }
 }
 
-/// The distance within which `FreeCAD` takes two points for one
-/// (`Precision::Confusion`).
-const POINT_TOLERANCE: f64 = 1.0e-7;
+pub(super) use crate::native::CONFUSION_MM as POINT_TOLERANCE;
 
-fn near(first: [f64; 2], second: [f64; 2]) -> bool {
+pub(super) fn near(first: [f64; 2], second: [f64; 2]) -> bool {
     (first[0] - second[0]).hypot(first[1] - second[1]) <= POINT_TOLERANCE
 }
 
@@ -215,6 +255,22 @@ pub(super) struct Projection {
 }
 
 impl Projection {
+    pub(super) fn has_point(&self, point: [f64; 2]) -> bool {
+        self.primitives.iter().any(|primitive| match primitive {
+            Primitive::Line([first, second]) => near(*first, point) || near(*second, point),
+            Primitive::Circle { center, .. } => near(*center, point),
+        })
+    }
+
+    pub(super) fn has_line(&self, [start, end]: [[f64; 2]; 2]) -> bool {
+        self.primitives.iter().any(|primitive| {
+            let Primitive::Line([first, second]) = primitive else {
+                return false;
+            };
+            near(*first, start) && near(*second, end) || near(*first, end) && near(*second, start)
+        })
+    }
+
     pub(super) fn contains(
         &self,
         curve: &TextCurve,
@@ -233,7 +289,7 @@ impl Projection {
                         origin.y + direction.y * parameter.get(),
                     ]
                 });
-                self.primitives.iter().any(|primitive| matches!(primitive, Primitive::Line([first, second]) if near(*first, points[0]) && near(*second, points[1]) || near(*first, points[1]) && near(*second, points[0])))
+                self.has_line(points)
             }
             TextCurve::Circle { center, radius, .. } => {
                 let center = center.get();

@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 
 use syn::{Fields, Item};
 
-/// Adds every Rust file under `dir` to `out`, outside the directories that
-/// `skip` names.
 pub(crate) fn rust_files(dir: &Path, skip: &[&str], out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -24,8 +22,6 @@ pub(crate) fn rust_files(dir: &Path, skip: &[&str], out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The unit variants of each enum in `files` that is tagged by `kind` with
-/// content under `value`, by the enum's name.
 pub(crate) fn adjacent_unit_variants(files: &[PathBuf]) -> BTreeMap<String, Vec<String>> {
     let mut found = BTreeMap::new();
     for file in files {
@@ -46,7 +42,6 @@ fn serde_args(attrs: &[syn::Attribute]) -> String {
         .join(", ")
 }
 
-/// The wire name of a variant under `rename_all = "snake_case"`.
 fn snake_case(ident: &str) -> String {
     let mut out = String::new();
     for (i, c) in ident.chars().enumerate() {

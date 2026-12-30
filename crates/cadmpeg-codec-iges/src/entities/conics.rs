@@ -1,23 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conic-arc classification and bounded neutral projection.
 
-use super::curve_conversion::angularly_equal;
+use super::curve_conversion::arc_range;
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{admit, entry_transform, WireProjectionOutcome};
-use super::{push_geometry_loss, push_geometry_loss_needing};
+use super::geometry::{points_coincide, WireProjectionInput, WireProjectionOutcome};
+use super::ownership::ArcOwners;
+use super::push_geometry_loss;
 use cadmpeg_ir::unknown::part::Cause;
 
-use crate::directory::DirectoryEntry;
-use crate::global::ProjectedGlobal;
-use crate::parameter::ParameterRecord;
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
+use std::cell::LazyCell;
 use std::collections::BTreeSet;
 
 const EPS_CONIC_DEGENERATE: f64 = 1.0e-10;
@@ -25,41 +22,31 @@ const EPS_CONIC_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 const CONIC_STANDARD_POSITION_RELATIVE_EPSILON: f64 = EPS_CONIC_EXACT_GEOMETRY;
 
-fn endpoint_agrees_with_coefficient_carrier(
-    endpoint: Point3,
-    evaluated: Point3,
-    resolution: f64,
-) -> bool {
-    let distance = endpoint.distance(evaluated);
-    distance == 0.0 || distance < resolution
-}
-
 pub(super) fn project(
-    ir: &mut CadIr,
-    directory: &[DirectoryEntry],
-    parameters: &[ParameterRecord],
-    global: &ProjectedGlobal,
-    ctx: &DecodeContext<'_>,
-    sequences: &mut super::geometry::SourceSequences,
+    input: &mut WireProjectionInput<'_, '_>,
 ) -> Result<WireProjectionOutcome, CodecError> {
-    let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let WireProjectionInput {
+        ir,
+        directory,
+        entries,
+        records,
+        global,
+        ctx,
+        sequences,
+    } = input;
+    let (directory, global, ctx) = (*directory, *global, *ctx);
+    let (ir, sequences) = (&mut **ir, &mut **sequences);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut wire_edges = Vec::new();
+    let owners = LazyCell::new(|| ArcOwners::new(directory, records));
 
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 104 && (0..=3).contains(&entry.form))
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(records, entry, &mut losses) else {
             continue;
         };
         let values =
@@ -103,26 +90,10 @@ pub(super) fn project(
             );
             continue;
         }
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
+        let Some(transform) =
+            super::require_geometry_transform(entry, entries, records, global, ctx, &mut losses)?
+        else {
+            continue;
         };
         let Some((basis_x, scale_x)) = transform
             .apply_vector(Vector3::new(1.0, 0.0, 0.0))
@@ -238,10 +209,9 @@ pub(super) fn project(
             if radius_x <= 0.0 || radius_y <= 0.0 {
                 None
             } else {
-                let Some((payload, _)) = admit(
+                let Some((payload, _)) = super::admit_value(
                     axis.ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")
                         .and_then(|axis| {
-                            // The end points give the parameters.
                             cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_semiaxes(
                                 plane_origin.get(),
                                 *axis.as_raw(),
@@ -250,6 +220,7 @@ pub(super) fn project(
                             )
                         }),
                     entry,
+                    super::LossDomain::Geometry,
                     &mut losses,
                 ) else {
                     continue;
@@ -262,25 +233,19 @@ pub(super) fn project(
                     let delta = point.vector_from(plane_origin.get());
                     (delta.dot(*minor_direction.as_raw()) / minor_radius)
                         .atan2(delta.dot(*major_direction.as_raw()) / major_radius)
-                        .rem_euclid(std::f64::consts::TAU)
                 };
-                let raw_start_parameter = parameter(start);
-                let raw_end_parameter = parameter(end);
-                let mut sweep =
-                    (raw_end_parameter - raw_start_parameter).rem_euclid(std::f64::consts::TAU);
-                if angularly_equal(sweep, 0.0) {
-                    sweep = std::f64::consts::TAU;
-                }
-                let start_parameter = if angularly_equal(raw_start_parameter, std::f64::consts::TAU)
-                {
-                    0.0
-                } else {
-                    raw_start_parameter
-                };
-                (sweep > 0.0).then_some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(payload)),
-                    [start_parameter, start_parameter + sweep],
-                ))
+                let [first, last] = [start, end].map(parameter);
+                let complete = points_coincide(start, end, global.minimum_resolution_mm())
+                    && owners.closes(
+                        entry.sequence,
+                        (last - first).rem_euclid(std::f64::consts::TAU),
+                    );
+                arc_range([first, if complete { first } else { last }]).map(|range| {
+                    (
+                        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(payload)),
+                        range,
+                    )
+                })
             }
         } else if zero(coeff_e)
             && coeff_a != 0.0
@@ -341,7 +306,7 @@ pub(super) fn project(
                     start_parameter = parameter(start, axis_raw);
                     end_parameter = parameter(end, axis_raw);
                 }
-                let Some(payload) = admit(
+                let Some(payload) = super::admit_value(
                     axis.and_then(|axis| OrthonormalFrame3::from_units(axis, major_direction))
                         .ok_or("HyperbolaCurve.axis/major_direction must form an orthonormal frame")
                         .and_then(|frame| {
@@ -357,6 +322,7 @@ pub(super) fn project(
                             ))
                         }),
                     entry,
+                    super::LossDomain::Geometry,
                     &mut losses,
                 ) else {
                     continue;
@@ -366,16 +332,28 @@ pub(super) fn project(
                     [start_parameter, end_parameter],
                 ))
             }
-        } else if zero(coeff_c) && zero(coeff_f) && !zero(coeff_a) && !zero(coeff_e) {
-            let opening = if -coeff_a / coeff_e >= 0.0 { 1.0 } else { -1.0 };
-            let major_direction = if opening < 0.0 {
-                basis_y.reversed()
+        } else if (zero(coeff_c) && zero(coeff_f) && !zero(coeff_a) && !zero(coeff_e))
+            || (zero(coeff_a) && zero(coeff_f) && !zero(coeff_c) && !zero(coeff_d))
+        {
+            let (basis_axis, quad_coeff, linear_coeff, quad_scale, linear_scale) =
+                if zero(coeff_c) && !zero(coeff_a) && !zero(coeff_e) {
+                    (basis_y, coeff_a, coeff_e, scale_x, scale_y)
+                } else {
+                    (basis_x, coeff_c, coeff_d, scale_y, scale_x)
+                };
+            let opening = if -quad_coeff / linear_coeff >= 0.0 {
+                1.0
             } else {
-                basis_y
+                -1.0
             };
-            let Some(focal) = cadmpeg_ir::math::product_quotient(
-                [coeff_e, factor, scale_x, scale_x],
-                [4.0, coeff_a, scale_y],
+            let major_direction = if opening < 0.0 {
+                basis_axis.reversed()
+            } else {
+                basis_axis
+            };
+            let Some(focal) = cadmpeg_ir::scalar::product_quotient(
+                [linear_coeff, factor, quad_scale, quad_scale],
+                [4.0, quad_coeff, linear_scale],
             )
             .map(cadmpeg_ir::scalar::FiniteReal::abs) else {
                 push_geometry_loss(
@@ -388,7 +366,7 @@ pub(super) fn project(
             };
             let focal_distance = focal.get();
             let parameter = |point: Point3, axis: Vector3| {
-                cadmpeg_ir::math::multiply_divide(
+                cadmpeg_ir::scalar::multiply_divide(
                     cadmpeg_ir::scalar::FiniteReal::new(
                         point
                             .vector_from(plane_origin.get())
@@ -415,7 +393,7 @@ pub(super) fn project(
                 start_parameter = -start_parameter;
                 end_parameter = -end_parameter;
             }
-            let Some(payload) = admit(
+            let Some(payload) = super::admit_value(
                 axis.and_then(|axis| OrthonormalFrame3::from_units(axis, major_direction))
                     .ok_or("ParabolaCurve.axis/major_direction must form an orthonormal frame")
                     .and_then(|frame| {
@@ -428,76 +406,7 @@ pub(super) fn project(
                         ))
                     }),
                 entry,
-                &mut losses,
-            ) else {
-                continue;
-            };
-            (focal_distance > 0.0 && end_parameter > start_parameter).then_some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Parabola(payload)),
-                [start_parameter, end_parameter],
-            ))
-        } else if zero(coeff_a) && zero(coeff_f) && !zero(coeff_c) && !zero(coeff_d) {
-            let opening = if -coeff_c / coeff_d >= 0.0 { 1.0 } else { -1.0 };
-            let major_direction = if opening < 0.0 {
-                basis_x.reversed()
-            } else {
-                basis_x
-            };
-            let Some(focal) = cadmpeg_ir::math::product_quotient(
-                [coeff_d, factor, scale_y, scale_y],
-                [4.0, coeff_c, scale_x],
-            )
-            .map(cadmpeg_ir::scalar::FiniteReal::abs) else {
-                push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("parabola focal distance is not representable"),
-                );
-                continue;
-            };
-            let focal_distance = focal.get();
-            let parameter = |point: Point3, axis: Vector3| {
-                cadmpeg_ir::math::multiply_divide(
-                    cadmpeg_ir::scalar::FiniteReal::new(
-                        point
-                            .vector_from(plane_origin.get())
-                            .dot(axis.cross(*major_direction.as_raw())),
-                    )?,
-                    cadmpeg_ir::scalar::FiniteReal::HALF,
-                    focal,
-                )
-                .map(cadmpeg_ir::scalar::FiniteReal::get)
-            };
-            let (Some(mut start_parameter), Some(mut end_parameter)) =
-                (parameter(start, axis_raw), parameter(end, axis_raw))
-            else {
-                push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("parabola endpoint parameter is not representable"),
-                );
-                continue;
-            };
-            if end_parameter < start_parameter {
-                axis = axis.map(UnitVector3::reversed);
-                start_parameter = -start_parameter;
-                end_parameter = -end_parameter;
-            }
-            let Some(payload) = admit(
-                axis.and_then(|axis| OrthonormalFrame3::from_units(axis, major_direction))
-                    .ok_or("ParabolaCurve.axis/major_direction must form an orthonormal frame")
-                    .and_then(|frame| {
-                        let focal_distance = PositiveLength::new(focal_distance)
-                            .ok_or("ParabolaCurve.focal_distance must be positive and finite")?;
-                        Ok(cadmpeg_ir::geometry::analytic::ParabolaCurve::new(
-                            plane_origin,
-                            frame,
-                            focal_distance,
-                        ))
-                    }),
-                entry,
+                super::LossDomain::Geometry,
                 &mut losses,
             ) else {
                 continue;
@@ -545,14 +454,12 @@ pub(super) fn project(
             );
             continue;
         };
-        // CADIR decision: IGES defines the carrier and ordered endpoints but
-        // does not prescribe an endpoint-consistency test or receiver action.
         let resolution = global.minimum_resolution_mm();
-        if !endpoint_agrees_with_coefficient_carrier(start, evaluated_start.get(), resolution) {
+        if !points_coincide(start, evaluated_start.get(), resolution) {
             push_geometry_loss(&mut losses, entry, Cause::Undecoded, format_args!("conic start point disagrees with the evaluated carrier beyond the minimum resolution"));
             continue;
         }
-        if !endpoint_agrees_with_coefficient_carrier(end, evaluated_end.get(), resolution) {
+        if !points_coincide(end, evaluated_end.get(), resolution) {
             push_geometry_loss(&mut losses, entry, Cause::Undecoded, format_args!("conic terminate point disagrees with the evaluated carrier beyond the minimum resolution"));
             continue;
         }
@@ -570,6 +477,13 @@ pub(super) fn project(
         } else {
             None
         };
+        let closed = matches!(
+            &geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(_))
+        ) && super::curve_conversion::angularly_equal(
+            parameter_range[1] - parameter_range[0],
+            std::f64::consts::TAU,
+        );
         let staged = match FreeEdge::stage(
             ctx,
             "iges_geometry_conics",
@@ -577,7 +491,7 @@ pub(super) fn project(
             geometry,
             FreeSpan {
                 start: start_position,
-                end: Some(end_position),
+                end: (!closed).then_some(end_position),
                 parameter_range: Some(parameter_range),
                 tolerance,
             },
@@ -603,6 +517,7 @@ pub(super) fn project(
         decoded,
         losses,
         wire_edges,
+        ..Default::default()
     })
 }
 

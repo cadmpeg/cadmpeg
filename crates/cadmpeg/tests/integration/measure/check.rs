@@ -17,7 +17,6 @@ use tempfile::tempdir;
 
 use crate::binary_support::success_json;
 
-/// Run `check PATH --json ARGS`, require exit 0 and return the report.
 fn check_json(path: &Path, args: &[&str]) -> Value {
     success_json(
         super::cadmpeg()
@@ -28,7 +27,6 @@ fn check_json(path: &Path, args: &[&str]) -> Value {
     )
 }
 
-/// The findings of one check, each a warning.
 fn warnings<'a>(report: &'a Value, check: &str) -> Vec<&'a Value> {
     let found: Vec<&Value> = report["check_report"]["findings"]
         .as_array()
@@ -43,7 +41,6 @@ fn warnings<'a>(report: &'a Value, check: &str) -> Vec<&'a Value> {
 }
 
 #[cfg(any(feature = "fcstd", feature = "iges"))]
-/// The CADIR document `path` decodes to.
 fn dumped(path: &Path) -> Value {
     let dir = tempdir().unwrap();
     let out = dir.path().join("model.cadir.json");
@@ -69,8 +66,6 @@ fn by_id<'a>(document: &'a Value, arena: &str) -> BTreeMap<&'a str, &'a Value> {
 }
 
 #[cfg(feature = "fcstd")]
-/// Each ring loop whose listed coedges do not run end to start by oriented
-/// vertex identity, with its face.
 fn discontinuous_rings(document: &Value) -> BTreeMap<String, String> {
     let coedges = by_id(document, "coedges");
     let edges = by_id(document, "edges");
@@ -163,9 +158,6 @@ fn rings_listed_out_of_traversal_order_are_check_warnings() {
 }
 
 #[cfg(feature = "iges")]
-/// The faces of the void shell of `explicit_void_solid.igs` have the sense
-/// `reversed`, and their loops run backward from the Type 508 loops, so the
-/// check finds no orientation conflict.
 #[test]
 fn iges_void_shell_faces_have_no_orientation_finding() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -194,9 +186,6 @@ fn iges_void_shell_faces_have_no_orientation_finding() {
 }
 
 #[cfg(feature = "iges")]
-/// `explicit_void_solid.igs` decoded, with the sense of each void face
-/// inverted: each of the four faces disagrees with its loops, and the body's
-/// volume readings conflict.
 fn conflicting_void_solid(dir: &Path) -> std::path::PathBuf {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../cadmpeg-codec-iges/tests/golden/fixtures/explicit_void_solid.igs");
@@ -216,8 +205,6 @@ fn conflicting_void_solid(dir: &Path) -> std::path::PathBuf {
 }
 
 #[cfg(feature = "iges")]
-/// Convert succeeds with the measurement warnings of its document, and
-/// reports them only under `--geometry-findings`.
 #[test]
 fn conversion_carries_measurement_warnings_when_asked_and_succeeds() {
     let dir = tempdir().unwrap();
@@ -243,9 +230,6 @@ fn conversion_carries_measurement_warnings_when_asked_and_succeeds() {
 }
 
 #[cfg(feature = "step")]
-/// The freeform B-spline face of `geometry_topology.step` fits one
-/// measurement face slice, which the findings pass draws: the check reads
-/// every face under each profile and states no unchecked items.
 #[test]
 fn a_freeform_face_is_checked_under_each_profile() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

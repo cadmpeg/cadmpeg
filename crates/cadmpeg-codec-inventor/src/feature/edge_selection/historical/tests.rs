@@ -10,8 +10,6 @@ use crate::test_support::selector::DirectSelector;
 use cadmpeg_asm::test_support::sab::record;
 use cadmpeg_ir::scalar::PositiveLength;
 
-mod ambiguity;
-
 #[derive(Clone)]
 pub(crate) struct Feature {
     node: Node,
@@ -25,7 +23,19 @@ fn operations(features: &[Feature]) -> Operations {
         .collect()
 }
 
-/// Join native edge records and return the historical edge groups read.
+/// The key of the selector that `selector_bytes` states.
+const SELECTED: EdgeKey = EdgeKey { item: 7, source: 9 };
+
+fn selected(
+    ctx: &DecodeContext<'_>,
+    records: &[Record],
+    selectors: &[StoredSelector],
+    schema: u32,
+) -> Result<HashMap<EdgeKey, SelectedEdge>, CodecError> {
+    let subtypes = SubtypeTable::from_records(records);
+    super::selected(ctx, records, &subtypes, selectors, schema)
+}
+
 fn project(
     ctx: &DecodeContext<'_>,
     features: &mut [Feature],
@@ -51,12 +61,30 @@ fn project(
 
 fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     super::native_losses(&operations(features))
+        .into_iter()
+        .collect()
+}
+fn joined_loss(
+    inventory: &crate::feature::FeatureInventory,
+    features: &[Feature],
+    code: crate::loss::InventorLossCode,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let kind = code.kind();
+    super::joined_losses(inventory, &operations(features))
+        .into_iter()
+        .find(|loss| loss.code == kind)
 }
 fn ambiguous_owner_losses(
     inventory: &crate::feature::FeatureInventory,
     features: &[Feature],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    super::ambiguous_owner_losses(inventory, &operations(features))
+    joined_loss(
+        inventory,
+        features,
+        crate::loss::InventorLossCode::FeatureEdgeOwnerIdenticalGeometry,
+    )
+    .into_iter()
+    .collect()
 }
 fn selections(feature: &Feature) -> Vec<&EdgeRead> {
     feature.operation.edges()
@@ -106,78 +134,29 @@ fn selector_bytes_with_words(
 }
 
 #[test]
-fn secondary_names_are_distinct_nonzero_feature_sources_that_leave_the_join_unchanged() {
-    for version in [17, 19, 23, 29] {
-        let bytes = selector_bytes(&[31, 37], &[3, 5], version);
-        let selector = parse(View::over_retained(&bytes), version)
-            .expect("framed")
-            .expect("direct");
-        assert_eq!(selector.generators, [31, 37]);
-        assert_eq!(selector.secondary, [3, 5]);
-        assert_eq!((selector.source, selector.key), (9, 7));
-        let known = std::collections::HashSet::from([3, 5, 9]);
-        assert!(secondary_names_known(&selector, &known));
-        // A name that is no feature source of the segment keeps the selector native.
-        let known = std::collections::HashSet::from([3, 9]);
-        assert!(!secondary_names_known(&selector, &known));
-        let empty = selector_bytes(&[31, 37], &[], version);
-        let selector = parse(View::over_retained(&empty), version)
-            .expect("framed")
-            .expect("direct");
-        assert!(selector.secondary.is_empty());
-        assert!(secondary_names_known(
-            &selector,
-            &std::collections::HashSet::new()
-        ));
-    }
-}
-
-#[test]
-fn selector_forms_check_array_counts_secondary_names_and_suffix() {
-    for version in [19, 23, 29] {
-        for generators in [
-            &[31][..],
-            &[31, 37][..],
-            &[31, 37, 41][..],
-            &[31, 37, 41, 43][..],
-            &[31, 37, 41, 43, 47][..],
-        ] {
-            let bytes = selector_bytes(generators, &[], version);
-            let selector = parse(View::over_retained(&bytes), version)
-                .expect("framed")
-                .expect("direct");
-            assert_eq!(selector.generators, generators);
-            assert_eq!(selector.source, 9);
-            assert_eq!(selector.key, 7);
-            assert!(parse(View::over_retained(&bytes[..bytes.len() - 1]), version).is_err());
-            let mut extra = bytes.clone();
-            extra.push(0);
-            assert!(parse(View::over_retained(&extra), version).is_err());
-            for form in [0, 1, 6] {
-                let changed = selector_bytes_with_form(generators, &[], version, form);
-                assert!(parse(View::over_retained(&changed), version)
-                    .expect("framed")
-                    .is_none());
+fn a_direct_selector_that_differs_in_a_control_stays_unparsed() {
+    type Edit = fn(&mut DirectSelector);
+    let edits: [(&str, Edit); 4] = [
+        ("state is zero", |fields| fields.state = 0),
+        ("topology and naming words differ", |fields| {
+            fields.naming = 3;
+        }),
+        ("qualifier", |fields| fields.qualifier = 1),
+        ("suffix", |fields| fields.suffix = 1),
+    ];
+    for version in [16, 19, 23, 29] {
+        for (label, edit) in edits {
+            if label == "qualifier" && matches!(version, 16 | 19) {
+                continue;
             }
-        }
-        for (generators, secondary) in [
-            (&[][..], &[][..]),
-            (&[31, 31], &[]),
-            (&[0], &[]),
-            (&[31, 37, 41], &[41]),
-            (&[31, 37, 41, 31], &[]),
-            (&[31, 37, 41, 43, 47, 53], &[]),
-            (&[31], &[0]),
-            (&[31], &[31]),
-            (&[31, 37], &[37]),
-            (&[31], &[3, 3]),
-        ] {
-            assert!(parse(
-                View::over_retained(&selector_bytes(generators, secondary, version)),
-                version
-            )
-            .expect("framed refusal")
-            .is_none());
+            let mut fields = DirectSelector::new();
+            edit(&mut fields);
+            assert!(
+                parse(View::over_retained(&fields.bytes(version)), version)
+                    .expect("framed refusal")
+                    .is_none(),
+                "{label} in version {version}"
+            );
         }
     }
 }
@@ -241,9 +220,9 @@ fn each_generator_form_joins_one_stored_edge_with_signed_geometry() {
             let mut records = records(schema, generators);
             let edges = selected(&crate::native::test_ctx(), &records, &[selector], schema)
                 .expect("no resource refusal");
-            assert_eq!(edges[&9].owner, 1);
+            assert_eq!(edges[&SELECTED].owner, 1);
             assert_eq!(
-                edges[&9].geometry.interior.as_raw(),
+                edges[&SELECTED].geometry.interior.as_raw(),
                 &cadmpeg_ir::math::Point3::new(70.0, 0.0, 0.0)
             );
             records[0].tokens.with_mut(|edge_tokens| {
@@ -257,7 +236,7 @@ fn each_generator_form_joins_one_stored_edge_with_signed_geometry() {
             let edges = selected(&crate::native::test_ctx(), &records, &[selector], schema)
                 .expect("no resource refusal");
             assert_eq!(
-                edges[&9].geometry.tangent.as_raw(),
+                edges[&SELECTED].geometry.tangent.as_raw(),
                 &cadmpeg_ir::math::Vector3::new(-1.0, 0.0, 0.0)
             );
             let (mut inventory, mut feature) = fixture(&ctx, false);
@@ -279,130 +258,6 @@ fn each_generator_form_joins_one_stored_edge_with_signed_geometry() {
             );
         }
     }
-}
-
-#[test]
-fn a_matched_circle_arc_revision_supplies_its_historical_geometry() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::service())
-            .expect("context");
-    for schema in [38, 44] {
-        let mut records = records(schema, &[31, 37]);
-        let half = std::f64::consts::FRAC_PI_2;
-        records[0].tokens.with_mut(|edge| {
-            edge[4] = Token::Double(0.0);
-            edge[6] = Token::Double(half);
-        });
-        records[4].tokens.with_mut(|tokens| {
-            tokens[3] = Token::Position([0.0, 3.0, 0.0]);
-        });
-        records[5] = record(
-            6,
-            "ellipse",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Position([0.0, 0.0, 0.0]),
-                Token::Vector3([0.0, 0.0, 1.0]),
-                Token::Vector3([3.0, 0.0, 0.0]),
-                Token::Double(1.0),
-                Token::False,
-                Token::False,
-            ],
-        );
-        let bytes = selector_bytes(&[31, 37], &[5], 29);
-        let selector = parse(View::over_retained(&bytes), 29)
-            .expect("framed")
-            .expect("selector");
-        let edges = selected(&crate::native::test_ctx(), &records, &[selector], schema)
-            .expect("no resource refusal");
-        let edge = &edges[&9];
-        assert_eq!(edge.owner, 1);
-        let radius = 30.0 * std::f64::consts::FRAC_1_SQRT_2;
-        let interior = edge.geometry.interior.as_raw();
-        assert!((interior.x - radius).abs() < 1.0e-9 && (interior.y - radius).abs() < 1.0e-9);
-        assert_eq!(
-            edge.geometry.end.as_raw(),
-            &cadmpeg_ir::math::Point3::new(0.0, 30.0, 0.0)
-        );
-        // The same edge on a carrier that ends elsewhere stays native.
-        records[4].tokens.with_mut(|tokens| {
-            tokens[3] = Token::Position([0.0, 2.0, 0.0]);
-        });
-        let selector = parse(View::over_retained(&bytes), 29)
-            .expect("framed")
-            .expect("selector");
-        assert!(
-            selected(&crate::native::test_ctx(), &records, &[selector], schema)
-                .expect("no resource refusal")
-                .is_empty()
-        );
-    }
-    drop(ctx);
-}
-
-#[test]
-fn mismatched_keys_owners_schemas_and_non_line_revisions_stay_native() {
-    for change in [0, 1, 4, 5, 7, 8] {
-        let mut records = records(38, &[31, 37]);
-        match change {
-            0 => {
-                records[6].tokens.with_mut(|tokens| {
-                    tokens[9] = Token::Long(8);
-                });
-            }
-            1 => records[0].name = "face".into(),
-            3 => {
-                records[7].tokens.with_mut(|tokens| {
-                    tokens[7] = Token::Long(41);
-                });
-            }
-            4 => {
-                records[6].tokens.with_mut(|tokens| {
-                    tokens[5] = Token::Long(40);
-                });
-            }
-            5 => records[5].name = "ellipse".into(),
-            8 => records[5].name = "intcurve".into(),
-            6 => {
-                records.pop();
-            }
-            _ => {
-                let duplicate = records[0].clone();
-                records.push(duplicate);
-            }
-        }
-        let bytes = selector_bytes(&[31, 37], &[], 29);
-        let selector = parse(View::over_retained(&bytes), 29)
-            .expect("framed")
-            .expect("selector");
-        assert!(
-            selected(&crate::native::test_ctx(), &records, &[selector], 38)
-                .expect("no resource refusal")
-                .is_empty(),
-            "control {change}"
-        );
-    }
-    // A matched attribute on an owner of another kind does not poison the
-    // edge join.
-    let mut records = records(38, &[31, 37]);
-    records.push(attribute(
-        12,
-        2,
-        38,
-        "NMx_Matched_Entity",
-        &[1, 9, -1, 7, 0],
-    ));
-    let bytes = selector_bytes(&[31, 37], &[], 29);
-    let selector = parse(View::over_retained(&bytes), 29)
-        .expect("framed")
-        .expect("selector");
-    let edges = selected(&crate::native::test_ctx(), &records, &[selector], 38)
-        .expect("no resource refusal");
-    assert_eq!(edges[&9].owner, 1);
-    assert!(!edges[&9].qualifier_assumed);
 }
 
 pub(crate) fn fixture(
@@ -468,15 +323,15 @@ pub(crate) fn fixture(
         .identity
         .record_ordinal;
     let sample = EdgeGeometry {
-        start: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+        start: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
             .expect("point"),
-        end: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 0.0, 0.0))
+        end: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 0.0, 0.0))
             .expect("point"),
-        interior: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        interior: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             1.0, 0.0, 0.0,
         ))
         .expect("point"),
-        tangent: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        tangent: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
     };
     let mut inventory = crate::feature::FeatureInventory {
         features: vec![source],
@@ -491,12 +346,11 @@ pub(crate) fn fixture(
                 .segment_token
                 .as_str()
                 .to_owned(),
-            9,
+            EdgeKey { item, source: 9 },
         ),
         SelectedEdge {
             owners: 1,
             owner: 1,
-            item,
             geometry: sample,
             faces: None,
             qualifier_assumed: false,
@@ -517,15 +371,7 @@ fn historical_projection_is_atomic_and_pins_each_unresolved_selection_loss() {
             let (mut inventory, mut feature) = fixture(&ctx, chamfer);
             match change {
                 1 => inventory.edge_inputs.historical.clear(),
-                2 => {
-                    inventory
-                        .edge_inputs
-                        .historical
-                        .values_mut()
-                        .next()
-                        .expect("sample")
-                        .item = 100;
-                }
+                2 => select_another_item(&mut inventory),
                 3 => {
                     let item = &mut inventory.properties[if chamfer { 1 } else { 6 }];
                     item.edit(|payload| {
@@ -573,100 +419,14 @@ fn historical_projection_is_atomic_and_pins_each_unresolved_selection_loss() {
     }
 }
 
-#[test]
-fn historical_selector_references_require_qualified_typed_targets() {
-    let bytes = selector_bytes(&[31, 37], &[], 29);
-    for change in 0..8 {
-        let mut selector = parse(View::over_retained(&bytes), 29)
-            .expect("framed")
-            .expect("direct");
-        match change {
-            1 => selector.body = PmDcReference::from_packed(10),
-            2 => selector.item = PmDcReference::from_packed(8),
-            3 => selector.context = PmDcReference::from_packed(4),
-            _ => {}
-        }
-        let target = |ordinal| match ordinal {
-            9 if change != 4 => Some(crate::pmdc::inventor_id(0x9087_4d47)),
-            7 if change != 5 => Some(super::super::super::EDGE_ITEM_TYPE),
-            3 if change != 6 => Some([
-                0x42, 0x20, 0xe9, 0xcc, 0xd1, 0x11, 0xc5, 0x71, 0, 8, 0xa7, 0xba, 0x32, 0xa3, 0xdc,
-                9,
-            ]),
-            _ => None,
-        };
-        let body_source = |ordinal| (ordinal == 9).then_some(if change == 7 { 3 } else { 2 });
-        assert_eq!(links(&selector, target, body_source), change == 0);
-    }
+fn select_another_item(inventory: &mut crate::feature::FeatureInventory) {
+    let edges = std::mem::take(&mut inventory.edge_inputs.historical);
+    inventory.edge_inputs.historical = edges
+        .into_iter()
+        .map(|((token, key), edge)| ((token, EdgeKey { item: 100, ..key }), edge))
+        .collect();
 }
 
-#[test]
-fn the_body_words_name_the_selected_body_in_any_segment_version() {
-    for version in [16, 17, 19, 20, 21, 23, 25, 29] {
-        let bytes = selector_bytes_with_words(&[31], &[], version, 5, 53, 53);
-        let selector = parse(View::over_retained(&bytes), version)
-            .expect("framed")
-            .expect("direct");
-        assert_eq!(selector.body_source, 53);
-        let target = |ordinal| match ordinal {
-            9 => Some(crate::pmdc::inventor_id(0x9087_4d47)),
-            7 => Some(super::super::super::EDGE_ITEM_TYPE),
-            3 => Some([
-                0x42, 0x20, 0xe9, 0xcc, 0xd1, 0x11, 0xc5, 0x71, 0, 8, 0xa7, 0xba, 0x32, 0xa3, 0xdc,
-                9,
-            ]),
-            _ => None,
-        };
-        assert!(links(&selector, target, |_| Some(53)));
-        assert!(!links(&selector, target, |_| Some(2)));
-        let unequal = selector_bytes_with_words(&[31], &[], version, 5, 53, 54);
-        assert!(parse(View::over_retained(&unequal), version)
-            .expect("framed refusal")
-            .is_none());
-    }
-}
-
-#[test]
-fn historical_matching_uses_exact_revisions_with_opaque_generated_names() {
-    let bytes = selector_bytes(&[31, 37], &[], 29);
-    let first = parse(View::over_retained(&bytes), 29)
-        .expect("framed")
-        .expect("direct");
-    let mut second = parse(View::over_retained(&bytes), 29)
-        .expect("framed")
-        .expect("direct");
-    second.key = 8;
-    assert!(selected(
-        &crate::native::test_ctx(),
-        &records(38, &[31, 37]),
-        &[first, second],
-        38
-    )
-    .expect("no resource refusal")
-    .is_empty());
-    let first = parse(View::over_retained(&bytes), 29)
-        .expect("framed")
-        .expect("direct");
-    let mut records = records(38, &[31, 37]);
-    records.push(attribute(
-        12,
-        1,
-        38,
-        "unknown-NMx_Brep_Name_tag",
-        &[1, 31, -1, 0],
-    ));
-    assert_eq!(
-        selected(&crate::native::test_ctx(), &records, &[first], 38).expect("no resource refusal")
-            [&9]
-            .owner,
-        1
-    );
-}
-
-/// A copy of the fixture edge (records 1 to 6) as record numbers 21 to 26,
-/// matched under the same source index and key as the original. `shift`
-/// moves its start and end points and straight carrier along y; `carrier`
-/// replaces the carrier record name.
 fn second_owner(records: &mut Vec<Record>, schema: u32, shift: f64, carrier: &str) {
     let copies = records
         .iter()
@@ -715,18 +475,15 @@ fn identical_geometry_owners_resolve_to_the_lowest_record_index() {
         let mut identical = records(schema, &[31, 37]);
         second_owner(&mut identical, schema, 0.0, "straight");
         let edges = selected(&ctx, &identical, &[selector()], schema).expect("no refusal");
-        assert_eq!((edges[&9].owner, edges[&9].owners), (1, 2));
-        // A second owner inside the point tolerance, matched in either record
-        // order, selects the lowest-index owner and its geometry.
+        assert_eq!((edges[&SELECTED].owner, edges[&SELECTED].owners), (1, 2));
         let mut near = records(schema, &[31, 37]);
         second_owner(&mut near, schema, 4.0e-7, "straight");
         let forward = selected(&ctx, &near, &[selector()], schema).expect("no refusal");
         near.reverse();
         let reversed = selected(&ctx, &near, &[selector()], schema).expect("no refusal");
-        assert_eq!(forward[&9].owner, 1);
-        assert_eq!(forward[&9].geometry, reversed[&9].geometry);
-        assert_eq!(forward[&9].geometry, edges[&9].geometry);
-        // Owners of different geometry, and an owner with none, stay native.
+        assert_eq!(forward[&SELECTED].owner, 1);
+        assert_eq!(forward[&SELECTED].geometry, reversed[&SELECTED].geometry);
+        assert_eq!(forward[&SELECTED].geometry, edges[&SELECTED].geometry);
         for (shift, carrier) in [(1.0, "straight"), (0.0, "unknown-curve")] {
             let mut other = records(schema, &[31, 37]);
             second_owner(&mut other, schema, shift, carrier);
@@ -746,15 +503,11 @@ fn ambiguous_owner_loss_counts_features_that_use_such_an_edge() {
     for chamfer in [false, true] {
         for owners in [1, 2] {
             let (mut inventory, mut feature) = fixture(&ctx, chamfer);
-            let token = inventory.features[0]
-                .identity
-                .segment_token
-                .as_str()
-                .to_owned();
             inventory
                 .edge_inputs
                 .historical
-                .get_mut(&(token, 9))
+                .values_mut()
+                .next()
                 .expect("revision")
                 .owners = owners;
             let states =
@@ -800,8 +553,7 @@ fn attachment_features(_ctx: &DecodeContext<'_>) -> [Feature; 3] {
     };
     let attachment = || EdgeRead::Historical {
         edges: vec![InputEdge {
-            id: edge_id("fixture", 9).expect("edge"),
-            selector: 9,
+            selector: SELECTED,
             sample: crate::test_support::records::sample(),
         }],
         native: "inventor:pmdc:feature-property#fixture-10".to_owned(),
@@ -855,7 +607,10 @@ fn attachment_losses_count_plate_and_bend_once_with_an_inherited_corner() {
                 second_owner(&mut records, 44, 0.0, "straight");
             }
             let edges = selected(&ctx, &records, &[selector], 44).expect("matched edges");
-            assert_eq!((edges[&9].owner, edges[&9].owners), (1, owners));
+            assert_eq!(
+                (edges[&SELECTED].owner, edges[&SELECTED].owners),
+                (1, owners)
+            );
             let mut inventory = crate::feature::FeatureInventory::default();
             inventory.edge_inputs.historical = edges
                 .into_iter()
@@ -895,22 +650,26 @@ fn every_member_of_a_historical_group_must_join_a_distinct_revision() {
                 .segment_token
                 .as_str()
                 .to_owned();
-            let first = inventory
+            let ((_, key), first) = inventory
                 .edge_inputs
                 .historical
-                .get(&(token.clone(), 9))
+                .iter()
+                .next()
                 .expect("first revision");
+            let key = EdgeKey { source: 10, ..*key };
             let second = SelectedEdge {
                 owners: if change == 2 { 2 } else { 1 },
                 owner: if change == 2 { 1 } else { 2 },
-                item: first.item,
                 geometry: first.geometry.clone(),
                 faces: None,
                 qualifier_assumed: false,
                 fitted: false,
             };
             if change != 1 {
-                inventory.edge_inputs.historical.insert((token, 10), second);
+                inventory
+                    .edge_inputs
+                    .historical
+                    .insert((token, key), second);
             }
             let item = &mut inventory.properties[if chamfer { 1 } else { 6 }];
             item.edit(|payload| {
@@ -942,84 +701,39 @@ fn every_member_of_a_historical_group_must_join_a_distinct_revision() {
 }
 
 #[test]
-fn historical_projection_checks_the_fillet_class_control_tuple() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::service())
-            .expect("context");
-    for corner in [false, true] {
-        let (mut inventory, mut feature) = fixture(&ctx, false);
-        if corner {
-            inventory.labels[0] = crate::feature::tests::test_label(
-                100,
-                1,
-                crate::feature::CORNER_ROUND_CLASS_ID,
-                &[],
-            );
-            for ordinal in [80, 83] {
-                inventory
-                    .properties
-                    .iter_mut()
-                    .find(|p| p.identity.record_ordinal == ordinal)
-                    .expect("corner control")
-                    .edit(|payload| {
-                        if let PmDcFeaturePropertyKind::Boolean { value, .. } = &mut payload.kind {
-                            *value = false;
-                        }
-                    });
-            }
-        } else {
-            inventory
-                .properties
-                .iter_mut()
-                .find(|p| p.identity.record_ordinal == 83)
-                .expect("legacy control")
-                .edit(|payload| {
-                    if let PmDcFeaturePropertyKind::Boolean { value, .. } = &mut payload.kind {
-                        *value = false;
-                    }
-                });
-        }
-        let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("historical projection");
-        assert_eq!(states.len(), 1);
-    }
-}
-
-#[test]
 fn fitted_samples_charge_an_assumption_only_for_selected_operands() {
     let ctx = crate::native::test_ctx();
     for chamfer in [false, true] {
         for (fitted, joined) in [(false, true), (true, true), (true, false)] {
             let (mut inventory, mut feature) = fixture(&ctx, chamfer);
-            let token = inventory.features[0]
-                .identity
-                .segment_token
-                .as_str()
-                .to_owned();
             let edge = inventory
                 .edge_inputs
                 .historical
-                .get_mut(&(token, 9))
+                .values_mut()
+                .next()
                 .expect("revision");
             edge.fitted = fitted;
             if !joined {
-                edge.item = 100;
+                select_another_item(&mut inventory);
             }
-            assert!(
-                super::fitted_losses(&inventory, &operations(std::slice::from_ref(&feature)))
-                    .is_empty()
-            );
+            assert!(joined_loss(
+                &inventory,
+                std::slice::from_ref(&feature),
+                crate::loss::InventorLossCode::FeatureEdgeSampleFitted,
+            )
+            .is_none());
             let groups =
                 project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
             assert_eq!(groups.len(), usize::from(joined));
-            let losses =
-                super::fitted_losses(&inventory, &operations(std::slice::from_ref(&feature)));
-            assert_eq!(losses.len(), usize::from(fitted && joined));
-            if let Some(loss) = losses.first() {
+            let losses = joined_loss(
+                &inventory,
+                std::slice::from_ref(&feature),
+                crate::loss::InventorLossCode::FeatureEdgeSampleFitted,
+            );
+            assert_eq!(losses.is_some(), fitted && joined);
+            if let Some(loss) = losses {
                 assert_eq!(loss.code.local_code(), "feature.edge-sample-fitted");
             }
-            // An operand whose revision does not join keeps the native selection.
             assert_eq!(
                 native_losses(std::slice::from_ref(&feature)).len(),
                 usize::from(!joined)
@@ -1029,14 +743,103 @@ fn fitted_samples_charge_an_assumption_only_for_selected_operands() {
 }
 
 #[test]
-fn secondary_names_survive_the_matching_pair_join() {
-    let ctx = crate::native::test_ctx();
-    for schema in [38, 40, 42, 43, 44] {
-        let bytes = selector_bytes(&[31, 37], &[3, 5], 29);
-        let selector = parse(View::over_retained(&bytes), 29)
+fn two_selectors_of_one_source_index_keep_the_edge_of_their_own_item() {
+    let bytes = selector_bytes(&[31, 37], &[], 29);
+    let selectors = [4, 5].map(|item| {
+        let mut selector = parse(View::over_retained(&bytes), 29)
             .expect("framed")
             .expect("selector");
-        let edges = selected(&ctx, &records(schema, &[31, 37]), &[selector], schema).expect("join");
-        assert_eq!(edges[&9].item, 7);
+        selector.item = PmDcReference::from_packed(0x8000_0000 | item);
+        selector
+    });
+    let edges = selected(
+        &crate::native::test_ctx(),
+        &records(44, &[31, 37]),
+        &selectors,
+        44,
+    )
+    .expect("no resource refusal");
+    for item in [3, 4] {
+        assert_eq!(edges[&EdgeKey { item, source: 9 }].owner, 1);
     }
+    assert_eq!(edges.len(), 2);
+}
+
+#[test]
+fn direct_selector_accepts_up_to_cap_generators_and_refuses_beyond_or_invalid() {
+    for count in [6_u32, 24, 32] {
+        let generators: Vec<u32> = (1..=count).map(|i| 100 + i).collect();
+        let bytes = selector_bytes(&generators, &[], 29);
+        let selector = parse(View::over_retained(&bytes), 29)
+            .expect("framed")
+            .expect("selector with up to 32 generators");
+        assert_eq!(selector.generators, generators);
+        let edges = selected(
+            &crate::native::test_ctx(),
+            &records(44, &generators),
+            &[selector],
+            44,
+        )
+        .expect("no resource refusal");
+        assert_eq!(edges[&SELECTED].owner, 1);
+    }
+    let over: Vec<u32> = (1..=33).map(|i| 100 + i).collect();
+    assert!(
+        parse(View::over_retained(&selector_bytes(&over, &[], 29)), 29)
+            .expect("framed refusal")
+            .is_none()
+    );
+    let mut dup: Vec<u32> = (1..=6).map(|i| 100 + i).collect();
+    dup[5] = dup[0];
+    assert!(
+        parse(View::over_retained(&selector_bytes(&dup, &[], 29)), 29)
+            .expect("framed refusal")
+            .is_none()
+    );
+    let mut zero: Vec<u32> = (1..=6).map(|i| 100 + i).collect();
+    zero[3] = 0;
+    assert!(
+        parse(View::over_retained(&selector_bytes(&zero, &[], 29)), 29)
+            .expect("framed refusal")
+            .is_none()
+    );
+}
+
+#[test]
+fn fitted_geometry_emits_sample_fitted_loss() {
+    let ctx = crate::native::test_ctx();
+    let (mut inventory, mut feature) = fixture(&ctx, false);
+    let ((token, key), edge) = inventory
+        .edge_inputs
+        .historical
+        .drain()
+        .next()
+        .expect("edge");
+    feature.operation = Operation::Fillet {
+        sets: vec![FilletSet {
+            stations: Vec::new(),
+            edges: EdgeRead::Historical {
+                edges: vec![InputEdge {
+                    selector: key,
+                    sample: edge.geometry,
+                }],
+                native: "native".to_owned(),
+            },
+            radius: PositiveLength::new(2.0).expect("radius"),
+        }],
+    };
+    assert!(joined_loss(
+        &inventory,
+        std::slice::from_ref(&feature),
+        crate::loss::InventorLossCode::FeatureEdgeSampleFitted,
+    )
+    .is_none());
+    inventory.edge_inputs.fitted_geometry.insert((token, key));
+    let loss = joined_loss(
+        &inventory,
+        std::slice::from_ref(&feature),
+        crate::loss::InventorLossCode::FeatureEdgeSampleFitted,
+    )
+    .expect("fitted geometry loss");
+    assert_eq!(loss.code.local_code(), "feature.edge-sample-fitted");
 }

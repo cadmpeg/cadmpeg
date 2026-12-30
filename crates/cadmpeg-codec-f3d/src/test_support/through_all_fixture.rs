@@ -20,19 +20,12 @@ const PARTICIPANT_GROUP: u64 = 1500;
 const BODY: u64 = 1600;
 const PARTICIPANT_ROLE: u64 = 0x0000_0005_0000_0000;
 
-/// The travel fields of the scope.
 #[derive(Clone, Copy)]
 pub(crate) struct Travel {
-    /// `1` for one side, `2` for two sides.
     pub(crate) direction: u32,
-    /// The extent value and the control word of each side.
     pub(crate) sides: [(u32, u32); 2],
-    /// The target option, `0` or `1` in a two-sided cut.
     pub(crate) target_option: u32,
-    /// The value between the extent and the control word of the second side.
     pub(crate) second_prefix: u16,
-    /// Whether slot five names a taper owner, which moves the participant
-    /// group from scope reference 4 to scope reference 5.
     pub(crate) taper: bool,
 }
 
@@ -73,8 +66,6 @@ fn scope(travel: Travel) -> Vec<u8> {
     out.extend_from_slice(&second.0.to_le_bytes());
     out.extend_from_slice(&travel.second_prefix.to_le_bytes());
     out.extend_from_slice(&second.1.to_le_bytes());
-    // The side-two taper slot, its separator, the measurement word, and the
-    // wall block of a solid result.
     out.extend_from_slice(&[0; 17]);
 
     out.extend_from_slice(&1_u32.to_le_bytes());
@@ -103,7 +94,6 @@ fn scope(travel: Travel) -> Vec<u8> {
     out
 }
 
-/// An archive whose one timeline item is an `Extrude` that cuts with `travel`.
 pub(crate) fn f3d_with_cut(smbh: &[u8], travel: Travel) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_bulkstream();
     let offset = u64::try_from(bulk.len()).expect("scope offset");

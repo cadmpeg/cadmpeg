@@ -56,6 +56,7 @@ fn spline_rectangle(gap: f64) -> DecodedFace<'static> {
         },
         inner: vec![],
         failed_sites: BTreeMap::new(),
+        alternate_lines_bounded: std::cell::Cell::new(false),
     }
 }
 
@@ -63,7 +64,7 @@ fn spline_rectangle(gap: f64) -> DecodedFace<'static> {
 fn primary_spline_station_can_join_a_mapped_full_domain_endpoint() {
     let face = spline_rectangle(0.0015);
     let patch = face
-        .patch(&CadIr::empty(), None)
+        .patch(None)
         .expect("paired endpoint within each fit tolerance");
     for side in &patch.sides {
         for (id, point) in side.vertices {
@@ -77,9 +78,7 @@ fn primary_spline_station_can_join_a_mapped_full_domain_endpoint() {
         .iter()
         .any(|note| note.code.local_code() == "geometry.spline-endpoint-reading-inferred"));
     assert_eq!(ir.geometry.faces.len(), 1);
-    assert!(spline_rectangle(0.0021)
-        .patch(&CadIr::empty(), None)
-        .is_none());
+    assert!(spline_rectangle(0.0021).patch(None).is_none());
     for alternative in [0, 1, 2] {
         let mut contradictory = spline_rectangle(0.0015);
         let trim = &mut contradictory.outer.trims[1];
@@ -88,6 +87,6 @@ fn primary_spline_station_can_join_a_mapped_full_domain_endpoint() {
             1 => trim.mapped_range = Some([0.1, 1.0]),
             _ => trim.primary_stations[0] = Some(0.0),
         }
-        assert!(contradictory.patch(&CadIr::empty(), None).is_none());
+        assert!(contradictory.patch(None).is_none());
     }
 }

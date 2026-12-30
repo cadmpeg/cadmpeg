@@ -2,22 +2,22 @@
 //! Legacy loft body carriers.
 
 use super::construction_groups::take_record_reference;
-use super::face_sources::indexed_operand_headers;
+use super::face_sources::OperandHeaderIndex;
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
-use crate::ids::native_stream;
 use crate::layout::{
     legacy_loft_body_carrier as legacy_loft,
     legacy_loft_body_carrier_owner_tail as legacy_loft_tail,
     legacy_loft_body_carrier_three_flag as legacy_loft_three,
 };
 use crate::metastream::indexed_record_header_at;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::entity_selection::DesignLoftLegacyBodyCarrier;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignLoftLegacyBodyCarrier;
 
 /// Decode the fixed role-less body carrier used by the legacy Boolean-Loft
 /// envelopes. The ordinary role-`0x8` body group is admitted only when this
@@ -25,15 +25,14 @@ use cadmpeg_core::CodecError;
 pub(crate) fn decode_loft_legacy_body_carriers(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignLoftLegacyBodyCarrier>, CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
     for scope in scopes.iter().filter(|scope| {
         matches!(
                 &scope.payload(),
-                crate::records::feature::scope::DesignScopePayload::Loft(Some(crate::records::feature::path_features::DesignLoftConstruction { operation, .. }))
-                    if *operation != crate::records::feature::extrude::DesignExtrudeOperation::NewBody
+                cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::Loft(Some(cadmpeg_f3d_native::records::feature::path_features::DesignLoftConstruction { operation, .. }))
+                    if *operation != cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation::NewBody
             )
     }) {
         let Some(stream) = native_stream(&scope.id) else {
@@ -75,7 +74,6 @@ pub(super) fn push_loft_legacy_body_carrier(
     out.push(carrier);
 }
 
-/// Parse one legacy Loft body carrier.
 pub(super) fn parse_loft_legacy_body_carrier(
     bytes: &[u8],
     scope: &DesignParameterScope,

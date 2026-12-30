@@ -123,19 +123,19 @@ fn mutate_property(
     };
     let namespace = ir.native.own_mut(token);
     let mut properties = namespace.arena_as::<PropertyRecord>("properties")?;
-    let property = crate::native::unique_property(properties.iter_mut(), |property| {
-        property.owner == owner_id && property.name == property_name
-    })
-    .map_err(|_| {
-        CodecError::malformed(format_args!(
-            "ambiguous FCStd property {owner_id}.{property_name}"
-        ))
-    })?
-    .ok_or_else(|| {
+    let mut named = properties
+        .iter_mut()
+        .filter(|property| property.owner == owner_id && property.name == property_name);
+    let property = named.next().ok_or_else(|| {
         CodecError::malformed(format_args!(
             "missing FCStd property {owner_id}.{property_name}"
         ))
     })?;
+    if named.next().is_some() {
+        return Err(CodecError::malformed(format_args!(
+            "ambiguous FCStd property {owner_id}.{property_name}"
+        )));
+    }
     let changed = mutation(property)?;
     let recompute =
         changed && matches!(owner, FcstdPropertyOwner::Object(_)) && requires_recompute(property);

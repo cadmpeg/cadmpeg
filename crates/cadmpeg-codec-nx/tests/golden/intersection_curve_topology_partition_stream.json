@@ -3,10 +3,15 @@
     "ir": {
       "design": {
         "arrangements": [],
+        "cable_routes": [],
+        "configuration_rules": [],
         "configurations": [],
+        "contact_sets": [],
         "containers": [],
         "evaluations": [],
         "features": [],
+        "motion_studies": [],
+        "motion_traces": [],
         "names": [],
         "parameters": [],
         "programs": [],
@@ -19,7 +24,8 @@
         "spatial_sketch_constraints": [],
         "spatial_sketch_entities": [],
         "spatial_sketches": [],
-        "spreadsheets": []
+        "spreadsheets": [],
+        "welds": []
       },
       "fragment": false,
       "geometry": {
@@ -224,6 +230,7 @@
           }
         ],
         "rigid_bodies": [],
+        "saved_views": [],
         "solver_settings": [],
         "tessellations": []
       },
@@ -373,7 +380,7 @@
               "namespace": "nx"
             }
           },
-          "message": "1 surface-intersection record(s) without unambiguous supports and a complete validated CHART_s and term-endpoint witness remain opaque constructions. Support-UV values govern optional pcurve attachment and do not invalidate a witnessed 3D carrier. Each Parasolid stream is preserved verbatim as an unknown passthrough record so the unresolved source bytes remain available. Rejections: 0 missing support, 1 missing chart, 0 missing start term, 0 missing end term, 0 endpoint mismatch.",
+          "message": "1 surface-intersection construction(s) are not transferred: 1 with missing chart",
           "severity": "warning"
         },
         {
@@ -402,7 +409,7 @@
         }
       ],
       "notes": [
-        "SPLMSSTR container: file tag 0, footer offset 356, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+        "SPLMSSTR container: part offset 76, footer offset 356, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
         "embedded streams: 1 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid"
       ],
       "transfer": {
@@ -561,7 +568,7 @@
       },
       "codec_digests": {},
       "content_digest": "<elided: digest over tolerantly compared geometry>",
-      "decode_digest": "b9488fb526d6d2a93657062811d51db54f95bc37bce62cf211a641c9127d912c",
+      "decode_digest": "42d43350fb3fcafb7fb91015ac386a9f29cd500bc69521e5b4fb4f3c3762f24f",
       "file_digests": {},
       "retained_records": {
         "nx:container:parasolid#0": {
@@ -666,7 +673,7 @@
       }
     ],
     "notes": [
-      "SPLMSSTR container: file tag 0, footer offset 356, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+      "SPLMSSTR container: part offset 76, footer offset 356, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
       "embedded streams: 1 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid"
     ]
   }

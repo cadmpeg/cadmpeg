@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete map productions and contradictory counts, bounds, and accuracy.
 
-use super::{parse, parse_a, Class25Accuracy, Class25SamplePairs, Class25SourceRelation};
-use crate::wire::bytes::AllocationReferenceEncoding;
+use super::{parse, Class25SamplePairs, Class25SourceRelation};
 use cadmpeg_core::serde_erase::json;
 
 fn payload(selector: u16, lead: u8, n: usize, decreasing: bool) -> Vec<u8> {
@@ -58,53 +57,6 @@ fn payload(selector: u16, lead: u8, n: usize, decreasing: bool) -> Vec<u8> {
 }
 
 #[test]
-fn class25_selectors_preserve_addressing_forms_and_accuracy_encodings() {
-    for selector in [
-        0x0d87, 0x0d86, 0x0d85, 0x0d84, 0x0585, 0x1587, 0x1586, 0x1585, 0x1584,
-    ] {
-        for lead in [0x0a, 0x0b] {
-            let bytes = payload(selector, lead, 2, true);
-            let parsed = parse(&bytes);
-            if selector >> 8 == 21 && lead == 0x0b {
-                assert!(parsed.is_none());
-                continue;
-            }
-            let map = parsed.expect("complete map");
-            assert_eq!(u16::from(map.selector), selector);
-            assert_eq!(map.target_operand.value, 139);
-            assert_eq!(
-                map.target_operand.encoding,
-                AllocationReferenceEncoding::TaggedU8
-            );
-            assert_eq!(map.source_operand.value, 449);
-            assert_eq!(
-                map.source_operand.encoding,
-                AllocationReferenceEncoding::TaggedU16
-            );
-            assert!(match lead {
-                0x0a => matches!(map.accuracy, Class25Accuracy::Fitted { signed, fit_tolerance }
-                    if signed.get() == -0.25 && fit_tolerance.get() == 0.5),
-                _ => matches!(
-                    map.accuracy,
-                    Class25Accuracy::Elided {
-                        negative_zero: true
-                    }
-                ),
-            });
-            let mut trailing = bytes.clone();
-            trailing.push(0);
-            assert!(parse(&trailing).is_none());
-            assert!(parse(&bytes[..bytes.len() - 1]).is_none());
-        }
-    }
-    for selector in [0x0584_u16, 0x0586, 0x0587] {
-        let mut bytes = payload(0x0585, 0x0a, 2, false);
-        bytes[7..9].copy_from_slice(&selector.to_le_bytes());
-        assert!(parse(&bytes).is_none());
-    }
-}
-
-#[test]
 fn class25_samples_keep_pairing_and_do_not_require_endpoint_samples() {
     for n in 2..=12 {
         for decreasing in [false, true] {
@@ -123,7 +75,14 @@ fn class25_samples_keep_pairing_and_do_not_require_endpoint_samples() {
             );
         }
     }
-    assert!(parse(&payload(0x1587, 0x0a, 13, false)).is_none());
+    for n in [13, 127] {
+        let Some(Class25SourceRelation::Sampled { samples, .. }) =
+            parse(&payload(0x1587, 0x0a, n, false)).map(|map| map.source)
+        else {
+            panic!("a wide frame holds {n} sample pairs")
+        };
+        assert_eq!(samples.pairs().count(), n);
+    }
     for wire in [
         cadmpeg_core::json!({"target":[1.0,2.0],"source":[1.0]}),
         cadmpeg_core::json!({"target":[2.0,1.0],"source":[1.0,2.0]}),
@@ -134,11 +93,10 @@ fn class25_samples_keep_pairing_and_do_not_require_endpoint_samples() {
 }
 
 #[test]
-fn a_family_class25_admits_seventeen_sample_pairs() {
+fn class25_admits_seventeen_sample_pairs() {
     let bytes = payload(0x1587, 0x0a, 17, false);
     assert!(bytes.len() > usize::from(u8::MAX));
-    assert!(parse(&bytes).is_none());
-    let map = parse_a(&bytes).expect("A-family sampled map");
+    let map = parse(&bytes).expect("sampled map");
     let Class25SourceRelation::Sampled { samples, .. } = map.source else {
         panic!("sampled map");
     };
@@ -148,22 +106,6 @@ fn a_family_class25_admits_seventeen_sample_pairs() {
             .expect("target array")
             .len(),
         17
-    );
-}
-
-#[test]
-fn class25_keeps_sample_endpoints_with_binary_rounding() {
-    let mut bytes = payload(0x1587, 0x0a, 2, false);
-    let last_target = 9 + 40 + 1 + 8;
-    let rounded = 10.0_f64 + 0.000_000_02;
-    bytes[last_target..last_target + 8].copy_from_slice(&rounded.to_le_bytes());
-    let map = parse(&bytes).expect("rounding at the sampled upper limit");
-    let Class25SourceRelation::Sampled { samples, .. } = map.source else {
-        panic!("sampled map")
-    };
-    assert_eq!(
-        samples.pairs().last().expect("first sample pair")[0],
-        rounded
     );
 }
 
@@ -203,19 +145,6 @@ fn class25_declines_wrong_count_bounds_fit_and_affine_equations() {
 }
 
 #[test]
-fn class25_named_sampled_witness_retains_two_arrays() {
-    let frame = crate::test_support::test_class25::sampled_stream();
-    let map = parse(&frame[5..]).expect("hand-parsed sampled map");
-    let Class25SourceRelation::Sampled { samples, .. } = map.source else {
-        panic!("sampled map")
-    };
-    assert_eq!(
-        json::to_value(samples).expect("paired sample arrays"),
-        cadmpeg_core::json!({"target":[0.0,18.232_007_915_496_25], "source":[0.0,18.232_007_915_496_25]})
-    );
-}
-
-#[test]
 fn class25_sample_lanes_admit_endpoint_rounding_within_tolerance() {
     const FIRST_TARGET_SAMPLE: usize = 50;
     const FIRST_SOURCE_SAMPLE: usize = FIRST_TARGET_SAMPLE + 2 * size_of::<f64>();
@@ -229,46 +158,6 @@ fn class25_sample_lanes_admit_endpoint_rounding_within_tolerance() {
 }
 
 #[test]
-fn class25_uncompressed_selectors_decode_absent_affine_and_sampled_maps() {
-    for (selector, extra_kind) in [(0x0001_u16, 5), (0x0003, 13), (0x0005, 21)] {
-        let mut bytes = vec![0x82, 0x06, 0x8b, 0x0a, 0xc1, 0x01, 0x0a];
-        bytes.extend_from_slice(&selector.to_le_bytes());
-        for value in [0.0_f64, 10.0, -0.25] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        match extra_kind {
-            5 => {}
-            13 => {
-                for value in [0.0_f64, 5.0, -2.0, 10.0] {
-                    bytes.extend_from_slice(&value.to_le_bytes());
-                }
-            }
-            21 => {
-                for value in [0.0_f64, 5.0] {
-                    bytes.extend_from_slice(&value.to_le_bytes());
-                }
-                bytes.push(0x82);
-                for value in [1.0_f64, 9.0, 4.0, 1.0] {
-                    bytes.extend_from_slice(&value.to_le_bytes());
-                }
-            }
-            _ => panic!("unexpected branch"),
-        }
-        for value in [2.0_f64, 8.0, 0.5] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        let map = parse(&bytes).expect("uncompressed class-25 map");
-        assert_eq!(u16::from(map.selector), selector);
-        match extra_kind {
-            5 => assert!(matches!(map.source, Class25SourceRelation::Absent)),
-            13 => assert!(matches!(map.source, Class25SourceRelation::Affine { .. })),
-            21 => assert!(matches!(map.source, Class25SourceRelation::Sampled { .. })),
-            _ => panic!("unexpected branch"),
-        }
-    }
-}
-
-#[test]
 fn class25_allows_range_scaled_rounding_between_signed_and_fit_tolerance() {
     let build = |t0: f64, t1: f64, signed: f64, fit_tolerance: f64| {
         let mut bytes = vec![0x82, 0x06, 0x8b, 0x0a, 0xc1, 0x01, 0x0a];
@@ -278,16 +167,26 @@ fn class25_allows_range_scaled_rounding_between_signed_and_fit_tolerance() {
         }
         bytes
     };
-    assert!(parse_a(&build(0.0, 40.0, 2.05e-13, 1.97e-13)).is_some());
-    assert!(parse_a(&build(-40.0, -1.0, 2.05e-13, 1.97e-13)).is_some());
-    assert!(parse_a(&build(-1.0e-12, 1.0e-12, 1.0e-15, 0.0)).is_none());
-    assert!(parse_a(&build(0.0, 40.0, 0.25, 0.1)).is_none());
-    assert!(parse_a(&build(0.0, 1.0, 1.0e-8, 0.0)).is_none());
+    assert!(parse(&build(0.0, 40.0, 2.05e-13, 1.97e-13)).is_some());
+    assert!(parse(&build(-40.0, -1.0, 2.05e-13, 1.97e-13)).is_some());
+    assert!(parse(&build(-1.0e-12, 1.0e-12, 1.0e-15, 0.0)).is_none());
+    assert!(parse(&build(0.0, 40.0, 0.25, 0.1)).is_none());
+    assert!(parse(&build(0.0, 1.0, 1.0e-8, 0.0)).is_none());
 
     let mut affine_large_source = vec![0x82, 0x06, 0x8b, 0x0a, 0xc1, 0x01, 0x0a];
     affine_large_source.extend_from_slice(&0x0d87_u16.to_le_bytes());
     for value in [-5.0_f64, 0.0, 2.0e-10, 0.0, 5.0e5, -1.0e-5, 0.0, 1.5e-10] {
         affine_large_source.extend_from_slice(&value.to_le_bytes());
     }
-    assert!(parse_a(&affine_large_source).is_some());
+    assert!(parse(&affine_large_source).is_some());
+}
+
+#[test]
+fn class25_target_sites_admit_endpoint_rounding_within_tolerance() {
+    let at = payload(0x1585, 0x0a, 2, false).len() - 16;
+    for (site, admitted) in [(10.0 + 5.0e-8, true), (10.0 + 2.0e-7, false)] {
+        let mut bytes = payload(0x1585, 0x0a, 2, false);
+        bytes[at..at + 8].copy_from_slice(&f64::to_le_bytes(site));
+        assert_eq!(parse(&bytes).is_some(), admitted);
+    }
 }

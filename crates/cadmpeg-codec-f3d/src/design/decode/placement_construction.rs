@@ -2,15 +2,20 @@
 //! Retain placement construction members by semantic type registration.
 
 use crate::container::ContainerScan;
+use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::placement_indexed_prefix as long;
-use crate::metastream::primary_record_frames;
-use crate::records::identity::Located;
-use crate::records::placement_construction::{
-    DesignPlacementConstruction, PlacementConstructionWire,
-};
-use crate::records::references::DesignClassTag;
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::placement_construction::{
+    DesignPlacementConstruction, PlacementConstructionWire,
+};
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 pub(crate) mod coils;
 pub(crate) mod cylinders;
@@ -19,12 +24,75 @@ pub(crate) mod joint_origins;
 pub(crate) mod spheres;
 pub(crate) mod work_planes;
 
-const TYPE_GUID: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
+pub(in crate::design::decode) const TYPE_GUID: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
 const BASE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
+
+/// Whether `scope` references the record of `placement`, in the same stream.
+pub(crate) fn references(
+    scope: &DesignParameterScope,
+    placement: &DesignPlacementConstruction,
+) -> bool {
+    native_stream(&scope.id).is_some_and(|stream| native_stream(&placement.id) == Some(stream))
+        && u32::try_from(placement.record_index).is_ok_and(|index| scope.names_record(index))
+}
+
+/// The only placement that `scope` references.
+pub(crate) fn sole_referenced<'a>(
+    scope: &DesignParameterScope,
+    placements: &'a [DesignPlacementConstruction],
+) -> Option<&'a DesignPlacementConstruction> {
+    sole(
+        placements
+            .iter()
+            .filter(|placement| references(scope, placement)),
+    )
+}
+
+/// The only placement with record index `record` in the stream of `scope`.
+pub(crate) fn sole_record<'a>(
+    scope: &DesignParameterScope,
+    record: u32,
+    placements: &'a [DesignPlacementConstruction],
+) -> Option<&'a DesignPlacementConstruction> {
+    let stream = native_stream(&scope.id)?;
+    sole(placements.iter().filter(|placement| {
+        placement.record_index == u64::from(record) && native_stream(&placement.id) == Some(stream)
+    }))
+}
+
+pub(crate) fn has_inferred_axis(placement: &DesignPlacementConstruction) -> bool {
+    placement.fields.inferred_x_axis.value != 0 || placement.fields.inferred_z_axis.value != 0
+}
+
+/// The stored right-handed frame of `placement`, and whether it is taken in
+/// spite of flags that the decoder does not resolve.
+pub(crate) fn support_frame(
+    placement: &DesignPlacementConstruction,
+) -> Option<(Located<SketchPlacementMatrix>, bool)> {
+    let checked = checked_solved_frame(placement);
+    let frame = checked.or_else(|| stored_frame(placement))?;
+    frame
+        .value
+        .is_right_handed()
+        .then_some((frame, checked.is_none() || has_inferred_axis(placement)))
+}
+
+fn stored_frame(placement: &DesignPlacementConstruction) -> Option<Located<SketchPlacementMatrix>> {
+    let fields = &placement.fields;
+    fields.matrix.or_else(|| {
+        fields
+            .identity
+            .filter(|identity| identity.value)
+            .map(|identity| Located {
+                value: SketchPlacementMatrix::IDENTITY,
+                offset: identity.offset,
+            })
+    })
+}
 
 pub(crate) fn checked_solved_frame(
     placement: &DesignPlacementConstruction,
-) -> Option<Located<crate::records::sketch_placement::SketchPlacementMatrix>> {
+) -> Option<Located<SketchPlacementMatrix>> {
     if placement.fields.z_flip.value != 0
         || placement
             .fields
@@ -44,37 +112,32 @@ pub(crate) fn checked_solved_frame(
     {
         return None;
     }
-    let (matrix, offset) = match (&placement.fields.matrix, &placement.fields.identity) {
-        (Some(matrix), _) => (matrix.value, matrix.offset),
-        (None, Some(identity)) if identity.value => (
-            crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-            identity.offset,
-        ),
-        _ => return None,
-    };
-    crate::design::datum::Frame::from(matrix).origin()?;
-    Some(Located {
-        value: matrix,
-        offset,
-    })
+    let frame = stored_frame(placement)?;
+    crate::design::datum::Frame::from(frame.value).origin()?;
+    Some(frame)
 }
 
 pub(crate) struct DecodedPlacements {
     pub(crate) records: Vec<DesignPlacementConstruction>,
-    pub(crate) unparsed: usize,
+    pub(crate) unparsed: NamedRecords,
     pub(crate) given_up: Vec<crate::design::decode::record::GivenUpFrame>,
+}
+
+impl DecodedPlacements {
+    pub(crate) fn untyped_loss(&self) -> Option<cadmpeg_ir::report::loss::LossNote> {
+        (!self.unparsed.is_empty()).then(|| {
+            crate::loss::F3dLossCode::PlacementConstructionUntyped.note_records(
+                &self.unparsed,
+                "placement construction record(s) remain source-only because their registration or bounded member layout is unsupported or ambiguous.",
+            )
+        })
+    }
 }
 
 fn prefix(mut view: View<'_>, length: usize) -> Option<View<'_>> {
     let start = view.start();
-    let zeros = view.child(
-        start.checked_add(long::ZERO_PREFIX)?,
-        start.checked_add(length)?,
-    )?;
-    if !zeros.window().iter().all(|value| *value == 0) {
-        return None;
-    }
-    view.seek(start.checked_add(length)?)?;
+    view.seek(start.checked_add(long::ZERO_PREFIX)?)?;
+    zeros(&mut view, length.checked_sub(long::ZERO_PREFIX)?)?;
     Some(view)
 }
 
@@ -84,7 +147,7 @@ pub(crate) fn decode_frame(
     mut frame: View<'_>,
     version: u32,
 ) -> Result<Option<DesignPlacementConstruction>, CodecError> {
-    if !crate::records::placement_construction::supported_version(version) {
+    if !cadmpeg_f3d_native::records::placement_construction::supported_version(version) {
         return Ok(None);
     }
     let byte_offset = u64_from_index(frame.start());
@@ -155,106 +218,86 @@ pub(crate) fn decode(
 ) -> Result<DecodedPlacements, CodecError> {
     let mut result = DecodedPlacements {
         records: Vec::new(),
-        unparsed: 0,
+        unparsed: NamedRecords::default(),
         given_up: Vec::new(),
     };
-    for entry in &scan.entries {
-        let Some(prefix_name) = entry.name.strip_suffix("MetaStream.dat") else {
-            continue;
-        };
-        let Some(meta_view) = scan.entry_view(&entry.name) else {
-            continue;
-        };
-        if !meta_view
-            .window()
-            .windows(TYPE_GUID.len())
-            .any(|bytes| bytes.eq_ignore_ascii_case(TYPE_GUID.as_bytes()))
-        {
-            continue;
-        }
-        let meta = scan.parsed_metastream(&entry.name)?;
-        let bulk_name = format!("{prefix_name}BulkStream.dat");
-        let Some(root) = scan.entry_view(&bulk_name) else {
-            continue;
-        };
-        let frames = primary_record_frames(&meta, root.remaining())?;
-        let by_entity: std::collections::HashMap<_, _> = frames
-            .into_iter()
-            .map(|frame| (frame.entity_id, frame))
-            .collect();
-        for (ordinal, kind) in meta.types.iter().enumerate() {
-            if !kind.type_guid.as_str().eq_ignore_ascii_case(TYPE_GUID) {
-                continue;
+    super::meta::for_each_registered_stream(
+        scan,
+        TYPE_GUID,
+        |meta, bulk_name, root, by_entity| {
+            let unparsed = |entity: &u64| format!("record {entity} of {bulk_name}");
+            for (ordinal, kind) in meta.types.iter().enumerate() {
+                if !kind.is_type(TYPE_GUID) {
+                    continue;
+                }
+                let registration_valid =
+                    super::meta::has_module_and_base(kind, "Fusion", BASE_GUID);
+                for entity in kind.entities.values() {
+                    let Some(frame) = by_entity.get(entity).copied() else {
+                        result.unparsed.push(&unparsed(entity));
+                        continue;
+                    };
+                    if !registration_valid
+                        || root
+                            .child(frame.member_end, frame.end)
+                            .and_then(|view| paired_header(view, frame.entity_id))
+                            .is_none()
+                    {
+                        result.unparsed.push(&unparsed(entity));
+                        continue;
+                    }
+                    let Some(view) = root.child(frame.start, frame.member_end) else {
+                        result.unparsed.push(&unparsed(entity));
+                        continue;
+                    };
+                    if View::u32_le_at(
+                        view.window(),
+                        crate::layout::indexed_design_record_header::RECORD_INDEX,
+                    )
+                    .map(u64::from)
+                        != Some(frame.entity_id)
+                    {
+                        result.unparsed.push(&unparsed(entity));
+                        continue;
+                    }
+                    let id = super::text::design_record_id(
+                        bulk_name,
+                        ":design-placement-construction#",
+                        u64_from_index(frame.start),
+                    );
+                    let Some(parsed) = crate::design::decode::record::recover_frame(
+                        decode_frame(ctx, id, view, kind.version),
+                        &mut result.given_up,
+                        cadmpeg_ir::unknown::part::Cause::Unreadable,
+                        crate::design::decode::record::RecordFrame::new(
+                            bulk_name,
+                            frame.start,
+                            frame.end,
+                        ),
+                        format_args!(
+                            "Placement construction record {} version {} in {bulk_name}",
+                            frame.entity_id, kind.version
+                        ),
+                    )?
+                    else {
+                        continue;
+                    };
+                    let Some(record) = parsed else {
+                        result.unparsed.push(&unparsed(entity));
+                        continue;
+                    };
+                    if record.record_index != frame.entity_id
+                        || record.class_tag.dynamic_ordinal() != Some(ordinal)
+                    {
+                        result.unparsed.push(&unparsed(entity));
+                        continue;
+                    }
+                    result.records.push(record);
+                }
             }
-            let registration_valid = kind
-                .base_type_guid
-                .value()
-                .is_some_and(|guid| guid.as_str().eq_ignore_ascii_case(BASE_GUID))
-                && kind.module == "Fusion";
-            for entity in kind.entities.values() {
-                let Some(frame) = by_entity.get(entity).copied() else {
-                    result.unparsed += 1;
-                    continue;
-                };
-                if !registration_valid
-                    || root
-                        .child(frame.member_end, frame.end)
-                        .and_then(|view| paired_header(view, frame.entity_id))
-                        .is_none()
-                {
-                    result.unparsed += 1;
-                    continue;
-                }
-                let Some(view) = root.child(frame.start, frame.member_end) else {
-                    result.unparsed += 1;
-                    continue;
-                };
-                if View::u32_le_at(
-                    view.window(),
-                    crate::layout::indexed_design_record_header::RECORD_INDEX,
-                )
-                .map(u64::from)
-                    != Some(frame.entity_id)
-                {
-                    result.unparsed += 1;
-                    continue;
-                }
-                let id = super::text::design_record_id(
-                    &bulk_name,
-                    ":design-placement-construction#",
-                    u64_from_index(frame.start),
-                );
-                let Some(parsed) = crate::design::decode::record::recover_frame(
-                    decode_frame(ctx, id, view, kind.version),
-                    &mut result.given_up,
-                    cadmpeg_ir::unknown::part::Cause::Unreadable,
-                    crate::design::decode::record::RecordFrame::new(
-                        &bulk_name,
-                        frame.start,
-                        frame.end,
-                    ),
-                    format_args!(
-                        "Placement construction record {} version {} in {bulk_name}",
-                        frame.entity_id, kind.version
-                    ),
-                )?
-                else {
-                    continue;
-                };
-                let Some(record) = parsed else {
-                    result.unparsed += 1;
-                    continue;
-                };
-                if record.record_index != frame.entity_id
-                    || record.class_tag.dynamic_ordinal() != Some(ordinal)
-                {
-                    result.unparsed += 1;
-                    continue;
-                }
-                result.records.push(record);
-            }
-        }
-    }
+            Ok(())
+        },
+    )?;
     Ok(result)
 }
 

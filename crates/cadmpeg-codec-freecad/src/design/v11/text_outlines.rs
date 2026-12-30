@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The outlines of Draft `ShapeString` texts that a `PartDesign` step takes as
-//! its profile, as v11 planar sketches (§6.1).
+//! The filled outlines of Draft texts and curves that an extrusion or a
+//! revolution takes as its profile, as v11 planar sketches (§6.1).
 //!
-//! The document stores the text, its font file name, and the faces of its
+//! The document stores the values of the Draft object and the faces of its
 //! outline. The faces are the stored result, so the sketch holds their curves
-//! and one loop region per face. The font file is not read.
+//! and one loop region per face. The font file of a text is not read.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -16,26 +17,28 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchLoop,
 };
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
-use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
-use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
-};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, VertexId};
+use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::on_circle;
+use cadmpeg_ir::numeric::planar::{boxes_overlap, merged_bounds};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::{
-    Body, Coedge, Edge, Face, FaceBoundary, Loop, LoopBoundary, Point, Region, Sense, Shell, Vertex,
-};
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
+use cadmpeg_ir::topology::{Body, Edge, Face, FaceBoundary, LoopBoundary, Sense, ShellMember};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 use super::{History, Source};
+use crate::design::draft;
 use crate::design::feature::ReadFeature;
 use crate::design::operand::ReadProfile;
 use crate::design::operation::ReadOperation;
@@ -43,47 +46,35 @@ use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::id_key;
 
-/// The faces of one text that a sketch states.
 // resource-cap: MAX_TEXT_FACES = 4
 const MAX_TEXT_FACES: usize = 4096;
-/// The curves of one text that a sketch states.
 // resource-cap: MAX_TEXT_CURVES = 4
 const MAX_TEXT_CURVES: usize = 65_536;
 
-/// Why a text outline is not stated.
 type Reason = &'static str;
 
-/// One text outline as the sketch it states.
 #[derive(Debug)]
 pub(super) struct Outline {
     pub(super) sketch: SketchId,
-    /// The text object's id.
     pub(super) object: String,
-    /// The frame the text's placement stores.
     pub(super) frame: FrameValue,
     pub(super) status: EvaluationStatus,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) loops: Vec<SketchLoop>,
-    /// One loop region per face, in stored order.
     regions: Vec<PickTarget>,
 }
 
-/// The text outlines a document states, and the features that use them.
 #[derive(Debug, Default)]
 pub(super) struct TextOutlines {
-    /// Each outline, by the feature of its text.
     pub(super) outlines: BTreeMap<FeatureId, Outline>,
-    /// The text whose outline is the whole profile of each feature.
     profiles: BTreeMap<FeatureId, FeatureId>,
 }
 
 impl TextOutlines {
-    /// The sketch of the text `feature`.
     pub(super) fn sketch(&self, feature: &FeatureId) -> Option<&SketchId> {
         self.outlines.get(feature).map(|outline| &outline.sketch)
     }
 
-    /// The regions that are the profile of `feature`.
     pub(super) fn profile(&self, feature: &FeatureId) -> Option<&[PickTarget]> {
         let text = self.profiles.get(feature)?;
         self.outlines
@@ -92,14 +83,6 @@ impl TextOutlines {
     }
 }
 
-/// Read the outline of each text of `history` that a `PartDesign` extrusion or
-/// revolution takes whole as its profile. A text whose stored faces do not
-/// make such an outline has a loss that names the reason, and keeps its native
-/// kind.
-///
-/// # Errors
-///
-/// A resource refusal, or an identity that is not admitted.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -111,8 +94,10 @@ pub(super) fn read(
         .features
         .values()
         .copied()
-        .filter(|feature| is_text(feature, source))
-        .map(|feature| (feature.object.as_str(), feature))
+        .filter_map(|feature| {
+            let drawn = drawn(feature, source)?;
+            Some((feature.object.as_str(), (feature, drawn)))
+        })
         .collect::<HashMap<_, _>>();
     let mut out = TextOutlines::default();
     if texts.is_empty() {
@@ -129,37 +114,50 @@ pub(super) fn read(
                 .map(move |(member, feature)| (feature, (body, member)))
         })
         .collect::<HashMap<_, _>>();
-    let mut uses = BTreeMap::<&FeatureId, (&ReadFeature, Vec<&FeatureId>)>::new();
+    let mut uses = BTreeMap::<&FeatureId, (&ReadFeature, Drawn, Vec<&FeatureId>)>::new();
     for consumer in history.features.values().copied() {
-        let Some(text) = profile_object(consumer, source).and_then(|object| texts.get(object))
-        else {
+        let Some((object, filled)) = profile_object(consumer, source) else {
             continue;
         };
+        let Some((text, drawn)) = texts.get(object).copied() else {
+            continue;
+        };
+        let in_body = consumer.kind.starts_with("PartDesign::");
+        let taken = filled || (in_body && matches!(drawn, Drawn::Text | Drawn::Sprocket));
+        if !taken {
+            continue;
+        }
         let precedes = match (positions.get(&text.id), positions.get(&consumer.id)) {
             (Some((home, at)), Some((body, index))) => home == body && at < index,
+            (None, None) => !in_body && text.ordinal < consumer.ordinal,
             _ => false,
         };
         if precedes {
             uses.entry(&text.id)
-                .or_insert_with(|| (*text, Vec::new()))
-                .1
+                .or_insert_with(|| (text, drawn, Vec::new()))
+                .2
                 .push(&consumer.id);
         } else {
             losses.push(unstated(
                 text,
-                "the step that uses it does not follow it in one Body",
+                drawn,
+                if in_body {
+                    "the step that uses it does not follow it in one Body"
+                } else {
+                    "the step that uses it does not follow it outside a Body"
+                },
             ));
         }
     }
     if uses.is_empty() {
         return Ok(out);
     }
-    let records = Records::of(ir, uses.values().flat_map(|(text, _)| &text.outputs));
-    for (id, (text, consumers)) in uses {
-        let shape = match shape(&records, text, source) {
+    let records = Records::of(ir);
+    for (id, (text, drawn, consumers)) in uses {
+        let shape = match shape(&records, text, drawn, source) {
             Ok(shape) => shape,
             Err(reason) => {
-                losses.push(unstated(text, reason));
+                losses.push(unstated(text, drawn, reason));
                 continue;
             }
         };
@@ -174,191 +172,106 @@ pub(super) fn read(
                 .into_iter()
                 .map(|consumer| (consumer.clone(), id.clone())),
         );
-        losses.push(FreecadLossCode::DesignTextOutlineAsCurves.note(format!(
-            "text {} is stated as the curves of its stored outline and is not editable as text; its stored values are native options of the sketch",
-            text.object
-        )));
+        let object = &text.object;
+        losses.push(match drawn {
+            Drawn::Text => FreecadLossCode::DesignTextOutlineAsCurves.note(format!(
+                "text {object} is stated as the curves of its stored outline and is not editable as text; its stored values are native options of the sketch"
+            )),
+            Drawn::Curves => FreecadLossCode::DesignDraftOutlineAsCurves.note(format!(
+                "Draft object {object} is stated as the curves of its stored outline, which do not follow its stored values; the values are native options of the sketch"
+            )),
+            Drawn::Sprocket => FreecadLossCode::DesignSprocketOutlineAsCurves.note(format!(
+                "Sprocket {object} is stated as the curves of its stored outline, which do not follow its stored values; the values are native options of the sketch"
+            )),
+        });
     }
     Ok(out)
 }
 
-fn unstated(text: &ReadFeature, reason: Reason) -> LossNote {
-    FreecadLossCode::DesignTextOutlineUnstated.note(format!(
-        "text {} is the profile of a step, and its outline is not stated as a sketch: {reason}",
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drawn {
+    Text,
+    Curves,
+    Sprocket,
+}
+
+fn unstated(text: &ReadFeature, drawn: Drawn, reason: Reason) -> LossNote {
+    let (code, noun) = match drawn {
+        Drawn::Text => (FreecadLossCode::DesignTextOutlineUnstated, "text"),
+        Drawn::Curves => (FreecadLossCode::DesignDraftOutlineUnstated, "Draft object"),
+        Drawn::Sprocket => (FreecadLossCode::DesignSprocketOutlineUnstated, "Sprocket"),
+    };
+    code.note(format!(
+        "{noun} {} is the profile of a step, and its outline is not stated as a sketch: {reason}",
         text.object
     ))
 }
 
-/// Whether `feature` is a Draft `ShapeString`, as its stored Proxy names it.
-fn is_text(feature: &ReadFeature, source: &Source<'_>) -> bool {
-    feature.kind == "Part::Part2DObjectPython"
-        && matches!(feature.operation, ReadOperation::Native(_))
-        && source
-            .property(&feature.object, "Proxy")
-            .filter(|proxy| proxy.type_name == "App::PropertyPythonObject")
-            .is_some_and(|proxy| {
-                proxy.values().iter().any(|value| {
-                    let attribute = |name| value.attributes.get(name).map(String::as_str);
-                    attribute("module") == Some("draftobjects.shapestring")
-                        && attribute("class") == Some("ShapeString")
-                })
-            })
-}
-
-/// The one object that a `PartDesign` extrusion or revolution takes whole as
-/// its `Profile`, where no typed profile is read from the link.
-fn profile_object<'a>(feature: &ReadFeature, source: &Source<'a>) -> Option<&'a str> {
-    if !feature.kind.starts_with("PartDesign::") {
+fn drawn(feature: &ReadFeature, source: &Source<'_>) -> Option<Drawn> {
+    if !matches!(
+        feature.kind.as_str(),
+        "Part::Part2DObjectPython" | "Part::FeaturePython"
+    ) || !matches!(feature.operation, ReadOperation::Native(_))
+    {
         return None;
     }
+    let proxy = source.property(&feature.object, "Proxy")?;
+    if feature.kind == "Part::Part2DObjectPython"
+        && proxy.is_python_class("SprocketFeature", "Sprocket")
+    {
+        return Some(Drawn::Sprocket);
+    }
+    let class = draft::class(proxy)?;
+    Some(match class {
+        ("shapestring", Some("ShapeString")) => Drawn::Text,
+        _ => Drawn::Curves,
+    })
+}
+
+fn profile_object<'a>(feature: &ReadFeature, source: &Source<'a>) -> Option<(&'a str, bool)> {
+    let carrier = match feature.kind.as_str() {
+        "Part::Extrusion" => "Base",
+        "Part::Revolution" => "Source",
+        kind if kind.starts_with("PartDesign::") => "Profile",
+        _ => return None,
+    };
     let profile = match &feature.operation {
         ReadOperation::Extrude(extrude) => &extrude.profile,
         ReadOperation::Revolve(revolve) => revolve.profile.as_ref()?,
         _ => return None,
     };
-    if !matches!(profile, ReadProfile::Native(_) | ReadProfile::Feature(_)) {
-        return None;
-    }
-    let [Some(link)] = source.property(&feature.object, "Profile")?.links() else {
+    let filled = match profile {
+        ReadProfile::Native(_) => true,
+        ReadProfile::Feature(_) => false,
+        _ => return None,
+    };
+    let [Some(link)] = source.property(&feature.object, carrier)?.links() else {
         return None;
     };
     (link.document().is_none() && link.subelements().iter().all(String::is_empty))
         .then(|| link.object())
         .flatten()
+        .map(|object| (object, filled))
 }
 
-/// The records of the current geometry that the texts' shapes consist of.
 struct Records<'a> {
     linear: PositiveLength,
-    /// The bodies whose placement their occurrences hold.
     localized: HashSet<&'a BodyId>,
-    bodies: HashMap<&'a BodyId, &'a Body>,
-    regions: HashMap<&'a BodyId, Vec<&'a Region>>,
-    shells: HashMap<&'a RegionId, Vec<&'a Shell>>,
-    faces: HashMap<&'a ShellId, Vec<&'a Face>>,
-    loops: HashMap<&'a LoopId, &'a Loop>,
-    coedges: HashMap<&'a CoedgeId, &'a Coedge>,
-    edges: HashMap<&'a EdgeId, &'a Edge>,
-    vertices: HashMap<&'a VertexId, &'a Vertex>,
-    points: HashMap<&'a PointId, &'a Point>,
-    surfaces: HashMap<&'a SurfaceId, &'a Surface>,
-    curves: HashMap<&'a CurveId, &'a Curve>,
+    stored: TopologyRecords<'a>,
 }
 
 impl<'a> Records<'a> {
-    fn of<'o>(ir: &'a CadIr, outputs: impl Iterator<Item = &'o BodyId>) -> Self {
-        let geometry = &ir.geometry;
-        let outputs = outputs.collect::<HashSet<_>>();
-        let bodies = geometry
-            .bodies
-            .iter()
-            .filter(|body| outputs.contains(&body.id))
-            .map(|body| (&body.id, body))
-            .collect::<HashMap<_, _>>();
-        let mut regions = HashMap::<_, Vec<_>>::new();
-        let mut region_ids = HashSet::new();
-        for region in &geometry.regions {
-            if bodies.contains_key(&region.body) {
-                region_ids.insert(&region.id);
-                regions.entry(&region.body).or_default().push(region);
-            }
-        }
-        let mut shells = HashMap::<_, Vec<_>>::new();
-        let mut shell_ids = HashSet::new();
-        for shell in &geometry.shells {
-            if region_ids.contains(&shell.region) {
-                shell_ids.insert(&shell.id);
-                shells.entry(&shell.region).or_default().push(shell);
-            }
-        }
-        let mut faces = HashMap::<_, Vec<_>>::new();
-        let mut face_ids = HashSet::new();
-        let mut surface_ids = HashSet::new();
-        for face in &geometry.faces {
-            if shell_ids.contains(&face.shell) {
-                face_ids.insert(&face.id);
-                surface_ids.insert(&face.surface);
-                faces.entry(&face.shell).or_default().push(face);
-            }
-        }
-        let loops = geometry
-            .loops
-            .iter()
-            .filter(|record| face_ids.contains(&record.face))
-            .map(|record| (&record.id, record))
-            .collect::<HashMap<_, _>>();
-        let coedges = geometry
-            .coedges
-            .iter()
-            .filter(|coedge| loops.contains_key(&coedge.owner_loop))
-            .map(|coedge| (&coedge.id, coedge))
-            .collect::<HashMap<_, _>>();
-        let edge_ids = coedges
-            .values()
-            .map(|coedge| &coedge.edge)
-            .collect::<HashSet<_>>();
-        let edges = geometry
-            .edges
-            .iter()
-            .filter(|edge| edge_ids.contains(&edge.id))
-            .map(|edge| (&edge.id, edge))
-            .collect::<HashMap<_, _>>();
-        let curve_ids = edges
-            .values()
-            .filter_map(|edge| edge.curve())
-            .collect::<HashSet<_>>();
-        let vertex_ids = edges
-            .values()
-            .flat_map(|edge| [edge.start(), edge.end()])
-            .flatten()
-            .collect::<HashSet<_>>();
-        let vertices = geometry
-            .vertices
-            .iter()
-            .filter(|vertex| vertex_ids.contains(&vertex.id))
-            .map(|vertex| (&vertex.id, vertex))
-            .collect::<HashMap<_, _>>();
-        let point_ids = vertices
-            .values()
-            .map(|vertex| &vertex.point)
-            .collect::<HashSet<_>>();
+    fn of(ir: &'a CadIr) -> Self {
         Self {
             linear: ir.tolerances.linear,
             localized: crate::product::localized_bodies(
                 &ir.model.product_definitions,
                 &ir.model.occurrences,
             ),
-            bodies,
-            regions,
-            shells,
-            faces,
-            loops,
-            coedges,
-            edges,
-            vertices,
-            points: geometry
-                .points
-                .iter()
-                .filter(|point| point_ids.contains(&point.id))
-                .map(|point| (&point.id, point))
-                .collect(),
-            surfaces: geometry
-                .surfaces
-                .iter()
-                .filter(|surface| surface_ids.contains(&surface.id))
-                .map(|surface| (&surface.id, surface))
-                .collect(),
-            curves: geometry
-                .curves
-                .iter()
-                .filter(|curve| curve_ids.contains(&curve.id))
-                .map(|curve| (&curve.id, curve))
-                .collect(),
+            stored: TopologyRecords::new(&ir.geometry),
         }
     }
 
-    /// The largest of `tolerances`, where one that is absent is the
-    /// document's own.
     fn tolerance<const N: usize>(&self, tolerances: [Option<PositiveLength>; N]) -> f64 {
         tolerances
             .into_iter()
@@ -366,56 +279,172 @@ impl<'a> Records<'a> {
             .fold(self.linear.get(), f64::max)
     }
 
-    /// The position of the vertex `id`, and its tolerance.
     fn vertex(&self, id: &VertexId) -> Result<(FinitePoint3, Option<PositiveLength>), Reason> {
-        let vertex = self.vertices.get(id).ok_or(MISSING)?;
-        let point = self.points.get(&vertex.point).ok_or(MISSING)?;
+        let vertex = self.stored.vertices(id.as_str()).ok_or(MISSING)?;
+        let point = self.stored.points(vertex.point.as_str()).ok_or(MISSING)?;
         Ok((point.position(), vertex.tolerance))
     }
 }
 
 const MISSING: Reason = "a record of its stored shape is not read";
 const NOT_FACES: Reason = "its stored shape is not only filled faces";
+const NOT_WIRES: Reason = "its stored shape is not only closed planar wires";
 const OUT_OF_PLANE: Reason = "its stored shape is not in the plane of its placement";
 const OPEN: Reason = "a loop of its stored shape is not closed";
 
-/// The faces of one text.
 struct Shape {
     frame: FrameValue,
     faces: Vec<Vec<Ring>>,
     curves: usize,
 }
 
-/// One closed loop of a face.
 struct Ring {
     uses: Vec<Use>,
-    /// Points on the loop.
     corners: Vec<Point2>,
-    /// A box that holds the loop.
-    low: Point2,
-    high: Point2,
+    spans: Vec<(PlanarSpans, bool)>,
+    bounds: [Point2; 2],
+    area: f64,
+    tolerance: f64,
+    ends: Option<[End; 2]>,
 }
 
-/// One curve of a loop, in its own direction.
 struct Use {
     curve: PlanarCurve,
     reversed: bool,
 }
 
 impl Ring {
-    /// Whether a point on `other` is outside the box that holds this loop, so
-    /// that this loop does not go round `other`.
-    fn leaves_out(&self, other: &Self) -> bool {
-        other.corners.iter().any(|corner| {
-            corner.u < self.low.u
-                || corner.u > self.high.u
-                || corner.v < self.low.v
-                || corner.v > self.high.v
-        })
+    fn open() -> Self {
+        Self {
+            uses: Vec::new(),
+            corners: Vec::new(),
+            spans: Vec::new(),
+            bounds: [Point2::new(0.0, 0.0); 2],
+            area: 0.0,
+            tolerance: 0.0,
+            ends: None,
+        }
+    }
+
+    fn add(
+        &mut self,
+        records: &Records<'_>,
+        edge: &Edge,
+        [from, to]: [End; 2],
+        reversed: bool,
+        tolerance: f64,
+        flat: impl Fn(FinitePoint3) -> Result<FinitePoint2, Reason>,
+    ) -> Result<(), Reason> {
+        let corners = [flat(from.0)?, flat(to.0)?];
+        let Drawing { curve, against } =
+            curve(records, edge, [from.0, to.0], corners, tolerance, flat)?;
+        let [enters, leaves] = if reversed { [to, from] } else { [from, to] };
+        let [first, before] = self.ends.unwrap_or([enters; 2]);
+        if !joined(records, before, enters) {
+            return Err(OPEN);
+        }
+        self.ends = Some([first, leaves]);
+        let reversed = reversed != against;
+        let span = curve_spans(&curve).ok_or("a curve of its stored shape has no certain span")?;
+        self.spans.push((span, reversed));
+        self.tolerance = self.tolerance.max(tolerance);
+        self.corners.extend(corners.map(FinitePoint2::get));
+        self.uses.push(Use { curve, reversed });
+        Ok(())
+    }
+
+    fn closed(mut self, records: &Records<'_>) -> Result<Self, Reason> {
+        let [first, last] = self.ends.ok_or(OPEN)?;
+        if !joined(records, last, first) {
+            return Err(OPEN);
+        }
+        self.bounds =
+            merged_bounds(self.spans.iter().map(|(span, _)| span.bounds())).ok_or(OPEN)?;
+        let about = self.corners.first().copied().ok_or(OPEN)?;
+        self.area = self
+            .spans
+            .iter()
+            .map(|(span, reversed)| {
+                let [lo, hi] = span.domain();
+                if *reversed {
+                    span.doubled_area(hi, lo, about)
+                } else {
+                    span.doubled_area(lo, hi, about)
+                }
+            })
+            .sum::<f64>()
+            .abs();
+        Ok(self)
+    }
+
+    fn passes(&self, point: Point2, tolerance: f64) -> bool {
+        self.spans
+            .iter()
+            .any(|(span, _)| span.passes(span.domain(), point, tolerance))
+    }
+
+    fn turned(&self, point: Point2) -> f64 {
+        self.spans
+            .iter()
+            .map(|(span, reversed)| {
+                let [lo, hi] = span.domain();
+                if *reversed {
+                    span.turned(hi, lo, point)
+                } else {
+                    span.turned(lo, hi, point)
+                }
+            })
+            .sum::<f64>()
+            .abs()
+    }
+
+    fn contains(&self, other: &Self) -> bool {
+        if self.area <= other.area {
+            return false;
+        }
+        let tolerance = self.tolerance.max(other.tolerance);
+        if !boxes_overlap(self.bounds, other.bounds, tolerance) {
+            return false;
+        }
+        let mut any_strictly_inside = false;
+        for (span, _) in &other.spans {
+            let mut nodes = Vec::new();
+            for (outer_span, _) in &self.spans {
+                if !boxes_overlap(span.bounds(), outer_span.bounds(), tolerance) {
+                    continue;
+                }
+                let mut work = MAX_PAIR_EVALS;
+                let Some(found) = span.crossings(None, outer_span, None, tolerance, &mut work)
+                else {
+                    return false;
+                };
+                nodes.extend(found);
+            }
+            let Some(params) = span.split_parameters(span.domain(), &nodes, tolerance) else {
+                return false;
+            };
+            for pair in params.windows(2) {
+                let mid = span.point_at(pair[0].midpoint(pair[1]));
+                if self.passes(mid, tolerance) {
+                    continue;
+                }
+                let winding = self.turned(mid);
+                if !winding.is_finite() || winding <= PI {
+                    return false;
+                }
+                any_strictly_inside = true;
+            }
+        }
+        any_strictly_inside
     }
 }
 
-fn shape(records: &Records<'_>, text: &ReadFeature, source: &Source<'_>) -> Result<Shape, Reason> {
+fn shape(
+    records: &Records<'_>,
+    text: &ReadFeature,
+    drawn: Drawn,
+    source: &Source<'_>,
+) -> Result<Shape, Reason> {
     let placement = match source.property(&text.object, "Placement") {
         Some(property) => crate::placement::placement_matrix_unreported(property)
             .ok_or("its placement is not readable")?,
@@ -424,29 +453,23 @@ fn shape(records: &Records<'_>, text: &ReadFeature, source: &Source<'_>) -> Resu
     let frame = super::frame_value(placement).ok_or("its placement is not readable")?;
     let mut faces = Vec::new();
     let mut used = BTreeSet::new();
+    if drawn == Drawn::Sprocket {
+        return sprocket_shape(records, text, placement, frame, &mut used);
+    }
     for output in &text.outputs {
-        let body = records.bodies.get(output).ok_or(MISSING)?;
-        if body.unstated.is_some() {
-            return Err(MISSING);
-        }
+        let body = records.stored.bodies(output.as_str()).ok_or(MISSING)?;
         let first = faces.len();
-        for region in records.regions.get(output).into_iter().flatten() {
-            if region.unstated.is_some() {
-                return Err(MISSING);
+        let shells = records.stored.children().complete_body_shells(output);
+        for shell in shells.ok_or(MISSING)?.into_iter().flatten() {
+            let shell = records.stored.shells(shell.as_str()).ok_or(MISSING)?;
+            if !shell.members.is_empty() {
+                return Err(NOT_FACES);
             }
-            for shell in records.shells.get(&region.id).into_iter().flatten() {
-                if shell.unstated.is_some() {
-                    return Err(MISSING);
+            for face in records.stored.children().stated_shell_faces(&shell.id) {
+                if faces.len() >= MAX_TEXT_FACES {
+                    return Err("it has more faces than one sketch states");
                 }
-                if !shell.members.is_empty() {
-                    return Err(NOT_FACES);
-                }
-                for face in records.faces.get(&shell.id).into_iter().flatten() {
-                    if faces.len() >= MAX_TEXT_FACES {
-                        return Err("it has more faces than one sketch states");
-                    }
-                    faces.push(rings(records, face, &mut used)?);
-                }
+                faces.push(rings(records, face, &mut used)?);
             }
         }
         placed_alike(
@@ -466,9 +489,147 @@ fn shape(records: &Records<'_>, text: &ReadFeature, source: &Source<'_>) -> Resu
     })
 }
 
-/// Whether the stored location of `body` puts `faces` where the text's
-/// `placement` does. Where an occurrence places the body, the body holds no
-/// location.
+fn sprocket_shape<'a>(
+    records: &Records<'a>,
+    text: &ReadFeature,
+    placement: FiniteFrame,
+    frame: FrameValue,
+    used: &mut BTreeSet<&'a EdgeId>,
+) -> Result<Shape, Reason> {
+    let mut faces = Vec::new();
+    for output in &text.outputs {
+        let body = records.stored.bodies(output.as_str()).ok_or(MISSING)?;
+        let mut body_edges = Vec::new();
+        let shells = records.stored.children().complete_body_shells(output);
+        for shell in shells.ok_or(MISSING)?.into_iter().flatten() {
+            let shell = records.stored.shells(shell.as_str()).ok_or(MISSING)?;
+            if !records
+                .stored
+                .children()
+                .stated_shell_faces(&shell.id)
+                .is_empty()
+            {
+                return Err(NOT_WIRES);
+            }
+            for member in &shell.members {
+                let ShellMember::WireEdge { id } = member else {
+                    return Err(NOT_WIRES);
+                };
+                let edge = records.stored.edges(id.as_str()).ok_or(MISSING)?;
+                reserve_edge(used, &edge.id)?;
+                body_edges.push(edge);
+            }
+        }
+        if body_edges.is_empty() {
+            return Err(NOT_WIRES);
+        }
+        let mut body_rings = wire_rings(records, &body_edges)?;
+        if faces.len() + body_rings.len() > MAX_TEXT_FACES {
+            return Err("it has more loops than one sketch states");
+        }
+        if body_rings.len() > 1 {
+            move_outer_first(&mut body_rings)?;
+        }
+        placed_alike(
+            records,
+            body,
+            placement.transform(),
+            std::slice::from_ref(&body_rings),
+        )?;
+        faces.push(body_rings);
+    }
+    if faces.is_empty() {
+        return Err(NOT_WIRES);
+    }
+    Ok(Shape {
+        frame,
+        faces,
+        curves: used.len(),
+    })
+}
+
+fn wire_rings<'a>(records: &Records<'a>, edges: &[&'a Edge]) -> Result<Vec<Ring>, Reason> {
+    struct WireEdge<'a> {
+        edge: &'a Edge,
+        start_id: &'a str,
+        end_id: &'a str,
+        from: End,
+        to: End,
+    }
+
+    let mut list = Vec::with_capacity(edges.len());
+    let mut adj = BTreeMap::<&'a str, Vec<usize>>::new();
+    for (index, &edge) in edges.iter().enumerate() {
+        let ends = edge.ends.as_ref().ok_or(OPEN)?;
+        let from = records.vertex(&ends.start)?;
+        let to = records.vertex(&ends.end)?;
+        let start_id = ends.start.as_str();
+        let end_id = ends.end.as_str();
+        adj.entry(start_id).or_default().push(index);
+        adj.entry(end_id).or_default().push(index);
+        list.push(WireEdge {
+            edge,
+            start_id,
+            end_id,
+            from,
+            to,
+        });
+    }
+    if adj.values().any(|incident| incident.len() != 2) {
+        return Err(OPEN);
+    }
+
+    let mut visited = vec![false; list.len()];
+    let mut rings = Vec::new();
+    for start_idx in 0..list.len() {
+        if visited[start_idx] {
+            continue;
+        }
+        let loop_start_id = list[start_idx].start_id;
+        let mut ring = Ring::open();
+        let mut cur_idx = start_idx;
+        let mut cur_start = loop_start_id;
+        loop {
+            if visited[cur_idx] {
+                return Err(OPEN);
+            }
+            visited[cur_idx] = true;
+            let info = &list[cur_idx];
+            let reversed = if cur_start == info.start_id {
+                false
+            } else if cur_start == info.end_id {
+                true
+            } else {
+                return Err(OPEN);
+            };
+            let next_id = if reversed { info.start_id } else { info.end_id };
+            let tolerance = records.tolerance([info.edge.tolerance, info.from.1, info.to.1]);
+            let flat = |point: FinitePoint3| {
+                if point.z.abs() > tolerance {
+                    return Err(OUT_OF_PLANE);
+                }
+                FinitePoint2::new(Point2::new(point.x, point.y)).ok_or(OUT_OF_PLANE)
+            };
+            let ends = [info.from, info.to];
+            ring.add(records, info.edge, ends, reversed, tolerance, flat)?;
+            if next_id == loop_start_id {
+                break;
+            }
+            let next_idx = adj
+                .get(next_id)
+                .ok_or(OPEN)?
+                .iter()
+                .copied()
+                .find(|&idx| idx != cur_idx && !visited[idx])
+                .ok_or(OPEN)?;
+            cur_idx = next_idx;
+            cur_start = next_id;
+        }
+        rings.push(ring.closed(records)?);
+    }
+    Ok(rings)
+}
+
 fn placed_alike(
     records: &Records<'_>,
     body: &Body,
@@ -493,14 +654,15 @@ fn placed_alike(
     Ok(())
 }
 
-/// The loops of `face`, the outer loop first. `used` holds the edges that the
-/// text's loops use.
 fn rings<'a>(
     records: &Records<'a>,
     face: &Face,
     used: &mut BTreeSet<&'a EdgeId>,
 ) -> Result<Vec<Ring>, Reason> {
-    let surface = records.surfaces.get(&face.surface).ok_or(MISSING)?;
+    let surface = records
+        .stored
+        .surfaces(face.surface.as_str())
+        .ok_or(MISSING)?;
     let shown = surface
         .geometry
         .solved()
@@ -514,27 +676,34 @@ fn rings<'a>(
         .map(|id| ring(records, face, plane, id, used))
         .collect::<Result<Vec<_>, _>>()?;
     if matches!(boundary, FaceBoundary::Unspecified(_)) {
-        let outer = outer(&rings)?;
-        let outer = rings.remove(outer);
-        rings.insert(0, outer);
+        move_outer_first(&mut rings)?;
     }
     Ok(rings)
 }
 
-/// The index of the outer loop of a face whose source does not name it. The
-/// outer loop goes round every other loop of the face, so it is the only loop
-/// that no other loop reaches out of.
-fn outer(rings: &[Ring]) -> Result<usize, Reason> {
-    let mut candidates = rings.iter().enumerate().filter(|(index, ring)| {
-        !rings
-            .iter()
-            .enumerate()
-            .any(|(other, reaching)| other != *index && ring.leaves_out(reaching))
-    });
-    match (candidates.next(), candidates.next()) {
-        (Some((index, _)), None) => Ok(index),
-        _ => Err("the outer loop of a face of its stored shape is not certain"),
+fn reserve_edge<'a>(used: &mut BTreeSet<&'a EdgeId>, id: &'a EdgeId) -> Result<(), Reason> {
+    if !used.insert(id) {
+        return Err("two loops of its stored shape share a curve");
     }
+    if used.len() > MAX_TEXT_CURVES {
+        return Err("it has more curves than one sketch states");
+    }
+    Ok(())
+}
+
+fn move_outer_first(rings: &mut Vec<Ring>) -> Result<(), Reason> {
+    let outer = outer(rings)?;
+    let outer = rings.remove(outer);
+    rings.insert(0, outer);
+    Ok(())
+}
+
+fn outer(rings: &[Ring]) -> Result<usize, Reason> {
+    Nesting::new(rings.len(), |outer, inner| {
+        rings[outer].contains(&rings[inner])
+    })
+    .outermost()
+    .ok_or("the outer loop of a face of its stored shape is not certain")
 }
 
 fn ring<'a>(
@@ -544,28 +713,15 @@ fn ring<'a>(
     id: &LoopId,
     used: &mut BTreeSet<&'a EdgeId>,
 ) -> Result<Ring, Reason> {
-    let record = records.loops.get(id).ok_or(MISSING)?;
+    let record = records.stored.loops(id.as_str()).ok_or(MISSING)?;
     let LoopBoundary::Ring(boundary) = &record.boundary else {
         return Err(OPEN);
     };
-    let mut ring = Ring {
-        uses: Vec::new(),
-        corners: Vec::new(),
-        low: Point2::new(f64::INFINITY, f64::INFINITY),
-        high: Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
-    };
-    // The end of the use before, and the start of the first use.
-    let mut joint = None;
-    let mut start = None;
+    let mut ring = Ring::open();
     for coedge in boundary.coedges() {
-        let coedge = records.coedges.get(coedge).ok_or(MISSING)?;
-        let edge = *records.edges.get(&coedge.edge).ok_or(MISSING)?;
-        if !used.insert(&edge.id) {
-            return Err("two loops of its stored shape share a curve");
-        }
-        if used.len() > MAX_TEXT_CURVES {
-            return Err("it has more curves than one sketch states");
-        }
+        let coedge = records.stored.coedges(coedge.as_str()).ok_or(MISSING)?;
+        let edge = records.stored.edges(coedge.edge.as_str()).ok_or(MISSING)?;
+        reserve_edge(used, &edge.id)?;
         let ends = edge.ends.as_ref().ok_or(OPEN)?;
         let from = records.vertex(&ends.start)?;
         let to = records.vertex(&ends.end)?;
@@ -579,26 +735,10 @@ fn ring<'a>(
             }
             FinitePoint2::new(Point2::new(point.x, point.y)).ok_or(OUT_OF_PLANE)
         };
-        let corners = [flat(from.0)?, flat(to.0)?];
-        let (curve, hull) = curve(records, edge, [from.0, to.0], corners, tolerance, flat)?;
-        for point in &hull {
-            ring.low = Point2::new(ring.low.u.min(point.u), ring.low.v.min(point.v));
-            ring.high = Point2::new(ring.high.u.max(point.u), ring.high.v.max(point.v));
-        }
         let reversed = coedge.sense == Sense::Reversed;
-        let (enters, leaves) = if reversed { (to, from) } else { (from, to) };
-        if joint.is_some_and(|before| !joined(records, before, enters)) {
-            return Err(OPEN);
-        }
-        start.get_or_insert(enters);
-        joint = Some(leaves);
-        ring.corners.extend(corners.map(FinitePoint2::get));
-        ring.uses.push(Use { curve, reversed });
+        ring.add(records, edge, [from, to], reversed, tolerance, flat)?;
     }
-    match (joint, start) {
-        (Some(end), Some(start)) if joined(records, end, start) => Ok(ring),
-        _ => Err(OPEN),
-    }
+    ring.closed(records)
 }
 
 type End = (FinitePoint3, Option<PositiveLength>);
@@ -607,8 +747,11 @@ fn joined(records: &Records<'_>, a: End, b: End) -> bool {
     a.0.distance(b.0.get()) <= records.tolerance([a.1, b.1])
 }
 
-/// The planar curve of `edge` between its vertices `ends`, which are `corners`
-/// in the sketch, and points whose box holds it.
+struct Drawing {
+    curve: PlanarCurve,
+    against: bool,
+}
+
 fn curve(
     records: &Records<'_>,
     edge: &Edge,
@@ -616,13 +759,12 @@ fn curve(
     corners: [FinitePoint2; 2],
     tolerance: f64,
     flat: impl Fn(FinitePoint3) -> Result<FinitePoint2, Reason>,
-) -> Result<(PlanarCurve, Vec<FinitePoint2>), Reason> {
+) -> Result<Drawing, Reason> {
     const UNBOUNDED: Reason = "a curve of its stored shape has no stated ends";
     const APART: Reason = "a curve of its stored shape does not end on its corners";
     let carrier = edge.curve().ok_or(UNBOUNDED)?;
-    let carrier = records.curves.get(carrier).ok_or(MISSING)?;
+    let carrier = records.stored.curves(carrier.as_str()).ok_or(MISSING)?;
     let range = edge.param_range().ok_or(UNBOUNDED)?.get();
-    // A distance that is not a number is not within the tolerance.
     let meets = |points: [Point3; 2]| {
         points
             .into_iter()
@@ -650,7 +792,51 @@ fn curve(
                 return Err("a line of its stored shape has no length");
             }
             let [start, end] = corners;
-            Ok((PlanarCurve::Line { start, end }, corners.to_vec()))
+            Ok(Drawing {
+                curve: PlanarCurve::Line { start, end },
+                against: false,
+            })
+        }
+        Some(SolvedCurveGeometry::Circle(circle)) => {
+            let center = flat(circle.center())?;
+            let radius = circle.radius();
+            let x = *circle.frame().reference().as_raw();
+            let y = *circle.frame().binormal().as_raw();
+            if (x.z.abs() + y.z.abs()) * radius.get() > tolerance {
+                return Err(OUT_OF_PLANE);
+            }
+            if !meets(range.map(|parameter| {
+                let (sin, cos) = parameter.portable_sin_cos();
+                circle
+                    .center()
+                    .get()
+                    .translated(x.scale(cos) + y.scale(sin), radius.get())
+            })) {
+                return Err(APART);
+            }
+            let against = circle.frame().axis().as_raw().z < 0.0;
+            let [first, last] = range;
+            let turn = last - first;
+            let whole = ends[0].distance(ends[1].get()) <= tolerance;
+            let curve = if whole && (turn - TAU).abs() <= crate::native::FULL_TURN_RAD {
+                PlanarCurve::Circle { center, radius }
+            } else if whole || !(0.0..TAU).contains(&turn) {
+                return Err("an arc of its stored shape has no certain length");
+            } else {
+                let zero = x.y.portable_atan2(x.x);
+                let [start, end] = if against {
+                    [zero - last, zero - first]
+                } else {
+                    [zero + first, zero + last]
+                };
+                PlanarCurve::Arc {
+                    center,
+                    radius,
+                    start: Angle::new(start).ok_or(OUT_OF_PLANE)?,
+                    end: Angle::new(end).ok_or(OUT_OF_PLANE)?,
+                }
+            };
+            Ok(Drawing { curve, against })
         }
         Some(SolvedCurveGeometry::Nurbs(spline)) => {
             let poles = spline.control_points();
@@ -662,12 +848,33 @@ fn curve(
             }
             planar_spline(spline, flat)
         }
-        _ => Err("a curve of its stored shape is neither a line nor a spline"),
+        _ => Err("a curve of its stored shape is not a line, a circle, or a spline"),
     }
 }
 
-/// Whether `range` is the whole of `spline`, and the spline starts at its
-/// first pole and ends at its last.
+fn curve_spans(curve: &PlanarCurve) -> Option<PlanarSpans> {
+    match curve {
+        PlanarCurve::Line { start, end } => PlanarSpans::of_line(start.get(), end.get()),
+        PlanarCurve::Circle { center, radius } => {
+            let (center, radius) = (center.get(), radius.get());
+            PlanarSpans::of_ellipse(center, [0.0, TAU], |angle| on_circle(center, radius, angle))
+        }
+        PlanarCurve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } => {
+            let (center, radius) = (center.get(), radius.get());
+            PlanarSpans::of_ellipse(center, [start.get(), end.get()], |angle| {
+                on_circle(center, radius, angle)
+            })
+        }
+        PlanarCurve::Nurbs(curve) => PlanarSpans::build(curve),
+        _ => None,
+    }
+}
+
 fn is_whole(spline: &NurbsCurve, range: [f64; 2]) -> bool {
     let knots = spline.knots().as_slice();
     let Some(order) = usize::try_from(spline.degree())
@@ -689,11 +896,10 @@ fn is_whole(spline: &NurbsCurve, range: [f64; 2]) -> bool {
             .is_some_and(|knots| knots.iter().all(|knot| *knot == last))
 }
 
-/// `spline` in the sketch, and its poles.
 fn planar_spline(
     spline: &NurbsCurve,
     flat: impl Fn(FinitePoint3) -> Result<FinitePoint2, Reason>,
-) -> Result<(PlanarCurve, Vec<FinitePoint2>), Reason> {
+) -> Result<Drawing, Reason> {
     const UNSTATED: Reason = "a spline of its stored shape has no planar form";
     let hull = spline
         .control_points()
@@ -709,8 +915,6 @@ fn planar_spline(
                 .iter()
                 .zip(&hull)
                 .map(|(pole, point)| {
-                    // The box of the poles holds the curve only where each
-                    // weight is positive.
                     (pole.weight.get() > 0.0)
                         .then_some(WeightedPole2 {
                             point: *point,
@@ -723,10 +927,12 @@ fn planar_spline(
     };
     let curve = PcurveNurbs::new(spline.degree(), spline.knots().clone(), poles, false)
         .map_err(|_| UNSTATED)?;
-    Ok((PlanarCurve::Nurbs(curve), hull))
+    Ok(Drawing {
+        curve: PlanarCurve::Nurbs(curve),
+        against: false,
+    })
 }
 
-/// The sketch of `text` that `shape` states.
 fn outline(text: &ReadFeature, shape: Shape, source: &Source<'_>) -> Result<Outline, CodecError> {
     let key = id_key(&text.object);
     let sketch =
@@ -746,21 +952,12 @@ fn outline(text: &ReadFeature, shape: Shape, source: &Source<'_>) -> Result<Outl
                 ))
                 .map_err(CodecError::malformed)?;
                 boundary.push(BoundaryUse {
-                    entity: entity.clone(),
-                    fragment: None,
                     reversed: Some(reversed),
+                    ..BoundaryUse::new(entity.clone())
                 });
                 entities.push(SketchEntity {
-                    id: entity,
-                    sketch: sketch.clone(),
-                    definition: EntityDefinition::Free(curve),
-                    roles: Vec::new(),
                     construction: Some(false),
-                    centerline: None,
-                    native: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                    native_ref: None,
+                    ..SketchEntity::new(entity, sketch.clone(), EntityDefinition::Free(curve))
                 });
             }
             loops.push(SketchLoop::Boundary(boundary));

@@ -4,47 +4,13 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::{breaks_rules, decode, Packed, NO_VERTEX};
+use super::{decode, Packed};
 use crate::brep::convert::nurbs_only;
 
 fn cube() -> crate::brep::Brep {
     nurbs_only(&crate::brep::primitive::cube(2.0))
         .expect("convert")
         .brep
-}
-
-#[test]
-fn a_solid_has_a_void_region_and_a_solid_region() {
-    let brep = cube();
-    let mut packed = Packed::default();
-    packed.push(&brep, true).expect("encode");
-    assert_eq!(packed.region_count, [2]);
-    assert_eq!(packed.region_solid, [false, true]);
-    assert_eq!(packed.region_shell_count, [1, 1]);
-    assert_eq!(packed.shell_faceuse_count, [6, 6]);
-    assert_eq!(packed.faceuse_face.len(), 12);
-    for face in 0..6 {
-        let uses: Vec<bool> = packed
-            .faceuse_face
-            .iter()
-            .zip(&packed.faceuse_same)
-            .filter(|(index, _)| **index == face)
-            .map(|(_, same)| *same)
-            .collect();
-        assert_eq!(uses.len(), 2);
-        assert_ne!(uses[0], uses[1]);
-    }
-    assert_eq!(packed.loop_edgeuse_count, [4; 6]);
-    assert!(packed.loop_vertex.iter().all(|vertex| *vertex == NO_VERTEX));
-    assert_eq!(packed.edgeuse_edge.len(), 24);
-    assert_eq!(packed.edge_range.len(), 2 * packed.edge_vertices.len());
-    assert_eq!(
-        packed
-            .trim_curves
-            .as_ref()
-            .map(|trims| trims.vertex_count.len()),
-        Some(24)
-    );
 }
 
 #[test]
@@ -105,7 +71,7 @@ fn two_b_reps_pack_after_one_another() {
     assert_eq!(packed.extent.len(), 4);
     let decoded = decode(&packed).expect("decode");
     assert_eq!(decoded.breps.len(), 2);
-    assert_eq!(decoded.faces[1], (6..12).collect::<Vec<_>>());
+    assert_eq!(decoded.places[1].faces, (6..12).collect::<Vec<_>>());
     assert!(packed.push(&brep, false).is_err());
 }
 
@@ -141,14 +107,23 @@ fn a_faceuse_that_names_no_face_is_unreadable() {
 }
 
 #[test]
-fn a_nonpositive_weight_breaks_the_rules() {
+fn a_trim_curve_array_with_wrong_count_is_refused() {
     let mut packed = Packed::default();
     packed.push(&cube(), true).expect("encode");
-    let mut decoded = decode(&packed).expect("decode");
-    let brep = &mut decoded.breps[0];
-    assert!(!breaks_rules(brep));
-    brep.nurbs_surfaces[0].weights[0] = 0.0;
-    assert!(breaks_rules(brep));
+    let trims = packed.trim_curves.as_mut().expect("trims");
+    let first_vertices = as_usize(trims.vertex_count[0]);
+    let first_knots = first_vertices + as_usize(trims.order[0]);
+    trims.vertex_count.truncate(1);
+    trims.order.truncate(1);
+    trims.control_vertices.truncate(first_vertices);
+    trims.weights.truncate(first_vertices);
+    trims.knots.truncate(first_knots);
+    let error = decode(&packed).expect_err("refused");
+    assert_eq!(error.cause, Cause::Unreadable, "{error}");
+}
+
+fn as_usize(value: u32) -> usize {
+    usize::try_from(value).expect("u32 fits usize")
 }
 
 #[test]

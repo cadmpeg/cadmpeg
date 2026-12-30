@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Borrow spreadsheet rows and format bounded coordinates through the serializer.
+//! Write cell addresses and the names of rows and columns as text.
 
-use super::{CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetRange};
-use crate::design::ids::ParameterId;
-use serde::ser::SerializeSeq;
+use super::{CellAddress, SpreadsheetDimension};
 use serde::{Serialize, Serializer};
 
 struct ColumnLabel(u32);
@@ -36,59 +34,18 @@ impl Serialize for CellAddress {
     }
 }
 
-impl Serialize for SpreadsheetCell {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Wire<'a> {
-            address: CellAddress,
-            parameter: &'a ParameterId,
-        }
-        Wire {
-            address: self.address,
-            parameter: &self.parameter,
-        }
-        .serialize(serializer)
-    }
+pub(super) fn columns<S: Serializer>(
+    dimensions: &[SpreadsheetDimension],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    named(dimensions, true, serializer)
 }
 
-impl Serialize for SpreadsheetRange {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Wire {
-            start: CellAddress,
-            end: CellAddress,
-        }
-        Wire {
-            start: self.start,
-            end: self.end,
-        }
-        .serialize(serializer)
-    }
-}
-
-/// Writes row heights or column widths, each named by its row number or
-/// column letters.
-pub(crate) struct Dimensions<'a> {
-    dimensions: &'a [SpreadsheetDimension],
-    columns: bool,
-}
-
-impl<'a> Dimensions<'a> {
-    /// Column widths.
-    pub(crate) const fn columns(dimensions: &'a [SpreadsheetDimension]) -> Self {
-        Self {
-            dimensions,
-            columns: true,
-        }
-    }
-
-    /// Row heights.
-    pub(crate) const fn rows(dimensions: &'a [SpreadsheetDimension]) -> Self {
-        Self {
-            dimensions,
-            columns: false,
-        }
-    }
+pub(super) fn rows<S: Serializer>(
+    dimensions: &[SpreadsheetDimension],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    named(dimensions, false, serializer)
 }
 
 struct DimensionName {
@@ -112,23 +69,21 @@ impl Serialize for DimensionName {
     }
 }
 
-impl Serialize for Dimensions<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Wire {
-            name: DimensionName,
-            pixels: u32,
-        }
-        let mut sequence = serializer.serialize_seq(None)?;
-        for dimension in self.dimensions {
-            sequence.serialize_element(&Wire {
-                name: DimensionName {
-                    index: dimension.index.get(),
-                    column: self.columns,
-                },
-                pixels: dimension.pixels,
-            })?;
-        }
-        sequence.end()
+fn named<S: Serializer>(
+    dimensions: &[SpreadsheetDimension],
+    column: bool,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Wire {
+        name: DimensionName,
+        pixels: u32,
     }
+    serializer.collect_seq(dimensions.iter().map(|dimension| Wire {
+        name: DimensionName {
+            index: dimension.index.get(),
+            column,
+        },
+        pixels: dimension.pixels,
+    }))
 }

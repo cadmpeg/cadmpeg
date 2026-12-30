@@ -16,8 +16,8 @@ use crate::reader::parameter::{self, Kind, Parameter, Row, VariableReferenceScop
 use cadmpeg_core::convert::truncate_f64_to_i64;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::parameter_expression_matches;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
+use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
@@ -27,9 +27,6 @@ use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::scalar::FiniteReal;
 
-/// The design parameter of each quantity of `parameters` and of the
-/// features, in the scope `scope`, and the ids of those whose expression
-/// stays source text.
 pub(super) fn project(
     parameters: &[Parameter],
     scope: &ProductDefinitionId,
@@ -79,38 +76,32 @@ pub(super) fn project(
     (projected, texts)
 }
 
-/// Whether a feature assigns `parameter` as a variable of the scope.
 fn assigned(parameter: &Parameter) -> bool {
     parameter.owner.is_none() && parameter.row.timeline.is_some()
 }
 
-/// The place of each parameter in its owner's list, or in the scope's.
-///
-/// The captured variable table is the list of the scope's variables. It also
-/// holds the variables that features assign, so such a variable takes its row
-/// there. Without a table the assignments are the list, in feature order.
 fn positions<'a>(sources: &'a Sources<'_>) -> impl Fn(&Parameter) -> Option<usize> + 'a {
-    let mut uses: BTreeMap<&str, usize> = BTreeMap::new();
-    for source in sources.features.iter().filter(|source| {
-        source.kind() == Some("assignVariable")
-            && super::super::suppression(source.record) == Ok(false)
-    }) {
-        if let Some(name) = source.tag("name") {
-            *uses.entry(name).or_default() += 1;
-        }
-    }
+    let assigned_once = cadmpeg_core::decode::unique_keys(
+        sources
+            .features
+            .iter()
+            .filter(|source| {
+                source.kind() == Some("assignVariable")
+                    && super::super::suppression(source.record) == Ok(false)
+            })
+            .filter_map(|source| source.tag("name")),
+    );
     move |parameter| {
         if sources.variable_rows.is_empty() || !assigned(parameter) {
             return Some(parameter.row.index);
         }
-        // The table has one row for a name that two features assign.
-        (uses.get(parameter.name.as_str()) == Some(&1))
+        assigned_once
+            .contains(parameter.name.as_str())
             .then(|| sources.variable_rows.get(&parameter.name).copied())
             .flatten()
     }
 }
 
-/// The variable an assignment states whose value the reader does not admit.
 fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Parameter> {
     if source.kind() != Some("assignVariable")
         || super::super::suppression(source.record) != Ok(false)
@@ -152,8 +143,6 @@ fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Pa
     })
 }
 
-/// The design parameter of `parameter`, whose expression names variables that
-/// `resolve` gives.
 pub(super) fn project_one<'a>(
     parameter: &Parameter,
     position: Option<usize>,
@@ -190,13 +179,12 @@ pub(super) fn project_one<'a>(
     };
     let definition_expr = if let Some(ext_def) = reference.and_then(|r| r.definition.as_ref()) {
         if let Some(ext_name) = reference.and_then(|r| NonBlankString::new(r.source_name.clone())) {
-            Expression::Neutral(Neutral(Node::Reference(ParameterRef {
-                target: RefTarget::External {
+            Expression::Neutral(Neutral(Node::Reference(ParameterRef::new(
+                RefTarget::External {
                     definition: ext_def.clone(),
                     name: ext_name,
                 },
-                through: None,
-            })))
+            ))))
         } else {
             match tree {
                 Some(tree) => Expression::Neutral(Neutral(tree)),
@@ -248,8 +236,6 @@ pub(super) fn project_one<'a>(
         }
     }
     DesignParameter {
-        id: parameter.id.clone(),
-        scope: scope.clone(),
         owner: parameter.owner.clone().map(ParameterOwner::Feature),
         position: position.and_then(|index| u32::try_from(index).ok()),
         name: NonBlankString::new(parameter.name.clone()),
@@ -258,7 +244,6 @@ pub(super) fn project_one<'a>(
                 .is_some_and(|symbol| symbol.canonical().1 == parameter.dimension.quantity())
         }),
         kind: Some(parameter.dimension.kind()),
-        definition: ParameterDefinition::Expression(definition_expr),
         value: row.value.and_then(|value| {
             if parameter.dimension == expression::Dimension::Count {
                 (value.fract() == 0.0)
@@ -269,9 +254,6 @@ pub(super) fn project_one<'a>(
                 FiniteReal::new(value).map(ParameterValue::Number)
             }
         }),
-        display: None,
-        tolerance: None,
-        decimals: None,
         comment,
         native_options: role
             .and_then(option)
@@ -279,7 +261,11 @@ pub(super) fn project_one<'a>(
             .into_iter()
             .collect(),
         source_settings,
-        native_ref: None,
+        ..DesignParameter::new(
+            parameter.id.clone(),
+            scope.clone(),
+            ParameterDefinition::Expression(definition_expr),
+        )
     }
 }
 
@@ -333,16 +319,13 @@ fn variables<'a>(
         }
     }
     for (name, entries) in &mut bindings {
-        if let Some(&ambig_at) = sources.ambiguous_variables.get(*name) {
-            entries.push((ambig_at, None));
-        }
+        let unbound = sources.unbound_variables.get(*name).into_iter().flatten();
+        entries.extend(unbound.map(|at| (*at, None)));
         entries.sort_unstable_by_key(|(timeline, _)| *timeline);
     }
     (bindings, barriers)
 }
 
-/// The unit every literal of `tree` states, where its literals state one
-/// unit.
 fn declared(tree: &Node<ParameterRef>) -> Option<Unit> {
     fn literals<'n>(node: &'n Node<ParameterRef>, units: &mut Vec<&'n Unit>) {
         match node {
@@ -363,14 +346,9 @@ fn declared(tree: &Node<ParameterRef>) -> Option<Unit> {
 }
 
 fn reference(id: &ParameterId) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(id.clone()))
 }
 
-/// The source text `text` of `parameter`, with each variable it reads a
-/// reference.
 fn source<'a>(
     parameter: &Parameter,
     text: &str,
@@ -385,8 +363,6 @@ fn source<'a>(
     )
 }
 
-/// The tree of a quantity of the kind of `expected`, whose variables have the
-/// kinds that `resolve` gives.
 fn neutral<'a>(
     text: &str,
     expected: expression::Dimension,

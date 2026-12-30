@@ -18,8 +18,6 @@ fn joint(feature: &Feature) -> Option<&Joint> {
     }
 }
 
-/// The coupling of the one motion link of `ir`, the names and the motions of
-/// the joints it picks, and its joint feature.
 fn link(ir: &CadIr) -> (&Coupling, Vec<(&str, &JointMotion)>, &Joint) {
     let mut couplings = ir.design.features.iter().filter_map(|feature| {
         let link = joint(feature)?;
@@ -51,7 +49,6 @@ fn link(ir: &CadIr) -> (&Coupling, Vec<(&str, &JointMotion)>, &Joint) {
     (coupling, members, link)
 }
 
-/// Whether an option of `link` binds the parameter `name`, and as an angle.
 fn binds_an_angle(ir: &CadIr, link: &Joint, name: &str) -> Option<bool> {
     link.native_options.values().find_map(|option| {
         let (id, angle) = match option {
@@ -65,7 +62,6 @@ fn binds_an_angle(ir: &CadIr, link: &Joint, name: &str) -> Option<bool> {
     })
 }
 
-/// 30 degrees of the first joint are linked to 60 degrees of the second.
 #[test]
 fn a_reversed_motion_link_of_two_revolute_joints_is_a_gear_with_a_negative_ratio() {
     let bytes = include_bytes!("../../../../corpus/f3d/motion_link_reversed.f3d");
@@ -88,14 +84,12 @@ fn a_reversed_motion_link_of_two_revolute_joints_is_a_gear_with_a_negative_ratio
             ("Revolute 2", JointMotion::Revolute { .. }),
         ]
     ));
-    // The two values of the link stay bound to their parameters.
     assert_eq!(binds_an_angle(ir, link, "d9"), Some(true));
     assert_eq!(binds_an_angle(ir, link, "d10"), Some(true));
     let mut losses = result.report().losses.iter();
     assert!(losses.any(|loss| loss.code.to_string() == DIRECTION_LOSS));
 }
 
-/// 30 degrees of the first joint are linked to 5 mm of the second.
 #[test]
 fn a_motion_link_of_a_revolute_joint_and_a_slider_is_a_rack_and_pinion() {
     let bytes = include_bytes!("../../../../corpus/f3d/motion_link_revolute_slider.f3d");

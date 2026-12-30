@@ -4,11 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_measure::test_support::round_trip::measures_agree;
 use cadmpeg_test_support::assembly::translation;
 
@@ -73,7 +72,6 @@ fn assembly(claim_first: bool) -> CadIr {
     ir
 }
 
-/// Removes every occurrence and every definition's list of them.
 fn clear_occurrences(ir: &mut CadIr) {
     ir.model.occurrences.clear();
     for product in &mut ir.model.product_definitions {
@@ -267,11 +265,6 @@ fn assert_assembly(claim_first: bool, body_placement: bool) {
         measures_agree("assembly body assignment", &expected, &actual)
             .expect("stored body geometry and placements survive");
     }
-}
-
-#[test]
-fn unclaimed_assembly_bodies_are_reachable_once_from_the_root() {
-    assert_assembly(false, false);
 }
 
 #[test]

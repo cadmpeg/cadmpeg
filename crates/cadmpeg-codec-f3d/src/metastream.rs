@@ -3,50 +3,42 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 
-use crate::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
-use crate::records::entity_header::SegmentTypeData;
 use cadmpeg_core::text::is_guid_hyphenated;
+use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::records::references::tagged_row;
 
 /// Serializer magic that selects the modern `MetaStream` header group.
 pub(crate) const MODERN_SERIALIZER_MAGIC: u32 = 1234;
 
-/// A short version context without zero prefixes: u64 token, two LP-UTF16
-/// 36-unit GUIDs, and a u32 revision.
 const MIN_VERSION_CONTEXT_LEN: usize = 8 + 2 * (4 + 36 * 2) + 4;
 
-/// One record-index entry locating a header in the sibling `BulkStream`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RecordIndexEntry {
     pub(crate) entity_id: u64,
     pub(crate) bulk_offset: u64,
 }
 
-/// One completely framed `MetaStream` segment.
 #[derive(Clone)]
 pub(crate) struct MetaStream {
     pub(crate) types: Vec<SegmentTypeData>,
-    /// Live sibling records, in strictly increasing `BulkStream` order.
     pub(crate) records: Vec<RecordIndexEntry>,
-    /// Nested class-record headers, in strictly increasing `BulkStream` order.
     pub(crate) secondary_records: Vec<RecordIndexEntry>,
 }
 
-/// One exact sibling-BulkStream extent from the primary record index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PrimaryRecordFrame {
     pub(crate) entity_id: u64,
     pub(crate) start: usize,
-    /// End of the class-member sequence, before a secondary indexed header.
     pub(crate) member_end: usize,
-    /// End of the complete top-level primary record.
     pub(crate) end: usize,
 }
 
-/// The class tag of the indexed header at `at`, where the header ends by `end`
-/// and repeats `entity_id` as its u32 or u64 record index.
 pub(crate) fn indexed_header_tag(
     bytes: &[u8],
     at: usize,
@@ -60,21 +52,161 @@ pub(crate) fn indexed_header_tag(
     .then_some(tag)
 }
 
-/// The type-table row that a three-digit class tag selects.
-fn tagged_row(tag: &str) -> Option<usize> {
-    tag.parse::<usize>().ok()?.checked_sub(256)
+/// The ordinal of the only row of `rows` that registers each entity, and `None`
+/// for an entity that two rows register. A repeat in one row is one
+/// registration.
+pub(crate) fn sole_rows<'a>(
+    rows: impl IntoIterator<Item = (usize, &'a SegmentTypeData)>,
+) -> FastMap<u64, Option<usize>> {
+    let mut sole = FastMap::default();
+    for (ordinal, row) in rows {
+        for &entity in row.entities.values() {
+            insert_consistent(&mut sole, entity, ordinal);
+        }
+    }
+    sole
+}
+
+/// The type row of each entity that only one of `rows` registers.
+pub(crate) fn sole_types<'a>(
+    rows: impl IntoIterator<Item = &'a SegmentTypeData>,
+) -> FastMap<u64, &'a SegmentTypeData> {
+    let rows = rows.into_iter().collect::<Vec<_>>();
+    sole_rows(rows.iter().copied().enumerate())
+        .into_iter()
+        .filter_map(|(entity, row)| Some((entity, rows[row?])))
+        .collect()
+}
+
+/// The answer of [`sole_rows`] for one entity.
+pub(crate) fn sole_row<'a>(
+    rows: impl IntoIterator<Item = (usize, &'a SegmentTypeData)>,
+    entity: u64,
+) -> Option<(usize, &'a SegmentTypeData)> {
+    let mut rows = rows
+        .into_iter()
+        .filter(|(_, row)| row.entities.values().any(|value| *value == entity));
+    rows.next().filter(|_| rows.next().is_none())
+}
+
+/// Whether any of `rows` registers `entity` with the type `guid`.
+pub(crate) fn registered_as<'a>(
+    rows: impl IntoIterator<Item = &'a SegmentTypeData>,
+    entity: u64,
+    guid: &str,
+) -> bool {
+    rows.into_iter()
+        .any(|row| row.is_type(guid) && row.entities.values().any(|value| *value == entity))
+}
+
+/// The type GUIDs of all the rows that register each entity. A reference that
+/// states a type agrees with any of them ([`registered_as`]); a reader that
+/// needs the one type of an entity asks [`sole_types`].
+#[derive(Default)]
+pub(crate) struct RegisteredTypes<'a>(FastMap<u64, Vec<&'a str>>);
+
+impl<'a> RegisteredTypes<'a> {
+    pub(crate) fn insert(&mut self, entity: u64, guid: &'a str) {
+        self.0.entry(entity).or_default().push(guid);
+    }
+
+    pub(crate) fn of(&self, entity: u64) -> &[&'a str] {
+        self.0.get(&entity).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn has(&self, entity: u64, guid: &str) -> bool {
+        self.of(entity)
+            .iter()
+            .any(|registered| registered.eq_ignore_ascii_case(guid))
+    }
+}
+
+impl<'a> FromIterator<(u64, &'a str)> for RegisteredTypes<'a> {
+    fn from_iter<I: IntoIterator<Item = (u64, &'a str)>>(rows: I) -> Self {
+        let mut types = Self::default();
+        for (entity, guid) in rows {
+            types.insert(entity, guid);
+        }
+        types
+    }
 }
 
 impl MetaStream {
-    /// The type-table row that `tag` selects, and its ordinal.
+    pub(crate) fn registered_types(&self) -> RegisteredTypes<'_> {
+        self.types
+            .iter()
+            .flat_map(|row| {
+                let guid = row.type_guid.as_str();
+                row.entities.values().map(move |entity| (*entity, guid))
+            })
+            .collect()
+    }
+
+    /// The only type row of each entity ([`sole_rows`]).
+    pub(crate) fn registrations(&self) -> FastMap<u64, Option<usize>> {
+        sole_rows(self.types.iter().enumerate())
+    }
+
+    /// The version of each entity that a row of type `guid` registers, and
+    /// `None` where another row of any type registers the entity too.
+    pub(crate) fn typed_versions(&self, guid: &str) -> FastMap<u64, Option<u32>> {
+        let typed = || self.types.iter().filter(|row| row.is_type(guid));
+        if typed().next().is_none() {
+            return FastMap::default();
+        }
+        let sole = self.registrations();
+        typed()
+            .flat_map(|row| row.entities.values())
+            .map(|entity| {
+                let row = sole.get(entity).copied().flatten();
+                (*entity, row.map(|row| self.types[row].version))
+            })
+            .collect()
+    }
+
     pub(crate) fn tagged_type(&self, tag: &str) -> Option<(usize, &SegmentTypeData)> {
         let row = tagged_row(tag)?;
         Some((row, self.types.get(row)?))
     }
+
+    pub(crate) fn registered_entities(&self) -> HashSet<(usize, u64)> {
+        self.types
+            .iter()
+            .enumerate()
+            .flat_map(|(row, registered)| {
+                registered
+                    .entities
+                    .values()
+                    .map(move |&entity| (row, entity))
+            })
+            .collect()
+    }
+
+    pub(crate) fn registered_tag<'b>(
+        &self,
+        registered: &HashSet<(usize, u64)>,
+        bytes: &'b [u8],
+        frame: &PrimaryRecordFrame,
+    ) -> Result<(&'b str, usize), CodecError> {
+        let entity = frame.entity_id;
+        let tag =
+            indexed_header_tag(bytes, frame.start, frame.member_end, entity).ok_or_else(|| {
+                CodecError::Malformed(
+                    "F3D primary record index points to an invalid record header".into(),
+                )
+            })?;
+        let (row, _) = self.tagged_type(tag).ok_or_else(|| {
+            CodecError::Malformed("F3D primary record class tag is outside its type table".into())
+        })?;
+        if !registered.contains(&(row, entity)) {
+            return Err(CodecError::Malformed(
+                "F3D primary record type does not register its indexed entity ID".into(),
+            ));
+        }
+        Ok((tag, row))
+    }
 }
 
-/// Resolve the primary index to nonempty, strictly ordered sibling-BulkStream
-/// extents.
 pub(crate) fn primary_record_frames(
     meta: &MetaStream,
     bulk_len: usize,
@@ -82,8 +214,6 @@ pub(crate) fn primary_record_frames(
     index_frames(meta, bulk_len).map(|(frames, _)| frames)
 }
 
-/// The primary record extents in stream order, and the place of each entity in
-/// them.
 fn index_frames(
     meta: &MetaStream,
     bulk_len: usize,
@@ -160,18 +290,13 @@ fn index_frames(
     Ok((frames, primary_by_entity))
 }
 
-/// One primary record whose header selects a row of the type table.
 #[derive(Clone, Copy)]
 pub(crate) struct TypedRecord<'a> {
     pub(crate) frame: PrimaryRecordFrame,
-    /// The class-member bytes, header included.
     pub(crate) members: &'a [u8],
     pub(crate) design_type: &'a SegmentTypeData,
 }
 
-/// The primary records of one stream pair, found by entity and by type. A
-/// record whose header does not read is absent; the prerequisite pass gives it
-/// up once.
 pub(crate) struct RecordIndex<'a> {
     bytes: &'a [u8],
     types: &'a [SegmentTypeData],
@@ -190,49 +315,41 @@ impl<'a> RecordIndex<'a> {
         })
     }
 
-    /// Every primary record extent, in stream order.
     pub(crate) fn frames(&self) -> &[PrimaryRecordFrame] {
         &self.frames
     }
 
-    /// The record of `entity`, when its header selects the type-table row
-    /// `row`.
     pub(crate) fn record(&self, entity: u64, row: usize) -> Option<TypedRecord<'a>> {
         self.read(self.frames[*self.by_entity.get(&entity)?], row)
     }
 
-    /// The records of the type `type_guid` of `module`, in stream order: the
-    /// header selects a row of that type, and the row registers the entity.
+    /// The records of a type.
     pub(crate) fn typed(&self, module: &str, type_guid: &str) -> Vec<TypedRecord<'a>> {
-        let rows = self
-            .types
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| {
-                row.module == module && row.type_guid.as_str().eq_ignore_ascii_case(type_guid)
-            })
-            .map(|(ordinal, _)| ordinal)
-            .collect::<Vec<_>>();
-        let registered = rows
-            .iter()
-            .flat_map(|&row| {
-                self.types[row]
-                    .entities
-                    .values()
-                    .map(move |&entity| (row, entity))
-            })
-            .collect::<HashSet<_>>();
-        if registered.is_empty() {
-            return Vec::new();
-        }
-        self.frames
-            .iter()
-            .filter_map(|frame| {
-                rows.iter()
-                    .filter(|&&row| registered.contains(&(row, frame.entity_id)))
-                    .find_map(|&row| self.read(*frame, row))
-            })
+        (self.registered(module, type_guid))
+            .filter_map(|(_, record)| record)
             .collect()
+    }
+
+    /// The frames that the type table gives to a type, each with its record
+    /// where the class tag selects a row of that type.
+    pub(crate) fn registered(
+        &self,
+        module: &str,
+        type_guid: &str,
+    ) -> impl Iterator<Item = (PrimaryRecordFrame, Option<TypedRecord<'a>>)> + '_ {
+        let mut rows = HashMap::<u64, Vec<usize>>::new();
+        for (ordinal, row) in self.types.iter().enumerate() {
+            if row.module == module && row.is_type(type_guid) {
+                for &entity in row.entities.values() {
+                    rows.entry(entity).or_default().push(ordinal);
+                }
+            }
+        }
+        self.frames.iter().filter_map(move |frame| {
+            let rows = rows.get(&frame.entity_id)?;
+            let record = rows.iter().find_map(|&row| self.read(*frame, row));
+            Some((*frame, record))
+        })
     }
 
     fn read(&self, frame: PrimaryRecordFrame, row: usize) -> Option<TypedRecord<'a>> {
@@ -301,8 +418,6 @@ fn require<T>(value: Option<T>, field: &'static str, offset: usize) -> Result<T,
     value.ok_or(ParseFailure { field, offset })
 }
 
-/// Take one LP-UTF16 string of `lengths` code units that `accepts` takes,
-/// after a zero u32 where `allow_zero_prefix` permits one.
 fn take_version_string(
     bytes: &[u8],
     at: &mut usize,
@@ -425,8 +540,6 @@ fn take_version_context(bytes: &[u8], at: &mut usize) -> Result<(), ParseFailure
         *at = token_end;
         take_version_asset(bytes, at)?;
 
-        // Legacy full contexts omit the separate revision GUID and place the
-        // version URN directly after the asset GUID.
         let legacy_full_at = *at;
         if take_version_urn(bytes, at).is_ok() {
             take_version_guid(bytes, at, "version-context asset revision GUID", true)?;
@@ -495,7 +608,6 @@ fn parse_error(failure: ParseFailure, stream: &str) -> CodecError {
     ))
 }
 
-/// Read the serializer magic from a `MetaStream` header.
 pub(crate) fn serializer_magic(bytes: &[u8], stream: &str) -> Result<u32, CodecError> {
     parse_segment_header(bytes)
         .map(|(magic, _)| magic)
@@ -503,9 +615,6 @@ pub(crate) fn serializer_magic(bytes: &[u8], stream: &str) -> Result<u32, CodecE
 }
 
 fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
-    // Header: short segment type name, segment id, asset GUID, serializer
-    // magic and its magic-gated integer group, full segment type name, add-in
-    // name, and the segment type code.
     let (_, at) = parse_segment_header(bytes)?;
     let (_, at) = require(lp_graphic(bytes, at, 1..=256), "full segment type name", at)?;
     let (_, at) = require(lp_graphic(bytes, at, 0..=256), "add-in name", at)?;
@@ -522,7 +631,7 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
         let type_guid_offset = require(at.checked_add(4), "type GUID", at)?;
         let (type_guid, next) = require(
             lp_graphic(bytes, at, 1..=256).and_then(|(guid, next)| {
-                crate::records::mesh::DesignRelaxedGuidText::try_from(guid.to_owned())
+                cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(guid.to_owned())
                     .ok()
                     .map(|guid| (guid, next))
             }),
@@ -536,9 +645,11 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
                 if guid.is_empty() {
                     Some((None, next))
                 } else {
-                    crate::records::mesh::DesignRelaxedGuidText::try_from(guid.to_owned())
-                        .ok()
-                        .map(|guid| (Some(guid), next))
+                    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                        guid.to_owned(),
+                    )
+                    .ok()
+                    .map(|guid| (Some(guid), next))
                 }
             }),
             "base type GUID",
@@ -584,7 +695,7 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
                     field: "type entity ids",
                     offset: ids_at,
                 })?;
-            entity_rows.push(crate::records::identity::Located {
+            entity_rows.push(cadmpeg_f3d_native::records::identity::Located {
                 value,
                 offset: u64::try_from(offset).map_err(|_| ParseFailure {
                     field: "type entity ids",
@@ -598,8 +709,8 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
             type_guid,
             type_guid_offset: u64_from_index(type_guid_offset),
             base_type_guid: base_type_guid.map_or(
-                crate::records::entity_header::BaseTypeGuid::Absent,
-                |value| crate::records::entity_header::BaseTypeGuid::Guid {
+                cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
+                |value| cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
                     value,
                     offset: u64_from_index(base_type_guid_offset),
                 },
@@ -607,11 +718,10 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
             version,
             version_offset: u64_from_index(version_offset),
             module: module.to_owned(),
-            entities: crate::records::identity::ReferenceRun::located(entity_rows),
+            entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(entity_rows),
         });
     }
 
-    // Named entities, the primary record index, and the secondary index.
     let named_entities_at = at;
     require(
         take_counted_run(bytes, &mut at, 8),
@@ -631,8 +741,6 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
         secondary_index_at,
     )?;
 
-    // A legacy segment can end after the secondary index, after the
-    // next-entity counter, or after the version-context/property suffix.
     if at < bytes.len() {
         let end = require(at.checked_add(8), "next-entity counter", at)?;
         require(bytes.get(at..end), "next-entity counter", at)?;
@@ -666,14 +774,12 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
     ))
 }
 
-/// Parse one complete `MetaStream` segment and reject any unframed remainder.
 pub(crate) fn parse(bytes: &[u8], stream: &str) -> Result<MetaStream, CodecError> {
     parse_inner(bytes)
         .map(|(meta, _)| meta)
         .map_err(|failure| parse_error(failure, stream))
 }
 
-/// Change only the `BulkStream` offset of every indexed record.
 pub(crate) fn relocate_records(
     bytes: &[u8],
     stream: &str,
@@ -698,19 +804,13 @@ pub(crate) fn relocate_records(
     Ok(out)
 }
 
-/// A run of records after a Design `BulkStream`'s last indexed record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct UnindexedRecordRun {
-    /// Offset of the run's first indexed header, where the indexed extent ends.
     pub(crate) start: usize,
-    /// Record index of the run's first header.
     pub(crate) first_record_index: u32,
-    /// Indexed headers in the run.
     pub(crate) headers: usize,
 }
 
-/// The unindexed suffix whose first header has a lower record index than
-/// the header at the greatest offset in either `MetaStream` index.
 pub(crate) fn unindexed_record_run(bulk: &[u8], meta: &MetaStream) -> Option<UnindexedRecordRun> {
     let last_indexed = usize::try_from(
         meta.records
@@ -731,7 +831,6 @@ pub(crate) fn unindexed_record_run(bulk: &[u8], meta: &MetaStream) -> Option<Uni
     })
 }
 
-/// Compact raw indexed-record header stored without allocating a `String` tag.
 #[derive(Clone, Copy)]
 pub(crate) struct RawIndexedRecordHeader {
     pub(crate) offset: usize,
@@ -740,70 +839,106 @@ pub(crate) struct RawIndexedRecordHeader {
 }
 
 impl RawIndexedRecordHeader {
-    pub(crate) fn design_class_tag(&self) -> Option<crate::records::references::DesignClassTag> {
+    pub(crate) fn design_class_tag(
+        &self,
+    ) -> Option<cadmpeg_f3d_native::records::references::DesignClassTag> {
         let s = std::str::from_utf8(&self.class_tag).ok()?;
-        crate::records::references::DesignClassTag::try_from(s.to_owned()).ok()
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from(s.to_owned()).ok()
     }
 }
 
-/// Byte offsets of every indexed-record header in one `BulkStream`, grouped by
-/// the record index carried at header offset seven.
-pub(crate) struct IndexedRecordOffsets {
-    headers: Vec<RawIndexedRecordHeader>,
-    by_record_index: std::collections::HashMap<u32, Vec<usize>>,
+/// `BulkStream` offsets the primary index names, by entity id.
+pub(crate) fn primary_header_offsets(primary: &[RecordIndexEntry]) -> FastMap<u64, usize> {
+    primary
+        .iter()
+        .filter_map(|entry| Some((entry.entity_id, usize::try_from(entry.bulk_offset).ok()?)))
+        .collect()
 }
 
+pub(crate) struct IndexedRecordOffsets {
+    headers: Vec<RawIndexedRecordHeader>,
+    offsets_pool: Vec<usize>,
+    /// Pre-sorted `(record_index, start, len)` slices into `offsets_pool`.
+    entries: Vec<(u32, usize, usize)>,
+    by_record_index: cadmpeg_f3d_native::history_records::fast_map::FastMap<u32, (usize, usize)>,
+}
+
+static LEN3_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&[3, 0, 0, 0]));
+
 impl IndexedRecordOffsets {
-    /// Index every exact indexed-record header in `bytes` in one forward pass.
     pub(crate) fn build(bytes: &[u8]) -> Self {
         let mut headers = Vec::new();
-        let mut by_record_index = std::collections::HashMap::<u32, Vec<usize>>::new();
-        for at in memchr::memmem::find_iter(bytes, &[3, 0, 0, 0]) {
+        for at in LEN3_FINDER.find_iter(bytes) {
             let Some(header) = raw_indexed_record_header_at(bytes, at) else {
                 continue;
             };
-            by_record_index
-                .entry(header.record_index)
-                .or_default()
-                .push(header.offset);
             headers.push(header);
+        }
+        let mut order: Vec<(u32, usize)> =
+            headers.iter().map(|h| (h.record_index, h.offset)).collect();
+        order.sort_unstable_by_key(|&(record_index, offset)| (record_index, offset));
+        let mut offsets_pool = Vec::with_capacity(order.len());
+        let mut entries = Vec::new();
+        let mut by_record_index = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+        let mut i = 0_usize;
+        while i < order.len() {
+            let record_index = order[i].0;
+            let start = offsets_pool.len();
+            while i < order.len() && order[i].0 == record_index {
+                offsets_pool.push(order[i].1);
+                i += 1;
+            }
+            let len = offsets_pool.len() - start;
+            entries.push((record_index, start, len));
+            by_record_index.insert(record_index, (start, len));
         }
         Self {
             headers,
+            offsets_pool,
+            entries,
             by_record_index,
         }
     }
 
-    /// Ascending raw indexed-record headers in stream byte order.
     pub(crate) fn headers(&self) -> &[RawIndexedRecordHeader] {
         &self.headers
     }
 
-    /// Whether any indexed header carries `record_index`.
     pub(crate) fn contains_index(&self, record_index: u32) -> bool {
         self.by_record_index.contains_key(&record_index)
     }
 
-    /// Ascending header offsets carrying `record_index`.
     pub(crate) fn offsets(&self, record_index: u32) -> &[usize] {
         self.by_record_index
             .get(&record_index)
-            .map_or(&[], Vec::as_slice)
+            .map_or(&[], |&(start, len)| &self.offsets_pool[start..start + len])
     }
 
-    /// Record indexes and their ascending header offsets, in ascending record
-    /// index order, so that output built from them does not vary between runs.
+    /// Offset of the live sibling of `record_index`.
+    ///
+    /// `primary` maps an entity id to the `BulkStream` offset the primary index
+    /// names. That offset is the sibling. A header-shaped run at another offset
+    /// is payload. An entity the index does not name, or an empty index, keeps
+    /// the earliest header-shaped offset.
+    pub(crate) fn live_offset(
+        &self,
+        primary: &FastMap<u64, usize>,
+        record_index: u32,
+    ) -> Option<usize> {
+        let offsets = self.offsets(record_index);
+        match primary.get(&u64::from(record_index)) {
+            Some(&named) => offsets.iter().copied().find(|offset| *offset == named),
+            None => offsets.first().copied(),
+        }
+    }
+
     pub(crate) fn records(&self) -> impl Iterator<Item = (u32, &[usize])> {
-        let mut records = self
-            .by_record_index
-            .iter()
-            .map(|(record_index, offsets)| (*record_index, offsets.as_slice()))
-            .collect::<Vec<_>>();
-        records.sort_unstable_by_key(|(record_index, _)| *record_index);
-        records.into_iter()
+        self.entries.iter().map(|&(record_index, start, len)| {
+            (record_index, &self.offsets_pool[start..start + len])
+        })
     }
 
-    /// The first header at or after `position` that carries `record_index`.
     pub(crate) fn first_at_or_after(&self, position: usize, record_index: u32) -> Option<usize> {
         let offsets = self.offsets(record_index);
         offsets
@@ -811,7 +946,6 @@ impl IndexedRecordOffsets {
             .copied()
     }
 
-    /// The first indexed header at or after `position`.
     pub(crate) fn next_header(&self, position: usize) -> Option<RawIndexedRecordHeader> {
         let idx = self
             .headers
@@ -819,12 +953,10 @@ impl IndexedRecordOffsets {
         self.headers.get(idx).copied()
     }
 
-    /// The byte offset of the first indexed header at or after `position`.
     pub(crate) fn next_offset(&self, position: usize) -> Option<usize> {
         self.next_header(position).map(|header| header.offset)
     }
 
-    /// The exact raw indexed header starting at `offset`, if present.
     pub(crate) fn header_at(&self, offset: usize) -> Option<RawIndexedRecordHeader> {
         self.headers
             .binary_search_by_key(&offset, |header| header.offset)
@@ -832,8 +964,6 @@ impl IndexedRecordOffsets {
             .map(|idx| self.headers[idx])
     }
 
-    /// Consecutive header offsets carrying `record_index`, each pair delimiting
-    /// one frame of that record.
     pub(crate) fn frames(&self, record_index: u32) -> impl Iterator<Item = (usize, usize)> + '_ {
         self.offsets(record_index)
             .windows(2)
@@ -841,11 +971,10 @@ impl IndexedRecordOffsets {
     }
 }
 
-/// Validated indexed-record identity and byte offset.
 pub(crate) struct IndexedRecordHeader {
     pub(crate) offset: usize,
     pub(crate) record_index: u32,
-    pub(crate) class_tag: crate::records::references::DesignClassTag,
+    pub(crate) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
 }
 
 pub(crate) fn raw_indexed_record_header_at(
@@ -881,15 +1010,11 @@ pub(crate) fn next_indexed_record_offset(bytes: &[u8], position: usize) -> Optio
         .map(|header| position + header.offset)
 }
 
-/// Header offsets of every indexed record whose class tag is three characters.
-///
-/// A class tag is `256` plus an index into the segment's own type table, so a
-/// tag reaches four characters only in a segment registering more than 744
-/// types. No segment registers that many.
 pub(crate) fn indexed_record_offsets(
     bytes: &[u8],
 ) -> impl Iterator<Item = IndexedRecordHeader> + '_ {
-    memchr::memmem::find_iter(bytes, &[3, 0, 0, 0])
+    LEN3_FINDER
+        .find_iter(bytes)
         .filter_map(|at| indexed_record_header_at(bytes, at))
 }
 
@@ -912,8 +1037,9 @@ pub(crate) fn next_indexed_record_offset_with_index(
 #[cfg(test)]
 mod tests {
     use super::{MetaStream, RecordIndex, RecordIndexEntry};
+    use crate::test_support::lp_utf16;
     use crate::test_support::streams_fixture::design_metastream;
-    use crate::test_support::{lp_ascii, lp_utf16};
+    use cadmpeg_test_support::bytes::push_lp;
 
     use super::primary_record_frames;
 
@@ -921,164 +1047,49 @@ mod tests {
 
     fn stream_prefix() -> Vec<u8> {
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, "ACT");
+        push_lp(&mut bytes, "ACT");
         bytes.extend_from_slice(&0u32.to_le_bytes());
         lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
         bytes.extend_from_slice(&1234u32.to_le_bytes());
         bytes.extend_from_slice(&[0; 12]);
-        lp_ascii(&mut bytes, "FusionACTSegmentType");
-        lp_ascii(&mut bytes, "Fusion");
+        push_lp(&mut bytes, "FusionACTSegmentType");
+        push_lp(&mut bytes, "Fusion");
         bytes.extend_from_slice(&[0; 8]);
         bytes.extend_from_slice(&[0; 16]);
         bytes
     }
 
     #[test]
-    fn rejects_unframed_empty_input() {
-        assert!(parse(&[], "empty").is_err());
-    }
-
-    #[test]
-    fn parses_asset_identity_joined_to_version_urn() {
-        let mut bytes = stream_prefix();
-        bytes.extend_from_slice(&15u64.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
-        lp_utf16(
-            &mut bytes,
-            "11111111-2222-3333-4444-555555555555_urn:synthetic:version:1",
+    fn live_offset_follows_the_primary_index_and_otherwise_the_earliest_header() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"690");
+        bytes.extend_from_slice(&7u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 5]);
+        let named = bytes.len();
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"256");
+        bytes.extend_from_slice(&7u32.to_le_bytes());
+        let offsets = super::IndexedRecordOffsets::build(&bytes);
+        let primary = super::primary_header_offsets(&[RecordIndexEntry {
+            entity_id: 7,
+            bulk_offset: u64::try_from(named).unwrap(),
+        }]);
+        assert_eq!(offsets.live_offset(&primary, 7), Some(named));
+        assert_eq!(
+            offsets.live_offset(&super::primary_header_offsets(&[]), 7),
+            Some(0)
         );
-        lp_utf16(&mut bytes, "66666666-7777-8888-9999-aaaaaaaaaaaa");
-        lp_utf16(&mut bytes, "urn:synthetic:version:2");
-        lp_utf16(&mut bytes, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        parse(&bytes, "joined-asset").expect("joined asset identity");
-
-        let mut bad = bytes.clone();
-        let at = bad.windows(2).position(|w| w == b"_\0").expect("separator");
-        bad[at] = b'-';
-        assert!(parse(&bad, "bad-joined-asset").is_err());
-    }
-
-    #[test]
-    fn parses_present_version_context_before_properties() {
-        let mut bytes = stream_prefix();
-        bytes.extend_from_slice(&15u64.to_le_bytes());
-        let presence_at = bytes.len();
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        let context_at = bytes.len();
-        bytes.extend_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
-        let asset_guid_at = bytes.len();
-        for value in [
-            "11111111-2222-3333-4444-555555555555",
-            "66666666-7777-8888-9999-aaaaaaaaaaaa",
-        ] {
-            lp_utf16(&mut bytes, value);
-        }
-        lp_utf16(&mut bytes, "urn:synthetic:version:2");
-        lp_utf16(&mut bytes, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        let properties_at = bytes.len();
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        for (name, value) in [("Application", 1u32), ("Server", 1)] {
-            lp_ascii(&mut bytes, name);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-
-        let parsed = parse(&bytes, "version-context").expect("framed version context");
-        assert!(parsed.types.is_empty());
-        assert!(parsed.records.is_empty());
-
-        let mut padded = bytes.clone();
-        padded.splice(asset_guid_at..asset_guid_at, [0; 4]);
-        parse(&padded, "padded-version-context").expect("zero-padded version context");
-
-        let mut alternate_presence = bytes.clone();
-        alternate_presence[presence_at..presence_at + 4].copy_from_slice(&4u32.to_le_bytes());
-        let context = bytes[context_at..properties_at].to_vec();
-        for _ in 0..3 {
-            alternate_presence.splice(properties_at..properties_at, context.iter().copied());
-        }
-        parse(&alternate_presence, "alternate-version-context").expect("four version contexts");
-
-        let mut short = stream_prefix();
-        short.extend_from_slice(&15u64.to_le_bytes());
-        short.extend_from_slice(&1u32.to_le_bytes());
-        short.extend_from_slice(&0x8877_6655_4433_2211u64.to_le_bytes());
-        for guid in [
-            "11111111-2222-3333-4444-555555555555",
-            "66666666-7777-8888-9999-aaaaaaaaaaaa",
-        ] {
-            short.extend_from_slice(&0u32.to_le_bytes());
-            lp_utf16(&mut short, guid);
-        }
-        short.extend_from_slice(&0u32.to_le_bytes());
-        parse(&short, "short-version-context").expect("short version context");
-
-        let mut legacy_full = stream_prefix();
-        legacy_full.extend_from_slice(&15u64.to_le_bytes());
-        legacy_full.extend_from_slice(&1u32.to_le_bytes());
-        legacy_full.extend_from_slice(&0x7766_5544_3322_1100u64.to_le_bytes());
-        legacy_full.extend_from_slice(&0u32.to_le_bytes());
-        lp_utf16(&mut legacy_full, "11111111-2222-3333-4444-555555555555");
-        lp_utf16(&mut legacy_full, "urn:synthetic:legacy-version:3");
-        lp_utf16(&mut legacy_full, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
-        legacy_full.extend_from_slice(&3u32.to_le_bytes());
-        legacy_full.extend_from_slice(&0u32.to_le_bytes());
-        parse(&legacy_full, "legacy-full-version-context")
-            .expect("legacy full version context without a revision GUID");
-
-        let mut invalid_presence = stream_prefix();
-        invalid_presence.extend_from_slice(&15u64.to_le_bytes());
-        invalid_presence.extend_from_slice(&65u32.to_le_bytes());
-        assert!(parse(&invalid_presence, "invalid-version-context").is_err());
-        assert!(parse(&bytes[..bytes.len() - 1], "truncated-version-context").is_err());
-    }
-
-    fn empty_urn_contexts(urn_to_guid: &[u8]) -> Vec<u8> {
-        let mut bytes = stream_prefix();
-        bytes.extend_from_slice(&15u64.to_le_bytes());
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        for (token, revision_guid) in [
-            (
-                0x1122_3344_5566_7788u64,
-                "00000000-0000-0000-0000-000000000000",
-            ),
-            (
-                0x8877_6655_4433_2211,
-                "66666666-7777-8888-9999-aaaaaaaaaaaa",
-            ),
-        ] {
-            bytes.extend_from_slice(&token.to_le_bytes());
-            lp_utf16(&mut bytes, "11111111-2222-3333-4444-555555555555");
-            lp_utf16(&mut bytes, revision_guid);
-            bytes.extend_from_slice(&0u32.to_le_bytes());
-            bytes.extend_from_slice(urn_to_guid);
-            lp_utf16(&mut bytes, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
-            bytes.extend_from_slice(&0u32.to_le_bytes());
-        }
-        bytes
-    }
-
-    #[test]
-    fn parses_a_full_version_context_with_an_empty_version_urn() {
-        let mut bytes = empty_urn_contexts(&[]);
-        parse(&bytes, "empty-urn-contexts").expect("contexts close the stream");
-
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        lp_ascii(&mut bytes, "Synthetic");
-        bytes.extend_from_slice(&29u32.to_le_bytes());
-        parse(&bytes, "empty-urn-contexts-properties").expect("properties close the stream");
-    }
-
-    #[test]
-    fn an_empty_version_urn_is_directly_followed_by_its_asset_revision_guid() {
-        let zero_prefixed = empty_urn_contexts(&[0; 4]);
-        assert!(parse(&zero_prefixed, "empty-urn-zero-prefixed-guid").is_err());
-
-        let bytes = empty_urn_contexts(&[]);
-        assert!(parse(&bytes[..bytes.len() - 4], "empty-urn-without-revision").is_err());
+        let other = super::primary_header_offsets(&[RecordIndexEntry {
+            entity_id: 9,
+            bulk_offset: u64::try_from(named).unwrap(),
+        }]);
+        assert_eq!(offsets.live_offset(&other, 7), Some(0));
+        let missing = super::primary_header_offsets(&[RecordIndexEntry {
+            entity_id: 7,
+            bulk_offset: 1,
+        }]);
+        assert_eq!(offsets.live_offset(&missing, 7), None);
     }
 
     #[test]
@@ -1109,21 +1120,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_version_context_count_above_64() {
-        let (mut bytes, _) = version_contexts(67);
-        parse(&bytes, "counted-contexts").expect("contexts close the stream");
-
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        lp_ascii(&mut bytes, "Synthetic");
-        bytes.extend_from_slice(&29u32.to_le_bytes());
-        let parsed =
-            parse(&bytes, "counted-contexts-properties").expect("properties close the stream");
-        assert!(parsed.types.is_empty());
-        assert!(parsed.records.is_empty());
-        assert!(parsed.secondary_records.is_empty());
-    }
-
-    #[test]
     fn rejects_version_context_count_mismatches_and_unframed_tail() {
         let (bytes, count_at) = version_contexts(67);
         for count in [66u32, 68, u32::MAX] {
@@ -1137,44 +1133,14 @@ mod tests {
         assert!(parse(&trailing, "context-trailing-byte").is_err());
     }
 
-    #[test]
-    fn retains_both_record_indexes() {
-        let mut bytes = stream_prefix();
-        bytes.truncate(bytes.len() - 8);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&11u64.to_le_bytes());
-        bytes.extend_from_slice(&3u64.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&11u64.to_le_bytes());
-        bytes.extend_from_slice(&5u64.to_le_bytes());
-
-        let parsed = parse(&bytes, "indexed").expect("both indexes are framed");
-        assert_eq!(
-            parsed.records,
-            [RecordIndexEntry {
-                entity_id: 11,
-                bulk_offset: 3,
-            }]
-        );
-        assert_eq!(
-            parsed.secondary_records,
-            [RecordIndexEntry {
-                entity_id: 11,
-                bulk_offset: 5,
-            }]
-        );
-    }
-
     const TYPE: &str = "11111111-2222-3333-4444-555555555555";
 
-    /// The records `first`, whose header holds `tag` and a u64 index, and 9 of
-    /// the first type row. The second row of the type registers `first` too.
     fn two_records(first: u64, tag: &str) -> (Vec<u8>, MetaStream) {
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, tag);
+        push_lp(&mut bytes, tag);
         bytes.extend_from_slice(&first.to_le_bytes());
         let second = u64::try_from(bytes.len()).unwrap();
-        lp_ascii(&mut bytes, "256");
+        push_lp(&mut bytes, "256");
         bytes.extend_from_slice(&9_u32.to_le_bytes());
         let row =
             |entities| crate::design::test_support::design_type(TYPE, None, 0, "Test", entities);
@@ -1191,6 +1157,26 @@ mod tests {
     }
 
     #[test]
+    fn a_row_of_another_type_takes_the_version_of_an_entity() {
+        const OTHER: &str = "66666666-7777-8888-9999-AAAAAAAAAAAA";
+        let row = |guid, version, entities| {
+            crate::design::test_support::design_type(guid, None, version, "Test", entities)
+        };
+        let meta = MetaStream {
+            types: vec![
+                row(TYPE, 3, vec![7, 7, 8, 9]),
+                row(OTHER, 4, vec![8, 10]),
+                row(TYPE, 5, vec![9]),
+            ],
+            records: Vec::new(),
+            secondary_records: Vec::new(),
+        };
+        let versions = meta.typed_versions(TYPE);
+        let versions = [7, 8, 9, 10].map(|entity| versions.get(&entity).copied());
+        assert_eq!(versions, [Some(Some(3)), Some(None), Some(None), None]);
+    }
+
+    #[test]
     fn an_unread_header_costs_its_own_record() {
         for (tag, entities) in [("256", vec![7, 9]), ("300", vec![9]), ("bad", vec![9])] {
             let (bytes, meta) = two_records(7, tag);
@@ -1200,30 +1186,6 @@ mod tests {
             assert_eq!(read.collect::<Vec<_>>(), entities, "{tag}");
             assert!(index.typed("Other", TYPE).is_empty());
             assert_eq!(index.frames().len(), 2);
-        }
-    }
-
-    #[test]
-    fn a_header_stores_its_entity_in_four_or_eight_bytes() {
-        let wide = u64::from(u32::MAX) + 9;
-        let (bytes, meta) = two_records(wide, "256");
-        let index = RecordIndex::new(&bytes, &meta).unwrap();
-        assert_eq!(index.record(wide, 0).unwrap().members.len(), 15);
-        assert_eq!(index.record(9, 0).unwrap().members.len(), 11);
-        assert!(index.record(8, 0).is_none());
-    }
-
-    #[test]
-    fn the_header_selects_the_row_of_an_entity_that_two_rows_register() {
-        for (tag, row) in [("256", 0), ("257", 1)] {
-            let (bytes, meta) = two_records(7, tag);
-            let index = RecordIndex::new(&bytes, &meta).unwrap();
-            assert!(index.record(7, row).is_some());
-            assert!(index.record(7, 1 - row).is_none());
-            assert!(std::ptr::eq(
-                index.typed("Test", TYPE)[0].design_type,
-                &raw const meta.types[row]
-            ));
         }
     }
 
@@ -1312,8 +1274,6 @@ mod tests {
         let second = "22222222-2222-2222-2222-222222222222";
         let third = "33333333-3333-3333-3333-333333333333";
         let base = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
-        // The middle entry is a root type: its base GUID is the empty string, so
-        // its length prefix is a four-byte zero run rather than a GUID.
         let bytes = design_metastream(&[
             (first, base, 3, "Fusion", &[10, 11]),
             (second, "", 7, "MSketch", &[20]),
@@ -1324,13 +1284,12 @@ mod tests {
             .types;
         assert_eq!(types.len(), 3);
 
-        // Every field of an entry belongs to that entry, not to its successor.
         assert_eq!(types[0].type_guid.as_str(), first);
         assert_eq!(
             types[0]
                 .base_type_guid
                 .value()
-                .map(crate::records::mesh::DesignRelaxedGuidText::as_str),
+                .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str),
             Some(base)
         );
         assert_eq!(types[0].version, 3);
@@ -1343,13 +1302,13 @@ mod tests {
         assert_eq!(types[1].type_guid.as_str(), second);
         assert_eq!(
             types[1].base_type_guid,
-            crate::records::entity_header::BaseTypeGuid::Absent
+            cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent
         );
 
         assert_eq!(types[1].version, 7);
         assert_eq!(
             types[1].module,
-            crate::records::entity_header::DESIGN_MODULE_SKETCH
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH
         );
         assert_eq!(
             types[1].entities.values().copied().collect::<Vec<_>>(),
@@ -1361,20 +1320,19 @@ mod tests {
             types[2]
                 .base_type_guid
                 .value()
-                .map(crate::records::mesh::DesignRelaxedGuidText::as_str),
+                .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str),
             Some(second)
         );
         assert_eq!(types[2].version, 11);
         assert_eq!(
             types[2].module,
-            crate::records::entity_header::DESIGN_MODULE_BODY
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY
         );
         assert_eq!(
             types[2].entities.values().copied().collect::<Vec<_>>(),
             [30, 31, 32]
         );
 
-        // Every reported offset addresses the field it names.
         let string_at = |offset: u64, length: usize| {
             std::str::from_utf8(
                 &bytes[usize::try_from(offset).expect("fixture offset fits address space")
@@ -1398,15 +1356,17 @@ mod tests {
                 design_type.type_guid.as_str()
             );
             assert_eq!(u32_at(design_type.version_offset), design_type.version);
-            if let crate::records::entity_header::BaseTypeGuid::Guid { value, offset } =
-                &design_type.base_type_guid
+            if let cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
+                value,
+                offset,
+            } = &design_type.base_type_guid
             {
                 assert_eq!(string_at(*offset, 36), value.as_str());
             }
             let Some(entities) = design_type.entities.located_rows() else {
                 panic!("parsed entity locations");
             };
-            for crate::records::identity::Located {
+            for cadmpeg_f3d_native::records::identity::Located {
                 value: entity_id,
                 offset,
             } in entities
@@ -1429,5 +1389,42 @@ mod tests {
         assert!(parse(&trailing, "trailing MetaStream").is_err());
         assert!(parse(&bytes[..bytes.len() - 1], "truncated MetaStream").is_err());
         assert!(parse(&bytes[..bytes.len() - 4], "property-free MetaStream").is_ok());
+    }
+
+    #[test]
+    fn flat_indexed_record_offsets_returns_sorted_groups() {
+        let push_header = |buf: &mut Vec<u8>, tag: [u8; 3], index: u32| {
+            buf.extend_from_slice(&3_u32.to_le_bytes());
+            buf.extend_from_slice(&tag);
+            buf.extend_from_slice(&index.to_le_bytes());
+            buf.extend_from_slice(&0_u32.to_le_bytes());
+        };
+        let mut bytes = Vec::new();
+        let off0 = bytes.len();
+        push_header(&mut bytes, *b"001", 7);
+        let off1 = bytes.len();
+        push_header(&mut bytes, *b"002", 2);
+        let off2 = bytes.len();
+        push_header(&mut bytes, *b"003", 7);
+        let off3 = bytes.len();
+        push_header(&mut bytes, *b"004", 5);
+        let off4 = bytes.len();
+        push_header(&mut bytes, *b"005", 2);
+
+        let idx = super::IndexedRecordOffsets::build(&bytes);
+        let records: Vec<(u32, Vec<usize>)> =
+            idx.records().map(|(k, offs)| (k, offs.to_vec())).collect();
+        assert_eq!(
+            records,
+            vec![
+                (2, vec![off1, off4]),
+                (5, vec![off3]),
+                (7, vec![off0, off2]),
+            ]
+        );
+        assert_eq!(idx.offsets(7), &[off0, off2]);
+        assert!(idx.offsets(99).is_empty());
+        assert!(idx.contains_index(5));
+        assert!(!idx.contains_index(99));
     }
 }

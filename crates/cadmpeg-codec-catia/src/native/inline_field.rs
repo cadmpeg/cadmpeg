@@ -136,9 +136,7 @@ fn incidence(
 ) -> InlineIncidence {
     let target = records.get(&source.identity);
     let reference = if source.identity == super::NULL_ENTITY_ID {
-        CatiaEntityReference::Null {
-            entity_id: source.identity,
-        }
+        CatiaEntityReference::null(source.identity)
     } else {
         CatiaEntityReference::resolved_or_unresolved(
             source.identity,
@@ -157,7 +155,6 @@ fn incidence(
     }
 }
 
-/// Bind strict bodies in their complete paired graph; never assign ordinary head roles.
 pub(crate) fn derive(
     graphs: &[CatiaObjectGraph],
     entities: &[CatiaEntityRecord],

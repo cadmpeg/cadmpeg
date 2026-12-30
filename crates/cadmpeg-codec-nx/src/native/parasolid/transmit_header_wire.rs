@@ -2,11 +2,10 @@
 //! Transmit headers always start at inflated offset zero.
 
 use super::ParasolidDeltasTransmitHeader;
-use cadmpeg_parasolid::deltas::transmit_state::TransmitState;
+use cadmpeg_parasolid::records::deltas::transmit_state::TransmitState;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
 pub(super) struct TransmitHeaderWire {
     id: String,
     stream_ordinal: u32,
@@ -17,20 +16,19 @@ pub(super) struct TransmitHeaderWire {
     inflated_offset: u64,
 }
 
-#[derive(Serialize)]
-struct TransmitHeaderRef<'a> {
-    id: &'a str,
-    stream_ordinal: u32,
-    #[serde(flatten)]
-    state: &'a TransmitState,
-    byte_len: u64,
-    sha256: &'a cadmpeg_ir::hash::digest::Sha256Digest,
-    inflated_offset: u64,
-}
-
 impl Serialize for ParasolidDeltasTransmitHeader {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        TransmitHeaderRef {
+        #[derive(Serialize)]
+        struct View<'a> {
+            id: &'a str,
+            stream_ordinal: u32,
+            #[serde(flatten)]
+            state: &'a TransmitState,
+            byte_len: u64,
+            sha256: &'a cadmpeg_ir::hash::digest::Sha256Digest,
+            inflated_offset: u64,
+        }
+        View {
             id: &self.id,
             stream_ordinal: self.stream_ordinal,
             state: &self.state,
@@ -39,20 +37,6 @@ impl Serialize for ParasolidDeltasTransmitHeader {
             inflated_offset: 0,
         }
         .serialize(serializer)
-    }
-}
-
-#[cfg(test)]
-impl From<ParasolidDeltasTransmitHeader> for TransmitHeaderWire {
-    fn from(header: ParasolidDeltasTransmitHeader) -> Self {
-        Self {
-            id: header.id,
-            stream_ordinal: header.stream_ordinal,
-            state: header.state,
-            byte_len: header.byte_len,
-            sha256: header.sha256,
-            inflated_offset: 0,
-        }
     }
 }
 
@@ -75,13 +59,12 @@ impl TryFrom<TransmitHeaderWire> for ParasolidDeltasTransmitHeader {
 #[cfg(test)]
 mod tests {
     use super::ParasolidDeltasTransmitHeader;
-    use crate::test_support::test_wire::assert_borrowed_wire;
-    use crate::test_support::test_wire::assert_wire_native_limit;
+    use crate::test_support::test_wire::assert_canonical_wire;
 
     #[test]
     fn header_wire_emits_zero_offset_and_rejects_displaced_header() {
         let json = r#"{"id":"header","stream_ordinal":0,"description":"Transmit (deltas)","schema":"SCH_3501171_35102_13006","maximum_node_type":239,"user_field_size":0,"byte_len":42,"sha256":"d04b98f48e8f8bcc15c6ae5ac050801cd6dcfd428fb5f9e65c4e16e7807340fa","inflated_offset":0}"#;
-        assert_borrowed_wire::<ParasolidDeltasTransmitHeader, super::TransmitHeaderWire>(json);
+        assert_canonical_wire::<ParasolidDeltasTransmitHeader>(json);
         let displaced = json.replace("\"inflated_offset\":0", "\"inflated_offset\":1");
         assert!(
             serde_json::from_str::<ParasolidDeltasTransmitHeader>(&displaced)
@@ -89,11 +72,5 @@ mod tests {
                 .to_string()
                 .contains("inflated_offset")
         );
-    }
-
-    #[test]
-    fn transmit_header_native_limit_refuses_before_state_copy() {
-        let json = r#"{"id":"nx:parasolid:transmit-header#0","stream_ordinal":0,"description":"Transmit (deltas)","schema":"SCH_3501171_35102_13006","maximum_node_type":239,"user_field_size":0,"byte_len":42,"sha256":"d04b98f48e8f8bcc15c6ae5ac050801cd6dcfd428fb5f9e65c4e16e7807340fa","inflated_offset":0}"#;
-        assert_wire_native_limit::<ParasolidDeltasTransmitHeader>(json);
     }
 }

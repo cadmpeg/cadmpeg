@@ -19,15 +19,14 @@ use cadmpeg_core::serde_erase::json;
 
 fn line_side(origin: Point2, direction: Point2) -> IntcurveSupportSide {
     IntcurveSupportSide {
-        surface: None,
         pcurve: Some(SupportPcurve::new(
             PcurveGeometry::Line(LinePcurve::try_new(origin, direction).expect("line")),
             None,
         )),
+        ..IntcurveSupportSide::new()
     }
 }
 
-/// The direction of a side's line pcurve.
 fn line_direction(side: &IntcurveSupportSide) -> Point2 {
     match &side.pcurve.as_ref().expect("pcurve").geometry {
         PcurveGeometry::Line(line) => *line.direction().as_raw(),
@@ -113,9 +112,6 @@ fn definitions() -> Vec<ProceduralCurveDefinition> {
     ]
 }
 
-/// Each family restates its context on `-t`: the interval `[1, 4]` becomes
-/// `[-4, -1]`, the discontinuity `2` becomes `-2`, and each line pcurve runs
-/// in the opposite direction. A second reversal restores the definition.
 #[test]
 fn context_families_reverse_about_zero_and_back() {
     let assert_context = |context: &IntcurveSupportContext| {
@@ -231,4 +227,127 @@ fn a_spring_support_on_an_offset_pcurve_reverses() {
     assert_eq!(offset.distance().get(), -0.25);
     definition.reverse_support_contexts().expect("reversible");
     assert_eq!(definition, original);
+}
+
+#[test]
+fn projection_deformable_and_context_first_spring_reverse_support_contexts() {
+    use crate::geometry::curve_payloads::{DeformableCurveConstruction, ProjectionCurvePayload};
+    use crate::geometry::procedural_curves::{DeformableCurveData, DeformableCurveSource};
+    use crate::geometry::surface_curves::{ProjectionTail, SpringPcurve, SpringSupport};
+
+    let form = CacheFirstCurveForm {
+        revision: PositiveI64::new(22_800).expect("revision"),
+        cache: RevisionCacheForm::Parameterization(CacheFirstCurveParameterization {
+            interval: [Some(1.0), Some(4.0)],
+            closed_form: 0,
+        }),
+        support_bounds: [[None; 4]; 2],
+        solved_range: [Some(1.5), None],
+        extension: 0,
+    };
+    let source = CurveId::mint("test:model:curve#source").expect("curve");
+    let mut projection = ProceduralCurveDefinition::Projection(
+        ProjectionCurvePayload::try_new(
+            context(),
+            false,
+            source.clone(),
+            ProjectionTail::EarlyClose { flag: false },
+            None,
+        )
+        .expect("projection"),
+    );
+    projection.reverse_support_contexts().expect("reversible");
+    let ProceduralCurveDefinition::Projection(payload) = &projection else {
+        panic!("projection");
+    };
+    assert_eq!(
+        payload.context().parameter_range().endpoints(),
+        [-4.0, -1.0]
+    );
+    assert_eq!(
+        line_direction(&payload.context().sides()[0]),
+        Point2::new(-1.0, 0.5)
+    );
+
+    let mut deformable = ProceduralCurveDefinition::Deformable(
+        DeformableCurveConstruction::try_new(
+            context(),
+            form,
+            DeformableCurveSource::Curve { curve: source },
+            [None, None],
+            DeformableCurveData::VectorField {
+                vectors: [Vector3::new(0.0, 0.0, 1.0); 4],
+                parameter_pairs: Vec::new(),
+            },
+        )
+        .expect("deformable"),
+    );
+    deformable.reverse_support_contexts().expect("reversible");
+    let ProceduralCurveDefinition::Deformable(payload) = &deformable else {
+        panic!("deformable");
+    };
+    assert_eq!(
+        payload.context().parameter_range().endpoints(),
+        [-4.0, -1.0]
+    );
+    assert_eq!(
+        payload.cache_first().solved_range,
+        [None, FiniteReal::new(-1.5)]
+    );
+
+    let mut spring = ProceduralCurveDefinition::Spring(
+        SpringCurvePayload::try_new(
+            SpringLayout::ContextFirst {
+                supports: [
+                    SpringSupport::Ranges([[0.0, 1.0], [0.0, 1.0]]),
+                    SpringSupport::Ranges([[0.0, 1.0], [0.0, 1.0]]),
+                ],
+                first_pcurve: Box::new(SpringPcurve::Pcurve(PcurveGeometry::Line(
+                    LinePcurve::try_new(Point2::new(0.5, 1.0), Point2::new(1.0, -0.5))
+                        .expect("line"),
+                ))),
+                second_pcurve: Some(PcurveGeometry::Line(
+                    LinePcurve::try_new(Point2::new(2.0, 0.0), Point2::new(0.0, 1.0))
+                        .expect("line"),
+                )),
+                parameter_range: [1.0, 4.0],
+                discontinuities: [vec![2.0], vec![], vec![]],
+                discontinuity_flag: false,
+                cache: None,
+            },
+            0,
+        )
+        .expect("context-first spring"),
+    );
+    spring.reverse_support_contexts().expect("reversible");
+    let ProceduralCurveDefinition::Spring(payload) = &spring else {
+        panic!("spring");
+    };
+    assert_eq!(
+        payload.support_context().parameter_range().endpoints(),
+        [-4.0, -1.0]
+    );
+    let SpringLayout::ContextFirst {
+        first_pcurve,
+        second_pcurve,
+        parameter_range,
+        discontinuities,
+        ..
+    } = payload.layout()
+    else {
+        panic!("context-first spring");
+    };
+    assert_eq!(parameter_range.endpoints(), [-4.0, -1.0]);
+    assert_eq!(
+        FiniteReal::raw_lanes(discontinuities),
+        [vec![-2.0], vec![], vec![]]
+    );
+    let SpringPcurve::Pcurve(PcurveGeometry::Line(first_line)) = first_pcurve.as_ref() else {
+        panic!("first line");
+    };
+    assert_eq!(*first_line.direction().as_raw(), Point2::new(-1.0, 0.5));
+    let Some(PcurveGeometry::Line(second_line)) = second_pcurve.as_ref() else {
+        panic!("second line");
+    };
+    assert_eq!(*second_line.direction().as_raw(), Point2::new(-0.0, -1.0));
 }

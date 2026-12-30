@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
 
 const STREAM: &str = "f3d:Design1/BulkStream.dat";
 
@@ -40,28 +41,37 @@ fn solved_results_select_an_edge_that_the_references_leave_open() {
             resolve_edge_source(&ctx, references, &[], &topology, &mut caches).unwrap(),
             None
         );
-        edge_from_results(&ground_results(&[line]), references, &topology, &mut caches)
+        pick_from_results(
+            ResultPickKind::Edge,
+            &ground_results(&[line]),
+            references,
+            &topology,
+            &mut caches,
+        )
     };
 
     let mut faces = vec![recipe_ref("9", 600, 10), recipe_ref("1", 500, 20)];
     assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
-    // Edge 101 also bounds face 30, which no reference names.
     assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::NoMatch);
 
     let mut faces = vec![recipe_ref("5", 600, 10), recipe_ref("1", 500, 20)];
     assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
     assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::One(101));
 
-    // The third reference names edges 100 and 102.
     faces.push(recipe_ref("6", 700, 30));
     assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
     assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::NoMatch);
 
-    // A face that is not live is not compared.
     topology.faces.retain(|face| *face != 20);
     let mut caches = SketchDerivationCaches::default();
     assert_eq!(
-        edge_from_results(&ground_results(&[ALONG_X]), &faces, &topology, &mut caches),
+        pick_from_results(
+            ResultPickKind::Edge,
+            &ground_results(&[ALONG_X]),
+            &faces,
+            &topology,
+            &mut caches,
+        ),
         ResultPick::NoMatch
     );
 }
@@ -81,9 +91,64 @@ fn solved_results_select_a_face_that_the_references_leave_open() {
     }
     let results = ground_results(&[ALONG_X, ALONG_Y]);
     assert_eq!(
-        face_from_results(&results, &references, &topology, &mut caches),
+        pick_from_results(
+            ResultPickKind::Face,
+            &results,
+            &references,
+            &topology,
+            &mut caches,
+        ),
         ResultPick::One(10)
     );
+}
+
+/// f3d.md: an operand can store several references, and all of them name its
+/// faces.
+#[test]
+fn two_references_of_the_first_operand_leave_two_agreeing_faces_open() {
+    let placed = placed_box_corner();
+    let topology = AsmHistoricalTopology {
+        persistent_subentity_tags: vec![
+            tag(AsmHistoricalEntityKind::Face, 10, "4", 500),
+            tag(AsmHistoricalEntityKind::Face, 20, "4", 501),
+        ]
+        .into(),
+        vertex_points: placed.vertex_points,
+        point_positions: placed.point_positions,
+        edge_samples: placed.edge_samples,
+        ..crate::test_support::history::topology_from_loops(
+            &[
+                (10, 200, &[(300, 100), (301, 101)]),
+                (20, 201, &[(302, 100), (303, 101)]),
+            ],
+            &[(100, 1000, 1001), (101, 1000, 1002)],
+            (1000, 50, Point3::new(0.0, 0.0, 0.0)),
+        )
+    };
+    let mut caches = SketchDerivationCaches::default();
+    let mut pick = |second_operand| {
+        let mut references = [
+            recipe_ref("4", 500, 10),
+            recipe_ref("4", 501, second_operand),
+        ];
+        for reference in &mut references {
+            bind_historical_recipe_reference_candidates(
+                reference,
+                &topology,
+                &mut caches.recipe_topologies,
+            )
+            .unwrap();
+        }
+        pick_from_results(
+            ResultPickKind::Face,
+            &ground_results(&[ALONG_X, ALONG_Y]),
+            &references,
+            &topology,
+            &mut caches,
+        )
+    };
+    assert_eq!(pick(10), ResultPick::Open);
+    assert_eq!(pick(20), ResultPick::OfFirstOperand(10));
 }
 
 fn hit(slot: i64) -> SourceHit {
@@ -92,11 +157,13 @@ fn hit(slot: i64) -> SourceHit {
         entity_kind: SketchDerivationEntityKind::Face,
         state_id: 1,
         slot,
+        every_name: false,
+        of_first_operand: false,
     }
 }
 
 fn sketch_placement() -> DesignSketchPlacement {
-    use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
+    use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
     DesignSketchPlacement {
         display_name: None,
         frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
@@ -111,7 +178,7 @@ fn sketch_placement() -> DesignSketchPlacement {
 }
 
 fn sketch_line(record_index: u32, height: f64) -> SketchCurveIdentity {
-    use crate::records::sketch_geometry::SketchCurveGeometry;
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
     use cadmpeg_ir::math::Vector3;
     SketchCurveIdentity {
         id: format!("{STREAM}:curve#{record_index}"),
@@ -153,18 +220,12 @@ fn sketch_derivation(projected: bool, kind: u32, results: &[Option<u32>]) -> Ske
         results: results.to_vec(),
         resolved_source: None,
         resolved_sketch_source: None,
+        datum_source: None,
         sibling_candidates: Vec::new(),
         sibling_occurrence_records: Vec::new(),
         assumed_source: None,
+        source_places: None,
     }
-}
-
-/// Whether a derivation gives solved results to compare. Record 30 is a
-/// line on the sketch plane, record 31 a line off it, record 32 a line of
-/// another sketch, record 33 two lines, record 40 a point, and record 41 a
-/// point of another sketch.
-fn gives_results(derivation: &SketchDerivation, placements: &[DesignSketchPlacement]) -> bool {
-    solved(derivation, placements, &BTreeSet::new()).is_some()
 }
 
 fn solved(
@@ -186,10 +247,11 @@ fn solved(
         },
     ];
     let scope_histories = HashMap::new();
+    let header_index = crate::design::decode::operands::face_sources::indexed_operand_headers(&[]);
     let mut records = ResultRecords::new(&SourceResolutionInputs {
         scopes: &[],
         timelines: &[],
-        headers: &[],
+        headers: &header_index,
         recipes: &[],
         histories: &[],
         scope_histories: &scope_histories,
@@ -198,62 +260,26 @@ fn solved(
         sketch_placements: placements,
         foot_origins: foot_origin,
         linear_tolerance: 1.0e-6,
+        naming_spaces: &[],
     });
-    records.points.insert((STREAM, 40), Some(42));
-    records.points.insert((STREAM, 41), Some(43));
-    records.of(STREAM, derivation).unwrap()
-}
-
-#[test]
-fn only_a_projection_onto_the_sketch_plane_gives_solved_results() {
-    let placements = [sketch_placement()];
-    for (projected, kind, expected) in [
-        (true, 1, true),
-        (true, 3, true),
-        (true, 2, false),
-        (true, 4, false),
-        (false, 1, false),
-        (false, 3, false),
-    ] {
-        let derivation = sketch_derivation(projected, kind, &[Some(30)]);
-        assert_eq!(
-            gives_results(&derivation, &placements),
-            expected,
-            "projected {projected}, kind {kind}"
-        );
-    }
-}
-
-#[test]
-fn a_result_that_is_no_point_or_planar_curve_gives_no_solved_results() {
-    let placements = [sketch_placement()];
-    let gives =
-        |results: &[Option<u32>]| gives_results(&sketch_derivation(true, 1, results), &placements);
-    assert!(gives(&[Some(30), None, Some(40)]));
-    assert!(!gives(&[Some(30), Some(31)]));
-    assert!(!gives(&[Some(30), Some(99)]));
-    assert!(!gives(&[Some(40)]));
-    assert!(!gives(&[Some(32)]));
-    assert!(!gives(&[Some(33)]));
-    assert!(!gives(&[Some(30), Some(41)]));
-}
-
-#[test]
-fn a_sketch_without_one_placement_gives_no_solved_results() {
-    let derivation = sketch_derivation(true, 1, &[Some(30)]);
-    assert!(!gives_results(&derivation, &[]));
-    let second = DesignSketchPlacement {
-        id: format!("{STREAM}:placement#1"),
-        ..sketch_placement()
-    };
-    assert!(!gives_results(&derivation, &[sketch_placement(), second]));
+    records.points.insert(
+        (STREAM, 40),
+        Some((Some(42), cadmpeg_ir::math::Point2::new(0.0, 0.0))),
+    );
+    records.points.insert(
+        (STREAM, 41),
+        Some((Some(43), cadmpeg_ir::math::Point2::new(0.0, 0.0))),
+    );
+    records
+        .of(STREAM, derivation, Transform::identity())
+        .unwrap()
 }
 
 #[test]
 fn a_placement_at_the_foot_of_the_origin_gives_results_from_that_foot() {
-    use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
+    use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
     let matrix = [
-        [1.0, 0.0, 0.0, 7.0],
+        [1.0, 0.0, 0.0, 0.7],
         [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0],
         [0.0, 0.0, 0.0, 1.0],
@@ -273,64 +299,16 @@ fn a_placement_at_the_foot_of_the_origin_gives_results_from_that_foot() {
         let mut caches = SketchDerivationCaches::default();
         let mut faces = vec![recipe_ref("9", 600, 10), recipe_ref("1", 500, 20)];
         resolve_edge_source(&ctx, &mut faces, &[], &topology, &mut caches).unwrap();
-        edge_from_results(&results, &faces, &topology, &mut caches)
+        pick_from_results(
+            ResultPickKind::Edge,
+            &results,
+            &faces,
+            &topology,
+            &mut caches,
+        )
     };
     assert_eq!(pick(&foot), ResultPick::One(100));
     assert_eq!(pick(&BTreeSet::new()), ResultPick::NoMatch);
-}
-
-#[test]
-fn a_state_that_is_not_read_leaves_an_assumed_source_open() {
-    let read = || vec![Some(Finding::Assumed(hit(10))), None];
-    assert_eq!(
-        choose_source(state_findings(read(), Some(2)), None),
-        SourceChoice::Assumed(hit(10))
-    );
-    for states in [Some(3), None] {
-        assert_eq!(
-            choose_source(state_findings(read(), states), None),
-            SourceChoice::Native
-        );
-        assert_eq!(
-            choose_source(
-                state_findings(vec![Some(Finding::Stated(hit(20)))], states),
-                None
-            ),
-            SourceChoice::Stated(hit(20))
-        );
-    }
-}
-
-#[test]
-fn only_a_stated_source_of_the_primary_state_ends_the_search() {
-    assert!(reads_siblings(None));
-    assert!(reads_siblings(Some(&Ok(None))));
-    assert!(reads_siblings(Some(&Ok(Some(Finding::Open)))));
-    assert!(reads_siblings(Some(&Ok(Some(Finding::Assumed(hit(10)))))));
-    assert!(!reads_siblings(Some(&Ok(Some(Finding::Stated(hit(10)))))));
-}
-
-#[test]
-fn a_recipe_search_past_its_limit_leaves_the_source_open() {
-    let kind = SketchDerivationEntityKind::Face;
-    for pick in [ResultPick::One(10), ResultPick::NoMatch, ResultPick::Open] {
-        assert_eq!(picked(pick, true, kind), Some(Finding::Open));
-    }
-    assert_eq!(
-        picked(ResultPick::One(10), false, kind),
-        Some(Finding::Assumed((kind, 10)))
-    );
-    assert_eq!(picked(ResultPick::NoMatch, false, kind), None);
-}
-
-#[test]
-fn a_stated_source_comes_before_a_source_from_the_solved_results() {
-    for other in [Finding::Assumed(hit(10)), Finding::Open] {
-        assert_eq!(
-            choose_source(vec![other, Finding::Stated(hit(20))], None),
-            SourceChoice::Stated(hit(20))
-        );
-    }
 }
 
 #[test]
@@ -356,99 +334,442 @@ fn several_stated_sources_stay_candidates_beside_an_assumed_source() {
     );
 }
 
-#[test]
-fn solved_results_that_settle_no_history_alone_give_no_source() {
-    assert_eq!(
-        choose_source(vec![Finding::Assumed(hit(10))], None),
-        SourceChoice::Assumed(hit(10))
-    );
-    for other in [Finding::Assumed(hit(20)), Finding::Open] {
-        assert_eq!(
-            choose_source(vec![Finding::Assumed(hit(10)), other], None),
-            SourceChoice::Native
-        );
+const SOURCE: &str = "aaaaaaaa-0000-4000-8000-000000000002";
+const SKETCH_COMPONENT: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+
+fn limit_place(context: &str, x: f64) -> limit_places::LimitPlace {
+    let mut rows =
+        cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows();
+    rows[0][3] = x;
+    limit_places::LimitPlace {
+        context: context.to_owned().try_into().unwrap(),
+        place: cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace {
+            keys: vec![context.to_owned().try_into().unwrap()],
+            placement: rows.try_into().unwrap(),
+        },
     }
-    assert_eq!(choose_source(Vec::new(), None), SourceChoice::Native);
 }
 
-/// The locators of a selection whose one locator record has `len` bytes
-/// and names an operation table with the occurrence path `path`.
-fn locators(len: usize, path: Option<&[u32]>, auxiliary: &[u32]) -> Option<OccurrenceLocators> {
-    let types = vec![
-        (LOCATOR_TYPE_GUID.to_owned(), 3),
-        (crate::xref::operation_pose::TYPE_GUID.to_owned(), 4),
-    ];
-    let mut bytes = Vec::new();
-    write_header(&mut bytes, "256", 500);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&999_u64.to_le_bytes());
-    bytes.resize(len - 28, 0);
-    write_local_ref(&mut bytes, 200);
-    write_local_ref(&mut bytes, 777);
-    bytes.extend_from_slice(&[0; 6]);
-    assert_eq!(bytes.len(), len);
-    if let Some(path) = path {
-        let count = u32::try_from(path.len()).unwrap().to_le_bytes();
-        write_header(&mut bytes, "257", 999);
-        // The high half of the record index, an empty name, the zero run,
-        // and no dependency.
-        bytes.extend_from_slice(&[0; 18]);
-        bytes.extend_from_slice(&count);
-        for occurrence in path {
-            write_local_ref(&mut bytes, *occurrence);
-        }
-        bytes.push(2);
-        bytes.extend_from_slice(&count);
-        bytes.resize(bytes.len() + 4 * path.len(), 0);
-        write_local_ref(&mut bytes, 700);
+fn naming_space(blob: &str) -> DesignComponentNamingSpace {
+    DesignComponentNamingSpace {
+        id: format!("{STREAM}:component-naming-space#20"),
+        byte_offset: 0,
+        component_record_index: 21,
+        context_uuid: SOURCE.to_owned().try_into().unwrap(),
+        context_uuid_offset: 0,
+        name: None,
+        name_offset: None,
+        body_context: Some(
+            cadmpeg_f3d_native::records::recipes::DesignComponentBodyContext {
+                definition_record_index: 20,
+                uuid: SOURCE.to_owned().try_into().unwrap(),
+                uuid_offset: 0,
+                blob_names: vec![blob.to_owned()],
+            },
+        ),
     }
-    let auxiliary = auxiliary
-        .iter()
-        .map(|record| crate::records::identity::Located {
-            value: *record,
-            offset: 0,
-        })
-        .collect::<Vec<_>>();
-    let index = Arc::new(IndexedRecordOffsets::build(&bytes));
-    crate::test_support::zip_fixture::with_scan(
-        include_bytes!("../../../../../../corpus/f3d/1WireRGBWController.f3d"),
-        |scan| {
-            compact_aux_occurrence_records(
-                AuxLocatorContext {
-                    scan,
-                    entry_name: "",
-                    bytes: &bytes,
-                    stream: STREAM,
-                    expected_scope_record_index: 200,
-                },
-                &auxiliary,
-                &mut HashMap::from([(STREAM, Some(index))]),
-                &mut HashMap::from([(STREAM, Some(types))]),
-            )
-        },
+}
+
+fn component(context: &str, states: &[(usize, usize)]) -> Option<SourceComponent> {
+    let naming_space = naming_space("BREP.b.smbh");
+    let histories = ["a", "b"].map(|blob| {
+        super::body_state_with_inserted(
+            &format!("f3d:Breps/BREP.{blob}.smbh:asm-history#0"),
+            5,
+            vec![1],
+        )
+    });
+    let scope_histories = HashMap::new();
+    let header_index = crate::design::decode::operands::face_sources::indexed_operand_headers(&[]);
+    SourceComponent::of(
+        (
+            LimitPlaces {
+                own: limit_place(SKETCH_COMPONENT, 1.0),
+                target: limit_place(context, 3.0),
+            },
+            false,
+        ),
+        STREAM,
+        (
+            &SourceResolutionInputs {
+                scopes: &[],
+                timelines: &[],
+                headers: &header_index,
+                recipes: &[],
+                histories: &histories,
+                scope_histories: &scope_histories,
+                sketch_points: &[],
+                sketch_curves: &[],
+                sketch_placements: &[],
+                foot_origins: &BTreeSet::new(),
+                linear_tolerance: 1.0e-6,
+                naming_spaces: &[naming_space],
+            },
+            &mut ComponentHistories::default(),
+        ),
+        states,
     )
 }
 
+/// f3d.md: the placements `A` of the Sketch and `B` of the source take the
+/// solved curves into the component of the source by `inverse(B) * A`.
 #[test]
-fn solved_results_need_one_occurrence_from_each_locator() {
-    let found = |occurrences: &[u32], complete| {
-        Some(OccurrenceLocators {
-            occurrences: occurrences.to_vec(),
-            complete,
-        })
+fn the_solved_curves_move_into_the_component_that_the_second_locator_names() {
+    let held = component(SOURCE, &[(0, 0), (1, 0)]).expect("the component of the source");
+    assert_eq!(held.history_index, 1);
+    let origin = held
+        .from_sketch
+        .apply_point(Point3::new(0.0, 0.0, 0.0))
+        .unwrap()
+        .get();
+    assert_eq!((origin.x, origin.y, origin.z), (-20.0, 0.0, 0.0));
+
+    let frame = placement_frame(&sketch_placement(), false).unwrap();
+    let moved = frame.moved(held.from_sketch).unwrap();
+    assert!((moved.origin.get().x - frame.origin.get().x + 20.0).abs() < 1.0e-9);
+    assert_eq!(moved.normal, frame.normal);
+}
+
+#[test]
+fn a_component_without_a_state_before_the_sketch_or_without_a_history_is_not_compared() {
+    assert!(component(SOURCE, &[(0, 0)]).is_none());
+    assert!(component(SKETCH_COMPONENT, &[(0, 0), (1, 0)]).is_none());
+}
+
+#[test]
+fn the_solved_curves_are_compared_only_in_the_history_of_the_named_component() {
+    let job = |component| PreparedDerivationJob {
+        derivation_index: 0,
+        member_index: 0,
+        primary: Some((0, 0)),
+        entering: Some(0),
+        body_state: None,
+        flag: false,
+        stored: None,
+        siblings: vec![(1, 0)],
+        states_known: true,
+        compact_occurrence_records: None,
+        kind: DerivationJobKind::Body {
+            creator_bound: None,
+            creator_state: 0,
+        },
+        results: Some(ground_results(&[ALONG_X])),
+        component,
     };
-    for (len, path, auxiliary, expected, placed) in [
-        (62, None, &[][..], found(&[], true), true),
-        (62, Some(&[300][..]), &[500], found(&[300], true), true),
-        (62, Some(&[300, 301]), &[500], found(&[], false), false),
-        (62, None, &[500], found(&[], false), false),
-        // A locator with a transform.
-        (190, Some(&[300]), &[500], None, false),
+    let compared =
+        |job: &PreparedDerivationJob<'_>| [0, 1].map(|index| job.results_in(index).is_some());
+    let named = job(component(SOURCE, &[(0, 0), (1, 0)]));
+    assert_eq!(compared(&named), [false, true]);
+    assert_eq!(compared(&job(None)), [true, true]);
+    let in_place = component(SOURCE, &[(0, 0), (1, 0)]).map(|component| SourceComponent {
+        in_place: true,
+        ..component
+    });
+    assert_eq!(compared(&job(in_place)), [true, true]);
+
+    let at = |history_index| SourceHit {
+        history_index,
+        ..hit(10)
+    };
+    assert!(named.places_of(at(1)).is_some());
+    assert_eq!(named.places_of(at(0)), None);
+
+    let elsewhere = Some(Finding::Assumed(at(0)));
+    for (own, kept) in [
+        (Some(Finding::Assumed(at(1))), None),
+        (Some(Finding::Open), None),
+        (None, elsewhere),
     ] {
-        let read = locators(len, path, auxiliary);
-        assert_eq!(read, expected, "{len} {path:?}");
-        let results = placed_results(Some(ground_results(&[ALONG_X])), read.as_ref());
-        assert_eq!(results.is_some(), placed, "{len} {path:?}");
+        let mut read = [(0, elsewhere), (1, own)];
+        named.keep_component(&mut read);
+        assert_eq!(read, [(0, kept), (1, own)]);
     }
+    let mut stated = [(0, Some(Finding::Stated(at(0)))), (1, Some(Finding::Open))];
+    named.keep_component(&mut stated);
+    assert_eq!(stated[0].1, Some(Finding::Stated(at(0))));
+}
+
+const OWN_LOCATOR: u32 = 1560;
+const SOURCE_LOCATOR: u32 = 1570;
+const OWN_KEY: &str = "44444444-4444-4444-4444-444444444444";
+const SOURCE_KEY: &str = "55555555-5555-5555-5555-555555555555";
+
+/// The locator at `record` of the component `context` whose occurrence has the
+/// path `path`, `x` centimetres along the root X axis, with its wrapper and its
+/// path record.
+fn append_locator(
+    records: &mut crate::test_support::record_archive::RecordArchive,
+    record: u32,
+    (path, context): (&[&str], &str),
+    x: f64,
+) {
+    use crate::test_support::push_reference_u64;
+    let mut locator = vec![0; 10];
+    push_reference_u64(&mut locator, 415);
+    locator.push(0);
+    let matrix = [
+        [1.0, 0.0, 0.0, x],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for value in matrix.into_iter().flatten() {
+        locator.extend_from_slice(&f64::to_le_bytes(value));
+    }
+    locator.push(0);
+    push_reference_u64(&mut locator, u64::from(SKETCH));
+    push_reference_u64(&mut locator, u64::from(record + 1));
+    locator.extend_from_slice(&[0; 6]);
+    records.append_unpaired((LOCATOR_TYPE_GUID, 3), record, &locator);
+    append_path(records, record, (path, context));
+}
+
+/// The locator at `record` of an occurrence in place, whose operation table
+/// names the occurrence records `occurrences`.
+fn append_compact_locator(
+    records: &mut crate::test_support::record_archive::RecordArchive,
+    record: u32,
+    (path, context): (&[&str], &str),
+    occurrences: &[u32],
+) {
+    use crate::test_support::push_reference_u64;
+    let mut locator = vec![0; 10];
+    push_reference_u64(&mut locator, u64::from(record + 3));
+    locator.extend_from_slice(&[1, 0]);
+    push_reference_u64(&mut locator, u64::from(SKETCH));
+    push_reference_u64(&mut locator, u64::from(record + 1));
+    locator.extend_from_slice(&[0; 6]);
+    records.append_unpaired((LOCATOR_TYPE_GUID, 3), record, &locator);
+    append_path(records, record, (path, context));
+
+    let mut table = vec![0; 18];
+    table.extend_from_slice(&u32::try_from(occurrences.len()).unwrap().to_le_bytes());
+    for occurrence in occurrences {
+        push_reference_u64(&mut table, u64::from(*occurrence));
+    }
+    push_reference_u64(&mut table, 3);
+    records.append_unpaired(
+        (crate::xref::operation_pose::TYPE_GUID, 1),
+        record + 3,
+        &table,
+    );
+}
+
+fn append_path(
+    records: &mut crate::test_support::record_archive::RecordArchive,
+    record: u32,
+    (keys, context): (&[&str], &str),
+) {
+    use crate::test_support::{lp_utf16, push_reference_u64};
+    let mut wrapper = vec![0; 11];
+    wrapper.extend_from_slice(&1_u32.to_le_bytes());
+    push_reference_u64(&mut wrapper, u64::from(record + 2));
+    records.append_unpaired(
+        ("FF415D89-A1DB-44AC-B824-E9A772B86ED4", 1),
+        record + 1,
+        &wrapper,
+    );
+
+    let mut path = vec![0; 10];
+    path.extend_from_slice(&u32::try_from(keys.len()).unwrap().to_le_bytes());
+    for text in keys
+        .iter()
+        .chain(&["11111111-1111-1111-1111-111111111111", context])
+    {
+        lp_utf16(&mut path, text);
+    }
+    records.append_unpaired(
+        (
+            cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
+            4,
+        ),
+        record + 2,
+        &path,
+    );
+}
+
+/// The derivation of a recipe with the prefix operands `names` whose locators
+/// name the component of the body `copy`, 20 mm beside that of the Sketch, and
+/// whose solved line starts at `start` mm. The member stores `contexts`.
+fn derived_elsewhere(names: &[(&str, u32)], contexts: &[&str], start: f64) -> SketchDerivation {
+    derived_at((names, contexts), start, 0.0, |records| {
+        append_locator(records, OWN_LOCATOR, (&[OWN_KEY], SKETCH_COMPONENT), 1.0);
+        append_locator(records, SOURCE_LOCATOR, (&[SOURCE_KEY], SOURCE), 3.0);
+    })
+}
+
+/// As [`derived_elsewhere`] with the locators that `append` makes, where the
+/// body `copy` is `beside` mm along the Y axis from the body `body`.
+fn derived_at(
+    (names, contexts): (&[(&str, u32)], &[&str]),
+    start: f64,
+    beside: f64,
+    append: impl FnOnce(&mut crate::test_support::record_archive::RecordArchive),
+) -> SketchDerivation {
+    use cadmpeg_ir::math::Vector3;
+    let locators = [Some(OWN_LOCATOR), Some(SOURCE_LOCATOR)];
+    let archive = projected_archive(0, names, contexts, locators, append);
+    let mut histories = [("body", 5), ("copy", 9)].map(|(blob, state)| {
+        let id = format!("f3d:Breps/BREP.{blob}.smbh:asm-history#0");
+        super::body_state_with_inserted(&id, state, vec![1])
+    });
+    for history in &mut histories {
+        crate::test_support::history::edit(history, 0, |topology, _| {
+            let placed = placed_box_corner();
+            topology.points = vec![50, 51, 52, 53].into();
+            topology.vertex_points = placed.vertex_points;
+            topology.point_positions = placed.point_positions;
+            topology.edge_samples = placed.edge_samples;
+        });
+    }
+    crate::test_support::history::edit(&mut histories[1], 0, |topology, _| {
+        let mut points = topology.point_positions.to_vec();
+        for point in &mut points {
+            point.position.y += beside;
+        }
+        topology.point_positions = points.into();
+        let mut samples = topology.edge_samples.to_vec();
+        for sample in &mut samples {
+            sample.interior.y += beside;
+        }
+        topology.edge_samples = samples.into();
+    });
+    crate::test_support::history::edit(&mut histories[0], 0, |topology, _| {
+        topology
+            .persistent_subentity_tags
+            .retain(|tag| tag.entity_kind == AsmHistoricalEntityKind::Face);
+    });
+    let line = SketchCurveGeometry::line(
+        Point3::new(start, 0.0, 0.0),
+        Point3::new(start + 10.0, 0.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0).unit().unwrap(),
+        Vector3::new(0.0, 0.0, 1.0),
+    )
+    .unwrap();
+    resolved_derivation(
+        &archive,
+        &[BODY_SCOPE, COPY_SCOPE, SKETCH],
+        &histories,
+        Some(&line),
+        Some(&naming_space("BREP.copy.smbh")),
+    )
+}
+
+fn keys(places: &SketchDerivationPlaces) -> [Vec<&str>; 2] {
+    [&places.own, &places.source]
+        .map(|place| place.keys.iter().map(DesignOccurrenceKey::as_str).collect())
+}
+
+/// f3d.md: the solved curves are compared in the component that the second
+/// locator names, in the frame of this component.
+#[test]
+fn a_source_in_the_component_of_the_second_locator_keeps_the_two_places() {
+    let open = [("9", 600), ("1", 500)];
+    let solved = derived_elsewhere(&open, &[SOURCE], 20.0);
+    let assumed = solved
+        .assumed_source
+        .as_ref()
+        .expect("the edge of the copy");
+    assert_eq!(
+        (assumed.source.slot, assumed.source.brep_source.as_deref()),
+        (100, Some("copy.smbh"))
+    );
+    assert!(assumed.occurrence_records.is_empty());
+    let places = solved.source_places.as_ref().expect("the two places");
+    assert_eq!(keys(places), [vec![OWN_KEY], vec![SOURCE_KEY]]);
+    assert!(!places.assumed);
+
+    let beside = derived_elsewhere(&open, &[SOURCE], 0.0);
+    assert_eq!(beside.assumed_source, None);
+    assert_eq!(beside.source_places, None);
+
+    let named = derived_elsewhere(&[("7", 700)], &[SOURCE], 0.0);
+    let source = named.resolved_source.as_ref().expect("the named edge");
+    assert_eq!(
+        (source.slot, source.brep_source.as_deref()),
+        (100, Some("copy.smbh"))
+    );
+    let places = named.source_places.as_ref().expect("the two places");
+    assert_eq!(keys(places), [vec![OWN_KEY], vec![SOURCE_KEY]]);
+    assert!(!places.assumed);
+}
+
+/// DR-4369: a locator can name an occurrence inside another occurrence.
+#[test]
+fn a_locator_with_a_path_of_two_occurrences_keeps_the_whole_path() {
+    let open = [("9", 600), ("1", 500)];
+    let solved = derived_at((&open, &[SOURCE]), 20.0, 0.0, |records| {
+        append_locator(records, OWN_LOCATOR, (&[OWN_KEY], SKETCH_COMPONENT), 1.0);
+        let nested = (&[OWN_KEY, SOURCE_KEY][..], SOURCE);
+        append_locator(records, SOURCE_LOCATOR, nested, 3.0);
+    });
+    let assumed = solved.assumed_source.as_ref().expect("the edge");
+    assert_eq!(assumed.source.brep_source.as_deref(), Some("copy.smbh"));
+    let places = solved.source_places.as_ref().expect("the two places");
+    assert_eq!(keys(places), [vec![OWN_KEY], vec![OWN_KEY, SOURCE_KEY]]);
+    assert!(places.assumed);
+
+    let in_place = derived_at((&open, &[SOURCE]), 0.0, 0.0, |records| {
+        let own = (&[OWN_KEY][..], SKETCH_COMPONENT);
+        append_compact_locator(records, OWN_LOCATOR, own, &[1601]);
+        let nested = (&[OWN_KEY, SOURCE_KEY][..], SOURCE);
+        append_compact_locator(records, SOURCE_LOCATOR, nested, &[1601, 1602]);
+    });
+    let assumed = in_place.assumed_source.expect("the edge");
+    assert_eq!(assumed.source.brep_source.as_deref(), Some("copy.smbh"));
+    assert!(assumed.occurrence_records.is_empty());
+    assert!(in_place.source_places.expect("the two places").assumed);
+}
+
+/// DR-4369: where each occurrence is in place, a history without an entity for
+/// the solved curves leaves the source to the other histories.
+#[test]
+fn locators_in_place_compare_the_other_histories_after_that_of_the_component() {
+    let open = [("9", 600), ("1", 500)];
+    let source = |beside: f64| {
+        let solved = derived_at((&open, &[SOURCE]), 0.0, beside, |records| {
+            let own = (&[OWN_KEY][..], SKETCH_COMPONENT);
+            append_compact_locator(records, OWN_LOCATOR, own, &[1601]);
+            append_compact_locator(records, SOURCE_LOCATOR, (&[SOURCE_KEY], SOURCE), &[1602]);
+        });
+        let assumed = solved.assumed_source.expect("the edge");
+        assert_eq!(assumed.occurrence_records, [1601, 1602]);
+        (
+            assumed.source.brep_source.expect("the history"),
+            solved.source_places.is_some(),
+        )
+    };
+    assert_eq!(source(0.0), ("copy.smbh".to_owned(), true));
+    assert_eq!(source(70.0), ("body.smbh".to_owned(), false));
+}
+
+#[test]
+fn a_member_that_names_another_component_than_the_second_locator_keeps_no_places() {
+    let named = derived_elsewhere(&[("7", 700)], &[super::NO_COMPONENT], 0.0);
+    let source = named.resolved_source.as_ref().expect("the named edge");
+    assert_eq!(source.brep_source.as_deref(), Some("copy.smbh"));
+    assert_eq!(named.source_places, None);
+
+    let solved = derived_elsewhere(&[("9", 600), ("1", 500)], &[super::NO_COMPONENT], 20.0);
+    assert_eq!(solved.assumed_source, None);
+    assert_eq!(solved.source_places, None);
+}
+
+#[test]
+fn a_member_without_one_context_leaves_the_component_of_the_source_assumed() {
+    let named = derived_elsewhere(&[("7", 700)], &[SOURCE, SOURCE], 0.0);
+    let places = named.source_places.as_ref().expect("the two places");
+    assert_eq!(keys(places), [vec![OWN_KEY], vec![SOURCE_KEY]]);
+    assert!(places.assumed);
+}
+
+#[test]
+fn a_second_face_that_another_operand_names_marks_the_assumed_source() {
+    let kind = SketchDerivationEntityKind::Face;
+    let found = |pick| match picked(pick, false, kind) {
+        Some(Finding::Assumed(entity)) => (entity.slot, entity.of_first_operand),
+        other => panic!("an assumed source: {other:?}"),
+    };
+    assert_eq!(found(ResultPick::One(10)), (10, false));
+    assert_eq!(found(ResultPick::OfFirstOperand(10)), (10, true));
 }

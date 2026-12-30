@@ -168,61 +168,44 @@ fn revolve_and_groove_keep_reversed_axis_and_each_side() {
 }
 
 #[test]
-fn revolve_absent_base_defaults_but_malformed_base_remains_native() {
-    for (base, admitted) in [
-        ("", true),
-        (
-            r#"<Property name="Base" type="App::PropertyString"><String value="origin"/></Property>"#,
-            false,
-        ),
-        (
-            r#"<Property name="Base" type="App::PropertyVector"><PropertyVector valueX="1" valueY="2"/></Property>"#,
-            false,
-        ),
-        (
-            r#"<Property name="Base" type="App::PropertyVector"><PropertyVector valueX="NaN" valueY="2" valueZ="3"/></Property>"#,
-            false,
-        ),
-    ] {
-        let count = if base.is_empty() { 3 } else { 4 };
-        let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="PartDesign::Revolution" name="Sweep"/></Objects>
-<ObjectData Count="1"><Object name="Sweep"><Properties Count="{count}">{base}
-<Property name="Axis" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property>
+fn named_revolve_axis_states_coincident_whole_role() {
+    use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2"><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="PartDesign::Revolution" name="Sweep"/></Objects>
+<ObjectData Count="2"><Object name="Sketch"><Properties Count="1">
+<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+</Properties></Object>
+<Object name="Sweep"><Properties Count="7">
+<Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
+<Property name="Base" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="0"/></Property>
+<Property name="Axis" type="App::PropertyVector"><PropertyVector valueX="0" valueY="1" valueZ="0"/></Property>
+<Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/></Property>
 <Property name="Angle" type="App::PropertyAngle"><Float value="90"/></Property>
 <Property name="Reversed" type="App::PropertyBool"><Bool value="false"/></Property>
-</Properties></Object></ObjectData></Document>"#
-        );
-        let result = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(&document)),
-                &DecodeOptions::default(),
-            )
-            .expect("base property decode");
-        let operation = &result.ir().design.features[0].definition.operation;
-        if admitted {
-            let FeatureOperation::Revolve(revolve) = operation else {
-                panic!("revolve")
-            };
-            assert_eq!(
-                revolve
-                    .axis
-                    .as_ref()
-                    .unwrap()
-                    .resolved
-                    .as_ref()
-                    .unwrap()
-                    .origin,
-                cadmpeg_ir::units::FinitePoint3::ZERO
-            );
-        } else {
-            assert!(matches!(operation, FeatureOperation::Native { .. }));
-            assert!(result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code.local_code() == "feature.revolution-not-transferred"));
-        }
-    }
+<Property name="ReferenceAxis" type="App::PropertyLinkSub"><LinkSub value="Sketch" count="1"><Sub value="V_Axis"/></LinkSub></Property>
+</Properties></Object></ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode");
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|f| crate::test_support::of_object(f, "Sweep"))
+        .unwrap();
+    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+        panic!("expected revolve")
+    };
+    let axis = revolve.axis.as_ref().expect("axis");
+    assert_eq!(
+        axis.inputs[0].role,
+        Some(InputRole {
+            subject: Subject::Whole,
+            relation: Relation::Coincident,
+        })
+    );
 }

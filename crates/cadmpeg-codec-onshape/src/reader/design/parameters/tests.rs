@@ -45,8 +45,6 @@ fn an_unknown_name_or_unit_has_no_tree() {
     }
 }
 
-/// A text that the reader cannot state as a tree keeps each variable it reads
-/// at its place in the text.
 #[test]
 fn a_source_text_holds_its_variables_in_place() {
     use super::{project_one, Definition, Kind, Parameter, Row};

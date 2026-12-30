@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed reference-plane frame and coordinate-system projection tests.
 
+use cadmpeg_test_support::bytes::set_fields;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -26,19 +27,11 @@ fn decode_projects_fixed_reference_plane_frame() {
     );
     resolved.extend_from_slice(b"moFixedRefPlnData_c");
     let mut frame = [0u8; 97];
-    frame[0..8].copy_from_slice(&2.5f64.to_le_bytes());
-    frame[8..16].copy_from_slice(&(-0.25f64).to_le_bytes());
-    frame[16..24].copy_from_slice(&1.5f64.to_le_bytes());
-    frame[24..32].copy_from_slice(&(-1.0f64).to_le_bytes());
-    frame[32..40].copy_from_slice(&0.0f64.to_le_bytes());
-    frame[40..48].copy_from_slice(&0.0f64.to_le_bytes());
-    frame[48] = 1;
-    frame[49..57].copy_from_slice(&0.0f64.to_le_bytes());
-    frame[57..65].copy_from_slice(&0.0f64.to_le_bytes());
-    frame[65..73].copy_from_slice(&(-1.0f64).to_le_bytes());
-    frame[73..81].copy_from_slice(&0.0f64.to_le_bytes());
-    frame[81..89].copy_from_slice(&(-1.0f64).to_le_bytes());
-    frame[89..97].copy_from_slice(&0.0f64.to_le_bytes());
+    set_fields(
+        &mut frame,
+        "f64:2.5 f64:-0.25 f64:1.5 f64:-1.0 f64:0.0 f64:0.0 01 f64:0.0 f64:0.0 f64:-1.0 \
+             f64:0.0 f64:-1.0 f64:0.0",
+    );
     resolved.extend_from_slice(&frame);
 
     let mut source = sldprt_with_body(&triangle_body());
@@ -103,10 +96,7 @@ fn decode_rejects_nonorthogonal_fixed_reference_plane_frame() {
     );
     resolved.extend_from_slice(b"moFixedRefPlnData_c");
     let mut frame = [0u8; 97];
-    frame[24..32].copy_from_slice(&1.0f64.to_le_bytes());
-    frame[48] = 1;
-    frame[49..57].copy_from_slice(&1.0f64.to_le_bytes());
-    frame[73..81].copy_from_slice(&1.0f64.to_le_bytes());
+    set_fields(&mut frame, "@24 f64:1.0 @48 01 f64:1.0 @73 f64:1.0");
     resolved.extend_from_slice(&frame);
 
     let mut source = sldprt_with_body(&triangle_body());
@@ -165,12 +155,9 @@ fn repeated_block_instances_pair_definition_indices_with_definitions_in_stream_o
 
     let paired = definitions_by_index(&[0x20, 0x15, 0x20], &[650, 700]);
     assert_eq!(paired, HashMap::from([(0x15, 650), (0x20, 700)]));
-    // One index cannot tell which of two definitions it names.
     assert!(definitions_by_index(&[0x20], &[650, 700]).is_empty());
 }
 
-/// The type token of a block instance is the name of its definition and `-`. A name that two
-/// definitions share names neither.
 #[test]
 fn a_block_instance_names_its_definition_by_its_type_token() {
     use std::collections::BTreeMap;

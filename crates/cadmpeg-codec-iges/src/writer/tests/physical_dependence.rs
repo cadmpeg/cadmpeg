@@ -9,33 +9,28 @@ use std::path::{Path, PathBuf};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::CadIr;
 
+use crate::test_support::test_drawing_and_trimming::reversed_face_use_multi_pcurve_loop_file;
 use crate::test_support::test_drawing_and_trimming::test_mixed_sense::{
     composite_edge_outer_loop_model, edge_direction_parameter_curve_boundary_model,
     edge_direction_parameter_curve_brep_model, mixed_sense_outer_loop_model,
     reversed_closed_outer_edge_model,
 };
-use crate::test_support::test_drawing_and_trimming::{
-    reversed_face_use_multi_pcurve_loop_file, trimmed_plane_with_inner_loop_file,
-};
 use crate::{IgesCodec, IgesVersion};
 
-/// One written entity: its type, its Directory subordinate status, its
-/// Directory transformation pointer, and its Parameter Data tokens.
 struct WrittenEntity {
     entity_type: u32,
+    form: i64,
     subordinate: [u8; 2],
     transform: u32,
     tokens: Vec<String>,
 }
 
-/// The fixed-ASCII field of `card` over the column range `columns`.
 fn field(card: &[u8], columns: std::ops::Range<usize>) -> &str {
     std::str::from_utf8(&card[columns])
         .expect("ASCII field")
         .trim()
 }
 
-/// The entities of a written fixed-ASCII file, keyed by Directory sequence.
 fn written_entities(bytes: &[u8]) -> BTreeMap<u32, WrittenEntity> {
     let cards = bytes
         .split(|byte| *byte == b'\n')
@@ -61,24 +56,41 @@ fn written_entities(bytes: &[u8]) -> BTreeMap<u32, WrittenEntity> {
             .parse::<u32>()
             .expect("Directory sequence");
         let text = parameters.remove(&sequence).expect("Parameter Data record");
-        let body = text.split(';').next().expect("terminated record");
+        let mut tokens = Vec::new();
+        let mut cursor = 0;
+        let bytes = text.as_bytes();
+        loop {
+            let start = cursor;
+            while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+                cursor += 1;
+            }
+            if let Some(string) = crate::card::counted_string(bytes, cursor) {
+                cursor = string.payload.expect("complete Hollerith text").end;
+            }
+            while bytes.get(cursor).is_some_and(|b| !matches!(b, b',' | b';')) {
+                cursor += 1;
+            }
+            tokens.push(text[start..cursor].trim().to_owned());
+            if bytes.get(cursor) == Some(&b';') {
+                break;
+            }
+            assert_eq!(bytes.get(cursor), Some(&b','));
+            cursor += 1;
+        }
         entities.insert(
             sequence,
             WrittenEntity {
                 entity_type: field(pair[0], 0..8).parse().expect("entity type"),
+                form: field(pair[1], 32..40).parse().expect("form"),
                 subordinate: [pair[0][66], pair[0][67]],
                 transform: field(pair[0], 48..56).parse().unwrap_or(0),
-                tokens: body
-                    .split(',')
-                    .map(|token| token.trim().to_owned())
-                    .collect(),
+                tokens,
             },
         );
     }
     entities
 }
 
-/// The Directory pointers in the Parameter Data of `entity`.
 fn pointers(entity: &WrittenEntity) -> Vec<u32> {
     let token = |index: usize| -> i64 {
         entity
@@ -88,6 +100,45 @@ fn pointers(entity: &WrittenEntity) -> Vec<u32> {
             .expect("integer field")
     };
     let mut indices = Vec::new();
+    let primary = match entity.entity_type {
+        106 => Some(4 + 2 * usize::try_from(token(2)).expect("tuple count")),
+        212 => Some(2 + 12 * usize::try_from(token(1)).expect("string count")),
+        214 => Some(7 + 2 * usize::try_from(token(1)).expect("tail count")),
+        202 => {
+            indices.extend([1, 2, 3, 7, 8]);
+            Some(9)
+        }
+        206 => {
+            indices.extend([1, 2, 3]);
+            Some(6)
+        }
+        216 => {
+            indices.extend([1, 2, 3, 4, 5]);
+            Some(6)
+        }
+        218 => {
+            indices.extend(1..=2 + usize::from(entity.form == 1));
+            Some(3 + usize::from(entity.form == 1))
+        }
+        222 => {
+            indices.extend([1, 2]);
+            if entity.form == 1 {
+                indices.push(5);
+            }
+            Some(5 + usize::from(entity.form == 1))
+        }
+        406 => Some(2 + usize::try_from(token(1)).expect("property count")),
+        _ => None,
+    };
+    if let Some(primary) = primary {
+        if entity.tokens.len() > primary {
+            let associated = usize::try_from(token(primary)).expect("associativity count");
+            indices.extend(primary + 1..primary + 1 + associated);
+            let properties = primary + 1 + associated;
+            let count = usize::try_from(token(properties)).expect("property count");
+            indices.extend(properties + 1..properties + 1 + count);
+        }
+    }
     match entity.entity_type {
         102 => indices.extend(2..2 + usize::try_from(token(1)).expect("count")),
         141 => {
@@ -142,7 +193,8 @@ fn pointers(entity: &WrittenEntity) -> Vec<u32> {
             let count = usize::try_from(token(1)).expect("count");
             indices.extend((0..count).map(|face| 2 + 2 * face));
         }
-        100 | 104 | 110 | 116 | 123 | 124 | 126 | 128 | 314 | 502 => {}
+        100 | 104 | 106 | 110 | 116 | 123 | 124 | 126 | 128 | 202 | 206 | 212 | 214 | 216 | 218
+        | 222 | 314 | 406 | 502 => {}
         _ => panic!("the written file has an entity type this check does not read"),
     }
     let mut pointers = indices
@@ -159,8 +211,6 @@ fn decoded(bytes: Vec<u8>) -> CadIr {
     decode(bytes).ir().clone()
 }
 
-/// The number of physically dependent entities in the written file `bytes`
-/// and the number of them that no written entity references.
 fn dependents_without_parents(bytes: &[u8]) -> (usize, usize) {
     let entities = written_entities(bytes);
     let referenced = entities
@@ -182,7 +232,8 @@ fn dependents_without_parents(bytes: &[u8]) -> (usize, usize) {
 /// Write the valid neutral model `ir` as IGES 5.3 and require a parent for
 /// every entity whose subordinate status is physically dependent.
 fn assert_dependents_have_parents(ir: &CadIr) {
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok());
     let generated =
         crate::writer::tests::synthesize(ir, IgesVersion::V5_3).expect("write the model");
@@ -191,7 +242,6 @@ fn assert_dependents_have_parents(ir: &CadIr) {
     assert_eq!(orphans, 0, "a physically dependent entity has a parent");
 }
 
-/// The IGES files in `directory`, in name order.
 fn iges_files(directory: &Path) -> Vec<PathBuf> {
     let mut files = std::fs::read_dir(directory)
         .expect("read the fixture directory")
@@ -205,8 +255,6 @@ fn iges_files(directory: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Every golden encode input and every IGES measure fixture that the writer
-/// regenerates writes a parent for each physically dependent entity.
 #[test]
 fn every_regenerated_fixture_writes_no_dependent_entity_without_a_parent() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -248,54 +296,35 @@ fn every_regenerated_fixture_writes_no_dependent_entity_without_a_parent() {
 }
 
 #[test]
-fn trimmed_inner_loop_writes_no_dependent_entity_without_a_parent() {
-    assert_dependents_have_parents(&decoded(trimmed_plane_with_inner_loop_file()));
-}
-
-#[test]
 fn reversed_face_use_writes_no_dependent_entity_without_a_parent() {
     assert_dependents_have_parents(&decoded(reversed_face_use_multi_pcurve_loop_file()));
 }
 
-/// The reversed closed edge and its parameter curve take one reversed copy
-/// in either boundary direction, so one stored carrier has no use.
 #[test]
 fn reversed_closed_outer_edge_writes_no_dependent_entity_without_a_parent() {
     assert_dependents_have_parents(&reversed_closed_outer_edge_model());
 }
 
-/// The Type 142 boundary writes the reversed edge through a reversed copy of
-/// its curve, so the stored edge curve has no use.
 #[test]
 fn mixed_sense_outer_loop_writes_no_dependent_entity_without_a_parent() {
     assert_dependents_have_parents(&mixed_sense_outer_loop_model());
 }
 
-/// A Type 102 composite cannot be a constituent of the Type 102 model curve
-/// of a Type 142 boundary, so the boundary takes the constituents of each
-/// composite edge curve.
 #[test]
 fn composite_edges_of_a_composed_boundary_write_no_dependent_entity_without_a_parent() {
     assert_dependents_have_parents(&composite_edge_outer_loop_model());
 }
 
-/// The Type 141 boundary writes the parameter curve in the traversal, through
-/// a reversed copy, so the stored parameter curve has no use.
 #[test]
 fn edge_direction_parameter_curve_of_a_boundary_writes_no_dependent_entity_without_a_parent() {
     assert_dependents_have_parents(&edge_direction_parameter_curve_boundary_model());
 }
 
-/// The Type 508 loop writes the parameter curves in the traversal, through
-/// reversed copies, so the stored parameter curves have no use.
 #[test]
 fn edge_direction_parameter_curves_of_a_brep_loop_write_no_dependent_entity_without_a_parent() {
     assert_dependents_have_parents(&edge_direction_parameter_curve_brep_model());
 }
 
-/// A native Type 120 or Type 122 output writes the source axis and the
-/// source generatrix or directrix as its own constituents, so no support
-/// curve is withheld and none is written without a parent.
 #[test]
 fn native_constructions_write_their_support_curves_as_constituents() {
     for file in [

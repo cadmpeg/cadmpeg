@@ -8,19 +8,19 @@ use crate::layout::record_timestamp_table_prefix as table;
 use crate::metastream::{indexed_record_header_at, IndexedRecordOffsets, RawIndexedRecordHeader};
 #[cfg(test)]
 use crate::metastream::{indexed_record_offsets, IndexedRecordHeader};
-use crate::records::{
-    decal::DesignRecordHeader,
-    feature::deleted_members::{DesignDeletedMembers, DesignRecordTimestamp},
-    feature::scope::DesignParameterScope,
-    identity::Located,
-};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::records::{
+    decal::DesignRecordHeader,
+    feature::{
+        deleted_members::{DesignDeletedMembers, DesignRecordTimestamp},
+        scope::DesignParameterScope,
+    },
+    identity::Located,
+};
 
-/// Record the reference members of each scope that name a deleted member,
-/// with the scope's record-timestamp table as evidence, and add the table's
-/// indexed header to `headers`.
 pub(crate) fn mark_deleted_members(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -30,7 +30,7 @@ pub(crate) fn mark_deleted_members(
         .iter()
         .filter_map(|record| {
             Some((
-                crate::ids::native_stream(&record.id)?.to_owned(),
+                cadmpeg_f3d_native::ids::native_stream(&record.id)?.to_owned(),
                 record.record_index,
             ))
         })
@@ -43,14 +43,13 @@ pub(crate) fn mark_deleted_members(
             ContainerRole::Bulkstream,
         )
     }) {
-        let stream = crate::ids::native_scope(&stream_entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&stream_entry.name);
         let mut bytes = None;
         let mut records = None;
         let mut owner_tables = None;
-        for scope in scopes
-            .iter_mut()
-            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
-        {
+        for scope in scopes.iter_mut().filter(|scope| {
+            cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
+        }) {
             let absent = scope
                 .reference_members()
                 .values()
@@ -69,16 +68,12 @@ pub(crate) fn mark_deleted_members(
                 None => records.insert(scan.design_record_offsets(&stream_entry.name)?),
             };
             let owner_tables = owner_tables.get_or_insert_with(|| {
-                let mut tables = std::collections::HashMap::<u32, Option<TimestampTable>>::new();
-                for &raw in records.headers() {
-                    if let Some((owner, table)) = raw_timestamp_table(bytes, raw) {
-                        tables
-                            .entry(owner)
-                            .and_modify(|slot| *slot = None)
-                            .or_insert(Some(table));
-                    }
-                }
-                tables
+                cadmpeg_core::decode::unique_index(
+                    records
+                        .headers()
+                        .iter()
+                        .filter_map(|&raw| raw_timestamp_table(bytes, raw)),
+                )
             });
             let (Ok(start), Ok(end)) = (
                 usize::try_from(scope.byte_offset()),
@@ -133,9 +128,6 @@ fn deleted_members_for_test(
     deleted_members(bytes, &records, &table, frame, absent)
 }
 
-/// The record-timestamp evidence for the distinct absent indices of scope
-/// `owner` that have no indexed header and whose u32 encoding occurs only in `frame` or as
-/// an entry of the scope's record-timestamp table.
 fn deleted_members(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -143,24 +135,44 @@ fn deleted_members(
     frame: std::ops::Range<usize>,
     absent: &[u32],
 ) -> Option<DesignDeletedMembers> {
-    let table_entry_offsets: crate::history_records::fast_map::FastSet<usize> =
+    let table_entry_offsets: cadmpeg_f3d_native::history_records::fast_map::FastSet<usize> =
         table.entries.iter().copied().collect();
-    let table_entry_values: crate::history_records::fast_map::FastSet<u32> = table
+    let table_entry_values: cadmpeg_f3d_native::history_records::fast_map::FastSet<u32> = table
         .entries
         .iter()
         .filter_map(|at| View::u32_le_at(bytes, *at))
         .collect();
-    let mut seen = crate::history_records::fast_map::FastSet::default();
+    let mut seen = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     let members = absent
         .iter()
         .copied()
         .filter(|index| seen.insert(*index))
         .filter(|index| table_entry_values.contains(index) && !records.contains_index(*index))
         .filter(|index| {
-            memchr::memmem::find_iter(bytes, &index.to_le_bytes()).all(|at| {
-                (at >= frame.start && at.checked_add(4).is_some_and(|last| last <= frame.end))
-                    || table_entry_offsets.contains(&at)
-            })
+            let needle = index.to_le_bytes();
+            let pivot = needle.iter().position(|&b| b != 0).unwrap_or(0);
+            let anchor = needle[pivot];
+            let tail = needle.len() - 1 - pivot;
+            let mut pos = 0;
+            while pos + needle.len() <= bytes.len() {
+                let Some(rel) = memchr::memchr(anchor, &bytes[pos + pivot..bytes.len() - tail])
+                else {
+                    break;
+                };
+                let at = pos + rel;
+                if bytes[at..at + needle.len()] == needle {
+                    let ok = (at >= frame.start
+                        && at.checked_add(4).is_some_and(|last| last <= frame.end))
+                        || table_entry_offsets.contains(&at);
+                    if !ok {
+                        return false;
+                    }
+                    pos = at + needle.len();
+                } else {
+                    pos = at + 1;
+                }
+            }
+            true
         })
         .collect::<Vec<_>>();
     let table_bytes = bytes.get(table.offset..table.end)?.to_vec();
@@ -176,19 +188,14 @@ fn deleted_members(
     })
 }
 
-/// The header fields, counted entries, and owner entry of one stored
-/// record-timestamp table.
 #[derive(Debug, PartialEq)]
 pub(crate) struct TimestampTableEvidence {
     pub(crate) record_index: u32,
-    pub(crate) class_tag: crate::records::references::DesignClassTag,
+    pub(crate) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     pub(crate) entries: Vec<DesignRecordTimestamp>,
     pub(crate) owner: DesignRecordTimestamp,
 }
 
-/// The record-timestamp table that `table_bytes` stores exactly, from its
-/// indexed header through its owner entry, with entry offsets in the stream
-/// where the header starts at `table_byte_offset`.
 pub(crate) fn table_evidence(
     table_bytes: &[u8],
     table_byte_offset: u64,
@@ -231,9 +238,6 @@ pub(crate) fn table_evidence(
     })
 }
 
-/// A record-timestamp table: its indexed header offset, the offsets of its entries'
-/// record indices, the offset of its owner entry's record index, and the end
-/// of its owner entry.
 struct TimestampTable {
     offset: usize,
     entries: Vec<usize>,
@@ -241,7 +245,6 @@ struct TimestampTable {
     end: usize,
 }
 
-/// The one record-timestamp table whose owner entry names record `owner`.
 #[cfg(test)]
 fn owner_timestamp_table(bytes: &[u8], owner: u32) -> Option<TimestampTable> {
     let mut tables = indexed_record_offsets(bytes)
@@ -251,22 +254,17 @@ fn owner_timestamp_table(bytes: &[u8], owner: u32) -> Option<TimestampTable> {
     tables.next().is_none().then_some(table)
 }
 
+static LEN3_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&[3, 0, 0, 0]));
+
 pub(in crate::design::decode) fn timestamp_table_spans_by_owner(
     bytes: &[u8],
 ) -> std::collections::HashMap<u32, Option<std::ops::Range<usize>>> {
-    let mut spans = std::collections::HashMap::new();
-    for at in memchr::memmem::find_iter(bytes, &[3, 0, 0, 0]) {
-        let Some(raw) = crate::metastream::raw_indexed_record_header_at(bytes, at) else {
-            continue;
-        };
-        if let Some((owner, table)) = raw_timestamp_table(bytes, raw) {
-            spans
-                .entry(owner)
-                .and_modify(|span| *span = None)
-                .or_insert(Some(table.offset..table.end));
-        }
-    }
-    spans
+    cadmpeg_core::decode::unique_index(LEN3_FINDER.find_iter(bytes).filter_map(|at| {
+        let raw = crate::metastream::raw_indexed_record_header_at(bytes, at)?;
+        let (owner, table) = raw_timestamp_table(bytes, raw)?;
+        Some((owner, table.offset..table.end))
+    }))
 }
 
 #[cfg(test)]
@@ -281,15 +279,13 @@ fn timestamp_table(bytes: &[u8], header: &IndexedRecordHeader) -> Option<(u32, T
     )
 }
 
-/// The owner and layout of a record-timestamp table whose indexed header is
-/// `header`.
 fn raw_timestamp_table(
     bytes: &[u8],
     header: RawIndexedRecordHeader,
 ) -> Option<(u32, TimestampTable)> {
     let start = header.offset;
     let zero_run = start.checked_add(table::ZERO_RUN)?..start.checked_add(table::FIRST_MARKER)?;
-    let prefix_valid = bytes.get(zero_run)?.iter().all(|byte| *byte == 0)
+    let prefix_valid = zeros_in(bytes, zero_run)
         && *bytes.get(start.checked_add(table::FIRST_MARKER)?)? == table::FIRST_MARKER_VALUE
         && *bytes.get(start.checked_add(table::SECOND_MARKER)?)? == table::SECOND_MARKER_VALUE;
     if !prefix_valid {
@@ -322,12 +318,11 @@ fn raw_timestamp_table(
     ))
 }
 
-/// Record index of the entry at `at` and the offset of its encoding.
 fn entry_record_index(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     let index_at = at.checked_add(entry::RECORD_INDEX)?;
     let zero_run = at.checked_add(entry::ZERO_RUN)?..at.checked_add(entry::TIMESTAMP)?;
     (*bytes.get(at.checked_add(entry::MARKER)?)? == entry::MARKER_VALUE
-        && bytes.get(zero_run)?.iter().all(|byte| *byte == 0))
+        && zeros_in(bytes, zero_run))
     .then_some((View::u32_le_at(bytes, index_at)?, index_at))
 }
 

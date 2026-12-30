@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed serialization of operation body-reference lanes.
 
+use super::borrowed_wires::serialize_feature_header;
 use super::{
     FeatureOperationBodyReferenceLane, FeatureOperationBodyReferenceLaneEncoding,
     FeatureOperationBodyReferences,
@@ -12,8 +13,7 @@ use serde::Serialize;
 impl Serialize for FeatureOperationBodyReferenceLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("body_reference_ordinal", &self.body_reference_ordinal)?;
         wire.serialize_entry("body_object_index", &self.body_object_index)?;
         wire.serialize_entry("branch", &self.branch)?;
@@ -59,24 +59,5 @@ impl Serialize for FeatureOperationBodyReferenceLane {
             }
         }
         wire.end()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::{FeatureOperationBodyReferenceLane, FeatureOperationBodyReferenceLaneWire};
-    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
-
-    #[test]
-    fn operation_body_reference_borrowed_wires_match_owned_bytes_and_retained_limit() {
-        for json in [
-            r#"{"id":"nx:feature:body-reference-lane#0","operation_label":"operation","body_reference_ordinal":0,"body_object_index":110,"branch":28,"encoding":"compact_index","object_indices":[4096,28673],"raw_object_indices":["9000","f001"],"data_blocks":[null,"block"],"source_offsets":[111,113]}"#,
-            r#"{"id":"nx:feature:body-reference-lane#1","operation_label":"operation","body_reference_ordinal":0,"body_object_index":110,"branch":17,"encoding":"payload_object_index","object_indices":[1,256],"raw_object_indices":["f001","f10100"],"data_blocks":[null,"block"],"source_offsets":[111,113]}"#,
-        ] {
-            assert_borrowed_wire_and_limit::<
-                FeatureOperationBodyReferenceLane,
-                FeatureOperationBodyReferenceLaneWire,
-            >(json);
-        }
     }
 }

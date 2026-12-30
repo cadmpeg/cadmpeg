@@ -116,7 +116,6 @@ impl fmt::Display for VerifiedVersionNames {
     }
 }
 
-/// Key of the physical representation in [`DialectMatch::declared`].
 const DECLARED_REPRESENTATION: &str = "representation";
 /// Key of Global field 23 as declared, in [`DialectMatch::declared`].
 ///
@@ -125,13 +124,7 @@ const DECLARED_REPRESENTATION: &str = "representation";
 /// does not read as an integer is described under
 /// [`DECLARED_VERSION_FLAG_DECLARATION`].
 const DECLARED_VERSION_FLAG: &str = "version_flag";
-/// Key of the version after the postprocessor clamp, in
-/// [`DialectMatch::declared`].
-///
-/// This is the sole report location for the effective version.
 const DECLARED_EFFECTIVE_VERSION: &str = "effective_version";
-/// Key of the numeric version flag after a postprocessor clamp, in
-/// [`DialectMatch::declared`]. Absent when no clamp occurred.
 const DECLARED_EFFECTIVE_VERSION_FLAG: &str = "effective_version_flag";
 /// Key describing a Global field 23 that does not read as an integer, in
 /// [`DialectMatch::declared`]. Absent when field 23 reads.
@@ -143,11 +136,6 @@ const DECLARED_EFFECTIVE_VERSION_FLAG: &str = "effective_version_flag";
 /// as a description of the defect, not as a transcript of the card.
 const DECLARED_VERSION_FLAG_DECLARATION: &str = "version_flag_declaration";
 
-/// The registry row for one physical representation and declared version flag.
-///
-/// Fixed ASCII has a row for every flag in [`VersionFlag::ALL`]. Compressed
-/// ASCII and Binary have rows for the five versions whose Global tables are
-/// verified. Every other pair lands on the mandatory totality row.
 const fn dialect_id(representation: Representation, version: Option<VersionFlag>) -> DialectId {
     match (representation, version) {
         (Representation::FixedAscii, Some(VersionFlag::V1_0)) => IGES_1_0_FIXED_ASCII,
@@ -181,7 +169,6 @@ const fn dialect_id(representation: Representation, version: Option<VersionFlag>
     }
 }
 
-/// The Fixed ASCII row for one public write version.
 pub(crate) const fn fixed_ascii_id(version: IgesVersion) -> DialectId {
     dialect_id(
         Representation::FixedAscii,
@@ -189,13 +176,10 @@ pub(crate) const fn fixed_ascii_id(version: IgesVersion) -> DialectId {
     )
 }
 
-/// The row whose Global table parses a document this codec has not verified at
-/// its own version.
 const fn nearest_verified_id(representation: Representation) -> DialectId {
     dialect_id(representation, Some(VersionFlag::V5_3))
 }
 
-/// Classifies one document from its representation and resolved Global facts.
 pub(crate) fn classify(representation: Representation, global: &GlobalRecord) -> DialectMatch {
     let GlobalRecord::Resolved(global) = global else {
         let mut declared = BTreeMap::new();

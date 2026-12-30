@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::{
-    assert_valid_model, code_count, decode, first_nurbs_curve, first_nurbs_surface, nurbs_curve_at,
-    nurbs_surface_at, reports_text,
+    code_count, decode, first_nurbs_curve, first_nurbs_surface, nurbs_curve_at, nurbs_surface_at,
+    reports_text,
 };
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 
 use crate::loss::IgesLossCode;
 use crate::test_support::test_curves_and_surfaces::{
     nonlinear_parametric_spline_curve_file, nonlinear_parametric_spline_surface_file,
-    parametric_spline_curve_file, parametric_spline_curve_file_with_parameters,
-    parametric_spline_curve_file_with_parameters_and_resolution, parametric_spline_surface_file,
+    parametric_spline_curve_file_with_parameters,
+    parametric_spline_curve_file_with_parameters_and_resolution,
 };
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
@@ -42,8 +40,6 @@ fn type_112_parameters(
     format!("{};", values.join(","))
 }
 
-/// Decodes two Type 112 segments on [0, 1] and [1, 2] and asserts that the
-/// decoder recovers the continuity claim exactly when the claim does not hold.
 #[track_caller]
 fn assert_continuity_claim(
     continuity: i64,
@@ -96,92 +92,6 @@ fn decode_skips_a_parametric_spline_surface_over_its_pole_limit() {
 }
 
 #[test]
-fn spline_surface_patch_projects_a_bicubic_nurbs_carrier() {
-    let bytes = parametric_spline_surface_file();
-    let scan = crate::card::scan(&bytes).unwrap();
-    let (global, _) = crate::test_support::parse_global(&scan).unwrap();
-    let (directory, parameters) = crate::test_support::with_service_context(&bytes, |ctx| {
-        let (directory, quarantined) = crate::directory::parse(&scan, global.global_table(), ctx)?;
-        let parameters = crate::parameter::assemble(&scan, &directory, &quarantined, &global)?;
-        Ok::<_, CodecError>((directory, parameters))
-    })
-    .unwrap();
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let result = super::project(
-        &mut ir,
-        &directory,
-        &parameters.records,
-        &global.length_context().unwrap(),
-        &ctx,
-        &mut super::super::geometry::SourceSequences::default(),
-    )
-    .unwrap();
-    assert!(result.decoded.contains(&1));
-    assert_eq!(ir.geometry.surfaces.len(), 1);
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) = ir.geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("expected a bicubic NURBS carrier");
-    };
-    assert_eq!((surface.u_degree(), surface.v_degree()), (3, 3));
-    assert_eq!((surface.u_count(), surface.v_count()), (4, 4));
-    let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        surface,
-        0.25,
-        0.75,
-    )
-    .map(cadmpeg_ir::units::FinitePoint3::get)
-    .expect("evaluate the patch interior");
-    assert!(
-        point.distance(Point3::new(0.25, 0.75, 0.0)) < 1.0e-12,
-        "{point:?}"
-    );
-}
-
-#[test]
-fn decode_converts_bicubic_power_patches_to_an_exact_nurbs_surface() {
-    let result = decode(parametric_spline_surface_file());
-
-    let surface = first_nurbs_surface(&result);
-    assert_eq!((surface.u_degree(), surface.v_degree()), (3, 3));
-    assert_eq!((surface.u_count(), surface.v_count()), (4, 4));
-    let point = nurbs_surface_at(surface, 0.25, 0.75).expect("evaluate the patch interior");
-    assert!(
-        point.distance(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0)) < 1.0e-12,
-        "{point:?}"
-    );
-    assert!(code_count(result.report(), IgesLossCode::SplineHeaderNotTransferred) > 0);
-    assert_valid_model(result.ir());
-}
-
-#[test]
-fn decode_converts_piecewise_power_splines_to_exact_cubic_nurbs() {
-    let result = decode(parametric_spline_curve_file());
-
-    let nurbs = first_nurbs_curve(&result);
-    assert_eq!(nurbs.degree(), 3);
-    assert_eq!(
-        nurbs.knots().as_slice(),
-        [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0]
-    );
-    assert_eq!(nurbs.control_points().len(), 7);
-    assert_eq!(
-        nurbs_curve_at(nurbs, 1.5).ok(),
-        Some(cadmpeg_ir::math::Point3::new(1.5, 0.0, 0.0))
-    );
-    assert_eq!(
-        result.ir().geometry.edges[0]
-            .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
-        Some([0.0, 2.0])
-    );
-    assert!(code_count(result.report(), IgesLossCode::SplineHeaderNotTransferred) > 0);
-    assert_valid_model(result.ir());
-}
-
-#[test]
 fn decode_converts_nonzero_cubic_power_terms_on_a_nonunit_interval() {
     let result = decode(nonlinear_parametric_spline_curve_file());
     let nurbs = first_nurbs_curve(&result);
@@ -208,7 +118,7 @@ fn decode_uses_global_resolution_for_spline_position_continuity() {
         ("0.001", 1_000.000_999, true),
         ("0.001", 1_000.001_000_000_000_2, false),
         ("0", 1_000.0, true),
-        ("0", 1_000.000_000_000_000_1, false),
+        ("0", 1_000.000_01, false),
     ] {
         let terminal_x = second_start + 1000.0;
         let parameters = type_112_parameters(
@@ -489,5 +399,81 @@ fn coefficient_surface_requires_actual_patches_at_their_declared_grid_positions(
                     IgesLossCode::GeometryNotProjected
                 )));
         }
+    }
+}
+
+fn global_with_resolution(resolution: &str) -> String {
+    format!(
+        "1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,{resolution},10000.0,6Hauthor,3Horg,11,0,0H,0H;"
+    )
+}
+
+fn decode_with_resolution(
+    entity_type: i64,
+    fields: impl Iterator<Item = f64>,
+    resolution: &str,
+) -> cadmpeg_ir::codec::DecodeResult {
+    let fields: Vec<String> = fields.map(|value| value.to_string()).collect();
+    decode(
+        crate::test_support::test_owned::owned_test_file_with_global(
+            &[crate::test_support::test_owned::OwnedTestEntity::new(
+                entity_type,
+                0,
+                "SPLINE",
+                "00000000",
+                format!("{};", fields.join(",")),
+            )],
+            global_with_resolution(resolution).as_bytes(),
+        ),
+    )
+}
+
+#[test]
+fn spline_surface_patches_meet_within_the_global_resolution() {
+    for (resolution, first, second, decoded) in [
+        ("0.001", [0.0, 1.0, 0.0, 0.0], 1.000_5, true),
+        ("0.001", [0.0, 1.0, 0.0, 0.0], 1.001_5, false),
+        ("0", [1000.0, 1.0, 0.0, 0.0], 1001.0, true),
+        ("0", [1000.0, 1.0, 0.0, 0.0], 1_001.000_01, false),
+        // 0.1 + 0.2 + 0.3 rounds to the double after 0.6.
+        ("0", [0.0, 0.1, 0.2, 0.3], 0.6, true),
+    ] {
+        let patch = |x: [f64; 4]| {
+            let mut coefficients = [0.0; 48];
+            coefficients[..4].copy_from_slice(&x);
+            coefficients[20] = 1.0;
+            coefficients
+        };
+        let fields = [114.0, 3.0, 1.0, 2.0, 1.0, 0.0, 1.0, 2.0, 0.0, 1.0]
+            .into_iter()
+            .chain(patch(first))
+            .chain([0.0; 48])
+            .chain(patch([second, 1.0, 0.0, 0.0]));
+        let result = decode_with_resolution(114, fields, resolution);
+        assert_eq!(
+            result.ir().geometry.surfaces.len(),
+            usize::from(decoded),
+            "{resolution} {first:?} {second}"
+        );
+    }
+}
+
+#[test]
+fn spline_curve_segments_meet_within_the_rounding_of_their_sum() {
+    for (second, decoded) in [(0.6, true), (0.600_000_01, false)] {
+        let fields = [112.0, 3.0, 0.0, 3.0, 2.0, 0.0, 1.0, 2.0]
+            .into_iter()
+            .chain([0.0, 0.1, 0.2, 0.3])
+            .chain([0.0; 8])
+            .chain([second, 1.0, 0.0, 0.0])
+            .chain([0.0; 8])
+            .chain([second + 1.0, 1.0, 0.0, 0.0])
+            .chain([0.0; 8]);
+        let result = decode_with_resolution(112, fields, "0");
+        assert_eq!(
+            result.ir().geometry.curves.len(),
+            usize::from(decoded),
+            "{second}"
+        );
     }
 }

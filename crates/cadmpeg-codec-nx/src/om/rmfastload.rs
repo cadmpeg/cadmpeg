@@ -15,19 +15,14 @@ enum AtomBytes {
     Four([u8; 4]),
 }
 
-/// A complete terminal token, without a numeric or class interpretation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TerminalAtom(AtomBytes);
 
 impl TerminalAtom {
     fn width(first: u8) -> Option<usize> {
-        match first {
-            0x00..=0x7f => Some(1),
-            0x80..=0x8f => Some(2),
-            0xa0..=0xaf => Some(3),
-            0xc0 => Some(4),
-            _ => None,
-        }
+        matches!(first, 0x00..=0x7f | 0x80..=0x8f | 0xa0..=0xaf | 0xc0)
+            .then(|| super::state_index::index_token_width(first))
+            .flatten()
     }
 
     fn from_bytes(bytes: &[u8]) -> Option<Self> {
@@ -106,14 +101,12 @@ impl<'de> Deserialize<'de> for TerminalAtom {
     }
 }
 
-/// One complete `05 00, token[3], 4e` row in physical source order.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Triple {
     pub(crate) offset: usize,
     pub(crate) atoms: [TerminalAtom; 3],
 }
 
-/// A fully validated borrowed physical layout; its spans are not entities.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Storage<'a> {
     bytes: &'a [u8],
@@ -127,7 +120,6 @@ pub(crate) struct Storage<'a> {
 }
 
 impl<'a> Storage<'a> {
-    /// Require complete framing and the independently parsed owning class count.
     pub(crate) fn read(bytes: &'a [u8], class_count: usize) -> Option<Self> {
         let head = (|| {
             if bytes.get(..8)? != prefix::SIGNATURE_VALUE
@@ -165,45 +157,34 @@ impl<'a> Storage<'a> {
         let (header_offset, header_words, terminal_offset) = head?;
         let count = index_from_u32(header_words[0]);
         let index_len = count.checked_add(1).and_then(|n| n.checked_mul(4))?;
-        let mut selected = None;
         let scan_end = bytes.len().checked_sub(3)?;
-        for at in 0..scan_end {
-            if View::u32_le_at(bytes, at) != Some(header_words[0]) {
-                continue;
-            }
-            let Some(start) = at.checked_sub(index_len) else {
-                continue;
-            };
-            let Some(end) = count
-                .checked_mul(4)
-                .and_then(|n| at.checked_add(4)?.checked_add(n))
-            else {
-                continue;
-            };
-            if start < header_offset + header::LEN
-                || end > terminal_offset
-                || View::u32_le_at(bytes, start) != Some(0)
-                || View::u32_le_at(bytes, start + 4).is_none_or(|n| n == 0)
-            {
-                continue;
-            }
-            let mut previous = 0;
-            let monotone = (0..=count).all(|i| {
-                let Some(value) = View::u32_le_at(bytes, start + i * 4) else {
-                    return false;
-                };
-                let valid = value >= previous && index_from_u32(value) <= terminal_offset;
-                previous = value;
-                valid
-            });
-            if !monotone {
-                continue;
-            }
-            if selected.replace((start, at, end)).is_some() {
-                return None;
-            }
-        }
-        let (boundary_offset, count_offset, table_end) = selected?;
+        let (boundary_offset, count_offset, table_end) =
+            super::unique_candidate((0..scan_end).filter_map(|at| {
+                if View::u32_le_at(bytes, at) != Some(header_words[0]) {
+                    return None;
+                }
+                let start = at.checked_sub(index_len)?;
+                let end = count
+                    .checked_mul(4)
+                    .and_then(|n| at.checked_add(4)?.checked_add(n))?;
+                if start < header_offset + header::LEN
+                    || end > terminal_offset
+                    || View::u32_le_at(bytes, start) != Some(0)
+                    || View::u32_le_at(bytes, start + 4).is_none_or(|n| n == 0)
+                {
+                    return None;
+                }
+                let mut previous = 0;
+                let monotone = (0..=count).all(|i| {
+                    let Some(value) = View::u32_le_at(bytes, start + i * 4) else {
+                        return false;
+                    };
+                    let valid = value >= previous && index_from_u32(value) <= terminal_offset;
+                    previous = value;
+                    valid
+                });
+                monotone.then_some((start, at, end))
+            }))?;
         let row_count = index_from_u32(header_words[4]);
         bounded_len(
             u64::from(header_words[4]),

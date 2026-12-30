@@ -8,22 +8,23 @@
 //! any loop runs, and no collection is sized from a parsed count.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use cadmpeg_container::compound::CompoundStreamEntry;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::layout::{
     cluster_header, cluster_table_entry, cluster_table_header, object_frame, space_map_header,
     space_map_item, type_compact_record, type_declaration,
     type_table_section_header as section_header,
 };
+use crate::loss::SolidEdgeLossCode;
 
 /// The stream that maps cluster streams to their space-map identifiers (§3.1).
 const CLUSTER_TABLE_STREAM: &str = "PSMclustertable";
-/// The stream name of cluster 0.
 const CLUSTER_ZERO_NAME: &str = "PSMcluster0";
-/// The type table.
 pub(crate) const TYPE_TABLE_STREAM: &str = "PSMtypetable";
 
 /// Bit of a space-map item's flags that selects the class rule's declaration
@@ -37,30 +38,21 @@ const FORM_SHIFT: u32 = 6;
 /// Low bits of an object identifier that hold its serial (§3.1).
 const SERIAL_BITS: u32 = 13;
 
-/// One item of a space map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SpaceItem {
-    /// The object's offset in the cluster stream.
     pub(crate) offset: usize,
-    /// The object identifier.
     pub(crate) id: u32,
-    /// The item's form word; the object's form is this value shifted right by
-    /// six bits.
     pub(crate) form_word: u16,
-    /// The item's flags.
     pub(crate) flags: u16,
 }
 
-/// A parsed space map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SpaceMap {
     items: Vec<SpaceItem>,
-    /// The serials of the free list.
     free: BTreeSet<u16>,
 }
 
 impl SpaceMap {
-    /// Parse a space-map stream. The items end at the stream end.
     pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
         if bytes.get(..space_map_header::MAGIC_VALUE.len())? != space_map_header::MAGIC_VALUE {
             return None;
@@ -82,7 +74,6 @@ impl SpaceMap {
                 bytes,
                 at.checked_add(space_map_item::LENGTH)?,
             )?);
-            // The length word does not count itself.
             let size = length.checked_add(2)?;
             if size < space_map_item::LEN {
                 return None;
@@ -106,14 +97,12 @@ impl SpaceMap {
         (at == bytes.len()).then_some(Self { items, free })
     }
 
-    /// The items in stored order.
     #[cfg(test)]
     pub(crate) fn items(&self) -> &[SpaceItem] {
         &self.items
     }
 }
 
-/// One object of a cluster: its frame fields and its bytes, frame included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Object<'a> {
     pub(crate) id: u32,
@@ -122,11 +111,8 @@ pub(crate) struct Object<'a> {
     pub(crate) bytes: &'a [u8],
 }
 
-/// Why the space maps assigned to `PSMcluster0` could not be loaded.
 pub(crate) enum ClusterMapError {
-    /// A stream could not be opened without hitting a session resource limit.
     Read(String),
-    /// A required stream is absent, malformed, or names an overflowing cluster.
     Invalid(String),
 }
 
@@ -145,7 +131,6 @@ pub(crate) struct ClusterMaps {
     pub(crate) cluster_table_assumed: Option<String>,
 }
 
-/// Parsed space maps and type table for a document's cluster 0.
 pub(crate) struct DocumentMaps {
     pub(crate) maps: Vec<(u32, SpaceMap)>,
     pub(crate) types: TypeTable,
@@ -283,14 +268,6 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
     }
     let mut found = None;
     for expected in 0..count {
-        let name_len = usize::try_from(View::u32_le_at(
-            bytes,
-            at.checked_add(cluster_table_entry::NAME_LEN)?,
-        )?)
-        .ok()?;
-        if name_len < 2 || name_len % 2 != 0 {
-            return None;
-        }
         if *bytes.get(at.checked_add(cluster_table_entry::FLAG)?)?
             != cluster_table_entry::FLAG_VALUE
         {
@@ -303,30 +280,30 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
         if index != expected {
             return None;
         }
-        let cid_count = usize::try_from(View::u32_le_at(
+        let (cids_raw, name_at) = crate::counted_rows(
             bytes,
             at.checked_add(cluster_table_entry::CLUSTER_COUNT)?,
-        )?)
-        .ok()?;
-        let cids_at = at.checked_add(cluster_table_entry::LEN)?;
-        let cid_bytes = cid_count.checked_mul(4)?;
-        let name_at = cids_at.checked_add(cid_bytes)?;
-        let name_end = name_at.checked_add(name_len)?;
-        let name_raw = bytes.get(name_at..name_end)?;
-        if name_raw.get(name_len - 2..) != Some(&[0, 0]) {
+            at.checked_add(cluster_table_entry::LEN)?,
+            4,
+        )?;
+        let (name_raw, name_end) = crate::counted_rows(
+            bytes,
+            at.checked_add(cluster_table_entry::NAME_LEN)?,
+            name_at,
+            1,
+        )?;
+        let name_len = name_raw.len();
+        if name_len % 2 != 0 || name_raw.get(name_len.checked_sub(2)?..) != Some(&[0, 0]) {
             return None;
         }
-        let units = (0..name_len / 2 - 1)
-            .map(|unit| View::u16_le_at(name_raw, unit * 2))
-            .collect::<Option<Vec<u16>>>()?;
-        if units.contains(&0) {
+        let name = cadmpeg_core::decode::utf16le(&name_raw[..name_len - 2])?;
+        if name.contains('\0') {
             return None;
         }
-        let name = String::from_utf16(&units).ok()?;
         let mut cids = Vec::new();
         let mut seen = BTreeSet::new();
-        for idx in 0..cid_count {
-            let cid = View::u32_le_at(bytes, cids_at.checked_add(idx.checked_mul(4)?)?)?;
+        for cid in cids_raw.chunks_exact(4) {
+            let cid = View::u32_le_at(cid, 0)?;
             if !seen.insert(cid) {
                 return None;
             }
@@ -343,13 +320,16 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
     (at == bytes.len()).then_some(found?)
 }
 
-/// A cluster stream read through one or more space maps.
+const OBJECT_WORK_FLOOR: usize = 1 << 24;
+const OBJECT_WORK_PER_BYTE: usize = 64;
+
 #[derive(Debug, Clone)]
 pub(crate) struct Cluster<'a> {
     bytes: &'a [u8],
     items: Vec<SpaceItem>,
     by_id: BTreeMap<u32, usize>,
     free_lists: BTreeMap<u32, &'a BTreeSet<u16>>,
+    work: Rc<WorkBudget>,
 }
 
 impl<'a> Cluster<'a> {
@@ -357,6 +337,18 @@ impl<'a> Cluster<'a> {
     /// by `PSMclustertable` (§3.1). An object whose frame does not match its
     /// item is unreadable on its own; the cluster stays readable.
     pub(crate) fn parse_many(bytes: &'a [u8], maps: &'a [(u32, SpaceMap)]) -> Option<Self> {
+        let work = bytes
+            .len()
+            .checked_mul(OBJECT_WORK_PER_BYTE)?
+            .checked_add(OBJECT_WORK_FLOOR)?;
+        Self::parse_with_work(bytes, maps, work)
+    }
+
+    pub(crate) fn parse_with_work(
+        bytes: &'a [u8],
+        maps: &'a [(u32, SpaceMap)],
+        work: usize,
+    ) -> Option<Self> {
         if View::u32_le_at(bytes, cluster_header::MAGIC)? != cluster_header::MAGIC_VALUE {
             return None;
         }
@@ -390,11 +382,10 @@ impl<'a> Cluster<'a> {
             items,
             by_id,
             free_lists,
+            work: Rc::new(WorkBudget::new(work)),
         })
     }
 
-    /// The object at item `index`, when its bytes lie in the stream and its
-    /// frame matches its item.
     fn object_at(&self, index: usize) -> Option<Object<'a>> {
         let item = self.items.get(index)?;
         let end = match self.items.get(index.checked_add(1)?) {
@@ -420,9 +411,6 @@ impl<'a> Cluster<'a> {
         })
     }
 
-    /// Whether `id` belongs to a cluster of this stream, names none of its
-    /// items, and has its serial in that cluster's free list: the document
-    /// deleted that object.
     pub(crate) fn is_freed(&self, id: u32) -> bool {
         let serial = id & ((1 << SERIAL_BITS) - 1);
         let cluster = id >> SERIAL_BITS;
@@ -432,18 +420,67 @@ impl<'a> Cluster<'a> {
             })
     }
 
-    /// The object with identifier `id`.
     pub(crate) fn object(&self, id: u32) -> Option<Object<'a>> {
         self.object_at(*self.by_id.get(&id)?)
     }
 
-    /// Every readable object in stored order.
+    pub(crate) fn object_of_class(
+        &self,
+        types: &TypeTable,
+        id: u32,
+        class: &str,
+    ) -> Option<Object<'a>> {
+        self.object_of_classes(types, id, &[class])
+    }
+
+    pub(crate) fn object_of_classes(
+        &self,
+        types: &TypeTable,
+        id: u32,
+        classes: &[&str],
+    ) -> Option<Object<'a>> {
+        self.object(id).filter(|object| {
+            types
+                .class_name(object.form, object.flags)
+                .is_some_and(|name| classes.contains(&name))
+        })
+    }
+
+    pub(crate) fn charge_reads(&self, units: usize) -> bool {
+        self.work.charge_by(units)
+    }
+
+    pub(crate) fn charge_scan(&self, object: &Object<'_>) -> Result<(), String> {
+        if self.charge_reads(object.bytes.len()) {
+            Ok(())
+        } else {
+            Err(format!(
+                "the object-read work limit was reached at object {:#x}",
+                object.id
+            ))
+        }
+    }
+
+    pub(crate) fn reads_exhausted(&self) -> bool {
+        self.work.exhausted()
+    }
+
+    pub(crate) fn state_losses(&self, losses: &mut Vec<LossNote>) {
+        if self.reads_exhausted() {
+            let loss = SolidEdgeLossCode::ObjectReadsCapped.note(
+                "the PSM object-read work limit was reached; remaining shared-record scans are not transferred",
+            );
+            if losses.iter().all(|existing| existing.code != loss.code) {
+                losses.push(loss);
+            }
+        }
+    }
+
     pub(crate) fn objects(&self) -> impl Iterator<Item = Object<'a>> + '_ {
         (0..self.items.len()).filter_map(|index| self.object_at(index))
     }
 }
 
-/// A parsed type table: the class names and the form-to-declaration links.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TypeTable {
     names: Vec<String>,
@@ -452,8 +489,6 @@ pub(crate) struct TypeTable {
 }
 
 impl TypeTable {
-    /// Parse a `PSMtypetable` stream: the named declarations, then the
-    /// compact records to the stream end.
     pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
         let declared = section_count(bytes, 0)?;
         let mut at = section_header::LEN;
@@ -474,17 +509,13 @@ impl TypeTable {
         }
         let compact = section_count(bytes, at)?;
         let first = at.checked_add(section_header::LEN)?;
-        let end = first.checked_add(compact.checked_mul(type_compact_record::LEN)?)?;
+        let (rows, end) = crate::rows_at(bytes, first, compact, type_compact_record::LEN)?;
         if end != bytes.len() {
             return None;
         }
-        let mut links = Vec::new();
-        for index in 0..compact {
-            let record = first.checked_add(index.checked_mul(type_compact_record::LEN)?)?;
-            links.push(View::u16_le_at(
-                bytes,
-                record.checked_add(type_compact_record::LINK)?,
-            )?);
+        let mut links = Vec::with_capacity(compact);
+        for record in rows.chunks_exact(type_compact_record::LEN) {
+            links.push(View::u16_le_at(record, type_compact_record::LINK)?);
         }
         Some(Self {
             names,
@@ -565,12 +596,11 @@ fn assumed_layout(name: &str) -> Option<&'static str> {
         "Hole Data Holder" => "CLSID_JMHolePropData",
         "TopologyProxyObject" => "CLSID_JMTopologyProxy",
         "Construction object" => "CLSID_JMConstruction",
+        "linear key-point extent Object" => "CLSID_JMKeyPointExtent",
         _ => return None,
     })
 }
 
-/// The record count of the section header at `at`, when its two counts are
-/// equal.
 fn section_count(bytes: &[u8], at: usize) -> Option<usize> {
     let magic = bytes.get(at..at.checked_add(section_header::MAGIC_VALUE.len())?)?;
     if magic != section_header::MAGIC_VALUE {
@@ -581,7 +611,6 @@ fn section_count(bytes: &[u8], at: usize) -> Option<usize> {
     (count == repeat).then_some(usize::from(count))
 }
 
-/// The class name of the named declaration at `at` and the offset after it.
 fn declaration(bytes: &[u8], at: usize, expected: usize) -> Option<(String, usize)> {
     let index = usize::try_from(View::u32_le_at(
         bytes,

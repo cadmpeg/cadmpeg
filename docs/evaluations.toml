@@ -316,3 +316,24 @@ date = 2026-12-05
 level = 2
 files = 7
 result = "all 7 packages validate cleanly with placed tessellations, product occurrences, and bound appearances"
+
+[[evaluation]]
+dialect = "vwx:document"
+date = 2026-12-26
+level = 2
+files = 438
+result = "all evaluated files pass decode and validation with zero unreadable Parasolid bodies, zero body.decode-pending, and zero viewport.curves-pending; format versions 195, 199, 203, and 210 through 232 transfer placed points, analytic curves and surfaces, NURBS, meshes, units, and model-space placement with stored-cache body kind and face agreement and measurable volumes and areas within 1e-4 relative error; format versions 146 through 186 pass validation with layout.unsupported for unverified legacy geometry and structure, while versions 200 through 202 have no evaluated files and emit layout.unsupported; remaining non-cached procedural solids (VW-15), unverified legacy bands, and committed binary fixture gating block L3"
+
+[[evaluation]]
+dialect = "skp:classic"
+date = 2026-12-27
+level = 3
+files = 532
+result = "every evaluated file, format versions 3 through 20, decodes and passes validation; connected planar bodies, component definitions, occurrences, and placements transfer, and damaged files keep the content before the damage with an unreadable-content loss"
+
+[[evaluation]]
+dialect = "skp:vff"
+date = 2026-12-27
+level = 3
+files = 329
+result = "every evaluated file decodes and passes validation; connected planar bodies, component definitions, occurrences, and placements transfer, and unread native records are reported as losses"

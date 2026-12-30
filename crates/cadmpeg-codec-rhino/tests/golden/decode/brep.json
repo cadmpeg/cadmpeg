@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,7 +23,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -246,10 +252,9 @@
         {
           "id": "rhino:object:face#record-000000-offset-177.slot-0",
           "loops": {
-            "kind": "unspecified",
-            "loops": [
-              "rhino:object:loop#record-000000-offset-177.slot-0"
-            ]
+            "inner": [],
+            "kind": "classified",
+            "outer": "rhino:object:loop#record-000000-offset-177.slot-0"
           },
           "sense": "forward",
           "shell": "rhino:object:shell#record-000000-offset-177.component-0",
@@ -533,6 +538,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -699,18 +705,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "container.scan-diagnostic",
-            "kind": "decode_diagnostic",
-            "namespace": "rhino"
-          }
-        },
-        "message": "object at 177 has nil object UUID",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.writer-stamp-unverified",
             "kind": "source_dialect_unverified",
             "namespace": "rhino"
@@ -776,7 +770,7 @@
             "namespace": "rhino"
           }
         },
-        "message": "60b5dbc5-e660-11d3-bfe4-0010830122f0: Brep region wrapper checksum mismatch",
+        "message": "60b5dbc5-e660-11d3-bfe4-0010830122f0: Brep region wrapper CRC mismatch at offset 2369",
         "severity": "error"
       },
       {

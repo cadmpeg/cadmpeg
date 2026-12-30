@@ -11,36 +11,35 @@ use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::options::BooleanOp;
 use cadmpeg_ir::units::Tolerances;
 
-use crate::classification::{classify, FeatureClass};
+use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
 use crate::history::classify::joins_by_default;
+use crate::records::classify;
 use crate::records::{self, FeatureHistory, FeatureInputLane, HistoryFeatures};
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::feature_sources::FeatureIndex;
 use crate::resolved_features::holes::catalog::HoleData;
 use crate::resolved_features::holes::hole_data;
 use crate::resolved_features::projections::VariableFilletObjects;
-use crate::resolved_features::scalars::LaneObjects;
+use crate::resolved_features::scalars::{name_values, FeatureObjects, LaneObjects};
+use crate::sole::sole;
 
 use self::objects::Objects;
 use self::selections::Hops;
 
-/// The history and the `ResolvedFeatures` lanes of a part, and what is read
-/// from them.
 pub(super) struct Read<'a> {
     pub(super) histories: &'a [FeatureHistory],
     pub(super) lanes: &'a [FeatureInputLane],
     pub(super) datums: &'a Datums,
-    /// The datums that every lane of the document states.
     pub(super) document: &'a Datums,
     hops: Hops,
     pub(super) objects: Objects<'a>,
     pub(super) tolerances: Tolerances,
-    /// The history features by the sources that they state.
     pub(super) features: FeatureIndex<'a>,
     records: HistoryFeatures<'a>,
     fillets: VariableFilletObjects<'a>,
-    /// What the data records of each hole state, by the id of its record.
     holes: OnceCell<HashMap<String, HoleData>>,
+    objects_by_lane: HashMap<&'a str, FeatureObjects<'a, 'a>>,
+    named_lengths: HashMap<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>>,
 }
 
 impl<'a> Read<'a> {
@@ -53,6 +52,31 @@ impl<'a> Read<'a> {
         objects: Objects<'a>,
         tolerances: Tolerances,
     ) -> Self {
+        let objects_by_lane = lanes
+            .iter()
+            .map(|lane| (lane.id.as_str(), FeatureObjects::new(histories, lane)))
+            .collect();
+        let mut named_lengths =
+            HashMap::<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>>::new();
+        for lane in lanes {
+            let names = name_values(lane);
+            for scalar in &lane.scalars {
+                if scalar.archive_class != Some(records::ArchiveParameterClass::Length) {
+                    continue;
+                }
+                let (Some(feature), Some(&name), Some(value)) = (
+                    scalar.feature_ref.as_deref(),
+                    names.get(scalar.name.as_str()),
+                    scalar.value,
+                ) else {
+                    continue;
+                };
+                named_lengths
+                    .entry((feature, name))
+                    .or_default()
+                    .push((lane, value.get().to_bits()));
+            }
+        }
         Self {
             histories,
             lanes,
@@ -65,15 +89,25 @@ impl<'a> Read<'a> {
             records: HistoryFeatures::new(histories),
             fillets: VariableFilletObjects::new(histories, lanes),
             holes: OnceCell::new(),
+            objects_by_lane,
+            named_lengths,
         }
     }
 
-    /// The class each identity-hop tag of a lane names, by lane id.
+    pub(super) fn lane_objects(&self, lane: &FeatureInputLane) -> Option<&FeatureObjects<'a, 'a>> {
+        self.objects_by_lane.get(lane.id.as_str())
+    }
+
+    pub(super) fn named_lengths(
+        &self,
+    ) -> &HashMap<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>> {
+        &self.named_lengths
+    }
+
     pub(super) fn tag_classes(&self) -> &crate::resolved_features::side_generators::LaneTagClasses {
         self.hops.tag_classes()
     }
 
-    /// What the data records of the hole `hole` state in the lanes.
     pub(super) fn hole_data(&self, hole: &records::Feature) -> HoleData {
         let holes = self.holes.get_or_init(|| {
             let objects = LaneObjects::new(self.histories, self.lanes);
@@ -86,30 +120,29 @@ impl<'a> Read<'a> {
         holes.get(&hole.id).cloned().unwrap_or(HoleData::UNSTATED)
     }
 
-    /// The history record of `feature`.
     pub(super) fn record(&self, feature: &Feature) -> Option<&'a records::Feature> {
         self.records.get(feature.native_ref.as_ref()?.as_str())
     }
 
-    /// The history record whose id is `id`.
     pub(super) fn record_of_id(&self, id: &str) -> Option<&'a records::Feature> {
         self.records.get(id)
     }
 
-    /// The sketches that the record `owner` lists as its children, in order.
     pub(super) fn children(&self, owner: &records::Feature) -> Vec<&'a records::Feature> {
-        let Some(children) = owner.properties.get("DissectableChildren") else {
-            return Vec::new();
+        let children = match owner.properties.get("DissectableChildren") {
+            Some(children) => children
+                .split(',')
+                .filter_map(|source| source.trim().parse().ok())
+                .collect(),
+            None => self.walked_children(owner),
         };
         children
-            .split(',')
-            .filter_map(|source| self.record_of_source(source.trim().parse().ok()?))
+            .into_iter()
+            .filter_map(|source| self.record_of_source(source))
             .filter(|child| classify(child) == Some(FeatureClass::Sketch))
             .collect()
     }
 
-    /// The record of the profile of `owner`, where the history or its lanes
-    /// name one unambiguously.
     pub(super) fn profile(&self, owner: &records::Feature) -> Option<&str> {
         if owner.properties.contains_key("Profile") {
             let profile = self.property_record(owner, "Profile")?;
@@ -131,8 +164,6 @@ impl<'a> Read<'a> {
         Some(&profile.id)
     }
 
-    /// The uniquely named record of an individual source-id property, in
-    /// the same history as its owner.
     pub(super) fn property_record(
         &self,
         owner: &records::Feature,
@@ -141,7 +172,6 @@ impl<'a> Read<'a> {
         self.record_beside(owner, owner.properties.get(property)?.trim().parse().ok()?)
     }
 
-    /// The one record whose source id is `source` in the history of `record`.
     pub(super) fn record_beside(
         &self,
         record: &records::Feature,
@@ -150,8 +180,6 @@ impl<'a> Read<'a> {
         self.unique(|other| other.source_value() == Some(source) && other.parent == record.parent)
     }
 
-    /// The operation of the extrusion `record`: the one that it or its lanes
-    /// state, else a join by default.
     pub(super) fn extrusion_operation(&self, record: &records::Feature) -> Option<BooleanOp> {
         self.objects
             .operations
@@ -164,8 +192,6 @@ impl<'a> Read<'a> {
             })
     }
 
-    /// The other sketch, where the two records after `hole` are `profile` and
-    /// one more sketch.
     pub(super) fn beside(
         &self,
         hole: &records::Feature,
@@ -190,8 +216,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The sketch just before the hole `hole` in its history, where its
-    /// generated profile `profile` is the record just after it.
     pub(super) fn before(
         &self,
         hole: &records::Feature,
@@ -200,29 +224,52 @@ impl<'a> Read<'a> {
         if hole.ordinal.checked_add(1) != Some(profile.ordinal) {
             return None;
         }
-        let mut before = self
-            .histories
-            .iter()
-            .filter(|history| history.id == hole.parent)
-            .flat_map(|history| &history.features)
-            .filter(|record| record.ordinal.checked_add(1) == Some(hole.ordinal))
-            .filter(|record| classify(record) == Some(FeatureClass::Sketch));
-        let sketch = before.next()?;
-        before.next().is_none().then_some(sketch)
+        sole(
+            self.histories
+                .iter()
+                .filter(|history| history.id == hole.parent)
+                .flat_map(|history| &history.features)
+                .filter(|record| record.ordinal.checked_add(1) == Some(hole.ordinal))
+                .filter(|record| classify(record) == Some(FeatureClass::Sketch)),
+        )
     }
 
-    /// The one history record whose name is `name`.
     pub(super) fn record_of_name(&self, name: &str) -> Option<&'a records::Feature> {
         self.unique(|record| record.name == name)
     }
 
-    /// The one history record whose source id is `source`.
+    /// The record with the number `source`. Where an inserted part keeps the numbers of its own
+    /// features, a node of the document can share one, and no operand names that node.
     pub(super) fn record_of_source(&self, source: u32) -> Option<&'a records::Feature> {
-        self.unique(|record| record.source_value() == Some(source))
+        record_of_source(self.histories, source)
     }
 
     fn unique(&self, holds: impl Fn(&records::Feature) -> bool) -> Option<&'a records::Feature> {
         let records = self.histories.iter().flat_map(|history| &history.features);
         crate::sole::sole(records.filter(|record| holds(record)))
     }
+}
+
+/// The record with the number `source`. Where an inserted part keeps the numbers of its own
+/// features, a node of the document can share one, and no operand names that node.
+pub(in crate::design_v11::read) fn record_of_source(
+    histories: &[FeatureHistory],
+    source: u32,
+) -> Option<&records::Feature> {
+    let unique = |holds: &dyn Fn(&records::Feature) -> bool| {
+        crate::sole::sole(
+            histories
+                .iter()
+                .flat_map(|history| &history.features)
+                .filter(|record| holds(record)),
+        )
+    };
+    let numbered = |record: &records::Feature| record.source_value() == Some(source);
+    unique(&numbered).or_else(|| unique(&|record| numbered(record) && !is_document_node(record)))
+}
+
+/// Whether `record` is a node of the feature tree that is no feature.
+fn is_document_node(record: &records::Feature) -> bool {
+    let class = record.input_class.as_deref().map(native_object_class);
+    matches!(class, Some(NativeClassKind::TreeNode(_)))
 }

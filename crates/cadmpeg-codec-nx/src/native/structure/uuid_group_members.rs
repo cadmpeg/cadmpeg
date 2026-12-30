@@ -7,7 +7,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use cadmpeg_core::iter_wire::IterWire;
 use cadmpeg_core::nonempty::NonEmpty;
 
-/// Two independent admitted lists with equal nonzero cardinality.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct UuidGroupMembers {
     occurrences: NonEmpty<String>,
@@ -15,7 +14,6 @@ pub(super) struct UuidGroupMembers {
 }
 
 impl UuidGroupMembers {
-    /// Transfer the two wire-admitted lists without building another collection.
     pub(super) fn from_admitted_lists(
         occurrences: Vec<String>,
         object_uuid_values: Vec<String>,

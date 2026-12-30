@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic `tol_default_ptr` records.
 
-/// 0, 0.1, 0.01, 0.001, then three zeros.
 pub(crate) const TEXT_LINEAR: &str = "$0,3FB999999999999A,3F847AE147AE147B,3F50624DD2F1A9FC,3*0";
-/// 0, then 0.5 six times.
 pub(crate) const TEXT_ANGULAR: &str = "$0,6*3FE";
-/// The values of [`TEXT_LINEAR`].
 pub(crate) const BINARY_LINEAR: &[u8] = b"\xf8\x07\x18\x00\x0c\x9a\x0a\x07\x18\xe5";
-/// The null tables pointer of a binary record.
 pub(crate) const BINARY_NULL_TABLES: &[u8] = b"\xe0\x00iso_tol_tbls_ptr\0\xe1";
 
 /// The cells of ISO 2768-1 table 1 as stored text: the limits of each range,
@@ -65,13 +61,10 @@ const ISO_CELLS: [[&str; 8]; 5] = [
     ],
 ];
 
-/// The field `standard`.
 pub(crate) fn text_standard(value: &str) -> String {
     format!("@standard 6 1\n2 6 {value}\n")
 }
 
-/// The field `iso_tol_tbls_ptr` with class `class` in force. `cell` replaces
-/// the first cell of class m.
 pub(crate) fn text_tables(class: i32, cell: Option<&str>) -> String {
     let mut rows =
         format!("@iso_tol_tbls_ptr 7 0\n2 7 ->\n@class 8 1\n3 8 {class}\n@p_general 9 0\n");
@@ -97,8 +90,6 @@ pub(crate) fn text_tables(class: i32, cell: Option<&str>) -> String {
     rows
 }
 
-/// The object `Solid` of a text model, which owns a record that ends with the
-/// rows `rest`.
 pub(crate) fn text_record(linear: &str, angular: &str, rest: &str) -> String {
     format!(
         "@Solid 1 0\n0 1 ->\n@tol_default_ptr 2 0\n1 2 ->\n@type 3 1\n2 3 10\n\
@@ -106,8 +97,6 @@ pub(crate) fn text_record(linear: &str, angular: &str, rest: &str) -> String {
     )
 }
 
-/// A record of a binary model, with the framing byte or bytes `framing` after
-/// its header, and the bytes `tables` after its standard.
 pub(crate) fn binary_record(framing: &[u8], linear: &[u8], standard: u8, tables: &[u8]) -> Vec<u8> {
     let mut bytes = b"\xe0\x00tol_default_ptr\0".to_vec();
     bytes.extend_from_slice(framing);

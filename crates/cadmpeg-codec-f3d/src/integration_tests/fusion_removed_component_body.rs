@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A CC0 Fusion component whose only body a Remove deletes.
+//! CC0 Fusion designs with a Remove: of the only body of a component, and of a
+//! component.
 
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 
 use super::decode;
 use crate::loss::F3dLossCode;
@@ -34,4 +36,37 @@ fn a_component_without_a_current_body_keeps_its_occurrence() {
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::LocalOccurrenceUnplaced.kind()));
+}
+
+#[test]
+fn a_component_remove_holds_the_stored_states() {
+    let result = decode(
+        include_bytes!("../../../../corpus/f3d/mirror_component_with_removed_child.f3d").to_vec(),
+    );
+    let design = &result.ir().design;
+    let remove = design
+        .features
+        .iter()
+        .find(|feature| feature.id.as_str().ends_with(":641"))
+        .expect("the feature of the Remove");
+    assert!(design.evaluations.iter().any(|evaluation| {
+        evaluation.of == Evaluated::State(Position::After(Member::Feature(remove.id.clone())))
+            && evaluation.content.is_some()
+    }));
+    let named = |code: F3dLossCode, text: &str| {
+        result.report().losses.iter().any(|loss| {
+            loss.code == code.kind()
+                && loss.message.contains(remove.id.as_str())
+                && loss.message.contains(text)
+        })
+    };
+    assert!(named(
+        F3dLossCode::HistoryStateHeld,
+        "store no history state"
+    ));
+    assert!(named(
+        F3dLossCode::HistoryStatePosesAssumed,
+        "each remove an occurrence of a component"
+    ));
+    assert!(!named(F3dLossCode::HistoryStateUnread, ""));
 }

@@ -5,26 +5,20 @@ use crate::curve::CurveExpressionEvaluation;
 use crate::curve::CurveExpressionLine;
 use crate::curve::CurveExpressionSolveBlock;
 use crate::curve::CurveExpressionValue;
-use crate::curve::DepdbCurveRow;
 use crate::curve::ExternalRelationSymbols;
 use crate::curve::SolveUnknown;
 use cadmpeg_ir::scalar::FiniteReal;
 
 mod affine;
-mod cross_section_terminal;
 mod dimensions;
 mod dump;
-mod expression_programs;
-mod packed;
 mod relation_solving;
 mod relation_text_functions;
 mod relations;
-mod row_boundary;
 mod rows;
 mod scan;
-mod seam;
+mod whole_rows;
 
-/// One equation that solves for `x`.
 fn single_unknown_block(left: &str, right: &str, dependency: &str) -> CurveExpressionSolveBlock {
     CurveExpressionSolveBlock {
         equations: vec![CurveExpressionEquation {
@@ -44,15 +38,6 @@ fn single_unknown_block(left: &str, right: &str, dependency: &str) -> CurveExpre
     }
 }
 
-fn parse_depdb_segment(
-    segment: &[u8],
-    offset: usize,
-) -> Result<Option<DepdbCurveRow>, cadmpeg_core::CodecError> {
-    crate::decode::with_service_context(|ctx| {
-        crate::curve::parse_depdb_curve_segment(ctx, segment, offset)
-    })
-}
-
 fn expression_lines<T: AsRef<str>>(source: &[T]) -> Vec<CurveExpressionLine> {
     source
         .iter()
@@ -70,7 +55,13 @@ fn evaluate_expression_program_details(
     external_symbols: &ExternalRelationSymbols,
 ) -> CurveExpressionEvaluation {
     crate::decode::with_service_context(|ctx| {
-        crate::curve::evaluate_expression_program_details(ctx, lines, model_name, external_symbols)
+        crate::curve::evaluate_expression_program_details(
+            ctx,
+            lines,
+            model_name,
+            None,
+            external_symbols,
+        )
     })
     .expect("test curve expression evaluation")
 }
@@ -83,7 +74,6 @@ fn evaluate_expression_program(
     evaluate_expression_program_details(lines, model_name, external_symbols).assignments
 }
 
-/// Evaluates source lines that name no model and no external symbols.
 fn evaluate_source<T: AsRef<str>>(source: &[T]) -> CurveExpressionEvaluation {
     evaluate_expression_program_details(
         &expression_lines(source),

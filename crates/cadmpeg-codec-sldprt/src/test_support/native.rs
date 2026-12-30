@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-namespace load and store helpers for crate tests.
 
-/// Loads `namespace` in a session of its own under `limits`.
 pub(crate) fn load_under(
     namespace: &cadmpeg_ir::NativeNamespace,
     limits: cadmpeg_core::decode::ResourceLimits,
@@ -42,14 +41,11 @@ pub(crate) fn update_sldprt_native<R>(
     result
 }
 
-/// The configurations of the feature histories of `ir`, with the active one
-/// marked and given every body of `ir`.
 pub(crate) fn configuration_read(
     ir: &cadmpeg_ir::CadIr,
 ) -> Vec<crate::design_read::configurations::Configuration> {
     let native = crate::test_support::native::sldprt_native(ir);
-    let mut configurations =
-        crate::design_read::configurations::read(&native.feature_histories).unwrap();
+    let mut configurations = crate::configuration::read(&native.feature_histories).unwrap();
     let active = ir.design.scopes[0].active_configuration.as_ref().unwrap();
     let current = configurations
         .iter_mut()

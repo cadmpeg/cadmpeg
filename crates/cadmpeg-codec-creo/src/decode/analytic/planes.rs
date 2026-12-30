@@ -1,34 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Carrier point tests, plane reconciliation, and placed planes.
 
-use crate::axis::{Axis, Sign};
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
 use std::borrow::Cow;
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{
-    nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::point_plane::PointPlane;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::parallel;
 
 use crate::container::ContainerScan;
 use crate::curve::CurveTopologyRow;
 
 use super::super::holes::placement::plane_envelope_corners;
+use super::super::surfaces::fc05_cap_pair_model_frame;
 use super::super::surfaces::intersection_resolve::intersect_plane_with_carrier_components;
-use super::super::surfaces::{fc05_cap_pair_model_frame, fc05_model_frame};
 
 use super::edges::{nurbs_intrinsic_parameter_range, nurbs_points, nurbs_weights_positive};
 use super::equations::{
     intersect_plane_with_two_quadrics, intersect_two_planes_with_quadric,
-    intersect_two_planes_with_torus, solve_planes, CarrierEquation, PlaneEquation, SphereEquation,
+    intersect_two_planes_with_torus, solve_planes, CarrierEquation, SphereEquation,
 };
+use super::pcurves::NamedSurfaces;
 use super::vertices::{finite_model_point, model_points_agree};
+use crate::plane::{PlaneCandidate, PlaneChart, PlaneEquation};
 use crate::vecmath::{dot, local_system_lanes};
 
 const EPS_ON_CARRIER: f64 = 1.0e-7;
@@ -43,62 +47,22 @@ const EPS_FC05_TANGENT_RESIDUAL: f64 = 1.0e-9;
 const EPS_FC05_CAP_AXIS: f64 = 1.0e-9;
 
 pub(in crate::decode) fn point_on_carrier(point: [f64; 3], carrier: CarrierEquation) -> bool {
-    match carrier {
-        CarrierEquation::Plane(plane) => {
-            let residual = dot(plane.normal, point) - dot(plane.normal, plane.origin);
-            residual.abs() <= EPS_ON_CARRIER
-        }
-        CarrierEquation::Cylinder(cylinder) => {
-            let Some(axis) = normalize(cylinder.axis) else {
-                return false;
+    carrier
+        .distance_and_radius(point)
+        .is_some_and(|(distance, radius)| {
+            let tolerance = match carrier {
+                CarrierEquation::Plane(plane) => {
+                    let scale = point
+                        .into_iter()
+                        .chain(plane.origin)
+                        .map(f64::abs)
+                        .fold(1.0, f64::max);
+                    EPS_ON_CARRIER.max(EPS_NEAR_ZERO * scale)
+                }
+                _ => EPS_ON_CARRIER * radius.unwrap_or(1.0),
             };
-            let relative = std::array::from_fn(|index| point[index] - cylinder.origin[index]);
-            let axial = dot(relative, axis);
-            let radial: [f64; 3] =
-                std::array::from_fn(|index| relative[index] - axial * axis[index]);
-            (radial[0].hypot(radial[1]).hypot(radial[2]) - cylinder.radius).abs()
-                <= EPS_ON_CARRIER * cylinder.radius
-        }
-        CarrierEquation::Cone(cone) => {
-            let (Some(axis), Some(x_axis)) =
-                (normalize(cone.axis()), normalize(cone.ref_direction()))
-            else {
-                return false;
-            };
-            if dot(axis, x_axis).abs() > EPS_ORTHO {
-                return false;
-            }
-            let y_axis = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(axis)
-                    .cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-            );
-            let relative = std::array::from_fn(|index| point[index] - cone.origin()[index]);
-            let axial = dot(relative, axis);
-            let radius = cone.radius() + axial * cone.half_angle().tan();
-            let radial_x = dot(relative, x_axis);
-            let radial_y = dot(relative, y_axis) / cone.ratio();
-            (radial_x.hypot(radial_y) - radius.abs()).abs() <= EPS_ON_CARRIER * radius.abs()
-        }
-        CarrierEquation::Sphere(sphere) => {
-            let relative: [f64; 3] =
-                std::array::from_fn(|index| point[index] - sphere.center[index]);
-            (relative[0].hypot(relative[1]).hypot(relative[2]) - sphere.radius).abs()
-                <= EPS_ON_CARRIER * sphere.radius
-        }
-        CarrierEquation::Torus(torus) => {
-            let Some(axis) = normalize(torus.axis) else {
-                return false;
-            };
-            let relative = std::array::from_fn(|index| point[index] - torus.center[index]);
-            let axial = dot(relative, axis);
-            let radial: [f64; 3] =
-                std::array::from_fn(|index| relative[index] - axial * axis[index]);
-            let tube_distance =
-                (radial[0].hypot(radial[1]).hypot(radial[2]) - torus.major_radius).hypot(axial);
-            (tube_distance - torus.minor_radius).abs()
-                <= EPS_ON_CARRIER * torus.minor_radius.max(torus.major_radius)
-        }
-    }
+            distance.abs() <= tolerance
+        })
 }
 
 fn tangent_sphere_point(first: SphereEquation, second: SphereEquation) -> Option<[f64; 3]> {
@@ -153,6 +117,21 @@ pub(super) struct CarrierSolveDiagnostics {
     pub(super) triple_intersections: usize,
     pub(super) valid_candidates: usize,
     pub(super) unique_solutions: usize,
+}
+
+fn unique_carrier_points(candidates: Vec<[f64; 3]>) -> Vec<[f64; 3]> {
+    let mut unique = Vec::<[f64; 3]>::new();
+    for candidate in candidates {
+        if !unique.iter().any(|known| {
+            known.iter().zip(candidate).all(|(left, right)| {
+                (left - right).abs()
+                    <= EPS_POINT_UNIQUE.max(EPS_NEAR_ZERO * left.abs().max(right.abs()))
+            })
+        }) {
+            unique.push(candidate);
+        }
+    }
+    unique
 }
 
 pub(super) fn solve_carriers_with_diagnostics(
@@ -341,17 +320,7 @@ pub(super) fn solve_carriers_with_diagnostics(
             .all(|carrier| point_on_carrier(*point, *carrier))
     });
     diagnostics.valid_candidates = candidates.len();
-    let mut unique = Vec::<[f64; 3]>::new();
-    for candidate in candidates {
-        if !unique.iter().any(|known| {
-            known
-                .iter()
-                .zip(candidate)
-                .all(|(left, right)| (left - right).abs() <= EPS_POINT_UNIQUE)
-        }) {
-            unique.push(candidate);
-        }
-    }
+    let unique = unique_carrier_points(candidates);
     diagnostics.unique_solutions = unique.len();
     let point = match unique.as_slice() {
         [point] => Some(*point),
@@ -400,20 +369,22 @@ pub(super) fn agreed_plane(candidates: &[PlaneEquation]) -> Option<PlaneEquation
     agreed_plane_iter(candidates.iter().copied())
 }
 
+/// The first plane in canonical form, when all planes are that plane without
+/// regard to the sign of a normal.
 fn agreed_plane_iter(mut planes: impl Iterator<Item = PlaneEquation>) -> Option<PlaneEquation> {
     let first = canonical_plane(planes.next()?)?;
-    let first_distance = dot(first.normal, first.origin);
+    let directed = first.directed()?;
     planes
         .all(|plane| {
             canonical_plane(plane).is_some_and(|plane| {
-                let distance = dot(plane.normal, plane.origin);
-                let scale = first_distance.abs().max(distance.abs()).max(1.0);
-                first
-                    .normal
-                    .iter()
-                    .zip(plane.normal)
-                    .all(|(left, right)| (left - right).abs() <= EPS_AGREE)
-                    && (first_distance - distance).abs() <= EPS_AGREE * scale
+                let scale = [first, plane]
+                    .map(|plane| dot(plane.normal, plane.origin).abs())
+                    .into_iter()
+                    .fold(1.0, f64::max);
+                plane
+                    .directed()
+                    .and_then(|plane| parallel::planes(directed, plane, EPS_AGREE))
+                    .is_some_and(|(_, distance)| distance.abs() <= EPS_AGREE * scale)
             })
         })
         .then_some(first)
@@ -425,30 +396,15 @@ pub(in crate::decode) fn reconciled_model_plane(
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     surface_id: u32,
 ) -> Option<PlaneEquation> {
-    let mut model_surfaces = ir.geometry.surfaces.iter().filter(|surface| {
-        crate::identity::matches_numbered_identity(
-            surface.id.as_str(),
-            "creo:visibgeom:surface#",
-            surface_id,
-        )
-    });
-    let first = model_surfaces.next();
-    let second = model_surfaces.next();
-    let model_plane = match (first, second) {
-        (None, None) => None,
-        (Some(surface), None) => match source_carriers.surface_geometry(surface) {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-                let origin = plane_surface.origin().get();
-                let normal = plane_surface.frame().axis().as_raw();
-                Some(PlaneEquation {
-                    origin: [origin.x, origin.y, origin.z],
-                    normal: [normal.x, normal.y, normal.z],
-                })
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => None,
-            _ => return None,
-        },
-        _ => return None,
+    let model_plane = match source_carriers.visible_surface(ir, surface_id) {
+        None
+        | Some(NamedSurfaces::Unique(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            ..
+        }))) => None,
+        Some(NamedSurfaces::Unique(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            plane_surface,
+        )))) => Some(PlaneEquation::of(plane_surface)),
+        Some(_) => return None,
     };
     match (local_planes.get(&surface_id).copied(), model_plane) {
         (Some(local), Some(model)) => agreed_plane(&[local, model]),
@@ -458,21 +414,7 @@ pub(in crate::decode) fn reconciled_model_plane(
     }
 }
 
-#[derive(Clone, Copy)]
-struct PlaneCandidate {
-    pub(in crate::decode) equation: PlaneEquation,
-    pub(in crate::decode) chart: Option<PlaneChart>,
-    pub(in crate::decode) offset: usize,
-}
-
-#[derive(Clone, Copy)]
-struct PlaneChart {
-    pub(in crate::decode) origin: [f64; 3],
-    pub(in crate::decode) normal: [f64; 3],
-    pub(in crate::decode) u_axis: [f64; 3],
-}
-
-fn agreed_plane_surface(candidates: &[PlaneCandidate]) -> Option<(PlaneEquation, [f64; 3], usize)> {
+fn agreed_plane_surface(candidates: &[PlaneCandidate]) -> Option<PlacedPlaneSurface> {
     agreed_plane_iter(candidates.iter().map(|candidate| candidate.equation))?;
     let mut charts = candidates.iter().filter_map(|candidate| {
         let chart = candidate.chart?;
@@ -488,27 +430,18 @@ fn agreed_plane_surface(candidates: &[PlaneCandidate]) -> Option<(PlaneEquation,
     let representative = charts.clone().min_by_key(|(_, _, _, offset)| *offset)?;
     charts
         .all(|(origin, normal, u_axis, _)| {
-            representative.0.iter().zip(origin).all(|(left, right)| {
-                (left - right).abs() <= EPS_AGREE * left.abs().max(right.abs()).max(1.0)
-            }) && representative
-                .1
-                .iter()
-                .zip(normal)
-                .all(|(left, right)| (left - right).abs() <= EPS_AGREE)
-                && representative
-                    .2
-                    .iter()
-                    .zip(u_axis)
-                    .all(|(left, right)| (left - right).abs() <= EPS_AGREE)
+            coordinate_vectors_agree(representative.0, origin)
+                && coordinate_vectors_agree(representative.1, normal)
+                && coordinate_vectors_agree(representative.2, u_axis)
         })
-        .then_some((
-            PlaneEquation {
+        .then_some(PlacedPlaneSurface {
+            plane: PlaneEquation {
                 origin: representative.0,
                 normal: representative.1,
             },
-            representative.2,
-            representative.3,
-        ))
+            u_axis: representative.2,
+            offset: representative.3,
+        })
 }
 
 fn stored_parameter_normal_candidate(
@@ -716,8 +649,6 @@ struct PlaneBranchConstraint {
     endpoint_sets: [[[f64; 2]; 2]; 2],
 }
 
-/// The two-chart pcurve endpoints of every stored binding, canonicalized to
-/// their faces.
 fn canonical_face_pcurve_endpoints<'a>(
     scan: &'a ContainerScan,
 ) -> impl Iterator<Item = ([Option<NonZeroU32>; 2], [[[f64; 2]; 2]; 2])> + 'a {
@@ -735,17 +666,15 @@ fn canonical_face_pcurve_endpoints<'a>(
             pcurve.face_1_endpoints,
         )
     });
-    let legacy = scan.curves.legacy_two_chart_paths().filter_map(|pcurve| {
+    let sampled = scan.curves.legacy_two_chart_paths().filter_map(|pcurve| {
         let (first, last) = (pcurve.samples.first()?, pcurve.samples.last()?);
         Some((
             pcurve.faces.map(NonZeroU32::new),
-            [first[0], last[0]],
-            [first[1], last[1]],
+            [[first[0], last[0]], [first[1], last[1]]],
         ))
     });
     stored
         .chain(bound)
-        .chain(legacy)
         .map(|(faces, face_0_endpoints, face_1_endpoints)| {
             (
                 faces,
@@ -757,6 +686,7 @@ fn canonical_face_pcurve_endpoints<'a>(
                 ),
             )
         })
+        .chain(sampled)
 }
 
 fn stored_frame_branch_constraints(
@@ -817,71 +747,20 @@ fn fc05_cylinder_branch_witnesses(
         cylinder_frames.insert(pair.surface_id, witness);
     }
 
+    let topology_rows =
+        crate::uniqueness::UniqueById::new(&scan.curves.topology_rows, |row| row.id);
     for circle in &scan.curves.fc05_circles {
-        let Some(topology) = scan
-            .curves
-            .topology_rows
-            .iter()
-            .find(|row| row.id == circle.curve_id)
+        let Some(cap) =
+            super::super::surfaces::fc05::fc05_circle_model_cylinder(scan, circle, &topology_rows)
         else {
             continue;
         };
-        let mut planes = topology
-            .bounded_face_ids()
-            .filter(|face| {
-                crate::surface::unique_surface_row(&scan.surfaces.rows, *face)
-                    .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Plane)
-            })
-            .filter_map(|face| {
-                crate::surface::unique_outline_plane(&scan.planes.outlines, face)
-                    .map(|plane| (face, plane))
-            });
-        let mut cylinders = topology.bounded_face_ids().filter(|face| {
-            crate::surface::unique_surface_row(&scan.surfaces.rows, *face)
-                .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Cylinder)
-        });
-        let (Some((_, cap)), None, Some(cylinder_id), None) = (
-            planes.next(),
-            planes.next(),
-            cylinders.next(),
-            cylinders.next(),
-        ) else {
-            continue;
-        };
-        let Some(axis_index) = Axis::ALL
-            .into_iter()
-            .find(|axis| cap.normal()[axis.index()].abs() > 1.0 - EPS_FC05_CAP_AXIS)
-        else {
-            continue;
-        };
-        let (reference, axis_sign) = match circle.angle_parameter {
-            crate::curve::Fc05AngleParameterRelation::Inconsistent => (
-                circle.sample_direction_row_frame.get(),
-                Sign::of_component(cap.normal()[axis_index.index()]),
-            ),
-            crate::curve::Fc05AngleParameterRelation::Consistent {
-                sense,
-                reference_direction_row_frame,
-            } => (reference_direction_row_frame, Sign::from(sense).reversed()),
-        };
-        let (origin, axis, ref_direction) = fc05_model_frame(
-            axis_index,
-            cap.origin[axis_index.index()],
-            circle.center_row_frame,
-            reference,
-            axis_sign,
-        );
-        if cylinder_frames.contains_key(&cylinder_id) {
+        if cylinder_frames.contains_key(&cap.cylinder_id) {
             continue;
         }
-        let legacy = super::equations::CylinderEquation {
-            origin,
-            axis,
-            ref_direction,
-            radius: circle.radius_mm,
-        };
-        let witness = fc05_cylinder_model_witness(scan, cylinder_id, legacy);
-        cylinder_frames.insert(cylinder_id, witness);
+        let legacy = cap.cylinder(circle, cap.axis_sign);
+        let witness = fc05_cylinder_model_witness(scan, cap.cylinder_id, legacy);
+        cylinder_frames.insert(cap.cylinder_id, witness);
     }
 
     let mut witnesses = BTreeMap::<u32, Vec<super::equations::CylinderEquation>>::new();
@@ -924,24 +803,86 @@ fn fc05_cylinder_branch_witnesses(
     witnesses
 }
 
-/// Select an FC05 cylinder frame only when reference geometry improves the
-/// independent stored-plane tangency score. A validated cap pair remains the
-/// primary frame source; this witness does not turn an ID match into geometry.
 pub(in crate::decode) fn fc05_cylinder_model_witness(
     scan: &ContainerScan,
     cylinder_id: u32,
     legacy: super::equations::CylinderEquation,
 ) -> super::equations::CylinderEquation {
-    let Some(reference) = fc05_reference_cylinder(scan, cylinder_id, legacy) else {
-        return legacy;
-    };
-    if fc05_tangent_plane_score(scan, cylinder_id, reference)
-        > fc05_tangent_plane_score(scan, cylinder_id, legacy)
-    {
-        reference
-    } else {
-        legacy
+    fc05_reference_cylinder(scan, cylinder_id, legacy).map_or(legacy, |reference| {
+        fc05_cylinder_by_stored_planes(scan, cylinder_id, legacy, reference).0
+    })
+}
+
+fn fc05_neighbor_plane_ids(
+    scan: &ContainerScan,
+    cylinder_id: u32,
+    require_plane_row: bool,
+) -> BTreeSet<u32> {
+    scan.curves
+        .topology_rows
+        .iter()
+        .filter(|row| row.bounds_face(cylinder_id))
+        .flat_map(CurveTopologyRow::bounded_face_ids)
+        .filter(|face_id| {
+            *face_id != cylinder_id
+                && (!require_plane_row
+                    || crate::surface::unique_surface_row(&scan.surfaces.rows, *face_id)
+                        .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Plane))
+        })
+        .collect()
+}
+
+fn choose_fc05_cylinder(
+    plane_ids: &BTreeSet<u32>,
+    legacy: super::equations::CylinderEquation,
+    reference: super::equations::CylinderEquation,
+    mut is_tangent: impl FnMut(u32, super::equations::CylinderEquation) -> bool,
+) -> Option<super::equations::CylinderEquation> {
+    let mut scores = [0usize; 2];
+    for &face in plane_ids {
+        for (score, cylinder) in scores.iter_mut().zip([legacy, reference]) {
+            *score += usize::from(is_tangent(face, cylinder));
+        }
     }
+    match scores[1].cmp(&scores[0]) {
+        std::cmp::Ordering::Greater => Some(reference),
+        std::cmp::Ordering::Less => Some(legacy),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
+/// The position that more stored planes touch, and whether the choice is an assumption because
+/// two different positions have equal evidence.
+fn fc05_cylinder_by_stored_planes(
+    scan: &ContainerScan,
+    cylinder_id: u32,
+    legacy: super::equations::CylinderEquation,
+    reference: super::equations::CylinderEquation,
+) -> (super::equations::CylinderEquation, bool) {
+    let plane_ids = fc05_neighbor_plane_ids(scan, cylinder_id, true);
+    if let Some(winner) = choose_fc05_cylinder(&plane_ids, legacy, reference, |plane_id, cyl| {
+        scan.planes
+            .local_systems
+            .iter()
+            .filter(|frame| frame.surface_id == plane_id)
+            .filter_map(stored_parameter_normal_candidates)
+            .flat_map(|(candidates, count)| candidates.into_iter().take(count))
+            .any(|candidate| plane_candidate_is_fc05_tangent(candidate, cyl))
+    }) {
+        return (winner, false);
+    }
+    let scale = legacy
+        .origin
+        .into_iter()
+        .chain(reference.origin)
+        .map(f64::abs)
+        .fold(legacy.radius.max(1.0), f64::max);
+    let differ = legacy
+        .origin
+        .into_iter()
+        .zip(reference.origin)
+        .any(|(left, right)| (left - right).abs() > EPS_FC05_TANGENT_RESIDUAL * scale);
+    (legacy, differ)
 }
 
 fn fc05_reference_cylinder(
@@ -950,16 +891,16 @@ fn fc05_reference_cylinder(
     legacy: super::equations::CylinderEquation,
 ) -> Option<super::equations::CylinderEquation> {
     let mut curve_ids = BTreeSet::new();
-    for curve_id in
-        scan.curves
-            .fc05_circles
-            .iter()
-            .filter(|circle| {
-                scan.curves.topology_rows.iter().any(|topology| {
-                    topology.id == circle.curve_id && topology.bounds_face(cylinder_id)
-                })
-            })
-            .map(|circle| circle.curve_id)
+    for curve_id in scan
+        .curves
+        .fc05_circles
+        .iter()
+        .filter(|circle| {
+            scan.curves
+                .topology_row(circle.curve_id)
+                .is_some_and(|topology| topology.bounds_face(cylinder_id))
+        })
+        .map(|circle| circle.curve_id)
     {
         curve_ids.insert(curve_id);
     }
@@ -993,46 +934,36 @@ fn fc05_reference_cylinder(
     })
 }
 
+/// The position of a cylinder that more solved planes touch, then more stored planes, and whether
+/// the choice is an assumption.
 pub(in crate::decode) fn fc05_cylinder_resolved_plane_witness(
     scan: &ContainerScan,
     cylinder_id: u32,
     legacy: super::equations::CylinderEquation,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-) -> super::equations::CylinderEquation {
+) -> (super::equations::CylinderEquation, bool) {
     let Some(reference) = fc05_reference_cylinder(scan, cylinder_id, legacy) else {
-        return legacy;
+        return (legacy, false);
     };
-    let mut plane_ids = BTreeSet::new();
-    for row in scan
-        .curves
-        .topology_rows
-        .iter()
-        .filter(|row| row.bounds_face(cylinder_id))
-    {
-        plane_ids.extend(row.bounded_face_ids().filter(|face| *face != cylinder_id));
-    }
-    let mut scores = [0usize; 2];
+    let plane_ids = fc05_neighbor_plane_ids(scan, cylinder_id, false);
     let local_planes = BTreeMap::new();
-    for face in plane_ids {
-        let Some(equation) = reconciled_model_plane(&local_planes, ir, source_carriers, face)
-        else {
-            continue;
-        };
-        let candidate = PlaneCandidate {
-            equation,
-            chart: None,
-            offset: 0,
-        };
-        for (score, cylinder) in scores.iter_mut().zip([legacy, reference]) {
-            *score += usize::from(plane_candidate_is_fc05_tangent(candidate, cylinder));
-        }
-    }
-    match scores[1].cmp(&scores[0]) {
-        std::cmp::Ordering::Greater => reference,
-        std::cmp::Ordering::Less => legacy,
-        std::cmp::Ordering::Equal => fc05_cylinder_model_witness(scan, cylinder_id, legacy),
-    }
+    choose_fc05_cylinder(&plane_ids, legacy, reference, |face, cylinder| {
+        reconciled_model_plane(&local_planes, ir, source_carriers, face).is_some_and(|equation| {
+            plane_candidate_is_fc05_tangent(
+                PlaneCandidate {
+                    equation,
+                    chart: None,
+                    offset: 0,
+                },
+                cylinder,
+            )
+        })
+    })
+    .map_or_else(
+        || fc05_cylinder_by_stored_planes(scan, cylinder_id, legacy, reference),
+        |winner| (winner, false),
+    )
 }
 
 fn fc05_reference_circle_frame(
@@ -1082,40 +1013,6 @@ fn fc05_reference_circle_frame(
     )
 }
 
-fn fc05_tangent_plane_score(
-    scan: &ContainerScan,
-    cylinder_id: u32,
-    cylinder: super::equations::CylinderEquation,
-) -> usize {
-    let mut plane_ids = BTreeSet::new();
-    for plane_id in scan
-        .curves
-        .topology_rows
-        .iter()
-        .filter(|topology| topology.bounds_face(cylinder_id))
-        .flat_map(CurveTopologyRow::bounded_face_ids)
-        .filter(|face_id| *face_id != cylinder_id)
-        .filter(|face_id| {
-            crate::surface::unique_surface_row(&scan.surfaces.rows, *face_id)
-                .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Plane)
-        })
-    {
-        plane_ids.insert(plane_id);
-    }
-    plane_ids
-        .into_iter()
-        .filter(|plane_id| {
-            scan.planes
-                .local_systems
-                .iter()
-                .filter(|frame| frame.surface_id == *plane_id)
-                .filter_map(stored_parameter_normal_candidates)
-                .flat_map(|(candidates, count)| candidates.into_iter().take(count))
-                .any(|candidate| plane_candidate_is_fc05_tangent(candidate, cylinder))
-        })
-        .count()
-}
-
 fn plane_candidate_is_fc05_tangent(
     candidate: PlaneCandidate,
     cylinder: super::equations::CylinderEquation,
@@ -1151,9 +1048,7 @@ fn plane_candidate_pcurve_lies_on_carrier(
 
 fn native_positional_cylinder_carriers(scan: &ContainerScan) -> BTreeMap<u32, CarrierEquation> {
     let parameters =
-        crate::decode::uniqueness::UniqueById::new(&scan.surfaces.parameters, |record| {
-            record.surface_id
-        });
+        crate::uniqueness::UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
     let mut carriers = BTreeMap::new();
     for row in crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id) {
         if row.kind != crate::surface::SurfaceKind::Cylinder {
@@ -1219,11 +1114,61 @@ fn select_stored_frame_carrier_pcurve_branches(
     Ok(())
 }
 
+fn unique_tangent_candidate(
+    options: &[PlaneCandidate],
+    witnesses: &[super::equations::CylinderEquation],
+) -> Option<PlaneCandidate> {
+    let mut retained = options.iter().copied().filter(|candidate| {
+        witnesses
+            .iter()
+            .copied()
+            .any(|cylinder| plane_candidate_is_fc05_tangent(*candidate, cylinder))
+    });
+    match (retained.next(), retained.next()) {
+        (Some(candidate), None) => Some(candidate),
+        _ => None,
+    }
+}
+
+fn retain_arc_consistent_side(
+    filtered: &mut BTreeMap<u32, Vec<PlaneCandidate>>,
+    variable_domains: &BTreeMap<u32, Vec<PlaneCandidate>>,
+    contradicted: &mut BTreeSet<u32>,
+    (face, other_face): (u32, u32),
+    agrees: impl Fn(PlaneCandidate, PlaneCandidate) -> bool,
+) -> bool {
+    if !variable_domains.contains_key(&face)
+        || contradicted.contains(&face)
+        || contradicted.contains(&other_face)
+    {
+        return false;
+    }
+    let (Some(domain), Some(other)) = (filtered.get(&face), filtered.get(&other_face)) else {
+        return false;
+    };
+    if other.is_empty() {
+        return false;
+    }
+    let retained: Vec<_> = domain
+        .iter()
+        .copied()
+        .filter(|candidate| other.iter().any(|other| agrees(*candidate, *other)))
+        .collect();
+    if retained.is_empty() {
+        contradicted.insert(face);
+        filtered.insert(face, Vec::new());
+        return false;
+    }
+    let changed = retained.len() != domain.len();
+    filtered.insert(face, retained);
+    changed
+}
+
 fn select_stored_frame_branches(
     scan: &ContainerScan,
     candidates: &mut BTreeMap<u32, Vec<PlaneCandidate>>,
     held_planes: &BTreeMap<u32, PlaneEquation>,
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<BTreeSet<u32>, cadmpeg_core::CodecError> {
     let cylinder_witnesses = fc05_cylinder_branch_witnesses(scan);
     let mut variable_domains = BTreeMap::<u32, Vec<PlaneCandidate>>::new();
     let mut origin_domains = BTreeMap::<u32, Vec<PlaneCandidate>>::new();
@@ -1278,19 +1223,12 @@ fn select_stored_frame_branches(
         let Some(witnesses) = cylinder_witnesses.get(&surface_id) else {
             continue;
         };
-        let mut retained = options.into_iter().filter(|candidate| {
-            witnesses
-                .iter()
-                .copied()
-                .any(|cylinder| plane_candidate_is_fc05_tangent(*candidate, cylinder))
-        });
-        if let (Some(candidate), None) = (retained.next(), retained.next()) {
-            let selected = vec![candidate];
-            variable_domains.insert(surface_id, selected);
+        if let Some(candidate) = unique_tangent_candidate(&options, witnesses) {
+            variable_domains.insert(surface_id, vec![candidate]);
         }
     }
     if variable_domains.is_empty() {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
 
     let mut domains = BTreeMap::new();
@@ -1304,15 +1242,8 @@ fn select_stored_frame_branches(
         let Some(witnesses) = cylinder_witnesses.get(surface_id) else {
             continue;
         };
-        let mut retained = options.iter().copied().filter(|candidate| {
-            witnesses
-                .iter()
-                .copied()
-                .any(|cylinder| plane_candidate_is_fc05_tangent(*candidate, cylinder))
-        });
-        if let (Some(candidate), None) = (retained.next(), retained.next()) {
-            let selected = vec![candidate];
-            domains.insert(*surface_id, selected);
+        if let Some(candidate) = unique_tangent_candidate(options, witnesses) {
+            domains.insert(*surface_id, vec![candidate]);
         }
     }
     for (surface_id, known) in candidates.iter() {
@@ -1322,14 +1253,14 @@ fn select_stored_frame_branches(
                 .copied()
                 .filter(|candidate| candidate.chart.is_some())
         } else {
-            agreed_plane_surface(known).map(|(equation, u_axis, offset)| PlaneCandidate {
-                equation,
+            agreed_plane_surface(known).map(|surface| PlaneCandidate {
+                equation: surface.plane,
                 chart: Some(PlaneChart {
-                    origin: equation.origin,
-                    normal: equation.normal,
-                    u_axis,
+                    origin: surface.plane.origin,
+                    normal: surface.plane.normal,
+                    u_axis: surface.u_axis,
                 }),
-                offset,
+                offset: surface.offset,
             })
         };
         if let Some(fixed) = fixed {
@@ -1342,64 +1273,45 @@ fn select_stored_frame_branches(
     let constraints = stored_frame_branch_constraints(scan, &domains)?;
 
     let mut filtered = domains;
+    let mut contradicted = BTreeSet::new();
     loop {
         let mut changed = false;
         for constraint in &constraints {
-            let Some(first) = filtered.get(&constraint.faces[0]) else {
-                continue;
-            };
-            let Some(second) = filtered.get(&constraint.faces[1]) else {
-                continue;
-            };
-            if variable_domains.contains_key(&constraint.faces[0]) {
-                let mut retained = Vec::new();
-                for candidate in first {
-                    if second.iter().any(|other| {
-                        pcurve_candidates_agree(*candidate, *other, constraint.endpoint_sets)
-                    }) {
-                        retained.push(*candidate);
-                    }
-                }
-                if retained.is_empty() {
-                    continue;
-                }
-                changed |= retained.len() != filtered[&constraint.faces[0]].len();
-                filtered.insert(constraint.faces[0], retained);
-            }
-            if variable_domains.contains_key(&constraint.faces[1]) {
-                let Some(first) = filtered.get(&constraint.faces[0]) else {
-                    continue;
-                };
-                let Some(second) = filtered.get(&constraint.faces[1]) else {
-                    continue;
-                };
-                let mut retained = Vec::new();
-                for candidate in second {
-                    if first.iter().any(|other| {
-                        pcurve_candidates_agree(*other, *candidate, constraint.endpoint_sets)
-                    }) {
-                        retained.push(*candidate);
-                    }
-                }
-                if retained.is_empty() {
-                    continue;
-                }
-                changed |= retained.len() != filtered[&constraint.faces[1]].len();
-                filtered.insert(constraint.faces[1], retained);
-            }
+            changed |= retain_arc_consistent_side(
+                &mut filtered,
+                &variable_domains,
+                &mut contradicted,
+                (constraint.faces[0], constraint.faces[1]),
+                |candidate, other| {
+                    pcurve_candidates_agree(candidate, other, constraint.endpoint_sets)
+                },
+            );
+            changed |= retain_arc_consistent_side(
+                &mut filtered,
+                &variable_domains,
+                &mut contradicted,
+                (constraint.faces[1], constraint.faces[0]),
+                |candidate, other| {
+                    pcurve_candidates_agree(other, candidate, constraint.endpoint_sets)
+                },
+            );
         }
         if !changed {
             break;
         }
     }
     for surface_id in variable_domains.keys().copied() {
+        if contradicted.contains(&surface_id) {
+            candidates.insert(surface_id, Vec::new());
+            continue;
+        }
         let Some([candidate]) = filtered.get(&surface_id).map(Vec::as_slice) else {
             continue;
         };
         let selected = vec![*candidate];
         candidates.insert(surface_id, selected);
     }
-    Ok(())
+    Ok(contradicted)
 }
 
 fn round_edge_endpoint_plane_score(
@@ -1409,17 +1321,10 @@ fn round_edge_endpoint_plane_score(
     envelopes
         .iter()
         .filter(|envelope| {
-            envelope.vertices.into_iter().any(|point| {
-                let scale = point
-                    .into_iter()
-                    .chain(candidate.equation.origin)
-                    .map(f64::abs)
-                    .fold(1.0, f64::max);
-                (dot(candidate.equation.normal, point)
-                    - dot(candidate.equation.normal, candidate.equation.origin))
-                .abs()
-                    <= EPS_ON_CARRIER * scale
-            })
+            envelope
+                .vertices
+                .into_iter()
+                .any(|point| point_on_carrier(point, CarrierEquation::Plane(candidate.equation)))
         })
         .count()
 }
@@ -1448,8 +1353,6 @@ fn unique_round_edge_origin_candidate(
     }
 }
 
-/// The uniquely identified topology rows that bound a uniquely identified
-/// round-feature cylinder, in row order.
 struct RoundEdges<'a> {
     cylinder_ids: BTreeSet<u32>,
     topology: Vec<&'a CurveTopologyRow>,
@@ -1487,7 +1390,7 @@ impl<'a> RoundEdges<'a> {
     fn envelopes_for_plane(
         &self,
         plane_id: u32,
-        parameters: &crate::decode::uniqueness::UniqueById<crate::surface::SurfaceParameterRecord>,
+        parameters: &crate::uniqueness::UniqueById<crate::surface::SurfaceParameterRecord>,
     ) -> Vec<crate::surface::Type24RoundEdgeEnvelope> {
         let mut envelopes = Vec::new();
         for topology in &self.topology {
@@ -1502,7 +1405,7 @@ impl<'a> RoundEdges<'a> {
         &self,
         topology: &CurveTopologyRow,
         plane_id: u32,
-        parameters: &crate::decode::uniqueness::UniqueById<crate::surface::SurfaceParameterRecord>,
+        parameters: &crate::uniqueness::UniqueById<crate::surface::SurfaceParameterRecord>,
     ) -> Option<crate::surface::Type24RoundEdgeEnvelope> {
         let cylinder_id = topology
             .bounded_face_ids()
@@ -1521,9 +1424,7 @@ fn select_round_edge_origin_branches(
 ) {
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
     let parameters =
-        crate::decode::uniqueness::UniqueById::new(&scan.surfaces.parameters, |record| {
-            record.surface_id
-        });
+        crate::uniqueness::UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
     let round_edges = RoundEdges::new(scan, &schema_classes);
     for frame in &scan.planes.local_systems {
         let decoded_frame = frame.frame();
@@ -1564,9 +1465,9 @@ fn select_round_edge_origin_branches(
     }
 }
 
-fn plane_candidates(
+fn plane_candidates_and_contradictions(
     scan: &ContainerScan,
-) -> Result<BTreeMap<u32, Vec<PlaneCandidate>>, cadmpeg_core::CodecError> {
+) -> Result<crate::plane::PlaneCandidateSet, cadmpeg_core::CodecError> {
     let mut matrix_frame_ids = BTreeSet::new();
     for id in scan
         .planes
@@ -1682,35 +1583,69 @@ fn plane_candidates(
         };
         options.push(candidate);
     }
-    for envelope in &scan.planes.nonvisible_envelopes {
+    let mut complete_hidden_planes = BTreeSet::new();
+    for stored in &scan.planes.nonvisible_frames {
+        let row = &stored.row;
         if scan
             .surfaces
             .rows
             .iter()
-            .any(|row| row.id == envelope.surface_id)
+            .any(|visible| visible.id == row.id)
+            || crate::surface::unique_surface_row(&scan.surfaces.nonvisible_rows, row.id)
+                != Some(row)
+            || scan
+                .planes
+                .nonvisible_frames
+                .iter()
+                .filter(|p| p.row.id == row.id)
+                .count()
+                != 1
+        {
+            continue;
+        }
+        complete_hidden_planes.insert(row.id);
+        let frame = stored.frame;
+        candidates.entry(row.id).or_default().push(PlaneCandidate {
+            equation: PlaneEquation {
+                origin: frame.origin(),
+                normal: frame.axis(),
+            },
+            chart: Some(PlaneChart {
+                origin: frame.origin(),
+                normal: frame.axis(),
+                u_axis: frame.ref_direction(),
+            }),
+            offset: row.offset,
+        });
+    }
+    for envelope in &scan.planes.nonvisible_envelopes {
+        if complete_hidden_planes.contains(&envelope.surface_id)
+            || scan
+                .surfaces
+                .rows
+                .iter()
+                .any(|row| row.id == envelope.surface_id)
         {
             continue;
         }
         let Some(equation) = held_coordinate_plane(envelope) else {
             continue;
         };
-        let neutral = cadmpeg_ir::geometry::derive_reference_direction(
+        let reference = cadmpeg_ir::scalar::reference::derive_reference_direction(
             cadmpeg_ir::math::Vector3::from(equation.normal),
         );
-        let candidate = PlaneCandidate {
-            equation,
-            chart: Some(PlaneChart {
-                origin: equation.origin,
-                normal: equation.normal,
-                u_axis: neutral.into(),
-            }),
-            offset: envelope.offset,
-        };
-        let options = match candidates.entry(envelope.surface_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(Vec::new()),
-        };
-        options.push(candidate);
+        candidates
+            .entry(envelope.surface_id)
+            .or_default()
+            .push(PlaneCandidate {
+                equation,
+                chart: Some(PlaneChart {
+                    origin: equation.origin,
+                    normal: equation.normal,
+                    u_axis: reference.into(),
+                }),
+                offset: envelope.offset,
+            });
     }
     for envelope in &scan.planes.envelopes {
         if matrix_frame_ids.contains(&envelope.surface_id) {
@@ -1748,14 +1683,40 @@ fn plane_candidates(
         }];
         candidates.insert(plane.surface_id, options);
     }
-    select_stored_frame_branches(scan, &mut candidates, &held_planes)?;
+    let contradicted = select_stored_frame_branches(scan, &mut candidates, &held_planes)?;
     select_round_edge_origin_branches(scan, &mut candidates);
-    let mut surface_row_counts = BTreeMap::<u32, usize>::new();
-    for row in &scan.surfaces.rows {
-        *surface_row_counts.entry(row.id).or_default() += 1;
+    for frame in scan.planes.local_systems.iter().filter(|frame| {
+        frame.classification == crate::surface::LocalSystemClassification::StoredRow
+    }) {
+        let decoded = frame.frame();
+        if let (Some(origin), Some(normal), Some(u_axis)) =
+            (decoded.origin, decoded.normal(), decoded.u_axis())
+        {
+            candidates.insert(
+                frame.surface_id,
+                vec![PlaneCandidate {
+                    equation: PlaneEquation { origin, normal },
+                    chart: Some(PlaneChart {
+                        origin,
+                        normal,
+                        u_axis,
+                    }),
+                    offset: frame.offset,
+                }],
+            );
+        }
     }
-    candidates.retain(|id, _| surface_row_counts.get(id).copied().unwrap_or(0) < 2);
-    Ok(candidates)
+    let repeated_rows =
+        cadmpeg_core::decode::repeated_keys(scan.surfaces.rows.iter().map(|row| row.id));
+    candidates.retain(|id, _| !repeated_rows.contains(id));
+    Ok((candidates, contradicted))
+}
+
+#[cfg(test)]
+fn plane_candidates(
+    scan: &ContainerScan,
+) -> Result<BTreeMap<u32, Vec<PlaneCandidate>>, cadmpeg_core::CodecError> {
+    Ok(plane_candidates_and_contradictions(scan)?.0)
 }
 
 fn frame_bound_outline_plane_candidate(
@@ -1850,69 +1811,50 @@ fn envelope_reconciled_plane_candidate(
 }
 
 fn held_coordinate_plane(envelope: &crate::surface::PlaneEnvelopeRecord) -> Option<PlaneEquation> {
-    let corners = plane_envelope_corners(&envelope.envelope)?;
-    let mut held = envelope
-        .corner_coordinate_equal
-        .iter()
-        .enumerate()
-        .filter_map(|(axis, equal)| (*equal == Some(true)).then_some(axis));
-    let (Some(axis), None) = (held.next(), held.next()) else {
-        return None;
-    };
-    envelope
-        .corner_coordinate_equal
-        .iter()
-        .enumerate()
-        .all(|(candidate, equal)| candidate == axis || *equal == Some(false))
-        .then_some(())?;
-    let mut normal = [0.0; 3];
-    normal[axis] = 1.0;
+    let corners = plane_envelope_corners(envelope)?;
     Some(PlaneEquation {
         origin: corners[0],
-        normal,
+        normal: envelope.held_plane()?.normal(),
     })
-}
-
-/// The plane candidates of one scan, computed at the first request.
-///
-/// A scan starts with the memo off and computes the candidates at each
-/// request. Decode turns the memo on after its last change to the scan.
-#[derive(Default)]
-pub(crate) struct PlaneCandidateMemo(Option<OnceCell<BTreeMap<u32, Vec<PlaneCandidate>>>>);
-
-impl PlaneCandidateMemo {
-    pub(in crate::decode) fn on() -> Self {
-        Self(Some(OnceCell::new()))
-    }
 }
 
 fn memoized_plane_candidates<'s>(
     scan: &'s ContainerScan<'_>,
-) -> Result<Cow<'s, BTreeMap<u32, Vec<PlaneCandidate>>>, cadmpeg_core::CodecError> {
+) -> Result<Cow<'s, crate::plane::PlaneCandidateSet>, cadmpeg_core::CodecError> {
     let Some(memo) = &scan.plane_candidates.0 else {
-        return plane_candidates(scan).map(Cow::Owned);
+        return plane_candidates_and_contradictions(scan).map(Cow::Owned);
     };
     if let Some(candidates) = memo.get() {
         return Ok(Cow::Borrowed(candidates));
     }
-    let candidates = plane_candidates(scan)?;
+    let candidates = plane_candidates_and_contradictions(scan)?;
     Ok(Cow::Borrowed(memo.get_or_init(|| candidates)))
+}
+
+fn collect_placed_planes<T>(
+    scan: &ContainerScan,
+    resolve: impl Fn(&[PlaneCandidate]) -> Option<T>,
+) -> Result<BTreeMap<u32, T>, cadmpeg_core::CodecError> {
+    let memo = memoized_plane_candidates(scan)?;
+    Ok(memo
+        .0
+        .iter()
+        .filter_map(|(id, candidates)| resolve(candidates).map(|value| (*id, value)))
+        .collect())
+}
+
+pub(in crate::decode) fn placed_plane_contradictions(
+    scan: &ContainerScan,
+) -> Result<BTreeSet<u32>, cadmpeg_core::CodecError> {
+    Ok(memoized_plane_candidates(scan)?.1.clone())
 }
 
 pub(in crate::decode) fn placed_planes(
     scan: &ContainerScan,
 ) -> Result<BTreeMap<u32, PlaneEquation>, cadmpeg_core::CodecError> {
-    let memo = memoized_plane_candidates(scan)?;
-    let candidates_by_plane: &BTreeMap<_, _> = &memo;
-    let mut placed = BTreeMap::new();
-    for (id, candidates) in candidates_by_plane {
-        if let Some(plane) =
-            agreed_plane_iter(candidates.iter().map(|candidate| candidate.equation))
-        {
-            placed.insert(*id, plane);
-        }
-    }
-    Ok(placed)
+    collect_placed_planes(scan, |candidates| {
+        agreed_plane_iter(candidates.iter().map(|candidate| candidate.equation))
+    })
 }
 
 #[derive(Debug)]
@@ -1925,23 +1867,7 @@ pub(in crate::decode) struct PlacedPlaneSurface {
 pub(in crate::decode) fn placed_plane_surfaces(
     scan: &ContainerScan,
 ) -> Result<BTreeMap<u32, PlacedPlaneSurface>, cadmpeg_core::CodecError> {
-    let memo = memoized_plane_candidates(scan)?;
-    let candidates_by_plane: &BTreeMap<_, _> = &memo;
-    let mut placed = BTreeMap::new();
-    for (id, candidates) in candidates_by_plane {
-        if let Some(surface) = agreed_plane_surface(candidates) {
-            let (plane, u_axis, offset) = surface;
-            placed.insert(
-                *id,
-                PlacedPlaneSurface {
-                    plane,
-                    u_axis,
-                    offset,
-                },
-            );
-        }
-    }
-    Ok(placed)
+    collect_placed_planes(scan, agreed_plane_surface)
 }
 
 pub(super) fn topology_bound_plane(
@@ -1960,7 +1886,6 @@ pub(super) fn topology_bound_plane(
             })
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    // A point outside the finite range agrees with no point.
     points.dedup_by(|left, right| {
         finite_model_point(*left)
             .zip(finite_model_point(*right))
@@ -1972,35 +1897,22 @@ pub(super) fn topology_bound_plane(
         .flatten()
         .map(|value| value.abs())
         .fold(1.0, f64::max);
-    let mut normal = None;
-    'candidate: for first in 1..points.len() {
-        for second in first + 1..points.len() {
-            let first_direction = std::array::from_fn(|axis| points[first][axis] - origin[axis]);
-            let second_direction = std::array::from_fn(|axis| points[second][axis] - origin[axis]);
-            let Some(candidate) = normalize(<[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(first_direction)
-                    .cross(cadmpeg_ir::math::Vector3::from(second_direction)),
-            )) else {
-                continue;
-            };
-            normal = Some(candidate);
-            break 'candidate;
-        }
+    let points = points.into_iter().map(Point3::from).collect::<Vec<_>>();
+    let plane = PointPlane::through(&points)?;
+    let tolerance = EPS_AGREE * scale;
+    if plane.width <= tolerance || plane.gap > tolerance {
+        return None;
     }
-    let mut normal = normal?;
+    let normal = <[f64; 3]>::from(plane.normal);
     let leading = normal
         .iter()
         .find(|coordinate| coordinate.abs() > EPS_NEAR_ZERO)?;
-    if *leading < 0.0 {
-        normal = normal.map(|coordinate| -coordinate);
-    }
-    points
-        .iter()
-        .all(|point| {
-            let displacement = std::array::from_fn(|axis| point[axis] - origin[axis]);
-            dot(displacement, normal).abs() <= EPS_AGREE * scale
-        })
-        .then_some(PlaneEquation { origin, normal })
+    let normal = if *leading < 0.0 {
+        normal.map(|coordinate| -coordinate)
+    } else {
+        normal
+    };
+    Some(PlaneEquation { origin, normal })
 }
 
 pub(super) fn analytic_curve_plane(geometry: &CurveGeometry) -> Option<PlaneEquation> {
@@ -2155,6 +2067,3 @@ pub(super) fn agreed_topology_bound_plane(
 
 #[cfg(test)]
 mod reconciliation_tests;
-
-#[cfg(test)]
-mod solver_tests;

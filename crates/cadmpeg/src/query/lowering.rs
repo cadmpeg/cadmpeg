@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::application::refusal::ApplicationError;
 
-use super::{cell, detect, print_json, read_input, Artifact, ExportIdentityProbe, ReportProbe};
+use super::{detect, print_json, read_input, Artifact, ExportIdentityProbe, ReportProbe};
 
 const ACCEPTS: &str = "a convert or edit command report";
 const PRODUCE: &str =
@@ -32,7 +32,6 @@ pub(crate) struct LoweringArgs {
     json: bool,
 }
 
-/// Projects `export.lowering` from a command report.
 pub(super) fn run(inputs: &InputCatalog, args: &LoweringArgs) -> Result<(), ApplicationError> {
     super::load::refuse_native(inputs, &args.file, "lowering", ACCEPTS, PRODUCE)
         .map_err(ApplicationError::from)?;
@@ -54,7 +53,7 @@ cadmpeg_core::named_optional_field!(deserialize_trigger_feature, String, "trigge
 
 /// Lenient `export.lowering`: absent lists are empty and unknown keys are ignored.
 #[derive(Default, Deserialize)]
-struct LoweringProbe {
+pub(super) struct LoweringProbe {
     #[serde(default)]
     features: Vec<FeatureProbe>,
     #[serde(default)]
@@ -93,7 +92,6 @@ struct OperationProbe {
 }
 
 impl OperationProbe {
-    /// The family name of a typed or unresolved operation, else the kind.
     fn label(&self) -> &str {
         self.value.as_deref().unwrap_or(&self.kind)
     }
@@ -173,9 +171,9 @@ fn project(artifact: &Artifact, path: &Path, args: &LoweringArgs) -> Result<()> 
             },
         )?;
     } else if args.freeze_boundaries {
-        print_boundaries(&lowering.freeze_boundaries);
+        print_boundaries(&lowering.freeze_boundaries)?;
     } else {
-        print_features(&lowering.features);
+        print_features(&lowering.features)?;
     }
 
     if let Some(refusal) = refusal {
@@ -202,7 +200,6 @@ fn project(artifact: &Artifact, path: &Path, args: &LoweringArgs) -> Result<()> 
     Ok(())
 }
 
-/// `code: message` of a refused report.
 fn refusal_text(report: &ReportProbe) -> Option<String> {
     if report.status != "refused" {
         return None;
@@ -259,46 +256,69 @@ fn counts(lowering: &LoweringProbe) -> Counts {
     }
 }
 
-fn print_features(features: &[FeatureProbe]) {
-    println!("source_feature\tsource_name\tsource_operation\toutcome\ttarget_features");
+fn print_features(features: &[FeatureProbe]) -> Result<()> {
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    super::write_tsv_row(
+        &mut out,
+        [
+            "source_feature",
+            "source_name",
+            "source_operation",
+            "outcome",
+            "target_features",
+        ],
+    )?;
     for feature in features {
-        println!(
-            "{}\t{}\t{}\t{}\t{}",
-            opt(feature.source_feature.as_deref()),
-            opt(feature.source_name.as_deref()),
-            opt(feature.source_operation.as_ref().map(OperationProbe::label)),
-            opt(feature.outcome.as_deref()),
-            join(&feature.target_features),
-        );
+        let targets = feature.target_features.join(",");
+        super::write_tsv_row(
+            &mut out,
+            [
+                feature.source_feature.as_deref().unwrap_or(""),
+                feature.source_name.as_deref().unwrap_or(""),
+                feature
+                    .source_operation
+                    .as_ref()
+                    .map_or("", OperationProbe::label),
+                feature.outcome.as_deref().unwrap_or(""),
+                targets.as_str(),
+            ],
+        )?;
     }
+    std::io::Write::flush(&mut out)?;
+    Ok(())
 }
 
-fn print_boundaries(boundaries: &[BoundaryProbe]) {
-    println!(
-        "trigger_feature\tboundary_targets\tfrozen_features\tsevered_parameters\tsevered_features\tlive_downstream_features"
-    );
+fn print_boundaries(boundaries: &[BoundaryProbe]) -> Result<()> {
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    super::write_tsv_row(
+        &mut out,
+        [
+            "trigger_feature",
+            "boundary_targets",
+            "frozen_features",
+            "severed_parameters",
+            "severed_features",
+            "live_downstream_features",
+        ],
+    )?;
     for boundary in boundaries {
-        println!(
-            "{}\t{}\t{}\t{}\t{}\t{}",
-            opt(boundary.trigger_feature.as_deref()),
-            join(&boundary.boundary_targets),
-            join(&boundary.frozen_features),
-            join(&boundary.severed_parameters),
-            join(&boundary.severed_features),
-            join(&boundary.live_downstream_features),
-        );
+        let boundary_targets = boundary.boundary_targets.join(",");
+        let frozen_features = boundary.frozen_features.join(",");
+        let severed_parameters = boundary.severed_parameters.join(",");
+        let severed_features = boundary.severed_features.join(",");
+        let live_downstream_features = boundary.live_downstream_features.join(",");
+        super::write_tsv_row(
+            &mut out,
+            [
+                boundary.trigger_feature.as_deref().unwrap_or(""),
+                boundary_targets.as_str(),
+                frozen_features.as_str(),
+                severed_parameters.as_str(),
+                severed_features.as_str(),
+                live_downstream_features.as_str(),
+            ],
+        )?;
     }
-}
-
-fn opt(text: Option<&str>) -> String {
-    text.map(cell).unwrap_or_default()
-}
-
-/// A comma-separated list cell.
-fn join(items: &[String]) -> String {
-    items
-        .iter()
-        .map(|item| cell(item))
-        .collect::<Vec<_>>()
-        .join(",")
+    std::io::Write::flush(&mut out)?;
+    Ok(())
 }

@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use cadmpeg_core::serde_erase::from_json_value;
 use cadmpeg_ir::CadIr;
@@ -18,11 +18,6 @@ use serde_json::{Map, Value};
 /// The key inserted into every swept shape.
 pub const UNKNOWN_KEY: &str = "zz_bogus";
 
-/// The values the key is probed with, one per JSON value kind. A node refuses
-/// only when it refuses all seven: a free-form map typed by its value kind
-/// accepts one spelling and refuses the others, and one probe value alone
-/// cannot see that. A map whose values are arrays, for one, is visible only to
-/// the `[]` probe.
 pub(crate) fn probe_values() -> [Value; 7] {
     [
         Value::Null,
@@ -35,12 +30,9 @@ pub(crate) fn probe_values() -> [Value; 7] {
     ]
 }
 
-/// One step of a concrete JSON path.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Step {
-    /// Object member.
     Key(String),
-    /// Array element.
     Index(usize),
 }
 
@@ -73,7 +65,8 @@ pub struct SweptShapes {
 ///
 /// A document text with the key at one path always reads the same way. Each
 /// such pair is read once in this process, so a graft that two documents
-/// share is probed for the first document only.
+/// share is probed for the first document only. Sweeps on several threads share
+/// the outcomes; none of them waits while another one reads.
 ///
 /// # Errors
 ///
@@ -81,53 +74,51 @@ pub struct SweptShapes {
 pub fn accepting_shapes(ir: &Value) -> Result<SweptShapes, serde_json::Error> {
     from_json_value::<CadIr>(ir)?;
     let empty = cadmpeg_ir::hash::finite_json::to_json_value(&CadIr::empty())?;
-    let mut probed = PROBED.lock().unwrap_or_else(PoisonError::into_inner);
     sweep(
         ir,
         &empty,
-        |document| from_json_value::<CadIr>(document).is_ok(),
-        &mut probed,
+        |document| from_json_value::<CadIr>(document).map(drop),
+        &PROBED,
     )
 }
 
-/// The documents [`accepting_shapes`] has read in this process.
 static PROBED: LazyLock<Mutex<Probed>> = LazyLock::new(Mutex::default);
 
-/// The documents a sweep has read, by their text.
 #[derive(Default)]
 struct Probed {
-    /// The documents that do not read back.
     unread: HashSet<String>,
-    /// The documents that read back, each with the probed paths and whether
-    /// the object at each path accepts [`UNKNOWN_KEY`].
     read: HashMap<String, HashMap<Vec<Step>, bool>>,
 }
 
-impl Probed {
-    /// Whether the document stated by `text` reads back, read through `read`
-    /// the first time only.
-    fn reads_back(&mut self, text: &str, read: impl FnOnce() -> bool) -> bool {
-        if self.read.contains_key(text) {
+fn outcomes(probed: &Mutex<Probed>) -> MutexGuard<'_, Probed> {
+    probed.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn reads_back(probed: &Mutex<Probed>, text: &str, read: impl FnOnce() -> bool) -> bool {
+    {
+        let known = outcomes(probed);
+        if known.read.contains_key(text) {
             return true;
         }
-        if self.unread.contains(text) {
+        if known.unread.contains(text) {
             return false;
         }
-        if read() {
-            self.read.insert(text.to_owned(), HashMap::new());
-            true
-        } else {
-            self.unread.insert(text.to_owned());
-            false
-        }
     }
+    let reads = read();
+    let mut known = outcomes(probed);
+    if reads {
+        known.read.entry(text.to_owned()).or_default();
+    } else {
+        known.unread.insert(text.to_owned());
+    }
+    reads
 }
 
 fn sweep(
     ir: &Value,
     empty: &Value,
-    accepts: impl Fn(&Value) -> bool,
-    probed: &mut Probed,
+    read: impl Fn(&Value) -> Result<(), serde_json::Error>,
+    probed: &Mutex<Probed>,
 ) -> Result<SweptShapes, serde_json::Error> {
     let mut shapes = Vec::new();
     collect_shapes(ir, &mut Vec::new(), &mut shapes);
@@ -139,34 +130,40 @@ fn sweep(
     let mut fallbacks = 0;
     let mut shared = SharedDocuments::default();
     for paths in origins.values() {
-        let lifted = lift(ir, empty, paths[0], &accepts, probed, &mut shared);
+        let lifted = lift(ir, empty, paths[0], &read, probed, &mut shared);
         if lifted.whole {
             fallbacks += paths.len();
         }
-        if !probed.read.contains_key(&lifted.text) {
-            probed.read.insert(lifted.text.clone(), HashMap::new());
-        }
-        let Some(outcomes) = probed.read.get_mut(&lifted.text) else {
-            continue;
-        };
+        let known = outcomes(probed)
+            .read
+            .get(&lifted.text)
+            .cloned()
+            .unwrap_or_default();
+        let mut found = Vec::new();
+        let mut document = None;
         for path in paths {
             let probe_path = if lifted.rebased {
                 rebase(path)
             } else {
                 path.to_vec()
             };
-            let accepted = match outcomes.get(&probe_path) {
-                Some(accepted) => *accepted,
-                None => {
-                    let accepted = accepts_key(&lifted.document, &probe_path, &accepts)?;
-                    outcomes.insert(probe_path, accepted);
-                    accepted
-                }
+            let accepted = if let Some(accepted) = known.get(&probe_path) {
+                *accepted
+            } else {
+                let document = document.get_or_insert_with(|| lifted.document.clone());
+                let accepted = accepts_key(document, &probe_path, &read)?;
+                found.push((probe_path, accepted));
+                accepted
             };
             if accepted {
                 accepting.insert(normalise(path));
             }
         }
+        outcomes(probed)
+            .read
+            .entry(lifted.text.clone())
+            .or_default()
+            .extend(found);
     }
     Ok(SweptShapes {
         accepting,
@@ -175,8 +172,6 @@ fn sweep(
     })
 }
 
-/// The part of `path` that selects its graft: the steps through its first
-/// array index, or its first step when it holds no index.
 pub(crate) fn origin(path: &[Step]) -> &[Step] {
     let end = path
         .iter()
@@ -185,8 +180,6 @@ pub(crate) fn origin(path: &[Step]) -> &[Step] {
     &path[..end.min(path.len())]
 }
 
-/// `path` with its first array index set to 0, the path that reaches the
-/// shape in its element graft.
 pub(crate) fn rebase(path: &[Step]) -> Vec<Step> {
     let mut path = path.to_vec();
     if let Some(step) = path.iter_mut().find(|step| matches!(step, Step::Index(_))) {
@@ -195,41 +188,30 @@ pub(crate) fn rebase(path: &[Step]) -> Vec<Step> {
     path
 }
 
-/// The document the shapes of one origin are probed in.
 struct Lifted {
     document: Value,
-    /// The document's text, which keys its probes in [`Probed`].
     text: String,
-    /// Whether the document is the element graft, which moves the shapes'
-    /// array element to index 0.
     rebased: bool,
-    /// Whether the document is the full document.
     whole: bool,
 }
 
-/// The documents that the origins of one sweep share.
 #[derive(Default)]
 struct SharedDocuments<'a> {
-    /// The graft of each top-level member, `None` for one that does not read
-    /// back.
     members: HashMap<&'a Step, Option<Rc<Lifted>>>,
-    /// The full document.
     whole: Option<Rc<Lifted>>,
 }
 
-/// The first document of the shape at `path` that reads back: its element
-/// graft, the graft of its top-level member, or else `ir` itself.
 fn lift<'a>(
     ir: &Value,
     empty: &Value,
     path: &'a [Step],
-    accepts: &impl Fn(&Value) -> bool,
-    probed: &mut Probed,
+    read: &impl Fn(&Value) -> Result<(), serde_json::Error>,
+    probed: &Mutex<Probed>,
     shared: &mut SharedDocuments<'a>,
 ) -> Rc<Lifted> {
-    let mut read_back = |document: Value, rebased| {
+    let read_back = |document: Value, rebased| {
         let text = document.to_string();
-        probed.reads_back(&text, || accepts(&document)).then(|| {
+        reads_back(probed, &text, || read(&document).is_ok()).then(|| {
             Rc::new(Lifted {
                 document,
                 text,
@@ -238,7 +220,6 @@ fn lift<'a>(
             })
         })
     };
-    // The graft of a path with no array index is its member's graft.
     let in_element = path.is_empty() || path.iter().any(|step| matches!(step, Step::Index(_)));
     let element = in_element
         .then(|| grafted_document(ir, empty, path))
@@ -264,25 +245,30 @@ fn lift<'a>(
         })
 }
 
-/// Whether the object at `path` of `document` reads back with
-/// [`UNKNOWN_KEY`] set to any of the probe values.
+/// Whether the object at `path` accepts a key it does not declare.
+///
+/// A refusal that names the key was made before the value was read, so it holds
+/// for a value of every kind. Another error can come from the kind of the
+/// value, and the next kind is read. `document` is left as it was.
 fn accepts_key(
-    document: &Value,
+    document: &mut Value,
     path: &[Step],
-    accepts: &impl Fn(&Value) -> bool,
+    read: &impl Fn(&Value) -> Result<(), serde_json::Error>,
 ) -> Result<bool, serde_json::Error> {
-    let mut document = document.clone();
-    let key = probe_key(object_at_mut(&mut document, path)?);
-    // Keep every value probe independent by replacing the one key this
-    // sweep added. The callback only borrows the document, so no other
-    // field can carry state from the preceding value.
+    let key = probe_key(object_at_mut(document, path)?);
+    let refusal = format!("unknown field `{key}`");
+    let mut accepted = false;
     for value in probe_values() {
-        object_at_mut(&mut document, path)?.insert(key.clone(), value);
-        if accepts(&document) {
-            return Ok(true);
+        object_at_mut(document, path)?.insert(key.clone(), value);
+        match read(document) {
+            Ok(()) => accepted = true,
+            Err(error) if error.to_string().contains(&refusal) => {}
+            Err(_) => continue,
         }
+        break;
     }
-    Ok(false)
+    object_at_mut(document, path)?.remove(&key);
+    Ok(accepted)
 }
 
 /// Return a sentinel key that is absent from the object being probed.
@@ -298,12 +284,6 @@ pub(crate) fn probe_key(fields: &Map<String, Value>) -> String {
     candidate
 }
 
-/// The document one shape is probed in, with the path that reaches the shape
-/// inside it.
-///
-/// The graft is `empty` carrying the shape's own array element, or its own
-/// top-level subtree when the shape sits in no array. `None` states a path the
-/// graft cannot carry.
 pub(crate) fn grafted_document(
     ir: &Value,
     empty: &Value,
@@ -330,9 +310,6 @@ pub(crate) fn grafted_document(
     }
 }
 
-/// `empty` carrying the top-level member of `ir` that `path` starts in. The
-/// path that reaches the shape inside it is `path` itself. `None` states the
-/// empty path.
 pub(crate) fn member_graft(ir: &Value, empty: &Value, path: &[Step]) -> Option<Value> {
     let member = path.get(..1)?;
     let mut graft = empty.clone();
@@ -340,7 +317,6 @@ pub(crate) fn member_graft(ir: &Value, empty: &Value, path: &[Step]) -> Option<V
     Some(graft)
 }
 
-/// The value `path` names, or `None` when the document does not carry it.
 pub(crate) fn value_at<'v>(value: &'v Value, path: &[Step]) -> Option<&'v Value> {
     let mut node = value;
     for step in path {
@@ -365,9 +341,6 @@ pub(crate) fn value_at_mut<'v>(value: &'v mut Value, path: &[Step]) -> Option<&'
     Some(node)
 }
 
-/// Writes `value` at `path`, which every step of names an object member, and
-/// creates the objects the path needs. `None` states a step the document
-/// carries as something other than an object.
 fn set_member(document: &mut Value, path: &[Step], value: Value) -> Option<()> {
     let (Step::Key(member), parents) = path.split_last()? else {
         return None;
@@ -386,7 +359,6 @@ fn set_member(document: &mut Value, path: &[Step], value: Value) -> Option<()> {
     Some(())
 }
 
-/// Records every object, including equal key sets under different readers.
 fn collect_shapes(value: &Value, path: &mut Vec<Step>, found: &mut Vec<Vec<Step>>) {
     match value {
         Value::Object(fields) => {
@@ -411,8 +383,6 @@ fn collect_shapes(value: &Value, path: &mut Vec<Step>, found: &mut Vec<Vec<Step>
     }
 }
 
-/// The path with every array index replaced by `#` and every key that is an
-/// entity id, a key of a map keyed by id, replaced by `{id}`.
 pub(crate) fn normalise(path: &[Step]) -> String {
     let mut text = String::new();
     for step in path {
@@ -426,7 +396,6 @@ pub(crate) fn normalise(path: &[Step]) -> String {
     text
 }
 
-/// Whether `key` has the `<format>:<scope>:<kind>#<key>` form of an entity id.
 fn is_entity_id(key: &str) -> bool {
     key.split_once('#').is_some_and(|(head, tail)| {
         !tail.is_empty() && head.split(':').filter(|part| !part.is_empty()).count() >= 3

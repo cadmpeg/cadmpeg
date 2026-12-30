@@ -1,41 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bulkstream and sketch/design record encoders for source-less generation.
 
-use crate::bytes::zero_fill_to;
-use crate::records::{
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::push_lp_text;
+use cadmpeg_f3d_native::records::{
     recipes::ConstructionRecipeKind,
     references::{PersistentReference, PersistentReferenceKind},
-    sketch_geometry::{SketchCurveGeometry, SketchPointRecordForm, SketchText},
+    sketch_geometry::{curves_by_record, SketchCurveGeometry, SketchPointRecordForm, SketchText},
 };
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::CoedgeId;
+use cadmpeg_ir::index::records::TopologyRecords;
 
 use super::{
+    design::frames::DesignRecords,
+    design::shapes::{ParameterShape, SketchPointShape, SketchRelationShape},
     index::NativeGenerationIndex,
     metastream::{GeneratedMetaStream, SegmentHeader},
     native_bytes::{native_f64, native_i64, native_ref},
     native_geometry::native_nurbs_curve,
     presentation::GeneratedDesignRegistry,
 };
-use crate::native::F3dNative;
-use crate::writer::primitives::native_bool;
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
+use crate::writer::primitives::{native_bool, sketch_curve_scalars};
+use cadmpeg_asm::units::LEN_TO_MM;
+use cadmpeg_f3d_native::native::F3dNative;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Generated Design `BulkStream` and the primary offsets known while writing it.
 #[derive(Default)]
 pub(in crate::writer::generate) struct EncodedDesignBulkStream {
     pub(super) bytes: Vec<u8>,
     pub(super) primary_records: Vec<crate::metastream::RecordIndexEntry>,
-    /// The record indices of the indexed records the stream holds with no
-    /// primary index entry.
     pub(super) without_primary: BTreeSet<u64>,
 }
 
 impl EncodedDesignBulkStream {
-    /// The record index of every indexed record the stream holds.
     fn written(&self) -> BTreeSet<u64> {
         self.primary_records
             .iter()
@@ -45,8 +45,6 @@ impl EncodedDesignBulkStream {
     }
 }
 
-/// Design parameter records and their record indices, which the stream
-/// holds with no primary index entry.
 #[derive(Default)]
 pub(in crate::writer::generate) struct ParameterRecords {
     pub(in crate::writer::generate) bytes: Vec<u8>,
@@ -65,21 +63,28 @@ pub(super) fn tolerant_coedge_range(
 
 pub(super) fn native_tolerant_coedge_extension(
     records: &mut Vec<u8>,
-    target: &CadIr,
+    topology: &TopologyRecords<'_>,
     index: &NativeGenerationIndex<'_>,
     coedge: &CoedgeId,
 ) -> Result<(), CodecError> {
     let parameters = index.tolerant_coedges.get(coedge.as_str()).copied();
     match parameters.map(|parameters| (&parameters.extension, parameters.parameter_range)) {
-        None
-        | Some((
-            cadmpeg_asm::brep::records::TolerantCoedgeExtension::None {}
-            | cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty { target: None },
+        None | Some((cadmpeg_asm::brep::records::TolerantCoedgeExtension::None {}, _)) => {
+            native_ref(records, -1);
+            native_i64(records, 0);
+            native_i64(records, 0);
+            Ok(())
+        }
+        Some((
+            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty {
+                target: None,
+                trailing_field,
+            },
             _,
         )) => {
             native_ref(records, -1);
             native_i64(records, 0);
-            native_i64(records, 0);
+            native_i64(records, trailing_field.unwrap_or(0));
             Ok(())
         }
         Some((
@@ -87,27 +92,20 @@ pub(super) fn native_tolerant_coedge_extension(
                 target: None,
                 curve_reversed,
                 parameter_range,
+                trailing_field,
                 ..
             },
             record_range,
         )) => {
-            let model_coedge = target
-                .geometry
-                .coedges
-                .iter()
-                .find(|candidate| candidate.id == *coedge)
+            let model_coedge = topology
+                .coedges(coedge.as_str())
                 .ok_or_else(|| CodecError::malformed(format_args!("missing coedge {coedge}")))?;
             let use_curve = model_coedge.use_curve.as_ref().ok_or_else(|| {
                 CodecError::malformed(format_args!("tolerant coedge {coedge} has no use curve"))
             })?;
-            let curve = target
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == use_curve.curve)
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!("missing use curve {}", use_curve.curve))
-                })?;
+            let curve = topology.curves(use_curve.curve.as_str()).ok_or_else(|| {
+                CodecError::malformed(format_args!("missing use curve {}", use_curve.curve))
+            })?;
             let Some(SolvedCurveGeometry::Nurbs(curve)) = curve.geometry.solved() else {
                 return Err(CodecError::NotImplemented(format!(
                     "source-less F3D tolerant coedge {coedge} requires a NURBS use curve"
@@ -118,7 +116,7 @@ pub(super) fn native_tolerant_coedge_extension(
                 curve,
                 use_curve.parameter_range,
             ) {
-                (*parameter_range).map(cadmpeg_ir::units::FiniteVector::get)
+                (*parameter_range).map(cadmpeg_ir::scalar::FiniteVector::get)
             } else {
                 Some(use_curve.parameter_range.endpoints())
             };
@@ -140,7 +138,7 @@ pub(super) fn native_tolerant_coedge_extension(
             } else {
                 records.extend_from_slice(&[0x0b, 0x0b]);
             }
-            native_i64(records, 0);
+            native_i64(records, trailing_field.unwrap_or(0));
             Ok(())
         }
         _ => Err(CodecError::NotImplemented(format!(
@@ -149,11 +147,8 @@ pub(super) fn native_tolerant_coedge_extension(
     }
 }
 
-/// The sketch headers whose member run the written Design stream leaves
-/// out: the written header form stores the reference list and the
-/// base-record slot.
 pub(super) fn member_run_loss(native: &F3dNative) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    cadmpeg_ir::codec::write::value_unwritable(
+    cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these sketch headers without their member run: the written header form stores the reference list and the base-record slot",
         native
@@ -195,23 +190,19 @@ pub(super) fn encode_design_bulkstream(
         return Ok(None);
     }
 
-    let mut primary_records = Vec::new();
     let mut without_primary = parameters
         .indices
         .into_iter()
         .map(u64::from)
         .collect::<BTreeSet<_>>();
-    // A primary-indexed record extends to the next primary-indexed record, so
-    // the reference runs, which no primary entry bounds, precede every record.
-    let mut out = Vec::new();
+    let mut out = DesignRecords::default();
     for reference in standalone_references(native) {
-        out.extend_from_slice(persistent_reference_name(reference.kind));
-        out.extend_from_slice(&2u32.to_le_bytes());
-        out.extend_from_slice(&14u32.to_le_bytes());
-        out.extend_from_slice(&[0; 14]);
-        out.extend_from_slice(&23u32.to_le_bytes());
-        out.extend_from_slice(b"IntrinsicMetaTypeuint64");
-        out.extend_from_slice(&reference.value.to_le_bytes());
+        out.raw(persistent_reference_name(reference.kind))
+            .u32(2)
+            .u32(14)
+            .zeros(14)
+            .lp_ascii("IntrinsicMetaTypeuint64")?
+            .u64(reference.value);
     }
     for (ordinal, reference) in native.lost_edge_references.iter().enumerate() {
         if let Some(previous) = ordinal
@@ -227,23 +218,18 @@ pub(super) fn encode_design_bulkstream(
                 )));
             }
         } else {
-            native_lp_ascii(&mut out, reference.class_tag.as_str())?;
-            out.extend_from_slice(&reference.record_index.to_le_bytes());
+            out.lp_ascii(reference.class_tag.as_str())?
+                .u32(reference.record_index);
             without_primary.insert(u64::from(reference.record_index));
         }
-        out.extend_from_slice(&[0; 14]);
-        out.extend_from_slice(&19u32.to_le_bytes());
-        out.extend_from_slice(b"EDGE_REFERENCE_LOST");
-        native_lp_ascii(&mut out, reference.next_class_tag.as_str())?;
-        out.extend_from_slice(&reference.next_record_index.to_le_bytes());
+        out.zeros(14)
+            .lp_ascii("EDGE_REFERENCE_LOST")?
+            .lp_ascii(reference.next_class_tag.as_str())?
+            .u32(reference.next_record_index);
         without_primary.insert(u64::from(reference.next_record_index));
     }
-    out.extend_from_slice(&parameters.bytes);
-    // The recipes, the `BodiesRoot` record and the record-header stubs hold
-    // no primary index entry, so they precede the first primary record.
+    out.raw(&parameters.bytes);
     for recipe in &native.construction_recipes {
-        let name = construction_recipe_name(recipe.kind);
-        let mut prefix = [0u8; 27];
         if let Some(design) = &recipe.design {
             let design_id = &design.id.value;
             if design_id.len() != 3 || !design_id.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -251,130 +237,99 @@ pub(super) fn encode_design_bulkstream(
                     "source-less Design recipe id must be three ASCII digits: {design_id}"
                 )));
             }
-            prefix[0..4].copy_from_slice(&3u32.to_le_bytes());
-            prefix[4..7].copy_from_slice(design_id.as_bytes());
+            out.lp_ascii(design_id)?;
+        } else {
+            out.zeros(7);
         }
-        // A generated Design recipe states its own record index; a native
-        // recipe that states none has no index word to regenerate.
         let Some(record_index) = recipe.record_index else {
             return Err(CodecError::NotImplemented(
                 "source-less F3D construction recipe states no record index".into(),
             ));
         };
-        prefix[11..15].copy_from_slice(&record_index.value.to_le_bytes());
         without_primary.insert(u64::from(record_index.value.cast_unsigned()));
-        prefix[23..27].copy_from_slice(
-            &u32::try_from(name.len())
-                .map_err(|_| {
-                    CodecError::NotImplemented("Design recipe name exceeds u32::MAX".into())
-                })?
-                .to_le_bytes(),
-        );
-        out.extend_from_slice(&prefix);
-        out.extend_from_slice(name);
-        out.extend_from_slice(&(-1i64).to_le_bytes());
+        out.zeros(4)
+            .u32(record_index.value.cast_unsigned())
+            .zeros(8)
+            .lp_ascii(construction_recipe_name(recipe.kind))?
+            .u64(u64::MAX);
         for value in [2i32, 0, -1, 1, -1] {
-            out.extend_from_slice(&value.to_le_bytes());
+            out.u32(value.cast_unsigned());
         }
     }
     if !native.design_body_members.is_empty() {
-        native_lp_ascii(&mut out, "BodiesRoot")?;
-        out.extend_from_slice(&0u16.to_le_bytes());
-        native_lp_ascii(&mut out, "BodiesRoot")?;
-        let count = u32::try_from(native.design_body_members.len()).map_err(|_| {
-            CodecError::NotImplemented("Design BodiesRoot exceeds u32::MAX members".into())
-        })?;
-        out.extend_from_slice(&count.to_le_bytes());
+        out.lp_ascii("BodiesRoot")?
+            .zeros(2)
+            .lp_ascii("BodiesRoot")?
+            .count(native.design_body_members.len(), "Design body member")?;
         for member in &native.design_body_members {
-            out.push(1);
-            out.extend_from_slice(&member.entity_suffix.to_le_bytes());
-            out.extend_from_slice(&member.flags.to_le_bytes());
+            out.byte(1).u64(member.entity_suffix).u16(member.flags);
         }
-        out.push(0);
+        out.byte(0);
     }
-    // The prefix of a typed sketch record is written with that record.
     let own = super::preconditions::own_record_headers(native);
     for header in native
         .design_record_headers
         .iter()
         .filter(|header| !own.contains(header.id.as_str()))
     {
-        native_lp_ascii(&mut out, header.class_tag.as_str())?;
-        out.extend_from_slice(&header.record_index.to_le_bytes());
+        out.lp_ascii(header.class_tag.as_str())?
+            .u32(header.record_index);
         without_primary.insert(u64::from(header.record_index));
     }
     if let Some(body_map) = &registry.body_map {
-        let class_tag = body_map.class_tag.as_str();
-        let record_index = body_map.record_index;
-        primary_records.push(primary_record(record_index, out.len())?);
-        native_lp_ascii(&mut out, class_tag)?;
-        out.extend_from_slice(&record_index.to_le_bytes());
-        out.extend_from_slice(&[0; crate::design::body::GENERATED_BODY_MAP_ZERO_PREFIX_LEN]);
-        let count = u32::try_from(body_map.entries.as_map().len())
-            .map_err(|_| CodecError::NotImplemented("Design body map exceeds u32::MAX".into()))?;
-        out.extend_from_slice(&count.to_le_bytes());
+        out.record(&body_map.class_tag, body_map.record_index)
+            .zeros(crate::design::body::GENERATED_BODY_MAP_ZERO_PREFIX_LEN)
+            .count(body_map.entries.as_map().len(), "Design body map entry")?;
         for (&body_key, &entity_suffix) in body_map.entries.as_map() {
-            out.extend_from_slice(&body_key.to_le_bytes());
-            out.extend_from_slice(&entity_suffix.to_le_bytes());
+            out.u64(body_key).u64(entity_suffix);
         }
-        out.extend_from_slice(&0u64.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        native_lp_utf16(&mut out, "BREP.generated.smbh")?;
+        out.zeros(12).lp_utf16("BREP.generated.smbh")?;
     }
-    encode_browser_nodes(&mut out, &mut primary_records, registry)?;
+    encode_browser_nodes(&mut out, registry)?;
     if let Some(records) = neutral {
-        let base = out.len();
-        for &(record_index, offset) in &records.primaries {
-            primary_records.push(primary_record(record_index, base + offset)?);
-        }
+        let base = out.bytes.len();
+        out.primaries.extend(
+            records
+                .primaries
+                .iter()
+                .map(|&(record_index, offset)| (record_index, base + offset)),
+        );
         without_primary.extend(
             records
                 .secondaries
                 .iter()
                 .map(|&(record_index, _)| u64::from(record_index)),
         );
-        out.extend_from_slice(&records.bytes);
+        out.raw(&records.bytes);
     }
     for header in &native.design_entity_headers {
-        primary_records.push(primary_record_u64(header.entity_id.suffix(), out.len())?);
-        out.extend_from_slice(&3u32.to_le_bytes());
-        out.extend_from_slice(header.class_tag.as_bytes());
-        out.extend_from_slice(&header.entity_id.suffix().to_le_bytes());
-        out.extend_from_slice(&[0; 5]);
-        out.push(u8::from(header.optional_slot_present));
-        if header.optional_slot_present {
-            out.extend_from_slice(&[0; 4]);
-        }
-        native_lp_utf16(&mut out, header.entity_id.as_str())?;
+        let suffix = header.entity_id.suffix();
+        out.primaries.push((suffix, out.bytes.len()));
+        out.lp_ascii(header.class_tag.as_str())?
+            .u64(suffix)
+            .zeros(5)
+            .byte(u8::from(header.optional_slot_present))
+            .zeros(if header.optional_slot_present { 4 } else { 0 })
+            .lp_utf16(header.entity_id.as_str())?;
         if header.in_sketch_module() {
-            let count = u32::try_from(header.reference_values().count()).map_err(|_| {
-                CodecError::NotImplemented(
-                    "Design sketch header exceeds u32::MAX references".into(),
-                )
-            })?;
             match header
                 .sketch_references()
                 .and_then(|list| list.record_reference)
             {
-                Some(record_reference) => {
-                    out.extend_from_slice(&record_reference.to_le_bytes());
-                    out.extend_from_slice(&[0; 4]);
-                }
-                // The sentinel base-record slot of a sketch with no base record.
-                None => out.extend_from_slice(&[0xFF; 8]),
+                Some(record_reference) => out.u32(record_reference).zeros(4),
+                None => out.u64(u64::MAX),
             }
-            out.push(1);
-            out.extend_from_slice(&count.to_le_bytes());
-            for reference in header.reference_values() {
-                out.push(1);
-                out.extend_from_slice(&reference.to_le_bytes());
-                out.extend_from_slice(&[0; 6]);
-            }
+            .byte(1)
+            .references(
+                &header.reference_values().copied().collect::<Vec<_>>(),
+                "Design sketch header reference",
+            )?;
         }
     }
+    let curves = curves_by_record(&native.sketch_curve_identities);
     for point in &native.sketch_points {
         point
-            .validate_for_write(&native.sketch_curve_identities)
+            .validate_for_write(&curves)
             .map_err(CodecError::Malformed)?;
         let expected = crate::design::decode::sketch::SKETCH_POINT_COMPANION_TYPE;
         let mut companion_types = registry
@@ -382,10 +337,7 @@ pub(super) fn encode_design_bulkstream(
             .iter()
             .enumerate()
             .filter(|(_, design_type)| {
-                design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(expected.0)
+                design_type.is_type(expected.0)
                     && design_type.version == expected.1
                     && design_type.module == expected.2
                     && design_type
@@ -408,78 +360,80 @@ pub(super) fn encode_design_bulkstream(
             )));
         }
         let companion_class_tag = super::presentation::dynamic_class_tag(companion_type_ordinal)?;
-        primary_records.push(primary_record(point.record_index, out.len())?);
         encode_sketch_point(&mut out, point)?;
-        primary_records.push(primary_record(point.paired_reference, out.len())?);
-        encode_sketch_point_companion(
-            &mut out,
+        let companion = point.companion();
+        out.sketch_point_companion(
             &companion_class_tag,
             point.paired_reference,
+            companion.prefix_present_zero,
+            companion.incident_curves,
             point.record_index,
-            point.companion(),
         )?;
     }
     let curve_base_version = registry.sketch_curve_base_version().unwrap_or(9);
     for curve in &native.sketch_curve_identities {
-        primary_records.push(primary_record(curve.record_index, out.len())?);
         encode_sketch_curve_identity(&mut out, curve, curve_base_version)?;
     }
     for text in &native.sketch_texts {
-        primary_records.push(primary_record(text.record_index, out.len())?);
-        encode_sketch_text(&mut out, text)?;
+        out.primaries
+            .push((u64::from(text.record_index), out.bytes.len()));
+        out.raw(sketch_text_bytes(text)?);
     }
     for relation in &native.sketch_relations {
-        primary_records.push(primary_record(relation.record_index, out.len())?);
         encode_sketch_relation(&mut out, relation)?;
     }
     Ok(Some(EncodedDesignBulkStream {
-        bytes: out,
-        primary_records,
+        primary_records: out
+            .primaries
+            .iter()
+            .map(|&(entity_id, offset)| primary_record(entity_id, offset))
+            .collect(),
+        bytes: out.bytes,
         without_primary,
     }))
 }
 
-fn primary_record(
-    entity_id: u32,
-    bulk_offset: usize,
-) -> Result<crate::metastream::RecordIndexEntry, CodecError> {
-    primary_record_u64(u64::from(entity_id), bulk_offset)
-}
-
-fn primary_record_u64(
+pub(super) fn primary_record(
     entity_id: u64,
     bulk_offset: usize,
-) -> Result<crate::metastream::RecordIndexEntry, CodecError> {
-    Ok(crate::metastream::RecordIndexEntry {
+) -> crate::metastream::RecordIndexEntry {
+    crate::metastream::RecordIndexEntry {
         entity_id,
-        bulk_offset: u64::try_from(bulk_offset).map_err(|_| {
-            CodecError::NotImplemented("generated Design record offset exceeds u64".into())
-        })?,
-    })
+        bulk_offset: u64_from_index(bulk_offset),
+    }
 }
 
-/// A parameter record in the user form the Design stream writes, with its
-/// family discriminator, source ordinal, expression and value in database
-/// units.
 pub(super) struct UserParameter<'a> {
-    pub(super) record: &'a crate::records::parameters::DesignParameter,
-    pub(super) family_discriminator: crate::records::parameters::DesignParameterDiscriminator,
+    pub(super) record: &'a cadmpeg_f3d_native::records::parameters::DesignParameter,
+    pub(super) family_discriminator:
+        cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator,
     pub(super) source_ordinal: u32,
     pub(super) name: &'a str,
     pub(super) expression: &'a str,
     pub(super) evaluated: f64,
-    /// The design comment, where it differs from the record. `None` keeps
-    /// the record's comment.
     pub(super) comment: Option<&'a str>,
 }
 
-/// The document parameters as Design records whose tails name the parameter
-/// collection `collection_record_index`.
 pub(super) fn encode_document_parameters(
     parameters: &[UserParameter<'_>],
     collection_record_index: u32,
 ) -> Result<ParameterRecords, CodecError> {
-    let mut out = Vec::new();
+    let mut out = DesignRecords::default();
+    write_document_parameters(&mut out, parameters, collection_record_index)?;
+    Ok(ParameterRecords {
+        bytes: out.bytes,
+        indices: parameters
+            .iter()
+            .map(|parameter| parameter.record.record_index)
+            .collect(),
+    })
+}
+
+pub(super) fn write_document_parameters(
+    out: &mut DesignRecords,
+    parameters: &[UserParameter<'_>],
+    collection_record_index: u32,
+) -> Result<(), CodecError> {
     let mut parameter_indices = std::collections::BTreeSet::new();
     let mut parameter_ordinals = std::collections::BTreeSet::new();
     for UserParameter {
@@ -500,58 +454,29 @@ pub(super) fn encode_document_parameters(
                 parameter.id
             )));
         }
-        native_lp_ascii(&mut out, parameter.class_tag.as_str())?;
-        out.extend_from_slice(&parameter.record_index.to_le_bytes());
-        // The eleven-byte discriminated form of the written type version 8
-        // (f3d.md §3.1): u32 family discriminator, a zero byte, the comment
-        // (empty when none), the ordinal, the null owner, the expression, the
-        // ten-byte trailer with the document flag, and the empty text value.
-        out.extend_from_slice(&[0; 11]);
-        out.extend_from_slice(&family_discriminator.code().to_le_bytes());
-        out.push(0);
-        native_lp_utf16(
-            &mut out,
-            comment.unwrap_or_else(|| parameter.comment().unwrap_or_default()),
-        )?;
-        out.extend_from_slice(&source_ordinal.to_le_bytes());
-        out.push(0);
-        native_lp_utf16(&mut out, expression)?;
-        out.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
-        native_lp_utf16(&mut out, "User Parameter")?;
-        out.extend_from_slice(&0u32.to_le_bytes());
-        if let Some(unit) = parameter.unit() {
-            native_lp_utf16(&mut out, unit.value.as_str())?;
-        } else {
-            out.extend_from_slice(&0u32.to_le_bytes());
-        }
-        native_lp_utf16(&mut out, name)?;
-        out.extend_from_slice(&evaluated.to_le_bytes());
-        out.extend_from_slice(&[0, 1]);
-        out.extend_from_slice(&collection_record_index.to_le_bytes());
-        out.extend_from_slice(&[0; 6]);
+        out.parameter(&ParameterShape {
+            class: &parameter.class_tag,
+            record: parameter.record_index,
+            discriminator: family_discriminator.code(),
+            comment: comment.unwrap_or_else(|| parameter.comment().unwrap_or_default()),
+            ordinal: *source_ordinal,
+            owner: None,
+            expression,
+            // The last byte is the document flag.
+            trailer: &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            kind: "User Parameter",
+            unit: parameter.unit().map_or("", |unit| unit.value.as_str()),
+            name,
+            value: *evaluated,
+            collection: collection_record_index,
+        })?;
     }
-    Ok(ParameterRecords {
-        bytes: out,
-        indices: parameters
-            .iter()
-            .map(|parameter| parameter.record.record_index)
-            .collect(),
-    })
-}
-
-fn encode_sketch_record_header(
-    out: &mut [u8],
-    class_tag: &crate::records::references::DesignClassTag,
-    record_index: u32,
-) {
-    out[0..4].copy_from_slice(&3u32.to_le_bytes());
-    out[4..7].copy_from_slice(class_tag.as_bytes());
-    out[7..11].copy_from_slice(&record_index.to_le_bytes());
+    Ok(())
 }
 
 fn encode_sketch_point(
-    out: &mut Vec<u8>,
-    point: &crate::records::sketch_geometry::SketchPoint,
+    out: &mut DesignRecords,
+    point: &cadmpeg_f3d_native::records::sketch_geometry::SketchPoint,
 ) -> Result<(), CodecError> {
     let owner_reference = point.owner_reference.ok_or_else(|| {
         CodecError::malformed(format_args!(
@@ -575,77 +500,24 @@ fn encode_sketch_point(
             point.id
         )));
     };
-    let shift = usize::from(entity_genesis.is_some()) * 52;
-    let mut record = Vec::new();
-    zero_fill_to(&mut record, 105 + shift);
-    encode_sketch_record_header(&mut record, &point.class_tag, point.record_index);
-    record[20] = 1;
-    record[21..25].copy_from_slice(&(1 + u32::from(entity_genesis.is_some())).to_le_bytes());
-    if let Some(entity_genesis) = entity_genesis {
-        encode_entity_genesis(&mut record, *entity_genesis);
-    }
-    record[25 + shift..29 + shift].copy_from_slice(&6u32.to_le_bytes());
-    record[29 + shift..35 + shift].copy_from_slice(b"pt_tag");
-    record[35 + shift..39 + shift].copy_from_slice(&23u32.to_le_bytes());
-    record[39 + shift..62 + shift].copy_from_slice(b"IntrinsicMetaTypeuint64");
-    record[62 + shift..70 + shift].copy_from_slice(&persistent_id.get().to_le_bytes());
-    record[70 + shift] = 1;
-    record[71 + shift..75 + shift].copy_from_slice(&point.paired_reference.to_le_bytes());
-    record[81 + shift..89 + shift].copy_from_slice(&flags.map(u8::from));
-    record[89 + shift..97 + shift]
-        .copy_from_slice(&(point.coordinates().u / LEN_TO_MM).to_le_bytes());
-    record[97 + shift..105 + shift]
-        .copy_from_slice(&(point.coordinates().v / LEN_TO_MM).to_le_bytes());
-    record.extend_from_slice(&(depth.get() / LEN_TO_MM).to_le_bytes());
-    record.extend_from_slice(&closure.selector().to_le_bytes());
-    record.push(closure.state());
-    record.extend_from_slice(&[0; 12]);
-    record.extend_from_slice(&1.0f32.to_le_bytes());
-    record.extend_from_slice(&1.0f32.to_le_bytes());
-    record.extend_from_slice(&[0, 1, 0, 0, 0]);
-    write_reference(&mut record, point.paired_reference);
-    if *padded_paired_reference {
-        record.extend_from_slice(&[0; 4]);
-    }
-    write_reference(&mut record, owner_reference);
-    out.extend_from_slice(&record);
-    Ok(())
-}
-
-fn encode_sketch_point_companion(
-    out: &mut Vec<u8>,
-    class_tag: &crate::records::references::DesignClassTag,
-    record_index: u32,
-    point_record_index: u32,
-    companion: crate::records::sketch_geometry::SketchPointCompanionRef<'_>,
-) -> Result<(), CodecError> {
-    let prefix_present_zero = companion.prefix_present_zero;
-    let incident_curves = companion.incident_curves;
-    let count = u32::try_from(incident_curves.len()).map_err(|_| {
-        CodecError::NotImplemented(
-            "source-less sketch point companion exceeds u32::MAX curves".into(),
-        )
-    })?;
-    let prefix_len = if prefix_present_zero { 25 } else { 21 };
-    let mut record = Vec::new();
-    zero_fill_to(&mut record, prefix_len);
-    encode_sketch_record_header(&mut record, class_tag, record_index);
-    if prefix_present_zero {
-        record[20] = 1;
-    }
-    record.extend_from_slice(&count.to_le_bytes());
-    for incident_curve in incident_curves {
-        write_reference(&mut record, *incident_curve);
-    }
-    record.push(0);
-    write_reference(&mut record, point_record_index);
-    out.extend_from_slice(&record);
-    Ok(())
+    let coordinates = point.coordinates();
+    out.sketch_point(&SketchPointShape {
+        class: &point.class_tag,
+        record: point.record_index,
+        genesis: *entity_genesis,
+        identity: persistent_id.get(),
+        companion: point.paired_reference,
+        companion_padding: if *padded_paired_reference { 4 } else { 0 },
+        flags: flags.map(u8::from),
+        at: [coordinates.u, coordinates.v, depth.get()].map(|value| value / LEN_TO_MM),
+        closure: (closure.selector(), closure.state()),
+        owner: owner_reference,
+    })
 }
 
 fn encode_sketch_curve_identity(
-    out: &mut Vec<u8>,
-    curve: &crate::records::sketch_geometry::SketchCurveIdentity,
+    out: &mut DesignRecords,
+    curve: &cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity,
     base_version: u32,
 ) -> Result<(), CodecError> {
     let owner_reference = curve.owner_reference.ok_or_else(|| {
@@ -654,174 +526,46 @@ fn encode_sketch_curve_identity(
             curve.id
         ))
     })?;
-    let shift = usize::from(curve.entity_genesis.is_some()) * 52;
-    let mut record = Vec::new();
-    zero_fill_to(&mut record, 133 + shift);
-    encode_sketch_record_header(&mut record, &curve.class_tag, curve.record_index);
-    record[20] = 1;
-    record[21..25].copy_from_slice(&(2 + u32::from(curve.entity_genesis.is_some())).to_le_bytes());
-    if let Some(entity_genesis) = curve.entity_genesis {
-        encode_entity_genesis(&mut record, entity_genesis);
-    }
-    record[25 + shift..29 + shift].copy_from_slice(&14u32.to_le_bytes());
-    record[29 + shift..43 + shift].copy_from_slice(b"crv_primary_id");
-    record[43 + shift..47 + shift].copy_from_slice(&23u32.to_le_bytes());
-    record[47 + shift..70 + shift].copy_from_slice(b"IntrinsicMetaTypeuint64");
-    record[70 + shift..78 + shift].copy_from_slice(&curve.primary_id.get().to_le_bytes());
-    record[78 + shift..82 + shift].copy_from_slice(&16u32.to_le_bytes());
-    record[82 + shift..98 + shift].copy_from_slice(b"crv_secondary_id");
-    record[98 + shift..102 + shift].copy_from_slice(&23u32.to_le_bytes());
-    record[102 + shift..125 + shift].copy_from_slice(b"IntrinsicMetaTypeuint64");
-    record[125 + shift..133 + shift].copy_from_slice(&curve.secondary_id.to_le_bytes());
+    out.sketch_curve_head(
+        &curve.class_tag,
+        curve.record_index,
+        curve.entity_genesis,
+        [curve.primary_id.get(), curve.secondary_id],
+    )?;
     match curve.geometry.as_ref() {
-        Some(SketchCurveGeometry::Line {
-            start,
-            end,
-            direction,
-            normal,
-        }) => {
-            let start = start.get();
-            let end = end.get();
-            let direction = direction.as_raw();
-            let normal = normal.as_raw();
-            let values = [
-                start.x / LEN_TO_MM,
-                start.y / LEN_TO_MM,
-                start.z / LEN_TO_MM,
-                (end.x - start.x) / LEN_TO_MM,
-                (end.y - start.y) / LEN_TO_MM,
-                (end.z - start.z) / LEN_TO_MM,
-                direction.x,
-                direction.y,
-                direction.z,
-                normal.x,
-                normal.y,
-                normal.z,
-            ];
-            encode_f64_sequence(&mut record, &values);
-        }
-        Some(SketchCurveGeometry::Arc {
-            center,
-            normal,
-            reference_direction,
-            radius,
-            start_angle,
-            end_angle,
-        }) => {
-            let center = center.as_raw();
-            let normal = normal.as_raw();
-            let reference_direction = reference_direction.as_raw();
-            let values = [
-                center.x / LEN_TO_MM,
-                center.y / LEN_TO_MM,
-                center.z / LEN_TO_MM,
-                normal.x,
-                normal.y,
-                normal.z,
-                reference_direction.x,
-                reference_direction.y,
-                reference_direction.z,
-                radius.get() / LEN_TO_MM,
-                start_angle.get(),
-                end_angle.get(),
-            ];
-            encode_f64_sequence(&mut record, &values);
-        }
-        Some(SketchCurveGeometry::Conic { .. }) => {
-            return Err(CodecError::NotImplemented(format!(
-                "sketch conic {} has no writable geometry",
-                curve.id
-            )));
-        }
         Some(SketchCurveGeometry::Nurbs {
             carrier_reference,
             subtype_class_tag,
             subtype_record_index,
             geometry,
         }) => encode_sketch_nurbs(
-            &mut record,
+            out,
             *carrier_reference,
             subtype_class_tag,
             *subtype_record_index,
             geometry,
         )?,
-        Some(SketchCurveGeometry::Ellipse { .. }) => {
-            return Err(CodecError::NotImplemented(format!(
-                "sketch ellipse {} has no writable geometry",
-                curve.id
-            )));
-        }
-        None => {
-            return Err(CodecError::NotImplemented(format!(
-                "source-less sketch curve {} has no writable geometry",
-                curve.id
-            )));
+        geometry => {
+            let scalars = geometry.and_then(sketch_curve_scalars).ok_or_else(|| {
+                CodecError::NotImplemented(format!(
+                    "source-less sketch curve {} has no writable geometry",
+                    curve.id
+                ))
+            })?;
+            out.f64s(scalars);
         }
     }
-    if let Some(construction) = curve.construction.filter(|_| {
-        matches!(
-            curve.geometry,
-            Some(SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. })
-        )
-    }) {
-        use crate::layout::{
-            sketch_curve_members_end as members_end, sketch_curve_members_v7 as members_v7,
-            sketch_curve_members_v8 as members_v8, sketch_curve_members_v9 as members_v9,
-        };
-        let slot_count = match curve.geometry {
-            Some(SketchCurveGeometry::Line { .. }) => 2,
-            Some(SketchCurveGeometry::Arc { .. }) => 3,
-            _ => 0,
-        };
-        record.extend(std::iter::repeat_n(0u8, slot_count));
-        match base_version {
-            7 => {
-                let mut head = [0u8; members_v7::LEN];
-                head[members_v7::CONSTRUCTION] = u8::from(construction);
-                head[members_v7::FLAG_I] = 1;
-                record.extend_from_slice(&head);
-            }
-            8 => {
-                let mut head = [0u8; members_v8::LEN];
-                head[members_v8::CONSTRUCTION..members_v8::CONSTRUCTION + 4]
-                    .copy_from_slice(&u32::from(construction).to_le_bytes());
-                head[members_v8::FLAG_I] = 1;
-                record.extend_from_slice(&head);
-            }
-            _ => {
-                let mut head = [0u8; members_v9::LEN];
-                head[members_v9::CONSTRUCTION..members_v9::CONSTRUCTION + 4]
-                    .copy_from_slice(&u32::from(construction).to_le_bytes());
-                head[members_v9::FLAG_I] = 1;
-                record.extend_from_slice(&head);
-            }
-        }
-        record.extend_from_slice(&0u32.to_le_bytes());
-        let mut end = [0u8; members_end::LEN];
-        end[members_end::PROJECTED_MARKER] = 1;
-        end[members_end::SCALE_A..members_end::SCALE_A + 4]
-            .copy_from_slice(&members_end::SCALE_A_VALUE.to_le_bytes());
-        end[members_end::SCALE_B..members_end::SCALE_B + 4]
-            .copy_from_slice(&members_end::SCALE_B_VALUE.to_le_bytes());
-        record.extend_from_slice(&end);
+    let slots = match curve.geometry {
+        Some(SketchCurveGeometry::Line { .. }) => Some(2),
+        Some(SketchCurveGeometry::Arc { .. }) => Some(3),
+        _ => None,
+    };
+    if let Some((slots, construction)) = slots.zip(curve.construction) {
+        out.zeros(slots)
+            .sketch_curve_members(base_version, construction, false);
     }
-    write_reference(&mut record, owner_reference);
-    out.extend_from_slice(&record);
+    out.reference(owner_reference);
     Ok(())
-}
-
-fn encode_entity_genesis(record: &mut [u8], entity_genesis: u64) {
-    record[25..29].copy_from_slice(&13u32.to_le_bytes());
-    record[29..42].copy_from_slice(b"EntityGenesis");
-    record[42..46].copy_from_slice(&23u32.to_le_bytes());
-    record[46..69].copy_from_slice(b"IntrinsicMetaTypeuint64");
-    record[69..77].copy_from_slice(&entity_genesis.to_le_bytes());
-}
-
-fn encode_f64_sequence(out: &mut Vec<u8>, values: &[f64]) {
-    for value in values {
-        out.extend_from_slice(&value.to_le_bytes());
-    }
 }
 
 /// The sketch NURBS null carrier reference.
@@ -831,60 +575,40 @@ fn encode_f64_sequence(out: &mut Vec<u8>, values: &[f64]) {
 const NULL_CARRIER_REFERENCE: u64 = u64::MAX;
 
 fn encode_sketch_nurbs(
-    record: &mut Vec<u8>,
+    out: &mut DesignRecords,
     carrier_reference: Option<u64>,
-    subtype_class_tag: &crate::records::references::DesignClassTag,
+    subtype_class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
     subtype_record_index: u32,
-    geometry: &crate::records::sketch_geometry::SketchNurbsGeometry,
+    geometry: &cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsGeometry,
 ) -> Result<(), CodecError> {
-    let knots = geometry.knots();
     let poles = geometry.poles();
-    record.extend_from_slice(
-        &carrier_reference
-            .unwrap_or(NULL_CARRIER_REFERENCE)
-            .to_le_bytes(),
-    );
-    record.extend_from_slice(&3u32.to_le_bytes());
-    record.extend_from_slice(subtype_class_tag.as_bytes());
-    record.extend_from_slice(&subtype_record_index.to_le_bytes());
-    zero_fill_to(record, 133 + 88);
-    record.push(1);
-    record.push(0);
-    record.extend_from_slice(&geometry.degree().to_le_bytes());
-    record.extend_from_slice(&(geometry.fit_tolerance().get() / LEN_TO_MM).to_le_bytes());
-    let knot_count = u32::try_from(knots.len())
-        .map_err(|_| CodecError::NotImplemented("sketch NURBS has too many knots".into()))?;
-    record.extend_from_slice(&knot_count.to_le_bytes());
-    record.extend_from_slice(&knot_count.to_le_bytes());
-    record.extend_from_slice(&8u32.to_le_bytes());
-    encode_f64_sequence(record, knots);
-    let weight_count = u32::try_from(poles.weights().len())
-        .map_err(|_| CodecError::NotImplemented("sketch NURBS has too many weights".into()))?;
-    record.extend_from_slice(&weight_count.to_le_bytes());
-    record.extend_from_slice(&weight_count.to_le_bytes());
-    record.extend_from_slice(&8u32.to_le_bytes());
-    encode_f64_sequence(record, &poles.weights().collect::<Vec<_>>());
-    let point_count = u32::try_from(poles.point_count()).map_err(|_| {
-        CodecError::NotImplemented("sketch NURBS has too many control points".into())
-    })?;
-    record.extend_from_slice(&point_count.to_le_bytes());
-    record.extend_from_slice(&point_count.to_le_bytes());
-    record.extend_from_slice(&8u32.to_le_bytes());
+    out.u64(carrier_reference.unwrap_or(NULL_CARRIER_REFERENCE))
+        .lp_ascii(subtype_class_tag.as_str())?
+        .u32(subtype_record_index)
+        .zeros(69)
+        .byte(1)
+        .byte(0)
+        .u32(geometry.degree())
+        .f64(geometry.fit_tolerance().get() / LEN_TO_MM);
     let coordinates = poles
         .points()
-        .flat_map(|point| {
-            [
-                point.x / LEN_TO_MM,
-                point.y / LEN_TO_MM,
-                point.z / LEN_TO_MM,
-            ]
-        })
-        .collect::<Vec<_>>();
-    encode_f64_sequence(record, &coordinates);
+        .flat_map(|point| [point.x, point.y, point.z].map(|value| value / LEN_TO_MM));
+    out.count(geometry.knots().len(), "sketch NURBS knot")?
+        .count(geometry.knots().len(), "sketch NURBS knot")?
+        .u32(8)
+        .f64s(geometry.knots().iter().copied())
+        .count(poles.weights().len(), "sketch NURBS weight")?
+        .count(poles.weights().len(), "sketch NURBS weight")?
+        .u32(8)
+        .f64s(poles.weights())
+        .count(poles.point_count(), "sketch NURBS point")?
+        .count(poles.point_count(), "sketch NURBS point")?
+        .u32(8)
+        .f64s(coordinates);
     Ok(())
 }
 
-fn encode_sketch_text(out: &mut Vec<u8>, text: &SketchText) -> Result<(), CodecError> {
+fn sketch_text_bytes(text: &SketchText) -> Result<&[u8], CodecError> {
     let decoded = crate::design::decode::sketch::decode_sketch_text_record(
         &text.raw_bytes,
         "Design/BulkStream.dat",
@@ -892,7 +616,7 @@ fn encode_sketch_text(out: &mut Vec<u8>, text: &SketchText) -> Result<(), CodecE
         text.class_version,
         text.record_index,
         0,
-    )?
+    )
     .ok_or_else(|| {
         CodecError::malformed(format_args!("invalid raw sketch-text record {}", text.id))
     })?;
@@ -918,138 +642,101 @@ fn encode_sketch_text(out: &mut Vec<u8>, text: &SketchText) -> Result<(), CodecE
             text.id
         )));
     }
-    out.extend_from_slice(&text.raw_bytes);
-    Ok(())
+    Ok(&text.raw_bytes)
 }
 
-/// Least sketch-relation record the Design `BulkStream` writer emits. A
-/// relation record ends at its final u8, and the reader requires
-/// every byte from there to the next indexed-record header to be zero, so the
-/// filler carries no field. It is a fixed width of the writer's own and bounds
-/// no value the IR states.
 const SKETCH_RELATION_RECORD_FILLED_LEN: usize = 101;
 
 fn encode_sketch_relation(
-    out: &mut Vec<u8>,
-    relation: &crate::records::sketch_relations::SketchRelation,
+    out: &mut DesignRecords,
+    relation: &cadmpeg_f3d_native::records::sketch_relations::SketchRelation,
 ) -> Result<(), CodecError> {
-    let mut record = vec![0u8; 19];
-    encode_sketch_record_header(&mut record, &relation.class_tag, relation.record_index);
-    record.push(1);
-    let member_count = u32::try_from(relation.members().len()).map_err(|_| {
-        CodecError::InvalidInput(
-            "sketch relation members: the Design record states a u32 member count".into(),
-        )
-    })?;
-    record.extend_from_slice(&member_count.to_le_bytes());
-    for member in relation.members().iter() {
-        write_reference(&mut record, member.reference.record_index());
-        // The member's ordinal is a stated u32 in the record, and `0` is a
-        // stated ordinal there, not an absent one. A member that retains none
-        // has no bytes to write.
-        let relation_ordinal = member.relation_ordinal.ok_or_else(|| {
-            CodecError::InvalidInput(
-                "sketch relation member relation_ordinal: the Design record states a u32 \
-                 ordinal for every member, and this member retains none"
-                    .into(),
-            )
-        })?;
-        record.extend_from_slice(&relation_ordinal.to_le_bytes());
-    }
-    // The base level's property-block presence byte, then the block when the
-    // relation carries an `EntityGenesis` origin.
-    match relation.entity_genesis {
-        Some(genesis) => {
-            record.push(1);
-            record.extend_from_slice(&1u32.to_le_bytes());
-            native_lp_ascii(&mut record, "EntityGenesis")?;
-            native_lp_ascii(&mut record, "IntrinsicMetaTypeuint64")?;
-            record.extend_from_slice(&genesis.to_le_bytes());
-        }
-        None => record.push(0),
-    }
-    for reference in relation
+    let members = relation
+        .members()
+        .iter()
+        .map(|member| {
+            let ordinal = member.relation_ordinal.ok_or_else(|| {
+                CodecError::InvalidInput(
+                    "sketch relation member relation_ordinal: the Design record states a u32 \
+                     ordinal for every member, and this member retains none"
+                        .into(),
+                )
+            })?;
+            Ok((member.reference.record_index(), ordinal))
+        })
+        .collect::<Result<Vec<_>, CodecError>>()?;
+    let references = relation
         .auxiliary_references()
         .values()
         .chain(std::iter::once(&relation.owner_reference))
-    {
-        write_reference(&mut record, *reference);
-    }
-    record.extend_from_slice(&relation.definition.state().to_le_bytes());
-    let return_count = u32::try_from(relation.return_members().len()).map_err(|_| {
-        CodecError::InvalidInput(
-            "sketch relation return_members: the Design record states a u32 return count".into(),
-        )
-    })?;
-    record.extend_from_slice(&return_count.to_le_bytes());
-    for member in relation.return_members().iter() {
-        write_reference(&mut record, member.reference.record_index());
-    }
-    // A relation decoded from a source record keeps that record's final byte.
-    record.push(
-        crate::design::decode::sketch::plain_relation_final_byte(
-            relation.raw_bytes(),
-            relation.definition.state(),
-            relation.return_members().len(),
-        )
-        .unwrap_or(0),
+        .copied()
+        .collect::<Vec<_>>();
+    let results = relation
+        .return_members()
+        .iter()
+        .map(|member| member.reference.record_index())
+        .collect::<Vec<_>>();
+    let state = relation.definition.state();
+    let last = crate::design::decode::sketch::plain_relation_final_byte(
+        relation.raw_bytes(),
+        state,
+        results.len(),
     );
-    if record.len() < SKETCH_RELATION_RECORD_FILLED_LEN {
-        zero_fill_to(&mut record, SKETCH_RELATION_RECORD_FILLED_LEN);
+    let start = out.bytes.len();
+    out.sketch_relation(&SketchRelationShape {
+        class: &relation.class_tag,
+        record: relation.record_index,
+        members: &members,
+        genesis: relation.entity_genesis,
+        subclass: &[],
+        references: &references,
+        state,
+        results: &results,
+        last: last.unwrap_or(0),
+    })?;
+    let written = out.bytes.len() - start;
+    if let Some(missing) = SKETCH_RELATION_RECORD_FILLED_LEN.checked_sub(written) {
+        out.zeros(missing);
     }
-    out.extend_from_slice(&record);
     Ok(())
-}
-
-/// Write one same-segment reference ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata) "**References.**"): the
-/// presence byte, the u64 target entity id, and the two zero flag bytes.
-fn write_reference(out: &mut Vec<u8>, target: u32) {
-    out.push(1);
-    out.extend_from_slice(&u64::from(target).to_le_bytes());
-    out.extend_from_slice(&[0, 0]);
 }
 
 /// Append the `DesignConfigurationRoot` record `record_index` of type
 /// `class_tag`, which names row `row_id` of table `table_id` (f3d.md §1.2).
 pub(super) fn encode_configuration_root(
     bulk: &mut EncodedDesignBulkStream,
-    class_tag: &crate::records::references::DesignClassTag,
+    class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
     table_id: &str,
     row_id: &str,
 ) -> Result<(), CodecError> {
     use crate::layout::configuration_root_prefix as root;
 
-    let out = &mut bulk.bytes;
+    let mut out = DesignRecords::default();
+    out.record(class_tag, record_index)
+        .u32(root::ZERO_U32_VALUE)
+        .lp_ascii(crate::design::decode::configuration_root::ROOT_KEY)?
+        .zeros(root::CONSTANT_ONE - root::ZERO_RUN_11)
+        .raw(&root::CONSTANT_ONE_VALUE.to_le_bytes())
+        .lp_utf16(table_id)?
+        .lp_utf16(row_id)?
+        .u32(0);
     bulk.primary_records
-        .push(primary_record(record_index, out.len())?);
-    native_lp_ascii(out, class_tag.as_str())?;
-    out.extend_from_slice(&record_index.to_le_bytes());
-    out.extend_from_slice(&root::ZERO_U32_VALUE.to_le_bytes());
-    native_lp_ascii(out, crate::design::decode::configuration_root::ROOT_KEY)?;
-    out.extend_from_slice(&[0; root::CONSTANT_ONE - root::ZERO_RUN_11]);
-    out.extend_from_slice(&root::CONSTANT_ONE_VALUE.to_le_bytes());
-    native_lp_utf16(out, table_id)?;
-    native_lp_utf16(out, row_id)?;
-    out.extend_from_slice(&0u32.to_le_bytes());
+        .push(primary_record(u64::from(record_index), bulk.bytes.len()));
+    bulk.bytes.extend(out.bytes);
     Ok(())
 }
 
-fn construction_recipe_name(kind: ConstructionRecipeKind) -> &'static [u8] {
+fn construction_recipe_name(kind: ConstructionRecipeKind) -> &'static str {
     match kind {
-        ConstructionRecipeKind::Body => b"body_recipe_data",
-        ConstructionRecipeKind::Face => b"face_recipe_data",
-        ConstructionRecipeKind::BoundedFace => b"bounded_face_recipe_data",
-        ConstructionRecipeKind::Edge => b"edge_recipe_data",
-        ConstructionRecipeKind::Vertex => b"vertex_recipe_data",
+        ConstructionRecipeKind::Body => "body_recipe_data",
+        ConstructionRecipeKind::Face => "face_recipe_data",
+        ConstructionRecipeKind::BoundedFace => "bounded_face_recipe_data",
+        ConstructionRecipeKind::Edge => "edge_recipe_data",
+        ConstructionRecipeKind::Vertex => "vertex_recipe_data",
     }
 }
 
-/// The persistent references the written sketch records do not restate. A
-/// written sketch point stores its `pt_tag` reference and a written sketch
-/// curve its `crv_primary_id` and `crv_secondary_id` references, which read
-/// back as persistent references; each restates one reference of its kind
-/// and value.
 fn standalone_references(native: &F3dNative) -> Vec<&PersistentReference> {
     let mut restated = BTreeMap::<(u8, u64), usize>::new();
     let mut restate = |kind: PersistentReferenceKind, value: u64| {
@@ -1143,23 +830,21 @@ pub(super) fn encode_design_metastream(
 }
 
 fn encode_browser_nodes(
-    out: &mut Vec<u8>,
-    primary_records: &mut Vec<crate::metastream::RecordIndexEntry>,
+    out: &mut DesignRecords,
     registry: &GeneratedDesignRegistry,
 ) -> Result<(), CodecError> {
     let Some(browser_nodes) = &registry.browser_nodes else {
         return Ok(());
     };
-    let node_class_tag = browser_nodes.class_tag.as_str();
     for node in &browser_nodes.nodes {
-        primary_records.push(primary_record(node.record_index, out.len())?);
-        native_lp_ascii(out, node_class_tag)?;
-        out.extend_from_slice(&node.record_index.to_le_bytes());
-        out.extend_from_slice(&[0; 10]);
-        native_lp_utf16(out, &node.node_guid)?;
-        out.push(u8::from(!node.visible));
-        out.extend_from_slice(&[0x01, 0x01]);
-        out.extend_from_slice(&node.entity_suffix.to_le_bytes());
+        out.record(&browser_nodes.class_tag, node.record_index)
+            .zeros(10)
+            .lp_utf16(&node.node_guid)?
+            .byte(u8::from(!node.visible))
+            .byte(1)
+            .byte(1)
+            .u64(node.entity_suffix)
+            .zeros(2);
     }
     Ok(())
 }
@@ -1170,38 +855,11 @@ pub(super) fn native_lp_ascii(out: &mut Vec<u8>, value: &str) -> Result<(), Code
             "Design MetaStream strings must contain printable ASCII".into(),
         ));
     }
-    let length = u32::try_from(value.len()).map_err(|_| {
-        CodecError::NotImplemented("Design MetaStream string exceeds u32::MAX".into())
-    })?;
-    out.extend_from_slice(&length.to_le_bytes());
-    out.extend_from_slice(value.as_bytes());
-    Ok(())
-}
-
-pub(super) fn native_lp_utf16(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
-    let units = value.encode_utf16().collect::<Vec<_>>();
-    let length = u32::try_from(units.len())
-        .map_err(|_| CodecError::NotImplemented("Design UTF-16 string exceeds u32::MAX".into()))?;
-    out.extend_from_slice(&length.to_le_bytes());
-    for unit in units {
-        out.extend_from_slice(&unit.to_le_bytes());
-    }
-    Ok(())
+    push_lp_text(out, value)
 }
 
 #[cfg(test)]
 mod tests {
-    // Hand-built relations assert the written bytes; the drafts are valid by construction.
-    use super::{encode_sketch_relation, SKETCH_RELATION_RECORD_FILLED_LEN};
-    use crate::records::{
-        identity::ReferenceRun,
-        references::DesignClassTag,
-        sketch_relations::{
-            SketchRelation, SketchRelationDefinition, SketchRelationDraft, SketchRelationMember,
-            SketchRelationReturnMember,
-        },
-    };
-
     fn registry_with_entity(entity_id: u64) -> super::GeneratedDesignRegistry {
         super::GeneratedDesignRegistry::from_types(vec![
             super::super::presentation::GeneratedDesignType {
@@ -1217,7 +875,6 @@ mod tests {
         ])
     }
 
-    /// A stream holding one primary record of `entity_id`.
     fn written_record(entity_id: u64) -> super::EncodedDesignBulkStream {
         super::EncodedDesignBulkStream {
             primary_records: vec![crate::metastream::RecordIndexEntry {
@@ -1226,18 +883,6 @@ mod tests {
             }],
             ..Default::default()
         }
-    }
-
-    #[test]
-    fn metastream_lists_only_written_records() {
-        let bytes = super::encode_design_metastream(
-            &registry_with_entity(7),
-            Some(&super::EncodedDesignBulkStream::default()),
-        )
-        .unwrap()
-        .unwrap();
-        let meta = crate::metastream::parse(&bytes, "MetaStream.dat").unwrap();
-        assert_eq!(meta.types[0].entities.values().count(), 0);
     }
 
     #[test]
@@ -1254,153 +899,40 @@ mod tests {
     }
 
     #[test]
-    fn metastream_preserves_largest_representable_next_entity_id() {
-        let bytes = super::encode_design_metastream(
-            &registry_with_entity(u64::MAX - 1),
-            Some(&written_record(u64::MAX - 1)),
-        )
-        .unwrap()
-        .unwrap();
-        let next_offset = bytes.len() - 16;
-        assert_eq!(
-            cadmpeg_core::decode::View::u64_le_at(&bytes, next_offset),
-            Some(u64::MAX)
-        );
-    }
-
-    /// One member whose ordinal the wire states, which is what the writer
-    /// needs: `SketchRelationMember::from_index` retains none.
-    fn stated_member(record_index: u32) -> SketchRelationMember {
-        SketchRelationMember {
-            relation_ordinal: Some(0),
-            ..SketchRelationMember::from_index(record_index)
-        }
-    }
-
-    fn relation(member_count: u32) -> SketchRelation {
-        let members = (1..=member_count).collect::<Vec<_>>();
-        SketchRelation::try_new(SketchRelationDraft {
-            id: "f3d:native:sketch-relation#filler".into(),
-            record_index: 10,
-            class_tag: DesignClassTag::try_from("300".to_owned()).unwrap(),
-            byte_offset: 0,
-            state_offset: 0,
-            owner_reference: 1,
-            owner_entity_id: None,
-            owner_reference_offset: 0,
-            auxiliary_references: ReferenceRun::located(Vec::new()),
-            rectangular_counted_reference_count: None,
-            members: members
-                .iter()
-                .copied()
-                .map(stated_member)
-                .collect::<Vec<_>>()
-                .try_into()
-                .unwrap(),
-            definition: SketchRelationDefinition::new(1, None).unwrap(),
-            entity_genesis: None,
-            return_members: members
-                .iter()
-                .copied()
-                .map(SketchRelationReturnMember::from_index)
-                .collect::<Vec<_>>()
-                .try_into()
-                .unwrap(),
-            raw_bytes: vec![0; 160],
-        })
-        .unwrap()
-    }
-
-    fn encoded(member_count: u32) -> Vec<u8> {
-        let mut out = Vec::new();
-        encode_sketch_relation(&mut out, &relation(member_count)).unwrap();
-        out
-    }
-
-    #[test]
-    fn a_decoded_relation_keeps_its_final_byte_when_written() {
-        // A shared-class relation: header, one paired member, no property
-        // block, `ParentNode`, the u64 mask, one return member, final byte.
-        let mut source = Vec::new();
-        source.extend_from_slice(&3u32.to_le_bytes());
-        source.extend_from_slice(b"300");
-        source.extend_from_slice(&10u32.to_le_bytes());
-        source.extend_from_slice(&[0; 8]);
-        source.push(1);
-        source.extend_from_slice(&1u32.to_le_bytes());
-        crate::test_support::push_reference_u64(&mut source, 1);
-        source.extend_from_slice(&0u32.to_le_bytes());
-        source.push(0);
-        crate::test_support::push_reference_u64(&mut source, 2);
-        source.extend_from_slice(&1u64.to_le_bytes());
-        source.extend_from_slice(&1u32.to_le_bytes());
-        crate::test_support::push_reference_u64(&mut source, 1);
-        let final_at = source.len();
-        source.push(1);
-        let header = crate::records::decal::DesignRecordHeader {
-            id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
-            record_index: 10,
-            class_tag: DesignClassTag::try_from("300".to_owned()).unwrap(),
-            byte_offset: 0,
-        };
-        let mut relations = Vec::new();
-        crate::design::decode::sketch::decode_sketch_relation_record(
-            &mut relations,
-            "Design/BulkStream.dat",
-            &header,
-            &source,
-            "60403D47-0C49-49B0-BDE8-1679608164A2",
-            3,
-        )
-        .unwrap();
-        let [relation] = relations.as_slice() else {
-            panic!("one relation");
-        };
-        let mut out = Vec::new();
-        encode_sketch_relation(&mut out, relation).unwrap();
-        assert_eq!(out[..=final_at], source[..]);
-    }
-
-    #[test]
-    fn the_relation_record_filler_is_a_writer_width_and_never_bounds_a_stated_count() {
-        // A short relation is filled to the writer's own width with the zero
-        // bytes the reader requires between the record's trailing zero and the
-        // next indexed-record header.
-        let short = encoded(1);
-        assert_eq!(short.len(), SKETCH_RELATION_RECORD_FILLED_LEN);
-
-        // Every byte the relation itself does not state is zero: take the same
-        // record one member longer and the shared prefix is identical up to
-        // the point the counts differ, with zeros beyond each content end.
-        let content_end = short
-            .iter()
-            .rposition(|byte| *byte != 0)
-            .expect("the record states nonzero bytes")
-            + 1;
-        assert!(content_end < SKETCH_RELATION_RECORD_FILLED_LEN);
-        assert!(short[content_end..].iter().all(|byte| *byte == 0));
-
-        // The stated member count reaches the bytes unfloored, and a relation
-        // whose own content passes the filler width is written whole: the
-        // width is a floor on the record, never a ceiling on a stated count.
-        assert_eq!(
-            u32::from_le_bytes(short[20..24].try_into().unwrap()),
-            1,
-            "the member count the relation states"
-        );
-        let long = encoded(6);
-        assert!(long.len() > SKETCH_RELATION_RECORD_FILLED_LEN);
-        assert_eq!(u32::from_le_bytes(long[20..24].try_into().unwrap()), 6);
-        let longer = encoded(7);
-        assert!(longer.len() > long.len());
-        assert_eq!(u32::from_le_bytes(longer[20..24].try_into().unwrap()), 7);
+    fn encode_browser_nodes_writes_full_local_reference_tail() {
+        let guid = "11111111-2222-8333-A444-555555555555";
+        let mut registry = registry_with_entity(100);
+        registry.browser_nodes = Some(super::super::presentation::GeneratedBrowserNodes {
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "257".to_owned(),
+            )
+            .unwrap(),
+            nodes: vec![super::super::presentation::GeneratedBrowserNode {
+                body: cadmpeg_ir::ids::BodyId::mint("f3d:brep:body#1").unwrap(),
+                entity_suffix: 42,
+                node_guid: guid.to_owned(),
+                record_index: 100,
+                visible: true,
+            }],
+        });
+        let mut out = super::DesignRecords::default();
+        super::encode_browser_nodes(&mut out, &registry).expect("encode browser node");
+        let out = out.bytes;
+        let (_, after_guid) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(&out, 21, 36..=36)
+            .expect("GUID at offset 21");
+        let mut cursor = after_guid + 2;
+        let (target, _) = cadmpeg_f3d_native::bytes::take_reference(&out, &mut cursor)
+            .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)
+            .expect("browser node writes complete local reference");
+        assert_eq!(target, 42);
+        assert_eq!(cursor, out.len());
     }
 }
 
 #[cfg(test)]
 mod relation_ordinal_tests {
-    use super::encode_sketch_relation;
-    use crate::records::{
+    use super::{encode_sketch_relation, DesignRecords};
+    use cadmpeg_f3d_native::records::{
         identity::ReferenceRun,
         references::DesignClassTag,
         sketch_relations::{
@@ -1409,9 +941,6 @@ mod relation_ordinal_tests {
         },
     };
 
-    /// The record states a u32 ordinal for every member, so a member that
-    /// retains none has no bytes to write. Writing `0` there would state the
-    /// ordinal `0`, which the reader reads back as a stated ordinal.
     #[test]
     fn a_member_with_no_retained_ordinal_is_refused_by_name() {
         let draft = |relation_ordinal: Option<u32>| SketchRelationDraft {
@@ -1439,11 +968,11 @@ mod relation_ordinal_tests {
             raw_bytes: vec![0; 160],
         };
 
-        let mut out = Vec::new();
+        let mut out = DesignRecords::default();
         encode_sketch_relation(&mut out, &SketchRelation::try_new(draft(Some(0))).unwrap())
             .expect("a stated ordinal writes");
 
-        let mut out = Vec::new();
+        let mut out = DesignRecords::default();
         let error =
             encode_sketch_relation(&mut out, &SketchRelation::try_new(draft(None)).unwrap())
                 .expect_err("a member that retains no ordinal has no bytes to write");

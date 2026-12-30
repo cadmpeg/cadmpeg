@@ -33,7 +33,6 @@ pub struct UnitFactor {
 }
 
 impl From<UnitSymbol> for Unit {
-    /// The unit of one symbol to the first power.
     fn from(symbol: UnitSymbol) -> Self {
         const FIRST: NonZeroI8 = match NonZeroI8::new(1) {
             Some(power) => power,
@@ -79,6 +78,7 @@ impl Unit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum UnitSymbol {
     /// Nanometre.
     Nm,
@@ -219,9 +219,12 @@ impl UnitSymbol {
 
 /// The authoring unit system of a definition: the units the source document
 /// displays and types values in.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct UnitSystem {
     /// The length unit.
     pub length: UnitSymbol,
@@ -280,6 +283,9 @@ pub enum ValueKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Quantity {
     /// The exponent of length.
     pub length: i8,
@@ -368,7 +374,6 @@ macro_rules! checked_quantity {
         impl TryFrom<f64> for $name {
             type Error = &'static str;
 
-            /// Admits a value within the quantity's domain.
             fn try_from($value: f64) -> Result<Self, Self::Error> {
                 Self::new($value).ok_or($error)
             }
@@ -396,6 +401,19 @@ checked_quantity!(
     /// A finite angular speed in radians per second.
     AngularSpeed, value, true, "an AngularSpeed is finite"
 );
+
+checked_quantity!(
+    /// A finite area in square millimetres.
+    Area, value, true, "an Area is finite"
+);
+
+impl Area {
+    /// Converts a finite real directly into an area in square millimetres.
+    #[must_use]
+    pub const fn from_assigned_real(value: crate::scalar::FiniteReal) -> Self {
+        Self(value.get() + 0.0)
+    }
+}
 
 checked_quantity!(
     /// A positive finite area in square millimetres.

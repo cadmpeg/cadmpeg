@@ -5,9 +5,6 @@ use crate::layout::compressed_buffer_prologue as compressed;
 use crate::test_support::test_dump;
 use crate::MAGIC;
 
-/// Every archive this module builds carries an archive word of 50 or above, so
-/// its chunks use the eight-byte value grammar. The header word varies per
-/// fixture; the chunk shape does not.
 const CHUNKS: ArchiveVersion = ArchiveVersion::V5;
 
 pub(crate) const LINE_CLASS: [u8; 16] = [
@@ -71,11 +68,7 @@ pub(crate) fn point_cloud_payload(points: &[[f64; 3]]) -> Vec<u8> {
     );
     payload.extend(
         [
-            0.0_f64, 0.0, 0.0, // origin
-            1.0, 0.0, 0.0, // x
-            0.0, 1.0, 0.0, // y
-            0.0, 0.0, 1.0, // z
-            0.0, 0.0, 1.0, 0.0, // equation
+            0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
         ]
         .into_iter()
         .flat_map(f64::to_le_bytes),
@@ -89,15 +82,8 @@ pub(crate) fn arc_payload(angle: [f64; 2], domain: [f64; 2]) -> Vec<u8> {
     let mut payload = vec![0x10];
     payload.extend(
         [
-            0.0_f64, 0.0, 0.0, // origin
-            1.0, 0.0, 0.0, // x
-            0.0, 1.0, 0.0, // y
-            0.0, 0.0, 1.0, // z
-            0.0, 0.0, 1.0, 0.0, // equation
-            2.0, // radius
-            2.0, 0.0, 0.0, // angle zero
-            0.0, 2.0, 0.0, // half pi
-            -2.0, 0.0, 0.0, // pi
+            0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
+            2.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0, -2.0, 0.0, 0.0,
         ]
         .into_iter()
         .flat_map(f64::to_le_bytes),
@@ -108,21 +94,35 @@ pub(crate) fn arc_payload(angle: [f64; 2], domain: [f64; 2]) -> Vec<u8> {
     payload
 }
 
-/// The version 1.1 payload of a degree-one NURBS curve on `[0, 1]` with the two
-/// poles `poles`, of `dimension` coordinates each.
-pub(crate) fn segment_curve_payload(dimension: i32, poles: &[f64]) -> Vec<u8> {
-    let mut bytes = vec![0x11];
-    for value in [dimension, 0, 2, 2, 0, 0] {
+/// The version 1.0 payload of a nonperiodic NURBS curve with the stored knots
+/// `knots`. `lanes` holds the coordinates of each pole, and its weight after them
+/// where the curve is `rational`.
+pub(crate) fn curve_payload(
+    dimension: i32,
+    rational: bool,
+    order: i32,
+    knots: &[f64],
+    lanes: &[f64],
+) -> Vec<u8> {
+    let count = |count: usize| i32::try_from(count).expect("fixture value fits i32");
+    let poles = count(lanes.len()) / (dimension + i32::from(rational));
+    let mut bytes = vec![0x10];
+    for value in [dimension, i32::from(rational), order, poles, 0, 0] {
         bytes.extend(value.to_le_bytes());
     }
     bytes.extend([0; 48]);
-    bytes.extend(2_i32.to_le_bytes());
-    bytes.extend(0.0_f64.to_le_bytes());
-    bytes.extend(1.0_f64.to_le_bytes());
-    bytes.extend(2_i32.to_le_bytes());
-    for value in poles {
-        bytes.extend(value.to_le_bytes());
-    }
+    bytes.extend(count(knots.len()).to_le_bytes());
+    bytes.extend(knots.iter().flat_map(|knot| knot.to_le_bytes()));
+    bytes.extend(poles.to_le_bytes());
+    bytes.extend(lanes.iter().flat_map(|lane| lane.to_le_bytes()));
+    bytes
+}
+
+/// The version 1.1 payload of a degree-one NURBS curve on `[0, 1]` with the two
+/// poles `poles`, of `dimension` coordinates each.
+pub(crate) fn segment_curve_payload(dimension: i32, poles: &[f64]) -> Vec<u8> {
+    let mut bytes = curve_payload(dimension, false, 2, &[0.0, 1.0], poles);
+    bytes[0] = 0x11;
     bytes.push(0);
     bytes
 }
@@ -158,8 +158,6 @@ pub(crate) fn polycurve_payload(parameters: &[f64], children: &[([u8; 16], Vec<u
     payload
 }
 
-/// A stored buffer: its byte count, then, for a nonempty buffer, its checksum,
-/// the uncompressed method and the bytes.
 pub(crate) fn stored_buffer(bytes: &[u8]) -> Vec<u8> {
     let mut result = (u32::try_from(bytes.len()).expect("fixture value fits u32"))
         .to_le_bytes()
@@ -188,7 +186,7 @@ fn mesh_common(version: u8) -> Vec<u8> {
     payload
 }
 
-pub(crate) fn mesh_payload(major: u8, minor: u8, bad_vertex_crc: bool, mapping: bool) -> Vec<u8> {
+pub(crate) fn mesh_payload(major: u8, minor: u8, unread_vertices: bool, mapping: bool) -> Vec<u8> {
     let mut payload = mesh_common((major << 4) | minor);
     let vertices = [
         [0.0_f32, 0.0, 0.0],
@@ -227,9 +225,8 @@ pub(crate) fn mesh_payload(major: u8, minor: u8, bad_vertex_crc: bool, mapping: 
         for bytes in [vertex_bytes, normals, uv, Vec::new(), colors] {
             let start = payload.len();
             payload.extend(stored_buffer(&bytes));
-            if bad_vertex_crc && start == mesh_common((major << 4) | minor).len() {
-                payload[start + compressed::CRC32..start + compressed::METHOD]
-                    .copy_from_slice(&0_u32.to_le_bytes());
+            if unread_vertices && start == mesh_common((major << 4) | minor).len() {
+                payload[start + compressed::METHOD] = 9;
             }
         }
     }
@@ -289,7 +286,7 @@ pub(crate) fn mesh_payload(major: u8, minor: u8, bad_vertex_crc: bool, mapping: 
     payload
 }
 
-fn packed_array(records: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn packed_array(records: &[Vec<u8>]) -> Vec<u8> {
     let mut body = vec![0x10];
     body.extend((i32::try_from(records.len()).expect("fixture value fits i32")).to_le_bytes());
     body.extend(records.concat());
@@ -308,13 +305,8 @@ fn plane_surface_payload() -> Vec<u8> {
     let mut payload = vec![0x10];
     payload.extend(
         [
-            0.0_f64, 0.0, 0.0, // origin
-            1.0, 0.0, 0.0, // x
-            0.0, 1.0, 0.0, // y
-            0.0, 0.0, 1.0, // z
-            0.0, 0.0, 1.0, 0.0, // equation
-            0.0, 1.0, // u
-            0.0, 1.0, // v
+            0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
+            0.0, 1.0, 0.0, 1.0,
         ]
         .into_iter()
         .flat_map(f64::to_le_bytes),
@@ -329,15 +321,14 @@ fn brep_children(class: [u8; 16], payload: Vec<u8>) -> Vec<u8> {
 fn brep_children_many(children: &[([u8; 16], Vec<u8>)]) -> Vec<u8> {
     let mut body = vec![0x10];
     body.extend((i32::try_from(children.len()).expect("fixture value fits i32")).to_le_bytes());
-    let mut direct = body.clone();
+    let mut classes = Vec::with_capacity(children.len());
     for (class, payload) in children {
         body.extend(1_i32.to_le_bytes());
-        direct.extend(1_i32.to_le_bytes());
+        let start = body.len();
         body.extend(class_wrapper(*class, payload));
+        classes.push(start..body.len());
     }
-    let mut payload = body;
-    payload.extend(crc32fast::hash(&direct).to_le_bytes());
-    test_dump::long_chunk(CHUNKS, 0x4000_8000, &payload)
+    test_dump::crc_chunk_excluding(CHUNKS, 0x4000_8000, &body, &classes)
 }
 
 fn region_array(records: &[Vec<u8>]) -> Vec<u8> {
@@ -361,27 +352,18 @@ pub(crate) fn singular_seam_brep_payload(malformed_ring: bool) -> Vec<u8> {
     brep_payload_with_topology(true, malformed_ring, 0)
 }
 
-/// The open triangle B-rep carrying `is_solid`, whose three edges have one trim
-/// each, so the closed-shell gauge reads it as a sheet and the stored flag does
-/// not.
 pub(crate) fn solid_flagged_brep_payload(is_solid: i32) -> Vec<u8> {
     brep_payload_with_topology(false, false, is_solid)
 }
 
 fn brep_payload_with_topology(singular_seam: bool, malformed: bool, is_solid: i32) -> Vec<u8> {
     let mut payload = vec![0x33];
-    // The triangle's trim curves in plane parameter space, one per side; the
-    // seam fixture reuses one side four times.
     let triangle = [
         ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
         ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
         ([0.0, 1.0, 0.0], [0.0, 0.0, 0.0]),
     ];
     let c2_lines: Vec<([u8; 16], Vec<u8>)> = if singular_seam {
-        // Trim order: singular at u=0, seam side, singular at u=1, seam side.
-        // Singular trims hug their vertex's parameter point; the C2 reader
-        // rejects zero-length lines, so they span less than the coincidence
-        // tolerance instead of collapsing exactly.
         [
             ([0.0, 0.0, 0.0], [0.005, 0.0, 0.0]),
             ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),

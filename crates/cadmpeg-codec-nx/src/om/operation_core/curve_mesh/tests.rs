@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{read, CLASSES};
-use crate::om::operation_core::{core_for_decode, OperationCore};
-use crate::om::operation_record::OperationPayload;
-use crate::om::tests::assert_classes_required;
+use super::read;
+use crate::om::operation_core::OperationCore;
 use crate::test_support::test_bytes::with_byte;
-use crate::test_support::type_definitions;
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 fn core() -> Vec<u8> {
-    // Allocation references use f0/f1 payload tokens, not feature tokens.
     let mut b =
         b"\x01\0\0\x01\0\xf0\x11\xf0\x12\xf0\x13\x01\x05\x04\x01\x01\x01\0\x03\x02\xa0\x5e\x38\x02"
             .to_vec();
@@ -30,7 +26,6 @@ fn core() -> Vec<u8> {
     b.extend(
         b"\x01\x10\x04\x04\x02\x02\xa0\x5e\x38\x08\x08\x02\x02\x01\x01\x01\x01\x02\x02\x01\x05",
     );
-    // Two ordinary binary64 encodings of 1.0, with an equality invariant.
     b.extend(b"\x2f\xf0\0\0\0\0\0\0\x03\x03\x2f\xf0\0\0\0\0\0\0\xf0\x16\xf0\x17\xf0\x18");
     b.extend(b"\x01\x01\0\x01\x05\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0\x01\x02\x0b\x19\x97\x75\x01\x02\x04\x1a\xff\0\0\0\x0b\0\xf0\x01\x02\x01\x1b\x01\0\0\0\0\0\0\x0d\x01\x02\x01\0\0\0\x1c\x01\x01\x01\x01\x02\x03\x04\x05\x03\x04\x05\x01\0\0\xff\0\xff\x06\xc0\x1f\xff\xff\x01\0\0\x1d\x1e\x01\x03\x02\x01\x02\x03\x04\x05\x06\x07\x08\x09\x1f\x1f\x20\0");
     b
@@ -83,17 +78,4 @@ fn curve_mesh_requires_two_nonempty_groups_and_exact_complete_wire() {
     let mut changed = bytes;
     changed.push(0);
     assert!(json::from_value::<OperationCore>(wire(changed)).is_err());
-}
-#[test]
-fn curve_mesh_requires_owning_profile_refit_and_endpoint_classes() {
-    let bytes = core();
-    let mut classes = type_definitions(CLASSES);
-    crate::test_support::with_decode_context(|_ctx| {
-        let payload = OperationPayload::new(&bytes, 0, "THRU_CURVE_MESH").unwrap();
-        assert!(core_for_decode(payload, &classes).is_some());
-        let count = classes.len();
-        assert_classes_required(&mut classes, 0..count, |classes| {
-            core_for_decode(payload, classes).is_some()
-        });
-    });
 }

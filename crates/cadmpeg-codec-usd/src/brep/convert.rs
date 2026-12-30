@@ -7,43 +7,54 @@
 //! map to arc parameters whose knots are angles, so an arc parameter equals
 //! its angle at every knot; length parameters map unchanged.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::convert::Infallible;
 
 use super::{
     AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, EdgeRecord, Form,
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
-use cadmpeg_core::parallelism::{Ordered, Schedule};
+use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::foot::{surface_foot, Foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::nurbs_surface_isocurve;
 use cadmpeg_ir::geometry::nurbs::arc::{parabola_poles, RationalArc};
+use cadmpeg_ir::geometry::nurbs::sides::{side_gap, NaturalBoundary, SIDE_CORNERS};
+use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
+use cadmpeg_ir::geometry::pcurve::trace::{spline, trace, TraceLimits, TraceNode, TraceSpan};
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::period::nearest_turn;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::reflected_knots;
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::polygon_area_twice;
+use cadmpeg_ir::scalar::reflected_knots;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 mod sphere_cap;
 mod torus_band;
 
-/// The most rational quadratic spans of one arc.
 // resource-cap: MAX_ARC_SPANS = N
-pub(super) const MAX_ARC_SPANS: u32 = 1 << 16;
-/// Relative slack of a parameter box over the parameters it holds.
+pub(crate) const MAX_ARC_SPANS: u32 = 1 << 16;
 const BOX_MARGIN: f64 = 1e-6;
-/// Relative difference within which an arc sweep is a full turn.
 const FULL_TURN: f64 = 1e-5;
 /// Turns by which a loop may leave the one-turn domain of its face, for the
 /// rounding of a whole-turn shift.
 const ONE_TURN_FIT: f64 = 1e-12;
-/// The fewest points at which a pcurve is checked against its edge curve.
 const ON_EDGE_SAMPLES: usize = 16;
-/// The position of each check point within its span of a pcurve, away from
-/// the span ends, where a polygon of points on the edge meets the edge.
 const ON_EDGE_OFFSET: f64 = 0.43;
-/// Gauss-Newton steps of a point projection onto a NURBS surface.
 const PROJECTION_STEPS: usize = 24;
-/// Step of a surface difference quotient, as a share of the domain, used when
-/// exact analytical partials are singular at a pole or knot kink.
 const SURFACE_STEP: f64 = 1e-7;
-/// Relative parameter change at which a projection has converged.
-const PROJECTION_CONVERGED: f64 = 1e-14;
+const PROJECTION_TRIALS: usize = 16;
+const PROJECTION_NEAR: f64 = 1e-8;
+/// Largest distance from a line of the points of a straight pcurve, relative
+/// to their parameters.
+const STRAIGHT: f64 = 1e-13;
+/// Largest rounding of a computed point, relative to its coordinates.
+const POINT_ROUNDING: f64 = 8.0 * f64::EPSILON;
 
 type V3 = [f64; 3];
 
@@ -67,18 +78,13 @@ fn finite<const N: usize>(point: [f64; N]) -> bool {
     point.iter().all(|value| value.is_finite())
 }
 
-/// The parameter map of one surface direction from a record parameter to
-/// the NURBS parameter.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum ParamMap {
-    /// The NURBS parameter is the record parameter.
     Identity,
-    /// The record parameter states an elliptic or hyperbolic arc.
     Arc(RationalArc),
 }
 
 impl ParamMap {
-    /// The NURBS parameter of record parameter `t`.
     pub(crate) fn apply(&self, t: f64) -> f64 {
         match self {
             Self::Identity => t,
@@ -87,19 +93,16 @@ impl ParamMap {
     }
 }
 
-/// `arc`, on at most [`MAX_ARC_SPANS`] spans.
 fn bounded(arc: Option<RationalArc>, [start, end]: [f64; 2]) -> Result<RationalArc, String> {
     arc.filter(|arc| arc.spans() <= MAX_ARC_SPANS)
         .ok_or_else(|| format!("the range [{start}, {end}] states no arc"))
 }
 
-/// The arc over the angles `[start, end]`, on knots that are angles.
 fn turn(start: f64, end: f64) -> Result<RationalArc, String> {
     let range = [start, end];
     bounded(RationalArc::circular(range, range), range)
 }
 
-/// Whether `[start, end]` is one turn within [`FULL_TURN`] turns.
 fn turn_form(start: f64, end: f64) -> Form {
     if is_full_turn([start, end]) {
         Form::Closed
@@ -108,7 +111,6 @@ fn turn_form(start: f64, end: f64) -> Form {
     }
 }
 
-/// The record of the curve `center + x·ex + y·ey` over `arc`.
 fn arc_record<const N: usize>(
     arc: RationalArc,
     center: [f64; N],
@@ -132,8 +134,6 @@ fn arc_record<const N: usize>(
     )
 }
 
-/// The rational quadratic arc `c + cos θ·ex + sin θ·ey` for `θ` over
-/// `[start, end]`, on knots that are angles.
 fn elliptic_arc<const N: usize>(
     center: [f64; N],
     ex: [f64; N],
@@ -145,7 +145,6 @@ fn elliptic_arc<const N: usize>(
     Ok(arc_record(arc, center, ex, ey, turn_form(start, end)))
 }
 
-/// The rational quadratic arc `c + cosh t·ex + sinh t·ey` over `[start, end]`.
 fn hyperbolic_arc(
     center: V3,
     ex: V3,
@@ -158,7 +157,6 @@ fn hyperbolic_arc(
     Ok(arc_record(arc, center, ex, ey, Form::Open))
 }
 
-/// The degree-1 curve from `a` to `b` on `[start, end]`.
 fn line<const N: usize>(a: [f64; N], b: [f64; N], start: f64, end: f64) -> NurbsCurveRecord<N> {
     NurbsCurveRecord {
         order: 2,
@@ -169,16 +167,13 @@ fn line<const N: usize>(a: [f64; N], b: [f64; N], start: f64, end: f64) -> Nurbs
     }
 }
 
-/// The frame of an analytic record: origin, `X`, `Y`, `Z`.
 fn axes(frame: &super::Frame) -> (V3, V3, V3, V3) {
     let z = frame.axis;
     let x = frame.ref_direction;
     (frame.position, x, cross(z, x), z)
 }
 
-/// The NURBS form of analytic curve `curve` over `[start, end]`, with the
-/// map from its parameter.
-pub(crate) fn analytic_curve(
+fn analytic_curve(
     curve: &AnalyticCurve,
     start: f64,
     end: f64,
@@ -247,7 +242,6 @@ pub(crate) fn analytic_curve(
     })
 }
 
-/// The NURBS form of the curve `reference` over `[start, end]`.
 fn curve_nurbs(
     brep: &Brep,
     reference: Reference,
@@ -271,8 +265,6 @@ fn curve_nurbs(
     }
 }
 
-/// The curve with its control points in the opposite order, on the
-/// reflected knot vector.
 pub(crate) fn reversed<const N: usize>(curve: &NurbsCurveRecord<N>) -> NurbsCurveRecord<N> {
     NurbsCurveRecord {
         order: curve.order,
@@ -287,7 +279,6 @@ fn knot_ends(knots: &[f64]) -> [f64; 2] {
     [knots.first(), knots.last()].map(|knot| knot.copied().unwrap_or(0.0))
 }
 
-/// The parameter box of a face's surface: `[u, v]` ranges.
 type ParamBox = [[f64; 2]; 2];
 
 fn widen(range: &mut [f64; 2], value: f64) {
@@ -297,13 +288,10 @@ fn widen(range: &mut [f64; 2], value: f64) {
 
 const EMPTY: [f64; 2] = [f64::INFINITY, f64::NEG_INFINITY];
 
-/// Whether `travel` is `turns` whole turns, within [`FULL_TURN`] turns.
 fn whole_turns(travel: f64, turns: f64) -> bool {
     (travel - turns * std::f64::consts::TAU).abs() <= FULL_TURN * std::f64::consts::TAU
 }
 
-/// The control points of the pcurves of `face`, or `None` when an oriented
-/// edge of the face has none.
 fn pcurve_points(brep: &Brep, face: usize) -> Option<Vec<[f64; 2]>> {
     let mut out = Vec::new();
     for loop_ in brep
@@ -331,39 +319,22 @@ fn pcurve_points(brep: &Brep, face: usize) -> Option<Vec<[f64; 2]>> {
     Some(out)
 }
 
-/// Whole turns added to the angles of the pcurve of an oriented edge: the
-/// oriented edge and the turns of each angle.
 type Turns = Vec<(usize, [f64; 2])>;
 
-/// The exact pcurves of one loop of a face on a surface of revolution, after
-/// the turns that join them.
 struct LoopTrace {
-    /// The oriented edges of the loop.
     uses: Vec<usize>,
-    /// The record parameters where the first pcurve starts and the last ends.
     ends: [[f64; 2]; 2],
-    /// The smallest and largest `u` of the control points of the pcurves.
     u_span: [f64; 2],
-    /// The smallest and largest `v` of the control points of the pcurves.
     v_span: [f64; 2],
-    /// Whether the loop has a pole: a vertex loop, a pole of the loop, a
-    /// pcurve that starts on the axis, or a loop with no pcurve.
     pole: bool,
 }
 
-/// The exact pcurves of a face on a surface of revolution: their control
-/// points, the [`Turns`] that join them, and each loop.
 struct Exact {
     points: Vec<[f64; 2]>,
     turns: Turns,
     loops: Vec<LoopTrace>,
 }
 
-/// The exact pcurves of `face` on a surface of revolution, in record
-/// parameters, or `None` when an oriented edge has no record pcurve to
-/// choose its angle branches. Each pcurve after the first of a loop is moved
-/// by the whole turns that start it where the one before ends, unless the
-/// two meet on the axis, where the angle has no value.
 fn exact_points(
     brep: &Brep,
     face: usize,
@@ -387,6 +358,9 @@ fn exact_points(
         .iter()
         .filter_map(|index| brep.loops.get(*index))
     {
+        let mut walk = LoopWalk::new(std::array::from_fn(|axis| {
+            (axis < periodic_axes(surface)).then_some(std::f64::consts::TAU)
+        }));
         let mut end: Option<[f64; 2]> = None;
         let mut begin: Option<[f64; 2]> = None;
         let mut u_span = EMPTY;
@@ -415,28 +389,18 @@ fn exact_points(
                 tolerance,
                 analytic,
             )?;
-            let start = *samples.first()?;
+            let ends = [*samples.first()?, *samples.last()?];
             let first = if oriented.orientation {
                 range[0]
             } else {
                 range[1]
             };
-            pole |= on_axis(surface, evaluate(curve, first)?);
-            let shift = match end {
-                Some(end) if !on_axis(surface, evaluate(curve, first)?) => {
-                    std::array::from_fn(|axis| {
-                        if axis < periodic_axes(surface) {
-                            ((end[axis] - start[axis]) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU
-                        } else {
-                            0.0
-                        }
-                    })
-                }
-                _ => [0.0; 2],
-            };
+            if on_axis(surface, evaluate(curve, first)?) {
+                pole = true;
+                walk.break_off();
+            }
+            let shift = walk_periodic_step(&mut walk, ends, false, &mut samples);
             if shift != [0.0; 2] {
-                samples = shifted(&samples, shift);
                 turns.push((*index, shift));
             }
             end = samples.last().copied();
@@ -475,15 +439,12 @@ fn exact_points(
     })
 }
 
-/// The `u` domain of exactly one turn of a face, and the whole turns, in
-/// `u`, that move the pcurves of each oriented edge into it.
 #[derive(Debug, PartialEq)]
 struct OneTurn {
     domain: [f64; 2],
     shifts: Vec<(usize, f64)>,
 }
 
-/// The `axis` span `[low, high]` of the control points of `loop_`.
 fn loop_span(loop_: &LoopTrace, axis: usize) -> [f64; 2] {
     if axis == 0 {
         loop_.u_span
@@ -492,14 +453,11 @@ fn loop_span(loop_: &LoopTrace, axis: usize) -> [f64; 2] {
     }
 }
 
-/// Whether `span` covers one full turn within [`FULL_TURN`] turns.
 fn is_full_turn(span: [f64; 2]) -> bool {
     let tau = std::f64::consts::TAU;
     (span[1] - span[0] - tau).abs() <= FULL_TURN * tau
 }
 
-/// The `[low, low + 2π]` domain holding `range`, whose width is within
-/// [`FULL_TURN`] turns of one turn.
 fn full_turn_domain(range: [f64; 2]) -> [f64; 2] {
     let tau = std::f64::consts::TAU;
     let low = if range[1] - range[0] <= tau {
@@ -510,9 +468,6 @@ fn full_turn_domain(range: [f64; 2]) -> [f64; 2] {
     [low, low + tau]
 }
 
-/// Fits every loop of `loops` into `domain` along `axis` by whole turns,
-/// skipping `seed` (which already defined `domain`) and vertex loops, and
-/// leaving pole loops unshifted within [`FULL_TURN`] turns.
 fn fit_loops_to_domain(
     loops: &[LoopTrace],
     axis: usize,
@@ -553,20 +508,10 @@ fn fit_loops_to_domain(
     Some(OneTurn { domain, shifts })
 }
 
-/// The `u` domain of exactly one turn of a face on a cylinder, cone or torus
-/// that has a seamless full-turn loop, and the whole turns that move each
-/// loop into it, or `None` for any other face. A seamless full-turn loop has
-/// pcurves that end at the `v` where they start and one turn from the `u`
-/// where they start. The domain starts at the smaller `u` end of the first
-/// such loop. A face with a pole, with a value that is not finite, or with a
-/// loop that whole turns do not move into the domain within [`ONE_TURN_FIT`]
-/// turns, has none.
 fn one_turn(surface: &AnalyticSurface, loops: &[LoopTrace]) -> Option<OneTurn> {
     one_turn_axis(surface, loops, 0)
 }
 
-/// The `axis` domain of one turn for a face with a seamless full-turn loop
-/// along `axis`: `u` on a cylinder, cone or torus, and `v` on a torus.
 fn one_turn_axis(surface: &AnalyticSurface, loops: &[LoopTrace], axis: usize) -> Option<OneTurn> {
     let tau = std::f64::consts::TAU;
     let supported = if axis == 0 {
@@ -601,9 +546,6 @@ fn one_turn_axis(surface: &AnalyticSurface, loops: &[LoopTrace], axis: usize) ->
     fit_loops_to_domain(loops, axis, [low, low + tau], None)
 }
 
-/// The `axis` domain of one turn for a face on a periodic surface whose first
-/// loop with edgeuses spanning a full turn has a seam edge, a pole, or lies
-/// on a sphere, with whole-turn shifts of other non-pole loops into it.
 fn closed_turn_axis(
     surface: &AnalyticSurface,
     loops: &[LoopTrace],
@@ -633,14 +575,10 @@ fn closed_turn_axis(
     fit_loops_to_domain(loops, axis, domain, Some(first_index))
 }
 
-/// `turns` with each `u` shift of `shifts` added to the turns of its oriented
-/// edge.
 fn add_turns(turns: &mut Turns, shifts: &[(usize, f64)]) {
     add_axis_turns(turns, 0, shifts);
 }
 
-/// `turns` with each `axis` shift of `shifts` added to the turns of its
-/// oriented edge.
 fn add_axis_turns(turns: &mut Turns, axis: usize, shifts: &[(usize, f64)]) {
     for (oriented, shift) in shifts {
         match turns.iter_mut().find(|(at, _)| at == oriented) {
@@ -654,8 +592,6 @@ fn add_axis_turns(turns: &mut Turns, axis: usize, shifts: &[(usize, f64)]) {
     }
 }
 
-/// The angle directions of `surface`: the U angle about the axis, and on a
-/// torus the V angle about the tube too.
 fn periodic_axes(surface: &AnalyticSurface) -> usize {
     if surface.kind == SurfaceKind::Torus {
         2
@@ -664,15 +600,34 @@ fn periodic_axes(surface: &AnalyticSurface) -> usize {
     }
 }
 
-/// `points` moved by `shift`.
-fn shifted(points: &[[f64; 2]], shift: [f64; 2]) -> Vec<[f64; 2]> {
-    points
-        .iter()
-        .map(|point| [point[0] + shift[0], point[1] + shift[1]])
-        .collect()
+pub(crate) fn shift_points(points: &mut [[f64; 2]], shift: [f64; 2]) {
+    if shift != [0.0; 2] {
+        for point in points {
+            *point = [point[0] + shift[0], point[1] + shift[1]];
+        }
+    }
 }
 
-/// The control points of the edge curves of `face`, in 3D.
+pub(crate) fn walk_periodic_step(
+    walk: &mut LoopWalk,
+    ends: [[f64; 2]; 2],
+    break_after: bool,
+    points: &mut [[f64; 2]],
+) -> [f64; 2] {
+    let shift = walk.step(ends).shift;
+    shift_points(points, shift);
+    if break_after {
+        walk.break_off();
+    }
+    shift
+}
+
+fn shifted(points: &[[f64; 2]], shift: [f64; 2]) -> Vec<[f64; 2]> {
+    let mut out = points.to_vec();
+    shift_points(&mut out, shift);
+    out
+}
+
 fn edge_points(brep: &Brep, face: usize, edges: &[NurbsCurveRecord<3>]) -> Vec<V3> {
     let mut out = Vec::new();
     let Some(face) = brep.faces.get(face) else {
@@ -703,20 +658,15 @@ fn bounds_of(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
     (range[0].is_finite() && range[1].is_finite()).then_some(range)
 }
 
-/// `range`, widened by [`BOX_MARGIN`].
 fn widened(range: [f64; 2]) -> [f64; 2] {
     let slack = BOX_MARGIN * (range[1] - range[0]).abs().max(range[0].abs()).max(1.0);
     [range[0] - slack, range[1] + slack]
 }
 
-/// The parameter range of `values`, widened by [`BOX_MARGIN`].
 fn span(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
     bounds_of(values).map(widened)
 }
 
-/// The parameter range of `values`: snapped to one turn when its span is
-/// within [`FULL_TURN`] turns of one turn, and otherwise widened by
-/// [`BOX_MARGIN`].
 fn periodic_span(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
     let range = bounds_of(values)?;
     if is_full_turn(range) {
@@ -726,8 +676,6 @@ fn periodic_span(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
     }
 }
 
-/// The analytic pcurve as a rational quadratic arc in the direction of its
-/// range, with the map from its parameter.
 fn analytic_pcurve(record: &AnalyticPcurve) -> Result<(NurbsCurveRecord<2>, ParamMap), String> {
     let x = record.ref_direction;
     let y = [-x[1], x[0]];
@@ -761,14 +709,11 @@ fn analytic_pcurve(record: &AnalyticPcurve) -> Result<(NurbsCurveRecord<2>, Para
     }
 }
 
-/// One converted surface: its NURBS record and the map of each direction.
 struct Surface {
     record: NurbsSurfaceRecord,
     maps: [ParamMap; 2],
 }
 
-/// The surface swept by rotating `profile` about the axis through `origin`
-/// along `axis` over angles `[start, end]`. The rotation is the U direction.
 fn revolved(
     profile: &NurbsCurveRecord<3>,
     origin: V3,
@@ -816,8 +761,6 @@ fn revolved(
     ))
 }
 
-/// The surface that translates `profile` along `direction` over `[start, end]`.
-/// The profile is the U direction.
 fn extruded(
     profile: &NurbsCurveRecord<3>,
     direction: V3,
@@ -846,13 +789,6 @@ fn extruded(
     }
 }
 
-/// The parameter box of `face` on `surface`, from its pcurves when every
-/// oriented edge has one, and otherwise from the surface's natural range and
-/// the edge curves, with the [`Turns`] of its exact pcurves. A face on a
-/// cylinder, cone or torus with a seamless full-turn loop takes the `u`
-/// domain of [`one_turn`], and its turns include the shifts into it. A face
-/// on a sphere that one loop around the axis bounds takes the `v` range of
-/// [`sphere_cap::pole_cap`].
 fn face_box(
     brep: &Brep,
     face: usize,
@@ -926,15 +862,8 @@ fn face_box(
     let full = [0.0, std::f64::consts::TAU];
     let latitude = [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2];
     let missing = || format!("face {face} has no parameter range");
-    let (band, mut turns) = torus_band::tube_band(
-        brep,
-        face,
-        surface,
-        converted,
-        tolerance,
-        turns,
-        exact_loops.as_deref(),
-    )?;
+    let (band, mut turns) =
+        torus_band::tube_band(brep, face, surface, turns, exact_loops.as_deref())?;
     let v_torus = if band.is_none() {
         exact_loops
             .as_deref()
@@ -1015,7 +944,6 @@ fn face_box(
     Ok((parameter_box, turns))
 }
 
-/// The parameter domain of a NURBS profile curve.
 fn profile_domain(brep: &Brep, profile: Reference) -> Option<[f64; 2]> {
     let (Catalog::Nurbs, index) = profile else {
         return None;
@@ -1027,8 +955,6 @@ fn profile_domain(brep: &Brep, profile: Reference) -> Option<[f64; 2]> {
     ])
 }
 
-/// The NURBS surface of `face`, whose carrier is `surface`, over its
-/// parameter box, with the [`Turns`] of its pcurves.
 fn analytic_surface(
     brep: &Brep,
     face: usize,
@@ -1148,7 +1074,6 @@ fn analytic_surface(
     Ok((nurbs, turns))
 }
 
-/// The point at `t` of a NURBS curve record.
 pub(crate) fn evaluate<const N: usize>(curve: &NurbsCurveRecord<N>, t: f64) -> Option<[f64; N]> {
     super::nurbs::point_at(
         curve.order.checked_sub(1)?,
@@ -1159,7 +1084,6 @@ pub(crate) fn evaluate<const N: usize>(curve: &NurbsCurveRecord<N>, t: f64) -> O
     )
 }
 
-/// The part of a NURBS curve record on `[start, end]`.
 pub(crate) fn segment<const N: usize>(
     curve: &NurbsCurveRecord<N>,
     start: f64,
@@ -1175,165 +1099,152 @@ pub(crate) fn segment<const N: usize>(
     })
 }
 
-/// The deepest bisection of a traced curve.
 // resource-cap: MAX_TRACE_DEPTH = N
-const MAX_TRACE_DEPTH: usize = 12;
-/// Spans of a traced curve before bisection.
+const MAX_TRACE_DEPTH: u32 = 12;
 const FIRST_SPANS: usize = 4;
-/// Step of a difference quotient, as a share of the span.
 const DIFFERENCE_STEP: f64 = 1e-5;
-/// The factor by which a traced cubic may lag or lead its image along the
-/// image, over the deviation it may have across the image.
 const ALONG_SLACK: f64 = 64.0;
-/// Fractions of a span at which a traced cubic is compared with its image.
-const CHECK_FRACTIONS: [f64; 3] = [0.25, 0.5, 0.75];
 
-/// One span of a traced curve: its parameter interval and its cubic
-/// Bezier control points.
-type Span = ([f64; 2], [[f64; 2]; 4]);
-
-fn bezier(points: &[[f64; 2]; 4], s: f64) -> [f64; 2] {
-    let r = 1.0 - s;
-    let basis = [r * r * r, 3.0 * r * r * s, 3.0 * r * s * s, s * s * s];
-    std::array::from_fn(|axis| (0..4).map(|index| basis[index] * points[index][axis]).sum())
+#[derive(Debug, Clone, Copy)]
+struct TraceTolerance<'a> {
+    parameters: f64,
+    on: Option<(&'a NurbsSurfaceRecord, f64)>,
 }
 
-fn bezier_tangent(points: &[[f64; 2]; 4], s: f64) -> [f64; 2] {
-    let r = 1.0 - s;
-    let basis = [
-        -3.0 * r * r,
-        3.0 * r * r - 6.0 * r * s,
-        6.0 * r * s - 3.0 * s * s,
-        3.0 * s * s,
-    ];
-    std::array::from_fn(|axis| (0..4).map(|index| basis[index] * points[index][axis]).sum())
+impl TraceTolerance<'static> {
+    const fn in_parameters(parameters: f64) -> Self {
+        Self {
+            parameters,
+            on: None,
+        }
+    }
 }
 
-/// Appends the Hermite spans of `image` on `[a, b]` to `out`, bisected until
-/// each is within `tolerance` of the image. `known` holds images already
-/// evaluated, by parameter.
-fn trace_span(
-    image: &dyn Fn(f64) -> Option<[f64; 2]>,
-    derivative: &dyn Fn(f64, f64) -> Option<[f64; 2]>,
-    (a, b): (f64, f64),
-    known: &[(f64, [f64; 2])],
-    tolerance: f64,
-    depth: usize,
-    out: &mut Vec<Span>,
-) -> Option<()> {
-    let image_at = |t: f64| {
-        known
-            .iter()
-            .find(|(at, _)| at.to_bits() == t.to_bits())
-            .map(|(_, value)| *value)
-            .or_else(|| image(t))
-    };
-    let width = b - a;
-    let (pa, pb) = (image_at(a)?, image_at(b)?);
-    let (da, db) = (derivative(a, width)?, derivative(b, width)?);
-    let points = [
-        pa,
-        [pa[0] + da[0] * width / 3.0, pa[1] + da[1] * width / 3.0],
-        [pb[0] - db[0] * width / 3.0, pb[1] - db[1] * width / 3.0],
-        pb,
-    ];
-    let mut checked = [
-        (a, pa),
-        (b, pb),
-        (0.0, [0.0; 2]),
-        (0.0, [0.0; 2]),
-        (0.0, [0.0; 2]),
-    ];
-    let mut deviation: f64 = 0.0;
-    for (slot, fraction) in CHECK_FRACTIONS.into_iter().enumerate() {
-        let at = a + width * fraction;
-        let exact = image_at(at)?;
-        checked[slot + 2] = (at, exact);
-        let fitted = bezier(&points, fraction);
-        let tangent = bezier_tangent(&points, fraction);
-        let offset = [exact[0] - fitted[0], exact[1] - fitted[1]];
-        let speed = tangent[0].portable_hypot(tangent[1]);
-        let distance = offset[0].portable_hypot(offset[1]);
-        let across = if speed > 0.0 {
-            (offset[0] * tangent[1] - offset[1] * tangent[0]).abs() / speed
-        } else {
-            distance
+impl TraceTolerance<'_> {
+    fn share(&self, span: &TraceSpan, fraction: f64, exact: [f64; 2]) -> f64 {
+        let fitted = span.point(fraction);
+        let along = span.direction(fraction);
+        let offset = [exact[0] - fitted.u, exact[1] - fitted.v];
+        let flat = deviation([offset[0], offset[1], 0.0], [along.u, along.v, 0.0]);
+        let share = flat / self.parameters;
+        let Some((surface, model)) = self.on else {
+            return share;
         };
-        deviation = deviation.max(across).max(distance / ALONG_SLACK);
-    }
-    if depth < MAX_TRACE_DEPTH && deviation > tolerance {
-        let middle = a + width / 2.0;
-        trace_span(
-            image,
-            derivative,
-            (a, middle),
-            &checked,
-            tolerance,
-            depth + 1,
-            out,
-        )?;
-        trace_span(
-            image,
-            derivative,
-            (middle, b),
-            &checked,
-            tolerance,
-            depth + 1,
-            out,
-        )
-    } else {
-        out.push(([a, b], points));
-        Some(())
+        let Some((_, [du, dv])) = surface_jet(surface, exact) else {
+            return share;
+        };
+        let lifted = |u: f64, v: f64| add(scaled(du, u), scaled(dv, v));
+        share.max(deviation(lifted(offset[0], offset[1]), lifted(along.u, along.v)) / model)
     }
 }
 
-/// The degree-3 curve, C1 at its knots, through `image(t)` for `t` over
-/// `[start, end]`: Hermite spans whose tangents are difference quotients,
-/// bisected until each span is within `tolerance` of the image across its
-/// tangent and within [`ALONG_SLACK`] times that along it.
+fn deviation(offset: V3, along: V3) -> f64 {
+    let length = |vector: V3| cadmpeg_ir::math::Vector3::from(vector).norm();
+    let (speed, distance) = (length(along), length(offset));
+    let across = if speed > 0.0 {
+        length(cross(offset, along)) / speed
+    } else {
+        distance
+    };
+    across.max(distance / ALONG_SLACK)
+}
+
+struct NoImage;
+
+/// The line between the ends of `nodes`, when `image` is linear at each node
+/// and between the nodes, apart from rounding.
+fn straight(
+    nodes: &[TraceNode],
+    image: &dyn Fn(f64) -> Option<[f64; 2]>,
+) -> Option<NurbsCurveRecord<2>> {
+    let (first, last) = (nodes.first()?, nodes.last()?);
+    let (a, b) = ([first.uv.u, first.uv.v], [last.uv.u, last.uv.v]);
+    let on_line = |t: f64| {
+        let part = (t - first.t) / (last.t - first.t);
+        image(t).is_some_and(|point| {
+            (0..2).all(|axis| {
+                let at = a[axis] + (b[axis] - a[axis]) * part;
+                (point[axis] - at).abs() <= STRAIGHT * at.abs().max(1.0)
+            })
+        })
+    };
+    let between = |pair: &[TraceNode]| pair[0].t + (pair[1].t - pair[0].t) * ON_EDGE_OFFSET;
+    (nodes.iter().all(|node| on_line(node.t))
+        && nodes.windows(2).all(|pair| on_line(between(pair))))
+    .then(|| line(a, b, first.t, last.t))
+}
+
 fn traced(
     image: &dyn Fn(f64) -> Option<[f64; 2]>,
     start: f64,
     end: f64,
-    tolerance: f64,
+    tolerance: TraceTolerance<'_>,
 ) -> Option<NurbsCurveRecord<2>> {
-    let derivative = |t: f64, width: f64| -> Option<[f64; 2]> {
+    let known = RefCell::new(HashMap::new());
+    let image_at = |t: f64| -> Result<[f64; 2], NoImage> {
+        if let Some(value) = known.borrow().get(&t.to_bits()) {
+            return Ok(*value);
+        }
+        let value = image(t).ok_or(NoImage)?;
+        known.borrow_mut().insert(t.to_bits(), value);
+        Ok(value)
+    };
+    let node = |t: f64, width: f64| -> Result<TraceNode, NoImage> {
         let step = width * DIFFERENCE_STEP;
         let (low, high) = ((t - step).max(start), (t + step).min(end));
-        let (a, b) = (image(low)?, image(high)?);
-        Some([(b[0] - a[0]) / (high - low), (b[1] - a[1]) / (high - low)])
+        let (a, b) = (image_at(low)?, image_at(high)?);
+        let [u, v] = image_at(t)?;
+        Ok(TraceNode {
+            tangent: Some(Point2::new(
+                (b[0] - a[0]) / (high - low),
+                (b[1] - a[1]) / (high - low),
+            )),
+            ..TraceNode::new(t, Point2::new(u, v))
+        })
     };
-    let mut spans = Vec::new();
     let count = cadmpeg_core::convert::f64_from_index(FIRST_SPANS)?;
-    for index in 0..FIRST_SPANS {
-        let at = |k: usize| {
-            start + (end - start) * cadmpeg_core::convert::f64_from_index(k).unwrap_or(0.0) / count
-        };
-        trace_span(
-            image,
-            &derivative,
-            (at(index), at(index + 1)),
-            &[],
-            tolerance,
-            0,
-            &mut spans,
-        )?;
+    let width = (end - start) / count;
+    let nodes = (0..=FIRST_SPANS)
+        .map(|index| {
+            let t = if index == FIRST_SPANS {
+                end
+            } else {
+                start + (end - start) * cadmpeg_core::convert::f64_from_index(index)? / count
+            };
+            node(t, width).ok()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if let Some(straight) = straight(&nodes, &|t| image_at(t).ok()) {
+        return Some(straight);
     }
-    let mut points = vec![spans.first()?.1[0]];
-    let mut knots = vec![start; 4];
-    for (index, ([_, b], control)) in spans.iter().enumerate() {
-        points.extend_from_slice(&control[1..]);
-        let knot = if index + 1 == spans.len() { end } else { *b };
-        knots.extend(std::iter::repeat_n(
-            knot,
-            if index + 1 == spans.len() { 4 } else { 3 },
-        ));
-    }
+    let traced = trace(
+        &nodes,
+        TraceLimits {
+            gap: 1.0,
+            depth: MAX_TRACE_DEPTH,
+            nodes: usize::MAX,
+        },
+        |span, fraction| {
+            let exact = image_at(span.parameter(fraction))?;
+            Ok::<_, NoImage>(tolerance.share(span, fraction, exact))
+        },
+        |span| {
+            let half = (span.range[1] - span.range[0]) / 2.0;
+            Ok(Some((node(span.parameter(0.5), half)?, 0.0)))
+        },
+    )
+    .ok()?;
+    let curve = spline(&traced.nodes)?;
+    let points: Vec<[f64; 2]> = curve
+        .control_points()
+        .into_iter()
+        .map(|point| [point.u, point.v])
+        .collect();
     Some(NurbsCurveRecord {
         order: 4,
         weights: vec![1.0; points.len()],
         points,
-        knots,
+        knots: curve.knots().iter().copied().collect(),
         form: Form::Open,
     })
 }
@@ -1342,28 +1253,58 @@ fn mapped_point(point: [f64; 2], maps: &[ParamMap; 2]) -> [f64; 2] {
     [maps[0].apply(point[0]), maps[1].apply(point[1])]
 }
 
-/// The image of a pcurve under the surface's parameter maps: exact when
-/// each mapped coordinate is the same on all control points or the maps are
-/// identities, the polygon of mapped control points for a degree-1 curve,
-/// and otherwise a traced curve within `tolerance`.
+/// The straight spans of `curve`, each traced with its image under `maps`.
+fn mapped_polyline(
+    curve: &NurbsCurveRecord<2>,
+    maps: &[ParamMap; 2],
+    tolerance: TraceTolerance<'_>,
+) -> Option<NurbsCurveRecord<2>> {
+    let image = |t: f64| evaluate(curve, t).map(|point| mapped_point(point, maps));
+    let mut out: Option<NurbsCurveRecord<2>> = None;
+    for ends in curve.knots.get(1..=curve.points.len())?.windows(2) {
+        let [start, end] = [ends[0], ends[1]];
+        if start >= end {
+            continue;
+        }
+        let span = traced(&image, start, end, tolerance)?;
+        match &mut out {
+            None => out = Some(span),
+            Some(out) => {
+                out.knots.pop();
+                out.knots.extend(span.knots.get(span.order..)?);
+                out.points.extend(span.points.get(1..)?);
+                out.weights.extend(span.weights.get(1..)?);
+            }
+        }
+    }
+    out
+}
+
 fn mapped_pcurve(
     curve: &NurbsCurveRecord<2>,
     maps: &[ParamMap; 2],
-    tolerance: f64,
+    tolerance: TraceTolerance<'_>,
 ) -> Option<NurbsCurveRecord<2>> {
-    let exact = maps.iter().enumerate().all(|(axis, map)| {
-        *map == ParamMap::Identity
-            || curve
-                .points
-                .iter()
-                .all(|point| point[axis] == curve.points[0][axis])
-    });
-    let out = if exact || curve.order == 2 {
+    let keeps_line = |points: &[[f64; 2]]| {
+        maps.iter().enumerate().all(|(axis, map)| {
+            *map == ParamMap::Identity || points.iter().all(|point| point[axis] == points[0][axis])
+        })
+    };
+    let straight = curve.order == 2;
+    let along_axes = || {
+        curve
+            .points
+            .windows(2)
+            .all(|ends| keeps_line(ends) || (0..2).any(|axis| ends[0][axis] == ends[1][axis]))
+    };
+    let out = if keeps_line(&curve.points) || straight && along_axes() {
         let mut out = curve.clone();
         for point in &mut out.points {
             *point = mapped_point(*point, maps);
         }
         out
+    } else if straight {
+        mapped_polyline(curve, maps, tolerance)?
     } else {
         let domain = [
             *curve.knots.get(curve.order - 1)?,
@@ -1379,8 +1320,6 @@ fn mapped_pcurve(
     out.points.iter().all(|point| finite(*point)).then_some(out)
 }
 
-/// Whether `point` lies on the axis of `surface`, where the angle about
-/// the axis has no value.
 fn on_axis(surface: &AnalyticSurface, point: V3) -> bool {
     let (origin, x_axis, y_axis, _) = axes(&surface.frame);
     let d = sub(point, origin);
@@ -1388,21 +1327,13 @@ fn on_axis(surface: &AnalyticSurface, point: V3) -> bool {
     radial <= surface.params.first().copied().unwrap_or(1.0).abs() * f64::EPSILON.sqrt()
 }
 
-/// The record parameters of the point on `surface` nearest `point`, with
-/// each angle on the branch nearest the matching coordinate of `guide`.
-/// The angle about the axis at a point on the axis is the guide's.
 fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64; 2]> {
     let (origin, x_axis, y_axis, z_axis) = axes(&surface.frame);
     let d = sub(point, origin);
     let (dx, dy, dz) = (dot(d, x_axis), dot(d, y_axis), dot(d, z_axis));
     let radial = dx.portable_hypot(dy);
-    let branch = |angle: f64, near: f64| {
-        let turns = ((near - angle) / std::f64::consts::TAU).round();
-        angle + turns * std::f64::consts::TAU
-    };
+    let branch = |angle: f64, near: f64| nearest_turn(angle, near, std::f64::consts::TAU);
     let param = |position: usize| surface.params.get(position).copied();
-    // A section of negative radius has at `u` the point opposite to the one
-    // that a positive radius has there.
     let side = match surface.kind {
         SurfaceKind::Cone => 1.0_f64.copysign(param(0)? + dz * param(1)?.portable_tan()),
         SurfaceKind::Cylinder | SurfaceKind::Sphere => 1.0_f64.copysign(param(0)?),
@@ -1411,31 +1342,45 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
     let u = if on_axis(surface, point) {
         guide[0]
     } else {
-        branch((side * dy).portable_atan2(side * dx), guide[0])
+        let angle = branch((side * dy).portable_atan2(side * dx), guide[0]);
+        // Near the axis, the rounding of the point is a large angle.
+        let size = [point, origin].into_iter().flatten();
+        let size = size.fold(0.0_f64, |size, value| size.max(value.abs()));
+        if (angle - guide[0]).abs() * radial <= POINT_ROUNDING * size {
+            guide[0]
+        } else {
+            angle
+        }
     };
     Some(match surface.kind {
         SurfaceKind::Cylinder | SurfaceKind::Cone => [u, dz],
         SurfaceKind::Sphere => [u, (side * dz).portable_atan2(radial)],
         SurfaceKind::Torus => {
-            let tube = 1.0_f64.copysign(param(1)?);
-            let (across, along) = (tube * (radial - param(0)?), tube * dz);
-            [u, branch(along.portable_atan2(across), guide[1])]
+            let (major, minor) = (param(0)?, param(1)?);
+            let tube = 1.0_f64.copysign(minor);
+            let around = |radial: f64| {
+                let (across, along) = (tube * (radial - major), tube * dz);
+                branch(along.portable_atan2(across), guide[1])
+            };
+            let outer = [u, around(radial)];
+            if minor.abs() <= major.abs() {
+                return Some(outer);
+            }
+            let across_axis = branch(u + std::f64::consts::PI, guide[0]);
+            let inner = [across_axis, around(-radial)];
+            let off = |uv: [f64; 2]| (uv[0] - guide[0]).portable_hypot(uv[1] - guide[1]);
+            if off(inner) < off(outer) {
+                inner
+            } else {
+                outer
+            }
         }
         SurfaceKind::Plane | SurfaceKind::Extrusion | SurfaceKind::Revolution => return None,
     })
 }
 
-/// Samples of an edge that fix the angle branches of its projected pcurve.
-/// The angles of neighbouring samples must differ by less than half a
-/// turn, which holds for an edge of fewer than this many half turns.
 const BRANCH_SAMPLES: usize = 32;
 
-/// The record parameters of `point(fraction)` at [`BRANCH_SAMPLES`] even
-/// steps of the fraction over `[0, 1]`, each angle on the branch nearest
-/// the sample before, then moved by the whole turns that put the most
-/// samples on the branch nearest `guide(fraction)`. A guide can stray by
-/// half a turn at a sample, where a record pcurve has a stray end point,
-/// and the samples stay continuous.
 fn angle_branches(
     surface: &AnalyticSurface,
     point: &dyn Fn(f64) -> Option<V3>,
@@ -1477,8 +1422,6 @@ fn angle_branches(
     Some(samples)
 }
 
-/// The value at `fraction` of the polyline through `samples` at even steps
-/// of the fraction over `[0, 1]`.
 fn along_samples(samples: &[[f64; 2]], fraction: f64) -> Option<[f64; 2]> {
     let last = samples.len().checked_sub(1)?;
     let at = fraction.clamp(0.0, 1.0) * cadmpeg_core::convert::f64_from_index(last)?;
@@ -1498,9 +1441,6 @@ fn along_samples(samples: &[[f64; 2]], fraction: f64) -> Option<[f64; 2]> {
     }))
 }
 
-/// A meridian or latitude on the angular branch selected by the guide
-/// has its extrema at the ends. Keep the full trace for non-monotone
-/// curves and pole crossings, where the branch samples can miss extrema.
 fn projection_bounds(
     surface: &AnalyticSurface,
     guide: &NurbsCurveRecord<2>,
@@ -1512,6 +1452,7 @@ fn projection_bounds(
 ) -> Option<Vec<[f64; 2]>> {
     let identity = [ParamMap::Identity, ParamMap::Identity];
     let full = || {
+        let tolerance = TraceTolerance::in_parameters(tolerance);
         projected_pcurve(surface, guide, curve, range, forward, &identity, tolerance)
             .map(|c| c.points)
     };
@@ -1556,10 +1497,6 @@ fn projection_bounds(
     }
 }
 
-/// The pcurve of an oriented edge on an analytic surface of revolution: the
-/// inverse image of its edge curve, traced within `tolerance`. Each angle
-/// is on the branch of [`angle_branches`] from the record pcurve `guide`,
-/// and the angle at a point on the axis is the guide's.
 fn projected_pcurve(
     surface: &AnalyticSurface,
     guide: &NurbsCurveRecord<2>,
@@ -1567,7 +1504,7 @@ fn projected_pcurve(
     range: [f64; 2],
     forward: bool,
     maps: &[ParamMap; 2],
-    tolerance: f64,
+    tolerance: TraceTolerance<'_>,
 ) -> Option<NurbsCurveRecord<2>> {
     let guide_domain = [
         *guide.knots.get(guide.order - 1)?,
@@ -1600,11 +1537,8 @@ fn projected_pcurve(
     traced(&image, 0.0, 1.0, tolerance)
 }
 
-/// Basis orders whose working values [`basis`] holds on the stack.
 const STACK_ORDER: usize = 16;
 
-/// Working values of one [`basis`] call: on the stack up to
-/// [`STACK_ORDER`], on the heap above it.
 struct BasisBuffer {
     stack: [f64; 4 * STACK_ORDER],
     heap: Vec<f64>,
@@ -1618,7 +1552,6 @@ impl BasisBuffer {
         }
     }
 
-    /// `len` zeroed values.
     fn zeroed(&mut self, len: usize) -> &mut [f64] {
         if len <= self.stack.len() {
             let values = &mut self.stack[..len];
@@ -1632,8 +1565,6 @@ impl BasisBuffer {
     }
 }
 
-/// The span index and the nonzero basis functions of degree `degree` at
-/// `t` on `knots`, for `count` control points.
 fn basis<'b, const PARTIALS: bool>(
     knots: &[f64],
     degree: usize,
@@ -1666,7 +1597,6 @@ fn basis<'b, const PARTIALS: bool>(
             } else {
                 values[index] / denominator
             };
-            // The knot interval in the denominator is constant in t.
             if PARTIALS {
                 let change = if denominator == 0.0 {
                     0.0
@@ -1685,13 +1615,10 @@ fn basis<'b, const PARTIALS: bool>(
     Some((span, values, partials))
 }
 
-/// The homogeneous point `(w·x, w·y, w·z, w)` at `(u, v)` of a NURBS
-/// surface record.
 pub(crate) fn surface_homogeneous(surface: &NurbsSurfaceRecord, uv: [f64; 2]) -> Option<[f64; 4]> {
     Some(surface_sample::<false>(surface, uv)?[0])
 }
 
-/// The homogeneous point and, when projecting, both first derivatives.
 fn surface_sample<const PARTIALS: bool>(
     surface: &NurbsSurfaceRecord,
     [u, v]: [f64; 2],
@@ -1728,13 +1655,11 @@ fn surface_sample<const PARTIALS: bool>(
     Some(sums)
 }
 
-/// The point at `(u, v)` of a NURBS surface record.
 pub(crate) fn surface_point(surface: &NurbsSurfaceRecord, uv: [f64; 2]) -> Option<V3> {
     let sum = surface_homogeneous(surface, uv)?;
     (sum[3] != 0.0).then(|| [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]])
 }
 
-/// The parameter domain of a NURBS surface record.
 pub(crate) fn surface_domain(surface: &NurbsSurfaceRecord) -> Option<ParamBox> {
     Some([
         [
@@ -1748,112 +1673,70 @@ pub(crate) fn surface_domain(surface: &NurbsSurfaceRecord) -> Option<ParamBox> {
     ])
 }
 
-/// The parameters of the point on `surface` nearest `point`, by
-/// Gauss-Newton steps from `start` within the surface domain.
 fn project(surface: &NurbsSurfaceRecord, point: V3, start: [f64; 2]) -> Option<[f64; 2]> {
     let domain = surface_domain(surface)?;
-    let width = [domain[0][1] - domain[0][0], domain[1][1] - domain[1][0]];
-    let clamp = |uv: [f64; 2]| {
-        [
-            uv[0].clamp(domain[0][0], domain[0][1]),
-            uv[1].clamp(domain[1][0], domain[1][1]),
-        ]
+    let search = FootSearch {
+        axes: domain.map(FootAxis::between),
+        steps: PROJECTION_STEPS,
+        trials: PROJECTION_TRIALS,
+        reach: 0.0,
     };
-    let mut uv = clamp(start);
-    let mut converged = false;
-    let mut analytical_ok = true;
-    let mut last_residual_sq = f64::INFINITY;
-    for _ in 0..PROJECTION_STEPS {
-        let Some([point_w, du_w, dv_w]) = surface_sample::<true>(surface, uv) else {
-            analytical_ok = false;
-            break;
-        };
-        let w = point_w[3];
-        if w == 0.0 {
-            analytical_ok = false;
-            break;
-        }
-        let at = [0, 1, 2].map(|k| point_w[k] / w);
-        let partial = |d: [f64; 4]| [0, 1, 2].map(|k| (d[k] - at[k] * d[3]) / w);
-        let (su, sv) = (partial(du_w), partial(dv_w));
-        let residual = sub(at, point);
-        last_residual_sq = dot(residual, residual);
-        let (a, b, c) = (dot(su, su), dot(su, sv), dot(sv, sv));
-        let determinant = a * c - b * b;
-        if determinant == 0.0 || !determinant.is_finite() {
-            analytical_ok = false;
-            break;
-        }
-        let (g0, g1) = (dot(su, residual), dot(sv, residual));
-        let du = -(c * g0 - b * g1) / determinant;
-        let dv = -(a * g1 - b * g0) / determinant;
-        let next = clamp([uv[0] + du, uv[1] + dv]);
-        let moved = ((next[0] - uv[0]) / width[0].max(f64::MIN_POSITIVE)).abs()
-            + ((next[1] - uv[1]) / width[1].max(f64::MIN_POSITIVE)).abs();
-        uv = next;
-        if moved <= PROJECTION_CONVERGED {
-            converged = true;
-            break;
-        }
+    let start = [FiniteReal::new(start[0])?, FiniteReal::new(start[1])?];
+    let foot = |start: [FiniteReal; 2], jet: &dyn Fn([f64; 2]) -> Option<(V3, [V3; 2])>| {
+        surface_foot(&search, Point3::from(point), start, |parameters, _| {
+            Ok::<_, Infallible>(
+                jet(parameters.map(FiniteReal::get)).and_then(|(at, [du, dv])| {
+                    Some(FootJet {
+                        partials: Some([
+                            FiniteVector3::new(du.into())?,
+                            FiniteVector3::new(dv.into())?,
+                        ]),
+                        ..FootJet::new(FinitePoint3::new(at.into())?)
+                    })
+                }),
+            )
+        })
+        .unwrap_or_else(|never| match never {})
+    };
+    let near = |foot: &Foot<2>| foot.distance <= PROJECTION_NEAR;
+    let exact = foot(start, &|uv| surface_jet(surface, uv));
+    if let Some(foot) = exact.filter(near) {
+        return Some(foot.parameters.map(FiniteReal::get));
     }
-    let analytical = (analytical_ok && finite(uv)).then_some(uv);
-    if converged && last_residual_sq <= 1e-16 && analytical.is_some() {
-        return analytical;
-    }
-    // Singular poles or C0 knot kinks can make one-sided analytical partials
-    // vanish or oscillate; fall back to the centered secant Gauss-Newton loop.
-    project_secant(surface, point, start, domain, width)
+    foot(exact.map_or(start, |foot| foot.parameters), &|uv| {
+        differenced_jet(surface, domain, uv)
+    })
+    .filter(|foot| foot.settled || near(foot))
+    .map(|foot| foot.parameters.map(FiniteReal::get))
 }
 
-/// Secant Gauss-Newton fallback for [`project`] at singular poles or knot kinks.
-fn project_secant(
+fn surface_jet(surface: &NurbsSurfaceRecord, uv: [f64; 2]) -> Option<(V3, [V3; 2])> {
+    let [point, du, dv] = surface_sample::<true>(surface, uv)?;
+    let weight = point[3];
+    if weight == 0.0 {
+        return None;
+    }
+    let at = [0, 1, 2].map(|axis| point[axis] / weight);
+    let partial = |lane: [f64; 4]| [0, 1, 2].map(|axis| (lane[axis] - at[axis] * lane[3]) / weight);
+    Some((at, [partial(du), partial(dv)]))
+}
+
+fn differenced_jet(
     surface: &NurbsSurfaceRecord,
-    point: V3,
-    start: [f64; 2],
     domain: ParamBox,
-    width: [f64; 2],
-) -> Option<[f64; 2]> {
-    let clamp = |uv: [f64; 2]| {
-        [
-            uv[0].clamp(domain[0][0], domain[0][1]),
-            uv[1].clamp(domain[1][0], domain[1][1]),
-        ]
+    uv: [f64; 2],
+) -> Option<(V3, [V3; 2])> {
+    let partial = |axis: usize| -> Option<V3> {
+        let step = (domain[axis][1] - domain[axis][0]) * SURFACE_STEP;
+        let (mut low, mut high) = (uv, uv);
+        low[axis] = (uv[axis] - step).max(domain[axis][0]);
+        high[axis] = (uv[axis] + step).min(domain[axis][1]);
+        let (a, b) = (surface_point(surface, low)?, surface_point(surface, high)?);
+        Some(scaled(sub(b, a), 1.0 / (high[axis] - low[axis])))
     };
-    let mut uv = clamp(start);
-    for _ in 0..PROJECTION_STEPS {
-        let at = surface_point(surface, uv)?;
-        let partial = |axis: usize| -> Option<V3> {
-            let step = width[axis] * SURFACE_STEP;
-            let mut low = uv;
-            let mut high = uv;
-            low[axis] = (uv[axis] - step).max(domain[axis][0]);
-            high[axis] = (uv[axis] + step).min(domain[axis][1]);
-            let (a, b) = (surface_point(surface, low)?, surface_point(surface, high)?);
-            Some(scaled(sub(b, a), 1.0 / (high[axis] - low[axis])))
-        };
-        let (su, sv) = (partial(0)?, partial(1)?);
-        let residual = sub(at, point);
-        let (a, b, c) = (dot(su, su), dot(su, sv), dot(sv, sv));
-        let (g0, g1) = (dot(su, residual), dot(sv, residual));
-        let determinant = a * c - b * b;
-        if determinant == 0.0 || !determinant.is_finite() {
-            return None;
-        }
-        let du = -(c * g0 - b * g1) / determinant;
-        let dv = -(a * g1 - b * g0) / determinant;
-        let next = clamp([uv[0] + du, uv[1] + dv]);
-        let moved = ((next[0] - uv[0]) / width[0].max(f64::MIN_POSITIVE)).abs()
-            + ((next[1] - uv[1]) / width[1].max(f64::MIN_POSITIVE)).abs();
-        uv = next;
-        if moved <= PROJECTION_CONVERGED {
-            break;
-        }
-    }
-    finite(uv).then_some(uv)
+    Some((surface_point(surface, uv)?, [partial(0)?, partial(1)?]))
 }
 
-/// Whether the image of `pcurve` on `surface` lies within `tolerance` of
-/// the part of `curve` on `range`.
 fn on_edge(
     surface: &NurbsSurfaceRecord,
     pcurve: &NurbsCurveRecord<2>,
@@ -1901,19 +1784,13 @@ fn on_edge(
     })
 }
 
-/// The pcurve of an oriented edge on a NURBS surface: the projection of
-/// its edge curve, from the points of the pcurve `guide`, traced within
-/// `tolerance`. In a direction where the surface is closed or periodic, a
-/// guide that lies outside the domain, farther than a seam guide, is moved
-/// by the whole periods that put its middle in the domain, where that shift
-/// leaves more of it in the domain.
 fn projected_nurbs_pcurve(
     surface: &NurbsSurfaceRecord,
     guide: &NurbsCurveRecord<2>,
     curve: &NurbsCurveRecord<3>,
     range: [f64; 2],
     forward: bool,
-    tolerance: f64,
+    tolerance: TraceTolerance<'_>,
 ) -> Option<NurbsCurveRecord<2>> {
     let guide_domain = [
         *guide.knots.get(guide.order - 1)?,
@@ -1964,13 +1841,9 @@ fn projected_nurbs_pcurve(
     traced(&image, 0.0, 1.0, tolerance)
 }
 
-/// Samples of an edge that a derived pcurve follows from one point to the
-/// next.
 const GUIDE_SAMPLES: usize = 32;
-/// Grid cells along each direction of a first nearest-point search.
 const SEARCH_CELLS: usize = 16;
 
-/// The parameters on `surface` of the grid point nearest `point`.
 fn grid_nearest(surface: &NurbsSurfaceRecord, point: V3) -> Option<[f64; 2]> {
     let [u, v] = surface_domain(surface)?;
     let cells = cadmpeg_core::convert::f64_from_index(SEARCH_CELLS)?;
@@ -1991,34 +1864,21 @@ fn grid_nearest(surface: &NurbsSurfaceRecord, point: V3) -> Option<[f64; 2]> {
     best.map(|(_, uv)| uv)
 }
 
-/// Whether `surface` closes along `axis`: its two boundary curves across
-/// that direction coincide within `tolerance`.
 fn closes(surface: &NurbsSurfaceRecord, axis: usize, tolerance: f64) -> bool {
-    let Some(domain) = surface_domain(surface) else {
-        return false;
+    let gap = || {
+        let ends = surface_domain(surface)?[axis];
+        let fixed = [SurfaceParameterAxis::U, SurfaceParameterAxis::V][axis];
+        let surface = surface.surface(1.0, [false; 2]).ok()?;
+        let [low, high] = ends.map(|at| {
+            nurbs_surface_isocurve(EvaluationAdmission::Standard, &surface, fixed, at)
+                .ok()
+                .flatten()
+        });
+        side_gap(low?.weighted_poles(), high?.weighted_poles())
     };
-    let other = 1 - axis;
-    (0..=SEARCH_CELLS).all(|step| {
-        let along = domain[other][0]
-            + (domain[other][1] - domain[other][0])
-                * cadmpeg_core::convert::f64_from_index(step).unwrap_or(0.0)
-                / cadmpeg_core::convert::f64_from_index(SEARCH_CELLS).unwrap_or(1.0);
-        let mut low = [0.0; 2];
-        let mut high = [0.0; 2];
-        low[axis] = domain[axis][0];
-        high[axis] = domain[axis][1];
-        low[other] = along;
-        high[other] = along;
-        match (surface_point(surface, low), surface_point(surface, high)) {
-            (Some(a), Some(b)) => dot(sub(a, b), sub(a, b)).sqrt() <= tolerance,
-            _ => false,
-        }
-    })
+    gap().is_some_and(|gap| gap <= tolerance)
 }
 
-/// The guide of a derived pcurve: the projections of samples along the
-/// oriented edge, each from the last. On a closed surface, a guide that
-/// runs along the seam takes the side that leaves the face to its left.
 fn derived_guide(
     surface: &NurbsSurfaceRecord,
     curve: &NurbsCurveRecord<3>,
@@ -2055,8 +1915,6 @@ fn derived_guide(
             continue;
         }
         let rising = points.last()?[other] > points.first()?[other];
-        // Seen from the side toward N, a counterclockwise boundary runs up
-        // the high-u side and along the low-v side.
         let high = if axis == 0 { rising } else { !rising };
         let side = if high == counterclockwise {
             domain[axis][1]
@@ -2085,68 +1943,78 @@ fn derived_guide(
     })
 }
 
-/// Adds a pcurve for each oriented edge of `brep`, a B-rep on NURBS
-/// carriers with no pcurves: the projection of its edge curve onto its
-/// face surface. Leaves `brep` as it is when a projection fails.
-pub(crate) fn derive_pcurves(brep: &mut Brep) {
+fn is_untrimmed(brep: &Brep, oriented_edge: usize) -> bool {
+    brep.oriented_edges
+        .get(oriented_edge)
+        .is_none_or(|record| record.pcurve.is_none())
+}
+
+pub(crate) fn derive_pcurves(brep: &mut Brep) -> usize {
     let tolerance = trace_tolerance(brep);
-    let mut pcurves: Vec<(usize, NurbsCurveRecord<2>)> = Vec::new();
+    let mut failed = 0;
     for face in &brep.faces {
-        let (Catalog::Nurbs, surface) = face.surface else {
-            return;
-        };
-        let Some(surface) = brep.nurbs_surfaces.get(surface) else {
-            return;
+        let surface = match face.surface {
+            (Catalog::Nurbs, index) => brep.nurbs_surfaces.get(index),
+            _ => None,
         };
         for (position, loop_index) in face.loops.iter().enumerate() {
             let Some(loop_) = brep.loops.get(*loop_index) else {
-                return;
+                continue;
+            };
+            let Some(surface) = surface else {
+                failed += loop_
+                    .oriented_edges
+                    .iter()
+                    .filter(|index| is_untrimmed(brep, **index))
+                    .count();
+                continue;
             };
             let counterclockwise = (position == 0) == face.same_sense;
             for oriented_index in &loop_.oriented_edges {
-                let Some(oriented) = brep.oriented_edges.get(*oriented_index) else {
-                    return;
-                };
-                let Some(edge) = brep.edges.get(oriented.edge) else {
-                    return;
-                };
-                let Some((Catalog::Nurbs, curve)) = edge.curve else {
-                    return;
-                };
-                let Some(curve) = brep.nurbs_curves.get(curve) else {
-                    return;
-                };
-                let forward = oriented.orientation == edge.same_sense;
-                let traced = derived_guide(
-                    surface,
-                    curve,
-                    edge.range,
-                    forward,
-                    counterclockwise,
-                    brep.tolerance,
-                )
-                .and_then(|guide| {
-                    projected_nurbs_pcurve(surface, &guide, curve, edge.range, forward, tolerance)
-                });
+                if !is_untrimmed(brep, *oriented_index) {
+                    continue;
+                }
+                let traced = brep
+                    .oriented_edges
+                    .get(*oriented_index)
+                    .and_then(|oriented| {
+                        let edge = brep.edges.get(oriented.edge)?;
+                        let Some((Catalog::Nurbs, curve)) = edge.curve else {
+                            return None;
+                        };
+                        let curve = brep.nurbs_curves.get(curve)?;
+                        let forward = oriented.orientation == edge.same_sense;
+                        let guide = derived_guide(
+                            surface,
+                            curve,
+                            edge.range,
+                            forward,
+                            counterclockwise,
+                            brep.tolerance,
+                        )?;
+                        let tolerance = TraceTolerance {
+                            parameters: tolerance,
+                            on: Some((surface, brep.tolerance)),
+                        };
+                        projected_nurbs_pcurve(
+                            surface, &guide, curve, edge.range, forward, tolerance,
+                        )
+                    });
                 let Some(traced) = traced else {
-                    return;
+                    failed += 1;
+                    continue;
                 };
-                pcurves.push((*oriented_index, traced));
+                brep.nurbs_pcurves.push(traced);
+                let index = brep.nurbs_pcurves.len() - 1;
+                if let Some(record) = brep.oriented_edges.get_mut(*oriented_index) {
+                    record.pcurve = Some((Catalog::Nurbs, index));
+                }
             }
         }
     }
-    for (oriented, curve) in pcurves {
-        brep.nurbs_pcurves.push(curve);
-        let index = brep.nurbs_pcurves.len() - 1;
-        if let Some(record) = brep.oriented_edges.get_mut(oriented) {
-            record.pcurve = Some((Catalog::Nurbs, index));
-        }
-    }
+    failed
 }
 
-/// The parameter-space deviation of a traced pcurve: the model tolerance,
-/// divided by the box diagonal when the box is larger than one unit, so that
-/// a deviation in an angle stays within the tolerance on the largest radius.
 fn trace_tolerance(brep: &Brep) -> f64 {
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
@@ -2171,17 +2039,12 @@ fn trace_tolerance(brep: &Brep) -> f64 {
     }
 }
 
-/// The NURBS form of `brep`.
 pub(crate) struct Converted {
     pub(crate) brep: Brep,
-    /// Whether each oriented edge has its pcurve.
     pub(crate) trimmed: bool,
+    pub(crate) unprojected_guides: usize,
 }
 
-/// The NURBS form of `brep`: surface `i` is the surface of face `i`, curve
-/// `i` the curve of edge `i`, and, when every pcurve maps exactly, pcurve
-/// `i` the pcurve of oriented edge `i`. Each edge curve runs from the start
-/// vertex to the end vertex.
 pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     if brep.angle_scale != 1.0 {
         return Err("angular parameters are not in radians".to_owned());
@@ -2245,17 +2108,9 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         Ok((written, record, false))
     };
     let mut degenerate = Vec::new();
-    let edge_results: Vec<_> = if brep.edges.len() >= 256 {
-        let Ordered { serial, parallel } = Schedule::default().ordered(
-            brep.edges.len(),
-            convert_edge,
-            || Some(()),
-            |(), at| convert_edge(at),
-        );
-        serial.into_iter().chain(parallel).collect()
-    } else {
-        (0..brep.edges.len()).map(convert_edge).collect()
-    };
+    let edge_results = Schedule::default()
+        .when(brep.edges.len() >= 256)
+        .map(brep.edges.len(), convert_edge);
     for (index, item) in edge_results.into_iter().enumerate() {
         let (written, record, is_degenerate) = item?;
         out.edges.push(written);
@@ -2296,17 +2151,9 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         written.surface = (Catalog::Nurbs, index);
         Ok((written, surface, face.surface, joined))
     };
-    let face_results: Vec<_> = if brep.faces.len() >= 128 {
-        let Ordered { serial, parallel } = Schedule::default().ordered(
-            brep.faces.len(),
-            convert_face,
-            || Some(()),
-            |(), at| convert_face(at),
-        );
-        serial.into_iter().chain(parallel).collect()
-    } else {
-        (0..brep.faces.len()).map(convert_face).collect()
-    };
+    let face_results = Schedule::default()
+        .when(brep.faces.len() >= 128)
+        .map(brep.faces.len(), convert_face);
     for item in face_results {
         let (written, surface, orig_surface, joined) = item?;
         for (oriented, shift) in joined {
@@ -2333,7 +2180,6 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             }
         }
     }
-    // The oriented edges of each degenerate edge, in record order.
     let mut degenerate_uses: HashMap<usize, Vec<usize>> = degenerate
         .iter()
         .map(|index| (*index, Vec::new()))
@@ -2351,8 +2197,6 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             return Err(format!("edge {index} has no curve"));
         }
     }
-    // Pcurves after the first that has no exact image are not read, so
-    // they are not traced.
     let first_missing = std::sync::atomic::AtomicUsize::new(usize::MAX);
     let edge_seeds: Vec<std::sync::OnceLock<Option<super::nurbs::OwnedSeeds<3>>>> =
         (0..out.edges.len())
@@ -2378,14 +2222,15 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         }
         mapped
     };
-    // A large body's pcurves run on idle workers once the calling thread
-    // has spent the serial span on them.
-    let Ordered { serial, parallel } =
-        Schedule::default().ordered(owners.len(), pcurve, || Some(()), |(), at| pcurve(at));
+    let mapped = Schedule::default().map(owners.len(), pcurve);
     let mut untrimmed = None;
-    for (oriented, mapped) in serial.into_iter().chain(parallel).enumerate() {
+    let mut unprojected_guides = 0;
+    for (oriented, mapped) in mapped.into_iter().enumerate() {
         match mapped {
-            Some(curve) => pcurves.push(curve),
+            Some((curve, kept)) => {
+                unprojected_guides += usize::from(kept);
+                pcurves.push(curve);
+            }
             None => {
                 trimmed = false;
                 untrimmed = Some(oriented);
@@ -2393,7 +2238,6 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             }
         }
     }
-    // A degenerate edge reads back as a pole only with its trim curve.
     if let (Some(oriented), Some(index)) = (untrimmed, degenerate.first()) {
         let edge = brep
             .oriented_edges
@@ -2412,13 +2256,29 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         out.nurbs_pcurves = pcurves;
         wind(&mut out);
     }
-    let mut grid = VertexGrid::new(out.tolerance);
-    for face in 0..out.faces.len() {
-        if out.faces[face].loops.is_empty() {
-            boundary_loop(&mut out, &mut grid, face, trimmed)?;
+    let bare = out.faces.iter().map(|face| face.loops.is_empty());
+    let bare = bare.enumerate().filter(|(_, bare)| *bare);
+    let bare = bare.map(|(face, _)| face).collect::<Vec<_>>();
+    if !bare.is_empty() {
+        let mut grid = PointGrid::of(out.tolerance, out.vertices.iter().copied());
+        for face in bare {
+            let first = out.edges.len();
+            boundary_loop(&mut out, &mut grid, face, trimmed, false)?;
+            let turns = matches!(brep.faces[face].surface, (Catalog::Analytic, surface)
+            if !matches!(
+                brep.analytic_surfaces[surface].kind,
+                SurfaceKind::Extrusion | SurfaceKind::Revolution
+            ));
+            if turns {
+                start_in_first_turn(&mut out, first);
+            }
         }
     }
-    Ok(Converted { brep: out, trimmed })
+    Ok(Converted {
+        brep: out,
+        trimmed,
+        unprojected_guides: if trimmed { unprojected_guides } else { 0 },
+    })
 }
 
 /// Whether edge `index` of `brep`, which has no curve and one vertex at both
@@ -2464,6 +2324,7 @@ fn stays_at_vertex(
                 )),
                 (Catalog::Nurbs, _) => {
                     let (_, surface_maps) = maps.get(face)?;
+                    let tolerance = TraceTolerance::in_parameters(tolerance);
                     let curve = mapped_pcurve(&curve, surface_maps, tolerance)?;
                     Some(on_collapsed_side(
                         out.nurbs_surfaces.get(face)?,
@@ -2478,12 +2339,6 @@ fn stays_at_vertex(
     })
 }
 
-/// Whether every point of `curve`, in the record parameters of a sphere or
-/// cone, maps to within `reach` of `vertex`: the curve has positive weights
-/// and one `v` on all its control points, so its image lies on the circle of
-/// that latitude or height. That circle lies within its radius of its center
-/// on the axis, and the radius plus the distance from the center to `vertex`
-/// is at most `reach`.
 fn on_pole_circle(
     surface: &AnalyticSurface,
     curve: &NurbsCurveRecord<2>,
@@ -2525,12 +2380,6 @@ fn on_pole_circle(
     ring + dot(gap, gap).sqrt() <= reach
 }
 
-/// Whether every point of `curve` maps to within `reach` of `vertex` on
-/// `surface`: the curve has positive weights and keeps one parameter at a
-/// clamped end of the surface domain, inside the domain of the other
-/// parameter, and the control points of the surface on that side all lie
-/// within `reach` of `vertex` with positive weights. The surface on that side
-/// is then a convex combination of those control points.
 fn on_collapsed_side(
     surface: &NurbsSurfaceRecord,
     curve: &NurbsCurveRecord<2>,
@@ -2596,9 +2445,6 @@ fn on_collapsed_side(
     })
 }
 
-/// The NURBS pcurve of oriented edge `index` of `brep` on face `face`, in
-/// the converted B-rep `out` whose surfaces carry `maps`. On a surface of
-/// revolution, its angles take the whole `turns` that join it to its loop.
 fn oriented_pcurve(
     brep: &Brep,
     out: &Brep,
@@ -2607,9 +2453,16 @@ fn oriented_pcurve(
     tolerance: f64,
     (index, face): (usize, usize),
     edge_seeds: &[std::sync::OnceLock<Option<super::nurbs::OwnedSeeds<3>>>],
-) -> Option<NurbsCurveRecord<2>> {
+) -> Option<(NurbsCurveRecord<2>, bool)> {
     let oriented = brep.oriented_edges.get(index)?;
     let (carrier, surface_maps) = maps.get(face)?;
+    let tolerance = TraceTolerance {
+        parameters: tolerance,
+        on: out
+            .nurbs_surfaces
+            .get(face)
+            .map(|surface| (surface, out.tolerance)),
+    };
     let curve = match oriented.pcurve {
         Some((Catalog::Nurbs, pcurve)) => brep.nurbs_pcurves.get(pcurve)?.clone(),
         Some((Catalog::Analytic, pcurve)) => {
@@ -2623,11 +2476,11 @@ fn oriented_pcurve(
             && edge.curve.is_some_and(|(_, curve)| {
                 out.nurbs_curves
                     .get(curve)
-                    .is_some_and(|curve| collapsed(curve, out.tolerance))
+                    .is_some_and(|curve| curve.collapsed(out.tolerance))
             })
     });
     if collapsed_edge {
-        return mapped_pcurve(&curve, surface_maps, tolerance);
+        return mapped_pcurve(&curve, surface_maps, tolerance).map(|curve| (curve, false));
     }
     let revolved = match carrier {
         (Catalog::Analytic, index) => brep.analytic_surfaces.get(*index).filter(|surface| {
@@ -2660,8 +2513,9 @@ fn oriented_pcurve(
             oriented.orientation,
             surface_maps,
             tolerance,
-        ),
-        None if plane => mapped_pcurve(&curve, surface_maps, tolerance),
+        )
+        .map(|curve| (curve, false)),
+        None if plane => mapped_pcurve(&curve, surface_maps, tolerance).map(|curve| (curve, false)),
         None => {
             let guide = mapped_pcurve(&curve, surface_maps, tolerance)?;
             let surface = out.nurbs_surfaces.get(face)?;
@@ -2673,308 +2527,267 @@ fn oriented_pcurve(
                 out.tolerance,
                 edge_seeds.get(oriented.edge),
             ) {
-                return Some(guide);
+                return Some((guide, false));
             }
-            projected_nurbs_pcurve(
-                surface,
-                &guide,
-                edge_curve,
-                range,
-                oriented.orientation,
-                tolerance,
+            Some(
+                match projected_nurbs_pcurve(
+                    surface,
+                    &guide,
+                    edge_curve,
+                    range,
+                    oriented.orientation,
+                    tolerance,
+                ) {
+                    Some(projected) => (projected, false),
+                    None => (guide, true),
+                },
             )
-            .or(Some(guide))
         }
     }
 }
 
-/// The boundary curve of `surface` along `axis` at the low or high end of
-/// the other direction: the control row or column there, which the curve
-/// interpolates on a clamped knot vector.
-fn boundary_curve(
+pub(crate) fn natural_corners([u, v]: ParamBox) -> [[f64; 2]; 4] {
+    [[u[0], v[0]], [u[1], v[0]], [u[1], v[1]], [u[0], v[1]]]
+}
+
+fn boundary_curves(
     surface: &NurbsSurfaceRecord,
-    axis: usize,
-    high: bool,
-) -> Option<NurbsCurveRecord<3>> {
-    let (order, count, knots, other_count) = if axis == 0 {
-        (
-            surface.u_order,
-            surface.u_count,
-            &surface.u_knots,
-            surface.v_count,
-        )
-    } else {
-        (
-            surface.v_order,
-            surface.v_count,
-            &surface.v_knots,
-            surface.u_count,
-        )
-    };
-    let other_knots = if axis == 0 {
-        &surface.v_knots
-    } else {
-        &surface.u_knots
-    };
-    let other_order = if axis == 0 {
-        surface.v_order
-    } else {
-        surface.u_order
-    };
-    let clamped = |knots: &[f64], order: usize| {
-        knots.len() >= 2 * order
-            && knots[..order].iter().all(|knot| *knot == knots[0])
-            && knots[knots.len() - order..]
-                .iter()
-                .all(|knot| *knot == knots[knots.len() - 1])
-    };
-    if !clamped(knots, order) || !clamped(other_knots, other_order) {
-        return None;
+    [u, v]: ParamBox,
+) -> Option<[NurbsCurveRecord<3>; 4]> {
+    let periodic = [
+        surface.u_form == Form::Periodic,
+        surface.v_form == Form::Periodic,
+    ];
+    let nurbs = surface
+        .surface(1.0, periodic)
+        .or_else(|_| surface.surface(1.0, [false; 2]))
+        .ok()?;
+    let mut out = Vec::with_capacity(4);
+    for (fixed, at) in [
+        (SurfaceParameterAxis::V, v[0]),
+        (SurfaceParameterAxis::U, u[1]),
+        (SurfaceParameterAxis::V, v[1]),
+        (SurfaceParameterAxis::U, u[0]),
+    ] {
+        let curve = nurbs_surface_isocurve(EvaluationAdmission::Standard, &nurbs, fixed, at)
+            .ok()
+            .flatten()?;
+        let (points, weights): (Vec<_>, Vec<_>) = curve
+            .weighted_poles()
+            .map(|(p, w)| ([p.x, p.y, p.z], w))
+            .unzip();
+        out.push(NurbsCurveRecord {
+            order: usize::try_from(curve.degree()).ok()?.checked_add(1)?,
+            points,
+            weights,
+            knots: curve.knots().to_vec(),
+            form: if curve.periodic() {
+                Form::Periodic
+            } else {
+                Form::Open
+            },
+        });
     }
-    let fixed = if high { other_count.checked_sub(1)? } else { 0 };
-    let index = |along: usize| {
-        if axis == 0 {
-            along * surface.v_count + fixed
-        } else {
-            fixed * surface.v_count + along
-        }
-    };
-    Some(NurbsCurveRecord {
-        order,
-        points: (0..count)
-            .map(|along| surface.points.get(index(along)).copied())
-            .collect::<Option<_>>()?,
-        weights: (0..count)
-            .map(|along| surface.weights.get(index(along)).copied())
-            .collect::<Option<_>>()?,
-        knots: knots.clone(),
-        form: Form::Open,
-    })
+    out.try_into().ok()
 }
 
-/// Whether every control point of `curve` lies within `tolerance` of its
-/// first.
-fn collapsed(curve: &NurbsCurveRecord<3>, tolerance: f64) -> bool {
-    curve.points.iter().all(|point| {
-        let gap = sub(*point, curve.points[0]);
-        dot(gap, gap).sqrt() <= tolerance
-    })
+pub(crate) fn natural_boundary_brep(
+    surface: &NurbsSurfaceRecord,
+    same_sense: bool,
+) -> Result<Brep, String> {
+    let mut brep = Brep {
+        nurbs_surfaces: vec![surface.clone()],
+        faces: vec![super::FaceRecord {
+            loops: Vec::new(),
+            surface: (Catalog::Nurbs, 0),
+            same_sense,
+            id: 0,
+        }],
+        shells: vec![super::ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        tolerance: super::DEFAULT_TOLERANCE,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    };
+    let mut grid = PointGrid::new(brep.tolerance);
+    boundary_loop(&mut brep, &mut grid, 0, true, true)?;
+    Ok(brep)
 }
 
-/// Cell coordinates below this keep the rounding of a cell far below one
-/// cell, so that two points within the tolerance lie in adjacent cells.
-const GRID_REACH: f64 = 1_099_511_627_776.0;
-
-/// The vertices of a growing arena by cells wider than the tolerance.
-struct VertexGrid {
-    tolerance: f64,
-    /// The vertices of each cell, by the bits of its whole coordinates.
-    cells: HashMap<[u64; 3], Vec<usize>>,
-    /// The vertices with no cell: out of reach or not finite.
-    loose: Vec<usize>,
-    /// The length of the arena part in `cells` and `loose`.
-    indexed: usize,
+/// The start of `range` moved into the first turn, and the end with it.
+pub(crate) fn first_turn(range: [f64; 2]) -> [f64; 2] {
+    let turns = (range[0] / std::f64::consts::TAU).floor();
+    range.map(|value| value - turns * std::f64::consts::TAU)
 }
 
-impl VertexGrid {
-    fn new(tolerance: f64) -> Self {
-        Self {
-            tolerance,
-            cells: HashMap::new(),
-            loose: Vec::new(),
-            indexed: 0,
-        }
-    }
-
-    /// The whole coordinates of the cell of `point`. A cell is two tolerances
-    /// wide.
-    fn cell(&self, point: V3) -> Option<V3> {
-        let cell = point.map(|value| (value / (2.0 * self.tolerance)).floor());
-        cell.iter()
-            .all(|value| value.abs() < GRID_REACH)
-            .then_some(cell)
-    }
-
-    /// The key of a cell. The sum with zero makes a negative zero positive.
-    fn key(cell: V3) -> [u64; 3] {
-        cell.map(|value| (value + 0.0).to_bits())
-    }
-
-    /// The first of `vertices` within the tolerance of `point`.
-    fn first_near(&mut self, vertices: &[V3], point: V3) -> Option<usize> {
-        for (index, vertex) in vertices.iter().enumerate().skip(self.indexed) {
-            match self.cell(*vertex) {
-                Some(cell) => self.cells.entry(Self::key(cell)).or_default().push(index),
-                None => self.loose.push(index),
+/// Starts each arc of `brep` from edge `first` on in the first turn.
+fn start_in_first_turn(brep: &mut Brep, first: usize) {
+    for edge in &mut brep.edges[first..] {
+        let Some((Catalog::Nurbs, curve)) = edge.curve else {
+            continue;
+        };
+        let curve = &mut brep.nurbs_curves[curve];
+        if curve.order > 2 {
+            let moved = first_turn(edge.range)[0] - edge.range[0];
+            edge.range = edge.range.map(|value| value + moved);
+            for knot in &mut curve.knots {
+                *knot += moved;
             }
         }
-        self.indexed = vertices.len();
-        let near = |known: &V3| {
-            let gap = sub(*known, point);
-            dot(gap, gap).sqrt() <= self.tolerance
-        };
-        let Some([x, y, z]) = self.cell(point) else {
-            return vertices.iter().position(near);
-        };
-        let steps = [-1.0, 0.0, 1.0];
-        steps
-            .iter()
-            .flat_map(|dx| steps.iter().map(move |dy| (dx, dy)))
-            .flat_map(|(dx, dy)| steps.iter().map(move |dz| [x + dx, y + dy, z + dz]))
-            .filter_map(|cell| self.cells.get(&Self::key(cell)))
-            .chain(std::iter::once(&self.loose))
-            .filter_map(|cell| {
-                cell.iter()
-                    .copied()
-                    .find(|index| vertices.get(*index).is_some_and(near))
-            })
-            .min()
     }
 }
 
-/// Gives face `face`, which has no loop, the boundary of its surface domain
-/// as its outer loop: an edge for each side that does not collapse to a
-/// point, one seam edge for two sides that coincide, and, when `trimmed`,
-/// the sides of the domain as pcurves. `grid` holds the vertices of `brep`.
 fn boundary_loop(
     brep: &mut Brep,
-    grid: &mut VertexGrid,
+    grid: &mut PointGrid<V3, 3>,
     face: usize,
     trimmed: bool,
+    keep_poles: bool,
 ) -> Result<(), String> {
-    let refused = || format!("face {face} has no loop and no clamped boundary");
+    let refused = || format!("face {face} has no loop and no natural boundary");
     let surface = brep.nurbs_surfaces.get(face).cloned().ok_or_else(refused)?;
     let domain = surface_domain(&surface).ok_or_else(refused)?;
     let tolerance = brep.tolerance;
-    // The sides in counterclockwise order about N: (axis, high end of the
-    // other direction, runs forward along its axis).
-    let sides = [
-        (0, false, true),
-        (1, true, true),
-        (0, true, false),
-        (1, false, false),
-    ];
-    let curves: Vec<NurbsCurveRecord<3>> = sides
-        .iter()
-        .map(|(axis, high, _)| boundary_curve(&surface, *axis, *high))
-        .collect::<Option<_>>()
-        .ok_or_else(refused)?;
-    let same = |a: &NurbsCurveRecord<3>, b: &NurbsCurveRecord<3>| {
-        a.points.len() == b.points.len()
-            && a.points.iter().zip(&b.points).all(|(p, q)| {
-                let gap = sub(*p, *q);
-                dot(gap, gap).sqrt() <= tolerance
-            })
-    };
-    let mut vertex = |brep: &mut Brep, point: V3| -> usize {
-        if let Some(found) = grid.first_near(&brep.vertices, point) {
-            return found;
-        }
-        brep.vertices.push(point);
-        brep.vertices.len() - 1
-    };
+    let curves = boundary_curves(&surface, domain).ok_or_else(refused)?;
+    let ranges: [[f64; 2]; 4] = std::array::from_fn(|side| {
+        let curve = &curves[side];
+        curve
+            .knots
+            .get(curve.order - 1)
+            .zip(curve.knots.get(curve.points.len()))
+            .map_or([0.0, 0.0], |(low, high)| [*low, *high])
+    });
     let same_sense = brep.faces[face].same_sense;
-    // The record loop goes counterclockwise about the outward normal: the
-    // sides in reverse when the face normal opposes N.
-    let order: [usize; 4] = if same_sense {
-        [0, 1, 2, 3]
-    } else {
-        [3, 2, 1, 0]
+    let collapsed = std::array::from_fn(|side| curves[side].collapsed(tolerance));
+    let same = std::array::from_fn(|side| curves[side].same_side(&curves[side + 2], tolerance));
+    let boundary = NaturalBoundary::new(collapsed, same, same_sense);
+    let corner_points: [V3; 4] = [
+        evaluate(&curves[0], ranges[0][0]).ok_or_else(refused)?,
+        evaluate(&curves[0], ranges[0][1]).ok_or_else(refused)?,
+        evaluate(&curves[2], ranges[2][1]).ok_or_else(refused)?,
+        evaluate(&curves[2], ranges[2][0]).ok_or_else(refused)?,
+    ];
+    for index in 0..4 {
+        for other in index + 1..4 {
+            let gap = sub(corner_points[index], corner_points[other]);
+            if boundary.corner(index) != boundary.corner(other) && dot(gap, gap).sqrt() <= tolerance
+            {
+                return Err(format!("face {face} has coinciding boundary corners"));
+            }
+        }
+    }
+    let mut vertex = |brep: &mut Brep, point: V3| -> usize {
+        let number = grid.weld(point);
+        if number == brep.vertices.len() {
+            brep.vertices.push(point);
+        }
+        number
     };
     let mut edges: [Option<usize>; 4] = [None; 4];
-    for position in order {
-        let curve = &curves[position];
-        if collapsed(curve, tolerance) {
-            continue;
-        }
-        let opposite = (position + 2) % 4;
-        if let Some(seam) = edges[opposite].filter(|_| same(curve, &curves[opposite])) {
-            edges[position] = Some(seam);
-            continue;
-        }
-        let start = vertex(brep, *curve.points.first().ok_or_else(refused)?);
-        let end = vertex(brep, *curve.points.last().ok_or_else(refused)?);
-        let range = [
-            *curve.knots.get(curve.order - 1).ok_or_else(refused)?,
-            *curve.knots.get(curve.points.len()).ok_or_else(refused)?,
-        ];
-        brep.nurbs_curves.push(curve.clone());
-        brep.edges.push(super::EdgeRecord {
-            vertices: [start, end],
-            curve: Some((Catalog::Nurbs, brep.nurbs_curves.len() - 1)),
-            range,
-            same_sense: true,
-            tolerance: None,
-        });
-        edges[position] = Some(brep.edges.len() - 1);
-    }
-    let [u, v] = domain;
-    let corners = [[u[0], v[0]], [u[1], v[0]], [u[1], v[1]], [u[0], v[1]]];
+    let corners = natural_corners(domain);
     let mut oriented = Vec::new();
-    for position in order {
-        let (_, _, forward) = sides[position];
-        let Some(edge) = edges[position] else {
+    let mut poles: Vec<(Option<usize>, usize, Option<Reference>)> = Vec::new();
+    for used in boundary.sides() {
+        if collapsed[used.side] && !keep_poles {
             continue;
-        };
+        }
         let pcurve = trimmed.then(|| {
-            let (start, end) = (corners[position], corners[(position + 1) % 4]);
-            let (from, to) = if same_sense {
-                (start, end)
-            } else {
-                (end, start)
-            };
+            let mut points = SIDE_CORNERS[used.side].map(|corner| corners[corner]);
+            if !used.forward {
+                points.reverse();
+            }
             brep.nurbs_pcurves.push(NurbsCurveRecord {
                 order: 2,
-                points: vec![from, to],
+                points: points.to_vec(),
                 weights: vec![1.0, 1.0],
                 knots: vec![0.0, 0.0, 1.0, 1.0],
                 form: Form::Open,
             });
             (Catalog::Nurbs, brep.nurbs_pcurves.len() - 1)
         });
+        if collapsed[used.side] {
+            let point = evaluate(&curves[used.side], ranges[used.side][0]).ok_or_else(refused)?;
+            poles.push((oriented.len().checked_sub(1), vertex(brep, point), pcurve));
+            continue;
+        }
+        let edge = if let Some(seam) = edges[used.edge] {
+            seam
+        } else {
+            let [start_corner, end_corner] = SIDE_CORNERS[used.edge];
+            let start = vertex(brep, corner_points[start_corner]);
+            let end = vertex(brep, corner_points[end_corner]);
+            brep.nurbs_curves.push(curves[used.edge].clone());
+            brep.edges.push(super::EdgeRecord {
+                vertices: [start, end],
+                curve: Some((Catalog::Nurbs, brep.nurbs_curves.len() - 1)),
+                range: ranges[used.edge],
+                same_sense: true,
+                tolerance: None,
+            });
+            *edges[used.edge].insert(brep.edges.len() - 1)
+        };
         brep.oriented_edges.push(super::OrientedEdgeRecord {
             edge,
-            orientation: forward == same_sense,
+            orientation: used.forward,
             pcurve,
         });
         oriented.push(brep.oriented_edges.len() - 1);
     }
-    if oriented.is_empty() {
-        return Err(refused());
-    }
-    brep.loops.push(super::LoopRecord {
-        oriented_edges: oriented,
-        vertex: None,
-        poles: Vec::new(),
-    });
+    let loop_record = if oriented.is_empty() {
+        let Some((_, vertex, _)) = poles.first() else {
+            return Err(refused());
+        };
+        super::LoopRecord {
+            oriented_edges: Vec::new(),
+            vertex: Some(*vertex),
+            poles: Vec::new(),
+        }
+    } else {
+        let last = oriented.len() - 1;
+        super::LoopRecord {
+            oriented_edges: oriented,
+            vertex: None,
+            poles: poles
+                .into_iter()
+                .map(|(after, vertex, pcurve)| super::PoleRecord {
+                    after: after.unwrap_or(last),
+                    vertex,
+                    pcurve,
+                })
+                .collect(),
+        }
+    };
+    brep.loops.push(loop_record);
     let loop_index = brep.loops.len() - 1;
     brep.faces[face].loops.push(loop_index);
     Ok(())
 }
 
-/// Twice the signed area of the polygon of control points of the pcurves
-/// of `loop_`, or `None` when the pcurves do not close in parameter space.
 fn winding(brep: &Brep, loop_: &super::LoopRecord) -> Option<f64> {
-    let mut points: Vec<[f64; 2]> = Vec::new();
+    let mut points: Vec<Point2> = Vec::new();
     for oriented in &loop_.oriented_edges {
         let (_, pcurve) = brep.oriented_edges.get(*oriented)?.pcurve?;
-        points.extend(brep.nurbs_pcurves.get(pcurve)?.points.iter());
+        points.extend(
+            brep.nurbs_pcurves
+                .get(pcurve)?
+                .points
+                .iter()
+                .map(|[u, v]| Point2::new(*u, *v)),
+        );
     }
     let (first, last) = (*points.first()?, *points.last()?);
     let extent = points
         .iter()
-        .flat_map(|point| point.iter())
+        .flat_map(|point| [point.u, point.v])
         .fold(0.0_f64, |most, value| most.max(value.abs()))
         .max(1.0);
-    if (first[0] - last[0]).portable_hypot(first[1] - last[1]) > BOX_MARGIN * extent {
+    if (first.u - last.u).portable_hypot(first.v - last.v) > BOX_MARGIN * extent {
         return None;
     }
-    Some(
-        points
-            .windows(2)
-            .map(|pair| pair[0][0] * pair[1][1] - pair[1][0] * pair[0][1])
-            .sum(),
-    )
+    polygon_area_twice(&points).map(FiniteReal::get)
 }
 
 /// Reverses each loop of seam pairs only whose pcurves close and wind
@@ -3026,14 +2839,12 @@ fn wind(brep: &mut Brep) {
     }
 }
 
-/// The pcurve of an oriented edge on a plane: the projection of its edge
-/// curve onto the plane's axes, in the direction of the oriented edge.
 fn planar_pcurve(
     brep: &Brep,
     carrier: Reference,
     oriented: &super::OrientedEdgeRecord,
     converted: &Brep,
-    tolerance: f64,
+    tolerance: TraceTolerance<'_>,
 ) -> Option<NurbsCurveRecord<2>> {
     let (Catalog::Analytic, index) = carrier else {
         return None;

@@ -2,26 +2,22 @@
 //! `moExtObject_c`, `moCStringHandle_c`.
 
 use super::super::reader::{bad, Reader, Res, Stop, V};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::three_int_identity_own as three_int;
+use crate::word::LONG_TAG_WORD;
 
-#[cfg(test)]
-mod tests;
-
-/// `moCStringHandle_c`.
 pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
     let text = r.cstring()?;
     r.note_string(&text);
     Ok(V::Str(text))
 }
 
-/// The most document strings a `moExtObject_c` object writes before its gap.
 const EXT_OBJECT_STRINGS: usize = 3;
 
 /// The first `swVersion` whose `moExtObject_c` writes document strings; below it the gap
 /// follows the u32 at once.
 const EXT_OBJECT_DOCUMENT_VERSION: u32 = 9000;
 
-/// `moExtObject_c`.
 pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     let path = reader.ptr(None)?;
     let name = reader.ptr(None)?;
@@ -34,13 +30,13 @@ pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
         // One to three document strings: a string stands only where its marker does.
         reader.cstring()?;
         for _ in 1..EXT_OBJECT_STRINGS {
-            if reader.eq(reader.p, &[0xff, 0xfe, 0xff]) {
+            if reader.eq(reader.p, &STRING_MARKER) {
                 reader.cstring()?;
             }
         }
     }
     let at = reader.p;
-    let Some(stop) = reader.find(&[0xff, 0xfe, 0xff], at, at + 64) else {
+    let Some(stop) = reader.find(&STRING_MARKER, at, at + 64) else {
         return Err(bad("ExtObject: no configuration string"));
     };
     let x_value = stop - at;
@@ -59,7 +55,6 @@ pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// `moFR_c`.
 pub(crate) fn fr(r: &mut Reader<'_>) -> Res<V> {
     let prod = r.ptr(None)?;
     let fid = r.u32()?;
@@ -72,17 +67,10 @@ pub(crate) fn fr(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The u16 that opens a long reference.
-const LONG_REFERENCE: u16 = 0x7fff;
-
-/// The most words a macro-feature id rep lists.
 const MACRO_FEATURE_REP_WORDS: u32 = 64;
-/// The u32 words a macro-feature id rep writes after its first word when
-/// that word does not count them.
 const MACRO_FEATURE_REP_FIXED: usize = 2;
 
-/// `OWN`: the id-rep classes and the own bytes after their `moFR_c`.
-pub(crate) fn own(c: &str) -> Option<usize> {
+fn own(c: &str) -> Option<usize> {
     Some(match c {
         "moSimpleSurfIdRep_c"
         | "moDraftSurfIdRep_c"
@@ -123,19 +111,11 @@ pub(crate) fn own(c: &str) -> Option<usize> {
         | "moWzdHoleSurfIdRep_c"
         | "moTrimWireExtEdgeIdRep_c"
         | "moNetSideSurfIdRep_c" => 8,
-        "moLPatternSurfIdRep_c"
-        | "moIndirectSurfIdRep_c"
-        | "moIndirectSurfIdRep2_c"
-        | "moSurfaceIdRep_c"
-        | "moDerivedSurfIdRep_c"
-        | "moCirPatternSurfIdRep_c"
-        | "moCirPatternSurfIdRep2_c"
-        | "moMirPatternSurfIdRep_c" => 0,
+        "moSurfaceIdRep_c" => 0,
         _ => return None,
     })
 }
 
-/// `WRAP`: id-rep classes that wrap a child, and the u32 count after it.
 fn wrap(c: &str) -> Option<usize> {
     Some(match c {
         "moDerivedSurfIdRep_c"
@@ -148,6 +128,7 @@ fn wrap(c: &str) -> Option<usize> {
         | "moPLineProjIdRep_c"
         | "moPLineSurfIdRep_c"
         | "moPunchSurfIdRep_c"
+        | "moMirPatternSurfIdRep2_c"
         | "moCopySurfIdRep_c" => 1,
         "moLPatternSurfIdRep_c"
         | "moCirPatternSurfIdRep_c"
@@ -165,18 +146,14 @@ fn wrap(c: &str) -> Option<usize> {
     })
 }
 
-/// The own bytes of a `moExtensionSurfIdRep_c` that a further hop follows.
 const EXTENSION_SHORT_OWN: usize = 8;
 
-/// The rule `make(c)` builds for each id-rep class.
 pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
     let c = r
         .last_class()
         .ok_or_else(|| bad("id rep without a class"))?;
     if r.eq(r.p, &[0xff, 0xff, 1, 0])
-        || (super::feature::objat(r, r.p)
-            && r.pu16(r.p)? & 0x8000 != 0
-            && !super::feature::isclass(r, r.p, &["moFR_c"])?)
+        || (super::feature::objat(r, r.p) && !super::feature::isclass(r, r.p, &["moFR_c"])?)
     {
         let feature = r.obj(None)?;
         if !super::feature::isclass(r, r.p, &["moFR_c"])? {
@@ -184,7 +161,7 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
             return Ok(V::map([("feature", V::from(feature))]));
         }
         // The owner written in place, then the `moFR_c`.
-    } else if r.pu16(r.p)? == LONG_REFERENCE {
+    } else if r.pu16(r.p)? == LONG_TAG_WORD {
         r.ptr(None)?;
     } else {
         r.u16()?;
@@ -231,7 +208,6 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
                         && super::refs::VERSION_GAPS.into_iter().any(|gap| {
                             r.zeros(r.p + 8, gap) && super::feature::isver(r, r.p + 8 + gap)
                         }))
-                    || (r.zeros(r.p, 8) && super::feature::is_handle_block_version(r, r.p + 8))
                     || super::refs::hop_at(r, r.p)
                     || (r.zeros(r.p, 2) && super::refs::hop_at(r, r.p + 2)))
             {
@@ -261,8 +237,13 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
             counted
         };
         let mut values = vec![V::from(n)];
+        let from = r.p;
         for _ in 0..words {
             values.push(V::from(r.u32()?));
+        }
+        let own = r.slice(from, r.p - from).to_vec();
+        if let Some((fid, ts)) = r.fr_ids_of(&f) {
+            r.note_id_rep(&c, fid, ts, own);
         }
         return Ok(V::map([("fr", V::from(f)), ("words", V::List(values))]));
     }
@@ -291,9 +272,7 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("fr", V::from(f)), ("own", V::Bytes(own_bytes))]))
 }
 
-/// The most zero bytes before an identifier keeper's groups written in place.
 pub(crate) const KEEPER_GROUPS_LEAD: usize = 4;
-/// The most lists or identifiers in one of those groups.
 const KEEPER_GROUP_ITEMS: u32 = 64;
 
 /// Where an identifier keeper's groups written in place at `at` end: two groups of a u32 count

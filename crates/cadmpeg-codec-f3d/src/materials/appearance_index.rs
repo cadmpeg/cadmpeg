@@ -6,24 +6,17 @@ use std::collections::{BTreeSet, HashMap};
 use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::ids::{AppearanceId, BodyId};
 
-use crate::records::references::{DesignMaterialAssignment, DesignVisualToken};
+use cadmpeg_f3d_native::records::references::{DesignMaterialAssignment, DesignVisualToken};
 
-/// The appearance that a visual token or a preset selects.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Selection<'a> {
-    /// No appearance matches.
     Absent,
-    /// One appearance matches.
     One(&'a Appearance),
-    /// One of several that match. That the design means it is assumed.
     Assumed(&'a Appearance),
-    /// Several that differ match.
     Several,
 }
 
 impl<'a> Selection<'a> {
-    /// Several appearances yield to those with the letter case of `token`, and
-    /// then to the first one when all of them show the same.
     fn of(appearances: &'a [Appearance], positions: &[usize], token: Option<&str>) -> Self {
         let matching = positions
             .iter()
@@ -57,8 +50,6 @@ impl<'a> Selection<'a> {
     }
 }
 
-/// Whether two appearances differ in nothing but their identity and the
-/// physical token, which comes from a material assignment.
 fn show_the_same(left: &Appearance, right: &Appearance) -> bool {
     left.base_color == right.base_color
         && left.schema == right.schema
@@ -69,8 +60,6 @@ fn show_the_same(left: &Appearance, right: &Appearance) -> bool {
         && left.textures == right.textures
 }
 
-/// The positions of the appearances of one slice by admitted visual token,
-/// compared without ASCII case, and by name.
 #[derive(Default)]
 pub(crate) struct AppearanceIndex {
     tokens: HashMap<String, Vec<usize>>,
@@ -86,7 +75,6 @@ impl AppearanceIndex {
         index
     }
 
-    /// Index `appearance`, which the slice holds at `position`.
     pub(super) fn insert(&mut self, position: usize, appearance: &Appearance) {
         if let Some(token) = appearance
             .visual_guid
@@ -103,7 +91,6 @@ impl AppearanceIndex {
         }
     }
 
-    /// Select by the complete visual token.
     pub(crate) fn token<'a>(
         &self,
         appearances: &'a [Appearance],
@@ -118,8 +105,6 @@ impl AppearanceIndex {
         )
     }
 
-    /// Select by the complete visual token of `assignment`, or by its preset
-    /// when no appearance has that token.
     pub(crate) fn assignment<'a>(
         &self,
         appearances: &'a [Appearance],
@@ -136,7 +121,6 @@ impl AppearanceIndex {
         Selection::of(appearances, positions.map_or(&[][..], Vec::as_slice), None)
     }
 
-    /// Whether several appearances have the visual token `token`.
     pub(crate) fn shares_token(&self, token: &str) -> bool {
         self.tokens
             .get(&token.to_ascii_lowercase())
@@ -144,22 +128,15 @@ impl AppearanceIndex {
     }
 }
 
-/// The bodies with a record whose visual token or preset does not select one
-/// appearance alone.
 #[derive(Default)]
 pub(super) struct BodySelections {
-    /// The bodies with a [`Selection::Assumed`] appearance.
     pub(super) assumed: BTreeSet<(BodyId, AppearanceId)>,
     pub(super) several: BTreeSet<BodyId>,
-    /// The visual tokens of the material assignments of the bodies, in lower
-    /// case.
     pub(super) assigned: BTreeSet<(BodyId, String)>,
-    /// The bodies with a record whose visual token no appearance has.
     pub(super) absent: BTreeSet<BodyId>,
 }
 
 impl BodySelections {
-    /// The appearance of `selection`, which a record makes for `body`.
     pub(super) fn select<'a>(
         &mut self,
         body: &BodyId,

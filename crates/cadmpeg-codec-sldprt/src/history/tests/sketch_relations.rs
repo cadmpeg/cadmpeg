@@ -49,8 +49,6 @@ fn constraint<'a>(
         .unwrap()
 }
 
-/// Asserts that the dimension `D2`, stored as `text` on the sketch whose lane
-/// `source` holds, reads as `expected`.
 #[track_caller]
 fn assert_sketch_dimension_reads(mut source: Vec<u8>, text: &str, expected: f64) {
     let keywords = format!(
@@ -124,7 +122,7 @@ fn decode_projects_owned_native_sketch_relation() {
     assert_eq!(relation.operands.len(), 2);
     assert_eq!(relation.operands[0].entity_index, 0);
     assert_eq!(relation.operands[1].entity_index, 2);
-    let findings = cadmpeg_ir::validate_neutral(decoded.ir())
+    let findings = cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .findings;
     assert!(findings.is_empty(), "{findings:#?}");
@@ -262,7 +260,7 @@ fn decode_groups_native_tagged_point_line_relations() {
     };
     assert_eq!(
         relation.family,
-        crate::records::FeatureInputRelationFamily::PointLineDistance
+        crate::classification::FeatureInputRelationFamily::PointLineDistance
     );
     let constraint = constraint(decoded.ir(), &relation.id);
     assert!(
@@ -307,9 +305,14 @@ fn decode_uses_relation_units_for_boolean_shaped_dimensions() {
 
 #[test]
 fn decode_uses_relation_units_for_bare_integer_angles() {
-    let source =
-        sldprt_with_tagged_compact_relation(&triangle_body(), "sgAnglDim", [[0xda, 0x8d]; 2]);
-    assert_sketch_dimension_reads(source, "25", 0.025);
+    let angle = 25f64.to_radians();
+    let source = sldprt_with_tagged_compact_relation_scalar(
+        &triangle_body(),
+        "sgAnglDim",
+        [[0xda, 0x8d]; 2],
+        angle,
+    );
+    assert_sketch_dimension_reads(source, "25", angle);
 }
 
 #[test]
@@ -337,7 +340,7 @@ fn decode_groups_unary_circle_diameter_relations() {
     };
     assert_eq!(
         relation.family,
-        crate::records::FeatureInputRelationFamily::CircleDiameter
+        crate::classification::FeatureInputRelationFamily::CircleDiameter
     );
     assert_eq!(relation.operands.len(), 1);
     assert_eq!(
@@ -390,7 +393,7 @@ fn decode_groups_each_circle_dimension_operand_tag() {
         };
         assert_eq!(
             relation.family,
-            crate::records::FeatureInputRelationFamily::CircleDiameter
+            crate::classification::FeatureInputRelationFamily::CircleDiameter
         );
         let [operand] = relation.operands.as_slice() else {
             panic!("one circle-diameter operand for tag {tag:02x?}");
@@ -411,72 +414,72 @@ fn decode_uses_declaration_to_disambiguate_native_relation_tags() {
         (
             "sgPntPntDist",
             [0x7b, 0x83],
-            crate::records::FeatureInputRelationFamily::PointPointDistance,
+            crate::classification::FeatureInputRelationFamily::PointPointDistance,
         ),
         (
             "sgPntPntDist",
             [0xd5, 0x80],
-            crate::records::FeatureInputRelationFamily::PointPointDistance,
+            crate::classification::FeatureInputRelationFamily::PointPointDistance,
         ),
         (
             "sgPntPntDist",
             [0x38, 0x81],
-            crate::records::FeatureInputRelationFamily::PointPointDistance,
+            crate::classification::FeatureInputRelationFamily::PointPointDistance,
         ),
         (
             "sgPntPntDist",
             [0xac, 0x80],
-            crate::records::FeatureInputRelationFamily::PointPointDistance,
+            crate::classification::FeatureInputRelationFamily::PointPointDistance,
         ),
         (
             "sgLLDist",
             [0x86, 0x83],
-            crate::records::FeatureInputRelationFamily::LineLineDistance,
+            crate::classification::FeatureInputRelationFamily::LineLineDistance,
         ),
         (
             "sgLLDist",
             [0x0f, 0x81],
-            crate::records::FeatureInputRelationFamily::LineLineDistance,
+            crate::classification::FeatureInputRelationFamily::LineLineDistance,
         ),
         (
             "sgPntPntDist",
             [0x7c, 0xbc],
-            crate::records::FeatureInputRelationFamily::PointPointDistance,
+            crate::classification::FeatureInputRelationFamily::PointPointDistance,
         ),
         (
             "sgLLDist",
             [0x87, 0xbc],
-            crate::records::FeatureInputRelationFamily::LineLineDistance,
+            crate::classification::FeatureInputRelationFamily::LineLineDistance,
         ),
         (
             "sgPntPntHorDist",
             [0xcb, 0x8d],
-            crate::records::FeatureInputRelationFamily::PointPointHorizontalDistance,
+            crate::classification::FeatureInputRelationFamily::PointPointHorizontalDistance,
         ),
         (
             "sgPntPntHorDist",
             [0xd5, 0x80],
-            crate::records::FeatureInputRelationFamily::PointPointHorizontalDistance,
+            crate::classification::FeatureInputRelationFamily::PointPointHorizontalDistance,
         ),
         (
             "sgPntPntVertDist",
             [0xcb, 0x8d],
-            crate::records::FeatureInputRelationFamily::PointPointVerticalDistance,
+            crate::classification::FeatureInputRelationFamily::PointPointVerticalDistance,
         ),
         (
             "sgPntPntVertDist",
             [0xd5, 0x80],
-            crate::records::FeatureInputRelationFamily::PointPointVerticalDistance,
+            crate::classification::FeatureInputRelationFamily::PointPointVerticalDistance,
         ),
         (
             "sgAnglDim",
             [0xda, 0x8d],
-            crate::records::FeatureInputRelationFamily::Angle,
+            crate::classification::FeatureInputRelationFamily::Angle,
         ),
         (
             "sgAnglDim",
             [0xd5, 0x80],
-            crate::records::FeatureInputRelationFamily::Angle,
+            crate::classification::FeatureInputRelationFamily::Angle,
         ),
     ];
     for (class, tag, family) in cases {
@@ -489,7 +492,7 @@ fn decode_uses_declaration_to_disambiguate_native_relation_tags() {
         let decoded = SldprtCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap();
-        let expected = if family == crate::records::FeatureInputRelationFamily::Angle {
+        let expected = if family == crate::classification::FeatureInputRelationFamily::Angle {
             0.025
         } else {
             25.0

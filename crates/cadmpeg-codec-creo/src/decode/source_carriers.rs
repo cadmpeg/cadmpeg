@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-unit geometry retained for analyses during IR construction.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -9,29 +10,188 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface,
-    SurfaceGeometry,
+    pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
 use cadmpeg_ir::products::Occurrence;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
+use super::analytic::pcurves::NamedSurfaces;
 use super::feature_record::FeatureRecord;
 use super::operation::Operation;
 use super::parameter::Parameter;
 use super::section::Section;
 use super::sketch_ids::sketch_feature_id;
 use super::sketch_transfer::constraints::reconcile_constraint_parameter_reference;
-use super::uniqueness::exactly_one;
+use crate::uniqueness::exactly_one;
+
+/// The stored record that a carrier comes from.
+const EPS_CARRIER_AGREEMENT: f64 = 1.0e-9;
+
+fn point_scale(a: cadmpeg_ir::math::Point3, b: cadmpeg_ir::math::Point3) -> f64 {
+    [a.x, a.y, a.z, b.x, b.y, b.z]
+        .into_iter()
+        .map(f64::abs)
+        .fold(1.0, f64::max)
+}
+
+fn axis_dot(a: cadmpeg_ir::scalar::UnitVector3, b: cadmpeg_ir::scalar::UnitVector3) -> f64 {
+    let [ax, ay, az] = <[f64; 3]>::from(*a.as_raw());
+    let [bx, by, bz] = <[f64; 3]>::from(*b.as_raw());
+    ax * bx + ay * by + az * bz
+}
+
+fn close_point(a: cadmpeg_ir::math::Point3, b: cadmpeg_ir::math::Point3) -> bool {
+    let scale = point_scale(a, b);
+    (a.x - b.x).abs() <= EPS_CARRIER_AGREEMENT * scale
+        && (a.y - b.y).abs() <= EPS_CARRIER_AGREEMENT * scale
+        && (a.z - b.z).abs() <= EPS_CARRIER_AGREEMENT * scale
+}
+
+fn close_dir(a: cadmpeg_ir::scalar::UnitVector3, b: cadmpeg_ir::scalar::UnitVector3) -> bool {
+    axis_dot(a, b).abs() >= 1.0 - EPS_CARRIER_AGREEMENT
+}
+
+fn close_len(a: f64, b: f64) -> bool {
+    (a - b).abs() <= EPS_CARRIER_AGREEMENT * a.abs().max(b.abs()).max(1.0)
+}
+
+fn axial_offset_and_radial_distance(
+    origin: cadmpeg_ir::math::Point3,
+    axis: cadmpeg_ir::scalar::UnitVector3,
+    point: cadmpeg_ir::math::Point3,
+) -> (f64, f64) {
+    let [ax, ay, az] = <[f64; 3]>::from(*axis.as_raw());
+    let [dx, dy, dz] = [point.x - origin.x, point.y - origin.y, point.z - origin.z];
+    let along = dx * ax + dy * ay + dz * az;
+    let [px, py, pz] = [dx - along * ax, dy - along * ay, dz - along * az];
+    (along, (px * px + py * py + pz * pz).sqrt())
+}
+
+fn surface_geometries_agree(first: &SurfaceGeometry, second: &SurfaceGeometry) -> bool {
+    match (first, second) {
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(a)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(b)),
+        ) => {
+            if !close_dir(*a.frame().axis(), *b.frame().axis()) {
+                return false;
+            }
+            let (distance, _) =
+                axial_offset_and_radial_distance(*a.origin(), *a.frame().axis(), *b.origin());
+            distance.abs() <= EPS_CARRIER_AGREEMENT * point_scale(*a.origin(), *b.origin())
+        }
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(a)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(b)),
+        ) => {
+            if !close_dir(*a.frame().axis(), *b.frame().axis())
+                || !close_len(a.radius().get(), b.radius().get())
+            {
+                return false;
+            }
+            let (_, radial) =
+                axial_offset_and_radial_distance(*a.origin(), *a.frame().axis(), *b.origin());
+            radial <= EPS_CARRIER_AGREEMENT * point_scale(*a.origin(), *b.origin())
+        }
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(a)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(b)),
+        ) => {
+            let dot = axis_dot(*a.frame().axis(), *b.frame().axis());
+            if dot.abs() < 1.0 - EPS_CARRIER_AGREEMENT {
+                return false;
+            }
+            if !close_len(a.ratio().get(), b.ratio().get()) {
+                return false;
+            }
+            let (along, radial) = axial_offset_and_radial_distance(
+                a.origin().get(),
+                *a.frame().axis(),
+                b.origin().get(),
+            );
+            let scale = point_scale(a.origin().get(), b.origin().get());
+            let angle = b.half_angle().get() * dot.signum();
+            let radius = a.radius().get() + along * a.half_angle().get().tan();
+            // The two nappes are one surface, so the axis can point into either.
+            radial <= EPS_CARRIER_AGREEMENT * scale
+                && [1.0, -1.0].into_iter().any(|nappe| {
+                    close_len(a.half_angle().get(), nappe * angle)
+                        && close_len(radius, nappe * b.radius().get())
+                })
+        }
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(a)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(b)),
+        ) => {
+            close_point(a.center().get(), b.center().get())
+                && close_len(a.radius().get(), b.radius().get())
+        }
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(a)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(b)),
+        ) => {
+            close_point(a.center().get(), b.center().get())
+                && close_dir(*a.frame().axis(), *b.frame().axis())
+                && close_len(a.major_radius().get(), b.major_radius().get())
+                && close_len(a.minor_radius().get(), b.minor_radius().get())
+        }
+        _ => first == second,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CarrierRecord<'a> {
+    pub(super) section: &'a str,
+    pub(super) offset: usize,
+    pub(super) tag: &'static str,
+    pub(super) object: std::fmt::Arguments<'a>,
+}
+
+impl CarrierRecord<'_> {
+    fn annotated(
+        self,
+        annotations: &mut AnnotationBuilder,
+        id: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
+        unknown: bool,
+    ) -> Result<SourceObjectAssociation, CodecError> {
+        super::native::annotate(
+            annotations,
+            id,
+            self.section,
+            cadmpeg_core::decode::u64_from_index(self.offset),
+            self.tag,
+            if unknown {
+                Exactness::Unknown
+            } else {
+                Exactness::Derived
+            },
+        )?;
+        crate::identity::source_object(self.object)
+    }
+}
+
+pub(super) struct ResolvedSection {
+    pub(super) coordinates: BTreeMap<u32, [Option<f64>; 2]>,
+    pub(super) points: BTreeMap<u32, [f64; 2]>,
+}
+
+pub(super) type ResolvedSectionMap = BTreeMap<(usize, u32), ResolvedSection>;
 
 #[derive(Default)]
 pub(super) struct SourceUnitCarriers {
-    procedural_index: cadmpeg_ir::document::procedural::ProceduralIndex,
+    procedural_index: cadmpeg_ir::brep::procedural::ProceduralIndex,
     length_scale_mm: Option<PositiveReal>,
     surfaces: BTreeMap<SurfaceId, SurfaceGeometry>,
+    surface_indices: BTreeMap<SurfaceId, usize>,
+    row_surface_tags: BTreeMap<SurfaceId, &'static str>,
     topology_bound_planes: BTreeSet<SurfaceId>,
+    prototype_planes: BTreeSet<SurfaceId>,
     topology_bound_cylinders: BTreeMap<SurfaceId, bool>,
     curves: BTreeMap<CurveId, CurveGeometry>,
     edge_parameter_ranges: BTreeMap<EdgeId, [f64; 2]>,
@@ -39,15 +199,40 @@ pub(super) struct SourceUnitCarriers {
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
     body_prefix: (usize, bool),
+    resolved_sections: std::cell::OnceCell<std::rc::Rc<ResolvedSectionMap>>,
+    definition_counts: std::cell::OnceCell<BTreeMap<u32, usize>>,
+    resolved_section_radii: BTreeMap<(usize, u32), BTreeMap<u32, f64>>,
+    nonvisible_plane_frames:
+        RefCell<Option<BTreeMap<u32, super::surfaces::prototypes::PrototypeLocalFrame>>>,
+    warned_round_features: RefCell<BTreeSet<u32>>,
+    pending_losses: RefCell<Vec<cadmpeg_ir::report::loss::LossNote>>,
+}
+
+pub(super) fn resolved_points_in_cache<'a>(
+    sections: Option<&'a ResolvedSectionMap>,
+    ctx: &DecodeContext<'_>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+) -> Result<std::borrow::Cow<'a, BTreeMap<u32, [f64; 2]>>, CodecError> {
+    if let Some(section) =
+        sections.and_then(|sections| sections.get(&(definition.offset, definition.identity.id())))
+    {
+        return Ok(std::borrow::Cow::Borrowed(&section.points));
+    }
+    Ok(std::borrow::Cow::Owned(
+        super::sketch::coordinates::resolved_section_points(ctx, definition)?,
+    ))
 }
 
 impl SourceUnitCarriers {
     pub(super) fn new(length_scale_mm: Option<PositiveReal>) -> Self {
         Self {
-            procedural_index: cadmpeg_ir::document::procedural::ProceduralIndex::default(),
+            procedural_index: cadmpeg_ir::brep::procedural::ProceduralIndex::default(),
             length_scale_mm: length_scale_mm.filter(|scale| scale.get() != 1.0),
             surfaces: BTreeMap::new(),
+            surface_indices: BTreeMap::new(),
+            row_surface_tags: BTreeMap::new(),
             topology_bound_planes: BTreeSet::new(),
+            prototype_planes: BTreeSet::new(),
             topology_bound_cylinders: BTreeMap::new(),
             curves: BTreeMap::new(),
             edge_parameter_ranges: BTreeMap::new(),
@@ -55,15 +240,62 @@ impl SourceUnitCarriers {
             parameters: Vec::new(),
             features: Vec::new(),
             body_prefix: (0, false),
+            resolved_sections: std::cell::OnceCell::new(),
+            definition_counts: std::cell::OnceCell::new(),
+            resolved_section_radii: BTreeMap::new(),
+            nonvisible_plane_frames: RefCell::new(None),
+            warned_round_features: RefCell::new(BTreeSet::new()),
+            pending_losses: RefCell::new(Vec::new()),
         }
+    }
+
+    pub(super) fn push_loss(&self, note: cadmpeg_ir::report::loss::LossNote) {
+        self.pending_losses.borrow_mut().push(note);
+    }
+
+    pub(super) fn push_round_radius_assumed(&self, feature_id: u32, message: String) {
+        if self.warned_round_features.borrow_mut().insert(feature_id) {
+            self.push_loss(crate::loss::CreoLossCode::FeatureRoundRadiusAssumed.note(message));
+        }
+    }
+
+    pub(super) fn take_losses(&self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        std::mem::take(&mut *self.pending_losses.borrow_mut())
+    }
+
+    pub(super) fn nonvisible_plane_frame(
+        &self,
+        ctx: &DecodeContext<'_>,
+        scan: &crate::container::ContainerScan<'_>,
+        surface_id: u32,
+    ) -> Result<Option<super::surfaces::prototypes::PrototypeLocalFrame>, CodecError> {
+        let mut cache = self.nonvisible_plane_frames.borrow_mut();
+        if cache.is_none() {
+            let mut losses = Vec::new();
+            let frames = super::surfaces::prototypes::first_instance_nonvisible_plane_frames(
+                ctx,
+                scan,
+                &mut losses,
+            )?;
+            self.pending_losses.borrow_mut().extend(losses);
+            *cache = Some(frames);
+        }
+        Ok(cache
+            .as_ref()
+            .and_then(|frames| frames.get(&surface_id).copied()))
+    }
+
+    /// A distance between source-unit positions, in millimetres.
+    pub(super) fn millimetres(&self, distance: f64) -> f64 {
+        self.length_scale_mm
+            .map_or(distance, |scale| distance * scale.get())
     }
 
     fn scale_product_translation(&self, transform: &mut Transform) -> Result<(), CodecError> {
         if let Some(scale) = self.length_scale_mm {
             *transform = transform.scaled_translation(scale).ok_or_else(|| {
-                CodecError::NotImplemented(
-                    "Creo product transform translation cannot be represented in millimeters"
-                        .into(),
+                CodecError::malformed(
+                    "Creo product transform translation cannot be represented in millimeters",
                 )
             })?;
         }
@@ -90,16 +322,20 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
-    /// Adds the next feature of the file, whose operation is in the unit of
-    /// the file.
-    pub(super) fn admit_feature(&mut self, mut feature: FeatureRecord) -> Result<(), CodecError> {
-        feature.operation = Operation::read(feature.operation, self.length_scale_mm)
-            .map_err(Self::unrepresentable_length)?;
+    pub(super) fn admit_feature(&mut self, mut feature: FeatureRecord) {
+        let (operation, dropped) = Operation::read(feature.operation, self.length_scale_mm);
+        for field in dropped {
+            self.push_loss(
+                crate::loss::CreoLossCode::GeometryLengthScaleOverflow.note(format!(
+                    "Feature {} {field} overflows millimetres under the model length scale and was dropped",
+                    feature.id
+                )),
+            );
+        }
+        feature.operation = operation;
         self.features.push(feature);
-        Ok(())
     }
 
-    /// The features of the file, in their order.
     pub(super) fn features(&self) -> &[FeatureRecord] {
         &self.features
     }
@@ -133,7 +369,6 @@ impl SourceUnitCarriers {
         self.body_prefix = (self.features.len(), self.prior_body());
     }
 
-    /// The features of the records, and the sketch feature of each section.
     pub(super) fn feature_ids(&self) -> BTreeSet<FeatureId> {
         let sketches = self
             .sections
@@ -146,7 +381,6 @@ impl SourceUnitCarriers {
             .collect()
     }
 
-    /// The identities of the records.
     pub(super) fn record_ids(&self) -> BTreeSet<String> {
         let sections = self.sections.iter().flat_map(|section| {
             std::iter::once(section.id.as_str())
@@ -167,45 +401,105 @@ impl SourceUnitCarriers {
             .collect()
     }
 
-    pub(super) fn admit_parameter(&mut self, parameter: Parameter) -> Result<(), CodecError> {
-        let parameter = Parameter::read(parameter, self.length_scale_mm)?;
+    pub(super) fn admit_parameter(&mut self, mut parameter: Parameter) {
+        parameter = match Parameter::read(parameter.clone(), self.length_scale_mm) {
+            Ok(parameter) => parameter,
+            Err(overflow) => {
+                self.push_loss(crate::loss::CreoLossCode::GeometryLengthScaleOverflow.note(
+                    format!(
+                        "Parameter {} length overflows millimetres ({}) and was dropped",
+                        parameter.id,
+                        overflow.reason()
+                    ),
+                ));
+                parameter.reading = None;
+                parameter
+            }
+        };
         self.parameters.push(parameter);
-        Ok(())
     }
 
-    /// The parameters of the file, in the order of their records.
     pub(super) fn parameters(&self) -> &[Parameter] {
         &self.parameters
     }
 
-    fn unrepresentable_length(error: CodecError) -> CodecError {
-        match error {
-            CodecError::Malformed(message) => CodecError::NotImplemented(message),
-            other => other,
-        }
-    }
-
-    /// The file's length unit in millimetres, absent when it is the millimetre.
     pub(super) fn length_scale_mm(&self) -> Option<PositiveReal> {
         self.length_scale_mm
+    }
+
+    pub(super) fn init_resolved_sections(&self, sections: ResolvedSectionMap) {
+        let already_set = self
+            .resolved_sections
+            .set(std::rc::Rc::new(sections))
+            .is_err();
+        debug_assert!(!already_set, "resolved sections initialized twice");
+    }
+
+    pub(super) fn resolved_sections(&self) -> Option<std::rc::Rc<ResolvedSectionMap>> {
+        self.resolved_sections.get().map(std::rc::Rc::clone)
+    }
+
+    pub(super) fn definition_counts(
+        &self,
+        scan: &crate::container::ContainerScan,
+    ) -> &BTreeMap<u32, usize> {
+        self.definition_counts
+            .get_or_init(|| super::sketch_ids::definition_id_counts(scan))
+    }
+
+    pub(super) fn resolved_section(
+        &self,
+        offset: usize,
+        definition_id: u32,
+    ) -> Option<&ResolvedSection> {
+        self.resolved_sections
+            .get()
+            .and_then(|sections| sections.get(&(offset, definition_id)))
+    }
+
+    pub(super) fn resolved_section_points<'a>(
+        &'a self,
+        ctx: &DecodeContext<'_>,
+        definition: &crate::feature::definitions::FeatureDefinition,
+    ) -> Result<std::borrow::Cow<'a, BTreeMap<u32, [f64; 2]>>, CodecError> {
+        resolved_points_in_cache(
+            self.resolved_sections.get().map(std::rc::Rc::as_ref),
+            ctx,
+            definition,
+        )
+    }
+
+    pub(super) fn resolved_section_radii(
+        &self,
+        offset: usize,
+        definition_id: u32,
+    ) -> Option<&BTreeMap<u32, f64>> {
+        self.resolved_section_radii.get(&(offset, definition_id))
+    }
+
+    pub(super) fn record_resolved_section_radii(
+        &mut self,
+        offset: usize,
+        definition_id: u32,
+        radii: BTreeMap<u32, f64>,
+    ) {
+        self.resolved_section_radii
+            .entry((offset, definition_id))
+            .or_insert(radii);
     }
 
     pub(super) fn admit_section(&mut self, section: Section) {
         self.sections.push(section);
     }
 
-    /// The sections of the file, in the order of their records.
     pub(super) fn sections(&self) -> &[Section] {
         &self.sections
     }
 
-    /// The section with an id, when the file states one.
     pub(super) fn section(&self, id: &SketchId) -> Option<&Section> {
         exactly_one(self.sections.iter().filter(|section| section.id == *id))
     }
 
-    /// Ends the read of the sections' relations: a relation keeps only a
-    /// parameter the file states.
     pub(super) fn admit_relations(&mut self) {
         let stated = self
             .parameters
@@ -228,6 +522,18 @@ impl SourceUnitCarriers {
         self.topology_bound_planes.contains(id)
     }
 
+    pub(super) fn topology_bound_plane_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        visible_surface_ids(&self.topology_bound_planes)
+    }
+
+    pub(super) fn mark_prototype_plane(&mut self, id: SurfaceId) {
+        self.prototype_planes.insert(id);
+    }
+
+    pub(super) fn prototype_plane_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        visible_surface_ids(&self.prototype_planes)
+    }
+
     pub(super) fn mark_topology_bound_cylinder(&mut self, id: SurfaceId, reversed: bool) {
         self.topology_bound_cylinders.insert(id, reversed);
     }
@@ -242,18 +548,158 @@ impl SourceUnitCarriers {
         ir: &mut CadIr,
         mut surface: Surface,
     ) -> Result<(), CodecError> {
+        ctx.charge_entities(1, "admit Creo model surfaces")?;
         let source_id =
             SurfaceId::mint(surface.id.as_str().to_owned()).map_err(CodecError::malformed)?;
         let source_geometry = surface.geometry.clone();
         if let (Some(scale), SurfaceGeometry::Solved(geometry)) =
             (self.length_scale_mm, &mut surface.geometry)
         {
-            crate::decode::build::units::scale_surface_geometry(ctx, geometry, scale)
-                .map_err(Self::unrepresentable_length)?;
+            crate::decode::build::units::scale_solved_geometry(ctx, geometry, scale)?;
         }
-        self.surfaces.insert(source_id, source_geometry);
+        self.surfaces.insert(source_id.clone(), source_geometry);
+        let index = ir.geometry.surfaces.len();
         ir.geometry.surfaces.push(surface);
+        self.surface_indices.insert(source_id, index);
         Ok(())
+    }
+
+    /// Admits the carrier of a stored surface row. Returns false and changes
+    /// nothing when the unit holds a surface of this identity.
+    pub(super) fn admit_row_surface(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        annotations: &mut AnnotationBuilder,
+        id: SurfaceId,
+        geometry: SurfaceGeometry,
+        record: CarrierRecord<'_>,
+    ) -> Result<bool, CodecError> {
+        if let Some(existing) = self.surfaces.get(&id).cloned() {
+            let existing_unknown = matches!(
+                existing,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+            );
+            let incoming_unknown = matches!(
+                geometry,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+            );
+            if !existing_unknown
+                && !incoming_unknown
+                && !surface_geometries_agree(&existing, &geometry)
+            {
+                let existing_tag = self
+                    .row_surface_tags
+                    .get(&id)
+                    .copied()
+                    .unwrap_or("earlier_pass");
+                if existing_tag == "first_instance_surface_prototype"
+                    && record.tag != "first_instance_surface_prototype"
+                {
+                    let surface_index = self
+                        .surface_indices
+                        .get(&id)
+                        .copied()
+                        .filter(|&index| {
+                            ir.geometry
+                                .surfaces
+                                .get(index)
+                                .is_some_and(|surface| surface.id == id)
+                        })
+                        .or_else(|| ir.geometry.surfaces.iter().position(|s| s.id == id));
+                    if let Some(index) = surface_index {
+                        let source_object = record.annotated(annotations, &id, false)?;
+                        let surface = &mut ir.geometry.surfaces[index];
+                        surface.source_object = Some(source_object);
+                        self.replace_surface_geometry(ctx, surface, geometry, record.tag)?;
+                        self.push_loss(crate::loss::CreoLossCode::SurfaceCarrierConflict.note(
+                            format!(
+                                "Surface {id} replaced {existing_tag} with disagreeing {} carrier",
+                                record.tag
+                            ),
+                        ));
+                        return Ok(true);
+                    }
+                }
+                self.push_loss(
+                    crate::loss::CreoLossCode::SurfaceCarrierConflict.note(format!(
+                        "Surface {id} kept {existing_tag} over disagreeing {} carrier",
+                        record.tag
+                    )),
+                );
+            }
+            return Ok(false);
+        }
+        let unknown = matches!(
+            geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+        );
+        let surface = Surface {
+            source_object: Some(record.annotated(annotations, &id, unknown)?),
+            ..Surface::new(id.clone(), geometry)
+        };
+        self.row_surface_tags.insert(id, record.tag);
+        self.admit_surface(ctx, ir, surface)?;
+        Ok(true)
+    }
+
+    /// Admits the carrier of a stored curve row, as [`Self::admit_row_surface`]
+    /// does for a surface.
+    pub(super) fn admit_row_curve(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        annotations: &mut AnnotationBuilder,
+        id: CurveId,
+        geometry: CurveGeometry,
+        record: CarrierRecord<'_>,
+    ) -> Result<bool, CodecError> {
+        if self.holds_curve(&id) {
+            return Ok(false);
+        }
+        let unknown = matches!(
+            geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+        );
+        let curve = Curve {
+            source_object: Some(record.annotated(annotations, &id, unknown)?),
+            ..Curve::new(id, geometry)
+        };
+        self.admit_curve(ctx, ir, curve)?;
+        Ok(true)
+    }
+
+    /// Gives a stored curve row the carrier that its boundary proves: at
+    /// `position` where the model holds the curve, else as a new curve.
+    pub(super) fn settle_row_curve(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        annotations: &mut AnnotationBuilder,
+        position: Option<usize>,
+        (id, geometry, range): (CurveId, CurveGeometry, Option<IncreasingParameterInterval>),
+        record: CarrierRecord<'_>,
+    ) -> Result<(), CodecError> {
+        let source_object = record.annotated(annotations, &id, false)?;
+        if let Some(position) = position {
+            let curve = &mut ir.geometry.curves[position];
+            curve.parameter_range = range.or(curve.parameter_range);
+            return self.replace_curve_geometry(ctx, curve, geometry);
+        }
+        let curve = Curve {
+            parameter_range: range,
+            source_object: Some(source_object),
+            ..Curve::new(id, geometry)
+        };
+        self.admit_curve(ctx, ir, curve)
+    }
+
+    pub(super) fn holds_surface(&self, id: &SurfaceId) -> bool {
+        self.surfaces.contains_key(id)
+    }
+
+    pub(super) fn holds_curve(&self, id: &CurveId) -> bool {
+        self.curves.contains_key(id)
     }
 
     pub(super) fn replace_surface_geometry(
@@ -261,18 +707,20 @@ impl SourceUnitCarriers {
         ctx: &DecodeContext<'_>,
         surface: &mut Surface,
         mut geometry: SurfaceGeometry,
+        tag: &'static str,
     ) -> Result<(), CodecError> {
         let source_id =
             SurfaceId::mint(surface.id.as_str().to_owned()).map_err(CodecError::malformed)?;
         let source_geometry = geometry.clone();
         self.topology_bound_planes.remove(&source_id);
+        self.prototype_planes.remove(&source_id);
         self.topology_bound_cylinders.remove(&source_id);
         if let (Some(scale), SurfaceGeometry::Solved(solved)) =
             (self.length_scale_mm, &mut geometry)
         {
-            crate::decode::build::units::scale_surface_geometry(ctx, solved, scale)
-                .map_err(Self::unrepresentable_length)?;
+            crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)?;
         }
+        self.row_surface_tags.insert(source_id.clone(), tag);
         self.surfaces.insert(source_id, source_geometry);
         surface.geometry = geometry;
         Ok(())
@@ -284,14 +732,14 @@ impl SourceUnitCarriers {
         ir: &mut CadIr,
         mut curve: Curve,
     ) -> Result<(), CodecError> {
+        ctx.charge_entities(1, "admit Creo model curves")?;
         let source_id =
             CurveId::mint(curve.id.as_str().to_owned()).map_err(CodecError::malformed)?;
         let source_geometry = curve.geometry.clone();
         if let (Some(scale), CurveGeometry::Solved(geometry)) =
             (self.length_scale_mm, &mut curve.geometry)
         {
-            crate::decode::build::units::scale_curve_geometry(ctx, geometry, scale)
-                .map_err(Self::unrepresentable_length)?;
+            crate::decode::build::units::scale_solved_geometry(ctx, geometry, scale)?;
         }
         self.curves.insert(source_id, source_geometry);
         ir.geometry.curves.push(curve);
@@ -313,8 +761,7 @@ impl SourceUnitCarriers {
         let source_geometry = geometry.clone();
         if let (Some(scale), CurveGeometry::Solved(solved)) = (self.length_scale_mm, &mut geometry)
         {
-            crate::decode::build::units::scale_curve_geometry(ctx, solved, scale)
-                .map_err(Self::unrepresentable_length)?;
+            crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)?;
         }
         self.curves.insert(source_id, source_geometry);
         curve.geometry = geometry;
@@ -327,9 +774,10 @@ impl SourceUnitCarriers {
         mut point: Point,
     ) -> Result<(), CodecError> {
         if let Some(scale) = self.length_scale_mm {
-            let position = point.position().scaled(scale).ok_or_else(|| {
-                CodecError::NotImplemented("Creo scaled model point must be finite".into())
-            })?;
+            let position = point
+                .position()
+                .scaled(scale)
+                .ok_or_else(|| CodecError::malformed("Creo scaled model point must be finite"))?;
             point.set_position(position);
         }
         ir.geometry.points.push(point);
@@ -339,32 +787,60 @@ impl SourceUnitCarriers {
     fn scale_tolerance(
         &self,
         tolerance: &mut Option<cadmpeg_ir::scalar::PositiveLength>,
-    ) -> Result<(), CodecError> {
-        if let (Some(scale), Some(current)) = (self.length_scale_mm, tolerance) {
-            *current = cadmpeg_ir::scalar::PositiveLength::new(current.get() * scale.get())
-                .ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "scaled topology tolerance must be positive and finite".into(),
-                    )
-                })?;
+        owner: impl std::fmt::Display,
+    ) {
+        if let (Some(scale), Some(current)) = (self.length_scale_mm, tolerance.as_mut()) {
+            if crate::decode::build::units::scale_checked(current, scale).is_err() {
+                *tolerance = None;
+                self.push_loss(
+                    crate::loss::CreoLossCode::GeometryLengthScaleOverflow.note(format!(
+                        "{owner} tolerance overflows millimetres under the model length scale and was dropped"
+                    )),
+                );
+            }
         }
-        Ok(())
     }
 
-    pub(super) fn admit_vertex(
-        &self,
-        ir: &mut CadIr,
-        mut vertex: Vertex,
-    ) -> Result<(), CodecError> {
-        self.scale_tolerance(&mut vertex.tolerance)?;
+    pub(super) fn admit_vertex(&self, ir: &mut CadIr, mut vertex: Vertex) {
+        let id = vertex.id.clone();
+        self.scale_tolerance(&mut vertex.tolerance, format_args!("Vertex {id}"));
         ir.geometry.vertices.push(vertex);
-        Ok(())
     }
 
-    pub(super) fn admit_face(&self, ir: &mut CadIr, mut face: Face) -> Result<(), CodecError> {
-        self.scale_tolerance(&mut face.tolerance)?;
+    /// Widens the tolerance of an admitted vertex to `gap`, in the source
+    /// length unit.
+    pub(super) fn widen_vertex(&self, vertex: &mut Vertex, gap: f64) {
+        let mut widened = cadmpeg_ir::scalar::PositiveLength::new(gap);
+        let id = vertex.id.clone();
+        self.scale_tolerance(&mut widened, format_args!("Vertex {id} widened"));
+        if let Some(widened) = widened {
+            if vertex
+                .tolerance
+                .is_none_or(|stated| stated.get() < widened.get())
+            {
+                vertex.tolerance = Some(widened);
+            }
+        }
+    }
+
+    pub(super) fn admit_face(&self, ir: &mut CadIr, mut face: Face) {
+        let id = face.id.clone();
+        self.scale_tolerance(&mut face.tolerance, format_args!("Face {id}"));
         ir.geometry.faces.push(face);
-        Ok(())
+    }
+
+    pub(super) fn curve_geometry_by_id<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        curve_id: &CurveId,
+    ) -> Option<&'a CurveGeometry> {
+        self.curves.get(curve_id).or_else(|| {
+            ir.geometry
+                .curves
+                .iter()
+                .find(|curve| curve.id == *curve_id)
+                .map(|curve| &curve.geometry)
+        })
     }
 
     pub(super) fn admit_edge(
@@ -373,19 +849,16 @@ impl SourceUnitCarriers {
         ir: &mut CadIr,
         mut edge: Edge,
     ) -> Result<(), CodecError> {
-        self.scale_tolerance(&mut edge.tolerance)?;
-        let source_range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+        let id = edge.id.clone();
+        self.scale_tolerance(&mut edge.tolerance, format_args!("Edge {id}"));
+        let source_range = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         if let (Some(scale), EdgeCarrier::Bounded(curve_id, interval)) =
             (self.length_scale_mm, &mut edge.carrier)
         {
-            let curve = self.curves.get(curve_id).or_else(|| {
-                ir.geometry
-                    .curves
-                    .iter()
-                    .find(|curve| curve.id == *curve_id)
-                    .map(|curve| &curve.geometry)
-            });
-            let parameter_scale = curve
+            let parameter_scale = self
+                .curve_geometry_by_id(ir, curve_id)
                 .and_then(CurveGeometry::solved)
                 .map(|geometry| {
                     crate::decode::build::units::curve_parameter_scale(ctx, geometry, scale)
@@ -394,7 +867,7 @@ impl SourceUnitCarriers {
                 .flatten();
             if let Some(parameter_scale) = parameter_scale {
                 *interval = interval.scaled(parameter_scale).ok_or_else(|| {
-                    CodecError::NotImplemented("edge param_range must be finite and ordered".into())
+                    CodecError::malformed("edge param_range must be finite and ordered")
                 })?;
             }
         }
@@ -415,7 +888,10 @@ impl SourceUnitCarriers {
         self.edge_parameter_ranges
             .get(&edge.id)
             .copied()
-            .or_else(|| edge.param_range().map(cadmpeg_ir::units::FiniteVector::get))
+            .or_else(|| {
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
+            })
     }
 
     pub(super) fn admit_coedge(
@@ -425,14 +901,8 @@ impl SourceUnitCarriers {
         mut coedge: Coedge,
     ) -> Result<(), CodecError> {
         if let (Some(scale), Some(use_curve)) = (self.length_scale_mm, &mut coedge.use_curve) {
-            let curve = self.curves.get(&use_curve.curve).or_else(|| {
-                ir.geometry
-                    .curves
-                    .iter()
-                    .find(|curve| curve.id == use_curve.curve)
-                    .map(|curve| &curve.geometry)
-            });
-            let parameter_scale = curve
+            let parameter_scale = self
+                .curve_geometry_by_id(ir, &use_curve.curve)
                 .and_then(CurveGeometry::solved)
                 .map(|geometry| {
                     crate::decode::build::units::curve_parameter_scale(ctx, geometry, scale)
@@ -444,9 +914,7 @@ impl SourceUnitCarriers {
                     .parameter_range
                     .scaled(parameter_scale)
                     .ok_or_else(|| {
-                        CodecError::NotImplemented(
-                            "parameter_range must be finite and ordered".into(),
-                        )
+                        CodecError::malformed("parameter_range must be finite and ordered")
                     })?;
             }
         }
@@ -454,19 +922,21 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
+    /// Admits a pcurve on the surface `surface_id`, or answers `false` and leaves
+    /// it out where a coordinate has no finite value in millimetres.
     pub(super) fn admit_pcurve(
         &self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         pcurve: Pcurve,
         surface_id: &SurfaceId,
-    ) -> Result<(), CodecError> {
+    ) -> Result<bool, CodecError> {
         self.admit_pcurve_indexed(
             ctx,
             ir,
             pcurve,
             surface_id,
-            &crate::decode::uniqueness::ExactIdPositions::new(
+            &crate::uniqueness::ExactIdPositions::new(
                 ir.geometry
                     .surfaces
                     .iter()
@@ -475,72 +945,37 @@ impl SourceUnitCarriers {
         )
     }
 
+    /// [`Self::admit_pcurve`] with the positions of the model surfaces.
     pub(super) fn admit_pcurve_indexed(
         &self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
-        pcurve: Pcurve,
+        mut pcurve: Pcurve,
         surface_id: &SurfaceId,
-        surfaces: &crate::decode::uniqueness::ExactIdPositions,
-    ) -> Result<(), CodecError> {
+        surfaces: &crate::uniqueness::ExactIdPositions,
+    ) -> Result<bool, CodecError> {
         let scales = {
             let surface = surfaces
                 .first(surface_id.as_str())
                 .and_then(|position| ir.geometry.surfaces.get(position))
                 .ok_or_else(|| CodecError::malformed("Creo pcurve has no owning surface"))?;
             self.length_scale_mm
-                .and_then(|scale| {
-                    self.surface_geometry(surface).solved().map(|geometry| {
-                        crate::decode::build::units::surface_parameter_scales(
-                            ctx,
-                            geometry,
-                            scale.get(),
-                        )
-                    })
-                })
-                .transpose()?
-        };
-        Self::push_pcurve(ctx, ir, pcurve, scales)
-    }
-
-    pub(super) fn admit_pcurve_with_source_surface(
-        &self,
-        ctx: &DecodeContext<'_>,
-        ir: &mut CadIr,
-        pcurve: Pcurve,
-        source_surface: &SurfaceGeometry,
-    ) -> Result<(), CodecError> {
-        let scales = self
-            .length_scale_mm
-            .and_then(|scale| {
-                source_surface.solved().map(|geometry| {
-                    crate::decode::build::units::surface_parameter_scales(
-                        ctx,
-                        geometry,
-                        scale.get(),
+                .map(|scale| {
+                    crate::decode::build::units::surface_geometry_parameter_scales(
+                        ctx, ir, surface, self, scale,
                     )
                 })
-            })
-            .transpose()?;
-        Self::push_pcurve(ctx, ir, pcurve, scales)
-    }
-
-    fn push_pcurve(
-        ctx: &DecodeContext<'_>,
-        ir: &mut CadIr,
-        mut pcurve: Pcurve,
-        scales: Option<[f64; 2]>,
-    ) -> Result<(), CodecError> {
+                .transpose()?
+                .flatten()
+        };
         if let Some(scales) = scales {
-            pcurve.geometry = pcurve.geometry.scaled_coordinates_owned(ctx, scales)?
-                .map_err(|_refusal| {
-                    CodecError::NotImplemented(format!(
-                        "Creo pcurve cannot be represented after unit normalization with scales {scales:?}"
-                    ))
-                })?;
+            let Ok(geometry) = pcurve.geometry.scaled_coordinates_owned(ctx, scales)? else {
+                return Ok(false);
+            };
+            pcurve.geometry = geometry;
         }
         ir.geometry.pcurves.push(pcurve);
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn admit_procedural_surface(
@@ -550,11 +985,11 @@ impl SourceUnitCarriers {
         mut procedural: ProceduralSurface,
     ) -> Result<(), CodecError> {
         if let Some(scale) = self.length_scale_mm {
-            crate::decode::build::units::scale_procedural_surface(&mut procedural, scale)?;
+            crate::decode::build::units::scale_procedural_geometry(&mut procedural, scale)?;
         }
 
         self.procedural_index
-            .add_surface(&mut ir.geometry, owner, procedural)?
+            .add(&mut ir.geometry, owner, procedural)?
             .map_err(CodecError::malformed)
     }
 
@@ -565,11 +1000,11 @@ impl SourceUnitCarriers {
         mut procedural: ProceduralCurve,
     ) -> Result<(), CodecError> {
         if let Some(scale) = self.length_scale_mm {
-            crate::decode::build::units::scale_procedural_curve(&mut procedural, scale)?;
+            crate::decode::build::units::scale_procedural_geometry(&mut procedural, scale)?;
         }
 
         self.procedural_index
-            .add_curve(&mut ir.geometry, owner, procedural)?
+            .add(&mut ir.geometry, owner, procedural)?
             .map_err(CodecError::malformed)
     }
 
@@ -586,11 +1021,56 @@ impl SourceUnitCarriers {
         }
     }
 
-    pub(super) fn remove_surface(&mut self, id: &SurfaceId) {
-        self.topology_bound_planes.remove(id);
-        self.topology_bound_cylinders.remove(id);
-        self.surfaces.remove(id);
+    /// The stored geometry of the visible surface `number`.
+    pub(super) fn visible_surface<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        number: u32,
+    ) -> Option<NamedSurfaces<&'a SurfaceGeometry>> {
+        let surfaces = &ir.geometry.surfaces;
+        let found = NamedSurfaces::find(surfaces, "creo:visibgeom:surface#", number)?;
+        Some(found.map(|position| self.surface_geometry(&surfaces[position])))
     }
+
+    /// The stored geometry of the surface under the visible face `number`.
+    pub(super) fn visible_face_surface<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        number: u32,
+    ) -> Option<&'a SurfaceGeometry> {
+        let face = visible_face(ir, number)?;
+        let surfaces = ir.geometry.surfaces.iter();
+        let surface = exactly_one(surfaces.filter(|surface| surface.id == face.surface))?;
+        Some(self.surface_geometry(surface))
+    }
+
+    /// The stored geometry of the only visible curve `number`.
+    pub(super) fn visible_curve<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        number: u32,
+    ) -> Option<&'a CurveGeometry> {
+        let curve = exactly_one(ir.geometry.curves.iter().filter(|curve| {
+            crate::identity::matches_numbered_identity(
+                curve.id.as_str(),
+                "creo:visibgeom:curve#",
+                number,
+            )
+        }))?;
+        Some(self.curve_geometry(curve))
+    }
+}
+
+/// The only visible face `number`.
+pub(super) fn visible_face(ir: &CadIr, number: u32) -> Option<&Face> {
+    exactly_one(ir.geometry.faces.iter().filter(|face| {
+        crate::identity::matches_numbered_identity(face.id.as_str(), "creo:visibgeom:face#", number)
+    }))
+}
+
+fn visible_surface_ids(ids: &BTreeSet<SurfaceId>) -> impl Iterator<Item = u32> + '_ {
+    ids.iter()
+        .filter_map(|id| crate::identity::numbered_identity(id.as_str(), "creo:visibgeom:surface#"))
 }
 
 #[cfg(test)]
@@ -612,167 +1092,15 @@ mod tests {
     use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::products::Occurrence;
+    use cadmpeg_ir::scalar::ParameterInterval;
     use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength, PositiveReal};
     use cadmpeg_ir::topology::{
-        Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, Face, FaceLoops,
-        ParameterInterval, Point, Sense, Vertex,
+        Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, Face, FaceLoops, Point, Sense,
+        Vertex,
     };
     use cadmpeg_ir::transform::Transform;
     use cadmpeg_test_support::assembly::translation;
-
-    fn unknown_id(record: &str) -> cadmpeg_ir::ids::UnknownId {
-        cadmpeg_ir::ids::UnknownId::mint(record).expect("identity grammar")
-    }
-
-    /// A curve of unknown geometry, optionally tied to an unknown record.
-    fn unknown_curve(id: &str, record: Option<&str>) -> Curve {
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint(id).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-                record: record.map(unknown_id),
-            }),
-            source_object: None,
-        }
-    }
-
-    /// A surface of unknown geometry, optionally tied to an unknown record.
-    fn unknown_surface(id: &str, record: Option<&str>) -> Surface {
-        Surface {
-            id: SurfaceId::mint(id).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                record: record.map(unknown_id),
-            }),
-            source_object: None,
-        }
-    }
-
-    #[track_caller]
-    fn assert_replacement_records_curve(curve: &mut Curve) {
-        let geometry = curve.geometry.clone();
-        let mut carriers = SourceUnitCarriers::default();
-        crate::decode::with_service_context(|ctx| {
-            carriers.replace_curve_geometry(ctx, curve, geometry.clone())
-        })
-        .expect("replace the curve geometry");
-        assert_eq!(carriers.curve_geometry(curve), &geometry);
-    }
-
-    #[track_caller]
-    fn assert_replacement_records_surface(surface: &mut Surface) {
-        let geometry = surface.geometry.clone();
-        let mut carriers = SourceUnitCarriers::default();
-        crate::decode::with_service_context(|ctx| {
-            carriers.replace_surface_geometry(ctx, surface, geometry.clone())
-        })
-        .expect("replace the surface geometry");
-        assert_eq!(carriers.surface_geometry(surface), &geometry);
-    }
-
-    #[track_caller]
-    fn admitted_curve(curve: &Curve) -> (CadIr, SourceUnitCarriers) {
-        let mut ir = CadIr::empty();
-        let mut carriers = SourceUnitCarriers::default();
-        crate::decode::with_service_context(|ctx| {
-            carriers.admit_curve(ctx, &mut ir, curve.clone())
-        })
-        .expect("admit the curve");
-        (ir, carriers)
-    }
-
-    #[track_caller]
-    fn admitted_surface(surface: &Surface) -> (CadIr, SourceUnitCarriers) {
-        let mut ir = CadIr::empty();
-        let mut carriers = SourceUnitCarriers::default();
-        crate::decode::with_service_context(|ctx| {
-            carriers.admit_surface(ctx, &mut ir, surface.clone())
-        })
-        .expect("admit the surface");
-        (ir, carriers)
-    }
-
-    #[test]
-    fn replacement_curve_records_source_geometry() {
-        let mut curve = unknown_curve("creo:test:replacement-curve#1", None);
-        assert_replacement_records_curve(&mut curve);
-    }
-
-    #[test]
-    fn replacement_curve_records_source_geometry_with_unknown_record() {
-        let mut curve = unknown_curve("creo:test:replacement-curve#1", Some("creo:test:unknown#1"));
-        assert_replacement_records_curve(&mut curve);
-    }
-
-    #[test]
-    fn replacement_surface_records_source_geometry() {
-        let mut surface = unknown_surface("creo:test:replacement-surface#1", None);
-        assert_replacement_records_surface(&mut surface);
-    }
-
-    #[test]
-    fn replacement_surface_records_source_geometry_with_unknown_record() {
-        let mut surface = unknown_surface(
-            "creo:test:replacement-surface#1",
-            Some("creo:test:unknown#1"),
-        );
-        assert_replacement_records_surface(&mut surface);
-    }
-
-    #[test]
-    fn source_curve_admission_pushes_curve_and_records_source_geometry() {
-        let curve = unknown_curve("creo:test:source-curve#1", None);
-        let (ir, carriers) = admitted_curve(&curve);
-        assert_eq!(ir.geometry.curves, vec![curve]);
-        assert_eq!(
-            carriers.curve_geometry(&ir.geometry.curves[0]),
-            &ir.geometry.curves[0].geometry
-        );
-    }
-
-    #[test]
-    fn source_curve_admission_records_source_geometry_with_unknown_record() {
-        let curve = unknown_curve("creo:test:source-curve#1", Some("creo:test:unknown#1"));
-        let (ir, carriers) = admitted_curve(&curve);
-        assert_eq!(
-            carriers.curve_geometry(&ir.geometry.curves[0]),
-            &curve.geometry
-        );
-    }
-
-    #[test]
-    fn source_surface_admission_pushes_surface_and_records_source_geometry() {
-        let surface = unknown_surface("creo:test:source-surface#1", None);
-        let (ir, carriers) = admitted_surface(&surface);
-        assert_eq!(ir.geometry.surfaces, vec![surface]);
-        assert_eq!(
-            carriers.surface_geometry(&ir.geometry.surfaces[0]),
-            &ir.geometry.surfaces[0].geometry
-        );
-    }
-
-    #[test]
-    fn source_surface_admission_records_source_geometry_with_unknown_record() {
-        let surface = unknown_surface("creo:test:source-surface#1", Some("creo:test:unknown#1"));
-        let (ir, carriers) = admitted_surface(&surface);
-        assert_eq!(
-            carriers.surface_geometry(&ir.geometry.surfaces[0]),
-            &surface.geometry
-        );
-    }
-
-    fn admission_pcurve() -> cadmpeg_ir::geometry::pcurve::Pcurve {
-        cadmpeg_ir::geometry::pcurve::Pcurve {
-            id: cadmpeg_ir::ids::PcurveId::mint("creo:test:pcurve#0").expect("identity grammar"),
-            geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                    cadmpeg_ir::math::Point2::new(1.0, 0.0),
-                )
-                .expect("source pcurve"),
-            ),
-            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(None, None, None),
-        }
-    }
+    use cadmpeg_test_support::ids::mint;
 
     fn record(id: &str, operation: Operation) -> FeatureRecord {
         FeatureRecord::new(
@@ -782,12 +1110,12 @@ mod tests {
         )
     }
 
-    fn at(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite")
+    fn at(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::FinitePoint3 {
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, y, z)).expect("finite")
     }
 
-    fn along_z() -> cadmpeg_ir::units::NonzeroVector3 {
-        cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction")
+    fn along_z() -> cadmpeg_ir::scalar::NonzeroVector3 {
+        cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction")
     }
 
     fn depth(value: f64) -> NonZeroLength {
@@ -798,8 +1126,6 @@ mod tests {
         PositiveLength::new(value).expect("positive length")
     }
 
-    /// One operation of every family that states a length, each a multiple of
-    /// `unit`.
     fn operations(unit: f64) -> Vec<Operation> {
         use crate::decode::operation::{
             Chamfer, CoordinateFrame, Effect, Extrude, ExtrudeExtent, Faces, Helix, HelixAxis,
@@ -854,7 +1180,7 @@ mod tests {
                     origin: at(unit, 0.0, 0.0),
                     direction: along_z(),
                 }),
-                angle: Some(turn),
+                angle: Some(crate::decode::operation::RevolveAngle::OneSided(turn)),
                 effect: Effect::Cut,
                 solid: None,
             }),
@@ -902,7 +1228,7 @@ mod tests {
             helix(HelixAxis::Placed {
                 origin: at(unit, 0.0, 0.0),
                 direction: along_z(),
-                reference: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
+                reference: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
                     .expect("direction"),
                 radius: length(unit),
                 pitch: depth(unit),
@@ -918,9 +1244,7 @@ mod tests {
     fn every_operation_length_is_in_millimeters_at_feature_admission() {
         let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         for (index, operation) in operations(2.0).into_iter().enumerate() {
-            carriers
-                .admit_feature(record(&index.to_string(), operation))
-                .expect("feature admission");
+            carriers.admit_feature(record(&index.to_string(), operation));
         }
         let admitted = carriers
             .features()
@@ -931,46 +1255,275 @@ mod tests {
     }
 
     #[test]
-    fn feature_length_overflow_refuses_before_admission() {
+    fn feature_length_overflow_drops_value_and_charges_loss() {
         let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error = carriers
-            .admit_feature(record(
-                "1",
-                Operation::Round(crate::decode::operation::Round {
-                    edges: crate::decode::operation::Edges::Unread,
-                    radius: Some(length(f64::MAX)),
-                }),
-            ))
-            .expect_err("millimeter radius cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(carriers.features().is_empty());
+        carriers.admit_feature(record(
+            "1",
+            Operation::Round(crate::decode::operation::Round {
+                edges: crate::decode::operation::Edges::Unread,
+                radius: Some(length(f64::MAX)),
+            }),
+        ));
+        assert_eq!(carriers.features().len(), 1);
+        assert!(matches!(
+            carriers.features()[0].operation,
+            Operation::Round(crate::decode::operation::Round { radius: None, .. })
+        ));
+        let losses = carriers.take_losses();
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::CreoLossCode::GeometryLengthScaleOverflow.kind()
+        );
     }
 
     #[test]
-    fn parameter_length_overflow_refuses_before_admission() {
-        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error = carriers
-            .admit_parameter(dimension(1, DimensionValue::Resolved(f64::MAX)))
-            .expect_err("millimeter parameter cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(carriers.parameters().is_empty());
+    fn tolerance_overflow_drops_tolerance_and_charges_loss() {
+        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
+        let mut tolerance = Some(length(f64::MAX));
+        carriers.scale_tolerance(&mut tolerance, "vertex");
+        assert_eq!(tolerance, None);
+        let losses = carriers.take_losses();
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::CreoLossCode::GeometryLengthScaleOverflow.kind()
+        );
+    }
+
+    #[test]
+    fn surface_geometries_agree_ignores_station_offsets_and_cone_rounding() {
+        let plane = |x: f64, z: f64| {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    cadmpeg_ir::math::Point3::new(x, 0.0, z),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                )
+                .expect("plane"),
+            ))
+        };
+        assert!(super::surface_geometries_agree(
+            &plane(0.0, 5.0),
+            &plane(42.0, 5.0)
+        ));
+        assert!(!super::surface_geometries_agree(
+            &plane(0.0, 5.0),
+            &plane(0.0, 6.0)
+        ));
+        let cylinder = |z: f64, r: f64| {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    cadmpeg_ir::math::Point3::new(1.0, 2.0, z),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    r,
+                )
+                .expect("cylinder"),
+            ))
+        };
+        assert!(super::surface_geometries_agree(
+            &cylinder(0.0, 3.0),
+            &cylinder(10.0, 3.0)
+        ));
+        assert!(!super::surface_geometries_agree(
+            &cylinder(0.0, 3.0),
+            &cylinder(0.0, 4.0)
+        ));
+        let cone_along = |axis: f64, z: f64, radius: f64, half_angle: f64| {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+                    cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, axis),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    radius,
+                    1.0,
+                    half_angle,
+                )
+                .expect("cone"),
+            ))
+        };
+        let cone = |z, radius, half_angle| cone_along(1.0, z, radius, half_angle);
+        assert!(super::surface_geometries_agree(
+            &cone(0.0, 2.0, 0.5),
+            &cone(0.0, 2.0 + 1.0e-15, 0.5 + 1.0e-15)
+        ));
+        assert!(super::surface_geometries_agree(
+            &cone(0.0, 2.0, 0.5),
+            &cone(4.0, 2.0 + 4.0 * 0.5_f64.tan(), 0.5)
+        ));
+        assert!(!super::surface_geometries_agree(
+            &cone(0.0, 2.0, 0.5),
+            &cone(0.0, 3.0, 0.5)
+        ));
+        assert!(super::surface_geometries_agree(
+            &cone(3.0, 0.0, 0.5),
+            &cone_along(-1.0, 3.0, 0.0, 0.5)
+        ));
+        assert!(!super::surface_geometries_agree(
+            &cone(0.0, 2.0, 0.5),
+            &cone_along(-1.0, 0.0, 2.0, 0.5)
+        ));
+    }
+
+    #[test]
+    fn nonvisible_plane_frame_drains_refusal_loss_into_carriers() {
+        let mut novis_geom = b"srf_array\0\xf8\x01".to_vec();
+        novis_geom.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0, 0x0f, 0xe3]);
+        novis_geom.extend_from_slice(b"crv_array\0\xf3\xf8\0");
+        let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
+            "nonvis-loss",
+            &[("NovisGeom", novis_geom)],
+        ));
+        scan.framing.layout = crate::container::Layout::Nd;
+        let section = scan
+            .framing
+            .sections
+            .iter()
+            .find(|section| section.name() == "NovisGeom")
+            .expect("NovisGeom section");
+        let section_offset = section.offset();
+        let payload = scan
+            .framing
+            .data
+            .get(section.offset()..section.end())
+            .expect("NovisGeom payload");
+        let (local_row, end) = crate::surface::counted_row_bounds(payload)
+            .into_iter()
+            .next()
+            .expect("counted row");
+        assert!(local_row.offset + 1 < end);
+        let row_offset = section_offset + local_row.offset;
+        let record_offset = row_offset + 1;
+        if !scan
+            .surfaces
+            .nonvisible_rows
+            .iter()
+            .any(|row| row.id == 7 && row.offset == row_offset)
+        {
+            let mut row = crate::test_support::surface_row(
+                7,
+                crate::surface::SurfaceKind::Plane,
+                4,
+                row_offset,
+            );
+            row.offset = row_offset;
+            scan.surfaces.nonvisible_rows.push(row);
+        }
+        scan.surfaces
+            .nonvisible_prototype_records
+            .push(crate::surface::SurfacePrototypeRecord {
+                family: crate::surface::SurfacePrototypeFamily::Plane,
+                offset: record_offset,
+                parameters: vec![crate::surface::SurfaceNamedParameter {
+                    name: "local_sys".to_owned(),
+                    value: crate::surface::SurfaceNamedValue::Opaque(Vec::new()),
+                    body: vec![
+                        0xf9, 4, 3, 0x0f, 0x18, 0xe6, 0x0f, 0x18, 0x10, 0x18, 0x2f, 0, 0, 0x2f, 8,
+                        0, 0x2f, 0x10, 0, 0x18,
+                    ],
+                    value_offset: record_offset,
+                    offset: record_offset,
+                }],
+            });
+        let carriers = SourceUnitCarriers::default();
+        let frame = crate::decode::with_service_context(|ctx| {
+            carriers.nonvisible_plane_frame(ctx, &scan, 7)
+        })
+        .expect("nonvisible plane frame lookup");
+        assert!(frame.is_none());
+        let losses = carriers.take_losses();
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::PrototypeLocalSystemUnresolved.kind()
+            }),
+            "expected PrototypeLocalSystemUnresolved, got {:?}",
+            losses.iter().map(|l| &l.code).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn parameter_length_overflow_drops_value_and_keeps_good_parameter() {
+        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(1000.0));
+        carriers.admit_parameter(dimension(1, DimensionValue::Resolved(1.0e306)));
+        carriers.admit_parameter(dimension(2, DimensionValue::Resolved(0.05)));
+        assert_eq!(carriers.parameters().len(), 2);
+        assert_eq!(carriers.parameters()[0].reading, None);
+        assert!(carriers.parameters()[1].reading.is_some());
+        let losses = carriers.take_losses();
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::CreoLossCode::GeometryLengthScaleOverflow.kind()
+        );
+    }
+
+    #[test]
+    fn positional_torus_frame_replaces_disagreeing_prototype_and_charges_loss() {
+        let torus_at = |x: f64| {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+                cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
+                    cadmpeg_ir::math::Point3::new(x, 0.0, 0.0),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    10.0,
+                    2.0,
+                )
+                .expect("torus"),
+            ))
+        };
+        let id = mint::<SurfaceId>("creo:visibgeom:surface#7");
+        let mut ir = CadIr::empty();
+        let mut annotations = cadmpeg_ir::AnnotationBuilder::default();
+        let mut carriers = SourceUnitCarriers::default();
+        crate::decode::with_service_context(|ctx| {
+            assert!(carriers
+                .admit_row_surface(
+                    ctx,
+                    &mut ir,
+                    &mut annotations,
+                    id.clone(),
+                    torus_at(0.0),
+                    super::CarrierRecord {
+                        section: "VisibGeom",
+                        offset: 0,
+                        tag: "first_instance_surface_prototype",
+                        object: format_args!("VisibGeom:7"),
+                    },
+                )
+                .expect("prototype admitted"));
+            assert!(carriers
+                .admit_row_surface(
+                    ctx,
+                    &mut ir,
+                    &mut annotations,
+                    id.clone(),
+                    torus_at(5.0),
+                    super::CarrierRecord {
+                        section: "VisibGeom",
+                        offset: 1,
+                        tag: "positional_torus_frame",
+                        object: format_args!("VisibGeom:7"),
+                    },
+                )
+                .expect("positional torus replaces prototype"));
+        });
+        assert_eq!(ir.geometry.surfaces.len(), 1);
+        assert_eq!(ir.geometry.surfaces[0].geometry, torus_at(5.0));
+        let losses = carriers.take_losses();
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::CreoLossCode::SurfaceCarrierConflict.kind()
+        );
     }
 
     fn source_occurrence(transform: Transform) -> Occurrence {
-        Occurrence {
-            id: cadmpeg_ir::ids::OccurrenceId::mint("creo:test:occurrence#0")
-                .expect("identity grammar"),
-            prototype: cadmpeg_ir::ids::ProductDefinitionId::mint("creo:test:product#0")
-                .expect("identity grammar"),
-            transform: Some(transform),
-            suppressed: None,
-            visible: None,
-            excluded_from_bom: None,
-            representation: None,
-            overrides: Vec::new(),
-            name: None,
-            native_ref: None,
-        }
+        Occurrence::new(
+            mint::<cadmpeg_ir::ids::OccurrenceId>("creo:test:occurrence#0"),
+            mint::<cadmpeg_ir::ids::ProductDefinitionId>("creo:test:product#0"),
+            Some(transform),
+        )
     }
 
     #[test]
@@ -981,14 +1534,11 @@ mod tests {
             carriers.admit_body(
                 &mut ir,
                 Body {
-                    id: cadmpeg_ir::ids::BodyId::mint("creo:test:body#0")
-                        .expect("identity grammar"),
-                    kind: BodyKind::Solid,
                     transform: Some(translation(1.0, 0.0, 0.0)),
-                    name: None,
-                    color: None,
-                    visible: None,
-                    unstated: None,
+                    ..Body::new(
+                        mint::<cadmpeg_ir::ids::BodyId>("creo:test:body#0"),
+                        BodyKind::Solid,
+                    )
                 },
             )
         }
@@ -1019,7 +1569,7 @@ mod tests {
             carriers.admit_occurrence(&mut ir, source_occurrence(translation(f64::MAX, 0.0, 0.0)))
         }
         .expect_err("a non-finite translation has no transform");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+        assert!(matches!(error, CodecError::Malformed(_)), "{error}");
         assert!(
             error.to_string().contains("transform translation"),
             "{error}"
@@ -1036,18 +1586,17 @@ mod tests {
             f64::MAX,
         )
         .expect("finite source cylinder");
-        let surface = Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#1").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(geometry)),
-            source_object: None,
-        };
+        let surface = Surface::new(
+            mint::<SurfaceId>("creo:visibgeom:surface#1"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(geometry)),
+        );
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let error = crate::decode::with_service_context(|ctx| {
             source_carriers.admit_surface(ctx, &mut ir, surface)
         })
         .expect_err("millimeter radius cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+        assert!(matches!(error, CodecError::Malformed(_)), "{error}");
         assert!(ir.geometry.surfaces.is_empty());
     }
 
@@ -1058,34 +1607,31 @@ mod tests {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .expect("finite source line");
-        let curve = Curve {
-            parameter_range: None,
-            id: CurveId::mint("creo:visibgeom:curve#1").expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(geometry)),
-            source_object: None,
-        };
+        let curve = Curve::new(
+            mint::<CurveId>("creo:visibgeom:curve#1"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(geometry)),
+        );
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let error = crate::decode::with_service_context(|ctx| {
             source_carriers.admit_curve(ctx, &mut ir, curve)
         })
         .expect_err("millimeter origin cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+        assert!(matches!(error, CodecError::Malformed(_)), "{error}");
         assert!(ir.geometry.curves.is_empty());
     }
 
     #[test]
     fn extrusion_construction_direction_is_in_millimeters_at_attachment() {
-        let surface_id = SurfaceId::mint("creo:visibgeom:surface#1").expect("identity grammar");
-        let surface = Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        let surface_id = mint::<SurfaceId>("creo:visibgeom:surface#1");
+        let surface = Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(crate::test_support::plane_geometry(
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0],
                 [1.0, 0.0, 0.0],
             )),
-            source_object: None,
-        };
+        );
         let mut ir = CadIr::empty();
         let scale = PositiveReal::new(25.4).expect("inch scale");
         let mut source_carriers = SourceUnitCarriers::new(Some(scale));
@@ -1094,10 +1640,10 @@ mod tests {
         })
         .expect("surface admission");
         let procedural = ProceduralSurface::new(
-            ProceduralSurfaceId::mint("creo:visibgeom:extrusion#1").expect("identity grammar"),
+            mint::<ProceduralSurfaceId>("creo:visibgeom:extrusion#1"),
             ProceduralSurfaceDefinition::Extrusion(
                 cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
-                    CurveId::mint("creo:visibgeom:curve#1").expect("identity grammar"),
+                    mint::<CurveId>("creo:visibgeom:curve#1"),
                     None,
                     Vector3::new(0.0, 0.0, 1.0),
                     None,
@@ -1130,12 +1676,12 @@ mod tests {
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let error = (source_carriers.admit_procedural_surface(
             &mut ir,
-            &SurfaceId::mint("creo:visibgeom:surface#1").expect("identity grammar"),
+            &mint::<SurfaceId>("creo:visibgeom:surface#1"),
             ProceduralSurface::new(
-                ProceduralSurfaceId::mint("creo:visibgeom:extrusion#1").expect("identity grammar"),
+                mint::<ProceduralSurfaceId>("creo:visibgeom:extrusion#1"),
                 ProceduralSurfaceDefinition::Extrusion(
                     cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
-                        CurveId::mint("creo:visibgeom:curve#1").expect("identity grammar"),
+                        mint::<CurveId>("creo:visibgeom:curve#1"),
                         None,
                         Vector3::new(0.0, 0.0, 1.0),
                         None,
@@ -1152,67 +1698,18 @@ mod tests {
     }
 
     #[test]
-    fn procedural_surface_attachment_stores_construction() {
-        let owner = SurfaceId::mint("creo:visibgeom:surface#1")
-            .expect("valid test setup or admitted service result");
-        let procedural = ProceduralSurface::new(
-            ProceduralSurfaceId::mint("creo:visibgeom:construction#1")
-                .expect("valid test setup or admitted service result"),
-            ProceduralSurfaceDefinition::Unknown {
-                record: None,
-                cache: None,
-            },
-            None,
-        );
-        let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: owner.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
-        SourceUnitCarriers::default()
-            .admit_procedural_surface(&mut ir, &owner, procedural)
-            .expect("valid test setup or admitted service result");
-        assert_eq!(ir.geometry.procedural_surfaces.len(), 1);
-    }
-
-    #[test]
-    fn procedural_curve_attachment_stores_construction() {
-        let owner = CurveId::mint("creo:visibgeom:curve#1")
-            .expect("valid test setup or admitted service result");
-        let procedural = ProceduralCurve::new(
-            ProceduralCurveId::mint("creo:visibgeom:construction#1")
-                .expect("valid test setup or admitted service result"),
-            ProceduralCurveDefinition::Exact { cache: None },
-        );
-        let mut ir = CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: owner.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
-        SourceUnitCarriers::default()
-            .admit_procedural_curve(&mut ir, &owner, procedural)
-            .expect("valid test setup or admitted service result");
-        assert_eq!(ir.geometry.procedural_curves.len(), 1);
-    }
-
-    #[test]
     fn helix_construction_lengths_are_in_millimeters_at_attachment() {
-        let curve_id = CurveId::mint("creo:depdb:curve#1").expect("identity grammar");
+        let curve_id = mint::<CurveId>("creo:depdb:curve#1");
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         crate::decode::with_service_context(|ctx| {
             source_carriers.admit_curve(
                 ctx,
                 &mut ir,
-                Curve {
-                    parameter_range: None,
-                    id: curve_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-                    source_object: None,
-                },
+                Curve::new(
+                    curve_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+                ),
             )
         })
         .expect("curve admission");
@@ -1221,7 +1718,7 @@ mod tests {
                 &mut ir,
                 &curve_id,
                 ProceduralCurve::new(
-                    ProceduralCurveId::mint("creo:depdb:helix#1").expect("identity grammar"),
+                    mint::<ProceduralCurveId>("creo:depdb:helix#1"),
                     ProceduralCurveDefinition::Helix(
                         HelixCurveConstruction::try_new(
                             [0.0, 1.0],
@@ -1253,8 +1750,8 @@ mod tests {
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let point = Point::new(
-            cadmpeg_ir::ids::PointId::mint("creo:visibgeom:point#1").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+            mint::<cadmpeg_ir::ids::PointId>("creo:visibgeom:point#1"),
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                 .expect("finite source point"),
             None,
         );
@@ -1271,40 +1768,39 @@ mod tests {
     fn bounded_line_edge_range_is_in_millimeters_at_admission() {
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let curve_id = CurveId::mint("creo:visibgeom:curve#1").expect("identity grammar");
+        let curve_id = mint::<CurveId>("creo:visibgeom:curve#1");
         crate::decode::with_service_context(|ctx| {
             source_carriers.admit_curve(
                 ctx,
                 &mut ir,
-                Curve {
-                    parameter_range: None,
-                    id: curve_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                Curve::new(
+                    curve_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Line(
                         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                             Point3::new(0.0, 0.0, 0.0),
                             Vector3::new(1.0, 0.0, 0.0),
                         )
                         .expect("source line"),
                     )),
-                    source_object: None,
-                },
+                ),
             )
         })
         .expect("curve admission");
-        let vertex =
-            cadmpeg_ir::ids::VertexId::mint("creo:visibgeom:vertex#1").expect("identity grammar");
+        let vertex = mint::<cadmpeg_ir::ids::VertexId>("creo:visibgeom:vertex#1");
         let edge = Edge {
-            id: cadmpeg_ir::ids::EdgeId::mint("creo:visibgeom:edge#1").expect("identity grammar"),
-            carrier: EdgeCarrier::new(Some(curve_id), Some([0.0, 2.0])).expect("bounded line"),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
             tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.1),
+            ..Edge::new(
+                mint::<cadmpeg_ir::ids::EdgeId>("creo:visibgeom:edge#1"),
+                EdgeCarrier::new(Some(curve_id), Some([0.0, 2.0])).expect("bounded line"),
+            )
         };
         crate::decode::with_service_context(|ctx| source_carriers.admit_edge(ctx, &mut ir, edge))
             .expect("edge admission");
         assert_eq!(
             ir.geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, 50.8])
         );
         assert_eq!(
@@ -1322,23 +1818,21 @@ mod tests {
     fn source_line_for_range_tests() -> (CadIr, SourceUnitCarriers, CurveId) {
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let curve_id = CurveId::mint("creo:visibgeom:curve#1").expect("identity grammar");
+        let curve_id = mint::<CurveId>("creo:visibgeom:curve#1");
         crate::decode::with_service_context(|ctx| {
             source_carriers.admit_curve(
                 ctx,
                 &mut ir,
-                Curve {
-                    parameter_range: None,
-                    id: curve_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                Curve::new(
+                    curve_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Line(
                         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                             Point3::new(0.0, 0.0, 0.0),
                             Vector3::new(1.0, 0.0, 0.0),
                         )
                         .expect("source line"),
                     )),
-                    source_object: None,
-                },
+                ),
             )
         })
         .expect("curve admission");
@@ -1348,24 +1842,23 @@ mod tests {
     #[test]
     fn bounded_line_edge_range_overflow_refuses_at_admission() {
         let (mut ir, mut source_carriers, curve_id) = source_line_for_range_tests();
-        let vertex =
-            cadmpeg_ir::ids::VertexId::mint("creo:visibgeom:vertex#1").expect("identity grammar");
+        let vertex = mint::<cadmpeg_ir::ids::VertexId>("creo:visibgeom:vertex#1");
         let error = crate::decode::with_service_context(|ctx| {
             source_carriers.admit_edge(
                 ctx,
                 &mut ir,
                 Edge {
-                    id: cadmpeg_ir::ids::EdgeId::mint("creo:visibgeom:edge#1")
-                        .expect("identity grammar"),
-                    carrier: EdgeCarrier::new(Some(curve_id), Some([0.0, f64::MAX]))
-                        .expect("finite source range"),
                     ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
-                    tolerance: None,
+                    ..Edge::new(
+                        mint::<cadmpeg_ir::ids::EdgeId>("creo:visibgeom:edge#1"),
+                        EdgeCarrier::new(Some(curve_id), Some([0.0, f64::MAX]))
+                            .expect("finite source range"),
+                    )
                 },
             )
         })
         .expect_err("millimeter range overflows");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+        assert!(matches!(error, CodecError::Malformed(_)), "{error}");
         assert!(ir.geometry.edges.is_empty());
     }
 
@@ -1373,32 +1866,39 @@ mod tests {
     fn coedge_line_use_range_overflow_refuses_at_admission() {
         crate::decode::with_service_context(|ctx| {
             let (mut ir, source_carriers, curve_id) = source_line_for_range_tests();
-            let coedge_id = cadmpeg_ir::ids::CoedgeId::mint("creo:visibgeom:coedge#1")
-                .expect("identity grammar");
+            let coedge_id = mint::<cadmpeg_ir::ids::CoedgeId>("creo:visibgeom:coedge#1");
             let error = source_carriers
                 .admit_coedge(
                     ctx,
                     &mut ir,
                     Coedge {
-                        id: coedge_id.clone(),
-                        owner_loop: cadmpeg_ir::ids::LoopId::mint("creo:visibgeom:loop#1")
-                            .expect("identity grammar"),
-                        edge: cadmpeg_ir::ids::EdgeId::mint("creo:visibgeom:edge#1")
-                            .expect("identity grammar"),
-                        radial_next: coedge_id,
-                        sense: Sense::Forward,
-                        pcurves: Vec::new(),
                         use_curve: Some(CoedgeUseCurve {
                             curve: curve_id,
                             parameter_range: ParameterInterval::try_from([0.0, f64::MAX])
                                 .expect("finite source interval"),
                         }),
+                        ..Coedge::new(
+                            coedge_id.clone(),
+                            mint::<cadmpeg_ir::ids::LoopId>("creo:visibgeom:loop#1"),
+                            mint::<cadmpeg_ir::ids::EdgeId>("creo:visibgeom:edge#1"),
+                            coedge_id,
+                            Sense::Forward,
+                        )
                     },
                 )
                 .expect_err("millimeter use range overflows");
-            assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+            assert!(matches!(error, CodecError::Malformed(_)), "{error}");
             assert!(ir.geometry.coedges.is_empty());
         });
+    }
+
+    #[test]
+    fn a_source_distance_is_stated_in_millimetres() {
+        let inch = SourceUnitCarriers::new(PositiveReal::new(25.4));
+        assert!((inch.millimetres(0.5) - 12.7).abs() <= 1.0e-12);
+        let millimetre = SourceUnitCarriers::new(PositiveReal::new(1.0));
+        assert!((millimetre.millimetres(0.5) - 0.5).abs() <= 1.0e-12);
+        assert!((SourceUnitCarriers::default().millimetres(0.5) - 0.5).abs() <= 1.0e-12);
     }
 
     #[test]
@@ -1406,76 +1906,65 @@ mod tests {
         crate::decode::with_service_context(|ctx| {
             let mut ir = CadIr::empty();
             let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-            let curve_id = CurveId::mint("creo:visibgeom:curve#1").expect("identity grammar");
+            let curve_id = mint::<CurveId>("creo:visibgeom:curve#1");
             crate::decode::with_service_context(|ctx| {
                 source_carriers.admit_curve(
                     ctx,
                     &mut ir,
-                    Curve {
-                        parameter_range: None,
-                        id: curve_id.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                    Curve::new(
+                        curve_id.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Line(
                             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                                 Point3::new(0.0, 0.0, 0.0),
                                 Vector3::new(1.0, 0.0, 0.0),
                             )
                             .expect("source line"),
                         )),
-                        source_object: None,
-                    },
+                    ),
                 )
             })
             .expect("curve admission");
-            source_carriers
-                .admit_vertex(
-                    &mut ir,
-                    Vertex {
-                        id: cadmpeg_ir::ids::VertexId::mint("creo:visibgeom:vertex#1")
-                            .expect("identity grammar"),
-                        point: cadmpeg_ir::ids::PointId::mint("creo:visibgeom:point#1")
-                            .expect("identity grammar"),
-                        tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.5),
-                    },
-                )
-                .expect("vertex admission");
-            source_carriers
-                .admit_face(
-                    &mut ir,
-                    Face {
-                        id: cadmpeg_ir::ids::FaceId::mint("creo:visibgeom:face#1")
-                            .expect("identity grammar"),
-                        shell: cadmpeg_ir::ids::ShellId::mint("creo:visibgeom:shell#1")
-                            .expect("identity grammar"),
-                        surface: SurfaceId::mint("creo:visibgeom:surface#1")
-                            .expect("identity grammar"),
-                        sense: Sense::Forward,
-                        loops: FaceLoops::unspecified(Vec::new()),
-                        name: None,
-                        color: None,
-                        tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.25),
-                    },
-                )
-                .expect("face admission");
-            let coedge_id = cadmpeg_ir::ids::CoedgeId::mint("creo:visibgeom:coedge#1")
-                .expect("identity grammar");
+            source_carriers.admit_vertex(
+                &mut ir,
+                Vertex {
+                    tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.5),
+                    ..Vertex::new(
+                        mint::<cadmpeg_ir::ids::VertexId>("creo:visibgeom:vertex#1"),
+                        mint::<cadmpeg_ir::ids::PointId>("creo:visibgeom:point#1"),
+                    )
+                },
+            );
+            source_carriers.admit_face(
+                &mut ir,
+                Face {
+                    tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.25),
+                    ..Face::new(
+                        mint::<cadmpeg_ir::ids::FaceId>("creo:visibgeom:face#1"),
+                        mint::<cadmpeg_ir::ids::ShellId>("creo:visibgeom:shell#1"),
+                        mint::<SurfaceId>("creo:visibgeom:surface#1"),
+                        Sense::Forward,
+                        FaceLoops::unspecified(Vec::new()),
+                    )
+                },
+            );
+            let coedge_id = mint::<cadmpeg_ir::ids::CoedgeId>("creo:visibgeom:coedge#1");
             source_carriers
                 .admit_coedge(
                     ctx,
                     &mut ir,
                     Coedge {
-                        id: coedge_id.clone(),
-                        owner_loop: cadmpeg_ir::ids::LoopId::mint("creo:visibgeom:loop#1")
-                            .expect("identity grammar"),
-                        edge: cadmpeg_ir::ids::EdgeId::mint("creo:visibgeom:edge#1")
-                            .expect("identity grammar"),
-                        radial_next: coedge_id,
-                        sense: Sense::Forward,
-                        pcurves: Vec::new(),
                         use_curve: Some(CoedgeUseCurve {
                             curve: curve_id,
                             parameter_range: ParameterInterval::try_from([1.0, 2.0])
                                 .expect("bounded source interval"),
                         }),
+                        ..Coedge::new(
+                            coedge_id.clone(),
+                            mint::<cadmpeg_ir::ids::LoopId>("creo:visibgeom:loop#1"),
+                            mint::<cadmpeg_ir::ids::EdgeId>("creo:visibgeom:edge#1"),
+                            coedge_id,
+                            Sense::Forward,
+                        )
                     },
                 )
                 .expect("coedge admission");
@@ -1506,31 +1995,33 @@ mod tests {
         {
             let mut ir = CadIr::empty();
             let source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-            let error = source_carriers
-                .admit_vertex(
-                    &mut ir,
-                    Vertex {
-                        id: cadmpeg_ir::ids::VertexId::mint("creo:visibgeom:vertex#1")
-                            .expect("identity grammar"),
-                        point: cadmpeg_ir::ids::PointId::mint("creo:visibgeom:point#1")
-                            .expect("identity grammar"),
-                        tolerance: cadmpeg_ir::scalar::PositiveLength::new(f64::MAX),
-                    },
-                )
-                .expect_err("millimeter tolerance cannot be represented");
-            assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-            assert!(ir.geometry.vertices.is_empty());
+            source_carriers.admit_vertex(
+                &mut ir,
+                Vertex {
+                    tolerance: cadmpeg_ir::scalar::PositiveLength::new(f64::MAX),
+                    ..Vertex::new(
+                        mint::<cadmpeg_ir::ids::VertexId>("creo:visibgeom:vertex#1"),
+                        mint::<cadmpeg_ir::ids::PointId>("creo:visibgeom:point#1"),
+                    )
+                },
+            );
+            assert_eq!(ir.geometry.vertices.len(), 1);
+            assert_eq!(ir.geometry.vertices[0].tolerance, None);
+            let losses = source_carriers.take_losses();
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                crate::loss::CreoLossCode::GeometryLengthScaleOverflow.kind()
+            );
         };
     }
 
-    /// A line pcurve on surface 1.
     fn surface_one_line_pcurve(
         origin: [f64; 2],
         direction: [f64; 2],
     ) -> cadmpeg_ir::geometry::pcurve::Pcurve {
         cadmpeg_ir::geometry::pcurve::Pcurve {
-            id: cadmpeg_ir::ids::PcurveId::mint("creo:visibgeom:pcurve#1")
-                .expect("identity grammar"),
+            id: mint::<cadmpeg_ir::ids::PcurveId>("creo:visibgeom:pcurve#1"),
             geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
                 cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
                     cadmpeg_ir::math::Point2::new(origin[0], origin[1]),
@@ -1542,12 +2033,8 @@ mod tests {
         }
     }
 
-    /// Admits a line pcurve on the XY plane at 25.4 millimetres per source unit.
     #[track_caller]
-    fn admit_inch_plane_pcurve(
-        origin: [f64; 2],
-        direction: [f64; 2],
-    ) -> (CadIr, Result<(), CodecError>) {
+    fn admit_inch_plane_pcurve(origin: [f64; 2], direction: [f64; 2]) -> (CadIr, bool) {
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let surface = crate::test_support::xy_plane_surface(1);
@@ -1563,14 +2050,15 @@ mod tests {
                 surface_one_line_pcurve(origin, direction),
                 &surface_id,
             )
-        });
+        })
+        .expect("a pcurve with an owning surface");
         (ir, result)
     }
 
     #[test]
     fn plane_pcurve_coordinates_are_in_millimeters_at_admission() {
         let (ir, result) = admit_inch_plane_pcurve([1.0, 2.0], [1.0, 0.0]);
-        result.expect("pcurve admission");
+        assert!(result);
         let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line) =
             &ir.geometry.pcurves[0].geometry
         else {
@@ -1592,7 +2080,7 @@ mod tests {
                     ctx,
                     &mut ir,
                     surface_one_line_pcurve([1.0, 2.0], [1.0, 0.0]),
-                    &SurfaceId::mint("creo:visibgeom:surface#1").expect("identity grammar"),
+                    &mint::<SurfaceId>("creo:visibgeom:surface#1"),
                 )
                 .expect_err("pcurve has no owning surface");
             assert!(matches!(error, CodecError::Malformed(_)), "{error}");
@@ -1601,12 +2089,9 @@ mod tests {
     }
 
     #[test]
-    fn plane_pcurve_coordinate_overflow_refuses_at_admission() {
+    fn plane_pcurve_with_an_overflowing_coordinate_is_left_out() {
         let (ir, result) = admit_inch_plane_pcurve([f64::MAX, 0.0], [0.0, 1.0]);
-        let error = result.expect_err("scaled pcurve coordinate overflows");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+        assert!(!result);
         assert!(ir.geometry.pcurves.is_empty());
     }
-
-    mod pcurve_work;
 }

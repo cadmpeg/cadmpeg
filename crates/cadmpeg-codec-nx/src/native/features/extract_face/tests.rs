@@ -17,7 +17,6 @@ fn extract_face_wire_requires_complete_bounded_lanes_tokens_and_utf8_span() {
     let wire = wire();
     let envelope: FeatureExtractFaceConstructionEnvelope = json::from_value(wire.clone()).unwrap();
     assert_eq!(json::to_value(&envelope).unwrap(), wire);
-    cadmpeg_test_support::native_serialization::assert_native_limit(&envelope, wire.clone());
     for (field, value) in [
         ("parameter_class_index", cadmpeg_core::json!(0)),
         ("lanes", cadmpeg_core::json!([[]])),

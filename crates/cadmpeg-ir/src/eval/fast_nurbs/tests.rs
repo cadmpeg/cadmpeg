@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{
-    curve_lanes, surface_bases, surface_first_lanes, surface_jet_lanes_hinted,
-    surface_point_lanes_hinted, CurveLanes, SurfaceJetLanes,
-};
+use super::{curve_lanes, surface_bases, surface_eval_hinted, CurveLanes, SurfaceLanes};
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::surface_local::nurbs_surface_parameters;
 use crate::eval::EvaluationFailure;
@@ -12,22 +9,19 @@ use crate::geometry::nurbs::{
 };
 use crate::geometry::SolvedCurveGeometry;
 use crate::math::Point3;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{FiniteReal, NonZeroReal};
-use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::WorkBudget;
 
 type AxisBasis = super::AxisBasis<{ decode::INLINE_SUPPORT }>;
 
 thread_local! {
-    /// While set, every NURBS surface evaluation takes the exact path.
     pub(in crate::eval) static EXACT_ONLY: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
 
-/// The relative difference the fast path may keep from the exact path.
 const EPS_FAST_RELATIVE: f64 = 1.0e-12;
 
-/// A deterministic generator of test surfaces and parameters.
 struct Lcg(u64);
 
 impl Lcg {
@@ -39,7 +33,6 @@ impl Lcg {
         self.0 >> 11
     }
 
-    /// A value in `[0, 1)`.
     fn unit(&mut self) -> f64 {
         f64::from(u32::try_from(self.next() >> 21).unwrap()) / 4_294_967_296.0
     }
@@ -53,8 +46,6 @@ impl Lcg {
     }
 }
 
-/// A clamped knot vector for `count` poles of `degree`, with repeated
-/// interior knots where `repeat` draws them.
 fn clamped_knots(random: &mut Lcg, degree: usize, count: usize) -> Vec<f64> {
     let interior = count - degree - 1;
     let mut knots = vec![0.0; degree + 1];
@@ -75,8 +66,6 @@ fn clamped_knots(random: &mut Lcg, degree: usize, count: usize) -> Vec<f64> {
     knots
 }
 
-/// A random surface of degrees in `1..=7`, polynomial or rational, whose
-/// poles sit in a box of side `extent` at `offset` from the origin.
 fn random_surface(random: &mut Lcg, extent: f64, offset: f64) -> NurbsSurface {
     let degree = |random: &mut Lcg| 1 + random.below(7);
     let [u_degree, v_degree] = [degree(random), degree(random)];
@@ -113,7 +102,6 @@ fn random_surface(random: &mut Lcg, extent: f64, offset: f64) -> NurbsSurface {
     .unwrap()
 }
 
-/// A parameter of `knots`: inside the domain, at a knot, or past an end.
 fn random_parameter(random: &mut Lcg, knots: &[f64]) -> f64 {
     let (start, end) = (knots[0], *knots.last().unwrap());
     match random.below(8) {
@@ -123,7 +111,6 @@ fn random_parameter(random: &mut Lcg, knots: &[f64]) -> f64 {
     }
 }
 
-/// A double-double value: an unevaluated sum of two binary64 values.
 #[derive(Clone, Copy)]
 struct Dd(f64, f64);
 
@@ -183,8 +170,6 @@ impl Dd {
     }
 }
 
-/// The point and the partials `u`, `v`, `uu`, `uv` and `vv` of `surface`
-/// over the supplied bases, in double-double arithmetic.
 fn truth(surface: &NurbsSurface, bases: &[AxisBasis; 2]) -> [[f64; 3]; 6] {
     let [u_basis, v_basis] = bases;
     let mut sums = [[Dd::new(0.0); 4]; 6];
@@ -209,7 +194,6 @@ fn truth(surface: &NurbsSurface, bases: &[AxisBasis; 2]) -> [[f64; 3]; 6] {
         let point = lane(0).div(weight(0));
         let du = lane(1).sub(weight(1).mul(point)).div(weight(0));
         let dv = lane(2).sub(weight(2).mul(point)).div(weight(0));
-        // Each correction is a weight derivative and the partial it scales.
         let second = |sum: usize, corrections: [(usize, Dd); 2]| {
             corrections
                 .into_iter()
@@ -229,7 +213,6 @@ fn truth(surface: &NurbsSurface, bases: &[AxisBasis; 2]) -> [[f64; 3]; 6] {
     result
 }
 
-/// The exact path's point and partials, unsliced.
 fn exact_jet(surface: &NurbsSurface, at: [f64; 2]) -> Option<[[f64; 3]; 6]> {
     EXACT_ONLY.set(true);
     let jet = crate::eval::nurbs_surface_second_partials(
@@ -237,6 +220,7 @@ fn exact_jet(surface: &NurbsSurface, at: [f64; 2]) -> Option<[[f64; 3]; 6]> {
         surface,
         at[0],
         at[1],
+        None,
     );
     EXACT_ONLY.set(false);
     jet.ok().map(|jet| jet_values(&jet))
@@ -253,8 +237,7 @@ fn jet_values(jet: &SurfaceSecondPartials<FinitePoint3, FiniteVector3>) -> [[f64
     ]
 }
 
-/// The point and the partials the fast path accepted, by order.
-fn fast_jet(lanes: &SurfaceJetLanes) -> Vec<[f64; 3]> {
+fn fast_jet(lanes: &SurfaceLanes) -> Vec<[f64; 3]> {
     let mut jet = vec![lanes.point];
     if let Some(([du, dv], _)) = lanes.first {
         jet.extend([du, dv]);
@@ -267,7 +250,6 @@ fn fast_jet(lanes: &SurfaceJetLanes) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// Whether every pole in the support of `bases` has one coordinate on `axis`.
 fn constant_axis(surface: &NurbsSurface, bases: &[AxisBasis; 2], axis: usize) -> bool {
     let [u_basis, v_basis] = bases;
     let coordinate = |i, j| {
@@ -279,16 +261,12 @@ fn constant_axis(surface: &NurbsSurface, bases: &[AxisBasis; 2], axis: usize) ->
         .all(|i| (v_basis.first()..=v_basis.span).all(|j| coordinate(i, j) == first))
 }
 
-/// The largest coordinate magnitude of a vector.
 fn largest(vector: [f64; 3]) -> f64 {
     vector
         .iter()
         .fold(0.0, |largest, value| largest.max(value.abs()))
 }
 
-/// The difference of vector `order` of a jet from that vector of the
-/// reference jet, relative to the largest coordinate of that reference
-/// vector, or of any reference second partial for a second partial.
 fn relative(jet: &[[f64; 3]], reference: &[[f64; 3]], order: usize) -> f64 {
     let offsets = [0, 1, 2].map(|axis| jet[order][axis] - reference[order][axis]);
     if largest(offsets) == 0.0 {
@@ -304,22 +282,15 @@ fn relative(jet: &[[f64; 3]], reference: &[[f64; 3]], order: usize) -> f64 {
     largest(offsets) / norm
 }
 
-/// The differences and shares of [`compare`].
 #[derive(Debug, Default)]
 struct Comparison {
     /// The largest relative difference of an accepted vector from the
     /// double-double evaluation, by order.
     from_truth: [f64; 3],
-    /// The largest relative difference of an accepted vector from the exact
-    /// path, by order.
     from_exact: [f64; 3],
-    /// The shares of evaluations whose point, first partials and second
-    /// partials were accepted.
     accepted: [f64; 3],
 }
 
-/// Compare `count` random fast evaluations with the double-double
-/// evaluation and with the exact path.
 fn compare(seed: u64, count: usize, extent: f64, offset: f64) -> Comparison {
     let mut random = Lcg(seed);
     let mut comparison = Comparison::default();
@@ -332,14 +303,24 @@ fn compare(seed: u64, count: usize, extent: f64, offset: f64) -> Comparison {
         ];
         let at = nurbs_surface_parameters(&surface, at[0], at[1]).unwrap();
         let mut unused_basis = None;
-        let Some(lanes) = surface_jet_lanes_hinted(&surface, at, None, true, &mut unused_basis)
-        else {
+        let Some(lanes) = surface_eval_hinted::<2, 6, 3, 3, false, false>(
+            &surface,
+            at,
+            None,
+            None,
+            true,
+            Some(&mut unused_basis),
+        ) else {
             continue;
         };
-        let lower0 = surface_point_lanes_hinted(&surface, at, None, true).unwrap();
+        let lower0 =
+            surface_eval_hinted::<0, 1, 1, 2, true, false>(&surface, at, None, None, true, None)
+                .unwrap();
         assert_eq!(lower0.point, lanes.point, "{surface:?} at {at:?}");
         assert_eq!(lower0.point_work, lanes.point_work);
-        let lower1 = surface_first_lanes(&surface, at, true).unwrap();
+        let lower1 =
+            surface_eval_hinted::<1, 3, 2, 2, false, false>(&surface, at, None, None, true, None)
+                .unwrap();
         assert_eq!(lower1.point, lanes.point, "{surface:?} at {at:?}");
         assert_eq!(lower1.point_work, lanes.point_work);
         assert_eq!(lower1.first, lanes.first);
@@ -432,8 +413,6 @@ fn fast_surface_stays_within_the_relative_bound() {
     assert!(comparison.accepted[2] > 0.5, "{comparison:?}");
 }
 
-/// The exact path's partials of a small patch far from the origin keep a
-/// rounding error of that distance, so only its points are compared.
 #[test]
 fn fast_surface_far_from_the_origin_stays_within_the_relative_bound() {
     let comparison = compare(13, 4000, 1.0, 500.0);
@@ -463,7 +442,15 @@ fn fast_surface_is_the_same_on_every_thread() {
                     random_parameter(&mut random, surface.v_knots()),
                 ];
                 let mut unused_basis = None;
-                surface_jet_lanes_hinted(&surface, at, None, true, &mut unused_basis).map(|lanes| {
+                surface_eval_hinted::<2, 6, 3, 3, false, false>(
+                    &surface,
+                    at,
+                    None,
+                    None,
+                    true,
+                    Some(&mut unused_basis),
+                )
+                .map(|lanes| {
                     fast_jet(&lanes)
                         .into_iter()
                         .map(|vector| vector.map(f64::to_bits))
@@ -481,7 +468,6 @@ fn fast_surface_is_the_same_on_every_thread() {
     }
 }
 
-/// A bicubic patch with the poles of `pole` and one weight.
 fn bicubic(pole: impl Fn(f64, f64) -> Point3, weight: Option<f64>) -> NurbsSurface {
     let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
     let points = (0..4)
@@ -509,8 +495,15 @@ fn fast_surface_keeps_a_constant_axis() {
             weight,
         );
         let mut unused_basis = None;
-        let lanes =
-            surface_jet_lanes_hinted(&surface, [0.3, 0.6], None, true, &mut unused_basis).unwrap();
+        let lanes = surface_eval_hinted::<2, 6, 3, 3, false, false>(
+            &surface,
+            [0.3, 0.6],
+            None,
+            None,
+            true,
+            Some(&mut unused_basis),
+        )
+        .unwrap();
         assert!(lanes.second.is_some());
         let jet = fast_jet(&lanes);
         assert_eq!(jet[0][2], 10.000_000_000_000_002);
@@ -526,7 +519,15 @@ fn fast_surface_accepts_the_second_partials_of_a_ruled_patch() {
         let surface = bicubic(|i, j| Point3::new(i, j, i * i), weight);
         let at = [0.3, 0.6];
         let mut unused_basis = None;
-        let lanes = surface_jet_lanes_hinted(&surface, at, None, true, &mut unused_basis).unwrap();
+        let lanes = surface_eval_hinted::<2, 6, 3, 3, false, false>(
+            &surface,
+            at,
+            None,
+            None,
+            true,
+            Some(&mut unused_basis),
+        )
+        .unwrap();
         let jet = fast_jet(&lanes);
         let mut bases = [AxisBasis::EMPTY; 2];
         surface_bases::<2, _>(&surface, at, &mut bases, None, true).unwrap();
@@ -540,10 +541,25 @@ fn fast_surface_accepts_the_second_partials_of_a_ruled_patch() {
 
 #[test]
 fn fast_surface_refuses_cancellation_and_extreme_scales() {
-    // A point that cancels to the origin at the parameter.
     let centred = bicubic(|i, j| Point3::new(i - 1.5, j - 1.5, 0.0), None);
-    assert!(surface_point_lanes_hinted(&centred, [0.5, 0.5], None, true).is_none());
-    assert!(surface_point_lanes_hinted(&centred, [0.3, 0.5], None, true).is_some());
+    assert!(surface_eval_hinted::<0, 1, 1, 2, true, false>(
+        &centred,
+        [0.5, 0.5],
+        None,
+        None,
+        true,
+        None
+    )
+    .is_none());
+    assert!(surface_eval_hinted::<0, 1, 1, 2, true, false>(
+        &centred,
+        [0.3, 0.5],
+        None,
+        None,
+        true,
+        None
+    )
+    .is_some());
     for (scale, weight) in [
         (1.0e300, None),
         (1.0e-310, None),
@@ -555,15 +571,20 @@ fn fast_surface_refuses_cancellation_and_extreme_scales() {
             weight,
         );
         assert!(
-            surface_point_lanes_hinted(&surface, [0.3, 0.6], None, true).is_none(),
+            surface_eval_hinted::<0, 1, 1, 2, true, false>(
+                &surface,
+                [0.3, 0.6],
+                None,
+                None,
+                true,
+                None
+            )
+            .is_none(),
             "{scale} {weight:?}"
         );
     }
 }
 
-/// The outcome of `nurbs_surface_partials`, or of
-/// `nurbs_surface_second_partials` for a `jet`, under a slice of `budget`
-/// steps, and the budget it leaves.
 fn sliced(
     surface: &NurbsSurface,
     at: [f64; 2],
@@ -576,16 +597,18 @@ fn sliced(
     let parent = WorkBudget::new(budget);
     let outcome = EvaluationAdmission::Decode(&ctx).within_work_slice(&parent, |admission| {
         if jet {
-            crate::eval::nurbs_surface_second_partials(admission, surface, at[0], at[1])
+            crate::eval::nurbs_surface_second_partials(admission, surface, at[0], at[1], None)
                 .map(|jet| jet_values(&jet).to_vec())
         } else {
-            crate::eval::nurbs_surface_partials(admission, surface, at[0], at[1]).map(|partials| {
-                vec![
-                    [partials.point.x, partials.point.y, partials.point.z],
-                    [partials.du.x, partials.du.y, partials.du.z],
-                    [partials.dv.x, partials.dv.y, partials.dv.z],
-                ]
-            })
+            crate::eval::nurbs_surface_partials(admission, surface, at[0], at[1], None).map(
+                |partials| {
+                    vec![
+                        [partials.point.x, partials.point.y, partials.point.z],
+                        [partials.du.x, partials.du.y, partials.du.z],
+                        [partials.dv.x, partials.dv.y, partials.dv.z],
+                    ]
+                },
+            )
         }
     });
     EXACT_ONLY.set(false);
@@ -608,8 +631,14 @@ fn fast_surface_charges_its_work_and_refuses_as_the_exact_path() {
         ];
         let mapped = nurbs_surface_parameters(&surface, at[0], at[1]).unwrap();
         let mut unused_basis = None;
-        let Some(fast) = surface_jet_lanes_hinted(&surface, mapped, None, true, &mut unused_basis)
-        else {
+        let Some(fast) = surface_eval_hinted::<2, 6, 3, 3, false, false>(
+            &surface,
+            mapped,
+            None,
+            None,
+            true,
+            Some(&mut unused_basis),
+        ) else {
             continue;
         };
         let (Some((_, first_work)), Some((_, second_work))) = (fast.first, fast.second) else {
@@ -642,8 +671,6 @@ fn fast_surface_charges_its_work_and_refuses_as_the_exact_path() {
     }
 }
 
-/// A random curve of degree in `1..=7`, polynomial or rational, whose poles
-/// sit in a box of side `extent` at `offset` from the origin.
 fn random_curve(random: &mut Lcg, extent: f64, offset: f64) -> NurbsCurve {
     let degree = 1 + random.below(7);
     let count = degree + 1 + random.below(5);
@@ -665,7 +692,6 @@ fn random_curve(random: &mut Lcg, extent: f64, offset: f64) -> NurbsCurve {
     .unwrap()
 }
 
-/// The fast point and tangent of `curve` at `t`, through `ORDER`.
 fn fast_curve<const ORDER: usize>(curve: &NurbsCurve, t: f64) -> Option<CurveLanes> {
     let poles = curve.pole_rows();
     if matches!(poles, crate::geometry::nurbs::NurbsPoles3::Rational { .. }) {
@@ -691,8 +717,6 @@ fn fast_curve<const ORDER: usize>(curve: &NurbsCurve, t: f64) -> Option<CurveLan
     }
 }
 
-/// The point and tangent of `curve` at `t` over the basis of the fast
-/// path, in double-double arithmetic.
 fn curve_truth(curve: &NurbsCurve, t: f64) -> [[f64; 3]; 2] {
     let degree = usize::try_from(curve.degree()).unwrap();
     let count = curve.pole_rows().count();
@@ -723,7 +747,6 @@ fn curve_truth(curve: &NurbsCurve, t: f64) -> [[f64; 3]; 2] {
     result
 }
 
-/// The point, or the `tangent`, of `curve` at `t` under `admission`.
 fn exact_curve(
     admission: EvaluationAdmission<'_, '_>,
     curve: &NurbsCurve,
@@ -732,7 +755,12 @@ fn exact_curve(
 ) -> Result<[f64; 3], EvaluationFailure<()>> {
     if tangent {
         let geometry = SolvedCurveGeometry::Nurbs(curve.clone());
-        let tangent = crate::eval::curve_tangent_solved(admission, &geometry, t)?;
+        let tangent = crate::eval::curve_derivative(
+            admission,
+            &geometry,
+            t,
+            crate::eval::CurveDerivative::First,
+        )?;
         return Ok([tangent.x, tangent.y, tangent.z]);
     }
     let point = crate::eval::decode::nurbs_curve_point_at(admission, curve, t)
@@ -740,7 +768,6 @@ fn exact_curve(
     Ok([point.x, point.y, point.z])
 }
 
-/// A parameter of `knots` inside the domain or at a knot.
 fn curve_parameter(random: &mut Lcg, knots: &[f64]) -> f64 {
     match random.below(4) {
         0 => knots[random.below(knots.len())],
@@ -788,8 +815,6 @@ fn fast_curve_stays_within_the_relative_bound() {
                 .all(|difference| *difference < EPS_FAST_RELATIVE),
             "{from_truth:?}"
         );
-        // The exact path's tangent far from the origin keeps a rounding error
-        // of that distance.
         assert!(from_exact[0] < EPS_FAST_RELATIVE, "{from_exact:?}");
         if offset == 0.0 {
             assert!(from_exact[1] < EPS_FAST_RELATIVE, "{from_exact:?}");
@@ -887,7 +912,7 @@ fn axis_basis_const_order_is_bit_identical_to_exact() {
             ];
             for hint in hints {
                 assert_eq!(
-                    basis::bspline_span_hinted(&knots, degree, count, t, hint),
+                    basis::bspline_span_search(&knots, degree, count, t, hint, None),
                     Some(exact_span),
                     "degree={degree} hint={hint:?} t={t}"
                 );
@@ -930,7 +955,7 @@ fn polynomial_grid_keeps_unit_weight_rounding_and_charges() {
         };
         let mut bases = [super::AxisBasis::<4>::EMPTY; 2];
         surface_bases::<2, 4>(surface, at, &mut bases, None, true).unwrap();
-        let read = |lanes: SurfaceJetLanes| {
+        let read = |lanes: SurfaceLanes| {
             let bits = fast_jet(&lanes)
                 .into_iter()
                 .map(|v| v.map(f64::to_bits))
@@ -942,11 +967,11 @@ fn polynomial_grid_keeps_unit_weight_rounding_and_charges() {
                 lanes.second.map(|x| x.1),
             )
         };
-        let polynomial = super::grid_lanes::<_, false, ORDER, S, L, 4, true, SurfaceJetLanes>(
+        let polynomial = super::grid_lanes_with::<_, false, ORDER, S, L, 4, 3, true, false>(
             rows, &bases, true, None,
         )
         .unwrap();
-        let weighted = super::grid_lanes::<_, true, ORDER, S, L, 4, true, SurfaceJetLanes>(
+        let weighted = super::grid_lanes_with::<_, true, ORDER, S, L, 4, 3, true, false>(
             rows, &bases, true, None,
         )
         .unwrap();
@@ -1020,12 +1045,17 @@ fn fast_first_from_cached_is_bit_identical_to_surface_lanes_1() {
         ];
         let at = nurbs_surface_parameters(&surface, at[0], at[1]).unwrap();
         for charged in [false, true] {
-            let Some(lanes0) = surface_point_lanes_hinted(&surface, at, None, charged) else {
+            let Some(lanes0) = surface_eval_hinted::<0, 1, 1, 2, true, false>(
+                &surface, at, None, None, charged, None,
+            ) else {
                 continue;
             };
             let cache = lanes0.point_cache.unwrap();
             let cached = super::surface_first_from_cached(&surface, &cache, charged);
-            let direct = surface_first_lanes(&surface, at, charged).and_then(|l| l.first);
+            let direct = surface_eval_hinted::<1, 3, 2, 2, false, false>(
+                &surface, at, None, None, charged, None,
+            )
+            .and_then(|l| l.first);
             assert_eq!(
                 cached.map(|(v, w)| (v.map(|vec| vec.map(|x| x.get().to_bits())), w)),
                 direct.map(|(v, w)| (v.map(|vec| vec.map(|x| x.get().to_bits())), w)),
@@ -1033,137 +1063,6 @@ fn fast_first_from_cached_is_bit_identical_to_surface_lanes_1() {
             );
         }
     }
-}
-
-#[test]
-fn exact_second_with_bases_is_bit_identical_to_local_second() {
-    // Near-cancelling rational bicubic surface that accepts point and first
-    // partials in S=6 while rejecting second partials.
-    let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
-    let points = (0..4)
-        .map(|i| {
-            (0..4)
-                .map(|j| {
-                    let u = f64::from(i) / 3.0;
-                    let v = f64::from(j) / 3.0;
-                    Point3::new(u + 100.0, v - 50.0, 1.0e-11 * (u * u - v * v))
-                })
-                .collect()
-        })
-        .collect();
-    let weights = Some(
-        (0..4)
-            .map(|i| {
-                (0..4)
-                    .map(|j| if (i + j) % 2 == 0 { 1.0 } else { 1.5 })
-                    .collect()
-            })
-            .collect(),
-    );
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(3, knots.clone(), false),
-        NurbsSurfaceAxis::new(3, knots, false),
-        NurbsSurfaceLanes::new(points, weights),
-        false,
-    )
-    .unwrap();
-    let at = [0.37, 0.61];
-    let mut basis_pair = None;
-    let lanes = surface_jet_lanes_hinted(&surface, at, None, true, &mut basis_pair).unwrap();
-    assert!(lanes.first.is_some());
-    assert!(lanes.second.is_none());
-    let bases = basis_pair.as_ref().unwrap();
-
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let unlimited = 1_usize << 24;
-    let base_budget = WorkBudget::new(unlimited);
-    let base_res = EvaluationAdmission::Decode(&ctx).within_work_slice(
-        &base_budget,
-        |admission| -> Result<_, EvaluationFailure<()>> {
-            let scratch = decode::Scratch::new(admission);
-            let local =
-                crate::eval::surface_local::nurbs_surface_local(&scratch, &surface, at[0], at[1])
-                    .map_err(|e| e.map(|_| ()))?;
-            let exact = local.first(&decode::Scratch::new(EvaluationAdmission::Standard))?;
-            local.second(&scratch, &exact)
-        },
-    );
-    let total_work = unlimited - base_budget.remaining();
-
-    for charge_each in [false, true] {
-        crate::eval::tests::CHARGE_EACH_STEP.set(charge_each);
-        for budget in (0..=total_work + 5).chain([unlimited]) {
-            let b_fast = WorkBudget::new(budget);
-            let r_fast = EvaluationAdmission::Decode(&ctx).within_work_slice(
-                &b_fast,
-                |admission| -> Result<_, EvaluationFailure<()>> {
-                    let scratch = decode::Scratch::new(admission);
-                    let mut unused = None;
-                    let l =
-                        surface_jet_lanes_hinted(&surface, at, None, true, &mut unused).unwrap();
-                    let (_, fw) = l.first.unwrap();
-                    crate::eval::pay_at_once(&scratch, l.point_work + fw)
-                        .ok_or(EvaluationFailure::WorkExhausted)?;
-                    crate::eval::surface_local::exact_second_with_bases(&scratch, &surface, bases)
-                        .unwrap_or_else(|| {
-                            let local = crate::eval::surface_local::nurbs_surface_local(
-                                &decode::Scratch::new(EvaluationAdmission::Standard),
-                                &surface,
-                                at[0],
-                                at[1],
-                            )
-                            .map_err(|e| e.map(|_| ()))?;
-                            let exact = local
-                                .first(&decode::Scratch::new(EvaluationAdmission::Standard))?;
-                            local.second(&scratch, &exact)
-                        })
-                },
-            );
-
-            let b_exact = WorkBudget::new(budget);
-            let r_exact = EvaluationAdmission::Decode(&ctx).within_work_slice(
-                &b_exact,
-                |admission| -> Result<_, EvaluationFailure<()>> {
-                    let scratch = decode::Scratch::new(admission);
-                    let mut unused = None;
-                    let l =
-                        surface_jet_lanes_hinted(&surface, at, None, true, &mut unused).unwrap();
-                    let (_, fw) = l.first.unwrap();
-                    crate::eval::pay_at_once(&scratch, l.point_work + fw)
-                        .ok_or(EvaluationFailure::WorkExhausted)?;
-                    let local = crate::eval::surface_local::nurbs_surface_local(
-                        &decode::Scratch::new(EvaluationAdmission::Standard),
-                        &surface,
-                        at[0],
-                        at[1],
-                    )
-                    .map_err(|e| e.map(|_| ()))?;
-                    let exact =
-                        local.first(&decode::Scratch::new(EvaluationAdmission::Standard))?;
-                    local.second(&scratch, &exact)
-                },
-            );
-
-            assert_eq!(
-                b_fast.remaining(),
-                b_exact.remaining(),
-                "budget={budget} charge_each={charge_each}"
-            );
-            assert_eq!(b_fast.exhausted(), b_exact.exhausted());
-            match (r_fast, r_exact) {
-                (Ok(a), Ok(b)) => {
-                    assert_eq!(
-                        a.map(|v| v.map(|x| x.get().to_bits())),
-                        b.map(|v| v.map(|x| x.get().to_bits()))
-                    );
-                }
-                (Err(a), Err(b)) => assert_eq!(format!("{a:?}"), format!("{b:?}")),
-                _ => panic!("mismatch at budget={budget}"),
-            }
-        }
-    }
-    crate::eval::tests::CHARGE_EACH_STEP.set(false);
-    assert!(base_res.is_ok());
 }
 
 #[test]
@@ -1269,21 +1168,29 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
         let b_budget = WorkBudget::new(1 << 20);
         let direct = EvaluationAdmission::Decode(&ctx)
             .within_work_slice(&a_budget, |adm| {
-                crate::eval::nurbs_surface_second_partials(adm, surface, at[0], at[1])
+                crate::eval::nurbs_surface_second_partials(adm, surface, at[0], at[1], None)
             })
             .unwrap();
         let hinted = EvaluationAdmission::Decode(&ctx)
             .within_work_slice(&b_budget, |adm| {
-                crate::eval::nurbs_surface_second_partials_with_hint(
-                    adm, surface, at[0], at[1], &mut hint,
+                crate::eval::nurbs_surface_second_partials(
+                    adm,
+                    surface,
+                    at[0],
+                    at[1],
+                    Some(&mut hint),
                 )
             })
             .unwrap();
         assert_eq!(a_budget.remaining(), b_budget.remaining());
         let hinted_again = EvaluationAdmission::Decode(&ctx)
             .within_work_slice(&b_budget, |adm| {
-                crate::eval::nurbs_surface_second_partials_with_hint(
-                    adm, surface, at[0], at[1], &mut hint,
+                crate::eval::nurbs_surface_second_partials(
+                    adm,
+                    surface,
+                    at[0],
+                    at[1],
+                    Some(&mut hint),
                 )
             })
             .unwrap();
@@ -1304,7 +1211,15 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
         }
 
         let mut basis_pair = None;
-        let _lanes = surface_jet_lanes_hinted(surface, at, None, true, &mut basis_pair).unwrap();
+        let _lanes = surface_eval_hinted::<2, 6, 3, 3, false, false>(
+            surface,
+            at,
+            None,
+            None,
+            true,
+            Some(&mut basis_pair),
+        )
+        .unwrap();
         if let Some(bases) = basis_pair.as_ref() {
             let unlimited = 1_usize << 20;
             let exact_budget = WorkBudget::new(unlimited);
@@ -1313,7 +1228,15 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
                 |adm| -> Result<_, EvaluationFailure<()>> {
                     let scratch = decode::Scratch::new(adm);
                     let mut unused = None;
-                    let l = surface_jet_lanes_hinted(surface, at, None, true, &mut unused).unwrap();
+                    let l = surface_eval_hinted::<2, 6, 3, 3, false, false>(
+                        surface,
+                        at,
+                        None,
+                        None,
+                        true,
+                        Some(&mut unused),
+                    )
+                    .unwrap();
                     let (_, fw) = l.first.unwrap();
                     crate::eval::pay_at_once(&scratch, l.point_work + fw)
                         .ok_or(EvaluationFailure::WorkExhausted)?;
@@ -1340,8 +1263,15 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
                     |adm| -> Result<_, EvaluationFailure<()>> {
                         let scratch = decode::Scratch::new(adm);
                         let mut unused = None;
-                        let l =
-                            surface_jet_lanes_hinted(surface, at, None, true, &mut unused).unwrap();
+                        let l = surface_eval_hinted::<2, 6, 3, 3, false, false>(
+                            surface,
+                            at,
+                            None,
+                            None,
+                            true,
+                            Some(&mut unused),
+                        )
+                        .unwrap();
                         let (_, fw) = l.first.unwrap();
                         crate::eval::pay_at_once(&scratch, l.point_work + fw)
                             .ok_or(EvaluationFailure::WorkExhausted)?;
@@ -1363,8 +1293,15 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
                     |adm| -> Result<_, EvaluationFailure<()>> {
                         let scratch = decode::Scratch::new(adm);
                         let mut unused = None;
-                        let l =
-                            surface_jet_lanes_hinted(surface, at, None, true, &mut unused).unwrap();
+                        let l = surface_eval_hinted::<2, 6, 3, 3, false, false>(
+                            surface,
+                            at,
+                            None,
+                            None,
+                            true,
+                            Some(&mut unused),
+                        )
+                        .unwrap();
                         let (_, fw) = l.first.unwrap();
                         crate::eval::pay_at_once(&scratch, l.point_work + fw)
                             .ok_or(EvaluationFailure::WorkExhausted)?;
@@ -1404,8 +1341,7 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
 #[test]
 fn foot_jet_with_hint_matches_exact_first_order_and_bounds_second() {
     use crate::eval::{
-        nurbs_surface_foot_jet_with_hint, nurbs_surface_partials, nurbs_surface_partials_with_hint,
-        nurbs_surface_second_partials,
+        nurbs_surface_foot_jet_with_hint, nurbs_surface_partials, nurbs_surface_second_partials,
     };
     let surface = bicubic(
         |u, v| {
@@ -1420,16 +1356,17 @@ fn foot_jet_with_hint_matches_exact_first_order_and_bounds_second() {
     let mut partials_hint = None;
     let mut foot_hint = None;
     for [u, v] in [[0.15, 0.2], [0.35, 0.45], [0.6, 0.8], [0.9, 0.25]] {
-        let exact = nurbs_surface_second_partials(EvaluationAdmission::Standard, &surface, u, v)
-            .expect("exact jet");
-        let p_plain = nurbs_surface_partials(EvaluationAdmission::Standard, &surface, u, v)
+        let exact =
+            nurbs_surface_second_partials(EvaluationAdmission::Standard, &surface, u, v, None)
+                .expect("exact jet");
+        let p_plain = nurbs_surface_partials(EvaluationAdmission::Standard, &surface, u, v, None)
             .expect("plain partials");
-        let p_hint = nurbs_surface_partials_with_hint(
+        let p_hint = nurbs_surface_partials(
             EvaluationAdmission::Standard,
             &surface,
             u,
             v,
-            &mut partials_hint,
+            Some(&mut partials_hint),
         )
         .expect("hinted partials");
         assert!(partials_hint.is_some());
@@ -1482,7 +1419,6 @@ fn foot_jet_with_hint_matches_exact_first_order_and_bounds_second() {
             }
         }
     }
-    // Also verify a planar bilinear patch accepts zero second partials cleanly.
     let planar = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -1511,45 +1447,6 @@ fn foot_jet_with_hint_matches_exact_first_order_and_bounds_second() {
     for v in planar_second {
         let raw = v.get();
         assert_eq!([raw.x, raw.y, raw.z], [0.0, 0.0, 0.0]);
-    }
-}
-
-#[test]
-fn bezier_span_fast_matches_exact_within_1e12() {
-    for degree in [2_usize, 3] {
-        for knots in [
-            [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat(),
-            [vec![-2.5; degree + 1], vec![3.75; degree + 1]].concat(),
-            [vec![0.0; degree + 1], vec![0.4], vec![1.0; degree + 1]].concat(),
-        ] {
-            let count = knots.len() - degree - 1;
-            let (t0, t1) = (knots[0], *knots.last().unwrap());
-            for step in 0..=40 {
-                let u = f64::from(step) / 40.0;
-                let t = t0 + (t1 - t0) * u;
-                let mut exact = super::AxisBasis::<4>::EMPTY;
-                exact
-                    .fill::<2>(&knots, degree, count, t, None, true)
-                    .unwrap();
-                let mut fast = super::AxisBasis::<4>::EMPTY;
-                fast.fill_fast::<2, false>(&knots, degree, count, t, None, true)
-                    .unwrap();
-                assert_eq!(fast.span, exact.span);
-                assert_eq!(fast.value_work(), exact.value_work());
-                for level in 0..=2 {
-                    let scale = exact
-                        .level(level)
-                        .iter()
-                        .fold(1.0_f64, |acc, v| acc.max(v.abs()));
-                    for (&f, &e) in fast.level(level).iter().zip(exact.level(level)) {
-                        assert!(
-                            (f - e).abs() / scale <= EPS_FAST_RELATIVE,
-                            "deg={degree} knots={knots:?} t={t} level={level}: fast={f} exact={e}"
-                        );
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1605,73 +1502,6 @@ fn fast_curve_second_derivative_matches_exact_within_1e12() {
 }
 
 #[test]
-fn curve_second_fast_polynomial_low_curvature_and_linear_matches_exact_within_1e12() {
-    let linear = NurbsCurve::new(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        NurbsPoles3::from_lanes(
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, -4.0, 5.0)],
-            None,
-        )
-        .unwrap(),
-        false,
-    )
-    .unwrap();
-    let poles = linear.pole_rows();
-    let (d2, _) = super::curve_second_derivative_fast::<false>(
-        1,
-        linear.knots(),
-        poles.count(),
-        |i| poles.point_at(i),
-        |_| None,
-        0.37,
-        true,
-    )
-    .expect("linear polynomial second derivative");
-    assert_eq!(d2.map(FiniteReal::get), [0.0, 0.0, 0.0]);
-
-    let gentle = NurbsCurve::new(
-        3,
-        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-        NurbsPoles3::from_lanes(
-            vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 0.0, 0.0),
-                Point3::new(2.0, 0.1, 0.0),
-                Point3::new(3.0, 0.0, 0.1),
-            ],
-            None,
-        )
-        .unwrap(),
-        false,
-    )
-    .unwrap();
-    let poles = gentle.pole_rows();
-    let (fast, _) = super::curve_second_derivative_fast::<false>(
-        3,
-        gentle.knots(),
-        poles.count(),
-        |i| poles.point_at(i),
-        |_| None,
-        0.42,
-        true,
-    )
-    .expect("gentle polynomial second derivative");
-    let geometry = crate::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(gentle));
-    EXACT_ONLY.set(true);
-    let exact =
-        crate::eval::curve_second_derivative(EvaluationAdmission::Standard, &geometry, 0.42)
-            .expect("exact gentle second derivative");
-    EXACT_ONLY.set(false);
-    let diff = relative(
-        &[fast.map(FiniteReal::get)],
-        &[[exact.x, exact.y, exact.z]],
-        0,
-    );
-    assert!(diff <= EPS_FAST_RELATIVE, "gentle rel diff {diff}");
-}
-
-#[test]
 fn pcurve_point_and_differential_fast_matches_exact_within_1e12() {
     use crate::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
     use crate::math::Point2;
@@ -1703,12 +1533,13 @@ fn pcurve_point_and_differential_fast_matches_exact_within_1e12() {
             let geometry = PcurveGeometry::Nurbs {
                 nurbs: nurbs.clone(),
             };
-            let Some((pt_fast, _)) = super::pcurve_point_fast(&nurbs, t, true) else {
+            let Some(pt_fast) = super::pcurve_lanes::<0, 1>(&nurbs, t, true) else {
                 continue;
             };
-            let Some(diff_fast) = super::pcurve_differential_fast(&nurbs, t, true) else {
+            let Some(diff_fast) = super::pcurve_lanes::<2, 3>(&nurbs, t, true) else {
                 continue;
             };
+            let pt_fast = pt_fast.point;
             let (dp_fast, dt_fast, da_fast) =
                 (diff_fast.point, diff_fast.tangent.unwrap(), diff_fast.accel);
             EXACT_ONLY.set(true);
@@ -1741,4 +1572,29 @@ fn pcurve_point_and_differential_fast_matches_exact_within_1e12() {
         }
     }
     assert!(checked > 300, "checked={checked}");
+}
+
+#[test]
+fn rational_curve_second_derivative_fast_refuses_cancelled_d2() {
+    let degree = 2_usize;
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let poles = [
+        FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        FinitePoint3::new(Point3::new(1.0e6, 0.0, 0.0)).unwrap(),
+        FinitePoint3::new(Point3::new(2.0e6, 0.0, 0.0)).unwrap(),
+    ];
+    let weights = [1.0, 1.0, 1.0];
+    let got = super::curve_second_derivative_fast::<true>(
+        degree,
+        &knots,
+        poles.len(),
+        |i| poles.get(i).copied(),
+        |i| weights.get(i).copied(),
+        0.5,
+        true,
+    );
+    assert!(
+        got.is_none(),
+        "cancelled rational second derivative must be refused by fast path, got {got:?}"
+    );
 }

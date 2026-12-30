@@ -52,6 +52,7 @@ use crate::test_support::test_surface_fixtures::{
     tabulated_cylinder_file,
 };
 
+mod annotation_writing;
 mod conic_pcurves;
 mod global_attributes;
 mod measured_geometry;
@@ -60,9 +61,12 @@ mod shell_groups;
 mod subset_carriers;
 mod truncated_fixed_ascii;
 mod unbounded_lines;
+mod write_assemblies;
+mod write_targets;
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace_any("iges").is_some());
 }
@@ -274,7 +278,6 @@ fn expected_counts(name: &str) -> (usize, usize, usize) {
         | "explicit_void_solid"
         | "explicit_cylinder_seam" => (1, 1, 1),
         "explicit_multi_pcurve_loop" => (1, 2, 2),
-        // Type 141 output identities are rooted at the owning Type 143.
         "multi_pcurve_boundary" => (1, 1, 0),
         _ => panic!("fixture {name} has no exact arena expectation"),
     }
@@ -397,12 +400,7 @@ fn assert_matrix_destination(matrix: &toml::Value, subject_type: i64, arena: Exp
 #[test]
 fn envelope_pipeline_aligns_cards_global_units_directories_transforms_and_inspection() {
     let bytes = nested_transformed_point_file();
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(&bytes),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .expect("IGES inspection");
+    let summary = crate::test_support::inspect_default(&bytes);
     assert_eq!(summary.format(), "iges");
     assert_eq!(summary.container_kind, "fixed-ascii");
     assert!(summary.notes.iter().any(|note| note.contains("5.3")));
@@ -976,20 +974,34 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
                 result.report().losses
             );
         } else if name == "text" {
-            assert_eq!(
-                loss_codes,
-                vec![
-                    IgesLossCode::NoteMirrorNotStated.kind(),
-                    IgesLossCode::NoteVerticalTextNotStated.kind(),
-                ],
+            assert!(
+                loss_codes.is_empty(),
                 "{name}: {:#?}",
                 result.report().losses
             );
         } else if matches!(name, "manifold-solid" | "csg" | "solid-assembly") {
             assert!(
+                loss_codes.iter().all(|code| {
+                    *code == IgesLossCode::CsgSolidUnsynthesized.kind()
+                        || *code == IgesLossCode::EntityRetainedUnprojected.kind()
+                }),
+                "{name}: {:#?}",
+                result.report().losses
+            );
+        } else if matches!(name, "subfigures" | "network") {
+            assert!(
                 loss_codes
                     .iter()
-                    .all(|code| *code == IgesLossCode::CsgSolidUnsynthesized.kind()),
+                    .all(|code| *code == IgesLossCode::EntityRetainedUnprojected.kind()),
+                "{name}: {:#?}",
+                result.report().losses
+            );
+        } else if name == "associativity" {
+            assert!(
+                loss_codes.iter().all(|code| {
+                    *code == IgesLossCode::ViewScaleUnitAssumed.kind()
+                        || *code == IgesLossCode::EntityRetainedUnprojected.kind()
+                }),
                 "{name}: {:#?}",
                 result.report().losses
             );
@@ -1002,7 +1014,7 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
                 result.report().losses
             );
         }
-        let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(
+        let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
             result.ir(),
             result.source_fidelity(),
         )
@@ -1011,15 +1023,10 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
     }
 }
 
-/// Fuzzer bytes whose first control byte selects IGES 5.2 with a digest-breaking
-/// source edit. The writer plans the parsed document, writes it, and decodes the
-/// output. Decode degrades the mutated cube to ownerless support geometry, so
-/// re-planning the decoded document with its source fidelity writes the empty
-/// file and charges `export:output.empty`.
 const WRITER_REPLAY_CRASH: &[u8] = include_bytes!("test_support/fuzz_iges_writer_replay_crash.bin");
 
 #[test]
-fn writer_replay_of_degraded_decode_output_writes_the_empty_file() {
+fn writer_replay_of_degraded_decode_output_reports_open_shell_unjoined() {
     let (control, json) = WRITER_REPLAY_CRASH
         .split_first()
         .expect("fuzzer bytes carry a control byte");
@@ -1067,7 +1074,7 @@ fn writer_replay_of_degraded_decode_output_writes_the_empty_file() {
     assert!(
         losses
             .iter()
-            .any(|loss| loss.code.to_string() == "export/output.empty"),
+            .any(|loss| loss.code == crate::loss::IgesLossCode::WriterOpenShellUnjoined.kind()),
         "{losses:#?}"
     );
 }

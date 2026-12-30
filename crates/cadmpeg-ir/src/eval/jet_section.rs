@@ -9,9 +9,9 @@ use super::{
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
+use crate::scalar::IncreasingParameterInterval;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{FiniteReal, SegmentPosition};
-use crate::topology::IncreasingParameterInterval;
-use crate::units::{FinitePoint3, FiniteVector3};
 
 /// The section between the two rails at one spine parameter.
 #[derive(Debug, Clone, Copy)]
@@ -27,7 +27,6 @@ pub enum RollingBallJetSection {
 pub struct SectionArc {
     center: Point3,
     radius: f64,
-    /// Orthonormal section axes. The first points at the first rail.
     directions: [Vector3; 2],
     angle: f64,
 }
@@ -54,7 +53,6 @@ impl RollingBallJetSection {
         }
     }
 
-    /// Evaluate the section at arc fraction `s`, which may leave `0..=1`.
     pub(super) fn transverse_point(
         &self,
         s: f64,
@@ -93,7 +91,7 @@ pub fn rolling_ball_jet_section(
             .iter()
             .skip(1)
             .take(stations.len() - 2)
-            .any(|station| !matches!(station.multiplicity, 3 | 6))
+            .any(|station| !matches!(station.multiplicity, 1 | 3 | 6))
         || !t.is_finite()
     {
         return Err(no_value);
@@ -187,7 +185,6 @@ pub fn rolling_ball_jet_section(
         fraction,
         span_factors,
     );
-    // An interpolated channel reads NaN only where its value overflowed.
     if !angle.is_finite() {
         return Err(unreached);
     }

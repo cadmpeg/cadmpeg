@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::mesh::DesignRelaxedGuidText;
-use crate::records::recipes::DesignComponentNamingSpace;
 use crate::test_support::origin_types::{component_row, origin_design_types};
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::PrincipalEntity;
@@ -124,12 +124,11 @@ fn multi_component_split_rejects_other_component_or_document_owner() {
 
 fn geometry_split_feature(id: &str, picks: Vec<Picked>) -> Feature {
     Feature {
-        id: FeatureId::mint(id.to_owned()).unwrap(),
-        name: None,
         suppressed: Some(Dimension::Literal(false)),
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Split(Box::new(Split {
-                mode: SplitMode::ByTools {
+        ..Feature::new(
+            FeatureId::mint(id.to_owned()).unwrap(),
+            FeatureDefinition::new(FeatureOperation::Split(Box::new(Split::new(
+                SplitMode::ByTools {
                     targets: None,
                     tools: SplitTool::Geometry {
                         tools: selections::selection(picks).unwrap(),
@@ -140,18 +139,8 @@ fn geometry_split_feature(id: &str, picks: Vec<Picked>) -> Feature {
                         form: Some(PieceForm::Bodies),
                     }),
                 },
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
+            )))),
+        )
     }
 }
 
@@ -192,9 +181,12 @@ fn restate_split_tool_faces_withdraws_only_fully_resolved_non_sketch_tools() {
     };
 
     let note = |fid: &str, group: u32| {
-        F3dLossCode::FeatureSplitToolFaceUnresolved.note(format!(
-            "feature {fid}: tool group {group}: 1 member(s) unresolved."
-        ))
+        let id = FeatureId::mint(fid).unwrap();
+        F3dLossCode::FeatureSplitToolFaceUnresolved
+            .note(format!(
+                "feature {fid}: tool group {group}: 1 member(s) unresolved."
+            ))
+            .about(&id)
     };
     let mut losses = vec![
         note(f1, 10),

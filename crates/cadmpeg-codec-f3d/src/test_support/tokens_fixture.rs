@@ -1,47 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ASM record-token writers for synthetic SMBH fixtures.
 
+use cadmpeg_asm::test_support::tokens;
+
 pub(crate) fn push_u8_string(b: &mut Vec<u8>, s: &str) {
-    let length = u8::try_from(s.len()).expect("test string fits its one-byte length");
-    b.push(0x07);
-    b.push(length);
-    b.extend_from_slice(s.as_bytes());
+    tokens::try_push_u8_string(b, s).expect("test string fits its one-byte length");
 }
 
-pub(crate) fn t_ref(b: &mut Vec<u8>, v: i64) {
-    b.push(0x0c);
-    b.extend_from_slice(&v.to_le_bytes());
-}
-
-pub(crate) fn t_long(b: &mut Vec<u8>, v: i64) {
-    b.push(0x04);
-    b.extend_from_slice(&v.to_le_bytes());
-}
-
-pub(crate) fn t_dbl(b: &mut Vec<u8>, v: f64) {
-    b.push(0x06);
-    b.extend_from_slice(&v.to_le_bytes());
-}
-
-pub(crate) fn t_pos(b: &mut Vec<u8>, p: [f64; 3]) {
-    b.push(0x13);
-    for c in p {
-        b.extend_from_slice(&c.to_le_bytes());
-    }
-}
-
-pub(crate) fn t_vec(b: &mut Vec<u8>, p: [f64; 3]) {
-    b.push(0x14);
-    for c in p {
-        b.extend_from_slice(&c.to_le_bytes());
-    }
-}
+pub(crate) use cadmpeg_asm::test_support::tokens::{t_dbl, t_end, t_long, t_pos, t_ref, t_vec};
 
 pub(crate) fn t_ident(b: &mut Vec<u8>, s: &str) {
-    let length = u8::try_from(s.len()).expect("test identifier fits its one-byte length");
-    b.push(0x0d);
-    b.push(length);
-    b.extend_from_slice(s.as_bytes());
+    tokens::try_t_ident(b, s).expect("test identifier fits its one-byte length");
 }
 
 pub(crate) fn t_u16_string(b: &mut Vec<u8>, value: &str) {
@@ -66,14 +35,7 @@ pub(crate) fn renamed_generated_subtype(mut bytes: Vec<u8>, old: &str, new: &str
 }
 
 pub(crate) fn t_subident(b: &mut Vec<u8>, s: &str) {
-    let length = u8::try_from(s.len()).expect("test subidentifier fits its one-byte length");
-    b.push(0x0e);
-    b.push(length);
-    b.extend_from_slice(s.as_bytes());
-}
-
-pub(crate) fn t_end(b: &mut Vec<u8>) {
-    b.push(0x11);
+    tokens::try_t_subident(b, s).expect("test subidentifier fits its one-byte length");
 }
 
 pub(super) fn t_attribute_base(b: &mut Vec<u8>, next: i64, previous: i64, owner: i64) {
@@ -102,5 +64,3 @@ pub(crate) fn push_tagged_i64(b: &mut Vec<u8>, tag: u8, v: i64) {
     b.push(tag);
     b.extend_from_slice(&v.to_le_bytes());
 }
-
-mod tests;

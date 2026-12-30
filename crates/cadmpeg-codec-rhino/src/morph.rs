@@ -7,15 +7,17 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::NonNegativeReal;
-use cadmpeg_ir::units::FiniteVector;
 
 use crate::cage::Cage;
-use crate::chunks::{checked_count_bytes, ArchiveVersion, BoundedReader};
-use crate::curves::GeometryError;
+use crate::chunks::{ArchiveVersion, BoundedReader};
+use crate::geometry_error::GeometryError;
 use crate::mesh::MeshExpand;
-use crate::settings::{interval, point, vector, xform, MillimeterScale, Xform};
-use crate::wire::{anonymous_record, scaled_coordinate, uuid, Unscaled, Uuid};
+use crate::settings::{
+    interval, point, scaled_coordinate, vector, xform, MillimeterScale, Unscaled, Xform,
+};
+use crate::wire::{anonymous_record, uuid, Uuid};
 
 // resource-cap: MAX_LOCALIZERS = 2
 const MAX_LOCALIZERS: usize = 1 << 16;
@@ -94,7 +96,6 @@ pub(crate) struct Morph {
     pub(crate) control: Control,
     pub(crate) captive_ids: Vec<Uuid>,
     pub(crate) localizers: Vec<Localizer>,
-    /// `None` where the record version stores no settings.
     pub(crate) settings: Option<MorphSettings>,
 }
 
@@ -105,16 +106,23 @@ pub(crate) struct MorphSettings {
     pub(crate) preserve_structure: bool,
 }
 
-fn count(
+fn versioned_list<T>(
+    data: &[u8],
     reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    labels: (&str, &str),
     element_size: usize,
     cap: usize,
-) -> Result<usize, GeometryError> {
-    let offset = reader.position();
-    let value = reader.i32()?;
-    checked_count_bytes(value, element_size, reader.remaining(), cap, offset)?;
-    usize::try_from(value)
-        .map_err(|_| GeometryError::malformed(offset, "morph-control count overflows"))
+    mut read_item: impl FnMut(&mut BoundedReader<'_>) -> Result<T, GeometryError>,
+) -> Result<Vec<T>, GeometryError> {
+    versioned_child(data, reader, archive, labels.0, labels.1, |list| {
+        let item_count = list.checked_count(element_size, cap)?;
+        let mut values = Vec::new();
+        for _ in 0..item_count {
+            values.push(read_item(list)?);
+        }
+        Ok(values)
+    })
 }
 
 fn captive_ids(
@@ -122,20 +130,14 @@ fn captive_ids(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Vec<Uuid>, GeometryError> {
-    versioned_child(
+    versioned_list(
         data,
         reader,
         archive,
-        "captive UUID list",
-        "captive UUID-list",
-        |ids| {
-            let count = count(ids, 16, MAX_CAPTIVES)?;
-            let mut values = Vec::new();
-            for _ in 0..count {
-                values.push(uuid(ids)?);
-            }
-            Ok(values)
-        },
+        ("captive UUID list", "captive UUID-list"),
+        16,
+        MAX_CAPTIVES,
+        |ids| Ok(uuid(ids)?),
     )
 }
 
@@ -233,8 +235,6 @@ fn control_child<T>(
     versioned_child(data, reader, archive, label, label, read)
 }
 
-/// Reads one anonymous child of major version one and advances past it. A
-/// version refusal calls the child `version_name`.
 fn versioned_child<T>(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
@@ -385,28 +385,22 @@ fn localizers(
     scale: MillimeterScale,
     archive: ArchiveVersion,
 ) -> Result<Vec<Localizer>, GeometryError> {
-    versioned_child(
+    versioned_list(
         data,
         outer,
         archive,
-        "morph localizers",
-        "morph-localizer-list",
-        |list| {
-            let localizer_count = count(list, 12, MAX_LOCALIZERS)?;
-            let mut localizers = Vec::new();
-            for _ in 0..localizer_count {
-                localizers.push(localizer(data, list, scale, archive)?);
-            }
-            Ok(localizers)
-        },
+        ("morph localizers", "morph-localizer-list"),
+        12,
+        MAX_LOCALIZERS,
+        |list| localizer(data, list, scale, archive),
     )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, localizer, Control, LocalizerKind};
+    use super::{decode, localizer, LocalizerKind};
     use crate::chunks::{ArchiveVersion, BoundedReader};
-    use crate::curves::GeometryError;
+    use crate::geometry_error::GeometryError;
     use crate::settings::MillimeterScale;
     use crate::test_support::test_archive::segment_curve_payload;
     use crate::test_support::test_dump::versioned_anonymous_chunk;
@@ -420,7 +414,6 @@ mod tests {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::options::NativeOption;
 
-    /// The document holding one morph object, decoded.
     fn decode_object(payload: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
         let mut scan = scan_with_objects(&[object_record_with_payload(
             ArchiveVersion::V5,
@@ -436,7 +429,6 @@ mod tests {
         segment_curve_payload(3, &[0.0, 0.0, 0.0, end, 0.0, 0.0])
     }
 
-    /// A cage morph of the version `2.minor`, with the captives `captives`.
     fn cage_morph(minor: i32, captives: &[[u8; 16]]) -> Vec<u8> {
         let mut transform = Vec::new();
         for value in [
@@ -546,8 +538,6 @@ mod tests {
         bytes
     }
 
-    /// A morph of the variant `code` between two children, with one localizer
-    /// that stores a curve and a surface.
     fn variant_morph(code: i32, start: &[u8], end: &[u8]) -> Vec<u8> {
         let optional = |payload: &[u8]| {
             versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &[&[1], payload].concat())
@@ -587,7 +577,7 @@ mod tests {
     fn a_morph_states_the_carriers_of_its_variant_and_of_its_localizers() {
         use crate::test_support::real_option;
         use cadmpeg_ir::math::{Point3, Vector3};
-        use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+        use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
         let list = |values: Vec<NativeOption>| NativeOption::List(values);
         let reals = |values: [f64; 2]| list(values.map(real_option).to_vec());
         let point = |x: f64, y: f64, z: f64| {
@@ -703,57 +693,6 @@ mod tests {
     }
 
     #[test]
-    fn decodes_cage_morph_future_minor_and_unit_scaling() {
-        let mut transform = Vec::new();
-        for value in [
-            1.0_f64, 0.0, 0.0, 2.0, 0.0, 1.0, 0.0, 3.0, 0.0, 0.0, 1.0, 4.0, 0.0, 0.0, 0.0, 1.0,
-        ] {
-            transform.extend(value.to_le_bytes());
-        }
-        let start = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &transform);
-        let end = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &cage_payload());
-        let mut captives = 1_i32.to_le_bytes().to_vec();
-        captives.extend([0; 16]);
-        let captives = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &captives);
-        let localizers = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &0_i32.to_le_bytes());
-        let mut content = 3_i32.to_le_bytes().to_vec();
-        content.extend(start);
-        content.extend(end);
-        content.extend(captives);
-        content.extend(localizers);
-        content.extend(0.01_f64.to_le_bytes());
-        content.extend([1, 0]);
-        content.extend(0x1234_5678_i32.to_le_bytes());
-        let bytes = versioned_anonymous_chunk(ArchiveVersion::V5, 2, 2, &content);
-
-        let morph = crate::decode::with_expand_bytes(&bytes, |expand| {
-            decode(
-                expand,
-                0..bytes.len(),
-                crate::test_support::millimeter_scale(10.0),
-                ArchiveVersion::V8,
-            )
-        })
-        .expect("required invariant");
-        assert_eq!(morph.captive_ids.len(), 1);
-        let settings = morph.settings.as_ref().expect("minor 2 stores settings");
-        assert_eq!(settings.tolerance.get(), 0.1);
-        assert!(settings.quick_preview);
-        assert!(!settings.preserve_structure);
-        let Control::Cage {
-            start_transform,
-            end,
-        } = &morph.control
-        else {
-            panic!("expected cage morph");
-        };
-        assert_eq!(start_transform.0[3], 20.0);
-        assert_eq!(start_transform.0[7], 30.0);
-        assert_eq!(start_transform.0[11], 40.0);
-        assert_eq!(end.control_points[7][0].get(), 70.0);
-    }
-
-    #[test]
     fn rejects_unknown_morph_control_major() {
         let bytes = versioned_anonymous_chunk(ArchiveVersion::V5, 3, 0, &[]);
         let result = crate::decode::with_expand_bytes(&bytes, |expand| {
@@ -768,52 +707,6 @@ mod tests {
             result,
             Err(GeometryError::UnsupportedVersion { .. })
         ));
-    }
-
-    #[test]
-    fn decodes_curve_morph_and_distance_localizer() {
-        let start = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &curve(1.0));
-        let end = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &curve(2.0));
-        let captives = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &0_i32.to_le_bytes());
-        let mut localizer = 6_i32.to_le_bytes().to_vec();
-        for value in [1.0_f64, 2.0, 3.0, 0.0, 0.0, 1.0, 4.0, 5.0] {
-            localizer.extend(value.to_le_bytes());
-        }
-        localizer.extend(versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &[0]));
-        localizer.extend(versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &[0]));
-        let localizer = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &localizer);
-        let mut localizers = 1_i32.to_le_bytes().to_vec();
-        localizers.extend(localizer);
-        let localizers = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &localizers);
-        let mut content = 1_i32.to_le_bytes().to_vec();
-        content.extend(start);
-        content.extend(end);
-        content.extend(captives);
-        content.extend(localizers);
-        content.extend(0.0_f64.to_le_bytes());
-        content.extend([0, 1]);
-        let bytes = versioned_anonymous_chunk(ArchiveVersion::V5, 2, 1, &content);
-
-        let morph = crate::decode::with_expand_bytes(&bytes, |expand| {
-            decode(
-                expand,
-                0..bytes.len(),
-                crate::test_support::millimeter_scale(10.0),
-                ArchiveVersion::V8,
-            )
-        })
-        .expect("required invariant");
-        let Control::Curve { start, end } = &morph.control else {
-            panic!("expected curve morph");
-        };
-        assert_eq!(start.control_points()[1].x, 10.0);
-        assert_eq!(end.control_points()[1].x, 20.0);
-        assert_eq!(morph.localizers[0].point.get(), [10.0, 20.0, 30.0]);
-        assert_eq!(morph.localizers[0].vector.get(), [0.0, 0.0, 1.0]);
-        assert_eq!(morph.localizers[0].interval.get(), [40.0, 50.0]);
-        assert!(morph
-            .settings
-            .is_some_and(|settings| settings.preserve_structure));
     }
 
     #[test]

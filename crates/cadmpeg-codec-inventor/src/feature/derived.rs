@@ -14,14 +14,19 @@ use crate::layout::{
     pm_dc_derived_component_fields as fields, pm_dc_derived_component_suffix as suffix,
     pm_dc_derived_source_field as source_field, pm_dc_derived_source_stamp as stamp,
 };
-use crate::pmdc::{state_content_header, Cursor, PmDcReference};
+use crate::pmdc::{state_content_header, PmDcReference};
+use crate::reader::Cursor;
 use crate::sketch::PmDcTransform;
 
-pub(crate) const CLASS_ID: super::ClassId =
-    super::ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
+pub(crate) const CLASS_ID: crate::label::ClassId =
+    crate::label::ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
         0xee, 0xcb, 0x29, 0x8e, 0x2c, 0x45, 0x65, 0x08, 0x20, 0x10, 0x4e, 0xb5, 0x5d, 0x06, 0x2c,
         0x80,
     ]));
+
+pub(crate) const COMPONENT_RECORD_TYPE: [u8; 16] = [
+    0x93, 0xeb, 0xb5, 0xbf, 0xd4, 0x11, 0xe8, 0x43, 0xc0, 0x00, 0x1c, 0x85, 0xe8, 0x9c, 0x6b, 0x4f,
+];
 
 const SOURCE_TYPE: [u8; 16] = [
     0x3c, 0xc0, 0x48, 0x21, 0x00, 0x42, 0x42, 0x0b, 0xa6, 0x21, 0x03, 0xb2, 0x0b, 0x7f, 0x48, 0x91,
@@ -29,6 +34,8 @@ const SOURCE_TYPE: [u8; 16] = [
 const COMPONENT_TYPE: [u8; 16] = [
     0xa0, 0x34, 0x36, 0x3f, 0xd3, 0x11, 0x91, 0xb5, 0xc0, 0x00, 0x03, 0x85, 0xe8, 0x9c, 0x6b, 0x4f,
 ];
+const NULL_REFERENCE: PmDcReference = PmDcReference::from_packed(0);
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Property {
@@ -55,56 +62,14 @@ impl Property {
     }
 }
 
-pub(super) fn parser(
-    type_id: [u8; 16],
-    mut source: View<'_>,
-    version: u8,
-) -> Option<super::PropertyParser> {
-    if version == 16 && type_id == SOURCE_TYPE {
-        if source.remaining() != header::LEN + source_field::LEN {
-            return None;
-        }
-        source.take(header::LEN)?;
-        return local_reference(PmDcReference::from_packed(source.u32_le()?))
-            .then_some(parse_source);
-    }
-    let shape = Shape::of(version)?;
-    let (source_len, component_len) = (shape.source_len(), shape.component_len());
+pub(super) fn parser(type_id: [u8; 16], version: u8) -> Option<super::PropertyParser> {
     match type_id {
-        SOURCE_TYPE if source.remaining() == source_len => {
-            source.take(source_len - source_field::LEN)?;
-            local_reference(PmDcReference::from_packed(source.u32_le()?)).then_some(parse_source)
-        }
-        COMPONENT_TYPE if source.remaining() == component_len => {
-            source.take(shape.header_len())?;
-            if source.i32_le()? != fields::STATE_VALUE {
-                return None;
-            }
-            let references = [
-                PmDcReference::from_packed(source.u32_le()?),
-                PmDcReference::from_packed(source.u32_le()?),
-                PmDcReference::from_packed(source.u32_le()?),
-                PmDcReference::from_packed(source.u32_le()?),
-            ];
-            if !references.into_iter().all(local_reference)
-                || source.u32_le()? != fields::MARKER_VALUE
-                || source.u32_le()? != fields::COUNT_VALUE
-            {
-                return None;
-            }
-            if !local_reference(PmDcReference::from_packed(source.u32_le()?))
-                || (shape.suffix && source.u32_le()? != suffix::STATE_VALUE)
-            {
-                return None;
-            }
-            Some(parse_component)
-        }
+        SOURCE_TYPE if version == 16 || Shape::of(version).is_some() => Some(parse_source),
+        COMPONENT_TYPE if Shape::of(version).is_some() => Some(parse_component),
         _ => None,
     }
 }
 
-/// The version-dependent layout of the two records. The source property holds
-/// the stamps of its version's content header; the component holds none.
 #[derive(Clone, Copy)]
 struct Shape {
     source_stamps: usize,
@@ -165,6 +130,12 @@ fn parse_source(
     }
     parse_property(source, version, "derived source", |cursor| {
         let component = cursor.reference("derived component")?;
+        let null = version != 16 && component == NULL_REFERENCE;
+        if !null && !local_reference(component) {
+            return Err(CodecError::malformed(
+                "Inventor derived source component reference is invalid",
+            ));
+        }
         Ok(PmDcFeaturePropertyKind::Derived {
             definition: Property::Source { component },
         })
@@ -176,47 +147,91 @@ fn parse_component(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    if Shape::of(version).is_none() {
+    let Some(shape) = Shape::of(version) else {
         return Err(CodecError::malformed(
             "Inventor derived component version is outside the stored-body form",
         ));
-    }
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.i32("derived component state")?;
-    let references = [
-        cursor.reference("derived component reference 0")?,
-        cursor.reference("derived component reference 1")?,
-        cursor.reference("derived transform")?,
-        cursor.reference("derived component reference 3")?,
-    ];
-    if cursor.u32("derived component list marker")? != fields::MARKER_VALUE
-        || cursor.u32("derived component list count")? != fields::COUNT_VALUE
-    {
-        return Err(CodecError::malformed(
-            "Inventor derived component list is not empty",
-        ));
-    }
-    let terminal = cursor.reference("derived component terminal")?;
-    if Shape::of(version).is_some_and(|shape| shape.suffix)
-        && cursor.u32("derived component suffix state")? != suffix::STATE_VALUE
-    {
-        return Err(CodecError::malformed(
-            "Inventor derived component suffix state is unsupported",
-        ));
-    }
-    cursor.finish("derived component")?;
-    Ok(super::property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Derived {
+    };
+    super::parse_state_property(source, version, "derived component", |cursor| {
+        let state = cursor.i32("derived component state")?;
+        if state != fields::STATE_VALUE {
+            return Err(CodecError::malformed(
+                "Inventor derived component state is unsupported",
+            ));
+        }
+        let references = [
+            cursor.reference("derived component reference 0")?,
+            cursor.reference("derived component reference 1")?,
+            cursor.reference("derived transform")?,
+            cursor.reference("derived component reference 3")?,
+        ];
+        let [first, second, transform, fourth] = references;
+        let null = second == NULL_REFERENCE;
+        if ![first, transform, fourth].into_iter().all(local_reference)
+            || (!null && !local_reference(second))
+        {
+            return Err(CodecError::malformed(
+                "Inventor derived component reference is invalid",
+            ));
+        }
+        if cursor.u32("derived component list marker")? != fields::MARKER_VALUE
+            || cursor.u32("derived component list count")? != fields::COUNT_VALUE
+        {
+            return Err(CodecError::malformed(
+                "Inventor derived component list is not empty",
+            ));
+        }
+        let terminal = cursor.reference("derived component terminal")?;
+        if (null && terminal != NULL_REFERENCE) || (!null && !local_reference(terminal)) {
+            return Err(CodecError::malformed(
+                "Inventor derived component terminal reference is invalid",
+            ));
+        }
+        if shape.suffix && cursor.u32("derived component suffix state")? != suffix::STATE_VALUE {
+            return Err(CodecError::malformed(
+                "Inventor derived component suffix state is unsupported",
+            ));
+        }
+        Ok(PmDcFeaturePropertyKind::Derived {
             definition: Property::Component {
                 state,
                 references,
                 terminal,
             },
-        },
-    ))
+        })
+    })
+}
+
+pub(crate) fn component_source_index(
+    ctx: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<Option<u32>, CodecError> {
+    let read = (|| -> Result<Option<u32>, CodecError> {
+        let mut cursor = Cursor::new(source);
+        let header = state_content_header(&mut cursor, version)?;
+        let _state = cursor.u32("derived component state")?;
+        let _value = cursor.u32("derived component value")?;
+        let refs = crate::pmdc::reference_list(&mut cursor, 2, "derived component references")?;
+        if refs.references().is_empty() || cursor.u32("derived component name prefix")? != 0 {
+            return Ok(None);
+        }
+        let name = cursor.utf16_max(ctx, "derived component name", 4_096)?;
+        if name.is_empty() {
+            return Ok(None);
+        }
+        let _tail = cursor.reference("derived component tail reference")?;
+        if cursor.u32("derived component trailer")? != 0 {
+            return Ok(None);
+        }
+        cursor.finish("derived component")?;
+        Ok(Some(header.source_index))
+    })();
+    match read {
+        Ok(source) => Ok(source),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
 }
 
 pub(crate) fn operands<'a>(
@@ -301,10 +316,6 @@ pub(crate) fn operands<'a>(
     matches.next().is_none().then_some((source, transform))
 }
 
-/// The external-reference entry whose path leaf the feature label names.
-///
-/// The label text, or the text after its last `::`, must equal that leaf,
-/// ignoring ASCII case. Zero matches and more than one match name nothing.
 pub(crate) fn external_document<'a>(
     name: Option<&str>,
     references: impl IntoIterator<Item = (&'a str, &'a str)>,
@@ -345,7 +356,7 @@ fn same_leaf(candidate: &str, leaf: &str) -> bool {
 }
 
 pub(crate) fn native_source_loss(
-    labels: &[super::PmDcFeatureLabel],
+    labels: &[crate::label::PmDcFeatureLabel],
     resolved: usize,
 ) -> Result<Option<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     let count = labels

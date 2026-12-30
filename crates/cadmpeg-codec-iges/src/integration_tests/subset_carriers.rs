@@ -5,7 +5,6 @@
 use std::f64::consts::PI;
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
@@ -18,10 +17,9 @@ use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::{CadIr, Codec, SourceGeometryRole, SourceObjectAssociation};
 
+use crate::test_support::write_at;
 use crate::{IgesCodec, IgesVersion};
 
-/// The largest distance between a written trim end and the source point it
-/// stands for, in model units.
 const END_TOLERANCE: f64 = 1.0e-9;
 
 fn curve_id(key: &str) -> CurveId {
@@ -30,18 +28,14 @@ fn curve_id(key: &str) -> CurveId {
 
 fn support() -> SourceObjectAssociation {
     SourceObjectAssociation {
-        format: cadmpeg_ir::codec_id!("step"),
         geometry_role: Some(SourceGeometryRole::Support),
-        object_id: cadmpeg_core::nonblank_literal!("support"),
-        instance_path: Vec::new(),
+        ..SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("step"),
+            cadmpeg_core::nonblank_literal!("support"),
+        )
     }
 }
 
-/// Adds the support curve `key.source` with `source`, and the curve `key`,
-/// its subset over `range` with `sense`, carried by the subset's local cache
-/// with no interval, as the STEP reader states a trimmed curve. With
-/// `support_role`, the subset is a support record too, written only through
-/// a composite that uses it.
 fn add_subset(
     ir: &mut CadIr,
     key: &str,
@@ -55,17 +49,13 @@ fn add_subset(
         .expect("a subset of the source");
     let cache = subset.local_cache(&source).expect("a local cache");
     ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: source_id,
-        geometry: CurveGeometry::Solved(source),
         source_object: Some(support()),
+        ..Curve::new(source_id, CurveGeometry::Solved(source))
     });
     let id = curve_id(key);
     ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(cache),
         source_object: support_role.then(support),
+        ..Curve::new(id.clone(), CurveGeometry::Solved(cache))
     });
     let construction = ProceduralCurveId::try_from(format!("test:model:construction#{key}"))
         .expect("identity grammar");
@@ -83,28 +73,18 @@ fn line(origin: Point3, direction: Vector3) -> SolvedCurveGeometry {
 }
 
 fn written(ir: &CadIr) -> (CadIr, Vec<String>) {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the writer plans the document");
-    let losses = plan
-        .report()
+    let (report, bytes) = write_at(ir, IgesVersion::V5_3);
+    let losses = report
         .losses
         .iter()
         .map(|loss| format!("{}: {}", loss.code, loss.message))
         .collect();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the writer writes");
     let decoded = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("the written file decodes");
     (decoded.ir().clone(), losses)
 }
 
-/// The ends of each curve of `ir` over its stated interval.
 fn trims(ir: &CadIr) -> Vec<[Point3; 2]> {
     crate::test_support::with_service_context(&[], |ctx| {
         ir.geometry
@@ -119,7 +99,7 @@ fn trims(ir: &CadIr) -> Vec<[Point3; 2]> {
                         parameter,
                     )
                     .ok()
-                    .map(cadmpeg_ir::units::FinitePoint3::get)
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get)
                 };
                 Some([at(start)?, at(end)?])
             })
@@ -151,8 +131,6 @@ fn a_face_edge_on_an_arc_keeps_its_arc() {
     }
 }
 
-/// The writer restates a trimmed curve that has no solved form on the curve it
-/// trims, with the edge on it.
 #[test]
 fn a_face_edge_on_an_arc_with_no_solved_form_keeps_its_arc() {
     use cadmpeg_test_support::arcs::{without_solved_forms, Arc, ArcCurve};
@@ -169,8 +147,6 @@ fn a_face_edge_on_an_arc_with_no_solved_form_keeps_its_arc() {
     }
 }
 
-/// A sketch outline as a free composite of two trimmed lines: each piece is
-/// written over its own trims, end to end.
 #[test]
 fn a_composite_of_trimmed_lines_keeps_its_trims() {
     let mut ir = CadIr::empty();
@@ -200,15 +176,13 @@ fn a_composite_of_trimmed_lines_keeps_its_trims() {
         .collect::<Vec<_>>()
         .try_into()
         .expect("two segments");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id("outline"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+    ir.geometry.curves.push(Curve::new(
+        curve_id("outline"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite {
             segments,
             self_intersect: None,
         }),
-        source_object: None,
-    });
+    ));
     ir.finalize();
     let (decoded, losses) = written(&ir);
     assert!(
@@ -230,8 +204,6 @@ fn a_composite_of_trimmed_lines_keeps_its_trims() {
     );
 }
 
-/// A free trimmed line run against its source, and free trimmed quarter
-/// circles run along and against theirs, each written over its trims.
 #[test]
 fn free_trimmed_lines_and_arcs_keep_their_trims() {
     let mut ir = CadIr::empty();

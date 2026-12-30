@@ -12,7 +12,6 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
 
-/// `ir` with one more cacheless procedural surface over `definition`.
 pub(crate) fn derived_model(
     mut ir: CadIr,
     definition: impl FnOnce(&CadIr) -> ProceduralSurfaceDefinition,
@@ -28,18 +27,16 @@ pub(crate) fn derived_model(
         definition,
         None,
     ));
-    ir.geometry.surfaces.push(Surface {
-        id: surface,
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface,
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir
 }
 
-/// The sweep of the first curve of `ir` along `direction`.
 pub(crate) fn linear_sweep(ir: &CadIr, direction: [f64; 3]) -> ProceduralSurfaceDefinition {
     ProceduralSurfaceDefinition::LinearSweep(
         LinearSweepSurfaceConstruction::try_new(
@@ -50,8 +47,6 @@ pub(crate) fn linear_sweep(ir: &CadIr, direction: [f64; 3]) -> ProceduralSurface
     )
 }
 
-/// Two offset surfaces of `distance`, each on the other as its support, and
-/// their identities.
 pub(crate) fn cyclic_offset_model(distance: f64) -> (CadIr, [SurfaceId; 2]) {
     let surfaces = ["a", "b"].map(|side| {
         SurfaceId::mint(format!("test:model:entity#cycle-{side}")).expect("identity grammar")
@@ -61,14 +56,13 @@ pub(crate) fn cyclic_offset_model(distance: f64) -> (CadIr, [SurfaceId; 2]) {
         let construction =
             ProceduralSurfaceId::mint(format!("test:model:entity#cycle-construction-{index}"))
                 .expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
             ProceduralSurfaceDefinition::Offset(

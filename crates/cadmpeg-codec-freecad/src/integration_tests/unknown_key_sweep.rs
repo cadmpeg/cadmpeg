@@ -20,7 +20,6 @@ use std::path::{Path, PathBuf};
 
 use cadmpeg_test_support::unknown_keys::accepting_shapes;
 
-/// Extension of the committed fixture inputs.
 const FIXTURE_EXTENSION: &str = "FCStd";
 
 macro_rules! unknown_key_sweep {
@@ -78,12 +77,10 @@ fn check_unknown_keys(partition: usize) {
     );
 }
 
-/// Whether `shape` is the one free-form map the document admits.
 fn is_free_form(shape: &str) -> bool {
     cadmpeg_test_support::unknown_keys::FREE_FORM_SHAPES.contains(&shape)
 }
 
-/// The charter fixtures this codec's goldens decode, in directory order.
 fn fixture_inputs() -> Vec<PathBuf> {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()

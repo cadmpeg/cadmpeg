@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Build IR and diagnostics from an NX native container.
 //!
-//! [`scan`] parses the container and inflates its embedded streams. [`decode`]
-//! converts supported analytic and NURBS carriers to millimetres, resolves
-//! supported topology, preserves each Parasolid stream as an unknown record, and
-//! returns a decode body describing incomplete transfer; the sealed wrapper stamps
-//! the classification onto the report. Partition and deltas streams are both
-//! decoded; callers must use the report to account for unresolved active-face
-//! selection and other loss.
+//! [`crate::scan::scan`] parses the container and inflates its embedded
+//! streams. [`decode`] converts supported analytic and NURBS carriers to
+//! millimetres, resolves supported topology, preserves each Parasolid stream as
+//! an unknown record, and returns a decode body describing incomplete transfer;
+//! the sealed wrapper stamps the classification onto the report. Partition and
+//! deltas streams are both decoded; callers must use the report to account for
+//! unresolved active-face selection and other loss.
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
@@ -17,26 +17,23 @@ use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
-use std::cell::RefCell;
-use std::collections::BTreeSet;
 
-use crate::container::{self, Container, EntryContent};
+use crate::container::{self, EntryContent};
 use crate::loss::NxLossCode;
 use crate::native::operation::History;
 use crate::native::TypedNative;
-use crate::parasolid::{self, Stream, StreamKind};
+use crate::parasolid;
+use crate::scan::{scan, BodylessContent, Scan};
 
 mod build;
+mod current_bodies;
 pub(crate) mod design_v11;
 pub(crate) mod emit;
-pub(crate) mod ids;
-pub(crate) mod jpeg;
 pub(crate) mod report;
 mod selection;
 mod xt_host;
@@ -45,67 +42,6 @@ use build::try_decode_geometry;
 use cadmpeg_parasolid::xt::project::retain_live_annotations;
 use emit::{source_meta, unknown_stream};
 
-/// Parsed container data shared by inspection and entity decoding.
-pub(crate) struct Scan<'a> {
-    /// Parsed SPLMSSTR container.
-    pub(crate) container: Container<'a>,
-    /// Located and inflated Parasolid or preview streams.
-    pub(crate) streams: Vec<Stream>,
-    /// Records kept without decoding, with the arena classes their bytes can
-    /// hold, noted where each is retained.
-    pub(crate) untyped: RefCell<Vec<(UnknownId, BTreeSet<ArenaClass>)>>,
-}
-
-impl Scan<'_> {
-    /// Notes that the record `id` is retained without decoding.
-    pub(crate) fn note_untyped(
-        &self,
-        id: &UnknownId,
-        classes: impl IntoIterator<Item = ArenaClass>,
-    ) {
-        self.untyped
-            .borrow_mut()
-            .push((id.clone(), classes.into_iter().collect()));
-    }
-
-    /// Count streams with the requested classification.
-    pub(super) fn count(&self, kind: StreamKind) -> usize {
-        self.streams.iter().filter(|s| s.kind() == kind).count()
-    }
-
-    /// Return whether the file contains an inline Parasolid stream.
-    ///
-    /// NX assemblies may contain only references to external child parts.
-    pub(super) fn has_parasolid(&self) -> bool {
-        self.streams.iter().any(|s| s.kind().is_parasolid())
-    }
-}
-
-/// Parse the SPLMSSTR container and inflate streams in its canonical part entry.
-pub(crate) fn scan<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Scan<'a>, CodecError> {
-    let (container, streams) = if container::looks_like_nx(root.window()) {
-        let container = container::scan_bytes(root.window())?;
-        let streams = parasolid::extract_streams(ctx, root, &container)?;
-        (container, streams)
-    } else {
-        let (container, part) = container::scan_legacy(ctx, root)?;
-        let streams = parasolid::extract_legacy_streams(ctx, part)?;
-        (container, streams)
-    };
-    Ok(Scan {
-        container,
-        streams,
-        untyped: RefCell::default(),
-    })
-}
-
-/// Decode an NX `.prt` into IR and a loss report.
-///
-/// When [`DecodeContext::container_only`] is set, the returned IR contains source
-/// metadata and preserved streams but no typed entities. Otherwise the decoder
-/// emits supported geometry and resolvable topology. A valid container can
-/// decode successfully with no geometry, including an assembly whose geometry
-/// resides in external child parts.
 pub(crate) fn decode<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -114,18 +50,12 @@ pub(crate) fn decode<'a>(
     let decode_digest = Sha256Digest::digest(root.window());
     let scan = scan(ctx, root)?;
     let mut decoded = decode_scan(ctx, token, &scan, decode_digest)?;
+    decoded
+        .body
+        .losses
+        .extend(scan.container.deviation_losses());
+    decoded.body.losses.extend(scan.losses.iter().cloned());
     give_up_bounded_om_entries(ctx, &scan, &mut decoded)?;
-    // A record an attachment rolled back is not retained, and its note goes
-    // with it.
-    for (id, classes) in scan.untyped.take() {
-        if decoded
-            .source_fidelity
-            .retained_record(id.as_str())
-            .is_some()
-        {
-            decoded.source_fidelity.mark_untyped(id.as_str(), classes)?;
-        }
-    }
     Ok(decoded)
 }
 
@@ -135,7 +65,7 @@ fn decode_scan(
     scan: &Scan<'_>,
     decode_digest: Sha256Digest,
 ) -> Result<Decoded, CodecError> {
-    let (classification, notes) = crate::scan_notes::summarize(scan)?;
+    let (classification, notes) = crate::scan_notes::summarize(scan, bodyless_content(scan))?;
     let (dialects, dialect_losses) = classification.into_report_parts();
 
     let mut admitted_entities = 0_u64;
@@ -152,7 +82,7 @@ fn decode_scan(
         body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {};
         body.losses.extend(native_losses);
         report_untransferred_streams(scan, &mut body, TypedNative::ContainerOnly);
-        let mut decoded = decoded(
+        return decoded(
             ctx,
             token,
             decode_digest,
@@ -162,11 +92,10 @@ fn decode_scan(
                 annotations,
                 unknowns,
                 history,
+                given_up,
             },
             &mut admitted_entities,
-        )?;
-        commit_given_up(ctx, &mut decoded, given_up)?;
-        return Ok(decoded);
+        );
     }
 
     let refused = match try_decode_geometry(
@@ -179,7 +108,7 @@ fn decode_scan(
         &mut admitted_entities,
     )? {
         Ok((ir, body, annotations, unknowns, history, given_up)) => {
-            let mut decoded = decoded(
+            return decoded(
                 ctx,
                 token,
                 decode_digest,
@@ -189,11 +118,10 @@ fn decode_scan(
                     annotations,
                     unknowns,
                     history,
+                    given_up,
                 },
                 &mut admitted_entities,
-            )?;
-            commit_given_up(ctx, &mut decoded, given_up)?;
-            return Ok(decoded);
+            );
         }
         Err(refused) => refused,
     };
@@ -210,7 +138,7 @@ fn decode_scan(
     body.losses.extend(native_losses);
     given_up.extend(refused.given_up);
     report_untransferred_streams(scan, &mut body, TypedNative::Available);
-    let mut decoded = decoded(
+    decoded(
         ctx,
         token,
         decode_digest,
@@ -220,20 +148,19 @@ fn decode_scan(
             annotations,
             unknowns,
             history,
+            given_up,
         },
         &mut admitted_entities,
-    )?;
-    commit_given_up(ctx, &mut decoded, given_up)?;
-    Ok(decoded)
+    )
 }
 
-/// What the decoder reads of a file before it states the design.
 struct Read {
     ir: CadIr,
     body: DecodeBody,
     annotations: cadmpeg_ir::Annotations,
     unknowns: Vec<UnknownRecord>,
     history: History,
+    given_up: Vec<GivenUpPart>,
 }
 
 fn decoded(
@@ -249,14 +176,16 @@ fn decoded(
         annotations,
         unknowns,
         history,
+        given_up,
     } = read;
     let mut annotations = if ctx.depth() >= DecodeDepth::Geometry {
-        let (definition, minted) = design_v11::root_definition(&mut ir)?;
+        let (definition, minted) = design_v11::root_definition(ctx, &mut ir)?;
+        *admitted_entities += u64::from(minted);
         let mut builder = AnnotationBuilder::resume(annotations);
         if ctx.depth() >= DecodeDepth::Design {
             design_v11::project(ctx, token, &mut ir, &definition, &history, &mut body.losses)?;
             design_v11::exactness(&ir, &history, &mut builder)?;
-            design_v11::states::charge(ctx, token, &ir, &mut body.losses)?;
+            design_v11::states::charge(ctx, token, &ir, &history, &mut body.losses)?;
         }
         if minted {
             builder.exactness(definition, Exactness::Derived);
@@ -275,7 +204,7 @@ fn decoded(
         ctx,
         cadmpeg_ir::ids::ProductDefinitionId::mint(design_v11::PART_ROOT)
             .map_err(CodecError::malformed)?,
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )? {
         let root = root.id.clone();
         ir.display_unresolved_meshes(&root);
@@ -283,6 +212,13 @@ fn decoded(
     let mut source_fidelity =
         cadmpeg_ir::SourceFidelity::with_annotations(annotations, decode_digest);
     source_fidelity.attach_native_unknown_records(&mut ir, "nx", unknowns, ctx)?;
+    GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,
@@ -290,37 +226,13 @@ fn decoded(
     })
 }
 
-/// Commits each given-up part once: a record that two refusals name is one
-/// part.
-fn commit_given_up(
-    ctx: &DecodeContext<'_>,
-    decoded: &mut Decoded,
-    given_up: Vec<GivenUpPart>,
-) -> Result<(), CodecError> {
-    let mut committed = BTreeSet::new();
-    for part in given_up {
-        if committed.insert(part.id().clone()) {
-            let loss = part.commit(ctx, &mut decoded.ir, &mut decoded.source_fidelity)?;
-            decoded.body.losses.push(loss);
-        }
-    }
-    Ok(())
-}
-
-/// Gives up each container entry whose indexed object-model section search
-/// reached its work bound as an `om-entry` part.
 fn give_up_bounded_om_entries(
     ctx: &DecodeContext<'_>,
     scan: &Scan<'_>,
     decoded: &mut Decoded,
 ) -> Result<(), CodecError> {
     for entry in scan.container.bounded_indexed_om_entries() {
-        let why = format!(
-            "The indexed object-model section search in {} reached its work bound of {}; \
-             its remaining sections were skipped.",
-            entry.name,
-            crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK,
-        );
+        let why = container::indexed_om_search_bound_reason(&entry.name);
         let Some((offset, bytes)) = entry.payload_in(&scan.container.data) else {
             decoded
                 .body
@@ -328,6 +240,9 @@ fn give_up_bounded_om_entries(
                 .push(NxLossCode::SourceScanBounded.note(why));
             continue;
         };
+        let end = offset
+            .checked_add(cadmpeg_core::decode::u64_from_index(bytes.len()))
+            .ok_or_else(|| CodecError::malformed("NX bounded OM entry span overflows"))?;
         let part = Part::at(
             "nx",
             "om-entry",
@@ -337,40 +252,22 @@ fn give_up_bounded_om_entries(
         )
         .named(entry.name.clone())
         .in_stream(cadmpeg_ir::stream_name!("nx:container"));
-        let part = ctx.give_up_part(
-            within_retained_ceiling(ctx, part, bytes.len()),
-            Cause::Undecoded,
-            CodecError::NotImplemented(why),
-        )?;
+        let part =
+            if container::is_span_retained(&decoded.source_fidelity, "nx:container", offset, end) {
+                part.digest_only()
+            } else {
+                container::within_retained_ceiling(ctx, part, bytes.len())
+            };
+        let part = ctx.give_up_part(part, Cause::Undecoded, CodecError::NotImplemented(why))?;
         let loss = part.commit(ctx, &mut decoded.ir, &mut decoded.source_fidelity)?;
         decoded.body.losses.push(loss);
     }
     Ok(())
 }
 
-/// `part`, whose bytes are `length` long, whole where the session's
-/// retained-byte ceiling leaves room for them, and as their length and digest
-/// otherwise.
-pub(crate) fn within_retained_ceiling<'a>(
-    ctx: &DecodeContext<'_>,
-    part: Part<'a>,
-    length: usize,
-) -> Part<'a> {
-    let length = cadmpeg_core::decode::u64_from_index(length);
-    let available = ctx.retained_bytes_available();
-    if length <= available {
-        return part;
-    }
-    part.digest_only().costing(format!(
-        "the session's retained-byte ceiling, with the caller's max_retained_bytes of {}, \
-         leaves {available} bytes for its {length} bytes, so the part keeps their length and \
-         digest",
-        ctx.policy().limits.max_retained_bytes
-    ))
-}
-
 fn report_untransferred_streams(scan: &Scan, body: &mut DecodeBody, typed_native: TypedNative) {
-    let (control_count, classified_control_count) = offset_store_control_counts(&scan.container);
+    let (control_count, classified_control_count) =
+        crate::scan_notes::offset_store_control_counts(&scan.container);
     if classified_control_count != control_count {
         body.losses.push(NxLossCode::OffsetStoreControlUntyped.note(format!(
                 "{} of {control_count} bounded offset-store control block(s) have no admitted complete grammar.",
@@ -405,28 +302,6 @@ fn report_untransferred_streams(scan: &Scan, body: &mut DecodeBody, typed_native
     }
 }
 
-pub(super) fn offset_store_control_counts(container: &Container) -> (usize, usize) {
-    let mut total = 0;
-    let mut classified = 0;
-    for (_, section) in container.indexed_om_sections() {
-        let Some((control, _, records)) = section.as_offset_only() else {
-            continue;
-        };
-        total += 1;
-        if crate::om::offset_store_control_form(
-            control.bytes,
-            records.first().map(|record| record.bytes),
-        )
-        .is_some()
-        {
-            classified += 1;
-        }
-    }
-    (total, classified)
-}
-
-/// The document of a decode that has no geometry, with the records and parts
-/// that its native model leaves out.
 struct MetadataIr {
     ir: CadIr,
     annotations: cadmpeg_ir::Annotations,
@@ -460,8 +335,7 @@ fn build_metadata_ir(
                 Some(stream.kind().label()),
             );
             annotations.exactness(unknown.id(), Exactness::Derived);
-            scan.note_untyped(unknown.id(), [ArenaClass::Model]);
-            unknowns.push(unknown);
+            unknowns.push(unknown.with_untyped([ArenaClass::Model]));
         }
     }
     if ctx.container_only() {
@@ -471,6 +345,7 @@ fn build_metadata_ir(
             scan,
             &mut annotations,
             &mut unknowns,
+            &mut losses,
             TypedNative::ContainerOnly,
         )?;
     } else {
@@ -525,7 +400,6 @@ fn build_metadata_ir(
     })
 }
 
-/// Each Parasolid stream of a metadata decode as its given-up parts name it.
 fn metadata_part_streams(
     streams: &[cadmpeg_parasolid::xt::XtStream<'_>],
 ) -> Result<Vec<cadmpeg_parasolid::xt::give_up::PartStream>, CodecError> {
@@ -553,31 +427,52 @@ fn metadata_part_streams(
         .collect()
 }
 
+/// What a file without an inline Parasolid stream holds, or `None` for a file
+/// that has such a stream. External references that cannot be read count as
+/// those of an assembly.
+pub(crate) fn bodyless_content(scan: &Scan<'_>) -> Option<BodylessContent> {
+    if scan.has_parasolid() {
+        return None;
+    }
+    let container = &scan.container;
+    Some(if !container.has_external_references() {
+        BodylessContent::Unstated
+    } else if container.names_another_part() != Some(false) {
+        BodylessContent::Assembly
+    } else if selection::part_states_no_body(container) {
+        BodylessContent::Part
+    } else {
+        BodylessContent::Unstated
+    })
+}
+
 fn build_container_body(
     scan: &Scan,
     dialect_losses: Vec<LossNote>,
     notes: Vec<String>,
 ) -> cadmpeg_ir::codec::DecodeBody {
-    let assembly = scan.container.has_external_references() && !scan.has_parasolid();
-
-    let loss = if assembly {
-        NxLossCode::AssemblyComponentsExternal.note(
+    let content = bodyless_content(scan);
+    let loss = match content {
+        Some(BodylessContent::Assembly) => NxLossCode::AssemblyComponentsExternal.note(
             "No inline Parasolid geometry: this is an assembly .prt. Component geometry \
              lives in external child .prt files named in EXTREFSTREAM.",
-        )
-    } else {
-        NxLossCode::GeometryNotTransferred.note(
+        ),
+        Some(BodylessContent::Part) => NxLossCode::PartBodyless.note(
+            "The part has no body: its segment index has no body segment, its model section has \
+             no body record, and its external references name no other part.",
+        ),
+        Some(BodylessContent::Unstated) | None => NxLossCode::GeometryNotTransferred.note(
             "No B-rep geometry was transferred: no gate-passing analytic carrier was found \
                       in the embedded Parasolid streams (they may hold only B-spline/procedural \
                       geometry this codec does not yet type). The streams are preserved verbatim as \
                       unknown passthrough records.",
-        )
+        ),
     };
 
     let mut body = {
         let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
-            false,
+            content == Some(BodylessContent::Part),
         ));
         body.notes = notes;
         body

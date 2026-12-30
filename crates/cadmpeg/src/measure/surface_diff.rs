@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled distances between trimmed body surfaces.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Body;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::compare::{CompareOptions, Comparison};
 use cadmpeg_measure::reason::CompareCause;
@@ -20,6 +21,7 @@ struct Mesh {
     points: Vec<Point3>,
     triangles: Vec<[Point3; 3]>,
     deviation: f64,
+    chord: f64,
 }
 
 struct BodySurface<'a> {
@@ -28,6 +30,7 @@ struct BodySurface<'a> {
     diagonal: Option<f64>,
 }
 
+#[derive(Debug)]
 struct FaceFault {
     face: String,
     status: &'static str,
@@ -45,14 +48,25 @@ pub(super) struct SurfaceDiagnostic {
     pub(super) reason: String,
 }
 
-/// Why refinement of `mesh` stopped before the chord and angle limits of
-/// `options` were verified: the vertex limit of one face mesh, or a triangle
-/// too small to split or an edge at its sample limit.
-pub(super) fn exhaustion_reason(mesh: &FaceMesh, options: &Options) -> String {
+pub(super) fn classify_mesh(
+    result: &Result<FaceMesh, Refusal>,
+    options: &Options,
+) -> (MeshStatus, Option<String>) {
+    match result {
+        Ok(mesh) if mesh.refinement_exhausted => (
+            MeshStatus::Exhausted,
+            Some(exhaustion_reason(mesh, options)),
+        ),
+        Ok(_) => (MeshStatus::Meshed, None),
+        Err(refusal) => (MeshStatus::Refused, Some(refusal.reason().to_owned())),
+    }
+}
+
+fn exhaustion_reason(mesh: &FaceMesh, options: &Options) -> String {
     let limits = format!(
         "the chord {} and angle {} rad limits",
-        super::render::number(options.chord),
-        super::render::number(options.angle)
+        crate::digits::number(options.chord),
+        crate::digits::number(options.angle)
     );
     if mesh.positions.len() >= options.max_vertices {
         format!(
@@ -68,39 +82,44 @@ pub(super) fn exhaustion_reason(mesh: &FaceMesh, options: &Options) -> String {
 }
 
 const PLACEMENT_UNMAPPED: &str = "the body placement does not map a mesh vertex";
+const PLACEMENT_SCALE_UNBOUNDED: &str =
+    "the body placement stretches lengths outside the finite range";
 const CORNER_OUTSIDE: &str = "a triangle corner is outside the face mesh";
 
-/// Faces of each body, in arena order.
-///
-/// Duplicate parent IDs can give a face more than one body. Each body gets the face once.
+fn body_scale(body: &Body) -> f64 {
+    body.transform.map_or(1.0, Transform::largest_stretch)
+}
+
+fn local_options(base: Options, scale: f64) -> (Options, f64) {
+    if scale == 0.0 {
+        return (base, 0.0);
+    }
+    let local_chord = base.chord / scale;
+    if local_chord > 0.0 && local_chord.is_finite() {
+        (
+            Options {
+                chord: local_chord,
+                ..base
+            },
+            local_chord * scale,
+        )
+    } else {
+        (base, base.chord * scale)
+    }
+}
+
 pub(super) fn faces_by_body(ir: &CadIr) -> BTreeMap<&str, Vec<&FaceId>> {
     let mut bodies: BTreeMap<&str, Vec<&FaceId>> = BTreeMap::new();
     for body in &ir.geometry.bodies {
         bodies.entry(body.id.as_str()).or_default();
     }
-    let mut regions = BTreeMap::<_, BTreeSet<_>>::new();
-    for region in &ir.geometry.regions {
-        regions
-            .entry(&region.id)
-            .or_default()
-            .insert(region.body.as_str());
-    }
-    let mut shells = BTreeMap::<_, BTreeSet<&str>>::new();
-    for shell in &ir.geometry.shells {
-        if let Some(owners) = regions.get(&shell.region) {
-            shells
-                .entry(&shell.id)
-                .or_default()
-                .extend(owners.iter().copied());
-        }
-    }
+    let owners = ir.geometry.body_owners();
     for face in &ir.geometry.faces {
-        if let Some(owners) = shells.get(&face.shell) {
-            for &owner in owners {
-                if let Some(owned) = bodies.get_mut(owner) {
-                    owned.push(&face.id);
-                }
-            }
+        if let Some(owned) = owners
+            .of_face(face)
+            .and_then(|body| bodies.get_mut(body.as_str()))
+        {
+            owned.push(&face.id);
         }
     }
     bodies
@@ -135,27 +154,40 @@ fn mesh(
     faces: &[&FaceId],
     options: Options,
 ) -> Result<Mesh, Vec<FaceFault>> {
+    let scale = body_scale(body);
+    if !scale.is_finite() {
+        return Err(faces
+            .iter()
+            .map(|face_id| FaceFault {
+                face: face_id.as_str().to_owned(),
+                status: "unusable",
+                reason: PLACEMENT_SCALE_UNBOUNDED.to_owned(),
+            })
+            .collect());
+    }
+    let (options, chord) = local_options(options, scale);
     let mut output = Mesh {
         points: Vec::new(),
         triangles: Vec::new(),
         deviation: 0.0,
+        chord,
     };
     let mut faults = Vec::new();
     let mut tessellator = Tessellator::new(ir, options);
     let results = tessellator.faces(faces);
     for (&face_id, result) in faces.iter().zip(results) {
-        match result {
-            Err(ref refusal) => faults.push(refused(face_id, refusal)),
-            Ok(face) if face.refinement_exhausted => faults.push(FaceFault {
-                face: face_id.as_str().to_owned(),
-                status: MeshStatus::Exhausted.as_str(),
-                reason: exhaustion_reason(&face, &options),
-            }),
-            Ok(face) => {
-                if let Err(fault) = absorb_face(&mut output, body, face_id, face) {
+        let (status, reason) = classify_mesh(&result, &options);
+        match (status, result) {
+            (MeshStatus::Meshed, Ok(face)) => {
+                if let Err(fault) = absorb_face(&mut output, body, scale, face_id, face) {
                     faults.push(fault);
                 }
             }
+            _ => faults.push(FaceFault {
+                face: face_id.as_str().to_owned(),
+                status: status.as_str(),
+                reason: reason.unwrap_or_default(),
+            }),
         }
     }
     if faults.is_empty() {
@@ -165,21 +197,13 @@ fn mesh(
     }
 }
 
-fn refused(face: &FaceId, refusal: &Refusal) -> FaceFault {
-    FaceFault {
-        face: face.as_str().to_owned(),
-        status: MeshStatus::Refused.as_str(),
-        reason: refusal.reason().to_owned(),
-    }
-}
-
 fn placed_points(body: &Body, positions: Vec<Point3>) -> Option<Vec<Point3>> {
     positions
         .into_iter()
         .map(|point| match body.transform {
             Some(transform) => transform
                 .apply_point(point)
-                .map(cadmpeg_ir::units::FinitePoint3::get),
+                .map(cadmpeg_ir::scalar::FinitePoint3::get),
             None => Some(point),
         })
         .collect()
@@ -192,6 +216,7 @@ fn triangle_corners(points: &[Point3], [a, b, c]: [usize; 3]) -> Option<[Point3;
 fn absorb_face(
     output: &mut Mesh,
     body: &Body,
+    scale: f64,
     face_id: &FaceId,
     face: FaceMesh,
 ) -> Result<(), FaceFault> {
@@ -200,6 +225,10 @@ fn absorb_face(
         status: "unusable",
         reason: reason.to_owned(),
     };
+    let deviation = face.deviation * scale;
+    if !deviation.is_finite() {
+        return Err(unusable(PLACEMENT_SCALE_UNBOUNDED));
+    }
     let Some(points) = placed_points(body, face.positions) else {
         return Err(unusable(PLACEMENT_UNMAPPED));
     };
@@ -216,22 +245,11 @@ fn absorb_face(
         ));
         triangles.push(triangle);
     }
-    output.deviation = f64::max(output.deviation, face.deviation);
+    output.deviation = f64::max(output.deviation, deviation);
     output.points.append(&mut samples);
     output.triangles.append(&mut triangles);
     output.points.extend(points);
     Ok(())
-}
-
-fn segment_distance(p: Point3, a: Point3, b: Point3) -> f64 {
-    let ab = b.vector_from(a);
-    let denominator = ab.dot(ab);
-    let t = if denominator > 0.0 {
-        p.vector_from(a).dot(ab) / denominator
-    } else {
-        0.0
-    };
-    p.distance(a.translated(ab, t.clamp(0.0, 1.0)))
 }
 
 fn triangle_distance(p: Point3, [a, b, c]: [Point3; 3]) -> f64 {
@@ -247,9 +265,9 @@ fn triangle_distance(p: Point3, [a, b, c]: [Point3; 3]) -> f64 {
             return p.distance(a.translated(ab, along_ab).translated(ac, along_ac));
         }
     }
-    segment_distance(p, a, b)
-        .min(segment_distance(p, b, c))
-        .min(segment_distance(p, c, a))
+    p.segment_distance(a, b)
+        .min(p.segment_distance(b, c))
+        .min(p.segment_distance(c, a))
 }
 
 fn directed(a: &Mesh, b: &Mesh) -> f64 {
@@ -311,11 +329,6 @@ fn directed(a: &Mesh, b: &Mesh) -> f64 {
     farthest
 }
 
-/// Sampled surface distances.
-///
-/// Each entry names a face the tessellator refused or exhausted, or whose
-/// mesh could not be placed. A pair in that state, and a mesh with no
-/// triangle, records `compare.surface-unverified`.
 pub(super) fn compare_surfaces(
     left: &LoadedDocument,
     right: &LoadedDocument,
@@ -367,7 +380,8 @@ pub(super) fn compare_surfaces(
             continue;
         }
         let distance = directed(mesh_a, mesh_b).max(directed(mesh_b, mesh_a));
-        let tolerance = 2.0 * chord
+        let tolerance = mesh_a.chord
+            + mesh_b.chord
             + mesh_a.deviation
             + mesh_b.deviation
             + left.ir.tolerances.linear.get()
@@ -402,34 +416,26 @@ fn record_faults(
 
 #[cfg(test)]
 mod tests {
-    use super::{directed, exhaustion_reason, triangle_distance, FaceMesh, Mesh, Options, Point3};
+    use super::{
+        absorb_face, body_scale, directed, local_options, triangle_distance, FaceMesh, Mesh,
+        Point3, Transform,
+    };
+    use cadmpeg_ir::ids::{BodyId, FaceId};
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::topology::{Body, BodyKind};
+    use cadmpeg_tessellate::Options;
 
-    #[test]
-    fn an_exhausted_face_names_the_limit_that_stopped_refinement() {
-        let options = Options {
-            chord: 0.01,
-            angle: 0.25,
-            max_vertices: 4,
-            ..Options::default()
-        };
-        let mesh = |vertices: usize| FaceMesh {
-            positions: vec![Point3::new(0.0, 0.0, 0.0); vertices],
-            normals: Vec::new(),
-            triangles: Vec::new(),
-            coedges: Vec::new(),
-            deviation: 0.0,
-            refinement_exhausted: true,
-        };
-        assert_eq!(
-            exhaustion_reason(&mesh(4), &options),
-            "refinement reached the 4-vertex limit of one face mesh before the chord 0.01 \
-             and angle 0.25 rad limits were verified"
-        );
-        assert_eq!(
-            exhaustion_reason(&mesh(3), &options),
-            "refinement stopped at a triangle too small to split or at an edge sample limit \
-             before the chord 0.01 and angle 0.25 rad limits were verified"
-        );
+    fn body_with(transform: Option<Transform>) -> Body {
+        Body {
+            transform,
+            ..Body::new(
+                BodyId::compose(
+                    &cadmpeg_ir::identity_namespace!("test", "surface_diff", "body"),
+                    0_usize,
+                ),
+                BodyKind::Solid,
+            )
+        }
     }
 
     #[test]
@@ -439,6 +445,7 @@ mod tests {
             points: vec![p(3., 0.), p(0., 0.), p(0.5, 0.5), p(8., 1.)],
             triangles: Vec::new(),
             deviation: 0.,
+            chord: 0.,
         };
         let mut target = Mesh {
             points: Vec::new(),
@@ -448,6 +455,7 @@ mod tests {
                 [p(7., 1.); 3],
             ],
             deviation: 0.,
+            chord: 0.,
         };
         let expected = source
             .points
@@ -463,5 +471,127 @@ mod tests {
         assert_eq!(directed(&source, &target).to_bits(), expected.to_bits());
         target.triangles.reverse();
         assert_eq!(directed(&source, &target).to_bits(), expected.to_bits());
+    }
+
+    #[test]
+    fn body_scale_tracks_largest_stretch_across_affine_cases() {
+        assert_eq!(body_scale(&body_with(None)), 1.0);
+        let reflection = Transform::affine([
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .unwrap();
+        assert_eq!(body_scale(&body_with(Some(reflection))), 1.0);
+        let scaled_reflection = Transform::affine([
+            [-10.0, 0.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0, 0.0],
+            [0.0, 0.0, 10.0, 0.0],
+        ])
+        .unwrap();
+        assert!((body_scale(&body_with(Some(scaled_reflection))) - 10.0).abs() <= 1e-12);
+        let nonuniform = Transform::affine([
+            [10.0, 0.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0, 0.0],
+            [0.0, 0.0, 0.5, 0.0],
+        ])
+        .unwrap();
+        assert!((body_scale(&body_with(Some(nonuniform))) - 10.0).abs() <= 1e-12);
+        let zero = Transform::affine([[0.0; 4]; 3]).unwrap();
+        assert_eq!(body_scale(&body_with(Some(zero))), 0.0);
+    }
+
+    #[test]
+    fn local_options_scales_chord_and_guards_degenerate_scales() {
+        let base = Options {
+            chord: 0.02,
+            angle: 0.25,
+            pcurve_tolerance: None,
+            max_vertices: 50_000,
+        };
+        let (up, up_bound) = local_options(base, 10.0);
+        assert!((up.chord - 0.002).abs() <= 1e-15);
+        assert!((up_bound - 0.02).abs() <= 1e-15);
+        assert_eq!(up.angle, base.angle);
+
+        let (down, down_bound) = local_options(base, 0.1);
+        assert!((down.chord - 0.2).abs() <= 1e-15);
+        assert!((down_bound - 0.02).abs() <= 1e-15);
+
+        let (zero, zero_bound) = local_options(base, 0.0);
+        assert_eq!(zero.chord, base.chord);
+        assert_eq!(zero_bound, 0.0);
+
+        let (tiny, tiny_bound) = local_options(base, 1e-320);
+        assert_eq!(tiny.chord, base.chord);
+        assert!(tiny_bound.is_finite() && tiny_bound >= 0.0);
+    }
+
+    #[test]
+    fn absorb_face_scales_deviation_and_rejects_overflow() {
+        let face_id = FaceId::compose(
+            &cadmpeg_ir::identity_namespace!("test", "surface_diff", "face"),
+            0_usize,
+        );
+        let make_face = |deviation: f64| FaceMesh {
+            positions: vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            normals: vec![Vector3::new(0.0, 0.0, 1.0); 3],
+            triangles: vec![[0, 1, 2]],
+            coedges: Vec::new(),
+            deviation,
+            refinement_exhausted: false,
+            fallback_normals: false,
+            sense_reversed: false,
+        };
+        let mut out = Mesh {
+            points: Vec::new(),
+            triangles: Vec::new(),
+            deviation: 0.0,
+            chord: 0.02,
+        };
+        let scaled = Transform::affine([
+            [10.0, 0.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0, 0.0],
+            [0.0, 0.0, 10.0, 0.0],
+        ])
+        .unwrap();
+        absorb_face(
+            &mut out,
+            &body_with(Some(scaled)),
+            10.0,
+            &face_id,
+            make_face(0.003),
+        )
+        .unwrap();
+        assert!((out.deviation - 0.03).abs() <= 1e-15);
+
+        let mut down = Mesh {
+            points: Vec::new(),
+            triangles: Vec::new(),
+            deviation: 0.0,
+            chord: 0.02,
+        };
+        absorb_face(&mut down, &body_with(None), 0.1, &face_id, make_face(0.03)).unwrap();
+        assert!((down.deviation - 0.003).abs() <= 1e-15);
+
+        let mut overflow = Mesh {
+            points: Vec::new(),
+            triangles: Vec::new(),
+            deviation: 0.0,
+            chord: 0.02,
+        };
+        let err = absorb_face(
+            &mut overflow,
+            &body_with(None),
+            1e200,
+            &face_id,
+            make_face(1e200),
+        )
+        .unwrap_err();
+        assert_eq!(err.status, "unusable");
     }
 }

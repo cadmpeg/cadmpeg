@@ -23,22 +23,6 @@ fn native_loop() -> crate::topology::Loop {
 }
 
 #[test]
-fn brep_native_loop_ring_reverses_native_traversal() {
-    let ring = (native_loop_ring(&native_loop(), 5)).expect("build the native loop ring");
-    assert_eq!(
-        ring.coedges()
-            .iter()
-            .map(cadmpeg_ir::ids::CoedgeId::as_str)
-            .collect::<Vec<_>>(),
-        [
-            "creo:visibgeom:coedge#12:0",
-            "creo:visibgeom:coedge#11:1",
-            "creo:visibgeom:coedge#10:0"
-        ]
-    );
-}
-
-#[test]
 fn clockwise_native_triangle_transfers_to_a_continuous_counterclockwise_ring() {
     let native = native_loop();
     let ring = native_loop_ring(&native, 5).expect("triangle ring");

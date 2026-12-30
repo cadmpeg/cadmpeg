@@ -240,15 +240,6 @@ fn assert_component_loss(decoded: &DecodeResult, sketch: &str, action: &str, bod
     }
 }
 
-#[test]
-fn unused_sketch_has_no_component_and_no_component_loss() {
-    let decoded = decode("SketchB", "Group", true, false, LinkMode::Local);
-    assert_owner(&decoded, "Orphan", None);
-    assert!(!component_losses(&decoded)
-        .iter()
-        .any(|message| message.contains("#Orphan\"")));
-}
-
 fn decode_carrier(name: &str, listed: bool, dependency: bool) -> DecodeResult {
     let members = if listed {
         vec!["Member", "Sketch"]

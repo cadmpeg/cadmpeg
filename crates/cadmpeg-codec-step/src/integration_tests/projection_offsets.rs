@@ -20,8 +20,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Point, Shell};
-use cadmpeg_ir::units::FinitePoint3;
 
 fn document(kind: u8, offset: bool, singular: bool) -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -87,12 +87,9 @@ fn document(kind: u8, offset: bool, singular: bool) -> cadmpeg_ir::CadIr {
             [
                 IntcurveSupportSide {
                     surface: Some(support.clone()),
-                    pcurve: None,
+                    ..IntcurveSupportSide::new()
                 },
-                IntcurveSupportSide {
-                    surface: None,
-                    pcurve: None,
-                },
+                IntcurveSupportSide::new(),
             ],
             range,
             [Vec::new(), Vec::new(), Vec::new()],
@@ -112,28 +109,17 @@ fn document(kind: u8, offset: bool, singular: bool) -> cadmpeg_ir::CadIr {
     let mut edge = ir.geometry.edges[0].clone();
     let curve = edge.curve().unwrap().clone();
     ir.geometry.curves = vec![
-        Curve {
-            id: source,
-            geometry: CurveGeometry::Solved(source_geometry),
-            parameter_range: None,
-            source_object: None,
-        },
-        Curve {
-            id: curve.clone(),
-            geometry: CurveGeometry::Procedural {
+        Curve::new(source, CurveGeometry::Solved(source_geometry)),
+        Curve::new(
+            curve.clone(),
+            CurveGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-            parameter_range: None,
-            source_object: None,
-        },
+        ),
     ];
     ir.geometry.procedural_curves = vec![ProceduralCurve::new(construction, definition)];
-    ir.geometry.surfaces = vec![Surface {
-        id: support,
-        geometry: SurfaceGeometry::Solved(surface),
-        source_object: None,
-    }];
+    ir.geometry.surfaces = vec![Surface::new(support, SurfaceGeometry::Solved(surface))];
     let vertices = ir.geometry.vertices[..2].to_vec();
     let positions = if singular {
         [o, Point3::new(0.0, 0.0, 1.0)]

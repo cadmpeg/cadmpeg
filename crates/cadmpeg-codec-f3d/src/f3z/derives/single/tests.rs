@@ -2,8 +2,8 @@
 
 use super::{follow, ROOT};
 use crate::design::decode::external_derive::DesignExternalDerive;
-use crate::records::xref::DerivedReference;
 use crate::xref::XrefTable;
+use cadmpeg_f3d_native::records::xref::DerivedReference;
 
 const ASSET: &str = "1111abcd-2222-4333-8444-555555555555";
 const OTHER_ASSET: &str = "2222abcd-2222-4333-8444-555555555555";

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "cadmpeg-codec-prc"
+description = "Read ISO 14739-1 PRC streams and 3D PDF documents."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+
+[dependencies]
+cadmpeg-container.workspace = true
+cadmpeg-core.workspace = true
+cadmpeg-ir.workspace = true
+memchr.workspace = true
+
+[dev-dependencies]
+cadmpeg-test-features.workspace = true
+cadmpeg-test-support.workspace = true
+flate2.workspace = true
+
+[lints]
+workspace = true

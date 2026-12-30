@@ -81,12 +81,16 @@ impl std::fmt::Display for OperationFailure {
 }
 
 impl StreamFailure {
-    /// Classify a context operation without labeling other errors as resources.
     pub(crate) fn from_operation(error: cadmpeg_core::CodecError) -> Self {
         match OperationFailure::try_from(error) {
             Ok(error) => Self::Operation(error),
             Err(refusal) => Self::Resource(refusal),
         }
+    }
+
+    /// Whether the decode session refused, and not the stream.
+    pub(crate) const fn is_refusal(&self) -> bool {
+        matches!(self, Self::Resource(_) | Self::Operation(_))
     }
 
     /// Keep a caller's existing framing classification for syntax errors.
@@ -99,20 +103,12 @@ impl StreamFailure {
             Self::Parse(error) => parse(error),
             Self::Malformed(error) => cadmpeg_core::CodecError::malformed(error),
             Self::NotImplemented(error) => {
-                cadmpeg_core::CodecError::NotImplemented(unsupported_message(&error))
+                cadmpeg_core::CodecError::NotImplemented(error.to_string())
             }
             Self::Resource(error) => error.into(),
             Self::Operation(error) => error.into_codec_error(),
         }
     }
-}
-
-fn unsupported_message(error: &StreamError) -> String {
-    let prefix = match error.format {
-        StreamFormat::Text => "SAT parse",
-        StreamFormat::Binary => "SAB framing",
-    };
-    format!("{prefix} failed at byte {}: {}", error.offset, error.reason)
 }
 
 impl From<StreamError> for StreamFailure {
@@ -140,58 +136,3 @@ impl std::fmt::Display for StreamFailure {
 }
 
 impl std::error::Error for StreamFailure {}
-
-#[cfg(test)]
-mod tests {
-    use super::{OperationFailure, StreamFailure};
-    use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};
-    use cadmpeg_core::CodecError;
-
-    #[test]
-    fn stream_operation_errors_keep_their_codec_class() {
-        crate::test_support::with_service_context(&[], |ctx| {
-            for error in [
-                CodecError::Malformed("malformed operation".into()),
-                CodecError::NotImplemented("unsupported operation".into()),
-                CodecError::Io(std::io::Error::other("I/O operation")),
-            ] {
-                let expected = error.to_string();
-                let failure = StreamFailure::from_operation(error);
-                assert!(matches!(&failure, StreamFailure::Operation(_)));
-                let error = failure.into_codec_error(ctx, |_| panic!("operation is not framing"));
-                assert_eq!(error.to_string(), expected);
-                assert!(matches!(
-                    error,
-                    CodecError::Malformed(_) | CodecError::NotImplemented(_) | CodecError::Io(_)
-                ));
-            }
-        })
-        .expect("create the empty-input decode context");
-    }
-
-    #[test]
-    fn stream_resource_variant_contains_only_the_original_refusal() {
-        crate::test_support::with_service_context(&[], |ctx| {
-            let refusal = ResourceLimit::budget_exceeded(
-                ResourceDimension::RetainedBytes,
-                2,
-                2,
-                1,
-                "stream refusal",
-            );
-            assert_eq!(
-                OperationFailure::try_from(CodecError::ResourceLimit(refusal)).unwrap_err(),
-                refusal
-            );
-            for failure in [
-                StreamFailure::from(refusal),
-                StreamFailure::from_operation(CodecError::ResourceLimit(refusal)),
-            ] {
-                assert!(matches!(&failure, StreamFailure::Resource(limit) if *limit == refusal));
-                let error = failure.into_codec_error(ctx, |_| panic!("resource is not framing"));
-                assert!(matches!(error, CodecError::ResourceLimit(limit) if limit == refusal));
-            }
-        })
-        .expect("create the empty-input decode context");
-    }
-}

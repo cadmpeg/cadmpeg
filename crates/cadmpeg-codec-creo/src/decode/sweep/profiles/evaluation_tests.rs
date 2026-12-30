@@ -6,7 +6,6 @@ use cadmpeg_ir::math::Point3;
 
 #[test]
 fn profile_sampling_evaluates_a_spline_beyond_the_inline_basis_window() {
-    // Degree 16 is the smallest support that exceeds the inline basis window.
     let poles = 17_usize;
     let nurbs = NurbsCurve::from_lanes(
         16,

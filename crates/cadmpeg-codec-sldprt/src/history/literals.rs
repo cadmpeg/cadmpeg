@@ -2,9 +2,13 @@
 //! Length, angle, vector, and parameter-literal parse/format helpers.
 
 use crate::design_read::parameters::{DimensionDisplay, ParameterValue};
+use crate::equation;
+use cadmpeg_ir::design::dimension::ParameterRef;
+use cadmpeg_ir::design::expr::Node;
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, InteriorAngle, Length, PositiveAngle, PositiveLength};
-use cadmpeg_ir::units::FinitePoint3;
 
 const EPS_LITERALS_VALID_PLANE_FRAME_E9: f64 = 1.0e-9;
 const EPS_LITERALS_PARSE_LENGTH_MM_E6: f64 = 1.0e-6;
@@ -25,6 +29,21 @@ pub(crate) fn valid_direction(direction: Vector3) -> bool {
     direction.norm().is_finite() && direction.norm() > f64::EPSILON
 }
 
+const MM_PER_INCH: f64 = 25.4;
+
+/// The value of a decimal number, a fraction or a whole number and a fraction, as a dimension in
+/// inches shows it: `0.5`, `25/32` or `1 1/4`.
+fn mixed_number(text: &str) -> Option<f64> {
+    let Some((above, below)) = text.split_once('/') else {
+        return text.parse().ok();
+    };
+    let (whole, above) = above.trim().rsplit_once(' ').unwrap_or(("0", above));
+    let [whole, above, below] =
+        [whole, above, below].map(|part| part.trim().parse::<u32>().ok().map(f64::from));
+    let below = below.filter(|below| *below > 0.0)?;
+    Some(whole? + above? / below)
+}
+
 pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
     let value = value.trim();
     let (value, display_length) = value
@@ -35,7 +54,7 @@ pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
         ("mil", 0.0254),
         ("mm", 1.0),
         ("cm", 10.0),
-        ("in", 25.4),
+        ("in", MM_PER_INCH),
         ("ft", 304.8),
         ("nm", EPS_LITERALS_PARSE_LENGTH_MM_E6),
         ("um", 1.0e-3),
@@ -43,6 +62,7 @@ pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
         ("μm", 1.0e-3),
         ("Å", EPS_LITERALS_PARSE_LENGTH_MM_E7),
         ("A", EPS_LITERALS_PARSE_LENGTH_MM_E7),
+        ("km", 1.0e6),
         ("m", 1000.0),
     ] {
         if let Some(number) = value.strip_suffix(suffix) {
@@ -52,6 +72,9 @@ pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
                 .ok()
                 .and_then(|value| Length::new(value * scale));
         }
+    }
+    if let Some(number) = value.strip_suffix('"') {
+        return mixed_number(number.trim()).and_then(|value| Length::new(value * MM_PER_INCH));
     }
     display_length
         .then(|| value.parse::<f64>().ok())
@@ -63,25 +86,18 @@ pub(crate) fn parse_positive_length_mm(value: &str) -> Option<PositiveLength> {
     parse_length_mm(value).and_then(|value| PositiveLength::try_from(value).ok())
 }
 
-pub(crate) fn parse_positive_dimension_length_mm(value: &str) -> Option<PositiveLength> {
-    parse_positive_length_mm(value).or_else(|| {
-        value
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .and_then(PositiveLength::new)
-    })
+pub(crate) fn parse_positive_dimension_length_mm(text: &str) -> Option<PositiveLength> {
+    parse_dimension_display_length(text).and_then(|value| PositiveLength::try_from(value).ok())
 }
 
-pub(crate) fn parse_dimension_length_mm(value: &str) -> Option<Length> {
-    parse_length_mm(value).or_else(|| value.trim().parse::<f64>().ok().and_then(Length::new))
+fn number_length_mm(number: &str) -> Option<Length> {
+    parse_length_mm(number).or_else(|| number.trim().parse::<f64>().ok().and_then(Length::new))
 }
 
 pub(crate) fn format_length_mm(value: Length) -> String {
     LengthLiteral(value).to_string()
 }
 
-/// The literal of a length's millimetre number, without a unit.
 pub(crate) fn format_length_number(value: Length) -> String {
     finite_literal(value.get())
 }
@@ -121,13 +137,10 @@ pub(crate) fn format_f64_literal(value: FiniteReal) -> String {
     finite_literal(value.get())
 }
 
-/// The literal of a finite value. Every caller passes the value of a checked
-/// scalar.
 fn finite_literal(value: f64) -> String {
     FiniteLiteral(value).to_string()
 }
 
-/// A millimetre literal written directly into the caller's text sink.
 pub(crate) struct LengthLiteral(pub(crate) Length);
 
 impl std::fmt::Display for LengthLiteral {
@@ -204,29 +217,104 @@ pub(crate) fn parse_parameter_literal(expression: &str) -> Option<ParameterValue
 }
 
 pub(crate) fn dimension_display(expression: &str) -> Option<DimensionDisplay> {
-    let expression = strip_dimension_count(expression.trim());
-    if strip_diameter_modifier(expression).is_some()
-        || (expression.starts_with(['⌀', 'Ø']) && parse_length_mm(expression).is_some())
-    {
-        Some(DimensionDisplay::Diameter)
-    } else if strip_radius_modifier(expression).is_some()
-        || (expression.starts_with(['R', 'r']) && parse_length_mm(expression).is_some())
-    {
-        Some(DimensionDisplay::Radius)
-    } else {
-        None
-    }
+    let text = DimensionText::of(expression);
+    text.mark
+        .filter(|_| text.tagged || number_length_mm(text.number).is_some())
 }
 
 pub(crate) fn parse_dimension_display_length(expression: &str) -> Option<Length> {
-    let expression = strip_dimension_count(expression.trim());
-    let value = strip_diameter_modifier(expression)
-        .or_else(|| strip_radius_modifier(expression))
-        .unwrap_or(expression)
-        .trim();
-    parse_dimension_length_mm(value)
-        .or_else(|| strip_dimension_fit(value).and_then(parse_dimension_length_mm))
-        .or_else(|| parse_length_mm(expression))
+    number_length_mm(DimensionText::of(expression).number)
+}
+
+pub(crate) struct DimensionText<'a> {
+    mark: Option<DimensionDisplay>,
+    tagged: bool,
+    pub(crate) number: &'a str,
+}
+
+impl<'a> DimensionText<'a> {
+    pub(crate) fn of(text: &'a str) -> Self {
+        use DimensionDisplay::{Diameter, Radius};
+        let text = strip_dimension_count(text.trim());
+        let signed =
+            |signs, mark| Some((Some(mark), false, text.strip_prefix::<[char; 2]>(signs)?));
+        let (mark, tagged, number) = strip_diameter_modifier(text)
+            .map(|rest| (Some(Diameter), true, rest))
+            .or_else(|| strip_radius_modifier(text).map(|rest| (Some(Radius), true, rest)))
+            .or_else(|| signed(['\u{2300}', '\u{00d8}'], Diameter))
+            .or_else(|| signed(['R', 'r'], Radius))
+            .unwrap_or((None, false, text));
+        let number = strip_dimension_comment(number.trim());
+        let number = if number_length_mm(number).is_some() {
+            number
+        } else {
+            strip_dimension_fit(number).unwrap_or(number)
+        };
+        Self {
+            mark,
+            tagged,
+            number,
+        }
+    }
+}
+
+fn strip_dimension_comment(text: &str) -> &str {
+    text.strip_suffix(')')
+        .and_then(|text| text.split_once('('))
+        .map_or(text, |(number, _)| number.trim_end())
+}
+
+/// Relative tolerance within which a stored value is the number of a display.
+pub(crate) const EPS_STORED_DISPLAY: f64 = 1.0e-9;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DisplayNumber {
+    pub(crate) number: f64,
+    pub(crate) rounding: f64,
+}
+
+/// Half a unit in the last place of a number shown with `places` decimal places.
+pub(crate) fn half_unit(places: u32) -> Option<f64> {
+    let places = i32::try_from(places).ok()?;
+    Some(0.5 * 10f64.powi(-places))
+}
+
+impl DisplayNumber {
+    pub(crate) fn of(text: &str) -> Option<Self> {
+        let body = DimensionText::of(text).number;
+        let number = body
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite())?;
+        let rounding = if body.contains(['e', 'E']) {
+            0.0
+        } else {
+            let places = body.split_once('.').map_or(0, |(_, places)| places.len());
+            half_unit(u32::try_from(places).ok()?)?
+        };
+        Some(Self { number, rounding })
+    }
+
+    /// This display as a length the part shows at `places` decimal places
+    /// (`docs/formats/sldprt.md`): the text is the value rounded to those
+    /// places, with trailing zeros dropped or kept, so the value is within
+    /// half a unit in the last of those places, or in the display's own last
+    /// place where that is finer. `None` keeps the display's own place.
+    pub(crate) fn at_places(self, places: Option<u32>) -> Self {
+        let Some(places) = places else {
+            return self;
+        };
+        let rounding = half_unit(places).unwrap_or(0.0);
+        Self {
+            rounding: self.rounding.min(rounding),
+            ..self
+        }
+    }
+
+    pub(crate) fn shows(self, value: f64) -> bool {
+        (value - self.number).abs()
+            <= self.rounding + EPS_STORED_DISPLAY * value.abs().max(self.number.abs())
+    }
 }
 
 fn strip_dimension_count(expression: &str) -> &str {
@@ -242,40 +330,93 @@ fn strip_dimension_count(expression: &str) -> &str {
     }
 }
 
-fn strip_dimension_fit(value: &str) -> Option<&str> {
-    let fit_start = value
-        .char_indices()
-        .find_map(|(offset, character)| character.is_ascii_alphabetic().then_some(offset))?;
-    let (nominal, fit) = value.split_at(fit_start);
-    let grade_start = fit
-        .char_indices()
-        .find_map(|(offset, character)| character.is_ascii_digit().then_some(offset))?;
-    let (position, grade) = fit.split_at(grade_start);
-    (!nominal.is_empty()
-        && !position.is_empty()
-        && position.bytes().all(|byte| byte.is_ascii_alphabetic())
-        && grade.bytes().all(|byte| byte.is_ascii_digit()))
-    .then_some(nominal)
+fn strip_dimension_fit(text: &str) -> Option<&str> {
+    let position = text.trim_end_matches(|character: char| character.is_ascii_digit());
+    let nominal = position.trim_end_matches(|character: char| character.is_ascii_alphabetic());
+    (position.len() < text.len() && nominal.len() < position.len() && !nominal.is_empty())
+        .then(|| nominal.trim_end())
+}
+
+/// A `SolidWorks` modifier mark that precedes a decimal number in rendered text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mark {
+    Diameter,
+    Radius,
+    SphericalDiameter,
+    Depth,
+}
+
+impl Mark {
+    const fn tokens(self) -> [&'static str; 2] {
+        match self {
+            Self::Diameter => ["<MOD-DIAM>", "&lt;MOD-DIAM&gt;"],
+            Self::Radius => ["<MOD-RHO>", "&lt;MOD-RHO&gt;"],
+            Self::SphericalDiameter => ["<MOD-SPHDIA>", "&lt;MOD-SPHDIA&gt;"],
+            Self::Depth => ["<HOLE-DEPTH>", "&lt;HOLE-DEPTH&gt;"],
+        }
+    }
+
+    pub(crate) fn strip(self, text: &str) -> Option<&str> {
+        let [raw, escaped] = self.tokens();
+        text.strip_prefix(raw)
+            .or_else(|| text.strip_prefix(escaped))
+    }
+
+    /// Yield `(mark, token_start, parsed_decimal_and_places)` for every
+    /// occurrence of each requested mark in `text`.
+    pub(crate) fn marked_decimals<'a>(
+        text: &'a str,
+        marks: &'a [Self],
+        allow_sign: bool,
+    ) -> impl Iterator<Item = (Self, usize, Option<(cadmpeg_ir::scalar::PositiveReal, u32)>)> + 'a
+    {
+        marks.iter().copied().flat_map(move |mark| {
+            mark.tokens().into_iter().flat_map(move |token| {
+                let mut start = 0;
+                std::iter::from_fn(move || {
+                    let relative = text.get(start..)?.find(token)?;
+                    let token_start = start.checked_add(relative)?;
+                    let token_end = token_start.checked_add(token.len())?;
+                    start = token_end;
+                    let literal = text.get(token_end..)?.trim_start();
+                    let end = literal
+                        .bytes()
+                        .position(|byte| {
+                            !byte.is_ascii_digit()
+                                && byte != b'.'
+                                && (!allow_sign || !matches!(byte, b'+' | b'-'))
+                        })
+                        .unwrap_or(literal.len());
+                    let value_text = literal.get(..end).unwrap_or_default();
+                    let parsed = value_text.split_once('.').and_then(|(whole, fractional)| {
+                        if fractional.is_empty()
+                            || !fractional.bytes().all(|byte| byte.is_ascii_digit())
+                            || (!allow_sign
+                                && (whole.is_empty()
+                                    || !whole.bytes().all(|byte| byte.is_ascii_digit())))
+                        {
+                            return None;
+                        }
+                        let value =
+                            cadmpeg_ir::scalar::PositiveReal::new(value_text.parse::<f64>().ok()?)?;
+                        let places = u32::try_from(fractional.len()).ok()?;
+                        Some((value, places))
+                    });
+                    Some((mark, token_start, parsed))
+                })
+            })
+        })
+    }
 }
 
 pub(crate) fn strip_diameter_modifier(expression: &str) -> Option<&str> {
-    let expression = expression.trim();
-    expression
-        .strip_prefix("<MOD-DIAM>")
-        .or_else(|| expression.strip_prefix("&lt;MOD-DIAM&gt;"))
+    Mark::Diameter.strip(expression.trim())
 }
 
-fn strip_radius_modifier(expression: &str) -> Option<&str> {
-    let expression = expression.trim();
-    expression
-        .strip_prefix("<MOD-RHO>")
-        .or_else(|| expression.strip_prefix("&lt;MOD-RHO&gt;"))
+pub(crate) fn strip_radius_modifier(expression: &str) -> Option<&str> {
+    Mark::Radius.strip(expression.trim())
 }
 
-/// The number greater than 0 and less than 1 after a `<MOD-RHO>` or
-/// `&lt;MOD-RHO&gt;` prefix. A fillet binds that number as its conic ratio
-/// only on a dimension other than the radius. On the radius, and on any
-/// other feature, the prefix is the radius display.
 pub(crate) fn conic_rho_number(expression: &str) -> Option<f64> {
     let rest = strip_radius_modifier(expression)?.trim();
     let number = rest.parse::<f64>().ok()?;
@@ -293,20 +434,124 @@ pub(crate) fn format_parameter_value(value: &ParameterValue) -> String {
     }
 }
 
+pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a str {
+    let trimmed = text.trim_end();
+    for name in names.iter().flatten().filter(|name| !name.is_empty()) {
+        let quoted = equation::quoted(name);
+        let unit = LITERAL_UNITS
+            .iter()
+            .any(|(unit, _)| name.eq_ignore_ascii_case(unit));
+        for suffix in [quoted.as_str(), name] {
+            if unit && suffix == *name {
+                continue;
+            }
+            let Some(at) = trimmed.len().checked_sub(suffix.len()) else {
+                continue;
+            };
+            let (Some(head), Some(tail)) = (trimmed.get(..at), trimmed.get(at..)) else {
+                continue;
+            };
+            let head = head.trim_end();
+            if tail.eq_ignore_ascii_case(suffix)
+                && head.starts_with(|first: char| {
+                    first.is_ascii_digit() || matches!(first, '-' | '+' | '.')
+                })
+                && literal(head, true).is_some()
+            {
+                return head;
+            }
+        }
+    }
+    text
+}
+
+pub(crate) const LITERAL_UNITS: [(&str, UnitSymbol); 11] = [
+    ("deg", UnitSymbol::Deg),
+    ("rad", UnitSymbol::Rad),
+    ("mm", UnitSymbol::Mm),
+    ("cm", UnitSymbol::Cm),
+    ("km", UnitSymbol::Km),
+    ("um", UnitSymbol::Um),
+    ("nm", UnitSymbol::Nm),
+    ("in", UnitSymbol::In),
+    ("ft", UnitSymbol::Ft),
+    ("\u{00b0}", UnitSymbol::Deg),
+    ("m", UnitSymbol::M),
+];
+
+/// A literal of one number with a unit the vocabulary names, a Boolean, or a
+/// global variable's bare number, which is dimensionless: its tree, kind, and
+/// canonical value.
+///
+/// A dimension's bare number is no literal here: it is a display in the
+/// document's unit, which the root definition does not state (§5.13, §5.15).
+pub(crate) fn literal(
+    text: &str,
+    user: bool,
+) -> Option<(
+    Node<ParameterRef>,
+    ValueKind,
+    cadmpeg_ir::design::parameter::ParameterValue,
+)> {
+    let text = text.trim();
+    if text.eq_ignore_ascii_case("true") || text.eq_ignore_ascii_case("false") {
+        let flag = text.eq_ignore_ascii_case("true");
+        return Some((
+            Node::Boolean(flag),
+            ValueKind::Boolean,
+            cadmpeg_ir::design::parameter::ParameterValue::Boolean(flag),
+        ));
+    }
+    let (number, unit) = LITERAL_UNITS
+        .iter()
+        .find_map(|(suffix, symbol)| Some((text.strip_suffix(suffix)?, Some(*symbol))))
+        .unwrap_or((text, None));
+    let number = number.trim();
+    if number.is_empty()
+        || !number
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'-' | b'+' | b'e' | b'E'))
+    {
+        return None;
+    }
+    let signed = number
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())?;
+    let (kind, value) = match unit {
+        Some(symbol) => {
+            let (scale, quantity) = symbol.canonical();
+            (
+                ValueKind::Quantity(quantity),
+                cadmpeg_ir::design::parameter::ParameterValue::Number(FiniteReal::new(
+                    signed * scale,
+                )?),
+            )
+        }
+        None if user => (
+            ValueKind::Quantity(Quantity::REAL),
+            cadmpeg_ir::design::parameter::ParameterValue::Number(FiniteReal::new(signed)?),
+        ),
+        None => return None,
+    };
+    let unit = unit.map(Unit::from).unwrap_or_default();
+    Some((Node::literal(signed, unit)?, kind, value))
+}
+
 #[cfg(test)]
 mod direction_tests {
     use super::{parse_vector3, valid_direction};
-    fn parse_valid_direction(value: &str) -> Option<cadmpeg_ir::units::NonzeroVector3> {
+    fn parse_valid_direction(value: &str) -> Option<cadmpeg_ir::scalar::NonzeroVector3> {
         parse_vector3(value)
             .filter(|value| valid_direction(*value))
-            .and_then(cadmpeg_ir::units::NonzeroVector3::new)
+            .and_then(cadmpeg_ir::scalar::NonzeroVector3::new)
     }
     use cadmpeg_ir::math::Vector3;
 
     #[test]
     fn parsed_direction_retains_codec_threshold_and_components() {
         assert_eq!(
-            parse_valid_direction("2,0,-3").map(cadmpeg_ir::units::NonzeroVector3::get),
+            parse_valid_direction("2,0,-3").map(cadmpeg_ir::scalar::NonzeroVector3::get),
             Some(Vector3::new(2.0, 0.0, -3.0))
         );
         assert!(parse_valid_direction("0,0,0").is_none());
@@ -318,8 +563,23 @@ mod direction_tests {
 
 #[cfg(test)]
 mod literal_tests {
-    use super::{format_length_mm, LengthLiteral};
+    use super::{format_length_mm, parse_length_mm, LengthLiteral};
     use cadmpeg_ir::scalar::Length;
+
+    #[test]
+    fn an_inch_mark_ends_a_decimal_a_fraction_or_a_mixed_number() {
+        for (text, inches) in [
+            ("0.5\"", 0.5),
+            ("25/32\"", 25.0 / 32.0),
+            ("1 1/4\"", 1.25),
+            ("R1/8\"", 0.125),
+        ] {
+            assert_eq!(parse_length_mm(text), Length::new(inches * 25.4), "{text}");
+        }
+        for text in ["25/32", "1/0\"", "1 1/\"", "1/4\"Min Thread", "\""] {
+            assert_eq!(parse_length_mm(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn length_literal_keeps_decimal_and_scientific_boundaries() {
@@ -334,6 +594,51 @@ mod literal_tests {
             let length = Length::new(value).unwrap();
             assert_eq!(format_length_mm(length), expected);
             assert_eq!(LengthLiteral(length).to_string(), expected);
+        }
+    }
+}
+
+#[cfg(test)]
+mod dimension_text_tests {
+    use super::{dimension_display, parse_dimension_display_length, DimensionText, DisplayNumber};
+    use crate::design_read::parameters::DimensionDisplay::{Diameter, Radius};
+    use cadmpeg_ir::scalar::Length;
+
+    #[test]
+    fn a_bare_display_number_states_no_unit() {
+        let number = |text| DisplayNumber::of(text).map(|shown| shown.number);
+        assert_eq!(number("14.39"), Some(14.39));
+        assert_eq!(number("R0.25"), Some(0.25));
+        assert_eq!(number("<MOD-DIAM>3.7(72t gear)"), Some(3.7));
+        assert_eq!(number("&lt;MOD-DIAM&gt;12"), Some(12.0));
+        assert_eq!(number("4X <MOD-DIAM>6"), Some(6.0));
+        assert_eq!(number("<MOD-DIAM>10H7"), Some(10.0));
+        assert_eq!(number("<MOD-DIAM>10 H7"), Some(10.0));
+        assert_eq!(number("1e3"), Some(1000.0));
+        assert_eq!(number("12.5mm"), None);
+        assert_eq!(number("<MOD-DIAM>12.7mm"), None);
+        assert_eq!(number("\"wall\" * 2"), None);
+        assert_eq!(number("17/32\""), None);
+    }
+
+    #[test]
+    fn a_dimension_text_states_its_mark_and_its_number_with_the_unit() {
+        for (text, mark, number, length) in [
+            ("4X <MOD-DIAM>10H7 (REF)", Some(Diameter), "10", Some(10.0)),
+            ("<MOD-RHO>2mm", Some(Radius), "2mm", Some(2.0)),
+            ("<MOD-DIAM>12.7mm H7", Some(Diameter), "12.7mm", Some(12.7)),
+            ("\u{2300}5mil", Some(Diameter), "5mil", Some(0.127)),
+            ("R5 (REF)", Some(Radius), "5", Some(5.0)),
+            ("0.005km", None, "0.005km", Some(5000.0)),
+            ("Rib", None, "ib", None),
+        ] {
+            assert_eq!(dimension_display(text), mark, "{text}");
+            assert_eq!(DimensionText::of(text).number, number, "{text}");
+            assert_eq!(
+                parse_dimension_display_length(text),
+                length.and_then(Length::new),
+                "{text}"
+            );
         }
     }
 }

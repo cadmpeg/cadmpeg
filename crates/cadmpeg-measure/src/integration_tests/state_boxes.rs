@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -12,7 +13,6 @@ use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::scalar::{PositiveAngle, PositiveLength};
@@ -37,16 +37,9 @@ fn evaluation(key: &str) -> EvaluationId {
 }
 
 fn shift(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("finite translation")
+    cadmpeg_test_support::model::translate(x, 0.0, 0.0)
 }
 
-/// `current` as the current model of one scope, and the evaluation
-/// `earlier` whose stored state is `state`, a delta from the current state.
 fn history(mut current: CadIr, state: &Topology) -> CadIr {
     let definition = ProductDefinitionId::mint("test:design:definition#0".to_owned()).expect("id");
     let bodies: Vec<_> = current
@@ -65,32 +58,28 @@ fn history(mut current: CadIr, state: &Topology) -> CadIr {
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         current: vec![CurrentState {
-            at: position("last"),
             bodies,
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(position("last"), EvaluationStatus::Current)
         }],
         unproduced: BTreeSet::new(),
         unstated: None,
     });
     let delta = StateDelta::between_topologies(state, &current.geometry);
     current.design.evaluations.push(Evaluation {
-        id: evaluation("earlier"),
-        scope: definition,
-        configuration: None,
-        of: Evaluated::State(position("earlier")),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Current(position("last")),
             delta,
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            evaluation("earlier"),
+            definition,
+            Evaluated::State(position("earlier")),
+            EvaluationStatus::Current,
+        )
     });
     current
 }
 
-/// The records of the evaluation `earlier` of `ir`.
 fn earlier(ir: &CadIr) -> Topology {
     ir.evaluation_resolver()
         .resolve(&evaluation("earlier"), &ResourceLimits::default())
@@ -116,8 +105,6 @@ fn assert_same_boxes(left: &[BodyBox], right: &[BodyBox]) {
     assert_eq!(values(left), values(right));
 }
 
-/// The block that a later feature lengthens from `z = 3` to `z = 5`, and the
-/// block that another later feature adds.
 fn lengthened_and_added() -> (CadIr, CadIr) {
     let short = cuboid([0.0; 3], [1.0, 2.0, 3.0]);
     let long = cuboid([0.0; 3], [1.0, 2.0, 5.0]);
@@ -175,19 +162,14 @@ fn a_state_before_later_features_has_its_own_boxes_and_volumes() {
     assert_tight_box(lengthened.bbox(), [0.0; 3], [1.0, 2.0, 5.0], 5.0);
 }
 
-/// The state holds the block under a transform that moves it 7 mm along `x`,
-/// and a pose that moves an occurrence 100 mm along `x`.
 #[test]
 fn a_state_box_has_the_body_transform_and_no_pose() {
     let (mut moved, current) = lengthened_and_added();
     moved.geometry.bodies[0].transform = Some(shift(7.0));
     let mut ir = history(current, &moved.geometry);
-    let path = OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(
-            OccurrenceId::mint("test:design:occurrence#0".to_owned()).expect("id"),
-        ),
-        configuration: None,
-    }]);
+    let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+        OccurrenceId::mint("test:design:occurrence#0".to_owned()).expect("id"),
+    ))]);
     ir.design.evaluations[0]
         .content
         .as_mut()
@@ -208,8 +190,6 @@ fn a_state_box_has_the_body_transform_and_no_pose() {
     assert_tight_box(body.bbox(), [7.0, 0.0, 0.0], [8.0, 2.0, 3.0], 8.0);
 }
 
-/// No witness confirms the declared orientation of the elbow's face, in the
-/// state as in the current model.
 #[test]
 fn a_state_box_on_an_unconfirmed_orientation_says_so() {
     let bend = elbow([0.0, 0.0]);

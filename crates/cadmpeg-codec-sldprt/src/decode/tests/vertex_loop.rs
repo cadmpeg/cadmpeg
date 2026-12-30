@@ -28,9 +28,6 @@ fn decode_stream(payload: &[u8]) -> (CadIr, Vec<LossNote>) {
 
 pub(super) type Node = (u16, u16, Vec<F>);
 
-/// A partition node sequence: FACE 5 on PLANE 20 with ring LOOP 6 (FIN 7 on
-/// EDGE 8, a CIRCLE 21 closed at VERTEX 9) followed by vertex LOOP 11 (FIN 12
-/// at VERTEX 13 on the circle centre). `point` includes POINT 14 of VERTEX 13.
 pub(super) fn two_loop_face_nodes(point: bool) -> Vec<Node> {
     use F::{B, C, I, P, R, V};
     #[rustfmt::skip]
@@ -104,7 +101,6 @@ fn assert_vertex_loop_beside_ring(ir: &CadIr, vertex_suffix: &str) {
         .any(|candidate| candidate.id == *vertex));
 }
 
-/// The records the give-up `loss` drops with its charged record.
 fn dropped(loss: &LossNote) -> Vec<String> {
     loss.message
         .split("dropped=[")
@@ -114,9 +110,6 @@ fn dropped(loss: &LossNote) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The face `face` is kept with a partial loop list that states only the
-/// loop `kept`, and exactly one `record.undecoded` gives up the loop `lost`,
-/// which the decode leaves out. No face is given up.
 fn assert_loop_given_up(
     (ir, losses): &(CadIr, Vec<LossNote>),
     face: &str,
@@ -177,8 +170,6 @@ fn a_face_whose_vertex_loop_names_no_resolved_vertex_keeps_its_ring_loop() {
     assert_loop_given_up(&decode_stream(&payload), "#5", Some("#6"), "#11");
 }
 
-/// The triangle body whose FACE 10 holds ring LOOP 20 followed by vertex
-/// LOOP 21 (FIN 33 at VERTEX 53 on POINT 63), then the records `extra` adds.
 fn ring_and_vertex_loop_triangle(
     extra: impl FnOnce(&mut cadmpeg_parasolid::test_support::xt_nodes::XtNodes),
 ) -> Vec<u8> {
@@ -227,9 +218,6 @@ fn a_face_with_a_vertex_loop_and_an_ambiguous_ring_fin_keeps_its_vertex_loop() {
     assert_dependents_reach(losses, charge, "sldprt:brep:coedge#");
 }
 
-/// Each `record.dropped-with` note of `losses` needs, through other notes,
-/// a record that `given_up` names or drops, and one record that `given_up`
-/// drops or a note drops has an id that starts with `dependent`.
 fn assert_dependents_reach(losses: &[LossNote], given_up: &LossNote, dependent: &str) {
     let notes = losses
         .iter()
@@ -276,9 +264,6 @@ fn assert_dependents_reach(losses: &[LossNote], given_up: &LossNote, dependent: 
     );
 }
 
-/// FACE 30 on `OFFSET_SURF` 40 over PLANE 20, the carrier of FACE 5 that
-/// names no loop, with ring LOOP 31 (FIN 32 on EDGE 33, a CIRCLE 41 closed
-/// at VERTEX 34).
 #[test]
 fn a_retained_face_on_a_withheld_face_carrier_emits_a_hidden_support() {
     use F::{C, I, L, P, R, V};

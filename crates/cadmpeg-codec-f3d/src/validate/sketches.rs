@@ -2,12 +2,12 @@
 //! Validation of sketch placements, entity headers, relations, and geometry identities.
 
 use super::{design_stream, push_constant_finding, Ctx};
-use crate::{design, ids, records};
+use crate::design;
+use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::HashSet;
 
-/// Validate sketch placement frames and their scope links.
 pub(super) fn validate_sketch_placements(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let scopes_by_index = &ctx.scopes_by_index;
@@ -18,16 +18,8 @@ pub(super) fn validate_sketch_placements(ctx: &Ctx<'_, '_>, findings: &mut Vec<F
         .design_types
         .iter()
         .filter(|registration| {
-            registration
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case("5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF")
-                && registration.version == 4
-                && registration.module == "Geometry"
-                && registration.base_type_guid.value().is_some_and(|base| {
-                    base.as_str()
-                        .eq_ignore_ascii_case("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081")
-                })
+            registration.is_registered_as(("5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF", 4, "Geometry"))
+                && registration.has_base("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081")
         })
         .flat_map(|registration| {
             registration
@@ -92,7 +84,6 @@ pub(super) fn validate_sketch_placements(ctx: &Ctx<'_, '_>, findings: &mut Vec<F
     }
 }
 
-/// Validate design entity reference runs and suffix uniqueness.
 pub(super) fn validate_entity_headers(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -122,7 +113,6 @@ pub(super) fn validate_entity_headers(ctx: &Ctx<'_, '_>, findings: &mut Vec<Find
     }
 }
 
-/// Validate sketch relation owners and byte frames.
 pub(super) fn validate_sketch_relations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let sketch_owner_ids = &ctx.sketch_owner_ids;
@@ -150,17 +140,10 @@ pub(super) fn validate_sketch_relations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Fi
     }
 }
 
-/// Validate sketch point and surface persistent identities and the typed
-/// record of every sketch point, curve, and surface.
 pub(super) fn validate_sketch_geometry_identities(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
-    // First holder of each point identity, by incident-curve count.
     let mut sketch_point_identities = std::collections::HashMap::new();
     let mut sketch_geometry_records = HashSet::new();
-    // An unresolved owner is not one shared sketch. Enforce uniqueness only
-    // when the owning sketch reference is known. The center point of a fillet
-    // arc has one incident curve and repeats the identity of the filleted
-    // corner point, which has other incident curves.
     for point in &native.sketch_points {
         let duplicate = if let (Some(persistent_id), Some(owner_reference)) =
             (point.persistent_id(), point.owner_reference)
@@ -199,8 +182,6 @@ pub(super) fn validate_sketch_geometry_identities(ctx: &Ctx<'_, '_>, findings: &
             );
         }
     }
-    // Distinct curve records of one Sketch can carry one identity pair, so
-    // the pair is not checked for uniqueness.
     for curve in &native.sketch_curve_identities {
         if !sketch_geometry_records.insert((design_stream(&curve.id), curve.record_index)) {
             push_constant_finding(
@@ -252,12 +233,13 @@ pub(super) fn emit_sketch_relation_finding(
         copied
     };
     findings.push(Finding {
-        related: Vec::new(),
-        check: Check::NativeLinks,
-        rule: cadmpeg_ir::rule_name!("f3d/sketches.sketch-relation"),
-        severity: Severity::Error,
-        message: message.into(),
         entity: Some(entity),
+        ..Finding::new(
+            Check::NativeLinks,
+            cadmpeg_ir::rule_name!("f3d/sketches.sketch-relation"),
+            Severity::Error,
+            message.into(),
+        )
     });
 }
 

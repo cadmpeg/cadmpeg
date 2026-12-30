@@ -2,9 +2,9 @@
 //! Complete unresolved treatment members from historical recipe boundaries.
 
 use crate::design::edge_resolve::group_edges::{GroupEdges, Treatment};
-use crate::design::edge_resolve::resolved_edge_operand;
-use crate::ids::native_stream;
-use crate::records::topology::{
+use crate::design::edge_resolve::{reads_edge_recipe, resolved_edge_operand};
+use crate::design::scope_members::Operands;
+use cadmpeg_f3d_native::records::topology::{
     construction::DesignConstructionOperandGroup,
     edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand},
     historical_context::AsmFaceBoundary,
@@ -19,6 +19,8 @@ pub(crate) fn apply(
     boundaries: &[AsmFaceBoundary],
     losses: &mut Vec<LossNote>,
 ) {
+    let operands = Operands::of(operands);
+    let identities = Operands::of(identities);
     let boundaries = boundaries.iter().map(|b| (b.id.as_str(), b)).collect();
     for set in treatments
         .iter_mut()
@@ -28,8 +30,8 @@ pub(crate) fn apply(
             apply_group(
                 &mut set.edges,
                 group,
-                operands,
-                identities,
+                &operands,
+                &identities,
                 &boundaries,
                 losses,
             );
@@ -40,8 +42,8 @@ pub(crate) fn apply(
 pub(crate) fn apply_group(
     edges: &mut GroupEdges,
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignEdgeOperand],
-    identities: &[DesignEdgeIdentityOperand],
+    operands: &Operands<'_, DesignEdgeOperand>,
+    identities: &Operands<'_, DesignEdgeIdentityOperand>,
     boundaries: &HashMap<&str, &AsmFaceBoundary>,
     losses: &mut Vec<LossNote>,
 ) {
@@ -80,14 +82,13 @@ pub(crate) fn apply_group(
             continue;
         };
         if (edge.inferred || !operand.transition_deleted_edge_slots.contains(&edge.slot))
-            && identities.iter().any(|identity| {
-                native_stream(&identity.id) == native_stream(&group.id)
-                    && identity.scope_record_index == group.scope_record_index
-                    && identity.group_record_index == group.record_index
-                    && identity.record_index() == operand.record_index()
-                    && (identity.resolved_edge_slot.is_some()
-                        || !identity.resolved_edge_slots.is_empty())
-            })
+            && identities
+                .at(group, operand.record_index())
+                .any(|identity| {
+                    identity.group_record_index == group.record_index
+                        && (identity.resolved_edge_slot.is_some()
+                            || !identity.resolved_edge_slots.is_empty())
+                })
         {
             continue;
         }
@@ -120,17 +121,12 @@ pub(crate) fn apply_group(
 
 fn group_members<'a>(
     group: &DesignConstructionOperandGroup,
-    operands: &'a [DesignEdgeOperand],
+    operands: &Operands<'a, DesignEdgeOperand>,
 ) -> Option<(i64, Vec<&'a DesignEdgeOperand>)> {
     let mut members = Vec::new();
     for member in group.members() {
-        let mut matches = operands.iter().filter(|o| {
-            native_stream(&o.id) == native_stream(&group.id)
-                && o.scope_record_index == group.scope_record_index
-                && o.record_index() == member.value
-        });
-        let operand = matches.next().filter(|_| matches.next().is_none())?;
-        if operand.recipe_structure.is_none()
+        let operand = operands.sole(group, member.value)?;
+        if !reads_edge_recipe(operand)
             || members
                 .iter()
                 .any(|o: &&DesignEdgeOperand| o.id == operand.id)

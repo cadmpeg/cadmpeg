@@ -18,7 +18,6 @@ fn selector(r: &mut Reader<'_>) -> Option<u8> {
     NonZeroU8::new(r.byte()?).map(NonZeroU8::get)
 }
 
-/// Return selectors only after the entire record grammar admits.
 pub(super) fn read(bytes: &[u8]) -> Option<[u8; 7]> {
     let mut r = Reader { bytes, at: 0 };
     let owner = selector(&mut r)?;
@@ -45,14 +44,11 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 7]> {
     r.payload()?;
     r.fixed(b"\xff\0\0")?;
     let options = selector(&mut r)?;
-    r.fixed(b"\x2f\x70\x62\x4d\xd2\xf1\xa9\xfc\x03\x50\x44\0\0\x81\x01\x46\x8b\xba\x01\xa3\xae\x30\x01\x01\x02\x04\x02\x01\x02\x01\0\0\0\0\x01\0")?;
+    r.manager_options()?;
+    r.fixed(b"\x01\0")?;
     r.payload()?;
-    r.fixed(b"\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0\x01\x02")?;
-    r.byte()?;
-    r.body()?;
-    r.fixed(b"\x97\x75\x01\x02")?;
-    let endpoint = selector(&mut r)?;
-    r.body()?;
+    r.fixed(b"\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0")?;
+    let endpoint = r.body_write_frame()?;
     r.fixed(b"\xff")?;
     let recipe = selector(&mut r)?;
     r.fixed(b"\0")?;
@@ -65,10 +61,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 7]> {
     r.fixed(b"\0\0\x0b\0\xf0\x01\x02\x01")?;
     r.feature()?;
     r.fixed(b"\x01\0\0\0\0\0\0")?;
-    r.inherited_prefix([2, 1])?;
-    r.feature()?;
-    r.feature()?;
-    r.fixed(b"\x01\x03\x02")?;
+    r.inherited_tail([2, 1])?;
     r.take(9)?;
     r.record_end()?;
     Some([owner, label, face, orient, options, recipe, endpoint])

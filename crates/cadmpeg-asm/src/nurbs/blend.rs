@@ -1,92 +1,77 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Blend spline-surface decoders (cylindrical, rolling-ball, variable, vertex, and rb blends).
 
-use crate::kernel_header::RefWidth;
 use crate::nurbs::core::{
-    curve_block, decode_owned_curve_cache_at, decode_owned_surface_cache_at, solved_surface_block,
-    surface_block, take_curve_block, take_surface_block,
+    owned_curve_cache, owned_curve_cache_resolving_refs, owned_surface_cache,
+    owned_surface_cache_resolving_refs, solved_surface_block, surface_block,
 };
-use crate::nurbs::pcurve::pcurve_block_with_end;
 use crate::nurbs::proc_curve::{
-    decode_embedded_surface_with_ranges, decode_par_int_cur_isoline,
-    embedded_base_curve_resolving_refs, embedded_support, embedded_surface,
-    embedded_surface_with_ranges, nurbs_curve_parameter_domain,
-    optional_embedded_surface_with_bounds, par_int_cur_isoline, EmbeddedSupport,
+    cache_chart, embedded_support, embedded_surface, nurbs_curve_parameter_domain,
+    optional_embedded_surface_with_bounds, par_int_cur_isoline, take_base_curve,
+    take_bounded_base_curve, take_bounded_support, take_support_pcurve, BaseCurve, EmbeddedSupport,
+    StoredSupport,
 };
 use crate::nurbs::proc_surface::{
-    decode_nullable_embedded_pcurve, g2_side, nullable_embedded_pcurve, revision_surface_tail,
-    DecodedProceduralSurface, DecodedProceduralSurfaceDefinition, EmbeddedG2Side,
-    EmbeddedRollingBall, EmbeddedRollingBallThirdSide, EmbeddedVariableBlend, EmbeddedVertexBlend,
+    g2_side, nullable_embedded_pcurve, revision_surface_tail, DecodedProceduralSurface,
+    DecodedProceduralSurfaceDefinition, EmbeddedBlendSurface, EmbeddedG2Side, EmbeddedRollingBall,
+    EmbeddedRollingBallThirdSide, EmbeddedVariableBlend, EmbeddedVertexBlend,
     EmbeddedVertexBlendBoundary, EmbeddedVertexBlendBoundaryGeometry, RevisionSurfaceTail,
 };
-use crate::nurbs::reader::{
-    decode_nullable, marker_at, millimetres, take_bool, take_f64, take_native_ident,
-    take_native_string, take_native_vec3, take_optional_range_value, take_tagged_int, Nullable,
-    LEN_TO_MM,
-};
-use crate::nurbs::subtypes::subtype_span;
+use crate::nurbs::reader::Nullable;
 use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::sab::Token;
+use crate::units::{millimetres, LEN_TO_MM};
+use cadmpeg_ir::geometry::analytic::{DegenerateCurve, LineCurve};
 use cadmpeg_ir::geometry::blends::{
     BlendCrossSection, RollingBallSide, RollingBallSideExtension, RollingBallSupportCurve,
     RollingBallSupportSurface,
 };
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::revision_forms::VariableBlendCache;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveI64;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::{DirectionAboveEpsilon, FiniteVector3};
+
+mod cacheless_support;
 
 const UNSET_VARIABLE_BLEND_TANGENT: f64 = 1.0e37;
 
-macro_rules! propagate_resource {
-    ($result:expr) => {
-        match $result {
-            Ok(value) => value,
-            Err(error) => return Some(Err(error)),
-        }
-    };
-}
+const EXTRUSION_NAMES: [&str; 2] = ["cyl_spl_sur", "cylsur"];
 
-/// Decode an inline `cyl_spl_sur` translational-extrusion definition.
 pub(super) fn cyl_spl_sur(
     toks: &[Token],
     resolver: Option<&SubtypeTable>,
 ) -> Option<DecodedProceduralSurface> {
-    let names = ["cyl_spl_sur", "cylsur"];
-    let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;
-    let scope = toks::subtype_span(toks, start)?;
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &EXTRUSION_NAMES)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     // The revision-gated layout stores the directrix as a nested intcurve scope
     // and ends with the shared revision-gated surface tail, so its cache is
     // located by parsing that tail. The compact layout has no tail: its optional
     // final surface cache is the last surface block in the scope.
-    if matches!(cur.peek(), Some(Token::Long(_))) {
+    if cur.at_integer() {
         let revision = PositiveI64::new(cur.take_long()?)?;
-        // Sense flag of the embedded directrix curve. It is the carrier's
-        // whole boolean run, so it travels in the revision form's `flags`.
-        let directrix_start = cur.pos();
-        let directrix_sense = if matches!(cur.peek(), Some(Token::True | Token::False)) {
-            matches!(cur.peek(), Some(Token::True))
-        } else {
-            (cur.take_ident()? == "intcurve").then_some(())?;
-            let sense = cur.take_bool()?;
-            cur.set_pos(directrix_start);
-            sense
-        };
         let table = resolver?;
-        let directrix = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let start = cur.take_optional_range_value()?.value();
-        let end = cur.take_optional_range_value()?.value();
-        let interval = match (start, end) {
-            (Some(start), Some(end)) => [start, end],
-            (None, None) => {
+        // The stored sense belongs to the surface form, so the directrix keeps
+        // the direction of its cache.
+        let BaseCurve::Scope {
+            scope: directrix,
+            reversed: directrix_sense,
+        } = take_base_curve(&mut cur)?
+        else {
+            return None;
+        };
+        let directrix = owned_curve_cache_resolving_refs(directrix, table)?;
+        let interval = match cur.take_optional_range()? {
+            [Some(start), Some(end)] => [start, end],
+            [None, None] => {
                 let [low, high] = nurbs_curve_parameter_domain(&directrix)?;
                 if directrix_sense {
                     [-high, -low]
@@ -96,7 +81,8 @@ pub(super) fn cyl_spl_sur(
             }
             _ => return None,
         };
-        let direction = cur.take_vector3()?;
+        let interval = IncreasingParameterInterval::new(interval)?.endpoints();
+        let direction = take_sweep_direction(&mut cur)?;
         let native_position = cur.take_position()?;
         let RevisionSurfaceTail {
             cache,
@@ -133,16 +119,13 @@ pub(super) fn cyl_spl_sur(
         ))
     } else {
         let directrix = crate::nurbs::core::curve_cache(span)?;
-        let interval = [cur.take_f64()?, cur.take_f64()?];
-        let direction = cur.take_vector3()?;
-        let native_position = cur.take_position()?;
-        let cache_fit_tolerance = match solved_surface_block(span) {
-            Some((_, cache_end)) => match span.get(cache_end) {
-                Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
-                _ => None,
-            },
-            None => None,
-        };
+        let CompactExtrusion {
+            interval,
+            direction,
+            native_position,
+        } = compact_extrusion(&mut cur)?;
+        let cache_fit_tolerance = solved_surface_block(span)
+            .and_then(|(_, cache_end)| Cur::at(span, cache_end).take_fit_tolerance());
         Some(DecodedProceduralSurface::legacy(
             DecodedProceduralSurfaceDefinition::Extrusion {
                 directrix,
@@ -164,249 +147,45 @@ pub(super) fn cyl_spl_sur(
     }
 }
 
-pub(super) fn decode_rolling_ball_side(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-) -> Option<
-    Result<
-        RollingBallSide<SurfaceGeometry, CurveGeometry, PcurveNurbs>,
-        cadmpeg_core::decode::ResourceLimit,
-    >,
-> {
-    use cadmpeg_ir::geometry::variable_blends::VariableBlendSupportKind;
-    let support_kind = match take_native_string(bytes, position, int_width)?.as_str() {
-        "blend_support_cos_curve" | "blendsupcos" => VariableBlendSupportKind::CosineCurve,
-        "blend_support_curve" | "blendsupcur" => VariableBlendSupportKind::Curve,
-        "blend_support_point_curve" | "blendsuppnt" => VariableBlendSupportKind::PointCurve,
-        "blend_support_surface" | "blendsupsur" => VariableBlendSupportKind::Surface,
-        "blend_support_zero_curve" | "blendsupzro" => VariableBlendSupportKind::ZeroCurve,
-        _ => return None,
-    };
-    let surface = decode_optional_rolling_ball_surface(bytes, position, int_width)?.value();
-    let saved = *position;
-    let curve = if take_native_ident(bytes, position).as_deref() == Some("null_curve") {
-        None
-    } else {
-        *position = saved;
-        Some(decode_rolling_ball_curve(bytes, position, int_width)?)
-    };
-    let curve = match curve {
-        Some(Ok(curve)) => Some(curve),
-        Some(Err(limit)) => return Some(Err(limit)),
-        None => None,
-    };
-    let pcurve = decode_nullable_embedded_pcurve(bytes, position, int_width)?.value();
-    let location = take_native_vec3(bytes, position, 0x13)?;
-    let secondary_pcurve = decode_nullable_embedded_pcurve(bytes, position, int_width)?.value();
-    let extension_start = *position;
-    let extension_fields = (|| {
-        let extension = take_tagged_int(bytes, position, 0x04, int_width)?;
-        let tertiary = decode_nullable_embedded_pcurve(bytes, position, int_width)?.value();
-        Some(RollingBallSideExtension {
-            value: extension,
-            pcurve: tertiary,
-        })
-    })();
-    let extension = match extension_fields {
-        Some(extension) => Some(extension),
-        None => {
-            *position = extension_start;
-            None
-        }
-    };
-    Some(Ok(RollingBallSide {
-        support_kind,
-        surface,
-        curve,
-        pcurve,
-        location: Point3::new(
-            location[0] * LEN_TO_MM,
-            location[1] * LEN_TO_MM,
-            location[2] * LEN_TO_MM,
-        ),
-        secondary_pcurve,
-        extension,
-    }))
+struct CompactExtrusion {
+    interval: [f64; 2],
+    direction: [f64; 3],
+    native_position: [f64; 3],
 }
 
-/// A support-surface slot: the `null_surface` ident, or an embedded surface and
-/// its parameter bounds.
-pub(super) fn decode_optional_rolling_ball_surface(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-) -> Option<Nullable<RollingBallSupportSurface<SurfaceGeometry>>> {
-    decode_nullable(bytes, position, "null_surface", |position| {
-        decode_rolling_ball_surface(bytes, position, int_width).map(
-            |(surface, parameter_ranges)| RollingBallSupportSurface {
-                surface,
-                parameter_ranges,
-            },
-        )
+fn compact_extrusion(cur: &mut Cur<'_>) -> Option<CompactExtrusion> {
+    Some(CompactExtrusion {
+        interval: IncreasingParameterInterval::new([cur.take_f64()?, cur.take_f64()?])?.endpoints(),
+        direction: take_sweep_direction(cur)?,
+        native_position: cur.take_position()?,
     })
 }
 
-pub(super) fn decode_rolling_ball_surface(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-) -> Option<(SurfaceGeometry, [[Option<f64>; 2]; 2])> {
-    let saved = *position;
-    let kind = take_native_ident(bytes, position)?;
-    if kind == "spline" {
-        if marker_at(bytes, *position).is_some() {
-            let surface = take_surface_block(bytes, position, int_width)?;
-            let ranges = decode_surface_ranges(bytes, position)?;
-            return Some((
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-                ranges,
-            ));
-        }
-        take_bool(bytes, position)?;
-        let scope = subtype_span(bytes, *position, int_width)?;
-        let surface = decode_owned_surface_cache_at(scope, int_width)?;
-        *position += scope.bytes().len();
-        let ranges = decode_surface_ranges(bytes, position)?;
-        return Some((
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-            ranges,
-        ));
-    }
-    *position = saved;
-    decode_embedded_surface_with_ranges(bytes, position, int_width)
+/// The direction of an extrusion, or nothing where it has no length: such a
+/// record states no swept surface.
+fn take_sweep_direction(cur: &mut Cur<'_>) -> Option<[f64; 3]> {
+    let direction = cur.take_vector3()?;
+    DirectionAboveEpsilon::new(Vector3::from(direction.map(|value| value * LEN_TO_MM)))?;
+    Some(direction)
 }
 
-pub(super) fn decode_surface_ranges(
-    bytes: &[u8],
-    position: &mut usize,
-) -> Option<[[Option<f64>; 2]; 2]> {
-    Some([
-        [
-            take_optional_range_value(bytes, position)?.value(),
-            take_optional_range_value(bytes, position)?.value(),
-        ],
-        [
-            take_optional_range_value(bytes, position)?.value(),
-            take_optional_range_value(bytes, position)?.value(),
-        ],
-    ])
+pub(crate) struct ExtrusionFields {
+    pub(crate) parameter_interval: [usize; 2],
+    pub(crate) direction: usize,
+    pub(crate) native_position: usize,
 }
 
-/// A rolling-ball support line from its stored origin and direction.
-fn straight_support(origin: [f64; 3], direction: [f64; 3]) -> Option<CurveGeometry> {
-    Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            millimetres(origin),
-            FiniteVector3::new(Vector3::new(direction[0], direction[1], direction[2]))?
-                .unit_nonzero()?,
-        )
-        .ok()?,
-    )))
+pub(crate) fn extrusion_fields(toks: &[Token]) -> Option<ExtrusionFields> {
+    let (start, _, _) = toks::find_owned_subtype_scope(toks, &EXTRUSION_NAMES)?;
+    let first = start + 2;
+    compact_extrusion(&mut Cur::at(toks, first))?;
+    Some(ExtrusionFields {
+        parameter_interval: [first, first + 1],
+        direction: first + 2,
+        native_position: first + 3,
+    })
 }
 
-/// A rolling-ball support circle or ellipse. A unit axis ratio is a circle.
-fn ellipse_support(
-    center: [f64; 3],
-    axis: [f64; 3],
-    reference: [f64; 3],
-    ratio: f64,
-) -> Option<CurveGeometry> {
-    let reference = Vector3::new(reference[0], reference[1], reference[2]);
-    let major_radius = reference.norm() * LEN_TO_MM;
-    let solved = if (ratio.abs() - 1.0).abs() <= f64::EPSILON {
-        SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                millimetres(center),
-                FiniteVector3::new(Vector3::new(axis[0], axis[1], axis[2]))?.unit_nonzero()?,
-                FiniteVector3::new(reference)?.unit_nonzero()?,
-                major_radius,
-            )
-            .ok()?,
-        )
-    } else {
-        SolvedCurveGeometry::Ellipse(
-            cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                millimetres(center),
-                FiniteVector3::new(Vector3::new(axis[0], axis[1], axis[2]))?.unit_nonzero()?,
-                FiniteVector3::new(reference)?.unit_nonzero()?,
-                major_radius,
-                major_radius * ratio.abs(),
-            )
-            .ok()?,
-        )
-    };
-    Some(CurveGeometry::Solved(solved))
-}
-
-/// A rolling-ball support curve that is one point.
-fn degenerate_support(point: [f64; 3]) -> Option<CurveGeometry> {
-    Some(CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
-        cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(millimetres(point)).ok()?,
-    )))
-}
-
-pub(super) fn decode_rolling_ball_curve(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-) -> Option<Result<RollingBallSupportCurve<CurveGeometry>, cadmpeg_core::decode::ResourceLimit>> {
-    if marker_at(bytes, *position).is_some() {
-        let curve = take_curve_block(bytes, position, int_width)?;
-        let parameter_range = [
-            take_optional_range_value(bytes, position)?.value(),
-            take_optional_range_value(bytes, position)?.value(),
-        ];
-        return Some(Ok(RollingBallSupportCurve {
-            curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-            parameter_range,
-        }));
-    }
-    let kind = take_native_ident(bytes, position)?;
-    if kind == "intcurve" {
-        take_bool(bytes, position)?;
-        let scope = subtype_span(bytes, *position, int_width)?;
-        let curve = decode_owned_curve_cache_at(scope, int_width)
-            .map(Ok)
-            .or_else(|| decode_par_int_cur_isoline(scope.bytes(), int_width))?;
-        *position += scope.bytes().len();
-        let parameter_range = [
-            take_optional_range_value(bytes, position)?.value(),
-            take_optional_range_value(bytes, position)?.value(),
-        ];
-        return Some(curve.map(|curve| RollingBallSupportCurve {
-            curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-            parameter_range,
-        }));
-    }
-    let geometry = match kind.as_str() {
-        "straight" => {
-            let origin = take_native_vec3(bytes, position, 0x13)?;
-            let direction = take_native_vec3(bytes, position, 0x14)?;
-            straight_support(origin, direction)?
-        }
-        "ellipse" => {
-            let center = take_native_vec3(bytes, position, 0x13)?;
-            let axis = take_native_vec3(bytes, position, 0x14)?;
-            let reference = take_native_vec3(bytes, position, 0x14)?;
-            let ratio = take_f64(bytes, position)?;
-            ellipse_support(center, axis, reference, ratio)?
-        }
-        "degenerate_curve" => degenerate_support(take_native_vec3(bytes, position, 0x13)?)?,
-        _ => return None,
-    };
-    let parameter_range = [
-        take_optional_range_value(bytes, position)?.value(),
-        take_optional_range_value(bytes, position)?.value(),
-    ];
-    Some(Ok(RollingBallSupportCurve {
-        curve: geometry,
-        parameter_range,
-    }))
-}
-
-/// Decode one rolling-ball support side. Token-space counterpart of
-/// [`decode_rolling_ball_side`].
 pub(super) fn rolling_ball_side(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -415,51 +194,82 @@ pub(super) fn rolling_ball_side(
     Result<RollingBallSide<SurfaceGeometry, CurveGeometry, PcurveNurbs>, cadmpeg_core::CodecError>,
 > {
     match propagate_resource!(read_rolling_ball_side(
-        ctx,
         cur,
-        reference_context,
-        SupportCaches::Resolve,
+        SupportCaches::Resolve(ctx, reference_context),
         SideLayout::Revision
     )?) {
-        SideRead::Carried(side) => Some(Ok(*side)),
-        SideRead::UncachedSupport => None,
+        SideRead::Carried(side) => solved_side(*side).map(Ok),
+        SideRead::Uncached => None,
     }
 }
 
-/// A rolling-ball side the grammar has read.
 enum SideRead {
-    /// A side an embedded construction carries.
-    Carried(Box<RollingBallSide<SurfaceGeometry, CurveGeometry, PcurveNurbs>>),
-    /// A side whose `spline` support owns no solved cache. The grammar reads
-    /// past it, but an embedded side has no carrier for that support.
-    UncachedSupport,
+    Carried(Box<RollingBallSide<EmbeddedBlendSurface, CurveGeometry, PcurveNurbs>>),
+    Uncached,
 }
 
-/// Whether reading a rolling-ball support resolves the solved cache of a
-/// `spline` support whose cache is not inline. A variable blend's own cache
-/// does not depend on its supports, so a parse for that cache skips them; a
-/// support that is itself a variable blend would otherwise resolve its own
-/// supports in turn.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SupportCaches {
-    Resolve,
+#[derive(Clone, Copy)]
+pub(super) enum SupportCaches<'a, 'b> {
+    Resolve(
+        &'a cadmpeg_core::decode::DecodeContext<'b>,
+        Option<&'a SubtypeTable>,
+    ),
+    ResolveExtrusions(
+        &'a cadmpeg_core::decode::DecodeContext<'b>,
+        &'a SubtypeTable,
+    ),
     Skip,
 }
 
-/// Which fields a side stores after its model-space location.
+impl<'a, 'b> SupportCaches<'a, 'b> {
+    fn resolver(
+        self,
+    ) -> Option<(
+        &'a cadmpeg_core::decode::DecodeContext<'b>,
+        Option<&'a SubtypeTable>,
+    )> {
+        match self {
+            Self::Resolve(ctx, table) => Some((ctx, table)),
+            Self::ResolveExtrusions(ctx, table) => Some((ctx, Some(table))),
+            Self::Skip => None,
+        }
+    }
+}
+
+fn solved_side(
+    side: RollingBallSide<EmbeddedBlendSurface, CurveGeometry, PcurveNurbs>,
+) -> Option<RollingBallSide<SurfaceGeometry, CurveGeometry, PcurveNurbs>> {
+    let surface = match side.surface {
+        Some(support) => {
+            let EmbeddedBlendSurface::Solved(surface) = support.surface else {
+                return None;
+            };
+            Some(RollingBallSupportSurface {
+                surface,
+                parameter_ranges: support.parameter_ranges,
+            })
+        }
+        None => None,
+    };
+    Some(RollingBallSide {
+        surface,
+        curve: side.curve,
+        pcurve: side.pcurve,
+        secondary_pcurve: side.secondary_pcurve,
+        extension: side.extension,
+        ..RollingBallSide::new(side.support_kind, side.location)
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SideLayout {
-    /// A secondary pcurve, then an optional extension integer and pcurve.
     Revision,
-    /// Nothing: the side ends at its location.
     ZeroRevision,
 }
 
 fn read_rolling_ball_side(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
-    reference_context: Option<&SubtypeTable>,
-    supports: SupportCaches,
+    caches: SupportCaches<'_, '_>,
     layout: SideLayout,
 ) -> Option<Result<SideRead, cadmpeg_core::CodecError>> {
     use cadmpeg_ir::geometry::variable_blends::VariableBlendSupportKind;
@@ -471,35 +281,20 @@ fn read_rolling_ball_side(
         "blend_support_zero_curve" | "blendsupzro" => VariableBlendSupportKind::ZeroCurve,
         _ => return None,
     };
-    let (surface, chart) = match propagate_resource!(read_optional_rolling_ball_surface(
-        ctx,
-        cur,
-        reference_context,
-        supports
-    )?) {
+    let (surface, chart) = match propagate_resource!(rolling_ball_surface(cur, caches)?) {
         SupportRead::Charted(support) => {
             let (surface, chart) = *support;
             (Some(Nullable::Value(surface)), chart)
         }
-        SupportRead::Null => (Some(Nullable::Null), SupportChart::Canonical),
-        SupportRead::Uncached => (None, SupportChart::Canonical),
+        SupportRead::Null => (Some(Nullable::Null), None),
+        SupportRead::Uncached => (None, None),
     };
-    let saved = cur.pos();
-    let curve = if cur.take_ident() == Some("null_curve") {
-        None
+    let curve = if cur.take_word("null_curve") {
+        Some(None)
     } else {
-        cur.set_pos(saved);
-        Some(propagate_resource!(rolling_ball_curve(
-            ctx,
-            cur,
-            reference_context
-        )?))
+        propagate_resource!(read_rolling_ball_curve(cur, caches)?).map(Some)
     };
-    let mut pcurve = nullable_embedded_pcurve(cur)?.value();
-    // The primary pcurve is the contact track in the support chart.
-    if let Some(pcurve) = &mut pcurve {
-        chart.normalize(pcurve)?;
-    }
+    let pcurve = take_support_pcurve(cur, chart)?.value();
     let location = cur.take_position()?;
     let secondary_pcurve = match layout {
         SideLayout::Revision => nullable_embedded_pcurve(cur)?.value(),
@@ -511,8 +306,8 @@ fn read_rolling_ball_side(
     } else if let Some(value) = cur.take_long() {
         match nullable_embedded_pcurve(cur) {
             Some(tertiary) => Some(RollingBallSideExtension {
-                value,
                 pcurve: tertiary.value(),
+                ..RollingBallSideExtension::new(value)
             }),
             None => {
                 cur.set_pos(extension_start);
@@ -523,216 +318,209 @@ fn read_rolling_ball_side(
         cur.set_pos(extension_start);
         None
     };
-    let Some(surface) = surface else {
-        return Some(Ok(SideRead::UncachedSupport));
+    let (Some(surface), Some(curve)) = (surface, curve) else {
+        return Some(Ok(SideRead::Uncached));
     };
     Some(Ok(SideRead::Carried(Box::new(RollingBallSide {
-        support_kind,
         surface: surface.value(),
         curve,
         pcurve,
-        location: Point3::new(
-            location[0] * LEN_TO_MM,
-            location[1] * LEN_TO_MM,
-            location[2] * LEN_TO_MM,
-        ),
         secondary_pcurve,
         extension,
+        ..RollingBallSide::new(
+            support_kind,
+            Point3::new(
+                location[0] * LEN_TO_MM,
+                location[1] * LEN_TO_MM,
+                location[2] * LEN_TO_MM,
+            ),
+        )
     }))))
 }
 
-/// A rolling-ball support surface and the native chart of the pcurves on it.
-pub(super) type ChartedSupport = (RollingBallSupportSurface<SurfaceGeometry>, SupportChart);
+type ChartedSupport = (
+    RollingBallSupportSurface<EmbeddedBlendSurface>,
+    Option<SupportChart>,
+);
 
-/// A support-surface slot: the `null_surface` ident, or an embedded surface,
-/// its parameter bounds, and the native chart of the pcurves on it.
-/// Token-space counterpart of [`decode_optional_rolling_ball_surface`].
-pub(super) fn optional_rolling_ball_surface(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    cur: &mut Cur<'_>,
-    reference_context: Option<&SubtypeTable>,
-) -> Option<Result<Nullable<ChartedSupport>, cadmpeg_core::CodecError>> {
-    match propagate_resource!(read_optional_rolling_ball_surface(
-        ctx,
-        cur,
-        reference_context,
-        SupportCaches::Resolve
-    )?) {
-        SupportRead::Charted(support) => Some(Ok(Nullable::Value(*support))),
-        SupportRead::Null => Some(Ok(Nullable::Null)),
-        SupportRead::Uncached => None,
-    }
-}
-
-/// A rolling-ball support slot the grammar has read.
 enum SupportRead {
-    /// A support an embedded construction carries.
     Charted(Box<ChartedSupport>),
-    /// The `null_surface` ident.
     Null,
-    /// A `spline` support whose subtype owns no decodable solved cache, as when
-    /// its revision tail stores the parameterization form.
     Uncached,
 }
 
-fn read_optional_rolling_ball_surface(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    cur: &mut Cur<'_>,
-    reference_context: Option<&SubtypeTable>,
-    supports: SupportCaches,
-) -> Option<Result<SupportRead, cadmpeg_core::CodecError>> {
-    let saved = cur.pos();
-    if cur.take_ident() == Some("null_surface") {
-        return Some(Ok(SupportRead::Null));
-    }
-    cur.set_pos(saved);
-    rolling_ball_surface(ctx, cur, reference_context, supports)
-}
-
-/// Decode one rolling-ball support surface and the native chart of the
-/// pcurves on it. Token-space counterpart of [`decode_rolling_ball_surface`].
 fn rolling_ball_surface(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
-    reference_context: Option<&SubtypeTable>,
-    supports: SupportCaches,
+    caches: SupportCaches<'_, '_>,
 ) -> Option<Result<SupportRead, cadmpeg_core::CodecError>> {
-    let toks = cur.toks();
-    let saved = cur.pos();
-    let kind = cur.take_ident()?;
-    if kind == "spline" {
-        if toks::marker_at(toks, cur.pos()).is_some() {
-            let (surface, surface_end) = surface_block(toks, cur.pos())?;
-            cur.set_pos(surface_end);
-            let ranges = surface_ranges(cur)?;
-            return Some(Ok(SupportRead::Charted(Box::new((
-                RollingBallSupportSurface {
-                    surface: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-                    parameter_ranges: ranges,
-                },
-                SupportChart::Canonical,
-            )))));
+    let (support, [u_low, u_high, v_low, v_high]) = take_bounded_support(cur)?;
+    let (surface, chart) = match support {
+        StoredSupport::Absent => return Some(Ok(SupportRead::Null)),
+        StoredSupport::Carrier(EmbeddedSupport { surface, chart }) => {
+            (EmbeddedBlendSurface::Solved(surface), Some(chart))
         }
-        cur.take_bool()?;
-        let scope = toks::subtype_span(toks, cur.pos())?;
-        let surface = match (supports, reference_context) {
-            (SupportCaches::Skip, _) => None,
-            (SupportCaches::Resolve, Some(table)) => {
-                crate::nurbs::core::owned_surface_cache_resolving_refs(ctx, scope, table)
+        StoredSupport::Scope(scope) => {
+            let Some((ctx, table)) = caches.resolver() else {
+                return Some(Ok(SupportRead::Uncached));
+            };
+            let surface = match table {
+                Some(table) => owned_surface_cache_resolving_refs(ctx, scope, table),
+                None => owned_surface_cache(ctx, scope.tokens()),
+            };
+            match propagate_resource!(surface.transpose()) {
+                Some(surface) => (
+                    EmbeddedBlendSurface::Solved(SurfaceGeometry::Solved(
+                        SolvedSurfaceGeometry::Nurbs(surface),
+                    )),
+                    cache_chart(scope, table),
+                ),
+                None => {
+                    let Some(extrusion) = cacheless_extrusion(scope, caches) else {
+                        return Some(Ok(SupportRead::Uncached));
+                    };
+                    (
+                        EmbeddedBlendSurface::Extrusion(Box::new(extrusion)),
+                        Some(SupportChart::Canonical),
+                    )
+                }
             }
-            (SupportCaches::Resolve, None) => {
-                crate::nurbs::core::owned_surface_cache(ctx, scope, None)
-            }
         }
-        .transpose();
-        let surface = propagate_resource!(surface);
-        cur.set_pos(cur.pos() + scope.tokens().len());
-        let ranges = surface_ranges(cur)?;
-        let Some(surface) = surface else {
-            return Some(Ok(SupportRead::Uncached));
-        };
-        return Some(Ok(SupportRead::Charted(Box::new((
-            RollingBallSupportSurface {
-                surface: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-                parameter_ranges: ranges,
-            },
-            SupportChart::Canonical,
-        )))));
-    }
-    cur.set_pos(saved);
-    embedded_surface_with_ranges(cur).map(|support| {
-        Ok(SupportRead::Charted(Box::new((
-            RollingBallSupportSurface {
-                surface: support.surface,
-                parameter_ranges: support.ranges,
-            },
-            support.chart,
-        ))))
-    })
-}
-
-/// Four optional U/V range bounds. Token-space counterpart of
-/// [`decode_surface_ranges`].
-pub(super) fn surface_ranges(cur: &mut Cur<'_>) -> Option<[[Option<f64>; 2]; 2]> {
-    Some([
-        [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ],
-        [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ],
-    ])
-}
-
-/// Decode one rolling-ball curve slot. Token-space counterpart of
-/// [`decode_rolling_ball_curve`].
-pub(super) fn rolling_ball_curve(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    cur: &mut Cur<'_>,
-    reference_context: Option<&SubtypeTable>,
-) -> Option<Result<RollingBallSupportCurve<CurveGeometry>, cadmpeg_core::CodecError>> {
-    let toks = cur.toks();
-    if toks::marker_at(toks, cur.pos()).is_some() {
-        let (curve, curve_end) = curve_block(toks, cur.pos())?;
-        cur.set_pos(curve_end);
-        let parameter_range = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
-        return Some(Ok(RollingBallSupportCurve {
-            curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-            parameter_range,
-        }));
-    }
-    let kind = cur.take_ident()?;
-    if kind == "intcurve" {
-        cur.take_bool()?;
-        let scope = toks::subtype_span(toks, cur.pos())?;
-        let curve = reference_context
-            .and_then(|table| crate::nurbs::core::owned_curve_cache_resolving_refs(scope, table))
-            .or_else(|| crate::nurbs::core::owned_curve_cache(scope))
-            .map(Ok)
-            .or_else(|| par_int_cur_isoline(ctx, scope.tokens(), reference_context))?;
-        cur.set_pos(cur.pos() + scope.tokens().len());
-        let parameter_range = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
-        return Some(curve.map(|curve| RollingBallSupportCurve {
-            curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-            parameter_range,
-        }));
-    }
-    let geometry = match kind {
-        "straight" => {
-            let origin = cur.take_position()?;
-            let direction = cur.take_vector3()?;
-            straight_support(origin, direction)?
-        }
-        "ellipse" => {
-            let center = cur.take_position()?;
-            let axis = cur.take_vector3()?;
-            let reference = cur.take_vector3()?;
-            let ratio = cur.take_f64()?;
-            ellipse_support(center, axis, reference, ratio)?
-        }
-        "degenerate_curve" => degenerate_support(cur.take_position()?)?,
-        _ => return None,
     };
-    let parameter_range = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
-    Some(Ok(RollingBallSupportCurve {
-        curve: geometry,
+    Some(Ok(SupportRead::Charted(Box::new((
+        RollingBallSupportSurface {
+            surface,
+            parameter_ranges: [[u_low, u_high], [v_low, v_high]],
+        },
+        chart,
+    )))))
+}
+
+fn cacheless_extrusion(
+    scope: toks::SubtypeScope<'_>,
+    caches: SupportCaches<'_, '_>,
+) -> Option<DecodedProceduralSurface> {
+    let SupportCaches::ResolveExtrusions(_, table) = caches else {
+        return None;
+    };
+    let extrusion = cyl_spl_sur(scope.tokens(), Some(table))?;
+    let DecodedProceduralSurfaceDefinition::Extrusion {
+        revision_form: Some(form),
+        ..
+    } = extrusion.definition()
+    else {
+        return None;
+    };
+    matches!(
+        form.cache,
+        cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::Parameterization(_)
+    )
+    .then_some(extrusion)
+}
+
+pub(super) fn read_rolling_ball_curve(
+    cur: &mut Cur<'_>,
+    caches: SupportCaches<'_, '_>,
+) -> Option<Result<Option<RollingBallSupportCurve<CurveGeometry>>, cadmpeg_core::CodecError>> {
+    let (curve, mut parameter_range) = take_bounded_base_curve(cur)?;
+    let curve = match curve {
+        BaseCurve::Block(curve) => SolvedCurveGeometry::Nurbs(curve),
+        BaseCurve::Scope { scope, reversed } => {
+            let Some((ctx, table)) = caches.resolver() else {
+                return Some(Ok(None));
+            };
+            let mut curve = propagate_resource!(support_curve_cache(ctx, scope, table)?);
+            if reversed {
+                curve.reverse_parameterization();
+            }
+            SolvedCurveGeometry::Nurbs(curve)
+        }
+        BaseCurve::Line(line) => {
+            let direction = FiniteVector3::new(Vector3::from(line.direction))?;
+            // The carrier has a unit direction and a millimetre origin.
+            let scale = direction.as_raw().norm() * LEN_TO_MM;
+            parameter_range = parameter_range.map(|bound| bound.map(|value| value * scale));
+            SolvedCurveGeometry::Line(
+                LineCurve::try_new(millimetres(line.origin), direction.unit_nonzero()?).ok()?,
+            )
+        }
+        BaseCurve::Conic(conic) => {
+            return Some(Ok(Some(RollingBallSupportCurve {
+                curve: conic.geometry(parameter_range)?,
+                parameter_range,
+            })));
+        }
+        BaseCurve::Point(point) => {
+            SolvedCurveGeometry::Degenerate(DegenerateCurve::try_new(millimetres(point)).ok()?)
+        }
+    };
+    Some(Ok(Some(RollingBallSupportCurve {
+        curve: CurveGeometry::Solved(curve),
         parameter_range,
+    })))
+}
+
+fn support_curve_cache(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scope: toks::SubtypeScope<'_>,
+    table: Option<&SubtypeTable>,
+) -> Option<Result<NurbsCurve, cadmpeg_core::CodecError>> {
+    table
+        .and_then(|table| owned_curve_cache_resolving_refs(scope, table))
+        .or_else(|| owned_curve_cache(scope))
+        .map(Ok)
+        .or_else(|| par_int_cur_isoline(ctx, scope.tokens(), table))
+}
+
+struct BlendHead {
+    sides: Option<Box<[RollingBallSide<EmbeddedBlendSurface, CurveGeometry, PcurveNurbs>; 2]>>,
+    slice: Option<RollingBallSupportCurve<CurveGeometry>>,
+    offsets: [f64; 2],
+}
+
+fn blend_head(
+    cur: &mut Cur<'_>,
+    caches: SupportCaches<'_, '_>,
+) -> Option<Result<BlendHead, cadmpeg_core::CodecError>> {
+    let first = propagate_resource!(read_rolling_ball_side(cur, caches, SideLayout::Revision)?);
+    let second = propagate_resource!(read_rolling_ball_side(cur, caches, SideLayout::Revision)?);
+    let sides = match (first, second) {
+        (SideRead::Carried(first), SideRead::Carried(second)) => Some(Box::new([*first, *second])),
+        _ => None,
+    };
+    Some(Ok(BlendHead {
+        sides,
+        slice: propagate_resource!(read_rolling_ball_curve(cur, caches)?),
+        offsets: [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM],
     }))
 }
 
+pub(crate) fn rolling_ball_spine_curve_pos(toks: &[Token]) -> Option<usize> {
+    let (start, name, scope) = toks::find_owned_subtype_scope(toks, &ROLLING_BALL_NAMES)?;
+    let span = scope.tokens();
+    let mut cur = Cur::at(span, 2);
+    if cur.take_long().is_some() {
+        read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::Revision)?.ok()?;
+        read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::Revision)?.ok()?;
+        let curve_pos = start + cur.pos();
+        read_rolling_ball_curve(&mut cur, SupportCaches::Skip)?.ok()?;
+        return Some(curve_pos);
+    }
+    let head_start = cur.pos();
+    if let Some((_, curve_pos)) = compact_rolling_ball_head_pos(&mut cur) {
+        return Some(start + curve_pos);
+    }
+    if name == "sss_blend_spl_sur" || name == "sssblndsur" {
+        return None;
+    }
+    cur.set_pos(head_start);
+    read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::ZeroRevision)?.ok()?;
+    read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::ZeroRevision)?.ok()?;
+    let curve_pos = start + cur.pos();
+    take_bounded_base_curve(&mut cur)?;
+    Some(curve_pos)
+}
+
 pub(super) fn rolling_ball_third_side(cur: &mut Cur<'_>) -> Option<EmbeddedRollingBallThirdSide> {
-    // A third side starts with the fields of a G2 side.
     let EmbeddedG2Side {
         label,
         surface,
@@ -757,12 +545,7 @@ pub(super) fn rolling_ball_third_side(cur: &mut Cur<'_>) -> Option<EmbeddedRolli
 }
 
 fn blend_value_name<'a>(cur: &mut Cur<'a>) -> Option<&'a str> {
-    let saved = cur.pos();
-    if let Some(value) = cur.take_str() {
-        return Some(value);
-    }
-    cur.set_pos(saved);
-    cur.take_ident()
+    cur.take_str().or_else(|| cur.take_ident())
 }
 
 fn radius_function_geometry(
@@ -771,7 +554,7 @@ fn radius_function_geometry(
     function
         .try_map_control_points(|_, point| {
             let point = point.get();
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                 point.u * LEN_TO_MM,
                 point.v,
             ))
@@ -797,7 +580,7 @@ fn variable_blend_value(
         return None;
     }
     let name = blend_value_name(cur)?;
-    let discriminator = if matches!(cur.peek(), Some(Token::Long(_))) {
+    let discriminator = if cur.at_integer() {
         cur.take_long()?
     } else {
         1
@@ -808,17 +591,13 @@ fn variable_blend_value(
         "fixed_width" => VariableBlendValuePayload::FixedWidth {
             discriminator,
             parameters: [cur.take_f64()?, cur.take_f64()?],
-            width: cur.take_f64()?,
+            width: cur.take_f64()? * LEN_TO_MM,
         },
         "two_ends" => VariableBlendValuePayload::TwoEnds {
             discriminator,
             parameters: [cur.take_f64()?, cur.take_f64()?],
             radii: [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM],
         },
-        // The payload is the law-domain parameter range and one offset, so the
-        // second field is a parameter and only the third is a length. The
-        // sub-discriminator selects no layout here; it is still read and written
-        // as the format stores it, and no value outside `0` and `1` is defined.
         "edge_offset" => VariableBlendValuePayload::EdgeOffset {
             discriminator: EdgeOffsetDiscriminator::from_code(discriminator)?,
             scalars: [cur.take_f64()?, cur.take_f64()?],
@@ -827,8 +606,7 @@ fn variable_blend_value(
         "functional" => {
             let parameter = cur.take_f64()?;
             let radius = cur.take_f64()? * LEN_TO_MM;
-            let (function, end) = pcurve_block_with_end(cur.toks(), cur.pos())?;
-            cur.set_pos(end);
+            let function = cur.take_pcurve_block()?;
             let terminal = match cur.peek() {
                 Some(Token::Double(_)) => Some(VariableBlendTerminal::Double(cur.take_f64()?)),
                 Some(token) if token.is_payload_ident() || matches!(token, Token::Str(_)) => Some(
@@ -858,8 +636,7 @@ fn variable_blend_value(
         "interp" => {
             let parameter = cur.take_f64()?;
             let radius = cur.take_f64()? * LEN_TO_MM;
-            let (function, end) = pcurve_block_with_end(cur.toks(), cur.pos())?;
-            cur.set_pos(end);
+            let function = cur.take_pcurve_block()?;
             // The extension enum precedes the radius-point count and gates
             // nothing. Revision-gated streams store it as a 0x15 enum token;
             // pre-revision streams use a 0x04 integer.
@@ -869,10 +646,7 @@ fn variable_blend_value(
             } else {
                 cur.take_long()?
             };
-            let count = usize::try_from(cur.take_long()?).ok()?;
-            if count > 100_000 {
-                return None;
-            }
+            let count = cur.take_count()?;
             let mut points = Vec::new();
             for _ in 0..count {
                 let parameter = cur.take_f64()?;
@@ -928,9 +702,6 @@ pub(super) const VARIABLE_BLEND_NAMES: &[&str] = &[
 ];
 
 pub(super) struct ParsedVariableBlend {
-    /// `None` when the record states what the construction cannot hold: a
-    /// finite upper bound on the second interval, or a side whose support
-    /// owns no solved cache.
     pub(super) surface: Option<DecodedProceduralSurface>,
     pub(super) current_cache_marker: Option<usize>,
 }
@@ -938,13 +709,22 @@ pub(super) struct ParsedVariableBlend {
 pub(super) fn var_blend_spl_sur(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
-    reference_context: Option<&SubtypeTable>,
-    supports: SupportCaches,
+    caches: SupportCaches<'_, '_>,
 ) -> Option<Result<ParsedVariableBlend, cadmpeg_core::CodecError>> {
     use cadmpeg_ir::geometry::variable_blends::{
         VariableBlendCrossSection, VariableBlendSurfaceSubtype,
     };
-    let (start, name) = toks::find_owned_subtype_marker(toks, VARIABLE_BLEND_NAMES)?;
+    let owned = toks::OwnedDefs::collect(toks)?;
+    if owned
+        .as_slice()
+        .iter()
+        .filter(|def| VARIABLE_BLEND_NAMES.contains(&def.name))
+        .count()
+        != 1
+    {
+        return None;
+    }
+    let (start, name, scope) = toks::find_owned_subtype_scope(toks, VARIABLE_BLEND_NAMES)?;
     let subtype = match name {
         "var_blend_spl_sur" | "varblendsplsur" => VariableBlendSurfaceSubtype::VariableBlend,
         "srf_srf_v_bl_spl_sur" | "srfsrfblndsur" => VariableBlendSurfaceSubtype::SurfaceSurface,
@@ -953,39 +733,28 @@ pub(super) fn var_blend_spl_sur(
         "sfcv_free_bl_spl_sur" | "sfcvfreeblndsur" => VariableBlendSurfaceSubtype::SurfaceCurveFree,
         _ => return None,
     };
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let revision = cur.take_long()?;
     if revision == 0 {
         if !matches!(subtype, VariableBlendSurfaceSubtype::SurfaceSurface) {
             return None;
         }
-        return zero_revision_variable_blend(ctx, &mut cur, start, reference_context, supports);
+        return zero_revision_variable_blend(&mut cur, start, caches);
     }
     let revision = PositiveI64::new(revision)?;
-    let first = propagate_resource!(read_rolling_ball_side(
-        ctx,
+    let BlendHead {
+        sides,
+        slice,
+        offsets,
+    } = propagate_resource!(blend_head(
         &mut cur,
-        reference_context,
-        supports,
-        SideLayout::Revision
+        match caches {
+            SupportCaches::Resolve(ctx, Some(table)) =>
+                SupportCaches::ResolveExtrusions(ctx, table),
+            caches => caches,
+        }
     )?);
-    let second = propagate_resource!(read_rolling_ball_side(
-        ctx,
-        &mut cur,
-        reference_context,
-        supports,
-        SideLayout::Revision
-    )?);
-    let sides = match (first, second) {
-        (SideRead::Carried(first), SideRead::Carried(second)) => Some(Box::new([*first, *second])),
-        _ => None,
-    };
-    let slice = match rolling_ball_curve(ctx, &mut cur, reference_context)? {
-        Ok(curve) => curve,
-        Err(limit) => return Some(Err(limit)),
-    };
-    let offsets = [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM];
     let two_radii = match cur.take_enum()? {
         0 => false,
         1 => true,
@@ -1006,8 +775,6 @@ pub(super) fn var_blend_spl_sur(
     } else {
         cadmpeg_ir::geometry::variable_blends::VariableBlendRadii::Single { value: first_value }
     };
-    // The cross-section clause follows the complete one- or two-radius law
-    // sequence. An absent enum is the elided circular default.
     let cross_section = if matches!(cur.peek(), Some(Token::Enum(_))) {
         let selector = cur.take_enum()?;
         match selector {
@@ -1037,17 +804,11 @@ pub(super) fn var_blend_spl_sur(
     } else {
         None
     };
-    let u_range = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let u_range = cur.take_optional_range()?;
     let [Some(u_lower), Some(u_upper)] = u_range else {
         return None;
     };
-    let [v_lower, v_upper] = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let [v_lower, v_upper] = cur.take_optional_range()?;
     let shape_prefix = cur.take_long()?;
     let shape_parameter = cur.take_f64()?;
     let shape_length = cur.take_f64()? * LEN_TO_MM;
@@ -1059,15 +820,10 @@ pub(super) fn var_blend_spl_sur(
         tail_flag,
     } = revision_surface_tail(&mut cur)?;
     let tail_extensions = [cur.take_long()?, cur.take_long()?, cur.take_long()?];
-    let saved = cur.pos();
-    let secondary_curve = if cur.take_ident() == Some("null_curve") {
-        None
+    let secondary_curve = if cur.take_word("null_curve") {
+        Some(None)
     } else {
-        cur.set_pos(saved);
-        match rolling_ball_curve(ctx, &mut cur, reference_context)? {
-            Ok(curve) => Some(curve),
-            Err(limit) => return Some(Err(limit)),
-        }
+        propagate_resource!(read_rolling_ball_curve(&mut cur, caches)?).map(Some)
     };
     let convexity = if cur.take_bool()? {
         cadmpeg_ir::geometry::variable_blends::VariableBlendConvexity::Convex
@@ -1079,19 +835,12 @@ pub(super) fn var_blend_spl_sur(
     } else {
         cadmpeg_ir::geometry::variable_blends::VariableBlendRenderMode::RollingBallSnapshot
     };
-    let post_range = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let post_range = cur.take_optional_range()?;
     let post_pcurve = nullable_embedded_pcurve(&mut cur)?.value();
-    let saved = cur.pos();
-    let post_curve = if cur.take_ident() == Some("nullbs") {
+    let post_curve = if cur.take_word("nullbs") {
         None
     } else {
-        cur.set_pos(saved);
-        let (post, post_end) = curve_block(span, cur.pos())?;
-        cur.set_pos(post_end);
-        Some(post)
+        Some(cur.take_curve_block()?)
     };
     cur.at_scope_end().then_some(())?;
     let cache = match cache.into_form()? {
@@ -1113,9 +862,11 @@ pub(super) fn var_blend_spl_sur(
     };
     let current_cache_marker =
         matches!(cache, VariableBlendCache::Current { .. }).then_some(cache_marker);
-    Some(Ok(ParsedVariableBlend {
-        current_cache_marker,
-        surface: sides.filter(|_| v_upper.is_none()).map(|sides| {
+    let mut surface = sides
+        .zip(slice)
+        .zip(secondary_curve)
+        .filter(|_| v_upper.is_none())
+        .map(|((sides, slice), secondary_curve)| {
             DecodedProceduralSurface::revision(DecodedProceduralSurfaceDefinition::VariableBlend(
                 Box::new(EmbeddedVariableBlend {
                     subtype,
@@ -1143,73 +894,81 @@ pub(super) fn var_blend_spl_sur(
                     post_pcurve,
                 }),
             ))
-        }),
+            .with_dropped_pcurve(&cur)
+        });
+    if let Some(decoded) = &surface {
+        if let DecodedProceduralSurfaceDefinition::VariableBlend(construction) =
+            decoded.definition()
+        {
+            if construction.sides.iter().any(|side| {
+                side.surface.as_ref().is_some_and(|support| {
+                    matches!(support.surface, EmbeddedBlendSurface::Extrusion(_))
+                })
+            }) {
+                let agrees = match current_cache_marker
+                    .and_then(|marker| surface_block(toks, marker))
+                {
+                    Some((cache, _)) => {
+                        propagate_resource!(cacheless_support::agrees(ctx, construction, &cache))
+                    }
+                    None => false,
+                };
+                if !agrees {
+                    surface = None;
+                }
+            }
+        }
+    }
+    Some(Ok(ParsedVariableBlend {
+        surface,
+        current_cache_marker,
     }))
 }
 
-/// Require `count` consecutive idents equal to `name`.
 fn take_idents(cur: &mut Cur<'_>, name: &str, count: usize) -> Option<()> {
     (0..count).try_for_each(|_| (cur.take_ident()? == name).then_some(()))
 }
 
-/// The variable blend whose revision integer is `0`: a surface-surface blend
-/// with a straight slice and a two-end circular radius law. The neutral form is
-/// a blend with a linear radius law. The record states no revision for a
-/// [`EmbeddedVariableBlend`] to carry. Every other shape stays undecoded.
 fn zero_revision_variable_blend(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
     start: usize,
-    reference_context: Option<&SubtypeTable>,
-    supports: SupportCaches,
+    caches: SupportCaches<'_, '_>,
 ) -> Option<Result<ParsedVariableBlend, cadmpeg_core::CodecError>> {
     let mut surfaces = [None, None];
     let mut uncached = false;
     for surface in &mut surfaces {
         let side = propagate_resource!(read_rolling_ball_side(
-            ctx,
             cur,
-            reference_context,
-            supports,
+            caches,
             SideLayout::ZeroRevision
         )?);
         match side {
             SideRead::Carried(side) => {
-                if side.curve.is_some() || side.pcurve.is_some() {
+                if side.curve.is_some() || side.pcurve.is_some() || cur.dropped_pcurve() {
                     return None;
                 }
-                *surface = Some(side.surface?.surface);
+                *surface = Some(solved_side(*side)?.surface?.surface);
             }
-            SideRead::UncachedSupport => uncached = true,
+            SideRead::Uncached => uncached = true,
         }
     }
     cur.take_long()?;
     cur.take_f64()?;
-    (cur.take_ident()? == "straight").then_some(())?;
-    let origin = cur.take_position()?;
-    let direction = cur.take_vector3()?;
-    // The explicit parameter scale of the line (`asm.md` §6.3).
-    let scale = cur.take_f64()?;
-    (scale.is_finite() && scale > 0.0).then_some(())?;
-    cur.take_optional_range_value()?;
-    cur.take_optional_range_value()?;
+    let (BaseCurve::Line(spine), _) = take_bounded_base_curve(cur)? else {
+        return None;
+    };
     take_idents(cur, "null_curve", 4)?;
-    // Signed offsets would displace the supports; the neutral law has no field
-    // for them.
     (cur.take_f64()? == 0.0 && cur.take_f64()? == 0.0).then_some(())?;
-    // One radius law.
     (cur.take_enum()? == 0).then_some(())?;
     take_idents(cur, "two_ends", 1)?;
     cur.take_enum()?;
     let [t0, t1] = [cur.take_f64()?, cur.take_f64()?];
     let radius_offsets = [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM];
     (t0 < t1 && radius_offsets.iter().all(|radius| *radius > 0.0)).then_some(())?;
-    // Circular cross-section.
     (cur.take_enum()? == 0).then_some(())?;
     for _ in 0..4 {
         cur.take_optional_range_value()?;
     }
-    // A zero approximation flag marks the solved surface as stale.
     (cur.take_long()? != 0).then_some(())?;
     cur.take_f64()?;
     cur.take_f64()?;
@@ -1217,29 +976,14 @@ fn zero_revision_variable_blend(
     cur.take_long()?;
     (cur.take_enum()? == 0).then_some(())?;
     let cache_marker = start.checked_add(cur.pos())?;
-    let (_, cache_end) = surface_block(cur.toks(), cur.pos())?;
-    cur.set_pos(cache_end);
+    cur.take_surface_block()?;
     let fit_tolerance = cur.take_f64()? * LEN_TO_MM;
-    for _ in 0..6 {
-        cur.take_float_array()?;
-    }
+    cur.take_float_arrays::<6>()?;
     take_idents(cur, "null_curve", 1)?;
     cur.take_bool()?;
     cur.take_bool()?;
     cur.at_scope_end().then_some(())?;
-    let point = |t: f64| {
-        let at = |axis: usize| (origin[axis] + direction[axis] * scale * t) * LEN_TO_MM;
-        Point3::new(at(0), at(1), at(2))
-    };
-    let spine = NurbsCurve::new(
-        1,
-        vec![t0, t0, t1, t1],
-        NurbsPoles3::Polynomial {
-            points: vec![point(t0), point(t1)],
-        },
-        false,
-    )
-    .ok()?;
+    let spine = spine.over([t0, t1])?;
     let surface = (!uncached).then(|| {
         DecodedProceduralSurface::legacy(
             DecodedProceduralSurfaceDefinition::Blend {
@@ -1259,7 +1003,6 @@ fn zero_revision_variable_blend(
     }))
 }
 
-/// The twist points that a circle boundary's form code selects.
 fn vertex_blend_twists(
     form: i64,
     mut read_twist: impl FnMut() -> Option<[f64; 3]>,
@@ -1288,156 +1031,116 @@ fn degenerate_boundary(cur: &mut Cur<'_>) -> Option<EmbeddedVertexBlendBoundaryG
     })
 }
 
-fn vertex_blend_boundary(cur: &mut Cur<'_>) -> Option<EmbeddedVertexBlendBoundary> {
-    let kind = cur.take_str()?;
-    let boundary_type = cur.take_bool()?;
-    let magic = cur.take_position()?;
-    let u_smoothing = cur.take_bool()?;
-    let v_smoothing = cur.take_bool()?;
-    let fullness = cur.take_f64()?;
-    let geometry = match kind {
-        "circle" => {
-            let (curve, curve_end) = curve_block(cur.toks(), cur.pos())?;
-            cur.set_pos(curve_end);
-            let form = cur.take_enum()?;
-            let twists = vertex_blend_twists(form, || cur.take_position())?;
-            let parameters = [cur.take_f64()?, cur.take_f64()?];
-            let sense = cur.take_bool()?;
-            EmbeddedVertexBlendBoundaryGeometry::Circle {
-                curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                curve_endpoints: [None; 2],
-                twists,
-                parameters,
-                sense,
-            }
-        }
-        "deg" => degenerate_boundary(cur)?,
-        "pcurve" => {
-            let EmbeddedSupport { surface, chart, .. } = embedded_support(cur)?;
-            let mut pcurve = nullable_embedded_pcurve(cur)?.value();
-            if let Some(pcurve) = &mut pcurve {
-                chart.normalize(pcurve)?;
-            }
-            let sense = cur.take_bool()?;
-            let fit_tolerance =
-                cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(cur.take_f64()?).ok()?;
-            EmbeddedVertexBlendBoundaryGeometry::Pcurve {
-                surface,
-                support_bounds: [None; 4],
-                pcurve,
-                sense,
-                fit_tolerance,
-            }
-        }
-        "plane" => {
-            let normal = cur.take_vector3()?;
-            let parameters = [cur.take_f64()?, cur.take_f64()?];
-            let (curve, curve_end) = curve_block(cur.toks(), cur.pos())?;
-            cur.set_pos(curve_end);
-            EmbeddedVertexBlendBoundaryGeometry::Plane {
-                normal: Vector3::new(normal[0], normal[1], normal[2]),
-                parameters,
-                curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                curve_endpoints: [None; 2],
-            }
-        }
-        _ => return None,
-    };
-    Some(EmbeddedVertexBlendBoundary {
-        boundary_type,
-        // The magic item is a unit direction or the zero vector, not a
-        // length-bearing location, so it takes no unit conversion.
-        magic: Vector3::new(magic[0], magic[1], magic[2]),
-        u_smoothing,
-        v_smoothing,
-        fullness,
-        geometry,
-    })
-}
-
-/// Decode one revision-gated vertex-blend boundary: ident-token type name,
-/// cross boolean, magic vector, smoothing booleans, fullness, and the
-/// type-selected payload with bound-carrying supports and endpoint-carrying
-/// curves.
-fn revision_vertex_blend_boundary(
+/// Consume one vertex-blend boundary. `revision_table` selects the
+/// revision-gated layout, which names the kind with an identifier, stores
+/// directions and twists as vectors, and bounds its curves and supports.
+fn vertex_blend_boundary(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
-    resolver: Option<&SubtypeTable>,
+    revision_table: Option<&SubtypeTable>,
 ) -> Option<Result<EmbeddedVertexBlendBoundary, cadmpeg_core::CodecError>> {
-    let table = resolver?;
-    let kind = cur.take_ident()?;
+    let take_triple = |cur: &mut Cur<'_>| match revision_table {
+        Some(_) => cur.take_vector3(),
+        None => cur.take_position(),
+    };
+    let take_curve = |cur: &mut Cur<'_>, fallback_range: Option<[f64; 2]>| {
+        let (curve, endpoints) = match revision_table {
+            Some(table) => {
+                let (base, bounds) = crate::nurbs::proc_curve::take_bounded_base_curve(cur)?;
+                let curve = match (base, bounds, fallback_range) {
+                    (BaseCurve::Line(line), [None, None], Some([low, high]))
+                        if low.is_finite() && high.is_finite() && low != high =>
+                    {
+                        let [a, b] = if low < high { [low, high] } else { [high, low] };
+                        line.over([a, b])?
+                    }
+                    (base, bounds, _) => base.nurbs(bounds, table)?,
+                };
+                (curve, bounds)
+            }
+            None => (cur.take_curve_block()?, [None; 2]),
+        };
+        let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
+        Some((curve, endpoints))
+    };
+    let kind = match revision_table {
+        Some(_) => cur.take_ident()?,
+        None => cur.take_str()?,
+    };
     let boundary_type = cur.take_bool()?;
-    let magic = cur.take_vector3()?;
+    let magic = take_triple(cur)?;
     let u_smoothing = cur.take_bool()?;
     let v_smoothing = cur.take_bool()?;
     let fullness = cur.take_f64()?;
     let geometry = match kind {
         "circle" => {
-            let curve = embedded_base_curve_resolving_refs(cur, table)?;
-            let curve_endpoints = [
-                cur.take_optional_range_value()?.value(),
-                cur.take_optional_range_value()?.value(),
-            ];
+            let (curve, curve_endpoints) = take_curve(cur, None)?;
             let form = cur.take_enum()?;
-            let twists = vertex_blend_twists(form, || cur.take_vector3())?;
-            let parameters = [cur.take_f64()?, cur.take_f64()?];
-            let sense = cur.take_bool()?;
+            let twists = vertex_blend_twists(form, || match (revision_table, form) {
+                (Some(_), 3) => cur.take_vector3(),
+                (Some(_), 1) => cur.take_position().or_else(|| cur.take_vector3()),
+                _ => take_triple(cur),
+            })?;
             EmbeddedVertexBlendBoundaryGeometry::Circle {
-                curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                curve,
                 curve_endpoints,
                 twists,
-                parameters,
-                sense,
+                parameters: [cur.take_f64()?, cur.take_f64()?],
+                sense: cur.take_bool()?,
             }
         }
         "deg" => degenerate_boundary(cur)?,
         "pcurve" => {
-            let crate::nurbs::proc_curve::EmbeddedSurfaceWithBounds {
-                surface,
-                chart,
-                bounds: support_bounds,
-                ..
-            } = match optional_embedded_surface_with_bounds(ctx, cur, table)? {
-                Ok(surface) => surface,
-                Err(error) => return Some(Err(error)),
+            let (surface, chart, support_bounds) = match revision_table {
+                Some(table) => {
+                    let support = propagate_resource!(optional_embedded_surface_with_bounds(
+                        ctx, cur, table
+                    )?);
+                    (
+                        support.surface.into_surface()?,
+                        support.chart,
+                        support.bounds,
+                    )
+                }
+                None => {
+                    let EmbeddedSupport { surface, chart } = embedded_support(cur)?;
+                    (surface, Some(chart), [None; 4])
+                }
             };
-            let mut pcurve = nullable_embedded_pcurve(cur)?.value();
-            if let Some(pcurve) = &mut pcurve {
-                chart.normalize(pcurve)?;
-            }
-            let sense = cur.take_bool()?;
-            let fit_tolerance =
-                cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(cur.take_f64()?).ok()?;
             EmbeddedVertexBlendBoundaryGeometry::Pcurve {
-                surface: surface.into_surface()?,
+                surface,
                 support_bounds,
-                pcurve,
-                sense,
-                fit_tolerance,
+                pcurve: take_support_pcurve(cur, chart)?.value(),
+                sense: cur.take_bool()?,
+                fit_tolerance: FitTolerance::try_new(cur.take_f64()?).ok()?,
             }
         }
         "plane" => {
-            let normal = cur.take_vector3()?;
+            let normal = Vector3::from(cur.take_vector3()?);
             let parameters = [cur.take_f64()?, cur.take_f64()?];
-            let curve = embedded_base_curve_resolving_refs(cur, table)?;
-            let curve_endpoints = [
-                cur.take_optional_range_value()?.value(),
-                cur.take_optional_range_value()?.value(),
-            ];
+            let (curve, curve_endpoints) = take_curve(cur, Some(parameters))?;
             EmbeddedVertexBlendBoundaryGeometry::Plane {
-                normal: Vector3::new(normal[0], normal[1], normal[2]),
+                normal,
                 parameters,
-                curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                curve,
                 curve_endpoints,
+            }
+        }
+        "exact" => {
+            let (curve, curve_endpoints) = take_curve(cur, None)?;
+            let (offset_curve, offset_curve_endpoints) = take_curve(cur, None)?;
+            EmbeddedVertexBlendBoundaryGeometry::Exact {
+                curve,
+                curve_endpoints,
+                offset_curve,
+                offset_curve_endpoints,
             }
         }
         _ => return None,
     };
     Some(Ok(EmbeddedVertexBlendBoundary {
         boundary_type,
-        // The magic item is a unit direction or the zero vector, not a
-        // length-bearing location, so it takes no unit conversion.
-        magic: Vector3::new(magic[0], magic[1], magic[2]),
+        magic: Vector3::from(magic),
         u_smoothing,
         v_smoothing,
         fullness,
@@ -1451,8 +1154,8 @@ pub(super) fn vertex_blend_spl_sur(
     resolver: Option<&SubtypeTable>,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     let names = ["VBL_SURF", "vertexblendsur"];
-    let (start, name) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     // The revision-gated layout stores the revision integer before the
     // boundary count; boundary names are ident tokens and boundary payloads
@@ -1470,25 +1173,18 @@ pub(super) fn vertex_blend_spl_sur(
     } else {
         None
     };
-    let count = usize::try_from(cur.take_long()?).ok()?;
-    if count > 100_000 {
-        return None;
-    }
+    let revision_table = match revision {
+        Some(_) => Some(resolver?),
+        None => None,
+    };
+    let count = cur.take_count()?;
     let mut boundaries = Vec::new();
     for _ in 0..count {
-        boundaries.push(if revision.is_some() {
-            match revision_vertex_blend_boundary(ctx, &mut cur, resolver)? {
-                Ok(boundary) => boundary,
-                Err(error) => return Some(Err(error)),
-            }
-        } else {
-            vertex_blend_boundary(&mut cur)?
-        });
+        let boundary = vertex_blend_boundary(ctx, &mut cur, revision_table)?;
+        boundaries.push(propagate_resource!(boundary));
     }
     let grid_size = cur.take_long()?;
-    let fit_tolerance =
-        cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(cur.take_f64()? * LEN_TO_MM)
-            .ok()?;
+    let fit_tolerance = FitTolerance::try_new(cur.take_f64()? * LEN_TO_MM).ok()?;
     Some(Ok(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::VertexBlend(Box::new(EmbeddedVertexBlend {
             revision,
@@ -1497,7 +1193,30 @@ pub(super) fn vertex_blend_spl_sur(
             fit_tolerance,
         })),
         None,
-    )))
+    )
+    .with_dropped_pcurve(&cur)))
+}
+
+const ROLLING_BALL_NAMES: [&str; 6] = [
+    "rb_blend_spl_sur",
+    "rbblnsur",
+    "pipe_spl_sur",
+    "pipesur",
+    "sss_blend_spl_sur",
+    "sssblndsur",
+];
+
+pub(crate) fn rolling_ball_radii_fields(toks: &[Token]) -> Option<[usize; 2]> {
+    let (start, _, scope) = toks::find_owned_subtype_scope(toks, &ROLLING_BALL_NAMES)?;
+    let span = scope.tokens();
+    let mut cur = Cur::at(span, 2);
+    if cur.take_long().is_some() {
+        blend_head(&mut cur, SupportCaches::Skip)?.ok()?;
+    } else {
+        compact_rolling_ball_head(&mut cur)?;
+    }
+    let end = start + cur.pos();
+    Some([end.checked_sub(2)?, end.checked_sub(1)?])
 }
 
 pub(super) fn full_rb_blend_spl_sur(
@@ -1505,33 +1224,22 @@ pub(super) fn full_rb_blend_spl_sur(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
-    let names = [
-        "rb_blend_spl_sur",
-        "rbblnsur",
-        "pipe_spl_sur",
-        "pipesur",
-        "sss_blend_spl_sur",
-        "sssblndsur",
-    ];
-    let (start, name) = toks::find_owned_subtype_marker(toks, &names)?;
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &ROLLING_BALL_NAMES)?;
     let has_third = name == "sss_blend_spl_sur" || name == "sssblndsur";
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let revision = PositiveI64::new(cur.take_long()?)?;
-    let first = match rolling_ball_side(ctx, &mut cur, Some(table))? {
-        Ok(side) => side,
-        Err(limit) => return Some(Err(limit)),
-    };
-    let second = match rolling_ball_side(ctx, &mut cur, Some(table))? {
-        Ok(side) => side,
-        Err(limit) => return Some(Err(limit)),
-    };
-    let sides = Box::new([first, second]);
-    let slice = match rolling_ball_curve(ctx, &mut cur, Some(table))? {
-        Ok(curve) => curve,
-        Err(limit) => return Some(Err(limit)),
-    };
-    let offsets = [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM];
+    let BlendHead {
+        sides,
+        slice,
+        offsets,
+    } = propagate_resource!(blend_head(
+        &mut cur,
+        SupportCaches::Resolve(ctx, Some(table))
+    )?);
+    let [first, second] = *sides?;
+    let sides = Box::new([solved_side(first)?, solved_side(second)?]);
+    let slice = slice?;
     let radius_selector = match cur.peek()? {
         Token::Enum(_) => {
             if cur.take_enum()? != -1 {
@@ -1542,14 +1250,8 @@ pub(super) fn full_rb_blend_spl_sur(
         Token::Double(_) => Some(cur.take_f64()?),
         _ => return None,
     };
-    let u_range = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
-    let v_range = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let u_range = cur.take_optional_range()?;
+    let v_range = cur.take_optional_range()?;
     let shape_prefix = cur.take_long()?;
     let parameters = [cur.take_f64()?, cur.take_f64()?];
     let tail = cur.take_long()?;
@@ -1593,17 +1295,21 @@ pub(super) fn full_rb_blend_spl_sur(
                 tail_extensions,
             })),
         },
-    )))
+    )
+    .with_dropped_pcurve(&cur)))
 }
 
-/// Decode the compact rolling-ball carrier emitted without the native side
-/// graph. Every field is positional; nested construction members are not
-/// searched by token kind.
-pub(super) fn compact_rb_blend_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
-    let names = ["rb_blend_spl_sur", "rbblnsur", "pipe_spl_sur", "pipesur"];
-    let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
-    let mut cur = Cur::at(span, 2);
+struct CompactRollingBallHead {
+    supports: [Option<SurfaceGeometry>; 2],
+    spine: NurbsCurve,
+    offsets: [f64; 2],
+}
+
+fn compact_rolling_ball_head(cur: &mut Cur<'_>) -> Option<CompactRollingBallHead> {
+    compact_rolling_ball_head_pos(cur).map(|(head, _)| head)
+}
+
+fn compact_rolling_ball_head_pos(cur: &mut Cur<'_>) -> Option<(CompactRollingBallHead, usize)> {
     let mut supports = [None, None];
     let mut support_count = 0usize;
     while matches!(cur.peek(), Some(Token::Str(label)) if label == "blend_support_surface") {
@@ -1611,39 +1317,130 @@ pub(super) fn compact_rb_blend_spl_sur(toks: &[Token]) -> Option<DecodedProcedur
             return None;
         }
         cur.take_str()?;
-        let has_outer_kind = matches!(cur.peek(), Some(Token::Ident(name) | Token::SubIdent(name)) if name != "nubs" && name != "nurbs");
-        if has_outer_kind {
+        if toks::marker_at(cur.toks(), cur.pos()).is_none() {
             cur.take_ident()?;
         }
         let payload_start = cur.pos();
-        let support = if !has_outer_kind {
-            let (_, end) = surface_block(span, cur.pos())?;
-            cur.set_pos(end);
-            None
-        } else if let Some(surface) = embedded_surface(&mut cur) {
-            Some(surface)
+        let surface = if let Some(surface) = cur.take_surface_block() {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
         } else {
             cur.set_pos(payload_start);
-            let (surface, end) = surface_block(span, cur.pos())?;
-            cur.set_pos(end);
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                surface,
-            )))
+            embedded_surface(cur)?
         };
-        supports[support_count] = support;
+        supports[support_count] = Some(surface);
         support_count += 1;
     }
-    let (spine, spine_end) = curve_block(span, cur.pos())?;
-    cur.set_pos(spine_end);
-    let offsets = [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM];
-    (cur.take_enum()? == -1).then_some(())?;
-    let (_, cache_end) = surface_block(span, cur.pos())?;
-    cur.set_pos(cache_end);
-    let cache_fit_tolerance = if matches!(cur.peek(), Some(Token::Double(_))) {
-        Some(cur.take_f64()? * LEN_TO_MM)
-    } else {
-        None
+    let curve_pos = cur.pos();
+    let spine = cur.take_curve_block()?;
+    Some((
+        CompactRollingBallHead {
+            supports,
+            spine,
+            offsets: [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM],
+        },
+        curve_pos,
+    ))
+}
+
+pub(super) fn unstamped_rb_blend_spl_sur(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    toks: &[Token],
+    table: &SubtypeTable,
+) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &ROLLING_BALL_NAMES)?;
+    if name == "sss_blend_spl_sur" || name == "sssblndsur" {
+        return None;
+    }
+    let span = scope.tokens();
+    let mut cur = Cur::at(span, 2);
+    let caches = SupportCaches::Resolve(ctx, Some(table));
+    let mut supports = [None, None];
+    let mut uncached = false;
+    for support in &mut supports {
+        let side = propagate_resource!(read_rolling_ball_side(
+            &mut cur,
+            caches,
+            SideLayout::ZeroRevision
+        )?);
+        match side {
+            SideRead::Carried(side) => {
+                *support = solved_side(*side)?.surface.map(|s| s.surface);
+            }
+            SideRead::Uncached => uncached = true,
+        }
+    }
+    let (spine, spine_bounds) = take_bounded_base_curve(&mut cur)?;
+    let spine = spine.nurbs(spine_bounds, table);
+    let radius_offsets = [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM];
+    if !radius_offsets.iter().all(|r| r.is_finite()) {
+        return None;
+    }
+    (cur.take_ident()? == "no_radius").then_some(())?;
+    for _ in 0..4 {
+        cur.take_optional_range_value()?;
+    }
+    cur.take_long()?;
+    cur.take_f64()?;
+    cur.take_f64()?;
+    cur.take_long()?;
+    // Only `full` tails (form 0) carry a solved B-spline surface cache; the
+    // tolerance in `summary` (form 1) describes the parameter sample array.
+    let cache_fit_tolerance = match cur.take_enum()? {
+        0 => {
+            cur.take_surface_block()?;
+            Some(cur.take_f64()? * LEN_TO_MM)
+        }
+        1 => {
+            cur.take_float_array()?;
+            cur.take_float_array()?;
+            cur.take_f64()?;
+            for _ in 0..4 {
+                cur.take_enum()?;
+            }
+            None
+        }
+        2 => {
+            for _ in 0..4 {
+                cur.take_optional_range_value()?;
+            }
+            for _ in 0..4 {
+                cur.take_enum()?;
+            }
+            None
+        }
+        _ => return None,
     };
+    cur.take_float_arrays::<6>()?;
+    cur.at_scope_end().then_some(())?;
+    if uncached {
+        return None;
+    }
+    Some(Ok(DecodedProceduralSurface::legacy(
+        DecodedProceduralSurfaceDefinition::Blend {
+            supports: Box::new(supports),
+            spine,
+            radius_offsets,
+            cross_section: BlendCrossSection::Circular,
+            native: None,
+        },
+        cache_fit_tolerance,
+    )
+    .with_dropped_pcurve(&cur)))
+}
+
+pub(super) fn compact_rb_blend_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
+    let names = ["rb_blend_spl_sur", "rbblnsur", "pipe_spl_sur", "pipesur"];
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
+    let mut cur = Cur::at(span, 2);
+    let CompactRollingBallHead {
+        supports,
+        spine,
+        offsets,
+    } = compact_rolling_ball_head(&mut cur)?;
+    (cur.take_enum()? == -1).then_some(())?;
+    cur.take_surface_block()?;
+    let cache_fit_tolerance = cur.take_fit_tolerance();
     cur.at_scope_end().then_some(())?;
 
     Some(DecodedProceduralSurface::legacy(
@@ -1660,16 +1457,9 @@ pub(super) fn compact_rb_blend_spl_sur(toks: &[Token]) -> Option<DecodedProcedur
 
 #[cfg(test)]
 mod variable_blend_value_tests {
-    use super::{
-        var_blend_spl_sur, variable_blend_value, DecodedProceduralSurfaceDefinition,
-        ParsedVariableBlend, SupportCaches, UNSET_VARIABLE_BLEND_TANGENT,
-    };
-    use crate::kernel_header::RefWidth;
+    use super::variable_blend_value;
     use crate::nurbs::toks::Cur;
     use crate::sab::Token;
-    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-    use cadmpeg_ir::geometry::variable_blends::{VariableBlendValue, VariableBlendValuePayload};
-    use cadmpeg_ir::math::Point3;
 
     #[test]
     fn variable_blend_value_refuses_recursion_limit() {
@@ -1698,422 +1488,35 @@ mod variable_blend_value_tests {
         assert_eq!(refusal.operation, "decode ASM variable blend value");
     }
 
-    fn text(bytes: &mut Vec<u8>, value: &str) {
-        bytes.push(0x07);
-        bytes.push(u8::try_from(value.len()).expect("generated text length"));
-        bytes.extend_from_slice(value.as_bytes());
-    }
-
-    fn integer(bytes: &mut Vec<u8>, tag: u8, value: i64) {
-        bytes.push(tag);
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-
-    fn double(bytes: &mut Vec<u8>, value: f64) {
-        bytes.push(0x06);
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-
-    fn two_ends(bytes: &mut Vec<u8>) {
-        text(bytes, "two_ends");
-        integer(bytes, 0x04, 7);
-        integer(bytes, 0x15, 3);
-        bytes.push(0x0a);
-        for value in [0.25, 0.75, 1.5, 2.5] {
-            double(bytes, value);
-        }
-    }
-
     #[test]
-    fn decodes_generated_two_ends_and_recursive_const_values() {
-        let mut direct = Vec::new();
-        two_ends(&mut direct);
-        let (decoded, pos, len) = decode_value(&direct);
-        assert_eq!(pos, len);
-        assert!(decoded.modern_flag);
-        assert_eq!(decoded.payload.discriminator(), 7);
-        let VariableBlendValuePayload::TwoEnds {
-            parameters, radii, ..
-        } = decoded.payload
-        else {
-            panic!("expected two-ends payload")
-        };
-        assert_eq!(parameters, [0.25, 0.75]);
-        assert_eq!(radii, [15.0, 25.0]);
+    fn fixed_width_scales_width_to_millimetres() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_ir::geometry::variable_blends::VariableBlendValuePayload;
 
-        let mut recursive = Vec::new();
-        text(&mut recursive, "const");
-        integer(&mut recursive, 0x15, 4);
-        recursive.push(0x0b);
-        for value in [0.1, 0.9, 3.0] {
-            double(&mut recursive, value);
-        }
-        integer(&mut recursive, 0x15, 3);
-        integer(&mut recursive, 0x15, 2);
-        two_ends(&mut recursive);
-        let (decoded, pos, len) = decode_value(&recursive);
-        assert_eq!(pos, len);
-        let VariableBlendValuePayload::Constant { radius, nested, .. } = decoded.payload else {
-            panic!("expected constant payload")
-        };
-        assert_eq!(radius, 30.0);
-        assert!(matches!(
-            nested.payload,
-            VariableBlendValuePayload::TwoEnds { .. }
-        ));
-    }
-
-    #[test]
-    fn decodes_generated_fixed_width_value() {
-        let mut bytes = Vec::new();
-        text(&mut bytes, "fixed_width");
-        integer(&mut bytes, 0x15, 0);
-        bytes.push(0x0a);
-        // Distinct parameter-range bounds and a distinct chamfer width.
-        for value in [0.5, 3.5, 0.1905] {
-            double(&mut bytes, value);
-        }
-        let (decoded, pos, len) = decode_value(&bytes);
-        assert_eq!(pos, len);
-        let VariableBlendValuePayload::FixedWidth {
-            parameters, width, ..
-        } = decoded.payload
-        else {
-            panic!("expected fixed-width payload")
-        };
-        assert_eq!(parameters, [0.5, 3.5]);
-        assert_eq!(width, 0.1905);
-    }
-
-    /// The opening of a variable-blend value of `form`: the modern flag
-    /// byte `flag`, the parameter range [0, 1], and a minimal degree-1 BS2
-    /// function with the poles `poles`.
-    fn function_value_head(form: &str, flag: u8, poles: [f64; 4]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        text(&mut bytes, form);
-        integer(&mut bytes, 0x15, 0);
-        bytes.push(flag);
-        double(&mut bytes, 0.0);
-        double(&mut bytes, 1.0);
-        // Minimal degree-1 BS2 function block.
-        bytes.push(0x0d);
-        bytes.push(4);
-        bytes.extend_from_slice(b"nubs");
-        integer(&mut bytes, 0x04, 1);
-        integer(&mut bytes, 0x15, 0);
-        integer(&mut bytes, 0x04, 2);
-        double(&mut bytes, 0.0);
-        integer(&mut bytes, 0x04, 1);
-        double(&mut bytes, 1.0);
-        integer(&mut bytes, 0x04, 1);
-        for value in poles {
-            double(&mut bytes, value);
-        }
-        bytes
-    }
-
-    /// An `interp` variable-blend value over a minimal degree-1 BS2 function,
-    /// with the fields that `controls` writes between the function and the
-    /// radius point frame, and then the enclosing record's cross-section enum.
-    fn interp_value_bytes(controls: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
-        let mut bytes = function_value_head("interp", 0x0a, [0.0, 0.0, 1.0, 1.0]);
-        controls(&mut bytes);
-        bytes.push(0x13);
-        for value in [1.0f64, 2.0, 3.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.push(0x14);
-        for value in [0.0f64, 0.0, 1.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        integer(&mut bytes, 0x15, 0);
-        bytes
-    }
-
-    #[test]
-    fn decodes_generated_enum_tagged_interp_counts() {
-        let bytes = interp_value_bytes(|bytes| {
-            // Enum-tagged extension enum, then the radius-point count.
-            integer(bytes, 0x15, 2);
-            integer(bytes, 0x04, 1);
-            double(bytes, 0.5);
-            double(bytes, 1.5);
-            double(bytes, 0.0);
-            double(bytes, 1.0);
-        });
-        let (decoded, pos, len) = decode_value(&bytes);
-        // The value ends at the last radius point. A following enum belongs to
-        // the enclosing record's cross-section clause, so it must be left
-        // unconsumed.
-        assert_eq!(pos, len - 1);
-        let VariableBlendValuePayload::Interpolated {
-            enum_count,
-            enum_tagged,
-            function,
-            points,
-            ..
-        } = decoded.payload
-        else {
-            panic!("expected interpolated payload")
-        };
-        assert_eq!(enum_count, 2);
-        assert!(enum_tagged);
-        assert_eq!(points.len(), 1);
-        let PcurveGeometry::Nurbs { nurbs } = function else {
-            panic!("expected NURBS radius function")
-        };
-        assert_eq!(
-            nurbs.control_points()[0],
-            cadmpeg_ir::math::Point2::new(0.0, 0.0)
-        );
-        assert_eq!(
-            nurbs.control_points()[1],
-            cadmpeg_ir::math::Point2::new(10.0, 1.0)
-        );
-    }
-
-    #[test]
-    fn decodes_interp_point_with_unset_derivatives() {
-        let bytes = interp_value_bytes(|bytes| {
-            // One interpolation control whose two derivatives are unset.
-            integer(bytes, 0x15, 1);
-            integer(bytes, 0x04, 1);
-            double(bytes, 0.5);
-            double(bytes, 1.5);
-            double(bytes, UNSET_VARIABLE_BLEND_TANGENT);
-            double(bytes, UNSET_VARIABLE_BLEND_TANGENT);
-        });
-        let (decoded, pos, len) = decode_value(&bytes);
-        // The enclosing record's cross-section enum, left unconsumed.
-        assert_eq!(pos, len - 1);
-        let VariableBlendValuePayload::Interpolated { points, .. } = decoded.payload else {
-            panic!("expected interpolated payload")
-        };
-        assert_eq!(points.len(), 1);
-        assert_eq!(points[0].tangents, [None, None]);
-    }
-
-    fn functional_value_bytes(terminal: Option<f64>) -> Vec<u8> {
-        let mut bytes = function_value_head("functional", 0x0b, [0.2, 0.0, 0.4, 0.0]);
-        if let Some(value) = terminal {
-            double(&mut bytes, value);
-        }
-        // The enclosing record's cross-section enum, left unconsumed.
-        integer(&mut bytes, 0x15, 0);
-        bytes
-    }
-
-    /// Decode the variable blend value at the start of `bytes`, and give it
-    /// with the cursor position after it and the token count.
-    #[track_caller]
-    fn decode_value(bytes: &[u8]) -> (VariableBlendValue, usize, usize) {
-        let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
-        let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &asm_decode_arena,
-            &cadmpeg_core::decode::DecodePolicy::default(),
-        )
-        .expect("test decode context");
-        let toks = crate::nurbs::toks::lex_test_span(bytes, RefWidth::Eight)
-            .expect("valid single-record byte fixture");
-        let mut cur = Cur::at(&toks, 0);
-        let decoded = variable_blend_value(&asm_decode_ctx, &mut cur, 0)
-            .expect("generated variable blend value")
-            .expect("decode the variable blend value");
-        (decoded, cur.pos(), toks.len())
-    }
-
-    fn decode_functional(
-        bytes: &[u8],
-    ) -> (
-        Option<cadmpeg_ir::geometry::variable_blends::VariableBlendTerminal>,
-        usize,
-        usize,
-    ) {
-        let (decoded, pos, len) = decode_value(bytes);
-        let VariableBlendValuePayload::Functional { terminal, .. } = decoded.payload else {
-            panic!("expected functional payload")
-        };
-        (terminal, pos, len)
-    }
-
-    #[test]
-    fn functional_value_without_terminal_ends_at_its_function() {
-        let (terminal, pos, len) = decode_functional(&functional_value_bytes(None));
-        assert_eq!(terminal, None);
-        assert_eq!(pos, len - 1);
-    }
-
-    #[test]
-    fn functional_value_reads_a_numeric_terminal() {
-        let (terminal, pos, len) = decode_functional(&functional_value_bytes(Some(2.5)));
-        assert_eq!(
-            terminal,
-            Some(cadmpeg_ir::geometry::variable_blends::VariableBlendTerminal::Double(2.5))
-        );
-        assert_eq!(pos, len - 1);
-    }
-
-    /// A surface-surface blend with revision integer `0` on a cylinder and a
-    /// plane, with radius 0.1 to 0.2 cm along a straight slice.
-    fn zero_revision_tokens() -> Vec<Token> {
-        let text = |value: &str| Token::Str(value.into());
-        let ident = |value: &str| Token::Ident(value.into());
-        let mut toks = vec![Token::SubtypeOpen, ident("srfsrfblndsur"), Token::Long(0)];
-        toks.extend([
-            text("blendsupsur"),
-            ident("cone"),
-            Token::Position([0.0, 0.0, 0.0]),
-            Token::Vector3([0.0, 1.0, 0.0]),
-            Token::Vector3([2.0, 0.0, 0.0]),
-            Token::Double(1.0),
-            Token::False,
-            Token::False,
+        let tokens = [
+            Token::Str("fixed_width".into()),
+            Token::Enum(0),
+            Token::True,
             Token::Double(0.0),
             Token::Double(1.0),
             Token::Double(2.0),
-        ]);
-        toks.extend(vec![Token::False; 5]);
-        toks.extend([
-            ident("null_curve"),
-            ident("nullbs"),
-            Token::Position([0.0, 0.0, 0.0]),
-            text("blendsupsur"),
-            ident("plane"),
-            Token::Position([1.5, 0.0, 0.0]),
-            Token::Vector3([0.0, 0.0, 1.0]),
-            Token::Vector3([1.0, 0.0, 0.0]),
-        ]);
-        toks.extend(vec![Token::False; 5]);
-        toks.extend([
-            ident("null_curve"),
-            ident("nullbs"),
-            Token::Position([0.0, 0.0, 0.0]),
-            Token::Long(58),
-            Token::Double(-1.0),
-            ident("straight"),
-            Token::Position([2.0, 1.0, 0.0]),
-            Token::Vector3([0.0, -1.0, 0.0]),
-            Token::Double(1.0),
-            Token::False,
-            Token::False,
-        ]);
-        toks.extend(vec![ident("null_curve"); 4]);
-        toks.extend([
-            Token::Double(0.0),
-            Token::Double(0.0),
-            Token::Enum(0),
-            ident("two_ends"),
-            Token::Enum(4),
-            Token::Double(0.0),
-            Token::Double(1.0),
-            Token::Double(0.1),
-            Token::Double(0.2),
-            Token::Enum(0),
-            Token::True,
-            Token::Double(0.0),
-            Token::True,
-            Token::Double(1.0),
-            Token::False,
-            Token::False,
-            Token::Long(1),
-            Token::Double(0.02),
-            Token::Double(0.004),
-            Token::True,
-            Token::Long(1),
-            Token::Enum(0),
-            ident("nubs"),
-            Token::Long(1),
-            Token::Long(1),
-        ]);
-        toks.extend(vec![Token::Enum(0); 4]);
-        toks.extend([Token::Long(2), Token::Long(2)]);
-        for _ in 0..2 {
-            toks.extend([
-                Token::Double(0.0),
-                Token::Long(1),
-                Token::Double(1.0),
-                Token::Long(1),
-            ]);
-        }
-        for point in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]] {
-            toks.extend([
-                Token::Double(point[0]),
-                Token::Double(point[1]),
-                Token::Double(0.0),
-            ]);
-        }
-        toks.push(Token::Double(0.004));
-        toks.extend(vec![Token::Long(0); 6]);
-        toks.extend([
-            ident("null_curve"),
-            Token::True,
-            Token::True,
-            Token::SubtypeClose,
-        ]);
-        toks
-    }
-
-    fn parse_blend(toks: &[Token]) -> Option<ParsedVariableBlend> {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        ];
+        let mut cur = Cur::at(&tokens, 0);
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        var_blend_spl_sur(&ctx, toks, None, SupportCaches::Resolve)
-            .map(|parsed| parsed.expect("within decode limits"))
-    }
-
-    #[test]
-    fn zero_revision_blend_decodes_as_a_linear_radius_blend() {
-        let parsed = parse_blend(&zero_revision_tokens()).expect("zero-revision blend");
-        assert!(parsed.current_cache_marker.is_some());
-        let surface = parsed.surface.expect("construction");
-        let DecodedProceduralSurfaceDefinition::Blend {
-            supports,
-            spine,
-            radius_offsets,
-            native,
-            ..
-        } = surface.definition()
-        else {
-            panic!("expected a blend");
-        };
-        assert!(supports.iter().all(Option::is_some));
-        assert!(native.is_none());
-        for (actual, expected) in radius_offsets.iter().zip([1.0, 2.0]) {
-            assert!((actual - expected).abs() < 1.0e-12);
-        }
-        let spine = spine.as_ref().expect("spine");
-        assert_eq!(spine.control_points()[1].get(), Point3::new(20.0, 0.0, 0.0));
-    }
-
-    #[test]
-    fn truncated_or_inconsistent_zero_revision_blend_stays_undecoded() {
-        let whole = zero_revision_tokens();
-        // Each cut drops at least one token before the closing marker.
-        for length in 3..whole.len() - 1 {
-            let mut cut = whole[..length].to_vec();
-            cut.push(Token::SubtypeClose);
-            assert!(parse_blend(&cut).is_none(), "truncated to {length} tokens");
-        }
-        let position = |wanted: &Token| whole.iter().position(|token| token == wanted).unwrap();
-        for (at, replacement) in [
-            // A stale solved surface, a second radius law, a nonzero offset,
-            // and a descending law interval.
-            (position(&Token::Double(0.02)) - 1, Token::Long(0)),
-            (
-                position(&Token::Ident("two_ends".into())) - 1,
-                Token::Enum(1),
-            ),
-            (
-                position(&Token::Ident("two_ends".into())) - 2,
-                Token::Double(0.5),
-            ),
-            (position(&Token::Double(0.1)) - 1, Token::Double(-1.0)),
-        ] {
-            let mut changed = whole.clone();
-            changed[at] = replacement;
-            assert!(parse_blend(&changed).is_none(), "token {at} changed");
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
+            .expect("empty test input fits input limit");
+        let value = variable_blend_value(&ctx, &mut cur, 0)
+            .expect("fixed_width parses")
+            .expect("within limits");
+        match value.payload {
+            VariableBlendValuePayload::FixedWidth { width, .. } => {
+                assert_eq!(width, 20.0);
+            }
+            other => panic!("expected FixedWidth, got {other:?}"),
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -20,12 +20,22 @@ Run ``python3 -m unittest discover -q -s scripts -p test_check_dialects.py`` for
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import re
 import sys
 import tomllib
 from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
+
+# Other scripts load this one by path, without this directory to import from.
+_FORMATS_SPEC = importlib.util.spec_from_file_location(
+    "dialects_format_manifests", Path(__file__).with_name("format_manifests.py")
+)
+assert _FORMATS_SPEC and _FORMATS_SPEC.loader
+format_manifests = importlib.util.module_from_spec(_FORMATS_SPEC)
+sys.modules[_FORMATS_SPEC.name] = format_manifests
+_FORMATS_SPEC.loader.exec_module(format_manifests)
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY_REL = Path("crates") / "cadmpeg-registry" / "docs" / "dialects.toml"
@@ -44,71 +54,18 @@ class GeneratedIdOwner(NamedTuple):
 # names come only from crates/cadmpeg-registry/docs/dialects.toml. Each format with dialect rows has
 # exactly one output module; CADIR has no rows and therefore no output.
 GENERATED_ID_OWNERS = {
+    **{
+        held.id: GeneratedIdOwner(
+            Path("crates") / held.crate / "src/dialect/registry_ids.rs", "pub(crate)"
+        )
+        for held in format_manifests.formats()
+    },
+    # The kernels under several formats.
     "acis": GeneratedIdOwner(
         Path("crates/cadmpeg-asm/src/dialect/registry_ids.rs"), "pub", "pub"
     ),
-    "catia": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-catia/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "creo": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-creo/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "f3d": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-f3d/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "fcstd": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-freecad/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "iges": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-iges/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "inventor": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-inventor/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "nx": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-nx/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
     "parasolid": GeneratedIdOwner(
         Path("crates/cadmpeg-parasolid/src/registry_ids.rs"), "pub(crate)", "pub"
-    ),
-    "alibre": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-alibre/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "edrawings": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-edrawings/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "onshape": GeneratedIdOwner(Path("crates/cadmpeg-codec-onshape/src/dialect/registry_ids.rs"), "pub(crate)"),
-    "pvz": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-pvz/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "rhino": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-rhino/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "sat": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-sat/src/dialect/registry_ids.rs"),
-        "pub(crate)",
-    ),
-    "ironcad": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-ironcad/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "solidedge": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-solidedge/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "sldprt": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-sldprt/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "solidcraft": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-solidcraft/src/dialect/registry_ids.rs"),
-        "pub(crate)",
-    ),
-    "step": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-step/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "usd": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-usd/src/dialect/registry_ids.rs"), "pub(crate)"
-    ),
-    "xt": GeneratedIdOwner(
-        Path("crates/cadmpeg-codec-xt/src/dialect/registry_ids.rs"), "pub(crate)"
     ),
 }
 
@@ -484,7 +441,10 @@ def check(root: Path, *, generated: bool = True) -> tuple[list[str], str]:
 def rust_constant_name(dialect_id: str) -> str:
     """Derive one stable Rust constant name from a registry id."""
     fmt, local = dialect_id.split(":", 1)
-    return f"{fmt}_{re.sub(r'[^a-z0-9]', '_', local)}".upper()
+    name = f"{fmt}_{re.sub(r'[^a-z0-9]', '_', local)}".upper()
+    if name[0].isdigit():
+        name = f"ID_{name}"
+    return name
 
 
 def render_generated_id_module(

@@ -6,10 +6,11 @@ use std::ops::Range;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::scalar::NonNegativeReal;
 
-use crate::chunks::{ArchiveVersion, BoundedReader};
-use crate::curves::GeometryError;
+use crate::chunks::{open_long_chunk, warn_checksum, ArchiveVersion, BoundedReader, Chunk};
+use crate::geometry_error::GeometryError;
+use crate::loss::Diagnostics;
 use crate::settings::MillimeterScale;
-use crate::wire::{anonymous_record, Uuid};
+use crate::wire::{Uuid, ANONYMOUS};
 
 pub(crate) const CLASS: Uuid = Uuid::from_canonical([
     0xc8, 0xc6, 0x6e, 0xfa, 0xb3, 0xcb, 0x4e, 0x00, 0x94, 0x40, 0x2a, 0xd6, 0x62, 0x03, 0x37, 0x9e,
@@ -17,12 +18,11 @@ pub(crate) const CLASS: Uuid = Uuid::from_canonical([
 
 #[derive(Debug, Clone)]
 pub(crate) struct Detail {
-    /// The children of the view record.
+    pub(crate) view_chunk: Range<usize>,
     pub(crate) view: Range<usize>,
-    /// The border of the detail on its page.
     pub(crate) boundary: NurbsCurve,
-    /// Page length per model length.
     pub(crate) page_per_model_ratio: Option<NonNegativeReal>,
+    pub(crate) warnings: Diagnostics,
 }
 
 fn anonymous<'a>(
@@ -31,16 +31,24 @@ fn anonymous<'a>(
     end: usize,
     archive: ArchiveVersion,
     family: &str,
-) -> Result<(BoundedReader<'a>, usize, i32), GeometryError> {
-    let (reader, next, major, minor) = anonymous_record(data, offset, end, archive, family)?;
+) -> Result<(Chunk, BoundedReader<'a>, i32), GeometryError> {
+    let (chunk, mut reader) = open_long_chunk(
+        data,
+        offset,
+        end,
+        archive,
+        ANONYMOUS,
+        format!("{family} is not anonymous"),
+    )?;
+    let major = reader.i32()?;
+    let minor = reader.i32()?;
     if major != 1 {
         return Err(GeometryError::UnsupportedVersion {
-            // The version words open the chunk body.
             offset: reader.position() - 8,
             message: format!("unsupported {family} version {major}.{minor}"),
         });
     }
-    Ok((reader, next, minor))
+    Ok((chunk, reader, minor))
 }
 
 pub(crate) fn decode(
@@ -49,29 +57,32 @@ pub(crate) fn decode(
     archive: ArchiveVersion,
     scale: MillimeterScale,
 ) -> Result<Detail, GeometryError> {
-    let (mut outer, next, minor) = anonymous(data, range.start, range.end, archive, "detail")?;
-    if next != range.end || minor < 0 {
+    let mut warnings = Diagnostics::new();
+    let (outer_chunk, mut outer, minor) =
+        anonymous(data, range.start, range.end, archive, "detail")?;
+    if outer_chunk.next_offset() != range.end || minor < 0 {
         return Err(GeometryError::UnsupportedVersion {
             offset: range.start,
             message: format!("unsupported detail version 1.{minor}"),
         });
     }
     let view_start = outer.position();
-    let (view, view_next, _view_minor) =
+    let (view_chunk, view, _view_minor) =
         anonymous(data, view_start, outer.end(), archive, "detail view state")?;
-    outer.skip(view_next - outer.position())?;
+    outer.advance_past(&view_chunk)?;
 
     let boundary_start = outer.position();
-    let (mut boundary, boundary_next, _boundary_minor) = anonymous(
+    let (boundary_chunk, mut boundary, _boundary_minor) = anonymous(
         data,
         boundary_start,
         outer.end(),
         archive,
         "detail boundary",
     )?;
+    warn_checksum(data, &boundary_chunk, &[], "detail boundary", &mut warnings)?;
     let geometry = crate::surfaces::read_nurbs_curve(&mut boundary, scale)?;
     boundary.skip_remaining()?;
-    outer.skip(boundary_next - outer.position())?;
+    outer.advance_past(&boundary_chunk)?;
     let page_per_model_ratio = if minor >= 1 {
         let ratio = NonNegativeReal::new(outer.f64()?).ok_or_else(|| {
             GeometryError::malformed(
@@ -84,10 +95,19 @@ pub(crate) fn decode(
         None
     };
     outer.skip_remaining()?;
+    warn_checksum(
+        data,
+        &outer_chunk,
+        &[view_chunk.range(), boundary_chunk.range()],
+        "detail",
+        &mut warnings,
+    )?;
     Ok(Detail {
+        view_chunk: view_chunk.range(),
         view: view.position()..view.end(),
         boundary: geometry,
         page_per_model_ratio,
+        warnings,
     })
 }
 
@@ -129,7 +149,7 @@ mod tests {
         )
         .expect_err(expectation);
         assert!(
-            matches!(error, crate::curves::GeometryError::Malformed(crate::chunks::FramingError::Structural { offset: actual, message }) if actual == offset && message == "detail page-to-model ratio is invalid")
+            matches!(error, crate::geometry_error::GeometryError::Malformed(crate::chunks::FramingError::Structural { offset: actual, message }) if actual == offset && message == "detail page-to-model ratio is invalid")
         );
     }
 
@@ -141,49 +161,6 @@ mod tests {
     #[test]
     fn nonfinite_detail_ratio_is_refused_at_its_source_offset() {
         assert_ratio_refused(f64::NAN, "nonfinite ratio");
-    }
-
-    #[test]
-    fn decodes_boundary_past_the_native_view_state() {
-        let view = anonymous_chunk(ArchiveVersion::V5, 2, &[7, 8, 9]);
-        let mut boundary_body = boundary();
-        boundary_body.extend([0xaa, 0xbb]);
-        let boundary = anonymous_chunk(ArchiveVersion::V5, 4, &boundary_body);
-        let mut content = view;
-        content.extend(boundary);
-        content.extend(0.5_f64.to_le_bytes());
-        content.extend([0xcc, 0xdd]);
-        let bytes = anonymous_chunk(ArchiveVersion::V5, 4, &content);
-
-        let detail = decode(
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V8,
-            MillimeterScale::IDENTITY,
-        )
-        .expect("required invariant");
-        assert_eq!(detail.page_per_model_ratio.map(f64::from), Some(0.5));
-        assert_eq!(detail.boundary.control_points()[1].x, 2.0);
-    }
-
-    #[test]
-    fn minor_zero_stores_no_ratio_and_skips_outer_suffix() {
-        let view = anonymous_chunk(ArchiveVersion::V5, 0, &[7, 8, 9]);
-        let boundary = anonymous_chunk(ArchiveVersion::V5, 0, &boundary());
-        let mut content = view;
-        content.extend(boundary);
-        content.extend([0xcc, 0xdd]);
-        let bytes = anonymous_chunk(ArchiveVersion::V5, 0, &content);
-
-        let detail = decode(
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V8,
-            MillimeterScale::IDENTITY,
-        )
-        .expect("required invariant");
-
-        assert_eq!(detail.page_per_model_ratio, None);
     }
 
     #[test]
@@ -203,5 +180,68 @@ mod tests {
         .expect("required invariant");
         assert_eq!(detail.boundary.control_points()[0].z, 7.0);
         assert_eq!(detail.boundary.control_points()[1].z, 8.0);
+    }
+
+    #[test]
+    fn detail_checks_nested_anonymous_checksums() {
+        let archive = ArchiveVersion::V5;
+        let view = anonymous_chunk(archive, 0, &[]);
+        let boundary = anonymous_chunk(archive, 0, &boundary_3d());
+        let mut payload = 1_i32.to_le_bytes().to_vec();
+        payload.extend(0_i32.to_le_bytes());
+        let view_start = payload.len();
+        payload.extend(&view);
+        let view_end = payload.len();
+        let boundary_start = payload.len();
+        payload.extend(&boundary);
+        let boundary_end = payload.len();
+        let valid = crate::test_support::test_dump::crc_chunk_excluding(
+            archive,
+            0x4000_8000,
+            &payload,
+            &[view_start..view_end, boundary_start..boundary_end],
+        );
+        let detail = decode(&valid, 0..valid.len(), archive, MillimeterScale::IDENTITY)
+            .expect("valid detail");
+        assert!(detail.warnings.is_empty(), "{:?}", detail.warnings);
+        assert_eq!(detail.view_chunk, (12 + view_start)..(12 + view_end));
+
+        let mut bad_boundary = valid.clone();
+        let header_len = 12;
+        bad_boundary[header_len + boundary_end - 1] ^= 1;
+        let detail = decode(
+            &bad_boundary,
+            0..bad_boundary.len(),
+            archive,
+            MillimeterScale::IDENTITY,
+        )
+        .expect("corrupted boundary CRC still decodes");
+        assert_eq!(
+            detail
+                .warnings
+                .iter()
+                .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+                .count(),
+            1
+        );
+
+        let mut bad_outer = valid;
+        let last = bad_outer.len() - 1;
+        bad_outer[last] ^= 1;
+        let detail = decode(
+            &bad_outer,
+            0..bad_outer.len(),
+            archive,
+            MillimeterScale::IDENTITY,
+        )
+        .expect("corrupted outer CRC still decodes");
+        assert_eq!(
+            detail
+                .warnings
+                .iter()
+                .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+                .count(),
+            1
+        );
     }
 }

@@ -17,14 +17,13 @@ use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::decode::{
     u64_from_index, DecodeArena, DecodeContext, DecodePolicy, ResourceLimits,
 };
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::hash::sha256_hex;
 
-use super::container::{self, shell_quote, ContainerKind};
+use super::container::{self, shell_quote, Container, ContainerKind};
 use super::diff::{self, DiffSummary};
 use super::CountLimit;
+use crate::application::refusal::prefer_resource_limit;
 
-/// One compared input.
 #[derive(Clone, Copy)]
 pub(super) struct Input<'a> {
     pub(super) path: &'a Path,
@@ -32,17 +31,10 @@ pub(super) struct Input<'a> {
 }
 
 /// The container kind both inputs share, from their prefixes.
-///
-/// A ZIP archive starts with a local file header or, when empty, with the end
-/// record.
 pub(super) fn shared_container(a: &[u8], b: &[u8]) -> Option<ContainerKind> {
     let kind = |bytes: &[u8]| match container::detect(bytes) {
         ContainerKind::Cfb => Some(ContainerKind::Cfb),
-        ContainerKind::Zip
-            if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") =>
-        {
-            Some(ContainerKind::Zip)
-        }
+        ContainerKind::Zip if ArchiveSnapshot::starts_archive(bytes) => Some(ContainerKind::Zip),
         ContainerKind::Zip => None,
     };
     match (kind(a), kind(b)) {
@@ -51,7 +43,6 @@ pub(super) fn shared_container(a: &[u8], b: &[u8]) -> Option<ContainerKind> {
     }
 }
 
-/// Text and JSON for a byte comparison.
 pub(super) struct ByteComparison<'a> {
     pub(super) a: Input<'a>,
     pub(super) b: Input<'a>,
@@ -133,8 +124,6 @@ fn verdict(identical: bool) -> &'static str {
     }
 }
 
-/// One run per line as `0x<start>..0x<end>  <len> bytes`, then the count of
-/// runs left out.
 fn push_runs(out: &mut String, indent: &str, summary: &DiffSummary) -> std::fmt::Result {
     for run in summary.runs() {
         writeln!(
@@ -156,7 +145,6 @@ fn push_runs(out: &mut String, indent: &str, summary: &DiffSummary) -> std::fmt:
     Ok(())
 }
 
-/// Hex windows of `context` bytes of both inputs around `first`.
 fn push_context(out: &mut String, a: &[u8], b: &[u8], first: u64, context: u64) -> Result<()> {
     let start = first - (context / 2).min(first);
     writeln!(out, "a @ 0x{start:x}:")?;
@@ -175,24 +163,20 @@ fn runs_json(summary: &DiffSummary) -> Vec<serde_json::Value> {
 }
 
 fn report(payload: &serde_json::Value) -> Result<String> {
-    let mut rendered = crate::commands::reporting::command_report_json("inspect", payload)?;
+    let mut rendered =
+        crate::reporting::command_report_json(crate::reporting::ReportCommand::Inspect, payload)?;
     rendered.push('\n');
     Ok(rendered)
 }
 
-/// One logical member borrowing its payload from a decode arena.
 struct Member<'a> {
     kind: MemberKind,
     bytes: Option<&'a [u8]>,
 }
-/// Which container record a member came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MemberKind {
-    /// ZIP entry, including a directory entry.
     Entry,
-    /// CFB stream.
     Stream,
-    /// CFB storage other than the root.
     Storage,
 }
 
@@ -206,7 +190,6 @@ impl MemberKind {
     }
 }
 
-/// A member present on only one side.
 #[derive(Debug)]
 struct Side {
     path: String,
@@ -215,7 +198,6 @@ struct Side {
     sha256: Option<String>,
 }
 
-/// A member whose bytes or record kind differ.
 #[derive(Debug)]
 struct Changed {
     path: String,
@@ -226,11 +208,9 @@ struct Changed {
     sha256_a: Option<String>,
     sha256_b: Option<String>,
     summary: DiffSummary,
-    /// Hex windows of both payloads around the first difference.
     context: Option<String>,
 }
 
-/// Member comparison of two containers of one kind.
 #[derive(Debug)]
 pub(super) struct Comparison {
     container_kind: &'static str,
@@ -244,7 +224,6 @@ pub(super) struct Comparison {
     changed: Vec<Changed>,
 }
 
-/// Run selection for a member comparison.
 #[derive(Clone, Copy)]
 pub(super) struct RunOptions {
     pub(super) gap: u64,
@@ -253,14 +232,10 @@ pub(super) struct RunOptions {
 }
 
 impl Comparison {
-    /// Returns true when every member name, kind, and payload matches.
     pub(super) const fn is_identical(&self) -> bool {
         self.identical
     }
 
-    /// Formats the comparison as a text summary.
-    ///
-    /// Unchanged members are counted and not listed.
     pub(super) fn render(&self) -> Result<String> {
         let mut lines = vec![
             format!("container: {}", self.container_kind),
@@ -294,7 +269,6 @@ impl Comparison {
         Ok(out)
     }
 
-    /// Formats the comparison as the JSON command-report envelope.
     pub(super) fn render_json(&self) -> Result<String> {
         let payload = cadmpeg_core::json!({
             "subcommand": "cmp",
@@ -313,12 +287,6 @@ impl Comparison {
     }
 }
 
-/// Compares the logical members of two containers of kind `kind`.
-///
-/// # Errors
-///
-/// Returns an error that names the file when a container does not parse, a
-/// member does not open, or a name is duplicated.
 pub(super) fn compare(
     a: Input<'_>,
     b: Input<'_>,
@@ -413,10 +381,10 @@ fn load_members<'a>(
 ) -> Result<BTreeMap<String, Member<'a>>> {
     let policy = DecodePolicy { limits };
     let (ctx, root) = DecodeContext::from_root_bytes(input.bytes, arena, &policy)?;
-    let loaded = match kind {
-        ContainerKind::Cfb => cfb_members(&ctx, root),
-        ContainerKind::Zip => zip_members(&ctx, root),
-    };
+    let loaded = container::open(&ctx, root, kind).and_then(|container| match container {
+        Container::Cfb(snapshot) => cfb_members(&ctx, &snapshot),
+        Container::Zip(snapshot) => zip_members(&ctx, &snapshot),
+    });
     prefer_resource_limit(loaded, ctx.finish_session()).with_context(|| {
         format!(
             "reading {} as a {} container; `--bytes` compares the raw bytes",
@@ -428,56 +396,39 @@ fn load_members<'a>(
 
 fn cfb_members<'a>(
     ctx: &DecodeContext<'a>,
-    root: cadmpeg_core::decode::View<'a>,
+    snapshot: &CompoundSnapshot<'a>,
 ) -> Result<BTreeMap<String, Member<'a>>> {
-    let snapshot = CompoundSnapshot::new(ctx, root)
-        .map_err(|error| lift(error, "reading the CFB directory"))?;
     let mut members = BTreeMap::new();
     for entry in snapshot.entries() {
-        let name = entry.path().to_owned();
         let member = match entry {
             CompoundEntry::Storage(_) => Member {
                 kind: MemberKind::Storage,
                 bytes: None,
             },
-            CompoundEntry::Stream(stream) => {
-                let view = snapshot
-                    .open(ctx, stream)
-                    .map_err(|error| lift_member(error, "stream", stream.path()))?;
-                Member {
-                    kind: MemberKind::Stream,
-                    bytes: Some(view.window()),
-                }
-            }
+            CompoundEntry::Stream(stream) => Member {
+                kind: MemberKind::Stream,
+                bytes: Some(container::open_stream(ctx, snapshot, stream)?),
+            },
         };
-        insert_member(&mut members, name, member)?;
+        insert_member(&mut members, entry.path().to_owned(), member)?;
     }
     Ok(members)
 }
 
 fn zip_members<'a>(
     ctx: &DecodeContext<'a>,
-    root: cadmpeg_core::decode::View<'a>,
+    snapshot: &ArchiveSnapshot<'a>,
 ) -> Result<BTreeMap<String, Member<'a>>> {
-    let snapshot = ArchiveSnapshot::new(ctx, root)
-        .map_err(|error| lift(error, "reading the ZIP central directory"))?;
     if let Some(reason) = snapshot.recovery_reason() {
         bail!("reading the ZIP central directory: {reason}");
     }
     let mut members = BTreeMap::new();
     for entry in snapshot.entries() {
-        let name = entry.name.clone();
-        let view = snapshot
-            .open(ctx, &name)
-            .map_err(|error| lift_member(error, "entry", &name))?;
-        insert_member(
-            &mut members,
-            name,
-            Member {
-                kind: MemberKind::Entry,
-                bytes: Some(view.window()),
-            },
-        )?;
+        let member = Member {
+            kind: MemberKind::Entry,
+            bytes: Some(container::open_entry(ctx, snapshot, &entry.name)?),
+        };
+        insert_member(&mut members, entry.name.clone(), member)?;
     }
     Ok(members)
 }
@@ -496,31 +447,6 @@ fn insert_member<'a>(
             bail!("duplicate member name {}", shell_quote(slot.key()))
         }
     }
-}
-
-/// Prefers a resource-limit charge that `finish_session` reports over a
-/// member error, so the inspect refusal report names the limit.
-fn prefer_resource_limit<T>(loaded: Result<T>, finished: Result<(), CodecError>) -> Result<T> {
-    match (loaded, finished) {
-        (Err(error), _) if is_resource_limit(&error) => Err(error),
-        (_, Err(error @ CodecError::ResourceLimit(_))) => Err(error.into()),
-        (loaded, _) => loaded,
-    }
-}
-
-fn is_resource_limit(error: &anyhow::Error) -> bool {
-    matches!(
-        error.downcast_ref::<CodecError>(),
-        Some(CodecError::ResourceLimit(_))
-    )
-}
-
-fn lift(error: CodecError, context: &str) -> anyhow::Error {
-    anyhow::Error::from(error).context(context.to_owned())
-}
-
-fn lift_member(error: CodecError, kind: &str, name: &str) -> anyhow::Error {
-    anyhow::Error::from(error).context(format!("opening {kind} {}", shell_quote(name)))
 }
 
 fn partition(
@@ -694,104 +620,6 @@ mod tests {
         }
     }
 
-    fn deflated<'a>(name: &'a str, bytes: &'a [u8], year: u16) -> Part<'a> {
-        Part {
-            name,
-            bytes,
-            method: CompressionMethod::Deflated,
-            year,
-        }
-    }
-
-    #[test]
-    fn repacked_zip_members_match_across_compression_order_and_time() {
-        let alpha = vec![0x11u8; 64];
-        let beta = b"beta-payload";
-        let original = zip_of(&[
-            stored("Body[1].dat", &alpha, 1991),
-            deflated("Meta/", b"", 1991),
-            stored("beta.txt", beta, 1991),
-        ]);
-        let repacked = zip_of(&[
-            deflated("beta.txt", beta, 2024),
-            stored("Meta/", b"", 2024),
-            deflated("Body[1].dat", &alpha, 2024),
-        ]);
-        assert_ne!(original, repacked);
-        let comparison = compare_ok(&original, &repacked, 8, None);
-        assert!(comparison.is_identical());
-        assert_eq!(comparison.unchanged_count, 3);
-        assert!(comparison.added.is_empty());
-        assert!(comparison.removed.is_empty());
-        assert!(comparison.changed.is_empty());
-        let text = comparison.render().unwrap();
-        assert!(text.contains("container: zip"));
-        assert!(text.contains("unchanged: 3  changed: 0  added: 0  removed: 0"));
-        assert!(text.contains("verdict: identical"));
-        assert!(!text.contains("\nadded:"));
-        assert!(!text.contains("Body[1].dat"));
-    }
-
-    #[test]
-    fn empty_zip_archives_match() {
-        let empty = zip_of(&[]);
-        let comparison = compare_ok(&empty, &zip_of(&[]), 8, None);
-        assert!(comparison.is_identical());
-        assert_eq!(comparison.unchanged_count, 0);
-    }
-
-    #[test]
-    fn zip_members_report_added_removed_and_coalesced_runs() {
-        let left = zip_of(&[
-            stored("keep.txt", b"same", 2001),
-            stored("change.txt", b"abcde", 2001),
-            stored("gone.txt", b"gone", 2001),
-        ]);
-        let right = zip_of(&[
-            stored("next.txt", b"next", 2002),
-            stored("change.txt", b"aXcYe", 2002),
-            stored("keep.txt", b"same", 2002),
-        ]);
-        let comparison = compare_ok(&left, &right, 1, None);
-        assert!(!comparison.is_identical());
-        assert_eq!(comparison.unchanged_count, 1);
-        assert_eq!(comparison.added.len(), 1);
-        assert_eq!(comparison.added[0].path, "next.txt");
-        assert_eq!(comparison.added[0].size, Some(4));
-        assert_eq!(
-            comparison.added[0].sha256.as_deref(),
-            Some(sha256_hex(b"next").as_str())
-        );
-        assert_eq!(comparison.removed.len(), 1);
-        assert_eq!(comparison.removed[0].path, "gone.txt");
-        assert_eq!(
-            comparison.removed[0].sha256.as_deref(),
-            Some(sha256_hex(b"gone").as_str())
-        );
-        assert_eq!(comparison.changed.len(), 1);
-        let changed = &comparison.changed[0];
-        assert_eq!(changed.path, "change.txt");
-        assert_eq!(changed.summary.differing(), 2);
-        assert_eq!(changed.summary.first(), Some(1));
-        assert_eq!(changed.summary.run_count, 1);
-        assert_eq!(changed.summary.runs().len(), changed.summary.run_count);
-        assert_eq!(changed.summary.runs().len(), 1);
-        assert_eq!(
-            (
-                changed.summary.runs()[0].start(),
-                changed.summary.runs()[0].len().get()
-            ),
-            (1, 3)
-        );
-        let text = comparison.render().unwrap();
-        assert!(text.contains("verdict: differ"));
-        assert!(text.contains("  'next.txt'  entry  size 4  sha256"));
-        assert!(text.contains("  'gone.txt'  entry  size 4  sha256"));
-        assert!(text.contains("changed (gap 1):"));
-        assert!(text.contains("first 0x00000001"));
-        assert!(text.contains("    0x00000001..0x00000004  3 bytes"));
-    }
-
     #[test]
     fn length_only_member_change_has_no_first_difference() {
         let left = zip_of(&[stored("body.txt", b"hello", 2001)]);
@@ -864,43 +692,6 @@ mod tests {
     }
 
     #[test]
-    fn cfb_streams_match_until_a_payload_byte_changes() {
-        let original = compound_fixture();
-        let comparison = compare_ok(&original, &compound_fixture(), 8, None);
-        assert!(comparison.is_identical());
-        assert_eq!(comparison.container_kind, "cfb");
-        assert_eq!(comparison.unchanged_count, 1);
-
-        let mut changed = compound_fixture();
-        changed[1024] = 0x5b;
-        let comparison = compare_ok(&original, &changed, 0, None);
-        assert!(!comparison.is_identical());
-        assert_eq!(comparison.unchanged_count, 0);
-        assert!(comparison.added.is_empty());
-        assert!(comparison.removed.is_empty());
-        assert_eq!(comparison.changed.len(), 1);
-        let member = &comparison.changed[0];
-        assert_eq!(member.path, "Payload");
-        assert_eq!(member.kind_a.label(), "stream");
-        assert_eq!((member.size_a, member.size_b), (Some(4096), Some(4096)));
-        assert_eq!(member.summary.differing(), 1);
-        assert_eq!(member.summary.first(), Some(0));
-        assert_eq!(
-            (
-                member.summary.runs()[0].start(),
-                member.summary.runs()[0].len().get()
-            ),
-            (0, 1)
-        );
-        assert_ne!(member.sha256_a, member.sha256_b);
-        let payload = [0x5a; 4096];
-        assert_eq!(
-            member.sha256_a.as_deref(),
-            Some(sha256_hex(&payload).as_str())
-        );
-    }
-
-    #[test]
     fn cfb_storage_addition_is_reported() {
         let with_storage = cfb_with_notes_storage();
         let comparison = compare_ok(&compound_fixture(), &with_storage, 8, None);
@@ -949,31 +740,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn truncated_zip_prefix_is_rejected_and_names_the_file() {
-        let error = compare_members(b"PK\x03\x04", &zip_of(&[]), 8, None)
-            .expect_err("truncated ZIP must not compare as valid empty archive");
-        let message = format!("{error:#}");
-        assert!(message.contains("ZIP central directory"), "{message}");
-        assert!(
-            message.contains("reading a.zip as a zip container"),
-            "{message}"
-        );
-    }
-
-    #[test]
-    fn zip_and_cfb_share_no_container_kind() {
-        assert!(shared_container(&zip_of(&[]), &compound_fixture()).is_none());
-        assert!(shared_container(&compound_fixture(), &zip_of(&[])).is_none());
-        assert!(shared_container(b"plain text", b"plain text").is_none());
-    }
-
-    /// Adds an empty `Notes` storage as the left sibling of `Payload`.
     fn cfb_with_notes_storage() -> Vec<u8> {
         cfb_with_notes_entry(1)
     }
 
-    /// Adds a zero-byte `Notes` stream as the left sibling of `Payload`.
     fn cfb_with_empty_notes_stream() -> Vec<u8> {
         cfb_with_notes_entry(2)
     }

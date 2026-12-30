@@ -6,32 +6,16 @@ use std::ops::Range;
 use cadmpeg_core::decode::{index_from_u64, View};
 
 use crate::layout::value_block_7c0b::DECLARED_LEN;
+use crate::wire::tokens::{read_compact_atom, read_entity_identity};
 
-/// Reads a packed persistent identity.
 pub(crate) fn identity(view: &mut View<'_>) -> Option<u32> {
-    match view.u8()? {
-        0x32 | 0x80 => view.u32_le(),
-        code @ 0x81..=0xd0 => Some(u32::from(code - 0x81)),
-        code @ 0xd1..=0xe4 => Some(u32::from(code - 0xd1) * 256 + u32::from(view.u8()?)),
-        _ => None,
-    }
+    read_entity_identity(view, true)
 }
 
-/// Reads a packed class number or count.
 pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
-    match view.u8()? {
-        code @ 0x80..=0xd0 => Some(u32::from(code - 0x80)),
-        code @ 0xd1..=0xe4 => Some(u32::from(code - 0xd1) * 256 + u32::from(view.u8()?) + 1),
-        _ => None,
-    }
+    read_compact_atom(view)
 }
 
-/// Every `7C` block of one `kind` that `parse` accepts, in source order.
-///
-/// Each kind has the header of the `7C0B` block. A block is its declared
-/// length and the `trailer` bytes after it. A mark
-/// whose block lies inside an accepted block is content of that block.
-/// `parse` gets the byte range of a block that fits into `bytes`.
 pub(crate) fn blocks<T>(
     bytes: &[u8],
     kind: u8,
@@ -56,8 +40,6 @@ pub(crate) fn blocks<T>(
     blocks
 }
 
-/// The `7C` frame of `length` bytes at `offset` that states `marker` and that
-/// length, positioned after its header.
 pub(crate) fn framed(source: View<'_>, offset: u64, length: u64, marker: u8) -> Option<View<'_>> {
     let start = index_from_u64(offset)?;
     let end = index_from_u64(offset.checked_add(length)?)?;

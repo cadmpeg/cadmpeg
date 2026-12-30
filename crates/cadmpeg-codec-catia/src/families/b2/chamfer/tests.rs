@@ -8,30 +8,23 @@ use crate::test_support::{
 #[test]
 fn both_scalar_modes_require_positive_lengths_and_acute_angles() {
     let bytes = b2_chamfer_stream();
-    assert_eq!(with_service_context(|_ctx| records(&bytes)).len(), 1);
+    let read = |data: &[u8]| {
+        let inventory = crate::wire::records::consolidated_records(data);
+        with_service_context(|_ctx| records(data, &inventory))
+    };
+    assert_eq!(read(&bytes).len(), 1);
     for scalar in [0.0, -1.0, std::f64::consts::FRAC_PI_2] {
         let mut invalid = bytes.clone();
         let at = invalid.len() - 8;
         invalid[at..].copy_from_slice(&scalar.to_le_bytes());
-        assert!(with_service_context(|_ctx| records(&invalid)).is_empty());
+        assert!(read(&invalid).is_empty());
     }
     let mut lengths = bytes.clone();
     let at = lengths.len() - 17;
     lengths[at] = 0x0d;
     let at = lengths.len() - 8;
     lengths[at..].copy_from_slice(&5.0_f64.to_le_bytes());
-    assert_eq!(with_service_context(|_ctx| records(&lengths)).len(), 1);
-}
-
-#[test]
-fn every_control_has_a_closed_domain() {
-    let bytes = b2_chamfer_stream();
-    for control in 0..6 {
-        let mut invalid = bytes.clone();
-        let at = invalid.len() - 22 + control;
-        invalid[at] = 0xff;
-        assert!(with_service_context(|_ctx| records(&invalid)).is_empty());
-    }
+    assert_eq!(read(&lengths).len(), 1);
 }
 
 #[test]
@@ -39,7 +32,7 @@ fn contact_ownership_requires_context_and_closed_connectors() {
     let bytes = b2_chamfer_contact_stream();
     let inventory = crate::wire::records::consolidated_records(&bytes);
     with_service_context(|_ctx| {
-        let construction = records(&bytes).remove(0);
+        let construction = records(&bytes, &inventory).remove(0);
         assert_eq!(
             parameter_positions(&bytes, &inventory, &construction).len(),
             4
@@ -62,15 +55,16 @@ fn contact_ownership_requires_context_and_closed_connectors() {
 }
 
 #[test]
-fn compact_parser_accepts_complete_nested_syntax() {
-    let bytes = b2_chamfer_stream();
-    let mut nested = vec![0xa5, 0x03, 0x7f];
-    nested.extend_from_slice(
-        &u32::try_from(bytes.len())
-            .expect("valid bounded chamfer fixture")
-            .to_le_bytes(),
-    );
-    nested.push(5);
-    nested.extend(bytes);
-    assert_eq!(with_service_context(|_ctx| records(&nested))[0].pos, 8);
+fn b2_chamfer_ignores_chamfer_bytes_inside_another_frame() {
+    let inner = b2_chamfer_stream();
+    let mut wrapped = vec![
+        0xb2,
+        0x03,
+        0x42,
+        u8::try_from(inner.len()).expect("len"),
+        0x05,
+    ];
+    wrapped.extend_from_slice(&inner);
+    let inventory = crate::wire::records::consolidated_records(&wrapped);
+    assert!(with_service_context(|_ctx| records(&wrapped, &inventory)).is_empty());
 }

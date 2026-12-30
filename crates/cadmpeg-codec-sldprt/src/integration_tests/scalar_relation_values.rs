@@ -9,6 +9,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{
@@ -18,8 +19,8 @@ use crate::records::operand_tag::NativeOperandTag;
 use crate::records::relation_scalars::RelationScalars;
 use crate::records::{
     FeatureInputLane, FeatureInputName, FeatureInputOperand, FeatureInputOperandKind,
-    FeatureInputRelationFamily, FeatureInputRelationInstance, FeatureInputScalar,
-    FeatureInputScalarRole, SketchInputEntity, SketchInputKind,
+    FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole, SketchInputEntity,
+    SketchInputKind,
 };
 use crate::resolved_features::projections::type_display_relation_parameters;
 use crate::resolved_features::relation_geometry::project_relation_bindings;
@@ -118,7 +119,7 @@ impl Fixture {
                         SketchInputKind::Point,
                     );
                     point.feature_ref = Some("feature".into());
-                    point.coordinates_m = cadmpeg_ir::units::FiniteVector::new([x, 0.0]);
+                    point.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([x, 0.0]);
                     point
                 })
                 .collect(),

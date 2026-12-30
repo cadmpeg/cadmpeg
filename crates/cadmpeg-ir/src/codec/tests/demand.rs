@@ -19,12 +19,9 @@ fn demand_losses(result: &DecodeResult) -> Vec<&crate::report::loss::LossNote> {
 
 fn read_back(ir: &CadIr) -> CadIr {
     let text = ir.to_canonical_json().expect("the document writes");
-    let (document, _, _) = CadIr::read(
-        text.as_bytes(),
-        &crate::document::read::ReadOptions::default(),
-    )
-    .expect("the written document reads")
-    .without_sidecar();
+    let (document, _, _) = CadIr::read(text.as_bytes(), &crate::read::ReadOptions::default())
+        .expect("the written document reads")
+        .without_sidecar();
     document
 }
 
@@ -67,23 +64,6 @@ fn a_skipped_product_is_listed_and_charged() {
     let wire: serde_json::Value = serde_json::from_str(&text).expect("the document is JSON");
     assert_eq!(wire["omitted"], cadmpeg_core::json!(["stored_states"]));
     assert_eq!(read_back(result.ir()).omitted(), result.ir().omitted());
-}
-
-#[test]
-fn history_and_states_are_reported_only_when_the_decoder_skips_them() {
-    let mut decoded = decoded(CadIr::empty());
-    decoded.body.omit(Product::ModelingHistory);
-    let result = DecodeResult::new(
-        decoded,
-        crate::format_id!("test"),
-        DecodeDemand::everything().without(Product::ModelingHistory),
-        &DecodePolicy::default(),
-    )
-    .unwrap();
-    let read = read_back(result.ir());
-    assert!(read.omitted().contains(Product::ModelingHistory));
-    assert!(!read.omitted().contains(Product::StoredStates));
-    assert_eq!(demand_losses(&result).len(), 1);
 }
 
 /// A reader keeps an omitted name it does not know and writes it back

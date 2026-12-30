@@ -63,8 +63,13 @@ fn accepted_primitive_color_arrays_replace_defaults_and_keep_primitive_sizes() {
         for count in [0_u32, 1, 2] {
             let source = rewrite_entry(GUI_MODEL, entry, |_| {
                 let mut bytes = count.to_le_bytes().to_vec();
-                for _ in 0..count {
-                    bytes.extend_from_slice(&0xff00_ffff_u32.to_le_bytes());
+                for index in 0..count {
+                    let color = if index % 2 == 0 {
+                        0xff00_ffff_u32
+                    } else {
+                        0x00ff_ffff_u32
+                    };
+                    bytes.extend_from_slice(&color.to_le_bytes());
                 }
                 bytes
             });

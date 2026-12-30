@@ -9,11 +9,11 @@ use super::{
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::{Placement, PmiDefinition};
-use cadmpeg_ir::tessellation::{Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
 
-/// A plane with its x axis along y and its y axis along z.
 fn plane() -> Value {
     cadmpeg_core::json!([
         [0.0, 0.0, 1.0, 10.0],
@@ -30,7 +30,6 @@ pub(super) fn placed(at: Option<[f64; 2]>) -> Value {
     cadmpeg_core::json!({"kind": "plane", "value": value})
 }
 
-/// A presentation with the members `members`.
 pub(super) fn presentation(key: &str, targets: &Value, members: &Value) -> PmiAnnotation {
     let mut definition = cadmpeg_core::json!({
         "kind": "presentation", "semantics": [], "curves": [], "assets": []
@@ -62,15 +61,14 @@ pub(super) fn size(key: &str) -> PmiAnnotation {
 fn line(id: &str, x: f64) -> Curve {
     let line = LineCurve::try_new(Point3::new(x, 40.0, 50.0), Vector3::new(0.0, 1.0, 0.0));
     let mut curve = Curve {
-        id: CurveId::mint(id).expect("identity"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line.expect("line"))),
-        source_object: Some(cadmpeg_ir::SourceObjectAssociation {
-            format: cadmpeg_ir::codec_id!("step"),
-            geometry_role: None,
-            object_id: cadmpeg_core::nonblank_literal!("1"),
-            instance_path: Vec::new(),
-        }),
-        parameter_range: None,
+        source_object: Some(cadmpeg_ir::SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("step"),
+            cadmpeg_core::nonblank_literal!("1"),
+        )),
+        ..Curve::new(
+            CurveId::mint(id).expect("identity"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line.expect("line"))),
+        )
     };
     curve.parameter_range = json::from_value(cadmpeg_core::json!([0.0, 7.0])).expect("range");
     curve
@@ -83,7 +81,6 @@ fn drawn(annotations: Vec<PmiAnnotation>) -> CadIr {
     ir
 }
 
-/// F4 (a) of the review: text and targets.
 #[test]
 fn text_keeps_its_targets() {
     round_trips(&cube(vec![
@@ -100,7 +97,6 @@ fn text_keeps_its_targets() {
     ]));
 }
 
-/// F4 (b) of the review: text that is moved in its plane.
 #[test]
 fn text_keeps_its_point_in_the_plane() {
     let ir = cube(vec![presentation(
@@ -200,7 +196,6 @@ fn text_keeps_its_rotation_in_the_plane() {
     }));
 }
 
-/// F4 (c) of the review: text and the curve under it.
 #[test]
 fn text_keeps_the_curves_that_are_drawn_with_it() {
     let curves = cadmpeg_core::json!(["test:pmi:curve#1", "test:pmi:curve#2"]);
@@ -365,8 +360,6 @@ fn a_hidden_presentation_stays_hidden() {
     }
 }
 
-/// `draughting_model_item_association` admits an item and a definition once in
-/// a model.
 #[test]
 fn presentations_of_one_dimension_are_in_several_models() {
     let shows = |key: &str, of: &[&str]| {
@@ -391,8 +384,6 @@ fn presentations_of_one_dimension_are_in_several_models() {
     assert!(parse(&text).entities("DRAUGHTING_MODEL").count() > 1);
 }
 
-/// A presentation names the aspect of its targets, which the reader must not
-/// take as the datum of that aspect.
 #[test]
 fn a_presentation_of_the_face_of_a_datum_keeps_the_face() {
     round_trips(&cube(vec![

@@ -4,13 +4,13 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
-use crate::records::cam::{
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::cam::{
     Manufacturing, ManufacturingOperation, ManufacturingParameter, ManufacturingSelection,
     ManufacturingSetup, ManufacturingSource, ManufacturingStock, ManufacturingStrategy,
     ManufacturingTool, ManufacturingWcs,
 };
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::Identity as NativeId;
 use cadmpeg_ir::report::loss::LossNote;
 use roxmltree::Node;
@@ -41,6 +41,7 @@ fn document_member(name: &str) -> bool {
 fn read(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
+    archive_member: Option<&str>,
     target: &mut Manufacturing,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -54,28 +55,29 @@ fn read(
         let Some(view) = scan.entry_view(&entry.name) else {
             losses.push(
                 F3dLossCode::CamDocumentUnreadable
-                    .note(format!("CAM document {} could not be opened", entry.name)),
+                    .note(format!("CAM document {:?} could not be opened", entry.name)),
             );
             continue;
         };
-        read_entry(ctx, view, &entry.name, target, losses)?;
+        let place = Place {
+            archive_member,
+            entry: &entry.name,
+        };
+        read_entry(ctx, view, place, target, losses)?;
     }
     Ok(())
 }
 
-/// Reads one CAM document. A document that cannot be read or exceeds the
-/// per-expansion budget is a loss and contributes no records; resource
-/// exhaustion of the whole decode propagates.
 fn read_entry(
     ctx: &DecodeContext<'_>,
     view: View<'_>,
-    name: &str,
+    place: Place<'_>,
     target: &mut Manufacturing,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let mut part = Manufacturing::default();
     let mut part_losses = Vec::new();
-    match parse(ctx, view, name, &mut part, &mut part_losses) {
+    match parse(ctx, view, place, &mut part, &mut part_losses) {
         Ok(()) => {
             target.setups.append(&mut part.setups);
             target.operations.append(&mut part.operations);
@@ -83,39 +85,63 @@ fn read_entry(
             losses.append(&mut part_losses);
             Ok(())
         }
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(error) if error.is_fatal() => Err(error),
         Err(error) => {
             losses.push(
-                F3dLossCode::CamDocumentUnreadable.note(format!("CAM document {name}: {error}")),
+                F3dLossCode::CamDocumentUnreadable
+                    .note(format!("CAM document {:?}: {error}", place.entry)),
             );
             Ok(())
         }
     }
 }
 
-fn owned(ctx: &DecodeContext<'_>, text: &str) -> Result<String, CodecError> {
-    ctx.retain_bytes(u64_from_index(text.len()), "retain CAM text")?;
-    Ok(text.to_owned())
-}
+const CAM_TEXT: &str = "retain CAM text";
 
 fn xml(node: XmlNode<'_>) -> &str {
     &node.document().input_text()[node.range()]
 }
 
-fn source(
-    ctx: &DecodeContext<'_>,
-    node: XmlNode<'_>,
-    member: &str,
-    document: &cadmpeg_core::decode::tree::XmlDocument<'_>,
-) -> Result<ManufacturingSource, CodecError> {
-    let range = document.source_range(node.range());
-    Ok(ManufacturingSource {
-        exactness: cadmpeg_ir::Exactness::ByteExact,
-        member: owned(ctx, member)?,
-        start: u64_from_index(range.start),
-        end: u64_from_index(range.end),
-        native_xml: owned(ctx, xml(node))?,
-    })
+/// The CAM document `entry` of a file, or of `archive_member` of an archive.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    archive_member: Option<&'a str>,
+    entry: &'a str,
+}
+
+impl Place<'_> {
+    fn source(
+        self,
+        ctx: &DecodeContext<'_>,
+        node: XmlNode<'_>,
+        document: &cadmpeg_core::decode::tree::XmlDocument<'_>,
+    ) -> Result<ManufacturingSource, CodecError> {
+        let range = document.source_range(node.range());
+        let member = match self.archive_member {
+            Some(archive_member) => {
+                ctx.retain_text(&format!("{archive_member}/{}", self.entry), CAM_TEXT)?
+            }
+            None => ctx.retain_text(self.entry, CAM_TEXT)?,
+        };
+        Ok(ManufacturingSource {
+            exactness: cadmpeg_ir::Exactness::ByteExact,
+            member,
+            start: u64_from_index(range.start),
+            end: u64_from_index(range.end),
+            native_xml: ctx.retain_text(xml(node), CAM_TEXT)?,
+        })
+    }
+
+    fn identity(self, node: XmlNode<'_>, kind: &str) -> Result<NativeId, CodecError> {
+        let digest = |text: &str| cadmpeg_ir::hash::digest::Sha256Digest::digest(text.as_bytes());
+        let scope = self.archive_member.map_or_else(
+            || "f3d:cam:".to_owned(),
+            |member| format!("{MEMBER_SCOPE}{}:", digest(member)),
+        );
+        let key = digest(self.entry);
+        NativeId::new(format!("{scope}{kind}#{key}:{}", node.range().start))
+            .map_err(|error| CodecError::malformed(format_args!("{kind} identity: {error}")))
+    }
 }
 
 fn record(node: XmlNode<'_>) -> bool {
@@ -125,8 +151,6 @@ fn record(node: XmlNode<'_>) -> bool {
     )
 }
 
-/// Element forms that other CAM documents name records with. The format
-/// does not state them, so a record in one of them stays in the native XML.
 fn unrecognised_form(node: XmlNode<'_>) -> bool {
     matches!(
         node.tag_name().name(),
@@ -134,10 +158,8 @@ fn unrecognised_form(node: XmlNode<'_>) -> bool {
     )
 }
 
-/// Per-document classification facts, computed in one pass so no record
-/// test rescans a subtree or an ancestor chain.
 struct Index<'a> {
-    /// Local descendant elements of each record, in document order.
+    member: String,
     locals: HashMap<usize, Vec<XmlNode<'a>>>,
     setup: Vec<bool>,
     setup_ancestor: Vec<Option<XmlNode<'a>>>,
@@ -159,6 +181,7 @@ impl<'a> Index<'a> {
     fn new(
         ctx: &DecodeContext<'_>,
         document: &'a roxmltree::Document<'a>,
+        member: &str,
     ) -> Result<Self, CodecError> {
         let count = document.descendants().count();
         let mut owner = ctx.alloc_filled(count, None::<usize>, "index CAM owners")?;
@@ -192,10 +215,20 @@ impl<'a> Index<'a> {
             }
         }
         Ok(Self {
+            member: member.to_owned(),
             locals,
             setup,
             setup_ancestor,
         })
+    }
+
+    fn place(&self, node: XmlNode<'_>) -> String {
+        format!(
+            "CAM document {:?}, <{}> at offset {}",
+            self.member,
+            node.tag_name().name(),
+            node.range().start
+        )
     }
 
     fn is_setup(&self, node: XmlNode<'_>) -> bool {
@@ -210,7 +243,6 @@ impl<'a> Index<'a> {
         self.setup_ancestor[id(node)]
     }
 
-    /// The elements below `node` that no nested record owns.
     fn local(&self, node: XmlNode<'a>) -> Cow<'_, [XmlNode<'a>]> {
         if record(node) {
             return Cow::Borrowed(self.locals.get(&id(node)).map_or(&[], Vec::as_slice));
@@ -231,8 +263,6 @@ impl<'a> Index<'a> {
     }
 }
 
-/// The numeric literal and unit suffix of an `expression` of the form
-/// `2mm`, `0.2cm`, `1000mmpm`, `10000rpm`.
 fn literal_suffix(expression: &str) -> Option<&str> {
     let expression = expression.trim();
     let split = expression
@@ -242,10 +272,6 @@ fn literal_suffix(expression: &str) -> Option<&str> {
     (!expression[split..].is_empty()).then_some(&expression[split..])
 }
 
-/// The unit of a parameter's `value`, from the unit suffix of its `expression`
-/// literal. The suffix states the unit the user typed (`mm`, `cm`, `in`; `mmpm`,
-/// `cmpm`, `inpm`; `rpm`); `value` is always in millimeters, millimeters per
-/// minute, or revolutions per minute. Any other suffix names no unit.
 fn expression_unit(expression: &str) -> Option<&'static str> {
     match literal_suffix(expression)? {
         "mm" | "cm" | "in" => Some("mm"),
@@ -281,9 +307,10 @@ fn parameters<'a>(
             })
     });
     if unread {
-        losses.push(F3dLossCode::CamParameterUnitUnread.note(
-            "a CAM parameter states a unit suffix the format does not state; its value has no unit and no process binding",
-        ));
+        losses.push(F3dLossCode::CamParameterUnitUnread.note(format!(
+            "{}: a parameter states a unit suffix the format does not state; its value has no unit and no process binding",
+            index.place(node)
+        )));
     }
     index
         .local(node)
@@ -291,19 +318,19 @@ fn parameters<'a>(
         .filter(|child| child.has_tag_name("Parameter"))
         .map(|parameter| {
             Ok(ManufacturingParameter {
-                name: owned(ctx, parameter.attribute("name").unwrap_or(""))?,
-                value: owned(ctx, parameter_value(*parameter))?,
+                name: ctx.retain_text(parameter.attribute("name").unwrap_or(""), CAM_TEXT)?,
+                value: ctx.retain_text(parameter_value(*parameter), CAM_TEXT)?,
                 unit: parameter
                     .attribute("expression")
                     .and_then(expression_unit)
-                    .map(|text| owned(ctx, text))
+                    .map(|text| ctx.retain_text(text, CAM_TEXT))
                     .transpose()?,
                 kind: parameter
                     .attribute("type")
                     .or_else(|| parameter.attribute("kind"))
-                    .map(|text| owned(ctx, text))
+                    .map(|text| ctx.retain_text(text, CAM_TEXT))
                     .transpose()?,
-                native_xml: owned(ctx, xml(*parameter))?,
+                native_xml: ctx.retain_text(xml(*parameter), CAM_TEXT)?,
             })
         })
         .collect()
@@ -336,14 +363,16 @@ fn selections<'a>(
             continue;
         }
         result.push(ManufacturingSelection {
-            kind: owned(ctx, child.tag_name().name())?,
-            native_xml: owned(ctx, xml(*child))?,
+            kind: ctx.retain_text(child.tag_name().name(), CAM_TEXT)?,
+            native_xml: ctx.retain_text(xml(*child), CAM_TEXT)?,
         });
     }
     if !result.is_empty() {
-        losses.push(F3dLossCode::CamSelectionUnresolved.note(
-            "CAM geometry selections retain native XML references; topology resolution is pending",
-        ));
+        losses.push(F3dLossCode::CamSelectionUnresolved.note(format!(
+            "{}: {} geometry selection(s) retain native XML references; topology resolution is pending",
+            index.place(node),
+            result.len()
+        )));
     }
     Ok(result)
 }
@@ -409,7 +438,6 @@ fn wcs(parameters: &[ManufacturingParameter]) -> ManufacturingWcs {
     }
 }
 
-/// The record's name: `displayName`, or `name`, where it is not blank.
 fn record_name(node: XmlNode<'_>) -> Option<&str> {
     ["displayName", "name"]
         .into_iter()
@@ -417,12 +445,14 @@ fn record_name(node: XmlNode<'_>) -> Option<&str> {
         .find(|text| !text.trim().is_empty())
 }
 
-fn identity(member: &str, node: XmlNode<'_>, kind: &str) -> String {
-    let digest = cadmpeg_ir::hash::digest::Sha256Digest::digest(member.as_bytes());
-    format!("{DOCUMENT_SCOPE}{kind}#{digest}:{}", node.range().start)
+/// The last of `definitions` before `start`, or the first after it.
+fn nearest(definitions: Option<&Vec<(usize, NativeId)>>, start: usize) -> Option<NativeId> {
+    let definitions = definitions?;
+    let split = definitions.partition_point(|(at, _)| *at <= start);
+    let nearest = definitions[..split].last().or(definitions.first())?;
+    Some(nearest.1.clone())
 }
 
-/// The strategy names the format states; every other name is `Other`.
 fn family(strategy: &str) -> ManufacturingStrategy {
     match strategy {
         "face" => ManufacturingStrategy::Face,
@@ -464,7 +494,7 @@ fn object_setup<'a>(
 fn parse(
     ctx: &DecodeContext<'_>,
     view: View<'_>,
-    member: &str,
+    place: Place<'_>,
     target: &mut Manufacturing,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -473,6 +503,7 @@ fn parse(
             "CAM XML exceeds the per-expansion byte budget".into(),
         ));
     }
+    let member = place.entry;
     let text = std::str::from_utf8(view.window())
         .map_err(|error| CodecError::malformed(format_args!("CAM XML encoding: {error}")))?;
     let document = ctx.parse_xml(text, "parse CAM XML")?;
@@ -487,14 +518,16 @@ fn parse(
         "admit CAM XML elements",
     )?;
     if document.descendants().any(unrecognised_form) {
-        losses.push(F3dLossCode::CamRecordFormUnread.note(
-            "CAM records in section, operation, setup, or job elements are not forms the format states; they stay in the native XML",
-        ));
+        losses.push(F3dLossCode::CamRecordFormUnread.note(format!(
+            "CAM document {member:?}: records in section, operation, setup, or job elements are not forms the format states; they stay in the native XML"
+        )));
     }
     if document.descendants().any(|node| record(node)) {
-        losses.push(F3dLossCode::CamStructureAssumed.note("CAM object nesting, strategy and tool attributes, and named parameter metadata use the source-definition reading; native XML retains all source fields"));
+        losses.push(F3dLossCode::CamStructureAssumed.note(format!(
+            "CAM document {member:?}: object nesting, strategy and tool attributes, and named parameter metadata use the source-definition reading; native XML retains all source fields"
+        )));
     }
-    let index = Index::new(ctx, document.tree())?;
+    let index = Index::new(ctx, document.tree(), member)?;
     let mut setups = BTreeMap::new();
     let mut memo = HashMap::new();
     let objects: BTreeMap<_, _> = document
@@ -502,27 +535,28 @@ fn parse(
         .filter(|node| node.has_tag_name("object"))
         .filter_map(|node| node.attribute("id").map(|id| (id, node)))
         .collect();
-    let mut tools = BTreeMap::new();
+    let mut tool_ids = BTreeMap::<&str, Vec<(usize, NativeId)>>::new();
     let mut tool_numbers = BTreeMap::<String, Vec<(usize, NativeId)>>::new();
     for node in document.descendants().filter(|node| index.is_setup(*node)) {
         let parameters = parameters(ctx, &index, node, losses)?;
-        let id = NativeId::new(identity(member, node, "cam_setup"))
-            .map_err(|error| CodecError::malformed(format_args!("CAM setup identity: {error}")))?;
+        let id = place.identity(node, "cam_setup")?;
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
-            losses.push(
-                F3dLossCode::CamSetupUnreadable
-                    .note("CAM setup contains an unnamed parameter; its source XML is retained"),
-            );
+            losses.push(F3dLossCode::CamSetupUnreadable.note(format!(
+                "{}: the setup contains an unnamed parameter; its source XML is retained",
+                index.place(node)
+            )));
         }
         setups.insert(node.range().start, id.clone());
         target.setups.push(ManufacturingSetup {
             id,
-            name: record_name(node).map(|text| owned(ctx, text)).transpose()?,
+            name: record_name(node)
+                .map(|text| ctx.retain_text(text, CAM_TEXT))
+                .transpose()?,
             stock: stock(&parameters),
             wcs: wcs(&parameters),
             model_refs: selections(ctx, &index, node, losses)?,
             parameters,
-            source: source(ctx, node, member, &document)?,
+            source: place.source(ctx, node, &document)?,
         });
     }
     for node in document
@@ -530,20 +564,21 @@ fn parse(
         .filter(|node| node.has_tag_name("tool"))
     {
         let parameters = tools::parameters(ctx, &index, node, losses)?;
-        let id = NativeId::new(identity(member, node, "cam_tool"))
-            .map_err(|error| CodecError::malformed(format_args!("CAM tool identity: {error}")))?;
+        let id = place.identity(node, "cam_tool")?;
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
-            losses.push(
-                F3dLossCode::CamToolUnreadable
-                    .note("CAM tool contains an unnamed parameter; its source XML is retained"),
-            );
+            losses.push(F3dLossCode::CamToolUnreadable.note(format!(
+                "{}: the tool contains an unnamed parameter; its source XML is retained",
+                index.place(node)
+            )));
         }
         if let Some(key) = node.attribute("id") {
-            if tools.insert(key, id.clone()).is_some() {
-                losses.push(
-                    F3dLossCode::CamToolReferenceLastAssumed
-                        .note("CAM tool reference is repeated; the last tool is selected"),
-                );
+            let defined = tool_ids.entry(key).or_default();
+            defined.push((node.range().start, id.clone()));
+            if defined.len() > 1 {
+                losses.push(F3dLossCode::CamToolReferenceLastAssumed.note(format!(
+                    "{}: the tool id is repeated; an operation selects the last tool with this id before it, or the first after it",
+                    index.place(node)
+                )));
             }
         }
         let holder = node
@@ -583,7 +618,7 @@ fn parse(
             product: value(&parameters, "tool_productId").map(str::to_owned),
             holder,
             parameters,
-            source: source(ctx, node, member, &document)?,
+            source: place.source(ctx, node, &document)?,
         });
     }
     let mut orders = BTreeMap::<NativeId, u64>::new();
@@ -599,18 +634,16 @@ fn parse(
         {
             setup
         } else {
+            losses.push(F3dLossCode::CamSetupAssumed.note(format!(
+                "{}: the operation has no enclosing setup; a setup of the document is assumed",
+                index.place(node)
+            )));
             let root = document.root_element();
             if let Some(setup) = setups.get(&root.range().start) {
                 setup.clone()
             } else {
-                let id = NativeId::new(identity(member, root, "cam_setup")).map_err(|error| {
-                    CodecError::malformed(format_args!("CAM setup identity: {error}"))
-                })?;
-                losses.push(
-                    F3dLossCode::CamSetupAssumed
-                        .note("CAM operation has no enclosing setup; a document setup is assumed"),
-                );
-                let mut inferred_source = source(ctx, root, member, &document)?;
+                let id = place.identity(root, "cam_setup")?;
+                let mut inferred_source = place.source(ctx, root, &document)?;
                 inferred_source.exactness = cadmpeg_ir::Exactness::Inferred;
                 target.setups.push(ManufacturingSetup {
                     id: id.clone(),
@@ -634,16 +667,16 @@ fn parse(
             parameters.extend(self::parameters(ctx, &index, descriptor, losses)?);
         }
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
-            losses.push(
-                F3dLossCode::CamOperationUnreadable.note(
-                    "CAM operation contains an unnamed parameter; its source XML is retained",
-                ),
-            );
+            losses.push(F3dLossCode::CamOperationUnreadable.note(format!(
+                "{}: the operation contains an unnamed parameter; its source XML is retained",
+                index.place(node)
+            )));
         }
-        let strategy = owned(ctx, node.attribute("strategy").unwrap_or(""))?;
+        let strategy = ctx.retain_text(node.attribute("strategy").unwrap_or(""), CAM_TEXT)?;
         if family(&strategy) == ManufacturingStrategy::Other {
             losses.push(F3dLossCode::CamRecordFormUnread.note(format!(
-                "CAM operation strategy {strategy:?} is not one the format states; the operation keeps its strategy name and source XML"
+                "{}: strategy {strategy:?} is not one the format states; the operation keeps its strategy name and source XML",
+                index.place(node)
             )));
         }
         let valid = path
@@ -654,38 +687,37 @@ fn parse(
             Some("false" | "0") => Some(false),
             None => None,
             Some(_) => {
-                losses.push(
-                    F3dLossCode::CamOperationUnreadable
-                        .note("CAM operation has an unreadable computed-path validity flag"),
-                );
+                losses.push(F3dLossCode::CamOperationUnreadable.note(format!(
+                    "{}: the operation has an unreadable computed-path validity flag",
+                    index.place(node)
+                )));
                 None
             }
         };
         let tool_key = node.attribute("toolId").filter(|key| !key.is_empty());
-        let mut tool = tool_key.and_then(|key| tools.get(key).cloned());
-        if tool_key.is_none() && tool.is_none() {
+        let start = node.range().start;
+        let mut tool = tool_key.and_then(|key| nearest(tool_ids.get(key), start));
+        if tool_key.is_none() {
             if let Some(number) = value(&parameters, "tool_number") {
-                let candidates = tool_numbers.get(number).map_or(&[][..], Vec::as_slice);
-                let split = candidates.partition_point(|(start, _)| *start <= node.range().start);
-                tool = split
-                    .checked_sub(1)
-                    .and_then(|last| candidates.get(last))
-                    .or_else(|| candidates.first())
-                    .map(|(_, id)| id.clone());
+                tool = nearest(tool_numbers.get(number), start);
                 if tool.is_some() {
-                    losses.push(F3dLossCode::CamToolNumberReferenceAssumed.note("CAM operation tool number selects the nearest preceding tool definition, or the first following definition"));
+                    losses.push(F3dLossCode::CamToolNumberReferenceAssumed.note(format!(
+                        "{}: tool number {number:?} selects the nearest preceding tool definition, or the first following definition",
+                        index.place(node)
+                    )));
                 } else {
-                    losses.push(
-                        F3dLossCode::CamToolUnreadable
-                            .note("CAM operation tool number is unresolved"),
-                    );
+                    losses.push(F3dLossCode::CamToolUnreadable.note(format!(
+                        "{}: tool number {number:?} names no tool",
+                        index.place(node)
+                    )));
                 }
             }
         }
         if tool_key.is_some() && tool.is_none() {
-            losses.push(
-                F3dLossCode::CamToolUnreadable.note("CAM operation tool reference is unresolved"),
-            );
+            losses.push(F3dLossCode::CamToolUnreadable.note(format!(
+                "{}: the tool id of the operation names no tool",
+                index.place(node)
+            )));
         }
         let mut geometry = selections(ctx, &index, node, losses)?;
         for descriptor in frame.into_iter().chain(path) {
@@ -693,12 +725,12 @@ fn parse(
         }
         let order = orders.entry(setup.clone()).or_default();
         target.operations.push(ManufacturingOperation {
-            id: NativeId::new(identity(member, node, "cam_operation")).map_err(|error| {
-                CodecError::malformed(format_args!("CAM operation identity: {error}"))
-            })?,
+            id: place.identity(node, "cam_operation")?,
             setup,
             order: *order,
-            name: record_name(node).map(|text| owned(ctx, text)).transpose()?,
+            name: record_name(node)
+                .map(|text| ctx.retain_text(text, CAM_TEXT))
+                .transpose()?,
             family: family(&strategy),
             strategy,
             tool,
@@ -706,7 +738,7 @@ fn parse(
             geometry,
             computed_path_present: path.is_some() || frame.is_some(),
             computed_path_valid,
-            source: source(ctx, node, member, &document)?,
+            source: place.source(ctx, node, &document)?,
         });
         *order = order
             .checked_add(1)
@@ -715,54 +747,7 @@ fn parse(
     Ok(())
 }
 
-/// The scope of a CAM record that no archive member scopes.
-const DOCUMENT_SCOPE: &str = "f3d:cam:";
-/// The start of the scope of a CAM record that an archive member scopes. The
-/// record keeps that id where the member is placed.
 pub(crate) const MEMBER_SCOPE: &str = "f3d:cam/";
-
-/// `text`, an id or a message of a document, with the CAM records that it
-/// names scoped to the archive member `member` that holds the document.
-fn scope_text(text: &str, member: &str) -> String {
-    let scope = cadmpeg_ir::hash::digest::Sha256Digest::digest(member.as_bytes());
-    text.replace(DOCUMENT_SCOPE, &format!("{MEMBER_SCOPE}{scope}:"))
-}
-
-pub(crate) fn scope_member(
-    target: &mut Manufacturing,
-    member: &str,
-    losses: &mut [LossNote],
-) -> Result<(), CodecError> {
-    for loss in losses {
-        loss.message = scope_text(&loss.message, member);
-    }
-    let rewrite = |id: &str| scope_text(id, member);
-    for setup in &mut target.setups {
-        setup.id = NativeId::new(rewrite(setup.id.as_str()))
-            .map_err(|error| CodecError::malformed(format_args!("CAM setup identity: {error}")))?;
-        setup.source.member = format!("{member}/{}", setup.source.member);
-    }
-    for tool in &mut target.tools {
-        tool.id = NativeId::new(rewrite(tool.id.as_str()))
-            .map_err(|error| CodecError::malformed(format_args!("CAM tool identity: {error}")))?;
-        tool.source.member = format!("{member}/{}", tool.source.member);
-    }
-    for operation in &mut target.operations {
-        operation.id = NativeId::new(rewrite(operation.id.as_str())).map_err(|error| {
-            CodecError::malformed(format_args!("CAM operation identity: {error}"))
-        })?;
-        operation.setup = NativeId::new(rewrite(operation.setup.as_str()))
-            .map_err(|error| CodecError::malformed(format_args!("CAM setup reference: {error}")))?;
-        operation.tool = operation
-            .tool
-            .as_ref()
-            .map(|tool| NativeId::new(rewrite(tool.as_str())))
-            .transpose()
-            .map_err(|error| CodecError::malformed(format_args!("CAM tool reference: {error}")))?;
-        operation.source.member = format!("{member}/{}", operation.source.member);
-    }
-    Ok(())
-}
 
 #[cfg(test)]
 mod tests;

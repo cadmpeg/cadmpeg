@@ -34,15 +34,6 @@ pub fn scan_design_as(
     forced.scan_with_budget(input, &budget)
 }
 
-pub(crate) fn no_design_scan(format: &str, budget: &ScanBudget<'_>) -> DesignScan {
-    let mut scan = DesignScan::new(Some(format));
-    scan.finish(
-        budget,
-        Err(StopReason::Unsupported("reader has no design scan".into())),
-    );
-    scan
-}
-
 impl InputCatalog {
     /// Detects a reader and scans its listing while preserving a bounded prefix.
     #[doc(hidden)]
@@ -88,13 +79,13 @@ fn detect(
     let head = reader.take(input.window().len().min(8))?;
     if head
         .window()
-        .starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
+        .starts_with(&cadmpeg_container::compound::MAGIC)
     {
         return Err(StopReason::Unsupported(
             "compound reader has no bounded feature scan".into(),
         ));
     }
-    if head.window().starts_with(b"PK\x03\x04") || head.window().starts_with(b"PK\x05\x06") {
+    if cadmpeg_container::ArchiveSnapshot::starts_archive(head.window()) {
         return detect_zip(catalog, input, budget);
     }
     let length = input.window().len().min(DETECTION_PREFIX_BYTES);
@@ -135,18 +126,18 @@ fn detect_zip(
 ) -> Result<String, StopReason> {
     let mut archive = ScanZip::new(input, budget, true)?;
     let entries = archive.entries()?;
+    let members: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
     let mut selected = None;
-    for descriptor in catalog.descriptors() {
-        let mut matched = false;
-        for entry in &entries {
-            budget.check()?;
-            matched |= descriptor.scan_zip_match(&entry.name);
-        }
-        if matched {
+    for codec in catalog
+        .descriptors()
+        .filter_map(crate::InputDescriptor::codec)
+    {
+        budget.check()?;
+        if codec.is_package(&members) {
             if selected.is_some() {
                 return Err(StopReason::Unrecognized);
             }
-            selected = Some(descriptor.format_id().as_str().to_owned());
+            selected = Some(codec.id().as_str().to_owned());
         }
     }
     selected.ok_or(StopReason::Unrecognized)

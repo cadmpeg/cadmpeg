@@ -2,13 +2,15 @@
 //! Loft and circular sweep construction from typed operands and owned result faces.
 
 use crate::feature::operation::{BodyBoolean, Operation};
+use crate::feature::profile::ProfileMode;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 
+use super::super::result::FeatureResult;
 use super::super::{
-    body_result, feature_result, resolve_property, result::FeatureResult, FeatureFamily,
-    PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily, ProjectionIndex,
+    body_result, feature_result, resolve_property, FeatureFamily, PmDcFeature, PmDcFeatureProperty,
+    PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::sketch::read::ReadSketch;
 use std::collections::BTreeMap;
 
@@ -26,24 +28,25 @@ pub(in crate::feature) fn project<'a>(
     type_at: impl Fn(u32) -> Option<&'a str>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<FeatureResult, CodecError>> {
-    let mut pending_loss = None;
+    let mut face_loop_loss = None;
     match family {
-        FeatureFamily::Sweep => match super::sweep::project(source, label, index) {
-            Ok(law_loss) => pending_loss = law_loss,
-            Err(reason) => {
-                losses.push(reason.note());
-                resolve_refused_selections(source, label, index, family);
-                return None;
-            }
-        },
-        FeatureFamily::Loft => match loft(ctx, source, label, index, type_at, losses) {
-            Ok(face_loop_loss) => pending_loss = face_loop_loss,
-            Err(Refusal::Native(reason)) => {
+        FeatureFamily::Sweep => match super::sweep::project(ctx, source, label, index) {
+            Ok(()) => {}
+            Err(super::sweep::Refusal::Native(reason)) => {
                 let mut loss = reason.note();
-                if matches!(reason, NativeReason::ResultStateBounded(_)) {
+                if matches!(reason, super::sweep::NativeReason::ResultStateBounded(_)) {
                     loss.message = format!("{} Feature {}.", loss.message, source.id());
                 }
                 losses.push(loss);
+                resolve_refused_selections(source, label, index, family);
+                return None;
+            }
+            Err(super::sweep::Refusal::Codec(error)) => return Some(Err(error)),
+        },
+        FeatureFamily::Loft => match loft(ctx, source, label, index, type_at, losses) {
+            Ok(loss) => face_loop_loss = loss,
+            Err(Refusal::Native(reason)) => {
+                losses.push(refusal_note(source, reason));
                 resolve_refused_selections(source, label, index, family);
                 return None;
             }
@@ -51,20 +54,20 @@ pub(in crate::feature) fn project<'a>(
         },
         FeatureFamily::SurfaceLoft => match surface_loft(source, label, index, type_at) {
             Ok(()) => {}
-            Err(_) => return None,
+            Err(reason) => {
+                losses.push(reason.note_for("surface"));
+                return None;
+            }
         },
         _ => return None,
     }
     let projected = result(ctx, source, index, family, losses);
     if matches!(projected, Some(Ok(_))) {
-        losses.extend(pending_loss);
+        losses.extend(face_loop_loss);
     }
     projected
 }
 
-/// Whether an earlier feature names the result wrapper of a surface loft. The
-/// loft then stays native, and its note names the part-operation rule as the
-/// cause; the feature counts toward the surface-loft operation refusals.
 pub(in crate::feature) fn refuse_used_wrapper(
     source: &PmDcFeature,
     features: &[PmDcFeature],
@@ -87,7 +90,6 @@ pub(in crate::feature) fn refuse_used_wrapper(
     used
 }
 
-/// The result of a loft or sweep whose operation is admitted.
 fn result(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -103,12 +105,11 @@ fn result(
     let result = match result {
         Some(Ok(value)) => value,
         Some(Err(error)) => return Some(Err(error)),
-        None if matches!(family, FeatureFamily::SurfaceLoft) => return None,
         None => {
-            losses.push(if matches!(family, FeatureFamily::Sweep) {
-                super::sweep::NativeReason::ResultIdentity.note()
-            } else {
-                NativeReason::ResultIdentity.note()
+            losses.push(match family {
+                FeatureFamily::Sweep => super::sweep::NativeReason::ResultIdentity.note(),
+                FeatureFamily::SurfaceLoft => NativeReason::ResultIdentity.note_for("surface"),
+                _ => NativeReason::ResultIdentity.note(),
             });
             return None;
         }
@@ -127,11 +128,16 @@ fn result(
     Some(Ok(result))
 }
 
-/// Why a loft is not typed.
-enum Refusal {
-    /// The loft stays native.
+fn refusal_note(source: &PmDcFeature, reason: NativeReason) -> cadmpeg_ir::report::loss::LossNote {
+    let mut loss = reason.note();
+    if matches!(reason, NativeReason::ResultStateBounded(_)) {
+        loss.message = format!("{} Feature {}.", loss.message, source.id());
+    }
+    loss
+}
+
+pub(super) enum Refusal {
     Native(NativeReason),
-    /// The decode fails.
     Codec(CodecError),
 }
 
@@ -141,7 +147,20 @@ impl From<NativeReason> for Refusal {
     }
 }
 
-/// The numeric parameter record and solved value that `reference` selects.
+impl From<evidence::Unproved> for Refusal {
+    fn from(failure: evidence::Unproved) -> Self {
+        match failure {
+            evidence::Unproved::Result => Self::Native(NativeReason::ResultTopology),
+            evidence::Unproved::NotJoined => Self::Native(NativeReason::ResultJoin),
+            evidence::Unproved::StateFailed => Self::Native(NativeReason::ResultStateFailed),
+            evidence::Unproved::Bounded(limit) => {
+                Self::Native(NativeReason::ResultStateBounded(limit))
+            }
+            evidence::Unproved::Codec(error) => Self::Codec(error),
+        }
+    }
+}
+
 fn section_parameter<'a>(
     token: &str,
     reference: crate::pmdc::PmDcReference,
@@ -178,7 +197,9 @@ fn face_loop_operands<'a, 't>(
     let [(sketch_ordinal, sketch)] = sketches.as_slice() else {
         return Err(NativeReason::Profile);
     };
-    if !controls::face_loop_participant(label, *sketch_ordinal, type_at) {
+    if !controls::face_loop_participant(label, *sketch_ordinal, type_at, |reference| {
+        resolve_property(token, reference.index(), index)
+    }) {
         return Err(NativeReason::Profile);
     }
     let sketch_link = admitted
@@ -196,7 +217,13 @@ fn face_loop_operands<'a, 't>(
     }
     let sketch_read = index
         .profiles
-        .regions(token, *sketch_ordinal, sketch, &[sketch_link])
+        .select(
+            token,
+            *sketch_ordinal,
+            sketch,
+            &[sketch_link],
+            ProfileMode::Regions,
+        )
         .ok_or(NativeReason::Profile)?;
     if require_whole_sketch
         && index
@@ -224,12 +251,6 @@ fn face_loop_operands<'a, 't>(
     })
 }
 
-/// A positional surface loft: one sketch-wire section and one face-loop
-/// section. The sketch section selects the whole single closed profile of its
-/// consumed sketch.
-/// The face-loop section stays a native reference to its section record. The
-/// second label participant has the face-loop participant type, and the two
-/// sections select different wires.
 fn surface_loft<'a>(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -286,10 +307,13 @@ fn loft<'a>(
                     let mut profiles = sketches
                         .iter()
                         .filter_map(|(ordinal, sketch)| {
-                            let read =
-                                index
-                                    .profiles
-                                    .regions(token, *ordinal, sketch, &[link_ordinal])?;
+                            let read = index.profiles.select(
+                                token,
+                                *ordinal,
+                                sketch,
+                                &[link_ordinal],
+                                ProfileMode::Regions,
+                            )?;
                             Some((*ordinal, *sketch, read))
                         })
                         .collect::<Vec<_>>();
@@ -405,15 +429,7 @@ fn loft<'a>(
             curve_points,
         ),
     };
-    proof.map_err(|failure| match failure {
-        evidence::Unproved::Result => Refusal::Native(NativeReason::ResultTopology),
-        evidence::Unproved::NotJoined => Refusal::Native(NativeReason::ResultJoin),
-        evidence::Unproved::StateFailed => Refusal::Native(NativeReason::ResultStateFailed),
-        evidence::Unproved::Bounded(limit) => {
-            Refusal::Native(NativeReason::ResultStateBounded(limit))
-        }
-        evidence::Unproved::Codec(error) => Refusal::Codec(error),
-    })?;
+    proof?;
     index.note_operation(
         &source.id(),
         Operation::Loft {
@@ -465,11 +481,6 @@ pub(super) fn zero_control(
         && matches!(property.kind, crate::feature::PmDcFeaturePropertyKind::Enumeration { family: crate::feature::PmDcFeatureEnumFamily::Auxiliary, type_value, value: 0 } if type_value == expected_type)
 }
 
-/// Resolve the selections of a refused sweep or solid loft through the
-/// profile joins, and keep each resolved read by the id of the selection
-/// record that states it. The design projection emits a resolved read where
-/// the join holds and keeps the selection unread where it does not, so a
-/// read is kept only under the joins an admitted operand uses.
 fn resolve_refused_selections(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -478,14 +489,9 @@ fn resolve_refused_selections(
 ) {
     let token = source.identity.segment_token.as_str();
     let sketches = participant_sketches(source, label, index);
-    // The profile joins append the loops they discover to the sketch profile
-    // tables; restore them so a refused operand leaves no side effect on the
-    // selections of later features.
-    let added = index.profiles.added_loops();
     let mut reads = index.selection_reads.borrow_mut();
     match family {
         FeatureFamily::Sweep => {
-            // The section is the first selection of the slot-0 boundary patch.
             if let Some(record) =
                 crate::feature::slot_property(source, 0, index).and_then(|boundary| {
                     boundary
@@ -497,7 +503,6 @@ fn resolve_refused_selections(
             {
                 resolve_profile_selection(record, token, &sketches, index, &mut reads);
             }
-            // The path, and the guide rail of slot 11.
             for slot in [1, 11] {
                 if let Some(record) = crate::feature::slot_property(source, slot, index) {
                     resolve_path_selection(record, token, &sketches, index, &mut reads, slot == 1);
@@ -505,8 +510,6 @@ fn resolve_refused_selections(
             }
         }
         FeatureFamily::Loft => {
-            // The sections of slot 0, and the guide rails or the centre line
-            // of slot 7.
             for slot in [0, 7] {
                 let Some(list) = crate::feature::slot_property(source, slot, index) else {
                     continue;
@@ -528,11 +531,8 @@ fn resolve_refused_selections(
         }
         _ => {}
     }
-    index.profiles.restore_added_loops(added);
 }
 
-/// The kernel-entity link ordinal of a selection record that states a
-/// zero-value selection over a keyed wire.
 fn selection_link_ordinal(record: &PmDcFeatureProperty) -> Option<u32> {
     let link = match record.kind {
         PmDcFeaturePropertyKind::ProfileSelection {
@@ -553,10 +553,6 @@ fn selection_link_ordinal(record: &PmDcFeatureProperty) -> Option<u32> {
     link.record_ordinal()
 }
 
-/// Whether a loft-section record states a sketch wire, so that its keyed wire
-/// can join to the curves of a consumed sketch. A face-loop section stores its
-/// own source index, and source index 1 cannot be told apart from a sketch
-/// wire, so both forms stay unresolved.
 fn states_sketch_wire(record: &PmDcFeatureProperty) -> bool {
     let PmDcFeaturePropertyKind::LoftSection { source_value, .. } = record.kind else {
         return true;
@@ -564,9 +560,6 @@ fn states_sketch_wire(record: &PmDcFeatureProperty) -> bool {
     source_value == 1 && record.header.source_index != 1
 }
 
-/// Resolve a section selection to the sketch region its keyed wire bounds in
-/// one consumed planar sketch, under the boundary-patch join. A selection
-/// that no consumed sketch resolves, or that two resolve, stays unresolved.
 fn resolve_profile_selection(
     record: &PmDcFeatureProperty,
     token: &str,
@@ -580,9 +573,11 @@ fn resolve_profile_selection(
     let Some(link) = selection_link_ordinal(record) else {
         return;
     };
-    let mut found = sketches
-        .iter()
-        .filter_map(|(ordinal, sketch)| index.profiles.regions(token, *ordinal, sketch, &[link]));
+    let mut found = sketches.iter().filter_map(|(ordinal, sketch)| {
+        index
+            .profiles
+            .select(token, *ordinal, sketch, &[link], ProfileMode::Regions)
+    });
     let Some(read) = found.next() else {
         return;
     };
@@ -592,10 +587,6 @@ fn resolve_profile_selection(
     reads.insert(record.id(), ResolvedSelection::Profile(read));
 }
 
-/// Resolve a path selection to the whole sketch curves its keyed wire runs
-/// along in one consumed sketch. A sweep path also keeps its stored straight
-/// wire edges when they join no sketch curve; a guide rail or centre line
-/// keeps only the sketch curve join. Any other wire stays unresolved.
 fn resolve_path_selection(
     record: &PmDcFeatureProperty,
     token: &str,

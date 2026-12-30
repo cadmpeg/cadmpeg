@@ -2,7 +2,7 @@
 //! Text and binary decode paths for bare ASM streams.
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{retain_records, AsmLoss, RetainedKind};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, transfer_typed};
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
@@ -12,11 +12,12 @@ use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::SourceMeta;
 use std::collections::BTreeMap;
 
 use crate::detect::{classify, header_attributes, StreamKind};
@@ -24,15 +25,15 @@ use crate::dialect::{dialect_loss, layers, RecordStreamStart, StreamEvidence, Te
 use crate::loss::SatLossCode;
 use crate::registry_ids::FORMAT;
 
-/// The part kind of a text stream's bytes from the point where reading
-/// stops to the end of the source.
 pub(crate) const UNREAD_PART: &str = "stream-remainder";
+
+const HEADER: &str = "header";
+const RECORD_EXTENSIONS: &str = "record-extensions";
+const CONCATENATED_STREAMS: &str = "concatenated-streams";
 
 const GEOMETRY_NATIVE_NOTE: &str =
     "a geometry-depth decode omits the sat native record arenas; the source stream holds their records";
 
-/// What the ASM decode materializes: at `Geometry` depth, the neutral model
-/// without the native records that only the design-depth document holds.
 fn purpose(ctx: &DecodeContext<'_>) -> DecodePurpose {
     if ctx.depth() == DecodeDepth::Geometry {
         DecodePurpose::Neutral
@@ -55,8 +56,6 @@ pub(crate) fn decode(
     }
 }
 
-/// The solved records of a binary stream, without the integers that its
-/// extended entity base adds.
 fn frame_binary(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -77,7 +76,6 @@ fn frame_binary(
         })
 }
 
-/// Decode one binary stream.
 fn decode_binary(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -96,12 +94,14 @@ fn decode_binary(
             ),
         ));
     };
-    let mut extensions = false;
+    let mut extensions = None;
+    let mut unread_tail = None;
     let payload = if ctx.container_only() {
         None
     } else {
         let solved = frame_binary(ctx, bytes, stream, header)?;
-        extensions = !solved.removed.is_empty();
+        extensions = solved.removed.loss_text();
+        unread_tail = solved.unread_tail_loss();
         Some(decode_with_header(
             ctx,
             &solved.records,
@@ -114,9 +114,6 @@ fn decode_binary(
     };
     let mut attributes = BTreeMap::new();
     source_header_attributes(&header.metadata, header.family, &mut attributes);
-    // Every band frames and decodes the same way. Classification states
-    // whether the grammar applied is the one the framed stream declares; it
-    // gates nothing. Build the admitted evidence only after framing succeeds.
     let evidence = StreamEvidence::Binary {
         header,
         stream: Some(stream),
@@ -130,25 +127,28 @@ fn decode_binary(
         None,
         layers(&evidence),
     )?;
-    if extensions {
-        result.body.losses.push(SatLossCode::SourceRecordExtensionsUnprojected.note(
-            "ACIS base extension integers have no neutral projection; shared entity fields decoded; complete stream retained"));
+    let whole = if extensions.is_some() {
+        Some(RECORD_EXTENSIONS)
+    } else {
+        unread_tail.is_some().then_some(UNREAD_PART)
+    };
+    if let Some(text) = extensions {
+        result.body.losses.push(
+            SatLossCode::SourceRecordExtensionsUnprojected
+                .note(format!("{text}; complete stream retained")),
+        );
+    }
+    if let Some(text) = unread_tail {
+        result.body.losses.push(
+            SatLossCode::FramingRecordsUnread.note(format!("{text}; complete stream retained")),
+        );
     }
     let header_span = header
         .metadata
         .unreadable_product_fields()
         .next()
-        .is_some()
-        .then_some(("sat:source:header#0", 0..stream.offset()));
-    let extension_span = extensions.then_some(("sat:source:record-extensions#0", 0..bytes.len()));
-    if header_span.is_some() || extension_span.is_some() {
-        retain_source(
-            ctx,
-            &mut result,
-            bytes,
-            header_span.into_iter().chain(extension_span),
-        )?;
-    }
+        .map(|_| 0..stream.offset());
+    retain_source(ctx, &mut result, bytes, whole, header_span)?;
     Ok(result)
 }
 
@@ -157,45 +157,63 @@ fn decode_text(
     token: NativeToken,
     bytes: &[u8],
 ) -> Result<Decoded, CodecError> {
-    let (text_header, branch, records, framing, unread, concatenated_streams, unread_stream_layout) =
-        if ctx.container_only() {
-            let (header, branch) = sat::parse_container(bytes).map_err(|failure| {
-                failure.into_codec_error(ctx, |error| {
-                    unsupported_unframed(
-                        &StreamEvidence::Text(None),
-                        format!("text container does not frame: {error}"),
-                    )
-                })
-            })?;
-            (header, branch, None, Vec::new(), None, false, false)
-        } else {
-            let stream = sat::parse(ctx, bytes).map_err(|failure| {
-                failure.into_codec_error(ctx, |error| {
-                    unsupported_unframed(
-                        &StreamEvidence::Text(None),
-                        format!("text stream does not frame: {error}"),
-                    )
-                })
-            })?;
-            (
-                stream.header,
-                stream.terminator,
-                Some(stream.records),
-                stream.framing,
-                stream.unread,
-                stream.concatenated_streams,
-                stream.unread_stream_layout,
-            )
-        };
+    let (
+        text_header,
+        branch,
+        records,
+        framing,
+        unread,
+        concatenated_streams,
+        unread_stream_layout,
+        legacy_context,
+        removed_extensions,
+    ) = if ctx.container_only() {
+        let (header, branch) = sat::parse_container(bytes).map_err(|failure| {
+            failure.into_codec_error(ctx, |error| {
+                unsupported_unframed(
+                    &StreamEvidence::Text(None),
+                    format!("text container does not frame: {error}"),
+                )
+            })
+        })?;
+        (
+            header,
+            branch,
+            None,
+            Vec::new(),
+            None,
+            false,
+            false,
+            false,
+            None,
+        )
+    } else {
+        let stream = sat::parse(ctx, bytes).map_err(|failure| {
+            failure.into_codec_error(ctx, |error| {
+                unsupported_unframed(
+                    &StreamEvidence::Text(None),
+                    format!("text stream does not frame: {error}"),
+                )
+            })
+        })?;
+        (
+            stream.header,
+            stream.terminator,
+            Some(stream.records),
+            stream.framing,
+            stream.unread,
+            stream.concatenated_streams,
+            stream.unread_stream_layout,
+            stream.legacy_cache_tail_records > 0,
+            stream.removed.loss_text(),
+        )
+    };
     let header = text_header.as_kernel_header();
     let mut attributes = BTreeMap::new();
     source_header_attributes(&header, branch, &mut attributes);
     if let sat::TextUnits::Declared(scale) = text_header.units() {
         attributes.insert("scale".to_owned(), scale.get().to_string());
     }
-    // The ACIS branch carries the same save-format band as the ACIS binary
-    // stream, so it takes the same admission — literally the same code path,
-    // through `classify`. Neither branch gates the record decode on it.
     let evidence = StreamEvidence::Text(Some(TextEvidence {
         branch,
         header: &header,
@@ -216,27 +234,6 @@ fn decode_text(
             body_wire = true;
         }
     }
-    let mut legacy_context = false;
-    if text_header.save_format_version < 700 {
-        for record in records.as_deref().unwrap_or_default() {
-            if !matches!(record.head(), "spline" | "intcurve") {
-                continue;
-            }
-            legacy_context |= record.tokens.windows(2).enumerate().any(|(index, tokens)| {
-                let [sab::Token::SubtypeOpen, sab::Token::Ident(name)] = tokens else {
-                    return false;
-                };
-                if !matches!(name.as_str(), "exactcur" | "surfintcur" | "exactsur") {
-                    return false;
-                }
-                let block = match record.tokens.get(index + 2) {
-                    Some(sab::Token::Enum(0)) => record.tokens.get(index + 3),
-                    block => block,
-                };
-                matches!(block, Some(sab::Token::Ident(name)) if matches!(name.as_str(), "nubs" | "nurbs"))
-            });
-        }
-    }
     let payload = match records {
         Some(records) => Some(decode_with_header(
             ctx,
@@ -250,14 +247,20 @@ fn decode_text(
         None => None,
     };
     let extensions = !ctx.container_only() && header.has_extended_records();
-    // A record that holds the whole stream already keeps each part's bytes.
-    let whole_stream =
-        extensions || concatenated_streams || legacy_context || body_wire || standalone_faces;
+    let whole = [
+        (extensions, RECORD_EXTENSIONS),
+        (legacy_context, "legacy-context"),
+        (body_wire, "body-wire"),
+        (standalone_faces, "standalone-faces"),
+        (concatenated_streams, CONCATENATED_STREAMS),
+    ]
+    .into_iter()
+    .find_map(|(holds, reason)| holds.then_some(reason));
     let mut result = build_result(
         ctx,
         token,
         Sha256Digest::digest(bytes),
-        payload.map(|brep| (brep, whole_stream)),
+        payload.map(|brep| (brep, whole.is_some())),
         (&header, attributes),
         Some(branch),
         (matched, kernel),
@@ -271,7 +274,12 @@ fn decode_text(
         None,
         &mut result.body.losses,
     );
-    if extensions {
+    if let Some(text) = removed_extensions {
+        result.body.losses.push(
+            SatLossCode::SourceRecordExtensionsUnprojected
+                .note(format!("{text}; complete stream retained")),
+        );
+    } else if extensions {
         result.body.losses.push(SatLossCode::SourceRecordExtensionsUnprojected.note(
             "ACIS base extension integers and class-specific tails have no neutral projection; shared entity fields decoded; complete stream retained"));
     }
@@ -279,14 +287,10 @@ fn decode_text(
         result.body.losses.push(SatLossCode::SourceConcatenatedStreamsRecovered.note(
             "independently headed SAT streams use separate entity and subtype tables; references rebased; complete source retained"));
     }
-    let concatenated_span =
-        concatenated_streams.then_some(("sat:source:concatenated-streams#0", 0..bytes.len()));
-    let extension_span = extensions.then_some(("sat:source:record-extensions#0", 0..bytes.len()));
     if legacy_context {
         result.body.losses.push(SatLossCode::SourceRecordExtensionsUnprojected.note(
             "Legacy spline construction context has no complete native projection; solved B-spline blocks decoded; complete stream retained"));
     }
-    let legacy_span = legacy_context.then_some(("sat:source:legacy-context#0", 0..bytes.len()));
     if body_wire {
         result
             .body
@@ -295,26 +299,8 @@ fn decode_text(
             "Body-owned wires have no neutral ownership representation; complete stream retained",
         ));
     }
-    let wire_span = body_wire.then_some(("sat:source:body-wire#0", 0..bytes.len()));
-    // A dropped standalone face can own loops, trims and carriers that no
-    // emitted topology reaches. Retain their complete source with the face.
-    let standalone_span = (standalone_faces
-        && !(extensions || concatenated_streams || legacy_context || body_wire))
-        .then_some(("sat:source:standalone-faces#0", 0..bytes.len()));
-    let header_span = (!text_header.diagnostics.is_empty())
-        .then_some(("sat:source:header#0", text_header.source_span));
-    retain_source(
-        ctx,
-        &mut result,
-        bytes,
-        header_span
-            .into_iter()
-            .chain(extension_span)
-            .chain(legacy_span)
-            .chain(wire_span)
-            .chain(standalone_span)
-            .chain(concatenated_span),
-    )?;
+    let header_span = (!text_header.diagnostics.is_empty()).then_some(text_header.source_span);
+    retain_source(ctx, &mut result, bytes, whole, header_span)?;
     if let Some(span) = unread {
         let (cause, code) = if unread_stream_layout {
             (Cause::Undecoded, SatLossCode::SourceStreamLayoutUnprojected)
@@ -334,7 +320,7 @@ fn decode_text(
             &bytes[span],
             [ArenaClass::Model],
         );
-        if whole_stream {
+        if whole.is_some() {
             part = part.digest_only();
         }
         let loss = ctx
@@ -349,49 +335,35 @@ fn decode_text(
     Ok(result)
 }
 
-/// Retain recovered source extents that no framed record carries.
-fn retain_source<'a>(
+/// Keeps one record of source bytes: the whole stream under the reason that
+/// asks for it, or else the header.
+fn retain_source(
     ctx: &DecodeContext<'_>,
     result: &mut Decoded,
     bytes: &[u8],
-    extents: impl IntoIterator<Item = (&'a str, std::ops::Range<usize>)>,
+    whole: Option<&str>,
+    header: Option<std::ops::Range<usize>>,
 ) -> Result<(), CodecError> {
-    let mut retained = Vec::new();
-    let mut untyped = Vec::new();
-    for (id, span) in extents {
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(span.len()),
-            "SAT recovered source bytes",
-        )?;
-        if !matches!(
-            id,
-            "sat:source:header#0" | "sat:source:concatenated-streams#0"
-        ) {
-            untyped.push(id);
-        }
-        retained.push(cadmpeg_ir::UnknownRecord::retained(
-            cadmpeg_ir::ids::UnknownId::mint(id.to_owned()).map_err(CodecError::malformed)?,
-            cadmpeg_core::decode::u64_from_index(span.start),
-            bytes[span].to_vec(),
-            Vec::new(),
-        ));
-    }
-    if retained.is_empty() {
-        return Ok(());
+    let (name, span) = match (whole, header) {
+        (Some(reason), _) => (reason, 0..bytes.len()),
+        (None, Some(span)) => (HEADER, span),
+        (None, None) => return Ok(()),
+    };
+    let mut record = cadmpeg_ir::UnknownRecord::retained(
+        cadmpeg_ir::ids::UnknownId::mint(format!("sat:source:{name}#0"))
+            .map_err(CodecError::malformed)?,
+        cadmpeg_core::decode::u64_from_index(span.start),
+        ctx.retained_copy(&bytes[span], "SAT recovered source bytes")?,
+        Vec::new(),
+    );
+    if !matches!(name, HEADER | CONCATENATED_STREAMS) {
+        record = record.with_untyped([ArenaClass::Model]);
     }
     result
         .source_fidelity
-        .attach_native_unknown_records(&mut result.ir, FORMAT, retained, ctx)?;
-    for id in untyped {
-        result
-            .source_fidelity
-            .mark_untyped(id, [ArenaClass::Model])?;
-    }
-    Ok(())
+        .attach_native_unknown_records(&mut result.ir, FORMAT, vec![record], ctx)
 }
 
-/// Refusal for bytes whose SAT discriminant matched but whose stream did not
-/// frame. Inspection reports the same primary match.
 fn unsupported_unframed(evidence: &StreamEvidence<'_>, message: impl Into<String>) -> CodecError {
     let (matched, kernel) = layers(evidence);
     let dialects = match DialectLayers::of(matched).with(kernel) {
@@ -421,23 +393,11 @@ fn build_result(
     if text_dialect.is_none() {
         crate::loss::binary_header_losses(header, &mut losses);
     }
-    let mut unresolved_tolerance = |name: &str, value: f64| {
+    header.state_tolerances(&mut ir.tolerances);
+    for (name, value) in header.refused_tolerances() {
         losses.push(SatLossCode::HeaderToleranceUnresolved.note(format!(
             "header {name} tolerance {value} does not yield a positive finite IR value; keeping the default"
         )));
-    };
-    if let Some(value) = header.linear {
-        let linear_mm = value * 10.0;
-        match cadmpeg_ir::scalar::PositiveLength::new(linear_mm) {
-            Some(linear) => ir.tolerances.linear = linear,
-            None => unresolved_tolerance("linear", value),
-        }
-    }
-    if let Some(value) = header.angular {
-        match cadmpeg_ir::scalar::PositiveAngle::new(value) {
-            Some(angular) => ir.tolerances.angular = angular,
-            None => unresolved_tolerance("angular", value),
-        }
     }
 
     let Some((brep, whole_stream)) = payload else {
@@ -462,7 +422,7 @@ fn build_result(
     let mut given_up = Vec::new();
     let mut kept = Vec::with_capacity(remainder.unknowns.len());
     for record in std::mem::take(&mut remainder.unknowns) {
-        if RetainedKind::of(&record) != RetainedKind::Shell {
+        if remainder.retained_kinds.get(record.id()).copied() != Some(RetainedKind::Shell) {
             kept.push(record);
             continue;
         }
@@ -494,21 +454,22 @@ fn build_result(
         )?);
     }
 
-    let geometry_transferred = !(ir.geometry.surfaces.is_empty()
-        && ir.geometry.points.is_empty()
-        && ir.geometry.faces.is_empty());
+    let geometry_transferred = ir.has_transferred_geometry();
     losses.extend(dialect_loss(&kernel));
     if !geometry_transferred {
         let branch = text_dialect.map_or(String::new(), |dialect| {
             format!(" The stream ends with `{}`.", dialect.end_record())
         });
         losses.push(SatLossCode::GeometryFramedWithoutCarriers.note(format!(
-            "the stream framed but its records decoded no surfaces, points, or faces; its \
+            "the stream framed but its records decoded no geometry carriers; its \
              version or branch is outside the ASM decoders' coverage.{branch}"
         )));
     }
-    losses.extend(remainder.losses().iter().filter_map(kernel_loss));
-    losses.extend(unmapped_support_chart_losses(&ir));
+    losses.extend(settle_losses(
+        remainder.losses(),
+        &ir.geometry.procedural_curves,
+        kernel_loss,
+    ));
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
     coverage.record(crate::coverage::UNKNOWN_RECORDS, remainder.unknowns.len());
     coverage.record(
@@ -544,11 +505,15 @@ fn build_result(
         &mut source_fidelity,
         FORMAT,
         remainder.unknowns,
+        &remainder.retained_kinds,
     )?;
-    for part in given_up {
-        body.losses
-            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+    GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,
@@ -556,38 +521,43 @@ fn build_result(
     })
 }
 
-/// The loss that the report states for `loss`, if the format has a code for
-/// it.
-fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
+fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
     let code = match loss {
         AsmLoss::RecordRetained(RetainedKind::Vertex) => SatLossCode::VertexToleranceUnresolved,
         AsmLoss::RecordRetained(RetainedKind::Edge) => SatLossCode::EdgeToleranceUnresolved,
         AsmLoss::RecordRetained(RetainedKind::Unnamed) => SatLossCode::SourceRecordNameUnresolved,
         AsmLoss::FaceBoundaryUnstated(_) => SatLossCode::TopologyFaceBoundaryUnstated,
+        AsmLoss::RecordRetained(RetainedKind::Shell) | AsmLoss::FacesWithoutSurface { .. } => {
+            SatLossCode::TopologyFacesNotEmitted
+        }
         AsmLoss::SurfaceUndecoded { .. }
         | AsmLoss::SurfaceDelegatedToMesh { .. }
         | AsmLoss::SurfaceCacheUntyped { .. } => SatLossCode::GeometryProceduralSurfaceUntyped,
+        AsmLoss::SurfaceFieldsUnprojected { .. } | AsmLoss::BlendSupportPartial { .. } => {
+            SatLossCode::GeometryProceduralSurfaceFieldsUnprojected
+        }
         AsmLoss::CurveUndecoded { .. } => SatLossCode::GeometryProceduralCurveUndecoded,
         AsmLoss::CurveApproximated(_) => SatLossCode::GeometryProceduralCurveApproximated,
         AsmLoss::PcurveUndecoded { .. } => SatLossCode::GeometryPcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => SatLossCode::GeometryUseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => SatLossCode::GeometryHelixAxisAssumed,
-        // Each shell is given up as a part, and the loss of a carrier names the
-        // faces, edges, or coedges that rest on it.
-        AsmLoss::RecordRetained(RetainedKind::Shell | RetainedKind::Carrier) => return None,
-        // The solved surface of each blend and the interval of each coedge are
-        // in the document. No code of this format counts unread record kinds.
-        AsmLoss::SurfaceFieldsUnprojected { .. }
-        | AsmLoss::BlendSupportPartial { .. }
-        | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
-        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
-        | AsmLoss::RecordsUnread { .. } => return None,
+        AsmLoss::IntersectionWayAssumed { .. } => SatLossCode::GeometryIntersectionWayAssumed,
+        AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
+        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
+            SatLossCode::SourceRecordExtensionsUnprojected
+        }
+        AsmLoss::RecordsUnread(_) | AsmLoss::DuplicateRecordIndices { .. } => {
+            SatLossCode::FramingRecordsUnread
+        }
+        AsmLoss::PcurveTailFlagsDropped { .. } => SatLossCode::SourceRecordExtensionsUnprojected,
+        AsmLoss::PcurveIntervalFallback { .. } => SatLossCode::GeometryPcurveUndecoded,
+        AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
+            SatLossCode::GeometrySupportChartUnresolved
+        }
     };
-    Some(code.note(loss.to_string()))
+    code.note(loss.to_string())
 }
 
-/// Gives up `part`, a source record that no neutral topology holds. A stream
-/// that a retained record holds whole keeps the part's bytes already.
 fn give_up_record(
     ctx: &DecodeContext<'_>,
     part: Part<'_>,
@@ -603,21 +573,6 @@ fn give_up_record(
     ctx.give_up_part(part, cause, error)
 }
 
-fn unmapped_support_chart_losses(ir: &CadIr) -> Vec<LossNote> {
-    let mut losses = Vec::new();
-    for curve in &ir.geometry.procedural_curves {
-        for side in curve.unmapped_support_sides() {
-            losses.push(SatLossCode::GeometrySupportChartUnresolved.note(format!(
-                "Curve {} support side {side} retains its native pcurve without a neutral surface chart",
-                curve.id
-            )));
-        }
-    }
-    losses
-}
-
-/// The kernel header facts a decoded document keeps; the declared entity
-/// count is a count of source records.
 fn source_header_attributes(
     header: &KernelHeader,
     family: KernelFamily,

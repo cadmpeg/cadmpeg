@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The packed arrays of a `BrepArray` prim (spec §17): encoded from NURBS
-//! B-rep records and decoded into them.
+//! The packed arrays of a B-rep prim (spec §17): encoded from NURBS B-rep
+//! records and decoded into them.
 
 use std::collections::BTreeMap;
 
@@ -10,34 +10,36 @@ use super::{
     Brep, Catalog, EdgeRecord, FaceRecord, Form, LoopRecord, NurbsCurveRecord, NurbsSurfaceRecord,
     OrientedEdgeRecord, ShellRecord, SolidRecord, DEFAULT_TOLERANCE,
 };
-use crate::schema::{integer_tuples, integers, reals, tokens, vectors3, Issues};
+use crate::schema::{integer_tuples, integers, reals, tokens, vector, vectors3, Issues};
 use crate::stage::Prim;
 
-/// The prim type of a B-rep array.
-pub(crate) const PRIM_TYPE: &str = "BrepArray";
-/// The vertex instance of `BrepPointAPI`.
+pub(crate) mod exact;
+
+pub(crate) const PRIM_TYPE: &str = "PrelimBrep";
+/// The type of a prim that holds more than one B-rep (spec §17.6).
+const ARRAY_TYPE: &str = "BrepArray";
+/// The API schema of a mesh that shows a B-rep prim, and the relationship
+/// that names the prim (spec §17.5).
+pub(crate) const MESH_API: &str = "CadmpegBrepMeshAPI";
+pub(crate) const MESH_SOURCE: &str = "cadmpeg:brepMesh:source";
 pub(crate) const VERTEX_POINT_API: &str = "BrepPointAPI:vertexPoint";
-/// The edge instance of `BrepCurve3dNurbAPI`.
 pub(crate) const EDGE_CURVE_API: &str = "BrepCurve3dNurbAPI:edge3dNurb";
-/// The surface API.
 pub(crate) const SURFACE_API: &str = "BrepSurfaceNurbAPI";
-/// The trim-curve API.
 pub(crate) const TRIM_CURVE_API: &str = "BrepCurveUvNurbAPI";
-/// The type token of a NURBS edge curve.
 const CURVE_TYPE: &str = "BrepCurve3dNurbAPI";
-/// The type token of a point.
 const POINT_TYPE: &str = "BrepPointAPI";
 /// The `customData` key of a prim that is a fallback of a sibling
-/// `BrepArray` prim (spec §17.5).
+/// `BrepArray` prim (spec §17.6).
 pub(crate) const FALLBACK_KEY: &str = "brepArray";
-/// `loop:vertexIndex` of a loop that has edgeuses.
 pub(crate) const NO_VERTEX: u32 = u32::MAX;
 
-/// Why B-rep records have no packed arrays.
 pub(crate) type Refusal = String;
 
-/// Why a prim's arrays do not decode into B-reps, with the cause of the
-/// give-up.
+/// Whether a prim type holds B-reps (spec §17, §17.6).
+pub(crate) fn is_brep_type(type_name: Option<&str>) -> bool {
+    matches!(type_name, Some(PRIM_TYPE | "Brep" | ARRAY_TYPE))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Fault {
     pub(crate) cause: Cause,
@@ -53,7 +55,6 @@ impl Fault {
         }
     }
 
-    /// The arrays state a form that the decoder has no reading for.
     fn unread(reason: impl Into<String>) -> Self {
         Self {
             cause: Cause::Undecoded,
@@ -68,11 +69,8 @@ impl std::fmt::Display for Fault {
     }
 }
 
-/// The faceuses of one shell: each face with whether the use is its `same`
-/// side.
 type FaceUses = Vec<(usize, bool)>;
 
-/// The packed NURBS curves of one curve API instance.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Curves<const N: usize> {
     pub(crate) control_vertices: Vec<[f64; N]>,
@@ -96,8 +94,8 @@ impl<const N: usize> Curves<N> {
         self.vertex_count.len()
     }
 
-    /// Curve `index` of the packed arrays, with its offsets precomputed.
-    fn unpack(&self, name: &str) -> Result<Vec<NurbsCurveRecord<N>>, Fault> {
+    /// The curves, with `None` for one whose order and vertex count are 0.
+    fn unpack_stated(&self, name: &str) -> Result<Vec<Option<NurbsCurveRecord<N>>>, Fault> {
         if self.order.len() != self.vertex_count.len() {
             return Err(Fault::broken(format!(
                 "{name}: order and vertexCount differ in length"
@@ -113,6 +111,10 @@ impl<const N: usize> Curves<N> {
         let (mut point, mut knot) = (0, 0);
         for (vertices, order) in self.vertex_count.iter().zip(&self.order) {
             let (vertices, order) = (as_index(*vertices), as_index(*order));
+            if order == 0 && vertices == 0 {
+                out.push(None);
+                continue;
+            }
             if order == 0 || order > vertices {
                 return Err(Fault::broken(format!(
                     "{name}: an order is 0 or above its vertex count"
@@ -122,13 +124,13 @@ impl<const N: usize> Curves<N> {
                 .knots
                 .get(knot..knot + vertices + order)
                 .ok_or_else(|| Fault::broken(format!("{name}: the knots end early")))?;
-            out.push(NurbsCurveRecord {
+            out.push(Some(NurbsCurveRecord {
                 order,
                 points: self.control_vertices[point..point + vertices].to_vec(),
                 weights: self.weights[point..point + vertices].to_vec(),
                 knots: knots.to_vec(),
                 form: Form::Open,
-            });
+            }));
             point += vertices;
             knot += vertices + order;
         }
@@ -139,9 +141,17 @@ impl<const N: usize> Curves<N> {
         }
         Ok(out)
     }
+
+    fn unpack(&self, name: &str) -> Result<Vec<NurbsCurveRecord<N>>, Fault> {
+        self.unpack_stated(name)?
+            .into_iter()
+            .map(|curve| {
+                curve.ok_or_else(|| Fault::broken(format!("{name}: a curve has no control vertex")))
+            })
+            .collect()
+    }
 }
 
-/// The packed NURBS surfaces of `BrepSurfaceNurbAPI`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Surfaces {
     pub(crate) control_vertices: Vec<[f64; 3]>,
@@ -154,7 +164,6 @@ pub(crate) struct Surfaces {
     pub(crate) weights: Vec<f64>,
 }
 
-/// The arrays of one `BrepArray` prim.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Packed {
     pub(crate) intersect_tol: Vec<f64>,
@@ -183,6 +192,7 @@ pub(crate) struct Packed {
     pub(crate) edge_curves: Curves<3>,
     pub(crate) surfaces: Surfaces,
     pub(crate) trim_curves: Option<Curves<2>>,
+    pub(crate) exact: exact::Carriers,
 }
 
 fn count(value: usize) -> Result<u32, Refusal> {
@@ -193,7 +203,6 @@ fn as_index(value: u32) -> usize {
     cadmpeg_core::decode::index_from_u32(value)
 }
 
-/// The bounds of `points`, as `[min, max]`.
 fn bounds(points: impl Iterator<Item = [f64; 3]>) -> Option<[[f64; 3]; 2]> {
     let mut out: Option<[[f64; 3]; 2]> = None;
     for point in points {
@@ -210,14 +219,10 @@ fn bounds(points: impl Iterator<Item = [f64; 3]>) -> Option<[[f64; 3]; 2]> {
     out
 }
 
-/// The parameter domain `[knots[p], knots[n]]` of one surface direction.
 fn domain(knots: &[f64], order: usize, count: usize) -> Option<[f64; 2]> {
     Some([*knots.get(order.checked_sub(1)?)?, *knots.get(count)?])
 }
 
-/// The loop of `face` written with the face to the left seen from the
-/// surface normal: the record loop when the face normal agrees with the
-/// surface normal, and the reversed loop otherwise.
 fn surface_loop(brep: &Brep, loop_: &LoopRecord, same_sense: bool) -> Vec<(usize, bool)> {
     let edges = loop_.oriented_edges.iter().filter_map(|index| {
         brep.oriented_edges
@@ -236,9 +241,6 @@ fn surface_loop(brep: &Brep, loop_: &LoopRecord, same_sense: bool) -> Vec<(usize
 }
 
 impl Packed {
-    /// Appends one NURBS B-rep whose surface `i` is the surface of face `i`,
-    /// curve `i` the curve of edge `i`, and pcurve `i`, when present, the
-    /// pcurve of oriented edge `i`.
     pub(crate) fn push(&mut self, brep: &Brep, trimmed: bool) -> Result<(), Refusal> {
         let face_base = self.face_loop_count.len();
         let vertex_base = self.vertices.len();
@@ -251,7 +253,6 @@ impl Packed {
         }
         let offset = |base: usize, index: usize| count(base + index);
 
-        // Regions, shells, and faceuses.
         let mut in_solid = vec![false; brep.shells.len()];
         for solid in &brep.solids {
             for shell in std::iter::once(&solid.outer).chain(&solid.voids) {
@@ -328,7 +329,6 @@ impl Packed {
             }
         }
 
-        // Faces, loops, and edgeuses.
         let mut edge_uses: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for face in &brep.faces {
             let (Catalog::Nurbs, surface) = face.surface else {
@@ -396,7 +396,6 @@ impl Packed {
             }
         }
 
-        // Edges and vertices.
         for (index, edge) in brep.edges.iter().enumerate() {
             let EdgeRecord {
                 vertices,
@@ -455,13 +454,11 @@ impl Packed {
         Ok(())
     }
 
-    /// The bounds of every B-rep.
     pub(crate) fn bounds(&self) -> Option<[[f64; 3]; 2]> {
         bounds(self.extent.iter().copied())
     }
 }
 
-/// The NURBS surfaces of the packed arrays, one for each face.
 fn unpack_surfaces(surfaces: &Surfaces) -> Result<Vec<NurbsSurfaceRecord>, Fault> {
     let n = surfaces.u_vertex_count.len();
     if [
@@ -538,7 +535,6 @@ fn unpack_surfaces(surfaces: &Surfaces) -> Result<Vec<NurbsSurfaceRecord>, Fault
     Ok(out)
 }
 
-/// Reads the arrays of a `BrepArray` prim.
 pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<Packed, Fault> {
     let indices = |issues: &mut Issues, name: &str| -> Result<Vec<u32>, Fault> {
         integers(prim, name, issues)
@@ -624,11 +620,23 @@ pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<Packed, Fault
     } else {
         None
     };
+    let region_shell_count = indices(issues, "region:shellCount")?;
+    let (intersect_tol, region_count) = if prim.type_name() == Some(ARRAY_TYPE) {
+        (
+            reals(prim, "brep:intersectTol3d", 1, issues).unwrap_or_default(),
+            indices(issues, "brep:regionCount")?,
+        )
+    } else {
+        (
+            vector(prim, "brep:intersectTol3d", 1, issues).unwrap_or_default(),
+            vec![count(region_shell_count.len()).map_err(Fault::unread)?],
+        )
+    };
     let packed = Packed {
-        intersect_tol: reals(prim, "brep:intersectTol3d", 1, issues).unwrap_or_default(),
-        extent: vectors3(prim, "brep:extent", issues).unwrap_or_default(),
-        region_count: indices(issues, "brep:regionCount")?,
-        region_shell_count: indices(issues, "region:shellCount")?,
+        intersect_tol,
+        extent: Vec::new(),
+        region_count,
+        region_shell_count,
         region_solid: flags(issues, "region:type", "solidRegion", "voidRegion")?,
         shell_faceuse_count: indices(issues, "shell:faceuseCount")?,
         shell_wire_edge_count: indices(issues, "shell:wireEdgeCount")?,
@@ -666,6 +674,7 @@ pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<Packed, Fault
             weights: reals(prim, "brep:surface:nurb:weights", 1, issues).unwrap_or_default(),
         },
         trim_curves,
+        exact: exact::read(prim, issues),
     };
     if packed.edge_curves.len() != edge_curve_count
         || packed.edge_vertices.len() != edge_curve_count
@@ -700,17 +709,28 @@ pub(crate) fn breaks_rules(brep: &Brep) -> bool {
         })
 }
 
-/// The B-reps of one prim and what they hold that records do not.
+/// The place in the arrays of each record face, edge, and vertex of one
+/// B-rep.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Places {
+    pub(crate) faces: Vec<usize>,
+    pub(crate) edges: Vec<usize>,
+    pub(crate) vertices: Vec<usize>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Decoded {
     pub(crate) breps: Vec<Brep>,
-    /// The B-rep array index of each record face, for each B-rep.
-    pub(crate) faces: Vec<Vec<usize>>,
-    /// Wire edges and point shells, which records do not hold.
+    pub(crate) places: Vec<Places>,
     pub(crate) untransferred: usize,
+    /// Exact carriers that are unread or do not agree with their NURBS form.
+    pub(crate) carriers: usize,
+    pub(crate) underived_pcurves: usize,
+    /// Stated trim curves that do not have the parameters of the exact
+    /// surface that the face took.
+    pub(crate) untraced_pcurves: usize,
 }
 
-/// Consecutive ranges of `counts`.
 fn ranges(counts: &[u32]) -> Vec<std::ops::Range<usize>> {
     let mut start = 0;
     counts
@@ -735,7 +755,6 @@ fn check_total(counts: &[u32], len: usize, name: &str) -> Result<(), Fault> {
     }
 }
 
-/// Decodes the B-reps of `packed`.
 pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
     let breps = packed.region_count.len();
     if packed.intersect_tol.len() != breps && !packed.intersect_tol.is_empty() {
@@ -798,8 +817,13 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
     let curves = packed.edge_curves.unpack("BrepCurve3dNurbAPI:edge3dNurb")?;
     let trims = match &packed.trim_curves {
         Some(trims) => {
-            let unpacked = trims.unpack("BrepCurveUvNurbAPI")?;
-            (unpacked.len() == packed.edgeuse_edge.len()).then_some(unpacked)
+            let unpacked = trims.unpack_stated("BrepCurveUvNurbAPI")?;
+            if unpacked.len() != packed.edgeuse_edge.len() {
+                return Err(Fault::broken(
+                    "BrepCurveUvNurbAPI does not have one curve for each edgeuse",
+                ));
+            }
+            Some(unpacked)
         }
         None => None,
     };
@@ -811,11 +835,11 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
     let mut out = Decoded {
         untransferred: packed.wire_edge_count
             + packed.shell_point.iter().filter(|point| **point).count(),
+        carriers: packed.exact.unread,
         ..Decoded::default()
     };
 
     for (brep_index, regions) in regions_of.into_iter().enumerate() {
-        // The regions on each side of each face.
         let mut sides: BTreeMap<usize, Vec<(usize, bool)>> = BTreeMap::new();
         for region in regions.clone() {
             for shell in shells_of[region].clone() {
@@ -882,7 +906,6 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
                 brep.vertices.len() - 1
             }))
         };
-        // Faces in face order, with their loops and edgeuses.
         let mut faces_in_order: Vec<usize> = face_map.keys().copied().collect();
         faces_in_order.sort_unstable();
         for (written, face) in faces_in_order.iter().enumerate() {
@@ -921,9 +944,8 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
                         }
                     };
                     let same = packed.edgeuse_same[edgeuse];
-                    let pcurve = match &trims {
-                        Some(trims) => {
-                            let curve = &trims[edgeuse];
+                    let pcurve = match trims.as_ref().and_then(|trims| trims[edgeuse].as_ref()) {
+                        Some(curve) => {
                             brep.nurbs_pcurves.push(if sense {
                                 curve.clone()
                             } else {
@@ -963,8 +985,6 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
                 id: i64::try_from(*face).unwrap_or(-1),
             });
         }
-        // Shells: the shells of each solid region, then the sheet faces of
-        // each void-region shell.
         for region in regions.clone() {
             if !packed.region_solid[region] {
                 continue;
@@ -1017,10 +1037,31 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
                 }
             }
         }
-        if trims.is_none() {
-            super::convert::derive_pcurves(&mut brep);
+        let stated: Vec<bool> = brep
+            .oriented_edges
+            .iter()
+            .map(|record| record.pcurve.is_some())
+            .collect();
+        if stated.contains(&false) {
+            out.underived_pcurves += super::convert::derive_pcurves(&mut brep);
         }
-        out.faces.push(faces_in_order);
+        let places = |map: BTreeMap<usize, usize>| {
+            let mut places: Vec<(usize, usize)> = map
+                .into_iter()
+                .map(|(place, record)| (record, place))
+                .collect();
+            places.sort_unstable();
+            places.into_iter().map(|(_, place)| place).collect()
+        };
+        let places = Places {
+            faces: faces_in_order,
+            edges: places(edge_map),
+            vertices: places(vertex_map),
+        };
+        let (refused, untrimmed) = packed.exact.apply(&mut brep, &places.faces, &places.edges);
+        out.carriers += refused;
+        out.untraced_pcurves += untrimmed.iter().filter(|use_| stated[**use_]).count();
+        out.places.push(places);
         out.breps.push(brep);
     }
     Ok(out)

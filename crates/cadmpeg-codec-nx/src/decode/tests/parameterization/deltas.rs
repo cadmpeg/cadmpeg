@@ -97,8 +97,6 @@ fn every_unselected_deltas_family_preserves_its_paired_primary_model() {
 
 #[test]
 fn unpaired_deltas_and_schema_only_streams_contribute_no_geometry() {
-    // Container classification requires the TRANSMIT FILE spelling of the
-    // Deltas description; the owner fixtures use a shorter description.
     let transmit_file = |bytes: Vec<u8>| {
         let short = b"Transmit (deltas)";
         let long = b": TRANSMIT FILE (deltas)";

@@ -129,15 +129,11 @@ fn every_schema_position_has_one_spelling() {
     );
 }
 
-/// The reader preserves the established modifier-list admission, including
-/// any order and repeated members; the writer emits a sorted set.
 const INTERIM_SECOND_SPELLINGS: &[&str] = &[
     "#/$defs/PmiDefinition/oneOf/4/properties/modifiers: duplicate member is accepted",
     "#/$defs/PmiDefinition/oneOf/4/properties/modifiers: two members out of order are read and written back sorted",
 ];
 
-/// Every readable golden document, every example, and every hand-written
-/// document.
 fn documents() -> Vec<Value> {
     let mut documents = Vec::new();
     for (_, golden) in parsed_goldens() {
@@ -170,9 +166,6 @@ fn documents() -> Vec<Value> {
     documents
 }
 
-/// Documents that state values whose readers check them against other
-/// members in ways a value built from the schema alone does not meet, such
-/// as a knot vector as long as its poles and degree need.
 fn seed_documents() -> Vec<(&'static str, Value)> {
     let identity = json!(cadmpeg_ir::transform::Transform::identity());
     let polar = |poles: Value| {
@@ -354,6 +347,51 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                 }),
             ),
         ),
+        (
+            "evaluation state delta with names, instance_bodies, and poses",
+            design_document(
+                "evaluations",
+                json!({
+                    "content": {
+                        "base": {"kind": "empty"},
+                        "delta": {
+                            "instance_bodies": [
+                                [
+                                    [{"occurrence": {"kind": "occurrence", "value": "test:sweep:occurrence#0"}}],
+                                    ["test:sweep:body#0"],
+                                ],
+                                [
+                                    [{"occurrence": {"kind": "occurrence", "value": "test:sweep:occurrence#1"}}],
+                                    null,
+                                ],
+                            ],
+                            "members": {},
+                            "names": [
+                                [{"kind": "body", "value": "test:sweep:body#0"}, null],
+                                [{"kind": "body", "value": "test:sweep:body#1"}, null],
+                            ],
+                            "owners": {},
+                            "poses": [
+                                [
+                                    [{"occurrence": {"kind": "occurrence", "value": "test:sweep:occurrence#0"}}],
+                                    identity,
+                                ],
+                                [
+                                    [{"occurrence": {"kind": "occurrence", "value": "test:sweep:occurrence#1"}}],
+                                    null,
+                                ],
+                            ],
+                            "records": cadmpeg_ir::brep::Topology::default(),
+                            "removed": [],
+                        },
+                    },
+                    "id": "test:sweep:evaluation#0",
+                    "of": {"kind": "state", "value": {"kind": "start", "value": "test:sweep:container#0"}},
+                    "scope": "test:sweep:product-definition#0",
+                    "status": "current",
+                }),
+            ),
+        ),
         ("presentation text style and other names", {
             let mut document = json::to_value(CadIr::empty()).expect("a CadIr serializes");
             document["model"]["pmi"] = json!([
@@ -516,6 +554,21 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             ),
         ),
         (
+            "corner relief with a round relief about the wall end lines",
+            corner_relief_document(
+                json!({"kind": "round", "value": {"diameter": {"kind": "literal", "value": 8.0}}}),
+                "wall_end_lines",
+            ),
+        ),
+        (
+            "corner relief with a square relief of no stated width",
+            corner_relief_document(json!({"kind": "square", "value": {}}), "bend_centre_lines"),
+        ),
+        (
+            "corner relief with a tear",
+            corner_relief_document(json!({"kind": "tear"}), "wall_end_lines"),
+        ),
+        (
             "pick resolution with alias and unresolved evidence",
             design_document(
                 "features",
@@ -582,8 +635,6 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// A design whose one feature is a two-corner seam with `seam` and, where
-/// given, `relief`.
 fn corner_seam_document(seam: Value, relief: Option<Value>) -> Value {
     let edge = |key: u32| {
         json!({
@@ -599,6 +650,27 @@ fn corner_seam_document(seam: Value, relief: Option<Value>) -> Value {
     if let Some(relief) = relief {
         value["relief"] = relief;
     }
+    corner_document("corner_seam", &value)
+}
+
+/// A design whose one feature is a one-corner relief about `centre`.
+fn corner_relief_document(relief: Value, centre: &str) -> Value {
+    let edge = |key: u32| {
+        json!({
+            "at": {"kind": "input"},
+            "picks": {"kind": "named", "value": [{"target": {"kind": "feature", "value": format!("test:sweep:feature#{key}")}}]},
+        })
+    };
+    let mut value = json!({
+        "corners": [[edge(1), edge(2)]],
+        "centre": centre,
+    });
+    value["relief"] = relief;
+    corner_document("corner_relief", &value)
+}
+
+/// A design whose one feature is the sheet-metal operation `kind` of `value`.
+fn corner_document(kind: &str, value: &Value) -> Value {
     design_document(
         "features",
         json!({
@@ -606,7 +678,7 @@ fn corner_seam_document(seam: Value, relief: Option<Value>) -> Value {
                 "operation": {
                     "kind": "sheet_metal",
                     "value": {
-                        "kind": {"kind": "corner_seam", "value": value},
+                        "kind": {"kind": kind, "value": value},
                         "native_options": {},
                         "source_settings": {},
                     },
@@ -790,8 +862,6 @@ fn process_limits_document() -> Value {
     document
 }
 
-/// The empty document with `element` as the one element of the `design`
-/// arena `arena`.
 fn design_document(arena: &str, element: Value) -> Value {
     let mut document = json::to_value(CadIr::empty()).expect("a CadIr serializes");
     assert!(
@@ -802,7 +872,6 @@ fn design_document(arena: &str, element: Value) -> Value {
     document
 }
 
-/// The empty document with `element` as the one element of `arena`.
 fn document(arena: &str, element: Value) -> Value {
     let mut document = json::to_value(CadIr::empty()).expect("a CadIr serializes");
     let home = ["geometry", "model"]

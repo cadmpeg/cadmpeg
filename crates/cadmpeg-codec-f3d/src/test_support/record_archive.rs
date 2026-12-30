@@ -6,23 +6,19 @@ use super::streams_fixture::{
     design_metastream_with_records, generated_design_bulkstream, generated_design_types,
     GeneratedDesignMetastreamVariant,
 };
-use super::timeline_fixture::{append_timeline, TIMELINE_TYPE};
+use super::timeline_fixture::{append_timeline_of, TIMELINE_TYPE};
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use super::{indexed_header, lp_utf16, push_reference_u64};
 
 const BASE_GUID: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-/// The type of the paired header of a record.
 const PAIRED_GUID: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
 
-/// The records of a generated design after the common ones, with the type row
-/// of each.
 pub(crate) struct RecordArchive {
     bulk: Vec<u8>,
     primary: Vec<(u64, u64)>,
     secondary: Vec<(u64, u64)>,
     common_types: usize,
     types: Vec<(&'static str, u32, Vec<u64>)>,
-    /// The base types that a test states for a type.
     bases: Vec<(&'static str, &'static str)>,
 }
 
@@ -39,12 +35,10 @@ impl RecordArchive {
         }
     }
 
-    /// Give the type `guid` the base type `base`.
     pub(crate) fn derive(&mut self, guid: &'static str, base: &'static str) {
         self.bases.push((guid, base));
     }
 
-    /// Register `records` under a type and return its class tag.
     pub(crate) fn class(&mut self, guid: &'static str, version: u32, records: &[u32]) -> [u8; 3] {
         let row = self
             .types
@@ -57,17 +51,14 @@ impl RecordArchive {
         self.types[row]
             .2
             .extend(records.iter().map(|record| u64::from(*record)));
-        // The timeline type stands between the common types and these.
         let tag = (256 + self.common_types + 1 + row).to_string();
         tag.as_bytes().try_into().expect("a three-digit class tag")
     }
 
-    /// The offset of the next record of the `BulkStream`.
     fn offset(&self) -> u64 {
         u64::try_from(self.bulk.len()).expect("record offset")
     }
 
-    /// Append the record `record` of a type that has no paired header.
     pub(crate) fn append_unpaired(
         &mut self,
         (guid, version): (&'static str, u32),
@@ -80,8 +71,6 @@ impl RecordArchive {
         self.bulk.extend_from_slice(body);
     }
 
-    /// Append the record `record` of a type: its header, `body`, its paired
-    /// header, and `tail`.
     pub(crate) fn append(
         &mut self,
         class: (&'static str, u32),
@@ -96,8 +85,6 @@ impl RecordArchive {
         self.bulk.extend_from_slice(tail);
     }
 
-    /// Append the scope `record` of the kind `kind`, whose frame starts with
-    /// `body` and names `references` in its reference table.
     pub(crate) fn append_scope(
         &mut self,
         class: (&'static str, u32),
@@ -121,15 +108,14 @@ impl RecordArchive {
         self.append(class, record, &scope, &[]);
     }
 
-    /// The archive of the records, with a timeline whose one item is `scope`.
-    pub(crate) fn finish(mut self, smbh: &[u8], scope: u32) -> Vec<u8> {
+    pub(crate) fn finish(self, smbh: &[u8], scope: u32) -> Vec<u8> {
+        self.finish_items(smbh, &[scope])
+    }
+
+    pub(crate) fn finish_items(mut self, smbh: &[u8], items: &[u32]) -> Vec<u8> {
         let mut types = generated_design_types(GeneratedDesignMetastreamVariant::Base);
-        append_timeline(
-            &mut self.bulk,
-            &mut self.primary,
-            types.len(),
-            u64::from(scope),
-        );
+        let items = items.iter().copied().map(u64::from).collect::<Vec<_>>();
+        append_timeline_of(&mut self.bulk, &mut self.primary, types.len(), &items);
         types.push(TIMELINE_TYPE);
         let mut rows: Vec<(&str, &str, u32, &str, &[u64])> = types;
         for (guid, version, records) in &self.types {
@@ -137,17 +123,10 @@ impl RecordArchive {
             let base = base.map_or(BASE_GUID, |(_, base)| *base);
             rows.push((guid, base, *version, "Fusion", records));
         }
-        let mut metastream = design_metastream_with_records(&rows, &self.primary);
-        // The segment ends with the count of its secondary index and 16 bytes.
-        let count_at = metastream.len() - 20;
-        assert_eq!(metastream.split_off(count_at), [0; 20]);
-        let count = u32::try_from(self.secondary.len()).expect("secondary count");
-        metastream.extend_from_slice(&count.to_le_bytes());
-        for (record, offset) in &self.secondary {
-            metastream.extend_from_slice(&record.to_le_bytes());
-            metastream.extend_from_slice(&offset.to_le_bytes());
-        }
-        metastream.extend_from_slice(&[0; 16]);
+        let metastream = with_secondary_records(
+            design_metastream_with_records(&rows, &self.primary),
+            &self.secondary,
+        );
         f3d_with_smbh_and_instance_properties_and_design_with_metastream(
             smbh,
             &[],
@@ -155,4 +134,20 @@ impl RecordArchive {
             &metastream,
         )
     }
+}
+
+/// `metastream`, a generated segment without a secondary record index, with
+/// the index `records`.
+pub(crate) fn with_secondary_records(mut metastream: Vec<u8>, records: &[(u64, u64)]) -> Vec<u8> {
+    // The segment ends with the count of its secondary index and 16 bytes.
+    let count_at = metastream.len() - 20;
+    assert_eq!(metastream.split_off(count_at), [0; 20]);
+    let count = u32::try_from(records.len()).expect("secondary count");
+    metastream.extend_from_slice(&count.to_le_bytes());
+    for (record, offset) in records {
+        metastream.extend_from_slice(&record.to_le_bytes());
+        metastream.extend_from_slice(&offset.to_le_bytes());
+    }
+    metastream.extend_from_slice(&[0; 16]);
+    metastream
 }

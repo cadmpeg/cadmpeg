@@ -4,30 +4,30 @@
 use super::{loss, plan_losses};
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::ir::encode_decode;
-use crate::test_support::parasolid::{owned_triangle, triangle_sheet};
+use crate::test_support::parasolid::{owned_triangle, triangle_body, triangle_sheet};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
 use cadmpeg_ir::geometry::legacy_cache::CacheContract;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
+use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, LinearSweepSurfaceConstruction};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveReal};
-use cadmpeg_ir::tessellation::{ColorAddressing, MeshColors, Tessellation, TessellationMesh};
-use cadmpeg_ir::topology::{radial_rings, BodyKind, CoedgeUseCurve, Color, ParameterInterval};
+use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
+use cadmpeg_ir::topology::{radial_rings, BodyKind, CoedgeUseCurve};
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::solids::source_less_cube;
 
 const FIRST_MESH: &str = "other:model:tessellation#first";
 const SECOND_MESH: &str = "other:model:tessellation#second";
 
-/// Gives the first coedge of `ir` a local curve in place of parameter-space
-/// curves: a copy of its edge curve, with `geometry` where stated.
 fn state_use_curve(ir: &mut CadIr, geometry: Option<CurveGeometry>) -> CurveId {
     let coedge = &mut ir.geometry.coedges[0];
     let edge = ir
@@ -43,7 +43,7 @@ fn state_use_curve(ir: &mut CadIr, geometry: Option<CurveGeometry>) -> CurveId {
         .find(|curve| Some(&curve.id) == edge.curve())
         .unwrap()
         .clone();
-    curve.id = CurveId::mint("other:model:curve#use").unwrap();
+    curve.id = mint::<CurveId>("other:model:curve#use");
     if let Some(geometry) = geometry {
         curve.geometry = geometry;
     }
@@ -57,7 +57,6 @@ fn state_use_curve(ir: &mut CadIr, geometry: Option<CurveGeometry>) -> CurveId {
     id
 }
 
-/// Two sheet bodies of one triangle each, `apart` from each other.
 fn two_sheets(apart: f64) -> CadIr {
     let source = triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, apart)])
         .stream_body();
@@ -75,7 +74,6 @@ fn two_sheets(apart: f64) -> CadIr {
     ir
 }
 
-/// A curve that the encoder has no record for.
 fn parabola() -> CurveGeometry {
     CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
         ParabolaCurve::try_new(
@@ -88,8 +86,6 @@ fn parabola() -> CurveGeometry {
     ))
 }
 
-/// A cone on the frame of the plane `surface`. The encoder has a record for it
-/// only at a `ratio` of one.
 fn cone_on(surface: &SurfaceGeometry, ratio: f64) -> SurfaceGeometry {
     let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.solved() else {
         panic!("a plane");
@@ -103,13 +99,11 @@ fn cone_on(surface: &SurfaceGeometry, ratio: f64) -> SurfaceGeometry {
     )))
 }
 
-/// Puts the first face of `ir` on a blend that has a solved surface. The second
-/// support and the spine lie on no face and no edge.
 fn state_blend(ir: &mut CadIr, support: SurfaceGeometry, spine: CurveGeometry) {
     let [first, second] = [0, 1].map(|face| ir.geometry.faces[face].surface.clone());
-    let support_id = SurfaceId::mint("other:model:surface#support").unwrap();
-    let spine_id = CurveId::mint("other:model:curve#spine").unwrap();
-    let construction = ProceduralSurfaceId::mint("other:model:blend#0").unwrap();
+    let support_id = mint::<SurfaceId>("other:model:surface#support");
+    let spine_id = mint::<CurveId>("other:model:curve#spine");
+    let construction = mint::<ProceduralSurfaceId>("other:model:blend#0");
     let side = |surface: &SurfaceId| {
         Some(BlendSupport {
             surface: surface.clone(),
@@ -138,17 +132,8 @@ fn state_blend(ir: &mut CadIr, support: SurfaceGeometry, spine: CurveGeometry) {
         construction,
         cache: blended.geometry.solved().cloned(),
     };
-    surfaces.push(Surface {
-        id: support_id,
-        geometry: support,
-        source_object: None,
-    });
-    ir.geometry.curves.push(Curve {
-        id: spine_id,
-        parameter_range: None,
-        geometry: spine,
-        source_object: None,
-    });
+    surfaces.push(Surface::new(support_id, support));
+    ir.geometry.curves.push(Curve::new(spine_id, spine));
     ir.finalize();
 }
 
@@ -175,7 +160,7 @@ fn a_body_keeps_the_local_curve_of_its_coedge_when_another_body_is_left_out() {
     let mut ir = source_less_cube();
     state_use_curve(&mut ir, None);
     let mut wire = ir.geometry.bodies[0].clone();
-    wire.id = BodyId::mint("other:model:body#wire").unwrap();
+    wire.id = mint::<BodyId>("other:model:body#wire");
     wire.kind = BodyKind::Wire;
     ir.geometry.bodies.push(wire);
     let losses = plan_losses(&ir);
@@ -198,6 +183,29 @@ fn a_body_keeps_the_local_curve_of_its_coedge_when_another_body_is_left_out() {
 }
 
 #[test]
+fn bodies_without_faces_push_out_no_body_with_faces() {
+    for kind in [BodyKind::Wire, BodyKind::Solid] {
+        let mut ir = source_less_cube();
+        let cube = ir.geometry.bodies[0].clone();
+        let bare = ["first", "second"].map(|name| {
+            let mut body = cube.clone();
+            body.id = mint::<BodyId>(&format!("other:model:body#{name}"));
+            body.kind = kind;
+            body
+        });
+        ir.geometry.bodies.splice(0..0, bare);
+        let losses = plan_losses(&ir);
+        let message = &loss(&losses, "writer.bodies-omitted").unwrap().message;
+        assert!(
+            message.starts_with("2 body or bodies")
+                && !message.contains(&format!("{} (", cube.id.as_str())),
+            "{message}"
+        );
+        assert_eq!(encode_decode(&ir).geometry.faces.len(), 6);
+    }
+}
+
+#[test]
 fn a_local_curve_the_encoder_cannot_write_leaves_out_only_its_body() {
     let mut ir = two_sheets(10.0);
     let curve = state_use_curve(&mut ir, Some(parabola()));
@@ -211,8 +219,6 @@ fn a_local_curve_the_encoder_cannot_write_leaves_out_only_its_body() {
     assert_eq!(encode_decode(&ir).geometry.bodies.len(), 1);
 }
 
-/// The encoder writes a face on a blend from its solved surface, so a support
-/// or a spine that it has no record for costs no body.
 #[test]
 fn a_construction_carrier_the_encoder_cannot_write_leaves_out_no_body() {
     let cube = source_less_cube();
@@ -222,6 +228,45 @@ fn a_construction_carrier_the_encoder_cannot_write_leaves_out_no_body() {
         let mut ir = cube.clone();
         state_blend(&mut ir, cone_on(plane, ratio), spine);
         assert_eq!(encode_decode(&ir).geometry.faces.len(), 6);
+    }
+}
+
+fn sheets_beside_a_sweep(writable: bool) -> CadIr {
+    let mut ir = two_sheets(10.0);
+    let [first, second] = [0, 1].map(|face| ir.geometry.faces[face].surface.clone());
+    let mut directrix = ir.geometry.curves[0].clone();
+    directrix.id = mint::<CurveId>("other:model:curve#directrix");
+    let construction = mint::<ProceduralSurfaceId>("other:model:sweep#0");
+    let sweep =
+        LinearSweepSurfaceConstruction::try_new(directrix.id.clone(), Vector3::new(0.3, 0.5, 0.8))
+            .unwrap();
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::LinearSweep(sweep),
+        None,
+    ));
+    ir.geometry.curves.push(directrix);
+    for surface in &mut ir.geometry.surfaces {
+        if surface.id == second {
+            surface.geometry = SurfaceGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            };
+        } else if surface.id == first && !writable {
+            surface.geometry = cone_on(&surface.geometry, 0.5);
+        }
+    }
+    ir.finalize();
+    ir
+}
+
+#[test]
+fn a_body_on_a_sweep_keeps_the_swept_curve_when_another_body_is_left_out() {
+    for (writable, bodies) in [(true, 2), (false, 1)] {
+        let ir = sheets_beside_a_sweep(writable);
+        let decoded = encode_decode(&ir);
+        assert_eq!(decoded.geometry.bodies.len(), bodies, "{writable}");
+        assert_eq!(decoded.geometry.faces.len(), bodies, "{writable}");
     }
 }
 
@@ -262,30 +307,6 @@ fn a_body_that_shares_its_edges_with_a_body_that_is_left_out_is_written() {
 }
 
 #[test]
-fn a_mesh_with_stored_colours_is_written_without_them_and_they_are_named() {
-    let mut ir = cube_with_two_meshes();
-    let colors = MeshColors {
-        addressing: ColorAddressing::Triangle,
-        values: vec![Color::new(1.0, 0.0, 0.0, 1.0).unwrap()],
-    };
-    let mesh = ir.model.tessellations.remove(0);
-    ir.model
-        .tessellations
-        .push(mesh.with_colors(Some(colors)).unwrap());
-    let losses = plan_losses(&ir);
-    assert!(
-        losses.iter().any(
-            |loss| loss.code.local_code() == "writer.tessellation-metadata-omitted"
-                && loss
-                    .message
-                    .starts_with("1 tessellation colour set record(s)")
-        ),
-        "{losses:#?}"
-    );
-    assert_eq!(encode_decode(&ir).model.tessellations.len(), 2);
-}
-
-#[test]
 fn a_mesh_the_display_list_cannot_hold_is_left_out_and_the_others_are_written() {
     let mut ir = cube_with_two_meshes();
     ir.model.tessellations[0]
@@ -302,4 +323,107 @@ fn a_mesh_the_display_list_cannot_hold_is_left_out_and_the_others_are_written() 
         left_out.message
     );
     assert_eq!(encode_decode(&ir).model.tessellations.len(), 1);
+}
+
+#[test]
+fn an_edge_on_an_offset_without_a_solved_form_is_written_as_a_fitted_curve() {
+    let mut ir = source_less_cube();
+    let curve = cadmpeg_test_support::cacheless::state_first_edge_as_an_offset(&mut ir);
+    let losses = plan_losses(&ir);
+    let fitted = losses
+        .iter()
+        .find(|loss| loss.code == crate::loss::SldprtLossCode::WriterEdgeCurvesFitted.kind())
+        .unwrap_or_else(|| panic!("{losses:#?}"));
+    assert!(fitted.message.contains(curve.as_str()), "{fitted:?}");
+    let back = encode_decode(&ir);
+    assert_eq!(back.geometry.faces.len(), 6);
+    assert!(back
+        .geometry
+        .edges
+        .iter()
+        .all(|edge| edge.curve().is_some()));
+}
+
+#[test]
+fn a_mesh_without_triangles_hides_no_mesh_behind_it() {
+    let mut ir = cube_with_two_meshes();
+    let empty = TessellationMesh::List {
+        vertices: vec![Point3::new(0.0, 0.0, 0.0)],
+        triangles: Vec::new(),
+    };
+    ir.model.tessellations[0] =
+        Tessellation::new(FIRST_MESH.try_into().unwrap(), empty, Vec::new()).unwrap();
+    let losses = plan_losses(&ir);
+    let left_out = loss(&losses, "value.unwritable").map(|loss| loss.message.as_str());
+    assert!(
+        left_out.is_some_and(|text| text.contains(FIRST_MESH) && !text.contains(SECOND_MESH)),
+        "{left_out:?}"
+    );
+    let decoded = encode_decode(&ir);
+    assert_eq!(decoded.model.tessellations.len(), 1);
+    assert_eq!(decoded.model.tessellations[0].triangle_count(), 1);
+}
+
+#[test]
+fn a_failure_that_names_no_record_leaves_out_only_the_body_that_causes_it() {
+    let ir = two_sheets(10.0);
+    let [kept, failing] = [0, 1].map(|at| ir.geometry.bodies[at].id.clone());
+    let encoded = crate::writer::body_drop::encode_without_unwritable_bodies(&ir, None, |trial| {
+        if trial.geometry.bodies.iter().any(|body| body.id == failing) {
+            return Err(cadmpeg_core::CodecError::malformed(
+                "the node count overflows",
+            ));
+        }
+        Ok(trial.geometry.bodies.len())
+    })
+    .unwrap();
+    assert_eq!(encoded.partitions, 1);
+    assert_eq!(encoded.reduced.unwrap().geometry.bodies[0].id, kept);
+    let [loss] = encoded.losses.as_slice() else {
+        panic!("one loss: {:?}", encoded.losses);
+    };
+    assert!(loss.message.contains(failing.as_str()) && !loss.message.contains(kept.as_str()));
+}
+
+#[test]
+fn a_body_that_is_left_out_takes_its_construction_along() {
+    let ir = sheets_beside_a_sweep(true);
+    let plane = |ir: &CadIr| {
+        ir.geometry.faces.iter().find_map(|face| {
+            let surface = ir
+                .geometry
+                .surfaces
+                .iter()
+                .find(|row| row.id == face.surface)?;
+            surface.geometry.solved().map(|_| face.id.clone())
+        })
+    };
+    let face = plane(&ir).unwrap();
+    for body in &ir.geometry.bodies {
+        let subset = crate::writer::body_subset(&ir, std::slice::from_ref(&body.id)).unwrap();
+        let on_plane = subset.geometry.faces.iter().any(|row| row.id == face);
+        assert_eq!(
+            subset.geometry.procedural_surfaces.len(),
+            usize::from(!on_plane),
+            "{}",
+            body.id
+        );
+    }
+}
+
+/// The writer regenerates the B-rep of a document it has no partition for.
+#[test]
+fn a_generated_partition_reports_its_omissions_beside_an_opaque_curve() {
+    let source = sldprt_with_body(&triangle_body());
+    let decoded =
+        crate::SldprtCodec.decode(&mut std::io::Cursor::new(source), &DecodeOptions::default());
+    let mut ir = decoded.unwrap().ir().clone();
+    let omitted = "writer.coedge-pcurve-uses-omitted";
+    assert!(loss(&plan_losses(&ir), omitted).is_some());
+    ir.geometry.curves.push(Curve::new(
+        mint::<CurveId>("other:model:curve#opaque"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
+    ir.finalize();
+    assert!(loss(&plan_losses(&ir), omitted).is_some());
 }

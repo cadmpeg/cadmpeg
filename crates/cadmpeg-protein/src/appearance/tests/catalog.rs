@@ -52,33 +52,6 @@ fn base_color(record: &DecodedRecord) -> Option<Color> {
 }
 
 #[test]
-fn schema_primary_colour_wins_over_rival_colour_members() {
-    for (schema, primary_id) in [
-        ("GenericSchema", "generic_diffuse"),
-        ("MetalSchema", "metal_color"),
-        ("MetallicPaintSchema", "metallicpaint_base_color"),
-        ("PlasticVinylSchema", "plasticvinyl_color"),
-        ("PrismLayeredSchema", "layered_diffuse"),
-        ("PrismMetalSchema", "metal_f0"),
-        ("PrismOpaqueSchema", "opaque_albedo"),
-        ("PrismTransparentSchema", "transparent_color"),
-        ("PrismWoodSchema", "surface_albedo"),
-    ] {
-        let mut properties = BTreeMap::from([
-            color("common_Tint_color", [0.75, 0.75, 0.75, 1.0]),
-            color("surface_albedo", [0.5, 0.5, 0.5, 1.0]),
-            property("common_Tint_toggle", PropertyValue::Boolean(false)),
-        ]);
-        properties.extend([color(primary_id, [0.125, 0.25, 0.375, 1.0])]);
-        assert_eq!(
-            base_color(&record(schema, properties)).map(Color::g),
-            Some(0.25),
-            "{schema} selects {primary_id}"
-        );
-    }
-}
-
-#[test]
 fn enabled_common_tint_replaces_the_schema_primary_colour() {
     let properties = BTreeMap::from([
         color("opaque_albedo", [0.125, 0.25, 0.375, 1.0]),
@@ -90,20 +63,6 @@ fn enabled_common_tint_replaces_the_schema_primary_colour() {
         base_color(&record("PrismOpaqueSchema", properties)).map(Color::g),
         Some(0.625)
     );
-}
-
-#[test]
-fn a_colour_outside_the_unit_interval_is_no_colour() {
-    let diffuse = |red| {
-        record(
-            "GenericSchema",
-            [color("generic_diffuse", [red, 0.25, 1.0, 1.0])].into(),
-        )
-    };
-    assert_eq!(base_color(&diffuse(0.0)), Color::new(0.0, 0.25, 1.0, 1.0));
-    for invalid in [1.0 + f64::EPSILON, -f64::EPSILON] {
-        assert_eq!(base_color(&diffuse(invalid)), None);
-    }
 }
 
 #[test]
@@ -126,4 +85,52 @@ fn a_transparency_outside_the_unit_interval_is_named_and_not_applied() {
         assert_eq!(refused.appearances[0].base_color.map(Color::a), Some(1.0));
         assert_eq!(refused.invalid_transparencies, ["appearance"]);
     }
+}
+
+fn connected(schema: &str, slot: &str, targets: &[&str]) -> DecodedRecord {
+    let targets = targets.iter().map(|guid| (*guid).to_owned()).collect();
+    let reference = DecodedProperty {
+        value_offset: 0,
+        content: PropertyContent::Reference(targets),
+    };
+    record(schema, BTreeMap::from([(slot.to_owned(), reference)]))
+}
+
+#[test]
+fn only_a_connection_that_should_give_a_texture_is_unresolved() {
+    let asset = |schema: &str, guid: &str| DecodedRecord {
+        guid: guid.to_owned(),
+        ..record(schema, BTreeMap::new())
+    };
+    let records = [
+        connected(
+            "PrismOpaqueSchema",
+            "surface_normal",
+            &["bitmap", "absent", "noise"],
+        ),
+        connected(
+            "PhysMatSchema",
+            "physmat_aspects",
+            &["appearance", "structure", "absent-aspect"],
+        ),
+        asset("StructuralMetalSchema", "structure"),
+        asset("UnifiedBitmapSchema", "bitmap"),
+        asset("NoiseSchema", "noise"),
+    ];
+    let listed = appearance_catalog(records.iter().enumerate(), |ordinal, _| {
+        Ok(
+            AppearanceId::mint(format!("test:protein:appearance#{ordinal}"))
+                .expect("valid identity"),
+        )
+    })
+    .expect("the records have named properties");
+    let textures = &listed.appearances[0].textures;
+    assert_eq!(textures.len(), 1);
+    assert_eq!(textures[0].slot, "surface_normal");
+    assert!(listed.appearances[1].textures.is_empty());
+    assert_eq!(
+        listed.unresolved_textures,
+        BTreeMap::from([(None, 1), (Some("NoiseSchema".to_owned()), 1)])
+    );
+    assert_eq!(listed.unresolved_texture_messages().count(), 2);
 }

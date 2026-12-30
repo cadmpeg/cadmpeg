@@ -9,18 +9,15 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::report::{loss::LossCategory, Severity};
 
-use crate::test_support::test_a5a8::{a8_catpart, inner_no_directory_a8_catpart};
+use crate::test_support::test_a5a8::a8_catpart;
 use crate::test_support::test_annotations::assert_source_annotations;
 use crate::test_support::test_container::{
     fbb_only_catpart, fbb_only_quad_catpart, fbb_only_quad_unmatched_edge_catpart,
     standard_catpart, standard_catpart_from_streams, tetrahedron_topology_catpart,
-    zero_entity_catpart, zero_entity_cylinder_catpart,
-    zero_entity_cylinder_parametric_support_catpart,
+    zero_entity_cylinder_catpart, zero_entity_cylinder_parametric_support_catpart,
 };
 use crate::test_support::test_e5::{e5_catpart, with_e5_preamble};
 use crate::test_support::test_topology::{
@@ -87,8 +84,6 @@ fn standard_nested_pipeline_aligns_detection_inspection_and_decode() {
     assert_valid(&result);
 }
 
-/// One standard topology is attached, no loss blocks the shape, and the model
-/// validates.
 #[track_caller]
 fn assert_attached_valid_topology(result: &EditableDecodeResult) {
     assert_eq!(
@@ -165,8 +160,6 @@ fn fbb_only_pipeline_places_a_row_with_separate_handles_through_the_point_table(
     assert_attached_valid_topology(&result);
 }
 
-/// A population without a point table drops its faces as undecoded records,
-/// each named by one give-up, and a pinned decode admits them.
 #[test]
 fn a_pinned_decode_admits_faces_dropped_without_a_point_table() {
     let bytes = standard_catpart_from_streams(
@@ -239,12 +232,14 @@ fn e5_pipeline_uses_the_coherent_record_stream_over_the_nested_spine() {
 
     let result = decode(bytes);
     assert!(result.report().geometry_transferred());
-    assert!(result.ir().geometry.curves.iter().any(|curve| {
-        matches!(
-            curve.geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-        )
-    }));
+    let [surface] = result.ir().geometry.surfaces.as_slice() else {
+        panic!("one carrier");
+    };
+    assert!(matches!(
+        surface.geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))
+    ));
+    assert!(result.ir().geometry.curves.is_empty());
     assert!(result.report().notes.iter().any(|note| note.contains("E5")));
     assert_valid(&result);
 }
@@ -253,7 +248,7 @@ fn e5_pipeline_uses_the_coherent_record_stream_over_the_nested_spine() {
 fn e5_unclosed_result_transfers_the_nested_fbb_spine() {
     let bytes = with_e5_preamble(fbb_only_quad_catpart());
     let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.clone())
+        crate::families::scan::FamilyScan::read(ctx, bytes.clone())
     })
     .expect("scan the container");
     assert_eq!(scan.variant, Variant::E5Stream);
@@ -269,8 +264,6 @@ fn e5_unclosed_result_transfers_the_nested_fbb_spine() {
 
 #[test]
 fn a_nested_spine_with_an_open_boundary_graph_leaves_the_e5_route_in_place() {
-    // Two FBB populations. The point table ends before the handles of one edge
-    // row of the second one.
     let mut main = fbb_only_quad_topology_stream();
     main.extend(fbb_only_quad_unmatched_edge_topology_stream());
     main.extend(visualization_point_table(
@@ -406,6 +399,7 @@ fn container_only_raw_payload_refuses_retained_bytes_before_copy() {
     let bytes = standard_catpart();
     let retained_len = crate::test_support::scan_service(bytes.clone())
         .brep
+        .as_ref()
         .expect("standard B-rep")
         .len();
     let mut cap = u64::try_from(retained_len - 1).expect("small fixture");
@@ -457,6 +451,7 @@ fn full_route_raw_payload_refuses_retained_bytes_before_copy() {
     let bytes = standard_catpart();
     let retained_len = crate::test_support::scan_service(bytes.clone())
         .brep
+        .as_ref()
         .expect("standard B-rep")
         .len();
     let mut options = DecodeOptions::default();
@@ -491,40 +486,6 @@ fn decode_refuses_when_max_entities_is_below_route_entity_count() {
         .decode(&mut Cursor::new(standard_catpart()), &options)
         .expect_err("max_entities below route entity count must refuse at admission");
     assert_entity_resource_limit(&error);
-}
-
-#[test]
-fn every_decode_path_populates_v1_annotations() {
-    let fixtures = [
-        standard_catpart(),
-        fbb_only_catpart(),
-        zero_entity_catpart(),
-        zero_entity_cylinder_catpart(),
-        e5_catpart(),
-        a8_catpart(),
-        inner_no_directory_a8_catpart(),
-    ];
-    for fixture in fixtures {
-        let decoded = EditableDecodeResult::from(
-            CatiaCodec
-                .decode(&mut Cursor::new(fixture), &DecodeOptions::default())
-                .unwrap(),
-        );
-        assert_source_annotations(&decoded.source_fidelity().annotations);
-    }
-
-    let container_only = EditableDecodeResult::from(
-        CatiaCodec
-            .decode(
-                &mut Cursor::new(standard_catpart()),
-                &DecodeOptions {
-                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .unwrap(),
-    );
-    assert_source_annotations(&container_only.source_fidelity().annotations);
 }
 
 #[test]

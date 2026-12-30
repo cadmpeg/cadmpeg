@@ -150,6 +150,103 @@ class CitationCheck(unittest.TestCase):
             self.assertEqual(anchors.main(["check-doc-anchors.py"]), 1)
         self.assertIn("AS-03.md:1: AS-03 missing **Known.**, **Need.**", output.getvalue())
 
+    def spec_fragment(self, relative: str, text: str) -> Path:
+        path = self.docs / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_split_spec_fragments_fold_into_parent_section(self) -> None:
+        self.write(
+            "f3d.md",
+            "### 3.1 Index\n\n**`index_rec`** starts here.\n\n### 3.2 Tail\n\n**`tail_rec`**\n",
+        )
+        self.spec_fragment(
+            "f3d/a-assembly.md",
+            "# Assembly\n\n### 3.1 Assembly\n\n#### Assembly operands\n\n**`asm_op`** body.\n",
+        )
+        self.spec_fragment(
+            "f3d/b-sketch.md",
+            "### 3.1 Sketch\n\n**`sketch_rec`** body.\n",
+        )
+        oi = self.docs / "f3d-open-items.md"
+        oi.write_text(
+            open_items("DR-88. Item")
+            + "**Note.** `f3d.md` §3.1 `asm_op`, `f3d.md` §3.1 `sketch_rec`, "
+            + "`f3d.md` §3.1 `index_rec`, `f3d/b-sketch.md` §3.1 `sketch_rec`.\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(anchors.check(oi), [])
+
+    def test_subpath_reference_checks_only_named_fragment(self) -> None:
+        self.write("f3d.md", "### 3.1 Index\n")
+        self.spec_fragment("f3d/a-assembly.md", "### 3.1 Assembly\n\n**`asm_op`** body.\n")
+        self.spec_fragment("f3d/b-sketch.md", "### 3.1 Sketch\n\n**`sketch_rec`** body.\n")
+        oi = self.docs / "f3d-open-items.md"
+        oi.write_text(
+            open_items("DR-88. Item") + "**Note.** `f3d/b-sketch.md` §3.1 `asm_op`.\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            anchors.check(oi),
+            ["f3d-open-items.md:13: f3d/b-sketch.md §3.1 'asm_op' selects 0 paragraphs; expected 1"],
+        )
+
+    def test_subpath_line_reference_is_rejected(self) -> None:
+        oi = self.docs / "f3d-open-items.md"
+        oi.write_text(
+            open_items("DR-88. Item") + "**Note.** See `f3d/b-sketch.md:12`.\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            anchors.check(oi),
+            [
+                "f3d-open-items.md:13: line reference `f3d/b-sketch.md:12`; "
+                "cite the section number and the paragraph start instead"
+            ],
+        )
+
+    def test_repeated_section_appends_instead_of_overwriting(self) -> None:
+        self.write("f3d.md", "### 3.1 Index\n\n**`shared_rec`** first.\n")
+        self.spec_fragment(
+            "f3d/a-assembly.md",
+            "### 3.1 Assembly\n\n**`shared_rec`** second.\n",
+        )
+        oi = self.docs / "f3d-open-items.md"
+        oi.write_text(
+            open_items("DR-88. Item") + "**Note.** `f3d.md` §3.1 `shared_rec`.\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            anchors.check(oi),
+            ["f3d-open-items.md:13: f3d.md §3.1 'shared_rec' selects 2 paragraphs; expected 1"],
+        )
+
+    def test_fragment_subheading_before_numbered_heading_fails(self) -> None:
+        self.write("f3d.md", "### 3.1 Index\n")
+        self.spec_fragment("f3d/bad.md", "# Bad\n\n#### Orphan\n\n**`orphan`** body.\n")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(anchors.main(["check-doc-anchors.py"]), 1)
+        self.assertIn(
+            "f3d/bad.md:3: unnumbered heading before first numbered section heading in spec fragment",
+            output.getvalue(),
+        )
+
+    def test_fragment_citations_resolve_against_parent_open_items(self) -> None:
+        self.write("f3d.md", "### 3.1 Index\n")
+        self.spec_fragment(
+            "f3d/sketch.md",
+            "### 3.1 Sketch\n\nSee DR-88 and DR-99.\n",
+        )
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(anchors.main(["check-doc-anchors.py"]), 1)
+        self.assertIn(
+            "f3d/sketch.md:3: DR-99 names no item heading in f3d-open-items.md",
+            output.getvalue(),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

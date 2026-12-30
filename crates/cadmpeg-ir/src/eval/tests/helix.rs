@@ -18,28 +18,20 @@ fn helix_fixture() -> (CadIr, CurveId) {
     let definition = ProceduralCurveDefinition::Helix(
         crate::geometry::helix::HelixCurveConstruction::try_new(
             [0.25, 2.0],
-            crate::geometry::helix::HelixFrame {
-                center: Point3::new(1.0, -2.0, 3.0),
-                major: Vector3::new(2.0, 0.0, 0.0),
-                minor: Vector3::new(0.0, 2.0, 0.0),
-                pitch: Vector3::new(0.0, 0.0, 3.0),
-                axis: Vector3::new(0.0, 0.0, 1.0),
-            },
+            crate::test_support::z_helix_frame(Point3::new(1.0, -2.0, 3.0), 2.0, 3.0, 1.0),
             0.4,
             None,
         )
         .unwrap(),
     );
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Procedural {
             construction: construction_id.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_curves.push(procedural_curve! {
         id: construction_id,
         definition: definition,
@@ -175,13 +167,7 @@ fn helix_angle_range_can_span_both_large_finite_signs() {
     let definition = ProceduralCurveDefinition::Helix(
         crate::geometry::helix::HelixCurveConstruction::try_new(
             [-parameter, parameter],
-            crate::geometry::helix::HelixFrame {
-                center: Point3::new(0.0, 0.0, 0.0),
-                major: Vector3::new(1.0, 0.0, 0.0),
-                minor: Vector3::new(0.0, 1.0, 0.0),
-                pitch: Vector3::new(0.0, 0.0, 0.0),
-                axis: Vector3::new(0.0, 0.0, 1.0),
-            },
+            crate::test_support::z_helix_frame(Point3::new(0.0, 0.0, 0.0), 1.0, 0.0, 1.0),
             0.0,
             None,
         )

@@ -17,7 +17,7 @@ mod wire_body;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{View, WorkBudget};
+use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
@@ -28,11 +28,12 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 
+use crate::admission::FamilyEntityAdmission;
 use crate::families::b2::records::{b2_edge_nodes_from_records, b2_parameter_points_from_records};
-use crate::families::FamilyEntityAdmission;
+use crate::nurbs::exact_isocurve;
 use crate::solve::closed_walk::link_directions;
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::{
@@ -41,10 +42,9 @@ use crate::wire::records::{
 };
 
 use super::interval_parameter;
-use super::rolling_ball_patch::fit_rectangular_patch;
+use super::standard_carriers::{bridge_radius, near, CHART_TOLERANCE};
 use roster::{Member, RecordKey};
 
-const CHART_TOLERANCE: f64 = 1.0e-9;
 const GAP_MM: f64 = 0.001;
 // resource-cap: MAX_FIT_CANDIDATES_FLOOR = 4
 const MAX_FIT_CANDIDATES_FLOOR: usize = 512;
@@ -105,6 +105,17 @@ struct Patch {
     inner_starts: Vec<usize>,
 }
 
+impl Patch {
+    /// The sides of the outer ring, then those of each hole.
+    fn rings(&self) -> impl Iterator<Item = &[Use]> {
+        let starts = std::iter::once(0).chain(self.inner_starts.iter().copied());
+        let ends = self.inner_starts.iter().copied();
+        starts
+            .zip(ends.chain([self.sides.len()]))
+            .map(|(start, end)| &self.sides[start..end])
+    }
+}
+
 #[derive(Clone, Copy)]
 struct InferredEdgeAccuracy {
     source: usize,
@@ -114,7 +125,6 @@ struct InferredEdgeAccuracy {
 #[derive(Clone)]
 struct Use {
     edge: usize,
-    // Increasing curve parameter order.
     vertices: [(usize, Point3); 2],
     curve: NurbsCurve,
     pcurve: PcurveGeometry,
@@ -145,61 +155,6 @@ fn resolve(
         && frame.class() == class
         && records_are_contiguous(records.get(index.min(target)..=index.max(target))?))
     .then_some(target)
-}
-
-fn bridge_radius(bytes: &[u8], sheet: bool) -> Option<(AllocationReference, f64)> {
-    if bytes.first()? != &0x85 {
-        return None;
-    }
-    let mut at = 1;
-    let carrier = allocation_reference(bytes, &mut at)?;
-    for _ in 0..4 {
-        allocation_reference(bytes, &mut at)?;
-    }
-    let mut tail = View::over_retained(bytes.get(at..)?);
-    if tail.remaining() == 28 {
-        if tail.u16_le()? != 4 || tail.u16_le()? != 1 {
-            return None;
-        }
-        let radius = tail.f64_le()?;
-        let s1 = tail.i16_le()?;
-        let s2 = tail.i16_le()?;
-        let zero = tail.take(8)?;
-        let order = tail.u16_le()?;
-        let closure = tail.u16_le()?;
-        if !matches!(s1, -1 | 1)
-            || !matches!(s2, -1 | 1)
-            || zero != [0; 8]
-            || !matches!(order, 0 | 1)
-            || closure != 1
-            || !tail.is_empty()
-            || !radius.is_finite()
-            || radius <= 0.0
-        {
-            return None;
-        }
-        return Some((carrier, radius));
-    }
-    if tail.take(2)? != [0x11, 0x05] {
-        return None;
-    }
-    let radius = tail.f64_le()?;
-    let controls = tail.take(2)?;
-    let zero = tail.take(8)?;
-    let terminal = tail.take(2)?;
-    let valid_terminal =
-        terminal == [0x01, 0x05] || sheet && controls == [0x01, 0x03] && terminal == [0x01, 0x09];
-    if (!sheet && controls != [0x03, 0x05])
-        || (sheet && !matches!(controls, [0x01 | 0x03 | 0x05, 0x03 | 0x05]))
-        || zero != [0; 8]
-        || !valid_terminal
-        || tail.remaining() != 0
-        || !radius.is_finite()
-        || radius <= 0.0
-    {
-        return None;
-    }
-    Some((carrier, radius))
 }
 
 fn boundary(
@@ -306,14 +261,12 @@ fn boundary(
             radius,
         });
     }
-    if tail.len() != 62 || tail[..5] != [0x84, 0x41, 0xbb, 0x05, 0x0d] || tail[37] != 1 {
+    if tail.len() != 62 || tail[..5] != [0x84, 0x41, 0xbb, 0x05, 0x0d] {
         return None;
     }
-    let mut limits = View::over_retained(tail.get(5..37)?);
-    let u_min = limits.f64_le()?;
-    let v_min = limits.f64_le()?;
-    let u_max = limits.f64_le()?;
-    let v_max = limits.f64_le()?;
+    let parsed = crate::families::b2::counted_owner_tail::read_owner_numeric_bounds(tail, 5)?;
+    let [u_min, v_min] = parsed.lower;
+    let [u_max, v_max] = parsed.upper;
     if !u_min.is_finite()
         || !u_max.is_finite()
         || u_min >= u_max
@@ -328,10 +281,6 @@ fn boundary(
         u: [u_min, u_max],
         radius,
     })
-}
-
-fn near(a: f64, b: f64) -> bool {
-    (a - b).abs() <= CHART_TOLERANCE
 }
 
 #[derive(Clone, Copy)]
@@ -385,7 +334,6 @@ fn rectangle(boundary: &Boundary) -> Option<([SideSpec; 4], bool)> {
         if !sides.insert(side) {
             return None;
         }
-        // Upper and minimum-U isocurves increase opposite to the corner order.
         let increasing = ((a + 1) % 4 == b) == (side < 2);
         let (start, end) = if increasing { (i, j) } else { (j, i) };
         specs[i] = SideSpec {
@@ -397,7 +345,6 @@ fn rectangle(boundary: &Boundary) -> Option<([SideSpec; 4], bool)> {
     Some((specs, (corner_order[0] + 1) % 4 == corner_order[1]))
 }
 
-/// The start node of each side on the closed walk over four distinct nodes.
 fn walk_corners(sides: [[usize; 2]; 4]) -> Option<[usize; 4]> {
     let directions = link_directions(&sides)?;
     let mut corners = [0; 4];
@@ -423,22 +370,17 @@ fn fit(
     if boundary.u[0] < stations.first()?.knot.get() || boundary.u[1] > stations.last()?.knot.get() {
         return None;
     }
-    let fitted = fit_rectangular_patch(definition, boundary.u)?;
-    let curves = [
-        fitted.lower_curve,
-        fitted.max_curve,
-        fitted.upper_curve,
-        fitted.min_curve,
-    ];
+    let surface = surface_fit::rolling(definition, false, [boundary.u, [0.0, 1.0]])?;
     let mut sides = Vec::new();
     for (edge, spec) in boundary.sides.iter().zip(specs) {
-        let curve = curves[spec.curve].clone();
-        let [lo, hi] = curve.full_knot_endpoints().endpoints();
         let [start, end] = spec.vertices;
         let ends = ISOCURVE_CORNERS[spec.curve].map(|index| {
             let [u, v] = CORNERS[index];
             [boundary.u[u], [0.0, 1.0][v]]
         });
+        let running = usize::from(ends[0][0] == ends[1][0]);
+        let [lo, hi] = ends.map(|end| end[running]);
+        let curve = exact_isocurve(&surface, ends, [lo, hi])?;
         sides.push(Use {
             edge: edge.edge,
             vertices: [
@@ -463,12 +405,27 @@ fn fit(
         surface_fit: Some(SheetSurfaceFit::RollingBall {
             max_rail_shift_mm: 0.0,
         }),
-        surface: SolvedSurfaceGeometry::Nurbs(fitted.surface),
+        surface: SolvedSurfaceGeometry::Nurbs(surface),
         priority: 0,
         sides,
         inner_starts: Vec::new(),
         recovery: SheetBoundaryRecovery::default(),
     })
+}
+
+/// The middle of the two points that lie farthest apart, when every point is
+/// within the edge gap of it.
+fn midpoint_of_ends(points: &[Point3]) -> Option<Point3> {
+    let (a, b) = points
+        .iter()
+        .enumerate()
+        .flat_map(|(i, a)| points[i + 1..].iter().map(move |b| (a, b)))
+        .max_by(|(a, b), (c, d)| a.distance(**b).total_cmp(&c.distance(**d)))?;
+    let middle = Point3::new(a.x.midpoint(b.x), a.y.midpoint(b.y), a.z.midpoint(b.z));
+    points
+        .iter()
+        .all(|point| point.distance(middle) <= GAP_MM)
+        .then_some(middle)
 }
 
 fn curve_point(curve: &NurbsCurve, t: f64) -> Option<Point3> {
@@ -573,7 +530,7 @@ pub(super) fn append(
         .iter()
         .map(|patch| (patch.body, patch.face))
         .collect();
-    let members = roster::members(admission.context(), data, sources, records)?;
+    let members = roster::members(admission.context(), data, sources, records, refusal)?;
     let fit_limit = MAX_FIT_CANDIDATES_FLOOR.max(records.len().div_ceil(RECORDS_PER_FIT_CANDIDATE));
     let fit_budget = WorkBudget::new(fit_limit);
     for (index, frame) in records.iter().enumerate() {

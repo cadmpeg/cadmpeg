@@ -10,8 +10,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::Write as _;
 
-/// The stored directory fields shared by Binary and Compressed ASCII.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
 pub(crate) enum DirectoryFieldSlot {
@@ -54,10 +54,9 @@ impl DirectoryFieldSlot {
     }
 }
 
-/// Renders one right-justified eight-column Directory Entry field.
-pub(crate) fn render_field(bytes: &[u8]) -> Result<[u8; 8], cadmpeg_core::CodecError> {
+pub(crate) fn render_field(bytes: &[u8]) -> Result<[u8; 8], CodecError> {
     if bytes.len() > 8 {
-        return Err(cadmpeg_core::CodecError::malformed(
+        return Err(CodecError::malformed(
             "IGES Directory field exceeds eight columns",
         ));
     }
@@ -66,7 +65,41 @@ pub(crate) fn render_field(bytes: &[u8]) -> Result<[u8; 8], cadmpeg_core::CodecE
     Ok(output)
 }
 
-/// Source status fields. Undefined numeric values remain available to native serialization.
+pub(crate) fn integer_field(value: i64) -> Result<[u8; 8], CodecError> {
+    let mut field = [b' '; 8];
+    write!(&mut field[..], "{value:>8}")
+        .map_err(|_| CodecError::malformed("IGES Directory field exceeds eight columns"))?;
+    Ok(field)
+}
+
+pub(crate) fn entry_fields(
+    parameter_start: [u8; 8],
+    parameter_count: [u8; 8],
+    mut field: impl FnMut(DirectoryFieldSlot) -> Result<[u8; 8], CodecError>,
+) -> Result<[[u8; 8]; 18], CodecError> {
+    let entity_type = field(DirectoryFieldSlot::EntityType)?;
+    Ok([
+        entity_type,
+        parameter_start,
+        field(DirectoryFieldSlot::Structure)?,
+        field(DirectoryFieldSlot::LineFont)?,
+        field(DirectoryFieldSlot::Level)?,
+        field(DirectoryFieldSlot::View)?,
+        field(DirectoryFieldSlot::Transform)?,
+        field(DirectoryFieldSlot::LabelDisplay)?,
+        field(DirectoryFieldSlot::Status)?,
+        entity_type,
+        field(DirectoryFieldSlot::LineWeight)?,
+        field(DirectoryFieldSlot::Color)?,
+        parameter_count,
+        field(DirectoryFieldSlot::Form)?,
+        field(DirectoryFieldSlot::ReservedFirst)?,
+        field(DirectoryFieldSlot::ReservedSecond)?,
+        field(DirectoryFieldSlot::Label)?,
+        field(DirectoryFieldSlot::Subscript)?,
+    ])
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourceStatus {
     blank: u8,
@@ -140,12 +173,10 @@ impl UseFlag {
 }
 
 impl SourceStatus {
-    /// The blank, subordinate, use flag, and hierarchy codes as read.
     pub(crate) const fn codes(self) -> [u8; 4] {
         [self.blank, self.subordinate, self.use_flag, self.hierarchy]
     }
 
-    /// Whether the source blank status is visible (00).
     pub(crate) fn is_visible(self) -> bool {
         self.blank == 0
     }
@@ -189,34 +220,11 @@ impl SourceStatus {
             hierarchy,
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn set_blank(&mut self, value: u8) {
-        self.blank = value;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_subordinate(&mut self, value: u8) {
-        self.subordinate = value;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_use_flag(&mut self, value: u8) {
-        self.use_flag = value;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_hierarchy(&mut self, value: u8) {
-        self.hierarchy = value;
-    }
 }
 
-/// Directory interpretation fields and independently readable metadata.
-/// A missing metadata value is unreadable; its exact field remains in source cards.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DirectoryEntry {
     pub(crate) source_offset: u64,
-    /// The byte length of the two-card pair from `source_offset`.
     pub(crate) source_length: Option<u64>,
     pub(crate) sequence: u32,
     pub(crate) entity_type: i64,
@@ -245,8 +253,33 @@ impl DirectoryEntry {
             cadmpeg_ir::stream_name!("iges"),
             self.source_offset,
         )
-        .with_tag(format!("directory_entry:D{}", self.sequence))
+        .with_tag(format!("{ENTRY_TAG}{}", self.sequence))
     }
+}
+
+const ENTRY_TAG: &str = "directory_entry:D";
+
+fn tag(loss: &LossNote) -> Option<&str> {
+    loss.provenance.as_ref()?.tag.as_deref()
+}
+
+fn printed_sequence(text: &str) -> Option<u32> {
+    let sequence = text.parse::<u32>().ok()?;
+    (sequence.to_string() == text).then_some(sequence)
+}
+
+/// The Directory entry whose [`DirectoryEntry::loss_provenance`] `loss` has.
+pub(crate) fn entry_of(loss: &LossNote) -> Option<u32> {
+    printed_sequence(tag(loss)?.strip_prefix(ENTRY_TAG)?)
+}
+
+/// The Directory entry that `loss` names, as an entry or as the place of one of
+/// its fields, `D<sequence>:<place>`.
+pub(crate) fn entry_named_by(loss: &LossNote) -> Option<u32> {
+    entry_of(loss).or_else(|| {
+        let (entry, _) = tag(loss)?.split_once(':')?;
+        printed_sequence(entry.strip_prefix('D')?)
+    })
 }
 
 pub(crate) fn metadata_losses(entries: &[DirectoryEntry]) -> Vec<LossNote> {
@@ -284,7 +317,6 @@ pub(crate) fn metadata_losses(entries: &[DirectoryEntry]) -> Vec<LossNote> {
     losses
 }
 
-/// Why one Directory Entry record has no typed fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DirectoryDefect {
     FieldNotAscii(&'static str),
@@ -319,12 +351,10 @@ impl fmt::Display for DirectoryDefect {
     }
 }
 
-/// One Directory Entry whose twenty typed fields were not recovered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct QuarantinedDirectoryRecord {
     pub(crate) sequence: u32,
     pub(crate) source_offset: u64,
-    /// The byte length of the record's cards from `source_offset`.
     pub(crate) source_length: Option<u64>,
     pub(crate) bytes: Vec<u8>,
     pub(crate) defect: DirectoryDefect,
@@ -335,7 +365,6 @@ impl QuarantinedDirectoryRecord {
         self.bytes.len() / crate::card::CARD_WIDTH
     }
 
-    /// The error text of the record's give-up.
     pub(crate) fn defect_message(&self) -> String {
         format!(
             "IGES directory-entry record D{} is quarantined because {}; its {} raw card(s) are \
@@ -419,6 +448,14 @@ impl<T> SeqIndex<T> {
             }
         }
         self.overflow.get(&sequence)
+    }
+
+    pub(crate) fn contains_key(&self, sequence: u32) -> bool {
+        self.get(sequence).is_some()
+    }
+
+    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
+        self.dense.iter().flatten().chain(self.overflow.values())
     }
 }
 
@@ -576,8 +613,6 @@ fn parse_pair(
     })
 }
 
-/// The byte length from the start of `first` to the end of the card
-/// payload of `last`.
 pub(crate) fn card_span(first: &PhysicalLine<'_>, last: &PhysicalLine<'_>) -> Option<u64> {
     last.offset
         .checked_add(cadmpeg_core::decode::u64_from_index(last.payload.len()))?
@@ -604,7 +639,6 @@ fn quarantine(
     }
 }
 
-/// Split the Directory Entry section into typed records and quarantined ones.
 pub(crate) fn parse(
     scan: &CardScan,
     global_table: GlobalTable,
@@ -615,7 +649,7 @@ pub(crate) fn parse(
     let paired_lines = &lines[..pair_count * 2];
     let remainder = &lines[pair_count * 2..];
     let chunks: Vec<_> = paired_lines.chunks(DIRECTORY_PARSE_CHUNK * 2).collect();
-    let chunk_results = ctx.map_ordered(&chunks, |ctx, chunk| {
+    let parsed = ctx.try_map_ordered(&chunks, |ctx, chunk| {
         let mut chunk_entries = Vec::with_capacity(chunk.len() / 2);
         let mut chunk_quarantined = Vec::new();
         for pair in chunk.chunks_exact(2) {
@@ -628,11 +662,10 @@ pub(crate) fn parse(
             }
         }
         Ok::<_, CodecError>((chunk_entries, chunk_quarantined))
-    });
+    })?;
     let mut entries = Vec::with_capacity(pair_count);
     let mut quarantined = Vec::new();
-    for result in chunk_results {
-        let (chunk_entries, chunk_quarantined) = result?;
+    for (chunk_entries, chunk_quarantined) in parsed {
         entries.extend(chunk_entries);
         quarantined.extend(chunk_quarantined);
     }
@@ -644,13 +677,48 @@ pub(crate) fn parse(
     Ok((entries, quarantined))
 }
 
-/// `entries` keyed by sequence; a later entry of a repeated sequence
-/// replaces an earlier one. The map is built in bulk from the sorted keys.
-pub(crate) fn by_sequence(entries: &[DirectoryEntry]) -> BTreeMap<u32, &DirectoryEntry> {
-    entries
-        .iter()
-        .map(|entry| (entry.sequence, entry))
-        .collect()
+// resource-cap: MAX_POINTER_SEQUENCE = 1
+pub(crate) const MAX_POINTER_SEQUENCE: u32 = 9_999_999;
+
+/// The number of a Directory card that a field can state. A Directory Entry
+/// has two cards.
+pub(crate) fn card_sequence(value: i64) -> Option<u32> {
+    u32::try_from(value)
+        .ok()
+        .filter(|sequence| (1..=MAX_POINTER_SEQUENCE).contains(sequence))
+}
+
+/// The Directory sequence that a pointer field states, which is the odd number
+/// of the first card of an entry.
+pub(crate) fn stated_sequence(value: i64) -> Option<u32> {
+    card_sequence(value).filter(|sequence| sequence % 2 == 1)
+}
+
+/// The Directory sequence that a field states as its negative.
+pub(crate) fn negated_sequence(value: i64) -> Option<u32> {
+    stated_sequence(value.checked_neg()?)
+}
+
+/// The Directory Entry that a pointer field states.
+pub(crate) fn stated_target<'a>(
+    value: i64,
+    entries: &SeqIndex<&'a DirectoryEntry>,
+) -> Option<&'a DirectoryEntry> {
+    entries.get(stated_sequence(value)?).copied()
+}
+
+/// The Directory Entry whose sequence a field states as its negative.
+pub(crate) fn negated_target<'a>(
+    value: i64,
+    entries: &SeqIndex<&'a DirectoryEntry>,
+) -> Option<&'a DirectoryEntry> {
+    entries.get(negated_sequence(value)?).copied()
+}
+
+/// Whether a field states the negative of a text font definition's sequence.
+pub(crate) fn negated_text_font(value: i64, entries: &SeqIndex<&DirectoryEntry>) -> bool {
+    negated_target(value, entries)
+        .is_some_and(|target| target.entity_type == 310 && target.form == 0)
 }
 
 pub(crate) fn summary_notes(entries: &[DirectoryEntry]) -> Vec<String> {

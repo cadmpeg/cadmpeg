@@ -20,7 +20,6 @@ fn appearance_id(key: u32) -> AppearanceId {
     AppearanceId::mint(format!("test:display:appearance#{key}")).unwrap()
 }
 
-/// Appends an appearance of `base` and its binding to `target`.
 fn bind(ir: &mut CadIr, target: impl Into<InstanceTarget<AppearanceTarget>>, base: Option<Color>) {
     let key = u32::try_from(ir.model.appearances.len()).unwrap();
     ir.model.appearances.push(Appearance {
@@ -53,20 +52,16 @@ fn occurrence() -> OccurrenceId {
 }
 
 fn once() -> OccurrencePath {
-    OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(occurrence()),
-        configuration: None,
-    }])
+    OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence()))])
 }
 
-/// A cube that the root definition places once.
 fn placed_cube() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.model.product_definitions.clear();
     let part = ProductDefinitionId::mint("test:display:product-definition#part").unwrap();
     let mut root = ProductDefinition::root(
         ProductDefinitionId::mint("test:display:product-definition#root").unwrap(),
-        crate::products::ExternalDocument::default(),
+        crate::provenance::ExternalDocument::default(),
     );
     root.occurrences.push(occurrence());
     ir.model.product_definitions = vec![
@@ -170,7 +165,6 @@ fn a_binding_on_one_instance_colours_nothing_outside_it() {
     assert!(!ir.effective_visibility(&placed).unwrap());
 }
 
-/// Each gate alone hides a body and its faces.
 #[test]
 fn a_body_is_shown_where_no_gate_hides_it() {
     let shown = |ir: &CadIr| {
@@ -202,13 +196,10 @@ fn a_body_is_shown_where_no_gate_hides_it() {
 
     let layer = |key: &str| LayerId::mint(format!("test:display:layer#{key}")).unwrap();
     let state = |key: &str, parent, visible, items| PresentationLayer {
-        id: layer(key),
-        name: key.into(),
         parent,
-        description: None,
         visible,
         items,
-        native_ref: None,
+        ..PresentationLayer::new(layer(key), key.into())
     };
     ir.model.presentation_layers = vec![
         state("above", None, Some(false), BTreeSet::new()),
@@ -224,8 +215,6 @@ fn a_body_is_shown_where_no_gate_hides_it() {
     assert!(shown(&ir));
 }
 
-/// Where nothing on the path of an instance states a display, the instance
-/// shows what the index answers for the record outside it.
 #[test]
 fn the_index_answers_as_the_resolver_of_an_instance_does() {
     let mut ir = placed_cube();
@@ -289,7 +278,6 @@ fn the_index_answers_as_the_resolver_of_an_instance_does() {
     }
 }
 
-/// The rewritten document answers as the source does, from its fields alone.
 #[test]
 fn the_fields_of_a_rewritten_document_state_its_display() {
     let mut ir = placed_cube();
@@ -318,4 +306,75 @@ fn the_fields_of_a_rewritten_document_state_its_display() {
     assert_eq!(faces[0].color, Some(color(0.4, 0.5)));
     assert!(faces[1..].iter().all(|face| face.color.is_none()));
     assert!(with_own_display(&shown).is_none());
+}
+
+#[test]
+fn display_index_uses_last_record_wins_for_duplicate_regions_and_shells() {
+    use crate::ids::{BodyId, RegionId};
+    use crate::topology::{Body, BodyKind, Region, Shell};
+
+    let mut ir = placed_cube();
+    let body_1 = ir.geometry.bodies[0].id.clone();
+    let body_2 = BodyId::mint("test:display:body#2").unwrap();
+    let region_0 = ir.geometry.regions[0].id.clone();
+    let shell_0 = ir.geometry.shells[0].id.clone();
+    let face_0 = ir.geometry.faces[0].id.clone();
+
+    ir.geometry.bodies[0].color = Some(color(0.1, 1.0));
+    ir.geometry.bodies.push(Body {
+        color: Some(color(0.9, 1.0)),
+        ..Body::new(body_2.clone(), BodyKind::Solid)
+    });
+
+    let mut dup_region = ir.clone();
+    dup_region
+        .geometry
+        .regions
+        .push(Region::new(region_0, body_2.clone(), vec![shell_0.clone()]));
+    assert_eq!(
+        dup_region
+            .geometry
+            .body_owners()
+            .of_face(&dup_region.geometry.faces[0]),
+        Some(&body_2)
+    );
+    let index = DisplayIndex::of(&dup_region);
+    assert_eq!(
+        index.body(&face_0),
+        Some(AsRef::<crate::ids::Identity>::as_ref(&body_2))
+    );
+    assert_eq!(index.color(&face_0), Some(color(0.9, 1.0)));
+
+    let mut dup_face = ir.clone();
+    let mut last = dup_face.geometry.faces[0].clone();
+    last.color = Some(color(0.7, 1.0));
+    dup_face.geometry.faces.push(last);
+    let index = DisplayIndex::of(&dup_face);
+    assert_eq!(index.color(&face_0), Some(color(0.7, 1.0)));
+
+    let mut dup_shell = ir;
+    let region_2 = RegionId::mint("test:display:region#2").unwrap();
+    dup_shell.geometry.regions.push(Region::new(
+        region_2.clone(),
+        body_2.clone(),
+        vec![shell_0.clone()],
+    ));
+    dup_shell
+        .geometry
+        .shells
+        .push(Shell::new(shell_0, region_2));
+    assert_eq!(
+        dup_shell
+            .geometry
+            .body_owners()
+            .of_face(&dup_shell.geometry.faces[0]),
+        Some(&body_2)
+    );
+    let index = DisplayIndex::of(&dup_shell);
+    assert_eq!(
+        index.body(&face_0),
+        Some(AsRef::<crate::ids::Identity>::as_ref(&body_2))
+    );
+    assert_eq!(index.color(&face_0), Some(color(0.9, 1.0)));
+    assert_ne!(body_1, body_2);
 }

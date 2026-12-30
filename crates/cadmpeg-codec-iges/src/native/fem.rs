@@ -3,15 +3,17 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::{directory_entity, OverdeclaredCounts};
+
 use crate::directory::DirectoryEntry;
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
 use crate::graph::ParameterResolver;
-use crate::parameter::ParameterRecord;
+use crate::parameter::{CountedList, OverdeclaredCount, ParameterRecord};
+use crate::profile::general_note_form_admitted;
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-const FEM_NOTE_FORMS: &[i64] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, 100, 101, 102, 105];
 const FEM_RESULT_FORM_MAX: i64 = 34;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -108,17 +110,18 @@ pub(super) fn build(
     directory: &[DirectoryEntry],
     records: &BTreeMap<u32, &ParameterRecord>,
     resolver: &ParameterResolver<'_>,
+    overdeclared: &mut OverdeclaredCounts,
 ) -> Result<Vec<NativeFemEntity>, CodecError> {
     let mut result = Vec::new();
     for entry in directory.iter().filter(|entry| is_fem(entry)) {
         let record = records.get(&entry.sequence).copied();
         let native = match entry.entity_type {
             134 => node(entry, record, resolver),
-            136 => finite_element(entry, record, resolver),
-            138 => nodal_displacement_rotation(entry, record, resolver),
-            146 => nodal_results(entry, record, resolver)?,
-            148 => element_results(entry, record, resolver),
-            418 => nodal_load_constraint(entry, record, resolver)?,
+            136 => finite_element(entry, record, resolver, overdeclared),
+            138 => nodal_displacement_rotation(entry, record, resolver, overdeclared),
+            146 => nodal_results(entry, record, resolver, overdeclared)?,
+            148 => element_results(entry, record, resolver, overdeclared),
+            418 => nodal_load_constraint(entry, record, resolver, overdeclared)?,
             _ => continue,
         };
         result.push(native);
@@ -130,10 +133,6 @@ fn is_fem(entry: &DirectoryEntry) -> bool {
     matches!((entry.entity_type, entry.form), (134 | 136 | 138 | 418, 0))
         || (matches!(entry.entity_type, 146 | 148)
             && (0..=FEM_RESULT_FORM_MAX).contains(&entry.form))
-}
-
-fn source_entity(sequence: u32) -> String {
-    format!("iges:entity:directory#{sequence}")
 }
 
 fn record_integer(record: Option<&ParameterRecord>, index: usize) -> Option<i64> {
@@ -154,25 +153,12 @@ fn record_has_token(record: Option<&ParameterRecord>, index: usize) -> bool {
     record.is_some_and(|record| record.token(index).is_some())
 }
 
-fn complete_count(
-    record: Option<&ParameterRecord>,
-    count_index: usize,
-    item_start: usize,
-    stride: usize,
-) -> Option<usize> {
-    let record = record?;
-    let count = usize::try_from(record.integer(count_index)?).ok()?;
-    let required = count.checked_mul(stride)?;
-    let end = item_start.checked_add(required)?;
-    (end <= record.parameter_end()).then_some(count)
-}
-
 fn entity_id(kind: &str, sequence: u32) -> String {
     format!("iges:fem:{kind}#D{sequence}")
 }
 
 fn resolved_id(resolved: Option<u32>) -> Option<String> {
-    resolved.map(source_entity)
+    resolved.map(directory_entity)
 }
 
 fn resolve_type(
@@ -187,20 +173,38 @@ fn resolve_type(
     resolved_id(resolver.resolve_type(source, index, raw_pointer, entity_type, forms))
 }
 
-fn resolve_note(
+fn resolve_named(
     resolver: &ParameterResolver<'_>,
     source: u32,
     index: usize,
     raw_pointer: Option<i64>,
+    label: ExpectationLabel,
+    accepts: impl FnOnce(&DirectoryEntry) -> bool,
 ) -> Option<String> {
     let raw_pointer = raw_pointer?;
     resolved_id(resolver.resolve(
         source,
         index,
         raw_pointer,
-        ReferenceExpectation::Named(ExpectationLabel::Type212GeneralNote),
-        |target| target.entity_type == 212 && FEM_NOTE_FORMS.contains(&target.form),
+        ReferenceExpectation::Named(label),
+        accepts,
     ))
+}
+
+fn resolve_note(
+    resolver: &ParameterResolver<'_>,
+    source: u32,
+    index: usize,
+    raw_pointer: Option<i64>,
+) -> Option<String> {
+    resolve_named(
+        resolver,
+        source,
+        index,
+        raw_pointer,
+        ExpectationLabel::Type212GeneralNote,
+        |target| target.entity_type == 212 && general_note_form_admitted(target.form),
+    )
 }
 
 fn resolve_transformation(
@@ -209,13 +213,14 @@ fn resolve_transformation(
     index: usize,
     raw_pointer: i64,
 ) -> Option<String> {
-    resolved_id(resolver.resolve(
+    resolve_named(
+        resolver,
         source,
         index,
-        raw_pointer,
-        ReferenceExpectation::Named(ExpectationLabel::Type124Transformation),
+        Some(raw_pointer),
+        ExpectationLabel::Type124Transformation,
         |target| target.entity_type == 124,
-    ))
+    )
 }
 
 fn node(
@@ -226,7 +231,7 @@ fn node(
     let sequence = entry.sequence;
     NativeFemEntity::Node {
         id: entity_id("node", sequence),
-        source_entity: source_entity(sequence),
+        source_entity: directory_entity(sequence),
         form: entry.form,
         node_number: entry.subscript,
         coordinates: [
@@ -250,14 +255,24 @@ fn finite_element(
     entry: &DirectoryEntry,
     record: Option<&ParameterRecord>,
     resolver: &ParameterResolver<'_>,
+    overdeclared: &mut OverdeclaredCounts,
 ) -> NativeFemEntity {
     let sequence = entry.sequence;
     let declared_node_count = record_integer(record, 2);
-    let count = complete_count(record, 2, 3, 1).filter(|count| {
-        count
-            .checked_add(3)
-            .is_some_and(|index| record_has_token(record, index))
-    });
+    let count = record
+        .and_then(|record| {
+            let parameter_end = record.parameter_end();
+            let available = parameter_end.checked_sub(3)?;
+            let has_element_type = available > 0 && record.string(parameter_end - 1).is_some();
+            let present = available - usize::from(has_element_type);
+            let declared = usize::try_from(record.integer(2)?).ok();
+            overdeclared.within(sequence, declared, present)
+        })
+        .filter(|count| {
+            count
+                .checked_add(3)
+                .is_some_and(|index| record_has_token(record, index))
+        });
     let nodes = if let Some(count) = count {
         (0..count)
             .map(|offset| {
@@ -278,7 +293,7 @@ fn finite_element(
     let element_type = count.and_then(|count| record_string(record, 3 + count));
     NativeFemEntity::FiniteElement {
         id: entity_id("element", sequence),
-        source_entity: source_entity(sequence),
+        source_entity: directory_entity(sequence),
         form: entry.form,
         element_number: entry.subscript,
         topology_type: record_integer(record, 1),
@@ -289,22 +304,37 @@ fn finite_element(
 }
 
 fn nodal_displacement_layout(
+    sequence: u32,
     record: Option<&ParameterRecord>,
+    overdeclared: &mut OverdeclaredCounts,
 ) -> Option<(usize, usize, usize, usize)> {
     let record = record?;
-    let case_count = usize::try_from(record.integer(1)?).ok()?;
-    let node_count_index = 2usize.checked_add(case_count)?;
-    let node_count = usize::try_from(record.integer(node_count_index)?).ok()?;
-    let start = node_count_index.checked_add(1)?;
+    let end = record.parameter_end();
+    let case_count = overdeclared.held(
+        sequence,
+        Some(record),
+        end,
+        CountedList::after(1, 1).whole(),
+    )?;
+    let mut cursor = record.cursor_within(2, end);
+    cursor.skip(case_count)?;
+    let node_count_index = cursor.pos();
     let stride = case_count.checked_mul(6)?.checked_add(2)?;
-    let end = start.checked_add(node_count.checked_mul(stride)?)?;
-    (end <= record.parameter_end()).then_some((case_count, node_count, start, stride))
+    let node_count = overdeclared.held(
+        sequence,
+        Some(record),
+        end,
+        CountedList::after(node_count_index, stride).whole(),
+    )?;
+    let start = node_count_index.checked_add(1)?;
+    Some((case_count, node_count, start, stride))
 }
 
 fn nodal_displacement_rotation(
     entry: &DirectoryEntry,
     record: Option<&ParameterRecord>,
     resolver: &ParameterResolver<'_>,
+    overdeclared: &mut OverdeclaredCounts,
 ) -> NativeFemEntity {
     let sequence = entry.sequence;
     let declared_case_count = record_integer(record, 1);
@@ -312,7 +342,7 @@ fn nodal_displacement_rotation(
         let case_count = usize::try_from(record.integer(1)?).ok()?;
         record.integer(2 + case_count)
     });
-    let layout = nodal_displacement_layout(record);
+    let layout = nodal_displacement_layout(sequence, record, overdeclared);
     let case_descriptions = if let Some((case_count, _, _, _)) = layout {
         (0..case_count)
             .map(|offset| {
@@ -365,7 +395,7 @@ fn nodal_displacement_rotation(
     };
     NativeFemEntity::NodalDisplacementRotation {
         id: entity_id("nodal-displacement-rotation", sequence),
-        source_entity: source_entity(sequence),
+        source_entity: directory_entity(sequence),
         form: entry.form,
         declared_case_count,
         case_descriptions,
@@ -389,25 +419,20 @@ fn nodal_results(
     entry: &DirectoryEntry,
     record: Option<&ParameterRecord>,
     resolver: &ParameterResolver<'_>,
+    overdeclared: &mut OverdeclaredCounts,
 ) -> Result<NativeFemEntity, CodecError> {
     let sequence = entry.sequence;
     let declared_value_count = record_integer(record, 4);
     let declared_node_count = record_integer(record, 5);
-    let layout = match (
-        declared_value_count.and_then(|value| usize::try_from(value).ok()),
-        declared_node_count.and_then(|value| usize::try_from(value).ok()),
-    ) {
-        (Some(value_count), Some(node_count)) => {
-            let stride = value_count.checked_add(2);
-            let start: usize = 6;
-            stride
-                .and_then(|stride| node_count.checked_mul(stride))
-                .and_then(|span| start.checked_add(span))
-                .filter(|end| record.is_some_and(|record| *end <= record.parameter_end()))
-                .and_then(|_| stride.map(|stride| (value_count, node_count, start, stride)))
-        }
-        _ => None,
-    };
+    let layout = declared_value_count
+        .and_then(|value| usize::try_from(value).ok())
+        .and_then(|value_count| {
+            let stride = value_count.checked_add(2)?;
+            let end = record?.parameter_end();
+            let node_count =
+                overdeclared.held(sequence, record, end, CountedList::after(5, stride).whole())?;
+            Some((value_count, node_count, 6usize, stride))
+        });
     let nodes = if let Some((value_count, node_count, start, stride)) = layout {
         (0..node_count)
             .map(|offset| -> Result<NativeFemNodeSample, CodecError> {
@@ -435,7 +460,7 @@ fn nodal_results(
     };
     Ok(NativeFemEntity::NodalResults {
         id: entity_id("nodal-results", sequence),
-        source_entity: source_entity(sequence),
+        source_entity: directory_entity(sequence),
         form: entry.form,
         analysis_case_number: entry.subscript,
         analysis_note: resolve_note(resolver, sequence, 1, record_integer(record, 1)),
@@ -448,36 +473,71 @@ fn nodal_results(
     })
 }
 
-fn element_results_layout(record: Option<&ParameterRecord>) -> Option<(usize, usize, usize)> {
+enum ElementItemStop {
+    Truncated,
+    Unreadable,
+}
+
+fn item_count(
+    record: &ParameterRecord,
+    cursor: &mut crate::parameter::TokenCursor<'_>,
+) -> Result<usize, ElementItemStop> {
+    if cursor.pos() >= record.parameter_end() {
+        return Err(ElementItemStop::Truncated);
+    }
+    cursor.count().ok_or(ElementItemStop::Unreadable)
+}
+
+fn element_results_layout(
+    sequence: u32,
+    record: Option<&ParameterRecord>,
+    overdeclared: &mut OverdeclaredCounts,
+) -> Option<(usize, usize, usize)> {
     let record = record?;
+    let end = record.parameter_end();
     let value_count = usize::try_from(record.integer(4)?).ok()?;
     let element_count = usize::try_from(record.integer(6)?).ok()?;
     let mut cursor = 7usize;
-    for _ in 0..element_count {
-        cursor = element_result_item_layout(record, cursor)?.4;
+    for completed in 0..element_count {
+        match element_result_item_layout(record, cursor) {
+            Ok((_, _, _, _, next)) => cursor = next,
+            Err(ElementItemStop::Truncated) => {
+                overdeclared.charge(
+                    sequence,
+                    OverdeclaredCount {
+                        declared: element_count,
+                        present: completed,
+                    },
+                );
+                return None;
+            }
+            Err(ElementItemStop::Unreadable) => return None,
+        }
     }
-    (cursor <= record.parameter_end()).then_some((value_count, element_count, 7))
+    (cursor <= end).then_some((value_count, element_count, 7))
 }
 
 fn element_result_item_layout(
     record: &ParameterRecord,
-    cursor: usize,
-) -> Option<(usize, usize, usize, usize, usize)> {
-    let report_location_count_index = cursor.checked_add(5)?;
-    let report_location_count =
-        usize::try_from(record.integer(report_location_count_index)?).ok()?;
-    let report_start = cursor.checked_add(6)?;
-    let value_count_index = report_start.checked_add(report_location_count)?;
-    let result_count = usize::try_from(record.integer(value_count_index)?).ok()?;
-    let next = value_count_index
-        .checked_add(1)?
-        .checked_add(result_count)?;
-    (next <= record.parameter_end()).then_some((
+    start: usize,
+) -> Result<(usize, usize, usize, usize, usize), ElementItemStop> {
+    let mut cursor = record.cursor_within(start, record.parameter_end());
+    cursor.skip(5).ok_or(ElementItemStop::Truncated)?;
+    let report_location_count = item_count(record, &mut cursor)?;
+    let report = cursor
+        .take(report_location_count)
+        .ok_or(ElementItemStop::Truncated)?;
+    let value_count_index = cursor.pos();
+    let result_count = item_count(record, &mut cursor)?;
+    cursor
+        .skip(result_count)
+        .ok_or(ElementItemStop::Truncated)?;
+    Ok((
         report_location_count,
-        report_start,
+        report.start,
         value_count_index,
         result_count,
-        next,
+        cursor.pos(),
     ))
 }
 
@@ -485,16 +545,17 @@ fn element_results(
     entry: &DirectoryEntry,
     record: Option<&ParameterRecord>,
     resolver: &ParameterResolver<'_>,
+    overdeclared: &mut OverdeclaredCounts,
 ) -> NativeFemEntity {
     let sequence = entry.sequence;
     let declared_value_count = record_integer(record, 4);
     let declared_element_count = record_integer(record, 6);
-    let layout = element_results_layout(record);
+    let layout = element_results_layout(sequence, record, overdeclared);
     let elements = if let Some((_, element_count, mut cursor)) = layout {
         let mut elements = Vec::new();
         for _ in 0..element_count {
             let Some((report_location_count, report_start, value_count_index, result_count, next)) =
-                record.and_then(|record| element_result_item_layout(record, cursor))
+                record.and_then(|record| element_result_item_layout(record, cursor).ok())
             else {
                 break;
             };
@@ -529,7 +590,7 @@ fn element_results(
     };
     NativeFemEntity::ElementResults {
         id: entity_id("element-results", sequence),
-        source_entity: source_entity(sequence),
+        source_entity: directory_entity(sequence),
         form: entry.form,
         analysis_case_number: entry.subscript,
         analysis_note: resolve_note(resolver, sequence, 1, record_integer(record, 1)),
@@ -547,28 +608,32 @@ fn nodal_load_constraint(
     entry: &DirectoryEntry,
     record: Option<&ParameterRecord>,
     resolver: &ParameterResolver<'_>,
+    overdeclared: &mut OverdeclaredCounts,
 ) -> Result<NativeFemEntity, CodecError> {
     let sequence = entry.sequence;
     let declared_case_count = record_integer(record, 1);
-    let case_references = if let Some(count) = complete_count(record, 1, 4, 1) {
+    let end = record.map_or(0, ParameterRecord::parameter_end);
+    let case_references = if let Some(count) = overdeclared.held(
+        sequence,
+        record,
+        end,
+        CountedList::after(1, 1).at(4).whole(),
+    ) {
         (0..count)
             .map(|offset| -> Result<Option<String>, CodecError> {
                 let index = 4 + offset;
-                let Some(raw_pointer) = record_integer(record, index) else {
-                    return Ok(None);
-                };
-                Ok(resolved_id(resolver.resolve(
+                Ok(resolve_named(
+                    resolver,
                     sequence,
                     index,
-                    raw_pointer,
-                    ReferenceExpectation::Named(
-                        ExpectationLabel::Type406Form11OrType212GeneralNote,
-                    ),
+                    record_integer(record, index),
+                    ExpectationLabel::Type406Form11OrType212GeneralNote,
                     |target| {
                         (target.entity_type == 406 && target.form == 11)
-                            || (target.entity_type == 212 && FEM_NOTE_FORMS.contains(&target.form))
+                            || (target.entity_type == 212
+                                && general_note_form_admitted(target.form))
                     },
-                )))
+                ))
             })
             .collect::<Result<Vec<_>, CodecError>>()?
     } else {
@@ -576,7 +641,7 @@ fn nodal_load_constraint(
     };
     Ok(NativeFemEntity::NodalLoadConstraint {
         id: entity_id("nodal-load-constraint", sequence),
-        source_entity: source_entity(sequence),
+        source_entity: directory_entity(sequence),
         form: entry.form,
         declared_case_count,
         load_constraint_type: record_integer(record, 2),

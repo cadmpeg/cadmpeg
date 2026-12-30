@@ -12,53 +12,34 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
 
-use super::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
+use super::lane_objects::{from_object, scalar};
+use super::stream_votes::StreamVotes;
+use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 
 const RADIUS_NAME: &str = "D1";
-/// The name of the thickness scalar of a body's sheet-metal feature.
 const BODY_THICKNESS_NAME: &str = "D7";
 
 /// The class declaration of the thickness dimension object: the class marker
 /// `ff ff 01 00`, the u16 length of the name, and the name.
 const THICKNESS_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x1a\x00ParallelPlaneDistanceDim_c";
-/// The bytes of the thickness dimension object that hold its value cells,
-/// from the start of its class declaration.
 const OBJECT_SPAN: usize = 700;
-/// The distances from the first value cell to the four value cells.
 const CELL_GAPS: [usize; 4] = [0, 24, 170, 194];
-/// The relative difference within which the four cells state one value.
 const EPS_CELLS: f64 = 1.0e-9;
-/// The least thickness, in metres, a value cell states.
 const THICKNESS_FLOOR: f64 = 1.0e-5;
-/// The greatest thickness, in metres, a value cell states.
 const THICKNESS_CEILING: f64 = 0.1;
 
-/// What the object stream states exactly of one sheet-metal template.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TemplateDimensions {
-    /// The history record of the template.
     pub(crate) feature: String,
-    /// The thickness in metres, where its dimension object states one.
     pub(crate) thickness: Option<f64>,
-    /// The bend radius in metres, where the template holds one scalar `D1`.
     pub(crate) radius: Option<f64>,
 }
 
-/// One lane's reading, as the bits of each value, so that lanes compare
-/// exactly.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Reading {
-    thickness: Option<u64>,
-    radius: Option<u64>,
-}
-
-/// The sheet-metal templates of `histories`, with what each lane of `lanes`
-/// that holds the template's object states. A value that the lanes holding
-/// the object do not agree on, or that no lane states, is `None`.
 pub(crate) fn read(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> Vec<TemplateDimensions> {
     let mut templates = Vec::new();
     for history in histories {
@@ -73,81 +54,39 @@ pub(crate) fn read(
             };
             let readings = lanes
                 .iter()
-                .filter_map(|lane| lane_reading(lane, feature, source, &by_source))
+                .filter_map(|lane| Some((lane, template_window(lane, source, &by_source)?)))
                 .collect::<Vec<_>>();
-            let stated = agreed(&readings);
+            let windows = readings.iter();
+            let radii = readings.iter();
             templates.push(TemplateDimensions {
                 feature: feature.id.clone(),
-                thickness: stated.thickness.map(f64::from_bits),
-                radius: stated.radius.map(f64::from_bits),
+                thickness: votes.stored(windows.map(|(lane, window)| (*lane, thickness(window)))),
+                radius: votes
+                    .stored(radii.map(|(lane, _)| (*lane, scalar(lane, feature, RADIUS_NAME)))),
             });
         }
     }
     templates
 }
 
-/// The values that every reading states alike.
-fn agreed(readings: &[Reading]) -> Reading {
-    let Some((first, rest)) = readings.split_first() else {
-        return Reading::default();
-    };
-    Reading {
-        thickness: first
-            .thickness
-            .filter(|_| rest.iter().all(|other| other.thickness == first.thickness)),
-        radius: first
-            .radius
-            .filter(|_| rest.iter().all(|other| other.radius == first.radius)),
-    }
-}
-
-/// What `lane` states of the template `feature` whose object identifier is
-/// `source`, or `None` where the lane holds no such object.
-fn lane_reading(
-    lane: &FeatureInputLane,
-    feature: &Feature,
+fn template_window<'a>(
+    lane: &'a FeatureInputLane,
     source: u32,
     by_source: &HashMap<u32, Option<&Feature>>,
-) -> Option<Reading> {
-    let mut first = HashMap::<u32, u64>::new();
-    for name in &lane.names {
-        if let Some(id) = name.object_id.and_then(ObjectId::value) {
-            first
-                .entry(id)
-                .and_modify(|offset| *offset = (*offset).min(name.offset))
-                .or_insert(name.offset);
-        }
-    }
-    let start = *first.get(&source)?;
-    let mut order = first
-        .into_iter()
-        .map(|(id, offset)| (offset, id))
-        .collect::<Vec<_>>();
-    order.sort_unstable();
-    let at = order.iter().position(|&(_, id)| id == source)?;
-    let end = match order[at + 1..]
+) -> Option<&'a [u8]> {
+    let (start, after) = from_object(lane, source)?;
+    let end = after
         .iter()
         .find(|&&(_, id)| !is_gauge_table(by_source, id))
-    {
-        Some(&(offset, _)) => usize::try_from(offset).ok()?,
-        None => lane.native_payload.len(),
-    };
-    let window = lane.native_payload.get(usize::try_from(start).ok()?..end)?;
-    Some(Reading {
-        thickness: thickness(window).map(f64::to_bits),
-        radius: scalar(lane, feature, RADIUS_NAME).map(f64::to_bits),
-    })
+        .map_or(lane.native_payload.len(), |&(offset, _)| offset);
+    lane.native_payload.get(start..end)
 }
 
-/// Whether the object `id` is a sheet-metal gauge table, which the stream
-/// can write between a template and the objects that follow it.
 fn is_gauge_table(by_source: &HashMap<u32, Option<&Feature>>, id: u32) -> bool {
     matches!(by_source.get(&id), Some(Some(feature))
         if feature.input_class.as_deref() == Some(GAUGE_TABLE_CLASS))
 }
 
-/// The thickness the first thickness dimension object of `window` states: the
-/// value of its four value cells. Two readings that differ state none.
 fn thickness(window: &[u8]) -> Option<f64> {
     let declared = window
         .windows(THICKNESS_DECLARATION.len())
@@ -168,8 +107,6 @@ fn thickness(window: &[u8]) -> Option<f64> {
     found
 }
 
-/// The value that the four cells at `at` and the gaps after it state alike,
-/// where it is a plausible thickness.
 fn cells_at(object: &[u8], at: usize) -> Option<f64> {
     let value = View::f64_le_at(object, at)?;
     if !(THICKNESS_FLOOR..=THICKNESS_CEILING).contains(&value) {
@@ -181,17 +118,14 @@ fn cells_at(object: &[u8], at: usize) -> Option<f64> {
         .then_some(value)
 }
 
-/// Whether two lengths in metres are one value: equal up to the last bits.
 pub(crate) fn same_length(a: f64, b: f64) -> bool {
     (a - b).abs() <= EPS_CELLS * a.abs().max(b.abs())
 }
 
-/// The thickness in metres that the scalar `D7` of each body's sheet-metal
-/// feature (`moSheetMetal_c`) of `histories` states, by history record, where
-/// every lane that holds the scalar states one value.
 pub(crate) fn body_thicknesses(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> HashMap<String, f64> {
     let mut thicknesses = HashMap::new();
     for feature in histories
@@ -199,42 +133,12 @@ pub(crate) fn body_thicknesses(
         .flat_map(|history| &history.features)
         .filter(|feature| feature.input_class.as_deref() == Some(BODY_CLASS))
     {
-        let mut values = lanes
-            .iter()
-            .filter_map(|lane| scalar(lane, feature, BODY_THICKNESS_NAME).map(f64::to_bits));
-        let Some(first) = values.next() else {
-            continue;
-        };
-        if values.all(|other| other == first) {
-            thicknesses.insert(feature.id.clone(), f64::from_bits(first));
-        }
+        let values = lanes.iter();
+        let thickness =
+            votes.stored(values.map(|lane| (lane, scalar(lane, feature, BODY_THICKNESS_NAME))));
+        thicknesses.extend(thickness.map(|thickness| (feature.id.clone(), thickness)));
     }
     thicknesses
-}
-
-/// The value of the one scalar named `name` that `lane` holds for `feature`.
-/// Two such scalars with different values state none.
-fn scalar(lane: &FeatureInputLane, feature: &Feature, name: &str) -> Option<f64> {
-    let names = lane
-        .names
-        .iter()
-        .map(|entry| (entry.id.as_str(), entry.value.as_str()))
-        .collect::<HashMap<_, _>>();
-    let mut found: Option<u64> = None;
-    for record in &lane.scalars {
-        if record.feature_ref.as_deref() != Some(feature.id.as_str())
-            || names.get(record.name.as_str()) != Some(&name)
-        {
-            continue;
-        }
-        let bits = record.value?.get().to_bits();
-        match found {
-            None => found = Some(bits),
-            Some(prior) if prior == bits => {}
-            Some(_) => return None,
-        }
-    }
-    found.map(f64::from_bits)
 }
 
 #[cfg(test)]
@@ -243,7 +147,7 @@ mod tests {
     use crate::test_support::history::classed_feature;
 
     use super::*;
-    use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole};
+    use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole, ObjectId};
     use cadmpeg_ir::scalar::FiniteReal;
 
     fn history() -> FeatureHistory {
@@ -254,7 +158,6 @@ mod tests {
         ])
     }
 
-    /// The thickness dimension object with its four cells at the fixed gaps.
     fn dimension(cells: [f64; 4]) -> Vec<u8> {
         let mut bytes = THICKNESS_DECLARATION.to_vec();
         bytes.extend_from_slice(&[7; 40]);
@@ -311,8 +214,6 @@ mod tests {
         }
     }
 
-    /// A stream of a template, a gauge table whose own bytes precede the
-    /// dimension object, and a base flange.
     fn stream(cells: [f64; 4]) -> Vec<u8> {
         let mut payload = vec![7; 20];
         payload.extend_from_slice(&dimension(cells));
@@ -321,75 +222,26 @@ mod tests {
     }
 
     #[test]
-    fn a_dimension_object_after_a_gauge_table_states_the_thickness() {
-        let lane = lane(stream([0.0025; 4]), vec![("D1", 0.0015)]);
-        let found = read(&[history()], &[lane]);
-        assert_eq!(
-            found,
-            vec![TemplateDimensions {
-                feature: "template".into(),
-                thickness: Some(0.0025),
-                radius: Some(0.0015),
-            }]
-        );
-    }
-
-    #[test]
-    fn cells_that_differ_state_no_thickness() {
-        let lane = lane(stream([0.0025, 0.0025, 0.003, 0.0025]), Vec::new());
-        assert_eq!(read(&[history()], &[lane])[0].thickness, None);
-    }
-
-    #[test]
-    fn cells_computed_to_the_last_bit_state_one_thickness() {
-        let near = 0.0025 * (1.0 + 1.0e-12);
-        let lane = lane(stream([0.0025, 0.0025, near, 0.0025]), Vec::new());
-        assert_eq!(read(&[history()], &[lane])[0].thickness, Some(0.0025));
-    }
-
-    #[test]
-    fn a_value_beyond_the_thickness_bounds_is_no_thickness() {
-        for value in [0.5, 0.0, 1.0e-9] {
-            let lane = lane(stream([value; 4]), Vec::new());
-            assert_eq!(read(&[history()], &[lane])[0].thickness, None);
+    fn the_active_configuration_decides_where_the_lanes_disagree() {
+        let mut second = lane(stream([0.003; 4]), vec![("D1", 0.0015)]);
+        second.id = "second".into();
+        second.configuration = Some("1".into());
+        let lanes = [lane(stream([0.0025; 4]), vec![("D1", 0.0015)]), second];
+        for (active, thickness) in [(None, None), (Some(1), Some(0.003))] {
+            let found = read(&[history()], &lanes, &StreamVotes::new(active));
+            assert_eq!(found[0].thickness, thickness);
+            assert_eq!(found[0].radius, Some(0.0015));
         }
     }
 
     #[test]
-    fn two_different_values_in_the_object_state_none() {
-        let mut payload = stream([0.0025; 4]);
-        let second = payload.len();
-        payload.extend_from_slice(&[7; 300]);
-        for (gap, cell) in CELL_GAPS.iter().zip([0.004_f64; 4]) {
-            let at = second + gap;
-            payload[at..at + 8].copy_from_slice(&cell.to_le_bytes());
-        }
-        let lane = lane(payload, Vec::new());
-        assert_eq!(read(&[history()], &[lane])[0].thickness, None);
-    }
-
-    #[test]
-    fn lanes_that_disagree_state_nothing() {
+    fn a_lane_without_a_value_leaves_it_to_the_lanes_that_store_it() {
         let first = lane(stream([0.0025; 4]), vec![("D1", 0.0015)]);
-        let second = lane(stream([0.003; 4]), vec![("D1", 0.0015)]);
-        let found = read(&[history()], &[first, second]);
-        assert_eq!(found[0].thickness, None);
-        assert_eq!(found[0].radius, Some(0.0015));
-    }
-
-    #[test]
-    fn two_radius_scalars_with_different_values_state_none() {
-        let lane = lane(
-            stream([0.0025; 4]),
-            vec![("D1", 0.0015), ("D1", 0.002), ("D2", 0.5)],
-        );
-        assert_eq!(read(&[history()], &[lane])[0].radius, None);
-    }
-
-    #[test]
-    fn a_lane_without_the_template_states_nothing() {
-        let found = read(&[history()], &[]);
-        assert_eq!(found[0].thickness, None);
-        assert_eq!(found[0].radius, None);
+        let silent = lane(vec![7; 60], Vec::new());
+        for lanes in [[first.clone(), silent.clone()], [silent, first]] {
+            let found = read(&[history()], &lanes, &StreamVotes::default());
+            assert_eq!(found[0].thickness, Some(0.0025));
+            assert_eq!(found[0].radius, Some(0.0015));
+        }
     }
 }

@@ -21,7 +21,6 @@ use crate::container::{AlibreContainer, SAB_STREAM};
 use crate::decode::decode_kernel_stream;
 use crate::dialect::kernel_stream;
 
-/// Every committed part and its save format word, `100 * major + minor`.
 const SAVE_FORMAT_33_PARTS: [&str; 28] = [
     "P01a.AD_PRT",
     "P03a.AD_PRT",
@@ -53,7 +52,6 @@ const SAVE_FORMAT_33_PARTS: [&str; 28] = [
     "varfillet_revolve.AD_PRT",
 ];
 
-/// Assemblies of the corpus. Their components are the parts above.
 const ASSEMBLIES: [&str; 16] = [
     "M01a.AD_ASM",
     "M02a.AD_ASM",
@@ -161,7 +159,7 @@ fn every_part_frames_to_its_terminator_and_closes_its_shells() {
         let kernel = kernel_stream(sab.window()).unwrap();
         let solved = frame_solved(&ctx, sab.window(), kernel.records_at, &kernel.header).unwrap();
         assert_eq!(solved.end, PartitionEnd::Closed, "{name}: terminator");
-        let (brep, _) = decode_kernel_stream(&ctx, sab.window(), &kernel).unwrap();
+        let (brep, _, _) = decode_kernel_stream(&ctx, sab.window(), &kernel).unwrap();
         assert!(brep.unknowns.is_empty(), "{name}: retained records");
         assert!(brep.withheld.is_empty(), "{name}: withheld records");
         assert_eq!(brep.stats.missing_face_surfaces(), 0, "{name}");
@@ -175,6 +173,36 @@ fn every_part_frames_to_its_terminator_and_closes_its_shells() {
     }
 }
 
+#[test]
+fn decode_kernel_stream_reports_unread_tail_loss_on_truncated_sab() {
+    let mut bytes = Vec::from(cadmpeg_asm::acis_header::MAGIC.as_slice());
+    for value in [21_800_u32, 0, 2, 0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in ["ACIS", "218.0 synthetic", "Synthetic"] {
+        bytes.push(0x07);
+        bytes.push(u8::try_from(value.len()).expect("short string"));
+        bytes.extend_from_slice(value.as_bytes());
+    }
+    for value in [10.0_f64, 1.0e-6, 1.0e-10] {
+        bytes.push(0x06);
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(b"\x0d\x04body\x0c");
+    bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+    bytes.push(0x11);
+    bytes.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+    let kernel = kernel_stream(&bytes).expect("kernel header");
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let (_, _, unread_tail) = decode_kernel_stream(&ctx, &bytes, &kernel).unwrap();
+    assert!(
+        unread_tail.is_some_and(|msg| msg.contains("truncated")),
+        "expected unread tail loss mentioning truncation"
+    );
+}
+
 fn measured_value(quantity: Option<&Quantity<cadmpeg_measure::value::Scalar>>) -> (f64, f64) {
     match quantity.expect("a stated quantity") {
         Quantity::Measured(measured) => {
@@ -184,7 +212,6 @@ fn measured_value(quantity: Option<&Quantity<cadmpeg_measure::value::Scalar>>) -
     }
 }
 
-/// The parts of simple shape: volume and area follow from the design values.
 #[test]
 fn simple_parts_have_the_volume_and_area_of_their_design_values() {
     let box_volume = 2.0 * BOX_HALF_X * 2.0 * BOX_HALF_Y * BOX_HEIGHT;

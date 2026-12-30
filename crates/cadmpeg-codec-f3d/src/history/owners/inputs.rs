@@ -2,31 +2,32 @@
 //! The features that a feature consumes: the one before it in its history, and
 //! those that its operands name.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_ir::design::ids::SketchId;
 
 use super::Owned;
-use crate::design::datum::work_point_input_history_state_id;
+use crate::design::datum::{entity_scopes::EntityScopes, work_point_input_history_state_id};
 use crate::design::sketches::Sketches;
 use crate::history::scope_graph::{ScopeHistoryGraph, ScopeHistoryPredecessor};
-use crate::ids::native_stream;
-use crate::native::F3dNative;
 use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::swept_selection::DesignSelectedProfile;
-use crate::records::feature::work_geometry::{DesignWorkPointInput, DesignWorkPointInputCarrier};
-use crate::records::topology::entity_selection::DesignEntitySelectionOperand;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignSelectedProfile;
+use cadmpeg_f3d_native::records::feature::work_geometry::{
+    DesignWorkPointInput, DesignWorkPointInputCarrier,
+};
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand;
 
-/// The features of a document by the records that name them.
 struct Index<'a> {
-    scopes: HashMap<(&'a str, u32), (usize, &'a DesignParameterScope)>,
-    /// By the entity id of the sketch.
-    placements: HashMap<(&'a str, u64), usize>,
-    sketches: HashMap<&'a SketchId, usize>,
-    /// The sketch that holds a point, by the record of the point.
-    points: HashMap<&'a str, usize>,
+    scopes: FastMap<(&'a str, u32), (usize, &'a DesignParameterScope)>,
+    placements: FastMap<(&'a str, u64), usize>,
+    sketches: FastMap<&'a SketchId, usize>,
+    points: FastMap<&'a str, usize>,
+    entity_scopes: EntityScopes,
 }
 
 impl<'a> Index<'a> {
@@ -35,7 +36,7 @@ impl<'a> Index<'a> {
             .iter()
             .enumerate()
             .filter_map(|(position, feature)| Some((feature.placed.as_ref()?, position)))
-            .collect::<HashMap<_, _>>();
+            .collect::<FastMap<_, _>>();
         let spatial = native
             .design_sketch_placements
             .iter()
@@ -43,7 +44,7 @@ impl<'a> Index<'a> {
                 let position = *sketches.get(&neutral_sketch_id(placement))?;
                 Some((neutral_spatial_sketch_id(placement), position))
             })
-            .collect::<HashMap<_, _>>();
+            .collect::<FastMap<_, _>>();
         let planar = drawn.entities.iter().filter_map(|entity| {
             let position = *sketches.get(&entity.sketch)?;
             Some((entity.native_ref.as_deref()?, position))
@@ -80,6 +81,7 @@ impl<'a> Index<'a> {
             placements,
             sketches,
             points,
+            entity_scopes: EntityScopes::new(&native.design_parameter_scopes),
         }
     }
 
@@ -87,8 +89,6 @@ impl<'a> Index<'a> {
         Some(self.scopes.get(&(stream, record))?.0)
     }
 
-    /// The feature that an entity selection of a feature of `kind` names: a
-    /// sketch by a part of it, the seed of a pattern, or a work plane.
     fn selected(
         &self,
         stream: &str,
@@ -101,21 +101,14 @@ impl<'a> Index<'a> {
                 .get(&(stream, selection.primary_identity))
                 .copied();
         };
-        let identity = u32::try_from(identity).ok()?;
-        let seed = self
-            .scopes
-            .get(&(stream, identity))
-            .filter(|(_, seed)| pattern(kind) && seed.history_state_id().is_some());
-        let plane = || {
-            self.scopes
-                .get(&(stream, identity.checked_add(1)?))
-                .filter(|(_, plane)| plane.kind() == DesignFeatureKind::WorkPlane)
-        };
-        Some(seed.or_else(plane)?.0)
+        let seed = u32::try_from(identity)
+            .ok()
+            .and_then(|identity| self.scopes.get(&(stream, identity)))
+            .filter(|(_, seed)| pattern(kind) && seed.history_state_id().is_some())
+            .map(|(position, _)| *position);
+        seed.or_else(|| self.scope(stream, self.entity_scopes.work_plane(stream, identity)?))
     }
 
-    /// The feature that an input of a construction point of `scope`, or the
-    /// place of a hole, names by its record.
     fn carried(&self, stream: &str, input: &DesignWorkPointInput) -> Option<usize> {
         match input.carrier()? {
             DesignWorkPointInputCarrier::SketchPoint { selection } => {
@@ -143,7 +136,6 @@ fn pattern(kind: &DesignFeatureKind) -> bool {
     )
 }
 
-/// Whether a feature of `kind` names whole bodies of its input state.
 fn takes_bodies(kind: &DesignFeatureKind) -> bool {
     pattern(kind)
         || matches!(
@@ -155,8 +147,6 @@ fn takes_bodies(kind: &DesignFeatureKind) -> bool {
         )
 }
 
-/// The feature of each parameter that an expression names, with the feature
-/// of the parameter that has the expression.
 fn expressions(
     parameters: &[crate::design::parameters::Parameter],
     features: &[Owned],
@@ -165,14 +155,14 @@ fn expressions(
         .iter()
         .enumerate()
         .map(|(position, feature)| (&feature.id, position))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let owners = parameters
         .iter()
         .filter_map(|parameter| {
             let feature = *features.get(parameter.owner.feature()?)?;
             Some((&parameter.id, feature))
         })
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     parameters
         .iter()
         .filter_map(|parameter| Some((*owners.get(&parameter.id)?, &parameter.dependencies)))
@@ -186,12 +176,12 @@ fn expressions(
         .collect()
 }
 
-/// The positions of the features that each of `features` consumes.
 pub(super) fn read(
     native: &F3dNative,
     sketches: &Sketches,
     features: &[Owned],
     parameters: &[crate::design::parameters::Parameter],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<BTreeSet<usize>>, CodecError> {
     let index = Index::new(native, sketches, features);
     let history = ScopeHistoryGraph::new(
@@ -202,6 +192,7 @@ pub(super) fn read(
             operands: &native.design_edge_operands,
             recipes: &native.construction_recipes,
             tags: &native.persistent_subentity_tags,
+            primary_brep: None,
         },
         &native.design_component_naming_spaces,
         &native.asm_histories,
@@ -212,15 +203,24 @@ pub(super) fn read(
         .entities
         .iter()
         .map(|entity| (entity.id(), &entity.sketch))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let mut consumed = vec![BTreeSet::new(); features.len()];
     let feature =
         |scope: &DesignParameterScope| index.scope(native_stream(&scope.id)?, scope.record_index);
     let held = |scope: &DesignParameterScope| feature(scope).is_some();
     for (&(stream, _), &(position, scope)) in &index.scopes {
         let consumed = &mut consumed[position];
-        if let ScopeHistoryPredecessor::Scope(before) = history.predecessor(scope, held)? {
-            consumed.extend(feature(before));
+        match history.predecessor(scope, held)? {
+            ScopeHistoryPredecessor::Scope(before) => {
+                consumed.extend(feature(before));
+            }
+            ScopeHistoryPredecessor::Cyclic => {
+                losses.push(crate::loss::F3dLossCode::HistoryStateUnread.note(format!(
+                    "Scope {} has a cyclic history-state dependency; its preceding feature is left unresolved.",
+                    scope.id
+                )));
+            }
+            ScopeHistoryPredecessor::None | ScopeHistoryPredecessor::Ambiguous => {}
         }
         if let Some(point) = scope.work_point_construction() {
             for input in point.rule.inputs() {
@@ -288,6 +288,7 @@ pub(super) fn read(
                 .collect(),
             Some(
                 DesignSelectedProfile::SpatialEntities(_)
+                | DesignSelectedProfile::SpatialPieces(_)
                 | DesignSelectedProfile::WithinSpatialSketch(_),
             )
             | None => Vec::new(),
@@ -333,4 +334,54 @@ pub(super) fn read(
         consumed.remove(&position);
     }
     Ok(consumed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cyclic_scope_history_dependency_emits_loss_without_failing_decode() {
+        let scope = |record_index: u32, current: i64, previous: i64| {
+            let mut scope = DesignParameterScope::try_empty(
+                &format!("f3d:stream:design-parameter-scope#{record_index}"),
+                DesignFeatureKind::Extrude,
+                record_index,
+            )
+            .unwrap();
+            scope
+                .try_edit(|draft| {
+                    draft.history_state_id = Some(current);
+                    draft.previous_history_state_id = Some(previous);
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+            scope
+        };
+        let native = F3dNative {
+            design_parameter_scopes: vec![scope(1, 5, 7), scope(2, 7, 5), scope(3, 9, 7)],
+            ..F3dNative::default()
+        };
+        let feature = Owned {
+            scope: 2,
+            id: cadmpeg_ir::design::ids::FeatureId::mint("f3d:stream:feature#3").unwrap(),
+            owner: None,
+            outputs: Vec::new(),
+            placed: None,
+            sketch: None,
+            partial: false,
+            consumed: None,
+            recorded: Vec::new(),
+            stated: false,
+            changes_history: true,
+        };
+        let mut losses = Vec::new();
+        let consumed = read(&native, &Sketches::default(), &[feature], &[], &mut losses)
+            .expect("cycle must not fail decode");
+        assert_eq!(consumed.len(), 1);
+        assert!(losses.iter().any(|loss| {
+            loss.code == crate::loss::F3dLossCode::HistoryStateUnread.kind()
+                && loss.message.contains("cyclic history-state dependency")
+        }));
+    }
 }

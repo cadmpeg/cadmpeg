@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    ConstructionInput, FrameValue, InputReference, PostStep, Relation, ScalarDimension, Subject,
+    ConstructionInput, InputReference, PostStep, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ContainerId, SketchEntityId};
@@ -15,11 +15,12 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, Planar, PlanarCurve, Sketch, SketchConstraint, SketchEntity,
     SketchPlane, SolveState,
 };
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity, SketchRegion};
+use cadmpeg_ir::design::selection::{Anchor, Picks, PrincipalEntity, SketchRegion};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use self::constraints::{Constraint, Selector};
 use super::parameters::Parameters;
@@ -54,61 +55,40 @@ pub(super) struct SketchPlan {
     constraints: Vec<Constraint>,
 }
 
-fn refuse(reason: impl Into<String>) -> CodecError {
-    unsupported(format!("sketch: {}", reason.into()))
+const INFINITE_LINE_REACH_MM: f64 = 50.0;
+
+fn segment_of(through: FinitePoint2, direction: UnitVector2) -> Option<[FinitePoint2; 2]> {
+    let (at, [du, dv]) = (through.get(), direction.get());
+    let end = |reach: f64| {
+        FinitePoint2::new(Point2 {
+            u: at.u + reach * du,
+            v: at.v + reach * dv,
+        })
+    };
+    Some([end(-INFINITE_LINE_REACH_MM)?, end(INFINITE_LINE_REACH_MM)?])
 }
 
-fn frame_transform(frame: &FrameValue) -> Result<Transform, CodecError> {
-    let origin = frame.origin.get();
-    let x = frame.x_axis.as_raw();
-    let y = frame.y_axis.as_raw();
-    let z = frame.z_axis.as_raw();
-    Transform::affine([
-        [x.x, y.x, z.x, origin.x],
-        [x.y, y.y, z.y, origin.y],
-        [x.z, y.z, z.z, origin.z],
-    ])
-    .filter(Transform::is_proper_rigid)
-    .ok_or_else(|| refuse("placement is not a proper rigid frame"))
+fn refuse(reason: impl Into<String>) -> CodecError {
+    unsupported(format!("sketch: {}", reason.into()))
 }
 
 fn xy_support(input: &ConstructionInput, owner: Option<&ContainerId>) -> bool {
     let Some(role) = &input.role else {
         return false;
     };
-    if role.subject != Subject::Whole
-        || !matches!(role.relation, Relation::Coincident | Relation::Offset)
-        || input.reversed == Some(true)
-    {
-        return false;
-    }
-    match (&input.reference, &role.relation, &input.value) {
-        (Some(InputReference::Picks(selection)), Relation::Coincident, None)
-        | (
-            Some(InputReference::Picks(selection)),
-            Relation::Offset,
-            Some(ScalarDimension::Length(Dimension::Literal(_))),
-        ) => {
-            if !matches!(&selection.at, Anchor::Input | Anchor::Current) {
-                return false;
-            }
-            let Picks::Named(picks) = &selection.picks else {
-                return false;
-            };
-            let [pick] = picks.as_slice() else {
-                return false;
-            };
-            pick.context.is_none()
-                && pick.domain.is_none()
-                && matches!(
-                    &pick.target,
-                    PickTarget::Principal {
-                        entity: PrincipalEntity::XyPlane, container
-                    } if container.is_none() || container.as_ref() == owner
-                )
+    let placed = match (&role.relation, &input.value) {
+        (Relation::Coincident, None)
+        | (Relation::Offset, Some(ScalarDimension::Length(Dimension::Literal(_)))) => {
+            role.subject == Subject::Whole && input.reversed != Some(true)
         }
         _ => false,
-    }
+    };
+    placed
+        && matches!(
+            input.principal(),
+            Some((PrincipalEntity::XyPlane, container))
+                if container.is_none() || container == owner
+        )
 }
 
 fn literal_step(step: &PostStep) -> bool {
@@ -157,7 +137,10 @@ fn sketch_frame(
     if !frame.is_orthonormal(&ir.tolerances) {
         return Err(refuse("plane frame is not orthonormal"));
     }
-    let desired = frame_transform(frame)?;
+    let desired = frame.to_transform();
+    if !desired.is_proper_rigid() {
+        return Err(refuse("placement is not a proper rigid frame"));
+    }
     if matches!(
         sketch.solve.state,
         Some(SolveState::Over | SolveState::Inconsistent | SolveState::Native(_))
@@ -285,8 +268,19 @@ pub(super) fn lower(
             role_points.push(entity);
             continue;
         }
-        let construction = entity.construction == Some(true);
-        let item = match curve {
+        let segment = match curve {
+            PlanarCurve::InfiniteLine { through, direction } => segment_of(*through, *direction)
+                .filter(|[start, end]| start != end)
+                .map(|[start, end]| PlanarCurve::Line { start, end }),
+            _ => None,
+        };
+        if segment.is_some() {
+            losses.push(FreecadLossCode::WriterLineLengthAssumed.note(format!(
+                "FCStd export writes the infinite sketch line {id} as a construction line; the source states no length for it"
+            )));
+        }
+        let construction = entity.construction == Some(true) || segment.is_some();
+        let item = match segment.as_ref().unwrap_or(curve) {
             PlanarCurve::Line { start, end } if start != end => Curve::Line {
                 start: *start,
                 end: *end,
@@ -329,18 +323,29 @@ pub(super) fn lower(
         );
     }
     let mut joins = Vec::new();
+    let linear = ir.tolerances.linear.get();
     for point in role_points {
+        let EntityDefinition::Free(PlanarCurve::Point(position_value)) = &point.definition else {
+            continue;
+        };
+        let point_at = position_value.get();
         let mut selected = BTreeSet::new();
         for role in &point.roles {
             let target = selectors
                 .get(&role.of)
                 .ok_or_else(|| refuse(format!("unresolved role target {}", role.of)))?;
-            let position = match (target.curve(&geometry), &role.role) {
-                (Some(Curve::Line { .. }), DefiningRole::Start) => 1,
-                (Some(Curve::Line { .. }), DefiningRole::End) => 2,
-                (Some(Curve::Circle { .. }), DefiningRole::Center) => 3,
+            let (position, expected) = match (target.curve(&geometry), &role.role) {
+                (Some(Curve::Line { start, .. }), DefiningRole::Start) => (1, start.get()),
+                (Some(Curve::Line { end, .. }), DefiningRole::End) => (2, end.get()),
+                (Some(Curve::Circle { center, .. }), DefiningRole::Center) => (3, center.get()),
                 _ => return Err(refuse(format!("invalid point role on {}", point.id))),
             };
+            if (point_at.u - expected.u).hypot(point_at.v - expected.v) > linear {
+                losses.push(crate::loss::FreecadLossCode::WriterRecordOmitted.note(format!(
+                    "FCStd export moves {} onto its curve endpoint: defining role position differs from its curve endpoint",
+                    point.id
+                )));
+            }
             selected.insert(Selector {
                 position,
                 ..*target
@@ -356,16 +361,21 @@ pub(super) fn lower(
                 .map(|other| Constraint::coincident(first, other)),
         );
     }
-    let mut lowered_constraints = members
-        .constraints
-        .into_iter()
-        .map(|record| {
-            if record.native_ref.is_some() {
-                dropped(losses, record.id.as_str(), "constraint native reference");
+    let mut lowered_constraints = Vec::new();
+    for record in members.constraints {
+        match constraints::lower(record, parameters, &selectors, &geometry) {
+            Ok(constraint) => {
+                if record.native_ref.is_some() {
+                    dropped(losses, record.id.as_str(), "constraint native reference");
+                }
+                lowered_constraints.push(constraint);
             }
-            constraints::lower(record, parameters, &selectors, &geometry)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+            Err(CodecError::NotImplemented(reason)) => {
+                dropped(losses, record.id.as_str(), &reason);
+            }
+            Err(error) => return Err(error),
+        }
+    }
     lowered_constraints.extend(joins);
     Ok(SketchPlan {
         placement,
@@ -558,5 +568,70 @@ impl SketchPlan {
             .collect::<Vec<_>>();
         expressions(builder, name, &bindings)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::ops::sketch::DefiningRole;
+    use cadmpeg_ir::scalar::UnitVector3;
+    use cadmpeg_test_support::design;
+
+    #[test]
+    fn drifted_defining_role_keeps_join_and_reports_move() {
+        let mut ir = design::cube();
+        let frame = design::frame(UnitVector3::Z_AXIS);
+        design::push_sketch(
+            &mut ir,
+            "Drifted",
+            frame,
+            vec![
+                design::line([0.0, 0.0], [10.0, 0.0]),
+                design::line([10.0, 0.0], [10.0, 10.0]),
+                design::line([10.0, 10.0], [0.0, 10.0]),
+                design::line([0.0, 10.0], [0.0, 0.0]),
+            ],
+        );
+        // Point lies 1.0 mm away from line 0 start (0, 0) and line 3 end (0, 0).
+        design::push_defining_point(
+            &mut ir,
+            "Drifted",
+            "corner",
+            [1.0, 0.0],
+            &[
+                ("Drifted-0", DefiningRole::Start),
+                ("Drifted-3", DefiningRole::End),
+            ],
+        );
+        let sketch = &ir.design.sketches[0];
+        let entities: Vec<_> = ir
+            .design
+            .sketch_entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch.id)
+            .collect();
+        let members = Members {
+            entities,
+            constraints: Vec::new(),
+        };
+        let parameters =
+            Parameters::lower(&[], &ir.design.scopes[0].definition, &mut Vec::new()).unwrap();
+        let mut losses = Vec::new();
+        let plan = lower(&ir, sketch, members, None, &parameters, None, &mut losses)
+            .expect("drifted defining role keeps sketch valid");
+        assert_eq!(
+            plan.constraints.len(),
+            1,
+            "expected coincident join constraint to remain"
+        );
+        assert!(
+            losses.iter().any(|loss| {
+                loss.message.contains("FCStd export moves")
+                    && loss.message.contains("synthetic:test:sketch-entity#corner")
+                    && !loss.message.contains("omits")
+            }),
+            "expected move loss note without 'omits', got {losses:#?}"
+        );
     }
 }

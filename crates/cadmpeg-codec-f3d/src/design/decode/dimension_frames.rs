@@ -3,22 +3,32 @@
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::property_block::PropertyBlock;
 use crate::container::ContainerScan;
 use crate::design::construction_recipe_family_name_len;
 use crate::design::decode::meta::{
-    asset_settings_registration, decode_types, stream_types_by_class_tag, AssetSettingsRegistration,
+    asset_settings_registration, decode_types, metadata_for_bulk_stream,
+    scan_cached_primary_frames, stream_types_by_class_tag, AssetSettingsRegistration,
+    CachedDesignPrimaryFrame,
 };
 use crate::design::decode::scopes::position::has_no_references;
+use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::text::design_record_id;
-use crate::ids::native_stream;
 use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
 use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
 use crate::layout::grouped_recipe_reference_prefix as grouped_recipe;
-use crate::metastream::{indexed_record_offsets, next_indexed_record_offset};
-use crate::records::{
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::View;
+use cadmpeg_core::error::readable;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
     dimensions::{
         DesignDimensionAnnotationFrame, DesignDimensionAnnotationOperand, DesignDimensionLocus,
@@ -36,27 +46,18 @@ use crate::records::{
     sketch_placement::DesignSketchPlacement,
     topology::edge_identity::DesignEdgeOperand,
 };
-use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::ops::Range;
 
-/// The record indices that the null locus of a dimension frame names in one
-/// stream: record 0, and the record that the stream's type table registers as
-/// `AssetSettings`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NullLocus(AssetSettingsRegistration);
 
 impl NullLocus {
-    /// The null locus of the design `BulkStream` `bulk_entry_name`.
     fn of_stream(scan: &ContainerScan, bulk_entry_name: &str) -> Self {
         Self(asset_settings_registration(scan, bulk_entry_name))
     }
 
-    /// Whether a frame operand that stores `index` is the null locus, where
-    /// `geometry_indices` holds the typed sketch geometry of the stream.
     pub(crate) fn names(self, index: u32, geometry_indices: &HashSet<u32>) -> bool {
         index == 0
             || (self.0 == AssetSettingsRegistration::Record(index)
@@ -64,8 +65,6 @@ impl NullLocus {
     }
 }
 
-/// The records that the operands of a dimension annotation frame in one stream
-/// may name.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FrameReferences<'a> {
     pub(crate) geometry_indices: &'a HashSet<u32>,
@@ -73,9 +72,6 @@ pub(crate) struct FrameReferences<'a> {
     pub(crate) null_locus: NullLocus,
 }
 
-/// Record slices every dimension-record decode pass reads: the container scan
-/// plus the parameter, owner, companion, scope, record-header, and sketch
-/// geometry tables that locate each dimension's owning companion and geometry.
 pub(crate) struct DimensionDecodeInputs<'a> {
     pub(crate) scan: &'a ContainerScan<'a>,
     pub(crate) placements: &'a [DesignSketchPlacement],
@@ -156,8 +152,6 @@ fn sketch_entity_indices(entities: &[DesignEntityHeader]) -> HashMap<&str, HashS
     indices
 }
 
-/// Decode the indexed record that directly contains each construction recipe
-/// owned by a dimensional parameter companion.
 pub(crate) fn decode_dimension_recipe_records(
     scan: &ContainerScan,
     parameters: &[DesignParameter],
@@ -196,6 +190,7 @@ pub(crate) fn decode_dimension_recipe_records(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
+        let offsets = scan.design_record_offsets(&entry.name)?;
         let Some(payload) = companion.payload() else {
             continue;
         };
@@ -217,34 +212,23 @@ pub(crate) fn decode_dimension_recipe_records(
                 continue;
             };
             let Some((at, class_tag, record_index, record_end)) =
-                indexed_record_containing(bytes, start, end, recipe_offset)
+                indexed_record_containing(bytes, &offsets, start, end, recipe_offset)
             else {
                 continue;
             };
-            let Some(program_offset) = recipe_offset
-                .checked_add(construction_recipe_family_name_len(recipe.kind))
-                .filter(|offset| *offset < record_end)
-            else {
-                continue;
-            };
-            let Some((prefix_offset, prefix_bytes)) = recipe_record_prefix(
+            let Some(envelope) = recipe_envelope(
                 bytes,
                 at,
                 recipe_offset,
                 construction_recipe_family_name_len(recipe.kind),
+                record_end,
+                usize::MAX,
             ) else {
                 continue;
             };
-            let Ok(prefix_offset) = u64::try_from(prefix_offset) else {
-                continue;
-            };
-            let references = decode_recipe_references(prefix_bytes, prefix_offset);
-            let Some(program) = contiguous_i32_program(bytes, program_offset, record_end) else {
-                continue;
-            };
-            let prefix_bytes = prefix_bytes.to_vec();
             let class_tag = class_tag.to_owned();
-            let Ok(class_tag) = crate::records::references::DesignClassTag::try_from(class_tag)
+            let Ok(class_tag) =
+                cadmpeg_f3d_native::records::references::DesignClassTag::try_from(class_tag)
             else {
                 continue;
             };
@@ -252,7 +236,7 @@ pub(crate) fn decode_dimension_recipe_records(
                 u32::try_from(recipe_ordinal),
                 u64::try_from(at),
                 u64::try_from(record_end - at),
-                u64::try_from(program_offset),
+                u64::try_from(envelope.program_at),
             ) else {
                 continue;
             };
@@ -273,11 +257,11 @@ pub(crate) fn decode_dimension_recipe_records(
                 class_tag,
                 record_index,
                 frame_length,
-                prefix_offset,
-                prefix_bytes: prefix_bytes.into(),
-                references,
+                prefix_offset: envelope.prefix_offset,
+                prefix_bytes: envelope.prefix_bytes.into(),
+                references: envelope.references,
                 program_offset,
-                program,
+                program: envelope.program,
                 matching_edge_operand_ids: Vec::new(),
             });
         }
@@ -286,17 +270,57 @@ pub(crate) fn decode_dimension_recipe_records(
     Ok(out)
 }
 
-/// The form word of the standard selector-bearing recipe prefix.
-const STANDARD_PREFIX_FORM: u32 = 3;
+#[derive(Clone, Copy)]
+pub(super) struct AdjacentRecipes {
+    pub(super) first_record_index: u32,
+    pub(super) count: u32,
+    len: usize,
+}
 
-/// Whether `prefix` has the standard form and stores one Design reference for
-/// each of its operands.
+pub(super) fn adjacent_recipes(prefix: &[u8]) -> Option<AdjacentRecipes> {
+    const RUNS_AT: usize = 10;
+    if !zeros_in(prefix, 0..RUNS_AT) {
+        return None;
+    }
+    let (repeated, repeated_first, at) = consecutive_reference_run(prefix, RUNS_AT)?;
+    let (count, first_record_index, end) = consecutive_reference_run(prefix, at)?;
+    if count == 0 || (repeated != 0 && (repeated, repeated_first) != (count, first_record_index)) {
+        return None;
+    }
+    Some(AdjacentRecipes {
+        first_record_index,
+        count,
+        len: end - RUNS_AT,
+    })
+}
+
+fn consecutive_reference_run(prefix: &[u8], at: usize) -> Option<(u32, u32, usize)> {
+    const REFERENCE_LEN: usize = 11;
+    let count = View::u32_le_at(prefix, at)?;
+    let mut end = at.checked_add(4)?;
+    if count == 0 {
+        return Some((0, 0, end));
+    }
+    let first = marked_record_reference(prefix, end)?;
+    for ordinal in 0..count {
+        if marked_record_reference(prefix, end)? != first.checked_add(ordinal)? {
+            return None;
+        }
+        end = end.checked_add(REFERENCE_LEN)?;
+    }
+    Some((count, first, end))
+}
+
+const STANDARD_PREFIX_FORM: u32 = 3;
+const MINIMUM_GROUP_COUNT: u32 = 4;
+
 pub(crate) fn one_reference_per_operand(
     prefix: &[u8],
-    references: &[crate::records::dimensions::DesignRecipeReference],
+    references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
 ) -> bool {
     View::u32_le_at(prefix, 14) == Some(STANDARD_PREFIX_FORM)
-        && crate::records::dimensions::reference_lanes(references).len() == references.len()
+        && cadmpeg_f3d_native::records::dimensions::reference_lanes(references).len()
+            == references.len()
         && references
             .windows(2)
             .all(|pair| pair[0].selector_offset != pair[1].selector_offset)
@@ -305,19 +329,17 @@ pub(crate) fn one_reference_per_operand(
 pub(crate) fn decode_recipe_references(
     prefix: &[u8],
     prefix_offset: u64,
-) -> Vec<crate::records::dimensions::DesignRecipeReference> {
-    if prefix
-        .get(..10)
-        .is_none_or(|bytes| bytes.iter().any(|byte| *byte != 0))
-        || View::u32_le_at(prefix, 10) != Some(1)
-        || View::u32_le_at(prefix, 18).is_none_or(|value| value == 0)
-    {
+) -> Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference> {
+    let Some((prefix, runs, group_count)) = recipe_prefix_body(prefix) else {
         return Vec::new();
-    }
-    match View::u32_le_at(prefix, 14) {
-        Some(2) => decode_paired_recipe_references(prefix, prefix_offset),
-        Some(STANDARD_PREFIX_FORM) => decode_standard_recipe_references(prefix, prefix_offset),
-        Some(group_count) if group_count >= 4 => usize::try_from(group_count)
+    };
+    let Some(prefix_offset) = prefix_offset.checked_add(u64_from_index(runs)) else {
+        return Vec::new();
+    };
+    match group_count {
+        2 => decode_paired_recipe_references(prefix, prefix_offset),
+        STANDARD_PREFIX_FORM => decode_standard_recipe_references(prefix, prefix_offset),
+        group_count if group_count >= MINIMUM_GROUP_COUNT => usize::try_from(group_count)
             .ok()
             .map_or_else(Vec::new, |group_count| {
                 decode_grouped_recipe_references(prefix, prefix_offset, group_count)
@@ -326,7 +348,6 @@ pub(crate) fn decode_recipe_references(
     }
 }
 
-/// Preserve the operand ordinal when its names expand to several references.
 fn counted_operand_starts(prefix: &[u8]) -> Option<HashMap<usize, usize>> {
     let operand_count = View::u32_le_at(prefix, 18).map(index_from_u32)?;
     let mut starts = HashMap::new();
@@ -352,12 +373,10 @@ fn counted_operand_starts(prefix: &[u8]) -> Option<HashMap<usize, usize>> {
 fn decode_standard_recipe_references(
     prefix: &[u8],
     prefix_offset: u64,
-) -> Vec<crate::records::dimensions::DesignRecipeReference> {
+) -> Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference> {
     if View::u32_le_at(prefix, 22).is_none_or(|value| value == 0) {
         return Vec::new();
     }
-    // A recipe operand may carry several persistent names; each keeps the
-    // operand's offset so the names share the program's operand ordinal.
     let operand_starts = counted_operand_starts(prefix);
     let mut references = Vec::new();
     let mut at = 22usize;
@@ -412,7 +431,7 @@ fn decode_standard_recipe_references(
 fn decode_paired_recipe_references(
     prefix: &[u8],
     prefix_offset: u64,
-) -> Vec<crate::records::dimensions::DesignRecipeReference> {
+) -> Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference> {
     const MINIMUM_PAIR_SIZE: usize = 42;
 
     let Some(pair_count) = View::u32_le_at(prefix, 18).map(index_from_u32) else {
@@ -480,175 +499,107 @@ fn decode_grouped_recipe_references(
     prefix: &[u8],
     prefix_offset: u64,
     group_count: usize,
-) -> Vec<crate::records::dimensions::DesignRecipeReference> {
+) -> Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference> {
+    grouped_recipe_operands(prefix, prefix_offset, group_count)
+        .map_or_else(Vec::new, |operands| operands.references)
+}
+
+struct GroupedRecipeOperands {
+    references: Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
+    /// Whether the closing table after the groups has entries.
+    has_table: bool,
+}
+
+/// The names of a grouped prefix. Each group is one prefix operand, so all of
+/// its names have the offset of the group.
+fn grouped_recipe_operands(
+    prefix: &[u8],
+    prefix_offset: u64,
+    group_count: usize,
+) -> Option<GroupedRecipeOperands> {
     const MINIMUM_PACKED_OPERAND_SIZE: usize = 17;
     const GROUP_COUNT_WORD_SIZE: usize = 4;
 
     let mut references = Vec::new();
     let mut at = grouped_recipe::LEN;
-    // `group_count` is parsed, so both refusals below are reachable: a prefix
-    // shorter than the grouped-recipe header states no group at all, and a
-    // group count whose packed groups do not fit the prefix states no group
-    // this decoder can read. The multiplication states the same bound the
-    // division stated, without a divisor whose zero case no input reaches.
-    let Some(available) = prefix.len().checked_sub(at) else {
-        return Vec::new();
-    };
-    let Some(required) =
-        group_count.checked_mul(GROUP_COUNT_WORD_SIZE + MINIMUM_PACKED_OPERAND_SIZE)
-    else {
-        return Vec::new();
-    };
+    let available = prefix.len().checked_sub(at)?;
+    let required = group_count.checked_mul(GROUP_COUNT_WORD_SIZE + MINIMUM_PACKED_OPERAND_SIZE)?;
     if required > available {
-        return Vec::new();
+        return None;
     }
     for _ in 0..group_count {
-        let Some(operand_count) = View::u32_le_at(prefix, at).map(index_from_u32) else {
-            return Vec::new();
-        };
-        let Some(next) = at.checked_add(4) else {
-            return Vec::new();
-        };
-        at = next;
-        if operand_count == 0
-            || prefix
-                .len()
-                .checked_sub(at)
-                .is_none_or(|remaining| operand_count > remaining / MINIMUM_PACKED_OPERAND_SIZE)
-        {
-            return Vec::new();
+        let operand_offset = prefix_offset.checked_add(u64_from_index(at))?;
+        let name_count = View::u32_le_at(prefix, at).map(index_from_u32)?;
+        at = at.checked_add(GROUP_COUNT_WORD_SIZE)?;
+        let remaining = prefix.len().checked_sub(at)?;
+        if name_count == 0 || name_count > remaining / MINIMUM_PACKED_OPERAND_SIZE {
+            return None;
         }
-        for _ in 0..operand_count {
-            let Some(parsed) = decode_recipe_reference_operand(
+        for _ in 0..name_count {
+            let name = decode_recipe_reference_operand(
                 prefix,
                 prefix_offset,
                 at,
                 RecipeReferenceTokenFrame::Packed,
-            ) else {
-                return Vec::new();
-            };
-            let DecodedRecipeReferenceOperand {
-                references: operand_references,
-                next,
-            } = parsed;
-            references.extend(operand_references);
-            at = next;
+            )?;
+            references.extend(name.references.into_iter().map(|mut reference| {
+                reference.operand_offset = Some(operand_offset);
+                reference
+            }));
+            at = name.next;
         }
     }
-    if prefix.get(at..) == Some(&[0, 0, 0, 0]) {
-        references
-    } else {
-        Vec::new()
+    let suffix = prefix.get(at..)?;
+    let has_table = suffix != [0; 4];
+    if has_table {
+        let table = closing_table(suffix, ClosingName::WithoutDiscriminator)?;
+        if table.end != suffix.len() {
+            return None;
+        }
     }
+    Some(GroupedRecipeOperands {
+        references,
+        has_table,
+    })
+}
+
+/// Whether a closing table with entries follows the groups of the grouped
+/// prefix `prefix`.
+pub(super) fn is_grouped_prefix_with_table(prefix: &[u8]) -> bool {
+    recipe_prefix_body(prefix)
+        .filter(|(_, _, groups)| *groups >= MINIMUM_GROUP_COUNT)
+        .and_then(|(body, _, groups)| grouped_recipe_operands(body, 0, index_from_u32(groups)))
+        .is_some_and(|operands| operands.has_table)
 }
 
 pub(in crate::design) fn is_paired_recipe_reference_frame(prefix: &[u8]) -> bool {
-    if !recipe_reference_header(prefix)
-        || View::u32_le_at(prefix, grouped_recipe::GROUP_COUNT) != Some(2)
-    {
-        return false;
-    }
-    let Some(pair_count) = View::u32_le_at(prefix, 18).map(index_from_u32) else {
-        return false;
-    };
-    if pair_count == 0
-        || prefix
-            .len()
-            .checked_sub(22)
-            .is_none_or(|remaining| pair_count > remaining / 42)
-    {
-        return false;
-    }
-    let mut at = 22usize;
-    for _ in 0..pair_count {
-        let Some(packed) =
-            scan_recipe_reference_operand(prefix, at, RecipeReferenceTokenFrame::Packed)
-        else {
-            return false;
-        };
-        let Some(length_prefixed) = scan_recipe_reference_operand(
-            prefix,
-            packed.next,
-            RecipeReferenceTokenFrame::LengthPrefixed,
-        ) else {
-            return false;
-        };
-        if packed.selector != length_prefixed.selector
-            || packed.reference_count != length_prefixed.reference_count
-            || (0..packed.reference_count).any(|ordinal| {
-                let offset = ordinal * 4;
-                View::u32_le_at(prefix, packed.references_at + offset)
-                    != View::u32_le_at(prefix, length_prefixed.references_at + offset)
-            })
-        {
-            return false;
-        }
-        at = length_prefixed.next;
-    }
-    at == prefix.len()
+    matches!(recipe_prefix_body(prefix), Some((body, _, 2)) if !decode_paired_recipe_references(body, 0).is_empty())
 }
 
 pub(crate) fn is_grouped_recipe_reference_frame(prefix: &[u8]) -> bool {
-    if !recipe_reference_header(prefix) {
-        return false;
-    }
-    let Some(group_count) = View::u32_le_at(prefix, grouped_recipe::GROUP_COUNT)
-        .filter(|count| *count >= 4)
-        .map(index_from_u32)
-    else {
-        return false;
-    };
-    let Some(available) = prefix.len().checked_sub(grouped_recipe::LEN) else {
-        return false;
-    };
-    let Some(required) = group_count.checked_mul(21) else {
-        return false;
-    };
-    if required > available {
-        return false;
-    }
-    let mut at = grouped_recipe::LEN;
-    for _ in 0..group_count {
-        let Some(operand_count) = View::u32_le_at(prefix, at).map(index_from_u32) else {
-            return false;
-        };
-        let Some(next) = at.checked_add(4) else {
-            return false;
-        };
-        at = next;
-        if operand_count == 0
-            || prefix
-                .len()
-                .checked_sub(at)
-                .is_none_or(|remaining| operand_count > remaining / 17)
-        {
-            return false;
-        }
-        for _ in 0..operand_count {
-            let Some(operand) =
-                scan_recipe_reference_operand(prefix, at, RecipeReferenceTokenFrame::Packed)
-            else {
-                return false;
-            };
-            at = operand.next;
-        }
-    }
-    prefix.get(at..) == Some(&[0, 0, 0, 0])
+    matches!(recipe_prefix_body(prefix), Some((body, _, groups)) if groups >= MINIMUM_GROUP_COUNT
+        && !decode_grouped_recipe_references(body, 0, index_from_u32(groups)).is_empty())
 }
 
-/// Whether `prefix` is a standard recipe prefix, whose operands each open with
-/// the count of their persistent names.
 pub(crate) fn is_standard_recipe_reference_frame(prefix: &[u8]) -> bool {
-    recipe_reference_header(prefix)
-        && View::u32_le_at(prefix, grouped_recipe::GROUP_COUNT) == Some(3)
+    matches!(
+        recipe_prefix_body(prefix),
+        Some((_, _, STANDARD_PREFIX_FORM))
+    )
 }
 
-fn recipe_reference_header(prefix: &[u8]) -> bool {
-    prefix
-        .get(..10)
-        .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-        && View::u32_le_at(prefix, 10) == Some(1)
-        && View::u32_le_at(prefix, 18).is_some_and(|value| value != 0)
+fn recipe_prefix_body(prefix: &[u8]) -> Option<(&[u8], usize, u32)> {
+    if !zeros_in(prefix, 0..10) {
+        return None;
+    }
+    let runs = adjacent_recipes(prefix).map_or(0, |adjacent| adjacent.len);
+    let body = prefix.get(runs..)?;
+    let headed = View::u32_le_at(body, 10) == Some(1)
+        && View::u32_le_at(body, 18).is_some_and(|value| value != 0);
+    headed
+        .then(|| View::u32_le_at(body, grouped_recipe::GROUP_COUNT))
+        .flatten()
+        .map(|groups| (body, runs, groups))
 }
 
 #[derive(Clone, Copy)]
@@ -676,8 +627,6 @@ fn scan_recipe_reference_operand<'a>(
 ) -> Option<ScannedRecipeReferenceOperand<'a>> {
     let selector = View::u32_le_at(prefix, at).filter(|value| *value != 0)?;
     let token_encoding_at = at.checked_add(4)?;
-    // A standard length-prefixed name closes with its discriminator, and every
-    // other name with zero or with its last reference.
     let finish = |token: &'a str, token_at: usize, integer_at: usize, standard: bool| {
         let token_integer = View::u32_le_at(prefix, integer_at)?;
         let count_at = integer_at.checked_add(4)?;
@@ -761,7 +710,7 @@ fn scan_recipe_reference_operand<'a>(
 }
 
 struct DecodedRecipeReferenceOperand {
-    references: Vec<crate::records::dimensions::DesignRecipeReference>,
+    references: Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
     next: usize,
 }
 
@@ -784,7 +733,7 @@ fn decode_recipe_reference_operand(
         let design_reference_offset =
             prefix_offset.checked_add(u64::try_from(design_reference_at).ok()?)?;
         let token_copy = scanned.token.to_owned();
-        let reference = crate::records::dimensions::DesignRecipeReference {
+        let reference = cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
             selector: i64::from(scanned.selector),
             selector_offset,
             token: token_copy,
@@ -812,121 +761,181 @@ fn is_decimal_integer_token(token: &[u8]) -> bool {
     !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)
 }
 
+/// Whether `bytes` close the operand sequence of a standard recipe prefix: a
+/// zero operand count, or a counted run of operands whose names have an empty
+/// token. The run ends where `bytes` end; after a run of one name, two zero
+/// bytes can follow.
 fn recipe_reference_suffix(bytes: &[u8]) -> bool {
     if bytes == [0; 4] {
         return true;
     }
-    let Some(entry_count) = View::u32_le_at(bytes, 0).filter(|count| *count != 0) else {
+    let Some(table) = closing_table(bytes, ClosingName::WithDiscriminator) else {
         return false;
     };
-    let entry_count = index_from_u32(entry_count);
-    // Each suffix entry holds `[1, 0, 0, count, refs..., 0]`, at least 24 bytes.
-    let Some(remaining) = bytes.len().checked_sub(4) else {
-        return false;
-    };
-    if entry_count
-        .checked_mul(24)
-        .is_none_or(|min_bytes| min_bytes > remaining)
-    {
-        return false;
+    match bytes.get(table.end..) {
+        Some([]) => true,
+        Some([0, 0]) => table.name_count == 1,
+        _ => false,
     }
-    let mut at = 4usize;
-    for entry in 0..entry_count {
-        let Some(tag) = View::u32_le_at(bytes, at) else {
-            return false;
-        };
-        if tag != 1
-            || View::u32_le_at(bytes, at + 4) != Some(0)
-            || View::u32_le_at(bytes, at + 8) != Some(0)
-        {
-            return false;
-        }
-        let Some(reference_count) = View::u32_le_at(bytes, at + 12).filter(|count| *count != 0)
-        else {
-            return false;
-        };
-        let Some(reference_bytes) = usize::try_from(reference_count)
-            .ok()
-            .and_then(|count| count.checked_mul(4))
-        else {
-            return false;
-        };
-        let Some(terminator_at) = at
-            .checked_add(16)
-            .and_then(|o| o.checked_add(reference_bytes))
-        else {
-            return false;
-        };
-        let refs_ok = (0..index_from_u32(reference_count)).all(|ordinal| {
-            View::u32_le_at(bytes, at + 16 + 4 * ordinal).is_some_and(|reference| reference != 0)
-        });
-        if !refs_ok {
-            return false;
-        }
-        if entry + 1 == entry_count {
-            let term_len = bytes.len().checked_sub(terminator_at);
-            let allowed = if entry_count == 1 {
-                matches!(term_len, Some(4 | 6))
-            } else {
-                term_len == Some(4)
-            };
-            return allowed && bytes[terminator_at..].iter().all(|byte| *byte == 0);
-        }
-        if View::u32_le_at(bytes, terminator_at) != Some(0) {
-            return false;
-        }
-        let Some(next) = terminator_at.checked_add(4) else {
-            return false;
-        };
-        at = next;
-    }
-    false
 }
 
-/// Keep tag order within a Design reference and count a repeated reference
-/// in a single tag only once.
+/// Whether the names of a closing table end with a discriminator, as those of
+/// a standard prefix do.
+#[derive(Clone, Copy)]
+enum ClosingName {
+    WithDiscriminator,
+    WithoutDiscriminator,
+}
+
+impl ClosingName {
+    const fn discriminator_len(self) -> usize {
+        match self {
+            Self::WithDiscriminator => 4,
+            Self::WithoutDiscriminator => 0,
+        }
+    }
+}
+
+struct ClosingTable {
+    end: usize,
+    name_count: usize,
+}
+
+/// The closing table with entries that starts `bytes`.
+fn closing_table(bytes: &[u8], form: ClosingName) -> Option<ClosingTable> {
+    /// Bytes of an entry with one name that stores one Design reference and no
+    /// discriminator.
+    const MINIMUM_ENTRY_SIZE: usize = 20;
+
+    let minimum_entry_size = MINIMUM_ENTRY_SIZE + form.discriminator_len();
+    let entry_count = View::u32_le_at(bytes, 0)
+        .map(index_from_u32)
+        .filter(|count| (1..=bytes.len() / minimum_entry_size).contains(count))?;
+    let mut name_total = 0usize;
+    let mut at = 4usize;
+    for _ in 0..entry_count {
+        let name_count = View::u32_le_at(bytes, at)
+            .map(index_from_u32)
+            .filter(|count| (1..=bytes.len() / 4).contains(count))?;
+        at += 4;
+        for _ in 0..name_count {
+            at = tokenless_name_end(bytes, at, form)?;
+        }
+        name_total += name_count;
+    }
+    Some(ClosingTable {
+        end: at,
+        name_count: name_total,
+    })
+}
+
+/// The end of the name at `at` of a closing table: an empty length-prefixed
+/// token, the token integer zero, a counted run of nonzero Design references,
+/// and, in a standard prefix, the discriminator zero.
+fn tokenless_name_end(bytes: &[u8], at: usize, form: ClosingName) -> Option<usize> {
+    if View::u32_le_at(bytes, at)? != 0 || View::u32_le_at(bytes, at.checked_add(4)?)? != 0 {
+        return None;
+    }
+    let references_at = at.checked_add(12)?;
+    let reference_count = cadmpeg_core::decode::bounded_len(
+        u64::from(View::u32_le_at(bytes, at.checked_add(8)?).filter(|count| *count != 0)?),
+        4,
+        bytes.len().checked_sub(references_at)?,
+    )?;
+    let references_end = references_at.checked_add(reference_count.checked_mul(4)?)?;
+    let references = bytes.get(references_at..references_end)?;
+    let end = references_end.checked_add(form.discriminator_len())?;
+    let discriminator = bytes.get(references_end..end)?;
+    let is_name = references.chunks_exact(4).all(|word| word != [0; 4])
+        && discriminator.iter().all(|byte| *byte == 0);
+    is_name.then_some(end)
+}
+
 pub(crate) struct RecipeTags<'a> {
-    by_reference: crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
+    by_reference: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        i64,
+        Vec<&'a PersistentSubentityTag>,
+    >,
     discriminated: HashSet<&'a str>,
+    past: Option<Box<RecipeTags<'a>>>,
 }
 
 impl<'a> RecipeTags<'a> {
     pub(crate) fn new(tags: &'a [PersistentSubentityTag]) -> Self {
-        let mut index = Self {
-            by_reference: crate::history_records::fast_map::FastMap::default(),
-            discriminated: crate::records::sketch_links::discriminated_attributes(tags),
+        let of = |discriminated: HashSet<&'a str>| Self {
+            by_reference: cadmpeg_f3d_native::history_records::fast_map::FastMap::default(),
+            discriminated,
+            past: None,
         };
+        let mut index =
+            of(cadmpeg_f3d_native::records::sketch_links::discriminated_attributes(tags));
         for tag in tags {
-            for &id in &tag.design_references {
-                let group = index.by_reference.entry(id).or_default();
-                if !group.last().is_some_and(|&last| std::ptr::eq(last, tag)) {
-                    group.push(tag);
-                }
+            if tag.is_past() {
+                let discriminated = &index.discriminated;
+                index
+                    .past
+                    .get_or_insert_with(|| Box::new(of(discriminated.clone())))
+                    .insert(tag);
+            } else {
+                index.insert(tag);
             }
         }
         index
+    }
+
+    pub(crate) fn of_past_bodies(
+        tags: &'a [PersistentSubentityTag],
+        replaced: &'a [PersistentSubentityTag],
+    ) -> Self {
+        let mut index = Self {
+            by_reference: cadmpeg_f3d_native::history_records::fast_map::FastMap::default(),
+            discriminated: HashSet::new(),
+            past: None,
+        };
+        for tag in tags.iter().filter(|tag| tag.is_past()).chain(replaced) {
+            index.insert(tag);
+        }
+        index
+    }
+
+    fn insert(&mut self, tag: &'a PersistentSubentityTag) {
+        for &id in &tag.design_references {
+            let group = self.by_reference.entry(id).or_default();
+            if !group.last().is_some_and(|&last| std::ptr::eq(last, tag)) {
+                group.push(tag);
+            }
+        }
     }
 
     fn matching(&self, id: i64) -> impl Iterator<Item = &'a PersistentSubentityTag> + '_ {
         self.by_reference.get(&id).into_iter().flatten().copied()
     }
 
-    /// The active faces that the recipe of `owner` with the Design reference
-    /// `id` and the bound prefix `names` joins by that reference alone. The
-    /// attributes with a nonzero discriminator supply faces only where no
-    /// other attribute does, and then the faces that `names` select.
+    pub(crate) fn current_then_past(&self) -> impl Iterator<Item = &Self> {
+        std::iter::once(self).chain(self.past.as_deref())
+    }
+
     pub(crate) fn recipe_faces(
         &self,
         id: i64,
-        names: &[crate::records::dimensions::DesignRecipeReference],
+        names: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
         owner: &str,
+    ) -> Vec<cadmpeg_ir::ids::FaceId> {
+        self.recipe_faces_where(id, names, owner, |_| true)
+    }
+
+    pub(crate) fn recipe_faces_where(
+        &self,
+        id: i64,
+        names: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
+        owner: &str,
+        admits: impl Fn(&PersistentSubentityTag) -> bool,
     ) -> Vec<cadmpeg_ir::ids::FaceId> {
         let mut faces = Vec::new();
         let mut named = Vec::new();
-        for tag in self
-            .matching(id)
-            .filter(|tag| crate::ids::same_native_occurrence(&tag.id, owner))
-        {
+        for tag in self.matching(id).filter(|tag| {
+            cadmpeg_f3d_native::ids::same_native_occurrence(&tag.id, owner) && admits(tag)
+        }) {
             let cadmpeg_ir::attributes::AttributeTarget::Face(face) = &tag.target else {
                 continue;
             };
@@ -944,20 +953,59 @@ impl<'a> RecipeTags<'a> {
         faces
     }
 
+    pub(crate) fn answering<'t>(
+        &'t self,
+        owner: &str,
+        names: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
+        recipe: Option<i64>,
+    ) -> &'t Self {
+        let Some(past) = &self.past else {
+            return self;
+        };
+        let owned = |tag: &PersistentSubentityTag| {
+            cadmpeg_f3d_native::ids::same_native_occurrence(&tag.id, owner)
+        };
+        let named = |tags: &Self| {
+            names.iter().any(|name| {
+                tags.matching(name.design_reference)
+                    .any(|tag| owned(tag) && is_named(tag, name))
+            })
+        };
+        let joined = |tags: &Self| {
+            recipe.is_some_and(|id| {
+                tags.matching(id).any(|tag| {
+                    owned(tag)
+                        && matches!(tag.target, cadmpeg_ir::attributes::AttributeTarget::Face(_))
+                })
+            })
+        };
+        if !named(self) && (named(past) || !joined(self) && joined(past)) {
+            past
+        } else {
+            self
+        }
+    }
+
     pub(crate) fn bind(
         &self,
-        reference: &mut crate::records::dimensions::DesignRecipeReference,
+        reference: &mut cadmpeg_f3d_native::records::dimensions::DesignRecipeReference,
         owner: &str,
     ) {
-        bind_recipe_reference_candidates(
-            reference,
-            self.matching(reference.design_reference),
-            Some(owner),
-        );
+        let id = reference.design_reference;
+        let past = self.past.iter().flat_map(|past| past.matching(id));
+        bind_recipe_reference_candidates(reference, self.matching(id).chain(past), Some(owner));
+    }
+
+    pub(crate) fn bind_answer(
+        &self,
+        reference: &mut cadmpeg_f3d_native::records::dimensions::DesignRecipeReference,
+        owner: &str,
+    ) {
+        let id = reference.design_reference;
+        bind_recipe_reference_candidates(reference, self.matching(id), Some(owner));
     }
 }
 
-/// Join dimension-recipe selector/reference pairs to active solved subentities.
 pub(crate) fn bind_dimension_recipe_reference_candidates(
     records: &mut [DesignDimensionRecipeRecord],
     tags: &[PersistentSubentityTag],
@@ -973,8 +1021,18 @@ pub(crate) fn bind_dimension_recipe_reference_candidates(
     }
 }
 
+fn is_named(
+    tag: &PersistentSubentityTag,
+    name: &cadmpeg_f3d_native::records::dimensions::DesignRecipeReference,
+) -> bool {
+    tag.token.as_str() == name.token
+        && tag.token_integer == name.token_integer
+        && tag.discriminator == name.discriminator
+        && tag.design_references.contains(&name.design_reference)
+}
+
 pub(crate) fn bind_recipe_reference_candidates<'a>(
-    reference: &mut crate::records::dimensions::DesignRecipeReference,
+    reference: &mut cadmpeg_f3d_native::records::dimensions::DesignRecipeReference,
     tags: impl IntoIterator<Item = &'a PersistentSubentityTag>,
     owner_id: Option<&str>,
 ) {
@@ -984,13 +1042,14 @@ pub(crate) fn bind_recipe_reference_candidates<'a>(
     reference.candidate_edges.clear();
     reference.alternate_selector_faces.clear();
     reference.alternate_selector_edges.clear();
-    for tag in tags.into_iter().filter(|tag| {
-        tag.token.as_str() == reference.token
-            && tag.token_integer == reference.token_integer
-            && tag.discriminator == reference.discriminator
-            && tag.design_references.contains(&reference.design_reference)
-            && owner_id.is_none_or(|owner_id| crate::ids::same_native_occurrence(&tag.id, owner_id))
-    }) {
+    for tag in tags {
+        let named = is_named(tag, reference)
+            && owner_id.is_none_or(|owner_id| {
+                cadmpeg_f3d_native::ids::same_native_occurrence(&tag.id, owner_id)
+            });
+        if !named {
+            continue;
+        }
         let matching_selector = tag.selector == reference.selector;
         match (&tag.target, matching_selector) {
             (AttributeTarget::Face(face), true) => reference.candidate_faces.push(face.clone()),
@@ -1022,57 +1081,59 @@ pub(crate) fn bind_recipe_reference_candidates<'a>(
     reference.alternate_selector_edges.dedup();
 }
 
-/// Join dimension programs to byte-identical edge-recipe program tails.
 pub(crate) fn bind_dimension_recipe_edge_operands(
     records: &mut [DesignDimensionRecipeRecord],
     operands: &[DesignEdgeOperand],
 ) {
+    let tails = EdgeRecipeTails::new(operands);
     for record in records {
-        let ids = dimension_recipe_matching_edge_operand_ids(record, operands);
-        record.matching_edge_operand_ids = ids;
+        record.matching_edge_operand_ids = tails.matching_ids(record);
     }
 }
 
-pub(crate) fn dimension_recipe_matching_edge_operand_ids(
-    record: &DesignDimensionRecipeRecord,
-    operands: &[DesignEdgeOperand],
-) -> Vec<String> {
-    let mut ids: Vec<_> = operands
-        .iter()
-        .filter(|operand| dimension_recipe_edge_matches(record, operand))
-        .map(|operand| operand.id.clone())
-        .collect();
-    ids.sort();
-    ids.dedup();
-    ids
-}
+/// The recipe program after its prelude of each edge operand, by stream.
+pub(crate) struct EdgeRecipeTails<'a>(HashMap<Option<&'a str>, Vec<(&'a [i32], &'a str)>>);
 
-fn dimension_recipe_edge_matches(
-    record: &DesignDimensionRecipeRecord,
-    operand: &DesignEdgeOperand,
-) -> bool {
-    if native_stream(&operand.id) != native_stream(&record.id) {
-        return false;
+impl<'a> EdgeRecipeTails<'a> {
+    pub(crate) fn new(operands: &'a [DesignEdgeOperand]) -> Self {
+        let mut tails = HashMap::<_, Vec<_>>::new();
+        for operand in operands {
+            let prelude = super::operands::recipe_structure::edge_recipe_prelude_length(
+                &operand.recipe_program,
+                &cadmpeg_core::decode::WorkBudget::new(
+                    super::operands::recipe_structure::RECIPE_SIDE_SEARCH_WORK,
+                ),
+            );
+            let tail = prelude.and_then(|length| operand.recipe_program.get(length..));
+            if let Some(tail) = tail.filter(|tail| !tail.is_empty()) {
+                tails
+                    .entry(native_stream(&operand.id))
+                    .or_default()
+                    .push((tail, operand.id.as_str()));
+            }
+        }
+        Self(tails)
     }
-    let Some(prelude_length) = super::operands::recipe_structure::edge_recipe_prelude_length(
-        &operand.recipe_program,
-        &cadmpeg_core::decode::WorkBudget::new(
-            super::operands::recipe_structure::RECIPE_SIDE_SEARCH_WORK,
-        ),
-    ) else {
-        return false;
-    };
-    let Some(tail) = operand
-        .recipe_program
-        .get(prelude_length..)
-        .filter(|tail| !tail.is_empty())
-    else {
-        return false;
-    };
-    record
-        .program
-        .windows(tail.len())
-        .any(|window| window == tail)
+
+    /// The edge operands whose recipe the record embeds.
+    pub(crate) fn matching_ids(&self, record: &DesignDimensionRecipeRecord) -> Vec<String> {
+        let mut ids = self
+            .0
+            .get(&native_stream(&record.id))
+            .into_iter()
+            .flatten()
+            .filter(|(tail, _)| {
+                record
+                    .program
+                    .windows(tail.len())
+                    .any(|window| window == *tail)
+            })
+            .map(|(_, id)| (*id).to_owned())
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
 }
 
 pub(super) fn recipe_record_prefix(
@@ -1090,18 +1151,19 @@ pub(super) fn recipe_record_prefix(
     Some((prefix_offset, prefix))
 }
 
-fn indexed_record_containing(
-    bytes: &[u8],
+fn indexed_record_containing<'a>(
+    bytes: &'a [u8],
+    offsets: &IndexedRecordOffsets,
     start: usize,
     end: usize,
     member_offset: usize,
-) -> Option<(usize, &str, u32, usize)> {
+) -> Option<(usize, &'a str, u32, usize)> {
     if start > member_offset || member_offset >= end || end > bytes.len() {
         return None;
     }
     let mut cursor = start;
     let mut containing = None;
-    while let Some(at) = next_indexed_record_offset(bytes, cursor) {
+    while let Some(at) = offsets.next_offset(cursor) {
         if at >= end {
             break;
         }
@@ -1130,28 +1192,62 @@ pub(super) fn contiguous_i32_program(bytes: &[u8], start: usize, end: usize) -> 
     Some(program)
 }
 
-/// Decode paired typed sketch loci nested immediately after dimensional
-/// parameter-companion prefixes.
+pub(super) struct RecipeEnvelope {
+    pub(super) prefix_offset: u64,
+    pub(super) prefix_bytes: Vec<u8>,
+    pub(super) references: Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
+    pub(super) program_at: usize,
+    pub(super) program: Vec<i32>,
+}
+
+/// Prefix, selector references and i32 program of one construction recipe.
+/// A program longer than `max_program_bytes` is not that recipe.
+pub(super) fn recipe_envelope(
+    bytes: &[u8],
+    record_at: usize,
+    recipe_at: usize,
+    family_name_len: usize,
+    program_end: usize,
+    max_program_bytes: usize,
+) -> Option<RecipeEnvelope> {
+    let (prefix_at, prefix) = recipe_record_prefix(bytes, record_at, recipe_at, family_name_len)?;
+    let prefix_offset = u64::try_from(prefix_at).ok()?;
+    let program_at = recipe_at.checked_add(family_name_len)?;
+    if program_end.checked_sub(program_at)? > max_program_bytes {
+        return None;
+    }
+    let references = decode_recipe_references(prefix, prefix_offset);
+    let program = contiguous_i32_program(bytes, program_at, program_end)?;
+    Some(RecipeEnvelope {
+        prefix_offset,
+        prefix_bytes: prefix.to_vec(),
+        references,
+        program_at,
+        program,
+    })
+}
+
+#[derive(Clone, Copy)]
+enum LocusPairLayout {
+    TwoGeometry,
+    LeadingNull,
+}
+
 pub(crate) fn decode_dimension_locus_pairs(
     inputs: &DimensionDecodeInputs<'_>,
 ) -> Result<Vec<DesignDimensionLocusPair>, CodecError> {
     decode_locus_pairs(
         inputs,
         &HashSet::new(),
-        find_dimension_locus_pair,
+        LocusPairLayout::TwoGeometry,
         ":design-dimension-locus-pair#",
     )
 }
 
-/// Finds the locus pair of one companion interval.
-type FindLocusPair =
-    fn(&[u8], usize, usize, u32, &HashSet<u32>, NullLocus) -> Option<DesignDimensionLocusPair>;
-
-/// Parse the one pair that each dimension companion outside `claimed` owns.
 fn decode_locus_pairs(
     inputs: &DimensionDecodeInputs<'_>,
     claimed: &HashSet<(&str, u32)>,
-    find: FindLocusPair,
+    layout: LocusPairLayout,
     id_infix: &'static str,
 ) -> Result<Vec<DesignDimensionLocusPair>, CodecError> {
     let parameters = dimension_parameter_index(inputs.parameters);
@@ -1162,13 +1258,14 @@ fn decode_locus_pairs(
         let null_locus = *null_loci
             .entry(owned.entry_name.to_owned())
             .or_insert_with(|| NullLocus::of_stream(inputs.scan, owned.entry_name));
-        let Some(mut pair) = find(
+        let Some(mut pair) = find_dimension_locus_pair_with_offsets(
             owned.bytes,
-            owned.start,
-            owned.end,
+            Some(owned.offsets),
+            (owned.start, owned.end),
             owned.companion_record_index,
             owned.geometry_indices,
             null_locus,
+            layout,
         ) else {
             return;
         };
@@ -1185,18 +1282,17 @@ fn decode_locus_pairs(
     Ok(out)
 }
 
-/// The design stream bytes that one dimension companion owns.
 struct OwnedInterval<'a> {
     scope: &'a str,
     companion_record_index: u32,
     entry_name: &'a str,
     bytes: &'a [u8],
+    offsets: &'a IndexedRecordOffsets,
     start: usize,
     end: usize,
     geometry_indices: &'a HashSet<u32>,
 }
 
-/// Visit the interval of each dimension companion that `claimed` does not hold.
 fn for_each_dimension_companion(
     inputs: &DimensionDecodeInputs<'_>,
     parameters: &HashMap<(&str, u32), &DesignParameter>,
@@ -1229,6 +1325,7 @@ fn for_each_dimension_companion(
         };
         let geometry_indices = geometry.get(scope).unwrap_or(&no_geometry);
         let bytes = scan.entry_bytes(&entry.name)?;
+        let offsets = scan.design_record_offsets(&entry.name)?;
         let Some((start, end)) = bounds.interval(companion, bytes.len()) else {
             continue;
         };
@@ -1237,6 +1334,7 @@ fn for_each_dimension_companion(
             companion_record_index: companion.record_index(),
             entry_name: &entry.name,
             bytes,
+            offsets: &offsets,
             start,
             end,
             geometry_indices,
@@ -1246,7 +1344,7 @@ fn for_each_dimension_companion(
 }
 
 pub(crate) struct DimensionOwners<'a>(
-    crate::history_records::fast_map::FastMap<(&'a str, u64), Option<u32>>,
+    cadmpeg_f3d_native::history_records::fast_map::FastMap<(&'a str, u64), Option<u32>>,
 );
 
 impl<'a> DimensionOwners<'a> {
@@ -1254,14 +1352,12 @@ impl<'a> DimensionOwners<'a> {
         owners: &'a [DesignParameterOwner],
         parameters: impl IntoIterator<Item = &'p DesignParameter>,
     ) -> Self {
-        use crate::history_records::fast_map::FastMap;
+        use cadmpeg_f3d_native::history_records::fast_map::FastMap;
         let mut dimensions = FastMap::default();
         for parameter in parameters {
             if let Some(stream) = native_stream(&parameter.id) {
-                dimensions
-                    .entry((stream, parameter.record_index))
-                    .and_modify(|unique| *unique = false)
-                    .or_insert(parameter.kind() == DesignParameterKind::Dimension);
+                let key = (stream, parameter.record_index);
+                cadmpeg_core::decode::insert_unique(&mut dimensions, key, parameter.kind());
             }
         }
         let mut index = FastMap::default();
@@ -1269,11 +1365,14 @@ impl<'a> DimensionOwners<'a> {
             let Some(stream) = native_stream(owner.id()) else {
                 continue;
             };
-            if dimensions.get(&(stream, owner.parameter_record_index())) == Some(&true) {
-                index
-                    .entry((stream, owner.byte_offset()))
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(owner.companion_record_index()));
+            if dimensions.get(&(stream, owner.parameter_record_index()))
+                == Some(&Some(DesignParameterKind::Dimension))
+            {
+                cadmpeg_core::decode::insert_unique(
+                    &mut index,
+                    (stream, owner.byte_offset()),
+                    owner.companion_record_index(),
+                );
             }
         }
         Self(index)
@@ -1286,9 +1385,9 @@ impl<'a> DimensionOwners<'a> {
     }
 }
 
-/// The pair that `parse` reads at exactly one record of `start..end`.
 fn unique_locus_pair(
     bytes: &[u8],
+    offsets: Option<&IndexedRecordOffsets>,
     start: usize,
     end: usize,
     parse: impl Fn(usize) -> Option<DesignDimensionLocusPair>,
@@ -1296,7 +1395,10 @@ fn unique_locus_pair(
     let parse = |at| parse(at).filter(|pair| pair.paired_byte_offset() < u64_from_index(end));
     let mut candidate = parse(start);
     let mut position = start.checked_add(1);
-    while let Some(at) = position.and_then(|position| next_indexed_record_offset(bytes, position)) {
+    while let Some(at) = position.and_then(|position| match offsets {
+        Some(offsets) => offsets.next_offset(position),
+        None => next_indexed_record_offset(bytes, position),
+    }) {
         if at >= end {
             break;
         }
@@ -1311,6 +1413,7 @@ fn unique_locus_pair(
     candidate
 }
 
+#[cfg(test)]
 fn find_dimension_locus_pair(
     bytes: &[u8],
     start: usize,
@@ -1318,21 +1421,41 @@ fn find_dimension_locus_pair(
     companion_record_index: u32,
     geometry_indices: &HashSet<u32>,
     null_locus: NullLocus,
+    layout: LocusPairLayout,
 ) -> Option<DesignDimensionLocusPair> {
-    unique_locus_pair(bytes, start, end, |at| {
-        parse_dimension_locus_pair(
+    find_dimension_locus_pair_with_offsets(
+        bytes,
+        None,
+        (start, end),
+        companion_record_index,
+        geometry_indices,
+        null_locus,
+        layout,
+    )
+}
+
+fn find_dimension_locus_pair_with_offsets(
+    bytes: &[u8],
+    offsets: Option<&IndexedRecordOffsets>,
+    (start, end): (usize, usize),
+    companion_record_index: u32,
+    geometry_indices: &HashSet<u32>,
+    null_locus: NullLocus,
+    layout: LocusPairLayout,
+) -> Option<DesignDimensionLocusPair> {
+    unique_locus_pair(bytes, offsets, start, end, |at| {
+        parse_dimension_locus_pair_with_offsets(
             bytes,
+            offsets,
             at,
             companion_record_index,
             geometry_indices,
             null_locus,
+            layout,
         )
     })
 }
 
-/// The kind mask of a frame with two measured members: the word before the
-/// owner reference, the member count, the members, and the zero byte that end
-/// the frame.
 fn pair_kind_mask(bytes: &[u8], paired_byte_offset: usize) -> Option<u64> {
     const REFERENCE: usize = 11;
     const MEMBERS: usize = 2;
@@ -1348,8 +1471,6 @@ fn pair_kind_mask(bytes: &[u8], paired_byte_offset: usize) -> Option<u64> {
     held.then(|| View::u64_le_at(bytes, owner.checked_sub(8)?))?
 }
 
-/// The class tag and record index of a locus frame that states `member_count`
-/// operands, the first two of which are the null locus and one more reference.
 fn locus_pair_head<'a>(
     bytes: &'a [u8],
     start: usize,
@@ -1376,9 +1497,17 @@ fn locus_pair_head<'a>(
     Some((class_tag, record_index))
 }
 
-/// The offset and class tag of the first record at or after `position` that
-/// repeats `record_index`.
-fn paired_record(bytes: &[u8], mut position: usize, record_index: u32) -> Option<(usize, &str)> {
+fn paired_record<'a>(
+    bytes: &'a [u8],
+    offsets: Option<&IndexedRecordOffsets>,
+    mut position: usize,
+    record_index: u32,
+) -> Option<(usize, &'a str)> {
+    if let Some(offsets) = offsets {
+        let at = offsets.first_at_or_after(position, record_index)?;
+        let (candidate_tag, _) = lp_ascii_filtered_view(bytes, at, 0..=2000, u8::is_ascii_graphic)?;
+        return Some((at, candidate_tag));
+    }
     loop {
         let at = next_indexed_record_offset(bytes, position)?;
         let (candidate_tag, candidate_after_tag) =
@@ -1390,62 +1519,124 @@ fn paired_record(bytes: &[u8], mut position: usize, record_index: u32) -> Option
     }
 }
 
+#[cfg(test)]
 fn parse_dimension_locus_pair(
     bytes: &[u8],
     start: usize,
     companion_record_index: u32,
     geometry_indices: &HashSet<u32>,
     null_locus: NullLocus,
+    layout: LocusPairLayout,
 ) -> Option<DesignDimensionLocusPair> {
-    let (class_tag, record_index) = locus_pair_head(bytes, start, 3, geometry_indices, null_locus)?;
-    if bytes.get(start + 54) != Some(&1) || bytes.get(start + 59..start + 65) != Some(&[0; 6]) {
-        return None;
-    }
-    let first_geometry_record_index = View::u32_le_at(bytes, start + 40)?;
-    let second_geometry_record_index = View::u32_le_at(bytes, start + 55)?;
-    if !geometry_indices.contains(&first_geometry_record_index)
-        || !geometry_indices.contains(&second_geometry_record_index)
-    {
-        return None;
-    }
-    let (paired_byte_offset, paired_class_tag) =
-        paired_record(bytes, start.checked_add(69)?, record_index)?;
-    DesignDimensionLocusPair::try_new(crate::records::dimensions::DesignDimensionLocusPairDraft {
-        id: String::new(),
+    parse_dimension_locus_pair_with_offsets(
+        bytes,
+        None,
+        start,
         companion_record_index,
-        governing_companion_record_index: companion_record_index,
-        byte_offset: u64_from_index(start),
-        class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
+        geometry_indices,
+        null_locus,
+        layout,
+    )
+}
+
+fn parse_dimension_locus_pair_with_offsets(
+    bytes: &[u8],
+    offsets: Option<&IndexedRecordOffsets>,
+    start: usize,
+    companion_record_index: u32,
+    geometry_indices: &HashSet<u32>,
+    null_locus: NullLocus,
+    layout: LocusPairLayout,
+) -> Option<DesignDimensionLocusPair> {
+    let member_count = match layout {
+        LocusPairLayout::TwoGeometry => 3,
+        LocusPairLayout::LeadingNull => 2,
+    };
+    let (class_tag, record_index) =
+        locus_pair_head(bytes, start, member_count, geometry_indices, null_locus)?;
+    let (search_offset, first_geometry, first_at, second_geometry, second_at, opaque_index) =
+        match layout {
+            LocusPairLayout::TwoGeometry => {
+                if bytes.get(start + 54) != Some(&1)
+                    || bytes.get(start + 59..start + 65) != Some(&[0; 6])
+                {
+                    return None;
+                }
+                let first = View::u32_le_at(bytes, start + 40)?;
+                let second = View::u32_le_at(bytes, start + 55)?;
+                if !geometry_indices.contains(&first) || !geometry_indices.contains(&second) {
+                    return None;
+                }
+                (
+                    69,
+                    Some(NonZeroU32::new(first)?),
+                    start + 40,
+                    NonZeroU32::new(second)?,
+                    start + 55,
+                    Some(cadmpeg_f3d_native::records::identity::Located {
+                        value: View::u32_le_at(bytes, start + 35)?,
+                        offset: u64_from_index(start + 35),
+                    }),
+                )
+            }
+            LocusPairLayout::LeadingNull => {
+                let geometry = View::u32_le_at(bytes, start + 40)?;
+                if !geometry_indices.contains(&geometry) {
+                    return None;
+                }
+                (
+                    54,
+                    None,
+                    start + 25,
+                    NonZeroU32::new(geometry)?,
+                    start + 40,
+                    None,
+                )
+            }
+        };
+    let (paired_byte_offset, paired_class_tag) = paired_record(
+        bytes,
+        offsets,
+        start.checked_add(search_offset)?,
         record_index,
-        frame_length: u64::try_from(paired_byte_offset.checked_sub(start)?).ok()?,
-        opaque_index: Some(crate::records::identity::Located {
-            value: View::u32_le_at(bytes, start + 35)?,
-            offset: u64_from_index(start + 35),
-        }),
-        loci: [
-            crate::records::dimensions::DesignDimensionAnnotationOperand {
-                geometry_record_index: Some(NonZeroU32::new(first_geometry_record_index)?),
-                geometry_reference_offset: u64_from_index(start + 40),
-                role: View::u32_le_at(bytes, start + 50)?,
-                role_offset: u64_from_index(start + 50),
-            },
-            crate::records::dimensions::DesignDimensionAnnotationOperand {
-                geometry_record_index: Some(NonZeroU32::new(second_geometry_record_index)?),
-                geometry_reference_offset: u64_from_index(start + 55),
-                role: View::u32_le_at(bytes, start + 65)?,
-                role_offset: u64_from_index(start + 65),
-            },
-        ],
-        kind_mask: pair_kind_mask(bytes, paired_byte_offset),
-        paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
-            .ok()?,
-        paired_byte_offset: u64_from_index(paired_byte_offset),
-    })
+    )?;
+    let kind_mask = match layout {
+        LocusPairLayout::TwoGeometry => pair_kind_mask(bytes, paired_byte_offset),
+        LocusPairLayout::LeadingNull => None,
+    };
+    DesignDimensionLocusPair::try_new(
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusPairDraft {
+            id: String::new(),
+            companion_record_index,
+            governing_companion_record_index: companion_record_index,
+            byte_offset: u64_from_index(start),
+            class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
+            record_index,
+            frame_length: u64::try_from(paired_byte_offset.checked_sub(start)?).ok()?,
+            opaque_index,
+            loci: [
+                cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
+                    geometry_record_index: first_geometry,
+                    geometry_reference_offset: u64_from_index(first_at),
+                    role: View::u32_le_at(bytes, first_at + 10)?,
+                    role_offset: u64_from_index(first_at + 10),
+                },
+                cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
+                    geometry_record_index: Some(second_geometry),
+                    geometry_reference_offset: u64_from_index(second_at),
+                    role: View::u32_le_at(bytes, second_at + 10)?,
+                    role_offset: u64_from_index(second_at + 10),
+                },
+            ],
+            kind_mask,
+            paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
+                .ok()?,
+            paired_byte_offset: u64_from_index(paired_byte_offset),
+        },
+    )
     .ok()
 }
 
-/// Decode dimension frames whose ordered operand run contains a null record
-/// reference followed by one typed sketch-geometry reference.
 pub(crate) fn decode_dimension_null_locus_pairs(
     inputs: &DimensionDecodeInputs<'_>,
     pairs: &[DesignDimensionLocusPair],
@@ -1465,77 +1656,11 @@ pub(crate) fn decode_dimension_null_locus_pairs(
     decode_locus_pairs(
         inputs,
         &typed_companions,
-        find_dimension_null_locus_pair,
+        LocusPairLayout::LeadingNull,
         ":design-dimension-null-locus-pair#",
     )
 }
 
-fn find_dimension_null_locus_pair(
-    bytes: &[u8],
-    start: usize,
-    end: usize,
-    companion_record_index: u32,
-    geometry_indices: &HashSet<u32>,
-    null_locus: NullLocus,
-) -> Option<DesignDimensionLocusPair> {
-    unique_locus_pair(bytes, start, end, |at| {
-        parse_dimension_null_locus_pair(
-            bytes,
-            at,
-            companion_record_index,
-            geometry_indices,
-            null_locus,
-        )
-    })
-}
-
-fn parse_dimension_null_locus_pair(
-    bytes: &[u8],
-    start: usize,
-    companion_record_index: u32,
-    geometry_indices: &HashSet<u32>,
-    null_locus: NullLocus,
-) -> Option<DesignDimensionLocusPair> {
-    let (class_tag, record_index) = locus_pair_head(bytes, start, 2, geometry_indices, null_locus)?;
-    let geometry_record_index = View::u32_le_at(bytes, start + 40)?;
-    if !geometry_indices.contains(&geometry_record_index) {
-        return None;
-    }
-    let (paired_byte_offset, paired_class_tag) =
-        paired_record(bytes, start.checked_add(54)?, record_index)?;
-    DesignDimensionLocusPair::try_new(crate::records::dimensions::DesignDimensionLocusPairDraft {
-        id: String::new(),
-        companion_record_index,
-        governing_companion_record_index: companion_record_index,
-        byte_offset: u64_from_index(start),
-        class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
-        record_index,
-        frame_length: u64::try_from(paired_byte_offset.checked_sub(start)?).ok()?,
-        opaque_index: None,
-        loci: [
-            crate::records::dimensions::DesignDimensionAnnotationOperand {
-                geometry_record_index: None,
-                geometry_reference_offset: u64_from_index(start + 25),
-                role: View::u32_le_at(bytes, start + 35)?,
-                role_offset: u64_from_index(start + 35),
-            },
-            crate::records::dimensions::DesignDimensionAnnotationOperand {
-                geometry_record_index: Some(NonZeroU32::new(geometry_record_index)?),
-                geometry_reference_offset: u64_from_index(start + 40),
-                role: View::u32_le_at(bytes, start + 50)?,
-                role_offset: u64_from_index(start + 50),
-            },
-        ],
-        kind_mask: None,
-        paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
-            .ok()?,
-        paired_byte_offset: u64_from_index(paired_byte_offset),
-    })
-    .ok()
-}
-
-/// Whether the frames of the next dimension can stand directly after
-/// `parameter`: it has the null owner, or its owner record is not stored.
 pub(crate) fn annotation_can_follow_parameter(
     parameter: &DesignParameter,
     owners: &[DesignParameterOwner],
@@ -1554,9 +1679,9 @@ pub(crate) fn annotation_can_follow_parameter(
 
 /// Decode paired `EntityGenesis` dimensional frames carrying annotation data
 /// and a direct backlink to the governed parameter owner. The second value is
-/// the number of frames of each stream scope that are read after a parameter
-/// only because a Position scope without ordered references does not end the
-/// interval (f3d-open-items.md DR-4471).
+/// the number of frames of each stream scope that are read after a parameter or
+/// before an owner without a scope only because a Position scope without
+/// ordered references does not limit the interval (f3d-open-items.md DR-4471).
 pub(crate) fn decode_dimension_annotation_frames(
     inputs: &DimensionDecodeInputs<'_>,
     entities: &[DesignEntityHeader],
@@ -1584,8 +1709,7 @@ pub(crate) fn decode_dimension_annotation_frames(
         .filter_map(|header| Some((native_stream(&header.id)?, header.record_index)))
         .collect();
     let mut out = Vec::new();
-    let mut past_a_position = BTreeMap::new();
-    let mut decoded_offsets = HashSet::new();
+    let mut decoded = BTreeMap::new();
     let mut streams = Vec::new();
     let mut by_stream = HashMap::new();
     let mut offsets = HashMap::new();
@@ -1604,12 +1728,35 @@ pub(crate) fn decode_dimension_annotation_frames(
             .entry((stream, companion.record_index()))
             .or_insert(companion.byte_offset());
     }
+    let scope_offsets: HashMap<_, _> = scopes
+        .iter()
+        .filter_map(|scope| {
+            Some((
+                (native_stream(&scope.id)?, scope.record_index),
+                scope.byte_offset(),
+            ))
+        })
+        .collect();
+    let mut owned_extents = HashMap::new();
+    let mut parameter_of_owner = HashMap::new();
     let mut ends = HashMap::new();
     let mut governed = HashMap::new();
     for owner in owners {
         let Some(stream) = native_stream(owner.id()) else {
             continue;
         };
+        if let Some(parameter) = parameters.get(&(stream, owner.parameter_record_index())) {
+            parameter_of_owner.insert((stream, owner.record_index()), *parameter);
+        }
+        if let (Some(&scope), Some(parameter)) = (
+            scope_offsets.get(&(stream, owner.scope_record_index())),
+            parameters.get(&(stream, owner.parameter_record_index())),
+        ) {
+            owned_extents.insert(
+                (stream, owner.record_index()),
+                scope..parameter.byte_offset(),
+            );
+        }
         let key = (stream, owner.companion_record_index());
         if dimension_companions.contains(&key) {
             governed
@@ -1624,6 +1771,15 @@ pub(crate) fn decode_dimension_annotation_frames(
             *end = (*end).min(offset);
         }
     }
+    let mut curves_of_owner = HashMap::<_, Vec<_>>::new();
+    for curve in curves {
+        if let (Some(stream), Some(owner)) = (native_stream(&curve.id), curve.owner_reference) {
+            curves_of_owner
+                .entry((stream, owner))
+                .or_default()
+                .push(curve);
+        }
+    }
     for stream in streams {
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
@@ -1634,13 +1790,14 @@ pub(crate) fn decode_dimension_annotation_frames(
         let null_locus = NullLocus::of_stream(scan, &entry.name);
         let governed_owners = governed.remove(stream).unwrap_or_default();
         let bytes = scan.entry_bytes(&entry.name)?;
+        let offsets = scan.design_record_offsets(&entry.name)?;
         let mut intervals = Vec::new();
         for companion in &by_stream[stream] {
             let Some((start, end)) = bounds.interval(companion, bytes.len()) else {
                 continue;
             };
 
-            intervals.push((start, end, Some(companion.record_index()), false));
+            intervals.push((start, end, Some(companion.record_index()), None));
         }
         for interval in scopes.iter().filter_map(|scope| {
             if native_stream(&scope.id) != Some(stream) {
@@ -1648,7 +1805,7 @@ pub(crate) fn decode_dimension_annotation_frames(
             }
             let end = usize::try_from(*ends.get(&(stream, scope.record_index))?).ok()?;
             let start = usize::try_from(scope.byte_offset()).ok()?;
-            (start < end).then_some((start, end, None, false))
+            (start < end).then_some((start, end, None, None))
         }) {
             intervals.push(interval);
         }
@@ -1657,22 +1814,25 @@ pub(crate) fn decode_dimension_annotation_frames(
                 && annotation_can_follow_parameter(parameter, owners, &stored_records)
         }) {
             if let Some(interval) = bounds.after_record(stream, parameter.byte_offset()) {
-                intervals.push((interval.0, interval.1, None, true));
+                intervals.push((interval.0, interval.1, None, Some(Anchor::Start)));
             }
         }
-        for (start, end, containing_companion_record_index, after_parameter) in intervals {
-            let scan_end = end
-                .checked_add(11)
-                .map_or(bytes.len(), |limit| limit.min(bytes.len()));
-            let scan_bytes = &bytes[..scan_end];
+        intervals.extend(
+            bounds
+                .before_unscoped_owners(owners)
+                .filter(|(owner_stream, _)| *owner_stream == stream)
+                .map(|(_, (start, end))| (start, end, None, Some(Anchor::End))),
+        );
+        for (start, end, containing_companion_record_index, anchor) in intervals {
             let mut position = start;
             while position < end {
-                let at = next_indexed_record_offset(scan_bytes, position);
+                let at = offsets.next_offset(position);
                 let Some(at) = at.filter(|at| *at < end) else {
                     break;
                 };
-                if let Some(mut frame) = parse_dimension_annotation_frame(
+                if let Some(mut frame) = parse_dimension_annotation_frame_with_offsets(
                     bytes,
+                    Some(&offsets),
                     at,
                     end,
                     containing_companion_record_index,
@@ -1698,29 +1858,258 @@ pub(crate) fn decode_dimension_annotation_frames(
                         ));
                     };
                     position = paired_at + 1;
-                    let key = (stream, frame.byte_offset());
-                    if !decoded_offsets.contains(&key) {
-                        decoded_offsets.insert(key);
-                        let before = u64_from_index(start)..frame.byte_offset();
-                        if after_parameter && bounds.first_position(stream, before).is_some() {
-                            *past_a_position.entry(stream.to_owned()).or_default() += 1;
-                        }
-
-                        out.push(frame);
-                    }
+                    let to_anchor = match anchor {
+                        Some(Anchor::Start) => u64_from_index(start)..frame.byte_offset(),
+                        Some(Anchor::End) => frame.byte_offset()..u64_from_index(end),
+                        None => 0..0,
+                    };
+                    let past_a_position = bounds.first_position(stream, to_anchor).is_some();
+                    decoded
+                        .entry((stream, frame.byte_offset()))
+                        .and_modify(|held| *held &= past_a_position)
+                        .or_insert_with(|| {
+                            out.push(frame);
+                            past_a_position
+                        });
                 } else {
                     position = at + 1;
                 }
             }
         }
+        let mut candidates = Vec::new();
+        for record in registered_dimension_frames(scan, &entry.name)? {
+            let (start, end) = (record.start, record.end);
+            if decoded.get(&(stream, u64_from_index(start))) == Some(&false) {
+                continue;
+            }
+            let Some(mut frame) = parse_dimension_annotation_frame_with_offsets(
+                bytes,
+                Some(&offsets),
+                start,
+                end,
+                None,
+                &governed_owners,
+                FrameReferences {
+                    geometry_indices,
+                    sketch_entities,
+                    null_locus,
+                },
+            )
+            .filter(|frame| {
+                owned_extents
+                    .get(&(stream, frame.governing_owner_record_index))
+                    .is_some_and(|extent| {
+                        extent.contains(&frame.byte_offset())
+                            && extent.contains(&frame.paired_byte_offset())
+                    })
+            }) else {
+                continue;
+            };
+            frame.id = design_record_id(
+                &entry.name,
+                ":design-dimension-annotation-frame#",
+                frame.byte_offset(),
+            );
+            candidates.push(frame);
+        }
+        let parameters_by_record = parameter_of_owner
+            .iter()
+            .map(|((scope, _), parameter)| ((*scope, parameter.record_index), *parameter))
+            .collect::<HashMap<_, _>>();
+        let readings = crate::design::dimensions::annotation_frame_readings(
+            stream,
+            out.iter()
+                .filter(|frame| native_stream(&frame.id) == Some(stream))
+                .chain(&candidates),
+            owners,
+            &parameters_by_record,
+        );
+        let mut registered = Vec::new();
+        let mut repeating = Vec::new();
+        for frame in candidates {
+            let repeats = parameter_of_owner
+                .get(&(stream, frame.governing_owner_record_index))
+                .is_some_and(|parameter| {
+                    crate::design::dimensions::repeats_a_radial_size(
+                        stream,
+                        parameter,
+                        curves_of_owner
+                            .get(&(stream, frame.owner_reference))
+                            .into_iter()
+                            .flatten()
+                            .copied(),
+                        &readings,
+                    )
+                });
+            if repeats {
+                repeating.push(frame);
+            } else {
+                registered.push(frame);
+            }
+        }
+        let with_own_circle = own_radius::RadialOwners {
+            stream,
+            owners,
+            parameters: &parameter_of_owner,
+            curves,
+            readings: &readings,
+        }
+        .with_own_circle(
+            out.iter()
+                .filter(|frame| native_stream(&frame.id) == Some(stream))
+                .chain(&registered)
+                .chain(&repeating),
+        );
+        repeating.retain(|frame| with_own_circle.contains(&frame.governing_owner_record_index));
+        for frame in registered.into_iter().chain(repeating) {
+            // The type table names the record of the frame, so a `Position`
+            // between the frame and its owner does not leave it assumed.
+            if decoded
+                .insert((stream, frame.byte_offset()), false)
+                .is_none()
+            {
+                out.push(frame);
+            }
+        }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut past_a_position = BTreeMap::new();
+    for ((stream, _), _) in decoded.into_iter().filter(|(_, assumed)| *assumed) {
+        *past_a_position.entry(stream.to_owned()).or_default() += 1;
+    }
     Ok((out, past_a_position))
 }
 
-/// The property block of a dimension frame after its operands at `at`: the
-/// `EntityGenesis` value, whether the block is absent, and the offset of the
-/// measurement after it.
+#[derive(Debug, Clone, Copy)]
+enum Anchor {
+    Start,
+    End,
+}
+
+/// Each record of `bulk_entry_name` that the sibling
+/// `MetaStream` registers to a dimension frame type. A stream whose record
+/// index does not read has none.
+fn registered_dimension_frames(
+    scan: &ContainerScan,
+    bulk_entry_name: &str,
+) -> Result<Vec<CachedDesignPrimaryFrame>, CodecError> {
+    let Some(meta) = metadata_for_bulk_stream(scan, bulk_entry_name)?.filter(|meta| {
+        meta.types
+            .iter()
+            .any(|row| typed::is_dimension_frame_type(row.type_guid.as_str()))
+    }) else {
+        return Ok(Vec::new());
+    };
+    let frames = readable(scan_cached_primary_frames(scan, bulk_entry_name))?
+        .flatten()
+        .unwrap_or_default();
+    Ok(frames
+        .iter()
+        .filter(|frame| {
+            meta.types
+                .get(frame.type_ordinal)
+                .is_some_and(|row| typed::is_dimension_frame_type(row.type_guid.as_str()))
+        })
+        .cloned()
+        .collect())
+}
+
+/// The offsets of the registered dimension frames of each stream that are not
+/// in `read` and whose parameter owner is not in `stated`.
+pub(crate) fn unread_dimension_frames(
+    scan: &ContainerScan,
+    read: &HashSet<(&str, u64)>,
+    stated: &HashSet<(&str, u32)>,
+) -> Result<BTreeMap<String, Vec<u64>>, CodecError> {
+    let mut unread = BTreeMap::<String, Vec<u64>>::new();
+    for entry in scan
+        .entries
+        .iter()
+        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+    {
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
+        let frames = registered_dimension_frames(scan, &entry.name)?;
+        if frames.is_empty() {
+            continue;
+        }
+        let bytes = scan.entry_bytes(&entry.name)?;
+        for record in frames {
+            let offset = u64_from_index(record.start);
+            if has_dimension_frame_head(bytes, record.start)
+                && !read.contains(&(stream.as_str(), offset))
+                && frame_owner(bytes, record.start, record.end)
+                    .is_none_or(|owner| !stated.contains(&(stream.as_str(), owner)))
+            {
+                unread.entry(stream.clone()).or_default().push(offset);
+            }
+        }
+    }
+    Ok(unread)
+}
+
+fn has_dimension_frame_head(bytes: &[u8], start: usize) -> bool {
+    bytes.get(start + 11..start + 19) == Some(&[0; 8])
+        && bytes.get(start + 19) == Some(&1)
+        && View::u32_le_at(bytes, start + 20).is_some_and(|count| (1..=64).contains(&count))
+}
+
+/// The parameter owner that the dimension frame at `start` names between its
+/// annotation payload and its return run, in either reference form.
+fn frame_owner(bytes: &[u8], start: usize, end: usize) -> Option<u32> {
+    let record_index = View::u32_le_at(bytes, start.checked_add(7)?)?;
+    let operands = start.checked_add(24)?;
+    let scan_end = end.checked_add(11)?.min(bytes.len());
+    let (paired, _) = paired_record(bytes.get(..scan_end)?, None, operands, record_index)
+        .filter(|(paired, _)| *paired < end)?;
+    let reaches_paired = |run_end: usize| {
+        bytes
+            .get(run_end..paired)
+            .is_some_and(|rest| rest.iter().all(|byte| *byte == 0))
+    };
+    sole((operands..paired).filter_map(|at| {
+        let marked = marked_record_reference(bytes, at)
+            .map(|owner| (owner, MARKED_REFERENCE_LEN))
+            .filter(|(_, len)| {
+                return_run_end(bytes, at + len, *len, |member| {
+                    marked_record_reference(bytes, member).is_some()
+                })
+                .is_some_and(reaches_paired)
+            });
+        let typed = || {
+            typed_local_reference(bytes, at)
+                .map(|(owner, _)| (owner, TYPED_LOCAL_REFERENCE_LEN))
+                .filter(|(_, len)| {
+                    return_run_end(bytes, at + len, *len, |member| {
+                        typed_local_reference(bytes, member).is_some()
+                    })
+                    .is_some_and(reaches_paired)
+                })
+        };
+        marked.or_else(typed).map(|(owner, _)| owner)
+    }))
+}
+
+const MARKED_REFERENCE_LEN: usize = 11;
+
+/// The end of the counted run at `at` of references of `reference_len` bytes.
+fn return_run_end(
+    bytes: &[u8],
+    at: usize,
+    reference_len: usize,
+    is_reference: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
+    if !(1..=64).contains(&count) {
+        return None;
+    }
+    let first = at.checked_add(4)?;
+    let end = first.checked_add(count.checked_mul(reference_len)?)?;
+    (first..end)
+        .step_by(reference_len)
+        .all(is_reference)
+        .then_some(end)
+}
+
 pub(super) fn annotation_property_block(
     bytes: &[u8],
     at: usize,
@@ -1734,8 +2123,29 @@ pub(super) fn annotation_property_block(
     Some((entity_genesis, absent, properties.end()))
 }
 
+#[cfg(test)]
 fn parse_dimension_annotation_frame(
     bytes: &[u8],
+    start: usize,
+    end: usize,
+    companion_record_index: Option<u32>,
+    governed_owners: &HashMap<u32, u32>,
+    references: FrameReferences<'_>,
+) -> Option<DesignDimensionAnnotationFrame> {
+    parse_dimension_annotation_frame_with_offsets(
+        bytes,
+        None,
+        start,
+        end,
+        companion_record_index,
+        governed_owners,
+        references,
+    )
+}
+
+fn parse_dimension_annotation_frame_with_offsets(
+    bytes: &[u8],
+    offsets: Option<&IndexedRecordOffsets>,
     start: usize,
     end: usize,
     companion_record_index: Option<u32>,
@@ -1788,21 +2198,30 @@ fn parse_dimension_annotation_frame(
     }
     let (entity_genesis, metadata_absent, annotation_byte_offset) =
         annotation_property_block(bytes, position)?;
-    let scan_end = end
-        .checked_add(11)
-        .map_or(bytes.len(), |limit| limit.min(bytes.len()));
-    let scan_bytes = &bytes[..scan_end];
-    let mut paired_search = annotation_byte_offset;
-    let (paired_byte_offset, paired_class_tag) = loop {
-        let at = next_indexed_record_offset(scan_bytes, paired_search)?;
+    let (paired_byte_offset, paired_class_tag) = if let Some(offsets) = offsets {
+        let at = offsets.first_at_or_after(annotation_byte_offset, record_index)?;
         if at >= end {
             return None;
         }
-        let (tag, after) = lp_ascii_filtered_view(bytes, at, 0..=2000, u8::is_ascii_graphic)?;
-        if View::u32_le_at(bytes, after) == Some(record_index) {
-            break (at, tag);
+        let (tag, _) = lp_ascii_filtered_view(bytes, at, 0..=2000, u8::is_ascii_graphic)?;
+        (at, tag)
+    } else {
+        let scan_end = end
+            .checked_add(11)
+            .map_or(bytes.len(), |limit| limit.min(bytes.len()));
+        let scan_bytes = &bytes[..scan_end];
+        let mut paired_search = annotation_byte_offset;
+        loop {
+            let at = next_indexed_record_offset(scan_bytes, paired_search)?;
+            if at >= end {
+                return None;
+            }
+            let (tag, after) = lp_ascii_filtered_view(bytes, at, 0..=2000, u8::is_ascii_graphic)?;
+            if View::u32_le_at(bytes, after) == Some(record_index) {
+                break (at, tag);
+            }
+            paired_search = at.checked_add(1)?;
         }
-        paired_search = at.checked_add(1)?;
     };
     let mut matched_tail = None;
     for tail in paired_byte_offset
@@ -1849,7 +2268,7 @@ fn parse_dimension_annotation_frame(
                 valid = false;
                 break;
             }
-            return_members.push(crate::records::identity::Located {
+            return_members.push(cadmpeg_f3d_native::records::identity::Located {
                 value: reference,
                 offset: u64_from_index(cursor + 1),
             });
@@ -1903,7 +2322,7 @@ fn parse_dimension_annotation_frame(
         return None;
     }
     let annotation_bytes = bytes.get(annotation_byte_offset..tail)?.to_vec();
-    let draft = crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+    let draft = cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
         id: String::new(),
         companion_record_index,
         governing_companion_record_index,
@@ -1928,17 +2347,9 @@ fn parse_dimension_annotation_frame(
     DesignDimensionAnnotationFrame::try_new(draft).ok()
 }
 
-/// Stable Fusion type whose indexed records carry the older direct dimension
-/// presentation geometry.
 const DIMENSION_PRESENTATION_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
-/// Stable Fusion type whose indexed records carry the current direct
-/// dimension presentation geometry.
 const DIMENSION_PRESENTATION_V3_TYPE_GUID: &str = "8C780195-72C0-4a56-A911-E43AB14357F2";
-/// Stable `EntityTracking` type used by a dimension presentation's paired
-/// header.
 const DIMENSION_PRESENTATION_PAIR_TYPE_GUID: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
-/// Stable `Dimension` type used by a current dimension presentation's paired
-/// header.
 const DIMENSION_PRESENTATION_V3_PAIR_TYPE_GUID: &str = "855F0A64-6286-4FFC-B918-BC394F600107";
 
 fn is_dimension_presentation_pair_type(type_guid: &str) -> bool {
@@ -1951,9 +2362,6 @@ fn is_dimension_presentation_type(type_guid: &str) -> bool {
         || type_guid.eq_ignore_ascii_case(DIMENSION_PRESENTATION_V3_TYPE_GUID)
 }
 
-/// Decode direct presentation frames that precede a dimension parameter's
-/// owner. The type table selects the primary and paired classes; no numeric
-/// class tag is treated as a cross-stream type identity.
 pub(crate) fn decode_dimension_presentation_frames(
     inputs: &DimensionDecodeInputs<'_>,
     entities: &[DesignEntityHeader],
@@ -1979,6 +2387,24 @@ pub(crate) fn decode_dimension_presentation_frames(
 
         sketch_scope_by_entity.insert((stream, placement.entity_id.suffix()), scope_record_index);
     }
+    let mut dimension_owners = HashMap::<_, Vec<_>>::new();
+    for owner in owners {
+        let Some(stream) = native_stream(owner.id()) else {
+            continue;
+        };
+        if parameter_kinds
+            .get(&(stream, owner.parameter_record_index()))
+            .is_some_and(|parameter| parameter.kind() == DesignParameterKind::Dimension)
+        {
+            dimension_owners
+                .entry((stream, owner.scope_record_index()))
+                .or_default()
+                .push(owner);
+        }
+    }
+    for owners in dimension_owners.values_mut() {
+        owners.sort_by_key(|owner| owner.byte_offset());
+    }
     let types = decode_types(scan)?;
     let geometry = dimension_geometry_indices(points, curves);
     let entities = sketch_entity_indices(entities);
@@ -1989,7 +2415,7 @@ pub(crate) fn decode_dimension_presentation_frames(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let stream_types = stream_types_by_class_tag(&types, &entry.name);
         let mut presentation_classes = HashMap::new();
         for (class_tag, design_type) in &stream_types {
@@ -2012,13 +2438,18 @@ pub(crate) fn decode_dimension_presentation_frames(
         let geometry_indices = geometry.get(stream.as_str()).unwrap_or(&no_indices);
         let sketch_entities = entities.get(stream.as_str()).unwrap_or(&no_indices);
         let bytes = scan.entry_bytes(&entry.name)?;
-        for header in indexed_record_offsets(bytes) {
-            let start = header.offset;
-            let Some(primary_type_guid) = presentation_classes.get(&header.class_tag.code()) else {
+        let offsets = scan.design_record_offsets(&entry.name)?;
+        for &raw in offsets.headers() {
+            let start = raw.offset;
+            let Some(class_tag) = raw.design_class_tag() else {
                 continue;
             };
-            let Some(parsed) = parse_dimension_presentation_frame(
+            let Some(primary_type_guid) = presentation_classes.get(&class_tag.code()) else {
+                continue;
+            };
+            let Some(parsed) = parse_dimension_presentation_frame_with_offsets(
                 bytes,
+                Some(&offsets),
                 start,
                 primary_type_guid,
                 geometry_indices,
@@ -2028,23 +2459,15 @@ pub(crate) fn decode_dimension_presentation_frames(
                 continue;
             };
             let mut frame = parsed;
-            let Some(owner) = owners
-                .iter()
-                .filter(|owner| {
-                    native_stream(owner.id()) == Some(stream.as_str())
-                        && parameter_kinds
-                            .get(&(stream.as_str(), owner.parameter_record_index()))
-                            .is_some_and(|parameter| {
-                                parameter.kind() == DesignParameterKind::Dimension
-                            })
-                        && owner.byte_offset() > frame.paired_byte_offset
-                        && sketch_scope_by_entity
-                            .get(&(stream.as_str(), u64::from(frame.owner_reference)))
-                            .is_some_and(|scope_record_index| {
-                                owner.scope_record_index() == *scope_record_index
-                            })
-                })
-                .min_by_key(|owner| owner.byte_offset())
+            let Some(owner) =
+                sketch_scope_by_entity
+                    .get(&(stream.as_str(), u64::from(frame.owner_reference)))
+                    .and_then(|scope| dimension_owners.get(&(stream.as_str(), *scope)))
+                    .and_then(|owners| {
+                        owners.get(owners.partition_point(|owner| {
+                            owner.byte_offset() <= frame.paired_byte_offset
+                        }))
+                    })
             else {
                 continue;
             };
@@ -2064,8 +2487,29 @@ pub(crate) fn decode_dimension_presentation_frames(
     Ok(out)
 }
 
+#[cfg(test)]
 fn parse_dimension_presentation_frame(
     bytes: &[u8],
+    start: usize,
+    primary_type_guid: &str,
+    geometry_indices: &HashSet<u32>,
+    sketch_entities: &HashSet<u32>,
+    paired_classes: &HashSet<u64>,
+) -> Option<DesignDimensionPresentationFrame> {
+    parse_dimension_presentation_frame_with_offsets(
+        bytes,
+        None,
+        start,
+        primary_type_guid,
+        geometry_indices,
+        sketch_entities,
+        paired_classes,
+    )
+}
+
+fn parse_dimension_presentation_frame_with_offsets(
+    bytes: &[u8],
+    offsets: Option<&IndexedRecordOffsets>,
     start: usize,
     primary_type_guid: &str,
     geometry_indices: &HashSet<u32>,
@@ -2110,23 +2554,48 @@ fn parse_dimension_presentation_frame(
         position = position.checked_add(15)?;
     }
     let presentation_byte_offset = position;
-    let mut paired_search = position;
-    let (paired_byte_offset, paired_class_tag) = loop {
-        let at = next_indexed_record_offset(bytes, paired_search)?;
-        let (tag, after) = lp_ascii_filtered_view(bytes, at, 3..=3, u8::is_ascii_digit)?;
-        if View::u32_le_at(bytes, after) == Some(record_index)
-            && !tag.starts_with('0')
-            && tag
-                .parse::<u64>()
-                .ok()
-                .is_some_and(|class_tag| paired_classes.contains(&class_tag))
-        {
-            if bytes.get(at + 11..at + 19) != Some(&[0; 8]) || bytes.get(at + 19) != Some(&1) {
-                return None;
+    let (paired_byte_offset, paired_class_tag) = if let Some(offsets) = offsets {
+        let candidate_offsets = offsets.offsets(record_index);
+        let first = candidate_offsets.partition_point(|&at| at < position);
+        let mut found = None;
+        for &at in &candidate_offsets[first..] {
+            let Some((tag, _)) = lp_ascii_filtered_view(bytes, at, 3..=3, u8::is_ascii_digit)
+            else {
+                continue;
+            };
+            if !tag.starts_with('0')
+                && tag
+                    .parse::<u64>()
+                    .ok()
+                    .is_some_and(|class_tag| paired_classes.contains(&class_tag))
+            {
+                if bytes.get(at + 11..at + 19) != Some(&[0; 8]) || bytes.get(at + 19) != Some(&1) {
+                    return None;
+                }
+                found = Some((at, tag));
+                break;
             }
-            break (at, tag);
         }
-        paired_search = at.checked_add(1)?;
+        found?
+    } else {
+        let mut paired_search = position;
+        loop {
+            let at = next_indexed_record_offset(bytes, paired_search)?;
+            let (tag, after) = lp_ascii_filtered_view(bytes, at, 3..=3, u8::is_ascii_digit)?;
+            if View::u32_le_at(bytes, after) == Some(record_index)
+                && !tag.starts_with('0')
+                && tag
+                    .parse::<u64>()
+                    .ok()
+                    .is_some_and(|class_tag| paired_classes.contains(&class_tag))
+            {
+                if bytes.get(at + 11..at + 19) != Some(&[0; 8]) || bytes.get(at + 19) != Some(&1) {
+                    return None;
+                }
+                break (at, tag);
+            }
+            paired_search = at.checked_add(1)?;
+        }
     };
     let owner_reference = View::u32_le_at(bytes, paired_byte_offset + 20)?;
     if !sketch_entities.contains(&owner_reference) {
@@ -2155,8 +2624,6 @@ fn parse_dimension_presentation_frame(
     })
 }
 
-/// Decode counted typed sketch loci nested immediately after dimensional
-/// parameter-companion prefixes.
 pub(crate) fn decode_dimension_locus_groups(
     inputs: &DimensionDecodeInputs<'_>,
     entities: &[DesignEntityHeader],
@@ -2167,8 +2634,9 @@ pub(crate) fn decode_dimension_locus_groups(
     let mut out = Vec::new();
     for_each_dimension_companion(inputs, &parameters, &HashSet::new(), |owned| {
         let sketch_entities = entities.get(owned.scope).unwrap_or(&no_indices);
-        let candidates = find_dimension_locus_groups(
+        let candidates = find_dimension_locus_groups_with_offsets(
             owned.bytes,
+            Some(owned.offsets),
             owned.start,
             owned.end,
             owned.companion_record_index,
@@ -2188,8 +2656,29 @@ pub(crate) fn decode_dimension_locus_groups(
     Ok(out)
 }
 
+#[cfg(test)]
 fn find_dimension_locus_groups(
     bytes: &[u8],
+    start: usize,
+    end: usize,
+    companion_record_index: u32,
+    geometry_indices: &HashSet<u32>,
+    sketch_entities: &HashSet<u32>,
+) -> Vec<DesignDimensionLocusGroup> {
+    find_dimension_locus_groups_with_offsets(
+        bytes,
+        None,
+        start,
+        end,
+        companion_record_index,
+        geometry_indices,
+        sketch_entities,
+    )
+}
+
+fn find_dimension_locus_groups_with_offsets(
+    bytes: &[u8],
+    offsets: Option<&IndexedRecordOffsets>,
     start: usize,
     end: usize,
     companion_record_index: u32,
@@ -2211,7 +2700,10 @@ fn find_dimension_locus_groups(
         candidates.push(group);
     }
     let mut position = start.checked_add(1);
-    while let Some(at) = position.and_then(|position| next_indexed_record_offset(bytes, position)) {
+    while let Some(at) = position.and_then(|position| match offsets {
+        Some(offsets) => offsets.next_offset(position),
+        None => next_indexed_record_offset(bytes, position),
+    }) {
         if at >= end {
             break;
         }
@@ -2225,12 +2717,9 @@ fn find_dimension_locus_groups(
     candidates
 }
 
-/// Scopes that list one record as a reference member.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MemberOf {
-    /// One scope record index lists the record.
     One(u32),
-    /// Two or more distinct scope record indices list the record.
     Several,
 }
 
@@ -2243,21 +2732,13 @@ fn companion_interval_passes(parameter: &DesignParameter) -> bool {
         && parameter.expression_trailer_length() == Some(u64_from_index(wide_trailer::LEN))
 }
 
-/// Record offsets that end the byte interval a parameter companion owns,
-/// indexed by stream.
 pub(crate) struct CompanionBounds<'a> {
-    /// Scope record index of the first owner with each (stream, record index).
     owner_scopes: HashMap<(&'a str, u32), u32>,
-    /// Sorted offsets of owner and parameter records, and of the scope records
-    /// that are not in `passed_scopes`.
     record_offsets: HashMap<&'a str, Vec<usize>>,
-    /// Sorted offsets of the parameters that a companion interval passes.
     passed_parameters: HashMap<&'a str, Vec<usize>>,
     /// Sorted offsets of the Position scopes without ordered references, which
     /// every interval passes (f3d-open-items.md DR-4471).
     passed_scopes: HashMap<&'a str, Vec<usize>>,
-    /// Record headers that a scope lists as a reference member, sorted by
-    /// offset.
     member_headers: HashMap<&'a str, Vec<(usize, MemberOf)>>,
 }
 
@@ -2362,8 +2843,6 @@ impl<'a> CompanionBounds<'a> {
         }
     }
 
-    /// The bytes after `byte_offset` up to the next owner, parameter, or scope
-    /// record of `stream`, past the scopes of `passed_scopes`.
     pub(crate) fn after_record(&self, stream: &str, byte_offset: u64) -> Option<(usize, usize)> {
         let offsets = self.record_offsets.get(stream)?;
         let next = offsets.partition_point(|&offset| u64_from_index(offset) <= byte_offset);
@@ -2371,10 +2850,25 @@ impl<'a> CompanionBounds<'a> {
         Some((start, *offsets.get(next)?))
     }
 
-    /// The byte interval `companion` owns: from its payload to the next owner,
-    /// parameter, or scope record, or to the next reference member of a scope
-    /// other than the companion's owning scope. The interval passes the
-    /// parameters of `passed_parameters` and the scopes of `passed_scopes`.
+    pub(crate) fn before_unscoped_owners(
+        &self,
+        owners: &'a [DesignParameterOwner],
+    ) -> impl Iterator<Item = (&'a str, (usize, usize))> + '_ {
+        owners
+            .iter()
+            .filter(|owner| owner.is_unscoped())
+            .filter_map(|owner| {
+                let stream = native_stream(owner.id())?;
+                let end = usize::try_from(owner.byte_offset()).ok()?;
+                let offsets = self.record_offsets.get(stream)?;
+                let before = offsets
+                    .partition_point(|&offset| offset < end)
+                    .checked_sub(1);
+                let start = before.map_or(0, |last| offsets[last] + 1);
+                Some((stream, (start, end)))
+            })
+    }
+
     pub(super) fn interval(
         &self,
         companion: &DesignParameterCompanion,
@@ -2413,16 +2907,12 @@ impl<'a> CompanionBounds<'a> {
         (start <= end && end <= stream_length).then_some((start, end))
     }
 
-    /// Whether a parameter of `stream` that a companion interval passes starts in
-    /// `interval`.
     pub(super) fn passes_a_parameter(&self, stream: &str, interval: Range<u64>) -> bool {
         self.passed_parameters
             .get(stream)
             .is_some_and(|passed| holds_an_offset(passed, interval))
     }
 
-    /// The offset of the first Position scope of `stream` without ordered
-    /// references that starts in `interval`.
     pub(super) fn first_position(&self, stream: &str, interval: Range<u64>) -> Option<u64> {
         let passed = self.passed_scopes.get(stream)?;
         let first = passed.partition_point(|&offset| u64_from_index(offset) < interval.start);
@@ -2433,7 +2923,6 @@ impl<'a> CompanionBounds<'a> {
     }
 }
 
-/// Whether one of the sorted `offsets` lies in `interval`.
 fn holds_an_offset(offsets: &[usize], interval: Range<u64>) -> bool {
     offsets
         .get(offsets.partition_point(|offset| u64_from_index(*offset) < interval.start))
@@ -2519,7 +3008,7 @@ fn parse_dimension_locus_group(
             geometry_reference_offset,
             role,
             role_offset,
-            returned: crate::records::identity::Located {
+            returned: cadmpeg_f3d_native::records::identity::Located {
                 value: record_index,
                 offset: u64_from_index(position + 1),
             },
@@ -2555,6 +3044,7 @@ fn parse_dimension_locus_group(
     })
 }
 
+mod own_radius;
 pub(crate) mod typed;
 
 #[cfg(test)]

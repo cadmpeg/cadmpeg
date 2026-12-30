@@ -37,7 +37,7 @@ pub(crate) enum NativeReason {
 }
 
 impl NativeReason {
-    pub(crate) fn note(self) -> cadmpeg_ir::report::loss::LossNote {
+    fn note_for(self, corner: bool) -> cadmpeg_ir::report::loss::LossNote {
         let reason = match self {
             Self::VariableSets => {
                 "slot 1 variable-radius set collection is unresolved or empty".into()
@@ -76,8 +76,18 @@ impl NativeReason {
             Self::Radius => "edge-set radius length is unresolved or nonpositive".into(),
             Self::Result => "result-body collection is unresolved".into(),
         };
-        crate::loss::InventorLossCode::FeatureFilletOperandsNative
-            .note(format!("Retained Inventor fillet natively: {reason}."))
+        let (code, kind) = if corner {
+            (
+                crate::loss::InventorLossCode::FeatureSheetMetalCornerRoundOperandsNative,
+                "sheet-metal corner round",
+            )
+        } else {
+            (
+                crate::loss::InventorLossCode::FeatureFilletOperandsNative,
+                "fillet",
+            )
+        };
+        code.note(format!("Retained Inventor {kind} natively: {reason}."))
     }
 }
 
@@ -85,10 +95,9 @@ pub(crate) fn native_loss(
     reason: NativeReason,
     corner: bool,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (corner || reason != NativeReason::EmptyItems).then(|| reason.note())
+    (corner || reason != NativeReason::EmptyItems).then(|| reason.note_for(corner))
 }
 
-/// The property-vector length of a segment-major-10 fillet.
 const FORMLESS_SLOTS: usize = 10;
 
 pub(crate) struct Operand<'a> {
@@ -194,9 +203,6 @@ pub(crate) fn operands<'a>(
         let radius = length(*radius)
             .and_then(|value| PositiveLength::new(value.get()))
             .ok_or(NativeReason::Radius)?;
-        // An edge item that stores an empty index-reference list selects no
-        // edge. An edge set whose items all store empty lists selects no edge
-        // and adds no blend.
         if counts.listed == 0 {
             continue;
         }
@@ -213,11 +219,10 @@ pub(crate) fn operands<'a>(
     Ok(operands)
 }
 
-/// Number of edge sets of a fillet whose items all store empty index-reference lists.
-pub(crate) fn empty_sets<'a>(
+pub(crate) fn edge_set_summary<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> usize {
+) -> (usize, Vec<bool>, bool) {
     let Some(PmDcFeaturePropertyKind::References {
         family: PmDcFeatureReferenceFamily::FilletEdgeSets,
         items,
@@ -228,55 +233,30 @@ pub(crate) fn empty_sets<'a>(
         .and_then(|slot| property(*slot))
         .map(|p| &p.kind)
     else {
-        return 0;
+        return (0, Vec::new(), false);
     };
-    items
-        .references()
-        .iter()
-        .filter(|reference| {
-            let Some(PmDcFeaturePropertyKind::FilletEdgeSet { edges, .. }) =
-                property(**reference).map(|p| &p.kind)
-            else {
-                return false;
-            };
-            property(*edges).is_some_and(|collection| {
-                super::edge_selection::all_items_empty(collection, &property)
-            })
-        })
-        .count()
-}
-
-/// For each edge set of a fillet that lists at least one item, in operand
-/// order, whether the set also stores items with empty index-reference lists.
-pub(crate) fn listed_set_forms<'a>(
-    source: &PmDcFeature,
-    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> Vec<bool> {
-    let Some(PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::FilletEdgeSets,
-        items,
-    }) = source
-        .properties
-        .references()
-        .first()
-        .and_then(|slot| property(*slot))
-        .map(|p| &p.kind)
-    else {
-        return Vec::new();
-    };
-    items
-        .references()
-        .iter()
-        .filter_map(|reference| {
-            let PmDcFeaturePropertyKind::FilletEdgeSet { edges, .. } =
-                property(*reference).map(|p| &p.kind)?
-            else {
-                return None;
-            };
-            let counts = super::edge_selection::count_items(property(*edges)?, &property)?;
-            (counts.listed > 0).then_some(counts.empty > 0)
-        })
-        .collect()
+    let (mut empty, mut listed, mut any_empty) = (0_usize, Vec::new(), false);
+    for reference in items.references() {
+        let Some(PmDcFeaturePropertyKind::FilletEdgeSet { edges, .. }) =
+            property(*reference).map(|p| &p.kind)
+        else {
+            continue;
+        };
+        let Some(collection) = property(*edges) else {
+            continue;
+        };
+        let (counts, has_empty) =
+            super::edge_selection::item_counts_and_empty(collection, &property);
+        any_empty |= has_empty;
+        if let Some(counts) = counts {
+            if counts.listed == 0 {
+                empty += 1;
+            } else {
+                listed.push(counts.empty > 0);
+            }
+        }
+    }
+    (empty, listed, any_empty)
 }
 
 pub(crate) fn explicit_selection_controls<'a>(

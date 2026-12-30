@@ -4,64 +4,86 @@ use super::{GroupMemberTarget, ParasolidGroupMember};
 use cadmpeg_parasolid::records::group::{MembershipKind, MembershipRecord};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) struct GroupState {
-    records: BTreeMap<u32, Entry>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::native) struct BrokenGroupChain {
+    pub(in crate::native) stream_ordinal: u32,
+    pub(in crate::native) group_node_id: u32,
 }
 
-enum Entry {
-    Record(MembershipKind),
-    Ambiguous,
+pub(super) struct GroupState {
+    records: BTreeMap<u32, Option<MembershipKind>>,
+    ambiguous_group_nodes: BTreeSet<u32>,
 }
 
 impl GroupState {
     pub(super) fn from_records(records: &[MembershipRecord]) -> Self {
-        let mut state = Self {
-            records: BTreeMap::new(),
-        };
+        let index = cadmpeg_core::decode::unique_btree_index(
+            records
+                .iter()
+                .map(|record| (u32::from(record.xmt), record.kind)),
+        );
+        let mut ambiguous_group_nodes = BTreeSet::new();
         for record in records {
-            let xmt = u32::from(record.xmt);
-            if let Some(existing) = state.records.get_mut(&xmt) {
-                *existing = Entry::Ambiguous;
-            } else {
-                state.records.insert(xmt, Entry::Record(record.kind));
+            if let MembershipKind::Group { node_id, .. } = record.kind {
+                if index
+                    .get(&u32::from(record.xmt))
+                    .copied()
+                    .flatten()
+                    .is_none()
+                {
+                    ambiguous_group_nodes.insert(node_id);
+                }
             }
         }
-        state
+        Self {
+            records: index,
+            ambiguous_group_nodes,
+        }
     }
 
     pub(super) fn append_members(
         &self,
         stream_ordinal: u32,
         members: &mut Vec<ParasolidGroupMember>,
+        broken: &mut Vec<BrokenGroupChain>,
     ) {
-        let unique_record = |xmt| match self.records.get(&xmt) {
-            Some(Entry::Record(kind)) => Some(*kind),
-            Some(Entry::Ambiguous) | None => None,
-        };
-        let mut groups_by_node = BTreeMap::<
-            u32,
-            Option<(u32, u32, cadmpeg_parasolid::records::group::GroupSelector)>,
-        >::new();
-
-        for (&xmt, kind) in &self.records {
-            let Entry::Record(MembershipKind::Group {
-                node_id,
-                selector,
-                first_member,
-            }) = kind
-            else {
-                continue;
-            };
-            if let Some(unique) = groups_by_node.get_mut(node_id) {
-                *unique = None;
-            } else {
-                groups_by_node.insert(*node_id, Some((xmt, *first_member, *selector)));
+        let unique_record = |xmt| self.records.get(&xmt).copied().flatten();
+        let groups_by_node = cadmpeg_core::decode::unique_btree_index(
+            self.records.iter().filter_map(|(&xmt, kind)| {
+                let Some(MembershipKind::Group {
+                    node_id,
+                    selector,
+                    first_member,
+                }) = kind
+                else {
+                    return None;
+                };
+                Some((*node_id, (xmt, *first_member, *selector)))
+            }),
+        );
+        for &group_node_id in &self.ambiguous_group_nodes {
+            if !groups_by_node.contains_key(&group_node_id) {
+                broken.push(BrokenGroupChain {
+                    stream_ordinal,
+                    group_node_id,
+                });
             }
         }
         for (&group_node_id, unique) in &groups_by_node {
+            let ambiguous = self.ambiguous_group_nodes.contains(&group_node_id);
             let Some((group_xmt, head, selector)) = *unique else {
+                broken.push(BrokenGroupChain {
+                    stream_ordinal,
+                    group_node_id,
+                });
                 continue;
             };
+            if ambiguous {
+                broken.push(BrokenGroupChain {
+                    stream_ordinal,
+                    group_node_id,
+                });
+            }
             let mut chain = Vec::new();
 
             let mut seen = BTreeSet::new();
@@ -104,7 +126,16 @@ impl GroupState {
                 expected_previous = current;
                 current = next_member;
             }
-            if !complete || chain.is_empty() {
+            if !complete {
+                if !ambiguous {
+                    broken.push(BrokenGroupChain {
+                        stream_ordinal,
+                        group_node_id,
+                    });
+                }
+                continue;
+            }
+            if chain.is_empty() {
                 continue;
             }
             for (ordinal, (list_record_xmt, member_xmt, target)) in chain.into_iter().enumerate() {

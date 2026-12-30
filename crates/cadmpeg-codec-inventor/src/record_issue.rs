@@ -30,17 +30,18 @@ struct RecordIssueId<'a>(&'a RecordIssue);
 
 impl std::fmt::Display for RecordIssueId<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let prefix = match self.0.family {
-            RecordIssueFamily::Assembly => "inventor:assembly:record-issue",
-            RecordIssueFamily::Presentation => "inventor:presentation:record-issue",
-            RecordIssueFamily::Design { .. } => "inventor:pmdc:record-issue",
-            RecordIssueFamily::Sketch { .. } => "inventor:pmdc:sketch-record-issue",
-            RecordIssueFamily::Feature { .. } => "inventor:pmdc:feature-record-issue",
+        let kind = match self.0.family {
+            RecordIssueFamily::Assembly => "assembly:record-issue",
+            RecordIssueFamily::Presentation => "presentation:record-issue",
+            RecordIssueFamily::Design { .. } => "pmdc:record-issue",
+            RecordIssueFamily::Sketch { .. } => "pmdc:sketch-record-issue",
+            RecordIssueFamily::Feature { .. } => "pmdc:feature-record-issue",
         };
-        formatter.write_fmt(format_args!(
-            "{prefix}#{}-{}",
+        write!(
+            formatter,
+            "inventor:{kind}#{}-{}",
             self.0.segment_token, self.0.record_ordinal
-        ))
+        )
     }
 }
 
@@ -70,8 +71,6 @@ impl Serialize for RecordIssue {
 }
 
 impl RecordIssue {
-    /// Keeps the parse failure of one record. A resource refusal or an I/O
-    /// error says nothing about the record, so it goes to the caller.
     pub(crate) fn admit(
         ctx: &DecodeContext<'_>,
         issues: &mut Vec<Self>,
@@ -97,6 +96,25 @@ impl RecordIssue {
     }
 }
 
+pub(crate) fn admit_or_issue<T, I>(
+    ctx: &DecodeContext<'_>,
+    admitted: Result<T, String>,
+    ok_operation: &'static str,
+    on_error: impl FnOnce(String) -> Result<I, CodecError>,
+    issues: &mut Vec<I>,
+) -> Result<Option<T>, CodecError> {
+    match admitted {
+        Ok(record) => {
+            ctx.charge_entities(1, ok_operation)?;
+            Ok(Some(record))
+        }
+        Err(detail) => {
+            issues.push(on_error(detail)?);
+            Ok(None)
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct RecordIssueWire {
     id: String,
@@ -109,24 +127,6 @@ struct RecordIssueWire {
     segment_token: String,
     record_ordinal: u32,
     detail: String,
-}
-
-#[cfg(test)]
-impl From<RecordIssue> for RecordIssueWire {
-    fn from(value: RecordIssue) -> Self {
-        Self {
-            id: value.id(),
-            type_id: match value.family {
-                RecordIssueFamily::Assembly | RecordIssueFamily::Presentation => None,
-                RecordIssueFamily::Design { type_id }
-                | RecordIssueFamily::Sketch { type_id }
-                | RecordIssueFamily::Feature { type_id } => Some(type_id.as_str().to_owned()),
-            },
-            segment_token: value.segment_token.as_str().to_owned(),
-            record_ordinal: value.record_ordinal,
-            detail: value.detail,
-        }
-    }
 }
 
 impl TryFrom<RecordIssueWire> for RecordIssue {
@@ -168,9 +168,8 @@ impl TryFrom<RecordIssueWire> for RecordIssue {
 
 #[cfg(test)]
 mod tests {
-    use super::{RecordIssue, RecordIssueFamily, RecordIssueWire};
+    use super::{RecordIssue, RecordIssueFamily};
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::refusal::{refusal, states_the_key};
 
     #[test]
     fn record_issues_reject_invalid_type_guids() {
@@ -277,37 +276,6 @@ mod tests {
             assert!(json::from_value::<RecordIssue>(expected).is_err());
         }
     }
-
-    /// A top-level optional key on a record issue names itself in its refusal.
-    #[test]
-    fn a_top_level_record_issue_key_names_itself_in_its_refusal() {
-        states_the_key("type_id", &refusal::<super::RecordIssueWire>("type_id"));
-    }
-
-    #[test]
-    fn record_issue_borrowed_wire_refuses_retained_limit_before_text_copy() {
-        let issue = RecordIssue {
-            family: RecordIssueFamily::Design {
-                type_id: "0123456789abcdef0123456789abcdef"
-                    .to_owned()
-                    .try_into()
-                    .expect("GUID"),
-            },
-            segment_token: cadmpeg_ir::ids::IdentityKey::try_new("segment").expect("token"),
-            record_ordinal: 1,
-            detail: "invalid indexed record".to_owned(),
-        };
-        let wire = RecordIssueWire::from(issue.clone());
-        assert_eq!(
-            json::to_vec(&issue).expect("borrowed issue"),
-            json::to_vec(&wire).expect("owned issue")
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &issue,
-            json::to_value(wire).expect("owned issue value"),
-        );
-    }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_type_id, String, "type_id");

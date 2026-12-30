@@ -10,7 +10,6 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{parse, Expression, Neutral};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ParameterId};
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
@@ -292,24 +291,17 @@ fn push_design(
 fn width_parameter(side: &str, scope: &ProductDefinitionId, width: f64) -> DesignParameter {
     let text = format!("{width}[mm]");
     DesignParameter {
-        id: parameter_id(side),
-        scope: scope.clone(),
-        owner: None,
-        position: None,
         name: Some(NonBlankString::new("w").unwrap()),
         kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: Some(Unit::from(UnitSymbol::Mm)),
-        definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(
-            parse(&text, &[], &[]).unwrap(),
-        ))),
         value: Some(ParameterValue::Number(FiniteReal::new(width).unwrap())),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..DesignParameter::new(
+            parameter_id(side),
+            scope.clone(),
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                parse(&text, &[], &[]).unwrap(),
+            ))),
+        )
     }
 }
 

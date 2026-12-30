@@ -11,14 +11,12 @@ use std::hash::Hash;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
-/// The value behind `mutex`, also after a thread panicked while it held it.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The solves of one store that threads run now.
 pub(crate) struct Flights<K, T>(HashMap<K, Arc<Flight<T>>, FastBuildHasher>);
 
 impl<K, T> Default for Flights<K, T> {
@@ -27,15 +25,9 @@ impl<K, T> Default for Flights<K, T> {
     }
 }
 
-/// What a thread does for a key that no stored solve answers.
 pub(crate) enum Claim<T> {
-    /// Run the solve and give its result to the waiting threads through a
-    /// [`Landing`].
     Run(Arc<Flight<T>>),
-    /// Wait for the thread that runs the solve.
     Wait(Arc<Flight<T>>),
-    /// Run the solve and share nothing: this thread already runs the key and
-    /// would wait for itself, or the table cannot grow.
     Direct,
 }
 
@@ -65,7 +57,6 @@ impl<K: Eq + Hash, T> Flights<K, T> {
         self.0.remove(key);
     }
 
-    /// Whether another thread runs `key`, so that a claim would wait.
     pub(crate) fn runs_elsewhere(&self, key: &K) -> bool {
         self.0
             .get(key)
@@ -76,14 +67,12 @@ impl<K: Eq + Hash, T> Flights<K, T> {
         self.0.is_empty()
     }
 
-    /// Whether a thread waits for a solve of this table.
     #[cfg(test)]
     pub(crate) fn has_waiter(&self) -> bool {
         self.0.values().any(|flight| Arc::strong_count(flight) >= 3)
     }
 }
 
-/// A solve that one thread runs and others wait for.
 pub(crate) struct Flight<T> {
     outcome: Mutex<Outcome<T>>,
     done: Condvar,
@@ -92,12 +81,10 @@ pub(crate) struct Flight<T> {
 
 enum Outcome<T> {
     Running,
-    /// The solve ended. A refusal and a panic leave nothing to share.
     Ended(Option<T>),
 }
 
 impl<T: Clone> Flight<T> {
-    /// The shared result, once the solve ended.
     pub(crate) fn wait(&self) -> Option<T> {
         let mut outcome = lock(&self.outcome);
         loop {
@@ -112,7 +99,6 @@ impl<T: Clone> Flight<T> {
     }
 }
 
-/// Ends a flight on every return and unwind of the thread that runs it.
 pub(crate) struct Landing<T, R: FnMut()> {
     flight: Arc<Flight<T>>,
     release: R,
@@ -120,7 +106,6 @@ pub(crate) struct Landing<T, R: FnMut()> {
 }
 
 impl<T, R: FnMut()> Landing<T, R> {
-    /// `release` takes the key of `flight` out of its table.
     pub(crate) fn new(flight: Arc<Flight<T>>, release: R) -> Self {
         Self {
             flight,
@@ -129,7 +114,6 @@ impl<T, R: FnMut()> Landing<T, R> {
         }
     }
 
-    /// Give `result` to the waiting threads when the flight ends.
     pub(crate) fn share(&mut self, result: T) {
         self.result = Some(result);
     }
@@ -141,6 +125,55 @@ impl<T, R: FnMut()> Drop for Landing<T, R> {
         *lock(&self.flight.outcome) = Outcome::Ended(self.result.take());
         self.flight.done.notify_all();
     }
+}
+
+/// Run a claimed flight, record its decode trace, and share the outcome when
+/// no resource limit stopped it.
+pub(crate) fn run_recorded_flight<T, S: Clone, E>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    flight: Arc<Flight<S>>,
+    release: impl FnMut(),
+    run: impl FnOnce() -> Result<T, E>,
+    publish: impl FnOnce(&T, Arc<cadmpeg_core::decode::DecodeTrace>) -> Option<S>,
+) -> Result<T, E> {
+    let mut landing = Landing::new(flight, release);
+    let (result, trace) = ctx.record_trace(run);
+    let result = result?;
+    if ctx.resource_refusal().is_none() {
+        if let Some(shared) = publish(&result, Arc::new(trace)) {
+            landing.share(shared);
+        }
+    }
+    Ok(result)
+}
+
+/// Evict the oldest generation strictly before each bound in order until
+/// `need_more` returns false, latching `exhausted` to `state` when nothing
+/// remains to evict.
+pub(crate) fn evict_oldest_until<S>(
+    store: &mut S,
+    state: u64,
+    exhausted: &mut Option<u64>,
+    bounds: &[u64],
+    need_more: impl Fn(&S) -> bool,
+    oldest_before: impl Fn(&S, u64) -> Option<u64>,
+    mut evict: impl FnMut(&mut S, u64),
+) -> bool {
+    while need_more(store) {
+        if *exhausted == Some(state) {
+            return false;
+        }
+        let oldest = bounds
+            .iter()
+            .copied()
+            .find_map(|bound| oldest_before(store, bound));
+        let Some(oldest) = oldest else {
+            *exhausted = Some(state);
+            return false;
+        };
+        evict(store, oldest);
+    }
+    true
 }
 
 #[cfg(test)]

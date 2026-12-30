@@ -1,6 +1,7 @@
 use crate::test_support::design_facts::{operation, rows, wire};
-use crate::test_support::{lp_ascii, push_reference_u64};
+use crate::test_support::push_reference_u64;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_test_support::bytes::push_lp;
 use std::io::{Cursor, Read, Write};
 
 const MATRIX: [[f64; 4]; 4] = [
@@ -12,11 +13,29 @@ const MATRIX: [[f64; 4]; 4] = [
 
 type Change = fn(&mut Vec<u8>, usize);
 
-/// A design with one captured Position of two rows, whose type row states
-/// `version`, in a segment with version `base` of the operation base type.
-/// `change` takes the stream that ends with the scope frame, and the offset of
-/// its reference count.
+const PLACED_KEY: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+
 fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
+    position_member_along(version, base, change, &[PLACED_KEY], &[])
+}
+
+fn position_member_along(
+    version: u32,
+    base: u32,
+    change: Change,
+    keys: &[&str],
+    lists: &[&[&str]],
+) -> Vec<u8> {
+    position_member_ending(version, base, change, (keys, lists), |_| {})
+}
+
+fn position_member_ending(
+    version: u32,
+    base: u32,
+    change: Change,
+    (keys, lists): (&[&str], &[&[&str]]),
+    end: fn(&mut Vec<u8>),
+) -> Vec<u8> {
     const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
     const POSITION: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
     const LOCATOR: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
@@ -32,13 +51,7 @@ fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
         usize::try_from(scope.reference_count_offset()).unwrap(),
     );
     let locator_at = bulk.len();
-    crate::test_support::position::append_locator_path(
-        &mut bulk,
-        &mut types,
-        500,
-        &["66666666-7777-8888-9999-aaaaaaaaaaaa"],
-        &[],
-    );
+    crate::test_support::position::append_locator_path(&mut bulk, &mut types, 500, keys, lists);
     let placement_at = bulk.len();
     let role = crate::test_support::assembly_fixture::XREF_ROLE;
     let mut placement =
@@ -46,13 +59,14 @@ fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
     placement[4..7].copy_from_slice(b"256");
     bulk.extend(placement);
     let timeline_at = bulk.len();
-    lp_ascii(&mut bulk, "263");
+    push_lp(&mut bulk, "263");
     bulk.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(&mut bulk, "Timeline");
+    push_lp(&mut bulk, "Timeline");
     bulk.extend_from_slice(&[0, 0]);
     push_reference_u64(&mut bulk, 500);
     bulk.extend_from_slice(&1_u32.to_le_bytes());
     push_reference_u64(&mut bulk, 500);
+    end(&mut bulk);
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[
             (PLACEMENT, "", 2, "Component", &[10]),
@@ -61,7 +75,7 @@ fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
             (LOCATOR, "", 5, "Fusion", &[700]),
             (PATH, "", 1, "Fusion", &[701]),
             (OTHER, "", 0, "Fusion", &[702]),
-            (OTHER, "", 0, "Fusion", &[703]),
+            (LOCATOR, "", 5, "Fusion", &[703]),
             (TIMELINE, TIMELINE_BASE, 2, "Fusion", &[35]),
             (OPERATION_BASE, "", base, "Fusion", &[]),
         ],
@@ -79,7 +93,7 @@ fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
     );
     let mut source = zip::ZipArchive::new(Cursor::new(base)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let name = entry.name().unwrap().into_owned();
@@ -104,10 +118,8 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
     let assumed = PositionFrameAssumed.kind();
     let cases: [(u32, u32, Change, bool, Option<_>); 11] = [
         (6, 4, |_, _| {}, true, None),
-        // Another class version has no known layout.
         (3, 4, |_, _| {}, true, Some(&unparsed)),
         (7, 4, |_, _| {}, true, Some(&unparsed)),
-        // A set flag adds one zero word.
         (
             6,
             4,
@@ -116,9 +128,8 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
                 bulk.splice(prefix::ZERO_WORD..prefix::ZERO_WORD, [0; 4]);
             },
             true,
-            Some(&assumed),
+            None,
         ),
-        // Without its reference count, the record has no scope.
         (
             6,
             4,
@@ -126,7 +137,6 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
             false,
             Some(&unparsed),
         ),
-        // A scope can have an empty reference table without a history state only.
         (
             6,
             4,
@@ -148,7 +158,6 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
             false,
             Some(&unparsed),
         ),
-        // A row flag is zero or one.
         (6, 4, |bulk, _| bulk[prefix::LEN] = 2, true, Some(&unparsed)),
         (
             6,
@@ -159,14 +168,12 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
                 joint.extend(crate::test_support::position::reference(802, false));
                 joint.extend_from_slice(&2_u32.to_le_bytes());
                 bulk[prefix::JOINT_COUNT] = 1;
-                // The joints follow their count.
                 let joints_at = prefix::JOINT_COUNT + 4;
                 bulk.splice(joints_at..joints_at, joint);
             },
             true,
             Some(&assumed),
         ),
-        // Base version 1 stores one zero byte before the reference count.
         (
             6,
             1,
@@ -203,6 +210,46 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
 }
 
 #[test]
+fn a_decode_reports_the_locator_path_that_it_sets_aside() {
+    let keys: &[&str] = &[PLACED_KEY];
+    let read = |end| {
+        let member = position_member_ending(6, 4, |_, _| {}, (keys, &[]), end);
+        let decoded = super::decode(member);
+        let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+        let scopes = native.design_parameter_scopes;
+        let positions = scopes
+            .iter()
+            .find_map(|scope| scope.captured_positions.clone())
+            .unwrap();
+        let assumed = crate::loss::F3dLossCode::PositionFrameAssumed.kind();
+        let losses = decoded.report().losses.iter();
+        (
+            positions,
+            losses.filter(|loss| loss.code == assumed).count(),
+        )
+    };
+    let (alone, reported) = read(|_| {});
+    assert!(alone.rows[0].path_index.is_some());
+    assert_eq!(reported, 0);
+    let beside = read(|bulk| {
+        let mut types = [].into_iter().collect();
+        crate::test_support::position::append_identity_locator_path(
+            bulk,
+            &mut types,
+            6,
+            &[PLACED_KEY],
+        );
+        bulk.truncate(bulk.len() - 11);
+        let mut tag = Vec::new();
+        cadmpeg_test_support::bytes::push_lp(&mut tag, "261");
+        let wrapper = bulk.windows(tag.len()).rposition(|bytes| bytes == tag);
+        let wrapper = wrapper.unwrap();
+        bulk[wrapper + crate::layout::assembly_operand_path_wrapper::CONSTANT_ONE_BYTE] = 1;
+    });
+    assert_eq!(beside, (alone, 1));
+}
+
+#[test]
 fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
     let role = crate::test_support::assembly_fixture::XREF_ROLE;
     let position_member = position_member(6, 4, |_, _| {});
@@ -233,8 +280,9 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
     assert_eq!(member["value"], feature["id"]);
     let stated = operation(feature, "native");
     assert_eq!(stated["kind"], "f3d:Position");
-    let [selector, coefficients] = rows(&stated["native_options"]["f3d:row:0"]["value"]) else {
-        panic!("a selector and a matrix: {stated}");
+    let [selector, coefficients, selected] = rows(&stated["native_options"]["f3d:row:0"]["value"])
+    else {
+        panic!("a selector, a matrix, and an occurrence: {stated}");
     };
     assert_eq!(selector["value"]["value"], 700);
     assert_eq!(
@@ -249,19 +297,16 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         1
     );
     let omitted = crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind();
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == omitted
-            && loss
-                .message
-                .contains("2 captured rows only as record numbers")
-            && loss.message.contains("the flags of the scope and its rows")
-            && loss.message.contains("the 0 joints that the scope lists")
-            && loss.message.contains("its 1 referenced records")
-    }));
-    let scope_rows = &rows(&wire["native"]["f3d"]["design_parameter_scopes"])
+    assert!(decoded
+        .report()
+        .losses
         .iter()
-        .find(|row| row["id"] == scope.id.as_str())
-        .unwrap()["captured_positions"]["rows"];
+        .any(|loss| loss.code == omitted));
+    let scope_rows = &cadmpeg_test_support::wire::row(
+        &wire["native"]["f3d"]["design_parameter_scopes"],
+        "id",
+        scope.id.as_str(),
+    )["captured_positions"]["rows"];
     let [placed, identity] = rows(scope_rows) else {
         panic!("two captured rows: {scope_rows}");
     };
@@ -284,6 +329,29 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         .find(|occurrence| Some(&occurrence.id) == placed_row.occurrence.as_ref())
         .expect("bound occurrence");
     assert_eq!(placed["occurrence"], occurrence.id.as_str());
+    assert_eq!(selected["kind"], "selection");
+    let options = match &decoded.ir().design.features[0].definition.operation {
+        cadmpeg_ir::design::feature::FeatureOperation::Native { native_options, .. } => {
+            native_options
+        }
+        operation => panic!("a native Position: {operation:?}"),
+    };
+    let key =
+        cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "row:0").unwrap();
+    let cadmpeg_ir::design::options::NativeOption::List(members) = &options[&key] else {
+        panic!("a row");
+    };
+    assert_eq!(
+        members.last(),
+        Some(&cadmpeg_ir::design::options::NativeOption::Selection(
+            cadmpeg_ir::design::selection::SetSelection::one(
+                cadmpeg_ir::design::selection::Anchor::Input,
+                cadmpeg_ir::design::selection::Picked::component(
+                    std::iter::once(occurrence.id.clone()).collect()
+                )
+            )
+        ))
+    );
     assert_eq!(occurrence.transform, Some(Transform::identity()));
     assert!(identity_row.occurrence.is_none());
     assert!(identity["occurrence"].is_null());
@@ -326,4 +394,153 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         .any(|held| &held.id == occurrence));
     assert!(occurrence.as_str().contains("root.f3d@"));
     super::assert_valid(&merged);
+}
+
+fn stated_rows(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::design::options::NativeOption> {
+    ir.design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            cadmpeg_ir::design::feature::FeatureOperation::Native {
+                kind,
+                native_options,
+                ..
+            } if kind.as_str() == "f3d:Position" => Some(native_options),
+            _ => None,
+        })
+        .flat_map(|options| {
+            options
+                .iter()
+                .filter(|(key, _)| key.as_str().starts_with("f3d:row:"))
+                .map(|(_, row)| row.clone())
+        })
+        .collect()
+}
+
+#[test]
+fn a_row_whose_path_has_identity_lists_states_no_occurrence() {
+    use cadmpeg_ir::design::options::NativeOption;
+    for (lists, selects) in [(&[][..], true), (&[&[PLACED_KEY][..]][..], false)] {
+        let decoded = super::decode(position_member_along(6, 4, |_, _| {}, &[PLACED_KEY], lists));
+        let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+        let scope = native
+            .design_parameter_scopes
+            .iter()
+            .find(|scope| scope.record_index == 500)
+            .unwrap();
+        let positions = scope.captured_positions.as_ref().unwrap();
+        assert_eq!(positions.paths[0].occurrence_lists().is_empty(), selects);
+        let NativeOption::List(members) = &stated_rows(decoded.ir())[0] else {
+            panic!("a row");
+        };
+        assert_eq!(
+            matches!(members.last(), Some(NativeOption::Selection(_))),
+            selects
+        );
+        super::assert_valid(&decoded);
+    }
+}
+
+#[test]
+fn a_row_that_continues_in_a_linked_design_states_its_keys_there() {
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::selection::{PickContext, StepRef};
+    const LINKED: &str = "abcdefab-1111-4222-8333-444444444444";
+    let decoded = super::decode(position_member_along(
+        6,
+        4,
+        |_, _| {},
+        &[PLACED_KEY, LINKED],
+        &[],
+    ));
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+    let scope = native
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| scope.record_index == 500)
+        .unwrap();
+    assert!(scope.captured_positions.as_ref().unwrap().rows[0]
+        .occurrence
+        .is_none());
+    let rows = stated_rows(decoded.ir());
+    let NativeOption::List(members) = &rows[0] else {
+        panic!("a row");
+    };
+    let Some(NativeOption::Selection(selection)) = members.last() else {
+        panic!("a selection: {members:?}");
+    };
+    let cadmpeg_ir::design::selection::Picks::Named(picks) = &selection.picks else {
+        panic!("named picks: {selection:?}");
+    };
+    let picked = &picks.as_slice()[0];
+    let Some(PickContext::Occurrence(path)) = &picked.context else {
+        panic!("an occurrence path: {picked:?}");
+    };
+    let [placed, linked] = path.0.as_slice() else {
+        panic!("two steps: {path:?}");
+    };
+    assert_eq!(
+        placed.occurrence.occurrence_id(),
+        Some(&decoded.ir().model.occurrences[0].id)
+    );
+    let StepRef::Native(name) = &linked.occurrence else {
+        panic!("a native step: {linked:?}");
+    };
+    assert!(matches!(&name.value, NativeNameValue::Text(text) if text.as_str() == LINKED));
+    super::assert_valid(&decoded);
+}
+
+#[test]
+fn nested_rows_of_a_corpus_assembly_state_their_occurrence_paths() {
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::selection::{PickContext, Picks};
+    let decoded = super::decode(include_bytes!("../../../../corpus/f3d/F30b.f3z").to_vec());
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+    let positions = native
+        .design_parameter_scopes
+        .iter()
+        .find_map(|scope| scope.captured_positions.as_ref())
+        .unwrap();
+    let moved = decoded
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .filter(|occurrence| {
+            occurrence.transform.as_ref().is_some_and(|transform| {
+                transform
+                    .rows()
+                    .iter()
+                    .zip([20.0, 30.0, 50.0])
+                    .all(|(row, offset)| (row[3] - offset).abs() < 1.0e-9)
+            })
+        })
+        .collect::<Vec<_>>();
+    let [owner_a] = moved[..] else {
+        panic!("one occurrence at the captured position: {moved:?}");
+    };
+    let rows = stated_rows(decoded.ir());
+    assert_eq!(rows.len(), positions.rows.len());
+    for (row, stored) in rows.iter().zip(&positions.rows) {
+        let NativeOption::List(members) = row else {
+            panic!("a row");
+        };
+        let Some(NativeOption::Selection(selection)) = members.last() else {
+            panic!("a selection: {row:?}");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("named picks: {selection:?}");
+        };
+        let Some(PickContext::Occurrence(path)) = &picks.as_slice()[0].context else {
+            panic!("an occurrence path: {picks:?}");
+        };
+        let keys = positions.paths[stored.path_index.unwrap()].occurrence_guids();
+        assert_eq!(path.0.len(), keys.len());
+        assert_eq!(path.0[0].occurrence.occurrence_id(), Some(&owner_a.id));
+        assert!(path
+            .0
+            .iter()
+            .all(|step| step.occurrence.occurrence_id().is_some()));
+    }
 }

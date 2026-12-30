@@ -2,16 +2,15 @@
 
 use super::*;
 
-/// A variable fillet with a station at each of `stations` millimetres along z,
-/// on a joined edge from 0 to 20 when `joined`.
 fn variable_fillet(stations: &[f64], joined: bool) -> operation::Operation {
     use crate::feature::edge_selection::geometry::EdgeGeometry;
     let edge_read = if joined {
         operands::EdgeRead::Historical {
             edges: vec![operands::InputEdge {
-                id: cadmpeg_ir::ids::HistoricalEdgeId::mint("inventor:input-edge#synthetic-9")
-                    .expect("edge id"),
-                selector: 9,
+                selector: crate::feature::edge_selection::historical::EdgeKey {
+                    item: 1,
+                    source: 9,
+                },
                 sample: EdgeGeometry {
                     start: point(0.0, 0.0, 0.0),
                     end: point(0.0, 0.0, 20.0),

@@ -5,10 +5,11 @@
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashSet;
 
+use super::operation::{operands::FaceRead, Operation, Operations};
 use super::{
-    ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily,
+    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
+use crate::label::ClassId;
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
 
@@ -18,81 +19,42 @@ pub(super) const CLASS_BYTES: [u8; 16] = [
 pub(crate) const CLASS_ID: ClassId =
     ClassId(cadmpeg_ir::native::bytes::NativeBytes::new(CLASS_BYTES));
 
-/// Record type of a surface-body wrapper.
-const WRAPPER_TYPE_ID: &str = "474d8790d011f8d10008cabc0663dc09";
-/// Record type of a face-selection item, the member type of a face collection.
-const FACE_ITEM_TYPE_ID: &str = "ccb59f50d1114f6b0008a1ba32a3dc09";
+/// The slots of the two Booleans that select the heal mode.
+pub(super) const CONTROL_SLOTS: [usize; 2] = [1, 2];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NativeReason {
-    Marker,
-    Slots,
-    Faces,
-    Slot1,
-    Slot2,
-    Selection,
-    Controls,
-}
-
-impl NativeReason {
-    pub(crate) const fn detail(self) -> &'static str {
-        match self {
-            Self::Marker => "property vector marker differs from type 2",
-            Self::Slots => "property vector differs from the four-slot form",
-            Self::Faces => "slot 0 is not a face collection of distinct face items",
-            Self::Slot1 => "slot 1 is not a Boolean",
-            Self::Slot2 => "slot 2 is not a Boolean",
-            Self::Selection => "slot 3 is not a body selection of distinct surface-body wrappers",
-            Self::Controls => "the slot 1 and 2 Boolean pair has no resolved heal mode",
-        }
-    }
-
-    pub(crate) fn note(self) -> LossNote {
-        InventorLossCode::FeatureDeleteFaceOperandsNative.note(format!(
-            "Retained Inventor DeleteFace natively: {}.",
-            self.detail()
-        ))
-    }
-}
-
-pub(crate) fn admission(source: &PmDcFeature) -> Result<(), NativeReason> {
-    if source.properties.marker() != 2 {
-        return Err(NativeReason::Marker);
-    }
-    if source.properties.references().len() != 4 {
-        return Err(NativeReason::Slots);
-    }
-    Err(NativeReason::Controls)
-}
-
-/// The reason that a four-slot `DeleteFace` record stays native. The first
-/// slot that differs from its stored form is named.
-pub(crate) fn refusal<'a>(
+pub(super) fn operation<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
     record_type: impl Fn(u32) -> Option<&'a str>,
-) -> NativeReason {
-    if let Err(reason @ (NativeReason::Marker | NativeReason::Slots)) = admission(source) {
-        return reason;
+) -> Result<Operation, &'static str> {
+    const FACES: &str = "slot 0 is not a face collection of distinct face items";
+    if source.properties.marker() != 2 {
+        return Err("property vector marker differs from type 2");
     }
     let [faces, slot_1, slot_2, selection] = source.properties.references() else {
-        return NativeReason::Slots;
+        return Err("property vector differs from the four-slot form");
+    };
+    let collection = property(*faces).ok_or(FACES)?;
+    let PmDcFeaturePropertyKind::References {
+        family: PmDcFeatureReferenceFamily::FaceCollection,
+        items,
+    } = &collection.kind
+    else {
+        return Err(FACES);
+    };
+    let of_type = |member: &PmDcReference, type_id: [u8; 16]| {
+        member
+            .record_ordinal()
+            .and_then(&record_type)
+            .is_some_and(|found| crate::pmdc::type_id_eq(found, type_id))
     };
     let mut distinct = HashSet::new();
-    let faces_valid = matches!(
-        property(*faces).map(|property| &property.kind),
-        Some(PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::FaceCollection,
-            items,
-        }) if items
-            .references()
-            .iter()
-            .all(|member| member.index() != 0
-                && member.record_ordinal().and_then(&record_type) == Some(FACE_ITEM_TYPE_ID)
-                && distinct.insert(member.index()))
-    );
-    if !faces_valid {
-        return NativeReason::Faces;
+    if !items
+        .references()
+        .iter()
+        .all(|member| of_type(member, super::FACE_ITEM_TYPE) && distinct.insert(member.index()))
+    {
+        return Err(FACES);
     }
     let boolean = |reference: &PmDcReference| {
         matches!(
@@ -101,10 +63,10 @@ pub(crate) fn refusal<'a>(
         )
     };
     if !boolean(slot_1) {
-        return NativeReason::Slot1;
+        return Err("slot 1 is not a Boolean");
     }
     if !boolean(slot_2) {
-        return NativeReason::Slot2;
+        return Err("slot 2 is not a Boolean");
     }
     // A null member selects no body; each non-null member names a distinct
     // surface-body wrapper (section 13, ordered body selection).
@@ -115,73 +77,28 @@ pub(crate) fn refusal<'a>(
             family: PmDcFeatureReferenceFamily::BodySelection,
             items,
         }) if items.references().iter().all(|member| member.index() == 0
-            || (member.record_ordinal().and_then(&record_type) == Some(WRAPPER_TYPE_ID)
-                && wrappers.insert(member.index())))
+            || (of_type(member, super::SURFACE_BODY_TYPE) && wrappers.insert(member.index())))
     );
-    if selection_valid {
-        NativeReason::Controls
-    } else {
-        NativeReason::Selection
+    if !selection_valid {
+        return Err("slot 3 is not a body selection of distinct surface-body wrappers");
     }
+    Ok(Operation::DeleteFaces {
+        faces: if items.references().is_empty() {
+            FaceRead::Empty
+        } else {
+            FaceRead::Native(collection.id())
+        },
+    })
 }
 
-/// One loss for each `DeleteFace` record that the projected history retains
-/// as a native feature. A record that no model feature places has no loss.
-pub(crate) fn native_losses(
-    inventory: &FeatureInventory,
-    nodes: super::node::Nodes<'_>,
-) -> Vec<LossNote> {
-    let placed = nodes
-        .native()
-        .map(|(node, _)| node.record.as_str())
-        .collect::<HashSet<_>>();
-    let owners = inventory
-        .labels
-        .iter()
-        .filter(|label| label.class_id() == CLASS_ID)
-        .filter_map(|label| {
-            Some((
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal()?,
-            ))
-        })
-        .collect::<HashSet<_>>();
-    if owners.is_empty() || placed.is_empty() {
-        return Vec::new();
-    }
-    let properties = inventory
-        .properties
-        .iter()
-        .map(|property| {
-            let id = &property.identity;
-            ((id.segment_token.as_str(), id.record_ordinal), property)
-        })
-        .collect::<std::collections::HashMap<_, _>>();
-    inventory
-        .features
-        .iter()
-        .filter(|source| {
-            owners.contains(&(
-                source.identity.segment_token.as_str(),
-                source.identity.record_ordinal,
-            ))
-        })
-        .filter(|source| placed.contains(source.id().as_str()))
-        .map(|source| {
-            let token = source.identity.segment_token.as_str();
-            let types = inventory.record_types.get(&source.identity.segment_token);
-            refusal(
-                source,
-                |reference| {
-                    properties
-                        .get(&(token, reference.record_ordinal()?))
-                        .copied()
-                },
-                |ordinal| types?.get(&ordinal)?.as_deref(),
-            )
-            .note()
-        })
-        .collect()
+pub(crate) fn heal_loss(operations: &Operations) -> Option<LossNote> {
+    let count = operations
+        .values()
+        .filter(|operation| matches!(operation, Operation::DeleteFaces { .. }))
+        .count();
+    InventorLossCode::FeatureDeleteFaceHealUnread.counted(count, |count| {
+        format!("{count} Inventor DeleteFace feature(s) state no heal mode: the slot 1 and slot 2 Booleans are native options.")
+    })
 }
 
 #[cfg(test)]

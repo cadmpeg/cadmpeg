@@ -1,0 +1,653 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [
+        {
+          "content": {
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVQI12P4z8AAAAMBAQAY3Y2wAAAAAElFTkSuQmCC",
+            "kind": "embedded"
+          },
+          "id": "vwx:document:asset#preview",
+          "media_type": "image/png",
+          "name": "preview"
+        }
+      ],
+      "attributes": [
+        {
+          "id": "vwx:model:attribute#doc-0",
+          "name": "vwx.user_origin_mm",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "vector",
+              "value": [
+                10.0,
+                -20.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": "vwx:model:attribute#doc-1",
+          "name": "vwx.secondary_units",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "Millimeters"
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [
+        {
+          "assets": [],
+          "definition": {
+            "items": [
+              {
+                "drawing": "vwx:drawing:viewport#11",
+                "position": [
+                  30.0,
+                  20.0
+                ]
+              }
+            ],
+            "kind": "sheet"
+          },
+          "id": "vwx:drawing:sheet#10",
+          "name": "Sheet-1",
+          "native_options": {},
+          "source_settings": {
+            "vwx:bbox_mm": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "real",
+                  "value": {
+                    "kind": "literal",
+                    "value": 0.0
+                  }
+                },
+                {
+                  "kind": "real",
+                  "value": {
+                    "kind": "literal",
+                    "value": 0.0
+                  }
+                },
+                {
+                  "kind": "real",
+                  "value": {
+                    "kind": "literal",
+                    "value": 200.0
+                  }
+                },
+                {
+                  "kind": "real",
+                  "value": {
+                    "kind": "literal",
+                    "value": 100.0
+                  }
+                }
+              ]
+            },
+            "vwx:sheet_level": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "L1"
+              }
+            },
+            "vwx:sheet_title": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "Plan"
+              }
+            },
+            "vwx:visibility": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "visible"
+              }
+            }
+          },
+          "visible": true
+        },
+        {
+          "assets": [],
+          "definition": {
+            "caption": "Front",
+            "curves": [
+              {
+                "displayed": true,
+                "geometry": {
+                  "end": [
+                    40.0,
+                    5.0
+                  ],
+                  "kind": "line",
+                  "start": [
+                    0.0,
+                    5.0
+                  ]
+                }
+              }
+            ],
+            "derivation": {
+              "kind": "section"
+            },
+            "direction": [
+              0.0,
+              -1.0,
+              0.0
+            ],
+            "edge_classes": {},
+            "kind": "view",
+            "scale": 0.02,
+            "scale_from": "own",
+            "shows": [],
+            "x_direction": [
+              1.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "vwx:drawing:viewport#11",
+          "name": "Front VP",
+          "native_options": {},
+          "source_settings": {
+            "vwx:bbox_mm": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "real",
+                  "value": {
+                    "kind": "literal",
+                    "value": 0.0
+                  }
+                },
+                {
+                  "kind": "real",
+                  "value": {
+                    "kind": "literal",
+                    "value": 0.0
+                  }
+                },
+                {
+                  "kind": "real",
+                  "value": {
+                    "kind": "literal",
+                    "value": 60.0
+                  }
+                },
+                {
+                  "kind": "real",
+                  "value": {
+                    "kind": "literal",
+                    "value": 40.0
+                  }
+                }
+              ]
+            },
+            "vwx:bg_render": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "vwx:fg_render": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 5
+              }
+            },
+            "vwx:layer_visibility": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "list",
+                  "value": [
+                    {
+                      "kind": "text",
+                      "value": {
+                        "kind": "literal",
+                        "value": "Sheet-1"
+                      }
+                    },
+                    {
+                      "kind": "text",
+                      "value": {
+                        "kind": "literal",
+                        "value": "visible"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "vwx:section_cut_child_count": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 1
+              }
+            },
+            "vwx:section_cut_curve_count": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 1
+              }
+            },
+            "vwx:viewport_scale_denom": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 50.0
+              }
+            }
+          }
+        }
+      ],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [
+        {
+          "definition": {
+            "anchor": {
+              "horizontal": "left",
+              "vertical": "top"
+            },
+            "assets": [],
+            "curves": [],
+            "form": {
+              "anchors": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  40.0,
+                  0.0
+                ]
+              ],
+              "kind": "dimension"
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "drawing",
+              "value": {
+                "at": [
+                  20.0,
+                  5.0
+                ],
+                "on": "vwx:drawing:sheet#10"
+              }
+            },
+            "semantics": [
+              "vwx:pmi:dim_sem#14"
+            ],
+            "text": "40",
+            "text_style": {
+              "font_family": "Sans",
+              "height": 4.2333333333333325
+            }
+          },
+          "id": "vwx:pmi:dim#14",
+          "native_options": {},
+          "source_settings": {},
+          "targets": []
+        },
+        {
+          "definition": {
+            "anchor": {
+              "horizontal": "left",
+              "vertical": "top"
+            },
+            "assets": [],
+            "curves": [],
+            "form": {
+              "anchors": [
+                [
+                  40.0,
+                  0.0
+                ],
+                [
+                  0.0,
+                  40.0
+                ]
+              ],
+              "kind": "dimension"
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "drawing",
+              "value": {
+                "at": [
+                  10.0,
+                  10.0
+                ],
+                "on": "vwx:drawing:sheet#10"
+              }
+            },
+            "semantics": [
+              "vwx:pmi:dim_sem#17"
+            ],
+            "text": "90°",
+            "text_style": {
+              "font_family": "Sans",
+              "height": 4.2333333333333325
+            }
+          },
+          "id": "vwx:pmi:dim#17",
+          "native_options": {},
+          "source_settings": {},
+          "targets": []
+        },
+        {
+          "definition": {
+            "dimension": {
+              "kind": "linear"
+            },
+            "kind": "dimension",
+            "modifiers": [],
+            "nominal": {
+              "kind": "literal",
+              "value": {
+                "quantity": "length",
+                "value": 40.0
+              }
+            }
+          },
+          "id": "vwx:pmi:dim_sem#14",
+          "native_options": {},
+          "source_settings": {},
+          "targets": []
+        },
+        {
+          "definition": {
+            "dimension": {
+              "kind": "angular"
+            },
+            "kind": "dimension",
+            "modifiers": [],
+            "nominal": {
+              "kind": "literal",
+              "value": {
+                "quantity": "angle",
+                "value": 1.5707963267948966
+              }
+            }
+          },
+          "id": "vwx:pmi:dim_sem#17",
+          "native_options": {},
+          "source_settings": {},
+          "targets": []
+        },
+        {
+          "definition": {
+            "anchor": {
+              "horizontal": "left",
+              "vertical": "top"
+            },
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "note"
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "drawing",
+              "value": {
+                "at": [
+                  10.0,
+                  20.0
+                ],
+                "on": "vwx:drawing:viewport#11"
+              }
+            },
+            "semantics": [],
+            "text": "Note",
+            "text_style": {
+              "font_family": "Sans",
+              "height": 4.2333333333333325
+            }
+          },
+          "id": "vwx:pmi:text#7",
+          "native_options": {},
+          "source_settings": {},
+          "targets": []
+        }
+      ],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "vwx:model:product-definition#root",
+          "instance_bodies": [],
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "mm"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "vwx.angle_unit": "deg",
+        "vwx.body_endianness": "little",
+        "vwx.build": "100001",
+        "vwx.class_count": "0",
+        "vwx.compression": "uncompressed",
+        "vwx.doc_header_len": "2528",
+        "vwx.format_version": "232",
+        "vwx.header_kind": "modern-148",
+        "vwx.layer_child_count": "4",
+        "vwx.layer_count": "1",
+        "vwx.name_count": "2",
+        "vwx.palette_count": "0",
+        "vwx.parasolid_stream_count": "0",
+        "vwx.png_image_count": "1",
+        "vwx.primary_unit": "Millimeters",
+        "vwx.record_count": "22",
+        "vwx.record_header_len": "80",
+        "vwx.ref_table_declared": "0",
+        "vwx.ref_table_slots": "0",
+        "vwx.root_record_count": "5",
+        "vwx.root_user_data_tags": "dprv",
+        "vwx.user_data_count": "3",
+        "vwx.user_origin_mm_x": "10",
+        "vwx.user_origin_mm_y": "-20",
+        "vwx.version_banner": "VectorWorks 232"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "build": "100001",
+              "compression": "uncompressed",
+              "format_version": "232"
+            },
+            "dialect": "vwx:document"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "build": "100001",
+            "compression": "uncompressed",
+            "format_version": "232"
+          },
+          "dialect": "vwx:document"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "layout.unsupported",
+            "kind": "source_dialect_unverified",
+            "namespace": "vwx"
+          }
+        },
+        "message": "1 viewport section derivation(s) from hcsc groups are not fully verified across 3 design groups",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "dimension.partial",
+            "kind": "object_records_untransferred",
+            "namespace": "vwx"
+          }
+        },
+        "message": "dimension tolerance text, override flags, and associativity are not mapped",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "b94788f7bfe123f4648fac1023545f85059da527626d3987054e4ef7f41856da",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

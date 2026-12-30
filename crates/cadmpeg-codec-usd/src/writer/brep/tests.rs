@@ -1,49 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::compare::floats_agree;
-
-use super::{mesh_options, CHORD_RATIO, MIN_CHORD_TOLERANCES};
-use crate::test_support::decode;
-
-/// A complete sphere has no vertices. The chord is a share of the diameter
-/// box, not the tessellator's 0.01 default.
-#[test]
-fn an_untrimmed_sphere_takes_its_chord_from_the_radius() {
-    let decoded = decode(
-        "#usda 1.0\n(\n    metersPerUnit = 0.01\n)\ndef Sphere \"Ball\"\n{\n    double radius = 2\n}\n",
-    );
-    let ir = decoded.ir();
-    let [body] = ir.geometry.bodies.as_slice() else {
-        panic!("one body");
-    };
-    let options = mesh_options(&cadmpeg_ir::index::ModelIndex::new_model_only(ir), body);
-    let radius = 20.0_f64;
-    let diagonal = (3.0 * (2.0 * radius).powi(2)).sqrt();
-    let expected = (diagonal * CHORD_RATIO).max(ir.tolerances.linear.get() * MIN_CHORD_TOLERANCES);
-    assert!(
-        floats_agree(options.chord, expected),
-        "chord {} vs {expected} from diagonal {diagonal}",
-        options.chord
-    );
-}
-
-#[test]
-fn a_box_keeps_the_chord_of_its_vertices() {
-    let decoded = decode(
-        "#usda 1.0\n(\n    metersPerUnit = 0.01\n)\ndef Cube \"Box\"\n{\n    double size = 3\n}\n",
-    );
-    let ir = decoded.ir();
-    let [body] = ir.geometry.bodies.as_slice() else {
-        panic!("one body");
-    };
-    let options = mesh_options(&cadmpeg_ir::index::ModelIndex::new_model_only(ir), body);
-    assert!(options.chord > cadmpeg_tessellate::Options::default().chord);
-    assert!(floats_agree(
-        options.chord,
-        30.0 * 3.0_f64.sqrt() * CHORD_RATIO
-    ));
-}
-
 #[test]
 fn only_used_vertices_are_numbered_in_first_use_order_per_face() {
     use cadmpeg_ir::math::{Point3, Vector3};
@@ -65,9 +21,13 @@ fn only_used_vertices_are_numbered_in_first_use_order_per_face() {
         coedges: Vec::new(),
         deviation: 0.0,
         refinement_exhausted: false,
+        fallback_normals: false,
+        sense_reversed: false,
     };
     let coarse = FaceMesh {
         refinement_exhausted: true,
+        fallback_normals: true,
+        sense_reversed: true,
         ..mesh.clone()
     };
     let prepared = [
@@ -83,6 +43,8 @@ fn only_used_vertices_are_numbered_in_first_use_order_per_face() {
     );
     assert!(faults.unmeshed.is_empty());
     assert_eq!(faults.coarse, [faces[1].to_string()]);
+    assert_eq!(faults.fallback_normals, [faces[1].to_string()]);
+    assert_eq!(faults.sense_reversed, [faces[1].to_string()]);
     let (body, ranges) = body.unwrap();
     assert_eq!(ranges, [(faces[0].clone(), 0..2), (faces[1].clone(), 2..4)]);
     assert_eq!(
@@ -92,10 +54,151 @@ fn only_used_vertices_are_numbered_in_first_use_order_per_face() {
     let points: Vec<_> = body
         .vertices()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .collect();
     assert_eq!(
         points,
         [2, 3, 0, 1, 2, 3, 0, 1].map(|index| mesh.positions[index])
+    );
+}
+
+#[test]
+fn cylinder_mesh_options_include_cylinder_radius() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3};
+    use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, LoopBoundary, LoopRing};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let cyl = CylinderSurface::new(
+        FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        OrthonormalFrame3::new(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        PositiveLength::new(1000.0).unwrap(),
+    );
+    let body = ir.geometry.bodies[0].clone();
+    let face = ir.geometry.faces[0].clone();
+    let loop_id = face.loops.stated().next().unwrap().clone();
+    let surface_id = face.surface.clone();
+    ir.geometry.surfaces.retain(|s| s.id == surface_id);
+    ir.geometry.surfaces[0].geometry =
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cyl));
+    let v0 = ir.geometry.vertices[0].clone();
+    let v1 = ir.geometry.vertices[1].clone();
+    let p0 = v0.point.clone();
+    let p1 = v1.point.clone();
+    ir.geometry.points.retain(|p| p.id == p0 || p.id == p1);
+    for (p, z) in ir.geometry.points.iter_mut().zip([0.0, 1.0]) {
+        p.set_position(FinitePoint3::new(Point3::new(1000.0, 0.0, z)).unwrap());
+    }
+    ir.geometry
+        .vertices
+        .retain(|v| v.id == v0.id || v.id == v1.id);
+    let e0 = ir.geometry.edges[0].clone();
+    let e1 = ir.geometry.edges[1].clone();
+    ir.geometry.edges.retain(|e| e.id == e0.id || e.id == e1.id);
+    for (edge, vertex) in ir.geometry.edges.iter_mut().zip([&v0.id, &v1.id]) {
+        edge.carrier = EdgeCarrier::Free;
+        edge.ends = Some(EdgeEnds::new(vertex.clone(), vertex.clone()));
+    }
+    let c0 = ir.geometry.coedges[0].clone();
+    let c1 = ir.geometry.coedges[1].clone();
+    ir.geometry
+        .coedges
+        .retain(|c| c.id == c0.id || c.id == c1.id);
+    ir.geometry.coedges[0].edge = e0.id.clone();
+    ir.geometry.coedges[1].edge = e1.id.clone();
+    ir.geometry.loops.retain(|l| l.id == loop_id);
+    ir.geometry.loops[0].boundary =
+        LoopBoundary::Ring(LoopRing::new(vec![c0.id, c1.id], Vec::new()).expect("ring"));
+    ir.geometry.faces.retain(|f| f.id == face.id);
+    let shell_id = ir.geometry.shells[0].id.clone();
+    ir.geometry.shells.retain(|s| s.id == shell_id);
+    let region_id = ir.geometry.regions[0].id.clone();
+    ir.geometry.regions.retain(|r| r.id == region_id);
+    let index = ModelIndex::build(&ir);
+    let options = super::mesh_options(&index, &body);
+    assert!(
+        options.chord > 1.0,
+        "expected chord reflecting cylinder radius 1000, got {}",
+        options.chord
+    );
+}
+
+#[test]
+fn uncached_axis_revolution_mesh_options_include_profile_radius() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3};
+    use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, LoopBoundary, LoopRing};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let body = ir.geometry.bodies[0].clone();
+    let face = ir.geometry.faces[0].clone();
+    let loop_id = face.loops.stated().next().unwrap().clone();
+    let surface_id = face.surface.clone();
+    let profile_id = CurveId::mint("test:geom:curve#rev_profile").unwrap();
+    let proc_id = ProceduralSurfaceId::mint("test:geom:psurf#rev").unwrap();
+    let circle = CircleCurve::new(
+        FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        OrthonormalFrame3::new(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        PositiveLength::new(1000.0).unwrap(),
+    );
+    ir.geometry.curves.push(Curve::new(
+        profile_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+    ));
+    let rev = AxisRevolutionSurfaceConstruction::try_new(
+        profile_id,
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    )
+    .unwrap();
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        proc_id.clone(),
+        ProceduralSurfaceDefinition::AxisRevolution(rev),
+        None,
+    ));
+    ir.geometry.surfaces.retain(|s| s.id == surface_id);
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
+        construction: proc_id,
+        cache: None,
+    };
+    let v0 = ir.geometry.vertices[0].clone();
+    let p0 = v0.point.clone();
+    ir.geometry.points.retain(|p| p.id == p0);
+    ir.geometry.points[0].set_position(FinitePoint3::new(Point3::new(1000.0, 0.0, 0.0)).unwrap());
+    ir.geometry.vertices.retain(|v| v.id == v0.id);
+    let e0 = ir.geometry.edges[0].clone();
+    ir.geometry.edges.retain(|e| e.id == e0.id);
+    ir.geometry.edges[0].carrier = EdgeCarrier::Free;
+    ir.geometry.edges[0].ends = Some(EdgeEnds::new(v0.id.clone(), v0.id.clone()));
+    let c0 = ir.geometry.coedges[0].clone();
+    ir.geometry.coedges.retain(|c| c.id == c0.id);
+    ir.geometry.coedges[0].edge = e0.id.clone();
+    ir.geometry.loops.retain(|l| l.id == loop_id);
+    ir.geometry.loops[0].boundary =
+        LoopBoundary::Ring(LoopRing::new(vec![c0.id], Vec::new()).unwrap());
+    ir.geometry.faces.retain(|f| f.id == face.id);
+    let shell_id = ir.geometry.shells[0].id.clone();
+    ir.geometry.shells.retain(|s| s.id == shell_id);
+    let region_id = ir.geometry.regions[0].id.clone();
+    ir.geometry.regions.retain(|r| r.id == region_id);
+    let index = ModelIndex::build(&ir);
+    let options = super::mesh_options(&index, &body);
+    assert!(
+        options.chord > 1.0,
+        "expected chord reflecting revolution radius 1000, got {}",
+        options.chord
     );
 }

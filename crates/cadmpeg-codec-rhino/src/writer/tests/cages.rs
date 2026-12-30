@@ -4,15 +4,17 @@
 //! archive holds no `ON_SubD` object (§7.2.6); or, for a T-spline cage at
 //! archive version 50, as a mesh of the control net only.
 
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::{CadIr, ExternalDocument};
 use cadmpeg_test_support::cages::{push_cage, push_cage_body, CageBody};
 
 use super::planar_tetrahedron;
 use super::write_and_decode;
-use crate::test_support::{start_sharpness_cage, two_quad_cage};
+use crate::test_support::{two_quad_cage, unsharpened_cage};
 use crate::RhinoArchiveVersion;
 
 fn write(ir: &CadIr, version: RhinoArchiveVersion) -> (ExportReport, CadIr) {
@@ -20,8 +22,6 @@ fn write(ir: &CadIr, version: RhinoArchiveVersion) -> (ExportReport, CadIr) {
     (report, decoded)
 }
 
-/// The export report, the decoded document, and the messages of the decode
-/// losses and notes.
 fn write_and_read(ir: &CadIr, version: RhinoArchiveVersion) -> (ExportReport, CadIr, Vec<String>) {
     let (report, decoded) = write_and_decode(ir, version);
     let messages = decoded
@@ -71,7 +71,32 @@ fn a_cage_body_is_written_as_a_subd_object() {
 }
 
 #[test]
-fn an_archive_70_cage_reports_its_end_sharpness() {
+fn an_unnamed_cage_body_takes_the_root_name_without_a_cut_name_loss() {
+    let mut ir = CadIr::empty();
+    let cage = push_cage(&mut ir, "rhino", two_quad_cage());
+    let mut root = ProductDefinition::root(
+        ProductDefinitionId::mint("cadir:model:product#root").expect("id"),
+        ExternalDocument::default(),
+    );
+    root.source_name = Some("Widget".to_owned());
+    root.bodies = vec![cage.body.clone()];
+    ir.model.product_definitions = vec![root];
+    ir.finalize();
+
+    let (report, decoded) = write(&ir, RhinoArchiveVersion::V8);
+    assert_eq!(decoded.geometry.bodies[0].name.as_deref(), Some("Widget"));
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| loss.code != crate::loss::RhinoLossCode::WriterAttributesOmitted.kind()),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn an_archive_70_cage_reports_its_edge_sharpness() {
     let mut ir = planar_tetrahedron();
     let cage = push_cage(&mut ir, "rhino", two_quad_cage());
 
@@ -80,7 +105,7 @@ fn an_archive_70_cage_reports_its_end_sharpness() {
         report.losses.iter().any(|loss| {
             loss.code.local_code() == crate::loss::RhinoLossCode::WriterSubdContentOmitted.code()
                 && loss.message.contains(cage.subd.as_str())
-                && loss.message.contains("start sharpness")
+                && loss.message.contains("edge sharpness")
         }),
         "{:#?}",
         report.losses
@@ -89,8 +114,6 @@ fn an_archive_70_cage_reports_its_end_sharpness() {
     assert_eq!(decoded.geometry.bodies.len(), 2);
 }
 
-/// A cage body written as a mesh of the cage's control net, with a loss that
-/// names the cage and its body.
 fn assert_control_mesh(report: &ExportReport, decoded: &CadIr, cage: &CageBody) {
     assert!(
         report.losses.iter().any(|loss| {
@@ -129,18 +152,16 @@ fn an_archive_50_cage_body_is_written_as_a_subd_mesh_proxy() {
         .filter(|loss| loss.message.contains(cage.subd.as_str()))
         .collect::<Vec<_>>();
     assert_eq!(cage_losses.len(), 1, "{:#?}", report.losses);
-    assert!(cage_losses[0].message.contains("start sharpness"));
+    assert!(cage_losses[0].message.contains("edge sharpness"));
     assert!(decoded.model.tessellations.is_empty());
     assert_eq!(decoded.geometry.bodies.len(), 2);
     assert_eq!(decoded.geometry.subds.len(), 1);
     assert_eq!(
         decoded.geometry.subds[0].cage,
-        start_sharpness_cage(&two_quad_cage())
+        unsharpened_cage(&two_quad_cage())
     );
 }
 
-/// A document of the planar tetrahedron and a T-spline cage body of
-/// `two_quad_cage`, named and colored.
 fn t_spline_cage_body() -> (CadIr, CageBody, Color) {
     let mut ir = planar_tetrahedron();
     let cage = push_cage(&mut ir, "rhino", two_quad_cage());
@@ -160,10 +181,7 @@ fn t_spline_cage_body() -> (CadIr, CageBody, Color) {
 #[test]
 fn a_t_spline_cage_body_is_written_as_a_catmull_clark_subd_object() {
     for (version, expected) in [
-        (
-            RhinoArchiveVersion::V7,
-            start_sharpness_cage(&two_quad_cage()),
-        ),
+        (RhinoArchiveVersion::V7, unsharpened_cage(&two_quad_cage())),
         (RhinoArchiveVersion::V8, two_quad_cage()),
     ] {
         let (ir, cage, color) = t_spline_cage_body();

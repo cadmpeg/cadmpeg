@@ -21,9 +21,6 @@ pub(crate) const BODY_ENTITY_SUFFIX: usize = 25;
 pub(crate) const BODY_ENTITY_REFERENCE_FIELD: usize = 33;
 /// Offset of `tag_body_based_on_faces_marker` (`u8`). Spec §3.1.
 pub(crate) const TAG_BODY_BASED_ON_FACES_MARKER: usize = 39;
-/// Stated value of `tag_body_based_on_faces_marker` (`u8`). Spec §3.1.
-#[cfg(test)]
-pub(crate) const TAG_BODY_BASED_ON_FACES_MARKER_VALUE: u8 = 1;
 /// Offset of `tag_body_based_on_faces_value` (`u16`, little-endian). Spec §3.1.
 pub(crate) const TAG_BODY_BASED_ON_FACES_VALUE: usize = 92;
 /// Offset of `mode` (`u8`). Spec §3.1.
@@ -76,8 +73,6 @@ pub(crate) const REFERENCE_COUNT: usize = 224;
 pub(crate) const GENERIC_SCOPE_REFERENCE_MARKER: usize = 228;
 /// Offset of `generic_scope_reference_record` (`u32`, little-endian). Spec §3.1.
 pub(crate) const GENERIC_SCOPE_REFERENCE_RECORD: usize = 229;
-/// Offset of `generic_scope_reference_field` (`bytes[6]`). Spec §3.1.
-pub(crate) const GENERIC_SCOPE_REFERENCE_FIELD: usize = 233;
 /// Offset of `history_state_id` (`u32`, little-endian). Spec §3.1.
 pub(crate) const HISTORY_STATE_ID: usize = 239;
 /// Offset of `kind_length` (`u32`, little-endian). Spec §3.1.

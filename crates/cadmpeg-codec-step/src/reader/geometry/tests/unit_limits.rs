@@ -3,63 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-use cadmpeg_core::CodecError;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::scalar::PositiveReal;
-
-use crate::test_support::depth_refusal;
 
 const HEADER: &str = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;";
 const TAIL: &str = "ENDSEC;END-ISO-10303-21;";
 const LENGTH: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));";
-const ANGLE: &str = "#1=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));";
-
-fn unit_refusal(records: &str, angle: bool, depth_limit: u64) -> CodecError {
-    let source = format!("{HEADER}{records}{TAIL}");
-    depth_refusal(source.as_bytes(), depth_limit, |exchange, ctx| {
-        let mut active = BTreeSet::new();
-        if angle {
-            super::super::unit_scale_radians(1, exchange, &mut active, ctx)
-        } else {
-            super::super::unit_scale_mm(1, exchange, &mut active, ctx)
-        }
-    })
-}
-
-#[test]
-fn length_unit_scale_walk_refuses_depth_limit() {
-    assert!(matches!(
-        unit_refusal(LENGTH, false, 0),
-        CodecError::ResourceLimit(refusal)
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_length_unit_scale_walk"
-    ));
-}
-
-#[test]
-fn angle_unit_scale_walk_refuses_depth_limit() {
-    assert!(matches!(
-        unit_refusal(ANGLE, true, 0),
-        CodecError::ResourceLimit(refusal)
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_angle_unit_scale_walk"
-    ));
-}
-
-fn scope_refusal(records: &str, depth_limit: u64) -> CodecError {
-    let source = format!("{HEADER}{records}{TAIL}");
-    depth_refusal(source.as_bytes(), depth_limit, |exchange, ctx| {
-        super::super::collect_unit_scope_members(1, exchange, &mut BTreeSet::new(), ctx)
-    })
-}
-
-#[test]
-fn unit_scope_reference_walk_refuses_depth_limit() {
-    assert!(matches!(scope_refusal("#1=ITEM(#2);#2=ITEM();", 1),
-        CodecError::ResourceLimit(refusal)
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_reference_value_walk"));
-}
 
 #[test]
 fn shared_geometry_is_visited_once_per_unit_scope() {

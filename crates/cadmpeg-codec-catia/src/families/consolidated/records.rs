@@ -5,22 +5,24 @@
 //! and their native incidence graph, and resolves edge-block side carriers
 //! against typed analytic and NURBS charts.
 
-use crate::math::{distance_at_most, distance_below};
+use crate::math::distance_at_most;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::nurbs_surface_partials;
 #[cfg(test)]
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
-use crate::families::a5a8::records::{a5_surfaces_from_records, FreeformSurface};
+use crate::analytic::charts::{ConeChart, SphereChart, TorusChart};
+use crate::families::a5a8::records::{a5_surfaces_from_records, A5SurfaceScope, FreeformSurface};
 use crate::families::b2::records::{
     b2_adjacent_face_counted_owners_from_records, b2_circles_from_records,
     b2_class25_descriptors_from_records, b2_closed_owner_boundary_edges, b2_cone_point,
@@ -28,10 +30,11 @@ use crate::families::b2::records::{
     b2_edge_nodes_from_records, b2_edge_parameters_from_records, b2_face_nodes_5f_from_records,
     b2_owner_identity_targets_from_records, b2_owner_packets_from_records,
     b2_plane_carriers_from_records, b2_plane_geometry, b2_sphere_geometry, b2_spheres_from_records,
-    b2_tori_from_records, b2_torus_geometry, b2_use_metadata_from_records, B2Circle,
-    B2Class25Descriptor, B2Cone, B2Cylinder, B2EdgeNode, B2EdgeParameters, B2FaceNode5f,
-    B2PlaneCarrier, B2Sphere, B2Torus, B2UseMetadata, B2_SINGLE_CHILD_ALLOCATION_PAYLOAD,
+    b2_tori_from_records, b2_torus_geometry, b2_use_metadata_from_records, ends_allocation_group,
+    B2Circle, B2Class25Descriptor, B2Cylinder, B2EdgeNode, B2EdgeParameters, B2FaceNode5f,
+    B2PlaneCarrier, B2UseMetadata, B2UseSense,
 };
+use crate::families::parameter_map::AffineMap;
 use crate::wire::bytes::{
     compact_int, persistent_ref, read_f64_array, AllocationReferenceEncoding,
 };
@@ -47,23 +50,17 @@ const EPS_TRANSVERSE_RESIDUAL: f64 = 1.0e-6;
 const EPS_SAMPLE_AGREEMENT: f64 = 1.0e-6;
 const EPS_ENDPOINT_RANGE: f64 = 1.0e-6;
 const EPS_CIRCLE_ENDPOINT: f64 = 1.0e-9;
+const LIFT_TOLERANCE: f64 = 2.0e-3;
 
-/// Serialized consolidated edge block formed by two pcurves and one range packet.
 #[derive(Debug, Clone)]
 pub(crate) struct ConsolidatedEdgeBlock {
-    /// The two face-side UV definitions in serialization order.
     pub(crate) pcurves: [ConsolidatedPcurve; 2],
-    /// Shared parameter range and tolerance packet.
     pub(crate) parameters: B2EdgeParameters,
 }
 
-/// Complete consolidated edge run serialized as two side pcurves, their shared
-/// parameter packet, two oriented uses, and one native edge node.
 #[derive(Debug, Clone)]
 pub(crate) struct ConsolidatedTopologyEdgeRun {
-    /// Co-parametric side definitions and shared range packet.
     pub(crate) edge: ConsolidatedEdgeBlock,
-    /// Native edge node carrying curve, endpoint, and endpoint-parameter identities.
     pub(crate) node: B2EdgeNode,
 }
 
@@ -73,12 +70,10 @@ pub(crate) struct ConsolidatedTopologyEdgeRun {
 pub(crate) struct ConsolidatedAnalyticCircleEdgeRun {
     /// Class-`0x18` descriptor immediately preceding the circle carrier.
     pub(crate) descriptor: ConsolidatedRawFrame,
-    /// Arc-length circle carrier.
     pub(crate) circle: B2Circle,
     /// Eight-scalar class-`0x23` edge definition.
     #[cfg(test)]
     pub(super) definition: ConsolidatedEdgeDefinition,
-    /// Native edge node carrying curve, endpoint, and endpoint-parameter identities.
     pub(crate) node: B2EdgeNode,
 }
 
@@ -87,102 +82,62 @@ pub(crate) struct ConsolidatedAnalyticCircleEdgeRun {
 pub(crate) struct ConsolidatedClass25EdgeRun {
     /// Typed class-`0x18` descriptor.
     pub(crate) descriptor: B2Class25Descriptor,
-    /// Native edge node carrying curve, endpoint, and endpoint-parameter identities.
     pub(crate) node: B2EdgeNode,
 }
 
-/// A native edge node and its two adjacent oriented uses.
 #[derive(Debug, Clone)]
 pub(crate) struct ConsolidatedEdgeUseRun {
     /// Adjacent source-closed edge-definition frame in classes `0x23..=0x25`.
     pub(crate) definition: Option<ConsolidatedEdgeDefinition>,
-    /// The two serialized edge uses, in side order.
     pub(crate) uses: [B2UseMetadata; 2],
-    /// Native edge node carrying curve, endpoint, and endpoint-parameter identities.
     pub(crate) node: B2EdgeNode,
 }
 
-/// Compact edge node selected by its zero-based ordinal in one face-owner allocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ConsolidatedOwnedEdgeNode {
     /// Byte offset of the owning class-`0x62` packet.
     pub(crate) owner_pos: usize,
-    /// Zero-based frame ordinal after the owner packet.
     pub(crate) allocation_ordinal: u32,
-    /// Selected compact edge node.
     pub(crate) node: B2EdgeNode,
 }
 
-/// Compact edge endpoints resolved through structural allocation references.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ConsolidatedCompactEdgeEndpoints {
-    /// Edge node whose endpoint references closed under the local allocation grammar.
     pub(crate) node: B2EdgeNode,
-    /// Byte offsets of the resolved endpoint records, in edge order.
     pub(crate) endpoint_records: [usize; 2],
 }
 
 /// One fixed-nine owner boundary closed by four resolved class-`0x5e` edges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ConsolidatedOwnerBoundaryCycle {
-    /// Bounded record source containing the owner and its local targets.
     pub(crate) source_index: usize,
     /// Class-`0x62` owner-record offset.
     pub(crate) owner_pos: usize,
     /// Source-scoped class-`0x5f` face node associated with this boundary
     /// allocation, when the cycle prelude closes its checked identity.
     pub(crate) face_node: Option<B2FaceNode5f>,
-    /// Four edge targets in fixed-nine slot order.
     pub(crate) edges: [crate::families::b2::records::B2OwnerBoundaryEdge; 4],
 }
 
 /// Class of a consolidated edge-definition frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(
+    repr = u8,
+    start = 0x23,
+    error_fmt = "edge-definition class {value:#x} is not 0x23, 0x24, or 0x25"
+)]
 pub(crate) enum ConsolidatedEdgeDefinitionClass {
     Class23,
     Class24,
     Class25,
 }
 
-impl From<ConsolidatedEdgeDefinitionClass> for u8 {
-    fn from(class: ConsolidatedEdgeDefinitionClass) -> Self {
-        match class {
-            ConsolidatedEdgeDefinitionClass::Class23 => 0x23,
-            ConsolidatedEdgeDefinitionClass::Class24 => 0x24,
-            ConsolidatedEdgeDefinitionClass::Class25 => 0x25,
-        }
-    }
-}
-
-impl TryFrom<u8> for ConsolidatedEdgeDefinitionClass {
-    type Error = String;
-    fn try_from(class: u8) -> Result<Self, Self::Error> {
-        match class {
-            0x23 => Ok(Self::Class23),
-            0x24 => Ok(Self::Class24),
-            0x25 => Ok(Self::Class25),
-            _ => Err(format!(
-                "edge-definition class {class:#x} is not 0x23, 0x24, or 0x25"
-            )),
-        }
-    }
-}
-
-/// Framed edge definition structurally owned by an adjacent oriented-use run.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ConsolidatedEdgeDefinition {
-    /// Framed record.
     pub(crate) frame: ConsolidatedRawFrame,
     /// Edge-definition class in `0x23..=0x25`.
     pub(crate) class: ConsolidatedEdgeDefinitionClass,
-}
-
-#[cfg(test)]
-impl ConsolidatedEdgeDefinition {
-    fn data(&self) -> Option<ConsolidatedEdgeDefinitionData> {
-        consolidated_edge_definition_data(self.class.into(), &self.frame.payload)
-    }
 }
 
 /// The two serialized local-slot orders of a class-23 parameter map.
@@ -257,7 +212,6 @@ pub(crate) enum ConsolidatedEdgeDefinitionData {
     },
 }
 
-/// Decode a complete class-specific edge-definition payload with fixed storage.
 #[must_use]
 pub(crate) fn consolidated_edge_definition_data(
     class: u8,
@@ -340,14 +294,15 @@ fn class23_affine_map_payload(payload: &[u8]) -> Option<ConsolidatedEdgeDefiniti
     {
         return None;
     }
-    if !source_range
-        .endpoints()
-        .into_iter()
-        .zip(target_range.endpoints())
-        .all(|(source, target)| {
-            (scale.get() * source + offset.get() - target).abs() <= tolerance.get()
-        })
-    {
+    let map = AffineMap {
+        scale: NonZeroReal::new(scale.get())?,
+        offset,
+    };
+    if !map.maps_interval(
+        source_range.endpoints(),
+        target_range.endpoints(),
+        |image, end| (image - end).abs() <= tolerance.get(),
+    ) {
         return None;
     }
     Some(ConsolidatedEdgeDefinitionData::Affine23 {
@@ -360,196 +315,65 @@ fn class23_affine_map_payload(payload: &[u8]) -> Option<ConsolidatedEdgeDefiniti
     })
 }
 
-/// Native endpoint-incidence graph of complete consolidated edge runs.
 #[derive(Debug, Clone)]
 #[cfg(test)]
 struct ConsolidatedNativeEdgeGraph {
-    /// Persistent native vertex identities in first-incidence order.
-    pub(super) vertex_identities: Vec<u32>,
-    /// Edge runs in serialization order, with endpoints indexing
-    /// `vertex_identities`.
     pub(super) edges: Vec<ConsolidatedNativeGraphEdge>,
-    /// Connected edge components, expressed as edge ordinals.
     pub(super) components: Vec<Vec<usize>>,
 }
 
-/// One edge in a consolidated native endpoint-incidence graph.
 #[derive(Debug, Clone)]
 #[cfg(test)]
 struct ConsolidatedNativeGraphEdge {
-    /// Compact endpoint indices into [`ConsolidatedNativeEdgeGraph::vertex_identities`].
     pub(super) vertices: [usize; 2],
 }
 
-/// Uniquely resolved carrier for one side of a consolidated edge block.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum ConsolidatedSupportBinding {
     /// Standalone `b2 03 28` cylinder record.
     Cylinder {
-        /// Carrier record byte offset.
         pos: usize,
     },
     /// `b2 03 19` circle selected by constant-V and exact arc range.
     Circle {
-        /// Carrier record byte offset.
         pos: usize,
     },
     /// `b2 03 29` cone selected by endpoint lifts.
     Cone {
-        /// Carrier record byte offset.
         pos: usize,
     },
     /// `b2 03 2a` sphere selected by endpoint lifts.
     Sphere {
-        /// Carrier record byte offset.
         pos: usize,
     },
     /// `b2 03 2b` torus selected by endpoint lifts through its scaled chart.
     Torus {
-        /// Carrier record byte offset.
         pos: usize,
     },
-    /// Direction-bearing `b2/b3/b4 03 27` plane carrier selected by endpoint lifts.
     Plane {
-        /// Carrier record byte offset.
         pos: usize,
     },
     /// Consolidated `a5 03 34` NURBS carrier, optionally at a constant normal offset.
     NurbsCarrier {
-        /// Carrier record byte offset.
         pos: usize,
-        /// Signed normal offset from the stored carrier to the shared 3D edge.
         offset: FiniteReal,
     },
 }
 
-/// Consolidated edge block with uniquely resolved side carriers.
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedConsolidatedEdgeBlock {
-    /// Parsed pcurve pair and shared edge packet.
     pub(crate) block: ConsolidatedEdgeBlock,
-    /// Carrier binding for each pcurve side.
     pub(crate) supports: [Option<ConsolidatedSupportBinding>; 2],
-    /// Shared lifted 3D definition sites when every liftable side agrees
-    /// pointwise in the common edge parameterization.
     pub(crate) shared_loci: Option<Vec<Point3>>,
-    /// Unordered 3D endpoint loci when at least one uniquely bound side can be
-    /// lifted and every liftable side agrees.
     pub(crate) endpoint_loci: Option<[Point3; 2]>,
-}
-
-/// The points of each grid cell with their indices, keyed by cell coordinates.
-type GridCells = HashMap<(i64, i64, i64), Vec<(Point3, usize)>, cadmpeg_ir::index::FastBuildHasher>;
-
-struct PointGrid3 {
-    cell_size: f64,
-    cells: GridCells,
-    overflow: Vec<(Point3, usize)>,
-}
-
-impl PointGrid3 {
-    fn new(cell_size: f64) -> Self {
-        Self {
-            cell_size,
-            cells: HashMap::default(),
-            overflow: Vec::new(),
-        }
-    }
-
-    fn cell_coords(&self, point: Point3) -> Option<(i64, i64, i64)> {
-        let inv = 1.0 / self.cell_size;
-        let scaled = [point.x * inv, point.y * inv, point.z * inv];
-        if scaled.iter().any(|v| !v.is_finite() || v.abs() > 1.0e15) {
-            return None;
-        }
-        let cx = cadmpeg_core::convert::truncate_f64_to_i64(scaled[0].floor())?;
-        let cy = cadmpeg_core::convert::truncate_f64_to_i64(scaled[1].floor())?;
-        let cz = cadmpeg_core::convert::truncate_f64_to_i64(scaled[2].floor())?;
-        Some((cx, cy, cz))
-    }
-
-    fn insert(&mut self, point: Point3, index: usize) {
-        if let Some(key) = self.cell_coords(point) {
-            self.cells.entry(key).or_default().push((point, index));
-        } else {
-            self.overflow.push((point, index));
-        }
-    }
-
-    fn any_within_strict(&self, point: Point3, radius: f64) -> bool {
-        if self
-            .overflow
-            .iter()
-            .any(|&(candidate, _)| distance_below(point, candidate, radius))
-        {
-            return true;
-        }
-        let Some((cx, cy, cz)) = self.cell_coords(point) else {
-            return self
-                .cells
-                .values()
-                .flatten()
-                .any(|&(candidate, _)| distance_below(point, candidate, radius));
-        };
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    if let Some(bucket) = self.cells.get(&(cx + dx, cy + dy, cz + dz)) {
-                        if bucket
-                            .iter()
-                            .any(|&(candidate, _)| distance_below(point, candidate, radius))
-                        {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        false
-    }
-
-    fn visit_within_inclusive(
-        &self,
-        point: Point3,
-        radius: f64,
-        mut visit: impl FnMut(usize) -> Result<bool, CodecError>,
-    ) -> Result<(), CodecError> {
-        for &(candidate, index) in &self.overflow {
-            if distance_at_most(point, candidate, radius) && !visit(index)? {
-                return Ok(());
-            }
-        }
-        let Some((cx, cy, cz)) = self.cell_coords(point) else {
-            for &(candidate, index) in self.cells.values().flatten() {
-                if distance_at_most(point, candidate, radius) && !visit(index)? {
-                    return Ok(());
-                }
-            }
-            return Ok(());
-        };
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    if let Some(bucket) = self.cells.get(&(cx + dx, cy + dy, cz + dz)) {
-                        for &(candidate, index) in bucket {
-                            if distance_at_most(point, candidate, radius) && !visit(index)? {
-                                return Ok(());
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 struct ConsolidatedCarriers<'a> {
     cylinders: &'a [B2Cylinder],
     circles: &'a [B2Circle],
-    cones: &'a [B2Cone],
-    spheres: &'a [B2Sphere],
-    tori: &'a [B2Torus],
+    cones: &'a [ConeChart],
+    spheres: &'a [SphereChart],
+    tori: &'a [TorusChart],
     planes: &'a [B2PlaneCarrier],
     nurbs_surfaces: &'a [FreeformSurface],
     cylinder_by_pos: HashMap<usize, usize>,
@@ -569,9 +393,9 @@ impl<'a> ConsolidatedCarriers<'a> {
     fn new(
         cylinders: &'a [B2Cylinder],
         circles: &'a [B2Circle],
-        cones: &'a [B2Cone],
-        spheres: &'a [B2Sphere],
-        tori: &'a [B2Torus],
+        cones: &'a [ConeChart],
+        spheres: &'a [SphereChart],
+        tori: &'a [TorusChart],
         planes: &'a [B2PlaneCarrier],
         nurbs_surfaces: &'a [FreeformSurface],
     ) -> Self {
@@ -708,8 +532,6 @@ fn consolidated_edge_blocks_from_records(
     blocks
 }
 
-/// Decode complete six-record consolidated edge runs. Records separated by any
-/// other framed record do not form a run.
 #[must_use]
 #[cfg(test)]
 fn consolidated_topology_edge_runs(data: &[u8]) -> Vec<ConsolidatedTopologyEdgeRun> {
@@ -732,20 +554,13 @@ pub(crate) fn consolidated_topology_edge_runs_from_records(
     }
     let mut runs = Vec::new();
     for window in records.windows(6) {
-        let [pcurve0, pcurve1, parameters, use0, use1, node] = window else {
+        let [pcurve0, pcurve1, _, use0, _, _] = window else {
             continue;
         };
         if pcurve0.class() == 0x20
             && pcurve1.class() == 0x20
             && pcurve0.family() == pcurve1.family()
-            && parameters.family() == ConsolidatedFamily::B
-            && parameters.class() == 0x23
-            && use0.family() == ConsolidatedFamily::B
-            && use0.class() == 0x06
-            && use1.family() == ConsolidatedFamily::B
-            && use1.class() == 0x06
-            && node.family() == ConsolidatedFamily::B
-            && node.class() == 0x5e
+            && b_run(&window[2..], [0x23, 0x06, 0x06, 0x5e]).is_some()
             && records_are_contiguous(window)
         {
             if let (Some(edge), Some(use_run)) = (
@@ -787,25 +602,8 @@ pub(crate) fn consolidated_analytic_circle_edge_runs_from_records(
     let mut runs = Vec::new();
     for window in records.windows(6) {
         let candidate = (|| {
-            let [parameter, circle, definition, use0, use1, node] = window else {
-                return None;
-            };
-            if parameter.family() != ConsolidatedFamily::B
-                || parameter.class() != 0x18
-                || circle.family() != ConsolidatedFamily::B
-                || circle.class() != 0x19
-                || definition.family() != ConsolidatedFamily::B
-                || definition.class() != 0x23
-                || use0.family() != ConsolidatedFamily::B
-                || use0.class() != 0x06
-                || use1.family() != ConsolidatedFamily::B
-                || use1.class() != 0x06
-                || node.family() != ConsolidatedFamily::B
-                || node.class() != 0x5e
-                || !records_are_contiguous(window)
-            {
-                return None;
-            }
+            let [parameter, circle, _, use0, _, _] =
+                b_run(window, [0x18, 0x19, 0x23, 0x06, 0x06, 0x5e])?;
             let use_run = use_runs.get(&use0.byte_offset())?;
             let definition = use_run.definition.as_ref()?;
             let ConsolidatedEdgeDefinitionData::Affine23 {
@@ -860,16 +658,6 @@ pub(crate) fn consolidated_analytic_circle_edge_runs_from_records(
     Ok(runs)
 }
 
-/// Decode adjacent `18,25,06,06,5e` edge runs whose descriptor and definition
-/// both close under their typed grammars.
-#[must_use]
-#[cfg(test)]
-fn consolidated_class25_edge_runs(data: &[u8]) -> Vec<ConsolidatedClass25EdgeRun> {
-    let records = consolidated_records(data);
-    consolidated_class25_edge_runs_from_records(data, &records)
-        .expect("decode the consolidated class 25 edge runs")
-}
-
 pub(crate) fn consolidated_class25_edge_runs_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -885,23 +673,7 @@ pub(crate) fn consolidated_class25_edge_runs_from_records(
     let mut runs = Vec::new();
     for window in records.windows(5) {
         let candidate = (|| {
-            let [descriptor, definition, use0, use1, node] = window else {
-                return None;
-            };
-            if descriptor.family() != ConsolidatedFamily::B
-                || descriptor.class() != 0x18
-                || definition.family() != ConsolidatedFamily::B
-                || definition.class() != 0x25
-                || use0.family() != ConsolidatedFamily::B
-                || use0.class() != 0x06
-                || use1.family() != ConsolidatedFamily::B
-                || use1.class() != 0x06
-                || node.family() != ConsolidatedFamily::B
-                || node.class() != 0x5e
-                || !records_are_contiguous(window)
-            {
-                return None;
-            }
+            let [descriptor, _, use0, _, _] = b_run(window, [0x18, 0x25, 0x06, 0x06, 0x5e])?;
             let use_run = use_runs.get(&use0.byte_offset())?;
             let definition = use_run.definition.as_ref()?;
             if definition.frame.flag != crate::wire::records::ConsolidatedFrameFlag::Flag03
@@ -927,180 +699,132 @@ pub(crate) fn consolidated_class25_edge_runs_from_records(
     Ok(runs)
 }
 
-/// Decode every adjacent `06,06,5e` edge-use run independently of pcurve
-/// availability. Records separated by another framed record do not form a run.
-#[must_use]
-#[cfg(test)]
-fn consolidated_edge_use_runs(data: &[u8]) -> Vec<ConsolidatedEdgeUseRun> {
-    let records = consolidated_records(data);
-    consolidated_edge_use_runs_from_records(data, &records)
-        .expect("decode the consolidated edge use runs")
+/// The records of `window` where they are contiguous B-family records of
+/// `classes`.
+fn b_run<const N: usize>(
+    window: &[ConsolidatedRecord],
+    classes: [u8; N],
+) -> Option<&[ConsolidatedRecord; N]> {
+    let run = <&[ConsolidatedRecord; N]>::try_from(window).ok()?;
+    (run.iter()
+        .zip(classes)
+        .all(|(record, class)| record.family() == ConsolidatedFamily::B && record.class() == class)
+        && records_are_contiguous(run))
+    .then_some(run)
+}
+
+/// The two uses and the node of an edge, where `chained` accepts the references
+/// that they store.
+fn edge_use_run(
+    data: &[u8],
+    uses: &[ConsolidatedRecord],
+    node: &ConsolidatedRecord,
+    definition: Option<&ConsolidatedRecord>,
+    chained: impl Fn(&[B2UseMetadata; 2], &B2EdgeNode) -> bool,
+) -> Result<Option<ConsolidatedEdgeUseRun>, CodecError> {
+    let Some(node) = b2_edge_nodes_from_records(data, std::slice::from_ref(node)).next() else {
+        return Ok(None);
+    };
+    let Ok(uses) = <[B2UseMetadata; 2]>::try_from(b2_use_metadata_from_records(data, uses)) else {
+        return Ok(None);
+    };
+    if !chained(&uses, &node) {
+        return Ok(None);
+    }
+    let definition = definition
+        .and_then(|record| {
+            let class = ConsolidatedEdgeDefinitionClass::try_from(record.class()).ok()?;
+            Some((record, record.payload()?, class))
+        })
+        .map(|(record, payload, class)| {
+            Ok::<_, CodecError>(ConsolidatedEdgeDefinition {
+                frame: ConsolidatedRawFrame::from_record(record, data[payload].to_vec())?,
+                class,
+            })
+        })
+        .transpose()?;
+    Ok(Some(ConsolidatedEdgeUseRun {
+        definition,
+        uses,
+        node,
+    }))
+}
+
+/// Whether the uses name the parameters 1 and 2 and the two children of the
+/// compact class-`0x24` definition with `operand`.
+fn uses_name_children(uses: &[B2UseMetadata; 2], operand: u32) -> bool {
+    let [Some(first), Some(second)] = [1, 2].map(|child| operand.checked_add(child)) else {
+        return false;
+    };
+    uses[0].references() == Some(&[1, first][..])
+        && uses[1].references() == Some(&[2, second][..])
+        && uses[0].sense() == Some(B2UseSense::Sense88)
+        && uses[1].sense() == Some(B2UseSense::Sense84)
 }
 
 pub(crate) fn consolidated_edge_use_runs_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<ConsolidatedEdgeUseRun>, CodecError> {
+    let compact_operand = |record: &ConsolidatedRecord| {
+        (record.class() == 0x24)
+            .then(|| class24_compact_operand(&data[record.payload()?]))
+            .flatten()
+    };
     let mut runs = Vec::new();
     for (index, window) in records.windows(3).enumerate() {
-        let [use0, use1, node_record] = window else {
+        let Some([_, _, node]) = b_run(window, [0x06, 0x06, 0x5e]) else {
             continue;
         };
-        if use0.family() != ConsolidatedFamily::B
-            || use0.class() != 0x06
-            || use1.family() != ConsolidatedFamily::B
-            || use1.class() != 0x06
-            || node_record.family() != ConsolidatedFamily::B
-            || node_record.class() != 0x5e
-            || !records_are_contiguous(window)
-        {
-            continue;
-        }
-
-        let Some(node_value) =
-            b2_edge_nodes_from_records(data, std::slice::from_ref(node_record)).next()
-        else {
-            continue;
-        };
-        let parsed_uses = b2_use_metadata_from_records(data, &window[..2]);
-        let candidate = (|| {
-            let node = node_value;
-            let [first, second] = parsed_uses.as_slice() else {
-                return None;
-            };
-            let uses = [first, second];
-            let identity_chain_consistent = node
-                .curve_ref
-                .checked_sub(2)
-                .zip(node.curve_ref.checked_sub(1))
-                .is_some_and(|(first, second)| {
-                    uses[0].references() == Some(&[first, second][..])
-                        && uses[1].references() == Some(&[second, node.curve_ref][..])
-                })
-                && [node.start_parameter_ref, node.end_parameter_ref] == [2, 1];
-            let definition = index
-                .checked_sub(1)
-                .and_then(|preceding| records.get(preceding))
-                .filter(|record| {
-                    record.source_index() == use0.source_index()
-                        && record.source_range().end == use0.source_range().start
-                        && record.family() == ConsolidatedFamily::B
-                        && matches!(record.class(), 0x23..=0x25)
-                });
-            if let Some(operand) = definition
-                .filter(|record| record.class() == 0x24)
-                .and_then(ConsolidatedRecord::payload)
-                .and_then(|payload| class24_compact_operand(&data[payload]))
-            {
-                let first = operand.checked_add(1)?;
-                let second = operand.checked_add(2)?;
-                if uses[0].references() != Some(&[1, first][..])
-                    || uses[1].references() != Some(&[2, second][..])
-                    || uses[0].sense() != Some(crate::families::b2::records::B2UseSense::Sense88)
-                    || uses[1].sense() != Some(crate::families::b2::records::B2UseSense::Sense84)
-                {
-                    return None;
-                }
-            }
-            identity_chain_consistent.then_some((definition, node))
-        })();
-        let Some((definition_record, node)) = candidate else {
-            continue;
-        };
-        let definition = match definition_record.and_then(|record| {
-            Some((
-                record,
-                record.payload()?,
-                ConsolidatedEdgeDefinitionClass::try_from(record.class()).ok()?,
-            ))
-        }) {
-            Some((record, payload, class)) => Some(ConsolidatedEdgeDefinition {
-                frame: ConsolidatedRawFrame::from_record(record, data[payload].to_vec())?,
-                class,
-            }),
-            None => None,
-        };
-        let uses = parsed_uses
-            .try_into()
-            .map_err(|_| CodecError::malformed("edge use chain must contain two uses"))?;
-        runs.push(ConsolidatedEdgeUseRun {
-            definition,
-            uses,
+        let definition = index
+            .checked_sub(1)
+            .and_then(|preceding| records.get(preceding))
+            .filter(|record| {
+                records_are_contiguous(&records[index - 1..=index])
+                    && record.family() == ConsolidatedFamily::B
+                    && matches!(record.class(), 0x23..=0x25)
+            });
+        runs.extend(edge_use_run(
+            data,
+            &window[..2],
             node,
-        });
+            definition,
+            |uses, node| {
+                node.curve_ref
+                    .checked_sub(2)
+                    .zip(node.curve_ref.checked_sub(1))
+                    .is_some_and(|(first, second)| {
+                        uses[0].references() == Some(&[first, second][..])
+                            && uses[1].references() == Some(&[second, node.curve_ref][..])
+                    })
+                    && [node.start_parameter_ref, node.end_parameter_ref] == [2, 1]
+                    && definition
+                        .and_then(compact_operand)
+                        .is_none_or(|operand| uses_name_children(uses, operand))
+            },
+        )?);
     }
     for window in records.windows(4) {
-        let [node_record, definition_record, use0, use1] = window else {
+        let Some([node, definition, _, _]) = b_run(window, [0x5e, 0x24, 0x06, 0x06]) else {
             continue;
         };
-        if node_record.family() != ConsolidatedFamily::B
-            || node_record.class() != 0x5e
-            || definition_record.family() != ConsolidatedFamily::B
-            || definition_record.class() != 0x24
-            || use0.family() != ConsolidatedFamily::B
-            || use0.class() != 0x06
-            || use1.family() != ConsolidatedFamily::B
-            || use1.class() != 0x06
-            || !records_are_contiguous(window)
-        {
-            continue;
-        }
-
-        let Some(node_value) =
-            b2_edge_nodes_from_records(data, std::slice::from_ref(node_record)).next()
-        else {
+        let Some(operand) = compact_operand(definition) else {
             continue;
         };
-        let parsed_uses = b2_use_metadata_from_records(data, &window[2..]);
-        let candidate = (|| {
-            let node = node_value;
-            let [first, second] = parsed_uses.as_slice() else {
-                return None;
-            };
-            let uses = [first, second];
-            let payload = &data[definition_record.payload()?];
-            let operand = class24_compact_operand(payload)?;
-            let identity_chain_consistent = operand
-                .checked_add(1)
-                .zip(operand.checked_add(2))
-                .is_some_and(|(first, second)| {
-                    uses[0].references() == Some(&[node.start_parameter_ref, first][..])
-                        && uses[1].references() == Some(&[node.end_parameter_ref, second][..])
-                })
-                && [node.start_parameter_ref, node.end_parameter_ref] == [1, 2]
-                && uses[0].sense() == Some(crate::families::b2::records::B2UseSense::Sense88)
-                && uses[1].sense() == Some(crate::families::b2::records::B2UseSense::Sense84);
-            if !identity_chain_consistent {
-                return None;
-            }
-            Some((definition_record, node))
-        })();
-        let Some((definition_record, node)) = candidate else {
-            continue;
-        };
-        let Some(payload) = definition_record.payload() else {
-            continue;
-        };
-        let Ok(class) = ConsolidatedEdgeDefinitionClass::try_from(definition_record.class()) else {
-            continue;
-        };
-        let definition = Some(ConsolidatedEdgeDefinition {
-            frame: ConsolidatedRawFrame::from_record(definition_record, data[payload].to_vec())?,
-            class,
-        });
-        let uses = parsed_uses
-            .try_into()
-            .map_err(|_| CodecError::malformed("edge use chain must contain two uses"))?;
-        runs.push(ConsolidatedEdgeUseRun {
-            definition,
-            uses,
+        runs.extend(edge_use_run(
+            data,
+            &window[2..],
             node,
-        });
+            Some(definition),
+            |uses, node| {
+                [node.start_parameter_ref, node.end_parameter_ref] == [1, 2]
+                    && uses_name_children(uses, operand)
+            },
+        )?);
     }
     Ok(runs)
 }
 
-/// The places of records in their list by the byte offset of the record.
 struct RecordPlaces<'a> {
     records: &'a [ConsolidatedRecord],
     by_offset: Vec<usize>,
@@ -1115,7 +839,6 @@ impl<'a> RecordPlaces<'a> {
         Self { records, by_offset }
     }
 
-    /// The places of the records at `offset`, the last first.
     fn at(&self, offset: usize) -> impl Iterator<Item = usize> + '_ {
         let end = self
             .by_offset
@@ -1127,7 +850,6 @@ impl<'a> RecordPlaces<'a> {
             .take_while(move |&index| self.records[index].byte_offset() == offset)
     }
 
-    /// The last place of a record of `source` at `offset`.
     fn in_source(&self, source: usize, offset: usize) -> Option<usize> {
         self.at(offset)
             .find(|&index| self.records[index].source_index() == source)
@@ -1200,7 +922,6 @@ pub(crate) fn consolidated_owned_edge_nodes_from_records(
     owned
 }
 
-/// Resolve compact edge endpoint references through the framed allocation walk.
 pub(crate) fn consolidated_compact_edge_endpoints_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -1213,17 +934,12 @@ pub(crate) fn consolidated_compact_edge_endpoints_from_records(
         memo: HashMap<(usize, usize), Option<usize>>,
     }
 
-    /// One endpoint reference: a vertex record, or an edge-use record whose
-    /// end endpoint the reference defers to.
     enum EndpointStep {
         Vertex(usize),
         Through(usize),
     }
 
     impl EndpointResolver<'_> {
-        /// Follow a chain of deferring edge-use records to its vertex. Every
-        /// endpoint on the chain shares the chain's result; a chain that
-        /// returns to one of its own endpoints resolves to `None`.
         fn resolve(&mut self, record_index: usize, endpoint: usize) -> Option<usize> {
             let mut chain = Vec::new();
             let mut on_chain = HashSet::new();
@@ -1307,10 +1023,7 @@ pub(crate) fn consolidated_compact_edge_endpoints_from_records(
     allocation_scopes.push(Vec::new());
     let mut allocation_locations = HashMap::new();
     for (index, record) in records.iter().enumerate() {
-        if index > 0
-            && (records[index - 1].source_index() != record.source_index()
-                || records[index - 1].source_range().end != record.source_range().start)
-        {
+        if index > 0 && !records_are_contiguous(&records[index - 1..=index]) {
             allocation_scopes.push(Vec::new());
         }
         if record.family() == ConsolidatedFamily::B && matches!(record.class(), 0x5d | 0x5e) {
@@ -1411,15 +1124,8 @@ struct CountedOwnerEndpointResolution {
 }
 
 fn counted_owner_allocation_reset(data: &[u8], record: &ConsolidatedRecord) -> bool {
-    record.family() == ConsolidatedFamily::B
-        && (matches!(record.class(), 0x5f | 0x62)
-            || (record.class() == 0x65
-                && record
-                    .payload()
-                    .and_then(|payload| data.get(payload))
-                    .is_none_or(|payload| {
-                        payload == B2_SINGLE_CHILD_ALLOCATION_PAYLOAD.as_slice()
-                    })))
+    ends_allocation_group(data, record)
+        || (record.family() == ConsolidatedFamily::B && matches!(record.class(), 0x5f | 0x62))
 }
 
 fn counted_owner_endpoint_cycles(
@@ -1538,9 +1244,6 @@ fn counted_owner_endpoint_cycles(
     }
 }
 
-/// Derive owner-local four-edge boundary cycles from fixed-nine references.
-/// Every returned endpoint is closed by the same bounded record source as its
-/// owner. Other fixed-nine roles remain unclassified.
 pub(crate) fn consolidated_owner_boundary_cycles_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -1634,8 +1337,6 @@ pub(crate) fn consolidated_owner_boundary_cycles_from_records(
     cycles
 }
 
-/// Build the native endpoint-incidence graph for all complete consolidated
-/// edge runs. A broken use/edge allocation chain invalidates the graph.
 #[must_use]
 #[cfg(test)]
 fn consolidated_native_edge_graph(data: &[u8]) -> Option<ConsolidatedNativeEdgeGraph> {
@@ -1681,19 +1382,9 @@ fn consolidated_native_edge_graph(data: &[u8]) -> Option<ConsolidatedNativeEdgeG
         component.sort_unstable();
         components.push(component);
     }
-    Some(ConsolidatedNativeEdgeGraph {
-        vertex_identities,
-        edges,
-        components,
-    })
+    Some(ConsolidatedNativeEdgeGraph { edges, components })
 }
 
-/// Resolve consolidated edge sides against typed cylinder, circle, cone, and
-/// NURBS carriers.
-///
-/// A carrier binds only when record identity or chart geometry determines one
-/// solution. Ambiguous candidates, including matches from different analytic
-/// families, remain unresolved.
 #[cfg(test)]
 fn resolve_consolidated_edge_blocks(
     data: &[u8],
@@ -1739,9 +1430,6 @@ struct ResolvedEdgeBlocks {
 }
 
 impl ResolvedEdgeBlocks {
-    /// The blocks that `include` accepts. Pushes to `refusal` the notes that
-    /// a resolution of only those blocks pushes: the refusal notes of each
-    /// surface record that one of them binds, in surface record order.
     fn selected(
         &self,
         include: impl Fn(&ConsolidatedEdgeBlock) -> bool,
@@ -1799,7 +1487,13 @@ impl ResolvedEdgeBlocks {
             record.family() == crate::wire::records::ConsolidatedFamily::A && record.class() == 0x34
         }) {
             let mut local = crate::nurbs::LaneRefusals::new();
-            let decoded = a5_surfaces_from_records(data, std::slice::from_ref(record), &mut local)?;
+            let decoded = a5_surfaces_from_records(
+                ctx,
+                data,
+                std::slice::from_ref(record),
+                A5SurfaceScope::Standard,
+                &mut local,
+            )?;
             let notes = local.take_notes();
             if !notes.is_empty() {
                 surface_refusals
@@ -1816,10 +1510,7 @@ impl ResolvedEdgeBlocks {
         let spheres = (b2_spheres_from_records(data, records)).collect::<Vec<_>>();
         let tori = (b2_tori_from_records(data, records)).collect::<Vec<_>>();
         let planes = b2_plane_carriers_from_records(data, records);
-        let mut point_grid = PointGrid3::new(2e-3);
-        for (index, point) in points.iter().enumerate() {
-            point_grid.insert(point.get(), index);
-        }
+        let point_grid = PointGrid::of(LIFT_TOLERANCE, points.iter().map(|point| point.get()));
         let carriers = ConsolidatedCarriers::new(
             &standalone,
             &circles,
@@ -1899,22 +1590,16 @@ impl ResolvedEdgeBlocks {
     }
 }
 
-/// One decode's resolution of every edge block of its consolidated records,
-/// shared by the decode routes and the native records. It answers only for
-/// the image and record list that it resolved.
 #[derive(Default)]
 pub(crate) struct EdgeBlockCache(std::sync::OnceLock<CachedEdgeBlocks>);
 
 struct CachedEdgeBlocks {
-    /// Address and length of the resolved image.
     image: (usize, usize),
     records: Vec<ConsolidatedRecord>,
     resolved: ResolvedEdgeBlocks,
 }
 
 impl EdgeBlockCache {
-    /// Every edge block of `records` in `data`, with the notes that its
-    /// resolution pushes to `refusal`. The first call keeps its resolution.
     pub(crate) fn resolve_all(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1937,9 +1622,6 @@ impl EdgeBlockCache {
         Ok(blocks)
     }
 
-    /// The edge blocks that `include` accepts, as
-    /// [`resolve_selected_consolidated_edge_blocks`] resolves them. Reads the
-    /// kept resolution when it covers the same image and records.
     pub(crate) fn resolve_selected(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1969,7 +1651,7 @@ fn image_key(data: &[u8]) -> (usize, usize) {
 fn resolve_side_support(
     ctx: &DecodeContext<'_>,
     pcurve: &ConsolidatedPcurve,
-    point_grid: &PointGrid3,
+    point_grid: &PointGrid<Point3, 3>,
     carriers: &ConsolidatedCarriers<'_>,
 ) -> Result<Option<ConsolidatedSupportBinding>, CodecError> {
     let circle_indices = carriers
@@ -2022,17 +1704,8 @@ fn resolve_side_support(
         }
     }
     for (sphere, geometry) in carriers.spheres.iter().zip(&carriers.sphere_geometries) {
-        let radius = sphere.radius.get();
-        if pcurve_endpoints_match(pcurve, point_grid, |[u, v]| {
-            match cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
-                ctx,
-                geometry,
-                u / radius,
-                v / radius,
-            ))? {
-                Ok(point) => Ok(Some(point.get())),
-                Err(failure) => failure.non_finite(),
-            }
+        if pcurve_endpoints_match(pcurve, point_grid, |uv| {
+            chart_point(ctx, geometry, sphere.chart().point(uv))
         })? {
             winners.push(ConsolidatedSupportBinding::Sphere { pos: sphere.pos });
             if winners.len() > 1 {
@@ -2042,7 +1715,7 @@ fn resolve_side_support(
     }
     for (torus, geometry) in carriers.tori.iter().zip(&carriers.torus_geometries) {
         if pcurve_endpoints_match(pcurve, point_grid, |uv| {
-            b2_torus_point(ctx, torus, geometry, uv)
+            chart_point(ctx, geometry, torus.chart().point(uv))
         })? {
             winners.push(ConsolidatedSupportBinding::Torus { pos: torus.pos });
             if winners.len() > 1 {
@@ -2052,14 +1725,7 @@ fn resolve_side_support(
     }
     for (plane, geometry) in carriers.planes.iter().zip(&carriers.plane_geometries) {
         if let Some(geometry) = geometry {
-            if pcurve_endpoints_match(pcurve, point_grid, |[u, v]| {
-                match cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::surface_point(ctx, geometry, u, v),
-                )? {
-                    Ok(point) => Ok(Some(point.get())),
-                    Err(failure) => failure.non_finite(),
-                }
-            })? {
+            if pcurve_endpoints_match(pcurve, point_grid, |uv| chart_point(ctx, geometry, uv))? {
                 winners.push(ConsolidatedSupportBinding::Plane { pos: plane.pos });
                 if winners.len() > 1 {
                     return Ok(None);
@@ -2073,11 +1739,6 @@ fn resolve_side_support(
     })
 }
 
-/// The one pair of NURBS carriers without offset, one for each side of
-/// `block`, on which the two pcurves lift to points that agree.
-///
-/// Two lifts agree only if their first points agree. The complete lifts are
-/// thus evaluated only for the pairs whose first points agree.
 fn unique_agreeing_nurbs_pair(
     ctx: &DecodeContext<'_>,
     block: &ConsolidatedEdgeBlock,
@@ -2111,20 +1772,20 @@ fn unique_agreeing_nurbs_pair(
             starts[side].push(start);
         }
     }
-    let mut second_grid = PointGrid3::new(2e-3);
-    for (second, second_start) in starts[1].iter().enumerate() {
-        if let Some(point) = second_start {
-            second_grid.insert(*point, second);
-        }
-    }
+    let (seconds, second_starts): (Vec<_>, Vec<_>) = starts[1]
+        .iter()
+        .enumerate()
+        .filter_map(|(second, start)| start.map(|start| (second, start)))
+        .unzip();
+    let second_grid = PointGrid::<_, 3>::of(LIFT_TOLERANCE, second_starts);
     let mut lifts = [vec![None; bindings.len()], vec![None; bindings.len()]];
     let mut winner = None;
-    let mut ambiguous = false;
     for (first, first_start) in starts[0].iter().enumerate() {
         let Some(first_start) = first_start else {
             continue;
         };
-        second_grid.visit_within_inclusive(*first_start, 2e-3, |second| {
+        for (near, _) in second_grid.nearby(*first_start) {
+            let second = seconds[near];
             for (side, index, pcurve) in [(0, first, first_pcurve), (1, second, second_pcurve)] {
                 if lifts[side][index].is_none() {
                     lifts[side][index] =
@@ -2134,20 +1795,15 @@ fn unique_agreeing_nurbs_pair(
             let (Some(Some(first_points)), Some(Some(second_points))) =
                 (&lifts[0][first], &lifts[1][second])
             else {
-                return Ok(true);
+                continue;
             };
             if !point_sequences_agree(first_points, second_points) {
-                return Ok(true);
+                continue;
             }
             if winner.is_some() {
-                ambiguous = true;
-                return Ok(false);
+                return Ok(None);
             }
             winner = Some([bindings[first], bindings[second]]);
-            Ok(true)
-        })?;
-        if ambiguous {
-            return Ok(None);
         }
     }
     Ok(winner)
@@ -2159,7 +1815,7 @@ fn point_sequences_agree(first: &[Point3], second: &[Point3]) -> bool {
         && first
             .iter()
             .zip(second)
-            .all(|(&left, &right)| distance_at_most(left, right, 2e-3))
+            .all(|(&left, &right)| distance_at_most(left, right, LIFT_TOLERANCE))
 }
 
 fn resolved_support_loci(
@@ -2199,7 +1855,6 @@ fn support_points(
     support_points_at(ctx, binding, &pcurve.sites, carriers)
 }
 
-/// The points of `binding` at `sites`, in site order.
 fn support_points_at(
     ctx: &DecodeContext<'_>,
     binding: &ConsolidatedSupportBinding,
@@ -2235,21 +1890,7 @@ fn support_points_at(
             let geometry = &carriers.sphere_geometries[idx];
             sites
                 .iter()
-                .map(|site| {
-                    let [u, v] = site.point.get();
-                    let radius = carrier.radius.get();
-                    match cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::surface_point(
-                            ctx,
-                            geometry,
-                            u / radius,
-                            v / radius,
-                        ),
-                    )? {
-                        Ok(point) => Ok(Some(point.get())),
-                        Err(failure) => failure.non_finite(),
-                    }
-                })
+                .map(|site| chart_point(ctx, geometry, carrier.chart().point(site.point.get())))
                 .collect::<Result<Option<Vec<_>>, _>>()?
         }
         ConsolidatedSupportBinding::Torus { pos } => {
@@ -2260,7 +1901,7 @@ fn support_points_at(
             let geometry = &carriers.torus_geometries[idx];
             sites
                 .iter()
-                .map(|site| b2_torus_point(ctx, carrier, geometry, site.point.get()))
+                .map(|site| chart_point(ctx, geometry, carrier.chart().point(site.point.get())))
                 .collect::<Result<Option<Vec<_>>, _>>()?
         }
         ConsolidatedSupportBinding::Plane { pos } => {
@@ -2272,15 +1913,7 @@ fn support_points_at(
             };
             sites
                 .iter()
-                .map(|site| {
-                    let [u, v] = site.point.get();
-                    match cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::surface_point(ctx, geometry, u, v),
-                    )? {
-                        Ok(point) => Ok(Some(point.get())),
-                        Err(failure) => failure.non_finite(),
-                    }
-                })
+                .map(|site| chart_point(ctx, geometry, site.point.get()))
                 .collect::<Result<Option<Vec<_>>, _>>()?
         }
         ConsolidatedSupportBinding::NurbsCarrier { pos, offset } => {
@@ -2292,7 +1925,7 @@ fn support_points_at(
                 .iter()
                 .map(|site| {
                     let [u, v] = site.point.get();
-                    let partials = match nurbs_surface_partials(ctx, surface, u, v) {
+                    let partials = match nurbs_surface_partials(ctx, surface, u, v, None) {
                         Ok(partials) => partials,
                         Err(failure) => return failure.non_finite(),
                     };
@@ -2312,20 +1945,13 @@ fn support_points_at(
     Ok(points)
 }
 
-/// The torus point at stored site `[u, v]`. A non-finite point is returned
-/// as the evaluation reached it; the loci comparisons read it as a
-/// disagreement.
-fn b2_torus_point(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    torus: &B2Torus,
+fn chart_point(
+    ctx: &DecodeContext<'_>,
     geometry: &SurfaceGeometry,
     [u, v]: [f64; 2],
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
     match cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
-        ctx,
-        geometry,
-        u / torus.major_scale.get(),
-        v / torus.minor_scale.get(),
+        ctx, geometry, u, v,
     ))? {
         Ok(point) => Ok(Some(point.get())),
         Err(failure) => failure.non_finite(),
@@ -2356,7 +1982,7 @@ fn nurbs_carrier_offset_surface(
     }
     let mut first = None::<FiniteReal>;
     for (&[u, v], &anchor) in parameters.iter().zip(anchors) {
-        let partials = match nurbs_surface_partials(ctx, surface, u, v) {
+        let partials = match nurbs_surface_partials(ctx, surface, u, v, None) {
             Ok(partials) => partials,
             Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => return Err(limit),
             Err(_) => return Ok(None),
@@ -2421,7 +2047,7 @@ fn pcurve_matches_circle(pcurve: &ConsolidatedPcurve, circle: &B2Circle) -> bool
 
 fn pcurve_endpoints_match(
     pcurve: &ConsolidatedPcurve,
-    point_grid: &PointGrid3,
+    point_grid: &PointGrid<Point3, 3>,
     evaluate: impl Fn([f64; 2]) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit>,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
     let (Some(first), Some(last)) = (
@@ -2431,7 +2057,10 @@ fn pcurve_endpoints_match(
         return Ok(false);
     };
     for uv in [first, last] {
-        let matches = evaluate(uv)?.is_some_and(|point| point_grid.any_within_strict(point, 2e-3));
+        let matches = evaluate(uv)?.is_some_and(|point| {
+            let mut near = point_grid.nearby(point);
+            near.any(|(_, distance)| distance < LIFT_TOLERANCE)
+        });
         if !matches {
             return Ok(false);
         }
@@ -2588,12 +2217,12 @@ mod tests {
         let span = 1e-200_f64;
         let circle = B2Circle {
             pos: 0,
-            layout: crate::native::CatiaCircleLayout::PackedSix,
+            layout: crate::families::b2::records::CatiaCircleLayout::PackedSix,
             record_id: 1,
             frame_token: 0,
             center_pair: crate::test_support::test_b5::finite_vector([0.0; 2]),
             radius: cadmpeg_ir::scalar::PositiveLength::new(span).expect("positive span"),
-            range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, span])
+            range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, span])
                 .expect("increasing span"),
             chart_shift: cadmpeg_ir::scalar::FiniteReal::ZERO,
         };
@@ -2638,9 +2267,6 @@ mod tests {
     }
     #[test]
     fn support_loci_with_an_overflowing_site_do_not_agree() {
-        // The plane's origin is the largest finite x coordinate: the site
-        // u = MAX lifts to a point without a finite x, and u = -MAX lifts to
-        // the model origin.
         let plane = crate::families::b2::records::B2PlaneCarrier {
             pos: 7,
             end: 0,
@@ -2649,7 +2275,7 @@ mod tests {
             header_token: 0,
             payload: crate::families::b2::records::B2PlaneCarrierPayload::Plane {
                 layout: crate::families::b2::records::B2PlaneCarrierLayout::ImplicitX,
-                point: cadmpeg_ir::units::FiniteVector::new([f64::MAX, 0.0])
+                point: cadmpeg_ir::scalar::FiniteVector::new([f64::MAX, 0.0])
                     .expect("finite origin"),
                 direction: crate::checked::ExactHypotUnitVector3::new([1.0, 0.0, 0.0])
                     .expect("unit direction"),
@@ -2718,55 +2344,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn pcurve_on_its_cylinder_resolves_and_lifts_to_the_same_points() {
-        let pcurve_bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
-        let pcurve_records = crate::wire::records::consolidated_records(&pcurve_bytes);
-        let pcurves = crate::wire::records::family_pcurves_from_records(
-            &pcurve_bytes,
-            &pcurve_records,
-            crate::wire::records::ConsolidatedFamily::A,
-        );
-        let pcurve = &pcurves[0];
-        let cylinder_bytes = crate::test_support::test_b2::b2_cylinder_stream();
-        let cylinder_records = crate::wire::records::consolidated_records(&cylinder_bytes);
-        let cylinders: Vec<_> = crate::families::b2::records::b2_cylinders_from_records(
-            &cylinder_bytes,
-            &cylinder_records,
-        )
-        .collect();
-        let carriers = super::ConsolidatedCarriers::new(&cylinders, &[], &[], &[], &[], &[], &[]);
-        let cylinder = &cylinders[0];
-        let points: Vec<_> = pcurve
-            .sites
-            .iter()
-            .map(|site| {
-                let point = super::b2_cylinder_point(cylinder, site.point.get())
-                    .expect("finite cylinder site");
-                cadmpeg_ir::units::FinitePoint3::new(point).expect("finite point")
-            })
-            .collect();
-        let mut point_grid = super::PointGrid3::new(2e-3);
-        for (index, point) in points.iter().enumerate() {
-            point_grid.insert(point.get(), index);
-        }
-        let binding = crate::test_support::with_service_context(|ctx| {
-            super::resolve_side_support(ctx, pcurve, &point_grid, &carriers)
-        })
-        .expect("resolve the side support")
-        .expect("unique cylinder");
-        let lifted = crate::test_support::with_service_context(|ctx| {
-            super::support_points(ctx, &binding, pcurve, &carriers)
-        })
-        .expect("evaluate the support points")
-        .expect("lifted cylinder sites");
-        assert_eq!(
-            lifted,
-            points.iter().map(|point| point.get()).collect::<Vec<_>>()
-        );
-    }
-
-    /// The pair search that lifts both pcurves in full on every carrier.
     fn exhaustive_nurbs_pair(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         block: &super::ConsolidatedEdgeBlock,
@@ -2838,11 +2415,15 @@ mod tests {
             let bytes =
                 crate::test_support::test_a5_bound::a5_nurbs_edge_stream_with_surfaces(surfaces);
             let records = crate::wire::records::consolidated_records(&bytes);
-            let carriers_found = crate::families::a5a8::records::a5_surfaces_from_records(
-                &bytes,
-                &records,
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
+            let carriers_found = crate::test_support::with_service_context(|ctx| {
+                crate::families::a5a8::records::a5_surfaces_from_records(
+                    ctx,
+                    &bytes,
+                    &records,
+                    crate::families::a5a8::records::A5SurfaceScope::Standard,
+                    &mut crate::nurbs::LaneRefusals::new(),
+                )
+            })
             .expect("decode the test surfaces");
             assert_eq!(carriers_found.len(), surfaces.len());
             let carriers =

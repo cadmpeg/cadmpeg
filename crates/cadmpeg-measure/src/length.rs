@@ -10,11 +10,12 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use crate::canonical::curve::{CurveChart, CurveShape};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
-use crate::quadrature::{gauss_kronrod_nodes, integrate, integrate_panels, Target, NODES};
+use crate::quadrature::{
+    gauss_kronrod_nodes, integrate_panels, integrate_point, RuleSpec, Target, GK15, NODES,
+};
 use crate::reason::UnavailableReason;
 use crate::value::Method;
 
-/// The length of a curve interval.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Length {
     pub(crate) value: f64,
@@ -22,9 +23,6 @@ pub(crate) struct Length {
     pub(crate) method: Method,
 }
 
-/// Exact piecewise chord length of a degree-1 polynomial NURBS curve over
-/// `[low, high]`, returning `Ok(None)` when outside its unwrapped domain or
-/// non-finite.
 fn linear_polynomial_nurbs_length(
     eval: &Eval<'_, '_>,
     chart: &CurveChart<'_>,
@@ -143,7 +141,8 @@ pub(crate) fn curve_length(
                         low,
                         high,
                         &chart.breaks(),
-                        Target::outer([scale]),
+                        &GK15,
+                        RuleSpec::gk15(Target::outer([scale])),
                     )?;
                     if !integral.converged {
                         return Err(MeasureFailure::unavailable(
@@ -161,13 +160,14 @@ pub(crate) fn curve_length(
             }
             let mut charge = |units| eval.charge(units);
             let mut speed = |t: f64| -> Measure<[f64; 1]> { Ok([chart.tangent(eval, t)?.norm()]) };
-            let integral = integrate(
+            let integral = integrate_point(
                 &mut charge,
                 &mut speed,
-                low,
-                high,
+                None,
+                [low, high],
                 &chart.breaks(),
-                Target::outer([scale]),
+                &GK15,
+                RuleSpec::gk15(Target::outer([scale])),
             )?;
             if !integral.converged {
                 return Err(MeasureFailure::unavailable(
@@ -194,10 +194,10 @@ pub(crate) fn curve_length(
 mod tests {
     use super::curve_length;
     use crate::budget::{PassAllowance, WorkProfile};
+    use crate::cached_values::Placement;
     use crate::canonical::curve::CurveChart;
-    use crate::canonical::placement::Placement;
     use crate::context::Eval;
-    use crate::quadrature::{integrate, Target};
+    use crate::quadrature::{integrate_point, RuleSpec, Target, GK15};
     use crate::test_support::builders::service_context;
     use crate::value::Method;
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole3};
@@ -207,12 +207,10 @@ mod tests {
     use cadmpeg_ir::scalar::NonZeroReal;
 
     fn make_curve(geometry: NurbsCurve) -> Curve {
-        Curve {
-            id: CurveId::mint("test:length:curve#c1").unwrap(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-            parameter_range: None,
-            source_object: None,
-        }
+        Curve::new(
+            CurveId::mint("test:length:curve#c1").unwrap(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
+        )
     }
 
     #[test]
@@ -293,13 +291,14 @@ mod tests {
             } else {
                 let mut charge = |u| eval.charge(u);
                 let mut speed = |t: f64| Ok([chart.tangent(&eval, t)?.norm()]);
-                integrate(
+                integrate_point(
                     &mut charge,
                     &mut speed,
-                    interval[0],
-                    interval[1],
+                    None,
+                    interval,
                     &chart.breaks(),
-                    Target::outer([10.0]),
+                    &GK15,
+                    RuleSpec::gk15(Target::outer([10.0])),
                 )
                 .unwrap()
                 .value[0]

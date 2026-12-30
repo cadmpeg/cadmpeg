@@ -9,6 +9,7 @@
 use cadmpeg_core::serde_erase::json;
 use std::io::{self, Write};
 
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_measure::report::{
     BodyMeasures, BodyOrientation, CarrierParameters, EdgeMeasures, EdgeParameters, FaceMeasures,
     LoopMeasures, MeasureReport, NormalReading, OccurrenceMeasures, RegionRule, RowPlacement,
@@ -18,9 +19,9 @@ use cadmpeg_measure::value::{BoxValue, Measured, Point, Quantity, Range, Scalar,
 use serde::Serialize;
 
 use super::args::Level;
+use crate::digits::{number, significant};
 use crate::query::cell;
 
-/// The serialized name of a unit-like enum value.
 pub(super) fn name<T: Serialize>(value: &T) -> String {
     match json::to_value(value) {
         Ok(serde_json::Value::String(text)) => text,
@@ -29,33 +30,33 @@ pub(super) fn name<T: Serialize>(value: &T) -> String {
     }
 }
 
+/// The cells of a measured value, or as many empty ones.
+fn measured_cells<T, const N: usize>(
+    quantity: Option<&Quantity<T>>,
+    cells: impl FnOnce(&T) -> [String; N],
+) -> [String; N] {
+    quantity.and_then(Quantity::measured).map_or_else(
+        || std::array::from_fn(|_| String::new()),
+        |measured| cells(measured.value()),
+    )
+}
+
 fn scalar_cell(quantity: Option<&Quantity<Scalar>>) -> String {
-    quantity
-        .and_then(Quantity::measured)
-        .map_or_else(String::new, |measured| {
-            measured.value().value.get().to_string()
-        })
+    let [cell] = measured_cells(quantity, |scalar| [scalar.value.get().to_string()]);
+    cell
 }
 
 fn point_cells(quantity: Option<&Quantity<Point>>) -> [String; 3] {
-    match quantity.and_then(Quantity::measured) {
-        Some(measured) => {
-            let point = measured.value().value.get();
-            [point.x, point.y, point.z].map(|value| value.to_string())
-        }
-        None => [String::new(), String::new(), String::new()],
-    }
+    measured_cells(quantity, |point| {
+        let point = point.value.get();
+        [point.x, point.y, point.z].map(|value| value.to_string())
+    })
 }
 
 fn tensor_cells(quantity: Option<&Quantity<Tensor>>) -> [String; 6] {
-    match quantity.and_then(Quantity::measured) {
-        Some(measured) => measured
-            .value()
-            .value
-            .entries()
-            .map(|entry| entry.to_string()),
-        None => std::array::from_fn(|_| String::new()),
-    }
+    measured_cells(quantity, |tensor| {
+        tensor.value.entries().map(|entry| entry.to_string())
+    })
 }
 
 fn moments_cells(moments: Option<&[Quantity<Scalar>; 3]>) -> [String; 3] {
@@ -69,45 +70,26 @@ fn axes_cells(axes: Option<&[Quantity<Point>; 3]>) -> [String; 9] {
 }
 
 fn box_cells(quantity: &Quantity<BoxValue>) -> [String; 7] {
-    match quantity.measured() {
-        Some(measured) => {
-            let value = measured.value();
-            let (min, max) = (value.min.get(), value.max.get());
-            [
-                min.x.to_string(),
-                min.y.to_string(),
-                min.z.to_string(),
-                max.x.to_string(),
-                max.y.to_string(),
-                max.z.to_string(),
-                name(&value.kind),
-            ]
-        }
-        None => std::array::from_fn(|_| String::new()),
-    }
+    measured_cells(Some(quantity), |value| {
+        let (min, max) = (value.min.get(), value.max.get());
+        let [x0, y0, z0, x1, y1, z1] =
+            [min.x, min.y, min.z, max.x, max.y, max.z].map(|value| value.to_string());
+        [x0, y0, z0, x1, y1, z1, name(&value.kind)]
+    })
 }
 
 fn range_cells(quantity: Option<&Quantity<Range>>) -> [String; 2] {
-    match quantity.and_then(Quantity::measured) {
-        Some(measured) => [
-            measured.value().min.get().to_string(),
-            measured.value().max.get().to_string(),
-        ],
-        None => [String::new(), String::new()],
-    }
+    measured_cells(quantity, |range| {
+        [range.min, range.max].map(|value| value.get().to_string())
+    })
 }
 
 fn sweep_cells(quantity: Option<&Quantity<Sweep>>) -> [String; 2] {
-    match quantity.and_then(Quantity::measured) {
-        Some(measured) => [
-            measured.value().value.get().to_string(),
-            measured.value().full.to_string(),
-        ],
-        None => [String::new(), String::new()],
-    }
+    measured_cells(quantity, |sweep| {
+        [sweep.value.get().to_string(), sweep.full.to_string()]
+    })
 }
 
-/// The TSV `orientation` cell of a face.
 fn face_orientation_cell(face: &FaceMeasures) -> &'static str {
     let orientation = face.orientation();
     match (*orientation.consistent(), *orientation.loop_normal()) {
@@ -121,7 +103,6 @@ fn face_orientation_cell(face: &FaceMeasures) -> &'static str {
     }
 }
 
-/// The TSV `orientation` cell of a body.
 fn body_orientation_cell(orientation: &BodyOrientation) -> &'static str {
     match *orientation.consistent() {
         Some(true) => "consistent",
@@ -261,12 +242,11 @@ const SURFACE_HEADER: [&str; 14] = [
     "unavailable",
 ];
 
-/// The `space` and `occurrence` cells of a row.
 fn space_cells(placement: &RowPlacement) -> [String; 2] {
     match placement {
         RowPlacement::Model {} => ["model".to_owned(), String::new()],
-        RowPlacement::Occurrence { occurrence } => ["occurrence".to_owned(), cell(occurrence)],
-        RowPlacement::Instance { chain } => ["instance".to_owned(), cell(&chain.join(" > "))],
+        RowPlacement::Occurrence { occurrence } => ["occurrence".to_owned(), occurrence.clone()],
+        RowPlacement::Instance { chain } => ["instance".to_owned(), chain.join(" > ")],
         RowPlacement::Stored {} => ["stored".to_owned(), String::new()],
     }
 }
@@ -283,8 +263,6 @@ fn chain_text(out: &mut impl Write, placement: &RowPlacement) -> io::Result<()> 
     Ok(())
 }
 
-/// The `radius_mm`, `diameter_mm`, `half_angle_rad`, `major_radius_mm` and
-/// `minor_radius_mm` cells of a carrier.
 fn carrier_cells(parameters: &CarrierParameters) -> [String; 5] {
     let (radius, diameter, half_angle, major, minor) = match parameters {
         CarrierParameters::Cylinder {
@@ -315,11 +293,11 @@ fn face_row(face: &FaceMeasures) -> Vec<String> {
     let measures = face.measures();
     let [axial_min, axial_max] = range_cells(measures.axial_range().as_ref());
     let [sweep, full] = sweep_cells(measures.angular_sweep().as_ref());
-    let mut row = vec![cell(face.face())];
+    let mut row = vec![face.face().to_owned()];
     row.extend(space_cells(face.placement()));
     row.extend([
-        cell(face.body().as_deref().unwrap_or("")),
-        cell(carrier.surface()),
+        face.body().as_deref().unwrap_or("").to_owned(),
+        carrier.surface().to_owned(),
         name(carrier.kind()),
     ]);
     row.extend(carrier_cells(carrier.parameters()));
@@ -350,10 +328,10 @@ fn face_row(face: &FaceMeasures) -> Vec<String> {
 
 fn body_row(body: &BodyMeasures) -> Vec<String> {
     let closed = !body.shells().is_empty() && body.shells().iter().all(|shell| *shell.closed());
-    let mut row = vec![cell(body.body())];
+    let mut row = vec![body.body().to_owned()];
     row.extend(space_cells(body.placement()));
     row.extend([
-        cell(body.name().as_deref().unwrap_or("")),
+        body.name().as_deref().unwrap_or("").to_owned(),
         name(body.kind()),
         body.faces().to_string(),
         body.shells().len().to_string(),
@@ -391,7 +369,7 @@ fn edge_row(edge: &EdgeMeasures) -> Vec<String> {
         EdgeParameters::Circle { radius, .. } => Some(radius),
         _ => None,
     };
-    let mut row = vec![cell(edge.edge())];
+    let mut row = vec![edge.edge().to_owned()];
     row.extend(space_cells(edge.placement()));
     row.extend([
         name(edge.kind()),
@@ -404,7 +382,7 @@ fn edge_row(edge: &EdgeMeasures) -> Vec<String> {
     row.extend(point_cells(Some(edge.end())));
     row.push(edge.closed().to_string());
     row.push(edge.degenerate().to_string());
-    row.push(cell(&edge.faces().join(",")));
+    row.push(edge.faces().join(","));
     row.push(name(edge.status()));
     row.push(edge.unavailable_codes().join(","));
     row
@@ -412,20 +390,23 @@ fn edge_row(edge: &EdgeMeasures) -> Vec<String> {
 
 fn surface_row(surface: &SurfaceMeasures) -> Vec<String> {
     let carrier = surface.carrier();
-    let mut row = vec![cell(carrier.surface())];
+    let mut row = vec![carrier.surface().to_owned()];
     row.extend(space_cells(surface.placement()));
     row.push(name(carrier.kind()));
     row.extend(carrier_cells(carrier.parameters()));
     row.push(name(&carrier.placement().class()));
-    row.push(cell(&surface.bodies().join(",")));
-    row.push(cell(&surface.faces().join(",")));
+    row.push(surface.bodies().join(","));
+    row.push(surface.faces().join(","));
     row.push(name(surface.status()));
     row.push(surface.unavailable_codes().join(","));
     row
 }
 
-/// The TSV table of one row level.
-pub(super) fn tsv(report: &MeasureReport, level: Level) -> String {
+pub(super) fn write_tsv(
+    out: &mut impl Write,
+    report: &MeasureReport,
+    level: Level,
+) -> io::Result<()> {
     let (header, rows): (&[&str], Vec<Vec<String>>) = match level {
         Level::Bodies => (&BODY_HEADER, report.bodies().iter().map(body_row).collect()),
         Level::Faces => (&FACE_HEADER, report.faces().iter().map(face_row).collect()),
@@ -435,54 +416,11 @@ pub(super) fn tsv(report: &MeasureReport, level: Level) -> String {
             report.surfaces().iter().map(surface_row).collect(),
         ),
     };
-    let mut text = header.join("\t");
-    text.push('\n');
+    crate::query::write_tsv_row(out, header)?;
     for row in rows {
-        text.push_str(&row.join("\t"));
-        text.push('\n');
+        crate::query::write_tsv_row(out, row)?;
     }
-    text
-}
-
-/// A number with 12 significant digits.
-pub(super) fn number(value: f64) -> String {
-    significant(value, 11)
-}
-
-/// `value` with `1 + precision` significant digits, trailing zeros removed
-/// and `-0` printed as `0`.
-fn significant(value: f64, precision: u8) -> String {
-    if !value.is_finite() {
-        return value.to_string();
-    }
-    if value == 0.0 {
-        return "0".to_owned();
-    }
-    let scientific = format!("{value:.*e}", usize::from(precision));
-    let Some((mantissa, exponent)) = scientific.split_once('e') else {
-        return scientific;
-    };
-    let Ok(exponent) = exponent.parse::<i32>() else {
-        return scientific;
-    };
-    if (-5..=i32::from(precision)).contains(&exponent) {
-        let Ok(decimals) = usize::try_from(i32::from(precision) - exponent) else {
-            return scientific;
-        };
-        let fixed = format!("{value:.decimals$}");
-        if fixed.contains('.') {
-            fixed.trim_end_matches('0').trim_end_matches('.').to_owned()
-        } else {
-            fixed
-        }
-    } else {
-        let mantissa = if mantissa.contains('.') {
-            mantissa.trim_end_matches('0').trim_end_matches('.')
-        } else {
-            mantissa
-        };
-        format!("{mantissa}e{exponent}")
-    }
+    Ok(())
 }
 
 fn errors<T>(measured: &Measured<T>) -> String {
@@ -501,7 +439,6 @@ fn errors<T>(measured: &Measured<T>) -> String {
     format!("{numeric}{model}")
 }
 
-/// `render` of a measured value, else the reason the quantity has none.
 fn quantity_text<T>(quantity: &Quantity<T>, render: impl FnOnce(&Measured<T>) -> String) -> String {
     match quantity {
         Quantity::Measured(measured) => render(measured),
@@ -514,17 +451,12 @@ fn quantity_text<T>(quantity: &Quantity<T>, render: impl FnOnce(&Measured<T>) ->
     }
 }
 
-fn scalar_text(quantity: &Quantity<Scalar>, unit: &str) -> String {
+/// A measured value, how it was read, and its errors.
+fn measured_text<T>(quantity: &Quantity<T>, value: impl FnOnce(&T) -> String) -> String {
     quantity_text(quantity, |measured| {
-        let value = measured.value().value.get();
-        let degrees = if unit == "rad" {
-            format!(" ({}°)", significant(value.to_degrees(), 5))
-        } else {
-            String::new()
-        };
         format!(
-            "{} {unit}{degrees}  {}{}{}",
-            number(value),
+            "{}  {}{}{}",
+            value(measured.value()),
             name(&measured.method()),
             reading_text(measured),
             errors(measured)
@@ -532,38 +464,51 @@ fn scalar_text(quantity: &Quantity<Scalar>, unit: &str) -> String {
     })
 }
 
-/// A point with its unit, or a direction when `unit` is empty.
-fn point_text(quantity: &Quantity<Point>, unit: &str) -> String {
-    quantity_text(quantity, |measured| {
-        let point = measured.value().value.get();
-        let unit = if unit.is_empty() {
-            String::new()
-        } else {
-            format!(" {unit}")
-        };
-        format!(
-            "({}, {}, {}){unit}  {}{}",
-            number(point.x),
-            number(point.y),
-            number(point.z),
-            name(&measured.method()),
-            reading_text(measured)
-        )
-    })
+/// A value or the ends of an interval, with degrees beside radians.
+fn reals_text(values: &[f64], unit: &str) -> String {
+    let joined = |text: &dyn Fn(f64) -> String| {
+        let texts: Vec<String> = values.iter().map(|value| text(*value)).collect();
+        texts.join(" .. ")
+    };
+    let degrees = if unit == "rad" {
+        let degrees = joined(&|value| format!("{}°", significant(value.to_degrees(), 5)));
+        format!(" ({degrees})")
+    } else {
+        String::new()
+    };
+    format!("{} {unit}{degrees}", joined(&number))
 }
 
-/// A point value's coordinates with its unit.
-fn point_value(value: &Point, unit: &str) -> String {
-    let point = value.value.get();
+fn scalar_text(quantity: &Quantity<Scalar>, unit: &str) -> String {
+    measured_text(quantity, |scalar| reals_text(&[scalar.value.get()], unit))
+}
+
+fn coordinates(point: FinitePoint3) -> String {
+    let point = point.get();
     format!(
-        "({}, {}, {}) {unit}",
+        "({}, {}, {})",
         number(point.x),
         number(point.y),
         number(point.z)
     )
 }
 
-/// A symmetric tensor as `xx yy zz xy yz zx` with its unit.
+fn point_text(quantity: &Quantity<Point>, unit: &str) -> String {
+    quantity_text(quantity, |measured| {
+        format!(
+            "{}  {}{}",
+            point_value(measured.value(), unit),
+            name(&measured.method()),
+            reading_text(measured)
+        )
+    })
+}
+
+fn point_value(value: &Point, unit: &str) -> String {
+    let separator = if unit.is_empty() { "" } else { " " };
+    format!("{}{separator}{unit}", coordinates(value.value))
+}
+
 fn tensor_text(quantity: &Quantity<Tensor>, unit: &str) -> String {
     quantity_text(quantity, |measured| {
         let entries: Vec<String> = measured
@@ -598,44 +543,29 @@ fn axes_text(axes: &[Quantity<Point>; 3]) -> String {
 
 fn box_text(quantity: &Quantity<BoxValue>) -> String {
     quantity_text(quantity, |measured| {
-        let value = measured.value();
-        let (min, max) = (value.min.get(), value.max.get());
         format!(
-            "({}, {}, {}) .. ({}, {}, {}) mm  {}{}",
-            number(min.x),
-            number(min.y),
-            number(min.z),
-            number(max.x),
-            number(max.y),
-            number(max.z),
-            name(&value.kind),
+            "{}  {}{}",
+            box_corners(measured.value()),
+            name(&measured.value().kind),
             reading_text(measured)
         )
     })
 }
 
-/// The corners of a box value.
 fn box_corners(value: &BoxValue) -> String {
-    let (min, max) = (value.min.get(), value.max.get());
     format!(
-        "({}, {}, {}) .. ({}, {}, {}) mm",
-        number(min.x),
-        number(min.y),
-        number(min.z),
-        number(max.x),
-        number(max.y),
-        number(max.z)
+        "{} .. {} mm",
+        coordinates(value.min),
+        coordinates(value.max)
     )
 }
 
-/// `, reading R` for a value measured under a named reading.
 fn reading_text<T>(measured: &Measured<T>) -> String {
     measured.reading().map_or_else(String::new, |reading| {
         format!(", reading {}", name(&reading))
     })
 }
 
-/// One line per candidate reading of a value.
 fn candidates_text<T>(
     out: &mut impl Write,
     quantity: &Quantity<T>,
@@ -657,32 +587,13 @@ fn candidates_text<T>(
 }
 
 fn range_text(quantity: &Quantity<Range>, unit: &str) -> String {
-    quantity_text(quantity, |measured| {
-        let (min, max) = (measured.value().min.get(), measured.value().max.get());
-        let degrees = if unit == "rad" {
-            format!(
-                " ({}° .. {}°)",
-                significant(min.to_degrees(), 5),
-                significant(max.to_degrees(), 5)
-            )
-        } else {
-            String::new()
-        };
-        format!(
-            "{} .. {} {unit}{degrees}  {}{}{}",
-            number(min),
-            number(max),
-            name(&measured.method()),
-            reading_text(measured),
-            errors(measured)
-        )
+    measured_text(quantity, |range| {
+        reals_text(&[range.min.get(), range.max.get()], unit)
     })
 }
 
 fn sweep_text(quantity: &Quantity<Sweep>) -> String {
-    quantity_text(quantity, |measured| {
-        let sweep = measured.value();
-        let value = sweep.value.get();
+    measured_text(quantity, |sweep| {
         let coverage = if sweep.full {
             "full".to_owned()
         } else {
@@ -693,14 +604,7 @@ fn sweep_text(quantity: &Quantity<Sweep>) -> String {
                 .collect();
             intervals.join(" ")
         };
-        format!(
-            "{} rad ({}°) {coverage}  {}{}{}",
-            number(value),
-            significant(value.to_degrees(), 5),
-            name(&measured.method()),
-            reading_text(measured),
-            errors(measured)
-        )
+        format!("{} {coverage}", reals_text(&[sweep.value.get()], "rad"))
     })
 }
 
@@ -1092,7 +996,6 @@ fn body_text(out: &mut impl Write, body: &BodyMeasures) -> io::Result<()> {
     Ok(())
 }
 
-/// Three rows of a 3 × 4 affine map.
 fn transform_text(rows: &[[f64; 4]; 3]) -> String {
     let rows: Vec<String> = rows
         .iter()
@@ -1147,7 +1050,6 @@ fn occurrence_text(out: &mut impl Write, occurrence: &OccurrenceMeasures) -> io:
     Ok(())
 }
 
-/// Human-readable blocks: one per row, then the document block.
 pub(super) fn text(out: &mut impl Write, report: &MeasureReport) -> io::Result<()> {
     if let Some(occurrence) = report.occurrence() {
         occurrence_text(out, occurrence)?;
@@ -1225,17 +1127,17 @@ pub(super) fn text(out: &mut impl Write, report: &MeasureReport) -> io::Result<(
 
 #[cfg(test)]
 mod tests {
-    use super::significant;
+    use super::reals_text;
 
     #[test]
-    fn numbers_print_with_significant_digits() {
-        assert_eq!(significant(1_884.955_592_153_875_8, 11), "1884.95559215");
-        assert_eq!(significant(30.0, 11), "30");
-        assert_eq!(significant(-0.0, 11), "0");
-        assert_eq!(significant(-1.0e-17, 11), "-1e-17");
-        assert_eq!(significant(3.7e-13, 0), "4e-13");
-        assert_eq!(significant(std::f64::consts::TAU, 11), "6.28318530718");
-        assert_eq!(significant(90.000_000_000_001, 5), "90");
-        assert_eq!(significant(1.0e15, 11), "1e15");
+    fn radians_carry_their_degrees() {
+        use std::f64::consts::PI;
+
+        assert_eq!(reals_text(&[1.5], "mm"), "1.5 mm");
+        assert_eq!(reals_text(&[PI], "rad"), "3.14159265359 rad (180°)");
+        assert_eq!(
+            reals_text(&[0.0, PI], "rad"),
+            "0 .. 3.14159265359 rad (0° .. 180°)"
+        );
     }
 }

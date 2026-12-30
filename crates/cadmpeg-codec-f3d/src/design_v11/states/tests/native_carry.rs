@@ -28,12 +28,13 @@ fn a_late_native_conflict_discards_its_staged_carriers_and_keeps_the_accepted_pr
         let surfaces = unknowns
             .iter()
             .enumerate()
-            .map(|(index, unknown)| Surface {
-                id: SurfaceId::mint(format!("f3d:brep:entity#s{index}")).expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                    record: Some(unknown.id().clone()),
-                }),
-                source_object: None,
+            .map(|(index, unknown)| {
+                Surface::new(
+                    SurfaceId::mint(format!("f3d:brep:entity#s{index}")).expect("identity grammar"),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                        record: Some(unknown.id().clone()),
+                    }),
+                )
             })
             .collect();
         StateRecords {
@@ -46,8 +47,6 @@ fn a_late_native_conflict_discards_its_staged_carriers_and_keeps_the_accepted_pr
             notes: Vec::new(),
             helix_axes_assumed: 0,
             sequence: 0,
-            dirty: None,
-            prior: None,
         }
     };
     let staged_text = u64::try_from(
@@ -129,31 +128,24 @@ fn a_late_native_conflict_discards_its_staged_carriers_and_keeps_the_accepted_pr
     });
 }
 
-/// A history whose states 3 and 2 hold the native record `spline` with
-/// `bytes3` and `bytes2`, each referenced by a surface of its own, and
-/// whose state 1 holds no record.
 fn spline_states(bytes3: u8, bytes2: u8) -> (Design, Vec<Result<HistoryRead, String>>) {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let spline = UnknownId::mint("f3d:brep:spline#5").expect("identity grammar");
     let state = |surface: &str, unknown: UnknownRecord| StateRecords {
         projected_ends: 0,
         records: Topology {
-            surfaces: vec![Surface {
-                id: SurfaceId::mint(format!("f3d:brep:entity#{surface}"))
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            surfaces: vec![Surface::new(
+                SurfaceId::mint(format!("f3d:brep:entity#{surface}")).expect("identity grammar"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: Some(spline.clone()),
                 }),
-                source_object: None,
-            }],
+            )],
             ..Topology::default()
         },
         unknowns: vec![unknown],
         notes: Vec::new(),
         helix_axes_assumed: 0,
         sequence: 0,
-        dirty: None,
-        prior: None,
     };
     let reads = vec![Ok(read(
         4,
@@ -307,14 +299,12 @@ fn differing_inline_historical_native_records_are_content_qualified_and_deduplic
     let state = |surface: &str, byte| StateRecords {
         projected_ends: 0,
         records: Topology {
-            surfaces: vec![Surface {
-                id: SurfaceId::mint(format!("f3d:brep:entity#{surface}"))
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            surfaces: vec![Surface::new(
+                SurfaceId::mint(format!("f3d:brep:entity#{surface}")).expect("identity grammar"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: Some(spline.clone()),
                 }),
-                source_object: None,
-            }],
+            )],
             ..Topology::default()
         },
         unknowns: vec![UnknownRecord::retained(
@@ -326,8 +316,6 @@ fn differing_inline_historical_native_records_are_content_qualified_and_deduplic
         notes: Vec::new(),
         helix_axes_assumed: 0,
         sequence: 0,
-        dirty: None,
-        prior: None,
     };
     let reads = vec![Ok(read(
         5,
@@ -389,9 +377,6 @@ fn differing_inline_historical_native_records_are_content_qualified_and_deduplic
     );
 }
 
-/// The walk of one step whose historical state holds a surface of the unknown
-/// spline record `spline`, which links to `links`, over a document that
-/// retains the records `retained`.
 fn carry_spline_surface(
     retained: Vec<UnknownRecord>,
     spline: UnknownId,
@@ -413,21 +398,18 @@ fn carry_spline_surface(
             Ok(StateRecords {
                 projected_ends: 0,
                 records: Topology {
-                    surfaces: vec![Surface {
-                        id: SurfaceId::mint("f3d:brep:entity#s1").expect("identity grammar"),
-                        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                    surfaces: vec![Surface::new(
+                        SurfaceId::mint("f3d:brep:entity#s1").expect("identity grammar"),
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                             record: Some(spline.clone()),
                         }),
-                        source_object: None,
-                    }],
+                    )],
                     ..Topology::default()
                 },
                 unknowns: vec![UnknownRecord::retained(spline, 0, vec![7], links)],
                 notes: Vec::new(),
                 helix_axes_assumed: 0,
                 sequence: 0,
-                dirty: None,
-                prior: None,
             }),
         )],
     ))];
@@ -517,16 +499,15 @@ fn rewrite_unknown_references_matches_identity_rewrite() {
 
     let topo = Topology {
         surfaces: vec![
-            Surface {
-                id: SurfaceId::mint("f3d:model:surface#1").unwrap(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            Surface::new(
+                SurfaceId::mint("f3d:model:surface#1").unwrap(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: Some(old_a.clone()),
                 }),
-                source_object: None,
-            },
-            Surface {
-                id: SurfaceId::mint("f3d:model:surface#2").unwrap(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+            ),
+            Surface::new(
+                SurfaceId::mint("f3d:model:surface#2").unwrap(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
                     PlacedSurface::try_new(
                         Box::new(SolvedSurfaceGeometry::Unknown {
                             record: Some(old_b.clone()),
@@ -535,31 +516,27 @@ fn rewrite_unknown_references_matches_identity_rewrite() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
-            Surface {
-                id: SurfaceId::mint("f3d:model:surface#3").unwrap(),
-                geometry: SurfaceGeometry::Procedural {
+            ),
+            Surface::new(
+                SurfaceId::mint("f3d:model:surface#3").unwrap(),
+                SurfaceGeometry::Procedural {
                     construction: ProceduralSurfaceId::mint("f3d:model:psurface#1").unwrap(),
                     cache: Some(SolvedSurfaceGeometry::Unknown {
                         record: Some(old_a.clone()),
                     }),
                 },
-                source_object: None,
-            },
+            ),
         ],
         curves: vec![
-            Curve {
-                id: CurveId::mint("f3d:model:curve#1").unwrap(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+            Curve::new(
+                CurveId::mint("f3d:model:curve#1").unwrap(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                     record: Some(old_b.clone()),
                 }),
-                parameter_range: None,
-                source_object: None,
-            },
-            Curve {
-                id: CurveId::mint("f3d:model:curve#2").unwrap(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+            ),
+            Curve::new(
+                CurveId::mint("f3d:model:curve#2").unwrap(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
                     PlacedCurve::try_new(
                         Box::new(SolvedCurveGeometry::Unknown {
                             record: Some(old_a.clone()),
@@ -568,20 +545,16 @@ fn rewrite_unknown_references_matches_identity_rewrite() {
                     )
                     .unwrap(),
                 )),
-                parameter_range: None,
-                source_object: None,
-            },
-            Curve {
-                id: CurveId::mint("f3d:model:curve#3").unwrap(),
-                geometry: CurveGeometry::Procedural {
+            ),
+            Curve::new(
+                CurveId::mint("f3d:model:curve#3").unwrap(),
+                CurveGeometry::Procedural {
                     construction: ProceduralCurveId::mint("f3d:model:pcurve#1").unwrap(),
                     cache: Some(SolvedCurveGeometry::Unknown {
                         record: Some(old_b.clone()),
                     }),
                 },
-                parameter_range: None,
-                source_object: None,
-            },
+            ),
         ],
         procedural_surfaces: vec![ProceduralSurface::new(
             ProceduralSurfaceId::mint("f3d:model:psurface#1").unwrap(),
@@ -616,9 +589,85 @@ fn rewrite_unknown_references_matches_identity_rewrite() {
     map.finish().unwrap();
 
     let mut actual = topo;
-    let mut rewrites = crate::history_records::fast_map::FastMap::default();
+    let mut rewrites = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     rewrites.insert(old_a.as_str(), new_a.clone());
     rewrites.insert(old_b.as_str(), new_b.clone());
     super::super::rewrite_unknown_references(&mut actual, &rewrites).unwrap();
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn deferred_carry_does_not_reuse_single_history_cache_across_two_histories() {
+    use super::super::memo::{
+        ChangeRef, StoredChange, StoredTargetMeta, StoredWalk, StoredWalkSteps, WalkArena,
+    };
+    use super::super::steps::CompactChangeDelta;
+    use std::sync::Arc;
+
+    let unknown_b = UnknownId::mint("f3d:native:unknown#hist_b").unwrap();
+    let record_b = UnknownRecord::retained(unknown_b.clone(), 0, vec![9], Vec::new());
+    let mut delta = CompactChangeDelta::from_state_delta(StateDelta {
+        records: Topology {
+            surfaces: vec![Surface::new(
+                SurfaceId::mint("f3d:brep:entity#s_shared").unwrap(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                    record: Some(unknown_b.clone()),
+                }),
+            )],
+            ..Topology::default()
+        },
+        ..StateDelta::default()
+    });
+    // Cached scan from history A alone, which does not hold `unknown_b`.
+    delta.referenced = Some(Box::new([]));
+
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let trace = ctx.record_trace(|| ()).1;
+    let ledger = cadmpeg_asm::history::MemoryLedger::unlimited();
+    let outcome = Ok(StoredWalkSteps {
+        read: crate::history::stored_states::Read {
+            head: 1,
+            head_consumed: BTreeMap::new(),
+            head_unnamed: BTreeSet::new(),
+            head_working: BTreeSet::new(),
+            head_key_lost: BTreeSet::new(),
+            head_unread: None,
+        },
+        first: StoredTargetMeta::default(),
+        unnamed: false,
+        changes: vec![StoredChange::Stepped {
+            delta: Some(Arc::new(delta)),
+            target: StoredTargetMeta::default(),
+        }],
+        stops_at: None,
+    });
+    let reservation = ledger.reserve_mandatory(0);
+    let mut arena = WalkArena::new();
+    let walk_id = arena
+        .insert(StoredWalk {
+            outcome,
+            state_work_used: 0,
+            rev_work_used: 0,
+            trace,
+            reservation,
+        })
+        .unwrap();
+    let change_refs = [ChangeRef {
+        walk: walk_id,
+        change: 0,
+    }];
+    let global = Topology::default();
+    let mut held = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+    held.insert(unknown_b.as_str(), &record_b);
+
+    // Single source reuses the cached empty list.
+    let single =
+        super::super::collect_deferred_refs(&ctx, &arena, &change_refs, 1, &global, &held).unwrap();
+    assert!(single.is_empty());
+
+    // Two sources must NOT reuse history A's single-history cache.
+    let multi =
+        super::super::collect_deferred_refs(&ctx, &arena, &change_refs, 2, &global, &held).unwrap();
+    assert_eq!(multi.len(), 1);
+    assert!(multi.contains(unknown_b.as_str()));
 }

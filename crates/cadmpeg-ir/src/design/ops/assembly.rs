@@ -23,31 +23,30 @@ use serde::{Deserialize, Serialize};
 use super::body::ScaleFactors;
 use super::shared::{Joint, PatternLayout};
 use crate::design::construction::{kinds, Construction, PlaneValue};
-use crate::design::feature::FeatureOperation;
+use crate::design::dimension::Dimension;
+use crate::design::feature::{Feature, FeatureOperation};
+use crate::design::ids::FeatureId;
 use crate::design::names::InstanceIndex;
-use crate::design::options::NativeOptions;
+use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::selection::{OccurrencePath, OrderedSelection, SetSelection};
 use crate::ids::OccurrenceId;
 use crate::math::Vector3;
+use crate::scalar::{FiniteVector3, UnitVector3};
 use crate::transform::Transform;
-use crate::units::{FiniteVector3, UnitVector3};
 
 #[cfg(test)]
 mod tests;
 
+#[doc(hidden)]
 /// How a feature names an occurrence, in the order that decides which of the
 /// features that name it creates it (§6.7, Existence).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Namer {
-    /// A `Combine`'s `new_component`.
+pub enum Namer {
     Combine,
-    /// A `Place` or a `PlaceSet`.
     Placement,
-    /// A component pattern or mirror.
     Creator,
 }
 
-/// The occurrences an operation names, with how it names them.
 pub(crate) fn named_occurrences(
     operation: &FeatureOperation,
 ) -> Option<(Namer, Vec<&OccurrenceId>)> {
@@ -76,12 +75,60 @@ pub(crate) fn named_occurrences(
     }
 }
 
+/// The occurrence that the operation moves, where the occurrence exists before
+/// it: a Fusion cut-and-paste, which its item kind names (§6.7).
+fn moved_occurrence(operation: &FeatureOperation) -> Option<&OccurrenceId> {
+    let FeatureOperation::Place(place) = operation else {
+        return None;
+    };
+    matches!(
+        place.source_settings.get(&crate::codec_name!("f3d:item_kind")),
+        Some(NativeOption::Text(Dimension::Literal(kind))) if kind.as_str() == "CutPaste"
+    )
+    .then_some(&place.occurrence)
+}
+
+/// The features that create each occurrence (§6.7, Existence): of the
+/// features that name it, those of the first [`Namer`], in arena order, with
+/// that [`Namer`]. The first `Placement`
+/// in order creates the occurrence, so it exists where any of them is built.
+/// A cut-and-paste creates nothing. An occurrence that no other feature names
+/// is absent.
+#[doc(hidden)]
+pub fn creating_features(
+    features: &[Feature],
+) -> BTreeMap<&OccurrenceId, (Namer, Vec<&FeatureId>)> {
+    let mut named: BTreeMap<&OccurrenceId, (Namer, Vec<&FeatureId>)> = BTreeMap::new();
+    for feature in features {
+        let operation = &feature.definition.operation;
+        if moved_occurrence(operation).is_some() {
+            continue;
+        }
+        let Some((namer, occurrences)) = named_occurrences(operation) else {
+            continue;
+        };
+        for occurrence in occurrences {
+            let (creating, ids) = named
+                .entry(occurrence)
+                .or_insert_with(|| (namer, Vec::new()));
+            if namer < *creating {
+                *creating = namer;
+                ids.clear();
+            }
+            if namer == *creating {
+                ids.push(&feature.id);
+            }
+        }
+    }
+    named
+}
+
 /// The placement of one occurrence, where the source orders a component's
 /// placement with its features: a Creo component feature, a Fusion new
 /// component, Component Insert, `CopyPaste`, `CutPaste`, or `DerivedInstance`
 /// item, or an `App::Link`. The occurrence is a member of the `occurrences`
 /// of a definition the scope spans.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -153,7 +200,7 @@ pub enum PlacementBase {
 /// Several occurrences placed in one feature, each as a `Place` with no
 /// `placement`, `base`, or `constraints` would place it: a Fusion Component
 /// Insert or `DerivedInstance` item that inserts more than one occurrence.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -174,7 +221,7 @@ pub struct PlaceSet {
 /// Occurrences held in the placement they have relative to one another, so
 /// that they move as one. The group states no pose: a member's pose in the
 /// group is its `Occurrence.transform`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -194,7 +241,7 @@ pub struct RigidGroup {
 }
 
 /// Components repeated along a part-level layout.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -217,7 +264,7 @@ pub struct ComponentPattern {
 }
 
 /// One instance of a component pattern.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -230,7 +277,7 @@ pub struct ComponentInstance {
 }
 
 /// Components mirrored across a plane.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -251,7 +298,7 @@ pub struct MirrorComponents {
 }
 
 /// The mirror of one seed.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -367,7 +414,6 @@ pub fn mirrored_placement(
     Some(copy.with_translation(FiniteVector3::new(origin + axis.scale(along))?))
 }
 
-/// The reflection across `plane`.
 fn reflection(plane: &PlaneValue) -> Option<Transform> {
     let n = Vector3::from(plane.normal);
     let origin = plane.origin.get();
@@ -384,7 +430,6 @@ fn reflection(plane: &PlaneValue) -> Option<Transform> {
     Transform::affine(rows)
 }
 
-/// The reversal of a frame's own axes through its origin.
 fn reversal(reversed: MirrorReversal) -> Option<Transform> {
     let [x, y, z] = match reversed {
         MirrorReversal::X => [-1.0, 1.0, 1.0],
@@ -400,7 +445,7 @@ fn reversal(reversed: MirrorReversal) -> Option<Transform> {
 /// changes for them. `None` keys the participants whose effect the source does
 /// not state. On the wire it is an array of `[effect, selection]` pairs in key
 /// order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

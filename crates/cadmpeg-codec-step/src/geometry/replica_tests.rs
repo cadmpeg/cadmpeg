@@ -5,7 +5,7 @@ use cadmpeg_ir::geometry::pcurve::{
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::transform::{Transform, Transform2};
 
-use crate::options::StepSchema;
+use crate::dialect::StepSchema;
 use crate::writer::Emitter;
 
 fn operator_attributes<'a>(lines: &'a [String], entity: &str, arity: usize) -> Vec<&'a str> {
@@ -69,7 +69,9 @@ fn reflected_conic_pcurves_keep_schema_complete_replica_operators() {
     let conics = [
         PcurveGeometry::Circle(CirclePcurve::try_new(center, x, y, 3.0).expect("circle")),
         PcurveGeometry::Ellipse(EllipsePcurve::try_new(center, x, y, 3.0, 2.0).expect("ellipse")),
-        PcurveGeometry::Parabola(ParabolaPcurve::try_new(center, x, y, 2.0).expect("parabola")),
+        PcurveGeometry::Parabola(
+            ParabolaPcurve::with_curve_parameter(center, x, y, 2.0).expect("parabola"),
+        ),
         PcurveGeometry::Hyperbola(
             HyperbolaPcurve::try_new(center, x, y, 3.0, 2.0).expect("hyperbola"),
         ),

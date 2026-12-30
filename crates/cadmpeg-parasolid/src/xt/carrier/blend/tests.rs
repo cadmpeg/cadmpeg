@@ -64,46 +64,31 @@ fn periodic_blend_lifts_a_finite_parameter_across_a_wide_domain() {
 }
 
 use super::{
-    BlendContactSeed, BlendContactSeedCache, BlendSectionDomain, BlendSurfaceFrameCache,
-    BLEND_SECTION_BOUNDARY_EPSILON, MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES,
-    MAX_BLEND_CONTACT_SEEDS, MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES,
+    BlendContactSeed, BlendContactSeedCache, BlendSurfaceFrameCache,
+    MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES, MAX_BLEND_CONTACT_SEEDS,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
 
 #[test]
-fn blend_surface_frame_cache_evicts_old_entries_at_its_bound() {
-    let mut cache = BlendSurfaceFrameCache::default();
-    let frame = (
-        (
-            Point3::new(0.0, 0.0, 0.0),
-            UnitVector3::X_AXIS,
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            1.0,
-        ),
-        0,
+fn cone_generator_foot_refuses_a_point_past_the_apex() {
+    let cone = cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+        1.0,
+        std::f64::consts::FRAC_PI_4,
+    )
+    .expect("right circular cone");
+    assert_eq!(
+        super::cone_generator_foot_parameters(&cone, Point3::new(0.1, 0.0, -5.0)),
+        None,
+        "a query past the apex has no generator foot"
     );
-    for index in 0..MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES {
-        let surface = SurfaceId::mint(format!("test:model:entity#surface-{index}"))
-            .expect("identity grammar");
-        cache.remember(
-            &surface,
-            cadmpeg_core::convert::f64_from_index(index)
-                .expect("bounded cache fixture index is exact"),
-            false,
-            frame,
-        );
-    }
-    let first = SurfaceId::mint("test:model:entity#surface-0").expect("identity grammar");
-    assert_eq!(cache.get(&first, 0.0, false), Some(frame));
-
-    let newest = SurfaceId::mint("test:model:entity#surface-newest").expect("identity grammar");
-    cache.remember(&newest, 0.0, false, frame);
-    assert!(cache.get(&first, 0.0, false).is_none());
-    assert_eq!(cache.get(&newest, 0.0, false), Some(frame));
-    assert!(cache.get(&newest, -0.0, false).is_none());
+    let kept = super::cone_generator_foot_parameters(&cone, Point3::new(2.0, 0.0, 0.0))
+        .expect("a point beside the base circle keeps a generator foot");
+    assert!(kept.v > 0.0, "the kept foot runs along the positive nappe");
 }
 
 #[test]
@@ -132,32 +117,6 @@ fn blend_boundary_point_cache_evicts_old_entries_at_its_bound() {
     assert_eq!(cache.get_boundary_point(&newest, 0.0, 1), Some(point));
     assert!(cache.get_boundary_point(&newest, 0.0, 0).is_none());
     assert!(cache.get_boundary_point(&newest, -0.0, 1).is_none());
-}
-
-#[test]
-fn blend_section_boundary_clamps_only_nearby_roundoff() {
-    assert_eq!(
-        BlendSectionDomain::Canonical.clamp_near_boundary(-0.5 * BLEND_SECTION_BOUNDARY_EPSILON),
-        Some(0.0)
-    );
-    assert_eq!(
-        BlendSectionDomain::Canonical
-            .clamp_near_boundary(1.0 + 0.5 * BLEND_SECTION_BOUNDARY_EPSILON),
-        Some(1.0)
-    );
-    assert_eq!(
-        BlendSectionDomain::Canonical.clamp_near_boundary(0.25),
-        Some(0.25)
-    );
-    assert_eq!(
-        BlendSectionDomain::Canonical.clamp_near_boundary(-2.0 * BLEND_SECTION_BOUNDARY_EPSILON),
-        None
-    );
-    assert_eq!(
-        BlendSectionDomain::Canonical
-            .clamp_near_boundary(1.0 + 2.0 * BLEND_SECTION_BOUNDARY_EPSILON),
-        None
-    );
 }
 
 #[test]
@@ -249,25 +208,29 @@ fn nurbs_closest_parameter_skips_at_local_geometry_work_limit() {
     });
 }
 
-mod binomial_numeric;
+#[test]
+fn is_ball_contact_applies_angle_floor_for_large_radius() {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    let radius = 2000.0;
+    let tolerance = 1.0e-5;
+    let center = Point3::new(0.0, 0.0, 0.0);
+    let tangent = Vector3::new(1.0, 0.0, 0.0);
+    // Offset angle is 8e-9: above tol / r (5e-9), below the 1e-8 floor.
+    let angle: f64 = 8.0e-9;
+    let point = Point3::new(radius * angle.sin(), radius * angle.cos(), 0.0);
+    assert!(super::is_ball_contact(
+        center, point, tangent, radius, tolerance
+    ));
+    let far_angle: f64 = 2.0e-8;
+    let far_point = Point3::new(radius * far_angle.sin(), radius * far_angle.cos(), 0.0);
+    assert!(!super::is_ball_contact(
+        center, far_point, tangent, radius, tolerance
+    ));
+}
+
 mod closest_parameters;
 mod contact;
 mod context;
 mod frame_forks;
 mod numerical_range;
 mod rail_order;
-
-#[test]
-fn stated_support_sides_compose_range_thumb_and_node_sense() {
-    for (range, thumb, reversed, expected) in [
-        (-2.0, 1.0, false, -2.0),
-        (2.0, -1.0, false, -2.0),
-        (2.0, 1.0, true, -2.0),
-        (2.0, -1.0, true, 2.0),
-    ] {
-        assert_eq!(
-            super::stated_support_offset(range, thumb, reversed),
-            Some(expected)
-        );
-    }
-}

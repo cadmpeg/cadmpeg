@@ -1,124 +1,118 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The `UsdGeom` intrinsic primitives (spec §11.5): their dimensions, in
-//! scene units, as B-rep records.
+//! The `UsdGeom` intrinsic primitives (spec §11.5), in scene units.
 
-use crate::brep::primitive::{self, Axis, Segment};
-use crate::brep::Brep;
-use crate::schema::{token, vector, Issues};
+use crate::schema::{real, token, Issues};
 use crate::stage::Prim;
 
-/// A dimension of `prim`, or its unauthored value.
-fn dimension(prim: &Prim<'_>, name: &str, fallback: f64, issues: &mut Issues) -> f64 {
-    vector(prim, name, 1, issues)
-        .and_then(|values| values.first().copied())
-        .unwrap_or(fallback)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Axis {
+    X,
+    Y,
+    Z,
 }
 
-fn axis(prim: &Prim<'_>, issues: &mut Issues) -> Option<Axis> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Primitive {
+    Cube {
+        size: f64,
+    },
+    Sphere {
+        radius: f64,
+    },
+    Plane {
+        width: f64,
+        length: f64,
+        axis: Axis,
+    },
+    /// A cylinder, a cone, or a frustum. One radius can be zero.
+    Frustum {
+        bottom: f64,
+        top: f64,
+        height: f64,
+        axis: Axis,
+    },
+    Capsule {
+        bottom: f64,
+        top: f64,
+        height: f64,
+        axis: Axis,
+    },
+}
+
+fn axis(prim: &Prim<'_>, issues: &mut Issues) -> Result<Axis, String> {
     match token(prim, "axis", issues).as_deref() {
-        None | Some("Z") => Some(Axis::Z),
-        Some("X") => Some(Axis::X),
-        Some("Y") => Some(Axis::Y),
-        Some(_) => None,
+        None | Some("Z") => Ok(Axis::Z),
+        Some("X") => Ok(Axis::X),
+        Some("Y") => Ok(Axis::Y),
+        Some(_) => Err("the axis is not X, Y, or Z".to_owned()),
     }
 }
 
-fn positive(values: &[f64]) -> bool {
-    values.iter().all(|value| value.is_finite() && *value > 0.0)
-}
-
-/// The profile of a solid of revolution between heights `-height / 2` and
-/// `height / 2`, with radius `bottom` and `top` at its ends. A zero radius
-/// is an apex.
-fn frustum(bottom: f64, top: f64, height: f64, axis: Axis) -> Brep {
-    let (low, high) = (-height / 2.0, height / 2.0);
-    let mut points = vec![[0.0, low]];
-    if bottom > 0.0 {
-        points.push([bottom, low]);
-    }
-    if top > 0.0 {
-        points.push([top, high]);
-    }
-    points.push([0.0, high]);
-    let segments = vec![Segment::Line; points.len() - 1];
-    primitive::revolved(&points, &segments, axis)
-}
-
-/// The records of intrinsic primitive `prim`, or why it has none.
-pub(crate) fn records(prim: &Prim<'_>, issues: &mut Issues) -> Result<Brep, String> {
+pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<Primitive, String> {
     let type_name = prim.type_name().unwrap_or_default();
-    let axis = axis(prim, issues).ok_or("the axis is not X, Y, or Z")?;
-    let invalid = || format!("a {type_name} dimension is not a positive number");
-    match type_name {
+    let mut size = |name: &str, unauthored: f64| real(prim, name, issues).unwrap_or(unauthored);
+    let positive = |value: f64| value.is_finite() && value > 0.0;
+    let (primitive, valid) = match type_name {
         "Cube" => {
-            let size = dimension(prim, "size", 2.0, issues);
-            positive(&[size])
-                .then(|| primitive::cube(size))
-                .ok_or_else(invalid)
+            let size = size("size", 2.0);
+            (Primitive::Cube { size }, positive(size))
         }
         "Sphere" => {
-            let radius = dimension(prim, "radius", 1.0, issues);
-            positive(&[radius])
-                .then(|| primitive::sphere(radius))
-                .ok_or_else(invalid)
+            let radius = size("radius", 1.0);
+            (Primitive::Sphere { radius }, positive(radius))
         }
-        "Cylinder" | "Cone" => {
-            let radius = dimension(prim, "radius", 1.0, issues);
-            let height = dimension(prim, "height", 2.0, issues);
-            let top = if type_name == "Cone" { 0.0 } else { radius };
-            positive(&[radius, height])
-                .then(|| frustum(radius, top, height, axis))
-                .ok_or_else(invalid)
+        "Plane" => {
+            let (width, length) = (size("width", 2.0), size("length", 2.0));
+            let axis = axis(prim, issues)?;
+            let plane = Primitive::Plane {
+                width,
+                length,
+                axis,
+            };
+            (plane, positive(width) && positive(length))
         }
-        "Cylinder_1" => {
-            let bottom = dimension(prim, "radiusBottom", 1.0, issues);
-            let top = dimension(prim, "radiusTop", 1.0, issues);
-            let height = dimension(prim, "height", 2.0, issues);
-            let radii = bottom.is_finite() && top.is_finite() && bottom >= 0.0 && top >= 0.0;
-            (radii && bottom.max(top) > 0.0 && positive(&[height]))
-                .then(|| frustum(bottom, top, height, axis))
-                .ok_or_else(invalid)
+        "Cylinder" | "Cone" | "Cylinder_1" => {
+            let (bottom, top) = match type_name {
+                "Cylinder_1" => (size("radiusBottom", 1.0), size("radiusTop", 1.0)),
+                "Cone" => (size("radius", 1.0), 0.0),
+                _ => [size("radius", 1.0); 2].into(),
+            };
+            let height = size("height", 2.0);
+            let axis = axis(prim, issues)?;
+            let frustum = Primitive::Frustum {
+                bottom,
+                top,
+                height,
+                axis,
+            };
+            // One radius can be zero, which is an apex.
+            let radii = bottom >= 0.0 && top >= 0.0 && positive(bottom + top);
+            (frustum, radii && positive(height))
         }
         "Capsule" | "Capsule_1" => {
             let (bottom, top) = if type_name == "Capsule" {
-                let radius = dimension(prim, "radius", 0.5, issues);
-                (radius, radius)
+                [size("radius", 0.5); 2].into()
             } else {
-                (
-                    dimension(prim, "radiusBottom", 0.5, issues),
-                    dimension(prim, "radiusTop", 0.5, issues),
-                )
+                (size("radiusBottom", 0.5), size("radiusTop", 0.5))
             };
-            let height = dimension(prim, "height", 1.0, issues);
-            if !positive(&[bottom, top, height]) {
-                return Err(invalid());
-            }
-            if bottom != top {
-                return Err("a capsule with unequal radii has no spherical caps".to_owned());
-            }
-            let (low, high) = (-height / 2.0, height / 2.0);
-            Ok(primitive::revolved(
-                &[
-                    [0.0, low - bottom],
-                    [bottom, low],
-                    [top, high],
-                    [0.0, high + top],
-                ],
-                &[
-                    Segment::Arc { center: low },
-                    Segment::Line,
-                    Segment::Arc { center: high },
-                ],
+            let height = size("height", 1.0);
+            let axis = axis(prim, issues)?;
+            let capsule = Primitive::Capsule {
+                bottom,
+                top,
+                height,
                 axis,
-            ))
+            };
+            (
+                capsule,
+                positive(bottom) && positive(top) && positive(height),
+            )
         }
-        "Plane" => {
-            let width = dimension(prim, "width", 2.0, issues);
-            let length = dimension(prim, "length", 2.0, issues);
-            positive(&[width, length])
-                .then(|| primitive::plane(width, length, axis))
-                .ok_or_else(invalid)
-        }
-        _ => Err(format!("{type_name} is not an intrinsic primitive")),
+        _ => return Err(format!("{type_name} is not an intrinsic primitive")),
+    };
+    if valid {
+        Ok(primitive)
+    } else {
+        Err(format!("a {type_name} dimension is not a positive number"))
     }
 }

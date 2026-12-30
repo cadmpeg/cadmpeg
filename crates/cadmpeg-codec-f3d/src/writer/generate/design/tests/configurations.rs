@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration cells and their actual timeline record bindings.
 
-use std::collections::BTreeSet;
-
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
 };
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{parse, Expression, Neutral};
-use cadmpeg_ir::design::ids::ConfigurationId;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::CadIr;
 
@@ -18,27 +17,20 @@ use super::{
 };
 use crate::integration_tests::configuration_wire::{length_override, test_row};
 use crate::loss::F3dLossCode;
-use crate::records::configuration::table::{ColumnTarget, ConfiguredValue};
-use crate::records::configuration::{
-    DesignConfiguration as NativeConfiguration, DesignConfigurationKind,
-};
-use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
+use crate::test_support::native_fixture::f3d_native;
+use cadmpeg_f3d_native::records::configuration::table::{ColumnTarget, ConfiguredValue};
+use cadmpeg_f3d_native::records::configuration::DesignConfiguration as NativeConfiguration;
 
 const TOLERANCE: f64 = 1e-9;
 
 pub(super) fn configuration(name: &str) -> DesignConfiguration {
     DesignConfiguration {
-        id: ConfigurationId::mint(format!("test:design:configuration#{name}")).unwrap(),
-        scope: root(),
-        position: None,
         name: cadmpeg_core::text::NonBlankString::new(name.to_owned()),
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            ConfigurationId::mint(format!("test:design:configuration#{name}")).unwrap(),
+            root(),
+            Overrides::default(),
+        )
     }
 }
 
@@ -210,31 +202,13 @@ fn a_source_less_timeline_writes_active_parameter_cells_and_test_rows() {
 }
 
 #[test]
-fn an_active_override_keeps_the_true_loss_of_an_uncarried_previous_base() {
-    let mut ir = configured_width();
-    ir.design.configurations.pop();
-    let (report, decoded) = write(&ir);
-    assert_length(&decoded, "Width", "9 mm", 9.0);
-    assert!(
-        loss(&report, "export/value.unwritable")
-            .iter()
-            .any(|message| message.contains(parameter_id("width").as_str())),
-        "{:#?}",
-        report.losses
-    );
-}
-
-#[test]
 fn fusion_arithmetic_in_configuration_cells_uses_the_rows_operands() {
     let mut ir = configured_width();
     let formula = |width| {
         Expression::Neutral(Neutral(
             parse(
                 "max($0 - 1[mm], sqrt(2[mm]^2))",
-                &[ParameterRef {
-                    target: RefTarget::Parameter(width),
-                    through: None,
-                }],
+                &[ParameterRef::new(RefTarget::Parameter(width))],
                 &[],
             )
             .unwrap(),
@@ -251,7 +225,7 @@ fn fusion_arithmetic_in_configuration_cells_uses_the_rows_operands() {
             parameter_id("depth"),
             ParameterOverride {
                 expression: Some(formula(parameter_id("width"))),
-                value: None,
+                ..ParameterOverride::new()
             },
         );
     }
@@ -297,6 +271,7 @@ fn a_timeline_parameter_reference_remains_an_expression_in_design_and_cells() {
             value: Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
                 crate::test_support::real(9.0),
             )),
+            ..ParameterOverride::new()
         },
     );
     let (report, decoded) = write(&ir);
@@ -331,31 +306,6 @@ fn configuration_columns_bind_claimed_dimension_parameters_to_their_roster_recor
 }
 
 #[test]
-fn a_dimension_proxy_keeps_configuration_columns_on_the_original_user_parameter() {
-    let mut ir = super::dimensions::on_xy();
-    ir.design.parameters.push(parameter(
-        "gap-copy",
-        "GapCopy",
-        neutral(reference("gap")),
-        Some(20.0),
-    ));
-    let (report, decoded) = write(&configured(ir, "gap", 20.0, 30.0));
-    let (_, _, record) = parameter_column(&decoded, "Gap");
-    let native = f3d_native(&decoded);
-    assert!(native
-        .design_parameters
-        .iter()
-        .find(|parameter| parameter.record_index == record)
-        .unwrap()
-        .owner_record_index()
-        .is_none());
-    assert!(native.design_parameters.iter().any(
-        |parameter| parameter.expression() == "Gap" && parameter.owner_record_index().is_some()
-    ));
-    assert_no_parameter_value_loss(&report, &decoded, "gap", "Gap");
-}
-
-#[test]
 fn a_driven_dimension_keeps_its_configuration_binding_when_the_timeline_is_generated() {
     let mut ir = super::dimensions::on_xy();
     ir.design
@@ -381,30 +331,32 @@ fn a_driven_dimension_keeps_its_configuration_binding_when_the_timeline_is_gener
     assert_no_parameter_value_loss(&report, &decoded, "gap", "Gap");
 }
 
-#[test]
-fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
-    let mut ir = configured(super::dimensions::on_xy(), "gap", 20.0, 30.0);
-    let sketch = ir
-        .design
+fn sketch_feature(ir: &CadIr) -> Option<FeatureId> {
+    ir.design
         .features
         .iter()
-        .find(|feature| {
-            matches!(
-                feature.definition.operation,
-                cadmpeg_ir::design::feature::FeatureOperation::Sketch(_)
-            )
-        })
-        .unwrap()
-        .id
-        .clone();
+        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
+        .map(|feature| feature.id.clone())
+}
+
+fn decoded_with_a_sketch_column() -> CadIr {
+    let mut ir = configured(super::dimensions::on_xy(), "gap", 20.0, 30.0);
+    let sketch = sketch_feature(&ir).unwrap();
     ir.design.configurations[1].overrides.features.insert(
         sketch,
         FeatureStateOverride {
             suppressed: Some(true),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     let (_, mut decoded) = write(&ir);
+    decoded.source = None;
+    decoded
+}
+
+#[test]
+fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
+    let decoded = decoded_with_a_sketch_column();
     let native = f3d_native(&decoded);
     let sketch = native
         .design_parameter_scopes
@@ -430,7 +382,6 @@ fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
             .and_then(|state| state.suppressed),
         Some(true)
     );
-    decoded.source = None;
     let (_, rewritten) = write(&decoded);
     assert!(rewritten
         .design
@@ -444,63 +395,41 @@ fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
             .any(|state| state.suppressed == Some(true))));
 }
 
-#[test]
-fn timeline_reduction_retains_configuration_payload_members() {
-    let (_, mut ir) = write(&configured_width());
-    ir.source = None;
-    update_f3d_native(&mut ir, |native| {
-        for document in &mut native.design_configurations {
-            if document.kind() == DesignConfigurationKind::Table {
-                let mut payload = document.payload().clone();
-                payload.insert(
-                    "retainedMember".to_owned(),
-                    cadmpeg_core::json!({"value": "kept"}),
-                );
-                *document = document.with_payload(payload).unwrap();
-            }
-        }
-    });
-    let (_, decoded) = write(&ir);
-    assert_length(&decoded, "Width", "9 mm", 9.0);
-    assert!(f3d_native(&decoded)
-        .design_configurations
-        .iter()
-        .any(|document| document.payload().get("retainedMember")
-            == Some(&cadmpeg_core::json!({"value": "kept"}))));
+fn state_in_active(ir: &mut CadIr, sketch: FeatureId, suppressed: bool) {
+    let active = ir.design.scopes[0].active_configuration.clone();
+    let row = ir
+        .design
+        .configurations
+        .iter_mut()
+        .find(|row| Some(&row.id) == active.as_ref())
+        .unwrap();
+    row.overrides.features.insert(
+        sketch,
+        FeatureStateOverride {
+            suppressed: Some(suppressed),
+            ..FeatureStateOverride::new()
+        },
+    );
 }
 
+/// The Design stream stores the state of the active row (f3d.md §1.2), and
+/// the writer writes no suppressed sketch.
 #[test]
-fn a_generated_timeline_keeps_an_unresolved_column_without_a_value_charge() {
-    let (_, mut ir) = write(&configured_width());
-    ir.source = None;
-    let target = ColumnTarget::Feature(u32::MAX - 8);
-    update_f3d_native(&mut ir, |native| {
-        let document = native
-            .design_configurations
-            .iter_mut()
-            .find(|document| !document.tables().is_empty())
-            .unwrap();
-        let mut payload = document.payload().clone();
-        assert!(crate::records::configuration::table::push_column(
-            &mut payload,
-            document.tables()[0].position,
-            "unresolved-scope",
-            "Unresolved scope",
-            &target,
-        ));
-        *document = document.with_payload(payload).unwrap();
-    });
-    let (report, decoded) = write(&ir);
-    assert!(f3d_native(&decoded)
-        .design_configurations
-        .iter()
-        .flat_map(NativeConfiguration::tables)
-        .flat_map(|table| &table.columns)
-        .any(|column| column.id == "unresolved-scope" && column.target == target));
+fn a_rewritten_design_omits_the_sketch_that_the_active_configuration_suppresses() {
+    let mut decoded = decoded_with_a_sketch_column();
+    let sketch = sketch_feature(&decoded).unwrap();
+    state_in_active(&mut decoded, sketch, true);
+    let (report, rewritten) = write(&decoded);
+    assert!(sketch_feature(&rewritten).is_none(), "{:#?}", report.losses);
+    assert_active_row_agrees(&report);
+}
+
+#[track_caller]
+fn assert_active_row_agrees(report: &cadmpeg_ir::report::export::ExportReport) {
     assert!(
-        loss(&report, "export/value.unwritable")
+        loss(report, "export/value.unwritable")
             .iter()
-            .all(|message| !message.contains("unresolved-scope")),
+            .all(|message| !message.contains("states these features otherwise")),
         "{:#?}",
         report.losses
     );

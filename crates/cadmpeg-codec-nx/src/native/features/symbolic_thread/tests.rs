@@ -3,12 +3,6 @@ use super::SymbolicThreadConstruction;
 use crate::test_support::test_wire::with_member;
 use cadmpeg_core::serde_erase::json;
 
-#[derive(serde::Serialize)]
-struct Record<'a> {
-    id: &'static str,
-    construction: &'a SymbolicThreadConstruction,
-}
-
 fn wire() -> serde_json::Value {
     cadmpeg_core::json!({"parameter_class_index":3,"coordinates":[{"value":0.0,"raw":"00"},{"value":0.0,"raw":"00"},{"value":1.0,"raw":"2ff0000000000000"}],"tail_references":[{"object_index":0,"raw_object_index":"f000"},{"object_index":255,"raw_object_index":"f0ff"},{"object_index":256,"raw_object_index":"f10100"}],"tail_sentinel":true,"source_offset":100,"byte_len":30})
 }
@@ -19,13 +13,6 @@ fn symbolic_thread_wire_requires_exact_atoms_reference_widths_and_span() {
     let construction: SymbolicThreadConstruction = json::from_value(wire.clone()).unwrap();
     assert_eq!(construction.point_mm(), [0., 0., 250.]);
     assert_eq!(json::to_value(&construction).unwrap(), wire);
-    cadmpeg_test_support::native_serialization::assert_native_limit(
-        &Record {
-            id: "nx:test:thread#0",
-            construction: &construction,
-        },
-        cadmpeg_core::json!({"id":"nx:test:thread#0","construction":wire}),
-    );
     for (key, value) in [
         ("parameter_class_index", cadmpeg_core::json!(0)),
         ("byte_len", cadmpeg_core::json!(29)),

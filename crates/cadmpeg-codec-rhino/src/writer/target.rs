@@ -12,9 +12,6 @@ use cadmpeg_ir::native::NativeToken;
 use crate::loss::RhinoLossCode;
 use crate::RhinoArchiveVersion;
 
-/// The regions that state no complete shell list and hold no partial face.
-/// Their stated faces can close, and 3DM reads a closed Brep as a solid, so
-/// the writer writes each of their faces as its own Brep.
 fn unjoined_regions(ir: &cadmpeg_ir::CadIr) -> std::collections::BTreeSet<&str> {
     let geometry = &ir.geometry;
     let lists = geometry.child_lists();
@@ -56,6 +53,7 @@ pub(crate) fn plan(
     let source = input.ir;
     let unjoined = unjoined_regions(source);
     let (complete, partial_losses) = match cadmpeg_ir::codec::write::without_partial_topology(
+        ctx,
         source,
         "Rhino",
         "its faces are written as an open Brep",
@@ -65,30 +63,8 @@ pub(crate) fn plan(
     };
     let ir = complete.as_ref().unwrap_or(source);
     let mut bytes = Vec::new();
-    let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir, ctx)?;
+    let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(ir, ctx)?;
     let written = super::write(&recovered.document, version, &unjoined, ctx, &mut bytes)?;
-    let withheld_meshes = super::withheld_display_meshes(ir);
-    let written_meshes = || {
-        ir.model
-            .tessellations
-            .iter()
-            .filter(|mesh| !withheld_meshes.contains(mesh.id.as_str()))
-    };
-    let vertex_quantization = !version.stores_mesh_vertices_as_f64()
-        && written_meshes()
-            .flat_map(cadmpeg_ir::tessellation::Tessellation::vertices)
-            .any(|point| {
-                cadmpeg_core::convert::f32_from_f64(point.x).map(f64::from) != Some(point.x)
-                    || cadmpeg_core::convert::f32_from_f64(point.y).map(f64::from) != Some(point.y)
-                    || cadmpeg_core::convert::f32_from_f64(point.z).map(f64::from) != Some(point.z)
-            });
-    let normal_quantization = written_meshes()
-        .flat_map(cadmpeg_ir::tessellation::Tessellation::vertex_normals)
-        .any(|normal| {
-            cadmpeg_core::convert::f32_from_f64(normal.x).map(f64::from) != Some(normal.x)
-                || cadmpeg_core::convert::f32_from_f64(normal.y).map(f64::from) != Some(normal.y)
-                || cadmpeg_core::convert::f32_from_f64(normal.z).map(f64::from) != Some(normal.z)
-        });
     let mut losses = partial_losses;
     losses.extend(written.losses);
     if !written.wrote_object {
@@ -115,121 +91,18 @@ pub(crate) fn plan(
             )));
         }
     }
-    if !recovered.sampled_agreements.is_empty() {
-        losses.push(RhinoLossCode::EdgePcurveAgreementSampled.note(format!(
-            "{} recovered edge(s) have coedge curves compared at five parameters; agreement between samples is not established",
-            recovered.sampled_agreements.len()
-        )));
-    }
-    if !recovered.sampled_fits.is_empty() {
-        losses.push(RhinoLossCode::EdgePcurveSampledToBspline.note(format!(
-            "{} recovered edge(s) were fitted as B-splines with sampled residual at most {} model length units",
-            recovered.sampled_fits.len(), recovered.residual_limit
-        )));
-    }
-    let owned_points = input
-        .ir
-        .geometry
-        .vertices
-        .iter()
-        .map(|vertex| &vertex.point)
-        .collect::<std::collections::BTreeSet<_>>();
-    let owned_curves = input
-        .ir
-        .geometry
-        .edges
-        .iter()
-        .filter_map(cadmpeg_ir::topology::Edge::curve)
-        .collect::<std::collections::BTreeSet<_>>();
-    let points = input
-        .ir
-        .geometry
-        .points
-        .iter()
-        .filter(|point| {
-            !owned_points.contains(&point.id) && super::is_support(point.source_object.as_ref())
-        })
-        .count();
-    let curves = input
-        .ir
-        .geometry
-        .curves
-        .iter()
-        .filter(|curve| {
-            !owned_curves.contains(&curve.id) && super::is_support(curve.source_object.as_ref())
-        })
-        .count();
-    // A withheld support record is charged above; every other record is
-    // written without its source-object association.
-    let associations = input
-        .ir
-        .geometry
-        .points
-        .iter()
-        .filter(|point| {
-            owned_points.contains(&point.id) || !super::is_support(point.source_object.as_ref())
-        })
-        .filter_map(|point| point.source_object.as_ref())
-        .chain(
-            input
-                .ir
-                .geometry
-                .curves
-                .iter()
-                .filter(|curve| {
-                    owned_curves.contains(&curve.id)
-                        || !super::is_support(curve.source_object.as_ref())
-                })
-                .filter_map(|curve| curve.source_object.as_ref()),
-        )
-        .chain(
-            input
-                .ir
-                .geometry
-                .surfaces
-                .iter()
-                .filter_map(|surface| surface.source_object.as_ref()),
-        )
-        .chain(written_meshes().filter_map(|mesh| mesh.source_object.as_ref()))
-        .chain(
-            input
-                .ir
-                .geometry
-                .subds
-                .iter()
-                .filter_map(|subd| subd.source_object.as_ref()),
-        )
-        .count();
-    if associations != 0 {
-        losses.push(RhinoLossCode::WriterSourceAssociationOmitted.note(format!(
-            "{associations} source-object association(s) were not written; a 3DM object holds \
-             no source-format object identity"
-        )));
-    }
-    if points != 0 || curves != 0 {
-        losses.push(RhinoLossCode::WriterSupportGeometryWithheld.note(format!(
-            "{points} support point record(s) and {curves} support curve record(s) were withheld; Rhino cannot encode dependent standalone geometry"
-        )));
-    }
-    if vertex_quantization {
-        losses.push(RhinoLossCode::MeshVertexPrecisionReduced.note(
-            "archive version 50 stores standalone mesh vertices as f32; \
-             rhino:archive-60, rhino:archive-70, and rhino:archive-80 store them as f64 \
-             and would not charge this",
-        ));
-    }
-    if normal_quantization {
-        losses.push(RhinoLossCode::MeshNormalPrecisionReduced.note(
-            "3DM mesh normals are stored as f32; every rhino write target charges this, \
-             so no other target avoids it",
-        ));
-    }
+    losses.extend(recovered.sampled.losses(
+        |text| RhinoLossCode::EdgePcurveAgreementSampled.note(text),
+        |text| RhinoLossCode::EdgePcurveSampledToBspline.note(text),
+    ));
     Ok({
         let mut body = ExportBody::new(
             bytes,
             cadmpeg_ir::report::export::EntityCensus {
-                basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
                 counts: source.census(),
+                ..cadmpeg_ir::report::export::EntityCensus::new(
+                    cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                )
             },
             WritePath::Synthesized {
                 consumption: Consumption::NotConsumed,
@@ -259,17 +132,6 @@ fn native_dispositions(token: NativeToken, ir: &cadmpeg_ir::CadIr) -> NativeDisp
     native
 }
 
-/// What `prepare_write` does with each model arena.
-///
-/// Arenas 3DM is not written with are `Omitted`: the archive is written
-/// without them, and the export wrapper charges each non-empty one. Procedural
-/// surfaces and curves are definitions beside the solved carriers the archive
-/// holds. Topology and pcurves are written as Brep and point objects;
-/// `WriterRecordOmitted` names each record the writer leaves out.
-/// `points` and `curves` are `Reported` because
-/// `WriterSupportGeometryWithheld` accounts for withheld support records, and
-/// `tessellations` because `WriterDisplayMeshWithheld` accounts for the display
-/// meshes the writer cannot attach as display data.
 const COVERAGE: ArenaDispositions = {
     use ArenaDisposition::{Omitted, Reported, Written};
     ArenaDispositions {
@@ -282,7 +144,7 @@ const COVERAGE: ArenaDispositions = {
         edges: Written,
         vertices: Written,
         points: Reported,
-        surfaces: Written,
+        surfaces: Reported,
         curves: Reported,
         subds: Written,
         pcurves: Written,
@@ -294,6 +156,7 @@ const COVERAGE: ArenaDispositions = {
         drawings: Omitted,
         tessellations: Reported,
         point_clouds: Omitted,
+        saved_views: Omitted,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Omitted,

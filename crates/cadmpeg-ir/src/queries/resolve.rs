@@ -1,0 +1,535 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Resolution through configurations (§5.11): a configuration's value is its
+//! own where it states one, else its parent's resolved value, else the
+//! base's.
+
+use std::collections::{BTreeMap, HashMap};
+
+use serde::de::DeserializeOwned;
+use serde_json::Value as Json;
+
+use super::configured::Levels;
+use crate::design::configuration::{
+    Arrangement, ChainEnd, DesignConfiguration, Overrides, ParameterCaches, ParameterOverride,
+    Stated,
+};
+use crate::design::dimension::Dimension;
+use crate::design::feature::{Feature, FeatureDefinition};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId, ParameterProgramId};
+use crate::design::parameter::{DesignParameter, ParameterValue};
+use crate::design::program::ParameterProgram;
+use crate::design::refs::ConfigurationRef;
+use crate::design::scope::DesignScope;
+use crate::document::Design;
+use crate::ids::{OccurrenceId, ProductDefinitionId};
+use crate::queries::timeline::Timelines;
+use crate::queries::EditError;
+use crate::CadIr;
+
+pub(crate) type ParameterOverrides = BTreeMap<ParameterId, ParameterOverride>;
+
+impl Design {
+    pub(crate) fn design_scope(&self, definition: &ProductDefinitionId) -> Option<&DesignScope> {
+        self.scopes
+            .iter()
+            .find(|scope| &scope.definition == definition)
+    }
+
+    /// The configuration and its ancestors, nearest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::UnknownConfiguration`] for a configuration the
+    /// design does not hold, [`EditError::ConfigurationCycle`] where its
+    /// parents form a cycle, and [`EditError::Unstated`] where one of them is
+    /// marked: what resolves through it is not known (§5.11).
+    pub(crate) fn configuration_chain(
+        &self,
+        configuration: &ConfigurationId,
+    ) -> Result<Vec<&DesignConfiguration>, EditError> {
+        let held = |id: &ConfigurationId| {
+            self.configurations
+                .iter()
+                .find(|candidate| &candidate.id == id)
+        };
+        let chain = held(configuration)
+            .ok_or_else(|| EditError::UnknownConfiguration(configuration.clone()))?
+            .chain(held);
+        if let Some(marked) = chain.marked() {
+            return Err(EditError::Unstated(marked.id.as_str().to_owned()));
+        }
+        match chain.end {
+            ChainEnd::Base => Ok(chain.levels),
+            ChainEnd::Cycle(id) => Err(EditError::ConfigurationCycle(id.clone())),
+            ChainEnd::Missing(id) => Err(EditError::UnknownConfiguration(id.clone())),
+        }
+    }
+
+    pub(crate) fn arrangements_in_force(
+        &self,
+        scope: &ProductDefinitionId,
+        configuration: Option<&ConfigurationId>,
+    ) -> Result<Vec<&Arrangement>, EditError> {
+        let chain = match configuration {
+            Some(configuration) => self.configuration_chain(configuration)?,
+            None => Vec::new(),
+        };
+        let base = self.design_scope(scope);
+        if base.is_some_and(|record| record.unstated.is_some()) {
+            return Err(EditError::Unstated(scope.as_str().to_owned()));
+        }
+        let base = base.map(|record| &record.active_arrangements);
+        let mut in_force: Vec<&Arrangement> = Vec::new();
+        for named in chain
+            .iter()
+            .map(|level| &level.active_arrangements)
+            .chain(base)
+        {
+            for id in named {
+                let Some(arrangement) = self
+                    .arrangements
+                    .iter()
+                    .find(|candidate| &candidate.id == id)
+                else {
+                    continue;
+                };
+                if !in_force.iter().any(|held| held.replaces(arrangement)) {
+                    if arrangement.unstated.is_some() {
+                        return Err(EditError::Unstated(id.as_str().to_owned()));
+                    }
+                    in_force.push(arrangement);
+                }
+            }
+        }
+        Ok(in_force)
+    }
+}
+
+pub(crate) struct ParameterRecords<'a> {
+    parameters: HashMap<&'a ParameterId, &'a DesignParameter>,
+    programs: HashMap<&'a ParameterProgramId, &'a ParameterProgram>,
+}
+
+impl<'a> ParameterRecords<'a> {
+    pub(crate) fn new(parameters: &'a [DesignParameter], programs: &'a [ParameterProgram]) -> Self {
+        let mut records = Self {
+            parameters: HashMap::with_capacity(parameters.len()),
+            programs: HashMap::with_capacity(programs.len()),
+        };
+        for parameter in parameters {
+            records.parameters.entry(&parameter.id).or_insert(parameter);
+        }
+        for program in programs {
+            records.programs.entry(&program.id).or_insert(program);
+        }
+        records
+    }
+
+    pub(crate) fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {
+        self.parameters.get(id).copied()
+    }
+
+    pub(super) fn program(&self, id: &ParameterProgramId) -> Option<&'a ParameterProgram> {
+        self.programs.get(id).copied()
+    }
+
+    pub(crate) fn cache_over(
+        &self,
+        record: &'a DesignParameter,
+        levels: &[&'a ParameterOverrides],
+        stated: Stated,
+    ) -> Option<&'a ParameterValue> {
+        ParameterCaches::new(
+            stated,
+            &|target| levels.iter().find_map(|level| level.get(target)),
+            &|target| self.parameter(target),
+            &|program| self.program(program),
+        )
+        .of(record)
+    }
+}
+
+impl CadIr {
+    #[doc(hidden)]
+    pub fn design_feature(&self, id: &FeatureId) -> Result<&Feature, EditError> {
+        self.design
+            .features
+            .iter()
+            .find(|feature| &feature.id == id)
+            .ok_or_else(|| EditError::UnknownFeature(id.clone()))
+    }
+
+    #[doc(hidden)]
+    pub fn design_parameter(&self, id: &ParameterId) -> Result<&DesignParameter, EditError> {
+        self.design
+            .parameters
+            .iter()
+            .find(|parameter| &parameter.id == id)
+            .ok_or_else(|| EditError::UnknownParameter(id.clone()))
+    }
+
+    /// A parameter's cache in a configuration (§5.13): the value of the
+    /// nearest override that states the parameter, its own or an ancestor's.
+    /// Where none states it, and in the base, it is the parameter's own
+    /// value, which holds in a configuration only where nothing it rests on
+    /// can differ there from the base. `None` in `configuration` reads the
+    /// base.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::UnknownParameter`] or
+    /// [`EditError::UnknownConfiguration`] for an id the design does not hold,
+    /// [`EditError::ConfigurationCycle`] where the configuration's parents
+    /// form a cycle, and [`EditError::Unstated`] where the configuration or a
+    /// parent of it is marked.
+    pub fn parameter_cache(
+        &self,
+        parameter: &ParameterId,
+        configuration: Option<&ConfigurationId>,
+    ) -> Result<Option<&ParameterValue>, EditError> {
+        let record = self.design_parameter(parameter)?;
+        let chain = match configuration {
+            Some(configuration) => self.design.configuration_chain(configuration)?,
+            None => Vec::new(),
+        };
+        let levels = Levels {
+            arrangements: Vec::new(),
+            chain,
+        };
+        Ok(self.cache_under(record, &levels))
+    }
+
+    /// The cache of the parameter `record` under the overrides of `levels`.
+    fn cache_under<'a>(
+        &'a self,
+        record: &'a DesignParameter,
+        levels: &Levels<'a>,
+    ) -> Option<&'a ParameterValue> {
+        ParameterCaches::new(
+            levels.stated(),
+            &|target| {
+                levels
+                    .overrides()
+                    .find_map(|level| level.parameters.get(target))
+            },
+            &|target| self.design_parameter(target).ok(),
+            &|program| {
+                self.design
+                    .programs
+                    .iter()
+                    .find(|candidate| &candidate.id == program)
+            },
+        )
+        .of(record)
+    }
+
+    /// The configuration that the current geometry holds for a definition's
+    /// scope; `None` where the definition has no scope or the scope has no
+    /// configurations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Unstated`] for a marked scope that states none:
+    /// the scope may have one (§5.1).
+    pub(crate) fn active_configuration_of(
+        &self,
+        definition: &ProductDefinitionId,
+    ) -> Result<Option<&ConfigurationId>, EditError> {
+        let Some(scope) = self.design.design_scope(definition) else {
+            return Ok(None);
+        };
+        match (&scope.active_configuration, scope.unstated) {
+            (None, Some(_)) => Err(EditError::Unstated(definition.as_str().to_owned())),
+            (active, _) => Ok(active.as_ref()),
+        }
+    }
+
+    /// The configuration of its prototype that an occurrence of `scope` uses:
+    /// its `OccurrenceDesign.configuration` resolved through the scope's
+    /// active configuration and then through the arrangements in force in
+    /// it (§5.11).
+    ///
+    /// # Errors
+    ///
+    /// As [`Design::arrangements_in_force`].
+    pub(crate) fn occurrence_configuration(
+        &self,
+        scope: &DesignScope,
+        occurrence: &OccurrenceId,
+    ) -> Result<Option<ConfigurationRef>, EditError> {
+        let active = scope.active_configuration.as_ref();
+        let chain = match active {
+            Some(configuration) => self.design.configuration_chain(configuration)?,
+            None => Vec::new(),
+        };
+        let stated = |overrides: &Overrides| {
+            overrides
+                .occurrences
+                .get(occurrence)
+                .and_then(|state| state.configuration.clone())
+        };
+        let arranged = self
+            .design
+            .arrangements_in_force(&scope.definition, active)?
+            .into_iter()
+            .find_map(|arrangement| stated(&arrangement.overrides));
+        let configured = chain.iter().find_map(|level| stated(&level.overrides));
+        Ok(arranged.or(configured).or_else(|| {
+            scope
+                .occurrences
+                .get(occurrence)
+                .and_then(|design| design.configuration.clone())
+        }))
+    }
+
+    /// Resolves a dimension: a literal is its own value, and a bound
+    /// dimension takes its parameter's cache in the active configuration of
+    /// the parameter's scope and the arrangements in force there (§5.11,
+    /// §5.14), negated for `Negated`. `None` is a bound dimension whose
+    /// parameter holds no cache there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::UnknownParameter`] for a parameter the design
+    /// does not hold, [`EditError::DimensionValue`] where the cache does not
+    /// read as a value of `T`, or `Negated` binds a value that has no
+    /// negation, and [`EditError::Unstated`] where the parameter's scope or
+    /// the active configuration is marked and leaves the value unstated.
+    pub fn dimension_value<T: Clone + DeserializeOwned>(
+        &self,
+        dimension: &Dimension<T>,
+    ) -> Result<Option<T>, EditError> {
+        self.dimension_value_in(dimension, None, true)
+    }
+
+    pub(crate) fn dimension_value_in<T: Clone + DeserializeOwned>(
+        &self,
+        dimension: &Dimension<T>,
+        configuration: Option<&ConfigurationId>,
+        use_active_fallback: bool,
+    ) -> Result<Option<T>, EditError> {
+        let (parameter, negated) = match dimension {
+            Dimension::Literal(value) => return Ok(Some(value.clone())),
+            Dimension::Parameter(parameter) => (parameter, false),
+            Dimension::Negated(parameter) => (parameter, true),
+        };
+        let record = self.design_parameter(parameter)?;
+        let scope = &record.scope;
+        let resolved_cfg = if use_active_fallback {
+            self.active_configuration_of(scope)?
+        } else {
+            configuration
+        };
+        let chain = match resolved_cfg {
+            Some(configuration) => self.design.configuration_chain(configuration)?,
+            None => Vec::new(),
+        };
+        // A marked scope does not say which arrangements are in force. That
+        // matters only where one of them states something or is marked.
+        let arranged = self.design.arrangements.iter().any(|arrangement| {
+            &arrangement.scope == scope
+                && (arrangement.overrides != Overrides::default() || arrangement.unstated.is_some())
+        });
+        let arrangements = if arranged {
+            self.design.arrangements_in_force(scope, resolved_cfg)?
+        } else {
+            Vec::new()
+        };
+        let levels = Levels {
+            arrangements,
+            chain,
+        };
+        let Some(cache) = self.cache_under(record, &levels) else {
+            return Ok(None);
+        };
+        cache_as(parameter, cache, negated).map(Some)
+    }
+
+    fn feature_suppressed_in(
+        &self,
+        feature: &Feature,
+        chain: &[&DesignConfiguration],
+    ) -> Result<bool, EditError> {
+        if let Some(own) = chain.iter().find_map(|level| {
+            level
+                .overrides
+                .features
+                .get(&feature.id)
+                .and_then(|state| state.suppressed)
+        }) {
+            return Ok(own);
+        }
+        let (parameter, negated) = match &feature.suppressed {
+            None => return Ok(false),
+            Some(Dimension::Literal(value)) => return Ok(*value),
+            Some(Dimension::Parameter(parameter)) => (parameter, false),
+            Some(Dimension::Negated(parameter)) => (parameter, true),
+        };
+        self.design_parameter(parameter)?;
+        Ok(crate::design::expr_eval::boolean_parameter_value(
+            chain,
+            parameter,
+            &|target| self.design_parameter(target).ok(),
+            &|program| {
+                self.design
+                    .programs
+                    .iter()
+                    .find(|candidate| &candidate.id == program)
+            },
+        )
+        .is_some_and(|value| value != negated))
+    }
+
+    /// The definition of a feature that applies in a configuration: the
+    /// nearest override that states one, else the feature's own.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::UnknownFeature`] or
+    /// [`EditError::UnknownConfiguration`] for an id the design does not
+    /// hold, [`EditError::ConfigurationCycle`] where the configuration's
+    /// parents form a cycle, and [`EditError::Unstated`] where the
+    /// configuration or a parent of it is marked.
+    pub fn feature_definition_in(
+        &self,
+        feature: &FeatureId,
+        configuration: Option<&ConfigurationId>,
+    ) -> Result<&FeatureDefinition, EditError> {
+        let record = self.design_feature(feature)?;
+        let chain = match configuration {
+            Some(configuration) => self.design.configuration_chain(configuration)?,
+            None => Vec::new(),
+        };
+        Ok(chain
+            .iter()
+            .find_map(|level| {
+                level
+                    .overrides
+                    .features
+                    .get(feature)
+                    .and_then(|state| state.definition.as_ref())
+            })
+            .unwrap_or(&record.definition))
+    }
+
+    /// Whether feature `feature` is stateless in configuration
+    /// `configuration` (`None` in a scope with no configurations, §5.4): its
+    /// `suppressed` resolves to true there, or the operation of the
+    /// definition that applies there cannot change a state. A suppression
+    /// bound to a parameter reads its Boolean cache there, or evaluates an
+    /// uncached measure-free neutral Boolean expression.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::UnknownFeature`] or
+    /// [`EditError::UnknownConfiguration`] for an id the design does not
+    /// hold, [`EditError::ConfigurationCycle`] where the configuration's
+    /// parents form a cycle, and [`EditError::Unstated`] where the
+    /// configuration or a parent of it is marked.
+    pub fn is_stateless(
+        &self,
+        feature: &FeatureId,
+        configuration: Option<&ConfigurationId>,
+    ) -> Result<bool, EditError> {
+        let record = self.design_feature(feature)?;
+        let chain = match configuration {
+            Some(configuration) => self.design.configuration_chain(configuration)?,
+            None => Vec::new(),
+        };
+        if self.feature_suppressed_in(record, &chain)? {
+            return Ok(true);
+        }
+        let definition = self.feature_definition_in(feature, configuration)?;
+        Ok(definition.operation.cannot_change_state())
+    }
+
+    /// The last of `features` that is not stateless in the configuration
+    /// (§5.4), after which the state of all of them is evaluated, or `None`
+    /// where each is stateless.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error as [`Self::is_stateless`] does for a feature it
+    /// reads.
+    pub fn last_state_change<'f>(
+        &self,
+        features: impl DoubleEndedIterator<Item = &'f FeatureId>,
+        configuration: Option<&ConfigurationId>,
+    ) -> Result<Option<&'f FeatureId>, EditError> {
+        for feature in features.rev() {
+            if !self.is_stateless(feature, configuration)? {
+                return Ok(Some(feature));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Moves the bodies of the current states of a scope to its unproduced
+    /// bodies where its history cannot have made them (§5.5): no feature that
+    /// is built can change a state. This is for a source that stores its
+    /// bodies beside a history and names no maker for each, and it runs when
+    /// the operations are final. A scope that is marked, or whose features or
+    /// configuration do not resolve, keeps what it states.
+    pub fn separate_unproduced_bodies(&mut self) {
+        let timelines = Timelines::new(&self.design);
+        let unproducing = |scope: &DesignScope| {
+            let timeline = timelines.of(scope);
+            let built = timeline.features.iter().filter(|held| !held.rolled_back);
+            let configuration = scope.active_configuration.as_ref();
+            scope.unstated.is_none()
+                && matches!(
+                    self.last_state_change(built.map(|held| held.feature), configuration),
+                    Ok(None)
+                )
+        };
+        let separate: Vec<bool> = self.design.scopes.iter().map(unproducing).collect();
+        for (scope, separate) in self.design.scopes.iter_mut().zip(separate) {
+            if separate {
+                let current = scope.current.iter_mut();
+                scope
+                    .unproduced
+                    .extend(current.flat_map(|state| state.bodies.drain(..)));
+            }
+        }
+    }
+}
+
+fn cache_as<T: DeserializeOwned>(
+    parameter: &ParameterId,
+    cache: &ParameterValue,
+    negated: bool,
+) -> Result<T, EditError> {
+    let refusal = |reason: String| EditError::DimensionValue {
+        parameter: parameter.clone(),
+        reason,
+    };
+    let json = match (cache, negated) {
+        (ParameterValue::Number(value), false) => Json::from(value.get()),
+        (ParameterValue::Number(value), true) => Json::from(-value.get() + 0.0),
+        (ParameterValue::Integer(value), false) => Json::from(*value),
+        (ParameterValue::Boolean(value), negated) => Json::from(*value != negated),
+        (ParameterValue::Text(text), false) => {
+            let forms = [
+                Json::from(text.as_str()),
+                cadmpeg_core::json!({ "kind": text }),
+                cadmpeg_core::json!({ "kind": "native", "value": text }),
+            ];
+            let mut last = None;
+            for form in forms {
+                match cadmpeg_core::serde_erase::from_json_value::<T>(&form) {
+                    Ok(value) => return Ok(value),
+                    Err(error) => last = Some(error),
+                }
+            }
+            return Err(refusal(
+                last.map_or_else(String::new, |error| error.to_string()),
+            ));
+        }
+        (ParameterValue::Integer(_) | ParameterValue::Text(_), true) => {
+            return Err(refusal(
+                "a negated binding takes a quantity or a Boolean".into(),
+            ));
+        }
+    };
+    cadmpeg_core::serde_erase::from_json_value(&json).map_err(|error| refusal(error.to_string()))
+}

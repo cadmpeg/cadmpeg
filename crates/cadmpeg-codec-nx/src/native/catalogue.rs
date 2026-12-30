@@ -87,13 +87,6 @@ use super::toggle::{SavedToggleEntry, SavedToggleStream};
 
 type CatalogueRow = FamilyRow<NativeModel, AnnotationBuilder, NativeNamespace, Exactness>;
 
-impl ContainerNoted for AssemblyPlacement {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-
-/// Serialize a record family into its arena when non-empty.
 fn emit_arena<T: Serialize>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[T],
@@ -141,7 +134,6 @@ fn emit_configurations(
     emit_arena(ctx, &records, row, ns)
 }
 
-/// The annotation key of the native record `id`.
 fn native_key(id: &str) -> Result<AnnotationKey, CodecError> {
     Identity::new(id)
         .map(AnnotationKey::from)
@@ -172,9 +164,20 @@ trait StreamNoted {
     fn stream_note(&self) -> (&str, u32, u64);
 }
 
-/// Emit the standard container-stream note for every record in a family: one
-/// `nx:container` note at the record's source offset with the phase's optional tag,
-/// plus the row's exactness.
+fn note_record(
+    id: &str,
+    stream: &StreamHandle,
+    offset: u64,
+    exactness: Exactness,
+    tag: Option<&'static str>,
+    a: &mut AnnotationBuilder,
+) -> Result<(), CodecError> {
+    let key = native_key(id)?;
+    a.note(&key, stream, offset, tag);
+    a.exactness(key, exactness);
+    Ok(())
+}
+
 fn note_container<T: ContainerNoted>(
     records: &[T],
     catalogue_row: &CatalogueRow,
@@ -184,16 +187,11 @@ fn note_container<T: ContainerNoted>(
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     for record in records {
         let (id, offset) = record.container_note();
-        let key = native_key(&id)?;
-        a.note(&key, &stream, offset, tag);
-        a.exactness(key, catalogue_row.exactness);
+        note_record(&id, &stream, offset, catalogue_row.exactness, tag, a)?;
     }
     Ok(())
 }
 
-/// Emit the standard per-stream note for every record in a family: one note in
-/// the record's own `nx:s{ordinal}` stream at its inflated offset tagged with
-/// the phase's optional tag, plus the row's exactness.
 fn note_per_stream<T: StreamNoted>(
     records: &[T],
     catalogue_row: &CatalogueRow,
@@ -204,388 +202,132 @@ fn note_per_stream<T: StreamNoted>(
         let (id, stream_ordinal, offset) = record.stream_note();
         let stream =
             StreamHandle::new(cadmpeg_ir::stream_name!("nx:s").with_suffix(stream_ordinal));
-        let key = native_key(id)?;
-        a.note(&key, &stream, offset, tag);
-        a.exactness(key, catalogue_row.exactness);
+        note_record(id, &stream, offset, catalogue_row.exactness, tag, a)?;
     }
     Ok(())
 }
 
-impl ContainerNoted for DisplayJtSegment {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FastLoadComponentPrototype {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FastLoadComponentOccurrence {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FastLoadComponentUuid {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtShapeLodElement {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtTriStripLodHeader {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtInitialFaceDegreeSymbols {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtTopologyPacketSequence {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtCompressedVertexRecordsHeader {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtVertexCoordinateArrayHeader {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtVertexCoordinates {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtVertexNormals {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtVertexColors {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtVertexTextureCoordinates {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtVertexFlags {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtGeometricTransformAttribute {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtMaterialAttribute {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtPolygonMesh {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtCompressedElementSequence {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtCompressedElement {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtStringPropertyAtom {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtShapeLodBinding {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtBaseNodeData {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtGroupNodeData {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtInstanceNode {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtPartitionNode {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtRangeLodNode {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DisplayJtTriStripShapeNode {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for SegmentIndexRow {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for SegmentStreamLink {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for SegmentBodyBinding {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for SegmentBodyLineageStatus {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DataBlockObjectFrame {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.object.offset)
-    }
-}
-impl ContainerNoted for OffsetStoreNamedPoint {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FeatureSketchNamedPointBlockUse {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FeatureSketchPrecedingNamedPointUse {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FeatureSketchDatumCsysDependency {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DataBlockAbrReferenceLane {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.frame.offset())
-    }
-}
-impl ContainerNoted for SegmentOmLink {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.location.source_offset())
-    }
-}
-impl ContainerNoted for OmRecordArea {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for OmAuditTrailRow {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset())
-    }
-}
-impl ContainerNoted for OmOperationStateJournalGroup {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.frame.offset())
-    }
-}
-impl ContainerNoted for OmOperationStateCounter {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.frame.offset())
-    }
-}
-impl ContainerNoted for OmRollForwardStateGroup {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.frame.offset())
-    }
-}
-impl ContainerNoted for OmOperationStateMessage {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for OmOperationStateStatus {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset())
-    }
-}
-impl ContainerNoted for OmOperationStateSlotLane {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.frame.offset())
-    }
-}
-impl ContainerNoted for FeatureOperationLabel {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FeatureSketchRecord {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FeatureSketchPayloadFixedPair {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FeatureSketchPayloadMixedPair {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FeatureSketchFixedPoint {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FeatureOperationRecord {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.span.source_offset())
-    }
-}
-impl ContainerNoted for FeatureUnlabeledOperationRecord {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset())
-    }
-}
-impl ContainerNoted for FeatureOperationBodyWrite {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.frame.offset())
-    }
-}
-impl ContainerNoted for FeatureOperationObjectReference {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.frame.offset())
-    }
-}
-impl ContainerNoted for FeatureOperationCommonFrame {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.frame.offset())
-    }
-}
-impl ContainerNoted for FeatureOperationTerminalFrame {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.frame.offset())
-    }
-}
-impl ContainerNoted for FeatureOperationStateJournalUse {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.operation_source_offset)
-    }
-}
-impl ContainerNoted for FeaturePayloadString {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FeatureBodyReference {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FeatureInputBlock {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FeatureBooleanOperation {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for ExpressionDeclaration {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DataBlockControlValue {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DataBlockControlForm {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DataBlockControlClassReference {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DataBlockControlIndexValue {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DataBlockControlReference {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DataBlockControlHandlePair {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for ObjectRecordHandlePair {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for ObjectUuidValue {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FastLoadComponentObjectGroup {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for DataBlockReference {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for FeatureParameterBinding {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
+macro_rules! impl_container_noted {
+    ($($ty:ty => |$s:ident| $offset:expr),+ $(,)?) => {
+        $(
+            impl ContainerNoted for $ty {
+                fn container_note(&self) -> (Cow<'_, str>, u64) {
+                    let $s = self;
+                    (Cow::Borrowed(&$s.id), $offset)
+                }
+            }
+        )+
+    };
+    ($($ty:ty),+ $(,)?) => {
+        impl_container_noted!($($ty => |s| s.source_offset),+);
+    };
+}
+
+macro_rules! impl_stream_noted {
+    ($($ty:ty => |$s:ident| ($ord:expr, $offset:expr)),+ $(,)?) => {
+        $(
+            impl StreamNoted for $ty {
+                fn stream_note(&self) -> (&str, u32, u64) {
+                    let $s = self;
+                    (&$s.id, $ord, $offset)
+                }
+            }
+        )+
+    };
+    ($($ty:ty),+ $(,)?) => {
+        impl_stream_noted!($($ty => |s| (s.stream_ordinal, s.inflated_offset)),+);
+    };
+}
+
+impl_container_noted!(
+    AssemblyPlacement,
+    DisplayJtSegment,
+    FastLoadComponentPrototype,
+    FastLoadComponentOccurrence,
+    FastLoadComponentUuid,
+    DisplayJtShapeLodElement,
+    DisplayJtTriStripLodHeader,
+    DisplayJtInitialFaceDegreeSymbols,
+    DisplayJtTopologyPacketSequence,
+    DisplayJtCompressedVertexRecordsHeader,
+    DisplayJtVertexCoordinateArrayHeader,
+    DisplayJtVertexCoordinates,
+    DisplayJtVertexNormals,
+    DisplayJtVertexColors,
+    DisplayJtVertexTextureCoordinates,
+    DisplayJtVertexFlags,
+    DisplayJtGeometricTransformAttribute,
+    DisplayJtMaterialAttribute,
+    DisplayJtPolygonMesh,
+    DisplayJtCompressedElementSequence,
+    DisplayJtCompressedElement,
+    DisplayJtStringPropertyAtom,
+    DisplayJtShapeLodBinding,
+    DisplayJtBaseNodeData,
+    DisplayJtGroupNodeData,
+    DisplayJtInstanceNode,
+    DisplayJtPartitionNode,
+    DisplayJtRangeLodNode,
+    DisplayJtTriStripShapeNode,
+    SegmentIndexRow,
+    SegmentStreamLink,
+    SegmentBodyBinding,
+    SegmentBodyLineageStatus,
+    OffsetStoreNamedPoint,
+    FeatureSketchNamedPointBlockUse,
+    FeatureSketchPrecedingNamedPointUse,
+    FeatureSketchDatumCsysDependency,
+    OmRecordArea,
+    OmOperationStateMessage,
+    FeatureOperationLabel,
+    FeatureSketchRecord,
+    FeatureSketchPayloadFixedPair,
+    FeatureSketchPayloadMixedPair,
+    FeatureSketchFixedPoint,
+    FeaturePayloadString,
+    FeatureBodyReference,
+    FeatureInputBlock,
+    FeatureBooleanOperation,
+    ExpressionDeclaration,
+    DataBlockControlValue,
+    DataBlockControlForm,
+    DataBlockControlClassReference,
+    DataBlockControlIndexValue,
+    DataBlockControlReference,
+    DataBlockControlHandlePair,
+    ObjectRecordHandlePair,
+    ObjectUuidValue,
+    FastLoadComponentObjectGroup,
+    DataBlockReference,
+    FeatureParameterBinding,
+    ExternalReference,
+    ExternalReferenceRecord,
+    MaterialTextureAsset,
+    MaterialTextureCatalogEntry,
+);
+
+impl_container_noted!(
+    DataBlockObjectFrame => |s| s.object.offset,
+    DataBlockAbrReferenceLane => |s| s.frame.offset(),
+    SegmentOmLink => |s| s.location.source_offset(),
+    OmAuditTrailRow => |s| s.source_offset(),
+    OmOperationStateJournalGroup => |s| s.frame.offset(),
+    OmOperationStateCounter => |s| s.frame.offset(),
+    OmRollForwardStateGroup => |s| s.frame.offset(),
+    OmOperationStateStatus => |s| s.source_offset(),
+    OmOperationStateSlotLane => |s| s.frame.offset(),
+    FeatureOperationRecord => |s| s.span.source_offset(),
+    FeatureUnlabeledOperationRecord => |s| s.source_offset(),
+    FeatureOperationBodyWrite => |s| s.frame.offset(),
+    FeatureOperationObjectReference => |s| s.frame.offset(),
+    FeatureOperationCommonFrame => |s| s.frame.offset(),
+    FeatureOperationTerminalFrame => |s| s.frame.offset(),
+    FeatureOperationStateJournalUse => |s| s.operation_source_offset,
+    FeatureSketchPointUse => |s| s.references[0].source_offset,
+    FeatureInputBlockIdentityGroup => |s| s.members[0].source_offset,
+    FeatureParameterUse => |s| s.bindings[0].source_offset,
+);
+
 impl ContainerNoted for StoreHeader {
     fn container_note(&self) -> (Cow<'_, str>, u64) {
         (
@@ -594,204 +336,78 @@ impl ContainerNoted for StoreHeader {
         )
     }
 }
-impl ContainerNoted for ExternalReference {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for ExternalReferenceRecord {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for MaterialTextureAsset {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
-impl ContainerNoted for MaterialTextureCatalogEntry {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.source_offset)
-    }
-}
 
-impl StreamNoted for ParasolidBlendSurfaceRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidBlendBoundRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidOffsetSurfaceRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidTrimmedCurveRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidSurfaceCurveRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidTermUseRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidSupportUvRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidChartRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidDeltasTransmitHeader {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, 0)
-    }
-}
-impl StreamNoted for ParasolidDeltasRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidGroupRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.origin.stream_ordinal(), self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidDeltasInstance {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidDeltasPartitionPrefix {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidDeltasSchema {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
+impl_stream_noted!(
+    ParasolidBlendSurfaceRecord,
+    ParasolidBlendBoundRecord,
+    ParasolidOffsetSurfaceRecord,
+    ParasolidTrimmedCurveRecord,
+    ParasolidSurfaceCurveRecord,
+    ParasolidTermUseRecord,
+    ParasolidSupportUvRecord,
+    ParasolidChartRecord,
+    ParasolidDeltasRecord,
+    ParasolidDeltasInstance,
+    ParasolidDeltasPartitionPrefix,
+    ParasolidDeltasSchema,
+    ParasolidDeltasMetadata,
+    ParasolidDeltasResidualSpan,
+    ParasolidAttributeDefinition,
+    ParasolidEntity51Record,
+    ParasolidEntity52IntegerRecord,
+    ParasolidEntity53DoubleRecord,
+    ParasolidEntity54StringRecord,
+    ParasolidEntityVectorRecord,
+    ParasolidEntity57AxisRecord,
+    ParasolidEntity58TagRecord,
+    ParasolidEntity62UnicodeRecord,
+    ParasolidEntity51StringUse,
+    ParasolidEntity51NumericUse,
+    ParasolidEntity51StructuredUse,
+    ParasolidTopologyAttributeListReference,
+    ParasolidIntersectionRecord,
+    ParasolidAttributeClassUse,
+    ParasolidTopologyAttributeClassUse,
+);
 
-impl StreamNoted for ParasolidDeltasMetadata {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
+impl_stream_noted!(
+    ParasolidDeltasTransmitHeader => |s| (s.stream_ordinal, 0),
+    ParasolidGroupRecord => |s| (s.origin.stream_ordinal(), s.inflated_offset),
+);
 
-impl StreamNoted for ParasolidDeltasResidualSpan {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
+fn note_container_parent_and_children<'a, P, I>(
+    parents: impl IntoIterator<Item = P>,
+    parent_tag: &'static str,
+    child_tag: &'static str,
+    a: &mut AnnotationBuilder,
+    mut extract: impl FnMut(P) -> (&'a str, u64, I),
+) -> Result<(), CodecError>
+where
+    I: IntoIterator<Item = (&'a str, u64)>,
+{
+    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
+    for parent in parents {
+        let (id, offset, children) = extract(parent);
+        note_record(
+            id,
+            &stream,
+            offset,
+            Exactness::ByteExact,
+            Some(parent_tag),
+            a,
+        )?;
+        for (child_id, child_offset) in children {
+            note_record(
+                child_id,
+                &stream,
+                child_offset,
+                Exactness::ByteExact,
+                Some(child_tag),
+                a,
+            )?;
+        }
     }
-}
-impl StreamNoted for ParasolidAttributeDefinition {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidEntity51Record {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidEntity52IntegerRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidEntity53DoubleRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidEntity54StringRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidEntityVectorRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidEntity57AxisRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidEntity58TagRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidEntity62UnicodeRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidEntity51StringUse {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidEntity51NumericUse {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidEntity51StructuredUse {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidTopologyAttributeListReference {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-
-impl StreamNoted for ParasolidIntersectionRecord {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidAttributeClassUse {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl StreamNoted for ParasolidTopologyAttributeClassUse {
-    fn stream_note(&self) -> (&str, u32, u64) {
-        (&self.id, self.stream_ordinal, self.inflated_offset)
-    }
-}
-impl ContainerNoted for FeatureSketchPointUse {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.references[0].source_offset)
-    }
-}
-impl ContainerNoted for FeatureInputBlockIdentityGroup {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.members[0].source_offset)
-    }
-}
-impl ContainerNoted for FeatureParameterUse {
-    fn container_note(&self) -> (Cow<'_, str>, u64) {
-        (Cow::Borrowed(&self.id), self.bindings[0].source_offset)
-    }
+    Ok(())
 }
 
 fn note_display_jt_display_jt_indices(
@@ -800,28 +416,19 @@ fn note_display_jt_display_jt_indices(
     _tag: Option<&'static str>,
     a: &mut AnnotationBuilder,
 ) -> Result<(), CodecError> {
-    let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-    for index in &m.display_jt.indices {
-        let key = native_key(&index.id)?;
-        a.note(
-            &key,
-            &annotation_stream,
-            index.source_offset,
-            Some("DISPLAY_JT_INDEX"),
-        );
-        a.exactness(key, Exactness::ByteExact);
-        for row in index.rows() {
-            let key = native_key(&row.id)?;
-            a.note(
-                &key,
-                &annotation_stream,
-                row.source_offset,
-                Some("DISPLAY_JT_INDEX_ROW"),
-            );
-            a.exactness(key, Exactness::ByteExact);
-        }
-    }
-    Ok(())
+    note_container_parent_and_children(
+        &m.display_jt.indices,
+        "DISPLAY_JT_INDEX",
+        "DISPLAY_JT_INDEX_ROW",
+        a,
+        |index| {
+            (
+                index.id.as_str(),
+                index.source_offset,
+                index.rows().map(|row| (row.id.as_str(), row.source_offset)),
+            )
+        },
+    )
 }
 
 fn note_display_jt_display_jt_documents(
@@ -830,31 +437,24 @@ fn note_display_jt_display_jt_documents(
     _tag: Option<&'static str>,
     a: &mut AnnotationBuilder,
 ) -> Result<(), CodecError> {
-    let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-    for document in m.display_jt.graph.documents() {
-        let key = native_key(&document.id)?;
-        a.note(
-            &key,
-            &annotation_stream,
-            document.source_offset,
-            Some("DISPLAY_JT_DOCUMENT"),
-        );
-        a.exactness(key, Exactness::ByteExact);
-        for entry in &document.toc_entries {
-            let key = native_key(&entry.id)?;
-            a.note(
-                &key,
-                &annotation_stream,
-                entry.source_offset,
-                Some("DISPLAY_JT_TOC_ENTRY"),
-            );
-            a.exactness(key, Exactness::ByteExact);
-        }
-    }
-    Ok(())
+    note_container_parent_and_children(
+        m.display_jt.graph.documents(),
+        "DISPLAY_JT_DOCUMENT",
+        "DISPLAY_JT_TOC_ENTRY",
+        a,
+        |document| {
+            (
+                document.id.as_str(),
+                document.source_offset,
+                document
+                    .toc_entries
+                    .iter()
+                    .map(|entry| (entry.id.as_str(), entry.source_offset)),
+            )
+        },
+    )
 }
 
-/// One row per native record family, note-bearing rows in emission order.
 pub(crate) const CATALOGUE: &[CatalogueRow] = &[
     CatalogueRow {
         arena: "display_jt_indices",
@@ -3767,7 +3367,6 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
     },
 ];
 
-/// Executable catalogue over the frozen NX family table.
 pub(super) const NATIVE_CATALOGUE: Catalogue<
     'static,
     NativeModel,
@@ -3791,7 +3390,7 @@ mod tests {
             |ctx| {
                 let root = cadmpeg_core::decode::View::over_retained(&bytes);
 
-                let scan = crate::decode::scan(ctx, root).unwrap();
+                let scan = crate::scan::scan(ctx, root).unwrap();
                 let xt_streams = crate::parasolid::xt_streams(&scan.streams);
                 let mut parsed = cadmpeg_parasolid::xt::graph::ParsedStreams::parse(
                     &xt_streams,

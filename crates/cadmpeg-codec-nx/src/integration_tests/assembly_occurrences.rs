@@ -7,9 +7,10 @@ use crate::test_support::nx_arena;
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, Storage};
+use cadmpeg_ir::products::{Occurrence, Storage};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::ExternalDocument;
 use serde_json::Value;
 
 use crate::loss::NxLossCode;
@@ -64,7 +65,6 @@ fn placement_with_translation(uuid: &str, translation: [f64; 3]) -> Vec<u8> {
     placement_with_rows(uuid, &rows)
 }
 
-/// The placement frame of the atoms of the first three matrix rows.
 fn placement_with_rows(uuid: &str, rows: &[u8]) -> Vec<u8> {
     let mut frame = crate::layout::assembly_placement_prefix::MAGIC_VALUE.to_vec();
     frame.extend(rows);
@@ -90,7 +90,6 @@ fn component_occurrences(result: &DecodeResult) -> Vec<&Occurrence> {
     result.ir().model.occurrences.iter().collect()
 }
 
-/// The document an occurrence's prototype names.
 fn prototype_document<'r>(
     result: &'r DecodeResult,
     occurrence: &Occurrence,
@@ -140,8 +139,6 @@ fn file_with_part(part: Vec<u8>) -> Vec<u8> {
 fn a_frame_rotation_within_the_limit_gives_a_rigid_occurrence() {
     const HALF: [u8; 4] = [0x50, 0, 0, 0];
     const MINUS_HALF: [u8; 4] = [0xd0, 0, 0, 0];
-    /// A made-up entry: the cosine of a twelfth of a turn, larger by about
-    /// `3e-5`.
     const COSINE: [u8; 4] = [0x50, 0x0b, 0xb6, 0xb6];
     let rows = [
         &COSINE[..],
@@ -232,8 +229,63 @@ fn part_without_length_expressions_emits_millimeter_placements_by_assumption() {
     ));
 }
 
-/// Placement frame with an identity rotation, a part reference, and the
-/// fourth-row weight atom.
+#[test]
+fn inch_part_emits_placements_scaled_to_millimeters() {
+    let mut part =
+        crate::test_support::test_om::global_variable_expressions(&[b"(Number [in]) p1: 1.0; "]);
+    part.extend(referenced_placement(2, [2.0, 0.0, 0.0], &[1]));
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", part),
+        (
+            "/Root/UG_PART/ExternalReferences",
+            external_children(&["a.prt"], &[]),
+        ),
+    ]);
+    let result = decode(file);
+
+    let occurrences = component_occurrences(&result);
+    assert_eq!(occurrences.len(), 1);
+    let x = occurrences[0].transform.unwrap().affine_rows()[0][3];
+    assert!((x - 50.8).abs() < 1e-9, "expected 50.8 mm, got {x}");
+    assert!(has_loss(
+        &result,
+        NxLossCode::AssemblyPlacementUnitFromExpressions
+    ));
+}
+
+#[test]
+fn mirrored_placement_frame_without_roster_records_a_loss() {
+    let mut part = crate::layout::assembly_placement_prefix::MAGIC_VALUE.to_vec();
+    // Row 0 has -1.0 (0x81) on the X axis -> determinant -1 (reflection).
+    part.extend([0x81, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    part.extend([0x3f, 0xf0, 2, 0x41, 0xff]);
+    append_fastload_string(&mut part, 3, " inherited");
+    append_fastload_string(&mut part, 3, "host.GenuineInt.1.0.2.3");
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
+    let result = decode(file);
+
+    assert!(component_occurrences(&result).is_empty());
+    assert!(
+        has_loss(&result, NxLossCode::AssemblyPlacementFrameUnresolved),
+        "expected AssemblyPlacementFrameUnresolved, got {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn non_positive_weight_placement_frame_records_a_loss() {
+    let part = referenced_placement(2, [2.0, 0.0, 0.0], &[0]);
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
+    let result = decode(file);
+
+    assert!(component_occurrences(&result).is_empty());
+    assert!(
+        has_loss(&result, NxLossCode::AssemblyPlacementFrameUnresolved),
+        "expected AssemblyPlacementFrameUnresolved, got {:?}",
+        result.report().losses
+    );
+}
+
 fn referenced_placement(reference: u8, translation: [f64; 3], weight: &[u8]) -> Vec<u8> {
     identified_placement(reference, translation, weight, "host.GenuineInt.1.0.2.3")
 }
@@ -263,7 +315,6 @@ fn identified_placement(
     frame
 }
 
-/// Roster with one use of `prototype` under `identity`.
 fn fastload_structure_with_one_use(identity: &str, prototype: &str) -> Vec<u8> {
     let mut bytes = vec![1, 2, 0x42, 0];
     bytes.extend([1, 2]);
@@ -282,8 +333,6 @@ fn fastload_structure_with_one_use(identity: &str, prototype: &str) -> Vec<u8> {
     structure
 }
 
-/// One roster-placed frame (part reference 4, `FRAME_UUID`, prototype `a`) and
-/// one frame that only the part-reference order can place (reference 6).
 fn roster_and_order_file(children: &[&str]) -> Vec<u8> {
     let mut part = identified_placement(4, [1.0, 0.0, 0.0], &[1], FRAME_UUID);
     part.extend(referenced_placement(6, [5.0, 0.0, 0.0], &[1]));
@@ -300,8 +349,6 @@ fn roster_and_order_file(children: &[&str]) -> Vec<u8> {
     ])
 }
 
-/// `EXTREFSTREAM` with one record of `O` entries: the owning part, then
-/// `children` in order.
 fn external_children(children: &[&str], restricting: &[usize]) -> Vec<u8> {
     let mut strings = vec!["asm.prt", "O", "dir", "RM", "R"];
     strings.extend(children);
@@ -527,10 +574,6 @@ fn unequal_placement_and_use_counts_withhold_the_uuid_group() {
     ));
 }
 
-/// A STEP twin occurrence: child filename, translation, and the sign of the
-/// child z axis along the assembly z axis. Its rotation turns about the child
-/// z axis or reverses it, and fixes the off-axis centres of the box, cover,
-/// plate, and window.
 struct StepUse {
     child: &'static str,
     translation: [f64; 3],
@@ -595,8 +638,6 @@ const STEP_USES: [StepUse; 36] = [
     step_use(WINDOW, [20.85, 16.6875, 88.875], 1.0),
 ];
 
-/// The centre of each child part, in the NX child frame and in the STEP twin's
-/// child frame. Fastener centres lie on the child z axis.
 fn child_centres(child: &str) -> ([f64; 3], [f64; 3]) {
     match child {
         NUT => ([0.0, 0.0, 1.6], [0.0, 0.0, 0.0]),
@@ -611,8 +652,6 @@ fn child_centres(child: &str) -> ([f64; 3], [f64; 3]) {
     }
 }
 
-/// The NX re-creation of the assembly mates its fasteners up to 0.05 mm and
-/// 0.006 rad away from the `SolidWorks` original.
 const MTC_CENTRE_TOLERANCE_MM: f64 = 0.06;
 const MTC_AXIS_TOLERANCE_RAD: f64 = 0.01;
 

@@ -29,7 +29,7 @@ fn malformed_compound_owner_retains_exact_physical_payload() {
         3,
         0,
         payload.clone(),
-        None,
+        crate::container::StreamPayload::Stored,
         &mut given_up,
     )
     .unwrap();

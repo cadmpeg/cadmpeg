@@ -4,13 +4,14 @@
 use std::io::Write;
 
 use cadmpeg_parasolid::test_support::parasolid::{
-    be16, be32, bridge, circle_carrier, coedge, cylinder_carrier, loop_head, plane_carrier,
-    world_point,
+    be16, be32, bridge, circle_carrier, coedge, cylinder_carrier, loop_head, world_point,
 };
+use cadmpeg_parasolid::test_support::transmit::transmit_prefix;
+use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
 
-const MARKER: [u8; 4] = [0x9e, 0x14, 0x01, 0x00];
+const MARKER: [u8; 6] = [0x14, 0x00, 0x06, 0x00, 0x08, 0x00];
 const MAGIC: [u8; 8] = [0xc2, 0xbc, 0x92, 0x8f, 0x99, 0x6e, 0x00, 0x00];
 
 fn swap_name(name: &str) -> Vec<u8> {
@@ -60,18 +61,7 @@ fn make_directory_entry(type_id: u32, size: u32, name: &str) -> std::io::Result<
 }
 
 fn parasolid_payload(description: &str, schema: &str) -> std::io::Result<Vec<u8>> {
-    let mut b = Vec::new();
-    b.extend_from_slice(&[b'P', b'S', 0x00, 0x00]);
-    b.extend_from_slice(
-        &u16::try_from(description.len())
-            .map_err(|_| std::io::Error::other("description length fits u16"))?
-            .to_be_bytes(),
-    );
-    b.extend_from_slice(description.as_bytes());
-    b.extend_from_slice(&[0x00, 0x00]);
-    b.push(u8::try_from(schema.len()).map_err(|_| std::io::Error::other("schema length fits u8"))?);
-    b.extend_from_slice(schema.as_bytes());
-    Ok(b)
+    Ok(transmit_prefix(description.as_bytes(), schema.as_bytes()))
 }
 
 pub fn outer_header() -> Vec<u8> {
@@ -105,28 +95,48 @@ pub fn vertex_use(attr: u16, point_attr: u16) -> Vec<u8> {
 }
 
 pub fn triangle_body() -> Vec<u8> {
-    let mut b = Vec::new();
-    b.extend(plane_carrier(
-        100,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
-    b.extend(bridge(10, 20, 100));
-    b.extend(loop_head(20, 30, 10));
-    b.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    b.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    b.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    b.extend(edge_use(40, 0));
-    b.extend(edge_use(41, 0));
-    b.extend(edge_use(42, 0));
-    b.extend(vertex_use(50, 60));
-    b.extend(vertex_use(51, 61));
-    b.extend(vertex_use(52, 62));
-    b.extend(world_point(60, [0.0, 0.0, 0.0]));
-    b.extend(world_point(61, [1.0, 0.0, 0.0]));
-    b.extend(world_point(62, [0.0, 1.0, 0.0]));
-    b
+    let mut nodes = XtNodes::new();
+    nodes
+        .body(900, 3, 901, 902)
+        .region(902, 900, 901, (1, 1), b'S')
+        .shell(901, 900, 902, 10)
+        .face(10, 901, 20, 100, true, (1, 1), 1)
+        .loop_(20, 30, 10, 1);
+    for i in 0..3 {
+        nodes.fin(
+            30 + i,
+            20,
+            30 + (i + 1) % 3,
+            30 + (i + 2) % 3,
+            50 + i,
+            1,
+            40 + i,
+            true,
+        );
+    }
+    for i in 0..3 {
+        nodes.edge(40 + i, 30 + i, 70 + i);
+    }
+    for i in 0..3 {
+        nodes.vertex(50 + i, 30 + i, 60 + i);
+    }
+    nodes
+        .point(60, [0.0, 0.0, 0.0])
+        .point(61, [1.0, 0.0, 0.0])
+        .point(62, [0.0, 1.0, 0.0])
+        .plane(100, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .line(70, [0.0, 1.0, 0.0], [0.0, -1.0, 0.0])
+        .line(71, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+        .line(
+            72,
+            [1.0, 0.0, 0.0],
+            [
+                -std::f64::consts::FRAC_1_SQRT_2,
+                std::f64::consts::FRAC_1_SQRT_2,
+                0.0,
+            ],
+        );
+    nodes.stream_body()
 }
 
 pub fn closed_cylinder_body() -> Vec<u8> {
@@ -203,7 +213,10 @@ pub fn synthetic_sldprt() -> std::io::Result<Vec<u8>> {
     f.extend_from_slice(&make_block(
         0x20,
         "Contents/Config-0-Partition",
-        &parasolid_payload("partition body", "SCH_SW_33103_11000")?,
+        &parasolid_payload(
+            ": TRANSMIT FILE (partition) created by modeller version 3501251",
+            "SCH_3501251_35102_13006",
+        )?,
     )?);
     f.extend_from_slice(&make_cache_cell(90, "Contents/DisplayLists")?);
     f.extend_from_slice(&make_directory_entry(0x30, 2, "[Content_Types].xml")?);
@@ -215,7 +228,11 @@ pub fn sldprt_with_body(body: &[u8]) -> std::io::Result<Vec<u8>> {
     f.extend_from_slice(&make_block(
         0x20,
         "Contents/Config-0-Partition",
-        &parasolid_with_body("partition body", "SCH_SW_33103_11000", body)?,
+        &parasolid_with_body(
+            ": TRANSMIT FILE (partition) created by modeller version 3501251",
+            "SCH_3501251_35102_13006",
+            body,
+        )?,
     )?);
     Ok(f)
 }

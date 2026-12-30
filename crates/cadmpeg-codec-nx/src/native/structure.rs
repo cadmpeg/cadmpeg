@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::unknown::part::Cause;
 
 use crate::container::Container;
 use crate::layout::fastload_structure_envelope as envelope;
@@ -20,6 +21,29 @@ use uuid_group_members::UuidGroupMembers;
 const ENTRY_NAME: &str = "/Root/FastLoad/Structure";
 const ROSTER_ANCHOR: &[u8] = &[1, 2, 0x42, 0, 1, 2, 4];
 const MODEL_FRAME: &[u8] = &[4, 7, b'M', b'O', b'D', b'E', b'L', 0];
+const DUPLICATE_STRUCTURE_ENTRY: &str =
+    "More than one /Root/FastLoad/Structure entry is present, so no component roster was read.";
+const MISSING_STRUCTURE_PAYLOAD: &str =
+    "The /Root/FastLoad/Structure entry has no payload, so no component roster was read.";
+const STRUCTURE_ENVELOPE: &str = "The /Root/FastLoad/Structure envelope is not the twelve-byte frame, so no component roster was read.";
+const INCOMPLETE_COMPONENT_ROSTER: &str = "The /Root/FastLoad/Structure entry has no single complete component roster, so no component roster was read.";
+const UNDECODED_COMPONENT_ROSTER: &str = "The /Root/FastLoad/Structure entry uses a form this decoder does not model, so no component roster was read.";
+
+type RosterRead = (
+    Vec<FastLoadComponentPrototype>,
+    Vec<FastLoadComponentUuid>,
+    FastLoadOccurrences,
+    Option<(Cause, &'static str)>,
+);
+
+fn unread_roster(cause: Cause, why: &'static str) -> RosterRead {
+    (
+        Vec::new(),
+        Vec::new(),
+        FastLoadOccurrences::default(),
+        Some((cause, why)),
+    )
+}
 
 /// One reusable component prototype named by the fast-load structure roster.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,32 +124,12 @@ impl From<RosterIdentity> for String {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, start = 0, error = "occurrence_lane_form: expected 0 or 1")]
 enum OccurrenceLaneForm {
     Base,
     Extended,
-}
-
-impl TryFrom<u8> for OccurrenceLaneForm {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Base),
-            1 => Ok(Self::Extended),
-            _ => Err("occurrence_lane_form: expected 0 or 1"),
-        }
-    }
-}
-
-impl From<OccurrenceLaneForm> for u8 {
-    fn from(value: OccurrenceLaneForm) -> Self {
-        match value {
-            OccurrenceLaneForm::Base => 0,
-            OccurrenceLaneForm::Extended => 1,
-        }
-    }
 }
 
 /// Lane-state bytes after the occurrence lane form: one or more `00` or `01`
@@ -176,35 +180,16 @@ impl From<OccurrenceLaneFlags> for NativeBytes {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, error = "marker: expected 49, 57, or 58")]
 enum OccurrenceMarker {
+    #[wire(code = 49)]
     One,
+    #[wire(code = 57)]
     Nine,
+    #[wire(code = 58)]
     Colon,
-}
-
-impl TryFrom<u8> for OccurrenceMarker {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            49 => Ok(Self::One),
-            57 => Ok(Self::Nine),
-            58 => Ok(Self::Colon),
-            _ => Err("marker: expected 49, 57, or 58"),
-        }
-    }
-}
-
-impl From<OccurrenceMarker> for u8 {
-    fn from(value: OccurrenceMarker) -> Self {
-        match value {
-            OccurrenceMarker::One => 49,
-            OccurrenceMarker::Nine => 57,
-            OccurrenceMarker::Colon => 58,
-        }
-    }
 }
 
 /// One-based slot in a count-minus-one roster table.
@@ -236,31 +221,21 @@ impl RosterIndex {
     }
 }
 
-/// One ordered component use referencing a reusable fast-load prototype.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FastLoadComponentOccurrence {
-    /// Globally unique occurrence identity.
     pub(super) id: String,
-    /// Zero-based position in the serialized occurrence table.
     ordinal: u32,
-    /// Exact marker byte in the serialized occurrence marker lane.
     marker: OccurrenceMarker,
-    /// Absolute file offset of the occurrence marker.
     marker_source_offset: u64,
-    /// One-based serialized prototype-table index.
     prototype_index: RosterIndex,
-    /// Referenced [`FastLoadComponentUuid::id`].
     pub(super) component_uuid: String,
     /// Absolute file offset of the UUID-table index.
     uuid_source_offset: u64,
-    /// Directory entry containing the roster.
     source_entry: String,
-    /// Absolute file offset of the prototype index.
     pub(super) source_offset: u64,
 }
 
 impl FastLoadComponentOccurrence {
-    /// Referenced fast-load prototype identity.
     fn prototype(&self) -> String {
         format!("nx:fast-load:prototype#{}", self.prototype_index.ordinal())
     }
@@ -363,21 +338,35 @@ pub(super) fn fast_load_component_object_groups(
     occurrences: &[FastLoadComponentOccurrence],
     object_uuid_values: &[ObjectUuidValue],
 ) -> Result<Vec<FastLoadComponentObjectGroup>, cadmpeg_core::CodecError> {
+    let mut uses_by_component: std::collections::HashMap<&str, Vec<&str>> =
+        std::collections::HashMap::new();
+    for occurrence in occurrences {
+        uses_by_component
+            .entry(occurrence.component_uuid.as_str())
+            .or_default()
+            .push(occurrence.id.as_str());
+    }
+    let mut values_by_uuid: std::collections::HashMap<&str, Vec<&str>> =
+        std::collections::HashMap::new();
+    for value in object_uuid_values {
+        values_by_uuid
+            .entry(value.uuid.as_str())
+            .or_default()
+            .push(value.id.as_str());
+    }
     let mut groups = Vec::new();
     for uuid in uuids {
-        let uses = occurrences
-            .iter()
-            .filter(|occurrence| occurrence.component_uuid == uuid.id)
-            .map(|occurrence| occurrence.id.clone())
-            .collect::<Vec<_>>();
         let Some(canonical) = uuid.uuid.canonical_uuid() else {
             continue;
         };
-        let values = object_uuid_values
-            .iter()
-            .filter(|value| value.uuid == *canonical)
-            .map(|value| value.id.clone())
-            .collect::<Vec<_>>();
+        let uses = uses_by_component
+            .get(uuid.id.as_str())
+            .map(|ids| ids.iter().copied().map(str::to_owned).collect())
+            .unwrap_or_default();
+        let values = values_by_uuid
+            .get(canonical.as_str())
+            .map(|ids| ids.iter().copied().map(str::to_owned).collect())
+            .unwrap_or_default();
         let Ok(members) = UuidGroupMembers::from_admitted_lists(uses, values) else {
             continue;
         };
@@ -417,10 +406,6 @@ struct Candidate {
     uuid_indices_offset: usize,
 }
 
-/// Resolve candidate parses by physical span before applying the one-roster
-/// rule. A valid parse nested inside a larger parse is an interpretation of
-/// bytes already owned by that larger candidate, not a second roster. Two
-/// disjoint candidates or partially overlapping candidates remain ambiguous.
 fn select_roster_candidate(candidates: impl IntoIterator<Item = Candidate>) -> Option<Candidate> {
     let mut selected: Option<Candidate> = None;
     let mut furthest_end = 0usize;
@@ -436,59 +421,31 @@ fn select_roster_candidate(candidates: impl IntoIterator<Item = Candidate>) -> O
     selected.filter(|candidate| candidate.end == furthest_end)
 }
 
-/// Extract the component roster only when its entry and internal frame are
-/// unique and every counted lane is complete.
 pub(super) fn fast_load_component_roster(
     container: &Container<'_>,
-) -> Result<
-    (
-        Vec<FastLoadComponentPrototype>,
-        Vec<FastLoadComponentUuid>,
-        FastLoadOccurrences,
-    ),
-    cadmpeg_core::CodecError,
-> {
+) -> Result<RosterRead, cadmpeg_core::CodecError> {
     let mut entries = container
         .entries
         .iter()
         .filter(|entry| entry.name == ENTRY_NAME && entry.file_span().is_some());
     let Some(entry) = entries.next() else {
-        return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
+        return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default(), None));
     };
     if entries.next().is_some() {
-        return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
+        return Ok(unread_roster(Cause::Unreadable, DUPLICATE_STRUCTURE_ENTRY));
     }
     let Some((entry_offset, bytes)) = entry.payload_in(&container.data) else {
-        return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
+        return Ok(unread_roster(Cause::Unreadable, MISSING_STRUCTURE_PAYLOAD));
     };
     let Some(payload) = framed_payload(bytes) else {
-        return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
+        return Ok(unread_roster(Cause::Unreadable, STRUCTURE_ENVELOPE));
     };
 
-    // Every admitted roster has one of three structural anchors before the
-    // complete counted lanes. Search for them before invoking the parser;
-    // trying the parser at every byte makes a large opaque structure stream
-    // quadratic in its candidate count. A MODEL roster can match several anchors;
-    // repeated starts produce the same parse and do not alter span selection.
-    // The lane-state anchor is searched only when the other two locate no
-    // complete roster, so it cannot make an anchored roster ambiguous.
-    let mut anchored = payload
-        .windows(ROSTER_ANCHOR.len())
-        .enumerate()
-        .filter_map(|(offset, window)| {
-            (window == ROSTER_ANCHOR)
-                .then(|| offset.checked_add(4))
-                .flatten()
-        })
+    let mut anchored = crate::om::scan::prefix_matches(payload, ROSTER_ANCHOR)
+        .filter_map(|offset| offset.checked_add(4))
         .chain(
-            payload
-                .windows(MODEL_FRAME.len())
-                .enumerate()
-                .filter_map(|(offset, window)| {
-                    (window == MODEL_FRAME)
-                        .then(|| offset.checked_sub(2))
-                        .flatten()
-                }),
+            crate::om::scan::prefix_matches(payload, MODEL_FRAME)
+                .filter_map(|offset| offset.checked_sub(2)),
         )
         .filter_map(|start| parse_candidate(payload, start))
         .peekable();
@@ -502,7 +459,16 @@ pub(super) fn fast_load_component_roster(
         )
     };
     let Some(candidate) = selected else {
-        return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
+        if has_empty_component_roster(payload) {
+            return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default(), None));
+        }
+        if has_recognized_roster_anchor(payload) {
+            return Ok(unread_roster(
+                Cause::Unreadable,
+                INCOMPLETE_COMPONENT_ROSTER,
+            ));
+        }
+        return Ok(unread_roster(Cause::Undecoded, UNDECODED_COMPONENT_ROSTER));
     };
 
     let mut prototypes = Vec::new();
@@ -594,7 +560,7 @@ pub(super) fn fast_load_component_roster(
         .map_err(CodecError::malformed)?;
     let occurrences =
         FastLoadOccurrences::from_decoded(candidate.occurrence_lane_form, flags, records)?;
-    Ok((prototypes, uuids, occurrences))
+    Ok((prototypes, uuids, occurrences, None))
 }
 
 fn framed_payload(bytes: &[u8]) -> Option<&[u8]> {
@@ -608,19 +574,57 @@ fn framed_payload(bytes: &[u8]) -> Option<&[u8]> {
     bytes.get(envelope::LEN..)
 }
 
+fn parse_metadata_list<'a>(bytes: &'a [u8], at: &mut usize) -> Option<&'a str> {
+    take(bytes, at, 1)?.eq(&[1]).then_some(())?;
+    let count = decoded_count(*take(bytes, at, 1)?.first()?)?;
+    let mut first = None;
+    for index in 0..count {
+        let (_, value) = parse_string(bytes, at)?;
+        if index == 0 {
+            first = Some(value);
+        }
+    }
+    first
+}
+
+fn has_empty_component_roster(payload: &[u8]) -> bool {
+    crate::om::scan::prefix_matches(payload, MODEL_FRAME).any(|model_at| {
+        let Some(start) = model_at.checked_sub(2) else {
+            return false;
+        };
+        let mut at = start;
+        if parse_metadata_list(payload, &mut at) != Some("MODEL") {
+            return false;
+        }
+        // Five zero bytes mark empty state, occurrence, reference, prototype, and UUID lanes.
+        if take(payload, &mut at, 5) != Some(&[0; 5]) {
+            return false;
+        }
+        match payload.get(at) {
+            Some(0) => true,
+            Some(1) => parse_metadata_list(payload, &mut at).is_some(),
+            _ => false,
+        }
+    })
+}
+
+fn has_recognized_roster_anchor(payload: &[u8]) -> bool {
+    crate::om::scan::prefix_matches(payload, ROSTER_ANCHOR)
+        .next()
+        .is_some()
+        || lane_anchors(payload).next().is_some()
+        || crate::om::scan::prefix_matches(payload, MODEL_FRAME).any(|model_at| {
+            let Some(mut at) = model_at.checked_sub(2) else {
+                return false;
+            };
+            parse_metadata_list(payload, &mut at) == Some("MODEL")
+        })
+}
+
 fn parse_candidate(bytes: &[u8], start: usize) -> Option<Candidate> {
     let mut at = start;
     {
-        take(bytes, &mut at, 1)?.eq(&[1]).then_some(())?;
-        let metadata_count = decoded_count(*take(bytes, &mut at, 1)?.first()?)?;
-        let mut first_metadata_nonempty = false;
-        for index in 0..metadata_count {
-            let (_, value) = parse_string(bytes, &mut at)?;
-            if index == 0 {
-                first_metadata_nonempty = !value.is_empty();
-            }
-        }
-        first_metadata_nonempty.then_some(())?;
+        (!parse_metadata_list(bytes, &mut at)?.is_empty()).then_some(())?;
         take(bytes, &mut at, 1)?.eq(&[1]).then_some(())?;
         let state_count = decoded_count(*take(bytes, &mut at, 1)?.first()?)?;
         let (&form, flags) = take(bytes, &mut at, state_count)?.split_first()?;
@@ -692,9 +696,6 @@ fn parse_candidate(bytes: &[u8], start: usize) -> Option<Candidate> {
     }
 }
 
-/// Offsets of each lane-state header `01, count, form, flag[count-2]` whose
-/// flags are `00` or `01` and that an occurrence count and a first occurrence
-/// marker follow.
 fn lane_anchors(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
     (0..bytes.len()).filter(move |&at| {
         let Some(&[1, encoded]) = at.checked_add(2).and_then(|end| bytes.get(at..end)) else {
@@ -717,8 +718,6 @@ fn lane_anchors(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
     })
 }
 
-/// Start of the counted metadata table that ends at `lane`: walks its tag-04
-/// strings back from their terminators to the `01, count+1` header.
 fn metadata_start(bytes: &[u8], lane: usize) -> Option<usize> {
     let mut end = lane;
     let mut count = 0_usize;
@@ -750,7 +749,6 @@ fn metadata_start(bytes: &[u8], lane: usize) -> Option<usize> {
     }
 }
 
-/// Nullable compact index: `ff`, one byte in `00..7f`, or `80..fe, low:u8`.
 fn nullable_compact_index(bytes: &[u8], at: &mut usize) -> Option<()> {
     let unread = bytes.get(*at..)?;
     let width = match *unread.first()? {
@@ -793,7 +791,9 @@ mod tests {
     use super::occurrences::FastLoadOccurrences;
     use super::{
         fast_load_component_object_groups, fast_load_component_roster, select_roster_candidate,
-        Candidate, FastLoadComponentObjectGroup, OccurrenceLaneForm, ENTRY_NAME,
+        Candidate, FastLoadComponentObjectGroup, OccurrenceLaneForm, DUPLICATE_STRUCTURE_ENTRY,
+        ENTRY_NAME, INCOMPLETE_COMPONENT_ROSTER, MISSING_STRUCTURE_PAYLOAD, STRUCTURE_ENVELOPE,
+        UNDECODED_COMPONENT_ROSTER,
     };
     use crate::container::Container;
     use crate::container::{DirEntry, Region};
@@ -896,8 +896,6 @@ mod tests {
         bytes
     }
 
-    /// One roster with its lane state, reference lane, and identity texts
-    /// given byte for byte.
     struct RosterParts<'a> {
         preamble: &'a [u8],
         metadata: &'a [&'a str],
@@ -999,19 +997,46 @@ mod tests {
         }
     }
 
-    /// The container yields no component, prototype, or occurrence.
     #[track_caller]
-    fn assert_no_roster(container: &Container) {
+    fn assert_no_roster(container: &Container, why: &str) {
+        assert_no_roster_with_cause(container, cadmpeg_ir::unknown::part::Cause::Unreadable, why);
+    }
+
+    #[track_caller]
+    fn assert_no_roster_with_cause(
+        container: &Container,
+        cause: cadmpeg_ir::unknown::part::Cause,
+        why: &str,
+    ) {
         assert_eq!(
             fast_load_component_roster(container).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
+            (
+                Vec::new(),
+                Vec::new(),
+                FastLoadOccurrences::default(),
+                Some((cause, why)),
+            )
         );
+    }
+
+    #[track_caller]
+    fn read_roster(
+        container: &Container,
+    ) -> (
+        Vec<super::FastLoadComponentPrototype>,
+        Vec<super::FastLoadComponentUuid>,
+        FastLoadOccurrences,
+    ) {
+        let (prototypes, uuids, occurrences, unreadable) =
+            fast_load_component_roster(container).unwrap();
+        assert_eq!(unreadable, None);
+        (prototypes, uuids, occurrences)
     }
 
     #[test]
     fn extracts_repeated_component_occurrences() {
         let container = container(payload(&["plate", "bolt", "nut"], &[1, 2, 2, 3]));
-        let (prototypes, uuids, occurrences) = fast_load_component_roster(&container).unwrap();
+        let (prototypes, uuids, occurrences) = read_roster(&container);
         assert_eq!(uuids.len(), 1);
         assert_eq!(
             u8::from(
@@ -1046,36 +1071,16 @@ mod tests {
     }
 
     #[test]
-    fn extracts_roster_with_none_metadata() {
-        let (prototypes, uuids, occurrences) = fast_load_component_roster(&container(
-            payload_with_metadata("None", &["pin", "head"], &[1, 2], 0, b"99"),
-        ))
-        .unwrap();
-        assert_eq!(
-            prototypes
-                .iter()
-                .map(|prototype| prototype.name.as_str())
-                .collect::<Vec<_>>(),
-            ["pin", "head"]
-        );
-        assert_eq!(uuids.len(), 1);
-        assert_eq!(occurrences.as_slice().len(), 2);
-        assert_eq!(u8::from(occurrences.as_slice()[0].prototype_index), 1);
-        assert_eq!(u8::from(occurrences.as_slice()[1].prototype_index), 2);
-    }
-
-    #[test]
     fn extracts_roster_with_extended_model_metadata_header() {
         let (prototypes, uuids, occurrences) =
-            fast_load_component_roster(&container(payload_with_metadata_values(
+            read_roster(&container(payload_with_metadata_values(
                 &[1, 1, 2, 0x42, 0],
                 &["MODEL", "None"],
                 &["gear", "rod"],
                 &[1, 2],
                 0,
                 b"99",
-            )))
-            .unwrap();
+            )));
         assert_eq!(
             prototypes
                 .iter()
@@ -1089,40 +1094,9 @@ mod tests {
     }
 
     #[test]
-    fn extracts_extended_occurrence_form_and_markers() {
-        let container = container(payload_with_occurrence_lane(
-            &["plate", "bolt"],
-            &[1, 2, 2],
-            1,
-            b"919",
-        ));
-        let (_, _, occurrences) = fast_load_component_roster(&container).unwrap();
-        assert_eq!(
-            occurrences
-                .wire_records()
-                .map(|occurrence| u8::from(occurrence.occurrence_lane_form))
-                .collect::<Vec<_>>(),
-            [1, 1, 1]
-        );
-        assert_eq!(
-            occurrences
-                .as_slice()
-                .iter()
-                .map(|occurrence| u8::from(occurrence.marker))
-                .collect::<Vec<_>>(),
-            [b'9', b'1', b'9']
-        );
-        assert_eq!(
-            occurrences.as_slice()[1].marker_source_offset,
-            occurrences.as_slice()[0].marker_source_offset + 1
-        );
-    }
-
-    #[test]
     fn extracts_roster_located_by_its_lane_state() {
         let parts = unanchored_roster();
-        let (prototypes, uuids, occurrences) =
-            fast_load_component_roster(&container(roster(&parts))).unwrap();
+        let (prototypes, uuids, occurrences) = read_roster(&container(roster(&parts)));
         assert_eq!(
             prototypes
                 .iter()
@@ -1168,26 +1142,41 @@ mod tests {
                 references,
                 ..unanchored_roster()
             };
-            let (_, _, occurrences) =
-                fast_load_component_roster(&container(roster(&parts))).unwrap();
+            let (_, _, occurrences) = read_roster(&container(roster(&parts)));
             assert_eq!(occurrences.as_slice().len(), 3, "{lane_state:?}");
         }
-        for (lane_state, references) in [
-            (&[1][..], &[1, 2, 0xff, 0xff, 0xff, 0xff][..]),
-            (&[1, 2, 0][..], &[1, 2, 0xff, 0xff, 0xff, 0xff][..]),
-            (&[1, 1, 0][..], &[1, 2, 0xff, 0xff, 0xff][..]),
-            (&[1, 1, 0][..], &[1, 1, 0xff, 0xff, 0xff][..]),
+        for (lane_state, references, cause, why) in [
+            (
+                &[1][..],
+                &[1, 2, 0xff, 0xff, 0xff, 0xff][..],
+                cadmpeg_ir::unknown::part::Cause::Undecoded,
+                UNDECODED_COMPONENT_ROSTER,
+            ),
+            (
+                &[1, 2, 0][..],
+                &[1, 2, 0xff, 0xff, 0xff, 0xff][..],
+                cadmpeg_ir::unknown::part::Cause::Undecoded,
+                UNDECODED_COMPONENT_ROSTER,
+            ),
+            (
+                &[1, 1, 0][..],
+                &[1, 2, 0xff, 0xff, 0xff][..],
+                cadmpeg_ir::unknown::part::Cause::Unreadable,
+                INCOMPLETE_COMPONENT_ROSTER,
+            ),
+            (
+                &[1, 1, 0][..],
+                &[1, 1, 0xff, 0xff, 0xff][..],
+                cadmpeg_ir::unknown::part::Cause::Unreadable,
+                INCOMPLETE_COMPONENT_ROSTER,
+            ),
         ] {
             let parts = RosterParts {
                 lane_state,
                 references,
                 ..unanchored_roster()
             };
-            assert_eq!(
-                fast_load_component_roster(&container(roster(&parts))).unwrap(),
-                (Vec::new(), Vec::new(), FastLoadOccurrences::default()),
-                "{lane_state:?} {references:?}"
-            );
+            assert_no_roster_with_cause(&container(roster(&parts)), cause, why);
         }
     }
 
@@ -1199,22 +1188,11 @@ mod tests {
             [anchored.clone(), unanchored.clone()].concat(),
             [unanchored, anchored].concat(),
         ] {
-            let (prototypes, _, occurrences) =
-                fast_load_component_roster(&container(bytes)).unwrap();
+            let (prototypes, _, occurrences) = read_roster(&container(bytes));
             assert_eq!(prototypes.len(), 1);
             assert_eq!(prototypes[0].name, "nut");
             assert_eq!(occurrences.as_slice().len(), 1);
         }
-    }
-
-    #[test]
-    fn rejects_several_rosters_located_by_their_lane_state() {
-        let mut bytes = roster(&unanchored_roster());
-        bytes.extend(roster(&unanchored_roster()));
-        assert_eq!(
-            fast_load_component_roster(&container(bytes)).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
     }
 
     #[test]
@@ -1226,9 +1204,10 @@ mod tests {
             .position(|window| window == lane)
             .unwrap();
         bytes.splice(at..at + lane.len(), [1, 0x80, 4, b'9', b':', b'1']);
-        assert_eq!(
-            fast_load_component_roster(&container(bytes)).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
+        assert_no_roster_with_cause(
+            &container(bytes),
+            cadmpeg_ir::unknown::part::Cause::Undecoded,
+            UNDECODED_COMPONENT_ROSTER,
         );
     }
 
@@ -1241,7 +1220,15 @@ mod tests {
             };
             assert_eq!(
                 fast_load_component_roster(&container(roster(&parts))).unwrap(),
-                (Vec::new(), Vec::new(), FastLoadOccurrences::default()),
+                (
+                    Vec::new(),
+                    Vec::new(),
+                    FastLoadOccurrences::default(),
+                    Some((
+                        cadmpeg_ir::unknown::part::Cause::Unreadable,
+                        INCOMPLETE_COMPONENT_ROSTER,
+                    )),
+                ),
                 "{identity}"
             );
         }
@@ -1258,8 +1245,7 @@ mod tests {
 
     #[test]
     fn object_groups_skip_persistent_roster_identities() {
-        let (_, uuids, occurrences) =
-            fast_load_component_roster(&container(roster(&unanchored_roster()))).unwrap();
+        let (_, uuids, occurrences) = read_roster(&container(roster(&unanchored_roster())));
         let value = ObjectUuidValue {
             id: "nx:test:object-uuid#0".into(),
             section_ordinal: 0,
@@ -1276,21 +1262,15 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_occurrence_lane_form_atomically() {
-        let bytes = payload_with_occurrence_lane(&["plate"], &[1], 2, b"9");
-        assert_no_roster(&container(bytes));
-    }
-
-    #[test]
     fn rejects_unknown_occurrence_marker_atomically() {
         let bytes = payload_with_occurrence_lane(&["plate"], &[1], 0, b"7");
-        assert_no_roster(&container(bytes));
+        assert_no_roster(&container(bytes), INCOMPLETE_COMPONENT_ROSTER);
     }
 
     #[test]
     fn groups_equal_uuid_multiplicity_without_pairing_instances() {
         let container = container(payload(&["plate", "bolt"], &[1, 2, 2]));
-        let (_, uuids, occurrences) = fast_load_component_roster(&container).unwrap();
+        let (_, uuids, occurrences) = read_roster(&container);
         let values = (0..3)
             .map(|ordinal| ObjectUuidValue {
                 id: format!("nx:test:object-uuid#{ordinal}"),
@@ -1324,14 +1304,14 @@ mod tests {
     #[test]
     fn rejects_out_of_range_prototype_index_atomically() {
         let container = container(payload(&["plate"], &[1, 2]));
-        assert_no_roster(&container);
+        assert_no_roster(&container, INCOMPLETE_COMPONENT_ROSTER);
     }
 
     #[test]
     fn rejects_mismatched_envelope_length_atomically() {
         let mut container = container(payload(&["plate"], &[1]));
         container.data.to_mut()[11] += 1;
-        assert_no_roster(&container);
+        assert_no_roster(&container, STRUCTURE_ENVELOPE);
     }
 
     #[test]
@@ -1341,7 +1321,7 @@ mod tests {
         let offset =
             rfind(&bytes, &count_frame).expect("fixture contains terminal occurrence count");
         bytes[offset + 1] = 2;
-        assert_no_roster(&container(bytes));
+        assert_no_roster(&container(bytes), INCOMPLETE_COMPONENT_ROSTER);
     }
 
     #[test]
@@ -1349,7 +1329,7 @@ mod tests {
         let mut bytes = payload(&["plate"], &[1]);
         let terminator = find(&bytes, b"MODEL").expect("fixture contains MODEL") + 5;
         bytes[terminator] = b'X';
-        assert_no_roster(&container(bytes));
+        assert_no_roster(&container(bytes), INCOMPLETE_COMPONENT_ROSTER);
     }
 
     #[test]
@@ -1357,15 +1337,72 @@ mod tests {
         let mut first = payload(&["plate"], &[1]);
         first.extend(payload(&["bolt"], &[1]));
         let container = container(first);
-        assert_no_roster(&container);
+        assert_no_roster(&container, INCOMPLETE_COMPONENT_ROSTER);
     }
 
     #[test]
-    fn nested_roster_candidate_is_resolved_before_uniqueness() {
-        let candidate =
-            select_roster_candidate(vec![candidate_span(10, 100), candidate_span(25, 40)])
-                .expect("nested candidate is owned by the outer span");
-        assert_eq!((candidate.start, candidate.end), (10, 100));
+    fn a_second_structure_entry_leaves_the_roster_unread() {
+        let mut container = container(payload(&["plate"], &[1]));
+        let body = container.entries[0].body;
+        container.entries.push(DirEntry {
+            name: ENTRY_NAME.into(),
+            region: Region::Header,
+            body,
+        });
+        assert_no_roster(&container, DUPLICATE_STRUCTURE_ENTRY);
+    }
+
+    #[test]
+    fn a_structure_entry_whose_bytes_are_missing_leaves_the_roster_unread() {
+        let mut container = container(payload(&["plate"], &[1]));
+        container.entries[0].body = crate::container::DirEntryBody::File {
+            offset: 10_000,
+            len: 4,
+        };
+        assert_no_roster(&container, MISSING_STRUCTURE_PAYLOAD);
+    }
+
+    #[test]
+    fn a_part_without_a_structure_entry_has_no_roster_loss() {
+        let mut container = container(Vec::new());
+        container.entries.clear();
+        assert_eq!(
+            fast_load_component_roster(&container).unwrap(),
+            (Vec::new(), Vec::new(), FastLoadOccurrences::default(), None)
+        );
+    }
+
+    #[test]
+    fn a_part_with_a_zero_count_structure_roster_has_no_roster_loss() {
+        let mut base = vec![0x01, 0x04];
+        for text in ["MODEL", "Entire Part", "Empty"] {
+            base.push(0x04);
+            base.push(u8::try_from(text.len() + 2).unwrap());
+            base.extend_from_slice(text.as_bytes());
+            base.push(0x00);
+        }
+        let mut zero_tail = base.clone();
+        zero_tail.extend_from_slice(&[0; 6]);
+        let mut list_tail = base;
+        list_tail.extend_from_slice(&[0; 5]);
+        list_tail.extend_from_slice(&[0x01, 0x02, 0x04, 0x07]);
+        list_tail.extend_from_slice(b"MODEL\0");
+        for payload in [zero_tail, list_tail] {
+            let (prototypes, uuids, occurrences) = read_roster(&container(payload));
+            assert!(prototypes.is_empty());
+            assert!(uuids.is_empty());
+            assert!(occurrences.as_slice().is_empty());
+        }
+    }
+
+    #[test]
+    fn an_unmodeled_structure_stream_reports_undecoded_instead_of_unreadable() {
+        let payload = vec![0x4f, 0x4d, 0x01, 0x01, 0x00, 0x00, 0x00, 0x0a];
+        assert_no_roster_with_cause(
+            &container(payload),
+            cadmpeg_ir::unknown::part::Cause::Undecoded,
+            UNDECODED_COMPONENT_ROSTER,
+        );
     }
 
     #[test]

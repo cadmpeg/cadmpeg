@@ -10,7 +10,7 @@ Record offsets, field widths, and endianness are also maintained as machine-chec
 
 `.prt` is the native part format of Siemens NX. NX uses either the **SPLMSSTR** (Siemens PLM Software Master Storage) hierarchical name-to-stream container or a Compound File Binary envelope. Geometry uses Parasolid neutral-binary streams. SPLMSSTR geometry members are zlib-compressed; the legacy CFB `UG_PART/UG_PART` stream stores clear Parasolid sections.
 
-**Part and assembly storage.** A part stores geometry as Parasolid partition and deltas stream pairs. An assembly stores child part names and paths in `EXTREFSTREAM`.
+**Part and assembly storage.** A part stores geometry as Parasolid partition and deltas stream pairs. An assembly stores child part names and paths in `EXTREFSTREAM`. A part that is not an assembly also has an `EXTREFSTREAM`, which names no part but itself (§9.1).
 
 **Byte order and units (global):**
 
@@ -27,33 +27,49 @@ Record offsets, field widths, and endianness are also maintained as machine-chec
 ```text
 0x00..0x07   ASCII "SPLMSSTR"
 0x08         version tag, constant 0x06
-0x09..0x0b   file-specific uint24 LE (correlates with file complexity, not footer offset)
-0x0c..0x0f   constant 0x00000000
-0x10         constant 0x00
-0x11..0x16   FOOTER offset, 48-bit LE (points into the FOOTER region near EOF)
-0x17..0x18   two unassigned bytes (the parser skips them)
+0x09..0x10   part offset:u64 LE (the first byte of the `/Root/UG_PART/UG_PART` content)
+0x11..0x18   FOOTER offset:u64 LE (points into the FOOTER region near EOF)
 0x19..0x1e   ASCII "HEADER"
 0x1f..0x22   entry_count:u32 LE
 0x23..       exactly entry_count directory entries
 ```
 
+A part offset that differs from the `file_offset` of the `/Root/UG_PART/UG_PART`
+directory entry charges `container.noncanonical`. The value of the entry holds.
+
 The HEADER directory is `HEADER, entry_count:u32 LE`, followed by exactly
 `entry_count` directory entries. The FOOTER offset addresses
 `FOOTER, entry_count:u32 LE`, followed by exactly `entry_count` directory
-entries and one terminal four-byte fingerprint ending at the file boundary.
+entries and the checksum, which ends at the file boundary.
 An entry is `name_len:u32 LE, ASCII path[name_len], payload[16]`; the path
-begins `/Root` and has length 6 through 128. A file payload is
+begins `/Root` and has length 6 through 128. Its bytes are `01` through `7e`: a stream
+of an embedded OLE document keeps its name, which can begin with a control character,
+as in `01 "CompObj"` and `05 "SummaryInformation"`. A file payload is
 `file_offset:u64 LE, size:u64 LE`, with nonzero size and a range ending no
 later than the FOOTER offset. Other payloads remain exact opaque bytes. Entry
 framing is contiguous; invalid framing rejects the complete containing
 directory without bytewise recovery.
 
-A FOOTER offset of `0xffffffffffff` states that the file has no FOOTER region.
-The HEADER directory is then the complete directory, a file range ends no later
-than the file boundary, and the file has no fingerprint.
+Each directory has a `checksum:u32 LE`. It is the xxHash32 of its region with seed
+zero. The FOOTER region starts at `FOOTER` and ends with the last entry. The
+HEADER region starts at `HEADER` and ends with a counted record that follows the
+last entry:
 
-The four-byte FOOTER fingerprint is retained exactly. The `/Root/` sentinel
-node carries UUID `611ec9b3-fa60-d111-8ad9-0800362fb302` across files.
+```text
+word_count:u16 LE  word_count x word:u16 LE  checksum:u32 LE
+```
+
+Zero bytes fill the space from the HEADER checksum to the first file content. In
+a file whose first content leaves no room for the record and the checksum, the
+HEADER directory has none. The checksums do not cover the file contents, nor the
+bytes before `HEADER`. A stated checksum that differs from the computed value
+charges `container.noncanonical`, and the directory is read as it stands.
+
+A FOOTER offset of `0xffffffffffffffff` states that the file has no FOOTER region.
+The HEADER directory is then the complete directory, a file range ends no later
+than the file boundary, and the file has no FOOTER checksum.
+
+The `/Root/` sentinel node carries UUID `611ec9b3-fa60-d111-8ad9-0800362fb302` across files.
 
 NX XML streams contain one UTF-8 XML document and may carry one terminal `00`
 byte after the document. An embedded `00` or multiple terminal `00` bytes
@@ -63,7 +79,9 @@ invalidate the stream atomically.
 has a nonempty `Name` and a `Default` value of `YES` or `NO`. At most one child
 is default, and child names are unique. Child order is configuration order. The canonical arrangements and
 part-attribute paths each occur at most once; a repeated path rejects that typed
-XML table atomically.
+XML table atomically. An arrangement table that breaks one of these rules is
+given up as an `arrangements` part (§10). A table without an `Arrangement` child
+states no arrangement.
 
 A unique part-owned `NX_Arrangement` string attribute names the active
 configuration when its value equals the unique `Default="YES"` arrangement
@@ -74,10 +92,9 @@ no component suppression or controlling-expression relation.
 An absent declaration, duplicate declaration, multiple defaults, type mismatch,
 or unequal name does not form the relation.
 
-No field with an assigned role states the suppression of a feature operation.
-That a feature produces a current body, or that a feature which produces one
-depends on it, does not state that the feature is not suppressed. A feature has
-no suppression state in the decoded history.
+The state byte of a feature operation states whether the feature is suppressed
+(§7.1). That a feature produces a current body, or that a feature which produces
+one depends on it, does not state it.
 
 NX expressions and their evaluated parameters belong to the part's current
 parameter graph. Arrangements do not select parameter-value maps or parameter
@@ -97,6 +114,25 @@ the payload-relative byte offset immediately after the index. Complete rows
 occupy the declared region from offset zero; zero to eleven trailing bytes fill
 the remainder when that offset is not divisible by twelve. Row order and all
 three words are significant.
+
+When its first word is 2, the same region is a counted segment table:
+
+```text
+version:u32 = 2  row_count:u32  next_segment_id:u32
+row_count x (segment_id:u32  segment_type:u32  offset:u64  reference:u32)
+c0 d1 f1 ed
+```
+
+All words are little-endian, and `offset` is relative to the payload. Segment
+type 1 is the model OM section, 16 a partition, and 19 the Deltas stream of a
+partition. Types 10, 12, 13, and 14 are plain cached-body streams. A segment
+extends to the next larger offset. The offset of a body segment addresses its
+stream wrapper.
+
+A body segment with the wrapper marker `40000000` has no stream of its own. It
+shares the stream of another segment. `share_kind:u32 LE` at `+24` is 1 for a
+plain stream and 2 for a partition, and `owner_segment_id:u32 LE` at `+29`
+names the segment that owns the stream.
 
 A segment-index word can point to a compressed-stream wrapper. The common
 prefix is `marker:u32 LE, compressed_byte_len:u32 LE`. The length counts the
@@ -275,7 +311,9 @@ and absolute source offset.
 header `31 00 00 01 00 14 2f a4 7a e1 47 ae 14 7b 03 00 00 e0 7f ff ff ff 01 01`,
 then a target list and a tool list separated and terminated by `00`. Each list
 is encoded as `01 count:u8 refs`, contains `count - 1` object indices using the
-operation-header index encoding, and contains no null indices. Every reference
+operation-header index encoding, and contains no null indices. The bytes from `e0` on are
+the start of the component of §7.1 "**Combined bodies.**", which states the body that each
+reference names. Every reference
 retains its exact object-index token and offset. The target list contains exactly
 one reference. The tool list contains at least one reference and preserves tool
 order.
@@ -355,7 +393,13 @@ saved terminal image is the body's pre-operation geometry.
 
 `DELETE` is a body-deletion operation only when its bounded record contains the
 primary-body field. A `DELETE` record without that field does not identify a
-body target and remains native.
+body target. Where its parameter class is `UGS::CM_STUB_PARMS` and it has no body
+write, the record is the stand-in of the part: a part has one, whether its history
+has other operations or none, and it stands in no operation chain (§7.1). It is no
+step of the construction and creates no neutral feature. Its native record remains.
+The slots of its payload can name objects of the `model` section through the
+external-object link table: a datum plane, a datum axis and three others. Another
+`DELETE` record without the primary-body field remains native.
 
 A `DELETE` payload begins with one nullable reference field `control:u8, 00 00 01 00 01, count:u8, nullable-reference[count-1], 00`. The control byte is the one-based class-registry ordinal for `UGS::CM_STUB_PARMS`. A non-null reference uses the canonical payload object-index form `f0, value:u8` for `0..255` or `f1, value:u16 BE` for `256..65535`; a null slot is one `ff` byte. Every non-null slot independently uses the unique-store resolution rule. The field retains the control byte, all ordered nullable indices, exact tokens, resolved blocks, and source offsets. The count includes one implicit slot and lies in `2..255`. A fixed-byte mismatch, a reference-count mismatch, noncanonical or truncated reference, missing terminator, or wrong operation family rejects the field atomically without rejecting the bounded operation record. The field does not identify a body target.
 
@@ -390,7 +434,7 @@ an unresolved input slot remains absent without reordering the other slots.
 | `/Root/images/preview`                    | JPEG preview image                                                             |
 | `/Root/images/model_views/<view>`         | JPEG image of the saved model view `<view>`                                    |
 | `/Root/materialsTif/<name>`               | named TIFF material texture                                                    |
-| `/Root/*/ExternalReferences`              | `EXTREFSTREAM`; child-part names, filesystem paths, occurrence handles         |
+| `/Root/*/ExternalReferences`              | `EXTREFSTREAM`; own name, child-part names, filesystem paths, occurrence handles |
 | `/Root/part/attrs`                        | `<UgAttributes>` UTF-8 XML key/value part metadata                             |
 | `/Root/qafmetadata`                       | UTF-8 XML catalog for stored and logical asset paths                           |
 | `/Root/part/arrangements`                 | (assemblies) UTF-8 XML arrangement config                                      |
@@ -470,12 +514,23 @@ uuid[uuid_count]
 uuid_index:u8[occurrence_count]
 ```
 
+A second `/Root/FastLoad/Structure` entry, a missing payload, an envelope
+other than that twelve-byte frame, or a recognized component roster that breaks
+its own counts or ends leaves the component roster unread and reports
+`record.unreadable`. A framed stream whose `MODEL` metadata list is followed by
+five zero bytes (empty state, occurrence, reference, prototype, and UUID lanes)
+and either a sixth zero byte or a tagged string list is a valid single-part
+stream with an empty roster and no such loss. A framed stream with neither a
+recognized roster anchor nor that empty single-part form reports
+`record.undecoded`. A part with no such entry has no component roster and no
+such loss. The rest of the part is kept.
+
 Each `metadata` and `prototype` is `04 record_len:u8`, followed by
 `record_len - 2` non-control UTF-8 bytes and a zero terminator; `record_len`
 counts its own length byte, the string bytes, and the terminator. The first
 metadata value is nonempty. Its text does not identify a component.
-`lane_state_count` is at least 2. The `occurrence_lane_form` and each
-`occurrence_lane_flag` are `00` or `01`; the base lane state is one flag `00`.
+`lane_state_count` is at least 2. No minimum for `reference_count` is known.
+The `occurrence_lane_form` and each `occurrence_lane_flag` are `00` or `01`; the base lane state is one flag `00`.
 Each `occurrence_marker` is `31`, `39`, or `3a`; the marker and its source
 offset are retained with the corresponding occurrence. The form, flag, and
 marker bytes delimit the occurrence lane but do not assign hierarchy,
@@ -493,70 +548,22 @@ identity frame carries the same text. Each UUID index is one-based and lies in `
 the corresponding occurrence ordinal with the UUID table independently of the
 prototype index.
 
-`part/attrs` has an `UgAttributes` root. Each `Attribute` supplies `owner`,
-`pdmBased`, `title`/`utf8title`, `value`/`utf8value`, `version`, and an XML schema
-type. UTF-8 title and value fields take precedence over their compatibility
-duplicates. JT and LWPA payloads are preview meshes.
+`part/attrs` has an `UgAttributes` root. Versions `3` and `4` (and later) share
+the same `Attribute` shape: each `Attribute` supplies `owner`, `pdmBased`,
+`title`/`utf8title`, `value`/`utf8value`, `version`, and an XML schema type.
+UTF-8 title and value fields take precedence over their compatibility
+duplicates. An empty `<UgAttributes/>` element states no attributes and charges
+no loss. When an element with `Attribute` children omits the root `version`, uses an
+undeclared `xsi` namespace prefix, or (without a root `version`) omits
+`pdmBased` or `version` on an `Attribute`, the decoder reads it with the same
+shape (treating `xsi` as the XML Schema instance namespace) and charges
+`attribute.part-schema-assumed`. JT and LWPA payloads are preview meshes.
 
 `/Root/UG_PART/DisplayJT` begins with `version:u32 LE, count:u32 LE`, followed by `count` rows. Each row is `value:word_swapped_u64, header_offset:word_swapped_u64`. A word-swapped integer stores its high and low 32-bit words in significance order, with each word encoded little-endian: `integer = u32_le(first) << 32 | u32_le(second)`. The count and every row value are nonzero. Header offsets fit `u32`, are strictly increasing, follow the complete row table, remain within the stream, and address ASCII `Version ` JT headers. The index and rows retain their exact source offsets. The row value has no assigned byte-length, identity, topology, or presentation role. A missing row, zero value, oversized or nonmonotone offset, or missing JT header rejects the index atomically.
 
-Each indexed JT document extends from its header offset to the next indexed header or the `DisplayJT` stream boundary. Its header is `version_field[80], byte_order:u8, reserved:u32, toc_offset:u32, lsg_segment_id[16]`. The version field begins with ASCII `Version ` and otherwise contains printable ASCII or whitespace. Byte order is zero and the reserved word is zero. At `toc_offset`, `count:u32 LE` is nonzero and is followed by `count` fixed 28-byte entries: `segment_id[16], segment_offset:u32 LE, segment_byte_len:u32 LE, attributes[4]`. Every segment length is nonzero and its document-relative range begins after the complete table of contents and ends within the bounded document. The document retains its outer-index row, exact version field, byte-order flag, logical scene-graph segment identifier, physical length, entries, exact attribute bytes, and source offsets. A truncated header or table, unsupported byte order, nonzero reserved word, empty table, or out-of-bounds segment rejects all documents from that outer index atomically.
+Each indexed JT document extends from its header offset to the next indexed header or the `DisplayJT` stream boundary. The JT document header, table of contents, segment headers, compression envelopes, element framing, logical scene-graph nodes and attributes, Int32 Compressed Data Packet Mk. 2 encoding, and JT 9 topological dual-mesh representation are specified in [`jt.md`](jt.md). Embedded NX `DisplayJT` documents require little-endian byte order (`byte_order = 0`), segment ranges beginning after the table of contents, and exact ZLIB compression (`compression_flag = 2`, `algorithm = 2`). When a document declares a non-9 major version, non-little-endian byte order, or a segment with an unsupported compression algorithm, the decoder charges `nx/container.display-jt-unread` once for that document naming the reason; a segment with an unsupported compression algorithm stays in the segment list without an inflated payload while other valid segments continue to decode. Each retained arena rejects atomically on invalid framing or range disagreement.
 
-Each TOC range contains `segment_id[16], segment_type:u32 LE, segment_byte_len:u32 LE, payload[]`. The segment identifier and byte length equal the owning TOC entry. The TOC attribute field is the segment type encoded as `u32 BE`. A payload beginning `compression_flag:u32 LE = 2, compressed_data_byte_len:u32 LE, algorithm:u8 = 2` contains one zlib member in all remaining bytes. `compressed_data_byte_len` equals one algorithm byte plus the physical zlib-member length. The member must consume the complete compressed range. Segments retain their document and TOC identities, identifier, type, physical length, payload hash, source offset, and validated compression lengths and inflated hash. Any header/TOC mismatch or incomplete compressed envelope rejects all segments atomically.
-
-A type-7 shape-LOD payload is an ordered sequence of `element_byte_len:u32 LE, object_type_id[16], object_base_type:u8, object_id:u32 LE, body[]` elements. Every element has object base type 4. `element_byte_len` counts every byte after its own word, so `body` has length `element_byte_len - 21`. The sequence ends with `element_byte_len = 16, object_type_id = ff[16]`, followed by the exact six-byte segment tail `01 00 00 00 00 00`. Elements retain their segment, order, exact object-type identifier, object identifier, base-type discriminator, body length and hash, and source offset. An undersized or out-of-bounds element, wrong base type, absent end marker, or noncanonical segment tail rejects all shape-LOD elements atomically.
-
-A JT 9 tri-strip shape-LOD element has object-type identifier `ab10dd10-c82a-d111-9b6b-0080c7bb5997`. Its body begins `base_version:u16 LE = 1, vertex_version:u16 LE = 1, vertex_bindings:u64 LE, topological_mesh_version:u16 LE, vertex_records_object_id:u32 LE, compressed_lod_version:u16 LE`, where both mesh versions are 1 or 2. The remaining bytes are the complete compressed mesh representation. The header retains both fixed versions, the exact binding mask, both mesh versions, vertex-record object identifier, remaining byte length and hash, and source offset. A truncated header or unsupported version rejects all tri-strip headers atomically.
-
-The JT 9 topologically compressed representation begins with Int32 Compressed Data Packet Mk. 2 vectors in this order: eight face-degree contexts; vertex valences, vertex groups, and vertex flags; eight 30-bit face-attribute-mask contexts; the next 30 bits and upper four bits of context seven; one or more high-degree face-attribute-mask lanes; split-face symbols; and split-face positions. An absent high-degree collection is represented by one empty lane. Each packet begins `value_count:u32 LE`; a zero count ends the packet after four bytes. A nonempty packet continues with `codec:u8`. Bitlength and arithmetic packets contain `code_text_bit_len:u32 LE` and `ceil(code_text_bit_len / 32)` 32-bit code words. A chopper packet contains `chop_bits:u8`; zero chop bits are followed by one recursively framed packet, while nonzero chop bits are followed by `value_bias:i32 LE, value_span_bits:u8` and recursively framed MSB and LSB packets. Each packet that a chopper frames has the value count of the chopper. Every arithmetic packet ends with one recursively framed out-of-band packet whose value count equals the number of decoded escape symbols; zero escapes require the four-byte zero-count packet. Arithmetic probability contexts and out-of-band packets are included in their owning packet envelope. A `composite_hash:u32 LE` follows the outer vectors. No count field is serialized for the high-degree lane collection. Its count is the unique positive packet-prefix length for which two following split packets and the vertex-record header reproduce the shape-LOD vertex binding mask and valid quantization and nonnegative count fields; absence or ambiguity rejects the topology envelope.
-
-The topologically compressed vertex-record block immediately follows the composite hash. Its header is `vertex_bindings:u64 LE, vertex_quantization_bits:u8, normal_quantization_factor:u8, texture_quantization_bits:u8, color_quantization_bits:u8, topological_vertex_count:i32 LE`, followed by `vertex_attribute_count:i32 LE` only when the topological vertex count is positive. Both serialized counts are nonnegative; an omitted attribute count has value zero. Vertex, texture, and color quantization do not exceed 24 bits; the normal factor does not exceed 13. The topology packet sequence retains every semantic lane name, value count, codec, complete byte length, digest, relative offset, composite hash, total topology length, and source offset. A decoded lane also retains its reconstructed primal values; vertex flags and split-face symbols use Lag1 prediction and all other topology lanes use null prediction. The vertex-record header retains its binding mask, quantization parameters, counts, remaining compressed-array length and digest, and source offset. Invalid packet framing, nested count disagreement, invalid quantization, negative counts, or truncation rejects both arenas atomically.
-
-When the topological vertex count is positive, the compressed coordinate array begins `unique_vertex_count:i32 LE, component_count:u8`, followed by three uniform quantizers. Each quantizer is `minimum:f32 LE, maximum:f32 LE, quantization_bits:u8`. The unique count equals the topological vertex count, the component count is three, every range endpoint is finite and ordered, and each component's quantization bits equal the vertex-record quantization value. The coordinate-array header retains the unique count, component count, three ranges, three bit counts, remaining compressed-component length and digest, and source offset. A zero topological vertex count omits the coordinate array. Count disagreement, an invalid component count, nonfinite or reversed ranges, bit counts above 32, bit disagreement, or truncation rejects all topology, vertex-record, and coordinate-array arenas atomically.
-
-When all three coordinate quantization widths are zero, each XYZ component is encoded as an exponent-and-sign Int32 Compressed Data Packet Mk. 2 followed by a mantissa packet. Both vectors have the unique vertex count and use Lag1 prediction. The low nine bits of each reconstructed exponent-and-sign integer and the low 23 bits of its reconstructed mantissa integer form one IEEE 754 binary32 bit pattern. All reconstructed coordinates are finite. When the widths are nonzero, each XYZ component is one Int32 Compressed Data Packet Mk. 2 code vector with the unique vertex count and Lag1 prediction. For width `bits`, `maximum_code` is `2^bits - 1` below 32 bits and `0xffffffff` at 32 bits. Each reconstructed code is interpreted as unsigned, does not exceed `maximum_code`, and decodes to `minimum + (code - 0.5) * (maximum - minimum) / maximum_code`. A `coordinate_hash:u32 LE` follows the six lossless packets or three quantized packets. The decoded coordinate array retains the owning header, ordered XYZ points in metres, coordinate hash, complete encoded byte length, and source offset. A packet failure, count disagreement, out-of-range code, nonfinite coordinate, or missing hash rejects all decoded coordinate arrays atomically.
-
-An Int32 Compressed Data Packet Mk. 2 begins with `value_count:u32 LE`; a zero count ends the packet. A nonempty packet continues with a codec byte. Codec 1 contains `code_bit_count:u32 LE` and `ceil(code_bit_count / 32)` little-endian code words consumed most-significant-bit first. Its first code bit selects fixed mode when zero and variable mode when one. Fixed mode contains `minimum_width:u6, maximum_width:u6`, signed minimum and maximum fields of those widths, then one unsigned range code per value using `ceil(log2(maximum - minimum + 1))` bits; adding the minimum produces each value. Variable mode contains `mean:i32, width_delta_bits:u3, run_length_bits:u3`, then blocks until the declared value count is reached. Each block changes the current signed-value width, initially zero, by one or more signed width deltas; the minimum and maximum delta values continue the delta sequence and any interior value ends it. The resulting width is zero through 32. A nonzero run length follows, then that many signed values of the current width, each added to the mean with wrapping 32-bit arithmetic. The code-text bit count is consumed exactly. Codec 3 contains the same code-text fields, followed by one probability context and a recursive out-of-band packet. The probability context begins with a big-endian entry count; its field widths, minimum value, and entries are a byte-aligned MSB-first bit stream. Zero-frequency entries occupy no arithmetic interval. Every escape symbol consumes one value from the out-of-band packet, including when the escape count is zero. Codec 4 begins with `chop_bits:u8`. A zero chop width continues with one complete recursively encoded packet that has the value count of the codec 4 packet. A nonzero chop width continues with `bias:i32 LE, span_bits:u8`, then recursive MSB and LSB packets; each of them has the value count of the codec 4 packet, and each reconstructed value is `(lsb | (msb << (span_bits - chop_bits))) + bias`. An invalid codec, field width, count, padding bit, range, or packet bound rejects the packet.
-
-Predictor reconstruction operates on decoded Int32 packet values. The first four values are unmodified primers. Each later Lag1 or Lag2 value is its residual plus the preceding primal value at distance one or two. Stride1 predicts `v1 + (v1 - v2)`; Stride2 predicts `v2 + (v2 - v4)`. StripIndex predicts `v2 + (v2 - v4)` when that stride is strictly between -8 and 8, and `v2 + 2` otherwise. Ramp predicts the zero-based value index. Xor1 and Xor2 combine the residual with the Lag1 or Lag2 prediction by bitwise XOR instead of addition. Null prediction leaves every value unchanged. Integer addition and subtraction use wrapping 32-bit two's-complement arithmetic.
-
-The first topological-mesh packet is the context-zero face-degree symbol vector. Its record retains every decoded symbol in topology-coder visit order, the complete packet byte length and hash, and its source offset. Failure to decode or bound this packet rejects all initial face-degree records atomically.
-
-The topology vectors encode the dual vertex-facet mesh. Each vertex-valence symbol creates one dual vertex and consumes the corresponding group and flag symbols. Each nonzero face-degree symbol creates a dual face with that many ordered vertex slots; zero denotes a split reference. The face-degree context is determined from the current dual vertex valence and the count and total degree of its already known incident faces: valence three selects contexts zero through two relative to degree six, valence four selects contexts three through five relative to degree four, valence five selects context six, and every other valence selects context seven. Newly created faces enter an active list. The next face is the member with the fewest empty slots among the last sixteen active entries, preferring the newest on a tie; completed entries encountered in that window are removed. A split-face symbol is a one-based offset from the end of this active list and its paired position is the target face's vertex slot. All degree, valence, group, flag, split-face, and split-position symbols are consumed exactly.
-
-Each newly created dual face consumes one attribute mask from context `min(7, max(0, degree - 2))`. Contexts zero through six contain the low 30 mask bits. Context seven combines its low 30-bit lane, following 30-bit lane, and upper four-bit lane into a 64-bit mask. Faces above degree 64 consume `ceil(degree / 32)` consecutive high-degree words. Bits beyond the face degree are zero. The number of set bits allocates that many consecutive global vertex-attribute identifiers. At a face vertex, attribute selection starts with the face's last identifier and advances cyclically at every set mask bit through that vertex slot. A face without set bits has no attribute identifier. All mask words are consumed exactly.
-
-Every completed dual vertex becomes one output polygon. Its cyclic incident-face identifiers are coordinate-array indices, while its group and flag values become the polygon group and flags. Dual faces may have degree one or two at non-manifold display seams, but output polygons have nonzero valence. Every polygon index is below the coordinate array's unique vertex count. A missing symbol, invalid context, zero valence, invalid degree, conflicting slot assignment, out-of-range split, incomplete dual ring, unconsumed symbol, or out-of-range coordinate index rejects all polygon meshes atomically. The polygon-mesh record retains the topology sequence, coordinate header, ordered index rings, groups, flags, and source offset.
-
-A polygon with a nonnegative group is a rendered triangle; negative-group polygons are structural dual-mesh records and do not enter the rendered triangle list. A canonical tessellation requires one exact property-table binding from the owning logical shape node to the type-7 segment and payload object containing the coordinate and topology records. The logical node resolves through its common node element in the binding's type-1 scene segment. Every group-derived node has common node data followed by `version:u16 LE = 1, child_count:u32 LE, child_object_id:u32 LE[child_count]`; bytes after this common group prefix belong to the concrete node family. These ordered child lists supply parent links for group, metadata, part, LOD, range-LOD, and partition nodes within the segment. Base-node flag bit zero prunes every root-to-shape path through that node. An instance node has common node data followed by `version:u16 LE = 1, child_object_id:u32 LE`; it contributes one parent link from its own object identifier to the referenced child. Transform attributes accumulate from each root-to-shape path. An ignored transform has no effect; a final transform suppresses later attributes unless their force bit is set. A local matrix premultiplies the inherited matrix. Each acyclic root-to-shape path produces one tessellation and retains the ordered instance-node identities on that path. The matrix transforms serialized metre coordinates before conversion to document millimetres. Normals use the normalized inverse transpose of its linear part. A matrix that reverses orientation exchanges the last two corners of each triangle, so the triangle order and the normals keep the same side. When normals, colors, texture coordinates, or vertex flags are bound, triangle corners are deindexed so each output vertex has the corner's coordinate and mask-selected attribute record; this preserves attribute seams at a shared coordinate. Normals become the parallel canonical normal vector. RGBA binary32 values use codec-owned channel kind `0x4e580001`, item size 16, and the two-bit color binding as flags. Vertex flags use codec-owned kind `0x4e580002`, item size four, flags zero, and little-endian `u32` values. Texture channel ordinal `n` uses codec-owned kind `0x4e580100 + n`, item size `4 * component_count`, and flags `n | (binding_nibble << 8)`. Channel payload counts equal the deindexed vertex count. The canonical tessellation retains the shape-node source identity, root-to-shape node path, ordered instance-node path, ordered coordinates, rendered triangles, normals, and channels; it has no body association until a separate NX body-to-scene-node relation is present. A missing or ambiguous scene binding, invalid group prefix, cyclic or incomplete scene path, non-triangular rendered polygon, missing coordinate array, out-of-range attribute index, incomplete bound attribute lane, inconsistent texture component count, or empty rendered triangle set rejects all JT tessellations atomically.
-
-A JT 9 material attribute has object-type bytes `30 10 dd 10 c8 2a d1 11 9b 6b 00 80 c7 bb 59 97` and base type three. Its body is `base_version:u16 LE = 1, state_flags:u8, field_inhibit_flags:u32 LE, material_version:u16 LE, data_flags:u16 LE`, followed by ambient, diffuse, specular, and emission RGBA vectors and `shininess:f32 LE`. State flags use only the low four bits. Inhibit-mask bits zero through eight address the material fields; higher bits are zero. In material version one, bit one inhibits the legacy combined diffuse RGBA field. In material version two, bit seven inhibits diffuse RGB and bit eight independently inhibits diffuse alpha. Data-flag bit four enables blending, bit five overrides vertex colors, bits six through ten contain the source blend factor, and bits eleven through fifteen contain the destination blend factor. Each blend factor is zero through ten and data-flag bits zero through three are zero. Each RGBA component is finite and lies in `[0,1]`; shininess lies in `[1,128]`. Material version one ends after shininess. Version two adds `reflectivity:f32 LE` in `[0,1]`. A malformed version, flag, factor, component, range, or body length rejects the material attribute atomically. Material attributes retain their node-addressable object identity, base state, inhibit mask, data flags, four colors, shininess, optional reflectivity, and source position. Material values accumulate by replacement along each root-to-shape scene path. An ignored attribute does not participate. A final material blocks descendant materials unless the descendant force flag is set. Inhibited diffuse and vertex-color-override fields retain the inherited values. A complete effective diffuse RGBA value becomes the tessellation source-object color when no vertex-color array is bound or when the effective material overrides bound vertex colors. Otherwise, the per-vertex color channel defines effective tessellation color.
-
-When vertex binding bit three is set and the vertex-attribute count is positive, a compressed normal array follows the coordinate array and begins `normal_count:i32 LE, component_count:u8 = 3, quantization_bits:u8`. The normal count equals the vertex-attribute count and the quantization width equals the vertex-record normal factor. Width zero encodes each XYZ component as exponent-and-sign and mantissa Int32 Compressed Data Packet Mk. 2 vectors without prediction; their low nine and 23 bits form finite binary32 values. A nonzero width from one through 13 encodes four unpredicted packet vectors: sextant, octant, theta, and psi. Sextants are zero through five, octants zero through seven, and angular codes are below `2^bits`. Deering reconstruction uses a 13-bit angular grid with maximum psi `0.615479709`, applies the sextant coordinate permutation, then negates each component whose corresponding octant bit `4,2,1` is zero. A `normal_hash:u32 LE` follows the packets. The normal array retains its vertex-record header, ordered vectors, hash, complete byte length, and source offset. Invalid counts, components, widths, codes, packets, nonfinite results, or missing hash reject all normal arrays atomically.
-
-A compressed texture-coordinate array begins `texture_coordinate_count:i32 LE, component_count:u8, quantization_bits:u8`; its count equals the vertex-attribute count, its component count is one through four, and its width is zero through 24. Width zero stores one unpredicted exponent-and-sign and mantissa packet pair per component. Nonzero width stores one uniform quantizer `minimum:f32 LE, maximum:f32 LE, bits:u8` per component followed by one Lag1-predicted code packet per component. Every quantizer width equals the array width and codes use the uniform dequantization rule. Component-major values are transposed into attribute-record order. A `texture_coordinate_hash:u32 LE` follows every representation. Invalid counts, components, quantizers, packets, codes, nonfinite values, or missing hash reject the array atomically.
-
-Color binding bits four and five select one compressed color array after the optional normal array and before all texture-coordinate arrays. The array begins `color_count:i32 LE, component_count:u8, quantization_bits:u8`; its count equals the vertex-attribute count, its component count is three or four, and its width is zero through eight. Width zero stores one Lag1-predicted exponent-and-sign and mantissa packet pair per component; three-component colors receive alpha one. A nonzero width stores `hsv_flag:u8` followed by four component quantizers and four Lag1-predicted code packets in hue/red, saturation/green, value/blue, alpha order. RGB quantizers are four complete `minimum:f32 LE, maximum:f32 LE, bits:u8` records. HSV quantizers are four bit widths with fixed ranges `[0,6]`, `[0,1]`, `[0,1]`, and `[0,1]`. HSV values convert to RGBA by the six-sector hue model. A `color_hash:u32 LE` follows every representation. The decoder retains ordered RGBA values, the hash, complete byte length, and source offset. Invalid counts, component counts, widths, flags, ranges, packets, codes, nonfinite results, or missing hash reject the array atomically.
-
-Compressed vertex arrays occur in binding order: coordinates, normals, colors, texture-coordinate channels zero through seven, then vertex flags. Each present array starts at the exact end of its predecessor. Binding bit six selects the vertex-flag array `flag_count:i32 LE, flags:Int32CDP2`. Its count equals the vertex-attribute count and every decoded value is zero or one. The retained array stores the owning vertex-record header, ordered values, exact byte length, and source offset. Count disagreement, packet failure, or a nonbinary value rejects all vertex-flag arrays atomically.
-
-The inflated content of a compressed segment uses the same element-length, object-type, object-identifier, base-type, and end-object-marker framing. Bytes after the end-object marker are a segment-type-specific tail and remain exact rather than being interpreted as another element. A compressed sequence retains the owning segment and type, ordered element identities, framed byte length, exact tail bytes and hash, and physical envelope offset. Each element retains its inflated offset. An invalid element length or absent end-object marker rejects all compressed element sequences atomically.
-
-Every element in a type-31 segment is a string property atom with object-type identifier `6e10dd10-c82a-d111-9b6b-0080c7bb5997`, base type 5, and body `01 00 00 00 00 40 01 00, code_unit_count:u32 LE, value[code_unit_count]:u16 LE`. The body ends after the declared UTF-16 code units. Each atom retains its compressed-element identity, object identifier, exact code units, decoded string, and physical envelope offset. A different object type or base type, invalid UTF-16, count mismatch, or trailing body byte rejects all type-31 string property atoms atomically.
-
-The JT major and minor version are the unsigned decimal components after ASCII `Version ` and before the following whitespace in the 80-byte version field. A missing component, nondecimal component, or component exceeding `u16` rejects all documents from the outer index atomically.
-
-Every graph-node element in a type-1 logical scene-graph segment has base type 0, 1, or 2 and begins with common node data. JT major versions below 10 encode `version:u16 LE, flags:u32 LE, attribute_count:i32 LE, attribute_object_ids[attribute_count]:i32 LE`; major versions 10 and later encode the version as `u8` and retain the remaining fields in the same order. The count is nonnegative. Family-specific node data begins immediately after the ordered attribute identifiers. Object identifiers retain their exact 32-bit bit patterns as unsigned values. The common node record retains its compressed-element identity, exact object-type identifier, node object identifier, version, flags, ordered attribute references, and the family-data byte length and hash. A negative or truncated count, truncated reference lane, or non-graph-node base type rejects all type-1 common node records atomically.
-
-A JT 9 geometric-transform attribute has object-type identifier `8310dd10-c82a-d111-9b6b-0080c7bb5997`, base type 3, and body `base_version:u16 LE = 1, state_flags:u8, field_inhibit_flags:u32 LE = 0, transform_version:u16 LE = 1, stored_values_mask:u16 LE, values[]:f32 LE`. State bits outside `0x0f` are zero. Matrix elements use row-major order from bit 15 through bit zero; a clear bit supplies the corresponding identity-matrix value and a set bit consumes one finite value. The matrix is affine: its final column is `(0,0,0,1)`. Its three linear rows are nonzero and mutually orthogonal within binary32 arithmetic tolerance, admitting rotation and positive or negative nonuniform scale while excluding shear, projection, and singular scale. The retained attribute stores its logical element, object identifier, accumulation state, mask, complete matrix, and physical envelope offset. Invalid versions, flags, inhibition, value count, nonfinite values, trailing bytes, shear, projection, or singular scale reject all transform attributes atomically. Base-type 3 elements are attributes and do not enter the common-node arena.
-
-A JT 9 tri-strip shape node has object-type identifier `7710dd10-c82a-d111-9b6b-0080c7bb5997` and base type 2. Its family data is `shape_version:u16 LE = 1, reserved_bounds[6]:f32 LE, untransformed_bounds[6]:f32 LE, area:f32 LE, vertex_count_range[2]:i32 LE, node_count_range[2]:i32 LE, polygon_count_range[2]:i32 LE, memory_byte_len:u32 LE, compression_level:f32 LE, vertex_version:u16 LE, vertex_bindings:u64 LE, vertex_quantization_bits:u8, normal_quantization_factor:u8, texture_quantization_bits:u8, color_quantization_bits:u8`. Vertex version 1 ends after the quantization bytes and occupies 100 bytes. Vertex version 2 appends `version_2_vertex_bindings:u64 LE` and occupies 108 bytes. Each bounding-box minimum is no greater than its maximum. Area is finite and nonnegative. Count minima are nonnegative and do not exceed their maxima. Compression level is finite and in the inclusive range zero through one. Vertex version is 1 or 2. Vertex, texture, and color quantization do not exceed 24 bits; the normal factor does not exceed 13. The node retains its common node, object identifier, bounds, area, ranges, memory size, compression level, vertex version, binding masks, quantization parameters, and physical envelope offset. Invalid values, truncation, or trailing bytes reject all JT 9 tri-strip shape nodes atomically.
-
-After the logical scene-graph element end marker, a type-1 payload contains a second element sequence of property atoms followed by a property table. A late-loaded property atom has object-type identifier `e55bb0e0-bdfb-d111-a3a7-00aa00d10954`, base type 8, and body `base_version:u16 LE = 1, state_flags:u32 LE, property_version:u16 LE, segment_id[16], segment_type:u32 LE, payload_object_id:u32 LE, reserved_value:u32 LE`; `reserved_value` is nonzero. A string property atom uses the type-31 string-atom body and base type 5. The property table is `version:u16 LE, element_count:u32 LE`, followed by `element_object_id:u32 LE` and zero or more `key_object_id:u32 LE, value_object_id:u32 LE` pairs for each element; a zero key terminates each element's pairs. The key `JT_LLPROP_SHAPEIMPL` names a late-loaded value whose segment identifier and type resolve exactly one type-7 segment in the same document. The resulting binding retains the table version, shape-node, key and value object identifiers, property flags and version, resolved segment, payload object identifier, reserved value, and source offset. Truncation, trailing table bytes, an invalid recognized atom, or an unresolved or ambiguous shape implementation rejects all shape-LOD bindings atomically.
-
-In JT major versions below 10, a partition node has object-type identifier `3e10dd10-c82a-d111-9b6b-0080c7bb5997`. After common node data it contains `group_version:u16 LE, child_count:i32 LE, child_object_ids[child_count]:i32 LE, partition_flags:u32 LE, file_name_count:i32 LE, file_name[file_name_count]:u16 LE`. Only partition flag bit zero is defined. Six finite `f32 LE` values form each axis-aligned bounding box as minimum XYZ then maximum XYZ, with each minimum no greater than its maximum. If flag bit zero is set, the filename is followed by transformed bounds; otherwise it is followed by reserved bounds and then transformed bounds. The remaining fields are `area:f32 LE, vertex_count_range[2]:i32 LE, node_count_range[2]:i32 LE, polygon_count_range[2]:i32 LE`, followed by untransformed bounds only when flag bit zero is set. Area is finite and nonnegative. Each count minimum is nonnegative; its maximum is `-1` or at least the minimum. The record ends after these fields. Partition nodes retain their common node, ordered children, exact filename code units, decoded filename, flags, bounds, area, count ranges, and physical envelope offset. Invalid UTF-16, control characters, unknown flags, invalid bounds or ranges, truncation, or trailing bytes reject all JT 9 partition nodes atomically.
-
-JT major versions below 10 encode group data as `group_version:u16 LE, child_count:i32 LE, child_object_ids[child_count]:i32 LE`. A range-LOD node has object-type identifier `4c10dd10-c82a-d111-9b6b-0080c7bb5997`; after group data it contains `lod_version:u16 LE, reserved_count:i32 LE, reserved_values[reserved_count]:f32 LE, reserved_value:i32 LE, range_version:u16 LE, range_count:i32 LE, range_limits[range_count]:f32 LE, center[3]:f32 LE`. Both counts are nonnegative and all floating-point values are finite. Range limits are nonnegative and strictly increasing. The record ends after the centre. Range-LOD nodes retain their common node, ordered alternate-representation children, all versions, reserved fields, range limits, centre, and physical envelope offset. Invalid counts, unordered limits, truncation, nonfinite values, or trailing bytes reject all JT 9 range-LOD nodes atomically.
+A canonical NX `DisplayJT` tessellation requires one exact `JT_LLPROP_SHAPEIMPL` property-table binding from the owning logical shape node to the type-7 segment and payload object containing the coordinate and topology records. Transform and material attributes accumulate along each acyclic root-to-shape path as defined in [`jt.md`](jt.md) §4. Each path transforms serialized metre coordinates before conversion to document millimetres, computes normals via the normalized inverse transpose of the linear part, and reverses triangle winding when the linear part reverses orientation. When normals, colors, texture coordinates, or vertex flags are bound, triangle corners are deindexed so each output vertex carries its corner coordinate and mask-selected attribute record. Normals become the parallel canonical normal vector; RGBA binary32 values use codec-owned channel kind `nx:jt-color-binding-<n>`, vertex flags use `nx:jt-vertex-flags`, and texture channels use `nx:jt-texture-<ordinal>-channel-<channel>-binding-<nibble>`. A complete effective diffuse RGBA value becomes the tessellation source-object color when no vertex-color array is bound or when the effective material overrides bound vertex colors. The canonical tessellation has no body association until a separate NX body-to-scene-node relation is present.
 
 `/Root/images/preview` is a JPEG marker stream beginning with SOI `ff d8`.
 The first SOF segment supplies sample precision, non-zero big-endian height and
@@ -577,20 +584,24 @@ the bounded entry end. Entry offset, entry length, byte order, version,
 first-IFD offset, and SHA-256 identify the texture asset. The path suffix is the
 stored stream name; it is not a material display name when the suffix is an
 `unmap$` alias. An invalid TIFF header or out-of-bounds first IFD does not
-produce an asset.
+produce an asset; its bytes are retained as an unknown record and the decoder charges `container.noncanonical`.
 
 `/Root/qafmetadata` has a `folderContents` root and ordered `folderProperties`
-children. Each child carries `location` and `unmappedLocation` attributes,
-followed by one `createTime` and one `modifyTime` element. A material-texture
-catalog entry exists when `location` begins `materialsTif/` and exactly equals
-the path of a decoded `/Root/materialsTif/<name>` asset after removing
-`/Root/`. `unmappedLocation` begins `materialsTif/` and its nonempty suffix is
-the logical material-texture name. The relation retains both complete relative
-paths and both time strings. Duplicate asset mappings, a missing texture asset,
-an unexpected child element, or incomplete time children invalidate the
-catalog atomically.
+children. Each child carries a `location` attribute and an optional
+`unmappedLocation` attribute, followed by one `createTime` and one `modifyTime`
+element. A child without `unmappedLocation` states no material-texture mapping
+and produces no catalog entry and no loss. A material-texture catalog entry
+exists when `location` begins `materialsTif/`, `unmappedLocation` is present,
+and `location` exactly equals the path of a decoded `/Root/materialsTif/<name>`
+asset after removing `/Root/`. `unmappedLocation` begins `materialsTif/` and its
+nonempty suffix is the logical material-texture name. The relation retains both
+complete relative paths and both time strings. Duplicate asset mappings, a
+repeated `/Root/qafmetadata` entry, a missing texture asset, an unexpected child
+element, or incomplete time children invalidate the catalog atomically and give
+up each `/Root/qafmetadata` entry as an `asset-catalog` part
+(`record.unreadable`).
 
-`EXTREFSTREAM` contains 12-byte `EXTREFSTREAM` magic, `version:u32 LE (3)`, `payload_size:u32 LE`, four unassigned bytes, a record region, and a trailing string table: `01` + `count:u32 LE` + `count × (len:u16 LE + control-free UTF-8)`. A string can have zero length. The record region's leading `0x00` is at byte 24 and the first directory pair follows at byte 25. The string table contains child `.prt` names and paths.
+`EXTREFSTREAM` contains 12-byte `EXTREFSTREAM` magic, `version:u32 LE (3)`, `payload_size:u32 LE`, four unassigned bytes, a record region, and a trailing string table: `01` + `count:u32 LE` + `count × (len:u16 LE + control-free UTF-8)`. A string can have zero length. The record region's leading `0x00` is at byte 24 and the first directory pair follows at byte 25. The string table contains the name of the part itself, child `.prt` names, and paths (§9.1).
 
 Assembly `.prt` files contain no inline Parasolid partition, deltas, or plain cached-body streams. Their component geometry resides in the external child `.prt` files named by `EXTREFSTREAM`. Occurrence placement binds each external component instance.
 
@@ -613,7 +624,8 @@ The four-byte form is not binary32. It is lossless: it states a binary64 whose
 third to seventh bytes are equal. Every decoded entry is finite and `w` is
 positive. The rotation block is a right-handed rotation. The decoder refuses a
 frame where an entry of `RᵀR − I` is larger than `1e-4` or the determinant is
-not positive.
+not positive, and charges `assembly.placement-frame-unresolved` with the
+frame offset.
 
 The matrix is followed by the trailer
 `lead:compact_index, part_reference, compact_index, u8`, a label frame,
@@ -667,8 +679,7 @@ selects, and charges `assembly.placement-order-contradicted`.
 ### 2.4 Legacy CFB envelope
 
 Legacy NX parts use the Compound File Binary envelope with the eight-byte header
-signature `d0 cf 11 e0 a1 b1 1a e1`. The last DIFAT sector links to ENDOFCHAIN;
-a FREESECT link there is malformed. The CFB directory contains the
+signature `d0 cf 11 e0 a1 b1 1a e1`. The CFB directory contains the
 `UG_PART/UG_PART` stream. The CFB signature alone does not identify NX; the
 `UG_PART/UG_PART` directory path is required.
 
@@ -680,6 +691,13 @@ Every reachable CFB stream has one exact logical byte span bounded by its
 declared stream size. Storage entries have no stream bytes. Stream payloads are
 addressed by their directory paths; their physical sector chains do not join
 adjacent streams or extend a stream beyond its declared logical size.
+
+The last DIFAT sector links to ENDOFCHAIN, and a stream chain ends with
+ENDOFCHAIN after the sectors its size requires. The reader admits a DIFAT chain
+that ends with FREESECT, and reads a stream whose chain is not terminated from
+the sectors its size requires. A stream other than `UG_PART/UG_PART` whose chain
+cannot be followed has no bytes. Each such deviation charges
+`nx/container.noncanonical`.
 
 The physical CFB image has one header sector followed by regular sectors. Its
 physical sector count is the ceiling of `(file_length - header_sector_size) /
@@ -711,8 +729,8 @@ transmit header does not split a section.
 
 The sections after the UGII prefix are clear sections or text-wrapped sections.
 A text-wrapped section is a text header that ends with `**END_OF_HEADER`, zero
-or more `*` bytes to the line end, the newline byte `0a`, an optional `+` byte,
-and one zlib member with the integrity trailer of §3. The inflated member is
+or more `*` bytes to the line end, an LF or CR LF line end, an optional `+`
+byte, and one zlib member with the integrity trailer of §3. The inflated member is
 one complete transmit stream, which §3 classifies by its prologue.
 
 ---
@@ -945,6 +963,8 @@ The product/version preamble begins at `oid_end`. The first indexed boundary
 follows that preamble within record zero. An index without an enclosing
 standard size-framed OM section uses `base = oid_end - index[1]`.
 
+The model-object table reader (`ModelObjectTable`) uses `base = section_signature_offset + 15`, accepts `count + 1` or `count + 2` monotone offsets after `0u32`, and retains all `count` slots including slot 0; the expression-object table reader (`ExpressionObjectTable`) uses `base = section_signature_offset + 14` with `count` (or `count + 1`/`count + 2`) offsets so adjacent expression slices do not overlap. Harmonizing slot-0 handling and `base = +14` vs `+15` between `indexed_sections` and `ModelObjectTable` remains open (`G3:F03/nx-om-fixed-object-table-parse#1`).
+
 Each bounded record retains the decoded object ID, exact source offset of its four-byte object-ID table word, exact payload boundary, and payload byte identity.
 
 An ID-bounded record also has a content-backed identity when its canonical
@@ -1045,7 +1065,31 @@ separate membership-table admission.
 
 The `RMFastLoad` record area carries creation-display relations selected by the section-local class registry entry named `UGS::RM_creation_display_data`. A relation uses one complete self-framed index, linked-index, or target-index row. The selecting class ordinal is the fourth post-flag index of an index row or the third post-marker index of a linked-index or target-index row. The relation retains the registered class definition, row form, ordered decoded indices, exact compact-index tokens, flags, modes, discriminators, and absolute token offsets. In linked-index and target-index rows, the target index is the zero-based ordinal of a member in the section's counted object-ID table; an in-range target retains that member identity. The leading index retains its serialized role only. This framing does not assign a topology kind, display value, color-table index, or inheritance rule.
 
-A `UGS::COLOR_table` offset store carries one counted name roster followed by the part palette. The name roster begins `02 80 d9 01` and contains 217 consecutive frames. Each frame is `byte_len:u8, printable_name[byte_len-2], 00`, where `byte_len >= 2`; entry zero names the background and entries 1 through 216 name the corresponding NX color indices. The palette preamble is `02 14 ff 06 00 f0 02 80 9d 80 c7 00 c0 13 0a c6 01 80 d9 80 c8`, followed by the three background component atoms. Each color record is `05, index_token, 01 80 c8, red, green, blue`. Indices 1 through 127 use the one-byte token equal to the index; indices 128 through 216 use `80, index-1`. A component atom is `00` for zero, `01` for one, a shifted binary32 scalar, or a shifted binary64 scalar. Binary scalar values are divided by four and must produce a finite normalized component in `[0,1]`. The complete table retains all names, normalized components, exact index tokens, exact component atoms, and absolute offsets. A missing name, index discontinuity, changed marker, malformed scalar, component outside `[0,1]`, or truncated record rejects the table atomically.
+The part palette is one list of 217 entries. It is in the model OM section, or
+in an offset store with a `UGS::COLOR_table` class:
+
+```text
+00 c0 13 0a c6 01 80 d9
+217 x (class:token  red  green  blue  name  01)
+```
+
+`class` is a registry token (§3.3). It is equal in all entries of one palette,
+and its value differs between parts. Entry zero is the background, with the
+name `Background`. Entries 1 through 216 are the colors with those NX color
+indices.
+
+A `name` has one of two forms. `03, byte_len:u8, printable_name[byte_len-2], 00`
+states the name in the entry. `05, roster_index:token` refers to a name roster
+that precedes the palette in the same section or store. The value of the token
+is the ordinal of the entry plus one. The roster is `02 80 d9 01` and 217 consecutive frames
+`byte_len:u8, printable_name[byte_len-2], 00`. In both forms `byte_len >= 2`.
+
+A component atom is `00` for zero, `01` for one, or an eight-byte or four-byte
+matrix atom (§2.3 "Atoms `00`, `01`, `80`, and `81` encode"), in `[0,1]`. The
+complete table retains all names, normalized components, exact component atoms,
+and absolute offsets. A missing name, a changed class token, a roster reference to
+another ordinal, another component atom, or a truncated entry rejects the table
+atomically.
 
 An `RMFastLoad` linked-index or target-index row has an explicit display-color assignment when a canonical color-index token occurs immediately before its row opener and immediately after the preceding row's exact `01 c0 44 04 00` suffix. The linked opener is `02 0b`; the target-index opener is `02 01 01 01 16`. Indices 1 through 127 use the one-byte token equal to the index. Indices 128 through 216 use `80, index`. The assignment retains its complete row encoding, resolved part color definition, exact compact-index and color tokens, and absolute token and row offsets. The linked encoding retains the unresolved leading object identity, discriminator, target index, three post-marker indices, flag, and mode. The target encoding retains its target index, three post-marker indices, and mode. The target index is the zero-based ordinal of a member in the section's counted object-ID table; an in-range target retains that member identity. The other row indices retain serialized roles only. Index zero, an index greater than 216, a changed preceding suffix, a missing unique part color definition, or intervening bytes reject the assignment atomically.
 
@@ -1073,13 +1117,155 @@ A printable OM string value is framed as `66 32 03, declared_len:u8, text[declar
 
 A labeled feature-history operation record begins at the fixed operation-header marker and ends at its complete family-specific boundary, or otherwise at the next validated operation header or the record-area boundary. Its label is `03, declared_len:u8, printable_name[declared_len-2], 00`. The operation payload begins immediately after that null terminator and extends through the operation-record boundary. Payload strings use `04, declared_len:u8, utf8_text[declared_len-2], 00`; the text is non-empty valid UTF-8 and contains no control characters.
 
-Within one feature-history record area, operation records are stored in reverse
-construction order. Exact native records and labels retain source order.
-Neutral feature ordinals and dependency precedence order labels by descending
-absolute label source offset within each record area. Record areas are ordered
-by the ascending absolute source offset of their first label. These serialized
-offsets are the construction-order fields; no sequence field, timestamp, or
-predecessor reference is required.
+**The operation chain.** A feature-history section has an object table: ascending
+`u32 LE` object offsets from byte 12 of the section, a `u32 LE` count, and that many
+distinct `u32 LE` object ids. Each object starts with two numbers: `01..7f`, or `80..9f`,
+`a0..bf` or `c0..df` with one, two or three more bytes. Where both take one byte, they end
+at the boundary that **Externalized record boundaries** gives with its `base` of 14. An
+operation record lies in one object. After the two numbers, the object has a link to the
+next operation in construction order, in the form of a model-object reference: `00..7f` is relative to the object that holds it, where `40` is the object
+itself, `80..8f` and one byte, `90` and two bytes, and `a0..af` and two bytes are object
+numbers, and `ff` ends the chain. One chain links all operations of the section but the stand-in `DELETE` (§2),
+which is no step of the construction. The order of the records in the section is not the construction
+order.
+
+Exact native records and labels retain source order, and each label retains its place in
+the chain. Neutral feature ordinals and dependency precedence follow the chain. Where the
+table or the links do not give one chain of all operations but the stand-in, also where
+a `DELETE` that names a body stands outside it, they order the labels by
+descending absolute source offset. Record areas are ordered by the ascending absolute
+source offset of their first label.
+
+**Edge names.** An object of the section can be the name record of an edge. The record
+ends with the name:
+
+```text
+number:u8  record_ref[2]  label[2]  (ff | payload_ref)  entity
+entity = (record_ref | ff)  node  93 8a    the edge exists
+       | 01 01 01                          the edge no longer exists
+```
+
+A `record_ref` has the form of the link of an operation, and is relative to the name
+record. `label` and `node` have the form of the object ids of the external-object link
+table, so a one-byte value is stored plus one. The two `record_ref` name the operations
+that made the two faces beside the edge, and the two `label`, in the same order, name
+the faces in these operations. `number` is `01..3f`. It counts the edges of the same two
+faces from 1. An edge record can name one operation twice with `00` as the second label;
+such an edge has no name here. The name record of a face ends with `01 record_ref label
+(ff | payload_ref) record_ref node 93 8c`, with the one operation that made the face.
+
+**Picked edges.** A `BLEND` and a `CHAMFER` list the name records of the edges that they
+change. A `length` is a compact index whose one-byte form is stored plus one. A
+`record_ref` is relative to the object of the operation.
+
+```text
+BLEND            01 00 00 00 (00|01) 00  tolerance:8  ff 01  length  item[length]  00 00 01 02
+item             class ff ff ff 01 01 01 00  tolerance:8  record_ref  00 ff ff ff ff 00 (00|01)
+
+CHAMFER          class 00 00 01 00  tolerance:8  01 02 payload_ref  01 02 class  size[3]
+                 01  length  chain[length]
+size             ff | payload_ref
+chain            class 01  length  record_ref[length]  01  length  (00|01)[length]
+                 (00|01) 00
+
+CHAMFER, older   class 00 00 01 00  tolerance:8  scalar[15]  payload_ref[3]  ff
+                 01  length  record_ref[length]  00  length  01
+```
+
+The decoder states each picked edge by the two faces: the feature that made the face, and
+the label as the index of the face in it. A face that an `EXTRUDE` makes from a sketch curve
+is a side with this curve as its generator. `number` is the index of the edge. The role of
+the `(00|01)` fields is not known. Where a list or a name does not read, or names a
+feature that is not earlier in the history, the edges of the operation are unread. The
+name records state no geometry; the decoder does not join them to the edges of a stored
+body.
+
+**Extrude labels.** The payload of an `EXTRUDE` holds one table of the labels of its faces:
+
+```text
+01 00 00 class  rows[4]  01  length  loop[length]
+rows            00 | 01  length  row[length]
+row             class 01 02  label  (ff | payload_ref)
+loop            class 01  length  payload_ref[length]  01  length  label[length]  00
+```
+
+The class of the table is `UGS::EXTRUDE` and the class of a row is `UGS::LABEL_tag_labels`.
+`length` and `label` have the forms of **Picked edges** and **Edge names**. A row joins the
+label of a face to the curve of the profile that makes it, and has `ff` for a face that no
+curve makes. A loop lists its curves in order, and then the labels of the caps that it
+bounds. The reference of a curve resolves through the external-object link table to the
+curve that a row of the section chain puts into the profile, and that row gives the sketch
+curve.
+
+**Owned features.** An operation payload lists the features that the operation owns:
+
+```text
+ff[9]  objects  objects  inputs  results
+objects         00 | 01  length  (record_ref | ff)[length]
+inputs          00 | 01  length  { class record_ref ff 80 00 00 number state[15] }[length]
+results         00 | 01  length  { class record_ref number state[15] }[length]
+```
+
+The `inputs` are the features that the operation is made from, such as the sketch of a hole
+or the coordinate system of that sketch, and the `results` those that it makes. `number` has
+the form of a `label`, and each byte of `state` is at most `0f`. Null references can stand
+before the `ff[9]`, so the lists are at the one place of the payload where all four read.
+
+**Combined bodies.** A body of the section has a name record, an object that ends with
+
+```text
+payload_ref number 01 93 8e 01
+```
+
+An operation that joins, cuts or intersects bodies lists them at the start of its
+`UGS::ModlUtils::BooleanComponent`:
+
+```text
+e0 7f ff ff ff 01 (00|01)  targets  00  tools
+targets, tools  00 | 01  length  record_ref[length]
+```
+
+Each `record_ref` names the record of a body. An `EXTRUDE` has one target and no tools. An
+operation that makes a new body has no targets. The body image of a body-write frame is
+the same reference: `00..7f` is relative to the object of the operation. The operation
+writes its target again, so the target is the result of the last operation before it that
+writes this body. The decoder states a target by that feature, where the section has one
+chain and the operation writes one body. The role of `(00|01)` is not known.
+
+The first of the `inputs` of a `SKETCH` is the `DATUM_CSYS` on which it lies: the plane of
+the sketch is the frame of this coordinate system. The decoder states it as the input of
+the plane where the coordinate system is earlier in the history and has the same frame.
+A `SKETCH` can also have the projected and intersected curves in it as `inputs`. The
+decoder reads no constraint and no dimension of a sketch, and charges
+`sketch.constraints-unread`.
+
+**Pattern members.** A `Pattern Feature` payload begins with
+`class 00 00 01 00 00 01  length  record_ref[length]`, its seeds. Its `results` are the
+`Instance Feature` operations of its instances, and the `results` of these are the copies of
+the seeds. The group of a seed, and of a copy, is the operation with all that it owns.
+
+An `Instance Feature` payload states the number of its instance:
+
+```text
+class 00 00 01 00  (record_ref | ff)[5]  (00 | u8 (record_ref | ff)[2])
+01  length  { class record_ref objects[3] 00 00 }[length]  number  u8[2]  ff[9]
+```
+
+The transform row whose `key` is this number less one gives the place of the instance in the
+grid of the pattern. The transform lane below states the row and its end.
+
+Where the group of each instance repeats the operations of the seeds, and the groups follow
+the pattern in the operation chain, the pattern states the group of the seeds as its seeds and
+the group of each instance as a member at its place. An `Instance Feature` then creates no
+neutral feature. Otherwise the pattern states the seeds of its list, and its instances stay
+implicit.
+
+A `Mirror Feature` payload begins with
+`class 00 00 01 00 00 01  length  record_ref[length]  01  length  record_ref[length]`,
+where the second seed list repeats the first. When both lists match and its
+`results` hold one `Instance Feature`, that `Instance Feature` is the single
+reflected member at index `[1]`; the same group and chain rules govern whether
+it creates no neutral feature.
 
 The feature-history state block follows the operation records. Its object-index
 token is one byte for `00..7f`, `80..8f` plus one low byte for
@@ -1140,13 +1326,14 @@ observations support a save-local counter-row ordinal relation; they do not
 supply a Boolean suppression value or a unique operation-to-state-object binding.
 
 The object state-counter map is the contiguous suffix
-`05, row_kind:u8, object_index, introduced_state:u8, modified_state:u8, 4e`.
-Modern row kinds are `01` and `02`. The map retains every row and its exact
-trailing bytes. A section without the field-declared group table may carry
-message records directly before this map. The state block does not assign
-feature suppression from a status code, group endpoint, common-frame byte, or
-empty collection without both serialized operation-to-state-object and
-state-object-to-value relations.
+`05, row_kind:u8, object_index, introduced_state, modified_state, 4e`.
+Modern row kinds are `01` and `02`. `object_index` uses 1..4-byte state-index
+encoding (`00..7f`, `80..8f lo`, `90|f1 hi lo`, `a0..af hi lo`, `c0..df b1 b2
+b3`); `introduced_state` and `modified_state` use compact `u15` (`00..7f` or
+`80..fe lo`). The map retains every row and its exact trailing bytes. A section
+without the field-declared group table may carry message records directly before
+this map. The state block does not assign feature suppression: a status code, a
+group endpoint or an empty collection does not state it.
 
 An audit-trail record area in an `audit_trail` or `assembly` OM section follows
 the record-area product header and its `41 00` marker. A complete audit row is
@@ -1160,6 +1347,43 @@ Bytes outside complete rows remain untyped. This grammar does not assign event
 or feature-suppression meaning to a row.
 
 A `SKETCH` operation carries one ordered counted-reference field beginning `01 00, nonempty:u8`. When `nonempty` is one, `declared_count:u8` follows and is nonzero, followed by `declared_count - 1` contiguous indices. When `nonempty` is zero, the declared count is zero and no leading indices follow. The field then contains `00 00`, one terminal index, and `01 00 00 00`. Each index uses a canonical width marker: `f0, value:u8` represents `0..255`, while `f1, value:u16 BE` represents `256..65535`. Each reference retains the exact two- or three-byte index token and its width-marker offset. The indices address offset-only OM data blocks; resolution is retained only when one indexed store contains the addressed block.
+
+Cross-section projection from `feature_history` into the `model` and `expressions` OM sections uses three framing structures:
+
+- **Extended `feature_history` external-object link table.** At the end of a `feature_history` OM section (immediately before the 16-byte section trailer ending in `c0 d1 f1 ed`), a contiguous sequence of rows `05, section_kind:u8, object_id, introduced, modified, 4e` maps each zero-based `f0`/`f1` feature reference index to `(section_kind, object_id)`. `section_kind` is `01` or `02`; `object_id` uses the 1..4-byte state-index encoding (`01..7f`, `80..8f lo`, `90|f1 hi lo`, `a0..af hi lo`, `c0..df b1 b2 b3`). The one-byte form is the id plus one, so it holds the ids 0 to 126, and the longer forms start at 127; `introduced` and `modified` use compact `u15` (`00..7f` or `80..fe lo`).
+- **`model` OM section indexed object table.** Inside a framed `OM` section (`ff ff ff ff 00 00 00 00, payload_len:u32 BE, "OM"`), object byte offsets are measured from `section_start + 15`. The table begins with `00 00 00 00`, followed by `count + 1` or `count + 2` monotone little-endian `u32` byte offsets (`offs[0..count]` delimiting each object `[offs[i], offs[i+1])`), followed by `count:u32 LE` and `object_ids[count]:u32 LE`.
+- **`expressions` OM section indexed object table.** Inside a framed `OM` section declaring `UGS::EXP_expression`, the index table uses the same structure except `run` may equal `count` (omitting the trailing sentinel offset) and object starts are measured from `section_start + 14` (one byte before the `model` base). Named expressions begin `04, len:u8, name[len-2], 00` (optionally after a two-byte leading prefix) and carry either a direct numeric literal formula `04, len:u8, text[len-2], 00` or an evaluated OM scalar after `ff 00 (0a|0b) 00*10 11 <u15> <b1> <b2> (01 00 | <u15> 01 [00])` before `ff`, `00 00 ff`, or `f0 00`; unnamed constant scalar expressions begin `00 00 ff 00 00 21 01 01 01`, followed by `01 01 00` or `41 01`, one OM scalar, and a terminating `ff` (with optional zero padding).
+
+Inside `model`-section objects:
+
+- **Self-delimiting OM scalars** encode exact one-byte constants `00`/`80` (`±0.0`), `01`/`81` (`±1.0`), `02`/`82` (`±2.0`), `03`/`83` (`±0.5`), and `04`/`84` (`±0.25`); eight-byte shifted binary64 values with lead byte `20..3f` or `a0..bf` (`raw[0] = b0 + 0x10`, big-endian IEEE-754 binary64 multiplied by `0.25`); and four-byte values with lead byte `40..5f` or `c0..df` in the four-byte pattern-atom expansion: `b0 b1 b2 b3` states the big-endian binary64 `(b0 - 0x10) b1 b2 b2 b2 b2 b2 b3`, multiplied by `0.25`. `4f f9 99 9a` is `0.4`. Non-finite values are rejected.
+- **Intra-section object references** at object index `self_idx` encode `ff` as null, `00..7f` as relative index `self_idx + (b0 - 0x40)`, `80..8f lo` as `((b0 - 0x80) << 8) | lo`, `90 hi lo` as `(hi << 8) | lo`, and `a0..af hi lo` as `((b0 - 0xa0) << 16) | (hi << 8) | lo`.
+- **`UGS::MATRIX`** contains `00 38 01, (03|07), refcount:compact_u15` (optionally preceded by an object-header prefix) followed by six OM scalars `(ux, uy, uz, vx, vy, vz)` with `w = u × v`, admitted only when `u` and `v` are unit-length and mutually orthogonal.
+- **`UGS::CSYS`** carries `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) and `cc 04 00 20 01 04` followed by three OM scalars `(ox, oy, oz)` stating an orthonormal `FrameValue`.
+- **`UGS::DIRR`** carries `80 d9 01 03 01 c0, b1:u8, 00 00, b2:u8, (01|02) 00, (01|03)` followed by three unit-length OM scalars `(dx, dy, dz)`.
+- **`UGS::AXIS`** carries `80 f1 01 03 01 c0, b1:u8, 00 00, b2:u8, 01 00, (01|03)` followed by six OM scalars `(ox, oy, oz, dx, dy, dz)` with unit-length `(dx, dy, dz)`.
+- **Model sketch objects.** A `SKETCH` operation's terminal reference resolves through the external-object link table to a `UGS::SKETCH_tol_csys` object carrying an optional compact ASCII name (`03, len:u8, text[len-2], 00`) and a reference `cc 01 0a 01, model_ref` to `UGS::SKETCH_new_sketch`. The `UGS::SKETCH_new_sketch` object stores its plane basis at `e0 40 01 00 61, model_ref` (`UGS::MATRIX`), its 3D origin at `2d fb 7c df d9 d7 bd bb` followed by three OM scalars, its excluded reference-entity list at `cc 01 15 e1 01, count:compact_u15, model_ref[count-1]`, and its geometry-entity list at `e0 1c 01 16 a1 01, count:compact_u15, model_ref[count-1]`. Non-reference geometry entities carry an embedded `<tag> (01|03|04) <attr:compact_u15> 01 c0 ... <color:compact_u15> <layer:compact_u15>` body (`attr` in `{03, 04, 07}` or two-byte `>= 0x80` for included curves): `tag = 03` (`POINT`, flags `00 (01|03)`, three 3D scalars), `tag = 04` (`Line`, flags `00 (01|03) 00`, six 3D endpoint scalars), and `tag = 06` (`ARC`, flags `00 (01|03) 00`, six scalars `(cx, cy, cz, radius, start_angle, end_angle)` plus a trailing `UGS::MATRIX` reference whose local frame transforms `(cx, cy, cz)` and `(start_angle, end_angle)` into 3D). Elliptic sketch curves carry `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) and `cc 04 00 20 01 0e` followed by 13 OM scalars `(start_angle, end_angle, cz, sx, sy, ex, ey, cx, cy, semi_major, semi_minor, sin_rot, cos_rot)` verified against the start and end points `(sx, sy)` and `(ex, ey)`. Polynomial B-spline sketch curves carry `a3 35 60 01 04, num_poles:compact_u15, order:compact_u15, (05|08)` (open form `05` or closed/periodic form `08`), knots at `cc 04 35 80 01, count:compact_u15`, and homogeneous unit-weight poles at `cc 10 35 c0 01, count:compact_u15` (with counts stored as `n + 1` in one-byte form, or exact `n` in two-byte form `0x80..=0xfe`). Entities are projected onto the sketch plane as `Free` planar curves (`SketchOrigin::Stored`) only when they lie on the sketch plane within tolerance, have positive length or radius, and (for arcs and ellipses) have a normal parallel to the sketch normal; arcs and ellipses whose local normal opposes the sketch normal reverse their projected angles so the neutral curve remains counterclockwise, full `2π` circular sweeps emit `Circle`, and full `2π` elliptic sweeps omit `range`. When `SKETCH_GEOM_ENTITIES_MARKER` is decoded cleanly and every non-reference entity projects (including a genuinely empty sketch whose geometry list contains only reference entities), no `nx/sketch.design-unprojected` loss is charged.
+- **Model section and sketch-profile links.** A `UGS::SECTION_section` object (`00 72 01 c0 20 02 01 c0 <attr:u8> 04 00 80 86 02` within the first six bytes, four tolerance OM scalars, `01 01`, `count:compact_u15`, `chain_ref[count-1]`) references chain objects with the same 14-byte header, `01, row_count:compact_u15`, and five `model_ref` entries per row followed by `03 00`. Slot 4 names the curve that the row puts into the profile. Rows with null slots 2 and 3 carry an optional `<start:om_scalar> <end:om_scalar> 00` parameter interval and name the source sketch curve in slot 1. The interval is absent where the five entries and the `03 00` of the next row follow. Other rows carry `<start:om_scalar> <end:om_scalar> 00` and name in slots 2 and 3 the source sketch curves of the next and the previous curve of the loop, which trim this one; so the source of the curve itself is slot 2 of the previous row and slot 3 of the next. A smart collector object may also carry a direct owner link `01 00 01 af ff df 01 01, model_ref` to `UGS::SKETCH_tol_csys`. When every resolved sketch curve and owner link belongs to a single earlier `SKETCH` feature in the timeline, `EXTRUDE` and revolved `SWP104` operations bind `profile` to `PickTarget::Sketch`. An `EXTRUDE` whose label table (**Extrude labels**) names fewer curves than the sketch has binds `profile` to these curves.
+- **Model datum geometry.** Resolved datum geometry is projected onto neutral `Datum` constructions while keeping construction inputs `Unread`:
+  - `DATUM_CSYS` checks slots 0 and 1 for a `UGS::CSYS` object first, and otherwise resolves slots 2, 3, and 4 to three `DatumAxis` objects (`cc 04 00 20 01 07`, six OM scalars `(start, end)`, `80 c4`, with `origin = start` and `direction = normalize(end - start)`) verified to share an origin and form a right-handed orthonormal `FrameValue`.
+  - `DATUM_PLANE` (reference immediately preceding `<byte> c0 1f ff (ff|fd) 01 00 00` or between `a1 ff fd 00 00` and `<byte> a1 ff fd 01 00 00`) and `EXTRACT_DATUM_PLANE` (reference at payload offset 27 after the 26-byte prefix with `01` at offset 12, or at payload offset 25 with `00` at offset 12 and `00 00` at offset 23..25, before `01 00 00 ff ff ff ff ff`) resolve to a `DatumPlane` object (`cc 04 00 20 01 (13|07)`, six OM scalars `(origin, normal)`, not followed by `80 c4`) plus its stored `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) providing an orthonormal in-plane `x_axis` (`PlaneValue`).
+  - `DATUM_AXIS` and `EXTRACT_DATUM_AXIS` resolve via the same payload reference positions to `DatumAxis` (`AxisValue`).
+  - `POINT` (reference at payload offset 7 after `<control:u8> 00 00 01 00 00 00` and before `00 ff*9`) resolves to a `UGS::POINT` object (`FinitePoint3`).
+- **Feature construction operands.** Cross-section `ExtLinkTable` joins into `model` and `expressions` project typed operands onto core feature definitions while retaining unprojected selections as `Unread` (scaling raw OM coordinate triples from part length units to millimetres when all declared length expressions use inches; this holds for every position, radius and spline pole of a `model` object, with sketches and datums included):
+  - **`UGS::ModlUtils::BooleanComponent`** (`e0 7f ff ff ff 01 ... <mode:u8> 01 00 00 01 00 (00|01) 01 00`) maps mode `01` (without target marker) to `NewBody` and modes `02`, `03`, `04` (with target marker `01 01 02` or `00 01 02`) to `Join`, `Cut`, and `Intersect`.
+  - **`EXTRUDE`** decodes limits at payload offset 21 (`00 03 00, limits_cls:u8`), handling `UGS::LIMITS_SYMMETRIC` (single `UGS::SNAP_TO_distance` expression before `00 00 (01|02)`, mapped to symmetric total span) and `UGS::LIMITS_NON_SYMMETRIC` (start side `01` and end side `00` items of `UGS::SNAP_TO_distance`, `UGS::SNAP_TO_thru_all`, `UGS::SNAP_TO_thru_next`, or `UGS::SNAP_TO_selected` before `00 00 (01|02)` or a repeated limits block), an extrusion direction `UGS::DIRR` anchored at `a0 3c 01 <dir_ref>` (falling back to a unique `UGS::DIRR` in the payload), Boolean mode, and owning sketch profile. `UGS::SNAP_TO_selected` uses either `<cls> 03 03 00 <side> 00 (ff | <offset_exp_ref>) <compact_u15>` or `<cls> 01 06 (00|01) 00 00 ff <compact_u15>`, mapping to `Limit::ToGeometry` with an unread target and no offset (because the stored offset reference does not distinguish a normal offset from a translation along the extrusion direction).
+  - **`SWP104`** distinguishes revolved features (`(01|81) 00 00 00, start_angle_ref, end_angle_ref, ff ff ff, axis_ref` resolving to a `UGS::AXIS` and angle expressions, plus Boolean mode and owning sketch profile, emitted as `Revolve`) from tube features (`UGS::SWEEP_cable_parms` carrying outer and optional inner diameter expressions plus Boolean mode, emitted as `Sweep` with a generated circular section).
+  - **`BLEND`** decodes a unique constant rolling-ball radius expression preceding `ff 01 01 00 00 00 00 00` and a shifted binary64 tolerance, or in the legacy edge-blend form `00 00 01 02 <collector_ref> 01 02 <rad_ref> 00 ff ff 00 01 02 <cls> ff ff 00 01 01 01 00 00 ff 01 03 01 02`.
+  - **`CHAMFER`** decodes the three nullable expression slots after `<cls> 00 00 01 00 <tol:8> 01 02 <collector> 01 02 <chain_cls>` or the legacy `<cls> 00 00 01 00 <tol:8> <15 om_scalars> <d1> <d2> <angle> ff` form as symmetric, asymmetric, or offset-and-angle.
+  - **`SHELL`** decodes the wall-thickness expression following `<cls> 00 00 01 00 <tol:8>` and six OM scalars before `ff ff`.
+  - **`DRAFT`** decodes a unique slope-angle expression, `UGS::DIRR` pull direction, and `DatumPlane` neutral plane.
+  - **`Mirror Feature`** decodes a unique `DatumPlane` mirror plane, or falls back to the inline 3×4 Householder reflection matrix `[M | t]` encoded as twelve OM scalars between `ff 06 ff ff ff ff 01 ff 00 00 01 02 <matrix_cls>` and `00 00 00 01 01 03 02 01 01 00 00 ff`. The normal `n` is extracted from the largest-norm row of `M - I` and verified to satisfy `M = I - 2 n n^T`, `det(M) = -1`, and `t = 2 (n · p0) n`, giving a plane origin `0.5 * (t · n) * n` scaled from part length units to millimetres and an arbitrary orthonormal in-plane `x_axis`.
+  - **`CYLINDER`** decodes eight consecutive expression references (six unnamed constant scalars for origin and unit axis, plus named diameter and height expressions).
+  - **`SPHERE`** decodes `<cls> 00 00 01 00 01 00 00 01 01 00 00 <cx> <cy> <cz> <diameter_exp> ff` as center point and diameter expression.
+  - **`BLOCK`** decodes the 18-expression layout `<cls> 00 00 01 00 00 <origin:3> <size:3> <corners:6> <x_axis:3> <y_axis:3>` as orthonormal `FrameValue` placement and three length expressions.
+  - **`THICKEN_SHEET`** decodes the first and second offset expressions after `00 00 01 00 <om_scalar>`; when one offset is zero and the other is nonzero, the nonzero offset states one-side wall thickness (`Outside` when positive, `Inside` with negated dimension when negative).
+  - **`SIMPLE HOLE`**, **`HOLE PACKAGE`**, **`CBORE_HOLE`**, and **`CSUNK_HOLE`** anchor at `ff (01|02) 02 <ext_code: 01..06> 01 00 00 01 00` followed by six nullable placement/direction constant-scalar slots (or `UGS::POINT` objects referenced before the anchor in a `HOLE PACKAGE` header) and dimension expressions: blind holes (`ext_code = 1`) carry three references `(diameter, depth, tip_angle)` for simple bores or five references `(diameter, head_diameter, depth, head_second, tip_angle)` for counterbored/countersunk bores; non-blind holes (`ext_code = 3|4` through, mapped to `Limit::ThroughAll`; `ext_code = 2` until-selected, mapped to `Limit::ToGeometry` with an unread target and no offset) replace depth with a compact tag. The quantity of `head_second` disambiguates counterbore depth (length) from countersink included angle (angle), and blind tip angle maps `0` to `HoleBottom::Flat` and `(0, π)` to `HoleBottom::DrillPoint`.
+  - **`Pattern Feature`** and **`Pattern Geometry`** decode linear patterns (two `<cls> <count_exp> ff 00 [ff] (01|02) <pitch_exp> <span_exp>` runs followed by `ff <cls> <angle_exp> <ref_dir> ff 00 00 01 <dir1> (<dir2>|ff)`) into `PatternLayout::Linear` and circular patterns (`<cls> <count_exp> ff 00 [ff] (01|02) <pitch_angle_exp> <rad_aux> <span_angle_exp> 01`, radial run, and `ff <cls> <offset_angle> <ref_dir> ff 00 [00] <axis_ref>`) into `PatternLayout::Circular`, reading integer counts from `UGS::EXP_expression` scalars and binding pitch expressions with `PatternSeeds::Features` or `PatternSeeds::Bodies`.
 
 A complete sketch construction-input record requires exactly one joined sketch operation record, a consistent declared count, contiguous reference ordinals, exactly `max(declared_count-1, 0)` leading member references, one final terminal reference, and unique data-block resolution for every reference. It retains the leading member lane and separated terminal reference as distinct ordered fields. Any missing, duplicated, inconsistent, noncontiguous, multiply terminal, or unresolved field is rejected atomically.
 
@@ -1237,7 +1461,8 @@ surviving segment body bindings only when their participant body sets are
 pairwise disjoint. When the operation selects one offset store, the primary
 body retains its exact local data-block identity. Every tool also retains its
 exact local data-block identity when the target and ordered tool indices are
-distinct. Mixed or ambiguous segment/offset namespaces retain both complete
+distinct and every tool addresses a distinct block in that store. Otherwise the
+tools retain the complete ordered native object-index selection. Mixed or ambiguous segment/offset namespaces retain both complete
 native selections atomically. The body clauses do not assign which side is
 retained, so the neutral retained side is unresolved.
 
@@ -1245,7 +1470,8 @@ A `DELETE` operation with a primary-body field projects as a neutral
 delete-selected-bodies feature. The field identifies the selected body, not an
 output. A uniquely bound body image resolves the selection; an ambiguous body
 binding retains the native selection. Without the primary-body field, the
-record does not identify a body target and remains a native operation.
+record does not identify a body target; §2 states which of these records is the
+stand-in of the part, and the others remain native operations.
 
 A `TEXT` operation is a history feature that builds curves, the outlines of a
 text. §7.1 "The `TEXT` operation label identifies a text curve." defines its
@@ -1309,7 +1535,7 @@ A complete block construction requires nineteen contiguous reference ordinals, o
 
 A direct body-reference field is `01 02 10, object_index, ff`. `object_index` uses the feature object-index form: `00..7f` is direct, `80..8f` contributes the high index byte and is followed by one low byte, `90` is followed by a big-endian `u16`, and `ff` is null. Every complete non-null direct field in a bounded operation record is retained in byte order. Exactly one direct field identifies an unambiguous primary-body selection; records containing zero or multiple direct fields do not establish that selection.
 
-A nested operation body-write frame is `01 02, body_identity:u8, group_node:relation_object, 97 75 01 02, endpoint_class_index:u8, body_image:relation_object, ff`. `endpoint_class_index` is a nonzero one-based ordinal in the owning section's contiguous class registry. The selected class is `UGS::CM_BREF_DATA`. A zero index, an index outside that registry, or another class rejects the body-write relation. Both object indices are non-null and use the canonical operation relation-index form: direct `00..7f`, compact `80..8f` plus one low byte, `90` plus big-endian `u16`, `a0..af` plus big-endian `u16`, or `f1` plus big-endian `u16`. Body identities are allocated from `0b` and remain persistent across all operations and record areas that write the same body. `group_node` is the partition-local Parasolid GROUP node that owns the entities created by the feature. `body_image` is the offset-store object containing the body's serialized image at this write state. Every frame is one output-body write. One operation may contain multiple frames and writes every body named by those frames; all frames of one operation use the same group node. The newest record area's frame identifies the current image of its body. Frames in older record areas retain historical write-state images. Each frame retains its body identity, group node, endpoint class index, body-image object, exact serialized index tokens, byte length, and absolute offsets. The body image resolves through the data-block, object-frame, and segment-alias chain. A plain cached-body stream alias equal to the body identity is an explicit body-binding witness. Partition-stream aliases use a separate identity namespace.
+A nested operation body-write frame is `01 02, body_identity:u8, group_node:relation_object, 97 75 01 02, endpoint_class_index:u8, body_image:relation_object, ff`. `endpoint_class_index` is a nonzero one-based ordinal in the owning section's contiguous class registry. The selected class is `UGS::CM_BREF_DATA`. A zero index, an index outside that registry, or another class rejects the body-write relation. Both object indices are non-null and use the canonical operation relation-index form: direct `00..7f`, compact `80..8f` plus one low byte, `90` plus big-endian `u16`, `a0..af` plus big-endian `u16`, or `f1` plus big-endian `u16`. Body identities are allocated from `0b` and remain persistent across all operations and record areas that write the same body. `group_node` is the partition-local Parasolid GROUP node that owns the entities created by the feature. `body_image` is the offset-store object containing the body's serialized image at this write state. In a section with an object table, it names the name record of the body, and a one-byte value is relative to the object of the operation (**Combined bodies.** in this section), so that two operations can state one body by two values. The frame retains the value of the token as it stands. Every frame is one output-body write. One operation may contain multiple frames and writes every body named by those frames; all frames of one operation use the same group node. The newest record area's frame identifies the current image of its body. Frames in older record areas retain historical write-state images. Each frame retains its body identity, group node, endpoint class index, body-image object, exact serialized index tokens, byte length, and absolute offsets. The body image resolves through the data-block, object-frame, and segment-alias chain. A plain cached-body stream alias equal to the body identity is an explicit body-binding witness. Partition-stream aliases use a separate identity namespace.
 
 The body-image object selects a data block only when exactly one offset-only
 indexed section contains that nonzero block ordinal. Zero matching sections or
@@ -1396,6 +1622,41 @@ identities follow write order; GROUP members follow write and member order.
 An identity shared by distinct GROUP lists occurs once. Repeated member
 claims within one GROUP list reject that result state.
 
+The main line of the partition gives the part of each feature whose result
+GROUPs hold one current entity ([`parasolid.md`](parasolid.md) §4.2 "Main-line
+replay" and "Feature join"). A change creates a node when the map of its mark
+lists the node. The parts are:
+
+- **Maker.** One change creates the entity and the GROUP, and puts the entity
+  in the GROUP. The feature that names the GROUP makes the entity.
+- **Modifier.** A change later than the entity's creates the GROUP and puts the
+  entity in it. The feature that names the GROUP takes an existing entity into
+  its result, and modifies it.
+- **Collector.** The entity is a FACE, and the GROUP is older than it. The
+  change that creates the FACE also creates its surface and puts the FACE in
+  the GROUP, so the FACE is no piece of an older face. A `HOLE PACKAGE`
+  collects the faces of its hole operations in this way. A `HOLE PACKAGE` is
+  also a collector where one change creates its GROUP and the GROUP of a
+  `SIMPLE HOLE`, `CBORE_HOLE`, or `CSUNK_HOLE`: the hole operation is then the
+  maker or the modifier.
+
+A change puts an entity in a GROUP when the state after it, and each later
+state, holds a MEMBER_OF_GROUP node that names both. A later change can replace
+that node with another node of the same GROUP and entity: the membership holds
+since the first of them.
+
+An entity has a lineage when it has exactly one maker, every other feature is a
+modifier or a collector, no two modifiers have GROUPs of one change, and body
+writes of one feature alone name each GROUP. The maker generates the entity.
+Each modifier modifies it in main-line order. A collector is no part of its
+name.
+
+Except for a `HOLE PACKAGE` and its hole operation, a GROUP that the change of
+another GROUP also creates has no order against it. A membership that is newer
+than both its GROUP and its entity states no part. In these cases, and where no
+feature is the maker, the name of the entity is the merge of the generated name
+of each feature.
+
 An explicit Boolean operation admits a body-write output relation only when it
 has exactly one body-write frame, that frame's body-image object equals the
 Boolean target object, and the same object is absent from the ordered tool
@@ -1426,11 +1687,56 @@ byte is the Boolean `m_modifiesParasolidData`. For either Boolean field, `00` is
 false, `01` is true, and another value retains the state lane without a typed
 Boolean value. The sixth and seventh state bytes are the exact two-byte
 `m_splitTrackingData` representation. The eighth state byte is the unsigned
-`m_groupCount`. The first three state bytes are retained as an untyped
-operation-state prefix. They do not identify a Boolean suppression value or
-an operation-state object. A suppression assignment requires the independent
-operation-to-state-object and state-object-to-typed-value relations defined in
-OM-10; neither relation follows from the common-frame bytes.
+`m_groupCount`. The first state byte is the state of the operation. The second
+and third state bytes have no assigned meaning.
+
+The state byte is the first byte of `state[8]` in every operation payload. A
+payload holds one state frame:
+
+```text
+00 00  object  feature_number  tagged_value  (01 | tagged_value)  u8[2]
+compact_index[3]  (01 | 03)  (01 | 02)  state[8]  ordinal[2]
+```
+
+Earlier feature records insert a second nullable object separated by `00` and
+carry either `state[8]` or a nine-byte state lane before `ordinal[2]`:
+
+```text
+00 00  object  00  object  feature_number  tagged_value  (01 | tagged_value)  u8[2]
+compact_index[3]  (01 | 03)  (01 | 02)  (state[8] | state[9])  ordinal[2]
+```
+
+In the two-object form, each `object` is `ff` or a payload reference. In
+`state[9]`, the first five bytes and the last byte keep the bounds of
+`state[8]`, the sixth byte is at most `01`, and the seventh and eighth bytes
+are at most `0f`. When both `state[8]` and `state[9]` match at one offset,
+only the layout whose two `ordinal` references are equal is accepted.
+
+`object` is `ff`, a payload reference or a feature reference. `feature_number` is
+a compact index. `tagged_value` has the forms of the operation-state tagged
+integers, and `ordinal` those of a canonical feature reference. The sixth and the
+eighth state byte, the second and the third state byte and `u8[2]` are at most
+`0f`, and the seventh state byte is `00`. The common frame above is the end of this
+frame in its two exact layouts.
+
+| State byte | Operation |
+| ---: | --- |
+| `01` | active |
+| `02` | suppressed, itself or with a feature that it depends on |
+| `03` | suppressed by an expression |
+| `05` | not suppressed; its construction failed or gives a warning |
+| `06` | the value of each `DELETE` operation |
+
+The high digit `1` says that the operation follows the current feature, and the low
+digit is its state: `11` is active and `12` is suppressed.
+
+A feature takes `suppressed` from the low digit: false for `1` and `5`, true for `2` and
+`3`. The decoder does not read which expression suppresses a feature. Another value, or
+a payload without exactly one state frame, does not state whether the feature is
+suppressed and charges `feature.suppression-unresolved`. The decoder does not state that
+a feature failed or that it follows the current feature, and charges
+`feature.state-omitted` for them. Operations that belong to one feature, such as the
+sketch inside an extrude, each have a state byte of their own.
 When the nullable object index is non-null and exactly one offset-only store
 contains that ordinal in its indexed block range, the common frame retains the
 corresponding native data-block identity. Otherwise it retains the exact
@@ -1551,11 +1857,11 @@ The logical pattern construction payload also uses the shifted-IEEE binary64 lan
 
 `Pattern Feature` payloads contain at most one counted reference lane. Its exact framing is `01, declared_count:u8, reference[declared_count-1], 00 00 00 37 ff ff 01 00 00 00 38 ff 01 ff ff ff ff 01 ff`, with `declared_count >= 2`. Each reference is a non-null canonical object-index encoding and uses the unique-store resolution rule. The lane retains its declared count, ordered references, exact reference tokens, and absolute reference offsets. The fixed trailer terminates this lane. The framing does not assign seed, transform, or output roles to the references.
 
-`Pattern Feature` and `Pattern Geometry` payloads contain at most one transform lane. The scalar-row form is `01, count, row[count-1], row-schema-index-1, 00 00 01`, where `count >= 2` and every row uses one common nonzero `row-schema-index`. A `Pattern Feature` row is `row-schema-index, 01 00 00, shifted-scalar, 00 01 00 00 00 00 01 00 00 00 00 01 01 03, selector, 01, ordinal, 00 00 ff 00 00`. A `Pattern Geometry` row is `row-schema-index, 01 00 00 00 00 01 00, shifted-scalar, 00 00 01 00 00 00 00 01 01 03, selector, 01, ordinal, 00 00 ff 00 00`. Each shifted scalar is one self-delimiting pattern atom. A first byte in `40..5f` or `c0..df` opens a four-byte atom, and a first byte in `20..3f` or `a0..bf` opens an eight-byte atom; another first byte opens no pattern atom. A four-byte atom `b0 b1 b2 b3` expands to binary64 bytes `(b0 - 0x10) b1 b2 b2 b2 b2 b2 b3`. An eight-byte atom is a shifted binary64. Every pattern atom states four times its value, so the decoded value is the binary64 scaled by `1/4`. Each selector is a non-null compact index and row ordinals are exactly `1..count-1`. The lane retains its row schema index, count, ordered scalar encodings, in which `binary32` names a four-byte atom and `binary64` an eight-byte atom, exact scalar bytes and offsets, decoded values, selectors, exact selector tokens and offsets, and source offset. A zero or changed row schema index, mismatched terminal schema index, malformed count, a first byte that opens no pattern atom, null selector, incorrect ordinal, incomplete row or terminator, or multiple complete lanes rejects the lane atomically. Scalar and selector roles are not assigned by this framing.
+`Pattern Feature` and `Pattern Geometry` payloads contain at most one transform lane. The scalar-row form is `01, count, row[count-1], row-schema-index-1, 00 00 01`, where `count >= 2` and every row uses one common nonzero `row-schema-index`. A `Pattern Feature` row is `row-schema-index, 01 00 00, shifted-scalar, 00 01 00 00 00 00 01 00 00 00 00 01 01 03, place[2], key, 00 00 ff 00 00`. A `Pattern Geometry` row is `row-schema-index, 01 00 00 00 00 01 00, shifted-scalar, 00 00 01 00 00 00 00 01 01 03, place[2], key, 00 00 ff 00 00`. Each shifted scalar is one self-delimiting pattern atom. A first byte in `40..5f` or `c0..df` opens a four-byte atom, and a first byte in `20..3f` or `a0..bf` opens an eight-byte atom; another first byte opens no pattern atom. A four-byte atom `b0 b1 b2 b3` expands to binary64 bytes `(b0 - 0x10) b1 b2 b2 b2 b2 b2 b3`. An eight-byte atom is a shifted binary64. Every pattern atom states four times its value, so the decoded value is the binary64 scaled by `1/4`. Each `place` and each `key` has the form of a `label`. `place` is the place of the instance in the grid of the pattern, from 0 in each of its two directions; the seed is at `0, 0`. The keys of a lane are distinct, and they can have gaps. The lane retains its row schema index, count, ordered scalar encodings, in which `binary32` names a four-byte atom and `binary64` an eight-byte atom, exact scalar bytes and offsets, decoded values, places, keys, their exact tokens and the offset of the first one, and source offset. A zero or changed row schema index, mismatched terminal schema index, malformed count, a first byte that opens no pattern atom, a place or a key that does not read, a repeated key, incomplete row or terminator, or multiple complete lanes rejects the lane atomically. Scalar roles are not assigned by this framing.
 
-The pattern row schema index addresses the owning OM section class declaration at ordinal `row-schema-index - 1`. The instance class is `UGS::ModlUtils::PatternInstance`, whose base chain is `UGS::ModlUtils::PatternInstanceBase`, `UGS::OM::SubObject`, and `UGS::OM::MethodicObject`. Class identity does not assign physical roles or units to the row scalars. The compact row key is an unsigned value in the owning operation lane, including zero. Its numeric value is separate from the explicit row ordinal and does not establish an offset-store or feature-operation reference.
+The pattern row schema index addresses the owning OM section class declaration at ordinal `row-schema-index - 1`. The instance class is `UGS::ModlUtils::PatternInstance`, whose base chain is `UGS::ModlUtils::PatternInstanceBase`, `UGS::OM::SubObject`, and `UGS::OM::MethodicObject`. Class identity does not assign physical roles or units to the row scalars. In a `Pattern Feature`, the key of a row is the number less one of an instance of the pattern. A key is no offset-store reference and no operation reference.
 
-`Pattern Feature` also admits the wide-row form `01, count, row[count-1], row-schema-index-1, 00 00 02`, with the same count, common nonzero row schema index, selector, ordinal, and row-tail invariants. Each row is `row-schema-index, pattern-atom8, pattern-atom8, 00 00, pattern-atom8, pattern-atom8, 00 00 00 00, terminal-scalar, 00 00 00 00 01 01 03, selector, 01, ordinal, 00 00 ff 00 00`. Each `pattern-atom8` is an eight-byte pattern atom. The terminal scalar is either the exact-one byte `01`, the value 1, or one four-byte pattern atom. The lane retains its wide-row layout, row schema index, count, five values per row in row-major order, ordered encodings (`binary64` for a leading atom, `binary32` for a four-byte terminal atom, and `exact_one` for the terminal byte `01`) and exact bytes and offsets, selectors, exact selector tokens and offsets, and source offset. A leading value that is not an eight-byte pattern atom, an unsupported terminal scalar, changed row schema index, mismatched terminal schema index, malformed count, null selector, incorrect ordinal, incomplete row or terminator, or multiple complete transform lanes rejects the lane atomically. The framing does not assign semantic roles to the five values or selector.
+`Pattern Feature` also admits the wide-row form `01, count, row[count-1], row-schema-index-1, 00 00 02`, with the same count, common nonzero row schema index, places, keys, and row end. Each row is `row-schema-index, pattern-atom8, pattern-atom8, 00 00, pattern-atom8, pattern-atom8, 00 00 00 00, terminal-scalar, 00 00 00 00 01 01 03, place[2], key, 00 00 ff 00 00`. Each `pattern-atom8` is an eight-byte pattern atom. The terminal scalar is either the exact-one byte `01`, the value 1, or one four-byte pattern atom. The lane retains its wide-row layout, row schema index, count, five values per row in row-major order, ordered encodings (`binary64` for a leading atom, `binary32` for a four-byte terminal atom, and `exact_one` for the terminal byte `01`) and exact bytes and offsets, places, keys, their exact tokens and offsets, and source offset. A leading value that is not an eight-byte pattern atom, an unsupported terminal scalar, changed row schema index, mismatched terminal schema index, malformed count, a place or a key that does not read, a repeated key, incomplete row or terminator, or multiple complete transform lanes rejects the lane atomically. The framing does not assign semantic roles to the five values.
 
 `Multi Instance Output` payloads contain at most one counted output lane `3a 00 00 01 00 00 00 00 25 01, count, row[count-1], 00 3b, reference[instance-count-1], 01, instance-count`, where `count >= 2` and `instance-count >= 2`. Each row is `26 27 01 02 65 01 02, selector, 28, ordinal, row-index`. Selectors are non-null compact indices. Row indices are exactly `2..count` in serialized order. For every distinct selector, its rows carry the complete ordered ordinal interval `2..instance-count`; the maximum row ordinal defines `instance-count`. Trailing references are non-null canonical object indices. The lane retains both counts, row order, row indices, decoded selectors and references, exact selector and reference tokens, and token offsets. A count mismatch, incorrect row index, incomplete selector group, null or noncanonical token, incorrect suffix, or multiple complete lanes rejects the lane atomically.
 
@@ -1731,21 +2037,27 @@ has an assigned start, hand, or length role.
 
 For an admitted witness, the second complete type-`03` text frame supplies the
 nominal diameter when it is `M<diameter>_x_<pitch>` (also uppercase `X`), or
-`<numerator>/<denominator>-<threads>_UNC` or `_UNF`. Decimal components must be
-positive and finite; fraction components and threads are positive integers.
-Metric diameter is in millimetres; fractional-inch diameter is multiplied by
+`<size>-<threads>_UNC` or `_UNF` where `<size>` is a fraction
+`<numerator>/<denominator>`, a decimal inch size, or a Unified number size
+`#<n>` (`0.060 + 0.013 * n` in). Decimal components must be positive and
+finite; fraction components and threads are positive integers.
+Metric diameter is in millimetres; Unified inch diameter is multiplied by
 25.4. This is the nominal thread diameter, independent of the cylindrical BRep
 diameter.
 The thread pitch is the metric `<pitch>` in millimetres, or 25.4 divided by
 `<threads>`. The first frame is the name of the thread profile, and the pair of
-frames is the thread's standard size.
+frames is the thread's standard size; when the designation does not yield a
+nominal diameter, the thread keeps its standard size and mode with no diameter,
+pitch, or selected face.
 
 The point selects a cylindrical face group only when exactly one candidate
 has its axis within 1e-6 mm of the point, includes the point in its boundary
 vertices' axial interval within 1e-6 mm, and has radius no greater than half the
 nominal diameter plus 1e-7 mm. Seam faces group only within one shell when their
-canonical axis directions agree within 1e-10 and their axis lines, radii, and
-vertex intervals agree within those distance tolerances. Ownership must be
+axis directions agree within 1e-10 (up to sign, orienting intervals to match)
+and their axis lines, radii, and vertex intervals agree within those distance
+tolerances. A face that matches more than one group marks those groups
+ambiguous without discarding unrelated groups. Ownership must be
 unique and reciprocal through shell, region, and body; placed bodies and
 incomplete geometry remain unassigned. Zero or multiple candidates leave face
 selection unresolved. Boundary vertex intervals do not establish general
@@ -1761,7 +2073,7 @@ block. A missing, repeated, or ambiguous primary-body field or store relation
 leaves the source selection unresolved. This source relation is independent of
 the operation's output bodies.
 
-An `EXTRACT_STRING` operation with four null operation-label object-index fields, no body output, no body-reference field, no body operand, no payload-string frame, one operation record, one terminal frame, and no common frame is a non-modeling history node. Its operation label, operation record, terminal frame, and bounded bytes remain retained. It assigns no string value, body relation, or feature output. A record that does not satisfy every condition remains a native operation.
+An `EXTRACT_STRING` operation with four null operation-label object-index fields, no body output, no body-reference field, no body operand, no payload-string frame, one operation record, one terminal frame, and no common frame — or only common frames whose legacy-inactive, Parasolid-mutation, split-tracking, and group-count fields are all false or zero — is a non-modeling history node. Its operation label, operation record, terminal frame, any inert common frame, and bounded bytes remain retained. It assigns no string value, body relation, or feature output. A record that does not satisfy every condition remains a native operation.
 
 The `THRU_CURVE` operation label identifies a loft-family construction. The `SKIN` operation label is shared by swept (`UGS::FF_SWEPT_PARMS`), ruled-surface (`UGS::FF_RULED_PARMS`), and bounded-plane (`UGS::FF_BOUNDED_PLANE_PARMS`) constructions. The payload's leading one-based parameter-class selector before `00 00 01 00` identifies the class in the owning OM section when that class name is declared once in that section; an unresolved or unknown class keeps the operation native.
 
@@ -2056,11 +2368,12 @@ the label alone does not assign a body result.
 
 A `BLEND` operation with a body-write frame identifies a body-affecting
 edge-blend construction. A complete owned circular blend-carrier projection
-may supply a neutral fillet family and constant radius. Otherwise its edge
-selection, radius law, tangency, created-face relation, and Boolean result mode
-remain unresolved until the serialized construction roles establish a complete
-fillet operation. A record without the body-write frame remains native because
-the label alone does not assign a body result.
+may supply a neutral fillet family and constant radius. Its edge selection is
+the picked edges of §7.1. Otherwise its radius law, tangency, created-face
+relation, and Boolean result mode remain unresolved until the serialized
+construction roles establish a complete fillet operation. A record without the
+body-write frame remains native because the label alone does not assign a body
+result.
 
 A `FACE_BLEND` operation with a body-write frame identifies a body-affecting
 face-blend construction. A complete owned circular blend-carrier projection
@@ -2243,6 +2556,53 @@ Each persistent-handle identity separately counts serialized occurrences in OM/c
 
 A complex part contains current body images and historical or tool bodies, each with its own partition/deltas pair and stream-local xmt namespace, plus optional plain cached tool bodies. `RMFastLoad` object-ID membership identifies the current body images. Multiple decisively represented images are distinct current bodies. When membership does not distinguish current images from historical or tool bodies, the final body set requires the operand bindings and order encoded by NX OM feature-history records.
 
+The model OM section holds one body record for a body image.
+The record names the segment of the image (§2) and states whether the part
+exports the body:
+
+```text
+47 01 04 01 c0 44 04
+blank:u8  color:token  disposition:token  body_name:token
+01 93 8e  body_kind:u8
+```
+
+Each token is a non-null registry token (§3.3). `body_name` is the segment ID
+plus one.
+
+`body_kind` is 2 for a solid and 3 for a sheet. A part exports a body when
+`blank` is `00` and `disposition` is the direct token `02`. It does not export
+a body when `disposition` is the compact token `81 0f`. The token form is
+significant: a wider token of an equal value is not one of these values.
+
+The records are decisive only as a complete set. Each record names a body
+segment, no two records name the same segment, every field has one of the
+values above or a value with an assumed reading (OM-66), and at least one body
+is exported. The bodies of a shared stream project as the regions of one body,
+so the set is also not decisive when the part exports only some of them. A
+decisive set selects the current bodies, and `RMFastLoad` membership and
+feature lineage are not considered. A selection that uses an assumed reading
+charges `history.body-record-state-assumed`. Without a decisive set, the rules
+below select the bodies.
+
+The model OM section holds one face record for a face of a body image:
+
+```text
+47 03 04 01 c0 44 04
+blank:u8  color  disposition:token  body_name:token  face_name:token
+93 8c
+```
+
+`body_name` is the segment ID of the body image plus one, and `face_name` is
+the `node_id` of the FACE plus one.
+
+A `color` token holds an index of 1 through 216 into the part palette (§7.1), plus
+one. In a face record, the three bytes `c0 7f ff` replace the token when the face
+has the color of its body. The body record gives the color of the body, and a face
+record with a token gives a color of the face alone. These colors take precedence
+over the color attributes of the Parasolid stream. A record whose color is not
+decoded, or whose own color belongs to no FACE of the stream, charges
+`attribute.display-color-unresolved`.
+
 `/Root/part/attrs` is a versioned XML attribute table. Each `Attr` element
 contains its owner token, UTF-8 title and value, schema type, PDM-ownership flag,
 and record version. These part-level values transfer as document attributes;
@@ -2252,6 +2612,18 @@ The partition image is the state at the current mark. The paired Deltas
 stream gives the state at each earlier main-line mark by the replay of §4.2.
 A Deltas stream pairs with the partition stream that precedes it in the same
 carrier.
+
+A Deltas stream is the history of its partition when every main-line delta
+applies to the state at its mark, and the state at the initial mark holds no
+BODY, FACE, EDGE, or VERTEX node. The partition is then the selected state, and
+no Deltas record changes it. A Deltas stream with no partition, or whose replay
+stops, gives no history. Bytes after the main line stay unread and do not
+change the states before them.
+
+A mark that zero-length deltas join to the current mark has the state of the
+partition. A state that holds no BODY, FACE, EDGE, or VERTEX node, such as the
+state at the initial mark, has no current-geometry content. Each other mark is
+a stored state of the part.
 
 A delta contains a unidirectional change between two adjacent pmarks. An
 aggregate transmit can contain several such changes. Its physical node order
@@ -2314,11 +2686,11 @@ in different partition namespaces do not identify one GROUP.
 
 ### 9.1 `EXTREFSTREAM`
 
-An `EXTREFSTREAM` record region begins at byte 24 with `0x00`, followed by little-endian `(record_id, record_offset)` pairs terminated by a single `record_id == 0`. Bytes 20..24 are unassigned. Record IDs are nonzero and unique, offsets are strictly increasing, the directory ends no later than the first record, and the last record ends at the trailing string table. Every indexed record transfers with its ID, exact byte boundary and digest. An empty indexed record is exactly `01 00 00 00 00 01`, optionally followed by a closing `01`; the form retains whether that marker is present. A handle-set record at `record_offset` begins `01 00 00 00`, then `n:u16 BE`, `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, and a closing byte equal to `count`. The bytes after `n` start the first of `n - 1` entries, and one optional `01` byte ends the record. An entry is `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, a closing byte equal to `count`, and a token tail. A tail token starts with a byte in `80..9f`, `a0..bf`, `c0..df`, or `e0` and has a length of two, three, four, or five bytes. The tail ends before the next byte below `80` or at the record end. Handles are non-decreasing. The final occurrence may repeat the preceding handle as a closing duplicate; transfer records whether that closing duplicate is present and omits only that final duplicate from the normalized handle list. Earlier repeated handles remain separate serialized occurrences. Within the remaining bounded tail, an adjacent pair `e0 + handle:u32 BE + tagged:u32 BE` is retained when the high nibble of `tagged` is `0xC`; the normalized tagged reference is its low 28 bits. Unpaired tokens and other tail structure remain opaque. Other indexed record layouts remain opaque. The trailing string table is `01 + count:u32 LE + count × (len:u16 LE + control-free UTF-8)`. A string can have zero length and occupies its table ordinal. The final string ends at the stream boundary. The nominal `16 + payload_size` boundary can fall inside a string record. Each string transfers with its table ordinal and absolute byte offset.
+An `EXTREFSTREAM` record region begins at byte 24 with `0x00`, followed by little-endian `(record_id, record_offset)` pairs terminated by a single `record_id == 0`. Bytes 20..24 are unassigned. Record IDs are nonzero and unique, offsets are strictly increasing, the directory ends no later than the first record, and the last record ends at the trailing string table. Every indexed record transfers with its ID, exact byte boundary and digest. An empty indexed record is exactly `01 00 00 00 00 01`, optionally followed by a closing `01`; the form retains whether that marker is present. A handle-set record at `record_offset` begins `01 00 00 00`, then `n:u16 BE`, `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, and a closing byte equal to `count`. The bytes after `n` start the first of `n - 1` entries, and one optional `01` byte ends the record. An entry is `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, a closing byte equal to `count`, and a token tail. `count` is the one-byte form of an object-id token (§7.1, external-object link table), which stores the number of handles plus one. From 127 to 4095 handles, the two-byte form `80..8f low:u8` of that token stands in its place and stores the number itself, so `80 86` precedes 134 handles. The closing bytes repeat the token. A tail token starts with a byte in `80..9f`, `a0..bf`, or `c0..df`, and then has a length of two, three, or four bytes, or it is `e0` or `ff` and four bytes more. The tail ends before the next byte below `80` or at the record end. Where an entry or a tail holds bytes of another form, the entries before them transfer, and the bytes are part of the tail of the last one. Handles are non-decreasing. The final occurrence may repeat the preceding handle as a closing duplicate; transfer records whether that closing duplicate is present and omits only that final duplicate from the normalized handle list. Earlier repeated handles remain separate serialized occurrences. Within the remaining bounded tail, an adjacent pair `e0 + handle:u32 BE + tagged:u32 BE` is retained when the high nibble of `tagged` is `0xC`; the normalized tagged reference is its low 28 bits. Unpaired tokens and other tail structure remain opaque. Other indexed record layouts remain opaque. The trailing string table is `01 + count:u32 LE + count × (len:u16 LE + control-free UTF-8)`. A string can have zero length and occupies its table ordinal. The final string ends at the stream boundary. The nominal `16 + payload_size` boundary can fall inside a string record. Each string transfers with its table ordinal and absolute byte offset.
 
 Each of the four ID slots indexes the trailing string table in the same `EXTREFSTREAM`. A complete record-to-string relation retains the record, slot, serialized index and byte offset, and target string identity. If any slot is out of range or its `(stream, ordinal)` target is not unique, none of the record's four relations transfer.
 
-Slot zero names the child `.prt`, slot one is the reference code, slot two is the child directory, and slot three is the load-mode token. String ordinal zero is the name of the part that owns the stream. A record with exactly one complete ordered four-slot relation and a `.prt` child name binds its handle-set record to the slot-zero child name and slot-two directory. The code-token values remain uninterpreted.
+Slot zero names the child `.prt`, slot one is the reference code, slot two is the child directory, and slot three is the load-mode token. String ordinal zero is the name of the part that owns the stream. The stream names another part when slot zero of an entry is not zero, or when a later string is the file name of a `.prt`. It names no other part when it has no such entry or string, its own name is the file name of a `.prt`, and each of its records is empty or reads to its end. Otherwise the stream does not state it, and the file counts as an assembly. A file without inline body streams is an assembly only when its stream names another part. It is a part without a body when its stream names no other part, its segment index has no body segment (§2), and its model section has no body record (§7.2). Slot zero is zero in a record of the part itself, which has no child. A record with exactly one complete ordered four-slot relation, a slot zero other than zero, and a `.prt` child name binds its handle-set record to the slot-zero child name and slot-two directory. The code-token values remain uninterpreted.
 
 ### 9.2 Stream and deltas framing
 
@@ -2502,7 +2874,11 @@ A topology record that depends on a given-up record is dropped alongside it and 
 
 ### Container and object-model parts
 
-When the section search for an indexed object-model entry hits its work limit, the decoder gives up the entry as an `om-entry` part in stream `nx:container` at its file offset, named by its entry path. The part retains the entry bytes when they fit within the session's `max_retained_bytes` limit; otherwise it retains only the length and digest and reports the ceiling in its loss message.
+When the section search for an indexed object-model entry hits its work limit, the decoder gives up the entry as an `om-entry` part in stream `nx:container` at its file offset, named by its entry path. The part retains the entry bytes when they fit within the session's `max_retained_bytes` limit; otherwise it retains only the length and digest and reports the ceiling in its loss message. Inspection reports `source.scan-bounded` for that entry, naming the entry path and the same work bound.
+
+When the arrangement table breaks a rule of its grammar, the decoder gives up each `/Root/part/arrangements` entry as an `arrangements` part in stream `nx:container` at its file offset, named by its entry path. The document then states no arrangement.
+
+When the part attribute table (`/Root/part/attrs`) or material-texture catalog (`/Root/qafmetadata`) breaks a rule of its grammar or occurs more than once, the decoder gives up each entry as a `part-attributes` or `asset-catalog` part in stream `nx:container` at its file offset, named by its entry path.
 
 When the native object model fails to attach, the decoder gives up the container as one `object-model` part in stream `nx:container` spanning offset `0` to the end of the container bytes, while preserving decoded geometry and topology. The loss message retains the error text, and every native, retained, and document record created before attachment failed is dropped with the part.
 
@@ -2521,5 +2897,8 @@ Each given-up part produces one entry with the cause listed below:
 | `parasolid-unframed` | A span past a primary framing stop not covered by any decoded record. | `record.undecoded` |
 | `om-entry` | An indexed object-model entry whose section search stops at its work bound. | `record.undecoded` |
 | `object-model` | The container, when the native object model fails to attach. | `record.undecoded` |
+| `arrangements` | A `/Root/part/arrangements` entry whose table breaks a rule of its grammar. | `record.unreadable` |
+| `part-attributes` | A `/Root/part/attrs` entry whose table breaks a rule of its grammar or occurs more than once. | `record.unreadable` |
+| `asset-catalog` | A `/Root/qafmetadata` entry whose catalog breaks a rule of its grammar or occurs more than once. | `record.unreadable` |
 
-The sole NX code with a strict floor is `body.resolution-invalid`, which carries the floor Warning (CADIR §3.2).
+The NX codes with a strict floor are `body.resolution-invalid` and `container.noncanonical`. Each carries the floor Warning (CADIR §3.2).

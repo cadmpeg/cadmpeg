@@ -2,63 +2,122 @@
 
 use super::{AssumedFieldLists, BaseVersion, BorrowedField, DataType, SchemaPlan};
 
+mod pre11004;
+mod v12006;
 mod v16100;
+mod v19008;
 mod v26105;
 mod v30000;
 mod v30100;
+mod v35001;
 
-/// The field list of `kind` in the list set a direct schema token frames with.
+/// Field list of an earlier schema: `index[i]` names the field of `source` at
+/// that position. Schema 30100 holds the field definitions; 30000 is a prefix
+/// and 26105 a selection.
+pub(super) const fn select_fields<const N: usize, const M: usize>(
+    source: &[BorrowedField<'static>; M],
+    index: &[usize; N],
+) -> [BorrowedField<'static>; N] {
+    let mut out = [source[0]; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = source[index[i]];
+        i += 1;
+    }
+    out
+}
+
 pub(super) fn assumed_fields(
     lists: AssumedFieldLists,
     kind: u16,
 ) -> Option<&'static [BorrowedField<'static>]> {
     match lists {
+        AssumedFieldLists::V1012 => pre11004::fields_1012(kind),
+        AssumedFieldLists::V3000 => pre11004::fields_3000(kind),
+        AssumedFieldLists::V4039 => pre11004::fields_4039(kind),
+        AssumedFieldLists::V5059 => pre11004::fields_5059(kind),
+        AssumedFieldLists::V7007 => pre11004::fields_7007(kind),
+        AssumedFieldLists::V9003 => pre11004::fields_9003(kind),
+        AssumedFieldLists::V9008 => pre11004::fields_9008(kind),
+        AssumedFieldLists::V10004 => pre11004::fields_10004(kind),
         AssumedFieldLists::V11004 => fields(BaseVersion::V11004, kind),
+        AssumedFieldLists::V12006 => v12006::fields(kind),
         AssumedFieldLists::V16100 => v16100::fields(kind),
+        AssumedFieldLists::V19008 => v19008::fields(kind),
         AssumedFieldLists::V26105 => v26105::fields(kind),
         AssumedFieldLists::V30000 => v30000::fields(kind),
         AssumedFieldLists::V30100 => v30100::fields(kind),
+        AssumedFieldLists::V35001 => v35001::fields(kind),
     }
 }
 
-/// Whether a node sequence that frames the node types `kinds` with `lists`
-/// rests on an assumed field list.
-///
-/// Every list of the base-11004, schema-16100, and schema-30100 sets is
-/// assumed. The schema-26105 and schema-30000 sets assume only the lists of
-/// the types that their declarations leave unstated.
 pub(super) fn assumes_any(lists: AssumedFieldLists, mut kinds: impl Iterator<Item = u16>) -> bool {
     match lists {
-        AssumedFieldLists::V11004 | AssumedFieldLists::V16100 | AssumedFieldLists::V30100 => true,
+        AssumedFieldLists::V1012 => kinds.any(pre11004::assumes_1012),
+        AssumedFieldLists::V3000 => kinds.any(pre11004::assumes_3000),
+        AssumedFieldLists::V4039 => kinds.any(pre11004::assumes_4039),
+        AssumedFieldLists::V5059 => kinds.any(pre11004::assumes_5059),
+        AssumedFieldLists::V7007 | AssumedFieldLists::V9003 => {
+            kinds.any(pre11004::assumes_9003_or_7007)
+        }
+        AssumedFieldLists::V9008 => kinds.any(pre11004::assumes_9008),
+        AssumedFieldLists::V10004 => kinds.any(pre11004::assumes_10004),
+        AssumedFieldLists::V11004
+        | AssumedFieldLists::V12006
+        | AssumedFieldLists::V16100
+        | AssumedFieldLists::V19008
+        | AssumedFieldLists::V30100 => true,
         AssumedFieldLists::V26105 => kinds.any(v26105::assumes),
         AssumedFieldLists::V30000 => kinds.any(v30000::assumes),
+        AssumedFieldLists::V35001 => kinds.any(v35001::assumes),
     }
 }
 
-/// The greatest node type of an assumed list set.
 pub(super) fn assumed_maximum(lists: AssumedFieldLists) -> u16 {
     match lists {
-        AssumedFieldLists::V11004 => maximum(BaseVersion::V11004),
-        AssumedFieldLists::V16100 => maximum(BaseVersion::V13006),
+        AssumedFieldLists::V1012
+        | AssumedFieldLists::V3000
+        | AssumedFieldLists::V4039
+        | AssumedFieldLists::V5059
+        | AssumedFieldLists::V7007
+        | AssumedFieldLists::V9003
+        | AssumedFieldLists::V9008
+        | AssumedFieldLists::V10004
+        | AssumedFieldLists::V11004
+        | AssumedFieldLists::V12006 => maximum(BaseVersion::V11004),
+        AssumedFieldLists::V16100 | AssumedFieldLists::V19008 => maximum(BaseVersion::V13006),
         AssumedFieldLists::V26105 => v26105::MAXIMUM,
         AssumedFieldLists::V30000 => v30000::MAXIMUM,
         AssumedFieldLists::V30100 => v30100::MAXIMUM,
+        AssumedFieldLists::V35001 => v35001::MAXIMUM,
     }
 }
 
-/// Whether the effective field list of `plan` is the `version` base field list
-/// of its node type.
+pub(super) fn matches_fields(expected: &[BorrowedField<'static>], plan: &SchemaPlan) -> bool {
+    plan.fields.len() == expected.len()
+        && plan.fields.iter().zip(expected).all(|(actual, base)| {
+            actual.name.as_str() == base.name
+                && actual.data_type == base.data_type
+                && actual.pointer_class == base.pointer_class
+                && actual.n_elements == base.n_elements
+                && actual.transmit == base.transmit
+        })
+}
+
+pub(super) fn has_pre11004_layout(plan: &SchemaPlan) -> bool {
+    let expected: &[BorrowedField<'static>] = match plan.kind {
+        12 if plan.fields.len() == pre11004::BODY_9008.len() => &pre11004::BODY_9008,
+        12 if plan.fields.len() == pre11004::BODY_7007.len() => &pre11004::BODY_7007,
+        17 => &pre11004::FIN,
+        70 => &pre11004::LIST_9003,
+        80 => &pre11004::ATTRIB_DEF,
+        _ => return false,
+    };
+    matches_fields(expected, plan)
+}
+
 pub(super) fn matches_base(version: BaseVersion, plan: &SchemaPlan) -> bool {
-    fields(version, plan.kind).is_some_and(|expected| {
-        plan.fields.len() == expected.len()
-            && plan.fields.iter().zip(expected).all(|(actual, base)| {
-                actual.name.as_str() == base.name
-                    && actual.data_type == base.data_type
-                    && actual.pointer_class == base.pointer_class
-                    && actual.n_elements == base.n_elements
-                    && actual.transmit == base.transmit
-            })
-    })
+    fields(version, plan.kind).is_some_and(|expected| matches_fields(expected, plan))
 }
 
 pub(super) fn fields(version: BaseVersion, kind: u16) -> Option<&'static [BorrowedField<'static>]> {
@@ -1868,11 +1927,6 @@ const FIELDS_11000_12: [BorrowedField<'static>; 27] = [
     BorrowedField::new("schema_embedding_map", DataType::Pointer, 82, 0, true),
 ];
 
-/// The base-11000 FACE field list an embedded carrier stream declares.
-///
-/// The embedded carrier form stores the nine fields through `sense`; the
-/// base-11004 and base-13006 FACE lists add the five surface and front-shell
-/// references after `sense`.
 const FIELDS_11000_14: [BorrowedField<'static>; 9] = [
     BorrowedField::new("node_id", DataType::Integer, 0, 0, true),
     BorrowedField::new("attributes_features", DataType::Pointer, 1019, 0, true),

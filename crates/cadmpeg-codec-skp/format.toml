@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "skp"
+name = "SketchUp"
+scopes = ["sketchup", "skp"]
+codec = "SkpCodec"
+extensions = ["skp", "skb"]

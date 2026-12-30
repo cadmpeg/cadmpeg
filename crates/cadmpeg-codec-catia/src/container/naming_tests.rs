@@ -8,7 +8,7 @@ use std::io::Cursor;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_ir::codec::Codec;
 
-use super::summarize;
+use crate::summary::summarize;
 use crate::test_support::test_container::{external_reference_segment, outer_body_catpart};
 use crate::CatiaCodec;
 
@@ -23,7 +23,7 @@ fn storage_property_parser_enumerates_external_catia_documents() {
     assert_eq!(references[1].target, "Assembly.CATProduct");
 
     let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, outer_body_catpart(&bytes))
+        crate::families::scan::FamilyScan::read(ctx, outer_body_catpart(&bytes))
     })
     .expect("scan the container");
     let summary = crate::test_support::with_service_context(|ctx| summarize(ctx, &scan))
@@ -91,12 +91,12 @@ fn zero_identifier_block_is_the_document_name() {
     assert!(super::document_name(&external).is_none());
 
     let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, outer_body_catpart(&own))
+        crate::families::scan::FamilyScan::read(ctx, outer_body_catpart(&own))
     })
     .expect("scan the container");
     assert_eq!(scan.document_name.as_deref(), Some("Bracket.CATPart"));
-    let matched = crate::dialect::classify(&scan).expect("classify");
-    let source = crate::assemble::source_meta(&scan, &matched).expect("source");
+    let matched = crate::dialect::classify(&scan, scan.variant).expect("classify");
+    let source = crate::assemble::source_meta(&scan, &matched, &mut Vec::new()).expect("source");
     assert_eq!(
         source
             .attributes
@@ -137,63 +137,24 @@ fn zero_identifier_block_is_the_document_name() {
 }
 
 #[test]
-fn declaration_frame_admits_three_tables_and_rejects_a_bad_name_unit() {
-    use crate::test_support::test_container::framed_container_declaration;
+fn multiple_document_identity_blocks_report_ambiguity() {
+    use crate::test_support::test_container::document_identity_segment;
 
-    let mut data = framed_container_declaration(
-        [0x01, 0x00, 0x03, 0x00],
-        1,
-        "CATPrtCont",
-        "CATFeatCont",
-        [1, 2, 3, 4],
+    let mut two = document_identity_segment("A.CATPart");
+    two.extend_from_slice(&document_identity_segment("B.CATProduct"));
+    let decoded = CatiaCodec
+        .decode(
+            &mut Cursor::new(outer_body_catpart(&two)),
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+        )
+        .expect("decode");
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::CatiaLossCode::SourceDocumentNameAmbiguous.kind()),
+        "{:?}",
+        decoded.report().losses
     );
-    data.extend(framed_container_declaration(
-        [0x01, 0x00, 0x04, 0x00],
-        1,
-        "CGMGeom",
-        "CATFeatCont",
-        [5, 6, 7, 8],
-    ));
-    data.extend(framed_container_declaration(
-        [0x01, 0x00, 0x05, 0x00],
-        1,
-        "AppliCont",
-        "CATFeatCont",
-        [9, 10, 11, 12],
-    ));
-    let unpublished = super::parse_outer_container_declarations(&data, |_| None);
-    assert!(unpublished.has_declarations);
-    assert_eq!(unpublished.declared_classes, ["CATPrtCont"]);
-    assert!(unpublished.resolved.is_empty());
-
-    let bound = super::parse_outer_container_declarations(&data, |name| Some(name.to_owned()));
-    assert_eq!(bound.resolved.len(), 3);
-    assert_eq!(
-        bound.declared_classes,
-        ["CATPrtCont", "CGMGeom", "AppliCont"]
-    );
-
-    let mut bad_units = framed_container_declaration(
-        [0x01, 0x00, 0x04, 0x00],
-        1,
-        "CGMGeom",
-        "CATFeatCont",
-        [5, 6, 7, 8],
-    );
-    bad_units[36] = bad_units[36].wrapping_add(1);
-    let rejected =
-        super::parse_outer_container_declarations(&bad_units, |_| Some("content".to_owned()));
-    assert!(!rejected.has_declarations);
-    assert!(rejected.resolved.is_empty());
-
-    let foreign = framed_container_declaration(
-        [0x01, 0x00, 0x02, 0x00],
-        1,
-        "CGMGeom",
-        "CATFeatCont",
-        [5, 6, 7, 8],
-    );
-    let foreign =
-        super::parse_outer_container_declarations(&foreign, |_| Some("content".to_owned()));
-    assert!(!foreign.has_declarations);
 }

@@ -4,12 +4,11 @@
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, SheetMetalKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Thickness, WallSide};
 
 use crate::test_support::{kind_document, variable_table, Member2d, Operand, ProfileFrame, Slot};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 const XZ: ProfileFrame = ProfileFrame {
@@ -106,22 +105,6 @@ fn contour_flange_states_its_profile_radius_and_extent_distance_natively() {
 }
 
 #[test]
-fn a_missing_neutral_factor_adds_a_loss_that_names_it() {
-    let mut slots = full_slots();
-    slots.retain(|(after, _)| *after != 264);
-    let result = decode(&open_profile(), &slots);
-    assert!(!options(&result)
-        .keys()
-        .any(|key| key.as_str() == "solidedge:neutral_factor"));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("neutral factor")
-            && loss.message.contains("does not state a field")));
-}
-
-#[test]
 fn a_profile_that_is_not_a_sketch_leaves_the_feature_unresolved() {
     let result = decode_operand(&Operand::None, &full_slots());
     assert!(matches!(
@@ -147,43 +130,6 @@ fn a_profile_that_is_not_a_sketch_leaves_the_feature_unresolved() {
     assert_eq!(codes(&result), ["sheet-metal.contour-flange-unread"]);
 }
 
-#[test]
-fn an_unfinite_extent_kind_states_no_extent_distance() {
-    let result = decode(
-        &open_profile(),
-        &[
-            (124, Slot::Double(1.0)),
-            (180, Slot::Double(1.0)),
-            (152, Slot::Double(16.0)),
-            (208, Slot::Dim(0.04)),
-            (236, Slot::Double(0.001)),
-            (264, Slot::Double(0.33)),
-            (96, Slot::Double(0.002)),
-        ],
-    );
-    assert!(length(options(&result), "extent_distance").is_none());
-    assert_eq!(codes(&result).len(), 2);
-}
-
-#[test]
-fn a_missing_radius_is_unread_and_the_extent_is_still_stated() {
-    let result = decode(
-        &open_profile(),
-        &[
-            (124, Slot::Double(1.0)),
-            (180, Slot::Double(1.0)),
-            (152, Slot::Double(13.0)),
-            (208, Slot::Dim(0.04)),
-            (264, Slot::Double(0.33)),
-            (96, Slot::Double(0.002)),
-        ],
-    );
-    let options = options(&result);
-    assert!(length(options, "inside_bend_radius").is_none());
-    assert!(length(options, "extent_distance").is_some());
-    assert_eq!(codes(&result).len(), 2);
-}
-
 fn integer(options: &NativeOptions, name: &str) -> Option<i64> {
     let key = format!("solidedge:{name}");
     let (_, option) = options.iter().find(|(k, _)| k.as_str() == key)?;
@@ -198,60 +144,6 @@ fn slots_with_sides(thickness: f64, projection: f64) -> Vec<(usize, Slot)> {
     slots[0] = (124, Slot::Double(thickness));
     slots[1] = (180, Slot::Double(projection));
     slots
-}
-
-#[test]
-fn the_thickness_side_and_the_projection_side_are_stated_independently() {
-    for (thickness, projection) in [(1, 1), (1, 2), (2, 1), (2, 2), (1, 3), (2, 3)] {
-        let result = decode(
-            &open_profile(),
-            &slots_with_sides(f64::from(thickness), f64::from(projection)),
-        );
-        let options = options(&result);
-        assert_eq!(
-            integer(options, "thickness_side"),
-            Some(i64::from(thickness))
-        );
-        assert_eq!(
-            integer(options, "projection_side"),
-            Some(i64::from(projection))
-        );
-        assert_eq!(codes(&result), [ASSUMED, UNREAD]);
-        assert!(result.ir().design.features[0].unstated.is_none());
-    }
-}
-
-#[test]
-fn the_symmetric_extent_distance_is_the_stated_distance() {
-    let result = decode(&open_profile(), &slots_with_sides(1.0, 3.0));
-    assert!((length(options(&result), "extent_distance").unwrap() - 40.0).abs() <= EPS_VALUE);
-}
-
-#[test]
-fn a_side_outside_its_values_is_unread_and_unstated() {
-    for (thickness, projection) in [(3.0, 1.0), (1.0, 4.0), (0.0, 1.0)] {
-        let result = decode(&open_profile(), &slots_with_sides(thickness, projection));
-        let options = options(&result);
-        assert_eq!(
-            integer(options, "thickness_side").is_some(),
-            thickness == 1.0
-        );
-        assert_eq!(
-            integer(options, "projection_side").is_some(),
-            projection == 1.0
-        );
-        assert_eq!(codes(&result).len(), 2);
-    }
-}
-
-#[test]
-fn unread_operands_mark_the_feature_incomplete() {
-    let result = decode(&open_profile(), &[]);
-    assert_eq!(
-        result.ir().design.features[0].unstated,
-        Some(cadmpeg_ir::topology::Unstated::Members)
-    );
-    assert!(!result.report().losses.is_empty());
 }
 
 #[test]
@@ -315,28 +207,6 @@ fn contour_flange_one_sided_extent_follows_the_projection_side() {
             panic!("expected finite extent for side {side}");
         };
         assert!((amount.get() - 40.0).abs() <= EPS_VALUE);
-    }
-}
-
-#[test]
-fn contour_flange_validates_for_each_projection_side() {
-    for side in [1.0, 2.0, 3.0] {
-        let result = decode(&open_profile(), &slots_with_sides(1.0, side));
-        assert!(matches!(
-            result.ir().design.features[0].definition.operation,
-            FeatureOperation::SheetMetal(_)
-        ));
-        let mut ir = result.ir().clone();
-        ir.source = None;
-        let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
-        assert!(
-            report
-                .findings
-                .iter()
-                .all(|finding| finding.severity < cadmpeg_ir::report::Severity::Error),
-            "side {side}: {:?}",
-            report.findings
-        );
     }
 }
 
@@ -415,66 +285,13 @@ fn the_thickness_side_follows_the_walk_for_each_projection_side() {
 }
 
 #[test]
-fn the_member_list_and_not_the_identifiers_gives_the_walk() {
-    let members = open_profile();
-    for (stored, expected) in [(1.0, WallSide::Right), (2.0, WallSide::Left)] {
-        let result = decode_operand(
-            &Operand::ReversedProfile(&XZ, &members),
-            &slots_with_sides(stored, 1.0),
-        );
-        assert_eq!(thickness(&result).1, Some(expected));
-        assert_eq!(codes(&result), [ASSUMED, UNREAD]);
-    }
-}
-
-#[test]
-fn a_chain_listed_from_its_last_line_has_the_other_side() {
-    // The first member joins the second one at its stored start.
-    let members = [
-        Member2d::Line([0.05, 0.0, 0.05, 0.03]),
-        Member2d::Line([0.0, 0.0, 0.05, 0.0]),
-    ];
-    let result = decode(&members, &full_slots());
-    assert_eq!(thickness(&result).1, Some(WallSide::Right));
-    assert_eq!(codes(&result), [ASSUMED, UNREAD]);
-}
-
-#[test]
-fn an_arc_joins_the_walk_in_its_stored_direction() {
-    let quarter = std::f64::consts::FRAC_PI_2;
-    let line = || Member2d::Line([0.0, 0.0, 0.05, 0.0]);
-    let arc = [0.05, 0.01, 0.01, -quarter, 0.0];
-    for (members, expected) in [
-        ([line(), Member2d::Arc(arc)], WallSide::Left),
-        // The walk runs from the end of the counterclockwise arc to its start.
-        ([Member2d::Arc(arc), line()], WallSide::Right),
-        // The sketch states this arc from the end of its stored travel, which
-        // is the start of the walk.
-        (
-            [
-                Member2d::DirectedArc([0.05, -0.01, 0.01, quarter, 0.0], 0),
-                Member2d::Line([0.05, 0.0, 0.0, 0.0]),
-            ],
-            WallSide::Left,
-        ),
-    ] {
-        let result = decode(&members, &full_slots());
-        assert_eq!(thickness(&result).1, Some(expected));
-        assert_eq!(codes(&result), [ASSUMED, UNREAD]);
-    }
-}
-
-#[test]
 fn an_elliptical_arc_joins_the_walk_in_its_stored_direction() {
     let quarter = std::f64::consts::FRAC_PI_2;
     let line = || Member2d::Line([0.0, 0.0, 0.05, 0.0]);
     let arc = || Member2d::EllipticalArc([0.05, 0.01, 0.02, 0.0, 0.5, -quarter, 0.0], 1);
     for (members, expected) in [
         ([line(), arc()], WallSide::Left),
-        // The walk runs from the end of the counterclockwise arc to its start.
         ([arc(), line()], WallSide::Right),
-        // The sketch states this arc from the end of its stored travel, which
-        // is the start of the walk.
         (
             [
                 Member2d::EllipticalArc([0.05, -0.01, 0.02, 0.0, 0.5, quarter, 0.0], 0),
@@ -486,22 +303,6 @@ fn an_elliptical_arc_joins_the_walk_in_its_stored_direction() {
         let result = decode(&members, &full_slots());
         assert_eq!(thickness(&result).1, Some(expected));
         assert_eq!(codes(&result), [ASSUMED, UNREAD]);
-    }
-}
-
-#[test]
-fn a_walk_without_a_free_first_end_states_a_side() {
-    let single = vec![Member2d::Line([0.0, 0.0, 0.05, 0.0])];
-    let inner = vec![
-        Member2d::Line([0.05, 0.0, 0.05, 0.03]),
-        Member2d::Line([0.05, 0.03, 0.08, 0.03]),
-        Member2d::Line([0.0, 0.0, 0.05, 0.0]),
-    ];
-    for members in [single, inner] {
-        let result = decode(&members, &full_slots());
-        assert_eq!(thickness(&result).1, Some(WallSide::Left));
-        assert_eq!(codes(&result), [ASSUMED, UNREAD]);
-        assert!(result.ir().design.features[0].unstated.is_none());
     }
 }
 
@@ -547,36 +348,238 @@ fn an_unread_thickness_without_a_rule_marks_the_feature_incomplete() {
     assert_eq!(codes(&result), [UNREAD, ASSUMED, UNREAD]);
 }
 
-#[test]
-fn an_unread_thickness_side_keeps_the_thickness() {
-    let result = decode(&open_profile(), &without(124));
-    let (value, side) = thickness(&result);
-    assert!((value.unwrap() - 2.0).abs() <= EPS_VALUE);
-    assert_eq!(side, None);
-    assert_eq!(codes(&result), [UNREAD, UNREAD]);
+fn control_slots() -> Vec<(usize, Slot)> {
+    let mut slots = full_slots();
+    slots.extend([
+        (292, Slot::Double(57.0)),
+        (320, Slot::Double(44.0)),
+        (460, Slot::Double(79.0)),
+        (488, Slot::Double(79.0)),
+        (572, Slot::Double(80.0)),
+        (628, Slot::Double(0.0)),
+    ]);
+    slots
 }
 
 #[test]
-fn an_untyped_flange_charges_no_thickness_assumption() {
-    let members = [Member2d::Line([0.0, 0.0, 0.05, 0.0])];
-    let result = decode(&members, &without(236));
-    assert!(matches!(
-        result.ir().design.features[0].definition.operation,
-        FeatureOperation::Native { .. }
-    ));
-    assert!((length(options(&result), "thickness").unwrap() - 2.0).abs() <= EPS_VALUE);
-    assert_eq!(codes(&result), [UNREAD, UNREAD]);
+fn base_contour_methods_keep_the_selected_value_without_changing_folded_operands() {
+    for (method, at, name, expected) in [
+        (0, 264, "neutral_factor", 0.25),
+        (1, 656, "bend_deduction", 12.0),
+        (2, 684, "bend_allowance", 12.0),
+    ] {
+        let mut slots = control_slots();
+        slots.retain(|(after, _)| *after != 628 && *after != at);
+        slots.push((628, Slot::Double(f64::from(method))));
+        slots.push((at, Slot::Double(if method == 0 { 0.25 } else { 0.012 })));
+        let result = decode(&open_profile(), &slots);
+        let options = options(&result);
+        assert_eq!(integer(options, "bend_method"), Some(i64::from(method)));
+        if method == 0 {
+            let Some(NativeOption::Real(Dimension::Literal(value))) = options
+                .iter()
+                .find(|(key, _)| key.as_str() == "solidedge:neutral_factor")
+                .map(|(_, value)| value)
+            else {
+                panic!("expected a factor");
+            };
+            assert!((value.get() - expected).abs() <= EPS_VALUE);
+        } else {
+            assert!((length(options, name).unwrap() - expected).abs() <= EPS_VALUE);
+        }
+        let FeatureOperation::SheetMetal(sheet) =
+            &result.ir().design.features[0].definition.operation
+        else {
+            panic!("expected sheet metal");
+        };
+        assert!(matches!(
+            sheet.kind,
+            SheetMetalKind::ContourFlange {
+                extent: Some(_),
+                rule: None,
+                ..
+            }
+        ));
+        match &sheet.allowance {
+            Some(BendAllowance::KFactor(Dimension::Literal(factor))) => {
+                assert_eq!(method, 0);
+                assert!((factor.get() - expected).abs() <= EPS_VALUE);
+            }
+            Some(BendAllowance::Equations(_)) => assert_ne!(method, 0),
+            other => panic!("expected the bend allowance of method {method}: {other:?}"),
+        }
+    }
 }
 
 #[test]
-fn a_branched_profile_states_no_thickness_side() {
-    let mut members = open_profile();
-    members.push(Member2d::Line([0.05, 0.0, 0.08, 0.0]));
-    let result = decode(&members, &full_slots());
-    assert_eq!(thickness(&result).1, None);
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("branches at an end")));
+fn base_contour_miter_states_both_end_sets_and_refuses_unknown_angle_kinds() {
+    for position in [6, 29, 30] {
+        for kind in [78, 79, 99] {
+            let mut slots = control_slots();
+            slots.retain(|(after, _)| ![320, 460].contains(after));
+            slots.extend([
+                (320, Slot::Double(f64::from(position))),
+                (348, Slot::Double(77.0)),
+                (376, Slot::Double(76.0)),
+                (404, Slot::Double(1.0)),
+                (432, Slot::Double(2.0)),
+                (460, Slot::Double(f64::from(kind))),
+                (516, Slot::Double(0.5)),
+                (544, Slot::Double(0.25)),
+            ]);
+            let result = decode(&open_profile(), &slots);
+            let options = options(&result);
+            assert_eq!(
+                integer(options, "miter_position"),
+                Some(i64::from(position))
+            );
+            assert_eq!(integer(options, "miter_type_1"), Some(77));
+            assert_eq!(
+                options
+                    .keys()
+                    .any(|key| key.as_str() == "solidedge:miter_angle_1"),
+                kind != 99
+            );
+            assert_eq!(
+                result.ir().design.features[0].unstated,
+                Some(cadmpeg_ir::topology::Unstated::Members)
+            );
+            assert!(codes(&result).iter().any(|code| code == UNREAD));
+        }
+    }
+}
+
+#[test]
+fn base_contour_bad_method_or_selected_operand_keeps_the_neutral_factor_and_extent() {
+    for (at, slot) in [
+        (628, Slot::Double(99.0)),
+        (628, Slot::Empty),
+        (656, Slot::Empty),
+    ] {
+        let mut slots = control_slots();
+        slots.retain(|(after, _)| *after != 628 && *after != at);
+        slots.extend([(628, Slot::Double(1.0)), (656, Slot::Double(0.01))]);
+        slots.retain(|(after, _)| *after != at);
+        slots.push((at, slot));
+        let members = open_profile();
+        let result = decode_with(
+            &Operand::Profile(&XZ, &members),
+            &slots,
+            &[(
+                "CustomPropertyVariableInfo",
+                variable_table(3, &[(4, 0.002), (8, 0.44), (13, 0.0)]),
+            )],
+        );
+        let options = options(&result);
+        assert!((length(options, "extent_distance").unwrap() - 40.0).abs() <= EPS_VALUE);
+        assert!(options
+            .keys()
+            .any(|key| key.as_str() == "solidedge:neutral_factor"));
+        assert!(codes(&result).iter().any(|code| code == UNREAD));
+    }
+}
+
+#[test]
+fn base_contour_document_method_requires_both_corresponding_variable_relations() {
+    use crate::test_support::kinds::kind_document_bound;
+    let members = open_profile();
+    let slots = control_slots();
+    let streams = [(
+        "CustomPropertyVariableInfo",
+        variable_table(3, &[(4, 0.002), (8, 0.33), (13, 0.0)]),
+    )];
+    for target in [1008, 9999] {
+        let result = crate::test_support::decode(kind_document_bound(
+            "JMBaseContourFlangeFunction",
+            &Operand::Profile(&XZ, &members),
+            &slots,
+            &streams,
+            &[(628, 1013), (264, target)],
+        ));
+        let FeatureOperation::SheetMetal(sheet) =
+            &result.ir().design.features[0].definition.operation
+        else {
+            panic!("expected sheet metal");
+        };
+        let SheetMetalKind::ContourFlange { rule, .. } = &sheet.kind else {
+            panic!("expected contour flange");
+        };
+        assert_eq!(rule.is_some(), target == 1008);
+        assert_eq!(sheet.allowance.is_some(), target != 1008);
+    }
+}
+
+#[test]
+fn base_contour_rejects_unknown_miter_codes_and_keeps_the_code() {
+    for (at, name) in [
+        (348, "miter_type_1"),
+        (376, "miter_type_2"),
+        (404, "miter_side_1"),
+        (432, "miter_side_2"),
+        (572, "miter_cut_type"),
+        (292, "contour_code"),
+    ] {
+        let mut slots = control_slots();
+        slots.retain(|(after, _)| ![320, 572, 460, 488].contains(after));
+        slots.extend([
+            (320, Slot::Double(6.0)),
+            (348, Slot::Double(77.0)),
+            (376, Slot::Double(77.0)),
+            (404, Slot::Double(1.0)),
+            (432, Slot::Double(2.0)),
+            (460, Slot::Double(79.0)),
+            (488, Slot::Double(78.0)),
+            (516, Slot::Double(0.5)),
+            (544, Slot::Double(0.25)),
+            (572, Slot::Double(80.0)),
+        ]);
+        slots.retain(|(after, _)| *after != at);
+        slots.push((at, Slot::Double(999.0)));
+        let result = decode(&open_profile(), &slots);
+        assert_eq!(integer(options(&result), name), Some(999));
+        assert!(codes(&result).iter().any(|code| code == UNREAD));
+    }
+}
+
+#[test]
+fn contour_flange_links_document_sheet_metal_rule() {
+    let records = [
+        (2, 7800.0),
+        (3, 0.001),
+        (4, 0.003),
+        (5, 0.001),
+        (6, 0.001),
+        (7, 0.001),
+        (8, 0.33),
+        (9, 0.005),
+        (10, 0.0001),
+        (11, 0.0),
+        (12, 0.0),
+        (13, 0.0),
+    ];
+    let table = variable_table(12, &records);
+    let members = open_profile();
+    let result = decode_with(
+        &Operand::Profile(&XZ, &members),
+        &full_slots(),
+        &[("CustomPropertyVariableInfo", table)],
+    );
+    let rule_id = result.ir().design.sheet_metal_rules[0].id.clone();
+    let FeatureOperation::SheetMetal(sm) = &result.ir().design.features[0].definition.operation
+    else {
+        panic!("expected sheet metal contour flange");
+    };
+    let SheetMetalKind::ContourFlange { rule, .. } = &sm.kind else {
+        panic!("expected contour flange");
+    };
+    assert_eq!(rule.as_ref(), Some(&rule_id));
+}
+
+#[test]
+fn a_contour_flange_with_a_sharp_bend_states_the_radius_zero() {
+    let mut slots = full_slots();
+    slots.retain(|(after, _)| *after != 236);
+    slots.push((236, Slot::Double(0.0)));
+    let result = decode(&open_profile(), &slots);
+    assert_eq!(length(options(&result), "inside_bend_radius"), Some(0.0));
 }

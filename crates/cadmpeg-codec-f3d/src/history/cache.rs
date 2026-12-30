@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reuse indexes over immutable inputs within one projection pass.
 
-use std::collections::HashMap;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use std::marker::PhantomData;
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
 pub(super) struct SnapshotCache<'a, T, I> {
     entries: FastMap<*const T, I>,

@@ -5,7 +5,6 @@ use crate::records::transcode::{TransmitStop, TransmitStopReason};
 use crate::records::{PrimaryRead, PrimaryRecords};
 use crate::test_support::with_decode_context;
 
-/// One value of a constructed stream, written in either byte order.
 #[derive(Clone, Copy)]
 enum Cell {
     Bytes(&'static [u8]),
@@ -35,8 +34,6 @@ fn encode(cells: &[Cell], big_endian: bool) -> Vec<u8> {
 
 const DESCRIPTION: &[u8] = b": TRANSMIT FILE created by modeller version 1";
 
-/// The header cells after the signature: description, schema token, the
-/// embedded maximum, and a zero user-field size.
 fn header(token: &'static str, maximum: Option<u16>) -> Vec<Cell> {
     let mut cells = vec![
         Cell::U32(u32::try_from(DESCRIPTION.len()).unwrap()),
@@ -49,9 +46,6 @@ fn header(token: &'static str, maximum: Option<u16>) -> Vec<Cell> {
     cells
 }
 
-/// POINT fields after the index: `node_id`, the null `attributes_features`,
-/// `owner`, and `next` pointers, a `previous` pointer in the two-word form
-/// for encoded index 40001, and `pvec`.
 fn point_fields(node_id: u32) -> Vec<Cell> {
     vec![
         Cell::U32(node_id),
@@ -211,4 +205,28 @@ fn a_bare_stream_with_user_fields_stops_at_its_body_with_their_size() {
             }),
         }
     );
+}
+
+#[test]
+fn a_bare_stream_with_non_utf8_description_tail_reads_its_nodes() {
+    with_decode_context(|_ctx| {
+        const LATIN_DESC: &[u8] = b": TRANSMIT FILE created by test \xe9";
+        let token = "SCH_1_13006";
+        let mut cells = vec![
+            Cell::U32(u32::try_from(LATIN_DESC.len()).unwrap()),
+            Cell::Bytes(LATIN_DESC),
+            Cell::U32(u32::try_from(token.len()).unwrap()),
+            Cell::Bytes(token.as_bytes()),
+            Cell::U32(0),
+            Cell::U16(29),
+            Cell::I16(3),
+        ];
+        cells.extend(point_fields(7));
+        cells.extend(TERMINATOR);
+        let (bare, _) = streams(&cells);
+        let decoded = read(&bare).unwrap();
+        assert_eq!(decoded.stop, None);
+        let records = PrimaryRecords::read(&decoded.binary).unwrap().unwrap();
+        assert_eq!(records.nodes().count(), 1);
+    });
 }

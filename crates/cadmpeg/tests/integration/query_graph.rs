@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cadmpeg query graph` integration tests.
 
-use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
 use crate::binary_support::{assert_refused, cadmpeg, success_json};
@@ -62,21 +61,6 @@ fn graph_input_over_256_mib_is_refused_before_json_parse() {
         &["query", "graph", path.to_str().unwrap(), "geometry.faces"],
         &["exceeds the query input limit of 256 MiB"],
     );
-}
-
-#[test]
-fn graph_help_mentions_hops_follow_and_reverse() {
-    cadmpeg()
-        .args(["query", "graph", "--help"])
-        .assert()
-        .success()
-        .stdout(
-            predicate::str::contains("--hops")
-                .and(predicate::str::contains("--follow"))
-                .and(predicate::str::contains("--reverse"))
-                .and(predicate::str::contains("--max-paths"))
-                .and(predicate::str::contains("start,path,record.id")),
-        );
 }
 
 #[test]

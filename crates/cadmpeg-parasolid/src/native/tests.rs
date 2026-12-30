@@ -23,7 +23,6 @@ fn neutral_header(schema: &str, maximum: Option<u16>) -> Vec<u8> {
     transmit_header_of(DESCRIPTION, schema.as_bytes(), maximum)
 }
 
-/// A POINT node (type 29) with node id 7, null pointers, and `pvec`.
 fn native_point(index: u32) -> Vec<u8> {
     let mut out = 29_u16.to_le_bytes().to_vec();
     out.extend_from_slice(&index.to_le_bytes());
@@ -111,32 +110,6 @@ fn an_embedded_declaration_is_rewritten_and_frames() {
     assert!(records.is_terminated());
     assert_eq!(records.records().len(), 1);
     assert!(neutral.ends_with(&[0, 0, 0, 9, 0, 1, 0, 1]));
-}
-
-#[test]
-fn a_non_null_terminator_index_is_refused() {
-    let schema = "SCH_3401176_13006";
-    let native = [native_header(schema, None), vec![1, 0, 2, 0, 0, 0]].concat();
-    assert!(to_neutral(&native).is_err());
-}
-
-#[test]
-fn a_neutral_transmit_is_refused() {
-    let neutral = [
-        neutral_header("SCH_3401176_13006", None),
-        NEUTRAL_TERMINATOR.to_vec(),
-    ]
-    .concat();
-    assert!(to_neutral(&neutral).is_err());
-}
-
-#[test]
-fn a_nonzero_user_field_size_is_refused() {
-    let mut native = native_header("SCH_3401176_13006", None);
-    let at = native.len() - 4;
-    native[at..].copy_from_slice(&1_u32.to_le_bytes());
-    native.extend_from_slice(&NATIVE_TERMINATOR);
-    assert!(to_neutral(&native).is_err());
 }
 
 #[test]

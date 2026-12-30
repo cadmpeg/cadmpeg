@@ -7,7 +7,7 @@
 //! the user activates independently of a configuration. A publication is a
 //! named entry point into a scope.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 #[cfg(feature = "schema")]
@@ -24,13 +24,13 @@ use super::program::{ParameterProgram, ProgramBody, Statement};
 use super::refs::ConfigurationRef;
 use super::selection::{OccurrencePath, Picked, SetSelection};
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::design::nested_override::{NestedOverride, RepresentationRef};
 use crate::ids::{AppearanceId, Identity, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
-use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::Fraction;
 use crate::transform::Transform;
 
 /// A configuration of a scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -95,29 +95,89 @@ pub struct DesignConfiguration {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(DesignConfiguration, DesignConfiguration, id);
+
 impl DesignConfiguration {
-    /// Whether the configuration states nothing of its own: no override, no
-    /// arrangement put in force, and no material.
     pub(crate) fn states_nothing(&self) -> bool {
         self.overrides == Overrides::default()
             && self.active_arrangements.is_empty()
             && self.materials.is_empty()
+    }
+
+    /// The configuration and those it inherits from through `parent`. `held`
+    /// gives the configuration of an id.
+    pub fn chain<'a>(
+        &'a self,
+        held: impl Fn(&ConfigurationId) -> Option<&'a Self>,
+    ) -> ConfigurationChain<'a> {
+        let mut levels = vec![self];
+        let mut seen = HashSet::new();
+        let mut last = self;
+        let end = loop {
+            let Some(parent) = &last.parent else {
+                break ChainEnd::Base;
+            };
+            seen.insert(&last.id);
+            if seen.contains(parent) {
+                break ChainEnd::Cycle(parent);
+            }
+            let Some(next) = held(parent) else {
+                break ChainEnd::Missing(parent);
+            };
+            levels.push(next);
+            last = next;
+        };
+        ConfigurationChain {
+            levels,
+            ..ConfigurationChain::new(end)
+        }
+    }
+}
+
+/// A configuration and those it inherits from (§5.11, Resolution).
+#[derive(Debug, Clone, cadmpeg_derive::New)]
+pub struct ConfigurationChain<'a> {
+    /// The configuration, then its parent, and so on.
+    pub levels: Vec<&'a DesignConfiguration>,
+    /// Why the chain has no further level.
+    pub end: ChainEnd<'a>,
+}
+
+/// The end of a [`ConfigurationChain`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainEnd<'a> {
+    /// The last level names no parent.
+    Base,
+    /// The last level names a level of the chain.
+    Cycle(&'a ConfigurationId),
+    /// The last level names a configuration that is not held.
+    Missing(&'a ConfigurationId),
+}
+
+impl<'a> ConfigurationChain<'a> {
+    /// The nearest level that is marked: what resolves through it is not
+    /// known.
+    #[must_use]
+    pub fn marked(&self) -> Option<&'a DesignConfiguration> {
+        self.levels
+            .iter()
+            .copied()
+            .find(|level| level.unstated.is_some())
     }
 }
 
 /// What the overrides that apply where a parameter is read state, beyond the
 /// parameters they state (§5.13).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Stated {
-    /// Some override, material, or arrangement is stated.
+#[doc(hidden)]
+pub struct Stated {
     pub(crate) anything: bool,
-    /// Some occurrence override is stated.
     pub(crate) occurrences: bool,
 }
 
 impl Stated {
-    /// What a configuration chain states.
-    pub(crate) fn of(chain: &[&DesignConfiguration]) -> Self {
+    #[doc(hidden)]
+    pub fn of(chain: &[&DesignConfiguration]) -> Self {
         Self {
             anything: !chain.iter().all(|level| level.states_nothing()),
             occurrences: chain
@@ -127,9 +187,6 @@ impl Stated {
     }
 }
 
-/// The parameters that the definition of `record` reads itself, or `None`
-/// where the definition alone keeps the record's own value from holding, as
-/// [`ParameterCaches`] states.
 fn own_reads<'a>(
     record: &'a DesignParameter,
     stated: Stated,
@@ -205,7 +262,8 @@ fn own_reads<'a>(
 /// does not resolve or print does not let the value hold.
 ///
 /// The definition of each parameter is read once.
-pub(crate) struct ParameterCaches<'a, 'f> {
+#[doc(hidden)]
+pub struct ParameterCaches<'a, 'f> {
     stated: Stated,
     stating: &'f dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
     parameter: &'f dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
@@ -214,10 +272,8 @@ pub(crate) struct ParameterCaches<'a, 'f> {
 }
 
 impl<'a, 'f> ParameterCaches<'a, 'f> {
-    /// The caches where the overrides that apply state `stated`. `stating`
-    /// gives the nearest of them that states a parameter; `parameter` and
-    /// `program` look up records of the design.
-    pub(crate) fn new(
+    #[doc(hidden)]
+    pub fn new(
         stated: Stated,
         stating: &'f dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
         parameter: &'f dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
@@ -232,15 +288,14 @@ impl<'a, 'f> ParameterCaches<'a, 'f> {
         }
     }
 
-    /// The cache of the parameter `record`.
-    pub(crate) fn of(&mut self, record: &'a DesignParameter) -> Option<&'a ParameterValue> {
+    #[doc(hidden)]
+    pub fn of(&mut self, record: &'a DesignParameter) -> Option<&'a ParameterValue> {
         match (self.stating)(&record.id) {
             Some(entry) => entry.value.as_ref(),
             None => record.value.as_ref().filter(|_| self.hold(&record.id)),
         }
     }
 
-    /// Whether the own value of the parameter `id` holds.
     fn hold(&mut self, id: &ParameterId) -> bool {
         let Some(record) = (self.parameter)(id) else {
             return false;
@@ -294,7 +349,7 @@ impl<'a, 'f> ParameterCaches<'a, 'f> {
 }
 
 /// A configuration's or an arrangement's own values.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -318,7 +373,7 @@ pub struct Overrides {
 /// A configuration's own values of a definition's identity fields. A `None`
 /// field leaves the resolved value, and an absent `bom_properties` key leaves
 /// that property's resolved value.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -392,7 +447,7 @@ pub enum PartNumber {
 
 /// A configuration's value of one parameter. It states at least one of
 /// `expression` and `value`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -416,7 +471,7 @@ pub struct ParameterOverride {
 
 /// A configuration's state of one feature. It states at least one of its
 /// fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -439,7 +494,7 @@ pub struct FeatureStateOverride {
 }
 
 /// A configuration's state of one occurrence.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -506,8 +561,26 @@ pub struct OccurrenceOverride {
     pub nested: Vec<NestedOverride>,
 }
 
+impl OccurrenceOverride {
+    /// Visits the representation of this override and each nested override
+    /// that states one.
+    pub fn visit_representations<'a>(
+        &'a self,
+        mut visit: impl FnMut(Option<&'a OccurrencePath>, &'a RepresentationRef),
+    ) {
+        if let Some(shown) = &self.representation {
+            visit(None, shown);
+        }
+        for nested in &self.nested {
+            if let Some(shown) = &nested.representation {
+                visit(Some(&nested.path), shown);
+            }
+        }
+    }
+}
+
 /// A material that overrides the base material in a configuration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -542,7 +615,7 @@ pub enum MaterialRef {
 }
 
 /// A named entry point into a scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -563,9 +636,11 @@ pub struct Publication {
     pub target: Option<Picked>,
 }
 
+arena_record!(Publication, DesignPublication, id);
+
 /// A named set of overrides of a scope's occurrences, constraint values, and
 /// display that the user activates independently of a configuration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -623,10 +698,11 @@ pub struct Arrangement {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Arrangement, DesignArrangement, id);
+
 impl Arrangement {
-    /// Whether this arrangement stands in for `other` because both state the same kind.
-    /// An arrangement that states no kind replaces nothing.
-    pub(crate) fn replaces(&self, other: &Self) -> bool {
+    #[doc(hidden)]
+    pub fn replaces(&self, other: &Self) -> bool {
         self.kind.is_some() && self.kind == other.kind
     }
 }
@@ -658,7 +734,7 @@ pub enum ArrangementKind {
 }
 
 /// An instance's appearance and transparency in an arrangement.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -681,6 +757,31 @@ pub struct ArrangementAppearance {
     pub transparency: Option<Fraction>,
 }
 
+/// How an appearance stated in one definition stands against what the
+/// definitions it places state for the entities under its target.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    cadmpeg_derive::DeserializeName,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
+pub enum AppearancePrecedence {
+    /// The appearance holds over everything the placed definitions state.
+    Outer,
+    /// The appearance holds over what the placed definitions state on its
+    /// own target or a farther one, and under what they state on a nearer one.
+    Nearest,
+}
+
 /// The appearance an arrangement sets on an instance, and how it stands
 /// against what the instance's prototype states (§5.11, §8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -691,12 +792,12 @@ pub struct InstanceAppearance {
     /// The appearance.
     pub appearance: AppearanceId,
     /// How the appearance stands against what the prototype states.
-    pub precedence: crate::appearance::AppearancePrecedence,
+    pub precedence: crate::design::configuration::AppearancePrecedence,
 }
 
 /// A move of the instances it lists in an arrangement: a `Translate` or
 /// `Rotate` step (§6.5).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

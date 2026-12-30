@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum VariableBlendSupportKind {
     /// Support defined by a cosine curve.
     CosineCurve,
@@ -39,6 +40,7 @@ pub enum VariableBlendSupportKind {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum VariableBlendConvexity {
     /// The blend bends toward the support intersection.
     Convex,
@@ -53,6 +55,7 @@ pub enum VariableBlendConvexity {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum VariableBlendRenderMode {
     /// The solved surface is the rolling-ball envelope.
     RollingBallEnvelope,
@@ -64,6 +67,7 @@ pub enum VariableBlendRenderMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct VariableBlendInterpolationPoint<R = f64, V = Vector3, P = Point3> {
     /// Law parameter.
     pub parameter: R,
@@ -83,6 +87,7 @@ pub struct VariableBlendInterpolationPoint<R = f64, V = Vector3, P = Point3> {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "i64", into = "i64")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum EdgeOffsetDiscriminator {
     /// Explicit zero sub-discriminator.
     Zero,
@@ -140,6 +145,7 @@ impl From<EdgeOffsetDiscriminator> for i64 {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum VariableBlendTerminal<R = f64> {
     /// Native double token.
     Double(R),
@@ -154,6 +160,7 @@ pub enum VariableBlendTerminal<R = f64> {
 #[serde(bound(
     deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
 ))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct VariableBlendValue<R = f64, V = Vector3, P = Point3> {
     /// Native Boolean following the calibrated enum.
     pub modern_flag: bool,
@@ -178,6 +185,7 @@ pub struct VariableBlendValue<R = f64, V = Vector3, P = Point3> {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum VariableBlendValuePayload<R = f64, V = Vector3, P = Point3> {
     /// Law-domain parameter range and two endpoint radii.
     TwoEnds {
@@ -301,6 +309,7 @@ impl<R, V, P> VariableBlendValuePayload<R, V, P> {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum VariableBlendRadii<R = f64, V = Vector3, P = Point3> {
     /// One radius law controls both support sides.
     Single {
@@ -362,6 +371,7 @@ impl<R, V, P> VariableBlendRadii<R, V, P> {
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum VariableBlendCrossSection<R = f64, V = Vector3, P = Point3> {
     /// Circular section with no additional parameters.
     Circular {},
@@ -402,6 +412,7 @@ pub enum VariableBlendCrossSection<R = f64, V = Vector3, P = Point3> {
 #[repr(i64)]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum VariableBlendBareCrossSection {
     /// Native selector `2`.
     Selector2 = 2,
@@ -454,6 +465,7 @@ impl TryFrom<i64> for VariableBlendBareCrossSection {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum VariableBlendSurfaceSubtype {
     /// General variable-blend surface.
     #[default]
@@ -469,8 +481,6 @@ pub enum VariableBlendSurfaceSubtype {
 }
 
 /// Complete native variable-radius blend construction graph.
-// A source states raw values; a `VariableBlendSurfacePayload` holds the
-// admitted construction, whose scalars, vectors and points are checked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -483,6 +493,7 @@ pub enum VariableBlendSurfaceSubtype {
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct VariableBlendConstruction<R = f64, V = Vector3, P = Point3> {
     /// Native surface subtype selecting the variable-blend behavior class.
     pub subtype: VariableBlendSurfaceSubtype,
@@ -492,7 +503,7 @@ pub struct VariableBlendConstruction<R = f64, V = Vector3, P = Point3> {
     pub sides: [RollingBallSide<SurfaceId, CurveId, PcurveGeometry, R, P>; 2],
     /// Stored slice curve.
     pub slice: CurveId,
-    /// Optional native slice-curve parameter endpoints.
+    /// Optional parameter endpoints of the slice curve.
     pub slice_range: [Option<R>; 2],
     /// Two signed support offsets in document length units.
     pub offsets: [R; 2],

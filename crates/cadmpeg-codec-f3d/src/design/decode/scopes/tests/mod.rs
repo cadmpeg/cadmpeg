@@ -7,84 +7,39 @@
 )]
 
 mod assembly;
-mod assembly_variable_reference;
-mod chamfer_sets;
-mod combine;
-mod combine_legacy_external;
-mod combine_reference_prologues;
-mod component_pattern;
-mod copy_paste_bodies;
+mod carrier_records;
+mod chamfer_lists;
+mod coil_extents;
+mod combine_list_prologue;
+mod copy_paste_component;
 mod derived_instance;
 mod draft_flags;
-mod extended_thread;
-mod fillet_sets;
-mod fixed_extrude_lanes;
-mod fixed_kind_operations;
-mod fixed_kind_tail;
-mod fixed_scalar_frames;
+mod extrude_refusals;
+mod fillet_set_versions;
+mod fixed_lanes;
 mod flange;
+mod full_rounds;
 mod history_admission;
+mod joint_origin_frames;
 mod labeled_tail;
-mod legacy_class_397;
-mod legacy_frames;
-mod legacy_work_planes;
-mod move_reference_forms;
-mod move_transform;
-mod named_empty_label;
-mod named_variable_tail;
-mod offset_faces;
+mod marked_symmetric_revolve;
+mod move_scope_matrix;
+mod one_sided_solid_flag;
+mod path_pattern_settings;
 mod point_direction_work_axes;
-mod referenced_revolve;
-mod remove_body_named_tail;
-mod scale;
-mod shell_wall_slots;
-mod surface_offset_groups;
 mod surfaces;
-mod thicken;
-mod thread;
-mod thread_class;
-mod to_object_revolve;
-mod typed_references;
-mod typed_result_bodies;
+mod typed_boolean_revolve;
+mod zero_body_frames;
 
-fn read_work_axis(
-    bytes: &[u8],
-    scope: &crate::records::feature::scope::DesignParameterScope,
-) -> crate::records::feature::work_axes::DesignWorkAxisConstruction {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, source) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        bytes,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let mut parts = Vec::new();
-    let evidence = super::work_axes::decode_work_axis(
-        &ctx,
-        source,
-        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-        scope,
-        "test/BulkStream.dat",
-        super::work_axes::WorkAxisRegistrations {
-            entities: &crate::design::decode::meta::StreamTypes::default(),
-            classes: &std::collections::HashMap::new(),
-        },
-        &mut parts,
-    )
-    .unwrap();
-    assert!(parts.is_empty());
-    evidence
-}
-
-/// The class-331 Revolve scope `record_index` at offset 0 of `bytes`, owned by
-/// `stream`.
 fn parse_revolve_scope(
     bytes: &[u8],
     records: &crate::metastream::IndexedRecordOffsets,
     record_index: u32,
     stream: &str,
-) -> crate::records::feature::scope::DesignParameterScope {
-    let class_tag = crate::records::references::DesignClassTag::try_from("331".to_owned()).unwrap();
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    let class_tag =
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("331".to_owned())
+            .unwrap();
     let mut scope = super::parameter_scope::parse_parameter_scope_with_type_guid(
         bytes,
         records,
@@ -99,12 +54,22 @@ fn parse_revolve_scope(
     scope
 }
 
-mod fixed_kind_path_operations;
-mod fixed_kind_tail_operations;
-
-fn move_transform_types<'a>(
-    row: &'a crate::records::entity_header::SegmentType,
-    tags: &[u32],
-) -> std::collections::HashMap<u32, &'a crate::records::entity_header::SegmentType> {
-    tags.iter().map(|&tag| (tag, row)).collect()
+/// Appends the fixed scalar `record` of `scope` and the header that pairs with
+/// it, and gives the offset of its value.
+pub(super) fn push_fixed_scalar(
+    bytes: &mut Vec<u8>,
+    record: u32,
+    scope: u32,
+    ordinal: u8,
+    value: f64,
+) -> u64 {
+    let start = bytes.len();
+    crate::test_support::indexed_header(bytes, *b"311", record);
+    bytes.resize(start + 100, 0);
+    bytes[start + 19..start + 25].copy_from_slice(&[1, 1, 0, 0, 0, 1]);
+    bytes[start + 25..start + 29].copy_from_slice(&scope.to_le_bytes());
+    bytes[start + 35] = ordinal;
+    bytes[start + 40..start + 48].copy_from_slice(&value.to_le_bytes());
+    crate::test_support::indexed_header(bytes, *b"263", record);
+    cadmpeg_core::decode::u64_from_index(start + 40)
 }

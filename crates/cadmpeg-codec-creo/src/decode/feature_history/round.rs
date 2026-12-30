@@ -2,15 +2,17 @@
 //! Round and chamfer radius reconstruction from support geometry.
 
 use super::super::surfaces::prototypes::{prototype_scalar, unique_surface_prototype_associations};
-use super::super::uniqueness::exactly_one;
-use super::selections::agreed_feature_geometry_ids;
+use super::selections::affected_geometry;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::{
-    circular_cone, solve_planes, ConeEquation, CylinderEquation, PlaneEquation,
+    circular_cone, solve_planes, ConeEquation, CylinderEquation,
 };
+use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::feature::dimensions::RoundDimensionRadius;
+use crate::plane::PlaneEquation;
 use crate::surface::{SurfaceParameterRecord, Type24RoundEnvelope};
+use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_ir::document::CadIr;
@@ -30,9 +32,6 @@ const EPS_ROUND_CAP_PARALLEL: f64 = 1.0e-10;
 const EPS_ROUND_RADIUS_RECONCILIATION: f64 = 1.0e-9;
 const EPS_ROUND_SUPPORT_ORTHOGONAL: f64 = 1.0e-9;
 
-/// The unit normal of `first` and the distance to `second`, when the two planes
-/// are parallel and apart. The largest coordinate limits the precision of the
-/// distance, so the distance that counts as apart grows with it.
 fn parallel_gap(
     first: PlaneEquation,
     second: PlaneEquation,
@@ -57,12 +56,9 @@ fn parallel_gap(
     (gap > EPS_ROUND_CAP_GAP * scale).then_some((normal, gap))
 }
 
-/// Two parallel supports of a round, which is tangent to both.
 struct SupportPair {
     planes: [PlaneEquation; 2],
-    /// Unit normal of the first plane.
     normal: [f64; 3],
-    /// Half of the gap between the planes.
     radius: f64,
 }
 
@@ -82,7 +78,6 @@ fn support_pairs(
     })
 }
 
-/// The one radius that every pair of parallel supports gives.
 pub(in super::super) fn parallel_support_radius(supports: &[PlaneEquation]) -> Option<f64> {
     let mut radii = support_pairs(supports, EPS_GEOMETRY_AGREEMENT).map(|pair| pair.radius);
     let radius = radii.next()?;
@@ -400,7 +395,13 @@ pub(in super::super) fn round_constant_radius(
     match dimension_radius {
         RoundDimensionRadius::Constant(radius) => {
             if !dimension_radius_agrees(scan, ir, source_carriers, feature_id, radius) {
-                return Ok(None);
+                source_carriers.push_round_radius_assumed(
+                    feature_id,
+                    format!(
+                        "Round feature {feature_id} keeps stated design radius {} over disagreeing generated surface radii",
+                        radius.get()
+                    ),
+                );
             }
             return Ok(Some(radius.get()));
         }
@@ -414,7 +415,13 @@ pub(in super::super) fn round_constant_radius(
         if complete_direct_placed_cylinder_radius_agreement(scan, ir, source_carriers, feature_id)
             .is_some_and(|agrees| !agrees)
         {
-            return Ok(None);
+            source_carriers.push_round_radius_assumed(
+                feature_id,
+                format!(
+                    "Round feature {feature_id} keeps direct radius {} over disagreeing placed cylinder radii",
+                    radius.get()
+                ),
+            );
         }
         return Ok(Some(radius.get()));
     }
@@ -465,15 +472,8 @@ pub(in super::super) fn round_constant_radius(
     }
     let cylinder_radii = round_placed_cylinder_radii(scan, ir, source_carriers, feature_id);
     if differing_positive_lengths(&cylinder_radii) {
-        // Independent placed cylinder samples remain decisive when an
-        // unresolved toroidal sibling prevents the complete mixed-family
-        // witness from being assembled.
         return Ok(None);
     }
-    // A complete placed set of generated cylinder carriers is an independent
-    // radius witness when the remaining generated rows are cap or support
-    // planes. A toroidal or other rolling carrier still needs its own family
-    // proof, so it must not be hidden by the cylinder subset.
     let non_radius_rows_are_planes = generated_rows.iter().all(|row| {
         matches!(
             row.kind,
@@ -649,16 +649,16 @@ fn round_cylinder_radius(
         .or_else(|| round_placed_cylinder_radius(ir, row, source_carriers))
 }
 
-/// The two distinct cap faces, then the support faces, of a round's geometry.
 fn round_cap_and_support_ids<'a>(
     scan: &'a ContainerScan<'_>,
     feature_id: u32,
 ) -> Option<([u32; 2], &'a [u32])> {
-    let affected_ids = agreed_feature_geometry_ids(
+    let affected_ids = affected_geometry(
         &scan.features.affected_ids,
         &scan.features.replay_affected_ids,
         feature_id,
-    )?;
+    )
+    .map(|(ids, _)| ids)?;
     let [first_cap_id, second_cap_id, support_ids @ ..] = affected_ids else {
         return None;
     };
@@ -670,15 +670,11 @@ fn supports_round_cap(cap_normal: [f64; 3], support: PlaneEquation) -> bool {
         .is_some_and(|normal| dot(cap_normal, normal).abs() <= EPS_ROUND_SUPPORT_ORTHOGONAL)
 }
 
-/// The planes that a round touches. The caps are parallel and apart, and each
-/// support is normal to them.
 struct RoundSupportPlanes {
     caps: [PlaneEquation; 2],
-    /// Unit normal of the first cap.
     axis: [f64; 3],
     cap_gap: f64,
     supports: Vec<PlaneEquation>,
-    /// Every support face has a plane in `supports`.
     complete: bool,
 }
 
@@ -714,7 +710,6 @@ fn round_support_planes(
     })())
 }
 
-/// The radius from the supports alone, so every support must resolve.
 pub(in super::super) fn round_support_radius(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -727,8 +722,6 @@ pub(in super::super) fn round_support_radius(
         .and_then(|planes| parallel_support_radius(&planes.supports)))
 }
 
-/// The cylinder that the stored envelope and the supports agree on. The
-/// envelope proves the radius, so a support without a plane is skipped.
 pub(in super::super) fn round_support_envelope_cylinder(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -838,20 +831,15 @@ fn round_placed_cylinder_radius(
     row: &crate::surface::SurfaceRow,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Option<f64> {
-    exactly_one(ir.geometry.surfaces.iter().filter(|surface| {
-        crate::identity::matches_numbered_identity(
-            surface.id.as_str(),
-            "creo:visibgeom:surface#",
-            row.id,
-        )
-    }))
-    .and_then(|surface| match source_carriers.surface_geometry(surface) {
+    match source_carriers
+        .visible_surface(ir, row.id)
+        .and_then(NamedSurfaces::unique)?
+    {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let radius = cylinder_surface.radius().get();
-            Some(radius)
+            Some(cylinder_surface.radius().get())
         }
         _ => None,
-    })
+    }
 }
 
 fn round_direct_radii(scan: &ContainerScan, feature_id: u32) -> Option<Vec<f64>> {
@@ -1001,15 +989,10 @@ fn chamfer_cone_equation(
             frame.half_angle().get().get(),
         );
     }
-    let surface = exactly_one(ir.geometry.surfaces.iter().filter(|surface| {
-        crate::identity::matches_numbered_identity(
-            surface.id.as_str(),
-            "creo:visibgeom:surface#",
-            row.id,
-        )
-    }))?;
-    let Some(SolvedSurfaceGeometry::Cone(cone_surface)) =
-        source_carriers.surface_geometry(surface).solved()
+    let Some(SolvedSurfaceGeometry::Cone(cone_surface)) = source_carriers
+        .visible_surface(ir, row.id)
+        .and_then(NamedSurfaces::unique)?
+        .solved()
     else {
         return None;
     };
@@ -1057,11 +1040,12 @@ pub(in super::super) fn chamfer_constant_distance(
         };
         cones.push(cone);
     }
-    let Some(affected_ids) = agreed_feature_geometry_ids(
+    let Some(affected_ids) = affected_geometry(
         &scan.features.affected_ids,
         &scan.features.replay_affected_ids,
         feature_id,
-    ) else {
+    )
+    .map(|(ids, _)| ids) else {
         return Ok(None);
     };
     let local_planes = placed_planes(scan)?;
@@ -1072,25 +1056,13 @@ pub(in super::super) fn chamfer_constant_distance(
         let first_row = rows.next();
         let second_row = rows.next();
         let is_support_plane = match (first_row, second_row) {
-            (None, None) => {
-                let mut model_surfaces = ir.geometry.surfaces.iter().filter(|surface| {
-                    crate::identity::matches_numbered_identity(
-                        surface.id.as_str(),
-                        "creo:visibgeom:surface#",
-                        *id,
-                    )
-                });
-                let first = model_surfaces.next();
-                let second = model_surfaces.next();
-                match (first, second) {
-                    (None, None) => false,
-                    (Some(surface), None) => matches!(
-                        source_carriers.surface_geometry(surface).solved(),
-                        Some(SolvedSurfaceGeometry::Plane(_))
-                    ),
-                    _ => return Ok(None),
+            (None, None) => match source_carriers.visible_surface(ir, *id) {
+                None => false,
+                Some(NamedSurfaces::Unique(geometry)) => {
+                    matches!(geometry.solved(), Some(SolvedSurfaceGeometry::Plane(_)))
                 }
-            }
+                Some(NamedSurfaces::Duplicate) => return Ok(None),
+            },
             (Some(row), None) => row.kind == crate::surface::SurfaceKind::Plane,
             (Some(first), Some(second))
                 if first.kind == crate::surface::SurfaceKind::Plane

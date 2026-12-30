@@ -2,7 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [
         {
           "kind": "unordered",
@@ -42,6 +45,8 @@
           "native_ref": "fcstd:native:object#ExternalPrototype"
         }
       ],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -81,7 +86,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -99,8 +105,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                6.283185307179586
+                6.283185307179586,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ExternalPrototype:Shape:ExternalPrototype.Shape.brp:5%3A3%3A1"
             }
@@ -115,8 +121,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                6.283185307179586
+                6.283185307179586,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ExternalPrototype:Shape:ExternalPrototype.Shape.brp:2%3A2%3A1"
             }
@@ -163,8 +169,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                4.0
+                4.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ExternalPrototype:Shape:ExternalPrototype.Shape.brp:4%3A2%3A2"
             }
@@ -734,6 +740,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },

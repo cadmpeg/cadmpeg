@@ -4,17 +4,17 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;
-use crate::surface::{unique_surface_parameter, SurfaceKind};
+use crate::surface::SurfaceKind;
 
 use super::super::coverage::source_section_ref;
-use super::super::native::annotate;
-use super::super::source_carriers::SourceUnitCarriers;
+use super::super::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use super::super::sweep::nurbs::rolling_ball_fillet_nurbs_surface;
+use crate::uniqueness::UniqueById;
 
 /// Transfer decoded `fillet_srf` (`0x29`) visible surface rows as rational
 /// rolling-ball NURBS surfaces.
@@ -25,12 +25,13 @@ pub(in super::super) fn transfer_fillet_surfaces(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, CodecError> {
+    let parameters = UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
     let mut transferred = 0;
     for row in crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id) {
         if row.kind != SurfaceKind::Fillet {
             continue;
         }
-        let Some(record) = unique_surface_parameter(&scan.surfaces.parameters, row.id) else {
+        let Some(record) = parameters.get(row.id) else {
             continue;
         };
         let Some(carrier) = record.positional_fillet_carrier() else {
@@ -40,9 +41,6 @@ pub(in super::super) fn transfer_fillet_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-            continue;
-        }
         let Some(nurbs) = rolling_ball_fillet_nurbs_surface(ctx, carrier)? else {
             continue;
         };
@@ -50,33 +48,21 @@ pub(in super::super) fn transfer_fillet_surfaces(
             crate::surface::SurfaceBodyBoundary::NamedRecord => "prototype_fillet_surface",
             _ => "positional_fillet_surface",
         };
-        annotate(
-            annotations,
-            &id,
-            source_section_ref(scan, row.offset),
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            annotation_kind,
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        if source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{}",
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+            CarrierRecord {
+                section: source_section_ref(scan, row.offset),
+                offset: row.offset,
+                tag: annotation_kind,
+                object: format_args!("VisibGeom:{}", row.id),
             },
-        )?;
-        transferred += 1;
+        )? {
+            transferred += 1;
+        }
     }
     Ok(transferred)
 }

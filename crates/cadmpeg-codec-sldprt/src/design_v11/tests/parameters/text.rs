@@ -3,9 +3,6 @@
 
 use super::*;
 
-/// A sketch dimension's text that ends in its own name holds no reference to
-/// the dimension. Its bare number is a display in the document's unit, so
-/// with no record typing it the stored text stays the value.
 #[test]
 fn a_sketch_dimension_text_that_ends_in_its_own_name_keeps_its_text() {
     use cadmpeg_ir::design::parameter::ParameterValue;
@@ -33,8 +30,6 @@ fn a_sketch_dimension_text_that_ends_in_its_own_name_keeps_its_text() {
     }
 }
 
-/// A global variable's text that is one literal followed by the variable's
-/// own name is that literal; the name is no reference to the variable.
 #[test]
 fn a_global_text_that_ends_in_its_own_name_is_its_literal() {
     use cadmpeg_ir::design::parameter::ParameterValue;

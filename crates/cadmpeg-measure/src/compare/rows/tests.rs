@@ -4,7 +4,7 @@ use cadmpeg_ir::math::Point3;
 
 use super::{bbox_rows, quantity_rows, Context, Quantum};
 use crate::compare::{Operand, Rule};
-use crate::face::box_value;
+use crate::edges::box_value;
 use crate::geom::Aabb;
 use crate::reason::{CompareCause, UnavailableReason};
 use crate::value::{

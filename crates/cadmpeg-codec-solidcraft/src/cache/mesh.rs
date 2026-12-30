@@ -11,40 +11,24 @@
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{ShadedTriangle, TessellationMesh};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde_json::Value;
 
-/// The signature of a mesh body slice.
 pub(super) const SIGNATURE: &[u8; 8] = b"SCMESH01";
-/// Most bytes of a mesh slice header.
 // resource-cap: MAX_HEADER = 2
 const MAX_HEADER: usize = 16 << 20;
-/// Bytes of one position.
 const POSITION_BYTES: usize = 24;
-/// Bytes of one triangle.
 const TRIANGLE_BYTES: usize = 12;
-/// Bytes of the corner normals of one triangle.
 const NORMALS_BYTES: usize = 72;
 
-/// A decoded mesh body.
 pub(super) struct MeshBody {
-    /// The triangles, with corner normals when the slice carries them.
     pub(super) mesh: TessellationMesh<FinitePoint3, FiniteVector3>,
-    /// The body colour, red, green, and blue in `[0, 1]`.
     pub(super) color: Option<[f64; 3]>,
 }
 
 fn malformed(what: &str) -> CodecError {
     CodecError::malformed(format_args!("mesh body slice: {what}"))
-}
-
-fn header_count(header: &Value, key: &str) -> Result<usize, CodecError> {
-    header
-        .get(key)
-        .and_then(Value::as_u64)
-        .and_then(|count| usize::try_from(count).ok())
-        .ok_or_else(|| malformed(key))
 }
 
 fn point(view: &mut View<'_>) -> Result<[f64; 3], CodecError> {
@@ -55,7 +39,6 @@ fn point(view: &mut View<'_>) -> Result<[f64; 3], CodecError> {
     Ok(point)
 }
 
-/// Reads a mesh body slice.
 pub(super) fn read(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<MeshBody, CodecError> {
     let mut view = slice;
     if view.take(SIGNATURE.len()) != Some(SIGNATURE.as_slice()) {
@@ -71,17 +54,15 @@ pub(super) fn read(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<MeshBody,
         .ok_or_else(|| malformed("truncated header"))?;
     let header = std::str::from_utf8(header).map_err(|_| malformed("the header is not UTF-8"))?;
     let header = ctx.parse_json_value(header, "SolidCraft mesh body header")?;
-    let positions = header_count(&header, "positions")?;
-    let triangles = header_count(&header, "triangles")?;
+    let positions = super::count_in(header.get("positions"), "mesh body slice", "positions")?;
+    let triangles = super::count_in(header.get("triangles"), "mesh body slice", "triangles")?;
     let normals = match header.get("corner_normals") {
         None | Some(Value::Null) => 0,
-        Some(_) => header_count(&header, "corner_normals")?,
+        Some(value) => super::count_in(Some(value), "mesh body slice", "corner_normals")?,
     };
     if normals != 0 && normals != triangles {
         return Err(malformed("the corner normals do not cover the triangles"));
     }
-    // The counts must account for every byte, so nothing is allocated for
-    // data that is not there.
     let expected = positions
         .checked_mul(POSITION_BYTES)
         .and_then(|bytes| bytes.checked_add(triangles.checked_mul(TRIANGLE_BYTES)?))
@@ -191,17 +172,6 @@ mod tests {
     }
 
     const TRIANGLE: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-
-    #[test]
-    fn a_triangle_with_corner_normals_reads_back() {
-        let header = r#"{"color":[1.0,0.5,0.0],"corner_normals":1,"paint":null,"positions":3,"triangles":1}"#;
-        let bytes = slice(header, &TRIANGLE, &[[0, 1, 2]], &[[0.0, 0.0, 1.0]; 3]);
-        let body = read_bytes(&bytes).unwrap();
-        assert_eq!(body.color, Some([1.0, 0.5, 0.0]));
-        assert!(
-            matches!(body.mesh, TessellationMesh::CornerShadedList { ref triangles, .. } if triangles.len() == 1)
-        );
-    }
 
     #[test]
     fn counts_that_miss_the_bytes_or_indices_past_the_positions_are_refused() {

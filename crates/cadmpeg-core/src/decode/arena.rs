@@ -3,12 +3,8 @@
 
 use std::cell::{Cell, OnceCell};
 
-/// Log2 size of the first bucket (`1 << 2 = 4` slots).
 const FIRST_BUCKET_SHIFT: u32 = 2;
-/// Number of slots in bucket 0.
 const FIRST_BUCKET_LEN: usize = 1 << FIRST_BUCKET_SHIFT;
-/// Enough exponentially growing buckets (`4, 8, 16, ...`) to exceed any
-/// addressable number of `OnceCell<Box<[u8]>>` slots on 32-bit and 64-bit targets.
 const BUCKETS: usize = 30;
 
 type Bucket = OnceCell<Box<[OnceCell<Box<[u8]>>]>>;
@@ -93,8 +89,6 @@ mod tests {
         assert_eq!(arena.alloc(vec![11].into_boxed_slice()), &[11]);
     }
 
-    /// Alloc while earlier borrows stay live: each iteration allocates, then
-    /// re-reads every prior slice.
     #[test]
     fn interleaved_alloc_and_read_across_many_buffers() {
         let arena = DecodeArena::new();

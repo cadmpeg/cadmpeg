@@ -1,40 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coverage-drop and incomplete-feature loss notes.
 
-use cadmpeg_core::text::write_separated;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::container::ContainerScan;
-use crate::feature::definitions::{FeatureDefinition, SolverSubtable};
+use crate::feature::definitions::{FeatureDefinition, ScalarLane, SolverSubtable};
 use crate::loss::CreoLossCode;
 
-use super::super::coverage::{constraint_kind_breakdown, surface_family, SURFACE_KINDS};
 use super::super::feature_history::dimensions::feature_relation_table_expected_rows;
-use super::super::sketch_ids::{feature_definition_has_sketch_design, model_sketch_id};
+use super::super::sketch_ids::{
+    definition_id_counts, feature_definition_has_sketch_design, model_sketch_id_with_counts,
+};
 use super::super::sketch_transfer::transfer::expected_segment_rows;
-use super::report_losses::{coverage_count, push_report_loss};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::at_offset::PartsAtOffset;
+use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, Part};
 
-struct CountBreakdown<'a>(&'a [(&'a str, usize)]);
-
-impl std::fmt::Display for CountBreakdown<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let stated = self.0.iter().filter(|(_, count)| *count != 0);
-        write_separated(f, stated, ", ", |f, (family, count)| {
-            write!(f, "{family}={count}")
-        })
-    }
-}
-
-/// One feature table whose declared row count exceeds its decoded rows.
 struct UnreadRows {
     code: CreoLossCode,
-    /// Offset of the table label.
     offset: usize,
-    /// Offset where the row reader stopped, when the reader states it.
     rows_end: Option<usize>,
     expected: usize,
     decoded: usize,
@@ -51,25 +37,14 @@ impl UnreadRows {
     }
 }
 
-/// The unread rows of the tables whose first unread row starts at one offset.
-struct UnreadRun<'a> {
-    bytes: &'a [u8],
-    tables: Vec<UnreadRows>,
-}
-
-/// Gives up the rows of each feature table that the reader stops short of
-/// its declared count, as one `feature-table-rows` part per first unread
-/// row. The rows from the first one the grammar refuses have no framed end,
-/// so the part runs to the next table or row the definition decodes, or to
-/// the end of the definition. The scope of each table kind is the scope of
-/// its count note.
 pub(in crate::decode) fn give_up_unread_section_rows(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
 ) -> Result<Vec<GivenUpPart>, CodecError> {
-    let mut runs = BTreeMap::<usize, UnreadRun<'_>>::new();
+    let mut parts = PartsAtOffset::default();
+    let counts = definition_id_counts(scan);
     for definition in &scan.features.definitions {
-        let tables = unread_tables(scan, definition)?;
+        let tables = unread_tables(&counts, definition)?;
         if tables.is_empty() {
             continue;
         }
@@ -96,48 +71,29 @@ pub(in crate::decode) fn give_up_unread_section_rows(
                 .zip(end.checked_sub(definition.offset))
                 .and_then(|(from, to)| definition.body.get(from..to))
                 .unwrap_or_default();
-            let run = runs.entry(start).or_insert(UnreadRun {
+            let part = Part::at(
+                "creo",
+                "feature-table-rows",
+                cadmpeg_core::decode::u64_from_index(start),
                 bytes,
-                tables: Vec::new(),
-            });
-            if !run.tables.iter().any(|table| table.code == rows.code) {
-                run.tables.push(rows);
-            }
+                [ArenaClass::Design],
+            );
+            parts.push(part, Cause::Undecoded, rows.cause())?;
         }
     }
-    runs.into_iter()
-        .map(|(start, run)| {
-            let cause = run
-                .tables
-                .iter()
-                .map(UnreadRows::cause)
-                .collect::<Vec<_>>()
-                .join("; ");
-            ctx.give_up_part(
-                Part::at(
-                    "creo",
-                    "feature-table-rows",
-                    cadmpeg_core::decode::u64_from_index(start),
-                    run.bytes,
-                    [ArenaClass::Design],
-                ),
-                Cause::Undecoded,
-                super::super::give_up_error(Cause::Undecoded, cause),
-            )
-        })
-        .collect()
+    let mut parts = parts.give_up(ctx)?;
+    parts.sort_by_key(|part| part.retained().offset());
+    Ok(parts)
 }
 
-/// The tables of `definition` whose decoded rows fall short of their
-/// declared count.
 fn unread_tables(
-    scan: &ContainerScan,
+    counts: &std::collections::BTreeMap<u32, usize>,
     definition: &FeatureDefinition,
 ) -> Result<Vec<UnreadRows>, CodecError> {
     let mut tables = Vec::new();
     if let Some(table) = &definition.segments {
         if feature_definition_has_sketch_design(definition)
-            && model_sketch_id(scan, definition).is_some()
+            && model_sketch_id_with_counts(counts, definition).is_some()
         {
             tables.push(UnreadRows {
                 code: CreoLossCode::SectionSegmentMissing,
@@ -186,7 +142,6 @@ fn unread_tables(
     Ok(tables)
 }
 
-/// The declared and decoded counts of a declared solver table.
 fn solver_rows<T>(code: CreoLossCode, table: &SolverSubtable<T>) -> Option<UnreadRows> {
     let SolverSubtable::Declared {
         header, rows_end, ..
@@ -204,7 +159,6 @@ fn solver_rows<T>(code: CreoLossCode, table: &SolverSubtable<T>) -> Option<Unrea
     })
 }
 
-/// The offsets of the table labels and rows `definition` decodes.
 fn decoded_offsets(definition: &FeatureDefinition) -> BTreeSet<usize> {
     let mut kept = BTreeSet::new();
     kept.extend(definition.parameter_frames.iter().map(|frame| frame.offset));
@@ -254,473 +208,129 @@ fn decoded_offsets(definition: &FeatureDefinition) -> BTreeSet<usize> {
     kept
 }
 
-pub(super) fn push_coverage_drop_losses(
+/// Charges the section and cross-section rows of `scan` that have no decoded
+/// value, by the byte offset of their table.
+pub(super) fn push_undecoded_row_losses(
     losses: &mut Vec<LossNote>,
-    coverage: &cadmpeg_ir::report::decode::Coverage,
-    solve_work_caps: &[&str],
+    scan: &ContainerScan,
 ) -> Result<(), CodecError> {
-    let untransferred_surface_rows =
-        coverage_count(coverage, "untransferred_visible_surface_row_count");
-    if untransferred_surface_rows != 0 {
-        let family_counts = SURFACE_KINDS.map(|kind| {
-            let family = surface_family(kind);
-            let count = coverage
-                .iter()
-                .find_map(|(key, count)| {
-                    (key.strip_prefix("untransferred_visible_")
-                        .and_then(|name| name.strip_suffix("_surface_row_count"))
-                        == Some(family))
-                    .then_some(*count)
-                })
-                .unwrap_or(0);
-            (family, count)
-        });
-        let unresolved_families = CountBreakdown(&family_counts);
-        push_report_loss(
-            losses,
-            CreoLossCode::VisibGeomSurfaceUntransferred,
-            format_args!(
-                "{untransferred_surface_rows} unique VisibGeom surface row(s) were not \
-             transferred as carriers and remain structural namespace records \
-             ({unresolved_families})."
-            ),
-        );
+    let mut unread = Vec::new();
+    let [mut malformed, mut opaque, mut dimensions] = [const { Vec::new() }; 3];
+    let name = |names: &mut Vec<String>, offset: usize, count: usize| {
+        if count != 0 {
+            names.push(format!("byte {offset} ({count})"));
+        }
+    };
+    let counts = definition_id_counts(scan);
+    for definition in &scan.features.definitions {
+        unread.extend(unread_tables(&counts, definition)?);
+        if let Some(table) = &definition.relations {
+            let bad = feature_relation_table_expected_rows(table).is_none();
+            name(&mut malformed, table.offset, usize::from(bad));
+        }
+        if let Some(table) = &definition.variables {
+            let lanes = table.rows.iter().flat_map(|row| [&row.value, &row.guess]);
+            let lanes = lanes.filter(|lane| **lane == ScalarLane::OpaqueFullWidth);
+            name(&mut opaque, table.offset, lanes.count());
+        }
+        if let Some(table) = &definition.dimensions {
+            let rows = table.rows.iter();
+            let rows = rows.filter(|row| row.value.resolved().is_none());
+            name(&mut dimensions, table.offset, rows.count());
+        }
     }
-    let untransferred_curve_rows =
-        coverage_count(coverage, "untransferred_visible_curve_row_count");
-    if untransferred_curve_rows != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::VisibGeomCurveUntransferred,
-            format_args!(
-                "{untransferred_curve_rows} unique VisibGeom curve-topology row(s) were not \
-             transferred as carriers and remain structural namespace records."
-            ),
-        );
-    }
-    let cross_section_rows = coverage_count(coverage, "decoded_cross_section_curve_row_count");
-    if cross_section_rows != 0 {
-        push_report_loss(
-            losses,
+    let missing = |code: CreoLossCode| {
+        let tables = unread.iter().filter(|rows| rows.code == code);
+        tables
+            .map(|rows| {
+                let missing = rows.expected - rows.decoded;
+                format!("byte {} ({missing} of {})", rows.offset, rows.expected)
+            })
+            .collect::<Vec<_>>()
+    };
+    let cross_sections = scan.curves.cross_section_rows.iter();
+    for (code, text, names) in [
+        (
             CreoLossCode::CrossSectionCurveBodyOpaque,
-            format_args!(
-                "{cross_section_rows} cross-section curve row(s) retain complete parameter-body bytes \
-                 without independently established internal numeric roles."
-            ),
-        );
-    }
-    let ambiguous_surface_rows = coverage_count(coverage, "ambiguous_visible_surface_row_count");
-    if ambiguous_surface_rows != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::VisibGeomSurfaceAmbiguous,
-            format_args!(
-                "{ambiguous_surface_rows} VisibGeom surface row(s) share a non-unique identity \
-             and were not resolved to a single carrier."
-            ),
-        );
-    }
-    let ambiguous_curve_rows = coverage_count(coverage, "ambiguous_visible_curve_row_count");
-    if ambiguous_curve_rows != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::VisibGeomCurveAmbiguous,
-            format_args!(
-                "{ambiguous_curve_rows} VisibGeom curve-topology row(s) share a non-unique \
-             identity and were not resolved to a single carrier."
-            ),
-        );
-    }
-    let missing_segment_rows = coverage_count(coverage, "missing_feature_segment_row_count");
-    if missing_segment_rows != 0 {
-        push_report_loss(
-            losses,
+            "Cross-section curve rows retain complete parameter-body bytes without independently \
+             established internal numeric roles",
+            cross_sections.map(|row| row.id.to_string()).collect(),
+        ),
+        (
             CreoLossCode::SectionSegmentMissing,
-            format_args!(
-                "{missing_segment_rows} declared section segment row(s) did not decode and remain \
-             unavailable to the defining sketch."
-            ),
-        );
-    }
-    let missing_relation_rows = coverage_count(coverage, "missing_feature_relation_row_count");
-    if missing_relation_rows != 0 {
-        push_report_loss(
-            losses,
+            "Declared rows of these section segment tables did not decode and remain unavailable \
+             to the defining sketch",
+            missing(CreoLossCode::SectionSegmentMissing),
+        ),
+        (
             CreoLossCode::SectionRelationMissing,
-            format_args!(
-                "{missing_relation_rows} declared section relation row(s) did not decode; the \
-             affected complete-table solver identities remain unavailable."
-            ),
-        );
-    }
-    let malformed_relation_tables =
-        coverage_count(coverage, "malformed_feature_relation_table_count");
-    if malformed_relation_tables != 0 {
-        push_report_loss(
-            losses,
+            "Declared rows of these section relation tables did not decode; the affected \
+             complete-table solver identities remain unavailable",
+            missing(CreoLossCode::SectionRelationMissing),
+        ),
+        (
             CreoLossCode::SectionRelationTableMalformed,
-            format_args!(
-                "{malformed_relation_tables} section relation table(s) use the invalid zero \
-             allocation count."
-            ),
-        );
-    }
-    let missing_skamp_rows = coverage_count(coverage, "missing_feature_skamp_row_count");
-    if missing_skamp_rows != 0 {
-        push_report_loss(
-            losses,
+            "Section relation tables use the invalid zero allocation count",
+            malformed,
+        ),
+        (
             CreoLossCode::SectionIncidenceMissing,
-            format_args!(
-                "{missing_skamp_rows} declared section incidence row(s) did not decode; the \
-             affected complete-table solver identities remain unavailable."
-            ),
-        );
-    }
-    let missing_triple_rows = coverage_count(coverage, "missing_feature_relation_triple_row_count");
-    if missing_triple_rows != 0 {
-        push_report_loss(
-            losses,
+            "Declared rows of these section incidence tables did not decode; the affected \
+             complete-table solver identities remain unavailable",
+            missing(CreoLossCode::SectionIncidenceMissing),
+        ),
+        (
             CreoLossCode::SectionRelationJoinMissing,
-            format_args!(
-                "{missing_triple_rows} declared section relation-incidence join row(s) did not \
-             decode; the affected complete-table solver identities remain unavailable."
-            ),
-        );
-    }
-    let unresolved_segment_geometry =
-        coverage_count(coverage, "unresolved_feature_segment_geometry_count");
-    if unresolved_segment_geometry != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::SectionSegmentGeometryUnresolved,
-            format_args!(
-                "{unresolved_segment_geometry} decoded section segment(s) retain source-native \
-             geometry because their exact neutral construction remains unresolved."
-            ),
-        );
-    }
-    let active_native_skamps =
-        coverage_count(coverage, "active_native_feature_skamp_constraint_count");
-    if active_native_skamps != 0 {
-        let kinds = constraint_kind_breakdown(coverage, "active_native_feature_skamp_type_");
-        push_report_loss(
-            losses,
-            CreoLossCode::SectionIncidenceNative,
-            format_args!(
-                "{active_native_skamps} active section incidence constraint(s) retain native \
-             operands because their neutral semantics or referenced geometry remain unresolved \
-             ({kinds})."
-            ),
-        );
-    }
-    let active_native_relations =
-        coverage_count(coverage, "active_native_feature_relation_constraint_count");
-    if active_native_relations != 0 {
-        let kinds = constraint_kind_breakdown(coverage, "active_native_feature_relation_type_");
-        push_report_loss(
-            losses,
-            CreoLossCode::SectionRelationNative,
-            format_args!(
-                "{active_native_relations} active section dimension relation(s) retain native \
-             operands because their neutral semantics, incidence join, or referenced geometry \
-             remain unresolved ({kinds})."
-            ),
-        );
-    }
-    let incomplete_sweeps = coverage_count(coverage, "transferred_incomplete_sweep_feature_count");
-    if incomplete_sweeps != 0 {
-        let family_counts = [
-            (
-                "extrude",
-                coverage_count(coverage, "transferred_incomplete_extrude_feature_count"),
-            ),
-            (
-                "revolve",
-                coverage_count(coverage, "transferred_incomplete_revolve_feature_count"),
-            ),
-        ];
-        let families = CountBreakdown(&family_counts);
-        push_report_loss(
-            losses,
-            CreoLossCode::FeatureSweepIncomplete,
-            format_args!(
-                "{incomplete_sweeps} profile sweep history feature(s) retain incomplete required \
-             construction operands ({families})."
-            ),
-        );
-    }
-    let unplaced_datum_planes =
-        coverage_count(coverage, "transferred_unresolved_datum_plane_feature_count");
-    if unplaced_datum_planes != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::FeatureDatumPlaneUnplaced,
-            format_args!(
-                "{unplaced_datum_planes} datum plane feature(s) state no placed plane: no unique \
-             owned plane row, active datum outline, or complete local system fixes their \
-             origin and normal, so their parent references stay unread."
-            ),
-        );
-    }
-    let incomplete_surface_operations = coverage_count(
-        coverage,
-        "transferred_incomplete_surface_operation_feature_count",
-    );
-    if incomplete_surface_operations != 0 {
-        let family_counts = [
-            (
-                "fill",
-                coverage_count(
-                    coverage,
-                    "transferred_incomplete_filled_surface_feature_count",
-                ),
-            ),
-            (
-                "knit",
-                coverage_count(
-                    coverage,
-                    "transferred_incomplete_knit_surface_feature_count",
-                ),
-            ),
-            (
-                "thicken",
-                coverage_count(coverage, "transferred_incomplete_thicken_feature_count"),
-            ),
-        ];
-        let families = CountBreakdown(&family_counts);
-        push_report_loss(
-            losses,
-            CreoLossCode::FeatureSurfaceOperationIncomplete,
-            format_args!(
-                "{incomplete_surface_operations} surface construction history feature(s) retain \
-             incomplete required operands ({families})."
-            ),
-        );
-    }
-    let incomplete_other_constructions = coverage_count(
-        coverage,
-        "transferred_incomplete_other_construction_feature_count",
-    );
-    if incomplete_other_constructions != 0 {
-        let family_counts = [
-            (
-                "section shape",
-                coverage_count(
-                    coverage,
-                    "transferred_incomplete_section_shape_feature_count",
-                ),
-            ),
-            (
-                "pattern",
-                coverage_count(coverage, "transferred_incomplete_pattern_feature_count"),
-            ),
-            (
-                "native-axis helix",
-                coverage_count(coverage, "transferred_native_axis_helix_feature_count"),
-            ),
-        ];
-        let families = CountBreakdown(&family_counts);
-        push_report_loss(
-            losses,
-            CreoLossCode::FeatureConstructionIncomplete,
-            format_args!(
-                "{incomplete_other_constructions} construction history feature(s) retain \
-             unresolved neutral operands ({families})."
-            ),
-        );
-    }
-    let incomplete_recognized_features =
-        coverage_count(coverage, "transferred_incomplete_recognized_feature_count");
-    if incomplete_recognized_features != 0 {
-        let family_counts = [
-            (
-                "hole",
-                coverage_count(coverage, "transferred_incomplete_hole_feature_count"),
-            ),
-            (
-                "fillet",
-                coverage_count(coverage, "transferred_incomplete_fillet_feature_count"),
-            ),
-            (
-                "chamfer",
-                coverage_count(coverage, "transferred_incomplete_chamfer_feature_count"),
-            ),
-            (
-                "draft",
-                coverage_count(coverage, "transferred_incomplete_draft_feature_count"),
-            ),
-        ];
-        let families = CountBreakdown(&family_counts);
-        push_report_loss(
-            losses,
-            CreoLossCode::FeatureRecognizedIncomplete,
-            format_args!(
-                "{incomplete_recognized_features} recognized non-sweep history feature(s) retain \
-             incomplete required construction operands ({families})."
-            ),
-        );
-    }
-    let explicitly_unresolved_features =
-        coverage_count(coverage, "transferred_explicitly_unresolved_feature_count");
-    let native_features = coverage_count(coverage, "transferred_native_feature_count");
-    if native_features != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::FeatureNativeSemantics,
-            format_args!(
-                "{native_features} history feature definition(s) retain only source-native \
-             semantics."
-            ),
-        );
-    }
-    if explicitly_unresolved_features != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::FeatureConstructionUnresolved,
-            format_args!(
-                "{explicitly_unresolved_features} typed history feature definition(s) retain an \
-             explicitly unresolved model-space construction."
-            ),
-        );
-    }
-    let opaque_lanes = coverage_count(coverage, "opaque_section_variable_lane_count");
-    if opaque_lanes != 0 {
-        push_report_loss(losses, CreoLossCode::SectionVariableScalarOpaque,
-            format_args!("{opaque_lanes} full-width section variable lane(s) retain exact bytes without independently established numeric roles."));
-    }
-    let missing_solver_variables =
-        coverage_count(coverage, "missing_feature_solver_variable_count");
-    if missing_solver_variables != 0 {
-        push_report_loss(
-            losses,
+            "Declared rows of these section relation-incidence join tables did not decode; the \
+             affected complete-table solver identities remain unavailable",
+            missing(CreoLossCode::SectionRelationJoinMissing),
+        ),
+        (
+            CreoLossCode::SectionVariableScalarOpaque,
+            "Full-width lanes of these section variable tables retain exact bytes without \
+             independently established numeric roles",
+            opaque,
+        ),
+        (
             CreoLossCode::SectionSolverVariableMissing,
-            format_args!(
-                "{missing_solver_variables} declared section solver variable row(s) did not \
-             decode; stored and equation-derived coordinates are withheld for the incomplete \
-             table."
-            ),
-        );
-    }
-    let unresolved_dimension_values =
-        coverage_count(coverage, "unresolved_feature_dimension_value_count");
-    if unresolved_dimension_values != 0 {
-        push_report_loss(
-            losses,
+            "Declared rows of these section solver variable tables did not decode; stored and \
+             equation-derived coordinates are withheld for the incomplete tables",
+            missing(CreoLossCode::SectionSolverVariableMissing),
+        ),
+        (
             CreoLossCode::SectionDimensionValueUnresolved,
-            format_args!(
-                "{unresolved_dimension_values} section dimension(s) retain source-native value \
-             tokens because their exact scalar encodings remain unresolved."
-            ),
-        );
-    }
-    let unresolved_configuration_driver_tables = coverage_count(
-        coverage,
-        "decoded_configuration_driver_table_reference_count",
-    )
-    .checked_sub(coverage_count(
-        coverage,
-        "transferred_configuration_driver_table_count",
-    ))
-    .ok_or_else(|| CodecError::malformed("transferred driver count exceeds decoded count"))?;
-    if unresolved_configuration_driver_tables != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::ConfigurationDriverUnresolved,
-            format_args!(
-                "{unresolved_configuration_driver_tables} referenced configuration driver \
-             table(s) retain unresolved traversal and row semantics."
-            ),
-        );
-    }
-    let prohibited_records =
-        coverage_count(coverage, "prohibited_active_curve_expression_record_count");
-    if prohibited_records != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::CurveExpressionProhibited,
-            format_args!(
-                "{prohibited_records} active curve-equation record(s) containing prohibited \
-             datum-curve constructs were not evaluated; source and dependencies were \
-             retained without values or derived curves."
-            ),
-        );
-    }
-    let unresolved_solve_blocks = coverage_count(
-        coverage,
-        "decoded_active_curve_expression_solve_block_count",
-    )
-    .checked_sub(coverage_count(
-        coverage,
-        "evaluated_active_curve_expression_solve_block_count",
-    ))
-    .ok_or_else(|| CodecError::malformed("evaluated solve count exceeds decoded count"))?;
-    if unresolved_solve_blocks != 0 {
-        let bound_clause = if solve_work_caps.is_empty() {
-            String::new()
-        } else {
-            format!(" ({})", solve_work_caps.join(", "))
-        };
-        push_report_loss(
-            losses,
-            CreoLossCode::CurveExpressionSolveUnresolved,
-            format_args!(
-                "{unresolved_solve_blocks} active curve-equation simultaneous-solve block(s) \
-             retain their ordered equations and unknowns without solved values or derived \
-             curves{bound_clause}."
-            ),
-        );
-    }
-    let unresolved_solve_controls = coverage_count(
-        coverage,
-        "unresolved_active_curve_expression_solve_control_count",
-    );
-    if unresolved_solve_controls != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::CurveExpressionSolveControlUnresolved,
-            format_args!(
-                "{unresolved_solve_controls} active curve-equation record(s) retain malformed or \
-             incomplete simultaneous-solve control without sequentially interpreting its \
-             bounded source lines."
-            ),
-        );
-    }
-    let prohibited_kinds =
-        coverage_count(coverage, "prohibited_active_curve_expression_kind_count");
-    if prohibited_kinds != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::CurveExpressionKindProhibited,
-            format_args!(
-                "{prohibited_kinds} prohibited datum-curve construct(s) across active \
-             curve-equation records were not evaluated."
-            ),
-        );
+            "Dimensions of these section dimension tables retain source-native value tokens \
+             because their exact scalar encodings remain unresolved",
+            dimensions,
+        ),
+    ] {
+        losses.extend(code.notes_naming(text, &names));
     }
     Ok(())
 }
 
+pub(super) fn push_configuration_driver_loss(
+    losses: &mut Vec<LossNote>,
+    table: Option<crate::container::FamilyTableRecord>,
+) {
+    if let Some(crate::container::FamilyTablePointer::Entity(id)) = table.map(|row| row.pointer) {
+        CreoLossCode::ConfigurationDriverUnresolved.push(
+            losses,
+            format_args!(
+                "The referenced configuration driver table retains unresolved traversal and row \
+                 semantics: entity {id}"
+            ),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn unresolved_datum_plane_emits_named_loss() {
-        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-        coverage.record(
-            crate::coverage::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT,
-            1,
-        );
-        let mut losses = Vec::new();
-        super::push_coverage_drop_losses(&mut losses, &coverage, &[]).expect("valid coverage");
-        let unplaced = crate::loss::CreoLossCode::FeatureDatumPlaneUnplaced.kind();
-        assert!(losses.iter().any(|loss| loss.code == unplaced));
-    }
-
-    use super::{give_up_unread_section_rows, push_coverage_drop_losses};
+    use super::{give_up_unread_section_rows, push_undecoded_row_losses};
     use crate::feature::definitions::{
         DefinitionIdentity, FeatureDefinition, FeatureRelationTable, FeatureSolverTableHeader,
         FeatureVariableTable, SolverSubtable,
     };
-    use cadmpeg_core::CodecError;
 
     fn solver_table<T>(declared_count: u32, offset: usize) -> SolverSubtable<T> {
         SolverSubtable::Declared {
@@ -775,7 +385,6 @@ mod tests {
     #[test]
     fn each_short_feature_table_gives_up_its_unread_rows_as_one_part() {
         let mut scan = crate::test_support::empty_container_scan();
-        // A definition read twice at one offset holds one set of tables.
         scan.features.definitions = vec![
             definition_with_short_tables(),
             definition_with_short_tables(),
@@ -795,8 +404,6 @@ mod tests {
         assert!(losses
             .iter()
             .all(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()));
-        // Each part runs from the first unread row to the next table label or
-        // to the end of the definition.
         let expected = [
             (
                 110,
@@ -841,241 +448,43 @@ mod tests {
         assert_eq!(fidelity.retained_records().len(), expected.len());
     }
 
-    /// Asserts that one transferred record of `key` above zero decoded is refused.
-    #[track_caller]
-    fn assert_count_above_decoded_refused(key: cadmpeg_ir::report::decode::CoverageKey) {
-        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-        coverage.record(key, 1);
-        assert!(matches!(
-            push_coverage_drop_losses(&mut Vec::new(), &coverage, &[]),
-            Err(CodecError::Malformed(_))
-        ));
-    }
-
     #[test]
-    fn driver_coverage_refuses_transferred_count_above_decoded() {
-        assert_count_above_decoded_refused(
-            crate::coverage::TRANSFERRED_CONFIGURATION_DRIVER_TABLE_COUNT,
-        );
-    }
-
-    #[test]
-    fn solve_coverage_refuses_evaluated_count_above_decoded() {
-        assert_count_above_decoded_refused(
-            crate::coverage::EVALUATED_ACTIVE_CURVE_EXPRESSION_SOLVE_BLOCK_COUNT,
-        );
-    }
-
-    fn two_untransferred_planes() -> cadmpeg_ir::report::decode::Coverage {
-        {
-            let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-            coverage.record(crate::coverage::UNTRANSFERRED_VISIBLE_SURFACE_ROW_COUNT, 2);
-            coverage.record(
-                crate::coverage::UNTRANSFERRED_VISIBLE_PLANE_SURFACE_ROW_COUNT,
-                2,
-            );
-            coverage
-        }
-    }
-
-    #[test]
-    fn coverage_family_loss_preserves_breakdown_under_service_profile() {
-        let losses = {
-            let mut losses = Vec::new();
-            push_coverage_drop_losses(&mut losses, &two_untransferred_planes(), &[])
-                .expect("record the coverage drop losses");
-            losses
-        };
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0].message.ends_with("(plane=2)."));
-    }
-    #[test]
-    fn conic_native_incidence_is_retained_and_counted_by_existing_loss() {
-        let constraints =
-            crate::decode::sketch_transfer::conic_owner_tests::authored_conic_incidence();
-        let transfer = crate::decode::coverage::design_constraint_transfer_coverage(
-            &constraints,
-            ":skamp:",
-            "creo:skamp:",
-        );
-        assert_eq!(transfer.transferred, 1);
-        assert_eq!(transfer.active, 1);
-        assert_eq!(transfer.native, 1);
-        assert_eq!(transfer.active_native, 1);
-        assert_eq!(transfer.typed().expect("consistent counts"), 0);
-        assert_eq!(transfer.active_typed().expect("consistent counts"), 0);
-        assert_eq!(
-            transfer.native_by_kind,
-            std::collections::BTreeMap::from([(0, 1)])
-        );
-        assert_eq!(
-            transfer.active_native_by_kind,
-            std::collections::BTreeMap::from([(0, 1)])
-        );
-        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-        coverage.record(
-            crate::coverage::ACTIVE_NATIVE_FEATURE_SKAMP_CONSTRAINT_COUNT,
-            transfer.active_native,
-        );
-        for (kind, count) in transfer.active_native_by_kind {
-            coverage.record_indexed(
-                crate::coverage::ACTIVE_NATIVE_FEATURE_SKAMP_TYPE_CONSTRAINT_COUNT,
-                kind,
-                count,
-            );
-        }
-        let mut losses = Vec::new();
-        push_coverage_drop_losses(&mut losses, &coverage, &[]).expect("report retained incidence");
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            crate::loss::CreoLossCode::SectionIncidenceNative.kind()
-        );
-        assert_eq!(losses[0].message, "1 active section incidence constraint(s) retain native operands because their neutral semantics or referenced geometry remain unresolved (type 0=1).");
-    }
-
-    /// Each coverage counter that states a retained or dropped item charges
-    /// exactly its own code, and an empty coverage charges none.
-    #[test]
-    fn each_coverage_counter_charges_only_its_code() {
+    fn each_table_with_undecoded_rows_is_named_under_its_code() {
         use crate::loss::CreoLossCode;
-        use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
-        let mut none = Vec::new();
-        push_coverage_drop_losses(&mut none, &Coverage::default(), &[]).expect("empty coverage");
-        assert!(none.is_empty());
-        let cases: &[(&'static str, CreoLossCode)] = &[
-            (
-                "untransferred_visible_curve_row_count",
-                CreoLossCode::VisibGeomCurveUntransferred,
-            ),
-            (
-                "decoded_cross_section_curve_row_count",
-                CreoLossCode::CrossSectionCurveBodyOpaque,
-            ),
-            (
-                "ambiguous_visible_surface_row_count",
-                CreoLossCode::VisibGeomSurfaceAmbiguous,
-            ),
-            (
-                "ambiguous_visible_curve_row_count",
-                CreoLossCode::VisibGeomCurveAmbiguous,
-            ),
-            (
-                "missing_feature_segment_row_count",
-                CreoLossCode::SectionSegmentMissing,
-            ),
-            (
-                "missing_feature_relation_row_count",
-                CreoLossCode::SectionRelationMissing,
-            ),
-            (
-                "malformed_feature_relation_table_count",
-                CreoLossCode::SectionRelationTableMalformed,
-            ),
-            (
-                "missing_feature_skamp_row_count",
-                CreoLossCode::SectionIncidenceMissing,
-            ),
-            (
-                "missing_feature_relation_triple_row_count",
-                CreoLossCode::SectionRelationJoinMissing,
-            ),
-            (
-                "unresolved_feature_segment_geometry_count",
-                CreoLossCode::SectionSegmentGeometryUnresolved,
-            ),
-            (
-                "active_native_feature_skamp_constraint_count",
-                CreoLossCode::SectionIncidenceNative,
-            ),
-            (
-                "active_native_feature_relation_constraint_count",
-                CreoLossCode::SectionRelationNative,
-            ),
-            (
-                "transferred_incomplete_sweep_feature_count",
-                CreoLossCode::FeatureSweepIncomplete,
-            ),
-            (
-                "transferred_incomplete_surface_operation_feature_count",
-                CreoLossCode::FeatureSurfaceOperationIncomplete,
-            ),
-            (
-                "transferred_incomplete_other_construction_feature_count",
-                CreoLossCode::FeatureConstructionIncomplete,
-            ),
-            (
-                "transferred_incomplete_recognized_feature_count",
-                CreoLossCode::FeatureRecognizedIncomplete,
-            ),
-            (
-                "transferred_native_feature_count",
-                CreoLossCode::FeatureNativeSemantics,
-            ),
-            (
-                "transferred_explicitly_unresolved_feature_count",
-                CreoLossCode::FeatureConstructionUnresolved,
-            ),
-            (
-                "opaque_section_variable_lane_count",
-                CreoLossCode::SectionVariableScalarOpaque,
-            ),
-            (
-                "missing_feature_solver_variable_count",
-                CreoLossCode::SectionSolverVariableMissing,
-            ),
-            (
-                "unresolved_feature_dimension_value_count",
-                CreoLossCode::SectionDimensionValueUnresolved,
-            ),
-            (
-                "decoded_configuration_driver_table_reference_count",
-                CreoLossCode::ConfigurationDriverUnresolved,
-            ),
-            (
-                "prohibited_active_curve_expression_record_count",
-                CreoLossCode::CurveExpressionProhibited,
-            ),
-            (
-                "decoded_active_curve_expression_solve_block_count",
-                CreoLossCode::CurveExpressionSolveUnresolved,
-            ),
-            (
-                "unresolved_active_curve_expression_solve_control_count",
-                CreoLossCode::CurveExpressionSolveControlUnresolved,
-            ),
-            (
-                "prohibited_active_curve_expression_kind_count",
-                CreoLossCode::CurveExpressionKindProhibited,
-            ),
-        ];
-        for (counter, code) in cases {
-            let mut coverage = Coverage::default();
-            coverage.record(CoverageKey::new(counter), 1);
-            let mut losses = Vec::new();
-            push_coverage_drop_losses(&mut losses, &coverage, &[]).expect("valid coverage");
-            let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
-            assert_eq!(codes, [code.kind()], "counter {counter}");
+        let mut scan = crate::test_support::empty_container_scan();
+        let mut second = definition_with_short_tables();
+        if let Some(relations) = &mut second.relations {
+            relations.offset = 1100;
+            relations.declared_count = 0;
         }
-    }
-
-    /// A solve-work cap names itself in the unresolved solve-block note
-    /// without changing its code.
-    #[test]
-    fn solve_work_cap_is_named_in_the_solve_block_note() {
-        use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
-        let mut coverage = Coverage::default();
-        coverage.record(
-            CoverageKey::new("decoded_active_curve_expression_solve_block_count"),
-            1,
-        );
+        if let Some(variables) = &mut second.variables {
+            variables.offset = 1300;
+        }
+        scan.features.definitions = vec![definition_with_short_tables(), second];
         let mut losses = Vec::new();
-        push_coverage_drop_losses(&mut losses, &coverage, &["iteration cap"]).expect("coverage");
-        assert_eq!(losses.len(), 1);
+        push_undecoded_row_losses(&mut losses, &scan).expect("losses");
+        let named = |code: CreoLossCode| {
+            let notes = losses.iter().filter(|loss| loss.code == code.kind());
+            notes
+                .map(|loss| loss.message.rsplit(": ").next().unwrap_or_default())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            losses[0].code,
-            crate::loss::CreoLossCode::CurveExpressionSolveUnresolved.kind()
+            named(CreoLossCode::SectionRelationMissing),
+            ["byte 100 (3 of 3)"]
         );
-        assert!(losses[0].message.contains("(iteration cap)"));
+        assert_eq!(
+            named(CreoLossCode::SectionRelationTableMalformed),
+            ["byte 1100 (1)"]
+        );
+        assert_eq!(
+            named(CreoLossCode::SectionIncidenceMissing),
+            ["byte 200 (2 of 2), byte 200 (2 of 2)"]
+        );
+        assert_eq!(
+            named(CreoLossCode::SectionSolverVariableMissing),
+            ["byte 300 (3 of 3), byte 1300 (3 of 3)"]
+        );
+        assert_eq!(losses.len(), 4);
     }
 }

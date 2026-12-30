@@ -20,6 +20,7 @@ keywords = ["cad", "catia", "catpart", "brep", "geometry"]
 categories = ["encoding", "parser-implementations", "graphics"]
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-ir.workspace = true

@@ -8,17 +8,15 @@ use cadmpeg_ir::topology::BodyKind;
 
 use super::measure_edge;
 use crate::budget::{PassAllowance, WorkProfile};
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::context::{Eval, Work};
 use crate::owners::Owners;
 use crate::reason::UnavailableReason;
 use crate::test_support::builders::{service_context, Builder};
 use crate::value::Method;
 
-/// One edge's interval and its length with the length's method.
 type Measured = (super::Outcome<[f64; 2]>, Option<(f64, Method)>);
 
-/// Measure every edge of `ir`.
 fn edges(ir: &cadmpeg_ir::CadIr) -> Vec<Measured> {
     let ctx = service_context();
     let owners = Owners::new(ir);
@@ -67,6 +65,28 @@ fn a_closed_circle_without_a_range_spans_one_period_from_its_vertex() {
     let (value, method) = length.unwrap();
     assert!((value - 6.0 * PI).abs() < 1.0e-12);
     assert_eq!(method, Method::ClosedForm);
+}
+
+#[test]
+fn a_single_vertex_edge_on_a_closed_non_periodic_curve_checks_the_vertex() {
+    let mut builder = Builder::new();
+    let vertex = builder.vertex([100.0, 0.0, 0.0]);
+    builder.closed_polyline(
+        &[
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ],
+        &vertex,
+    );
+    let ir = builder.finish(BodyKind::Wire);
+    let [(interval, length)] = edges(&ir).try_into().ok().unwrap();
+    assert_eq!(
+        interval.unwrap_err().reason,
+        UnavailableReason::BoundaryEdgeRangeUnresolved
+    );
+    assert!(length.is_none());
 }
 
 #[test]
@@ -119,7 +139,6 @@ fn a_closed_edge_on_a_curve_without_a_period_has_no_interval() {
     assert!(length.is_none());
 }
 
-/// `ir` with every edge's vertices removed.
 fn without_vertices(mut ir: cadmpeg_ir::CadIr) -> cadmpeg_ir::CadIr {
     for edge in &mut ir.geometry.edges {
         edge.ends = None;
@@ -160,7 +179,7 @@ fn an_edge_with_no_vertex_on_a_circle_admits_its_stated_range_only_where_it_clos
         );
         let mut ir = without_vertices(builder.finish(BodyKind::Wire));
         ir.geometry.curves[0].parameter_range =
-            range.and_then(cadmpeg_ir::topology::IncreasingParameterInterval::new);
+            range.and_then(cadmpeg_ir::scalar::IncreasingParameterInterval::new);
         let [(interval, length)] = edges(&ir).try_into().ok().unwrap();
         if closed {
             assert_eq!(interval.unwrap(), [0.0, 2.0 * PI]);
@@ -246,8 +265,6 @@ fn an_ellipse_quarter_integrates_to_its_series_length() {
     let [(interval, length)] = edges(&ir).try_into().ok().unwrap();
     let [t0, t1] = interval.unwrap();
     assert!((t1 - t0 - PI / 2.0).abs() < 1.0e-15);
-    // Quarter perimeter of an ellipse with a = 3, b = 2: a·E(e), e² = 1 − b²/a²,
-    // with E(m) = (π/2)·Σ ((2n)!/(2^{2n} n!²))² · m^n / (1 − 2n).
     let m = 1.0 - 4.0 / 9.0;
     let mut term = 1.0_f64;
     let mut sum = 0.0_f64;
@@ -267,8 +284,6 @@ fn an_ellipse_quarter_integrates_to_its_series_length() {
     );
 }
 
-/// The box edges of the cuboid from the origin to (2, 3, 4) under
-/// `placement`, each with its row.
 fn cuboid_rows(
     placement: &super::Outcome<Placement>,
 ) -> Vec<(cadmpeg_ir::math::Point3, crate::report::EdgeMeasures)> {
@@ -296,10 +311,6 @@ fn cuboid_rows(
         .collect()
 }
 
-/// A stored endpoint is `source` with its vertex point as provenance; an
-/// endpoint the body transform moves by (0, 0, 5) is `closed_form`, with
-/// the body transform in its provenance as well; under a placement that
-/// does not resolve, the endpoint is unavailable with its reason.
 #[test]
 fn placed_endpoints_are_closed_form_and_name_the_body_transform() {
     let moved = cadmpeg_ir::transform::Transform::affine([
@@ -348,4 +359,62 @@ fn placed_endpoints_are_closed_form_and_name_the_body_transform() {
         let start = row.start().unavailable().expect("an unavailable start");
         assert_eq!(start.reason(), UnavailableReason::PlacementNonSimilarity);
     }
+}
+
+#[test]
+fn curve_cache_fit_tolerance_admits_edge_range_inversion() {
+    use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve};
+    use cadmpeg_ir::ids::ProceduralCurveId;
+
+    let mut builder = Builder::new();
+    let start = builder.vertex([0.0, 0.025, 0.0]);
+    let end = builder.vertex([1.0, 0.025, 0.0]);
+    let line = builder.line(&start, &end);
+    let mut ir = builder.finish(BodyKind::Wire);
+    let curve_id = ir
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.id == line)
+        .and_then(|edge| edge.carrier.curve().cloned())
+        .unwrap();
+    let proc_id = ProceduralCurveId::mint("test:model:procedural_curve#p0").unwrap();
+    let cache = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+        None,
+        false,
+    )
+    .unwrap();
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        proc_id.clone(),
+        ProceduralCurveDefinition::Exact {
+            cache: Some(LegacyCache::try_new(0.05).unwrap()),
+        },
+    ));
+    let curve = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == curve_id)
+        .unwrap();
+    curve.geometry = CurveGeometry::Procedural {
+        construction: proc_id,
+        cache: Some(SolvedCurveGeometry::Nurbs(cache)),
+    };
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id == line)
+        .unwrap();
+    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id));
+    let [(interval, _)] = edges(&ir).try_into().ok().unwrap();
+    let [t0, t1] = interval.expect("cache_fit_tolerance 0.05 admits 0.025 offset");
+    assert!(t0.abs() < 1.0e-9, "{t0}");
+    assert!((t1 - 1.0).abs() < 1.0e-9, "{t1}");
 }

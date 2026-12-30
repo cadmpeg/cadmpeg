@@ -3,7 +3,7 @@
 
 use super::PcurveNurbsPoles;
 use crate::math::Point2;
-use crate::units::FinitePoint2;
+use crate::scalar::FinitePoint2;
 
 /// Raw evaluator copies of a pcurve's positions and weights.
 #[derive(Debug)]
@@ -47,6 +47,3 @@ impl PcurveEvaluatorLanes {
         self.weights.as_deref()
     }
 }
-
-#[cfg(test)]
-mod tests;

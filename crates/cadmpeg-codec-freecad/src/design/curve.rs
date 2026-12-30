@@ -3,30 +3,25 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, Length, NonNegativeLength, NonNegativeReal, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{Links, ReadSelection};
 use super::PropertyRecord;
 
-/// A curve object that links no other object, in its own frame.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ReadCurve {
     Vertex(FinitePoint3),
-    /// The ends are distinct.
     Line {
         start: FinitePoint3,
         end: FinitePoint3,
     },
-    /// An arc about the z axis from the first angle to the second, which
-    /// differ.
     Circle {
         radius: PositiveLength,
         angles: [Angle; 2],
-        /// The properties that store the angles.
         names: [&'static str; 2],
     },
     Ellipse {
@@ -35,7 +30,6 @@ pub(crate) enum ReadCurve {
     },
     Polyline {
         points: Vec<FinitePoint3>,
-        /// `Close`, where it is stored.
         closed: Option<bool>,
     },
     RegularPolygon {
@@ -71,7 +65,7 @@ pub(super) fn read(
             end: required!(point(["X2", "Y2", "Z2"])?),
         },
         "Part::Circle" => {
-            let names = if super::property(properties, "Angle0").is_some() {
+            let names = if crate::native::property(properties, "Angle0").is_some() {
                 ["Angle0", "Angle1"]
             } else {
                 ["Angle1", "Angle2"]
@@ -106,23 +100,22 @@ pub(super) fn read(
     };
     let is_curve = match &read {
         ReadCurve::Line { start, end } => start != end,
-        ReadCurve::Circle { angles, .. } => angles[0] != angles[1],
+        ReadCurve::Circle { angles, .. } | ReadCurve::Ellipse { angles, .. } => {
+            angles[0] != angles[1]
+        }
         ReadCurve::RegularPolygon { sides, .. } => *sides >= 3,
-        ReadCurve::Vertex(_) | ReadCurve::Ellipse { .. } | ReadCurve::Polyline { .. } => true,
+        ReadCurve::Vertex(_) | ReadCurve::Polyline { .. } => true,
     };
     Ok(is_curve.then_some(read))
 }
 
-/// The rise of a helix object.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ReadRise {
     Helix {
         pitch: PositiveLength,
         height: PositiveLength,
-        /// The cone angle, where it is stored.
         angle: Option<Angle>,
         left_handed: bool,
-        /// `Style` is 1. `None` where it is not stored.
         corrected: Option<bool>,
     },
     Spiral {
@@ -131,13 +124,10 @@ pub(super) enum ReadRise {
     },
 }
 
-/// A `Part::Helix` or a `Part::Spiral`, about its frame's z axis.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadHelix {
     pub(super) radius: PositiveLength,
     pub(super) rise: ReadRise,
-    /// The turns of each segment. Zero is one segment for the whole curve, and
-    /// `None` where `SegmentLength` is not stored.
     pub(super) segment: Option<NonNegativeReal>,
 }
 
@@ -151,7 +141,7 @@ pub(super) fn read_helix(
         Ok(scalar(name)?.and_then(PositiveLength::from_assigned_real))
     };
     let radius = required!(length("Radius")?);
-    let segment = match super::property(properties, "SegmentLength") {
+    let segment = match crate::native::property(properties, "SegmentLength") {
         Some(_) => Some(required!(super::finite_float_selector(
             ctx,
             properties,
@@ -173,18 +163,14 @@ pub(super) fn read_helix(
             Some(degrees) => Some(required!(Angle::new(degrees.get().to_radians()))),
             None => None,
         };
-        let left_handed = match required!(super::enumeration_selector(
-            ctx,
-            properties,
-            "LocalCoord",
-            0
-        )?) {
+        let left_handed = match required!(super::enumeration_selector(properties, "LocalCoord", 0))
+        {
             0 => false,
             1 => true,
             _ => return Ok(None),
         };
-        let corrected = match required!(super::enumeration_selector(ctx, properties, "Style", 0)?) {
-            _ if super::property(properties, "Style").is_none() => None,
+        let corrected = match required!(super::enumeration_selector(properties, "Style", 0)) {
+            _ if crate::native::property(properties, "Style").is_none() => None,
             0 => Some(false),
             1 => Some(true),
             _ => return Ok(None),
@@ -211,12 +197,10 @@ pub(super) fn read_helix(
     }))
 }
 
-/// A `Part::Section`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadSection {
     pub(super) base: ReadSelection,
     pub(super) tool: ReadSelection,
-    /// `None` where `Approximation` is not stored.
     pub(super) approximate: Option<bool>,
 }
 
@@ -225,11 +209,7 @@ pub(super) fn read_section(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadSection>, CodecError> {
-    let operand = |name: &str| {
-        super::property(properties, name)
-            .filter(|property| property.links().len() == 1)
-            .map(|property| links.selection(property))
-    };
+    let operand = |name: &str| super::combine::read_selection(properties, links, name, 1..=1);
     Ok(Some(ReadSection {
         base: required!(operand("Base")),
         tool: required!(operand("Tool")),
@@ -237,7 +217,6 @@ pub(super) fn read_section(
     }))
 }
 
-/// What a projection on a surface makes of the projected curves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadProjectionMode {
     All,
@@ -245,7 +224,6 @@ pub(super) enum ReadProjectionMode {
     Edges,
 }
 
-/// A `Part::ProjectOnSurface`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadProjection {
     pub(super) sources: ReadSelection,
@@ -261,27 +239,27 @@ pub(super) fn read_projection(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadProjection>, CodecError> {
-    let sources = required!(super::property(properties, "Projection"));
+    let sources = required!(crate::native::property(properties, "Projection"));
     if sources.links().is_empty() {
         return Ok(None);
     }
-    let support = required!(super::property(properties, "SupportFace"));
+    let support = required!(crate::native::property(properties, "SupportFace"));
     if support.links().len() != 1 {
         return Ok(None);
     }
-    let mode = match required!(super::enumeration_selector(ctx, properties, "Mode", 0)?) {
-        _ if super::property(properties, "Mode").is_none() => None,
+    let mode = match required!(super::enumeration_selector(properties, "Mode", 0)) {
+        _ if crate::native::property(properties, "Mode").is_none() => None,
         0 => Some(ReadProjectionMode::All),
         1 => Some(ReadProjectionMode::Faces),
         2 => Some(ReadProjectionMode::Edges),
         _ => return Ok(None),
     };
-    let height = match super::property(properties, "Height") {
+    let height = match crate::native::property(properties, "Height") {
         Some(_) => Some(required!(super::scalar_named(ctx, properties, "Height")?
             .and_then(NonNegativeLength::from_finite_assigned_real))),
         None => None,
     };
-    let offset = match super::property(properties, "Offset") {
+    let offset = match crate::native::property(properties, "Offset") {
         Some(_) => Some(Length::from_assigned_real(required!(super::scalar_named(
             ctx, properties, "Offset"
         )?))),

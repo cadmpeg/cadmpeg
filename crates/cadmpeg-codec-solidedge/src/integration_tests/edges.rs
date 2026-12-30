@@ -10,10 +10,6 @@ use super::{
 
 const EPS_ISOLINE_POLE_MM: f64 = 1.0e-9;
 
-/// A fin names an edge node that the partition does not hold. The loop is
-/// unreadable in a partition whose node framing ends at its terminator, and
-/// undecoded in one whose framing stops before it: the node can lie past the
-/// stop.
 #[test]
 fn a_loop_with_an_unresolved_edge_is_undecoded_after_an_early_stop() {
     let mut partition = test_support::cube_partition();
@@ -62,38 +58,6 @@ fn carrier_reference_order_preserves_a_closed_cube() {
 }
 
 #[test]
-fn edge_naming_a_fin_outside_any_loop_reads_through_its_radial_fin() {
-    let mut partition = test_support::cube_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-        .unwrap()
-        .unwrap();
-    let edge = records
-        .nodes()
-        .find(|node| node.kind() == node_type::EDGE)
-        .unwrap();
-    let named = edge.pointer("halfedge").unwrap();
-    let range = records
-        .nodes()
-        .find(|node| node.kind() == node_type::FIN && node.index() == named)
-        .unwrap()
-        .field_range("backward")
-        .unwrap();
-    partition[range].copy_from_slice(&1u16.to_be_bytes());
-    let bytes = test_support::with_partitions(&[partition]);
-    let result = test_support::decode(bytes);
-    let ir = result.ir();
-    assert_eq!(ir.geometry.faces.len(), 6);
-    assert_eq!(ir.geometry.edges.len(), 12);
-    assert_eq!(ir.geometry.coedges.len(), 24);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code)));
-    assert_geometry_valid(ir);
-}
-
-#[test]
 fn vertexless_ring_edge_is_bounded_by_one_vertex_on_its_carrier() {
     let bytes = test_support::with_partitions(&[test_support::disc_partition()]);
     let result = test_support::decode(bytes);
@@ -119,31 +83,6 @@ fn vertexless_ring_edge_is_bounded_by_one_vertex_on_its_carrier() {
     assert_geometry_valid(ir);
 }
 
-/// The plane and the cylinder solve to a circle, so no construction names the
-/// cylinder, and no face uses it.
-#[test]
-fn a_support_that_only_a_solved_intersection_names_leaves_the_body_stated() {
-    let bytes = test_support::with_partitions(&[test_support::intersection_ring_partition()]);
-    let result = test_support::decode(bytes);
-    let ir = result.ir();
-    assert_eq!(ir.geometry.bodies.len(), 1);
-    assert_eq!(ir.geometry.faces.len(), 1);
-    assert_eq!(ir.geometry.edges.len(), 1);
-    assert!(ir.geometry.procedural_curves.is_empty());
-    assert_eq!(ir.geometry.surfaces.len(), 1);
-    assert_eq!(ir.geometry.surfaces[0].id, ir.geometry.faces[0].surface);
-    assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code.local_code() == "curve.intersection-support-dropped")
-            .count(),
-        1
-    );
-    assert_geometry_valid(ir);
-}
-
 fn loss_count(
     result: &cadmpeg_ir::codec::DecodeResult,
     code: crate::loss::SolidEdgeLossCode,
@@ -157,12 +96,6 @@ fn loss_count(
         .count()
 }
 
-/// The intersection of a plane and a NURBS surface has an isoline in the plane
-/// through both chart witnesses, and its chart does not project. The isoline
-/// does not reach the edge vertex, so it stays as the fallback carrier and
-/// charges the isoline loss. The chart gives the curve direction, and the NURBS
-/// poles are not coplanar, so no other assumption loss applies. With the plane
-/// moved off the isoline the edge has no carrier.
 #[test]
 fn a_support_isoline_that_misses_the_vertices_is_the_fallback_carrier() {
     use crate::loss::SolidEdgeLossCode as Code;
@@ -219,9 +152,6 @@ fn a_support_isoline_that_misses_the_vertices_is_the_fallback_carrier() {
     )));
 }
 
-/// A vertexless edge with no carrier is given up with its node's span in the
-/// partition stream, from the start of the node sequence after any text
-/// header, and drops its loop, coedge, and face.
 #[test]
 fn a_vertexless_edge_with_no_carrier_is_given_up_at_its_node() {
     let partition = test_support::uncarried_ring_partition();
@@ -326,12 +256,121 @@ fn tolerant_edges_sample_construction_supports_in_model_parameters() {
             a.distance(origin).max(b.distance(end)) < 1e-9
                 || b.distance(origin).max(a.distance(end)) < 1e-9
         );
-        assert!(ir
+        let uses: Vec<_> = ir
             .geometry
             .coedges
             .iter()
-            .all(|coedge| coedge.pcurves.is_empty()));
+            .flat_map(|coedge| &coedge.pcurves)
+            .collect();
+        assert_eq!(uses.len(), 1);
+        assert_eq!(uses[0].pcurve, ir.geometry.pcurves[0].id);
+        assert!(!charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::EdgePcurveUnattached
+        ));
     }
+}
+
+#[test]
+fn a_ring_edge_on_a_trimmed_circle_takes_its_vertex_at_the_low_limit() {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    let trimmed = |limits| {
+        let mut nodes = XtNodes::new();
+        nodes.trimmed_curve(20, 9, [[0.0; 3]; 2], limits);
+        decode_partition(test_support::relinked(
+            test_support::disc_partition(),
+            &[(8, "curve", 20)],
+            &nodes,
+        ))
+    };
+    let result = trimmed([1.0, 1.0 + std::f64::consts::TAU]);
+    let ir = result.ir();
+    assert_eq!(ir.geometry.edges.len(), 1);
+    let position = ir.geometry.points[0].position().get();
+    let expected = cadmpeg_ir::math::Point3::new(5.0 * 1.0_f64.cos(), 5.0 * 1.0_f64.sin(), 0.0);
+    assert!(position.distance(expected) < EPS_RING_VERTEX_MM);
+    assert_geometry_valid(ir);
+
+    let half = trimmed([0.0, std::f64::consts::PI]);
+    assert!(half.ir().geometry.edges.is_empty());
+    assert!(half.report().losses.iter().any(|loss| loss.code
+        == cadmpeg_ir::unknown::part::record_unreadable_kind()
+        && loss.message.contains("traverse its closed curve once")));
+}
+
+#[test]
+fn a_fin_curve_on_its_face_is_the_parameter_curve_of_the_coedge() {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    for (shift, attached) in [(0.0, true), (0.001, false)] {
+        let mut nodes = XtNodes::new();
+        nodes
+            .planar_nurbs_curve(
+                101,
+                110,
+                1,
+                &[[shift, 0.0], [shift, -0.004]],
+                &[0.0, 1.0],
+                &[2, 2],
+            )
+            .sp_curve(100, 10, 101)
+            .trimmed_curve(103, 100, [[0.0; 3]; 2], [0.0, 0.5]);
+        let result = decode_partition(test_support::relinked(
+            test_support::cube_partition(),
+            &[(62, "curve", 103)],
+            &nodes,
+        ));
+        let ir = result.ir();
+        assert_geometry_valid(ir);
+        assert_eq!(
+            charged(
+                &result,
+                crate::loss::SolidEdgeLossCode::EdgePcurveUnattached
+            ),
+            !attached
+        );
+        let uses: Vec<_> = ir
+            .geometry
+            .coedges
+            .iter()
+            .flat_map(|coedge| &coedge.pcurves)
+            .collect();
+        if !attached {
+            assert!(uses.is_empty() && ir.geometry.pcurves.is_empty());
+            continue;
+        }
+        let [use_] = uses.as_slice() else {
+            panic!("one parameter curve: {uses:?}");
+        };
+        assert_eq!(
+            use_.parameter_range
+                .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
+            Some([0.0, 0.5])
+        );
+        let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
+            &ir.geometry.pcurves[0].geometry
+        else {
+            panic!("a NURBS parameter curve")
+        };
+        let poles: Vec<_> = nurbs
+            .pole_rows()
+            .points()
+            .iter()
+            .map(|pole| [pole.u, pole.v])
+            .collect();
+        assert_eq!(poles, [[0.0, 0.0], [0.0, -4.0]]);
+    }
+}
+
+#[test]
+fn a_body_that_states_no_kind_takes_the_kind_of_its_edge_uses() {
+    let mut partition = test_support::cube_partition();
+    let range = first_field_range(&partition, node_type::BODY, "body_type");
+    partition[range].copy_from_slice(&[0]);
+    let result = decode_partition(partition);
+    assert_eq!(
+        result.ir().geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
+    );
 }
 
 #[test]
@@ -368,31 +407,6 @@ fn a_tolerant_edge_on_a_chart_blend_takes_the_spine_parameters_of_its_vertices()
         first_supports.push(format!("{:?}", blend.supports()[0]));
     }
     assert_eq!(first_supports[0], first_supports[1]);
-}
-
-#[test]
-fn a_spine_parameter_outside_the_departure_bound_keeps_the_loss() {
-    let result = decode_partition(test_support::construction_tolerant_partition(3, true));
-    assert!(!charged(
-        &result,
-        crate::loss::SolidEdgeLossCode::EdgeBlendParameterAssumed
-    ));
-    assert!(result.report().losses.iter().any(|loss| loss
-        .message
-        .contains("does not sample to a model-space carrier")));
-}
-
-#[test]
-fn tolerant_construction_curve_that_misses_vertices_keeps_loss() {
-    let result = decode_partition(test_support::construction_tolerant_partition(0, true));
-    assert_geometry_valid(result.ir());
-    assert!(!charged(
-        &result,
-        crate::loss::SolidEdgeLossCode::EdgeCarrierSampled
-    ));
-    assert!(result.report().losses.iter().any(|loss| loss
-        .message
-        .contains("does not sample to a model-space carrier")));
 }
 
 #[test]

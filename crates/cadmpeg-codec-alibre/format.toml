@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "alibre"
+name = "Alibre"
+scopes = ["alibre"]
+codec = "AlibreCodec"
+extensions = ["ad_prt", "ad_asm", "ad_drw"]

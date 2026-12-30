@@ -1,23 +1,25 @@
 use super::parameter_scope::ParameterScopeSources;
-use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed, Types};
-use crate::ids::native_stream;
+use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed};
+use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
     sheet_metal_contour_compact_carrier as carrier_layout,
     sheet_metal_contour_short_prefix as prefix, sheet_metal_contour_vector_owner as vector_layout,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::{
+use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::sheet_metal::contour::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
     DesignContourFlangeOperation, DesignContourRule, DesignContourTravel,
 };
-use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::SETTINGS_GUID;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::NonzeroVector3;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::NonzeroVector3;
 
 const CONTOUR_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 const CARRIER_GUID: &str = "CAA55628-037B-4D01-9C74-26118F70B63E";
@@ -34,7 +36,7 @@ fn unit_vector(value: Vector3) -> Option<NonzeroVector3> {
 fn slot(
     frame: View<'_>,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     guid: &str,
     versions: &[u32],
 ) -> Option<(Located<u32>, usize)> {
@@ -48,10 +50,7 @@ fn slot(
         if !versions
             .iter()
             .any(|version| typed(types, reference.value, guid, *version))
-            || !scope
-                .reference_members()
-                .values()
-                .any(|value| *value == reference.value)
+            || !scope.names_record(reference.value)
         {
             continue;
         }
@@ -62,12 +61,10 @@ fn slot(
     result
 }
 
-/// Whether owner record `index` holds the parameter `kind` by assumption, or
-/// `None` where it holds another parameter or is no owner.
 fn distance_owner(
     scope: &DesignParameterScope,
     sources: &ParameterScopeSources<'_>,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
     kind: &str,
 ) -> Option<bool> {
@@ -84,19 +81,19 @@ fn distance_owner(
             .all(|parameter| parameter.source_kind() == kind)
             .then_some(false);
     }
-    if sources.parameter_owners.iter().any(|owner| {
-        owner.record_index() == index
-            && owner.scope_record_index() == scope.record_index
-            && native_stream(owner.id()) == stream
-            && !sources.parameters.iter().any(|parameter| {
+    if scope
+        .owners_at(index, sources.parameter_owners)
+        .any(|owner| {
+            !sources.parameters.iter().any(|parameter| {
                 native_stream(&parameter.id) == stream
                     && parameter.record_index == owner.parameter_record_index()
             })
-    }) {
+        })
+    {
         return Some(false);
     }
     types
-        .get(&u64::from(index))
+        .get(u64::from(index))
         .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(OWNER_GUID))
         .then_some(true)
 }
@@ -104,7 +101,7 @@ fn distance_owner(
 fn travel(
     frame: View<'_>,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
     end: u64,
 ) -> Option<DesignContourTravel> {
@@ -119,12 +116,7 @@ fn travel(
         let Some(owner) = local(&mut owner_view, types, None) else {
             continue;
         };
-        if owner_view.position() > usize::try_from(end).ok()?
-            || !scope
-                .reference_members()
-                .values()
-                .any(|value| *value == owner.value)
-        {
+        if owner_view.position() > usize::try_from(end).ok()? || !scope.names_record(owner.value) {
             continue;
         }
         let Some(owner_role_assumed) =
@@ -159,11 +151,10 @@ fn travel(
     result
 }
 
-/// The rule that the settings record `index` of `scope` names.
 fn linked_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
     scope: &DesignParameterScope,
     sources: &ParameterScopeSources<'_>,
@@ -185,7 +176,7 @@ fn operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
 ) -> Option<DesignContourFlangeOperation> {
     if scope.kind() != DesignFeatureKind::ContourFlange {
@@ -205,21 +196,11 @@ fn operation(
         usize::try_from(scope.reference_count_offset()).ok()?,
     )?;
     frame.skip(prefix::ZERO_RUN)?;
-    if frame.take(prefix::EXTENSION - prefix::ZERO_RUN)? != [0; 9] {
-        return None;
-    }
-    match frame.u8()? {
-        0 => {}
-        1 if frame.u32_le()? == 0 => {}
-        _ => return None,
-    }
+    skip_empty_prologue(&mut frame)?;
     if frame.u8()? != 1 {
         return None;
     }
-    let operation = Located {
-        offset: u64_from_index(frame.position()),
-        value: frame.u32_le()?,
-    };
+    let operation = Located::read(&mut frame, View::u32_le)?;
     let carrier_slot = slot(frame, scope, types, CARRIER_GUID, &[0]);
     let settings_slot = slot(frame, scope, types, SETTINGS_GUID, &[1, 2, 3]);
     if settings_slot
@@ -238,19 +219,13 @@ fn operation(
                 .ok()?
                 .checked_sub(carrier_layout::CARRIER_REFERENCE)?,
         )?;
-        let value = Located {
-            offset: u64_from_index(control.position()),
-            value: control.u32_le()?,
-        };
+        let value = Located::read(&mut control, View::u32_le)?;
         (control.u8()? == 0).then_some(value)
     });
     let inline_thickness = carrier_slot.as_ref().and_then(|(_, after_carrier)| {
         let mut thickness = frame;
         thickness.seek(*after_carrier)?;
-        Some(Located {
-            offset: u64_from_index(*after_carrier),
-            value: PositiveReal::new(thickness.f64_le()?)?,
-        })
+        Located::read(&mut thickness, |view| PositiveReal::new(view.f64_le()?))
     });
     let carrier = carrier_slot.map(|(carrier, _)| carrier);
     let settings = settings_slot.map(|(settings, _)| settings);
@@ -281,7 +256,7 @@ fn operation(
 pub(super) fn bind(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
     scopes: &mut [DesignParameterScope],
 ) {
@@ -297,6 +272,3 @@ pub(super) fn bind(
 }
 
 mod current;
-
-#[cfg(test)]
-mod tests;

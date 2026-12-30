@@ -8,7 +8,7 @@ use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{parse, Expression, ExpressionToken, Neutral};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::EditableDecodeResult;
@@ -17,13 +17,7 @@ use super::replay::{full, replayed};
 use crate::test_support::{box_document, encoder, members};
 use crate::SolidcraftCodec;
 
-fn parameter<'a>(ir: &'a CadIr, name: &str) -> &'a DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|p| p.name.as_ref().is_some_and(|n| n.as_str() == name))
-        .unwrap()
-}
+use cadmpeg_test_support::design::parameter_named as parameter;
 
 pub(super) fn expressions(bytes: &[u8]) -> Vec<(String, String)> {
     let archive;
@@ -66,9 +60,10 @@ fn neutral_parameters_recompute_and_patch_only_the_edited_record() {
             .decode(&mut Cursor::new(&bytes), &full())
             .unwrap(),
     );
-    let reference = |name: &str| ParameterRef {
-        target: RefTarget::Parameter(parameter(decoded.ir(), name).id.clone()),
-        through: None,
+    let reference = |name: &str| {
+        ParameterRef::new(RefTarget::Parameter(
+            parameter(decoded.ir(), name).id.clone(),
+        ))
     };
     let neutral = |text: &str, refs: &[ParameterRef]| {
         Expression::Neutral(Neutral(parse(text, refs, &[]).unwrap()))
@@ -84,9 +79,7 @@ fn neutral_parameters_recompute_and_patch_only_the_edited_record() {
         );
     }
     let depth = parameter(decoded.ir(), "Depth").id.clone();
-    decoded
-        .ir_mut()
-        .edit(&Strictness::default())
+    cadmpeg_check::edit::Editor::new(&mut decoded.ir_mut(), &Strictness::default())
         .unwrap()
         .set_parameter_expression(&depth, neutral("20[mm]", &[]))
         .unwrap();
@@ -164,10 +157,9 @@ fn a_native_function_keeps_its_reference_and_text() {
         tokens,
         &[
             ExpressionToken::Text("hypot(".to_owned()),
-            ExpressionToken::Reference(ParameterRef {
-                target: RefTarget::Parameter(parameter(decoded.ir(), "Depth").id.clone()),
-                through: None,
-            }),
+            ExpressionToken::Reference(ParameterRef::new(RefTarget::Parameter(
+                parameter(decoded.ir(), "Depth").id.clone()
+            ))),
             ExpressionToken::Text("; 5 mm)".to_owned()),
         ]
     );
@@ -197,10 +189,115 @@ fn a_reference_with_no_place_in_the_text_is_stated_as_unplaced() {
     );
     assert_eq!(
         unplaced,
-        &[ParameterRef {
-            target: RefTarget::Parameter(parameter(decoded.ir(), "Depth").id.clone()),
-            through: None,
-        }]
+        &[ParameterRef::new(RefTarget::Parameter(
+            parameter(decoded.ir(), "Depth").id.clone()
+        ))]
     );
     assert_eq!(replayed(&bytes, TargetRequest::Inherit), bytes);
+}
+
+#[test]
+fn unevaluated_parameter_charges_a_loss() {
+    let mut document = box_document("solidcraft/87");
+    document["params"] = json!([
+        {"name": "bad", "expr": "missing + 1", "unit": "mm", "model": false}
+    ]);
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let decoded = SolidcraftCodec
+        .decode(&mut Cursor::new(&bytes), &full())
+        .unwrap();
+    let param = parameter(decoded.ir(), "bad");
+    assert_eq!(param.value, None);
+    assert!(
+        decoded.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::SolidcraftLossCode::ParametersUndecoded.kind()
+        }),
+        "{:?}",
+        decoded.report().losses
+    );
+    assert_eq!(
+        param.kind,
+        Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::LENGTH
+        ))
+    );
+    assert_eq!(
+        param.unit,
+        Some(cadmpeg_ir::design::units::Unit::from(
+            cadmpeg_ir::design::units::UnitSymbol::Mm
+        ))
+    );
+}
+
+#[test]
+fn unit_named_parameter_reads_consistently_and_charges_assumption() {
+    let mut document = box_document("solidcraft/87");
+    document["params"] = json!([
+        {"name": "m", "expr": "5", "unit": "", "model": false},
+        {"name": "alone", "expr": "m", "unit": "", "model": false},
+        {"name": "after_num", "expr": "2 m", "unit": "", "model": false}
+    ]);
+    let decoded = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+            &full(),
+        )
+        .unwrap();
+    let value_of = |name: &str| match &parameter(decoded.ir(), name).value {
+        Some(ParameterValue::Number(v)) => v.get(),
+        other => panic!("unexpected value for {name}: {other:?}"),
+    };
+    assert_eq!(value_of("alone"), 5.0);
+    assert_eq!(value_of("after_num"), 10.0);
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SolidcraftLossCode::HistoryUnitParamAssumed.kind()
+    }));
+
+    document["params"] = json!([{"name": "len", "expr": "2 mm", "unit": "mm", "model": false}]);
+    let plain = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+            &full(),
+        )
+        .unwrap();
+    assert!(plain.report().losses.iter().all(|loss| {
+        loss.code != crate::loss::SolidcraftLossCode::HistoryUnitParamAssumed.kind()
+    }));
+}
+
+#[test]
+fn unparenthesized_minus_before_power_charges_assumption() {
+    let mut document = box_document("solidcraft/87");
+    document["params"] = json!([{"name": "x", "expr": "-2^2", "unit": "", "model": false}]);
+    let decoded = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+            &full(),
+        )
+        .unwrap();
+    assert_eq!(
+        parameter(decoded.ir(), "x").value,
+        Some(ParameterValue::Number(
+            cadmpeg_ir::scalar::FiniteReal::new(4.0).unwrap()
+        ))
+    );
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SolidcraftLossCode::HistoryPowerSignAssumed.kind()
+    }));
+
+    for expr in ["(-2)^2", "-(2^2)"] {
+        document["params"] = json!([{"name": "x", "expr": expr, "unit": "", "model": false}]);
+        let plain = SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+                &full(),
+            )
+            .unwrap();
+        assert!(
+            plain.report().losses.iter().all(|loss| {
+                loss.code != crate::loss::SolidcraftLossCode::HistoryPowerSignAssumed.kind()
+            }),
+            "{expr}"
+        );
+    }
 }

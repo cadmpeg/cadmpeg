@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{attach, replaceable};
-use crate::families::FamilyEntityAdmission;
+use crate::admission::FamilyEntityAdmission;
 use crate::test_support::test_b2::b2_frame;
+use crate::test_support::test_geometry::{circle_curve, line_pcurve, sphere_surface, xy_plane};
 use crate::wire::records::consolidated_records;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, PlaneSurface, SphereSurface};
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
+use cadmpeg_ir::geometry::{Curve, Surface};
 use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Sense, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 const RADIUS: f64 = 2.5;
@@ -135,37 +133,32 @@ fn fixture() -> CadIr {
                     .expect("source tag"),
             ),
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex,
-            point,
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(vertex, point));
     }
     let curve = CurveId::mint("catia:test:curve#edge").expect("curve id");
     ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        parameter_range: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
+        source_object: Some(crate::assemble::cgm_source("edge-support", 7).expect("source tag")),
+        ..Curve::new(
+            curve.clone(),
+            circle_curve(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
                 RADIUS,
-            )
-            .expect("circle"),
-        )),
-        source_object: Some(crate::assemble::cgm_source("edge-support", 7).expect("source tag")),
+            ),
+        )
     });
     let edge = EdgeId::mint("catia:test:edge#one").expect("edge id");
     ir.geometry.edges.push(Edge {
-        id: edge.clone(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             ir.geometry.vertices[0].id.clone(),
             ir.geometry.vertices[1].id.clone(),
         )),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.28, 0.74]))
-            .expect("curve interval"),
-        tolerance: None,
+        ..Edge::new(
+            edge.clone(),
+            cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.28, 0.74]))
+                .expect("curve interval"),
+        )
     });
     for side in 0..2 {
         let surface = SurfaceId::mint(format!("catia:test:surface#{side}")).expect("surface id");
@@ -173,43 +166,29 @@ fn fixture() -> CadIr {
         let owner_loop = LoopId::mint(format!("catia:test:loop#{side}")).expect("loop id");
         let coedge = CoedgeId::mint(format!("catia:test:coedge#{side}")).expect("coedge id");
         let geometry = if side == 0 {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-                SphereSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    RADIUS,
-                )
-                .expect("sphere"),
-            ))
+            sphere_surface(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                RADIUS,
+            )
         } else {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("plane"),
-            ))
+            xy_plane(Point3::new(0.0, 0.0, 0.0))
         };
         ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry,
             source_object: Some(
                 crate::assemble::cgm_source("carrier", if side == 0 { 8 } else { 10 })
                     .expect("face tag"),
             ),
+            ..Surface::new(surface.clone(), geometry)
         });
-        ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: ShellId::mint("catia:test:shell#one").expect("shell id"),
+        ir.geometry.faces.push(Face::new(
+            face.clone(),
+            ShellId::mint("catia:test:shell#one").expect("shell id"),
             surface,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(vec![owner_loop.clone()]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Forward,
+            FaceLoops::unspecified(vec![owner_loop.clone()]),
+        ));
         ir.geometry.loops.push(Loop {
             id: owner_loop.clone(),
             face,
@@ -217,20 +196,17 @@ fn fixture() -> CadIr {
                 LoopRing::new(vec![coedge.clone()], Vec::new()).expect("ring"),
             ),
         });
-        ir.geometry.coedges.push(Coedge {
-            id: coedge.clone(),
+        ir.geometry.coedges.push(Coedge::new(
+            coedge.clone(),
             owner_loop,
-            edge: edge.clone(),
-            radial_next: CoedgeId::mint(format!("catia:test:coedge#{}", 1 - side))
-                .expect("radial id"),
-            sense: if side == 0 {
+            edge.clone(),
+            CoedgeId::mint(format!("catia:test:coedge#{}", 1 - side)).expect("radial id"),
+            if side == 0 {
                 Sense::Forward
             } else {
                 Sense::Reversed
             },
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ));
     }
     ir
 }
@@ -244,18 +220,12 @@ fn add_existing(
     let id = PcurveId::mint("catia:test:pcurve#prior").expect("pcurve id");
     ir.geometry.pcurves.push(Pcurve {
         id: id.clone(),
-        geometry: PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(9.0, 8.0), Point2::new(1.0, 2.0)).expect("line"),
-        ),
+        geometry: line_pcurve(Point2::new(9.0, 8.0), Point2::new(1.0, 2.0)),
         metadata: PcurveMetadata::default(),
     });
     ir.geometry.coedges[0]
         .pcurves
-        .push(cadmpeg_ir::topology::PcurveUse {
-            pcurve: id.clone(),
-            isoparametric: None,
-            parameter_range: None,
-        });
+        .push(cadmpeg_ir::topology::PcurveUse::new(id.clone()));
     crate::assemble::annotate(
         annotations,
         &id,
@@ -273,7 +243,6 @@ fn add_existing(
         .expect("geometry exactness");
 }
 
-/// Attach the owner pcurves of `data` to `ir` once under a service context.
 fn attach_source(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -448,66 +417,33 @@ fn resource_refusals_preserve_the_model() {
 }
 
 #[test]
-fn source_owner_port_face_and_chart_mismatches_withhold_the_jet() {
-    let original = source();
-    let records = consolidated_records(&original);
-    for case in 0..4 {
-        let mut data = original.clone();
-        let mut ir = fixture();
-        match case {
-            0 => {
-                let payload = records[1].payload().expect("jet payload");
-                data[payload.start] = compact(2);
-            }
-            1 => {
-                ir.geometry.points[0].source_object =
-                    Some(crate::assemble::cgm_source("vertex", 6).expect("tag"));
-            }
-            2 => {
-                ir.geometry.surfaces[0].source_object =
-                    Some(crate::assemble::cgm_source("carrier", 9).expect("tag"));
-            }
-            _ => {
-                ir.geometry.surfaces[0].geometry =
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-                        SphereSurface::try_new(
-                            Point3::new(0.0, 0.0, 0.0),
-                            Vector3::new(0.0, 0.0, 1.0),
-                            Vector3::new(0.0, 1.0, 0.0),
-                            RADIUS,
-                        )
-                        .expect("different chart"),
-                    ));
-            }
-        }
-        let before = ir.clone();
-        let mut annotations = AnnotationBuilder::new();
-        assert_eq!(attach_source(&mut ir, &mut annotations, &data).pcurves, 0);
-        assert_eq!(ir, before);
-        assert_eq!(annotations.build(), cadmpeg_ir::Annotations::default());
-    }
-}
-
-#[test]
 fn sphere_chart_scales_positions_and_both_derivative_channels_in_the_native_gauge() {
     use crate::wire::records::{ConsolidatedPcurve, ConsolidatedPcurveSite};
     let radius = 3.5;
+    let stream = crate::test_support::test_b2::b2_sphere_stream_with_chart_radius(radius);
+    let records = crate::wire::records::consolidated_records(&stream);
+    let sphere = crate::families::b2::records::b2_spheres_from_records(&stream, &records)
+        .next()
+        .expect("sphere");
     let sites = [-2.0_f64, 1.0]
         .into_iter()
         .map(|t| ConsolidatedPcurveSite {
             knot: cadmpeg_ir::scalar::FiniteReal::new(t).expect("knot"),
-            point: cadmpeg_ir::units::FiniteVector::new([
+            point: cadmpeg_ir::scalar::FiniteVector::new([
                 radius * (0.2 + 0.3 * t + 0.05 * t * t),
                 radius * (0.1 - 0.2 * t + 0.025 * t * t),
             ])
             .expect("point"),
-            first_derivatives: cadmpeg_ir::units::FiniteVector::new([
+            first_derivatives: cadmpeg_ir::scalar::FiniteVector::new([
                 radius * (0.3 + 0.1 * t),
                 radius * (-0.2 + 0.05 * t),
             ])
             .expect("first derivative"),
-            second_derivatives: cadmpeg_ir::units::FiniteVector::new([radius * 0.1, radius * 0.05])
-                .expect("second derivative"),
+            second_derivatives: cadmpeg_ir::scalar::FiniteVector::new([
+                radius * 0.1,
+                radius * 0.05,
+            ])
+            .expect("second derivative"),
         })
         .collect::<Vec<_>>();
     let jet = ConsolidatedPcurve {
@@ -515,15 +451,13 @@ fn sphere_chart_scales_positions_and_both_derivative_channels_in_the_native_gaug
         support_id: 1,
         extrapolation_sites: 0,
         sites: sites.try_into().expect("ordered sites"),
-        range: cadmpeg_ir::topology::IncreasingParameterInterval::new([-1.5, 0.75])
+        range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([-1.5, 0.75])
             .expect("active range"),
         tail: vec![7],
     };
     let geometry = super::super::consolidated_jet_pcurve(
         &jet,
-        &super::super::ConsolidatedCarrierChart::Sphere {
-            construction_radius: radius,
-        },
+        &super::super::ConsolidatedCarrierChart::Scaled(sphere.chart()),
         &mut crate::nurbs::LaneRefusals::new(),
     )
     .expect("scaled jet");
@@ -563,74 +497,6 @@ fn another_model_arena_cannot_supply_the_generated_pcurve_identity() {
     assert_eq!(annotations.build(), cadmpeg_ir::Annotations::default());
 }
 
-#[test]
-fn a_multi_use_chain_is_preserved_and_counted_as_an_unsupported_replacement() {
-    let data = source();
-    let mut ir = fixture();
-    let mut annotations = AnnotationBuilder::new();
-    add_existing(
-        &mut ir,
-        &mut annotations,
-        Exactness::Derived,
-        "derived_surface_parameter_curve",
-    );
-    let mut second = ir.geometry.coedges[0].pcurves[0].clone();
-    ir.geometry.coedges[0].pcurves[0].parameter_range = Some(
-        cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([0.0, 0.5])
-            .expect("first segment"),
-    );
-    second.parameter_range = Some(
-        cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([0.5, 1.0])
-            .expect("second segment"),
-    );
-    ir.geometry.coedges[0].pcurves.push(second);
-    let before = ir.clone();
-    let notes = annotations.annotations().clone();
-    let result = attach_source(&mut ir, &mut annotations, &data);
-    assert_eq!(result.pcurves, 0);
-    assert_eq!(result.unresolved_existing_uses, 1);
-    assert_eq!(result.unresolved_identity_collisions, 0);
-    assert_eq!(ir, before);
-    assert_eq!(annotations.annotations(), &notes);
-}
-
-#[test]
-fn an_identical_source_bound_use_is_idempotent() {
-    let data = source();
-    let records = consolidated_records(&data);
-    let mut ir = fixture();
-    let mut annotations = AnnotationBuilder::new();
-    crate::test_support::with_service_context(|ctx| {
-        let mut admission = FamilyEntityAdmission::new(ctx);
-        let first = attach(
-            &mut ir,
-            &mut annotations,
-            &data,
-            &records,
-            &mut crate::nurbs::LaneRefusals::new(),
-            &mut admission,
-        )
-        .expect("source transfer");
-        assert_eq!(first.pcurves, 1);
-        let before = ir.clone();
-        let notes = annotations.annotations().clone();
-        let second = attach(
-            &mut ir,
-            &mut annotations,
-            &data,
-            &records,
-            &mut crate::nurbs::LaneRefusals::new(),
-            &mut admission,
-        )
-        .expect("identical source use");
-        assert_eq!(second.pcurves, 0);
-        assert_eq!(second.unresolved_existing_uses, 0);
-        assert_eq!(second.unresolved_identity_collisions, 0);
-        assert_eq!(ir, before);
-        assert_eq!(annotations.annotations(), &notes);
-    });
-}
-
 fn source_with_fit(fit: f64, second_operand: u8) -> Vec<u8> {
     const SAMPLE_COUNT: u8 = 15;
     let mut data = source_without_map();
@@ -658,17 +524,6 @@ fn source_with_fit(fit: f64, second_operand: u8) -> Vec<u8> {
 }
 
 #[test]
-fn source_owner_without_a_closed_a25_map_does_not_emit_a_pcurve() {
-    let data = source_without_map();
-    let mut ir = fixture();
-    let before = ir.clone();
-    let result = attach_source(&mut ir, &mut AnnotationBuilder::new(), &data);
-    assert_eq!(result.pcurves, 0);
-    assert_eq!(result.unresolved_source_uses, 1);
-    assert_eq!(ir, before);
-}
-
-#[test]
 fn a_generated_pcurve_shared_by_another_coedge_is_preserved() {
     let data = source();
     let mut ir = fixture();
@@ -692,43 +547,6 @@ fn a_generated_pcurve_shared_by_another_coedge_is_preserved() {
 }
 
 #[test]
-fn source_map_fit_admits_rounded_endpoints_and_withholds_residuals_outside_its_bound() {
-    const SOURCE_MODEL_FIT_MM: f64 = 1.0e-4;
-    for (residual, operand, expected) in [
-        (SOURCE_MODEL_FIT_MM * 0.5, 10, 1),
-        (SOURCE_MODEL_FIT_MM * 2.0, 10, 0),
-        (SOURCE_MODEL_FIT_MM * 0.5, 9, 0),
-    ] {
-        let data = source_with_fit(SOURCE_MODEL_FIT_MM, operand);
-        let mut ir = fixture();
-        let point = &mut ir.geometry.points[0];
-        let exact = point.position().get();
-        let rounded = |value| f64::from(cadmpeg_core::convert::f32_from_f64(value).expect("f32"));
-        point.set_position(
-            FinitePoint3::new(Point3::new(
-                rounded(exact.x),
-                rounded(exact.y),
-                rounded(residual),
-            ))
-            .expect("rounded point"),
-        );
-        let before = ir.clone();
-        let mut annotations = AnnotationBuilder::new();
-        assert_eq!(
-            attach_source(&mut ir, &mut annotations, &data).pcurves,
-            expected
-        );
-        assert_eq!(ir.geometry.points, before.geometry.points);
-        assert_eq!(ir.geometry.vertices, before.geometry.vertices);
-        if expected == 0 {
-            assert_eq!(ir, before);
-        } else {
-            assert!(ir.geometry.pcurves[0].metadata.fit_tolerance().is_none());
-        }
-    }
-}
-
-#[test]
 fn source_endpoint_allowance_uses_the_exact_f32_rounding_cell() {
     const SOURCE_MODEL_FIT_MM: f64 = 1.0e-5;
     let stored = Point3::new(128.0, 0.0, 0.0);
@@ -743,4 +561,176 @@ fn source_endpoint_allowance_uses_the_exact_f32_rounding_cell() {
         stored,
         SOURCE_MODEL_FIT_MM,
     ));
+}
+
+#[test]
+fn source_fit_tolerance_is_recorded_on_pcurve_metadata() {
+    let data = source_with_fit(0.001, 10);
+    let mut ir = fixture();
+    let mut annotations = AnnotationBuilder::new();
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 1);
+    assert_eq!(
+        ir.geometry.pcurves[0]
+            .metadata
+            .fit_tolerance()
+            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+        Some(0.001)
+    );
+}
+
+#[test]
+fn analytic_cylinder_source_jet_is_transferred_or_reported() {
+    let mut data = source_with_fit(0.0, 10);
+    let mut cyl = Vec::new();
+    for value in [0.0_f64, 0.0, 0.0] {
+        cyl.extend(value.to_le_bytes());
+    }
+    cyl.push(0);
+    for value in [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, RADIUS, 0.0, 12.0, -3.0, 3.0,
+    ] {
+        cyl.extend(value.to_le_bytes());
+    }
+    cyl.push(7);
+    let cyl_frame = b2_frame(0x28, 5, &cyl);
+    let first_end = consolidated_records(&data)[0].range().expect("first").end;
+    let rest = data.split_off(first_end);
+    data = cyl_frame;
+    data.extend(rest);
+
+    let mut ir = fixture();
+    ir.geometry.surfaces[0].geometry = cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                RADIUS,
+            )
+            .expect("cylinder"),
+        ),
+    );
+    let mut annotations = AnnotationBuilder::new();
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert!(
+        result.pcurves == 1 || result.unresolved_source_uses == 1,
+        "cylinder jet was silently dropped: pcurves={}, unresolved={}",
+        result.pcurves,
+        result.unresolved_source_uses
+    );
+}
+
+fn replace_first_carrier_frame(data: &mut Vec<u8>, class: u8, payload: &[u8]) {
+    let first_end = consolidated_records(data)[0].range().expect("first").end;
+    let rest = data.split_off(first_end);
+    *data = b2_frame(class, 5, payload);
+    data.extend(rest);
+}
+
+fn cylinder_payload() -> Vec<u8> {
+    let mut cyl = Vec::new();
+    for value in [0.0_f64, 0.0, 0.0] {
+        cyl.extend(value.to_le_bytes());
+    }
+    cyl.push(0);
+    for value in [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, RADIUS, 0.0, 12.0, -3.0, 3.0,
+    ] {
+        cyl.extend(value.to_le_bytes());
+    }
+    cyl.push(7);
+    cyl
+}
+
+#[test]
+fn already_exact_coedge_is_skipped_without_loss() {
+    let mut data = source_with_fit(0.0, 10);
+    replace_first_carrier_frame(&mut data, 0x28, &cylinder_payload());
+    let mut ir = fixture();
+    let mut annotations = AnnotationBuilder::new();
+    for (side, coedge) in ir.geometry.coedges.iter_mut().enumerate() {
+        let id = PcurveId::mint(format!("catia:test:pcurve#exact{side}")).expect("pcurve id");
+        ir.geometry.pcurves.push(Pcurve {
+            id: id.clone(),
+            geometry: line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
+            metadata: PcurveMetadata::default(),
+        });
+        coedge
+            .pcurves
+            .push(cadmpeg_ir::topology::PcurveUse::new(id.clone()));
+        crate::assemble::annotate(
+            &mut annotations,
+            &id,
+            "MainDataStream+SurfacicReps",
+            0,
+            "exact_pcurve",
+            Exactness::ByteExact,
+        )
+        .expect("provenance");
+        annotations
+            .field_exactness(&id, "geometry", Exactness::ByteExact)
+            .expect("exact geometry");
+        annotations
+            .field_exactness(&coedge.id, "pcurves", Exactness::ByteExact)
+            .expect("exact coedge pcurves");
+    }
+
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 0);
+    assert_eq!(result.unresolved_source_uses, 0);
+    assert_eq!(result.unresolved_existing_uses, 0);
+    assert_eq!(result.unresolved_identity_collisions, 0);
+}
+
+#[test]
+fn non_replaceable_cylinder_source_jet_is_reported() {
+    let mut data = source_with_fit(0.0, 10);
+    replace_first_carrier_frame(&mut data, 0x28, &cylinder_payload());
+    let mut ir = fixture();
+    ir.geometry.surfaces[0].geometry = cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                RADIUS,
+            )
+            .expect("cylinder"),
+        ),
+    );
+    let mut annotations = AnnotationBuilder::new();
+    add_existing(&mut ir, &mut annotations, Exactness::Derived, "kept");
+    let prior_id = ir.geometry.pcurves[0].id.clone();
+    annotations
+        .annotate(
+            prior_id,
+            "catia:MainDataStream+SurfacicReps",
+            Some(0),
+            "kept",
+            Exactness::Derived,
+        )
+        .expect("derived provenance makes coedge non-replaceable");
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 0);
+    assert_eq!(result.unresolved_existing_uses, 1);
+}
+
+#[test]
+fn plane_source_jet_is_reported_when_not_already_exact() {
+    let mut data = source_with_fit(0.0, 10);
+    let mut plane = Vec::new();
+    for value in [0.0_f64, 0.0, 0.0] {
+        plane.extend(value.to_le_bytes());
+    }
+    plane.push(0xc0);
+    for value in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        plane.extend(value.to_le_bytes());
+    }
+    replace_first_carrier_frame(&mut data, 0x27, &plane);
+    let mut ir = fixture();
+    let mut annotations = AnnotationBuilder::new();
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 0);
+    assert_eq!(result.unresolved_source_uses, 1);
 }

@@ -65,8 +65,6 @@ fn pair5_revolve_operands() {
         };
         assert!((angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
         assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
-        // The part's only body-making member states its Boolean, so the design
-        // leaves no operand of a revolve unread.
         assert!(!result.report().losses.iter().any(|loss| loss.code
             == crate::loss::SldprtLossCode::DesignOperandUnread.kind()
             && loss.message.contains("Revolve1")));

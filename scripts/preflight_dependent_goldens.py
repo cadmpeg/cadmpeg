@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
+import inspect
 import re
 import subprocess
 import sys
@@ -144,7 +145,8 @@ def goldens_name(root: Path, directory: str, carriers: set[str]) -> bool:
 
 
 def reached(root: Path, paths: list[str], directories: dict[str, str],
-            base_lock: str | None) -> tuple[set[str], set[str]]:
+            base_lock: str | None, *, base_manifest: str | None = None,
+            statuses: dict[str, str] | None = None) -> tuple[set[str], set[str]]:
     """The packages that CI tests for `paths`, and those that need no dependency to be reached.
 
     A package can read a changed file itself, and a shared input or a manifest
@@ -157,7 +159,13 @@ def reached(root: Path, paths: list[str], directories: dict[str, str],
     scope = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = scope
     spec.loader.exec_module(scope)
-    selection = scope.select(root, paths, base_lock=base_lock)
+    parameters = inspect.signature(scope.select).parameters
+    kwargs: dict[str, object] = {"base_lock": base_lock}
+    if "base_manifest" in parameters:
+        kwargs["base_manifest"] = base_manifest
+    if "statuses" in parameters:
+        kwargs["statuses"] = statuses
+    selection = scope.select(root, paths, **kwargs)
     packages = set(selection["packages"]) if selection["rust"] else set()
     if selection["full"] or any(PurePosixPath(path).name == "Cargo.lock" for path in paths):
         return packages, packages
@@ -186,7 +194,12 @@ def run(context):
         changed = {name for name, directory in directories.items()
                    if any(path.startswith(directory + "/") for path in relevant)}
         golden = {name for name, directory in directories.items() if has_goldens(root, directory)}
-        selected, direct = reached(root, relevant, directories, context.read_base("Cargo.lock"))
+        selected, direct = reached(
+            root, relevant, directories, context.read_base("Cargo.lock"),
+            base_manifest=(context.read_base("corpus/manifest.toml")
+                           if "corpus/manifest.toml" in relevant else None),
+            statuses=context.changed_statuses(),
+        )
         carriers = built_on(root, directories, changed | direct)
         dependents = [name for name in sorted(golden & selected - changed)
                       if name in carriers or goldens_name(root, directories[name], carriers)]

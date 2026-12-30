@@ -7,9 +7,7 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::text::NonBlankString;
 
-use crate::design::construction::{
-    kinds, AxisValue, Construction, ConstructionKind, FrameAxis, FrameValue,
-};
+use crate::design::construction::{kinds, AxisValue, Construction, ConstructionKind, FrameAxis};
 use crate::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
 use crate::design::expr::{AddOp, Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
 use crate::design::ids::{FeatureId, ParameterId};
@@ -19,16 +17,13 @@ use crate::design::ids::{
 };
 use crate::design::names::{NameKind, NativeName, NativeNameValue, TopoName};
 use crate::design::ops::shared::RadialDimension;
-use crate::design::ops::sketch::BoundedCurve;
 use crate::design::options::Hand;
 use crate::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use crate::design::units::{AngularSpeed, Duration, Feed, UnitSymbol};
-use crate::geometry::analytic::LineCurve;
-use crate::geometry::InlineCurve;
-use crate::math::{Point3, Vector3};
-use crate::process::cycle::{Cycle, CycleKind, CycleReturn, PlaneAxis, ProbeTarget};
+use crate::math::Point3;
+use crate::process::cycle::{Cycle, CycleKind, CycleReturn};
 use crate::process::feature::{MachiningFeature, MachiningFeatureClass};
 use crate::process::groups::{GroupKind, ProcessGroup};
 use crate::process::limits::{
@@ -37,19 +32,18 @@ use crate::process::limits::{
 };
 use crate::process::operation::{
     GeometryCombine, GeometryRole, GeometrySource, MillingClass, ModifierKind, Operation,
-    OperationClass, OperationKind, Phase, ProcessGeometry, ProfileCurve, ToolAxisControl, Tooling,
+    OperationClass, OperationKind, Phase, ProcessGeometry, ToolAxisControl, Tooling,
 };
 use crate::process::settings::{
-    CycleSettings, HoleDepth, Lead, LeadAlong, LeadAngleFrom, Leads, LineTurn, Linking,
-    PassClearance, PlungeKind, PlungeStrategy, ProbeAt, RetractPolicy,
+    CycleSettings, HoleDepth, Lead, Leads, LineTurn, Linking, PassClearance, PlungeKind,
+    PlungeStrategy, ProbeAt, RetractPolicy,
 };
 use crate::process::setup::{
     AxisClass, FunctionStep, JobKind, NcFunction, Program, ProgramOutput, ProgramStep, Setup, Step,
     WorkOffset, WorkpieceSetup,
 };
 use crate::process::stock::{
-    AxisSpec, BoxAlignment, BoxOffsets, BoxPoint, BoxSide, CylinderOffsets, StockPlacement,
-    StockRule, StockShape, Wcs, WcsOrientation, WcsOrigin,
+    BoxOffsets, BoxPoint, BoxSide, StockRule, Wcs, WcsOrientation, WcsOrigin,
 };
 use crate::process::technology::{
     ChamferCut, Compensation, Coolant, CornerMode, CutMode, FeedRate, FeedRole, FinishingSteps,
@@ -62,13 +56,11 @@ use crate::process::tool::{
 };
 use crate::process::toolpath::{Heater, Motion, MotionClass, MotionValue, MovementClass};
 use crate::process::{Choice, ProcessConstruction, ProcessDimension, WorkpieceSelection};
+use crate::scalar::FinitePoint3;
+use crate::scalar::UnitVector3;
 use crate::scalar::{Angle, FiniteReal, Fraction, Length};
-use crate::topology::IncreasingParameterInterval;
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
-use crate::units::UnitVector3;
 
-/// An identity of kind `kind` with key `key`.
 pub(super) fn id<T>(kind: &str, key: u32) -> T
 where
     T: TryFrom<String>,
@@ -157,10 +149,10 @@ pub(super) fn parameter(key: u32) -> ProcessParameterId {
 }
 
 pub(super) fn design_ref(key: u32) -> ParamRef {
-    ParamRef::Design(ParameterRef {
-        target: RefTarget::Parameter(id::<ParameterId>("parameter", key)),
-        through: None,
-    })
+    ParamRef::Design(ParameterRef::new(RefTarget::Parameter(id::<ParameterId>(
+        "parameter",
+        key,
+    ))))
 }
 
 pub(super) fn native_name(value: &str) -> NativeName {
@@ -170,13 +162,10 @@ pub(super) fn native_name(value: &str) -> NativeName {
     }
 }
 
-/// A literal process dimension.
 pub(super) fn lit<T>(value: T) -> ProcessDimension<T> {
     Dimension::Literal(value)
 }
 
-/// One dimension of each form: a literal, a process parameter, and a negated
-/// design parameter.
 pub(super) fn dims<T>(value: T) -> Vec<ProcessDimension<T>> {
     vec![
         Dimension::Literal(value),
@@ -189,104 +178,69 @@ pub(super) fn lengths() -> Vec<ProcessDimension<Length>> {
     dims(length(2.5))
 }
 
-/// A choice the source holds as a constant.
 pub(super) fn constant<T>(value: T) -> Choice<T> {
     Choice {
         value: Some(value),
-        parameters: BTreeSet::new(),
+        ..Choice::new()
     }
 }
 
-/// A constant choice, a choice read from parameters, and a choice whose
-/// parameters hold no value.
 pub(super) fn choices<T>(value: T, read: T) -> Vec<Choice<T>> {
     vec![
         constant(value),
         Choice {
             value: Some(read),
             parameters: BTreeSet::from([parameter(1), parameter(2)]),
+            ..Choice::new()
         },
         Choice {
-            value: None,
             parameters: BTreeSet::from([parameter(3)]),
+            ..Choice::new()
         },
     ]
 }
 
 fn picked(key: u32) -> Picked {
-    Picked {
-        target: PickTarget::Entity(TopoName::Generated {
-            kind: NameKind::Face,
-            feature: id::<FeatureId>("feature", key),
-            role: None,
-            generator: None,
-            index: None,
-        }),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
+    Picked::new(PickTarget::Entity(TopoName::Generated {
+        kind: NameKind::Face,
+        feature: id::<FeatureId>("feature", key),
+        role: None,
+        generator: None,
+        index: None,
+    }))
 }
 
 pub(super) fn selection<O: MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(vec![picked(1)]).unwrap()),
-        native: None,
-    }
+    Selection::new(
+        Anchor::Input,
+        Picks::Named(Members::new(vec![picked(1)]).unwrap()),
+    )
 }
 
 pub(super) fn workpiece_selections() -> Vec<WorkpieceSelection> {
     vec![
         WorkpieceSelection {
             workpiece: Some(0),
-            selection: selection(),
+            ..WorkpieceSelection::new(selection())
         },
-        WorkpieceSelection {
-            workpiece: None,
-            selection: selection(),
-        },
+        WorkpieceSelection::new(selection()),
     ]
 }
 
 pub(super) fn construction<K: ConstructionKind>(resolved: Option<K::Value>) -> Construction<K> {
-    Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    }
+    Construction::new(Vec::new(), resolved)
 }
 
-/// A construction on a workpiece, resolved in setup space, and one in the
-/// definition's frame with nothing resolved.
 pub(super) fn process_constructions<K: ConstructionKind>(
     resolved: K::Value,
 ) -> Vec<ProcessConstruction<K>> {
     vec![
         ProcessConstruction {
             workpiece: Some(0),
-            construction: construction(Some(resolved)),
+            ..ProcessConstruction::new(construction(Some(resolved)))
         },
-        ProcessConstruction {
-            workpiece: None,
-            construction: construction(None),
-        },
+        ProcessConstruction::new(construction(None)),
     ]
-}
-
-pub(super) fn frame_value() -> FrameValue {
-    FrameValue {
-        origin: point(1.0, 2.0, 3.0),
-        x_axis: UnitVector3::X_AXIS,
-        y_axis: UnitVector3::Y_AXIS,
-        z_axis: UnitVector3::Z_AXIS,
-    }
 }
 
 pub(super) fn axis_value() -> AxisValue {
@@ -296,20 +250,8 @@ pub(super) fn axis_value() -> AxisValue {
     }
 }
 
-pub(super) fn point_constructions() -> Vec<ProcessConstruction<kinds::Point>> {
-    process_constructions(point(1.0, 2.0, 3.0))
-}
-
-pub(super) fn direction_construction() -> ProcessConstruction<kinds::Direction> {
-    process_constructions(UnitVector3::X_AXIS).remove(0)
-}
-
 pub(super) fn axis_construction() -> ProcessConstruction<kinds::Axis> {
     process_constructions(axis_value()).remove(0)
-}
-
-pub(super) fn frame_construction() -> ProcessConstruction<kinds::Frame> {
-    process_constructions(frame_value()).remove(0)
 }
 
 pub(super) fn process_expressions() -> Vec<Expression<ParamRef>> {
@@ -330,38 +272,18 @@ pub(super) fn process_expressions() -> Vec<Expression<ParamRef>> {
     ]
 }
 
-pub(super) fn work_offsets() -> Vec<WorkOffset> {
-    vec![WorkOffset::Default, WorkOffset::Number(count(54))]
-}
-
 pub(super) fn function_steps() -> Vec<FunctionStep> {
     vec![
         FunctionStep {
-            function: NcFunction::OptionalStop,
             suppressed: Some(lit(true)),
             native_ref: Some(crate::ids::Identity::new("test:native:nc-function#1").unwrap()),
+            ..FunctionStep::new(NcFunction::OptionalStop)
         },
+        FunctionStep::new(NcFunction::Message("change fixture".to_owned())),
         FunctionStep {
-            function: NcFunction::Message("change fixture".to_owned()),
-            suppressed: None,
-            native_ref: None,
-        },
-        FunctionStep {
-            function: NcFunction::Stop,
             suppressed: Some(Dimension::Negated(ParamRef::Process(parameter(1)))),
-            native_ref: None,
+            ..FunctionStep::new(NcFunction::Stop)
         },
-    ]
-}
-
-pub(super) fn nc_functions() -> Vec<NcFunction> {
-    vec![
-        NcFunction::Stop,
-        NcFunction::OptionalStop,
-        NcFunction::Message("check part".to_owned()),
-        NcFunction::WorkOffset(WorkOffset::Number(count(2))),
-        NcFunction::Code("M8".to_owned()),
-        NcFunction::Native(text("f3d:pass-through")),
     ]
 }
 
@@ -401,13 +323,9 @@ pub(super) fn program_outputs() -> Vec<ProgramOutput> {
             folder: Some(String::new()),
             extension: Some(text("nc")),
             unit: Some(choices(UnitSymbol::Mm, UnitSymbol::In).remove(1)),
+            ..ProgramOutput::new()
         },
-        ProgramOutput {
-            filename: None,
-            folder: None,
-            extension: None,
-            unit: None,
-        },
+        ProgramOutput::new(),
     ]
 }
 
@@ -415,114 +333,25 @@ pub(super) fn programs() -> Vec<Program> {
     let [full, empty] = <[ProgramOutput; 2]>::try_from(program_outputs()).unwrap();
     vec![
         Program {
-            id: program_id(1),
             name: Some("1001".to_owned()),
             steps: program_steps(),
             post: Some(text("fanuc.cps")),
             machine: Some(machine_id(1)),
-            output: full,
-            unstated: None,
             native_ref: Some(crate::ids::Identity::new("test:native:nc-program#1").unwrap()),
+            ..Program::new(program_id(1), full)
         },
-        Program {
-            id: program_id(2),
-            name: None,
-            steps: Vec::new(),
-            post: None,
-            machine: None,
-            output: empty,
-            unstated: None,
-            native_ref: None,
-        },
+        Program::new(program_id(2), empty),
     ]
 }
 
 pub(super) fn box_offsets() -> BoxOffsets {
     BoxOffsets {
         corner: Some(point(1.0, 2.0, 3.0)),
-        low: [Some(lit(length(1.0))), None, Some(lengths().remove(1))],
-        high: [None, Some(lit(length(2.0))), Some(lengths().remove(2))],
+        ..BoxOffsets::new(
+            [Some(lit(length(1.0))), None, Some(lengths().remove(1))],
+            [None, Some(lit(length(2.0))), Some(lengths().remove(2))],
+        )
     }
-}
-
-pub(super) fn cylinder_offsets() -> Vec<CylinderOffsets> {
-    vec![
-        CylinderOffsets {
-            axis: Some(axis_construction()),
-            radial: Some(lit(length(1.0))),
-            front: Some(lit(length(0.5))),
-            back: Some(lengths().remove(1)),
-        },
-        CylinderOffsets {
-            axis: None,
-            radial: None,
-            front: None,
-            back: None,
-        },
-    ]
-}
-
-pub(super) fn stock_shapes() -> Vec<StockShape> {
-    vec![
-        StockShape::Box {
-            size: [
-                Some(lit(length(100.0))),
-                Some(lit(length(50.0))),
-                Some(lengths().remove(1)),
-            ],
-        },
-        StockShape::Cylinder {
-            diameter: Some(lit(length(40.0))),
-            length: Some(lit(length(80.0))),
-        },
-        StockShape::Tube {
-            outer: Some(lit(length(40.0))),
-            inner: Some(lit(length(20.0))),
-            length: Some(lengths().remove(2)),
-        },
-    ]
-}
-
-pub(super) fn box_alignments() -> Vec<BoxAlignment> {
-    vec![
-        BoxAlignment {
-            side: Some(BoxSide::Center),
-            offset: Some(lit(length(1.5))),
-        },
-        BoxAlignment {
-            side: None,
-            offset: None,
-        },
-    ]
-}
-
-pub(super) fn stock_placements() -> Vec<StockPlacement> {
-    let [aligned, open] = <[BoxAlignment; 2]>::try_from(box_alignments()).unwrap();
-    vec![
-        StockPlacement::Aligned([aligned.clone(), open, aligned]),
-        StockPlacement::Transform(Transform::identity()),
-    ]
-}
-
-pub(super) fn stock_rules() -> Vec<StockRule> {
-    vec![
-        StockRule::Relative(box_offsets()),
-        StockRule::RelativeCylinder(cylinder_offsets().remove(0)),
-        StockRule::Fixed {
-            shape: stock_shapes().remove(0),
-            placement: stock_placements().remove(0),
-        },
-        StockRule::Solid {
-            selection: selection(),
-            placement: None,
-        },
-        StockRule::Solid {
-            selection: selection(),
-            placement: Some(Transform::identity()),
-        },
-        StockRule::PreviousSetup(setup_id(1)),
-        StockRule::Native(text("f3d:from-mesh")),
-    ]
 }
 
 pub(super) fn box_point() -> BoxPoint {
@@ -533,44 +362,6 @@ pub(super) fn box_point() -> BoxPoint {
     }
 }
 
-pub(super) fn axis_specs() -> Vec<AxisSpec> {
-    vec![
-        AxisSpec {
-            axis: FrameAxis::Z,
-            direction: direction_construction(),
-        },
-        AxisSpec {
-            axis: FrameAxis::X,
-            direction: process_constructions(UnitVector3::Y_AXIS).remove(1),
-        },
-    ]
-}
-
-pub(super) fn wcs_orientations() -> Vec<WcsOrientation> {
-    let [primary, secondary] = <[AxisSpec; 2]>::try_from(axis_specs()).unwrap();
-    vec![
-        WcsOrientation::Model,
-        WcsOrientation::Axes {
-            primary: Box::new(primary),
-            secondary: Box::new(secondary),
-            flips: [Some(lit(true)), None, Some(dims(false).remove(2))],
-        },
-        WcsOrientation::Frame(frame_construction()),
-        WcsOrientation::Native(text("f3d:view")),
-    ]
-}
-
-pub(super) fn wcs_origins() -> Vec<WcsOrigin> {
-    vec![
-        WcsOrigin::ModelOrigin,
-        WcsOrigin::FrameOrigin,
-        WcsOrigin::StockPoint(box_point()),
-        WcsOrigin::ModelPoint(box_point()),
-        WcsOrigin::Point(point_constructions().remove(0)),
-        WcsOrigin::Native(text("f3d:selected-point")),
-    ]
-}
-
 pub(super) fn wcses() -> Vec<Wcs> {
     vec![
         Wcs {
@@ -579,25 +370,19 @@ pub(super) fn wcses() -> Vec<Wcs> {
                 choices(WcsOrigin::ModelOrigin, WcsOrigin::StockPoint(box_point())).remove(1),
             ),
             placement: Some(Transform::identity()),
+            ..Wcs::new()
         },
-        Wcs {
-            orientation: None,
-            origin: None,
-            placement: None,
-        },
+        Wcs::new(),
     ]
 }
 
 pub(super) fn workpiece_setups() -> Vec<WorkpieceSetup> {
     vec![
         WorkpieceSetup {
-            workpiece: selection(),
             placement: Some(Transform::identity()),
+            ..WorkpieceSetup::new(selection())
         },
-        WorkpieceSetup {
-            workpiece: selection(),
-            placement: None,
-        },
+        WorkpieceSetup::new(selection()),
     ]
 }
 
@@ -605,8 +390,6 @@ pub(super) fn setups() -> Vec<Setup> {
     let [wcs, open] = <[Wcs; 2]>::try_from(wcses()).unwrap();
     vec![
         Setup {
-            id: setup_id(1),
-            scope: id("product-definition", 1),
             name: Some("Setup1".to_owned()),
             job: Some(choices(JobKind::Milling, JobKind::Turning).remove(1)),
             axes: Some(AxisClass::Three),
@@ -614,28 +397,12 @@ pub(super) fn setups() -> Vec<Setup> {
             workpieces: workpiece_setups(),
             fixtures: Some(selection()),
             stock: Some(constant(StockRule::Relative(box_offsets()))),
-            wcs,
             work_offsets: vec![constant(WorkOffset::Number(count(1)))],
             machine: Some(machine_id(1)),
-            unstated: None,
             native_ref: Some(crate::ids::Identity::new("test:native:setup#1").unwrap()),
+            ..Setup::new(setup_id(1), id("product-definition", 1), wcs)
         },
-        Setup {
-            id: setup_id(2),
-            scope: id("product-definition", 1),
-            name: None,
-            job: None,
-            axes: None,
-            steps: Vec::new(),
-            workpieces: Vec::new(),
-            fixtures: None,
-            stock: None,
-            wcs: open,
-            work_offsets: Vec::new(),
-            machine: None,
-            unstated: None,
-            native_ref: None,
-        },
+        Setup::new(setup_id(2), id("product-definition", 1), open),
     ]
 }
 
@@ -650,60 +417,20 @@ pub(super) fn tool_axis_controls() -> Vec<ToolAxisControl> {
     ]
 }
 
-pub(super) fn profile_curves() -> Vec<ProfileCurve> {
-    let line = InlineCurve::Line(
-        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
-    );
-    vec![
-        ProfileCurve {
-            geometry: Some(BoundedCurve {
-                carrier: line.clone(),
-                range: IncreasingParameterInterval::new([0.0, 2.5]),
-            }),
-            source: Some(selection()),
-        },
-        ProfileCurve {
-            geometry: Some(BoundedCurve {
-                carrier: line,
-                range: IncreasingParameterInterval::new([-1.0, 1.0]),
-            }),
-            source: None,
-        },
-        ProfileCurve {
-            geometry: None,
-            source: Some(selection()),
-        },
-    ]
-}
-
-pub(super) fn geometry_sources() -> Vec<GeometrySource> {
-    vec![
-        GeometrySource::Selection(workpiece_selections()),
-        GeometrySource::Points(point_constructions()),
-        GeometrySource::Direction(direction_construction()),
-        GeometrySource::Axis(axis_construction()),
-        GeometrySource::Profile(crate::process::operation::ProfileGeometry {
-            workpiece: Some(0),
-            plane: construction(Some(frame_value())),
-            curves: profile_curves(),
-        }),
-    ]
-}
-
 pub(super) fn process_geometries() -> Vec<ProcessGeometry> {
     vec![
         ProcessGeometry {
-            role: GeometryRole::Machine,
-            source: GeometrySource::Selection(workpiece_selections()),
             slot: Some(text("contours")),
             combine: Some(GeometryCombine::Extend),
+            ..ProcessGeometry::new(
+                GeometryRole::Machine,
+                GeometrySource::Selection(workpiece_selections()),
+            )
         },
-        ProcessGeometry {
-            role: GeometryRole::Native(text("nx:cut-area")),
-            source: GeometrySource::Axis(axis_construction()),
-            slot: None,
-            combine: None,
-        },
+        ProcessGeometry::new(
+            GeometryRole::Native(text("nx:cut-area")),
+            GeometrySource::Axis(axis_construction()),
+        ),
     ]
 }
 
@@ -712,26 +439,9 @@ pub(super) fn heights() -> Vec<Height> {
         Height {
             from: Some(constant(HeightFrom::Height(HeightRole::Retract))),
             offset: Some(lit(length(5.0))),
+            ..Height::new()
         },
-        Height {
-            from: None,
-            offset: None,
-        },
-    ]
-}
-
-pub(super) fn radius_froms() -> Vec<RadiusFrom> {
-    vec![
-        RadiusFrom::StockOuter,
-        RadiusFrom::StockInner,
-        RadiusFrom::SelectionMin(text("turning")),
-        RadiusFrom::SelectionMax(text("turning")),
-        RadiusFrom::Positions {
-            slot: text("limits"),
-            side: constant(AxialRole::Front),
-        },
-        RadiusFrom::Limit(RadiusRole::Outer),
-        RadiusFrom::Native(text("f3d:tool-radius")),
+        Height::new(),
     ]
 }
 
@@ -753,19 +463,17 @@ pub(super) fn radial_limits() -> Vec<RadialLimit> {
 pub(super) fn axial_limits() -> Vec<AxialLimit> {
     vec![
         AxialLimit {
-            base: constant(AxialFrom::StockFront),
             offset: Some(lit(length(1.0))),
             point: Some(constant(LimitPoint::CuttingEdge)),
+            ..AxialLimit::new(constant(AxialFrom::StockFront))
         },
-        AxialLimit {
-            base: choices(
+        AxialLimit::new(
+            choices(
                 AxialFrom::ModelBack,
                 AxialFrom::Native(text("f3d:selection")),
             )
             .remove(2),
-            offset: None,
-            point: None,
-        },
+        ),
     ]
 }
 
@@ -773,41 +481,17 @@ pub(super) fn leads() -> Vec<Lead> {
     vec![
         Lead {
             enabled: Some(lit(true)),
-            arc_radius: Some(lit(length(2.0))),
-            arc_sweep: Some(lit(angle(1.5))),
-            line_length: Some(lit(length(1.0))),
-            vertical_radius: Some(lengths().remove(1)),
             line_turn: Some(constant(LineTurn::Perpendicular)),
             from_axis: Some(lit(false)),
             helical: Some(lit(true)),
+            ..Lead::new(
+                Some(lit(length(2.0))),
+                Some(lit(angle(1.5))),
+                Some(lit(length(1.0))),
+                Some(lengths().remove(1)),
+            )
         },
-        Lead {
-            enabled: None,
-            arc_radius: None,
-            arc_sweep: None,
-            line_length: None,
-            vertical_radius: None,
-            line_turn: None,
-            from_axis: None,
-            helical: None,
-        },
-    ]
-}
-
-pub(super) fn line_turns() -> Vec<LineTurn> {
-    vec![
-        LineTurn::Tangent,
-        LineTurn::Perpendicular,
-        LineTurn::Angle {
-            angle: Some(lit(angle(0.5))),
-            from: Some(constant(LeadAngleFrom::SpindleAxis)),
-            along: Some(LeadAlong::Backward),
-        },
-        LineTurn::Angle {
-            angle: Some(dims(angle(0.5)).remove(1)),
-            from: None,
-            along: None,
-        },
+        Lead::new(None, None, None, None),
     ]
 }
 
@@ -815,18 +499,14 @@ pub(super) fn plunge_strategies() -> Vec<PlungeStrategy> {
     vec![
         PlungeStrategy {
             kind: Some(constant(PlungeKind::Helix)),
-            angle: Some(lit(angle(0.05))),
-            helix_diameter: Some(lit(length(8.0))),
-            helix_taper: Some(lit(angle(0.0))),
-            start_above: Some(lit(length(1.0))),
+            ..PlungeStrategy::new(
+                Some(lit(angle(0.05))),
+                Some(lit(length(8.0))),
+                Some(lit(angle(0.0))),
+                Some(lit(length(1.0))),
+            )
         },
-        PlungeStrategy {
-            kind: None,
-            angle: None,
-            helix_diameter: None,
-            helix_taper: None,
-            start_above: None,
-        },
+        PlungeStrategy::new(None, None, None, None),
     ]
 }
 
@@ -847,20 +527,15 @@ pub(super) fn linkings() -> Vec<Linking> {
     vec![
         Linking {
             stay_down: Some(lit(true)),
-            stay_down_distance: Some(lit(length(10.0))),
-            lift: Some(lit(length(0.2))),
             retract: Some(constant(RetractPolicy::Minimum)),
-            pull_out: Some(lit(length(1.0))),
             pass_clearance: Some(pass_clearances().remove(0)),
+            ..Linking::new(
+                Some(lit(length(10.0))),
+                Some(lit(length(0.2))),
+                Some(lit(length(1.0))),
+            )
         },
-        Linking {
-            stay_down: None,
-            stay_down_distance: None,
-            lift: None,
-            retract: None,
-            pull_out: None,
-            pass_clearance: None,
-        },
+        Linking::new(None, None, None),
     ]
 }
 
@@ -868,12 +543,9 @@ pub(super) fn hole_depths() -> Vec<HoleDepth> {
     vec![
         HoleDepth {
             tip_through: Some(lit(true)),
-            break_through: Some(lit(length(1.0))),
+            ..HoleDepth::new(Some(lit(length(1.0))))
         },
-        HoleDepth {
-            tip_through: None,
-            break_through: None,
-        },
+        HoleDepth::new(None),
     ]
 }
 
@@ -881,48 +553,18 @@ pub(super) fn cycle_settings() -> Vec<CycleSettings> {
     vec![
         CycleSettings {
             kind: Some(constant(CycleKind::Deep)),
-            increment: Some(lit(length(2.0))),
-            increment_reduction: Some(lit(length(0.2))),
-            minimum_increment: Some(lit(length(0.5))),
-            full_retract_after: Some(lit(length(6.0))),
-            chip_break_retract: Some(lit(length(0.1))),
             dwell: Some(lit(duration(0.5))),
             depth: Some(hole_depths().remove(0)),
             probe_at: Some(constant(ProbeAt::Nominal)),
+            ..CycleSettings::new(
+                Some(lit(length(2.0))),
+                Some(lit(length(0.2))),
+                Some(lit(length(0.5))),
+                Some(lit(length(6.0))),
+                Some(lit(length(0.1))),
+            )
         },
-        CycleSettings {
-            kind: None,
-            increment: None,
-            increment_reduction: None,
-            minimum_increment: None,
-            full_retract_after: None,
-            chip_break_retract: None,
-            dwell: None,
-            depth: None,
-            probe_at: None,
-        },
-    ]
-}
-
-pub(super) fn feed_rates() -> Vec<FeedRate> {
-    vec![
-        FeedRate::PerTime(lit(feed(16.6))),
-        FeedRate::PerRevolution(lit(length(0.1))),
-        FeedRate::PerTooth(lengths().remove(1)),
-    ]
-}
-
-pub(super) fn spindles() -> Vec<Spindle> {
-    vec![
-        Spindle::Rotation(lit(speed(1047.2))),
-        Spindle::SurfaceSpeed {
-            speed: lit(feed(3000.0)),
-            limit: Some(lit(speed(400.0))),
-        },
-        Spindle::SurfaceSpeed {
-            speed: dims(feed(3000.0)).remove(1),
-            limit: None,
-        },
+        CycleSettings::new(None, None, None, None, None),
     ]
 }
 
@@ -930,24 +572,18 @@ pub(super) fn finishing_steps() -> FinishingSteps {
     FinishingSteps {
         count: Some(lit(2)),
         step: Some(lit(length(0.25))),
+        ..FinishingSteps::new()
     }
-}
-
-pub(super) fn tab_placements() -> Vec<TabPlacement> {
-    vec![
-        TabPlacement::PerContour(lit(4)),
-        TabPlacement::AtPoints(point_constructions()),
-        TabPlacement::Spacing(lit(length(50.0))),
-        TabPlacement::Native(text("f3d:by-distance")),
-    ]
 }
 
 pub(super) fn tabs() -> Tabs {
     Tabs {
         height: Some(lit(length(2.0))),
         width: Some(lit(length(5.0))),
-        shape: constant(TabShape::Triangular),
-        placement: TabPlacement::Spacing(lit(length(50.0))),
+        ..Tabs::new(
+            constant(TabShape::Triangular),
+            TabPlacement::Spacing(lit(length(50.0))),
+        )
     }
 }
 
@@ -955,11 +591,8 @@ pub(super) fn chamfer_cut() -> ChamferCut {
     ChamferCut {
         width: Some(lit(length(0.5))),
         tip_offset: Some(lit(length(0.2))),
+        ..ChamferCut::new()
     }
-}
-
-pub(super) fn technologies() -> Vec<Technology> {
-    vec![full_technology(), crate::test_support::empty_technology()]
 }
 
 pub(super) fn full_technology() -> Technology {
@@ -1010,20 +643,15 @@ pub(super) fn full_technology() -> Technology {
         stepdown_count: Some(lit(4)),
         bottom_up: Some(lit(true)),
         turning_side: Some(constant(TurningSide::Outside)),
+        ..Technology::new()
     }
 }
 
 pub(super) fn operations() -> Vec<Operation> {
     vec![
         Operation {
-            id: operation_id(1),
             name: Some("Adaptive1".to_owned()),
             comment: Some("roughing".to_owned()),
-            kind: OperationKind::Machining {
-                class: OperationClass::Milling(MillingClass::BottomAndSide),
-                phase: Some(Phase::Rough),
-            },
-            native_kind: native_name("adaptive"),
             tooling: Some(Tooling::Preset(preset_id(1))),
             features: vec![feature_id(1)],
             groups: vec![group_id(1)],
@@ -1037,12 +665,11 @@ pub(super) fn operations() -> Vec<Operation> {
                 constant(radial_limits().remove(2)),
             )]),
             axial: BTreeMap::from([(AxialRole::Front, axial_limits().remove(0))]),
-            technology: full_technology(),
             tool_frame: Some(wcses().remove(0)),
             tool_axis: Some(tool_axis_controls().remove(0)),
             leads: Some(Leads {
                 entry: Some(leads().remove(0)),
-                exit: None,
+                ..Leads::new()
             }),
             plunge: Some(plunge_strategies().remove(0)),
             linking: Some(linkings().remove(0)),
@@ -1053,59 +680,47 @@ pub(super) fn operations() -> Vec<Operation> {
                 (id("configuration", 2), false),
             ]),
             optional: Some(dims(true).remove(1)),
-            unstated: None,
             native_ref: Some(crate::ids::Identity::new("test:native:operation#1").unwrap()),
+            ..Operation::new(
+                operation_id(1),
+                OperationKind::Machining {
+                    class: OperationClass::Milling(MillingClass::BottomAndSide),
+                    phase: Some(Phase::Rough),
+                },
+                native_name("adaptive"),
+                full_technology(),
+            )
         },
-        Operation {
-            id: operation_id(2),
-            name: None,
-            comment: None,
-            kind: OperationKind::Modifier {
+        Operation::new(
+            operation_id(2),
+            OperationKind::Modifier {
                 modifier: ModifierKind::Dogbone,
                 inputs: vec![operation_id(1)],
             },
-            native_kind: native_name("dressup-dogbone"),
-            tooling: None,
-            features: Vec::new(),
-            groups: Vec::new(),
-            geometry: Vec::new(),
-            heights: BTreeMap::new(),
-            radii: BTreeMap::new(),
-            axial: BTreeMap::new(),
-            technology: crate::test_support::empty_technology(),
-            tool_frame: None,
-            tool_axis: None,
-            leads: None,
-            plunge: None,
-            linking: None,
-            cycle: None,
-            suppressed: None,
-            configuration_states: BTreeMap::new(),
-            optional: None,
-            unstated: None,
-            native_ref: None,
-        },
+            native_name("dressup-dogbone"),
+            crate::test_support::empty_technology(),
+        ),
     ]
 }
 
 pub(super) fn machining_features() -> Vec<MachiningFeature> {
     vec![
         MachiningFeature {
-            id: feature_id(1),
             name: Some("Pocket1".to_owned()),
-            class: MachiningFeatureClass::ClosedPocket,
-            native_kind: native_name("pocket"),
             geometry: process_geometries(),
+            ..MachiningFeature::new(
+                feature_id(1),
+                MachiningFeatureClass::ClosedPocket,
+                native_name("pocket"),
+            )
         },
-        MachiningFeature {
-            id: feature_id(2),
-            name: None,
-            class: MachiningFeatureClass::Compound {
+        MachiningFeature::new(
+            feature_id(2),
+            MachiningFeatureClass::Compound {
                 members: vec![feature_id(1), feature_id(3)],
             },
-            native_kind: native_name("compound"),
-            geometry: Vec::new(),
-        },
+            native_name("compound"),
+        ),
     ]
 }
 
@@ -1116,13 +731,9 @@ pub(super) fn nc_numbers() -> Vec<NcNumbers> {
             length_offset: Some(lit(1)),
             diameter_offset: Some(dims(1).remove(1)),
             turret: Some(lit(2)),
+            ..NcNumbers::new()
         },
-        NcNumbers {
-            number: None,
-            length_offset: None,
-            diameter_offset: None,
-            turret: None,
-        },
+        NcNumbers::new(),
     ]
 }
 
@@ -1164,27 +775,17 @@ pub(super) fn turning_inserts() -> Vec<TurningInsert> {
             relief: Some('N'),
             tolerance: Some('M'),
             cross_section: Some('G'),
-            inscribed_diameter: Some(lit(length(12.7))),
-            thickness: Some(lit(length(4.76))),
-            corner_radius: Some(lit(length(0.8))),
-            width: Some(lit(length(3.0))),
-            tip_angle: Some(lit(angle(1.396))),
-            thread_pitch: Some(lit(length(1.5))),
-            relief_angle: Some(lit(angle(0.0))),
+            ..TurningInsert::new(
+                Some(lit(length(12.7))),
+                Some(lit(length(4.76))),
+                Some(lit(length(0.8))),
+                Some(lit(length(3.0))),
+                Some(lit(angle(1.396))),
+                Some(lit(length(1.5))),
+                Some(lit(angle(0.0))),
+            )
         },
-        TurningInsert {
-            shape: None,
-            relief: None,
-            tolerance: None,
-            cross_section: None,
-            inscribed_diameter: None,
-            thickness: None,
-            corner_radius: None,
-            width: None,
-            tip_angle: None,
-            thread_pitch: None,
-            relief_angle: None,
-        },
+        TurningInsert::new(None, None, None, None, None, None, None),
     ]
 }
 
@@ -1195,6 +796,7 @@ pub(super) fn holder_profile() -> HolderProfile {
             lower_diameter: crate::scalar::PositiveLength::new(30.0).unwrap(),
             length: crate::scalar::PositiveLength::new(25.0).unwrap(),
         }],
+        ..HolderProfile::new()
     }
 }
 
@@ -1203,43 +805,36 @@ pub(super) fn tools() -> Vec<Tool> {
     let [full_cutter, empty_cutter] = <[Cutter; 2]>::try_from(cutters()).unwrap();
     vec![
         Tool {
-            id: tool_id(1),
             name: Some("6mm flat".to_owned()),
-            class: ToolClass::FlatEndmill,
-            native_kind: native_name("flat end mill"),
             library: Some(LibraryRef::Guid(uuid())),
             unit: Some(UnitSymbol::In),
-            nc: full_nc,
-            cutter: full_cutter,
             insert: Some(turning_inserts().remove(0)),
             holder: Some(holder_profile()),
             material: Some(text("carbide")),
-            chip_load: Some(lit(length(0.05))),
             catalog: Some(ToolCatalog {
                 vendor: Some(text("Vendor")),
                 product_id: Some(text("V-6")),
                 link: Some(text("catalog page")),
+                ..ToolCatalog::new()
             }),
-            unstated: None,
             native_ref: Some(crate::ids::Identity::new("test:native:tool#1").unwrap()),
+            ..Tool::new(
+                tool_id(1),
+                ToolClass::FlatEndmill,
+                native_name("flat end mill"),
+                full_nc,
+                full_cutter,
+                Some(lit(length(0.05))),
+            )
         },
-        Tool {
-            id: tool_id(2),
-            name: None,
-            class: ToolClass::Unclassified,
-            native_kind: native_name("custom"),
-            library: None,
-            unit: None,
-            nc: empty_nc,
-            cutter: empty_cutter,
-            insert: None,
-            holder: None,
-            material: None,
-            chip_load: None,
-            catalog: None,
-            unstated: None,
-            native_ref: None,
-        },
+        Tool::new(
+            tool_id(2),
+            ToolClass::Unclassified,
+            native_name("custom"),
+            empty_nc,
+            empty_cutter,
+            None,
+        ),
     ]
 }
 
@@ -1247,30 +842,22 @@ pub(super) fn presets() -> Vec<Preset> {
     let [full_nc, empty_nc] = <[NcNumbers; 2]>::try_from(nc_numbers()).unwrap();
     vec![
         Preset {
-            id: preset_id(1),
             tool: Some(tool_id(1)),
             name: Some("Aluminium".to_owned()),
-            nc: full_nc,
-            technology: full_technology(),
-            unstated: None,
             native_ref: Some(crate::ids::Identity::new("test:native:preset#1").unwrap()),
+            ..Preset::new(preset_id(1), full_nc, full_technology())
         },
-        Preset {
-            id: preset_id(2),
-            tool: None,
-            name: None,
-            nc: empty_nc,
-            technology: crate::test_support::empty_technology(),
-            unstated: None,
-            native_ref: None,
-        },
+        Preset::new(
+            preset_id(2),
+            empty_nc,
+            crate::test_support::empty_technology(),
+        ),
     ]
 }
 
 pub(super) fn machines() -> Vec<Machine> {
     vec![
         Machine {
-            id: machine_id(1),
             name: Some("Mill".to_owned()),
             job: Some(JobKind::Milling),
             vendor: Some(text("Vendor")),
@@ -1284,126 +871,31 @@ pub(super) fn machines() -> Vec<Machine> {
                 tool: tool_id(1),
                 nc: nc_numbers().remove(0),
             }],
+            ..Machine::new(machine_id(1))
         },
-        Machine {
-            id: machine_id(2),
-            name: None,
-            job: None,
-            vendor: None,
-            model: None,
-            control: None,
-            linear_axes: None,
-            rotary_axes: None,
-            pockets: Vec::new(),
-        },
+        Machine::new(machine_id(2)),
     ]
 }
 
 pub(super) fn process_groups() -> Vec<ProcessGroup> {
     vec![
         ProcessGroup {
-            id: group_id(1),
-            kind: GroupKind::Geometry {
-                geometry: process_geometries(),
-            },
             name: Some("WORKPIECE".to_owned()),
             parent: Some(group_id(2)),
+            ..ProcessGroup::new(
+                group_id(1),
+                GroupKind::Geometry {
+                    geometry: process_geometries(),
+                },
+            )
         },
-        ProcessGroup {
-            id: group_id(2),
-            kind: GroupKind::Method,
-            name: None,
-            parent: None,
-        },
-    ]
-}
-
-pub(super) fn motion_values() -> Vec<MotionValue> {
-    vec![
-        MotionValue::Integer(-1),
-        MotionValue::Real(real(0.25)),
-        MotionValue::Text("contour".to_owned()),
-        MotionValue::Point(point(1.0, 2.0, 3.0)),
-    ]
-}
-
-pub(super) fn probe_targets() -> Vec<ProbeTarget> {
-    vec![
-        ProbeTarget::Face {
-            axis: FrameAxis::Z,
-            reversed: true,
-        },
-        ProbeTarget::Wall {
-            axis: FrameAxis::X,
-            width: length(20.0),
-        },
-        ProbeTarget::Channel {
-            axis: FrameAxis::Y,
-            width: length(10.0),
-            island: false,
-        },
-        ProbeTarget::RectangularPocket {
-            widths: [length(30.0), length(20.0)],
-            island: true,
-        },
-        ProbeTarget::RectangularBoss {
-            widths: [length(30.0), length(20.0)],
-        },
-        ProbeTarget::CircularPocket {
-            diameter: length(25.0),
-            island: false,
-        },
-        ProbeTarget::CircularBoss {
-            diameter: length(25.0),
-        },
-        ProbeTarget::Corner {
-            inner: true,
-            reversed: [false, true],
-        },
-        ProbeTarget::FaceAngle {
-            axis: PlaneAxis::X,
-            reversed: false,
-            spacing: length(20.0),
-            nominal: Some(angle(1.2)),
-        },
-        ProbeTarget::FaceAngle {
-            axis: PlaneAxis::Y,
-            reversed: true,
-            spacing: length(20.0),
-            nominal: None,
-        },
-        ProbeTarget::PartialCircularPocket {
-            diameter: length(40.0),
-            island: true,
-            angles: [angle(0.0), angle(2.0), angle(4.0)],
-        },
-        ProbeTarget::PartialCircularBoss {
-            diameter: length(40.0),
-            angles: [angle(0.0), angle(2.0), angle(4.0)],
-        },
-        ProbeTarget::Native(text("f3d:probing-xy-pcd-hole")),
-    ]
-}
-
-pub(super) fn cycle_kinds() -> Vec<CycleKind> {
-    vec![
-        CycleKind::Drill,
-        CycleKind::Deep,
-        CycleKind::ChipBreak,
-        CycleKind::Bore,
-        CycleKind::Ream,
-        CycleKind::Tap,
-        CycleKind::Groove,
-        CycleKind::Probe(probe_targets().remove(0)),
-        CycleKind::Native(text("f3d:gun-drilling")),
+        ProcessGroup::new(group_id(2), GroupKind::Method),
     ]
 }
 
 pub(super) fn cycles() -> Vec<Cycle> {
     vec![
         Cycle {
-            kind: CycleKind::ChipBreak,
-            at: point(10.0, 20.0, -10.0),
             clearance: Some(length(15.0)),
             retract: Some(length(5.0)),
             stock: Some(length(0.0)),
@@ -1427,26 +919,12 @@ pub(super) fn cycles() -> Vec<Cycle> {
                 axis: None,
                 feed: None,
             }]),
+            ..Cycle::new(CycleKind::ChipBreak, point(10.0, 20.0, -10.0))
         },
         Cycle {
-            kind: CycleKind::Drill,
-            at: point(-15.0, -10.0, 12.0),
-            clearance: None,
             retract: Some(length(22.0)),
-            stock: None,
-            depth: None,
-            feeds: BTreeMap::new(),
-            dwell: None,
-            increment: None,
-            increment_reduction: None,
-            minimum_increment: None,
-            full_retract_after: None,
-            chip_break_retract: None,
             return_to: Some(CycleReturn::Initial),
-            probe_clearance: None,
-            probe_overtravel: None,
-            parameters: BTreeMap::new(),
-            expansion: None,
+            ..Cycle::new(CycleKind::Drill, point(-15.0, -10.0, 12.0))
         },
     ]
 }
@@ -1476,8 +954,8 @@ pub(super) fn motions() -> Vec<Motion> {
             feed: None,
         },
         Motion::Class(MotionClass {
-            class: MovementClass::Link,
             native: Some(text("f3d:5")),
+            ..MotionClass::new(MovementClass::Link)
         }),
         Motion::Cycle(Box::new(cycles().remove(1))),
         Motion::ToolChange { number: Some(3) },

@@ -25,8 +25,8 @@ mod derived_pcurves;
 mod face_records;
 mod lune;
 mod placed_carriers;
+mod pole_edges;
 
-/// Agreement of an area with its closed form.
 const AREA_TOLERANCE: f64 = 1e-9;
 
 fn area(mesh: &FaceMesh) -> f64 {
@@ -77,9 +77,6 @@ fn each_cube_face_is_two_outward_triangles_of_its_area() {
     assert!((total - 6.0 * side * side).abs() <= AREA_TOLERANCE * side * side);
 }
 
-/// The planar triangle `A(0,0,0) B(1,0,0) C(0,1,0)` as a bilinear NURBS
-/// patch whose `u = 0` pole row collapses onto `A`, bounded by straight
-/// edges `A→B`, `B→C`, and `C→A` taken from the loop's `first` corner on.
 fn pole_triangle(first: usize) -> (CadIr, FaceId) {
     let corners = [
         Point3::new(0.0, 0.0, 0.0),
@@ -113,9 +110,6 @@ fn a_loop_through_a_collapsed_pole_row_meshes_its_whole_face() {
     }
 }
 
-/// A face on the inner sheet of the torus of major radius 0.4 and tube
-/// radius 0.5 about `z`, bounded by its circle at latitude `RING`, traced
-/// with `u` rising.
 fn spindle_strip() -> (CadIr, FaceId) {
     let (major, minor) = (SPINDLE_MAJOR, SPINDLE_MINOR);
     let ring = major + minor * RING.cos();
@@ -131,8 +125,6 @@ fn spindle_strip() -> (CadIr, FaceId) {
     .unwrap();
     push_surface(&mut ir, "spindle", SolvedSurfaceGeometry::Torus(torus));
     push_vertex(&mut ir, "ring", Point3::new(ring.abs(), 0.0, height));
-    // On the inner sheet `ring` is negative: `u` sits across the axis, and
-    // the circle's parameter rises with `u`, starting at `u = π`.
     let circle = CircleCurve::try_new(
         Point3::new(0.0, 0.0, height),
         Vector3::new(0.0, 0.0, 1.0),
@@ -158,12 +150,8 @@ fn spindle_strip() -> (CadIr, FaceId) {
 const SPINDLE_MAJOR: f64 = 0.4;
 const SPINDLE_MINOR: f64 = 0.5;
 const RING: f64 = 3.2;
-/// Agreement of a faceted area with its integral, per unit of the integral.
 const FACETED_AREA_RATIO: f64 = 1.0e-2;
 
-/// The face lies left of its ring in the parameter plane, from `RING` up to
-/// the pole circle where `0.4 + 0.5 cos v` vanishes: the area integrates
-/// `|0.4 + 0.5 cos v| * 0.5 * 2π` over that band.
 #[test]
 fn a_ring_on_a_spindle_inner_sheet_bounds_the_strip_to_its_pole() {
     let (ir, face) = spindle_strip();
@@ -189,9 +177,6 @@ fn a_ring_on_a_spindle_inner_sheet_bounds_the_strip_to_its_pole() {
 const CYLINDER_RADIUS: f64 = 20.0;
 const CYLINDER_LENGTH: f64 = 2000.0;
 
-/// The quarter of the cylinder of radius `CYLINDER_RADIUS` about `z` with
-/// `0 <= u <= π/2` and `0 <= z <= CYLINDER_LENGTH`, bounded by its two
-/// quarter circles and two rulings.
 fn long_quarter_cylinder() -> (CadIr, FaceId) {
     use std::f64::consts::FRAC_PI_2;
 
@@ -216,8 +201,6 @@ fn long_quarter_cylinder() -> (CadIr, FaceId) {
         SolvedSurfaceGeometry::Cylinder(cylinder),
     );
     push_corners(&mut ir, &corners);
-    // Each side runs from corner `index` to the next, counterclockwise
-    // about the outward normal.
     let circle = |height: f64| {
         SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
@@ -257,9 +240,6 @@ fn long_quarter_cylinder() -> (CadIr, FaceId) {
     (ir, face)
 }
 
-/// A cylinder bends only around its axis, so the rulings need no interior
-/// rows: the mesh holds a few triangles per chord step of the quarter
-/// circle, and its area stays within the chord limit of `r π/2 l`.
 #[test]
 fn a_long_cylinder_keeps_its_triangles_long_along_the_rulings() {
     let (ir, face) = long_quarter_cylinder();
@@ -286,8 +266,6 @@ fn a_long_cylinder_keeps_its_triangles_long_along_the_rulings() {
     );
 }
 
-/// A face that does not derive its pcurves meshes as under options with no
-/// pcurve tolerance.
 #[test]
 fn a_face_that_does_not_derive_meshes_under_the_display_options() {
     let (ir, face) = long_quarter_cylinder();
@@ -308,7 +286,6 @@ const TUBE_MAJOR: f64 = 40.0;
 const TUBE_MINOR: f64 = 6.0;
 const TUBE_SWEEP: [f64; 2] = [std::f64::consts::FRAC_PI_2, std::f64::consts::PI];
 
-/// A rectangular torus patch between two meridians.
 fn tube_patch(big: f64, small: f64, latitude: f64) -> (CadIr, FaceId) {
     let [first, last] = TUBE_SWEEP;
     let on = |u: f64, v: f64| {
@@ -343,7 +320,6 @@ fn tube_patch(big: f64, small: f64, latitude: f64) -> (CadIr, FaceId) {
             .unwrap(),
         )
     };
-    // The meridian at longitude `u` has its parameter equal to `v`.
     let meridian = |u: f64| {
         SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
@@ -390,9 +366,6 @@ fn tube_patch(big: f64, small: f64, latitude: f64) -> (CadIr, FaceId) {
     (ir, face)
 }
 
-/// The tube's longitude does not bend at the patch centre, `v = π/2`, but
-/// bends at both equators: the mesh stays on the patch, whose area is
-/// `(u1 - u0) r R π`.
 #[test]
 fn a_patch_whose_bending_varies_meshes_its_area() {
     let (ir, face) = tube_patch(TUBE_MAJOR, TUBE_MINOR, std::f64::consts::PI);
@@ -432,9 +405,6 @@ fn a_face_whose_sense_contradicts_its_loop_takes_the_loop_orientation() {
 const BAND_MAJOR: f64 = 5.315_956_317_980_74;
 const BAND_MINOR: f64 = 0.95;
 
-/// The band of the torus of radii `BAND_MAJOR` and `BAND_MINOR` about `z`
-/// between the meridians at `u = -π/2` and `u = π/2`, across the seam at
-/// `u = 0`: each loop is one meridian circle, whose parameter is `v`.
 fn tube_band() -> (CadIr, FaceId) {
     use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -483,7 +453,6 @@ fn tube_band() -> (CadIr, FaceId) {
     (ir, face)
 }
 
-/// The band's area is `π · 2π r R`.
 #[test]
 fn a_torus_band_across_its_seam_meshes_its_area() {
     let (ir, face) = tube_band();
@@ -511,10 +480,6 @@ fn square_on_patch(sense: Sense) -> (CadIr, FaceId) {
     quad_on_patch(square, sense, true)
 }
 
-/// The quadrilateral `corners` at `z = 0`, traced in corner order as the
-/// one loop of a face on the bilinear NURBS patch `[0, 2]²`, whose normal
-/// is `+z`, with the face sense `sense`. The loop is the face's declared
-/// outer loop when `declared` holds.
 fn quad_on_patch(corners: [Point3; 4], sense: Sense, declared: bool) -> (CadIr, FaceId) {
     let mut ir = CadIr::empty();
     let pole = |x: f64, y: f64| Point3::new(x, y, 0.0);
@@ -582,8 +547,6 @@ fn a_loop_against_the_face_across_its_patch_bounds_the_region_it_encloses() {
     }
 }
 
-/// A loop inside a patch that runs clockwise about the face's oriented
-/// normal is a hole in the whole patch.
 #[test]
 fn a_loop_against_the_face_inside_its_patch_is_a_hole() {
     let corner = |x: f64, y: f64| Point3::new(x, y, 0.0);
@@ -609,13 +572,6 @@ const NOTCH_HEIGHT: f64 = 0.348;
 const NOTCH_OFFSET: f64 = 10.3124;
 const NOTCH_HALF_ANGLE: f64 = 75.0 * std::f64::consts::PI / 180.0;
 
-/// The half band `y ≤ 0` of the cone of half angle `NOTCH_HALF_ANGLE` that
-/// narrows up `+z` from radius `NOTCH_RADIUS` at `z = 0`, between its base
-/// circle and its circle at `z = NOTCH_HEIGHT`, less the part beyond the
-/// plane `y = -NOTCH_OFFSET`. That plane cuts the band's outer side in a
-/// hyperbola and misses the inner circle. The declared outer loop runs
-/// along the base arcs and the hyperbola, up the generator at `x > 0`, back
-/// along the inner arc, and down the generator at `x < 0`.
 fn notched_band(sense: Sense) -> (CadIr, FaceId) {
     use std::f64::consts::{PI, TAU};
 
@@ -658,15 +614,12 @@ fn notched_band(sense: Sense) -> (CadIr, FaceId) {
         let chord = sub(to, from);
         (
             SolvedCurveGeometry::Line(LineCurve::new(
-                cadmpeg_ir::units::FinitePoint3::new(from).unwrap(),
-                cadmpeg_ir::units::UnitVector3::normalized(chord).unwrap(),
+                cadmpeg_ir::scalar::FinitePoint3::new(from).unwrap(),
+                cadmpeg_ir::scalar::UnitVector3::normalized(chord).unwrap(),
             )),
             [0.0, chord.norm()],
         )
     };
-    // The plane meets the base circle at angles `π + θ` and `2π - θ`; the
-    // hyperbola `c + (offset / tan α) cosh t (-z) + offset sinh t x` meets
-    // it at `cosh t = radius / offset`.
     let low = (offset / radius).asin();
     let reach = (radius / offset).acosh();
     let rise = line(corners[3], corners[4]);
@@ -717,10 +670,6 @@ fn notched_band(sense: Sense) -> (CadIr, FaceId) {
     (ir, face)
 }
 
-/// The face projects along the axis onto the half annulus between the two
-/// circles less the base circle's segment beyond the plane, and a cone of
-/// half angle `α` scales projected area by `1 / sin α`. Refinement keeps
-/// every triangle off the hyperbola's chords, which the cone bows past.
 #[test]
 fn a_cone_band_notched_along_its_axis_meshes_its_area_unfolded() {
     let (radius, offset) = (NOTCH_RADIUS, NOTCH_OFFSET);
@@ -746,10 +695,6 @@ fn a_cone_band_notched_along_its_axis_meshes_its_area_unfolded() {
     }
 }
 
-/// The strip of a quadratic accordion profile folded `folds` times across
-/// `x ∈ [0, 1]` between `y = ±1`, swept from `z = 0` to `z = 1`, bounded
-/// between the knots `first` and `last` of the profile: along the profile
-/// at `z = 0`, up a ruling, back along the profile at `z = 1`, and down.
 fn accordion_strip(folds: u16, first: u16, last: u16) -> (CadIr, FaceId, Vec<Point3>) {
     let spans = folds;
     let poles: Vec<Point3> = (0..=spans + 1)
@@ -763,8 +708,6 @@ fn accordion_strip(folds: u16, first: u16, last: u16) -> (CadIr, FaceId, Vec<Poi
     knots.extend((0..=spans).map(|step| f64::from(step) / f64::from(spans)));
     knots.extend([1.0, 1.0]);
     let lifted = |point: Point3, z: f64| Point3::new(point.x, point.y, z);
-    // A quadratic B-spline with these knots passes through the midpoint of
-    // poles `k` and `k + 1` at the knot `k / spans`.
     let at_knot = |k: u16, z: f64| {
         let (a, b) = (poles[usize::from(k)], poles[usize::from(k) + 1]);
         Point3::new(f64::midpoint(a.x, b.x), f64::midpoint(a.y, b.y), z)
@@ -810,8 +753,8 @@ fn accordion_strip(folds: u16, first: u16, last: u16) -> (CadIr, FaceId, Vec<Poi
     };
     let ruling = |at: Point3| {
         SolvedCurveGeometry::Line(LineCurve::new(
-            cadmpeg_ir::units::FinitePoint3::new(at).unwrap(),
-            cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(at).unwrap(),
+            cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         ))
     };
     let edges = [
@@ -839,13 +782,8 @@ fn accordion_strip(folds: u16, first: u16, last: u16) -> (CadIr, FaceId, Vec<Poi
     (ir, face, poles)
 }
 
-/// Samples per span of the arc-length sum.
 const ARC_SAMPLES: u16 = 2000;
 
-/// The length of the quadratic accordion profile `poles` between the knots
-/// `first` and `last`: span `k` is the Bézier arc from the midpoint of poles
-/// `k` and `k + 1` through pole `k + 1` to the midpoint of poles `k + 1` and
-/// `k + 2`.
 fn profile_length(poles: &[Point3], first: u16, last: u16) -> f64 {
     let mid =
         |a: Point3, b: Point3| Point3::new(f64::midpoint(a.x, b.x), f64::midpoint(a.y, b.y), 0.0);
@@ -875,10 +813,6 @@ fn profile_length(poles: &[Point3], first: u16, last: u16) -> f64 {
     length
 }
 
-/// A strip of an accordion folded more often than the dense start grid
-/// steps: the loop's first sample, which has no seed, can invert onto a
-/// neighbouring fold. The loop's end seeds it again, and the strip meshes
-/// its profile length times its unit height.
 #[test]
 fn a_loop_start_on_a_closely_folded_surface_inverts_from_the_loop_end() {
     for (folds, first, last) in [(150_u16, 5_u16, 15_u16), (600, 588, 598)] {
@@ -898,9 +832,6 @@ fn a_loop_start_on_a_closely_folded_surface_inverts_from_the_loop_end() {
 const SEGMENT_RADIUS: f64 = 30.0;
 const SEGMENT_HALF_ANGLE: f64 = 0.015;
 
-/// The circular segment of `z = 0` between the arc of radius
-/// `SEGMENT_RADIUS` about the origin from angle `-SEGMENT_HALF_ANGLE` to
-/// `SEGMENT_HALF_ANGLE` and its chord: one loop of an arc and a line.
 fn circular_segment() -> (CadIr, FaceId) {
     let (r, a) = (SEGMENT_RADIUS, SEGMENT_HALF_ANGLE);
     let ends = [
@@ -916,8 +847,6 @@ fn circular_segment() -> (CadIr, FaceId) {
     .unwrap();
     push_surface(&mut ir, "plane", SolvedSurfaceGeometry::Plane(plane));
     push_corners(&mut ir, &ends);
-    // The arc rises from end 0 to end 1 and the chord falls back, so the
-    // loop runs counterclockwise about `+z`.
     let sides = [
         (
             SolvedCurveGeometry::Circle(
@@ -959,9 +888,6 @@ fn circular_segment() -> (CadIr, FaceId) {
     (ir, face)
 }
 
-/// The arc's sagitta is below the chord tolerance, so its one interior
-/// sample is its midpoint: the mesh is the triangle on the chord with that
-/// apex, of area `chord · sagitta / 2`.
 #[test]
 fn a_circular_segment_flatter_than_the_chord_tolerance_meshes_its_triangle() {
     let (ir, face) = circular_segment();
@@ -995,9 +921,6 @@ fn a_partial_face_has_no_mesh() {
     assert!(tessellator.face(&other).is_ok());
 }
 
-/// A tessellator within a write session evaluates under its refusals: once
-/// a ceiling of the session refuses, a face it meshes next is refused for
-/// that limit, and the same face meshes under the standard admission.
 #[test]
 fn a_write_session_refusal_refuses_the_faces_meshed_after_it() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
@@ -1023,9 +946,6 @@ fn a_write_session_refusal_refuses_the_faces_meshed_after_it() {
         .is_ok());
 }
 
-/// Faces meshed on worker threads within a write session get the meshes and
-/// refusals of the same faces meshed in order on the calling thread, both in
-/// a live session and in one that a ceiling already refused.
 #[test]
 fn worker_threads_mesh_a_batch_as_the_calling_thread_does() {
     use std::time::Duration;
@@ -1072,11 +992,6 @@ fn worker_threads_mesh_a_batch_as_the_calling_thread_does() {
     }
 }
 
-/// Faces meshed ahead and then asked for batch by batch get the meshes and
-/// refusals of the same batches meshed on demand: asked under the options
-/// they were meshed ahead with or under others, with standard admission
-/// or within a write session, and in a session that a ceiling refuses
-/// between the two.
 #[test]
 fn faces_meshed_ahead_are_the_faces_meshed_on_demand() {
     use std::time::Duration;
@@ -1236,4 +1151,157 @@ fn a_clockwise_patch_on_a_spindle_stays_on_one_sheet() {
             .iter()
             .all(|&i| dot(facing(&mesh, triangle), mesh.normals[i]) > 0.0));
     }
+}
+
+fn tight_torus_fillet(
+    major: f64,
+    minor: f64,
+    phase_shift: f64,
+    face_sense: Sense,
+    parameter_frame_reversed: bool,
+) -> (CadIr, FaceId) {
+    let mut ir = CadIr::empty();
+    let base = TorusSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        major,
+        minor,
+    )
+    .unwrap();
+    let torus = TorusSurface::with_parameter_frame_reversed(
+        base.center(),
+        *base.frame(),
+        base.major_radius(),
+        base.minor_radius(),
+        parameter_frame_reversed,
+    );
+    push_surface(&mut ir, "torus", SolvedSurfaceGeometry::Torus(torus));
+    let inner_r = major - minor;
+    let inner_ref = Vector3::new(phase_shift.cos(), 0.0, -phase_shift.sin());
+    let start_inner = Point3::new(-inner_r * inner_ref.x, 0.0, -inner_r * inner_ref.z);
+    let start_outer = Point3::new(0.0, -minor, -major);
+    push_vertex(&mut ir, "inner", start_inner);
+    push_vertex(&mut ir, "outer", start_outer);
+    let inner_circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        inner_ref,
+        inner_r,
+    )
+    .unwrap();
+    let outer_circle = CircleCurve::try_new(
+        Point3::new(0.0, -minor, 0.0),
+        Vector3::new(0.0, -1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        major,
+    )
+    .unwrap();
+    let c0 = push_side(
+        &mut ir,
+        "inner",
+        "inner",
+        SolvedCurveGeometry::Circle(inner_circle),
+        [-std::f64::consts::PI, std::f64::consts::PI],
+        ["inner", "inner"],
+        Sense::Forward,
+    );
+    let c1 = push_side(
+        &mut ir,
+        "outer",
+        "outer",
+        SolvedCurveGeometry::Circle(outer_circle),
+        [
+            -std::f64::consts::FRAC_PI_2,
+            3.0 * std::f64::consts::FRAC_PI_2,
+        ],
+        ["outer", "outer"],
+        Sense::Forward,
+    );
+    let loops = FaceLoops::unspecified(vec![
+        push_loop(&mut ir, "fillet", "inner", vec![c0]),
+        push_loop(&mut ir, "fillet", "outer", vec![c1]),
+    ]);
+    let face = push_face(&mut ir, "fillet", "torus", face_sense, loops);
+    (ir, face)
+}
+
+#[track_caller]
+fn assert_torus_mesh_within_limits(mesh: &FaceMesh, major: f64, minor: f64, options: Options) {
+    assert!(!mesh.refinement_exhausted, "refinement exhausted");
+    assert!(!mesh.fallback_normals, "emitted fallback normals");
+    assert!(!mesh.triangles.is_empty());
+    let mut max_angle = 0.0_f64;
+    let mut max_chord = 0.0_f64;
+    for &tri in &mesh.triangles {
+        let face_normal = facing(mesh, tri);
+        for &corner in &tri {
+            assert!(
+                dot(face_normal, mesh.normals[corner]) > 0.0,
+                "folded triangle {tri:?}"
+            );
+        }
+        for i in 0..3 {
+            let (a, b) = (tri[i], tri[(i + 1) % 3]);
+            max_angle = max_angle.max(crate::plane::angle(mesh.normals[a], mesh.normals[b]));
+            let m = crate::plane::mid3(mesh.positions[a], mesh.positions[b]);
+            max_chord = max_chord.max(((m.x.hypot(m.z) - major).hypot(m.y) - minor).abs());
+        }
+        let c = crate::plane::centroid3(
+            mesh.positions[tri[0]],
+            mesh.positions[tri[1]],
+            mesh.positions[tri[2]],
+        );
+        max_chord = max_chord.max(((c.x.hypot(c.z) - major).hypot(c.y) - minor).abs());
+    }
+    assert!(
+        max_angle <= options.angle,
+        "max edge normal angle {max_angle} > {}",
+        options.angle
+    );
+    assert!(
+        max_chord <= options.chord,
+        "max chord deviation {max_chord} > {}",
+        options.chord
+    );
+}
+
+#[test]
+fn a_tight_minor_radius_torus_fillet_meets_normal_angle_and_chord_limits() {
+    let options = Options {
+        chord: 0.05,
+        angle: 0.35,
+        max_vertices: 20_000,
+        pcurve_tolerance: None,
+    };
+    for (major, minor, phase_shift, sense, reversed) in [
+        (9.9, 0.1, 0.0, Sense::Forward, false),
+        (9.9, 0.1, std::f64::consts::PI / 32.0, Sense::Forward, false),
+        (10.45, 0.1, 0.0, Sense::Forward, false),
+        (10.7, 0.1, 0.0, Sense::Forward, false),
+        (9.9, 0.1, 0.0, Sense::Reversed, false),
+        (9.9, 0.1, 0.0, Sense::Forward, true),
+    ] {
+        let (ir, face) = tight_torus_fillet(major, minor, phase_shift, sense, reversed);
+        let mesh = Tessellator::new(&ir, options).face(&face).unwrap();
+        assert_torus_mesh_within_limits(&mesh, major, minor, options);
+        assert!(
+            mesh.positions.len() < 1000,
+            "unexpectedly dense mesh ({} vertices) for R={major}, r={minor}, shift={phase_shift}",
+            mesh.positions.len()
+        );
+    }
+}
+
+#[test]
+fn a_tight_torus_fillet_respects_a_low_vertex_limit() {
+    let (ir, face) = tight_torus_fillet(9.9, 0.1, 0.0, Sense::Forward, false);
+    let capped = Options {
+        chord: 0.05,
+        angle: 0.35,
+        max_vertices: 100,
+        pcurve_tolerance: None,
+    };
+    let mesh = Tessellator::new(&ir, capped).face(&face).unwrap();
+    assert!(mesh.refinement_exhausted);
 }

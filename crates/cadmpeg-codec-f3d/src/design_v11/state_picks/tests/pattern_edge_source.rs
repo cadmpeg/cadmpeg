@@ -8,7 +8,7 @@ use super::*;
 
 #[test]
 fn a_pattern_direction_edge_uses_its_resolved_edge_source() {
-    use crate::records::topology::edge_identity::DesignEdgeOperand;
+    use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
     let scope = scope_at(DesignFeatureKind::RPattern, SCOPE);
     let prior = feature(
@@ -148,7 +148,6 @@ fn a_pattern_direction_edge_uses_its_resolved_edge_source() {
         unstored::pick_errors(&ir)
     );
 
-    // When the entering state does not hold the referenced sibling edge, leave it native.
     operand.resolved_edge_source = Some("missing.smbh".to_owned());
     let mut records = Records::default();
     records.design_parameter_scopes.push(scope);

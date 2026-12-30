@@ -26,10 +26,12 @@ const ROOT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
 const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 
-/// A design whose one timeline item is a derive record with the source
-/// elements `elements`, and whose manifest names the source document with the
-/// asset GUID `referenced`.
 fn design(elements: &[(u64, &str)], referenced: &str) -> Vec<u8> {
+    design_of(elements, referenced, "Bracket.f3d")
+}
+
+/// [`design`] with the source document at `path`.
+fn design_of(elements: &[(u64, &str)], referenced: &str, path: &str) -> Vec<u8> {
     let mut body = vec![0; 8];
     body.push(1);
     body.extend_from_slice(&1_u32.to_le_bytes());
@@ -56,15 +58,20 @@ fn design(elements: &[(u64, &str)], referenced: &str) -> Vec<u8> {
     records.append_unpaired((EXTERNAL_DERIVE_TYPE, 4), RECORD, &body);
     with_references(
         &records.finish(&super::synthetic_geometry_smbh(), RECORD),
-        &api_derived_reference_extension(&[(ROLE, "Source", "Bracket.f3d", referenced)]),
+        &api_derived_reference_extension(&[(ROLE, "Source", path, referenced)]),
     )
 }
 
-/// `bytes` with the reference extension `extension` in its manifest.
+/// A design that derives one body of the document at `path`, whose reference
+/// names the version 7 of the cloud file `Source`.
+pub(super) fn body_derive(path: &str) -> Vec<u8> {
+    design_of(&[(275, BODY_TYPE)], ASSET, path)
+}
+
 fn with_references(bytes: &[u8], extension: &[u8]) -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let name = entry.name().unwrap().into_owned();
@@ -86,7 +93,7 @@ fn decode(bytes: &[u8], demand: DecodeDemand) -> DecodeResult {
         ..DecodeOptions::default()
     };
     let result = F3dCodec.decode(&mut Cursor::new(bytes), &options).unwrap();
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result
 }
@@ -223,4 +230,19 @@ fn a_decode_without_the_modeling_history_states_no_derive_source() {
     assert!(definitions
         .iter()
         .all(|row| !matches!(row.storage, Storage::External(_))));
+}
+
+#[test]
+fn a_malformed_registered_derive_record_is_reported() {
+    let mut records = RecordArchive::new();
+    records.append_unpaired((EXTERNAL_DERIVE_TYPE, 4), RECORD, &[0; 12]);
+    let bytes = with_references(
+        &records.finish(&super::synthetic_geometry_smbh(), RECORD),
+        &api_derived_reference_extension(&[(ROLE, "Source", "Bracket.f3d", ASSET)]),
+    );
+    let result = decode(&bytes, DecodeDemand::everything());
+    assert_eq!(
+        charged(&result, F3dLossCode::HistoryExternalDeriveLayoutAssumed),
+        1
+    );
 }

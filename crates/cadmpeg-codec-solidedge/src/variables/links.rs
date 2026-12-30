@@ -13,20 +13,22 @@ use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, FilletSet, FilletSize, HoleHead, HoleShape, ThreadLength,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, SheetMetalKind};
 use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape};
 use cadmpeg_ir::design::options::{SymmetricMeasure, Thickness};
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::BoundParam;
-use crate::dressup::{round_radius_offset, round_set_count};
+use super::{same_value, BoundParam};
+use crate::dressup::{
+    chamfer_first_offset, chamfer_set_count, round_radius_offset, round_set_count,
+};
 use crate::extents::extrude_profile_shift;
-use crate::features::{construction_function, feature_id, function_span};
+use crate::feature_list::{construction_function, feature_id, function_span};
 use crate::layout::{
-    chamfer_slots, construction_extrude_slots, contour_slots, extent_slots, helix_options,
-    hole_slots, insert_bend_slots, revolve_slots, scale_body, thin_wall_slots,
+    chamfer_slots, construction_extrude_slots, contour_slots, corner_slots, extent_slots,
+    helix_options, hole_slots, insert_bend_slots, revolve_slots, scale_body, thin_wall_slots,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -34,8 +36,6 @@ use crate::sketches::{
     extrusion_profiles, tab_profiles, BASE_TAB_FUNCTION, HELIX_CUTOUT_FUNCTION, HELIX_FUNCTION,
     INSERT_BEND_FUNCTION, TAB_FUNCTION,
 };
-
-pub(super) const EPS_LINK: f64 = 1e-9;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FeatureClassKind {
@@ -49,6 +49,8 @@ enum SlotOffset {
     ExtrudeProfileShifted(usize),
     TabThickness { is_tab: bool },
     RoundSetRadii,
+    ChamferFirst,
+    ChamferSecond,
 }
 
 #[derive(Clone, Copy)]
@@ -72,6 +74,8 @@ enum FeatureInput {
     ContourFlangeExtent,
     ContourFlangeBendRadius,
     ContourFlangeThickness,
+    CornerReliefDiameter,
+    CornerReliefWidth,
     ScaleFactor(usize),
 }
 
@@ -100,14 +104,14 @@ const PARAM_LINKS: &[ParamSlotSpec] = &[
     },
     ParamSlotSpec {
         class_kind: FeatureClassKind::Part,
-        function: crate::features::SHEET_CUTOUT_FUNCTION,
+        function: crate::feature_list::SHEET_CUTOUT_FUNCTION,
         offset: SlotOffset::ExtrudeProfileShifted(extent_slots::DEPTH),
         input: FeatureInput::ExtrudeDepth,
         input_name: "depth",
     },
     ParamSlotSpec {
         class_kind: FeatureClassKind::Construction,
-        function: crate::construction_features::EXTRUDE_FUNCTION,
+        function: crate::feature_list::EXTRUDE_FUNCTION,
         offset: SlotOffset::Fixed(construction_extrude_slots::DEPTH),
         input: FeatureInput::ExtrudeDepth,
         input_name: "depth",
@@ -178,14 +182,14 @@ const PARAM_LINKS: &[ParamSlotSpec] = &[
     ParamSlotSpec {
         class_kind: FeatureClassKind::Part,
         function: "JMChamferFunction",
-        offset: SlotOffset::Fixed(chamfer_slots::FIRST),
+        offset: SlotOffset::ChamferFirst,
         input: FeatureInput::ChamferFirst,
         input_name: "first setback",
     },
     ParamSlotSpec {
         class_kind: FeatureClassKind::Part,
         function: "JMChamferFunction",
-        offset: SlotOffset::Fixed(chamfer_slots::SECOND),
+        offset: SlotOffset::ChamferSecond,
         input: FeatureInput::ChamferSecond,
         input_name: "second setback or angle",
     },
@@ -261,6 +265,20 @@ const PARAM_LINKS: &[ParamSlotSpec] = &[
     },
     ParamSlotSpec {
         class_kind: FeatureClassKind::Part,
+        function: "JMCloseCornerAssocFunction",
+        offset: SlotOffset::Fixed(corner_slots::SIZE),
+        input: FeatureInput::CornerReliefDiameter,
+        input_name: "corner relief diameter",
+    },
+    ParamSlotSpec {
+        class_kind: FeatureClassKind::Part,
+        function: "JMCloseCornerAssocFunction",
+        offset: SlotOffset::Fixed(corner_slots::SIDE),
+        input: FeatureInput::CornerReliefWidth,
+        input_name: "corner relief width",
+    },
+    ParamSlotSpec {
+        class_kind: FeatureClassKind::Part,
         function: "JMScaleBodyFunction",
         offset: SlotOffset::Fixed(scale_body::SX),
         input: FeatureInput::ScaleFactor(0),
@@ -289,9 +307,6 @@ struct LinkCtx<'a> {
     set_index: usize,
 }
 
-/// Binds each feature input listed in `PARAM_LINKS` whose stored slot names
-/// an emitted variable object and whose literal matches that variable's
-/// canonical value.
 pub(super) fn link_feature_inputs(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -319,10 +334,10 @@ pub(super) fn link_feature_inputs(
 
     for (object, idx) in objects {
         let Some((class_kind, function, end)) = (match types.class_name(object.form, object.flags) {
-            Some(crate::features::PART_CLASS) => {
+            Some(crate::feature_list::PART_CLASS) => {
                 function_span(&object).map(|(name, end)| (FeatureClassKind::Part, name, end))
             }
-            Some(crate::features::CONSTRUCTION_CLASS) => construction_function(object.bytes)
+            Some(crate::feature_list::CONSTRUCTION_CLASS) => construction_function(object.bytes)
                 .map(|(name, end)| (FeatureClassKind::Construction, name, end)),
             _ => None,
         }) else {
@@ -392,6 +407,19 @@ pub(super) fn link_feature_inputs(
                             break;
                         };
                         resolve_at(slot_oid, set_index);
+                    }
+                }
+                SlotOffset::ChamferFirst => {
+                    let count = chamfer_set_count(cluster, types, &object, end);
+                    if let Some(slot_oid) = chamfer_first_offset(count).and_then(slot_id) {
+                        resolve_at(slot_oid, 0);
+                    }
+                }
+                SlotOffset::ChamferSecond => {
+                    if chamfer_set_count(cluster, types, &object, end) == 1 {
+                        if let Some(slot_oid) = slot_id(chamfer_slots::SECOND) {
+                            resolve_at(slot_oid, 0);
+                        }
                     }
                 }
             }
@@ -576,7 +604,8 @@ fn resolve_feature_slot(
             }
         }
         (FeatureInput::ChamferFirst, FeatureOperation::Chamfer(chamfer)) => {
-            if let Some(set) = chamfer.sets.first_mut() {
+            // The sets share the slot, so the first mismatch states it for all.
+            for set in &mut chamfer.sets {
                 let target = match &mut set.size {
                     Some(
                         ChamferSize::Distance(dim @ Dimension::Literal(_))
@@ -594,6 +623,9 @@ fn resolve_feature_slot(
                 if let Some(dim) = target {
                     if let Dimension::Literal(len) = *dim {
                         ctx.bind(dim, len.get(), LEN_POS, param, param_value, losses);
+                    }
+                    if matches!(dim, Dimension::Literal(_)) {
+                        break;
                     }
                 }
             }
@@ -716,6 +748,29 @@ fn resolve_feature_slot(
                 }
             }
         }
+        (
+            input @ (FeatureInput::CornerReliefDiameter | FeatureInput::CornerReliefWidth),
+            FeatureOperation::SheetMetal(sheet),
+        ) => {
+            if let SheetMetalKind::CornerSeam {
+                relief: Some(relief),
+                ..
+            } = &mut sheet.kind
+            {
+                let dim = match (input, relief) {
+                    (FeatureInput::CornerReliefDiameter, CornerRelief::Round { diameter }) => {
+                        diameter
+                    }
+                    (FeatureInput::CornerReliefWidth, CornerRelief::Square { width }) => width,
+                    _ => return,
+                };
+                if let Some(dim @ Dimension::Literal(_)) = dim {
+                    if let Dimension::Literal(len) = *dim {
+                        ctx.bind(dim, len.get(), LEN_POS, param, param_value, losses);
+                    }
+                }
+            }
+        }
         (FeatureInput::ScaleFactor(axis), FeatureOperation::TransformBodies(transform)) => {
             if let Some(TransformStep::Scale {
                 factors: Some(ScaleFactors::PerAxis { factors, .. }),
@@ -769,7 +824,7 @@ impl LinkCtx<'_> {
         param_value: f64,
         losses: &mut Vec<LossNote>,
     ) {
-        if param.quantity != Some(rule.expected) {
+        if param.kind != Some(ValueKind::Quantity(rule.expected)) {
             losses.push(SolidEdgeLossCode::ParameterLinkMismatch.note(format!(
                 "{} object {:#x} {} slot references parameter {}, whose quantity does not match; \
                  the literal value is kept",
@@ -779,8 +834,7 @@ impl LinkCtx<'_> {
         }
         let negate = rule.allow_negate && literal < 0.0 && param_value >= 0.0;
         let compared = if negate { -literal } else { literal };
-        let tol = EPS_LINK * param_value.abs().max(1.0);
-        if !rule.domain.accepts(param_value) || (compared - param_value).abs() > tol {
+        if !rule.domain.accepts(param_value) || !same_value(compared, param_value) {
             losses.push(SolidEdgeLossCode::ParameterLinkMismatch.note(format!(
                 "{} object {:#x} {} slot holds {compared} while parameter {} holds {param_value}; \
                  the literal value is kept",
@@ -803,11 +857,11 @@ mod tests {
     use std::collections::BTreeMap;
 
     use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_ir::changes::Literal;
     use cadmpeg_ir::design::container::{Container, OrderedKind};
     use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::edit::Literal;
     use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
-    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ids::ContainerId;
     use cadmpeg_ir::design::ops::body::{
         ScaleFactors, TransformBodies, TransformStep, Transformation,
@@ -825,7 +879,6 @@ mod tests {
     use cadmpeg_ir::design::options::{SolidOutput, SymmetricMeasure, Thickness};
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
     use cadmpeg_ir::design::refs::Member;
-    use cadmpeg_ir::design::scope::DesignScope;
     use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
     use cadmpeg_ir::document::CadIr;
@@ -849,18 +902,11 @@ mod tests {
     }
 
     fn unread<O: cadmpeg_ir::design::selection::MemberOrder>() -> Selection<O> {
-        Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        }
+        Selection::new(Anchor::Input, Picks::Unread)
     }
 
     fn solid_out() -> SolidOutput {
-        SolidOutput {
-            body: None,
-            boolean: None,
-        }
+        SolidOutput::new()
     }
 
     fn add_param(
@@ -873,33 +919,24 @@ mod tests {
         let id = parameter_id(oid);
         let value = FiniteReal::new(canonical).unwrap();
         ir.design.parameters.push(DesignParameter {
-            id: id.clone(),
-            scope: def.clone(),
-            owner: None,
             position: Some(oid),
             name: NonBlankString::new(name),
             kind: Some(ValueKind::Quantity(quantity)),
-            unit: None,
-            definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(
-                Node::Number {
+            value: Some(ParameterValue::Number(value)),
+            ..DesignParameter::new(
+                id.clone(),
+                def.clone(),
+                ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Number {
                     value: NonNegativeReal::new(canonical).unwrap(),
                     unit: unit.clone(),
-                },
-            ))),
-            value: Some(ParameterValue::Number(value)),
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
+                }))),
+            )
         });
         by_oid.insert(
             oid,
             BoundParam {
                 id,
-                quantity: Some(quantity),
+                kind: Some(ValueKind::Quantity(quantity)),
                 value: Some(canonical),
             },
         );
@@ -943,7 +980,7 @@ mod tests {
             .product_definitions
             .push(cadmpeg_ir::products::ProductDefinition::root(
                 def.clone(),
-                cadmpeg_ir::products::ExternalDocument::default(),
+                cadmpeg_ir::ExternalDocument::default(),
             ));
         let mut by_oid = BTreeMap::new();
         let mm = unit_of(UnitSymbol::Mm);
@@ -985,67 +1022,35 @@ mod tests {
 
         let mut ops = vec![
             FeatureOperation::Extrude(Box::new(Extrude {
-                profile: unread(),
-                loops: None,
-                direction: None,
-                origin: None,
                 span: Some(Span::Between {
                     start: Box::new(Limit::AtOrigin),
                     end: Box::new(Limit::Amount(Dimension::Literal(
                         Length::new(10.0).unwrap(),
                     ))),
                 }),
-                draft: None,
-                fit: None,
-                outside: None,
-                sheet_cut: None,
-                output: solid_out(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..Extrude::new(unread(), solid_out())
             })),
             FeatureOperation::Extrude(Box::new(Extrude {
-                profile: unread(),
-                loops: None,
-                direction: None,
-                origin: None,
                 span: Some(Span::Symmetric {
                     amount: Some(Dimension::Literal(Length::new(16.0).unwrap())),
                     measure: Some(SymmetricMeasure::Total),
                     limit: None,
                 }),
-                draft: None,
-                fit: None,
-                outside: None,
-                sheet_cut: None,
-                output: solid_out(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..Extrude::new(unread(), solid_out())
             })),
             FeatureOperation::Revolve(Box::new(Revolve {
-                profile: unread(),
-                loops: None,
-                axis: None,
                 span: Some(Span::Between {
                     start: Box::new(Limit::AtOrigin),
                     end: Box::new(Limit::Amount(Dimension::Literal(Angle::new(0.5).unwrap()))),
                 }),
-                fit: None,
-                output: solid_out(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..Revolve::new(unread(), solid_out())
             })),
             FeatureOperation::Revolve(Box::new(Revolve {
-                profile: unread(),
-                loops: None,
-                axis: None,
                 span: Some(Span::Between {
                     start: Box::new(Limit::AtOrigin),
                     end: Box::new(Limit::Amount(Dimension::Literal(Angle::new(-0.7).unwrap()))),
                 }),
-                fit: None,
-                output: solid_out(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..Revolve::new(unread(), solid_out())
             })),
             FeatureOperation::Fillet(Box::new(Fillet {
                 sets: [2.0, 4.0]
@@ -1056,130 +1061,85 @@ mod tests {
                             size: Some(FilletSize::Radius(Dimension::Literal(
                                 PositiveLength::new(r).unwrap(),
                             ))),
-                            profile: None,
-                            weight: None,
+                            ..FilletSection::new()
                         },
                         spine: None,
                         hold: [None, None],
                     })
                     .collect(),
-                controls: BlendControls::default(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..Fillet::new(BlendControls::default())
             })),
             FeatureOperation::Hole(Box::new(Hole {
-                positions: HolePositions::Points {
-                    points: unread(),
-                    centers: None,
-                },
-                start: None,
-                direction: None,
-                shape: HoleShape::Bore(Bore {
-                    diameter: Some(Dimension::Literal(PositiveLength::new(6.0).unwrap())),
-                    head: Some(HoleHead::Counterbore {
-                        diameter: Some(Dimension::Literal(PositiveLength::new(12.0).unwrap())),
-                        depth: Some(Dimension::Literal(PositiveLength::new(3.0).unwrap())),
-                    }),
-                    taper: None,
-                    bottom: None,
-                    near_chamfer: None,
-                    neck_chamfer: None,
-                    far_chamfer: None,
-                }),
                 extent: Some(Limit::Amount(Dimension::Literal(
                     Length::new(20.0).unwrap(),
                 ))),
-                standard: None,
                 thread: Some(ThreadSpec {
-                    standard: None,
-                    major_diameter: None,
-                    minor_diameter: None,
-                    pitch_diameter: None,
-                    pitch: None,
-                    hand: None,
                     length: Some(ThreadLength::Blind(Dimension::Literal(
                         PositiveLength::new(14.0).unwrap(),
                     ))),
-                    modeled: None,
+                    ..ThreadSpec::new()
                 }),
-                targets: None,
-                series: Vec::new(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..Hole::new(
+                    HolePositions::Points {
+                        points: unread(),
+                        centers: None,
+                    },
+                    HoleShape::Bore(Bore {
+                        diameter: Some(Dimension::Literal(PositiveLength::new(6.0).unwrap())),
+                        head: Some(HoleHead::Counterbore {
+                            diameter: Some(Dimension::Literal(PositiveLength::new(12.0).unwrap())),
+                            depth: Some(Dimension::Literal(PositiveLength::new(3.0).unwrap())),
+                        }),
+                        ..Bore::new()
+                    }),
+                )
             })),
             FeatureOperation::Hole(Box::new(Hole {
-                positions: HolePositions::Points {
-                    points: unread(),
-                    centers: None,
-                },
-                start: None,
-                direction: None,
-                shape: HoleShape::Bore(Bore {
-                    diameter: None,
-                    head: Some(HoleHead::Countersink(Cone {
-                        diameter: Some(Dimension::Literal(PositiveLength::new(10.0).unwrap())),
-                        depth: None,
-                        angle: Some(Dimension::Literal(InteriorAngle::new(1.5).unwrap())),
-                    })),
-                    taper: None,
-                    bottom: None,
-                    near_chamfer: None,
-                    neck_chamfer: None,
-                    far_chamfer: None,
-                }),
                 extent: Some(Limit::ThroughAll),
-                standard: None,
-                thread: None,
-                targets: None,
-                series: Vec::new(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..Hole::new(
+                    HolePositions::Points {
+                        points: unread(),
+                        centers: None,
+                    },
+                    HoleShape::Bore(Bore {
+                        head: Some(HoleHead::Countersink(Cone {
+                            diameter: Some(Dimension::Literal(PositiveLength::new(10.0).unwrap())),
+                            angle: Some(Dimension::Literal(InteriorAngle::new(1.5).unwrap())),
+                            ..Cone::new()
+                        })),
+                        ..Bore::new()
+                    }),
+                )
             })),
             FeatureOperation::Chamfer(Box::new(Chamfer {
                 sets: vec![ChamferSet {
-                    edges: unread(),
                     size: Some(ChamferSize::Distances {
                         first: Some(Dimension::Literal(PositiveLength::new(1.0).unwrap())),
                         second: Some(Dimension::Literal(PositiveLength::new(2.0).unwrap())),
                     }),
-                    reference: None,
-                    flip: None,
-                    measure: None,
+                    ..ChamferSet::new(unread())
                 }],
-                controls: BlendControls::default(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..Chamfer::new(BlendControls::default())
             })),
             FeatureOperation::Chamfer(Box::new(Chamfer {
                 sets: vec![ChamferSet {
-                    edges: unread(),
                     size: Some(ChamferSize::DistanceAngle {
                         distance: None,
                         angle: Some(Dimension::Literal(InteriorAngle::new(0.8).unwrap())),
                     }),
-                    reference: None,
-                    flip: None,
-                    measure: None,
+                    ..ChamferSet::new(unread())
                 }],
-                controls: BlendControls::default(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..Chamfer::new(BlendControls::default())
             })),
             FeatureOperation::Shell(Box::new(ShellFeature {
-                bodies: None,
-                removed: unread(),
                 thickness: Some(Thickness::OneSide {
                     value: Some(Dimension::Literal(PositiveLength::new(2.5).unwrap())),
                     side: None,
                 }),
-                faces: Vec::new(),
-                join: None,
-                face_meeting: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..ShellFeature::new(unread())
             })),
-            FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                kind: SheetMetalKind::ContourFlange {
+            FeatureOperation::SheetMetal(Box::new(SheetMetal::new(
+                SheetMetalKind::ContourFlange {
                     profile: unread(),
                     edges: None,
                     width: None,
@@ -1195,18 +1155,15 @@ mod tests {
                     }),
                     bend: BendSpec {
                         radius: Some(Dimension::Literal(NonNegativeLength::new(1.5).unwrap())),
-                        radius_side: None,
-                        relief: None,
+                        ..BendSpec::new()
                     },
                     vertex_bends: Vec::new(),
                     rule: None,
                 },
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
-            FeatureOperation::TransformBodies(Box::new(TransformBodies {
-                bodies: unread(),
-                transformation: Transformation {
+            ))),
+            FeatureOperation::TransformBodies(Box::new(TransformBodies::new(
+                unread(),
+                Transformation {
                     steps: vec![TransformStep::Scale {
                         center: None,
                         factors: Some(ScaleFactors::PerAxis {
@@ -1218,54 +1175,39 @@ mod tests {
                             frame: None,
                         }),
                     }],
-                    resolved: None,
+                    ..Transformation::new()
                 },
-                mode: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
-            FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-                section: HelicalSection::Profile(unread()),
-                helix: Helix {
-                    placement: cadmpeg_ir::design::construction::Construction::default(),
-                    start: None,
-                    shape: HelixShape::Helix {
+            ))),
+            FeatureOperation::HelicalSweep(Box::new(HelicalSweep::new(
+                HelicalSection::Profile(unread()),
+                Helix::new(
+                    cadmpeg_ir::design::construction::Construction::default(),
+                    HelixShape::Helix {
                         law: Some(HelixLaw::PitchHeight {
                             pitch: Some(Dimension::Literal(PositiveLength::new(4.5).unwrap())),
                             height: Some(Dimension::Literal(PositiveLength::new(18.0).unwrap())),
                         }),
                         taper: None,
                     },
-                    hand: None,
-                },
-                output: solid_out(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
-            FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                kind: SheetMetalKind::Wall {
-                    profile: unread(),
-                    thickness: Some(Dimension::Literal(PositiveLength::new(1.9).unwrap())),
-                    side: None,
-                    rule: None,
-                },
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
-            FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                kind: SheetMetalKind::Bend {
-                    line: unread(),
-                    angle: Some(Dimension::Literal(Angle::new(1.5).unwrap())),
-                    radius: Some(Dimension::Literal(NonNegativeLength::new(1.0).unwrap())),
-                    radius_side: None,
-                    flat_length: None,
-                    zone: None,
-                    line_face: None,
-                    fixed_side: None,
-                },
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
+                ),
+                solid_out(),
+            ))),
+            FeatureOperation::SheetMetal(Box::new(SheetMetal::new(SheetMetalKind::Wall {
+                profile: unread(),
+                thickness: Some(Dimension::Literal(PositiveLength::new(1.9).unwrap())),
+                side: None,
+                rule: None,
+            }))),
+            FeatureOperation::SheetMetal(Box::new(SheetMetal::new(SheetMetalKind::Bend {
+                line: unread(),
+                angle: Some(Dimension::Literal(Angle::new(1.5).unwrap())),
+                radius: Some(Dimension::Literal(NonNegativeLength::new(1.0).unwrap())),
+                radius_side: None,
+                flat_length: None,
+                zone: None,
+                line_face: None,
+                fixed_side: None,
+            }))),
         ];
 
         bind_slot(&mut ops[0], &by_oid, FeatureInput::ExtrudeDepth, 1, 0);
@@ -1332,24 +1274,12 @@ mod tests {
         ));
         let mut members = Vec::new();
         for (idx, operation) in ops.into_iter().enumerate() {
-            let fid = crate::features::feature_id(u32::try_from(idx + 100).unwrap());
-            members.push(Member::Feature(fid.clone()));
-            ir.design.features.push(Feature {
-                id: fid,
-                name: None,
-                suppressed: None,
-                definition: FeatureDefinition {
-                    operation,
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
+            let object = u32::try_from(idx + 100).unwrap();
+            let fid = crate::feature_list::feature_id(object);
+            members.push(Member::Feature(fid));
+            ir.design
+                .features
+                .push(crate::test_support::feature_of(object, operation));
         }
         ir.design.containers.push(Container::Ordered {
             id: container_id.clone(),
@@ -1360,18 +1290,9 @@ mod tests {
             rollback: None,
             placement: None,
         });
-        ir.design.scopes.push(DesignScope {
-            definition: def,
-            roots: vec![container_id],
-            active_configuration: None,
-            active_arrangements: std::collections::BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: std::collections::BTreeSet::new(),
-            unstated: None,
-        });
+        ir.scope_entry(&def).roots.push(container_id);
 
-        let mut editor = ir.edit(&Strictness::default()).unwrap();
+        let mut editor = cadmpeg_check::edit::Editor::new(&mut ir, &Strictness::default()).unwrap();
         for &(oid, _, _, unit, _, updated) in specs {
             editor
                 .set_dimension(
@@ -1677,30 +1598,26 @@ mod tests {
 
     #[test]
     fn zero_helix_pitch_parameter_is_skipped_without_mismatch() {
-        let mut op = FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-            section: HelicalSection::Profile(unread()),
-            helix: Helix {
-                placement: cadmpeg_ir::design::construction::Construction::default(),
-                start: None,
-                shape: HelixShape::Helix {
+        let mut op = FeatureOperation::HelicalSweep(Box::new(HelicalSweep::new(
+            HelicalSection::Profile(unread()),
+            Helix::new(
+                cadmpeg_ir::design::construction::Construction::default(),
+                HelixShape::Helix {
                     law: Some(HelixLaw::PitchHeight {
                         pitch: Some(Dimension::Literal(PositiveLength::new(40.0).unwrap())),
                         height: Some(Dimension::Literal(PositiveLength::new(200.0).unwrap())),
                     }),
                     taper: None,
                 },
-                hand: None,
-            },
-            output: solid_out(),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }));
+            ),
+            solid_out(),
+        )));
         let mut by_oid = BTreeMap::new();
         by_oid.insert(
             99,
             BoundParam {
                 id: parameter_id(99),
-                quantity: Some(Quantity::LENGTH),
+                kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
                 value: Some(0.0),
             },
         );

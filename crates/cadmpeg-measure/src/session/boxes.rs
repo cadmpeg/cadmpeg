@@ -6,28 +6,20 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
-use super::{faces_by_inverted_boundary, MeasureSession};
+use super::{faces_by_inverted_boundary, placement_in, MeasureSession};
 use crate::body::BodyInput;
-use crate::canonical::placement::Placement;
+use crate::boundary::EdgeGeometry;
 use crate::context::{Eval, Work};
-use crate::edges::{measure_edge, EdgeGeometry};
-use crate::face::{FaceInput, FaceResult};
-use crate::failure::Outcome;
+use crate::edges::measure_edge;
+use crate::face::{FaceInput, FaceNeeds, FaceResult};
 use crate::report::BodyBox;
-use crate::witness::WitnessInput;
 
 impl<'ir> MeasureSession<'_, 'ir> {
-    /// The boxes of every body, in body arena order, under one pass
-    /// allowance. A session refusal of `ctx` ends the call.
     pub(super) fn boxes(&self, ctx: &DecodeContext<'_>) -> Result<Vec<BodyBox>, ResourceLimit> {
         let geometry = &self.input.ir.geometry;
         let pass = self.pass("measurement box allowance")?;
         let placements = self.body_placements()?;
-        let placement_of = |body: Option<&str>| -> Outcome<Placement> {
-            body.and_then(|body| placements.get(body))
-                .cloned()
-                .unwrap_or(Ok(Placement::identity()))
-        };
+        let placement_of = |body: Option<&str>| placement_in(&placements, body);
 
         let mut needed_faces: BTreeSet<&'ir str> = BTreeSet::new();
         let mut needed_edges: BTreeSet<&'ir str> = BTreeSet::new();
@@ -36,17 +28,8 @@ impl<'ir> MeasureSession<'_, 'ir> {
             needed_edges.extend(self.owners.body_edges(body.id.as_str()));
         }
         for face in &needed_faces {
-            let Some(face) = self.owners.face(face) else {
-                continue;
-            };
-            for loop_id in face.loops.stated() {
-                if let Some(face_loop) = self.owners.loop_(loop_id.as_str()) {
-                    for coedge in face_loop.coedges() {
-                        if let Some(coedge) = self.owners.coedge(coedge.as_str()) {
-                            needed_edges.insert(coedge.edge.as_str());
-                        }
-                    }
-                }
+            if let Some(face) = self.owners.face(face) {
+                needed_edges.extend(self.owners.face_edges(face));
             }
         }
 
@@ -91,24 +74,9 @@ impl<'ir> MeasureSession<'_, 'ir> {
                 placement: placement_of(body),
                 flux_origin: None,
             };
-            faces.insert(face_id, input.measure(&eval, face)?);
+            faces.insert(face_id, input.measure(&eval, face, FaceNeeds::Report)?);
         }
-        let witness_slice = pass.face_slice();
-        WitnessInput {
-            owners: &self.owners,
-            edges: &edges,
-            pass: &pass,
-            eval: Eval {
-                ctx,
-                index: &self.owners.index,
-                work: &witness_slice,
-            },
-            placements: &placements,
-        }
-        .run(&mut faces)?;
-        if let Some(limit) = ctx.resource_refusal() {
-            return Err(limit);
-        }
+        self.run_witnesses(ctx, &pass, &edges, &placements, &mut faces)?;
 
         let empty_origins = fast_map();
         let bodies = BodyInput {

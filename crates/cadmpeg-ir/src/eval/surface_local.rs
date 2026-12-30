@@ -16,11 +16,9 @@ use super::{
 };
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
 use crate::math::Point3;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{FiniteReal, NonZeroReal};
-use crate::units::{FinitePoint3, FiniteVector3};
 
-/// A fast point needs only its mapped parameters to evaluate partials.
-/// Keep the homogeneous sum and bases only when the exact path formed them.
 pub(super) struct NurbsSurfaceLocal<'a> {
     pub(super) surface: &'a NurbsSurface,
     parameters: [f64; 2],
@@ -31,8 +29,6 @@ pub(super) struct NurbsSurfaceLocal<'a> {
 
 enum LocalBase {
     Exact(Box<ExactLocal>),
-    /// The first exact derivative reconstructs the paid base. The second
-    /// derivative reads the same spans, bases and homogeneous sum.
     Fast(OnceCell<Box<ExactLocal>>),
 }
 
@@ -44,17 +40,12 @@ struct ExactLocal {
     point: [FiniteReal; 3],
 }
 
-/// The derivative bases, homogeneous sums and finite lanes of the first
-/// partials at a NURBS surface point.
 pub(super) struct NurbsSurfaceFirstPartials {
     bases: [decode::SupportValues<f64>; 2],
     sums: [Homogeneous; 2],
     pub(super) lanes: [[FiniteReal; 3]; 2],
 }
 
-/// The homogeneous sum of a NURBS surface's poles local to `spans`, blended
-/// by `u_values` along `u` and `v_values` along `v`. A missing pole and a
-/// value that is not finite leave no sum.
 fn nurbs_local_sum(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
@@ -80,9 +71,6 @@ fn nurbs_local_sum(
     ))?
 }
 
-/// The terms of [`nurbs_local_sum`] in `u`-major order: each blend pair with
-/// its pole's weight and position. Its size hint is that of a row-by-row
-/// traversal, so the sum charges its work at the same terms.
 #[derive(Clone)]
 pub(super) struct LocalPoleTerms<'a> {
     pub(super) surface: &'a NurbsSurface,
@@ -98,7 +86,6 @@ impl Iterator for LocalPoleTerms<'_> {
         let [i, j] = self.at;
         let u_value = *self.values[0].get(i)?;
         let Some(&v_value) = self.values[1].get(j) else {
-            // An empty `v` window yields no term in any row.
             self.at = [self.values[0].len(), 0];
             return None;
         };
@@ -123,7 +110,6 @@ impl Iterator for LocalPoleTerms<'_> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         let [rows, columns] = [self.values[0].len(), self.values[1].len()];
         let [i, j] = self.at;
-        // A row is drawn when its first term is; `at` names the next term.
         let drawn = if j == 0 { i } else { i + 1 };
         let in_row = if j == 0 { 0 } else { columns - j };
         if drawn < rows {
@@ -153,10 +139,6 @@ impl NurbsSurfaceLocal<'_> {
         }
     }
 
-    /// The first partials, or why they have none. At the finite point over
-    /// finite knots, a derivative basis that is absent, a sum that is absent
-    /// and a projection that is absent or overflows each left the finite
-    /// range.
     pub(super) fn first(
         &self,
         scratch: &decode::Scratch<'_, '_>,
@@ -197,8 +179,6 @@ impl NurbsSurfaceLocal<'_> {
         })())
     }
 
-    /// The second partials over `first`, or why they have none, in the terms
-    /// of [`Self::first`].
     pub(super) fn second(
         &self,
         scratch: &decode::Scratch<'_, '_>,
@@ -277,37 +257,111 @@ pub(super) fn nurbs_surface_point_only(
     surface: &NurbsSurface,
     u_at: f64,
     v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
 ) -> Result<[FiniteReal; 3], EvaluationFailure<Point3>> {
-    nurbs_surface_point_only_with_hint(scratch, surface, u_at, v_at, None).map(|(point, _)| point)
+    nurbs_surface_point_only_patched(scratch, surface, u_at, v_at, span_hint, None)
 }
 
-type PointWithSpans = ([FiniteReal; 3], Option<[usize; 2]>);
-
-/// Point-only NURBS surface evaluation reusing span hints without building
-/// `FastPointCache` or `NurbsSurfaceLocal`.
 #[inline]
-pub(super) fn nurbs_surface_point_only_with_hint(
+fn nurbs_surface_point_only_patched(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
     u_at: f64,
     v_at: f64,
-    span_hints: Option<[usize; 2]>,
-) -> Result<PointWithSpans, EvaluationFailure<Point3>> {
+    span_hint: &mut Option<[usize; 2]>,
+    patch: Option<&mut Option<fast_nurbs::LocalSpanPatch>>,
+) -> Result<[FiniteReal; 3], EvaluationFailure<Point3>> {
+    let (point, spans) = fast_or_exact(
+        scratch,
+        surface,
+        [u_at, v_at],
+        |at, charged| {
+            let lanes = fast_nurbs::surface_eval_hinted::<0, 1, 1, 1, false, false>(
+                surface, at, *span_hint, patch, charged, None,
+            )?;
+            let (point, work, spans) = (lanes.point, lanes.point_work, lanes.spans);
+            pay_at_once(scratch, work)?;
+            Some((point, spans))
+        },
+        |at| {
+            nurbs_surface_local_unsettled(scratch, surface, at)
+                .map(|local| (local.point, local.spans))
+        },
+    )?;
+    *span_hint = Some(spans);
+    Ok(point)
+}
+
+impl super::NurbsSurfaceSpanPatch<'_> {
+    /// Returns whether this patch is bound to `surface` by pointer identity.
+    #[must_use]
+    pub fn matches_surface(&self, surface: &NurbsSurface) -> bool {
+        std::ptr::eq(self.surface, surface)
+    }
+
+    /// Evaluates only the surface point at `(u_at, v_at)` while reusing this
+    /// patch across consecutive evaluations on the same span.
+    pub fn point_only<'ctx, 'arena: 'ctx>(
+        &mut self,
+        admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+        u_at: f64,
+        v_at: f64,
+        span_hint: &mut Option<[usize; 2]>,
+    ) -> Result<[FiniteReal; 3], EvaluationFailure<Point3>> {
+        decode::Scratch::evaluate(admission, |scratch| {
+            nurbs_surface_point_only_patched(
+                scratch,
+                self.surface,
+                u_at,
+                v_at,
+                span_hint,
+                Some(&mut self.patch),
+            )
+        })
+    }
+
+    /// Evaluates the point and exact rational first and second partials at
+    /// `(u_at, v_at)` while reusing this patch across consecutive evaluations
+    /// on the same span.
+    pub fn second_partials<'ctx, 'arena: 'ctx>(
+        &mut self,
+        admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+        u_at: f64,
+        v_at: f64,
+        span_hint: &mut Option<[usize; 2]>,
+    ) -> Result<super::SurfaceSecondPartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>>
+    {
+        decode::Scratch::evaluate(admission, |scratch| {
+            nurbs_surface_jet_patched(
+                scratch,
+                self.surface,
+                u_at,
+                v_at,
+                span_hint,
+                Some(&mut self.patch),
+            )?
+            .second_partials()
+        })
+    }
+}
+
+/// The value at the parameters, moved into the domain of a periodic surface:
+/// that of `fast` where fast evaluation is on and gives one that the admission
+/// pays for, and otherwise that of `exact`. `fast` also takes whether the
+/// admission counts work.
+#[inline]
+fn fast_or_exact<T>(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &NurbsSurface,
+    [u_at, v_at]: [f64; 2],
+    fast: impl FnOnce([f64; 2], bool) -> Option<T>,
+    exact: impl FnOnce([f64; 2]) -> Result<T, EvaluationFailure<Point3>>,
+) -> Result<T, EvaluationFailure<Point3>> {
     let result = nurbs_surface_parameters(surface, u_at, v_at).and_then(|at| {
-        if fast_nurbs::enabled() {
-            if let Some((point, work, spans)) = fast_nurbs::surface_point_only_hinted(
-                surface,
-                at,
-                span_hints,
-                scratch.admission.counted_work().is_some(),
-            ) {
-                if pay_at_once(scratch, work).is_some() {
-                    return Ok((point, Some(spans)));
-                }
-            }
-        }
-        nurbs_surface_local_unsettled(scratch, surface, at)
-            .map(|local| (local.point, Some(local.spans)))
+        fast_nurbs::enabled()
+            .then(|| fast(at, scratch.admission.counted_work().is_some()))
+            .flatten()
+            .map_or_else(|| exact(at), Ok)
     });
     scratch.settle(result)
 }
@@ -319,29 +373,26 @@ pub(super) fn nurbs_surface_local<'a>(
     u_at: f64,
     v_at: f64,
 ) -> Result<NurbsSurfaceLocal<'a>, EvaluationFailure<Point3>> {
-    nurbs_surface_local_with_hint(scratch, surface, u_at, v_at, None)
+    fast_or_exact(
+        scratch,
+        surface,
+        [u_at, v_at],
+        |at, charged| {
+            let lanes = fast_nurbs::surface_eval_hinted::<0, 1, 1, 2, true, false>(
+                surface, at, None, None, charged, None,
+            )?;
+            pay_at_once(scratch, lanes.point_work)?;
+            Some(fast_nurbs_local(
+                surface,
+                at,
+                lanes.point,
+                lanes.point_cache,
+            ))
+        },
+        |at| nurbs_surface_local_exact(scratch, surface, at),
+    )
 }
 
-#[inline]
-pub(super) fn nurbs_surface_local_with_hint<'a>(
-    scratch: &decode::Scratch<'_, '_>,
-    surface: &'a NurbsSurface,
-    u_at: f64,
-    v_at: f64,
-    span_hints: Option<[usize; 2]>,
-) -> Result<NurbsSurfaceLocal<'a>, EvaluationFailure<Point3>> {
-    let result =
-        nurbs_surface_parameters(surface, u_at, v_at).and_then(
-            |at| match fast_nurbs_surface_local(scratch, surface, at, span_hints) {
-                Some(local) => Ok(local),
-                None => nurbs_surface_local_exact(scratch, surface, at),
-            },
-        );
-    scratch.settle(result)
-}
-
-/// [`nurbs_surface_local`] as the exact path forms it, at parameters that
-/// [`nurbs_surface_parameters`] mapped.
 fn nurbs_surface_local_exact<'a>(
     scratch: &decode::Scratch<'_, '_>,
     surface: &'a NurbsSurface,
@@ -357,33 +408,6 @@ fn nurbs_surface_local_exact<'a>(
     })
 }
 
-/// [`nurbs_surface_local`] as [`fast_nurbs`] forms it, with its work paid at
-/// once; `None` leaves the evaluation, uncharged, to the exact path.
-fn fast_nurbs_surface_local<'a>(
-    scratch: &decode::Scratch<'_, '_>,
-    surface: &'a NurbsSurface,
-    at: [f64; 2],
-    span_hints: Option<[usize; 2]>,
-) -> Option<NurbsSurfaceLocal<'a>> {
-    if !fast_nurbs::enabled() {
-        return None;
-    }
-    let lanes = fast_nurbs::surface_point_lanes_hinted(
-        surface,
-        at,
-        span_hints,
-        scratch.admission.counted_work().is_some(),
-    )?;
-    pay_at_once(scratch, lanes.point_work)?;
-    Some(fast_nurbs_local(
-        surface,
-        at,
-        lanes.point,
-        lanes.point_cache,
-    ))
-}
-
-/// A scratch that charges nothing, for work that a fast evaluation has paid.
 fn unpaid_scratch() -> decode::Scratch<'static, 'static> {
     decode::Scratch::new(admission::EvaluationAdmission::Standard)
 }
@@ -403,8 +427,6 @@ fn fast_nurbs_local(
     }
 }
 
-/// The parameters of a NURBS surface evaluation, mapped into a periodic
-/// direction's domain.
 pub(super) fn nurbs_surface_parameters(
     surface: &NurbsSurface,
     u_at: f64,
@@ -467,8 +489,6 @@ fn nurbs_surface_local_unsettled(
         ))
         .flatten()
         .ok_or(no_value)?;
-    // At a finite parameter over finite knots, the basis is absent or not
-    // finite only where one of its terms left the finite range.
     let u_basis = basis::bspline_basis(scratch, surface.u_knots(), u_degree, u_span, u_at)
         .ok_or(unreached)?;
     let v_basis = basis::bspline_basis(scratch, surface.v_knots(), v_degree, v_span, v_at)
@@ -493,130 +513,97 @@ fn nurbs_surface_local_unsettled(
     })
 }
 
-/// A NURBS surface's point and first partials at `(u, v)`, the partials with
-/// their own outcome, or why the point has none.
+/// The point and the first partials, reusing `patch` between evaluations on
+/// one span.
 pub(super) fn nurbs_surface_first_order(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
     u_at: f64,
     v_at: f64,
-) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
-    let mut span_hint = None;
-    nurbs_surface_first_order_with_hint(scratch, surface, u_at, v_at, &mut span_hint)
-}
-
-/// [`nurbs_surface_first_order`] reusing and updating a caller-supplied span
-/// hint for [`fast_nurbs`].
-pub(super) fn nurbs_surface_first_order_with_hint(
-    scratch: &decode::Scratch<'_, '_>,
-    surface: &NurbsSurface,
-    u_at: f64,
-    v_at: f64,
     span_hint: &mut Option<[usize; 2]>,
+    patch: Option<&mut Option<fast_nurbs::LocalSpanPatch>>,
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
     scratch
         .admission
         .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
-    let result = nurbs_surface_parameters(surface, u_at, v_at).and_then(|at| {
-        if fast_nurbs::enabled() {
-            let charged = scratch.admission.counted_work().is_some();
-            if let Some(lanes) =
-                fast_nurbs::surface_first_lanes_hinted(surface, at, *span_hint, charged)
-            {
-                *span_hint = Some(lanes.spans);
-                let point = finite_point(lanes.point);
-                if let Some((first, work)) = lanes.first {
-                    if pay_at_once(scratch, lanes.point_work + work).is_some() {
-                        return Ok(SurfaceFirstOrder {
-                            point,
-                            first: Ok(first.map(finite_vector)),
-                        });
-                    }
-                }
-                if pay_at_once(scratch, lanes.point_work).is_some() {
-                    return Ok(
-                        fast_nurbs_local(surface, at, lanes.point, None).first_order_exact(scratch)
-                    );
+    fast_or_exact(
+        scratch,
+        surface,
+        [u_at, v_at],
+        |at, charged| {
+            let lanes = fast_nurbs::surface_eval_hinted::<1, 3, 2, 2, false, false>(
+                surface, at, *span_hint, patch, charged, None,
+            )?;
+            *span_hint = Some(lanes.spans);
+            if let Some((first, work)) = lanes.first {
+                if pay_at_once(scratch, lanes.point_work + work).is_some() {
+                    return Some(SurfaceFirstOrder {
+                        point: finite_point(lanes.point),
+                        first: Ok(first.map(finite_vector)),
+                    });
                 }
             }
-        }
-        nurbs_surface_local_exact(scratch, surface, at).map(|local| local.first_order(scratch))
-    });
-    scratch.settle(result)
+            pay_at_once(scratch, lanes.point_work)?;
+            Some(fast_nurbs_local(surface, at, lanes.point, None).first_order_exact(scratch))
+        },
+        |at| {
+            nurbs_surface_local_exact(scratch, surface, at).map(|local| local.first_order(scratch))
+        },
+    )
 }
 
 /// A NURBS surface's point, first partials (with full `2^-40` fast acceptance
 /// or exact fallback), and optional approximate binary64 second partials for
-/// Newton Hessian formation without calling [`exact_second_with_bases`].
-pub(super) fn nurbs_surface_foot_jet_with_hint(
+/// Newton Hessian formation without calling [`exact_second_with_bases`],
+/// reusing `patch` between evaluations on one span.
+pub(super) fn nurbs_surface_foot_jet(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
     u_at: f64,
     v_at: f64,
     span_hint: &mut Option<[usize; 2]>,
+    patch: Option<&mut Option<fast_nurbs::LocalSpanPatch>>,
 ) -> Result<super::SurfaceFootJet<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     scratch
         .admission
         .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
-    let result = nurbs_surface_parameters(surface, u_at, v_at).and_then(|at| {
-        if fast_nurbs::enabled() {
-            let charged = scratch.admission.counted_work().is_some();
-            if let Some(lanes) =
-                fast_nurbs::surface_foot_jet_lanes_hinted(surface, at, *span_hint, charged)
-            {
-                *span_hint = Some(lanes.spans);
-                let point = finite_point(lanes.point);
-                if let Some((first, first_work)) = lanes.first {
-                    if let Some((second, second_work)) = lanes.second {
-                        if pay_at_once(scratch, lanes.point_work + first_work + second_work)
-                            .is_some()
-                        {
-                            let [du, dv] = first.map(finite_vector);
-                            return Ok(super::SurfaceFootJet {
-                                point,
-                                du,
-                                dv,
-                                second: Some(second.map(finite_vector)),
-                            });
-                        }
-                    } else if pay_at_once(scratch, lanes.point_work + first_work).is_some() {
-                        let [du, dv] = first.map(finite_vector);
-                        return Ok(super::SurfaceFootJet {
-                            point,
-                            du,
-                            dv,
-                            second: None,
-                        });
-                    }
-                }
-                if pay_at_once(scratch, lanes.point_work).is_some() {
-                    let order =
-                        fast_nurbs_local(surface, at, lanes.point, None).first_order_exact(scratch);
-                    let partials = order.partials()?;
-                    return Ok(super::SurfaceFootJet {
-                        point: partials.point,
-                        du: partials.du,
-                        dv: partials.dv,
-                        second: None,
-                    });
+    let (order, second) = fast_or_exact(
+        scratch,
+        surface,
+        [u_at, v_at],
+        |at, charged| {
+            let lanes = fast_nurbs::surface_eval_hinted::<2, 6, 3, 3, false, true>(
+                surface, at, *span_hint, patch, charged, None,
+            )?;
+            *span_hint = Some(lanes.spans);
+            if let Some((first, first_work)) = lanes.first {
+                let second_work = lanes.second.as_ref().map_or(0, |(_, work)| *work);
+                if pay_at_once(scratch, lanes.point_work + first_work + second_work).is_some() {
+                    let order = SurfaceFirstOrder {
+                        point: finite_point(lanes.point),
+                        first: Ok(first.map(finite_vector)),
+                    };
+                    let second = lanes.second.map(|(second, _)| second.map(finite_vector));
+                    return Some((order, second));
                 }
             }
-        }
-        let partials = nurbs_surface_local_exact(scratch, surface, at)?
-            .first_order(scratch)
-            .partials()?;
-        Ok(super::SurfaceFootJet {
-            point: partials.point,
-            du: partials.du,
-            dv: partials.dv,
-            second: None,
-        })
-    });
-    scratch.settle(result)
+            pay_at_once(scratch, lanes.point_work)?;
+            let local = fast_nurbs_local(surface, at, lanes.point, None);
+            Some((local.first_order_exact(scratch), None))
+        },
+        |at| {
+            nurbs_surface_local_exact(scratch, surface, at)
+                .map(|local| (local.first_order(scratch), None))
+        },
+    )?;
+    let partials = order.partials()?;
+    Ok(super::SurfaceFootJet {
+        second,
+        ..super::SurfaceFootJet::new(partials.point, partials.du, partials.dv)
+    })
 }
 
 impl NurbsSurfaceLocal<'_> {
-    /// The point with its first partials.
     pub(super) fn first_order(&self, scratch: &decode::Scratch<'_, '_>) -> SurfaceFirstOrder {
         match self.fast_first(scratch) {
             Some(first) => SurfaceFirstOrder {
@@ -627,8 +614,6 @@ impl NurbsSurfaceLocal<'_> {
         }
     }
 
-    /// The first partials as [`fast_nurbs`] forms them at a point it formed,
-    /// with their work paid at once; `None` charges nothing.
     fn fast_first(&self, scratch: &decode::Scratch<'_, '_>) -> Option<[[FiniteReal; 3]; 2]> {
         if matches!(self.base, LocalBase::Exact(_)) || !fast_nurbs::enabled() {
             return None;
@@ -637,14 +622,21 @@ impl NurbsSurfaceLocal<'_> {
         let (first, work) = match &self.point_cache {
             Some(cache) => fast_nurbs::surface_first_from_cached(self.surface, cache, charged)?,
             None => {
-                fast_nurbs::surface_first_lanes(self.surface, self.parameters, charged)?.first?
+                fast_nurbs::surface_eval_hinted::<1, 3, 2, 2, false, false>(
+                    self.surface,
+                    self.parameters,
+                    None,
+                    None,
+                    charged,
+                    None,
+                )?
+                .first?
             }
         };
         pay_at_once(scratch, work)?;
         Some(first)
     }
 
-    /// [`Self::first_order`] with the partials the exact path forms.
     fn first_order_exact(&self, scratch: &decode::Scratch<'_, '_>) -> SurfaceFirstOrder {
         SurfaceFirstOrder {
             point: finite_point(self.point),
@@ -655,54 +647,53 @@ impl NurbsSurfaceLocal<'_> {
     }
 }
 
-/// A NURBS surface's point with its first and second partials at `(u, v)`,
-/// each order with its own outcome, or why the point has none.
 pub(super) fn nurbs_surface_jet(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
     u_at: f64,
     v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
 ) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
-    let mut span_hint = None;
-    nurbs_surface_jet_with_hint(scratch, surface, u_at, v_at, &mut span_hint)
+    nurbs_surface_jet_patched(scratch, surface, u_at, v_at, span_hint, None)
 }
 
-/// [`nurbs_surface_jet`] with a reusable span hint for [`fast_nurbs`].
-pub(super) fn nurbs_surface_jet_with_hint(
+fn nurbs_surface_jet_patched(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
     u_at: f64,
     v_at: f64,
     span_hint: &mut Option<[usize; 2]>,
+    patch: Option<&mut Option<fast_nurbs::LocalSpanPatch>>,
 ) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
     scratch
         .admission
         .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
-    let result = nurbs_surface_parameters(surface, u_at, v_at).and_then(|at| {
-        if let Some(jet) = fast_nurbs_surface_jet(scratch, surface, at, span_hint) {
-            return Ok(jet);
-        }
-        nurbs_surface_local_exact(scratch, surface, at).map(|local| local.jet_exact(scratch))
-    });
-    scratch.settle(result)
+    fast_or_exact(
+        scratch,
+        surface,
+        [u_at, v_at],
+        |at, charged| fast_nurbs_surface_jet(scratch, surface, at, span_hint, patch, charged),
+        |at| nurbs_surface_local_exact(scratch, surface, at).map(|local| local.jet_exact(scratch)),
+    )
 }
 
-/// [`nurbs_surface_jet`] as [`fast_nurbs`] forms it, each order it accepts
-/// with its work paid at once; `None` leaves the evaluation, uncharged, to
-/// the exact path.
 fn fast_nurbs_surface_jet(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
     at: [f64; 2],
     span_hint: &mut Option<[usize; 2]>,
+    patch: Option<&mut Option<fast_nurbs::LocalSpanPatch>>,
+    charged: bool,
 ) -> Option<SurfaceJet> {
-    if !fast_nurbs::enabled() {
-        return None;
-    }
-    let charged = scratch.admission.counted_work().is_some();
     let mut basis_pair = None;
-    let lanes =
-        fast_nurbs::surface_jet_lanes_hinted(surface, at, *span_hint, charged, &mut basis_pair)?;
+    let lanes = fast_nurbs::surface_eval_hinted::<2, 6, 3, 3, false, false>(
+        surface,
+        at,
+        *span_hint,
+        patch,
+        charged,
+        Some(&mut basis_pair),
+    )?;
     *span_hint = Some(lanes.spans);
     let point = finite_point(lanes.point);
     if let (Some((first, first_work)), Some((second, second_work))) = (lanes.first, lanes.second) {
@@ -717,8 +708,6 @@ fn fast_nurbs_surface_jet(
     let local = fast_nurbs_local(surface, at, lanes.point, None);
     if let Some((first, first_work)) = lanes.first {
         if pay_at_once(scratch, lanes.point_work + first_work).is_some() {
-            // The second partials correct the exact path's first partials,
-            // whose work the fast partials have paid.
             let second = basis_pair
                 .as_ref()
                 .and_then(|bases| exact_second_with_bases(scratch, surface, bases))
@@ -739,8 +728,6 @@ fn fast_nurbs_surface_jet(
 }
 
 impl NurbsSurfaceLocal<'_> {
-    /// The point with its first and second partials as the exact path forms
-    /// them.
     fn jet_exact(&self, scratch: &decode::Scratch<'_, '_>) -> SurfaceJet {
         let first = self.first(scratch);
         let second = first
@@ -755,9 +742,6 @@ impl NurbsSurfaceLocal<'_> {
     }
 }
 
-/// Exact second partials computed directly from the already-validated
-/// `AxisBasis` values, slopes, and curvatures when `S=6` second partials
-/// reject and `charges_each_step()` is inactive.
 pub(super) fn exact_second_with_bases(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
@@ -772,12 +756,12 @@ pub(super) fn exact_second_with_bases(
     }
     let [u_deg, v_deg] = bases.degrees();
     let spans = bases.spans();
-    let u_values = bases.u_level(0);
-    let u_slopes = bases.u_level(1);
-    let u_curvatures = bases.u_level(2);
-    let v_values = bases.v_level(0);
-    let v_slopes = bases.v_level(1);
-    let v_curvatures = bases.v_level(2);
+    let u_values = bases.level(0, 0);
+    let u_slopes = bases.level(0, 1);
+    let u_curvatures = bases.level(0, 2);
+    let v_values = bases.level(1, 0);
+    let v_slopes = bases.level(1, 1);
+    let v_curvatures = bases.level(1, 2);
     if u_values.is_empty()
         || v_values.is_empty()
         || !u_values
@@ -795,6 +779,8 @@ pub(super) fn exact_second_with_bases(
     let rows = first[0]..first[0].checked_add(u_values.len())?;
     let columns = first[1]..first[1].checked_add(v_values.len())?;
 
+    let u_levels = [u_values, u_slopes, u_curvatures];
+    let v_levels = [v_values, v_slopes, v_curvatures];
     let (base, point, u, v, du, dv, uu, uv, vv) = match surface.pole_grid() {
         NurbsPoleGrid::Polynomial { rows: grid } => {
             let rows_slice = grid.get(rows)?;
@@ -805,42 +791,27 @@ pub(super) fn exact_second_with_bases(
                 return None;
             }
             let base_w = polynomial_weight_only(u_values, v_values)?;
-            let need_uu_poles = u_deg >= 2;
-            let need_uv_poles = u_deg >= 1 && v_deg >= 1;
-            let need_vv_poles = v_deg >= 2;
-            let mut uu_pass = LanePass::default();
-            let mut uv_pass = LanePass::default();
-            let mut vv_pass = LanePass::default();
-            if need_uu_poles || need_uv_poles || need_vv_poles {
-                for (i, row) in rows_slice.iter().enumerate() {
-                    let (u_val, u_slp, u_crv) = (u_values[i], u_slopes[i], u_curvatures[i]);
-                    if u_val == 0.0 && u_slp == 0.0 && u_crv == 0.0 {
-                        continue;
-                    }
-                    let row = &row[columns.clone()];
-                    for (j, &point) in row.iter().enumerate() {
-                        let (v_val, v_slp, v_crv) = (v_values[j], v_slopes[j], v_curvatures[j]);
-                        if need_uu_poles && u_crv != 0.0 && v_val != 0.0 {
-                            uu_pass.add_polynomial(u_crv, v_val, point);
-                        }
-                        if need_uv_poles && u_slp != 0.0 && v_slp != 0.0 {
-                            uv_pass.add_polynomial(u_slp, v_slp, point);
-                        }
-                        if need_vv_poles && u_val != 0.0 && v_crv != 0.0 {
-                            vv_pass.add_polynomial(u_val, v_crv, point);
-                        }
-                    }
-                }
-            }
-            let uu_done = need_uu_poles.then(|| uu_pass.finish_lanes());
-            let uv_done = need_uv_poles.then(|| uv_pass.finish_lanes());
-            let vv_done = need_vv_poles.then(|| vv_pass.finish_lanes());
-            let uu_replays = uu_done.as_ref().map_or(0, |(_, r)| *r);
-            let uv_replays = uv_done.as_ref().map_or(0, |(_, r)| *r);
-            let vv_replays = vv_done.as_ref().map_or(0, |(_, r)| *r);
+            let need = [u_deg >= 2, u_deg >= 1 && v_deg >= 1, v_deg >= 2];
+            let (uu_pass, uv_pass, vv_pass) = accumulate_second(
+                rows_slice,
+                &columns,
+                u_levels,
+                v_levels,
+                need,
+                |pass, u, v, &point| {
+                    pass.add_term([u, v], point, true);
+                },
+            );
+            let uu_done = need[0].then(|| uu_pass.finish_lanes());
+            let uv_done = need[1].then(|| uv_pass.finish_lanes());
+            let vv_done = need[2].then(|| vv_pass.finish_lanes());
+            let replays = [&uu_done, &uv_done, &vv_done]
+                .into_iter()
+                .map(|d| d.as_ref().map_or(0, |(_, r)| *r))
+                .sum::<usize>();
             let sum_work = if charged {
                 let n = u_values.len().checked_mul(v_values.len())?;
-                (15_usize + uu_replays + uv_replays + vv_replays).checked_mul(n)?
+                15_usize.checked_add(replays)?.checked_mul(n)?
             } else {
                 0
             };
@@ -848,36 +819,15 @@ pub(super) fn exact_second_with_bases(
             if !scratch.can_pay(needed_work) {
                 return None;
             }
-            let uu = match uu_done {
-                Some((uu_lanes, _)) => uu_pass.settle_polynomial(
-                    uu_lanes,
-                    rows_slice,
-                    columns.clone(),
-                    u_curvatures,
-                    v_values,
-                ),
+            let settle = |pass: &LanePass, done: Option<_>, u: &[f64], v: &[f64]| match done {
+                Some((lanes, _)) => {
+                    pass.settle_grid_polynomial(lanes, rows_slice, columns.clone(), u, v)
+                }
                 None => Homogeneous::zero(),
             };
-            let uv = match uv_done {
-                Some((uv_lanes, _)) => uv_pass.settle_polynomial(
-                    uv_lanes,
-                    rows_slice,
-                    columns.clone(),
-                    u_slopes,
-                    v_slopes,
-                ),
-                None => Homogeneous::zero(),
-            };
-            let vv = match vv_done {
-                Some((vv_lanes, _)) => vv_pass.settle_polynomial(
-                    vv_lanes,
-                    rows_slice,
-                    columns.clone(),
-                    u_values,
-                    v_curvatures,
-                ),
-                None => Homogeneous::zero(),
-            };
+            let uu = settle(&uu_pass, uu_done, u_curvatures, v_values);
+            let uv = settle(&uv_pass, uv_done, u_slopes, v_slopes);
+            let vv = settle(&vv_pass, vv_done, u_values, v_curvatures);
 
             let u_w = (u_deg >= 1)
                 .then(|| polynomial_weight_only(u_slopes, v_values))
@@ -888,30 +838,19 @@ pub(super) fn exact_second_with_bases(
             let need_first = u_w.is_some() || v_w.is_some();
             let need_point = uu.has_weight() || uv.has_weight() || vv.has_weight() || need_first;
             let (base, point, u, v, du, dv) = if need_first {
-                let mut base_pass = LanePass::default();
-                let mut u_pass = LanePass::default();
-                let mut v_pass = LanePass::default();
-                for (i, row) in rows_slice.iter().enumerate() {
-                    let (u_val, u_slp) = (u_values[i], u_slopes[i]);
-                    if u_val == 0.0 && u_slp == 0.0 {
-                        continue;
-                    }
-                    let row = &row[columns.clone()];
-                    for (j, &point) in row.iter().enumerate() {
-                        let (v_val, v_slp) = (v_values[j], v_slopes[j]);
-                        if u_val != 0.0 && v_val != 0.0 {
-                            base_pass.add_polynomial(u_val, v_val, point);
-                        }
-                        if u_slp != 0.0 && v_val != 0.0 {
-                            u_pass.add_polynomial(u_slp, v_val, point);
-                        }
-                        if u_val != 0.0 && v_slp != 0.0 {
-                            v_pass.add_polynomial(u_val, v_slp, point);
-                        }
-                    }
-                }
+                let (base_pass, u_pass, v_pass) = accumulate_first(
+                    rows_slice,
+                    &columns,
+                    u_values,
+                    u_slopes,
+                    v_values,
+                    v_slopes,
+                    |pass, u, v, &point| {
+                        pass.add_term([u, v], point, true);
+                    },
+                );
                 let (base_lanes, _) = base_pass.finish_lanes();
-                let base = base_pass.settle_polynomial(
+                let base = base_pass.settle_grid_polynomial(
                     base_lanes,
                     rows_slice,
                     columns.clone(),
@@ -921,14 +860,15 @@ pub(super) fn exact_second_with_bases(
                 let point = finite_lanes(base.project(base, &[])?).ok()?;
                 let (u_lanes, _) = u_pass.finish_lanes();
                 let (v_lanes, _) = v_pass.finish_lanes();
-                let u = u_pass.settle_polynomial(
+                let u = u_pass.settle_grid_polynomial(
                     u_lanes,
                     rows_slice,
                     columns.clone(),
                     u_slopes,
                     v_values,
                 );
-                let v = v_pass.settle_polynomial(v_lanes, rows_slice, columns, u_values, v_slopes);
+                let v =
+                    v_pass.settle_grid_polynomial(v_lanes, rows_slice, columns, u_values, v_slopes);
                 let du = finite_lanes(u.project(base, &[(u, point)])?).ok()?;
                 let dv = finite_lanes(v.project(base, &[(v, point)])?).ok()?;
                 (base, point, u, v, du, dv)
@@ -939,17 +879,16 @@ pub(super) fn exact_second_with_bases(
                     if u_val == 0.0 {
                         continue;
                     }
-                    let row = &row[columns.clone()];
-                    for (j, &point) in row.iter().enumerate() {
+                    for (j, &point) in row[columns.clone()].iter().enumerate() {
                         let v_val = v_values[j];
                         if v_val != 0.0 {
-                            base_pass.add_polynomial(u_val, v_val, point);
+                            base_pass.add_term([u_val, v_val], point, true);
                         }
                     }
                 }
                 let (base_lanes, _) = base_pass.finish_lanes();
                 let base = base_pass
-                    .settle_polynomial(base_lanes, rows_slice, columns, u_values, v_values);
+                    .settle_grid_polynomial(base_lanes, rows_slice, columns, u_values, v_values);
                 let point = finite_lanes(base.project(base, &[])?).ok()?;
                 (
                     base,
@@ -980,31 +919,20 @@ pub(super) fn exact_second_with_bases(
             {
                 return None;
             }
-            let mut base_pass = LanePass::default();
-            let mut u_pass = LanePass::default();
-            let mut v_pass = LanePass::default();
-            for (i, row) in rows_slice.iter().enumerate() {
-                let (u_val, u_slp) = (u_values[i], u_slopes[i]);
-                if u_val == 0.0 && u_slp == 0.0 {
-                    continue;
-                }
-                let row = &row[columns.clone()];
-                for (j, pole) in row.iter().enumerate() {
-                    let (v_val, v_slp) = (v_values[j], v_slopes[j]);
+            let (base_pass, u_pass, v_pass) = accumulate_first(
+                rows_slice,
+                &columns,
+                u_values,
+                u_slopes,
+                v_values,
+                v_slopes,
+                |pass, u, v, pole| {
                     let weight = pole.weight.get();
-                    if u_val != 0.0 && v_val != 0.0 {
-                        base_pass.add([u_val, v_val], weight, pole.point);
-                    }
-                    if u_slp != 0.0 && v_val != 0.0 {
-                        u_pass.add([u_slp, v_val], weight, pole.point);
-                    }
-                    if u_val != 0.0 && v_slp != 0.0 {
-                        v_pass.add([u_val, v_slp], weight, pole.point);
-                    }
-                }
-            }
+                    pass.add_term([u, v, weight], pole.point, weight != 0.0);
+                },
+            );
             let (base_lanes, _) = base_pass.finish_lanes();
-            let base = base_pass.settle_rational(
+            let base = base_pass.settle_grid_rational(
                 base_lanes,
                 rows_slice,
                 columns.clone(),
@@ -1014,39 +942,37 @@ pub(super) fn exact_second_with_bases(
             let point = finite_lanes(base.project(base, &[])?).ok()?;
             let (u_lanes, _) = u_pass.finish_lanes();
             let (v_lanes, _) = v_pass.finish_lanes();
-            let u =
-                u_pass.settle_rational(u_lanes, rows_slice, columns.clone(), u_slopes, v_values);
-            let v =
-                v_pass.settle_rational(v_lanes, rows_slice, columns.clone(), u_values, v_slopes);
+            let u = u_pass.settle_grid_rational(
+                u_lanes,
+                rows_slice,
+                columns.clone(),
+                u_slopes,
+                v_values,
+            );
+            let v = v_pass.settle_grid_rational(
+                v_lanes,
+                rows_slice,
+                columns.clone(),
+                u_values,
+                v_slopes,
+            );
             let du = finite_lanes(u.project(base, &[(u, point)])?).ok()?;
             let dv = finite_lanes(v.project(base, &[(v, point)])?).ok()?;
 
             if !scratch.can_pay(bases.curvature_work()) {
                 return None;
             }
-            let mut uu_pass = LanePass::default();
-            let mut uv_pass = LanePass::default();
-            let mut vv_pass = LanePass::default();
-            for (i, row) in rows_slice.iter().enumerate() {
-                let (u_val, u_slp, u_crv) = (u_values[i], u_slopes[i], u_curvatures[i]);
-                if u_val == 0.0 && u_slp == 0.0 && u_crv == 0.0 {
-                    continue;
-                }
-                let row = &row[columns.clone()];
-                for (j, pole) in row.iter().enumerate() {
-                    let (v_val, v_slp, v_crv) = (v_values[j], v_slopes[j], v_curvatures[j]);
+            let (uu_pass, uv_pass, vv_pass) = accumulate_second(
+                rows_slice,
+                &columns,
+                u_levels,
+                v_levels,
+                [true; 3],
+                |pass, u, v, pole| {
                     let weight = pole.weight.get();
-                    if u_crv != 0.0 && v_val != 0.0 {
-                        uu_pass.add([u_crv, v_val], weight, pole.point);
-                    }
-                    if u_slp != 0.0 && v_slp != 0.0 {
-                        uv_pass.add([u_slp, v_slp], weight, pole.point);
-                    }
-                    if u_val != 0.0 && v_crv != 0.0 {
-                        vv_pass.add([u_val, v_crv], weight, pole.point);
-                    }
-                }
-            }
+                    pass.add_term([u, v, weight], pole.point, weight != 0.0);
+                },
+            );
             let (uu_lanes, uu_replays) = uu_pass.finish_lanes();
             let (uv_lanes, uv_replays) = uv_pass.finish_lanes();
             let (vv_lanes, vv_replays) = vv_pass.finish_lanes();
@@ -1060,16 +986,22 @@ pub(super) fn exact_second_with_bases(
             if !scratch.can_pay(needed_work) {
                 return None;
             }
-            let uu = uu_pass.settle_rational(
+            let uu = uu_pass.settle_grid_rational(
                 uu_lanes,
                 rows_slice,
                 columns.clone(),
                 u_curvatures,
                 v_values,
             );
-            let uv =
-                uv_pass.settle_rational(uv_lanes, rows_slice, columns.clone(), u_slopes, v_slopes);
-            let vv = vv_pass.settle_rational(vv_lanes, rows_slice, columns, u_values, v_curvatures);
+            let uv = uv_pass.settle_grid_rational(
+                uv_lanes,
+                rows_slice,
+                columns.clone(),
+                u_slopes,
+                v_slopes,
+            );
+            let vv =
+                vv_pass.settle_grid_rational(vv_lanes, rows_slice, columns, u_values, v_curvatures);
             pay_at_once(scratch, needed_work)?;
             (base, point, u, v, du, dv, uu, uv, vv)
         }
@@ -1087,4 +1019,73 @@ pub(super) fn exact_second_with_bases(
         ])
     })());
     Some(result)
+}
+
+fn accumulate_first<P>(
+    rows_slice: &[Vec<P>],
+    columns: &std::ops::Range<usize>,
+    u_values: &[f64],
+    u_slopes: &[f64],
+    v_values: &[f64],
+    v_slopes: &[f64],
+    mut add: impl FnMut(&mut LanePass, f64, f64, &P),
+) -> (LanePass, LanePass, LanePass) {
+    let mut base_pass = LanePass::default();
+    let mut u_pass = LanePass::default();
+    let mut v_pass = LanePass::default();
+    for (i, row) in rows_slice.iter().enumerate() {
+        let (u_val, u_slp) = (u_values[i], u_slopes[i]);
+        if u_val == 0.0 && u_slp == 0.0 {
+            continue;
+        }
+        for (j, pole) in row[columns.clone()].iter().enumerate() {
+            let (v_val, v_slp) = (v_values[j], v_slopes[j]);
+            if u_val != 0.0 && v_val != 0.0 {
+                add(&mut base_pass, u_val, v_val, pole);
+            }
+            if u_slp != 0.0 && v_val != 0.0 {
+                add(&mut u_pass, u_slp, v_val, pole);
+            }
+            if u_val != 0.0 && v_slp != 0.0 {
+                add(&mut v_pass, u_val, v_slp, pole);
+            }
+        }
+    }
+    (base_pass, u_pass, v_pass)
+}
+
+fn accumulate_second<P>(
+    rows_slice: &[Vec<P>],
+    columns: &std::ops::Range<usize>,
+    u_levels: [&[f64]; 3],
+    v_levels: [&[f64]; 3],
+    need: [bool; 3],
+    mut add: impl FnMut(&mut LanePass, f64, f64, &P),
+) -> (LanePass, LanePass, LanePass) {
+    let [u_values, u_slopes, u_curvatures] = u_levels;
+    let [v_values, v_slopes, v_curvatures] = v_levels;
+    let mut uu_pass = LanePass::default();
+    let mut uv_pass = LanePass::default();
+    let mut vv_pass = LanePass::default();
+    if need[0] || need[1] || need[2] {
+        for (i, row) in rows_slice.iter().enumerate() {
+            let (u_val, u_slp, u_crv) = (u_values[i], u_slopes[i], u_curvatures[i]);
+            if u_val == 0.0 && u_slp == 0.0 && u_crv == 0.0 {
+                continue;
+            }
+            for (j, pole) in row[columns.clone()].iter().enumerate() {
+                let (v_val, v_slp, v_crv) = (v_values[j], v_slopes[j], v_curvatures[j]);
+                if need[0] && u_crv != 0.0 && v_val != 0.0 {
+                    add(&mut uu_pass, u_crv, v_val, pole);
+                }
+                if need[1] && u_slp != 0.0 && v_slp != 0.0 {
+                    add(&mut uv_pass, u_slp, v_slp, pole);
+                }
+                if need[2] && u_val != 0.0 && v_crv != 0.0 {
+                    add(&mut vv_pass, u_val, v_crv, pole);
+                }
+            }
+        }
+    }
+    (uu_pass, uv_pass, vv_pass)
 }

@@ -2,14 +2,15 @@
 //! Class-25 parameter maps between source-local curve representations.
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, NonZeroReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
 use serde::{Deserialize, Serialize};
 
-use crate::wire::bytes::{allocation_reference, AllocationReferenceEncoding};
+use crate::families::parameter_map::paired_sites;
+use crate::wire::bytes::{allocation_reference, AllocationReference};
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 
-use super::parameter_relation::{endpoints_agree, TargetSites};
+use super::parameter_relation::{affine_source, contains_site, interval, TargetSites};
 
 /// Whether `record` frames a class-25 parameter map.
 pub(crate) fn is_class25_record(record: &ConsolidatedRecord) -> bool {
@@ -41,12 +42,6 @@ impl From<Class25Selector> for u16 {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Class25Operand {
-    pub(crate) value: u32,
-    pub(crate) encoding: AllocationReferenceEncoding,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "closure", rename_all = "snake_case")]
 pub(crate) enum Class25Accuracy {
@@ -59,19 +54,11 @@ pub(crate) enum Class25Accuracy {
     },
 }
 
-// resource-cap: MAX_SAMPLE_PAIRS = 2
-const MAX_SAMPLE_PAIRS: usize = 32;
-// resource-cap: MAX_B_SAMPLE_PAIRS = 1
-const MAX_B_SAMPLE_PAIRS: usize = 12;
-// resource-cap: MAX_A_PAYLOAD_BYTES = 2
-const MAX_A_PAYLOAD_BYTES: usize = 1024;
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "SamplePairsWire")]
 pub(crate) struct Class25SamplePairs {
-    target: [FiniteReal; MAX_SAMPLE_PAIRS],
-    source: [FiniteReal; MAX_SAMPLE_PAIRS],
-    len: usize,
+    target: Vec<FiniteReal>,
+    source: Vec<FiniteReal>,
 }
 
 #[derive(Deserialize)]
@@ -81,36 +68,15 @@ struct SamplePairsWire {
 }
 
 impl Class25SamplePairs {
-    pub(in crate::families) fn pairs(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
-        self.target[..self.len]
+    fn new(target: Vec<FiniteReal>, source: Vec<FiniteReal>) -> Option<Self> {
+        (paired_sites(&target, &source) && target[0] < target[1]).then_some(Self { target, source })
+    }
+
+    pub(in crate::families) fn pairs(&self) -> impl Iterator<Item = [f64; 2]> + Clone + '_ {
+        self.target
             .iter()
-            .zip(&self.source[..self.len])
+            .zip(&self.source)
             .map(|(target, source)| [target.get(), source.get()])
-    }
-
-    fn valid(&self) -> bool {
-        (2..=MAX_SAMPLE_PAIRS).contains(&self.len)
-            && self.target[..self.len].windows(2).all(|p| p[0] < p[1])
-            && (self.source[..self.len].windows(2).all(|p| p[0] < p[1])
-                || self.source[..self.len].windows(2).all(|p| p[0] > p[1]))
-    }
-}
-
-impl Serialize for Class25SamplePairs {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        #[derive(Serialize)]
-        struct Wire<'a> {
-            target: &'a [FiniteReal],
-            source: &'a [FiniteReal],
-        }
-        Wire {
-            target: &self.target[..self.len],
-            source: &self.source[..self.len],
-        }
-        .serialize(serializer)
     }
 }
 
@@ -118,21 +84,8 @@ impl TryFrom<SamplePairsWire> for Class25SamplePairs {
     type Error = &'static str;
 
     fn try_from(wire: SamplePairsWire) -> Result<Self, Self::Error> {
-        let len = wire.target.len();
-        if !(2..=MAX_SAMPLE_PAIRS).contains(&len) || wire.source.len() != len {
-            return Err("class-25 samples require equal bounded array lengths");
-        }
-        let mut pairs = Self {
-            target: [FiniteReal::ZERO; MAX_SAMPLE_PAIRS],
-            source: [FiniteReal::ZERO; MAX_SAMPLE_PAIRS],
-            len,
-        };
-        pairs.target[..len].copy_from_slice(&wire.target);
-        pairs.source[..len].copy_from_slice(&wire.source);
-        pairs
-            .valid()
-            .then_some(pairs)
-            .ok_or("class-25 samples must be strictly monotone")
+        Self::new(wire.target, wire.source)
+            .ok_or("class-25 samples must be paired and strictly monotone")
     }
 }
 
@@ -151,10 +104,19 @@ pub(crate) enum Class25SourceRelation {
     },
 }
 
+impl Class25SourceRelation {
+    pub(crate) fn range(&self) -> Option<IncreasingParameterInterval> {
+        match self {
+            Self::Absent => None,
+            Self::Affine { range, .. } | Self::Sampled { range, .. } => Some(*range),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Class25ParameterMap {
-    pub(crate) target_operand: Class25Operand,
-    pub(crate) source_operand: Class25Operand,
+    pub(crate) target_operand: AllocationReference,
+    pub(crate) source_operand: AllocationReference,
     pub(crate) selector: Class25Selector,
     pub(crate) target_range: IncreasingParameterInterval,
     pub(crate) accuracy: Class25Accuracy,
@@ -163,26 +125,7 @@ pub(crate) struct Class25ParameterMap {
 }
 
 pub(crate) fn parse(payload: &[u8]) -> Option<Class25ParameterMap> {
-    parse_with_limit(payload, usize::from(u8::MAX), MAX_B_SAMPLE_PAIRS)
-}
-
-pub(crate) fn parse_a(payload: &[u8]) -> Option<Class25ParameterMap> {
-    parse_with_limit(payload, MAX_A_PAYLOAD_BYTES, MAX_SAMPLE_PAIRS)
-}
-
-fn contains_sample(range: IncreasingParameterInterval, value: FiniteReal) -> bool {
-    let value = value.get();
-    (range.lower()..=range.upper()).contains(&value)
-        || endpoints_agree(range.lower(), value)
-        || endpoints_agree(range.upper(), value)
-}
-
-fn parse_with_limit(
-    payload: &[u8],
-    max_payload_bytes: usize,
-    max_sample_pairs: usize,
-) -> Option<Class25ParameterMap> {
-    if payload.first() != Some(&0x82) || payload.len() > max_payload_bytes {
+    if payload.first() != Some(&0x82) {
         return None;
     }
     let mut at = 1;
@@ -194,7 +137,7 @@ fn parse_with_limit(
     }
     let selector = Class25Selector::try_from(View::u16_le_at(payload, at + 1)?).ok()?;
     let mut view = View::over_retained(payload.get(at + 3..)?);
-    let target_range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
+    let target_range = interval(&mut view)?;
     let signed = FiniteReal::new(view.f64_le()?)?;
     let source_kind = match selector.0 {
         0x0001 => 5,
@@ -205,20 +148,7 @@ fn parse_with_limit(
     let source = match source_kind {
         5 => Class25SourceRelation::Absent,
         13 => {
-            let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-            let scale = NonZeroReal::new(view.f64_le()?)?;
-            let offset = FiniteReal::new(view.f64_le()?)?;
-            let mut endpoints = range.endpoints();
-            if scale.get() < 0.0 {
-                endpoints.reverse();
-            }
-            if !endpoints
-                .into_iter()
-                .zip(target_range.endpoints())
-                .all(|(s, t)| endpoints_agree(scale.get() * s + offset.get(), t))
-            {
-                return None;
-            }
+            let (range, scale, offset) = affine_source(&mut view, target_range)?;
             Class25SourceRelation::Affine {
                 range,
                 scale,
@@ -226,31 +156,18 @@ fn parse_with_limit(
             }
         }
         21 if lead == 0x0a => {
-            let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-            let len = usize::from(view.u8()?.checked_sub(0x80)?);
-            if !(2..=max_sample_pairs).contains(&len) {
-                return None;
-            }
-            let mut samples = Class25SamplePairs {
-                target: [FiniteReal::ZERO; MAX_SAMPLE_PAIRS],
-                source: [FiniteReal::ZERO; MAX_SAMPLE_PAIRS],
-                len,
+            let range = interval(&mut view)?;
+            let count = u64::from(view.u8()?.checked_sub(0x80)?);
+            let count = view.counted(count, 16)?.get();
+            let mut lane = |limits| {
+                (0..count)
+                    .map(|_| {
+                        FiniteReal::new(view.f64_le()?)
+                            .filter(|&value| contains_site(limits, value))
+                    })
+                    .collect::<Option<Vec<_>>>()
             };
-            for value in &mut samples.target[..len] {
-                *value = FiniteReal::new(view.f64_le()?)?;
-                if !contains_sample(target_range, *value) {
-                    return None;
-                }
-            }
-            for value in &mut samples.source[..len] {
-                *value = FiniteReal::new(view.f64_le()?)?;
-                if !contains_sample(range, *value) {
-                    return None;
-                }
-            }
-            if !samples.valid() {
-                return None;
-            }
+            let samples = Class25SamplePairs::new(lane(target_range)?, lane(range)?)?;
             Class25SourceRelation::Sampled {
                 range,
                 samples: Box::new(samples),
@@ -258,44 +175,17 @@ fn parse_with_limit(
         }
         _ => return None,
     };
-    let read_site = |view: &mut View<'_>| -> Option<FiniteReal> {
-        let parameter = FiniteReal::new(view.f64_le()?)?;
-        (target_range.lower()..=target_range.upper())
-            .contains(&parameter.get())
-            .then_some(parameter)
-    };
-    let sites_kind = match selector.0 {
+    let sites_form = match selector.0 {
         0x0001 | 0x0003 | 0x0005 => 0x84,
         other => other & 0xff,
     };
-    let sites = match sites_kind {
-        0x87 => TargetSites::Absent,
-        0x86 => TargetSites::Lower {
-            parameter: read_site(&mut view)?,
-        },
-        0x85 => TargetSites::Upper {
-            parameter: read_site(&mut view)?,
-        },
-        0x84 => {
-            let lower = read_site(&mut view)?;
-            let upper = read_site(&mut view)?;
-            if lower > upper {
-                return None;
-            }
-            TargetSites::Both { lower, upper }
-        }
-        _ => return None,
-    };
+    let sites = TargetSites::read(&mut view, sites_form, target_range)?;
     let accuracy = if lead == 0x0a {
         const FIT_TOLERANCE_RELATIVE_ROUNDING: f64 = 1.0e-12;
         let fit_tolerance = NonNegativeReal::new(view.f64_le()?)?;
-        let source_mag = match &source {
-            Class25SourceRelation::Absent => 0.0,
-            Class25SourceRelation::Affine { range, .. }
-            | Class25SourceRelation::Sampled { range, .. } => {
-                range.lower().abs().max(range.upper().abs())
-            }
-        };
+        let source_mag = source
+            .range()
+            .map_or(0.0, |range| range.lower().abs().max(range.upper().abs()));
         let rounding = FIT_TOLERANCE_RELATIVE_ROUNDING
             * target_range
                 .lower()
@@ -318,14 +208,8 @@ fn parse_with_limit(
         }
     };
     view.is_empty().then_some(Class25ParameterMap {
-        target_operand: Class25Operand {
-            value: target_operand.value,
-            encoding: target_operand.encoding,
-        },
-        source_operand: Class25Operand {
-            value: source_operand.value,
-            encoding: source_operand.encoding,
-        },
+        target_operand,
+        source_operand,
         selector,
         target_range,
         accuracy,

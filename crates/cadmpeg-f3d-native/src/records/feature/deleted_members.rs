@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Record-timestamp evidence for scope references that name deleted members.
+
+use crate::layout::record_timestamp_entry as entry;
+use crate::layout::record_timestamp_table_prefix as table;
+use crate::records::identity::Located;
+use crate::records::references::DesignClassTag;
+use serde::{Deserialize, Serialize};
+
+/// One record-timestamp table entry: a record index at the offset of its
+/// encoding, and the entry's timestamp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignRecordTimestamp {
+    /// Record index named by the entry, at the offset of its encoding.
+    pub record_index: Located<u32>,
+    /// Unix-epoch timestamp in microseconds.
+    pub timestamp: u64,
+}
+
+/// The complete record-timestamp table of a scope and the scope references
+/// that name deleted members.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignDeletedMembers {
+    /// Record index of the record-timestamp table.
+    pub table_record_index: u32,
+    /// Byte offset of the table's indexed header.
+    pub table_byte_offset: u64,
+    /// Per-file dynamic class tag of the table.
+    pub table_class_tag: DesignClassTag,
+    /// The stored table, from its indexed header through its owner entry.
+    pub table_bytes: cadmpeg_ir::native::bytes::NativeBytes,
+    /// The counted table entries, in order.
+    pub entries: Vec<DesignRecordTimestamp>,
+    /// The owner entry after the counted entries.
+    pub owner: DesignRecordTimestamp,
+    /// Deleted member record indices; each is the record index of an entry.
+    pub members: Vec<u32>,
+}
+
+impl DesignDeletedMembers {
+    pub fn entry_index_offset(&self, ordinal: usize) -> Option<u64> {
+        let stride = u64::try_from(entry::LEN).ok()?;
+        self.table_byte_offset
+            .checked_add(u64::try_from(table::LEN).ok()?)?
+            .checked_add(u64::try_from(ordinal).ok()?.checked_mul(stride)?)?
+            .checked_add(u64::try_from(entry::RECORD_INDEX).ok()?)
+    }
+
+    pub fn frame_holds(&self, scope_record_index: u32) -> bool {
+        let grid_holds = self.entries.iter().enumerate().all(|(ordinal, entry)| {
+            self.entry_index_offset(ordinal) == Some(entry.record_index.offset)
+        });
+        let owner_holds = self.owner.record_index.value == scope_record_index
+            && self.entry_index_offset(self.entries.len()) == Some(self.owner.record_index.offset);
+        let entry_indices = self
+            .entries
+            .iter()
+            .map(|entry| entry.record_index.value)
+            .collect::<std::collections::HashSet<_>>();
+        let mut seen = std::collections::HashSet::new();
+        let members_hold = !self.members.is_empty()
+            && self
+                .members
+                .iter()
+                .all(|member| entry_indices.contains(member) && seen.insert(*member));
+        grid_holds && owner_holds && members_hold
+    }
+}

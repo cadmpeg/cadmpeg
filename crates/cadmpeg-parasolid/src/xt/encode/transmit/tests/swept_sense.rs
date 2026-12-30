@@ -10,8 +10,6 @@ use crate::test_support::derived::{derived_model, linear_sweep};
 use crate::xt::encode::write_transmit_stream;
 use crate::xt::node_kind::NodeKind;
 
-/// The stream of the cube whose first face lies with `face_sense` on a
-/// linear sweep, with the `SWEPT_SURF` header sense byte set to `header`.
 fn swept_face_stream(face_sense: Sense, header: u8) -> Vec<u8> {
     let mut ir = derived_model(example_cube(), |ir| linear_sweep(ir, [0.0, 0.6, 0.8]));
     ir.geometry.faces[0].surface = ir.geometry.surfaces.last().expect("the sweep").id.clone();
@@ -27,7 +25,6 @@ fn swept_face_stream(face_sense: Sense, header: u8) -> Vec<u8> {
     stream
 }
 
-/// The model sense the decoder reads for the first FACE of `stream`.
 fn decoded_sense(stream: &[u8]) -> Sense {
     let graph = read_back(stream);
     let fields = graph

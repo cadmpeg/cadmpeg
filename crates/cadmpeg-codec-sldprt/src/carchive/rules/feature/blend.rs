@@ -1,22 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The loft options block of a `moBlend_c` object.
 
-use super::{bodyhead, feature, objat, units, PMARK};
+use super::{objat, units, PMARK};
 use crate::carchive::reader::{bad, Reader, Res, V};
 use crate::layout::blend_options_block as options;
 
-/// The cross-section class of a loft: a `moGeneralCurveRef_w` that holds a `moCompProfile_c`.
 const CROSS_SECTION: &[&str] = &["moGeneralCurveRef_w"];
 
-/// `moBlend_c`: a loft. The feature, the body head and the mark record are those of an extrusion.
-/// A u32 and a u16 that hold the same cross-section count, the cross-sections, u32 `0` and the
-/// options block follow. A body head with several bodies is refused.
-pub(super) fn read(reader: &mut Reader<'_>) -> Res<V> {
-    let count = feature(reader, "moBlend_c")?;
-    let head = bodyhead(reader, "moBlend_c")?;
-    if head.get("g").as_int() != Some(0) {
-        return Err(bad("moBlend_c head bodies"));
-    }
+/// Reads the fixed-options-block variant of `moBlend_c` after its feature and
+/// body head (`g == 0`).
+pub(super) fn read_after_head(reader: &mut Reader<'_>, count: V, head: &V) -> Res<V> {
     if head.get("x").as_int() == Some(1) {
         units(reader)?;
     }
@@ -70,6 +63,3 @@ fn read_options(reader: &mut Reader<'_>) -> Res<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

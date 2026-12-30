@@ -14,7 +14,9 @@ mod assembly;
 mod body_records;
 mod body_targets;
 mod brep;
+mod carrier;
 mod chart;
+mod collection;
 mod construction_features;
 mod container;
 mod coord_system;
@@ -26,9 +28,11 @@ mod draft_move;
 mod drawing;
 mod dressup;
 mod embedded;
+mod extent_proofs;
 mod extents;
 mod face_names;
 mod family;
+mod feature_list;
 mod features;
 mod geometry;
 mod helix;
@@ -39,26 +43,33 @@ mod lofts;
 mod loss;
 mod material;
 mod packed;
+mod part_groups;
 mod partition;
 mod parts_lite;
 mod patterns;
+mod placement;
+mod polyline;
 mod proxy;
 mod psm;
 mod reference_planes;
+mod selection;
 mod settings;
 mod sheet_metal;
 mod sketches;
+mod slots;
 mod sp_curve;
 mod spatial_sketch;
 mod stored_body;
 mod sweeps;
 mod thread;
 mod trace;
+mod units;
 mod variables;
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{utf16le, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
@@ -97,6 +108,53 @@ impl CodecBackend for SolidEdgeCodec {
 
 mod scale;
 
+/// The rows from `start` for `count` items of `stride` bytes, and the offset
+/// after them.
+pub(crate) fn rows_at(
+    bytes: &[u8],
+    start: usize,
+    count: usize,
+    stride: usize,
+) -> Option<(&[u8], usize)> {
+    let end = start.checked_add(count.checked_mul(stride)?)?;
+    Some((bytes.get(start..end)?, end))
+}
+
+/// The rows from `start` that the `u32` at `count_at` counts, each `stride`
+/// bytes long, and the offset after them.
+pub(crate) fn counted_rows(
+    bytes: &[u8],
+    count_at: usize,
+    start: usize,
+    stride: usize,
+) -> Option<(&[u8], usize)> {
+    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+    rows_at(bytes, start, count, stride)
+}
+
+/// The [`counted_rows`] that follow their count at `at`.
+pub(crate) fn counted_span(bytes: &[u8], at: usize, stride: usize) -> Option<(&[u8], usize)> {
+    counted_rows(bytes, at, at.checked_add(4)?, stride)
+}
+
+/// The counted `u32` words at `at` and the offset after them.
+pub(crate) fn counted_words<C: FromIterator<u32>>(bytes: &[u8], at: usize) -> Option<(C, usize)> {
+    let (words, end) = counted_span(bytes, at, 4)?;
+    let words = words
+        .chunks_exact(4)
+        .map(|word| View::u32_le_at(word, 0))
+        .collect::<Option<C>>()?;
+    Some((words, end))
+}
+
+/// The UTF-16LE text at `at`, counted in code units, and the offset after it.
+pub(crate) fn counted_utf16(bytes: &[u8], at: usize) -> Option<(String, usize)> {
+    let (raw, end) = counted_span(bytes, at, 2)?;
+    Some((utf16le(raw)?, end))
+}
+
+#[cfg(test)]
+mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]

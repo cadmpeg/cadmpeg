@@ -12,37 +12,32 @@ use super::projection::native_object_graph;
 use super::{
     charge_class_text, feature_tree, CatiaCatalog, CatiaObjectGraph, CatiaOuterContainerBinding,
 };
-use crate::{catalog, entity_table, object_graph, value_block};
+use crate::{entity_table, object_graph, value_block};
 
 pub(crate) struct ObjectLayer {
     pub(crate) catalogs: Vec<CatiaCatalog>,
     pub(crate) object_graphs: Vec<CatiaObjectGraph>,
     pub(crate) entity_records: Vec<CatiaEntityRecord>,
     pub(super) value_blocks: Vec<value_block::ValueBlock>,
-    /// Catalog candidates that the scan did not read.
     pub(super) bounded_catalogs: usize,
-    /// Object heads whose form is assumed.
+    pub(super) bounded_graphs: usize,
     pub(super) assumed_heads: usize,
+    pub(super) unread_entity_tables: usize,
 }
 
-/// The container structure around one object graph.
 #[derive(Default)]
 pub(super) struct GraphPlace {
     pub(super) finjpl_segment: Option<String>,
     pub(super) outer_container: Option<CatiaOuterContainerBinding>,
-    /// Catalog offset of the legacy run that the graph restates.
     pub(super) legacy_run: Option<u64>,
 }
 
 impl ObjectLayer {
-    /// The layer without the container structure around its graphs.
     #[cfg(test)]
     pub(crate) fn unplaced(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Self, CodecError> {
         Self::read(ctx, bytes, |_, _| GraphPlace::default())
     }
 
-    /// The layer of `design`, recording which legacy run each restated graph
-    /// comes from.
     pub(crate) fn for_design(
         ctx: &DecodeContext<'_>,
         design: &crate::legacy_entity::restatement::DesignSource<'_>,
@@ -53,51 +48,38 @@ impl ObjectLayer {
         })
     }
 
-    /// `place` gives the container structure around the graph at an offset with
-    /// a length.
     pub(super) fn read(
         ctx: &DecodeContext<'_>,
         bytes: &[u8],
         place: impl Fn(u64, u64) -> GraphPlace,
     ) -> Result<Self, CodecError> {
-        let catalog::CatalogScan {
-            mut catalogs,
-            bounded_candidates,
-        } = catalog::parse(bytes);
-        let entity_runs = entity_table::parse_runs(ctx, bytes)?
-            .into_iter()
-            .filter_map(|run| {
-                let end = run.last()?.pos.checked_add(run.last()?.total_len())?;
-                (bytes.get(end) == Some(&0xde)).then_some((end + 1, run))
-            })
-            .collect::<HashMap<_, _>>();
-        let roots = entity_runs
-            .iter()
-            .map(|(root, run)| (*root, run.len()))
-            .collect::<HashMap<_, _>>();
-        let mut value_blocks = value_block::parse(bytes);
-        let object_graph::Scan {
-            mut graphs,
-            assumed_heads,
-        } = object_graph::scan_with_inventory(bytes, &roots, &catalogs, &value_blocks);
-        object_graph::filter_nested_inventory(&mut graphs, &mut value_blocks, &mut catalogs);
+        let scan = object_graph::InventoryScan::read(ctx, bytes)?;
+        Self::from_scan(ctx, scan, place)
+    }
+
+    pub(super) fn from_scan(
+        ctx: &DecodeContext<'_>,
+        scan: object_graph::InventoryScan,
+        place: impl Fn(u64, u64) -> GraphPlace,
+    ) -> Result<Self, CodecError> {
         let mut layer = Self {
-            catalogs: catalogs
+            catalogs: scan
+                .catalogs
                 .into_iter()
                 .map(CatiaCatalog::from_source)
                 .collect(),
             object_graphs: Vec::new(),
             entity_records: Vec::new(),
-            value_blocks,
-            bounded_catalogs: bounded_candidates,
-            assumed_heads,
+            value_blocks: scan.value_blocks,
+            bounded_catalogs: scan.bounded_catalogs,
+            bounded_graphs: scan.bounded_graphs,
+            assumed_heads: scan.assumed_heads,
+            unread_entity_tables: scan.unread_entity_tables,
         };
-        layer.pair(ctx, graphs, entity_runs, place)?;
+        layer.pair(ctx, scan.graphs, scan.entity_runs, place)?;
         Ok(layer)
     }
 
-    /// Give each graph its entity records, its catalog, and the classes that
-    /// the definition prefixes name.
     fn pair(
         &mut self,
         ctx: &DecodeContext<'_>,

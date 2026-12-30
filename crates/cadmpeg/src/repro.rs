@@ -4,8 +4,9 @@ use crate::application::{
     artifact_store::{FileDestination, ReportDestination},
     refusal::{ApplicationError, ConversionRefusal},
 };
-use crate::commands::reporting::{
+use crate::reporting::{
     command_report_json, payload_report_json, write_payload_report, Payload, ReportBody,
+    ReportCommand,
 };
 use anyhow::{bail, Context, Result};
 use cadmpeg_core::serde_erase::json;
@@ -71,20 +72,51 @@ pub(crate) struct ReproArgs {
     json: bool,
 }
 
-/// Accept a finite shrink budget greater than zero.
 fn parse_shrink_budget(text: &str) -> Result<f64, String> {
-    let seconds: f64 = text
-        .parse()
-        .map_err(|_| format!("{text} is not a number"))?;
-    if !seconds.is_finite() || seconds <= 0.0 {
-        return Err(format!(
-            "{text} is not a finite number of seconds greater than 0"
-        ));
+    crate::parse_f64(
+        text,
+        |seconds| {
+            (seconds > 0.0 && Duration::try_from_secs_f64(seconds).is_ok()).then_some(seconds)
+        },
+        "a number of seconds greater than 0 in the time budget range",
+    )
+}
+
+pub(super) fn replay_decode_options(
+    report: &serde_json::Value,
+) -> Result<(
+    cadmpeg_ir::codec::DecodeOptions,
+    Option<cadmpeg_registry::ForcedInput>,
+)> {
+    let Some(value) = report.get("decode_options") else {
+        return Ok((cadmpeg_ir::codec::DecodeOptions::default(), None));
+    };
+    let replay: crate::reporting::CheckReplay =
+        json::from_value(value.clone()).context("parsing report decode_options")?;
+    let profile = crate::LimitProfile::parse(&replay.limits)
+        .with_context(|| format!("unknown limits profile {:?} in check report", replay.limits))?;
+    let demand = if replay.container_only {
+        cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Container)
+    } else {
+        cadmpeg_core::decode::DecodeDemand::everything()
+    };
+    let options = crate::DecodePolicyArgs {
+        no_salvage: replay.no_salvage,
+        limits: crate::LimitArgs {
+            profile,
+            max_input_bytes: replay.max_input_bytes,
+        },
     }
-    if Duration::try_from_secs_f64(seconds).is_err() {
-        return Err(format!("{text} is outside the time budget range"));
-    }
-    Ok(seconds)
+    .options_for(demand);
+    let forced = match replay.input_format.as_deref() {
+        Some(name) => Some(
+            cadmpeg_registry::forced_input(name)
+                .map_err(anyhow::Error::from)?
+                .with_context(|| format!("unknown input_format {name:?} in check report"))?,
+        ),
+        None => None,
+    };
+    Ok((options, forced))
 }
 
 pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
@@ -103,12 +135,20 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
     let input = report["input_path"].as_str().context(
         "the report has no input_path; run check --report on a file with the current build",
     )?;
-    let document = crate::loader::load_artifact(
-        inputs,
-        Path::new(input),
-        &cadmpeg_ir::codec::DecodeOptions::default(),
-        None,
-    )?;
+    let input_path = Path::new(input);
+    let (decode_options, forced) = replay_decode_options(&report)?;
+    if let Some(expected) = report.get("input_sha256") {
+        let expected: cadmpeg_ir::hash::digest::Sha256Digest =
+            json::from_value(expected.clone()).context("parsing report input_sha256")?;
+        let actual = crate::application::artifact_store::hash_file(input_path)?;
+        if actual != expected {
+            bail!(
+                "input {} changed since check --report recorded sha256 {expected} (now {actual})",
+                input_path.display()
+            );
+        }
+    }
+    let document = crate::loader::load_artifact(inputs, input_path, &decode_options, forced)?;
     let mut bundle = cut(&document.ir, &finding, &CutOptions::default())?;
     let summary = if args.shrink {
         Some(shrink_bundle(&mut bundle, &finding, args.shrink_budget)?)
@@ -121,7 +161,7 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
     }
     if args.json {
         let text = command_report_json(
-            "repro",
+            ReportCommand::Repro,
             &ReproReport {
                 bundle: args.bundle.output.display().to_string(),
                 incomplete_reason: bundle.incomplete_reason.as_deref(),
@@ -284,10 +324,11 @@ pub(crate) fn check_fragment(
     path: &Path,
     json: bool,
     output: Option<&ReportDestination>,
+    verbose: bool,
 ) -> Result<(), ApplicationError> {
-    crate::commands::admit_report_destination(
+    crate::reporting::admit_report_destination(
         output,
-        Some(crate::commands::REPORT_ON_STDOUT_ADVICE),
+        Some(crate::reporting::REPORT_ON_STDOUT_ADVICE),
     )?;
     let text = crate::application::artifact_store::read_bounded_text(path, MAX_REPRO_INPUT_BYTES)
         .map_err(|error| crate::application::artifact_store::read_error(path, error))?;
@@ -298,8 +339,10 @@ pub(crate) fn check_fragment(
     let findings = check(&bundle);
     let report = ValidationReport {
         entity_counts: bundle.document.census(),
-        coverage: cadmpeg_ir::report::check::ValidationCoverage::for_document(&bundle.document),
         findings,
+        ..ValidationReport::new(cadmpeg_ir::report::check::ValidationCoverage::for_document(
+            &bundle.document,
+        ))
     };
     let body = FragmentCheck {
         check_report: &report,
@@ -312,14 +355,14 @@ pub(crate) fn check_fragment(
         Some(refusal) => Payload::Refused(body, refusal),
         None => Payload::Ok(body),
     };
-    write_payload_report(path, output, "check", &payload)?;
+    write_payload_report(path, output, ReportCommand::Check, &payload, None)?;
     if json {
-        println!("{}", payload_report_json("check", &payload)?);
+        println!("{}", payload_report_json(ReportCommand::Check, &payload)?);
     } else {
-        crate::commands::reporting::print_check_report(
+        crate::reporting::print_check_report(
             &mut std::io::stdout(),
             &report,
-            crate::commands::reporting::listing::FullReport::of(output),
+            crate::reporting::listing::FullReport::of(output, verbose),
         )?;
     }
     match refusal {

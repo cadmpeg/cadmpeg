@@ -5,9 +5,10 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use super::Read;
-use crate::carchive::declaration::schema_one_declarations;
+use crate::carchive::reader::WalkedSelection;
 use crate::carchive::PatternSeeds;
-use crate::container::{configuration_index, ContainerScan};
+use crate::container::{configuration_index, is_configuration, ContainerScan};
+use crate::declaration::schema_one_declarations;
 use crate::loss::SldprtLossCode;
 use crate::records::{
     self, FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane,
@@ -17,23 +18,26 @@ use crate::resolved_features::component_paths::{
     compact_edge_path_value, compact_edge_selection_set_value, component_path_terminal_feature,
 };
 use crate::resolved_features::hops::selection_hops_with;
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::projections::{
     chamfer_record_edges, operand_selections, variable_fillet_radius_groups, RadiusStation,
 };
-use crate::resolved_features::scalars::{FeatureObjectNames, FeatureObjects};
+use crate::resolved_features::scalars::FeatureObjects;
+use crate::resolved_features::selections::{component_vector_at, component_vector_markers};
 use crate::resolved_features::side_generators::LaneTagClasses;
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
+use crate::sole;
+use crate::word::{is_class_token, CLASS_TAG_BIT};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::super::names::Persistent;
-use super::super::units::is_configuration;
 
-/// The hops of the edge and surface selections of the lanes, each as the
-/// `FACE_ID_2001` list of the face it names, by the id of the selection.
+const UNTRIM_PERCENTAGES: std::ops::RangeInclusive<f64> = 1.0..=100.0;
+
 #[derive(Default)]
 pub(in crate::design_v11) struct Hops {
-    /// The slot of the active configuration.
     active: Option<usize>,
     by_vector: HashMap<String, Vec<Vec<u32>>>,
     by_offset: HashMap<(String, u64), Vec<Vec<u32>>>,
@@ -41,8 +45,6 @@ pub(in crate::design_v11) struct Hops {
 }
 
 impl Hops {
-    /// The hops of `lanes`, whose `Config-N` streams `scan` holds, in a part
-    /// whose faces carry the ids `persistent`.
     pub(in crate::design_v11) fn read(
         lanes: &[FeatureInputLane],
         histories: &[records::FeatureHistory],
@@ -64,14 +66,12 @@ impl Hops {
             {
                 continue;
             }
-            let slot = slot(lane);
             let declared = scan
-                .filter(|_| slot.is_some())
                 .into_iter()
                 .flat_map(ContainerScan::sections)
                 .filter(|section| {
                     section.name().is_some_and(|name| {
-                        is_configuration(name) && configuration_index(name) == slot
+                        is_configuration(name) && lane.is_of(configuration_index(name))
                     })
                 })
                 .flat_map(|section| schema_one_declarations(section.payload()))
@@ -130,70 +130,51 @@ impl Hops {
         }
     }
 
-    /// The class each identity-hop tag of a lane names, by lane id.
     pub(in crate::design_v11) fn tag_classes(&self) -> &LaneTagClasses {
         &self.tag_classes
     }
 }
 
-fn slot(lane: &FeatureInputLane) -> Option<usize> {
-    lane.configuration.as_deref()?.parse().ok()
-}
-
-/// The edges a record stores.
 pub(in crate::design_v11) struct StoredEdges<'a> {
     pub(in crate::design_v11) edges: Vec<Stored<'a>>,
-    /// The record's own text of them.
     pub(in crate::design_v11) native: String,
-    /// The groups of a variable fillet whose edges share their radii. Empty
-    /// for any other record.
     pub(in crate::design_v11) radii: Vec<RadiusGroup>,
 }
 
-/// The edges of a variable fillet that share their radii.
 pub(in crate::design_v11) struct RadiusGroup {
-    /// The positions of the edges in [`StoredEdges::edges`].
     pub(in crate::design_v11) edges: Vec<usize>,
     pub(in crate::design_v11) stations: Vec<RadiusStation>,
-    /// The `FACE_ID_2001` lists of the faces that meet at the vertex of the
-    /// first station: the two beside its edge and the one at that end.
     pub(in crate::design_v11) start: Option<[Vec<u32>; 3]>,
 }
 
 /// One edge or face that a record stores (`sldprt.md` §2).
 pub(in crate::design_v11) struct Stored<'a> {
-    /// The `FACE_ID_2001` lists of the faces its hops name, where each is
-    /// read.
     pub(in crate::design_v11) hops: &'a [Vec<u32>],
-    /// The path of its feature-local identifiers.
     pub(in crate::design_v11) path: String,
-    /// The history record whose result holds it.
     pub(in crate::design_v11) owner: Option<&'a str>,
-    /// The records named along the native component path.
     pub(in crate::design_v11) producers: &'a [String],
 }
 
 impl Read<'_> {
-    /// The slot of the active configuration.
     pub(in crate::design_v11) fn active_slot(&self) -> Option<usize> {
         self.hops.active
     }
 
-    /// The lane of the active configuration where it holds `stored`, else
-    /// the first lane that does.
     fn lane(&self, stored: impl Fn(&FeatureInputLane) -> bool) -> Option<&FeatureInputLane> {
-        let active = self
-            .lanes
-            .iter()
-            .find(|lane| self.hops.active.is_some() && slot(lane) == self.hops.active);
+        let active = self.lanes.iter().find(|lane| lane.is_of(self.hops.active));
         active
             .filter(|lane| stored(lane))
             .or_else(|| self.lanes.iter().find(|lane| stored(lane)))
     }
 
-    /// The mode that the lanes store for the body deletion `record`: the one on
-    /// which they agree, else that of the active lane. `Unresolved` where they
-    /// differ and no lane is active, and none where no lane states a mode.
+    /// What the object of the flex `record` holds.
+    pub(in crate::design_v11) fn flex(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::flex::WalkedFlex> {
+        self.held(record, ExactProfiles::flex)
+    }
+
     pub(in crate::design_v11) fn body_retention(
         &self,
         record: &records::Feature,
@@ -205,24 +186,14 @@ impl Read<'_> {
             let stated = modes.filter(|mode| *mode != records::BodyRetention::Unresolved);
             stated.collect::<Vec<_>>()
         };
-        let all: Vec<_> = self.lanes.iter().flat_map(modes).collect();
-        let first = *all.first()?;
-        let agreed = |modes: &[records::BodyRetention]| {
-            let first = *modes.first()?;
-            modes.iter().all(|mode| *mode == first).then_some(first)
-        };
-        if all.iter().all(|mode| *mode == first) {
-            return Some(first);
-        }
-        let mut lanes = self.lanes.iter();
-        let active =
-            lanes.find(|lane| self.hops.active.is_some() && slot(lane) == self.hops.active);
-        let active = active.and_then(|lane| agreed(&modes(lane)));
-        Some(active.unwrap_or(records::BodyRetention::Unresolved))
+        let of_lane = |lane| modes(lane).into_iter().map(move |mode| (lane, Some(mode)));
+        let all: Vec<_> = self.lanes.iter().flat_map(of_lane).collect();
+        all.first()?;
+        let votes = StreamVotes::new(self.hops.active);
+        let mode = votes.decided(&all).copied();
+        Some(mode.unwrap_or(records::BodyRetention::Unresolved))
     }
 
-    /// The seed list of the pattern `record` and its lane, which holds one of
-    /// that name.
     pub(in crate::design_v11) fn seeds(
         &self,
         record: &records::Feature,
@@ -238,129 +209,317 @@ impl Read<'_> {
             lists.filter(|list| list.pattern.as_deref() == Some(record.name.as_str()))
         };
         let lane = self.lane(|lane| lists(lane).next().is_some())?;
-        let mut lists = lists(lane);
-        let list = lists.next()?;
-        lists.next().is_none().then_some((lane, list))
+        sole::sole(lists(lane)).map(|list| (lane, list))
     }
 
-    /// The history records of the section and of the path of the sweep
-    /// `record`, where the archive walk read their feature numbers.
+    pub(in crate::design_v11) fn walked_sweep(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedSweep> {
+        self.named(record, ExactProfiles::sweep)
+    }
+
     pub(in crate::design_v11) fn sweep_sources(
         &self,
         record: &records::Feature,
     ) -> [Option<&'_ records::Feature>; 2] {
-        let exact = self.objects.witnessed.exact_profiles;
-        let walked = |lane: &FeatureInputLane| exact.sweep(&lane.id, &record.name);
-        let Some(sweep) = self.lane(|lane| walked(lane).is_some()).and_then(walked) else {
+        let Some(sweep) = self.walked_sweep(record) else {
             return [None, None];
         };
         [sweep.section, sweep.path].map(|source| self.record_beside(record, source?))
     }
 
-    /// The modeled thread `record` that the archive walk read.
-    pub(in crate::design_v11) fn thread(
+    pub(in crate::design_v11) fn repeated(
         &self,
         record: &records::Feature,
-    ) -> Option<&crate::carchive::reader::WalkedThread> {
-        let exact = self.objects.witnessed.exact_profiles;
-        let lane = self.lane(|lane| exact.thread(&lane.id, &record.name).is_some())?;
-        exact.thread(&lane.id, &record.name)
+    ) -> Option<&records::Feature> {
+        let base = crate::history::bind::sketch_alias_base_name(&record.name)?;
+        sole::sole(
+            self.histories
+                .iter()
+                .flat_map(|history| &history.features)
+                .filter(|record| record.name == base),
+        )
     }
 
-    /// The wall type that the object of the thin feature `record` states.
-    pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.thin_wall(&lane.id, &span)
-    }
-
-    /// The chamfer `record` that the archive walk read.
-    pub(in crate::design_v11) fn walked_chamfer(
+    pub(in crate::design_v11) fn sweep_chain(
         &self,
         record: &records::Feature,
-    ) -> Option<&crate::carchive::reader::WalkedChamfer> {
+        sketch: &records::Feature,
+    ) -> Option<Vec<&str>> {
         let exact = self.objects.witnessed.exact_profiles;
-        let lane = self.lane(|lane| exact.chamfer(&lane.id, &record.name).is_some())?;
-        exact.chamfer(&lane.id, &record.name)
+        let walked = |lane: &FeatureInputLane| exact.sweep(&lane.id, &record.name);
+        let lane = self.lane(|lane| walked(lane).is_some())?;
+        chain_curves(lane, walked(lane)?.chain.as_ref()?, sketch)
     }
 
-    /// What the plane reference of the body mirror `record` names, as the
-    /// archive walk read it.
-    pub(in crate::design_v11) fn mirror_plane(
+    /// The parts of its sketch that the profile feature `record` takes, with the
+    /// chain identifier and the record of each curve of the sketch `base`.
+    pub(in crate::design_v11) fn taken_parts(
         &self,
         record: &records::Feature,
-    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+        base: &records::Feature,
+    ) -> Option<(&WalkedSelection, Vec<(u32, &str)>)> {
         let exact = self.objects.witnessed.exact_profiles;
-        let lane = self.lane(|lane| exact.mirror_plane(&lane.id, &record.name).is_some())?;
-        exact.mirror_plane(&lane.id, &record.name)
+        let selection = |lane: &FeatureInputLane| exact.selection(&lane.id, &record.name);
+        let lane = self
+            .lane(|lane| holds_sketch(lane, &base.id) && selection(lane).is_some())
+            .or_else(|| self.lane(|lane| selection(lane).is_some()))?;
+        Some((selection(lane)?, owned_curves(lane, self.lanes, &base.id)))
     }
 
-    /// The counted lists of references that the object of `record` holds, in
+    /// The guide curves of the loft `record`, each where it is one contour of a
+    /// sketch, by the record of that sketch and the records of its curves in the
+    /// order of the contour.
+    pub(in crate::design_v11) fn guide_contours(
+        &self,
+        record: &records::Feature,
+    ) -> Vec<Option<(&records::Feature, Vec<&str>)>> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let walked = |lane: &FeatureInputLane| exact.guides(&lane.id, &record.name);
+        let lane = self.lane(|lane| walked(lane).is_some());
+        let Some((lane, guides)) = lane.and_then(|lane| Some((lane, walked(lane)?))) else {
+            return Vec::new();
+        };
+        let guides = guides.iter().map(|guide| {
+            let guide = guide.as_ref()?;
+            let sketch = self.record_of_source(guide.sketch)?;
+            Some((sketch, chain_curves(lane, &guide.curves, sketch)?))
+        });
+        guides.collect()
+    }
+
+    /// The point and curve records of the sketch `record` that its lane holds, in
     /// stream order.
-    pub(in crate::design_v11) fn reference_lists(
-        &self,
-        record: &records::Feature,
-    ) -> &[crate::carchive::references::ReferenceList] {
-        let exact = self.objects.witnessed.exact_profiles;
-        self.object_span(record)
-            .map_or(&[], |(lane, span)| exact.reference_lists(&lane.id, &span))
+    pub(in crate::design_v11) fn sketch_records(&self, record: &records::Feature) -> Vec<&str> {
+        let own = |marker: &&records::SketchInputEntity| {
+            marker.feature_ref.as_deref() == Some(record.id.as_str())
+        };
+        let lane = self.lane(|lane| lane.sketch_entities.iter().any(|marker| own(&marker)));
+        let markers = lane.into_iter().flat_map(|lane| &lane.sketch_entities);
+        markers
+            .filter(own)
+            .map(records::SketchInputEntity::id)
+            .collect()
     }
 
-    /// Where the macro feature `record` takes its mesh from.
+    pub(in crate::design_v11) fn thread_pitch(&self, record: &records::Feature) -> Option<f64> {
+        let values = self.held(record, ExactProfiles::thread_values)?;
+        (values.per_mm.to_bits() != 1.0_f64.to_bits()).then(|| values.per_mm.recip())
+    }
+
+    pub(in crate::design_v11) fn turn_end(&self, record: &records::Feature) -> Option<u32> {
+        self.held(record, ExactProfiles::turn_end)
+    }
+
+    /// The number of points at which the references of the lanes of the active
+    /// configuration name a face of the Hole Wizard feature `record`.
+    pub(in crate::design_v11) fn drilled_points(&self, record: &records::Feature) -> usize {
+        let Some(source) = record.source_value() else {
+            return 0;
+        };
+        let exact = self.objects.witnessed.exact_profiles;
+        let lanes = self
+            .lanes
+            .iter()
+            .filter(|lane| lane.is_of(self.active_slot()));
+        let points = lanes.map(|lane| exact.drilled_points(&lane.id, source).len());
+        points.max().unwrap_or(0)
+    }
+
+    pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
+        self.held(record, ExactProfiles::thin_wall)
+    }
+
+    /// The turn words of the helix `record`.
+    pub(in crate::design_v11) fn helix_words(
+        &self,
+        record: &records::Feature,
+    ) -> Option<crate::carchive::reader::HelixWords> {
+        self.by_source(record, ExactProfiles::helix)
+    }
+
+    /// The references of the plane `record` that constraints place, as the
+    /// archive walk read them.
+    pub(in crate::design_v11) fn plane_references(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
+        self.named(record, ExactProfiles::plane_references)
+    }
+
+    /// The reference that places the point `record`.
+    pub(in crate::design_v11) fn point_reference(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedPoint> {
+        self.held(record, ExactProfiles::point_reference)
+    }
+
+    /// What the object of the fill pattern `record` holds.
+    pub(in crate::design_v11) fn fill(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedFill> {
+        self.held(record, ExactProfiles::fill)
+    }
+
+    /// The references that place the plane object that the mirror `record` names.
+    pub(in crate::design_v11) fn mirror_plane_references(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
+        let crate::carchive::reader::WalkedEntity::Datum(number) =
+            &self.named(record, ExactProfiles::mirror)?.plane
+        else {
+            return None;
+        };
+        let exact = self.objects.witnessed.exact_profiles;
+        let lane = self.lane(|lane| exact.mirror(&lane.id, &record.name).is_some())?;
+        exact.numbered_plane(&lane.id, *number)
+    }
+
     pub(in crate::design_v11) fn mesh_source(
         &self,
         record: &records::Feature,
     ) -> Option<crate::carchive::reader::MeshSource> {
-        let (lane, ..) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.mesh_source(&lane.id, record.source_value()?)
+        self.exact_in_span(record, |exact, lane, _| {
+            exact.mesh_source(lane, record.source_value()?)
+        })
     }
 
-    /// The closing word of the object of the combine `record`.
     pub(in crate::design_v11) fn combine_word(&self, record: &records::Feature) -> Option<u32> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.combine_word(&lane.id, &span)
+        self.held(record, ExactProfiles::combine_word)
     }
 
-    /// The bodies that the object of `record` selects, each by the
-    /// `FACE_ID_2001` list of a face of it.
-    pub(in crate::design_v11) fn walked_bodies(
+    /// The operands of the draft `record` that the archive walk read.
+    pub(in crate::design_v11) fn draft(
         &self,
         record: &records::Feature,
-    ) -> Option<Vec<&Vec<u32>>> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.bodies(&lane.id, &span)
+    ) -> Option<&crate::carchive::reader::WalkedDraft> {
+        self.by_source(record, ExactProfiles::draft)
     }
 
-    /// The `FACE_ID_2001` list of the one face of this part that the object
-    /// of the reference plane `record` refers to.
-    pub(in crate::design_v11) fn plane_reference_face(
+    /// The closing words of the object of the surface feature `record`.
+    pub(in crate::design_v11) fn surface_words(
         &self,
         record: &records::Feature,
-    ) -> Option<Vec<u32>> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.sole_face(&lane.id, &span)
+    ) -> Option<crate::carchive::surface_words::SurfaceWords> {
+        self.held(record, ExactProfiles::surface_words)
     }
 
-    /// The one face of another document that the object of the reference plane
-    /// `record` refers to.
+    /// What the object of the face move `record` holds.
+    pub(in crate::design_v11) fn face_move(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::face_moves::FaceMove> {
+        self.held(record, ExactProfiles::face_move)
+    }
+
+    /// The boxes of the pieces that the object of `record` holds after its
+    /// lists of references, in stream order.
+    pub(in crate::design_v11) fn kept_pieces(
+        &self,
+        record: &records::Feature,
+    ) -> &[crate::carchive::surface_words::PieceBox] {
+        let Some(from) = self
+            .listed(record, ExactProfiles::reference_lists)
+            .last()
+            .map(|list| list.at)
+        else {
+            return &[];
+        };
+        self.listed(record, |exact, lane, span| {
+            let after = from.clamp(span.start, span.end)..span.end;
+            exact.piece_boxes(lane, &after)
+        })
+    }
+
+    pub(in crate::design_v11) fn walked_children(&self, record: &records::Feature) -> Vec<u32> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let Some(number) = record.source_value() else {
+            return Vec::new();
+        };
+        let lanes = self.lanes.iter();
+        let mut children = lanes.map(|lane| exact.children(&lane.id, number));
+        let children = children.find(|children| !children.is_empty());
+        children.unwrap_or_default().to_vec()
+    }
+
+    /// What the components of the object of `record` name, in stream order. `None` where the walk
+    /// did not read one of them.
+    pub(in crate::design_v11) fn walked_components(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, spans) = self.object_spans(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let read = spans.iter().map(|span| exact.entities_in(&lane.id, span));
+        Some(read.collect::<Option<Vec<_>>>()?.concat())
+    }
+
+    /// What the components of the object of `record` name, in stream order.
+    pub(in crate::design_v11) fn walked_entities(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        self.held_list(record, ExactProfiles::entities_in)
+    }
+
+    pub(in crate::design_v11) fn walked_faces(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let faces = self.held_list(record, ExactProfiles::entities_in)?;
+        faces.iter().all(|face| face.names_face()).then_some(faces)
+    }
+
+    /// The faces that the object of the deform or freeform `record` names. It
+    /// names curves and points too.
+    pub(in crate::design_v11) fn deformed_faces(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        self.exact_in_span(record, ExactProfiles::faces_among)
+    }
+
+    /// What the components of the object of `record` name, in stream order. `None`
+    /// where it has none, or one that the walk did not read.
+    pub(in crate::design_v11) fn components(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let components = self.held_list(record, ExactProfiles::entities_in)?;
+        (!components.is_empty()).then_some(components)
+    }
+
+    pub(in crate::design_v11) fn untrim_percentage(
+        &self,
+        record: &records::Feature,
+    ) -> Option<f64> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let (walked, _) = exact.extension(&lane.id, &span)?;
+        let at = walked.at.checked_sub(size_of::<f64>())?;
+        let [value] = cadmpeg_core::decode::View::finite_f64s_le_at::<1>(&lane.native_payload, at)?;
+        (UNTRIM_PERCENTAGES.contains(&value)).then_some(value)
+    }
+
+    pub(in crate::design_v11) fn object_face(&self, record: &records::Feature) -> Option<Vec<u32>> {
+        self.held(record, ExactProfiles::sole_face)
+    }
+
     pub(in crate::design_v11) fn plane_foreign_face(
         &self,
         record: &records::Feature,
     ) -> Option<WalkedFace> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.sole_foreign_face(&lane.id, &span)
+        self.held(record, ExactProfiles::sole_foreign_face)
     }
 
     fn hops(&self, vector: &str) -> &[Vec<u32>] {
         self.hops.by_vector.get(vector).map_or(&[], Vec::as_slice)
     }
 
-    /// The edges that `record` stores.
     pub(in crate::design_v11) fn edges(
         &self,
         record: &records::Feature,
@@ -369,8 +528,6 @@ impl Read<'_> {
         Some(self.stored_edges(record, lane, operand_selections(&owned)))
     }
 
-    /// The edges that the chamfer `record` stores, and whether they are the
-    /// edge references of its mark records by [`chamfer_record_edges`].
     pub(in crate::design_v11) fn chamfer_edges(
         &self,
         record: &records::Feature,
@@ -384,8 +541,6 @@ impl Read<'_> {
         Some((self.stored_edges(record, lane, operands), assumed))
     }
 
-    /// The points, in metres, between which the length dimension `name` of `record` is measured,
-    /// in each lane that writes them: from the setback to the edge, for a chamfer.
     pub(in crate::design_v11) fn measured(
         &self,
         record: &records::Feature,
@@ -414,32 +569,21 @@ impl Read<'_> {
             .collect()
     }
 
-    /// The one value, in metres, that the lanes hold for the length dimension
-    /// `name` of `record`.
     pub(in crate::design_v11) fn stored_length(
         &self,
         record: &records::Feature,
         name: &str,
     ) -> Option<f64> {
-        let mut values = self.lanes.iter().flat_map(|lane| {
-            let named = |scalar: &&records::FeatureInputScalar| {
-                let mut names = lane.names.iter();
-                names.any(|held| held.id == scalar.name && held.value == name)
-            };
-            let owned = |scalar: &&records::FeatureInputScalar| {
-                scalar.feature_ref.as_deref() == Some(record.id.as_str())
-                    && scalar.archive_class == Some(records::ArchiveParameterClass::Length)
-            };
-            let scalars = lane.scalars.iter().filter(owned).filter(named);
-            scalars.filter_map(|scalar| Some(scalar.value?.get()))
-        });
-        let first = values.next()?;
-        values
-            .all(|value| value.to_bits() == first.to_bits())
-            .then_some(first)
+        let entries = self.named_lengths().get(&(record.id.as_str(), name))?;
+        let readings: Vec<_> = entries
+            .iter()
+            .map(|&(lane, bits)| (lane, Some(bits)))
+            .collect();
+        StreamVotes::new(self.hops.active)
+            .decided(&readings)
+            .map(|bits| f64::from_bits(*bits))
     }
 
-    /// The lane that holds the edge vectors of `record`, and those vectors.
     fn owned_edges(
         &self,
         record: &records::Feature,
@@ -449,7 +593,6 @@ impl Read<'_> {
         Some((lane, lane.edge_selections.iter().filter(owns).collect()))
     }
 
-    /// The edges of `record` whose vectors in `lane` are `operands`.
     fn stored_edges<'s>(
         &'s self,
         record: &records::Feature,
@@ -498,7 +641,6 @@ impl Read<'_> {
         }
     }
 
-    /// The faces that `paths` name.
     pub(in crate::design_v11) fn paths(
         &self,
         paths: &[Vec<FeatureInputComponentPathEntry>],
@@ -530,7 +672,6 @@ impl Read<'_> {
             .collect()
     }
 
-    /// The face that the surface selection `id` holds.
     pub(in crate::design_v11) fn face(&self, id: &str) -> Option<Stored<'_>> {
         let mut vectors = self.lanes.iter().flat_map(|lane| &lane.surface_selections);
         let vector = vectors.find(|vector| vector.id == id)?;
@@ -546,7 +687,6 @@ impl Read<'_> {
         }
     }
 
-    /// The faces that `record` stores, in stream order.
     pub(in crate::design_v11) fn faces(&self, record: &records::Feature) -> Vec<Stored<'_>> {
         let owns = |vector: &&FeatureInputSurfaceSelection| vector.feature_ref == record.id;
         let Some(lane) =
@@ -572,10 +712,6 @@ impl Read<'_> {
     ) -> Option<HoleStartCandidate> {
         let (lane, span) = self.object_span(position)?;
         let exact = self.objects.witnessed.exact_profiles;
-        // A stop inside this object has not finished its face references.
-        // The walked face below still supplies the start when its hop list
-        // is a stored face identity; otherwise the caller yields to the
-        // plane-face marker.
         let stopped_inside = exact
             .walk_stop(&lane.id)
             .is_some_and(|stop| span.contains(&stop.at));
@@ -603,9 +739,6 @@ impl Read<'_> {
                     refs.push(fr);
                 }
             }
-            // A unique walked face, or a datum plane with no face reference, is
-            // the start. Any other reading of this plane falls through to the
-            // marker after the walk's stop, which a non-unique set must not hide.
             if !refs.is_empty() {
                 if let Some(candidate) = unique_walked_face_candidate(self.histories, &refs) {
                     return Some(candidate);
@@ -638,8 +771,6 @@ impl Read<'_> {
         self.plane_face_marker_start(position, lane, span)
     }
 
-    /// The plane-face marker, or the datum plane, after a walked face of the
-    /// placement sketch has been set aside. A 3D sketch has neither.
     pub(in crate::design_v11) fn hole_start_plane_marker(
         &self,
         position: &records::Feature,
@@ -648,11 +779,102 @@ impl Read<'_> {
         self.plane_face_marker_start(position, lane, span)
     }
 
-    /// The bytes of the object of `record`, and the lane that holds them.
+    /// The bytes from the name of the object of `record` to the start of the
+    /// next object, which can be one that stands in place in it, and the lane
+    /// that holds them.
     fn object_span(&self, record: &records::Feature) -> Option<(&FeatureInputLane, Range<usize>)> {
-        let lane = self.lane(|lane| FeatureObjectNames::new(&lane.names).of(record).is_some())?;
-        let span = FeatureObjects::new(self.histories, lane).span(record)?;
+        let lane = self.lane(|lane| {
+            self.lane_objects(lane)
+                .is_some_and(|objects| objects.names().of(record).is_some())
+        })?;
+        let span = self.lane_objects(lane)?.span(record)?;
         Some((lane, span))
+    }
+
+    /// The bytes of the object of `record` itself, before, between and after
+    /// the features that stand in place in it, and the lane that holds them.
+    fn object_spans(
+        &self,
+        record: &records::Feature,
+    ) -> Option<(&FeatureInputLane, Vec<Range<usize>>)> {
+        let (lane, span) = self.object_span(record)?;
+        let objects = self.lane_objects(lane)?;
+        let next = |at| objects.next_start(at).unwrap_or(lane.native_payload.len());
+        let exact = self.objects.witnessed.exact_profiles;
+        let own = |source| exact.own_spans(&lane.id, source, span.clone(), next);
+        let spans = record.source_value().map(own);
+        Some((lane, spans.unwrap_or_else(|| vec![span])))
+    }
+
+    /// What `read` gives for the first span of the object of `record` that
+    /// holds it.
+    pub(in crate::design_v11) fn held<'s, T>(
+        &'s self,
+        record: &records::Feature,
+        read: impl Fn(&'s ExactProfiles, &str, &Range<usize>) -> Option<T>,
+    ) -> Option<T> {
+        let (lane, spans) = self.object_spans(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        spans.iter().find_map(|span| read(exact, &lane.id, span))
+    }
+
+    /// The first list with a member that `read` gives for the spans of the
+    /// object of `record`, else what it gives for the first span.
+    pub(in crate::design_v11) fn held_list<'s, T>(
+        &'s self,
+        record: &records::Feature,
+        read: impl Fn(&'s ExactProfiles, &str, &Range<usize>) -> Option<Vec<T>>,
+    ) -> Option<Vec<T>> {
+        let (lane, spans) = self.object_spans(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let lists = spans.iter().map(|span| read(exact, &lane.id, span));
+        let mut lists = lists.collect::<Vec<_>>();
+        let filled = |list: &Option<Vec<T>>| list.as_ref().is_some_and(|list| !list.is_empty());
+        let place = lists.iter().position(filled).unwrap_or(0);
+        lists.swap_remove(place)
+    }
+
+    /// The first list that `read` gives for the spans of the object of
+    /// `record` and that has a member.
+    pub(in crate::design_v11) fn listed<'s, T>(
+        &'s self,
+        record: &records::Feature,
+        read: impl Fn(&'s ExactProfiles, &str, &Range<usize>) -> &'s [T],
+    ) -> &'s [T] {
+        let read = |exact: &'s ExactProfiles, lane: &str, span: &Range<usize>| {
+            Some(read(exact, lane, span)).filter(|list| !list.is_empty())
+        };
+        self.held(record, read).unwrap_or_default()
+    }
+
+    pub(in crate::design_v11) fn named<'s, T>(
+        &'s self,
+        record: &records::Feature,
+        read: impl Fn(&'s ExactProfiles, &str, &str) -> Option<T>,
+    ) -> Option<T> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let lane = self.lane(|lane| read(exact, &lane.id, &record.name).is_some())?;
+        read(exact, &lane.id, &record.name)
+    }
+
+    pub(in crate::design_v11) fn by_source<'s, T>(
+        &'s self,
+        record: &records::Feature,
+        read: impl Fn(&'s ExactProfiles, &str, u32) -> Option<T>,
+    ) -> Option<T> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let feature = record.source_value()?;
+        let lane = self.lane(|lane| read(exact, &lane.id, feature).is_some())?;
+        read(exact, &lane.id, feature)
+    }
+
+    pub(in crate::design_v11) fn exact_in_span<'s, T>(
+        &'s self,
+        record: &records::Feature,
+        read: impl FnOnce(&'s ExactProfiles, &str, &Range<usize>) -> Option<T>,
+    ) -> Option<T> {
+        let (lane, span) = self.object_span(record)?;
+        read(self.objects.witnessed.exact_profiles, &lane.id, &span)
     }
 
     fn plane_face_marker_start(
@@ -707,7 +929,6 @@ pub(in crate::design_v11) enum HoleStartCandidate {
     Face {
         hops: Vec<Vec<u32>>,
         owner: Option<String>,
-        /// The archive walk stopped inside the placement sketch.
         stopped_inside: bool,
     },
     Datum(String),
@@ -734,15 +955,10 @@ fn unique_walked_face_candidate(
         }
     }
     let list = unique?;
-    let owner = list.get(1).and_then(|&fid| {
-        crate::sole::sole(
-            histories
-                .iter()
-                .flat_map(|history| &history.features)
-                .filter(|record| record.source_value() == Some(fid)),
-        )
-        .map(|record| record.id.clone())
-    });
+    let owner = list
+        .get(1)
+        .and_then(|&fid| super::record_of_source(histories, fid))
+        .map(|record| record.id.clone());
     Some(HoleStartCandidate::Face {
         hops: vec![list],
         owner,
@@ -782,44 +998,26 @@ fn collect_lane_sketch_plane_markers(
     markers
 }
 
-fn face_ref_header_at(payload: &[u8], h: usize) -> bool {
-    payload.get(h..h + 12).is_some_and(|head| {
-        head[..8] == [1, 0, 0, 0, 0, 0, 0, 0]
-            && cadmpeg_core::decode::View::u32_le_at(head, 8)
-                .is_some_and(|count| (1..=64).contains(&count))
-    })
-}
-
 fn post_stop_plane_face_markers(
     lane: &FeatureInputLane,
     start: usize,
     end: usize,
     classes: Option<&HashMap<u16, String>>,
 ) -> Vec<usize> {
-    const MARKER: &[u8; 16] = &crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
     const PLANE_LOOKBACK: usize = 450;
     const INLINE_FACE_REF: &[u8] = b"\xff\xff\x01\x00\x0b\x00moFaceRef_c";
     const REFPLN_TRAILER: &[u8] = &[1, 0, 0, 0, 0, 0, 0, 0];
     let payload = &lane.native_payload;
     let slice_end = end.min(payload.len());
-    if start >= slice_end || slice_end - start < MARKER.len() {
-        return Vec::new();
-    }
     let mut markers = Vec::new();
-    let mut at = start;
-    while at + MARKER.len() <= slice_end {
-        let Some(rel) = payload[at..slice_end]
-            .windows(MARKER.len())
-            .position(|window| window == MARKER.as_slice())
-        else {
-            break;
-        };
-        let marker = at + rel;
-        at = marker + 1;
+    for marker in component_vector_markers(payload, start..slice_end) {
         let Some(h) = marker.checked_sub(20) else {
             continue;
         };
-        if h < start || !face_ref_header_at(payload, h) {
+        if h < start
+            || payload.get(h..h + 8) != Some(&[1, 0, 0, 0, 0, 0, 0, 0])
+            || component_vector_at(payload, marker).is_none()
+        {
             continue;
         }
         let inline_face_ref = h >= start + INLINE_FACE_REF.len()
@@ -827,12 +1025,12 @@ fn post_stop_plane_face_markers(
         let tag_before = (h >= start + 2)
             .then(|| cadmpeg_core::decode::View::u16_le_at(payload, h - 2))
             .flatten()
-            .filter(|&tag| tag != 0xffff && (tag & 0x8000) != 0);
+            .filter(|&tag| is_class_token(tag));
         if !inline_face_ref && tag_before.is_none() {
             continue;
         }
         if let (Some(classes), Some(tag)) = (classes, tag_before) {
-            if let Some(known_name) = classes.get(&(tag & 0x7fff)) {
+            if let Some(known_name) = classes.get(&(tag & !CLASS_TAG_BIT)) {
                 if known_name != "moFaceRef_c" {
                     continue;
                 }
@@ -851,8 +1049,8 @@ fn post_stop_plane_face_markers(
         }) || classes.is_some_and(|classes| {
             (lookback_start..tag_end).any(|pos| {
                 cadmpeg_core::decode::View::u16_le_at(payload, pos)
-                    .filter(|&tag| tag != 0xffff && (tag & 0x8000) != 0)
-                    .and_then(|tag| classes.get(&(tag & 0x7fff)))
+                    .filter(|&tag| is_class_token(tag))
+                    .and_then(|tag| classes.get(&(tag & !CLASS_TAG_BIT)))
                     .is_some_and(|name| {
                         matches!(name.as_str(), "moCompRefPlane_c" | "moFaceRefPlnData_c")
                     })
@@ -892,22 +1090,10 @@ fn matching_path_hops<'a>(
     path: &[FeatureInputComponentPathEntry],
     candidates: impl Iterator<Item = (&'a [FeatureInputComponentPathEntry], &'a [Vec<u32>])>,
 ) -> &'a [Vec<u32>] {
-    let mut matches = candidates
-        .filter(|(candidate, hops)| *candidate == path && !hops.is_empty())
-        .map(|(_, hops)| hops);
-    let Some(first) = matches.next() else {
-        return &[];
-    };
-    if matches.all(|hops| hops == first) {
-        first
-    } else {
-        &[]
-    }
+    let matches = candidates.filter(|(candidate, hops)| *candidate == path && !hops.is_empty());
+    sole::unanimous(matches.map(|(_, hops)| hops)).unwrap_or_default()
 }
 
-/// The lists of the faces that meet at the end `vertex` of the edge whose
-/// `references` name the faces of `hops`: the two beside it, then the one at
-/// that end.
 fn meeting_faces(
     hops: &[Vec<u32>],
     references: &[Vec<FeatureInputComponentPathEntry>],
@@ -922,17 +1108,109 @@ fn meeting_faces(
     if ends.len() != end_references.len() {
         return None;
     }
-    let mut named = ends
-        .iter()
-        .zip(end_references)
-        .filter(|(_, reference)| reference.as_slice() == vertex);
-    let (end, _) = named.next().filter(|_| named.next().is_none())?;
+    let (end, _) = sole::sole(
+        ends.iter()
+            .zip(end_references)
+            .filter(|(_, reference)| reference.as_slice() == vertex),
+    )?;
     Some([first.clone(), second.clone(), end.clone()])
+}
+
+/// The curve records of `sketch` in `lane` that the chain identifiers `chain`
+/// name, in the order of the chain. `None` where an identifier names no curve or
+/// several.
+fn chain_curves<'l>(
+    lane: &'l FeatureInputLane,
+    chain: &[u32],
+    sketch: &records::Feature,
+) -> Option<Vec<&'l str>> {
+    let curves = chain.iter().map(|identifier| {
+        sole::sole(lane.sketch_entities.iter().filter(|marker| {
+            marker.feature_ref.as_deref() == Some(sketch.id.as_str())
+                && crate::resolved_features::sketch_lists::chain_identifier(
+                    &lane.native_payload,
+                    marker.offset(),
+                ) == Some(*identifier)
+        }))
+    });
+    curves
+        .map(|marker| marker.map(crate::records::SketchInputEntity::id))
+        .collect()
+}
+
+/// Whether the sketch feature `owner` owns a marker of `lane`.
+fn holds_sketch(lane: &FeatureInputLane, owner: &str) -> bool {
+    let mut markers = lane.sketch_entities.iter();
+    markers.any(|marker| marker.feature_ref.as_deref() == Some(owner))
+}
+
+/// The chain identifier and the record of each curve of the sketch feature `owner`. Where the
+/// stream of `lane` names a sketch object that another one of `lanes` holds, the curves stand
+/// there.
+fn owned_curves<'a>(
+    lane: &'a FeatureInputLane,
+    lanes: &'a [FeatureInputLane],
+    owner: &str,
+) -> Vec<(u32, &'a str)> {
+    let lanes = if holds_sketch(lane, owner) {
+        std::slice::from_ref(lane)
+    } else {
+        lanes
+    };
+    let curves = lanes.iter().flat_map(|lane| {
+        let owned = lane.sketch_entities.iter();
+        let owned = owned.filter(|marker| marker.feature_ref.as_deref() == Some(owner));
+        owned.filter_map(|marker| {
+            let payload = &lane.native_payload;
+            let offset = marker.offset();
+            let identifier =
+                crate::resolved_features::sketch_lists::chain_identifier(payload, offset)?;
+            Some((identifier, marker.id()))
+        })
+    });
+    curves.collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_test_support::bytes::push_fields;
+
+    /// `docs/formats/sldprt.md`, "Sketch objects": a profile feature can name a sketch object that
+    /// stands in the `Config-N` stream.
+    #[test]
+    fn the_curves_of_a_sketch_in_another_stream_keep_their_identifiers() {
+        use crate::records::SketchInputKind;
+        use crate::test_support::records::feature_lane;
+        use crate::test_support::sketch_records::{framed_line_sketch, lane_marker};
+
+        let points = [[0.0, 0.0], [0.01, 0.0], [0.0, 0.01]];
+        let (mut payload, _, lines) = framed_line_sketch(&points, &[(0, 1, 4), (1, 2, 4)]);
+        let line = usize::try_from(lines[1]).unwrap();
+        payload[line - 8..line - 4].copy_from_slice(&24_u32.to_le_bytes());
+        let mut holder = feature_lane("config", payload);
+        let kind = SketchInputKind::LineOrCircle;
+        holder.sketch_entities = vec![lane_marker("line", "sketch", 0, lines[1], kind, None)];
+        let lanes = [feature_lane("resolved", Vec::new()), holder];
+        assert_eq!(owned_curves(&lanes[0], &lanes, "sketch"), [(24, "line")]);
+        assert_eq!(owned_curves(&lanes[1], &lanes, "sketch"), [(24, "line")]);
+        assert_eq!(owned_curves(&lanes[0], &lanes, "other"), []);
+    }
+
+    #[test]
+    fn a_sketch_plane_face_of_more_than_64_cells_is_marked() {
+        let mut payload = vec![0; 24];
+        push_fields(&mut payload, "ff*12 00*16 u16:0x8032 u64:1");
+        for value in [70u32, 0x0200, 0] {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        let marker = payload.len();
+        payload.extend(crate::layout::identity_reference_header::MARKER_VALUE);
+        payload.resize(marker + 18 + 70 * 20, 0);
+        let lane = crate::test_support::records::feature_lane("lane", payload);
+        let end = lane.native_payload.len();
+        assert_eq!(post_stop_plane_face_markers(&lane, 0, end, None), [marker]);
+    }
 
     #[test]
     fn path_hops_require_matching_components_and_consistent_faces() {
@@ -990,14 +1268,55 @@ mod tests {
         let meeting = |vertex| meeting_faces(&hops, &references, &path(vertex));
         assert_eq!(meeting(4), Some([3, 2, 4].map(list)));
         assert_eq!(meeting(6), Some([3, 2, 6].map(list)));
-        // A face beside the edge is not a face at one end.
         assert_eq!(meeting(3), None);
         assert_eq!(meeting(9), None);
-        // Hops that do not stand for the references one to one name no end.
         assert_eq!(meeting_faces(&hops[..3], &references, &path(4)), None);
         assert_eq!(meeting_faces(&[], &references, &path(4)), None);
-        // One reference at both ends names neither.
         let looped = [3, 2, 4, 4].map(path);
         assert_eq!(meeting_faces(&hops, &looped, &path(4)), None);
+    }
+
+    #[test]
+    fn walked_face_candidate_skips_document_node_sharing_source_id() {
+        let mut node = crate::test_support::records::history_feature(
+            "node-5",
+            "Comments",
+            "CommentsFolder",
+            Some("moCommentsFolder_c"),
+        );
+        node.source_id = Some(crate::records::FeatureSource::try_from("5").unwrap());
+        let mut feature = crate::test_support::records::history_feature(
+            "feat-5",
+            "Boss-Extrude1",
+            "Extrusion",
+            Some("moExtrusion_c"),
+        );
+        feature.source_id = Some(crate::records::FeatureSource::try_from("5").unwrap());
+        let histories = vec![crate::records::FeatureHistory {
+            id: "parent".to_owned(),
+            part_name: None,
+            properties: std::collections::BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![node, feature],
+        }];
+        let fr = crate::carchive::reader::WalkedFaceReference {
+            marker: 0,
+            start: 0,
+            end: 0,
+            hops: vec![crate::carchive::reader::WalkedFaceHop {
+                class: "moFromSktEntSurfIdRep_c".into(),
+                fid: 5,
+                ts: 1_500_000_000,
+                own: vec![3, 0, 0, 0],
+                wraps: None,
+            }],
+        };
+        let Some(HoleStartCandidate::Face { owner, .. }) =
+            unique_walked_face_candidate(&histories, &[&fr])
+        else {
+            panic!("expected face candidate");
+        };
+        assert_eq!(owner.as_deref(), Some("feat-5"));
     }
 }

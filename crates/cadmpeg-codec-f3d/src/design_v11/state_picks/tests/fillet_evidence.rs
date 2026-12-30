@@ -8,7 +8,7 @@ fn make_fillet_candidate_ir(
     selected: DesignGroupSelection,
     topology: Topology,
     extra_eval: Option<(&FeatureId, Topology)>,
-    operand: Option<crate::records::topology::edge_identity::DesignEdgeOperand>,
+    operand: Option<cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand>,
 ) -> CadIr {
     let extrude_id = FeatureId::mint("f3d:model:feature#extrude-1").unwrap();
     let extrude = feature(
@@ -104,11 +104,6 @@ fn make_fillet_candidate_ir(
     );
     if let Some((eval_feat, extra_topo)) = extra_eval {
         ir.design.evaluations.push(Evaluation {
-            id: EvaluationId::mint("f3d:design:evaluation#other").unwrap(),
-            scope: scope_def.clone(),
-            configuration: None,
-            of: Evaluated::State(Position::After(Member::Feature(eval_feat.clone()))),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty {},
                 delta: StateDelta {
@@ -116,7 +111,12 @@ fn make_fillet_candidate_ir(
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                EvaluationId::mint("f3d:design:evaluation#other").unwrap(),
+                scope_def.clone(),
+                Evaluated::State(Position::After(Member::Feature(eval_feat.clone()))),
+                EvaluationStatus::Current,
+            )
         });
     }
     let mut grp = group(0, 200, seed_records, DesignOperandRole::BODIES_B);
@@ -159,7 +159,7 @@ fn make_fillet_candidate_ir(
 
 #[test]
 fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_round_trip() {
-    use crate::records::topology::construction::{
+    use cadmpeg_f3d_native::records::topology::construction::{
         DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
     };
     use cadmpeg_ir::design::selection::{
@@ -186,7 +186,6 @@ fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_rou
         make_fillet_candidate_ir(seed_records, chain, selected, topology, extra_eval, None)
     };
 
-    // 1. Alias case: two operands selecting edge 20 -> single unique edge with PickResolution::Alias on member 1.
     let alias_topo = cube_with_edges(&[(0, "f3d:brep:entity#20")]);
     let alias_ir = make_fillet_ir(
         &[201, 202],
@@ -226,7 +225,6 @@ fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_rou
         Some(PickResolution::Alias)
     );
 
-    // 2. Propagation case: explicit seed [20] -> tangent continuation [20, 21].
     let chain_topo = cube_with_edges(&[(0, "f3d:brep:entity#20"), (1, "f3d:brep:entity#21")]);
     let chain_ir = make_fillet_ir(
         &[201],
@@ -279,7 +277,6 @@ fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_rou
         Some(&[e21.clone()][..])
     );
 
-    // 3. Structured unresolved cases: Missing (NotFound), ConflictingIdentities, MultipleCandidates (group & B-rep), DifferentEvaluation (group & B-rep).
     let mixed_topo = cube_with_edges(&[
         (0, "f3d:brep:entity#20"),
         (1, "f3d:brep:entity#21"),
@@ -336,45 +333,42 @@ fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_rou
     let e30b = EntityRef::Edge(EdgeId::mint("f3d:brep/b.smbh/brep:entity#30").unwrap());
     assert_eq!(
         mixed_picks.as_slice()[0].resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::NotFound,
-            candidates: None,
-        }))
+        Some(PickResolution::Unresolved(UnresolvedPick::new(
+            UnresolvedPickReason::NotFound
+        )))
     );
     assert_eq!(
         mixed_picks.as_slice()[1].resolution,
         Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::ConflictingIdentities,
             candidates: Some(vec![e20, e21.clone()]),
+            ..UnresolvedPick::new(UnresolvedPickReason::ConflictingIdentities)
         }))
     );
     assert_eq!(
         mixed_picks.as_slice()[2].resolution,
         Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::MultipleCandidates,
             candidates: Some(vec![e21, e22]),
+            ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
         }))
     );
     assert_eq!(
         mixed_picks.as_slice()[3].resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::DifferentEvaluation,
-            candidates: None,
-        }))
+        Some(PickResolution::Unresolved(UnresolvedPick::new(
+            UnresolvedPickReason::DifferentEvaluation
+        )))
     );
     assert_eq!(
         mixed_picks.as_slice()[4].resolution,
         Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::MultipleCandidates,
             candidates: Some(vec![e30a, e30b]),
+            ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
         }))
     );
     assert_eq!(
         mixed_picks.as_slice()[5].resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::DifferentEvaluation,
-            candidates: None,
-        }))
+        Some(PickResolution::Unresolved(UnresolvedPick::new(
+            UnresolvedPickReason::DifferentEvaluation
+        )))
     );
     assert!(mixed_picks
         .as_slice()
@@ -384,8 +378,8 @@ fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_rou
 
 #[test]
 fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
-    use crate::records::topology::edge_identity::DesignEdgeOperand;
-    use crate::records::topology::edge_recipe::{
+    use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+    use cadmpeg_f3d_native::records::topology::edge_recipe::{
         DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
     };
 
@@ -465,9 +459,9 @@ fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
         member_slots: vec![None],
         inferred: false,
         member_evidence: vec![Some(
-            crate::records::topology::construction::DesignMemberEvidence::Unresolved(
-                crate::records::topology::construction::DesignUnresolvedMember {
-                    reason: crate::records::topology::construction::DesignUnresolvedMemberReason::ConflictingIdentities,
+            cadmpeg_f3d_native::records::topology::construction::DesignMemberEvidence::Unresolved(
+                cadmpeg_f3d_native::records::topology::construction::DesignUnresolvedMember {
+                    reason: cadmpeg_f3d_native::records::topology::construction::DesignUnresolvedMemberReason::ConflictingIdentities,
                     candidate_slots: vec![42, 43],
                 },
             ),
@@ -485,12 +479,10 @@ fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
         .is_none());
 }
 
-/// The operand with the record index 501, whose edge 10 only the
-/// side-neighbour reading selects.
-pub(super) fn side_neighbor_operand() -> crate::records::topology::edge_identity::DesignEdgeOperand
-{
-    use crate::records::topology::edge_identity::DesignEdgeOperand;
-    use crate::records::topology::edge_recipe::{
+pub(super) fn side_neighbor_operand(
+) -> cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand {
+    use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+    use cadmpeg_f3d_native::records::topology::edge_recipe::{
         DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
     };
 
@@ -638,7 +630,7 @@ fn changed_reference_pick_by_reference(
     resolved: Option<i64>,
 ) -> cadmpeg_ir::design::selection::Picked {
     let scalars = (2..=i64::try_from(changed.len()).unwrap()).collect::<Vec<_>>();
-    let mut operand: crate::records::topology::edge_identity::DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
+    let mut operand: cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
         "id": format!("{STREAM}:edge-operand#201"),
         "scope_record_index": SCOPE, "scope_reference_ordinal": 0,
         "record_index": 201, "byte_offset": 0, "class_tag": "297",
@@ -682,9 +674,9 @@ fn changed_reference_pick_by_reference(
             slots: resolved.into_iter().collect(),
             inferred: false,
             member_evidence: vec![resolved.is_none().then_some(
-                crate::records::topology::construction::DesignMemberEvidence::Unresolved(
-                    crate::records::topology::construction::DesignUnresolvedMember {
-                        reason: crate::records::topology::construction::DesignUnresolvedMemberReason::NotFound,
+                cadmpeg_f3d_native::records::topology::construction::DesignMemberEvidence::Unresolved(
+                    cadmpeg_f3d_native::records::topology::construction::DesignUnresolvedMember {
+                        reason: cadmpeg_f3d_native::records::topology::construction::DesignUnresolvedMemberReason::NotFound,
                         candidate_slots: Vec::new(),
                     }
                 )
@@ -713,7 +705,6 @@ fn assert_multiple_edge_candidates(pick: &cadmpeg_ir::design::selection::Picked,
     assert_eq!(
         pick.resolution,
         Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::MultipleCandidates,
             candidates: Some(
                 slots
                     .map(|slot| EntityRef::Edge(
@@ -721,6 +712,7 @@ fn assert_multiple_edge_candidates(pick: &cadmpeg_ir::design::selection::Picked,
                     ))
                     .to_vec()
             ),
+            ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
         }))
     );
 }
@@ -744,10 +736,9 @@ fn changed_reference_pick_without_candidates_stays_not_found() {
     assert!(pick.resolved.is_none());
     assert_eq!(
         pick.resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::NotFound,
-            candidates: None,
-        }))
+        Some(PickResolution::Unresolved(UnresolvedPick::new(
+            UnresolvedPickReason::NotFound
+        )))
     );
 }
 

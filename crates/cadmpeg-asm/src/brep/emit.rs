@@ -5,9 +5,8 @@
 use super::count_kind;
 use super::records::{
     BodyNativeKey, EdgeContinuity, EdgeOwnership, EndpointSlot, EvaluatedToleranceSlot,
-    FaceContainment, FaceNativeKey, FaceSidedness, TolerantCoedgeExtension,
-    TolerantCoedgeParameters, TolerantEdgeTail, TolerantVertexTail, TransformHints,
-    VertexOwnership,
+    FaceContainment, FaceNativeKey, FaceSidedness, TolerantCoedgeParameters, TolerantEdgeTail,
+    TolerantVertexTail, TransformHints, VertexOwnership,
 };
 use crate::ids::{brep_id, brep_key, IdFormat};
 use crate::nurbs;
@@ -18,24 +17,25 @@ use crate::nurbs::proc_curve::{
     ProceduralCurveConstruction,
 };
 use crate::nurbs::proc_surface::{
-    ClassicLoftProfileData, DecodedProceduralSurfaceDefinition, EmbeddedCompoundLoft,
-    EmbeddedCompoundLoftDirection, EmbeddedCompoundLoftScale, EmbeddedCompoundLoftTail,
-    EmbeddedDeformableSurface, EmbeddedDeformableSurfaceData, EmbeddedDeformableSurfaceLayout,
-    EmbeddedG2Blend, EmbeddedG2FirstShape, EmbeddedG2Side, EmbeddedLawExpression,
-    EmbeddedLawFormula, EmbeddedLawSurface, EmbeddedLoft, EmbeddedLoftLayout, EmbeddedLoftPath,
-    EmbeddedLoftPathLayout, EmbeddedLoftProfileMember, EmbeddedLoftSectionEntry,
-    EmbeddedNetSurface, EmbeddedOffsetLayout, EmbeddedRevisionCompoundLoft,
-    EmbeddedRevisionG2Blend, EmbeddedRevisionSkin, EmbeddedRevisionSkinEntry, EmbeddedRollingBall,
-    EmbeddedScaledCompoundLoft, EmbeddedScaledCompoundLoftBranch, EmbeddedScaledCompoundLoftShape,
-    EmbeddedSkinSurface, EmbeddedSkinSurfaceLayout, EmbeddedSweepSurface,
-    EmbeddedSweepSurfaceLayout, EmbeddedVariableBlend, EmbeddedVertexBlend,
-    EmbeddedVertexBlendBoundaryGeometry, LegacySweepLayout, LoftProfileData,
-    ProceduralSurfaceCache, SweepLawOrFormula,
+    ClassicLoftProfileData, DecodedProceduralSurface, DecodedProceduralSurfaceDefinition,
+    EmbeddedBlendSurface, EmbeddedCompoundLoft, EmbeddedCompoundLoftDirection,
+    EmbeddedCompoundLoftScale, EmbeddedCompoundLoftTail, EmbeddedDeformableSurface,
+    EmbeddedDeformableSurfaceData, EmbeddedDeformableSurfaceLayout, EmbeddedG2Blend,
+    EmbeddedG2FirstShape, EmbeddedG2Side, EmbeddedLawExpression, EmbeddedLawFormula,
+    EmbeddedLawSurface, EmbeddedLoft, EmbeddedLoftLayout, EmbeddedLoftPath, EmbeddedLoftPathLayout,
+    EmbeddedLoftProfileMember, EmbeddedLoftSectionEntry, EmbeddedNetSurface, EmbeddedOffsetLayout,
+    EmbeddedRevisionCompoundLoft, EmbeddedRevisionG2Blend, EmbeddedRevisionSkin,
+    EmbeddedRevisionSkinEntry, EmbeddedRollingBall, EmbeddedScaledCompoundLoft,
+    EmbeddedScaledCompoundLoftBranch, EmbeddedScaledCompoundLoftShape, EmbeddedSkinSurface,
+    EmbeddedSkinSurfaceLayout, EmbeddedSweepSurface, EmbeddedSweepSurfaceLayout,
+    EmbeddedVariableBlend, EmbeddedVertexBlend, EmbeddedVertexBlendBoundaryGeometry,
+    LegacySweepLayout, LoftProfileData, OffsetSupport, ProceduralSurfaceCache, SweepLawOrFormula,
+    TaperReference,
 };
-use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::sab::{Record, Token};
+use crate::units::tolerance_length;
 use cadmpeg_ir::attributes::AttributeTarget;
-use cadmpeg_ir::eval::edge_range::canonical_conic_range;
+use cadmpeg_ir::eval::edge_range::snap_to_domain;
 use cadmpeg_ir::geometry::blends::{
     BlendCrossSection, BlendRadiusLaw, BlendSupport, RollingBallConstruction,
     RollingBallRadiusSelector, RollingBallSide, RollingBallSideExtension, RollingBallSupportCurve,
@@ -44,9 +44,7 @@ use cadmpeg_ir::geometry::blends::{
 };
 use cadmpeg_ir::geometry::lofts::LoftPathCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-use cadmpeg_ir::geometry::pcurve::{
-    Pcurve, PcurveGeometry, PcurveInlineForm, PcurveMetadata, PcurveNurbs,
-};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::variable_blends::VariableBlendConstruction;
 use cadmpeg_ir::geometry::{
@@ -54,22 +52,34 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
-    ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
+    AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId,
+    ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex};
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 
-const SAVED_EDGE_BODY_ORIGIN: cadmpeg_ir::ids::IdentityComponent =
+pub(crate) const SAVED_EDGE_BODY_ORIGIN: cadmpeg_ir::ids::IdentityComponent =
     cadmpeg_ir::identity_component!("saved-edge-body");
 
 /// Return whether a body ID has the saved free-edge emitter origin.
+#[inline]
 #[must_use]
 pub fn is_saved_free_edge_body(id: &BodyId) -> bool {
-    id.as_str()
-        .rsplit_once(':')
-        .and_then(|(_, tail)| tail.split_once('#'))
-        .is_some_and(|(origin, _)| origin == SAVED_EDGE_BODY_ORIGIN.as_str())
+    let bytes = id.as_str().as_bytes();
+    let mut i = bytes.len();
+    while i > 0 {
+        i -= 1;
+        if bytes[i] == b':' {
+            let tail = &bytes[i + 1..];
+            let origin = SAVED_EDGE_BODY_ORIGIN;
+            let prefix = origin.as_str().as_bytes();
+            return tail.len() > prefix.len()
+                && tail[..prefix.len()] == *prefix
+                && tail[prefix.len()] == b'#';
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -81,6 +91,7 @@ pub(super) struct CurveSenseRefs<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) struct CoedgeDecodeInputs<'a> {
+    pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
     pub(super) token_table: &'a nurbs::toks::SubtypeTable,
     pub(super) save_format_major: Option<u32>,
 }
@@ -99,10 +110,12 @@ where
         cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
             surface: first_surface.into(),
             pcurve: first_pcurve.into(),
+            ..cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new()
         },
         cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
             surface: second_surface.into(),
             pcurve: second_pcurve.into(),
+            ..cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new()
         },
     ]
 }
@@ -153,45 +166,43 @@ fn map_law_formula(
 
 use super::attributes::{
     attribute_chain_color_carrier, attribute_chain_name_with, attribute_owner, collect_attributes,
-    decode_transform, source_attribute, unknown_record_id,
+    decode_transform, host_or_parent, scoped_source_attribute, scoped_source_attribute_all_tokens,
+    source_attribute, unknown_record_id,
 };
 use super::dense::{
     IdCache, ReachableBits, RecordKind, RecordTableView, VisitedMarks, FLAG_EMPTY_HEAD,
-    FLAG_ENDS_WITH_ATTRIB, FLAG_IS_DELIMITER, NONE_POS, R_COEDGE, R_CURVE, R_CURVE_FORWARD_USE,
-    R_CURVE_REVERSED_USE, R_EDGE, R_EMITTED_ATTR, R_EMITTED_BODY, R_EMITTED_ENTITY,
-    R_EMITTED_PROC_CURVE, R_EMITTED_PROC_SURF, R_EMITTED_SHELL, R_EMITTED_UNKNOWN, R_FACE,
-    R_INWARD_NORMAL, R_KEPT_TRANSFORM, R_LOOP, R_PCURVE, R_PCURVE_INTCURVE, R_POINT, R_RANGED_EDGE,
-    R_SURFACE, R_UNDECODED_CARRIER, R_UNKNOWN_SURFACE, R_VERTEX,
+    FLAG_IS_DELIMITER, NONE_POS, R_COEDGE, R_CURVE, R_CURVE_FORWARD_USE, R_CURVE_REVERSED_USE,
+    R_EDGE, R_EMITTED_ATTR, R_EMITTED_BODY, R_EMITTED_ENTITY, R_EMITTED_PROC_CURVE,
+    R_EMITTED_PROC_SURF, R_EMITTED_SHELL, R_EMITTED_UNKNOWN, R_FACE, R_INWARD_NORMAL,
+    R_KEPT_TRANSFORM, R_LOOP, R_PCURVE, R_PCURVE_INTCURVE, R_POINT, R_RANGED_EDGE, R_SURFACE,
+    R_UNDECODED_CARRIER, R_UNKNOWN_SURFACE, R_VERTEX,
 };
+use super::entity;
 use super::geometry::{
-    coedge_pcurve_ref, collect_carrier, double_at, pcurve_inline_tail_flags, pcurve_uv_offset,
-    record_reversed, reverse_curve_geometry, straight_parameter_scale, tolerant_coedge_extension,
-    tolerant_coedge_parameter_start, vertex_point_ref, ExtensionTail,
+    coedge_pcurve_ref, pcurve_metadata, reverse_curve_geometry,
+    reverse_procedural_curve_definition, sense_at, vertex_point_ref,
 };
 use super::topology::{
     loop_chain_dense, region_chain_dense, ring_coedges_dense, shell_chain_dense, shell_faces_dense,
     subshell_ancestor_shells_dense,
 };
 #[cfg(test)]
-use super::{id, FastSet, Reachable};
-use super::{AsmBrep, Carriers, FastMap, WireShellTopology};
+use super::{id, Reachable};
+use super::{AsmBrep, Carriers, WireShellTopology};
+use crate::fast_hash::FastMap;
+#[cfg(test)]
+use crate::fast_hash::FastSet;
 use cadmpeg_core::graph::follow;
 use std::ops::ControlFlow;
-const EPS_EMIT_EMIT_EDGES_E9: f64 = 1.0e-9;
-/// Largest distance, relative to the knot magnitude and at least absolute,
-/// by which a tolerant-coedge interval end may fall outside the knot domain
-/// of its embedded curve and still name that domain end.
 const EPS_TOLERANT_COEDGE_KNOT_END: f64 = 1.0e-12;
 
-/// A copy of `entity`'s attribute-chain name, retained against the session.
-/// Many entities may share one name record, so each copy is charged.
 fn retained_attribute_name_dense(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     entity: &Record,
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
 ) -> Result<Option<String>, cadmpeg_core::CodecError> {
-    attribute_chain_name_with(entity, records.len(), |index| {
+    attribute_chain_name_with(entity, |index| {
         view.pos_of(index).map(|p| records[p].as_ref())
     })
     .map(|name| {
@@ -204,38 +215,32 @@ fn retained_attribute_name_dense(
     .transpose()
 }
 
-#[cfg(test)]
-fn emit_carrier_surface(
-    out: &mut AsmBrep,
-    r: &Record,
-    i: i64,
-    carriers: &mut Carriers,
-    reach: &Reachable,
-    format: IdFormat,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let _ = emit_carrier_surface_dense(
-        out,
-        r,
-        i,
-        <SurfaceId>::from(id(format, i)),
-        carriers,
-        &reach.cached_unknown_procedural_surfaces,
-        format,
-    )?;
-    Ok(())
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SurfaceEmission {
+    Carrier,
+    Construction,
+    Undecoded,
 }
 
-/// Emit a kept surface carrier and, when present, its procedural-surface
-/// construction and nested support carriers. Returns `(out_surface_idx, emitted_proc_surf)`.
-fn emit_carrier_surface_dense(
+#[derive(Clone, Copy)]
+pub(super) struct SurfaceEmitContext<'a> {
+    pub(super) format: IdFormat,
+    pub(super) token_table: &'a nurbs::toks::SubtypeTable,
+}
+
+pub(super) fn emit_carrier_surface_dense(
     out: &mut AsmBrep,
     r: &Record,
     i: i64,
     surface_id: SurfaceId,
     carriers: &mut Carriers,
-    cached_unknown_procedural_surfaces: &FastMap<i64, Option<f64>>,
-    format: IdFormat,
-) -> Result<(Option<u32>, bool), cadmpeg_core::CodecError> {
+    cached_unknown_procedural_surfaces: &mut FastMap<i64, Option<f64>>,
+    inputs: SurfaceEmitContext<'_>,
+) -> Result<(Option<u32>, SurfaceEmission), cadmpeg_core::CodecError> {
+    let SurfaceEmitContext {
+        format,
+        token_table,
+    } = inputs;
     let Carriers {
         surface_geo,
         procedural_surface_defs,
@@ -243,470 +248,495 @@ fn emit_carrier_surface_dense(
         procedural_curve_child_sources,
         ..
     } = &mut *carriers;
-    // A record index appears at most once in `records`; a duplicate
-    // would have consumed the entry already, so skip rather than panic.
     let Some(geometry) = surface_geo.remove(&i) else {
-        return Ok((None, false));
+        return Ok((None, SurfaceEmission::Carrier));
     };
     let out_idx = u32::try_from(out.surfaces.len()).ok();
-    out.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry,
-        source_object: None,
-    });
-    let mut emitted_proc = false;
+    out.surfaces
+        .push(Surface::new(surface_id.clone(), geometry));
+    let mut untyped = cached_unknown_procedural_surfaces.get(&i).copied();
     if let Some(procedural) = procedural_surface_defs.remove(&i) {
         let support_start = out.surfaces.len();
         let curve_start = out.curves.len();
-        let (definition, cache) = procedural.into_parts();
-        let definition = match definition {
-            DecodedProceduralSurfaceDefinition::Deformable(embedded) => {
-                emit_deformable_surface(out, i, embedded, format)?
+        let curve_construction_start = out.procedural_curves.len();
+        let construction_start = out.procedural_surfaces.len();
+        let fit = procedural.cache_fit_tolerance();
+        match construct_surface(out, r, i, procedural, format) {
+            Ok(surface) => {
+                for surface in &out.surfaces[support_start..] {
+                    append_source_id(procedural_support_sources, i, surface.id.as_str())?;
+                }
+                for curve in &out.curves[curve_start..] {
+                    append_source_id(procedural_curve_child_sources, i, curve.id.as_str())?;
+                }
+                out.procedural_surfaces.push((surface_id, surface));
+                return Ok((out_idx, SurfaceEmission::Construction));
             }
-            DecodedProceduralSurfaceDefinition::Helix(construction) => {
-                ProceduralSurfaceDefinition::Helix { construction }
-            }
-            DecodedProceduralSurfaceDefinition::TSpline(construction) => {
-                use crate::nurbs::proc_surface::EmbeddedTSplineSubtransform;
-                use cadmpeg_core::CodecError;
-                use cadmpeg_ir::geometry::tsplines::{
-                    InlineTSplineSubtransform, SubtypeTableIndex, TSplineSubtransform,
-                    TSplineSurfaceConstruction,
-                };
-
-                let subtransform = match construction.subtransform {
-                    EmbeddedTSplineSubtransform::Inline {
-                        program,
-                        separator,
-                        values,
-                    } => TSplineSubtransform::Inline(
-                        InlineTSplineSubtransform::try_new(program, separator, values)
-                            .map_err(CodecError::malformed)?,
-                    ),
-                    EmbeddedTSplineSubtransform::Reference { index, resolved } => {
-                        TSplineSubtransform::Resolved {
-                            index: SubtypeTableIndex::try_new(index)
-                                .map_err(CodecError::malformed)?,
-                            transform: Box::new(resolved.ok_or_else(|| {
-                                CodecError::malformed("T-spline subtransform is unresolved")
-                            })?),
-                        }
+            Err(cadmpeg_core::CodecError::Malformed(_)) => {
+                out.surfaces.truncate(support_start);
+                out.curves.truncate(curve_start);
+                out.procedural_curves.truncate(curve_construction_start);
+                out.procedural_surfaces.truncate(construction_start);
+                let geometry = &mut out.surfaces[support_start - 1].geometry;
+                match geometry {
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }) => {}
+                    SurfaceGeometry::Procedural { .. }
+                    | SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => {
+                        *geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                            record: Some(unknown_record_id(r, format)?),
+                        });
+                        let kind = nurbs::toks::owned_construction_subtype(&r.tokens);
+                        count_kind(
+                            &mut out.stats.unknown_surface_kinds,
+                            kind.as_deref().unwrap_or_else(|| r.head()),
+                        );
+                        return Ok((out_idx, SurfaceEmission::Undecoded));
                     }
-                };
-                ProceduralSurfaceDefinition::TSpline {
-                    construction: Box::new(
-                        TSplineSurfaceConstruction::try_new(
-                            construction.parameter_ranges,
-                            construction.type_code,
-                            subtransform,
-                            construction.trailing_value,
-                            construction.discontinuities,
-                            construction.discontinuity_flag,
-                            cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(
-                                construction.revision_form,
-                            ),
-                        )
-                        .map_err(CodecError::malformed)?,
-                    ),
+                    SurfaceGeometry::Solved(solved) => {
+                        if let SolvedSurfaceGeometry::Nurbs(cache) = solved {
+                            cache.set_cache_fit_tolerance(fit.and_then(|value| {
+                                cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(value)
+                                    .ok()
+                            }));
+                        }
+                        untyped = Some(fit);
+                        cached_unknown_procedural_surfaces.insert(i, fit);
+                        super::stats::count_cached_surface(&mut out.stats, r, token_table);
+                    }
                 }
             }
-            DecodedProceduralSurfaceDefinition::Exact {
+            Err(error) => return Err(error),
+        }
+    }
+    let Some(fit) = untyped else {
+        return Ok((out_idx, SurfaceEmission::Carrier));
+    };
+    let cache = fit.and_then(|tolerance| {
+        cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(tolerance).ok()
+    });
+    out.procedural_surfaces.push((
+        surface_id,
+        ProceduralSurface::new(
+            brep_id!(format, ProceduralSurfaceId, "procedural_surface", i),
+            ProceduralSurfaceDefinition::Unknown {
+                record: Some(unknown_record_id(r, format)?),
+                cache,
+            },
+            None,
+        ),
+    ));
+    Ok((out_idx, SurfaceEmission::Construction))
+}
+
+fn construct_surface(
+    out: &mut AsmBrep,
+    r: &Record,
+    i: i64,
+    procedural: DecodedProceduralSurface,
+    format: IdFormat,
+) -> Result<ProceduralSurface, cadmpeg_core::CodecError> {
+    let (definition, cache) = procedural.into_parts();
+    let mut definition = match definition {
+        DecodedProceduralSurfaceDefinition::Deformable(embedded) => {
+            emit_deformable_surface(out, i, embedded, format)?
+        }
+        DecodedProceduralSurfaceDefinition::Helix(construction) => {
+            ProceduralSurfaceDefinition::Helix { construction }
+        }
+        DecodedProceduralSurfaceDefinition::TSpline(construction) => {
+            use crate::nurbs::proc_surface::EmbeddedTSplineSubtransform;
+            use cadmpeg_core::CodecError;
+            use cadmpeg_ir::geometry::tsplines::{
+                InlineTSplineSubtransform, SubtypeTableIndex, TSplineSubtransform,
+                TSplineSurfaceConstruction,
+            };
+
+            let subtransform = match construction.subtransform {
+                EmbeddedTSplineSubtransform::Inline {
+                    program,
+                    separator,
+                    values,
+                } => TSplineSubtransform::Inline(
+                    InlineTSplineSubtransform::try_new(program, separator, values)
+                        .map_err(CodecError::malformed)?,
+                ),
+                EmbeddedTSplineSubtransform::Reference { index, resolved } => {
+                    TSplineSubtransform::Resolved {
+                        index: SubtypeTableIndex::try_new(index).map_err(CodecError::malformed)?,
+                        transform: Box::new(resolved.ok_or_else(|| {
+                            CodecError::malformed("T-spline subtransform is unresolved")
+                        })?),
+                    }
+                }
+            };
+            ProceduralSurfaceDefinition::TSpline {
+                construction: Box::new(
+                    TSplineSurfaceConstruction::try_new(
+                        construction.parameter_ranges,
+                        construction.type_code,
+                        subtransform,
+                        construction.trailing_value,
+                        construction.discontinuities,
+                        construction.discontinuity_flag,
+                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(
+                            construction.revision_form,
+                        ),
+                    )
+                    .map_err(CodecError::malformed)?,
+                ),
+            }
+        }
+        DecodedProceduralSurfaceDefinition::Exact {
+            parameter_ranges,
+            asm,
+        } => ProceduralSurfaceDefinition::Exact(
+            cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
                 parameter_ranges,
-                asm,
-            } => ProceduralSurfaceDefinition::Exact(
-                cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
-                    parameter_ranges,
-                    Some(asm),
+                Some(asm),
+            )
+            .map_err(cadmpeg_core::CodecError::malformed)?,
+        ),
+        DecodedProceduralSurfaceDefinition::Compound { components } => {
+            let component_ids = components
+                .into_iter()
+                .enumerate()
+                .map(|(component, item)| -> Result<_, cadmpeg_core::CodecError> {
+                    Ok({
+                        let id = brep_id!(
+                            format,
+                            SurfaceId,
+                            "procedural_surface",
+                            brep_key!(i, ":component", component)
+                        );
+                        out.surfaces.push(Surface::new(id.clone(), item.component));
+                        cadmpeg_ir::geometry::procedural_curves::CompoundComponent {
+                            parameter: item.parameter,
+                            component: id,
+                        }
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            ProceduralSurfaceDefinition::Compound(
+                cadmpeg_ir::geometry::surface_payloads::CompoundSurfacePayload::try_new(
+                    component_ids,
+                    None,
                 )
                 .map_err(cadmpeg_core::CodecError::malformed)?,
-            ),
-            DecodedProceduralSurfaceDefinition::Compound { components } => {
-                let component_ids = components
-                    .into_iter()
-                    .enumerate()
-                    .map(|(component, item)| -> Result<_, cadmpeg_core::CodecError> {
-                        Ok({
-                            let id = brep_id!(
-                                format,
-                                SurfaceId,
-                                "procedural_surface",
-                                brep_key!(i, ":component", component)
-                            );
-                            out.surfaces.push(Surface {
-                                id: id.clone(),
-                                geometry: item.component,
-                                source_object: None,
-                            });
-                            cadmpeg_ir::geometry::procedural_curves::CompoundComponent {
-                                parameter: item.parameter,
-                                component: id,
-                            }
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                ProceduralSurfaceDefinition::Compound(
-                    cadmpeg_ir::geometry::surface_payloads::CompoundSurfacePayload::try_new(
-                        component_ids,
-                        None,
-                    )
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
+            )
+        }
+        DecodedProceduralSurfaceDefinition::SubSurface {
+            support,
+            parameter_ranges,
+        } => {
+            let support_id = brep_id!(
+                format,
+                SurfaceId,
+                "procedural_surface",
+                brep_key!(i, ":sub_surface:support")
+            );
+            out.surfaces.push(Surface::new(support_id.clone(), support));
+            ProceduralSurfaceDefinition::SubSurface(
+                cadmpeg_ir::geometry::surface_payloads::SubSurfaceConstruction::try_new(
+                    support_id,
+                    parameter_ranges,
                 )
-            }
-            DecodedProceduralSurfaceDefinition::SubSurface {
-                support,
-                parameter_ranges,
-            } => {
-                let support_id = brep_id!(
-                    format,
-                    SurfaceId,
-                    "procedural_surface",
-                    brep_key!(i, ":sub_surface:support")
-                );
-                out.surfaces.push(Surface {
-                    id: support_id.clone(),
-                    geometry: support,
-                    source_object: None,
-                });
-                ProceduralSurfaceDefinition::SubSurface(
-                    cadmpeg_ir::geometry::surface_payloads::SubSurfaceConstruction::try_new(
-                        support_id,
-                        parameter_ranges,
-                    )
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
-                )
-            }
-            DecodedProceduralSurfaceDefinition::Taper {
-                support,
-                reference,
-                pcurve,
-                parameter,
-                taper,
-                revision_form,
-            } => {
-                let support_id = brep_id!(
-                    format,
-                    SurfaceId,
-                    "procedural_surface",
-                    brep_key!(i, ":support")
-                );
-                out.surfaces.push(Surface {
-                    id: support_id.clone(),
-                    geometry: support,
-                    source_object: None,
-                });
-                let reference_id = brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(i, ":reference")
-                );
-                out.curves.push(Curve {
-                    parameter_range: None,
-                    id: reference_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(reference)),
-                    source_object: None,
-                });
-                let pcurve = pcurve.map(|nurbs| PcurveGeometry::Nurbs { nurbs });
-                ProceduralSurfaceDefinition::Taper(
-                    cadmpeg_ir::geometry::surface_payloads::TaperSurfaceConstruction::try_new(
-                        support_id,
-                        reference_id,
-                        pcurve,
-                        parameter,
-                        taper,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(revision_form),
-                    )
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
-                )
-            }
-            DecodedProceduralSurfaceDefinition::Loft(embedded) => {
-                emit_loft_surface(out, i, embedded, format)?
-            }
-            DecodedProceduralSurfaceDefinition::CompoundLoft(embedded) => {
-                emit_compound_loft_surface(out, i, *embedded, format)?
-            }
-            DecodedProceduralSurfaceDefinition::ScaledCompoundLoft(embedded) => {
-                emit_scaled_compound_loft_surface(out, i, embedded, format)?
-            }
-            DecodedProceduralSurfaceDefinition::Law(embedded) => {
-                emit_law_surface(out, i, embedded, format)?
-            }
-            DecodedProceduralSurfaceDefinition::Skin(embedded) => {
-                emit_skin_surface(out, i, embedded, format)?
-            }
-            DecodedProceduralSurfaceDefinition::RevisionSkin(embedded) => {
-                emit_revision_skin(out, i, embedded, format)
-            }
-            DecodedProceduralSurfaceDefinition::Net(embedded) => {
-                emit_net_surface(out, i, embedded, format)?
-            }
-            DecodedProceduralSurfaceDefinition::Sweep(embedded) => {
-                emit_sweep_surface(out, i, embedded, format)?
-            }
-            DecodedProceduralSurfaceDefinition::G2Blend(embedded) => {
-                emit_g2_blend_surface(out, i, embedded, format)?
-            }
-            DecodedProceduralSurfaceDefinition::Ruled { first, second } => {
-                let first_id = brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(i, ":profile0")
-                );
-                let second_id = brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(i, ":profile1")
-                );
-                out.curves.push(Curve {
-                    parameter_range: None,
-                    id: first_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(first)),
-                    source_object: None,
-                });
-                out.curves.push(Curve {
-                    parameter_range: None,
-                    id: second_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(second)),
-                    source_object: None,
-                });
-                ProceduralSurfaceDefinition::Ruled {
-                    first: first_id,
-                    second: second_id,
-                    cache: None,
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+            )
+        }
+        DecodedProceduralSurfaceDefinition::Taper {
+            support,
+            reference,
+            pcurve,
+            parameter,
+            taper,
+            revision_form,
+        } => {
+            let support_id = brep_id!(
+                format,
+                SurfaceId,
+                "procedural_surface",
+                brep_key!(i, ":support")
+            );
+            out.surfaces.push(Surface::new(support_id.clone(), support));
+            let reference_id = brep_id!(
+                format,
+                CurveId,
+                "procedural_surface",
+                brep_key!(i, ":reference")
+            );
+            let geometry = match reference {
+                TaperReference::Nurbs(curve) => {
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))
                 }
+                TaperReference::Helix(helix) => {
+                    let construction = brep_id!(
+                        format,
+                        ProceduralCurveId,
+                        "procedural_curve",
+                        brep_key!(i, ":reference")
+                    );
+                    out.procedural_curves.push((
+                        reference_id.clone(),
+                        ProceduralCurve::new(construction.clone(), *helix),
+                    ));
+                    CurveGeometry::Procedural {
+                        construction,
+                        cache: None,
+                    }
+                }
+            };
+            out.curves.push(Curve::new(reference_id.clone(), geometry));
+            let pcurve = pcurve.map(|nurbs| PcurveGeometry::Nurbs { nurbs });
+            ProceduralSurfaceDefinition::Taper(
+                cadmpeg_ir::geometry::surface_payloads::TaperSurfaceConstruction::try_new(
+                    support_id,
+                    reference_id,
+                    pcurve,
+                    parameter,
+                    taper,
+                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(revision_form),
+                )
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+            )
+        }
+        DecodedProceduralSurfaceDefinition::Loft(embedded) => {
+            emit_loft_surface(out, i, embedded, format)?
+        }
+        DecodedProceduralSurfaceDefinition::CompoundLoft(embedded) => {
+            emit_compound_loft_surface(out, i, *embedded, format)?
+        }
+        DecodedProceduralSurfaceDefinition::ScaledCompoundLoft(embedded) => {
+            emit_scaled_compound_loft_surface(out, i, embedded, format)?
+        }
+        DecodedProceduralSurfaceDefinition::Law(embedded) => {
+            emit_law_surface(out, i, embedded, format)?
+        }
+        DecodedProceduralSurfaceDefinition::Skin(embedded) => {
+            emit_skin_surface(out, i, embedded, format)?
+        }
+        DecodedProceduralSurfaceDefinition::RevisionSkin(embedded) => {
+            emit_revision_skin(out, i, embedded, format)
+        }
+        DecodedProceduralSurfaceDefinition::Net(embedded) => {
+            emit_net_surface(out, i, embedded, format)?
+        }
+        DecodedProceduralSurfaceDefinition::Sweep(embedded) => {
+            emit_sweep_surface(out, i, embedded, format)?
+        }
+        DecodedProceduralSurfaceDefinition::G2Blend(embedded) => {
+            emit_g2_blend_surface(out, i, embedded, format)?
+        }
+        DecodedProceduralSurfaceDefinition::Ruled { first, second } => {
+            let first_id = brep_id!(
+                format,
+                CurveId,
+                "procedural_surface",
+                brep_key!(i, ":profile0")
+            );
+            let second_id = brep_id!(
+                format,
+                CurveId,
+                "procedural_surface",
+                brep_key!(i, ":profile1")
+            );
+            out.curves.push(Curve::new(
+                first_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(first)),
+            ));
+            out.curves.push(Curve::new(
+                second_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(second)),
+            ));
+            ProceduralSurfaceDefinition::Ruled {
+                first: first_id,
+                second: second_id,
+                cache: None,
             }
-            DecodedProceduralSurfaceDefinition::Sum {
-                first,
-                second,
-                basepoint,
-                revision_form,
-            } => {
-                let first_id = brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(i, ":curve0")
-                );
-                let second_id = brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(i, ":curve1")
-                );
-                out.curves.push(Curve {
-                    parameter_range: None,
-                    id: first_id.clone(),
-                    geometry: first,
-                    source_object: None,
-                });
-                out.curves.push(Curve {
-                    parameter_range: None,
-                    id: second_id.clone(),
-                    geometry: second,
-                    source_object: None,
-                });
-                ProceduralSurfaceDefinition::Sum(
-                    cadmpeg_ir::geometry::surface_payloads::SumSurfaceConstruction::try_new(
-                        first_id,
-                        second_id,
-                        basepoint,
+        }
+        DecodedProceduralSurfaceDefinition::Sum {
+            first,
+            second,
+            basepoint,
+            revision_form,
+        } => emit_sum_surface(
+            out,
+            format,
+            brep_key!(i),
+            first,
+            second,
+            basepoint,
+            revision_form,
+        )
+        .map_err(cadmpeg_core::CodecError::malformed)?,
+        DecodedProceduralSurfaceDefinition::Revolution {
+            directrix,
+            axis_origin,
+            axis_direction,
+            angular_interval,
+            parameter_interval,
+            revision_form,
+        } => {
+            let directrix_id = brep_id!(
+                format,
+                CurveId,
+                "procedural_surface",
+                brep_key!(i, ":directrix")
+            );
+            out.curves.push(Curve::new(directrix_id.clone(), directrix));
+            ProceduralSurfaceDefinition::Revolution(
+                cadmpeg_ir::scalar::FinitePoint3::new(axis_origin)
+                .ok_or(cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
+                    "revolution axis_origin and axis_direction must be finite, with unit axis_direction",
+                ))
+                .and_then(|origin| {
+                    cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(
+                        directrix_id,
+                        (origin, axis_direction),
+                        angular_interval,
+                        None,
+                        Some(parameter_interval),
+                        false,
                         cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(revision_form),
                     )
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
+                })
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+            )
+        }
+        DecodedProceduralSurfaceDefinition::Offset {
+            support,
+            distance,
+            layout,
+        } => {
+            let support_id = brep_id!(
+                format,
+                SurfaceId,
+                "procedural_surface",
+                brep_key!(i, ":support")
+            );
+            let geometry = emit_offset_support(out, i, &support_id, support, format);
+            out.surfaces
+                .push(Surface::new(support_id.clone(), geometry));
+            let asm = match layout {
+                EmbeddedOffsetLayout::Legacy {
+                    u_sense,
+                    v_sense,
+                    extension,
+                } => cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                    u_sense,
+                    v_sense,
+                    flags: extension,
+                    cache: None,
+                },
+                EmbeddedOffsetLayout::Revision(form) => {
+                    cadmpeg_ir::geometry::OffsetAsm::Revision { form }
+                }
+            };
+            ProceduralSurfaceDefinition::Offset(
+                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
+                    support_id, distance, asm,
                 )
-            }
-            DecodedProceduralSurfaceDefinition::Revolution {
-                directrix,
-                axis_origin,
-                axis_direction,
-                angular_interval,
-                parameter_interval,
-                revision_form,
-            } => {
-                let directrix_id = brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(i, ":directrix")
-                );
-                out.curves.push(Curve {
-                    parameter_range: None,
-                    id: directrix_id.clone(),
-                    geometry: directrix,
-                    source_object: None,
-                });
-                ProceduralSurfaceDefinition::Revolution(
-                    cadmpeg_ir::units::FinitePoint3::new(axis_origin)
-                    .ok_or(cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                        "revolution axis_origin and axis_direction must be finite, with unit axis_direction",
-                    ))
-                    .and_then(|origin| {
-                        cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(
-                            directrix_id,
-                            (origin, axis_direction),
-                            angular_interval,
-                            None,
-                            Some(parameter_interval),
-                            false,
-                            cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(revision_form),
-                        )
-                    })
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
-                )
-            }
-            DecodedProceduralSurfaceDefinition::Offset {
-                support,
-                distance,
-                layout,
-            } => {
-                let support_id = brep_id!(
-                    format,
-                    SurfaceId,
-                    "procedural_surface",
-                    brep_key!(i, ":support")
-                );
-                out.surfaces.push(Surface {
-                    id: support_id.clone(),
-                    geometry: support,
-                    source_object: None,
-                });
-                let asm = match layout {
-                    EmbeddedOffsetLayout::Legacy {
-                        u_sense,
-                        v_sense,
-                        extension,
-                    } => cadmpeg_ir::geometry::OffsetAsm::Legacy {
-                        u_sense,
-                        v_sense,
-                        flags: extension,
-                        cache: None,
-                    },
-                    EmbeddedOffsetLayout::Revision(form) => {
-                        cadmpeg_ir::geometry::OffsetAsm::Revision { form }
-                    }
-                };
-                ProceduralSurfaceDefinition::Offset(
-                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
-                        support_id, distance, asm,
-                    )
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
-                )
-            }
-            DecodedProceduralSurfaceDefinition::Extrusion {
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+            )
+        }
+        DecodedProceduralSurfaceDefinition::Extrusion {
+            directrix,
+            parameter_interval,
+            direction,
+            native_position,
+            revision_form,
+        } => emit_extrusion_surface(
+            out,
+            format,
+            brep_key!(i),
+            ExtrusionParts {
                 directrix,
                 parameter_interval,
                 direction,
                 native_position,
                 revision_form,
-            } => {
-                let directrix_id = brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(i, ":directrix")
-                );
-                out.curves.push(Curve {
-                    parameter_range: None,
-                    id: directrix_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
-                    source_object: None,
-                });
-                ProceduralSurfaceDefinition::Extrusion(
-                    cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
-                        directrix_id,
-                        Some(parameter_interval),
-                        direction,
-                        Some(native_position),
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(revision_form),
-                    )
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
-                )
-            }
-            DecodedProceduralSurfaceDefinition::VariableBlend(construction) => {
-                emit_variable_blend_surface(out, i, construction, format)?
-            }
-            DecodedProceduralSurfaceDefinition::RevisionCompoundLoft(construction) => {
-                emit_revision_compound_loft_surface(out, i, construction, format)?
-            }
-            DecodedProceduralSurfaceDefinition::RevisionG2Blend(construction) => {
-                emit_revision_g2_blend_surface(out, i, construction, format)?
-            }
-            DecodedProceduralSurfaceDefinition::VertexBlend(construction) => {
-                emit_vertex_blend_surface(out, i, *construction, format)?
-            }
-            DecodedProceduralSurfaceDefinition::Blend {
+            },
+        )?,
+        DecodedProceduralSurfaceDefinition::VariableBlend(construction) => {
+            emit_variable_blend_surface(out, i, construction, format)?
+        }
+        DecodedProceduralSurfaceDefinition::RevisionCompoundLoft(construction) => {
+            emit_revision_compound_loft_surface(out, i, construction, format)?
+        }
+        DecodedProceduralSurfaceDefinition::RevisionG2Blend(construction) => {
+            emit_revision_g2_blend_surface(out, i, construction, format)?
+        }
+        DecodedProceduralSurfaceDefinition::VertexBlend(construction) => {
+            emit_vertex_blend_surface(out, i, *construction, format)?
+        }
+        DecodedProceduralSurfaceDefinition::Blend {
+            supports,
+            spine,
+            radius_offsets,
+            cross_section,
+            native,
+        } => emit_blend_surface(
+            out,
+            i,
+            BlendSurfaceParts {
                 supports,
                 spine,
                 radius_offsets,
                 cross_section,
                 native,
-            } => emit_blend_surface(
-                out,
-                i,
-                BlendSurfaceParts {
-                    supports,
-                    spine,
-                    radius_offsets,
-                    cross_section,
-                    native,
-                },
-                format,
-            )?,
-        };
-        for surface in &out.surfaces[support_start..] {
-            append_source_id(procedural_support_sources, i, surface.id.as_str())?;
-        }
-        for curve in &out.curves[curve_start..] {
-            append_source_id(procedural_curve_child_sources, i, curve.id.as_str())?;
-        }
-        let cache_fit_tolerance = match cache {
-            ProceduralSurfaceCache::Legacy(tolerance) => tolerance,
-            ProceduralSurfaceCache::Revision => None,
-        };
-        let mut definition = definition;
-        if let Some(tolerance) = cache_fit_tolerance {
-            definition
-                .set_legacy_cache(Some(
-                    cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(tolerance)
-                        .map_err(cadmpeg_core::CodecError::malformed)?,
-                ))
-                .map_err(cadmpeg_core::CodecError::malformed)?;
-        }
-        let surface = ProceduralSurface::new(
-            brep_id!(format, ProceduralSurfaceId, "procedural_surface", i),
-            definition,
-            nurbs::proc_curve::record_trailing_surface_bounds(&r.tokens)
-                .map(cadmpeg_ir::geometry::RecordBounds::try_from)
-                .transpose()
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-        );
-        out.procedural_surfaces.push((surface_id, surface));
-        emitted_proc = true;
-    } else if let Some(fit) = cached_unknown_procedural_surfaces.get(&i) {
-        let cache = fit.and_then(|tolerance| {
-            cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(tolerance).ok()
-        });
-        out.procedural_surfaces.push((
-            surface_id,
-            ProceduralSurface::new(
-                brep_id!(format, ProceduralSurfaceId, "procedural_surface", i),
-                ProceduralSurfaceDefinition::Unknown {
-                    record: Some(unknown_record_id(r, format)?),
-                    cache,
-                },
-                None,
-            ),
-        ));
-        emitted_proc = true;
+            },
+            format,
+        )?,
+    };
+    let cache_fit_tolerance = match cache {
+        ProceduralSurfaceCache::Legacy(tolerance) => tolerance,
+        ProceduralSurfaceCache::Revision => None,
+    };
+    if let Some(tolerance) = cache_fit_tolerance {
+        definition
+            .set_legacy_cache(Some(
+                cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(tolerance)
+                    .map_err(cadmpeg_core::CodecError::malformed)?,
+            ))
+            .map_err(cadmpeg_core::CodecError::malformed)?;
     }
-
-    Ok((out_idx, emitted_proc))
+    Ok(ProceduralSurface::new(
+        brep_id!(format, ProceduralSurfaceId, "procedural_surface", i),
+        definition,
+        nurbs::proc_curve::record_trailing_surface_bounds(&r.tokens)
+            .map(cadmpeg_ir::geometry::RecordBounds::try_from)
+            .transpose()
+            .map_err(cadmpeg_core::CodecError::malformed)?,
+    ))
 }
 
-/// Emit a kept 3D curve carrier (with its `:reversed` clone when shared) and
-/// any procedural-curve construction and nested support carriers.
+fn emit_deformable_secondary_and_curve(
+    out: &mut AsmBrep,
+    i: i64,
+    format: IdFormat,
+    surface: SurfaceGeometry,
+    curve: NurbsCurve,
+) -> (SurfaceId, CurveId) {
+    let secondary_surface = brep_id!(
+        format,
+        SurfaceId,
+        "procedural_surface",
+        brep_key!(i, ":deformable:secondary")
+    );
+    out.surfaces
+        .push(Surface::new(secondary_surface.clone(), surface));
+    let curve_id = brep_id!(
+        format,
+        CurveId,
+        "procedural_surface",
+        brep_key!(i, ":deformable:curve")
+    );
+    out.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+    ));
+    (secondary_surface, curve_id)
+}
+
 fn emit_deformable_surface(
     out: &mut AsmBrep,
     i: i64,
@@ -732,11 +762,8 @@ fn emit_deformable_surface(
             (Some(*form), discontinuities, flag)
         }
     };
-    out.surfaces.push(Surface {
-        id: support.clone(),
-        geometry: embedded.support,
-        source_object: None,
-    });
+    out.surfaces
+        .push(Surface::new(support.clone(), embedded.support));
     let data = match embedded.data {
         EmbeddedDeformableSurfaceData::Resolved(data) => data,
         EmbeddedDeformableSurfaceData::SurfaceCurve {
@@ -752,29 +779,8 @@ fn emit_deformable_surface(
             flags,
             parameter_triples,
         } => {
-            let secondary_surface = brep_id!(
-                format,
-                SurfaceId,
-                "procedural_surface",
-                brep_key!(i, ":deformable:secondary")
-            );
-            out.surfaces.push(Surface {
-                id: secondary_surface.clone(),
-                geometry: surface,
-                source_object: None,
-            });
-            let curve_id = brep_id!(
-                format,
-                CurveId,
-                "procedural_surface",
-                brep_key!(i, ":deformable:curve")
-            );
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: curve_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                source_object: None,
-            });
+            let (secondary_surface, curve_id) =
+                emit_deformable_secondary_and_curve(out, i, format, surface, curve);
             cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData::SurfaceCurve {
                 surface: secondary_surface,
                 native_id,
@@ -804,29 +810,8 @@ fn emit_deformable_surface(
             frames,
             trailing_value,
         } => {
-            let secondary_surface = brep_id!(
-                format,
-                SurfaceId,
-                "procedural_surface",
-                brep_key!(i, ":deformable:secondary")
-            );
-            out.surfaces.push(Surface {
-                id: secondary_surface.clone(),
-                geometry: surface,
-                source_object: None,
-            });
-            let curve_id = brep_id!(
-                format,
-                CurveId,
-                "procedural_surface",
-                brep_key!(i, ":deformable:curve")
-            );
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: curve_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                source_object: None,
-            });
+            let (secondary_surface, curve_id) =
+                emit_deformable_secondary_and_curve(out, i, format, surface, curve);
             cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData::Full {
                 leading_vectors,
                 leading_parameter,
@@ -847,11 +832,13 @@ fn emit_deformable_surface(
     Ok(ProceduralSurfaceDefinition::Deformable(
         cadmpeg_ir::geometry::surface_payloads::DeformableSurfacePayload::try_new(Box::new(
             cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceConstruction {
-                support,
-                data,
                 cache: cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(revision_form),
-                discontinuities,
-                discontinuity_flag,
+                ..cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceConstruction::new(
+                    support,
+                    data,
+                    discontinuities,
+                    discontinuity_flag,
+                )
             },
         ))
         .map_err(cadmpeg_core::CodecError::malformed)?,
@@ -863,20 +850,19 @@ fn emit_classic_loft_data(
     data: ClassicLoftProfileData,
     support_id: SurfaceId,
 ) -> (i64, cadmpeg_ir::geometry::lofts::ClassicLoftProfileData) {
-    out.surfaces.push(Surface {
-        id: support_id.clone(),
-        geometry: data.surface,
-        source_object: None,
-    });
+    out.surfaces
+        .push(Surface::new(support_id.clone(), data.surface));
     (
         data.type_code,
         cadmpeg_ir::geometry::lofts::ClassicLoftProfileData {
-            surface: support_id,
             pcurve: data.pcurve.map(|nurbs| PcurveGeometry::Nurbs { nurbs }),
-            first_flag: data.first_flag,
-            asm_extension: data.asm_extension,
-            subdata: data.subdata,
             direction: data.direction,
+            ..cadmpeg_ir::geometry::lofts::ClassicLoftProfileData::new(
+                support_id,
+                data.first_flag,
+                data.asm_extension,
+                data.subdata,
+            )
         },
     )
 }
@@ -912,11 +898,8 @@ fn emit_loft_member_form(
             direction,
         } => {
             let surface = surface.map(|geometry| {
-                out.surfaces.push(Surface {
-                    id: support_id.clone(),
-                    geometry,
-                    source_object: None,
-                });
+                out.surfaces
+                    .push(Surface::new(support_id.clone(), geometry));
                 support_id.clone()
             });
             cadmpeg_ir::geometry::lofts::LoftMemberForm::Support {
@@ -959,101 +942,128 @@ fn emit_loft_path_curve(
             (curve.geometry, Some(curve.endpoints))
         }
     };
-    out.curves.push(Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-        source_object: None,
-    });
-    Some(LoftPathCurve { id, endpoints })
+    out.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
+    ));
+    Some(LoftPathCurve {
+        endpoints,
+        ..LoftPathCurve::new(id)
+    })
 }
 
-/// Emit the curves and support surfaces of one loft or net section. The two
-/// constructions key their profile members differently, so `member_keys` gives
-/// the curve key and the support key of one member of an entry.
+fn emit_loft_path(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    scope: &cadmpeg_ir::ids::IdentityKey,
+    path: EmbeddedLoftPath,
+) -> cadmpeg_ir::geometry::lofts::LoftPath {
+    let curve = emit_loft_path_curve(
+        out,
+        path.layout,
+        brep_id!(
+            format,
+            CurveId,
+            "procedural_surface",
+            brep_key!(scope.clone(), ":path")
+        ),
+    );
+    let auxiliaries = path
+        .auxiliaries
+        .into_iter()
+        .enumerate()
+        .map(|(index, geometry)| {
+            let id = brep_id!(
+                format,
+                CurveId,
+                "procedural_surface",
+                brep_key!(scope.clone(), ":auxiliary:", index)
+            );
+            out.curves.push(Curve::new(
+                id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
+            ));
+            id
+        })
+        .collect();
+    cadmpeg_ir::geometry::lofts::LoftPath {
+        path: curve,
+        auxiliaries,
+        ..cadmpeg_ir::geometry::lofts::LoftPath::new(path.flag)
+    }
+}
+
+type LoftMemberKeys = fn(&cadmpeg_ir::ids::IdentityKey, usize) -> [cadmpeg_ir::ids::IdentityKey; 2];
+
+fn loft_member_keys(
+    scope: &cadmpeg_ir::ids::IdentityKey,
+    member: usize,
+) -> [cadmpeg_ir::ids::IdentityKey; 2] {
+    [
+        brep_key!(scope.clone(), ":profile:", member),
+        brep_key!(scope.clone(), ":support:", member),
+    ]
+}
+
+fn emit_loft_profile(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    scope: &cadmpeg_ir::ids::IdentityKey,
+    member_keys: LoftMemberKeys,
+    profile: Vec<EmbeddedLoftProfileMember>,
+) -> Vec<cadmpeg_ir::geometry::lofts::LoftProfileMember> {
+    profile
+        .into_iter()
+        .enumerate()
+        .map(|(member_index, member)| {
+            let [curve_key, support_key] = member_keys(scope, member_index);
+            let curve = brep_id!(format, CurveId, "procedural_surface", curve_key);
+            let endpoints = member.data.endpoints();
+            let form = emit_loft_member_form(
+                out,
+                member.data,
+                brep_id!(format, SurfaceId, "procedural_surface", support_key),
+            );
+            out.curves.push(Curve::new(
+                curve.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(member.curve)),
+            ));
+            cadmpeg_ir::geometry::lofts::LoftProfileMember {
+                profile: LoftPathCurve {
+                    endpoints,
+                    ..LoftPathCurve::new(curve)
+                },
+                form,
+            }
+        })
+        .collect()
+}
+
 fn emit_loft_section(
     out: &mut AsmBrep,
     format: IdFormat,
     section: &cadmpeg_ir::ids::IdentityKey,
     entries: Vec<EmbeddedLoftSectionEntry>,
-    member_keys: impl Fn(cadmpeg_ir::ids::IdentityKey, usize) -> [cadmpeg_ir::ids::IdentityKey; 2],
+    member_keys: LoftMemberKeys,
 ) -> cadmpeg_ir::geometry::lofts::LoftSection {
     let entries = entries
         .into_iter()
         .enumerate()
         .map(|(entry_index, entry)| {
-            let entry_key = brep_key!(section.clone(), ":", entry_index);
-            let profile = entry
-                .profile
-                .into_iter()
-                .enumerate()
-                .map(|(member_index, member)| {
-                    let [curve_key, support_key] = member_keys(entry_key.clone(), member_index);
-                    let curve = brep_id!(format, CurveId, "procedural_surface", curve_key);
-                    let endpoints = member.data.endpoints();
-                    let form = emit_loft_member_form(
-                        out,
-                        member.data,
-                        brep_id!(format, SurfaceId, "procedural_surface", support_key),
-                    );
-                    out.curves.push(Curve {
-                        parameter_range: None,
-                        id: curve.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(member.curve)),
-                        source_object: None,
-                    });
-                    cadmpeg_ir::geometry::lofts::LoftProfileMember {
-                        profile: LoftPathCurve {
-                            id: curve,
-                            endpoints,
-                        },
-                        form,
-                    }
-                })
-                .collect();
-            let path = emit_loft_path_curve(
-                out,
-                entry.path.layout,
-                brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(entry_key.clone(), ":path")
-                ),
-            );
-            let auxiliaries = entry
-                .path
-                .auxiliaries
-                .into_iter()
-                .enumerate()
-                .map(|(index, geometry)| {
-                    let id = brep_id!(
-                        format,
-                        CurveId,
-                        "procedural_surface",
-                        brep_key!(entry_key.clone(), ":auxiliary:", index)
-                    );
-                    out.curves.push(Curve {
-                        parameter_range: None,
-                        id: id.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-                        source_object: None,
-                    });
-                    id
-                })
-                .collect();
+            let scope = brep_key!(section.clone(), ":", entry_index);
             cadmpeg_ir::geometry::lofts::LoftSectionEntry {
-                parameter: entry.parameter,
-                profile,
-                path: cadmpeg_ir::geometry::lofts::LoftPath {
-                    path,
-                    auxiliaries,
-                    flag: entry.path.flag,
-                },
+                profile: emit_loft_profile(out, format, &scope, member_keys, entry.profile),
+                ..cadmpeg_ir::geometry::lofts::LoftSectionEntry::new(
+                    entry.parameter,
+                    emit_loft_path(out, format, &scope, entry.path),
+                )
             }
         })
         .collect();
-    cadmpeg_ir::geometry::lofts::LoftSection { entries }
+    cadmpeg_ir::geometry::lofts::LoftSection {
+        entries,
+        ..cadmpeg_ir::geometry::lofts::LoftSection::new()
+    }
 }
 
 fn emit_loft_surface(
@@ -1068,12 +1078,7 @@ fn emit_loft_surface(
             format,
             &brep_key!(i, ":loft:", section_index),
             entries,
-            |entry, member_index| {
-                [
-                    brep_key!(entry.clone(), ":profile:", member_index),
-                    brep_key!(entry, ":support:", member_index),
-                ]
-            },
+            loft_member_keys,
         )
     };
     let [first, second] = embedded.sections;
@@ -1109,7 +1114,6 @@ fn emit_loft_surface(
     })
 }
 
-/// Emit the curves and support surfaces of one compound-loft scale under `stem`.
 fn emit_compound_loft_scale(
     out: &mut AsmBrep,
     format: IdFormat,
@@ -1127,12 +1131,10 @@ fn emit_compound_loft_scale(
                 "procedural_surface",
                 brep_key!(stem.clone(), ":member:", member_index, ":curve")
             );
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: curve.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(member.curve)),
-                source_object: None,
-            });
+            out.curves.push(Curve::new(
+                curve.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(member.curve)),
+            ));
             let (type_code, data) = emit_classic_loft_data(
                 out,
                 member.data,
@@ -1156,12 +1158,10 @@ fn emit_compound_loft_scale(
         "procedural_surface",
         brep_key!(stem.clone(), ":path")
     );
-    out.curves.push(Curve {
-        parameter_range: None,
-        id: path.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(scale.path)),
-        source_object: None,
-    });
+    out.curves.push(Curve::new(
+        path.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(scale.path)),
+    ));
     let auxiliaries = scale
         .auxiliaries
         .into_iter()
@@ -1173,24 +1173,20 @@ fn emit_compound_loft_scale(
                 "procedural_surface",
                 brep_key!(stem.clone(), ":auxiliary:", index)
             );
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-                source_object: None,
-            });
+            out.curves.push(Curve::new(
+                id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
+            ));
             id
         })
         .collect();
     cadmpeg_ir::geometry::lofts::CompoundLoftScale {
         members,
-        path,
         auxiliaries,
-        tail: scale.tail,
+        ..cadmpeg_ir::geometry::lofts::CompoundLoftScale::new(path, scale.tail)
     }
 }
 
-/// Emit a compound-loft direction. `key` names the curve of a curve direction.
 fn emit_compound_loft_direction(
     out: &mut AsmBrep,
     format: IdFormat,
@@ -1203,12 +1199,10 @@ fn emit_compound_loft_direction(
         }
         EmbeddedCompoundLoftDirection::Curve { selector, curve } => {
             let id = brep_id!(format, CurveId, "procedural_surface", key);
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                source_object: None,
-            });
+            out.curves.push(Curve::new(
+                id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            ));
             cadmpeg_ir::geometry::lofts::CompoundLoftDirection::Curve {
                 curve: id,
                 selector,
@@ -1250,12 +1244,10 @@ fn emit_compound_loft_surface(
                 "procedural_surface",
                 brep_key!(i, ":cloft:tail6:curve")
             );
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: curve_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                source_object: None,
-            });
+            out.curves.push(Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            ));
             cadmpeg_ir::geometry::lofts::CompoundLoftTail::Six {
                 flags,
                 scale: Box::new(map_scale(
@@ -1380,12 +1372,10 @@ fn emit_scaled_compound_loft_surface(
                 "procedural_surface",
                 brep_key!(i, ":scaled_cloft:branch:curve")
             );
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                source_object: None,
-            });
+            out.curves.push(Curve::new(
+                id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            ));
             cadmpeg_ir::geometry::lofts::ScaledCompoundLoftBranch::ExtendedCurve {
                 scale: scale.map(|scale| {
                     Box::new(map_scale(
@@ -1417,12 +1407,10 @@ fn emit_scaled_compound_loft_surface(
         "procedural_surface",
         brep_key!(i, ":scaled_cloft:tail:curve")
     );
-    out.curves.push(Curve {
-        parameter_range: None,
-        id: tail_curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(embedded.tail_curve)),
-        source_object: None,
-    });
+    out.curves.push(Curve::new(
+        tail_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(embedded.tail_curve)),
+    ));
     let shape = match embedded.shape {
         EmbeddedScaledCompoundLoftShape::Full => {
             cadmpeg_ir::geometry::lofts::ScaledCompoundLoftShape::Full {}
@@ -1508,10 +1496,6 @@ fn map_law_expression(
             endpoints,
             parameters,
         } => {
-            // `prefix` ends on the `law` component and `path` starts a new
-            // one, so the two are joined by a colon. `then` concatenates, and
-            // using it here read `law` and `primary` as the single component
-            // `lawprimary`, which two different component pairs can spell.
             let id = {
                 {
                     Ok::<_, cadmpeg_core::CodecError>(match scope {
@@ -1535,14 +1519,15 @@ fn map_law_expression(
                     })
                 }
             }?;
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                source_object: None,
-            });
+            out.curves.push(Curve::new(
+                id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            ));
             cadmpeg_ir::geometry::laws::LawExpression::Edge {
-                curve: LoftPathCurve { id, endpoints },
+                curve: LoftPathCurve {
+                    endpoints,
+                    ..LoftPathCurve::new(id)
+                },
                 parameters,
             }
         }
@@ -1616,10 +1601,12 @@ fn emit_law_surface(
         cadmpeg_ir::geometry::surface_payloads::LawSurfacePayload::try_new(Box::new(
             cadmpeg_ir::geometry::laws::LawSurfaceConstruction {
                 parameter_ranges: embedded.parameter_ranges,
-                primary,
                 additional,
-                tail: embedded.tail,
-                discontinuities: embedded.discontinuities,
+                ..cadmpeg_ir::geometry::laws::LawSurfaceConstruction::new(
+                    primary,
+                    embedded.tail,
+                    embedded.discontinuities,
+                )
             },
         ))
         .map_err(cadmpeg_core::CodecError::malformed)?,
@@ -1650,24 +1637,20 @@ fn emit_skin_surface(
                 "procedural_surface",
                 brep_key!(i, ":skin:curve")
             );
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: curve_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                source_object: None,
-            });
+            out.curves.push(Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            ));
             let secondary_id = brep_id!(
                 format,
                 CurveId,
                 "procedural_surface",
                 brep_key!(i, ":skin:secondary")
             );
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: secondary_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(secondary_curve)),
-                source_object: None,
-            });
+            out.curves.push(Curve::new(
+                secondary_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(secondary_curve)),
+            ));
             cadmpeg_ir::geometry::skin_surfaces::SkinSurfaceLayout::Compact {
                 inner_count,
                 curve: curve_id,
@@ -1693,14 +1676,10 @@ fn emit_skin_surface(
                             "procedural_surface",
                             brep_key!(i, ":skin:profile:", index, ":curve")
                         );
-                        out.curves.push(Curve {
-                            parameter_range: None,
-                            id: curve.clone(),
-                            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                                profile.curve,
-                            )),
-                            source_object: None,
-                        });
+                        out.curves.push(Curve::new(
+                            curve.clone(),
+                            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(profile.curve)),
+                        ));
                         let (type_code, data) = emit_classic_loft_data(
                             out,
                             profile.data,
@@ -1725,12 +1704,10 @@ fn emit_skin_surface(
                 "procedural_surface",
                 brep_key!(i, ":skin:path")
             );
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: path_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(path)),
-                source_object: None,
-            });
+            out.curves.push(Curve::new(
+                path_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(path)),
+            ));
             cadmpeg_ir::geometry::skin_surfaces::SkinSurfaceLayout::Profiles {
                 profiles,
                 path: path_id,
@@ -1744,12 +1721,10 @@ fn emit_skin_surface(
         "procedural_surface",
         brep_key!(i, ":skin:parameter_curve")
     );
-    out.curves.push(Curve {
-        parameter_range: None,
-        id: parameter_curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(embedded.parameter_curve)),
-        source_object: None,
-    });
+    out.curves.push(Curve::new(
+        parameter_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(embedded.parameter_curve)),
+    ));
     let formula = map_law_formula(embedded.formula, |variable_index, variable| {
         map_law_expression(&mut *out, format, scope, variable_index.into(), variable)
     })?;
@@ -1793,13 +1768,15 @@ fn emit_revision_skin(
     ProceduralSurfaceDefinition::RevisionSkin {
         construction: Box::new(
             cadmpeg_ir::geometry::skin_surfaces::RevisionSkinConstruction {
-                revision: embedded.revision,
-                flags: embedded.flags,
                 entries,
-                closing: embedded.closing,
-                cache: embedded.cache,
-                discontinuities: embedded.discontinuities,
-                tail_flag: embedded.tail_flag,
+                ..cadmpeg_ir::geometry::skin_surfaces::RevisionSkinConstruction::new(
+                    embedded.revision,
+                    embedded.flags,
+                    embedded.closing,
+                    embedded.cache,
+                    embedded.discontinuities,
+                    embedded.tail_flag,
+                )
             },
         ),
     }
@@ -1820,20 +1797,20 @@ fn emit_revision_skin_entry(
             "procedural_surface",
             brep_key!(i, ":rskin:", entry_index, ":member:", member_index)
         );
-        out.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(member.curve)),
-            source_object: None,
-        });
+        out.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(member.curve)),
+        ));
         members.push(cadmpeg_ir::geometry::skin_surfaces::RevisionSkinMember {
-            type_code: member.type_code,
-            curve,
-            endpoints: member.endpoints,
-            first_flag: member.first_flag,
             asm_extension: member.asm_extension,
-            subdata: member.subdata,
             vector: member.vector,
+            ..cadmpeg_ir::geometry::skin_surfaces::RevisionSkinMember::new(
+                member.type_code,
+                curve,
+                member.endpoints,
+                member.first_flag,
+                member.subdata,
+            )
         });
     }
     let path = entry.path.map(|curve| {
@@ -1843,12 +1820,10 @@ fn emit_revision_skin_entry(
             "procedural_surface",
             brep_key!(i, ":rskin:", entry_index, ":path")
         );
-        out.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-            source_object: None,
-        });
+        out.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        ));
         id
     });
     let mut auxiliaries = Vec::new();
@@ -1859,23 +1834,23 @@ fn emit_revision_skin_entry(
             "procedural_surface",
             brep_key!(i, ":rskin:", entry_index, ":aux:", aux_index)
         );
-        out.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-            source_object: None,
-        });
+        out.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        ));
         auxiliaries.push(id);
     }
     cadmpeg_ir::geometry::skin_surfaces::RevisionSkinEntry {
-        scalars: entry.scalars,
         members,
         path,
-        path_endpoints: entry.path_endpoints,
         auxiliaries,
-        flag: entry.flag,
-        vector: entry.vector,
-        scalar: entry.scalar,
+        ..cadmpeg_ir::geometry::skin_surfaces::RevisionSkinEntry::new(
+            entry.scalars,
+            entry.path_endpoints,
+            entry.flag,
+            entry.vector,
+            entry.scalar,
+        )
     }
 }
 
@@ -1897,7 +1872,7 @@ fn emit_net_surface(
             |entry, member_index| {
                 [
                     brep_key!(entry.clone(), ":member:", member_index, ":curve"),
-                    brep_key!(entry, ":member:", member_index, ":surface"),
+                    brep_key!(entry.clone(), ":member:", member_index, ":surface"),
                 ]
             },
         )
@@ -1939,6 +1914,47 @@ fn emit_net_surface(
         )
         .map_err(cadmpeg_core::CodecError::malformed)?,
     ))
+}
+
+fn emit_offset_support(
+    out: &mut AsmBrep,
+    i: i64,
+    support_id: &SurfaceId,
+    support: OffsetSupport,
+    format: IdFormat,
+) -> SurfaceGeometry {
+    match support {
+        OffsetSupport::Surface(geometry) => geometry,
+        OffsetSupport::Helix(construction) => {
+            let construction_id = brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_surface",
+                brep_key!(i, ":support:construction")
+            );
+            helix_support_geometry(out, support_id, construction_id, construction)
+        }
+    }
+}
+
+fn helix_support_geometry(
+    out: &mut AsmBrep,
+    support_id: &SurfaceId,
+    construction_id: ProceduralSurfaceId,
+    construction: Box<cadmpeg_ir::geometry::helix::HelixSurfaceConstruction>,
+) -> SurfaceGeometry {
+    out.procedural_surfaces.push((
+        support_id.clone(),
+        ProceduralSurface::new(
+            construction_id.clone(),
+            ProceduralSurfaceDefinition::Helix { construction },
+            None,
+        ),
+    ));
+    SurfaceGeometry::Procedural {
+        construction: construction_id,
+        cache: None,
+    }
 }
 
 fn emit_sweep_surface(
@@ -2066,12 +2082,10 @@ fn emit_sweep_surface(
                         "procedural_surface",
                         brep_key!(i, ":sweep:guide")
                     );
-                    out.curves.push(Curve {
-                        parameter_range: None,
-                        id: guide_curve_id.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(guide_curve)),
-                        source_object: None,
-                    });
+                    out.curves.push(Curve::new(
+                        guide_curve_id.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(guide_curve)),
+                    ));
                     cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout::ExplicitGuide {
                         mode,
                         profile_range,
@@ -2103,11 +2117,8 @@ fn emit_sweep_surface(
                         "procedural_surface",
                         brep_key!(i, ":sweep:support")
                     );
-                    out.surfaces.push(Surface {
-                        id: support_surface_id.clone(),
-                        geometry: support_surface,
-                        source_object: None,
-                    });
+                    out.surfaces
+                        .push(Surface::new(support_surface_id.clone(), support_surface));
                     let auxiliary_curve = auxiliary_curve
                         .map(|geometry| -> Result<_, cadmpeg_core::CodecError> {
                             Ok({
@@ -2117,14 +2128,10 @@ fn emit_sweep_surface(
                                     "procedural_surface",
                                     brep_key!(i, ":sweep:auxiliary")
                                 );
-                                out.curves.push(Curve {
-                                    parameter_range: None,
-                                    id: id.clone(),
-                                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                                        geometry,
-                                    )),
-                                    source_object: None,
-                                });
+                                out.curves.push(Curve::new(
+                                    id.clone(),
+                                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
+                                ));
                                 id
                             })
                         })
@@ -2212,37 +2219,35 @@ fn emit_sweep_surface(
         "procedural_surface",
         brep_key!(i, ":sweep:profile")
     );
-    out.curves.push(Curve {
-        parameter_range: None,
-        id: profile.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(profile_geometry)),
-        source_object: None,
-    });
+    out.curves.push(Curve::new(
+        profile.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(profile_geometry)),
+    ));
     let spine = brep_id!(
         format,
         CurveId,
         "procedural_surface",
         brep_key!(i, ":sweep:spine")
     );
-    out.curves.push(Curve {
-        parameter_range: None,
-        id: spine.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spine_geometry)),
-        source_object: None,
-    });
+    out.curves.push(Curve::new(
+        spine.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spine_geometry)),
+    ));
     Ok(ProceduralSurfaceDefinition::Sweep(
         cadmpeg_ir::geometry::surface_payloads::SweepSurfacePayload::try_new(
             profile,
             spine,
             Some(Box::new(
                 cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceConstruction {
-                    primary_kind,
                     cache: cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(
                         revision_form,
                     ),
-                    layout,
-                    discontinuities: embedded.discontinuities,
-                    discontinuity_flag: embedded.discontinuity_flag,
+                    ..cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceConstruction::new(
+                        primary_kind,
+                        layout,
+                        embedded.discontinuities,
+                        embedded.discontinuity_flag,
+                    )
                 },
             )),
         )
@@ -2271,23 +2276,18 @@ fn emit_g2_blend_surface(
                     ))
                 }
             }?;
-            out.surfaces.push(Surface {
-                id: surface.clone(),
-                geometry: side.surface,
-                source_object: None,
-            });
+            out.surfaces
+                .push(Surface::new(surface.clone(), side.surface));
             let curve = brep_id!(
                 format,
                 CurveId,
                 "procedural_surface",
                 brep_key!(i, ":g2:", name, ":curve")
             );
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: curve.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(side.curve)),
-                source_object: None,
-            });
+            out.curves.push(Curve::new(
+                curve.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(side.curve)),
+            ));
             let pcurves = side
                 .pcurves
                 .map(|pcurve| pcurve.map(|nurbs| PcurveGeometry::Nurbs { nurbs }));
@@ -2313,13 +2313,10 @@ fn emit_g2_blend_surface(
                                 "procedural_surface",
                                 brep_key!(i, ":g2:first_exact")
                             );
-                            out.surfaces.push(Surface {
-                                id: id.clone(),
-                                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                                    geometry,
-                                )),
-                                source_object: None,
-                            });
+                            out.surfaces.push(Surface::new(
+                                id.clone(),
+                                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(geometry)),
+                            ));
                             cadmpeg_ir::geometry::blends::G2BlendFullSupport {
                                 surface: id,
                                 tolerance,
@@ -2348,25 +2345,20 @@ fn emit_g2_blend_surface(
         "procedural_surface",
         brep_key!(i, ":g2:second_exact")
     );
-    out.surfaces.push(Surface {
-        id: second_exact_surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-            embedded.second_exact_surface,
-        )),
-        source_object: None,
-    });
+    out.surfaces.push(Surface::new(
+        second_exact_surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(embedded.second_exact_surface)),
+    ));
     let center_curve = brep_id!(
         format,
         CurveId,
         "procedural_surface",
         brep_key!(i, ":g2:center")
     );
-    out.curves.push(Curve {
-        parameter_range: None,
-        id: center_curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(embedded.center_curve)),
-        source_object: None,
-    });
+    out.curves.push(Curve::new(
+        center_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(embedded.center_curve)),
+    ));
     Ok(ProceduralSurfaceDefinition::G2Blend(
         cadmpeg_ir::geometry::surface_payloads::G2BlendSurfacePayload::try_new(
             Box::new(cadmpeg_ir::geometry::blends::G2BlendConstruction {
@@ -2407,11 +2399,7 @@ fn emit_rolling_ball_side(
                     ))
                 }
             }?;
-            out.surfaces.push(Surface {
-                id: id.clone(),
-                geometry: support.surface,
-                source_object: None,
-            });
+            out.surfaces.push(Surface::new(id.clone(), support.surface));
             Ok(RollingBallSupportSurface {
                 surface: id,
                 parameter_ranges: support.parameter_ranges,
@@ -2427,12 +2415,7 @@ fn emit_rolling_ball_side(
                 "procedural_surface",
                 prefix.then(cadmpeg_ir::identity_key!(":curve"))
             );
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: support.curve,
-                source_object: None,
-            });
+            out.curves.push(Curve::new(id.clone(), support.curve));
             Ok(RollingBallSupportCurve {
                 curve: id,
                 parameter_range: support.parameter_range,
@@ -2440,21 +2423,135 @@ fn emit_rolling_ball_side(
         })
         .transpose()?;
     Ok(RollingBallSide {
-        support_kind: side.support_kind,
         surface,
         curve,
         pcurve: side.pcurve.map(|nurbs| PcurveGeometry::Nurbs { nurbs }),
-        location: side.location,
         secondary_pcurve: side
             .secondary_pcurve
             .map(|nurbs| PcurveGeometry::Nurbs { nurbs }),
         extension: side.extension.map(|extension| RollingBallSideExtension {
-            value: extension.value,
             pcurve: extension
                 .pcurve
                 .map(|nurbs| PcurveGeometry::Nurbs { nurbs }),
+            ..RollingBallSideExtension::new(extension.value)
         }),
+        ..RollingBallSide::new(side.support_kind, side.location)
     })
+}
+
+struct ExtrusionParts {
+    directrix: NurbsCurve,
+    parameter_interval: [f64; 2],
+    direction: cadmpeg_ir::math::Vector3,
+    native_position: cadmpeg_ir::math::Point3,
+    revision_form: Option<cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm>,
+}
+
+fn emit_extrusion_surface(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    prefix: cadmpeg_ir::ids::IdentityKey,
+    parts: ExtrusionParts,
+) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
+    let directrix_id = brep_id!(
+        format,
+        CurveId,
+        "procedural_surface",
+        prefix.then(cadmpeg_ir::identity_key!(":directrix"))
+    );
+    out.curves.push(Curve::new(
+        directrix_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(parts.directrix)),
+    ));
+    Ok(ProceduralSurfaceDefinition::Extrusion(
+        cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+            directrix_id,
+            Some(parts.parameter_interval),
+            parts.direction,
+            Some(parts.native_position),
+            cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(parts.revision_form),
+        )
+        .map_err(cadmpeg_core::CodecError::malformed)?,
+    ))
+}
+
+fn emit_variable_blend_side(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    prefix: cadmpeg_ir::ids::IdentityKey,
+    side: RollingBallSide<EmbeddedBlendSurface, CurveGeometry, PcurveNurbs>,
+) -> Result<RollingBallSide, cadmpeg_core::CodecError> {
+    let surface = side
+        .surface
+        .map(|support| -> Result<_, cadmpeg_core::CodecError> {
+            let surface = match support.surface {
+                EmbeddedBlendSurface::Solved(surface) => surface,
+                EmbeddedBlendSurface::Extrusion(extrusion) => {
+                    let DecodedProceduralSurfaceDefinition::Extrusion {
+                        directrix,
+                        parameter_interval,
+                        direction,
+                        native_position,
+                        revision_form,
+                    } = extrusion.into_parts().0
+                    else {
+                        return Err(cadmpeg_core::CodecError::malformed(
+                            "expected blend extrusion support",
+                        ));
+                    };
+                    let definition = emit_extrusion_surface(
+                        out,
+                        format,
+                        prefix.clone(),
+                        ExtrusionParts {
+                            directrix,
+                            parameter_interval,
+                            direction,
+                            native_position,
+                            revision_form,
+                        },
+                    )?;
+                    let id = brep_id!(
+                        format,
+                        ProceduralSurfaceId,
+                        "procedural_surface",
+                        prefix.clone().then(cadmpeg_ir::identity_key!(":extrusion"))
+                    );
+                    let surface_id = brep_id!(
+                        format,
+                        SurfaceId,
+                        "procedural_surface",
+                        prefix.clone().then(cadmpeg_ir::identity_key!(":surface"))
+                    );
+                    out.procedural_surfaces.push((
+                        surface_id,
+                        ProceduralSurface::new(id.clone(), definition, None),
+                    ));
+                    SurfaceGeometry::Procedural {
+                        construction: id,
+                        cache: None,
+                    }
+                }
+            };
+            Ok(RollingBallSupportSurface {
+                surface,
+                parameter_ranges: support.parameter_ranges,
+            })
+        })
+        .transpose()?;
+    emit_rolling_ball_side(
+        out,
+        format,
+        prefix,
+        RollingBallSide {
+            surface,
+            curve: side.curve,
+            pcurve: side.pcurve,
+            secondary_pcurve: side.secondary_pcurve,
+            extension: side.extension,
+            ..RollingBallSide::new(side.support_kind, side.location)
+        },
+    )
 }
 
 fn emit_variable_blend_surface(
@@ -2467,11 +2564,11 @@ fn emit_variable_blend_surface(
     let sides = [
         {
             let prefix = brep_key!(i, ":variable_side0");
-            emit_rolling_ball_side(out, format, prefix, first_side)?
+            emit_variable_blend_side(out, format, prefix, first_side)?
         },
         {
             let prefix = brep_key!(i, ":variable_side1");
-            emit_rolling_ball_side(out, format, prefix, second_side)?
+            emit_variable_blend_side(out, format, prefix, second_side)?
         },
     ];
     let mut add_curve = |suffix: cadmpeg_ir::ids::IdentityKey,
@@ -2483,12 +2580,7 @@ fn emit_variable_blend_surface(
             "procedural_surface",
             brep_key!(i, ":variable_", suffix)
         );
-        out.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry,
-            source_object: None,
-        });
+        out.curves.push(Curve::new(id.clone(), geometry));
         Ok(id)
     };
     let slice = add_curve(cadmpeg_ir::identity_key!("slice"), construction.slice)?;
@@ -2550,127 +2642,23 @@ fn emit_revision_compound_loft_surface(
     construction: Box<EmbeddedRevisionCompoundLoft>,
     format: IdFormat,
 ) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
-    let convert_profile = |scope: cadmpeg_ir::ids::IdentityKey,
-                           profile: Vec<EmbeddedLoftProfileMember>,
-                           out: &mut AsmBrep|
-     -> Result<
-        Vec<cadmpeg_ir::geometry::lofts::LoftProfileMember>,
-        cadmpeg_core::CodecError,
-    > {
-        profile
-            .into_iter()
-            .enumerate()
-            .map(
-                |(member_index, member)| -> Result<_, cadmpeg_core::CodecError> {
-                    Ok({
-                        let curve = {
-                            {
-                                Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                                    format,
-                                    CurveId,
-                                    "procedural_surface",
-                                    brep_key!(scope.clone(), ":profile:", member_index)
-                                ))
-                            }
-                        }?;
-                        out.curves.push(Curve {
-                            parameter_range: None,
-                            id: curve.clone(),
-                            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                                member.curve,
-                            )),
-                            source_object: None,
-                        });
-                        cadmpeg_ir::geometry::lofts::LoftProfileMember {
-                            profile: LoftPathCurve {
-                                id: curve,
-                                endpoints: member.data.endpoints(),
-                            },
-                            form: emit_loft_member_form(out, member.data, {
-                                {
-                                    Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                                        format,
-                                        SurfaceId,
-                                        "procedural_surface",
-                                        brep_key!(scope.clone(), ":support:", member_index)
-                                    ))
-                                }
-                            }?),
-                        }
-                    })
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()
-    };
-    let convert_path = |scope: cadmpeg_ir::ids::IdentityKey,
-                        path: EmbeddedLoftPath,
-                        out: &mut AsmBrep|
-     -> Result<
-        cadmpeg_ir::geometry::lofts::LoftPath,
-        cadmpeg_core::CodecError,
-    > {
-        let curve = emit_loft_path_curve(out, path.layout, {
-            {
-                Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(scope.clone(), ":path")
-                ))
-            }
-        }?);
-        let auxiliaries = path
-            .auxiliaries
-            .into_iter()
-            .enumerate()
-            .map(
-                |(auxiliary_index, geometry)| -> Result<_, cadmpeg_core::CodecError> {
-                    Ok({
-                        let id = {
-                            {
-                                Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                                    format,
-                                    CurveId,
-                                    "procedural_surface",
-                                    brep_key!(scope.clone(), ":auxiliary:", auxiliary_index)
-                                ))
-                            }
-                        }?;
-                        out.curves.push(Curve {
-                            parameter_range: None,
-                            id: id.clone(),
-                            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-                            source_object: None,
-                        });
-                        id
-                    })
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(cadmpeg_ir::geometry::lofts::LoftPath {
-            path: curve,
-            auxiliaries,
-            flag: path.flag,
-        })
-    };
     let base = brep_key!(i, ":cloft:base");
-    let base_copy = base.clone();
-    let base_profile = convert_profile(base_copy, construction.base_profile, &mut *out)?;
-    let base_path = convert_path(base, construction.base_path, &mut *out)?;
-    let entries: Vec<_> = construction
-        .entries
-        .into_iter()
-        .enumerate()
-        .map(|(entry_index, entry)| {
-            let scope = brep_key!(i, ":cloft:", entry_index);
-            let profile_scope = scope.clone();
-            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::geometry::lofts::LoftSectionEntry {
-                parameter: entry.parameter,
-                profile: convert_profile(profile_scope, entry.profile, &mut *out)?,
-                path: convert_path(scope, entry.path, &mut *out)?,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let base_profile = emit_loft_profile(
+        out,
+        format,
+        &base,
+        loft_member_keys,
+        construction.base_profile,
+    );
+    let base_path = emit_loft_path(out, format, &base, construction.base_path);
+    let entries = emit_loft_section(
+        out,
+        format,
+        &brep_key!(i, ":cloft"),
+        construction.entries,
+        loft_member_keys,
+    )
+    .entries;
     let direction = match construction.direction {
         EmbeddedCompoundLoftDirection::Vector(value) => {
             cadmpeg_ir::geometry::lofts::CompoundLoftDirection::Vector { value }
@@ -2682,12 +2670,10 @@ fn emit_revision_compound_loft_surface(
                 "procedural_surface",
                 brep_key!(i, ":cloft:direction")
             );
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                source_object: None,
-            });
+            out.curves.push(Curve::new(
+                id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            ));
             cadmpeg_ir::geometry::lofts::CompoundLoftDirection::Curve {
                 curve: id,
                 selector,
@@ -2714,12 +2700,10 @@ fn emit_revision_compound_loft_surface(
                 "procedural_surface",
                 brep_key!(i, ":cloft:trailing")
             );
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                source_object: None,
-            });
+            out.curves.push(Curve::new(
+                id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            ));
             cadmpeg_ir::geometry::revision_forms::RevisionCompoundLoftTail::Curve {
                 interval,
                 curve: id,
@@ -2771,12 +2755,8 @@ fn emit_revision_g2_blend_surface(
         "procedural_surface",
         brep_key!(i, ":g2_center")
     );
-    out.curves.push(Curve {
-        parameter_range: None,
-        id: center_id.clone(),
-        geometry: construction.center,
-        source_object: None,
-    });
+    out.curves
+        .push(Curve::new(center_id.clone(), construction.center));
     Ok(ProceduralSurfaceDefinition::RevisionG2Blend {
         construction: Box::new(
             cadmpeg_ir::geometry::revision_forms::RevisionG2BlendConstruction::admit(
@@ -2832,12 +2812,7 @@ fn emit_vertex_blend_surface(
                         ))
                     }
                 }?;
-                out.curves.push(Curve {
-                    parameter_range: None,
-                    id: id.clone(),
-                    geometry: curve,
-                    source_object: None,
-                });
+                out.curves.push(Curve::new(id.clone(), curve));
                 VertexBlendBoundaryGeometry::Circle {
                     curve: id,
                     curve_endpoints,
@@ -2866,11 +2841,7 @@ fn emit_vertex_blend_surface(
                         ))
                     }
                 }?;
-                out.surfaces.push(Surface {
-                    id: id.clone(),
-                    geometry: surface,
-                    source_object: None,
-                });
+                out.surfaces.push(Surface::new(id.clone(), surface));
                 VertexBlendBoundaryGeometry::Pcurve {
                     surface: id,
                     support_bounds,
@@ -2891,17 +2862,39 @@ fn emit_vertex_blend_surface(
                     "procedural_surface",
                     prefix.then(cadmpeg_ir::identity_key!(":curve"))
                 );
-                out.curves.push(Curve {
-                    parameter_range: None,
-                    id: id.clone(),
-                    geometry: curve,
-                    source_object: None,
-                });
+                out.curves.push(Curve::new(id.clone(), curve));
                 VertexBlendBoundaryGeometry::Plane {
                     normal,
                     parameters,
                     curve: id,
                     curve_endpoints,
+                }
+            }
+            EmbeddedVertexBlendBoundaryGeometry::Exact {
+                curve,
+                curve_endpoints,
+                offset_curve,
+                offset_curve_endpoints,
+            } => {
+                let id = brep_id!(
+                    format,
+                    CurveId,
+                    "procedural_surface",
+                    prefix.clone().then(cadmpeg_ir::identity_key!(":curve"))
+                );
+                out.curves.push(Curve::new(id.clone(), curve));
+                let offset_id = brep_id!(
+                    format,
+                    CurveId,
+                    "procedural_surface",
+                    prefix.then(cadmpeg_ir::identity_key!(":offset_curve"))
+                );
+                out.curves.push(Curve::new(offset_id.clone(), offset_curve));
+                VertexBlendBoundaryGeometry::Exact {
+                    curve: id,
+                    curve_endpoints,
+                    offset_curve: offset_id,
+                    offset_curve_endpoints,
                 }
             }
         };
@@ -2919,8 +2912,7 @@ fn emit_vertex_blend_surface(
             VertexBlendConstruction {
                 revision: construction.revision,
                 boundaries,
-                grid_size: construction.grid_size,
-                fit_tolerance: construction.fit_tolerance,
+                ..VertexBlendConstruction::new(construction.grid_size, construction.fit_tolerance)
             },
         )
         .map_err(cadmpeg_core::CodecError::malformed)?,
@@ -2941,6 +2933,15 @@ fn emit_blend_surface(
     parts: BlendSurfaceParts,
     format: IdFormat,
 ) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
+    emit_blend_surface_at(out, &brep_key!(i), parts, format)
+}
+
+fn emit_blend_surface_at(
+    out: &mut AsmBrep,
+    prefix: &cadmpeg_ir::ids::IdentityKey,
+    parts: BlendSurfaceParts,
+    format: IdFormat,
+) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
     let BlendSurfaceParts {
         supports,
         spine,
@@ -2955,13 +2956,9 @@ fn emit_blend_surface(
                 format,
                 SurfaceId,
                 "procedural_surface",
-                brep_key!(i, ":support", side)
+                brep_key!(prefix.clone(), ":support", side)
             );
-            out.surfaces.push(Surface {
-                id: support_id.clone(),
-                geometry: support,
-                source_object: None,
-            });
+            out.surfaces.push(Surface::new(support_id.clone(), support));
             resolved_supports[side] = Some(BlendSupport {
                 surface: support_id,
                 reversed: false,
@@ -2975,14 +2972,12 @@ fn emit_blend_surface(
                     format,
                     CurveId,
                     "procedural_surface",
-                    brep_key!(i, ":spine")
+                    brep_key!(prefix.clone(), ":spine")
                 );
-                out.curves.push(Curve {
-                    parameter_range: None,
-                    id: spine_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spine)),
-                    source_object: None,
-                });
+                out.curves.push(Curve::new(
+                    spine_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spine)),
+                ));
                 spine_id
             })
         })
@@ -2993,12 +2988,12 @@ fn emit_blend_surface(
                 let [first_native, second_native] = *native.sides;
                 let resolved_sides = [
                     {
-                        let prefix = brep_key!(i, ":native_side0");
-                        emit_rolling_ball_side(out, format, prefix, first_native)?
+                        let side_prefix = brep_key!(prefix.clone(), ":native_side0");
+                        emit_rolling_ball_side(out, format, side_prefix, first_native)?
                     },
                     {
-                        let prefix = brep_key!(i, ":native_side1");
-                        emit_rolling_ball_side(out, format, prefix, second_native)?
+                        let side_prefix = brep_key!(prefix.clone(), ":native_side1");
+                        emit_rolling_ball_side(out, format, side_prefix, second_native)?
                     },
                 ];
                 for (side_index, side) in resolved_sides.iter().enumerate() {
@@ -3014,62 +3009,54 @@ fn emit_blend_surface(
                     format,
                     CurveId,
                     "procedural_surface",
-                    brep_key!(i, ":native_slice")
+                    brep_key!(prefix.clone(), ":native_slice")
                 );
-                out.curves.push(Curve {
-                    parameter_range: None,
-                    id: slice.clone(),
-                    geometry: native.slice,
-                    source_object: None,
-                });
+                out.curves.push(Curve::new(slice.clone(), native.slice));
                 let third = native
                     .third
                     .map(|side| -> Result<_, cadmpeg_core::CodecError> {
                         Ok({
-                            let prefix = brep_key!(i, ":native_third");
+                            let third_prefix = brep_key!(prefix.clone(), ":native_third");
                             let surface = {
                                 {
                                     Ok::<_, cadmpeg_core::CodecError>(brep_id!(
                                         format,
                                         SurfaceId,
                                         "procedural_surface",
-                                        prefix.clone().then(cadmpeg_ir::identity_key!(":surface"))
+                                        third_prefix
+                                            .clone()
+                                            .then(cadmpeg_ir::identity_key!(":surface"))
                                     ))
                                 }
                             }?;
-                            out.surfaces.push(Surface {
-                                id: surface.clone(),
-                                geometry: side.surface,
-                                source_object: None,
-                            });
+                            out.surfaces
+                                .push(Surface::new(surface.clone(), side.surface));
                             let curve = brep_id!(
                                 format,
                                 CurveId,
                                 "procedural_surface",
-                                prefix.then(cadmpeg_ir::identity_key!(":curve"))
+                                third_prefix.then(cadmpeg_ir::identity_key!(":curve"))
                             );
-                            out.curves.push(Curve {
-                                parameter_range: None,
-                                id: curve.clone(),
-                                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                                    side.curve,
-                                )),
-                                source_object: None,
-                            });
+                            out.curves.push(Curve::new(
+                                curve.clone(),
+                                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(side.curve)),
+                            ));
                             Box::new(RollingBallThirdSide {
-                                label: side.label,
-                                surface,
-                                curve,
                                 pcurve: side.pcurve.map(|nurbs| PcurveGeometry::Nurbs { nurbs }),
-                                direction: side.direction,
                                 secondary_pcurve: side
                                     .secondary_pcurve
                                     .map(|nurbs| PcurveGeometry::Nurbs { nurbs }),
-                                extension: side.extension,
                                 tertiary_pcurve: side
                                     .tertiary_pcurve
                                     .map(|nurbs| PcurveGeometry::Nurbs { nurbs }),
-                                flag: side.flag,
+                                ..RollingBallThirdSide::new(
+                                    side.label,
+                                    surface,
+                                    curve,
+                                    side.direction,
+                                    side.extension,
+                                    side.flag,
+                                )
                             })
                         })
                     })
@@ -3098,32 +3085,22 @@ fn emit_blend_surface(
             })
         })
         .transpose()?;
-    if resolved_supports
-        .iter()
-        .filter(|support| support.is_some())
-        .count()
-        == 1
-        && native.is_none()
-    {
-        out.stats.partial_procedural_supports += 1;
-    }
-    Ok(ProceduralSurfaceDefinition::Blend(
-        blend_radius_law(radius_offsets)
-            .and_then(|radius| {
-                cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload::try_new(
-                    resolved_supports,
-                    spine,
-                    radius,
-                    cross_section,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(native),
-                )
-            })
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-    ))
+    let partial = resolved_supports.iter().flatten().count() == 1 && native.is_none();
+    let payload = blend_radius_law(radius_offsets)
+        .and_then(|radius| {
+            cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload::try_new(
+                resolved_supports,
+                spine,
+                radius,
+                cross_section,
+                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(native),
+            )
+        })
+        .map_err(cadmpeg_core::CodecError::malformed)?;
+    out.stats.partial_procedural_supports += usize::from(partial);
+    Ok(ProceduralSurfaceDefinition::Blend(payload))
 }
 
-/// The radius law two signed offsets state: constant when they are equal,
-/// linear from the first to the second otherwise.
 fn blend_radius_law(
     offsets: [f64; 2],
 ) -> Result<BlendRadiusLaw, cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError> {
@@ -3172,7 +3149,7 @@ fn emit_carrier_curve(
     Ok(())
 }
 
-fn emit_carrier_curve_dense(
+pub(super) fn emit_carrier_curve_dense(
     out: &mut AsmBrep,
     i: i64,
     curve_id: CurveId,
@@ -3196,27 +3173,40 @@ fn emit_carrier_curve_dense(
     if has_reversed_use {
         if has_forward_use {
             let mut reversed = geometry.clone();
-            reverse_curve_geometry(&mut reversed);
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: brep_id!(format, CurveId, "entity", brep_key!(i, ":reversed")),
-                geometry: reversed,
-                source_object: None,
-            });
+            let id = brep_id!(format, CurveId, "entity", brep_key!(i, ":reversed"));
+            if let Some(super::ProceduralCurveSource::Cacheless(definition)) =
+                procedural_curve_defs.get(&i)
+            {
+                let mut definition = (**definition).clone();
+                reverse_procedural_curve_definition(&mut definition)
+                    .map_err(cadmpeg_core::CodecError::malformed)?;
+                let construction = brep_id!(
+                    format,
+                    ProceduralCurveId,
+                    "procedural_curve",
+                    brep_key!(i, ":reversed")
+                );
+                reversed = CurveGeometry::Procedural {
+                    construction: construction.clone(),
+                    cache: None,
+                };
+                out.procedural_curves
+                    .push((id.clone(), ProceduralCurve::new(construction, definition)));
+            } else {
+                reverse_curve_geometry(&mut reversed);
+            }
+            out.curves.push(Curve::new(id, reversed));
         } else {
             reverse_curve_geometry(&mut geometry);
         }
     }
     let out_idx = u32::try_from(out.curves.len()).ok();
-    out.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry,
-        source_object: None,
-    });
+    out.curves.push(Curve::new(curve_id.clone(), geometry));
     let surface_start = out.surfaces.len();
     let curve_start = out.curves.len();
+    let construction_start = out.procedural_surfaces.len();
     let mut helix_axis_assumed = false;
+    let edge_reversed = has_reversed_use && !has_forward_use;
     let procedural = match procedural_curve_defs.remove(&i) {
         Some(super::ProceduralCurveSource::Cached {
             construction,
@@ -3224,9 +3214,6 @@ fn emit_carrier_curve_dense(
             parsed_domain: solved_domain,
             reversed: record_reversed,
         }) => {
-            // The cache runs against the stored parameter once for a reversed
-            // record and once more for an edge use that reverses it.
-            let edge_reversed = has_reversed_use && !has_forward_use;
             let cache_reversed = record_reversed != edge_reversed;
             let definition = (|| -> Result<_, CarrierCurveError> {
                 Ok(match *construction {
@@ -3238,12 +3225,7 @@ fn emit_carrier_curve_dense(
                     )) => {
                         let source_id =
                             brep_id!(format, CurveId, "procedural_curve", brep_key!(i, ":source"));
-                        out.curves.push(Curve {
-                            parameter_range: None,
-                            id: source_id.clone(),
-                            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(source)),
-                            source_object: None,
-                        });
+                        out.curves.push(Curve::new(source_id.clone(), CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(source))));
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::VectorOffset(
                             VectorOffsetCurveConstruction::try_new(
                                 source_id,
@@ -3258,12 +3240,7 @@ fn emit_carrier_curve_dense(
                     ProceduralCurveConstruction::Subset((source, parameter_range)) => {
                         let source_id =
                             brep_id!(format, CurveId, "procedural_curve", brep_key!(i, ":source"));
-                        out.curves.push(Curve {
-                            parameter_range: None,
-                            id: source_id.clone(),
-                            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(source)),
-                            source_object: None,
-                        });
+                        out.curves.push(Curve::new(source_id.clone(), CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(source))));
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(
                             cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction::try_new(
                                 source_id,
@@ -3275,15 +3252,18 @@ fn emit_carrier_curve_dense(
                         )
                     }
                     ProceduralCurveConstruction::TwoSidedOffset(embedded) => {
-                        let surfaces = emit_curve_supports(out, i, format, embedded.surfaces);
-                        let pcurves = embedded.pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
+                        let context = emit_intcurve_context(
+                            out,
+                            i,
+                            format,
+                            embedded.surfaces.map(|s| s.map_or(crate::nurbs::proc_curve::SupportSlot::Absent, crate::nurbs::proc_curve::SupportSlot::Surface)),
+                            embedded.pcurves,
+                            embedded.parameter_range,
+                            embedded.discontinuities,
+                        )?;
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::TwoSidedOffset(
                             TwoSidedOffsetCurveConstruction::try_new(
-                                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                                    into_support_sides(surfaces, pcurves),
-                                    embedded.parameter_range,
-                                    embedded.discontinuities,
-                                )?,
+                                context,
                                 embedded.discontinuity_flag,
                                 embedded.offsets,
                                 None,
@@ -3291,18 +3271,19 @@ fn emit_carrier_curve_dense(
                             .map_err(|_| "two-sided offset fields are not finite and ordered")?,
                         )
                     }
-                    ProceduralCurveConstruction::Intersection(embedded, discontinuity_flag) => {
-                        let surfaces = emit_curve_supports(out, i, format, embedded.surfaces.map(crate::nurbs::proc_curve::SupportSlot::into_surface));
-                        let pcurves = embedded.pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
+                    ProceduralCurveConstruction::Intersection(embedded, asm) => {
+                        let context = emit_intcurve_context(
+                            out,
+                            i,
+                            format,
+                            embedded.surfaces,
+                            embedded.pcurves,
+                            embedded.parameter_range,
+                            embedded.discontinuities,
+                        )?;
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
-                            context: cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                                into_support_sides(surfaces, pcurves),
-                                embedded.parameter_range,
-                                embedded.discontinuities,
-                            )?,
-                            asm: Some(cadmpeg_ir::geometry::procedural_curves::IntersectionAsm {
-                                discontinuity_flag,
-                            }),
+                            context,
+                            asm,
                             cache: None,
                         }
                     }
@@ -3323,10 +3304,7 @@ fn emit_carrier_curve_dense(
                                 ),
                                 embedded.parameter_range,
                                 embedded.discontinuities,
-                            )?, embedded.selector, cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                surface: Some(third_surface),
-                                pcurve: Some(third_pcurve),
-                            }, None).map_err(|_| "three-surface intersection context is not finite and ordered")?)
+                            )?, embedded.selector, cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide { surface: Some(third_surface), pcurve: Some(third_pcurve), ..cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new() }, None).map_err(|_| "three-surface intersection context is not finite and ordered")?)
                     }
                     ProceduralCurveConstruction::SurfaceCurve(family) => {
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
@@ -3353,28 +3331,13 @@ fn emit_carrier_curve_dense(
                         let (context, form) = embedded.context.into_intersection(
                             solved_domain.ok_or("missing procedural curve cache domain")?,
                         );
-                        let [first, second] = context.surfaces;
-                        let mut emit_support =
-                            |side,
-                             slot: crate::nurbs::proc_curve::SupportSlot|
-                             -> Result<_, CarrierCurveError> {
-                                let Some(geometry) = slot.into_surface() else {
-                                    return Ok(None);
-                                };
-                                let id = brep_id!(
-                                    format,
-                                    SurfaceId,
-                                    "procedural_curve",
-                                    brep_key!(i, ":deformable_support", side)
-                                );
-                                out.surfaces.push(Surface {
-                                    id: id.clone(),
-                                    geometry,
-                                    source_object: None,
-                                });
-                                Ok(Some(id))
-                            };
-                        let support_ids = [emit_support(0, first)?, emit_support(1, second)?];
+                        let support_ids = emit_curve_support_slots_with(
+                            out,
+                            i,
+                            format,
+                            |i, side| brep_key!(i, ":deformable_support", side),
+                            context.surfaces,
+                        );
                         let pcurves = context.pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
                         let source = match embedded.source {
                         crate::nurbs::proc_curve::EmbeddedDeformableSource::Curve(geometry) => {
@@ -3384,12 +3347,7 @@ fn emit_carrier_curve_dense(
                                 "procedural_curve",
                                 brep_key!(i, ":deformable_source")
                             );
-                            out.curves.push(Curve {
-                                parameter_range: None,
-                                id: curve.clone(),
-                                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-                                source_object: None,
-                            });
+                            out.curves.push(Curve::new(curve.clone(), CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry))));
                             cadmpeg_ir::geometry::procedural_curves::DeformableCurveSource::Curve { curve }
                         }
                         crate::nurbs::proc_curve::EmbeddedDeformableSource::NativeReference {
@@ -3473,14 +3431,9 @@ fn emit_carrier_curve_dense(
                                             "procedural_curve",
                                             brep_key!(i, ":component:", component)
                                         );
-                                        out.curves.push(Curve {
-                                            parameter_range: None,
-                                            id: id.clone(),
-                                            geometry: CurveGeometry::Solved(
+                                        out.curves.push(Curve::new(id.clone(), CurveGeometry::Solved(
                                                 SolvedCurveGeometry::Nurbs(curve.component),
-                                            ),
-                                            source_object: None,
-                                        });
+                                            )));
                                         cadmpeg_ir::geometry::procedural_curves::CompoundComponent {
                                             parameter: curve.parameter,
                                             component: id,
@@ -3512,13 +3465,9 @@ fn emit_carrier_curve_dense(
                 })
             })();
             definition.and_then(|mut definition| {
-                // The pcurves follow each reversal of the cache.
                 if cache_reversed {
-                    let _unreversed = definition.reverse_support_contexts();
+                    reverse_procedural_curve_definition(&mut definition)?;
                 }
-                // A construction that owns a revision-gated cache form states
-                // the tolerance inside it; the native legacy value is that same
-                // tolerance and is not written a second time.
                 if !definition.owns_revision_cache() {
                     if let Some(tolerance) = cache_fit_tolerance {
                         let cache =
@@ -3535,10 +3484,18 @@ fn emit_carrier_curve_dense(
                 ))
             })
         }
-        Some(super::ProceduralCurveSource::Cacheless(definition)) => Ok(ProceduralCurve::new(
-            brep_id!(format, ProceduralCurveId, "procedural_curve", i),
-            *definition,
-        )),
+        Some(super::ProceduralCurveSource::Cacheless(mut definition)) => (if edge_reversed {
+            reverse_procedural_curve_definition(&mut definition)
+        } else {
+            Ok(())
+        })
+        .map(|()| {
+            ProceduralCurve::new(
+                brep_id!(format, ProceduralCurveId, "procedural_curve", i),
+                *definition,
+            )
+        })
+        .map_err(CarrierCurveError::Invalid),
         None => return Ok((out_idx, false)),
     };
     let mut emitted_proc = false;
@@ -3552,6 +3509,7 @@ fn emit_carrier_curve_dense(
         Err(CarrierCurveError::Invalid(cause)) => {
             out.surfaces.truncate(surface_start);
             out.curves.truncate(curve_start);
+            out.procedural_surfaces.truncate(construction_start);
             count_kind(&mut out.stats.procedural_curve_kinds, cause);
         }
     }
@@ -3595,19 +3553,12 @@ fn emit_surface_curve_layout<F>(
             )
         }
     };
-    let surfaces = emit_curve_supports(
+    let context = emit_intcurve_context(
         out,
         i,
         format,
-        embedded
-            .surfaces
-            .map(crate::nurbs::proc_curve::SupportSlot::into_surface),
-    );
-    let pcurves = embedded
-        .pcurves
-        .map(|pcurve| pcurve.map(nurbs_support_pcurve));
-    let context = cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-        into_support_sides(surfaces, pcurves),
+        embedded.surfaces,
+        embedded.pcurves,
         embedded.parameter_range,
         embedded.discontinuities,
     )?;
@@ -3645,35 +3596,54 @@ fn emit_surface_curve_family(
     })
 }
 
+fn emit_intcurve_context(
+    out: &mut AsmBrep,
+    i: i64,
+    format: IdFormat,
+    surfaces: [crate::nurbs::proc_curve::SupportSlot; 2],
+    pcurves: [Option<PcurveNurbs>; 2],
+    parameter_range: [f64; 2],
+    discontinuities: [Vec<f64>; 3],
+) -> Result<cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext, CarrierCurveError> {
+    let support_ids = emit_curve_support_slots(out, i, format, surfaces);
+    let pcurves = pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
+    Ok(
+        cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
+            into_support_sides(support_ids, pcurves),
+            parameter_range,
+            discontinuities,
+        )?,
+    )
+}
+
 fn emit_silhouette_curve(
     out: &mut AsmBrep,
     i: i64,
     embedded: EmbeddedSilhouette,
     format: IdFormat,
 ) -> Result<cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition, CarrierCurveError> {
-    let support_ids = emit_curve_supports(out, i, format, embedded.surfaces.map(Some));
-    let pcurves = embedded
-        .pcurves
-        .map(|pcurve| Some(nurbs_support_pcurve(pcurve)));
+    let context = emit_intcurve_context(
+        out,
+        i,
+        format,
+        embedded
+            .surfaces
+            .map(crate::nurbs::proc_curve::SupportSlot::Surface),
+        embedded.pcurves.map(Some),
+        embedded.parameter_range,
+        embedded.discontinuities,
+    )?;
     let cast_surface = brep_id!(
         format,
         SurfaceId,
         "procedural_curve",
         brep_key!(i, ":cast_surface")
     );
-    out.surfaces.push(Surface {
-        id: cast_surface.clone(),
-        geometry: embedded.cast_surface,
-        source_object: None,
-    });
+    let cast_surface = push_surface(out, cast_surface, embedded.cast_surface);
     Ok(
         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Silhouette(
             cadmpeg_ir::geometry::curve_payloads::SilhouetteCurveConstruction::from_unit_direction(
-                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                    into_support_sides(support_ids, pcurves),
-                    embedded.parameter_range,
-                    embedded.discontinuities,
-                )?,
+                context,
                 embedded.silhouette,
                 cast_surface,
                 embedded.light_direction,
@@ -3704,32 +3674,24 @@ fn emit_surface_offset_curve(
             (context, false, base_endpoints, Some(form))
         }
     };
-    let support_ids = emit_curve_supports(
+    let context = emit_intcurve_context(
         out,
         i,
         format,
-        context
-            .surfaces
-            .map(crate::nurbs::proc_curve::SupportSlot::into_surface),
-    );
-    let pcurves = context
-        .pcurves
-        .map(|pcurve| pcurve.map(nurbs_support_pcurve));
+        context.surfaces,
+        context.pcurves,
+        context.parameter_range,
+        context.discontinuities,
+    )?;
     let base = brep_id!(format, CurveId, "procedural_curve", brep_key!(i, ":base"));
-    out.curves.push(Curve {
-        parameter_range: None,
-        id: base.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(embedded.base)),
-        source_object: None,
-    });
+    out.curves.push(Curve::new(
+        base.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(embedded.base)),
+    ));
     Ok(
         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceOffset(
             cadmpeg_ir::geometry::curve_payloads::SurfaceOffsetCurveConstruction::try_new(
-                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                    into_support_sides(support_ids, pcurves),
-                    context.parameter_range,
-                    context.discontinuities,
-                )?,
+                context,
                 discontinuity_flag,
                 [embedded.base_u_range, embedded.base_v_range],
                 (base, embedded.base_range, base_endpoints),
@@ -3740,6 +3702,168 @@ fn emit_surface_offset_curve(
             .map_err(|_| "surface-offset fields are not finite and ordered")?,
         ),
     )
+}
+
+fn push_surface(out: &mut AsmBrep, id: SurfaceId, geometry: SurfaceGeometry) -> SurfaceId {
+    out.surfaces.push(Surface::new(id.clone(), geometry));
+    id
+}
+
+fn emit_sum_surface(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    prefix: cadmpeg_ir::ids::IdentityKey,
+    first: CurveGeometry,
+    second: CurveGeometry,
+    basepoint: cadmpeg_ir::math::Vector3,
+    revision_form: Option<cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm>,
+) -> Result<ProceduralSurfaceDefinition, cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError>
+{
+    let first_id = brep_id!(
+        format,
+        CurveId,
+        "procedural_surface",
+        brep_key!(prefix.clone(), ":curve0")
+    );
+    let second_id = brep_id!(
+        format,
+        CurveId,
+        "procedural_surface",
+        brep_key!(prefix, ":curve1")
+    );
+    let conic_range = |curve: &CurveGeometry, bounds| match curve {
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
+            IncreasingParameterInterval::new(nurbs::proc_curve::conic_range(bounds))
+        }
+        _ => None,
+    };
+    let [first_range, second_range] = revision_form.as_ref().map_or([None; 2], |form| {
+        [
+            conic_range(&first, form.reference_endpoints),
+            conic_range(&second, form.second_endpoints),
+        ]
+    });
+    let construction = cadmpeg_ir::geometry::surface_payloads::SumSurfaceConstruction::try_new(
+        first_id.clone(),
+        second_id.clone(),
+        basepoint,
+        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(revision_form),
+    )?;
+    out.curves.push(Curve {
+        parameter_range: first_range,
+        ..Curve::new(first_id, first)
+    });
+    out.curves.push(Curve {
+        parameter_range: second_range,
+        ..Curve::new(second_id, second)
+    });
+    Ok(ProceduralSurfaceDefinition::Sum(construction))
+}
+
+fn emit_support_slot(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    key: cadmpeg_ir::ids::IdentityKey,
+    slot: crate::nurbs::proc_curve::SupportSlot,
+) -> Option<SurfaceId> {
+    use crate::nurbs::proc_curve::SupportSlot;
+    let id = brep_id!(format, SurfaceId, "procedural_curve", key.clone());
+    let geometry = match slot {
+        SupportSlot::Absent | SupportSlot::DeclaredOnly => return None,
+        SupportSlot::Surface(geometry) => geometry,
+        SupportSlot::Helix(construction) => {
+            let construction_id = brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_curve",
+                brep_key!(key, ":construction")
+            );
+            helix_support_geometry(out, &id, construction_id, construction)
+        }
+        SupportSlot::Sum(sum) => {
+            let construction_key = brep_key!(key, ":construction");
+            let construction_id = brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_curve",
+                construction_key.clone()
+            );
+            let definition = emit_sum_surface(
+                out,
+                format,
+                construction_key,
+                sum.first,
+                sum.second,
+                sum.basepoint,
+                sum.revision_form,
+            )
+            .ok()?;
+            out.procedural_surfaces.push((
+                id.clone(),
+                ProceduralSurface::new(construction_id.clone(), definition, None),
+            ));
+            SurfaceGeometry::Procedural {
+                construction: construction_id,
+                cache: None,
+            }
+        }
+        SupportSlot::Blend(blend) => {
+            let construction_key = brep_key!(key, ":construction");
+            let construction_id = brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_curve",
+                construction_key.clone()
+            );
+            let definition = emit_blend_surface_at(
+                out,
+                &construction_key,
+                BlendSurfaceParts {
+                    supports: Box::new(blend.supports),
+                    spine: Some(blend.spine),
+                    radius_offsets: blend.radius_offsets,
+                    cross_section: blend.cross_section,
+                    native: None,
+                },
+                format,
+            )
+            .ok()?;
+            out.procedural_surfaces.push((
+                id.clone(),
+                ProceduralSurface::new(construction_id.clone(), definition, None),
+            ));
+            SurfaceGeometry::Procedural {
+                construction: construction_id,
+                cache: None,
+            }
+        }
+    };
+    Some(push_surface(out, id, geometry))
+}
+
+fn curve_support_key(i: i64, side: usize) -> cadmpeg_ir::ids::IdentityKey {
+    brep_key!(i, ":support", side)
+}
+
+fn emit_curve_support_slots_with(
+    out: &mut AsmBrep,
+    i: i64,
+    format: IdFormat,
+    key: impl Fn(i64, usize) -> cadmpeg_ir::ids::IdentityKey,
+    slots: [crate::nurbs::proc_curve::SupportSlot; 2],
+) -> [Option<SurfaceId>; 2] {
+    let [first, second] = slots;
+    let mut emit_support = |side, slot| emit_support_slot(out, format, key(i, side), slot);
+    [emit_support(0, first), emit_support(1, second)]
+}
+
+fn emit_curve_support_slots(
+    out: &mut AsmBrep,
+    i: i64,
+    format: IdFormat,
+    slots: [crate::nurbs::proc_curve::SupportSlot; 2],
+) -> [Option<SurfaceId>; 2] {
+    emit_curve_support_slots_with(out, i, format, curve_support_key, slots)
 }
 
 fn emit_curve_support_surface(
@@ -3753,28 +3877,9 @@ fn emit_curve_support_surface(
         format,
         SurfaceId,
         "procedural_curve",
-        brep_key!(i, ":support", side)
+        curve_support_key(i, side)
     );
-    out.surfaces.push(Surface {
-        id: id.clone(),
-        geometry,
-        source_object: None,
-    });
-    id
-}
-
-/// Emit the support surfaces of a two-sided intcurve context.
-fn emit_curve_supports(
-    out: &mut AsmBrep,
-    i: i64,
-    format: IdFormat,
-    surfaces: [Option<SurfaceGeometry>; 2],
-) -> [Option<SurfaceId>; 2] {
-    let [first, second] = surfaces;
-    [
-        first.map(|geometry| emit_curve_support_surface(out, i, format, 0, geometry)),
-        second.map(|geometry| emit_curve_support_surface(out, i, format, 1, geometry)),
-    ]
+    push_surface(out, id, geometry)
 }
 
 fn emit_spring_support(
@@ -3839,26 +3944,15 @@ fn emit_spring_curve(
         EmbeddedSpringLayout::CacheFirst { context } => {
             let (context, form) = (*context)
                 .into_intersection(solved_domain.ok_or("missing procedural curve cache domain")?);
-            let [first_surface, second_surface] = context
-                .surfaces
-                .map(crate::nurbs::proc_curve::SupportSlot::into_surface);
+            let [first_surface, second_surface] =
+                emit_curve_support_slots(out, i, format, context.surfaces);
             let [first_pcurve, second_pcurve] = context.pcurves;
             cadmpeg_ir::geometry::surface_curves::SpringLayout::CacheFirst {
                 context:
                     cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
                         [
-                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                surface: first_surface.map(|surface| {
-                                    emit_curve_support_surface(out, i, format, 0, surface)
-                                }),
-                                pcurve: first_pcurve.map(emit_pcurve).map(Into::into),
-                            },
-                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                surface: second_surface.map(|surface| {
-                                    emit_curve_support_surface(out, i, format, 1, surface)
-                                }),
-                                pcurve: second_pcurve.map(emit_pcurve).map(Into::into),
-                            },
+                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide { surface: first_surface, pcurve: first_pcurve.map(emit_pcurve).map(Into::into), ..cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new() },
+                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide { surface: second_surface, pcurve: second_pcurve.map(emit_pcurve).map(Into::into), ..cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new() },
                         ],
                         context.parameter_range,
                         context.discontinuities,
@@ -3884,25 +3978,26 @@ fn emit_projection_curve(
     embedded: EmbeddedProjection,
     format: IdFormat,
 ) -> Result<cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition, CarrierCurveError> {
-    let surfaces = emit_curve_supports(out, i, format, embedded.surfaces.map(Some));
-    let pcurves = embedded
-        .pcurves
-        .map(|pcurve| Some(nurbs_support_pcurve(pcurve)));
+    let context = emit_intcurve_context(
+        out,
+        i,
+        format,
+        embedded
+            .surfaces
+            .map(crate::nurbs::proc_curve::SupportSlot::Surface),
+        embedded.pcurves.map(Some),
+        embedded.parameter_range,
+        embedded.discontinuities,
+    )?;
     let source = brep_id!(format, CurveId, "procedural_curve", brep_key!(i, ":source"));
-    out.curves.push(Curve {
-        parameter_range: None,
-        id: source.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(embedded.source)),
-        source_object: None,
-    });
+    out.curves.push(Curve::new(
+        source.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(embedded.source)),
+    ));
     Ok(
         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Projection(
             cadmpeg_ir::geometry::curve_payloads::ProjectionCurvePayload::try_new(
-                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                    into_support_sides(surfaces, pcurves),
-                    embedded.parameter_range,
-                    embedded.discontinuities,
-                )?,
+                context,
                 embedded.discontinuity_flag,
                 source,
                 embedded.tail,
@@ -3942,17 +4037,15 @@ fn emit_law_curve(
             )
         }
     };
-    let surfaces = emit_curve_supports(
+    let context = emit_intcurve_context(
         out,
         i,
         format,
-        embedded
-            .surfaces
-            .map(crate::nurbs::proc_curve::SupportSlot::into_surface),
-    );
-    let pcurves = embedded
-        .pcurves
-        .map(|pcurve| pcurve.map(nurbs_support_pcurve));
+        embedded.surfaces,
+        embedded.pcurves,
+        parameter_range,
+        embedded.discontinuities,
+    )?;
     let mut map_formula =
         |path: cadmpeg_ir::ids::IdentityKey,
          formula: EmbeddedLawFormula|
@@ -3972,11 +4065,7 @@ fn emit_law_curve(
         };
     Ok(
         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Law {
-            context: cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                into_support_sides(surfaces, pcurves),
-                parameter_range,
-                embedded.discontinuities,
-            )?,
+            context,
             version,
             extension: embedded.extension,
             primary: map_formula(cadmpeg_ir::identity_key!("primary"), embedded.primary)?,
@@ -3991,9 +4080,6 @@ fn emit_law_curve(
     )
 }
 
-/// Pass 3: emit surface and curve carriers in `RecordTable` order for
-/// deterministic output. Returns per-record `out.surfaces` positions for O(1)
-/// loopless face carrier lookup.
 pub(super) fn emit_carrier_records_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -4001,9 +4087,10 @@ pub(super) fn emit_carrier_records_dense(
     carriers: &mut Carriers,
     reach: &mut ReachableBits,
     id_cache: &mut IdCache,
-    format: IdFormat,
+    inputs: SurfaceEmitContext<'_>,
 ) -> Result<Vec<u32>, cadmpeg_core::CodecError> {
     const CARRIER_MASK: u32 = R_SURFACE | R_UNKNOWN_SURFACE | R_CURVE;
+    let format = inputs.format;
     let mut surface_out_idx = vec![NONE_POS; view.indices.len()];
     for (pos, raw) in records.iter().enumerate() {
         let canon = view.canon_pos(pos);
@@ -4012,35 +4099,39 @@ pub(super) fn emit_carrier_records_dense(
             continue;
         }
         let r = raw.as_ref();
-        out.mark(super::units::Pass::Carriers, r.index);
         let i = view.indices[pos];
         if (bits & R_SURFACE) != 0 {
             let surface_id = <SurfaceId>::from(id_cache.for_pos(canon, i));
-            let (out_idx, emitted_proc) = emit_carrier_surface_dense(
+            let (out_idx, emission) = emit_carrier_surface_dense(
                 out,
                 r,
                 i,
                 surface_id,
                 carriers,
-                &reach.cached_unknown_procedural_surfaces,
-                format,
+                &mut reach.cached_unknown_procedural_surfaces,
+                inputs,
             )?;
             if let Some(idx) = out_idx {
                 surface_out_idx[canon] = idx;
                 reach.insert(canon, R_EMITTED_ENTITY);
             }
-            if emitted_proc {
-                reach.insert(canon, R_EMITTED_PROC_SURF);
+            match emission {
+                SurfaceEmission::Carrier => {}
+                SurfaceEmission::Construction => {
+                    reach.insert(canon, R_EMITTED_PROC_SURF);
+                }
+                SurfaceEmission::Undecoded => {
+                    reach.insert(canon, R_UNDECODED_CARRIER);
+                }
             }
         } else if (bits & R_UNKNOWN_SURFACE) != 0 {
             let out_idx = u32::try_from(out.surfaces.len()).ok();
-            out.surfaces.push(Surface {
-                id: SurfaceId::from(id_cache.for_pos(canon, i)),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            out.surfaces.push(Surface::new(
+                SurfaceId::from(id_cache.for_pos(canon, i)),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: Some(unknown_record_id(r, format)?),
                 }),
-                source_object: None,
-            });
+            ));
             if let Some(idx) = out_idx {
                 surface_out_idx[canon] = idx;
             }
@@ -4070,7 +4161,6 @@ pub(super) fn emit_carrier_records_dense(
     Ok(surface_out_idx)
 }
 
-/// Emit reachable pcurve carriers with their wrapper and fit-tolerance tails.
 pub(super) fn emit_pcurves_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -4086,76 +4176,16 @@ pub(super) fn emit_pcurves_dense(
             continue;
         }
         let r = raw.as_ref();
-        out.mark(super::units::Pass::Pcurves, r.index);
         let i = view.indices[pos];
         if let Some(geometry) = pcurve_geo.remove(&super::PcurveRecordIndex(i)) {
-            if let Some(intcurve_ref) = view.ref_at(pos, r, 4) {
+            if let Some(intcurve_ref) = r.ref_at(4) {
                 if let Some(ic_pos) = view.pos_of(intcurve_ref) {
                     reach.insert(ic_pos, R_PCURVE_INTCURVE);
                 }
             }
-            let wrapper_reversed = match view.chunk(pos, r, 4) {
-                Some(Token::True) if matches!(view.chunk(pos, r, 3), Some(Token::Long(0))) => {
-                    Some(true)
-                }
-                Some(Token::False) if matches!(view.chunk(pos, r, 3), Some(Token::Long(0))) => {
-                    Some(false)
-                }
-                _ => None,
-            };
-            let native_tail_flags = pcurve_inline_tail_flags(r);
-            let uv_offset = pcurve_uv_offset(r);
-            let fit_tolerance = match (view.chunk(pos, r, 3), view.chunk(pos, r, 4)) {
-                (Some(Token::Long(0)), Some(Token::True | Token::False)) => {
-                    nurbs::toks::payload_subtype_toks(r, 5, "exp_par_cur")
-                        .or_else(|| nurbs::toks::payload_subtype_toks(r, 5, "exppc"))
-                        .and_then(nurbs::pcurve::pcurve_fit_tolerance)
-                }
-                _ => None,
-            };
-            let uv_offset = uv_offset
-                .map(|offset| {
-                    cadmpeg_ir::units::FiniteVector::new(offset)
-                        .ok_or(PcurveMetadata::NON_FINITE_UV_OFFSET)
-                })
-                .transpose()
-                .map_err(cadmpeg_core::CodecError::malformed)?;
-            let fit_tolerance = fit_tolerance
-                .map(|value| {
-                    cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(value)
-                        .map_err(|_| PcurveMetadata::INVALID_FIT_TOLERANCE)
-                })
-                .transpose()
-                .map_err(cadmpeg_core::CodecError::malformed)?;
-            let metadata = match (
-                wrapper_reversed,
-                native_tail_flags,
-                uv_offset,
-                fit_tolerance,
-            ) {
-                (
-                    Some(wrapper_reversed),
-                    Some(native_tail_flags),
-                    Some(uv_offset),
-                    Some(fit_tolerance),
-                ) => PcurveMetadata::AsmInline {
-                    form: PcurveInlineForm::new(
-                        wrapper_reversed,
-                        native_tail_flags,
-                        uv_offset,
-                        fit_tolerance,
-                    ),
-                },
-                (wrapper_reversed, _, uv_offset, fit_tolerance) => {
-                    let mut form = cadmpeg_ir::geometry::pcurve::PcurveGeneralForm::new(
-                        wrapper_reversed,
-                        None,
-                        fit_tolerance,
-                    );
-                    form.uv_offset = uv_offset;
-                    PcurveMetadata::General { form }
-                }
-            };
+            let (metadata, tail_flags_dropped) = pcurve_metadata(r)?;
+            out.stats
+                .record_pcurve_tail_flags_dropped(tail_flags_dropped);
             out.pcurves.push(Pcurve {
                 id: <PcurveId>::from(id_cache.for_pos(canon, i)),
                 geometry,
@@ -4168,7 +4198,6 @@ pub(super) fn emit_pcurves_dense(
     Ok(())
 }
 
-/// Emit reachable point carriers, scaled to millimetres.
 pub(super) fn emit_points_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -4184,13 +4213,7 @@ pub(super) fn emit_points_dense(
         if !reach.has(canon, R_POINT) {
             continue;
         }
-        let r = raw.as_ref();
-        out.mark(super::units::Pass::Points, r.index);
-        let c = collect_carrier(r);
-        if let Some(p) = c.first_position() {
-            let position = cadmpeg_ir::units::FinitePoint3::new(millimetres(p))
-                .ok_or(Point::NON_FINITE_POSITION)
-                .map_err(cadmpeg_core::CodecError::malformed)?;
+        if let Some(position) = entity::point_position(raw.as_ref())? {
             out.points.push(Point::new(
                 <PointId>::from(id_cache.for_pos(canon, view.indices[pos])),
                 position,
@@ -4203,26 +4226,6 @@ pub(super) fn emit_points_dense(
     Ok(())
 }
 
-/// The evaluated tolerant-vertex slot, in the normalized record grammar.
-pub(super) fn evaluated_vertex_tolerance(record: &Record) -> Option<f64> {
-    if record.head() != "tvertex" {
-        return None;
-    }
-    let slot = if matches!(record.chunk(4), Some(Token::Long(_))) {
-        8
-    } else {
-        5
-    };
-    double_at(record, slot)
-}
-
-fn invalid_vertex_tolerance(record: &Record) -> bool {
-    evaluated_vertex_tolerance(record).is_some_and(|value| {
-        value != -1.0 && cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none()
-    })
-}
-
-/// Emit reachable vertices with their tolerant tails and ownership records.
 pub(super) fn emit_vertices_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -4241,70 +4244,52 @@ pub(super) fn emit_vertices_dense(
             continue;
         }
         let r = raw.as_ref();
-        out.mark(super::units::Pass::Vertices, r.index);
         let i = view.indices[pos];
         if let Some(pi) = vertex_point_ref(r) {
             if reach.has_index(view, pi, R_POINT) {
                 let vertex_id = <VertexId>::from(id_cache.for_pos(canon, i));
                 out.vertices.push(Vertex {
-                    id: vertex_id.clone(),
-                    point: <PointId>::from(id_cache.for_index(&view.lookup, pi)),
-                    tolerance: evaluated_vertex_tolerance(r).and_then(|value| {
-                        cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM)
-                    }),
+                    tolerance: entity::evaluated_vertex_tolerance(r).and_then(tolerance_length),
+                    ..Vertex::new(
+                        vertex_id.clone(),
+                        <PointId>::from(id_cache.for_index(&view.lookup, pi)),
+                    )
                 });
                 reach.insert(canon, R_EMITTED_ENTITY);
-                if kind == RecordKind::TVertex && !invalid_vertex_tolerance(r) {
-                    if let (Some(Token::Double(first)), Some(Token::Double(second))) =
-                        (view.chunk(pos, r, 6), view.chunk(pos, r, 7))
-                    {
-                        let [Some(first), Some(second)] =
-                            [*first, *second].map(cadmpeg_ir::scalar::FiniteReal::new)
-                        else {
-                            return Err(cadmpeg_core::CodecError::malformed(
-                                "vertex leading tolerance must be finite",
-                            ));
-                        };
-                        if reach.neutral || out.order.is_some() {
-                            continue;
-                        }
-                        out.tolerant_vertex_tails.push(TolerantVertexTail {
-                            source_namespace:
-                                crate::brep::records::identity::NativeRecordNamespace::new(format),
-                            vertex: vertex_id.clone(),
-                            record_index: u32::try_from(r.index).map_err(|_| {
-                                cadmpeg_core::CodecError::malformed(
-                                    "ASM native record index exceeds the u32 range",
-                                )
-                            })?,
-                            leading_tolerances: [first, second],
-                            evaluated_slot: {
-                                let trailing = match view.chunk(pos, r, 9) {
-                                    Some(Token::Long(value)) => Some(*value),
-                                    _ => None,
-                                };
-                                match view.chunk(pos, r, 8) {
-                                    Some(Token::Double(value)) if *value < 0.0 => {
-                                        EvaluatedToleranceSlot::Unset { trailing }
-                                    }
-                                    Some(Token::Double(_)) => {
-                                        EvaluatedToleranceSlot::Evaluated { trailing }
-                                    }
-                                    _ => EvaluatedToleranceSlot::Absent {},
-                                }
-                            },
-                        });
-                    }
-                }
-                if reach.neutral || out.order.is_some() {
+                let leading = entity::vertex_leading_tolerances(kind, r)?;
+                if reach.neutral || reach.unit {
                     continue;
                 }
+                if let Some(leading_tolerances) = leading {
+                    out.tolerant_vertex_tails.push(TolerantVertexTail {
+                        source_namespace:
+                            crate::brep::records::identity::NativeRecordNamespace::new(format),
+                        vertex: vertex_id.clone(),
+                        record_index: entity::native_index(r)?,
+                        leading_tolerances,
+                        evaluated_slot: {
+                            let trailing = match r.chunk(9) {
+                                Some(Token::Long(value)) => Some(*value),
+                                _ => None,
+                            };
+                            match r.chunk(8) {
+                                Some(Token::Double(value)) if *value < 0.0 => {
+                                    EvaluatedToleranceSlot::Unset { trailing }
+                                }
+                                Some(Token::Double(_)) => {
+                                    EvaluatedToleranceSlot::Evaluated { trailing }
+                                }
+                                _ => EvaluatedToleranceSlot::Absent {},
+                            }
+                        },
+                    });
+                }
                 if let (Some(owning_edge), Some(endpoint_index)) = (
-                    view.ref_at(pos, r, 3).filter(|&owner| {
+                    r.ref_at(3).filter(|&owner| {
                         view.pos_of(owner)
                             .is_some_and(|ep| view.kinds[ep].is_edge())
                     }),
-                    match view.chunk(pos, r, 4) {
+                    match r.chunk(4) {
                         Some(Token::Long(0)) => Some(EndpointSlot::Start),
                         Some(Token::Long(1)) => Some(EndpointSlot::End),
                         _ => None,
@@ -4314,11 +4299,7 @@ pub(super) fn emit_vertices_dense(
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
                         vertex: vertex_id,
-                        record_index: u32::try_from(r.index).map_err(|_| {
-                            cadmpeg_core::CodecError::malformed(
-                                "ASM native record index exceeds the u32 range",
-                            )
-                        })?,
+                        record_index: entity::native_index(r)?,
                         owning_edge: <EdgeId>::from(id_cache.for_index(&view.lookup, owning_edge)),
                         endpoint_index,
                     });
@@ -4329,21 +4310,6 @@ pub(super) fn emit_vertices_dense(
     Ok(())
 }
 
-/// Model-space tolerance following a tolerant edge's optional continuity.
-pub(super) fn edge_tolerance(record: &Record) -> Option<f64> {
-    if record.head() != "tedge" {
-        return None;
-    }
-    let slot = if matches!(record.chunk(10), Some(Token::Double(_))) {
-        10
-    } else {
-        11
-    };
-    double_at(record, slot)
-}
-
-/// Emit reachable edges with parameter ranges, tolerant tails, ownership, and
-/// continuity records, folding reversed senses onto the shared carrier.
 pub(super) fn emit_edges_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -4358,41 +4324,21 @@ pub(super) fn emit_edges_dense(
             continue;
         }
         let r = records[pos].as_ref();
-        out.mark(super::units::Pass::Edges, r.index);
         let i = view.indices[pos];
-        let (Some(start), Some(end)) = (view.ref_at(pos, r, 3), view.ref_at(pos, r, 5)) else {
+        let (Some(start), Some(end)) = (r.ref_at(3), r.ref_at(5)) else {
             continue;
         };
         if !reach.has_index(view, start, R_VERTEX) || !reach.has_index(view, end, R_VERTEX) {
             continue;
         }
-        let curve = view
-            .ref_at(pos, r, 8)
-            .filter(|&c| reach.has_index(view, c, R_CURVE));
-        let param_range = match (view.double_at(pos, r, 4), view.double_at(pos, r, 6)) {
-            (Some(a), Some(b)) => {
-                let mut range = [a, b];
-                if let Some((c_pos, curve_record)) = curve
-                    .and_then(|c| view.pos_of(c))
-                    .map(|cp| (cp, records[cp].as_ref()))
-                {
-                    if view.kinds[c_pos] == RecordKind::Ellipse {
-                        range =
-                            canonical_conic_range(range, EPS_EMIT_EMIT_EDGES_E9).unwrap_or(range);
-                    } else if view.kinds[c_pos] == RecordKind::Straight {
-                        let scale = straight_parameter_scale(curve_record);
-                        range = range.map(|parameter| parameter * (scale * LEN_TO_MM));
-                    }
-                }
-                Some(range)
-            }
-            _ => None,
-        };
+        let curve = r.ref_at(8).filter(|&c| reach.has_index(view, c, R_CURVE));
+        let curve_record = curve
+            .and_then(|c| view.pos_of(c))
+            .map(|c_pos| (view.kinds[c_pos], records[c_pos].as_ref()));
+        let param_range = entity::edge_chart_range(r, curve_record);
         let edge_id = EdgeId::from(id_cache.for_pos(canon, i));
-        let record_index = u32::try_from(r.index).map_err(|_| {
-            cadmpeg_core::CodecError::malformed("ASM native record index exceeds the u32 range")
-        })?;
-        if let Some(curve_ref) = view.ref_at(pos, r, 8) {
+        let record_index = entity::native_index(r)?;
+        if let Some(curve_ref) = r.ref_at(8) {
             if curve.is_none() && reach.has_index(view, curve_ref, R_UNDECODED_CARRIER) {
                 if let Some(c_pos) = view.pos_of(curve_ref) {
                     out.undecoded_procedural_curve_edges.push(
@@ -4415,31 +4361,29 @@ pub(super) fn emit_edges_dense(
                 }
             }
         }
-        let curve = curve.map(|c| match view.sense_at(pos, r, 9) {
-            Sense::Reversed => {
-                if let Some(c_pos) = view.pos_of(c) {
-                    if reach.has(c_pos, R_CURVE_REVERSED_USE)
-                        && reach.has(c_pos, R_CURVE_FORWARD_USE)
-                    {
-                        return brep_id!(format, CurveId, "entity", brep_key!(c, ":reversed"));
-                    }
-                }
+        let curve = curve.map(|c| {
+            let both_uses = || {
+                view.pos_of(c).is_some_and(|c_pos| {
+                    reach.has(c_pos, R_CURVE_REVERSED_USE) && reach.has(c_pos, R_CURVE_FORWARD_USE)
+                })
+            };
+            if entity::takes_reversed_copy(r, both_uses) {
+                brep_id!(format, CurveId, "entity", brep_key!(c, ":reversed"))
+            } else {
                 CurveId::from(id_cache.for_index(&view.lookup, c))
             }
-            Sense::Forward => CurveId::from(id_cache.for_index(&view.lookup, c)),
         });
-        let tolerance = edge_tolerance(r)
-            .and_then(|value| cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM));
-        if edge_tolerance(r).is_some() && tolerance.is_none() {
+        let tolerance = entity::edge_tolerance(r).and_then(tolerance_length);
+        if entity::invalid_edge_tolerance(r) {
             count_kind(
                 &mut out.stats.other_record_kinds,
                 super::stats::TEDGE_TOLERANCE_UNRESOLVED,
             );
         }
         let tolerant_tail = if tolerance.is_some() {
-            match (view.chunk(pos, r, 12), view.chunk(pos, r, 13)) {
+            match (r.chunk(12), r.chunk(13)) {
                 (Some(Token::Long(revision)), trailing)
-                    if matches!(view.chunk(pos, r, 11), Some(Token::Double(_))) =>
+                    if matches!(r.chunk(11), Some(Token::Double(_))) =>
                 {
                     Some((
                         *revision,
@@ -4458,17 +4402,19 @@ pub(super) fn emit_edges_dense(
             reach.insert(canon, R_RANGED_EDGE);
         }
         out.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(curve, param_range)
-                .map_err(cadmpeg_core::CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::from(id_cache.for_index(&view.lookup, start)),
                 VertexId::from(id_cache.for_index(&view.lookup, end)),
             )),
             tolerance,
+            ..Edge::new(
+                edge_id.clone(),
+                cadmpeg_ir::topology::EdgeCarrier::new(curve, param_range)
+                    .map_err(cadmpeg_core::CodecError::malformed)?,
+            )
         });
         reach.insert(canon, R_EMITTED_ENTITY);
-        if reach.neutral || out.order.is_some() {
+        if reach.neutral || reach.unit {
             continue;
         }
         if let Some((entity_revision, trailing_field)) = tolerant_tail {
@@ -4486,18 +4432,18 @@ pub(super) fn emit_edges_dense(
             source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(format),
             edge: edge_id.clone(),
             record_index,
-            owner_coedge: view
-                .ref_at(pos, r, 7)
+            owner_coedge: r
+                .ref_at(7)
                 .map(|owner| CoedgeId::from(id_cache.for_index(&view.lookup, owner))),
         });
-        if let Some(Token::Str(continuity)) = view.chunk(pos, r, 10) {
+        if let Some(Token::Str(continuity)) = r.chunk(10) {
             out.edge_continuities.push(EdgeContinuity {
                 source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(
                     format,
                 ),
                 edge: edge_id,
                 record_index,
-                sense: view.sense_at(pos, r, 9),
+                sense: sense_at(r, 9),
                 continuity: continuity.to_owned(),
             });
         }
@@ -4505,8 +4451,6 @@ pub(super) fn emit_edges_dense(
     Ok(())
 }
 
-/// Emit reachable coedges with pcurve links, tolerant parameters, and any
-/// embedded use-curve carrier.
 pub(super) fn emit_coedges_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -4521,10 +4465,7 @@ pub(super) fn emit_coedges_dense(
         id_cache,
         ..
     } = state;
-    let CoedgeDecodeInputs {
-        token_table,
-        save_format_major,
-    } = decode_inputs;
+    let token_table = decode_inputs.token_table;
     let Carriers {
         pcurve_parameter_ranges,
         ..
@@ -4539,14 +4480,10 @@ pub(super) fn emit_coedges_dense(
             continue;
         }
         let r = raw.as_ref();
-        out.mark(super::units::Pass::Coedges, r.index);
         let i = view.indices[pos];
-        let (Some(next), Some(prev), Some(edge), Some(owner)) = (
-            view.ref_at(pos, r, 3),
-            view.ref_at(pos, r, 4),
-            view.ref_at(pos, r, 6),
-            view.ref_at(pos, r, 8),
-        ) else {
+        let (Some(next), Some(prev), Some(edge), Some(owner)) =
+            (r.ref_at(3), r.ref_at(4), r.ref_at(6), r.ref_at(8))
+        else {
             continue;
         };
         if !reach.has_index(view, next, R_COEDGE)
@@ -4556,162 +4493,72 @@ pub(super) fn emit_coedges_dense(
         {
             continue;
         }
-        let partner = view
-            .ref_at(pos, r, 5)
-            .filter(|&p| reach.has_index(view, p, R_COEDGE));
-        let tolerant = if kind == RecordKind::TCoedge {
-            let parameter_start = tolerant_coedge_parameter_start(r);
-            match (
-                view.chunk(pos, r, parameter_start),
-                view.chunk(pos, r, parameter_start + 1),
-            ) {
-                (Some(Token::Double(start)), Some(Token::Double(end))) => {
-                    let parameter_range = cadmpeg_ir::units::FiniteVector::new([*start, *end])
-                        .ok_or_else(|| {
-                            cadmpeg_core::CodecError::malformed(format_args!(
-                                "tolerant coedge parameter interval must be finite"
-                            ))
-                        })?;
-                    let extension = match save_format_major {
-                        Some(218..=224) => tolerant_coedge_extension(
-                            r,
-                            parameter_start + 2,
-                            ExtensionTail::RecordEnd,
-                        ),
-                        Some(major) if major > 224 => tolerant_coedge_extension(
-                            r,
-                            parameter_start + 2,
-                            ExtensionTail::LongZero,
-                        ),
-                        Some(214 | 216..=217) => match view.chunk(pos, r, parameter_start + 2) {
-                            Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
-                                target: (*target >= 0).then_some(*target),
-                            }),
-                            None => Some(TolerantCoedgeExtension::None {}),
-                            Some(_) => None,
-                        },
-                        Some(213 | 215) => {
-                            count_kind(
-                                &mut out.stats.other_record_kinds,
-                                super::stats::TCOEDGE_EXTENSION_UNSETTLED,
-                            );
-                            Some(TolerantCoedgeExtension::None {})
-                        }
-                        Some(_) => Some(TolerantCoedgeExtension::None {}),
-                        None => None,
-                    };
-                    // A record whose extension fields are not read keeps its
-                    // parsed interval and reports the unread tail.
-                    let row = match extension {
-                        Some(extension) => (parameter_range, extension),
-                        None => {
-                            count_kind(
-                                &mut out.stats.other_record_kinds,
-                                super::stats::TCOEDGE_EXTENSION_TAIL_UNREAD,
-                            );
-                            (parameter_range, TolerantCoedgeExtension::None {})
-                        }
-                    };
-                    Some(row)
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let use_curve = match tolerant.as_ref() {
-            Some((
-                range,
-                TolerantCoedgeExtension::EmbeddedCurve {
-                    curve_reversed,
-                    parameter_range,
-                    ..
-                },
-            )) => {
-                match cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(
-                    parameter_range.unwrap_or(*range),
-                ) {
-                    Ok(parameter_range) => {
-                        match nurbs::core::curve_cache_resolving_refs(&r.tokens, token_table) {
-                            Some(mut curve) => {
-                                if *curve_reversed {
-                                    curve.reverse_parameterization();
-                                }
-                                let parameter_range = clamp_to_knot_domain(parameter_range, &curve);
-                                let curve_id =
-                                    brep_id!(format, CurveId, "tolerant-coedge-curve", i);
-                                out.curves.push(Curve {
-                                    parameter_range: None,
-                                    id: curve_id.clone(),
-                                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                                        curve,
-                                    )),
-                                    source_object: None,
-                                });
-                                Some(cadmpeg_ir::topology::CoedgeUseCurve {
-                                    curve: curve_id,
-                                    parameter_range,
-                                })
-                            }
-                            None => None,
-                        }
-                    }
-                    Err(_) => {
-                        count_kind(
-                            &mut out.stats.other_record_kinds,
-                            super::stats::INVALID_USE_CURVE_INTERVAL,
-                        );
-                        None
-                    }
-                }
-            }
-            _ => None,
-        };
+        let partner = r.ref_at(5).filter(|&p| reach.has_index(view, p, R_COEDGE));
+        let tolerant = entity::TolerantUse::read(
+            decode_inputs,
+            &entity::TableGraph {
+                records,
+                view,
+                reach,
+            },
+            kind,
+            r,
+            &mut out.stats,
+        )?;
+        let use_curve = tolerant
+            .as_ref()
+            .and_then(|tolerant| {
+                tolerant.embedded_curve(r, token_table, &mut out.stats, || {
+                    brep_id!(format, CurveId, "tolerant-coedge-curve", i)
+                })
+            })
+            .map(|(curve, used)| {
+                out.curves.push(curve);
+                used
+            });
         let coedge_id = <CoedgeId>::from(id_cache.for_pos(canon, i));
         out.coedges.push(Coedge {
-            id: coedge_id.clone(),
-            owner_loop: <LoopId>::from(id_cache.for_index(&view.lookup, owner)),
-            edge: <EdgeId>::from(id_cache.for_index(&view.lookup, edge)),
-            radial_next: match partner {
-                Some(p) => <CoedgeId>::from(id_cache.for_index(&view.lookup, p)),
-                None => coedge_id.clone(),
-            },
-            sense: view.sense_at(pos, r, 7),
             pcurves: coedge_pcurve_ref(r)
                 .filter(|&p| reach.has_index(view, p, R_PCURVE))
                 .map(|p| {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::topology::PcurveUse {
-                        pcurve: <PcurveId>::from(id_cache.for_index(&view.lookup, p)),
-                        isoparametric: None,
-                        parameter_range: (pcurve_parameter_ranges
+                    entity::pcurve_use(
+                        PcurveId::from(id_cache.for_index(&view.lookup, p)),
+                        pcurve_parameter_ranges
                             .get(&super::CoedgeRecordIndex(i))
-                            .copied())
-                        .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
-                        .transpose()
-                        .map_err(cadmpeg_core::CodecError::malformed)?,
-                    })
+                            .copied(),
+                    )
                 })
                 .transpose()?
                 .into_iter()
                 .collect::<Vec<_>>(),
             use_curve,
+            ..Coedge::new(
+                coedge_id.clone(),
+                <LoopId>::from(id_cache.for_index(&view.lookup, owner)),
+                <EdgeId>::from(id_cache.for_index(&view.lookup, edge)),
+                match partner {
+                    Some(p) => <CoedgeId>::from(id_cache.for_index(&view.lookup, p)),
+                    None => coedge_id.clone(),
+                },
+                sense_at(r, 7),
+            )
         });
         reach.insert(canon, R_EMITTED_ENTITY);
-        if reach.neutral || out.order.is_some() {
+        if reach.neutral || reach.unit {
             continue;
         }
-        if let Some((parameter_range, extension)) = tolerant {
+        if let Some(entity::TolerantUse {
+            parameter_range,
+            extension,
+        }) = tolerant
+        {
             out.tolerant_coedge_parameters
                 .push(TolerantCoedgeParameters {
                     source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(
                         format,
                     ),
                     coedge: coedge_id,
-                    record_index: u32::try_from(r.index).map_err(|_| {
-                        cadmpeg_core::CodecError::malformed(
-                            "ASM native record index exceeds the u32 range",
-                        )
-                    })?,
+                    record_index: entity::native_index(r)?,
                     parameter_range,
                     extension,
                 });
@@ -4720,7 +4567,6 @@ pub(super) fn emit_coedges_dense(
     Ok(())
 }
 
-/// Emit reachable loops with their coedge rings filtered to kept coedges.
 pub(super) fn emit_loops_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -4732,17 +4578,42 @@ pub(super) fn emit_loops_dense(
         visited,
         id_cache,
     } = state;
-    for (pos, raw) in records.iter().enumerate() {
-        if view.kinds[pos] != RecordKind::Loop {
-            continue;
+    let mut loop_positions = Vec::new();
+    if view.is_sorted_by_index {
+        for &face_pos in &view.faces {
+            if !reach.has(face_pos, R_FACE) {
+                continue;
+            }
+            let face = records[face_pos].as_ref();
+            let face_index = view.indices[face_pos];
+            visited.next_epoch();
+            super::topology::sibling_chain_dense(
+                face.ref_at(4),
+                |kind| kind == RecordKind::Loop,
+                |_, lp| lp.ref_at(5) == Some(face_index),
+                records,
+                view,
+                visited,
+                |lp_pos, _| {
+                    if reach.has(lp_pos, R_LOOP) {
+                        loop_positions.push(lp_pos);
+                    }
+                },
+            );
         }
+        loop_positions.sort_unstable();
+        loop_positions.dedup();
+    } else {
+        for pos in 0..records.len() {
+            if view.kinds[pos] == RecordKind::Loop && reach.has(view.canon_pos(pos), R_LOOP) {
+                loop_positions.push(pos);
+            }
+        }
+    }
+    for pos in loop_positions {
+        let r = records[pos].as_ref();
         let canon = view.canon_pos(pos);
-        if !reach.has(canon, R_LOOP) {
-            continue;
-        }
-        let r = raw.as_ref();
-        out.mark(super::units::Pass::Loops, r.index);
-        let Some(owner) = view.ref_at(pos, r, 5) else {
+        let Some(owner) = r.ref_at(5) else {
             continue;
         };
         let coedges = ring_coedges_dense(pos, r, records, view, reach, visited, id_cache);
@@ -4758,8 +4629,6 @@ pub(super) fn emit_loops_dense(
     }
 }
 
-/// Emit reachable faces, folding surface reversal into the normalized sense and
-/// recording native sidedness.
 pub(super) fn emit_faces_dense(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
@@ -4781,24 +4650,18 @@ pub(super) fn emit_faces_dense(
             continue;
         }
         let r = records[pos].as_ref();
-        out.mark(super::units::Pass::FaceRows, r.index);
         let i = view.indices[pos];
-        let (Some(surface), Some(owner)) = (view.ref_at(pos, r, 7), view.ref_at(pos, r, 5)) else {
+        let (Some(surface), Some(owner)) = (r.ref_at(7), r.ref_at(5)) else {
             continue;
         };
         let loops = loop_chain_dense(pos, r, records, view, reach, visited, id_cache);
-        let native_sense = view.sense_at(pos, r, 8);
-        let mut sense = native_sense;
         let surf_pos = view.pos_of(surface);
-        let carrier_flipped = surf_pos.is_some_and(|sp| {
-            view.kinds[sp] == RecordKind::Spline && record_reversed(records[sp].as_ref())
-        }) ^ surf_pos.is_some_and(|sp| reach.has(sp, R_INWARD_NORMAL));
-        if carrier_flipped {
-            sense = sense.reversed();
-        }
-        let record_index = u32::try_from(r.index).map_err(|_| {
-            cadmpeg_core::CodecError::malformed("ASM native record index exceeds the u32 range")
-        })?;
+        let sense = entity::FaceSense::read(
+            r,
+            surf_pos.map(|sp| (view.kinds[sp], records[sp].as_ref())),
+            surf_pos.is_some_and(|sp| reach.has(sp, R_INWARD_NORMAL)),
+        );
+        let record_index = entity::native_index(r)?;
         let surface_id = <SurfaceId>::from(id_cache.for_index(&view.lookup, surface));
         let carrier = if loops.is_empty() {
             surf_pos
@@ -4820,27 +4683,27 @@ pub(super) fn emit_faces_dense(
                 surface_kind,
             });
         }
-        let color = attribute_chain_color_carrier(r, records.len(), |idx| {
-            view.pos_of(idx).map(|p| records[p].as_ref())
-        })
-        .map(|(_, decoded)| decoded.color);
+        let color =
+            attribute_chain_color_carrier(r, |idx| view.pos_of(idx).map(|p| records[p].as_ref()))
+                .map(|(_, decoded)| decoded.color);
         let name = retained_attribute_name_dense(ctx, r, records, view)?;
         let shell_index = subshell_shells.get(&owner).copied().unwrap_or(owner);
         out.faces.push(Face {
-            id: face_id.clone(),
-            shell: ShellId::from(id_cache.for_index(&view.lookup, shell_index)),
-            surface: surface_id,
-            sense,
-            loops,
             name,
             color,
-            tolerance: None,
+            ..Face::new(
+                face_id.clone(),
+                ShellId::from(id_cache.for_index(&view.lookup, shell_index)),
+                surface_id,
+                sense.on_carrier(),
+                loops,
+            )
         });
         reach.insert(canon, R_EMITTED_ENTITY);
-        if out.order.is_some() {
+        if reach.unit {
             continue;
         }
-        let containment = match (view.chunk(pos, r, 9), view.chunk(pos, r, 10)) {
+        let containment = match (r.chunk(9), r.chunk(10)) {
             (Some(Token::True), Some(Token::True)) => Some(FaceContainment::In),
             (Some(Token::True), Some(Token::False)) => Some(FaceContainment::Out),
             _ => None,
@@ -4852,15 +4715,15 @@ pub(super) fn emit_faces_dense(
                 ),
                 face: face_id.clone(),
                 record_index,
-                native_sense,
-                carrier_flipped,
+                native_sense: sense.native,
+                carrier_flipped: sense.carrier_flipped,
                 containment,
             });
         }
         if reach.neutral {
             continue;
         }
-        if let Some(Token::Long(key)) = view.chunk(pos, r, 1) {
+        if let Some(Token::Long(key)) = r.chunk(1) {
             out.face_native_keys.push(FaceNativeKey {
                 source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(
                     format,
@@ -4955,12 +4818,18 @@ pub(super) fn emit_containers_dense(
 
     for &pos in &state.view.shells {
         let r = records[pos].as_ref();
-        out.mark(super::units::Pass::Shells, r.index);
         let canon = state.view.canon_pos(pos);
         let i = state.view.indices[pos];
-        let Some(owner) = state.view.ref_at(pos, r, 7) else {
+        let Some(owner) = r.ref_at(7) else {
             if let Some(bytes) = shell_bytes {
-                retain_record_dense(ctx, out, r, canon, state.reach, bytes, format)?;
+                retain_record_dense(
+                    ctx,
+                    out,
+                    (r, canon, Some(super::loss::RetainedKind::Shell)),
+                    state.reach,
+                    bytes,
+                    format,
+                )?;
             }
             continue;
         };
@@ -4979,7 +4848,14 @@ pub(super) fn emit_containers_dense(
             .collect::<Vec<_>>();
         if faces.is_empty() && wire_edges.is_empty() && free_vertices.is_empty() {
             if let Some(bytes) = shell_bytes {
-                retain_record_dense(ctx, out, r, canon, state.reach, bytes, format)?;
+                retain_record_dense(
+                    ctx,
+                    out,
+                    (r, canon, Some(super::loss::RetainedKind::Shell)),
+                    state.reach,
+                    bytes,
+                    format,
+                )?;
             }
             continue;
         }
@@ -5003,12 +4879,11 @@ pub(super) fn emit_containers_dense(
     } = state;
     for &pos in &view.containers {
         let r = records[pos].as_ref();
-        out.mark(super::units::Pass::Containers, r.index);
         let canon = view.canon_pos(pos);
         let i = view.indices[pos];
         match view.kinds[pos] {
             RecordKind::RegionOrLump => {
-                let Some(owner) = view.ref_at(pos, r, 5) else {
+                let Some(owner) = r.ref_at(5) else {
                     continue;
                 };
                 let shells = shell_chain_dense(pos, r, records, view, reach, visited, id_cache);
@@ -5028,16 +4903,12 @@ pub(super) fn emit_containers_dense(
                     region_chain_dense(pos, r, records, view, visited, id_cache),
                 );
                 let body_id = <BodyId>::from(id_cache.for_pos(canon, i));
-                if let Some(Token::Long(key)) = view.chunk(pos, r, 1) {
+                if let Some(Token::Long(key)) = r.chunk(1) {
                     out.body_native_keys.push(BodyNativeKey {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
                         body: body_id.clone(),
-                        record_index: u32::try_from(r.index).map_err(|_| {
-                            cadmpeg_core::CodecError::malformed(
-                                "ASM native record index exceeds the u32 range",
-                            )
-                        })?,
+                        record_index: entity::native_index(r)?,
                         body_ordinal: u32::try_from(out.body_native_keys.len()).map_err(|_| {
                             cadmpeg_core::CodecError::malformed(
                                 "ASM native record index exceeds the u32 range",
@@ -5050,15 +4921,14 @@ pub(super) fn emit_containers_dense(
                         asm_body_key: u64::try_from(*key).ok(),
                     });
                 }
-                let transform_pos = view
-                    .ref_at(pos, r, 5)
-                    .and_then(|reference| view.pos_of(reference));
-                if let Some(t_pos) = transform_pos {
+                let transform_pos = r.ref_at(5).and_then(|reference| view.pos_of(reference));
+                let transform_record = transform_pos.map(|tp| records[tp].as_ref());
+                let decoded_transform = transform_record.and_then(decode_transform);
+                if let Some(t_pos) = transform_pos.filter(|_| decoded_transform.is_some()) {
                     reach.insert(t_pos, R_KEPT_TRANSFORM);
                 }
-                let transform_record = transform_pos.map(|tp| records[tp].as_ref());
-                if let Some(transform) =
-                    transform_record.filter(|_| !reach.neutral && out.order.is_none())
+                if let Some(transform) = transform_record
+                    .filter(|_| decoded_transform.is_some() && !reach.neutral && !reach.unit)
                 {
                     let mut flags = transform.tokens.iter().filter_map(|token| match token {
                         Token::True => Some(true),
@@ -5072,30 +4942,23 @@ pub(super) fn emit_containers_dense(
                             source_namespace:
                                 crate::brep::records::identity::NativeRecordNamespace::new(format),
                             body: body_id.clone(),
-                            record_index: u32::try_from(transform.index).map_err(|_| {
-                                cadmpeg_core::CodecError::malformed(
-                                    "ASM native record index exceeds the u32 range",
-                                )
-                            })?,
+                            record_index: entity::native_index(transform)?,
                             rotation,
                             reflection,
                             shear,
                         });
                     }
                 }
-                let color = attribute_chain_color_carrier(r, records.len(), |idx| {
+                let color = attribute_chain_color_carrier(r, |idx| {
                     view.pos_of(idx).map(|p| records[p].as_ref())
                 })
                 .map(|(_, decoded)| decoded.color);
                 let name = retained_attribute_name_dense(ctx, r, records, view)?;
                 out.bodies.push(Body {
-                    id: body_id,
-                    kind: cadmpeg_ir::topology::BodyKind::Solid,
-                    transform: transform_record.and_then(decode_transform),
+                    transform: decoded_transform,
                     name,
                     color,
-                    visible: None,
-                    unstated: None,
+                    ..Body::new(body_id, cadmpeg_ir::topology::BodyKind::Solid)
                 });
                 reach.insert(canon, R_EMITTED_BODY | R_EMITTED_ENTITY);
             }
@@ -5103,21 +4966,13 @@ pub(super) fn emit_containers_dense(
         }
     }
     for &edge in saved_free_edges {
-        let record = usize::try_from(edge)
-            .map_err(|_| cadmpeg_core::CodecError::malformed("ASM saved edge index is negative"))?;
-        out.mark(super::units::Pass::SavedEdges, record);
         let body_id = BodyId::compose(&format.brep_namespace(&SAVED_EDGE_BODY_ORIGIN), edge);
         let region_id = brep_id!(format, RegionId, "saved-edge-region", edge);
         let shell_id = brep_id!(format, ShellId, "saved-edge-shell", edge);
-        out.bodies.push(Body {
-            id: body_id.clone(),
-            kind: cadmpeg_ir::topology::BodyKind::Wire,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        out.bodies.push(Body::new(
+            body_id.clone(),
+            cadmpeg_ir::topology::BodyKind::Wire,
+        ));
         out.regions.push(Region::new(
             region_id.clone(),
             body_id,
@@ -5142,6 +4997,9 @@ enum AttrHostKind {
     Coedge,
     Edge,
     Vertex,
+    Surface,
+    Curve,
+    Point,
 }
 
 fn build_attr_target(
@@ -5180,12 +5038,198 @@ fn build_attr_target(
         AttrHostKind::Vertex => Some(AttributeTarget::Vertex(<VertexId>::from(
             id_cache.for_pos(canon_pos, index),
         ))),
+        AttrHostKind::Surface => Some(AttributeTarget::Surface(SurfaceId::from(
+            id_cache.for_pos(canon_pos, index),
+        ))),
+        AttrHostKind::Curve => Some(AttributeTarget::Curve(CurveId::from(
+            id_cache.for_pos(canon_pos, index),
+        ))),
+        AttrHostKind::Point => Some(AttributeTarget::Point(PointId::from(
+            id_cache.for_pos(canon_pos, index),
+        ))),
     }
 }
 
-/// Emit the attributes of the emitted entities, and those whose owner chain
-/// reaches an emitted entity. An attribute holding a NaN or infinite number
-/// refuses the stream.
+fn token_int(token: &Token) -> Option<i64> {
+    match token {
+        Token::Char(value) => Some(i64::from(*value)),
+        Token::Short(value) => Some(i64::from(*value)),
+        Token::Long(value) | Token::Enum(value) | Token::Int64(value) => Some(*value),
+        _ => None,
+    }
+}
+
+fn body_collection_refs<'a>(tokens: &'a [&'a Token]) -> Option<&'a [&'a Token]> {
+    if !matches!(tokens.first(), Some(Token::Ref(-1))) {
+        return None;
+    }
+    // Save format < 700 stores `[attr, flag, count, body_refs...]`;
+    // save format >= 700 adds the entity-id integer before `flag`.
+    for header_len in [3_usize, 4_usize] {
+        let header = tokens.get(1..header_len)?;
+        if !header.iter().all(|token| token_int(token).is_some()) {
+            continue;
+        }
+        let Some(count) = header.last().copied().and_then(token_int) else {
+            continue;
+        };
+        let rest = &tokens[header_len..];
+        if usize::try_from(count).ok() == Some(rest.len())
+            && rest.iter().all(|token| matches!(token, Token::Ref(_)))
+        {
+            return Some(rest);
+        }
+    }
+    None
+}
+
+fn valid_body_collection(record: &Record, view: &RecordTableView, reach: &ReachableBits) -> bool {
+    if record.name != "bdycol-kcp" {
+        return false;
+    }
+    let chunks: Vec<&Token> = record.chunks().collect();
+    let Some(body_refs) = body_collection_refs(&chunks) else {
+        return false;
+    };
+    body_refs.iter().all(|token| {
+        let Token::Ref(body_idx) = **token else {
+            return false;
+        };
+        view.pos_of(body_idx).is_some_and(|pos| {
+            view.kinds[pos] == RecordKind::Body && reach.has(view.canon_pos(pos), R_EMITTED_BODY)
+        })
+    })
+}
+
+fn emit_body_collection_attributes_dense(
+    out: &mut AsmBrep,
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    reach: &mut ReachableBits,
+    id_cache: &mut IdCache,
+    format: IdFormat,
+) -> Result<(), cadmpeg_core::CodecError> {
+    for (pos, raw) in records.iter().enumerate() {
+        let canon = view.canon_pos(pos);
+        if reach.has(canon, R_EMITTED_ATTR) {
+            continue;
+        }
+        let record = raw.as_ref();
+        if !valid_body_collection(record, view, reach) {
+            continue;
+        }
+        let id = brep_id!(format, AttributeId, "attribute", record.index);
+        out.attributes.push(scoped_source_attribute(
+            record,
+            id,
+            AttributeTarget::Document,
+            |index| id_cache.for_raw_index(index).as_str().to_owned(),
+        )?);
+        reach.insert(canon, R_EMITTED_ATTR);
+    }
+    Ok(())
+}
+
+fn scalar_eye_refinement_value(token: &Token) -> bool {
+    match token {
+        Token::Float(value) => value.is_finite(),
+        Token::Double(value) => value.is_finite(),
+        Token::True | Token::False | Token::Str(_) => true,
+        _ => token_int(token).is_some(),
+    }
+}
+
+fn consume_eye_refinement_string<'a>(
+    tokens: &'a [&'a Token],
+) -> Option<(&'a str, &'a [&'a Token])> {
+    match tokens {
+        [Token::Str(name), rest @ ..] => Some((name.as_str(), rest)),
+        // Pre-700 text streams omit the `@` prefix on counted strings, so the
+        // lexer emits `(integer length, identifier)` pairs (where the length
+        // may include trailing whitespace absorbed before the next field).
+        [len_tok, Token::Ident(name), rest @ ..] => {
+            let len = token_int(len_tok).and_then(|value| usize::try_from(value).ok())?;
+            (len >= name.as_str().len()).then_some((name.as_str(), rest))
+        }
+        _ => None,
+    }
+}
+
+fn valid_eye_refinement(record: &Record) -> bool {
+    if record.name != "eye_refinement" {
+        return false;
+    }
+    // Use `record.tokens` directly because `record.chunks()` strips
+    // `Token::Ident`, which pre-700 text streams emit for unprefixed counted
+    // string keys and the `end_fields` sentinel.
+    let tokens: Vec<&Token> = record.tokens.iter().collect();
+    let Some((Token::Ref(-1), mut rest)) = tokens.split_first() else {
+        return false;
+    };
+    while let Some((key, after_key)) = consume_eye_refinement_string(rest) {
+        if key == "end_fields" {
+            return after_key.is_empty();
+        }
+        let Some((value, after_value)) = after_key.split_first() else {
+            return false;
+        };
+        if !scalar_eye_refinement_value(value) {
+            return false;
+        }
+        rest = after_value;
+    }
+    false
+}
+
+fn emit_referenced_eye_refinements_dense(
+    out: &mut AsmBrep,
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    reach: &mut ReachableBits,
+    id_cache: &mut IdCache,
+    format: IdFormat,
+) -> Result<(), cadmpeg_core::CodecError> {
+    for &pos in &view.attribs {
+        let canon = view.canon_pos(pos);
+        if !reach.has(canon, R_EMITTED_ATTR) {
+            continue;
+        }
+        let record = records[pos].as_ref();
+        if record.name != "ref_vt-eye-attrib" {
+            continue;
+        }
+        let Some(base) = crate::sab::AttributeBase::of(record) else {
+            continue;
+        };
+        if base == crate::sab::AttributeBase::Compact {
+            continue;
+        }
+        let Some(target_idx) = record.ref_at(base.payload_chunk()) else {
+            continue;
+        };
+        let Some(target_pos) = view.pos_of(target_idx) else {
+            continue;
+        };
+        let target_canon = view.canon_pos(target_pos);
+        if reach.has(target_canon, R_EMITTED_ATTR) {
+            continue;
+        }
+        let target_record = records[target_pos].as_ref();
+        if !valid_eye_refinement(target_record) {
+            continue;
+        }
+        let id = brep_id!(format, AttributeId, "attribute", target_record.index);
+        out.attributes.push(scoped_source_attribute_all_tokens(
+            target_record,
+            id,
+            AttributeTarget::Document,
+            |index| id_cache.for_raw_index(index).as_str().to_owned(),
+        )?);
+        reach.insert(target_canon, R_EMITTED_ATTR);
+    }
+    Ok(())
+}
+
 pub(super) fn emit_attributes_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -5202,35 +5246,60 @@ pub(super) fn emit_attributes_dense(
         Vec::new()
     };
 
-    let face_edge_only = out.order.is_some();
+    let face_edge_only = reach.unit;
     for pos in 0..records.len() {
         let canon = view.canon_pos(pos);
+        let bits = reach.bits(canon);
         let host = match view.kinds[pos] {
-            RecordKind::Body if !face_edge_only && reach.has(canon, R_EMITTED_BODY) => {
+            RecordKind::Body if !face_edge_only && (bits & R_EMITTED_BODY) != 0 => {
                 Some(AttrHostKind::Body)
             }
-            RecordKind::Shell if !face_edge_only && reach.has(canon, R_EMITTED_SHELL) => {
+            RecordKind::Shell if !face_edge_only && (bits & R_EMITTED_SHELL) != 0 => {
                 Some(AttrHostKind::Shell)
             }
             RecordKind::RegionOrLump if !face_edge_only && region_body_pos.contains_key(&canon) => {
                 Some(AttrHostKind::RegionBody)
             }
-            RecordKind::Face if reach.has(canon, R_FACE) => Some(AttrHostKind::Face),
-            RecordKind::Loop if !face_edge_only && reach.has(canon, R_LOOP) => {
-                Some(AttrHostKind::Loop)
-            }
+            RecordKind::Face if (bits & R_FACE) != 0 => Some(AttrHostKind::Face),
+            RecordKind::Loop if !face_edge_only && (bits & R_LOOP) != 0 => Some(AttrHostKind::Loop),
             RecordKind::Coedge | RecordKind::TCoedge
-                if !face_edge_only && reach.has(canon, R_COEDGE) =>
+                if !face_edge_only && (bits & R_COEDGE) != 0 =>
             {
                 Some(AttrHostKind::Coedge)
             }
-            RecordKind::Edge | RecordKind::TEdge if reach.has(canon, R_EDGE) => {
+            RecordKind::Edge | RecordKind::TEdge if (bits & R_EDGE) != 0 => {
                 Some(AttrHostKind::Edge)
             }
             RecordKind::Vertex | RecordKind::TVertex
-                if !face_edge_only && reach.has(canon, R_VERTEX) =>
+                if !face_edge_only && (bits & R_VERTEX) != 0 =>
             {
                 Some(AttrHostKind::Vertex)
+            }
+            RecordKind::Plane
+            | RecordKind::Cone
+            | RecordKind::Sphere
+            | RecordKind::Torus
+            | RecordKind::MeshSurface
+            | RecordKind::Spline
+                if !face_edge_only
+                    && (bits & R_EMITTED_ENTITY) != 0
+                    && (bits & (R_SURFACE | R_UNKNOWN_SURFACE)) != 0 =>
+            {
+                Some(AttrHostKind::Surface)
+            }
+            RecordKind::Straight
+            | RecordKind::Ellipse
+            | RecordKind::DegenerateCurve
+            | RecordKind::Spline
+            | RecordKind::Intcurve
+                if !face_edge_only && (bits & R_EMITTED_ENTITY) != 0 && (bits & R_CURVE) != 0 =>
+            {
+                Some(AttrHostKind::Curve)
+            }
+            RecordKind::Point
+                if !face_edge_only && (bits & R_EMITTED_ENTITY) != 0 && (bits & R_POINT) != 0 =>
+            {
+                Some(AttrHostKind::Point)
             }
             _ => None,
         };
@@ -5238,11 +5307,10 @@ pub(super) fn emit_attributes_dense(
             continue;
         };
         let record = records[pos].as_ref();
-        out.mark(super::units::Pass::Attributes, record.index);
         if has_attribs {
             host_kinds[canon] = Some(host_kind);
         }
-        let Some(first) = view.ref_at(pos, record, 0) else {
+        let Some(first) = record.ref_at(0) else {
             continue;
         };
         let Some(target) = build_attr_target(
@@ -5269,6 +5337,10 @@ pub(super) fn emit_attributes_dense(
         )?;
     }
 
+    if !face_edge_only {
+        emit_body_collection_attributes_dense(out, records, view, reach, id_cache, format)?;
+    }
+
     if !has_attribs {
         return Ok(());
     }
@@ -5280,7 +5352,6 @@ pub(super) fn emit_attributes_dense(
             continue;
         }
         let record = records[pos].as_ref();
-        out.mark(super::units::Pass::InheritedAttributes, record.index);
         let Some(owner) = attribute_owner(record) else {
             continue;
         };
@@ -5288,21 +5359,10 @@ pub(super) fn emit_attributes_dense(
             let Some(pos) = view.pos_of(owner) else {
                 return ControlFlow::Break(None);
             };
-            if let Some(kind) = host_kinds[pos] {
-                return ControlFlow::Break(build_attr_target(
-                    kind,
-                    pos,
-                    owner,
-                    region_body_pos,
-                    view,
-                    id_cache,
-                ));
-            }
-            if view.flags[pos] & FLAG_ENDS_WITH_ATTRIB == 0 {
-                return ControlFlow::Break(None);
-            }
-            attribute_owner(records[pos].as_ref())
-                .map_or(ControlFlow::Break(None), ControlFlow::Continue)
+            let host = host_kinds[pos].and_then(|kind| {
+                build_attr_target(kind, pos, owner, region_body_pos, view, id_cache)
+            });
+            host_or_parent(host, Some(records[pos].as_ref()))
         });
         if let Some(target) = target {
             reach.insert(canon, R_EMITTED_ATTR);
@@ -5310,27 +5370,27 @@ pub(super) fn emit_attributes_dense(
                 .push(source_attribute(record, target, id_cache, format)?);
         }
     }
+    if !face_edge_only {
+        emit_referenced_eye_refinements_dense(out, records, view, reach, id_cache, format)?;
+    }
     Ok(())
 }
 
 fn retain_record_dense(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
-    r: &Record,
-    canon_pos: usize,
+    (r, canon_pos, retained_kind): (&Record, usize, Option<super::loss::RetainedKind>),
     reach: &mut ReachableBits,
     bytes: &[u8],
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let retained = r.bytes_in(bytes)?;
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(retained.len()),
-        "retain ASM unknown record",
-    )?;
-    let retained = retained.to_vec();
-
+    let retained = ctx.retained_copy(r.bytes_in(bytes)?, "retain ASM unknown record")?;
+    let id = unknown_record_id(r, format)?;
+    if let Some(kind) = retained_kind {
+        out.retained_kinds.insert(id.clone(), kind);
+    }
     out.unknowns.push(UnknownRecord::retained(
-        unknown_record_id(r, format)?,
+        id,
         cadmpeg_core::decode::u64_from_index(r.offset),
         retained,
         Vec::new(),
@@ -5339,8 +5399,6 @@ fn retain_record_dense(
     Ok(())
 }
 
-/// Preserve undecoded carriers and opaque cached procedural surfaces referenced
-/// by real topology as passthrough unknown records.
 pub(super) fn emit_passthrough_unknowns_dense(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
@@ -5352,36 +5410,51 @@ pub(super) fn emit_passthrough_unknowns_dense(
 ) -> Result<(), cadmpeg_core::CodecError> {
     for (pos, raw) in records.iter().enumerate() {
         let r = raw.as_ref();
-        out.mark(super::units::Pass::Unknowns, r.index);
         let canon = view.canon_pos(pos);
         let i = view.indices[pos];
-        let keep = reach.has(canon, R_UNDECODED_CARRIER)
-            || reach.cached_unknown_procedural_surfaces.contains_key(&i)
-            || (view.kinds[pos] == RecordKind::TVertex && invalid_vertex_tolerance(r))
-            || (view.kinds[pos] == RecordKind::TEdge
-                && edge_tolerance(r).is_some_and(|value| {
-                    cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none()
-                }))
-            || (view.flags[pos] & FLAG_EMPTY_HEAD) != 0;
+        let retained_kind =
+            if view.kinds[pos] == RecordKind::TVertex && entity::invalid_vertex_tolerance(r) {
+                Some(super::loss::RetainedKind::Vertex)
+            } else if view.kinds[pos] == RecordKind::TEdge && entity::invalid_edge_tolerance(r) {
+                Some(super::loss::RetainedKind::Edge)
+            } else if (view.flags[pos] & FLAG_EMPTY_HEAD) != 0 {
+                Some(super::loss::RetainedKind::Unnamed)
+            } else {
+                None
+            };
+        let keep = retained_kind.is_some()
+            || reach.has(canon, R_UNDECODED_CARRIER)
+            || reach.cached_unknown_procedural_surfaces.contains_key(&i);
         if keep {
-            retain_record_dense(ctx, out, r, canon, reach, bytes, format)?;
+            retain_record_dense(ctx, out, (r, canon, retained_kind), reach, bytes, format)?;
         }
     }
     Ok(())
 }
 
-/// Count record kinds that were neither emitted nor preserved.
 pub(super) fn count_other_records_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
     reach: &ReachableBits,
 ) {
-    const TRANSFERRED_OR_UNDECODED: u32 = R_SURFACE
+    const TRANSFERRED_OR_UNDECODED: u32 = R_FACE
+        | R_LOOP
+        | R_COEDGE
+        | super::dense::R_COEDGE_OWNER_MISMATCH
+        | super::dense::R_CONSUMED_TOPOLOGY
+        | R_EDGE
+        | R_VERTEX
+        | R_POINT
+        | R_SURFACE
         | R_CURVE
         | R_PCURVE
         | R_KEPT_TRANSFORM
+        | R_EMITTED_ENTITY
+        | R_EMITTED_SHELL
+        | R_EMITTED_BODY
         | R_EMITTED_ATTR
+        | R_EMITTED_UNKNOWN
         | R_PCURVE_INTCURVE
         | R_UNDECODED_CARRIER;
     for (pos, raw) in records.iter().enumerate() {
@@ -5389,14 +5462,13 @@ pub(super) fn count_other_records_dense(
         if (reach.bits(canon) & TRANSFERRED_OR_UNDECODED) != 0 {
             continue;
         }
-        if view.kinds[pos].is_known_head() || (view.flags[pos] & FLAG_IS_DELIMITER) != 0 {
+        if view.kinds[pos] == RecordKind::AsmHeader || (view.flags[pos] & FLAG_IS_DELIMITER) != 0 {
             continue;
         }
-        super::count_kind(&mut out.stats.other_record_kinds, &raw.as_ref().name);
+        super::count_kind(&mut out.stats.unread_record_kinds, &raw.as_ref().name);
     }
 }
 
-/// Reachability bits with each curve marked by the senses its edges use.
 #[cfg(test)]
 fn curve_sense_reach_bits(
     view: &RecordTableView,
@@ -5436,7 +5508,12 @@ pub(super) fn emit_carrier_records(
         carriers,
         &mut reach_bits,
         &mut id_cache,
-        format,
+        SurfaceEmitContext {
+            format,
+            token_table: &nurbs::toks::SubtypeTable::from_record_refs(
+                &records.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
+            ),
+        },
     )?;
     Ok(())
 }
@@ -5555,31 +5632,21 @@ pub(super) fn emit_passthrough_unknowns(
 /// embedded curve only by floating-point noise, moved onto that domain.
 #[must_use]
 pub fn clamp_to_knot_domain(
-    interval: cadmpeg_ir::topology::ParameterInterval,
+    interval: cadmpeg_ir::scalar::ParameterInterval,
     curve: &NurbsCurve,
-) -> cadmpeg_ir::topology::ParameterInterval {
-    let Some([lower, upper]) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-    else {
+) -> cadmpeg_ir::scalar::ParameterInterval {
+    let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(curve) else {
         return interval;
     };
-    let near = |value: f64, knot: f64| {
-        (value - knot).abs() <= EPS_TOLERANT_COEDGE_KNOT_END * knot.abs().max(1.0)
-    };
+    let [below, above] = domain
+        .endpoints()
+        .map(|knot| EPS_TOLERANT_COEDGE_KNOT_END * knot.abs().max(1.0));
     let [start, end] = interval.endpoints();
-    let start = if start < lower && near(start, lower) {
-        lower
-    } else {
-        start
-    };
-    let end = if end > upper && near(end, upper) {
-        upper
-    } else {
-        end
-    };
-    cadmpeg_ir::units::FiniteVector::new([start, end])
+    let start = snap_to_domain(start, domain, [below, 0.0]);
+    let end = snap_to_domain(end, domain, [0.0, above]);
+    cadmpeg_ir::scalar::FiniteVector::new([start, end])
         .and_then(|endpoints| {
-            cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(endpoints).ok()
+            cadmpeg_ir::scalar::ParameterInterval::from_finite_endpoints(endpoints).ok()
         })
         .unwrap_or(interval)
 }

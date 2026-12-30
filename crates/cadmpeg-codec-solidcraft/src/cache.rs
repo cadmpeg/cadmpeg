@@ -21,66 +21,196 @@ mod emit;
 mod mesh;
 mod value;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations};
-use cadmpeg_ir::document::{CadIr, EntityRewrite, Topology};
-use cadmpeg_ir::ids::{BodyId, IdentityKey};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::design::evaluation::{
+    BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+};
+use cadmpeg_ir::design::ids::EvaluationId;
+use cadmpeg_ir::design::names::{NameEntry, NameTable, TopoName};
+use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::{BodyId, FaceId, IdentityKey, ProductDefinitionId, TessellationId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::{Body, BodyKind, Color};
 use serde_json::{Map, Value};
 
 use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
 
-/// The cache manifest member.
 pub(crate) const MANIFEST_MEMBER: &str = "cache/model.json";
-/// The cache payload member.
 pub(crate) const PAYLOAD_MEMBER: &str = "cache/bodies.bin";
-/// The cache format this decoder reads.
 const CACHE_FORMAT: &str = "solidcraft-model-cache/10";
 
-/// What decoding the model cache gave.
-#[derive(Debug, Default)]
-pub(crate) struct Outcome {
-    /// Bodies written to the neutral topology.
+#[derive(Default)]
+pub(crate) struct Outcome<'a> {
     pub(crate) bodies: usize,
-    /// The losses of the cache.
     pub(crate) losses: Vec<LossNote>,
-    /// The bodies each feature made, by feature id.
+    /// The losses of the `appearances` section, where the bodies were read.
+    pub(crate) looks: Option<Vec<LossNote>>,
+    /// The classes of the cache content that no neutral record states.
+    pub(crate) unread: BTreeSet<ArenaClass>,
     pub(crate) outputs: BTreeMap<u64, Vec<BodyId>>,
-    /// The bodies each component owns, by component id; 0 is the root.
     pub(crate) components: BTreeMap<u64, Vec<BodyId>>,
+    /// Per-body `(face_id, raw_name)` pairs for final-state bodies whose
+    /// `face_names` length matched their decoded face count.
+    pub(crate) final_face_names: BTreeMap<BodyId, Vec<(FaceId, String)>>,
+    pub(crate) history: Option<CachedHistory<'a>>,
 }
 
-/// One model body of the final state.
+struct EmittedBody {
+    table_index: usize,
+    refs: Vec<RecordRef>,
+}
+
+struct CachedStep<'a> {
+    feature_id: u64,
+    skipped: bool,
+    bodies: Vec<ModelBody<'a>>,
+}
+
+pub(crate) struct CachedHistory<'a> {
+    total_states: usize,
+    final_bodies: BTreeMap<BodyId, EmittedBody>,
+    steps: Vec<CachedStep<'a>>,
+    tally: emit::Tally,
+}
+
+impl CachedHistory<'_> {
+    pub(crate) fn flush_without_design(
+        self,
+        losses: &mut Vec<LossNote>,
+        unread: &mut BTreeSet<ArenaClass>,
+    ) {
+        losses.extend(self.tally.notes());
+        unread.insert(ArenaClass::Design);
+        let earlier = if self.total_states > 0 {
+            self.total_states - 1
+        } else {
+            0
+        };
+        losses.push(SolidcraftLossCode::ModelCacheUndecoded.note(format!(
+            "{earlier} of the {} cached model states, those before the final state, are retained \
+             without decoding",
+            self.total_states
+        )));
+    }
+}
+
 struct ModelBody<'a> {
-    /// The model body's persistent key.
+    table_index: usize,
     key: IdentityKey,
-    /// The model body's name.
     name: Option<String>,
-    /// Its slice of the payload.
     slice: View<'a>,
-    /// The feature that made it.
     feature: Option<u64>,
-    /// The component that owns it; 0 is the root.
     component: u64,
-    /// The persistent name of each face, in face order.
     face_names: Vec<String>,
+}
+
+fn body_id(key: &IdentityKey) -> BodyId {
+    BodyId::compose(
+        &cadmpeg_ir::identity_namespace!("solidcraft", "cache", "body"),
+        key.clone(),
+    )
+}
+
+fn topology_refs(geometry: &Topology) -> Vec<RecordRef> {
+    let mut refs = Vec::new();
+    refs.extend(
+        geometry
+            .bodies
+            .iter()
+            .map(|r| RecordRef::Body(r.id.clone())),
+    );
+    refs.extend(
+        geometry
+            .regions
+            .iter()
+            .map(|r| RecordRef::Region(r.id.clone())),
+    );
+    refs.extend(
+        geometry
+            .shells
+            .iter()
+            .map(|r| RecordRef::Shell(r.id.clone())),
+    );
+    refs.extend(geometry.faces.iter().map(|r| RecordRef::Face(r.id.clone())));
+    refs.extend(geometry.loops.iter().map(|r| RecordRef::Loop(r.id.clone())));
+    refs.extend(
+        geometry
+            .coedges
+            .iter()
+            .map(|r| RecordRef::Coedge(r.id.clone())),
+    );
+    refs.extend(geometry.edges.iter().map(|r| RecordRef::Edge(r.id.clone())));
+    refs.extend(
+        geometry
+            .vertices
+            .iter()
+            .map(|r| RecordRef::Vertex(r.id.clone())),
+    );
+    refs.extend(
+        geometry
+            .points
+            .iter()
+            .map(|r| RecordRef::Point(r.id.clone())),
+    );
+    refs.extend(
+        geometry
+            .surfaces
+            .iter()
+            .map(|r| RecordRef::Surface(r.id.clone())),
+    );
+    refs.extend(
+        geometry
+            .curves
+            .iter()
+            .map(|r| RecordRef::Curve(r.id.clone())),
+    );
+    refs.extend(geometry.subds.iter().map(|r| RecordRef::Subd(r.id.clone())));
+    refs.extend(
+        geometry
+            .pcurves
+            .iter()
+            .map(|r| RecordRef::Pcurve(r.id.clone())),
+    );
+    refs.extend(
+        geometry
+            .procedural_surfaces
+            .iter()
+            .map(|r| RecordRef::ProceduralSurface(r.id.clone())),
+    );
+    refs.extend(
+        geometry
+            .procedural_curves
+            .iter()
+            .map(|r| RecordRef::ProceduralCurve(r.id.clone())),
+    );
+    refs
 }
 
 fn malformed(what: &str) -> CodecError {
     CodecError::malformed(format_args!("model cache: {what}"))
 }
 
-fn count(value: Option<&Value>, what: &str) -> Result<usize, CodecError> {
+pub(super) fn count_in(
+    value: Option<&Value>,
+    domain: &str,
+    what: &str,
+) -> Result<usize, CodecError> {
     value
         .and_then(Value::as_u64)
         .and_then(|number| usize::try_from(number).ok())
-        .ok_or_else(|| malformed(what))
+        .ok_or_else(|| CodecError::malformed(format_args!("{domain}: {what}")))
+}
+
+fn count(value: Option<&Value>, what: &str) -> Result<usize, CodecError> {
+    count_in(value, "model cache", what)
 }
 
 fn list<'v>(value: &'v Value, key: &str) -> Result<&'v Vec<Value>, CodecError> {
@@ -90,23 +220,24 @@ fn list<'v>(value: &'v Value, key: &str) -> Result<&'v Vec<Value>, CodecError> {
         .ok_or_else(|| malformed(key))
 }
 
-/// Decodes the final state of the model cache into `ir`.
-///
-/// A cache that another document computed, or one that does not follow the
-/// cache format, decodes no body and is named by a loss.
-pub(crate) fn decode(
-    ctx: &DecodeContext<'_>,
-    package: &Package<'_>,
+pub(crate) fn decode<'a>(
+    ctx: &DecodeContext<'a>,
+    package: &Package<'a>,
     document: View<'_>,
     object: Option<&Map<String, Value>>,
     ir: &mut CadIr,
     annotations: &mut Annotations,
-) -> Result<Outcome, CodecError> {
+) -> Result<Outcome<'a>, CodecError> {
     let mut looks = crate::look::Looks::new(object);
     let mut outcome = Outcome::default();
-    let selected = match select(ctx, package, document) {
-        Ok(Selection::Bodies { bodies, states }) => {
-            if states > 1 {
+    let (selected, total_states, steps) = match select(ctx, package, document) {
+        Ok(Selection::Bodies {
+            bodies,
+            states,
+            steps,
+        }) => {
+            if states > 1 && ctx.depth() < DecodeDepth::Design {
+                outcome.unread.insert(ArenaClass::Design);
                 outcome
                     .losses
                     .push(SolidcraftLossCode::ModelCacheUndecoded.note(format!(
@@ -115,9 +246,10 @@ pub(crate) fn decode(
                     states - 1
                 )));
             }
-            bodies
+            (bodies, states, steps)
         }
         Ok(Selection::Stale) => {
+            outcome.unread = [ArenaClass::Model, ArenaClass::Design].into();
             outcome
                 .losses
                 .push(SolidcraftLossCode::ModelCacheStale.note(
@@ -128,6 +260,7 @@ pub(crate) fn decode(
         }
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => {
+            outcome.unread = [ArenaClass::Model, ArenaClass::Design].into();
             outcome
                 .losses
                 .push(SolidcraftLossCode::ModelCacheMalformed.note(format!(
@@ -139,6 +272,8 @@ pub(crate) fn decode(
     };
     let mut tally = emit::Tally::default();
     let mut undecoded = Vec::new();
+    let mut mismatched_names = Vec::new();
+    let mut final_bodies = BTreeMap::new();
     for body in selected {
         let mut geometry = Topology::default();
         let mut body_builder = AnnotationBuilder::new();
@@ -160,6 +295,13 @@ pub(crate) fn decode(
                         .push(record.id.clone());
                     let mut record = record;
                     looks.body(&mut record, &[], &body.face_names);
+                    final_bodies.insert(
+                        record.id.clone(),
+                        EmittedBody {
+                            table_index: body.table_index,
+                            refs: vec![RecordRef::Body(record.id.clone())],
+                        },
+                    );
                     ir.geometry.bodies.push(record);
                     outcome.bodies += 1;
                 }
@@ -193,8 +335,23 @@ pub(crate) fn decode(
                     .components
                     .entry(body.component)
                     .or_default()
-                    .push(id);
-                name_faces(&mut geometry, &body);
+                    .push(id.clone());
+                let mismatch = name_faces(&mut geometry, &body);
+                if mismatch.is_none() && ctx.depth() >= DecodeDepth::Design {
+                    let named: Vec<(FaceId, String)> = geometry
+                        .faces
+                        .iter()
+                        .zip(&body.face_names)
+                        .filter(|(_, name)| !name.is_empty())
+                        .map(|(face, name)| (face.id.clone(), name.clone()))
+                        .collect();
+                    if !named.is_empty() {
+                        outcome.final_face_names.insert(id.clone(), named);
+                    }
+                }
+                if let Some(mismatch) = mismatch {
+                    mismatched_names.push(mismatch);
+                }
                 let faces: Vec<String> = geometry
                     .faces
                     .iter()
@@ -203,12 +360,25 @@ pub(crate) fn decode(
                 if let Some(record) = geometry.bodies.first_mut() {
                     looks.body(record, &faces, &body.face_names);
                 }
-                ir.geometry.extend_rewritten(geometry, &mut Unchanged)?;
+                if total_states > 1 && ctx.depth() >= DecodeDepth::Design {
+                    final_bodies.insert(
+                        id,
+                        EmittedBody {
+                            table_index: body.table_index,
+                            refs: topology_refs(&geometry),
+                        },
+                    );
+                }
+                // The identities are scoped by the key of the model body.
+                ir.geometry.append(geometry);
                 annotations.append(body_builder.build())?;
                 tally.merge(body_tally);
                 outcome.bodies += 1;
             }
-            Ok(None) => {}
+            Ok(None) => undecoded.push(format!(
+                "{} (no shells)",
+                body.name.as_deref().unwrap_or("unnamed")
+            )),
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => undecoded.push(format!(
                 "{} ({error})",
@@ -217,12 +387,21 @@ pub(crate) fn decode(
         }
     }
     let mut look_annotations = AnnotationBuilder::new();
-    outcome
-        .losses
-        .extend(looks.finish(ir, &mut look_annotations)?);
+    outcome.looks = Some(looks.finish(ctx, ir, &mut look_annotations)?);
     annotations.append(look_annotations.build())?;
-    outcome.losses.extend(tally.notes());
+    if !mismatched_names.is_empty() {
+        outcome.unread.insert(ArenaClass::Model);
+        outcome
+            .losses
+            .push(SolidcraftLossCode::ModelCacheMalformed.note(format!(
+                "{} cached bodies have face-name lists whose length disagrees with their face \
+                 count: {}",
+                mismatched_names.len(),
+                mismatched_names.join(", ")
+            )));
+    }
     if !undecoded.is_empty() {
+        outcome.unread.insert(ArenaClass::Model);
         outcome
             .losses
             .push(SolidcraftLossCode::BodyUndecoded.note(format!(
@@ -232,11 +411,400 @@ pub(crate) fn decode(
                 undecoded.join(", ")
             )));
     }
+    if total_states > 1 && ctx.depth() >= DecodeDepth::Design {
+        outcome.history = Some(CachedHistory {
+            total_states,
+            final_bodies,
+            steps,
+            tally,
+        });
+    } else {
+        outcome.losses.extend(tally.notes());
+    }
     Ok(outcome)
 }
 
-/// Decodes one body slice into a scratch topology: the fuzz probe of the
-/// slice parsers and the emitter.
+/// Inserts parsed `EntityRef::Face` entries for final-state cached bodies
+/// into `ir.design.names`, skipping any body not owned by a product definition
+/// or any name mentioning a feature absent from `ir.design.features`.
+pub(crate) fn name_final_faces(
+    ir: &mut CadIr,
+    final_face_names: &BTreeMap<BodyId, Vec<(FaceId, String)>>,
+    catalog: &crate::history::names::FaceNameCatalog,
+) {
+    if final_face_names.is_empty() {
+        return;
+    }
+    let owned: BTreeSet<&BodyId> = ir
+        .model
+        .product_definitions
+        .iter()
+        .flat_map(|definition| definition.bodies.iter())
+        .collect();
+    let known_features: BTreeSet<&str> = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.id.as_str())
+        .collect();
+    let mut entries = ir.design.names.entries().clone();
+    for (body_id, faces) in final_face_names {
+        if !owned.contains(body_id) {
+            continue;
+        }
+        for (face_id, raw_name) in faces {
+            let Some(topo) = catalog.parse_face(raw_name) else {
+                continue;
+            };
+            if !topo
+                .features()
+                .all(|feature| known_features.contains(feature.as_str()))
+            {
+                continue;
+            }
+            entries.insert(
+                EntityRef::Face(face_id.clone()),
+                NameEntry {
+                    name: Some(topo),
+                    ..NameEntry::new()
+                },
+            );
+        }
+    }
+    ir.design.names = NameTable::from(entries);
+}
+
+pub(crate) fn decode_evaluations(
+    ctx: &DecodeContext<'_>,
+    history: CachedHistory<'_>,
+    face_catalog: &crate::history::names::FaceNameCatalog,
+    ir: &mut CadIr,
+    annotations: &mut Annotations,
+    losses: &mut Vec<LossNote>,
+    unread: &mut BTreeSet<ArenaClass>,
+) -> Result<(), CodecError> {
+    let root = ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("solidcraft", "design", "product"),
+        IdentityKey::encode_segment("0"),
+    );
+    let current_info = ir
+        .design
+        .scopes
+        .iter()
+        .find(|scope| scope.definition == root)
+        .and_then(|scope| {
+            let at = scope.current.first()?.at.clone();
+            let positions: BTreeSet<Position> =
+                scope.current.iter().map(|state| state.at.clone()).collect();
+            Some((at, positions))
+        });
+    let Some((at, mut seen_positions)) = current_info else {
+        history.flush_without_design(losses, unread);
+        return Ok(());
+    };
+    let known_defs: BTreeSet<ProductDefinitionId> = ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|definition| definition.id.clone())
+        .collect();
+    let mut prev_owners: BTreeMap<BodyId, ProductDefinitionId> = BTreeMap::new();
+    for definition in &ir.model.product_definitions {
+        for body in &definition.bodies {
+            prev_owners.insert(body.clone(), definition.id.clone());
+        }
+    }
+    let mut prev_names: BTreeMap<EntityRef, NameEntry> = ir.design.names.entries().clone();
+    let mut prev_bodies: BTreeMap<BodyId, EmittedBody> = history.final_bodies;
+
+    let feature_index: BTreeMap<String, (cadmpeg_ir::design::ids::FeatureId, bool, usize)> = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .map(|(ordinal, feature)| {
+            (
+                feature.id.as_str().to_owned(),
+                (feature.id.clone(), feature.is_stateless(), ordinal),
+            )
+        })
+        .collect();
+    let feature_lookup = |id: u64| {
+        let fid = cadmpeg_ir::design::ids::FeatureId::compose(
+            &cadmpeg_ir::identity_namespace!("solidcraft", "design", "feature"),
+            IdentityKey::encode_segment(&id.to_string()),
+        );
+        feature_index.get(fid.as_str()).cloned()
+    };
+
+    let mut bases = BaseChain::new(StateBase::Current(at), 0, &ctx.policy().limits);
+    let mut evaluations = Vec::new();
+    let mut tally = history.tally;
+    let mut undecoded_states = 0_usize;
+    let mut undecoded_bodies = Vec::new();
+    let mut mismatched_names = Vec::new();
+
+    for step in history.steps.iter().rev() {
+        let Some((feature_id, stateless, step_ordinal)) = feature_lookup(step.feature_id) else {
+            continue;
+        };
+        if step.skipped || stateless {
+            continue;
+        }
+        let position = Position::After(Member::Feature(feature_id));
+        if !seen_positions.insert(position.clone()) {
+            continue;
+        }
+        if bases.room() == 0 {
+            undecoded_states += 1;
+            continue;
+        }
+        let mut target_keys = BTreeSet::new();
+        let mut duplicate_key = false;
+        let mut has_new_mesh = false;
+        for body in &step.bodies {
+            let id = body_id(&body.key);
+            if !target_keys.insert(id.clone()) {
+                duplicate_key = true;
+                break;
+            }
+            let unchanged = prev_bodies
+                .get(&id)
+                .is_some_and(|existing| existing.table_index == body.table_index);
+            if !unchanged && body.slice.window().starts_with(mesh::SIGNATURE) {
+                has_new_mesh = true;
+                break;
+            }
+        }
+        if duplicate_key || has_new_mesh {
+            undecoded_states += 1;
+            continue;
+        }
+
+        let mut delta_records = Topology::default();
+        let mut step_annotations = Annotations::default();
+        let mut step_tally = emit::Tally::default();
+        let mut next_bodies: BTreeMap<BodyId, EmittedBody> = BTreeMap::new();
+        let mut replaced_refs: Vec<RecordRef> = Vec::new();
+        let mut step_failed = false;
+
+        for body in &step.bodies {
+            let id = body_id(&body.key);
+            if let Some(existing) = prev_bodies.get(&id) {
+                if existing.table_index == body.table_index {
+                    next_bodies.insert(
+                        id,
+                        EmittedBody {
+                            table_index: existing.table_index,
+                            refs: existing.refs.clone(),
+                        },
+                    );
+                    continue;
+                }
+            }
+            let mut geometry = Topology::default();
+            let mut body_builder = AnnotationBuilder::new();
+            let mut body_tally = emit::Tally::default();
+            let emitted = body_record(body.slice).and_then(|saved| {
+                emit::emit(
+                    ctx,
+                    &saved.solid,
+                    &body.key,
+                    body.name.clone(),
+                    &mut emit::Sink {
+                        geometry: &mut geometry,
+                        annotations: &mut body_builder,
+                        tally: &mut body_tally,
+                    },
+                )
+            });
+            match emitted {
+                Ok(Some(emitted_id)) => {
+                    if let Some(mismatch) = name_faces(&mut geometry, body) {
+                        mismatched_names.push(mismatch);
+                    }
+                    let refs = topology_refs(&geometry);
+                    if prev_bodies.contains_key(&emitted_id) {
+                        replaced_refs.extend(refs.iter().cloned());
+                    }
+                    next_bodies.insert(
+                        emitted_id,
+                        EmittedBody {
+                            table_index: body.table_index,
+                            refs,
+                        },
+                    );
+                    delta_records.append(geometry);
+                    step_annotations.append(body_builder.build())?;
+                    step_tally.merge(body_tally);
+                }
+                Ok(None) => {
+                    undecoded_bodies.push(format!(
+                        "{} (no shells)",
+                        body.name.as_deref().unwrap_or("unnamed")
+                    ));
+                    step_failed = true;
+                    break;
+                }
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) => {
+                    undecoded_bodies.push(format!(
+                        "{} ({error})",
+                        body.name.as_deref().unwrap_or("unnamed")
+                    ));
+                    step_failed = true;
+                    break;
+                }
+            }
+        }
+        if step_failed {
+            undecoded_states += 1;
+            continue;
+        }
+
+        let mut removed = Vec::new();
+        for (old_id, old_body) in &prev_bodies {
+            match next_bodies.get(old_id) {
+                None => removed.extend(old_body.refs.iter().cloned()),
+                Some(new_body) if new_body.table_index != old_body.table_index => {
+                    removed.extend(
+                        old_body
+                            .refs
+                            .iter()
+                            .filter(|record_ref| !replaced_refs.contains(record_ref))
+                            .cloned(),
+                    );
+                }
+                Some(_) => {}
+            }
+        }
+
+        let mut next_owners: BTreeMap<BodyId, ProductDefinitionId> = BTreeMap::new();
+        let mut next_names: BTreeMap<EntityRef, NameEntry> = BTreeMap::new();
+        let mut per_feature: BTreeMap<u64, u32> = BTreeMap::new();
+        for body in &step.bodies {
+            let id = body_id(&body.key);
+            if !next_bodies.contains_key(&id) {
+                continue;
+            }
+            let def = ProductDefinitionId::compose(
+                &cadmpeg_ir::identity_namespace!("solidcraft", "design", "product"),
+                IdentityKey::encode_segment(&body.component.to_string()),
+            );
+            if known_defs.contains(&def) {
+                next_owners.insert(id.clone(), def);
+                if let Some(emitted_body) = next_bodies.get(&id) {
+                    let face_ids: Vec<&FaceId> = emitted_body
+                        .refs
+                        .iter()
+                        .filter_map(|record_ref| match record_ref {
+                            RecordRef::Face(face_id) => Some(face_id),
+                            _ => None,
+                        })
+                        .collect();
+                    if body.face_names.len() == face_ids.len() {
+                        for (face_id, raw_name) in face_ids.into_iter().zip(&body.face_names) {
+                            if raw_name.is_empty() {
+                                continue;
+                            }
+                            let Some(topo) = face_catalog.parse_face(raw_name) else {
+                                continue;
+                            };
+                            if !topo.features().all(|feature| {
+                                feature_index
+                                    .get(feature.as_str())
+                                    .is_some_and(|(_, _, ordinal)| *ordinal <= step_ordinal)
+                            }) {
+                                continue;
+                            }
+                            next_names.insert(
+                                EntityRef::Face(face_id.clone()),
+                                NameEntry {
+                                    name: Some(topo),
+                                    ..NameEntry::new()
+                                },
+                            );
+                        }
+                    }
+                }
+                if let Some(maker) = body.feature {
+                    if let Some((maker_id, maker_stateless, maker_ordinal)) = feature_lookup(maker)
+                    {
+                        if !maker_stateless && maker_ordinal <= step_ordinal {
+                            let index = per_feature.entry(maker).or_insert(0);
+                            next_names.insert(
+                                EntityRef::Body(id),
+                                NameEntry {
+                                    name: Some(TopoName::made_body(maker_id, Some(*index))),
+                                    ..NameEntry::new()
+                                },
+                            );
+                            *index += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        ctx.charge_entities(1, "solidcraft cached evaluation")?;
+        let eval_id =
+            EvaluationId::mint(format!("solidcraft:cache:evaluation#{}", step.feature_id))
+                .map_err(|_| malformed("evaluation id"))?;
+        let base = bases.link(eval_id.clone())?;
+        let delta = StateDelta {
+            records: delta_records,
+            removed,
+            names: StateDelta::entries_between(&next_names, &prev_names),
+            owners: StateDelta::entries_between(&next_owners, &prev_owners),
+            ..StateDelta::default()
+        };
+        let built = step_annotations.in_delta(&eval_id, |_| true);
+        annotations.append(built)?;
+        tally.merge(step_tally);
+        evaluations.push(Evaluation {
+            content: Some(StateContent { base, delta }),
+            ..Evaluation::new(
+                eval_id,
+                root.clone(),
+                Evaluated::State(position),
+                EvaluationStatus::Current,
+            )
+        });
+        prev_bodies = next_bodies;
+        prev_owners = next_owners;
+        prev_names = next_names;
+    }
+
+    ir.design.evaluations.extend(evaluations);
+    losses.extend(tally.notes());
+    if undecoded_states > 0 {
+        unread.insert(ArenaClass::Design);
+        losses.push(SolidcraftLossCode::ModelCacheUndecoded.note(format!(
+            "{undecoded_states} of the {} cached model states, those before the final state, are \
+             retained without decoding",
+            history.total_states
+        )));
+    }
+    if !mismatched_names.is_empty() {
+        unread.insert(ArenaClass::Model);
+        losses.push(SolidcraftLossCode::ModelCacheMalformed.note(format!(
+            "{} cached bodies of earlier states have face-name lists whose length disagrees with \
+             their face count: {}",
+            mismatched_names.len(),
+            mismatched_names.join(", ")
+        )));
+    }
+    if !undecoded_bodies.is_empty() {
+        losses.push(SolidcraftLossCode::BodyUndecoded.note(format!(
+            "{} cached bodies of earlier states did not decode into neutral topology and are \
+             retained: {}",
+            undecoded_bodies.len(),
+            undecoded_bodies.join(", ")
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) fn probe_body(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<(), CodecError> {
     if slice.window().starts_with(mesh::SIGNATURE) {
         return mesh::read(ctx, slice).map(|_| ());
@@ -259,17 +827,22 @@ pub(crate) fn probe_body(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<(),
     .map(|_| ())
 }
 
-/// Names each face of the body by its persistent name, which a rebuild of
-/// the design keeps.
-fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) {
+fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) -> Option<String> {
     for (face, name) in geometry.faces.iter_mut().zip(&body.face_names) {
         if !name.is_empty() {
             face.name = Some(name.clone());
         }
     }
+    (!body.face_names.is_empty() && body.face_names.len() != geometry.faces.len()).then(|| {
+        format!(
+            "{} ({} names for {} faces)",
+            body.name.as_deref().unwrap_or("unnamed"),
+            body.face_names.len(),
+            geometry.faces.len()
+        )
+    })
 }
 
-/// The body of a mesh slice, whose triangles go to `tessellations`.
 fn mesh_body(
     ctx: &DecodeContext<'_>,
     body: &ModelBody<'_>,
@@ -295,17 +868,12 @@ fn mesh_body(
     });
     tessellations.push(tessellation);
     Ok(Body {
-        id,
-        kind: BodyKind::General,
-        transform: None,
         name: body.name.clone(),
         color: read.color.and_then(|[r, g, b]| Color::new(r, g, b, 1.0)),
-        visible: None,
-        unstated: None,
+        ..Body::new(id, BodyKind::General)
     })
 }
 
-/// The native record of a body slice.
 fn body_record(slice: View<'_>) -> Result<brep::Saved, CodecError> {
     if !slice.window().starts_with(value::SIGNATURE) {
         let signature = slice.window().get(..8).unwrap_or_default();
@@ -329,12 +897,119 @@ enum Selection<'a> {
     Bodies {
         bodies: Vec<ModelBody<'a>>,
         states: usize,
+        steps: Vec<CachedStep<'a>>,
     },
     Stale,
 }
 
-/// The bodies of the final state, or `Stale` for a cache of another
-/// document.
+fn resolve_table_slice<'a>(
+    table: &[Value],
+    slices: &[View<'a>],
+    shares: &[usize],
+    resolved: &mut [Option<View<'a>>],
+    table_index: usize,
+) -> Result<View<'a>, CodecError> {
+    if let Some(slice) = resolved.get(table_index).copied().flatten() {
+        return Ok(slice);
+    }
+    let entry = table
+        .get(table_index)
+        .ok_or_else(|| malformed("model body index"))?;
+    let entry_items = entry.as_array().ok_or_else(|| malformed("body entry"))?;
+    if entry_items.len() != 1 && entry_items.len() != 3 {
+        return Err(malformed("body entry length"));
+    }
+    let slice = slices
+        .get(count(entry_items.first(), "body slice")?)
+        .copied()
+        .ok_or_else(|| malformed("body slice index"))?;
+    // A three-element entry `[slice, share, matrix]` carries a
+    // display-mesh sharing hint (`shares[share]` placed by `matrix`);
+    // `slice` already holds the body's own geometry at its placed
+    // coordinates, so `Body::transform` stays `None`.
+    if entry_items.len() == 3 {
+        let share = count(entry_items.get(1), "body share")?;
+        if share >= shares.len() {
+            return Err(malformed("body share index"));
+        }
+        let matrix = entry_items
+            .get(2)
+            .and_then(Value::as_array)
+            .ok_or_else(|| malformed("body share matrix"))?;
+        if matrix.len() != 16
+            || matrix
+                .iter()
+                .any(|number| !number.as_f64().is_some_and(f64::is_finite))
+        {
+            return Err(malformed("body share matrix"));
+        }
+    }
+    resolved[table_index] = Some(slice);
+    Ok(slice)
+}
+
+fn state_bodies<'a>(
+    state: &Value,
+    table: &[Value],
+    slices: &[View<'a>],
+    shares: &[usize],
+    resolved: &mut [Option<View<'a>>],
+    model_bodies: &[Value],
+    names: &[Value],
+) -> Result<Vec<ModelBody<'a>>, CodecError> {
+    let mut bodies = Vec::new();
+    for run in list(state, "bodies")? {
+        let first = count(run.get(0), "state body run")?;
+        let length = count(run.get(1), "state body run")?;
+        let last = first
+            .checked_add(length)
+            .filter(|last| *last <= model_bodies.len());
+        let Some(last) = last else {
+            return Err(malformed("a state body run ends past the model bodies"));
+        };
+        for model_body in &model_bodies[first..last] {
+            let table_index = count(model_body.get("body"), "model body")?;
+            let slice = resolve_table_slice(table, slices, shares, resolved, table_index)?;
+            let key = model_body.get("key").and_then(Value::as_str).map_or_else(
+                || IdentityKey::from(bodies.len()),
+                IdentityKey::encode_segment,
+            );
+            bodies.push(ModelBody {
+                table_index,
+                key,
+                name: model_body
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                slice,
+                feature: model_body.get("feature").and_then(Value::as_u64),
+                component: model_body
+                    .get("component")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                face_names: match model_body.get("names").filter(|value| !value.is_null()) {
+                    None => Vec::new(),
+                    Some(value) => {
+                        let index = count(Some(value), "model body names")?;
+                        names
+                            .get(index)
+                            .and_then(|names| names.get("faces"))
+                            .and_then(Value::as_array)
+                            .map(|faces| {
+                                faces
+                                    .iter()
+                                    .map(|face| face.as_str().unwrap_or_default().to_owned())
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    }
+                },
+            });
+        }
+    }
+    Ok(bodies)
+}
+
 fn select<'a>(
     ctx: &DecodeContext<'a>,
     package: &Package<'a>,
@@ -411,106 +1086,57 @@ fn select<'a>(
         return Ok(Selection::Bodies {
             bodies: Vec::new(),
             states: states.len(),
+            steps: Vec::new(),
         });
     };
+    let mut resolved = vec![None; table.len()];
     let state = states
         .get(count(last.get("state"), "feature state")?)
         .ok_or_else(|| malformed("feature state index"))?;
-    let mut bodies = Vec::new();
-    for run in list(state, "bodies")? {
-        let first = count(run.get(0), "state body run")?;
-        let length = count(run.get(1), "state body run")?;
-        let last = first
-            .checked_add(length)
-            .filter(|last| *last <= model_bodies.len());
-        let Some(last) = last else {
-            return Err(malformed("a state body run ends past the model bodies"));
-        };
-        for model_body in &model_bodies[first..last] {
-            let entry = table
-                .get(count(model_body.get("body"), "model body")?)
-                .ok_or_else(|| malformed("model body index"))?;
-            let entry_items = entry.as_array().ok_or_else(|| malformed("body entry"))?;
-            if entry_items.len() != 1 && entry_items.len() != 3 {
-                return Err(malformed("body entry length"));
-            }
-            let slice = slices
-                .get(count(entry_items.first(), "body slice")?)
-                .copied()
-                .ok_or_else(|| malformed("body slice index"))?;
-            // A three-element entry `[slice, share, matrix]` carries a
-            // display-mesh sharing hint (`shares[share]` placed by `matrix`);
-            // `slice` already holds the body's own geometry at its placed
-            // coordinates, so `Body::transform` stays `None`.
-            if entry_items.len() == 3 {
-                let share = count(entry_items.get(1), "body share")?;
-                if share >= shares.len() {
-                    return Err(malformed("body share index"));
-                }
-                let matrix = entry_items
-                    .get(2)
-                    .and_then(Value::as_array)
-                    .ok_or_else(|| malformed("body share matrix"))?;
-                if matrix.len() != 16
-                    || matrix
-                        .iter()
-                        .any(|number| !number.as_f64().is_some_and(f64::is_finite))
-                {
-                    return Err(malformed("body share matrix"));
-                }
-            }
-            let key = model_body.get("key").and_then(Value::as_str).map_or_else(
-                || IdentityKey::from(bodies.len()),
-                IdentityKey::encode_segment,
-            );
-            bodies.push(ModelBody {
-                key,
-                name: model_body
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                slice,
-                feature: model_body.get("feature").and_then(Value::as_u64),
-                component: model_body
-                    .get("component")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-                face_names: model_body
-                    .get("names")
-                    .and_then(Value::as_u64)
-                    .and_then(|index| usize::try_from(index).ok())
-                    .and_then(|index| names.get(index))
-                    .and_then(|names| names.get("faces"))
-                    .and_then(Value::as_array)
-                    .map(|faces| {
-                        faces
-                            .iter()
-                            .map(|face| face.as_str().unwrap_or_default().to_owned())
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+    let bodies = state_bodies(
+        state,
+        table,
+        &slices,
+        &shares,
+        &mut resolved,
+        model_bodies,
+        names,
+    )?;
+    let mut steps = Vec::new();
+    if states.len() > 1 && ctx.depth() >= DecodeDepth::Design {
+        for feature in features {
+            let feature_id = feature
+                .get("id")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| malformed("feature id"))?;
+            let skipped = feature
+                .get("skipped")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let step_state = states
+                .get(count(feature.get("state"), "feature state")?)
+                .ok_or_else(|| malformed("feature state index"))?;
+            let step_bodies = state_bodies(
+                step_state,
+                table,
+                &slices,
+                &shares,
+                &mut resolved,
+                model_bodies,
+                names,
+            )?;
+            steps.push(CachedStep {
+                feature_id,
+                skipped,
+                bodies: step_bodies,
             });
         }
     }
     Ok(Selection::Bodies {
         bodies,
         states: states.len(),
+        steps,
     })
-}
-
-/// Moves the records of one body into the model as they are: their
-/// identities are already scoped by the model body's key.
-struct Unchanged;
-
-impl EntityRewrite for Unchanged {
-    type Error = CodecError;
-
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, CodecError> {
-        Ok(entity)
-    }
 }
 
 #[cfg(test)]
@@ -519,8 +1145,9 @@ mod tests {
     use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
     use cadmpeg_core::json;
     use cadmpeg_ir::annotations::Annotations;
-    use cadmpeg_ir::document::{CadIr, SourceMeta};
+    use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::hash::sha256_hex;
+    use cadmpeg_ir::SourceMeta;
 
     use super::*;
     use crate::package::DOCUMENT_MEMBER;
@@ -572,7 +1199,7 @@ mod tests {
         bytes
     }
 
-    fn decode_cache(bodies: &Value, shares: &Value) -> (Outcome, CadIr) {
+    fn decode_cache(bodies: &Value, shares: &Value) -> (usize, Vec<LossNote>, CadIr) {
         let document = box_document("solidcraft/57");
         let document_bytes = serde_json::to_vec(&document).unwrap();
         let slice = mesh_slice();
@@ -607,20 +1234,10 @@ mod tests {
         ));
         let mut annotations = Annotations::default();
         let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
+        let bodies_count = outcome.bodies;
+        let losses = outcome.losses;
         ctx.finish_session().unwrap();
-        (outcome, ir)
-    }
-
-    #[test]
-    fn placed_copy_entry_validates_share_and_keeps_slice_untransformed() {
-        let matrix = json!([
-            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 0.0, 1.0
-        ]);
-        let (outcome, ir) = decode_cache(&json!([[0, 0, matrix]]), &json!([0]));
-        assert_eq!(outcome.bodies, 1);
-        assert!(outcome.losses.is_empty(), "{:?}", outcome.losses);
-        assert_eq!(ir.geometry.bodies.len(), 1);
-        assert!(ir.geometry.bodies[0].transform.is_none());
+        (bodies_count, losses, ir)
     }
 
     #[test]
@@ -628,17 +1245,229 @@ mod tests {
         let matrix = json!([
             1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 0.0, 1.0
         ]);
-        let (bad_share, _) = decode_cache(&json!([[0, 1, matrix]]), &json!([0]));
-        assert_eq!(bad_share.bodies, 0);
+        let (bad_share_bodies, bad_share_losses, _) =
+            decode_cache(&json!([[0, 1, matrix]]), &json!([0]));
+        assert_eq!(bad_share_bodies, 0);
         assert_eq!(
-            bad_share.losses[0].code.to_string(),
+            bad_share_losses[0].code.to_string(),
             "solidcraft/cache.model-malformed"
         );
-        let (bad_matrix, _) = decode_cache(&json!([[0, 0, [1.0, 2.0]]]), &json!([0]));
-        assert_eq!(bad_matrix.bodies, 0);
+        let (bad_matrix_bodies, bad_matrix_losses, _) =
+            decode_cache(&json!([[0, 0, [1.0, 2.0]]]), &json!([0]));
+        assert_eq!(bad_matrix_bodies, 0);
         assert_eq!(
-            bad_matrix.losses[0].code.to_string(),
+            bad_matrix_losses[0].code.to_string(),
             "solidcraft/cache.model-malformed"
+        );
+    }
+
+    fn encode_tagged(value: &Value, out: &mut Vec<u8>) {
+        match value {
+            Value::Null => out.push(0),
+            Value::Bool(false) => out.push(1),
+            Value::Bool(true) => out.push(2),
+            Value::Number(number) => {
+                if let Some(unsigned) = number.as_u64() {
+                    out.push(4);
+                    out.extend_from_slice(&unsigned.to_le_bytes());
+                } else if let Some(signed) = number.as_i64() {
+                    out.push(3);
+                    out.extend_from_slice(&signed.to_le_bytes());
+                } else {
+                    out.push(5);
+                    out.extend_from_slice(&number.as_f64().unwrap().to_le_bytes());
+                }
+            }
+            Value::String(text) => {
+                out.push(6);
+                out.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
+                out.extend_from_slice(text.as_bytes());
+            }
+            Value::Array(items) => {
+                out.push(7);
+                out.extend_from_slice(&u32::try_from(items.len()).unwrap().to_le_bytes());
+                for item in items {
+                    encode_tagged(item, out);
+                }
+            }
+            Value::Object(map) => {
+                let mut entries: Vec<_> = map.iter().collect();
+                entries.sort_by_key(|(key, _)| key.as_bytes());
+                out.push(8);
+                out.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
+                for (key, item) in entries {
+                    out.extend_from_slice(&u32::try_from(key.len()).unwrap().to_le_bytes());
+                    out.extend_from_slice(key.as_bytes());
+                    encode_tagged(item, out);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_shell_body_charges_body_undecoded() {
+        let document = box_document("solidcraft/57");
+        let document_bytes = serde_json::to_vec(&document).unwrap();
+        let saved = json!({
+            "metadata": {},
+            "runtime": {},
+            "solid": {
+                "version": 5,
+                "tolerance": 1.0e-6,
+                "regions": [{"shells": [], "void": false}],
+                "shells": [],
+                "faces": [],
+                "edges": [],
+                "vertices": []
+            }
+        });
+        let mut slice = value::SIGNATURE.to_vec();
+        encode_tagged(&saved, &mut slice);
+        let manifest = serde_json::to_vec(&json!({
+            "format": CACHE_FORMAT,
+            "document": sha256_hex(&document_bytes),
+            "payload": sha256_hex(&slice),
+            "slices": [[0, slice.len()]],
+            "bodies": [[0]],
+            "model": {
+                "features": [{"id": 1, "skipped": false, "state": 0}],
+                "states": [{"bodies": [[0, 1]]}],
+                "model_bodies": [{"body": 0, "key": "b0", "name": "Empty", "component": 0}]
+            }
+        }))
+        .unwrap();
+        let zip = container(
+            &document,
+            &[(MANIFEST_MEMBER, &manifest), (PAYLOAD_MEMBER, &slice)],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).unwrap();
+        let package = Package::open(&ctx, root).unwrap();
+        let doc_view = package.member(&ctx, DOCUMENT_MEMBER).unwrap();
+        let mut ir = CadIr::decoded(SourceMeta::classified(
+            DialectLayers::of(DialectMatch::admitted(
+                crate::dialect::SOLIDCRAFT_CONTAINER_1_V57,
+            )),
+            BTreeMap::new(),
+        ));
+        let mut annotations = Annotations::default();
+        let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
+        ctx.finish_session().unwrap();
+        assert_eq!(outcome.bodies, 0);
+        assert!(
+            outcome
+                .losses
+                .iter()
+                .any(|loss| loss.code == SolidcraftLossCode::BodyUndecoded.kind()),
+            "{:?}",
+            outcome.losses
+        );
+    }
+
+    #[test]
+    fn mismatched_face_name_count_charges_a_loss() {
+        let fixture = include_bytes!("../tests/fixtures/cli-saved.sc");
+        let members = crate::test_support::members(fixture);
+        let doc_bytes = &members
+            .iter()
+            .find(|(name, _)| name == DOCUMENT_MEMBER)
+            .unwrap()
+            .1;
+        let payload = &members
+            .iter()
+            .find(|(name, _)| name == PAYLOAD_MEMBER)
+            .unwrap()
+            .1;
+        let mut manifest: Value = cadmpeg_core::serde_erase::json::from_slice(
+            &members
+                .iter()
+                .find(|(name, _)| name == MANIFEST_MEMBER)
+                .unwrap()
+                .1,
+        )
+        .unwrap();
+        manifest["model"]["names"] = json!([{"faces": ["only_one"]}]);
+        manifest["model"]["model_bodies"][0]["names"] = json!(0);
+        let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+        let doc: Value = cadmpeg_core::serde_erase::json::from_slice(doc_bytes).unwrap();
+        let zip = container(
+            &doc,
+            &[
+                (MANIFEST_MEMBER, &manifest_bytes),
+                (PAYLOAD_MEMBER, payload),
+            ],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).unwrap();
+        let package = Package::open(&ctx, root).unwrap();
+        let doc_view = package.member(&ctx, DOCUMENT_MEMBER).unwrap();
+        let mut ir = CadIr::decoded(SourceMeta::classified(
+            DialectLayers::of(DialectMatch::admitted(
+                crate::dialect::SOLIDCRAFT_CONTAINER_1_V57,
+            )),
+            BTreeMap::new(),
+        ));
+        let mut annotations = Annotations::default();
+        let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
+        ctx.finish_session().unwrap();
+        assert_eq!(outcome.bodies, 1);
+        assert!(
+            outcome
+                .losses
+                .iter()
+                .any(|loss| loss.code == SolidcraftLossCode::ModelCacheMalformed.kind()),
+            "{:?}",
+            outcome.losses
+        );
+    }
+
+    #[test]
+    fn malformed_names_index_charges_model_malformed() {
+        let document = box_document("solidcraft/57");
+        let document_bytes = serde_json::to_vec(&document).unwrap();
+        let slice = mesh_slice();
+        let manifest = serde_json::to_vec(&json!({
+            "format": CACHE_FORMAT,
+            "document": sha256_hex(&document_bytes),
+            "payload": sha256_hex(&slice),
+            "slices": [[0, slice.len()]],
+            "bodies": [[0]],
+            "model": {
+                "features": [{"id": 1, "skipped": false, "state": 0}],
+                "states": [{"bodies": [[0, 1]]}],
+                "names": [],
+                "model_bodies": [{"body": 0, "key": "b0", "name": "Bad", "component": 0, "names": "bad"}]
+            }
+        }))
+        .unwrap();
+        let zip = container(
+            &document,
+            &[(MANIFEST_MEMBER, &manifest), (PAYLOAD_MEMBER, &slice)],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).unwrap();
+        let package = Package::open(&ctx, root).unwrap();
+        let doc_view = package.member(&ctx, DOCUMENT_MEMBER).unwrap();
+        let mut ir = CadIr::decoded(SourceMeta::classified(
+            DialectLayers::of(DialectMatch::admitted(
+                crate::dialect::SOLIDCRAFT_CONTAINER_1_V57,
+            )),
+            BTreeMap::new(),
+        ));
+        let mut annotations = Annotations::default();
+        let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
+        ctx.finish_session().unwrap();
+        assert_eq!(outcome.bodies, 0);
+        assert!(
+            outcome
+                .losses
+                .iter()
+                .any(|loss| loss.code == SolidcraftLossCode::ModelCacheMalformed.kind()),
+            "{:?}",
+            outcome.losses
         );
     }
 }

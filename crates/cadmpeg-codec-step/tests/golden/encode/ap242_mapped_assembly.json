@@ -1,0 +1,221 @@
+{
+  "explicit_ap242_e3": {
+    "output": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CAD model exported by cadmpeg'),'2;1');\nFILE_NAME('cadmpeg_model','1970-01-01T00:00:00',(''),(''),'cadmpeg-step','cadmpeg','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }'));\nENDSEC;\nDATA;\n#1 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );\n#2 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n#3 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n#4 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#1,'distance_accuracy_value','maximum model space distance');\n#5 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2,#3)) REPRESENTATION_CONTEXT('Context','3D') );\n#6 = CARTESIAN_POINT('',(0.,0.,0.));\n#7 = DIRECTION('',(0.,0.,1.));\n#8 = DIRECTION('',(1.,0.,0.));\n#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#10 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#11 = CARTESIAN_POINT('',(40.,5.,0.));\n#12 = AXIS2_PLACEMENT_3D('',#11,#7,#8);\n#13 = APPLICATION_CONTEXT('managed model based 3d engineering');\n#14 = APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2022,#13);\n#15 = PRODUCT_CONTEXT('',#13,'mechanical');\n#16 = PRODUCT('ROOT','Root assembly','',(#15));\n#17 = PRODUCT_DEFINITION_FORMATION('','',#16);\n#18 = PRODUCT_DEFINITION_CONTEXT('part definition',#13,'design');\n#19 = PRODUCT_DEFINITION('ROOT','',#17,#18);\n#20 = PRODUCT_DEFINITION_SHAPE('','',#19);\n#21 = SHAPE_REPRESENTATION('Root assembly',(#9,#12),#5);\n#22 = SHAPE_DEFINITION_REPRESENTATION(#20,#21);\n#23 = PRODUCT('CHILD','Child part','',(#15));\n#24 = PRODUCT_DEFINITION_FORMATION('','',#23);\n#25 = PRODUCT_DEFINITION('CHILD','',#24,#18);\n#26 = PRODUCT_DEFINITION_SHAPE('','',#25);\n#27 = SHAPE_REPRESENTATION('Child part',(#10),#5);\n#28 = SHAPE_DEFINITION_REPRESENTATION(#26,#27);\n#29 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('step:product:occurrence#12','Mapped child','',#19,#25,$);\n#30 = PRODUCT_DEFINITION_SHAPE('','',#29);\n#31 = ITEM_DEFINED_TRANSFORMATION('','',#10,#12);\n#32 = ( REPRESENTATION_RELATIONSHIP('','',#27,#21) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#31) SHAPE_REPRESENTATION_RELATIONSHIP() );\n#33 = CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#32,#30);\n#34 = INTEGER_REPRESENTATION_ITEM('number of children',1);\n#35 = REPRESENTATION('',(#34),#5);\n#36 = PROPERTY_DEFINITION('geometric validation property','',#20);\n#37 = PROPERTY_DEFINITION_REPRESENTATION(#36,#35);\nENDSEC;\nEND-ISO-10303-21;\n",
+    "report": {
+      "census": {
+        "basis": "target_records",
+        "counts": {
+          "APPLICATION_CONTEXT": 1,
+          "APPLICATION_PROTOCOL_DEFINITION": 1,
+          "AXIS2_PLACEMENT_3D": 3,
+          "CARTESIAN_POINT": 2,
+          "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION": 1,
+          "DIRECTION": 2,
+          "GEOMETRIC_REPRESENTATION_CONTEXT": 1,
+          "INTEGER_REPRESENTATION_ITEM": 1,
+          "ITEM_DEFINED_TRANSFORMATION": 1,
+          "LENGTH_UNIT": 1,
+          "NEXT_ASSEMBLY_USAGE_OCCURRENCE": 1,
+          "PLANE_ANGLE_UNIT": 1,
+          "PRODUCT": 2,
+          "PRODUCT_CONTEXT": 1,
+          "PRODUCT_DEFINITION": 2,
+          "PRODUCT_DEFINITION_CONTEXT": 1,
+          "PRODUCT_DEFINITION_FORMATION": 2,
+          "PRODUCT_DEFINITION_SHAPE": 3,
+          "PROPERTY_DEFINITION": 1,
+          "PROPERTY_DEFINITION_REPRESENTATION": 1,
+          "REPRESENTATION": 1,
+          "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION": 1,
+          "SHAPE_DEFINITION_REPRESENTATION": 2,
+          "SHAPE_REPRESENTATION": 2,
+          "SOLID_ANGLE_UNIT": 1,
+          "UNCERTAINTY_MEASURE_WITH_UNIT": 1
+        }
+      },
+      "identity": {
+        "kind": "native",
+        "target": "step:ap242-e3"
+      },
+      "losses": [
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "target.source-dialect-displaced",
+              "kind": "source_dialect_displaced",
+              "namespace": "step"
+            }
+          },
+          "message": "source dialect step:ap242 was displaced by target dialect step:ap242-e3; the source dialect identity is not preserved",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "export.no-geometry-written",
+              "kind": "geometry_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "no geometry was written to a STEP representation",
+          "severity": "error"
+        }
+      ],
+      "notes": [],
+      "write_path": {
+        "fidelity": {
+          "kind": "not_provided"
+        },
+        "kind": "synthesized"
+      }
+    }
+  },
+  "explicit_default": {
+    "output": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CAD model exported by cadmpeg'),'2;1');\nFILE_NAME('cadmpeg_model','1970-01-01T00:00:00',(''),(''),'cadmpeg-step','cadmpeg','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );\n#2 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n#3 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n#4 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#1,'distance_accuracy_value','maximum model space distance');\n#5 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2,#3)) REPRESENTATION_CONTEXT('Context','3D') );\n#6 = CARTESIAN_POINT('',(0.,0.,0.));\n#7 = DIRECTION('',(0.,0.,1.));\n#8 = DIRECTION('',(1.,0.,0.));\n#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#10 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#11 = CARTESIAN_POINT('',(40.,5.,0.));\n#12 = AXIS2_PLACEMENT_3D('',#11,#7,#8);\n#13 = APPLICATION_CONTEXT('automotive design');\n#14 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#13);\n#15 = PRODUCT_CONTEXT('',#13,'mechanical');\n#16 = PRODUCT('ROOT','Root assembly','',(#15));\n#17 = PRODUCT_DEFINITION_FORMATION('','',#16);\n#18 = PRODUCT_DEFINITION_CONTEXT('part definition',#13,'design');\n#19 = PRODUCT_DEFINITION('ROOT','',#17,#18);\n#20 = PRODUCT_DEFINITION_SHAPE('','',#19);\n#21 = SHAPE_REPRESENTATION('Root assembly',(#9,#12),#5);\n#22 = SHAPE_DEFINITION_REPRESENTATION(#20,#21);\n#23 = PRODUCT('CHILD','Child part','',(#15));\n#24 = PRODUCT_DEFINITION_FORMATION('','',#23);\n#25 = PRODUCT_DEFINITION('CHILD','',#24,#18);\n#26 = PRODUCT_DEFINITION_SHAPE('','',#25);\n#27 = SHAPE_REPRESENTATION('Child part',(#10),#5);\n#28 = SHAPE_DEFINITION_REPRESENTATION(#26,#27);\n#29 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('step:product:occurrence#12','Mapped child','',#19,#25,$);\n#30 = PRODUCT_DEFINITION_SHAPE('','',#29);\n#31 = ITEM_DEFINED_TRANSFORMATION('','',#10,#12);\n#32 = ( REPRESENTATION_RELATIONSHIP('','',#27,#21) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#31) SHAPE_REPRESENTATION_RELATIONSHIP() );\n#33 = CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#32,#30);\n#34 = INTEGER_REPRESENTATION_ITEM('number of children',1);\n#35 = REPRESENTATION('',(#34),#5);\n#36 = PROPERTY_DEFINITION('geometric validation property','',#20);\n#37 = PROPERTY_DEFINITION_REPRESENTATION(#36,#35);\nENDSEC;\nEND-ISO-10303-21;\n",
+    "report": {
+      "census": {
+        "basis": "target_records",
+        "counts": {
+          "APPLICATION_CONTEXT": 1,
+          "APPLICATION_PROTOCOL_DEFINITION": 1,
+          "AXIS2_PLACEMENT_3D": 3,
+          "CARTESIAN_POINT": 2,
+          "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION": 1,
+          "DIRECTION": 2,
+          "GEOMETRIC_REPRESENTATION_CONTEXT": 1,
+          "INTEGER_REPRESENTATION_ITEM": 1,
+          "ITEM_DEFINED_TRANSFORMATION": 1,
+          "LENGTH_UNIT": 1,
+          "NEXT_ASSEMBLY_USAGE_OCCURRENCE": 1,
+          "PLANE_ANGLE_UNIT": 1,
+          "PRODUCT": 2,
+          "PRODUCT_CONTEXT": 1,
+          "PRODUCT_DEFINITION": 2,
+          "PRODUCT_DEFINITION_CONTEXT": 1,
+          "PRODUCT_DEFINITION_FORMATION": 2,
+          "PRODUCT_DEFINITION_SHAPE": 3,
+          "PROPERTY_DEFINITION": 1,
+          "PROPERTY_DEFINITION_REPRESENTATION": 1,
+          "REPRESENTATION": 1,
+          "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION": 1,
+          "SHAPE_DEFINITION_REPRESENTATION": 2,
+          "SHAPE_REPRESENTATION": 2,
+          "SOLID_ANGLE_UNIT": 1,
+          "UNCERTAINTY_MEASURE_WITH_UNIT": 1
+        }
+      },
+      "identity": {
+        "kind": "native",
+        "target": "step:ap214"
+      },
+      "losses": [
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "target.source-dialect-displaced",
+              "kind": "source_dialect_displaced",
+              "namespace": "step"
+            }
+          },
+          "message": "source dialect step:ap242 was displaced by target dialect step:ap214; the source dialect identity is not preserved",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "export.no-geometry-written",
+              "kind": "geometry_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "no geometry was written to a STEP representation",
+          "severity": "error"
+        }
+      ],
+      "notes": [],
+      "write_path": {
+        "fidelity": {
+          "kind": "not_provided"
+        },
+        "kind": "synthesized"
+      }
+    }
+  },
+  "inherit": {
+    "output": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CAD model exported by cadmpeg'),'2;1');\nFILE_NAME('cadmpeg_model','1970-01-01T00:00:00',(''),(''),'cadmpeg-step','cadmpeg','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );\n#2 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n#3 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n#4 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#1,'distance_accuracy_value','maximum model space distance');\n#5 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2,#3)) REPRESENTATION_CONTEXT('Context','3D') );\n#6 = CARTESIAN_POINT('',(0.,0.,0.));\n#7 = DIRECTION('',(0.,0.,1.));\n#8 = DIRECTION('',(1.,0.,0.));\n#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#10 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#11 = CARTESIAN_POINT('',(40.,5.,0.));\n#12 = AXIS2_PLACEMENT_3D('',#11,#7,#8);\n#13 = APPLICATION_CONTEXT('automotive design');\n#14 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#13);\n#15 = PRODUCT_CONTEXT('',#13,'mechanical');\n#16 = PRODUCT('ROOT','Root assembly','',(#15));\n#17 = PRODUCT_DEFINITION_FORMATION('','',#16);\n#18 = PRODUCT_DEFINITION_CONTEXT('part definition',#13,'design');\n#19 = PRODUCT_DEFINITION('ROOT','',#17,#18);\n#20 = PRODUCT_DEFINITION_SHAPE('','',#19);\n#21 = SHAPE_REPRESENTATION('Root assembly',(#9,#12),#5);\n#22 = SHAPE_DEFINITION_REPRESENTATION(#20,#21);\n#23 = PRODUCT('CHILD','Child part','',(#15));\n#24 = PRODUCT_DEFINITION_FORMATION('','',#23);\n#25 = PRODUCT_DEFINITION('CHILD','',#24,#18);\n#26 = PRODUCT_DEFINITION_SHAPE('','',#25);\n#27 = SHAPE_REPRESENTATION('Child part',(#10),#5);\n#28 = SHAPE_DEFINITION_REPRESENTATION(#26,#27);\n#29 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('step:product:occurrence#12','Mapped child','',#19,#25,$);\n#30 = PRODUCT_DEFINITION_SHAPE('','',#29);\n#31 = ITEM_DEFINED_TRANSFORMATION('','',#10,#12);\n#32 = ( REPRESENTATION_RELATIONSHIP('','',#27,#21) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#31) SHAPE_REPRESENTATION_RELATIONSHIP() );\n#33 = CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#32,#30);\n#34 = INTEGER_REPRESENTATION_ITEM('number of children',1);\n#35 = REPRESENTATION('',(#34),#5);\n#36 = PROPERTY_DEFINITION('geometric validation property','',#20);\n#37 = PROPERTY_DEFINITION_REPRESENTATION(#36,#35);\nENDSEC;\nEND-ISO-10303-21;\n",
+    "report": {
+      "census": {
+        "basis": "target_records",
+        "counts": {
+          "APPLICATION_CONTEXT": 1,
+          "APPLICATION_PROTOCOL_DEFINITION": 1,
+          "AXIS2_PLACEMENT_3D": 3,
+          "CARTESIAN_POINT": 2,
+          "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION": 1,
+          "DIRECTION": 2,
+          "GEOMETRIC_REPRESENTATION_CONTEXT": 1,
+          "INTEGER_REPRESENTATION_ITEM": 1,
+          "ITEM_DEFINED_TRANSFORMATION": 1,
+          "LENGTH_UNIT": 1,
+          "NEXT_ASSEMBLY_USAGE_OCCURRENCE": 1,
+          "PLANE_ANGLE_UNIT": 1,
+          "PRODUCT": 2,
+          "PRODUCT_CONTEXT": 1,
+          "PRODUCT_DEFINITION": 2,
+          "PRODUCT_DEFINITION_CONTEXT": 1,
+          "PRODUCT_DEFINITION_FORMATION": 2,
+          "PRODUCT_DEFINITION_SHAPE": 3,
+          "PROPERTY_DEFINITION": 1,
+          "PROPERTY_DEFINITION_REPRESENTATION": 1,
+          "REPRESENTATION": 1,
+          "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION": 1,
+          "SHAPE_DEFINITION_REPRESENTATION": 2,
+          "SHAPE_REPRESENTATION": 2,
+          "SOLID_ANGLE_UNIT": 1,
+          "UNCERTAINTY_MEASURE_WITH_UNIT": 1
+        }
+      },
+      "identity": {
+        "kind": "native",
+        "target": "step:ap214"
+      },
+      "losses": [
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "target.source-dialect-displaced",
+              "kind": "source_dialect_displaced",
+              "namespace": "step"
+            }
+          },
+          "message": "source dialect step:ap242 was displaced by target dialect step:ap214; the source dialect identity is not preserved",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "export.no-geometry-written",
+              "kind": "geometry_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "no geometry was written to a STEP representation",
+          "severity": "error"
+        }
+      ],
+      "notes": [],
+      "write_path": {
+        "fidelity": {
+          "kind": "not_provided"
+        },
+        "kind": "synthesized"
+      }
+    }
+  }
+}

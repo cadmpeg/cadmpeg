@@ -7,7 +7,7 @@ use cadmpeg_core::{
     decode::{DecodeContext, View},
     CodecError,
 };
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 fn noncanonical(entry: &EntryRecord) -> bool {
     entry.uses_utf8_name_encoding()
@@ -22,7 +22,11 @@ fn noncanonical(entry: &EntryRecord) -> bool {
 pub(crate) fn losses(
     archive: &ArchiveSnapshot<'_>,
 ) -> std::vec::Vec<cadmpeg_ir::report::loss::LossNote> {
-    let mut losses = Vec::new();
+    let mut losses: Vec<_> = archive
+        .recovery_note()
+        .map(|note| StepLossCode::ContainerDirectoryRecovered.note(note))
+        .into_iter()
+        .collect();
     for entry in archive.entries() {
         if noncanonical(entry) {
             let message = format!("ZIP member {:?} has noncanonical filename, compression, encryption or local framing; retained its declaration while decoding the required root", entry.name);

@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use crate::container::ContainerScan;
 use crate::surface::SurfaceKind;
 
-use super::super::uniqueness::UniqueById;
+use crate::uniqueness::UniqueById;
 
 pub(in crate::decode) fn withhold_unresolved_cone_origins(
     ctx: &DecodeContext<'_>,

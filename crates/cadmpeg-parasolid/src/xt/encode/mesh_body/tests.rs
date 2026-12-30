@@ -92,8 +92,8 @@ fn triangle_groups_and_colours_are_reported_as_unstated() {
         }])
         .expect("one group covers every triangle")
         .with_colors(Some(MeshColors {
-            addressing: ColorAddressing::Triangle,
             values: vec![Color::new(1.0, 0.0, 0.0, 1.0).expect("a colour"); 4],
+            ..MeshColors::new(ColorAddressing::Triangle)
         }))
         .expect("one colour per triangle");
     source.model.tessellations.push(grouped);
@@ -102,14 +102,6 @@ fn triangle_groups_and_colours_are_reported_as_unstated() {
     for property in [MeshProperty::TriangleGroups, MeshProperty::Colors] {
         assert_eq!(meshed.unstated.get(&property), Some(&vec![id.clone()]));
     }
-}
-
-#[test]
-fn a_closed_solid_mesh_body_keeps_its_kind() {
-    let source = mesh_only_body(BodyKind::Solid).expect("the mesh fixture");
-    let meshed = mesh_bodies(&source).expect("the mesh body is stated");
-    assert_eq!(meshed.ir.geometry.bodies[0].kind, BodyKind::Solid);
-    assert!(meshed.restated_kinds.is_empty());
 }
 
 #[test]

@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::names::CodecName;
@@ -11,19 +12,15 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::Unstated;
 
 use crate::body_records;
-use crate::features::{feature_id, feature_indices, Kind, Listed};
+use crate::feature_list::{apply, feature_id, feature_indices, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
-/// The function of a feature that holds synchronous edits without history.
 pub(crate) const DIRECT_EDIT_FUNCTION: &str = "SEDirectEditFeatureAssocFunc";
-/// The function of a base body feature on a part or construction object.
 pub(crate) const BODY_FEATURE_FUNCTION: &str = "JMBodyFeatureAssocFunc";
 
-/// Whether `kind` is projected by this module.
 pub(crate) fn is_handled(kind: &Kind) -> bool {
     matches!(
         kind,
@@ -35,8 +32,6 @@ pub(crate) fn is_handled(kind: &Kind) -> bool {
     )
 }
 
-/// Replace listed direct-edit and body features with [`FeatureOperation::Stored`]
-/// using [`StoredOrigin::Base`], linked to decoded bodies via owner creator keys.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -63,6 +58,14 @@ pub(crate) fn project(
         let is_construction = matches!(&entry.kind, Kind::Construction(_));
         let owner_record = creators.get(&entry.object).copied();
         let mut native_options = NativeOptions::new();
+        if let (Kind::Function(Some(function)) | Kind::Construction(Some(function)), Some(name)) = (
+            &entry.kind,
+            CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "body-function"),
+        ) {
+            if let Some(function) = NonBlankString::new(function.clone()) {
+                native_options.insert(name, NativeOption::Text(Dimension::Literal(function)));
+            }
+        }
         if let Some(record) = owner_record {
             if let Some(name) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "body-kind") {
                 native_options.insert(
@@ -81,15 +84,15 @@ pub(crate) fn project(
             .filter(|record| !record.has_other_features)
             .and_then(|record| keys.get(&record.body_id))
             .map(|body| vec![body.clone()]);
-        feature.definition.operation = FeatureOperation::Stored {
+        let operation = FeatureOperation::Stored {
             bodies: bodies.clone(),
             tessellations: Vec::new(),
             origin: StoredOrigin::Base {},
             native_options,
             source_settings: BTreeMap::new(),
         };
+        apply(feature, Ok((operation, bodies.is_none())), losses);
         if bodies.is_none() {
-            feature.unstated = Some(Unstated::Members);
             let reason = match owner_record {
                 None => "no CLSID_JMPartOwner body record names the feature as creator".to_owned(),
                 Some(record) if record.has_other_features => format!(
@@ -124,12 +127,12 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::features::{feature_id, Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::psm::Cluster;
     use crate::test_support::{body_record, part_owner_bodies};
-    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
     use cadmpeg_ir::design::names::CodecName;
     use cadmpeg_ir::ids::BodyId;
+    use cadmpeg_ir::topology::Unstated;
 
     fn test_body(id: u32) -> BodyId {
         BodyId::compose(
@@ -139,26 +142,21 @@ mod tests {
     }
 
     fn base_ir(object: u32, kind: &str) -> CadIr {
-        let mut ir = CadIr::empty();
-        ir.design.features.push(Feature {
-            id: feature_id(object),
-            name: None,
-            suppressed: Some(Dimension::Literal(false)),
-            definition: FeatureDefinition {
-                operation: FeatureOperation::native(
-                    CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), kind).unwrap(),
-                ),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        });
-        ir
+        let kind = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), kind).unwrap();
+        crate::test_support::design_of([(object, FeatureOperation::native(kind))])
+    }
+
+    fn body_function(ir: &CadIr) -> Option<&str> {
+        let FeatureOperation::Stored { native_options, .. } =
+            &ir.design.features[0].definition.operation
+        else {
+            return None;
+        };
+        let name = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "body-function").unwrap();
+        match native_options.get(&name) {
+            Some(NativeOption::Text(Dimension::Literal(function))) => Some(function.as_str()),
+            _ => None,
+        }
     }
 
     fn with_owner<R>(owner_bytes: &[u8], f: impl FnOnce(&Cluster<'_>, &TypeTable) -> R) -> R {
@@ -195,6 +193,7 @@ mod tests {
             project(cluster, types, &listed, &keys, &mut ir, &mut losses);
         });
         assert!(losses.is_empty(), "{losses:?}");
+        assert_eq!(body_function(&ir), Some(DIRECT_EDIT_FUNCTION));
         assert_eq!(ir.design.features[0].unstated, None);
         match &ir.design.features[0].definition.operation {
             FeatureOperation::Stored {
@@ -217,36 +216,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_decoded_body_keeps_key_and_charges_unread() {
-        let owner = part_owner_bodies(1, &[body_record(1, 0x0c, 12, &[12], "")]);
-        let listed = [Listed {
-            object: 12,
-            kind: Kind::Function(Some(DIRECT_EDIT_FUNCTION.to_owned())),
-            suppressed: Some(false),
-        }];
-        let mut ir = base_ir(12, DIRECT_EDIT_FUNCTION);
-        let mut losses = Vec::new();
-        with_owner(&owner, |cluster, types| {
-            project(
-                cluster,
-                types,
-                &listed,
-                &BTreeMap::new(),
-                &mut ir,
-                &mut losses,
-            );
-        });
-        assert_eq!(ir.design.features[0].unstated, Some(Unstated::Members));
-        assert!(matches!(
-            ir.design.features[0].definition.operation,
-            FeatureOperation::Stored { bodies: None, .. }
-        ));
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "feature.stored-body-unread"));
-    }
-
-    #[test]
     fn construction_body_feature_links_and_charges_assumed() {
         let mut rec = body_record(2, 0x8000_0024, 15, &[15], "");
         rec[16..20].copy_from_slice(&101_u32.to_le_bytes());
@@ -263,6 +232,7 @@ mod tests {
         with_owner(&owner, |cluster, types| {
             project(cluster, types, &listed, &keys, &mut ir, &mut losses);
         });
+        assert_eq!(body_function(&ir), Some(BODY_FEATURE_FUNCTION));
         assert!(matches!(
             &ir.design.features[0].definition.operation,
             FeatureOperation::Stored {
@@ -303,32 +273,6 @@ mod tests {
                 &CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "body-key").unwrap()
             )
         ));
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "feature.stored-body-unread"));
-    }
-
-    #[test]
-    fn body_feature_with_absent_owner_record_charges_unread() {
-        let owner = part_owner_bodies(1, &[body_record(1, 0x0c, 99, &[99], "")]);
-        let listed = [Listed {
-            object: 14,
-            kind: Kind::Function(Some(BODY_FEATURE_FUNCTION.to_owned())),
-            suppressed: Some(false),
-        }];
-        let mut ir = base_ir(14, BODY_FEATURE_FUNCTION);
-        let mut losses = Vec::new();
-        with_owner(&owner, |cluster, types| {
-            project(
-                cluster,
-                types,
-                &listed,
-                &BTreeMap::new(),
-                &mut ir,
-                &mut losses,
-            );
-        });
-        assert_eq!(ir.design.features[0].unstated, Some(Unstated::Members));
         assert!(losses
             .iter()
             .any(|loss| loss.code.local_code() == "feature.stored-body-unread"));

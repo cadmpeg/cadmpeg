@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "fcstd"
+name = "FreeCAD"
+scopes = ["fcstd", "freecad"]
+codec = "FcstdCodec"
+extensions = ["fcstd"]
+
+[write]
+extensions = ["fcstd"]
+binary = true

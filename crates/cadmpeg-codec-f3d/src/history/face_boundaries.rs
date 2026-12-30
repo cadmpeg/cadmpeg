@@ -2,97 +2,190 @@
 //! Face and edge changes, face boundary contexts, and edge recipe reference contexts.
 
 use super::body_closures::stable_ref;
-use super::face_resolution::effective_faces;
-use super::loop_index::LoopIndex;
 use super::topology_cache::TopologyQueryCache;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use super::topology_rows::surface_of_face;
+use crate::design::face_resolve::effective_faces;
+use cadmpeg_f3d_native::history_records::face_points::LazyFaceBoundaries;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmHistoricalEntityDelta, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
+    AsmHistory,
+};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-fn state_chain_transitions<'a>(
-    history: &'a AsmHistory,
-    state: &'a AsmDeltaState,
+pub(super) fn fold_family_deltas<R: Default>(
+    history: &AsmHistory,
+    state: &AsmDeltaState,
     previous_state_id: i64,
-) -> Option<&'a [usize]> {
-    let order = history.validated_state_chain()?;
-    let start = order
-        .iter()
-        .position(|&index| std::ptr::eq(&raw const history.states()[index], state))?;
-    let end = order[start..]
-        .iter()
-        .position(|&index| history.states()[index].state_id == previous_state_id)?;
-    Some(&order[start..start + end])
+    reverse: bool,
+    select: impl Fn(&AsmHistoricalTopologyDelta) -> &AsmHistoricalEntityDelta,
+    mut fold: impl FnMut(&mut R, &AsmHistoricalEntityDelta),
+) -> Option<R> {
+    let mut acc = R::default();
+    let interval = history.interval(state, previous_state_id)?;
+    if reverse {
+        for transition in interval.transitions().rev() {
+            fold(&mut acc, select(&transition.topology));
+        }
+    } else {
+        for transition in interval.transitions() {
+            fold(&mut acc, select(&transition.topology));
+        }
+    }
+    Some(acc)
+}
+
+#[derive(Default)]
+pub(super) struct FaceDeltaSummary {
+    pub(super) updated: BTreeSet<i64>,
+    pub(super) deleted: BTreeSet<i64>,
+    pub(super) inserted: BTreeSet<i64>,
+}
+
+#[cfg(test)]
+impl FaceDeltaSummary {
+    pub(super) fn updated(updated: &BTreeSet<i64>) -> Self {
+        Self {
+            updated: updated.clone(),
+            ..Self::default()
+        }
+    }
+}
+
+pub(super) fn face_delta_across_state_chain(
+    history: &AsmHistory,
+    state: &AsmDeltaState,
+    previous_state_id: i64,
+) -> Option<FaceDeltaSummary> {
+    fold_family_deltas(
+        history,
+        state,
+        previous_state_id,
+        false,
+        |delta| &delta.faces,
+        |summary: &mut FaceDeltaSummary, faces| {
+            summary.updated.extend(faces.updated.iter().copied());
+            summary.deleted.extend(faces.deleted.iter().copied());
+            summary.inserted.extend(faces.inserted.iter().copied());
+        },
+    )
 }
 
 pub(super) fn face_changes_across_state_chain(
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous_state_id: i64,
-) -> Option<HashSet<i64>> {
-    let slice = state_chain_transitions(history, state, previous_state_id)?;
-    let mut changed = HashSet::new();
-    for &index in slice {
-        let transition = history.states()[index].transition.as_ref()?;
-        for face in transition
-            .topology
-            .faces
-            .deleted
-            .iter()
-            .chain(&transition.topology.faces.updated)
-        {
-            changed.insert(*face);
-        }
-    }
-    Some(changed)
+) -> Option<FastSet<i64>> {
+    fold_family_deltas(
+        history,
+        state,
+        previous_state_id,
+        false,
+        |delta| &delta.faces,
+        |changed: &mut FastSet<i64>, faces| {
+            changed.extend(faces.deleted.iter().chain(&faces.updated).copied());
+        },
+    )
 }
 
-/// The faces that the transitions from the preceding state to `state` delete
-/// and that `state` does not hold again.
+pub(super) fn leaves_face_unchanged<'a>(
+    (history, state, previous_state_id): (&AsmHistory, &AsmDeltaState, i64),
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+    face: i64,
+) -> bool {
+    let changed = face_changes_across_state_chain(history, state, previous_state_id);
+    if changed.is_none_or(|changed| changed.is_empty() || changed.contains(&face)) {
+        return false;
+    }
+    let surfaces = topology
+        .face_surfaces
+        .iter()
+        .filter(|binding| binding.entity == face)
+        .map(|binding| binding.carrier)
+        .collect::<FastSet<_>>();
+    let mut edges = FastSet::default();
+    let complete = topology_queries
+        .boundaries
+        .get(
+            topology,
+            cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new,
+        )
+        .visit_complete_edges(face, |edge| {
+            edges.insert(edge);
+            Some(())
+        });
+    if complete.is_none() {
+        return false;
+    }
+    history
+        .interval(state, previous_state_id)
+        .is_some_and(|interval| {
+            interval.transitions().all(|transition| {
+                [
+                    (&transition.topology.surfaces, &surfaces),
+                    (&transition.topology.edges, &edges),
+                ]
+                .into_iter()
+                .all(|(delta, held)| {
+                    delta
+                        .deleted
+                        .iter()
+                        .chain(&delta.updated)
+                        .all(|slot| !held.contains(slot))
+                })
+            })
+        })
+}
+
 pub(super) fn face_deletions_across_state_chain(
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous_state_id: i64,
-) -> Option<HashSet<i64>> {
-    let mut deleted = HashSet::new();
-    for &index in state_chain_transitions(history, state, previous_state_id)?
-        .iter()
-        .rev()
-    {
-        let faces = &history.states()[index].transition.as_ref()?.topology.faces;
-        deleted.extend(faces.deleted.iter().copied());
-        for face in &faces.inserted {
-            deleted.remove(face);
-        }
-    }
-    Some(deleted)
+) -> Option<FastSet<i64>> {
+    fold_family_deltas(
+        history,
+        state,
+        previous_state_id,
+        true,
+        |delta| &delta.faces,
+        |deleted: &mut FastSet<i64>, faces| {
+            deleted.extend(faces.deleted.iter().copied());
+            for face in &faces.inserted {
+                deleted.remove(face);
+            }
+        },
+    )
 }
 
-/// The face slots that the transitions of an interval delete and insert.
+#[derive(Default)]
 pub(super) struct FaceTurnover {
     pub(super) deleted: BTreeSet<i64>,
     pub(super) inserted: BTreeSet<i64>,
 }
 
-/// Each face that a transition from the preceding state to `state` deletes or
-/// inserts. A face can be in both sets.
 pub(super) fn face_turnover_across_state_chain(
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> Option<FaceTurnover> {
-    let mut deleted = BTreeSet::new();
-    let mut inserted = BTreeSet::new();
-    for &index in state_chain_transitions(history, state, previous_state_id)? {
-        let faces = &history.states()[index].transition.as_ref()?.topology.faces;
-        deleted.extend(faces.deleted.iter().copied());
-        inserted.extend(faces.inserted.iter().copied());
-    }
-    Some(FaceTurnover { deleted, inserted })
+    fold_family_deltas(
+        history,
+        state,
+        previous_state_id,
+        false,
+        |delta| &delta.faces,
+        |turnover: &mut FaceTurnover, faces| {
+            turnover.deleted.extend(faces.deleted.iter().copied());
+            turnover.inserted.extend(faces.inserted.iter().copied());
+        },
+    )
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub(super) struct EdgeChanges {
-    pub(super) deleted: HashSet<i64>,
-    pub(super) updated: HashSet<i64>,
+    pub(super) deleted: FastSet<i64>,
+    pub(super) updated: FastSet<i64>,
 }
 
 pub(super) fn edge_changes_across_state_chain(
@@ -100,24 +193,22 @@ pub(super) fn edge_changes_across_state_chain(
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> Option<EdgeChanges> {
-    let slice = state_chain_transitions(history, state, previous_state_id)?;
-    let mut deleted = HashSet::new();
-    let mut updated = HashSet::new();
-    for &index in slice {
-        let transition = history.states()[index].transition.as_ref()?;
-        for edge in &transition.topology.edges.deleted {
-            deleted.insert(*edge);
-        }
-        for edge in &transition.topology.edges.updated {
-            updated.insert(*edge);
-        }
-    }
-    Some(EdgeChanges { deleted, updated })
+    fold_family_deltas(
+        history,
+        state,
+        previous_state_id,
+        false,
+        |delta| &delta.edges,
+        |changes: &mut EdgeChanges, edges| {
+            changes.deleted.extend(edges.deleted.iter().copied());
+            changes.updated.extend(edges.updated.iter().copied());
+        },
+    )
 }
 
 pub(super) fn face_operand_support_candidates<'a>(
     candidates: &'a [cadmpeg_ir::ids::FaceId],
-    first_reference: Option<&crate::records::dimensions::DesignRecipeReference>,
+    first_reference: Option<&cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
     recipe_reference: Option<i32>,
 ) -> std::borrow::Cow<'a, [cadmpeg_ir::ids::FaceId]> {
     let mut candidates = std::borrow::Cow::Borrowed(candidates);
@@ -138,9 +229,10 @@ pub(super) fn face_boundary_edges<'a>(
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Vec<i64> {
-    let boundaries = topology_queries
-        .boundaries
-        .get(topology, super::topology_cache::FaceBoundaries::new);
+    let boundaries = topology_queries.boundaries.get(
+        topology,
+        cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new,
+    );
     let mut edges = Vec::new();
     for face in faces.iter().filter_map(|face| stable_ref(face.as_str())) {
         edges.extend(boundaries.stated_edges(face));
@@ -169,38 +261,42 @@ pub(super) fn face_boundary_contexts_for_slots<'a>(
     face_slots: &[i64],
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
-) -> Vec<crate::records::topology::historical_context::DesignHistoricalFaceBoundaryContext> {
-    let index = topology_queries.loops.get(topology, LoopIndex::new);
+) -> Vec<
+    cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceBoundaryContext,
+> {
+    let index = topology_queries
+        .loops
+        .get(topology, LazyFaceBoundaries::new);
     let edge_endpoints = topology_queries
         .endpoints
         .get(topology, super::topology_cache::endpoint_index);
     let mut contexts = Vec::new();
     'faces: for face_slot in face_slots {
-        let Some(face_loops) = index.face_loops.get(face_slot).copied().flatten() else {
+        let Some(face_loops) = index.face_loops.sole(*face_slot) else {
             continue;
         };
         let mut loops = Vec::new();
-        for loop_slot in face_loops {
-            let Some(loop_coedges) = index.loop_coedges.get(loop_slot).copied().flatten() else {
+        for loop_slot in &face_loops.member_refs {
+            let Some(loop_coedges) = index.loop_coedges.sole(*loop_slot) else {
                 continue 'faces;
             };
             let mut coedges = Vec::new();
-            for coedge_slot in loop_coedges {
-                let Some(edge_slot) = index.coedge_edges.get(coedge_slot).copied().flatten() else {
+            for coedge_slot in &loop_coedges.member_refs {
+                let Some(coedge) = index.coedges.sole(*coedge_slot) else {
                     continue 'faces;
                 };
 
                 coedges.push(
-                    crate::records::topology::historical_context::DesignHistoricalLoopCoedge {
+                    cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopCoedge {
                         coedge_slot: *coedge_slot,
-                        edge_slot,
+                        edge_slot: coedge.edge,
                     },
                 );
             }
             let boundary = historical_loop_boundary(coedges, index, edge_endpoints);
 
             loops.push(
-                crate::records::topology::historical_context::DesignHistoricalFaceLoopContext {
+                cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceLoopContext {
                     loop_slot: *loop_slot,
                     boundary,
                 },
@@ -208,7 +304,7 @@ pub(super) fn face_boundary_contexts_for_slots<'a>(
         }
 
         contexts.push(
-            crate::records::topology::historical_context::DesignHistoricalFaceBoundaryContext {
+            cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceBoundaryContext {
                 face_slot: *face_slot,
                 loops,
             },
@@ -218,15 +314,15 @@ pub(super) fn face_boundary_contexts_for_slots<'a>(
 }
 
 pub(super) fn historical_loop_boundary(
-    coedges: Vec<crate::records::topology::historical_context::DesignHistoricalLoopCoedge>,
-    index: &LoopIndex<'_>,
+    coedges: Vec<
+        cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopCoedge,
+    >,
+    index: &LazyFaceBoundaries,
     edge_endpoints: &super::topology_cache::EdgeEndpoints,
-) -> crate::records::topology::historical_context::DesignHistoricalLoopBoundary {
-    use crate::records::topology::{
-        historical_context::DesignHistoricalLoopBoundary,
-        historical_context::DesignHistoricalLoopPoint,
-        historical_context::DesignHistoricalLoopPosition,
-        historical_context::DesignHistoricalLoopVertex,
+) -> cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopBoundary {
+    use cadmpeg_f3d_native::records::topology::historical_context::{
+        DesignHistoricalLoopBoundary, DesignHistoricalLoopPoint, DesignHistoricalLoopPosition,
+        DesignHistoricalLoopVertex,
     };
     let mut vertices = Vec::new();
     for (ordinal, coedge) in coedges.iter().enumerate() {
@@ -257,29 +353,24 @@ pub(super) fn historical_loop_boundary(
     }
     let mut points = Vec::new();
     for vertex in &vertices {
-        let Some(point_slot) = index
-            .vertex_points
-            .get(&vertex.vertex_slot)
-            .copied()
-            .flatten()
-        else {
+        let Some(binding) = index.vertices.points.sole(vertex.vertex_slot) else {
             return DesignHistoricalLoopBoundary::Vertices(vertices);
         };
 
         points.push(DesignHistoricalLoopPoint {
             vertex: vertex.clone(),
-            point_slot,
+            point_slot: binding.carrier,
         });
     }
     let mut positions = Vec::new();
     for point in &points {
-        let Some(position) = index.positions.get(&point.point_slot).copied().flatten() else {
+        let Some(row) = index.vertices.positions.sole(point.point_slot) else {
             return DesignHistoricalLoopBoundary::Points(points);
         };
 
         positions.push(DesignHistoricalLoopPosition {
             point: point.clone(),
-            position,
+            position: row.position,
         });
     }
     DesignHistoricalLoopBoundary::Positions(positions)
@@ -290,7 +381,7 @@ pub(super) fn preceding_support_face_slots(
     result_topology: &AsmHistoricalTopology,
     preceding_topology: &AsmHistoricalTopology,
 ) -> Vec<i64> {
-    let mut preceding_faces = HashSet::new();
+    let mut preceding_faces = FastSet::default();
     for face in &preceding_topology.faces {
         preceding_faces.insert(*face);
     }
@@ -299,16 +390,9 @@ pub(super) fn preceding_support_face_slots(
         let Some(result_face) = stable_ref(result_face.as_str()) else {
             continue;
         };
-        let mut result_bindings = result_topology
-            .face_surfaces
-            .iter()
-            .filter(|binding| binding.entity == result_face);
-        let Some(carrier) = result_bindings.next().map(|binding| binding.carrier) else {
+        let Some(carrier) = surface_of_face(result_topology, result_face) else {
             continue;
         };
-        if result_bindings.next().is_some() {
-            continue;
-        }
         let mut preceding_bindings = preceding_topology.face_surfaces.iter().filter(|binding| {
             binding.carrier == carrier && preceding_faces.contains(&binding.entity)
         });
@@ -329,19 +413,16 @@ pub(super) struct EdgeBoundaryContext<'a, 'b> {
     pub(super) boundary_edges: &'b [i64],
 }
 
-/// Face boundaries named by edge-recipe reference contexts, stored once per
-/// historical state and face slot.
 #[derive(Default)]
 pub(crate) struct FaceBoundaryArena {
-    pub(super) records:
-        BTreeMap<String, crate::records::topology::historical_context::AsmFaceBoundary>,
-    /// Identities of faces whose loop topology is incomplete in their state.
-    pub(super) incomplete: HashSet<String>,
+    pub(super) records: BTreeMap<
+        String,
+        cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary,
+    >,
+    pub(super) incomplete: FastSet<String>,
 }
 
 impl FaceBoundaryArena {
-    /// Return the boundary identities of the complete `face_slots` in the
-    /// state, in slot order, and store each boundary not yet present.
     pub(super) fn intern<'a>(
         &mut self,
         state: &AsmDeltaState,
@@ -351,7 +432,7 @@ impl FaceBoundaryArena {
     ) -> Vec<String> {
         let mut ids = Vec::new();
         for face_slot in face_slots {
-            let Some(id) = crate::records::topology::historical_context::AsmFaceBoundary::identity(
+            let Some(id) = cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary::identity(
                 &state.id,
                 state.byte_offset,
                 *face_slot,
@@ -373,7 +454,7 @@ impl FaceBoundaryArena {
                 };
                 self.records.insert(
                     id.clone(),
-                    crate::records::topology::historical_context::AsmFaceBoundary {
+                    cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary {
                         id: id.clone(),
                         parent: state.id.clone(),
                         face_slot: boundary.face_slot,
@@ -386,8 +467,6 @@ impl FaceBoundaryArena {
         ids
     }
 
-    /// Store the boundaries of `other` not yet present and return their
-    /// identities.
     pub(super) fn absorb(&mut self, other: Self) -> Vec<String> {
         self.incomplete.extend(other.incomplete);
         let mut added = Vec::new();
@@ -400,33 +479,29 @@ impl FaceBoundaryArena {
         added
     }
 
-    /// Remove the boundaries `ids` names.
     pub(super) fn remove(&mut self, ids: &[String]) {
         for id in ids {
             self.records.remove(id);
         }
     }
 
-    /// The stored boundaries in identity order.
     pub(crate) fn into_records(
         self,
-    ) -> Vec<crate::records::topology::historical_context::AsmFaceBoundary> {
+    ) -> Vec<cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary> {
         self.records.into_values().collect()
     }
 }
 
-/// [`edge_recipe_reference_context_by`] with the union of each name's
-/// Design references.
 #[cfg(test)]
 pub(super) fn edge_recipe_reference_context<'a>(
     reference_ordinal: u32,
-    lane: &[crate::records::dimensions::DesignRecipeReference],
+    lane: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
     result: EdgeBoundaryContext<'a, '_>,
     preceding: EdgeBoundaryContext<'a, '_>,
     changed_edges: &HashSet<i64>,
     topology_queries: &mut TopologyQueryCache<'a>,
     face_boundaries: &mut FaceBoundaryArena,
-) -> crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
+) -> cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
     edge_recipe_reference_context_by(
         reference_ordinal,
         (lane, super::recipe_index::NameReferences::Union),
@@ -441,7 +516,7 @@ pub(super) fn edge_recipe_reference_context<'a>(
 pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
     reference_ordinal: u32,
     (lane, names): (
-        &[crate::records::dimensions::DesignRecipeReference],
+        &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
         super::recipe_index::NameReferences,
     ),
     result: EdgeBoundaryContext<'a, '_>,
@@ -449,7 +524,7 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
     changed_edges: &HashSet<i64, S>,
     topology_queries: &mut TopologyQueryCache<'a>,
     face_boundaries: &mut FaceBoundaryArena,
-) -> crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
+) -> cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
     let candidate_faces = super::recipe_index::reference_lane_faces_by(lane, names);
     let candidate_faces = candidate_faces.faces.as_slice();
     let face_slots = |faces: &[cadmpeg_ir::ids::FaceId]| {
@@ -500,7 +575,7 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
         .copied()
         .filter(|edge| changed_edges.contains(edge))
         .collect::<Vec<_>>();
-    let mut support_edges = HashSet::new();
+    let mut support_edges = FastSet::default();
     for edge in preceding_support_face_boundary_ids
         .iter()
         .filter_map(|id| face_boundaries.records.get(id))
@@ -517,7 +592,7 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
         .collect::<Vec<_>>();
     changed_reference_edge_slots.sort_unstable_by(Ord::cmp);
     changed_reference_edge_slots.dedup();
-    crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
+    cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
         reference_ordinal,
         result_faces,
         result_face_boundary_ids,
@@ -532,94 +607,72 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
     }
 }
 
-/// The one candidate edge that every face set named by the first side of a
-/// standard edge recipe bounds, with no incidence fallback.
-pub(super) fn side_one_common_edge(
-    structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
-    reference_contexts: &[crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext],
-    candidate_edges: &[i64],
-) -> Option<i64> {
-    let side = structure.and_then(|structure| structure.sides.first())?;
-    let mut ordinals = Vec::new();
-    for value in std::iter::once(side.header_value)
-        .chain(side.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        ordinals.push(usize::try_from(value).ok()?.checked_sub(1)?);
-    }
-    ordinals.sort_unstable_by(Ord::cmp);
-    ordinals.dedup();
-    if ordinals.len() < 2 {
-        return None;
-    }
-    let mut candidates: Option<Vec<i64>> = None;
-    for ordinal in ordinals {
-        let context = reference_contexts.get(ordinal)?;
-        if Some(context.reference_ordinal) != u32::try_from(ordinal).ok() {
-            return None;
-        }
-        let edges = &context.shared_edge_slots;
-        match &mut candidates {
-            None => candidates = Some(edges.clone()),
-            Some(candidates) => candidates.retain(|edge| edges.contains(edge)),
-        }
-    }
-    let mut candidates = candidates?;
-    candidates.retain(|edge| candidate_edges.contains(edge));
-    candidates.sort_unstable_by(Ord::cmp);
-    candidates.dedup();
-    match candidates.as_slice() {
-        [edge] => Some(*edge),
-        _ => None,
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::leaves_face_unchanged;
+    use crate::history::topology_cache::TopologyQueryCache;
+    use crate::test_support::history::{delta_state, history};
+    use cadmpeg_f3d_native::history_records::{
+        AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
+        AsmHistoricalTopologyDelta, AsmHistoricalTransition,
+    };
 
-/// Resolve the unique candidate edge shared by the non-null face references
-/// in the first side of a standard edge recipe.
-pub(super) fn side_one_recipe_edge(
-    structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
-    reference_contexts: &[crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext],
-    selectors: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
-    candidate_edges: &[i64],
-) -> Option<i64> {
-    let side = structure.and_then(|structure| structure.sides.first())?;
-    let mut ordinals = Vec::new();
-    for value in std::iter::once(side.header_value)
-        .chain(side.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        let ordinal = usize::try_from(value)
-            .ok()
-            .and_then(|value| value.checked_sub(1))?;
-
-        ordinals.push(ordinal);
-    }
-    ordinals.sort_unstable_by(Ord::cmp);
-    ordinals.dedup();
-    let mut edge_sets = Vec::new();
-    for ordinal in ordinals {
-        let context = reference_contexts.get(ordinal)?;
-        if Some(context.reference_ordinal) != u32::try_from(ordinal).ok() {
-            return None;
-        }
-
-        edge_sets.push(context.shared_edge_slots.as_slice());
-    }
-    if edge_sets.iter().any(|edges| edges.is_empty()) {
-        return None;
-    }
-    let first = edge_sets.first()?;
-    let mut candidates = first.to_vec();
-    for edges in edge_sets.iter().skip(1) {
-        candidates.retain(|candidate| edges.contains(candidate));
-    }
-    candidates.retain(|candidate| candidate_edges.contains(candidate));
-    candidates.sort_unstable_by(Ord::cmp);
-    candidates.dedup();
-    match candidates.as_slice() {
-        [edge] => Some(*edge),
-        _ => {
-            crate::design::edge_resolve::resolved_edge_candidate_intersection(selectors, edge_sets)
-        }
+    #[test]
+    fn leaves_face_unchanged_is_false_when_a_coedge_row_is_missing() {
+        let topology = AsmHistoricalTopology {
+            faces: vec![1].into(),
+            face_loops: vec![AsmHistoricalRelation {
+                owner_ref: 1,
+                member_refs: vec![10],
+            }]
+            .into(),
+            loop_coedges: vec![AsmHistoricalRelation {
+                owner_ref: 10,
+                member_refs: vec![100, 101],
+            }]
+            .into(),
+            coedge_topology: vec![AsmHistoricalCoedge {
+                coedge: 100,
+                owner_loop: 10,
+                edge: 200,
+                next: 101,
+                previous: 101,
+                radial_next: 100,
+            }]
+            .into(),
+            ..Default::default()
+        };
+        let mut current = delta_state("h:state#2".into(), "h", 2);
+        current.node_index = 0;
+        let mut delta = AsmHistoricalTopologyDelta::default();
+        delta.faces.updated.push(9);
+        delta.edges.updated.push(201);
+        current.transition = Some(AsmHistoricalTransition {
+            geometry_unchanged: false,
+            previous_state_id: Some(1),
+            records: cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta::default(),
+            topology: delta,
+            record_revisions: Vec::new(),
+            rows: cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default(),
+        });
+        let mut previous = delta_state("h:state#1".into(), "h", 1);
+        previous.node_index = 1;
+        let asm = history(
+            "h".into(),
+            0,
+            None,
+            false,
+            vec![
+                (current.clone(), None, Vec::new()),
+                (previous, Some(topology.clone()), Vec::new()),
+            ],
+        );
+        let mut cache = TopologyQueryCache::default();
+        assert!(!leaves_face_unchanged(
+            (&asm, &current, 1),
+            &topology,
+            &mut cache,
+            1
+        ));
     }
 }

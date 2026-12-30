@@ -3,11 +3,13 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::{
-    Deserialize, DisplayColorFrame, LinkedRow, PaletteIndex, RmDisplayColorAssignment,
-    RmDisplayColorAssignmentEncoding, Serialize, TargetRow,
+use super::super::column_row::wire::{
+    build_linked_row, build_target_row, LinkedRowEncodingWire, TargetRowEncodingWire,
 };
-use crate::om::compact::{atom, row_indices};
+use super::{
+    Deserialize, DisplayColorFrame, PaletteIndex, RmDisplayColorAssignment,
+    RmDisplayColorAssignmentEncoding, Serialize,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -20,41 +22,13 @@ pub(super) enum EncodingWire {
         raw_object_index: NativeBytes<Vec<u8>>,
         /// Absolute leading-object token offset.
         object_index_source_offset: u64,
-        /// Row discriminator.
-        discriminator: crate::om::discriminators::LinkedIndexDiscriminator,
-        /// Target index.
-        target_index: u32,
-        /// Exact target-index token.
-        raw_target_index: NativeBytes<Vec<u8>>,
-        /// Absolute target-index token offset.
-        target_index_source_offset: u64,
-        /// Three post-marker indices.
-        indices: [u32; 3],
-        /// Exact post-marker index tokens.
-        raw_indices: [NativeBytes<Vec<u8>>; 3],
-        /// Absolute post-marker token offsets.
-        index_source_offsets: [u64; 3],
-        /// Row flag.
-        flag: crate::om::discriminators::LinkedIndexFlag,
-        /// Row mode.
-        mode: crate::om::discriminators::IndexRowMode,
+        #[serde(flatten)]
+        fields: LinkedRowEncodingWire<NativeBytes<Vec<u8>>>,
     },
     /// Target-index row without a leading object identity.
     Target {
-        /// Target index.
-        target_index: u32,
-        /// Exact target-index token.
-        raw_target_index: NativeBytes<Vec<u8>>,
-        /// Absolute target-index token offset.
-        target_index_source_offset: u64,
-        /// Three post-marker indices.
-        indices: [u32; 3],
-        /// Exact post-marker index tokens.
-        raw_indices: [NativeBytes<Vec<u8>>; 3],
-        /// Absolute post-marker token offsets.
-        index_source_offsets: [u64; 3],
-        /// Row mode.
-        mode: crate::om::discriminators::IndexRowMode,
+        #[serde(flatten)]
+        fields: TargetRowEncodingWire<NativeBytes<Vec<u8>>>,
     },
 }
 
@@ -66,24 +40,10 @@ impl From<RmDisplayColorAssignmentEncoding> for EncodingWire {
                 object_index: row.first_index().atom.value(),
                 raw_object_index: row.first_index().atom.raw().to_vec().into(),
                 object_index_source_offset: row.first_index().offset,
-                discriminator: row.discriminator(),
-                target_index: row.target_index().atom.value(),
-                raw_target_index: row.target_index().atom.raw().to_vec().into(),
-                target_index_source_offset: row.target_index().offset,
-                indices: row.indices().map(|index| index.atom.value()),
-                raw_indices: row.indices().map(|index| index.atom.raw().to_vec().into()),
-                index_source_offsets: row.indices().map(|index| index.offset),
-                flag: row.flag(),
-                mode: row.mode(),
+                fields: LinkedRowEncodingWire::from_owned(&row),
             },
             RmDisplayColorAssignmentEncoding::Target(row) => Self::Target {
-                target_index: row.target_index().atom.value(),
-                raw_target_index: row.target_index().atom.raw().to_vec().into(),
-                target_index_source_offset: row.target_index().offset,
-                indices: row.indices().map(|index| index.atom.value()),
-                raw_indices: row.indices().map(|index| index.atom.raw().to_vec().into()),
-                index_source_offsets: row.indices().map(|index| index.offset),
-                mode: row.mode(),
+                fields: TargetRowEncodingWire::from_owned(&row),
             },
         }
     }
@@ -94,78 +54,41 @@ impl TryFrom<EncodingWire> for RmDisplayColorAssignmentEncoding {
     fn try_from(wire: EncodingWire) -> Result<Self, Self::Error> {
         match wire {
             EncodingWire::Linked {
-                target_index,
-                raw_target_index,
-                target_index_source_offset,
-                indices,
-                raw_indices,
-                index_source_offsets,
-                mode,
                 object_index,
                 raw_object_index,
                 object_index_source_offset,
-                discriminator,
-                flag,
+                fields,
             } => {
-                let [a, b, c] = row_indices(&indices, &raw_indices);
-                let indices = [a?.into(), b?.into(), c?.into()];
-                let target = atom(
-                    target_index,
-                    &raw_target_index,
-                    "target_index/raw_target_index",
-                )?
-                .into();
-                let first = atom(
-                    object_index,
-                    &raw_object_index,
-                    "object_index/raw_object_index",
-                )?;
                 let offset = object_index_source_offset
                     .checked_sub(2)
                     .ok_or("object_index_source_offset precedes row prefix")?;
-                let row = LinkedRow::<(), u64>::new(
-                    first,
-                    discriminator,
-                    target,
-                    indices,
-                    flag,
-                    mode,
+                let row = build_linked_row(
+                    (
+                        object_index,
+                        &raw_object_index,
+                        "object_index/raw_object_index",
+                        object_index_source_offset,
+                    ),
+                    fields.discriminator,
+                    fields.flag,
+                    fields.target_fields(),
+                    ((), [(), (), ()]),
                     offset,
-                )
-                .ok_or("object_index_source_offset: row extent overflows")?;
-                if row.target_index().offset != target_index_source_offset {
-                    return Err("target_index_source_offset differs from row layout".into());
-                }
-                if row.indices().map(|index| index.offset) != index_source_offsets {
-                    return Err("index_source_offsets differ from row layout".into());
-                }
+                    "object_index_source_offset",
+                )?;
                 Ok(Self::Linked(row))
             }
-            EncodingWire::Target {
-                target_index,
-                raw_target_index,
-                target_index_source_offset,
-                indices,
-                raw_indices,
-                index_source_offsets,
-                mode,
-            } => {
-                let [a, b, c] = row_indices(&indices, &raw_indices);
-                let indices = [a?.into(), b?.into(), c?.into()];
-                let target = atom(
-                    target_index,
-                    &raw_target_index,
-                    "target_index/raw_target_index",
-                )?
-                .into();
-                let offset = target_index_source_offset
+            EncodingWire::Target { fields } => {
+                let offset = fields
+                    .target_index_source_offset
                     .checked_sub(5)
                     .ok_or("target_index_source_offset precedes row prefix")?;
-                let row = TargetRow::<(), u64>::new(target, indices, mode, offset)
-                    .ok_or("target_index_source_offset: row extent overflows")?;
-                if row.indices().map(|index| index.offset) != index_source_offsets {
-                    return Err("index_source_offsets differ from row layout".into());
-                }
+                let row = build_target_row(
+                    fields.target_fields(),
+                    ((), [(), (), ()]),
+                    offset,
+                    "target_index_source_offset",
+                )?;
                 Ok(Self::Target(row))
             }
         }
@@ -289,5 +212,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_target_object_id, String, "target_object_id");

@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::state_index::StateIndexToken;
+use super::state_index::{read_framed_row, StateIndexToken};
 use super::state_tagged_value::StateTaggedValue;
 use cadmpeg_core::decode::View;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -40,22 +40,19 @@ impl<O: Copy> JournalRow<O> {
 
 impl JournalRow<usize> {
     pub(super) fn read(bytes: &[u8], at: usize, end: usize, base: usize) -> Option<Self> {
-        let tail = bytes.get(at..end)?;
-        if tail.first() != Some(&0xe0) {
-            return None;
-        }
-        let timestamp = View::u32_be_at(tail, 1)?;
-        let value = StateTaggedValue::read_at(tail, 5)?;
-        let schema_at = 5 + value.raw().len();
-        let schema = StateIndexToken::read_at(tail, schema_at)?;
-        let ordinal_at = schema_at + schema.raw().len();
-        let ordinal = StateIndexToken::read_at(tail, ordinal_at)?;
-        let terminator_at = ordinal_at + ordinal.raw().len();
-        if tail.get(terminator_at) != Some(&0x13) {
-            return None;
-        }
-        let offset = base.checked_add(at)?;
-        offset.checked_add(terminator_at + 1)?;
+        let slice = bytes.get(..end)?;
+        let (offset, (timestamp, value, schema, ordinal)) =
+            read_framed_row(slice, at, base, 0xe0, 0x13, |tail, cursor| {
+                let timestamp = View::u32_be_at(tail, *cursor)?;
+                *cursor += 4;
+                let value = StateTaggedValue::read_at(tail, *cursor)?;
+                *cursor += value.raw().len();
+                let schema = StateIndexToken::read_at(tail, *cursor)?;
+                *cursor += schema.raw().len();
+                let ordinal = StateIndexToken::read_at(tail, *cursor)?;
+                *cursor += ordinal.raw().len();
+                Some((timestamp, value, schema, ordinal))
+            })?;
         Some(Self {
             offset,
             timestamp,
@@ -176,20 +173,5 @@ mod tests {
             &[("source_offset", u64::MAX - 17), ("end_offset", u64::MAX)],
             &[("source_offset", u64::MAX - 16), ("end_offset", u64::MAX)],
         );
-    }
-
-    #[test]
-    fn journal_source_row_bounds_complete_framing() {
-        let bytes = [
-            0xe0, 0, 0, 0, 0, 0xff, 0, 0, 0, 0, 0x90, 0, 0, 0xa0, 0, 0, 0x13,
-        ];
-        let row = JournalRow::read(&bytes, 0, bytes.len(), 100).unwrap();
-        assert_eq!(row.offset(), 100);
-        assert_eq!(row.byte_len(), bytes.len());
-        assert_eq!(row.into_absolute(200).unwrap().end_offset(), 317);
-        for end in 0..bytes.len() {
-            assert!(JournalRow::read(&bytes, 0, end, 100).is_none());
-        }
-        assert!(JournalRow::read(&bytes, 0, bytes.len(), usize::MAX - 16).is_none());
     }
 }

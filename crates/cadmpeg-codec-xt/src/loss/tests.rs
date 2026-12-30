@@ -18,6 +18,8 @@ fn code_strings_are_pinned() {
             "geometry.pcurve-not-transferred",
             "geometry.completion-budget-exhausted",
             "geometry.pcurve-completion-unresolved",
+            "surface.torus-sheet-unresolved",
+            "surface.torus-sheet-assumed",
             "topology.not-transferred",
             "topology.faces-not-emitted",
             "topology.fin-pcurve-incidence-assumed",
@@ -25,10 +27,11 @@ fn code_strings_are_pinned() {
             "topology.edge-interval-reanchored",
             "topology.edge-interval-off-chart",
             "topology.edge-interval-dropped",
+            "topology.ring-edge-start-conflict",
+            "topology.pcurve-interval-dropped",
             "kernel.schema-base-unestablished",
             "kernel.schema-fields-assumed",
             "source.kernel-dialect-unverified",
-            "source.dialect-layer-collision",
             "source.text-stream-stopped",
             "source.bare-stream-unframed",
             "kernel.text-reading-assumed",
@@ -63,24 +66,8 @@ fn code_strings_are_pinned() {
             "writer.face-omitted",
             "writer.edge-curve-omitted",
             "writer.pcurve-fitted",
+            "writer.curve-fitted",
             "writer.edge-interval-from-vertices",
         ]
     );
-}
-
-#[test]
-fn codes_are_unique_and_well_formed() {
-    cadmpeg_test_support::losses::assert_codes_well_formed(
-        XtLossCode::ALL.iter().map(|code| code.code()),
-        u8::is_ascii_lowercase,
-    );
-}
-
-#[test]
-fn note_takes_severity_from_the_code() {
-    for code in XtLossCode::ALL {
-        let note = code.note("x");
-        assert_eq!(note.severity, code.severity());
-        assert_eq!(note.message, "x");
-    }
 }

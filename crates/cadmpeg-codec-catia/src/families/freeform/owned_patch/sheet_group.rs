@@ -2,25 +2,31 @@
 //! Allocation-scoped sheet groups and their packed face rosters.
 
 mod endpoint_sites;
+mod face_passes;
 pub(in crate::families::freeform) mod shown_wires;
 mod witnesses;
+
+pub(super) use self::face_passes::{ROLLING_BOUNDARY_RETRY_PRIORITY, VERTEX_RETRY_PRIORITY};
 
 use std::cell::RefCell;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use cadmpeg_core::decode::View;
-use cadmpeg_ir::math::Point3;
-
-use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
-use crate::wire::records::{
-    parse_consolidated_allocation_record, physical_offset, ConsolidatedFamily as Family,
-    ConsolidatedFrameFlag as Flag, ConsolidatedRecord, SourceExtent,
+use crate::families::b2::records::is_group_separator;
+use crate::wire::bytes::{
+    allocation_reference, leading_count, AllocationReference, AllocationReferenceEncoding,
 };
+use crate::wire::records::{
+    parse_consolidated_allocation_record, ConsolidatedFamily as Family,
+    ConsolidatedFrameFlag as Flag, ConsolidatedRecord, LogicalExtents,
+};
+use cadmpeg_core::decode::View;
 
+use self::face_passes::FacePasses;
+use super::super::standard_carriers::u32_nurbs_surface;
 use super::roster::{
-    allocation_width, legacy_body, logical_bytes, payload, roster_tail, sheet_references,
-    sheet_references_with_flags, wide_roster, BodyRoots, Member, SheetMembers,
+    allocation_width, legacy_body, payload, roster_tail, sheet_references, wide_roster, BodyRoots,
+    Member, SheetMembers, ROSTER_SOURCE,
 };
 use super::trimmed_face::{RollingSupports, Source};
 use super::{boundary, fit, CadIr, Patch, Stream};
@@ -33,14 +39,6 @@ fn identity_token(record: &ConsolidatedRecord) -> Option<usize> {
     (token != 0).then_some(token)
 }
 
-fn apply_signed_delta(address: usize, delta: i64) -> Option<usize> {
-    if delta >= 0 {
-        address.checked_add(usize::try_from(delta).ok()?)
-    } else {
-        address.checked_sub(usize::try_from(delta.unsigned_abs()).ok()?)
-    }
-}
-
 pub(super) fn root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
     root_with_header(record, bytes, allocation_width(record).is_some())
 }
@@ -50,11 +48,7 @@ fn identity_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
 }
 
 fn root_with_header(record: &ConsolidatedRecord, bytes: &[u8], header_ok: bool) -> bool {
-    if record.family() != Family::B
-        || record.flag() != Flag::Flag13
-        || record.class() != 0x5b
-        || !header_ok
-    {
+    if record.family() != Family::B || !record.is_body_group() || !header_ok {
         return false;
     }
     let Some(body) = payload(bytes, record).filter(|p| shell_slots(p).is_some()) else {
@@ -81,10 +75,7 @@ fn root_with_header(record: &ConsolidatedRecord, bytes: &[u8], header_ok: bool) 
     next.class() == 0x61
         && next.flag() == Flag::Flag03
         && payload(bytes, &next)
-            .and_then(|p| {
-                sheet_references_with_flags(p, next.family(), 3)
-                    .or_else(|| sheet_references_with_flags(p, next.family(), 1))
-            })
+            .and_then(|p| sheet_references(p, 3).or_else(|| sheet_references(p, 1)))
             .is_some()
 }
 
@@ -94,12 +85,44 @@ pub(super) fn backward_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
 
 fn distant_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
     record.family() == Family::B
-        && record.flag() == Flag::Flag13
-        && record.class() == 0x5b
+        && record.is_body_group()
         && allocation_width(record).is_some()
         && payload(bytes, record)
             .and_then(|body| domain_slots(body, false))
             .is_some_and(|slots| matches!(slots.as_slice(), &[slot] if slot > 0))
+}
+
+/// The class-`61` sheet that `target` names, directly or as the one shell of a
+/// class-`65` lump, and the control nibble that its roster then has.
+fn unwrap_lump_shell(
+    records: &[ConsolidatedRecord],
+    bytes: &[u8],
+    target: usize,
+) -> Option<(usize, u8)> {
+    let frame = records.get(target)?;
+    let stores = |frame: &ConsolidatedRecord, class, body: &[u8]| {
+        frame.family() == Family::B
+            && frame.flag() == Flag::Flag03
+            && frame.class() == class
+            && payload(bytes, frame) == Some(body)
+    };
+    let (shell, control) = if is_group_separator(bytes, frame) && frame.flag() == Flag::Flag03 {
+        let run = records.get(target..=target + 2)?;
+        if !crate::wire::records::records_are_contiguous(run)
+            || !stores(&run[1], 0x60, &[0x81, 0x03])
+        {
+            return None;
+        }
+        (target + 2, 1)
+    } else {
+        (target, 3)
+    };
+    let frame = &records[shell];
+    (frame.class() == 0x61 && frame.flag() == Flag::Flag03).then_some((shell, control))
+}
+
+fn is_sheet_face(frame: &ConsolidatedRecord) -> bool {
+    frame.family() == Family::B && frame.class() == 0x5f && frame.flag() == Flag::Flag03
 }
 
 pub(super) fn has_distant_sheet_root(bytes: &[u8], records: &[ConsolidatedRecord]) -> bool {
@@ -151,22 +174,11 @@ pub(super) fn has_distant_sheet_root(bytes: &[u8], records: &[ConsolidatedRecord
         let offset = prefix_after[first..seg_end[seg]].partition_point(|&sum| sum - base <= end);
         (offset > 0).then_some(first + offset - 1)
     };
-    let is_axis_group = |group_index: usize| {
-        group_index
-            .checked_sub(crate::families::b5::graph::AXIS_SYSTEM_CARRIERS.len())
-            .is_some_and(|start| {
-                records[start..group_index]
-                    .iter()
-                    .map(ConsolidatedRecord::class)
-                    .eq(crate::families::b5::graph::AXIS_SYSTEM_CARRIERS)
-            })
-    };
+    let is_axis_group =
+        |group_index: usize| shown_wires::axis_system_carrier_start(records, group_index).is_some();
     let resolve_face = |shell_index: usize, reference: AllocationReference| -> bool {
         let Ok(value) = usize::try_from(reference.value) else {
             return false;
-        };
-        let is_face = |frame: &ConsolidatedRecord| {
-            frame.family() == Family::B && frame.class() == 0x5f && frame.flag() == Flag::Flag03
         };
         match reference.encoding {
             AllocationReferenceEncoding::BackwardDistance
@@ -189,7 +201,7 @@ pub(super) fn has_distant_sheet_root(bytes: &[u8], records: &[ConsolidatedRecord
                         && crate::wire::records::records_are_contiguous(
                             &records[start - 1..=start],
                         )
-                        && is_face(&records[start - 1]);
+                        && is_sheet_face(&records[start - 1]);
                 }
                 let Some(want) = total.checked_sub(value) else {
                     return false;
@@ -198,14 +210,13 @@ pub(super) fn has_distant_sheet_root(bytes: &[u8], records: &[ConsolidatedRecord
                 prefix_after[start..shell_index]
                     .binary_search(&want)
                     .ok()
-                    .is_some_and(|offset| is_face(&records[start + offset]))
+                    .is_some_and(|offset| is_sheet_face(&records[start + offset]))
             }
             AllocationReferenceEncoding::OwnedChild
             | AllocationReferenceEncoding::TaggedU8
             | AllocationReferenceEncoding::TaggedU16
-            | AllocationReferenceEncoding::TaggedU24 => {
-                forward_target(shell_index, value).is_some_and(|index| is_face(&records[index]))
-            }
+            | AllocationReferenceEncoding::TaggedU24 => forward_target(shell_index, value)
+                .is_some_and(|index| is_sheet_face(&records[index])),
             _ => false,
         }
     };
@@ -222,41 +233,11 @@ pub(super) fn has_distant_sheet_root(bytes: &[u8], records: &[ConsolidatedRecord
         let Some(target_index) = forward_target(group_index, slot) else {
             continue;
         };
-        let target_frame = &records[target_index];
-        let (shell_index, expected_flags) = if target_frame.family() == Family::B
-            && target_frame.flag() == Flag::Flag03
-            && target_frame.class() == 0x65
-            && payload(bytes, target_frame) == Some(&[0x81, 0x03, 0x05, 0x0d])
-        {
-            let Some(lump) = records.get(target_index + 1) else {
-                continue;
-            };
-            if target_index + 2 >= records.len()
-                || !crate::wire::records::records_are_contiguous(
-                    &records[target_index..=target_index + 2],
-                )
-                || lump.family() != Family::B
-                || lump.flag() != Flag::Flag03
-                || lump.class() != 0x60
-                || payload(bytes, lump) != Some(&[0x81, 0x03])
-            {
-                continue;
-            }
-            (target_index + 2, Some(1_u8))
-        } else {
-            (target_index, None)
+        let Some((shell_index, control)) = unwrap_lump_shell(records, bytes, target_index) else {
+            continue;
         };
         let shell_frame = &records[shell_index];
-        if shell_frame.class() != 0x61 || shell_frame.flag() != Flag::Flag03 {
-            continue;
-        }
-        let Some(body) = payload(bytes, shell_frame) else {
-            continue;
-        };
-        let refs = match expected_flags {
-            Some(flags) => sheet_references_with_flags(body, shell_frame.family(), flags),
-            None => sheet_references(body, shell_frame.family()),
-        };
+        let refs = payload(bytes, shell_frame).and_then(|body| sheet_references(body, control));
         if let Some((references, _)) = refs {
             if !references.is_empty()
                 && references
@@ -276,8 +257,7 @@ fn identity_backward_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
 
 fn backward_root_with_header(record: &ConsolidatedRecord, bytes: &[u8], header_ok: bool) -> bool {
     record.family() == Family::B
-        && record.flag() == Flag::Flag13
-        && record.class() == 0x5b
+        && record.is_body_group()
         && payload(bytes, record)
             .and_then(backward_shell_distance)
             .is_some()
@@ -319,29 +299,26 @@ fn shell_slots(bytes: &[u8]) -> Option<Vec<usize>> {
 }
 
 fn domain_slots(bytes: &[u8], require_zero_start: bool) -> Option<Vec<usize>> {
-    let (count, mut at) = match *bytes.first()? {
-        0x08 => (*bytes.get(1)?, 2),
-        lead => (lead.checked_sub(0x80)?, 1),
-    };
-    let slots = increasing_slots(bytes, usize::from(count), &mut at, require_zero_start)?;
-    group_trailer(bytes.get(at..)?, count)?;
+    let (count, mut at) = leading_count(bytes)?;
+    let count_u8 = u8::try_from(count).ok()?;
+    let slots = increasing_slots(bytes, count, &mut at, require_zero_start)?;
+    group_trailer(bytes.get(at..)?, count_u8)?;
     Some(slots)
 }
 
 fn is_uncompressed_group(bytes: &[u8]) -> bool {
-    let Some((count, mut at)) = (match bytes.first().copied() {
-        Some(0x08) => bytes.get(1).copied().map(|c| (c, 2)),
-        Some(lead) => lead.checked_sub(0x80).map(|c| (c, 1)),
-        None => None,
-    }) else {
+    let Some((count, mut at)) = leading_count(bytes) else {
         return false;
     };
-    if increasing_slots(bytes, usize::from(count), &mut at, true).is_none() {
+    let Ok(count_u8) = u8::try_from(count) else {
+        return false;
+    };
+    if increasing_slots(bytes, count, &mut at, true).is_none() {
         return false;
     }
     bytes
         .get(at..)
-        .and_then(|tail| uncompressed_bounds_trailer(tail, count))
+        .and_then(|tail| uncompressed_bounds_trailer(tail, count_u8))
         .is_some()
 }
 
@@ -381,15 +358,8 @@ fn shell_container(bytes: &[u8]) -> Option<Vec<AllocationReference>> {
     (at == bytes.len()).then_some(refs)
 }
 
-/// A non-empty counted reference lane and the offset that follows it.
 fn counted_allocation_references(bytes: &[u8]) -> Option<(Vec<AllocationReference>, usize)> {
-    let (count, mut at) = match *bytes.first()? {
-        0x08 => (usize::from(*bytes.get(1)?), 2),
-        lead => (usize::from(lead.checked_sub(0x80)?), 1),
-    };
-    if count == 0 {
-        return None;
-    }
+    let (count, mut at) = leading_count(bytes)?;
     let refs = (0..count)
         .map(|_| allocation_reference(bytes, &mut at))
         .collect::<Option<Vec<_>>>()?;
@@ -439,11 +409,10 @@ fn bounds_trailer(bytes: &[u8], count: u8) -> Option<&[u8]> {
 }
 
 fn roster(bytes: &[u8], family: Family) -> Option<(Vec<usize>, &[u8])> {
-    let (count, mut at) = match (*bytes.first()?, family) {
-        (0x18, Family::A) => return wide_roster(bytes, 3),
-        (0x08, Family::A | Family::B) => (usize::from(*bytes.get(1)?), 2),
-        (lead, _) => (usize::from(lead.checked_sub(0x80)?), 1),
-    };
+    if (*bytes.first()?, family) == (0x18, Family::A) {
+        return wide_roster(bytes, 3);
+    }
+    let (count, mut at) = leading_count(bytes)?;
     let slots = increasing_slots(bytes, count, &mut at, false)?;
     let tail = bytes.get(at..)?;
     let bits = roster_tail(tail, count)?;
@@ -454,7 +423,7 @@ fn roster(bytes: &[u8], family: Family) -> Option<(Vec<usize>, &[u8])> {
 /// Whether a class-`61` sheet states a member before itself, or states slots
 /// that the forward roster grammar does not admit.
 fn names_member_ends(bytes: &[u8], family: Family) -> bool {
-    sheet_references(bytes, family).is_some_and(|(references, _)| {
+    sheet_references(bytes, 3).is_some_and(|(references, _)| {
         references.iter().any(|reference| {
             matches!(
                 reference.encoding,
@@ -473,8 +442,6 @@ fn header_steps(frame: &ConsolidatedRecord, journal: Journal) -> bool {
     }
 }
 
-/// Each frame start of the journals of `source` in stream order, with the start
-/// of the contiguous run that reaches it.
 fn journal_runs(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
@@ -501,8 +468,6 @@ fn journal_runs(
     runs
 }
 
-/// The start of the run that reaches the frame at `seed`, or `seed` when no run
-/// reaches it.
 fn run_reaching(runs: &[(usize, usize)], seed: usize) -> usize {
     runs.binary_search_by_key(&seed, |&(position, _)| position)
         .map_or(seed, |index| runs[index].1)
@@ -517,8 +482,7 @@ enum Journal {
 
 struct Allocations {
     starts: Vec<usize>,
-    end_index: BTreeMap<usize, usize>,
-    duplicate_ends: BTreeSet<usize>,
+    end_index: BTreeMap<usize, Option<usize>>,
     records: Vec<ConsolidatedRecord>,
     limit: usize,
     journal: Journal,
@@ -546,7 +510,6 @@ impl Allocations {
     fn read_journal(bytes: &[u8], start: usize, end: Option<usize>, journal: Journal) -> Self {
         let mut starts = Vec::new();
         let mut end_index = BTreeMap::new();
-        let mut duplicate_ends = BTreeSet::new();
         let mut records = Vec::new();
         let mut position = start;
         let mut limit = 0usize;
@@ -563,23 +526,20 @@ impl Allocations {
                 Journal::Signed => frame
                     .token()
                     .allocation_delta()
-                    .and_then(|delta| apply_signed_delta(limit, delta)),
+                    .and_then(|delta| limit.checked_add_signed(isize::try_from(delta).ok()?)),
                 Journal::Identity => identity_token(&frame).filter(|&token| token > limit),
             }) else {
                 break;
             };
             position = frame.source_range().end;
             starts.push(limit);
-            if end_index.insert(next, records.len()).is_some() {
-                duplicate_ends.insert(next);
-            }
+            cadmpeg_core::decode::insert_unique(&mut end_index, next, records.len());
             records.push(frame);
             limit = next;
         }
         Self {
             starts,
             end_index,
-            duplicate_ends,
             records,
             limit,
             journal,
@@ -695,25 +655,18 @@ impl Allocations {
     }
 
     fn ending_before(&self, end: usize) -> Option<usize> {
-        if self.duplicate_ends.contains(&end) {
-            return None;
-        }
-        self.end_index.get(&end).copied()
+        self.end_index.get(&end).copied().flatten()
     }
 
     fn after(&self, index: usize) -> usize {
         self.starts.get(index + 1).copied().unwrap_or(self.limit)
     }
 
-    #[cfg(test)]
-    fn faces(
-        &self,
-        bytes: &[u8],
-        shells: &[usize],
-        governing: bool,
-    ) -> Option<Vec<(usize, usize, bool)>> {
-        self.faces_and_containers_in_range(bytes, shells, 0, self.limit, governing)
-            .map(|group| group.faces)
+    fn index_of(&self, group: &ConsolidatedRecord) -> Option<usize> {
+        let start = group.source_range().start;
+        self.records
+            .binary_search_by_key(&start, |record| record.source_range().start)
+            .ok()
     }
 
     fn faces_and_containers_from_group(
@@ -722,10 +675,7 @@ impl Allocations {
         group: &ConsolidatedRecord,
         governing: bool,
     ) -> Option<GroupFaces> {
-        let group_index = self
-            .records
-            .binary_search_by_key(&group.source_range().start, |r| r.source_range().start)
-            .ok()?;
+        let group_index = self.index_of(group)?;
         let shells = payload(bytes, &self.records[group_index]).and_then(shell_slots)?;
         let base = self.after(group_index);
         let group_limit = self
@@ -734,11 +684,8 @@ impl Allocations {
             .enumerate()
             .skip(group_index + 1)
             .find(|(_, frame)| {
-                (frame.family() == Family::B
-                    && frame.flag() == Flag::Flag13
-                    && frame.class() == 0x5b)
-                    || (frame.class() == 0x65
-                        && payload(bytes, frame) == Some(&[0x81, 0x03, 0x05, 0x0d]))
+                (frame.family() == Family::B && frame.is_body_group())
+                    || is_group_separator(bytes, frame)
             })
             .map_or(self.limit, |(index, _)| self.starts[index]);
         self.faces_and_containers_in_range(bytes, &shells, base, group_limit, governing)
@@ -760,7 +707,6 @@ impl Allocations {
             let frame = &self.records[shell];
             if frame.class() == 0x65 && frame.flag() == Flag::Flag03 {
                 let lump_refs = uncompressed_lump(payload(bytes, frame)?)?;
-                let mut seen = BTreeSet::new();
                 for lump_ref in lump_refs {
                     let container = self.resolve(shell, lump_ref, false)?;
                     let cframe = &self.records[container];
@@ -769,32 +715,9 @@ impl Allocations {
                     }
                     let shell_refs = shell_container(payload(bytes, cframe)?)?;
                     for (shell_order, shell_ref) in shell_refs.into_iter().enumerate() {
-                        let roster_idx = self.resolve(container, shell_ref, false)?;
-                        let rframe = &self.records[roster_idx];
-                        if rframe.class() != 0x61 || rframe.flag() != Flag::Flag03 {
-                            return None;
-                        }
-                        containers
-                            .entry(roster_idx)
-                            .or_insert((container, shell_order));
-                        let rpayload = payload(bytes, rframe)?;
-                        let (references, bits) =
-                            sheet_references_with_flags(rpayload, rframe.family(), 1).or_else(
-                                || sheet_references_with_flags(rpayload, rframe.family(), 3),
-                            )?;
-                        for (index, reference) in references.into_iter().enumerate() {
-                            let face = self.resolve(roster_idx, reference, true)?;
-                            let f = &self.records[face];
-                            if f.class() != 0x5f
-                                || f.family() != Family::B
-                                || f.flag() != Flag::Flag03
-                                || !seen.insert(face)
-                            {
-                                return None;
-                            }
-                            let bit = index + 4;
-                            output.push((roster_idx, face, bits[bit / 8] & (1 << (bit % 8)) != 0));
-                        }
+                        let sheet = self.resolve(container, shell_ref, false)?;
+                        containers.entry(sheet).or_insert((container, shell_order));
+                        self.end_anchored_faces(bytes, sheet, &[1, 3], &mut output)?;
                     }
                 }
                 continue;
@@ -820,22 +743,17 @@ impl Allocations {
             {
                 return None;
             }
+            let mut seen = BTreeSet::new();
             for (index, member) in members.into_iter().enumerate() {
                 let slot = first.checked_add(member)?;
                 if slot >= end {
                     return None;
                 }
                 let face = self.starts.binary_search(&slot).ok()?;
-                let f = &self.records[face];
-                if f.class() != 0x5f
-                    || f.family() != Family::B
-                    || f.flag() != Flag::Flag03
-                    || self.after(face).checked_sub(slot)? != 1
-                {
+                if self.after(face).checked_sub(slot)? != 1 {
                     return None;
                 }
-                let bit = index + 4;
-                output.push((shell, face, bits[bit / 8] & (1 << (bit % 8)) != 0));
+                output.push(self.sheet_member(shell, face, bits, index, &mut seen)?);
             }
         }
         Some(GroupFaces {
@@ -849,56 +767,17 @@ impl Allocations {
         bytes: &[u8],
         group: &ConsolidatedRecord,
     ) -> Option<Vec<(usize, usize, bool)>> {
-        let index = self
-            .records
-            .binary_search_by_key(&group.source_range().start, |r| r.source_range().start)
-            .ok()?;
+        let index = self.index_of(group)?;
         let distance = backward_shell_distance(payload(bytes, &self.records[index])?)?;
         let target = self.backward_target(index, distance)?;
-        let target_frame = &self.records[target];
-        let (shell, expected_flags) = if target_frame.family() == Family::B
-            && target_frame.flag() == Flag::Flag03
-            && target_frame.class() == 0x65
-            && payload(bytes, target_frame) == Some(&[0x81, 0x03, 0x05, 0x0d])
-        {
-            let lump = self.records.get(target + 1)?;
-            if target + 2 >= self.records.len()
-                || !crate::wire::records::records_are_contiguous(&self.records[target..=target + 2])
-                || lump.family() != Family::B
-                || lump.flag() != Flag::Flag03
-                || lump.class() != 0x60
-                || payload(bytes, lump) != Some(&[0x81, 0x03])
-            {
-                return None;
-            }
-            (target + 2, 1_u8)
-        } else {
-            (target, 3_u8)
-        };
-        let frame = self.records.get(shell)?;
-        if frame.class() != 0x61 || frame.flag() != Flag::Flag03 {
-            return None;
-        }
-        let (references, bits) =
-            sheet_references_with_flags(payload(bytes, frame)?, frame.family(), expected_flags)?;
-        let mut seen = BTreeSet::new();
-        references
-            .into_iter()
-            .enumerate()
-            .map(|(index, reference)| {
-                let face = self.resolve(shell, reference, true)?;
-                let frame = &self.records[face];
-                if frame.class() != 0x5f
-                    || frame.family() != Family::B
-                    || frame.flag() != Flag::Flag03
-                    || !seen.insert(face)
-                {
-                    return None;
-                }
-                let bit = index + 4;
-                Some((shell, face, bits[bit / 8] & (1 << (bit % 8)) != 0))
-            })
-            .collect()
+        self.single_sheet_faces(bytes, target)
+    }
+
+    fn single_sheet_faces(&self, bytes: &[u8], target: usize) -> Option<Vec<(usize, usize, bool)>> {
+        let (shell, control) = unwrap_lump_shell(&self.records, bytes, target)?;
+        let mut output = Vec::new();
+        self.end_anchored_faces(bytes, shell, &[control], &mut output)?;
+        Some(output)
     }
 
     fn mixed_faces(
@@ -906,41 +785,29 @@ impl Allocations {
         bytes: &[u8],
         group: &ConsolidatedRecord,
     ) -> Option<Vec<(usize, usize, bool)>> {
-        let group_index = self
-            .records
-            .binary_search_by_key(&group.source_range().start, |r| r.source_range().start)
-            .ok()?;
+        let group_index = self.index_of(group)?;
         let slots = payload(bytes, &self.records[group_index]).and_then(shell_slots)?;
         let mut output = Vec::new();
-        let mut seen = BTreeSet::new();
         for slot in slots {
             let shell = self
                 .starts
                 .binary_search(&self.after(group_index).checked_add(slot)?)
                 .ok()?;
             let frame = &self.records[shell];
-            if frame.class() != 0x61 || frame.flag() != Flag::Flag03 {
-                return None;
-            }
             if !names_member_ends(payload(bytes, frame)?, frame.family()) {
                 return None;
             }
-            self.end_anchored_faces(bytes, shell, &mut seen, &mut output)?;
+            self.end_anchored_faces(bytes, shell, &[3], &mut output)?;
         }
         Some(output)
     }
 
-    /// Faces of a body group whose one shell slot is not the slot after the
-    /// group. The slot is the last slot of the sheet frame.
     fn distant_faces(
         &self,
         bytes: &[u8],
         group: &ConsolidatedRecord,
     ) -> Option<Vec<(usize, usize, bool)>> {
-        let group_index = self
-            .records
-            .binary_search_by_key(&group.source_range().start, |r| r.source_range().start)
-            .ok()?;
+        let group_index = self.index_of(group)?;
         let slots = domain_slots(payload(bytes, &self.records[group_index])?, false)?;
         let &[slot] = slots.as_slice() else {
             return None;
@@ -950,34 +817,7 @@ impl Allocations {
         }
         let end = self.after(group_index).checked_add(slot)?.checked_add(1)?;
         let target = self.ending_before(end)?;
-        let target_frame = &self.records[target];
-        let (shell, expected_flags) = if target_frame.family() == Family::B
-            && target_frame.flag() == Flag::Flag03
-            && target_frame.class() == 0x65
-            && payload(bytes, target_frame) == Some(&[0x81, 0x03, 0x05, 0x0d])
-        {
-            let lump = self.records.get(target + 1)?;
-            if target + 2 >= self.records.len()
-                || !crate::wire::records::records_are_contiguous(&self.records[target..=target + 2])
-                || lump.family() != Family::B
-                || lump.flag() != Flag::Flag03
-                || lump.class() != 0x60
-                || payload(bytes, lump) != Some(&[0x81, 0x03])
-            {
-                return None;
-            }
-            (target + 2, Some(1_u8))
-        } else {
-            (target, None)
-        };
-        let mut output = Vec::new();
-        self.end_anchored_faces_with_flags(
-            bytes,
-            shell,
-            expected_flags,
-            &mut BTreeSet::new(),
-            &mut output,
-        )?;
+        let output = self.single_sheet_faces(bytes, target)?;
         let faces = output.iter().map(|&(_, face, _)| face).collect::<Vec<_>>();
         (!shown_wires::is_axis_system(self, bytes, group_index, &faces)).then_some(output)
     }
@@ -988,18 +828,7 @@ impl Allocations {
         &self,
         bytes: &[u8],
         shell: usize,
-        seen: &mut BTreeSet<usize>,
-        output: &mut Vec<(usize, usize, bool)>,
-    ) -> Option<()> {
-        self.end_anchored_faces_with_flags(bytes, shell, None, seen, output)
-    }
-
-    fn end_anchored_faces_with_flags(
-        &self,
-        bytes: &[u8],
-        shell: usize,
-        expected_flags: Option<u8>,
-        seen: &mut BTreeSet<usize>,
+        controls: &[u8],
         output: &mut Vec<(usize, usize, bool)>,
     ) -> Option<()> {
         let frame = self.records.get(shell)?;
@@ -1007,50 +836,34 @@ impl Allocations {
             return None;
         }
         let body = payload(bytes, frame)?;
-        let (references, bits) = match expected_flags {
-            Some(flags) => sheet_references_with_flags(body, frame.family(), flags)?,
-            None => sheet_references(body, frame.family())?,
-        };
+        let (references, bits) = controls
+            .iter()
+            .find_map(|&control| sheet_references(body, control))?;
+        let mut seen = BTreeSet::new();
         for (index, reference) in references.into_iter().enumerate() {
             let face = self.resolve(shell, reference, true)?;
-            let frame = &self.records[face];
-            if frame.family() != Family::B
-                || frame.class() != 0x5f
-                || frame.flag() != Flag::Flag03
-                || !seen.insert(face)
-            {
-                return None;
-            }
-            let bit = index + 4;
-            output.push((shell, face, bits[bit / 8] & (1 << (bit % 8)) != 0));
+            output.push(self.sheet_member(shell, face, bits, index, &mut seen)?);
         }
         Some(())
     }
-}
 
-// resource-cap: MAX_VERTEX_RETRIES = 4
-const MAX_VERTEX_RETRIES: usize = 3;
-const ANCHOR_AGREEMENT_MM: f64 = 0.0004;
-pub(super) const VERTEX_RETRY_PRIORITY: u8 = 5;
-pub(super) const ROLLING_BOUNDARY_RETRY_PRIORITY: u8 = u8::MAX;
-const DISPUTED_VERTEX_PENALTY: u8 = 16;
-
-type Sites = BTreeMap<(usize, usize), BTreeMap<usize, Option<Point3>>>;
-
-fn add_site(sites: &mut Sites, body: (usize, usize), id: usize, point: Point3) {
-    keep_agreeing_point(sites.entry(body).or_default(), id, point);
-}
-
-/// Keep the first point of `id` while every later reading agrees with it.
-fn keep_agreeing_point(sites: &mut BTreeMap<usize, Option<Point3>>, id: usize, point: Point3) {
-    sites
-        .entry(id)
-        .and_modify(|prior| {
-            if prior.is_some_and(|p| p.distance(point) > ANCHOR_AGREEMENT_MM) {
-                *prior = None;
-            }
-        })
-        .or_insert(Some(point));
+    /// Entry `index` of a class-`61` roster: its shell, its face, and the member
+    /// bit that opposes the face to its carrier. One roster names a face once;
+    /// another roster can name the same face with its own member bit.
+    fn sheet_member(
+        &self,
+        shell: usize,
+        face: usize,
+        bits: &[u8],
+        index: usize,
+        seen: &mut BTreeSet<usize>,
+    ) -> Option<(usize, usize, bool)> {
+        if !is_sheet_face(&self.records[face]) || !seen.insert(face) {
+            return None;
+        }
+        let bit = index + 4;
+        Some((shell, face, bits[bit / 8] & (1 << (bit % 8)) != 0))
+    }
 }
 
 pub(super) struct SelectedGroups {
@@ -1062,6 +875,7 @@ pub(super) struct SelectedGroups {
     pub(super) all_hidden: bool,
 }
 
+#[derive(Default)]
 pub(super) struct Sheets {
     pub(super) patches: Vec<Patch>,
     pub(super) wires: Vec<super::wire_body::WireBody>,
@@ -1069,7 +883,6 @@ pub(super) struct Sheets {
     pub(super) selection: Option<SelectedGroups>,
     pub(super) roots: BodyRoots,
     pub(super) containers: BTreeMap<(usize, usize), (usize, usize)>,
-    /// The kernel tag of each face, by its source and its position.
     pub(super) tags: BTreeMap<(usize, usize), u32>,
     pub(super) selected_face_count: usize,
     pub(super) unresolved_selected_groups: usize,
@@ -1083,7 +896,7 @@ fn selected_indices(alloc: &Allocations, ends: &[usize]) -> Option<Vec<usize>> {
         .map(|&end| {
             let index = alloc.ending_before(end)?;
             let frame = &alloc.records[index];
-            (frame.class() == 0x5b && frame.flag() == Flag::Flag13).then_some(index)
+            frame.is_body_group().then_some(index)
         })
         .collect()
 }
@@ -1091,12 +904,11 @@ fn selected_indices(alloc: &Allocations, ends: &[usize]) -> Option<Vec<usize>> {
 fn selected_groups(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
-    sources: &[Vec<SourceExtent>],
+    extents: &LogicalExtents,
     records: &[ConsolidatedRecord],
     selection: &crate::container::body_selection::BodySelection,
 ) -> Result<Option<SelectedGroups>, cadmpeg_core::CodecError> {
-    let extents = &sources[selection.source];
-    let bytes = logical_bytes(ctx, data, extents)?;
+    let bytes = extents.read(ctx, data, ROSTER_SOURCE)?;
     let allocation_starts = allocation_record_starts(&bytes);
     for journal in [Journal::Compact, Journal::Signed, Journal::Identity] {
         match selected_groups_in_journal(
@@ -1122,73 +934,44 @@ fn selected_groups(
 
 fn selected_groups_by_identity_tokens(
     bytes: &[u8],
-    extents: &[SourceExtent],
+    extents: &LogicalExtents,
     selection: &crate::container::body_selection::BodySelection,
     allocation_starts: &[usize],
 ) -> Option<SelectedGroups> {
     if selection.allocation_ends.is_empty() {
         return None;
     }
-    let mut by_token = BTreeMap::<usize, Vec<usize>>::new();
+    let mut by_token = BTreeMap::new();
     for &start in allocation_starts {
         let Some(frame) = parse_consolidated_allocation_record(bytes, start, bytes.len()) else {
             continue;
         };
-        if !matches!(frame.family(), Family::A | Family::B)
-            || frame.class() != 0x5b
-            || frame.flag() != Flag::Flag13
-        {
+        if !frame.is_body_group() {
             continue;
         }
         let Some(token) = identity_token(&frame) else {
             continue;
         };
-        by_token.entry(token).or_default().push(start);
+        cadmpeg_core::decode::insert_unique(&mut by_token, token, start);
     }
     let mut groups = BTreeSet::new();
     let mut indices = Vec::new();
     for &end in &selection.allocation_ends {
-        let starts = by_token.get(&end)?;
-        if starts.len() != 1 {
-            return None;
-        }
-        groups.insert(starts[0]);
-        indices.push(starts[0]);
+        let start = (*by_token.get(&end)?)?;
+        groups.insert(start);
+        indices.push(start);
     }
     let journal_start = allocation_starts.first().copied().unwrap_or(0);
     let alloc =
         Allocations::read_journal(bytes, journal_start, Some(bytes.len()), Journal::Identity);
-    let mut legacy_bodies = BTreeSet::new();
-    let mut legacy_roots = BodyRoots::new();
-    for start in indices {
-        let Some(index) = alloc
+    let indices = indices.into_iter().filter_map(|start| {
+        alloc
             .records
             .iter()
             .position(|record| record.source_range().start == start)
-        else {
-            continue;
-        };
-        let next = index + 1;
-        if payload(bytes, &alloc.records[index])
-            .and_then(shell_slots)
-            .as_deref()
-            == Some(&[0])
-            && alloc
-                .records
-                .get(next..next + 3)
-                .is_some_and(|r| legacy_body(r, bytes))
-        {
-            if let Some(body) = physical_offset(extents, alloc.records[next].byte_offset()) {
-                legacy_bodies.insert((selection.source, body));
-                if let Some(root) = physical_offset(extents, alloc.records[index].byte_offset()) {
-                    legacy_roots
-                        .entry((selection.source, body))
-                        .or_default()
-                        .insert(root);
-                }
-            }
-        }
-    }
+    });
+    let (legacy_bodies, legacy_roots) =
+        legacy_bodies(bytes, extents, selection.source, &alloc.records, indices);
     Some(SelectedGroups {
         source: selection.source,
         groups,
@@ -1197,6 +980,34 @@ fn selected_groups_by_identity_tokens(
         legacy_roots,
         all_hidden: false,
     })
+}
+
+fn legacy_bodies(
+    bytes: &[u8],
+    extents: &LogicalExtents,
+    source: usize,
+    records: &[ConsolidatedRecord],
+    groups: impl IntoIterator<Item = usize>,
+) -> (BTreeSet<(usize, usize)>, BodyRoots) {
+    let mut bodies = BTreeSet::new();
+    let mut roots = BodyRoots::new();
+    for group in groups {
+        let shells = payload(bytes, &records[group]).and_then(shell_slots);
+        let Some(run) = records.get(group + 1..group + 4) else {
+            continue;
+        };
+        if shells.as_deref() != Some(&[0]) || !legacy_body(run, bytes) {
+            continue;
+        }
+        let Some(body) = extents.physical(run[0].byte_offset()) else {
+            continue;
+        };
+        bodies.insert((source, body));
+        if let Some(root) = extents.physical(records[group].byte_offset()) {
+            roots.entry((source, body)).or_default().insert(root);
+        }
+    }
+    (bodies, roots)
 }
 
 fn allocation_record_starts(bytes: &[u8]) -> Vec<usize> {
@@ -1221,7 +1032,7 @@ enum JournalSelection {
 
 fn selected_groups_in_journal(
     bytes: &[u8],
-    extents: &[SourceExtent],
+    extents: &LogicalExtents,
     records: &[ConsolidatedRecord],
     selection: &crate::container::body_selection::BodySelection,
     journal: Journal,
@@ -1257,11 +1068,7 @@ fn selected_groups_in_journal(
             alloc
                 .records
                 .iter()
-                .filter(|frame| {
-                    frame.family() == Family::B
-                        && frame.class() == 0x5b
-                        && frame.flag() == Flag::Flag13
-                })
+                .filter(|frame| frame.family() == Family::B && frame.is_body_group())
                 .map(|frame| frame.source_range().start)
                 .collect::<BTreeSet<_>>()
         } else {
@@ -1270,28 +1077,8 @@ fn selected_groups_in_journal(
                 .map(|&index| alloc.records[index].source_range().start)
                 .collect::<BTreeSet<_>>()
         };
-        let mut legacy_bodies = BTreeSet::new();
-        let mut legacy_roots = BodyRoots::new();
-        for index in indices {
-            let next = index + 1;
-            if payload(bytes, &alloc.records[index])
-                .and_then(shell_slots)
-                .as_deref()
-                == Some(&[0])
-                && alloc
-                    .records
-                    .get(next..next + 3)
-                    .is_some_and(|r| legacy_body(r, bytes))
-            {
-                if let Some(body) = physical_offset(extents, alloc.records[next].byte_offset()) {
-                    legacy_bodies.insert((source, body));
-                    if let Some(root) = physical_offset(extents, alloc.records[index].byte_offset())
-                    {
-                        legacy_roots.entry((source, body)).or_default().insert(root);
-                    }
-                }
-            }
-        }
+        let (legacy_bodies, legacy_roots) =
+            legacy_bodies(bytes, extents, source, &alloc.records, indices);
         if let Some(prior) = &mut selected {
             let prior: &mut SelectedGroups = prior;
             if prior.all_hidden {
@@ -1314,11 +1101,340 @@ fn selected_groups_in_journal(
     selected.map_or(JournalSelection::Unmapped, JournalSelection::Resolved)
 }
 
+/// How the selected bodies bear on the groups of one source.
+#[derive(Clone, Copy)]
+struct GroupScope<'s> {
+    /// The selection, where it has groups in this source.
+    selected: Option<&'s SelectedGroups>,
+    journal: Journal,
+}
+
+impl<'s> GroupScope<'s> {
+    fn of(selected: Option<&'s SelectedGroups>, source: usize) -> Self {
+        let selected = selected.filter(|selected| selected.source == source);
+        Self {
+            selected,
+            journal: selected.map_or(Journal::Compact, |s| s.allocation.journal),
+        }
+    }
+
+    /// The selection, where it names the shown bodies.
+    fn governing(&self) -> Option<&'s SelectedGroups> {
+        self.selected.filter(|selected| !selected.all_hidden)
+    }
+
+    fn selects(&self, start: usize) -> bool {
+        self.selected
+            .is_some_and(|selected| selected.groups.contains(&start))
+    }
+
+    fn distant_faces(
+        &self,
+        bytes: &[u8],
+        group: &ConsolidatedRecord,
+    ) -> Option<Vec<(usize, usize, bool)>> {
+        self.governing()?.allocation.distant_faces(bytes, group)
+    }
+
+    fn is_backward_root(&self, bytes: &[u8], group: &ConsolidatedRecord) -> bool {
+        backward_root(group, bytes)
+            || (self.journal == Journal::Identity && identity_backward_root(group, bytes))
+    }
+
+    fn is_root(&self, bytes: &[u8], group: &ConsolidatedRecord) -> bool {
+        root(group, bytes)
+            || (self.journal == Journal::Identity && identity_root(group, bytes))
+            || self.is_backward_root(bytes, group)
+    }
+}
+
+/// The allocation runs of each source, each read once.
+struct RunCache<'a> {
+    data: &'a [u8],
+    records: &'a [ConsolidatedRecord],
+    runs: BTreeMap<usize, Vec<(usize, usize)>>,
+    allocations: BTreeMap<(usize, usize), Rc<Allocations>>,
+}
+
+impl<'a> RunCache<'a> {
+    fn new(data: &'a [u8], records: &'a [ConsolidatedRecord]) -> Self {
+        Self {
+            data,
+            records,
+            runs: BTreeMap::new(),
+            allocations: BTreeMap::new(),
+        }
+    }
+
+    fn start(&mut self, bytes: &[u8], source: usize, journal: Journal, seed: usize) -> usize {
+        let runs = self
+            .runs
+            .entry(source)
+            .or_insert_with(|| journal_runs(bytes, self.records, source, journal));
+        run_reaching(runs, seed)
+    }
+
+    fn reaching(
+        &mut self,
+        bytes: &[u8],
+        source: usize,
+        journal: Journal,
+        seed: usize,
+    ) -> Rc<Allocations> {
+        let start = self.start(bytes, source, journal, seed);
+        let read = || Allocations::read_journal(bytes, start, Some(bytes.len()), journal);
+        let run = self.allocations.entry((source, start));
+        Rc::clone(run.or_insert_with(|| Rc::new(read())))
+    }
+
+    /// The run up to the end of `group`, from the first record of the body
+    /// before it.
+    fn up_to(
+        &mut self,
+        bytes: &[u8],
+        source: usize,
+        journal: Journal,
+        group: &ConsolidatedRecord,
+    ) -> Allocations {
+        let body = self.records.windows(3).find(|frames| {
+            frames[0].source_index() == source
+                && frames[0].source_range().start < group.source_range().start
+                && legacy_body(frames, self.data)
+        });
+        let seed = body.map_or(group, |frames| &frames[0]);
+        let start = self.start(bytes, source, journal, seed.source_range().start);
+        Allocations::read_journal(bytes, start, Some(group.source_range().end), journal)
+    }
+}
+
+/// The listed faces of one group, on the run that resolves their references.
+struct GroupMembers {
+    alloc: Rc<Allocations>,
+    /// Whether other groups read the same run.
+    shared_run: bool,
+    faces: GroupFaces,
+    end_anchored: bool,
+}
+
+fn group_members(
+    runs: &mut RunCache<'_>,
+    bytes: &[u8],
+    source: usize,
+    group: &ConsolidatedRecord,
+    scope: GroupScope<'_>,
+) -> Option<GroupMembers> {
+    let governing = scope.governing();
+    let listed = |faces| GroupFaces {
+        faces,
+        containers: BTreeMap::new(),
+    };
+    if let Some((selected, faces)) = governing.zip(scope.distant_faces(bytes, group)) {
+        return Some(GroupMembers {
+            alloc: Rc::clone(&selected.allocation),
+            shared_run: true,
+            faces: listed(faces),
+            end_anchored: true,
+        });
+    }
+    if scope.is_backward_root(bytes, group) {
+        let alloc = match governing {
+            Some(selected) => Rc::clone(&selected.allocation),
+            None => Rc::new(runs.up_to(bytes, source, scope.journal, group)),
+        };
+        let faces = listed(alloc.backward_faces(bytes, group)?);
+        return Some(GroupMembers {
+            alloc,
+            shared_run: governing.is_some(),
+            faces,
+            end_anchored: true,
+        });
+    }
+    let alloc = match governing {
+        Some(selected) => Rc::clone(&selected.allocation),
+        None => runs.reaching(bytes, source, scope.journal, group.source_range().start),
+    };
+    if let Some(faces) = alloc.faces_and_containers_from_group(bytes, group, governing.is_some()) {
+        return Some(GroupMembers {
+            alloc,
+            shared_run: true,
+            faces,
+            end_anchored: payload(bytes, group).is_some_and(is_uncompressed_group),
+        });
+    }
+    let index = alloc.index_of(group)?;
+    let sheet = alloc.records.get(index + 1)?;
+    if sheet.class() != 0x61 || !names_member_ends(payload(bytes, sheet)?, sheet.family()) {
+        return None;
+    }
+    let faces = listed(alloc.mixed_faces(bytes, group)?);
+    Some(GroupMembers {
+        alloc,
+        shared_run: true,
+        faces,
+        end_anchored: true,
+    })
+}
+
+/// The wire body of a selected group that lists no sheet.
+fn group_wire(
+    runs: &mut RunCache<'_>,
+    bytes: &[u8],
+    source: usize,
+    group: &ConsolidatedRecord,
+    journal: Journal,
+    extents: &LogicalExtents,
+    group_position: usize,
+) -> Option<super::wire_body::WireBody> {
+    let slots = domain_slots(payload(bytes, group)?, false)?;
+    let alloc = runs.reaching(bytes, source, journal, group.source_range().start);
+    super::wire_body::decode_body(
+        bytes,
+        &alloc.records,
+        super::wire_body::WireRoot {
+            group_index: alloc.index_of(group)?,
+            source,
+            physical: group_position,
+        },
+        &slots,
+        |index, reference, end_anchored| alloc.resolve(index, reference, end_anchored),
+        |position| extents.physical(position),
+    )
+}
+
+type TensorsByPosition = BTreeMap<usize, cadmpeg_ir::geometry::nurbs::NurbsSurface>;
+
+/// The spline surfaces of the runs that no carrier holds yet, and what their
+/// reading reports, by the position of the record.
+#[derive(Default)]
+struct RunTensors {
+    by_run: BTreeMap<(usize, usize), Rc<TensorsByPosition>>,
+    notes: BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>,
+}
+
+impl RunTensors {
+    fn read(
+        &mut self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        bytes: &[u8],
+        run: Option<(usize, usize)>,
+        alloc: &Allocations,
+        missing: impl Fn(usize) -> bool,
+        physical: impl Fn(usize) -> Option<usize>,
+    ) -> Result<Rc<TensorsByPosition>, cadmpeg_core::CodecError> {
+        if let Some(read) = run.and_then(|run| self.by_run.get(&run)) {
+            return Ok(Rc::clone(read));
+        }
+        let mut decoded = BTreeMap::new();
+        for frame in &alloc.records {
+            let position = physical(frame.byte_offset()).filter(|&position| missing(position));
+            let Some(position) = position else { continue };
+            if frame.family() != Family::A || frame.class() != 0x34 {
+                continue;
+            }
+            let mut local = crate::nurbs::LaneRefusals::new();
+            for surface in crate::families::a5a8::records::a5_surfaces_from_records(
+                ctx,
+                bytes,
+                std::slice::from_ref(frame),
+                crate::families::a5a8::records::A5SurfaceScope::Owned,
+                &mut local,
+            )? {
+                decoded.insert(surface.pos, surface.geometry);
+            }
+            if let Entry::Vacant(slot) = decoded.entry(frame.byte_offset()) {
+                if let Some(payload) = payload(bytes, frame) {
+                    let surface = u32_nurbs_surface(ctx, payload, frame.byte_offset(), &mut local)?;
+                    if let Some(surface) = surface {
+                        slot.insert(surface);
+                    }
+                }
+            }
+            let notes = local.take_notes();
+            if !notes.is_empty() {
+                self.notes.entry(position).or_default().extend(notes);
+            }
+        }
+        let decoded = Rc::new(decoded);
+        if let Some(run) = run {
+            self.by_run.insert(run, Rc::clone(&decoded));
+        }
+        Ok(decoded)
+    }
+}
+
+/// The class-`5b` groups by source and logical start, with their positions.
+fn sheet_group_positions(
+    records: &[ConsolidatedRecord],
+    sources: &[LogicalExtents],
+    selected: Option<&SelectedGroups>,
+) -> Result<BTreeMap<(usize, usize), usize>, cadmpeg_core::CodecError> {
+    let mut groups = records
+        .iter()
+        .filter(|frame| frame.family() == Family::B && frame.is_body_group())
+        .map(|frame| {
+            (
+                (frame.source_index(), frame.source_range().start),
+                frame.byte_offset(),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    if let Some(selected) = selected {
+        for &start in &selected.groups {
+            let physical = sources[selected.source].physical(start).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed(
+                    "governing sheet root is outside its logical source",
+                )
+            })?;
+            groups.entry((selected.source, start)).or_insert(physical);
+        }
+    }
+    Ok(groups)
+}
+
+impl Sheets {
+    /// Lists `face` as a member of its shell, with the container of the shell
+    /// and the tag of the face.
+    fn list(
+        &mut self,
+        (source, group_position): (usize, usize),
+        members: &GroupMembers,
+        (shell, face, opposed): (usize, usize, bool),
+        physical: impl Fn(usize) -> Option<usize>,
+    ) -> Option<(usize, Member)> {
+        let alloc = &members.alloc;
+        let position = |index: usize| physical(alloc.records[index].byte_offset());
+        let face_position = position(face)?;
+        let member = Member {
+            body: (source, position(shell)?),
+            forward: !opposed,
+        };
+        let roots = self.roots.entry(member.body).or_default();
+        roots.insert(group_position);
+        if let Some(&(container, order)) = members.faces.containers.get(&shell) {
+            if let Some(container) = position(container) {
+                let known = self.containers.entry(member.body);
+                known.or_insert((container, order));
+            }
+        }
+        let owners = self
+            .members
+            .entry((source, alloc.records[face].source_range().start))
+            .or_default();
+        if !owners.contains(&member) {
+            owners.push(member);
+        }
+        if let Ok(tag) = u32::try_from(alloc.after(face)) {
+            self.tags.insert((source, face_position), tag);
+        }
+        Some((face_position, member))
+    }
+}
+
 pub(super) fn patches(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &CadIr,
     stream: &Stream<'_>,
-    carriers: &std::collections::BTreeMap<usize, usize>,
+    carriers: &BTreeMap<usize, usize>,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Sheets, cadmpeg_core::CodecError> {
     let &Stream {
@@ -1327,8 +1443,12 @@ pub(super) fn patches(
         records,
         selection,
     } = stream;
+    let sources = sources
+        .iter()
+        .map(|source| LogicalExtents::of_source(source))
+        .collect::<Result<Vec<_>, _>>()?;
     let selected = selection
-        .map(|selection| selected_groups(ctx, data, sources, records, selection))
+        .map(|selection| selected_groups(ctx, data, &sources[selection.source], records, selection))
         .transpose()?
         .flatten();
     if selection.is_some() && selected.is_none() {
@@ -1340,1377 +1460,143 @@ pub(super) fn patches(
         }
         (_, Some(selected)) => {
             let extents = &sources[selected.source];
-            let bytes = logical_bytes(ctx, data, extents)?;
+            let bytes = extents.read(ctx, data, ROSTER_SOURCE)?;
             Some(shown_wires::ShownWires::read(selected, &bytes, extents))
         }
         _ => None,
     };
-    let mut output = Vec::new();
-    let mut roots = selected
-        .as_ref()
-        .map(|s| s.legacy_roots.clone())
-        .unwrap_or_default();
-    let mut containers = BTreeMap::new();
-    let mut tags = BTreeMap::new();
-    let mut sheet_members = SheetMembers::new();
-    let mut runs = BTreeMap::new();
+    let selection = selected;
+    let selected = selection.as_ref();
+    let mut sheets = Sheets {
+        shown_wires,
+        roots: selected
+            .map(|selected| selected.legacy_roots.clone())
+            .unwrap_or_default(),
+        ..Sheets::default()
+    };
     let mut source_bytes = BTreeMap::new();
-    let mut run_allocations = BTreeMap::new();
-    let mut run_tensors: BTreeMap<(usize, usize), Rc<BTreeMap<usize, _>>> = BTreeMap::new();
-    let mut tensor_refusals: BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>> =
-        BTreeMap::new();
-    let mut referenced_tensors = BTreeSet::new();
-    let mut groups = records
-        .iter()
-        .filter(|frame| {
-            frame.family() == Family::B && frame.class() == 0x5b && frame.flag() == Flag::Flag13
-        })
-        .map(|frame| {
-            (
-                (frame.source_index(), frame.source_range().start),
-                frame.byte_offset(),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    if let Some(selected) = &selected {
-        for &start in &selected.groups {
-            let physical = physical_offset(&sources[selected.source], start).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed(
-                    "governing sheet root is outside its logical source",
-                )
-            })?;
-            groups.entry((selected.source, start)).or_insert(physical);
-        }
-    }
-    let mut selected_face_count = 0usize;
-    let mut unresolved_selected_groups = 0usize;
-    let mut selected_wire_count = 0usize;
+    let mut runs = RunCache::new(data, records);
+    let mut run_tensors = RunTensors::default();
     let mut excluded_groups = 0usize;
-    let mut wires = Vec::new();
-    for ((source, start), group_position) in groups {
+    for ((source, start), group_position) in sheet_group_positions(records, &sources, selected)? {
         let extents = &sources[source];
         let bytes = match source_bytes.entry(source) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(logical_bytes(ctx, data, extents)?),
+            Entry::Vacant(entry) => entry.insert(extents.read(ctx, data, ROSTER_SOURCE)?),
         };
         let bytes = bytes.as_ref();
-        if selected.as_ref().is_some_and(|selected| {
-            !selected.all_hidden && selected.source == source && !selected.groups.contains(&start)
-        }) {
-            if let Some(group) = parse_consolidated_allocation_record(bytes, start, bytes.len()) {
-                let journal = selected
-                    .as_ref()
-                    .filter(|s| s.source == source)
-                    .map_or(Journal::Compact, |s| s.allocation.journal);
-                let identity = journal == Journal::Identity;
-                let distant = selected
-                    .as_ref()
-                    .filter(|s| s.source == source && !s.all_hidden)
-                    .and_then(|s| s.allocation.distant_faces(bytes, &group));
-                if distant.is_some()
-                    || root(&group, bytes)
-                    || backward_root(&group, bytes)
-                    || (identity
-                        && (identity_root(&group, bytes) || identity_backward_root(&group, bytes)))
-                {
-                    excluded_groups += 1;
-                }
-            }
-            continue;
-        }
-        let Some(group) = parse_consolidated_allocation_record(bytes, start, bytes.len()) else {
-            unresolved_selected_groups += 1;
-            continue;
-        };
-        let group = &group;
-        let journal = selected
-            .as_ref()
-            .filter(|selected| selected.source == source)
-            .map_or(Journal::Compact, |selected| selected.allocation.journal);
-        let identity = journal == Journal::Identity;
-        let governing = selected
-            .as_ref()
-            .filter(|s| s.source == source && !s.all_hidden);
-        let distant = governing.and_then(|s| {
-            Some((
-                Rc::clone(&s.allocation),
-                s.allocation.distant_faces(bytes, group)?,
-            ))
+        let scope = GroupScope::of(selected, source);
+        let group = parse_consolidated_allocation_record(bytes, start, bytes.len());
+        let lists_faces = group.as_ref().is_some_and(|group| {
+            scope.is_root(bytes, group) || scope.distant_faces(bytes, group).is_some()
         });
-        if distant.is_none()
-            && !root(group, bytes)
-            && !backward_root(group, bytes)
-            && !(identity && (identity_root(group, bytes) || identity_backward_root(group, bytes)))
-        {
-            if selected
-                .as_ref()
-                .is_some_and(|s| s.source == source && s.groups.contains(&start))
-            {
-                let mut decoded_wire = None;
-                if let Some(slots) = payload(bytes, group).and_then(|p| domain_slots(p, false)) {
-                    let run_start = run_reaching(
-                        runs.entry(source)
-                            .or_insert_with(|| journal_runs(bytes, records, source, journal)),
-                        start,
-                    );
-                    let alloc =
-                        Rc::clone(run_allocations.entry((source, run_start)).or_insert_with(
-                            || {
-                                Rc::new(Allocations::read_journal(
-                                    bytes,
-                                    run_start,
-                                    Some(bytes.len()),
-                                    journal,
-                                ))
-                            },
-                        ));
-                    if let Ok(group_index) = alloc
-                        .records
-                        .binary_search_by_key(&group.source_range().start, |r| {
-                            r.source_range().start
-                        })
-                    {
-                        decoded_wire = super::wire_body::decode_body(
-                            bytes,
-                            &alloc.records,
-                            super::wire_body::WireRoot {
-                                group_index,
-                                source,
-                                physical: group_position,
-                            },
-                            &slots,
-                            |idx, reference, end_anchored| {
-                                alloc.resolve(idx, reference, end_anchored)
-                            },
-                            |pos| physical_offset(extents, pos),
-                        );
-                    }
-                }
-                if let Some(wire) = decoded_wire {
-                    selected_wire_count += 1;
-                    wires.push(wire);
-                } else {
-                    unresolved_selected_groups += 1;
-                }
+        if scope.governing().is_some() && !scope.selects(start) {
+            excluded_groups += usize::from(lists_faces);
+            continue;
+        }
+        let Some(group) = group else {
+            sheets.unresolved_selected_groups += 1;
+            continue;
+        };
+        if !lists_faces {
+            let journal = scope.journal;
+            let wire = scope.selects(start).then(|| {
+                group_wire(
+                    &mut runs,
+                    bytes,
+                    source,
+                    &group,
+                    journal,
+                    extents,
+                    group_position,
+                )
+            });
+            if let Some(wire) = wire.flatten() {
+                sheets.selected_wire_count += 1;
+                sheets.wires.push(wire);
             } else {
-                unresolved_selected_groups += 1;
+                sheets.unresolved_selected_groups += 1;
             }
             continue;
         }
-        let backward =
-            backward_root(group, bytes) || (identity && identity_backward_root(group, bytes));
-        let mut end_anchored = backward || distant.is_some();
-        let (run_key, alloc, members, group_containers) = if let Some((alloc, members)) = distant {
-            let run_start = alloc
-                .records
-                .first()
-                .map_or(start, |record| record.source_range().start);
-            (
-                Some((source, run_start)),
-                alloc,
-                Some(members),
-                BTreeMap::new(),
-            )
-        } else if let Some(selected) = governing.filter(|_| backward) {
-            let alloc = Rc::clone(&selected.allocation);
-            let run_start = alloc
-                .records
-                .first()
-                .map_or(start, |record| record.source_range().start);
-            let members = alloc.backward_faces(bytes, group);
-            (Some((source, run_start)), alloc, members, BTreeMap::new())
-        } else if backward {
-            let seed = records
-                .windows(3)
-                .find(|frames| {
-                    frames[0].source_index() == source
-                        && frames[0].source_range().start < group.source_range().start
-                        && legacy_body(frames, data)
-                })
-                .map_or(group.source_range().start, |frames| {
-                    frames[0].source_range().start
-                });
-            let start = run_reaching(
-                runs.entry(source)
-                    .or_insert_with(|| journal_runs(bytes, records, source, journal)),
-                seed,
-            );
-            let alloc = Rc::new(Allocations::read_journal(
-                bytes,
-                start,
-                Some(group.source_range().end),
-                journal,
-            ));
-            let members = alloc.backward_faces(bytes, group);
-            (None, alloc, members, BTreeMap::new())
-        } else {
-            let run_start = run_reaching(
-                runs.entry(source)
-                    .or_insert_with(|| journal_runs(bytes, records, source, journal)),
-                start,
-            );
-            let alloc = governing.map_or_else(
-                || {
-                    Rc::clone(
-                        run_allocations
-                            .entry((source, run_start))
-                            .or_insert_with(|| {
-                                Rc::new(Allocations::read_journal(
-                                    bytes,
-                                    run_start,
-                                    Some(bytes.len()),
-                                    journal,
-                                ))
-                            }),
-                    )
-                },
-                |selected| Rc::clone(&selected.allocation),
-            );
-            let run_start = alloc
-                .records
-                .first()
-                .map_or(run_start, |record| record.source_range().start);
-            if let Some(GroupFaces {
-                faces: members,
-                containers: group_containers,
-            }) = alloc.faces_and_containers_from_group(bytes, group, governing.is_some())
-            {
-                if payload(bytes, group).is_some_and(is_uncompressed_group) {
-                    end_anchored = true;
-                }
-                (
-                    Some((source, run_start)),
-                    alloc,
-                    Some(members),
-                    group_containers,
-                )
-            } else {
-                let group_index = alloc
-                    .records
-                    .binary_search_by_key(&group.source_range().start, |r| r.source_range().start)
-                    .ok();
-                let mixed = group_index
-                    .and_then(|idx| alloc.records.get(idx + 1))
-                    .is_some_and(|frame| {
-                        frame.class() == 0x61
-                            && payload(bytes, frame)
-                                .is_some_and(|p| names_member_ends(p, frame.family()))
-                    });
-                if !mixed {
-                    unresolved_selected_groups += 1;
-                    continue;
-                }
-                let members = alloc.mixed_faces(bytes, group);
-                end_anchored = true;
-                (Some((source, run_start)), alloc, members, BTreeMap::new())
-            }
-        };
-        let Some(members) = members else {
-            unresolved_selected_groups += 1;
+        let Some(members) = group_members(&mut runs, bytes, source, &group, scope) else {
+            sheets.unresolved_selected_groups += 1;
             continue;
         };
-        selected_face_count += members.len();
-        let prefer_ends = !end_anchored
-            && governing.is_some()
-            && alloc.supports_precede_group(bytes, group, &members);
+        let alloc = &members.alloc;
+        sheets.selected_face_count += members.faces.faces.len();
+        let prefer_ends = !members.end_anchored
+            && scope.governing().is_some()
+            && alloc.supports_precede_group(bytes, &group, &members.faces.faces);
         let readings = RefCell::new(BTreeSet::new());
         let resolve_geometry = |index, reference| {
-            alloc.resolve_geometry(index, reference, end_anchored, prefer_ends, &readings)
+            alloc.resolve_geometry(
+                index,
+                reference,
+                members.end_anchored,
+                prefer_ends,
+                &readings,
+            )
         };
         let resolve = |index, reference, family, class| {
             let target = resolve_geometry(index, reference)?;
             let frame = alloc.records.get(target)?;
             (frame.family() == family && frame.class() == class).then_some(target)
         };
-        let physical = |position| physical_offset(extents, position);
-        let decode_uncached =
-            |uncached: &[ConsolidatedRecord],
-             tensor_refusals: &mut BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>|
-             -> Result<BTreeMap<usize, _>, cadmpeg_core::CodecError> {
-                let mut decoded = BTreeMap::new();
-                for frame in uncached {
-                    let mut local = crate::nurbs::LaneRefusals::new();
-                    for surface in crate::families::a5a8::records::a5_owned_surfaces_from_records(
-                        bytes,
-                        std::slice::from_ref(frame),
-                        &mut local,
-                    )? {
-                        decoded.insert(surface.pos, surface.geometry);
-                    }
-                    let notes = local.take_notes();
-                    if !notes.is_empty() {
-                        if let Some(pos) = physical(frame.byte_offset()) {
-                            tensor_refusals.entry(pos).or_default().extend(notes);
-                        }
-                    }
-                }
-                Ok(decoded)
-            };
-        let tensors = if let Some(key) = run_key {
-            match run_tensors.entry(key) {
-                Entry::Occupied(entry) => Rc::clone(entry.get()),
-                Entry::Vacant(entry) => {
-                    let uncached = alloc
-                        .records
-                        .iter()
-                        .filter(|frame| {
-                            frame.family() == Family::A
-                                && frame.class() == 0x34
-                                && physical(frame.byte_offset())
-                                    .is_some_and(|pos| !carriers.contains_key(&pos))
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    let mut decoded = decode_uncached(&uncached, &mut tensor_refusals)?;
-                    for frame in &uncached {
-                        if let Entry::Vacant(slot) = decoded.entry(frame.byte_offset()) {
-                            if let Some(surface) = payload(bytes, frame)
-                                .and_then(super::sheet_carrier::uncompressed_nurbs_surface)
-                            {
-                                slot.insert(surface);
-                            }
-                        }
-                    }
-                    Rc::clone(entry.insert(Rc::new(decoded)))
-                }
-            }
-        } else {
-            let uncached = alloc
-                .records
-                .iter()
-                .filter(|frame| {
-                    frame.family() == Family::A
-                        && frame.class() == 0x34
-                        && physical(frame.byte_offset())
-                            .is_some_and(|pos| !carriers.contains_key(&pos))
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            Rc::new(decode_uncached(&uncached, &mut tensor_refusals)?)
-        };
+        let physical = |position| extents.physical(position);
+        let run = alloc.records.first().filter(|_| members.shared_run);
+        let tensors = run_tensors.read(
+            ctx,
+            bytes,
+            run.map(|first| (source, first.source_range().start)),
+            alloc,
+            |position| !carriers.contains_key(&position),
+            physical,
+        )?;
         let trim_source = Source {
             bytes,
             records: &alloc.records,
             resolve: resolve_geometry,
             physical,
             tensors: &tensors,
+            referenced_tensors: RefCell::default(),
             rolling: RollingSupports::default(),
         };
-        let start = output.len();
-        let mut pending = Vec::new();
-        let mut native_faces = BTreeMap::new();
-        let mut primary = witnesses::PrimarySites::default();
-        let mut endpoints = endpoint_sites::EndpointSites::default();
-        for (shell, face, opposed) in members {
-            let Some(face_pos) = physical(alloc.records[face].byte_offset()) else {
+        let mut passes = FacePasses::new(ir, &trim_source, carriers);
+        for &listed in &members.faces.faces {
+            let place = (source, group_position);
+            let Some((position, member)) = sheets.list(place, &members, listed, physical) else {
                 continue;
             };
-            let Some(shell_pos) = physical(alloc.records[shell].byte_offset()) else {
-                continue;
-            };
-            let member = Member {
-                body: (source, shell_pos),
-                forward: !opposed,
-            };
-            roots.entry(member.body).or_default().insert(group_position);
-            if let Some(&(container_idx, shell_order)) = group_containers.get(&shell) {
-                if let Some(container_pos) = physical(alloc.records[container_idx].byte_offset()) {
-                    containers
-                        .entry(member.body)
-                        .or_insert((container_pos, shell_order));
-                }
-            }
-            let owners = sheet_members
-                .entry((source, alloc.records[face].source_range().start))
-                .or_default();
-            if !owners.contains(&member) {
-                owners.push(member);
-            }
-            native_faces.insert(face_pos, (face, member));
-            if let Ok(tag) = u32::try_from(alloc.after(face)) {
-                tags.insert((source, face_pos), tag);
-            }
+            let (_, face, _) = listed;
             let rectangle = boundary(bytes, &alloc.records, face, resolve, physical, true)
                 .and_then(|boundary| {
-                    fit(
-                        ir,
-                        *carriers.get(&boundary.carrier)?,
-                        face_pos,
-                        member,
-                        &boundary,
-                    )
+                    let surface = *carriers.get(&boundary.carrier)?;
+                    fit(ir, surface, position, member, &boundary)
                 });
-            if let Some(patch) = rectangle {
-                output.push(patch);
-                continue;
-            }
-            trim_source.record_referenced_tensors(face, &mut referenced_tensors);
-            let Some(decoded) = trim_source.decode(ir, face, member, carriers, refusal) else {
-                continue;
-            };
-            for site @ (vertex, _, point, explicit, _) in decoded.endpoint_sites() {
-                if explicit {
-                    primary.record(member.body, face_pos, std::iter::once((vertex, point)));
-                }
-                endpoints.record(member.body, face_pos, site);
-            }
-            if let Some(patch) = decoded.patch(ir, None) {
-                output.push(patch);
-            } else {
-                pending.push(decoded);
-            }
+            passes.read_face(face, position, member, rectangle, refusal);
         }
-        for _ in 0..MAX_VERTEX_RETRIES {
-            if pending.is_empty() {
-                break;
-            }
-            let mut witnesses = Sites::new();
-            for patch in &output[start..] {
-                for side in &patch.sides {
-                    for (id, point) in side.vertices {
-                        add_site(&mut witnesses, patch.body, id, point);
-                    }
-                }
-            }
-            let witnesses = witnesses
-                .into_iter()
-                .map(|(body, vertices)| {
-                    (
-                        body,
-                        vertices
-                            .into_iter()
-                            .filter_map(|(id, point)| Some((id, point?)))
-                            .collect(),
-                    )
-                })
-                .collect::<std::collections::BTreeMap<_, _>>();
-            let before = output.len();
-            pending.retain_mut(|face| {
-                let Some(vertices) = witnesses.get(&face.member.body) else {
-                    return true;
-                };
-                let Some(mut patch) = face.retry(ir, vertices) else {
-                    return true;
-                };
-                patch.priority = VERTEX_RETRY_PRIORITY;
-                output.push(patch);
-                false
-            });
-            if output.len() == before {
-                break;
-            }
-        }
-        if !pending.is_empty() {
-            let mut edges = BTreeMap::<_, BTreeMap<_, _>>::new();
-            for patch in &output[start..] {
-                let by_edge = edges.entry(patch.body).or_default();
-                for side in &patch.sides {
-                    by_edge.entry(side.edge).or_insert(side);
-                }
-            }
-            let recovered = pending
-                .iter()
-                .filter_map(|face| face.recover_from_shell_edges(edges.get(&face.member.body)?))
-                .collect::<Vec<_>>();
-            output.extend(recovered);
-        }
-        let mut disputed = witnesses::disputed(&output[start..]);
-        primary.corroborate(&mut disputed);
-        let mut paired_stations = BTreeMap::<_, Option<Point3>>::new();
-        for patch in &output[start..] {
-            let Some((vertex, point)) = patch.recovery.paired_station_vertex else {
-                continue;
-            };
-            paired_stations
-                .entry((patch.body, vertex))
-                .and_modify(|prior| {
-                    if prior.is_some_and(|prior| prior.distance(point) > super::GAP_MM) {
-                        *prior = None;
-                    }
-                })
-                .or_insert(Some(point));
-        }
-        for ((body, vertex), point) in paired_stations {
-            if let Some(point) = point {
-                disputed
-                    .entry(body)
-                    .or_default()
-                    .entry(vertex)
-                    .or_insert(point);
-            }
-        }
-        let plane_sites = endpoints.plane_refit_sites(&output[start..]);
-        if !disputed.is_empty() || !plane_sites.is_empty() {
-            let mut edges = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
-            for patch in &output[start..] {
-                let by_edge = edges.entry(patch.body).or_default();
-                for side in &patch.sides {
-                    by_edge
-                        .entry(side.edge)
-                        .or_default()
-                        .push((patch.face, side));
-                }
-            }
-            let mut replacements = Vec::new();
-            for (index, patch) in output[start..].iter().enumerate() {
-                let common_sites = disputed.get(&patch.body);
-                let plane_sites = plane_sites.get(&patch.face);
-                let combined;
-                let sites = match (common_sites, plane_sites) {
-                    (Some(common), Some(plane)) => {
-                        combined = common
-                            .iter()
-                            .chain(plane.iter())
-                            .map(|(&v, &p)| (v, p))
-                            .collect();
-                        &combined
-                    }
-                    (Some(sites), None) | (None, Some(sites)) => sites,
-                    (None, None) => continue,
-                };
-                if !witnesses::disagrees(patch, sites) {
-                    continue;
-                }
-                let (face, member) = native_faces[&patch.face];
-                let recovered = trim_source
-                    .decode(ir, face, member, carriers, refusal)
-                    .and_then(|face| {
-                        face.patch(ir, Some(sites))
-                            .filter(|refitted| !witnesses::disagrees(refitted, sites))
-                            .or_else(|| face.recover_rolling_boundary(ir, Some(sites)))
-                    })
-                    .filter(|refitted| !witnesses::disagrees(refitted, sites))
-                    .or_else(|| witnesses::repair_boundary(patch, sites, edges.get(&patch.body)?));
-                replacements.push((index, recovered));
-            }
-            for (index, replacement) in replacements {
-                let patch = &mut output[start + index];
-                if let Some(mut refitted) = replacement {
-                    refitted.priority = patch.priority;
-                    *patch = refitted;
-                } else {
-                    patch.priority = patch
-                        .priority
-                        .checked_add(DISPUTED_VERTEX_PENALTY)
-                        .ok_or_else(|| {
-                            cadmpeg_core::CodecError::malformed("CATIA patch priority overflow")
-                        })?;
-                }
-            }
-        }
-        output.extend(
-            pending
-                .iter()
-                .filter_map(|face| face.recover_rolling_boundary(ir, None)),
-        );
-        if !pending.is_empty() {
-            let sites = witnesses::retry_sites(&output[start..]);
-            pending.retain_mut(|face| {
-                let Some(vertices) = sites.get(&face.member.body) else {
-                    return true;
-                };
-                let Some(mut patch) = face.retry(ir, vertices) else {
-                    return true;
-                };
-                patch.priority = VERTEX_RETRY_PRIORITY;
-                output.push(patch);
-                false
-            });
-        }
-        endpoints.resolve(&mut output[start..]);
-        let mut edge_uses = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
-        for patch in &output[start..] {
-            for side in &patch.sides {
-                edge_uses
-                    .entry(patch.body)
-                    .or_default()
-                    .entry(side.edge)
-                    .or_default()
-                    .push((patch.face, side));
-            }
-        }
-        let refits = output[start..]
-            .iter()
-            .filter_map(|patch| {
-                if !matches!(
-                    patch.surface_fit,
-                    Some(super::SheetSurfaceFit::RollingBall { .. })
-                ) {
-                    return None;
-                }
-                let by_edge = edge_uses.get(&patch.body)?;
-                let mut peers = BTreeMap::new();
-                let mut conflict = false;
-                for side in &patch.sides {
-                    let mut uses = by_edge
-                        .get(&side.edge)?
-                        .iter()
-                        .filter(|(face, _)| *face != patch.face);
-                    let (_, peer) = *uses.next()?;
-                    if uses.next().is_some() {
-                        return None;
-                    }
-                    conflict |= side.vertices.iter().any(|(id, point)| {
-                        peer.vertices.iter().any(|(other, anchor)| {
-                            id == other
-                                && point.distance(*anchor)
-                                    > super::transfer::MAX_CORROBORATED_VERTEX_GAP_MM
-                        })
-                    });
-                    peers.insert(side.edge, peer);
-                }
-                if !conflict {
-                    return None;
-                }
-                let (face, member) = *native_faces.get(&patch.face)?;
-                let mut refit = trim_source
-                    .decode(ir, face, member, carriers, refusal)?
-                    .recover_from_shell_edges(&peers)?;
-                refit.priority = ROLLING_BOUNDARY_RETRY_PRIORITY;
-                Some(refit)
-            })
-            .collect::<Vec<_>>();
-        output.extend(refits);
+        sheets.patches.extend(passes.run(refusal)?);
+        let referenced = trim_source.referenced_tensors.take();
+        sheets.referenced_tensors.extend(referenced);
         alloc.report_readings(source, &readings, refusal);
     }
-    let scope_tensor_refusals = selected.as_ref().is_some_and(|s| !s.all_hidden);
-    for (pos, notes) in tensor_refusals {
-        if !scope_tensor_refusals || referenced_tensors.contains(&pos) {
+    let scope_tensor_notes = selected.is_some_and(|selected| !selected.all_hidden);
+    for (position, notes) in run_tensors.notes {
+        if !scope_tensor_notes || sheets.referenced_tensors.contains(&position) {
             refusal.extend(notes);
         }
     }
     refusal.push_unselected_bodies_retained(excluded_groups, "consolidated class-5b flag-13");
     Ok(Sheets {
-        patches: output,
-        wires,
-        members: sheet_members,
-        selection: selected,
-        roots,
-        containers,
-        tags,
-        selected_face_count,
-        unresolved_selected_groups,
-        selected_wire_count,
-        shown_wires,
-        referenced_tensors,
+        selection,
+        ..sheets
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::wire::records::parse_consolidated_record;
-
     mod governing_roots;
     mod governing_supports;
-
-    #[test]
-    fn wide_vertex_roster_crosses_weighted_allocations_and_stays_in_source() {
-        let mut bytes = vec![0xb2, 3, 0x5d, 5, 5, 0x0e, 0, 0, 1, 0];
-        bytes.extend([0xa8, 3, 0x32, 0, 0, 0, 0, 0x0c, 0, 0, 1]);
-        let roster_at = bytes.len();
-        bytes.extend([0xb2, 3, 0x05, 2, 5, 0x81, 3]);
-        bytes.extend([0xb2, 3, 0x06, 12, 5, 0x82, 5, 3, 0x80]);
-        bytes.extend(0.5_f64.to_le_bytes());
-        bytes.extend([0xb2, 3, 0x18, 0, 5]);
-        let domain = super::super::stations::Domain {
-            range: [0.0, 1.0],
-            knots: None,
-            line: true,
-        };
-        let resolve_station = |bytes: &[u8], end| {
-            let alloc = Allocations::read(bytes, 0, end);
-            super::super::stations::wide_parameter(
-                bytes,
-                &alloc.records,
-                0,
-                4,
-                domain,
-                &|i, r| alloc.resolve(i, r, true),
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        };
-        assert_eq!(resolve_station(&bytes, Some(bytes.len())), Some(0.5));
-        assert_eq!(resolve_station(&bytes, Some(roster_at)), None);
-        bytes[roster_at + 2] = 0x06;
-        assert_eq!(resolve_station(&bytes, Some(bytes.len())), None);
-    }
-
-    #[test]
-    fn visible_body_addresses_select_allocation_ends_and_require_body_types() {
-        let bytes = [
-            0xb2, 0x13, 0x5b, 0, 5, 0xb2, 3, 0x25, 0, 0x0d, 0xb2, 0x13, 0x5b, 0, 5,
-        ];
-        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
-        assert_eq!(selected_indices(&alloc, &[5]), Some(vec![2]));
-        assert_eq!(selected_indices(&alloc, &[1, 5]), Some(vec![0, 2]));
-        assert!(selected_indices(&alloc, &[1, 4]).is_none());
-        assert!(selected_indices(&alloc, &[3]).is_none());
-    }
-
-    #[test]
-    fn visible_body_addresses_accept_wide_family_body_frames() {
-        let bytes = [
-            0xb2, 0x13, 0x5b, 0, 5, 0xa5, 0x13, 0x5b, 0, 0, 0, 0, 5, 0xa5, 3, 0x5b, 0, 0, 0, 0, 5,
-        ];
-        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
-        assert_eq!(selected_indices(&alloc, &[1, 2]), Some(vec![0, 1]));
-        assert!(selected_indices(&alloc, &[1, 3]).is_none());
-    }
-
-    #[test]
-    fn visible_body_selection_rejects_competing_allocation_sequences() {
-        let bytes = [0xb2, 0x13, 0x5b, 0, 5, 0xff, 0xb2, 0x13, 0x5b, 0, 5];
-        let sources = vec![vec![
-            SourceExtent::within(&bytes, 0, bytes.len()).expect("source")
-        ]];
-        let records = crate::wire::records::consolidated_records_in_sources(&bytes, &sources)
-            .expect("records");
-        let selection = crate::container::body_selection::BodySelection {
-            source: 0,
-            allocation_ends: vec![1],
-        };
-        crate::test_support::with_service_context(|ctx| {
-            assert!(selected_groups(ctx, &bytes, &sources, &records, &selection)
-                .expect("selection")
-                .is_none());
-        });
-    }
-
-    #[test]
-    fn visible_body_addresses_follow_signed_header_deltas() {
-        let bytes = [
-            0xb2, 0x13, 0x5b, 1, 0x09, 0x81, 0xb2, 0x03, 0x25, 1, 0x03, 0x00, 0xb2, 0x13, 0x5b, 1,
-            0x09, 0x81,
-        ];
-        let compact = Allocations::read(&bytes, 0, Some(bytes.len()));
-        assert!(selected_indices(&compact, &[3]).is_none());
-        let signed = Allocations::read_journal(&bytes, 0, Some(bytes.len()), Journal::Signed);
-        assert_eq!(selected_indices(&signed, &[3]), Some(vec![2]));
-        assert_eq!(selected_indices(&signed, &[2]), Some(vec![0]));
-        assert!(selected_indices(&signed, &[1]).is_none());
-    }
-
-    #[test]
-    fn visible_body_addresses_follow_identity_header_tokens() {
-        let mut bytes = vec![0xb5, 0x13, 0x5b, 1, 2, 0, 0, 0, 0x81];
-        bytes.extend([0xb5, 0x03, 0x18, 1, 3, 0, 0, 0, 0x00]);
-        bytes.extend([0xb5, 0x13, 0x5b, 1, 5, 0, 0, 0, 0x81]);
-        let compact = Allocations::read(&bytes, 0, Some(bytes.len()));
-        assert!(selected_indices(&compact, &[5]).is_none());
-        let identity = Allocations::read_journal(&bytes, 0, Some(bytes.len()), Journal::Identity);
-        assert_eq!(selected_indices(&identity, &[2, 5]), Some(vec![0, 2]));
-        assert!(selected_indices(&identity, &[3]).is_none());
-        assert!(selected_indices(&identity, &[4]).is_none());
-        let mut prefixed = vec![0xff, 0xff];
-        prefixed.extend(bytes.clone());
-        let sources = vec![vec![
-            SourceExtent::within(&prefixed, 0, prefixed.len()).expect("source")
-        ]];
-        let records = crate::wire::records::consolidated_records_in_sources(&prefixed, &sources)
-            .expect("records");
-        let selection = crate::container::body_selection::BodySelection {
-            source: 0,
-            allocation_ends: vec![2, 5],
-        };
-        crate::test_support::with_service_context(|ctx| {
-            let selected = selected_groups(ctx, &prefixed, &sources, &records, &selection)
-                .expect("selection")
-                .expect("resolved");
-            assert_eq!(selected.groups, [2, 2 + 9 + 9].into_iter().collect());
-        });
-        let mut gapped = bytes.clone();
-        gapped.push(0xff);
-        let second = gapped.len();
-        gapped.extend([0xb5, 0x13, 0x5b, 1, 8, 0, 0, 0, 0x81]);
-        let sources = vec![vec![
-            SourceExtent::within(&gapped, 0, gapped.len()).expect("source")
-        ]];
-        let records = crate::wire::records::consolidated_records_in_sources(&gapped, &sources)
-            .expect("records");
-        let selection = crate::container::body_selection::BodySelection {
-            source: 0,
-            allocation_ends: vec![2, 8],
-        };
-        crate::test_support::with_service_context(|ctx| {
-            let selected = selected_groups(ctx, &gapped, &sources, &records, &selection)
-                .expect("selection")
-                .expect("resolved");
-            assert_eq!(selected.groups, [0, second].into_iter().collect());
-        });
-    }
-
-    #[test]
-    fn resolved_visible_list_omits_unnamed_sheet_root() {
-        let mut bytes = vec![0xb2, 0x13, 0x5b, 29, 5, 0x81, 0x09, 5, 1];
-        bytes.extend([0; 24]);
-        bytes.push(3);
-        let root_at = 0usize;
-        let named_at = bytes.len();
-        bytes.extend([0xb2, 0x13, 0x5b, 0, 5]);
-        let root = parse_consolidated_record(&bytes, root_at, bytes.len()).expect("root");
-        assert!(backward_root(&root, &bytes));
-        let sources = vec![vec![
-            SourceExtent::within(&bytes, 0, bytes.len()).expect("source")
-        ]];
-        let records = crate::wire::records::consolidated_records_in_sources(&bytes, &sources)
-            .expect("records");
-        let named_selection = crate::container::body_selection::BodySelection {
-            source: 0,
-            allocation_ends: vec![2],
-        };
-        let root_selection = crate::container::body_selection::BodySelection {
-            source: 0,
-            allocation_ends: vec![1],
-        };
-        crate::test_support::with_service_context(|ctx| {
-            let named = selected_groups(ctx, &bytes, &sources, &records, &named_selection)
-                .expect("selection")
-                .expect("resolved");
-            assert!(named.groups.contains(&named_at));
-            assert!(!named.groups.contains(&root_at));
-            let root_only = selected_groups(ctx, &bytes, &sources, &records, &root_selection)
-                .expect("selection")
-                .expect("resolved");
-            assert!(root_only.groups.contains(&root_at));
-            assert!(!root_only.groups.contains(&named_at));
-        });
-    }
-
-    #[test]
-    fn sheet_references_reach_allocations_before_the_legacy_body() {
-        let mut bytes = vec![0xb2, 3, 0x5f, 0, 5];
-        bytes.extend([0xa8, 3, 0x32, 0, 0, 0, 0, 0x0c, 4, 0, 0]);
-        let seed = bytes.len();
-        bytes.extend([0xb2, 3, 0x65, 4, 5, 0x81, 3, 5, 0x0d]);
-        bytes.extend([0xb2, 3, 0x60, 2, 5, 0x81, 3]);
-        bytes.extend([0xa5, 3, 0x61, 7, 0, 0, 0, 5, 0x18, 1, 0, 3, 0, 0x11, 3]);
-        bytes.extend([0xb2, 3, 0x5f, 0, 5]);
-        bytes.extend([
-            0xa5, 3, 0x61, 8, 0, 0, 0, 9, 0x18, 2, 0, 0x29, 0x09, 0, 0x13, 3,
-        ]);
-        let group_at = bytes.len();
-        bytes.extend([0xb2, 0x13, 0x5b, 29, 5, 0x81, 5, 5, 1]);
-        bytes.extend([0; 24]);
-        bytes.push(3);
-        let group =
-            parse_consolidated_record(&bytes, group_at, bytes.len()).expect("backward sheet owner");
-        let partial = Allocations::read(&bytes, seed, Some(bytes.len()));
-        assert!(partial.backward_faces(&bytes, &group).is_none());
-        let complete = Allocations::read(&bytes, 0, Some(bytes.len()));
-        assert_eq!(
-            run_reaching(
-                &journal_runs(&bytes, &complete.records, 0, Journal::Compact),
-                seed
-            ),
-            0
-        );
-        assert_eq!(
-            complete.backward_faces(&bytes, &group),
-            Some(vec![(6, 0, true), (6, 5, false)])
-        );
-    }
-
-    #[test]
-    fn allocation_run_prefix_stops_at_unframed_bytes() {
-        let bytes = [0xb2, 3, 0x5f, 0, 5, 0xff, 0xb2, 3, 0x5f, 0, 5];
-        let records = [0, 6].map(|offset| {
-            parse_consolidated_record(&bytes, offset, bytes.len()).expect("native frame")
-        });
-        assert_eq!(
-            journal_runs(&bytes, &records, 0, Journal::Compact),
-            [(0, 0), (5, 0), (6, 6), (11, 6)]
-        );
-    }
-
-    #[test]
-    fn backward_sheet_owner_keeps_new_and_reused_face_occurrences() {
-        let mut bytes = vec![0xb2, 3, 0x5f, 0, 5];
-        bytes.extend([0xa8, 3, 0x32, 0, 0, 0, 0, 0x0c, 4, 0, 0]);
-        bytes.extend([
-            0xa5, 3, 0x61, 8, 0, 0, 0, 9, 0x18, 2, 0, 3, 0x19, 0, 0x13, 3,
-        ]);
-        bytes.extend([0xb2, 3, 0x5f, 0, 5]);
-        let group_at = bytes.len();
-        bytes.extend([0xb2, 0x13, 0x5b, 29, 5, 0x81, 0x09, 5, 1]);
-        bytes.extend([0; 24]);
-        bytes.push(3);
-        let group =
-            parse_consolidated_record(&bytes, group_at, bytes.len()).expect("backward sheet owner");
-        assert!(backward_root(&group, &bytes));
-        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
-        assert_eq!(
-            alloc.backward_faces(&bytes, &group),
-            Some(vec![(2, 3, true), (2, 0, false)])
-        );
-    }
-
-    #[test]
-    fn backward_sheet_roster_crosses_wide_a_frames_and_intervening_allocations() {
-        for (reference, trailer) in [(vec![4, 3], vec![8, 0x64, 0x28]), (vec![0x0d], vec![3])] {
-            let mut bytes = vec![0xb2, 3, 0x5f, 0, 5];
-            let wide_at = bytes.len();
-            bytes.extend([0xa8, 3, 0x32, 0, 0, 0, 0, 0x0c, 4, 0, 0]);
-            bytes.extend([0xa5, 3, 0x61, 7, 0, 0, 0, 5, 0x18, 1, 0, 0x15, 0, 0x13, 3]);
-            bytes.extend([0xb2, 3, 0x25, 1, 9, 0]);
-            let group_at = bytes.len();
-            let length = u8::try_from(27 + reference.len() + trailer.len()).expect("group length");
-            bytes.extend([0xb2, 0x13, 0x5b, length, 5, 0x81]);
-            bytes.extend(&reference);
-            bytes.extend([5, 1]);
-            bytes.extend([0; 24]);
-            bytes.extend(trailer);
-            assert!(parse_consolidated_record(&bytes, wide_at, bytes.len()).is_none());
-            let group = parse_consolidated_record(&bytes, group_at, bytes.len())
-                .expect("sheet group frame");
-            assert!(backward_root(&group, &bytes));
-            let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
-            assert_eq!(alloc.records.len(), 5);
-            assert_eq!(
-                alloc.backward_faces(&bytes, &group),
-                Some(vec![(2, 0, true)])
-            );
-
-            if reference.len() == 2 {
-                bytes[group_at + 7] = 2;
-            } else {
-                bytes[group_at + 6] = 0x09;
-            }
-            let group = parse_consolidated_record(&bytes, group_at, bytes.len())
-                .expect("sheet group frame");
-            let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
-            assert!(alloc.backward_faces(&bytes, &group).is_none());
-        }
-    }
-
-    #[test]
-    fn owned_sheet_roster_resolves_new_and_reused_faces_in_occurrence_order() {
-        let mut bytes = vec![0xb2, 3, 0x5f, 0, 5];
-        bytes.extend([0xa8, 3, 0x32, 0, 0, 0, 0, 0x0c, 4, 0, 0]);
-        let group_at = bytes.len();
-        bytes.extend([0xb2, 0x13, 0x5b, 29, 5, 0x81, 3, 5, 1]);
-        bytes.extend([0; 24]);
-        bytes.push(3);
-        let roster_at = bytes.len();
-        bytes.extend([
-            0xa5, 3, 0x61, 8, 0, 0, 0, 9, 0x18, 2, 0, 3, 0x1d, 0, 0x13, 3,
-        ]);
-        bytes.extend([0xb2, 3, 0x5f, 0, 5]);
-        let group =
-            parse_consolidated_record(&bytes, group_at, bytes.len()).expect("sheet group frame");
-        assert!(root(&group, &bytes));
-        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
-        assert_eq!(
-            alloc.mixed_faces(&bytes, &group),
-            Some(vec![(3, 4, true), (3, 0, false)])
-        );
-        bytes[roster_at + 12] = 0x19;
-        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
-        assert!(alloc.mixed_faces(&bytes, &group).is_none());
-        bytes[roster_at + 2] = 0x5c;
-        assert!(!root(&group, &bytes));
-    }
-
-    #[test]
-    fn backward_sheet_roster_selects_allocation_ends_in_roster_order() {
-        let mut bytes = vec![
-            0xb2, 3, 0x5f, 0, 0x0d, // Three slots.
-            0xb5, 3, 0x20, 0, 0x0c, 4, 0, 0, // Four slots.
-            0xb2, 3, 0x5f, 0, 0x05, // One slot.
-            0xa5, 3, 0x61, 8, 0, 0, 0, 0x09, // Two slots.
-            0x18, 2, 0, 0x09, 0x1d, 0, 0x23, 3,
-        ];
-        let group_at = bytes.len();
-        bytes.extend([0xb3, 0x13, 0x5b, 32, 0x04, 5, 0x81, 0x04, 5, 5, 1]);
-        bytes.extend([0; 24]);
-        bytes.extend([0x08, 0x64, 0x28]);
-        let group = parse_consolidated_record(&bytes, group_at, bytes.len())
-            .expect("valid fixture sheet group");
-        assert!(backward_root(&group, &bytes));
-        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
-        assert_eq!(
-            alloc.backward_faces(&bytes, &group),
-            Some(vec![(3, 2, false), (3, 0, true)])
-        );
-        let forward = AllocationReference {
-            value: 3,
-            encoding: AllocationReferenceEncoding::OwnedChild,
-        };
-        assert_eq!(alloc.resolve(0, forward, true), Some(1));
-        assert_eq!(alloc.resolve(0, forward, false), None);
-
-        bytes[30] = 0x09;
-        assert!(alloc.backward_faces(&bytes, &group).is_none());
-        bytes[30] = 0x21;
-        assert!(alloc.backward_faces(&bytes, &group).is_none());
-    }
-
-    #[test]
-    fn wide_sheet_roster_retains_three_byte_slots_and_member_bits() {
-        let sheet = [0x18, 2, 0, 3, 0x0e, 0x00, 0x01, 0x01, 0, 0x23, 3];
-        let (slots, bits) = roster(&sheet, Family::A).expect("valid fixture sheet group");
-        assert_eq!(slots, [0, 0x10100]);
-        assert_eq!(bits, [0x23]);
-        assert!(wide_roster(&sheet, 1).is_none());
-
-        let mut invalid = sheet;
-        invalid[9] |= 0x80;
-        assert!(roster(&invalid, Family::A).is_none());
-    }
-
-    #[test]
-    fn governing_forward_roster_resolves_support_before_the_group() {
-        let mut bytes = vec![0xb2, 3, 0x27, 0, 5, 0xb2, 0x13, 0x5b, 0, 5];
-        let group_end = bytes.len();
-        bytes.extend([0xb2, 3, 0x61, 5, 5, 0x81, 3, 0, 0x13, 3]);
-        bytes.extend([0xb2, 3, 0x5f, 4, 5, 0x82, 0x0d, 3, 5]);
-        let local = Allocations::read(&bytes, group_end, Some(bytes.len()));
-        let full = Allocations::read(&bytes, 0, Some(bytes.len()));
-        let members = local.faces(&bytes, &[0], true).expect("governing roster");
-        assert_eq!(members, [(0, 1, true)]);
-        let face_start = local.records[members[0].1].source_range().start;
-        assert_eq!(full.records[3].source_range().start, face_start);
-        let reference = AllocationReference {
-            value: 3,
-            encoding: AllocationReferenceEncoding::BackwardDistance,
-        };
-        assert_eq!(full.resolve(3, reference, true), Some(0));
-        assert_eq!(local.resolve(1, reference, true), None);
-    }
-
-    #[test]
-    fn sheet_group_uses_per_roster_bits_and_exact_allocation_starts() {
-        let mut bytes = vec![0xb2, 0x13, 0x5b, 33, 5, 0x82, 3, 0x06, 5, 9, 1];
-        bytes.extend([0; 24]);
-        bytes.extend([0x08, 0xd6, 0x28]);
-        let root_frame =
-            parse_consolidated_record(&bytes, 0, bytes.len()).expect("valid fixture sheet group");
-        assert!(root(&root_frame, &bytes));
-        let start = bytes.len();
-        let first_roster = [0xa5, 3, 0x61, 7, 0, 0, 0, 5, 0x08, 2, 3, 0x0f, 0, 0x23, 3];
-        let face = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x07, 3, 5];
-        let multi = [0xb2, 3, 0x25, 1, 0x09, 0];
-        let second_roster = [0xb2, 3, 0x61, 5, 5, 0x81, 3, 0, 0x13, 3];
-        for frame in [
-            first_roster.as_slice(),
-            &face,
-            &multi,
-            &face,
-            &second_roster,
-            &face,
-        ] {
-            bytes.extend(frame);
-        }
-        let slots = shell_slots(payload(&bytes, &root_frame).expect("valid fixture sheet group"))
-            .expect("valid fixture sheet group");
-        let alloc = Allocations::read(&bytes, start, None);
-        assert_eq!(
-            alloc.faces(&bytes, &slots, false),
-            Some(vec![(0, 1, false), (0, 3, true), (4, 5, true)])
-        );
-        let backward = AllocationReference {
-            value: 3,
-            encoding: AllocationReferenceEncoding::WidthCoded,
-        };
-        assert_eq!(alloc.resolve(3, backward, false), Some(1));
-        bytes.extend(face);
-        let alloc = Allocations::read(&bytes, start, None);
-        assert!(alloc.faces(&bytes, &slots, false).is_none());
-        assert_eq!(
-            alloc.faces(&bytes, &slots, true),
-            Some(vec![(0, 1, false), (0, 3, true), (4, 5, true)])
-        );
-        bytes[start + 11] = 0x0b;
-        assert!(alloc.faces(&bytes, &slots, false).is_none());
-    }
-
-    #[test]
-    fn bounds_trailer_accepts_compact_and_width_coded_suffixes_and_resolves_multi_slot_targets() {
-        let mut trailer_1 = vec![0x05, 0x01];
-        for bound in [0.0_f32, 1.0, 0.0, 1.0, 0.0, 1.0] {
-            trailer_1.extend(bound.to_le_bytes());
-        }
-        trailer_1.push(0x01);
-        assert_eq!(bounds_trailer(&trailer_1, 1), Some(&[0x01][..]));
-
-        let mut trailer_2 = trailer_1[..trailer_1.len() - 1].to_vec();
-        trailer_2.extend([0xd4, 0x60]);
-        assert_eq!(bounds_trailer(&trailer_2, 1), Some(&[0xd4, 0x60][..]));
-
-        let mut bytes = vec![0xb2, 0x03, 0x62, 0x01, 0x05, 0x00];
-        bytes.extend([0xb2, 0x03, 0x5e, 0x01, 0x09, 0x00]); // width = 2 (slots 1..3)
-        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
-        let end_slot_ref = AllocationReference {
-            value: 1,
-            encoding: AllocationReferenceEncoding::OwnedChild,
-        };
-        assert_eq!(alloc.resolve(0, end_slot_ref, false), None);
-        assert_eq!(alloc.resolve_or_end(0, end_slot_ref, false), Some(1));
-    }
-
-    #[test]
-    fn an_uncompressed_group_trailer_ends_in_any_writer_build_word() {
-        let mut trailer = 1_u32.to_le_bytes().to_vec();
-        trailer.push(0);
-        for build in [[0xea, 0x0f], [0x81, 0x10], [0xff, 0xff]] {
-            let bytes = [trailer.as_slice(), &build].concat();
-            assert_eq!(uncompressed_bounds_trailer(&bytes, 1), Some(&build[..]));
-            assert_eq!(uncompressed_bounds_trailer(&bytes, 2), None);
-        }
-        assert_eq!(uncompressed_bounds_trailer(&trailer, 1), None);
-        trailer.extend([0x81, 0x10, 0x00]);
-        assert_eq!(uncompressed_bounds_trailer(&trailer, 1), None);
-    }
-
-    #[test]
-    fn an_uncompressed_backward_group_names_a_preceding_sheet() {
-        let mut bytes = vec![0xb2, 3, 0x5f, 0, 5];
-        bytes.extend([0xb2, 3, 0x61, 5, 5, 0x81, 0x05, 0x13, 0xff, 0xff]);
-        let group_at = bytes.len();
-        bytes.extend([
-            0xb2, 0x13, 0x5b, 9, 5, 0x81, 0x05, 1, 0, 0, 0, 0, 0x81, 0x10,
-        ]);
-        let following = bytes.len();
-        bytes.extend([0xb2, 3, 0x5f, 0, 5]);
-        let group =
-            parse_consolidated_record(&bytes, group_at, bytes.len()).expect("backward group");
-        assert!(backward_root(&group, &bytes));
-        for end in [following, bytes.len()] {
-            let alloc = Allocations::read(&bytes, 0, Some(end));
-            assert_eq!(
-                alloc.backward_faces(&bytes, &group),
-                Some(vec![(1, 0, true)])
-            );
-        }
-    }
-
-    #[test]
-    fn a_word_after_the_header_token_is_no_part_of_the_allocation_number() {
-        let mut bytes = vec![0xb2, 3, 0x5f, 0, 5];
-        bytes.extend([0xb4, 0x0b, 0x5e, 1, 0x09, 0x70, 0x70, 0x21]);
-        bytes.extend([0xb5, 0x0b, 0x5e, 1, 0x04, 3, 0x70, 0x70, 0x21]);
-        bytes.extend([0xb2, 3, 0x5f, 0, 5]);
-        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
-        assert_eq!(alloc.starts, [0, 1, 3, 6]);
-        assert_eq!(alloc.limit, 7);
-        for frame in &alloc.records[1..3] {
-            assert_eq!(frame.flag(), Flag::Flag03);
-            assert_eq!(payload(&bytes, frame), Some(&[0x21][..]));
-        }
-        assert!(parse_consolidated_record(&bytes, 5, bytes.len()).is_none());
-    }
-
-    #[test]
-    fn a_sheet_roster_that_omits_slot_zero_names_the_ends_of_its_members() {
-        let mut bytes = vec![
-            0xb2, 0x13, 0x5b, 9, 5, 0x81, 0x03, 1, 0, 0, 0, 0, 0xea, 0x0f,
-        ];
-        bytes.extend([0xa5, 3, 0x61, 12, 0, 0, 0, 5]);
-        bytes.extend([0x18, 2, 0, 0x0a, 1, 0, 0x0a, 2, 0, 0x23, 0xff, 0xff]);
-        for _ in 0..3 {
-            bytes.extend([0xb2, 3, 0x5f, 0, 5]);
-        }
-        let group = parse_consolidated_record(&bytes, 0, bytes.len()).expect("forward group");
-        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
-        let sheet = payload(&bytes, &alloc.records[1]).expect("sheet payload");
-        assert!(names_member_ends(sheet, Family::A));
-        assert_eq!(
-            alloc.mixed_faces(&bytes, &group),
-            Some(vec![(1, 3, false), (1, 4, true)])
-        );
-    }
-
-    #[test]
-    fn uncompressed_group_traverses_lump_container_roster_and_end_anchored_faces() {
-        let mut bytes = vec![0xb2, 0x13, 0x5b, 33, 5, 0x81, 0x03];
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.push(1);
-        bytes.extend([0_u8; 24]);
-        bytes.extend([0xff, 0xff]);
-        let group = parse_consolidated_record(&bytes, 0, bytes.len()).expect("group");
-        let start = bytes.len();
-        // 0x65 lump -> 0x60 container -> 0x61 roster (uncompressed ff ff trailer) -> 0x5f face
-        let mut lump = vec![0xb2, 3, 0x65, 8, 5, 0x81, 0x03];
-        lump.extend(1_u32.to_le_bytes());
-        lump.extend([0x03, 0x00]);
-        let container = [0xb2, 3, 0x60, 2, 5, 0x81, 0x03];
-        let roster_frame = [0xb2, 3, 0x61, 5, 5, 0x81, 0x03, 0x11, 0xff, 0xff];
-        let face = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x07, 0x03, 0x05];
-        for frame in [lump.as_slice(), &container, &roster_frame, &face] {
-            bytes.extend(frame);
-        }
-        assert!(root(&group, &bytes));
-        assert!(is_uncompressed_group(
-            payload(&bytes, &group).expect("payload")
-        ));
-        let slots = shell_slots(payload(&bytes, &group).expect("payload")).expect("slots");
-        let alloc = Allocations::read(&bytes, start, Some(bytes.len()));
-        assert_eq!(alloc.faces(&bytes, &slots, false), Some(vec![(2, 3, true)]));
-    }
-
-    #[test]
-    fn lump_containers_share_region_for_cavity_shells_and_separate_distinct_lumps() {
-        let mut bytes = vec![0xb2, 0x13, 0x5b, 33, 5, 0x81, 0x03];
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.push(1);
-        bytes.extend([0_u8; 24]);
-        bytes.extend([0xff, 0xff]);
-        let group = parse_consolidated_record(&bytes, 0, bytes.len()).expect("group");
-        // 0x65 lump referencing two 0x60 containers:
-        //   container 0 -> roster 0 (outer shell) + roster 1 (cavity shell)
-        //   container 1 -> roster 2 (disjoint lump shell)
-        let mut lump = vec![0xb2, 3, 0x65, 9, 5, 0x82, 0x03, 0x17];
-        lump.extend(2_u32.to_le_bytes());
-        lump.extend([0x03, 0x00]);
-        let mut c0 = vec![0xb2, 3, 0x60, 3, 5, 0x82, 0x03, 0x0b];
-        let mut r0 = vec![0xb2, 3, 0x61, 5, 5, 0x81, 0x03, 0x11, 0xff, 0xff];
-        let f0 = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x07, 0x03, 0x05];
-        let mut r1 = vec![0xb2, 3, 0x61, 5, 5, 0x81, 0x03, 0x11, 0xff, 0xff];
-        let f1 = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x07, 0x03, 0x05];
-        let mut c1 = vec![0xb2, 3, 0x60, 2, 5, 0x81, 0x03];
-        let mut r2 = vec![0xb2, 3, 0x61, 5, 5, 0x81, 0x03, 0x11, 0xff, 0xff];
-        let f2 = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x07, 0x03, 0x05];
-        // Note: each record has header weight 1, so record indices:
-        // 0: group, 1: lump, 2: c0, 3: r0, 4: f0, 5: r1, 6: f1, 7: c1, 8: r2, 9: f2
-        // lump children: 0 -> c0 (+1 => 0x03), 5 -> c1 (+6 => 0x17)
-        lump[6] = 0x03;
-        lump[7] = 0x17;
-        // c0 children: 0 -> r0 (+1 => 0x03), 2 -> r1 (+3 => 0x0b)
-        c0[6] = 0x03;
-        c0[7] = 0x0b;
-        // c1 child: 0 -> r2 (+1 => 0x03)
-        c1[6] = 0x03;
-        let _ = (&mut r0, &mut r1, &mut r2);
-        for frame in [lump.as_slice(), &c0, &r0, &f0, &r1, &f1, &c1, &r2, &f2] {
-            bytes.extend(frame);
-        }
-        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
-        let GroupFaces { faces, containers } = alloc
-            .faces_and_containers_from_group(&bytes, &group, false)
-            .expect("lump containers resolve");
-        assert_eq!(faces, vec![(3, 4, true), (5, 6, true), (8, 9, true)]);
-        assert_eq!(containers.get(&3), Some(&(2, 0)));
-        assert_eq!(containers.get(&5), Some(&(2, 1)));
-        assert_eq!(containers.get(&8), Some(&(7, 0)));
-    }
-
-    #[test]
-    fn failed_selected_wire_root_increments_unresolved_selected_groups() {
-        let mut bytes = Vec::new();
-        // Selected non-sheet 0x5b/13 wire root whose payload has no valid wire slots.
-        let wire_start = bytes.len();
-        bytes.extend([0xb2, 0x13, 0x5b, 2, 5, 0x80, 0x00]);
-        let wire_end = bytes.len();
-        let data = bytes.clone();
-        let extents = vec![vec![crate::wire::records::SourceExtent::within(
-            &data,
-            0,
-            data.len(),
-        )
-        .expect("extent")]];
-        let records = crate::wire::records::consolidated_records_in_sources(&data, &extents)
-            .expect("records");
-        let selection = crate::container::body_selection::BodySelection {
-            source: 0,
-            allocation_ends: vec![wire_end],
-        };
-        let mut ir = CadIr::empty();
-        let mut refusal = crate::nurbs::LaneRefusals::new();
-        let sheets = crate::test_support::with_service_context(|ctx| {
-            patches(
-                ctx,
-                &ir,
-                &super::super::Stream {
-                    data: &data,
-                    sources: &extents,
-                    records: &records,
-                    selection: Some(&selection),
-                },
-                &BTreeMap::new(),
-                &mut refusal,
-            )
-        })
-        .expect("sheets scan");
-        let _ = (wire_start, &mut ir);
-        assert_eq!(sheets.selected_wire_count, 0);
-        assert_eq!(sheets.unresolved_selected_groups, 1);
-    }
-
-    #[test]
-    fn omitted_valid_consolidated_body_root_charges_unselected_bodies_retained() {
-        use crate::layout::surface_terminal_span_tail as layout;
-
-        fn b5_group(reference: u8) -> Vec<u8> {
-            let mut payload = vec![0x81, reference, 5, 1];
-            for value in [-1.0_f32, 1.0, -1.0, 1.0, -1.0, 1.0] {
-                payload.extend(value.to_le_bytes());
-            }
-            payload.push(3);
-            let mut bytes = vec![
-                0xb2,
-                0x13,
-                0x5b,
-                u8::try_from(payload.len()).expect("short root"),
-                5,
-            ];
-            bytes.extend(payload);
-            bytes
-        }
-
-        let mut tail = crate::test_support::test_a5a8::a5_surface_tail();
-        tail[layout::PARAMETERS + 8..layout::PARAMETERS + 16]
-            .copy_from_slice(&2.0_f64.to_le_bytes());
-        let mut a5_record = crate::test_support::test_a5a8::a5_surface_stream_with_tail(&tail);
-        a5_record[7] = 0x05;
-
-        let mut data = Vec::new();
-        let add_sheet_unit = |bytes: &mut Vec<u8>| {
-            bytes.extend_from_slice(&a5_record);
-            bytes.extend([0xb2, 0x03, 0x5f, 4, 0x05, 0x82, 0x05, 0x03, 0x05]);
-            bytes.extend([0xb2, 0x03, 0x61, 5, 0x05, 0x81, 0x05, 0x00, 0x13, 0x03]);
-            bytes.extend(b5_group(0x05));
-        };
-        add_sheet_unit(&mut data);
-        add_sheet_unit(&mut data);
-
-        let extents = vec![vec![crate::wire::records::SourceExtent::within(
-            &data,
-            0,
-            data.len(),
-        )
-        .expect("extent")]];
-        let records = crate::wire::records::consolidated_records_in_sources(&data, &extents)
-            .expect("records");
-        let selection = crate::container::body_selection::BodySelection {
-            source: 0,
-            allocation_ends: vec![4],
-        };
-        let ir = CadIr::empty();
-        let mut refusal = crate::nurbs::LaneRefusals::new();
-        crate::test_support::with_service_context(|ctx| {
-            patches(
-                ctx,
-                &ir,
-                &super::super::Stream {
-                    data: &data,
-                    sources: &extents,
-                    records: &records,
-                    selection: Some(&selection),
-                },
-                &BTreeMap::new(),
-                &mut refusal,
-            )
-        })
-        .expect("sheets scan");
-        let notes = refusal.take_notes();
-        let note = notes
-            .iter()
-            .find(|note| {
-                note.code == crate::loss::CatiaLossCode::TopologyUnselectedBodiesRetained.kind()
-            })
-            .expect("expected unselected bodies loss note");
-        assert_eq!(note.count, Some(1));
-        assert!(note.message.contains("earlier state or a hidden body"));
-        assert!(note.message.starts_with("1 "));
-    }
+    mod shared_faces;
 }

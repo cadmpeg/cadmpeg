@@ -8,74 +8,49 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::Appearance;
-use cadmpeg_ir::ids::{AppearanceId, BodyId, IdentityKey, LayerId};
-use cadmpeg_ir::presentation::carriers::{CarrierRef, UsedCarriers, WireCarriers};
+use cadmpeg_ir::ids::{AppearanceId, IdentityKey, LayerId};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
+use cadmpeg_ir::queries::carrier_display::{CarrierRef, UsedCarriers, WireCarriers};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Meshed;
-use cadmpeg_ir::topology::{Color, ShellMember};
-use cadmpeg_ir::{CadIr, SourceObjectAssociation};
+use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::CadIr;
 
 use super::ObjectDisplay;
 use crate::loss::RhinoLossCode;
+use crate::presentation::LayerKey;
 use crate::settings::LayerRecord;
 
-/// One decoded object, as its source associations name it: the object UUID
-/// and the instance path it was decoded through.
-pub(super) type ObjectKey = (String, Vec<String>);
-
-/// The display state one object was decoded with.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ObjectPresentation {
     pub(super) display: ObjectDisplay,
-    /// The archive index of the object's layer, where the layer table
-    /// resolves it to one layer.
     pub(super) layer_index: Option<i32>,
 }
 
-/// The objects decoded, each with its display state; `None` where two
-/// objects share a key and state different display.
-pub(super) type ObjectPresentations = HashMap<ObjectKey, Option<ObjectPresentation>>;
+/// The presentation of each decoded object under its record key.
+pub(super) type ObjectPresentations = HashMap<String, ObjectPresentation>;
 
-/// Records the display state of one decoded object.
-pub(super) fn record(
-    objects: &mut ObjectPresentations,
-    key: ObjectKey,
-    presentation: ObjectPresentation,
-) {
-    objects
-        .entry(key)
-        .and_modify(|held| {
-            if held.as_ref() != Some(&presentation) {
-                *held = None;
-            }
-        })
-        .or_insert(Some(presentation));
+/// The presentation of the object that an entity comes from. The key of the
+/// entity is the key of the object, or that key and a suffix after a full stop.
+fn presentation_of<'p>(
+    objects: &'p ObjectPresentations,
+    entity: &str,
+) -> Option<&'p ObjectPresentation> {
+    let (_, mut key) = entity.strip_prefix("rhino:object:")?.split_once('#')?;
+    loop {
+        if let Some(presentation) = objects.get(key) {
+            return Some(presentation);
+        }
+        key = key.rsplit_once('.')?.0;
+    }
 }
 
-/// States what the bodies and meshes of the decoded objects do not: each
-/// layer as a presentation layer listing the bodies, meshes, and free carriers
-/// of its objects; and the colour and visibility of a carrier no topology uses
-/// as an appearance binding, and its object's name as its `name` attribute.
 pub(super) fn state(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     layers: &[LayerRecord],
     objects: &ObjectPresentations,
 ) -> Result<Vec<LossNote>, CodecError> {
-    let lookup = |association: Option<&SourceObjectAssociation>| {
-        association
-            .filter(|association| association.format == cadmpeg_ir::codec_id!("rhino"))
-            .and_then(|association| {
-                objects
-                    .get(&(
-                        association.object_id.as_str().to_owned(),
-                        association.instance_path.clone(),
-                    ))
-                    .and_then(Option::as_ref)
-            })
-    };
-
     let mut on_layer: BTreeMap<i32, Vec<PresentationItem>> = BTreeMap::new();
     let mut place = |presentation: &ObjectPresentation, item: PresentationItem| {
         if let Some(index) = presentation.layer_index {
@@ -83,12 +58,21 @@ pub(super) fn state(
         }
     };
 
-    for (body, presentation) in body_objects(ir, &lookup) {
-        place(presentation, PresentationItem::Body { body });
+    let mut bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| &body.id)
+        .collect::<Vec<_>>();
+    bodies.sort_unstable();
+    for body in bodies {
+        if let Some(presentation) = presentation_of(objects, body.as_str()) {
+            place(presentation, PresentationItem::Body { body: body.clone() });
+        }
     }
     for tessellation in &ir.model.tessellations {
         if matches!(tessellation.of, Meshed::Definition { .. }) {
-            if let Some(presentation) = lookup(tessellation.source_object.as_ref()) {
+            if let Some(presentation) = presentation_of(objects, tessellation.id.as_str()) {
                 place(
                     presentation,
                     PresentationItem::Tessellation {
@@ -102,7 +86,14 @@ pub(super) fn state(
     let used = UsedCarriers::of(&ir.geometry, WireCarriers::OfTheBody);
     let carriers = CarrierRef::all(&ir.geometry)
         .filter(|(carrier, _)| !used.contains(*carrier))
-        .filter_map(|(carrier, source)| Some((carrier, lookup(source)?)));
+        .filter_map(|(carrier, _)| {
+            let id = match carrier {
+                CarrierRef::Curve(id) => id.as_str(),
+                CarrierRef::Surface(id) => id.as_str(),
+                CarrierRef::Point(id) => id.as_str(),
+            };
+            Some((carrier, presentation_of(objects, id)?))
+        });
     let mut appearances = BTreeMap::new();
     let mut bindings = Vec::new();
     let mut attributes = Vec::new();
@@ -137,21 +128,11 @@ pub(super) fn state(
     }
 
     let presentation_layers = presentation_layers(ctx, layers, on_layer)?;
-    ir.model
-        .appearances
-        .extend(appearances.into_iter().map(|(id, color)| Appearance {
-            id,
-            name: None,
-            asset_guid: None,
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: Some("rhino_object_color".to_owned()),
-            category: None,
-            base_color: Some(color),
-            properties: BTreeMap::new(),
-            textures: Vec::new(),
-        }));
+    ir.model.appearances.extend(
+        appearances
+            .into_iter()
+            .map(|(id, color)| Appearance::of_color(id, "rhino_object_color", color)),
+    );
     ir.model.appearance_bindings.extend(bindings);
     ir.model.attributes.extend(attributes);
     ir.model.presentation_layers.extend(presentation_layers);
@@ -165,47 +146,27 @@ pub(super) fn state(
     Ok(losses)
 }
 
-/// One presentation layer per layer record, each listing the items placed on
-/// it, under the layer its hierarchy names as parent.
 fn presentation_layers(
     ctx: &DecodeContext<'_>,
     layers: &[LayerRecord],
     mut on_layer: BTreeMap<i32, Vec<PresentationItem>>,
 ) -> Result<Vec<PresentationLayer>, CodecError> {
-    let mut index_counts = HashMap::<i32, usize>::new();
-    let mut id_counts = HashMap::new();
-    for layer in layers {
-        *index_counts.entry(layer.index).or_default() += 1;
-        if let Some(id) = layer.id {
-            *id_counts.entry(id).or_insert(0_usize) += 1;
-        }
-    }
-    let unique_id =
-        |layer: &LayerRecord| layer.id.filter(|id| id_counts.get(id).copied() == Some(1));
-    let layer_id = |layer: &LayerRecord| {
+    let keys = crate::presentation::layer_keys(layers);
+    let layer_id = |key: &LayerKey| {
         LayerId::from(cadmpeg_ir::ids::Identity::compose(
             &cadmpeg_ir::identity_namespace!("rhino", "model", "layer"),
-            IdentityKey::encode_key_text(&crate::presentation::layer_record_key(
-                layer,
-                unique_id(layer).is_some(),
-            )),
+            IdentityKey::encode_key_text(&key.key),
         ))
     };
-    let by_uuid = layers
+    let by_uuid = keys
         .iter()
-        .filter_map(|layer| unique_id(layer).map(|id| (id, layer_id(layer))))
+        .filter_map(|key| Some((key.uuid?, layer_id(key))))
         .collect::<HashMap<_, _>>();
     let mut stated = Vec::new();
-    for layer in layers {
+    for (layer, key) in layers.iter().zip(&keys) {
         ctx.charge_entities(1, "rhino_object_presentation")?;
-        let items = if index_counts.get(&layer.index).copied() == Some(1) {
-            on_layer.remove(&layer.index).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let items = on_layer.remove(&layer.index).unwrap_or_default();
         stated.push(PresentationLayer {
-            id: layer_id(layer),
-            name: layer.name.clone(),
             parent: layer
                 .hierarchy
                 .as_ref()
@@ -214,16 +175,13 @@ fn presentation_layers(
             description: layer.description.clone(),
             visible: Some(layer.visible),
             items: items.into_iter().map(Into::into).collect(),
-            native_ref: cadmpeg_ir::native::native_record_id(format!(
-                "rhino:presentation:layer#{}",
-                crate::presentation::layer_record_key(layer, unique_id(layer).is_some())
-            )),
+            native_ref: cadmpeg_ir::native::native_record_id(key.record_id()),
+            ..PresentationLayer::new(layer_id(key), layer.name.clone())
         });
     }
     Ok(stated)
 }
 
-/// The appearance of one display colour.
 fn appearance_id(color: Color) -> AppearanceId {
     AppearanceId::compose(
         &cadmpeg_ir::identity_namespace!("rhino", "model", "appearance"),
@@ -235,89 +193,6 @@ fn appearance_id(color: Color) -> AppearanceId {
             color.a().to_bits()
         )),
     )
-}
-
-/// Each body with the object its faces, wire edges, free vertices, or cage
-/// were decoded from.
-fn body_objects<'p>(
-    ir: &CadIr,
-    lookup: &dyn Fn(Option<&SourceObjectAssociation>) -> Option<&'p ObjectPresentation>,
-) -> Vec<(BodyId, &'p ObjectPresentation)> {
-    let geometry = &ir.geometry;
-    let regions = geometry
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str(), &region.body))
-        .collect::<HashMap<_, _>>();
-    let shells = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| Some((shell.id.as_str(), *regions.get(shell.region.as_str())?)))
-        .collect::<HashMap<_, _>>();
-    let surfaces = geometry
-        .surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface.source_object.as_ref()))
-        .collect::<HashMap<_, _>>();
-    let curves = geometry
-        .curves
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve.source_object.as_ref()))
-        .collect::<HashMap<_, _>>();
-    let points = geometry
-        .points
-        .iter()
-        .map(|point| (point.id.as_str(), point.source_object.as_ref()))
-        .collect::<HashMap<_, _>>();
-    let subds = geometry
-        .subds
-        .iter()
-        .map(|subd| (subd.id.as_str(), subd.source_object.as_ref()))
-        .collect::<HashMap<_, _>>();
-    let edges = geometry
-        .edges
-        .iter()
-        .map(|edge| (edge.id.as_str(), edge))
-        .collect::<HashMap<_, _>>();
-    let vertices = geometry
-        .vertices
-        .iter()
-        .map(|vertex| (vertex.id.as_str(), vertex))
-        .collect::<HashMap<_, _>>();
-
-    let mut found: BTreeMap<&BodyId, &'p ObjectPresentation> = BTreeMap::new();
-    for face in &geometry.faces {
-        if let (Some(body), Some(presentation)) = (
-            shells.get(face.shell.as_str()),
-            lookup(surfaces.get(face.surface.as_str()).copied().flatten()),
-        ) {
-            found.entry(*body).or_insert(presentation);
-        }
-    }
-    for shell in &geometry.shells {
-        let Some(body) = shells.get(shell.id.as_str()) else {
-            continue;
-        };
-        for member in &shell.members {
-            let association = match member {
-                ShellMember::WireEdge { id } => edges
-                    .get(id.as_str())
-                    .and_then(|edge| edge.curve())
-                    .and_then(|curve| curves.get(curve.as_str()).copied().flatten()),
-                ShellMember::FreeVertex { id } => vertices
-                    .get(id.as_str())
-                    .and_then(|vertex| points.get(vertex.point.as_str()).copied().flatten()),
-                ShellMember::Subd { id } => subds.get(id.as_str()).copied().flatten(),
-            };
-            if let Some(presentation) = lookup(association) {
-                found.entry(*body).or_insert(presentation);
-            }
-        }
-    }
-    found
-        .into_iter()
-        .map(|(body, presentation)| (body.clone(), presentation))
-        .collect()
 }
 
 #[cfg(test)]

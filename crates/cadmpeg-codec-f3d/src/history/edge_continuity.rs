@@ -3,29 +3,25 @@
 
 use std::collections::BTreeSet;
 
-use crate::history_records::HistoricalFaceSurface;
 use cadmpeg_core::decode::ResourceLimit;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
+use cadmpeg_f3d_native::history_records::HistoricalFaceSurface;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::topology::historical_context::DesignHistoricalFaceSupportContext;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext;
 
-/// Greatest sine of the angle between the unit surface normals of two faces
-/// that meet with tangent continuity at an edge.
 const EPS_HISTORY_EDGE_TANGENT_NORMAL_SINE: f64 = 1.0e-9;
 
-/// Loop edges of support-context boundaries, by continuity class. An edge in
-/// neither list is sharp.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct BoundaryEdgeContinuities {
     pub(super) tangent: Vec<i64>,
     pub(super) undetermined: Vec<i64>,
 }
 
-/// Classify every coedge edge of every loop of every preceding face boundary
-/// in `contexts`, in increasing edge-slot order.
 pub(super) fn support_boundary_edge_continuities<'a>(
     contexts: impl IntoIterator<Item = &'a DesignHistoricalFaceSupportContext>,
     topology: &AsmHistoricalTopology,
@@ -37,8 +33,12 @@ pub(super) fn support_boundary_edge_continuities<'a>(
         .flat_map(|loop_| loop_.boundary.coedges().map(|row| row.edge_slot))
         .collect::<BTreeSet<_>>();
     let mut continuities = BoundaryEdgeContinuities::default();
+    if edges.is_empty() {
+        return Ok(continuities);
+    }
+    let face_of_loop = sole_owners(&topology.face_loops);
     for edge in edges {
-        match edge_is_tangent(edge, topology)? {
+        match edge_is_tangent(edge, &face_of_loop, topology)? {
             Some(true) => continuities.tangent.push(edge),
             Some(false) => {}
             None => continuities.undetermined.push(edge),
@@ -47,15 +47,12 @@ pub(super) fn support_boundary_edge_continuities<'a>(
     Ok(continuities)
 }
 
-/// Whether the two faces adjacent to `edge` meet with tangent continuity at
-/// the edge's carrier midpoint. The result is absent when the edge has other
-/// than two coedges on two distinct faces, when the midpoint or a face carrier
-/// is absent, or when a carrier is free-form.
-pub(super) fn edge_is_tangent(
+fn edge_is_tangent(
     edge: i64,
+    face_of_loop: &FastMap<i64, Option<i64>>,
     topology: &AsmHistoricalTopology,
 ) -> Result<Option<bool>, ResourceLimit> {
-    let Some(normals) = adjacent_face_normals(edge, topology)? else {
+    let Some(normals) = adjacent_face_normals(edge, face_of_loop, topology)? else {
         return Ok(None);
     };
     let [first, second] = normals;
@@ -66,6 +63,7 @@ pub(super) fn edge_is_tangent(
 
 fn adjacent_face_normals(
     edge: i64,
+    face_of_loop: &FastMap<i64, Option<i64>>,
     topology: &AsmHistoricalTopology,
 ) -> Result<Option<[Vector3; 2]>, ResourceLimit> {
     let mut loops = topology
@@ -77,22 +75,8 @@ fn adjacent_face_normals(
     else {
         return Ok(None);
     };
-    let Some(first_face) = unique(
-        topology
-            .face_loops
-            .iter()
-            .filter(|relation| relation.member_refs.contains(&first_loop))
-            .map(|relation| relation.owner_ref),
-    ) else {
-        return Ok(None);
-    };
-    let Some(second_face) = unique(
-        topology
-            .face_loops
-            .iter()
-            .filter(|relation| relation.member_refs.contains(&second_loop))
-            .map(|relation| relation.owner_ref),
-    ) else {
+    let face = |loop_| face_of_loop.get(&loop_).copied().flatten();
+    let (Some(first_face), Some(second_face)) = (face(first_loop), face(second_loop)) else {
         return Ok(None);
     };
     if first_face == second_face {
@@ -139,7 +123,7 @@ fn face_normal(
         return Ok(None);
     };
     let parameters = parameters.get();
-    let Some(partials) = finite_or_refusal(cadmpeg_ir::eval::surface_partials_solved(
+    let Some(partials) = finite_or_refusal(cadmpeg_ir::eval::surface_partials(
         EvaluationAdmission::Standard,
         &geometry,
         parameters.u,

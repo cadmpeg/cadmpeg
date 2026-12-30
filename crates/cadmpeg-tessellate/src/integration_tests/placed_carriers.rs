@@ -4,7 +4,7 @@
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, SQRT_2};
 
 use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface,
+    CircleCurve, ConeSurface, CylinderSurface, LineCurve, SphereSurface,
 };
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -28,8 +28,6 @@ fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &st
     mint(format!("test:model:placed#{key}")).unwrap()
 }
 
-/// One edge of a test face, in model coordinates: its key, curve, range,
-/// start and end vertex keys, the sense of its coedge, and its loop.
 type Side = (
     &'static str,
     SolvedCurveGeometry,
@@ -47,15 +45,12 @@ fn circle(center: Point3, normal: Vector3, reference: Vector3, radius: f64) -> S
     SolvedCurveGeometry::Circle(CircleCurve::try_new(center, normal, reference, radius).unwrap())
 }
 
-/// `basis` under the affine map whose rows are `rows`.
 fn placed(basis: SolvedSurfaceGeometry, rows: [[f64; 4]; 3]) -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Transformed(
         PlacedSurface::try_new(Box::new(basis), Transform::affine(rows).unwrap()).unwrap(),
     )
 }
 
-/// A face on `surface` with `vertices` and `sides`, whose outer loop is
-/// `outer` and inner loops `inner`.
 fn face_on(
     surface: SolvedSurfaceGeometry,
     vertices: &[(&str, Point3)],
@@ -64,49 +59,43 @@ fn face_on(
     inner: &[&str],
 ) -> (CadIr, FaceId) {
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: id(SurfaceId::mint, "surface"),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(surface),
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        id(SurfaceId::mint, "surface"),
+        SurfaceGeometry::Solved(surface),
+    ));
     for (key, position) in vertices {
         ir.geometry.points.push(Point::new(
             id(PointId::mint, key),
-            cadmpeg_ir::units::FinitePoint3::new(*position).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(*position).unwrap(),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, key),
-            point: id(PointId::mint, key),
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(id(VertexId::mint, key), id(PointId::mint, key)));
     }
     let mut rings: Vec<(&str, Vec<CoedgeId>)> = Vec::new();
     for (key, curve, range, [start, end], sense, owner) in sides {
-        ir.geometry.curves.push(Curve {
-            id: id(CurveId::mint, key),
-            source_object: None,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(curve),
-        });
+        ir.geometry.curves.push(Curve::new(
+            id(CurveId::mint, key),
+            CurveGeometry::Solved(curve),
+        ));
         ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, key),
-            carrier: EdgeCarrier::new(Some(id(CurveId::mint, key)), Some(range)).unwrap(),
             ends: Some(EdgeEnds::new(
                 id(VertexId::mint, start),
                 id(VertexId::mint, end),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id(EdgeId::mint, key),
+                EdgeCarrier::new(Some(id(CurveId::mint, key)), Some(range)).unwrap(),
+            )
         });
-        ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, key),
-            owner_loop: id(LoopId::mint, owner),
-            edge: id(EdgeId::mint, key),
-            radial_next: id(CoedgeId::mint, key),
+        ir.geometry.coedges.push(Coedge::new(
+            id(CoedgeId::mint, key),
+            id(LoopId::mint, owner),
+            id(EdgeId::mint, key),
+            id(CoedgeId::mint, key),
             sense,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ));
         match rings.iter_mut().find(|(ring, _)| *ring == owner) {
             Some((_, coedges)) => coedges.push(id(CoedgeId::mint, key)),
             None => rings.push((owner, vec![id(CoedgeId::mint, key)])),
@@ -119,23 +108,19 @@ fn face_on(
             boundary: LoopBoundary::Ring(LoopRing::new(coedges, Vec::new()).unwrap()),
         });
     }
-    ir.geometry.faces.push(Face {
-        id: id(FaceId::mint, "face"),
-        shell: id(ShellId::mint, "shell"),
-        surface: id(SurfaceId::mint, "surface"),
-        sense: Sense::Forward,
-        loops: FaceLoops::classified(
+    ir.geometry.faces.push(Face::new(
+        id(FaceId::mint, "face"),
+        id(ShellId::mint, "shell"),
+        id(SurfaceId::mint, "surface"),
+        Sense::Forward,
+        FaceLoops::classified(
             id(LoopId::mint, outer),
             inner.iter().map(|key| id(LoopId::mint, key)).collect(),
         ),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ));
     (ir, id(FaceId::mint, "face"))
 }
 
-/// The rectangle `x ∈ [0, 40]`, `y ∈ [0, 20]` at height `z = 20`, on `surface`.
 fn top_of_box(surface: SolvedSurfaceGeometry) -> (CadIr, FaceId) {
     let at = |x, y| Point3::new(x, y, 20.0);
     let (x, y) = (Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0));
@@ -182,16 +167,8 @@ fn top_of_box(surface: SolvedSurfaceGeometry) -> (CadIr, FaceId) {
     face_on(surface, &vertices, sides, "outer", &[])
 }
 
-/// The plane `z = 0` about `(20, 10, 0)`.
 fn ground() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(20.0, 10.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    )
+    cadmpeg_test_support::model::xy_plane_at(Point3::new(20.0, 10.0, 0.0))
 }
 
 fn meshed(ir: &CadIr, face: &FaceId) -> crate::FaceMesh {
@@ -211,9 +188,6 @@ fn assert_close(found: f64, expected: f64) {
     );
 }
 
-/// The top face of a box on the plane `z = 0` moved by `(7, −3, 20)` bounds
-/// the rectangle `40 × 20` at `z = 20` and meshes it there: every mesh
-/// position lies in that rectangle.
 #[test]
 fn a_face_on_a_moved_plane_meshes_its_area_in_place() {
     let moved = placed(
@@ -235,10 +209,6 @@ fn a_face_on_a_moved_plane_meshes_its_area_in_place() {
     }
 }
 
-/// The unit cylinder about `z`, turned a quarter about `x` so that its axis
-/// runs along `−y` and moved up by 3: its patch over `u ∈ [0, π/2]` and
-/// `v ∈ [0, 1]`, at the model points `(cos u, −v, 3 + sin u)`, bounds the
-/// area `r · π/2 · h = π/2`.
 #[test]
 fn a_face_on_a_turned_and_moved_cylinder_meshes_its_area() {
     let cylinder = placed(
@@ -303,9 +273,6 @@ fn a_face_on_a_turned_and_moved_cylinder_meshes_its_area() {
     assert_close(meshed_area(&ir, &face), FRAC_PI_2);
 }
 
-/// The cone about `z` of radius 1 at the origin that widens up `+z` at half
-/// angle `π/4`, moved by 5 along `x`: its band between `z = 0` and `z = 1`,
-/// radii 1 and 2 and slant `√2`, bounds the area `π (1 + 2) √2`.
 #[test]
 fn a_face_on_a_moved_cone_meshes_its_area() {
     let cone = placed(
@@ -354,9 +321,6 @@ fn a_face_on_a_moved_cone_meshes_its_area() {
     assert_close(meshed_area(&ir, &face), 3.0 * PI * SQRT_2);
 }
 
-/// The sphere of radius 2 about the origin, moved by `(5, 6, 7)`: its upper
-/// half above the equator circle bounds the area `2π r² = 8π`, and every
-/// mesh position lies on the moved sphere, on or above the equator.
 #[test]
 fn a_face_on_a_moved_sphere_meshes_its_area_in_place() {
     let sphere = placed(

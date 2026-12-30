@@ -42,10 +42,66 @@ _DIALECT_SPEC.loader.exec_module(_DIALECTS)
 GENERATED_DIALECT_PATHS = frozenset(
     owner.path.as_posix() for owner in _DIALECTS.GENERATED_ID_OWNERS.values()
 )
+_FAMILIES_SPEC = importlib.util.spec_from_file_location(
+    "source_policy_codec_families", Path(__file__).with_name("ci_codec_families.py")
+)
+if _FAMILIES_SPEC is None or _FAMILIES_SPEC.loader is None:
+    raise SystemExit("cannot load the codec family ownership map")
+_CODEC_FAMILIES = importlib.util.module_from_spec(_FAMILIES_SPEC)
+sys.modules[_FAMILIES_SPEC.name] = _CODEC_FAMILIES
+_FAMILIES_SPEC.loader.exec_module(_CODEC_FAMILIES)
+_LAYERS_SPEC = importlib.util.spec_from_file_location(
+    "source_policy_module_layers", Path(__file__).with_name("module_layers.py")
+)
+if _LAYERS_SPEC is None or _LAYERS_SPEC.loader is None:
+    raise SystemExit("cannot load the module layer rules")
+_MODULE_LAYERS = importlib.util.module_from_spec(_LAYERS_SPEC)
+sys.modules[_LAYERS_SPEC.name] = _MODULE_LAYERS
+_LAYERS_SPEC.loader.exec_module(_MODULE_LAYERS)
+_LITERALS_SPEC = importlib.util.spec_from_file_location(
+    "source_policy_record_literals", Path(__file__).with_name("record_literals.py")
+)
+if _LITERALS_SPEC is None or _LITERALS_SPEC.loader is None:
+    raise SystemExit("cannot load the record literal rules")
+_RECORD_LITERALS = importlib.util.module_from_spec(_LITERALS_SPEC)
+sys.modules[_LITERALS_SPEC.name] = _RECORD_LITERALS
+_LITERALS_SPEC.loader.exec_module(_RECORD_LITERALS)
+CODEC_CRATE_PREFIX = _CODEC_FAMILIES.CODEC_CRATE_PREFIX
 CODEC_FORMATS = {
     owner.path.parts[1]: fmt for fmt, owner in _DIALECTS.GENERATED_ID_OWNERS.items()
-    if owner.path.parts[1].startswith("cadmpeg-codec-")
+    if owner.path.parts[1].startswith(CODEC_CRATE_PREFIX)
 }
+for _codec, _crates in _CODEC_FAMILIES.CODEC_FAMILIES.items():
+    _facade_fmt = CODEC_FORMATS.get(f"{CODEC_CRATE_PREFIX}{_codec}", _codec)
+    for _crate in _crates:
+        CODEC_FORMATS.setdefault(_crate, _facade_fmt)
+
+
+def _is_codec_crate(crate: str) -> bool:
+    return crate.startswith(CODEC_CRATE_PREFIX) or crate in _CODEC_FAMILIES.helper_crates()
+
+
+def _codec_format(crate: str) -> str | None:
+    if crate in CODEC_FORMATS:
+        return CODEC_FORMATS[crate]
+    family = _CODEC_FAMILIES.crate_family(crate)
+    if family is None:
+        return None
+    return CODEC_FORMATS.get(f"{CODEC_CRATE_PREFIX}{family}")
+
+
+def _codec_crate_dirs() -> list[Path]:
+    crates = ROOT / "crates"
+    if not crates.is_dir():
+        return []
+    return sorted(
+        path for path in crates.iterdir()
+        if path.is_dir() and _is_codec_crate(path.name)
+    )
+
+
+def _codec_crate_targets() -> tuple[str, ...]:
+    return tuple(path.relative_to(ROOT).as_posix() for path in _codec_crate_dirs())
 EXPRESSION_FORMAT_ALIASES = {
     "Fusion": "f3d", "FusionCam": "f3d", "SolidWorks": "sldprt", "FreeCad": "fcstd",
 }
@@ -423,6 +479,36 @@ def rust_non_code_spans(text: str) -> tuple[tuple[int, int], ...]:
             index = literal.end()
         spans.append((start, index))
     return tuple(spans)
+
+
+def scan_module_layers(sources: dict[Path, str], crate_dirs: tuple[Path, ...] | None = None) -> list[Finding]:
+    """Reject a cycle between the top-level production modules of a crate."""
+    findings = list(_MODULE_LAYERS.unknown_crates(ROOT)) if crate_dirs is None else []
+    crates: dict[str, dict[Path, str]] = {}
+    wanted = None if crate_dirs is None else {path.name for path in crate_dirs}
+    for path in sources:
+        relative = Path(relative_path(path))
+        parts = relative.parts
+        if len(parts) >= 4 and parts[0] == "crates" and parts[2] == "src" and (wanted is None or parts[1] in wanted):
+            if is_production_rs(relative):
+                crates.setdefault(parts[1], {})[ROOT / relative] = production_source(sources[path])[0]
+    for crate in sorted(crates):
+        findings += _MODULE_LAYERS.scan_crate(ROOT, crate, crates[crate])
+    return [Finding("module_layers", *finding) for finding in findings]
+
+
+def scan_record_literals(sources: dict[Path, str], crate_dirs: tuple[Path, ...] | None = None) -> list[Finding]:
+    """Reject a literal that names every field of a record with optional ones."""
+    wanted = None if crate_dirs is None else {path.name for path in crate_dirs}
+    findings = []
+    for path, source in sources.items():
+        relative = relative_path(path)
+        parts = Path(relative).parts
+        if len(parts) < 3 or parts[0] != "crates" or (wanted is not None and parts[1] not in wanted):
+            continue
+        findings += [Finding("record_literals", relative, *finding)
+                     for finding in _RECORD_LITERALS.scan(source)]
+    return findings
 
 
 @cached_analysis
@@ -946,6 +1032,7 @@ def scan_wrapping_arithmetic(path: Path, source: str, code: str) -> list[Finding
 
 
 PORTABLE_MATH_ROOTS = (
+    "crates/cadmpeg-check/src/",
     "crates/cadmpeg-codec-usd/src/",
     "crates/cadmpeg-ir/src/",
     "crates/cadmpeg-tessellate/src/",
@@ -962,7 +1049,8 @@ PLATFORM_LIBM_CALL = re.compile(
 def scan_patterns(path: Path, source: str) -> list[Finding]:
     """Inspect each source pattern once and report its location."""
     rel = relative_path(path)
-    codec = re.match(r"crates/(cadmpeg-codec-[^/]+)/src/(.*)", rel)
+    crate_match = re.match(r"crates/([^/]+)/src/(.*)", rel)
+    codec = crate_match if crate_match is not None and _is_codec_crate(crate_match[1]) else None
     need_saturating = "saturating_" in source
     need_wrapping = "wrapping" in source and (
         "wrapping-exception:" in source or "wrapping_" in source
@@ -1032,7 +1120,7 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
 
     if codec is not None:
         if need_writer and ("ExpressionDialect" in code or '"' in source):
-            findings.extend(scan_writer_semantics(path, source, code, CODEC_FORMATS.get(codec[1])))
+            findings.extend(scan_writer_semantics(path, source, code, _codec_format(codec[1])))
         if need_namespace:
             findings.extend(scan_native_ownership(rel, source, code, codec[1]))
 
@@ -1631,7 +1719,6 @@ PRODUCTION_DEPENDENCY_HEADER = re.compile(
 TABLE_HEADER = re.compile(r"^\s*\[")
 DEPENDENCY_KEY = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*[.=]")
 
-CODEC_CRATE_PREFIX = "cadmpeg-codec-"
 # Each entry is a reviewed codec-to-codec edge.
 CODEC_DEPENDENCY_ALLOWLIST: set[tuple[str, str]] = set()
 
@@ -1833,31 +1920,53 @@ def dependency_declaration_line(text: str, keys: set[str]) -> int:
 
 
 def scan_codec_dependency() -> list[Finding]:
-    """Report a production dependency of one format codec on another."""
+    """Report disallowed production edges between codec-family crates."""
     findings: list[Finding] = []
     observed: set[tuple[str, str]] = set()
-    for manifest in sorted((ROOT / "crates").glob(f"{CODEC_CRATE_PREFIX}*/Cargo.toml")):
-        dependent = manifest.parent.name
+    workspace = workspace_packages()
+    for crate_dir in _codec_crate_dirs():
+        manifest = crate_dir / "Cargo.toml"
+        if not manifest.is_file():
+            continue
+        dependent = crate_dir.name
+        dependent_family = _CODEC_FAMILIES.crate_family(dependent)
         text = manifest.read_text(encoding="utf-8", errors="replace")
         try:
             data = tomllib.loads(text)
         except tomllib.TOMLDecodeError:
             continue
-        offending: set[str] = set()
+        offending_cross: set[str] = set()
+        offending_family: set[str] = set()
         for table in production_dependency_tables(data):
             for key, value in table.items():
-                package = value.get("package") if isinstance(value, dict) else None
-                dependency = package if isinstance(package, str) else key
-                if not dependency.startswith(CODEC_CRATE_PREFIX) or dependency == dependent:
+                dependency = dependency_package(key, value, workspace)
+                if not _is_codec_crate(dependency) or dependency == dependent:
+                    continue
+                dependency_family = _CODEC_FAMILIES.crate_family(dependency)
+                if (
+                    dependent_family is not None
+                    and dependency_family == dependent_family
+                    and dependent == f"{CODEC_CRATE_PREFIX}{dependent_family}"
+                ):
                     continue
                 observed.add((dependent, dependency))
                 if (dependent, dependency) not in CODEC_DEPENDENCY_ALLOWLIST:
-                    offending.add(key)
-        if offending:
+                    if dependent_family is not None and dependency_family == dependent_family:
+                        offending_family.add(key)
+                    else:
+                        offending_cross.add(key)
+        if offending_family:
             findings.append(Finding(
                 "codec_dependency",
                 manifest.relative_to(ROOT).as_posix(),
-                dependency_declaration_line(text, offending),
+                dependency_declaration_line(text, offending_family),
+                "A codec helper crate depends on another crate in its family; dependencies flow only from the facade crate to its helper crates.",
+            ))
+        if offending_cross:
+            findings.append(Finding(
+                "codec_dependency",
+                manifest.relative_to(ROOT).as_posix(),
+                dependency_declaration_line(text, offending_cross),
                 "A format codec reads another format's code; shared behavior belongs in a shared crate.",
             ))
     for dependent, dependency in sorted(CODEC_DEPENDENCY_ALLOWLIST):
@@ -2625,25 +2734,25 @@ def scan_native_byte_fields(
         return targets
 
     if candidates is None and len(sources) >= 128:
-        codec_targets = tuple(
-            p.relative_to(ROOT).as_posix()
-            for p in sorted((ROOT / "crates").glob(f"{CODEC_CRATE_PREFIX}*"))
-            if p.is_dir()
-        )
-        byte_hits = _rg_matching_files(
-            codec_targets, r"\bVec\s*<\s*u8\s*>|\[\s*u8\s*(?:\]|;)|/\*", multiline=True
-        )
-        serde_hits = _rg_matching_files(
-            codec_targets, r"Serialize|Deserialize|serde", multiline=False
-        )
-        if byte_hits is not None and serde_hits is not None:
-            candidates = byte_hits & serde_hits
+        codec_targets = _codec_crate_targets()
+        if codec_targets:
+            byte_hits = _rg_matching_files(
+                codec_targets, r"\bVec\s*<\s*u8\s*>|\[\s*u8\s*(?:\]|;)|/\*", multiline=True
+            )
+            serde_hits = _rg_matching_files(
+                codec_targets, r"Serialize|Deserialize|serde", multiline=False
+            )
+            if byte_hits is not None and serde_hits is not None:
+                candidates = byte_hits & serde_hits
+        else:
+            candidates = set()
     items = (
         ((path, sources[path]) for path in candidates if path in sources)
         if candidates is not None else sources.items()
     )
     for path, source in items:
-        if not relative_path(path).startswith("crates/cadmpeg-codec-") or not is_production_rs(path):
+        crate_match = re.match(r"crates/([^/]+)/", relative_path(path))
+        if crate_match is None or not _is_codec_crate(crate_match[1]) or not is_production_rs(path):
             continue
         if "u8" not in source or BYTE_TYPE_HINT.search(source) is None:
             continue
@@ -2746,11 +2855,9 @@ def _lpt_path_chunks(paths: list[Path], sources: dict[Path, str], count: int) ->
 
 
 def _native_byte_candidates() -> set[Path] | None:
-    codec_targets = tuple(
-        p.relative_to(ROOT).as_posix()
-        for p in sorted((ROOT / "crates").glob(f"{CODEC_CRATE_PREFIX}*"))
-        if p.is_dir()
-    )
+    codec_targets = _codec_crate_targets()
+    if not codec_targets:
+        return set()
     byte_hits = _rg_matching_files(
         codec_targets, r"\bVec\s*<\s*u8\s*>|\[\s*u8\s*(?:\]|;)|/\*", multiline=True
     )
@@ -2825,6 +2932,8 @@ def check_source(
                 c_paths = tuple(paths_by_crate[crate_dir.name])
                 tasks.append(("placement_bucket", c_paths))
                 tasks.append(("module_visibility_bucket", (crate_dir,)))
+                tasks.append(("module_layers_bucket", (crate_dir,)))
+                tasks.append(("record_literals_bucket", (crate_dir,)))
             if _TASK_NATIVE_BYTE_RG is not None:
                 for chunk in _lpt_path_chunks(sorted(_TASK_NATIVE_BYTE_RG & set(sources)), sources, min(workers, 4)):
                     tasks.append(("native_byte_chunk", chunk))
@@ -2838,7 +2947,7 @@ def check_source(
                 if key != "caps_bucket":
                     tasks.append((f"extra:{key}", ()))
             for name in SOURCE_SCANS:
-                if name in {"placement", "module_visibility", "evaluation_refusals", "native_byte_fields"}:
+                if name in {"placement", "module_visibility", "module_layers", "record_literals", "evaluation_refusals", "native_byte_fields"}:
                     continue
                 tasks.append((name, ()))
             gc.freeze()
@@ -2890,6 +2999,8 @@ SOURCE_SCANS = {
     "evaluation_refusals": lambda sources: scan_evaluation_refusals(sources),
     "native_byte_fields": lambda sources: scan_native_byte_fields(sources),
     "module_visibility": lambda sources: scan_module_visibility(sources),
+    "module_layers": lambda sources: scan_module_layers(sources),
+    "record_literals": lambda sources: scan_record_literals(sources),
     "authoring_paths": lambda sources: scan_authoring_paths(sources),
     "measurement_dependency": lambda sources: scan_measurement_dependency(),
     "json_reads": lambda sources: scan_json_reads(sources),
@@ -2915,6 +3026,10 @@ def run_scan_task(task: tuple[str, object]):
         return scan_placement(_TASK_SOURCES, payload)
     if name == "module_visibility_bucket":
         return scan_module_visibility(_TASK_SOURCES, payload, _TASK_REEXPORT_RG)
+    if name == "module_layers_bucket":
+        return scan_module_layers(_TASK_SOURCES, payload)
+    if name == "record_literals_bucket":
+        return scan_record_literals(_TASK_SOURCES, payload)
     if name == "native_byte_chunk":
         return scan_native_byte_fields(_TASK_SOURCES, set(payload))
     if name == "eval_split":

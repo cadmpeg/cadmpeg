@@ -39,7 +39,6 @@ pub enum AttributeFactsPath {
 /// The owned attribute facts of one stream.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AttributeFacts {
-    /// The source that supplied the facts.
     pub(crate) path: AttributeFactsPath,
     /// Type-80 declarations joined to their type-79 identifiers.
     pub classes: Vec<AttributeClass>,
@@ -53,22 +52,48 @@ pub struct AttributeFacts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttributeClass {
     /// Inflated-stream offset of the `00 50` declaration tag.
-    pub(crate) offset: usize,
+    pub offset: usize,
     /// Stream-local declaration identity.
     pub xmt: NonNullXmt,
+    /// Optional stream-local next-declaration target.
+    pub next_definition_xmt: Option<XmtTarget>,
+    /// Stream-local type-79 identifier identity.
+    pub identifier_xmt: NonNullXmt,
+    /// Inflated-stream offset of the resolved `00 4f` identifier tag.
+    pub identifier_offset: usize,
     /// Exact printable class name from the type-79 identifier.
     pub name: String,
     /// Numeric attribute type identifier.
-    pub(crate) type_id: NonZeroU32,
+    pub type_id: NonZeroU32,
     /// Ordered actions for the eight logged event families.
-    pub(crate) actions: [AttributeAction; 8],
+    pub actions: [AttributeAction; 8],
     /// Ordered legal-owner flags in the extent the effective field list
     /// declares.
-    pub(crate) legal_owner_flags: Vec<bool>,
+    pub legal_owner_flags: Vec<bool>,
     /// One declared storage code for every field.
     pub field_codes: Vec<AttributeField>,
-    /// Ordered type-99 field names, when the name list resolves.
-    pub(crate) field_names: Option<Vec<String>>,
+    /// Optional stream-local field-name-list target.
+    pub field_names_xmt: Option<XmtTarget>,
+    /// The type-99 field names, when the name list resolves.
+    pub field_names: Option<AttributeFieldNames>,
+}
+
+/// The resolved type-99 field-name list of one declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttributeFieldNames {
+    /// Inflated-stream offset of the `00 63` list tag.
+    pub offset: usize,
+    /// One name for every declared field.
+    pub names: Vec<AttributeFieldName>,
+}
+
+/// One declared field name and the value record that states it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttributeFieldName {
+    /// Inflated-stream offset of the type-84 or type-98 value record.
+    pub value_offset: usize,
+    /// The name.
+    pub text: String,
 }
 
 /// One type-81 attribute record with its declared field values.
@@ -76,14 +101,10 @@ pub struct AttributeClass {
 pub struct AttributeInstance {
     /// Inflated-stream offset of the `00 51` record tag.
     pub(crate) offset: usize,
-    /// Stream-local record identity.
     pub(crate) xmt: NonNullXmt,
-    /// Serialized sequence value.
     pub(crate) sequence: NonZeroU32,
     /// Raw first leading reference, the owner identity.
     pub owner_xmt: u32,
-    /// Raw second leading reference, the next record of the owner's
-    /// attribute list.
     pub(crate) next_xmt: u32,
     /// Raw type-80 declaration reference.
     pub(crate) definition_xmt: u32,
@@ -256,11 +277,14 @@ pub fn attribute_facts_with_primary(
         Some(_) => AttributeFactsPath::Terminated,
         None => AttributeFactsPath::Scanned,
     };
-    let (instances, refused_scans) = match primary {
-        Some(_) => (readers::entity_51_records_in(bytes, primary), Vec::new()),
+    let (instances, instance_copies, refused_scans) = match primary {
+        Some(primary) => {
+            let kept = super::attribute_nodes::attributes(primary);
+            (kept.records, kept.copy_offsets, Vec::new())
+        }
         None => {
             let scan = readers::scanned_entity_51(bytes);
-            (scan.records, scan.refused)
+            (scan.records, Vec::new(), scan.refused)
         }
     };
     let readers::Settled {
@@ -272,15 +296,25 @@ pub fn attribute_facts_with_primary(
     let (definitions, values) = match primary {
         Some(primary) => {
             let declarations = super::attribute_nodes::declarations(bytes, primary);
-            refused_definitions(primary, &declarations, &mut unresolved);
+            record_refused_nodes(
+                primary,
+                ATTRIB_DEF,
+                declarations
+                    .records
+                    .iter()
+                    .map(|definition| definition.offset)
+                    .chain(declarations.copy_offsets.iter().copied()),
+                &mut unresolved,
+                |offset, xmt| AttributeUnresolved::DefinitionRefused { offset, xmt },
+            );
             let references = readers::referenced_xmts(
                 &instances,
                 &field_names,
-                &field_name_lists(declarations.iter().map(|item| item.field_names_xmt)),
+                &super::attribute_nodes::name_lists(&declarations.records),
             );
             let value_records =
                 readers::value_records_of_references(bytes, Some(primary), &references)?;
-            (declarations, ValueIndex::new(&value_records))
+            (declarations.records, ValueIndex::new(&value_records))
         }
         None => {
             let identifiers = readers::attribute_identifiers(bytes);
@@ -292,37 +326,24 @@ pub fn attribute_facts_with_primary(
                     xmt: u32::from(xmt),
                 }
             }));
-            let initial_lists = field_name_lists(
-                readers::scanned_attribute_definitions(bytes, &prefixes, &identifiers)
-                    .iter()
-                    .map(|item| item.field_names_xmt),
+            let references = readers::referenced_xmts(
+                &instances,
+                &field_names,
+                &readers::scanned_name_lists(&prefixes, &identifiers),
             );
-            let initial_references =
-                readers::referenced_xmts(&instances, &field_names, &initial_lists);
-            let initial_values = ValueIndex::new(&readers::value_records_of_references(
+            let values = ValueIndex::new(&readers::value_records_of_references(
                 bytes,
                 None,
-                &initial_references,
+                &references,
             )?);
             let declarations = scanned_definitions(
                 bytes,
                 &prefixes,
                 &identifiers,
                 &instances,
-                &initial_values,
+                &values,
                 &mut unresolved,
             );
-            let lists = field_name_lists(declarations.iter().map(|item| item.field_names_xmt));
-            let references = readers::referenced_xmts(&instances, &field_names, &lists);
-            let values = if references == initial_references {
-                initial_values
-            } else {
-                ValueIndex::new(&readers::value_records_of_references(
-                    bytes,
-                    None,
-                    &references,
-                )?)
-            };
             (declarations, values)
         }
     };
@@ -339,7 +360,16 @@ pub fn attribute_facts_with_primary(
         });
     }
     match primary {
-        Some(primary) => refused_instances(primary, &instances, &mut unresolved),
+        Some(primary) => record_refused_nodes(
+            primary,
+            ATTRIBUTE,
+            instances
+                .iter()
+                .map(|record| record.offset)
+                .chain(instance_copies),
+            &mut unresolved,
+            |offset, xmt| AttributeUnresolved::InstanceRefused { offset, xmt },
+        ),
         None => unresolved.extend(refused_scans.into_iter().map(|(offset, xmt)| {
             AttributeUnresolved::InstanceRefused {
                 offset,
@@ -368,49 +398,18 @@ impl AttributeFacts {
     }
 }
 
-/// The type-99 field-name list identities the declarations reference.
-fn field_name_lists(targets: impl Iterator<Item = Option<XmtTarget>>) -> BTreeSet<u32> {
-    targets.flatten().map(u32::from).collect()
-}
-
-/// Every framed declaration in a terminated node sequence that yields no class.
-fn refused_definitions(
+fn record_refused_nodes(
     primary: &PrimaryRecords<'_>,
-    definitions: &[Declaration<'_>],
+    kind: u16,
+    accepted: impl IntoIterator<Item = usize>,
     unresolved: &mut Vec<AttributeUnresolved>,
+    refuse: impl Fn(usize, u32) -> AttributeUnresolved,
 ) {
-    let accepted = definitions
-        .iter()
-        .map(|definition| definition.offset)
-        .collect::<BTreeSet<_>>();
-    for node in primary.nodes().filter(|node| node.kind() == ATTRIB_DEF) {
+    let accepted = accepted.into_iter().collect::<BTreeSet<_>>();
+    for node in primary.nodes().filter(|node| node.kind() == kind) {
         let offset = node.range().start;
         if !accepted.contains(&offset) {
-            unresolved.push(AttributeUnresolved::DefinitionRefused {
-                offset,
-                xmt: node.index(),
-            });
-        }
-    }
-}
-
-/// Every framed instance in a terminated node sequence that yields no record.
-fn refused_instances(
-    primary: &PrimaryRecords<'_>,
-    records: &[Entity51Record],
-    unresolved: &mut Vec<AttributeUnresolved>,
-) {
-    let accepted = records
-        .iter()
-        .map(|record| record.offset)
-        .collect::<BTreeSet<_>>();
-    for node in primary.nodes().filter(|node| node.kind() == ATTRIBUTE) {
-        let offset = node.range().start;
-        if !accepted.contains(&offset) {
-            unresolved.push(AttributeUnresolved::InstanceRefused {
-                offset,
-                xmt: node.index(),
-            });
+            unresolved.push(refuse(offset, node.index()));
         }
     }
 }
@@ -515,9 +514,6 @@ fn scanned_definitions<'a>(
     definitions
 }
 
-/// Whether the value families referenced by the instances of one definition
-/// admit the candidate field codes. A resolved record of another family
-/// contradicts the extent.
 fn extent_agrees(
     instances: &[&Entity51Record],
     values: &ValueIndex,
@@ -547,7 +543,6 @@ fn extent_agrees(
     true
 }
 
-/// The value families a declared field code assigns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ValueFamily {
     Integer,
@@ -561,8 +556,6 @@ enum ValueFamily {
     Unicode,
 }
 
-/// The value family of a declared field code; ignored and pointer codes assign
-/// no value family.
 fn value_family(field: AttributeField) -> Option<ValueFamily> {
     match field {
         AttributeField::Integer => Some(ValueFamily::Integer),
@@ -578,7 +571,6 @@ fn value_family(field: AttributeField) -> Option<ValueFamily> {
     }
 }
 
-/// Join every declaration to its resolved field names.
 fn class_facts(
     definitions: &[Declaration<'_>],
     field_names: &BTreeMap<u32, FieldNamesRecord>,
@@ -590,33 +582,39 @@ fn class_facts(
         .map(|definition| AttributeClass {
             offset: definition.offset,
             xmt: definition.xmt,
+            next_definition_xmt: definition.next_definition_xmt,
+            identifier_xmt: definition.identifier_xmt,
+            identifier_offset: definition.identifier_offset,
             name: definition.name.as_str().to_owned(),
             type_id: definition.type_id,
             actions: definition.action_codes,
             legal_owner_flags: definition.legal_owner_flags.clone(),
             field_codes: definition.field_codes.clone(),
+            field_names_xmt: definition.field_names_xmt,
             field_names: resolved_field_names(definition, field_names, values, unresolved),
         })
         .collect()
 }
 
-/// The ordered names of a declaration whose name list and name values resolve.
 fn resolved_field_names(
     definition: &Declaration<'_>,
     field_names: &BTreeMap<u32, FieldNamesRecord>,
     values: &ValueIndex,
     unresolved: &mut Vec<AttributeUnresolved>,
-) -> Option<Vec<String>> {
+) -> Option<AttributeFieldNames> {
     let field_names_xmt = u32::from(definition.field_names_xmt?);
     let names = field_names.get(&field_names_xmt).and_then(|record| {
         let names = record.name_xmts.as_slice();
         if names.len() != definition.field_codes.len() {
             return None;
         }
-        names
-            .iter()
-            .map(|name| values.text(u32::from(*name)))
-            .collect::<Option<Vec<_>>>()
+        Some(AttributeFieldNames {
+            offset: record.offset,
+            names: names
+                .iter()
+                .map(|name| values.name(u32::from(*name)))
+                .collect::<Option<Vec<_>>>()?,
+        })
     });
     if names.is_none() {
         unresolved.push(AttributeUnresolved::FieldNamesUnresolved {
@@ -627,7 +625,6 @@ fn resolved_field_names(
     names
 }
 
-/// Join every instance to its class and resolve its declared field values.
 fn instance_facts(
     instances: Vec<Entity51Record>,
     classes: &[AttributeClass],
@@ -682,7 +679,6 @@ fn instance_facts(
     facts
 }
 
-/// Resolve one trailing reference through the declared field code.
 fn field_value(
     instance_offset: usize,
     field_ordinal: u32,
@@ -713,7 +709,6 @@ fn field_value(
         .unwrap_or_else(|| unresolved_value(instance_offset, field_ordinal, reference, unresolved))
 }
 
-/// Record one unresolved value relation.
 fn unresolved_value(
     instance_offset: usize,
     field_ordinal: u32,
@@ -728,14 +723,20 @@ fn unresolved_value(
     AttributeFieldValue::Unresolved
 }
 
-/// The materialized value records indexed by stream-local identity.
 struct ValueIndex {
-    families: BTreeMap<u32, Option<(ValueFamily, AttributeFieldValue)>>,
+    families: BTreeMap<u32, Option<IndexedValue>>,
+    names: BTreeMap<u32, Option<AttributeFieldName>>,
+}
+
+struct IndexedValue {
+    family: ValueFamily,
+    value: AttributeFieldValue,
 }
 
 impl ValueIndex {
     fn new(records: &EntityValueRecords<'_>) -> Self {
         let mut families = BTreeMap::new();
+        let mut names = BTreeMap::new();
         for record in &records.integers {
             retain_value(
                 &mut families,
@@ -755,11 +756,20 @@ impl ValueIndex {
             );
         }
         for record in &records.strings {
+            let text = record.value.as_str().to_owned();
+            cadmpeg_core::decode::insert_unique(
+                &mut names,
+                u32::from(record.xmt),
+                AttributeFieldName {
+                    value_offset: record.offset,
+                    text: text.clone(),
+                },
+            );
             retain_value(
                 &mut families,
                 record.xmt,
                 ValueFamily::Text,
-                AttributeFieldValue::Text(record.value.as_str().to_owned()),
+                AttributeFieldValue::Text(text),
             );
         }
         for record in &records.points {
@@ -816,63 +826,58 @@ impl ValueIndex {
             );
         }
         for record in &records.unicode {
+            let text = record.value.as_str().to_owned();
+            cadmpeg_core::decode::insert_unique(
+                &mut names,
+                u32::from(record.xmt),
+                AttributeFieldName {
+                    value_offset: record.offset,
+                    text: text.clone(),
+                },
+            );
             retain_value(
                 &mut families,
                 record.xmt,
                 ValueFamily::Unicode,
-                AttributeFieldValue::Unicode(record.value.as_str().to_owned()),
+                AttributeFieldValue::Unicode(text),
             );
         }
-        Self { families }
+        Self { families, names }
     }
 
-    /// The value family of one materialized record identity.
     fn family(&self, xmt: u32) -> Option<ValueFamily> {
         self.families
             .get(&xmt)
             .and_then(|entry| entry.as_ref())
-            .map(|(family, _)| *family)
+            .map(|entry| entry.family)
     }
 
-    /// The value of the one record of any family at one identity.
     fn any(&self, xmt: u32) -> Option<AttributeFieldValue> {
         self.families
             .get(&xmt)?
             .as_ref()
-            .map(|(_, value)| value.clone())
+            .map(|entry| entry.value.clone())
     }
 
-    /// The value of one declared field code at one record identity.
     fn value(&self, field: AttributeField, xmt: u32) -> Option<AttributeFieldValue> {
         let declared = value_family(field)?;
-        match self.families.get(&xmt)?.as_ref()? {
-            (family, value) if *family == declared => Some(value.clone()),
-            _ => None,
-        }
+        let entry = self.families.get(&xmt)?.as_ref()?;
+        (entry.family == declared).then(|| entry.value.clone())
     }
 
-    /// The text of a type-84 or type-98 record identity.
-    fn text(&self, xmt: u32) -> Option<String> {
-        match &self.families.get(&xmt)?.as_ref()?.1 {
-            AttributeFieldValue::Text(text) | AttributeFieldValue::Unicode(text) => {
-                Some(text.clone())
-            }
-            _ => None,
-        }
+    /// The name that a type-84 or type-98 record identity states.
+    fn name(&self, xmt: u32) -> Option<AttributeFieldName> {
+        self.names.get(&xmt)?.clone()
     }
 }
 
-/// Retain one value record identity; a repeated identity keeps none.
 fn retain_value(
-    families: &mut BTreeMap<u32, Option<(ValueFamily, AttributeFieldValue)>>,
+    families: &mut BTreeMap<u32, Option<IndexedValue>>,
     xmt: NonNullXmt,
     family: ValueFamily,
     value: AttributeFieldValue,
 ) {
-    families
-        .entry(u32::from(xmt))
-        .and_modify(|entry| *entry = None)
-        .or_insert(Some((family, value)));
+    cadmpeg_core::decode::insert_unique(families, u32::from(xmt), IndexedValue { family, value });
 }
 
 #[cfg(test)]

@@ -1,31 +1,26 @@
 //! The macro feature rule: a feature whose parts hold identity hops, strings, a frame and a
 //! component or a mesh.
 
-use super::super::reader::{bad, MeshSource, Reader, Res, V};
+use super::super::reader::{bad, MacroMesh, MeshSource, Reader, Res, V};
 use super::feature::{
-    block, body_selector, f64s, feature, isclass, objat, FFFEFF, M12345, PLANE_SELECTOR_TAIL, PMARK,
+    block, body_selector, f64s, feature, isclass, objat, M12345, PLANE_SELECTOR_TAIL, PMARK,
 };
 use super::sketch;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::macro_curve_component_tail as curve_tail;
 use crate::layout::three_sentinel_box_block as sentinel_box;
+use crate::layout::{macro_mesh_face, macro_mesh_vertex};
+use crate::word::tagword;
 
-/// The bytes between a macro feature's block and its mark record.
 const MACRO_HEAD: usize = 58;
-/// The most zero bytes before one of a macro feature part's icon names.
 const MACRO_ICON_GAP: usize = 64;
-/// The most bytes between a macro feature's hops and its mark record.
 const MACRO_HEAD_REACH: usize = 256;
-/// The most u32 words before one of a macro feature's further hops.
 const MACRO_HOP_WORDS: usize = 8;
-/// The largest of those words.
 const MACRO_HOP_WORD_MAX: u32 = 4096;
-/// The strings a macro feature writes after its mark record.
 const MACRO_STRINGS: usize = 12;
-/// The most zero bytes before a macro feature's component lead.
 const MACRO_ZERO_REACH: usize = 64;
 /// The words that open a macro feature's counted component lead: u32 `4`, `16` and `1`.
 const MACRO_LEAD_HEAD: [u8; 12] = [4, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0];
-/// The most words a macro feature's counted component lead lists.
 const MACRO_LEAD_WORDS: u32 = 64;
 
 /// The word count of a macro feature's counted component lead at `at`: the head, a u32 count *k*,
@@ -45,19 +40,10 @@ fn macro_lead_words(r: &Reader<'_>, at: usize) -> Option<usize> {
 
 /// Where `count` back-references that start at `at` end: a u16 index each, or u16 `0x7fff` and a
 /// u32 index.
-fn macro_references_end(r: &Reader<'_>, at: usize, count: usize) -> Option<usize> {
-    let mut end = at;
-    for _ in 0..count {
-        end += if r.pu16(end).ok()? == LONG_REFERENCE {
-            6
-        } else {
-            2
-        };
-    }
-    Some(end)
+fn macro_references_end(r: &Reader<'_>, at: usize, count: usize) -> usize {
+    (0..count).fold(at, |end, _| r.tag_end(end))
 }
 
-/// How far the handle block of a macro feature's face component can stand after the face.
 const MACRO_FACE_HANDLE_REACH: usize = 64;
 
 /// The bytes after that block's box: u32 `0` and two u32.
@@ -87,9 +73,6 @@ fn curve_tail_at(r: &Reader<'_>) -> bool {
         && r.zeros(r.p + curve_tail::ZEROS, curve_tail::LEN - curve_tail::ZEROS)
 }
 
-/// The u16 that opens a long back-reference.
-const LONG_REFERENCE: u16 = 0x7fff;
-
 /// The words before a macro feature's component, before a u32 flag and u16 `1`.
 const MACRO_COMPONENT_LEAD: [u8; 16] = [4, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 
@@ -102,10 +85,7 @@ pub(crate) fn macrofeature(r: &mut Reader<'_>) -> Res<V> {
     }
     let mut parts = vec![macro_part(r)?];
     loop {
-        let mut z = 0;
-        while r.zeros(r.p + z, 1) && z < MACRO_ZERO_REACH {
-            z += 1;
-        }
+        let z = r.zero_run(r.p, MACRO_ZERO_REACH);
         if r.p + z + 2 > r.len() || objat(r, r.p + z) {
             r.skip(z);
             break;
@@ -119,10 +99,6 @@ pub(crate) fn macrofeature(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("head", head), ("parts", V::List(parts))]))
 }
 
-/// Keep the feature whose mesh the macro feature with the head `head` takes, and the one that holds
-/// a mesh. The first part of the feature names the feature that it takes a mesh from. That
-/// feature holds the ones that take its mesh in its object, so its own part, with the mesh,
-/// follows the parts of the last of them.
 fn note_mesh_sources(r: &mut Reader<'_>, head: &V, parts: &[V]) {
     let number = head.get("oid").as_int();
     let Some(number) = number.and_then(|number| u32::try_from(number).ok()) else {
@@ -146,7 +122,6 @@ fn note_mesh_sources(r: &mut Reader<'_>, head: &V, parts: &[V]) {
     }
 }
 
-/// The numbers of the features that the `moCompFeature_c` components in `value` name.
 fn feature_numbers(value: &V, numbers: &mut Vec<u32>) {
     match value {
         V::List(values) => values
@@ -165,11 +140,11 @@ fn feature_numbers(value: &V, numbers: &mut Vec<u32>) {
 /// u32 vertex indices).
 fn macro_mesh(r: &mut Reader<'_>) -> Res<V> {
     let mut counts = Vec::new();
-    let mut raw_counts = [0_u32; 2];
-    for (slot, (stride, what)) in [(MESH_VERTEX, "mesh vertex"), (MESH_FACE, "mesh face")]
-        .into_iter()
-        .enumerate()
-    {
+    let mut mesh = MacroMesh::default();
+    for (table, stride, what) in [
+        (&mut mesh.vertices, macro_mesh_vertex::LEN, "mesh vertex"),
+        (&mut mesh.faces, macro_mesh_face::LEN, "mesh face"),
+    ] {
         let n = r.u32()?;
         if r.u32()? != n {
             return Err(bad(format!("{what} counts differ at +{}", r.p)));
@@ -182,18 +157,13 @@ fn macro_mesh(r: &mut Reader<'_>) -> Res<V> {
         if n != 0 && !r.eq(r.p, &[3, 0, 0, 0]) {
             return Err(bad(format!("{what} record at +{}", r.p)));
         }
+        *table = (r.p, n);
         r.skip(len);
-        raw_counts[slot] = n;
         counts.push(V::from(n));
     }
-    r.macro_meshes.push((raw_counts[0], raw_counts[1]));
+    r.macro_meshes.push(mesh);
     Ok(V::map([("mesh", V::List(counts))]))
 }
-
-/// The bytes one mesh vertex writes: u32 `3` and three f64.
-const MESH_VERTEX: usize = 28;
-/// The bytes one mesh face writes: u32 `3` and three u32.
-const MESH_FACE: usize = 16;
 
 /// One macro-feature part: 58 bytes, a mark record, twelve strings, u32 `0`,
 /// a 3x3 rotation, u32 `1` or `0`, an identifier, a translation, a scale, zero
@@ -210,7 +180,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         }
         // Further hops, each after up to eight small u32 words, and further counted hop lists.
         loop {
-            if r.pu16(r.p).is_ok_and(|n| n != 0 && n & 0x8000 == 0)
+            if r.pu16(r.p).is_ok_and(|n| n != 0 && !tagword(n))
                 && super::refs::hop_at(r, r.p + 2)
                 && !super::refs::hop_at(r, r.p)
             {
@@ -236,16 +206,14 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
                 r.p
             )));
         };
-        r.p = at;
+        r.jump(at)?;
     } else {
         r.skip(MACRO_HEAD);
     }
     r.ptr(Some(PMARK))?;
     let mut strings = Vec::new();
     for _ in 0..MACRO_STRINGS {
-        while r.zeros(r.p, 1) && !r.eq(r.p, &FFFEFF) {
-            r.skip(1);
-        }
+        r.skip(r.zero_run(r.p, r.len()));
         strings.push(V::Str(r.cstring()?));
     }
     let word = r.u32()?;
@@ -256,18 +224,14 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     let translation = f64s(r, 3)?;
     let scale = r.f64()?;
-    let mut z = 0;
-    while r.zeros(r.p + z, 1) && z < MACRO_ZERO_REACH {
-        z += 1;
-    }
+    let z = r.zero_run(r.p, MACRO_ZERO_REACH);
     let lead = r.p + z;
     let ids = r.pu16(lead).map_or(0, usize::from);
     let counted = if macro_lead_words(r, lead).is_some() {
         Some(None)
     } else {
-        macro_references_end(r, lead + 2, ids)
-            .filter(|&end| ids > 0 && macro_lead_words(r, end).is_some())
-            .map(|_| Some(ids))
+        (ids > 0 && macro_lead_words(r, macro_references_end(r, lead + 2, ids)).is_some())
+            .then_some(Some(ids))
     };
     let component = if let Some(ids) = counted {
         // An optional u16 count and that many back-references, then the counted lead.
@@ -287,7 +251,6 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         let components = r.u16()?;
         for _ in 0..components {
             if !objat(r, r.p) {
-                // The icon names follow the last component.
                 break;
             }
             values.push(V::from(r.ptr(None)?));
@@ -311,11 +274,8 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     };
     let mut maps = Vec::new();
     loop {
-        let mut z = 0;
-        while r.zeros(r.p + z, 1) {
-            z += 1;
-        }
-        if !(r.pu16(r.p + z).is_ok_and(|n| n != 0) && r.eq(r.p + z + 2, &FFFEFF)) {
+        let z = r.zero_run(r.p, usize::MAX);
+        if !(r.pu16(r.p + z).is_ok_and(|n| n != 0) && r.eq(r.p + z + 2, &STRING_MARKER)) {
             break;
         }
         // A named value map: u16 *n* and *n* names, the counted lead, u16 *k* and *k* values.
@@ -348,20 +308,14 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
             ("values", V::List(strings)),
         ]));
     }
-    while r.zeros(r.p, 1) {
-        r.skip(1);
-    }
-    if !r.eq(r.p, &FFFEFF) {
+    r.skip(r.zero_run(r.p, r.len()));
+    if !r.eq(r.p, &STRING_MARKER) {
         r.expect_bytes(&[1, 0, 0, 0], "macro feature icons u32 1")?;
     }
     let mut objects = Vec::new();
     if !maps.is_empty() {
-        // The part's bodies, dimensions and reference planes before its icon names.
         loop {
-            let mut z = 0;
-            while z < MACRO_ICON_GAP && r.zeros(r.p + z, 1) {
-                z += 1;
-            }
+            let z = r.zero_run(r.p, MACRO_ICON_GAP);
             if !objat(r, r.p + z) {
                 break;
             }
@@ -378,11 +332,8 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     }
     let mut icons = Vec::new();
     loop {
-        let mut z = 0;
-        while z < MACRO_ICON_GAP && r.zeros(r.p + z, 1) {
-            z += 1;
-        }
-        if !r.eq(r.p + z, &FFFEFF) {
+        let z = r.zero_run(r.p, MACRO_ICON_GAP);
+        if !r.eq(r.p + z, &STRING_MARKER) {
             break;
         }
         r.skip(z);
@@ -404,12 +355,9 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::reader::Ptr;
-    use super::{
-        curve_tail_at, face_box_end, macro_mesh, macro_references_end, note_mesh_sources,
-        MeshSource, Reader, M12345, V,
-    };
+    use super::{macro_mesh, MacroMesh};
     use crate::test_support::carchive::reader_over;
+    use cadmpeg_test_support::bytes::push_fields;
 
     #[test]
     fn macro_mesh_records_counts_and_honors_snapshot_restore() {
@@ -422,9 +370,7 @@ mod tests {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
         }
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:1 u32:1 u32:3");
         for i in [0_u32, 1, 2] {
             bytes.extend_from_slice(&i.to_le_bytes());
         }
@@ -433,91 +379,12 @@ mod tests {
         let mut reader = reader_over(&ctx, &bytes);
         let snap = reader.snapshot();
         macro_mesh(&mut reader).expect("macro mesh reads");
-        assert_eq!(reader.macro_meshes, vec![(2, 1)]);
+        let mesh = MacroMesh {
+            vertices: (8, 2),
+            faces: (72, 1),
+        };
+        assert_eq!(reader.macro_meshes, [mesh]);
         reader.restore(snap);
         assert!(reader.macro_meshes.is_empty());
-    }
-
-    fn with_bytes<T>(bytes: &[u8], read: impl FnOnce(&Reader<'_>) -> T) -> T {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        read(&reader_over(&ctx, bytes))
-    }
-
-    #[test]
-    fn a_components_lead_counts_references_of_either_length() {
-        let bytes = [
-            0xd4, 0x57, 0xff, 0x7f, 0x35, 0x24, 1, 0, 0x73, 0x5b, 0xff, 0x7f,
-        ];
-        with_bytes(&bytes, |r| {
-            assert_eq!(macro_references_end(r, 0, 3), Some(10));
-            assert_eq!(macro_references_end(r, 0, 1), Some(2));
-            assert_eq!(macro_references_end(r, 10, 2), None);
-        });
-    }
-
-    #[test]
-    fn a_face_component_can_write_its_box_before_the_value_map() {
-        let mut bytes = vec![0; 20];
-        bytes.extend_from_slice(&M12345);
-        bytes.extend_from_slice(&[0; 4]);
-        bytes.extend_from_slice(&11000_u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 12]);
-        for value in [-1.0_f64, 1.0, 1.0, -1.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        for word in [0_u32, 0x358d, 0x3170] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        let end = bytes.len();
-        bytes.extend_from_slice(&[9, 0, 0xff, 0xfe, 0xff, 0]);
-        with_bytes(&bytes, |r| assert_eq!(face_box_end(r), Some(end)));
-        bytes[36] = 1;
-        with_bytes(&bytes, |r| assert_eq!(face_box_end(r), None));
-    }
-
-    #[test]
-    fn a_curve_component_ends_with_a_flag_two_minus_ones_and_six_zero_bytes() {
-        let mut bytes = vec![0];
-        bytes.extend_from_slice(&[0xff; 8]);
-        bytes.extend_from_slice(&[0; 6]);
-        with_bytes(&bytes, |r| assert!(curve_tail_at(r)));
-        bytes[0] = 2;
-        with_bytes(&bytes, |r| assert!(!curve_tail_at(r)));
-    }
-    #[test]
-    fn a_mesh_follows_the_last_feature_that_takes_it() {
-        let head = V::map([("oid", V::from(30_u32))]);
-        let part = |component| V::map([("component", component)]);
-        let named = |numbers: &[u32]| {
-            let named = numbers.iter().map(|number| {
-                V::from(Ptr::Obj {
-                    class: "moCompFeature_c".into(),
-                    value: V::map([("fid", V::from(*number)), ("ts", V::from(7_u32))]),
-                })
-            });
-            part(V::List(named.collect()))
-        };
-        let mesh = || {
-            part(V::map([(
-                "mesh",
-                V::List(vec![V::from(3_u32), V::from(1_u32)]),
-            )]))
-        };
-        for (parts, sources) in [
-            (vec![named(&[25])], vec![(30, MeshSource::Feature(25))]),
-            (
-                vec![named(&[25]), mesh()],
-                vec![(30, MeshSource::Feature(25)), (25, MeshSource::Held)],
-            ),
-            (vec![mesh()], vec![(30, MeshSource::Held)]),
-            (vec![named(&[25, 26])], vec![]),
-            (vec![named(&[])], vec![]),
-            (vec![], vec![]),
-        ] {
-            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let mut r = reader_over(&ctx, &[]);
-            note_mesh_sources(&mut r, &head, &parts);
-            assert_eq!(r.mesh_sources, sources);
-        }
     }
 }

@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::{parse_face_record, parse_surface, B5Record, B5Surface};
 use crate::families::b5::vecmath::components;
@@ -70,8 +70,6 @@ fn roster(payload: &[u8]) -> Option<Vec<(u32, i16)>> {
         .collect()
 }
 
-/// Return the sense of each face with one signed roster member, relative to the
-/// normal `∂P/∂U × ∂P/∂V` of its native surface chart.
 pub(super) fn chart_senses(bytes: &[u8], frames: &[ObjectFrame]) -> BTreeMap<u32, Sense> {
     chart_senses_of_frames(bytes, frames.iter())
 }
@@ -233,6 +231,3 @@ pub(in crate::families) fn from_frames(
     }
     Ok(from_records(&records, selected_faces))
 }
-
-#[cfg(test)]
-mod tests;

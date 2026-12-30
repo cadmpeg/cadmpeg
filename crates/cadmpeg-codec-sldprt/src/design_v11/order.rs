@@ -9,19 +9,16 @@
 //! members form in that order; a folder whose members no longer form one run
 //! is dropped.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::graph::dependency_order;
-use cadmpeg_ir::design::container::Folder;
+use cadmpeg_core::graph::{dependency_order, keyed_cycles};
+use cadmpeg_ir::design::container::Remapped;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::tree::Timeline;
 use crate::loss::SldprtLossCode;
 
-/// Apply the active partition's regeneration order and `picks`, each a
-/// picked feature with the feature that picks it. Returns the note of the
-/// folders that no longer form a run.
 pub(super) fn regeneration_order<'a>(
     timeline: &mut Timeline,
     picks: &[(FeatureId, FeatureId)],
@@ -42,15 +39,10 @@ pub(super) fn regeneration_order<'a>(
         .collect();
     let mut dropped = Vec::new();
     for folder in std::mem::take(&mut timeline.folders) {
-        match run(&folder, &position) {
-            Some((first, last)) => {
-                timeline.folders.push(Folder {
-                    first,
-                    last,
-                    ..folder
-                });
-            }
-            None => dropped.push(folder.name.unwrap_or_default()),
+        let new_index = |index| u32::try_from(*position.get(usize::try_from(index).ok()?)?).ok();
+        match folder.remap(new_index) {
+            Remapped::Run(folder) => timeline.folders.push(folder),
+            Remapped::Split | Remapped::Empty => dropped.push(folder.name.unwrap_or_default()),
         }
     }
     (!dropped.is_empty()).then(|| {
@@ -62,8 +54,8 @@ pub(super) fn regeneration_order<'a>(
     })
 }
 
-/// The member indices in regeneration order, or `None` where that is the
-/// present order or the picks form a cycle.
+/// The members of `timeline` in regeneration order, `None` where that is the
+/// present order. Picks that form a cycle move no member of it.
 fn order<'a>(
     timeline: &Timeline,
     picks: &[(FeatureId, FeatureId)],
@@ -109,15 +101,34 @@ fn order<'a>(
         for (rank, index) in preferred.into_iter().enumerate() {
             priority[index] = rank;
         }
-        sorted(&picked_edges, &priority)
+        sorted(&picked_edges, &priority).or_else(|| sorted(&acyclic(picked_edges), &serialized))
     })?;
     let moved = order.iter().enumerate().any(|(at, &index)| at != index);
     moved.then_some(order)
 }
 
-/// The members in the order of `priority` that puts the source of each edge,
-/// given with its consumer, before the consumer; `None` where they form a
-/// cycle.
+/// `edges` without those that close a cycle: an edge between two members of
+/// one cycle stays only where its source is serialized before its consumer.
+fn acyclic(mut edges: HashSet<(usize, usize)>) -> HashSet<(usize, usize)> {
+    let mut consumers = BTreeMap::<usize, Vec<usize>>::new();
+    for &(source, consumer) in &edges {
+        consumers.entry(source).or_default().push(consumer);
+    }
+    let set_of = keyed_cycles(consumers)
+        .sets
+        .into_iter()
+        .enumerate()
+        .flat_map(|(set, members)| members.into_iter().map(move |member| (member, set)))
+        .collect::<HashMap<_, _>>();
+    edges.retain(|(source, consumer)| {
+        source < consumer
+            || set_of
+                .get(source)
+                .is_none_or(|set| set_of.get(consumer) != Some(set))
+    });
+    edges
+}
+
 fn sorted<'a>(
     edges: impl IntoIterator<Item = &'a (usize, usize)>,
     priority: &[usize],
@@ -133,36 +144,24 @@ fn sorted<'a>(
     );
     (order.len() == priority.len()).then_some(order)
 }
-
-/// The run that the members of `folder` form after the reorder, if they form
-/// one.
-fn run(folder: &Folder, position: &[usize]) -> Option<(u32, u32)> {
-    let first = usize::try_from(folder.first).ok()?;
-    let last = usize::try_from(folder.last).ok()?;
-    let moved = position.get(first..=last)?;
-    let low = *moved.iter().min()?;
-    let high = *moved.iter().max()?;
-    if high - low != last - first {
-        return None;
-    }
-    Some((u32::try_from(low).ok()?, u32::try_from(high).ok()?))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{acyclic, sorted};
+    use std::collections::HashSet;
 
     #[test]
-    fn a_dependency_on_a_later_feature_moves_that_feature_before_its_consumer() {
-        let edges = HashSet::from([(2, 0)]);
-        let ordered = sorted(&edges, &[0, 1, 2]).unwrap();
-        let mut position = [0; 3];
-        for (ordinal, index) in ordered.into_iter().enumerate() {
-            position[index] = ordinal;
-        }
-        assert!(position[2] < position[0]);
-        for (source, consumer) in edges {
-            assert!(position[source] < position[consumer]);
-        }
+    fn a_cycle_of_picks_leaves_the_other_picks_in_force() {
+        // 1 and 2 pick each other; 0 picks 3 and 4 picks 2.
+        let edges = HashSet::from([(1, 2), (2, 1), (3, 0), (2, 4)]);
+        let kept = acyclic(edges);
+        assert_eq!(kept, HashSet::from([(1, 2), (3, 0), (2, 4)]));
+        assert_eq!(sorted(&kept, &[0, 1, 2, 3, 4]), Some(vec![1, 2, 3, 0, 4]));
+    }
+
+    #[test]
+    fn a_pick_that_joins_two_cycles_stays() {
+        let kept = acyclic(HashSet::from([(0, 1), (1, 0), (2, 3), (3, 2), (2, 0)]));
+        assert_eq!(kept, HashSet::from([(0, 1), (2, 3), (2, 0)]));
+        assert_eq!(sorted(&kept, &[0, 1, 2, 3]), Some(vec![2, 0, 1, 3]));
     }
 }

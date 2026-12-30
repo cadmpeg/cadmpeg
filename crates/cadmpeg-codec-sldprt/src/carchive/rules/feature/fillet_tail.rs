@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The radius entries of a fillet and the end forms that differ by file version.
 
-use super::{fillet_end_at, objat, ver_or, EF};
+use super::{fillet_end_at, isclass, objat, ver_or, EF};
 use crate::carchive::reader::{bad, FilletEnd, Reader, Res};
 use crate::layout::{
     fillet_end_block_before_10000 as short_end, fillet_entry_tail_before_10000 as short_tail,
@@ -19,9 +19,7 @@ const UNSTATED_VERSION: u32 = 10000;
 /// The oldest `swVersion` whose fillet can end its stream with zero bytes in place of its end
 /// block.
 const STREAM_END_SINCE: u32 = 16000;
-/// The zero bytes after the edge of a radius entry in a file of the long form.
 const LONG_TAIL: usize = 62;
-/// The largest flag of a radius entry in a file of the short form.
 const ENTRY_FLAG_MAX: u32 = 1;
 
 /// Whether the file's fillets write the 58-byte entry tail: `swVersion` 6000 to 9000.
@@ -29,8 +27,6 @@ fn short_form(r: &Reader<'_>) -> bool {
     (SHORT_FORM_FROM..=SHORT_FORM_UNTIL).contains(&ver_or(r, UNSTATED_VERSION))
 }
 
-/// A short-form fillet has been read through an end its radius entries reach, or through its
-/// short end block (`short_end`). A later stop inside a chamfer keeps that chamfer's edges.
 pub(super) fn note_finished(r: &mut Reader<'_>, entries: u32, short_end: bool) {
     if !short_form(r) {
         return;
@@ -53,15 +49,27 @@ pub(super) fn read_entries(r: &mut Reader<'_>, count: u32) -> Res<()> {
         }
         r.f64()?;
         r.ptr(Some(EF))?;
-        entry_tail(r)?;
+        let short = short_form(r) || short_tail_before_6000(r);
+        entry_tail(r, short)?;
     }
     Ok(())
 }
 
-/// Skips the zero bytes after a radius entry's edge: 58 in a file of the short form, which must
-/// stand; 62 in other files, when they stand.
-fn entry_tail(r: &mut Reader<'_>) -> Res<()> {
-    if short_form(r) {
+/// Whether the short entry tail stands at the reader in a file of a `swVersion` below 6000: the
+/// zero bytes, then the next entry (two u32, an f64 and its edge or face) or the end block.
+fn short_tail_before_6000(r: &Reader<'_>) -> bool {
+    const TO_EDGE: usize = 16;
+    let next = r.p + short_tail::LEN;
+    ver_or(r, UNSTATED_VERSION) < SHORT_FORM_FROM
+        && r.zeros(r.p, short_tail::LEN)
+        && (isclass(r, next + TO_EDGE, EF).unwrap_or(false)
+            || fillet_end_at(r, next, short_end::ZEROS))
+}
+
+/// Skips the zero bytes after a radius entry's edge: 58 of the short tail, which must stand; 62 in
+/// other files, when they stand.
+fn entry_tail(r: &mut Reader<'_>, short: bool) -> Res<()> {
+    if short {
         if !r.zeros(r.p, short_tail::LEN) {
             return Err(bad(format!("fillet entry tail at +{}", r.p)));
         }
@@ -75,14 +83,14 @@ fn entry_tail(r: &mut Reader<'_>) -> Res<()> {
 /// The length of a fillet's end block at the reader in a file of the short form: in a file of
 /// `swVersion` 7000 to 9000, the 26-byte head, five zero bytes, a byte `0` or `1` and three zero
 /// bytes, then an object, or zero bytes up to the end of the stream, which the length includes; in
-/// a file of `swVersion` 6000, the head alone before an object. A file of `swVersion` 6001 to 6999
+/// a file of `swVersion` 6000 or below, the head alone before an object. A file of `swVersion` 6001 to 6999
 /// has the short entry tail and no short end block.
 pub(super) fn short_end_len(r: &Reader<'_>) -> Option<usize> {
-    if !(short_form(r) && fillet_end_at(r, r.p, short_end::ZEROS)) {
+    if !fillet_end_at(r, r.p, short_end::ZEROS) {
         return None;
     }
     let version = ver_or(r, UNSTATED_VERSION);
-    if version == SHORT_FORM_FROM {
+    if version <= SHORT_FORM_FROM {
         return objat(r, r.p + short_end::ZEROS).then_some(short_end::ZEROS);
     }
     if !(SHORT_END_BYTES_FROM..=SHORT_FORM_UNTIL).contains(&version) {
@@ -112,6 +120,3 @@ pub(super) fn stream_end_at(r: &Reader<'_>) -> bool {
         && r.len().checked_sub(r.p) == Some(stream_end::LEN)
         && r.zeros(r.p, stream_end::LEN)
 }
-
-#[cfg(test)]
-mod tests;

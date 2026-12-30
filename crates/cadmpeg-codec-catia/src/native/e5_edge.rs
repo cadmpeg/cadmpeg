@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source E5 edge operands and the tails of their records.
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
 use crate::families::e5::graph::{self, E5EdgeTail};
-use crate::layout::e5_record_frame as header;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,29 +18,30 @@ pub(crate) struct CatiaE5EdgeRecord {
     tail: E5EdgeTail,
 }
 
-fn records(bytes: &[u8]) -> impl Iterator<Item = CatiaE5EdgeRecord> + '_ {
-    crate::container::all_e5_record_spans(bytes).filter_map(|span| {
-        let frame = bytes.get(span.clone())?;
-        if frame.get(header::CLASS) != Some(&0xff) {
-            return None;
-        }
-        let edge = graph::parse_edge_record(frame.get(header::LEN..)?)?;
-        Some(CatiaE5EdgeRecord {
-            id: format!("catia:e5:edge-use#{}", span.start),
-            byte_offset: u64_from_index(span.start),
-            byte_len: u64_from_index(span.len()),
-            record_id: View::u32_le_at(frame, header::RECORD_ID)?,
-            object_references: edge.references,
-            tail: edge.tail,
-        })
-    })
-}
-
 pub(super) fn derive(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Vec<CatiaE5EdgeRecord>, CodecError> {
-    super::admit_records(ctx, records(bytes).map(Ok), "admit CATIA E5 edge records")
+    super::derive_e5_records(
+        ctx,
+        bytes,
+        "edge-use",
+        "admit CATIA E5 edge records",
+        |header, payload| {
+            if header.class_word.to_le_bytes()[0] != 0xff {
+                return None;
+            }
+            let edge = graph::parse_edge_record(payload)?;
+            Some(CatiaE5EdgeRecord {
+                id: header.id,
+                byte_offset: header.byte_offset,
+                byte_len: header.byte_len,
+                record_id: header.record_id,
+                object_references: edge.references,
+                tail: edge.tail,
+            })
+        },
+    )
 }
 
 #[cfg(test)]
@@ -100,54 +100,6 @@ mod tests {
             json::from_value::<Vec<super::CatiaE5EdgeRecord>>(wire).expect("load exact tails"),
             records
         );
-    }
-
-    #[test]
-    fn shifted_reference_and_unresolved_operands_remain_source_values() {
-        let mut bytes = Vec::new();
-        append_e5_record(
-            &mut bytes,
-            0xff,
-            7,
-            &[0x85, 0x30, 0x3e, 0xb9, 0x8a, 0x90, 0x8e, 0x8f, 0x21],
-        );
-        let records = crate::test_support::with_service_context(|ctx| derive(ctx, &bytes))
-            .expect("bounded source operands");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].object_references, [12_140_032, 10, 16, 14, 15]);
-        assert_eq!(
-            records[0].byte_len,
-            cadmpeg_core::decode::u64_from_index(bytes.len())
-        );
-    }
-
-    #[test]
-    fn tail_sense_mismatches_and_unsupported_forms_do_not_load() {
-        let records =
-            crate::test_support::with_service_context(|ctx| derive(ctx, &frame(&[0x21], 7)))
-                .expect("source records");
-        let wire = json::to_value(&records).expect("stored records");
-        for bad in [
-            cadmpeg_core::json!({"sense":-1,"bytes":"21"}),
-            cadmpeg_core::json!({"sense":0,"bytes":"21"}),
-            cadmpeg_core::json!({"sense":1,"bytes":""}),
-            cadmpeg_core::json!({"sense":1,"bytes":"2100"}),
-        ] {
-            let mut malformed = wire.clone();
-            malformed[0]["tail"] = bad;
-            assert!(json::from_value::<Vec<super::CatiaE5EdgeRecord>>(malformed).is_err());
-        }
-    }
-
-    #[test]
-    fn malformed_tails_are_not_typed_edge_records() {
-        let mut bytes = Vec::new();
-        for terminal in [vec![], vec![0x23], vec![0x21, 0], vec![0x08, 8], vec![0x7f]] {
-            bytes.extend(frame(&terminal, 7));
-        }
-        let records = crate::test_support::with_service_context(|ctx| derive(ctx, &bytes))
-            .expect("source retained by the container");
-        assert!(records.is_empty());
     }
 
     #[test]

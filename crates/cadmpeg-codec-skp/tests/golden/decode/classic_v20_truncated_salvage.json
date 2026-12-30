@@ -1,0 +1,1077 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [
+        {
+          "id": "skp:geom:body#d0-p16",
+          "kind": "sheet"
+        }
+      ],
+      "coedges": [
+        {
+          "edge": "skp:geom:edge#d0-e22",
+          "id": "skp:geom:coedge#d0-f16-l0-c0",
+          "owner_loop": "skp:geom:loop#d0-f16-l0",
+          "pcurves": [],
+          "radial_next": "skp:geom:coedge#d0-f16-l0-c0",
+          "sense": "forward"
+        },
+        {
+          "edge": "skp:geom:edge#d0-e27",
+          "id": "skp:geom:coedge#d0-f16-l0-c1",
+          "owner_loop": "skp:geom:loop#d0-f16-l0",
+          "pcurves": [],
+          "radial_next": "skp:geom:coedge#d0-f16-l0-c1",
+          "sense": "forward"
+        },
+        {
+          "edge": "skp:geom:edge#d0-e30",
+          "id": "skp:geom:coedge#d0-f16-l0-c2",
+          "owner_loop": "skp:geom:loop#d0-f16-l0",
+          "pcurves": [],
+          "radial_next": "skp:geom:coedge#d0-f16-l0-c2",
+          "sense": "forward"
+        }
+      ],
+      "curves": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "skp:geom:curve#d0-k22"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -0.7071067811865476,
+                "y": 0.7071067811865476,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 254.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "skp:geom:curve#d0-k27"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 254.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "skp:geom:curve#d0-k30"
+        }
+      ],
+      "edges": [
+        {
+          "carrier": {
+            "curve": "skp:geom:curve#d0-k22",
+            "param_range": [
+              0.0,
+              254.0
+            ]
+          },
+          "ends": {
+            "end": "skp:geom:vertex#d0-v25",
+            "start": "skp:geom:vertex#d0-v24"
+          },
+          "id": "skp:geom:edge#d0-e22"
+        },
+        {
+          "carrier": {
+            "curve": "skp:geom:curve#d0-k27",
+            "param_range": [
+              0.0,
+              359.21024484276614
+            ]
+          },
+          "ends": {
+            "end": "skp:geom:vertex#d0-v28",
+            "start": "skp:geom:vertex#d0-v25"
+          },
+          "id": "skp:geom:edge#d0-e27"
+        },
+        {
+          "carrier": {
+            "curve": "skp:geom:curve#d0-k30",
+            "param_range": [
+              0.0,
+              254.0
+            ]
+          },
+          "ends": {
+            "end": "skp:geom:vertex#d0-v24",
+            "start": "skp:geom:vertex#d0-v28"
+          },
+          "id": "skp:geom:edge#d0-e30"
+        }
+      ],
+      "faces": [
+        {
+          "id": "skp:geom:face#d0-f16",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "skp:geom:loop#d0-f16-l0"
+          },
+          "sense": "forward",
+          "shell": "skp:geom:shell#d0-p16",
+          "surface": "skp:geom:surface#d0-f16"
+        }
+      ],
+      "loops": [
+        {
+          "boundary": {
+            "coedges": [
+              "skp:geom:coedge#d0-f16-l0-c0",
+              "skp:geom:coedge#d0-f16-l0-c1",
+              "skp:geom:coedge#d0-f16-l0-c2"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "skp:geom:face#d0-f16",
+          "id": "skp:geom:loop#d0-f16-l0"
+        }
+      ],
+      "pcurves": [],
+      "points": [
+        {
+          "id": "skp:geom:point#d0-pt24",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "skp:geom:point#d0-pt25",
+          "position": {
+            "x": 254.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "skp:geom:point#d0-pt28",
+          "position": {
+            "x": 0.0,
+            "y": 254.0,
+            "z": 0.0
+          }
+        }
+      ],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [
+        {
+          "body": "skp:geom:body#d0-p16",
+          "id": "skp:geom:region#d0-p16",
+          "shells": [
+            "skp:geom:shell#d0-p16"
+          ]
+        }
+      ],
+      "shells": [
+        {
+          "id": "skp:geom:shell#d0-p16",
+          "members": [],
+          "region": "skp:geom:region#d0-p16"
+        }
+      ],
+      "subds": [],
+      "surfaces": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 84.66666666666666,
+                "y": 84.66666666666666,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "skp:geom:surface#d0-f16"
+        }
+      ],
+      "vertices": [
+        {
+          "id": "skp:geom:vertex#d0-v24",
+          "point": "skp:geom:point#d0-pt24"
+        },
+        {
+          "id": "skp:geom:vertex#d0-v25",
+          "point": "skp:geom:point#d0-pt25"
+        },
+        {
+          "id": "skp:geom:vertex#d0-v28",
+          "point": "skp:geom:point#d0-pt28"
+        }
+      ]
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [
+        {
+          "appearance": "skp:mat:appearance#12",
+          "channels": {},
+          "id": "skp:mat:appearance-binding#face-d0-e16-front",
+          "source_entity_id": "16",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "skp:geom:face#d0-f16"
+            }
+          }
+        },
+        {
+          "appearance": "skp:color:appearance#ffffffff",
+          "channels": {},
+          "id": "skp:tag:appearance-binding#layer-t14",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "skp:tag:layer#t14"
+              }
+            }
+          },
+          "visible": true
+        }
+      ],
+      "appearances": [
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 1.0,
+            "g": 1.0,
+            "r": 1.0
+          },
+          "id": "skp:color:appearance#ffffffff",
+          "properties": {},
+          "schema": "skp_layer_color",
+          "textures": []
+        },
+        {
+          "base_color": {
+            "a": 0.7,
+            "b": 0.23529411764705882,
+            "g": 0.3137254901960784,
+            "r": 0.7843137254901961
+          },
+          "id": "skp:mat:appearance#12",
+          "name": "Brick",
+          "properties": {
+            "opacity": 0.7
+          },
+          "schema": "SketchUpMaterial",
+          "textures": []
+        }
+      ],
+      "articulations": [],
+      "assets": [
+        {
+          "content": {
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1Pe",
+            "kind": "embedded"
+          },
+          "id": "skp:model:asset#preview-thumbnail",
+          "media_type": "image/png",
+          "name": "CDib.png"
+        }
+      ],
+      "attributes": [
+        {
+          "id": "skp:attr:attribute#doc-0-skp.active_layer",
+          "name": "skp.active_layer",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "Layer0"
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.guid",
+          "name": "skp.guid",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "11111111-1111-1111-1111-111111111111"
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.location.city",
+          "name": "skp.location.city",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "TestCity"
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.location.country",
+          "name": "skp.location.country",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "US"
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.location.latitude_deg",
+          "name": "skp.location.latitude_deg",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 40.0
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.location.longitude_deg",
+          "name": "skp.location.longitude_deg",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": -105.0
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.location.north_angle_deg",
+          "name": "skp.location.north_angle_deg",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.location.north_vector",
+          "name": "skp.location.north_vector",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                1.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.location.tz_offset_hours",
+          "name": "skp.location.tz_offset_hours",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": -7.0
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.shadow.dark",
+          "name": "skp.shadow.dark",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 45
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.shadow.daylight_savings",
+          "name": "skp.shadow.daylight_savings",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.shadow.display_north",
+          "name": "skp.shadow.display_north",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.shadow.display_on_all_faces",
+          "name": "skp.shadow.display_on_all_faces",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.shadow.display_on_ground_plane",
+          "name": "skp.shadow.display_on_ground_plane",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.shadow.display_shadows",
+          "name": "skp.shadow.display_shadows",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.shadow.light",
+          "name": "skp.shadow.light",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 80
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.shadow.time",
+          "name": "skp.shadow.time",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 1600000000
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.shadow.use_sun_for_all_shading",
+          "name": "skp.shadow.use_sun_for_all_shading",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#doc-0-skp.units.length_unit",
+          "name": "skp.units.length_unit",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#model-0-ModelMeta.Nested",
+          "name": "ModelMeta.Nested",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "[\"first\",[42]]"
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#tag-14-skp.entity_id",
+          "name": "skp.entity_id",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "skp:tag:layer#t14"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 14
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#tag-14-skp.layer.is_active",
+          "name": "skp.layer.is_active",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "skp:tag:layer#t14"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#tag-14-skp.layer.is_untagged",
+          "name": "skp.layer.is_untagged",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "skp:tag:layer#t14"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#tag-14-skp.layer.kind",
+          "name": "skp.layer.kind",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "skp:tag:layer#t14"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "tag"
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [
+        {
+          "assets": [],
+          "definition": {
+            "curves": [],
+            "direction": [
+              0.0,
+              -0.7071067811865475,
+              0.7071067811865475
+            ],
+            "edge_classes": {},
+            "kind": "view",
+            "origin": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "perspective": 359.21024484276614,
+            "shows": [],
+            "x_direction": [
+              0.7071067811865475,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "skp:model:drawing#camera",
+          "native_options": {},
+          "source_settings": {
+            "skp:aspect_ratio": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            },
+            "skp:center_2d": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "real",
+                  "value": {
+                    "kind": "literal",
+                    "value": 0.0
+                  }
+                },
+                {
+                  "kind": "real",
+                  "value": {
+                    "kind": "literal",
+                    "value": 0.0
+                  }
+                }
+              ]
+            },
+            "skp:clip_far_mm": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 2540.0
+              }
+            },
+            "skp:clip_near_mm": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 25.4
+              }
+            },
+            "skp:fov_deg": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 35.0
+              }
+            },
+            "skp:fov_is_height": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            },
+            "skp:kind": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "model_camera"
+              }
+            },
+            "skp:ortho_height_mm": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 254.0
+              }
+            },
+            "skp:perspective": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            },
+            "skp:scale_2d": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            }
+          }
+        }
+      ],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [
+        {
+          "id": "skp:tag:layer#t14",
+          "items": [
+            {
+              "entity": {
+                "face": "skp:geom:face#d0-f16",
+                "kind": "face"
+              }
+            },
+            {
+              "entity": {
+                "edge": "skp:geom:edge#d0-e22",
+                "kind": "edge"
+              }
+            },
+            {
+              "entity": {
+                "edge": "skp:geom:edge#d0-e27",
+                "kind": "edge"
+              }
+            },
+            {
+              "entity": {
+                "edge": "skp:geom:edge#d0-e30",
+                "kind": "edge"
+              }
+            }
+          ],
+          "name": "Layer0",
+          "visible": true
+        }
+      ],
+      "product_definitions": [
+        {
+          "bodies": [
+            "skp:geom:body#d0-p16"
+          ],
+          "bom_properties": {},
+          "description": "Test model",
+          "id": "skp:model:product-definition#root",
+          "instance_bodies": [],
+          "kind": "part",
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "mm"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {
+      "skp": {
+        "styles": [
+          {
+            "active": true,
+            "id": "skp:native:record#style-render-opts-s0-e0",
+            "render": {
+              "render_mode": 2
+            },
+            "source": "rendering_options"
+          }
+        ]
+      }
+    },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "skp.format": "classic",
+        "skp.guid": "11111111-1111-1111-1111-111111111111",
+        "skp.saved_path": "synthetic.skp",
+        "skp.saved_timestamp": "1700000000",
+        "skp.units": "Millimeters",
+        "skp.version": "20.1.1",
+        "skp.version_map_entries": "14"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "skp_version": "20.1.1",
+              "version_map_entries": "14"
+            },
+            "dialect": "skp:classic"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "skp_version": "20.1.1",
+            "version_map_entries": "14"
+          },
+          "dialect": "skp:classic"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "model.unreadable",
+            "kind": "missing_geometry_stream",
+            "namespace": "skp"
+          }
+        },
+        "message": "CSkpStyleManager@2252: truncated while reading u16",
+        "severity": "error"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "structure.attribute-nested-array",
+            "kind": "attributes_not_transferred",
+            "namespace": "skp"
+          }
+        },
+        "message": "1 nested attribute array value(s) serialized as JSON strings",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "style.render-settings-native",
+            "kind": "metadata_not_transferred",
+            "namespace": "skp"
+          }
+        },
+        "count": 1,
+        "message": "1 style(s) define render mode, transparency, or colour-by-tag settings retained natively",
+        "severity": "info"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "scene.properties-native",
+            "kind": "metadata_not_transferred",
+            "namespace": "skp"
+          }
+        },
+        "count": 1,
+        "message": "1 model camera(s) and 0 scene(s) store native projection, visibility, style, timing, or flag properties in source_settings",
+        "severity": "info"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": true,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "2a28db5db8d230c61b60b3e0232378446da2efd71c222f9de6c0c5ca2e623b6e",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

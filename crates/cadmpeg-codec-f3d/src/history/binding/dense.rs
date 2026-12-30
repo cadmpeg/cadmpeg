@@ -2,16 +2,14 @@
 //! Dense slot/part identifiers, reusable generation-stamped mark sets, and
 //! compact inline lists for incremental history planning.
 
-use crate::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use std::collections::hash_map::Entry;
 
-/// Dense zero-based index for [`MarkSet`] membership.
 pub(super) trait DenseId: Copy + Eq {
     fn idx(self) -> usize;
     fn from_idx(index: usize) -> Option<Self>;
 }
 
-/// Compact identifier for a slot in one history's [`SlotInterner`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct SlotId(pub(super) u32);
 
@@ -28,7 +26,6 @@ impl DenseId for SlotId {
     }
 }
 
-/// Compact identifier for an active `(face, anchor)` unit part in [`super::Units`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct PartId(pub(super) u32);
 
@@ -49,6 +46,7 @@ impl DenseId for PartId {
 ///
 /// Slots in `0..direct_cap` map directly with zero hash lookups; sparse or
 /// negative synthetic slots fall back to an overflow table.
+#[derive(Default)]
 pub(super) struct SlotInterner {
     direct_cap: usize,
     overflow: FastMap<i64, SlotId>,
@@ -118,10 +116,6 @@ impl SlotInterner {
     }
 }
 
-/// Reusable generation-stamped dense set.
-///
-/// `clear` bumps the generation counter without zeroing `marks` unless the
-/// `u32` counter wraps.
 pub(super) struct MarkSet<Id: DenseId> {
     marks: Vec<u32>,
     gen: u32,
@@ -215,124 +209,6 @@ impl<Id: DenseId> MarkSet<Id> {
     }
 }
 
-/// Two-element inline list that spills to a heap `Vec` only at 3+ items.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub(super) enum SmallList<T> {
-    #[default]
-    Empty,
-    One(T),
-    Two(T, T),
-    Many(Vec<T>),
-}
-
-impl<T: Copy + PartialEq> SmallList<T> {
-    #[inline]
-    pub(super) fn is_empty(&self) -> bool {
-        matches!(self, Self::Empty)
-    }
-
-    #[inline]
-    pub(super) fn contains(&self, value: &T) -> bool {
-        match self {
-            Self::Empty => false,
-            Self::One(a) => a == value,
-            Self::Two(a, b) => a == value || b == value,
-            Self::Many(items) => items.contains(value),
-        }
-    }
-
-    #[inline]
-    pub(super) fn push_unchecked(&mut self, value: T) {
-        match self {
-            Self::Empty => *self = Self::One(value),
-            Self::One(a) => *self = Self::Two(*a, value),
-            Self::Two(a, b) => *self = Self::Many(vec![*a, *b, value]),
-            Self::Many(items) => items.push(value),
-        }
-    }
-
-    #[inline]
-    pub(super) fn insert_unique(&mut self, value: T) -> bool {
-        if self.contains(&value) {
-            return false;
-        }
-        self.push_unchecked(value);
-        true
-    }
-
-    #[inline]
-    pub(super) fn swap_remove(&mut self, value: &T) -> bool {
-        match self {
-            Self::Empty => false,
-            Self::One(a) => {
-                if a == value {
-                    *self = Self::Empty;
-                    true
-                } else {
-                    false
-                }
-            }
-            Self::Two(a, b) => {
-                if a == value {
-                    *self = Self::One(*b);
-                    true
-                } else if b == value {
-                    *self = Self::One(*a);
-                    true
-                } else {
-                    false
-                }
-            }
-            Self::Many(items) => {
-                let Some(pos) = items.iter().position(|item| item == value) else {
-                    return false;
-                };
-                items.swap_remove(pos);
-                if items.len() == 2 {
-                    *self = Self::Two(items[0], items[1]);
-                } else if items.len() == 1 {
-                    *self = Self::One(items[0]);
-                } else if items.is_empty() {
-                    *self = Self::Empty;
-                }
-                true
-            }
-        }
-    }
-
-    #[inline]
-    pub(super) fn iter(&self) -> SmallListIter<'_, T> {
-        match self {
-            Self::Empty => SmallListIter::Inline([None, None], 0),
-            Self::One(a) => SmallListIter::Inline([Some(*a), None], 0),
-            Self::Two(a, b) => SmallListIter::Inline([Some(*a), Some(*b)], 0),
-            Self::Many(items) => SmallListIter::Slice(items.iter()),
-        }
-    }
-}
-
-pub(super) enum SmallListIter<'a, T> {
-    Inline([Option<T>; 2], usize),
-    Slice(std::slice::Iter<'a, T>),
-}
-
-impl<T: Copy> Iterator for SmallListIter<'_, T> {
-    type Item = T;
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        match self {
-            Self::Inline(pair, pos) => {
-                let item = pair.get(*pos).copied().flatten()?;
-                *pos += 1;
-                Some(item)
-            }
-            Self::Slice(iter) => iter.next().copied(),
-        }
-    }
-}
-
-/// Set with O(1) lookup/update, zero empty allocation, and contiguous iteration.
 #[derive(Default)]
 pub(super) struct CompactSet {
     index: FastMap<SlotId, u32>,

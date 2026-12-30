@@ -14,19 +14,13 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 
-/// A point `(rho, z)` of the meridian plane.
 pub(crate) type Meridian = [f64; 2];
 
-/// One piece of a profile that runs counterclockwise in `(rho, z)` around the
-/// material. Each piece starts where the previous one ends.
 #[derive(Clone, Copy)]
 pub(crate) enum Piece {
-    /// A line of constant `rho` or constant `z`, from its start to `to`.
-    Line { to: Meridian },
-    /// A circular arc about `center`, from its start to `to`.
-    /// `material_inside` states that the material lies inside the circle.
-    /// A concave arc gives a torus of negative minor radius, or a sphere of
-    /// negative radius when `center` lies on the axis.
+    Line {
+        to: Meridian,
+    },
     Arc {
         to: Meridian,
         center: Meridian,
@@ -62,7 +56,6 @@ impl Builder {
         }
     }
 
-    /// The circle swept by each profile point, and the piece on each side plane.
     fn edges(&mut self) {
         let [first, last] = self.angles;
         let count = self.profile.len();
@@ -95,7 +88,6 @@ impl Builder {
         }
     }
 
-    /// One face whose ring is `uses`, in loop order.
     fn face(
         &mut self,
         key: &str,
@@ -103,24 +95,21 @@ impl Builder {
         sense: Sense,
         uses: &[(String, Sense)],
     ) {
-        self.ir.geometry.surfaces.push(Surface {
-            id: id(SurfaceId::mint, "surface", key),
-            geometry: SurfaceGeometry::Solved(carrier),
-            source_object: None,
-        });
+        self.ir.geometry.surfaces.push(Surface::new(
+            id(SurfaceId::mint, "surface", key),
+            SurfaceGeometry::Solved(carrier),
+        ));
         let mut ring = Vec::with_capacity(uses.len());
         for (edge, use_sense) in uses {
             let coedge = format!("{key}-{edge}");
             ring.push(id(CoedgeId::mint, "coedge", &coedge));
-            self.ir.geometry.coedges.push(Coedge {
-                id: id(CoedgeId::mint, "coedge", &coedge),
-                owner_loop: id(LoopId::mint, "loop", key),
-                edge: id(EdgeId::mint, "edge", edge),
-                radial_next: id(CoedgeId::mint, "coedge", &coedge),
-                sense: *use_sense,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            self.ir.geometry.coedges.push(Coedge::new(
+                id(CoedgeId::mint, "coedge", &coedge),
+                id(LoopId::mint, "loop", key),
+                id(EdgeId::mint, "edge", edge),
+                id(CoedgeId::mint, "coedge", &coedge),
+                *use_sense,
+            ));
         }
         self.ir.geometry.loops.push(Loop {
             id: id(LoopId::mint, "loop", key),
@@ -128,14 +117,14 @@ impl Builder {
             boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).expect("non-empty ring")),
         });
         self.ir.geometry.faces.push(Face {
-            id: id(FaceId::mint, "face", key),
-            shell: id(ShellId::mint, "shell", "wedge"),
-            surface: id(SurfaceId::mint, "surface", key),
-            sense,
-            loops: FaceLoops::classified(id(LoopId::mint, "loop", key), Vec::new()),
             name: Some(key.to_owned()),
-            color: None,
-            tolerance: None,
+            ..Face::new(
+                id(FaceId::mint, "face", key),
+                id(ShellId::mint, "shell", "wedge"),
+                id(SurfaceId::mint, "surface", key),
+                sense,
+                FaceLoops::classified(id(LoopId::mint, "loop", key), Vec::new()),
+            )
         });
     }
 
@@ -188,19 +177,12 @@ impl Builder {
             vec![id(ShellId::mint, "shell", "wedge")],
         ));
         self.ir.geometry.bodies.push(Body {
-            id: id(BodyId::mint, "body", "wedge"),
-            kind: BodyKind::Solid,
-            transform: None,
             name: Some("wedge".into()),
-            color: None,
-            visible: None,
-            unstated: None,
+            ..Body::new(id(BodyId::mint, "body", "wedge"), BodyKind::Solid)
         });
     }
 }
 
-/// The curve of `piece` on the plane at `angle`, and its range from the
-/// piece's start to its end.
 fn meridian_curve(start: Meridian, piece: Piece, angle: f64) -> (SolvedCurveGeometry, [f64; 2]) {
     let from = on_plane(start, angle);
     match piece {
@@ -218,8 +200,6 @@ fn meridian_curve(start: Meridian, piece: Piece, angle: f64) -> (SolvedCurveGeom
             let hub = on_plane(center, angle);
             let reference = from.vector_from(hub);
             let radius = reference.norm();
-            // `rho × z` is `-tangential`, so a counterclockwise profile arc
-            // turns about `-tangential`.
             let normal = if material_inside {
                 tangential(angle).scale(-1.0)
             } else {
@@ -239,8 +219,6 @@ fn meridian_curve(start: Meridian, piece: Piece, angle: f64) -> (SolvedCurveGeom
     }
 }
 
-/// The surface `piece` sweeps and the face sense on it. The material's
-/// outward normal lies to the right of the profile.
 fn swept_surface(start: Meridian, piece: Piece) -> (SolvedSurfaceGeometry, Sense) {
     let axis = Vector3::new(0.0, 0.0, 1.0);
     let reference = Vector3::new(1.0, 0.0, 0.0);
@@ -279,13 +257,9 @@ fn swept_surface(start: Meridian, piece: Piece) -> (SolvedSurfaceGeometry, Sense
             };
             let hub = Point3::new(0.0, 0.0, center[1]);
             if center[0] == 0.0 {
-                // `Su × Sv` of a sphere points away from its center for a
-                // positive radius and toward it for a negative one.
                 let sphere = SphereSurface::try_new(hub, axis, reference, signed).expect("sphere");
                 (SolvedSurfaceGeometry::Sphere(sphere), Sense::Forward)
             } else {
-                // `Su × Sv` of a torus points away from the tube center for
-                // either sign of the minor radius.
                 let torus =
                     TorusSurface::try_new(hub, axis, reference, center[0], signed).expect("torus");
                 (SolvedSurfaceGeometry::Torus(torus), by(material_inside))
@@ -294,7 +268,6 @@ fn swept_surface(start: Meridian, piece: Piece) -> (SolvedSurfaceGeometry, Sense
     }
 }
 
-/// The solid that the closed `profile` sweeps from `angles[0]` to `angles[1]`.
 pub(crate) fn revolved_wedge(start: Meridian, pieces: &[Piece], angles: [f64; 2]) -> CadIr {
     let mut profile = Vec::with_capacity(pieces.len());
     let mut at = start;
@@ -320,7 +293,6 @@ pub(crate) fn revolved_wedge(start: Meridian, pieces: &[Piece], angles: [f64; 2]
     ir
 }
 
-/// Each edge has two uses; each names the other as its radial partner.
 fn pair_radial_uses(ir: &mut CadIr) {
     let mut first_use = std::collections::HashMap::new();
     for index in 0..ir.geometry.coedges.len() {

@@ -2,7 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -309,6 +312,8 @@
           "native_ref": "fcstd:native:object#SketchDatumPoint"
         }
       ],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -1029,7 +1034,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -1055,8 +1061,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                6.283185307179586
+                6.283185307179586,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Body:Shape:PartShape.brp:5%3A2%3A1"
             }
@@ -1103,8 +1109,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                12.0
+                12.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Body:Shape:PartShape.brp:3%3A2%3A1"
             }
@@ -1821,6 +1827,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchRelation};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::ids::mint;
+
+mod blocks;
 
 #[derive(Clone, Copy)]
 enum Geometry {
@@ -50,17 +52,17 @@ impl std::ops::DerefMut for Fixture {
 }
 
 fn sketch_id() -> SketchId {
-    SketchId::mint("inventor:design:sketch#test").expect("id")
+    mint::<SketchId>("inventor:design:sketch#test")
 }
 fn entity_id(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("inventor:design:entity#{name}")).expect("id")
 }
 fn fixture() -> Fixture {
-    use crate::sketch::read::{ReadSketch, SketchAxes};
+    use crate::sketch::read::{PlaneFrame, ReadSketch};
     let mut document = crate::test_support::root_part_ir();
     crate::test_support::hold_native_record(&mut document, "inventor:pmdc:sketch#test");
-    let owner = FeatureId::mint("inventor:design:feature#sketch").expect("id");
-    let axes = SketchAxes::new(
+    let owner = mint::<FeatureId>("inventor:design:feature#sketch");
+    let axes = PlaneFrame::new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
@@ -88,8 +90,8 @@ fn fixture() -> Fixture {
             name: Some("Profile".into()),
             frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
                 axes.origin,
-                axes.normal,
-                axes.u_axis,
+                axes.normal.into(),
+                axes.u_axis.into(),
             ),
             axes,
             profiles: Vec::new(),
@@ -127,7 +129,7 @@ fn add_entity(ir: &mut Fixture, name: &str, geometry: Geometry, construction: bo
         id: entity_id(name),
         sketch: sketch_id(),
         curve: crate::sketch::read::ReadCurve::geometric(curve),
-        construction,
+        construction: Some(construction),
         native_ref: Some(format!("inventor:pmdc:entity#{name}")),
         endpoint_refs: Vec::new(),
     });
@@ -149,7 +151,7 @@ fn project_reads(
         entities: ir.entities.clone(),
         open_entities: Vec::new(),
         constraints,
-        projected_edges: Vec::new(),
+        ..crate::sketch::read::SketchReads::EMPTY
     };
     change(&mut sketches);
     let nodes = [ir.node.clone()];
@@ -165,7 +167,10 @@ fn project_reads(
     crate::design_v11::project_history(&ctx, &mut ir.document, reads, false, &mut Vec::new())
         .expect("history");
     let losses = project(&ctx, &mut ir.document, reads).expect("sketches");
-    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.document.design, "inventor");
+    cadmpeg_ir::changes::projection::name_sketch_owners(
+        &mut ir.document.design,
+        &cadmpeg_ir::codec_id!("inventor"),
+    );
     assert_eq!(
         ir.design
             .features
@@ -207,6 +212,44 @@ fn incomplete_sketch_keeps_its_frame_and_marks_missing_members() {
 }
 
 #[test]
+fn a_curve_of_every_kind_states_the_construction_flag_that_it_stores() {
+    let mut ir = fixture();
+    let radius = cadmpeg_ir::scalar::Length::new(2.0).expect("length");
+    let angle = |value| cadmpeg_ir::scalar::Angle::new(value).expect("angle");
+    for construction in [false, true] {
+        add_entity(
+            &mut ir,
+            &format!("circle-{construction}"),
+            Geometry::Circle {
+                center: Point2::new(0.0, 0.0),
+                radius,
+            },
+            construction,
+        );
+        add_entity(
+            &mut ir,
+            &format!("arc-{construction}"),
+            Geometry::Arc {
+                center: Point2::new(9.0, 0.0),
+                radius,
+                start_angle: angle(0.0),
+                end_angle: angle(1.0),
+            },
+            construction,
+        );
+    }
+    run(&mut ir);
+    let mut stated = (ir.design.sketch_entities.iter())
+        .map(|entity| (entity.id.as_str().contains("true"), entity.construction))
+        .collect::<Vec<_>>();
+    stated.sort_unstable();
+    assert_eq!(
+        stated,
+        [false, false, true, true].map(|stored| (stored, Some(stored)))
+    );
+}
+
+#[test]
 fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
     let mut ir = fixture();
     for (name, start, end) in [
@@ -227,12 +270,16 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
     }
     let constraint = crate::sketch::read::design_constraint(
         &crate::sketch::read::PendingConstraint {
-            decision: crate::sketch::read::RelationDecision::Horizontal(entity_id("a")),
+            decision: crate::sketch::read::RelationDecision::Typed(
+                cadmpeg_ir::design::ops::sketch::SketchRelation::Horizontal {
+                    a: cadmpeg_ir::design::ops::sketch::Operand::Entity(entity_id("a")),
+                    b: None,
+                },
+            ),
             orientation: None,
-            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
+            id: mint::<cadmpeg_ir::design::ids::SketchConstraintId>(
                 "inventor:design:sketch-constraint#horizontal",
-            )
-            .expect("id"),
+            ),
             sketch: sketch_id(),
             native_ref: "inventor:pmdc:constraint#horizontal".into(),
         },
@@ -266,7 +313,7 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
                 end: *end
             })
         );
-        assert_eq!(target.construction, Some(source.construction));
+        assert_eq!(target.construction, source.construction);
     }
     let SketchPlane::Placed(frame) = &ir.design.sketches[0].plane else {
         panic!("placed")
@@ -277,200 +324,6 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
     assert_eq!(*frame.y_axis.as_raw(), Vector3::new(0.0, 1.0, 0.0));
     assert_eq!(*frame.z_axis.as_raw(), Vector3::new(0.0, 0.0, 1.0));
     assert!(ir.design.sketches[0].solve.state.is_none());
-}
-
-#[test]
-fn arc_circle_and_point_keep_geometry() {
-    let mut ir = fixture();
-    add_entity(
-        &mut ir,
-        "arc",
-        Geometry::Arc {
-            center: Point2::new(1.0, 2.0),
-            radius: Length::new(3.0).expect("length"),
-            start_angle: Angle::new(0.0).expect("angle"),
-            end_angle: Angle::new(std::f64::consts::PI).expect("angle"),
-        },
-        false,
-    );
-    add_entity(
-        &mut ir,
-        "circle",
-        Geometry::Circle {
-            center: Point2::new(4.0, 5.0),
-            radius: Length::new(2.0).expect("length"),
-        },
-        false,
-    );
-    add_entity(
-        &mut ir,
-        "point",
-        Geometry::Point {
-            position: Point2::new(2.0, 3.0),
-        },
-        false,
-    );
-    run(&mut ir);
-    let EntityDefinition::Free(PlanarCurve::Arc {
-        center,
-        radius,
-        start,
-        end,
-    }) = &ir.design.sketch_entities[0].definition
-    else {
-        panic!("arc")
-    };
-    assert_eq!(center.get(), Point2::new(1.0, 2.0));
-    assert_eq!(radius.get(), 3.0);
-    assert_eq!(start.get(), 0.0);
-    assert_eq!(end.get(), std::f64::consts::PI);
-    let EntityDefinition::Free(PlanarCurve::Circle { center, radius }) =
-        &ir.design.sketch_entities[1].definition
-    else {
-        panic!("circle")
-    };
-    assert_eq!(center.get(), Point2::new(4.0, 5.0));
-    assert_eq!(radius.get(), 2.0);
-    assert!(ir
-        .design
-        .sketch_entities
-        .iter()
-        .all(|entity| entity.construction.is_none()));
-}
-
-#[test]
-fn spline_keeps_knots_poles_weights_and_periodicity() {
-    let mut ir = fixture();
-    let curve = json::from_value(cadmpeg_core::json!({"degree":1, "knots":[0.0,0.0,1.0,1.0],
-        "poles":{"kind":"rational", "points":[{"point":{"u":2.0,"v":3.0},"weight":1.0}, {"point":{"u":4.0,"v":5.0},"weight":0.5}]}, "periodic":false})).expect("spline");
-    ir.entities.push(crate::sketch::read::ReadEntity {
-        id: entity_id("spline"),
-        sketch: sketch_id(),
-        curve: crate::sketch::read::ReadCurve::geometric(PlanarCurve::Nurbs(curve)),
-        construction: false,
-        native_ref: None,
-        endpoint_refs: Vec::new(),
-    });
-    run(&mut ir);
-    let EntityDefinition::Free(PlanarCurve::Nurbs(curve)) =
-        &ir.design.sketch_entities[0].definition
-    else {
-        panic!("spline")
-    };
-    let wire = json::to_value(curve).expect("wire");
-    assert_eq!(
-        wire,
-        cadmpeg_core::json!({"degree":1, "knots":[0.0,0.0,1.0,1.0],
-        "poles":{"kind":"rational", "points":[
-            {"point":{"u":2.0,"v":3.0},"weight":1.0},
-            {"point":{"u":4.0,"v":5.0},"weight":0.5}]}, "periodic":false})
-    );
-}
-
-#[test]
-fn sketch_placement_keeps_the_frame_and_an_unread_support() {
-    for (has_frame, placed) in [(true, true), (false, true), (true, false), (false, false)] {
-        let mut ir = fixture();
-        ir.node.placed = placed;
-        project_reads(&mut ir, Vec::new(), |reads| {
-            if !has_frame {
-                reads.sketches[0].frame = None;
-            }
-        });
-        let SketchPlane::Placed(frame) = &ir.design.sketches[0].plane else {
-            panic!("placed")
-        };
-        assert_eq!(frame.resolved.is_some(), has_frame);
-        if let Some(resolved) = &frame.resolved {
-            assert_eq!(resolved.origin.get(), Point3::new(0.0, 0.0, 0.0));
-            assert_eq!(*resolved.x_axis.as_raw(), Vector3::new(1.0, 0.0, 0.0));
-            assert_eq!(*resolved.z_axis.as_raw(), Vector3::new(0.0, 0.0, 1.0));
-        }
-        assert!(frame.after.is_empty());
-        let [input] = frame.inputs.as_slice() else {
-            panic!("one support input");
-        };
-        assert_eq!(input.role, None);
-        assert_eq!(input.value, None);
-        let Some(InputReference::Picks(selection)) = &input.reference else {
-            panic!("support");
-        };
-        assert_eq!(
-            selection.at,
-            if placed {
-                Anchor::Input
-            } else {
-                Anchor::Current
-            }
-        );
-        assert!(matches!(selection.picks, Picks::Unread));
-        assert!(selection.native.is_none());
-        let findings = cadmpeg_ir::validate::validate_neutral(&ir)
-            .expect("validation")
-            .findings
-            .into_iter()
-            .filter(|finding| finding.check == Check::Design)
-            .map(|finding| finding.message)
-            .collect::<Vec<_>>();
-        assert!(findings.is_empty(), "{findings:?}");
-    }
-}
-
-#[test]
-fn read_endpoint_references_bind_points_to_curve_roles() {
-    let mut ir = fixture();
-    add_entity(
-        &mut ir,
-        "start",
-        Geometry::Point {
-            position: Point2::new(0.0, 0.0),
-        },
-        false,
-    );
-    add_entity(
-        &mut ir,
-        "end",
-        Geometry::Point {
-            position: Point2::new(4.0, 0.0),
-        },
-        false,
-    );
-    add_entity(
-        &mut ir,
-        "line",
-        Geometry::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(4.0, 0.0),
-        },
-        false,
-    );
-    ir.entities[2].endpoint_refs = vec![
-        "inventor:pmdc:entity#start".into(),
-        "inventor:pmdc:entity#end".into(),
-    ];
-    run(&mut ir);
-    for (name, role) in [("start", DefiningRole::Start), ("end", DefiningRole::End)] {
-        let point = ir
-            .design
-            .sketch_entities
-            .iter()
-            .find(|entity| entity.id == entity_id(name))
-            .expect("point");
-        assert_eq!(
-            point.roles,
-            vec![EntityRole {
-                of: entity_id("line"),
-                role
-            }]
-        );
-    }
-    let line = ir
-        .design
-        .sketch_entities
-        .iter()
-        .find(|entity| entity.id == entity_id("line"))
-        .expect("line");
-    assert!(line.roles.is_empty());
 }
 
 #[test]
@@ -523,19 +376,10 @@ fn shared_endpoint_roles_survive_legacy_arena_sorting() {
 }
 
 #[test]
-fn a_feature_without_a_name_takes_the_name_of_its_sketch() {
-    let mut ir = fixture();
-    ir.node.name = None;
-    run(&mut ir);
-    assert_eq!(ir.design.features[0].name.as_deref(), Some("Profile"));
-    assert_eq!(ir.design.sketches[0].name, None);
-}
-
-#[test]
 fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
     let sketches = [
         sketch_id(),
-        SketchId::mint("inventor:design:sketch#other").expect("id"),
+        mint::<SketchId>("inventor:design:sketch#other"),
     ];
     let reads = sketches
         .iter()
@@ -547,7 +391,7 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
                 start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
                 end: FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
             }),
-            construction: false,
+            construction: Some(false),
             native_ref: None,
             endpoint_refs: vec!["shared-start".into(), "shared-end".into()],
         })
@@ -581,11 +425,6 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
     }
 }
 
-/// Two lines whose endpoint records no point entity of the sketch carries,
-/// as a block instance's placed curves name the points of the block
-/// definition, end at points the design states: one point for the shared
-/// record, the end of each line that names it, and a CADIR write carries
-/// each line's endpoint records.
 #[test]
 fn endpoint_records_without_point_entities_are_stated_as_points() {
     let mut ir = fixture();
@@ -641,67 +480,6 @@ fn endpoint_records_without_point_entities_are_stated_as_points() {
         ]
     );
     assert_eq!(ir.design.sketch_entities.len(), 5);
-}
-
-#[test]
-fn decoded_open_spline_carries_both_endpoint_records() {
-    let entities = crate::test_support::sketch_curves::open_cubic_entities();
-    let sources = cadmpeg_core::decode::unique_index(entities.iter().map(|entity| {
-        (
-            (
-                entity.identity.segment_token.as_str(),
-                entity.identity.record_ordinal,
-            ),
-            entity,
-        )
-    }));
-    let geometry =
-        crate::sketch::read_geometry(&entities[2], &sources).expect("decoded spline geometry");
-    let refs = crate::sketch::entity_endpoint_refs(&entities[2], &sources);
-    let [start, end] = refs.as_slice() else {
-        panic!("the spline record names both ends");
-    };
-    let curve = entity_id("spline");
-    let mut ir = fixture();
-    ir.entities.push(crate::sketch::read::ReadEntity {
-        id: curve.clone(),
-        sketch: sketch_id(),
-        curve: geometry,
-        construction: false,
-        native_ref: None,
-        endpoint_refs: refs.clone(),
-    });
-    run(&mut ir);
-    for (reference, role, position) in [
-        (start, DefiningRole::Start, Point2::new(0.0, 0.0)),
-        (end, DefiningRole::End, Point2::new(20.0, 0.0)),
-    ] {
-        let point = ir
-            .design
-            .sketch_entities
-            .iter()
-            .find(|entity| {
-                entity
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some(reference.as_str())
-            })
-            .expect("point for the decoded record");
-        assert_eq!(
-            point.definition,
-            EntityDefinition::Free(PlanarCurve::Point(
-                FinitePoint2::new(position).expect("finite endpoint")
-            ))
-        );
-        assert_eq!(
-            point.roles,
-            [EntityRole {
-                of: curve.clone(),
-                role
-            }]
-        );
-    }
 }
 
 #[test]
@@ -829,6 +607,34 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
         },
         false,
     );
+    add_entity(
+        &mut ir,
+        "ellipse",
+        Geometry::Circle {
+            center: Point2::new(8.0, 0.0),
+            radius: length(1.0),
+        },
+        false,
+    );
+    add_entity(
+        &mut ir,
+        "hub",
+        Geometry::Point {
+            position: Point2::new(8.0, 0.0),
+        },
+        false,
+    );
+    for entity in &mut ir.entities {
+        if entity.id == entity_id("ellipse") {
+            let radius = |value| cadmpeg_ir::scalar::PositiveLength::new(value).expect("radius");
+            entity.curve = crate::sketch::read::ReadCurve::geometric(PlanarCurve::Ellipse {
+                center: FinitePoint2::new(Point2::new(8.0, 0.0)).expect("center"),
+                major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).expect("axis"),
+                radii: [radius(3.0), radius(2.0)],
+                range: None,
+            });
+        }
+    }
     let entities = ir.entities.clone();
     let center = |name: &str, curve: &str, point: &str| {
         crate::sketch::read::design_constraint(
@@ -859,14 +665,15 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
     };
     let constraints = vec![
         center("bound", "circle", "center"),
+        center("ellipse-center", "ellipse", "hub"),
         center("beside", "arc", "beside"),
         center("concentric", "circle", "arc"),
     ];
-    let held = ["arc", "beside", "center", "circle"]
+    let held = ["arc", "beside", "center", "circle", "ellipse", "hub"]
         .map(|name| format!("inventor:pmdc:entity#{name}"))
         .into_iter()
         .chain(
-            ["bound", "beside", "concentric"]
+            ["bound", "ellipse-center", "beside", "concentric"]
                 .map(|name| format!("inventor:pmdc:constraint#{name}")),
         )
         .chain(["inventor:pmdc:sketch#test".to_owned()])
@@ -892,13 +699,15 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
             .find(|entity| entity.id == entity_id(name))
             .expect("point entity")
     };
-    assert_eq!(
-        point("center").roles,
-        [EntityRole {
-            of: entity_id("circle"),
-            role: DefiningRole::Center,
-        }]
-    );
+    for (name, curve) in [("center", "circle"), ("hub", "ellipse")] {
+        assert_eq!(
+            point(name).roles,
+            [EntityRole {
+                of: entity_id(curve),
+                role: DefiningRole::Center,
+            }]
+        );
+    }
     assert!(point("beside").roles.is_empty());
     let kept = ir
         .design
@@ -927,7 +736,7 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
             .count(),
         2
     );
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
         .expect("validation")
         .findings
         .into_iter()

@@ -82,11 +82,11 @@ pub fn intersection_cube(scale: f64, fit_tolerance: f64) -> Result<CadIr, Fixtur
             [
                 IntcurveSupportSide {
                     surface: Some(first),
-                    pcurve: None,
+                    ..IntcurveSupportSide::new()
                 },
                 IntcurveSupportSide {
                     surface: Some(second),
-                    pcurve: None,
+                    ..IntcurveSupportSide::new()
                 },
             ],
             [parameters[0], parameters[2]],
@@ -110,7 +110,6 @@ pub fn intersection_cube(scale: f64, fit_tolerance: f64) -> Result<CadIr, Fixtur
     Ok(ir)
 }
 
-/// The model parameters of `point` on the plane `surface` of `ir`.
 fn plane_parameters(
     ir: &CadIr,
     surface: &SurfaceId,
@@ -240,14 +239,13 @@ pub fn intersection_on_blend(
         ProceduralSurfaceDefinition::Blend(blend),
         None,
     ));
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_curves[0].edit_definition(|definition| {
         if let ProceduralCurveDefinition::Intersection { context, .. } = definition {
             context.set_surface(1, Some(surface));
@@ -416,15 +414,13 @@ pub fn blend_on_offset_spine(with_face: bool) -> (CadIr, cadmpeg_ir::ids::CurveI
         .unwrap_or_else(|error| panic!("identity grammar: {error:?}"));
     let spine_construction = ProceduralCurveId::mint("test:model:intersection#spine")
         .unwrap_or_else(|error| panic!("identity grammar: {error:?}"));
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: spine.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        spine.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(1, knots, points, None, false)
                 .unwrap_or_else(|error| panic!("a chart: {error:?}")),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &spine,
@@ -435,11 +431,11 @@ pub fn blend_on_offset_spine(with_face: bool) -> (CadIr, cadmpeg_ir::ids::CurveI
                         [
                             IntcurveSupportSide {
                                 surface: Some(supports[0].clone()),
-                                pcurve: None,
+                                ..IntcurveSupportSide::new()
                             },
                             IntcurveSupportSide {
                                 surface: Some(first_blend),
-                                pcurve: None,
+                                ..IntcurveSupportSide::new()
                             },
                         ],
                         span,
@@ -480,14 +476,13 @@ pub fn blend_on_offset_spine(with_face: bool) -> (CadIr, cadmpeg_ir::ids::CurveI
         ProceduralSurfaceDefinition::Blend(blend),
         None,
     ));
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     if with_face {
         let rail = PcurveId::mint("test:model:rail#1")
             .unwrap_or_else(|error| panic!("identity grammar: {error:?}"));
@@ -516,11 +511,7 @@ pub fn blend_on_offset_spine(with_face: bool) -> (CadIr, cadmpeg_ir::ids::CurveI
             .iter_mut()
             .find(|c| c.id == coedge)
             .unwrap_or_else(|| panic!("the fixture states the value"))
-            .pcurves = vec![PcurveUse {
-            pcurve: rail,
-            isoparametric: None,
-            parameter_range: None,
-        }];
+            .pcurves = vec![PcurveUse::new(rail)];
     }
     (ir, spine)
 }
@@ -541,7 +532,7 @@ pub fn blend_on_offset_spine(with_face: bool) -> (CadIr, cadmpeg_ir::ids::CurveI
 pub fn blend_on_laned_offset_spine() -> (CadIr, cadmpeg_ir::ids::CurveId) {
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::Surface;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     let (mut ir, spine) = blend_on_offset_spine(true);
     let curve = ir.geometry.edges[0]
@@ -597,14 +588,13 @@ pub fn blend_on_laned_offset_spine() -> (CadIr, cadmpeg_ir::ids::CurveId) {
     .unwrap_or_else(|| panic!("a finite origin"));
     let side = SurfaceId::mint("test:model:offset-plane#0")
         .unwrap_or_else(|error| panic!("identity grammar: {error:?}"));
-    ir.geometry.surfaces.push(Surface {
-        id: side.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(PlaneSurface::new(
+    ir.geometry.surfaces.push(Surface::new(
+        side.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(PlaneSurface::new(
             shifted,
             *base.frame(),
         ))),
-        source_object: None,
-    });
+    ));
     let nurbs = PcurveNurbs::from_lanes(1, knots, lane, None, false)
         .unwrap_or_else(|error| panic!("a degree-1 lane: {error:?}"));
     let context = ir

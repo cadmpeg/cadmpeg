@@ -1,0 +1,1 @@
+A Fusion sketch relation that puts the middle of a line at the sketch origin is stated as `Midpoint`. Before, the relation stayed native. When coincident relations hold no point or several points at the origin, the sketch gets one new point there.

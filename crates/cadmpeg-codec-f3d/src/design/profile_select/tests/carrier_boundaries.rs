@@ -59,17 +59,13 @@ fn transition_profile_prefers_consistent_side_loops_and_combines_cap_boundaries(
     let transition_selection_with_losses =
         |selections: Vec<Option<crate::design::profile_select::ResolvedProfileSelection>>| {
             let work = crate::design::geometry::ProfileGeometryWork::new();
-            let result = crate::test_support::with_decode_context(|decode_ctx| {
-                crate::design::profile_select::transition_inserted_profile_selection(
-                    &sketch,
-                    &entities,
-                    EPS_TRANSITION_PROFILE,
-                    selections,
-                    &work,
-                    decode_ctx,
-                )
-            })
-            .unwrap();
+            let result = crate::design::profile_select::transition_inserted_profile_selection(
+                &sketch,
+                &entities,
+                EPS_TRANSITION_PROFILE,
+                selections,
+                &work,
+            );
             (result, work.losses())
         };
     let transition_selection = |selections: Vec<

@@ -3,14 +3,15 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
-    ClassId, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
+use crate::label::ClassId;
 use crate::loss::InventorLossCode;
+use crate::units::point_mm;
 
 pub(crate) const CLASS_BYTES: [u8; 16] = [
     0xda, 0x14, 0x19, 0xb4, 0xd2, 0x11, 0xda, 0xd0, 0x60, 0x00, 0x12, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
@@ -25,7 +26,8 @@ pub(crate) enum NativeReason {
     Operation,
     Profile,
     Axis,
-    Polarity,
+    Extent,
+    Operands,
 }
 
 impl NativeReason {
@@ -36,7 +38,10 @@ impl NativeReason {
             Self::Operation => "slot 0 requires its Coil operation and input/result body joins",
             Self::Profile => "slot 1 requires its Coil profile selection",
             Self::Axis => "slot 2 requires its Coil axis controls and orientation",
-            Self::Polarity => "slot 3 Boolean construction role and polarity are unresolved",
+            Self::Extent => "slot 5 requires a supported Coil extent enumeration",
+            Self::Operands => {
+                "slot 3 axis-orientation boolean, shape parameters, end options, profile join, or result body are unresolved"
+            }
         }
     }
 
@@ -69,16 +74,11 @@ pub(crate) fn admission<'a>(
             && record.identity.type_id.as_str() == crate::pmdc::type_id_string(expected))
         .then_some(record)
     };
-    if !slot(0, super::PART_OPERATION_TYPE).is_some_and(|record| {
-        matches!(
-            record.kind,
-            PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::PartOperation,
-                type_value: 5,
-                value: 1,
-            }
-        )
-    }) {
+    if slot(0, super::PART_OPERATION_TYPE)
+        .and_then(PmDcFeatureProperty::part_operation)
+        .and_then(super::operation::BodyBoolean::from_code)
+        .is_none()
+    {
         return Err(NativeReason::Operation);
     }
     if !slot(1, super::BOUNDARY_PATCH_TYPE).is_some_and(|record| {
@@ -92,7 +92,7 @@ pub(crate) fn admission<'a>(
     }) {
         return Err(NativeReason::Profile);
     }
-    if !slot(2, super::WORK_AXIS_TYPE).is_some_and(|record| {
+    if !slot(2, crate::sketch::spatial::WORK_AXIS_TYPE).is_some_and(|record| {
         matches!(
             &record.kind,
             PmDcFeaturePropertyKind::WorkAxis {
@@ -105,7 +105,19 @@ pub(crate) fn admission<'a>(
     }) {
         return Err(NativeReason::Axis);
     }
-    Err(NativeReason::Polarity)
+    if !slot(5, EXTENT_TYPE).is_some_and(|record| {
+        matches!(
+            record.kind,
+            PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::Auxiliary,
+                type_value: 3,
+                value: 0..=3,
+            }
+        )
+    }) {
+        return Err(NativeReason::Extent);
+    }
+    Err(NativeReason::Operands)
 }
 
 pub(crate) fn native_losses(
@@ -119,15 +131,7 @@ pub(crate) fn native_losses(
     {
         return Vec::new();
     }
-    let properties = unique_index(inventory.properties.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let placed = nodes
         .native()
         .map(|(node, _)| node.record.as_str())
@@ -166,9 +170,6 @@ pub(crate) fn native_losses(
         .collect()
 }
 
-#[cfg(test)]
-pub(crate) mod tests;
-
 pub(super) const EXTENT_TYPE: [u8; 16] = [
     0xb8, 0x0c, 0xb1, 0x4f, 0xd2, 0x11, 0x58, 0xd6, 0x60, 0x00, 0x13, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
 ];
@@ -178,26 +179,18 @@ pub(super) fn parse_extent(
     source: cadmpeg_core::decode::View<'_>,
     version: u8,
 ) -> Result<super::PmDcFeaturePropertyPayload, cadmpeg_core::CodecError> {
-    super::parse_property(source, version, "coil extent", |cursor| {
-        let type_value = cursor.i16("coil extent type")?;
-        let value = cursor.u16("coil extent value")?;
-        if cursor.u32("coil extent terminal")? != 0 {
-            return Err(cadmpeg_core::CodecError::malformed(
-                "Inventor Coil extent terminal is invalid",
-            ));
-        }
-        Ok(PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::Auxiliary,
-            type_value,
-            value,
-        })
-    })
+    super::parse_terminated_enumeration(
+        source,
+        version,
+        "coil extent",
+        PmDcFeatureEnumFamily::Auxiliary,
+    )
 }
 
 pub(super) fn project(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source: &PmDcFeature,
-    label: &super::PmDcFeatureLabel,
+    label: &crate::label::PmDcFeatureLabel,
     index: &super::ProjectionIndex<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Option<Result<super::FeatureResult, cadmpeg_core::CodecError>> {
@@ -254,10 +247,8 @@ pub(super) fn project(
         Operation::Coil {
             profile: boundary.resolve(index),
             helix: Box::new(Helix {
-                placement,
-                start: None,
-                shape,
                 hand: Some(Dimension::Literal(hand(boolean(4)?))),
+                ..Helix::new(placement, shape)
             }),
             op,
             options,
@@ -345,17 +336,14 @@ fn axis_frame(
     cadmpeg_ir::design::construction::Construction<cadmpeg_ir::design::construction::kinds::Frame>,
 > {
     use cadmpeg_ir::design::construction::Construction;
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{reference::ReferenceRule, FinitePoint3, UnitVector3};
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::reference::ReferenceRule;
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
     let origin = origin.map(cadmpeg_ir::scalar::FiniteReal::get);
     let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
     let sign = if reversed { -1.0 } else { 1.0 };
     let z = UnitVector3::normalized(Vector3::new(span[0] * sign, span[1] * sign, span[2] * sign))?;
-    let origin = FinitePoint3::new(Point3::new(
-        origin[0] * 10.0,
-        origin[1] * 10.0,
-        origin[2] * 10.0,
-    ))?;
+    let origin = FinitePoint3::new(point_mm(&origin))?;
     let x = ReferenceRule::INVENTOR_COIL.direction(z);
     Some(Construction {
         resolved: Some(cadmpeg_ir::design::construction::FrameValue::from_axes(
@@ -394,4 +382,86 @@ fn end_options(
         options.insert(key, NativeOption::Angle(Dimension::Literal(angle(slot)?)));
     }
     Some(options)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feature::tests::{reference_list, test_feature, test_property};
+    use crate::feature::{PmDcFeatureEnumFamily, BOUNDARY_PATCH_TYPE, PART_OPERATION_TYPE};
+    use crate::record_identity::RecordTypeId;
+    use crate::sketch::spatial::WORK_AXIS_TYPE;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    fn typed_property(
+        ordinal: u32,
+        type_id: [u8; 16],
+        kind: PmDcFeaturePropertyKind,
+    ) -> PmDcFeatureProperty {
+        let mut property = test_property(ordinal, kind);
+        property.identity.type_id = RecordTypeId::from_bytes(type_id);
+        property
+    }
+
+    fn coil_with_op(op: u16) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
+        let mut slots = [(0, 0); 20];
+        for (i, slot) in slots.iter_mut().enumerate() {
+            *slot = (i, u32::try_from(i + 1).expect("slot"));
+        }
+        let feature = test_feature(0, 20, &slots);
+        let properties = vec![
+            typed_property(
+                1,
+                PART_OPERATION_TYPE,
+                PmDcFeaturePropertyKind::Enumeration {
+                    family: PmDcFeatureEnumFamily::PartOperation,
+                    type_value: 5,
+                    value: op,
+                },
+            ),
+            typed_property(
+                2,
+                BOUNDARY_PATCH_TYPE,
+                PmDcFeaturePropertyKind::References {
+                    family: PmDcFeatureReferenceFamily::BoundaryPatch,
+                    items: reference_list(&[0x20]),
+                },
+            ),
+            typed_property(
+                3,
+                WORK_AXIS_TYPE,
+                PmDcFeaturePropertyKind::WorkAxis {
+                    entity_flags: 0,
+                    values: vec![0, 0],
+                    origin: [FiniteReal::new(0.0).unwrap(); 3],
+                    span: [
+                        FiniteReal::new(0.0).unwrap(),
+                        FiniteReal::new(0.0).unwrap(),
+                        FiniteReal::new(1.0).unwrap(),
+                    ],
+                    references: reference_list(&[]),
+                    marker: false,
+                    state: 0,
+                },
+            ),
+        ];
+        (feature, properties)
+    }
+
+    #[test]
+    fn admission_accepts_all_body_boolean_operations_and_does_not_report_polarity() {
+        for op in [1_u16, 2, 3, 4] {
+            let (feature, properties) = coil_with_op(op);
+            let reason = admission(&feature, |ordinal| {
+                properties
+                    .iter()
+                    .find(|p| p.identity.record_ordinal == ordinal)
+            })
+            .expect_err("missing extent refuses coil");
+            assert!(
+                !matches!(reason, NativeReason::Operands | NativeReason::Operation),
+                "op {op} misreported as {reason:?}"
+            );
+        }
+    }
 }

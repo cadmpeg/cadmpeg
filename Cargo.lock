@@ -10,9 +10,9 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aho-corasick"
-version = "1.1.4"
+version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301"
+checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
 dependencies = [
  "memchr",
 ]
@@ -59,7 +59,7 @@ version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
 dependencies = [
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -70,7 +70,7 @@ checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -96,9 +96,9 @@ dependencies = [
 
 [[package]]
 name = "autocfg"
-version = "1.5.1"
+version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
+checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "base64"
@@ -127,15 +127,15 @@ dependencies = [
 
 [[package]]
 name = "bitflags"
-version = "2.13.0"
+version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4388bee8683e3d04af747c73422af53102d2bd24d9eadb6cbc100baef4b43f8"
+checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "block-buffer"
-version = "0.12.1"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
+checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
 dependencies = [
  "hybrid-array",
 ]
@@ -166,9 +166,9 @@ dependencies = [
 
 [[package]]
 name = "bstr"
-version = "1.12.3"
+version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5cee35f73844aa3014bb606320a6c1f010249dbdf43342fe54b5a4f6a8ed4b79"
+checksum = "6bb31b46c14244e20ee9984b11bf5c992b91fb6939fea616e3512c8baecdbe5f"
 dependencies = [
  "memchr",
  "regex-automata",
@@ -177,15 +177,15 @@ dependencies = [
 
 [[package]]
 name = "bumpalo"
-version = "3.20.3"
+version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
+checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "byteorder"
-version = "1.5.0"
+version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
+checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "bytes"
@@ -195,11 +195,12 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "cadmpeg"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "anyhow",
  "assert_cmd",
  "cadmpeg-asm",
+ "cadmpeg-check",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-creo",
  "cadmpeg-codec-f3d",
@@ -237,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-asm"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -251,10 +252,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-brep"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-check"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-derive",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "cadmpeg-codec-3dxml"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-alibre"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-check",
  "cadmpeg-codec-step",
  "cadmpeg-container",
  "cadmpeg-core",
@@ -267,9 +305,46 @@ dependencies = [
 ]
 
 [[package]]
-name = "cadmpeg-codec-catia"
-version = "0.7.15"
+name = "cadmpeg-codec-brep"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-brep",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "sha2",
+]
+
+[[package]]
+name = "cadmpeg-codec-brlcad"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-codec-c3d"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "zip",
+]
+
+[[package]]
+name = "cadmpeg-codec-catia"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
@@ -282,23 +357,123 @@ dependencies = [
 ]
 
 [[package]]
-name = "cadmpeg-codec-creo"
-version = "0.7.15"
+name = "cadmpeg-codec-catiav4"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-cgr"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-codec-ckd"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-codec-cocreate"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+]
+
+[[package]]
+name = "cadmpeg-codec-creo"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
+ "encoding_rs",
  "regex",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "cadmpeg-codec-edrawings"
-version = "0.7.15"
+name = "cadmpeg-codec-dgn"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+]
+
+[[package]]
+name = "cadmpeg-codec-dwf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
+name = "cadmpeg-codec-dwg"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-asm",
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "encoding_rs",
+ "libm",
+ "memchr",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-dxf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-edrawings"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -309,14 +484,17 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-f3d"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-check",
  "cadmpeg-codec-step",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-derive",
+ "cadmpeg-f3d-native",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-protein",
  "cadmpeg-test-features",
@@ -332,15 +510,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "cadmpeg-codec-freecad"
-version = "0.7.15"
+name = "cadmpeg-codec-fbx"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+]
+
+[[package]]
+name = "cadmpeg-codec-freecad"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-brep",
+ "cadmpeg-check",
  "cadmpeg-codec-step",
  "cadmpeg-codec-usd",
  "cadmpeg-container",
  "cadmpeg-core",
- "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
@@ -354,11 +547,50 @@ dependencies = [
 ]
 
 [[package]]
-name = "cadmpeg-codec-iges"
-version = "0.7.15"
+name = "cadmpeg-codec-idf"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-idx"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
+name = "cadmpeg-codec-ifc"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
+name = "cadmpeg-codec-iges"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
@@ -371,9 +603,10 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-inventor"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -381,7 +614,6 @@ dependencies = [
  "cadmpeg-protein",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
- "encoding_rs",
  "flate2",
  "serde",
  "serde_json",
@@ -389,9 +621,10 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-ironcad"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-check",
  "cadmpeg-codec-step",
  "cadmpeg-container",
  "cadmpeg-core",
@@ -404,13 +637,54 @@ dependencies = [
 ]
 
 [[package]]
-name = "cadmpeg-codec-nx"
-version = "0.7.15"
+name = "cadmpeg-codec-jt"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-jt",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "lzma-rs",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-kompas"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
+name = "cadmpeg-codec-nwd"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+]
+
+[[package]]
+name = "cadmpeg-codec-nx"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-jt",
  "cadmpeg-parasolid",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
@@ -420,13 +694,15 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "twox-hash",
 ]
 
 [[package]]
 name = "cadmpeg-codec-onshape"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "base64",
+ "cadmpeg-check",
  "cadmpeg-codec-step",
  "cadmpeg-container",
  "cadmpeg-core",
@@ -441,27 +717,90 @@ dependencies = [
 ]
 
 [[package]]
-name = "cadmpeg-codec-pvz"
-version = "0.7.15"
+name = "cadmpeg-codec-openscad"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-plasticity"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-parasolid",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-pln"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-codec-prc"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "memchr",
+]
+
+[[package]]
+name = "cadmpeg-codec-pvz"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
- "crc32fast",
  "roxmltree",
  "serde_json",
 ]
 
 [[package]]
-name = "cadmpeg-codec-rhino"
-version = "0.7.15"
+name = "cadmpeg-codec-qif"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
+name = "cadmpeg-codec-rhino"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
@@ -475,10 +814,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-rvt"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "zip",
+]
+
+[[package]]
 name = "cadmpeg-codec-sat"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-test-features",
@@ -487,14 +840,59 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-scdoc"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
+name = "cadmpeg-codec-shapr3d"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-parasolid",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
+name = "cadmpeg-codec-skp"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "libm",
+ "roxmltree",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
 name = "cadmpeg-codec-sldprt"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "allocation-counter",
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-parasolid",
  "cadmpeg-test-features",
@@ -510,13 +908,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "cadmpeg-codec-solidcraft"
-version = "0.7.15"
+name = "cadmpeg-codec-slvs"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-solidcraft"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
  "cadmpeg-codec-step",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde",
@@ -526,8 +938,9 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-solidedge"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -540,17 +953,18 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-step"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "base64",
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-tessellate",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
- "encoding_rs",
  "hashbrown",
  "hdf5-reader",
  "itoa",
@@ -563,26 +977,105 @@ dependencies = [
 ]
 
 [[package]]
-name = "cadmpeg-codec-usd"
-version = "0.7.15"
+name = "cadmpeg-codec-svg"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-topsolid"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
+name = "cadmpeg-codec-u3d"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "memchr",
+]
+
+[[package]]
+name = "cadmpeg-codec-usd"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-tessellate",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",
+ "serde",
  "serde_json",
  "unicode-ident",
  "zmij",
 ]
 
 [[package]]
-name = "cadmpeg-codec-xt"
-version = "0.7.15"
+name = "cadmpeg-codec-vda"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-codec-vwx"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-parasolid",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "encoding_rs",
+ "memchr",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-wire"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-xt"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-parasolid",
@@ -591,21 +1084,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-zw3d"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-container"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",
+ "encoding_rs",
  "flate2",
  "zip",
 ]
 
 [[package]]
 name = "cadmpeg-core"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "allocation-counter",
  "cadmpeg-derive",
@@ -627,7 +1132,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-derive"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-test-features",
  "serde",
@@ -635,13 +1140,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-f3d-native"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-asm",
+ "cadmpeg-core",
+ "cadmpeg-derive",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "memchr",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-ir"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "base64",
  "cadmpeg-core",
  "cadmpeg-derive",
+ "cadmpeg-ir",
  "cadmpeg-test-features",
+ "encoding_rs",
  "libm",
  "memchr",
  "proc-macro2",
@@ -655,8 +1177,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-jt"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "lzma-rs",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-layout-tables"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-test-features",
@@ -668,23 +1205,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "cadmpeg-measure"
-version = "0.7.15"
+name = "cadmpeg-lower"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-check",
  "cadmpeg-core",
- "cadmpeg-ir",
- "cadmpeg-test-features",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "cadmpeg-parasolid"
-version = "0.7.15"
-dependencies = [
- "cadmpeg-core",
- "cadmpeg-derive",
  "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
@@ -693,8 +1218,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-measure"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "cadmpeg-parasolid"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-derive",
+ "cadmpeg-ir",
+ "cadmpeg-lower",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-protein"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -710,34 +1263,72 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-registry"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-check",
+ "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
+ "cadmpeg-codec-brep",
+ "cadmpeg-codec-brlcad",
+ "cadmpeg-codec-c3d",
  "cadmpeg-codec-catia",
+ "cadmpeg-codec-catiav4",
+ "cadmpeg-codec-cgr",
+ "cadmpeg-codec-ckd",
+ "cadmpeg-codec-cocreate",
  "cadmpeg-codec-creo",
+ "cadmpeg-codec-dgn",
+ "cadmpeg-codec-dwf",
+ "cadmpeg-codec-dwg",
+ "cadmpeg-codec-dxf",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
+ "cadmpeg-codec-fbx",
  "cadmpeg-codec-freecad",
+ "cadmpeg-codec-idf",
+ "cadmpeg-codec-idx",
+ "cadmpeg-codec-ifc",
  "cadmpeg-codec-iges",
  "cadmpeg-codec-inventor",
  "cadmpeg-codec-ironcad",
+ "cadmpeg-codec-jt",
+ "cadmpeg-codec-kompas",
+ "cadmpeg-codec-nwd",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
+ "cadmpeg-codec-openscad",
+ "cadmpeg-codec-plasticity",
+ "cadmpeg-codec-pln",
+ "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
+ "cadmpeg-codec-qif",
  "cadmpeg-codec-rhino",
+ "cadmpeg-codec-rvt",
  "cadmpeg-codec-sat",
+ "cadmpeg-codec-scdoc",
+ "cadmpeg-codec-shapr3d",
+ "cadmpeg-codec-skp",
  "cadmpeg-codec-sldprt",
+ "cadmpeg-codec-slvs",
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
+ "cadmpeg-codec-svg",
+ "cadmpeg-codec-topsolid",
+ "cadmpeg-codec-u3d",
  "cadmpeg-codec-usd",
+ "cadmpeg-codec-vda",
+ "cadmpeg-codec-vwx",
+ "cadmpeg-codec-wire",
  "cadmpeg-codec-xt",
+ "cadmpeg-codec-zw3d",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-parasolid",
+ "cadmpeg-tessellate",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde",
@@ -749,7 +1340,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-tessellate"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -774,13 +1365,15 @@ dependencies = [
  "regex-automata",
  "serde_core",
  "syn 3.0.10",
- "windows-sys",
+ "twox-hash",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "cadmpeg-test-support"
-version = "0.7.15"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
@@ -794,9 +1387,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.13.0"
+version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53b4e5299ae8fd0d9e848f3efafd5b4feed729b8c731df9d62375cb1efdc3f4e"
+checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
 dependencies = [
  "find-msvc-tools",
  "shlex",
@@ -804,9 +1397,9 @@ dependencies = [
 
 [[package]]
 name = "cfg-if"
-version = "1.0.4"
+version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
+checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "cfg_aliases"
@@ -861,9 +1454,9 @@ dependencies = [
 
 [[package]]
 name = "clap_lex"
-version = "1.1.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
+checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "colorchoice"
@@ -873,9 +1466,9 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
 name = "const-oid"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
+checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "constant_time_eq"
@@ -894,9 +1487,9 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "cpufeatures"
-version = "0.3.0"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b2a41393f66f16b0823bb79094d54ac5fbd34ab292ddafb9a0456ac9f87d201"
+checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
 dependencies = [
  "libc",
 ]
@@ -998,9 +1591,9 @@ dependencies = [
 
 [[package]]
 name = "equivalent"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
+checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "errno"
@@ -1009,20 +1602,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "fastrand"
-version = "2.4.1"
+version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f1f227452a390804cdb637b74a86990f2a7d7ba4b7d5693aac9b4dd6defd8d6"
+checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.17"
+version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
+checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "flate2"
@@ -1058,9 +1651,9 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "getrandom"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
  "js-sys",
@@ -1113,18 +1706,18 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hybrid-array"
-version = "0.4.13"
+version = "0.4.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "818356c5132c1fede50f837ca96afbe78ff42413047f4abb886217845e1b6c8c"
+checksum = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89"
 dependencies = [
  "typenum",
 ]
 
 [[package]]
 name = "indexmap"
-version = "2.14.0"
+version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d466e9454f08e4a911e14806c24e16fba1b4c121d1ea474396f396069cf949d9"
+checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown",
@@ -1144,19 +1737,20 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "js-sys"
-version = "0.3.107"
+version = "0.3.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+checksum = "33915f1f0a132c7128a9498205a2a52446ad796544e3e3b95dda059c48b7a849"
 dependencies = [
  "cfg-if",
+ "tokio",
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "libc"
-version = "0.2.186"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68ab91017fe16c622486840e4c83c9a37afeff978bd239b5293d61ece587de66"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libm"
@@ -1256,9 +1850,9 @@ dependencies = [
 
 [[package]]
 name = "nix"
-version = "0.31.3"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
  "bitflags",
  "cfg-if",
@@ -1340,8 +1934,14 @@ dependencies = [
  "libc",
  "redox_syscall",
  "smallvec",
- "windows-link",
+ "windows-link 0.2.1",
 ]
+
+[[package]]
+name = "pin-project-lite"
+version = "0.2.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "portable-atomic"
@@ -1399,9 +1999,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "34611df00ec4384840ce3db3961b9140195898b223594a99760834a95c39a2b0"
 dependencies = [
  "unicode-ident",
 ]
@@ -1443,9 +2043,9 @@ dependencies = [
 
 [[package]]
 name = "r-efi"
-version = "6.0.0"
+version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rand"
@@ -1499,22 +2099,22 @@ dependencies = [
 
 [[package]]
 name = "ref-cast"
-version = "1.0.25"
+version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f354300ae66f76f1c85c5f84693f0ce81d747e2c3f21a45fef496d89c960bf7d"
+checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
 dependencies = [
  "ref-cast-impl",
 ]
 
 [[package]]
 name = "ref-cast-impl"
-version = "1.0.25"
+version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7186006dcb21920990093f30e3dea63b7d6e977bf1256be20c3563a5db070da"
+checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1574,7 +2174,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1709,9 +2309,9 @@ dependencies = [
 
 [[package]]
 name = "serde_spanned"
-version = "1.1.2"
+version = "1.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e7523beb55eece201a2356bee0bbca0d1ab466c14c07703b2e0ee6d42cb0c2c"
+checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
 ]
@@ -1755,9 +2355,9 @@ dependencies = [
 
 [[package]]
 name = "simd-adler32"
-version = "0.3.9"
+version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "703d5c7ef118737c72f1af64ad2f6f8c5e1921f818cdcb97b8fe6fc69bf66214"
+checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "simdutf8"
@@ -1767,9 +2367,9 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "smallvec"
-version = "1.15.2"
+version = "1.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90"
+checksum = "ba467056f1b547ed52077911161fc86985becbc60e8e1857c8a144dab0def891"
 
 [[package]]
 name = "strsim"
@@ -1809,7 +2409,7 @@ dependencies = [
  "getrandom",
  "once_cell",
  "rustix",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1820,18 +2420,18 @@ checksum = "8f50febec83f5ee1df3015341d8bd429f2d1cc62bcba7ea2076759d315084683"
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1859,10 +2459,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "toml"
-version = "1.2.0+spec-1.1.0"
+name = "tokio"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5ffcdf8f50436dbbfd675c1fe1b8e0854f42b7defea8584bdebe1aee900e561"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
+dependencies = [
+ "pin-project-lite",
+]
+
+[[package]]
+name = "toml"
+version = "1.2.3+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
  "indexmap",
  "serde_core",
@@ -1875,9 +2484,9 @@ dependencies = [
 
 [[package]]
 name = "toml_datetime"
-version = "1.1.2+spec-1.1.0"
+version = "1.1.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b86d767906c6c42421dcba507eb9d203e779497710a47782a224bb871653053"
+checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
 dependencies = [
  "serde_core",
 ]
@@ -1896,9 +2505,9 @@ dependencies = [
 
 [[package]]
 name = "toml_parser"
-version = "1.1.5+spec-1.1.0"
+version = "1.1.7+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow",
 ]
@@ -1956,9 +2565,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+checksum = "18e5f814917065b8ddd19846d13f505774b4a5467eecb0bbe8d4b09212855868"
 dependencies = [
  "cfg-if",
  "rustversion",
@@ -1968,9 +2577,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+checksum = "d872aa2e0562d356030319721e531a8ed7d9a5993665fdbec34164f39b91b1a8"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -1978,9 +2587,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+checksum = "7ee02243e690d838d8614750216a99a50c90d06273916bfe0fc863c708b95fe1"
 dependencies = [
  "bumpalo",
  "proc-macro2",
@@ -1991,9 +2600,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+checksum = "dade1fafdb9d96e4fe7a4797eab844745770c213fed7782d44f9315167bc87b4"
 dependencies = [
  "unicode-ident",
 ]
@@ -2005,19 +2614,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-sys"
 version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
 name = "winnow"
-version = "1.0.4"
+version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
+checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
 ]
@@ -2050,9 +2674,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.9.0"
+version = "9.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
@@ -2063,18 +2687,18 @@ dependencies = [
  "memchr",
  "nix",
  "typed-path",
- "windows-sys",
+ "windows-sys 0.101.0",
  "zeroize",
 ]
 
 [[package]]
 name = "zlib-rs"
-version = "0.6.8"
+version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112"
+checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 
 [[package]]
 name = "zmij"
-version = "1.0.21"
+version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8848ee67ecc8aedbaf3e4122217aff892639231befc6a1b58d29fff4c2cabaa"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"

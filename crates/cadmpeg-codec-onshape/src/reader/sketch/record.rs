@@ -4,12 +4,10 @@
 //! Regions, the design sketch builder, and sketch-entity selections read this
 //! record.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::FrameValue;
-use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
@@ -18,13 +16,14 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use serde_json::Value;
+
+use crate::reader::topology::EdgeSample;
 
 use super::super::{id, topology, Mapping};
 
-/// The model-space frame of a placed sketch, in millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::reader) struct SketchFrame {
     pub(in crate::reader) origin: [f64; 3],
@@ -51,7 +50,6 @@ impl SketchFrame {
         })
     }
 
-    /// The frame moved by `distance` along its normal.
     pub(in crate::reader) fn offset(mut self, distance: f64) -> Self {
         for (origin, normal) in self.origin.iter_mut().zip(self.normal) {
             *origin += distance * normal;
@@ -59,7 +57,6 @@ impl SketchFrame {
         self
     }
 
-    /// The design's form of the frame.
     pub(in crate::reader) fn value(self) -> Mapping<FrameValue> {
         let origin =
             FinitePoint3::new(self.origin.into()).ok_or("the sketch frame is unresolved")?;
@@ -71,13 +68,35 @@ impl SketchFrame {
         FrameValue::from_axes(origin, axis(self.normal)?, axis(self.u_axis)?)
             .ok_or_else(|| "the sketch frame is degenerate".to_owned())
     }
+
+    pub(in crate::reader) fn plane(self) -> Mapping<PlaneValue> {
+        let frame = self.value()?;
+        Ok(PlaneValue {
+            origin: frame.origin,
+            normal: frame.z_axis,
+            x_axis: frame.x_axis,
+        })
+    }
+
+    /// The model point at `point` of the frame's plane.
+    pub(in crate::reader) fn at(&self, point: Point2) -> [f64; 3] {
+        let v = topology::cross(self.normal, self.u_axis);
+        std::array::from_fn(|i| self.origin[i] + point.u * self.u_axis[i] + point.v * v[i])
+    }
 }
 
+#[cfg(test)]
 fn point_json(point: Point2) -> Value {
     json!({"u": point.u, "v": point.v})
 }
 
-/// The geometry of one solved sketch entity.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::reader) struct ConicFrame {
+    pub(in crate::reader) angle: f64,
+    pub(in crate::reader) clockwise: bool,
+    pub(in crate::reader) swapped: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) enum SolvedGeometry {
     Point {
@@ -136,6 +155,7 @@ impl SolvedGeometry {
         matches!(self, Self::Native { .. })
     }
 
+    #[cfg(test)]
     pub(in crate::reader) fn json(&self) -> Value {
         match self {
             Self::Point { position } => json!({"kind": "point", "position": point_json(*position)}),
@@ -201,7 +221,6 @@ impl SolvedGeometry {
         }
     }
 
-    /// The design's form of the geometry.
     pub(in crate::reader) fn design(&self) -> Mapping<EntityDefinition<Planar>> {
         let point =
             |point: Point2| FinitePoint2::new(point).ok_or("the sketch point is not finite");
@@ -255,10 +274,7 @@ impl SolvedGeometry {
                 point(*anchor)?;
                 return Ok(EntityDefinition::Defined {
                     form: Box::new(EntityForm::Text(Box::new(
-                        cadmpeg_ir::design::ops::sketch::SketchText {
-                            text: content.clone(),
-                            layout: None,
-                        },
+                        cadmpeg_ir::design::ops::sketch::SketchText::new(content.clone()),
                     ))),
                     solved: None,
                 });
@@ -275,7 +291,6 @@ impl SolvedGeometry {
         }))
     }
 
-    /// Whether the reader states the geometry.
     pub(in crate::reader) fn admit(&self) -> Mapping<()> {
         self.design().map(|_| ())
     }
@@ -295,62 +310,35 @@ impl SolvedGeometry {
         }
     }
 
-    pub(in crate::reader) fn arc_end(&self, start: bool) -> Mapping<Point2> {
-        let Self::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } = self
-        else {
-            return Err("the sketch point's position is missing".into());
+    pub(in crate::reader) fn ends(&self) -> Mapping<Option<[Point2; 2]>> {
+        let EntityDefinition::Free(curve) = self.design()? else {
+            return Ok(None);
         };
-        let angle = if start { *start_angle } else { *end_angle };
-        Ok(Point2 {
-            u: center.u + radius * angle.cos(),
-            v: center.v + radius * angle.sin(),
-        })
+        let ends = curve
+            .ends()
+            .or_else(|| Some([curve.conic_point(0.0).filter(|_| curve.closes())?; 2]));
+        Ok(ends.map(|ends| ends.map(FinitePoint2::get)))
     }
 }
 
-/// One entity of a solved sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) struct SolvedEntity {
     pub(in crate::reader) id: SketchEntityId,
     pub(in crate::reader) construction: bool,
     pub(in crate::reader) endpoint_refs: Vec<String>,
+    pub(in crate::reader) conic: Option<ConicFrame>,
     pub(in crate::reader) geometry: SolvedGeometry,
 }
 
 impl SolvedEntity {
-    pub(in crate::reader) fn wire(&self, sketch: &SketchId) -> Value {
-        json!({
-            "id": self.id.as_str(),
-            "sketch": sketch.as_str(),
-            "endpoint_refs": self.endpoint_refs,
-            "construction": self.construction,
-            "geometry": self.geometry.json(),
-        })
-    }
-
-    /// The entity as the design states it in `sketch`.
     pub(in crate::reader) fn planar(&self, sketch: &SketchId) -> Mapping<SketchEntity<Planar>> {
         Ok(SketchEntity {
-            id: self.id.clone(),
-            sketch: sketch.clone(),
-            definition: self.geometry.design()?,
-            roles: Vec::new(),
             construction: Some(self.construction),
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
+            ..SketchEntity::new(self.id.clone(), sketch.clone(), self.geometry.design()?)
         })
     }
 }
 
-/// A point on a solved entity: the entity itself, or an end or centre.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) struct Locus {
     pub(in crate::reader) kind: LocusKind,
@@ -365,29 +353,27 @@ pub(in crate::reader) enum LocusKind {
     Center,
 }
 
-/// The second point of a Horizontal or Vertical relation between two points.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) enum Aligned {
-    /// A point of the sketch.
     Locus(Locus),
-    /// The model origin.
     Origin,
 }
 
-/// What one relation of a solved sketch states.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::reader) struct ModelVertex {
+    pub(in crate::reader) id: String,
+    pub(in crate::reader) at: [f64; 3],
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) enum Relation {
     Fixed {
         of: SketchEntityId,
     },
-    /// `of` is a line when `with` is absent; otherwise `of` and `with` are
-    /// two points that share the sketch's v coordinate.
     Horizontal {
         of: Locus,
         with: Option<Aligned>,
     },
-    /// `of` is a line when `with` is absent; otherwise `of` and `with` are
-    /// two points that share the sketch's u coordinate.
     Vertical {
         of: Locus,
         with: Option<Aligned>,
@@ -416,7 +402,6 @@ pub(in crate::reader) enum Relation {
         first: Locus,
         second: Locus,
     },
-    /// The point lies on the model origin, at `origin` in the sketch.
     OnOrigin {
         point: Locus,
         origin: [f64; 2],
@@ -424,6 +409,24 @@ pub(in crate::reader) enum Relation {
     Midpoint {
         point: Locus,
         carrier: SketchEntityId,
+    },
+    OnModelVertex {
+        point: Locus,
+        vertex: ModelVertex,
+        maker: Option<FeatureId>,
+    },
+    AtModelMidpoint {
+        point: Locus,
+        edge: EdgeSample,
+        maker: Option<FeatureId>,
+    },
+    CenteredOnOrigin {
+        line: SketchEntityId,
+    },
+    Symmetric {
+        first: Locus,
+        second: Locus,
+        axis: SketchEntityId,
     },
     Length {
         of: SketchEntityId,
@@ -449,45 +452,33 @@ pub(in crate::reader) enum Relation {
         of: SketchEntityId,
         value: ParameterId,
     },
-    /// A stored constraint the reader does not read.
     Native,
 }
 
-/// One stored parameter of a constraint.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) enum Operand {
-    /// A place on the sketch, with the row that names it where one does.
     Locus { locus: Locus, row: Option<Value> },
-    /// The dimension the parameter is.
     Dimension { value: ParameterId, angular: bool },
-    /// A row that states neither.
     Row(Value),
 }
 
-/// One relation of a solved sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) struct SolvedRelation {
     pub(in crate::reader) id: SketchConstraintId,
-    /// The `constraintType` of the row that states the relation.
     pub(in crate::reader) constraint_type: String,
     pub(in crate::reader) relation: Relation,
-    /// The stored parameters, in stored order.
     pub(in crate::reader) operands: Vec<Operand>,
 }
 
-/// One solved sketch parsed from a `newSketch` feature record.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) struct SolvedSketch {
     pub(in crate::reader) id: SketchId,
     pub(in crate::reader) owner: String,
     pub(in crate::reader) name: Option<String>,
     pub(in crate::reader) frame: SketchFrame,
-    /// The entities the record stores.
     pub(in crate::reader) entities: Vec<SolvedEntity>,
-    /// The construction lines that carry its midpoints.
     pub(in crate::reader) carriers: Vec<SolvedEntity>,
     pub(in crate::reader) relations: Vec<SolvedRelation>,
-    /// Whether `relations` lacks a stored constraint.
     pub(in crate::reader) unread: bool,
 }
 
@@ -496,7 +487,6 @@ impl SolvedSketch {
         self.all_entities().find(|entity| entity.id.as_str() == id)
     }
 
-    /// The stored entities, then the midpoint carriers.
     pub(in crate::reader) fn all_entities(&self) -> impl Iterator<Item = &SolvedEntity> {
         self.entities.iter().chain(&self.carriers)
     }
@@ -508,12 +498,7 @@ impl SolvedSketch {
     }
 }
 
-/// The spline of `degree` over `knots` with the poles `points`.
-pub(in crate::reader) fn spline(
-    degree: &Value,
-    knots: &[Value],
-    points: &[Point2],
-) -> Mapping<PcurveNurbs> {
+fn spline(degree: &Value, knots: &[Value], points: &[Point2]) -> Mapping<PcurveNurbs> {
     let degree = degree
         .as_u64()
         .and_then(|degree| u32::try_from(degree).ok())

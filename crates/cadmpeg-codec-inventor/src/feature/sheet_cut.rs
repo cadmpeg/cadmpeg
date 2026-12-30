@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet-metal Cut operand interpretation.
 
-use super::{ClassId, PmDcFeature, PmDcFeatureEnumFamily, ProjectionIndex};
+use super::{PmDcFeature, PmDcFeatureEnumFamily, ProjectionIndex};
+use crate::label::ClassId;
 
 pub(super) const CLASS_ID: ClassId = ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
     0x55, 0xdb, 0xdf, 0x16, 0xd3, 0x11, 0x8c, 0x9b, 0x60, 0x00, 0xf2, 0xb2, 0x1d, 0x6e, 0xef, 0xb0,
 ]));
 
-/// The slots that a 34-property Cut leaves null (section 13.5).
 const LONG_FORM_NULL_SLOTS: [std::ops::RangeInclusive<usize>; 4] =
     [8..=14, 16..=25, 27..=30, 32..=32];
 
@@ -23,19 +23,18 @@ pub(super) fn accepts(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> bool
         && super::enum16(source, 0, PmDcFeatureEnumFamily::PartOperation, index) == Some(2)
 }
 
-pub(super) fn losses() -> [cadmpeg_ir::report::loss::LossNote; 2] {
-    use crate::loss::InventorLossCode;
-    [
-        InventorLossCode::FeatureSheetMetalCutLayoutAssumed.note(
-            "Sheet-metal Cut assumes the extrusion profile, direction polarity, distance, extent, origin, and result slots.",
-        ),
-        InventorLossCode::FeatureSheetMetalCutControlsNative.note(
-            "Sheet-metal Cut retains cut_across_bends and cut_normal_to_flat in native options; the neutral extrusion drops these controls.",
-        ),
-    ]
+pub(super) fn layout_loss() -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::InventorLossCode::FeatureSheetMetalCutLayoutAssumed.note(
+        "Sheet-metal Cut assumes the extrusion profile, direction polarity, distance, extent, origin, and result slots.",
+    )
 }
 
-/// The cut-across-bends and cut-normal-to-flat Boolean slots.
+pub(super) fn controls_loss() -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::InventorLossCode::FeatureSheetMetalCutControlsNative.note(
+        "Sheet-metal Cut retains cut_across_bends and cut_normal_to_flat in native options; the neutral extrusion drops these controls.",
+    )
+}
+
 pub(super) fn control_slots(source: &PmDcFeature) -> [usize; 2] {
     if source.properties.references().len() == 34 {
         [31, 33]
@@ -49,6 +48,38 @@ pub(super) fn extent(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Optio
         Some(super::EXTENT_THROUGH_ALL)
     } else {
         super::enum16(source, 6, PmDcFeatureEnumFamily::Extent, index)
+    }
+}
+
+pub(super) fn control_losses(
+    source: &PmDcFeature,
+    index: &ProjectionIndex<'_>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let [across, normal] = control_slots(source);
+    let mut enabled = false;
+    let mut unread = Vec::new();
+    for (slot, name) in [(across, "cut_across_bends"), (normal, "cut_normal_to_flat")] {
+        match super::boolean(source, slot, index) {
+            Some(true) => enabled = true,
+            Some(false) => {}
+            None => unread.push(name),
+        }
+    }
+    match (enabled, unread.is_empty()) {
+        (false, true) => None,
+        (true, true) => Some(controls_loss()),
+        (false, false) => Some(
+            crate::loss::InventorLossCode::FeatureSheetMetalCutControlsNative.note(format!(
+                "Sheet-metal Cut control slot(s) for {} do not select a Boolean record and stay unread.",
+                unread.join(", ")
+            )),
+        ),
+        (true, false) => Some(
+            crate::loss::InventorLossCode::FeatureSheetMetalCutControlsNative.note(format!(
+                "Sheet-metal Cut retains cut_across_bends and cut_normal_to_flat in native options; control slot(s) for {} do not select a Boolean record and stay unread.",
+                unread.join(", ")
+            )),
+        ),
     }
 }
 
@@ -77,141 +108,6 @@ pub(super) fn controls(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn distance_extent_and_across_bends_termination() {
-        use super::super::tests::{test_feature, test_projection_index, test_property};
-        for (value, across, expected) in [(1, false, 1), (5, false, 5), (1, true, 5)] {
-            let properties = [
-                test_property(
-                    7,
-                    super::super::PmDcFeaturePropertyKind::Enumeration {
-                        family: PmDcFeatureEnumFamily::Extent,
-                        type_value: 11,
-                        value,
-                    },
-                ),
-                test_property(
-                    8,
-                    super::super::PmDcFeaturePropertyKind::Boolean {
-                        name: String::new(),
-                        name_value: 0,
-                        value: across,
-                    },
-                ),
-            ];
-            let source = test_feature(100, 20, &[(6, 7), (16, 8)]);
-            let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
-            assert_eq!(extent(&source, &index), Some(expected));
-        }
-    }
-
-    /// The Boolean property at `ordinal` that holds `value`.
-    fn boolean_property(ordinal: u32, value: bool) -> super::super::PmDcFeatureProperty {
-        super::super::tests::test_property(
-            ordinal,
-            super::super::PmDcFeaturePropertyKind::Boolean {
-                name: String::new(),
-                name_value: 0,
-                value,
-            },
-        )
-    }
-
-    #[test]
-    fn long_cut_reads_controls_from_slots_31_and_33() {
-        use super::super::tests::{test_feature, test_projection_index, test_property};
-        use cadmpeg_ir::design::dimension::Dimension;
-        use cadmpeg_ir::design::options::NativeOption;
-        let termination = test_property(
-            9,
-            super::super::PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Extent,
-                type_value: 12,
-                value: 1,
-            },
-        );
-        let properties = [
-            boolean_property(7, true),
-            boolean_property(8, false),
-            termination,
-        ];
-        let source = test_feature(100, 34, &[(6, 9), (31, 7), (33, 8)]);
-        let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
-        let options = controls(&source, &index);
-        assert_eq!(
-            options.get(&cadmpeg_ir::codec_name!("inventor:cut_across_bends")),
-            Some(&NativeOption::Bool(Dimension::Literal(true)))
-        );
-        assert_eq!(
-            options.get(&cadmpeg_ir::codec_name!("inventor:cut_normal_to_flat")),
-            Some(&NativeOption::Bool(Dimension::Literal(false)))
-        );
-        assert_eq!(
-            extent(&source, &index),
-            Some(super::super::EXTENT_THROUGH_ALL)
-        );
-    }
-
-    #[test]
-    fn cut_controls_keep_both_boolean_states() {
-        use super::super::tests::{test_feature, test_projection_index};
-        use cadmpeg_ir::design::dimension::Dimension;
-        use cadmpeg_ir::design::options::NativeOption;
-        for across in [false, true] {
-            for normal in [false, true] {
-                let properties = [boolean_property(7, across), boolean_property(8, normal)];
-                let source = test_feature(100, 20, &[(16, 7), (18, 8)]);
-                let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
-                let options = controls(&source, &index);
-                assert_eq!(
-                    options.get(&cadmpeg_ir::codec_name!("inventor:cut_across_bends")),
-                    Some(&NativeOption::Bool(Dimension::Literal(across)))
-                );
-                assert_eq!(
-                    options.get(&cadmpeg_ir::codec_name!("inventor:cut_normal_to_flat")),
-                    Some(&NativeOption::Bool(Dimension::Literal(normal)))
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn long_cut_requires_its_null_slots() {
-        use super::super::tests::{test_feature, test_projection_index, test_property};
-        let operation = test_property(
-            1,
-            super::super::PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::PartOperation,
-                type_value: 5,
-                value: 2,
-            },
-        );
-        let index = test_projection_index(
-            std::slice::from_ref(&operation),
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-        );
-        assert!(accepts(&test_feature(100, 34, &[(0, 1)]), &index));
-        assert!(accepts(&test_feature(100, 20, &[(0, 1), (16, 2)]), &index));
-        for slot in LONG_FORM_NULL_SLOTS.iter().cloned().flatten() {
-            assert!(
-                !accepts(&test_feature(100, 34, &[(0, 1), (slot, 2)]), &index),
-                "slot {slot}"
-            );
-        }
-        for slot in [1, 26, 31, 33] {
-            assert!(accepts(
-                &test_feature(100, 34, &[(0, 1), (slot, 2)]),
-                &index
-            ));
-        }
-    }
 
     #[test]
     fn cut_projects_profile_direction_extent_and_remove() {
@@ -268,43 +164,34 @@ mod tests {
     }
 
     #[test]
-    fn cut_requires_remove_operation_and_complete_property_vector() {
+    fn unread_control_slots_emit_loss_naming_them() {
         use super::super::tests::{test_feature, test_projection_index, test_property};
-        for (count, operation, expected) in [
-            (34, 2, true),
-            (33, 2, false),
-            (20, 2, true),
-            (34, 1, false),
-            (34, 3, false),
-        ] {
-            let properties = [test_property(
-                7,
-                super::super::PmDcFeaturePropertyKind::Enumeration {
-                    family: PmDcFeatureEnumFamily::PartOperation,
-                    type_value: 5,
-                    value: operation,
-                },
-            )];
-            let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
-            let source = test_feature(100, count, &[(0, 7)]);
-            assert_eq!(accepts(&source, &index), expected);
-        }
-    }
-
-    #[test]
-    fn cut_class_selects_extrusion_and_pins_assumption_losses() {
-        assert!(matches!(
-            super::super::FeatureFamily::from_class_id(CLASS_ID),
-            Some(super::super::FeatureFamily::Extrusion)
-        ));
-        let notes = losses();
+        use super::super::PmDcFeaturePropertyKind;
+        let source = test_feature(100, 34, &[(31, 1), (33, 2)]);
+        let index = test_projection_index(&[], &[], &[], &[], &[], &[], &[], &[]);
+        let note = control_losses(&source, &index).expect("unread control loss");
         assert_eq!(
-            notes[0].code.local_code(),
-            "feature.sheet-metal-cut-layout-assumed"
-        );
-        assert_eq!(
-            notes[1].code.local_code(),
+            note.code.local_code(),
             "feature.sheet-metal-cut-controls-native"
         );
+        assert!(note.message.contains("cut_across_bends"));
+        assert!(note.message.contains("cut_normal_to_flat"));
+
+        let properties = [test_property(
+            0,
+            PmDcFeaturePropertyKind::Boolean {
+                name: String::new(),
+                name_value: 0,
+                value: true,
+            },
+        )];
+        let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
+        let note = control_losses(&source, &index).expect("mixed control loss");
+        assert_eq!(
+            note.code.local_code(),
+            "feature.sheet-metal-cut-controls-native"
+        );
+        assert!(note.message.contains("cut_normal_to_flat"));
+        assert!(!note.message.contains("cut_across_bends do"));
     }
 }

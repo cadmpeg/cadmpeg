@@ -12,7 +12,6 @@ use cadmpeg_ir::geometry::analytic::{
 use cadmpeg_ir::geometry::pcurve::{
     CirclePcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -21,21 +20,19 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::UsdCodec;
 
-/// Relative agreement between measured and exact area or volume.
 const MEASURE_RATIO: f64 = 1e-6;
-/// Tolerance for exact `2π` knot span and matching seam control points.
 const SEAM_TOL: f64 = 1e-12;
-/// Tolerance for trim control points inside the written surface domain.
 const TRIM_SLACK: f64 = 1e-10;
 
 fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &str) -> T {
@@ -61,13 +58,8 @@ impl IrBuilder {
             vec![id(ShellId::mint, "shell")],
         ));
         ir.geometry.bodies.push(Body {
-            id: id(BodyId::mint, "body"),
-            kind,
-            transform: None,
             name: Some(name.to_owned()),
-            color: None,
-            visible: None,
-            unstated: None,
+            ..Body::new(id(BodyId::mint, "body"), kind)
         });
         Self { ir }
     }
@@ -78,19 +70,17 @@ impl IrBuilder {
             FinitePoint3::new(p).unwrap(),
             None,
         ));
-        self.ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, key),
-            point: id(PointId::mint, key),
-            tolerance: None,
-        });
+        self.ir
+            .geometry
+            .vertices
+            .push(Vertex::new(id(VertexId::mint, key), id(PointId::mint, key)));
     }
 
     fn surface(&mut self, key: &str, geometry: SolvedSurfaceGeometry) {
-        self.ir.geometry.surfaces.push(Surface {
-            id: id(SurfaceId::mint, key),
-            source_object: None,
-            geometry: SurfaceGeometry::Solved(geometry),
-        });
+        self.ir.geometry.surfaces.push(Surface::new(
+            id(SurfaceId::mint, key),
+            SurfaceGeometry::Solved(geometry),
+        ));
     }
 
     fn edge(
@@ -101,20 +91,19 @@ impl IrBuilder {
         start: &str,
         end: &str,
     ) {
-        self.ir.geometry.curves.push(Curve {
-            id: id(CurveId::mint, key),
-            source_object: None,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(curve),
-        });
+        self.ir.geometry.curves.push(Curve::new(
+            id(CurveId::mint, key),
+            CurveGeometry::Solved(curve),
+        ));
         self.ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, key),
-            carrier: EdgeCarrier::new(Some(id(CurveId::mint, key)), Some(range)).unwrap(),
             ends: Some(EdgeEnds::new(
                 id(VertexId::mint, start),
                 id(VertexId::mint, end),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id(EdgeId::mint, key),
+                EdgeCarrier::new(Some(id(CurveId::mint, key)), Some(range)).unwrap(),
+            )
         });
     }
 
@@ -153,17 +142,17 @@ impl IrBuilder {
         let mut ring = Vec::new();
         for &(ckey, edge, csense, pkey, prange, next) in coedges {
             self.ir.geometry.coedges.push(Coedge {
-                id: id(CoedgeId::mint, ckey),
-                owner_loop: id(LoopId::mint, &loop_key),
-                edge: id(EdgeId::mint, edge),
-                radial_next: id(CoedgeId::mint, next),
-                sense: csense,
                 pcurves: vec![PcurveUse {
-                    pcurve: id(PcurveId::mint, pkey),
-                    isoparametric: None,
                     parameter_range: Some(DirectedParameterRange::new(prange).unwrap()),
+                    ..PcurveUse::new(id(PcurveId::mint, pkey))
                 }],
-                use_curve: None,
+                ..Coedge::new(
+                    id(CoedgeId::mint, ckey),
+                    id(LoopId::mint, &loop_key),
+                    id(EdgeId::mint, edge),
+                    id(CoedgeId::mint, next),
+                    csense,
+                )
             });
             ring.push(id(CoedgeId::mint, ckey));
         }
@@ -172,16 +161,13 @@ impl IrBuilder {
             face: id(FaceId::mint, key),
             boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
         });
-        self.ir.geometry.faces.push(Face {
-            id: id(FaceId::mint, key),
-            shell: id(ShellId::mint, "shell"),
-            surface: id(SurfaceId::mint, surface),
+        self.ir.geometry.faces.push(Face::new(
+            id(FaceId::mint, key),
+            id(ShellId::mint, "shell"),
+            id(SurfaceId::mint, surface),
             sense,
-            loops: FaceLoops::classified(id(LoopId::mint, &loop_key), Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            FaceLoops::classified(id(LoopId::mint, &loop_key), Vec::new()),
+        ));
     }
 
     fn finish(mut self) -> CadIr {
@@ -190,6 +176,8 @@ impl IrBuilder {
     }
 }
 
+/// The NURBS form of `ir` as read back, after a check that the exact form is
+/// valid and has the same measures.
 fn round_trip_and_check(ir: &CadIr) -> CadIr {
     let plan = UsdCodec
         .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
@@ -214,9 +202,19 @@ fn round_trip_and_check(ir: &CadIr) -> CadIr {
         .unwrap()
         .ir()
         .clone();
-    let check = cadmpeg_ir::validate::validate_neutral(&read).expect("validate read-back");
-    assert!(check.is_ok(), "findings: {:#?}", check.findings);
-    read
+    let nurbs = crate::test_support::nurbs_round_trip(ir);
+    for form in [&read, &nurbs] {
+        let check = cadmpeg_check::validate::validate_neutral(form).expect("validate read-back");
+        assert!(check.is_ok(), "findings: {:#?}", check.findings);
+    }
+    let (exact, volume) = measure_area_volume(&read);
+    let (area, nurbs_volume) = measure_area_volume(&nurbs);
+    assert_close(exact, area, "area of the exact form");
+    assert_eq!(volume.is_some(), nurbs_volume.is_some());
+    if let Some((volume, nurbs_volume)) = volume.zip(nurbs_volume) {
+        assert_close(volume, nurbs_volume, "volume of the exact form");
+    }
+    nurbs
 }
 
 fn measure_area_volume(ir: &CadIr) -> (f64, Option<f64>) {
@@ -364,9 +362,6 @@ fn assert_periodic_nurbs_axis(read: &CadIr, face_index: usize, axis: usize, poin
     }
 }
 
-/// A solid of revolution from `z = 0` to `z = h` whose side face on `side`,
-/// of radius `r0` at the bottom and `r1` at the top, uses one seam edge
-/// twice, between two planar discs.
 fn seamed_solid(label: &str, side: SolvedSurfaceGeometry, [r0, r1]: [f64; 2], h: f64) -> CadIr {
     let slant = Vector3::new(r1 - r0, 0.0, h);
     let mut b = IrBuilder::new(BodyKind::Solid, label);
@@ -407,7 +402,7 @@ fn seamed_solid(label: &str, side: SolvedSurfaceGeometry, [r0, r1]: [f64; 2], h:
         "seam",
         SolvedCurveGeometry::Line(LineCurve::new(
             FinitePoint3::new(Point3::new(r0, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::UnitVector3::normalized(slant).unwrap(),
+            cadmpeg_ir::scalar::UnitVector3::normalized(slant).unwrap(),
         )),
         [0.0, slant.norm()],
         "bot",
@@ -466,8 +461,6 @@ fn seamed_solid(label: &str, side: SolvedSurfaceGeometry, [r0, r1]: [f64; 2], h:
     b.finish()
 }
 
-/// `ir` read back, its `u` seam closed over one turn, with its area and
-/// volume.
 #[track_caller]
 fn measure_full_turn(ir: &CadIr) -> (f64, f64) {
     let read = round_trip_and_check(ir);
@@ -497,8 +490,44 @@ fn full_turn_cylinder_solid_with_seam_round_trips_and_measures() {
     assert_close(volume, PI * r * r * h, "cylinder volume");
 }
 
-/// A solid cone frustum with a seam edge round-trips with an exact `2π` `u`
-/// span, closed seam control points, and exact area and volume on read-back.
+/// A range of 20,000 turns needs more arc spans than one arc can have. The
+/// body keeps its exact B-rep then, without trim curves, and the report names it.
+#[test]
+fn a_body_whose_pcurve_turns_too_often_keeps_its_faces() {
+    let radius = 5.0;
+    let side = CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radius,
+    );
+    let side = SolvedSurfaceGeometry::Cylinder(side.unwrap());
+    let mut ir = seamed_solid("Cylinder", side, [radius; 2], 12.0);
+    let is_circle = |pcurve: &&Pcurve| matches!(pcurve.geometry, PcurveGeometry::Circle(_));
+    let circle = ir.geometry.pcurves.iter().find(is_circle).unwrap();
+    let circle = circle.id.clone();
+    let uses = ir.geometry.coedges.iter_mut();
+    let turning = uses.flat_map(|coedge| &mut coedge.pcurves);
+    for turning in turning.filter(|turning| turning.pcurve == circle) {
+        turning.parameter_range = Some(DirectedParameterRange::new([0.0, 20_000.0 * TAU]).unwrap());
+    }
+    let (text, report) = crate::test_support::encode(&ir);
+    let named = |code: &str| {
+        let losses = report.losses.iter();
+        losses
+            .filter(|loss| loss.code.to_string().ends_with(code))
+            .count()
+    };
+    for (code, count) in [
+        ("export.brep-untrimmed", 1),
+        ("export.brep-not-written", 0),
+        ("export.face-not-written", 0),
+    ] {
+        assert_eq!(named(code), count, "{code}: {:?}", report.losses);
+    }
+    assert!(text.contains("def PrelimBrep"), "{text}");
+}
+
 #[test]
 fn full_turn_cone_frustum_solid_with_seam_round_trips_and_measures() {
     let (r0, r1, h): (f64, f64, f64) = (2.0, 6.0, 8.0);
@@ -522,9 +551,6 @@ fn full_turn_cone_frustum_solid_with_seam_round_trips_and_measures() {
     assert_close(volume, want_vol, "cone volume");
 }
 
-/// A full solid torus with `u` and `v` seam edges and a torus elbow sheet with
-/// partial `u` and full `v` round-trip cleanly and measure exact area and
-/// volume.
 #[test]
 fn full_torus_and_elbow_with_seams_round_trip_and_measure() {
     let (major, minor) = (10.0, 2.0);
@@ -614,7 +640,6 @@ fn full_torus_and_elbow_with_seams_round_trip_and_measure() {
         "torus volume",
     );
 
-    // Torus elbow: u in [0, π/2] (partial), v in [0, 2π] (full turn with seam).
     let mut elbow = IrBuilder::new(BodyKind::Sheet, "Elbow");
     elbow.vertex("a", Point3::new(major + minor, 0.0, 0.0));
     elbow.vertex("b", Point3::new(0.0, major + minor, 0.0));
@@ -723,8 +748,6 @@ fn full_torus_and_elbow_with_seams_round_trip_and_measure() {
     assert_close(elbow_area, PI * PI * major * minor, "elbow area");
 }
 
-/// A partial-turn cylinder patch keeps `BOX_MARGIN` on `u` and measures exact
-/// area on read-back.
 #[test]
 fn partial_turn_cylinder_keeps_margin_and_measures() {
     let (r, h) = (3.0, 5.0);
@@ -764,7 +787,7 @@ fn partial_turn_cylinder_keeps_margin_and_measures() {
         "right",
         SolvedCurveGeometry::Line(LineCurve::new(
             FinitePoint3::new(Point3::new(-r, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         )),
         [0.0, h],
         "p1",
@@ -789,7 +812,7 @@ fn partial_turn_cylinder_keeps_margin_and_measures() {
         "left",
         SolvedCurveGeometry::Line(LineCurve::new(
             FinitePoint3::new(Point3::new(r, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         )),
         [0.0, h],
         "p0",

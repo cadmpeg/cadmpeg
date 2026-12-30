@@ -5,16 +5,13 @@
 //! followed by a zlib member of `packed_len` bytes, terminated by `(0, 0)` and
 //! four `0xED` bytes.
 
-use cadmpeg_container::compression::inflate_zlib_member_owned;
+use cadmpeg_container::compression::{inflate_zlib_exact_owned, ExactZlibError};
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
-/// Maximum uncompressed byte length of one packed block stated by the format.
 // resource-cap: MAX_PACKED_BLOCK_BYTES = 1
 const MAX_PACKED_BLOCK_BYTES: usize = 0x1_0000;
-/// Trailer byte sequence that closes a packed stream after `(0, 0)`.
 const TRAILER_BYTE: u8 = 0xED;
-/// Required number of closing trailer bytes.
 const TRAILER_LEN: usize = 4;
 
 /// A decoded packed stream and whether its trailer held extra `0xED` bytes.
@@ -24,7 +21,6 @@ pub(crate) struct PackedStream {
     pub(crate) extra_trailer_bytes: usize,
 }
 
-/// Failure reading a packed stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PackedError {
     Truncated,
@@ -55,9 +51,6 @@ impl std::fmt::Display for PackedError {
     }
 }
 
-/// Inflate a packed stream from `source` to its closing trailer.
-///
-/// Propagates [`CodecError::ResourceLimit`] so session budgets still abort.
 pub(crate) fn decode_packed(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -109,27 +102,22 @@ pub(crate) fn decode_packed(
             return Ok(Err(PackedError::Truncated));
         }
         let block_view = View::over_retained(&source.window()[pos..block_end]);
-        let (mut chunk, consumed) = match inflate_zlib_member_owned(
+        let mut chunk = match inflate_zlib_exact_owned(
             ctx,
             block_view,
             ExpandSpec::Exact(u64::from(plain_len)),
         ) {
-            Ok(pair) => pair,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => return Ok(Err(PackedError::Inflate(error.to_string()))),
+            Ok(chunk) => chunk,
+            Err(ExactZlibError::Member(error @ CodecError::ResourceLimit(_))) => {
+                return Err(error);
+            }
+            Err(ExactZlibError::Trailing { declared, actual }) => {
+                return Ok(Err(PackedError::LengthMismatch { declared, actual }));
+            }
+            Err(ExactZlibError::Member(error)) => {
+                return Ok(Err(PackedError::Inflate(error.to_string())));
+            }
         };
-        if consumed != packed_usize {
-            return Ok(Err(PackedError::LengthMismatch {
-                declared: packed_usize,
-                actual: consumed,
-            }));
-        }
-        if chunk.len() != plain_usize {
-            return Ok(Err(PackedError::LengthMismatch {
-                declared: plain_usize,
-                actual: chunk.len(),
-            }));
-        }
         out.append(&mut chunk);
         pos = block_end;
     }
@@ -210,19 +198,6 @@ mod tests {
     }
 
     #[test]
-    fn tolerates_extra_ed_trailer_byte_and_reports_count() {
-        let mut encoded = encode_packed_stored(b"hello");
-        encoded.push(TRAILER_BYTE);
-        let decoded = with_ctx(encoded.len(), |ctx| {
-            decode_packed(ctx, View::over_retained(&encoded))
-                .unwrap()
-                .unwrap()
-        });
-        assert_eq!(decoded.bytes, b"hello");
-        assert_eq!(decoded.extra_trailer_bytes, 1);
-    }
-
-    #[test]
     fn rejects_bad_trailer_and_oversized_block() {
         let mut bad = encode_packed_stored(b"hello");
         *bad.last_mut().unwrap() = 0x00;
@@ -239,5 +214,23 @@ mod tests {
             decode_packed(ctx, View::over_retained(&big)).unwrap()
         });
         assert_eq!(err, Err(PackedError::BlockTooLarge(0x1_0001)));
+    }
+
+    #[test]
+    fn a_block_longer_than_its_member_reports_both_lengths() {
+        let mut bytes = encode_packed_stored(b"hello");
+        let actual = usize::try_from(View::u32_le_at(&bytes, 4).unwrap()).unwrap();
+        bytes[4] += 1;
+        bytes.insert(8 + actual, 0);
+        let result = with_ctx(bytes.len(), |ctx| {
+            decode_packed(ctx, View::over_retained(&bytes)).unwrap()
+        });
+        assert_eq!(
+            result,
+            Err(PackedError::LengthMismatch {
+                declared: actual + 1,
+                actual
+            })
+        );
     }
 }

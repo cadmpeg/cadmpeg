@@ -4,24 +4,16 @@
 
 use cadmpeg_core::decode::View;
 
-use super::{pattern_profile, sweep_list, LOFT_GUIDE_COUNT_BASE, LOFT_SECTION_STRIDE};
+use super::{pattern_profile, strided_ids, sweep_list, LOFT_GUIDE_COUNT_BASE, LOFT_SECTION_STRIDE};
 use super::{LOFT_GUIDE_FIRST, PROFILE_AFTER_NAME};
 use crate::layout::{operand_end, operand_slot, sweep_list_header};
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The guide profiles a lofted feature stores.
 pub(crate) struct LoftGuides {
-    /// The guide profile identifiers in stored order. An error stands for a
-    /// guide list that does not read.
     pub(crate) words: Vec<Result<u32, ()>>,
-    /// Whether the guide meaning of the list rests on the class of its
-    /// entries.
     pub(crate) assumed: bool,
 }
 
-/// The guide profile identifiers of a lofted feature with `sections`
-/// sections whose function name ends at `end`. A block that is too short to
-/// hold the guide count stores no guide.
 pub(crate) fn loft_guides(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -60,7 +52,6 @@ pub(crate) fn loft_guides(
     }
 }
 
-/// Whether the entry count `count` at `count_at` is part of a list header.
 fn has_list_header(bytes: &[u8], count_at: usize, count: u32) -> bool {
     let Some(header) = count_at.checked_sub(sweep_list_header::COUNT) else {
         return false;
@@ -72,8 +63,6 @@ fn has_list_header(bytes: &[u8], count_at: usize, count: u32) -> bool {
         && (count == 0 || closing == Some(sweep_list_header::CLOSING_VALUE))
 }
 
-/// The `count` guides of the list whose entry count is at `count_at`, up to
-/// the first entry that names no profile.
 fn listed_guides(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -81,25 +70,17 @@ fn listed_guides(
     count_at: usize,
     count: u32,
 ) -> Vec<Result<u32, ()>> {
-    let mut words = Vec::new();
-    let mut at = count_at.checked_add(LOFT_GUIDE_FIRST);
-    for _ in 0..count {
-        let word = at
-            .and_then(|at| View::u32_le_at(object.bytes, at))
-            .filter(|id| pattern_profile::names_profile(cluster, types, *id))
-            .ok_or(());
-        words.push(word);
-        if word.is_err() {
-            break;
-        }
-        at = at.and_then(|at| at.checked_add(LOFT_SECTION_STRIDE));
+    let first = count_at.checked_add(LOFT_GUIDE_FIRST);
+    let (ids, stopped_early) = strided_ids(object, first, Some(count), |id| {
+        pattern_profile::names_profile(cluster, types, id)
+    });
+    let mut words: Vec<Result<u32, ()>> = ids.into_iter().map(Ok).collect();
+    if stopped_early {
+        words.push(Err(()));
     }
     words
 }
 
-/// The profiles named by the operand lists from `start` to the end of the
-/// operand region. `None` where the slots and lists do not reach the end
-/// marker, and where a list mixes profiles with other objects.
 fn operand_guides(
     cluster: &Cluster<'_>,
     types: &TypeTable,

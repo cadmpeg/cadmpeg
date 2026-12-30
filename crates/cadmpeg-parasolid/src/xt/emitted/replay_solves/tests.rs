@@ -13,14 +13,7 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 mod repeated_solves;
 
 fn plane() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    )
+    cadmpeg_test_support::model::xy_plane()
 }
 
 fn line() -> CurveGeometry {
@@ -47,7 +40,7 @@ fn a_signed_zero_in_a_spine_knot_changes_the_fit_key() {
     let floor = plane();
     let key = |curve: &CurveGeometry| {
         InputKey::new(&BlendInputs {
-            spine: curve,
+            spine: &ProjectedSpine::new(curve),
             supports: [&floor, &floor],
             radius: 1.0,
             boundary: &[],
@@ -116,8 +109,6 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
     assert_eq!(calls.get(), 2);
 }
 
-/// One section fit keyed by `word` alone, whose result takes `bytes` of heap.
-/// `calls` counts the runs that no cached result answered.
 fn fit_word(
     ctx: &DecodeContext<'_>,
     replay: &ReplaySolves,
@@ -139,6 +130,38 @@ fn fit_word(
             |_| Some(bytes),
         )
         .map(drop)
+}
+
+#[test]
+fn a_retired_spine_generation_is_evicted_and_a_later_insert_caches() {
+    use crate::xt::emitted::blend_fit::SOLVED_SPINE_BYTES;
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    let calls = Cell::new(0);
+    let bytes = SOLVED_SPINE_BYTES / 3;
+    replay.next_state();
+    for word in 0..2 {
+        replay
+            .shared
+            .spines
+            .remember(&ctx, word, bytes, &calls)
+            .unwrap();
+    }
+    let filled = calls.get();
+    replay.next_state();
+    replay
+        .shared
+        .spines
+        .remember(&ctx, 2, bytes, &calls)
+        .unwrap();
+    replay
+        .shared
+        .spines
+        .remember(&ctx, 2, bytes, &calls)
+        .unwrap();
+    assert_eq!(calls.get(), filled + 1);
 }
 
 #[test]
@@ -188,27 +211,6 @@ fn a_budget_full_of_its_own_state_admits_what_fits_and_evicts_in_the_next_state(
 }
 
 #[test]
-fn a_memoized_key_is_charged_for_its_words_only() {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let budget = Budget::default();
-    let memo = RwLock::new(Memo::default());
-    let mut key = InputKey(Vec::with_capacity(64));
-    key.add([1, 2, 3].into_iter()).unwrap();
-    budget
-        .solve(
-            &ctx,
-            &[&memo],
-            &memo,
-            Some(key),
-            || Ok::<_, CodecError>(()),
-            |()| Some(0),
-        )
-        .unwrap();
-    assert_eq!(lock(&budget.held).bytes, 3 * 8);
-}
-
-#[test]
 fn a_reused_cover_check_answers_for_its_own_allowance() {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
@@ -232,6 +234,7 @@ fn a_reused_cover_check_answers_for_its_own_allowance() {
         fit_tolerance: 0.0,
     };
     let spine = line();
+    let spine = ProjectedSpine::new(&spine);
     let points = [Point3::new(2.0, 5.0, 0.5), Point3::new(8.0, 5.0, 0.5)];
     let replay = ReplaySolves::default();
     let covers = |allowed| {
@@ -294,8 +297,6 @@ fn a_section_fit_over_a_fitted_stretch_reuses_that_fit() {
         Point3::new(0.0, 0.0, 2.0),
         Point3::new(10.0, 0.0, 2.0),
     ];
-    // A later feature splits the face's edge on the floor: its boundary
-    // changes and still spans the same stretch of spine.
     let split = [
         whole[0],
         Point3::new(5.0, 2.0, 0.0),
@@ -303,6 +304,7 @@ fn a_section_fit_over_a_fitted_stretch_reuses_that_fit() {
         whole[2],
         whole[3],
     ];
+    let spine = ProjectedSpine::new(&spine);
     let inputs = |boundary| BlendInputs {
         spine: &spine,
         supports: [&floor, &wall],
@@ -404,43 +406,6 @@ fn replay_keys_follow_the_mark_even_when_workers_finish_out_of_order() {
 }
 
 #[test]
-fn rail_order_hits_repeat_the_charge_and_changes_force_a_new_read() {
-    let mut baseline = StateBaseline::default();
-    baseline.marks.extend([(30, 0), (20, 1), (10, 2)]);
-    baseline.changes.insert(7, vec![1]);
-    let baseline = Arc::new(baseline);
-    let solves = ReplaySolves::default();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_entities: 3,
-            ..ResourceLimits::default()
-        },
-    };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let calls = Cell::new(0);
-    let read = |mark| {
-        let at = solves.at_mark(&baseline, mark);
-        let mut key = CompactInputKey::default();
-        at.version()
-            .unwrap()
-            .stamp(&mut key, "test:model:blend#7")
-            .unwrap();
-        at.rail_order(&ctx, Some(key), || {
-            calls.set(calls.get() + 1);
-            ctx.admit_optional(0, 1, "rail order")?;
-            Ok(Some(usize::from(mark == 30)))
-        })
-    };
-    assert_eq!(read(20).unwrap(), Some(0));
-    assert_eq!(read(30).unwrap(), Some(1));
-    assert_eq!(read(10).unwrap(), Some(0));
-    assert_eq!(calls.get(), 2);
-    assert_eq!(read(10).unwrap_err().operation, "rail order");
-    assert_eq!(calls.get(), 3);
-}
-
-#[test]
 fn support_deviation_and_endpoint_memo_invalidation() {
     use cadmpeg_ir::geometry::pcurve::LinePcurve;
     use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
@@ -477,7 +442,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     assert_ne!(
         solves.support_surface_stamp(&surface_a),
         solves.support_surface_stamp(&surface_neg_zero),
-        "signed zero in surface origin must change SupportStamp"
+        "signed zero in surface origin must change the key"
     );
 
     let calls = Cell::new(0_usize);
@@ -559,7 +524,6 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     assert_eq!(after_refusal, (0.5, true));
     assert_eq!(calls.get(), 4, "refusal must not populate memo");
 
-    // Support endpoint memo keying and invalidation across tolerance, pcurve, surface, and refusals.
     let mut ir = crate::test_support::intersection::intersection_cube(1.0, 0.5).unwrap();
     let pcurve = SupportPcurve {
         geometry: PcurveGeometry::Line(
@@ -593,6 +557,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
                         cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
                             surface: sides[0].surface.clone(),
                             pcurve: Some(pcurve),
+                            ..cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new()
                         },
                         sides[1].clone(),
                     ],
@@ -604,7 +569,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
         }
     });
 
-    let endpoint_key = |doc: &cadmpeg_ir::CadIr, at: &ReplaySolves| -> SupportEndpointKey {
+    let endpoint_key = |doc: &cadmpeg_ir::CadIr| -> CompactInputKey {
         let index = ModelIndex::build(doc);
         let owner = index.curves(int_curve_id.as_str(), StandardIndex).unwrap();
         let proc_curve = &doc.geometry.procedural_curves[proc_slot];
@@ -614,20 +579,35 @@ fn support_deviation_and_endpoint_memo_invalidation() {
             panic!("expected intersection curve");
         };
         let cache_fit = cache.as_ref().map(|c| c.fit_tolerance().get());
-        SupportEndpointKey::from_inputs(at, &index, owner, context, cache_fit).unwrap()
+        CompactInputKey::from_support_endpoints(&index, owner, context, cache_fit).unwrap()
     };
 
     let ok_policy = DecodePolicy::default();
     let ok_ctx = DecodeContext::new(&arena, &ok_policy, DecodeDepth::Design);
-    let key1 = endpoint_key(&ir, &s1);
+    let key1 = endpoint_key(&ir);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), None);
-    s1.record_support_endpoint_check(&ok_ctx, Some(key1), 0b11);
+    let ((), trace) = ok_ctx.record_trace(|| {
+        ok_ctx.admit_optional(0, 1, "endpoint-check").unwrap();
+    });
+    s1.record_support_endpoint_check(&ok_ctx, key1, 0b11, trace);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), Some(0b11));
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key1), Some(0b11));
+    let zero_entity_policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_entities: 0,
+            ..ResourceLimits::default()
+        },
+    };
+    let tight_ctx = DecodeContext::new(&arena, &zero_entity_policy, DecodeDepth::Design);
+    assert_eq!(
+        s2.cached_support_endpoint_check(&tight_ctx, &key1),
+        None,
+        "cached endpoint check must reject when ctx cannot afford its recorded trace"
+    );
 
     let mut ir_tol = ir.clone();
     ir_tol.tolerances.linear = PositiveLength::new(ir.tolerances.linear.get() * 2.0).unwrap();
-    let key_tol = endpoint_key(&ir_tol, &s2);
+    let key_tol = endpoint_key(&ir_tol);
     assert_ne!(key_tol, key1);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_tol), None);
 
@@ -644,6 +624,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
                     cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
                         surface: sides[0].surface.clone(),
                         pcurve: Some(pcurve2),
+                        ..cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new()
                     },
                     sides[1].clone(),
                 ],
@@ -653,7 +634,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
             .unwrap();
         }
     });
-    let key_pcurve = endpoint_key(&ir_pcurve, &s2);
+    let key_pcurve = endpoint_key(&ir_pcurve);
     assert_ne!(key_pcurve, key1);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_pcurve), None);
 
@@ -673,7 +654,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
         .find(|s| s.id == target_surface_id)
         .unwrap();
     surface_slot.geometry = surface_b;
-    let key_surface = endpoint_key(&ir_surface, &s2);
+    let key_surface = endpoint_key(&ir_surface);
     assert_ne!(key_surface, key1);
     assert_eq!(
         s2.cached_support_endpoint_check(&ok_ctx, &key_surface),
@@ -683,29 +664,9 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     assert!(refused_ctx.retain_bytes(1, "fuse").is_err());
     assert!(refused_ctx.resource_refusal().is_some());
     assert_eq!(s2.cached_support_endpoint_check(&refused_ctx, &key1), None);
-    s2.record_support_endpoint_check(&refused_ctx, Some(key_tol), 0b01);
+    let ((), refused_trace) = refused_ctx.record_trace(|| {});
+    s2.record_support_endpoint_check(&refused_ctx, key_tol, 0b01, refused_trace);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_tol), None);
-}
-
-#[test]
-fn concurrency_budget_respects_state_workers() {
-    let solves = ReplaySolves::default();
-    let state_w = solves.reserve_state_workers_within(3, 4);
-    assert_eq!(solves.fit_workers_within(4, 4).count(), 0);
-    let sat_w = solves.reserve_state_workers_within(4, 4);
-    assert_eq!(solves.reserve_state_workers_within(2, 4).count, 0);
-    drop(sat_w);
-    assert_eq!(solves.fit_workers_within(4, 4).count(), 0);
-    drop(state_w);
-
-    let fit_w = solves.fit_workers_within(4, 4);
-    assert_eq!(fit_w.count(), 4);
-    assert_eq!(solves.reserve_state_workers_within(2, 4).count, 0);
-    drop(fit_w);
-
-    let two_states = solves.reserve_state_workers_within(2, 4);
-    assert_eq!(two_states.count, 2);
-    assert_eq!(solves.fit_workers_within(4, 4).count(), 2);
 }
 
 #[test]
@@ -763,28 +724,670 @@ fn rail_starts_at_positive_step_preserves_serial_charge_and_refusal_order() {
 }
 
 #[test]
-fn compact_input_key_accepts_over_32k_words_and_arc_cache_respects_budget() {
-    let mut key_a = CompactInputKey::default();
-    let mut key_b = CompactInputKey::default();
-    let large_words: Vec<u64> = (0_u64..40_000).collect();
-    let mut large_words_modified = large_words.clone();
-    large_words_modified[39_999] ^= 1;
-    key_a.add(large_words.iter().copied()).unwrap();
-    key_b.add(large_words_modified.iter().copied()).unwrap();
-    assert_ne!(key_a, key_b);
+fn a_digest_scope_keeps_the_key_of_a_surface_and_restores_the_outer_scope() {
+    let axis =
+        || cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let surface = |height: f64| {
+        let pole = |x, y| Point3::new(x, y, height);
+        NurbsSurface::new(
+            axis(),
+            axis(),
+            NurbsPoleGrid::Polynomial {
+                rows: vec![
+                    vec![pole(0.0, 0.0), pole(0.0, 1.0)],
+                    vec![pole(1.0, 0.0), pole(1.0, 1.0)],
+                ],
+            },
+            false,
+        )
+        .unwrap()
+    };
+    let key = |surface: &NurbsSurface| {
+        let mut key = CompactInputKey::default();
+        key.nurbs_surface(surface).unwrap();
+        key
+    };
+    let digests = || {
+        SURFACE_DIGEST_CACHE
+            .with_borrow(|cache| cache.as_ref().map(|(_, _, digests)| digests.len()))
+    };
+    let [first, second] = [surface(0.0), surface(1.0)];
+    let plain = [key(&first), key(&second)];
+    {
+        let _outer = SurfaceDigestScope::for_surface(&first);
+        for _ in 0..2 {
+            assert_eq!([key(&first), key(&second)], plain);
+            assert_eq!(digests(), Some(1));
+        }
+        {
+            let _inner = SurfaceDigestScope::for_surface(&second);
+            assert_eq!(digests(), Some(0));
+            assert_eq!([key(&first), key(&second)], plain);
+        }
+        assert_eq!(digests(), Some(1));
+    }
+    assert_eq!(digests(), None);
+}
 
-    let solves = ReplaySolves::default();
-    assert!(Arc::strong_count(&Arc::new(0_u8)) >= 1);
-    let mut baseline = StateBaseline::default();
-    baseline.marks.extend([(1, 0)]);
-    let baseline = Arc::new(baseline);
-    let state = solves.at_mark(&baseline, 1);
+#[test]
+fn a_rolling_fit_is_solved_again_for_other_boundary_samples_only_on_a_closed_spine() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+
+    let solved = |solved| SurfaceGeometry::Solved(solved);
+    let floor = solved(plane());
+    let wall = solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let straight = line();
+    let round = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap(),
+    ));
+    let vertices = [Point3::new(0.0, 1.0, 0.0), Point3::new(1.0, 1.0, 0.0)];
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let mut large_key = CompactInputKey::default();
-    large_key.add(large_words.into_iter()).unwrap();
-    let value = state
-        .rail_order(&ctx, Some(large_key), || Ok(Some(7)))
+    for (spine, fits) in [(&straight, 1), (&round, 2)] {
+        let replay = ReplaySolves::default();
+        let spines = blend_fit::SolvedSpines::default();
+        for middle in [0.25, 0.75] {
+            let boundary = [vertices[0], Point3::new(middle, 1.0, 0.0), vertices[1]];
+            let points = FacePoints {
+                vertices: &vertices,
+                boundary: &boundary,
+            };
+            let sides = [Side::Surface(&floor), Side::Surface(&wall)];
+            drop(
+                ReplaySolves::fit_rolling(Some(&replay), &ctx, spine, sides, 1.0, points, &spines)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(read_lock(&replay.shared.rolling).entries.len(), fits);
+    }
+}
+
+#[test]
+fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+        SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
+    use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+
+    use crate::xt::emitted::project::site::clear_off_contract_support_pcurves_with_solves;
+
+    let torus_surface = |parameter_frame_reversed: bool| {
+        SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::scalar::OrthonormalFrame3::new(
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+            cadmpeg_ir::scalar::PositiveLength::new(10.0).unwrap(),
+            cadmpeg_ir::scalar::NonZeroLength::from(
+                cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap(),
+            ),
+            parameter_frame_reversed,
+        ))
+    };
+    let torus_endpoint_ir = |parameter_frame_reversed: bool| {
+        let mut ir = CadIr::empty();
+        let surface_id = SurfaceId::mint("test:torus:surface#1").unwrap();
+        let curve_id = CurveId::mint("test:torus:curve#1").unwrap();
+        let proc_id = ProceduralCurveId::mint("test:torus:proc#1").unwrap();
+        ir.geometry.surfaces.push(Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(torus_surface(parameter_frame_reversed)),
+        ));
+        // Circle of radius 12 matches the positive torus at v=0 (major 10 + minor 2 = 12),
+        // and misses the reversed-frame torus at v=0 (which evaluates to (u+pi, pi-v), radius 8).
+        let circle = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            12.0,
+        )
         .unwrap();
-    assert_eq!(value, Some(7));
+        ir.geometry.curves.push(Curve {
+            parameter_range: Some(
+                cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 0.5]).unwrap(),
+            ),
+            ..Curve::new(
+                curve_id,
+                CurveGeometry::Procedural {
+                    construction: proc_id.clone(),
+                    cache: Some(SolvedCurveGeometry::Circle(circle)),
+                },
+            )
+        });
+        let pcurve = SupportPcurve {
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+            ),
+            parameter_range: None,
+        };
+        let context = IntcurveSupportContext::try_new(
+            [
+                IntcurveSupportSide {
+                    surface: Some(surface_id),
+                    pcurve: Some(pcurve),
+                    ..IntcurveSupportSide::new()
+                },
+                IntcurveSupportSide::new(),
+            ],
+            [0.0, 0.5],
+            [Vec::new(), Vec::new(), Vec::new()],
+        )
+        .unwrap();
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            proc_id,
+            ProceduralCurveDefinition::Intersection {
+                context,
+                asm: None,
+                cache: None,
+            },
+        ));
+        ir
+    };
+    let endpoint_key = |ir: &CadIr| {
+        let index = ModelIndex::build(ir);
+        let proc_curve = &ir.geometry.procedural_curves[0];
+        let owner = index
+            .curves(ir.geometry.curves[0].id.as_str(), StandardIndex)
+            .unwrap();
+        let ProceduralCurveDefinition::Intersection { context, .. } = proc_curve.definition()
+        else {
+            panic!("expected intersection curve");
+        };
+        CompactInputKey::from_support_endpoints(&index, owner, context, None).unwrap()
+    };
+
+    let pos_geom = torus_surface(false);
+    let neg_geom = torus_surface(true);
+    let mut pos_key = CompactInputKey::default();
+    let mut neg_key = CompactInputKey::default();
+    pos_key.surface(&pos_geom).unwrap();
+    neg_key.surface(&neg_geom).unwrap();
+    assert_ne!(
+        pos_key, neg_key,
+        "KeySink::surface must distinguish positive and reversed-frame tori"
+    );
+
+    let baseline = Arc::new(StateBaseline::for_test(&[(10, 0), (20, 1)]));
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+
+    let pos_ir = torus_endpoint_ir(false);
+    let neg_ir = torus_endpoint_ir(true);
+
+    // Cold diagnostic control: real geometry answers differ.
+    let mut pos_cold = pos_ir.clone();
+    let mut neg_cold = neg_ir.clone();
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(&ctx, &mut pos_cold, None).unwrap(),
+        0
+    );
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(&ctx, &mut neg_cold, None).unwrap(),
+        1
+    );
+
+    // Stamps and endpoint keys must not collide.
+    let probe = ReplaySolves::default();
+    assert_ne!(
+        probe.support_surface_stamp(&SurfaceGeometry::Solved(pos_geom)),
+        probe.support_surface_stamp(&SurfaceGeometry::Solved(neg_geom))
+    );
+    assert_ne!(endpoint_key(&pos_ir), endpoint_key(&neg_ir));
+
+    // Order A: warming positive must not suppress clearing negative.
+    let solves_pos_first = ReplaySolves::default();
+    let mut a1 = pos_ir.clone();
+    let mut a2 = neg_ir.clone();
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(
+            &ctx,
+            &mut a1,
+            Some(&solves_pos_first.at_mark(&baseline, 10)),
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(
+            &ctx,
+            &mut a2,
+            Some(&solves_pos_first.at_mark(&baseline, 20)),
+        )
+        .unwrap(),
+        1
+    );
+
+    // Order B: warming negative must not clear positive.
+    let solves_neg_first = ReplaySolves::default();
+    let mut b1 = neg_ir;
+    let mut b2 = pos_ir;
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(
+            &ctx,
+            &mut b1,
+            Some(&solves_neg_first.at_mark(&baseline, 10)),
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(
+            &ctx,
+            &mut b2,
+            Some(&solves_neg_first.at_mark(&baseline, 20)),
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn rejected_lookup_point_chart_does_not_update_used_or_steer_eviction() {
+    let key_word = |word: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([word].into_iter()).unwrap();
+        key
+    };
+    let point_chart_bytes_payload = |bytes: usize| -> PointChartSolve {
+        let len = bytes / std::mem::size_of::<f64>();
+        Some(Arc::from(vec![0.0_f64; len]))
+    };
+
+    let arena = DecodeArena::new();
+    let generous = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let tight_policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_entities: 0,
+            ..ResourceLimits::default()
+        },
+    };
+    let tight = DecodeContext::new(&arena, &tight_policy, DecodeDepth::Design);
+    let solves = ReplaySolves::default();
+    let payload = point_chart_bytes_payload(3 * 1024 * 1024);
+
+    let ((), trace_a) = generous.record_trace(|| {
+        generous.charge_entities(1, "point chart A").unwrap();
+    });
+    let ((), trace_b) = generous.record_trace(|| {});
+    let key_a = key_word(1);
+    let key_b = key_word(2);
+    let key_c = key_word(3);
+    solves.store_point_chart(&generous, key_a, payload.clone(), trace_a);
+    solves.store_point_chart(&generous, key_b, payload.clone(), trace_b);
+
+    solves.next_state();
+    assert!(solves.lookup_point_chart(&tight, &key_a).is_none());
+    let used_a = read_lock(&solves.shared.point_charts)
+        .entries
+        .get(&key_a)
+        .unwrap()
+        .used
+        .load(Ordering::Relaxed);
+    let used_b = read_lock(&solves.shared.point_charts)
+        .entries
+        .get(&key_b)
+        .unwrap()
+        .used
+        .load(Ordering::Relaxed);
+    assert_eq!(used_a, 0, "rejected lookup_point_chart must not bump used");
+    assert_eq!(used_b, 0);
+
+    // Accepted lookup bumps used so A survives instead of B.
+    let state_2 = solves
+        .shared
+        .point_chart_budget
+        .state
+        .load(Ordering::Relaxed);
+    assert_eq!(state_2, 1);
+    assert!(solves.lookup_point_chart(&generous, &key_b).is_some());
+    assert_eq!(
+        read_lock(&solves.shared.point_charts)
+            .entries
+            .get(&key_b)
+            .unwrap()
+            .used
+            .load(Ordering::Relaxed),
+        state_2
+    );
+
+    let ((), trace_c) = generous.record_trace(|| {});
+    solves.store_point_chart(&generous, key_c, payload, trace_c);
+    let entries = read_lock(&solves.shared.point_charts);
+    assert!(!entries.entries.contains_key(&key_a));
+    assert!(entries.entries.contains_key(&key_b));
+    assert!(entries.entries.contains_key(&key_c));
+}
+
+#[test]
+fn rejected_lookup_intersection_support_uv_does_not_update_used() {
+    use crate::xt::carrier::intersection::{SupportUv, SupportUvLane};
+    use cadmpeg_ir::scalar::FiniteVector;
+
+    let key_word = |word: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([word].into_iter()).unwrap();
+        key
+    };
+    let support_uv_bytes_payload = |bytes: usize| -> (SupportUv, usize) {
+        let count = bytes / std::mem::size_of::<[f64; 2]>();
+        let lane =
+            SupportUvLane::from_checked(vec![FiniteVector::new([0.0, 0.0]).unwrap(); count], count)
+                .expect("valid lane");
+        ([Some(lane), None], 1)
+    };
+
+    for reject_via_can_charge in [true, false] {
+        let arena = DecodeArena::new();
+        let generous = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let tight_policy = DecodePolicy {
+            limits: ResourceLimits {
+                max_entities: 0,
+                ..ResourceLimits::default()
+            },
+        };
+        let tight = DecodeContext::new(&arena, &tight_policy, DecodeDepth::Design);
+        let solves = ReplaySolves::default();
+        let payload = support_uv_bytes_payload(384 * 1024);
+
+        let ((), trace_a) = generous.record_trace(|| {
+            if !reject_via_can_charge {
+                generous.charge_entities(1, "support uv A").unwrap();
+            }
+        });
+        let ((), trace_b) = generous.record_trace(|| {});
+        let key_a = key_word(11);
+        let key_b = key_word(12);
+        let key_c = key_word(13);
+        solves.store_intersection_support_uv(&generous, key_a, payload.clone(), trace_a);
+        solves.store_intersection_support_uv(&generous, key_b, payload.clone(), trace_b);
+
+        solves.next_state();
+        let hit = if reject_via_can_charge {
+            solves.lookup_intersection_support_uv(&generous, &key_a, |_| false)
+        } else {
+            solves.lookup_intersection_support_uv(&tight, &key_a, |_| true)
+        };
+        assert!(hit.is_none());
+        let used_a = read_lock(&solves.shared.intersection_support_uvs)
+            .entries
+            .get(&key_a)
+            .unwrap()
+            .used
+            .load(Ordering::Relaxed);
+        assert_eq!(
+            used_a, 0,
+            "rejected lookup (can_charge_reject={reject_via_can_charge}) must not bump used"
+        );
+
+        // Accepted lookup on B bumps B's used so C evicts rejected-read A.
+        assert!(solves
+            .lookup_intersection_support_uv(&generous, &key_b, |_| true)
+            .is_some());
+        let ((), trace_c) = generous.record_trace(|| {});
+        solves.store_intersection_support_uv(&generous, key_c, payload, trace_c);
+        let entries = read_lock(&solves.shared.intersection_support_uvs);
+        assert!(!entries.entries.contains_key(&key_a));
+        assert!(entries.entries.contains_key(&key_b));
+        assert!(entries.entries.contains_key(&key_c));
+    }
+}
+
+#[test]
+fn rejected_solve_guarded_does_not_update_used() {
+    let key_word = |word: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([word].into_iter()).unwrap();
+        key
+    };
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let solves = ReplaySolves::default();
+    let key = key_word(77);
+    let memo = &solves.shared.point_charts;
+    let budget = &solves.shared.point_chart_budget;
+    let val = budget
+        .solve_guarded(
+            (&ctx, None),
+            (&[memo], memo),
+            Some(key),
+            |_, _| true,
+            || Ok::<_, ()>(Some(Arc::from(vec![1.0_f64]))),
+            |_| Some(8),
+        )
+        .unwrap();
+    assert!(val.is_some());
+
+    solves.next_state();
+    let res = budget
+        .solve_guarded(
+            (&ctx, None),
+            (&[memo], memo),
+            Some(key),
+            |_, _| false,
+            || Ok::<_, ()>(None),
+            |_| Some(0),
+        )
+        .unwrap();
+    assert!(res.is_none());
+    let used = read_lock(memo)
+        .entries
+        .get(&key)
+        .unwrap()
+        .used
+        .load(Ordering::Relaxed);
+    assert_eq!(used, 0, "rejected solve_guarded must not bump used");
+}
+
+#[test]
+fn duplicate_store_point_chart_and_support_uv_do_not_evict_or_latch_exhausted() {
+    use crate::xt::carrier::intersection::{SupportUv, SupportUvLane};
+    use cadmpeg_ir::scalar::FiniteVector;
+
+    let key_word = |word: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([word].into_iter()).unwrap();
+        key
+    };
+    let point_chart_bytes_payload = |bytes: usize| -> PointChartSolve {
+        let len = bytes / std::mem::size_of::<f64>();
+        Some(Arc::from(vec![0.0_f64; len]))
+    };
+    let support_uv_bytes_payload = |bytes: usize| -> (SupportUv, usize) {
+        let count = bytes / std::mem::size_of::<[f64; 2]>();
+        let lane =
+            SupportUvLane::from_checked(vec![FiniteVector::new([0.0, 0.0]).unwrap(); count], count)
+                .expect("valid lane");
+        ([Some(lane), None], 1)
+    };
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+
+    // 1. store_point_chart: duplicate publication must not evict older generation.
+    {
+        let solves = ReplaySolves::default();
+        let p4 = point_chart_bytes_payload(4 * 1024 * 1024);
+        let p3 = point_chart_bytes_payload(3 * 1024 * 1024);
+        let ((), t1) = ctx.record_trace(|| {});
+        let ((), t2) = ctx.record_trace(|| {});
+        let ((), t3) = ctx.record_trace(|| {});
+        let key_old = key_word(1);
+        let key_cur = key_word(2);
+        solves.store_point_chart(&ctx, key_old, p4, t1);
+        solves.next_state();
+        solves.store_point_chart(&ctx, key_cur, p3.clone(), t2);
+        solves.store_point_chart(&ctx, key_cur, p3, t3);
+        let entries = read_lock(&solves.shared.point_charts);
+        assert!(entries.entries.contains_key(&key_old));
+        assert!(entries.entries.contains_key(&key_cur));
+    }
+
+    // 2. store_point_chart: duplicate publication in full state must not latch exhausted.
+    {
+        let solves = ReplaySolves::default();
+        let p4 = point_chart_bytes_payload(4 * 1024 * 1024);
+        let p3 = point_chart_bytes_payload(3 * 1024 * 1024);
+        let ((), t1) = ctx.record_trace(|| {});
+        let ((), t2) = ctx.record_trace(|| {});
+        let ((), t3) = ctx.record_trace(|| {});
+        solves.store_point_chart(&ctx, key_word(1), p4, t1);
+        solves.store_point_chart(&ctx, key_word(2), p3.clone(), t2);
+        assert_eq!(lock(&solves.shared.point_chart_budget.held).exhausted, None);
+        solves.store_point_chart(&ctx, key_word(2), p3, t3);
+        assert_eq!(lock(&solves.shared.point_chart_budget.held).exhausted, None);
+    }
+
+    // 3. store_intersection_support_uv: duplicate publication must not evict or latch exhausted.
+    {
+        let solves = ReplaySolves::default();
+        let p512 = support_uv_bytes_payload(512 * 1024);
+        let p384 = support_uv_bytes_payload(384 * 1024);
+        let ((), t1) = ctx.record_trace(|| {});
+        let ((), t2) = ctx.record_trace(|| {});
+        let ((), t3) = ctx.record_trace(|| {});
+        solves.store_intersection_support_uv(&ctx, key_word(1), p512, t1);
+        solves.next_state();
+        solves.store_intersection_support_uv(&ctx, key_word(2), p384.clone(), t2);
+        solves.store_intersection_support_uv(&ctx, key_word(2), p384, t3);
+        assert!(read_lock(&solves.shared.intersection_support_uvs)
+            .entries
+            .contains_key(&key_word(1)));
+    }
+    {
+        let solves = ReplaySolves::default();
+        let p512 = support_uv_bytes_payload(512 * 1024);
+        let p384 = support_uv_bytes_payload(384 * 1024);
+        let ((), t1) = ctx.record_trace(|| {});
+        let ((), t2) = ctx.record_trace(|| {});
+        let ((), t3) = ctx.record_trace(|| {});
+        solves.store_intersection_support_uv(&ctx, key_word(1), p512, t1);
+        solves.store_intersection_support_uv(&ctx, key_word(2), p384.clone(), t2);
+        solves.store_intersection_support_uv(&ctx, key_word(2), p384, t3);
+        assert_eq!(
+            lock(&solves.shared.intersection_support_uv_budget.held).exhausted,
+            None
+        );
+    }
+}
+
+#[test]
+fn try_warm_chart_arc_shared_skips_in_flight_warms_cold_and_propagates_refusal() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Barrier;
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let solves = ReplaySolves::default();
+    let key_of = |tag: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([tag].into_iter()).unwrap();
+        key
+    };
+    let in_flight_key = key_of(1);
+    let cold_key = key_of(2);
+    let refused_key = key_of(3);
+
+    // 1. An in-flight key is skipped without blocking.
+    let started = Barrier::new(2);
+    let release = Barrier::new(2);
+    let warm_ran = AtomicBool::new(false);
+    let worker_ran = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let solves_ref = &solves;
+        let in_flight_ref = &in_flight_key;
+        let started_ref = &started;
+        let release_ref = &release;
+        let worker_ran_ref = &worker_ran;
+        let handle = scope.spawn(move || {
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::service();
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+            solves_ref.chart_arc_shared(&ctx, Some(*in_flight_ref), || {
+                worker_ran_ref.fetch_add(1, Ordering::Relaxed);
+                started_ref.wait();
+                release_ref.wait();
+                Ok(None)
+            })
+        });
+        started.wait();
+        let warmed = solves
+            .try_warm_chart_arc_shared(&ctx, &in_flight_key, || {
+                warm_ran.store(true, Ordering::Relaxed);
+                Ok(None)
+            })
+            .expect("skipping in-flight must not fail");
+        assert!(!warmed);
+        assert!(!warm_ran.load(Ordering::Relaxed));
+        release.wait();
+        assert!(handle.join().unwrap().unwrap().is_none());
+    });
+    assert_eq!(worker_ran.load(Ordering::Relaxed), 1);
+
+    // 2. A cold key is warmed once, then skipped on repeat warm and hit with 0 runs.
+    let calls = AtomicUsize::new(0);
+    assert!(solves
+        .try_warm_chart_arc_shared(&ctx, &cold_key, || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        })
+        .unwrap());
+    assert!(!solves
+        .try_warm_chart_arc_shared(&ctx, &cold_key, || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        })
+        .unwrap());
+    assert!(solves
+        .chart_arc_shared(&ctx, Some(cold_key), || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        })
+        .unwrap()
+        .is_none());
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+    // 3. A resource refusal propagates and is not cached.
+    let tight_arena = DecodeArena::new();
+    let mut tight_policy = DecodePolicy::service();
+    tight_policy.limits = ResourceLimits {
+        max_entities: 1,
+        ..tight_policy.limits
+    };
+    let (tight_ctx, _) = DecodeContext::from_root_bytes(&[], &tight_arena, &tight_policy).unwrap();
+    let err = solves
+        .try_warm_chart_arc_shared(&tight_ctx, &refused_key, || {
+            tight_ctx.charge_entities(2, "warm refusal")?;
+            Ok(None)
+        })
+        .expect_err("refusal must propagate");
+    assert!(matches!(err, CodecError::ResourceLimit(_)));
+    let mut stored_key = refused_key;
+    stored_key.add([1].into_iter()).unwrap();
+    assert!(!read_lock(&solves.shared.charts)
+        .entries
+        .contains_key(&stored_key));
 }

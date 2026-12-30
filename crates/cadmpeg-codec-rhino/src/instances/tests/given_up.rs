@@ -3,13 +3,12 @@
 use super::decode_under_limits;
 use super::support::{install_definitions, static_definition};
 use crate::chunks::ArchiveVersion;
+use crate::loss::RhinoLossCode;
 use crate::test_support::test_dump::{
     instance_reference_payload, object_record_with_payload, point_payload, scan_with_objects,
     set_identity, transform, INSTANCE_REFERENCE_CLASS, MESH_CLASS, POINT_CLASS,
 };
 
-/// One member of one definition, at source order 0, and two references to
-/// that definition.
 fn member_and_two_references(member: Vec<u8>) -> crate::container::Scan<'static> {
     let archive = ArchiveVersion::V5;
     let member_id = [0x5a; 16];
@@ -99,4 +98,56 @@ fn a_member_the_instance_entity_cap_refuses_is_not_given_up() {
         "{:?}",
         result.report().losses
     );
+}
+
+#[test]
+fn an_insert_places_the_geometry_beside_an_annotation_a_dimension_and_a_detail() {
+    let archive = ArchiveVersion::V5;
+    let plane = [
+        0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
+    ]
+    .map(f64::to_le_bytes)
+    .concat();
+    let note = crate::test_support::v2_annotation_payload(7, &plane, &[], "note", "", false);
+    let definition_id = [0x6a; 16];
+    for (class, payload) in [
+        (crate::dimensions::V2_ANNOTATION, note),
+        (crate::dimensions::V5_LINEAR, Vec::new()),
+        (crate::detail::CLASS, Vec::new()),
+    ] {
+        let mut scan = scan_with_objects(&[
+            object_record_with_payload(archive, 1, POINT_CLASS, &point_payload([1.0, 2.0, 3.0])),
+            object_record_with_payload(archive, 0x20, class.to_wire(), &payload),
+            object_record_with_payload(
+                archive,
+                0x1000,
+                INSTANCE_REFERENCE_CLASS,
+                &instance_reference_payload(definition_id, transform(1.0, [10.0, 0.0, 0.0])),
+            ),
+        ]);
+        let ids = [[0x5a; 16], [0x5b; 16], [0x7a; 16]];
+        for (order, id) in ids.into_iter().enumerate() {
+            set_identity(&mut scan, order, id, &format!("object-{order}"), None, true);
+        }
+        install_definitions(
+            &mut scan,
+            vec![static_definition(definition_id, &[ids[0], ids[1]])],
+        );
+        let result = crate::decode::decode_for_test(&scan);
+        let placed = result.ir().geometry.points.iter();
+        let placed = placed
+            .map(|point| point.position().get())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            placed,
+            [cadmpeg_ir::math::Point3::new(11.0, 2.0, 3.0)],
+            "{class}"
+        );
+        let unplaced = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == RhinoLossCode::ReferenceAnnotationNotPlaced.kind());
+        assert_eq!(unplaced.count(), 1, "{class}");
+    }
 }

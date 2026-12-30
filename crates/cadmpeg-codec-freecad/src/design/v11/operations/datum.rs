@@ -3,12 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::{ConstructionKind, PlaneValue};
+use cadmpeg_ir::design::construction::{ConstructionKind, PlaneValue, Relation};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::design::selection::{Picked, PrincipalEntity};
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::design::datum::{ReadDatum, ReadElement};
+use crate::loss::FreecadLossCode;
 
 use super::super::sketches::{attachment, leading_offset, Attached};
 use super::{
@@ -16,8 +18,6 @@ use super::{
     FrameValue, InputReference, LossNote, NativeOption, PickTarget, Picks, Stating, UnitVector3,
 };
 
-/// The design datum of `read`, and whether a stored operand is not in it. Its
-/// attachment builds it, and its placement is its resolved value.
 pub(super) fn state(
     read: &ReadDatum,
     stating: &Stating<'_>,
@@ -32,11 +32,22 @@ pub(super) fn state(
             object: Some(stating.object),
             label: format!("feature {}", stating.feature),
             sketch: false,
+            frame_datum: read.element == ReadElement::Frame,
             frame: None,
         },
         &mut source_settings,
         losses,
     );
+    if restates_principal(&frame) {
+        for input in &mut frame.inputs {
+            input.role = None;
+        }
+        losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
+            "feature {} is a datum with no offset on a principal entity, which it would restate; \
+             its support input has no role",
+            stating.feature
+        )));
+    }
     let origin = FinitePoint3::new(read.origin);
     let axis = UnitVector3::normalized;
     let element = match read.element {
@@ -55,7 +66,12 @@ pub(super) fn state(
             ))
         }
         ReadElement::Line => {
-            no_roles(&mut frame, stating, losses);
+            if crate::attachment::effective_map_mode_name(|name| {
+                stating.context.scope.source.property(stating.object, name)
+            }) != Some("TwoPointLine")
+            {
+                no_roles(&mut frame, stating, losses);
+            }
             let resolved = origin.zip(axis(read.z_axis));
             DatumElement::Axis(of_kind(
                 frame,
@@ -100,15 +116,12 @@ pub(super) fn state(
         );
     }
     let operation = FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
-        native_options: NativeOptions::new(),
         source_settings,
+        ..Datum::new(element)
     }));
     (operation, false)
 }
 
-/// The construction that `frame` gives for an element of kind `K`.
 pub(super) fn of_kind<K: ConstructionKind>(
     frame: Construction<kinds::Frame>,
     resolved: Option<K::Value>,
@@ -117,10 +130,8 @@ pub(super) fn of_kind<K: ConstructionKind>(
     let mut inputs = frame.inputs;
     if inputs.is_empty() && frame.after.is_empty() && resolved.is_none() {
         inputs.push(ConstructionInput {
-            role: None,
             reference: Some(InputReference::Picks(unread(None, &stating.anchor))),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         });
     }
     Construction {
@@ -133,7 +144,36 @@ pub(super) fn of_kind<K: ConstructionKind>(
     }
 }
 
-/// An axis and a point have the roles of a frame on no input.
+/// Whether a datum has one `Coincident` input on a principal entity and no later step.
+/// Every other pick of that entity would have to name the datum, whichever part of the
+/// datum the input constrains. `support` treats the principal frame.
+fn restates_principal(frame: &Construction<kinds::Frame>) -> bool {
+    let [input] = frame.inputs.as_slice() else {
+        return false;
+    };
+    if !frame.after.is_empty()
+        || !input
+            .role
+            .as_ref()
+            .is_some_and(|role| matches!(role.relation, Relation::Coincident))
+    {
+        return false;
+    }
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        return false;
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        return false;
+    };
+    matches!(
+        picks.as_slice(),
+        [Picked {
+            target: PickTarget::Principal { entity, .. },
+            ..
+        }] if *entity != PrincipalEntity::Frame
+    )
+}
+
 fn no_roles(
     frame: &mut Construction<kinds::Frame>,
     stating: &Stating<'_>,
@@ -149,7 +189,6 @@ fn no_roles(
     }
 }
 
-/// A plane is not coincident with a whole frame.
 fn roles_of_a_plane(
     frame: &mut Construction<kinds::Frame>,
     stating: &Stating<'_>,

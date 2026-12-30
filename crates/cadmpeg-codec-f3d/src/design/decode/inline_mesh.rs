@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The triangle mesh of a `Mesh` scope (f3d.md §3.1).
 
-use super::meta::{metadata_for_bulk_stream, scan_typed_primary_frames};
+use super::meta::{metadata_for_bulk_stream, scan_design_primary_frames, PrimaryRecords};
 use super::scopes::shared_frames::marked_record_reference;
 use crate::container::ContainerScan;
 use crate::layout::{
     inline_mesh_record as record, inline_mesh_scope as scope, inline_mesh_topology as topology,
 };
-use crate::records::inline_mesh::DesignInlineMesh;
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::inline_mesh::DesignInlineMesh;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 const MESH_SCOPE_TYPE_GUID: &str = "6050B41C-C7D0-49DF-B5B9-DEC19A6682D2";
 const MESH_SCOPE_TYPE_VERSION: u32 = 1;
@@ -22,7 +23,6 @@ const MM_PER_CM: f64 = 10.0;
 const COORDINATE_LEN: usize = 4;
 const INDEX_LEN: usize = 4;
 
-/// The lanes of one mesh record, in model millimetres.
 #[derive(Debug, PartialEq)]
 pub(crate) struct InlineMeshGeometry {
     pub(crate) scope_record_index: u32,
@@ -30,11 +30,10 @@ pub(crate) struct InlineMeshGeometry {
     pub(crate) triangles: Vec<[u32; 3]>,
 }
 
-/// The mesh of every mesh record that matches the layout and that the scope it
-/// names stores.
 pub(crate) fn decode_inline_meshes(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
+    unread: &mut NamedRecords,
 ) -> Result<Vec<(DesignInlineMesh, InlineMeshGeometry)>, CodecError> {
     let mut out = Vec::new();
     for entry in scan
@@ -46,11 +45,22 @@ pub(crate) fn decode_inline_meshes(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
+        let named = |entity: u64| format!("record {entity} of {}", entry.name);
         let mut stored = std::collections::HashMap::new();
-        for frame in
-            scan_typed_primary_frames(scan, &entry.name, &meta, MESH_SCOPE_TYPE_GUID, "mesh scope")?
-        {
+        let primary = scan_design_primary_frames(scan, &entry.name, &meta)?;
+        let records = PrimaryRecords::new(&primary, &meta);
+        let mut frames = |type_guid, kind| {
+            let typed = records.typed(type_guid, kind);
+            for (entity, _) in typed.refused {
+                unread.push(&named(entity));
+            }
+            typed.frames
+        };
+        let scopes = frames(MESH_SCOPE_TYPE_GUID, "mesh scope");
+        let meshes = frames(MESH_RECORD_TYPE_GUID, "inline mesh");
+        for frame in scopes {
             if frame.design_type.version != MESH_SCOPE_TYPE_VERSION {
+                unread.push(&named(frame.entity_id));
                 continue;
             }
             if let Some(mesh) = bytes
@@ -60,33 +70,28 @@ pub(crate) fn decode_inline_meshes(
                 stored.insert(frame.entity_id, mesh);
             }
         }
-        if stored.is_empty() {
-            continue;
-        }
-        for frame in scan_typed_primary_frames(
-            scan,
-            &entry.name,
-            &meta,
-            MESH_RECORD_TYPE_GUID,
-            "inline mesh",
-        )? {
+        for frame in meshes {
             if frame.design_type.version != MESH_RECORD_TYPE_VERSION {
+                unread.push(&named(frame.entity_id));
                 continue;
             }
             let (Some(window), Ok(record_index)) = (
                 bytes.get(frame.start..frame.end),
                 u32::try_from(frame.entity_id),
             ) else {
+                unread.push(&named(frame.entity_id));
                 continue;
             };
-            let Some(geometry) = mesh(window).filter(|geometry| {
-                stored.get(&u64::from(geometry.scope_record_index)) == Some(&record_index)
-            }) else {
+            let Some(geometry) = mesh(window) else {
+                unread.push(&named(frame.entity_id));
                 continue;
             };
+            if stored.get(&u64::from(geometry.scope_record_index)) != Some(&record_index) {
+                continue;
+            }
             ctx.retain_bytes(u64_from_index(window.len()), "retain an F3D inline mesh")?;
             let byte_offset = u64_from_index(frame.start);
-            let stream = crate::ids::native_scope(&entry.name);
+            let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
             out.push((
                 DesignInlineMesh {
                     id: format!("{stream}:design-inline-mesh#{byte_offset}"),
@@ -102,14 +107,11 @@ pub(crate) fn decode_inline_meshes(
     Ok(out)
 }
 
-/// The mesh record of the `Mesh` scope `bytes`, which stores one mesh.
 fn scope_mesh_record(bytes: &[u8]) -> Option<u32> {
     (View::u32_le_at(bytes, scope::MESH_COUNT)? == 1)
         .then(|| marked_record_reference(bytes, scope::MESH_REFERENCE))?
 }
 
-/// The mesh of the record `bytes`, or `None` where a stored count, index, or
-/// edge disagrees with the others.
 fn mesh(bytes: &[u8]) -> Option<InlineMeshGeometry> {
     let scope_record_index = marked_record_reference(bytes, record::SCOPE_REFERENCE)?;
     let coordinates = View::u32_le_at(bytes, record::COORDINATE_COUNT)?;
@@ -182,8 +184,6 @@ fn mesh(bytes: &[u8]) -> Option<InlineMeshGeometry> {
     })
 }
 
-/// The byte range of `count` elements of `size` bytes at `start`, and its end.
-/// `count` is a positive multiple of three.
 fn lane(
     bytes: &[u8],
     start: usize,

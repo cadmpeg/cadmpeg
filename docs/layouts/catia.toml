@@ -71,6 +71,50 @@ type = "bytes[8]"
 source = "spec"
 anchor = "0x38..0x3F hdr_flags = 8 raw bytes (not constant)"
 
+# --- §3.3 Outer package streams --------------------------------------------
+
+[[record]]
+name = "preview_stream_prefix"
+parsed_by = "crates/cadmpeg-codec-catia/src/container.rs"
+kind = "byte"
+section = "3.3"
+anchor = "The stream starts with a four-byte zero prefix (`00 00 00 00`)"
+size = 4
+note = "Four-byte prefix preceding a JPEG preview in the outer `CATPreview` stream."
+
+[[record.field]]
+name = "reserved"
+offset = 0
+type = "bytes[4]"
+source = "spec"
+anchor = "four-byte zero prefix (`00 00 00 00`)"
+value = [0x00, 0x00, 0x00, 0x00]
+
+[[record]]
+name = "property_sets_header"
+parsed_by = "crates/cadmpeg-codec-catia/src/container/property_sets.rs"
+kind = "byte"
+section = "3.3"
+anchor = "The stream opens with a seven-byte header:"
+size = 7
+note = "Header of an outer `CATPropertySets` stream. `byte_order` selects little-endian (`01 01 00`) or big-endian (`00 00 01`) encoding for `set_count` and every multi-byte integer in the stream."
+
+[[record.field]]
+name = "byte_order"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "a three-byte byte-order marker (`01 01 00` for little-endian or `00 00 01` for big-endian)"
+
+[[record.field]]
+name = "set_count"
+offset = 3
+type = "u32"
+endianness = "unstated"
+source = "spec"
+anchor = "and a `u32` set count"
+note = "Byte order is selected by `byte_order`: `01 01 00` is little-endian and `00 00 01` is big-endian."
+
 # --- §3.1 Container-name declaration header --------------------------------
 
 [[record]]
@@ -470,7 +514,7 @@ note = "The parser maps the plane marker to its analytic surface kind."
 
 [[record.code]]
 path = "crates/cadmpeg-codec-catia/src/families/standard/records.rs"
-contains = "Self::Plane => 0x02,"
+contains = "Self::Plane => AnalyticLayout { marker: 0x32, prebyte: 0x02,"
 note = "The parser's kind-to-length low-byte map matches the spec table row for the plane."
 
 [[record]]
@@ -540,7 +584,7 @@ note = "The parser maps the cylinder marker to its analytic surface kind."
 
 [[record.code]]
 path = "crates/cadmpeg-codec-catia/src/families/standard/records.rs"
-contains = "Self::Cylinder => 0x1a,"
+contains = "Self::Cylinder => AnalyticLayout { marker: 0x33, prebyte: 0x1a,"
 note = "The parser's kind-to-length low-byte map matches the shared cylinder/cone row."
 
 [[record]]
@@ -1372,7 +1416,7 @@ anchor = "a zero-mask at payload `+25`"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
-contains = "const E5_PLANE_PREFIX: u8 = 0x80"
+contains = "const E5_CHART_LEAD: u8 = 0x80"
 note = "The plane payload opens with the zero-reference prefix."
 
 [[record.code]]
@@ -1405,7 +1449,7 @@ anchor = "and four natural UV bounds"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
-contains = "payload.len() - 48"
+contains = "view.remaining() != E5_PLANE_BOUNDS_LEN"
 note = "The marker pair starts 48 bytes before the payload end."
 
 [[record]]
@@ -1455,7 +1499,7 @@ anchor = "six axis components, two markers, and four bounds"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
-contains = "payload.len() == 121"
+contains = "const E5_FULL_PLANE_LEN: usize = 121"
 note = "The unmasked plane payload is exactly 121 bytes."
 
 # --- §7 Outer schema records -------------------------------------------------
@@ -2507,7 +2551,7 @@ anchor = "The sheet-owned tail suffix stores one extrapolation descriptor per ax
 
 [[record]]
 name = "b5_cone_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/b5/graph.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "6.7"
 anchor = "For `b5 03 29`, the 185-byte payload"
@@ -3009,77 +3053,6 @@ source = "spec"
 anchor = "| `+24` | `u8` | sampled map terminal `01` |"
 
 [[record]]
-name = "consolidated_cylinder_range_origin"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/b2/records.rs"
-kind = "byte"
-section = "5.11"
-anchor = "The layout-`0x62` cylinder payload is exactly 98 bytes:"
-size = 98
-
-[[record.field]]
-name = "origin"
-offset = 0
-type = "f64[3]"
-source = "spec"
-anchor = "| `+0` | `f64le[3]` | cylinder origin |"
-
-[[record.field]]
-name = "frame_token"
-offset = 24
-type = "u8"
-source = "spec"
-anchor = "| `+24` | `u8` | cylinder frame token `0e` |"
-
-[[record.field]]
-name = "stored_vector"
-offset = 25
-type = "f64[2]"
-source = "spec"
-anchor = "| `+25` | `f64le[2]` | cylinder stored unit vector |"
-
-[[record.field]]
-name = "one"
-offset = 41
-type = "f64"
-source = "spec"
-anchor = "| `+41` | `f64le` | cylinder fixed unit scalar |"
-
-[[record.field]]
-name = "radius"
-offset = 49
-type = "f64"
-source = "spec"
-anchor = "| `+49` | `f64le` | cylinder radius |"
-
-[[record.field]]
-name = "u_range"
-offset = 57
-type = "f64[2]"
-source = "spec"
-anchor = "| `+57` | `f64le[2]` | cylinder U limits |"
-
-[[record.field]]
-name = "v_range"
-offset = 73
-type = "f64[2]"
-source = "spec"
-anchor = "| `+73` | `f64le[2]` | cylinder V limits |"
-
-[[record.field]]
-name = "terminal"
-offset = 89
-type = "u8"
-source = "spec"
-anchor = "| `+89` | `u8` | cylinder terminal `03` |"
-
-[[record.field]]
-name = "range_origin"
-offset = 90
-type = "f64"
-source = "spec"
-anchor = "| `+90` | `f64le` | cylinder redundant range origin |"
-
-[[record]]
 name = "standard_curve_support_header"
 kind = "byte"
 section = "5.5"
@@ -3485,7 +3458,7 @@ anchor = "the 66-byte two-component direction payload has bounds at `+34`"
 
 [[record]]
 name = "consolidated_plane_spatial_signed_y_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.3"
 anchor = '| `d0` | `+26` signed Y component (`f64le`) |'
@@ -3529,7 +3502,7 @@ anchor = '| `(0,direction_y,0)` | `+34` | 66 |'
 
 [[record]]
 name = "consolidated_packed_plane_implicit_u_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/packed_plane.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.3"
 anchor = "An implicit U component gives a 43-byte payload."
@@ -3567,7 +3540,7 @@ anchor = "Its two V components follow the origin."
 
 [[record]]
 name = "consolidated_packed_plane_explicit_u_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/packed_plane.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.3"
 anchor = "An explicit U component gives a 51-byte payload."
@@ -3822,7 +3795,7 @@ anchor = "For `b5 03 27`, the 121-byte payload"
 
 [[record]]
 name = "b5_cylinder_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/b5/graph.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "6.7"
 anchor = "For `b5 03 28`, the 137-byte payload"
@@ -3901,7 +3874,7 @@ anchor = "For `b5 03 28`, the 137-byte payload"
 
 [[record]]
 name = "b5_sphere_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/b5/graph.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "6.7"
 anchor = "For `b5 03 2a`, the 153-byte payload"
@@ -3980,7 +3953,7 @@ anchor = "For `b5 03 2a`, the 153-byte payload"
 
 [[record]]
 name = "b5_torus_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/b5/graph.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "6.7"
 anchor = "For `b5 03 2b`, the 201-byte payload"
@@ -4407,7 +4380,7 @@ anchor = "mark1:i16le"
 
 [[record]]
 name = "e5_sphere"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "9"
 anchor = "A class-`0xcb` record of length 153 is a sphere."
@@ -4487,7 +4460,7 @@ anchor = "chart_origin:f64le"
 
 [[record]]
 name = "e5_cylinder_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "9"
 anchor = "A class-`0xc9` cylinder payload is 129 bytes or 137 bytes."
@@ -4560,7 +4533,7 @@ anchor = "mark_v:f64le"
 
 [[record]]
 name = "e5_cone_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "9"
 anchor = "A class-`0xca` payload is 185 bytes"
@@ -4660,7 +4633,7 @@ note = "The final 16 bytes are unread."
 
 [[record]]
 name = "e5_torus_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "9"
 anchor = "A class-`0xcc` payload is 201 bytes"
@@ -5810,7 +5783,7 @@ value = 0
 
 [[record]]
 name = "consolidated_packed_plane_full_u_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.3"
 anchor = "Control `1900` stores all three U components and two V components in a 67-byte payload."
@@ -5855,7 +5828,7 @@ anchor = '`u_x,u_y,u_z,v_y,v_z` | 67 |'
 
 [[record]]
 name = "sheet_plane_signed_v_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 68 1d` stores origin XYZ"
@@ -5884,7 +5857,7 @@ anchor = "Selector `08 68 1d` stores origin XYZ"
 
 [[record]]
 name = "sheet_plane_implicit_v_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `d4 a0` stores origin XYZ"
@@ -5927,7 +5900,7 @@ anchor = "Selector `d4 a0` stores origin XYZ"
 
 [[record]]
 name = "sheet_plane_explicit_v_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `d4 20` adds V's signed Y component"
@@ -5977,7 +5950,7 @@ anchor = "Selector `d4 20` adds V's signed Y component"
 
 [[record]]
 name = "sheet_plane_explicit_v_a0_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "The 82-byte `d4 a0` form stores V's signed Y component"
@@ -6117,7 +6090,7 @@ name = "kind"
 offset = 32
 type = "bytes[2]"
 source = "spec"
-anchor = "`kind` (`bytes[2]`) at `+32`: `FF 03` or `FF FF`"
+anchor = "`kind` (`bytes[2]`) at `+32`: `FF 03`, `FF FF`, or `09 00`"
 
 [[record.field]]
 name = "vis_byte"
@@ -6378,6 +6351,32 @@ source = "spec"
 anchor = "definition := 7C 06 <definition_len:u32le>"
 
 [[record]]
+name = "compact_definition_prefix_header"
+parsed_by = [
+  "crates/cadmpeg-codec-catia/src/wire/tokens.rs",
+  "crates/cadmpeg-codec-catia/src/native/entity_record.rs",
+]
+kind = "byte"
+section = "7.3.2"
+anchor = "its complete definition prefix is `<lead> <flags> <class> <second>`"
+size = 2
+note = "First two bytes of a compact `7C06` definition prefix before the class and second field tokens."
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "| `lead` | 0 | a value below `20` |"
+
+[[record.field]]
+name = "flags"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "bit `04` marks a record that waits for an update"
+
+[[record]]
 name = "entity_value_7c07_header"
 parsed_by = "crates/cadmpeg-codec-catia/src/entity_table.rs"
 kind = "byte"
@@ -6404,7 +6403,7 @@ anchor = "value := 7C 07 <value_len:u32le>"
 
 [[record]]
 name = "b2_unbounded_bitmask_plane_header"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.5"
 anchor = "unbounded three-byte header `08 <mask:u8> <frame:u8>` with `frame` in `0x18..=0x1f`"
@@ -6435,7 +6434,7 @@ anchor = "unbounded three-byte header `08 <mask:u8> <frame:u8>`"
 
 [[record]]
 name = "b2_uncompressed_unbounded_plane"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.5"
 anchor = "Uncompressed `b2 03 27` axis-mask planes store `origin:f64le[3]` at `+0`, `mask:u8` at `+24`"
@@ -6473,7 +6472,7 @@ anchor = "when `zero_mask == 0`, the unbounded form is 73 bytes"
 
 [[record]]
 name = "b2_uncompressed_bounded_plane"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.5"
 anchor = "when `zero_mask == 0`, the unbounded form is 73 bytes and the bounded form is 105 bytes"
@@ -6624,7 +6623,7 @@ anchor = "one `u16le` terminal per axis at `+148`"
 
 [[record]]
 name = "b2_axis_mask_cylinder_header"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "5.11"
 anchor = "The consolidated `b2 03 28` axis-mask cylinder uses the same `origin:f64le[3]`"
@@ -6647,7 +6646,7 @@ anchor = "`zero-mask:u8` at `+24`"
 
 [[record]]
 name = "b2_axis_mask_cylinder_full"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "5.11"
 anchor = "either `07` (114 bytes when `zero-mask == 0`)"
@@ -6707,7 +6706,7 @@ value = 7
 
 [[record]]
 name = "b2_axis_mask_cylinder_partial"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "5.11"
 anchor = "`03 <range_origin:f64le>` (122 bytes when `zero-mask == 0`)"
@@ -6910,7 +6909,7 @@ anchor = "A `u32le`-headed class-`21` pcurve (`A_21` and `B_21`) stores"
 
 [[record]]
 name = "sheet_plane_a4_00_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `a4 00` stores origin"
@@ -6959,7 +6958,7 @@ note = "Offset 66 is the 2-byte selector plus 64 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_b4_50_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `b4 50` stores origin"
@@ -7008,7 +7007,7 @@ note = "Offset 42 is the 2-byte selector plus 40 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_d4_68_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `d4 68` stores origin"
@@ -7049,7 +7048,7 @@ note = "Offset 34 is the 2-byte selector plus 32 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_b4_de_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `b4 de` stores origin"
@@ -7082,7 +7081,7 @@ note = "Offset 10 is the 2-byte selector plus 8 bytes of preceding binary64 fiel
 
 [[record]]
 name = "sheet_plane_d4_e8_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `d4 e8` stores origin"
@@ -7115,7 +7114,7 @@ note = "Offset 26 is the 2-byte selector plus 24 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_e4_58_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `e4 58` stores origin"
@@ -7156,7 +7155,7 @@ note = "Offset 34 is the 2-byte selector plus 32 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_00_1a_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 00 1a` stores origin"
@@ -7197,7 +7196,7 @@ note = "Offset 51 is the 3-byte selector plus 48 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_40_1b_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 40 1b` stores origin"
@@ -7238,7 +7237,7 @@ note = "Offset 43 is the 3-byte selector plus 40 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_50_1b_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 50 1b` stores origin"
@@ -7279,7 +7278,7 @@ note = "Offset 35 is the 3-byte selector plus 32 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_58_1b_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 58 1b` stores origin"
@@ -7312,7 +7311,7 @@ note = "Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_d0_1b_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 d0 1b` stores origin"
@@ -7345,7 +7344,7 @@ note = "Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_d8_1b_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 d8 1b` stores origin"
@@ -7370,7 +7369,7 @@ note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 field
 
 [[record]]
 name = "sheet_plane_08_00_18_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 00 18` stores origin XYZ"
@@ -7411,7 +7410,7 @@ note = "Offset 51 is the 3-byte selector plus 48 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_e8_1d_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 e8 1d` stores origin XYZ"
@@ -7435,30 +7434,6 @@ anchor = "Selector `08 e8 1d` stores origin XYZ"
 note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
 
 # --- §3.7 Product structure ------------------------------------------------
-
-[[record]]
-name = "constraint_type_name"
-parsed_by = "crates/cadmpeg-codec-catia/src/product/constraints.rs"
-kind = "byte"
-section = "3.7.7"
-anchor = "The other form is a name of 18 bytes"
-size = 18
-note = "The record is the name of a stored identity (section 7.3.4)."
-
-[[record.field]]
-name = "prefix"
-offset = 0
-type = "bytes[16]"
-source = "spec"
-anchor = "| `+0` | `02 10 80 94 19 D2 00 00 42 8A 37 80 BB 56 00 04` | type prefix |"
-value = [0x02, 0x10, 0x80, 0x94, 0x19, 0xd2, 0x00, 0x00, 0x42, 0x8a, 0x37, 0x80, 0xbb, 0x56, 0x00, 0x04]
-
-[[record.field]]
-name = "type"
-offset = 16
-type = "bytes[2]"
-source = "spec"
-anchor = "| `+16` | 2 bytes | constraint type |"
 
 [[record]]
 name = "connector_proxy_point"
@@ -7674,6 +7649,39 @@ offset = 12
 type = "u32"
 source = "spec"
 anchor = "| `+12` | `u32le` | time of the document, in seconds since 1970-01-01 |"
+
+[[record]]
+name = "stored_identity_prefixed_name"
+parsed_by = "crates/cadmpeg-codec-catia/src/wire/stored_identity.rs"
+kind = "byte"
+section = "7.3.4"
+anchor = "A prefixed name has 18 bytes"
+size = 18
+endianness = "big"
+note = "The record is the name of a stored identity (section 7.3.4)."
+
+[[record.field]]
+name = "opening"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "| `+0` | `02 10` | opening |"
+value = [0x02, 0x10]
+
+[[record.field]]
+name = "prefix"
+offset = 2
+type = "bytes[12]"
+source = "spec"
+anchor = "| `+2` | 12 bytes | prefix of the number sequence |"
+
+[[record.field]]
+name = "number"
+offset = 14
+type = "u32"
+endianness = "big"
+source = "spec"
+anchor = "| `+14` | `u32be` | number |"
 
 [[record]]
 name = "naming_report_row"

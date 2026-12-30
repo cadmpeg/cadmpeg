@@ -7,29 +7,33 @@
 //! cannot hold stays as the source stores it, and a retained record the archive
 //! cannot hold is left out; the report names each (§3.4, Paths item 4).
 
+mod brep;
 mod parametric;
 mod raw_member;
 mod synthesis;
 pub(crate) mod target;
 mod topology;
 
+pub use brep::plan_brep_file;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Seek, Write};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
+use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{edit_dropped, evaluation_stale, NativeDispositions};
+use cadmpeg_ir::codec::write::{ListedExportLoss, NativeDispositions};
 use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
 use serde::de::DeserializeOwned;
-use zip::write::SimpleFileOptions;
 
 use crate::native::{
     ArchiveSpan, ArchiveSpanRole, EntryEncoding, EntryFacts, ExtensionRecord, ObjectRecord,
     PropertyBody, PropertyRecord, ValueRecord,
 };
 use crate::persistence::{Graph, Vocabulary};
+use parametric::edits::ParameterEdits;
 use target::Resolution;
 
 trait WriteSeek: Write + Seek {}
@@ -39,8 +43,9 @@ fn write(
     ctx: &DecodeContext<'_>,
     output: &mut Vec<u8>,
     resolution: &Resolution<'_>,
+    edits: Option<&ParameterEdits<'_>>,
 ) -> Result<WriteOutcome, CodecError> {
-    write_seekable(ctx, &mut std::io::Cursor::new(output), resolution)
+    write_seekable(ctx, &mut std::io::Cursor::new(output), resolution, edits)
 }
 
 const UNREADABLE_ENTRY: &str = "whose archive entry record does not read";
@@ -55,7 +60,6 @@ const DROPPED_PROPERTY: &str =
 const UNREADABLE_SPAN: &str =
     "whose physical ledger span does not read; the archive member order it states is not kept";
 
-/// Native records the archive leaves out, by the reason the write omits them.
 #[derive(Debug, Default, Clone)]
 struct Omissions(BTreeMap<&'static str, Vec<String>>);
 
@@ -64,7 +68,6 @@ impl Omissions {
         self.0.entry(reason).or_default().push(id.into());
     }
 
-    /// Declare each omitted record dropped, so the write wrapper charges it.
     fn declare(&self, native: &mut NativeDispositions) {
         for (reason, ids) in &self.0 {
             native.drop_records("fcstd", reason, ids);
@@ -81,9 +84,6 @@ fn recover(error: CodecError) -> Result<(), CodecError> {
     }
 }
 
-/// The records of `arena` that read as `T`, and the ids of those that do not.
-/// An arena that reads whole reads on workers; any other is read again one
-/// record at a time from this context's counters.
 fn read_arena<T: DeserializeOwned + Send>(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
@@ -115,15 +115,11 @@ fn read_arena<T: DeserializeOwned + Send>(
     Ok((read, unreadable))
 }
 
-/// Repack the retained entry set with a patched `Document.xml`.
-///
-/// The replay law is already settled when this runs. A [`Resolution`] comes only
-/// from [`target::retained_baseline`], so the dialect written here is the one
-/// the retained `Document.xml` declares.
 fn write_seekable(
     ctx: &DecodeContext<'_>,
     output: &mut dyn WriteSeek,
     resolution: &Resolution<'_>,
+    edits: Option<&ParameterEdits<'_>>,
 ) -> Result<WriteOutcome, CodecError> {
     let namespace = resolution.namespace();
     let entries = resolution.entries();
@@ -136,8 +132,11 @@ fn write_seekable(
     let (objects, unreadable_objects) = read_arena::<ObjectRecord>(ctx, namespace, "objects")?;
     let (extensions, unreadable_extensions) =
         read_arena::<ExtensionRecord>(ctx, namespace, "extensions")?;
-    let (properties, unreadable_properties) =
+    let (mut properties, unreadable_properties) =
         read_arena::<PropertyRecord>(ctx, namespace, "properties")?;
+    if let Some(edits) = edits {
+        edits.apply(&mut properties);
+    }
     let written = written_document(ctx, resolution, &objects, &extensions, &properties)?;
     for id in written.unheld {
         omitted.push(UNHELD_PAYLOAD, id);
@@ -167,53 +166,29 @@ fn write_seekable(
     dropped.extend(unreadable_extensions);
     dropped.extend(unreadable_properties);
 
-    {
-        let mut archive = zip::ZipWriter::new(&mut *output);
-        let file_options = SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated)
-            .last_modified_time(zip::DateTime::default());
-        let write =
-            |archive: &mut zip::ZipWriter<_>, name: &str, data: &[u8]| -> Result<(), CodecError> {
-                archive.start_file(name, file_options).map_err(|error| {
-                    std::io::Error::other(format!("cannot write {name}: {error}"))
-                })?;
-                archive.write_all(data)?;
-                Ok(())
-            };
-        write(&mut archive, "Document.xml", written.xml.as_bytes())?;
-        for entry in entry_order(entries, &physical_ledger) {
-            let name = entry.name();
-            let copied = entry.encoding() == EntryEncoding::Deflate
-                && raw_member::copy(
-                    &mut archive,
-                    name,
-                    entry.data(),
-                    entry.crc32(),
-                    entry.byte_len(),
-                )?;
-            if !copied {
-                write(&mut archive, name, &entry.expanded(ctx)?)?;
-            }
-        }
-        archive.finish().map_err(|error| {
-            std::io::Error::other(format!("cannot finish FCStd archive: {error}"))
-        })?;
-    }
-    let mut losses = edit_dropped(
-        EntityKind::DesignFeature,
-        "FCStd",
-        "holds these records of the retained Document.xml as the source stores them, without \
+    write_archive(ctx, output, &written.xml, entries, &physical_ledger)?;
+    let mut losses = ListedExportLoss::EditDropped(EntityKind::DesignFeature)
+        .note(
+            "FCStd",
+            "holds these records of the retained Document.xml as the source stores them, without \
          their edits",
-        dropped,
-    )
-    .into_iter()
-    .collect::<Vec<_>>();
-    losses.extend(evaluation_stale(
+            dropped.iter().cloned(),
+        )
+        .into_iter()
+        .collect::<Vec<_>>();
+    losses.extend(ListedExportLoss::EvaluationStale.note(
         "FCStd",
         "writes input edits of these objects, or removes payload entry names from them, beside \
          their stored shapes, and their schema-2 declarations hold no recompute mark",
         written.stale,
     ));
+    for id in written.omitted_text {
+        losses.push(
+            crate::loss::FreecadLossCode::WriterRecordOmitted.note(format!(
+                "FCStd export omits control characters in {id}: XML has no form for them"
+            )),
+        );
+    }
     let notes = vec![
         format!(
             "semantic FCStd archive written for {} (SchemaVersion={} FileVersion={})",
@@ -225,26 +200,66 @@ fn write_seekable(
     ];
     Ok(WriteOutcome {
         census: cadmpeg_ir::report::export::EntityCensus {
-            basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
             counts: resolution.ir().census(),
+            ..cadmpeg_ir::report::export::EntityCensus::new(
+                cadmpeg_ir::report::export::CensusBasis::IrArenas,
+            )
         },
         losses,
+        kept: dropped,
         omitted,
         notes,
     })
 }
 
+/// Writes `xml` as `Document.xml` before the other archive entries.
+fn write_archive(
+    ctx: &DecodeContext<'_>,
+    output: &mut dyn WriteSeek,
+    xml: &str,
+    entries: &[target::Retained],
+    physical_ledger: &[ArchiveSpan],
+) -> Result<(), CodecError> {
+    let mut archive = zip::ZipWriter::new(output);
+    let file_options = cadmpeg_container::member_options(zip::CompressionMethod::Deflated);
+    let write =
+        |archive: &mut zip::ZipWriter<_>, name: &str, data: &[u8]| -> Result<(), CodecError> {
+            archive
+                .start_file(name, file_options)
+                .map_err(|error| std::io::Error::other(format!("cannot write {name}: {error}")))?;
+            archive.write_all(data)?;
+            Ok(())
+        };
+    write(&mut archive, "Document.xml", xml.as_bytes())?;
+    for entry in entry_order(entries, physical_ledger) {
+        let name = entry.name();
+        let copied = entry.encoding() == EntryEncoding::Deflate
+            && raw_member::copy(
+                &mut archive,
+                name,
+                entry.data(),
+                entry.crc32(),
+                entry.byte_len(),
+            )?;
+        if !copied {
+            write(&mut archive, name, &entry.expanded(ctx)?)?;
+        }
+    }
+    archive
+        .finish()
+        .map_err(|error| std::io::Error::other(format!("cannot finish FCStd archive: {error}")))?;
+    Ok(())
+}
+
 struct WriteOutcome {
     census: cadmpeg_ir::report::export::EntityCensus,
     losses: Vec<LossNote>,
-    /// The retained records the archive leaves out, declared dropped.
+    /// The records of the retained document whose edits the file does not hold.
+    kept: BTreeSet<String>,
     omitted: Omissions,
     notes: Vec<String>,
 }
 
-/// The retained entries in the source archive's order: each at the lowest
-/// offset of a local header the physical ledger states for its name, then
-/// those the ledger places nowhere, in arena order.
 fn entry_order<'e, E: EntryFacts>(entries: &'e [E], physical_ledger: &[ArchiveSpan]) -> Vec<&'e E> {
     let mut offsets = HashMap::new();
     for span in physical_ledger {
@@ -264,30 +279,17 @@ fn entry_order<'e, E: EntryFacts>(entries: &'e [E], physical_ledger: &[ArchiveSp
     ordered
 }
 
-/// The `Document.xml` the archive holds, and the edits of the document it
-/// leaves out.
 struct WrittenDocument {
     xml: String,
-    /// Records whose edit the output holds as the source stores them.
     dropped: BTreeSet<String>,
-    /// Schema-2 objects the output changes without a recompute mark: input
-    /// edits, properties written with an empty file name, or properties left
-    /// out.
     stale: BTreeSet<String>,
-    /// Properties written with an empty file name in place of an archive
-    /// entry the output does not hold.
     unheld: BTreeSet<String>,
-    /// Properties left out of the written file.
     omitted_properties: Vec<String>,
-    /// The archive members that the properties above name, which those
-    /// properties account for.
+    omitted_text: Vec<String>,
     members: HashSet<String>,
 }
 
 impl WrittenDocument {
-    /// The written `xml`, which reads back as `graph`, with every record of
-    /// the document that `graph` does not state named as dropped. The
-    /// document's properties are `unheld.expected`.
     fn read_back_as(
         xml: String,
         graph: &Graph,
@@ -295,6 +297,7 @@ impl WrittenDocument {
         held: &HashSet<&str>,
         stale: BTreeSet<String>,
         unheld: Unheld,
+        omitted_text: Vec<String>,
     ) -> Self {
         let (objects, extensions) = declarations;
         let none = BTreeSet::new();
@@ -307,36 +310,20 @@ impl WrittenDocument {
             stale,
             unheld: unheld.emptied,
             omitted_properties: unheld.omitted,
+            omitted_text,
             members: unheld.members,
         }
     }
 }
 
-/// The properties naming an archive entry the output does not hold, by how
-/// the written `Document.xml` states them.
 struct Unheld {
-    /// The document's properties as the written file states them: each
-    /// property written as stored without the entries the output does not
-    /// hold, every other written property as written, and none of those
-    /// left out.
     expected: Vec<PropertyRecord>,
-    /// Properties written with an empty file name.
     emptied: BTreeSet<String>,
-    /// Properties left out.
     omitted: Vec<String>,
-    /// The archive members that the properties written with an empty file
-    /// name, or left out, name. A property written as stored accounts for
-    /// none: the ledger span of each member it names is omitted by its own
-    /// id.
     members: HashSet<String>,
 }
 
 impl Unheld {
-    /// Splits `unheld` into the properties written with an empty file name,
-    /// those left out (`left_out`), and those written as stored
-    /// (`as_stored`, which holds `left_out`). `written` holds the document's
-    /// properties with every `removed` file name made empty, in the order of
-    /// `originals`.
     fn split(
         written: &[PropertyRecord],
         originals: &[PropertyRecord],
@@ -440,9 +427,6 @@ fn written_document(
     };
     let mut writable = properties.to_vec();
     let mut kept = BTreeSet::new();
-    // Each property goes from its record to its stored record to as stored
-    // at most once each, so four passes settle properties that do not change
-    // how another reads back.
     for _ in 0..4 {
         let patch = patch_document(ctx, source, &writable, &kept)?;
         if fall_back(&mut writable, &mut stored, &mut kept, patch.unwritten) {
@@ -478,6 +462,7 @@ fn written_document(
             )?;
             let unheld =
                 Unheld::split(properties, originals, &unheld, (&kept, &left_out), &removed);
+            let omitted_text = kept_omitted_text(patch.omitted_text, &left_out);
             return Ok(WrittenDocument::read_back_as(
                 written.xml,
                 &written.graph,
@@ -485,6 +470,7 @@ fn written_document(
                 &held,
                 written.stale,
                 unheld,
+                omitted_text,
             ));
         }
         fall_back(&mut writable, &mut stored, &mut kept, differing);
@@ -498,8 +484,13 @@ fn written_document(
     )
 }
 
-/// A patched `Document.xml`, how it reads back, and the object declarations
-/// it states.
+fn kept_omitted_text(omitted_text: Vec<String>, left_out: &BTreeSet<String>) -> Vec<String> {
+    omitted_text
+        .into_iter()
+        .filter(|id| !left_out.contains(id))
+        .collect()
+}
+
 struct Written {
     xml: String,
     graph: Graph,
@@ -507,11 +498,6 @@ struct Written {
     stale: BTreeSet<String>,
 }
 
-/// `written` without the element of each property in `named`, which the
-/// patch writes as stored although it names an entry the output does not
-/// hold, with each such object marked as for an emptied file name (W1), and
-/// the properties left out. Where that file does not read back as `holds`
-/// accepts, `written` is returned unchanged and none is left out.
 fn without_unresolved<'p>(
     ctx: &DecodeContext<'_>,
     resolution: &Resolution<'_>,
@@ -558,10 +544,6 @@ fn without_unresolved<'p>(
     ))
 }
 
-/// `xml` without the element of each property in `named`, with the count of
-/// its container lowered, and the properties removed. A property whose
-/// element `xml` does not hold as its retained text, or whose container
-/// declares no count of its kind, stays. `None` where none is removed.
 fn without_properties(
     ctx: &DecodeContext<'_>,
     xml: &str,
@@ -653,9 +635,6 @@ fn without_properties(
     Ok(Some((output, removed)))
 }
 
-/// Moves each property in `failed` one rung down: to its stored record with
-/// the empty file name, where `stored` holds one, else into `kept`. Returns
-/// whether a property took its stored record.
 fn fall_back(
     writable: &mut [PropertyRecord],
     stored: &mut HashMap<String, PropertyRecord>,
@@ -683,14 +662,6 @@ fn fall_back(
     substituted
 }
 
-/// `Document.xml` as the source stores it, except that each property naming
-/// a `removed` archive entry is written with an empty file name and its
-/// object is marked as on the patched rung. `expected` holds the document's
-/// objects, extensions, and properties, the properties both with each
-/// `removed` file name made empty and as the document holds them. Every edit the
-/// document holds of a record the source stores otherwise is reported
-/// dropped. Where the stored `Document.xml` does not read back, the archive
-/// holds it unchanged and the report names the document.
 fn stored_document(
     ctx: &DecodeContext<'_>,
     resolution: &Resolution<'_>,
@@ -734,6 +705,7 @@ fn stored_document(
                     held,
                     stale,
                     unheld,
+                    patch.omitted_text,
                 ));
             }
         }
@@ -744,12 +716,11 @@ fn stored_document(
         stale: BTreeSet::new(),
         unheld: BTreeSet::new(),
         omitted_properties: Vec::new(),
+        omitted_text: Vec::new(),
         members: HashSet::new(),
     })
 }
 
-/// The owners of the properties in `unheld` outside `kept`: those written
-/// with an empty file name.
 fn emptied_owners<'p>(
     properties: &'p [PropertyRecord],
     unheld: &BTreeSet<String>,
@@ -789,8 +760,6 @@ fn marked_objects(
     (marked, stale)
 }
 
-/// `xml` with the `Touched` marks of `marked` written, where the schema has
-/// the mark.
 fn with_touches(
     ctx: &DecodeContext<'_>,
     resolution: &Resolution<'_>,
@@ -804,8 +773,6 @@ fn with_touches(
     }
 }
 
-/// `properties` with each value attribute that names a `removed` entry made
-/// empty, and the ids of the properties that changed.
 fn without_entries(
     properties: &[PropertyRecord],
     removed: &HashSet<String>,
@@ -842,9 +809,6 @@ fn without_entries(
     (properties, unheld)
 }
 
-/// Parse a written `Document.xml` as the decoder does, or `None` where it does
-/// not read. With `resolve`, each property's archive entries are resolved
-/// against the entries the output holds.
 fn read_back(
     ctx: &DecodeContext<'_>,
     xml: &str,
@@ -875,9 +839,6 @@ fn read_back(
     }
 }
 
-/// The properties outside `kept` whose record the written graph does not
-/// state: a repeated id, a record the graph lacks or reads otherwise, or an
-/// edited value that names an archive entry the output does not hold.
 fn differing_properties(
     expected: &[PropertyRecord],
     written: &Graph,
@@ -885,47 +846,36 @@ fn differing_properties(
     edited: &BTreeSet<String>,
     held: &HashSet<&str>,
 ) -> BTreeSet<String> {
-    let mut differing = BTreeSet::new();
-    let mut expected_by_id = HashMap::with_capacity(expected.len());
-    for property in expected
-        .iter()
-        .filter(|property| !kept.contains(&property.id))
-    {
-        if expected_by_id
-            .insert(property.id.as_str(), property)
-            .is_some()
-        {
-            differing.insert(property.id.clone());
-        }
-    }
-    let mut written_by_id = HashMap::with_capacity(written.properties.len());
-    for property in &written.properties {
-        if written_by_id
-            .insert(property.id.as_str(), property)
-            .is_some()
-            && expected_by_id.contains_key(property.id.as_str())
-        {
-            differing.insert(property.id.clone());
-        }
-    }
-    for (id, property) in expected_by_id {
-        let holds = written_by_id.get(id).is_some_and(|candidate| {
-            same_property_semantics(property, candidate)
-                && (!edited.contains(id)
-                    || candidate
-                        .side_entries()
-                        .iter()
-                        .all(|entry| held.contains(entry.as_str())))
-        });
-        if !holds {
-            differing.insert(property.id.clone());
-        }
-    }
-    differing
+    let expected = cadmpeg_core::decode::unique_index(
+        expected
+            .iter()
+            .filter(|property| !kept.contains(&property.id))
+            .map(|property| (property.id.as_str(), property)),
+    );
+    let written = cadmpeg_core::decode::unique_index(
+        written
+            .properties
+            .iter()
+            .map(|property| (property.id.as_str(), property)),
+    );
+    let holds = |id: &str, property: &PropertyRecord| {
+        let Some(Some(candidate)) = written.get(id) else {
+            return false;
+        };
+        same_property_semantics(property, candidate)
+            && (!edited.contains(id)
+                || candidate
+                    .side_entries()
+                    .iter()
+                    .all(|entry| held.contains(entry.as_str())))
+    };
+    expected
+        .into_iter()
+        .filter(|(id, property)| !property.is_some_and(|property| holds(id, property)))
+        .map(|(id, _)| id.to_owned())
+        .collect()
 }
 
-/// The properties the written graph states that the document holds no record
-/// of: a removal the patch does not write.
 fn absent_properties(expected: &[PropertyRecord], written: &Graph) -> Vec<String> {
     let expected = expected
         .iter()
@@ -939,9 +889,6 @@ fn absent_properties(expected: &[PropertyRecord], written: &Graph) -> Vec<String
         .collect()
 }
 
-/// The object and extension records whose declaration the written graph does
-/// not state as the document does, including declarations the document no
-/// longer holds.
 fn declaration_edits(
     expected_objects: &[ObjectRecord],
     expected_extensions: &[ExtensionRecord],
@@ -1069,8 +1016,11 @@ fn patch_object_touches(
             let Some(object) = node.attribute("name").and_then(|name| by_name.get(name)) else {
                 continue;
             };
-            if object.attributes.get("Touched").map(String::as_str) != Some("1")
-                || node.attribute("Touched") == Some("1")
+            if !object.is_touched()
+                || node
+                    .attribute("Touched")
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .is_some_and(|value| value != 0)
             {
                 continue;
             }
@@ -1090,17 +1040,12 @@ fn patch_object_touches(
     Ok(Some(output))
 }
 
-/// `Document.xml` with each property outside `kept` written over its
-/// retained span.
 struct PatchedProperties {
     xml: String,
-    /// Objects an edited property is an input of.
     changed_inputs: HashSet<String>,
-    /// Properties whose written form differs from the stored one.
     edited: BTreeSet<String>,
-    /// Properties left as stored: the span the record names does not hold its
-    /// retained text, or the edit has no serializer here.
     unwritten: BTreeSet<String>,
+    omitted_text: Vec<String>,
 }
 
 fn patch_document(
@@ -1119,6 +1064,7 @@ fn patch_document(
         changed_inputs: HashSet::new(),
         edited: BTreeSet::new(),
         unwritten: BTreeSet::new(),
+        omitted_text: Vec::new(),
     };
     let mut cursor = 0usize;
     for property in ordered {
@@ -1126,7 +1072,7 @@ fn patch_document(
             patched.unwritten.insert(property.id.clone());
             continue;
         };
-        let serialized = match serialize_property(ctx, property) {
+        let (serialized, dropped_text) = match serialize_property(ctx, property) {
             Ok(serialized) => serialized,
             Err(error) => {
                 recover(error)?;
@@ -1134,6 +1080,9 @@ fn patch_document(
                 continue;
             }
         };
+        if dropped_text {
+            patched.omitted_text.push(property.id.clone());
+        }
         if serialized != property.xml.text() {
             patched.edited.insert(property.id.clone());
             if crate::mutation::requires_recompute(property) {
@@ -1148,8 +1097,6 @@ fn patch_document(
     Ok(patched)
 }
 
-/// The byte range of `property`'s retained text in `source`, where it starts
-/// at or after `cursor` and `source` holds that text there.
 fn retained_span(source: &str, property: &PropertyRecord, cursor: usize) -> Option<(usize, usize)> {
     let start = usize::try_from(property.xml.start()).ok()?;
     let end = usize::try_from(property.xml.end()).ok()?;
@@ -1160,8 +1107,6 @@ const DOCUMENT_XML: &str = "FreeCAD document XML tree";
 const RETAINED_PROPERTY: &str = "FreeCAD retained property XML";
 const RETAINED_VALUE: &str = "FreeCAD retained property value XML";
 
-/// Parse XML the write holds as input of the write's session, so that every
-/// ceiling of the caller's limits refuses it with `ResourceLimit`.
 fn parse_retained<'input>(
     ctx: &DecodeContext<'_>,
     text: &'input str,
@@ -1179,12 +1124,12 @@ fn parse_retained<'input>(
 fn serialize_property(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
-) -> Result<String, CodecError> {
+) -> Result<(String, bool), CodecError> {
     let wrapped = format!("<Root>{}</Root>", property.xml.text());
     let parsed = parse_retained(ctx, &wrapped, RETAINED_PROPERTY)?;
     validate_property_wrapper(&parsed, property)?;
     if matches!(property.body, PropertyBody::Unreadable(_)) {
-        return Ok(property.xml.text().to_owned());
+        return Ok((property.xml.text().to_owned(), false));
     }
     let mut replacement = property.xml.text().to_owned();
 
@@ -1206,8 +1151,10 @@ fn serialize_property(
         )));
     }
     let mut edits = Vec::new();
+    let mut dropped = false;
     for (value, (start, end)) in property.values().iter().zip(source_ranges) {
-        let serialized = serialize_value(ctx, value)?;
+        let (serialized, value_dropped) = serialize_value(ctx, value)?;
+        dropped |= value_dropped;
         if serialized == value.raw_xml {
             continue;
         }
@@ -1229,7 +1176,7 @@ fn serialize_property(
     for (start, end, serialized) in edits.into_iter().rev() {
         replacement.replace_range(start..end, &serialized);
     }
-    Ok(replacement)
+    Ok((replacement, dropped))
 }
 
 fn validate_property_wrapper(
@@ -1263,7 +1210,10 @@ fn validate_property_wrapper(
     Ok(())
 }
 
-fn serialize_value(ctx: &DecodeContext<'_>, value: &ValueRecord) -> Result<String, CodecError> {
+fn serialize_value(
+    ctx: &DecodeContext<'_>,
+    value: &ValueRecord,
+) -> Result<(String, bool), CodecError> {
     let wrapped = format!("<Root>{}</Root>", value.raw_xml);
     let parsed = parse_retained(ctx, &wrapped, RETAINED_VALUE)?;
     let original = parsed
@@ -1282,7 +1232,7 @@ fn serialize_value(ctx: &DecodeContext<'_>, value: &ValueRecord) -> Result<Strin
         && original_attributes == value.attributes
         && original_text == value.text
     {
-        return Ok(value.raw_xml.clone());
+        return Ok((value.raw_xml.clone(), false));
     }
     if original.children().any(|node| node.is_element()) {
         return Err(CodecError::NotImplemented(format!(
@@ -1291,42 +1241,27 @@ fn serialize_value(ctx: &DecodeContext<'_>, value: &ValueRecord) -> Result<Strin
         )));
     }
     let mut serialized = String::new();
+    let mut dropped = false;
     serialized.push('<');
     serialized.push_str(&value.tag);
     for (name, content) in &value.attributes {
         serialized.push(' ');
         serialized.push_str(name);
         serialized.push_str("=\"");
-        escape_xml(content, &mut serialized, true);
+        dropped |= push_xml(&mut serialized, content, XmlPlace::Attribute);
         serialized.push('"');
     }
     match &value.text {
         Some(text) => {
             serialized.push('>');
-            escape_xml(text, &mut serialized, false);
+            dropped |= push_xml(&mut serialized, text, XmlPlace::Content);
             serialized.push_str("</");
             serialized.push_str(&value.tag);
             serialized.push('>');
         }
         None => serialized.push_str("/>"),
     }
-    Ok(serialized)
-}
-
-pub(crate) fn escape_xml(value: &str, output: &mut String, attribute: bool) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' if attribute => output.push_str("&quot;"),
-            '\'' if attribute => output.push_str("&apos;"),
-            '\t' => output.push_str("&#9;"),
-            '\n' => output.push_str("&#10;"),
-            '\r' => output.push_str("&#13;"),
-            other => output.push(other),
-        }
-    }
+    Ok((serialized, dropped))
 }
 
 #[cfg(test)]

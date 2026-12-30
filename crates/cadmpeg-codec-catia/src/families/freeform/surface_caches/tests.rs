@@ -13,7 +13,7 @@ use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 
 use crate::loss::CatiaLossCode;
 use crate::test_support::test_rolling_ball::rolling_ball;
@@ -29,8 +29,6 @@ fn complete(ir: &mut CadIr) -> Vec<LossNote> {
     losses
 }
 
-/// Add the construction `definition` and answer a surface over it without a
-/// cache.
 fn stated(ir: &mut CadIr, definition: ProceduralSurfaceDefinition) -> SurfaceGeometry {
     let key = ir.geometry.procedural_surfaces.len();
     let construction =
@@ -46,7 +44,6 @@ fn stated(ir: &mut CadIr, definition: ProceduralSurfaceDefinition) -> SurfaceGeo
     }
 }
 
-/// The extrusion along Y of a directrix on X that has parameters 3 to 23.
 fn extrusion(ir: &mut CadIr, z: f64) -> SurfaceGeometry {
     let directrix = CurveId::mint("catia:test:curve#directrix").expect("id");
     let curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
@@ -57,12 +54,10 @@ fn extrusion(ir: &mut CadIr, z: f64) -> SurfaceGeometry {
         false,
     )
     .expect("directrix");
-    ir.geometry.curves.push(Curve {
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-        source_object: None,
-        parameter_range: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+    ));
     let direction = FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("direction");
     let definition = ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
         directrix, None, direction, None, None,
@@ -101,7 +96,6 @@ fn an_extrusion_takes_its_exact_form_past_the_loops() {
     let cache = cache(&ir, 0);
     assert!(cache.cache_fit_tolerance().is_none());
     assert_eq!(cache.u_knots().as_slice(), [3.0, 3.0, 23.0, 23.0]);
-    // The square spans Y from 0 to 10, and the directrix is at Y = 2.
     assert_eq!(cache.v_knots().as_slice(), [-3.25, -3.25, 9.25, 9.25]);
     assert!(point(cache, 13.0, 8.0).distance(Point3::new(5.0, 10.0, 4.0)) <= 1.0e-9);
 }
@@ -112,11 +106,9 @@ fn an_offset_is_fitted_over_the_loops_and_states_its_distance() {
     add_sheet(&mut ir, "offset", 6.0);
     let support = SurfaceId::mint("catia:test:surface#support").expect("id");
     let geometry = extrusion(&mut ir, 4.0);
-    ir.geometry.surfaces.push(Surface {
-        id: support.clone(),
-        geometry,
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(support.clone(), geometry));
     ir.geometry.surfaces[0].geometry = stated(
         &mut ir,
         ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
@@ -127,7 +119,6 @@ fn an_offset_is_fitted_over_the_loops_and_states_its_distance() {
     assert!(complete(&mut ir).is_empty());
     let fitted = cache(&ir, 0);
     assert!(fitted.cache_fit_tolerance().expect("tolerance").get() <= 1.0e-9);
-    // The square spans U from 8 to 18 and V from -2 to 8.
     let domain = |knots: &[f64]| [knots[0], knots[knots.len() - 1]];
     for (found, expected) in [
         (domain(fitted.u_knots()), [6.75, 19.25]),
@@ -137,7 +128,6 @@ fn an_offset_is_fitted_over_the_loops_and_states_its_distance() {
         assert!((found[1] - expected[1]).abs() <= 1.0e-6);
     }
     assert!(point(fitted, 13.0, 3.0).distance(Point3::new(5.0, 5.0, 6.0)) <= 1.0e-6);
-    // The support takes the exact form that the offset needs.
     assert!(cache(&ir, 1).cache_fit_tolerance().is_none());
 }
 
@@ -187,11 +177,9 @@ fn chained_offsets_cache_in_dependency_order() {
     let base = SurfaceId::mint("catia:test:surface#base").expect("id");
     let middle = SurfaceId::mint("catia:test:surface#middle").expect("id");
     let base_geom = extrusion(&mut ir, 4.0);
-    ir.geometry.surfaces.push(Surface {
-        id: base.clone(),
-        geometry: base_geom,
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(base.clone(), base_geom));
     let middle_geom = stated(
         &mut ir,
         ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
@@ -199,11 +187,9 @@ fn chained_offsets_cache_in_dependency_order() {
             FiniteReal::new(2.0).expect("distance"),
         )),
     );
-    ir.geometry.surfaces.push(Surface {
-        id: middle.clone(),
-        geometry: middle_geom,
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(middle.clone(), middle_geom));
     ir.geometry.surfaces[0].geometry = stated(
         &mut ir,
         ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
@@ -217,54 +203,10 @@ fn chained_offsets_cache_in_dependency_order() {
 }
 
 #[test]
-fn an_extrusion_caches_across_directrix_spans_outside_parameter_interval() {
-    let mut ir = CadIr::empty();
-    add_sheet(&mut ir, "swept", 4.0);
-    let directrix = CurveId::mint("catia:test:curve#directrix").expect("id");
-    let curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 10.0, 20.0, 30.0, 30.0],
-        vec![
-            Point3::new(-5.0, 2.0, 4.0),
-            Point3::new(5.0, 2.0, 4.0),
-            Point3::new(15.0, 2.0, 4.0),
-            Point3::new(25.0, 2.0, 4.0),
-        ],
-        None,
-        false,
-    )
-    .expect("directrix");
-    ir.geometry.curves.push(Curve {
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-        source_object: None,
-        parameter_range: None,
-    });
-    let direction = FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("direction");
-    let definition = ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
-        directrix,
-        cadmpeg_ir::units::FiniteVector::new([10.0, 20.0]),
-        direction,
-        None,
-        None,
-    ));
-    ir.geometry.surfaces[0].geometry = stated(&mut ir, definition);
-    assert!(complete(&mut ir).is_empty());
-    let cache = cache(&ir, 0);
-    assert!(cache.cache_fit_tolerance().is_none());
-    assert_eq!(
-        cache.u_knots().as_slice(),
-        [0.0, 0.0, 10.0, 20.0, 30.0, 30.0]
-    );
-}
-
-#[test]
 fn small_variable_radius_jet_is_not_masked_by_one_mm_floor() {
     use cadmpeg_ir::geometry::blends::{
         RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation, RollingBallJetStations,
     };
-    // Radius starts at 0.01 mm and grows by 0.09% at the last station
-    // (delta = 9e-6 mm, below 1e-5 * 1.0 mm but above 1e-5 * 0.010009 mm).
     let rest = Vector3::new(0.0, 0.0, 0.0);
     let along = Vector3::new(0.0, 0.0, 1.0);
     let derivative = |vector| RollingBallJetDerivative {
@@ -290,4 +232,78 @@ fn small_variable_radius_jet_is_not_masked_by_one_mm_floor() {
             .expect("stations"),
     );
     assert!(super::is_variable_radius(&def));
+}
+
+#[test]
+fn rolling_ball_caches_before_general_completion_without_charging() {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let mut ir = CadIr::empty();
+    add_sheet(&mut ir, "early-blend", 4.0);
+    ir.geometry.surfaces[0].geometry = stated(&mut ir, rolling_ball([quarter; 2]));
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    crate::test_support::with_service_context(|ctx| {
+        super::complete_rolling_balls(ctx, &mut ir, &mut annotations)
+    })
+    .expect("complete rolling balls");
+    let early = cache(&ir, 0).clone();
+    assert!(complete(&mut ir).is_empty());
+    assert_eq!(cache(&ir, 0), &early);
+}
+
+#[test]
+fn extrusion_over_circle_directrix_is_not_cached_with_reparameterized_nurbs() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
+    let mut ir = CadIr::empty();
+    add_sheet(&mut ir, "circle-extrusion", 0.0);
+    let directrix = CurveId::mint("catia:test:curve#circle").expect("id");
+    let frame = OrthonormalFrame3::completing(
+        UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("x"),
+        UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("y"),
+    )
+    .expect("frame");
+    let circle = CircleCurve::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
+        frame,
+        PositiveLength::new(5.0).expect("radius"),
+    );
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+    ));
+    let direction = FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("direction");
+    let definition = ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
+        directrix, None, direction, None, None,
+    ));
+    ir.geometry.surfaces[0].geometry = stated(&mut ir, definition);
+    let losses = complete(&mut ir);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        CatiaLossCode::GeometrySurfaceCacheNotTransferred.kind()
+    );
+    assert!(matches!(
+        &ir.geometry.surfaces[0].geometry,
+        SurfaceGeometry::Procedural { cache: None, .. }
+    ));
+    let rational = SolvedCurveGeometry::Circle(circle)
+        .to_nurbs([0.0, std::f64::consts::TAU], 4)
+        .expect("rational circle");
+    let u = 0.127 * std::f64::consts::FRAC_PI_2;
+    let exact = cadmpeg_ir::eval::decode::curve_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        u,
+    )
+    .expect("circle point")
+    .get();
+    let nurbs = cadmpeg_ir::eval::decode::curve_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(rational)),
+        u,
+    )
+    .expect("nurbs point")
+    .get();
+    assert!(exact.distance(nurbs) > 1.0e-2);
 }

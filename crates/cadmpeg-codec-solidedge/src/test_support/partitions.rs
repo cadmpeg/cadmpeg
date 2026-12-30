@@ -15,7 +15,20 @@ pub(crate) fn sphere_partition() -> Vec<u8> {
     bytes
 }
 
-/// The sphere partition with a second sphere body, of nodes 32 to 35.
+/// Wraps the node stream `body` in the header of a partition.
+pub(crate) fn carrier_partition(body: Vec<u8>) -> Vec<u8> {
+    let mut bytes = b"PS".to_vec();
+    for text in [
+        b": TRANSMIT FILE (partition)".as_slice(),
+        b"SCH_999_999_13006",
+    ] {
+        bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        bytes.extend_from_slice(text);
+    }
+    bytes.extend(body);
+    bytes
+}
+
 pub(crate) fn two_sphere_bodies_partition() -> Vec<u8> {
     let mut bytes = sphere_partition();
     bytes.truncate(bytes.len() - 4);
@@ -24,8 +37,6 @@ pub(crate) fn two_sphere_bodies_partition() -> Vec<u8> {
     bytes
 }
 
-/// The nodes of one sphere body: the body at index `base`, then its shell,
-/// face and surface at the three following indices.
 fn sphere_body(bytes: &mut Vec<u8>, base: u16) {
     node(bytes, 12, base);
     integer(bytes, 0);
@@ -79,14 +90,10 @@ fn sphere_body(bytes: &mut Vec<u8>, base: u16) {
     }
 }
 
-/// The sphere partition whose body owns one attribute of the definition
-/// named `definition`, with the character value `role`.
 pub(crate) fn role_partition(definition: &str, role: &str) -> Vec<u8> {
     role_partition_with_identifier(definition, role, None)
 }
 
-/// [`role_partition`] whose attribute also holds a `REAL_VALUES` node of the
-/// body identifier and the entry ordinal, when `identifier` is set.
 pub(crate) fn role_partition_with_identifier(
     definition: &str,
     role: &str,
@@ -168,7 +175,6 @@ pub(crate) fn body_entry(flags: u32, kind: u32, identifier: u32, name: &str) -> 
     bytes
 }
 
-/// A `PartsLiteData` body entry of the older layout.
 pub(crate) fn older_body_entry(flags: u32, kind: u32, identifier: u32) -> Vec<u8> {
     let feature: Vec<u16> = "Feature_1".encode_utf16().chain([0]).collect();
     let mut bytes = b"QQQQ".to_vec();
@@ -187,28 +193,14 @@ pub(crate) fn older_body_entry(flags: u32, kind: u32, identifier: u32) -> Vec<u8
     bytes
 }
 
-/// One solid body holding two solid regions and the void region, each solid
-/// region owning one shell with one face on the shared sphere surface.
 pub(crate) fn two_solid_regions_partition() -> Vec<u8> {
     shell_regions_partition(b'S', false)
 }
 
-/// One solid body holding a solid region with one face and a void region with
-/// one cavity shell and one face, besides the exterior void region that owns
-/// no shell.
 pub(crate) fn solid_with_cavity_partition() -> Vec<u8> {
     shell_regions_partition(b'V', false)
 }
 
-/// The two solid regions of [`two_solid_regions_partition`], with a shell that
-/// holds no face under the exterior void region.
-pub(crate) fn solid_regions_with_void_shell_partition() -> Vec<u8> {
-    shell_regions_partition(b'S', true)
-}
-
-/// A body with a region of type `S` owning shell 3 and a region of type
-/// `second` owning shell 6, each shell with one face, then the exterior void
-/// region, which owns shell 11 without a face when `exterior_shell` is set.
 fn shell_regions_partition(second: u8, exterior_shell: bool) -> Vec<u8> {
     let mut bytes = body_partition(1, [1, 1, 1, 8, 1, 1]);
     for (shell, face, region) in [(3u16, 4u16, 8u16), (6, 7, 9)] {
@@ -249,7 +241,6 @@ fn shell_regions_partition(second: u8, exterior_shell: bool) -> Vec<u8> {
     bytes
 }
 
-/// `sphere_partition` up to its first node.
 pub(super) fn partition_header() -> Vec<u8> {
     let mut sphere = sphere_partition();
     let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
@@ -260,8 +251,6 @@ pub(super) fn partition_header() -> Vec<u8> {
     sphere
 }
 
-/// The partition header and a body node (12) of body kind `kind` with the
-/// trailing references `links`.
 fn body_partition(kind: u8, links: [u16; 6]) -> Vec<u8> {
     let mut bytes = partition_header();
     node(&mut bytes, 12, 2);
@@ -457,27 +446,18 @@ pub(crate) fn cube_partition() -> Vec<u8> {
     bytes
 }
 
-/// A planar disc face of radius 5 mm bounded by one ring edge on a circle, with
-/// no vertex: the single fin is its own successor and predecessor.
 pub(crate) fn disc_partition() -> Vec<u8> {
     ring_face_partition(None)
 }
 
-/// The ring face of `disc_partition` on a `SWEPT_SURF` whose section is the
-/// ring's circle, swept along +Z with the stated scale.
 pub(crate) fn swept_ring_partition(scale: f64) -> Vec<u8> {
     ring_face_partition(Some(scale))
 }
 
-/// The ring face of `disc_partition` whose edge names no curve and whose fin
-/// names an `SP_CURVE` (type 137, node 10) on no surface: the edge has
-/// neither a vertex nor a carrier.
 pub(crate) fn uncarried_ring_partition() -> Vec<u8> {
     uncarried(disc_partition())
 }
 
-/// The ring face of `swept_ring_partition` with the edge and fin of
-/// `uncarried_ring_partition`.
 pub(crate) fn uncarried_swept_ring_partition(scale: f64) -> Vec<u8> {
     uncarried(swept_ring_partition(scale))
 }
@@ -560,6 +540,63 @@ fn ring_face_partition(swept: Option<f64>) -> Vec<u8> {
     bytes
 }
 
+/// `partition` with each `(node, field)` set to a node index, followed by `nodes`.
+pub(crate) fn relinked(
+    mut partition: Vec<u8>,
+    fields: &[(u32, &str, u16)],
+    nodes: &cadmpeg_parasolid::test_support::xt_nodes::XtNodes,
+) -> Vec<u8> {
+    let ranges: Vec<_> = {
+        let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
+            .unwrap()
+            .unwrap();
+        fields
+            .iter()
+            .map(|(index, field, value)| {
+                let node = records.nodes().find(|node| node.index() == *index).unwrap();
+                (node.field_range(field).unwrap(), *value)
+            })
+            .collect()
+    };
+    for (range, value) in ranges {
+        partition[range].copy_from_slice(&value.to_be_bytes());
+    }
+    let terminator = 4;
+    partition.truncate(partition.len() - terminator);
+    partition.extend(nodes.plain_nodes());
+    partition
+}
+
+/// The model and the losses of the partition stream `bytes`.
+pub(crate) fn project_partition(
+    bytes: &[u8],
+) -> (cadmpeg_ir::CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    let records = cadmpeg_parasolid::records::PrimaryRecords::read(bytes)
+        .unwrap()
+        .unwrap();
+    let nodes: crate::carrier::Nodes<'_> =
+        records.nodes().map(|node| (node.index(), node)).collect();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
+    let mut losses = Vec::new();
+    let projected = crate::brep::project(
+        &ctx,
+        crate::brep::Partition {
+            nodes: &nodes,
+            terminated: records.is_terminated(),
+        },
+        0,
+        &crate::brep::Origin::new(cadmpeg_ir::stream_name!("solidedge:test"), 0),
+        &std::collections::BTreeMap::new(),
+        false,
+        &mut losses,
+    )
+    .unwrap();
+    (projected.ir, losses)
+}
+
 fn wire_id(base: u16, index: usize) -> u16 {
     base + u16::try_from(index).unwrap()
 }
@@ -574,23 +611,6 @@ pub(super) fn vector(bytes: &mut Vec<u8>, values: [f64; 3]) {
     }
 }
 
-/// The ring face of `disc_partition` whose edge names an `INTERSECTION` of the
-/// face's plane and a cylinder (node 10) that no face uses.
-pub(crate) fn intersection_ring_partition() -> Vec<u8> {
-    intersection_ring_with(|bytes| {
-        node(bytes, 51, 10);
-        integer(bytes, 0);
-        pointers(bytes, &[1, 2, 1, 1, 1]);
-        bytes.push(b'+');
-        vector(bytes, [0.0, 0.0, 0.0]);
-        vector(bytes, [0.0, 0.0, 1.0]);
-        real(bytes, 0.005);
-        vector(bytes, [1.0, 0.0, 0.0]);
-    })
-}
-
-/// `intersection_ring_partition` with a `SWEPT_SURF` (node 10) as the unused
-/// support: a line section (node 11) swept along +Z with a null scale.
 pub(crate) fn intersection_swept_support_partition() -> Vec<u8> {
     intersection_ring_with(|bytes| {
         node(bytes, 67, 10);
@@ -630,7 +650,6 @@ fn intersection_ring_with(support: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     bytes.extend_from_slice(&[0, 1, 0, 1]);
     bytes
 }
-/// A wire shell with a line edge and a free vertex, in metres.
 pub(crate) fn wire_members_partition(broken_chain: bool) -> Vec<u8> {
     let mut bytes = body_partition(2, [1; 6]);
     node(&mut bytes, 13, 3);
@@ -674,19 +693,13 @@ pub(crate) fn wire_members_partition(broken_chain: bool) -> Vec<u8> {
     bytes
 }
 
-/// Which vertex-ownership case [`general_acorn_and_wire_partition`] emits.
 #[derive(Clone, Copy)]
 pub(crate) enum AcornVertexCase {
-    /// Two acorn shells whose vertices chain into the body's edge vertices.
     SharedBodyList,
-    /// An acorn shell whose `vertex` names an edge vertex owned by the shell.
     ShellOwnedEdgeVertex,
-    /// An acorn shell whose `vertex` names an edge vertex owned by the body.
     BodyOwnedEdgeVertex,
 }
 
-/// A general body (type 6) with two acorn shells and a wire shell whose
-/// vertices share one `VERTEX.next` list.
 pub(crate) fn general_acorn_and_wire_partition(case: AcornVertexCase) -> Vec<u8> {
     struct VertexSpec {
         id: u16,
@@ -868,15 +881,7 @@ pub(crate) fn edge_sp_partition(cylinder: bool, trimmed: bool) -> Vec<u8> {
         nodes.trimmed_curve(31, 30, [[0.0; 3]; 2], [0.75, 0.25]);
     }
     nodes.edge(40, 1, if trimmed { 31 } else { 30 });
-    let description = b": TRANSMIT FILE (partition)";
-    let schema = b"SCH_999_999_13006";
-    let mut bytes = b"PS".to_vec();
-    bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(description);
-    bytes.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(schema);
-    bytes.extend(nodes.stream_body());
-    bytes
+    carrier_partition(nodes.stream_body())
 }
 
 pub(crate) fn spun_partition(arc: bool, profile: u16) -> Vec<u8> {

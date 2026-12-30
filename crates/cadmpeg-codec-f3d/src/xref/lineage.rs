@@ -9,23 +9,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 
 use super::{message_name, XrefTable};
 use crate::loss::F3dLossCode;
-use crate::records::xref::RequiredXrefText;
+use cadmpeg_f3d_native::records::xref::RequiredXrefText;
 
-/// Archive members by `(lineage URN, version URN)`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LineageMembers {
     members: BTreeMap<(String, String), Vec<RequiredXrefText>>,
-    /// Every entry name of the archive.
     entries: BTreeSet<String>,
 }
 
 impl LineageMembers {
-    /// Index the members of `identities` that satisfy `is_member` and state
-    /// both URNs. `entries` lists every entry name of the archive.
     pub(crate) fn new<'a>(
         identities: &BTreeMap<String, ExternalDocument>,
         entries: impl Iterator<Item = &'a str>,
@@ -53,12 +49,10 @@ impl LineageMembers {
         }
     }
 
-    /// Whether the archive has an entry named `path`.
     fn lists(&self, path: &str) -> bool {
         self.entries.contains(path)
     }
 
-    /// The members stating both URNs.
     fn candidates(&self, lineage: &str, version: &str) -> &[RequiredXrefText] {
         self.members
             .get(&(lineage.to_owned(), version.to_owned()))
@@ -66,12 +60,6 @@ impl LineageMembers {
     }
 }
 
-/// Resolve each reference path of `table` that names no archive member, and
-/// whose identity pair equals that of exactly one archive member, to that
-/// member, and charge one loss per resolved path. A path that is an archive
-/// member, a reference without identity, and a reference without exactly one
-/// match keep their path. A reference whose pair more than one member states
-/// charges one loss that names the candidate count.
 pub(super) fn resolve(table: &mut XrefTable, index: &LineageMembers) {
     let mut resolved = BTreeMap::<String, RequiredXrefText>::new();
     let mut ambiguous = BTreeMap::<String, usize>::new();
@@ -100,7 +88,7 @@ pub(super) fn resolve(table: &mut XrefTable, index: &LineageMembers) {
         .chain(resolved.values().map(RequiredXrefText::as_str))
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    let name_of = |path: &str| message_name(path, known.iter().map(String::as_str)).into_owned();
+    let name_of = |path: &str| message_name(path, known.iter().map(String::as_str));
     for (path, count) in &ambiguous {
         let name = name_of(path.as_str());
         table.identity_losses.push(F3dLossCode::XrefLineageAmbiguous.note(format!(

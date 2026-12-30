@@ -8,11 +8,8 @@ use crate::swift::{
 use cadmpeg_ir::scalar::PositiveReal;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Layers whose path count, 2^20, a per-path walk would visit.
 const DEEP_LAYERS: usize = 20;
-/// Layers small enough for the per-path reference walk.
 const SHALLOW_LAYERS: usize = 10;
-/// Work a linear walk of the deep graph stays under.
 const LINEAR_WORK: usize = 1 << 10;
 
 fn cylinder(radius: f64) -> Entity {
@@ -38,10 +35,6 @@ fn hole(children: &[String]) -> Entity {
     feature
 }
 
-/// Features `a{i}` and `b{i}` reference both features of layer `i + 1`, so the
-/// paths to the bottom double with each layer. The bottom features are
-/// cylinders of radius `bottom` and `bottom + spread`. With `side` set, `a{i}`
-/// also references a cylinder `c{i}` of radius `bottom + spread * (i + 2)`.
 fn layered(layers: usize, bottom: f64, spread: f64, side: bool) -> Vec<(String, Entity)> {
     let mut features = Vec::new();
     for layer in 0..layers {
@@ -77,7 +70,6 @@ fn diameter(feature: &Entity) -> Option<PositiveReal> {
         .and_then(|radius| PositiveReal::new(radius.get() * 2.0))
 }
 
-/// The per-path diameter walk the memoized walk replaces.
 fn per_path_diameters(
     index: &BTreeMap<&str, &Entity>,
     id: &str,
@@ -104,7 +96,6 @@ fn per_path_diameters(
     visited.remove(id);
 }
 
-/// The per-path measurement walk the memoized walk replaces.
 fn per_path_measurement(
     index: &BTreeMap<&str, &Entity>,
     id: &str,
@@ -223,7 +214,7 @@ fn measurement_walk_matches_the_per_path_walk() {
         let index = FeatureIndex::new(map(&features));
         for root in ["a0", "b1", "loop"] {
             assert_eq!(
-                crate::swift::measurement_for_feature(&ctx, root, &index, diameter).unwrap(),
+                crate::swift::measure_feature_with(&ctx, root, &index, diameter).unwrap(),
                 Walk::Done(per_path_measurement(
                     &map(&features),
                     root,
@@ -242,7 +233,7 @@ fn measurement_walk_over_doubling_paths_stays_linear() {
     let features = layered(DEEP_LAYERS, 1.0, 0.0, false);
     let index = FeatureIndex::new(map(&features));
     assert_eq!(
-        crate::swift::measurement_for_feature(&ctx, "a0", &index, diameter).unwrap(),
+        crate::swift::measure_feature_with(&ctx, "a0", &index, diameter).unwrap(),
         Walk::Done(PositiveReal::new(2.0))
     );
     assert!(index.work.consumed() < LINEAR_WORK);
@@ -285,9 +276,16 @@ fn pattern_expansion_over_doubling_paths_stays_linear() {
         .features
         .references
         .push(reference("a0", "GdtPattern"));
-    let targets = crate::swift::targets(&ctx, &annotation, &index, None)
-        .unwrap()
-        .unwrap();
+    let targets = crate::swift::target_walk(
+        &ctx,
+        &annotation,
+        &index,
+        None,
+        crate::swift::TargetWalkMode::Standard,
+    )
+    .unwrap()
+    .unwrap()
+    .targets;
     let expected = [format!("a{DEEP_LAYERS}"), format!("b{DEEP_LAYERS}")]
         .map(|id| crate::swift::shape_aspect_target(&id).unwrap());
     assert_eq!(targets, expected);
@@ -300,7 +298,7 @@ fn walk_work_cap_reports_the_unknown() {
     let features = layered(DEEP_LAYERS, 1.0, 0.0, false);
     let index = FeatureIndex::with_work_limit(map(&features), 4);
     assert_eq!(
-        crate::swift::measurement_for_feature(&ctx, "a0", &index, diameter).unwrap(),
+        crate::swift::measure_feature_with(&ctx, "a0", &index, diameter).unwrap(),
         Walk::Capped
     );
     assert_eq!(index.caps(), WalkCaps { depth: 0, work: 1 });

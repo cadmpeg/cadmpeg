@@ -5,10 +5,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::Identity;
-use crate::index::FastBuildHasher;
 use crate::presentation::{hidden_layers, PresentationItem};
-use crate::references::InstanceTarget;
 use crate::tessellation::Meshed;
 use crate::topology::Color;
 use crate::CadIr;
@@ -19,7 +18,7 @@ mod tests;
 type ById<'a, V> = HashMap<&'a Identity, V, FastBuildHasher>;
 
 /// The statement that colours a record.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, cadmpeg_derive::New)]
 pub struct Look<'a> {
     /// The record that states it: the coloured record, the body that holds
     /// it, or the definition that owns it.
@@ -32,7 +31,6 @@ pub struct Look<'a> {
     pub appearance: Option<&'a Appearance>,
 }
 
-/// What a record states of its own display, and what it inherits from.
 #[derive(Debug, Clone, Copy, Default)]
 struct Displayed<'a> {
     color: Option<Color>,
@@ -63,7 +61,7 @@ impl<'a> DisplayIndex<'a> {
     pub fn of(ir: &'a CadIr) -> Self {
         let mut bindings: ById<'a, Vec<&'a AppearanceBinding>> = HashMap::default();
         for binding in &ir.model.appearance_bindings {
-            if let Some(target) = outside_instances(&binding.target).and_then(target_record) {
+            if let Some(target) = binding.target.current().and_then(target_record) {
                 bindings.entry(target).or_default().push(binding);
             }
         }
@@ -80,7 +78,7 @@ impl<'a> DisplayIndex<'a> {
             .iter()
             .filter(|layer| hidden.contains(&layer.id))
             .flat_map(|layer| &layer.items)
-            .filter_map(|item| outside_instances(item).and_then(item_record))
+            .filter_map(|item| item.current().and_then(item_record))
             .collect();
         Self {
             records: records(ir),
@@ -100,7 +98,7 @@ impl<'a> DisplayIndex<'a> {
     /// record as a whole.
     #[must_use]
     pub fn first_on_target(&self, binding: &AppearanceBinding) -> Option<&'a AppearanceBinding> {
-        let target = outside_instances(&binding.target).and_then(target_record)?;
+        let target = binding.target.current().and_then(target_record)?;
         self.bindings(target).first().copied()
     }
 
@@ -146,7 +144,9 @@ impl<'a> DisplayIndex<'a> {
             .appearance(binding)
             .and_then(|appearance| appearance.base_color);
         base.is_some()
-            && outside_instances(&binding.target)
+            && binding
+                .target
+                .current()
                 .and_then(target_record)
                 .is_some_and(|target| self.color(target) == base)
     }
@@ -181,9 +181,9 @@ impl<'a> DisplayIndex<'a> {
             let (&on, bound) = bound?;
             let appearance = self.appearance(bound.first()?);
             return Some(Look {
-                on,
                 color: appearance.and_then(|appearance| appearance.base_color),
                 appearance,
+                ..Look::new(on)
             });
         };
         let (&on, _) = self.records.get_key_value(id)?;
@@ -198,9 +198,9 @@ impl<'a> DisplayIndex<'a> {
                 })
         });
         Some(Look {
-            on,
             color: own,
             appearance,
+            ..Look::new(on)
         })
     }
 }
@@ -258,8 +258,7 @@ pub fn with_own_display(ir: &CadIr) -> Option<CadIr> {
     Some(out)
 }
 
-/// Each record that states its own display or inherits one.
-fn records(ir: &CadIr) -> ById<'_, Displayed<'_>> {
+fn records<'a>(ir: &'a CadIr) -> ById<'a, Displayed<'a>> {
     let mut records: ById<'_, Displayed<'_>> = HashMap::default();
     for definition in &ir.model.product_definitions {
         for body in &definition.bodies {
@@ -275,34 +274,31 @@ fn records(ir: &CadIr) -> ById<'_, Displayed<'_>> {
         record.color = body.color;
         record.visible = body.visible;
     }
-    let mut regions: ById<'_, &Identity> = HashMap::default();
-    for region in &ir.geometry.regions {
-        regions
-            .entry(region.id.as_ref())
-            .or_insert(region.body.as_ref());
-    }
-    let mut shells: ById<'_, Displayed<'_>> = HashMap::default();
+    let owners = ir.geometry.body_owners();
+    let inherit = |records: &ById<'a, Displayed<'a>>, body: Option<&'a Identity>| Displayed {
+        body,
+        definition: body
+            .and_then(|body| records.get(body))
+            .and_then(|body| body.definition),
+        ..Displayed::default()
+    };
     for shell in &ir.geometry.shells {
-        let body = regions.get(shell.region.as_ref()).copied();
-        let inherited = Displayed {
-            body,
-            definition: body
-                .and_then(|body| records.get(body))
-                .and_then(|body| body.definition),
-            ..Displayed::default()
-        };
-        shells.entry(shell.id.as_ref()).or_insert(inherited);
+        let inherited = inherit(
+            &records,
+            owners.of_shell(&shell.id).map(AsRef::<Identity>::as_ref),
+        );
         for subd in shell.subds() {
             records.entry(subd.as_ref()).or_insert(inherited);
         }
     }
     records.reserve(ir.geometry.faces.len());
     for face in &ir.geometry.faces {
-        let inherited = shells.get(face.shell.as_ref()).copied().unwrap_or_default();
-        records.entry(face.id.as_ref()).or_insert(Displayed {
-            color: face.color,
-            ..inherited
-        });
+        let inherited = inherit(
+            &records,
+            owners.of_face(face).map(AsRef::<Identity>::as_ref),
+        );
+        let color = face.color;
+        records.insert(face.id.as_ref(), Displayed { color, ..inherited });
     }
     for mesh in &ir.model.tessellations {
         if let Meshed::Definition {
@@ -331,11 +327,6 @@ fn records(ir: &CadIr) -> ById<'_, Displayed<'_>> {
     records
 }
 
-fn outside_instances<T>(target: &InstanceTarget<T>) -> Option<&T> {
-    (target.path.is_none() && target.state.is_none()).then_some(&target.entity)
-}
-
-/// The record that `entity` names as a whole, where it names one.
 pub(crate) fn target_record(entity: &AppearanceTarget) -> Option<&Identity> {
     Some(match entity {
         AppearanceTarget::Body(id) => id.as_ref(),
@@ -353,7 +344,6 @@ pub(crate) fn target_record(entity: &AppearanceTarget) -> Option<&Identity> {
     })
 }
 
-/// The record that a layer item names, where an appearance can name it too.
 pub(crate) fn item_record(item: &PresentationItem) -> Option<&Identity> {
     Some(match item {
         PresentationItem::Body { body } => body.as_ref(),

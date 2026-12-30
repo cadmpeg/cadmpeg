@@ -22,15 +22,14 @@ fn a_preview_surface_reads_values_through_interface_inputs() {
 }
 
 #[test]
-fn another_surface_is_reported_by_path() {
-    let text = format!(
-        "#usda 1.0\n{LOOKS}def Mesh \"Part\"\n{{\n    rel material:binding = </Looks/Mdl>\n}}\n"
-    );
-    with_layer(&text, |stage, issues| {
-        let part = stage.find("/Part").unwrap();
-        assert_eq!(
-            direct_binding(part).map(|(path, _)| material(stage, &path, issues)),
-            Some(Bound::Other("/Looks/Mdl".to_owned()))
-        );
-    });
+fn a_surface_behind_a_node_graph_is_the_surface_of_the_material() {
+    for shader in ["def Shader", "def"] {
+        let text = format!("#usda 1.0\ndef Material \"M\"\n{{\n    token outputs:surface.connect = </M/N.outputs:surface>\n    def NodeGraph \"N\"\n    {{\n        token outputs:surface.connect = </M/N/S.outputs:surface>\n        {shader} \"S\"\n        {{\n            uniform token info:id = \"UsdPreviewSurface\"\n            float inputs:roughness = 0.25\n            token outputs:surface\n        }}\n    }}\n}}\n");
+        with_layer(&text, |stage, issues| {
+            let Bound::Surface(surface) = material(stage, "/M", issues) else {
+                panic!("no surface: {shader}");
+            };
+            assert_eq!(surface.input("roughness"), Some(&[0.25][..]));
+        });
+    }
 }

@@ -16,7 +16,6 @@ pub(super) enum ReadElement {
     Frame,
 }
 
-/// One datum, at its placement.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadDatum {
     pub(super) element: ReadElement,
@@ -24,7 +23,6 @@ pub(crate) struct ReadDatum {
     pub(super) x_axis: Vector3,
     pub(super) y_axis: Vector3,
     pub(super) z_axis: Vector3,
-    /// The size of the display of a plane or a line, where it is stored.
     pub(super) length: Option<Length>,
     pub(super) width: Option<Length>,
     pub(super) resize_mode: Option<u64>,

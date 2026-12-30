@@ -18,7 +18,6 @@ use std::io::Cursor;
 
 const BODY: &str = "Config-0-Body";
 
-/// A plain transmit: its description names neither partition nor deltas.
 fn transmit() -> Vec<u8> {
     parasolid_with_body(
         ": TRANSMIT FILE created by modeller",
@@ -27,7 +26,6 @@ fn transmit() -> Vec<u8> {
     )
 }
 
-/// A partition transmit: its description names partition.
 fn partition() -> Vec<u8> {
     parasolid_with_body(
         ": TRANSMIT FILE (partition) created by modeller",
@@ -36,14 +34,12 @@ fn partition() -> Vec<u8> {
     )
 }
 
-/// The member after the u32 LE `count`.
 fn counted_as(transmit: &[u8], count: u32) -> Vec<u8> {
     let mut stream = count.to_le_bytes().to_vec();
     stream.extend(imploded_literals(transmit));
     stream
 }
 
-/// The member after the u32 LE count of its exploded bytes.
 fn counted(transmit: &[u8]) -> Vec<u8> {
     counted_as(transmit, u32::try_from(transmit.len()).unwrap())
 }
@@ -131,8 +127,6 @@ fn a_member_that_does_not_explode_costs_its_stream() {
     ));
 }
 
-/// A count other than the exploded length keeps the exploded transmit when
-/// no member starts at +0, and costs the loss that names the count.
 #[test]
 fn a_count_other_than_the_exploded_length_is_charged() {
     let decoded = decode(compound_with_stream(BODY, &counted_as(&transmit(), 7)));
@@ -156,8 +150,6 @@ fn a_count_other_than_the_exploded_length_is_charged() {
     );
 }
 
-/// A count whose low bytes form an implode header still keeps the member
-/// after the count when that member explodes, and costs the count loss.
 #[test]
 fn a_count_that_reads_as_an_implode_header_keeps_the_counted_member() {
     let decoded = decode(compound_with_stream(BODY, &counted_as(&transmit(), 1024)));
@@ -172,14 +164,9 @@ fn a_count_that_reads_as_an_implode_header_keeps_the_counted_member() {
     assert!(losses[0].message.contains("is 1024;"));
 }
 
-/// With a partition stream, a `Config-<N>-Body` stream is an ordinary stream:
-/// its plain transmit is no site, and the partition is the active site.
 #[test]
 fn a_partition_stream_takes_precedence_over_a_configuration_body_stream() {
     let mut file = compound_with_stream(BODY, &transmit());
-    // The shared fixture's first stream, in sectors 1 to 8, becomes
-    // `Config-0-Partition`; the shorter body stream name moves to its left in
-    // the sibling tree.
     let partition = partition();
     let mut data = [0; 8 * CFB_SECTOR];
     data[..partition.len()].copy_from_slice(&partition);

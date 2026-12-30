@@ -2,7 +2,8 @@
 
 use super::is_class_token;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::history::classify::{extrude_feature_op, joins_by_default};
 use crate::layout::extrusion_boundary_operation_trailer as boundary_tr;
 use crate::layout::extrusion_compact_operation_trailer as compact_tr;
@@ -10,8 +11,10 @@ use crate::layout::extrusion_narrow_boundary_operation_trailer as narrow_boundar
 use crate::layout::extrusion_sparse_long_zero_operation_trailer as sparse_long_tr;
 use crate::layout::extrusion_sparse_operation_trailer as sparse_tr;
 use crate::layout::mfc_new_class_header as class_hdr;
+use crate::records::classify;
 use crate::records::ObjectId;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName};
+use crate::sole::{sole, unanimous};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::design::options::BooleanOp;
 use std::collections::HashMap;
@@ -25,20 +28,16 @@ pub(super) fn repeated_class_token(payload: &[u8], name_offset: usize) -> Option
     View::u16_le_at(payload, start)
 }
 
-/// Selects one operation code from byte-valid layout candidates.
-///
-/// A declared padding selects at most one versioned candidate. Without a
-/// declaration, all byte-valid candidates must agree; their order is not
-/// evidence and cannot choose the operation.
+/// The operation code of the candidate paddings: the declared one, else what all of them read.
 fn consistent_operation_code(
     mut candidates: impl Iterator<Item = u32>,
     padding_declared: bool,
 ) -> Option<u32> {
-    let first = candidates.next()?;
-    if !padding_declared && candidates.any(|candidate| candidate != first) {
-        return None;
+    if padding_declared {
+        candidates.next()
+    } else {
+        unanimous(candidates)
     }
-    Some(first)
 }
 
 fn feature_operation_code(
@@ -120,9 +119,6 @@ fn revolution_operation(class: Option<&str>, code: u32) -> Option<BooleanOp> {
     }
 }
 
-/// The operation that the form `code` of an extrusion object of `class`
-/// states, and whether the code also occurs on objects of the other
-/// operation, so that the operation is the likely reading only.
 fn extrusion_operation(class: Option<&str>, code: u32) -> Option<(BooleanOp, bool)> {
     match (class, code) {
         (Some("moExtrusion_c"), _) | (Some("moICE_c"), 0x3ee4_f8b5) | (_, 3) => {
@@ -135,8 +131,6 @@ fn extrusion_operation(class: Option<&str>, code: u32) -> Option<(BooleanOp, boo
     }
 }
 
-/// The operation of the revolution `record`: its class's, else the one every
-/// lane that states it agrees on.
 pub(crate) fn revolution_operation_of(
     record: &Feature,
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
@@ -146,21 +140,15 @@ pub(crate) fn revolution_operation_of(
     if matches!(class, Some("moRevCut_c" | "moRevCutThin_c")) {
         return Some(BooleanOp::Cut);
     }
-    let mut operations = lane_names.iter().filter_map(|(lane, names)| {
+    unanimous(lane_names.iter().filter_map(|(lane, names)| {
         let name = names.of(record)?;
         revolution_operation(
             class,
             feature_operation_code(lane, name, class, form_padding)?,
         )
-    });
-    let first = operations.next()?;
-    operations
-        .all(|operation| operation == first)
-        .then_some(first)
+    }))
 }
 
-/// Whether every lane that names the solid sweep `record` states that it
-/// joins.
 pub(crate) fn sweep_joins(
     record: &Feature,
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
@@ -212,8 +200,6 @@ fn complete_compact_operation_trailer(payload: &[u8], trailer: usize) -> bool {
         })
 }
 
-/// A compact continuation whose continuation word is zero: the reference
-/// carries no upper bound and the family word states the operation.
 fn zero_continuation_compact_trailer(payload: &[u8], trailer: usize) -> bool {
     payload
         .get(trailer..trailer + compact_tr::LEN)
@@ -235,7 +221,7 @@ fn boundary_operation_trailer(payload: &[u8], name_offset: usize, trailer: usize
     let next_object_at = |start: usize| {
         View::u16_le_at(payload, start).is_some_and(is_class_token)
             && payload.get(start + 2..start + 4) == Some(name_token)
-            && payload.get(start + 4..start + 7) == Some(&[0xff, 0xfe, 0xff])
+            && payload.get(start + 4..start + 7) == Some(&STRING_MARKER)
     };
     let wide = |frame: &[u8]| {
         frame[boundary_tr::ZERO_PREFIX..boundary_tr::MARKER] == [0; 6]
@@ -253,13 +239,6 @@ fn boundary_operation_trailer(payload: &[u8], name_offset: usize, trailer: usize
             .is_some_and(|frame| narrow(frame) && next_object_at(trailer + narrow_boundary_tr::LEN))
 }
 
-fn operation_trailer_start(name: &FeatureInputName) -> Option<usize> {
-    let name_offset = usize::try_from(name.offset).ok()?;
-    let name_bytes = name.value.encode_utf16().count().checked_mul(2)?;
-    name_offset.checked_add(6)?.checked_add(name_bytes)
-}
-
-/// Inline extrusion trailer fields: the family word and operation byte.
 pub(super) fn feature_inline_operation_fields(
     lane: &FeatureInputLane,
     name: &FeatureInputName,
@@ -273,9 +252,9 @@ fn inline_operation_fields(
     include_compact: bool,
 ) -> Option<(u16, u8)> {
     let name_offset = usize::try_from(name.offset).ok()?;
-    let trailer = operation_trailer_start(name)?;
+    let trailer = name.end()?;
     let bytes = lane.native_payload.get(trailer..trailer + 19)?;
-    let terminated = bytes[sparse_tr::SPARSE_ZERO_PREFIX..19] == [0xff, 0xfe, 0xff]
+    let terminated = bytes[sparse_tr::SPARSE_ZERO_PREFIX..19] == STRING_MARKER
         || lane
             .native_payload
             .get(trailer + sparse_tr::SPARSE_ZERO_PREFIX..trailer + sparse_tr::LEN)
@@ -336,7 +315,6 @@ fn inline_operation_fields(
     ))
 }
 
-/// Project an inline Boolean operation from a recognized complete family.
 fn feature_inline_operation(lane: &FeatureInputLane, name: &FeatureInputName) -> Option<BooleanOp> {
     match feature_inline_operation_fields(lane, name)? {
         (0x0140, 0) => Some(BooleanOp::Join),
@@ -363,7 +341,7 @@ fn inline_join_has_class_scope(
     }) {
         return true;
     }
-    let Some(trailer) = operation_trailer_start(name) else {
+    let Some(trailer) = name.end() else {
         return false;
     };
     !complete_compact_operation_trailer(&lane.native_payload, trailer)
@@ -385,9 +363,6 @@ pub(crate) fn ambiguous_thin_join_operation(
         })
 }
 
-/// The operation that the lanes state of the extrusion `record`, which
-/// replaces a join by default only where its trailer is complete, and whether
-/// every lane states it by a form code that also occurs on the other operation.
 fn lane_operation(
     record: &Feature,
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
@@ -443,8 +418,6 @@ pub(crate) fn extrusion_form_11_cut(
     codes.next() == Some(11) && codes.all(|code| code == 11)
 }
 
-/// The operation that the extrusion `record` of the history `records`, or its
-/// lanes, state.
 pub(crate) fn extrusion_operation_of(
     record: &Feature,
     records: &[Feature],
@@ -457,9 +430,6 @@ pub(crate) fn extrusion_operation_of(
     })
 }
 
-/// An operation established by a lane, excluding the history type token, and
-/// whether every lane states it by a form code that also occurs on the other
-/// operation. The history type token outranks such a form code.
 pub(crate) fn extrusion_lane_operation_of(
     record: &Feature,
     records: &[Feature],
@@ -475,8 +445,6 @@ pub(crate) fn extrusion_lane_operation_of(
     .filter(|&(_, assumed)| !assumed || extrude_feature_op(record).is_none())
 }
 
-/// Establish projected split-line mode and source sketch from each
-/// `moPLine_c` feature-input object while native dimension values remain raw.
 pub(crate) fn enrich_history_split_lines(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -500,8 +468,6 @@ pub(crate) fn enrich_history_split_lines(
     }
 }
 
-/// The split lines that project a sketch, each by its history record with
-/// the record of that sketch where one is established.
 pub(crate) fn split_line_projections(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -554,7 +520,7 @@ fn split_line_source_sketch<'a>(
         return None;
     }
     let source = feature.source_value()?;
-    let mut candidates = history_features.iter().filter(|candidate| {
+    sole(history_features.iter().filter(|candidate| {
         candidate.parent == feature.parent
             && classify(candidate) == Some(FeatureClass::Sketch)
             && candidate.input_class.as_deref() == Some("moProfileFeature_c")
@@ -562,9 +528,7 @@ fn split_line_source_sketch<'a>(
             && candidate
                 .source_value()
                 .is_some_and(|candidate_source| candidate_source > 0 && candidate_source < source)
-    });
-    let tool = candidates.next()?;
-    candidates.next().is_none().then_some(tool)
+    }))
 }
 
 #[cfg(test)]

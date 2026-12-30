@@ -2,10 +2,10 @@
 
 use super::{legacy_edge_flange_operation_at, LegacyEdgeFlangeLayout};
 use crate::layout::edge_flange_corner_operation as layout;
-use crate::records::feature::sheet_metal::{
+use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::sheet_metal::{
     DesignEdgeFlangeOperation, DesignEdgeFlangeWidthParameterSource, DesignEdgeWidthMode,
 };
-use cadmpeg_core::decode::{u64_from_index, View};
 
 const LAYOUT: LegacyEdgeFlangeLayout = LegacyEdgeFlangeLayout {
     frame_length: layout::LEN,
@@ -93,7 +93,7 @@ pub(crate) fn operation_holds(
     start: u64,
     frame_length: u64,
 ) -> bool {
-    use crate::records::feature::sheet_metal::{
+    use cadmpeg_f3d_native::records::feature::sheet_metal::{
         DesignBendPosition, DesignEdgeFlangeHeightExtent, DesignEdgeFlangeShape,
         DesignSheetMetalHeightDatum,
     };
@@ -105,6 +105,3 @@ pub(crate) fn operation_holds(
         && matches!(operation.selection.shape(), DesignEdgeFlangeShape::FullEdge { edges, height: DesignEdgeFlangeHeightExtent::Distance } if u32::try_from(edges.len()).ok() == Some(layout::EDGE_COUNT_VALUE))
         && operation.auxiliary_reference_record_indices.is_empty()
 }
-
-#[cfg(test)]
-mod tests;

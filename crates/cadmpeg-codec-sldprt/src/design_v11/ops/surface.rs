@@ -3,190 +3,490 @@
 //! knits, patches, ruled surfaces, boundary fills, and curve features.
 
 use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::construction::Relation;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::names::{CodecName, NameKind};
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
-use cadmpeg_ir::design::ops::shared::RadialDimension;
+use cadmpeg_ir::design::ops::shared::{Law, RadialDimension};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::surface::{
-    BoundaryFill, CurveDefinition, CurveFeature, Extend, ExtendLimit, ImplicitSection,
-    ImplicitSweep, Knit, Patch, PatchBounds, PatchEdge,
+    BoundaryFill, CurveDefinition, CurveFeature, DirectionRelation, Extend, ExtendLimit,
+    ExtendMethod, FaceReference, ImplicitSection, ImplicitSweep, Knit, LineLength, LineMode, Patch,
+    PatchBounds, PatchEdge, SurfaceRelation,
 };
 use cadmpeg_ir::design::ops::swept::{
     Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpineLimits,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, Hand, NativeOption, NativeOptions, PathRef, SheetOutput, SolidOutput,
-    Solidify, Thickness,
+    BodyForm, Boolean, BooleanOp, Hand, NativeOption, NativeOptions, PathRef, SectionCondition,
+    SheetOutput, SolidOutput, Solidify, Support, Thickness, WallSide,
 };
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
+use cadmpeg_ir::design::selection::{
+    Members, OrderedSelection, PickTarget, Picks, RuleTerm, SelectionRule, SetSelection,
+};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::{
+    Angle, FinitePoint3, FiniteReal, Length, NonNegativeLength, PositiveLength, PositiveReal,
+    UnitVector3,
+};
 
 use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
-use crate::classification::{classify, FeatureClass};
+use crate::carchive::reader::WalkedEntity;
+use crate::carchive::surface_words::SurfaceWords;
+use crate::classification::FeatureClass;
+use crate::records::classify;
+use crate::resolved_features::profiles::ExactProfiles;
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 
-const UNREAD_OUTPUT: SheetOutput = SheetOutput {
-    solid: None,
-    boolean: None,
-};
+const CONTACT_AT_EDGE: u32 = 0x10;
+
+/// The kinds of a ruled surface: tangent to the face beside the edge, normal
+/// to it, tapered to a direction and perpendicular to a direction.
+const RULED_TANGENT: u32 = 0;
+const RULED_NORMAL: u32 = 1;
+const RULED_TAPERED: u32 = 2;
+const RULED_PERPENDICULAR: u32 = 3;
+
+const UNREAD_OUTPUT: SheetOutput = SheetOutput::new();
 
 pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the side and the boolean of a thicken");
+    let words = match reader.context.read.surface_words(reader.record) {
+        Some(SurfaceWords::Thicken { side, merge }) => {
+            reader.out.thicken_words.push(reader.feature.id.clone());
+            Some((side, merge == 1))
+        }
+        _ => None,
+    };
+    let side = match words {
+        Some((0, _)) => Some(WallSide::Outside),
+        Some((1, _)) => Some(WallSide::Inside),
+        _ => None,
+    };
+    if side.is_none() {
+        reader.unread("the side of a thicken");
+    }
+    if words.is_none() {
+        reader.unread("the boolean of a thicken");
+    }
+    let boolean = words.and_then(|(_, merge)| {
+        if merge {
+            reader.boolean(
+                Some(&BooleanOp::Join),
+                true,
+                super::swept::OWN_BOOLEAN_FIELD,
+            )
+        } else {
+            Some(Boolean::NewBody)
+        }
+    });
     FeatureOperation::Thicken(Box::new(Thicken {
-        faces: reader.stored_faces("the thickened faces"),
         thickness: Some(Thickness::OneSide {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a thicken"),
-            side: None,
+            side,
         }),
-        join: None,
-        boolean: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        boolean,
+        ..Thicken::new(reader.stored_faces("the thickened faces"))
     }))
 }
 
+/// The distance `distance`, with the opposite sign where `reversed`.
+pub(super) fn against(distance: Dimension<Length>, reversed: bool) -> Option<Dimension<Length>> {
+    match distance {
+        Dimension::Literal(value) if reversed => Length::new(-value.get()).map(Dimension::Literal),
+        Dimension::Parameter(parameter) if reversed => Some(Dimension::Negated(parameter)),
+        stated => Some(stated),
+    }
+}
+
 pub(super) fn offset(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the side of a surface offset");
+    let distance = reader.size(&LENGTH, Length::new, "the distance of a surface offset");
+    let distance = match reader.context.read.surface_words(reader.record) {
+        Some(SurfaceWords::Offset { reversed }) => {
+            reader.out.offset_sides.push(reader.feature.id.clone());
+            distance.and_then(|distance| against(distance, reversed))
+        }
+        _ => {
+            reader.unread("the side of a surface offset");
+            distance
+        }
+    };
+    let faces = match reader.walked_list() {
+        Some(faces) => faces,
+        None => reader.stored_faces("the faces of a surface offset"),
+    };
     FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
-            faces: reader.stored_faces("the faces of a surface offset"),
-            distance: reader.size(&LENGTH, Length::new, "the distance of a surface offset"),
+            distance,
+            ..OffsetSet::new(faces)
         }],
-        result: OffsetResult::Copy(UNREAD_OUTPUT),
-        join: None,
-        face_meeting: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Offset::new(OffsetResult::Copy(UNREAD_OUTPUT))
+    }))
+}
+
+const UNTRIM_CLASS: &str = "moUnTrimRefSurf_c";
+
+fn untrim(mut reader: Reader<'_>) -> FeatureOperation {
+    let mut native_options = NativeOptions::new();
+    let context = reader.context;
+    let walked = context.read.held(reader.record, ExactProfiles::extension);
+    let stored = walked.map_or(&[][..], |(walked, _)| &walked.edges);
+    let whole_faces = stored
+        .iter()
+        .flatten()
+        .filter(|entity| entity.names_face())
+        .count();
+    let picks = stored.iter().map(|entity| reader.entity(entity.as_ref()?));
+    let picks = picks.collect::<Option<Vec<_>>>();
+    let picks = picks.and_then(|picks| Members::new(picks).ok());
+    let picks = picks.filter(|_| !stored.is_empty());
+    let edges = match picks {
+        Some(seeds) if whole_faces == stored.len() => reader.selection(Picks::Rule {
+            terms: vec![RuleTerm::new(
+                SelectionRule::Of {
+                    kind: NameKind::Edge,
+                },
+                seeds,
+            )],
+            excluded: Vec::new(),
+            resolved: None,
+        }),
+        Some(edges) if whole_faces == 0 => {
+            let percentage = context.read.untrim_percentage(reader.record);
+            if let Some(percentage) = percentage.and_then(FiniteReal::new) {
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("sldprt:untrim_distance"),
+                    NativeOption::Real(Dimension::Literal(percentage)),
+                );
+            }
+            reader.selection(Picks::Named(edges))
+        }
+        _ => reader.unread_picks("the edges of an untrimmed surface"),
+    };
+    FeatureOperation::Extend(Box::new(Extend {
+        limit: Some(ExtendLimit::Natural),
+        method: Some(ExtendMethod::Natural),
+        native_options,
+        ..Extend::new(edges)
     }))
 }
 
 pub(super) fn extend(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the method of a surface extension");
+    if reader.record.input_class.as_deref() == Some(UNTRIM_CLASS) {
+        return untrim(reader);
+    }
+    let mut native_options = NativeOptions::new();
+    let walked = reader
+        .context
+        .read
+        .held(reader.record, ExactProfiles::extension);
+    let edges = walked.filter(|(walked, _)| !walked.edges.is_empty());
+    let edges = edges.and_then(|(walked, _)| {
+        let edges = walked.edges.iter();
+        let edges = picks::named(edges.map(|edge| reader.entity(edge.as_ref()?)))?;
+        Some(reader.selection(edges))
+    });
+    let edges = edges.unwrap_or_else(|| reader.unread_picks("the edges of a surface extension"));
+    let limit = if let Some((_, target)) = walked.filter(|(walked, _)| walked.up_to) {
+        let target = picks::named(std::iter::once(
+            target.and_then(|target| reader.reached(target)),
+        ));
+        Some(ExtendLimit::UpTo(match target {
+            Some(target) => reader.selection(target),
+            None => reader.unread_picks("the end of a surface extension"),
+        }))
+    } else {
+        let distance = reader.size(&LENGTH, Length::new, "the distance of a surface extension");
+        let shown = |reader: &Reader<'_>, name: &str| {
+            Some(reader.value(name, &LENGTH, Length::new)?.0?.get())
+        };
+        let first = shown(&reader, "D1");
+        for name in reader.dimensions() {
+            if name != "D1" && first.is_some() && shown(&reader, name) == first {
+                native_options.extend(reader.kept(
+                    name,
+                    &LENGTH,
+                    Length::new,
+                    NativeOption::Length,
+                ));
+            }
+        }
+        distance.map(ExtendLimit::Distance)
+    };
+    let method = walked.map(|(walked, _)| {
+        reader.out.extension_methods.push(reader.feature.id.clone());
+        if walked.own_faces {
+            ExtendMethod::Tangent
+        } else {
+            ExtendMethod::Natural
+        }
+    });
+    if method.is_none() {
+        reader.unread("the method of a surface extension");
+    }
     FeatureOperation::Extend(Box::new(Extend {
-        edges: reader.unread_picks("the edges of a surface extension"),
-        limit: reader
-            .size(&LENGTH, Length::new, "the distance of a surface extension")
-            .map(ExtendLimit::Distance),
-        method: None,
-        output: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        limit,
+        method,
+        native_options,
+        ..Extend::new(edges)
     }))
 }
 
+/// The options of a ruled surface, in stream order. `docs/cadir-v11.md` §6.6
+/// names them.
+const RULED_OPTIONS: [&str; 3] = ["ruled_option_b", "ruled_option_c", "ruled_option_d"];
+
+/// A ruled surface: the edges that its lines leave, how they leave them, and
+/// the distance that they run.
 pub(super) fn ruled(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the section and the edges of a ruled surface");
-    FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep {
-        section: ImplicitSection::Native(cadmpeg_core::nonblank_literal!("sldprt:ruled-surface")),
-        spine: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        solution: None,
-        corner: None,
-        output: SolidOutput {
+    let mut native_options = NativeOptions::new();
+    let mode = ruled_mode(&mut reader, &mut native_options);
+    let section = if let Some(mode) = mode {
+        let distance = reader.size(&LENGTH, Length::new, "the distance of a ruled surface");
+        let distance = distance.map(|distance| LineLength::Law(Law::Constant(distance)));
+        ImplicitSection::Line {
+            mode,
+            lengths: [distance, None],
+        }
+    } else {
+        reader.unread("the section and the edges of a ruled surface");
+        ImplicitSection::Native(cadmpeg_core::nonblank_literal!("sldprt:ruled-surface"))
+    };
+    let mut sweep = ImplicitSweep::new(
+        section,
+        SpineLimits::new(),
+        SolidOutput {
             body: Some(BodyForm::Sheet),
-            boolean: None,
+            ..SolidOutput::new()
         },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    );
+    sweep.native_options = native_options;
+    FeatureOperation::ImplicitSweep(Box::new(sweep))
+}
+
+/// How the lines of a ruled surface leave its edges. The angle is an operand
+/// of a surface that tapers to a direction only, and a native option of each
+/// other one.
+fn ruled_mode(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Option<LineMode> {
+    let read = reader.context.read;
+    let Some(SurfaceWords::Ruled {
+        kind,
+        options,
+        directed,
+    }) = read.surface_words(reader.record)
+    else {
+        return None;
+    };
+    let named = read.walked_entities(reader.record)?;
+    let (along, edges) = match kind {
+        RULED_TANGENT | RULED_NORMAL => (None, &named[..]),
+        RULED_TAPERED | RULED_PERPENDICULAR if directed => {
+            let (along, edges) = named.split_last()?;
+            (Some(*along), edges)
+        }
+        _ => return None,
+    };
+    if edges.is_empty() || !edges.iter().all(|edge| edge.names_edge()) {
+        return None;
+    }
+    let along = match along {
+        Some(along) => Some(picks::named(std::iter::once(reader.entity(along)))?),
+        None => None,
+    };
+    let guide = picks::named(edges.iter().map(|edge| reader.entity(edge)))?;
+    let guide = reader.selection(guide);
+    reader.out.surface_words.push(reader.feature.id.clone());
+    for (name, word) in RULED_OPTIONS.into_iter().zip(options) {
+        if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name) {
+            let value = NativeOption::Integer(Dimension::Literal(i64::from(word)));
+            native_options.insert(key, value);
+        }
+    }
+    if kind != RULED_TAPERED {
+        native_options.extend(reader.kept("D2", &ANGLE, Angle::new, NativeOption::Angle));
+    }
+    let Some(along) = along else {
+        return Some(LineMode::Surface {
+            guide,
+            reference: FaceReference::Adjacent { alternate: None },
+            from: Some(if kind == RULED_NORMAL {
+                SurfaceRelation::Normal
+            } else {
+                SurfaceRelation::Tangent
+            }),
+            angle: None,
+        });
+    };
+    let direction = picks::whole_through(Relation::Parallel, reader.selection(along));
+    let tapered = kind == RULED_TAPERED;
+    let angle = tapered.then(|| reader.named_size("D2", &ANGLE, Angle::new));
+    Some(LineMode::Direction {
+        guide,
+        direction,
+        from: Some(if tapered {
+            DirectionRelation::Parallel
+        } else {
+            DirectionRelation::Perpendicular
+        }),
+        angle: angle.flatten().map(Law::Constant),
+    })
 }
 
 pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the merge, the solid and the tolerance of a knit");
-    // One stored selection is not yet the set that a knit joins.
-    let elements = if reader.context.read.faces(reader.record).len() < 2 {
-        reader.unread_picks("the elements of a knit")
+    let words = match reader.context.read.surface_words(reader.record) {
+        Some(SurfaceWords::Knit {
+            solid,
+            merge,
+            tolerance_m,
+        }) => NonNegativeLength::new(tolerance_m * crate::stored::NATIVE_TO_IR).map(|tolerance| {
+            let solid = if solid {
+                Solidify::IfClosed
+            } else {
+                Solidify::Sheet
+            };
+            (solid, merge, tolerance)
+        }),
+        _ => None,
+    };
+    if words.is_some() {
+        reader.out.surface_words.push(reader.feature.id.clone());
     } else {
-        reader.stored_faces("the elements of a knit")
+        reader.unread("the merge, the solid and the tolerance of a knit");
+    }
+    // One stored selection is not yet the set that a knit joins, except where the knit closes the
+    // one surface into a solid.
+    let closes = matches!(words, Some((Solidify::IfClosed, ..)));
+    let several = |elements: &OrderedSelection| match &elements.picks {
+        Picks::Named(picks) => closes || picks.as_slice().len() > 1,
+        _ => true,
+    };
+    let elements = match reader.walked_list().filter(several) {
+        Some(elements) => elements,
+        None if reader.context.read.faces(reader.record).len() < 2 => {
+            reader.unread_picks("the elements of a knit")
+        }
+        None => reader.stored_faces("the elements of a knit"),
+    };
+    let output = SheetOutput {
+        solid: words.map(|(solid, ..)| solid),
+        ..SheetOutput::new()
     };
     FeatureOperation::Knit(Box::new(Knit {
-        elements,
-        tolerance: None,
-        simplify: None,
-        healing: None,
-        federation: None,
-        output: UNREAD_OUTPUT,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        tolerance: words.map(|(.., tolerance)| Dimension::Literal(tolerance)),
+        simplify: words.map(|(_, merge, _)| Dimension::Literal(merge)),
+        ..Knit::new(elements, output)
     }))
 }
 
-/// An intersect (`moSculpt_c`): its tools partition space into cells and it
-/// keeps the cells it does not exclude.
 pub(super) fn boundary_fill(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the merge and the consumed surfaces of an intersect");
     FeatureOperation::BoundaryFill(Box::new(BoundaryFill {
-        tools: reader.unread_picks("the tools of an intersect"),
         cells: vec![reader.unread_picks("the cells an intersect keeps")],
-        regions: None,
-        cap_planar: None,
-        merge: None,
-        tools_after: None,
-        boolean: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..BoundaryFill::new(reader.unread_picks("the tools of an intersect"))
     }))
+}
+
+fn contact_condition(word: u32) -> Option<SectionCondition> {
+    Some(match word & !CONTACT_AT_EDGE {
+        0 => SectionCondition::Free { support: None },
+        1 => SectionCondition::Tangent {
+            support: Some(Support::Computed),
+            weight: None,
+            flip: None,
+        },
+        2 => SectionCondition::Curvature {
+            support: Some(Support::Computed),
+            weight: None,
+            flip: None,
+        },
+        _ => return None,
+    })
+}
+
+fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
+    let read = reader.context.read;
+    let last = read
+        .listed(reader.record, ExactProfiles::curve_contacts)
+        .last()?;
+    let list = sole(
+        read.listed(reader.record, ExactProfiles::reference_lists)
+            .iter()
+            .filter(|list| list.at > last.end),
+    )?;
+    let picks = list
+        .items
+        .iter()
+        .flatten()
+        .map(|item| reader.entity(item.as_ref()?));
+    Some(match picks::named(picks) {
+        Some(picks) => reader.selection(picks),
+        None => reader.unread_picks("the constraint curves of a patch"),
+    })
 }
 
 pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the conditions of a patch at its boundary");
-    let curve = edge_boundary(&mut reader)
-        .unwrap_or_else(|| reader.unread_picks("the boundary of a patch"));
+    let contacts = reader
+        .context
+        .read
+        .listed(reader.record, ExactProfiles::curve_contacts);
+    let mut outer = Vec::new();
+    for contact in contacts {
+        let condition = contact.condition.and_then(contact_condition);
+        if condition.is_none() {
+            reader.unread("the conditions of a patch at its boundary");
+        }
+        let curve = contact.curve.as_ref().map(|curve| reader.entity(curve));
+        let curve = match picks::named(std::iter::once(curve.flatten())) {
+            Some(curve) => reader.selection(curve),
+            None => reader.unread_picks("the boundary of a patch"),
+        };
+        outer.push(PatchEdge {
+            condition,
+            ..PatchEdge::new(curve)
+        });
+    }
+    let passing = passing_curves(&mut reader);
+    if outer.is_empty() {
+        reader.unread("the conditions of a patch at its boundary");
+        let curve = edge_boundary(&mut reader)
+            .unwrap_or_else(|| reader.unread_picks("the boundary of a patch"));
+        outer.push(PatchEdge::new(curve));
+    }
     FeatureOperation::Patch(Box::new(Patch {
-        bounds: PatchBounds::Loops {
-            outer: vec![PatchEdge {
-                curve,
-                condition: None,
-            }],
-            inner: Vec::new(),
-        },
-        passing: None,
-        planar: None,
-        simplified: None,
-        output: UNREAD_OUTPUT,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        passing,
+        ..Patch::new(
+            PatchBounds::Loops {
+                outer,
+                inner: Vec::new(),
+            },
+            UNREAD_OUTPUT,
+        )
     }))
 }
 
-/// A planar surface: the plane through its boundary, a new sheet body. The
-/// faces its record names order their features before it. Its boundary is the
-/// edge selections of its interval, else the two defining component paths that
-/// the interval stores, which no stored result tests.
 pub(super) fn planar(mut reader: Reader<'_>) -> FeatureOperation {
     super::native_parents(reader.context, reader.feature, reader.record);
     let curve = planar_boundary(&mut reader)
         .unwrap_or_else(|| reader.unread_picks("the boundary of a planar surface"));
     FeatureOperation::Patch(Box::new(Patch {
-        bounds: PatchBounds::Loops {
-            outer: vec![PatchEdge {
-                curve,
-                condition: None,
-            }],
-            inner: Vec::new(),
-        },
-        passing: None,
         planar: Some(Dimension::Literal(true)),
-        simplified: None,
-        output: SheetOutput {
-            solid: Some(Solidify::Sheet),
-            boolean: Some(Boolean::NewBody),
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Patch::new(
+            PatchBounds::Loops {
+                outer: vec![PatchEdge::new(curve)],
+                inner: Vec::new(),
+            },
+            SheetOutput {
+                solid: Some(Solidify::Sheet),
+                boolean: Some(Boolean::NewBody),
+                ..SheetOutput::new()
+            },
+        )
     }))
 }
 
-/// The boundary that the edge selections of `reader`'s record state.
 fn edge_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
     reader
         .context
@@ -195,14 +495,23 @@ fn edge_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
         .and_then(|stored| reader.edges(&stored.edges, &stored.native))
 }
 
-/// The boundary of a planar surface: the edge selections its record states,
-/// else the two defining component paths of its interval, which the decoder
-/// charges because no stored result tests that pair.
 fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
     if let Some(boundary) = edge_boundary(reader) {
         return Some(boundary);
     }
-    let stored = reader.context.read.faces(reader.record);
+    let read = reader.context.read;
+    if let [sketch] = read.children(reader.record)[..] {
+        if let Some(sketch) = reader.sketch(&sketch.id) {
+            return Some(sketch);
+        }
+    }
+    let edges = read.held_list(reader.record, ExactProfiles::edges_in);
+    let edges = edges.filter(|edges| !edges.is_empty());
+    let edges = edges.map(|edges| edges.into_iter().map(|edge| reader.entity(edge)));
+    if let Some(edges) = edges.and_then(picks::named) {
+        return Some(reader.selection(edges));
+    }
+    let stored = read.faces(reader.record);
     if stored.len() != 2 {
         return None;
     }
@@ -211,7 +520,56 @@ fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
     Some(boundary)
 }
 
+/// A composite curve, which joins the sketches, curves and edges that the list
+/// of its object names, or else all that the object names, in stream order.
+fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
+    let read = reader.context.read;
+    let elements = match read.listed(reader.record, ExactProfiles::reference_lists) {
+        [] => {
+            let elements = read.components(reader.record)?.into_iter();
+            elements.map(|element| reader.entity(element)).collect()
+        }
+        lists => {
+            let items = match lists {
+                [list] => list.items.as_deref()?,
+                // A second list repeats the members of the first in another order.
+                [list, other] => {
+                    let (items, others) = (list.items.as_deref()?, other.items.as_deref()?);
+                    same_members(items, others).then_some(items)?
+                }
+                _ => return None,
+            };
+            reader.listed(items)?.into_iter().map(Some).collect()
+        }
+    };
+    let elements: Vec<_> = elements;
+    let elements = picks::named(elements.into_iter())?;
+    // One curve joins no other.
+    if !matches!(&elements, Picks::Named(elements) if elements.as_slice().len() >= 2) {
+        return None;
+    }
+    Some(FeatureOperation::Knit(Box::new(Knit::new(
+        reader.selection(elements),
+        SheetOutput::new(),
+    ))))
+}
+
+/// Whether two lists have the same members, each as many times, in any order.
+fn same_members(items: &[Option<WalkedEntity>], others: &[Option<WalkedEntity>]) -> bool {
+    let mut others = others.iter().collect::<Vec<_>>();
+    let mut take = |item: &Option<WalkedEntity>| {
+        let held = others.iter().position(|other| *other == item);
+        held.map(|held| others.swap_remove(held)).is_some()
+    };
+    items.iter().all(&mut take) && others.is_empty()
+}
+
 pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
+    if classify(reader.record) == Some(FeatureClass::CompositeCurve) {
+        if let Some(composite) = composite(&mut reader) {
+            return composite;
+        }
+    }
     let mut native_options = NativeOptions::new();
     let definition = match classify(reader.record) {
         Some(FeatureClass::Helix) => {
@@ -234,34 +592,35 @@ pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     FeatureOperation::Curve(Box::new(CurveFeature {
-        definition,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..CurveFeature::new(definition)
     }))
 }
 
-/// The dimension that holds the pitch of the helix record: `D4`, else the one
-/// renamed dimension whose length is the height `D3` over the turns `D5`.
+/// The turns `D5` of a helix whose records hold no value for them: the number that
+/// the dimension shows, which has no unit.
+fn shown_turns(reader: &mut Reader<'_>) -> Option<Dimension<PositiveReal>> {
+    let shown = reader.record.parameters.get("D5")?.trim().parse().ok()?;
+    let turns = PositiveReal::new(shown)?;
+    reader.bind("D5", &REAL, Some(turns))
+}
+
 fn helix_pitch_name(reader: &Reader<'_>) -> Option<String> {
     let record = reader.record;
     if record.parameters.contains_key("D4") {
         return Some("D4".to_owned());
     }
-    let mut renamed = record
+    let renamed = record
         .parameters
         .keys()
         .map(cadmpeg_core::text::NonBlankString::as_str)
         .filter(|name| !crate::history::parameters::numbered_dimension(name));
-    let name = renamed.next()?;
-    (renamed.next().is_none() && helix_sizes_agree(reader, name)).then(|| name.to_owned())
+    let name = sole(renamed)?;
+    helix_sizes_agree(reader, name).then(|| name.to_owned())
 }
 
-/// How far the height of a helix can lie from its pitch times its turns,
-/// relative to it.
 const EPS_HELIX_HEIGHT: f64 = 1.0e-9;
 
-/// Whether the height `D3` of the helix record is the length that `pitch`
-/// holds times the turns `D5`.
 fn helix_sizes_agree(reader: &Reader<'_>, pitch: &str) -> bool {
     let length = |name: &str| Some(reader.value(name, &LENGTH, Length::new)?.0?.get().abs());
     let turns = || Some(reader.value("D5", &REAL, PositiveReal::new)?.0?.get());
@@ -273,9 +632,6 @@ fn helix_sizes_agree(reader: &Reader<'_>, pitch: &str) -> bool {
         })
 }
 
-/// A helix: its pitch ([`helix_pitch_name`]) and its turns `D5`, or the height
-/// `D3` and the turns of a record that names no pitch, and its start angle
-/// `D7`.
 fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
     let fit = reader
         .context
@@ -284,6 +640,12 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         .helix_fits
         .get(&reader.record.id)
         .and_then(|fit| fitted_frame(fit).map(|frame| (fit.clone(), frame)));
+    let fit = fit.or_else(|| {
+        let fit = worded_helix(reader)?;
+        let frame = fitted_frame(&fit)?;
+        reader.out.helix_frames.push(reader.feature.id.clone());
+        Some((fit, frame))
+    });
     let pitch_name = helix_pitch_name(reader);
     let stated_pitch = pitch_name.is_some();
     let renamed = reader
@@ -304,6 +666,10 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
             PositiveLength::new(fit.pitch.get().abs()).map(Dimension::Literal)
         });
     let turns = reader.named_size("D5", &REAL, PositiveReal::new);
+    let turns = turns.or_else(|| shown_turns(reader));
+    if let Some(Dimension::Parameter(parameter)) = &turns {
+        reader.out.turns.push(parameter.clone());
+    }
     let law = match pitch {
         Some(_) => HelixLaw::PitchTurns { pitch, turns },
         None => HelixLaw::HeightTurns {
@@ -342,22 +708,21 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         reader.unread("the radius and the hand of a helix");
     }
     CurveDefinition::Helix(Helix {
-        placement,
         start: Some(HelixStart::Radius {
             radius,
             angle: reader.named_size("D7", &ANGLE, Angle::new),
         }),
-        shape: HelixShape::Helix {
-            law: Some(law),
-            taper,
-        },
         hand,
+        ..Helix::new(
+            placement,
+            HelixShape::Helix {
+                law: Some(law),
+                taper,
+            },
+        )
     })
 }
 
-/// The height `D3` of a helix whose pitch and turns state it, kept as a native
-/// option where the three agree: the record states all three, and the law
-/// holds two.
 fn helix_height(
     reader: &mut Reader<'_>,
     definition: &CurveDefinition,
@@ -379,32 +744,65 @@ fn helix_height(
         .flatten()
 }
 
-/// The circle of the sketch that the helix record names as its profile: the
-/// one circle of that sketch, else the sketch.
 fn defining_circle(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     let record = reader.profile_record()?.to_owned();
     let Some(sketch) = reader.sketch_of(&record) else {
         return reader.profile_feature();
     };
-    let mut circles = reader.context.entities.iter().filter(|entity| {
+    let target = match sole(reader.context.entities.iter().filter(|entity| {
         entity.sketch == sketch
             && entity.construction != Some(true)
             && matches!(
                 entity.definition,
                 EntityDefinition::Free(PlanarCurve::Circle { .. })
             )
-    });
-    let target = match (circles.next(), circles.next()) {
-        (Some(circle), None) => PickTarget::SketchEntity(circle.id.clone()),
+    })) {
+        Some(circle) => PickTarget::SketchEntity(circle.id.clone()),
         _ => PickTarget::Sketch(sketch),
     };
     Some(Reader::picked(target))
 }
 
-/// The cone angle of a fitted conical helix, positive where the radius grows
-/// along the advance. The record states its magnitude as `D6`: a bound
-/// dimension takes the sign by negation, and a magnitude that no record
-/// binds stays a literal of the fitted sign.
+/// The cylindrical helix that the turn words of the record and its circle give
+/// where no curve of the solid fits it. The start angle turns from the x axis of
+/// the sketch about the normal of the sketch.
+fn worded_helix(reader: &Reader<'_>) -> Option<crate::resolved_features::helix::Fit> {
+    let context = reader.context;
+    let words = context.read.helix_words(reader.record)?;
+    if reader.record.parameters.contains_key("D6") {
+        return None;
+    }
+    let sketch = reader.sketch_of(reader.profile_record()?)?;
+    let (origin, normal, x_axis) = context.stored.get(&sketch)?.frame?;
+    let circles = context
+        .entities
+        .iter()
+        .filter(|entity| entity.sketch == sketch && entity.construction != Some(true));
+    let circles = circles.filter_map(|entity| match entity.definition.solved_curve() {
+        Some(PlanarCurve::Circle { center, radius }) => Some((*center, *radius)),
+        _ => None,
+    });
+    let (center, radius) = crate::sole::sole(circles)?;
+    let start_angle = reader.value("D7", &ANGLE, Angle::new)?.0?;
+    let (normal, x_axis) = (*normal.as_raw(), *x_axis.as_raw());
+    let y_axis = normal.cross(x_axis);
+    let placed = |u: f64, v: f64| origin.get() + x_axis.scale(u) + y_axis.scale(v);
+    let center = placed(center.u, center.v);
+    let (sin, cos) = start_angle.get().portable_sin_cos();
+    let first = center + (x_axis.scale(cos) + y_axis.scale(sin)).scale(radius.get());
+    Some(crate::resolved_features::helix::Fit {
+        origin: center,
+        axis: normal.scale(if words.along_normal { 1.0 } else { -1.0 }),
+        first,
+        radius,
+        pitch: cadmpeg_ir::scalar::NonZeroLength::new(words.pitch_m.abs() * NATIVE_TO_IR)?,
+        start_angle,
+        // The sense about the advance.
+        clockwise: words.clockwise == words.along_normal,
+        taper: None,
+    })
+}
+
 fn helix_taper(reader: &mut Reader<'_>, angle: Angle) -> HelixTaper {
     reader.inferred("definition.operation.value.definition.value.shape.value.taper");
     match reader.named_size("D6", &ANGLE, Angle::new) {
@@ -416,8 +814,6 @@ fn helix_taper(reader: &mut Reader<'_>, angle: Angle) -> HelixTaper {
     }
 }
 
-/// A frame whose axis advances the fitted curve, and whose x axis places its
-/// first point at the source's stated start angle.
 fn fitted_frame(fit: &crate::resolved_features::helix::Fit) -> Option<FrameValue> {
     let axis = UnitVector3::normalized(fit.axis)?;
     let z_axis = if fit.pitch.get() < 0.0 {

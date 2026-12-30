@@ -8,12 +8,9 @@ use crate::design::test_support::{parameter_owner_frame, parameter_record};
 const GROUP_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const OWNER_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 const PARAMETER_GUID: &str = "7A6A3D31-BE74-4E19-9115-20642944C2E4";
-/// The type of the records that a group or an owner names beside its members.
 const COMPANION_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 const INDEXED_HEADER: usize = 11;
 
-/// Append the group `group` of the scope `scope` whose one member is `member`,
-/// and the two companions that follow the group.
 pub(crate) fn append_group(
     records: &mut RecordArchive,
     scope: u32,
@@ -21,10 +18,26 @@ pub(crate) fn append_group(
     role: u32,
     member: u32,
 ) {
+    append_group_with_locators(records, scope, group, role, member, [None; 2]);
+}
+
+pub(crate) fn append_group_with_locators(
+    records: &mut RecordArchive,
+    scope: u32,
+    group: u32,
+    role: u32,
+    member: u32,
+    locators: [Option<u32>; 2],
+) {
     let mut body = vec![0; 10];
     body.extend_from_slice(&1_u32.to_le_bytes());
     push_reference_u64(&mut body, u64::from(member));
-    body.extend_from_slice(&[0, 0]);
+    for locator in locators {
+        match locator {
+            Some(locator) => push_reference_u64(&mut body, u64::from(locator)),
+            None => body.push(0),
+        }
+    }
     body.extend_from_slice(&0_u32.to_le_bytes());
     body.extend_from_slice(&(u64::from(role) << 32).to_le_bytes());
     body.extend_from_slice(&[0; 10]);
@@ -42,19 +55,14 @@ pub(crate) fn append_group(
     }
 }
 
-/// A parameter of a generated scope.
 #[derive(Clone, Copy)]
 pub(crate) struct Parameter {
     pub(crate) source_kind: &'static str,
     pub(crate) unit: &'static str,
-    /// The value in `unit`.
     pub(crate) stated: f64,
-    /// The value in centimetres or radians.
     pub(crate) evaluated: f64,
 }
 
-/// Append `parameter` at `ordinal` of the scope `scope`: its owner at `owner`
-/// and the parameter and a companion after it.
 pub(crate) fn append_parameter(
     records: &mut RecordArchive,
     scope: u32,

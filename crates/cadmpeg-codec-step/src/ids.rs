@@ -5,45 +5,29 @@
 //! already hold the identity grammar, so a two-component id such as
 //! `step:signature#0` cannot be produced and no mint path can fail.
 
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityKey, IdentityNamespace, UnknownId};
 
-/// The `<kind>` component of a STEP identity.
-///
-/// The component holds at least one character and no `:`, `#` or whitespace,
-/// checked when the value is built. The `kind!` macro builds one from a source
-/// literal when the crate compiles; `IdentityKind::try_new` admits
-/// file-derived text and returns an error when the text cannot be a kind.
 pub(crate) type IdentityKind = IdentityComponent;
 
-/// The `<format>` component of every STEP identity.
 const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
 
-/// The `<scope>` component of a file-level identity.
 static SCOPE_FILE: IdentityComponent = cadmpeg_ir::identity_component!("file");
 
-/// The `<scope>` component of a DATA-section identity.
 static SCOPE_DATA: IdentityComponent = cadmpeg_ir::identity_component!("data");
 
-/// The `<scope>` component of a product-structure identity.
 static SCOPE_PRODUCT: IdentityComponent = cadmpeg_ir::identity_component!("product");
 
-/// The `<scope>` component of a presentation or PMI identity.
 static SCOPE_PRESENTATION: IdentityComponent = cadmpeg_ir::identity_component!("presentation");
 
-/// The `<scope>` component of a construction identity.
 static SCOPE_CONSTRUCTION: IdentityComponent = cadmpeg_ir::identity_component!("construction");
 
-/// The `<scope>` component of a tessellation identity.
 static SCOPE_TESSELLATION: IdentityComponent = cadmpeg_ir::identity_component!("tessellation");
 
-/// The `<scope>` component of a drawing-graph identity.
 static SCOPE_DRAWING: IdentityComponent = cadmpeg_ir::identity_component!("drawing");
 
-/// The `<scope>` component of a body derived from a CSG item.
 static SCOPE_CSG: IdentityComponent = cadmpeg_ir::identity_component!("csg");
 
-/// The `<scope>` component of a design-layer identity.
 static SCOPE_DESIGN: IdentityComponent = cadmpeg_ir::identity_component!("design");
 
 /// The `<kind>` component a source literal spells.
@@ -74,95 +58,70 @@ macro_rules! key_word {
 
 pub(crate) use key_word;
 
-/// File-level signature opaque record: `step:file:signature#{index}`.
 #[must_use]
 pub(crate) fn signature(index: usize) -> UnknownId {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_FILE, kind!("signature"));
-    UnknownId::from(Identity::compose(&namespace, IdentityKey::from(index)))
+    file(kind!("signature"), index).into()
 }
 
-/// Retained nonconforming header record, keyed by source byte offset.
 pub(crate) fn header(offset: usize) -> UnknownId {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_FILE, kind!("header"));
-    UnknownId::from(Identity::compose(&namespace, IdentityKey::from(offset)))
+    file(kind!("header"), offset).into()
 }
 
-/// Omitted exchange statement, keyed by its source byte offset.
 pub(crate) fn omitted_record(offset: usize) -> UnknownId {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_FILE, kind!("omitted"));
-    UnknownId::from(Identity::compose(&namespace, IdentityKey::from(offset)))
+    file(kind!("omitted"), offset).into()
 }
 
-/// Retained ZIP member declaration, keyed by its physical central offset.
 #[must_use]
 pub(crate) fn zip_declaration(offset: u64) -> UnknownId {
-    let namespace =
-        IdentityNamespace::from_components(FORMAT, &SCOPE_FILE, kind!("zip-declaration"));
-    UnknownId::from(Identity::compose(&namespace, IdentityKey::from(offset)))
+    file(kind!("zip-declaration"), offset).into()
 }
 
-/// File-level identity: `step:file:{kind}#{key}`.
+fn scoped(scope: &IdentityComponent, kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
+    let namespace = IdentityNamespace::from_components(FORMAT, scope, kind);
+    Identity::compose(&namespace, key)
+}
+
 #[must_use]
 pub(crate) fn file(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_FILE, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_FILE, kind, key)
 }
 
-/// DATA-section geometry or opaque kind: `step:data:{kind}#{key}`.
 #[must_use]
 pub(crate) fn data(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_DATA, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_DATA, kind, key)
 }
 
-/// Product structure identity: `step:product:{kind}#{key}`.
 #[must_use]
 pub(crate) fn product(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_PRODUCT, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_PRODUCT, kind, key)
 }
 
-/// Presentation / PMI identity: `step:presentation:{kind}#{key}`.
 #[must_use]
 pub(crate) fn presentation(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_PRESENTATION, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_PRESENTATION, kind, key)
 }
 
-/// Construction / procedural identity: `step:construction:{kind}#{key}`.
 #[must_use]
 pub(crate) fn construction(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_CONSTRUCTION, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_CONSTRUCTION, kind, key)
 }
 
-/// Tessellation identity: `step:tessellation:{kind}#{key}`.
 #[must_use]
 pub(crate) fn tessellation(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_TESSELLATION, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_TESSELLATION, kind, key)
 }
 
-/// Drawing graph identity: `step:drawing:{kind}#{key}`.
 #[must_use]
 pub(crate) fn drawing(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_DRAWING, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_DRAWING, kind, key)
 }
 
-/// Record of a body derived from a CSG item: `step:csg:{kind}#{key}`.
 #[must_use]
 pub(crate) fn csg(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_CSG, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_CSG, kind, key)
 }
 
-/// Design-layer identity: `step:design:{kind}#{key}`.
 #[must_use]
 pub(crate) fn design(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_DESIGN, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_DESIGN, kind, key)
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,18 +1,24 @@
 use super::super::{
-    native_dimensioned_circle_construction_state, radial_circle_records, radial_dimension_radius,
-    MarkerCircleInputs,
+    native_dimensioned_circle_construction_state, radial_circle_records, MarkerCircleInputs,
 };
+use crate::classification::FeatureInputRelationFamily;
+use crate::design_read::nodes::Role;
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
-    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
+    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationInstance,
+    SketchInputEntity, SketchInputKind,
 };
-use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
-use crate::test_support::sketch_records::marker_payload;
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use crate::resolved_features::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER};
+use crate::test_support::design::{front_sketch, point_entity};
+use crate::test_support::history::bare_lane;
+use crate::test_support::records::feature_node;
+use crate::test_support::sketch_records::{marker_payload, put_marker_head};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchEntityId, SketchId};
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::FiniteVector;
 use std::collections::BTreeMap;
 
 fn radial_record(radial_index: u16) -> Vec<u8> {
@@ -151,7 +157,7 @@ fn marker_circle_inputs_match_the_parameter_and_lane_scans() {
                 .iter()
                 .filter(|parameter| parameter.owner.as_ref() == Some(id))
                 .filter_map(|parameter| {
-                    radial_dimension_radius(parameter).map(|radius| (parameter.ordinal, radius))
+                    parameter.radius().map(|radius| (parameter.ordinal, radius))
                 })
                 .collect::<Vec<_>>();
             let indexed = inputs
@@ -239,4 +245,119 @@ fn marker_circle_inputs_match_the_parameter_and_lane_scans() {
         }
     }
     assert!(constructions > 0);
+}
+
+const FEATURE: &str = "sldprt:history:feature#1";
+const RECORD_AT: usize = 0;
+
+fn construction_record(radial_index: u16) -> Vec<u8> {
+    let mut record = marker_payload(LEGACY_SKETCH_MARKER, 121);
+    record[5..13].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff]);
+    record[17..21].copy_from_slice(&7u32.to_le_bytes());
+    record[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00]);
+    record[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
+    record[48..56].copy_from_slice(&1.0f64.to_le_bytes());
+    record[56..58].copy_from_slice(&radial_index.to_le_bytes());
+    record[58..60].copy_from_slice(&radial_index.to_le_bytes());
+    record[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
+    record[72..76].copy_from_slice(&1i32.to_le_bytes());
+    record[76..78].copy_from_slice(&8u16.to_le_bytes());
+    for at in (78..94).step_by(4) {
+        record[at..at + 4].copy_from_slice(&(-2i32).to_le_bytes());
+    }
+    put_marker_head(&mut record, 104, LEGACY_SKETCH_MARKER);
+    record
+}
+
+/// A sketch feature with a center at (1 mm, 2 mm), a point 3 mm from it and a radius of 3 mm.
+fn dimensioned_circle(record: Vec<u8>) -> (FeatureInputLane, Parameter, Vec<SketchEntity>) {
+    let lane_id = "sldprt:feature-input:resolved-features#0";
+    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let marker = |id: &str, offset, kind, point| {
+        let mut marker = SketchInputEntity::new(id.to_owned(), lane_id.to_owned(), 0, offset, kind);
+        marker.feature_ref = Some(FEATURE.into());
+        marker.coordinates_m = FiniteVector::new(point);
+        marker
+    };
+    let mut native_payload = record;
+    native_payload.extend([0; 200]);
+    let lane = FeatureInputLane {
+        native_payload: native_payload.into(),
+        sketch_entities: vec![
+            marker("center", 0, SketchInputKind::LineOrCircle, [0.001, 0.002]),
+            marker("rim", 210, SketchInputKind::Point, [0.004, 0.002]),
+        ],
+        ..bare_lane(lane_id)
+    };
+    let parameter = Parameter {
+        id: ParameterId::mint("synthetic:test:id#radius").unwrap(),
+        owner: Some(FeatureId::mint("synthetic:test:id#feature").unwrap()),
+        ordinal: 0,
+        name: "radial".into(),
+        expression: String::new(),
+        display: Some(DimensionDisplay::Radius),
+        value: Some(ParameterValue::Length(Length::new(3.0).unwrap())),
+        dependencies: Vec::new(),
+        properties: BTreeMap::new(),
+        pmi: None,
+        native_ref: None,
+    };
+    let rim = point_entity("synthetic:test:id#rim", &sketch, Point2::new(4.0, 2.0))
+        .with_native_ref(Some("rim".into()));
+    let center = point_entity("synthetic:test:id#center", &sketch, Point2::new(1.0, 2.0))
+        .with_native_ref(Some("center".into()));
+    (lane, parameter, vec![rim, center])
+}
+
+fn project(
+    lane: FeatureInputLane,
+    parameter: Parameter,
+    entities: &mut Vec<SketchEntity>,
+    sketches: &mut [crate::design_read::sketches::Sketch],
+) {
+    let node = feature_node(
+        FeatureId::mint("synthetic:test:id#feature").unwrap(),
+        None,
+        FEATURE,
+        Role::Sketch(Some(SketchId::mint("synthetic:test:id#sketch").unwrap())),
+    );
+    let lanes = [lane];
+    super::super::project_marker_dimensioned_circles(
+        entities,
+        sketches,
+        &[node],
+        &[parameter],
+        &lanes,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_construction_circle_is_no_profile() {
+    let (lane, parameter, mut entities) = dimensioned_circle(construction_record(1));
+    let mut sketches = [front_sketch(
+        SketchId::mint("synthetic:test:id#sketch").unwrap(),
+    )];
+    project(lane, parameter, &mut entities, &mut sketches);
+    assert_eq!(entities.len(), 3);
+    assert!(entities[2].construction);
+    assert_eq!(sketches[0].profiles.len(), 0);
+}
+
+#[test]
+fn a_native_carrier_stays_where_no_sketch_takes_its_circle() {
+    let (lane, parameter, mut entities) = dimensioned_circle(radial_record(1));
+    let carrier = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#carrier").unwrap(),
+        SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        SketchGeometry::native(
+            cadmpeg_core::text::NonBlankString::new("native-circle").expect("nonempty"),
+        ),
+    )
+    .with_native_ref(Some(format!(
+        "sldprt:feature-input:sketch-entity#0:{RECORD_AT}"
+    )));
+    entities.push(carrier.clone());
+    project(lane, parameter, &mut entities, &mut []);
+    assert!(entities.contains(&carrier));
 }

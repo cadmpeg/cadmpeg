@@ -8,20 +8,19 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, EllipseCurve};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, PcurveId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
 
 use super::{adjacent_quad_sheet, polygon_sheet, written};
 use crate::loss::RhinoLossCode;
 
-/// Distance within which a written NURBS form lies on its analytic source.
 const EXACT_FORM_AGREEMENT: f64 = 1e-9;
 
 const RADIUS: f64 = 2.0;
@@ -49,43 +48,56 @@ fn line_pcurve(id: &str, origin: Point2, direction: Point2, range: [f64; 2]) -> 
     }
 }
 
-/// The half of the cylinder of radius 2 about the z axis over angles
-/// `[0, π]` and heights `[0, 3]`, bounded by two half circles and two
-/// rulings, each with its line pcurve on the cylinder.
 fn half_cylinder_sheet() -> CadIr {
+    cylinder_sheet(PI)
+}
+
+fn cylinder_sheet(sweep: f64) -> CadIr {
+    let far = Vector3::new(sweep.cos(), sweep.sin(), 0.0);
+    let at = |direction: Vector3, z| Point3::new(RADIUS * direction.x, RADIUS * direction.y, z);
+    let near = Vector3::new(1.0, 0.0, 0.0);
     let mut ir = polygon_sheet(&[
-        Point3::new(RADIUS, 0.0, 0.0),
-        Point3::new(-RADIUS, 0.0, 0.0),
-        Point3::new(-RADIUS, 0.0, HEIGHT),
-        Point3::new(RADIUS, 0.0, HEIGHT),
+        at(near, 0.0),
+        at(far, 0.0),
+        at(far, HEIGHT),
+        at(near, HEIGHT),
     ]);
     let z = Vector3::new(0.0, 0.0, 1.0);
-    let x = Vector3::new(1.0, 0.0, 0.0);
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(Point3::new(0.0, 0.0, 0.0), z, x, RADIUS)
+        CylinderSurface::try_new(Point3::new(0.0, 0.0, 0.0), z, near, RADIUS)
             .expect("cylinder fixture"),
     ));
     let arcs = [
-        (0, Point3::new(0.0, 0.0, 0.0), z, x),
+        (0, Point3::new(0.0, 0.0, 0.0), z, near),
         (
             2,
             Point3::new(0.0, 0.0, HEIGHT),
             Vector3::new(0.0, 0.0, -1.0),
-            Vector3::new(-1.0, 0.0, 0.0),
+            far,
         ),
     ];
     for (index, center, axis, reference) in arcs {
         ir.geometry.curves[index].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(center, axis, reference, RADIUS).expect("circle fixture"),
         ));
-        ir.geometry.edges[index].carrier =
-            EdgeCarrier::new(ir.geometry.edges[index].curve().cloned(), Some([0.0, PI]))
-                .expect("edge carrier");
+        ir.geometry.edges[index].carrier = EdgeCarrier::new(
+            ir.geometry.edges[index].curve().cloned(),
+            Some([0.0, sweep]),
+        )
+        .expect("edge carrier");
     }
     let pcurves = [
-        (Point2::new(0.0, 0.0), Point2::new(1.0, 0.0), [0.0, PI]),
-        (Point2::new(PI, 0.0), Point2::new(0.0, 1.0), [0.0, HEIGHT]),
-        (Point2::new(PI, HEIGHT), Point2::new(-1.0, 0.0), [0.0, PI]),
+        (Point2::new(0.0, 0.0), Point2::new(1.0, 0.0), [0.0, sweep]),
+        (
+            Point2::new(sweep, 0.0),
+            Point2::new(0.0, 1.0),
+            [0.0, HEIGHT],
+        ),
+        (
+            Point2::new(sweep, HEIGHT),
+            Point2::new(-1.0, 0.0),
+            [0.0, sweep],
+        ),
         (
             Point2::new(0.0, HEIGHT),
             Point2::new(0.0, -1.0),
@@ -99,11 +111,7 @@ fn half_cylinder_sheet() -> CadIr {
             direction,
             range,
         );
-        ir.geometry.coedges[index].pcurves = vec![PcurveUse {
-            pcurve: pcurve.id.clone(),
-            isoparametric: None,
-            parameter_range: None,
-        }];
+        ir.geometry.coedges[index].pcurves = vec![PcurveUse::new(pcurve.id.clone())];
         ir.geometry.pcurves.push(pcurve);
     }
     ir.finalize();
@@ -176,8 +184,6 @@ fn a_cylinder_face_with_arc_edges_is_written_as_its_rational_nurbs_form() {
         .expect("the round trip keeps its measured geometry");
 }
 
-/// The first half circle of the sheet with two pcurves, in the order in which
-/// its coedge walks them. `against` runs both pcurves from π to 0.
 fn sheet_with_two_pcurves_on_an_arc(against: bool) -> CadIr {
     let mut ir = half_cylinder_sheet();
     let (start, direction, ranges) = if against {
@@ -202,11 +208,10 @@ fn sheet_with_two_pcurves_on_an_arc(against: bool) -> CadIr {
             let id = pcurve.id.clone();
             ir.geometry.pcurves.push(pcurve);
             PcurveUse {
-                pcurve: id,
-                isoparametric: None,
                 parameter_range: Some(
                     DirectedParameterRange::new(range).expect("a directed range"),
                 ),
+                ..PcurveUse::new(id)
             }
         })
         .collect();
@@ -244,6 +249,40 @@ fn the_pcurves_of_one_coedge_join_in_traversal_order() {
 }
 
 #[test]
+fn the_pcurves_of_one_coedge_take_one_direction() {
+    let [joint, sweep] = [PI / 3.0, 1.5 * PI];
+    let forward = (0.0, 1.0, [[0.0, joint], [joint, sweep]]);
+    let back = sweep - joint;
+    let against = (sweep, -1.0, [[0.0, back], [back, sweep]]);
+    for (start, direction, ranges) in [forward, against] {
+        let mut ir = cylinder_sheet(sweep);
+        let whole = ir.geometry.coedges[0].pcurves.remove(0).pcurve;
+        ir.geometry.pcurves.retain(|pcurve| pcurve.id != whole);
+        for (index, range) in ranges.into_iter().enumerate() {
+            let pcurve = line_pcurve(
+                &format!("cadir:model:pcurve#arc.{index}"),
+                Point2::new(start, 0.0),
+                Point2::new(direction, 0.0),
+                range,
+            );
+            ir.geometry.coedges[0]
+                .pcurves
+                .push(PcurveUse::new(pcurve.id.clone()));
+            ir.geometry.pcurves.push(pcurve);
+        }
+        ir.finalize();
+        let (decoded, losses) = written(&ir);
+        assert_eq!(decoded.geometry.faces.len(), 1, "{direction}: {losses:?}");
+        cadmpeg_measure::test_support::round_trip::measures_agree(
+            "three quarters of a cylinder with a parted trim",
+            &cylinder_sheet(sweep),
+            &decoded,
+        )
+        .expect("the round trip keeps its measured geometry");
+    }
+}
+
+#[test]
 fn a_face_without_a_nurbs_form_is_left_out_of_an_open_brep() {
     let mut ir = adjacent_quad_sheet();
     let dropped = ir.geometry.faces[1].id.as_str().to_owned();
@@ -269,10 +308,9 @@ fn a_face_without_a_nurbs_form_is_left_out_of_an_open_brep() {
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
     let omitted = omitted(&losses);
     assert!(
-        omitted
-            .iter()
-            .any(|loss| loss.contains(&dropped)
-                && loss.contains("its pcurves span no parameter area")),
+        omitted.iter().any(
+            |loss| loss.contains(&dropped) && loss.contains("its edges span no parameter area")
+        ),
         "{losses:?}"
     );
     assert!(
@@ -285,10 +323,9 @@ fn a_face_without_a_nurbs_form_is_left_out_of_an_open_brep() {
 fn a_free_ellipse_is_written_as_its_rational_nurbs_form() {
     let (major, minor) = (3.0, 1.0);
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("cadir:model:curve#ellipse").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("cadir:model:curve#ellipse").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
             EllipseCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -298,8 +335,7 @@ fn a_free_ellipse_is_written_as_its_rational_nurbs_form() {
             )
             .expect("ellipse fixture"),
         )),
-        source_object: None,
-    });
+    ));
 
     let (decoded, losses) = written(&ir);
     assert!(omitted(&losses).is_empty(), "{losses:?}");

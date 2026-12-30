@@ -2,7 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -134,6 +137,8 @@
           "native_ref": "fcstd:native:object#Sketch"
         }
       ],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [
         [
           {
@@ -1807,7 +1812,8 @@
           "native_ref": "fcstd:native:object#Parameters",
           "row_heights": []
         }
-      ]
+      ],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -3598,6 +3604,7 @@
           },
           "id": "fcstd:appearance:shape-material#Body:1",
           "name": "Body face 1 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655680.0,
             "emissive_packed": 0.0,
@@ -3618,6 +3625,7 @@
           },
           "id": "fcstd:appearance:shape-material#Pad:1",
           "name": "Pad face 1 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655680.0,
             "emissive_packed": 0.0,
@@ -3638,6 +3646,7 @@
           },
           "id": "fcstd:appearance:shape-material#Sketch:1",
           "name": "Sketch face 1 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655680.0,
             "emissive_packed": 0.0,
@@ -3928,6 +3937,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -4371,21 +4381,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4401,21 +4411,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4430,21 +4440,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4460,21 +4470,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4489,21 +4499,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4519,21 +4529,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4633,7 +4643,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "30 appearance binding(s) and 0 tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes",
+        "message": "9 appearance binding(s) and 0 tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes",
         "severity": "warning"
       }
     ],

@@ -96,6 +96,8 @@ fn fixture() -> (Entity, TopologyIdentityIndex, FeatureHistory) {
     root.annotations.references = vec![reference("A1", "GdtDiameter")];
     root.annotations.entities = vec![diameter()];
     let faces = vec![face(11), face(12)];
+    let mut sequences = crate::brep::site::Sequences::default();
+    sequences.active.faces = vec![(1, 11), (2, 12)];
     let topology = TopologyIdentityIndex::from_model(
         PrimaryTopology {
             bodies: &[],
@@ -103,24 +105,19 @@ fn fixture() -> (Entity, TopologyIdentityIndex, FeatureHistory) {
             edges: &[],
             vertices: &[],
         },
-        &[(1, 11), (2, 12)],
-        &[],
-        &[],
+        &sequences,
     );
     (root, topology, history_with_display("2X <MOD-SPHDIA>1.250"))
 }
 
 fn face(attribute: u32) -> Face {
-    Face {
-        id: FaceId::mint(format!("sldprt:brep:face#{attribute}")).unwrap(),
-        shell: ShellId::mint(format!("sldprt:brep:shell#{attribute}")).unwrap(),
-        surface: SurfaceId::mint(format!("sldprt:brep:surface#{attribute}")).unwrap(),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    }
+    Face::new(
+        FaceId::mint(format!("sldprt:brep:face#{attribute}")).unwrap(),
+        ShellId::mint(format!("sldprt:brep:shell#{attribute}")).unwrap(),
+        SurfaceId::mint(format!("sldprt:brep:surface#{attribute}")).unwrap(),
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    )
 }
 
 fn raw_counted_display() -> SphericalDiameterDisplay {
@@ -219,6 +216,23 @@ fn raw_utf16_display_preserves_its_count_and_missing_nominal() {
     assert_eq!(display.multiplicity, Some(2));
     assert_eq!(display.value, None);
     assert_eq!(display.decimal_places, None);
+}
+
+#[test]
+fn rendered_projections_reads_260_unit_wide_framed_string() {
+    let text = format!("{:<244}2X <MOD-SPHDIA>", "");
+    let units = u16::try_from(text.encode_utf16().count()).unwrap();
+    assert!(units >= 255);
+    let mut payload = vec![0xff, 0xfe, 0xff, 0xff];
+    payload.extend_from_slice(&units.to_le_bytes());
+    for unit in text.encode_utf16() {
+        payload.extend_from_slice(&unit.to_le_bytes());
+    }
+    let displays = rendered_projections(&payload).1;
+    let [display] = displays.as_slice() else {
+        panic!("one rendered spherical-diameter display");
+    };
+    assert_eq!(display.multiplicity, Some(2));
 }
 
 #[test]

@@ -76,8 +76,20 @@ fn a_reference_to_a_package_composes_its_root_layer() {
     assert!(!has_loss(&result, UsdLossCode::CompositionLayerUnavailable));
 }
 
-/// A source that serves layers by URL, resolving a relative path against
-/// the URL of the layer that names it, and records each request.
+#[test]
+fn a_recovered_package_that_a_layer_references_is_named() {
+    let package = crate::usdz::package(&[("bolt.usda", PART.as_bytes())]).0;
+    let package: &'static [u8] = Box::leak(package.into_boxed_slice());
+    let cut = cadmpeg_test_support::zip_fixture::local_members(package);
+    let root = CUBE_REFERENCE.replace("./cube.usdc", "./bolt.usdz");
+    let result = decode_with(&root, &Files(vec![("bolt.usdz", cut)]));
+    assert_eq!(result.ir().model.tessellations.len(), 1);
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == UsdLossCode::ContainerDirectoryRecovered.kind()
+            && loss.message.starts_with("./bolt.usdz: ")
+    }));
+}
+
 #[derive(Debug, Default)]
 struct Server {
     requests: std::cell::RefCell<Vec<(Option<String>, String)>>,
@@ -101,7 +113,7 @@ impl cadmpeg_core::decode::Companions for Server {
         anchor: Option<&str>,
         path: &str,
         _max_bytes: u64,
-    ) -> Result<cadmpeg_core::decode::Companion, String> {
+    ) -> Result<cadmpeg_core::decode::Companion, cadmpeg_core::decode::CompanionError> {
         self.requests
             .borrow_mut()
             .push((anchor.map(str::to_owned), path.to_owned()));
@@ -109,7 +121,7 @@ impl cadmpeg_core::decode::Companions for Server {
         let bytes = match id.as_str() {
             "omniverse://nucleus/lib/assembly.usda" => "#usda 1.0\n(\n    defaultPrim = \"Assembly\"\n    metersPerUnit = 0.001\n)\ndef Xform \"Assembly\"\n{\n    def Xform \"Bolt\" (\n        references = @./parts/bolt.usda@\n    )\n    {\n    }\n}\n",
             "omniverse://nucleus/lib/parts/bolt.usda" => PART,
-            _ => return Err("not served".to_owned()),
+            _ => return Err(cadmpeg_core::decode::CompanionError::NotFound),
         };
         Ok(cadmpeg_core::decode::Companion {
             id,
@@ -134,4 +146,87 @@ fn url_asset_paths_and_anchors_reach_the_companion_source_unchanged() {
             ),
         ]
     );
+}
+
+fn children_over(root: &str, base: &'static str) -> Vec<String> {
+    let result = decode_with(root, &Files(vec![("base.usda", base.as_bytes())]));
+    let mut names: Vec<String> = result
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .filter_map(|occurrence| occurrence.name.clone())
+        .filter(|name| name.starts_with("From"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_layer_changes_the_arcs_of_its_sublayer() {
+    const BASE: &str = "#usda 1.0\ndef Xform \"X\"\n{\n    def Xform \"FromX\"\n    {\n    }\n}\ndef Xform \"Y\"\n{\n    def Xform \"FromY\"\n    {\n    }\n}\ndef Xform \"A\" (\n    KEY = [</X>, </Y>]\n)\n{\n}\n";
+    for key in ["references", "payload", "inherits", "specializes"] {
+        let base: &'static str = Box::leak(BASE.replace("KEY", key).into_boxed_str());
+        for (statement, expected) in [
+            (String::new(), 4),
+            (format!("delete {key} = </X>"), 3),
+            (format!("{key} = </Y>"), 3),
+            (format!("{key} = None"), 2),
+            (format!("prepend {key} = </Y>"), 4),
+        ] {
+            let root = format!("#usda 1.0\n(\n    subLayers = [@./base.usda@]\n)\nover \"A\" (\n    {statement}\n)\n{{\n}}\n");
+            let names = children_over(&root, base);
+            assert_eq!(names.len(), expected, "{statement}: {names:?}");
+        }
+    }
+}
+
+#[test]
+fn a_deleted_reference_to_an_unopened_layer_is_no_loss() {
+    let base = "#usda 1.0\ndef Xform \"A\" (\n    references = @./gone.usda@\n)\n{\n}\n";
+    let over = |statement: &str| {
+        let root = format!("#usda 1.0\n(\n    subLayers = [@./base.usda@]\n)\nover \"A\" (\n    {statement}\n)\n{{\n}}\n");
+        let result = decode_with(&root, &Files(vec![("base.usda", base.as_bytes())]));
+        has_loss(&result, UsdLossCode::CompositionExternalArc)
+    };
+    assert!(over(""));
+    assert!(!over("delete references = @./gone.usda@"));
+}
+
+#[test]
+fn a_deleted_reference_keeps_the_unopened_layer_of_another_folder() {
+    let base = "#usda 1.0\ndef Xform \"A\" (\n    references = @./gone.usda@\n)\n{\n}\n";
+    let kept = |asset: &str| {
+        let root = format!("#usda 1.0\n(\n    subLayers = [@./sub/base.usda@]\n)\nover \"A\" (\n    delete references = @{asset}@\n)\n{{\n}}\n");
+        let result = decode_with(&root, &Files(vec![("sub/base.usda", base.as_bytes())]));
+        assert!(!has_loss(
+            &result,
+            UsdLossCode::CompositionSublayersNotComposed
+        ));
+        has_loss(&result, UsdLossCode::CompositionExternalArc)
+    };
+    assert!(kept("./gone.usda"));
+    assert!(!kept("./sub/gone.usda"));
+}
+
+#[test]
+fn an_arc_is_weaker_than_the_local_opinions_of_a_sublayer() {
+    let base = "#usda 1.0\nclass \"Off\" (\n    active = false\n)\n{\n}\ndef Xform \"A\" (\n    active = true\n)\n{\n    def Xform \"FromBase\"\n    {\n    }\n}\n";
+    let root = "#usda 1.0\n(\n    subLayers = [@./base.usda@]\n)\nover \"A\" (\n    inherits = </Off>\n)\n{\n}\n";
+    assert_eq!(children_over(root, base), ["FromBase"]);
+}
+
+#[test]
+fn a_deleted_material_binding_binds_nothing() {
+    let base = "#usda 1.0\ndef Mesh \"M\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n    rel material:binding = </Red>\n}\ndef Material \"Red\"\n{\n    token outputs:surface.connect = </Red/S.outputs:surface>\n    def Shader \"S\"\n    {\n        uniform token info:id = \"UsdPreviewSurface\"\n        color3f inputs:diffuseColor = (1, 0, 0)\n        token outputs:surface\n    }\n}\n";
+    let bindings = |statement: &str| {
+        let root = format!("#usda 1.0\n(\n    subLayers = [@./base.usda@]\n)\nover \"M\"\n{{\n    {statement}\n}}\n");
+        decode_with(&root, &Files(vec![("base.usda", base.as_bytes())]))
+            .ir()
+            .model
+            .appearance_bindings
+            .len()
+    };
+    assert_eq!(bindings(""), 1);
+    assert_eq!(bindings("delete rel material:binding = </Red>"), 0);
 }

@@ -7,42 +7,41 @@ use crate::scalar::NonNegativeReal;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// What a write to a revision-gated cache form found.
 pub(super) enum RevisionCacheWrite {
-    /// The form states a solved cache, whose tolerance the write states.
     Written,
-    /// The form states a parameterization, which has no solved cache.
     Parameterized,
-    /// The construction owns no revision-gated cache form.
     NoForm,
+    /// A solved cache was asked to state no tolerance.
+    MissingSolved,
     /// Scaling the held tolerance overflowed.
     InvalidValue(f64),
 }
 
 impl RevisionCacheWrite {
-    /// The outcome the fit-tolerance setter states for this write.
-    pub(super) const fn into_set_result(self) -> Result<(), CacheContractError> {
+    /// The result of the write, which `legacy` finishes where the construction
+    /// has no revision form. `needs_solved` refuses a parameterized form.
+    pub(super) fn or_legacy(
+        self,
+        needs_solved: bool,
+        legacy: impl FnOnce() -> Result<(), CacheContractError>,
+    ) -> Result<(), CacheContractError> {
         match self {
-            Self::Written => Ok(()),
-            Self::Parameterized => Err(CacheContractError::Parameterized),
-            Self::NoForm => Err(CacheContractError::Layout(NO_LEGACY_SLOT)),
+            Self::Parameterized if needs_solved => Err(CacheContractError::Parameterized),
+            Self::Written | Self::Parameterized => Ok(()),
+            Self::NoForm => legacy(),
+            Self::MissingSolved => Err(CacheContractError::MissingSolved),
             Self::InvalidValue(value) => Err(CacheContractError::InvalidValue { value }),
         }
     }
 }
 
-/// Whether a tolerance write states the value or only raises to it.
 #[derive(Clone, Copy)]
 pub(super) enum ToleranceWrite {
-    /// State the value in place of the tolerance the form carries.
-    State(FitTolerance),
-    /// Keep the tolerance the form carries unless the value exceeds it.
+    State(Option<FitTolerance>),
     Raise(FitTolerance),
-    /// Scale the tolerance already carried by a solved cache.
     Scale(crate::scalar::PositiveReal),
 }
 
-/// State the fit tolerance of an optional solved cache form.
 pub(super) fn write_revision_form_tolerance<P>(
     form: Option<&mut RevisionCacheForm<P>>,
     write: ToleranceWrite,
@@ -52,8 +51,6 @@ pub(super) fn write_revision_form_tolerance<P>(
     })
 }
 
-/// State the fit tolerance of the revision form that a cache contract holds.
-/// `cache` selects the form's cache.
 pub(super) fn write_contract_tolerance<F, P>(
     contract: Option<&mut CacheContract<F>>,
     cache: impl FnOnce(&mut F) -> &mut RevisionCacheForm<P>,
@@ -62,17 +59,103 @@ pub(super) fn write_contract_tolerance<F, P>(
     write_revision_form_tolerance(contract.and_then(CacheContract::form_mut).map(cache), write)
 }
 
-/// The outcome of clearing the fit tolerance of a revision-gated cache form: a
-/// solved cache cannot lose the tolerance it states, and a parameterized form
-/// states none to lose.
-pub(super) const fn clear_revision_form_tolerance<P>(
-    form: Option<&RevisionCacheForm<P>>,
-) -> Result<(), CacheContractError> {
-    match form {
-        Some(RevisionCacheForm::SolvedCache { .. }) => Err(CacheContractError::MissingSolved),
-        Some(RevisionCacheForm::Parameterization(_)) | None => Ok(()),
+pub(super) fn resolve_fit_tolerance<P>(
+    revision: Option<&RevisionCacheForm<P>>,
+    legacy: Option<LegacyCache>,
+    from_legacy: fn(LegacyCache) -> FitTolerance,
+) -> Option<FitTolerance> {
+    revision.map_or_else(|| legacy.map(from_legacy), RevisionCacheForm::fit_tolerance)
+}
+
+pub(super) enum AsmCacheSlot<'a> {
+    Legacy(&'a mut Option<LegacyCache>),
+    Revision,
+    Absent,
+}
+
+pub(super) fn asm_legacy_cache_slot<'a>(
+    asm_slot: AsmCacheSlot<'a>,
+    fallback: &'a mut Option<LegacyCache>,
+) -> Option<LegacyCacheSlot<'a>> {
+    match asm_slot {
+        AsmCacheSlot::Legacy(slot) => Some(LegacyCacheSlot::Optional(slot)),
+        AsmCacheSlot::Revision => None,
+        AsmCacheSlot::Absent => Some(LegacyCacheSlot::Optional(fallback)),
     }
 }
+
+/// Emit `legacy_cache(&self)` and `legacy_cache_slot_mut(&mut self)` from one
+/// listing of an enum's variant groups.
+macro_rules! dispatch_legacy_cache {
+    (
+        home;
+        direct: [$($direct:ident),* $(,)?];
+        optional: [$($opt:ident),* $(,)?];
+        inline: [$($inline:ident),* $(,)?];
+        write_none: [$($wf_pat:pat),* $(,)?];
+        read_only: [$($ro_variant:ident { $ro_field:ident, .. } => $ro_expr:expr),* $(,)?];
+        none: [$($none:pat),* $(,)?];
+    ) => {
+        /// Solved-cache fit contract this construction states outside a
+        /// revision-gated cache form.
+        #[must_use]
+        pub fn legacy_cache(&self) -> Option<LegacyCache> {
+            match self {
+                $(Self::$direct(payload) => payload.legacy_cache(),)*
+                $(Self::$opt(payload) => payload.legacy_cache(),)*
+                $(Self::$inline { cache, .. } => *cache,)*
+                $(Self::$ro_variant { $ro_field, .. } => $ro_expr,)*
+                $($none => None,)*
+            }
+        }
+
+        pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<&mut dyn LegacyCacheHome> {
+            match self {
+                $(Self::$direct(payload) => Some(payload.legacy_cache_slot_mut()),)*
+                $(Self::$opt(payload) => payload.legacy_cache_slot_mut(),)*
+                $($wf_pat => None,)*
+                $(Self::$inline { cache, .. } => Some(cache),)*
+                $(Self::$ro_variant { .. } => None,)*
+                $($none => None,)*
+            }
+        }
+    };
+    (
+        slot;
+        direct: [$($direct:ident),* $(,)?];
+        optional: [$($opt:ident),* $(,)?];
+        optional_named: [$($opt_name:ident { $opt_field:ident }),* $(,)?];
+        pass: [$($pass:ident),* $(,)?];
+        inline: [$($inline:ident),* $(,)?];
+        none: [$($none:pat),* $(,)?];
+    ) => {
+        /// Solved-cache fit contract this construction states outside a
+        /// revision-gated cache form.
+        #[must_use]
+        pub fn legacy_cache(&self) -> Option<LegacyCache> {
+            match self {
+                $(Self::$direct(payload) => payload.legacy_cache(),)*
+                $(Self::$opt(payload) => payload.legacy_cache(),)*
+                $(Self::$opt_name { $opt_field } => $opt_field.legacy_cache(),)*
+                $(Self::$pass(payload) => payload.legacy_cache(),)*
+                $(Self::$inline { cache, .. } => *cache,)*
+                $($none => None,)*
+            }
+        }
+
+        pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
+            match self {
+                $(Self::$direct(payload) => Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut())),)*
+                $(Self::$opt(payload) => payload.legacy_cache_slot_mut().map(LegacyCacheSlot::Optional),)*
+                $(Self::$opt_name { $opt_field } => $opt_field.legacy_cache_slot_mut().map(LegacyCacheSlot::Optional),)*
+                $(Self::$pass(payload) => payload.legacy_cache_slot_mut(),)*
+                $(Self::$inline { cache, .. } => Some(LegacyCacheSlot::Optional(cache)),)*
+                $($none => None,)*
+            }
+        }
+    };
+}
+pub(super) use dispatch_legacy_cache;
 
 /// A finite, non-negative fit tolerance.
 #[derive(
@@ -80,6 +163,8 @@ pub(super) const fn clear_revision_form_tolerance<P>(
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "f64", into = "f64")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct FitTolerance(f64);
 
 one_zero_wrapper!(FitTolerance);
@@ -143,6 +228,8 @@ impl From<NonNegativeReal> for FitTolerance {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "LegacyCacheWire", into = "LegacyCacheWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct LegacyCache {
     fit_tolerance: FitTolerance,
     stated_fit_tolerance: Option<FitTolerance>,
@@ -254,7 +341,6 @@ impl LegacyCache {
         }
     }
 
-    /// Raise the effective tolerance to `value`, keeping the stated one.
     pub(super) fn raise(&mut self, value: FitTolerance) {
         if value.get() > self.fit_tolerance.get() {
             self.stated_fit_tolerance = Some(self.stated());
@@ -262,8 +348,6 @@ impl LegacyCache {
         }
     }
 
-    /// Scale the effective and the stated tolerance. A stated tolerance that
-    /// rounds to the scaled effective one is no longer stated separately.
     pub(super) fn scaled(
         self,
         scale: crate::scalar::PositiveReal,
@@ -303,6 +387,7 @@ impl LegacyCache {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "CacheContract_{F}"))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CacheContract<F> {
     /// The construction states its own solved-cache tolerance.
     Legacy {
@@ -350,8 +435,6 @@ impl<F> CacheContract<F> {
         }
     }
 
-    /// Slot that states or clears a legacy contract, absent in the revision
-    /// layout.
     pub(super) fn legacy_cache_home(
         contract: &mut Option<Self>,
     ) -> Option<&mut dyn LegacyCacheHome> {
@@ -362,7 +445,55 @@ impl<F> CacheContract<F> {
     }
 }
 
-/// A member that holds a solved-cache fit contract or states none.
+/// The accessors of a construction whose field `cache` is an `Option` of a
+/// legacy cache, or of a contract that states it in the legacy layout only.
+macro_rules! owns_legacy_cache {
+    (optional: $($owner:ident),+) => {
+        $(
+            impl $owner {
+                /// Solved-cache fit contract this construction states.
+                #[must_use]
+                pub const fn legacy_cache(
+                    &self,
+                ) -> Option<$crate::geometry::legacy_cache::LegacyCache> {
+                    self.cache
+                }
+
+                pub(super) const fn legacy_cache_slot_mut(
+                    &mut self,
+                ) -> &mut Option<$crate::geometry::legacy_cache::LegacyCache> {
+                    &mut self.cache
+                }
+            }
+        )+
+    };
+    (contract: $($owner:ident),+) => {
+        $(
+            impl $owner {
+                /// Solved-cache fit contract this construction states, absent
+                /// when a revision-gated form states it instead.
+                #[must_use]
+                pub fn legacy_cache(
+                    &self,
+                ) -> Option<$crate::geometry::legacy_cache::LegacyCache> {
+                    self.cache
+                        .as_ref()
+                        .and_then($crate::geometry::legacy_cache::CacheContract::legacy_cache)
+                }
+
+                pub(super) fn legacy_cache_slot_mut(
+                    &mut self,
+                ) -> Option<&mut dyn $crate::geometry::legacy_cache::LegacyCacheHome> {
+                    $crate::geometry::legacy_cache::CacheContract::legacy_cache_home(
+                        &mut self.cache,
+                    )
+                }
+            }
+        )+
+    };
+}
+pub(super) use owns_legacy_cache;
+
 pub(super) trait LegacyCacheHome {
     /// The contract it holds.
     fn held_mut(&mut self) -> Option<&mut LegacyCache>;
@@ -442,32 +573,20 @@ pub enum ProceduralGeometryError {
     Members(#[from] crate::members::BodySelectionError),
 }
 
-/// A construction whose layout states no solved-cache fit tolerance.
 pub(super) const NO_LEGACY_SLOT: &str = "this construction states no solved-cache fit tolerance";
 
 pub(super) const PARAMETERIZED_NO_SOLVED_CACHE: &str =
     "a parameterized cache form takes no solved-cache fit tolerance";
 
-/// A construction whose layout always states one.
 pub(super) const REQUIRED_LEGACY_SLOT: &str =
     "this construction states a solved-cache fit tolerance";
 
-/// The legacy solved-cache slot of one surface construction, borrowed for
-/// writing.
-///
-/// A layout that may omit the cache lends `Optional`; a layout that always
-/// states one lends `Required`, which is why losing the cache is the one
-/// refusal a slot makes. Surface-only: `ProceduralCurveDefinition` has no
-/// `Required` slot, so a curve lends its [`LegacyCacheHome`].
 pub(super) enum LegacyCacheSlot<'a> {
-    /// Slot of a layout whose record may state no cache.
     Optional(&'a mut dyn LegacyCacheHome),
-    /// Slot of a layout that always states a cache.
     Required(&'a mut LegacyCache),
 }
 
 impl LegacyCacheSlot<'_> {
-    /// Replace the cache the slot holds.
     pub(super) fn set(&mut self, cache: Option<LegacyCache>) -> Result<(), CacheContractError> {
         match (self, cache) {
             (Self::Optional(slot), cache) => {
@@ -482,7 +601,6 @@ impl LegacyCacheSlot<'_> {
         }
     }
 
-    /// Scale the tolerance held by this slot, if the optional cache is present.
     pub(super) fn scale_fit_tolerance(
         &mut self,
         scale: crate::scalar::PositiveReal,

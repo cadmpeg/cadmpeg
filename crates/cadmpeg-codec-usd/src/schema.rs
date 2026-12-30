@@ -15,6 +15,7 @@ pub(crate) mod shading;
 pub(crate) mod texture;
 pub(crate) mod xform;
 
+use crate::color::ColorSpace;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::unknown::part::Cause;
@@ -22,27 +23,25 @@ use cadmpeg_ir::unknown::part::Cause;
 use crate::stage::{Prim, Resolved};
 use crate::text::value::{typed, Typed};
 
-/// What the schema readers could not read, by attribute path.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Issues {
-    /// Attributes whose value does not have its declared type, with the
-    /// reason.
     pub(crate) malformed: Vec<(String, String)>,
-    /// Attributes with time samples or a spline.
     pub(crate) animated: BTreeSet<String>,
-    /// Color attributes whose source space is not converted.
     pub(crate) color_spaces: BTreeSet<String>,
 }
 
 impl Issues {
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.malformed.extend(other.malformed);
+        self.animated.extend(other.animated);
+        self.color_spaces.extend(other.color_spaces);
+    }
+
     pub(crate) fn malformed(&mut self, prim: &Prim<'_>, name: &str, reason: impl Into<String>) {
         self.malformed
             .push((format!("{}.{name}", prim.path), reason.into()));
     }
 
-    /// Why reads that began when `since` values were malformed found no
-    /// value that a record needs: unreadable where they recorded a malformed
-    /// value, undecoded where the prim states none.
     pub(crate) fn cause_since(&self, since: usize) -> Cause {
         if self.malformed.len() > since {
             Cause::Unreadable
@@ -52,8 +51,6 @@ impl Issues {
     }
 }
 
-/// The typed value of attribute `name` at the default time, or `None` when
-/// it has no value or its value is malformed.
 pub(crate) fn attribute(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Typed> {
     if prim.is_animated(name) {
         issues.animated.insert(format!("{}.{name}", prim.path));
@@ -71,8 +68,6 @@ pub(crate) fn attribute(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Opt
     }
 }
 
-/// Attribute `name` as `read` takes it from the typed value. A value that
-/// `read` refuses is malformed, and the reason is `expected`.
 fn read_attribute<T>(
     prim: &Prim<'_>,
     name: &str,
@@ -88,53 +83,82 @@ fn read_attribute<T>(
     taken
 }
 
-/// The token or string value of attribute `name`.
-pub(crate) fn token(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<String> {
-    read_attribute(
-        prim,
-        name,
-        issues,
-        "expected one token",
-        |value| match value.texts() {
-            Some([text]) if !value.array => Some(text.clone()),
-            _ => None,
-        },
-    )
+/// The one value of `value`, which is no array.
+pub(crate) fn one<T: Clone>(value: &Typed, components: fn(&Typed) -> Option<&[T]>) -> Option<T> {
+    match components(value) {
+        Some([one]) if !value.array => Some(one.clone()),
+        _ => None,
+    }
 }
 
-/// The token-array value of attribute `name`.
+fn scalar<T: Clone>(
+    prim: &Prim<'_>,
+    name: &str,
+    issues: &mut Issues,
+    expected: &str,
+    components: fn(&Typed) -> Option<&[T]>,
+) -> Option<T> {
+    read_attribute(prim, name, issues, expected, |value| one(value, components))
+}
+
+pub(crate) fn token(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<String> {
+    scalar(prim, name, issues, "expected one token", Typed::texts)
+}
+
+/// Reads a token that must be one of `choices`, and names one that is not.
+pub(crate) fn choice<T: Copy>(
+    prim: &Prim<'_>,
+    name: &str,
+    choices: &[(&str, T)],
+    issues: &mut Issues,
+    unread: &mut Vec<String>,
+) -> Option<T> {
+    let stated = token(prim, name, issues)?;
+    let found = choices.iter().find(|(token, _)| *token == stated);
+    if found.is_none() {
+        unread.push(format!("{name} ({stated})"));
+    }
+    found.map(|(_, value)| *value)
+}
+
 pub(crate) fn tokens(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<String>> {
     read_attribute(prim, name, issues, "expected a token array", |value| {
         value.texts().filter(|_| value.array).map(<[_]>::to_vec)
     })
 }
 
-/// The scalar integer value of attribute `name`.
-pub(crate) fn integer(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<i128> {
-    read_attribute(
-        prim,
-        name,
-        issues,
-        "expected one integer",
-        |value| match value.integers() {
-            Some([number]) if !value.array => Some(*number),
-            _ => None,
-        },
-    )
-}
-
-/// The integer-array value of attribute `name`.
-pub(crate) fn integers(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<i128>> {
-    read_attribute(prim, name, issues, "expected an integer array", |value| {
-        value
-            .integers()
-            .filter(|_| value.array && value.width() == 1)
+fn read_slice<T: Clone>(
+    prim: &Prim<'_>,
+    name: &str,
+    issues: &mut Issues,
+    array: bool,
+    width: usize,
+    expected: impl std::fmt::Display,
+    slice: impl FnOnce(&Typed) -> Option<&[T]>,
+) -> Option<Vec<T>> {
+    read_attribute(prim, name, issues, expected, |value| {
+        slice(value)
+            .filter(|_| value.array == array && value.width() == width)
             .map(<[_]>::to_vec)
     })
 }
 
-/// The integer-array value of attribute `name`, `width` components per
-/// element.
+pub(crate) fn integer(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<i128> {
+    scalar(prim, name, issues, "expected one integer", Typed::integers)
+}
+
+pub(crate) fn integers(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<i128>> {
+    read_slice(
+        prim,
+        name,
+        issues,
+        true,
+        1,
+        "expected an integer array",
+        Typed::integers,
+    )
+}
+
 pub(crate) fn integer_tuples(
     prim: &Prim<'_>,
     name: &str,
@@ -142,29 +166,17 @@ pub(crate) fn integer_tuples(
     issues: &mut Issues,
 ) -> Option<Vec<i128>> {
     let expected = format_args!("expected an array of {width}-component integers");
-    read_attribute(prim, name, issues, expected, |value| {
-        value
-            .integers()
-            .filter(|_| value.array && value.width() == width)
-            .map(<[_]>::to_vec)
-    })
+    read_slice(prim, name, issues, true, width, expected, Typed::integers)
 }
 
-/// The scalar bool value of attribute `name`.
 pub(crate) fn boolean(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<bool> {
-    read_attribute(
-        prim,
-        name,
-        issues,
-        "expected one bool",
-        |value| match value.bools() {
-            Some([flag]) if !value.array => Some(*flag),
-            _ => None,
-        },
-    )
+    scalar(prim, name, issues, "expected one bool", Typed::bools)
 }
 
-/// The real-array value of attribute `name`, `width` components per element.
+pub(crate) fn real(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<f64> {
+    scalar(prim, name, issues, "expected one real", Typed::reals)
+}
+
 pub(crate) fn reals(
     prim: &Prim<'_>,
     name: &str,
@@ -172,15 +184,9 @@ pub(crate) fn reals(
     issues: &mut Issues,
 ) -> Option<Vec<f64>> {
     let expected = format_args!("expected an array of {width}-component reals");
-    read_attribute(prim, name, issues, expected, |value| {
-        value
-            .reals()
-            .filter(|_| value.array && value.width() == width)
-            .map(<[_]>::to_vec)
-    })
+    read_slice(prim, name, issues, true, width, expected, Typed::reals)
 }
 
-/// The tuple value of attribute `name`, `width` real components.
 pub(crate) fn vector(
     prim: &Prim<'_>,
     name: &str,
@@ -188,15 +194,9 @@ pub(crate) fn vector(
     issues: &mut Issues,
 ) -> Option<Vec<f64>> {
     let expected = format_args!("expected a {width}-component tuple");
-    read_attribute(prim, name, issues, expected, |value| {
-        value
-            .reals()
-            .filter(|_| !value.array && value.width() == width)
-            .map(<[_]>::to_vec)
-    })
+    read_slice(prim, name, issues, false, width, expected, Typed::reals)
 }
 
-/// The real-array value of attribute `name` as `[x, y, z]` triples.
 pub(crate) fn vectors3(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<[f64; 3]>> {
     let values = reals(prim, name, 3, issues)?;
     Some(
@@ -207,9 +207,50 @@ pub(crate) fn vectors3(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Opti
     )
 }
 
-/// One `usize` index from a source integer.
 pub(crate) fn index(value: i128) -> Option<usize> {
     usize::try_from(value).ok()
+}
+
+pub(crate) fn color_space(
+    stage: &crate::stage::Stage<'_>,
+    prim: &crate::stage::Prim<'_>,
+    attribute: &str,
+    issues: &mut crate::schema::Issues,
+) -> ColorSpace {
+    let authored = if prim.attribute_metadata(attribute, "colorSpace").is_some() {
+        prim.attribute_metadata_text(attribute, "colorSpace")
+            .map(str::to_owned)
+            .or_else(|| Some("unknown".to_owned()))
+    } else {
+        None
+    };
+    let space = authored.or_else(|| {
+        let mut current = Some(prim);
+        while let Some(owner) = current {
+            if owner.api_schemas().contains("ColorSpaceAPI") {
+                if let Some(name) = crate::schema::token(owner, "colorSpace:name", issues)
+                    .filter(|name| !name.is_empty())
+                {
+                    return Some(name);
+                }
+            }
+            current = owner.parent.and_then(|parent| stage.prims.get(parent));
+        }
+        None
+    });
+    let space = match space.as_deref().unwrap_or("") {
+        "" | "lin_rec709_scene" | "lin_rec709" | "lin_srgb" | "raw" | "data" | "identity" => {
+            ColorSpace::Linear
+        }
+        "srgb_rec709_scene" | "srgb_rec709_display" | "srgb_texture" | "sRGB" => ColorSpace::Srgb,
+        _ => ColorSpace::Unsupported,
+    };
+    if space == ColorSpace::Unsupported {
+        issues
+            .color_spaces
+            .insert(format!("{}.{attribute}", prim.path));
+    }
+    space
 }
 
 #[cfg(test)]

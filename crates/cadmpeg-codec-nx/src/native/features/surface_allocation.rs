@@ -4,10 +4,10 @@
 use super::payload_content::{FeaturePayloadBlock, FeaturePayloadContent};
 use super::surface_branches::FeatureSurfaceConstructionBranch;
 use super::{offset_data_block_bytes, FeatureOperationLabel, FeatureSurfaceConstructionReference};
-use crate::container::Container;
-use cadmpeg_core::CodecError;
+use crate::container::{Container, OffsetBlockId};
+use cadmpeg_core::decode::unique_index;
 use serde::{Deserialize, Deserializer, Serialize};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<String>")]
@@ -49,6 +49,85 @@ pub(in crate::native) struct FeatureSurfaceConstructionPayload {
     pub(super) content: FeaturePayloadContent<Vec<FeaturePayloadBlock>>,
 }
 
+fn check_consecutive_block_ids<'a>(
+    items: impl IntoIterator<Item = (&'a str, u32)>,
+) -> Result<(), &'static str> {
+    let mut iter = items.into_iter();
+    let Some((first_id, first_index)) = iter.next() else {
+        return Err("data_blocks must name one consecutive positive object-index run");
+    };
+    let Some(store) = OffsetBlockId::store(first_id) else {
+        return Err("data_blocks must name one consecutive positive object-index run");
+    };
+    if first_index == 0 || first_id != OffsetBlockId::mint_in_store(store, first_index) {
+        return Err("data_blocks must name one consecutive positive object-index run");
+    }
+    for (offset, (id, index)) in iter.enumerate() {
+        let Some(expected) = u32::try_from(offset + 1)
+            .ok()
+            .and_then(|step| first_index.checked_add(step))
+        else {
+            return Err("data_blocks must name one consecutive positive object-index run");
+        };
+        if index != expected || id != OffsetBlockId::mint_in_store(store, expected) {
+            return Err("data_blocks must name one consecutive positive object-index run");
+        }
+    }
+    Ok(())
+}
+
+fn push_branch_source_rows<'a>(
+    branch: &'a FeatureSurfaceConstructionBranch,
+    rows: &mut Vec<(&'a str, u32, u64)>,
+) -> Option<()> {
+    for ((token, block), offset) in branch
+        .references
+        .members()
+        .as_slice()
+        .iter()
+        .zip(branch.references.member_offsets())
+        .chain(std::iter::once((
+            branch.references.terminal(),
+            branch.references.terminal_offset(),
+        )))
+    {
+        rows.push((block.as_deref()?, token.value(), offset));
+    }
+    Some(())
+}
+
+fn group_by_operation<'a, T>(
+    items: &'a [T],
+    op: impl Fn(&'a T) -> &'a str,
+) -> BTreeMap<&'a str, Vec<&'a T>> {
+    let mut grouped = BTreeMap::<&'a str, Vec<&'a T>>::new();
+    for item in items {
+        grouped.entry(op(item)).or_default().push(item);
+    }
+    grouped
+}
+
+use super::has_dense_ordinals;
+
+fn collect_ordered_references<'a, const N: usize>(
+    mut group: Vec<&'a FeatureSurfaceConstructionReference>,
+    rows: &mut Vec<(&'a str, u32, u64)>,
+) -> Option<[&'a FeatureSurfaceConstructionReference; N]> {
+    group.sort_by_key(|r| r.ordinal);
+    if !has_dense_ordinals(&group, |r| r.ordinal) {
+        return None;
+    }
+    let array: [&FeatureSurfaceConstructionReference; N] = group.try_into().ok()?;
+    for reference in array {
+        rows.push((
+            reference.data_block.as_deref()?,
+            reference.token.value(),
+            reference.source_offset,
+        ));
+    }
+    Some(array)
+}
+
 impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -72,36 +151,34 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
             } => (construction_branches, 8),
         };
         let blocks = wire.content.blocks();
-        // Every counted branch has at least one member and one terminal.
         if blocks.len() < 14 + branches.0.len() * 2 + post_count {
             return Err(serde::de::Error::custom(
                 "data_blocks cannot omit envelope, branch or Studio post-branch storage",
             ));
         }
-        let Some((store, first)) = blocks[0].id.rsplit_once(":block#") else {
-            return Err(serde::de::Error::custom(
-                "data_blocks must name one consecutive positive object-index run",
-            ));
-        };
-        let first = first.parse::<u32>().map_err(serde::de::Error::custom)?;
-        if first == 0
-            || blocks.iter().enumerate().any(|(i, b)| {
-                let Some(index) = u32::try_from(i).ok().and_then(|i| first.checked_add(i)) else {
-                    return true;
-                };
-                b.id != format!("{store}:block#{index}")
-            })
-        {
-            return Err(serde::de::Error::custom(
-                "data_blocks must name one consecutive positive object-index run",
-            ));
-        }
-        if blocks.windows(2).any(|pair| {
-            pair[0].source_offset.checked_add(pair[0].byte_len) != Some(pair[1].source_offset)
-        }) {
-            return Err(serde::de::Error::custom(
-                "block_source_offsets must form a byte-adjacent allocation",
-            ));
+        let first = blocks
+            .first()
+            .and_then(|block| OffsetBlockId::split(&block.id))
+            .ok_or_else(|| {
+                serde::de::Error::custom(
+                    "data_blocks must name one consecutive positive object-index run",
+                )
+            })?;
+        let first_index = first.1.parse::<u32>().map_err(serde::de::Error::custom)?;
+        check_consecutive_block_ids(blocks.iter().enumerate().map(|(i, b)| {
+            let index = u32::try_from(i)
+                .ok()
+                .and_then(|i| first_index.checked_add(i))
+                .unwrap_or(0);
+            (b.id.as_str(), index)
+        }))
+        .map_err(serde::de::Error::custom)?;
+        for pair in blocks.windows(2) {
+            if pair[0].source_offset.checked_add(pair[0].byte_len) != Some(pair[1].source_offset) {
+                return Err(serde::de::Error::custom(
+                    "block_source_offsets must form a byte-adjacent allocation",
+                ));
+            }
         }
         Ok(Self {
             id: wire.id,
@@ -113,7 +190,6 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
     }
 }
 
-/// Reconstruct ordered logical payloads from complete surface-construction graphs.
 pub(in crate::native) fn feature_surface_construction_payloads(
     _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
@@ -121,134 +197,62 @@ pub(in crate::native) fn feature_surface_construction_payloads(
     operation_labels: &[FeatureOperationLabel],
     branches: &[FeatureSurfaceConstructionBranch],
     post_branch_references: &[FeatureSurfaceConstructionReference],
-) -> Result<Vec<FeatureSurfaceConstructionPayload>, cadmpeg_core::CodecError> {
+) -> Result<(Vec<FeatureSurfaceConstructionPayload>, usize), cadmpeg_core::CodecError> {
     let blocks = offset_data_block_bytes(container)?;
-    let _label_bytes = references
-        .len()
-        .checked_mul(std::mem::size_of::<&str>() * 4)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "{} exceeds its local bound",
-                "NX surface payload labels"
-            ))
-        })?;
-
-    let mut labels = BTreeSet::new();
-    for reference in references {
-        labels.insert(reference.operation_label.as_str());
+    let mut labels_by_id = BTreeMap::<&str, &str>::new();
+    let mut conflicting_labels = std::collections::BTreeSet::<&str>::new();
+    for label in operation_labels {
+        let first = *labels_by_id
+            .entry(label.id.as_str())
+            .or_insert(label.value.as_str());
+        if first != label.value.as_str() {
+            conflicting_labels.insert(label.id.as_str());
+        }
     }
+    let envelopes_by_op = group_by_operation(references, |r| r.operation_label.as_str());
+    let mut branches_by_op = group_by_operation(branches, |b| b.operation_label.as_str());
+    let mut post_by_op = group_by_operation(post_branch_references, |r| r.operation_label.as_str());
     let mut output = Vec::new();
-    'operation: for operation_label in labels {
-        let Some(kind) = operation_labels
-            .iter()
-            .find(|label| label.id == operation_label)
-            .map(|label| label.value.as_str())
-        else {
+    'operation: for (operation_label, envelope_group) in envelopes_by_op {
+        let Some(kind) = labels_by_id.get(operation_label) else {
             continue;
         };
-        if !matches!(kind, "SKIN" | "Studio Surface") {
-            continue;
-        }
-        let _scan_work = references.len().checked_mul(2).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "{} exceeds its local bound",
-                "scan NX surface construction graph"
-            ))
-        })?;
-        let _graph_count = references
-            .iter()
-            .filter(|reference| reference.operation_label == operation_label)
-            .count();
-
-        let mut graph = Vec::new();
-        graph.extend(
-            references
-                .iter()
-                .filter(|reference| reference.operation_label == operation_label),
-        );
-        graph.sort_by_key(|first| first.ordinal);
-        if graph
-            .iter()
-            .enumerate()
-            .any(|(ordinal, reference)| u32::try_from(ordinal) != Ok(reference.ordinal))
-        {
-            continue;
-        }
-        let Ok(graph): Result<[&FeatureSurfaceConstructionReference; 14], _> = graph.try_into()
-        else {
-            continue;
-        };
-        let mut owned_branches = Vec::new();
-        owned_branches.extend(
-            branches
-                .iter()
-                .filter(|branch| branch.operation_label == operation_label),
-        );
-        owned_branches.sort_by_key(|a| a.ordinal());
-        if owned_branches.is_empty()
-            || owned_branches
-                .iter()
-                .enumerate()
-                .any(|(i, b)| u32::try_from(i) != Ok(b.ordinal()))
-        {
+        if !matches!(*kind, "SKIN" | "Studio Surface") {
             continue;
         }
         let mut source_rows = Vec::new();
-        for reference in graph {
-            let Some(block) = reference.data_block.as_deref() else {
-                continue 'operation;
-            };
-            source_rows.push((block, reference.token.value(), reference.source_offset));
+        let Some(graph) = collect_ordered_references::<14>(envelope_group, &mut source_rows) else {
+            continue;
+        };
+        let Some(mut owned_branches) = branches_by_op.remove(operation_label) else {
+            continue;
+        };
+        owned_branches.sort_by_key(|a| a.ordinal());
+        if owned_branches.is_empty()
+            || !has_dense_ordinals(&owned_branches, FeatureSurfaceConstructionBranch::ordinal)
+        {
+            continue;
         }
-        let mut branch_ids = Vec::new();
+        let mut branch_ids = Vec::with_capacity(owned_branches.len());
         for branch in owned_branches {
             branch_ids.push(branch.id.clone());
-            for ((token, block), offset) in branch
-                .references
-                .members()
-                .as_slice()
-                .iter()
-                .zip(branch.references.member_offsets())
-                .chain(std::iter::once((
-                    branch.references.terminal(),
-                    branch.references.terminal_offset(),
-                )))
-            {
-                let Some(block) = block.as_deref() else {
-                    continue 'operation;
-                };
-                source_rows.push((block, token.value(), offset));
+            if push_branch_source_rows(branch, &mut source_rows).is_none() {
+                continue 'operation;
             }
         }
         let Ok(construction_branches) = SurfaceConstructionBranches::try_from(branch_ids) else {
             continue;
         };
-        let sources = if kind == "Studio Surface" {
-            let mut post = Vec::new();
-            post.extend(
-                post_branch_references
-                    .iter()
-                    .filter(|r| r.operation_label == operation_label),
-            );
-            post.sort_by_key(|a| a.ordinal);
-            let Ok(post): Result<[&FeatureSurfaceConstructionReference; 8], _> = post.try_into()
-            else {
+        let sources = if *kind == "Studio Surface" {
+            let Some(post_group) = post_by_op.remove(operation_label) else {
                 continue;
             };
-            let mut identities: [String; 8] = std::array::from_fn(|_| String::new());
-            for (ordinal, reference) in post.into_iter().enumerate() {
-                if u32::try_from(ordinal) != Ok(reference.ordinal) {
-                    continue 'operation;
-                }
-                let Some(block) = reference.data_block.as_deref() else {
-                    continue 'operation;
-                };
-                identities[ordinal].clone_from(&reference.id);
-                source_rows.push((block, reference.token.value(), reference.source_offset));
-            }
+            let Some(post) = collect_ordered_references::<8>(post_group, &mut source_rows) else {
+                continue;
+            };
             SurfaceAllocationSources::StudioSurface {
                 construction_branches,
-                post_branch_references: identities,
+                post_branch_references: post.map(|reference| reference.id.clone()),
             }
         } else {
             SurfaceAllocationSources::Skin {
@@ -256,79 +260,64 @@ pub(in crate::native) fn feature_surface_construction_payloads(
             }
         };
         source_rows.sort_by_key(|a| a.2);
-        let Some((first_block, first_index, _)) = source_rows.first().copied() else {
-            continue;
-        };
-        if first_index == 0
-            || source_rows.iter().enumerate().any(|(i, row)| {
-                u32::try_from(i)
-                    .ok()
-                    .and_then(|i| first_index.checked_add(i))
-                    != Some(row.1)
-            })
+        if check_consecutive_block_ids(source_rows.iter().map(|&(block, index, _)| (block, index)))
+            .is_err()
         {
             continue;
         }
-        let Some(store) = first_block.rsplit_once(":block#").map(|(store, _)| store) else {
-            continue;
-        };
-        if source_rows.iter().any(|(block, _, _)| {
-            block
-                .rsplit_once(":block#")
-                .is_none_or(|(prefix, _)| prefix != store)
-        }) {
-            continue;
-        }
-        for pair in source_rows.windows(2) {
-            let (Some((bytes, first)), Some((_, second))) =
-                (blocks.get(pair[0].0), blocks.get(pair[1].0))
-            else {
+        let mut prev_span: Option<(u64, u64)> = None;
+        for &(block, _, _) in &source_rows {
+            let Some((bytes, offset)) = blocks.get(block) else {
                 continue 'operation;
             };
-            if first.checked_add(cadmpeg_core::decode::u64_from_index(bytes.len())) != Some(*second)
-            {
-                continue 'operation;
+            let span = (*offset, cadmpeg_core::decode::u64_from_index(bytes.len()));
+            if let Some((prev_offset, prev_len)) = prev_span {
+                if prev_offset.checked_add(prev_len) != Some(span.0) {
+                    continue 'operation;
+                }
             }
+            prev_span = Some(span);
         }
-        let mut data_blocks = Vec::new();
-        for (block, _, _) in source_rows {
-            data_blocks.push((block).to_owned());
-        }
+        let data_blocks: Vec<String> = source_rows
+            .into_iter()
+            .map(|(block, _, _)| block.to_owned())
+            .collect();
         let Some(content) = FeaturePayloadContent::from_source(data_blocks, &blocks)? else {
             continue;
         };
         let Some((_, operation_key)) = operation_label.rsplit_once('#') else {
             continue;
         };
-        let prefix = "nx:feature-history:surface-construction-payload#";
-        let _id_len = prefix
-            .len()
-            .checked_add(operation_key.len())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "{} exceeds its local bound",
-                    "NX surface construction payload identity"
-                ))
-            })?;
-        let mut id = String::new();
-        id.push_str(prefix);
-        id.push_str(operation_key);
-        let mut construction_references: [String; 14] = std::array::from_fn(|_| String::new());
-        for (slot, reference) in graph.into_iter().enumerate() {
-            construction_references[slot].clone_from(&reference.id);
-        }
         output.push(FeatureSurfaceConstructionPayload {
-            id,
-            operation_label: (operation_label).to_owned(),
-            construction_references,
+            id: format!("nx:feature-history:surface-construction-payload#{operation_key}"),
+            operation_label: operation_label.to_owned(),
+            construction_references: graph.map(|reference| reference.id.clone()),
             sources,
             content,
         });
     }
-    Ok(output)
+    Ok((output, conflicting_labels.len()))
 }
 
-/// Admit complete allocation ownership against the retained native records.
+fn push_surface_reference<'a>(
+    by_id: &std::collections::HashMap<&str, Option<&'a FeatureSurfaceConstructionReference>>,
+    op: &str,
+    id: &str,
+    ordinal: usize,
+    rows: &mut Vec<(&'a str, u32, u64)>,
+    fail: impl Fn() -> cadmpeg_ir::native::NativeConvertError,
+) -> Result<(), cadmpeg_ir::native::NativeConvertError> {
+    let Some(Some(reference)) = by_id.get(id) else {
+        return Err(fail());
+    };
+    if reference.operation_label != op || usize::try_from(reference.ordinal).ok() != Some(ordinal) {
+        return Err(fail());
+    }
+    let block = reference.data_block.as_deref().ok_or_else(fail)?;
+    rows.push((block, reference.token.value(), reference.source_offset));
+    Ok(())
+}
+
 pub(in crate::native) fn admit_surface_allocations(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     namespace: &cadmpeg_ir::native::NativeNamespace,
@@ -362,6 +351,14 @@ pub(in crate::native) fn admit_surface_allocations(
         .arenas()
         .get("data_blocks")
         .map_or(&[][..], Vec::as_slice);
+    let labels_by_id = unique_index(labels.iter().map(|l| (l.id.as_str(), l.value.as_str())));
+    let envelopes_by_id = unique_index(envelopes.iter().map(|r| (r.id.as_str(), r)));
+    let post_by_id = unique_index(post.iter().map(|r| (r.id.as_str(), r)));
+    let branches_by_id = unique_index(branches.iter().map(|b| (b.id.as_str(), b)));
+    let blocks_by_id = unique_index(blocks.iter().map(|b| (b.id(), b)));
+    let envelope_counts = group_by_operation(&envelopes, |r| r.operation_label.as_str());
+    let post_counts = group_by_operation(&post, |r| r.operation_label.as_str());
+    let branch_counts = group_by_operation(&branches, |b| b.operation_label.as_str());
     for payload in namespace.arena_iter_as_for_decode::<FeatureSurfaceConstructionPayload>(
         ctx,
         "feature_surface_construction_payloads",
@@ -371,49 +368,22 @@ pub(in crate::native) fn admit_surface_allocations(
             SurfaceAllocationSources::Skin { .. } => "SKIN",
             SurfaceAllocationSources::StudioSurface { .. } => "Studio Surface",
         };
-        let mut matching = labels
-            .iter()
-            .filter(|label| label.id == payload.operation_label);
-        let label = matching.next().ok_or_else(fail)?;
-        if matching.next().is_some() || label.value != kind {
+        let op = payload.operation_label.as_str();
+        let Some(Some(label_value)) = labels_by_id.get(op) else {
+            return Err(fail());
+        };
+        if *label_value != kind {
             return Err(fail());
         }
-        if envelopes
-            .iter()
-            .filter(|r| r.operation_label == payload.operation_label)
-            .count()
-            != 14
-            || post
-                .iter()
-                .filter(|r| r.operation_label == payload.operation_label)
-                .count()
-                != if kind == "Studio Surface" { 8 } else { 0 }
+        let expected_post = if kind == "Studio Surface" { 8 } else { 0 };
+        if envelope_counts.get(op).map_or(0, Vec::len) != 14
+            || post_counts.get(op).map_or(0, Vec::len) != expected_post
         {
             return Err(fail());
         }
         let mut rows = Vec::new();
-        let mut push_reference = |population: &[FeatureSurfaceConstructionReference],
-                                  id: &str,
-                                  ordinal: usize|
-         -> Result<(), NativeConvertError> {
-            let mut matches = population.iter().filter(|r| r.id == id);
-            let reference = matches.next().ok_or_else(fail)?;
-            if matches.next().is_some()
-                || reference.operation_label != payload.operation_label
-                || usize::try_from(reference.ordinal).ok() != Some(ordinal)
-            {
-                return Err(fail());
-            }
-            let block = reference.data_block.as_deref().ok_or_else(fail)?;
-            rows.push((
-                (block).to_owned(),
-                reference.token.value(),
-                reference.source_offset,
-            ));
-            Ok(())
-        };
         for (ordinal, id) in payload.construction_references.iter().enumerate() {
-            push_reference(&envelopes, id, ordinal)?;
+            push_surface_reference(&envelopes_by_id, op, id, ordinal, &mut rows, fail)?;
         }
         let owned_branches = match &payload.sources {
             SurfaceAllocationSources::Skin {
@@ -424,42 +394,24 @@ pub(in crate::native) fn admit_surface_allocations(
                 post_branch_references,
             } => {
                 for (ordinal, id) in post_branch_references.iter().enumerate() {
-                    push_reference(&post, id, ordinal)?;
+                    push_surface_reference(&post_by_id, op, id, ordinal, &mut rows, fail)?;
                 }
                 construction_branches
             }
         };
-        if branches
-            .iter()
-            .filter(|r| r.operation_label == payload.operation_label)
-            .count()
-            != owned_branches.0.len()
-        {
+        if branch_counts.get(op).map_or(0, Vec::len) != owned_branches.0.len() {
             return Err(fail());
         }
         for (ordinal, id) in owned_branches.0.iter().enumerate() {
-            let mut matches = branches.iter().filter(|r| r.id == *id);
-            let branch = matches.next().ok_or_else(fail)?;
-            if matches.next().is_some()
-                || branch.operation_label != payload.operation_label
+            let Some(Some(branch)) = branches_by_id.get(id.as_str()) else {
+                return Err(fail());
+            };
+            if branch.operation_label != op
                 || usize::try_from(branch.ordinal()).ok() != Some(ordinal)
             {
                 return Err(fail());
             }
-            for ((token, block), offset) in branch
-                .references
-                .members()
-                .as_slice()
-                .iter()
-                .zip(branch.references.member_offsets())
-                .chain(std::iter::once((
-                    branch.references.terminal(),
-                    branch.references.terminal_offset(),
-                )))
-            {
-                let block = block.as_deref().ok_or_else(fail)?;
-                rows.push(((block).to_owned(), token.value(), offset));
-            }
+            push_branch_source_rows(branch, &mut rows).ok_or_else(fail)?;
         }
         rows.sort_by_key(|a| a.2);
         if rows.len() != payload.content.blocks().len() {
@@ -469,23 +421,19 @@ pub(in crate::native) fn admit_surface_allocations(
             if row.0 != physical.id {
                 return Err(fail());
             }
-            let mut matches = blocks.iter().filter(|b| b.id() == physical.id);
-            let block = matches.next().ok_or_else(fail)?;
-            if matches.next().is_some()
-                || block
-                    .fields()?
-                    .get("block_ordinal")
-                    .and_then(serde_json::Value::as_u64)
-                    != Some(u64::from(row.1))
-                || block
-                    .fields()?
+            let Some(Some(block)) = blocks_by_id.get(physical.id.as_str()) else {
+                return Err(fail());
+            };
+            let fields = block.fields()?;
+            if fields
+                .get("block_ordinal")
+                .and_then(serde_json::Value::as_u64)
+                != Some(u64::from(row.1))
+                || fields
                     .get("source_offset")
                     .and_then(serde_json::Value::as_u64)
                     != Some(physical.source_offset)
-                || block
-                    .fields()?
-                    .get("byte_len")
-                    .and_then(serde_json::Value::as_u64)
+                || fields.get("byte_len").and_then(serde_json::Value::as_u64)
                     != Some(physical.byte_len)
             {
                 return Err(fail());
@@ -523,6 +471,7 @@ mod tests {
             let run = |refs: &[_], branch: &[_], post: &[_]| {
                 feature_surface_construction_payloads(ctx, &container, refs, &labels, branch, post)
                     .unwrap()
+                    .0
             };
             let payloads = run(&references, &branches, &post);
             assert_eq!(payloads.len(), 1);
@@ -597,8 +546,6 @@ mod tests {
             let original =
                 json::to_value(&namespace.arenas()["feature_surface_construction_payloads"][0])
                     .unwrap();
-            // A surplus contiguous block passes local column/size checks, but
-            // the complete graph has exactly 28 referenced blocks.
             let mut surplus = original.clone();
             let start = surplus["block_source_offsets"][27].as_u64().unwrap();
             for (field, value) in [
@@ -653,5 +600,45 @@ mod tests {
             "studio_surface",
         );
         allocation(crate::test_support::studio_surface::skin_prt(), 20, "skin");
+    }
+
+    #[test]
+    fn conflicting_duplicate_operation_labels_keep_first_and_report_count() {
+        let bytes = crate::test_support::studio_surface::prt();
+        crate::test_support::with_decode_context(|ctx| {
+            let container = crate::container::scan_bytes(bytes).unwrap();
+            let references =
+                super::super::construction_records::feature_surface_construction_references(
+                    &container,
+                )
+                .unwrap();
+            let mut labels = super::super::feature_operation_labels(&container).unwrap();
+            let branches = super::super::surface_branches::feature_surface_construction_branches(
+                ctx, &container,
+            )
+            .unwrap();
+            let post = super::super::construction_records::feature_studio_post_branch_references(
+                ctx, &container,
+            )
+            .unwrap();
+            let mut conflicting = labels[0].clone();
+            conflicting.value = "SKIN".to_owned();
+            labels.push(conflicting);
+            let (payloads, conflict_count) = feature_surface_construction_payloads(
+                ctx,
+                &container,
+                &references,
+                &labels,
+                &branches,
+                &post,
+            )
+            .unwrap();
+            assert_eq!(payloads.len(), 1);
+            assert_eq!(conflict_count, 1);
+            assert_eq!(
+                json::to_value(&payloads[0]).unwrap()["operation_kind"],
+                "studio_surface"
+            );
+        });
     }
 }

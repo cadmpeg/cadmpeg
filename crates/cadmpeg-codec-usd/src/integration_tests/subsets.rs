@@ -5,8 +5,6 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 
 use crate::test_support::{decode, encode};
 
-/// A quad of two triangles whose first face has its own material, and
-/// whose mesh binds another.
 const QUAD: &str = r#"#usda 1.0
 def Mesh "M" (
     prepend apiSchemas = ["MaterialBindingAPI"]
@@ -52,7 +50,6 @@ def Scope "Looks"
 }
 "#;
 
-/// The appearance name of each triangle group binding, by group.
 fn group_bindings(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<(String, String)> {
     let model = &result.ir().model;
     model
@@ -114,8 +111,6 @@ fn a_partial_subset_keeps_its_mesh_and_binds_its_material() {
     assert_eq!(group_bindings(&second), group_bindings(&first), "{written}");
 }
 
-/// A `face` subset of a `BrepArray` binds its material to the faces it
-/// selects, and the faces keep the material through a round trip.
 #[test]
 fn a_face_subset_of_a_brep_array_binds_its_faces() {
     use cadmpeg_ir::appearance::AppearanceTarget;
@@ -143,9 +138,6 @@ fn a_face_subset_of_a_brep_array_binds_its_faces() {
     assert_eq!(faces(&crate::test_support::decode(&written)), 6);
 }
 
-/// A mesh from the document binds the material of each face that a triangle
-/// group names to that group's triangles, in a `materialBind` subset; the
-/// group's face identity stays a loss.
 #[test]
 fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
     use cadmpeg_ir::tessellation::TessellationTriangleGroup;
@@ -161,7 +153,6 @@ fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
         .iter()
         .map(|face| face.id.clone())
         .collect();
-    // Face 0 gets a material of its own.
     let mut other = ir.model.appearances[0].clone();
     other.id = cadmpeg_ir::ids::AppearanceId::try_from("test:usd:appearance#other".to_owned())
         .expect("an id");
@@ -185,7 +176,6 @@ fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
         .with_triangle_groups(groups)
         .expect("a partition");
     let (written, report) = encode(&ir);
-    // The mesh's subsets: the BrepArray before it has face subsets of the same names.
     let mesh_prim = &written[written.find("def Mesh").expect("the mesh")..];
     let indices = |name: &str| -> Vec<u32> {
         let at = mesh_prim
@@ -217,7 +207,6 @@ fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
     );
 }
 
-/// A material bound to a `NurbsPatch` binds to its occurrence.
 #[test]
 fn a_patch_material_binds_its_occurrence() {
     let text = r#"#usda 1.0
@@ -293,9 +282,6 @@ fn preview_on_the_mesh_takes_priority_over_an_all_purpose_subset() {
     }));
 }
 
-/// Inside an instance, a preview binding in the same definition replaces an
-/// all-purpose binding below it, because each instance shows it. A preview
-/// binding above the instance applies to that instance only.
 #[test]
 fn a_preview_inside_the_prototype_takes_priority_in_every_instance() {
     let scene = QUAD.strip_prefix("#usda 1.0\n").expect("a layer header");
@@ -318,8 +304,6 @@ fn a_preview_inside_the_prototype_takes_priority_in_every_instance() {
     assert_eq!(group_bindings(&above), red);
 }
 
-/// A subset of a `BrepArray` whose material the reader does not read is named
-/// among the dropped bindings.
 #[test]
 fn a_brep_subset_names_the_material_that_does_not_transfer() {
     let text = std::fs::read_to_string(format!(
@@ -338,8 +322,6 @@ fn a_brep_subset_names_the_material_that_does_not_transfer() {
     }));
 }
 
-/// A fallback `Mesh` of a `BrepArray` reports what the tessellation does not
-/// keep, as a `Mesh` prim with no `BrepArray` does.
 #[test]
 fn a_fallback_mesh_reports_what_it_drops() {
     use crate::loss::UsdLossCode;

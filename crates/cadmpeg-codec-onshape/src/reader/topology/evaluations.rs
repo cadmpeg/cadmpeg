@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{decode::DecodeContext, json, CodecError};
-use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::evaluation::{
+    BaseChain, Evaluation, EvaluationStatus, HeldChain, HeldState, StateBase, StateDelta,
+};
+use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
+use cadmpeg_ir::design::names::{NameEntry, NativeName};
+use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::{ids::ProductDefinitionId, CadIr};
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::CadIr;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,46 +30,82 @@ impl Inputs<'_> {
         ir: &mut CadIr,
         scope: &ProductDefinitionId,
     ) -> Result<(), CodecError> {
-        let current: Vec<Value> = ir
+        let current: Vec<Position> = ir
             .design
             .scopes
             .iter()
             .filter(|s| s.definition == *scope)
             .flat_map(|s| &s.current)
-            .filter_map(|state| json::to_value(&state.at).ok())
+            .map(|state| state.at.clone())
             .collect();
-        let mut emitted: Vec<Value> = Vec::new();
+        let start = Position::Start(
+            ContainerId::mint(id("container", "Part Studio")).map_err(CodecError::malformed)?,
+        );
+        let feature_positions: std::collections::HashMap<String, usize> = ir
+            .design
+            .features
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.id.as_str().to_owned(), i))
+            .collect();
+        let effective_current: Vec<Position> = current
+            .iter()
+            .map(|at| {
+                let mut pos = at.clone();
+                while let Position::After(Member::Feature(ref fid)) = pos {
+                    let Some(&index) = feature_positions.get(fid.as_str()) else {
+                        break;
+                    };
+                    if !ir.design.features[index].is_stateless() {
+                        break;
+                    }
+                    pos = if index == 0 {
+                        start.clone()
+                    } else {
+                        Position::After(Member::Feature(ir.design.features[index - 1].id.clone()))
+                    };
+                }
+                pos
+            })
+            .collect();
+        let mut emitted: BTreeSet<Option<String>> = BTreeSet::new();
+        let mut name_index = NameIndex::default();
         let earlier_notes = self.sampling_report.borrow().notes.len();
         let mut assumed = BTreeSet::new();
-        let mut base: Option<(String, Resolved, Names)> = None;
-        let mut decoded_state: Option<Value> = None;
-        let mut previous = json!({"kind":"start","value":id("container", "Part Studio")});
+        let mut chain = HeldChain::new(
+            BaseChain::new(StateBase::Empty, 0, &ctx.policy().limits),
+            HeldState::default(),
+        );
+        let mut owners = Owners::new();
+        let mut decoded_state: Option<Position> = None;
+        let mut previous = start;
         for (ordinal, feature) in self.features.iter().enumerate() {
             let Some(native) = feature.get("featureId").and_then(Value::as_str) else {
                 continue;
             };
             let feature_id = id("feature", native);
-            let Some(decoded) = ir
-                .design
-                .features
-                .iter()
-                .find(|f| f.id.as_str() == feature_id)
-            else {
+            let Some(&feature_index) = feature_positions.get(&feature_id) else {
                 continue;
             };
-            let changes_state = !decoded.definition.operation.cannot_change_state()
-                && !matches!(decoded.suppressed, Some(Dimension::Literal(true)));
+            let decoded = &ir.design.features[feature_index];
+            let feature_id = decoded.id.clone();
+            let changes_state = !decoded.is_stateless();
+            let position_key = match &previous {
+                Position::Start(_) => None,
+                Position::After(Member::Feature(id)) => Some(id.as_str().to_owned()),
+                Position::After(_) => Some(format!("{previous:?}")),
+            };
             if self.indices.contains(&ordinal)
                 && !current.contains(&previous)
-                && !emitted.contains(&previous)
+                && !emitted.contains(&position_key)
             {
-                emitted.push(previous.clone());
+                emitted.insert(position_key);
                 let result = self
                     .bundle
                     .json(&format!("{}/bodydetails/{ordinal}.json", self.prefix))
                     .map_err(|e| e.to_string())
                     .and_then(|response| {
-                        crate::reader::microversion(response, "microversionId", self.mid)?;
+                        crate::archive::microversion(response, "microversionId", self.mid)?;
                         records(
                             response,
                             scope,
@@ -71,36 +114,30 @@ impl Inputs<'_> {
                         )
                     });
                 match result {
-                    Ok((records, owners, names)) => {
-                        let count = records.as_object().map_or(0, |arenas| {
-                            arenas
-                                .values()
-                                .filter_map(Value::as_array)
-                                .map(Vec::len)
-                                .sum::<usize>()
-                        });
+                    Ok((state, state_owners)) => {
                         ctx.charge_entities(
-                            cadmpeg_core::decode::u64_from_index(count) + 1,
+                            cadmpeg_core::decode::u64_from_index(state.records.entity_count()) + 1,
                             "Onshape rollback evaluation",
                         )?;
-                        let evaluation_id = id("evaluation", &format!("{}:{ordinal}", self.prefix));
-                        let resolved = resolve(&records);
-                        let (state_base, delta, removed, owners) =
-                            chain(base.as_ref(), &resolved, &records, &owners);
-                        let name_delta = name_delta(base.as_ref().map(|(_, _, n)| n), &names);
-                        let evaluation = json!({
-                            "id":evaluation_id,
-                            "scope":scope,"of":{"kind":"state","value":previous},
-                            "status":"current","content":{"base":state_base,
-                            "delta":{"records":delta,"removed":removed,"names":name_delta,"owners":owners,
-                            "members":{},"instance_bodies":[],"poses":[]}}
+                        let evaluation_id = EvaluationId::mint(id(
+                            "evaluation",
+                            &format!("{}:{ordinal}", self.prefix),
+                        ))
+                        .map_err(CodecError::malformed)?;
+                        let mut content = chain.push(evaluation_id.clone(), state)?;
+                        content.delta.owners = StateDelta::entries_between(&state_owners, &owners);
+                        owners = state_owners;
+                        ir.design.evaluations.push(Evaluation {
+                            content: Some(content),
+                            ..Evaluation::new(
+                                evaluation_id,
+                                scope.clone(),
+                                Evaluated::State(previous.clone()),
+                                EvaluationStatus::Current,
+                            )
                         });
+                        name_index = NameIndex::from_names(&chain.state().names);
                         decoded_state = Some(previous.clone());
-                        base = Some((evaluation_id, resolved, names));
-                        ir.design.evaluations.push(
-                            json::from_value(evaluation)
-                                .map_err(|e| CodecError::malformed(e.to_string()))?,
-                        );
                     }
                     Err(reason) => self.sampling_report.borrow_mut().push_coded(
                         native,
@@ -109,14 +146,11 @@ impl Inputs<'_> {
                     ),
                 }
             }
-            if let Some((_, _, names)) = base
-                .as_ref()
-                .filter(|_| decoded_state.as_ref() == Some(&previous))
-            {
-                resolve_shell_faces(ir, &feature_id, names)?;
+            if decoded_state.as_ref() == Some(&previous) && !effective_current.contains(&previous) {
+                resolve_feature_picks(&mut ir.design.features[feature_index], &name_index)?;
             }
             if changes_state {
-                previous = json!({"kind":"after","value":{"kind":"feature","value":feature_id}});
+                previous = Position::After(Member::Feature(feature_id));
             }
         }
         for code in assumed {
@@ -143,76 +177,406 @@ impl Inputs<'_> {
     }
 }
 
-fn resolve_shell_faces(ir: &mut CadIr, feature: &str, names: &Names) -> Result<(), CodecError> {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    use cadmpeg_ir::design::selection::{Anchor, Members, Picks};
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum EntityKind {
+    Body,
+    Face,
+    Edge,
+}
 
-    let Some(feature) = ir
-        .design
-        .features
-        .iter_mut()
-        .find(|f| f.id.as_str() == feature)
-    else {
-        return Ok(());
-    };
-    let FeatureOperation::Shell(shell) = &mut feature.definition.operation else {
-        return Ok(());
-    };
-    if shell.removed.at != Anchor::Input {
-        return Ok(());
+#[derive(Default)]
+struct NameIndex {
+    entries: BTreeMap<(EntityKind, NativeName), Option<EntityRef>>,
+}
+
+impl NameIndex {
+    fn from_names(names: &BTreeMap<EntityRef, NameEntry>) -> Self {
+        let mut entries: BTreeMap<(EntityKind, NativeName), Option<EntityRef>> = BTreeMap::new();
+        for (entity, entry) in names {
+            let Some(native) = entry.native.as_ref() else {
+                continue;
+            };
+            let kind = match entity {
+                EntityRef::Body(_) => EntityKind::Body,
+                EntityRef::Face(_) => EntityKind::Face,
+                EntityRef::Edge(_) => EntityKind::Edge,
+                _ => continue,
+            };
+            entries
+                .entry((kind, native.clone()))
+                .and_modify(|slot| *slot = None)
+                .or_insert_with(|| Some(entity.clone()));
+        }
+        Self { entries }
     }
-    let Picks::Named(members) = &shell.removed.picks else {
-        return Ok(());
-    };
-    let mut picks = members.clone().into_vec();
+
+    fn unique(&self, kind: Option<EntityKind>, native: &NativeName) -> Option<EntityRef> {
+        if let Some(kind) = kind {
+            return self
+                .entries
+                .get(&(kind, native.clone()))
+                .and_then(Clone::clone);
+        }
+        let mut found: Option<EntityRef> = None;
+        for kind in [EntityKind::Body, EntityKind::Face, EntityKind::Edge] {
+            match self.entries.get(&(kind, native.clone())) {
+                Some(None) => return None,
+                Some(Some(entity)) => {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some(entity.clone());
+                }
+                None => {}
+            }
+        }
+        found
+    }
+}
+
+fn resolve_members<O: cadmpeg_ir::design::selection::MemberOrder>(
+    members: &mut cadmpeg_ir::design::selection::Members<cadmpeg_ir::design::selection::Picked, O>,
+    kind: Option<EntityKind>,
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::selection::Members;
+    let mut picks = members.as_slice().to_vec();
+    let mut changed = false;
     for picked in &mut picks {
-        let Some(native) = &picked.native else {
+        if picked.resolved.is_some() {
+            continue;
+        }
+        let Some(native) = picked.native.as_ref() else {
             continue;
         };
-        let native = json::to_value(native).map_err(|e| CodecError::malformed(e.to_string()))?;
-        let matches: Vec<_> = names
-            .values()
-            .filter(|(entity, name)| entity["kind"] == "face" && name["native"] == native)
-            .collect();
-        if let [(entity, _)] = matches.as_slice() {
-            picked.resolved = Some(vec![json::from_value((*entity).clone())
-                .map_err(|e| CodecError::malformed(e.to_string()))?]);
+        if let Some(entity) = names.unique(kind, native) {
+            picked.resolved = Some(vec![entity]);
+            changed = true;
         }
     }
-    shell.removed.picks = Picks::Named(Members::new(picks).map_err(CodecError::malformed)?);
+    if changed {
+        *members = Members::new(picks).map_err(CodecError::malformed)?;
+    }
     Ok(())
 }
+
+fn resolve_selection<O: cadmpeg_ir::design::selection::MemberOrder>(
+    selection: &mut cadmpeg_ir::design::selection::Selection<O>,
+    kind: Option<EntityKind>,
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::selection::{Anchor, Picks};
+    if selection.at != Anchor::Input {
+        return Ok(());
+    }
+    match &mut selection.picks {
+        Picks::Named(members) => resolve_members(members, kind, names)?,
+        Picks::Rule {
+            terms, excluded, ..
+        } => {
+            for term in terms.iter_mut().chain(excluded.iter_mut()) {
+                resolve_members(&mut term.seeds, kind, names)?;
+            }
+        }
+        Picks::Unread => {}
+    }
+    Ok(())
+}
+
+fn resolve_boolean(
+    boolean: &mut cadmpeg_ir::design::options::Boolean,
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::options::{Boolean, Targets};
+    if let Boolean::Apply {
+        targets: Some(Targets::Selected(targets)),
+        ..
+    } = boolean
+    {
+        resolve_selection(targets, Some(EntityKind::Body), names)?;
+    }
+    Ok(())
+}
+
+fn resolve_inputs(
+    inputs: &mut [cadmpeg_ir::design::construction::ConstructionInput],
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::construction::InputReference;
+    for input in inputs {
+        if let Some(InputReference::Picks(picks)) = &mut input.reference {
+            resolve_selection(picks, None, names)?;
+        }
+    }
+    Ok(())
+}
+
+fn resolve_limit<Q>(
+    limit: &mut cadmpeg_ir::design::ops::shared::Limit<Q>,
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::ops::shared::Limit;
+    match limit {
+        Limit::ToGeometry { target, .. } => resolve_selection(target, None, names)?,
+        Limit::ToPlane(plane) => resolve_inputs(&mut plane.inputs, names)?,
+        Limit::ToPoint(point) => resolve_inputs(&mut point.inputs, names)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+fn resolve_span<Q>(
+    span: &mut Option<cadmpeg_ir::design::ops::shared::Span<Q>>,
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::ops::shared::Span;
+    if let Some(Span::Between { start, end }) = span {
+        resolve_limit(start, names)?;
+        resolve_limit(end, names)?;
+    }
+    Ok(())
+}
+
+fn resolve_feature_picks(
+    feature: &mut cadmpeg_ir::design::feature::Feature,
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::body::{PatternSeeds, SplitMode, SplitTool};
+    use cadmpeg_ir::design::ops::datum::DatumElement;
+    use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
+    use cadmpeg_ir::design::ops::sheet_metal::{BendSet, SheetMetalKind};
+    use cadmpeg_ir::design::ops::swept::SweepOrientation;
+    use cadmpeg_ir::design::options::{NativeOption, Targets};
+    match &mut feature.definition.operation {
+        FeatureOperation::Datum(datum) => {
+            if let DatumElement::Plane(plane) = &mut datum.element {
+                resolve_inputs(&mut plane.inputs, names)?;
+            }
+        }
+        FeatureOperation::Extrude(extrude) => {
+            use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
+            resolve_selection(&mut extrude.profile, None, names)?;
+            match &mut extrude.origin {
+                Some(ExtrudeOrigin::Faces { faces, .. }) => {
+                    resolve_selection(faces, Some(EntityKind::Face), names)?;
+                }
+                Some(ExtrudeOrigin::Plane(plane)) => resolve_inputs(&mut plane.inputs, names)?,
+                Some(ExtrudeOrigin::Point(point)) => resolve_inputs(&mut point.inputs, names)?,
+                _ => {}
+            }
+            resolve_span(&mut extrude.span, names)?;
+            if let Some(boolean) = &mut extrude.output.boolean {
+                resolve_boolean(boolean, names)?;
+            }
+        }
+        FeatureOperation::Revolve(revolve) => {
+            resolve_selection(&mut revolve.profile, None, names)?;
+            if let Some(axis) = &mut revolve.axis {
+                resolve_inputs(&mut axis.inputs, names)?;
+            }
+            resolve_span(&mut revolve.span, names)?;
+            if let Some(boolean) = &mut revolve.output.boolean {
+                resolve_boolean(boolean, names)?;
+            }
+        }
+        FeatureOperation::Sweep(sweep) => {
+            if let Some(SweepOrientation::Surface(faces)) = &mut sweep.controls.orientation {
+                resolve_selection(faces, Some(EntityKind::Face), names)?;
+            } else if let Some(SweepOrientation::Direction(direction)) =
+                &mut sweep.controls.orientation
+            {
+                resolve_inputs(&mut direction.inputs, names)?;
+            }
+            if let Some(boolean) = &mut sweep.output.boolean {
+                resolve_boolean(boolean, names)?;
+            }
+        }
+        FeatureOperation::Loft(loft) => {
+            if let Some(boolean) = &mut loft.output.boolean {
+                resolve_boolean(boolean, names)?;
+            }
+        }
+        FeatureOperation::Combine(combine) => {
+            if let Some(target) = &mut combine.target {
+                resolve_selection(target, Some(EntityKind::Body), names)?;
+            }
+            resolve_selection(&mut combine.tools, Some(EntityKind::Body), names)?;
+        }
+        FeatureOperation::Shell(shell) => {
+            resolve_selection(&mut shell.removed, Some(EntityKind::Face), names)?;
+            if let Some(bodies) = &mut shell.bodies {
+                resolve_selection(bodies, Some(EntityKind::Body), names)?;
+            }
+        }
+        FeatureOperation::Fillet(fillet) => {
+            for set in &mut fillet.sets {
+                match set {
+                    FilletSet::Edges { edges, hold, .. } => {
+                        resolve_selection(edges, Some(EntityKind::Edge), names)?;
+                        for line in hold.iter_mut().flatten() {
+                            resolve_selection(line, Some(EntityKind::Edge), names)?;
+                        }
+                    }
+                    FilletSet::Faces { first, second, .. } => {
+                        resolve_selection(&mut first.faces, Some(EntityKind::Face), names)?;
+                        resolve_selection(&mut second.faces, Some(EntityKind::Face), names)?;
+                    }
+                    FilletSet::FullRound {
+                        first,
+                        center,
+                        second,
+                    } => {
+                        resolve_selection(center, Some(EntityKind::Face), names)?;
+                        for side in [first, second] {
+                            if let RoundSide::Faces(faces) = side {
+                                resolve_selection(faces, Some(EntityKind::Face), names)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        FeatureOperation::Chamfer(chamfer) => {
+            for set in &mut chamfer.sets {
+                resolve_selection(&mut set.edges, Some(EntityKind::Edge), names)?;
+                if let Some(reference) = &mut set.reference {
+                    resolve_selection(reference, Some(EntityKind::Face), names)?;
+                }
+            }
+            if let Some(NativeOption::OrderedSelection(order)) =
+                chamfer.native_options.get_mut("chamfer_seed_order")
+            {
+                resolve_selection(order, Some(EntityKind::Edge), names)?;
+            }
+        }
+        FeatureOperation::Hole(hole) => {
+            if let Some(Targets::Selected(targets)) = &mut hole.targets {
+                resolve_selection(targets, Some(EntityKind::Body), names)?;
+            }
+        }
+        FeatureOperation::Split(split) => {
+            if let SplitMode::ByTools { targets, tools, .. } = &mut split.mode {
+                if let Some(targets) = targets {
+                    resolve_selection(targets, None, names)?;
+                }
+                if let SplitTool::Geometry { tools, .. } = tools {
+                    resolve_selection(tools, None, names)?;
+                }
+            }
+        }
+        FeatureOperation::Pattern(pattern) => {
+            match &mut pattern.seeds {
+                PatternSeeds::Bodies { bodies, .. } => {
+                    resolve_selection(bodies, Some(EntityKind::Body), names)?;
+                }
+                PatternSeeds::Faces(faces) => {
+                    resolve_selection(faces, Some(EntityKind::Face), names)?;
+                }
+                PatternSeeds::Features { .. } => {}
+            }
+            if let PatternLayout::Mirror(mirror) = &mut pattern.layout {
+                resolve_inputs(&mut mirror.plane.inputs, names)?;
+            }
+        }
+        FeatureOperation::Extend(extend) => {
+            resolve_selection(&mut extend.edges, Some(EntityKind::Edge), names)?;
+        }
+        FeatureOperation::SheetMetal(sheet_metal) => match &mut sheet_metal.kind {
+            SheetMetalKind::Flange(flange) => {
+                resolve_selection(&mut flange.edges, Some(EntityKind::Edge), names)?;
+            }
+            SheetMetalKind::Hem(hem) => {
+                resolve_selection(&mut hem.edges, Some(EntityKind::Edge), names)?;
+            }
+            SheetMetalKind::BreakCorner { corners, .. } => {
+                resolve_selection(corners, Some(EntityKind::Edge), names)?;
+            }
+            SheetMetalKind::Refold {
+                bends: Some(BendSet::Selected(bends)),
+            } => {
+                resolve_selection(bends, None, names)?;
+            }
+            SheetMetalKind::Unfold {
+                fixed: Some(fixed), ..
+            } => {
+                resolve_selection(fixed, None, names)?;
+            }
+            SheetMetalKind::Convert(convert) => {
+                resolve_selection(&mut convert.body, Some(EntityKind::Body), names)?;
+                resolve_selection(&mut convert.fixed, Some(EntityKind::Face), names)?;
+            }
+            _ => {}
+        },
+        FeatureOperation::Draft(draft) => {
+            for set in &mut draft.sets {
+                if let Some(faces) = &mut set.faces {
+                    resolve_selection(faces, Some(EntityKind::Face), names)?;
+                }
+                if let Some(fixed) = &mut set.fixed {
+                    resolve_selection(fixed, Some(EntityKind::Edge), names)?;
+                }
+            }
+        }
+        FeatureOperation::Offset(offset) => {
+            for set in &mut offset.sets {
+                resolve_selection(&mut set.faces, Some(EntityKind::Face), names)?;
+            }
+        }
+        FeatureOperation::Thicken(thicken) => {
+            resolve_selection(&mut thicken.faces, Some(EntityKind::Face), names)?;
+            if let Some(boolean) = &mut thicken.boolean {
+                resolve_boolean(boolean, names)?;
+            }
+        }
+        FeatureOperation::MoveFaces(move_faces) => {
+            resolve_selection(&mut move_faces.faces, Some(EntityKind::Face), names)?;
+        }
+        FeatureOperation::DeleteFaces(delete_faces) => {
+            resolve_selection(&mut delete_faces.faces, Some(EntityKind::Face), names)?;
+        }
+        FeatureOperation::DeleteBodies(delete_bodies) => {
+            resolve_selection(&mut delete_bodies.bodies, Some(EntityKind::Body), names)?;
+        }
+        FeatureOperation::TransformBodies(transform) => {
+            resolve_selection(&mut transform.bodies, Some(EntityKind::Body), names)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+type Owners = BTreeMap<BodyId, ProductDefinitionId>;
 
 fn records(
     response: &Value,
     scope: &ProductDefinitionId,
     report: &mut crate::reader::Report,
     assumed: &mut BTreeSet<OnshapeLossCode>,
-) -> Result<(Value, Value, Names), String> {
-    let mut topology = cadmpeg_ir::document::Topology::default();
-    let mut owners = serde_json::Map::new();
-    let mut names = Names::new();
-    let mut name = |kind: &str, entity: &str, native: &str| {
-        let entity = json!({"kind":kind,"value":entity});
-        names.insert(
-            (
-                name_rank(kind),
-                entity["value"].as_str().unwrap_or_default().to_owned(),
-            ),
-            (
-                entity,
-                json!({"native":{"codec":crate::dialect::registry_ids::FORMAT,
-                "value":{"kind":"text","value":native}}}),
-            ),
-        );
+) -> Result<(HeldState, Owners), String> {
+    let mut topology = cadmpeg_ir::brep::Topology::default();
+    let mut owners = Owners::new();
+    let mut names = BTreeMap::new();
+    let codec = cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT);
+    let mut name = |entity: EntityRef, native: &str| -> Result<(), String> {
+        let native = NonBlankString::new(native).ok_or("a rollback entity id is blank")?;
+        let entry = NameEntry {
+            native: Some(NativeName::text(codec.clone(), native)),
+            ..NameEntry::new()
+        };
+        names.insert(entity, entry);
+        Ok(())
     };
+    let mut edges = BTreeSet::new();
     for body in rows(response, "bodies")? {
         let native = text(body, "id")?;
         let body_id = id("body", native);
         let region = id("region", native);
         let shell = id("shell", native);
-        owners.insert(body_id.clone(), json!(scope));
-        name("body", &body_id, native);
+        let owned = BodyId::mint(body_id.as_str()).map_err(|e| e.to_string())?;
+        owners.insert(owned.clone(), scope.clone());
+        name(EntityRef::Body(owned), native)?;
         add(&mut topology.bodies, json!({"id":body_id,"kind":"general"}))?;
         add(
             &mut topology.regions,
@@ -284,8 +648,12 @@ fn records(
             if !ends.is_null() {
                 record["ends"] = ends;
             }
-            name("edge", &edge_id, edge_native);
+            name(
+                EntityRef::Edge(EdgeId::mint(edge_id.as_str()).map_err(|e| e.to_string())?),
+                edge_native,
+            )?;
             add(&mut topology.edges, record)?;
+            edges.insert(edge_id.clone());
             members.push(json!({"kind":"wire_edge","id":edge_id}));
         }
         let used: BTreeSet<_> = topology.edges[first_edge..]
@@ -321,21 +689,22 @@ fn records(
                 &mut topology.vertices,
                 json!({"id":vertex_id,"point":id("point", native)}),
             )?;
-            name("vertex", &vertex_id, native);
+            name(
+                EntityRef::Vertex(VertexId::mint(vertex_id.as_str()).map_err(|e| e.to_string())?),
+                native,
+            )?;
         }
         add(
             &mut topology.shells,
             json!({"id":shell,"region":region,"members":members,"unstated":"members"}),
         )?;
-        let edges = topology
-            .edges
-            .iter()
-            .map(|edge| edge.id.to_string())
-            .collect();
         for face in optional_rows(body, "faces")? {
             let face_native = text(face, "id")?;
             let face_id = id("face", face_native);
-            name("face", &face_id, face_native);
+            name(
+                EntityRef::Face(FaceId::mint(face_id.as_str()).map_err(|e| e.to_string())?),
+                face_native,
+            )?;
             let surface_id = id("surface", text(face, "id")?);
             let surface = face.get("surface").unwrap_or(&Value::Null);
             add(
@@ -352,16 +721,18 @@ fn records(
         }
     }
     boundaries::radial_rings(&mut topology);
+    topology.finalize();
     Ok((
-        json::to_value(topology).map_err(|e| e.to_string())?,
-        Value::Object(owners),
-        names,
+        HeldState {
+            names,
+            ..HeldState::new(topology)
+        },
+        owners,
     ))
 }
 
 type Ends = ([f64; 3], [f64; 3]);
 
-/// The start and end points in millimetres that an edge's geometry states.
 fn stated_ends(edge: &Value) -> Result<Option<Ends>, String> {
     let Some(geometry) = edge.get("geometry") else {
         return Ok(None);
@@ -375,6 +746,19 @@ fn stated_ends(edge: &Value) -> Result<Option<Ends>, String> {
 fn add<T: serde::de::DeserializeOwned>(arena: &mut Vec<T>, value: Value) -> Result<(), String> {
     arena.push(json::from_value(value).map_err(|e| e.to_string())?);
     Ok(())
+}
+
+fn validated_carrier<T: serde::de::DeserializeOwned + serde::Serialize>(
+    value: &Value,
+    missing: &str,
+) -> Result<Value, String> {
+    let validated: T =
+        json::from_value(json!({"kind":"solved","value":value})).map_err(|e| e.to_string())?;
+    json::to_value(validated)
+        .map_err(|e| e.to_string())?
+        .get("value")
+        .cloned()
+        .ok_or_else(|| missing.to_owned())
 }
 
 fn carrier(
@@ -420,8 +804,14 @@ fn carrier(
             json!({"kind":"plane","origin":xyz(point("origin")?),"normal":along(normal),"u_axis":reference(normal)})
         }
         (true, "CYLINDER") => {
-            let axis = direction("axis")?;
-            json!({"kind":"cylinder","origin":xyz(point("origin")?),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0})
+            let (origin, axis) = super::cylinder_axis_frame(row)?;
+            let axis = UnitVector3::normalized(Vector3::from(axis))
+                .ok_or_else(|| "geometry has no finite direction".to_owned())?;
+            let cylinder = json!({"kind":"cylinder","origin":xyz(origin),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0});
+            validated_carrier::<cadmpeg_ir::geometry::SurfaceGeometry>(
+                &cylinder,
+                "validated cylinder has no solved carrier",
+            )?
         }
         (false, "LINE") => {
             json!({"kind":"line","origin":xyz(point("origin")?),"direction":along(direction("direction")?)})
@@ -432,7 +822,11 @@ fn carrier(
             } else {
                 direction("direction")?
             };
-            json!({"kind":"circle","center":xyz(point("origin")?),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0})
+            let circle = json!({"kind":"circle","center":xyz(point("origin")?),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0});
+            validated_carrier::<cadmpeg_ir::geometry::CurveGeometry>(
+                &circle,
+                "validated circle has no solved carrier",
+            )?
         }
         (false, "ELLIPSE") => {
             let ellipse = json!({"kind":"ellipse","center":xyz(point("origin")?),
@@ -440,14 +834,10 @@ fn carrier(
                 "major_direction":along(direction("majorAxis")?),
                 "major_radius":crate::reader::number(row,"majorRadius")?*1000.0,
                 "minor_radius":crate::reader::number(row,"minorRadius")?*1000.0});
-            let validated: cadmpeg_ir::geometry::CurveGeometry =
-                json::from_value(json!({"kind":"solved","value":ellipse}))
-                    .map_err(|e| e.to_string())?;
-            json::to_value(validated)
-                .map_err(|e| e.to_string())?
-                .get("value")
-                .cloned()
-                .ok_or("validated ellipse has no solved carrier")?
+            validated_carrier::<cadmpeg_ir::geometry::CurveGeometry>(
+                &ellipse,
+                "validated ellipse has no solved carrier",
+            )?
         }
         _ => {
             return Err(format!(
@@ -485,119 +875,6 @@ fn sense(face: &Value, assumed: &mut BTreeSet<OnshapeLossCode>) -> &'static str 
     }
 }
 
-/// Each arena's records of one state by id.
-type Resolved = BTreeMap<String, BTreeMap<String, Value>>;
-
-/// The name entries of one state: the entity and its entry, in `EntityRef` order.
-type Names = BTreeMap<(u8, String), (Value, Value)>;
-
-/// The rank of a record kind in `EntityRef` variant order.
-fn name_rank(kind: &str) -> u8 {
-    match kind {
-        "body" => 0,
-        "face" => 1,
-        "edge" => 2,
-        _ => 3,
-    }
-}
-
-/// The name table entries of a state against its base's: each new or changed
-/// entry, and `null` for each entry only the base holds.
-fn name_delta(base: Option<&Names>, names: &Names) -> Value {
-    let empty = Names::new();
-    let before = base.unwrap_or(&empty);
-    let mut delta: BTreeMap<&(u8, String), Value> = names
-        .iter()
-        .filter(|(key, entry)| before.get(*key) != Some(*entry))
-        .map(|(key, (entity, entry))| (key, json!([entity, entry])))
-        .collect();
-    delta.extend(
-        before
-            .iter()
-            .filter(|(key, _)| !names.contains_key(*key))
-            .map(|(key, (entity, _))| (key, json!([entity, null]))),
-    );
-    Value::Array(delta.into_values().collect())
-}
-
-fn resolve(records: &Value) -> Resolved {
-    records
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(arena, rows)| {
-            let rows = rows
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|row| Some((row.get("id")?.as_str()?.to_owned(), row.clone())))
-                .collect();
-            (arena.clone(), rows)
-        })
-        .collect()
-}
-
-/// The base, records, removed list, and owners of a state stored in full,
-/// based on the nearest earlier stored state and sharing each record whose
-/// id and content that state holds.
-fn chain(
-    base: Option<&(String, Resolved, Names)>,
-    resolved: &Resolved,
-    records: &Value,
-    owners: &Value,
-) -> (Value, Value, Vec<Value>, Value) {
-    let Some((base_id, earlier, _)) = base else {
-        return (
-            json!({"kind":"empty"}),
-            records.clone(),
-            Vec::new(),
-            owners.clone(),
-        );
-    };
-    let empty = BTreeMap::new();
-    let mut delta = serde_json::Map::new();
-    for (arena, rows) in resolved {
-        let before = earlier.get(arena).unwrap_or(&empty);
-        let changed: Vec<Value> = rows
-            .iter()
-            .filter(|(id, row)| before.get(id.as_str()) != Some(*row))
-            .map(|(_, row)| row.clone())
-            .collect();
-        delta.insert(arena.clone(), Value::Array(changed));
-    }
-    let mut removed = Vec::new();
-    let mut owner_delta = serde_json::Map::new();
-    for (arena, rows) in earlier {
-        let now = resolved.get(arena).unwrap_or(&empty);
-        for id in rows.keys().filter(|id| !now.contains_key(*id)) {
-            removed.push(json!({"kind":record_kind(arena),"value":id}));
-            if arena == "bodies" {
-                owner_delta.insert(id.clone(), Value::Null);
-            }
-        }
-    }
-    let before = earlier.get("bodies").unwrap_or(&empty);
-    for (body, owner) in owners.as_object().into_iter().flatten() {
-        if !before.contains_key(body) {
-            owner_delta.insert(body.clone(), owner.clone());
-        }
-    }
-    (
-        json!({"kind":"evaluation","value":base_id}),
-        Value::Object(delta),
-        removed,
-        Value::Object(owner_delta),
-    )
-}
-
-fn record_kind(arena: &str) -> &str {
-    match arena {
-        "bodies" => "body",
-        "vertices" => "vertex",
-        other => other.strip_suffix('s').unwrap_or(other),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,5 +899,103 @@ mod tests {
         let mut invalid = row;
         invalid["minorRadius"] = json!(-0.002);
         assert!(carrier(&invalid, false, &mut assumed).is_err());
+    }
+
+    #[test]
+    fn bad_circle_or_cylinder_radius_degrades_only_its_carrier() {
+        let response = json!({
+            "bodies": [{
+                "id": "b",
+                "type": "SOLID",
+                "vertices": [{"id": "v0", "point": [0.0, 0.0, 0.0]}],
+                "edges": [
+                    {
+                        "id": "bad_circle",
+                        "vertices": ["v0"],
+                        "curve": {"type": "CIRCLE", "origin": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0], "radius": 0.0}
+                    }
+                ],
+                "faces": [
+                    {
+                        "id": "plane_ok",
+                        "orientation": true,
+                        "surface": {"type": "PLANE", "origin": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0]},
+                        "loops": []
+                    },
+                    {
+                        "id": "bad_cyl",
+                        "orientation": true,
+                        "surface": {"type": "CYLINDER", "origin": [0.0, 0.0, 0.0], "axis": [0.0, 0.0, 1.0], "radius": -0.001},
+                        "loops": []
+                    }
+                ]
+            }]
+        });
+        let scope = ProductDefinitionId::mint("onshape:model:product#studio").unwrap();
+        let mut report = crate::reader::Report::default();
+        let mut assumed = BTreeSet::new();
+        let (state, _) = records(&response, &scope, &mut report, &mut assumed).unwrap();
+        assert_eq!(state.records.faces.len(), 2);
+        assert_eq!(state.records.edges.len(), 1);
+    }
+
+    #[test]
+    fn resolve_feature_picks_resolves_revolve_span_limits() {
+        use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+        use cadmpeg_ir::design::ids::FeatureId;
+        use cadmpeg_ir::design::ops::shared::{Limit, Span};
+        use cadmpeg_ir::design::ops::swept::Revolve;
+        use cadmpeg_ir::design::options::SolidOutput;
+        use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
+        use cadmpeg_ir::ids::FaceId;
+
+        let codec = cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT);
+        let face_id = FaceId::mint("onshape:model:face#stop").unwrap();
+        let face_ref = EntityRef::Face(face_id.clone());
+        let native = NonBlankString::new("stop").unwrap();
+        let names = NameIndex::from_names(&BTreeMap::from([(
+            face_ref.clone(),
+            NameEntry {
+                native: Some(NativeName::text(codec.clone(), native.clone())),
+                ..NameEntry::new()
+            },
+        )]));
+        let mut target_pick = Picked::new(PickTarget::Native { within: None });
+        target_pick.native = Some(NativeName::text(codec, native));
+        let mut feature = Feature::new(
+            FeatureId::mint("onshape:model:feature#rev").unwrap(),
+            FeatureDefinition::new(FeatureOperation::Revolve(Box::new(Revolve {
+                span: Some(Span::between(
+                    Limit::AtOrigin,
+                    Limit::ToGeometry {
+                        target: Selection::named(Anchor::Input, vec![target_pick]).unwrap(),
+                        offset: None,
+                        extend: None,
+                        far: None,
+                    },
+                )),
+                ..Revolve::new(
+                    Selection::new(Anchor::Input, cadmpeg_ir::design::selection::Picks::Unread),
+                    SolidOutput::new(),
+                )
+            }))),
+        );
+        resolve_feature_picks(&mut feature, &names).unwrap();
+        let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+            panic!("expected revolve");
+        };
+        let Some(Span::Between { end, .. }) = &revolve.span else {
+            panic!("expected span");
+        };
+        let Limit::ToGeometry { target, .. } = end.as_ref() else {
+            panic!("expected to_geometry");
+        };
+        let cadmpeg_ir::design::selection::Picks::Named(members) = &target.picks else {
+            panic!("expected named picks");
+        };
+        assert_eq!(
+            members.as_slice()[0].resolved.as_deref(),
+            Some(&[face_ref][..])
+        );
     }
 }

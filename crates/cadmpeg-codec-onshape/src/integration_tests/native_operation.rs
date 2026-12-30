@@ -19,8 +19,6 @@ fn native(report: &Report) -> Vec<&Loss> {
         .collect()
 }
 
-/// Asserts that the derived feature stayed native and that its one loss states
-/// `reason`.
 #[track_caller]
 fn assert_left_native(model: &Model, report: &Report, reason: &str) {
     assert_eq!(design_kinds(model)[2], "native", "{:?}", report.losses());
@@ -54,26 +52,37 @@ fn a_derived_feature_without_a_pinned_reference_stays_native_with_a_loss() {
 }
 
 #[test]
-fn a_derived_feature_without_a_part_studio_parameter_stays_native_with_a_loss() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == HOST {
-            value["features"][2]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .remove(1);
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-    assert_left_native(
-        &model,
-        &report,
-        "the derived Part Studio reference is not resolved",
-    );
-}
-
-#[test]
 fn a_derived_feature_with_its_captured_studio_charges_no_native_operation() {
     let (model, report) = read(&fixture("derived")).unwrap();
     assert_eq!(design_kinds(&model)[2], "stored", "{:?}", report.losses());
     assert!(native(&report).is_empty(), "{:?}", report.losses());
+}
+
+#[test]
+fn a_native_operation_names_each_stored_value_that_its_options_do_not_state() {
+    let bytes = changed(&fixture("derived"), |path, value| {
+        if path == HOST {
+            let parameters = value["features"][2]["parameters"].as_array_mut().unwrap();
+            parameters.remove(1);
+            parameters.extend([
+                json!({"parameterId":"standard","value":{"type":"Tapped"}}),
+                json!({"parameterId":"empty","value":null}),
+                json!({"parameterId":"none","queries":[]}),
+                json!({"parameterId":"picked","queries":[{"deterministicIds":[7]}]}),
+                json!({"parameterId":"kept","value":true}),
+            ]);
+        }
+    });
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(design_kinds(&model)[2], "native", "{:?}", report.losses());
+    let named = report
+        .losses()
+        .iter()
+        .filter(|loss| loss.detail.contains("do not state the value of"))
+        .map(|loss| loss.detail.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        named,
+        ["the stored options do not state the value of: standard, picked; subject: Derived"]
+    );
 }

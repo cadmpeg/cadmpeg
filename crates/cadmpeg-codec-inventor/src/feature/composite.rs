@@ -11,13 +11,15 @@ use cadmpeg_ir::ids::{BodyId, IdentityKey};
 use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
 
+use super::base;
 use super::body_selection::Scope;
 use super::node::Node;
 use super::result::FeatureResult;
 use super::{
-    unique_owner, ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcKernelEntityLink,
+    unique_owner, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcKernelEntityLink,
 };
+use crate::label::ClassId;
 use crate::loss::InventorLossCode;
 use crate::native::ActiveCarrierRecord;
 use crate::pmdc::{type_id_string, PmDcReference};
@@ -27,7 +29,6 @@ pub(crate) const CLASS_ID: ClassId = ClassId(cadmpeg_ir::native::bytes::NativeBy
     0x08, 0x43, 0xc7, 0xc2, 0x24, 0x4c, 0x2d, 0xee, 0x62, 0xb9, 0x5a, 0xb0, 0x11, 0x18, 0xd1, 0x08,
 ]));
 
-/// The kernel-entity link state of a body selection in a body set.
 const SET_SELECTION_STATE: u8 = 3;
 
 pub(crate) const SOURCE_TAG: &str = "composite";
@@ -42,7 +43,6 @@ pub(crate) struct MemberLink {
     pub(crate) reference: PmDcReference,
 }
 
-/// The three typed slot records of one composite.
 pub(crate) struct Operands<'a> {
     pub(crate) source: &'a PmDcFeatureProperty,
     pub(crate) result: &'a PmDcFeatureProperty,
@@ -76,8 +76,6 @@ impl Operands<'_> {
     }
 }
 
-/// Check the property vector and the typed slot records. The first failed
-/// check is the refusal.
 pub(crate) fn operands<'a>(
     feature: &PmDcFeature,
     mut property: impl FnMut(u32) -> Option<&'a PmDcFeatureProperty>,
@@ -155,7 +153,6 @@ pub(crate) fn operands<'a>(
     })
 }
 
-/// The cross-record inputs of the body join.
 pub(crate) struct Joins<'a> {
     links: HashMap<(&'a str, u32), Option<&'a PmDcKernelEntityLink>>,
     by_id: HashMap<String, Option<&'a PmDcKernelEntityLink>>,
@@ -175,16 +172,8 @@ impl<'a> Joins<'a> {
         scope: &'a Scope<'a>,
     ) -> Self {
         Self {
-            links: unique_index(links.iter().map(|link| {
-                (
-                    (
-                        link.identity.segment_token.as_str(),
-                        link.identity.record_ordinal,
-                    ),
-                    link,
-                )
-            })),
-            by_id: unique_index(links.iter().map(|link| (link.id(), link))),
+            links: crate::record_identity::record_index(links),
+            by_id: crate::record_identity::records_by_id(links),
             all: links,
             members: unique_index(
                 members
@@ -212,18 +201,14 @@ fn current_body<'a>(
     {
         return None;
     }
-    let source = format!("B{carrier_token}:record:{carrier_ordinal}");
-    let mut matches = keys.iter().filter(|key| {
-        key.source_brep.as_deref() == Some(source.as_str())
-            && key.asm_body_key == Some(u64::from(link.entity_id))
-    });
-    let key = matches.next()?;
-    matches.next().is_none().then_some(key)
+    base::one(base::keyed_bodies(
+        link,
+        carrier_token,
+        carrier_ordinal,
+        keys,
+    ))
 }
 
-/// Resolve one composite to its ordered result links and current bodies. The
-/// source selections must name stored kernel carriers, the selections must pair
-/// by `selection_source`, and every result must join one distinct current body.
 pub(crate) fn resolve(
     operands: &Operands<'_>,
     joins: &Joins<'_>,
@@ -311,7 +296,6 @@ pub(crate) fn resolve(
     Ok(resolved)
 }
 
-/// Join the external result references of every composite with their links.
 pub(crate) fn links(
     ctx: &DecodeContext<'_>,
     document: &RseInventory<'_>,
@@ -330,15 +314,7 @@ pub(crate) fn links(
     let Some(scope) = super::body_selection::scoped(ctx, document, design)? else {
         return Ok(joined);
     };
-    let properties = unique_index(inventory.properties.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     for label in inventory
         .labels
         .iter()
@@ -397,17 +373,14 @@ pub(crate) fn links(
     Ok(joined)
 }
 
-/// The result of the composite projection.
 pub(crate) struct Projection {
     pub(crate) results: Vec<FeatureResult>,
     pub(crate) options:
         BTreeMap<cadmpeg_ir::design::ids::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
     pub(crate) losses: Vec<LossNote>,
-    /// Result link identifiers with the current bodies they join.
     pub(crate) bodies: HashMap<String, BodyId>,
 }
 
-/// The records that the composite projection reads.
 pub(crate) struct Inputs<'a> {
     pub(crate) inventory: &'a FeatureInventory,
     pub(crate) members: &'a [MemberLink],
@@ -418,9 +391,6 @@ pub(crate) struct Inputs<'a> {
     pub(crate) nodes: &'a [Node],
 }
 
-/// Project every composite whose body join resolves as a stored-geometry
-/// feature with its result bodies. Any other composite stays native with the
-/// first refused check in its loss.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     inputs: &Inputs<'_>,
@@ -448,24 +418,8 @@ pub(crate) fn project(
     {
         return Ok(projection);
     }
-    let features = unique_index(inventory.features.iter().map(|feature| {
-        (
-            (
-                feature.identity.segment_token.as_str(),
-                feature.identity.record_ordinal,
-            ),
-            feature,
-        )
-    }));
-    let properties = unique_index(inventory.properties.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let features = crate::record_identity::record_index(&inventory.features);
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let joins = Joins::new(
         &inventory.kernel_entity_links,
         members,

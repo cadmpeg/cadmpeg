@@ -131,7 +131,6 @@ fn member_source(data: &[u8], marker: usize, segment: &FinjplSegment) -> Option<
     None
 }
 
-/// Exclude a source-closed storage member from alias admission.
 pub(crate) fn is_member(data: &[u8], marker: usize, segments: &[FinjplSegment]) -> bool {
     let index = segments.partition_point(|segment| segment.range.start <= marker);
     let Some(segment) = index.checked_sub(1).and_then(|index| segments.get(index)) else {
@@ -140,7 +139,6 @@ pub(crate) fn is_member(data: &[u8], marker: usize, segments: &[FinjplSegment]) 
     member_source(data, marker, segment).is_some()
 }
 
-/// Preserve complete members in their containing storage segments.
 pub(crate) fn parse(
     data: &[u8],
     segments: &[FinjplSegment],

@@ -6,26 +6,27 @@ use crate::layout::{
     derived_base_mirror_companion as companion, derived_base_mirror_scope as mirror,
     derived_base_owner_reference as owner,
 };
-use crate::records::entity_header::DESIGN_MODULE_FUSION;
-use crate::records::feature::component_item::can_change_bodies;
-use crate::records::feature::derived_base::{
-    is_derived_base, DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
-    BODY_REFERENCE_LEN, REPEAT_FROM_END, TYPE_GUID,
-};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION;
+use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
+use cadmpeg_f3d_native::records::feature::derived_base::{
+    is_derived_base, DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
+    BODY_REFERENCE_LEN, REPEAT_FROM_END, TYPE_GUID,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
 use std::collections::HashSet;
 
-use super::component_items::{local, names_any, registered, zeros};
+use super::component_items::{local, names_any, registered};
 use super::meta::{metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame};
+use super::scopes::shared_frames::zero_run_end;
 
 const MIRROR_COMPONENT: &str = "71BBEDD5-81F8-4585-816B-05908C207204";
 const PRESENTATION: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 
-/// Record the owner of each `Derived Base Feature` scope whose frame names it.
 pub(crate) fn mark_derived_base_owners(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -35,9 +36,10 @@ pub(crate) fn mark_derived_base_owners(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&stream_entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&stream_entry.name);
         let in_stream = |scope: &DesignParameterScope| {
-            crate::ids::native_stream(&scope.id) == Some(stream.as_str()) && is_derived_base(scope)
+            cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
+                && is_derived_base(scope)
         };
         let mut stream_view = None;
         for scope in scopes.iter_mut().filter(|scope| in_stream(scope)) {
@@ -94,10 +96,6 @@ pub(crate) fn mark_derived_base_owners(
     Ok(())
 }
 
-/// Record the body run of each `Derived Base Feature` scope that a
-/// component-mirror item owns and whose result bodies its owner and source
-/// pair do not name. A scope that changes its history and whose frame names
-/// such an item in another form is marked as unread.
 pub(crate) fn mark_derived_base_runs(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -107,11 +105,11 @@ pub(crate) fn mark_derived_base_runs(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let mut unnamed = scopes
             .iter_mut()
             .filter(|scope| {
-                crate::ids::native_stream(&scope.id) == Some(stream.as_str())
+                cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
                     && is_derived_base(scope)
                     && scope.derived_base_source.is_none()
                     && scope
@@ -149,8 +147,6 @@ pub(crate) fn mark_derived_base_runs(
     Ok(())
 }
 
-/// Records what `frame`, the frame of `scope` at stream offset `start`, names
-/// of the component-mirror items `mirrors`.
 fn mark_run(scope: &mut DesignParameterScope, frame: &[u8], start: usize, mirrors: &HashSet<u64>) {
     scope.derived_base_run =
         derived_base_run(frame, start).filter(|run| mirrors.contains(&u64::from(run.owner.value)));
@@ -160,14 +156,11 @@ fn mark_run(scope: &mut DesignParameterScope, frame: &[u8], start: usize, mirror
         && names_any(frame, mirrors);
 }
 
-/// The owner and the result bodies that `frame`, which starts at stream
-/// offset `start`, names in its body run: the parameter bodies, as many
-/// result bodies, the byte one, a zero u32, and the owner.
 fn derived_base_run(frame: &[u8], start: usize) -> Option<DesignDerivedBaseRun> {
     use crate::layout::derived_base_source_pair_prefix as prefix;
     let header = crate::layout::indexed_design_record_header::LEN;
     let count = View::u32_le_at(frame, prefix::BODY_REFERENCE_COUNT)?;
-    if !zeros(frame, header, prefix::BODY_MARKER.checked_sub(header)?)
+    if zero_run_end(frame, header, prefix::BODY_MARKER.checked_sub(header)?).is_none()
         || frame.get(prefix::BODY_MARKER) != Some(&prefix::BODY_MARKER_VALUE)
         || !count.is_multiple_of(2)
     {
@@ -182,15 +175,14 @@ fn derived_base_run(frame: &[u8], start: usize) -> Option<DesignDerivedBaseRun> 
     let mut results = Vec::new();
     for index in 0..count {
         let (body, end) = read(at)?;
-        if !zeros(frame, end, 4) {
-            return None;
-        }
         if index >= count / 2 {
             results.push(body);
         }
-        at = end.checked_add(4)?;
+        at = zero_run_end(frame, end, 4)?;
     }
-    if frame.get(at) != Some(&prefix::COPY_MARKER_VALUE) || !zeros(frame, at.checked_add(1)?, 4) {
+    if frame.get(at) != Some(&prefix::COPY_MARKER_VALUE)
+        || zero_run_end(frame, at.checked_add(1)?, 4).is_none()
+    {
         return None;
     }
     let (owner, end) = read(at.checked_add(5)?)?;
@@ -218,10 +210,7 @@ pub(crate) fn derived_base_source(frame: &[u8], start: usize) -> Option<DesignDe
     }
     let read = |at: usize, trailing: usize| {
         if frame.get(at.checked_sub(1)?) != Some(&1)
-            || frame
-                .get(at.checked_add(8)?..at.checked_add(8 + trailing)?)?
-                .iter()
-                .any(|byte| *byte != 0)
+            || !zeros_in(frame, at.checked_add(8)?..at.checked_add(8 + trailing)?)
         {
             return None;
         }
@@ -248,11 +237,7 @@ pub(crate) fn derived_base_source(frame: &[u8], start: usize) -> Option<DesignDe
 fn registered_as(frame: &DesignPrimaryFrame<'_>, guid: &str, version: u32) -> bool {
     frame
         .design_type
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(guid)
-        && frame.design_type.version == version
-        && frame.design_type.module == DESIGN_MODULE_FUSION
+        .is_registered_as((guid, version, DESIGN_MODULE_FUSION))
 }
 
 fn mirror_owner(
@@ -331,16 +316,10 @@ fn plain_reference(frame: View<'_>, at: usize) -> Option<u32> {
     (index != 0 && reference.u16_le()? == 0).then_some(index)
 }
 
-/// The owner that `frame`, which starts at stream offset `start`, names after
-/// its body references and again twelve bytes before its end, with a zero last
-/// byte. `None` when either reference is malformed or they differ.
 pub(crate) fn derived_base_owner(frame: &[u8], start: usize) -> Option<DesignDerivedBaseOwner> {
     owner_at(frame, start, 0).or_else(|| owner_at(frame, start, further_bodies(frame)?))
 }
 
-/// The length of the body references of `frame` after the first two.
-/// `None` where `frame` does not hold a run of four or more, for two or more
-/// bodies, and the marker and the zero u32 after it.
 fn further_bodies(frame: &[u8]) -> Option<usize> {
     use crate::layout::derived_base_source_pair_prefix as prefix;
     let count = usize::try_from(View::u32_le_at(frame, prefix::BODY_REFERENCE_COUNT)?).ok()?;
@@ -363,8 +342,6 @@ fn further_bodies(frame: &[u8]) -> Option<usize> {
         .then(|| (count - 2) * BODY_REFERENCE_LEN)
 }
 
-/// The owner of `frame` whose reference is `shift` bytes after its place in a
-/// frame with two body references.
 fn owner_at(frame: &[u8], start: usize, shift: usize) -> Option<DesignDerivedBaseOwner> {
     let end = owner::LEN.checked_add(shift)?;
     let reference = frame.get(owner::MARKER.checked_add(shift)?..end)?;

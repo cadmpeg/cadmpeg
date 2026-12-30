@@ -13,21 +13,17 @@ use crate::test_support::zip_fixture::{
 };
 use crate::F3dCodec;
 
-/// The design entity of the sketch point whose record index is `index`.
-fn point_entity(ir: &Value, native: &crate::native::F3dNative, index: u32) -> String {
+fn point_entity(ir: &Value, native: &cadmpeg_f3d_native::native::F3dNative, index: u32) -> String {
     let source = native
         .sketch_points
         .iter()
         .find(|point| point.record_index == index)
         .unwrap();
-    let entity = rows(&ir["design"]["sketch_entities"])
-        .iter()
-        .find(|entity| entity["native_ref"] == source.id.as_str())
-        .unwrap();
+    let entity =
+        cadmpeg_test_support::wire::row(&ir["design"]["sketch_entities"], "native_ref", &source.id);
     entity["id"].as_str().unwrap().to_owned()
 }
 
-/// The two entities and the parameter of a horizontal distance.
 fn horizontal_distance(constraint: &Value) -> Option<([Value; 2], Value)> {
     let relation = &constraint["relation"];
     let value = &relation["value"];
@@ -89,6 +85,35 @@ fn dimension_annotation_empty_metadata_projects_the_governed_parameter_and_entit
         == F3dLossCode::SketchDimensionNativeRetained
             .note(String::new())
             .code));
+}
+
+#[test]
+fn a_dimension_of_a_sketch_scope_is_read_in_every_language() {
+    let result = decode(f3d_with_generated_sketch_annotation(
+        SketchAnnotationCase::LocalizedKind,
+    ));
+    assert_valid(&result);
+    let native = f3d_native(result.ir());
+    let dimension = native
+        .design_parameters
+        .iter()
+        .find(|parameter| parameter.record_index == 1204)
+        .unwrap();
+    assert_eq!(dimension.source_kind(), "Lineare Skizzenmaß");
+    assert_eq!(
+        dimension.kind(),
+        cadmpeg_f3d_native::records::parameters::DesignParameterKind::Dimension
+    );
+    let [frame] = native.design_dimension_annotation_frames.as_slice() else {
+        panic!("one annotation frame of the localized dimension");
+    };
+    assert_eq!(frame.governing_companion_record_index, 1205);
+    let assumed = F3dLossCode::ParameterRoleAssumed.kind();
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != assumed));
 }
 
 #[test]
@@ -162,6 +187,20 @@ fn records_after_a_position_without_references_are_kept_with_the_assumption_repo
                 .filter(|loss| loss.code == code.kind() && loss.message.contains("DR-4471"))
                 .count();
             assert_eq!(stated, usize::from(expected == Some(code)), "{code:?}");
+        }
+        if expected == Some(payload) {
+            let companion = native
+                .design_parameter_companions
+                .iter()
+                .find(|companion| companion.record_index() == 1202)
+                .unwrap();
+            let loss = result
+                .report()
+                .losses
+                .iter()
+                .find(|loss| loss.code == payload.kind())
+                .unwrap();
+            assert!(loss.message.contains(companion.id()));
         }
         let unplaced = F3dLossCode::FeaturePositionOrderAssumed.kind();
         assert_eq!(

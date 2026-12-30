@@ -117,7 +117,6 @@ fn is_tag(property: &Value) -> bool {
     property.get("const").is_some()
 }
 
-/// Whether the properties are one tag and the `value` content key.
 fn is_tag_and_value(properties: &Map<String, Value>) -> bool {
     properties.len() == 2
         && properties.get("value").is_some_and(|value| !is_tag(value))

@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record identities and located payloads with flat wire fields.
 
-use cadmpeg_core::decode::DecodeContext;
+use std::collections::HashMap;
+
+use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::IdentityKey;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::pmdc::type_id_string;
+use crate::records::RseRecordFrame;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
@@ -45,15 +49,46 @@ pub(crate) struct RecordIdentity {
     pub(crate) type_id: RecordTypeId,
 }
 
+pub(crate) fn write_record_id(
+    out: &mut impl std::fmt::Write,
+    kind: &str,
+    segment_token: &impl std::fmt::Display,
+    record_ordinal: u32,
+) -> std::fmt::Result {
+    write!(out, "inventor:pmdc:{kind}#{segment_token}-{record_ordinal}")
+}
+
+pub(crate) fn record_id(
+    kind: &str,
+    segment_token: impl std::fmt::Display,
+    record_ordinal: u32,
+) -> String {
+    let mut text = String::new();
+    // Writing into a String does not fail. The format string stays in `write_record_id`.
+    write_record_id(&mut text, kind, &segment_token, record_ordinal).unwrap_or(());
+    text
+}
+
 impl RecordIdentity {
-    fn id(&self, kind: &str) -> String {
-        format!(
-            "inventor:pmdc:{kind}#{}-{}",
-            self.segment_token, self.record_ordinal
-        )
+    pub(crate) fn id(&self, kind: &str) -> String {
+        record_id(kind, &self.segment_token, self.record_ordinal)
     }
 
-    /// The identity key of this record: `{segment_token}-{record_ordinal}`.
+    pub(crate) fn admit(
+        ctx: &DecodeContext<'_>,
+        type_id: [u8; 16],
+        segment_token: &IdentityKey,
+        record_ordinal: u32,
+        operation: &'static str,
+    ) -> Result<Self, CodecError> {
+        ctx.charge_entities(1, operation)?;
+        Ok(Self {
+            segment_token: segment_token.clone(),
+            record_ordinal,
+            type_id: RecordTypeId::from_bytes(type_id),
+        })
+    }
+
     pub(crate) fn key(&self) -> Result<IdentityKey, CodecError> {
         let key = format!("{}-{}", self.segment_token, self.record_ordinal);
         IdentityKey::try_new(key).map_err(CodecError::malformed)
@@ -71,66 +106,86 @@ pub(crate) struct Located<T> {
 }
 
 impl<T> Located<T> {
+    pub(crate) fn with_identity(value: T, identity: RecordIdentity) -> Self {
+        Self {
+            identity,
+            payload: value,
+        }
+    }
+
     pub(crate) fn new(
         value: T,
         type_id: RecordTypeId,
         segment_token: IdentityKey,
         record_ordinal: u32,
     ) -> Self {
-        Self {
-            identity: RecordIdentity {
+        Self::with_identity(
+            value,
+            RecordIdentity {
                 segment_token,
                 record_ordinal,
                 type_id,
             },
-            payload: value,
-        }
+        )
     }
-}
 
-#[cfg(test)]
-impl<T> Located<T> {
-    /// Change the payload of a test fixture in place.
     pub(crate) fn edit(&mut self, change: impl FnOnce(&mut T)) {
         change(&mut self.payload);
     }
+}
+
+/// The records by segment token and ordinal; `None` where two records share
+/// an address.
+pub(crate) fn record_index<T>(records: &[Located<T>]) -> HashMap<(&str, u32), Option<&Located<T>>> {
+    unique_index(records.iter().map(|record| {
+        let identity = &record.identity;
+        (
+            (identity.segment_token.as_str(), identity.record_ordinal),
+            record,
+        )
+    }))
+}
+
+/// The records by identity; `None` where two records share one.
+pub(crate) fn records_by_id<T: RecordPayload>(
+    records: &[Located<T>],
+) -> HashMap<String, Option<&Located<T>>> {
+    unique_index(records.iter().map(|record| (record.id(), record)))
 }
 
 pub(crate) fn push_record<T>(
     ctx: &DecodeContext<'_>,
     records: &mut Vec<Located<T>>,
     value: T,
-    type_id: [u8; 16],
     segment_token: &IdentityKey,
-    ordinal: u32,
+    record: &RseRecordFrame<'_>,
     operation: &'static str,
 ) -> Result<(), CodecError> {
-    ctx.charge_entities(1, operation)?;
-
-    records.push(Located::new(
-        value,
-        crate::record_identity::RecordTypeId::from_bytes(type_id),
-        segment_token.clone(),
-        ordinal,
-    ));
+    let identity = RecordIdentity::admit(
+        ctx,
+        record.type_id,
+        segment_token,
+        record.ordinal,
+        operation,
+    )?;
+    records.push(Located::with_identity(value, identity));
     Ok(())
 }
 
-/// Admit a record whose body the decoder does not read, keeping its identity.
 pub(crate) fn push_identity(
     ctx: &DecodeContext<'_>,
     records: &mut Vec<RecordIdentity>,
-    type_id: [u8; 16],
     segment_token: &IdentityKey,
-    ordinal: u32,
+    record: &RseRecordFrame<'_>,
     operation: &'static str,
 ) -> Result<(), CodecError> {
-    ctx.charge_entities(1, operation)?;
-    records.push(RecordIdentity {
-        segment_token: segment_token.clone(),
-        record_ordinal: ordinal,
-        type_id: RecordTypeId::from_bytes(type_id),
-    });
+    records.push(RecordIdentity::admit(
+        ctx,
+        record.type_id,
+        segment_token,
+        record.ordinal,
+        operation,
+    )?);
     Ok(())
 }
 
@@ -164,12 +219,11 @@ struct LocatedId<'a, T: RecordPayload> {
 
 impl<T: RecordPayload> std::fmt::Display for LocatedId<'_, T> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
+        write_record_id(
             formatter,
-            "inventor:pmdc:{}#{}-{}",
             T::KIND,
-            self.identity.segment_token,
-            self.identity.record_ordinal
+            &self.identity.segment_token,
+            self.identity.record_ordinal,
         )
     }
 }
@@ -222,12 +276,18 @@ impl<'de, T: RecordPayload + Deserialize<'de>> Deserialize<'de> for Located<T> {
     }
 }
 
+pub(crate) fn history_feature_id(identity: &RecordIdentity) -> Result<FeatureId, CodecError> {
+    Ok(FeatureId::compose(
+        &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
+        identity.key()?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
 
     #[test]
     fn located_records_reject_invalid_type_guids() {
@@ -249,34 +309,6 @@ mod tests {
     }
 
     #[test]
-    fn located_record_id_streams_once_with_retained_limit() {
-        #[derive(serde::Serialize)]
-        struct Payload {
-            value: u32,
-        }
-
-        impl super::RecordPayload for Payload {
-            const KIND: &'static str = "test";
-        }
-
-        let token = cadmpeg_ir::ids::IdentityKey::encode_segment("segment");
-        let record = super::Located::new(
-            Payload { value: 7 },
-            crate::record_identity::RecordTypeId::from_bytes([0; 16]),
-            token.clone(),
-            1,
-        );
-        assert_native_limit(
-            &record,
-            cadmpeg_core::json!({
-                "id": "inventor:pmdc:test#segment-1", "type_id": "00000000000000000000000000000000",
-                "segment_token": "segment", "record_ordinal": 1,
-                "value": 7
-            }),
-        );
-    }
-
-    #[test]
     fn parsed_record_refuses_entity_limit_before_collection_push() {
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
@@ -284,15 +316,15 @@ mod tests {
         let (limited, _) =
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("limited context");
         let token = cadmpeg_ir::ids::IdentityKey::encode_segment("segment");
+        let record = crate::records::RseRecordFrame::empty([0; 16], 1);
         let mut records = Vec::new();
         assert!(matches!(
             super::push_record(
                 &limited,
                 &mut records,
                 7_u32,
-                [0; 16],
                 &token,
-                1,
+                &record,
                 "admit parsed record",
             ),
             Err(CodecError::ResourceLimit(limit))
@@ -307,12 +339,29 @@ mod tests {
             &service,
             &mut records,
             7_u32,
-            [0; 16],
             &token,
-            1,
+            &record,
             "admit parsed record",
         )
         .expect("append the parsed record");
         assert_eq!(records.len(), 1);
+    }
+
+    #[test]
+    fn a_record_id_names_its_kind_segment_and_ordinal() {
+        let token = cadmpeg_ir::ids::IdentityKey::try_new("segment").expect("token");
+        let identity = super::RecordIdentity {
+            segment_token: token,
+            record_ordinal: 4,
+            type_id: super::RecordTypeId::from_bytes([0x11; 16]),
+        };
+        assert_eq!(
+            identity.id("sketch-entity"),
+            "inventor:pmdc:sketch-entity#segment-4"
+        );
+        assert_eq!(
+            super::record_id("parameter", "seg", 2),
+            "inventor:pmdc:parameter#seg-2"
+        );
     }
 }

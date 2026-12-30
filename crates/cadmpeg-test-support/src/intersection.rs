@@ -33,11 +33,9 @@ pub fn unbound_support(surface_present: bool, pcurve_present: bool) -> CadIr {
             IntcurveSupportSide {
                 surface: surface_present.then(|| SurfaceId::mint("test:model:surface#0").unwrap()),
                 pcurve: pcurve_present.then_some(pcurve),
+                ..IntcurveSupportSide::new()
             },
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
+            IntcurveSupportSide::new(),
         ],
         [0.0, 1.0],
         std::array::from_fn(|_| Vec::new()),

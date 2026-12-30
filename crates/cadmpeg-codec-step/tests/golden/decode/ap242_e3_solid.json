@@ -1,0 +1,886 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [
+        {
+          "id": "step:data:body#87",
+          "kind": "solid",
+          "name": "tetrahedron"
+        }
+      ],
+      "coedges": [
+        {
+          "edge": "step:data:edge#39",
+          "id": "step:data:coedge#62-face-67",
+          "owner_loop": "step:data:loop#65-face-67",
+          "pcurves": [],
+          "radial_next": "step:data:coedge#76-face-79",
+          "sense": "forward"
+        },
+        {
+          "edge": "step:data:edge#41",
+          "id": "step:data:coedge#63-face-67",
+          "owner_loop": "step:data:loop#65-face-67",
+          "pcurves": [],
+          "radial_next": "step:data:coedge#80-face-85",
+          "sense": "reversed"
+        },
+        {
+          "edge": "step:data:edge#38",
+          "id": "step:data:coedge#64-face-67",
+          "owner_loop": "step:data:loop#65-face-67",
+          "pcurves": [],
+          "radial_next": "step:data:coedge#68-face-73",
+          "sense": "reversed"
+        },
+        {
+          "edge": "step:data:edge#38",
+          "id": "step:data:coedge#68-face-73",
+          "owner_loop": "step:data:loop#71-face-73",
+          "pcurves": [],
+          "radial_next": "step:data:coedge#64-face-67",
+          "sense": "forward"
+        },
+        {
+          "edge": "step:data:edge#43",
+          "id": "step:data:coedge#69-face-73",
+          "owner_loop": "step:data:loop#71-face-73",
+          "pcurves": [],
+          "radial_next": "step:data:coedge#82-face-85",
+          "sense": "reversed"
+        },
+        {
+          "edge": "step:data:edge#40",
+          "id": "step:data:coedge#70-face-73",
+          "owner_loop": "step:data:loop#71-face-73",
+          "pcurves": [],
+          "radial_next": "step:data:coedge#74-face-79",
+          "sense": "reversed"
+        },
+        {
+          "edge": "step:data:edge#40",
+          "id": "step:data:coedge#74-face-79",
+          "owner_loop": "step:data:loop#77-face-79",
+          "pcurves": [],
+          "radial_next": "step:data:coedge#70-face-73",
+          "sense": "forward"
+        },
+        {
+          "edge": "step:data:edge#42",
+          "id": "step:data:coedge#75-face-79",
+          "owner_loop": "step:data:loop#77-face-79",
+          "pcurves": [],
+          "radial_next": "step:data:coedge#81-face-85",
+          "sense": "reversed"
+        },
+        {
+          "edge": "step:data:edge#39",
+          "id": "step:data:coedge#76-face-79",
+          "owner_loop": "step:data:loop#77-face-79",
+          "pcurves": [],
+          "radial_next": "step:data:coedge#62-face-67",
+          "sense": "reversed"
+        },
+        {
+          "edge": "step:data:edge#41",
+          "id": "step:data:coedge#80-face-85",
+          "owner_loop": "step:data:loop#83-face-85",
+          "pcurves": [],
+          "radial_next": "step:data:coedge#63-face-67",
+          "sense": "forward"
+        },
+        {
+          "edge": "step:data:edge#42",
+          "id": "step:data:coedge#81-face-85",
+          "owner_loop": "step:data:loop#83-face-85",
+          "pcurves": [],
+          "radial_next": "step:data:coedge#75-face-79",
+          "sense": "forward"
+        },
+        {
+          "edge": "step:data:edge#43",
+          "id": "step:data:coedge#82-face-85",
+          "owner_loop": "step:data:loop#83-face-85",
+          "pcurves": [],
+          "radial_next": "step:data:coedge#69-face-73",
+          "sense": "forward"
+        }
+      ],
+      "curves": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "step:data:curve#32",
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#32"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "step:data:curve#33",
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#33"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "step:data:curve#34",
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#34"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -0.7071067811865475,
+                "y": 0.7071067811865475,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "step:data:curve#35",
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#35"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -0.7071067811865475,
+                "z": 0.7071067811865475
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "step:data:curve#36",
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#36"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.7071067811865475,
+                "y": 0.0,
+                "z": -0.7071067811865475
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            }
+          },
+          "id": "step:data:curve#37",
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#37"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "carrier": {
+            "curve": "step:data:curve#32",
+            "param_range": [
+              0.0,
+              1.0
+            ]
+          },
+          "ends": {
+            "end": "step:data:vertex#15",
+            "start": "step:data:vertex#14"
+          },
+          "id": "step:data:edge#38"
+        },
+        {
+          "carrier": {
+            "curve": "step:data:curve#33",
+            "param_range": [
+              0.0,
+              1.0
+            ]
+          },
+          "ends": {
+            "end": "step:data:vertex#16",
+            "start": "step:data:vertex#14"
+          },
+          "id": "step:data:edge#39"
+        },
+        {
+          "carrier": {
+            "curve": "step:data:curve#34",
+            "param_range": [
+              0.0,
+              1.0
+            ]
+          },
+          "ends": {
+            "end": "step:data:vertex#17",
+            "start": "step:data:vertex#14"
+          },
+          "id": "step:data:edge#40"
+        },
+        {
+          "carrier": {
+            "curve": "step:data:curve#35",
+            "param_range": [
+              0.0,
+              1.4142135623730951
+            ]
+          },
+          "ends": {
+            "end": "step:data:vertex#16",
+            "start": "step:data:vertex#15"
+          },
+          "id": "step:data:edge#41"
+        },
+        {
+          "carrier": {
+            "curve": "step:data:curve#36",
+            "param_range": [
+              0.0,
+              1.4142135623730951
+            ]
+          },
+          "ends": {
+            "end": "step:data:vertex#17",
+            "start": "step:data:vertex#16"
+          },
+          "id": "step:data:edge#42"
+        },
+        {
+          "carrier": {
+            "curve": "step:data:curve#37",
+            "param_range": [
+              0.0,
+              1.4142135623730951
+            ]
+          },
+          "ends": {
+            "end": "step:data:vertex#15",
+            "start": "step:data:vertex#17"
+          },
+          "id": "step:data:edge#43"
+        }
+      ],
+      "faces": [
+        {
+          "id": "step:data:face#67",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "step:data:loop#65-face-67"
+          },
+          "sense": "forward",
+          "shell": "step:data:shell#86",
+          "surface": "step:data:surface#58"
+        },
+        {
+          "id": "step:data:face#73",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "step:data:loop#71-face-73"
+          },
+          "sense": "forward",
+          "shell": "step:data:shell#86",
+          "surface": "step:data:surface#59"
+        },
+        {
+          "id": "step:data:face#79",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "step:data:loop#77-face-79"
+          },
+          "sense": "forward",
+          "shell": "step:data:shell#86",
+          "surface": "step:data:surface#60"
+        },
+        {
+          "id": "step:data:face#85",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "step:data:loop#83-face-85"
+          },
+          "sense": "forward",
+          "shell": "step:data:shell#86",
+          "surface": "step:data:surface#61"
+        }
+      ],
+      "loops": [
+        {
+          "boundary": {
+            "coedges": [
+              "step:data:coedge#62-face-67",
+              "step:data:coedge#63-face-67",
+              "step:data:coedge#64-face-67"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "step:data:face#67",
+          "id": "step:data:loop#65-face-67"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "step:data:coedge#68-face-73",
+              "step:data:coedge#69-face-73",
+              "step:data:coedge#70-face-73"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "step:data:face#73",
+          "id": "step:data:loop#71-face-73"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "step:data:coedge#74-face-79",
+              "step:data:coedge#75-face-79",
+              "step:data:coedge#76-face-79"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "step:data:face#79",
+          "id": "step:data:loop#77-face-79"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "step:data:coedge#80-face-85",
+              "step:data:coedge#81-face-85",
+              "step:data:coedge#82-face-85"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "step:data:face#85",
+          "id": "step:data:loop#83-face-85"
+        }
+      ],
+      "pcurves": [],
+      "points": [
+        {
+          "id": "step:data:point#10",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#10"
+          }
+        },
+        {
+          "id": "step:data:point#11",
+          "position": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#11"
+          }
+        },
+        {
+          "id": "step:data:point#12",
+          "position": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          },
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#12"
+          }
+        },
+        {
+          "id": "step:data:point#13",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.0
+          },
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#13"
+          }
+        }
+      ],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [
+        {
+          "body": "step:data:body#87",
+          "id": "step:data:region#87",
+          "shells": [
+            "step:data:shell#86"
+          ]
+        }
+      ],
+      "shells": [
+        {
+          "id": "step:data:shell#86",
+          "members": [],
+          "region": "step:data:region#87"
+        }
+      ],
+      "subds": [],
+      "surfaces": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "step:data:surface#58",
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#58"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "step:data:surface#59",
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#59"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "step:data:surface#60",
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#60"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.5773502691896258,
+                "y": 0.5773502691896258,
+                "z": 0.5773502691896258
+              },
+              "origin": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": -0.7071067811865475,
+                "y": 0.7071067811865475,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "step:data:surface#61",
+          "source_object": {
+            "format": "step",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "#61"
+          }
+        }
+      ],
+      "vertices": [
+        {
+          "id": "step:data:vertex#14",
+          "point": "step:data:point#10"
+        },
+        {
+          "id": "step:data:vertex#15",
+          "point": "step:data:point#11"
+        },
+        {
+          "id": "step:data:vertex#16",
+          "point": "step:data:point#12"
+        },
+        {
+          "id": "step:data:vertex#17",
+          "point": "step:data:point#13"
+        }
+      ]
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [
+            "step:data:body#87"
+          ],
+          "bom_properties": {},
+          "id": "step:product:product#91",
+          "instance_bodies": [],
+          "kind": "part",
+          "label": "tetrahedron",
+          "occurrences": [],
+          "part_number": "tetrahedron",
+          "source_name": "tetrahedron",
+          "storage": {
+            "document": {},
+            "kind": "file"
+          },
+          "units": {
+            "angle": "rad",
+            "length": "mm"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {
+      "step": {
+        "length_units": [
+          {
+            "contexts": [
+              {
+                "context_entity": "#5",
+                "factor_to_mm": 1.0,
+                "status": "declared",
+                "units": [
+                  {
+                    "factor_to_mm": 1.0,
+                    "kind": "si",
+                    "prefix": "MILLI",
+                    "source_entity": "#1",
+                    "unit": "METRE"
+                  }
+                ]
+              }
+            ],
+            "declared": {
+              "factor_to_mm": 1.0,
+              "kind": "si",
+              "prefix": "MILLI",
+              "source_entity": "#1",
+              "unit": "METRE"
+            },
+            "factor_to_mm": 1.0,
+            "id": "step:file:length-unit#document",
+            "status": "declared"
+          }
+        ]
+      }
+    },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "application_protocol_definition.89.application": "#88",
+        "application_protocol_definition.89.application_context.application": "managed model based 3d engineering",
+        "application_protocol_definition.89.application_interpreted_model_schema_name": "ap242_managed_model_based_3d_engineering",
+        "application_protocol_definition.89.application_protocol_year": "2022",
+        "application_protocol_definition.89.status": "international standard",
+        "file_description.description.0": "AP242 edition 3 tetrahedral solid",
+        "file_description.implementation_level": "2;1",
+        "file_name.author.0": "cadmpeg",
+        "file_name.name": "ap242-e3-solid",
+        "file_name.organization.0": "cadmpeg",
+        "file_name.preprocessor_version": "cadmpeg-step",
+        "file_name.time_stamp": "2026-12-27T00:00:00",
+        "file_schema.schema_identifiers.0": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }",
+        "schema": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "file_schema_identifier": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }",
+              "implementation_level": "2;1",
+              "long_form_arcs": " 1 0 10303 442 4 1 4 "
+            },
+            "dialect": "step:ap242-e3"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    }
+  },
+  "report": {
+    "coverage": {
+      "bytes_named_opaque": 0,
+      "bytes_structural": 396,
+      "bytes_typed": 3291,
+      "bytes_unclassified": 0,
+      "data_sections": 1,
+      "entity_instances": 85
+    },
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "file_schema_identifier": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }",
+            "implementation_level": "2;1",
+            "long_form_arcs": " 1 0 10303 442 4 1 4 "
+          },
+          "dialect": "step:ap242-e3"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [],
+    "notes": [
+      "byte accounting: 396 structural, 3291 typed, 0 named opaque, 0 unclassified"
+    ],
+    "transfer": {
+      "geometry_transferred": true,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "c64de1482c732c8b454a4f126903edc21d918ef312658e1ed0b625d38d3e547b",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

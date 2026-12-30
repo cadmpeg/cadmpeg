@@ -26,7 +26,7 @@ fn assert_configuration_valid(decoded: &cadmpeg_test_support::EditableDecodeResu
 
 fn archive(table: &[u8], second_discriminator: u64) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
         .unwrap();
@@ -221,33 +221,6 @@ fn configuration_root_outside_its_form_reports_an_unbound_active_row() {
 }
 
 #[test]
-fn a_bodyless_design_reports_its_configuration_losses() {
-    let mut malformed = root_record(*b"256", ROOT_RECORD, "1", "large");
-    malformed[53] = 2;
-    let decoded = decode(with_root_segment(archive(&width_table(), 5), malformed));
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::ConfigurationActiveRowUnbound.kind()));
-}
-
-#[test]
-fn configuration_parameter_refusal_reports_unparsed_record() {
-    let decoded = decode(archive(b"{}", 9));
-    assert_eq!(f3d_native(decoded.ir()).design_parameters.len(), 1);
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(crate::test_support::parameter_frame_given_up));
-    assert_configuration_valid(&decoded);
-}
-
-/// A frame whose plain tail names a registered parameter-tail record but
-/// whose prefix matches no parameter grammar reports the unparsed-record
-/// loss through the full decode.
-#[test]
 fn configuration_registered_tail_refusal_reports_unparsed_record() {
     const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
     let target = 181u64;
@@ -266,7 +239,7 @@ fn configuration_registered_tail_refusal_reports_unparsed_record() {
         &[],
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
         zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)

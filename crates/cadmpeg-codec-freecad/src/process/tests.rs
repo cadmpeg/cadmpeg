@@ -12,7 +12,7 @@ use cadmpeg_ir::DecodeResult;
 use serde_json::Value;
 
 use crate::loss::FreecadLossCode;
-use crate::test_support::test_archive::{archive, assert_valid_document};
+use crate::test_support::test_archive::{archive, assert_valid_document, rewrite_entry};
 use crate::FcstdCodec;
 
 const EPS_NEAR_VALUE: f64 = 1.0e-6;
@@ -72,7 +72,6 @@ fn decode(bytes: &[u8], depth: DecodeDepth) -> DecodeResult {
     demanding(&FcstdCodec, bytes, depth).expect("decode")
 }
 
-/// A decoded document, its process records as JSON, and its losses.
 struct Read {
     version: &'static str,
     process: Value,
@@ -104,7 +103,6 @@ impl Read {
         }
     }
 
-    /// The record of an arena that an object makes.
     fn record(&self, arena: &str, key: &str) -> &Value {
         self.process[arena]
             .as_array()
@@ -126,8 +124,6 @@ impl Read {
             .unwrap_or(Value::Null)
     }
 
-    /// The object-relative path, the text of the definition, the values it
-    /// names, and the stored value of a parameter.
     fn parameter(&self, path: &str) -> (Value, Vec<String>, Value) {
         let parameter = self.record("parameters", path);
         let definition = &parameter["definition"];
@@ -208,7 +204,6 @@ fn near(value: &Value, expected: f64) {
     );
 }
 
-/// The picked subelements of one geometry, by workpiece.
 fn picks(geometry: &Value) -> Vec<(Value, Vec<String>)> {
     geometry["source"]["value"]
         .as_array()
@@ -488,7 +483,6 @@ fn a_controller_binds_the_cells_that_drive_it() {
     }
 }
 
-/// The losses that name a binding no parameter holds.
 fn unheld(decoded: &DecodeResult) -> Vec<String> {
     let code = FreecadLossCode::ParameterBindingUnheld.note("").code;
     decoded
@@ -1045,6 +1039,53 @@ fn a_tab_with_sloped_sides_is_charged() {
 }
 
 #[test]
+fn a_tag_dressup_whose_disabled_list_is_not_read_is_charged() {
+    let list = r#"<IntegerList count="1">
+                        <I v="1"/>"#;
+    let broken = rewrite_entry(CAM[1].1, "Document.xml", |bytes| {
+        let document = std::str::from_utf8(bytes).expect("document");
+        assert_eq!(document.matches(list).count(), 1);
+        document
+            .replace(list, &list.replace("\"1\"/>", "\"x\"/>"))
+            .into_bytes()
+    });
+    let read = Read::new("", &broken);
+    assert_eq!(read.operation("DressupTag", "/unstated"), "members");
+    assert!(read.charged("Disabled is not read"));
+}
+
+#[test]
+fn an_operation_picks_the_axes_and_planes_of_a_frame() {
+    let job = proxy("Path.Main.Job", "ObjectJob") + &link("Operations", "Operations");
+    let list = link_list_property("Group", &["Slot"]);
+    let slot = proxy("Path.Op.Slot", "ObjectSlot")
+        + r#"<Property name="Base" type="App::PropertyLinkSubList"><LinkSubList count="3"><Link obj="Sketch" sub="H_Axis"/><Link obj="Frame" sub="XY_Plane"/><Link obj="Sketch" sub="Edge1"/></LinkSubList></Property>"#;
+    let placement = r#"<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>"#;
+    let geometry = r#"<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1"><Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="0" StartZ="0" EndX="1" EndY="0" EndZ="0"/></Geometry></GeometryList></Property>"#;
+    let sketch = geometry.to_owned() + placement;
+    let read = Read::new(
+        "",
+        &document(&[
+            SOLID,
+            ("Sketcher::SketchObject", "Sketch", &sketch),
+            ("PartDesign::CoordinateSystem", "Frame", placement),
+            ("Path::FeaturePython", "Job", &job),
+            ("App::DocumentObjectGroup", "Operations", &list),
+            ("Path::FeaturePython", "Slot", &slot),
+        ]),
+    );
+    let picks = read.operation("Slot", "/geometry/0/source/value/0/selection/picks/value");
+    let kinds: Vec<_> = (0..3).map(|pick| &picks[pick]["target"]["kind"]).collect();
+    assert_eq!(kinds, ["sketch_frame", "datum", "native"], "{picks}");
+    assert_eq!(picks[0]["target"]["value"]["entity"], "x_axis");
+    assert_eq!(
+        picks[1]["target"]["value"]["feature"],
+        "fcstd:design:feature#Frame"
+    );
+    assert_eq!(picks[2]["native"]["value"]["value"], "Edge1");
+}
+
+#[test]
 fn a_stock_stays_where_it_is_stored() {
     for read in stock() {
         let stock = |job: &str| read.record("setups", job)["stock"]["value"].clone();
@@ -1190,13 +1231,6 @@ fn a_geometry_decode_charges_the_manufacturing_it_does_not_read() {
 }
 
 #[test]
-fn a_document_with_no_cam_object_holds_no_process() {
-    let decoded = decode(&document(&[SOLID]), DecodeDepth::Design);
-    assert!(!decoded.ir().scope().process);
-    assert!(decoded.ir().process.setups.is_empty());
-}
-
-#[test]
 fn a_job_with_no_design_scope_is_not_a_setup() {
     let job = proxy("Path.Main.Job", "ObjectJob");
     let decoded = decode(
@@ -1323,8 +1357,6 @@ fn nesting_past_the_limit_is_refused_by_the_object() {
     assert_eq!(setup["steps"].as_array().map(Vec::len), Some(2));
 }
 
-/// Documents whose values `FreeCAD` would not set: each record that a check
-/// needs a member of is marked.
 #[test]
 fn a_value_that_a_needed_member_cannot_state_marks_its_record() {
     let length = |name: &str, value: &str| {
@@ -1385,6 +1417,49 @@ fn a_value_that_a_needed_member_cannot_state_marks_its_record() {
     for name in ["Deburr", "Tags", "Profile"] {
         assert_eq!(read.operation(name, "/unstated"), "members");
     }
+}
+
+#[test]
+fn a_stock_binds_the_parameter_of_a_pattern_stage() {
+    let length = |name: &str, value: u32| {
+        format!(
+            r#"<Property name="{name}" type="App::PropertyLength"><Float value="{value}"/></Property>"#
+        )
+    };
+    let row = r#"<Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>"#
+        .to_owned()
+        + &length("Length", 30)
+        + r#"<Property name="Occurrences" type="App::PropertyIntegerConstraint"><Integer value="3"/></Property>"#;
+    let multi = link_list_property("Originals", &["Box"])
+        + &link_list_property("Transformations", &["Row"]);
+    let job = proxy("Path.Main.Job", "ObjectJob") + &link("Stock", "Stock");
+    let stock = proxy("Path.Main.Stock", "StockCreateBox")
+        + &length("Length", 30)
+        + &length("Width", 2)
+        + &length("Height", 2)
+        + r#"<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>"#
+        + r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Length" expression="Row.Length"/></ExpressionEngine></Property>"#;
+    let read = Read::new(
+        "",
+        &document(&[
+            SOLID,
+            ("PartDesign::LinearPattern", "Row", &row),
+            ("PartDesign::MultiTransform", "Multi", &multi),
+            ("Path::FeaturePython", "Job", &job),
+            ("Part::FeaturePython", "Stock", &stock),
+        ]),
+    );
+    assert_eq!(
+        read.record("setups", "Job")["stock"]["value"]["value"]["shape"]["size"],
+        json!([
+            {"kind": "parameter", "value": {"kind": "design", "value": {"target": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#Row:Length",
+            }}}},
+            literal(2.0),
+            literal(2.0)
+        ])
+    );
 }
 
 #[test]

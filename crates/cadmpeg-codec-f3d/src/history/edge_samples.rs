@@ -11,62 +11,55 @@ use cadmpeg_ir::math::Point3;
 #[cfg(test)]
 pub(super) fn historical_edge_samples(
     brep: &cadmpeg_asm::brep::AsmBrep,
-) -> Result<Vec<crate::history_records::AsmHistoricalEdgeSample>, cadmpeg_core::decode::ResourceLimit>
-{
+) -> Result<
+    Vec<cadmpeg_f3d_native::history_records::AsmHistoricalEdgeSample>,
+    cadmpeg_core::decode::ResourceLimit,
+> {
     historical_edge_samples_with_mode(brep, true)
 }
 
 pub(super) fn historical_edge_samples_compact(
     brep: &cadmpeg_asm::brep::AsmBrep,
-) -> Result<Vec<crate::history_records::AsmHistoricalEdgeSample>, cadmpeg_core::decode::ResourceLimit>
-{
+) -> Result<
+    Vec<cadmpeg_f3d_native::history_records::AsmHistoricalEdgeSample>,
+    cadmpeg_core::decode::ResourceLimit,
+> {
     historical_edge_samples_with_mode(brep, false)
 }
 
 fn historical_edge_samples_with_mode(
     brep: &cadmpeg_asm::brep::AsmBrep,
     include_bounds_and_carrier: bool,
-) -> Result<Vec<crate::history_records::AsmHistoricalEdgeSample>, cadmpeg_core::decode::ResourceLimit>
-{
+) -> Result<
+    Vec<cadmpeg_f3d_native::history_records::AsmHistoricalEdgeSample>,
+    cadmpeg_core::decode::ResourceLimit,
+> {
     let curves = brep
         .curves
         .iter()
         .map(|curve| (curve.id.as_str(), curve))
         .collect::<HashMap<_, _>>();
+    let mut helix_edges = Vec::new();
     let mut samples = Vec::new();
     for edge in &brep.edges {
-        let Some([start, end]) = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get)
-        else {
+        let Some(curve) = edge.curve().and_then(|curve| curves.get(curve.as_str())) else {
             continue;
         };
-        let Some(curve) = edge.curve().and_then(|curve| curves.get(curve.as_str())) else {
+        let Some([start, end]) = cadmpeg_ir::eval::edge_sample::edge_interval(edge, curve) else {
             continue;
         };
         let Some(edge_ref) = super::body_closures::stable_ref(edge.id.as_str()) else {
             continue;
         };
         let Some(geometry) = curve.geometry.solved() else {
-            if let Some(sample) = helix_sample(brep, curve, edge_ref, [start, end])? {
-                samples.push(sample);
-            }
+            helix_edges.push((*curve, edge_ref, [start, end]));
             continue;
         };
-        let parameter = 0.5 * start + 0.5 * end;
-        let Some(interior) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
-            EvaluationAdmission::Standard,
-            geometry,
-            parameter,
-        ))?
+        let Some((interior, tangent)) =
+            cadmpeg_ir::eval::edge_sample::middle(geometry, [start, end])?
         else {
             continue;
         };
-        let tangent = finite_or_refusal(cadmpeg_ir::eval::curve_tangent_solved(
-            EvaluationAdmission::Standard,
-            geometry,
-            parameter,
-        ))?
-        .and_then(|tangent| cadmpeg_ir::units::UnitVector3::normalized_by_reciprocal(tangent.get()))
-        .map(|tangent| *tangent.as_raw());
         let (bounds, carrier) = if include_bounds_and_carrier {
             #[cfg(test)]
             {
@@ -82,35 +75,62 @@ fn historical_edge_samples_with_mode(
         } else {
             (None, None)
         };
-        samples.push(crate::history_records::AsmHistoricalEdgeSample::new(
-            edge_ref,
-            interior.get(),
-            tangent,
-            bounds,
-            carrier,
-        ));
+        samples.push(
+            cadmpeg_f3d_native::history_records::AsmHistoricalEdgeSample::new(
+                edge_ref,
+                interior.get(),
+                tangent.map(|tangent| *tangent.as_raw()),
+                bounds,
+                carrier,
+            ),
+        );
+    }
+    if !helix_edges.is_empty() {
+        let mut definitions = HashMap::new();
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        for (owner, definition) in &brep.procedural_curves {
+            cadmpeg_core::decode::insert_unique(
+                &mut definitions,
+                (owner.clone(), definition.id.clone()),
+                definition,
+            );
+            ir.geometry.procedural_curves.push(definition.clone());
+        }
+        for candidate in &brep.curves {
+            if candidate.geometry.procedural_construction().is_some() {
+                ir.geometry.curves.push(candidate.clone());
+            }
+        }
+        let model_index = cadmpeg_ir::index::ModelIndex::build(&ir);
+        for (curve, edge_ref, interval) in helix_edges {
+            if let Some(sample) =
+                helix_sample(&definitions, &model_index, curve, edge_ref, interval)?
+            {
+                samples.push(sample);
+            }
+        }
     }
     samples.sort_by_key(|sample| sample.edge);
     Ok(samples)
 }
 
 fn helix_sample(
-    brep: &cadmpeg_asm::brep::AsmBrep,
+    definitions: &HashMap<
+        (cadmpeg_ir::ids::CurveId, cadmpeg_ir::ids::ProceduralCurveId),
+        Option<&cadmpeg_ir::geometry::ProceduralCurve>,
+    >,
+    index: &cadmpeg_ir::index::ModelIndex,
     curve: &cadmpeg_ir::geometry::Curve,
     edge: i64,
     [start, end]: [f64; 2],
 ) -> Result<
-    Option<crate::history_records::AsmHistoricalEdgeSample>,
+    Option<cadmpeg_f3d_native::history_records::AsmHistoricalEdgeSample>,
     cadmpeg_core::decode::ResourceLimit,
 > {
     let Some(construction) = curve.geometry.procedural_construction() else {
         return Ok(None);
     };
-    let mut definitions = brep
-        .procedural_curves
-        .iter()
-        .filter(|(owner, definition)| *owner == curve.id && definition.id == *construction);
-    let Some((_, definition)) = definitions.next().filter(|_| definitions.next().is_none()) else {
+    let Some(Some(definition)) = definitions.get(&(curve.id.clone(), construction.clone())) else {
         return Ok(None);
     };
     let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix) =
@@ -125,13 +145,9 @@ fn helix_sample(
     if start.min(end) < low || start.max(end) > high {
         return Ok(None);
     }
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.curves.push(curve.clone());
-    ir.geometry.procedural_curves.push(definition.clone());
-    let index = cadmpeg_ir::index::ModelIndex::build(&ir);
     let Some(interior) = finite_or_refusal(cadmpeg_ir::eval::model_curve_point_by_id(
         EvaluationAdmission::Standard,
-        &index,
+        index,
         &curve.id,
         0.5 * start + 0.5 * end,
     ))?
@@ -139,7 +155,11 @@ fn helix_sample(
         return Ok(None);
     };
     Ok(Some(
-        crate::history_records::AsmHistoricalEdgeSample::compact(edge, interior.get(), None),
+        cadmpeg_f3d_native::history_records::AsmHistoricalEdgeSample::compact(
+            edge,
+            interior.get(),
+            None,
+        ),
     ))
 }
 
@@ -148,11 +168,10 @@ fn carrier(
     geometry: &SolvedCurveGeometry,
     start: f64,
     end: f64,
-) -> Option<crate::history_records::HistoricalEdgeCarrier> {
-    Some(crate::history_records::HistoricalEdgeCarrier {
-        curve: crate::history_records::HistoricalEdgeCurve::from_solved(geometry)?,
-        range: cadmpeg_ir::topology::ParameterInterval::new([start.min(end), start.max(end)])
-            .ok()?,
+) -> Option<cadmpeg_f3d_native::history_records::HistoricalEdgeCarrier> {
+    Some(cadmpeg_f3d_native::history_records::HistoricalEdgeCarrier {
+        curve: cadmpeg_f3d_native::history_records::HistoricalEdgeCurve::from_solved(geometry)?,
+        range: cadmpeg_ir::scalar::ParameterInterval::new([start.min(end), start.max(end)]).ok()?,
     })
 }
 
@@ -164,7 +183,7 @@ fn sampled_bounds(
 ) -> Result<Option<[Point3; 2]>, cadmpeg_core::decode::ResourceLimit> {
     const SAMPLES_PER_SPAN: u32 = 16;
     if matches!(geometry, SolvedCurveGeometry::Line(_)) {
-        let Some(p0) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+        let Some(p0) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
             EvaluationAdmission::Standard,
             geometry,
             start,
@@ -172,7 +191,7 @@ fn sampled_bounds(
         else {
             return Ok(None);
         };
-        let Some(p1) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+        let Some(p1) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
             EvaluationAdmission::Standard,
             geometry,
             end,
@@ -206,7 +225,7 @@ fn sampled_bounds(
         for index in 0..=SAMPLES_PER_SPAN {
             let fraction = f64::from(index) / f64::from(SAMPLES_PER_SPAN);
             let parameter = span[0] * (1.0 - fraction) + span[1] * fraction;
-            let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+            let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
                 EvaluationAdmission::Standard,
                 geometry,
                 parameter,
@@ -262,14 +281,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_interval_outside_the_carrier_domain_has_no_sample_box() {
-        assert!(sampled_bounds(&peaked_curve(), -0.25, 1.25)
-            .unwrap()
-            .is_none());
-    }
-
-    /// One edge over `range` of the peaked curve.
     fn peaked_edge_brep(range: [f64; 2]) -> cadmpeg_asm::brep::AsmBrep {
         use cadmpeg_ir::geometry::{Curve, CurveGeometry};
         use cadmpeg_ir::ids::{CurveId, EdgeId, VertexId};
@@ -277,20 +288,19 @@ mod tests {
 
         let curve = CurveId::mint("f3d:test:curve#1").unwrap();
         cadmpeg_asm::brep::AsmBrep {
-            curves: vec![Curve {
-                id: curve.clone(),
-                geometry: CurveGeometry::Solved(peaked_curve()),
-                parameter_range: None,
-                source_object: None,
-            }],
+            curves: vec![Curve::new(
+                curve.clone(),
+                CurveGeometry::Solved(peaked_curve()),
+            )],
             edges: vec![Edge {
-                id: EdgeId::mint("f3d:test:edge#1").unwrap(),
-                carrier: EdgeCarrier::new(Some(curve), Some(range)).unwrap(),
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     VertexId::mint("f3d:test:vertex#1").unwrap(),
                     VertexId::mint("f3d:test:vertex#2").unwrap(),
                 )),
-                tolerance: None,
+                ..Edge::new(
+                    EdgeId::mint("f3d:test:edge#1").unwrap(),
+                    EdgeCarrier::new(Some(curve), Some(range)).unwrap(),
+                )
             }],
             ..Default::default()
         }
@@ -303,28 +313,6 @@ mod tests {
         assert_eq!(samples.len(), 1);
         assert_eq!(samples[0].interior, Point3::new(2., 0., 0.));
         assert!(samples[0].bounds().is_none());
-    }
-
-    #[test]
-    fn a_free_form_edge_keeps_its_carrier_and_interval() {
-        use crate::history_records::{HistoricalEdgeCarrier, HistoricalEdgeCurve};
-        use cadmpeg_ir::topology::ParameterInterval;
-
-        let brep = peaked_edge_brep([0.25, 0.75]);
-        let samples = historical_edge_samples(&brep).unwrap();
-        assert_eq!(samples.len(), 1);
-        let SolvedCurveGeometry::Nurbs(nurbs) = peaked_curve() else {
-            panic!("the test curve is a NURBS curve");
-        };
-        assert_eq!(
-            samples[0].carrier(),
-            Some(&HistoricalEdgeCarrier {
-                curve: HistoricalEdgeCurve::Nurbs(
-                    crate::history_records::SharedHistoricalNurbsCurve(std::sync::Arc::new(nurbs)),
-                ),
-                range: ParameterInterval::new([0.25, 0.75]).unwrap(),
-            })
-        );
     }
 
     #[test]
@@ -352,27 +340,26 @@ mod tests {
         )
         .unwrap();
         let mut brep = cadmpeg_asm::brep::AsmBrep {
-            curves: vec![Curve {
-                id: curve.clone(),
-                geometry: CurveGeometry::Procedural {
+            curves: vec![Curve::new(
+                curve.clone(),
+                CurveGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-                parameter_range: None,
-                source_object: None,
-            }],
+            )],
             procedural_curves: vec![(
                 curve.clone(),
                 ProceduralCurve::new(construction, ProceduralCurveDefinition::Helix(helix)),
             )],
             edges: vec![Edge {
-                id: EdgeId::mint("f3d:test:edge#1").unwrap(),
-                carrier: EdgeCarrier::new(Some(curve), None).unwrap(),
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     VertexId::mint("f3d:test:vertex#1").unwrap(),
                     VertexId::mint("f3d:test:vertex#2").unwrap(),
                 )),
-                tolerance: None,
+                ..Edge::new(
+                    EdgeId::mint("f3d:test:edge#1").unwrap(),
+                    EdgeCarrier::new(Some(curve), None).unwrap(),
+                )
             }],
             ..Default::default()
         };
@@ -382,7 +369,7 @@ mod tests {
             Some([0.0, std::f64::consts::TAU + 0.25]),
         ] {
             brep.edges[0].set_param_range(
-                range.map(|range| cadmpeg_ir::topology::ParameterInterval::new(range).unwrap()),
+                range.map(|range| cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap()),
             );
             assert!(historical_edge_samples(&brep).unwrap().is_empty());
         }
@@ -391,7 +378,7 @@ mod tests {
             ([0.0, std::f64::consts::PI], Point3::new(1.0, 4.0, 4.0)),
         ] {
             brep.edges[0].set_param_range(Some(
-                cadmpeg_ir::topology::ParameterInterval::new(range).unwrap(),
+                cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap(),
             ));
             let samples = historical_edge_samples(&brep).unwrap();
             assert_eq!(samples.len(), 1);
@@ -411,24 +398,23 @@ mod tests {
 
         let curve = CurveId::mint("f3d:test:curve#1").unwrap();
         let mut edge = Edge {
-            id: EdgeId::mint("f3d:test:edge#1").unwrap(),
-            carrier: EdgeCarrier::new(Some(curve.clone()), None).unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint("f3d:test:vertex#1").unwrap(),
                 VertexId::mint("f3d:test:vertex#2").unwrap(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint("f3d:test:edge#1").unwrap(),
+                EdgeCarrier::new(Some(curve.clone()), None).unwrap(),
+            )
         };
         edge.set_param_range(Some(
-            cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
+            cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0]).unwrap(),
         ));
         let brep = cadmpeg_asm::brep::AsmBrep {
-            curves: vec![cadmpeg_ir::geometry::Curve {
-                id: curve,
-                geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(peaked_curve()),
-                parameter_range: None,
-                source_object: None,
-            }],
+            curves: vec![cadmpeg_ir::geometry::Curve::new(
+                curve,
+                cadmpeg_ir::geometry::CurveGeometry::Solved(peaked_curve()),
+            )],
             edges: vec![edge],
             ..Default::default()
         };

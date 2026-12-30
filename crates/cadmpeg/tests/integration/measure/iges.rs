@@ -86,7 +86,6 @@ fn iges_parameter_domain_surface() {
     assert_shell_open(&path);
 }
 
-/// The body of `path` is open and has no volume.
 fn assert_shell_open(path: &Path) {
     let report = measure_json(&[path.to_str().unwrap()]);
     let volume = &only_body(&report)["volume"];
@@ -95,7 +94,6 @@ fn assert_shell_open(path: &Path) {
     assert_eq!(volume["category"], "undefined");
 }
 
-/// The tetrahedron with vertices at the origin and the three unit points.
 #[test]
 fn iges_tetrahedron_volume() {
     let path = iges("explicit_tetrahedron_solid.igs");
@@ -108,8 +106,6 @@ fn iges_tetrahedron_volume() {
     assert_eq!(body["orientation"]["consistent"], true);
 }
 
-/// The right tetrahedron with legs 4 less the void right tetrahedron with
-/// legs 0.5: `32/3 − 1/48 = 511/48`.
 #[test]
 fn iges_void_solid_volume() {
     let path = iges("explicit_void_solid.igs");
@@ -172,7 +168,6 @@ fn iges_no_geometry_transferred() {
     }));
 }
 
-/// The unit sphere bounded by one pole vertex loop.
 #[test]
 fn iges_vertex_loop_sphere() {
     super::assert_whole_sphere(&iges("explicit_vertex_loop.igs"), 1.0);

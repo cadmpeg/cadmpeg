@@ -6,7 +6,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 
 use super::{assert_valid, decode};
 
-/// Decodes the float-packed native fixture `name`.
 #[track_caller]
 fn decode_native_fixture(name: &str) -> EditableDecodeResult {
     let path = format!(
@@ -16,9 +15,6 @@ fn decode_native_fixture(name: &str) -> EditableDecodeResult {
     decode(std::fs::read(path).expect("read the native fixture"))
 }
 
-/// Decodes the positive and negative fixtures of `carrier`. Each holds one
-/// valid face with its sense in `senses` that passes `check`, on equal
-/// surfaces.
 #[track_caller]
 fn assert_sense_pair(
     carrier: &str,

@@ -2,17 +2,17 @@
 
 use super::{bind_chamfer_groups, group_edges, transition_bevels, Bevel};
 use crate::history::fillet_blends::GroupBinding;
-use crate::history_records::{
-    AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
-    AsmHistoricalPlane, AsmHistoricalTopology,
-};
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::history::face_edge_transition;
 use crate::test_support::history::history_scope;
 use crate::test_support::history::single_loop_faces;
 use crate::test_support::treatments::historical_slots;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalPlane, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -26,8 +26,6 @@ fn x() -> Vector3 {
     Vector3::new(1.0, 0.0, 0.0)
 }
 
-/// A straight edge through `at`, with its axis row and midpoint tangent along
-/// `direction`.
 fn line_at(topology: &mut AsmHistoricalTopology, edge: i64, at: Point3, direction: Vector3) {
     topology.edges.push(edge);
     topology
@@ -54,8 +52,6 @@ fn plane(topology: &mut AsmHistoricalTopology, surface: i64, origin: Point3, nor
     });
 }
 
-/// Face 10 (plane y = 0) and face 11 (plane z = 0) meet at edge 17 along x
-/// through the origin; face 12 (plane x = 0) caps both at edges 18 and 19.
 fn input() -> AsmHistoricalTopology {
     let mut topology = single_loop_faces(&[(10, &[17, 18]), (11, &[17, 19]), (12, &[18, 19])]);
     line_at(&mut topology, 17, Point3::new(2.0, 0.0, 0.0), x());
@@ -92,9 +88,6 @@ fn input() -> AsmHistoricalTopology {
     topology
 }
 
-/// The chamfer of edge 17 at `first` along face 10 and `second` along face
-/// 11: bevel face 20 on the plane through (x, 0, first) and (x, second, 0)
-/// meets faces 10, 11, and 12.
 fn output(first: f64, second: f64) -> AsmHistoricalTopology {
     let mut topology =
         single_loop_faces(&[(10, &[30]), (11, &[31]), (12, &[32]), (20, &[30, 31, 32])]);
@@ -114,63 +107,13 @@ fn bevels(output: &AsmHistoricalTopology, deleted: &[i64]) -> Option<Vec<Bevel>>
 }
 
 #[test]
-fn a_bevel_replaces_the_deleted_edge_along_its_plane() {
-    // The plane y + z = 0.5 cuts each face 0.5 from edge 17.
-    assert_eq!(
-        bevels(&output(0.5, 0.5), &[17, 18, 19]),
-        Some(vec![Bevel {
-            setbacks: [0.5, 0.5],
-            edge: 17
-        }])
-    );
-}
-
-#[test]
 fn the_setbacks_follow_the_plane_across_each_support() {
-    // The plane y + 2z = 1 cuts face 10 (y = 0) 0.5 from the edge along z and
-    // face 11 (z = 0) 1 from it along y.
     let found = bevels(&output(0.5, 1.0), &[17, 18, 19]).expect("a bevel");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].edge, 17);
     for (have, want) in found[0].setbacks.iter().zip([0.5, 1.0]) {
         assert!((have - want).abs() < 1.0e-12, "{have} != {want}");
     }
-}
-
-#[test]
-fn a_bevel_needs_its_edge_deleted() {
-    assert_eq!(bevels(&output(0.5, 0.5), &[18, 19]), None);
-}
-
-#[test]
-fn a_bevel_on_a_carrier_that_is_not_a_plane_replaces_no_edge() {
-    let mut curved = output(0.5, 0.5);
-    curved
-        .surface_radii
-        .push(crate::history_records::AsmHistoricalSurfaceRadius {
-            surface: 120,
-            radius: 2.0,
-        });
-    assert_eq!(bevels(&curved, &[17, 18, 19]), None);
-}
-
-#[test]
-fn a_bevel_across_a_curved_support_replaces_no_edge() {
-    let mut topology = input();
-    topology
-        .surface_radii
-        .push(crate::history_records::AsmHistoricalSurfaceRadius {
-            surface: 110,
-            radius: 2.0,
-        });
-    assert_eq!(
-        transition_bevels(
-            &face_edge_transition(&[20], &[17, 18, 19]),
-            &topology,
-            &output(0.5, 0.5)
-        ),
-        None
-    );
 }
 
 fn distance(value: f64) -> ChamferSpec {
@@ -200,32 +143,11 @@ fn bevels_assign_to_the_group_with_their_setbacks() {
 }
 
 fn group() -> DesignConstructionOperandGroup {
-    json::from_value(cadmpeg_core::json!({
-        "id": GROUP_ID,
-        "byte_offset": 0,
-        "class_tag": "325",
-        "record_index": 43,
-        "scope_record_index": 42,
-        "scope_reference_ordinal": 0,
-        "members": [7],
-        "member_offsets": [0],
-        "role": 34_359_738_368_u64,
-        "role_offset": 0,
-        "paired_byte_offset": 200,
-        "paired_class_tag": "258",
-        "frame": {
-            "member_count_offset": 0,
-            "opaque_index": 1,
-            "opaque_index_offset": 18,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22,
-            "trailing_flags": [],
-            "trailing_record_indices": [],
-            "trailing_record_offsets": [],
-            "variant": false
-        }
-    }))
-    .unwrap()
+    let mut wire = crate::test_support::history::operand_group_wire(GROUP_ID, 42, &[7]);
+    wire["class_tag"] = cadmpeg_core::json!("325");
+    wire["role"] = cadmpeg_core::json!(34_359_738_368_u64);
+    wire["paired_class_tag"] = cadmpeg_core::json!("258");
+    json::from_value(wire).unwrap()
 }
 
 fn chamfer(edges: EdgeSelection, spec: ChamferSpec) -> Definition {

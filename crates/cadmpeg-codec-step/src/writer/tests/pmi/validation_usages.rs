@@ -14,7 +14,6 @@ use crate::test_support::exchange::written_step;
 use crate::test_support::two_cubes::named_two_cubes;
 use crate::StepSchema;
 
-/// `ir` with one validation volume of all its bodies.
 fn measured(mut ir: CadIr) -> CadIr {
     let bodies = ir
         .geometry
@@ -69,8 +68,6 @@ fn a_measure_of_two_bodies_identifies_both_items_in_one_usage() {
     assert_eq!(bodies.len(), 2, "{measure:?}");
 }
 
-/// A measure of a solid and a sheet body, whose items two representations
-/// hold, identifies each item in its own representation.
 #[test]
 fn a_measure_of_items_in_two_representations_has_a_usage_in_each() {
     let ir = measured(named_two_cubes(true));

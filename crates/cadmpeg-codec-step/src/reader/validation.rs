@@ -13,8 +13,8 @@ use cadmpeg_ir::declared_measures::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{DeclaredMeasureId, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids::{self, kind};
@@ -28,7 +28,6 @@ use super::topology::TopologyData;
 use super::StageOutcome;
 use super::{RecordExt, ValueExt};
 
-/// The quantity that one validation item states, before unit scaling.
 #[derive(Clone, Copy)]
 enum Stated {
     Volume(f64),
@@ -39,24 +38,42 @@ enum Stated {
     SheetCentroid([f64; 3]),
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ValidationSources<'a> {
+    pub(super) input: &'a [u8],
+    pub(super) exchange: &'a Exchange,
+    pub(super) geometry: &'a GeometryData,
+    pub(super) topology: &'a TopologyData,
+    pub(super) definitions_by_shape: &'a BTreeMap<u64, ProductDefinitionId>,
+}
+
 pub(super) fn decode(
-    exchange: &Exchange,
-    geometry: &GeometryData,
-    topology: &TopologyData,
-    definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
+    sources: ValidationSources<'_>,
+    aspects: &mut super::pmi::Aspects<'_>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
+    compared_counts: &Claims,
 ) -> Result<StageOutcome<()>, CodecError> {
+    let ValidationSources {
+        input,
+        exchange,
+        geometry,
+        topology,
+        definitions_by_shape,
+    } = sources;
     if !exchange.has_entity("PROPERTY_DEFINITION") {
+        let mut losses = Vec::new();
+        quality_reports::check_exchange(exchange, &mut losses);
         return Ok(StageOutcome {
             value: (),
             claims: Claims::default(),
             notes: Vec::new(),
-            losses: Vec::new(),
+            losses,
         });
     }
     if !exchange.has_entity("PROPERTY_DEFINITION_REPRESENTATION") {
-        let (claims, losses) = materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+        let (claims, losses) =
+            materials::decode(exchange, geometry, definitions_by_shape, ir, ctx)?;
         return Ok(StageOutcome {
             value: (),
             claims: claims.into(),
@@ -112,14 +129,20 @@ pub(super) fn decode(
             properties.insert(id, (description, definition));
         }
     }
-    let aspect_items = aspect_items(exchange, &property_definitions, &representations);
-    let mut resolved_targets = BTreeMap::new();
+    let (sdr_items, sdr_claims) =
+        sdr_aspect_items(exchange, &property_definitions, &representations);
+    let target_sources = TargetSources {
+        exchange,
+        topology,
+        definitions_by_shape,
+        sdr_items: &sdr_items,
+    };
+    let mut resolved_targets: BTreeMap<u64, DeclaredTarget> = BTreeMap::new();
+    let mut aspect_claims_by_definition: BTreeMap<u64, HashSet<u64>> = BTreeMap::new();
     let mut measures = BTreeMap::new();
     let mut typed = HashSet::new();
     let mut validation_points = BTreeSet::new();
     let mut validation_representations = BTreeSet::new();
-    // An item reads the same in every property that lists it, so an item
-    // given up once is not read again.
     let mut given_up_items = BTreeSet::new();
     let mut unsupported_points = BTreeMap::new();
 
@@ -141,22 +164,24 @@ pub(super) fn decode(
             continue;
         };
         validation_representations.insert(representation_id);
-        let target = definition.map_or(DeclaredTarget::Unresolved, |definition| {
-            resolved_targets
-                .entry(definition)
-                .or_insert_with(|| {
-                    resolve_target(
-                        definition,
-                        exchange,
-                        topology,
-                        definitions_by_shape,
-                        &aspect_items,
-                    )
-                })
-                .clone()
-        });
+        let target = match *definition {
+            None => DeclaredTarget::Unresolved,
+            Some(definition) => {
+                if let Some(target) = resolved_targets.get(&definition) {
+                    target.clone()
+                } else {
+                    let (target, aspect_claims) =
+                        resolve_target(definition, target_sources, aspects, &mut losses, ctx)?;
+                    resolved_targets.insert(definition, target.clone());
+                    if !matches!(target, DeclaredTarget::Unresolved) && !aspect_claims.is_empty() {
+                        aspect_claims_by_definition.insert(definition, aspect_claims);
+                    }
+                    target
+                }
+            }
+        };
         for &item_id in item_ids {
-            if given_up_items.contains(&item_id) {
+            if given_up_items.contains(&item_id) || compared_counts.contains(item_id) {
                 continue;
             }
             let Some(item) = exchange.records().get(item_id) else {
@@ -170,8 +195,6 @@ pub(super) fn decode(
                 let why = StepLossCode::ValidationItemUnsupported.note(format!(
                     "geometric validation property #{property_id} has unsupported item #{item_id}"
                 ));
-                // A point stays in the document where another record
-                // references it; it is given up when it is removed below.
                 if item.partial("CARTESIAN_POINT").is_some() {
                     unsupported_points.insert(item_id, why);
                 } else {
@@ -180,15 +203,27 @@ pub(super) fn decode(
                 given_up_items.insert(item_id);
                 continue;
             };
-            let Some(quantity) = scaled(stated, item_id, item, exchange, scale, ctx)? else {
+            let Some((quantity, precision)) =
+                scaled(input, stated, item_id, item, exchange, scale, ctx)?
+            else {
                 given_up_items.insert(item_id);
                 continue;
             };
             for id in [property_id, relation_id, representation_id, item_id] {
                 typed.insert(id);
             }
+            if let Some(definition_id) = definition {
+                if !matches!(target, DeclaredTarget::Unresolved) {
+                    if let Some(claims) = sdr_claims.get(definition_id) {
+                        typed.extend(claims.iter().copied());
+                    }
+                    if let Some(claims) = aspect_claims_by_definition.get(definition_id) {
+                        typed.extend(claims.iter().copied());
+                    }
+                }
+            }
             if let Some(unit) = measure_unit(item) {
-                collect_unit_records(unit, exchange, &mut typed);
+                super::measures::claim_unit(exchange, unit, &mut typed, ctx)?;
             }
             let id = DeclaredMeasureId::from(ids::data(
                 kind!("declared_measure"),
@@ -196,6 +231,9 @@ pub(super) fn decode(
             ));
             let mut measure = DeclaredMeasure::new(id.clone(), target.clone(), quantity)
                 .with_basis(MeasureBasis::Validation);
+            if let Some(precision) = precision.and_then(NonNegativeReal::new) {
+                measure = measure.with_precision(precision);
+            }
             if let Some(description) = description {
                 measure = measure.with_label(description.clone());
             }
@@ -217,11 +255,11 @@ pub(super) fn decode(
                 .iter()
                 .flat_map(|partial| &partial.parameters)
             {
-                super::for_each_reference(
+                super::reference::each_entity(
                     value,
                     ctx,
                     "step_validation_reference_walk",
-                    &mut |id| {
+                    |id| {
                         if validation_points.contains(&id) {
                             referenced_validation_points.insert(id);
                         }
@@ -232,13 +270,7 @@ pub(super) fn decode(
     }
     let mut removed_points = BTreeSet::new();
     ir.geometry.points.retain(|point| {
-        let Some(id) = point
-            .id
-            .as_str()
-            .rsplit('#')
-            .next()
-            .and_then(|id| id.parse::<u64>().ok())
-        else {
+        let Some(id) = super::step_instance_id(point.id.as_str()) else {
             return true;
         };
         let retained =
@@ -256,9 +288,10 @@ pub(super) fn decode(
         !matches!(&attribute.target.entity, AttributeTarget::Point(point) if removed_points.contains(point.as_str()))
     });
     let (material_claims, mut material_losses) =
-        materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+        materials::decode(exchange, geometry, definitions_by_shape, ir, ctx)?;
     typed.extend(material_claims);
     losses.append(&mut material_losses);
+    quality_reports::check_exchange(exchange, &mut losses);
     Ok(StageOutcome {
         value: (),
         claims: typed.into(),
@@ -267,30 +300,24 @@ pub(super) fn decode(
     })
 }
 
-/// The representation items that identify the geometry of each shape
-/// aspect: the items of a `SHAPE_DEFINITION_REPRESENTATION` whose
-/// definition is a property of the aspect, and the identified items of a
-/// `GEOMETRIC_ITEM_SPECIFIC_USAGE` or `ITEM_IDENTIFIED_REPRESENTATION_USAGE`
-/// whose definition is the aspect.
-fn aspect_items(
+fn sdr_aspect_items(
     exchange: &Exchange,
     property_definitions: &BTreeMap<u64, u64>,
     representations: &BTreeMap<u64, BTreeSet<u64>>,
-) -> BTreeMap<u64, BTreeSet<u64>> {
+) -> (BTreeMap<u64, BTreeSet<u64>>, BTreeMap<u64, BTreeSet<u64>>) {
     let mut items = BTreeMap::<u64, BTreeSet<u64>>::new();
-    for (_, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
+    let mut claims = BTreeMap::<u64, BTreeSet<u64>>::new();
+    for (sdr_id, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
         let Some(relation) = record
             .partial("PROPERTY_DEFINITION_REPRESENTATION")
             .or_else(|| record.partial("SHAPE_DEFINITION_REPRESENTATION"))
         else {
             continue;
         };
-        let Some(aspect) = relation
-            .parameters
-            .first()
-            .and_then(ValueExt::reference)
-            .and_then(|property| property_definitions.get(&property))
-        else {
+        let Some(property_id) = relation.parameters.first().and_then(ValueExt::reference) else {
+            continue;
+        };
+        let Some(&aspect) = property_definitions.get(&property_id) else {
             continue;
         };
         let Some(representation) = relation
@@ -302,91 +329,105 @@ fn aspect_items(
             continue;
         };
         items
-            .entry(*aspect)
+            .entry(aspect)
             .or_default()
             .extend(representation.iter().copied());
+        claims
+            .entry(aspect)
+            .or_default()
+            .extend([aspect, property_id, sdr_id]);
     }
-    for record in exchange.records().values() {
-        let Some(usage) = record
-            .partial("ITEM_IDENTIFIED_REPRESENTATION_USAGE")
-            .or_else(|| record.partial("GEOMETRIC_ITEM_SPECIFIC_USAGE"))
-        else {
-            continue;
-        };
-        let Some(aspect) = usage.parameters.get(2).and_then(ValueExt::reference) else {
-            continue;
-        };
-        let Some(identified) = usage.parameters.get(4).and_then(identified_items) else {
-            continue;
-        };
-        items.entry(aspect).or_default().extend(identified);
-    }
-    items
+    (items, claims)
 }
 
-/// The items that an item usage identifies: one item, a list of items, or a
-/// typed aggregate of them such as `SET_REPRESENTATION_ITEM((#1,#2))`.
-fn identified_items(value: &Value) -> Option<Vec<u64>> {
-    let items = |value: &Value| match value {
-        Value::Reference(item) => Some(vec![*item]),
-        Value::List(values) => Some(values.iter().filter_map(ValueExt::reference).collect()),
-        _ => None,
-    };
-    match value {
-        Value::Typed(_, inner) => items(inner),
-        value => items(value),
-    }
+fn is_placement_record(exchange: &Exchange, id: u64) -> bool {
+    exchange.records().get(id).is_some_and(|record| {
+        record.partial("AXIS2_PLACEMENT_3D").is_some()
+            || record.partial("AXIS2_PLACEMENT_2D").is_some()
+    })
 }
 
-/// The bodies that the property definition `definition` names.
+#[derive(Clone, Copy)]
+struct TargetSources<'a> {
+    exchange: &'a Exchange,
+    topology: &'a TopologyData,
+    definitions_by_shape: &'a BTreeMap<u64, ProductDefinitionId>,
+    sdr_items: &'a BTreeMap<u64, BTreeSet<u64>>,
+}
+
 fn resolve_target(
     definition: u64,
-    exchange: &Exchange,
-    topology: &TopologyData,
-    definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
-    aspect_items: &BTreeMap<u64, BTreeSet<u64>>,
-) -> DeclaredTarget {
+    sources: TargetSources<'_>,
+    aspects: &mut super::pmi::Aspects<'_>,
+    losses: &mut Vec<LossNote>,
+    ctx: &DecodeContext<'_>,
+) -> Result<(DeclaredTarget, HashSet<u64>), CodecError> {
+    let TargetSources {
+        exchange,
+        topology,
+        definitions_by_shape,
+        sdr_items,
+    } = sources;
     let Some(record) = exchange.records().get(definition) else {
-        return DeclaredTarget::Unresolved;
+        return Ok((DeclaredTarget::Unresolved, HashSet::new()));
     };
     if record.partial("PRODUCT_DEFINITION_SHAPE").is_some() {
-        return definitions_by_shape.get(&definition).map_or(
+        let target = definitions_by_shape.get(&definition).map_or(
             DeclaredTarget::Unresolved,
             |definition| DeclaredTarget::Definition {
                 definition: definition.clone(),
             },
         );
+        return Ok((target, HashSet::new()));
     }
-    if record.partial("SHAPE_ASPECT").is_none() {
-        return DeclaredTarget::Unresolved;
+    if !aspects.is_aspect(definition) {
+        return Ok((DeclaredTarget::Unresolved, HashSet::new()));
     }
-    let Some(items) = aspect_items.get(&definition) else {
-        return DeclaredTarget::Unresolved;
-    };
     let mut bodies = BTreeSet::new();
-    for item in items {
-        let placement = exchange.records().get(*item).is_some_and(|record| {
-            record.partial("AXIS2_PLACEMENT_3D").is_some()
-                || record.partial("AXIS2_PLACEMENT_2D").is_some()
-        });
-        if placement {
-            continue;
+    if let Some(items) = sdr_items.get(&definition) {
+        for &item in items {
+            if is_placement_record(exchange, item) {
+                continue;
+            }
+            let Some(item_bodies) = topology.body_by_root.get(&item) else {
+                return Ok((DeclaredTarget::Unresolved, HashSet::new()));
+            };
+            bodies.extend(item_bodies.iter().cloned());
         }
-        let Some(item_bodies) = topology.body_by_root.get(item) else {
-            return DeclaredTarget::Unresolved;
-        };
-        bodies.extend(item_bodies.iter().cloned());
+    }
+    let has_sdr = !bodies.is_empty();
+    let members = aspects.members(definition, ctx)?;
+    let (claims, aspect_losses) = aspects.take_outcome();
+    losses.extend(aspect_losses);
+    let only_own_aspect =
+        has_sdr && members.targets.is_empty() && members.unresolved.as_slice() == [definition];
+    if !only_own_aspect
+        && members
+            .unresolved
+            .iter()
+            .any(|&id| !is_placement_record(exchange, id))
+    {
+        return Ok((DeclaredTarget::Unresolved, HashSet::new()));
+    }
+    for target in members.targets {
+        match target.entity {
+            super::source_entities::SourceEntity::Body(body) => {
+                bodies.insert(body);
+            }
+            _ => return Ok((DeclaredTarget::Unresolved, HashSet::new())),
+        }
     }
     if bodies.is_empty() {
-        return DeclaredTarget::Unresolved;
+        return Ok((DeclaredTarget::Unresolved, HashSet::new()));
     }
-    DeclaredTarget::Bodies {
-        bodies: bodies.into_iter().collect(),
-    }
+    Ok((
+        DeclaredTarget::Bodies {
+            bodies: bodies.into_iter().collect(),
+        },
+        claims,
+    ))
 }
 
-/// The quantity that the validation item `record` names, before unit
-/// scaling, or `None` when its name and value name no carried quantity.
 fn stated(
     id: u64,
     record: &RawRecord,
@@ -395,14 +436,7 @@ fn stated(
 ) -> Option<Stated> {
     let name = item_name(record)
         .and_then(|value| {
-            decode_text(
-                exchange,
-                value,
-                losses,
-                id,
-                "validation item name",
-                StepLossCode::MetadataStringInvalid,
-            )
+            super::decode_metadata_text(exchange, value, losses, id, "validation item name")
         })?
         .to_ascii_lowercase();
     if let Some(point) = record.partial("CARTESIAN_POINT") {
@@ -437,70 +471,175 @@ fn stated(
     }
 }
 
-/// The `name` of a representation item, simple or complex.
 fn item_name(record: &RawRecord) -> Option<&Value> {
-    [
-        "REPRESENTATION_ITEM",
-        "MEASURE_REPRESENTATION_ITEM",
-        "CARTESIAN_POINT",
-    ]
-    .into_iter()
-    .find_map(|name| record.partial(name))
-    .and_then(|partial| partial.parameters.first())
+    super::item_name_value(record, &["MEASURE_REPRESENTATION_ITEM", "CARTESIAN_POINT"])
 }
 
-/// The quantity in millimetre units: lengths scale by the context length
-/// unit, areas and volumes by their measure unit.
+/// Decimal place power (`exponent - fractional_digits`) of a Part 21 real
+/// literal; half a unit in that last stored digit is `0.5 * 10^power`.
+fn real_literal_power(literal: &str) -> Option<i32> {
+    let literal = literal.trim();
+    let unsigned = literal.strip_prefix(['+', '-']).unwrap_or(literal);
+    let (mantissa, exponent) = match unsigned.split_once(['E', 'e']) {
+        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i32>().ok()?),
+        None => (unsigned, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.')?;
+    if (whole.is_empty() && fraction.is_empty())
+        || !whole.bytes().all(|byte| byte.is_ascii_digit())
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let digits = i32::try_from(fraction.len()).ok()?;
+    exponent.checked_sub(digits)
+}
+
+fn power_to_precision(power: i32) -> Option<f64> {
+    let precision = 0.5 * 10_f64.powi(power);
+    (precision.is_finite() && precision > 0.0).then_some(precision)
+}
+
+fn item_literal_precision(
+    input: &[u8],
+    record: &RawRecord,
+    stated: Stated,
+    ctx: &DecodeContext<'_>,
+) -> Option<f64> {
+    use cadmpeg_ir::part21::lex::{Lexer, LiteralAdmission, Token, TokenKind};
+
+    let raw = input.get(record.span.clone())?;
+    let mut lexer = Lexer::new(raw, ctx);
+    lexer.set_literal_admission(LiteralAdmission::Metadata);
+    let mut tokens: Vec<Token> = Vec::new();
+    while let Some(token) = lexer.next_token().ok()? {
+        tokens.push(token);
+    }
+    let real_power = |token: &Token| -> Option<i32> {
+        if !matches!(token.kind, TokenKind::Real(_)) {
+            return None;
+        }
+        real_literal_power(std::str::from_utf8(raw.get(token.span.clone())?).ok()?)
+    };
+    match stated {
+        Stated::Volume(_) | Stated::SolidArea(_) | Stated::WettedArea(_) | Stated::SheetArea(_) => {
+            let tag = if matches!(stated, Stated::Volume(_)) {
+                "VOLUME_MEASURE"
+            } else {
+                "AREA_MEASURE"
+            };
+            let power = tokens.windows(4).find_map(|window| {
+                if matches!(&window[0].kind, TokenKind::Name(name) if name.eq_ignore_ascii_case(tag))
+                    && matches!(window[1].kind, TokenKind::LParen)
+                    && matches!(window[3].kind, TokenKind::RParen)
+                {
+                    real_power(&window[2])
+                } else {
+                    None
+                }
+            })?;
+            power_to_precision(power)
+        }
+        Stated::SolidCentroid(_) | Stated::SheetCentroid(_) => {
+            let start = tokens.iter().position(|token| {
+                matches!(&token.kind, TokenKind::Name(name) if name.eq_ignore_ascii_case("CARTESIAN_POINT"))
+            })?;
+            if !matches!(
+                tokens.get(start + 1).map(|token| &token.kind),
+                Some(TokenKind::LParen)
+            ) {
+                return None;
+            }
+            let mut depth = 1usize;
+            let mut common_power: Option<i32> = None;
+            let mut count = 0usize;
+            for token in &tokens[start + 2..] {
+                match token.kind {
+                    TokenKind::LParen => depth += 1,
+                    TokenKind::RParen => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    TokenKind::Real(_) if depth == 2 => {
+                        let power = real_power(token)?;
+                        match common_power {
+                            None => common_power = Some(power),
+                            Some(expected) if expected == power => {}
+                            Some(_) => return None,
+                        }
+                        count += 1;
+                    }
+                    _ => {}
+                }
+            }
+            (count > 0)
+                .then_some(common_power)
+                .flatten()
+                .and_then(power_to_precision)
+        }
+    }
+}
+
 fn scaled(
+    input: &[u8],
     stated: Stated,
     id: u64,
     record: &RawRecord,
     exchange: &Exchange,
     length_scale: f64,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<DeclaredQuantity>, CodecError> {
+) -> Result<Option<(DeclaredQuantity, Option<f64>)>, CodecError> {
+    let literal_precision = item_literal_precision(input, record, stated, ctx);
+    let give_up_non_finite = |what: &str| {
+        exchange.lost().give_up(
+            id,
+            Cause::Unreadable,
+            format!("validation {what} #{id} is not finite after unit conversion"),
+        );
+    };
     let point = |[x, y, z]: [f64; 3]| {
-        FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        let value = FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             x * length_scale,
             y * length_scale,
             z * length_scale,
-        ))
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "validation point #{id} is not finite after unit conversion"
-            ))
-        })
+        ));
+        if value.is_none() {
+            give_up_non_finite("point");
+        }
+        value
     };
-    let measure = |value: f64, kind: &str| {
-        measure_scale(id, record, exchange, kind, ctx)?
-            .map(|scale| {
-                FiniteReal::new(value * scale).ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "validation measure #{id} is not finite after unit conversion"
-                    ))
-                })
-            })
-            .transpose()
-    };
+    let point_precision = literal_precision.map(|precision| precision * length_scale);
+    let measure =
+        |value: f64, kind: &str| -> Result<Option<(FiniteReal, Option<f64>)>, CodecError> {
+            let Some(scale) = measure_scale(id, record, exchange, kind, ctx)? else {
+                return Ok(None);
+            };
+            let Some(value) = FiniteReal::new(value * scale) else {
+                give_up_non_finite("measure");
+                return Ok(None);
+            };
+            Ok(Some((
+                value,
+                literal_precision.map(|precision| precision * scale),
+            )))
+        };
     Ok(match stated {
-        Stated::Volume(value) => {
-            measure(value, "VOLUME_MEASURE")?.map(|value| DeclaredQuantity::Volume { value })
+        Stated::Volume(value) => measure(value, "VOLUME_MEASURE")?
+            .map(|(value, precision)| (DeclaredQuantity::Volume { value }, precision)),
+        Stated::SolidArea(value) => measure(value, "AREA_MEASURE")?
+            .map(|(value, precision)| (DeclaredQuantity::SolidArea { value }, precision)),
+        Stated::WettedArea(value) => measure(value, "AREA_MEASURE")?
+            .map(|(value, precision)| (DeclaredQuantity::WettedArea { value }, precision)),
+        Stated::SheetArea(value) => measure(value, "AREA_MEASURE")?
+            .map(|(value, precision)| (DeclaredQuantity::SheetArea { value }, precision)),
+        Stated::SolidCentroid(value) => {
+            point(value).map(|value| (DeclaredQuantity::SolidCentroid { value }, point_precision))
         }
-        Stated::SolidArea(value) => {
-            measure(value, "AREA_MEASURE")?.map(|value| DeclaredQuantity::SolidArea { value })
+        Stated::SheetCentroid(value) => {
+            point(value).map(|value| (DeclaredQuantity::SheetCentroid { value }, point_precision))
         }
-        Stated::WettedArea(value) => {
-            measure(value, "AREA_MEASURE")?.map(|value| DeclaredQuantity::WettedArea { value })
-        }
-        Stated::SheetArea(value) => {
-            measure(value, "AREA_MEASURE")?.map(|value| DeclaredQuantity::SheetArea { value })
-        }
-        Stated::SolidCentroid(value) => Some(DeclaredQuantity::SolidCentroid {
-            value: point(value)?,
-        }),
-        Stated::SheetCentroid(value) => Some(DeclaredQuantity::SheetCentroid {
-            value: point(value)?,
-        }),
     })
 }
 
@@ -511,42 +650,17 @@ fn measure_scale(
     kind: &str,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
-    let resolved = measure_unit(record)
-        .and_then(|unit| exchange.records().get(unit))
-        .and_then(derived_unit_elements)
-        .and_then(ValueExt::list);
-    let resolved = if let Some(elements) = resolved {
-        let mut scale = Some(1.0);
-        let mut dimension = 0.0;
-        for element in elements {
-            let fields = (|| {
-                let element = exchange.records().get(element.reference()?)?;
-                let element = element.partial("DERIVED_UNIT_ELEMENT")?;
-                Some((
-                    element.parameters.first()?.reference()?,
-                    element.parameters.get(1)?.number()?,
-                ))
-            })();
-            let Some((base, exponent)) = fields else {
-                scale = None;
-                break;
-            };
-            let Some(base) =
-                super::geometry::unit_scale_mm(base, exchange, &mut BTreeSet::new(), ctx)?
-            else {
-                scale = None;
-                break;
-            };
-            dimension += exponent;
-            scale = scale.map(|scale| scale * base.get().powf(exponent));
-        }
-        scale.filter(|scale| {
-            dimension == if kind == "AREA_MEASURE" { 2.0 } else { 3.0 }
-                && scale.is_finite()
-                && *scale > 0.0
-        })
-    } else {
-        None
+    let want = [
+        if kind == "AREA_MEASURE" { 2.0 } else { 3.0 },
+        0.0,
+        0.0,
+        0.0,
+    ];
+    let resolved = match measure_unit(record) {
+        Some(unit) => super::measures::derived_unit_scale(exchange, unit, ctx)?
+            .filter(|resolved| resolved.exponents == want)
+            .map(|resolved| resolved.factor),
+        None => None,
     };
     match resolved {
         Some(scale) => Ok(Some(scale)),
@@ -592,34 +706,14 @@ fn measure_unit(record: &RawRecord) -> Option<u64> {
         })
 }
 
-fn derived_unit_elements(record: &RawRecord) -> Option<&Value> {
-    super::first_partial(record, &["DERIVED_UNIT", "AREA_UNIT", "VOLUME_UNIT"])
-        .and_then(|partial| partial.parameters.first())
-}
-
-fn collect_unit_records(id: u64, exchange: &Exchange, typed: &mut HashSet<u64>) {
-    typed.insert(id);
-    let Some(record) = exchange.records().get(id) else {
-        return;
-    };
-    let Some(elements) = derived_unit_elements(record).and_then(ValueExt::list) else {
-        return;
-    };
-    for element in elements.iter().filter_map(ValueExt::reference) {
-        typed.insert(element);
-        if let Some(base) = exchange
-            .records()
-            .get(element)
-            .and_then(|record| record.partial("DERIVED_UNIT_ELEMENT"))
-            .and_then(|record| record.parameters.first())
-            .and_then(ValueExt::reference)
-        {
-            typed.insert(base);
-        }
-    }
-}
-
 mod materials;
 
+#[cfg(test)]
+mod ap242_rules;
+#[cfg(test)]
+mod ap242_rules_tests;
+mod quality_reports;
+#[cfg(test)]
+mod quality_reports_tests;
 #[cfg(test)]
 mod tests;

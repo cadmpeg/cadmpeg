@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Match trim occurrences to a common native vertex inside their active ranges.
 
-use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use std::convert::Infallible;
+
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 
 use super::{delta, Trim, ROOT_STEPS, TRIM_STEPS};
 
@@ -35,20 +37,14 @@ fn closest(trim: &Trim, tolerance: f64, at: impl Fn(f64) -> Option<f64>) -> Opti
         if previous.is_some_and(|&(_, d)| d <= gap) || next.is_some_and(|&(_, d)| d < gap) {
             continue;
         }
-        let mut lo = previous.map_or(t, |&(t, _)| t);
-        let mut hi = next.map_or(t, |&(t, _)| t);
-        for _ in 0..ROOT_STEPS {
-            let a = lo + (hi - lo) / 3.0;
-            let b = hi - (hi - lo) / 3.0;
-            if at(a) <= at(b) {
-                hi = b;
-            } else {
-                lo = a;
-            }
-        }
-        let interior = lo.midpoint(hi);
-        let best = if at(interior) < gap { interior } else { t };
-        if at(best) <= tolerance && solution.replace(best).is_some() {
+        let bracket = [previous, next].map(|beside| beside.map_or(t, |&(t, _)| t));
+        let sample = Minimum {
+            parameter: t,
+            value: gap,
+        };
+        let value = |t| Ok::<_, Infallible>(at(t));
+        let Ok(best) = narrowed(bracket, sample, ROOT_STEPS, f64::NEG_INFINITY, value);
+        if best.value <= tolerance && solution.replace(best.parameter).is_some() {
             return None;
         }
     }
@@ -68,7 +64,12 @@ pub(super) fn anchored(sides: [&Trim; 2], stations: [Option<f64>; 2]) -> Option<
 
 const CROSSING_STEPS: usize = 12;
 const DERIVATIVE_FRACTION: f64 = 1.0e-5;
-const PARAMETER_MERGE: f64 = 1.0e-5;
+
+/// Whether two parameters of `side` are one solution.
+fn same_parameter(side: &Trim, a: f64, b: f64) -> bool {
+    const PARAMETER_MERGE: f64 = 1.0e-5;
+    (a - b).abs() <= PARAMETER_MERGE * (side.range[1] - side.range[0])
+}
 
 pub(super) fn crossing(sides: [&Trim; 2], stations: [Option<f64>; 2]) -> Option<[f64; 2]> {
     let [a, b] = sides;
@@ -96,9 +97,7 @@ pub(super) fn crossing(sides: [&Trim; 2], stations: [Option<f64>; 2]) -> Option<
                 .into_iter()
                 .zip(prior)
                 .zip(sides)
-                .all(|((x, y), side)| {
-                    (x - y).abs() <= PARAMETER_MERGE * (side.range[1] - side.range[0])
-                })
+                .all(|((x, y), side)| same_parameter(side, x, y))
             {
                 return None;
             }
@@ -182,7 +181,7 @@ pub(super) fn extended_join(
 ) -> Option<[f64; 2]> {
     let mut solution: Option<[f64; 2]> = None;
     for (i, side) in sides.into_iter().enumerate() {
-        if !matches!(*side.pcurve, PcurveGeometry::Line(_)) {
+        if !side.pcurve.is_line() {
             continue;
         }
         let [a, b] = ends[i];
@@ -207,9 +206,7 @@ pub(super) fn extended_join(
                 continue;
             }
             if let Some(prior) = solution {
-                if !sides.iter().enumerate().all(|(i, side)| {
-                    (pair[i] - prior[i]).abs() <= PARAMETER_MERGE * (side.range[1] - side.range[0])
-                }) {
+                if !(0..2).all(|i| same_parameter(sides[i], pair[i], prior[i])) {
                     return None;
                 }
             } else {
@@ -220,9 +217,7 @@ pub(super) fn extended_join(
     if solution.is_some() {
         return solution;
     }
-    if matches!(*sides[0].pcurve, PcurveGeometry::Line(_))
-        && matches!(*sides[1].pcurve, PcurveGeometry::Line(_))
-    {
+    if sides[0].pcurve.is_line() && sides[1].pcurve.is_line() {
         let da = delta(ends[0][0], ends[0][1]);
         let db = delta(ends[1][0], ends[1][1]);
         if let Some([s, t]) = line_intersection(delta(ends[0][0], ends[1][0]), da, db) {
@@ -293,7 +288,7 @@ pub(super) fn planar_station_join(
     vertex: Point3,
     world: impl Fn([f64; 2]) -> Option<Point3>,
 ) -> Option<[f64; 2]> {
-    let line = match sides.map(|side| matches!(*side.pcurve, PcurveGeometry::Line(_))) {
+    let line = match sides.map(|side| side.pcurve.is_line()) {
         [true, false] => 0,
         [false, true] => 1,
         _ => return None,
@@ -323,9 +318,9 @@ pub(super) fn mapped_endpoint_join(
     world: impl Fn([f64; 2]) -> Option<Point3>,
 ) -> Option<[f64; 2]> {
     let [a, b] = sides;
-    let line = match (&*a.pcurve, &*b.pcurve) {
-        (PcurveGeometry::Line(_), PcurveGeometry::Nurbs { .. }) => 0,
-        (PcurveGeometry::Nurbs { .. }, PcurveGeometry::Line(_)) => 1,
+    let line = match sides.map(|side| side.pcurve.is_line()) {
+        [true, false] => 0,
+        [false, true] => 1,
         _ => return None,
     };
     let pair = [a.stations[endpoints[0]]?, b.stations[endpoints[1]]?];
@@ -364,10 +359,7 @@ pub(super) fn primary_spline_join(
     endpoints: [usize; 2],
     world: impl Fn([f64; 2]) -> Option<Point3>,
 ) -> Option<[f64; 2]> {
-    if !sides
-        .iter()
-        .all(|side| matches!(*side.pcurve, PcurveGeometry::Nurbs { .. }))
-    {
+    if !sides.iter().all(|side| !side.pcurve.is_line()) {
         return None;
     }
     let primary = match sides.map(|side| side.primary_stations) {
@@ -376,9 +368,6 @@ pub(super) fn primary_spline_join(
         _ => return None,
     };
     let other = 1 - primary;
-    // An indirect station may select the same endpoint of both the full
-    // spline and its mapped interval. Keep that endpoint; do not project an
-    // interior station or replace a second primary station.
     let indirect = sides[other].stations[endpoints[other]];
     if let Some(station) = indirect {
         let side = sides[other];
@@ -457,16 +446,15 @@ pub(super) fn world_join(
     sides: [&Trim; 2],
     stations: [Option<f64>; 2],
     world: impl Fn([f64; 2]) -> Option<Point3>,
+    bounded_ranges: bool,
 ) -> Option<[f64; 2]> {
-    world_join_with_tolerance(sides, stations, &world, KNOWN_VERTEX_JOIN_MM, false)
-}
-
-pub(super) fn bounded_world_join(
-    sides: [&Trim; 2],
-    stations: [Option<f64>; 2],
-    world: impl Fn([f64; 2]) -> Option<Point3>,
-) -> Option<[f64; 2]> {
-    world_join_with_tolerance(sides, stations, &world, KNOWN_VERTEX_JOIN_MM, true)
+    world_join_with_tolerance(
+        sides,
+        stations,
+        &world,
+        KNOWN_VERTEX_JOIN_MM,
+        bounded_ranges,
+    )
 }
 
 fn world_join_with_tolerance(
@@ -499,8 +487,7 @@ fn world_join_with_tolerance(
                     }
                     if let Some(prior) = candidate {
                         if !sides.iter().enumerate().all(|(i, side)| {
-                            (pair[i] - prior[i]).abs()
-                                <= PARAMETER_MERGE * (side.range[1] - side.range[0])
+                            same_parameter(side, pair[i], prior[i])
                                 || (bounded_ranges
                                     && sides
                                         .iter()

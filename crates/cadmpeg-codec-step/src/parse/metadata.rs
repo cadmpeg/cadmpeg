@@ -65,8 +65,6 @@ pub(super) fn presentation_record(name: &str) -> bool {
     )
 }
 
-/// The cause of the gravest uninterpreted literal in `values`: a grammar
-/// break before a valid token outside the reader's range.
 pub(super) fn unreadable_literal(
     values: &[Value],
     ctx: &DecodeContext<'_>,

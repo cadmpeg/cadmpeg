@@ -2,115 +2,117 @@
 //! Read component paste relations without requiring a neutral occurrence join.
 
 use super::component_context::{context_owner, paired_owner};
-use super::shared_frames::rigid_transform_at;
-use super::shared_frames::zeros;
-use crate::bytes::lp_utf16_bounded;
+use super::derived_instance::{paired_after, relations, StepReference};
+use super::shared_frames::{rigid_transform_at, zeros};
+use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::removed_occurrences::removal_key;
 use crate::layout::{
-    copy_paste_identity_source_prefix as copy_identity_prefix, copy_paste_prefix as copy_prefix,
-    cut_paste_prefix as cut_prefix, indexed_design_record_header as indexed_header,
+    copy_paste_prefix as copy_prefix, cut_paste_prefix as cut_prefix,
+    indexed_design_record_header as indexed_header,
 };
-use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::occurrence_transfer::{
-    DesignOccurrenceTransfer, DesignOccurrenceTransferSource, DesignPasteOwner, COMPONENT_TYPE,
-    CONTEXT_TYPE, OWNER_TYPE,
-};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::{
+    local_reference_target, lp_utf16_bounded, skip_empty_prologue, take_reference,
+    TYPED_LOCAL_REFERENCE_LEN,
+};
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
+use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
+use cadmpeg_f3d_native::records::feature::derived_context::ZERO_GUID;
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
+    DesignOccurrenceTransfer, DesignOccurrenceTransferSource, DesignPasteOwner, CONTEXT_TYPE,
+    OWNER_TYPE,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 fn reference(view: &mut View<'_>) -> Option<u32> {
-    let (index, valid) = reference_field(view)?;
-    valid.then_some(index).flatten()
+    let mut width = 0;
+    let (target, _) = take_reference(view.unread(), &mut width)?.into_local()?;
+    view.take(width)?;
+    u32::try_from(target).ok().filter(|target| *target != 0)
 }
 
-fn reference_field(view: &mut View<'_>) -> Option<(Option<u32>, bool)> {
-    let typed = View::u32_le_at(view.unread(), 9) == Some(36);
-    let width = if typed {
-        crate::bytes::TYPED_LOCAL_REFERENCE_LEN
-    } else {
-        11
-    };
-    let field = view.take(width)?;
-    let index = crate::bytes::local_reference_target(field, 0, typed).filter(|index| *index != 0);
-    Some((index, index.is_some()))
+/// The two scopes that a paste makes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PasteKind {
+    Copy,
+    Cut,
 }
 
-fn zero_field(view: &mut View<'_>, count: usize) -> Option<bool> {
-    Some(view.take(count)?.iter().all(|byte| *byte == 0))
-}
-
-/// Read an occurrence relation. A `CopyPaste` relation can also take the
-/// 58-byte form, which stores byte `1` after the carrier reference.
-fn relation(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    index: u32,
-    admit_marked_gap: bool,
-) -> Option<(usize, u32, u32, u64)> {
-    let at = records.first_at_or_after(0, index)?;
-    let mut view = View::over_retained(bytes);
-    view.seek(at + 11)?;
-    zeros(&mut view, 10)?;
-    let occurrence = reference(&mut view)?;
-    if admit_marked_gap && bytes.get(view.position()) == Some(&1) {
-        view.take(1)?;
+impl PasteKind {
+    fn of(scope: &DesignParameterScope) -> Option<Self> {
+        match scope.kind_name() {
+            "CopyPaste" => Some(Self::Copy),
+            "CutPaste" => Some(Self::Cut),
+            _ => None,
+        }
     }
-    zeros(&mut view, 2)?;
-    reference(&mut view)?;
-    zeros(&mut view, 1)?;
-    let scope = reference(&mut view)?;
-    let paired = view.position();
-    if next_indexed_record_offset(bytes, at + 1)? != paired {
-        return None;
-    }
-    Some((at, occurrence, scope, paired_owner(bytes, paired, index)?))
 }
 
-/// The fields before the reference table of a paste scope, as far as the bytes
-/// hold them. A copy stores a source placement; a cut stores a source locator,
-/// a removal record and the key of the moved occurrence.
 #[derive(Clone, Default)]
-struct PastePrefix {
+pub(super) struct PastePrefix {
     source_locator_record_index: Option<u32>,
     removal_record_index: Option<u32>,
     occurrence_key: Option<String>,
     relation_record_index: Option<u32>,
     table_relation_record_index: Option<u32>,
-    source_transform: Option<SketchPlacementMatrix>,
-    source_matrix_at: Option<usize>,
-    target_transform: Option<SketchPlacementMatrix>,
-    target_matrix_at: Option<usize>,
+    pub(super) source_transform: Option<SketchPlacementMatrix>,
+    pub(super) source_matrix_at: Option<usize>,
+    pub(super) target_transform: Option<SketchPlacementMatrix>,
+    pub(super) target_matrix_at: Option<usize>,
     table_at: Option<usize>,
     complete: bool,
     progress: u8,
 }
 
-pub(super) fn copy_paste_prefix_table(bytes: &[u8], start: usize) -> Option<usize> {
-    let prefix = copy_paste_prefix(bytes, start, None);
+pub(super) fn paste_prefix_table(kind: PasteKind, bytes: &[u8], start: usize) -> Option<usize> {
+    let prefix = paste_prefix(kind, bytes, start, None);
     prefix.complete.then_some(prefix.table_at).flatten()
 }
 
-pub(super) fn cut_paste_prefix_table(bytes: &[u8], start: usize) -> Option<usize> {
-    let prefix = cut_paste_prefix(bytes, start, None);
-    prefix.complete.then_some(prefix.table_at).flatten()
-}
-
-fn copy_paste_prefix(bytes: &[u8], start: usize, scope_table_at: Option<usize>) -> PastePrefix {
+fn paste_prefix(
+    kind: PasteKind,
+    bytes: &[u8],
+    start: usize,
+    scope_table_at: Option<usize>,
+) -> PastePrefix {
     select_prefix(
-        [0, 4].map(|shift| copy_paste_prefix_with_shift(bytes, start, shift, scope_table_at)),
+        [0, 4].map(|shift| {
+            let mut reader = PrefixReader {
+                view: View::over_retained(bytes),
+                scope_table_at,
+                typed: None,
+                valid: true,
+                prefix: PastePrefix::default(),
+            };
+            reader.prefix.complete = reader.read(kind, start, shift).is_some() && reader.valid;
+            reader.prefix
+        }),
         scope_table_at,
     )
 }
 
-fn cut_paste_prefix(bytes: &[u8], start: usize, scope_table_at: Option<usize>) -> PastePrefix {
-    select_prefix(
-        [0, 4].map(|shift| cut_paste_prefix_with_shift(bytes, start, shift, scope_table_at)),
-        scope_table_at,
-    )
+/// The complete prefix of a paste scope, when it names the relation `relation`.
+pub(super) fn scope_prefix(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    relation: u32,
+) -> Option<PastePrefix> {
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
+    let paired_at = usize::try_from(scope.paired_byte_offset()).ok()?;
+    let kind = PasteKind::of(scope)?;
+    Some(paste_prefix(
+        kind,
+        bytes.get(..paired_at)?,
+        start,
+        Some(table_at),
+    ))
+    .filter(|prefix| prefix.complete && prefix.relation_record_index == Some(relation))
 }
 
-/// The one complete reading that ends at the reference table of the scope,
-/// otherwise the reading that got further. Two equal readings give no fields.
 fn select_prefix(mut candidates: [PastePrefix; 2], scope_table_at: Option<usize>) -> PastePrefix {
     for candidate in &mut candidates {
         if scope_table_at.is_some_and(|table_at| candidate.table_at != Some(table_at)) {
@@ -126,283 +128,156 @@ fn select_prefix(mut candidates: [PastePrefix; 2], scope_table_at: Option<usize>
     }
 }
 
-fn copy_paste_prefix_with_shift(
-    bytes: &[u8],
-    start: usize,
-    shift: usize,
+/// Reads one paste prefix into `prefix`. A member that holds another value than
+/// its constant makes the prefix invalid and does not end the reading; a member
+/// without a known width ends it.
+struct PrefixReader<'a> {
+    view: View<'a>,
     scope_table_at: Option<usize>,
-) -> PastePrefix {
-    let mut prefix = PastePrefix::default();
-    let mut view = View::over_retained(bytes);
-    let Some(preamble_at) = start.checked_add(indexed_header::LEN) else {
-        return prefix;
-    };
-    if view.seek(preamble_at).is_none() {
-        return prefix;
-    }
-    let Some(prefix_zeroes) = zero_field(
-        &mut view,
-        copy_identity_prefix::COMPANION_REFERENCE - indexed_header::LEN + shift,
-    ) else {
-        return prefix;
-    };
-    if !prefix_zeroes {
-        return prefix;
-    }
-    prefix.progress = 1;
-    let Some((_, companion_valid)) = reference_field(&mut view) else {
-        return prefix;
-    };
-    let mut all_valid = companion_valid;
-    let Some(source_flag_at) =
-        start.checked_add(copy_identity_prefix::SOURCE_IDENTITY_FLAG + shift)
-    else {
-        return prefix;
-    };
-    if view.position() != source_flag_at {
-        return prefix;
-    }
-    prefix.progress = 2;
-    let Some(source_flag) = view.u8() else {
-        return prefix;
-    };
-    prefix.progress = 3;
-    let source_transform = match source_flag {
-        1 => Some(SketchPlacementMatrix::IDENTITY),
-        0 => {
-            let source_at = view.position();
-            let Some(expected_source_at) = start.checked_add(copy_prefix::SOURCE_TRANSFORM + shift)
-            else {
-                return prefix;
-            };
-            if source_at != expected_source_at {
-                return prefix;
-            }
-            prefix.source_matrix_at = Some(source_at);
-            if scope_table_at.is_some_and(|table_at| {
-                source_at
-                    .checked_add(128)
-                    .is_none_or(|matrix_end| matrix_end > table_at)
-            }) {
-                return prefix;
-            }
-            let transform = rigid_transform_at(bytes, source_at);
-            if view.take(128).is_none() {
-                return prefix;
-            }
-            transform
+    /// Whether the references state their type. One prefix has one form.
+    typed: Option<bool>,
+    valid: bool,
+    prefix: PastePrefix,
+}
+
+/// A reference of known width. It has no target when it names no record.
+struct PrefixReference {
+    target: Option<u32>,
+}
+
+impl PrefixReader<'_> {
+    fn read(&mut self, kind: PasteKind, start: usize, shift: usize) -> Option<()> {
+        let first_reference = match kind {
+            PasteKind::Copy => copy_prefix::COMPANION_REFERENCE,
+            PasteKind::Cut => cut_prefix::REMOVAL_REFERENCE,
+        };
+        let first_at = start.checked_add(first_reference + shift)?;
+        self.view.seek(start.checked_add(indexed_header::LEN)?)?;
+        skip_empty_prologue(&mut self.view)?;
+        let padding = first_at.checked_sub(self.view.position())?;
+        if kind == PasteKind::Cut && padding != 0 {
+            return None;
         }
-        _ => return prefix,
-    };
-    prefix.source_transform = source_transform;
-    prefix.progress = 4;
-    let second_companion_offset = if source_flag == 1 {
-        copy_identity_prefix::SECOND_COMPANION_REFERENCE
-    } else {
-        copy_prefix::SECOND_COMPANION_REFERENCE
-    };
-    let Some(second_companion_at) = start.checked_add(second_companion_offset + shift) else {
-        return prefix;
-    };
-    if view.position() != second_companion_at {
-        return prefix;
-    }
-    let Some((_, second_companion_valid)) = reference_field(&mut view) else {
-        return prefix;
-    };
-    all_valid &= second_companion_valid;
-    prefix.progress = 5;
-    let zero_run_4_offset = if source_flag == 1 {
-        copy_identity_prefix::ZERO_RUN_4
-    } else {
-        copy_prefix::ZERO_RUN_4
-    };
-    let Some(zero_run_4_at) = start.checked_add(zero_run_4_offset + shift) else {
-        return prefix;
-    };
-    if view.position() != zero_run_4_at {
-        return prefix;
-    }
-    let Some(separator_valid) = zero_field(&mut view, 4) else {
-        return prefix;
-    };
-    all_valid &= separator_valid;
-    prefix.progress = 6;
-    let relation_offset = if source_flag == 1 {
-        copy_identity_prefix::RELATION_REFERENCE
-    } else {
-        copy_prefix::RELATION_REFERENCE
-    };
-    let Some(relation_at) = start.checked_add(relation_offset + shift) else {
-        return prefix;
-    };
-    if view.position() != relation_at {
-        return prefix;
-    }
-    let Some((relation, relation_valid)) = reference_field(&mut view) else {
-        return prefix;
-    };
-    all_valid &= relation_valid;
-    prefix.relation_record_index = relation;
-    prefix.progress = 7;
-    let placement_flag_offset = if source_flag == 1 {
-        copy_identity_prefix::PLACEMENT_FLAG
-    } else {
-        copy_prefix::PLACEMENT_FLAG
-    };
-    let Some(placement_flag_at) = start.checked_add(placement_flag_offset + shift) else {
-        return prefix;
-    };
-    if view.position() != placement_flag_at {
-        return prefix;
-    }
-    let Some(relation_marker) = view.u8() else {
-        return prefix;
-    };
-    all_valid &= relation_marker == 1;
-    prefix.progress = 8;
-    let identity_flag_offset = if source_flag == 1 {
-        copy_identity_prefix::IDENTITY_FLAG
-    } else {
-        copy_prefix::IDENTITY_FLAG
-    };
-    let Some(identity_flag_at) = start.checked_add(identity_flag_offset + shift) else {
-        return prefix;
-    };
-    if view.position() != identity_flag_at {
-        return prefix;
-    }
-    let Some(target_flag) = view.u8() else {
-        return prefix;
-    };
-    prefix.progress = 9;
-    let target_transform = match target_flag {
-        1 => Some(SketchPlacementMatrix::IDENTITY),
-        0 => {
-            let target_at = view.position();
-            prefix.target_matrix_at = Some(target_at);
-            if scope_table_at.is_some_and(|table_at| {
-                target_at
-                    .checked_add(128)
-                    .is_none_or(|matrix_end| matrix_end > table_at)
-            }) {
-                return prefix;
+        zeros(&mut self.view, padding)?;
+        self.prefix.progress += 1;
+        match kind {
+            PasteKind::Copy => {
+                self.reference()?;
+                (self.prefix.source_transform, self.prefix.source_matrix_at) = self.placement()?;
             }
-            let transform = rigid_transform_at(bytes, target_at);
-            if view.take(128).is_none() {
-                return prefix;
+            PasteKind::Cut => {
+                self.prefix.removal_record_index = self.reference()?.target;
+                self.prefix.source_locator_record_index = self.reference()?.target;
+                self.constant(&[1])?;
             }
-            transform
         }
-        _ => return prefix,
-    };
-    prefix.target_transform = target_transform;
-    prefix.progress = 10;
-    let Some((key, after_key)) = lp_utf16_bounded(bytes, view.position(), 36..=36) else {
-        return prefix;
-    };
-    all_valid &= key == "00000000-0000-0000-0000-000000000000";
-    if view.seek(after_key).is_none() {
-        return prefix;
+        self.reference()?;
+        self.constant(&[0; 4])?;
+        let relation = self.reference()?.target;
+        self.prefix.relation_record_index = relation;
+        self.constant(&[1])?;
+        (self.prefix.target_transform, self.prefix.target_matrix_at) = self.placement()?;
+        let (key, after_key) = lp_utf16_bounded(self.view.window(), self.view.position(), 36..=36)?;
+        self.view.seek(after_key)?;
+        self.valid &= kind == PasteKind::Cut || key == ZERO_GUID;
+        self.prefix.occurrence_key = Some(key);
+        self.prefix.progress += 1;
+        self.constant(&[0; 3])?;
+        self.prefix.table_at = Some(self.view.position());
+        self.constant(&1_u32.to_le_bytes())?;
+        self.prefix.table_relation_record_index = self.reference()?.target;
+        self.valid &= self.prefix.table_relation_record_index == relation;
+        Some(())
     }
-    prefix.progress = 11;
-    let Some(table_zeroes) = zero_field(&mut view, 3) else {
-        return prefix;
-    };
-    all_valid &= table_zeroes;
-    let table_at = view.position();
-    prefix.table_at = Some(table_at);
-    prefix.progress = 12;
-    let Some(table_count) = view.u32_le() else {
-        return prefix;
-    };
-    all_valid &= table_count == 1;
-    let Some((table_relation, table_relation_valid)) = reference_field(&mut view) else {
-        return prefix;
-    };
-    prefix.table_relation_record_index = table_relation;
-    all_valid &= table_relation_valid && table_relation == relation;
-    prefix.complete = all_valid;
-    prefix.progress = 13;
-    prefix
+
+    fn reference(&mut self) -> Option<PrefixReference> {
+        let typed = View::u32_le_at(self.view.unread(), 9) == Some(36);
+        if *self.typed.get_or_insert(typed) != typed {
+            return None;
+        }
+        let width = if typed { TYPED_LOCAL_REFERENCE_LEN } else { 11 };
+        let target =
+            local_reference_target(self.view.take(width)?, 0, typed).filter(|index| *index != 0);
+        self.valid &= target.is_some();
+        self.prefix.progress += 1;
+        Some(PrefixReference { target })
+    }
+
+    fn constant(&mut self, expected: &[u8]) -> Option<()> {
+        self.valid &= self.view.take(expected.len())? == expected;
+        self.prefix.progress += 1;
+        Some(())
+    }
+
+    /// A placement and the position of its matrix. The matrix ends at or before
+    /// the reference table of the scope. A matrix that is not rigid leaves its
+    /// placement unread and the prefix valid.
+    fn placement(&mut self) -> Option<(Option<SketchPlacementMatrix>, Option<usize>)> {
+        let flag = self.view.u8()?;
+        self.prefix.progress += 1;
+        let placement = match flag {
+            1 => (Some(SketchPlacementMatrix::IDENTITY), None),
+            0 => {
+                let at = self.view.position();
+                let transform = rigid_transform_at(self.view.window(), at);
+                self.view.take(128)?;
+                if self
+                    .scope_table_at
+                    .is_some_and(|table_at| self.view.position() > table_at)
+                {
+                    return None;
+                }
+                (transform, Some(at))
+            }
+            _ => return None,
+        };
+        self.prefix.progress += 1;
+        Some(placement)
+    }
 }
 
 pub(super) fn exact_occurrence_transfer(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &crate::design::decode::meta::StreamTypes<'_>,
+    types: &StreamTypes<'_>,
 ) -> Option<DesignOccurrenceTransfer> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
-    let paired_at = usize::try_from(scope.paired_byte_offset()).ok()?;
-    let read_prefix = match scope.kind_name() {
-        "CutPaste" => cut_paste_prefix,
-        "CopyPaste" => copy_paste_prefix,
-        _ => return None,
-    };
+    let kind = PasteKind::of(scope)?;
     let relation_index = *scope.reference_members().values().next()?;
-    let (relation_at, occurrence_index, scope_index, target_owner) =
-        relation(bytes, records, relation_index, true)?;
-    if scope_index != scope.record_index || relation_at >= start {
-        return None;
-    }
-    let component =
-        (*carrier_components(bytes, records, types, occurrence_index, relation_at, start)
-            .first()?)?;
-    let prefix = read_prefix(bytes.get(..paired_at)?, start, Some(table_at));
-    if !prefix.complete || prefix.relation_record_index != Some(relation_index) {
-        return None;
-    }
-    let source = if let Some(removal_index) = prefix.removal_record_index {
-        let key = prefix.occurrence_key?;
-        let removal = records.first_at_or_after(0, removal_index)?;
-        if removal >= start || relation_at >= removal {
-            return None;
+    let relation = relation_targets(
+        bytes,
+        records,
+        types,
+        relation_index,
+        Some(scope.record_index),
+        start,
+    )?;
+    let occurrence_index = relation.occurrence_record_index;
+    let component = placement_carrier(bytes, records, types, &relation)?.component?;
+    let prefix = scope_prefix(bytes, scope, relation_index)?;
+    let source = match kind {
+        PasteKind::Cut => {
+            let source = cut_source(bytes, records, types, &prefix, &relation, start)?;
+            DesignOccurrenceTransferSource::Cut {
+                removal_record_index: prefix.removal_record_index?,
+                source_relation_record_index: source.relation_record_index,
+                source_owner: source.owner,
+                occurrence_key: prefix.occurrence_key?.try_into().ok()?,
+            }
         }
-        let mut removed = View::over_retained(bytes);
-        removed.seek(removal + 11)?;
-        zeros(&mut removed, 22)?;
-        let source_relation = reference(&mut removed)?;
-        let (removed_key, after_removed_key) =
-            lp_utf16_bounded(bytes, removed.position(), 36..=36)?;
-        if removed_key != key {
-            return None;
-        }
-        removed.seek(after_removed_key)?;
-        zeros(&mut removed, 7)?;
-        removed.u32_le()?;
-        let (kind, _) = lp_utf16_bounded(bytes, removed.position(), 14..=14)?;
-        if kind != "RemoveInstance" {
-            return None;
-        }
-        let paired = records.first_at_or_after(removal + 11, removal_index)?;
-        let source_owner = paired_owner(bytes, paired, removal_index)?;
-        let (source_at, source_occurrence, _, source_relation_owner) =
-            relation(bytes, records, source_relation, true)?;
-        if source_at >= relation_at
-            || source_occurrence != occurrence_index
-            || source_relation_owner != source_owner
-        {
-            return None;
-        }
-        DesignOccurrenceTransferSource::Cut {
-            removal_record_index: removal_index,
-            source_relation_record_index: source_relation,
-            source_owner: component_owner(bytes, records, types, source_owner, start)?,
-            occurrence_key: key.try_into().ok()?,
-        }
-    } else {
-        DesignOccurrenceTransferSource::Copy {
+        PasteKind::Copy => DesignOccurrenceTransferSource::Copy {
             source_transform: prefix.source_transform?,
-            source_transform_offset: u64::try_from(prefix.source_matrix_at?).ok()?,
-        }
+            source_transform_offset: prefix
+                .source_matrix_at
+                .and_then(|at| u64::try_from(at).ok()),
+        },
     };
     let value = DesignOccurrenceTransfer {
         relation_record_index: relation_index,
         occurrence_record_index: occurrence_index,
         component_record_index: component,
-        target_owner: component_owner(bytes, records, types, target_owner, start)?,
+        target_owner: component_owner(bytes, records, types, relation.owner_collection?, start)?,
         target_transform: prefix.target_transform?,
         target_transform_offset: prefix
             .target_matrix_at
@@ -415,7 +290,7 @@ pub(super) fn exact_occurrence_transfer(
             |index| u64::try_from(records.first_at_or_after(0, index)?).ok(),
             |index, guid| {
                 types
-                    .get(&u64::from(index))
+                    .get(u64::from(index))
                     .is_some_and(|(kind, _)| kind.eq_ignore_ascii_case(guid))
             },
         )
@@ -426,32 +301,26 @@ pub(crate) fn occurrence_transfer_intent(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &crate::design::decode::meta::StreamTypes<'_>,
-) -> Option<crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent> {
-    use crate::records::feature::occurrence_transfer::{
+    types: &StreamTypes<'_>,
+) -> Option<cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent>
+{
+    use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
         DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
     };
-    let mode = match scope.kind_name() {
-        "CopyPaste" => DesignOccurrenceTransferMode::Copy,
-        "CutPaste" => DesignOccurrenceTransferMode::Reparent,
-        _ => return None,
+    let kind = PasteKind::of(scope)?;
+    let mode = match kind {
+        PasteKind::Copy => DesignOccurrenceTransferMode::Copy,
+        PasteKind::Cut => DesignOccurrenceTransferMode::Reparent,
     };
     let start = usize::try_from(scope.byte_offset()).ok();
     let scope_table_at = usize::try_from(scope.reference_count_offset()).ok();
     let prefix_end = scope_table_at
-        .and_then(|table_at| table_at.checked_add(4 + crate::bytes::TYPED_LOCAL_REFERENCE_LEN))
+        .and_then(|table_at| table_at.checked_add(4 + TYPED_LOCAL_REFERENCE_LEN))
         .map(|end| end.min(bytes.len()));
     let prefix_bytes = prefix_end.and_then(|end| bytes.get(..end));
     let prefix = start
         .zip(prefix_bytes)
-        .map(|(start, prefix_bytes)| match mode {
-            DesignOccurrenceTransferMode::Copy => {
-                copy_paste_prefix(prefix_bytes, start, scope_table_at)
-            }
-            DesignOccurrenceTransferMode::Reparent => {
-                cut_paste_prefix(prefix_bytes, start, scope_table_at)
-            }
-        })
+        .map(|(start, prefix_bytes)| paste_prefix(kind, prefix_bytes, start, scope_table_at))
         .unwrap_or_default();
     let mut scope_references = scope.reference_members().values().copied();
     let scope_relation = match (scope_references.next(), scope_references.next()) {
@@ -481,18 +350,13 @@ pub(crate) fn occurrence_transfer_intent(
                 types,
                 relation,
                 Some(scope.record_index),
-                true,
                 scope_at,
             )
         })
     });
     let carrier = relation_links.as_ref().and_then(|links| {
-        let index = links.occurrence_record_index;
-        let at = links.byte_offset;
-        match carrier_components(bytes, records, types, index, at, at)[..] {
-            [component] => Some((index, component)),
-            _ => None,
-        }
+        let carrier = placement_carrier(bytes, records, types, links)?;
+        Some((links.occurrence_record_index, carrier.component))
     });
     let occurrence_record_index = carrier.as_ref().map(|(index, _)| *index);
     let component_record_index = carrier.and_then(|(_, component)| component);
@@ -503,28 +367,20 @@ pub(crate) fn occurrence_transfer_intent(
             start.and_then(|scope_at| component_owner(bytes, records, types, collection, scope_at))
         })
         .map(|owner| owner.component);
-    let source_owner_component_record_index = match (
-        mode,
-        occurrence_record_index,
-        relation_links.as_ref(),
-        start,
-    ) {
-        (
-            DesignOccurrenceTransferMode::Reparent,
-            Some(occurrence),
-            Some(target_relation),
-            Some(scope_at),
-        ) => cut_source_owner_component(
-            bytes,
-            records,
-            types,
-            &prefix,
-            occurrence,
-            target_relation,
-            scope_at,
-        ),
-        _ => None,
-    };
+    let source_owner_component_record_index = (kind == PasteKind::Cut)
+        .then(|| {
+            occurrence_record_index?;
+            cut_source(
+                bytes,
+                records,
+                types,
+                &prefix,
+                relation_links.as_ref()?,
+                start?,
+            )
+        })
+        .flatten()
+        .map(|source| source.owner.component);
     Some(DesignOccurrenceTransferIntent {
         mode,
         relation_record_index: relation_index,
@@ -545,236 +401,78 @@ pub(crate) fn occurrence_transfer_intent(
     })
 }
 
-fn cut_paste_prefix_with_shift(
-    bytes: &[u8],
-    start: usize,
-    shift: usize,
-    scope_table_at: Option<usize>,
-) -> PastePrefix {
-    let mut prefix = PastePrefix::default();
-    let mut view = View::over_retained(bytes);
-    let Some(preamble_at) = start.checked_add(indexed_header::LEN) else {
-        return prefix;
-    };
-    if view.seek(preamble_at).is_none() {
-        return prefix;
-    }
-    let zero_run = cut_prefix::REMOVAL_REFERENCE - indexed_header::LEN - usize::from(shift != 0);
-    if zero_field(&mut view, zero_run) != Some(true) {
-        return prefix;
-    }
-    prefix.progress = 1;
-    if shift != 0 && (view.u8() != Some(1) || zero_field(&mut view, 4) != Some(true)) {
-        return prefix;
-    }
-    let Some(removal_at) = start.checked_add(cut_prefix::REMOVAL_REFERENCE + shift) else {
-        return prefix;
-    };
-    if view.position() != removal_at {
-        return prefix;
-    }
-    let reference_extra = if crate::bytes::typed_local_reference(bytes, removal_at).is_some() {
-        crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 11
-    } else {
-        0
-    };
-    let Some((removal, removal_valid)) = reference_field(&mut view) else {
-        return prefix;
-    };
-    prefix.removal_record_index = removal;
-    let mut all_valid = removal_valid;
-    prefix.progress = 2;
-    let Some((source_locator, first_companion_valid)) = reference_field(&mut view) else {
-        return prefix;
-    };
-    all_valid &= first_companion_valid;
-    prefix.source_locator_record_index = source_locator;
-    prefix.progress = 3;
-    let Some(companion_flag) = view.u8() else {
-        return prefix;
-    };
-    all_valid &= companion_flag == 1;
-    prefix.progress = 4;
-    let Some((_, second_companion_valid)) = reference_field(&mut view) else {
-        return prefix;
-    };
-    all_valid &= second_companion_valid;
-    prefix.progress = 5;
-    let Some(zero_run_valid) = zero_field(&mut view, 4) else {
-        return prefix;
-    };
-    all_valid &= zero_run_valid;
-    let Some(relation_at) =
-        start.checked_add(cut_prefix::RELATION_REFERENCE + shift + 3 * reference_extra)
-    else {
-        return prefix;
-    };
-    if view.position() != relation_at {
-        return prefix;
-    }
-    prefix.progress = 6;
-    let Some((relation, relation_valid)) = reference_field(&mut view) else {
-        return prefix;
-    };
-    all_valid &= relation_valid;
-    prefix.relation_record_index = relation;
-    prefix.progress = 7;
-    let Some(placement_marker) = view.u8() else {
-        return prefix;
-    };
-    all_valid &= placement_marker == 1;
-    let Some(identity_flag_at) =
-        start.checked_add(cut_prefix::IDENTITY_FLAG + shift + 4 * reference_extra)
-    else {
-        return prefix;
-    };
-    if view.position() != identity_flag_at {
-        return prefix;
-    }
-    prefix.progress = 8;
-    let Some(identity_flag) = view.u8() else {
-        return prefix;
-    };
-    let target_transform = match identity_flag {
-        1 => Some(SketchPlacementMatrix::IDENTITY),
-        0 => {
-            let transform_at = view.position();
-            prefix.target_matrix_at = Some(transform_at);
-            if scope_table_at.is_some_and(|table_at| {
-                transform_at
-                    .checked_add(128)
-                    .is_none_or(|matrix_end| matrix_end > table_at)
-            }) {
-                return prefix;
-            }
-            let transform = rigid_transform_at(bytes, transform_at);
-            if view.take(128).is_none() {
-                return prefix;
-            }
-            transform
-        }
-        _ => return prefix,
-    };
-    prefix.target_transform = target_transform;
-    prefix.progress = 9;
-    let Some((key, after_key)) = lp_utf16_bounded(bytes, view.position(), 36..=36) else {
-        return prefix;
-    };
-    prefix.occurrence_key = Some(key);
-    if view.seek(after_key).is_none() {
-        return prefix;
-    }
-    prefix.progress = 10;
-    let Some(table_zeroes) = zero_field(&mut view, 3) else {
-        return prefix;
-    };
-    all_valid &= table_zeroes;
-    prefix.table_at = Some(view.position());
-    let Some(table_count) = view.u32_le() else {
-        return prefix;
-    };
-    let Some((table_relation, table_relation_valid)) = reference_field(&mut view) else {
-        return prefix;
-    };
-    all_valid &= table_count == 1 && table_relation_valid && table_relation == relation;
-    prefix.table_relation_record_index = table_relation;
-    prefix.complete = all_valid;
-    prefix.progress = 11;
-    prefix
-}
-
 struct RelationTargets {
     byte_offset: usize,
     occurrence_record_index: u32,
     owner_collection: Option<u64>,
 }
 
+/// The relation record `index` before `scope_at`, when one record alone reads
+/// as an occurrence relation of the timeline item `expected_scope`.
 fn relation_targets(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &crate::design::decode::meta::StreamTypes<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
     expected_scope: Option<u32>,
-    admit_marked_gap: bool,
     scope_at: usize,
 ) -> Option<RelationTargets> {
-    let mut found = None;
-    for at in records.offsets(index).iter().copied() {
-        if at >= scope_at {
-            continue;
-        }
-        let mut view = View::over_retained(bytes);
-        if view.seek(at.checked_add(11)?).is_none() || zeros(&mut view, 10).is_none() {
-            continue;
-        }
-        let Some(occurrence_record_index) = reference(&mut view) else {
-            continue;
-        };
-        if bytes.get(view.position()) == Some(&1) && (!admit_marked_gap || view.take(1).is_none()) {
-            continue;
-        }
-        if zeros(&mut view, 2).is_none()
-            || reference(&mut view).is_none()
-            || zeros(&mut view, 1).is_none()
-        {
-            continue;
-        }
-        let Some(scope_record_index) = reference(&mut view) else {
-            continue;
-        };
-        if expected_scope.is_some_and(|expected| expected != scope_record_index) {
-            continue;
-        }
-        let paired = view.position();
-        if next_indexed_record_offset(bytes, at.checked_add(1)?) != Some(paired)
-            || records.first_at_or_after(at.checked_add(1)?, index) != Some(paired)
-        {
-            continue;
-        }
-        let owner_collection = paired_owner(bytes, paired, index).filter(|collection| {
-            *collection != 0
-                && types
-                    .get(collection)
-                    .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(OWNER_TYPE))
-        });
-        if found.is_some() {
-            return None;
-        }
-        found = Some(RelationTargets {
-            byte_offset: at,
-            occurrence_record_index,
-            owner_collection,
-        });
-    }
-    found
+    let nonzero =
+        |(target, _): StepReference<'_>| u32::try_from(target).ok().filter(|target| *target != 0);
+    let relation = sole(relations(bytes, records, index, scope_at, |step| {
+        nonzero(step.carrier).is_some()
+            && nonzero(step.middle).is_some()
+            && nonzero(step.scope)
+                .is_some_and(|scope| expected_scope.is_none_or(|expected| expected == scope))
+    }))?;
+    Some(RelationTargets {
+        byte_offset: relation.at,
+        occurrence_record_index: nonzero(relation.step.carrier)?,
+        owner_collection: paired_owner_collection(bytes, types, relation.paired, index),
+    })
 }
 
-/// The component that each record of the occurrence carrier names, for the
-/// records before `relation_at` that read, in stream order. `None` stands for a
-/// reference that names no component record before `component_limit`.
-fn carrier_components(
+fn paired_owner_collection(
+    bytes: &[u8],
+    types: &StreamTypes<'_>,
+    paired: usize,
+    index: u32,
+) -> Option<u64> {
+    paired_owner(bytes, paired, index).filter(|collection| {
+        *collection != 0
+            && types
+                .get(*collection)
+                .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(OWNER_TYPE))
+    })
+}
+
+struct PlacementCarrier {
+    /// Absent when the carrier names no component record.
+    component: Option<u64>,
+}
+
+/// The one placement carrier that `relation` names before itself.
+fn placement_carrier(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &crate::design::decode::meta::StreamTypes<'_>,
-    occurrence_record_index: u32,
-    relation_at: usize,
-    component_limit: usize,
-) -> Vec<Option<u64>> {
+    types: &StreamTypes<'_>,
+    relation: &RelationTargets,
+) -> Option<PlacementCarrier> {
     let is = |record: u32, guid: &str| {
         types
-            .get(&u64::from(record))
+            .get(u64::from(record))
             .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(guid))
     };
     if !is(
-        occurrence_record_index,
-        crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
+        relation.occurrence_record_index,
+        OCCURRENCE_PLACEMENT_TYPE_GUID,
     ) {
-        return Vec::new();
+        return None;
     }
-    records
-        .offsets(occurrence_record_index)
+    let mut carriers = records
+        .offsets(relation.occurrence_record_index)
         .iter()
-        .take_while(|&&carrier_at| carrier_at < relation_at)
+        .take_while(|&&carrier_at| carrier_at < relation.byte_offset)
         .filter_map(|carrier_at| {
             let mut carrier = View::over_retained(bytes);
             carrier.seek(carrier_at.checked_add(indexed_header::LEN)?)?;
@@ -783,24 +481,27 @@ fn carrier_components(
                 return None;
             }
             let component = reference(&mut carrier).filter(|&component| {
-                is(component, COMPONENT_TYPE)
+                is(component, COMPONENT_GUID)
                     && records
                         .first_at_or_after(0, component)
-                        .is_some_and(|component_at| component_at < component_limit)
+                        .is_some_and(|component_at| component_at < relation.byte_offset)
             });
-            Some(component.map(u64::from))
-        })
-        .collect()
+            Some(PlacementCarrier {
+                component: component.map(u64::from),
+            })
+        });
+    let carrier = carriers.next()?;
+    carriers.next().is_none().then_some(carrier)
 }
 
 fn component_owner(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &crate::design::decode::meta::StreamTypes<'_>,
+    types: &StreamTypes<'_>,
     collection: u64,
     scope_at: usize,
 ) -> Option<DesignPasteOwner> {
-    if collection == 0 || !types.get(&collection)?.0.eq_ignore_ascii_case(OWNER_TYPE) {
+    if collection == 0 || !types.get(collection)?.0.eq_ignore_ascii_case(OWNER_TYPE) {
         return None;
     }
     let collection_record_index = u32::try_from(collection).ok()?;
@@ -809,7 +510,7 @@ fn component_owner(
         return None;
     }
     let mut found = None;
-    for (&context, &(context_type, _)) in types {
+    for (context, (context_type, _)) in types {
         if !context_type.eq_ignore_ascii_case(CONTEXT_TYPE) {
             continue;
         }
@@ -836,119 +537,69 @@ fn component_owner(
     found
 }
 
-fn cut_source_owner_component(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    types: &crate::design::decode::meta::StreamTypes<'_>,
-    prefix: &PastePrefix,
-    occurrence_record_index: u32,
-    target_relation: &RelationTargets,
-    scope_at: usize,
-) -> Option<u32> {
-    let removal_record_index = prefix.removal_record_index?;
-    let occurrence_key = prefix.occurrence_key.as_deref()?;
-    let mut found = None;
-    for removal_at in records.offsets(removal_record_index).iter().copied() {
-        if removal_at >= scope_at {
-            continue;
-        }
-        let mut removed = View::over_retained(bytes);
-        if removed.seek(removal_at.checked_add(11)?).is_none() || zeros(&mut removed, 22).is_none()
-        {
-            continue;
-        }
-        let Some(source_relation_index) = reference(&mut removed) else {
-            continue;
-        };
-        let Some((key, after_key)) = lp_utf16_bounded(bytes, removed.position(), 36..=36) else {
-            continue;
-        };
-        if key != occurrence_key
-            || removed.seek(after_key).is_none()
-            || zeros(&mut removed, 7).is_none()
-            || removed.u32_le().is_none()
-        {
-            continue;
-        }
-        let Some((kind, after_kind)) = lp_utf16_bounded(bytes, removed.position(), 14..=14) else {
-            continue;
-        };
-        if kind != "RemoveInstance" {
-            continue;
-        }
-        if removed.seek(after_kind).is_none() {
-            continue;
-        }
-        let paired = removed.position();
-        if next_indexed_record_offset(bytes, removal_at.checked_add(1)?) != Some(paired)
-            || records.first_at_or_after(removal_at.checked_add(1)?, removal_record_index)
-                != Some(paired)
-            || target_relation.byte_offset >= removal_at
-        {
-            continue;
-        }
-        let Some(source_collection) = paired_owner(bytes, paired, removal_record_index) else {
-            continue;
-        };
-        if source_collection == 0
-            || !types
-                .get(&source_collection)
-                .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(OWNER_TYPE))
-        {
-            continue;
-        }
-        let Some(source_relation) = relation_targets(
-            bytes,
-            records,
-            types,
-            source_relation_index,
-            None,
-            true,
-            scope_at,
-        ) else {
-            continue;
-        };
-        if source_relation.byte_offset >= target_relation.byte_offset
-            || source_relation.occurrence_record_index != occurrence_record_index
-            || source_relation.owner_collection != Some(source_collection)
-            || carrier_components(
-                bytes,
-                records,
-                types,
-                occurrence_record_index,
-                source_relation.byte_offset,
-                source_relation.byte_offset,
-            )
-            .len()
-                != 1
-        {
-            continue;
-        }
-        let Some(source_owner) =
-            component_owner(bytes, records, types, source_collection, scope_at)
-        else {
-            continue;
-        };
-        if found.replace(source_owner.component).is_some() {
-            return None;
-        }
-    }
-    found
+struct CutSource {
+    relation_record_index: u32,
+    owner: DesignPasteOwner,
 }
 
-#[cfg(test)]
-mod tests;
+/// The place that a cut occurrence leaves, as the one `RemoveInstance` record
+/// between the relation of the new place and the scope states it.
+fn cut_source(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    types: &StreamTypes<'_>,
+    prefix: &PastePrefix,
+    target: &RelationTargets,
+    scope_at: usize,
+) -> Option<CutSource> {
+    let removal_record_index = prefix.removal_record_index?;
+    let occurrence_key = prefix.occurrence_key.as_deref()?;
+    let found = records
+        .offsets(removal_record_index)
+        .iter()
+        .copied()
+        .filter(|at| (target.byte_offset + 1..scope_at).contains(at))
+        .filter_map(|removal_at| {
+            let paired = paired_after(bytes, records, removal_at, removal_record_index)?;
+            let record = bytes.get(removal_at..paired)?;
+            let removal = removal_key(record)?;
+            let (relation, true) = removal.source_relation(record, true)? else {
+                return None;
+            };
+            let relation_record_index = u32::try_from(relation).ok().filter(|index| *index != 0)?;
+            if !removal.key.chars().eq(occurrence_key.chars())
+                || !super::parameter_scope::is_item_tail(record, removal.kind_end, record.len())
+            {
+                return None;
+            }
+            let collection = paired_owner_collection(bytes, types, paired, removal_record_index)?;
+            let source =
+                relation_targets(bytes, records, types, relation_record_index, None, scope_at)?;
+            if source.byte_offset >= target.byte_offset
+                || source.occurrence_record_index != target.occurrence_record_index
+                || source.owner_collection != Some(collection)
+            {
+                return None;
+            }
+            placement_carrier(bytes, records, types, &source)?;
+            Some(CutSource {
+                relation_record_index,
+                owner: component_owner(bytes, records, types, collection, scope_at)?,
+            })
+        });
+    sole(found)
+}
 
 fn cut_source_world_placement(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &crate::design::decode::meta::StreamTypes<'_>,
+    types: &StreamTypes<'_>,
     scope: &DesignParameterScope,
     index: u32,
 ) -> Option<SketchPlacementMatrix> {
     use crate::layout::assembly_wide_operand_path_locator as wide;
     if !types
-        .get(&u64::from(index))?
+        .get(u64::from(index))?
         .0
         .eq_ignore_ascii_case("2E3AC990-483D-4A55-8662-C064B976A957")
     {
@@ -1001,3 +652,6 @@ fn cut_source_world_placement(
     }
     found
 }
+
+#[cfg(test)]
+mod tests;

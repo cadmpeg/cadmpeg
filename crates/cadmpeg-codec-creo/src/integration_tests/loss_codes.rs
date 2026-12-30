@@ -3,7 +3,6 @@
 
 use crate::loss::CreoLossCode;
 use crate::test_support::build_prt;
-use crate::test_support::datum_plane_array;
 use crate::CreoCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
@@ -25,14 +24,6 @@ fn charged(result: &EditableDecodeResult, code: CreoLossCode) -> usize {
         .iter()
         .filter(|loss| loss.code == kind)
         .count()
-}
-
-#[test]
-fn an_empty_container_states_its_census() {
-    let result = decode(build_prt("census", &[]));
-    assert_eq!(charged(&result, CreoLossCode::ContainerCensus), 1);
-    assert!(result.ir().geometry.surfaces.is_empty());
-    assert!(result.ir().geometry.curves.is_empty());
 }
 
 #[test]
@@ -68,11 +59,76 @@ fn a_positional_reference_line_charges_its_carrier_summary() {
     assert_eq!(charged(&result, CreoLossCode::CarrierReferenceLines), 1);
 }
 
+const NAMED_CONIC: &[u8] = b"ent_list(conic)\0\
+    \xe0\x01id\0\x2a\xe0\x01type\0\x1e\xe0\x01flip\0\x01\
+    \xe0\x02end1\0\xf8\x03\xe4\x0f\x0f\xe0\x02end2\0\xf8\x03\x43\xf0\x00\x0f\x0f\
+    \xe0\x02t1\0\x11\xe0\x02c1\0\x43\xf0\x00\xe0\x02c2\0\xe4\
+    \xe0\x02local_sys\0\xf9\x04\x03\xe4\x0f\x0f\x0f\xe4\x0f\x0f\x0f\xe4\x0f\x0f\x0f\xf2\xf7\x0e\xe3";
+
 #[test]
-fn a_datum_plane_row_charges_its_carrier_summary() {
-    let datum = datum_plane_array(4);
-    let result = decode(build_prt("datum", &[("ActDatums", datum)]));
-    assert_eq!(charged(&result, CreoLossCode::CarrierDatumPlanes), 1);
+fn a_driver_table_that_does_not_read_is_reported() {
+    let table = |object: &str| {
+        let part = format!(
+            "#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 6\n\
+             @Sld_FamilyInfo 1 0\n@{object} 2 0\n0 1 ->\n1 2 ->\n\
+             #END_OF_P_OBJECT\n#Pro/ENGINEER  TM  Version H-01-21\n"
+        );
+        let result = decode(part.into_bytes());
+        charged(&result, CreoLossCode::ConfigurationDriverUnresolved)
+    };
+    assert_eq!(table("drv_tbl_ptr"), 1);
+    assert_eq!(table("other_ptr"), 0);
+}
+
+fn reference_section(section: &[u8]) -> EditableDecodeResult {
+    decode(build_prt("reference", &[("MdlRefInfo", section.to_vec())]))
+}
+
+fn replaced(section: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let at = cadmpeg_core::bytes::find(section, from).expect("the field is in the row");
+    [&section[..at], to, &section[at + from.len()..]].concat()
+}
+
+#[test]
+fn a_reference_row_that_does_not_read_is_reported_and_keeps_its_section() {
+    let without_coefficient = replaced(NAMED_CONIC, b"\xe0\x02c1\0\x43\xf0\x00", b"");
+    let equal_ends: &[u8] =
+        b"ent_list(line)\0\xe0\x00entity(line)\0\xf6\xe2\xe4\x0f\x0f\xe4\x0f\x0f";
+    let two_circles: &[u8] =
+        b"ent_list(arc_z)\0\x23\xe3\x23\x0d\xe2\xe4\xe4\x0f\x0f\x43\xf0\x00\x0f\x0f\xe4\xe4\x0f\x0f\x43\xf0\x00\x0f\x0f";
+    for section in [without_coefficient.as_slice(), equal_ends, two_circles] {
+        let result = reference_section(section);
+        assert_eq!(charged(&result, CreoLossCode::ReferenceRowUnread), 1);
+        assert!(result.ir().geometry.curves.is_empty());
+        assert_eq!(charged(&result, CreoLossCode::CarrierReferenceLines), 0);
+        assert!(!result
+            .ir()
+            .native_unknowns("creo")
+            .expect("native unknowns")
+            .is_empty());
+    }
+}
+
+#[test]
+fn a_named_conic_states_no_opposite_parameter_without_a_first_one() {
+    let result = reference_section(NAMED_CONIC);
+    assert_eq!(charged(&result, CreoLossCode::ReferenceRowUnread), 0);
+    assert_eq!(charged(&result, CreoLossCode::CarrierReferenceEllipses), 1);
+}
+
+#[test]
+fn a_conic_row_whose_frame_gives_no_ellipse_is_reported() {
+    let skewed = replaced(
+        NAMED_CONIC,
+        b"\xe4\x0f\x0f\x0f\xe4\x0f\x0f\x0f\xe4\x0f\x0f\x0f",
+        b"\xe4\x0f\x0f\xe4\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f",
+    );
+    let result = reference_section(&skewed);
+    assert_eq!(
+        charged(&result, CreoLossCode::ReferenceConicWithoutCurve),
+        1
+    );
+    assert_eq!(charged(&result, CreoLossCode::CarrierReferenceEllipses), 0);
 }
 
 const PROTOTYPE_ROW: &[u8] = b"\xe3\xe0\x0aname\0PART_NUMBER\0\xe0\x00value\0\xe2\xe0\x01type\0\x33\xe0\x0avalue(s_val)\0PART\0\xe0\x01ref_id\0\xf1\xf6\xe0\x01ref_type\0\x02\xe0\x0aref_name\0\xe1\xe0\x0aunit\0\xe1\xe0\x01designated\0\x01\xf1\xf7\x1b";
@@ -97,8 +153,6 @@ fn text_row(name: &str, text: &[u8]) -> Vec<u8> {
     row
 }
 
-/// A part whose neutral section states the tolerance rows given, owned by
-/// the one annotation element of `ANNOTATION_ELEMENTS`.
 fn tolerance_part(rows: &[Vec<u8>]) -> EditableDecodeResult {
     let mut neutral = b"\xe0\x00attributes\0\xf4\x05\xf8".to_vec();
     neutral.push(u8::try_from(rows.len() + 1).expect("few rows"));
@@ -142,9 +196,35 @@ fn tolerances(result: &EditableDecodeResult) -> Vec<&cadmpeg_ir::pmi::GeometricT
 fn a_composite_tolerance_states_each_assumption_it_makes() {
     let result = tolerance_part(&composite_rows());
     assert_eq!(tolerances(&result).len(), 2);
+    let first = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|item| item.id.as_str() == "creo:annotation:pmi#3:42")
+        .expect("first segment");
+    let second = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|item| item.id.as_str() == "creo:annotation:pmi#3:42:segment2")
+        .expect("second segment");
+    let cadmpeg_ir::pmi::PmiDefinition::GeometricTolerance {
+        composite_of,
+        zones,
+        ..
+    } = &second.definition
+    else {
+        panic!("second segment")
+    };
+    assert_eq!(composite_of.as_ref(), Some(&first.id));
+    assert_eq!(
+        zones.first().map(|zone| &zone.form),
+        Some(&cadmpeg_ir::pmi::zones::ToleranceZoneForm::CylindricalOrCircular)
+    );
     for code in [
         CreoLossCode::PmiAssociationsUnresolved,
-        CreoLossCode::PmiModifiersUnresolved,
         CreoLossCode::PmiLengthUnitAssumed,
         CreoLossCode::PmiTextMagnitudeInferred,
         CreoLossCode::PmiDatumIdentityInferred,
@@ -152,11 +232,38 @@ fn a_composite_tolerance_states_each_assumption_it_makes() {
         assert_eq!(charged(&result, code), 1, "{code:?}");
     }
     for code in [
+        CreoLossCode::PmiModifiersUnresolved,
         CreoLossCode::PmiFirstAttributeAssumed,
         CreoLossCode::PmiDatumLabelUnresolved,
         CreoLossCode::PmiToleranceTargetInferred,
     ] {
         assert_eq!(charged(&result, code), 0, "{code:?}");
+    }
+}
+
+#[test]
+fn a_tolerance_without_modifiers_reports_no_unread_modifier() {
+    let result = tolerance_part(&[
+        tolerance_type_row("FLATNESS"),
+        PRIMARY_TOLERANCE_ROW.to_vec(),
+    ]);
+    assert_eq!(tolerances(&result).len(), 1);
+    assert_eq!(charged(&result, CreoLossCode::PmiModifiersUnresolved), 0);
+}
+
+#[test]
+fn displayed_lengths_charge_their_unit_assumption_only_when_transferred() {
+    for (text, expected) in [("1.5Ⓟ2", 1), ("1.5", 0), ("0.1Ⓟ2", 0)] {
+        let result = tolerance_part(&[
+            tolerance_type_row("POSITION"),
+            PRIMARY_TOLERANCE_ROW.to_vec(),
+            text_row("PTC_GTOL_1_TOL_STRING", text.as_bytes()),
+        ]);
+        assert_eq!(
+            charged(&result, CreoLossCode::PmiTextLengthUnitAssumed),
+            expected,
+            "{text}"
+        );
     }
 }
 
@@ -209,4 +316,23 @@ fn a_segment_with_one_unread_datum_label_has_no_datum_system_and_is_marked() {
         .collect();
     let marked = Some(cadmpeg_ir::topology::Unstated::Members);
     assert_eq!(marks, [(false, marked), (false, None)]);
+}
+
+#[test]
+fn the_tangent_plane_display_assumption_requires_both_conflicting_fields() {
+    for (text, logical, assumed) in [("1.5Ⓣ", 0, true), ("1.5Ⓣ", 1, false), ("1.5", 0, false)] {
+        let mut row = b"\xe3PTC_GTOL_TANGENT_PLANE\0\xe2\x35".to_vec();
+        row.push(logical);
+        row.extend_from_slice(b"\x2a\x03\xe1\xe1\x00");
+        let result = tolerance_part(&[
+            tolerance_type_row("SURFACE"),
+            PRIMARY_TOLERANCE_ROW.to_vec(),
+            text_row("PTC_GTOL_1_TOL_STRING", text.as_bytes()),
+            row,
+        ]);
+        assert_eq!(
+            charged(&result, CreoLossCode::PmiTangentPlaneDisplayAssumed),
+            usize::from(assumed)
+        );
+    }
 }

@@ -16,11 +16,13 @@ use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, BumpMap, TextureAssetId,
-    TextureMap2d, TextureRef,
+    Appearance, AppearanceBinding, AppearanceTarget, BumpMap, TextureAssetId, TextureMap2d,
+    TextureRef,
 };
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData};
+use cadmpeg_ir::assets::{image_media_type, Asset, AssetContent};
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::codec::DecodeBody;
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
@@ -28,11 +30,11 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal};
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{
     MeshColors, Meshed, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
     TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates,
@@ -41,11 +43,10 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, Face, FaceLoops, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::brep::patch::Trims;
 use crate::layers::Resource;
@@ -55,47 +56,37 @@ use crate::schema::mesh::{MeshData, Normals};
 use crate::schema::patch::PatchData;
 use crate::schema::shading::{Bound, SurfaceShader};
 use crate::schema::texture::SlotKind;
-use crate::schema::xform::{compose, invert, local_transform, Affine, XformError, IDENTITY};
+use crate::schema::xform::{local_transform, XformError};
 use crate::schema::Issues;
 use crate::stage::{Prim, Stage};
 use crate::text::syntax::{Layer, MetaValue, Value};
 
 mod brep;
+mod design;
 mod physics;
 mod physx;
 
-/// Millimetres per metre.
 const MILLIMETRES_PER_METRE: f64 = 1000.0;
 /// `metersPerUnit` when a layer does not state it (spec §10.1).
 const DEFAULT_METERS_PER_UNIT: f64 = 0.01;
-/// Operation that charges prim names the model keeps.
 const RETAIN_NAME: &str = "usd_prim_name";
-/// Operation that charges tessellation arrays the model keeps.
 const RETAIN_MESH: &str = "usd_mesh_arrays";
-/// Bytes one tessellation vertex row holds.
 const MESH_VERTEX_BYTES: usize = 48;
-/// Bytes one tessellation triangle row holds.
 const MESH_TRIANGLE_BYTES: usize = 12;
-/// Bytes one texture-coordinate value holds.
 const MESH_COORDINATE_BYTES: usize = 16;
-/// Bytes one mesh color value holds.
 const MESH_COLOR_BYTES: usize = 32;
 
 /// The stage metrics of a layer (spec §10.1).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Metrics {
-    /// Millimetres per scene unit.
     pub(crate) scale: f64,
     pub(crate) meters_per_unit: f64,
     /// Kilograms per scene mass unit (spec §16.1).
     pub(crate) kilograms_per_unit: f64,
     pub(crate) up_axis: UpAxis,
     pub(crate) default_prim: Option<String>,
-    /// `metersPerUnit` is authored and is not a positive finite number.
     pub(crate) malformed_units: bool,
-    /// `kilogramsPerUnit` is authored and is not a positive finite number.
     pub(crate) malformed_mass_units: bool,
-    /// `upAxis` is authored and is not the token `Y` or `Z`.
     pub(crate) malformed_up_axis: bool,
 }
 
@@ -111,7 +102,6 @@ fn layer_value<'l>(layer: &'l Layer, key: &str) -> Option<&'l Value> {
     })
 }
 
-/// The stage metrics `layer` states.
 pub(crate) fn metrics(layer: &Layer) -> Metrics {
     let authored = layer_value(layer, "metersPerUnit").map(|value| match value {
         Value::Number(number) => Some(number.float),
@@ -151,27 +141,22 @@ pub(crate) fn metrics(layer: &Layer) -> Metrics {
     }
 }
 
-/// How a prim joins the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
-    /// A transformable group.
     Group,
     Mesh,
     BasisCurves,
     NurbsCurves,
     NurbsPatch,
-    /// A `BrepArray` prim (spec §17).
-    BrepArray,
-    /// An intrinsic primitive: placed, with no geometry transferred.
+    /// A B-rep prim (spec §17).
+    Brep,
     Intrinsic,
-    /// A prim the model does not carry: its subtree is skipped.
+    /// A prim of the design schemas (spec §19).
+    Design,
     Skipped,
-    /// A prim another reader consumes: materials, shaders, subsets.
     Consumed,
 }
 
-/// The note on `target`, the direct binding of `prim`, where an inherited
-/// preview binding takes priority over it.
 fn outranked(stage: &Stage<'_>, prim: &Prim<'_>, target: &str) -> Option<String> {
     if crate::schema::shading::states_preview(prim) {
         return None;
@@ -190,70 +175,68 @@ fn role(type_name: Option<&str>) -> Role {
         Some("BasisCurves") => Role::BasisCurves,
         Some("NurbsCurves") => Role::NurbsCurves,
         Some("NurbsPatch") => Role::NurbsPatch,
-        Some(crate::brep::solid::PRIM_TYPE) => Role::BrepArray,
+        name if crate::brep::solid::is_brep_type(name) => Role::Brep,
         Some(
             "Cube" | "Sphere" | "Cylinder" | "Cone" | "Capsule" | "Plane" | "Cylinder_1"
             | "Capsule_1",
         ) => Role::Intrinsic,
+        name if design::is_design_type(name) => Role::Design,
         Some("Material" | "Shader" | "NodeGraph" | "GeomSubset") => Role::Consumed,
         Some(_) => Role::Skipped,
     }
 }
 
-/// Per-decode counts that become loss notes.
 #[derive(Default)]
 struct Tallies {
     skipped_types: BTreeMap<String, usize>,
-    /// Properties of group prims that no reader carries, by name.
     unread_properties: BTreeMap<String, usize>,
     intrinsic: BTreeMap<String, usize>,
-    /// Wire edges and point shells of `BrepArray` prims, by prim.
     brep_elements: BTreeMap<String, usize>,
-    /// Geometry subsets of `BrepArray` prims, by prim.
+    brep_carriers: BTreeMap<String, usize>,
     brep_subsets: BTreeMap<String, usize>,
-    /// Faces of `BrepArray` prims stated partial, with the reason.
+    brep_underived_pcurves: BTreeMap<String, usize>,
+    brep_untraced_pcurves: BTreeMap<String, usize>,
     unstated_boundaries: Vec<String>,
-    /// Transform-op stacks that break the op rules, with the reason.
     xform: Vec<String>,
-    /// Transform-op stacks with no affine map that the decoder transfers,
-    /// with the reason.
     xform_unread: Vec<String>,
     subdivision: usize,
     rejected_faces: usize,
+    approximated_faces: usize,
     dropped_subsets: usize,
     dropped_normals: usize,
     dropped_primvars: BTreeSet<String>,
     rejected_curves: usize,
     unread_curves: usize,
     joint_properties: Vec<String>,
-    /// `PhysX` properties that were not carried, by attribute path.
     solver_properties: Vec<String>,
-    /// `UsdPhysics` body properties that were not carried, by attribute
-    /// path.
     physics_properties: Vec<String>,
-    /// Patches whose trim loops do not bound a face, with the reason.
     trims: Vec<String>,
-    /// Patches whose trim loop directions disagree with their nesting.
     trim_regions: Vec<String>,
-    /// Patches whose faces have no loop, with the reason.
     boundaries: Vec<String>,
     ranges: usize,
     display_colors: BTreeSet<String>,
     materials: BTreeSet<String>,
     binding_drops: BTreeSet<String>,
-    /// Texture paths that name no package member or companion file.
+    texture_mappings: BTreeSet<String>,
+    texture_values: BTreeSet<String>,
     unlocated_textures: BTreeSet<String>,
     external: usize,
     metadata: BTreeMap<String, usize>,
     api_schemas: BTreeMap<String, usize>,
-    /// Records given up whole, each named by the id of the record that its
-    /// prim would define.
     given_up: Vec<GivenUpRecord>,
-    /// The `record.dropped-with` notes of the records dropped only because
-    /// they need a given-up record.
     dependents: Vec<LossNote>,
-    /// The attribute paths of malformed values that a give-up names.
     charged: BTreeSet<String>,
+}
+
+impl Tallies {
+    /// Counts each applied schema of `prim` that `reads` does not hold.
+    fn schemas(&mut self, prim: &Prim<'_>, reads: impl Fn(&str) -> bool) {
+        for schema in crate::schema::physx::applied(prim) {
+            if !reads(schema) {
+                *self.api_schemas.entry(schema.to_owned()).or_default() += 1;
+            }
+        }
+    }
 }
 
 /// Layer metadata keys the model reads (spec §4.3).
@@ -264,7 +247,6 @@ const LAYER_KEYS_READ: &[&str] = &[
     "defaultPrim",
     "subLayers",
 ];
-/// Applied API schemas whose properties the model reads.
 const API_SCHEMAS_READ: &[&str] = &[
     "MaterialBindingAPI",
     "PhysicsRigidBodyAPI",
@@ -273,15 +255,16 @@ const API_SCHEMAS_READ: &[&str] = &[
     "PhysicsMeshCollisionAPI",
     "PhysicsArticulationRootAPI",
     "PhysicsMaterialAPI",
+    crate::design::MATERIAL_DATA_API,
     crate::brep::solid::VERTEX_POINT_API,
     crate::brep::solid::EDGE_CURVE_API,
     crate::brep::solid::SURFACE_API,
     crate::brep::solid::TRIM_CURVE_API,
+    crate::brep::solid::MESH_API,
 ];
 
-/// Prefix of the multiple-apply drive schema, whose instances the joint
-/// reader reads.
 const DRIVE_API_PREFIX: &str = "PhysicsDriveAPI:";
+const LIMIT_API_PREFIX: &str = "PhysicsLimitAPI:";
 
 /// Prim metadata keys the model or the stage reads (spec §4.4).
 const PRIM_KEYS_READ: &[&str] = &[
@@ -308,44 +291,33 @@ struct Builder<'s, 'l, 'c, 'a> {
     ir: &'s mut CadIr,
     issues: Issues,
     tallies: Tallies,
-    /// Definitions written, by key.
     definitions: BTreeSet<String>,
-    /// The occurrences each definition places, by definition key; the stage's
-    /// under `None`.
     owned: BTreeMap<Option<String>, Vec<cadmpeg_ir::ids::OccurrenceId>>,
-    /// Definitions of the documents external arcs name, by identity.
     externals: BTreeMap<cadmpeg_ir::ids::ProductDefinitionId, ProductDefinition>,
-    /// Group prims folded into the B-rep of one `BrepArray` child, with the
-    /// child, by path.
     folded: BTreeMap<String, usize>,
-    /// Prototype ordinals by instance key.
+    breps: BTreeMap<String, brep::CachedBrep>,
     prototypes: BTreeMap<String, usize>,
     appearances: BTreeSet<String>,
-    /// Material prims written as physical materials.
     physical_materials: BTreeSet<String>,
     colliders: BTreeSet<cadmpeg_ir::ids::ColliderId>,
-    /// The asset of each image, by the identity of its file.
     assets: BTreeMap<String, cadmpeg_ir::assets::AssetId>,
-    /// The images so far by the name that their asset identities hold.
     asset_names: BTreeMap<String, usize>,
-    /// Definitions that own a body.
     bodied: BTreeSet<String>,
-    /// Definitions whose geometry is a mesh.
     meshed: BTreeSet<String>,
-    /// Joint prims, resolved after every occurrence exists.
     pending_joints: Vec<physics::PendingJoint>,
-    /// The design joint feature stated for each joint.
     joint_features: BTreeMap<cadmpeg_ir::products::JointId, cadmpeg_ir::design::ids::FeatureId>,
     pending_physx: Vec<physx::PendingSettings>,
     admitted: u64,
     transferred: bool,
-    /// Whether the stage holds joints that the decode depth leaves out of
-    /// the design.
-    joints_beyond_depth: bool,
+    design_beyond_depth: bool,
+    /// The path of the first prim of each definition key.
+    first_paths: BTreeMap<String, String>,
+    joint_paths: BTreeMap<String, cadmpeg_ir::design::ids::FeatureId>,
+    elements: BTreeMap<String, design::Elements>,
+    /// The mesh record of each prim that is the fallback of a B-rep.
+    fallback_ids: BTreeMap<String, String>,
 }
 
-/// Writes the model of the root layer stack of `layers` into `ir` and its
-/// losses into `body`. Returns whether any geometry was transferred.
 pub(crate) fn build<'a>(
     ctx: &DecodeContext<'a>,
     layers: &crate::layers::Layers<'a>,
@@ -368,6 +340,7 @@ pub(crate) fn build<'a>(
         owned: BTreeMap::new(),
         externals: BTreeMap::new(),
         folded: BTreeMap::new(),
+        breps: BTreeMap::new(),
         prototypes: BTreeMap::new(),
         appearances: BTreeSet::new(),
         physical_materials: BTreeSet::new(),
@@ -381,7 +354,11 @@ pub(crate) fn build<'a>(
         pending_physx: Vec::new(),
         admitted,
         transferred: false,
-        joints_beyond_depth: false,
+        design_beyond_depth: false,
+        first_paths: BTreeMap::new(),
+        joint_paths: BTreeMap::new(),
+        elements: BTreeMap::new(),
+        fallback_ids: BTreeMap::new(),
     };
     for prim in &stage.prims {
         let preview = crate::schema::shading::states_preview(prim);
@@ -391,14 +368,14 @@ pub(crate) fn build<'a>(
             builder.tallies.binding_drops.extend(outranked);
         }
         for name in prim.property_names() {
-            if !name.starts_with("material:binding") || name == "material:binding:physics" {
+            if !name.starts_with("material:binding") {
                 continue;
             }
-            let dropped = name.starts_with("material:binding:")
-                && !matches!(
-                    name,
-                    "material:binding:preview" | "material:binding:physics"
-                );
+            let dropped = if name == "material:binding:physics" {
+                !physics::reads_physics_binding(&stage, prim)
+            } else {
+                name.starts_with("material:binding:") && name != "material:binding:preview"
+            };
             let mut targets = prim.relationship_targets(name);
             let unmapped = targets.is_empty()
                 && matches!(name, "material:binding" | "material:binding:preview");
@@ -417,7 +394,7 @@ pub(crate) fn build<'a>(
         }
     }
     for root in stage.roots.clone() {
-        builder.prim(root, None, &IDENTITY)?;
+        builder.prim(root, None, Transform::identity())?;
     }
     let stated_occurrences: BTreeSet<&str> = builder
         .ir
@@ -453,13 +430,28 @@ pub(crate) fn build<'a>(
                 .insert(format!("{}: material {material}", prim.path));
         }
     }
+    if stage.roots.iter().any(|root| {
+        stage
+            .prims
+            .get(*root)
+            .is_some_and(|root| design::is_design_type(root.type_name()))
+    }) {
+        builder.owned.entry(None).or_default();
+    }
     builder.own_occurrences()?;
     let pending = std::mem::take(&mut builder.pending_joints);
+    builder.materials_with_data()?;
     builder.joints(pending)?;
     builder.finish_physx()?;
+    if builder.reads_design() {
+        builder.design()?;
+    }
     let transferred = builder.transferred;
-    let joints_beyond_depth = builder.joints_beyond_depth;
-    let issues = std::mem::take(&mut builder.issues);
+    let design_beyond_depth = builder.design_beyond_depth;
+    let mut issues = std::mem::take(&mut builder.issues);
+    for entry in std::mem::take(&mut builder.breps).into_values() {
+        brep::merge_issues(&mut issues, entry.issues);
+    }
     let tallies = std::mem::take(&mut builder.tallies);
     builder.ir.finalize();
     let layer_keys: BTreeSet<&str> = layers
@@ -492,15 +484,13 @@ pub(crate) fn build<'a>(
     }
     body.losses.extend(composition_losses(&stage));
     body.losses.extend(tally_losses(&tallies, &issues, metrics));
-    if joints_beyond_depth {
+    if design_beyond_depth {
         body.source_holds(ArenaClass::Design);
     }
     Ok(transferred)
 }
 
 impl Builder<'_, '_, '_, '_> {
-    /// Lists each definition's occurrences on it, and adds the stage, which
-    /// places the root prims, and the documents external arcs name.
     fn own_occurrences(&mut self) -> Result<(), CodecError> {
         let mut owned = std::mem::take(&mut self.owned);
         let roots = owned.remove(&None);
@@ -536,18 +526,23 @@ impl Builder<'_, '_, '_, '_> {
         )
     }
 
-    /// The definition key of a prim: its path, or for a prim inside an
-    /// instance, its prototype and relative path. An instance prim whose own
-    /// opinions only place it shares the definition of its prototype.
     fn definition_key(&mut self, prim: &Prim<'_>) -> String {
         let (key, relative) = match (&prim.in_instance, &prim.instance_key) {
+            _ if prim
+                .nested
+                .as_ref()
+                .is_some_and(|(_, relative)| !relative.is_empty() || places_only(prim)) =>
+            {
+                let (key, relative) = prim.nested.clone().unwrap_or_default();
+                (key, (!relative.is_empty()).then_some(relative))
+            }
             (Some((root, relative)), _) => (
                 self.stage
                     .prims
                     .get(*root)
                     .and_then(|root| root.instance_key.clone())
                     .unwrap_or_default(),
-                Some(relative.as_str()),
+                Some(relative.clone()),
             ),
             (None, Some(key)) if places_only(prim) => (key.clone(), None),
             _ => return prim.path.clone(),
@@ -560,15 +555,11 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// Adds the occurrence of prim `index`, which the definition `owner` (the
-    /// stage when `None`) places, and, the first time its definition is
-    /// written, the occurrences of its descendants. Returns whether an
-    /// occurrence was added.
     fn prim(
         &mut self,
         index: usize,
         owner: Option<&str>,
-        parent_world: &Affine,
+        parent_world: Transform,
     ) -> Result<bool, CodecError> {
         let stage = self.stage;
         let Some(prim) = stage.prims.get(index) else {
@@ -582,6 +573,11 @@ impl Builder<'_, '_, '_, '_> {
             .type_name()
             .and_then(crate::schema::physics::JointType::of)
         {
+            self.tallies.schemas(prim, |schema| {
+                schema.starts_with(DRIVE_API_PREFIX)
+                    || schema.starts_with(LIMIT_API_PREFIX)
+                    || crate::schema::physx::holder(crate::schema::physx::split(schema).0).is_some()
+            });
             let data = crate::schema::physics::joint(prim, kind, &mut self.issues);
             self.pending_joints.push(physics::PendingJoint {
                 path: prim.path.clone(),
@@ -597,19 +593,27 @@ impl Builder<'_, '_, '_, '_> {
                 return Ok(false);
             }
             Role::Consumed => return Ok(false),
-            Role::Mesh | Role::NurbsPatch if brep::is_fallback(stage, prim, &mut self.issues) => {
+            Role::Design => {
+                self.design_beyond_depth |= !self.reads_design();
+                return Ok(false);
+            }
+            Role::Group if design::holds_only_design(stage, prim) => {
+                self.design_beyond_depth |= !self.reads_design();
+                return Ok(false);
+            }
+            Role::Mesh | Role::NurbsPatch if self.is_fallback_brep(prim) => {
                 return Ok(false);
             }
             Role::Group if holds_only_shading(stage, prim) => {
                 for child in prim.children.clone() {
-                    self.collect_unplaced(child, parent_world)?;
+                    self.collect_unplaced(child)?;
                 }
                 return Ok(false);
             }
             _ => {}
         }
         if role == Role::Group {
-            if let Some(source) = brep::folded(stage, prim, &mut self.issues) {
+            if let Some(source) = self.folded_brep(prim) {
                 self.folded.insert(prim.path.clone(), source);
             }
         }
@@ -622,43 +626,45 @@ impl Builder<'_, '_, '_, '_> {
                 };
                 tally.push(format!("{}: {reason}", prim.path));
                 crate::schema::xform::LocalTransform {
-                    matrix: IDENTITY,
+                    matrix: Transform::identity(),
                     resets_stack: false,
                 }
             }
         };
         let placement = if local.resets_stack {
-            match invert(parent_world) {
-                Some(inverse) => compose(&inverse, &local.matrix),
-                None => {
-                    self.tallies
-                        .xform_unread
-                        .push(format!("{}: the parent transform is singular", prim.path));
-                    local.matrix
-                }
-            }
+            let relative = parent_world
+                .try_inverse_affine()
+                .and_then(|inverse| inverse.compose(local.matrix));
+            relative.unwrap_or_else(|error| {
+                self.tallies.xform_unread.push(format!(
+                    "{}: the inverse of the parent transform is not usable: {error}",
+                    prim.path
+                ));
+                local.matrix
+            })
         } else {
             local.matrix
         };
-        let world = compose(parent_world, &placement);
-        let transform = self.transform(&placement).unwrap_or_else(|| {
+        let world = parent_world.compose(placement).unwrap_or_else(|_| {
+            self.tallies.xform_unread.push(format!(
+                "{}: the transform composed with those of its parents is not finite",
+                prim.path
+            ));
+            parent_world
+        });
+        let transform = self.transform(placement).unwrap_or_else(|| {
             self.tallies
                 .xform_unread
                 .push(format!("{}: the transform is not finite", prim.path));
             Transform::identity()
         });
-        for schema in crate::schema::physx::applied(prim) {
-            if !API_SCHEMAS_READ.contains(&schema)
-                && !schema.starts_with(DRIVE_API_PREFIX)
-                && crate::schema::physx::holder(crate::schema::physx::split(schema).0).is_none()
-            {
-                *self
-                    .tallies
-                    .api_schemas
-                    .entry(schema.to_owned())
-                    .or_default() += 1;
-            }
-        }
+        self.tallies.schemas(prim, |schema| {
+            API_SCHEMAS_READ.contains(&schema)
+                || schema.starts_with(DRIVE_API_PREFIX)
+                || (schema.starts_with(crate::brep::solid::exact::API_PREFIX)
+                    && crate::brep::solid::is_brep_type(prim.type_name()))
+                || crate::schema::physx::holder(crate::schema::physx::split(schema).0).is_some()
+        });
         for site in &prim.sites {
             for item in site.metadata {
                 if !PRIM_KEYS_READ.contains(&item.key.as_str()) {
@@ -667,18 +673,41 @@ impl Builder<'_, '_, '_, '_> {
             }
         }
         if let Some(owner) = owner {
-            if self.primitive_collider(prim, owner, &placement)? {
+            if self.primitive_collider(prim, owner, placement)? {
                 return Ok(false);
             }
         }
         let definition = self.definition_key(prim);
-        let visibility = crate::schema::token(prim, "visibility", &mut self.issues);
-        let purpose = crate::schema::token(prim, "purpose", &mut self.issues);
-        let visible = (visibility.as_deref() == Some("invisible")
-            || matches!(purpose.as_deref(), Some("guide" | "proxy")))
-        .then_some(false);
+        let mut unread = Vec::new();
+        let shown = crate::schema::choice(
+            prim,
+            "visibility",
+            &[("inherited", true), ("invisible", false)],
+            &mut self.issues,
+            &mut unread,
+        )
+        .unwrap_or(true);
+        let rendered = crate::schema::choice(
+            prim,
+            "purpose",
+            &[
+                ("default", true),
+                ("render", true),
+                ("proxy", false),
+                ("guide", false),
+            ],
+            &mut self.issues,
+            &mut unread,
+        )
+        .unwrap_or(true);
+        for name in unread {
+            *self.tallies.unread_properties.entry(name).or_default() += 1;
+        }
+        let visible = (!shown || !rendered).then_some(false);
         let first = self.definitions.insert(definition.clone());
         if first {
+            self.first_paths
+                .insert(definition.clone(), prim.path.clone());
             self.definition(prim, role, &definition)?;
         }
         let folded = self.folded.contains_key(&prim.path);
@@ -690,7 +719,7 @@ impl Builder<'_, '_, '_, '_> {
             crate::ids::definition(&definition),
             Some(transform),
         );
-        occurrence.name = Some(display_name(prim).to_owned());
+        occurrence.name = Some(prim.display_name().to_owned());
         occurrence.visible = visible;
         self.ir.model.occurrences.push(occurrence);
         self.owned
@@ -707,8 +736,6 @@ impl Builder<'_, '_, '_, '_> {
             physics::PhysicsOwner::Occurrence
         };
         self.physics_apis(prim, &definition, owner)?;
-        // A definition another instance already wrote states its prototype's
-        // descendants once, in it.
         if !first {
             return Ok(true);
         }
@@ -747,23 +774,15 @@ impl Builder<'_, '_, '_, '_> {
             {
                 continue;
             }
-            self.prim(child, Some(&definition), &world)?;
+            self.prim(child, Some(&definition), world)?;
         }
         Ok(true)
     }
 
-    /// An occurrence transform: `matrix` with its translation in millimetres.
-    fn transform(&self, matrix: &Affine) -> Option<Transform> {
-        let mut rows = *matrix;
-        for row in &mut rows {
-            row[3] *= self.scale;
-        }
-        Transform::affine(rows)
+    fn transform(&self, matrix: Transform) -> Option<Transform> {
+        matrix.scaled_translation(PositiveReal::new(self.scale)?)
     }
 
-    /// The text of a give-up whose record the reads begun at `since` were to
-    /// build: `error`, then the malformed values those reads recorded. The
-    /// give-up is the one report entry of each such value.
     fn charge_malformed(&mut self, since: usize, error: impl std::fmt::Display) -> String {
         let malformed = self.issues.malformed.get(since..).unwrap_or_default();
         if malformed.is_empty() {
@@ -787,14 +806,11 @@ impl Builder<'_, '_, '_, '_> {
         FinitePoint3::new(Point3::new(x * self.scale, y * self.scale, z * self.scale))
     }
 
-    /// Writes the definition of `prim` and its geometry.
     fn definition(&mut self, prim: &Prim<'_>, role: Role, key: &str) -> Result<(), CodecError> {
         let kind = match role {
-            Role::Mesh
-            | Role::BasisCurves
-            | Role::NurbsCurves
-            | Role::NurbsPatch
-            | Role::BrepArray => ProductDefinitionKind::Object,
+            Role::Mesh | Role::BasisCurves | Role::NurbsCurves | Role::NurbsPatch | Role::Brep => {
+                ProductDefinitionKind::Object
+            }
             _ => match prim.metadata_text("kind") {
                 Some("component" | "assembly" | "subcomponent") => ProductDefinitionKind::Part,
                 _ => ProductDefinitionKind::Group,
@@ -818,8 +834,8 @@ impl Builder<'_, '_, '_, '_> {
                         let bodies = self.brep_array(source_prim, &fallbacks, key, true)?;
                         let local = local_transform(source_prim, &mut self.issues)
                             .ok()
-                            .filter(|local| local.matrix != IDENTITY)
-                            .and_then(|local| self.transform(&local.matrix));
+                            .filter(|local| local.matrix != Transform::identity())
+                            .and_then(|local| self.transform(local.matrix));
                         for body in &mut self.ir.geometry.bodies[start..] {
                             body.transform = local;
                             body.name = Some(definition_name(prim, key).to_owned());
@@ -829,7 +845,7 @@ impl Builder<'_, '_, '_, '_> {
                     None => Vec::new(),
                 }
             }
-            (Role::BrepArray, _) => self.brep_array(prim, &[], key, false)?,
+            (Role::Brep, _) => self.brep_array(prim, &[], key, false)?,
             _ => self.single_body(prim, role, key)?.into_iter().collect(),
         };
         if matches!(
@@ -869,7 +885,6 @@ impl Builder<'_, '_, '_, '_> {
         self.admit("usd_definition")
     }
 
-    /// The body of a geometry prim of `role` other than a `BrepArray`.
     fn single_body(
         &mut self,
         prim: &Prim<'_>,
@@ -889,7 +904,9 @@ impl Builder<'_, '_, '_, '_> {
                 self.curves(prim, key, curves, since)?
             }
             Role::NurbsPatch => self.patch(prim, key)?,
-            Role::Intrinsic => match crate::schema::intrinsic::records(prim, &mut self.issues) {
+            Role::Intrinsic => match crate::schema::intrinsic::read(prim, &mut self.issues)
+                .and_then(crate::intrinsic::records)
+            {
                 Ok(records) => match self.brep_body(prim, key, &records)? {
                     Ok(body) => Some(body),
                     Err(reason) => {
@@ -904,12 +921,10 @@ impl Builder<'_, '_, '_, '_> {
                     None
                 }
             },
-            Role::Group | Role::Skipped | Role::Consumed | Role::BrepArray => None,
+            Role::Group | Role::Skipped | Role::Consumed | Role::Brep | Role::Design => None,
         })
     }
 
-    /// Tallies the properties of group prim `prim` that no reader carries.
-    /// Its primvars join the primvar tally.
     fn unread_group_properties(&mut self, prim: &Prim<'_>) {
         for name in prim.property_names() {
             if group_property_read(prim, name) {
@@ -927,7 +942,6 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// Records the primvars of a geometry prim that the model does not carry.
     fn unconsumed_primvars(&mut self, prim: &Prim<'_>, role: Role) {
         let coordinates = if role == Role::Mesh {
             crate::schema::mesh::texture_coordinate_primvars(prim)
@@ -950,16 +964,14 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// The color space that a gprim's `primvars:displayColor` is stated in.
     fn display_color_space(&mut self, prim: &Prim<'_>) -> crate::color::ColorSpace {
         if prim.has_attribute("primvars:displayColor") {
-            crate::color::color_space(self.stage, prim, "primvars:displayColor", &mut self.issues)
+            crate::schema::color_space(self.stage, prim, "primvars:displayColor", &mut self.issues)
         } else {
             crate::color::ColorSpace::Linear
         }
     }
 
-    /// The body color a gprim's constant display color states.
     fn display_color(&mut self, prim: &Prim<'_>) -> Option<Color> {
         let space = self.display_color_space(prim);
         if space == crate::color::ColorSpace::Unsupported {
@@ -975,13 +987,9 @@ impl Builder<'_, '_, '_, '_> {
     fn body(&mut self, prim: &Prim<'_>, key: &str, kind: BodyKind) {
         let color = self.display_color(prim);
         self.ir.geometry.bodies.push(Body {
-            id: crate::ids::body(key),
-            kind,
-            transform: None,
             name: Some(definition_name(prim, key).to_owned()),
             color,
-            visible: None,
-            unstated: None,
+            ..Body::new(crate::ids::body(key), kind)
         });
     }
 
@@ -1021,21 +1029,24 @@ impl Builder<'_, '_, '_, '_> {
         Ok(None)
     }
 
-    /// The tessellation `key` of `mesh`, which mesh `prim` states, with its
-    /// constant display color. Charges what the model keeps of the mesh and
-    /// records what it does not. A mesh with no tessellation is given up.
     fn mesh_tessellation(
         &mut self,
         prim: &Prim<'_>,
         key: &str,
         mesh: &MeshData,
     ) -> Result<Option<(Tessellation, Option<Color>)>, CodecError> {
+        for name in &mesh.unread_tokens {
+            *self
+                .tallies
+                .unread_properties
+                .entry(name.clone())
+                .or_default() += 1;
+        }
         let coordinate_values: usize = mesh
             .texture_coordinates
             .iter()
             .map(|set| set.values.len())
             .sum();
-        // A color space that no conversion reaches leaves the mesh uncolored.
         let space = match self.display_color_space(prim) {
             crate::color::ColorSpace::Unsupported => None,
             space => Some(space),
@@ -1058,6 +1069,7 @@ impl Builder<'_, '_, '_, '_> {
                 .insert(format!("primvars:{name}"));
         }
         self.tallies.rejected_faces += mesh.rejected_faces;
+        self.tallies.approximated_faces += mesh.approximated_faces;
         self.tallies.dropped_subsets += mesh.dropped_subsets.len();
         if mesh.dropped_normals {
             self.tallies.dropped_normals += 1;
@@ -1083,8 +1095,6 @@ impl Builder<'_, '_, '_, '_> {
         Ok(Some((tessellation, color)))
     }
 
-    /// Gives up the tessellation `key` of a mesh that states no surface, for
-    /// `cause`. The reads begun at `since` read the mesh.
     fn give_up_unread_mesh(&mut self, key: &str, cause: Cause, since: usize) {
         let error = self.charge_malformed(
             since,
@@ -1093,9 +1103,6 @@ impl Builder<'_, '_, '_, '_> {
         self.give_up_mesh(key, cause, error, &[]);
     }
 
-    /// Gives up the tessellation that a mesh prim would define for `key`,
-    /// for `cause` with the text `error`, and drops with it each appearance
-    /// binding that would target it.
     fn give_up_mesh(
         &mut self,
         key: &str,
@@ -1115,13 +1122,11 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// Records that the appearance binding `binding`, which the material of
-    /// `prim` would state, is dropped with `tessellation`.
     fn drop_binding_with(
         &mut self,
         prim: &Prim<'_>,
         binding: cadmpeg_ir::ids::AppearanceBindingId,
-        tessellation: &cadmpeg_ir::tessellation::TessellationId,
+        tessellation: &cadmpeg_ir::ids::TessellationId,
     ) {
         let bound = crate::schema::shading::direct_binding(prim).map(|(target, _)| {
             crate::schema::shading::material(self.stage, &target, &mut Issues::default())
@@ -1186,8 +1191,6 @@ impl Builder<'_, '_, '_, '_> {
             })
             .collect();
         if !groups.is_empty() {
-            // The triangles no subset claims are one unnamed group, so that
-            // the groups partition the mesh.
             let claimed: BTreeSet<u32> = groups
                 .iter()
                 .flat_map(|group| group.triangles.iter().copied())
@@ -1213,24 +1216,26 @@ impl Builder<'_, '_, '_, '_> {
                     .collect::<Option<_>>()
                     .ok_or("a texture coordinate is not finite")?;
                 Ok(TextureCoordinates {
-                    name,
-                    addressing: if set.per_vertex {
-                        TextureCoordinateAddressing::Vertex
-                    } else {
-                        TextureCoordinateAddressing::Corner
-                    },
                     values,
+                    ..TextureCoordinates::new(
+                        name,
+                        if set.per_vertex {
+                            TextureCoordinateAddressing::Vertex
+                        } else {
+                            TextureCoordinateAddressing::Corner
+                        },
+                    )
                 })
             })
             .collect::<Result<Vec<_>, &str>>()?;
         let colors = match (mesh.colors.as_ref(), space) {
             (Some((addressing, values)), Some(space)) => Some(MeshColors {
-                addressing: *addressing,
                 values: values
                     .iter()
                     .map(|value| color_from_values(*value, Some(space)))
                     .collect::<Option<_>>()
                     .ok_or("a color is not a unit fraction")?,
+                ..MeshColors::new(*addressing)
             }),
             _ => None,
         };
@@ -1261,12 +1266,6 @@ impl Builder<'_, '_, '_, '_> {
         )
     }
 
-    /// The surface of the material `target`, which `prim` binds. Records the
-    /// binding as dropped where an inherited preview binding takes its place,
-    /// or where the model reads no surface of the material.
-    ///
-    /// A preview binding outside the instance that holds `prim` applies to that
-    /// instance only, so the definition keeps the binding of `prim`.
     fn bound_surface(&mut self, prim: &Prim<'_>, target: &str) -> Option<SurfaceShader> {
         if let Some(note) = outranked(self.stage, prim, target) {
             self.tallies.binding_drops.insert(note);
@@ -1288,9 +1287,6 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// Whether the binding of `parent`, which is stronger than those of its
-    /// descendants, takes the place of the binding of its subset `child` in
-    /// one definition. Records the binding that it drops.
     fn covers_subset(&mut self, parent: &Prim<'_>, child: &Prim<'_>) -> bool {
         use crate::schema::shading::{direct_binding, states_preview};
         let (Some((covering, true)), Some((own, _))) =
@@ -1308,8 +1304,6 @@ impl Builder<'_, '_, '_, '_> {
         true
     }
 
-    /// Binds the appearance of `surface` to `target` for the prim at
-    /// `source`.
     fn bind_surface(
         &mut self,
         surface: &SurfaceShader,
@@ -1322,7 +1316,6 @@ impl Builder<'_, '_, '_, '_> {
         self.bind(appearance, id, target, precedence, source)
     }
 
-    /// Binds `appearance` to `target` for the prim at `source`.
     fn bind(
         &mut self,
         appearance: cadmpeg_ir::ids::AppearanceId,
@@ -1332,24 +1325,23 @@ impl Builder<'_, '_, '_, '_> {
         source: &str,
     ) -> Result<(), CodecError> {
         self.ir.model.appearance_bindings.push(AppearanceBinding {
-            id,
-            target: target.into(),
-            appearance,
             precedence,
             source_entity_id: Some(source.to_owned()),
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
+            ..AppearanceBinding::new(id, target, appearance)
         });
         self.admit("usd_appearance")
     }
 
-    /// The appearance of `surface`, added on first use.
     fn appearance(
         &mut self,
         surface: &SurfaceShader,
     ) -> Result<cadmpeg_ir::ids::AppearanceId, CodecError> {
-        if !surface.connected.is_empty() {
+        if !surface.connected.is_empty()
+            || surface
+                .inputs
+                .iter()
+                .any(|(_, value)| !matches!(value.len(), 1 | 3))
+        {
             self.tallies.materials.insert(surface.material.clone());
         }
         if self.appearances.insert(surface.material.clone()) {
@@ -1361,8 +1353,6 @@ impl Builder<'_, '_, '_, '_> {
         Ok(crate::ids::appearance(&surface.material))
     }
 
-    /// Binds the material that the geometry subset at `path` binds to its
-    /// triangle group of the tessellation of definition `key`.
     fn subset_material(&mut self, path: &str, key: &str) -> Result<(), CodecError> {
         let Some(subset) = self.stage.find(path) else {
             return Ok(());
@@ -1385,34 +1375,32 @@ impl Builder<'_, '_, '_, '_> {
         )
     }
 
-    /// The MDL module of `surface`: the identity of the file it names, or
-    /// the path as written for a module that the MDL search path finds.
     fn module(&self, surface: &SurfaceShader) -> Option<String> {
         let (path, layer) = surface.module.as_ref()?;
         Some(match self.layers.texture(self.ctx, *layer, path) {
-            Resource::Located(id) => id,
+            Resource::Located(_) => self.layers.path_from_input(*layer, path),
+            Resource::Unlocated if path.starts_with("./") || path.starts_with("../") => {
+                self.layers.path_from_input(*layer, path)
+            }
             Resource::Embedded { .. } | Resource::Unlocated => path.clone(),
         })
     }
 
-    /// The texture references of `surface`, with an asset for each image
-    /// file that the model does not hold yet.
     fn textures(&mut self, surface: &SurfaceShader) -> Result<Vec<TextureRef>, CodecError> {
         let mut out = Vec::new();
         for slot in &surface.textures {
             let texture = &slot.texture;
             let resource = self.layers.texture(self.ctx, texture.layer, &texture.file);
+            let path = self.layers.path_from_input(texture.layer, &texture.file);
             let identity = match &resource {
                 Resource::Embedded { id, .. } | Resource::Located(id) => id.clone(),
                 Resource::Unlocated => {
-                    self.tallies.unlocated_textures.insert(texture.file.clone());
-                    texture.file.clone()
+                    self.tallies.unlocated_textures.insert(path.clone());
+                    path.clone()
                 }
             };
             let known = self.assets.get(&identity).cloned();
             let asset = known.clone().unwrap_or_else(|| {
-                // The identity of a file is its place on this machine, and
-                // reports state asset identities.
                 let name = match &resource {
                     Resource::Embedded { name, .. } => format!("[{name}]"),
                     Resource::Located(_) | Resource::Unlocated => texture.file.clone(),
@@ -1424,33 +1412,49 @@ impl Builder<'_, '_, '_, '_> {
                 asset
             });
             if known.is_none() {
-                let content = match resource {
-                    Resource::Embedded { package, name, .. } => {
-                        let bytes = package.snapshot.open(self.ctx, &name)?.window().to_vec();
-                        AssetData::new(bytes).map(|data| AssetContent::Embedded { data })
-                    }
-                    Resource::Located(_) | Resource::Unlocated => {
-                        NonBlankString::new(identity).map(|uri| AssetContent::External { uri })
-                    }
-                };
-                let Some(content) = content else {
-                    self.tallies.materials.insert(surface.material.clone());
-                    continue;
-                };
-                self.ctx.charge_entities(1, "usd_texture_asset")?;
                 let name = texture
                     .file
                     .rsplit(['/', '\\'])
                     .next()
-                    .and_then(|name| NonBlankString::new(name.to_owned()));
-                self.ir.model.assets.push(Asset {
-                    id: asset.clone(),
-                    name,
-                    media_type: image_media_type(&texture.file)
-                        .and_then(|media| NonBlankString::new(media.to_owned())),
-                    content,
-                    native_ref: None,
-                });
+                    .filter(|name| !name.trim().is_empty());
+                let media_type = image_media_type(&texture.file);
+                let stated = match resource {
+                    Resource::Embedded {
+                        package,
+                        name: member,
+                        ..
+                    } => Asset::embed(
+                        self.ctx,
+                        "retain USD texture image",
+                        asset.clone(),
+                        name,
+                        media_type,
+                        package.snapshot.open(self.ctx, &member)?.window(),
+                    )?,
+                    Resource::Located(_) | Resource::Unlocated => {
+                        NonBlankString::new(path).map(|uri| Asset {
+                            name: name.and_then(NonBlankString::new),
+                            media_type: media_type.and_then(NonBlankString::new),
+                            ..Asset::new(asset.clone(), AssetContent::External { uri })
+                        })
+                    }
+                };
+                let Some(stated) = stated else {
+                    self.tallies.materials.insert(surface.material.clone());
+                    continue;
+                };
+                self.ctx.charge_entities(1, "usd_texture_asset")?;
+                self.ir.model.assets.push(stated);
+            }
+            if !texture.mapped {
+                self.tallies
+                    .texture_mappings
+                    .insert(format!("{}.{}", surface.material, slot.slot));
+            }
+            for input in texture.approximated(slot.kind) {
+                self.tallies
+                    .texture_values
+                    .insert(format!("{}.{}: {input}", surface.material, slot.slot));
             }
             let slot_name = match (slot.kind, texture.channel) {
                 (SlotKind::Scalar, channel) => format!("{}.{}", slot.slot, channel.unwrap_or('r')),
@@ -1458,34 +1462,31 @@ impl Builder<'_, '_, '_, '_> {
             };
             let real = |value: f64| FiniteReal::new(value).unwrap_or(FiniteReal::ZERO);
             out.push(TextureRef {
-                asset_guid: TextureAssetId::Asset(asset),
-                slot: slot_name,
-                schema: texture.node.clone(),
                 paths: vec![texture.file.clone()],
-                urn: None,
-                mapping: TextureMap2d {
-                    map_channel: None,
-                    uvw_source: None,
-                    u_offset: Some(real(texture.translation[0])),
-                    v_offset: Some(real(texture.translation[1])),
-                    u_scale: Some(real(texture.scale[0])),
-                    v_scale: Some(real(texture.scale[1])),
-                    rotation: Some(
-                        Angle::new(texture.rotation.to_radians()).unwrap_or(Angle::ZERO),
-                    ),
-                    repeat_u: Some(texture.repeat[0]),
-                    repeat_v: Some(texture.repeat[1]),
-                    real_world_offset_x: None,
-                    real_world_offset_y: None,
-                    real_world_scale_x: None,
-                    real_world_scale_y: None,
-                    coordinates: texture.coordinates.clone().and_then(NonBlankString::new),
-                },
                 bump: (slot.kind == SlotKind::Normal).then_some(BumpMap {
                     normal_map: Some(true),
-                    depth: None,
-                    normal_scale: None,
+                    normal_scale: texture.normal_scale.and_then(FiniteReal::new),
+                    ..BumpMap::new()
                 }),
+                ..TextureRef::new(
+                    TextureAssetId::Asset(asset),
+                    slot_name,
+                    texture.node.clone(),
+                    TextureMap2d {
+                        u_offset: Some(real(texture.transform.translation[0])),
+                        v_offset: Some(real(texture.transform.translation[1])),
+                        u_scale: Some(real(texture.transform.scale[0])),
+                        v_scale: Some(real(texture.transform.scale[1])),
+                        rotation: Some(
+                            Angle::new(texture.transform.rotation.to_radians())
+                                .unwrap_or(Angle::ZERO),
+                        ),
+                        repeat_u: Some(texture.repeat[0]),
+                        repeat_v: Some(texture.repeat[1]),
+                        coordinates: texture.coordinates.clone().and_then(NonBlankString::new),
+                        ..TextureMap2d::new()
+                    },
+                )
             });
         }
         Ok(out)
@@ -1536,8 +1537,8 @@ impl Builder<'_, '_, '_, '_> {
                 continue;
             };
             let Some(domain) = curve.range.or_else(|| {
-                cadmpeg_ir::eval::nurbs_curve_parameter_domain(&nurbs)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(&nurbs)
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             }) else {
                 reject();
                 continue;
@@ -1554,7 +1555,7 @@ impl Builder<'_, '_, '_, '_> {
                 reject();
                 continue;
             };
-            let closed = start == end;
+            let closed = start.get().distance(end.get()) <= self.ir.tolerances.linear.get();
             let curve_id = crate::ids::curve(key, ordinal);
             let carrier = EdgeCarrier::new(Some(curve_id.clone()), Some(domain));
             let Ok(carrier) = carrier else {
@@ -1563,12 +1564,13 @@ impl Builder<'_, '_, '_, '_> {
             };
             let parameter_range = curve
                 .range
-                .and_then(cadmpeg_ir::topology::IncreasingParameterInterval::new);
+                .and_then(cadmpeg_ir::scalar::IncreasingParameterInterval::new);
             self.ir.geometry.curves.push(Curve {
-                id: curve_id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
                 parameter_range,
-                source_object: None,
+                ..Curve::new(
+                    curve_id,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+                )
             });
             let start_vertex = crate::ids::vertex(key, ordinal, 0);
             let end_vertex = if closed {
@@ -1587,21 +1589,15 @@ impl Builder<'_, '_, '_, '_> {
                     .geometry
                     .points
                     .push(Point::new(point.clone(), position, None));
-                self.ir.geometry.vertices.push(Vertex {
-                    id: vertex,
-                    point,
-                    tolerance: None,
-                });
+                self.ir.geometry.vertices.push(Vertex::new(vertex, point));
             }
             let edge = crate::ids::edge(key, ordinal);
             self.ir.geometry.edges.push(Edge {
-                id: edge.clone(),
-                carrier,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     start_vertex,
                     end_vertex,
                 )),
-                tolerance: None,
+                ..Edge::new(edge.clone(), carrier)
             });
             edges.push(edge);
             self.admit("usd_curve")?;
@@ -1622,15 +1618,16 @@ impl Builder<'_, '_, '_, '_> {
         }
         self.tallies.rejected_curves += broken;
         self.tallies.unread_curves += unread;
-        let region = crate::ids::region(key);
-        let shell = Shell::with_members(crate::ids::shell(key), region.clone(), edges, Vec::new());
-        self.ir.geometry.shells.push(shell);
-        self.ir.geometry.regions.push(Region::new(
-            region.clone(),
-            crate::ids::body(key),
-            vec![crate::ids::shell(key)],
-        ));
-        self.body(prim, key, BodyKind::Wire);
+        let color = self.display_color(prim);
+        let ids = WireBodyIds {
+            body: crate::ids::body(key),
+            region: crate::ids::region(key),
+            shell: crate::ids::shell(key),
+        };
+        if let Some(body) = (self.ir.geometry).push_wire_body(ids, edges, Vec::new()) {
+            body.name = Some(definition_name(prim, key).to_owned());
+            body.color = color;
+        }
         self.transferred = true;
         self.admit("usd_curves")?;
         Ok(Some(crate::ids::body(key)))
@@ -1655,6 +1652,13 @@ impl Builder<'_, '_, '_, '_> {
                 return Ok(None);
             }
         };
+        for name in &patch.unread_tokens {
+            *self
+                .tallies
+                .unread_properties
+                .entry(name.clone())
+                .or_default() += 1;
+        }
         let Some(surface) = self.patch_surface(&patch) else {
             let decreasing = |knots: &[f64]| knots.windows(2).any(|pair| pair[1] < pair[0]);
             let cause = if decreasing(&patch.u_knots) || decreasing(&patch.v_knots) {
@@ -1701,7 +1705,6 @@ impl Builder<'_, '_, '_, '_> {
         self.unbounded_patch(prim, key, &patch, surface)
     }
 
-    /// Adds the sheet body of `patch` as one face with no loop.
     fn unbounded_patch(
         &mut self,
         prim: &Prim<'_>,
@@ -1710,28 +1713,24 @@ impl Builder<'_, '_, '_, '_> {
         surface: NurbsSurface,
     ) -> Result<Option<cadmpeg_ir::ids::BodyId>, CodecError> {
         let surface_id = crate::ids::surface(key);
-        self.ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-            source_object: None,
-        });
+        self.ir.geometry.surfaces.push(Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+        ));
         let face = crate::ids::face(key);
         let region = crate::ids::region(key);
         let shell = crate::ids::shell(key);
-        self.ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: shell.clone(),
-            surface: surface_id,
-            sense: if patch.left_handed {
+        self.ir.geometry.faces.push(Face::new(
+            face.clone(),
+            shell.clone(),
+            surface_id,
+            if patch.left_handed {
                 Sense::Reversed
             } else {
                 Sense::Forward
             },
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            FaceLoops::unspecified(Vec::new()),
+        ));
         let shell_record = Shell::new(shell.clone(), region.clone());
         self.ir.geometry.shells.push(shell_record);
         self.ir.geometry.regions.push(Region::new(
@@ -1766,26 +1765,20 @@ impl Builder<'_, '_, '_, '_> {
     }
 }
 
-/// The source name of a definition: the prim name, or for the shared
-/// definition of an instance prim, the name of the prim its arc targets.
 fn definition_name<'p>(prim: &'p Prim<'_>, key: &str) -> &'p str {
     if key == prim.path {
-        return &prim.name;
+        return prim.display_name();
     }
     prim.sites
         .iter()
         .find(|site| site.origin == crate::stage::Origin::Arc && site.specifier.is_some())
-        .and_then(|site| site.spec_path.rsplit('/').next())
+        .and_then(|site| {
+            site.metadata_text("displayName")
+                .or_else(|| site.spec_path.rsplit('/').next())
+        })
         .unwrap_or(&prim.name)
 }
 
-/// The name a prim displays: its `displayName`, or its prim name.
-fn display_name<'p>(prim: &'p Prim<'_>) -> &'p str {
-    prim.metadata_text("displayName").unwrap_or(&prim.name)
-}
-
-/// Whether a group prim holds materials, shaders, and joints only: a
-/// library, not scene content.
 fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>) -> bool {
     !prim.children.is_empty()
         && prim.children.iter().all(|child| {
@@ -1804,9 +1797,6 @@ fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>) -> bool {
         })
 }
 
-/// Whether a group prim's property is carried, or reported by another
-/// reader: placement, material bindings, the physics schemas, and the
-/// carried `PhysX` schemas.
 fn group_property_read(prim: &Prim<'_>, name: &str) -> bool {
     name.starts_with("xformOp")
         || matches!(name, "visibility" | "purpose")
@@ -1822,12 +1812,10 @@ fn group_property_read(prim: &Prim<'_>, name: &str) -> bool {
         })
 }
 
-/// Whether the prim's own specifications state only placement properties:
-/// transform ops, visibility, and purpose.
 fn places_only(prim: &Prim<'_>) -> bool {
     prim.sites
         .iter()
-        .filter(|site| site.origin == crate::stage::Origin::Local && site.specifier.is_some())
+        .filter(|site| prim.is_placed_by(site))
         .flat_map(|site| site.body.properties.iter())
         .all(|property| {
             let name = property.name();
@@ -1887,7 +1875,6 @@ fn base_color(surface: &SurfaceShader) -> ([f64; 3], f64) {
     }
 }
 
-/// The appearance of a surface material.
 fn surface_appearance(surface: &SurfaceShader) -> Appearance {
     let ([r, g, b], opacity) = base_color(surface);
     let channel = |value: f64| f64::from(crate::text::value::round_f32(value.clamp(0.0, 1.0)));
@@ -1914,40 +1901,24 @@ fn surface_appearance(surface: &SurfaceShader) -> Appearance {
         }
     }
     Appearance {
-        id: crate::ids::appearance(&surface.material),
         name: Some(surface.name.clone()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
         schema: Some(surface.shader.clone()),
-        category: None,
         base_color,
         properties,
-        textures: Vec::new(),
+        ..Appearance::new(crate::ids::appearance(&surface.material))
     }
 }
 
-/// The media type of an image file, by its extension.
-fn image_media_type(path: &str) -> Option<&'static str> {
-    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
-    Some(match extension.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "exr" => "image/x-exr",
-        "hdr" => "image/vnd.radiance",
-        "tif" | "tiff" => "image/tiff",
-        "tga" => "image/x-tga",
-        "bmp" => "image/bmp",
-        "dds" => "image/vnd-ms.dds",
-        "ktx2" => "image/ktx2",
-        "webp" => "image/webp",
-        _ => return None,
-    })
-}
+const JOINED_ITEMS_SHOWN: usize = 32;
 
 fn joined(items: impl IntoIterator<Item = String>) -> String {
-    items.into_iter().collect::<Vec<_>>().join(", ")
+    let mut iter = items.into_iter();
+    let mut out: Vec<String> = iter.by_ref().take(JOINED_ITEMS_SHOWN).collect();
+    let rest = iter.count();
+    if rest > 0 {
+        out.push(format!("... ({rest} more)"));
+    }
+    out.join(", ")
 }
 
 fn composition_losses(stage: &Stage<'_>) -> Vec<LossNote> {
@@ -2093,7 +2064,7 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         UsdLossCode::BrepSubsetNotTransferred,
         !tallies.brep_subsets.is_empty(),
         format!(
-            "geometry subsets of BrepArray prims that bind no material to faces or B-reps \
+            "geometry subsets of B-rep prims that bind no material to faces or B-reps \
              were not transferred: {}",
             counted(&tallies.brep_subsets)
         ),
@@ -2102,15 +2073,41 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         UsdLossCode::BrepElementNotTransferred,
         !tallies.brep_elements.is_empty(),
         format!(
-            "wire edges and point shells of BrepArray prims were not transferred: {}",
+            "wire edges and point shells of B-rep prims were not transferred: {}",
             counted(&tallies.brep_elements)
+        ),
+    );
+    push(
+        UsdLossCode::BrepCarrierNotTransferred,
+        !tallies.brep_carriers.is_empty(),
+        format!(
+            "exact carriers of B-rep prims are unread or do not agree with their NURBS \
+             form, and the NURBS form was kept: {}",
+            counted(&tallies.brep_carriers)
+        ),
+    );
+    push(
+        UsdLossCode::NurbsTrimNotTransferred,
+        !tallies.brep_untraced_pcurves.is_empty(),
+        format!(
+            "trim curves do not have the parameters of the exact surfaces of their faces and \
+             were left out: {}",
+            counted(&tallies.brep_untraced_pcurves)
+        ),
+    );
+    push(
+        UsdLossCode::NurbsTrimNotTransferred,
+        !tallies.brep_underived_pcurves.is_empty(),
+        format!(
+            "trim curves could not be derived for edges of BrepArray prims: {}",
+            counted(&tallies.brep_underived_pcurves)
         ),
     );
     push(
         UsdLossCode::TopologyFaceBoundaryUnstated,
         !tallies.unstated_boundaries.is_empty(),
         format!(
-            "faces of BrepArray prims do not state their boundary in full and are stated \
+            "faces of B-rep prims do not state their boundary in full and are stated \
              partial: {}",
             joined(tallies.unstated_boundaries.iter().cloned())
         ),
@@ -2148,6 +2145,15 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         format!(
             "{} mesh faces below three vertices or indexing no point were not transferred",
             tallies.rejected_faces
+        ),
+    );
+    push(
+        UsdLossCode::MeshFaceCutApproximated,
+        tallies.approximated_faces > 0,
+        format!(
+            "{} mesh faces cross themselves, or are concave with more vertices than the decoder \
+             cuts by their shape, and have triangles that cover area outside their outline",
+            tallies.approximated_faces
         ),
     );
     push(
@@ -2285,10 +2291,32 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         ),
     );
     push(
+        UsdLossCode::TextureMappingApproximated,
+        !tallies.texture_mappings.is_empty(),
+        format!(
+            "{} surface inputs have texture coordinates that shear the image or come from a \
+             shader node that the decoder does not read, and keep the part of the mapping \
+             that it reads: {}",
+            tallies.texture_mappings.len(),
+            joined(tallies.texture_mappings.iter().cloned())
+        ),
+    );
+    push(
+        UsdLossCode::TextureValueApproximated,
+        !tallies.texture_values.is_empty(),
+        format!(
+            "{} inputs of texture shaders change the image in a way that a texture record does \
+             not state, and keep the nearest wrap mode and the values of the image: {}",
+            tallies.texture_values.len(),
+            joined(tallies.texture_values.iter().cloned())
+        ),
+    );
+    push(
         UsdLossCode::TextureUnlocated,
         !tallies.unlocated_textures.is_empty(),
         format!(
-            "{} texture paths name no package member or file and were kept as written: {}",
+            "{} texture paths name no package member, and from the folder of the input \
+             no file: {}",
             tallies.unlocated_textures.len(),
             joined(tallies.unlocated_textures.iter().cloned())
         ),
@@ -2326,8 +2354,6 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
     losses
 }
 
-/// The CADIR color of `values`, which `space` states. A color space that no
-/// conversion reaches has no color.
 fn color_from_values(
     [r, g, b, a]: [f64; 4],
     space: Option<crate::color::ColorSpace>,

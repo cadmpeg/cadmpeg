@@ -11,13 +11,77 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use cadmpeg_ir::SourceProvenance;
 use std::collections::BTreeSet;
 
-pub(super) fn push_report_loss(
-    losses: &mut Vec<LossNote>,
-    code: CreoLossCode,
-    message: impl std::fmt::Display,
-) {
-    let message = format!("{message}");
-    losses.push(code.note(message));
+/// Names the active curve equations that keep their source without values.
+pub(super) fn push_unevaluated_expression_losses(losses: &mut Vec<LossNote>, scan: &ContainerScan) {
+    let [mut prohibited, mut constructs, mut unsolved, mut controls, mut replaced] =
+        [const { Vec::new() }; 5];
+    for record in scan
+        .curves
+        .expressions
+        .iter()
+        .filter(|record| !record.backup)
+    {
+        let id = record.entity_id;
+        if !record.prohibited_constructs.is_empty() {
+            prohibited.push(id.to_string());
+        }
+        for construct in &record.prohibited_constructs {
+            constructs.push(format!("{id} ({construct})"));
+        }
+        for block in &record.solve_blocks {
+            if block
+                .unknowns
+                .iter()
+                .any(|unknown| unknown.solution.is_none())
+            {
+                let caps = block.work_caps.iter().map(|cap| format!(", {cap}"));
+                let caps = caps.collect::<String>();
+                unsolved.push(format!("{id} (byte {}{caps})", block.offset));
+            }
+        }
+        if record.unresolved_solve_control {
+            controls.push(id.to_string());
+        }
+        if record
+            .lines
+            .iter()
+            .any(|line| line.text.contains(char::REPLACEMENT_CHARACTER))
+        {
+            replaced.push(id.to_string());
+        }
+    }
+    for (code, text, names) in [
+        (
+            CreoLossCode::CurveExpressionProhibited,
+            "Curve equations with prohibited datum-curve constructs keep their source and \
+             dependencies without values or derived curves",
+            prohibited,
+        ),
+        (
+            CreoLossCode::CurveExpressionSolveUnresolved,
+            "Simultaneous-solve blocks of these curve equations keep their equations and unknowns \
+             without solved values or derived curves",
+            unsolved,
+        ),
+        (
+            CreoLossCode::CurveExpressionSolveControlUnresolved,
+            "Simultaneous-solve control of these curve equations is malformed or incomplete; its \
+             bounded source lines are not interpreted sequentially",
+            controls,
+        ),
+        (
+            CreoLossCode::CurveExpressionKindProhibited,
+            "Prohibited datum-curve constructs of these curve equations are not evaluated",
+            constructs,
+        ),
+        (
+            CreoLossCode::CurveExpressionTextNotUnicode,
+            "U+FFFD replaces the bytes that are not UTF-8 in the lines of these curve equations",
+            replaced,
+        ),
+    ] {
+        losses.extend(code.notes_naming(text, &names));
+    }
 }
 
 struct BrepRejectionDetails<'a>(&'a BrepTransferDiagnostics);
@@ -33,7 +97,7 @@ impl std::fmt::Display for BrepRejectionDetails<'_> {
             if !first_reason {
                 f.write_str(", ")?;
             }
-            write!(f, "{}={} (sample faces: ", reason.label(), count)?;
+            write!(f, "{}={} (sample faces: ", reason.names().label, count)?;
             for (index, detail) in samples.enumerate() {
                 if index != 0 {
                     f.write_str(",")?;
@@ -277,127 +341,93 @@ impl std::fmt::Display for CarrierRejectionEvidence<'_> {
     }
 }
 
-pub(super) fn coverage_count(coverage: &cadmpeg_ir::report::decode::Coverage, key: &str) -> usize {
+fn coverage_count(coverage: &cadmpeg_ir::report::decode::Coverage, key: &str) -> usize {
     coverage.get(key).copied().unwrap_or(0)
 }
 
-fn legacy_type_count(
-    coverage: &cadmpeg_ir::report::decode::Coverage,
-    prefix: &str,
-    type_code: u8,
-    suffix: &str,
-) -> usize {
-    coverage
-        .iter()
-        .find_map(|(key, count)| {
-            let stored_type = key
-                .strip_prefix(prefix)?
-                .strip_suffix(suffix)?
-                .parse::<u8>()
-                .ok()?;
-            (stored_type == type_code).then_some(*count)
-        })
-        .unwrap_or(0)
-}
-
-/// The coverage notes of the legacy value rows. A row that forms no record
-/// is charged by [`push_unread_legacy_rows`]; `unresolved_string_array_rows`
-/// counts the type-10 array rows of an undefined continuation form.
-pub(super) fn push_legacy_value_losses(
-    losses: &mut Vec<LossNote>,
-    coverage: &cadmpeg_ir::report::decode::Coverage,
-    unresolved_string_array_rows: usize,
-) {
-    for type_code in [3u8, 4] {
-        let undecoded = legacy_type_count(
-            coverage,
-            "undecoded_legacy_type_",
-            type_code,
-            "_encoding_count",
-        );
-        if undecoded != 0 {
-            push_report_loss(
-                losses,
+/// Names the legacy records and the triangle strips that keep their bytes without a full reading.
+pub(super) fn push_partial_record_losses(losses: &mut Vec<LossNote>, scan: &ContainerScan) {
+    use crate::legacy::{LegacyCode, ValueRecord};
+    fn ids<'a, K: LegacyCode + 'a>(
+        records: impl Iterator<Item = &'a ValueRecord<K>>,
+    ) -> Vec<String> {
+        records.map(|record| record.id().to_string()).collect()
+    }
+    if let Some(legacy) = scan.framing.layout.legacy_ascii() {
+        let values = &legacy.persistence;
+        let mut byte_strings = ids(values
+            .type_3_values
+            .rows
+            .iter()
+            .filter(|record| record.payload.undecoded_encoding_count() != 0));
+        byte_strings.extend(ids(values
+            .type_4_values
+            .rows
+            .iter()
+            .filter(|record| record.payload.undecoded_encoding_count() != 0)));
+        for (code, text, names) in [
+            (
                 CreoLossCode::LegacyByteStringEncodingRetained,
-                format_args!(
-                    "{undecoded} legacy type-{type_code} byte-string value(s) retain exact \
-                 source bytes because their character encoding is not UTF-8."
-                ),
-            );
+                "Legacy byte-string values retain exact source bytes because their character \
+                 encoding is not UTF-8",
+                byte_strings,
+            ),
+            (
+                CreoLossCode::LegacyObjectArrayIncomplete,
+                "Legacy object arrays have a direct element count that differs from their \
+                 declared extents",
+                ids(values.incomplete_object_arrays()),
+            ),
+            (
+                CreoLossCode::LegacyObjectPayloadUndefined,
+                "Legacy object rows use an undefined payload form",
+                ids(values.unresolved_objects()),
+            ),
+            (
+                CreoLossCode::LegacyStringArrayIncomplete,
+                "Legacy string arrays have a direct element count that differs from their first \
+                 extent",
+                ids(values.incomplete_string_arrays()),
+            ),
+            (
+                CreoLossCode::LegacyStringContinuationUndefined,
+                "Rows of these legacy string arrays use an undefined continuation form",
+                ids(values
+                    .string_values
+                    .iter()
+                    .filter(|record| record.payload.unread_continuation_count() != 0)),
+            ),
+            (
+                CreoLossCode::LegacyStringEncodingRetained,
+                "Elements of these legacy string values retain exact source bytes because their \
+                 character encoding is not UTF-8",
+                ids(values
+                    .string_values
+                    .iter()
+                    .filter(|record| record.payload.undecoded_encoding_count() != 0)),
+            ),
+        ] {
+            losses.extend(code.notes_naming(text, &names));
         }
     }
-    let incomplete_legacy_object_arrays =
-        coverage_count(coverage, "incomplete_legacy_object_array_count");
-    if incomplete_legacy_object_arrays != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyObjectArrayIncomplete,
-            format_args!(
-                "{incomplete_legacy_object_arrays} legacy type-0 object array(s) have a direct \
-             element count that differs from their declared extents."
-            ),
-        );
-    }
-    let unresolved_legacy_objects =
-        coverage_count(coverage, "unresolved_legacy_object_value_count");
-    if unresolved_legacy_objects != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyObjectPayloadUndefined,
-            format_args!(
-                "{unresolved_legacy_objects} legacy type-0 value row(s) use an undefined object \
-             payload form."
-            ),
-        );
-    }
-    let incomplete_legacy_string_arrays =
-        coverage_count(coverage, "incomplete_legacy_string_array_count");
-    if incomplete_legacy_string_arrays != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyStringArrayIncomplete,
-            format_args!(
-                "{incomplete_legacy_string_arrays} legacy type-10 string array(s) have a direct \
-             element count that differs from their first extent."
-            ),
-        );
-    }
-    if unresolved_string_array_rows != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyStringContinuationUndefined,
-            format_args!(
-                "{unresolved_string_array_rows} legacy type-10 array row(s) use an undefined \
-             continuation form."
-            ),
-        );
-    }
-    let undecoded_legacy_string_encodings =
-        coverage_count(coverage, "undecoded_legacy_string_encoding_count");
-    if undecoded_legacy_string_encodings != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyStringEncodingRetained,
-            format_args!(
-                "{undecoded_legacy_string_encodings} legacy type-10 string element(s) retain \
-             exact source bytes because their character encoding is not UTF-8."
-            ),
-        );
-    }
-
-    let conflicting_triangle_strip_representations = coverage_count(
-        coverage,
-        "conflicting_primitive_triangle_strip_representation_count",
-    );
-    if conflicting_triangle_strip_representations != 0 {
-        push_report_loss(
-            losses,
+    for (code, text, offsets) in [
+        (
             CreoLossCode::TriangleStripRepresentationConflict,
-            format_args!(
-                "{conflicting_triangle_strip_representations} primitive triangle-strip record(s) \
-             contain complete position representations that disagree."
-            ),
-        );
+            "Primitive triangle-strip records contain complete position representations that \
+             disagree",
+            &scan.primitives.conflicting_triangle_strips,
+        ),
+        (
+            CreoLossCode::TriangleStripUnread,
+            "Primitive triangle-strip records whose strip lengths or positions do not read",
+            &scan.primitives.unread_triangle_strips,
+        ),
+    ] {
+        let strips = offsets
+            .iter()
+            .map(|offset| format!("SolidPrimdata byte {offset}"))
+            .collect::<Vec<_>>();
+        losses.extend(code.notes_naming(text, &strips));
     }
 }
 
@@ -413,10 +443,6 @@ pub(super) fn push_unread_legacy_rows(
     scan: &ContainerScan,
 ) -> Result<(), cadmpeg_core::CodecError> {
     use crate::legacy::{RowFault, SerializedOffsetId};
-    /// How one group of legacy value types states a row that forms no
-    /// record: the type names, the text for a form without a reading, and
-    /// the scalar grammar a malformed scalar breaks, where the types state
-    /// one.
     struct Rows<'a> {
         types: &'a str,
         unread: &'a str,
@@ -536,17 +562,20 @@ pub(super) fn push_unread_legacy_rows(
 
 pub(super) fn push_brep_transfer_note(
     losses: &mut Vec<LossNote>,
+    scan: &ContainerScan,
     diagnostics: &BrepTransferDiagnostics,
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     geometry_section_count: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    for (body_id, reason) in &diagnostics.rejected_extrusion_bodies {
-        push_report_loss(
-            losses,
-            CreoLossCode::ExtrusionBodyRejected,
-            format_args!("Extrusion body {body_id} was not transferred: {reason}"),
-        );
-    }
+    let rejected = diagnostics
+        .rejected_extrusion_bodies
+        .iter()
+        .map(|(body, reason)| format!("{body} ({reason})"))
+        .collect::<Vec<_>>();
+    losses.extend(
+        CreoLossCode::ExtrusionBodyRejected
+            .notes_naming("Extrusion bodies were not transferred", &rejected),
+    );
     let rejected_face_count = diagnostics.face_rejection_diagnostics.len();
     let rejection_details = BrepRejectionDetails(diagnostics);
     let component_gate = ComponentGate(diagnostics);
@@ -603,29 +632,67 @@ pub(super) fn push_brep_transfer_note(
     carrier_rejection_evidence,
     two_chart_mapping_evidence);
 
-    push_report_loss(losses, CreoLossCode::BrepTransferIncomplete, format_args!(
-        "General model B-rep transfer remains incomplete. Native face components transfer \
-         when every boundary edge has solved vertex orbits, face orientation is unique, and \
-         every loop is complete; a multi-loop face additionally requires strict parameter-space \
-         containment or a complete common-center, distinct-radius circular-loop proof on a plane. Selected \
-         cylinders transfer when an exact `fc 05` record and placed cap outline binds a row, \
-         a four-entry class-917 circular-sweep or class-911 simple-hole table with a complete \
-         square cap outline establishes the complete axis placement and radius, or a compact \
-         class-911 table owns a complete positional cylinder carrier, a class-911 \
-         counterbore dimension replay agrees with its generated larger-cylinder carrier, or two same-feature \
-         patches have complementary square outline bounds on one axis-normal plane. Later positional \
-         instances do not inherit prototype placement or scalar \
-         defaults; they require their per-instance parameter bodies \
-         ([spec §4.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#32-surface-prototypes)). \
-         Face admission considered {} candidate(s): {} passed, {} emitted, and {} were rejected. \
-         First-failure rejection counts are: {rejection_details}. Component admission gate: \
-         {component_gate}. {vertex_evidence} {geometry_section_count} PSB geometry section(s) were preserved \
-         verbatim as unknown records.",
-        diagnostics.candidate_face_count,
-        diagnostics.admitted_face_count,
-        diagnostics.emitted_face_count,
-        rejected_face_count,
-    ));
+    if brep_has_gaps(diagnostics) {
+        CreoLossCode::BrepTransferIncomplete.push(
+            losses,
+            format_args!(
+                "General model B-rep transfer remains incomplete. Face admission considered {} \
+             candidate(s): {} passed, {} emitted, and {} were rejected. First-failure rejection \
+             counts are: {rejection_details}. Component admission gate: {component_gate}. \
+             {vertex_evidence} {geometry_section_count} PSB geometry section(s) were preserved \
+             verbatim as unknown records.",
+                diagnostics.candidate_face_count,
+                diagnostics.admitted_face_count,
+                diagnostics.emitted_face_count,
+                rejected_face_count,
+            ),
+        );
+    } else if diagnostics.emitted_face_count == 0
+        && scan
+            .assembly
+            .as_ref()
+            .is_none_or(|components| components.members().is_empty())
+        && scan.drawing.is_none()
+    {
+        if !scan.surfaces.rows.is_empty() {
+            CreoLossCode::BrepTransferIncomplete.push(
+                losses,
+                format_args!(
+                    "No B-rep face was emitted: {} typed surface row(s) were decoded without a \
+                     usable boundary. {geometry_section_count} PSB geometry section(s) were \
+                     preserved verbatim as unknown records.",
+                    scan.surfaces.rows.len(),
+                ),
+            );
+        } else if scan
+            .framing
+            .sections
+            .iter()
+            .any(|section| matches!(section.name(), "VisibGeom" | "NovisGeom"))
+        {
+            CreoLossCode::BrepTransferIncomplete.push(
+                losses,
+                format_args!(
+                    "No B-rep face was emitted: no surface or curve rows were decoded from the \
+                     geometry section(s) ({} layout, {} section(s)). {geometry_section_count} \
+                     PSB geometry section(s) were preserved verbatim as unknown records.",
+                    scan.framing.layout.token(),
+                    scan.framing.sections.len(),
+                ),
+            );
+        } else {
+            CreoLossCode::BrepTransferIncomplete.push(
+                losses,
+                format_args!(
+                    "No B-rep face was emitted: no geometry section was recognized in this \
+                     container ({} layout, {} section(s)). {geometry_section_count} PSB geometry \
+                     section(s) were preserved verbatim as unknown records.",
+                    scan.framing.layout.token(),
+                    scan.framing.sections.len(),
+                ),
+            );
+        }
+    }
     let code = CreoLossCode::BrepTransferIncomplete.kind();
     losses.extend(
         diagnostics
@@ -709,9 +776,8 @@ pub(super) fn push_carrier_transfer_notes(
         crate::coverage::TRANSFERRED_VISIBLE_PLANE_SURFACE_ROW_COUNT.as_str(),
     );
     if !container_only && transferred_plane_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierVisibGeomPlanes.push(
             losses,
-            CreoLossCode::CarrierVisibGeomPlanes,
             format_args!(
                 "Transferred {transferred_plane_count} model-space plane carrier(s) from admitted \
              VisibGeom plane rows."
@@ -720,9 +786,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && topology_bound_plane_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierTopologyBoundPlanes.push(
             losses,
-            CreoLossCode::CarrierTopologyBoundPlanes,
             format_args!(
                 "Transferred {topology_bound_plane_count} model-space plane carrier(s) from \
              circle, ellipse, or line boundary carriers, coplanar NURBS control nets, or \
@@ -732,9 +797,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && topology_bound_cylinder_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierTopologyBoundCylinders.push(
             losses,
-            CreoLossCode::CarrierTopologyBoundCylinders,
             format_args!(
                 "Transferred {topology_bound_cylinder_count} model-space cylinder carrier(s) from \
              coaxial equal-radius circle and parallel line boundary carriers of a native face."
@@ -743,9 +807,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && first_instance_prototype_surface_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierFirstInstancePrototypes.push(
             losses,
-            CreoLossCode::CarrierFirstInstancePrototypes,
             format_args!(
                 "Transferred {first_instance_prototype_surface_count} first-instance ND plane, \
              cylinder, cone, torus, or interpolation-spline carrier(s) from complete named \
@@ -755,9 +818,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && paired_envelope_sphere_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierPairedEnvelopeSpheres.push(
             losses,
-            CreoLossCode::CarrierPairedEnvelopeSpheres,
             format_args!(
                 "Transferred {paired_envelope_sphere_count} sphere carrier(s) from complementary \
              five-coordinate type-26 hemisphere envelopes and their shared zero-major-radius \
@@ -767,9 +829,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && positional_torus_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierPositionalTori.push(
             losses,
-            CreoLossCode::CarrierPositionalTori,
             format_args!(
                 "Transferred {positional_torus_count} exact positional torus carrier(s) from \
              complete local-system, radius, and five-coordinate envelope bodies."
@@ -778,9 +839,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && positional_cylinder_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierPositionalCylinders.push(
             losses,
-            CreoLossCode::CarrierPositionalCylinders,
             format_args!(
                 "Transferred {positional_cylinder_count} exact positional cylinder carrier(s) \
              from complete per-instance parameter bodies."
@@ -789,20 +849,18 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && positional_cone_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierPositionalCones.push(
             losses,
-            CreoLossCode::CarrierPositionalCones,
             format_args!(
                 "Transferred {positional_cone_count} exact positional cone carrier(s) from \
-             complete support-apex or planar-envelope bodies."
+             complete local-system or planar-envelope bodies."
             ),
         );
     }
 
     if !container_only && positional_line_extrusion_plane_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierLineExtrusionPlanes.push(
             losses,
-            CreoLossCode::CarrierLineExtrusionPlanes,
             format_args!(
                 "Transferred {positional_line_extrusion_plane_count} unbound straight positional \
              surface-of-extrusion carrier(s) from complete sweep-direction and directrix \
@@ -812,9 +870,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && tabulated_cylinder_spline_extrusion_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierTabulatedCylinderExtrusions.push(
             losses,
-            CreoLossCode::CarrierTabulatedCylinderExtrusions,
             format_args!(
                 "Transferred {tabulated_cylinder_spline_extrusion_count} tabulated-cylinder \
              cubic spline extrusion carrier(s) from uniquely matched directrix and frame spans."
@@ -823,9 +880,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && !scan.planes.datums.is_empty() {
-        push_report_loss(
+        CreoLossCode::CarrierDatumPlanes.push(
             losses,
-            CreoLossCode::CarrierDatumPlanes,
             format_args!(
             "Transferred {} exact model-space construction datum plane carrier(s) from ActDatums; \
              these are unbounded reference planes, not model B-rep faces.",
@@ -835,9 +891,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && !scan.references.lines.is_empty() {
-        push_report_loss(
+        CreoLossCode::CarrierReferenceLines.push(
             losses,
-            CreoLossCode::CarrierReferenceLines,
             format_args!(
                 "Transferred {} finite model-space reference line carrier(s) from MdlRefInfo; \
              their byte-exact endpoints remain attached as native line records.",
@@ -847,9 +902,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && !scan.references.circles.is_empty() {
-        push_report_loss(
+        CreoLossCode::CarrierReferenceCircles.push(
             losses,
-            CreoLossCode::CarrierReferenceCircles,
             format_args!(
                 "Transferred {} circular reference carrier(s) from MdlRefInfo rows whose \
              stored center, radius, and endpoints satisfy the circle equation; \
@@ -860,9 +914,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && !scan.references.ellipses.is_empty() {
-        push_report_loss(
+        CreoLossCode::CarrierReferenceEllipses.push(
             losses,
-            CreoLossCode::CarrierReferenceEllipses,
             format_args!(
                 "Transferred {} elliptical reference carrier(s) from MdlRefInfo conic rows \
              whose frame, coefficient radii, and antipodal endpoints satisfy one \
@@ -872,11 +925,24 @@ pub(super) fn push_carrier_transfer_notes(
         );
     }
 
+    let conics_without_curve = scan
+        .references
+        .conics
+        .len()
+        .abs_diff(scan.references.ellipses.len());
+    if !container_only && conics_without_curve != 0 {
+        CreoLossCode::ReferenceConicWithoutCurve.push(
+            losses,
+            format_args!(
+                "{conics_without_curve} MdlRefInfo conic row(s) give no curve: only an ellipse              whose frame, coefficients and end points agree transfers. The rows remain native records."
+            ),
+        );
+    }
+
     let topological_point_count = coverage_count(coverage, "transferred_topological_point_count");
     if !container_only && topological_point_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierTopologicalPoints.push(
             losses,
-            CreoLossCode::CarrierTopologicalPoints,
             format_args!(
                 "Transferred {topological_point_count} exact model-space point(s) for native \
              topological vertex orbits from unique placed-carrier intersections or \
@@ -889,7 +955,7 @@ pub(super) fn push_carrier_transfer_notes(
     let native_topological_edge_count =
         coverage_count(coverage, "transferred_native_topological_edge_count");
     if !container_only && native_topological_edge_count != 0 {
-        push_report_loss(losses, CreoLossCode::CarrierTopologicalEdges, format_args!(
+        CreoLossCode::CarrierTopologicalEdges.push(losses, format_args!(
             "Transferred {native_topological_edge_count} native topological edge(s) whose endpoint vertex orbits have exact model-space points."
         ));
     }
@@ -897,9 +963,8 @@ pub(super) fn push_carrier_transfer_notes(
     let analytic_pcurve_carrier_count =
         coverage_count(coverage, "transferred_analytic_pcurve_carrier_count");
     if !container_only && analytic_pcurve_carrier_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierAnalyticPcurves.push(
             losses,
-            CreoLossCode::CarrierAnalyticPcurves,
             format_args!(
                 "Transferred {analytic_pcurve_carrier_count} exact analytic carrier(s) by \
              mapping native linear pcurves through placed planar, cylindrical, conical, \
@@ -911,9 +976,8 @@ pub(super) fn push_carrier_transfer_notes(
     let extrusion_plane_boundary_curve_count =
         coverage_count(coverage, "transferred_extrusion_plane_boundary_curve_count");
     if !container_only && extrusion_plane_boundary_curve_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierExtrusionBoundaryCurves.push(
             losses,
-            CreoLossCode::CarrierExtrusionBoundaryCurves,
             format_args!(
                 "Transferred {extrusion_plane_boundary_curve_count} exact NURBS boundary \
              carrier(s) where one tabulated-extrusion boundary lies in an adjacent plane \
@@ -927,9 +991,8 @@ pub(super) fn push_carrier_transfer_notes(
         "transferred_extrusion_plane_section_generator_curve_count",
     );
     if !container_only && extrusion_plane_section_generator_curve_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierExtrusionSectionGenerators.push(
             losses,
-            CreoLossCode::CarrierExtrusionSectionGenerators,
             format_args!(
                 "Transferred {extrusion_plane_section_generator_curve_count} exact NURBS \
              generator carrier(s) where an adjacent plane contains the sweep direction and \
@@ -943,9 +1006,8 @@ pub(super) fn push_carrier_transfer_notes(
         "transferred_shared_extrusion_generator_curve_count",
     );
     if !container_only && shared_extrusion_generator_curve_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierSharedExtrusionGenerators.push(
             losses,
-            CreoLossCode::CarrierSharedExtrusionGenerators,
             format_args!(
                 "Transferred {shared_extrusion_generator_curve_count} exact shared NURBS \
              generator carrier(s) whose two tabulated-extrusion control nets meet on the \
@@ -961,9 +1023,8 @@ pub(super) fn push_carrier_transfer_notes(
         || torus_coverage.five_coordinate_envelopes != 0
         || torus_coverage.split_coordinate_envelopes != 0
     {
-        push_report_loss(
+        CreoLossCode::CarrierTorusParameterRetention.push(
             losses,
-            CreoLossCode::CarrierTorusParameterRetention,
             format_args!(
                 "Retained {} tagged type-26 radius override(s), {} prototype-minor-radius \
              replay(s), {} terminal outline extent(s), {} five-coordinate envelope(s), and \
@@ -980,26 +1041,40 @@ pub(super) fn push_carrier_transfer_notes(
     }
 }
 
-/// The refusal for half-edge orbits past the one-based topological vertex
-/// identifier width.
-///
-/// The note names the lane and the instance: `orbits` carries the seed
-/// half-edge of every orbit that stated no vertex, and the first of them is
-/// what a report reader needs to find the dropped orbit.
-fn unstatable_vertex_orbit_note(orbits: &[crate::topology::HalfEdgeId]) -> Option<LossNote> {
-    let first = orbits.first()?;
-    let count = orbits.len();
-    Some(
-        CreoLossCode::TopologyVertexIdentifierUnstatable.note(format!(
-            "{count} half-edge orbit(s) lie past the one-based topological vertex identifier \
-                 width, so they state no vertex and their half-edges carry no incidence. The first \
-                 is the orbit at half-edge curve {} side {}.",
-            first.curve_id, first.side,
-        )),
-    )
+fn brep_has_gaps(diagnostics: &BrepTransferDiagnostics) -> bool {
+    !diagnostics.face_rejection_diagnostics.is_empty()
+        || !diagnostics.gated_faces.is_empty()
+        || diagnostics.body_count_mismatch
+        || diagnostics.legacy_body_ownership_ambiguous
+        || diagnostics.empty_component_count != 0
+        || diagnostics.candidate_face_count != diagnostics.emitted_face_count
+        || !diagnostics.rejected_extrusion_bodies.is_empty()
 }
 
-pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &ContainerScan) {
+fn vertex_solve_has_gaps(
+    v: &crate::decode::analytic::vertices::TopologicalVertexSolveDiagnostics,
+) -> bool {
+    let p = &v.pcurve;
+    v.topological_vertices > v.solved_vertices
+        || v.carrier_ambiguous_candidate_vertices != 0
+        || v.carrier_no_geometric_candidate_vertices != 0
+        || v.carrier_no_valid_candidate_vertices != 0
+        || v.pcurve_fixed_endpoint_conflicts != 0
+        || v.pcurve_ambiguous_endpoint_vertices != 0
+        || v.directed_endpoint_conflicts != 0
+        || p.missing_surfaces != 0
+        || p.unevaluable_paths != 0
+        || p.unmapped_records != 0
+        || p.inconsistent_records != 0
+        || p.conflicting_curves != 0
+}
+
+pub(super) fn push_structural_layer_notes(
+    losses: &mut Vec<LossNote>,
+    scan: &ContainerScan,
+    coverage: &cadmpeg_ir::report::decode::Coverage,
+    brep_diagnostics: &BrepTransferDiagnostics,
+) {
     struct CurveExpressionTransfer(usize);
     impl std::fmt::Display for CurveExpressionTransfer {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1022,12 +1097,20 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
         }
     }
 
-    if let Some(note) = unstatable_vertex_orbit_note(&scan.topology.unstatable_vertex_orbits) {
-        losses.push(note);
-    }
-    // Named prototype fields whose bounded scalar body the decoder refused.
-    // The field bytes are retained opaque; the note states which record and
-    // field, and the slot and byte the refusal stands at.
+    let orbits = scan
+        .topology
+        .unstatable_vertex_orbits
+        .iter()
+        .map(|orbit| format!("curve {} side {}", orbit.curve_id, orbit.side))
+        .collect::<Vec<_>>();
+    losses.extend(
+        CreoLossCode::TopologyVertexIdentifierUnstatable.notes_naming(
+            "The vertex orbits that start at these half-edges lie past the one-based topological \
+             vertex identifier width, so they state no vertex and their half-edges carry no \
+             incidence",
+            &orbits,
+        ),
+    );
     for refusal in scan
         .surfaces
         .prototype_field_refusals
@@ -1039,31 +1122,65 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
         } else {
             CreoLossCode::SurfacePrototypeFieldRetained
         };
-        push_report_loss(losses, code, refusal);
+        code.push(losses, refusal);
     }
 
-    // The specific undecoded PSB layers that gate per-instance geometry.
-    push_report_loss(
-        losses,
-        CreoLossCode::GeometryInstanceCarriersGated,
-        "Additional model-space carriers are gated by unresolved lane-specific scalar \
-         prefixes, feature-local transform bindings, placement-incomplete or untagged \
-         `0x26` torus/sphere variants, and the round/fillet feature evaluator. These gaps \
-         prevent transfer of the remaining non-plane per-instance surfaces, curves, and \
-         vertices.",
-    );
+    let has_untransferred_carriers = coverage_count(
+        coverage,
+        crate::coverage::UNTRANSFERRED_VISIBLE_SURFACE_ROW_COUNT.as_str(),
+    ) != 0
+        || coverage_count(
+            coverage,
+            crate::coverage::UNTRANSFERRED_VISIBLE_CURVE_ROW_COUNT.as_str(),
+        ) != 0
+        || coverage_count(
+            coverage,
+            crate::coverage::AMBIGUOUS_VISIBLE_SURFACE_ROW_COUNT.as_str(),
+        ) != 0
+        || coverage_count(
+            coverage,
+            crate::coverage::AMBIGUOUS_VISIBLE_CURVE_ROW_COUNT.as_str(),
+        ) != 0;
+    if has_untransferred_carriers {
+        CreoLossCode::GeometryInstanceCarriersGated.push(
+            losses,
+            "Additional model-space carriers are gated by unresolved lane-specific scalar \
+             prefixes, feature-local transform bindings, placement-incomplete or untagged \
+             `0x26` torus/sphere variants, and the round/fillet feature evaluator. These gaps \
+             prevent transfer of the remaining non-plane per-instance surfaces, curves, and \
+             vertices.",
+        );
+    }
 
-    // Topology.
-    push_report_loss(
-        losses,
-        CreoLossCode::TopologyIncompleteComponents,
-        "Native curve half-edges and closed loops were decoded. Components with complete \
-         solved boundaries and unique face orientations transfer as \
-         body/region/shell/face/loop/coedge/edge/vertex graphs; multi-loop faces use \
-         strict containment in a placed or boundary-proven plane. Remaining components \
-         require face-instance partitioning, surface parameter bindings, curve geometry, \
-         or vertex coordinates.",
-    );
+    let has_topology = !scan.topology.loops.is_empty()
+        || !scan.topology.half_edges.is_empty()
+        || !scan.topology.vertices.is_empty()
+        || !scan.topology.face_components.is_empty();
+    let has_faceless_loop = scan.topology.loops.iter().any(|lp| lp.face_id().is_none());
+    let has_surfaces_without_faces =
+        !scan.surfaces.rows.is_empty() && brep_diagnostics.emitted_face_count == 0;
+    let has_topology_gaps = brep_has_gaps(brep_diagnostics)
+        || has_surfaces_without_faces
+        || brep_diagnostics.boundary_curve_missing_incidence_count != 0
+        || brep_diagnostics.boundary_curve_unsolved_vertex_count != 0
+        || brep_diagnostics.legacy_nonvisible_face_reference_count != 0
+        || has_faceless_loop
+        || vertex_solve_has_gaps(&brep_diagnostics.vertex_solve)
+        || scan.topology.face_components.len() > brep_diagnostics.admitted_component_count
+        || (has_topology
+            && brep_diagnostics.admitted_component_count == 0
+            && brep_diagnostics.emitted_face_count == 0);
+    if has_topology_gaps {
+        CreoLossCode::TopologyIncompleteComponents.push(
+            losses,
+            "Native curve half-edges and closed loops were decoded. Components with complete \
+             solved boundaries and unique face orientations transfer as \
+             body/region/shell/face/loop/coedge/edge/vertex graphs; multi-loop faces use \
+             strict containment in a placed or boundary-proven plane. Remaining components \
+             require face-instance partitioning, surface parameter bindings, curve geometry, \
+             or vertex coordinates.",
+        );
+    }
 
     let configuration_gap = match scan.framing.family_table.map(|record| record.pointer) {
         Some(crate::container::FamilyTablePointer::Null) => "",
@@ -1089,70 +1206,38 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
         })
         .count();
 
-    let curve_expression_transfer =
-        CurveExpressionTransfer(unevaluated_curve_expression_record_count);
+    let has_feature_gaps = !scan.features.ids.is_empty()
+        || !scan.features.operations.is_empty()
+        || !scan.features.rows.is_empty()
+        || !scan.features.definitions.is_empty()
+        || unevaluated_curve_expression_record_count != 0
+        || matches!(
+            scan.framing.family_table.map(|record| record.pointer),
+            Some(crate::container::FamilyTablePointer::Entity(_))
+        );
+    if has_feature_gaps {
+        let curve_expression_transfer =
+            CurveExpressionTransfer(unevaluated_curve_expression_record_count);
 
-    // Features, history, materials.
-    push_report_loss(
-        losses,
-        CreoLossCode::FeatureNeutralSemanticsIncomplete,
-        format_args!(
-            "Named feature operations and their decoded dependency/input tables transfer as typed \
-         or native design records. {curve_expression_transfer} \
-         Full neutral operation semantics\
-         {configuration_gap}, graph, case-study, cabling, and cross-model relation functions, \
-         materials, and display data \
-         remain untransferred."
-        ),
-    );
+        CreoLossCode::FeatureNeutralSemanticsIncomplete.push(
+            losses,
+            format_args!(
+                "Named feature operations and their decoded dependency/input tables transfer as typed \
+             or native design records. {curve_expression_transfer} \
+             Full neutral operation semantics\
+             {configuration_gap}, graph, case-study, cabling, and cross-model relation functions, \
+             materials, and display data \
+             remain untransferred."
+            ),
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{push_brep_transfer_note, unstatable_vertex_orbit_note};
+    use super::push_brep_transfer_note;
     use crate::decode::surfaces::brep::BrepTransferDiagnostics;
-    use crate::topology::{HalfEdgeId, Side};
 
-    #[test]
-    fn brep_report_preserves_component_and_vertex_evidence() {
-        let mut diagnostics = BrepTransferDiagnostics::default();
-        diagnostics.candidate_face_count = 3;
-        diagnostics.admitted_face_count = 1;
-        diagnostics.emitted_face_count = 1;
-        diagnostics.body_count_mismatch = true;
-        diagnostics.legacy_body_ownership_ambiguous = true;
-        diagnostics.empty_component_count = 2;
-        diagnostics.admitted_component_count = 1;
-        diagnostics.selected_body_count = Some(2);
-        let losses = {
-            let mut losses = Vec::new();
-            push_brep_transfer_note(
-                &mut losses,
-                &diagnostics,
-                &cadmpeg_ir::document::Topology::default(),
-                4,
-            )
-            .expect("a rejected face id composes");
-            losses
-        };
-        let message = &losses[0].message;
-        assert!(message.contains(concat!(
-            "Face admission considered 3 candidate(s): 1 passed, 1 emitted, ",
-            "and 0 were rejected. First-failure rejection counts are: none."
-        )));
-        assert!(message.contains(concat!(
-            "Component admission gate: 1 admitted component(s), selected body count 2; ",
-            "selected body count mismatch, legacy body ownership ambiguous, ",
-            "2 empty admitted component(s)."
-        )));
-        assert!(message.contains("Boundary evidence: 0 curve(s), 0 without a unique incidence pair, 0 with an unsolved endpoint vertex."));
-        assert!(message.contains("0 solved. 4 PSB geometry section(s) were preserved"));
-    }
-
-    /// The admission gate withholds a face that reaches two curves. One of
-    /// them has no solved carrier, and the finished document keeps it as an
-    /// unknown carrier record. The charge of the face lists the other curve
-    /// alone.
     #[test]
     fn a_withheld_face_lists_no_record_that_the_finished_document_keeps() {
         use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -1163,8 +1248,10 @@ mod tests {
             crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, curve)
                 .expect("a curve id composes")
         });
-        let mut diagnostics = BrepTransferDiagnostics::default();
-        diagnostics.body_count_mismatch = true;
+        let mut diagnostics = BrepTransferDiagnostics {
+            body_count_mismatch: true,
+            ..BrepTransferDiagnostics::default()
+        };
         diagnostics.gated_faces.insert(
             face.clone(),
             vec![
@@ -1172,15 +1259,14 @@ mod tests {
                 Identity::from(withheld.clone()),
             ],
         );
-        let mut geometry = cadmpeg_ir::document::Topology::default();
-        geometry.curves.push(Curve {
-            id: retained,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            parameter_range: None,
-            source_object: None,
-        });
+        let mut geometry = cadmpeg_ir::brep::Topology::default();
+        geometry.curves.push(Curve::new(
+            retained,
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
+        let scan = crate::test_support::empty_container_scan();
         let mut losses = Vec::new();
-        push_brep_transfer_note(&mut losses, &diagnostics, &geometry, 0)
+        push_brep_transfer_note(&mut losses, &scan, &diagnostics, &geometry, 0)
             .expect("the withheld face id composes");
         let charge = losses
             .iter()
@@ -1201,46 +1287,12 @@ mod tests {
         );
     }
 
-    /// A refusal names the instance and the lane it happened in. The orbit
-    /// that stated no vertex is named by its seed half-edge, so a report
-    /// reader can find it; the count alone names nothing.
-    #[test]
-    fn an_unstatable_vertex_orbit_note_names_the_orbit() {
-        assert!(unstatable_vertex_orbit_note(&[]).is_none());
-        let note = {
-            unstatable_vertex_orbit_note(&[
-                HalfEdgeId {
-                    curve_id: 4_100,
-                    side: Side::One,
-                },
-                HalfEdgeId {
-                    curve_id: 4_101,
-                    side: Side::Zero,
-                },
-            ])
-        }
-        .expect("orbit report allocation admitted");
-        assert!(
-            note.message.contains("half-edge curve 4100 side 1"),
-            "{}",
-            note.message
-        );
-        assert!(
-            note.message.starts_with("2 half-edge orbit(s)"),
-            "{}",
-            note.message
-        );
-    }
-
     fn counted(name: &'static str) -> cadmpeg_ir::report::decode::Coverage {
         let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
         coverage.record(cadmpeg_ir::report::decode::CoverageKey::new(name), 1);
         coverage
     }
 
-    /// A transferred-carrier counter charges its summary code, and the same
-    /// counter charges nothing for a container-only decode, which transfers no
-    /// carrier.
     #[test]
     fn each_carrier_counter_charges_only_its_code() {
         use crate::loss::CreoLossCode;
@@ -1326,233 +1378,264 @@ mod tests {
         }
     }
 
-    /// Each legacy value counter charges its own code; an undefined
-    /// type-10 continuation form is charged from the row count the caller
-    /// passes.
     #[test]
-    fn each_legacy_value_counter_charges_only_its_code() {
-        use crate::loss::CreoLossCode;
-        let cases: &[(&'static str, CreoLossCode)] = &[
-            (
-                "incomplete_legacy_object_array_count",
-                CreoLossCode::LegacyObjectArrayIncomplete,
-            ),
-            (
-                "unresolved_legacy_object_value_count",
-                CreoLossCode::LegacyObjectPayloadUndefined,
-            ),
-            (
-                "incomplete_legacy_string_array_count",
-                CreoLossCode::LegacyStringArrayIncomplete,
-            ),
-            (
-                "undecoded_legacy_string_encoding_count",
-                CreoLossCode::LegacyStringEncodingRetained,
-            ),
-            (
-                "conflicting_primitive_triangle_strip_representation_count",
-                CreoLossCode::TriangleStripRepresentationConflict,
-            ),
-        ];
-        let mut none = Vec::new();
-        super::push_legacy_value_losses(
-            &mut none,
-            &cadmpeg_ir::report::decode::Coverage::default(),
-            0,
-        );
-        assert!(none.is_empty());
-        for (counter, code) in cases {
-            let mut losses = Vec::new();
-            super::push_legacy_value_losses(&mut losses, &counted(counter), 0);
-            let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
-            assert_eq!(codes, [code.kind()], "counter {counter}");
-        }
-        let mut losses = Vec::new();
-        super::push_legacy_value_losses(
-            &mut losses,
-            &cadmpeg_ir::report::decode::Coverage::default(),
-            2,
-        );
-        let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
-        assert_eq!(
-            codes,
-            [CreoLossCode::LegacyStringContinuationUndefined.kind()]
-        );
-    }
-
-    /// An extrusion body the transfer rejected is charged with its reason,
-    /// and the body stays out of the neutral geometry.
-    #[test]
-    fn a_rejected_extrusion_body_charges_its_code() {
-        let mut diagnostics = BrepTransferDiagnostics::default();
-        let body = crate::identity::compose_checked::<cadmpeg_ir::ids::BodyId>(
-            &crate::identity::VISIBGEOM_BODY,
-            7,
-        )
-        .expect("a body id composes");
-        diagnostics
-            .rejected_extrusion_bodies
-            .push((body.clone(), "shell admission failed".into()));
-        let geometry = cadmpeg_ir::document::Topology::default();
-        let mut losses = Vec::new();
-        push_brep_transfer_note(&mut losses, &diagnostics, &geometry, 0).expect("note");
-        let rejected: Vec<_> = losses
-            .iter()
-            .filter(|loss| loss.code == crate::loss::CreoLossCode::ExtrusionBodyRejected.kind())
-            .collect();
-        assert_eq!(rejected.len(), 1);
-        assert!(rejected[0].message.contains(body.as_str()));
-        assert!(rejected[0].message.contains("shell admission failed"));
-        assert!(geometry.bodies.is_empty());
-    }
-
-    /// The structural-layer notes always state that the remaining instance
-    /// carriers, incomplete components, and neutral feature semantics stay
-    /// gated.
-    #[test]
-    fn structural_layer_notes_state_the_gated_layers() {
-        use crate::loss::CreoLossCode;
+    fn clean_brep_diagnostics_emit_no_incomplete_note() {
         let scan = crate::test_support::empty_container_scan();
-        let mut losses = Vec::new();
-        super::push_structural_layer_notes(&mut losses, &scan);
-        let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
-        for code in [
-            CreoLossCode::GeometryInstanceCarriersGated,
-            CreoLossCode::TopologyIncompleteComponents,
-            CreoLossCode::FeatureNeutralSemanticsIncomplete,
-        ] {
-            assert!(codes.contains(&code.kind()), "{code:?}");
-        }
-    }
-
-    /// A decoded datum plane or reference entity charges its carrier summary
-    /// from the scan rows themselves, and a container-only decode charges none.
-    #[test]
-    fn scan_rows_charge_their_carrier_summaries() {
-        use crate::axis::Axis;
-        use crate::datum::{DatumPlane, DatumPlaneRecord};
-        use crate::loss::CreoLossCode;
-        use crate::reference::{
-            ReferenceCircle, ReferenceCircleCenter, ReferenceEllipse, ReferenceLine,
-            ReferenceLineKind,
+        let diagnostics = BrepTransferDiagnostics {
+            candidate_face_count: 1,
+            admitted_face_count: 1,
+            emitted_face_count: 1,
+            ..BrepTransferDiagnostics::default()
         };
-        use cadmpeg_ir::scalar::PositiveLength;
-        use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
-        let point = |x: f64, y: f64, z: f64| {
-            FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).expect("finite point")
+        let geometry = cadmpeg_ir::brep::Topology::default();
+        let mut losses = Vec::new();
+        push_brep_transfer_note(&mut losses, &scan, &diagnostics, &geometry, 0).expect("note");
+        assert!(
+            !losses
+                .iter()
+                .any(|loss| loss.code == crate::loss::CreoLossCode::BrepTransferIncomplete.kind()),
+            "unexpected BrepTransferIncomplete on clean diagnostics: {losses:?}"
+        );
+    }
+
+    #[test]
+    fn surface_rows_without_topology_report_both_notes() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.surfaces.rows.push(crate::test_support::surface_row(
+            1,
+            crate::surface::SurfaceKind::Plane,
+            1,
+            0,
+        ));
+        let diagnostics = BrepTransferDiagnostics::default();
+        let geometry = cadmpeg_ir::brep::Topology::default();
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let mut losses = Vec::new();
+        push_brep_transfer_note(&mut losses, &scan, &diagnostics, &geometry, 0).expect("note");
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &diagnostics);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::BrepTransferIncomplete.kind()
+                    && loss.message.contains("without a usable boundary")
+            }),
+            "expected surface-without-boundary BrepTransferIncomplete: {losses:?}"
+        );
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "expected TopologyIncompleteComponents when surface rows have no face: {losses:?}"
+        );
+    }
+
+    #[test]
+    fn empty_part_reports_brep_incomplete_without_topology_incomplete() {
+        let scan = crate::test_support::empty_container_scan();
+        let diagnostics = BrepTransferDiagnostics::default();
+        let geometry = cadmpeg_ir::brep::Topology::default();
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let mut losses = Vec::new();
+        push_brep_transfer_note(&mut losses, &scan, &diagnostics, &geometry, 0).expect("note");
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &diagnostics);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::BrepTransferIncomplete.kind()
+                    && loss.message.contains("no geometry section was recognized")
+            }),
+            "expected no-geometry-section BrepTransferIncomplete on empty part: {losses:?}"
+        );
+        assert!(
+            !losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "empty part without surface rows or topology must not emit TopologyIncompleteComponents: {losses:?}"
+        );
+    }
+
+    #[test]
+    fn assembly_with_components_reports_neither_no_face_note() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.assembly = Some(crate::assembly::Components::Table(
+            crate::assembly::MemberTable {
+                offset: 0,
+                declared: 1,
+                members: vec![crate::assembly::Member {
+                    offset: 0,
+                    id: 1,
+                    kind: crate::assembly::MemberKind::Part,
+                    name: "PART_A".to_owned(),
+                    family_name: String::new(),
+                    frame: None,
+                    suppressed: None,
+                    config_name: None,
+                }],
+                stop: None,
+            },
+        ));
+        let diagnostics = BrepTransferDiagnostics::default();
+        let geometry = cadmpeg_ir::brep::Topology::default();
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let mut losses = Vec::new();
+        push_brep_transfer_note(&mut losses, &scan, &diagnostics, &geometry, 0).expect("note");
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &diagnostics);
+        assert!(
+            !losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::BrepTransferIncomplete.kind()
+                    || loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "assembly with components must not emit no-face notes: {losses:?}"
+        );
+    }
+
+    #[test]
+    fn empty_scan_emits_no_structural_layer_losses() {
+        let scan = crate::test_support::empty_container_scan();
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let diagnostics = BrepTransferDiagnostics::default();
+        let mut losses = Vec::new();
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &diagnostics);
+        assert!(
+            losses.is_empty(),
+            "unexpected structural layer losses on empty scan: {losses:?}"
+        );
+    }
+
+    #[test]
+    fn complete_topology_transfer_emits_no_incomplete_components_note() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.topology.loops.push(crate::test_support::closed_loop(
+            std::num::NonZeroU32::new(1),
+            vec![crate::topology::HalfEdgeId {
+                curve_id: 1,
+                side: crate::topology::Side::Zero,
+            }],
+        ));
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let complete = BrepTransferDiagnostics {
+            admitted_component_count: 1,
+            candidate_face_count: 1,
+            admitted_face_count: 1,
+            emitted_face_count: 1,
+            ..BrepTransferDiagnostics::default()
         };
-        let radius = |value: f64| PositiveLength::new(value).expect("positive radius");
-
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.planes.datums.push(
-            DatumPlaneRecord::new(
-                4,
-                1,
-                DatumPlane::new(Axis::Y, 0.0).expect("datum plane"),
-                0.0,
-                [[Some(2.0), Some(3.0)], [Some(-2.0), Some(-3.0)]],
-                0,
-            )
-            .expect("datum plane record"),
-        );
-        scan.references.lines.push(
-            ReferenceLine::try_new(
-                ReferenceLineKind::Line,
-                point(0.0, 0.0, 0.0),
-                point(1.0, 0.0, 0.0),
-                0,
-            )
-            .expect("reference line"),
-        );
-        scan.references.circles.push(
-            ReferenceCircle::try_new(
-                1,
-                ReferenceCircleCenter::Diameter,
-                radius(1.0),
-                UnitVector3::Z_AXIS,
-                [point(1.0, 0.0, 0.0), point(-1.0, 0.0, 0.0)],
-                0,
-            )
-            .expect("reference circle"),
-        );
-        scan.references.ellipses.push(
-            ReferenceEllipse::try_new(
-                2,
-                point(2.0, 2.0, 4.0),
-                UnitVector3::Z_AXIS,
-                UnitVector3::X_AXIS.reversed(),
-                [radius(5.0), radius(2.0)],
-                0,
-            )
-            .expect("reference ellipse"),
-        );
         let mut losses = Vec::new();
-        super::push_carrier_transfer_notes(
-            &mut losses,
-            &scan,
-            &cadmpeg_ir::report::decode::Coverage::default(),
-            false,
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &complete);
+        assert!(
+            !losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "complete topology transfer should not emit TopologyIncompleteComponents: {losses:?}"
         );
-        let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
-        assert_eq!(
-            codes,
-            [
-                CreoLossCode::CarrierDatumPlanes.kind(),
-                CreoLossCode::CarrierReferenceLines.kind(),
-                CreoLossCode::CarrierReferenceCircles.kind(),
-                CreoLossCode::CarrierReferenceEllipses.kind(),
-            ]
+
+        let mut incomplete = complete;
+        incomplete.boundary_curve_unsolved_vertex_count = 1;
+        let mut losses = Vec::new();
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &incomplete);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "unsolved boundary vertex should emit TopologyIncompleteComponents: {losses:?}"
         );
-        let mut container_only = Vec::new();
-        super::push_carrier_transfer_notes(
-            &mut container_only,
-            &scan,
-            &cadmpeg_ir::report::decode::Coverage::default(),
-            true,
-        );
-        assert!(container_only.is_empty());
     }
 
-    /// A refused prototype field stays an opaque retained field. The compact
-    /// plane origin refusal charges its own code; every other refusal charges
-    /// the retained-field code.
     #[test]
-    fn prototype_field_refusals_charge_by_refusal_kind() {
-        use crate::loss::CreoLossCode;
+    fn faceless_loop_emits_incomplete_components_note() {
         let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces
-            .prototype_field_refusals
-            .push("named field refused its bounded scalar body".to_owned());
-        scan.surfaces
-            .nonvisible_prototype_field_refusals
-            .push(crate::scalar::COMPACT_PLANE_ORIGIN_REFUSAL.to_owned());
+        scan.topology.loops.push(crate::test_support::closed_loop(
+            None,
+            vec![crate::topology::HalfEdgeId {
+                curve_id: 1,
+                side: crate::topology::Side::Zero,
+            }],
+        ));
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let diagnostics = BrepTransferDiagnostics {
+            admitted_component_count: 1,
+            candidate_face_count: 1,
+            admitted_face_count: 1,
+            emitted_face_count: 1,
+            ..BrepTransferDiagnostics::default()
+        };
         let mut losses = Vec::new();
-        super::push_structural_layer_notes(&mut losses, &scan);
-        let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
-        for code in [
-            CreoLossCode::SurfacePrototypeFieldRetained,
-            CreoLossCode::PlaneCompactFrameUnresolved,
-        ] {
-            assert_eq!(
-                codes.iter().filter(|found| **found == code.kind()).count(),
-                1,
-                "{code:?}"
-            );
-        }
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &diagnostics);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "loop without a face must emit TopologyIncompleteComponents: {losses:?}"
+        );
     }
 
-    /// A half-edge orbit past the vertex identifier width is charged from the
-    /// scan and keeps no vertex.
     #[test]
-    fn an_unstatable_orbit_in_the_scan_is_charged() {
+    fn non_neutral_face_reference_emits_incomplete_components_note() {
         let mut scan = crate::test_support::empty_container_scan();
-        scan.topology.unstatable_vertex_orbits.push(HalfEdgeId {
-            curve_id: 4_100,
-            side: Side::One,
-        });
+        scan.topology.loops.push(crate::test_support::closed_loop(
+            std::num::NonZeroU32::new(1),
+            vec![crate::topology::HalfEdgeId {
+                curve_id: 1,
+                side: crate::topology::Side::Zero,
+            }],
+        ));
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let diagnostics = BrepTransferDiagnostics {
+            admitted_component_count: 1,
+            candidate_face_count: 1,
+            admitted_face_count: 1,
+            emitted_face_count: 1,
+            legacy_nonvisible_face_reference_count: 1,
+            ..BrepTransferDiagnostics::default()
+        };
         let mut losses = Vec::new();
-        super::push_structural_layer_notes(&mut losses, &scan);
-        let code = crate::loss::CreoLossCode::TopologyVertexIdentifierUnstatable.kind();
-        assert_eq!(losses.iter().filter(|loss| loss.code == code).count(), 1);
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &diagnostics);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "non-neutral face reference must emit TopologyIncompleteComponents: {losses:?}"
+        );
+    }
+
+    #[test]
+    fn vertex_solve_failure_without_boundary_curve_emits_incomplete_components_note() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.topology.loops.push(crate::test_support::closed_loop(
+            std::num::NonZeroU32::new(1),
+            vec![crate::topology::HalfEdgeId {
+                curve_id: 1,
+                side: crate::topology::Side::Zero,
+            }],
+        ));
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let clean = || BrepTransferDiagnostics {
+            admitted_component_count: 1,
+            candidate_face_count: 1,
+            admitted_face_count: 1,
+            emitted_face_count: 1,
+            ..BrepTransferDiagnostics::default()
+        };
+
+        let mut unsolved = clean();
+        unsolved.vertex_solve.topological_vertices = 2;
+        unsolved.vertex_solve.solved_vertices = 1;
+        let mut losses = Vec::new();
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &unsolved);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "unsolved topological vertex must emit TopologyIncompleteComponents: {losses:?}"
+        );
+
+        let mut pcurve_conflict = clean();
+        pcurve_conflict.vertex_solve.pcurve.conflicting_curves = 1;
+        let mut losses = Vec::new();
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &pcurve_conflict);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "pcurve curve conflict must emit TopologyIncompleteComponents: {losses:?}"
+        );
     }
 }

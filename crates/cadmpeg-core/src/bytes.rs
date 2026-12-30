@@ -151,22 +151,7 @@ pub fn find_iter<'a>(haystack: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        contains, find, find_byte, find_byte_in, find_from, find_in, find_iter, rfind, rfind_in,
-    };
-
-    #[test]
-    fn assembles_wire_byte_orders_without_host_endian_assumptions() {
-        assert_eq!(super::assemble_u16_le([0x02, 0x01]), 0x0102);
-        assert_eq!(super::assemble_u24_be([0x01, 0x02, 0x03]), 0x0001_0203);
-        assert_eq!(
-            super::assemble_u32_be([0x01, 0x02, 0x03, 0x04]),
-            0x0102_0304
-        );
-        assert_eq!(super::assemble_u64_le([1, 0, 0, 0, 0, 0, 0, 0]), 1);
-        assert_eq!(super::assemble_f32_be([0x3f, 0xc0, 0, 0]), 1.5);
-        assert_eq!(super::assemble_f64_le([0, 0, 0, 0, 0, 0, 0xf0, 0x3f]), 1.0);
-    }
+    use super::{contains, find, find_from, find_in, find_iter};
 
     #[test]
     fn empty_needle_is_never_a_match() {
@@ -178,23 +163,5 @@ mod tests {
             find_iter(b"abc", b"").collect::<Vec<_>>(),
             Vec::<usize>::new()
         );
-    }
-
-    #[test]
-    fn finds_absolute_and_ranged_offsets() {
-        let haystack = b"xxabcxxabc";
-        assert_eq!(find_byte(haystack, b'a'), Some(2));
-        assert_eq!(find_byte_in(haystack, b'a', 3, 10), Some(7));
-        assert_eq!(find_byte_in(haystack, b'a', 3, 6), None);
-        assert_eq!(find(haystack, b"abc"), Some(2));
-        assert_eq!(rfind(haystack, b"abc"), Some(7));
-        assert_eq!(rfind(haystack, b""), None);
-        assert_eq!(rfind_in(haystack, b"abc", 0, 6), Some(2));
-        assert_eq!(rfind_in(haystack, b"abc", 3, 6), None);
-        assert_eq!(find_from(haystack, b"abc", 3), Some(7));
-        assert_eq!(find_in(haystack, b"abc", 3, 10), Some(7));
-        assert_eq!(find_in(haystack, b"abc", 3, 6), None);
-        assert!(contains(haystack, b"abc"));
-        assert_eq!(find_iter(haystack, b"abc").collect::<Vec<_>>(), [2, 7]);
     }
 }

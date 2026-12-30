@@ -10,7 +10,8 @@ pub mod structural;
 
 /// Canonical neutral arena kind.
 #[repr(usize)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, cadmpeg_derive::WireCode)]
+#[wire(repr = usize, start = 0, method = index)]
 pub enum EntityKind {
     /// Body.
     Body,
@@ -80,6 +81,8 @@ pub enum EntityKind {
     DeclaredMeasure,
     /// Point cloud.
     PointCloud,
+    /// Saved view.
+    SavedView,
     /// Design scope.
     DesignScope,
     /// Design container.
@@ -114,6 +117,18 @@ pub enum EntityKind {
     DesignPublication,
     /// Evaluation.
     DesignEvaluation,
+    /// Weld.
+    DesignWeld,
+    /// Cable route.
+    DesignCableRoute,
+    /// Motion study.
+    DesignMotionStudy,
+    /// Motion trace.
+    DesignMotionTrace,
+    /// Contact set.
+    DesignContactSet,
+    /// Configuration rules.
+    DesignConfigurationRules,
     /// Setup.
     ProcessSetup,
     /// Operation.
@@ -139,74 +154,6 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    /// Position of this kind in the canonical arena registry.
-    pub(crate) const fn index(self) -> usize {
-        match self {
-            Self::Body => 0,
-            Self::Region => 1,
-            Self::Shell => 2,
-            Self::Face => 3,
-            Self::Loop => 4,
-            Self::Coedge => 5,
-            Self::Edge => 6,
-            Self::Vertex => 7,
-            Self::Point => 8,
-            Self::Surface => 9,
-            Self::Curve => 10,
-            Self::SubdSurface => 11,
-            Self::Pcurve => 12,
-            Self::ProceduralSurface => 13,
-            Self::ProceduralCurve => 14,
-            Self::Asset => 15,
-            Self::ProductDefinition => 16,
-            Self::Occurrence => 17,
-            Self::Drawing => 18,
-            Self::Tessellation => 19,
-            Self::Appearance => 20,
-            Self::AppearanceBinding => 21,
-            Self::SourceAttribute => 22,
-            Self::PmiAnnotation => 23,
-            Self::PresentationLayer => 24,
-            Self::PhysicalMaterial => 25,
-            Self::MassProperties => 26,
-            Self::RigidBody => 27,
-            Self::Collider => 28,
-            Self::Articulation => 29,
-            Self::PhysicsScene => 30,
-            Self::SolverSettings => 31,
-            Self::DeclaredMeasure => 32,
-            Self::PointCloud => 33,
-            Self::DesignScope => 34,
-            Self::DesignContainer => 35,
-            Self::DesignFeature => 36,
-            Self::DesignSketch => 37,
-            Self::DesignSketchEntity => 38,
-            Self::DesignSketchConstraint => 39,
-            Self::DesignSpatialSketch => 40,
-            Self::DesignSpatialSketchEntity => 41,
-            Self::DesignSpatialSketchConstraint => 42,
-            Self::DesignParameter => 43,
-            Self::DesignSpreadsheet => 44,
-            Self::DesignSheetMetalRule => 45,
-            Self::DesignProgram => 46,
-            Self::DesignConfiguration => 47,
-            Self::DesignArrangement => 48,
-            Self::DesignPublication => 49,
-            Self::DesignEvaluation => 50,
-            Self::ProcessSetup => 51,
-            Self::ProcessOperation => 52,
-            Self::ProcessFeature => 53,
-            Self::ProcessGroup => 54,
-            Self::ProcessTool => 55,
-            Self::ProcessPreset => 56,
-            Self::ProcessMachine => 57,
-            Self::ProcessProgram => 58,
-            Self::ProcessParameter => 59,
-            Self::ProcessToolpath => 60,
-            Self::ProcessState => 61,
-        }
-    }
-
     /// Every registered entity kind in canonical arena order.
     pub const ALL: &'static [Self] = &[
         Self::Body,
@@ -243,6 +190,7 @@ impl EntityKind {
         Self::SolverSettings,
         Self::DeclaredMeasure,
         Self::PointCloud,
+        Self::SavedView,
         Self::DesignScope,
         Self::DesignContainer,
         Self::DesignFeature,
@@ -260,6 +208,12 @@ impl EntityKind {
         Self::DesignArrangement,
         Self::DesignPublication,
         Self::DesignEvaluation,
+        Self::DesignWeld,
+        Self::DesignCableRoute,
+        Self::DesignMotionStudy,
+        Self::DesignMotionTrace,
+        Self::DesignContactSet,
+        Self::DesignConfigurationRules,
         Self::ProcessSetup,
         Self::ProcessOperation,
         Self::ProcessFeature,
@@ -274,12 +228,11 @@ impl EntityKind {
     ];
 }
 
-mod sealed {
+pub(crate) mod sealed {
     pub trait Arena {}
     pub trait Entity {}
 }
 
-impl sealed::Entity for crate::topology::Region {}
 impl<T: EntitySchema> sealed::Arena for T {}
 
 /// The kind and identity of a record of any registered arena.
@@ -302,100 +255,6 @@ impl<T: EntitySchema> ArenaRecord for T {
         self.identity()
     }
 }
-
-macro_rules! impl_arena_record {
-    ($type:ty, $kind:ident, $($identity:tt)+) => {
-        impl sealed::Arena for $type {}
-        impl ArenaRecord for $type {
-            const KIND: EntityKind = EntityKind::$kind;
-
-            fn record_identity(&self) -> &str {
-                self.$($identity)+.as_str()
-            }
-        }
-    };
-}
-
-impl_arena_record!(crate::design::scope::DesignScope, DesignScope, definition);
-impl_arena_record!(crate::design::container::Container, DesignContainer, id());
-impl_arena_record!(crate::design::feature::Feature, DesignFeature, id);
-impl_arena_record!(crate::design::ops::sketch::Sketch, DesignSketch, id);
-impl_arena_record!(
-    crate::design::ops::sketch::SketchEntity<crate::design::ops::sketch::Planar>,
-    DesignSketchEntity,
-    id
-);
-impl_arena_record!(
-    crate::design::ops::sketch::SketchConstraint<crate::design::ops::sketch::Planar>,
-    DesignSketchConstraint,
-    id
-);
-impl_arena_record!(
-    crate::design::ops::sketch::SpatialSketch,
-    DesignSpatialSketch,
-    id
-);
-impl_arena_record!(
-    crate::design::ops::sketch::SketchEntity<crate::design::ops::sketch::Spatial>,
-    DesignSpatialSketchEntity,
-    id
-);
-impl_arena_record!(
-    crate::design::ops::sketch::SketchConstraint<crate::design::ops::sketch::Spatial>,
-    DesignSpatialSketchConstraint,
-    id
-);
-impl_arena_record!(
-    crate::design::parameter::DesignParameter,
-    DesignParameter,
-    id
-);
-impl_arena_record!(
-    crate::design::spreadsheet::Spreadsheet,
-    DesignSpreadsheet,
-    id
-);
-impl_arena_record!(
-    crate::design::ops::sheet_metal::SheetMetalRule,
-    DesignSheetMetalRule,
-    id
-);
-impl_arena_record!(crate::design::program::ParameterProgram, DesignProgram, id);
-impl_arena_record!(
-    crate::design::configuration::DesignConfiguration,
-    DesignConfiguration,
-    id
-);
-impl_arena_record!(
-    crate::design::configuration::Arrangement,
-    DesignArrangement,
-    id
-);
-impl_arena_record!(
-    crate::design::configuration::Publication,
-    DesignPublication,
-    id
-);
-impl_arena_record!(crate::design::evaluation::Evaluation, DesignEvaluation, id);
-impl_arena_record!(crate::process::setup::Setup, ProcessSetup, id);
-impl_arena_record!(crate::process::operation::Operation, ProcessOperation, id);
-impl_arena_record!(
-    crate::process::feature::MachiningFeature,
-    ProcessFeature,
-    id
-);
-impl_arena_record!(crate::process::groups::ProcessGroup, ProcessGroup, id);
-impl_arena_record!(crate::process::tool::Tool, ProcessTool, id);
-impl_arena_record!(crate::process::tool::Preset, ProcessPreset, id);
-impl_arena_record!(crate::process::tool::Machine, ProcessMachine, id);
-impl_arena_record!(crate::process::setup::Program, ProcessProgram, id);
-impl_arena_record!(
-    crate::process::groups::ProcessParameter,
-    ProcessParameter,
-    id
-);
-impl_arena_record!(crate::process::toolpath::Toolpath, ProcessToolpath, id);
-impl_arena_record!(crate::process::state::ProcessState, ProcessState, id);
 
 /// Schema behavior required for every entity admitted to a model arena.
 pub trait EntitySchema: sealed::Entity + Serialize + rewrite::typed::RewriteIdentities {
@@ -421,87 +280,6 @@ pub trait EntitySchema: sealed::Entity + Serialize + rewrite::typed::RewriteIden
         })
     }
 }
-
-macro_rules! impl_entity_schema {
-    ($type:ty, $kind:ident, $identity:ident $(.$inner:tt)?; $($field:ident),+ $(,)?) => {
-        impl sealed::Entity for $type {}
-        impl EntitySchema for $type {
-            const KIND: EntityKind = EntityKind::$kind;
-
-            fn identity(&self) -> &str {
-                let Self { $($field: _),+ } = self;
-                self.$identity $(.$inner)?.as_str()
-            }
-        }
-    };
-}
-
-impl_entity_schema!(crate::topology::Body, Body, id; id, kind, transform, name, color, visible, unstated);
-impl_entity_schema!(crate::topology::Shell, Shell, id; id, region, members, unstated);
-impl_entity_schema!(crate::topology::Face, Face, id; id, shell, surface, sense, loops, name, color, tolerance);
-impl_entity_schema!(crate::topology::Loop, Loop, id; id, face, boundary);
-impl_entity_schema!(crate::topology::Coedge, Coedge, id; id, owner_loop, edge, radial_next, sense, pcurves, use_curve);
-impl_entity_schema!(crate::topology::Edge, Edge, id; id, carrier, ends, tolerance);
-impl_entity_schema!(crate::topology::Vertex, Vertex, id; id, point, tolerance);
-impl sealed::Entity for crate::topology::Point {}
-impl EntitySchema for crate::topology::Point {
-    const KIND: EntityKind = EntityKind::Point;
-    fn identity(&self) -> &str {
-        self.id.as_str()
-    }
-}
-impl_entity_schema!(crate::geometry::Surface, Surface, id; id, geometry, source_object);
-impl_entity_schema!(crate::geometry::Curve, Curve, id; id, geometry, parameter_range, source_object);
-impl_entity_schema!(crate::subd::SubdSurface, SubdSurface, id; id, scheme, cage, source_object);
-impl_entity_schema!(crate::geometry::pcurve::Pcurve, Pcurve, id; id, geometry, metadata);
-impl sealed::Entity for crate::geometry::ProceduralSurface {}
-impl EntitySchema for crate::geometry::ProceduralSurface {
-    const KIND: EntityKind = EntityKind::ProceduralSurface;
-
-    fn identity(&self) -> &str {
-        self.id.as_str()
-    }
-}
-
-impl sealed::Entity for crate::geometry::ProceduralCurve {}
-impl EntitySchema for crate::geometry::ProceduralCurve {
-    const KIND: EntityKind = EntityKind::ProceduralCurve;
-
-    fn identity(&self) -> &str {
-        self.id.as_str()
-    }
-}
-impl_entity_schema!(crate::assets::Asset, Asset, id; id, name, media_type, content, native_ref);
-impl_entity_schema!(crate::products::ProductDefinition, ProductDefinition, id; id, kind, source_name, label, description, part_number, title, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, default_representation, units, general_tolerance, unstated, active, native_ref);
-impl_entity_schema!(crate::products::Occurrence, Occurrence, id; id, prototype, transform, suppressed, visible, excluded_from_bom, representation, overrides, name, native_ref);
-impl_entity_schema!(crate::drawings::Drawing, Drawing, id; id, name, visible, definition, assets, native_ref, unstated, native_options, source_settings);
-impl sealed::Entity for crate::tessellation::Tessellation {}
-impl EntitySchema for crate::tessellation::Tessellation {
-    const KIND: EntityKind = EntityKind::Tessellation;
-
-    fn identity(&self) -> &str {
-        self.id.as_str()
-    }
-}
-impl_entity_schema!(crate::appearance::Appearance, Appearance, id; id, name, asset_guid, library_id, visual_guid, physical_token, schema, category, base_color, properties, textures);
-impl_entity_schema!(crate::appearance::AppearanceBinding, AppearanceBinding, id; id, target, appearance, precedence, source_entity_id, visible, channels, native_ref);
-impl_entity_schema!(crate::attributes::SourceAttribute, SourceAttribute, id; id, target, name, values);
-impl_entity_schema!(crate::pmi::PmiAnnotation, PmiAnnotation, id; id, name, visible, targets, unstated, definition, native_ref, native_options, source_settings);
-impl_entity_schema!(
-    crate::presentation::PresentationLayer,
-    PresentationLayer,
-    id;
-    id, name, parent, description, visible, items, native_ref
-);
-impl_entity_schema!(crate::physics::PhysicalMaterial, PhysicalMaterial, id; id, name, density, static_friction, dynamic_friction, restitution);
-impl_entity_schema!(crate::physics::MassProperties, MassProperties, id; id, target, mass, density, center_of_mass, inertia, material);
-impl_entity_schema!(crate::physics::RigidBody, RigidBody, id; id, target, kinematic, enabled, linear_velocity, angular_velocity, starts_asleep);
-impl_entity_schema!(crate::physics::Articulation, Articulation, id; id, root);
-impl_entity_schema!(crate::physics::PhysicsScene, PhysicsScene, id; id, name, gravity_direction, gravity_magnitude);
-impl_entity_schema!(crate::physics::solver::SolverSettings, SolverSettings, id; id, solver, schema, target, values);
-impl_entity_schema!(crate::declared_measures::DeclaredMeasure, DeclaredMeasure, id; id, target, quantity, label, basis, precision, native_ref);
-impl_entity_schema!(crate::point_cloud::PointCloud, PointCloud, id; id, definition, name, color, visible, positions, normals, colors, channels);
-impl_entity_schema!(crate::physics::Collider, Collider, id; id, target, shape, enabled, material);
 
 #[cfg(test)]
 mod tests;

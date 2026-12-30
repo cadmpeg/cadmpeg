@@ -2,28 +2,28 @@
 //! Bounded Rhino 3DM container scanning and summary construction.
 
 use crate::loss::Diagnostics;
+use crate::records::{object_record_id, OpaqueRecord, Record, Table};
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
 
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
-use cadmpeg_ir::ids::{IdentityKey, UnknownId};
-use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_ir::SourceMeta;
 
 use crate::chunks::{
-    checked_count_bytes, checksum_children_through_class_end, chunk_at, direct_checksum_ranges,
-    parse_header, validate_eof, verify_checksum, verify_checksum_ranges, ArchiveVersion,
-    BoundedReader, ChecksumStatus, FramingError, CHECKSUM_CHILD_CAP, TCODE_CRC, TCODE_ENDOFFILE,
-    TCODE_ENDOFTABLE, TCODE_SHORT,
+    chunk_at, direct_checksum_ranges, long_chunk_at, parse_header, validate_eof, verify_checksum,
+    verify_checksum_ranges, visit_children_through_class_end, ArchiveVersion, BoundedReader,
+    ChecksumStatus, FramingError, CHECKSUM_CHILD_CAP, TCODE_CRC, TCODE_ENDOFFILE, TCODE_ENDOFTABLE,
+    TCODE_SHORT,
 };
 use crate::instances::{parse_definitions, DefinitionScan};
 use crate::layout::file_header;
@@ -31,7 +31,6 @@ use crate::objects::{
     degraded_object_record, parse_object_record, resolve_identities, ObjectRecord,
 };
 use crate::wire::Uuid;
-/// Maximum direct table records retained or described in one document.
 const TABLE_RECORD_CAP: usize = 1 << 20;
 
 const TCODE_COMMENT: u32 = 0x0000_0001;
@@ -71,7 +70,7 @@ const TCODE_LINETYPE_RECORD: u32 = 0x2000_8078;
 const TCODE_TEXTURE_MAPPING_RECORD: u32 = 0x2000_807a;
 const TCODE_HISTORY_RECORD: u32 = 0x2000_807b;
 const TCODE_REVISION_HISTORY: u32 = 0x2000_8021;
-const TCODE_NOTES: u32 = 0x2000_8022;
+pub(crate) const TCODE_NOTES: u32 = 0x2000_8022;
 const TCODE_PREVIEW: u32 = 0x2000_8023;
 const TCODE_APPLICATION: u32 = 0x2000_8024;
 const TCODE_COMPRESSED_PREVIEW: u32 = 0x2000_8025;
@@ -99,110 +98,6 @@ const TCODE_RENDER_USERDATA: u32 = 0x2000_8136;
 const TCODE_HISTORICAL_UNUSED_SETTINGS: u32 = 0x2000_803e;
 const TCODE_ANONYMOUS: u32 = 0x4000_8000;
 
-/// A bounded record descriptor.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Record {
-    /// Record typecode.
-    pub(crate) typecode: u32,
-    /// Complete chunk range, including header and checksum.
-    pub(crate) range: std::ops::Range<usize>,
-    form: RecordBody,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum RecordBody {
-    Short(i64),
-    Long(std::ops::Range<usize>),
-}
-
-impl Record {
-    pub(crate) fn short(typecode: u32, range: std::ops::Range<usize>, value: i64) -> Self {
-        Self {
-            typecode,
-            range,
-            form: RecordBody::Short(value),
-        }
-    }
-
-    pub(crate) fn long(
-        typecode: u32,
-        range: std::ops::Range<usize>,
-        body: std::ops::Range<usize>,
-    ) -> Self {
-        Self {
-            typecode,
-            range,
-            form: RecordBody::Long(body),
-        }
-    }
-
-    fn from_chunk(chunk: &crate::chunks::Chunk) -> Self {
-        match chunk.short_value() {
-            Some(value) => Self::short(chunk.typecode, chunk.range(), value),
-            None => Self::long(chunk.typecode, chunk.range(), chunk.body()),
-        }
-    }
-
-    pub(crate) fn body(&self) -> std::ops::Range<usize> {
-        match &self.form {
-            RecordBody::Short(_) => self.range.end..self.range.end,
-            RecordBody::Long(body) => body.clone(),
-        }
-    }
-
-    pub(crate) fn is_short(&self) -> bool {
-        matches!(self.form, RecordBody::Short(_))
-    }
-
-    pub(crate) fn short_value(&self) -> Option<i64> {
-        match self.form {
-            RecordBody::Short(value) => Some(value),
-            RecordBody::Long(_) => None,
-        }
-    }
-}
-
-/// A complete direct table record whose payload has no typed owner.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OpaqueRecord {
-    /// Containing table typecode.
-    pub(crate) table_typecode: u32,
-    /// Complete record descriptor.
-    pub(crate) record: Record,
-}
-
-impl OpaqueRecord {
-    /// The id of this record's retained source record.
-    pub(crate) fn id(&self) -> UnknownId {
-        opaque_record_id(self.table_typecode, &self.record)
-    }
-}
-
-/// The id of the retained source record of `record` in the table of
-/// `table_typecode`.
-pub(crate) fn opaque_record_id(table_typecode: u32, record: &Record) -> UnknownId {
-    let table_key = table_typecode.to_be_bytes();
-    let record_key = record.typecode.to_be_bytes();
-    let offset_key = (cadmpeg_core::decode::u64_from_index(record.range.start)).to_be_bytes();
-    let key = IdentityKey::hex_byte(table_key[0])
-        .with_hex_bytes(&table_key[1..])
-        .dash(IdentityKey::hex_byte(record_key[0]).with_hex_bytes(&record_key[1..]))
-        .dash(IdentityKey::hex_byte(offset_key[0]).with_hex_bytes(&offset_key[1..]));
-    UnknownId::compose(
-        &cadmpeg_ir::identity_namespace!("rhino", "opaque", "record"),
-        key,
-    )
-}
-
-/// The id of the retained source record of the object record at
-/// `source_order`.
-pub(crate) fn object_record_id(source_order: usize) -> UnknownId {
-    UnknownId::compose(
-        &cadmpeg_ir::identity_namespace!("rhino", "object", "record"),
-        IdentityKey::zero_padded(cadmpeg_core::decode::u64_from_index(source_order), 6),
-    )
-}
-
 /// The part a framed object record is (`rhino_3dm.md` §21).
 pub(crate) const OBJECT_RECORD_PART: &str = "object-record";
 /// The part a framed table record is (`rhino_3dm.md` §21).
@@ -212,10 +107,6 @@ pub(crate) const VIEW_RECORD_PART: &str = "view-record";
 /// The part a record of the V1 flat stream is (`rhino_3dm.md` §21).
 pub(crate) const V1_RECORD_PART: &str = "v1-record";
 
-/// Gives up the framed record of `kind` at `range` of `data` for `cause`,
-/// with the text `error`. The part keeps the length and digest of the
-/// record's bytes until [`commit_given_up`] commits it. The part links to
-/// `holder`, the document record that contains it, when there is one.
 pub(crate) fn give_up_retained(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -256,9 +147,9 @@ pub(crate) fn commit_given_up(
     data: &[u8],
     ir: &mut CadIr,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
-    given_up: Vec<GivenUpPart>,
-) -> Result<Vec<LossNote>, CodecError> {
-    let mut losses = Vec::with_capacity(given_up.len());
+    mut given_up: Vec<GivenUpPart>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
     let mut coverage = std::collections::BTreeMap::new();
     let mut cover = |stream: &str, start: u64, end: u64, insert: bool| {
         let spans = coverage
@@ -287,7 +178,7 @@ pub(crate) fn commit_given_up(
             cover(kept.stream(), kept.offset(), kept.end_offset(), true);
         }
     }
-    for mut part in given_up {
+    for part in &mut given_up {
         let record = part.retained();
         let (start, end, length) = (record.offset(), record.end_offset(), record.byte_len());
         let covered = cover(record.stream(), start, end, false);
@@ -313,14 +204,10 @@ pub(crate) fn commit_given_up(
         if part.retained().data().is_some() {
             cover(part.retained().stream(), start, end, true);
         }
-        losses.push(part.commit(ctx, ir, fidelity)?);
     }
-    Ok(losses)
+    GivenUpPart::commit_all(given_up, ctx, ir, fidelity, losses)
 }
 
-/// Gives up the framed object record at `source_order`, spanning `range`,
-/// for `cause`, with the text `error`. Its object record in the document
-/// contains the part.
 pub(crate) fn give_up_object_record(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -340,137 +227,44 @@ pub(crate) fn give_up_object_record(
     )
 }
 
-/// Gives up the framed table record `record` for `cause`, with the text
-/// `error`.
-pub(crate) fn give_up_table_record(
+pub(crate) fn give_up_part(
     ctx: &DecodeContext<'_>,
     data: &[u8],
-    record: &Record,
+    part_kind: &'static str,
+    range: std::ops::Range<usize>,
     cause: Cause,
     error: impl std::fmt::Display,
 ) -> Result<GivenUpPart, CodecError> {
-    give_up_retained(
-        ctx,
-        data,
-        TABLE_RECORD_PART,
-        record.range.clone(),
-        None,
-        cause,
-        error,
-    )
+    give_up_retained(ctx, data, part_kind, range, None, cause, error)
 }
 
-/// Losses, opaque records and given-up parts from one native-arena install
-/// pass.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct NativeInstall {
-    /// Losses from records that could not be transferred.
     pub(crate) losses: Vec<LossNote>,
-    /// Complete records whose registered class payload was not admitted.
     pub(crate) opaque_records: Vec<OpaqueRecord>,
     /// Framed records given up as parts (CADIR §3.3).
     pub(crate) given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 }
 
-/// A table descriptor whose body is a strict sub-range of its chunk range.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Table {
-    /// Table typecode.
-    pub(crate) typecode: u32,
-    /// Complete table chunk range.
-    range: std::ops::Range<usize>,
-    /// Table body range, excluding the table header and checksum.
-    body: std::ops::Range<usize>,
-    /// Chunk bytes outside the body: the header and any checksum.
-    framing: NonZeroU32,
-    /// Direct records in the table.
-    pub(crate) records: Vec<Record>,
-    /// Number of direct records, including compactly summarized records.
-    record_count: usize,
-    /// Object record typecode counts discovered without class parsing.
-    object_typecodes: BTreeMap<u32, usize>,
-}
-
-impl Table {
-    /// A table whose `body` lies strictly inside its chunk `range`.
-    ///
-    /// Absent when the body escapes the range, fills it exactly, or leaves
-    /// more framing bytes than a `u32` counts.
-    pub(crate) fn new(
-        typecode: u32,
-        range: std::ops::Range<usize>,
-        body: std::ops::Range<usize>,
-        records: Vec<Record>,
-        record_count: usize,
-        object_typecodes: BTreeMap<u32, usize>,
-    ) -> Option<Self> {
-        (body.start <= body.end && body.start >= range.start && body.end <= range.end)
-            .then_some(())?;
-        let framing = range.len().checked_sub(body.len())?;
-        let framing = NonZeroU32::new(u32::try_from(framing).ok()?)?;
-        Some(Self {
-            typecode,
-            range,
-            body,
-            framing,
-            records,
-            record_count,
-            object_typecodes,
-        })
-    }
-
-    /// Complete table chunk range.
-    fn range(&self) -> &std::ops::Range<usize> {
-        &self.range
-    }
-
-    /// Table body bytes inside `data`, absent when the body is out of view.
-    fn body_bytes<'a>(&self, data: &'a [u8]) -> Option<&'a [u8]> {
-        data.get(self.body.clone())
-    }
-
-    /// Table body range, excluding the table header and checksum.
-    fn body(&self) -> &std::ops::Range<usize> {
-        &self.body
-    }
-
-    /// Table chunk bytes outside the body: the header and any checksum.
-    fn framing(&self) -> NonZeroU32 {
-        self.framing
-    }
-}
-
-/// The result of scanning a complete supported container.
-///
-/// `data` borrows the root bytes from the decode arena without copying them.
 #[derive(Debug, Clone)]
 pub(crate) struct Scan<'a> {
-    /// Complete input bytes, borrowed from the session root view.
     pub(crate) data: &'a [u8],
-    /// Parsed archive version.
     pub(crate) archive: ArchiveVersion,
-    /// Tables in source order.
     pub(crate) tables: Vec<Table>,
-    /// All object records in source order.
     pub(crate) objects: Vec<ObjectRecord>,
-    /// Direct table records retained as opaque source data.
     pub(crate) opaque_records: Vec<OpaqueRecord>,
-    /// Parsed instance definitions and recoverable definition diagnostics.
     pub(crate) definitions: DefinitionScan,
-    /// Decoded built-in history records in source order.
     pub(crate) history: Vec<crate::history::HistoryRecord>,
-    /// Recoverable checksum and unknown-record notes.
     pub(crate) warnings: Diagnostics,
-    /// Typed metadata decoded from property, setting, and layer records.
+    pub(crate) given_up: Vec<GivenUpPart>,
     pub(crate) metadata: crate::settings::DocumentMetadata,
 }
 
-/// Borrows the session root bytes after the shared input budget admitted them.
-fn acquire(root: View<'_>) -> &[u8] {
+pub(crate) fn acquire(root: View<'_>) -> &[u8] {
     root.window()
 }
 
-fn framing_error(error: FramingError) -> CodecError {
+pub(crate) fn framing_error(error: FramingError) -> CodecError {
     match error {
         FramingError::Resource(limit) => CodecError::ResourceLimit(limit),
         FramingError::Truncated { offset, .. } => CodecError::truncated(
@@ -498,130 +292,66 @@ fn checksum_warning(
     archive: ArchiveVersion,
 ) -> Result<Option<String>, CodecError> {
     let chunk = chunk_at(data, offset, parent_end, archive, false).map_err(framing_error)?;
-    let status = if typecode & TCODE_TABLE != 0
-        || matches!(
-            typecode,
-            TCODE_OBJECT_RECORD
-                | TCODE_BITMAP_RECORD
-                | TCODE_MATERIAL_RECORD
-                | TCODE_LAYER_RECORD
-                | TCODE_LIGHT_RECORD
-                | TCODE_GROUP_RECORD
-                | TCODE_OBSOLETE_LAYERSET_RECORD
-                | TCODE_FONT_RECORD
-                | TCODE_DIMSTYLE_RECORD
-                | TCODE_INSTANCE_DEFINITION_RECORD
-                | TCODE_HATCH_PATTERN_RECORD
-                | TCODE_LINETYPE_RECORD
-                | TCODE_TEXTURE_MAPPING_RECORD
-                | TCODE_HISTORY_RECORD
-        ) {
-        crate::chunks::verify_checksum_ranges(
-            data,
-            &chunk,
-            std::iter::empty::<std::ops::Range<usize>>(),
-        )
-    } else if matches!(
-        typecode,
-        TCODE_NAMED_PLANES | TCODE_NAMED_VIEWS | TCODE_VIEWS
-    ) {
-        let children = match list_checksum_children(data, &chunk, archive) {
+    let direct = |children: Result<Vec<std::ops::Range<usize>>, FramingError>| {
+        let children = match crate::loss::admit_non_resource(children)? {
             Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
+            Err(error) => return Ok(Err(checksum_children_warning(typecode, offset, &error))),
         };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if matches!(
-        typecode,
-        TCODE_RENDER_MESH_SETTINGS | TCODE_ANALYSIS_MESH_SETTINGS
-    ) {
-        let children = match mesh_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_RENDER_SETTINGS {
-        let children = match render_settings_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_SETTINGS_ATTRIBUTES {
-        let children = match settings_attributes_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_PLUGIN_LIST {
-        let children = match plugin_list_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_RENDER_USERDATA {
-        let children = match checksum_children_through_class_end(
+        let direct = direct_checksum_ranges(&chunk.body(), &children)?;
+        verify_checksum_ranges(data, &chunk, &direct).map(Ok)
+    };
+    let whole = || {
+        let children = std::iter::empty::<std::ops::Range<usize>>();
+        verify_checksum_ranges(data, &chunk, children).map(Ok)
+    };
+    let status = match typecode {
+        _ if typecode & TCODE_TABLE != 0 => whole(),
+        TCODE_OBJECT_RECORD
+        | TCODE_BITMAP_RECORD
+        | TCODE_MATERIAL_RECORD
+        | TCODE_LAYER_RECORD
+        | TCODE_LIGHT_RECORD
+        | TCODE_GROUP_RECORD
+        | TCODE_OBSOLETE_LAYERSET_RECORD
+        | TCODE_FONT_RECORD
+        | TCODE_DIMSTYLE_RECORD
+        | TCODE_INSTANCE_DEFINITION_RECORD
+        | TCODE_HATCH_PATTERN_RECORD
+        | TCODE_LINETYPE_RECORD
+        | TCODE_TEXTURE_MAPPING_RECORD
+        | TCODE_HISTORY_RECORD => whole(),
+        TCODE_NAMED_PLANES | TCODE_NAMED_VIEWS | TCODE_VIEWS => {
+            direct(list_checksum_children(data, &chunk, archive))
+        }
+        TCODE_RENDER_MESH_SETTINGS | TCODE_ANALYSIS_MESH_SETTINGS => {
+            direct(mesh_checksum_children(data, &chunk, archive))
+        }
+        TCODE_RENDER_SETTINGS => direct(render_settings_checksum_children(data, &chunk, archive)),
+        TCODE_SETTINGS_ATTRIBUTES => {
+            direct(settings_attributes_checksum_children(data, &chunk, archive))
+        }
+        TCODE_PLUGIN_LIST => direct(plugin_list_checksum_children(data, &chunk, archive)),
+        TCODE_RENDER_USERDATA => direct(visit_children_through_class_end(
             data,
             chunk.body().clone(),
             archive,
             CHECKSUM_CHILD_CAP,
             "render-settings userdata",
-        ) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_COMPRESSED_PREVIEW {
-        let children = match compressed_preview_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_USER_TABLE_UUID {
-        let children = match user_table_uuid_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else {
-        verify_checksum(data, &chunk)
+            |_| Ok(()),
+        )),
+        TCODE_COMPRESSED_PREVIEW => {
+            direct(compressed_preview_checksum_children(data, &chunk, archive))
+        }
+        TCODE_USER_TABLE_UUID => direct(user_table_uuid_checksum_children(data, &chunk, archive)),
+        _ => verify_checksum(data, &chunk).map(Ok),
     }
     .map_err(framing_error)?;
     match status {
-        ChecksumStatus::Mismatch { expected, actual } => Ok(Some(format!(
+        Err(unverified) => Ok(Some(unverified)),
+        Ok(ChecksumStatus::Mismatch { expected, actual }) => Ok(Some(format!(
             "CRC mismatch at offset {offset} for typecode {typecode:#x}: expected {expected:#x}, got {actual:#x}"
         ))),
-        _ => Ok(None),
+        Ok(_) => Ok(None),
     }
 }
 
@@ -638,15 +368,13 @@ fn mesh_checksum_children(
 ) -> Result<Vec<std::ops::Range<usize>>, FramingError> {
     let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     let mut children = Vec::new();
-    if let Some(child) = mesh_subd_checksum_child(data, &mut reader, archive)? {
+    if let Some(child) = mesh_subd_checksum_child(&mut reader, archive)? {
         children.push(child);
     }
     Ok(children)
 }
 
-/// Skips the direct mesh-parameter prefix and returns its nested `SubD` child.
 fn mesh_subd_checksum_child(
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Option<std::ops::Range<usize>>, FramingError> {
@@ -675,18 +403,12 @@ fn mesh_subd_checksum_child(
     reader.bool()?;
 
     Ok(Some(take_anonymous_checksum_child(
-        data,
         reader,
         archive,
         "mesh SubD display parameters",
     )?))
 }
 
-/// Returns the modern anonymous render-settings child, when present.
-///
-/// Legacy V5 render settings are direct fields beginning with an integer
-/// version. Modern V6-and-later settings begin with one anonymous chunk; a
-/// direct suffix after that child remains part of the outer checksum.
 fn render_settings_checksum_children(
     data: &[u8],
     chunk: &crate::chunks::Chunk,
@@ -696,12 +418,10 @@ fn render_settings_checksum_children(
         return Ok(Vec::new());
     }
     let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let child =
-        take_anonymous_checksum_child(data, &mut reader, archive, "modern render settings")?;
+    let child = take_anonymous_checksum_child(&mut reader, archive, "modern render settings")?;
     Ok(vec![child])
 }
 
-/// Returns the complete nested chunks in a settings-attributes body.
 fn settings_attributes_checksum_children(
     data: &[u8],
     chunk: &crate::chunks::Chunk,
@@ -721,12 +441,8 @@ fn settings_attributes_checksum_children(
     let minor = packed_version & 0x0f;
     let mut children = Vec::new();
     if minor >= 1 {
-        let child = take_anonymous_checksum_child(
-            data,
-            &mut reader,
-            archive,
-            "settings-attributes page units",
-        )?;
+        let child =
+            take_anonymous_checksum_child(&mut reader, archive, "settings-attributes page units")?;
 
         children.push(child);
     }
@@ -736,7 +452,6 @@ fn settings_attributes_checksum_children(
     if minor >= 3 {
         reader.skip(24)?;
         let child = take_anonymous_checksum_child(
-            data,
             &mut reader,
             archive,
             "settings-attributes earth anchor",
@@ -748,17 +463,13 @@ fn settings_attributes_checksum_children(
         reader.bool()?;
     }
     if minor >= 5 {
-        let child = take_anonymous_checksum_child(
-            data,
-            &mut reader,
-            archive,
-            "settings-attributes IO settings",
-        )?;
+        let child =
+            take_anonymous_checksum_child(&mut reader, archive, "settings-attributes IO settings")?;
 
         children.push(child);
     }
     if minor >= 6 {
-        if let Some(child) = mesh_subd_checksum_child(data, &mut reader, archive)? {
+        if let Some(child) = mesh_subd_checksum_child(&mut reader, archive)? {
             children.push(child);
         }
     }
@@ -827,7 +538,6 @@ fn compressed_preview_checksum_children(
         })?;
     if first_size == contiguous_size {
         if let Some(child) = compressed_preview_buffer_child(
-            data,
             &mut reader,
             archive,
             first_size,
@@ -837,7 +547,6 @@ fn compressed_preview_checksum_children(
         }
     } else if image_size > 0 && first_size == palette_size {
         if let Some(child) = compressed_preview_buffer_child(
-            data,
             &mut reader,
             archive,
             first_size,
@@ -852,7 +561,6 @@ fn compressed_preview_checksum_children(
             return Ok(Vec::new());
         }
         if let Some(child) = compressed_preview_buffer_child(
-            data,
             &mut reader,
             archive,
             second_size,
@@ -870,7 +578,6 @@ fn compressed_preview_checksum_children(
 /// Reads one `WriteCompressedBuffer` prefix and returns its nested deflate
 /// chunk, if method 1 is selected.
 fn compressed_preview_buffer_child(
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     size: usize,
@@ -886,9 +593,7 @@ fn compressed_preview_buffer_child(
             reader.skip(size)?;
             Ok(None)
         }
-        1 => Ok(Some(take_anonymous_checksum_child(
-            data, reader, archive, label,
-        )?)),
+        1 => Ok(Some(take_anonymous_checksum_child(reader, archive, label)?)),
         method => Err(FramingError::unsupported(
             method_offset,
             format!("{label} has unsupported compression method {method}"),
@@ -896,26 +601,19 @@ fn compressed_preview_buffer_child(
     }
 }
 
-/// Takes one long anonymous child and records its complete range.
 fn take_anonymous_checksum_child(
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<std::ops::Range<usize>, FramingError> {
-    let start = reader.position();
-    let child = chunk_at(data, start, reader.end(), archive, false)?;
-    if child.typecode != TCODE_ANONYMOUS || child.short() {
-        return Err(FramingError::structural(
-            start,
-            format!("{label} must be an anonymous long chunk"),
-        ));
-    }
-    reader.skip(child.next_offset() - start)?;
-    Ok(child.range())
+    crate::chunks::skip_next_chunk(
+        reader,
+        archive,
+        Some(TCODE_ANONYMOUS),
+        format!("{label} must be an anonymous long chunk"),
+    )
 }
 
-/// Returns the optional record-header child inside a user-table UUID record.
 fn user_table_uuid_checksum_children(
     data: &[u8],
     chunk: &crate::chunks::Chunk,
@@ -940,11 +638,6 @@ fn user_table_uuid_checksum_children(
     Ok(vec![child.range()])
 }
 
-/// Returns the complete nested chunks after a counted view-list prefix.
-///
-/// The list CRC covers the count and any direct suffix bytes, but not these
-/// complete child chunks. A malformed child has no recoverable checksum range;
-/// the owning view parser reports that framing failure separately.
 fn list_checksum_children(
     data: &[u8],
     chunk: &crate::chunks::Chunk,
@@ -979,11 +672,6 @@ fn list_checksum_children(
     Ok(children)
 }
 
-/// Returns the complete plugin-reference chunks after the packed
-/// version/count prefix.
-///
-/// The plugin-list CRC covers the prefix and any direct suffix bytes, but not
-/// these complete anonymous child chunks.
 fn plugin_list_checksum_children(
     data: &[u8],
     chunk: &crate::chunks::Chunk,
@@ -994,26 +682,20 @@ fn plugin_list_checksum_children(
     if packed_version >> 4 != 1 {
         return Ok(Vec::new());
     }
-    let count_offset = reader.position();
-    let child_count = checked_count_bytes(
-        reader.i32()?,
-        1,
-        reader.remaining(),
-        TABLE_RECORD_CAP,
-        count_offset,
-    )?;
+    let child_count = reader.checked_count(1, TABLE_RECORD_CAP)?;
     let mut children = Vec::new();
     for _ in 0..child_count {
         let start = reader.position();
-        let child = chunk_at(data, start, reader.end(), archive, false)?;
-        if child.typecode != TCODE_ANONYMOUS || child.short() {
-            return Err(FramingError::structural(
-                start,
-                "plugin-list child must be an anonymous long chunk",
-            ));
-        }
+        let child = long_chunk_at(
+            data,
+            start,
+            reader.end(),
+            archive,
+            TCODE_ANONYMOUS,
+            "plugin-list child must be an anonymous long chunk",
+        )?;
         children.push(child.range());
-        reader.skip(child.next_offset() - start)?;
+        reader.advance_past(&child)?;
     }
     Ok(children)
 }
@@ -1150,15 +832,19 @@ fn count_object_typecode(counts: &mut BTreeMap<u32, usize>, typecode: u32) {
     *counts.entry(typecode).or_insert(0) += 1;
 }
 
-/// Discover the writer's boolean encoding before interpreting object records.
-/// Only the first properties table owns these semantics, wherever it occurs.
 fn first_writer_version(
     data: &[u8],
     archive: ArchiveVersion,
     mut offset: usize,
 ) -> Result<Option<i64>, CodecError> {
     while offset < data.len() {
-        let chunk = chunk_at(data, offset, data.len(), archive, false).map_err(framing_error)?;
+        let chunk = match chunk_at(data, offset, data.len(), archive, false) {
+            Ok(chunk) => chunk,
+            Err(error) => {
+                error.unless_limit()?;
+                return Ok(None);
+            }
+        };
         if chunk.typecode == TCODE_ENDOFFILE {
             return Ok(None);
         }
@@ -1234,8 +920,25 @@ fn scan_with_record_limit<'a>(
     let mut definitions = DefinitionScan::default();
     let mut history = Vec::new();
     let mut record_count = 0_usize;
+    let mut partial_end: Option<(std::ops::Range<usize>, String)> = None;
+    let mut saw_eof = false;
     while offset < data.len() {
-        let chunk = chunk_at(data, offset, data.len(), archive, false).map_err(framing_error)?;
+        let chunk = match chunk_at(data, offset, data.len(), archive, false) {
+            Ok(chunk) => chunk,
+            Err(error) => {
+                let error = error.unless_limit()?;
+                if saw_settings && saw_objects {
+                    partial_end = Some((
+                        offset..data.len(),
+                        format!(
+                            "late table at offset {offset} could not be framed; kept earlier tables: {error}"
+                        ),
+                    ));
+                    break;
+                }
+                return Err(framing_error(error));
+            }
+        };
         if chunk.typecode == TCODE_ENDOFFILE {
             if !saw_settings || !saw_objects {
                 return Err(CodecError::Malformed(
@@ -1243,22 +946,8 @@ fn scan_with_record_limit<'a>(
                 ));
             }
             validate_eof(data, offset, archive).map_err(framing_error)?;
-            let mut metadata =
-                crate::settings::parse_metadata(ctx, data, archive, &tables, &mut warnings)?;
-            let all_objects = resolve_identities(all_objects, &metadata, &mut warnings)?;
-
-            opaque_records.append(&mut metadata.opaque_records);
-            return Ok(Scan {
-                data,
-                archive,
-                tables,
-                objects: all_objects,
-                opaque_records,
-                definitions,
-                history,
-                warnings,
-                metadata,
-            });
+            saw_eof = true;
+            break;
         }
         let rank = table_rank(chunk.typecode).ok_or_else(|| {
             CodecError::malformed(format_args!("expected table or EOF at offset {offset}"))
@@ -1308,9 +997,26 @@ fn scan_with_record_limit<'a>(
         let mut object_typecodes = BTreeMap::new();
         let mut child_offset = chunk.body().start;
         let mut terminated = false;
+        let mut table_truncated = false;
         while child_offset < chunk.body().end {
-            let child = chunk_at(data, child_offset, chunk.body().end, archive, false)
-                .map_err(framing_error)?;
+            let child = match chunk_at(data, child_offset, chunk.body().end, archive, false) {
+                Ok(child) => child,
+                Err(error) => {
+                    let error = error.unless_limit()?;
+                    if saw_settings && saw_objects && table_base(chunk.typecode) != TCODE_OBJECTS {
+                        partial_end = Some((
+                            child_offset..data.len(),
+                            format!(
+                                "late table {:#x} at offset {offset} truncated at child offset {child_offset}; kept read records: {error}",
+                                chunk.typecode
+                            ),
+                        ));
+                        table_truncated = true;
+                        break;
+                    }
+                    return Err(framing_error(error));
+                }
+            };
             if child.typecode == TCODE_ENDOFTABLE {
                 if !child.short() || child.value().map_err(framing_error)? != 0 {
                     return Err(CodecError::Malformed(
@@ -1333,14 +1039,9 @@ fn scan_with_record_limit<'a>(
                         "document table record budget of {record_limit} exceeded"
                     ))
                 })?;
-            table_record_count = table_record_count
-                .checked_add(1)
-                .filter(|count| *count <= record_limit)
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "document table record budget of {record_limit} exceeded"
-                    ))
-                })?;
+            // This table's count is at most `record_count`, so the check above
+            // already refused an oversized table. The value is the stored count.
+            table_record_count += 1;
             let record = Record::from_chunk(&child);
             let opaque = table_base(chunk.typecode) == TCODE_USER
                 || !record_is_allowed(chunk.typecode, record.typecode, record.is_short());
@@ -1382,10 +1083,7 @@ fn scan_with_record_limit<'a>(
                     &mut warnings,
                 ) {
                     Ok(descriptor) => descriptor,
-                    Err(FramingError::Resource(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit));
-                    }
-                    Err(error) => degraded_object_record(&record, &error),
+                    Err(error) => degraded_object_record(&record, &error.unless_limit()?),
                 };
                 let typecode = descriptor.framed().map_or(0, |object| object.object_type);
                 count_object_typecode(&mut object_typecodes, typecode);
@@ -1402,19 +1100,21 @@ fn scan_with_record_limit<'a>(
             }
             child_offset = child.next_offset();
         }
-        if !terminated {
+        if !terminated && !table_truncated {
             warnings.push(format_args!(
                 "table {:#x} has no end-of-table marker",
                 chunk.typecode
             ));
         }
-        if let Some(note) =
-            checksum_warning(data, chunk.typecode, offset, chunk.next_offset(), archive)?
-        {
-            warnings.push_coded(
-                crate::loss::RhinoLossCode::IntegrityFailure,
-                format_args!("{note}"),
-            );
+        if !table_truncated {
+            if let Some(note) =
+                checksum_warning(data, chunk.typecode, offset, chunk.next_offset(), archive)?
+            {
+                warnings.push_coded(
+                    crate::loss::RhinoLossCode::IntegrityFailure,
+                    format_args!("{note}"),
+                );
+            }
         }
         if table_base(chunk.typecode) == TCODE_INSTANCE_DEFINITION {
             let parsed = parse_definitions(ctx, data, &records, archive, chunk.typecode)?;
@@ -1430,15 +1130,22 @@ fn scan_with_record_limit<'a>(
                 archive,
                 &mut warnings,
                 chunk.typecode,
-            )?;
+            )
+            .map_err(framing_error)?;
             history = parsed.records;
 
             opaque_records.extend(parsed.opaque_records);
         }
+        let table_range = offset..chunk.next_offset().min(data.len());
+        let table_body = if table_truncated {
+            chunk.body().start..child_offset
+        } else {
+            chunk.body()
+        };
         let table = Table::new(
             chunk.typecode,
-            offset..chunk.next_offset(),
-            chunk.body(),
+            table_range,
+            table_body,
             records,
             table_record_count,
             object_typecodes,
@@ -1450,14 +1157,58 @@ fn scan_with_record_limit<'a>(
             ))
         })?;
         tables.push(table);
+        if table_truncated {
+            break;
+        }
         offset = chunk.next_offset();
     }
-    Err(CodecError::Malformed(
-        "missing end-of-file chunk".to_string(),
-    ))
+    if !(saw_eof || saw_settings && saw_objects) {
+        return Err(CodecError::Malformed(
+            "missing end-of-file chunk".to_string(),
+        ));
+    }
+    let mut given_up = Vec::new();
+    if !saw_eof {
+        let (tail, message) = partial_end.unwrap_or_else(|| {
+            (
+                offset..data.len(),
+                "missing end-of-file chunk after settings and object tables; kept earlier tables"
+                    .to_string(),
+            )
+        });
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::ContainerScanDiagnostic,
+            &message,
+        );
+        given_up.push(give_up_part(
+            ctx,
+            data,
+            TABLE_RECORD_PART,
+            tail,
+            Cause::Unreadable,
+            format_args!(
+                "{}: {message}",
+                crate::loss::RhinoLossCode::ContainerScanDiagnostic.kind()
+            ),
+        )?);
+    }
+    let mut metadata = crate::settings::parse_metadata(ctx, data, archive, &tables, &mut warnings)?;
+    let all_objects = resolve_identities(all_objects, &metadata, &mut warnings)?;
+    opaque_records.append(&mut metadata.opaque_records);
+    Ok(Scan {
+        data,
+        archive,
+        tables,
+        objects: all_objects,
+        opaque_records,
+        definitions,
+        history,
+        warnings,
+        given_up,
+        metadata,
+    })
 }
 
-/// Test-only: leak `data` so the borrowed [`Scan`] is `'static`.
 #[cfg(test)]
 pub(crate) fn scan_owned(data: Vec<u8>) -> Result<Scan<'static>, CodecError> {
     let data = Box::leak(data.into_boxed_slice());
@@ -1499,7 +1250,6 @@ fn push_container_note(notes: &mut Vec<String>, value: std::fmt::Arguments<'_>) 
     notes.push(value.to_string());
 }
 
-/// Build the format-neutral container summary.
 fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
     let mut entries = Vec::new();
     for table in &scan.tables {
@@ -1546,7 +1296,6 @@ fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
     }
     let mut classes = BTreeMap::<Uuid, (usize, usize)>::new();
     for object in &scan.objects {
-        // The container report groups degraded records under the nil class UUID.
         let class_uuid = object.class_uuid().unwrap_or_else(Uuid::nil);
 
         let entry = classes.entry(class_uuid).or_insert((0, 0));
@@ -1588,7 +1337,7 @@ fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
     }
     let matched = dialect_match(scan);
     let ScanFindings { losses, notes } = scan_findings(scan, &matched);
-    ContainerSummary::classified(
+    ContainerSummary::new(
         cadmpeg_core::dialect::DialectLayers::of(matched),
         cadmpeg_ir::ContainerKind::ThreeDmChunks,
         entries,
@@ -1597,23 +1346,16 @@ fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
     )
 }
 
-/// Classifies a scanned archive.
-///
-/// Every report this module builds from a [`Scan`] goes through here, so the
-/// container summary, the container-only report, and the source metadata all
-/// carry the same match.
 pub(crate) fn dialect_match(scan: &Scan<'_>) -> DialectMatch {
     scan.archive
         .classify(scan.metadata.properties.writer_version)
 }
 
-/// What the container scan states of the file before any record is decoded.
 struct ScanFindings {
     losses: Vec<LossNote>,
     notes: Vec<String>,
 }
 
-/// The findings that inspection and a container-only decode both report.
 fn scan_findings(scan: &Scan<'_>, matched: &DialectMatch) -> ScanFindings {
     let mut notes = Vec::new();
     push_container_note(
@@ -1636,7 +1378,6 @@ fn scan_findings(scan: &Scan<'_>, matched: &DialectMatch) -> ScanFindings {
     ScanFindings { losses, notes }
 }
 
-/// The losses of the irregularities that the container scan passed over.
 pub(crate) fn warning_losses<'s>(scan: &'s Scan<'_>) -> impl Iterator<Item = LossNote> + 's {
     scan.warnings.iter().map(|diagnostic| {
         diagnostic
@@ -1646,13 +1387,9 @@ pub(crate) fn warning_losses<'s>(scan: &'s Scan<'_>) -> impl Iterator<Item = Los
     })
 }
 
-/// Path-specific source attributes supplied to the single metadata builder.
 pub(crate) enum SourceMetaDetail<'a> {
-    /// Facts available from the flat V1 archive.
     FlatLegacyArchive,
-    /// Facts reported only by container inspection.
     ContainerOnly(&'a Scan<'a>),
-    /// Facts reported only after full decoding.
     Full {
         scan: &'a Scan<'a>,
         attributes: BTreeMap<NonBlankString, String>,
@@ -1672,7 +1409,6 @@ fn insert_source_meta_attribute(
     Ok(())
 }
 
-/// Builds source metadata; `primary` is the one author of the document's identity.
 pub(crate) fn source_meta(
     primary: DialectMatch,
     detail: SourceMetaDetail<'_>,
@@ -1715,7 +1451,6 @@ fn chunked_source_attributes(
     Ok(())
 }
 
-/// Build an empty current-version IR and a container-only report.
 pub(crate) fn container_only_result(scan: &Scan<'_>) -> Result<Decoded, CodecError> {
     let primary = dialect_match(scan);
     let ScanFindings { losses, notes } = scan_findings(scan, &primary);
@@ -1735,7 +1470,6 @@ pub(crate) fn container_only_result(scan: &Scan<'_>) -> Result<Decoded, CodecErr
     })
 }
 
-/// Inspect a Rhino stream, applying the version-specific scan depth.
 pub(crate) fn inspect(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
@@ -1743,8 +1477,6 @@ pub(crate) fn inspect(
     let data = acquire(root);
     let header = parse_header(data).map_err(framing_error)?;
     if !header.archive_version.is_chunked() {
-        // The properties table is not read on this path, so no openNURBS
-        // writer-version stamp is declared.
         let matched = header.archive_version.classify(None);
         let mut losses = Vec::new();
         if let Some(loss) = crate::dialect::admission_loss(&matched) {
@@ -1755,7 +1487,7 @@ pub(crate) fn inspect(
             &mut notes,
             format_args!("archive version {}", header.archive_version.value()),
         );
-        return Ok(ContainerSummary::classified(
+        return Ok(ContainerSummary::new(
             cadmpeg_core::dialect::DialectLayers::of(matched),
             cadmpeg_ir::ContainerKind::ThreeDmChunks,
             Vec::new(),
@@ -1764,24 +1496,6 @@ pub(crate) fn inspect(
         ));
     }
     Ok(summarize(&scan(ctx, data)?))
-}
-
-/// Decode a Rhino stream according to the supported container depth.
-pub(crate) fn decode(
-    ctx: &DecodeContext<'_>,
-    token: NativeToken,
-    root: View<'_>,
-) -> Result<Decoded, CodecError> {
-    let data = acquire(root);
-    let header = parse_header(data).map_err(framing_error)?;
-    if header.archive_version == ArchiveVersion::V1 {
-        return crate::legacy::decode_v1(ctx, token, data);
-    }
-    let scan = scan(ctx, data)?;
-    if ctx.container_only() && scan.archive.is_chunked() {
-        return container_only_result(&scan);
-    }
-    crate::decode::decode(token, &scan, crate::mesh::MeshExpand::new(ctx, root))
 }
 
 #[cfg(test)]

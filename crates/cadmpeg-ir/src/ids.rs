@@ -12,6 +12,7 @@
 
 #[doc(hidden)]
 pub mod comparison;
+pub mod component;
 
 use cadmpeg_core::text::push_lower_hex;
 use serde::Deserialize;
@@ -30,6 +31,28 @@ use std::convert::Infallible;
 use std::fmt::{self, Display};
 use std::sync::Arc;
 
+const CLS_PLAIN: u8 = 1;
+const CLS_CODEC: u8 = 2;
+const CLS_COLON: u8 = 4;
+
+const ID_BYTE_CLASS: [u8; 256] = {
+    let mut table = [0_u8; 256];
+    let mut i = 0_usize;
+    while i < 128 {
+        table[i] = match i {
+            // b'\t'..=b'\r' | b' ' | b'#'
+            0x09..=0x0d | 0x20 | 0x23 => 0,
+            // b':'
+            0x3a => CLS_COLON,
+            // b'0'..=b'9' | b'a'..=b'z'
+            0x30..=0x39 | 0x61..=0x7a => CLS_PLAIN | CLS_CODEC,
+            _ => CLS_PLAIN,
+        };
+        i += 1;
+    }
+    table
+};
+
 /// True when `id` matches `<format>:<scope>:<kind>#<key>`.
 ///
 /// The format is a codec id (§2.2), the key is non-empty and contains no
@@ -37,47 +60,64 @@ use std::sync::Arc;
 #[must_use]
 pub fn is_valid_identity(id: &str) -> bool {
     let bytes = id.as_bytes();
-    let mut separators = 0_u8;
-    let mut key = false;
-    let mut nonempty = false;
-    for &byte in bytes {
-        if separators == 0 {
-            match byte {
-                b':' => {
-                    if !nonempty {
-                        return false;
-                    }
-                    separators = 1;
-                    nonempty = false;
-                }
-                b'a'..=b'z' | b'0'..=b'9' => nonempty = true,
-                _ => return false,
-            }
-            continue;
-        }
-        if byte >= 0x80 {
-            return is_valid_identity_unicode(id);
-        }
-        if matches!(byte, b'\t'..=b'\r' | b' ') {
-            return false;
-        }
-        match byte {
-            b'#' if key || !nonempty || separators != 2 => return false,
-            b'#' => {
-                key = true;
-                nonempty = false;
-            }
-            b':' if !key => {
-                if !nonempty || separators == 2 {
-                    return false;
-                }
-                separators += 1;
-                nonempty = false;
-            }
-            _ => nonempty = true,
-        }
+    let len = bytes.len();
+    let mut i = 0_usize;
+    // Phase 0: format (`[a-z0-9]+`) followed by `:`
+    while i < len && (ID_BYTE_CLASS[usize::from(bytes[i])] & CLS_CODEC) != 0 {
+        i += 1;
     }
-    key && nonempty
+    if i == 0 || i >= len || bytes[i] != b':' {
+        return false;
+    }
+    i += 1;
+    // Phase 1: scope (non-empty, no `:`, `#`, whitespace) followed by `:`
+    let s1 = i;
+    while i < len && (ID_BYTE_CLASS[usize::from(bytes[i])] & CLS_PLAIN) != 0 {
+        i += 1;
+    }
+    if i < len && bytes[i] >= 0x80 {
+        return is_valid_identity_unicode(id);
+    }
+    if i == s1 || i >= len || bytes[i] != b':' {
+        return false;
+    }
+    i += 1;
+    // Phase 2: kind (non-empty, no `:`, `#`, whitespace) followed by `#`
+    let s2 = i;
+    while i < len && (ID_BYTE_CLASS[usize::from(bytes[i])] & CLS_PLAIN) != 0 {
+        i += 1;
+    }
+    if i < len && bytes[i] >= 0x80 {
+        return is_valid_identity_unicode(id);
+    }
+    if i == s2 || i >= len || bytes[i] != b'#' {
+        return false;
+    }
+    i += 1;
+    // Phase 3: key (non-empty, no `#`, whitespace; `:` allowed)
+    let s3 = i;
+    while i < len && (ID_BYTE_CLASS[usize::from(bytes[i])] & (CLS_PLAIN | CLS_COLON)) != 0 {
+        i += 1;
+    }
+    if i == len {
+        return i > s3;
+    }
+    if bytes[i] >= 0x80 {
+        return is_valid_identity_unicode(id);
+    }
+    false
+}
+
+/// True when `segment` is a non-empty ASCII scope/prefix segment containing no
+/// `:`, `#`, or whitespace (so substituting it into the scope component of a
+/// valid [`Identity`] preserves validity).
+#[must_use]
+#[inline]
+pub fn is_valid_ascii_scope_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .bytes()
+            .all(|b| (ID_BYTE_CLASS[usize::from(b)] & CLS_PLAIN) != 0)
 }
 
 #[cold]
@@ -187,11 +227,6 @@ impl<'de> serde::Deserialize<'de> for Identity {
     }
 }
 
-// Unicode White_Space matches char::is_whitespace; ECMAScript \s does not.
-#[cfg(feature = "schema")]
-const SCHEMA_WHITESPACE: &str =
-    r"\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000";
-
 #[cfg(feature = "schema")]
 impl schemars::JsonSchema for Identity {
     fn schema_name() -> std::borrow::Cow<'static, str> {
@@ -199,10 +234,8 @@ impl schemars::JsonSchema for Identity {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        // A strict end assertion also refuses a trailing line break.
-        let pattern = format!(
-            r"^[a-z0-9]+:[^:#{SCHEMA_WHITESPACE}]+:[^:#{SCHEMA_WHITESPACE}]+#[^#{SCHEMA_WHITESPACE}]+(?![\s\S])"
-        );
+        let ws = cadmpeg_core::text::UNICODE_WHITESPACE_CLASS;
+        let pattern = format!(r"^[a-z0-9]+:[^:#{ws}]+:[^:#{ws}]+#[^#{ws}]+(?![\s\S])");
         schemars::json_schema!({
             "description": "An entity identity with validated namespace and key grammar.",
             "type": "string",
@@ -217,19 +250,77 @@ impl Identity {
         Self::admit_text(value.into()).map_err(|value| IdentityError::InvalidId { value })
     }
 
-    /// Admit borrowed identity text, allocating shared storage once when valid.
-    pub fn try_from_str(value: &str) -> Result<Self, IdentityError> {
-        if is_valid_identity(value) {
-            Ok(Self(Arc::from(value)))
+    fn admit_borrowed<T: AsRef<str>>(
+        text: T,
+        into_arc: impl FnOnce(T) -> Arc<str>,
+    ) -> Result<Self, IdentityError> {
+        if is_valid_identity(text.as_ref()) {
+            Ok(Self(into_arc(text)))
         } else {
             Err(IdentityError::InvalidId {
-                value: value.to_owned(),
+                value: text.as_ref().to_owned(),
             })
         }
     }
 
-    /// Construct an identity from a prefix and suffix whose concatenation is
-    /// already guaranteed to satisfy [`is_valid_identity`].
+    /// Admit borrowed identity text, allocating shared storage once when valid.
+    pub fn try_from_str(value: &str) -> Result<Self, IdentityError> {
+        Self::admit_borrowed(value, Arc::from)
+    }
+
+    /// Replace `<scheme_prefix><old_scope>@` at the start of this already
+    /// admitted identity with `<scheme_prefix><new_scope>@`, avoiding full
+    /// re-validation when `new_scope` is a valid ASCII scope segment.
+    ///
+    /// Returns `None` if `self` does not begin with `<scheme_prefix><old_scope>@`
+    /// or `new_scope` is not a valid ASCII scope segment.
+    #[must_use]
+    pub fn rescope_prefix(
+        &self,
+        scheme_prefix: &str,
+        old_scope: &str,
+        new_scope: &str,
+    ) -> Option<Self> {
+        if !is_valid_ascii_scope_segment(new_scope)
+            || !scheme_prefix
+                .strip_suffix(':')
+                .is_some_and(|prefix| !prefix.is_empty() && !prefix.contains(':'))
+            || old_scope.bytes().any(|b| matches!(b, b':' | b'#'))
+        {
+            return None;
+        }
+        let rest = self
+            .as_str()
+            .strip_prefix(scheme_prefix)?
+            .strip_prefix(old_scope)?
+            .strip_prefix('@')?;
+        let total = scheme_prefix
+            .len()
+            .checked_add(new_scope.len())?
+            .checked_add(1)?
+            .checked_add(rest.len())?;
+        if total <= 192 {
+            let mut buf = [0_u8; 192];
+            let p1 = scheme_prefix.len();
+            let p2 = p1 + new_scope.len();
+            buf[..p1].copy_from_slice(scheme_prefix.as_bytes());
+            buf[p1..p2].copy_from_slice(new_scope.as_bytes());
+            buf[p2] = b'@';
+            buf[p2 + 1..total].copy_from_slice(rest.as_bytes());
+            if let Ok(text) = std::str::from_utf8(&buf[..total]) {
+                debug_assert!(is_valid_identity(text));
+                return Some(Self(Arc::from(text)));
+            }
+        }
+        let mut out = String::with_capacity(total);
+        out.push_str(scheme_prefix);
+        out.push_str(new_scope);
+        out.push('@');
+        out.push_str(rest);
+        debug_assert!(is_valid_identity(&out));
+        Some(Self(Arc::from(out)))
+    }
+
     pub(crate) fn join_admitted(prefix: &str, suffix: &str) -> Self {
         if let Some(total) = prefix.len().checked_add(suffix.len()).filter(|&n| n <= 192) {
             let mut buf = [0_u8; 192];
@@ -247,7 +338,6 @@ impl Identity {
         Self(Arc::from(out))
     }
 
-    /// Admit owned text, returning it unchanged when the grammar does not match.
     pub(crate) fn admit_text(value: String) -> Result<Self, String> {
         if is_valid_identity(&value) {
             Ok(Self(Arc::from(value)))
@@ -259,13 +349,7 @@ impl Identity {
     /// Admit shared text without copying it, so the identity and every other
     /// holder of `text` keep one allocation.
     pub fn from_shared(text: Arc<str>) -> Result<Self, IdentityError> {
-        if is_valid_identity(&text) {
-            Ok(Self(text))
-        } else {
-            Err(IdentityError::InvalidId {
-                value: text.as_ref().to_owned(),
-            })
-        }
+        Self::admit_borrowed(text, |text| text)
     }
 
     /// Borrow the identity string.
@@ -275,7 +359,6 @@ impl Identity {
         &self.0
     }
 
-    /// The shared text, for a key that holds the same text.
     pub(crate) fn shared_text(&self) -> &Arc<str> {
         &self.0
     }
@@ -283,7 +366,6 @@ impl Identity {
     /// Copy the key whose grammar was admitted with this identity.
     #[must_use]
     pub fn key(&self) -> IdentityKey {
-        // Admission guarantees exactly one separator and a nonempty key.
         match self.0.split_once('#') {
             Some((_, rest)) => IdentityKey(IdentityKeyRepr::from_str_copied(rest)),
             None => IdentityKey(IdentityKeyRepr::from_string(
@@ -295,7 +377,6 @@ impl Identity {
     /// Replace the kind while retaining the admitted format, scope, and key.
     #[must_use]
     pub fn with_kind(&self, kind: &IdentityComponent) -> Self {
-        // Admission guarantees three namespace components and one key separator.
         let mut components = self.0.splitn(3, ':');
         let format = components.next().unwrap_or("");
         let scope = components.next().unwrap_or("");
@@ -318,8 +399,6 @@ thread_local! {
         const { std::cell::RefCell::new(String::new()) };
 }
 
-/// Shared text of `parts` in order, built in a reused per-thread buffer so the
-/// only allocation is the shared text itself.
 fn joined(parts: &[&str]) -> Arc<str> {
     COMPOSE_BUFFER.with_borrow_mut(|buffer| {
         buffer.clear();
@@ -335,8 +414,6 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Shared text for a deserialized identity: inside [`sharing_read_text`],
-/// equal texts share one allocation.
 fn read_text(text: &str) -> Arc<str> {
     READ_TEXT.with_borrow_mut(|texts| {
         let Some(texts) = texts else {
@@ -351,8 +428,6 @@ fn read_text(text: &str) -> Arc<str> {
     })
 }
 
-/// Run `read` with identity deserialization on this thread sharing the text
-/// of equal identities, as a decode shares them by cloning.
 pub(crate) fn sharing_read_text<T>(read: impl FnOnce() -> T) -> T {
     struct Restore(Option<std::collections::HashSet<Arc<str>>>);
     impl Drop for Restore {
@@ -381,13 +456,7 @@ impl TryFrom<String> for Identity {
 impl TryFrom<&str> for Identity {
     type Error = IdentityError;
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        if is_valid_identity(value) {
-            Ok(Self(Arc::from(value)))
-        } else {
-            Err(IdentityError::InvalidId {
-                value: value.to_owned(),
-            })
-        }
+        Self::try_from_str(value)
     }
 }
 
@@ -403,11 +472,6 @@ impl Display for Identity {
     }
 }
 
-/// Return the Unicode scalar at `index` and the number of bytes it occupies.
-///
-/// `str` guarantees valid UTF-8, so this decoder needs no error arm. Keeping
-/// the decoder here makes the identity grammar available to const evaluation;
-/// `str::chars` is not const on the supported toolchain.
 const fn decode_scalar(bytes: &[u8], index: usize) -> (u32, usize) {
     let first = bytes[index];
     if first < 0x80 {
@@ -446,7 +510,6 @@ const fn decode_scalar(bytes: &[u8], index: usize) -> (u32, usize) {
     }
 }
 
-/// True for the Unicode `White_Space` property used by `char::is_whitespace`.
 const fn is_unicode_whitespace(codepoint: u32) -> bool {
     matches!(
         codepoint,
@@ -464,7 +527,6 @@ const fn is_unicode_whitespace(codepoint: u32) -> bool {
     )
 }
 
-/// True when `value` contains Unicode whitespace.
 const fn contains_unicode_whitespace(value: &str) -> bool {
     let bytes = value.as_bytes();
     let mut index = 0;
@@ -478,15 +540,14 @@ const fn contains_unicode_whitespace(value: &str) -> bool {
     false
 }
 
-/// True when `value` is a valid namespace component.
-const fn valid_component_text(value: &str) -> bool {
+const fn valid_text(value: &str, forbid_colon: bool) -> bool {
     let bytes = value.as_bytes();
     if bytes.is_empty() || contains_unicode_whitespace(value) {
         return false;
     }
     let mut index = 0;
     while index < bytes.len() {
-        if matches!(bytes[index], b':' | b'#') {
+        if bytes[index] == b'#' || (forbid_colon && bytes[index] == b':') {
             return false;
         }
         index += 1;
@@ -494,20 +555,20 @@ const fn valid_component_text(value: &str) -> bool {
     true
 }
 
-/// True when `value` is a valid identity key.
+const fn valid_component_text(value: &str) -> bool {
+    valid_text(value, true)
+}
+
 const fn valid_key_text(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if bytes.is_empty() || contains_unicode_whitespace(value) {
-        return false;
+    valid_text(value, false)
+}
+
+fn admit_key_text(value: String, allow_empty: bool) -> Result<String, IdentityError> {
+    if (allow_empty && value.is_empty()) || valid_key_text(&value) {
+        Ok(value)
+    } else {
+        Err(IdentityError::InvalidKey { value })
     }
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'#' {
-            return false;
-        }
-        index += 1;
-    }
-    true
 }
 
 /// A static component whose grammar was admitted during const evaluation.
@@ -684,7 +745,6 @@ impl IdentityKeyRepr {
     }
 }
 
-/// Pushes `%HH`, with uppercase hexadecimal digits, for one byte.
 fn push_percent_byte<E>(byte: u8, push: &mut impl FnMut(char) -> Result<(), E>) -> Result<(), E> {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     push('%')?;
@@ -692,8 +752,6 @@ fn push_percent_byte<E>(byte: u8, push: &mut impl FnMut(char) -> Result<(), E>) 
     push(char::from(HEX[usize::from(byte & 0x0f)]))
 }
 
-/// Pushes `value`, with each character that `escapes` selects as `%HH` per
-/// UTF-8 byte.
 fn push_percent_encoded<E>(
     value: &str,
     escapes: impl Fn(char) -> bool,
@@ -712,12 +770,10 @@ fn push_percent_encoded<E>(
     Ok(())
 }
 
-/// Whether key text escapes `character`.
 fn key_text_escapes(character: char) -> bool {
     matches!(character, '%' | '#') || character.is_whitespace()
 }
 
-/// The sink of a `String`, which admits every character.
 fn append(text: &mut String) -> impl FnMut(char) -> Result<(), Infallible> + '_ {
     |character| {
         text.push(character);
@@ -770,6 +826,15 @@ impl std::hash::Hash for IdentityKey {
 
 rewrite_scalar!(IdentityKey);
 
+macro_rules! no_numbers {
+    ($($type:ty),*) => {$(
+        impl crate::one_zero::OneZero for $type {
+            fn one_zero(&mut self) {}
+        }
+    )*};
+}
+no_numbers!(Identity, IdentityKey, NativeId);
+
 impl IdentityKey {
     fn from_u64_inline(value: u64) -> Self {
         Self::decimal_inline(false, value)
@@ -779,8 +844,6 @@ impl IdentityKey {
         Self::decimal_inline(value < 0, value.unsigned_abs())
     }
 
-    /// The inline key that spells `magnitude` in decimal, after a minus sign
-    /// when `negative`.
     fn decimal_inline(negative: bool, mut magnitude: u64) -> Self {
         let mut buf = [0_u8; INLINE_KEY_CAP];
         let mut pos = INLINE_KEY_CAP;
@@ -929,12 +992,7 @@ impl IdentityKey {
 
     /// Admit key text and retain the rejected value for the source route.
     pub fn try_new(value: impl Into<String>) -> Result<Self, IdentityError> {
-        let value = value.into();
-        if valid_key_text(&value) {
-            Ok(Self(IdentityKeyRepr::from_string(value)))
-        } else {
-            Err(IdentityError::InvalidKey { value })
-        }
+        admit_key_text(value.into(), false).map(|value| Self(IdentityKeyRepr::from_string(value)))
     }
 
     /// Construct a key from a static proof.
@@ -999,6 +1057,63 @@ impl StaticIdentityNamespace {
     }
 }
 
+/// The stable registry format namespace of one codec, as a typed value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FormatId(cadmpeg_core::text::StaticCodecId);
+
+impl FormatId {
+    /// Builds the format id for a registry namespace word, which is a codec
+    /// id (§2.2), returning `None` for any other text.
+    #[must_use]
+    pub const fn parse_static(namespace: &'static str) -> Option<Self> {
+        match cadmpeg_core::text::StaticCodecId::new(namespace) {
+            Some(id) => Some(Self(id)),
+            None => None,
+        }
+    }
+
+    /// The registry namespace word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        self.0.as_str()
+    }
+
+    /// The namespace used to select native records for this format.
+    #[must_use]
+    pub const fn static_codec_id(self) -> cadmpeg_core::text::StaticCodecId {
+        self.0
+    }
+
+    /// The registry namespace word as a codec id.
+    #[must_use]
+    pub const fn codec(self) -> cadmpeg_core::text::CodecId {
+        cadmpeg_core::text::CodecId::from_static(self.0)
+    }
+}
+
+impl std::fmt::Display for FormatId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.pad(self.0.as_str())
+    }
+}
+
+/// Build a checked [`FormatId`] from a constant.
+///
+/// ```compile_fail
+/// let _ = cadmpeg_ir::format_id!("Step");
+/// ```
+#[macro_export]
+macro_rules! format_id {
+    ($id:expr) => {{
+        const STATIC_FORMAT_ID: $crate::ids::FormatId =
+            match $crate::ids::FormatId::parse_static($id) {
+                Some(id) => id,
+                None => panic!("a format id is a codec id"),
+            };
+        STATIC_FORMAT_ID
+    }};
+}
+
 /// The three typed components before an identity's `#` key.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IdentityNamespace {
@@ -1047,7 +1162,7 @@ impl IdentityNamespace {
     /// Combine a codec's format id with two admitted runtime components.
     #[must_use]
     pub fn from_components(
-        format: crate::codec::FormatId,
+        format: crate::ids::FormatId,
         scope: &IdentityComponent,
         kind: &IdentityComponent,
     ) -> Self {
@@ -1141,12 +1256,7 @@ pub struct IdentityKeyTail(String);
 impl IdentityKeyTail {
     /// Admit text with no key separator or Unicode whitespace; empty text is valid.
     pub fn try_new(value: impl Into<String>) -> Result<Self, IdentityError> {
-        let value = value.into();
-        if value.is_empty() || valid_key_text(&value) {
-            Ok(Self(value))
-        } else {
-            Err(IdentityError::InvalidKey { value })
-        }
+        admit_key_text(value.into(), true).map(Self)
     }
 
     /// Escape identity separators, the decode-set qualifier `@`, the escape
@@ -1163,9 +1273,7 @@ impl IdentityKeyTail {
         Self::percent_encode_slow(value)
     }
 
-    /// Whether [`Self::percent_encode`] escapes `character`.
-    #[must_use]
-    pub fn escapes(character: char) -> bool {
+    fn escapes(character: char) -> bool {
         matches!(character, ':' | '#' | '%' | '@') || character.is_whitespace()
     }
 
@@ -1311,53 +1419,38 @@ macro_rules! identity_key_from_signed {
 identity_key_from_unsigned!(u8, u16, u32, u64);
 identity_key_from_signed!(i8, i16, i32, i64);
 
-impl From<usize> for IdentityKey {
-    #[inline]
-    fn from(value: usize) -> Self {
-        match u64::try_from(value) {
-            Ok(narrow) => Self::from_u64_inline(narrow),
-            Err(_) => Self(IdentityKeyRepr::from_string(value.to_string())),
+macro_rules! identity_key_from_narrowing {
+    ($($number:ty => $target:ty, $inline:ident);* $(;)?) => {$(
+        impl From<$number> for IdentityKey {
+            #[inline]
+            fn from(value: $number) -> Self {
+                match <$target>::try_from(value) {
+                    Ok(narrow) => Self::$inline(narrow),
+                    Err(_) => Self(IdentityKeyRepr::from_string(value.to_string())),
+                }
+            }
         }
-    }
-}
 
-impl From<&usize> for IdentityKey {
-    #[inline]
-    fn from(value: &usize) -> Self {
-        Self::from(*value)
-    }
-}
-
-impl From<&&usize> for IdentityKey {
-    #[inline]
-    fn from(value: &&usize) -> Self {
-        Self::from(**value)
-    }
-}
-
-impl From<isize> for IdentityKey {
-    #[inline]
-    fn from(value: isize) -> Self {
-        match i64::try_from(value) {
-            Ok(narrow) => Self::from_i64_inline(narrow),
-            Err(_) => Self(IdentityKeyRepr::from_string(value.to_string())),
+        impl From<&$number> for IdentityKey {
+            #[inline]
+            fn from(value: &$number) -> Self {
+                Self::from(*value)
+            }
         }
-    }
+
+        impl From<&&$number> for IdentityKey {
+            #[inline]
+            fn from(value: &&$number) -> Self {
+                Self::from(**value)
+            }
+        }
+    )*};
 }
 
-impl From<&isize> for IdentityKey {
-    #[inline]
-    fn from(value: &isize) -> Self {
-        Self::from(*value)
-    }
-}
-
-impl From<&&isize> for IdentityKey {
-    #[inline]
-    fn from(value: &&isize) -> Self {
-        Self::from(**value)
-    }
-}
+identity_key_from_narrowing!(
+    usize => u64, from_u64_inline;
+    isize => i64, from_i64_inline;
+);
 
 macro_rules! identity_key_from_wide_number {
     ($($number:ty),* $(,)?) => {$(
@@ -1489,7 +1582,6 @@ impl AdmittedPrefix {
     }
 }
 
-/// The text pieces of `<format>:<scope>:<kind>#<key>`.
 fn composed_parts<'a>(namespace: &'a IdentityNamespace, key: &'a IdentityKey) -> [&'a str; 7] {
     [
         namespace.format(),
@@ -1502,8 +1594,6 @@ fn composed_parts<'a>(namespace: &'a IdentityNamespace, key: &'a IdentityKey) ->
     ]
 }
 
-/// The text of [`Identity::compose`] as an owned string, for the state-local
-/// identities that hold their own text.
 pub(crate) fn composed_text(namespace: &IdentityNamespace, key: &IdentityKey) -> String {
     composed_parts(namespace, key).concat()
 }
@@ -1551,6 +1641,36 @@ impl From<IdentityError> for cadmpeg_core::CodecError {
     }
 }
 
+macro_rules! id_wrapper_common {
+    ($name:ident) => {
+        impl $crate::one_zero::OneZero for $name {
+            fn one_zero(&mut self) {}
+        }
+
+        impl $name {
+            /// Borrow the underlying id string.
+            #[must_use]
+            pub fn as_str(&self) -> &str {
+                self.0.as_str()
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.0.as_str())
+            }
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = $crate::ids::IdentityError;
+
+            fn try_from(value: String) -> Result<Self, Self::Error> {
+                Self::mint(value)
+            }
+        }
+    };
+}
+
 macro_rules! id_type {
     ($(#[$meta:meta])* $name:ident $(, $helper:ident)*) => {
         $(#[$meta])*
@@ -1559,22 +1679,9 @@ macro_rules! id_type {
         #[serde(transparent)]
         pub struct $name($crate::ids::Identity);
 
-        impl $crate::one_zero::OneZero for $name {
-            fn one_zero(&mut self) {}
-        }
+        $crate::ids::id_wrapper_common!($name);
 
-        impl $crate::schema::rewrite::typed::RewriteIdentities for $name {
-            fn rewrite_native_value(ctx: &cadmpeg_core::decode::DecodeContext<'_>, value: &mut serde_json::Value, map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<(), cadmpeg_core::CodecError> {
-                <$crate::ids::Identity as $crate::schema::rewrite::typed::RewriteIdentities>::rewrite_native_value(ctx, value, map)
-            }
-
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.0, ctx, visitor)
-            }
-            fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map).map(Self)
-            }
-        }
+        rewrite_identity_wrapper!($name);
 
         impl serde::Serialize for $name {
             fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -1592,18 +1699,6 @@ macro_rules! id_type {
             }
 
             $($crate::ids::id_type!(@helper $helper);)*
-
-            /// Borrow the underlying id string.
-            #[must_use]
-            pub fn as_str(&self) -> &str {
-                self.0.as_str()
-            }
-        }
-
-        impl std::fmt::Display for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(self.0.as_str())
-            }
         }
 
         impl AsRef<$crate::ids::Identity> for $name {
@@ -1618,24 +1713,8 @@ macro_rules! id_type {
             fn from(value: &$name) -> Self { value.0.clone() }
         }
 
-        impl From<$name> for $crate::annotations::AnnotationKey {
-            fn from(value: $name) -> Self { Self::from(value.0) }
-        }
-
-        impl From<&$name> for $crate::annotations::AnnotationKey {
-            fn from(value: &$name) -> Self { Self::from(&value.0) }
-        }
-
         impl From<$crate::ids::Identity> for $name {
             fn from(value: $crate::ids::Identity) -> Self { Self(value) }
-        }
-
-        impl TryFrom<String> for $name {
-            type Error = $crate::ids::IdentityError;
-
-            fn try_from(value: String) -> Result<Self, Self::Error> {
-                Self::mint(value)
-            }
         }
 
         impl TryFrom<&str> for $name {
@@ -1666,6 +1745,7 @@ macro_rules! id_type {
 }
 
 pub(crate) use id_type;
+pub(crate) use id_wrapper_common;
 
 macro_rules! local_id_type {
     ($(#[$meta:meta])* $name:ident) => {
@@ -1677,22 +1757,9 @@ macro_rules! local_id_type {
         #[serde(transparent)]
         pub struct $name(#[serde(deserialize_with = "crate::ids::deserialize_local_id")] String);
 
-        impl $crate::one_zero::OneZero for $name {
-            fn one_zero(&mut self) {}
-        }
+        $crate::ids::id_wrapper_common!($name);
 
-        impl $crate::schema::rewrite::typed::RewriteIdentities for $name {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.0, ctx, visitor)
-            }
-            fn visit_local_members(&self, _ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                visitor(&self.0)
-            }
-            fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("typed rewrite tuple")?;
-                $crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map).map(Self)
-            }
-        }
+        rewrite_local_wrapper!($name);
 
         #[cfg(feature = "schema")]
         impl schemars::JsonSchema for $name {
@@ -1701,7 +1768,10 @@ macro_rules! local_id_type {
             }
 
             fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                let pattern = format!(r"^[^{}]+(?![\s\S])", SCHEMA_WHITESPACE);
+                let pattern = format!(
+                    r"^[^{}]+(?![\s\S])",
+                    cadmpeg_core::text::UNICODE_WHITESPACE_CLASS
+                );
                 schemars::json_schema!({"type": "string", "pattern": pattern})
             }
         }
@@ -1723,26 +1793,6 @@ macro_rules! local_id_type {
                 key: impl Into<$crate::ids::IdentityKey>,
             ) -> Self {
                 Self($crate::ids::composed_text(namespace, &key.into()))
-            }
-
-            /// Borrow the underlying id string.
-            #[must_use]
-            pub fn as_str(&self) -> &str {
-                &self.0
-            }
-        }
-
-        impl std::fmt::Display for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(&self.0)
-            }
-        }
-
-        impl TryFrom<String> for $name {
-            type Error = $crate::ids::IdentityError;
-
-            fn try_from(value: String) -> Result<Self, Self::Error> {
-                Self::mint(value)
             }
         }
 
@@ -1841,7 +1891,7 @@ id_type!(
     PointId, compose, key
 );
 id_type!(
-    /// Identifies a passthrough [`crate::unknown::UnknownRecord`].
+    /// Identifies a passthrough [`crate::native::unknown::UnknownRecord`].
     UnknownId, compose
 );
 
@@ -1851,7 +1901,7 @@ id_type!(
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 #[doc = "Checked native provenance identity that rewrites independently of neutral arena references."]
-pub struct NativeId(Identity);
+pub struct NativeId(pub(crate) Identity);
 
 impl NativeId {
     #[doc = "Admit a native identity with the document identity grammar."]
@@ -1863,35 +1913,6 @@ impl NativeId {
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
-    }
-}
-
-impl crate::schema::rewrite::typed::RewriteIdentities for NativeId {
-    fn rewrite_native_value(
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        value: &mut serde_json::Value,
-        map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        <Identity as crate::schema::rewrite::typed::RewriteIdentities>::rewrite_native_value(
-            ctx, value, map,
-        )
-    }
-
-    fn visit_identity_references(
-        &self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
-
-    fn rewrite_identities(
-        self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<Self, cadmpeg_core::CodecError> {
-        crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map)
-            .map(Self)
     }
 }
 
@@ -1924,6 +1945,11 @@ id_type!(
 id_type!(
     /// Identifies a [`crate::declared_measures::DeclaredMeasure`] record.
     DeclaredMeasureId, compose
+);
+
+id_type!(
+    /// Identifies a [`crate::views::SavedView`].
+    SavedViewId, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::RigidBody`] record.
@@ -1964,6 +1990,16 @@ id_type!(
 id_type!(
     /// Identifies a [`crate::presentation::PresentationLayer`].
     LayerId
+);
+
+id_type!(
+    /// Stable tessellation identity.
+    TessellationId, compose
+);
+
+id_type!(
+    /// Stable identity of one neutral drawing record.
+    DrawingId, compose
 );
 
 #[cfg(test)]

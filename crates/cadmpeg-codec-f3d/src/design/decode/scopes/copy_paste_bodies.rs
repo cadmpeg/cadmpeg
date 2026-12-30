@@ -2,14 +2,16 @@
 //! Exact copy-paste bodies operation scopes.
 
 use super::shared_frames::marked_record_reference;
-use crate::bytes::lp_ascii_filtered_view;
 use crate::layout::copy_paste_bodies_scope_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::body_ops;
-use crate::records::feature::body_ops::DesignCopyPasteBodiesOperation;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::records::feature::body_ops;
+use cadmpeg_f3d_native::records::feature::body_ops::DesignCopyPasteBodiesOperation;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
 /// Body-group reference offset of a scope without the marker word at offset 21.
 const UNMARKED_BODY_GROUP_REFERENCE: usize = 29;
@@ -25,7 +27,6 @@ pub(super) fn exact_copy_paste_bodies_operation(
         return None;
     }
     let body_count = scope.reference_members().len() - 1;
-    let mut operands = Vec::new();
     let mut bodies = Vec::new();
     let parsed = (|| -> Option<DesignCopyPasteBodiesOperation> {
         let start = usize::try_from(scope.byte_offset()).ok()?;
@@ -57,22 +58,13 @@ pub(super) fn exact_copy_paste_bodies_operation(
             return None;
         }
         let body_group_count_at = body_group_after_index.checked_add(10)?;
-        let body_group_count =
-            usize::try_from(View::u32_le_at(bytes, body_group_count_at)?).ok()?;
-        if body_group_count != scope.reference_members().len().checked_sub(1)? {
+        let (operands, _) = located_references_at(bytes, body_group_count_at, false)?;
+        if !operands
+            .iter()
+            .map(|operand| &operand.value)
+            .eq(scope.reference_members().values().skip(1))
+        {
             return None;
-        }
-        let mut body_group_cursor = body_group_count_at.checked_add(4)?;
-        for expected in scope.reference_members().values().skip(1) {
-            let actual = marked_record_reference(bytes, body_group_cursor)?;
-            if actual != *expected {
-                return None;
-            }
-            operands.push(crate::records::identity::Located {
-                value: actual,
-                offset: u64::try_from(body_group_cursor + 1).ok()?,
-            });
-            body_group_cursor = body_group_cursor.checked_add(11)?;
         }
         let relation_at = records.first_at_or_after(search_at, relation_record_index)?;
         let (relation_class_tag, after_tag) =
@@ -91,12 +83,7 @@ pub(super) fn exact_copy_paste_bodies_operation(
         }
         let references_at = count_at.checked_add(5)?;
         let body_reference = |at: usize, trailing_zeros: usize| {
-            if bytes.get(at) != Some(&1)
-                || !bytes
-                    .get(at + 5..at + 5 + trailing_zeros)?
-                    .iter()
-                    .all(|byte| *byte == 0)
-            {
+            if bytes.get(at) != Some(&1) || !zeros_in(bytes, at + 5..at + 5 + trailing_zeros) {
                 return None;
             }
             View::u32_le_at(bytes, at + 1)
@@ -106,11 +93,11 @@ pub(super) fn exact_copy_paste_bodies_operation(
             let copied_at = source_at.checked_add(15)?;
             bodies.push(body_ops::DesignCopiedBody {
                 operand,
-                source: crate::records::identity::Located {
+                source: cadmpeg_f3d_native::records::identity::Located {
                     value: body_reference(source_at, 10)?,
                     offset: u64::try_from(source_at + 1).ok()?,
                 },
-                copied: crate::records::identity::Located {
+                copied: cadmpeg_f3d_native::records::identity::Located {
                     value: body_reference(
                         copied_at,
                         if ordinal + 1 == body_count { 6 } else { 10 },

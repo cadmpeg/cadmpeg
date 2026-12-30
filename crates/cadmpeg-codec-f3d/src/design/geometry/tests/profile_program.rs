@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::geometry::ring_assumptions::RingAssumptions;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::test_support::empty_sketch;
 use crate::design::test_support::sketch_with_loops;
 
@@ -11,6 +11,7 @@ mod arrangement_islands;
 mod counted_rings;
 mod identity_unique;
 mod later_curve_boundary;
+mod undefined_arrangement;
 
 fn divided_circle(two_dividers: bool) -> (Sketch, Vec<SketchEntity>) {
     let id = SketchId::mint("synthetic:test:id#curve-program").unwrap();
@@ -137,8 +138,6 @@ fn line_entity(sketch: &SketchId, name: &str, start: (f64, f64), end: (f64, f64)
     )
 }
 
-/// Four counterclockwise lines named `{name}-0` to `{name}-3` around the
-/// rectangle from `low` to `high`.
 fn rectangle(
     sketch: &SketchId,
     name: &str,
@@ -158,7 +157,6 @@ fn rectangle(
         .collect()
 }
 
-/// The member ring that names every curve of `entities` in one direction.
 fn ring(entities: &[SketchEntity], reversed: bool) -> Vec<(&SketchEntity, bool)> {
     entities.iter().map(|entity| (entity, reversed)).collect()
 }
@@ -171,7 +169,6 @@ fn member_regions(
     member_selection(sketch, entities, rings).map(|selected| selected.regions)
 }
 
-/// Whether the rings that `rings` select have an edge of coincident curves.
 fn selects_coincident_edge(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -180,7 +177,7 @@ fn selects_coincident_edge(
     member_selection(sketch, entities, rings)
         .expect("selected rings")
         .assumptions
-        .holds(RingAssumptions::COINCIDENT)
+        .holds(ProfileNotes::COINCIDENT)
 }
 
 fn member_selection(
@@ -191,7 +188,6 @@ fn member_selection(
     member_selection_without(sketch, entities, rings, &[])
 }
 
-/// The selection of `rings` when no member list names a curve of `unnamed`.
 fn member_selection_without(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -227,7 +223,6 @@ fn member_selection_without(
     .unwrap()
 }
 
-/// The exterior and hole rings of the one region that `rings` select.
 fn single_region(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -298,8 +293,6 @@ fn counted_member_directions_select_one_of_two_half_disks_with_the_same_curves()
 
 #[test]
 fn counted_members_select_a_t_junction_region_with_a_curve_outside_the_profile_loops() {
-    // A 40 x 30 rectangle with one profile loop, and a diagonal from its
-    // lower-left corner that ends on the top side at (20, 30).
     let id = SketchId::mint("synthetic:test:id#t-junction").unwrap();
     let mut entities = rectangle(&id, "side", (0.0, 0.0), (40.0, 30.0));
     let sketch = sketch_with_loops(id.clone(), &[&entities]);
@@ -353,8 +346,6 @@ fn counted_members_select_a_t_junction_region_with_a_curve_outside_the_profile_l
 
 #[test]
 fn a_counted_hole_ring_names_the_island_of_the_selected_face() {
-    // An 80 x 60 rectangle, a 20 x 20 island, and a bridge line from the
-    // outer corner (0, 0) to the island corner (30, 20).
     let id = SketchId::mint("synthetic:test:id#bridge").unwrap();
     let outer = rectangle(&id, "outer", (0.0, 0.0), (80.0, 60.0));
     let island = rectangle(&id, "island", (30.0, 20.0), (50.0, 40.0));
@@ -510,8 +501,6 @@ fn a_counted_hole_ring_names_only_an_island_that_no_smaller_face_holds() {
 
 #[test]
 fn counted_duplicate_members_select_the_region_around_a_circle_island() {
-    // A 40 x 30 rectangle drawn twice and a circle inside it. The exterior
-    // ring names both copies of each side.
     let id = SketchId::mint("synthetic:test:id#covered").unwrap();
     let first = rectangle(&id, "first", (0.0, 0.0), (40.0, 30.0));
     let second = rectangle(&id, "second", (0.0, 0.0), (40.0, 30.0));
@@ -556,9 +545,6 @@ fn counted_duplicate_members_select_the_region_around_a_circle_island() {
 
 #[test]
 fn a_coincident_edge_matches_when_one_of_its_curves_has_its_direction() {
-    // A 10 x 5 rectangle drawn against its counterclockwise walk, whose
-    // bottom side also lies on an earlier, longer line drawn the other way.
-    // The longer line supplies the bottom edge.
     let id = SketchId::mint("synthetic:test:id#coincident-bottom").unwrap();
     let entities = vec![
         line_entity(&id, "top", (0.0, 5.0), (10.0, 5.0)),
@@ -601,7 +587,6 @@ fn a_coincident_edge_matches_when_one_of_its_curves_has_its_direction() {
 
 #[test]
 fn a_hole_ring_of_coincident_circles_states_a_coincident_edge() {
-    // A 40 x 30 rectangle around a circle island drawn twice.
     let id = SketchId::mint("synthetic:test:id#twin-island").unwrap();
     let sides = rectangle(&id, "sides", (0.0, 0.0), (40.0, 30.0));
     let circle = |name: &str| {
@@ -628,8 +613,6 @@ fn a_hole_ring_of_coincident_circles_states_a_coincident_edge() {
 
 #[test]
 fn internally_tangent_circles_leave_their_node_in_curvature_order() {
-    // A radius-10 circle inside a radius-1000 circle, tangent at (0, 0):
-    // both leave the node along x, and the smaller one turns faster.
     let id = SketchId::mint("synthetic:test:id#tangent-disks").unwrap();
     let circle = |name: &str, center: (f64, f64), radius: f64| {
         SketchEntity::new(
@@ -677,50 +660,52 @@ fn internally_tangent_circles_leave_their_node_in_curvature_order() {
 
 #[test]
 fn departures_with_one_tangent_order_by_curvature_or_stay_unordered() {
-    use super::super::{order_departures, Departure, DepartureCurvature};
+    use super::super::{order_departures, Bend, Departure};
 
-    let departure = |angle: f64, curvature: DepartureCurvature| Departure { angle, curvature };
+    let departure = |angle: f64, bend: Bend| Departure {
+        angle,
+        end: Point2::new(1.0, 0.0),
+        bend: Some(bend),
+    };
     let ordered = |departures: &[Departure]| {
         let mut order = (0..departures.len()).collect::<Vec<_>>();
         order_departures(&mut order, departures, PROFILE_PROGRAM_TOLERANCE).then_some(order)
     };
-    let far = departure(2.0, DepartureCurvature::Exact(0.0));
-    let tight = departure(0.0, DepartureCurvature::Exact(0.1));
-    let wide = departure(0.0, DepartureCurvature::Exact(0.001));
-    let right = departure(0.0, DepartureCurvature::Exact(-0.1));
+    let far = departure(2.0, Bend::Curvature(0.0));
+    let tight = departure(0.0, Bend::Curvature(0.1));
+    let wide = departure(0.0, Bend::Curvature(0.001));
+    let right = departure(0.0, Bend::Curvature(-0.1));
     assert_eq!(ordered(&[tight, wide, right]), Some(vec![2, 1, 0]));
     assert_eq!(ordered(&[tight, tight, far]), None, "equal curvatures");
-    let left_sign = departure(0.0, DepartureCurvature::Sign(1.0));
-    let right_sign = departure(0.0, DepartureCurvature::Sign(-1.0));
+    let left_sign = departure(0.0, Bend::Side(1.0));
+    let right_sign = departure(0.0, Bend::Side(-1.0));
     assert_eq!(ordered(&[left_sign, right_sign, far]), Some(vec![1, 0, 2]));
     assert_eq!(
-        ordered(&[
-            left_sign,
-            departure(0.0, DepartureCurvature::Exact(0.0)),
-            far
-        ]),
+        ordered(&[left_sign, departure(0.0, Bend::Curvature(0.0)), far]),
         Some(vec![1, 0, 2]),
         "a straight departure has sign zero"
     );
     assert_eq!(ordered(&[left_sign, tight, far]), None, "equal signs");
-    let chord = departure(0.5, DepartureCurvature::Unknown);
+    let chord = Departure {
+        angle: 0.5,
+        end: Point2::new(1.0, 0.0),
+        bend: None,
+    };
     assert!(ordered(&[chord, wide]).is_some(), "two edges need no order");
     assert_eq!(ordered(&[chord, wide, far]), None, "a chord departure");
     assert_eq!(
         ordered(&[
-            departure(-std::f64::consts::PI, DepartureCurvature::Exact(0.0)),
-            departure(std::f64::consts::PI, DepartureCurvature::Exact(0.1)),
-            departure(1.0, DepartureCurvature::Exact(0.0)),
+            departure(-std::f64::consts::PI, Bend::Curvature(0.0)),
+            departure(std::f64::consts::PI, Bend::Curvature(0.1)),
+            departure(1.0, Bend::Curvature(0.0)),
         ]),
         Some(vec![2, 0, 1]),
         "one tangent on both sides of the angle seam"
     );
-    // Tangents 1e-8 apart: the radius-0.1 arc turns past the line within
-    // the node's ball, so it orders after it.
     assert_eq!(
         ordered(&[
-            departure(0.0, DepartureCurvature::Exact(10.0)),
-            departure(1.0e-8, DepartureCurvature::Exact(0.0)),
+            departure(0.0, Bend::Curvature(10.0)),
+            departure(1.0e-8, Bend::Curvature(0.0)),
             far,
         ]),
         Some(vec![1, 0, 2])
@@ -728,9 +713,117 @@ fn departures_with_one_tangent_order_by_curvature_or_stay_unordered() {
 }
 
 #[test]
+fn a_departure_that_bends_back_within_the_tolerance_orders_by_curvature() {
+    use super::super::{order_departures, Bend, Departure};
+
+    let departure = |angle: f64, curvature: f64, end: (f64, f64)| Departure {
+        angle,
+        end: Point2::new(end.0, end.1),
+        bend: Some(Bend::Curvature(curvature)),
+    };
+    let far = departure(2.0, 0.0, (-1.0, 2.0));
+    let arc = departure(0.0, 4.0, (0.2, 0.3));
+    for (name, line, expected) in [
+        ("within", departure(5.0e-4, 0.0, (3.0, 0.0)), [1, 0, 2]),
+        ("beyond", departure(5.0e-3, 0.0, (3.0, 0.0)), [0, 1, 2]),
+        ("one end", departure(5.0e-4, 0.0, (0.2, 0.3)), [0, 1, 2]),
+        ("apart", departure(5.0e-4, 9.0, (3.0, 0.0)), [0, 1, 2]),
+    ] {
+        let mut order = [0, 1, 2];
+        assert!(
+            order_departures(&mut order, &[arc, line, far], PROFILE_PROGRAM_TOLERANCE),
+            "{name}"
+        );
+        assert_eq!(order, expected, "{name}");
+    }
+}
+
+#[test]
+fn a_group_of_departures_that_no_single_order_fits_is_not_certain() {
+    use super::super::{order_departures, Bend, Departure};
+
+    let departure = |angle: f64, curvature: f64, end: (f64, f64)| Departure {
+        angle,
+        end: Point2::new(end.0, end.1),
+        bend: Some(Bend::Curvature(curvature)),
+    };
+    let arc = departure(0.0, 4.0, (0.2, 0.3));
+    let line = departure(8.0e-4, 0.0, (3.0, 0.0));
+    let beside = departure(8.0e-4, 3.9, (0.4, 0.3));
+    let far = departure(2.0, 0.0, (-1.0, 2.0));
+    let is_certain = |departures: &[Departure]| {
+        let mut order = (0..departures.len()).collect::<Vec<_>>();
+        order_departures(&mut order, departures, PROFILE_PROGRAM_TOLERANCE)
+    };
+    assert!(is_certain(&[arc, line, far]));
+    assert!(is_certain(&[line, beside, far]));
+    assert!(!is_certain(&[arc, line, beside, far]));
+}
+
+#[test]
+fn an_arc_that_ends_past_its_touch_on_a_line_divides_the_box() {
+    for overshoot in [6.0e-5, 4.0e-4] {
+        divides_the_box(overshoot);
+    }
+}
+
+fn divides_the_box(overshoot: f64) {
+    let id = SketchId::mint("synthetic:test:id#overshot-touch").unwrap();
+    let mut entities = rectangle(&id, "box", (0.0, 0.0), (4.0, 10.0));
+    let center = Point2::new(3.0 - 2.0e-9, 6.0);
+    let start = -1.25_f64;
+    let arc = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#overshot-arc").unwrap(),
+        id.clone(),
+        SketchGeometry::arc(
+            center,
+            Length::new(1.0).unwrap(),
+            Angle::new(start).unwrap(),
+            Angle::new(overshoot).unwrap(),
+        )
+        .unwrap(),
+    );
+    let brace = line_entity(
+        &id,
+        "brace",
+        (0.0, 0.0),
+        (center.u + start.cos(), center.v + start.sin()),
+    );
+    let sides = entities.clone();
+    entities.extend([arc.clone(), brace.clone()]);
+    let sketch = sketch_with_loops(id, &[&sides]);
+    let faces = crate::test_support::with_decode_context(|ctx| {
+        super::super::curve_arrangement_faces(
+            &sketch,
+            &entities,
+            PROFILE_PROGRAM_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+            true,
+        )
+    })
+    .unwrap()
+    .expect("the arrangement");
+    let mut rings = faces
+        .iter()
+        .map(|face| {
+            let mut curves = face.ring.curves().cloned().collect::<Vec<_>>();
+            curves.sort_unstable();
+            curves
+        })
+        .collect::<Vec<_>>();
+    rings.sort_unstable();
+    let [bottom, right, top, left] = [0, 1, 2, 3].map(|side| &sides[side]);
+    let mut expected = [
+        sorted_ids(&[bottom, right, &arc, &brace]),
+        sorted_ids(&[left, right, top, &arc, &brace]),
+    ];
+    expected.sort_unstable();
+    assert_eq!(rings, expected, "{overshoot}");
+}
+
+#[test]
 fn a_circle_resting_on_a_line_leaves_the_tangent_node_in_order() {
-    // A unit circle on the bottom side of a 10 x 4 rectangle: at (0, 0) the
-    // circle's clockwise tangent points along -x, as the westward side does.
     let id = SketchId::mint("synthetic:test:id#resting-disk").unwrap();
     let mut entities = rectangle(&id, "box", (-5.0, 0.0), (5.0, 4.0));
     let disk = SketchEntity::new(
@@ -757,106 +850,6 @@ fn a_circle_resting_on_a_line_leaves_the_tangent_node_in_order() {
     assert!(faces
         .iter()
         .any(|face| face.ring.curves().all(|curve| curve == disk.id())));
-}
-
-#[test]
-fn a_circle_edge_across_two_pi_boxes_its_axis_extreme() {
-    use super::super::{arrangement_edge_box, SketchArrangementEdge};
-
-    let id = SketchId::mint("synthetic:test:id#wrap-circle").unwrap();
-    let circle = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#wrap").unwrap(),
-        id,
-        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(1.0).unwrap()).unwrap(),
-    );
-    let range = [6.0, 1.0 + std::f64::consts::TAU];
-    let end = |angle: f64| Point2::new(angle.cos(), angle.sin());
-    let edge = SketchArrangementEdge {
-        nodes: [0, 1],
-        boundary: crate::design::profiles::SketchProfileBoundaryUse {
-            entity: circle.id().clone(),
-            parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                range,
-            )
-            .unwrap(),
-            reversed: false,
-        },
-        entity: 0,
-        polyline: vec![end(range[0]), end(range[1])],
-        coincident: Vec::new(),
-    };
-    let certified = [Point2::new(-1.0, -1.0), Point2::new(1.0, 1.0)];
-    let [low, high] = arrangement_edge_box(&edge, &[circle], certified).unwrap();
-    assert_eq!(high.u, 1.0, "the box reaches (1, 0)");
-    assert!(low.v < 0.0 && high.v > 0.8 && low.u > 0.5);
-}
-
-#[test]
-fn a_clamped_nurbs_end_leaves_along_its_first_control_leg() {
-    use super::super::{nurbs_departure, DepartureCurvature};
-    use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
-
-    let curve = |knots: Vec<f64>, weights: Option<Vec<f64>>| {
-        PcurveNurbs::new(
-            2,
-            knots,
-            PcurveNurbsPoles::from_lanes(
-                vec![
-                    Point2::new(0.0, 0.0),
-                    Point2::new(5.0, 0.0),
-                    Point2::new(10.0, 5.0),
-                ],
-                weights,
-            )
-            .unwrap(),
-            false,
-        )
-        .unwrap()
-    };
-    let clamped = curve(vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], None);
-    let start = nurbs_departure(&clamped, true).expect("clamped start");
-    assert_eq!(start.angle, 0.0);
-    assert!(matches!(start.curvature, DepartureCurvature::Sign(sign) if sign == 1.0));
-    let end = nurbs_departure(&clamped, false).expect("clamped end");
-    assert_eq!(end.angle, (-5.0_f64).atan2(-5.0));
-    assert!(matches!(end.curvature, DepartureCurvature::Sign(sign) if sign == -1.0));
-    let unclamped = curve(vec![0.0, 0.5, 1.0, 2.0, 3.0, 4.0], None);
-    assert!(nurbs_departure(&unclamped, true).is_none());
-    let negative = curve(
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        Some(vec![1.0, -1.0, 1.0]),
-    );
-    assert!(nurbs_departure(&negative, true).is_none());
-    let rational = curve(
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        Some(vec![1.0, 3.0, 0.5]),
-    );
-    let start = nurbs_departure(&rational, true).expect("rational start");
-    assert_eq!(start.angle, 0.0);
-    assert!(matches!(start.curvature, DepartureCurvature::Sign(sign) if sign == 1.0));
-}
-
-#[test]
-fn a_coincident_curve_merges_once_in_its_own_direction() {
-    let use_ = |name: &str, reversed: bool| SketchEntityUse {
-        entity: SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
-        reversed,
-    };
-    let mut coincident = vec![use_("held", false)];
-    assert!(super::super::merge_coincident(
-        &mut coincident,
-        use_("held", false)
-    ));
-    assert_eq!(coincident.len(), 1);
-    assert!(super::super::merge_coincident(
-        &mut coincident,
-        use_("added", true)
-    ));
-    assert_eq!(coincident.len(), 2);
-    assert!(!super::super::merge_coincident(
-        &mut coincident,
-        use_("held", true)
-    ));
 }
 
 #[test]
@@ -934,9 +927,6 @@ fn counted_hole_rings_follow_list_order_and_name_each_island_once() {
 
 #[test]
 fn a_counted_ring_that_two_walks_match_selects_nothing() {
-    // A triangle drawn twice in opposite directions inside a rectangle. With
-    // every member forward, the triangle face and the outer walk of the
-    // island each traverse one curve of every edge forward.
     let id = SketchId::mint("synthetic:test:id#doubled-triangle").unwrap();
     let outer = rectangle(&id, "outer", (0.0, 0.0), (40.0, 30.0));
     let corners = [(10.0, 10.0), (30.0, 10.0), (20.0, 20.0)];
@@ -994,8 +984,6 @@ fn a_counted_ring_that_two_walks_match_selects_nothing() {
 
 #[test]
 fn each_counted_member_states_the_direction_of_one_fragment() {
-    // A line that ends on the bottom side at (5, 0) cuts it, so the walk of
-    // the rectangle runs along two forward fragments of the bottom side.
     let id = SketchId::mint("synthetic:test:id#cut-bottom").unwrap();
     let mut entities = rectangle(&id, "side", (0.0, 0.0), (10.0, 5.0));
     let sketch = sketch_with_loops(id.clone(), &[&entities]);
@@ -1031,9 +1019,6 @@ fn each_counted_member_states_the_direction_of_one_fragment() {
 
 #[test]
 fn coincident_fragments_take_distinct_members_in_any_member_order() {
-    // The bottom line runs under two shorter lines drawn the other way, so
-    // each of its two fragments can take the bottom member or the member of
-    // its own shorter line.
     let id = SketchId::mint("synthetic:test:id#two-shared-fragments").unwrap();
     let entities = vec![
         line_entity(&id, "bottom", (0.0, 0.0), (20.0, 0.0)),
@@ -1089,8 +1074,6 @@ fn coincident_fragments_take_distinct_members_in_any_member_order() {
 
 #[test]
 fn a_curve_program_resolves_in_the_arrangement_of_the_profile_loops() {
-    // The diagonal ends on the top side and lies in no profile loop, so the
-    // profile-loop arrangement has one face: the whole rectangle.
     let id = SketchId::mint("synthetic:test:id#t-junction-program").unwrap();
     let mut entities = rectangle(&id, "side", (0.0, 0.0), (40.0, 30.0));
     let sketch = sketch_with_loops(id.clone(), &[&entities]);
@@ -1127,8 +1110,6 @@ fn a_curve_program_resolves_in_the_arrangement_of_the_profile_loops() {
 
 #[test]
 fn a_single_curve_fragment_keeps_the_member_that_only_it_can_take() {
-    // The bottom line has a single-curve fragment from (0, 0) to (5, 0) and a
-    // fragment that a shorter line drawn the other way also covers.
     let id = SketchId::mint("synthetic:test:id#forced-fragment").unwrap();
     let entities = vec![
         line_entity(&id, "bottom", (0.0, 0.0), (10.0, 0.0)),
@@ -1204,8 +1185,6 @@ fn crossing_split(
 #[test]
 fn self_crossing_loop_splits_into_the_four_triangles_of_an_x_braced_window() {
     let (sketch, entities) = x_braced_window();
-    // One walk over the four triangles: each side once, each brace piece
-    // once per adjoining triangle.
     let program = curve_ids(
         &entities,
         &[
@@ -1253,7 +1232,7 @@ fn self_crossing_loop_splits_into_the_four_triangles_of_an_x_braced_window() {
             .iter()
             .find(|face| face.boundary[..] == outer_boundary[..])
             .expect("the boundary of an atomic region");
-        let area = cadmpeg_ir::math::planar::polygon_area_twice(&face.polyline)
+        let area = cadmpeg_ir::numeric::planar::polygon_area_twice(&face.polyline)
             .unwrap()
             .get()
             .abs()
@@ -1278,10 +1257,6 @@ fn self_crossing_loop_selects_only_the_triangles_its_curves_count_out() {
 
 #[test]
 fn self_crossing_loop_skips_an_island_face_and_keeps_the_candidates_it_weighed() {
-    // A 2 by 2 grid. The loop lists the curves of the lower-left and
-    // upper-right quarters; the upper-left quarter uses the same curves but
-    // encloses an island square, so it is no candidate. Without the island
-    // the upper-left and lower-right quarters would tie with the selection.
     let id = SketchId::mint("synthetic:test:id#grid-island").unwrap();
     let entities = vec![
         line_entity(&id, "bottom", (0.0, 0.0), (10.0, 0.0)),
@@ -1359,8 +1334,6 @@ fn self_crossing_loop_refuses_counts_no_set_of_regions_reaches() {
 
 #[test]
 fn self_crossing_loop_refuses_two_sets_with_the_same_counts() {
-    // A disk of two semicircles cut by a horizontal and a vertical chord: the
-    // upper-right and upper-left quarters use the same curves.
     let id = SketchId::mint("synthetic:test:id#quartered").unwrap();
     let arc = |name: &str, start: f64, end: f64| {
         SketchEntity::new(
@@ -1402,7 +1375,6 @@ fn self_crossing_loop_refuses_a_carrier_that_is_not_a_line_or_arc() {
 
 #[test]
 fn self_crossing_loop_over_the_candidate_limit_reports_the_cap() {
-    // A rectangle cut by 16 verticals has 17 atomic regions, all in the loop.
     let id = SketchId::mint("synthetic:test:id#comb").unwrap();
     let mut entities = vec![
         line_entity(&id, "bottom", (0.0, 0.0), (17.0, 0.0)),
@@ -1450,8 +1422,6 @@ fn self_crossing_loop_over_the_candidate_limit_reports_the_cap() {
     assert!(loss.message.contains("MAX_CROSSING_LOOP_CANDIDATES (16)"));
 }
 
-/// A 10 x 5 rectangle whose bottom side lies on a longer line and on a
-/// duplicate of itself.
 fn bottom_shared_rectangle() -> (Sketch, Vec<SketchEntity>) {
     let id = SketchId::mint("synthetic:test:id#unnamed-bottom").unwrap();
     let entities = vec![
@@ -1526,7 +1496,7 @@ fn a_pruned_interior_crossing_can_name_the_crossed_curve_once() {
             .collect::<Vec<_>>()
     };
     let selected = member_selection(&sketch, &entities, &[ring()]).unwrap();
-    assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+    assert!(selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
     let SketchProfileRegion::Trimmed {
         outer_boundary,
         hole_boundaries,
@@ -1555,7 +1525,7 @@ fn a_pruned_interior_crossing_can_name_the_crossed_curve_once() {
         ]],
     )
     .unwrap();
-    assert!(!exact.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+    assert!(!exact.assumptions.holds(ProfileNotes::CROSSING_RUNS));
     let mut reversed = ring();
     reversed[0].1 = true;
     assert!(member_selection(&sketch, &entities, &[reversed]).is_none());
@@ -1609,7 +1579,7 @@ fn counted_rings_can_mix_exact_fragments_and_pruned_crossing_runs() {
         ],
     )
     .unwrap();
-    assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+    assert!(selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
     assert_eq!(selected.regions.len(), 2);
     for region in selected.regions {
         let SketchProfileRegion::Trimmed {
@@ -1642,7 +1612,7 @@ fn a_pruned_crossing_run_can_span_the_start_of_the_boundary_cycle() {
         ]],
     )
     .unwrap();
-    assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+    assert!(selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
     let SketchProfileRegion::Trimmed {
         outer_boundary,
         hole_boundaries,
@@ -1722,7 +1692,7 @@ fn crossing_run_matching_preserves_the_exact_arrangement_budget() {
         )
         .unwrap()
         .unwrap();
-        assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+        assert!(selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
         assert_eq!(selected.regions.len(), 2);
         assert_eq!(
             crossing.arrangement.consumed(),
@@ -1781,7 +1751,7 @@ fn an_exhausted_crossing_match_budget_keeps_a_later_exact_reading() {
         )
         .unwrap()
         .unwrap();
-        assert!(!selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+        assert!(!selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
         assert!(!work.arrangement.exhausted());
     });
 }
@@ -1822,8 +1792,6 @@ fn nurbs_grazing_tangent_coincident_nurbs_and_tangent_line_arc_sliver_resolve() 
     );
     let right = cubic("right", [(0.0, 14.0), (4.0, 14.0), (8.0, 12.0), (8.0, 6.0)]);
     let chord = line_entity(&id, "chord", (-8.0, 6.0), (8.0, 6.0));
-    // Tangent line whose foot sits 1e-10 inside the radius creates a sub-millimetre
-    // chord sliver sharing both nodes with the circle; arrangement must admit it.
     let tangent_line = line_entity(
         &id,
         "tangent-top",

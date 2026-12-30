@@ -1,139 +1,116 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What extrusions and revolutions select as their profiles, axes and limits.
 
+use crate::design::geometry::{profile_nesting, ProfileGeometryWork};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry, SpatialSketch};
-use crate::history_records::fast_map::FastMap;
+use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::{HashMap, HashSet};
 
 use crate::design::profiles::{
     PlanarProfileRef, ProfileRef, SketchProfileLoops, SketchProfileRegion,
 };
-use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
+use cadmpeg_ir::report::loss::LossNote;
 
+use crate::design::decode::operands::sketch_profiles::{
+    profile_flags_assumption_loss, separate_sketch_profiles,
+};
 use crate::design::extrude_travel::LimitGroups;
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{body_recipe_faces, group_faces};
-use crate::design::profile_select::resolved_sketch_profile_regions;
+use crate::design::profile_select::ellipse_rings::stated_regions;
 use crate::design::revolutions::Revolution;
+use crate::design::scope_members::{Operands, ScopeGroups};
 use crate::design::trimmed_regions::TrimmedRegions;
 use crate::history::extrude_target::Targets;
-use crate::ids::native_stream;
-use crate::records::feature::path_features::DesignRevolveTravel;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::feature::swept_selection::{
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::path_features::DesignRevolveTravel;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::swept_selection::{
     DesignGroupProfile, DesignProfileRegions, DesignSelectedProfile, DesignSelectedRegions,
     DesignSweptSelection,
 };
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection,
 };
-use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
-/// The records that show what a scope selects.
 pub(crate) struct Sources<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) faces: &'a [DesignFaceOperand],
     pub(crate) bodies: &'a [DesignBodyRecipeOperand],
     pub(crate) sketches: &'a [Sketch],
+    pub(crate) spatial_sketches: &'a [SpatialSketch],
     pub(crate) entities: &'a [SketchEntity],
     pub(crate) trimmed: &'a TrimmedRegions,
     pub(crate) linear_tolerance: f64,
+    pub(crate) work: &'a ProfileGeometryWork,
 }
 
-/// The profile and the axis of each scope, and the faces of each group, that
-/// an extrusion or a revolution selects.
 #[derive(Default)]
 pub(crate) struct Selected {
     scopes: HashMap<String, DesignSweptSelection>,
     groups: HashMap<String, DesignGroupSelection>,
 }
 
-/// The count of trimmed regions from which they are read in parallel.
 const PARALLEL_TRIMMED_REGIONS: usize = 16;
 
-/// A region of a profile, with its sketch.
 type PendingRegion<'a> = (&'a Sketch, &'a SketchProfileRegion);
 
 enum StagedProfile {
     Ready(DesignSelectedProfile),
-    /// The profile of the next `count` pending regions.
-    Regions {
-        sketch: SketchId,
-        count: usize,
-    },
+    Regions { sketch: SketchId, count: usize },
 }
 
-/// What the extrusions, with the faces that some of them end at, and the
-/// revolutions select.
-pub(crate) fn read(
-    (extrusions, targets): (&[Extrusion<'_>], &Targets),
-    revolutions: &[Revolution<'_>],
-    sources: &Sources<'_>,
+pub(crate) fn read<'a>(
+    (extrusions, targets): (&'a [Extrusion<'a>], &Targets),
+    revolutions: &'a [Revolution<'a>],
+    sources: &'a Sources<'a>,
 ) -> Selected {
     let mut selected = Selected::default();
+    let faces = Operands::of(sources.faces);
     let mut sketches = FastMap::default();
     for sketch in sources.sketches {
         sketches.entry(&sketch.id).or_insert(sketch);
     }
-    let mut pending = Vec::<PendingRegion<'_>>::new();
+    let mut pending = Vec::<PendingRegion<'a>>::new();
     let total = extrusions.len() + revolutions.len();
     let mut staged = Vec::with_capacity(total);
+    let mut stage = |profile: &'a ProfileRef| match profile.planar() {
+        Some(planar) => profile_staged(planar, sources, &sketches, &mut pending),
+        None => spatial_profile_curves(profile, sources.spatial_sketches).map(StagedProfile::Ready),
+    };
     for extrusion in extrusions {
-        let planar = extrusion.profile.planar();
-        let prof =
-            planar.and_then(|planar| profile_staged(planar, sources, &sketches, &mut pending));
-        let face_pick = match planar {
-            Some(PlanarProfileRef::HistoricalFaces {
-                state_id,
-                slots,
-                native,
-            }) if native.len() == 1 => Some((
-                native[0].as_str(),
-                *state_id,
-                slots.as_slice(),
-                extrusion.inferred,
-            )),
-            _ => None,
-        };
         staged.push((
             extrusion.scope,
-            prof,
-            (None, None),
+            stage(&extrusion.profile),
+            (None, None, false),
             extrusion.inferred,
-            face_pick,
+            face_pick(extrusion.profile.planar()),
         ));
     }
     for revolution in revolutions {
-        let planar = revolution.profile.as_ref();
-        let prof =
-            planar.and_then(|planar| profile_staged(planar, sources, &sketches, &mut pending));
-        let face_pick = match planar {
-            Some(PlanarProfileRef::HistoricalFaces {
-                state_id,
-                slots,
-                native,
-            }) if native.len() == 1 => Some((
-                native[0].as_str(),
-                *state_id,
-                slots.as_slice(),
-                revolution.inferred,
-            )),
-            _ => None,
-        };
+        let profile = revolution.profile.as_ref();
         staged.push((
             revolution.scope,
-            prof,
-            (revolution.axis.clone(), revolution.axis_sense),
+            profile.and_then(&mut stage),
+            (
+                revolution.axis.clone(),
+                revolution.axis_sense,
+                revolution.axis_stored,
+            ),
             revolution.inferred,
-            face_pick,
+            face_pick(profile.and_then(ProfileRef::planar)),
         ));
     }
     let resolve = |index: usize| {
@@ -143,13 +120,11 @@ pub(crate) fn read(
     let trimmed = pending
         .iter()
         .filter(|(_, region)| matches!(region, SketchProfileRegion::Trimmed { .. }));
-    let resolved: Vec<Option<SketchRegion>> = if trimmed.count() >= PARALLEL_TRIMMED_REGIONS {
-        crate::scoped::ordered(pending.len(), resolve)
-    } else {
-        (0..pending.len()).map(resolve).collect()
-    };
+    let resolved: Vec<Option<SketchRegion>> = Schedule::at_once(cadmpeg_core::parallelism())
+        .when(trimmed.count() >= PARALLEL_TRIMMED_REGIONS)
+        .map(pending.len(), resolve);
     let mut resolved = resolved.into_iter();
-    for (scope, prof, (axis, axis_sense), inferred, face_pick) in staged {
+    for (scope, prof, (axis, axis_sense, axis_stored), inferred, face_pick) in staged {
         let prof = prof.and_then(|staged| match staged {
             StagedProfile::Ready(prof) => Some(prof),
             StagedProfile::Regions { sketch, count } => {
@@ -164,23 +139,21 @@ pub(crate) fn read(
             profile: prof,
             axis,
             axis_sense,
+            axis_stored,
             inferred,
         };
         selected.scope(scope, selection);
-        if let Some((group, state_id, slots, inferred)) = face_pick {
-            selected.faces(sources, group, state_id, slots, inferred);
+        if let Some((group, state_id, slots)) = face_pick {
+            selected.faces(sources.groups, &faces, group, state_id, slots, inferred);
         }
     }
-    let mut groups = HashMap::<_, Vec<_>>::new();
-    for group in sources.groups {
-        let key = (native_stream(&group.id), group.scope_record_index);
-        groups.entry(key).or_default().push(group);
-    }
+    let groups = ScopeGroups::of(sources.groups);
+    let operands = (&Operands::of(sources.bodies), &faces);
     for scope in sources.scopes {
-        let key = (native_stream(&scope.id), scope.record_index);
-        let groups = groups.get(&key).map_or(&[][..], Vec::as_slice);
-        for (group, state_id, slots, body) in limits(scope, groups, targets, sources) {
-            selected.faces(sources, &group, state_id, &slots, false);
+        for (group, state_id, slots, body) in
+            limits(scope, groups.of_scope(scope), targets, operands)
+        {
+            selected.faces(sources.groups, &faces, &group, state_id, &slots, false);
             // A limit takes one face or one body. Several faces of a body are
             // that body, not a set that the group selects beside its members.
             if body && slots.len() > 1 {
@@ -193,6 +166,21 @@ pub(crate) fn read(
     selected
 }
 
+fn face_pick(profile: Option<&PlanarProfileRef>) -> Option<(&str, i64, &[i64])> {
+    let Some(PlanarProfileRef::HistoricalFaces {
+        state_id,
+        slots,
+        native,
+    }) = profile
+    else {
+        return None;
+    };
+    let [group] = native.as_slice() else {
+        return None;
+    };
+    Some((group, *state_id, slots.as_slice()))
+}
+
 impl Selected {
     fn scope(&mut self, scope: &DesignParameterScope, selection: DesignSweptSelection) {
         if selection.profile.is_some() || selection.axis.is_some() {
@@ -200,20 +188,20 @@ impl Selected {
         }
     }
 
-    /// State the faces `slots`, which the group `native` selects in a state.
     fn faces(
         &mut self,
-        sources: &Sources<'_>,
+        groups: &[DesignConstructionOperandGroup],
+        faces: &Operands<'_, DesignFaceOperand>,
         native: &str,
         state_id: i64,
         slots: &[i64],
         inferred: bool,
     ) {
-        if let Some(group) = sources.groups.iter().find(|group| group.id == native) {
+        if let Some(group) = groups.iter().find(|group| group.id == native) {
             let selection = DesignGroupSelection {
                 entity: DesignGroupEntity::Face,
                 state_id,
-                member_slots: member_slots(group, sources.faces),
+                member_slots: member_slots(group, faces),
                 slots: slots.to_vec(),
                 inferred,
                 member_evidence: Vec::new(),
@@ -222,7 +210,10 @@ impl Selected {
         }
     }
 
-    /// State the selections on the records.
+    pub(crate) fn drop_faces(&mut self, drops: impl Fn(&str) -> bool) {
+        self.groups.retain(|group, _| !drops(group));
+    }
+
     pub(crate) fn state(
         mut self,
         scopes: &mut [DesignParameterScope],
@@ -239,13 +230,14 @@ impl Selected {
     }
 }
 
-/// The groups of `groups`, the groups of `scope`, that limit it, and the state
-/// and the faces that each selects.
 fn limits(
     scope: &DesignParameterScope,
     groups: &[&DesignConstructionOperandGroup],
     targets: &Targets,
-    sources: &Sources<'_>,
+    (bodies, faces): (
+        &Operands<'_, DesignBodyRecipeOperand>,
+        &Operands<'_, DesignFaceOperand>,
+    ),
 ) -> Vec<(String, i64, Vec<i64>, bool)> {
     let groups = groups.iter().copied();
     let ends = match scope.payload() {
@@ -260,7 +252,7 @@ fn limits(
         }
         _ => match scope.extrude_prologue() {
             Some(prologue) => {
-                let LimitGroups { start, ends } = LimitGroups::read(prologue, groups);
+                let LimitGroups { start, ends, .. } = LimitGroups::read(scope, prologue, groups);
                 start.into_iter().chain(ends).collect()
             }
             None => Vec::new(),
@@ -270,29 +262,21 @@ fn limits(
     let limit = |group: &DesignConstructionOperandGroup| {
         let body = group.extrude_face_role().is_none();
         let (state_id, slots) = match target {
-            _ if body => body_recipe_faces(scope, group, sources.bodies),
-            Some(target)
-                if group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination) =>
-            {
+            _ if body => body_recipe_faces(scope, group, bodies),
+            Some(target) if target.group == group.id => {
                 target.face.map(|(state_id, slot)| (state_id, vec![slot]))
             }
-            _ => group_faces(scope, group, sources.faces),
+            _ => group_faces(scope, group, faces),
         }?;
         Some((group.id.clone(), state_id, slots, body))
     };
     ends.into_iter().filter_map(limit).collect()
 }
 
-/// The sketches that operands name regions of.
 pub(crate) struct OperandSources<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
-    /// The Face source carriers, whose source pairs hold sketch-profile operands.
     pub(crate) faces: &'a [DesignFaceSourceGroup],
-    /// The profile that the profile binder resolved for each Loft section and
-    /// Face source operand, by stream and operand record index.
     pub(crate) profiles: &'a HashMap<(String, u32), PlanarProfileRef>,
-    /// The profile resolved for each Loft section group, by stream, scope
-    /// record index, and group record index.
     pub(crate) loft_sections: &'a HashMap<(String, u32, u32), ProfileRef>,
     pub(crate) placements: &'a [DesignSketchPlacement],
     pub(crate) curves: &'a [SketchCurveIdentity],
@@ -301,6 +285,7 @@ pub(crate) struct OperandSources<'a> {
     pub(crate) entities: &'a [SketchEntity],
     pub(crate) trimmed: &'a TrimmedRegions,
     pub(crate) linear_tolerance: f64,
+    pub(crate) work: &'a ProfileGeometryWork,
 }
 
 impl OperandSources<'_> {
@@ -319,26 +304,15 @@ impl OperandSources<'_> {
             })),
             ProfileRef::Planar(PlanarProfileRef::SketchProfiles { sketch, profiles }) => {
                 let held = held(sketch)?;
-                let regions = nested_regions(held, self.entities, profiles, self.linear_tolerance)
-                    .or_else(|| {
-                        let nesting = crate::design::geometry::profile_nesting(
-                            held,
-                            self.entities,
-                            self.linear_tolerance,
-                        )?;
-                        profiles
-                            .iter()
-                            .map(|index| {
-                                let idx = usize::try_from(*index).ok()?;
-                                let outer = ring(held, idx)?;
-                                nesting.inside(idx).is_empty().then_some(())?;
-                                Some(SketchRegion {
-                                    outer,
-                                    holes: Vec::new(),
-                                })
-                            })
-                            .collect()
-                    })?;
+                let regions = nested_regions(
+                    held,
+                    self.entities,
+                    profiles,
+                    self.linear_tolerance,
+                    self.work,
+                )?;
+                let leaves = regions.iter().all(|region| region.holes.is_empty());
+                (leaves || loops_hold_every_curve(held, self.entities)).then_some(())?;
                 Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
                     sketch: sketch.clone(),
                     regions,
@@ -351,23 +325,16 @@ impl OperandSources<'_> {
                 Some(DesignSelectedProfile::WithinSketch(sketch.clone()))
             }
             ProfileRef::SpatialSketchProfiles { sketch, profiles } => {
-                let [index] = profiles.as_slice() else {
+                if profiles.len() > 1 {
                     return Some(DesignSelectedProfile::WithinSpatialSketch(sketch.clone()));
-                };
-                let held = self
-                    .spatial_sketches
-                    .iter()
-                    .find(|candidate| candidate.id == *sketch)?;
-                let profile = held.profiles.get(usize::try_from(*index).ok()?)?;
-                let entities = profile
-                    .boundary
-                    .iter()
-                    .map(|usage| usage.entity.clone())
-                    .collect::<Vec<_>>();
-                (!entities.is_empty()).then_some(DesignSelectedProfile::SpatialEntities(entities))
+                }
+                spatial_profile_curves(profile, self.spatial_sketches)
             }
             ProfileRef::SpatialSketchEntities { entities, .. } => Some(
                 DesignSelectedProfile::SpatialEntities(entities.iter().cloned().collect()),
+            ),
+            ProfileRef::SpatialSketchPieces { pieces, .. } => Some(
+                DesignSelectedProfile::SpatialPieces(pieces.as_slice().to_vec()),
             ),
             ProfileRef::SpatialSketchSelection { sketch, .. } => {
                 Some(DesignSelectedProfile::WithinSpatialSketch(sketch.clone()))
@@ -375,8 +342,6 @@ impl OperandSources<'_> {
             ProfileRef::Planar(_) => None,
         }
     }
-    /// The regions of the profile that the profile binder resolved for
-    /// `operand` of `stream`.
     fn bound_regions(
         &self,
         stream: &str,
@@ -396,29 +361,24 @@ impl OperandSources<'_> {
         })
     }
 
-    /// The regions that `operand` of `stream` stores, where the sketch holds
-    /// the curves of every one.
     fn regions(
         &self,
         stream: &str,
         operand: &DesignSketchProfileOperand,
     ) -> Option<DesignProfileRegions> {
-        let mut placements = self.placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stream)
-                && placement.entity_id.suffix() == operand.entity_id.suffix()
-        });
-        let id = crate::record_ids::neutral_sketch_id(placements.next()?);
-        if placements.next().is_some() {
-            return None;
-        }
+        let id = crate::record_ids::neutral_sketch_id(DesignSketchPlacement::sole_of_suffix(
+            self.placements,
+            stream,
+            operand.entity_id.suffix(),
+        )?);
         let sketch = self.sketches.iter().find(|sketch| sketch.id == id)?;
-        let loops = resolved_sketch_profile_regions(
+        let loops = stated_regions(
             stream,
             operand,
             sketch,
             self.curves,
             self.entities,
-            false,
+            self.linear_tolerance,
         )?;
         Some(DesignProfileRegions {
             record_index: operand.record_index,
@@ -430,11 +390,38 @@ impl OperandSources<'_> {
     }
 }
 
-/// State the regions that the sketch profile operands of each scope select.
+/// The boundary curves that `profile` selects in a spatial Sketch, profile by
+/// profile, or the stated pieces around its regions.
+fn spatial_profile_curves(
+    profile: &ProfileRef,
+    spatial_sketches: &[SpatialSketch],
+) -> Option<DesignSelectedProfile> {
+    let (sketch, profiles) = match profile {
+        ProfileRef::SpatialSketchProfiles { sketch, profiles } => (sketch, profiles),
+        ProfileRef::SpatialSketchPieces { pieces, .. } => {
+            return Some(DesignSelectedProfile::SpatialPieces(
+                pieces.as_slice().to_vec(),
+            ));
+        }
+        _ => return None,
+    };
+    let held = spatial_sketches
+        .iter()
+        .find(|candidate| candidate.id == *sketch)?;
+    let mut entities = Vec::new();
+    for index in profiles.as_slice() {
+        let profile = held.profiles.get(usize::try_from(*index).ok()?)?;
+        entities.extend(profile.boundary.iter().map(|usage| usage.entity.clone()));
+    }
+    (!entities.is_empty()).then_some(DesignSelectedProfile::SpatialEntities(entities))
+}
+
+/// Returns the losses of each Extrude whose operands name several sketches.
 pub(crate) fn bind_operand_regions(
     scopes: &mut [DesignParameterScope],
     sources: &OperandSources<'_>,
-) {
+) -> Vec<LossNote> {
+    let mut losses = Vec::new();
     let mut grouped = HashMap::<_, Vec<_>>::new();
     for group in sources.groups {
         if let Some(operand) = &group.sketch_profile {
@@ -455,8 +442,13 @@ pub(crate) fn bind_operand_regions(
     for scope in scopes {
         let stream = native_stream(&scope.id);
         let grouped = grouped.get(&(stream, scope.record_index));
+        let separate = scope
+            .extrude_native_profiles()
+            .filter(|profiles| separate_sketch_profiles(profiles))
+            .unwrap_or_default();
         let operands = scope
             .sketch_profiles()
+            .chain(separate)
             .chain(grouped.into_iter().flatten().copied());
         let mut bound = Vec::<DesignProfileRegions>::new();
         for operand in operands {
@@ -471,6 +463,15 @@ pub(crate) fn bind_operand_regions(
                     .bound_regions(stream, operand)
                     .or_else(|| sources.regions(stream, operand))
             }));
+        }
+        if !separate.is_empty() {
+            let others = other_profile_members(scope, separate, sources.groups);
+            losses.extend(separate_profile_losses(
+                &crate::record_ids::neutral_feature_id(scope),
+                separate,
+                &bound,
+                others,
+            ));
         }
         scope.profile_regions = bound;
         let mut group_profiles = Vec::<DesignGroupProfile>::new();
@@ -502,21 +503,84 @@ pub(crate) fn bind_operand_regions(
         }
         scope.group_profiles = group_profiles;
     }
+    losses
+}
+
+/// The number of members of the profile groups of `scope` that are neither one
+/// of `operands` nor a group.
+fn other_profile_members(
+    scope: &DesignParameterScope,
+    operands: &[DesignSketchProfileOperand],
+    groups: &[DesignConstructionOperandGroup],
+) -> usize {
+    let stream = native_stream(&scope.id);
+    let held = groups
+        .iter()
+        .filter(|group| {
+            group.scope_record_index == scope.record_index && native_stream(&group.id) == stream
+        })
+        .collect::<Vec<_>>();
+    held.iter()
+        .filter(|group| group.role() == DesignOperandRole::PROFILE)
+        .flat_map(|group| group.members())
+        .filter(|member| {
+            !operands
+                .iter()
+                .any(|operand| operand.record_index == member.value)
+                && !held.iter().any(|group| group.record_index == member.value)
+        })
+        .count()
+}
+
+/// The losses of the Extrude `feature`, whose `operands` name several
+/// sketches. `bound` holds the regions that are read, and `others` counts the
+/// further members of the profile.
+fn separate_profile_losses(
+    feature: &FeatureId,
+    operands: &[DesignSketchProfileOperand],
+    bound: &[DesignProfileRegions],
+    others: usize,
+) -> Vec<LossNote> {
+    let listed = operands.len();
+    let is_read = |operand: &&DesignSketchProfileOperand| {
+        bound
+            .iter()
+            .any(|held| held.record_index == operand.record_index)
+    };
+    let read = operands.iter().filter(is_read).count();
+    let mut losses = operands
+        .iter()
+        .filter(is_read)
+        .filter_map(profile_flags_assumption_loss)
+        .collect::<Vec<_>>();
+    if read > 1 {
+        losses.push(F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.note(format!(
+            "Feature {feature} is read to extrude the regions of {read} of its {listed} Sketch-profile operands together; the operands name several Sketches (DR-165)."
+        )));
+    }
+    if read < listed {
+        losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
+            "Feature {feature} keeps {} of its {listed} Sketch-profile operands as native picks, because their regions are not read (DR-165).",
+            listed - read
+        )));
+    }
+    if others > 0 {
+        losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
+            "The profile of Feature {feature} states {others} further member(s) beside its {listed} Sketch-profile operands, each as a pick of its own; how the Extrude combines them with the Sketch regions is not resolved (DR-165)."
+        )));
+    }
+    losses
 }
 
 fn member_slots(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignFaceOperand],
+    operands: &Operands<'_, DesignFaceOperand>,
 ) -> Vec<Option<i64>> {
     group
         .members()
         .iter()
         .map(|member| {
-            let operand = operands.iter().find(|operand| {
-                operand.scope_record_index == group.scope_record_index
-                    && operand.record_index() == member.value
-                    && native_stream(&operand.id) == native_stream(&group.id)
-            })?;
+            let operand = operands.at(group, member.value).next()?;
             match operand.resolved_face_slots[..] {
                 [slot] => Some(slot),
                 _ => None,
@@ -549,8 +613,14 @@ fn profile_staged<'a>(
         }
         PlanarProfileRef::SketchProfiles { sketch, profiles } => {
             let held = held(sketch)?;
-            let regions =
-                nested_regions(held, sources.entities, profiles, sources.linear_tolerance)?;
+            loops_hold_every_curve(held, sources.entities).then_some(())?;
+            let regions = nested_regions(
+                held,
+                sources.entities,
+                profiles,
+                sources.linear_tolerance,
+                sources.work,
+            )?;
             let mut seen = HashSet::new();
             let all_leaf_unique = profiles.iter().all(|index| {
                 usize::try_from(*index)
@@ -574,7 +644,6 @@ fn profile_staged<'a>(
     }
 }
 
-/// The regions of `sketch` that `selected` bounds.
 fn regions<'a>(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -587,7 +656,6 @@ fn regions<'a>(
         .collect()
 }
 
-/// The region of `sketch` that `selected` bounds.
 fn region(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -603,7 +671,6 @@ fn region(
     }
 }
 
-/// The region that whole loops of `sketch` bound.
 fn loop_region(sketch: &Sketch, loops: &SketchProfileLoops) -> Option<SketchRegion> {
     let ring = |index: u32| ring(sketch, usize::try_from(index).ok()?);
     Some(SketchRegion {
@@ -613,6 +680,7 @@ fn loop_region(sketch: &Sketch, loops: &SketchProfileLoops) -> Option<SketchRegi
             .iter()
             .map(|index| ring(*index))
             .collect::<Option<_>>()?,
+        ..SketchRegion::new()
     })
 }
 
@@ -624,13 +692,8 @@ fn ring(sketch: &Sketch, index: usize) -> Option<Vec<BoundaryUse>> {
     Some(uses.collect())
 }
 
-fn nested_regions(
-    sketch: &Sketch,
-    entities: &[SketchEntity],
-    selected: &[u32],
-    tolerance: f64,
-) -> Option<Vec<SketchRegion>> {
-    let covered = |entity: &SketchEntity| {
+fn loops_hold_every_curve(sketch: &Sketch, entities: &[SketchEntity]) -> bool {
+    entities.iter().all(|entity: &SketchEntity| {
         entity.sketch != sketch.id
             || entity.construction
             || matches!(
@@ -642,11 +705,19 @@ fn nested_regions(
                 .iter()
                 .flatten()
                 .any(|usage| usage.entity == *entity.id())
-    };
-    if !entities.iter().all(covered) {
-        return None;
-    }
-    let nesting = crate::design::geometry::profile_nesting(sketch, entities, tolerance)?;
+    })
+}
+
+fn nested_regions(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    selected: &[u32],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<Vec<SketchRegion>> {
+    let nesting = profile_nesting(sketch, entities, tolerance, work);
+    work.finish_selection();
+    let nesting = nesting?;
     selected
         .iter()
         .map(|index| {
@@ -658,6 +729,7 @@ fn nested_regions(
                     .iter()
                     .map(|hole| ring(sketch, *hole))
                     .collect::<Option<_>>()?,
+                ..SketchRegion::new()
             })
         })
         .collect()

@@ -21,8 +21,10 @@ fn retained_f3d_round_trips_user_knot_edits_and_extension_removal() {
         .cage
         .edit_vertices(|vertices| {
             vertices[0].set_point(
-                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(17.0, 0.0, 0.0))
-                    .expect("finite control point"),
+                cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    17.0, 0.0, 0.0,
+                ))
+                .expect("finite control point"),
             );
             Ok(())
         })
@@ -68,10 +70,6 @@ fn retained_f3d_round_trips_user_knot_edits_and_extension_removal() {
     assert_eq!(round_trip.ir().geometry.subds, removed.geometry.subds);
 }
 
-/// The patch reads the retained archive in the write's one session, so the
-/// caller's input ceiling counts it with what the session read before: a
-/// session that has read one archive length under a ceiling of one archive
-/// length refuses the patch, and a session with room for it writes.
 #[test]
 fn the_patch_reads_the_archive_in_the_write_session() {
     use cadmpeg_core::decode::{
@@ -105,7 +103,7 @@ fn the_patch_reads_the_archive_in_the_write_session() {
             &ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &edited,
-            &source,
+            &crate::writer::KeptArchive::new(&source, &arena),
             &mut Vec::new(),
             &mut Vec::new(),
             &mut Vec::new(),

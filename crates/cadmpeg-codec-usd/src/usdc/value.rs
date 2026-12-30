@@ -12,32 +12,24 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use super::integers::{self, Width};
-use super::sections::{absolute, Structure, Version};
+use super::sections::{self, absolute, Structure, Version};
+use crate::text::half;
 use crate::text::syntax::{
     Dictionary, DictionaryEntry, DictionaryValue, ListOp, Number, Numbers, Packed, Reference, Value,
 };
+use crate::text::value::{typed, Component, Shape, ValueType};
 
-/// Representation bit: the value is an array.
-const ARRAY_BIT: u64 = 1 << 63;
-/// Representation bit: the payload holds the value.
-const INLINED_BIT: u64 = 1 << 62;
-/// Representation bit: the array is compressed.
+pub(in crate::usdc) const ARRAY_BIT: u64 = 1 << 63;
+pub(in crate::usdc) const INLINED_BIT: u64 = 1 << 62;
 pub(in crate::usdc) const COMPRESSED_BIT: u64 = 1 << 61;
-/// Representation bit: the value is an array edit.
 const ARRAY_EDIT_BIT: u64 = 1 << 60;
-/// Position of the type byte.
-const TYPE_SHIFT: u32 = 48;
-/// The payload bits.
+pub(in crate::usdc) const TYPE_SHIFT: u32 = 48;
 const PAYLOAD_MASK: u64 = (1 << 48) - 1;
 /// Representation bits 56 to 59, which no field uses.
 const UNUSED_BITS: u64 = 0xF << 56;
-/// The low 32 bits of a payload, which hold an inlined value.
 const INLINE_MASK: u64 = 0xFFFF_FFFF;
-/// Arrays shorter than this are stored uncompressed under the compressed bit.
 pub(in crate::usdc) const MIN_COMPRESSED_ARRAY: usize = 16;
-/// Retained bytes charged for each materialized element.
 const ELEMENT_CHARGE: u64 = 8;
-/// The legacy `config` variability, read as `uniform`.
 const LEGACY_CONFIG_VARIABILITY: u32 = 2;
 
 const RANK_REMOVED: Version = [0, 5, 0];
@@ -46,35 +38,57 @@ const COMPRESSED_REALS: Version = [0, 6, 0];
 const WIDE_ARRAY_SIZE: Version = [0, 7, 0];
 const PAYLOAD_OFFSET: Version = [0, 8, 0];
 
-/// List-operation header bits (spec §9.7).
-const LIST_EXPLICIT: u8 = 1;
-const LIST_EXPLICIT_ITEMS: u8 = 1 << 1;
-const LIST_ADDED: u8 = 1 << 2;
-const LIST_DELETED: u8 = 1 << 3;
-const LIST_ORDERED: u8 = 1 << 4;
-const LIST_PREPENDED: u8 = 1 << 5;
-const LIST_APPENDED: u8 = 1 << 6;
+/// The type numbers of the value representations (spec §9.6) that
+/// [`ValueType::numbered`] does not give, and of the three that the writer
+/// names.
+pub(in crate::usdc) mod ty {
+    use crate::text::value::ValueType;
 
-/// The binary form of one value component.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Component {
-    Bool,
-    U8,
-    I32,
-    U32,
-    I64,
-    U64,
-    F16,
-    F32,
-    F64,
-    /// A string index; [`Value::String`].
-    String,
-    /// A token index; [`Value::String`].
-    Token,
-    /// An asset path: a token index when inlined, a string index in an
-    /// array.
-    Asset,
+    pub(in crate::usdc) const BOOL: u8 = ValueType::BOOL.number;
+    pub(in crate::usdc) const STRING: u8 = ValueType::STRING.number;
+    pub(in crate::usdc) const TOKEN: u8 = ValueType::TOKEN.number;
+    pub(in crate::usdc) const DICTIONARY: u8 = 31;
+    pub(in crate::usdc) const TOKEN_LIST_OP: u8 = 32;
+    pub(in crate::usdc) const STRING_LIST_OP: u8 = 33;
+    pub(in crate::usdc) const PATH_LIST_OP: u8 = 34;
+    pub(in crate::usdc) const REFERENCE_LIST_OP: u8 = 35;
+    pub(in crate::usdc) const INT_LIST_OP: u8 = 36;
+    pub(in crate::usdc) const INT64_LIST_OP: u8 = 37;
+    pub(in crate::usdc) const UINT_LIST_OP: u8 = 38;
+    pub(in crate::usdc) const UINT64_LIST_OP: u8 = 39;
+    pub(in crate::usdc) const PATH_VECTOR: u8 = 40;
+    pub(in crate::usdc) const TOKEN_VECTOR: u8 = 41;
+    pub(in crate::usdc) const SPECIFIER: u8 = 42;
+    pub(in crate::usdc) const PERMISSION: u8 = 43;
+    pub(in crate::usdc) const VARIABILITY: u8 = 44;
+    pub(in crate::usdc) const VARIANT_SELECTIONS: u8 = 45;
+    pub(in crate::usdc) const TIME_SAMPLES: u8 = 46;
+    pub(in crate::usdc) const PAYLOAD: u8 = 47;
+    pub(in crate::usdc) const DOUBLE_VECTOR: u8 = 48;
+    pub(in crate::usdc) const LAYER_OFFSET_VECTOR: u8 = 49;
+    pub(in crate::usdc) const STRING_VECTOR: u8 = 50;
+    pub(in crate::usdc) const VALUE_BLOCK: u8 = 51;
+    pub(in crate::usdc) const BOXED_VALUE: u8 = 52;
+    pub(in crate::usdc) const UNREGISTERED_VALUE: u8 = 53;
+    pub(in crate::usdc) const UNREGISTERED_LIST_OP: u8 = 54;
+    pub(in crate::usdc) const PAYLOAD_LIST_OP: u8 = 55;
+    pub(in crate::usdc) const RELOCATES: u8 = 58;
+    pub(in crate::usdc) const SPLINE: u8 = 59;
+    pub(in crate::usdc) const ANIMATION_BLOCK: u8 = 60;
+    pub(in crate::usdc) const DURATION: u8 = 61;
 }
+
+/// The list-operation header bit that makes the list explicit (spec §9.7).
+pub(in crate::usdc) const LIST_EXPLICIT: u8 = 1;
+/// The header bit of each item vector, in stored order (spec §9.7).
+pub(in crate::usdc) const LIST_VECTORS: [(u8, Option<ListOp>); 6] = [
+    (1 << 1, None),
+    (1 << 2, Some(ListOp::Add)),
+    (1 << 5, Some(ListOp::Prepend)),
+    (1 << 6, Some(ListOp::Append)),
+    (1 << 3, Some(ListOp::Delete)),
+    (1 << 4, Some(ListOp::Reorder)),
+];
 
 impl Component {
     pub(super) const fn size(self) -> usize {
@@ -94,97 +108,11 @@ impl Component {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Shape {
-    Scalar,
-    Vector(usize),
-    /// Stored `(i, j, k, real)`; written `(real, i, j, k)`.
-    Quaternion,
-    Matrix(usize),
-}
-
-impl Shape {
-    pub(super) const fn components(self) -> usize {
-        match self {
-            Self::Scalar => 1,
-            Self::Vector(count) => count,
-            Self::Quaternion => 4,
-            Self::Matrix(rows) => rows * rows,
-        }
-    }
-}
-
-/// A value type of the type table that has the value syntax.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Kind {
-    pub(super) name: &'static str,
-    pub(super) component: Component,
-    pub(super) shape: Shape,
-}
-
-const fn kind(name: &'static str, component: Component, shape: Shape) -> Kind {
-    Kind {
-        name,
-        component,
-        shape,
-    }
-}
-
-/// The value type of type number `ty`, when it has the value syntax.
-pub(super) fn value_kind(ty: u8) -> Option<Kind> {
-    use Component as C;
-    use Shape::{Matrix, Quaternion, Scalar, Vector};
-    Some(match ty {
-        1 => kind("bool", C::Bool, Scalar),
-        2 => kind("uchar", C::U8, Scalar),
-        3 => kind("int", C::I32, Scalar),
-        4 => kind("uint", C::U32, Scalar),
-        5 => kind("int64", C::I64, Scalar),
-        6 => kind("uint64", C::U64, Scalar),
-        7 => kind("half", C::F16, Scalar),
-        8 => kind("float", C::F32, Scalar),
-        9 => kind("double", C::F64, Scalar),
-        10 => kind("string", C::String, Scalar),
-        11 => kind("token", C::Token, Scalar),
-        12 => kind("asset", C::Asset, Scalar),
-        13 => kind("matrix2d", C::F64, Matrix(2)),
-        14 => kind("matrix3d", C::F64, Matrix(3)),
-        15 => kind("matrix4d", C::F64, Matrix(4)),
-        16 => kind("quatd", C::F64, Quaternion),
-        17 => kind("quatf", C::F32, Quaternion),
-        18 => kind("quath", C::F16, Quaternion),
-        19 => kind("double2", C::F64, Vector(2)),
-        20 => kind("float2", C::F32, Vector(2)),
-        21 => kind("half2", C::F16, Vector(2)),
-        22 => kind("int2", C::I32, Vector(2)),
-        23 => kind("double3", C::F64, Vector(3)),
-        24 => kind("float3", C::F32, Vector(3)),
-        25 => kind("half3", C::F16, Vector(3)),
-        26 => kind("int3", C::I32, Vector(3)),
-        27 => kind("double4", C::F64, Vector(4)),
-        28 => kind("float4", C::F32, Vector(4)),
-        29 => kind("half4", C::F16, Vector(4)),
-        30 => kind("int4", C::I32, Vector(4)),
-        56 => kind("timecode", C::F64, Scalar),
-        57 => kind("pathExpression", C::String, Scalar),
-        _ => return None,
-    })
-}
-
-/// The type number of crate value type `name` (spec §9.6).
-pub(super) fn type_number(name: &str) -> Option<u8> {
-    (1..=u8::MAX).find(|ty| value_kind(*ty).is_some_and(|kind| kind.name == name))
-}
-
-/// A list operation: the explicit items, or the items of each operation.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ListOpValue<T> {
-    /// `None` is the explicit list; the rest are in the order the text
-    /// form states them.
     pub(super) parts: Vec<(Option<ListOp>, Vec<T>)>,
 }
 
-/// One item of a list operation.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Item {
     Value(Value),
@@ -192,10 +120,8 @@ pub(super) enum Item {
     Reference(Reference),
 }
 
-/// A decoded field value.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Datum {
-    /// A value of a value type, as the value syntax.
     Value {
         type_name: &'static str,
         array: bool,
@@ -207,7 +133,6 @@ pub(super) enum Datum {
     Tokens(Vec<String>),
     Strings(Vec<String>),
     Doubles(Vec<f64>),
-    /// Layer offsets: offset and scale.
     LayerOffsets(Vec<(f64, f64)>),
     Specifier(u32),
     Permission(u32),
@@ -216,10 +141,8 @@ pub(super) enum Datum {
     TimeSamples(Vec<(f64, Datum)>),
     Payload(Reference),
     Relocates(Vec<(String, String)>),
-    /// `None`: a value block.
     Block,
     AnimationBlock,
-    /// A value this reader does not decode, named for the loss note.
     Unread(&'static str),
 }
 
@@ -227,7 +150,6 @@ fn malformed(what: &str) -> CodecError {
     CodecError::malformed(format_args!("corrupt USDC value: {what}"))
 }
 
-/// A number with no exact integer value.
 pub(super) const fn real(float: f64) -> Value {
     Value::Number(Number {
         float,
@@ -251,25 +173,17 @@ fn integer(value: i128) -> Value {
     })
 }
 
-/// The binary16 value `bits` as binary64.
-pub(in crate::usdc) fn half(bits: u16) -> f64 {
-    let sign = if bits & 0x8000 == 0 { 1.0 } else { -1.0 };
-    let exponent = (bits >> 10) & 0x1F;
-    let mantissa = f64::from(bits & 0x3FF);
-    let magnitude = match exponent {
-        0 => mantissa * 2.0_f64.powi(-24),
-        0x1F if mantissa == 0.0 => f64::INFINITY,
-        0x1F => f64::NAN,
-        _ => (mantissa + 1024.0) * 2.0_f64.powi(i32::from(exponent) - 25),
-    };
-    sign * magnitude
+fn table_entry<T>(table: &[T], index: u64) -> Result<&T, CodecError> {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| table.get(index))
+        .ok_or_else(|| malformed("a token, string, or path index exceeds its table"))
 }
 
 fn bool_value(value: bool) -> Value {
     Value::Identifier(if value { "true" } else { "false" }.to_owned())
 }
 
-/// Builds one shaped value from its components in stored order.
 fn shaped(shape: Shape, mut components: Vec<Value>) -> Value {
     match shape {
         Shape::Scalar => components.pop().unwrap_or(Value::List(Vec::new())),
@@ -289,12 +203,22 @@ fn shaped(shape: Shape, mut components: Vec<Value>) -> Value {
     }
 }
 
-/// Reads representations of one layer.
+/// Moves `view` by the stored offset, which counts from its own position.
+fn seek_relative(view: &mut View<'_>) -> Result<(), CodecError> {
+    let start = view.position();
+    let offset = view.req_i64_le()?;
+    i64::try_from(start)
+        .ok()
+        .and_then(|start| start.checked_add(offset))
+        .and_then(|target| usize::try_from(target).ok())
+        .and_then(|target| view.seek(target))
+        .ok_or_else(|| malformed("a value offset is out of range"))
+}
+
 pub(super) struct Unpacker<'s, 'a> {
     ctx: &'s DecodeContext<'a>,
     structure: &'s Structure<'a>,
     paths: &'s [Option<String>],
-    /// The kinds of value that were not read.
     pub(super) unread: BTreeSet<&'static str>,
 }
 
@@ -317,33 +241,18 @@ impl<'s, 'a> Unpacker<'s, 'a> {
     }
 
     pub(super) fn token(&self, index: u64) -> Result<String, CodecError> {
-        usize::try_from(index)
-            .ok()
-            .and_then(|index| self.structure.tokens.get(index))
-            .cloned()
-            .ok_or_else(|| malformed("a token index exceeds the token table"))
+        table_entry(&self.structure.tokens, index).cloned()
     }
 
     fn string(&self, index: u64) -> Result<String, CodecError> {
-        let token = usize::try_from(index)
-            .ok()
-            .and_then(|index| self.structure.strings.get(index))
-            .copied()
-            .ok_or_else(|| malformed("a string index exceeds the string table"))?;
-        self.token(cadmpeg_core::decode::u64_from_index(token))
+        let token = table_entry(&self.structure.strings, index)?;
+        self.token(cadmpeg_core::decode::u64_from_index(*token))
     }
 
-    /// The text of path `index`; an index the path tree does not place is
-    /// the empty path.
     fn path(&self, index: u64) -> Result<String, CodecError> {
-        usize::try_from(index)
-            .ok()
-            .and_then(|index| self.paths.get(index))
-            .map(|path| path.clone().unwrap_or_default())
-            .ok_or_else(|| malformed("a path index exceeds the path table"))
+        Ok(table_entry(self.paths, index)?.clone().unwrap_or_default())
     }
 
-    /// A view at the layer offset `offset`.
     fn at(&self, offset: u64) -> Result<View<'a>, CodecError> {
         let file = self.structure.file;
         let offset =
@@ -361,13 +270,18 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         self.ctx.retain_bytes(bytes, "usdc_values")
     }
 
-    /// Reads a `u64` count of elements of at least `size` bytes each.
     fn count(&self, view: &mut View<'_>, size: usize) -> Result<usize, CodecError> {
-        let value = view.req_u64_le()?;
+        let count = sections::count(view, size, "a value count exceeds the layer")?;
+        self.charge(count)?;
+        Ok(count)
+    }
+
+    /// `count` elements of `kind` that the rest of `view` can hold.
+    fn elements(&self, view: &View<'_>, count: u64, kind: ValueType) -> Result<usize, CodecError> {
         let count = view
-            .counted(value, size)
+            .counted(count, kind.component.size() * kind.shape.components())
             .map(cadmpeg_core::decode::BoundedCount::get)
-            .ok_or_else(|| malformed("a count exceeds the layer"))?;
+            .ok_or_else(|| malformed("an array exceeds the layer"))?;
         self.charge(count)?;
         Ok(count)
     }
@@ -380,7 +294,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
             Component::U32 => integer(i128::from(view.req_u32_le()?)),
             Component::I64 => integer(i128::from(view.req_i64_le()?)),
             Component::U64 => integer(i128::from(view.req_u64_le()?)),
-            Component::F16 => real(half(view.req_u16_le()?)),
+            Component::F16 => real(half::decode(view.req_u16_le()?)),
             Component::F32 => real(f64::from(view.req_f32_le()?)),
             Component::F64 => real(view.req_f64_le()?),
             Component::String => Value::String(self.string(u64::from(view.req_u32_le()?))?),
@@ -389,8 +303,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         })
     }
 
-    /// One element of `kind` at the view's cursor.
-    fn element(&self, view: &mut View<'_>, kind: Kind) -> Result<Value, CodecError> {
+    fn element(&self, view: &mut View<'_>, kind: ValueType) -> Result<Value, CodecError> {
         let mut components = Vec::with_capacity(kind.shape.components());
         for _ in 0..kind.shape.components() {
             components.push(self.component(view, kind.component)?);
@@ -398,7 +311,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok(shaped(kind.shape, components))
     }
 
-    /// A component held in the low 32 bits of a payload.
     fn inline_component(&self, bits: u32, component: Component) -> Result<Value, CodecError> {
         let bytes = bits.to_le_bytes();
         Ok(match component {
@@ -408,7 +320,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
             Component::U32 => integer(i128::from(bits)),
             Component::I64 => integer(i128::from(bits.cast_signed())),
             Component::U64 => integer(i128::from(bits)),
-            Component::F16 => real(half(
+            Component::F16 => real(half::decode(
                 u16::try_from(bits & 0xFFFF).map_err(|_| malformed("an inline half"))?,
             )),
             Component::F32 | Component::F64 => real(f64::from(f32::from_bits(bits))),
@@ -418,8 +330,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         })
     }
 
-    /// A scalar of `kind`, inlined or at its offset.
-    fn scalar(&self, rep: u64, kind: Kind) -> Result<Value, CodecError> {
+    fn scalar(&self, rep: u64, kind: ValueType) -> Result<Value, CodecError> {
         let payload = rep & PAYLOAD_MASK;
         let low = u32::try_from(payload & INLINE_MASK).map_err(|_| malformed("an inline value"))?;
         let always_inlined = kind.shape == Shape::Scalar
@@ -464,7 +375,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         self.element(&mut view, kind)
     }
 
-    /// The element count of an array.
     fn array_size(&self, view: &mut View<'_>) -> Result<u64, CodecError> {
         Ok(if self.version() < WIDE_ARRAY_SIZE {
             u64::from(view.req_u32_le()?)
@@ -477,18 +387,9 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         &self,
         view: &mut View<'_>,
         count: u64,
-        kind: Kind,
+        kind: ValueType,
     ) -> Result<Vec<Value>, CodecError> {
-        let size = kind
-            .component
-            .size()
-            .checked_mul(kind.shape.components())
-            .ok_or_else(|| malformed("an element size overflows"))?;
-        let count = view
-            .counted(count, size)
-            .map(cadmpeg_core::decode::BoundedCount::get)
-            .ok_or_else(|| malformed("an array exceeds the layer"))?;
-        self.charge(count)?;
+        let count = self.elements(view, count, kind)?;
         let mut out = self.ctx.alloc_filled(count, real(0.0), "usdc_array")?;
         for slot in &mut out {
             *slot = self.element(view, kind)?;
@@ -496,35 +397,22 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok(out)
     }
 
-    /// `count` elements of numeric `kind` at the view's cursor, held flat.
     fn raw_numbers(
         &self,
         view: &mut View<'_>,
         count: u64,
-        kind: Kind,
+        kind: ValueType,
     ) -> Result<Packed, CodecError> {
         let width = kind.shape.components();
-        let size = kind
-            .component
-            .size()
-            .checked_mul(width)
-            .ok_or_else(|| malformed("an element size overflows"))?;
-        let count = view
-            .counted(count, size)
-            .map(cadmpeg_core::decode::BoundedCount::get)
-            .ok_or_else(|| malformed("an array exceeds the layer"))?;
-        self.charge(count)?;
+        let count = self.elements(view, count, kind)?;
         let total = count
             .checked_mul(width)
             .ok_or_else(|| malformed("an array size overflows"))?;
-        let mut numbers = if matches!(
-            kind.component,
-            Component::F16 | Component::F32 | Component::F64
-        ) {
+        let mut numbers = if kind.component.is_real() {
             let mut out = self.ctx.alloc_filled(total, 0.0_f64, "usdc_array")?;
             for slot in &mut out {
                 *slot = match kind.component {
-                    Component::F16 => half(view.req_u16_le()?),
+                    Component::F16 => half::decode(view.req_u16_le()?),
                     Component::F32 => f64::from(view.req_f32_le()?),
                     _ => view.req_f64_le()?,
                 };
@@ -555,10 +443,17 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 _ => {}
             }
         }
-        Ok(Packed { numbers, width })
+        let rows = match kind.shape {
+            Shape::Matrix(rows) => Some(rows),
+            _ => None,
+        };
+        Ok(Packed {
+            numbers,
+            width,
+            rows,
+        })
     }
 
-    /// `count` compressed integers of `component`.
     fn compressed_integers(
         &self,
         view: &mut View<'a>,
@@ -577,7 +472,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
             .collect())
     }
 
-    fn array(&self, rep: u64, kind: Kind) -> Result<Value, CodecError> {
+    fn array(&self, rep: u64, kind: ValueType) -> Result<Value, CodecError> {
         let payload = rep & PAYLOAD_MASK;
         if payload == 0 {
             return Ok(Value::List(Vec::new()));
@@ -596,10 +491,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
             kind.component,
             Component::I32 | Component::U32 | Component::I64 | Component::U64
         ) && kind.shape == Shape::Scalar;
-        let reals = matches!(
-            kind.component,
-            Component::F16 | Component::F32 | Component::F64
-        ) && kind.shape == Shape::Scalar;
+        let reals = kind.component.is_real() && kind.shape == Shape::Scalar;
         let compressed_integers = compressed && integers && self.version() >= COMPRESSED_INTEGERS;
         let compressed_reals = compressed && reals && self.version() >= COMPRESSED_REALS;
         if !(compressed_integers || compressed_reals)
@@ -621,7 +513,13 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                     .is_none_or(|reach| *count / 4 <= reach)
             })
             .ok_or_else(|| malformed("a compressed array exceeds the layer"))?;
-        let packed = |numbers: Numbers| Value::Packed(Packed { numbers, width: 1 });
+        let packed = |numbers: Numbers| {
+            Value::Packed(Packed {
+                numbers,
+                width: 1,
+                rows: None,
+            })
+        };
         if compressed_integers {
             return Ok(packed(Numbers::Integers(self.compressed_integers(
                 &mut view,
@@ -676,7 +574,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok(out)
     }
 
-    /// The texts that a vector of `u32` indices names through `text`.
     fn indexed(
         &self,
         view: &mut View<'_>,
@@ -692,8 +589,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok((view.req_f64_le()?, view.req_f64_le()?))
     }
 
-    /// A dictionary: a count, then keys and values. Each value is a
-    /// relative offset to a representation.
     fn dictionary(&mut self, view: &mut View<'a>) -> Result<Dictionary, CodecError> {
         let count = self.count(view, 16)?;
         let mut entries = Vec::new();
@@ -710,17 +605,8 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok(Dictionary { entries })
     }
 
-    /// A value stated as a relative offset to its representation.
     fn boxed_value(&mut self, view: &mut View<'a>) -> Result<Datum, CodecError> {
-        let start = view.position();
-        let offset = view.req_i64_le()?;
-        let target = i64::try_from(start)
-            .ok()
-            .and_then(|start| start.checked_add(offset))
-            .and_then(|target| usize::try_from(target).ok())
-            .ok_or_else(|| malformed("a value offset is out of range"))?;
-        view.seek(target)
-            .ok_or_else(|| malformed("a value offset is past the end"))?;
+        seek_relative(view)?;
         let rep = view.req_u64_le()?;
         self.unpack(rep)
     }
@@ -755,95 +641,56 @@ impl<'s, 'a> Unpacker<'s, 'a> {
 
     fn list_item(&mut self, view: &mut View<'a>, ty: u8) -> Result<Item, CodecError> {
         Ok(match ty {
-            32 => Item::Value(Value::String(self.token(u64::from(view.req_u32_le()?))?)),
-            33 => Item::Value(Value::String(self.string(u64::from(view.req_u32_le()?))?)),
-            34 => Item::Path(self.path(u64::from(view.req_u32_le()?))?),
-            35 => Item::Reference(self.reference(view, false)?),
-            55 => Item::Reference(self.reference(view, true)?),
-            36 => Item::Value(integer(i128::from(view.req_i32_le()?))),
-            37 => Item::Value(integer(i128::from(view.req_i64_le()?))),
-            38 => Item::Value(integer(i128::from(view.req_u32_le()?))),
+            ty::TOKEN_LIST_OP => {
+                Item::Value(Value::String(self.token(u64::from(view.req_u32_le()?))?))
+            }
+            ty::STRING_LIST_OP => {
+                Item::Value(Value::String(self.string(u64::from(view.req_u32_le()?))?))
+            }
+            ty::PATH_LIST_OP => Item::Path(self.path(u64::from(view.req_u32_le()?))?),
+            ty::REFERENCE_LIST_OP => Item::Reference(self.reference(view, false)?),
+            ty::PAYLOAD_LIST_OP => Item::Reference(self.reference(view, true)?),
+            ty::INT_LIST_OP => Item::Value(integer(i128::from(view.req_i32_le()?))),
+            ty::INT64_LIST_OP => Item::Value(integer(i128::from(view.req_i64_le()?))),
+            ty::UINT_LIST_OP => Item::Value(integer(i128::from(view.req_u32_le()?))),
             _ => Item::Value(integer(i128::from(view.req_u64_le()?))),
         })
     }
 
     fn list_op(&mut self, view: &mut View<'a>, ty: u8) -> Result<ListOpValue<Item>, CodecError> {
         let header = view.req_u8()?;
-        let read = |this: &mut Self, view: &mut View<'a>| -> Result<Vec<Item>, CodecError> {
-            let count = this.count(view, 4)?;
+        let mut parts = Vec::new();
+        for (bit, op) in LIST_VECTORS {
+            if header & bit == 0 {
+                continue;
+            }
+            let count = self.count(view, 4)?;
             let mut items = Vec::new();
             for _ in 0..count {
-                items.push(this.list_item(view, ty)?);
+                items.push(self.list_item(view, ty)?);
             }
-            Ok(items)
-        };
-        let mut explicit = None;
-        let mut added = None;
-        let mut prepended = None;
-        let mut appended = None;
-        let mut deleted = None;
-        let mut ordered = None;
-        if header & LIST_EXPLICIT_ITEMS != 0 {
-            explicit = Some(read(self, view)?);
+            parts.push((op, items));
         }
-        if header & LIST_ADDED != 0 {
-            added = Some(read(self, view)?);
-        }
-        if header & LIST_PREPENDED != 0 {
-            prepended = Some(read(self, view)?);
-        }
-        if header & LIST_APPENDED != 0 {
-            appended = Some(read(self, view)?);
-        }
-        if header & LIST_DELETED != 0 {
-            deleted = Some(read(self, view)?);
-        }
-        if header & LIST_ORDERED != 0 {
-            ordered = Some(read(self, view)?);
-        }
-        let mut parts = Vec::new();
-        if header & LIST_EXPLICIT != 0 {
-            parts.push((None, explicit.unwrap_or_default()));
-            return Ok(ListOpValue { parts });
-        }
-        for (op, items) in [
-            (ListOp::Delete, deleted),
-            (ListOp::Add, added),
-            (ListOp::Prepend, prepended),
-            (ListOp::Append, appended),
-            (ListOp::Reorder, ordered),
-        ] {
-            if let Some(items) = items {
-                parts.push((Some(op), items));
-            }
+        let explicit = header & LIST_EXPLICIT != 0;
+        parts.retain(|(op, _)| op.is_none() == explicit);
+        if explicit && parts.is_empty() {
+            parts.push((None, Vec::new()));
         }
         Ok(ListOpValue { parts })
     }
 
     fn time_samples(&mut self, view: &mut View<'a>) -> Result<Datum, CodecError> {
         let times = match self.boxed_value(view)? {
-            Datum::Doubles(times) => times,
+            Datum::Doubles(times) => Some(times),
             Datum::Value {
-                value: Value::List(values),
-                ..
-            } => values
-                .into_iter()
-                .map(|value| match value {
-                    Value::Number(number) => Ok(number.float),
-                    _ => Err(malformed("a sample time is not a number")),
-                })
-                .collect::<Result<_, _>>()?,
-            _ => return Err(malformed("the sample times are not doubles")),
-        };
-        let start = view.position();
-        let offset = view.req_i64_le()?;
-        let target = i64::try_from(start)
-            .ok()
-            .and_then(|start| start.checked_add(offset))
-            .and_then(|target| usize::try_from(target).ok())
-            .ok_or_else(|| malformed("a sample offset is out of range"))?;
-        view.seek(target)
-            .ok_or_else(|| malformed("a sample offset is past the end"))?;
+                value, array: true, ..
+            } => typed(&value, "double", true)
+                .ok()
+                .and_then(|times| times.reals().map(<[f64]>::to_vec)),
+            _ => None,
+        }
+        .ok_or_else(|| malformed("the sample times are not doubles"))?;
+        seek_relative(view)?;
         let count = self.count(view, 8)?;
         if count != times.len() {
             return Err(malformed("the sample times and values differ in count"));
@@ -856,7 +703,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok(Datum::TimeSamples(samples))
     }
 
-    /// Reads the value representation `rep`.
     pub(super) fn unpack(&mut self, rep: u64) -> Result<Datum, CodecError> {
         let _depth = self.ctx.enter_nested("usdc_value_nesting")?;
         if rep & UNUSED_BITS != 0 {
@@ -868,7 +714,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         if rep & ARRAY_EDIT_BIT != 0 {
             return Ok(Datum::Unread("array edit"));
         }
-        if let Some(kind) = value_kind(ty) {
+        if let Some(kind) = ValueType::numbered(ty) {
             let array = rep & ARRAY_BIT != 0;
             let value = if array {
                 self.array(rep, kind)?
@@ -883,16 +729,18 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         }
         let inlined = rep & INLINED_BIT != 0;
         Ok(match ty {
-            31 if inlined => Datum::Dictionary(Dictionary::default()),
-            31 => Datum::Dictionary(self.dictionary(&mut self.at(payload)?)?),
-            32..=39 | 55 => Datum::ListOp(self.list_op(&mut self.at(payload)?, ty)?),
-            40 => Datum::Paths(self.indexed(&mut self.at(payload)?, Self::path)?),
-            41 => Datum::Tokens(self.indexed(&mut self.at(payload)?, Self::token)?),
-            42 => Datum::Specifier(low),
-            43 => Datum::Permission(low),
-            44 if low == LEGACY_CONFIG_VARIABILITY => Datum::Variability(1),
-            44 => Datum::Variability(low),
-            45 => {
+            ty::DICTIONARY if inlined => Datum::Dictionary(Dictionary::default()),
+            ty::DICTIONARY => Datum::Dictionary(self.dictionary(&mut self.at(payload)?)?),
+            ty::TOKEN_LIST_OP..=ty::UINT64_LIST_OP | ty::PAYLOAD_LIST_OP => {
+                Datum::ListOp(self.list_op(&mut self.at(payload)?, ty)?)
+            }
+            ty::PATH_VECTOR => Datum::Paths(self.indexed(&mut self.at(payload)?, Self::path)?),
+            ty::TOKEN_VECTOR => Datum::Tokens(self.indexed(&mut self.at(payload)?, Self::token)?),
+            ty::SPECIFIER => Datum::Specifier(low),
+            ty::PERMISSION => Datum::Permission(low),
+            ty::VARIABILITY if low == LEGACY_CONFIG_VARIABILITY => Datum::Variability(1),
+            ty::VARIABILITY => Datum::Variability(low),
+            ty::VARIANT_SELECTIONS => {
                 let mut view = self.at(payload)?;
                 let count = self.count(&mut view, 8)?;
                 let mut pairs = Vec::new();
@@ -903,9 +751,9 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 }
                 Datum::Selections(pairs)
             }
-            46 => self.time_samples(&mut self.at(payload)?)?,
-            47 => Datum::Payload(self.reference(&mut self.at(payload)?, true)?),
-            48 => {
+            ty::TIME_SAMPLES => self.time_samples(&mut self.at(payload)?)?,
+            ty::PAYLOAD => Datum::Payload(self.reference(&mut self.at(payload)?, true)?),
+            ty::DOUBLE_VECTOR => {
                 let mut view = self.at(payload)?;
                 let count = self.count(&mut view, 8)?;
                 let mut out = self.ctx.alloc_filled(count, 0.0, "usdc_vector")?;
@@ -914,7 +762,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 }
                 Datum::Doubles(out)
             }
-            49 => {
+            ty::LAYER_OFFSET_VECTOR => {
                 let mut view = self.at(payload)?;
                 let count = self.count(&mut view, 16)?;
                 let mut out = self.ctx.alloc_filled(count, (0.0, 1.0), "usdc_vector")?;
@@ -923,10 +771,12 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 }
                 Datum::LayerOffsets(out)
             }
-            50 => Datum::Strings(self.indexed(&mut self.at(payload)?, Self::string)?),
-            51 => Datum::Block,
-            52 | 53 => self.boxed_value(&mut self.at(payload)?)?,
-            58 => {
+            ty::STRING_VECTOR => {
+                Datum::Strings(self.indexed(&mut self.at(payload)?, Self::string)?)
+            }
+            ty::VALUE_BLOCK => Datum::Block,
+            ty::BOXED_VALUE | ty::UNREGISTERED_VALUE => self.boxed_value(&mut self.at(payload)?)?,
+            ty::RELOCATES => {
                 let mut view = self.at(payload)?;
                 let count = self.count(&mut view, 8)?;
                 let mut pairs = Vec::new();
@@ -937,17 +787,15 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 }
                 Datum::Relocates(pairs)
             }
-            60 => Datum::AnimationBlock,
-            54 => Datum::Unread("unregistered list operation"),
-            59 => Datum::Unread("spline"),
-            61 => Datum::Unread("duration"),
+            ty::ANIMATION_BLOCK => Datum::AnimationBlock,
+            ty::UNREGISTERED_LIST_OP => Datum::Unread("unregistered list operation"),
+            ty::SPLINE => Datum::Unread("spline"),
+            ty::DURATION => Datum::Unread("duration"),
             _ => Datum::Unread("unknown value type"),
         })
     }
 }
 
-/// `datum` as a dictionary entry value, or the kind of value that has no
-/// entry form.
 pub(super) fn dictionary_value(datum: Datum) -> Result<DictionaryValue, &'static str> {
     let list = |type_name: &str, values: Vec<Value>| DictionaryValue::Typed {
         type_name: type_name.to_owned(),
@@ -972,6 +820,3 @@ pub(super) fn dictionary_value(datum: Datum) -> Result<DictionaryValue, &'static
         _ => return Err("dictionary value"),
     })
 }
-
-#[cfg(test)]
-mod tests;

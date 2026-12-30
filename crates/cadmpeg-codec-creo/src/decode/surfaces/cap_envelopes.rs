@@ -15,7 +15,7 @@ use crate::surface::{
 };
 
 use super::super::sketch_transfer::recipe::FeatureSchemaClasses;
-use super::super::uniqueness::UniqueById;
+use crate::uniqueness::UniqueById;
 
 const CAP_ENVELOPE_SCHEMA_CLASS: u32 = 932;
 const CAP_SUPPORT_IMAGES: [[u8; 7]; 4] = [

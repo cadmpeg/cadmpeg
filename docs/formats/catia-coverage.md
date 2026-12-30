@@ -40,6 +40,17 @@ current levels require those matrices and representative fixtures.
 
 ## Implemented slices above the score
 
+- A compact `7C06` definition prefix with update-pending flag bit `04` on a
+  `PRTSketch` or `Sketch` record sets `Sketch.solve.status` to `Stale`; on a
+  body or set (`MechanicalTool`, `HybridBody`, `GSMTool`, or `Open_body`) or a
+  non-suppressed body-producing feature other than `Solid`, it sets the
+  affected `CurrentState.status` to `Stale` while keeping the transferred
+  geometry unchanged. One `design.state-stale` warning lists those items.
+  Bookkeeping, property, `MechanicalPart`, `Solid`, and sketch primitive
+  records do not trigger staleness. A solid feature whose `Activity` `Boolean`
+  record is false and whose `ResultOUT` is `FD <self> ResultIN` sets
+  `Feature.suppressed` to true, charges `design.suppression-assumed` (DI-23),
+  and is excluded from staleness.
 - A standard face-local roster admits a 47-byte freeform core whose mid-bytes
   are `00 00` or `ff ff`, and a `0x60` spline row whose discriminator is
   `00 00` or `ff ff`. The decoder charges
@@ -67,7 +78,8 @@ current levels require those matrices and representative fixtures.
   `h`. Triangle groups keep trim-record order.
   Edge-table handle sequences are feature edges. The run keys its faces to one
   transferred body when exactly one standard face-ordinal group has the run's
-  face count. A point-run solid emits the same tessellation from its
+  face count. A point-run spine whose solid did not transfer stays unbound.
+  A point-run solid emits the same tessellation from its
   width-1 trim chain. That run keys trim record `i` to face `i` when every
   nonempty record lies on the carrier of its face. Otherwise it keys a trim
   face to the unique transferred plane that holds every triangle vertex
@@ -79,6 +91,10 @@ current levels require those matrices and representative fixtures.
   attribute prefix with either coordinate mode is the same header. A face
   with a handle outside the
   admitted rows is omitted and reported as `geometry.display-mesh-face-unmapped`.
+  A face run whose edge walk closes, but whose trim chain or vertex table
+  does not, is omitted the same way and the count is the run's face count.
+  Edge rows whose width is not the width of a trim chain that does close are
+  not that loss.
   Several complete tables that store different points pair to a face run
   by vertex-table containment, then by the nearest preceding table.
   Table starts and the vertex-table position are offsets in the
@@ -169,8 +185,19 @@ current levels require those matrices and representative fixtures.
 
 - Outer-body FINJPL inventory and E5 candidate selection use the header-defined
   `[directory_length,directory_offset)` range. The trailing stream directory
-  cannot contribute FINJPL segments, E5 census markers, E5 candidates,
-  previews, version metadata, or external references.
+  cannot contribute FINJPL segments, E5 census markers, E5 candidates, or
+  external references. Preview images (`CATPreview`) and summary metadata
+  (`CATPropertySets` with `CATSummaryInformation`) are read by name from the
+  outer stream directory in both part and product documents, including
+  multi-extent previews and little-endian or big-endian property sets. Valid
+  JPEG previews transfer as embedded `image/jpeg` assets in `model.assets`,
+  while native preview entries retain metadata without duplicating the image
+  bytes. Summary metadata exposes `LastSaveVersion` (with optional `<HotFix>`
+  or untagged text), `FirstStreamed`, `MinimalVersionToRead`, `CATBuildLevel`,
+  `OMBDocument_0001` (save time in Unix seconds), and `Author` when present.
+  `CATUserProperties` text entries also transfer as source attributes. Text
+  source attributes omit control characters and charge
+  `metadata.header-controls-omitted`.
 - A `CATStorageProperty` block whose tail is `3b 10` and sixteen zero bytes is the
   document's own save-time name. Exactly one nonempty name becomes the root definition's
   `source_name` and the source attribute `document_name`. An external-document
@@ -382,32 +409,51 @@ current levels require those matrices and representative fixtures.
   of `catia.md` §7.3. An expression with `round`, a measure of geometry, a text
   function, or a method transfers as its source text with its resolved inputs.
 - A compact entity definition that selects `PRTSketch` and then `Sketch`
-  transfers one sketch. The sketch's native record is the entity's design
+  transfers one sketch, taking its name from a nonblank `MMAlias` text
+  property. The sketch's native record is the entity's design
   object, or the paired object record when the graph holds none. The
   `_FtrList` list of the paired object record is the roster. The `DataBloc`
   property of the record that `AbsoluteAxis` selects places the sketch. A
   roster `2DPoint`, `2DCstPoint`, `2DLine`, `2DCircle`, `2DEllipse`, or
   `2DPolyline` whose `DataBloc` holds the scalars of its class transfers one
-  sketch entity in sketch coordinates. A `2DSplineCurve` whose bounds span its
-  control points transfers one native form with those points as its ordered
-  fit points and no curve, and reports
-  `design.sketch-spline-conditions-unread`. Any other `2D` class except an
-  axis, or a member without these scalars, stays native, and the sketch
-  reports `design.sketch-entities-unread`. An early `Sketch` record that
-  selects its support transfers in the same way. An element of a set of
-  projected elements transfers as a derived entity with its operation, its
-  source, and its stored curve; the operation of an offset stays native. A
-  compact `ConstraintDYS` record
-  of the roster transfers one coincident, collinear, concentric, tangent,
-  parallel, perpendicular, symmetric, equal-distance, horizontal, vertical,
-  or midpoint constraint, or one distance, length, angle, or radius with its
-  stored value. `catia.md` §7.3 states the types and their operands. The
-  operands are transferred points, lines, circles, and arcs of the roster and
-  of its projected elements,
+  sketch entity in sketch coordinates. Curve `StartPoint` and `EndPoint` fields
+  (exchanging arc ends when sense is negative one) and circle, arc, and ellipse
+  `Center` fields assign start, end, and center defining roles to transferred
+  sketch points whose positions agree within the document linear tolerance. A
+  `2DSplineCurve` whose bounds span its control points transfers one native form
+  with those points as its ordered fit points and no curve, and reports
+  `design.sketch-spline-conditions-unread`. Any other `2D` class except an axis,
+  or a member without these scalars, stays native, and the sketch reports
+  `design.sketch-entities-unread`. An early `Sketch` record that selects its
+  support transfers in the same way. An element of a set of projected elements
+  transfers as a derived entity with its operation, its source, and its stored
+  curve; the operation of an offset stays native. A compact `ConstraintDYS`
+  record of the roster transfers one fixed without a value (reporting
+  `design.sketch-fixed-assumed`), coincident, collinear, concentric (with equal
+  keyed with `/equal` for two circles, and point-at-center giving the center
+  role to a point lying there when `Center` gives no other point, or using the
+  standing `Center` point, the sketch origin, or a minted `:center` point),
+  tangent (including ellipse and line), parallel, perpendicular, symmetric,
+  equal-distance, horizontal, vertical, or midpoint constraint, or one aligned
+  or directed distance (including line length as the distance between its
+  standing or minted end points, aligned or along a sketch axis, and the
+  shortest distance of a circle and another operand), angle (with
+  its directed sector from `CstAttr_Orientation` and `CstAttr_Side`), circle
+  radius, or ellipse major or minor radius, whether `ftype` uses an entity name
+  or the stated prefixed name. Each transferred dimensional constraint binds its
+  `values` parameter when present in the same scope with the matching quantity
+  kind and value, and marks a bound literal parameter driven when `mode_integer`
+  is `2`. `catia.md` §7.3 states the types and their operands. The
+  operands are transferred points, lines, circles, arcs, and ellipses of the roster and
+  of its projected elements, for a fixed or a coincident constraint also a
+  projected element without a curve,
   and the axes that the `SketchSupport` lists. Any other compact constraint
   stays native, and the sketch reports `design.sketch-constraints-unstated`.
   The first octet of the `MngFlgs` property states the construction and axis
-  marks of a curve.
+  marks of a curve, and `CurrentCenterLine` also marks its line as a
+  centerline and as construction. A feature that selects a whole profile sketch
+  holding a curve with an unsettled `MngFlgs` mark (DI-20) reports
+  `design.profile-marks-unread`.
 - A body, a set, and a feature transfer with the display name of their record
   (`catia.md` §7.3.2). A body transfers with the visibility that the scene tree
   or its `VPGlobal` value states (`catia.md` §3.6 and §7.4).
@@ -424,7 +470,8 @@ current levels require those matrices and representative fixtures.
 - The operands of compact features transfer from their named fields (`catia.md`
   §7.3.3): the profile, limits, direction, and thin wall of a pad or a pocket;
   the profile, turn, axis, and thin wall of a revolve; the profile and path of a sweep; the profile and
-  thickness of a stiffener; the position, diameter, depth, bottom, recess, and taper of
+  thickness of a stiffener; the position, direction, diameter, depth, bottom
+  (flat, drill point, or trimmed), recess, taper, and internal section sketch of
   a hole; the edge sets and sizes of fillets and chamfers; the faces and values
   of shells, drafts, and offsets; the tool and the kept side of a split; the tool of a closed surface, a sewn
   surface, and a thickened surface; and the seeds and layout of rectangular,
@@ -467,6 +514,12 @@ current levels require those matrices and representative fixtures.
 - A `Solid`, `GSMBiDim`, `GSMMonoDim`, or `GSMZeroDim` record transfers as stored
   geometry. It names the transferred body that the naming report gives as its
   result (`catia.md` §7.7). A stored curve or point names no body.
+- A geometric tolerance and a datum target the current faces, edges, or plane
+  that the components of their shape aspects select. The linked feature control
+  frame gives the zone, the modifiers, the unit basis, and the texts beside the
+  frame, and the typed parameters give the lengths (`catia.md` §7.3.1). A
+  constructed component and a tolerance without a readable frame keep their
+  losses.
 - Native camera programs and their associated catalogs remain retained native
   records. Camera names and view/capture field-class labels do not create design
   configurations, annotation ownership, capture membership, active TPS-view
@@ -638,7 +691,9 @@ current levels require those matrices and representative fixtures.
   boundary, or with a shared edge in the sense of its neighbour, leaves the
   result and reports `topology.e5-face-unread`. A face
   without a readable surface keeps its boundary and reports
-  `geometry.e5-face-carrier-unread`. A result without a readable surface is
+  `geometry.e5-face-carrier-unread`. A decoded surface that no face and no
+  curve of the result uses is not in it and reports
+  `geometry.e5-surface-unused`. A result without a readable surface is
   withheld.
 - A result root that no body names is a sheet body, also when its faces close.
   The faces of datum planes and axis systems are not result faces.
@@ -769,9 +824,18 @@ current levels require those matrices and representative fixtures.
   to its complete consolidated binary64 frame when quantization selects exactly
   one same-family record. One exact carrier may refine repeated face carriers;
   missing and multiply matching records leave the standard carrier unchanged.
-  A layout-`0x62` cylinder retains the exact redundant origin of its partial
-  circumferential interval and rejects a tail that disagrees with the interval
-  midpoint and radius.
+  The comparison takes both signs of zero as one value and rebuilds the third
+  axis component as the standard record does.
+- An edge whose edge block resolves on one carrier only, and whose faces take no
+  pcurve from the block, still takes its curve from its consolidated pcurves.
+- An edge that takes its curve from a consolidated pcurve on a plane, cylinder,
+  cone, sphere, or torus record keeps that pcurve on each face that has the frame of
+  the record. A face with another frame gets no pcurve from the record.
+  When the edge names no face for its pcurves, the one face with that frame
+  takes the pcurve.
+- A cylinder takes its frame from the zero mask of its two radial directions.
+  A cylinder whose range origin disagrees with the midpoint of its
+  circumferential interval and its radius is rejected.
   Object-stream planes retain both active chart intervals and require their
   complete unit frame and fixed chart scalars. Object-stream cylinders retain
   independent geometric radius and angular gauge, active circumferential and
@@ -813,8 +877,8 @@ current levels require those matrices and representative fixtures.
 - Zero-entity surface carriers retain their complete face-local `21xx` support
   tapes. Every occurrence keeps its framed local slot, record family, and
   complete clamped `2118`, `2145`, `2171`, `2172`, `2191`, `2199`, `219f`,
-  `21d6`, or `21e8` parameter-space NURBS curve, including rational `2199`
-  weights, together with its inline UV endpoint pair. Plane pcurves lift
+  `21d6`, or `21e8` parameter-space NURBS curve, including the weights of
+  `2199` and `21d6`, together with its inline UV endpoint pair. Plane pcurves lift
   affinely to exact model-space NURBS carriers. Constant-coordinate pcurves on
   cylinder, cone, torus, and NURBS surfaces retain their exact analytic or
   contracted NURBS carriers.
@@ -979,9 +1043,9 @@ current levels require those matrices and representative fixtures.
   the generator translation matching the source/result V-shift difference.
   Its explicit result cone supplies the neutral geometry and translated chart;
   the complete native offset construction remains retained.
-  Exact circular-helix constructions retain degree-1 sampled caches whose first
-  and last knots are bit-identical to the analytic angular interval, so their
-  edge ranges remain inside the canonical cache domain.
+  Exact circular-helix constructions retain cubic caches whose first and last
+  knots are bit-identical to the analytic angular interval, so their edge
+  ranges remain inside the canonical cache domain.
   A transferred standard-nested, E5, object-stream, or zero-entity loop is a
   ring of oriented edge uses. The edges of the ring give the vertices of its
   corners. A vertex use marks a pole on a loop, and these loops state none.

@@ -20,38 +20,32 @@ use crate::CadIr;
 
 #[test]
 fn procedural_surface_points_read_the_callers_index() {
-    // Indexing every entity again per point would be 2^29 insertions.
     const POINTS: usize = 1 << 17;
     const EVALUATIONS: usize = 1 << 12;
     let directrix_id = CurveId::mint("test:model:entity#indexed-profile").unwrap();
     let surface_id = SurfaceId::mint("test:model:entity#indexed-revolution").unwrap();
-    // A construction that the by-id evaluator hands to the model surface
-    // point, which has no value for it.
     let unknown_id = SurfaceId::mint("test:model:entity#indexed-unknown").unwrap();
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: directrix_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        directrix_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             crate::geometry::analytic::LineCurve::try_new(
                 Point3::new(2.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let mut cacheless =
         |surface: &SurfaceId, construction: &str, definition: ProceduralSurfaceDefinition| {
             let construction = ProceduralSurfaceId::mint(construction).unwrap();
-            ir.geometry.surfaces.push(Surface {
-                id: surface.clone(),
-                geometry: SurfaceGeometry::Procedural {
+            ir.geometry.surfaces.push(Surface::new(
+                surface.clone(),
+                SurfaceGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-                source_object: None,
-            });
+            ));
             ir.geometry
                 .add_procedural_surface(
                     surface,
@@ -87,7 +81,7 @@ fn procedural_surface_points_read_the_callers_index() {
     for index in 0..POINTS {
         ir.geometry.points.push(crate::topology::Point::new(
             crate::ids::PointId::mint(format!("test:model:point#{index}")).unwrap(),
-            crate::units::FinitePoint3::ZERO,
+            crate::scalar::FinitePoint3::ZERO,
             None,
         ));
     }

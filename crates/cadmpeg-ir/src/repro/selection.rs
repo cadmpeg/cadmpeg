@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded projections of body-local reference closures.
 use super::{CutOptions, Document};
+use crate::document::Arenas;
 use crate::report::check::Finding;
 use cadmpeg_core::CodecError;
 use serde_json::Value;
@@ -13,13 +14,18 @@ pub(crate) struct Graph<'a> {
     edges: Vec<Vec<usize>>,
 }
 
+#[derive(Clone, Copy)]
+enum OwnerState {
+    Unknown,
+    None,
+    Body(usize),
+}
+
 impl<'a> Graph<'a> {
     pub(crate) fn add(&mut self, arena: &'static str, id: &'a str) {
         self.nodes.push((arena, id));
     }
 
-    /// Indexes each node by its id. A design record keeps the id of the
-    /// model record it restates; the first node of an id keeps the index.
     pub(crate) fn index(&mut self) {
         for (index, (_, id)) in self.nodes.iter().enumerate() {
             self.ids.entry(id).or_insert(index);
@@ -29,6 +35,8 @@ impl<'a> Graph<'a> {
 
     pub(crate) fn references<T: crate::schema::ArenaRecord + serde::Serialize>(
         &mut self,
+        home: &str,
+        field: &str,
         entity: &T,
     ) -> Result<(), CodecError> {
         let value =
@@ -36,50 +44,74 @@ impl<'a> Graph<'a> {
         let Some(&index) = self.ids.get(entity.record_identity()) else {
             return Ok(());
         };
-        crate::reference_walk::visit_edges(
-            &value,
-            "",
-            true,
-            &|id| self.ids.get(id).copied().into_iter().collect(),
-            &mut |path, target| {
-                let field = path.split('.').next().unwrap_or_default();
-                if !matches!(
-                    field,
-                    "source_object" | "product_definition" | "source_properties" | "source_content"
-                ) && !matches!(self.nodes[target].0, "occurrences" | "product_definitions")
-                {
-                    self.edges[index].push(target);
+        let mut record_edge = |path: &str, target: usize| {
+            let root = path.split('.').next().unwrap_or_default();
+            if !matches!(
+                root,
+                "source_object" | "product_definition" | "source_properties" | "source_content"
+            ) && !matches!(self.nodes[target].0, "occurrences" | "product_definitions")
+            {
+                self.edges[index].push(target);
+            }
+        };
+        if let Some(schema) = crate::give_up::restate::Schema::cadir() {
+            for (path, target) in schema.references(home, field, &value, &|id| {
+                self.ids.get_key_value(id).map(|(&key, _)| key)
+            }) {
+                if let Some(&target) = self.ids.get(target.as_str()) {
+                    record_edge(&path, target);
                 }
-                true
-            },
-        );
+            }
+        } else {
+            crate::reference_walk::visit_edges(
+                &value,
+                "",
+                true,
+                &|id| self.ids.get(id).copied().into_iter().collect(),
+                &mut |path, target| {
+                    record_edge(path, target);
+                    true
+                },
+            );
+        }
         Ok(())
     }
 
-    /// Add the edge from a parent to a child that names it.
     pub(crate) fn child(&mut self, parent: &str, child: &str) {
         if let (Some(&parent), Some(&child)) = (self.ids.get(parent), self.ids.get(child)) {
             self.edges[parent].push(child);
         }
     }
 
-    fn owner(&self, index: usize) -> Option<usize> {
-        let parent = match self.nodes[index].0 {
-            "bodies" => return Some(index),
-            "regions" => "bodies",
-            "shells" => "regions",
-            "faces" => "shells",
-            "loops" => "faces",
-            "coedges" => "loops",
-            _ => return None,
+    fn owner(&self, index: usize, cache: &mut [OwnerState]) -> Option<usize> {
+        match cache[index] {
+            OwnerState::Body(owner) => return Some(owner),
+            OwnerState::None => return None,
+            OwnerState::Unknown => {}
+        }
+        let result = match self.nodes[index].0 {
+            "bodies" => Some(index),
+            "regions" | "shells" | "faces" | "loops" | "coedges" => {
+                let parent = match self.nodes[index].0 {
+                    "regions" => "bodies",
+                    "shells" => "regions",
+                    "faces" => "shells",
+                    "loops" => "faces",
+                    _ => "loops",
+                };
+                self.edges[index]
+                    .iter()
+                    .find(|target| self.nodes[**target].0 == parent)
+                    .and_then(|target| self.owner(*target, cache))
+            }
+            _ => None,
         };
-        self.edges[index]
-            .iter()
-            .find(|target| self.nodes[**target].0 == parent)
-            .and_then(|target| self.owner(*target))
+        cache[index] = result.map_or(OwnerState::None, OwnerState::Body);
+        result
     }
 
     fn closure(&self, finding: &Finding) -> BTreeSet<String> {
+        let mut owners = vec![OwnerState::Unknown; self.nodes.len()];
         let roots: BTreeSet<usize> = finding
             .entity
             .iter()
@@ -88,14 +120,14 @@ impl<'a> Graph<'a> {
             .collect();
         let bodies: BTreeSet<usize> = roots
             .iter()
-            .filter_map(|index| self.owner(*index))
+            .filter_map(|index| self.owner(*index, &mut owners))
             .collect();
         let whole_body = roots.iter().any(|index| self.nodes[*index].0 == "bodies");
         let mut incoming = vec![Vec::new(); self.nodes.len()];
         for (index, targets) in self.edges.iter().enumerate() {
             if !bodies.is_empty()
                 && self
-                    .owner(index)
+                    .owner(index, &mut owners)
                     .is_some_and(|owner| !bodies.contains(&owner))
             {
                 continue;
@@ -136,6 +168,37 @@ impl<'a> Graph<'a> {
     }
 }
 
+macro_rules! declare_graph {
+    ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+        impl<'a> Arenas<'a> {
+            fn repro_graph(self) -> Graph<'a> {
+                use crate::schema::ArenaRecord;
+                let mut graph = Graph::default();
+                $(for entity in self.$home.$field.iter() {
+                    graph.add(crate::document::arena_label!($field, $home), entity.record_identity());
+                })*
+                graph.index();
+                graph
+            }
+
+            fn repro_edges(self, graph: &mut Graph<'a>) -> Result<(), CodecError> {
+                $(for entity in self.$home.$field.iter() {
+                    graph.references(stringify!($home), stringify!($field), entity)?;
+                })*
+                for region in &self.geometry.regions {
+                    graph.child(region.body.as_str(), region.id.as_str());
+                }
+                for face in &self.geometry.faces {
+                    graph.child(face.shell.as_str(), face.id.as_str());
+                }
+                Ok(())
+            }
+        }
+    };
+}
+
+crate::document::every_arena_registry!(declare_graph);
+
 /// Select body-local rows before applying serialization limits.
 pub fn select(
     document: &Document,
@@ -160,7 +223,7 @@ pub fn select(
     selected.source = document
         .source
         .as_ref()
-        .map(crate::document::SourceMeta::repro_header);
+        .map(crate::provenance::SourceMeta::repro_header);
     selected.tolerances = document.tolerances;
     selected.up_axis = document.up_axis;
     selected.geometry = document.geometry.repro_select(&ids);
@@ -264,7 +327,7 @@ pub fn select(
         }
         Err(error) => return Err(error),
     };
-    let mut value = crate::native::replay::value(&projection).map_err(CodecError::malformed)?;
+    let mut value = crate::json_text::replay::value(&projection).map_err(CodecError::malformed)?;
     for home in crate::document::ArenaHome::ALL {
         let Some(arenas) = value[home.as_str()].as_object_mut() else {
             continue;

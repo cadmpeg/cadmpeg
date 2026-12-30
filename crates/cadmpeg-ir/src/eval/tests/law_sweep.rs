@@ -28,8 +28,8 @@ use crate::ids::ProceduralSurfaceId;
 use crate::ids::SurfaceId;
 use crate::math::Point3;
 use crate::math::Vector3;
-use crate::units::FinitePoint3;
-use crate::units::FiniteVector3;
+use crate::scalar::FinitePoint3;
+use crate::scalar::FiniteVector3;
 use crate::CadIr;
 
 #[test]
@@ -76,10 +76,9 @@ fn sweep_spine_tangent_with_overflowing_norm_keeps_its_direction() {
 fn law_sweep_maps_wide_profile_interval_into_finite_nurbs_domain() {
     let profile = CurveId::mint("test:model:curve#wide-sweep-profile").unwrap();
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: profile.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        profile.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
@@ -89,8 +88,7 @@ fn law_sweep_maps_wide_profile_interval_into_finite_nurbs_domain() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let index = crate::index::ModelIndex::build(&ir);
     let range = [finite(-f64::MAX), finite(f64::MAX)];
     let parameter = finite(-f64::MAX * 0.5);
@@ -189,7 +187,6 @@ fn cacheless_law_differential_applies_elementary_functions_and_composition() {
 
 #[test]
 fn a_law_whose_derivative_has_no_value_keeps_its_value() {
-    // |x| at 0 is 0 and asin(x) at 1 is pi/2; neither has a derivative there.
     let absolute = LawExpression::Algebraic {
         operator: "ABS".into(),
         operands: vec![LawExpression::Text {
@@ -221,7 +218,6 @@ fn a_law_whose_derivative_has_no_value_keeps_its_value() {
     assert_eq!(law.derivative, Err(crate::eval::EvaluationFailure::NoValue));
 }
 
-/// A finite test parameter.
 fn finite(value: f64) -> crate::scalar::FiniteReal {
     crate::scalar::FiniteReal::new(value).unwrap()
 }
@@ -237,10 +233,9 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
         .expect("valid identity");
     let mut ir = CadIr::empty();
     ir.geometry.curves = vec![
-        Curve {
-            parameter_range: None,
-            id: profile_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        Curve::new(
+            profile_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -250,12 +245,10 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Curve {
-            parameter_range: None,
-            id: spine_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ),
+        Curve::new(
+            spine_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -265,22 +258,18 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
+        ),
     ];
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction_id.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction_id,
-        definition: ProceduralSurfaceDefinition::Sweep(crate::geometry::surface_payloads::SweepSurfacePayload::try_new(profile_id, spine_id, Some(Box::new(SweepSurfaceConstruction {
-                primary_kind: 0,
-                cache: Some(crate::geometry::legacy_cache::CacheContract::Revision { form: SweepRevisionForm {
+        definition: ProceduralSurfaceDefinition::Sweep(crate::geometry::surface_payloads::SweepSurfacePayload::try_new(profile_id, spine_id, Some(Box::new(SweepSurfaceConstruction { cache: Some(crate::geometry::legacy_cache::CacheContract::Revision { form: SweepRevisionForm {
                     revision: crate::scalar::PositiveI64::new(22601).expect("positive revision"),
                     primary_flag: true,
                     profile_endpoints: [None, None],
@@ -288,8 +277,7 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
                     cache: crate::geometry::revision_forms::RevisionCacheForm::Parameterization(
                         RevisionSurfaceParameterization::default(),
                     ),
-                } }),
-                layout: SweepSurfaceLayout::LawDriven {
+                } }), ..SweepSurfaceConstruction::new(0, SweepSurfaceLayout::LawDriven {
                     mode: -2,
                     profile_range: [-1.0, 0.0],
                     profile_frame: Some((Point3::new(2.0, 0.0, 0.0), Vector3::new(0.0, 0.0, -1.0))),
@@ -330,10 +318,7 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
                         }],
                     },
                     trailing_flag: false,
-                },
-                discontinuities: std::array::from_fn(|_| Vec::new()),
-                discontinuity_flag: false,
-            }))).unwrap()),
+                }, std::array::from_fn(|_| Vec::new()), false) }))).unwrap()),
         cache_fit_tolerance: None,
         record_bounds: None,
     });
@@ -406,7 +391,7 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
             0.25,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.25, 0.5, 0.0))
     );
     let cached_partials = model_surface_partials_by_id(
@@ -513,7 +498,7 @@ fn numerical_seventh_sweep_rail_keeps_finite_rotated_coordinates() {
 #[test]
 fn numerical_seventh_normalized_derivative_keeps_finite_results() {
     use crate::eval::unit_vector_with_derivative;
-    let vector = |x, y, z| crate::units::FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
+    let vector = |x, y, z| crate::scalar::FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
     for magnitude in [1.0, 1.0e200, f64::MAX] {
         let (_, derivative) = unit_vector_with_derivative(
             vector(1.0, 1.0, 1.0),
@@ -534,56 +519,46 @@ fn numerical_seventh_normalized_derivative_keeps_finite_results() {
     assert_eq!(derivative.unwrap(), Vector3::new(0.0, 2.0, 0.0));
 }
 
-/// A cacheless law-driven sweep of the x-axis profile along the vertical
-/// spine through (7, 11, 13), displaced by `first_law` along the section
-/// normal.
 pub(super) fn law_sweep_model(first_law: LawExpression) -> (CadIr, SurfaceId) {
     let profile_id = CurveId::mint("test:model:entity#profile").expect("valid identity");
     let spine_id = CurveId::mint("test:model:entity#spine").expect("valid identity");
     let surface_id = SurfaceId::mint("test:model:entity#cacheless-sweep").expect("valid identity");
     let mut ir = CadIr::empty();
     ir.geometry.curves = vec![
-        Curve {
-            parameter_range: None,
-            id: profile_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        Curve::new(
+            profile_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 crate::geometry::analytic::LineCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(1.0, 0.0, 0.0),
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Curve {
-            parameter_range: None,
-            id: spine_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ),
+        Curve::new(
+            spine_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 crate::geometry::analytic::LineCurve::try_new(
                     Point3::new(7.0, 11.0, 13.0),
                     Vector3::new(0.0, 0.0, 1.0),
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
+        ),
     ];
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Procedural {
             construction: ProceduralSurfaceId::mint(
                 "test:model:entity#cacheless-sweep-construction",
             )
             .expect("valid identity"),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: ProceduralSurfaceId::mint("test:model:entity#cacheless-sweep-construction").expect("valid identity"),
-        definition: ProceduralSurfaceDefinition::Sweep(crate::geometry::surface_payloads::SweepSurfacePayload::try_new(profile_id, spine_id, Some(Box::new(SweepSurfaceConstruction {
-                primary_kind: 0,
-                cache: Some(crate::geometry::legacy_cache::CacheContract::Revision { form: SweepRevisionForm {
+        definition: ProceduralSurfaceDefinition::Sweep(crate::geometry::surface_payloads::SweepSurfacePayload::try_new(profile_id, spine_id, Some(Box::new(SweepSurfaceConstruction { cache: Some(crate::geometry::legacy_cache::CacheContract::Revision { form: SweepRevisionForm {
                     revision: crate::scalar::PositiveI64::new(23100).expect("positive revision"),
                     primary_flag: false,
                     profile_endpoints: [Some(0.0), Some(1.0)],
@@ -591,8 +566,7 @@ pub(super) fn law_sweep_model(first_law: LawExpression) -> (CadIr, SurfaceId) {
                     cache: RevisionCacheForm::Parameterization(
                         RevisionSurfaceParameterization::default(),
                     ),
-                } }),
-                layout: SweepSurfaceLayout::LawDriven {
+                } }), ..SweepSurfaceConstruction::new(0, SweepSurfaceLayout::LawDriven {
                     mode: 10,
                     profile_range: [0.0, 1.0],
                     profile_frame: None,
@@ -617,10 +591,7 @@ pub(super) fn law_sweep_model(first_law: LawExpression) -> (CadIr, SurfaceId) {
                     formula_mode: 0,
                     formula: LawFormula::Null {},
                     trailing_flag: false,
-                },
-                discontinuities: std::array::from_fn(|_| Vec::new()),
-                discontinuity_flag: false,
-            }))).unwrap()),
+                }, std::array::from_fn(|_| Vec::new()), false) }))).unwrap()),
         cache_fit_tolerance: None,
         record_bounds: None,
     });
@@ -629,8 +600,6 @@ pub(super) fn law_sweep_model(first_law: LawExpression) -> (CadIr, SurfaceId) {
 
 #[test]
 fn a_law_sweep_whose_law_overflows_reaches_no_coordinate() {
-    // exp(1000 v) at v = 1 leaves the finite range, so the section offset
-    // reaches no coordinate.
     let (ir, surface_id) = law_sweep_model(LawExpression::Algebraic {
         operator: "EXP".into(),
         operands: vec![LawExpression::Text {
@@ -667,8 +636,6 @@ fn a_law_sweep_whose_law_overflows_reaches_no_coordinate() {
 
 #[test]
 fn a_law_sweep_whose_law_derivative_has_no_value_keeps_its_point() {
-    // ABS(X) at X = 0 has the value 0 and no derivative; the section point
-    // reads the value alone and matches the sweep of the law X there.
     let (ir, surface_id) = law_sweep_model(LawExpression::Algebraic {
         operator: "ABS".into(),
         operands: vec![LawExpression::Text {

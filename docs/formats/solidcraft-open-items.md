@@ -46,7 +46,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What neutral form do these have: a mirror that joins its copies, a path pattern whose copies turn with the path, a sweep held by a direction or by rails, a loft whose rails stretch it, and a coil on a sketch profile?
 
-**Known.** Each is a native operation. A pattern about a model face, edge, or construction axis uses the axis stored with it; a path pattern with `flip` or `orient` true stays native. A sweep carries its orientation (perpendicular or parallel), twist, and end scale; a sweep with `guide`, `taper`, `thin`, or non-empty `rails` stays native. A loft carries its rails with the default fit; a loft with `guides`, `centerline`, `start`, `end`, or `rail_fit` other than `scale` stays native.
+**Known.** Each is a native operation. A pattern about a model face, edge, or construction axis uses the axis stored with it; a path pattern with `flip` or `orient` true stays native. A sweep carries its orientation (perpendicular or parallel), twist, and end scale; a sweep with `guide`, `taper`, `thin`, or non-empty `rails` stays native and reports `solidcraft/history.undecoded` until real files settle the JSON schema and direction conventions for those fields. A loft carries its rails with the default fit; a loft with `guides`, `centerline`, `start`, `end`, or `rail_fit` other than `scale` stays native.
 
 **Need.** A design for each form, read against the neutral operation, to fix the operand and direction conventions.
 
@@ -58,23 +58,39 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** A design with a periodic spline, a design with tangent handles, and the operand order of each constraint family.
 
+### SC-09. Sign of an axis distance
+
+**Question.** Is the `value` of a `distance_x` or `distance_y` constraint a magnitude or the signed difference from `p` to `q`?
+
+**Known.** Both readings agree where `q` lies on the side that the value names. The decoder takes a positive value as a magnitude and a negative value as a difference. The writer orders `p` and `q` so that a literal value is positive.
+
+**Need.** A design whose `q` lies on the negative side of `p`.
+
+### SC-10. Count of a centred rectangular run
+
+**Question.** Does the count of a rectangular pattern run with the alignment `center` count the copies on each side or all copies?
+
+**Known.** The decoder takes it as the copies on each side, and the count of a circular pattern as all copies.
+
+**Need.** A design with a centred rectangular pattern and its evaluated bodies.
+
 ## 3. Presentation and application data
 
 ### SC-06. Application data without a neutral record
 
-**Question.** Which neutral records hold the look of a whole component, the named views, the render setups, the metadata, the plugin data, the browser groups, and the placement of a canvas?
+**Question.** Which neutral records hold the look of a whole component, the render setups, the metadata, the plugin data, the browser groups, and the placement of a canvas?
 
-**Known.** A note is a PMI note, a canvas image is an embedded asset, and a point cloud is a neutral cloud placed in the design. Each other section is a retained record with identity and digest, and a rewrite keeps it.
+**Known.** A note is a PMI note, a canvas image is an embedded asset, and a point cloud is a neutral cloud placed in the design. A named view or a saved section is a saved view. Each other section is a retained record with identity and digest, and a rewrite keeps it.
 
-**Need.** Neutral records for a placed image, a camera view, and the application settings.
+**Need.** Neutral records for a placed image and the application settings.
 
 ## 4. Assembly
 
-### SC-07. Joints and motion without a neutral form
+### SC-07. Joints without a neutral form
 
-**Question.** What neutral form do these have: a joint whose snap is on geometry, a joint of the pin-slot, planar, point-on-plane, point-on-line, or line-on-plane kind, the joint links, and the motion studies?
+**Question.** What neutral form do these have: a joint whose snap is on geometry, or a joint of the pin-slot, planar, point-on-plane, point-on-line, or line-on-plane kind?
 
-**Known.** A rigid, revolute, slider, cylindrical, ball, parallel, perpendicular, or angle joint maps to its neutral family. The angle of an angle joint is a tilt that the kind carries. A snap on a face or a circular edge needs the frame of that geometry in the evaluated model. The neutral point-on-axis family states the origin of the first connector against the axis of the second, the reverse of the SolidCraft point-on-line. The other kinds, the links, and the studies stay in the retained document (`solidcraft/assembly.joint-unresolved`, `solidcraft/assembly.links-undecoded`).
+**Known.** A rigid, revolute, slider, cylindrical, ball, parallel, perpendicular, or angle joint maps to its neutral family. The angle of an angle joint is a tilt that the kind carries. An `axis` snap that names a decoded construction axis of the occurrence's component (by feature id or unique name) resolves to its connector frame; where both snaps name a datum plane or axis, `flip` false gives aligned z axes and `flip` true gives opposed z axes. A snap on a face or a circular edge needs the frame of that geometry in the evaluated model. The neutral point-on-axis family states the origin of the first connector against the axis of the second, the reverse of the SolidCraft point-on-line. The other kinds stay in the retained document (`solidcraft/assembly.joint-unresolved`). A joint link, a contact, a motion study, or a trace that names such a joint stays there also (`solidcraft/assembly.motion-undecoded`).
 
 **Need.** The frame of a named face or edge from the cache decoder (SC-02), and a design for each other kind to fix its connector frames.
 
@@ -106,10 +122,52 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** Specification of the stored split-piece side encoding and tie-breaking rule when a piece witness lies near the splitting plane.
 
-### SC-4065B. Reduced cached blend, sweep, and intersection-edge carriers
+### SC-4065B. Reduced cached procedural faces and intersection-edge carriers
 
-**Question.** Which field conventions map `SCBREP05` blend and sweep procedural surface definitions and surface-intersection edge definitions to neutral carriers without falling back to their cached nets or leader curves?
+**Question.** Which field conventions map `SCBREP05` blend, sweep, and placed revolution surface definitions and surface-intersection edge definitions to neutral carriers without falling back to their cached nets or leader curves?
 
-**Known.** In the model cache (`solidcraft.md` §2.4), `blend` and `sweep` faces emit their NURBS net as the neutral carrier and report `solidcraft/geometry.blend-reduced` or `solidcraft/geometry.sweep-reduced`. Surface-intersection edges emit their leader curve as carrier and report `solidcraft/geometry.curve-approximated`. The procedural definitions stay in the retained cache.
+**Known.** In the model cache (`solidcraft.md` §2.4), `blend`, `sweep`, `ball_patch`, and `placed_revolution` faces emit their NURBS net as the neutral carrier and report `solidcraft/geometry.blend-reduced`, `solidcraft/geometry.sweep-reduced`, `solidcraft/geometry.ball-patch-reduced`, or `solidcraft/geometry.revolution-reduced`. Surface-intersection edges emit their leader curve as carrier and report `solidcraft/geometry.curve-approximated`. The procedural definitions stay in the retained cache.
 
-**Need.** The exact parameterization and field mapping for `SCBREP05` blend, sweep, and surface-intersection records against neutral procedural types.
+**Need.** The exact parameterization and field mapping for `SCBREP05` blend, sweep, placed revolution, and surface-intersection records against neutral procedural types.
+
+### SC-4065C. Cap names of an extrude through all in both directions
+
+**Question.** Which face names does SolidCraft give the two caps of an extrude with both `through_all` and `through_all2`?
+
+**Known.** With `distance2`, the start cap is `bottom` or `top`. With one side, it is `start`. The reader and the writer name the caps of an extrude through all in both directions as those of one side.
+
+**Need.** A document that picks a cap of an extrude through all in both directions.
+
+## 7. Expression and pattern count conventions
+
+### SC-11. Non-integer pattern count expressions
+
+**Question.** When a pattern count expression evaluates to a non-integer value such as `2.4`, `2.6`, or `0.6`, does the evaluator round, truncate, clamp, or refuse it?
+
+**Known.** The decoder rounds non-integer pattern count values to the nearest integer in `[1, u32::MAX]` and charges `solidcraft/history.pattern-count-rounded` when the evaluated value differs from the rounded integer by more than `1e-9`.
+
+**Need.** A design containing rectangular, circular, and path patterns with count expressions `2.4`, `2.6`, and `0.6`, saved after evaluation, to compare the resulting instance counts or error.
+
+### SC-12. Precedence of unit-named parameters after a number
+
+**Question.** When a design defines a parameter whose name matches a unit name (for example `m` with expression `5`), does `2 m` evaluate as juxtaposed multiplication (`10`) or as a unit suffix (`2000 mm`)?
+
+**Known.** Both unit suffixes and juxtaposed multiplication (`2 width`) are valid syntax. The decoder resolves a name that matches a defined parameter as the parameter both when it stands alone and when it follows a unitless number, and charges `solidcraft/history.unit-param-assumed` when a referenced expression contains such a name.
+
+**Need.** A design defining a unitless parameter named `m` with value `5` and expressions `m`, `2 * m`, and `2 m`, evaluated to compare their resulting values.
+
+### SC-13. Precedence of unary minus before exponentiation
+
+**Question.** Does `-2^2` evaluate as `(-2)^2` (`+4`) or as `-(2^2)` (`-4`)?
+
+**Known.** The decoder groups unary minus inside the power base (`(-2)^2 = +4`) and charges `solidcraft/history.power-sign-assumed` when an unparenthesized minus precedes `^`.
+
+**Need.** A design defining a parameter with expression `-2^2`, evaluated to compare its stored value against `+4` and `-4`.
+
+### SC-14. Revolve side of a profile spanning the axis
+
+**Question.** When a partial revolve's profile crosses the revolution axis, does `SolidCraft` determine the side from the mean of the bounding curve endpoints or from the profile's area centroid?
+
+**Known.** The decoder uses the mean of the endpoints of the curves bounding the chosen profiles (`docs/formats/solidcraft.md`) and charges `solidcraft/history.revolve-side-assumed` when a partial revolve's profile spans the axis.
+
+**Need.** A partial-turn design whose profile spans the revolution axis with one side subdivided into many short edges, saved after evaluation, to compare against the endpoint mean and the area centroid.

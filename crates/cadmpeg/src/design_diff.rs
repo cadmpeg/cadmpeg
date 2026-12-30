@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::Path;
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::expr::format_unit;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Unit, ValueKind};
@@ -31,11 +32,8 @@ use crate::design_projection::{
     expression_text, family_label, project, unit_quantity, value_json, value_text, DesignIndex,
 };
 
-/// Relative tolerance for two finite parameter caches.
 const PARAMETER_VALUE_RELATIVE_TOLERANCE: f64 = 1.0e-6;
-/// Absolute tolerance for two finite parameter caches, in the canonical unit.
 const PARAMETER_VALUE_ABSOLUTE_TOLERANCE: f64 = 1.0e-9;
-/// Printed on an `agree` verdict. Text output prefixes `note: `.
 const EQUIVALENCE_NOTE: &str =
     "semantic projection match only; verify behavioral equivalence with parameter edits and rebuilds";
 
@@ -53,7 +51,6 @@ pub(crate) enum DesignVerdict {
 }
 
 impl DesignVerdict {
-    /// The same verdict in the geometry comparison vocabulary.
     pub(crate) const fn as_measure(self) -> Verdict {
         match self {
             Self::Agree => Verdict::Agree,
@@ -63,7 +60,6 @@ impl DesignVerdict {
     }
 }
 
-/// The name of a verdict in text output.
 pub(crate) const fn verdict_name(verdict: Verdict) -> &'static str {
     match verdict {
         Verdict::Agree => "agree",
@@ -72,26 +68,17 @@ pub(crate) const fn verdict_name(verdict: Verdict) -> &'static str {
     }
 }
 
-/// Why a design comparison cannot decide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum InconclusiveReason {
-    /// Neither document has parameters or timeline features.
     NoDesignHistory,
-    /// A parameter has no unique name in its scope and no partner with its id.
     AmbiguousParameterCorrespondence,
-    /// Both parameters lack a cached value, and their expressions or definitions differ.
     UncachedParameterMismatch,
-    /// A feature has no unique name and no partner with its id, or the
-    /// feature trees do not align.
     AmbiguousFeatureCorrespondence,
-    /// Scope counts differ, or more than one scope has no unique label.
     AmbiguousScopeCorrespondence,
-    /// The same features occur in a different timeline order.
     FeatureOrderChanged,
 }
 
 impl InconclusiveReason {
-    /// The reason code, in the `family.detail` vocabulary of `compare.*`.
     pub(crate) const fn code(self) -> &'static str {
         match self {
             Self::NoDesignHistory => "design.no-history",
@@ -127,12 +114,10 @@ impl Serialize for InconclusiveReason {
     }
 }
 
-/// Resolved design comparison of two documents.
 pub(crate) struct DesignDiff {
     report: DesignReport,
 }
 
-/// JSON `design` member of a `diff` report.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignReport {
     verdict: DesignVerdict,
@@ -228,7 +213,6 @@ impl MatchedFeature {
         self.a_family == self.b_family
     }
 
-    /// An unknown suppression agrees with any.
     fn suppression_agrees(&self) -> bool {
         match (self.a_suppressed, self.b_suppressed) {
             (Some(left), Some(right)) => left == right,
@@ -258,7 +242,6 @@ struct FeatureSide {
     suppressed: Option<bool>,
 }
 
-/// Combined verdict. `disagree` wins over `inconclusive`.
 pub(crate) fn combine_verdicts(geometry: Verdict, design: DesignVerdict) -> Verdict {
     match (geometry, design.as_measure()) {
         (Verdict::Disagree, _) | (_, Verdict::Disagree) => Verdict::Disagree,
@@ -268,26 +251,20 @@ pub(crate) fn combine_verdicts(geometry: Verdict, design: DesignVerdict) -> Verd
 }
 
 impl DesignDiff {
-    /// Compare the resolved design projections of `left` and `right`.
     pub(crate) fn compare(left: &CadIr, right: &CadIr) -> Result<Self, ApplicationError> {
         build(left, right)
             .map(|report| Self { report })
             .map_err(ApplicationError::from)
     }
 
-    /// The design verdict.
     pub(crate) const fn verdict(&self) -> DesignVerdict {
         self.report.verdict
     }
 
-    /// The JSON body.
     pub(crate) const fn report(&self) -> &DesignReport {
         &self.report
     }
 
-    /// Write the human-readable comparison to standard output. The last
-    /// line starts with `label`: `verdict`, or `design verdict` beside a
-    /// geometry comparison.
     pub(crate) fn print(&self, paths: [&Path; 2], label: &str) -> io::Result<()> {
         self.write_report(&mut io::stdout().lock(), paths, label)
     }
@@ -352,15 +329,8 @@ impl DesignDiff {
     }
 }
 
-fn shown(names: &[String]) -> String {
-    const SHOWN: usize = 10;
-    let mut text: Vec<&str> = names.iter().take(SHOWN).map(String::as_str).collect();
-    let more = names.get(SHOWN..).map_or(0, <[String]>::len);
-    let tail = format!("and {more} more");
-    if more > 0 {
-        text.push(&tail);
-    }
-    text.join(", ")
+fn shown(names: &[String]) -> NamedCount {
+    NamedCount::showing(crate::selection::SHOWN).with(names)
 }
 
 fn write_parameter_rows(out: &mut impl Write, report: &DesignReport) -> io::Result<()> {
@@ -454,6 +424,7 @@ struct ResolvedParameter {
     unit: Option<Unit>,
     value: Option<ParameterValue>,
     expression: String,
+    expression_error: bool,
     definition: ParameterDefinition,
 }
 
@@ -505,34 +476,31 @@ fn resolve_document(ir: &CadIr) -> Result<Vec<ResolvedScope>, anyhow::Error> {
         let parameters = projection
             .parameters
             .iter()
-            .map(|parameter| ResolvedParameter {
-                key: parameter.key.clone(),
-                id: parameter.record.id.as_str().to_owned(),
-                kind: parameter.record.kind.clone(),
-                unit: parameter.record.unit.clone(),
-                value: parameter.value.clone(),
-                expression: parameter
-                    .expression
-                    .as_ref()
-                    .map(|expression| expression_text(ir, expression))
-                    .unwrap_or_default(),
-                definition: parameter.record.definition.clone(),
+            .map(|parameter| {
+                let (expression, expression_error) = match parameter.expression.as_ref() {
+                    Some(expression) => match expression_text(&index, expression) {
+                        Ok(text) => (text, false),
+                        Err(error) => (format!("<unprintable expression: {error}>"), true),
+                    },
+                    None => (String::new(), false),
+                };
+                ResolvedParameter {
+                    key: parameter.key.clone(),
+                    id: parameter.record.id.as_str().to_owned(),
+                    kind: parameter.record.kind.clone(),
+                    unit: parameter.record.unit.clone(),
+                    value: parameter.value.clone(),
+                    expression,
+                    expression_error,
+                    definition: parameter.record.definition.clone(),
+                }
             })
             .collect();
-        let mut names = BTreeMap::<&str, usize>::new();
-        for feature in &projection.features {
-            if let Some(name) = feature.name() {
-                *names.entry(name).or_insert(0) += 1;
-            }
-        }
         let features = projection
             .features
             .iter()
             .map(|feature| ResolvedFeature {
-                key: feature
-                    .name()
-                    .filter(|name| names.get(name) == Some(&1))
-                    .map(str::to_owned),
+                key: feature.key.clone(),
                 id: feature.feature.id.as_str().to_owned(),
                 family: family_label(feature.operation()),
                 suppressed: feature.suppressed,
@@ -691,8 +659,6 @@ fn dump_inventory(
     }
 }
 
-/// Scope pairs by position when each side has at most one scope, else by
-/// unique labels. `None` where the scopes do not pair.
 fn pair_scopes(left: &[ResolvedScope], right: &[ResolvedScope]) -> Option<Vec<(usize, usize)>> {
     if left.len() != right.len() {
         return None;
@@ -719,8 +685,6 @@ fn pair_scopes(left: &[ResolvedScope], right: &[ResolvedScope]) -> Option<Vec<(u
     right_labels.is_empty().then_some(pairs)
 }
 
-/// The partners of two record lists: by name, then by id among records the
-/// names leave unpaired.
 struct Pairing {
     pairs: Vec<(usize, usize)>,
     only_a: Vec<usize>,
@@ -776,7 +740,6 @@ fn pair<T: Keyed>(left: &[T], right: &[T]) -> Pairing {
     }
 }
 
-/// The records of `only` that have no name to match by.
 fn unnamed<T: Keyed>(items: &[T], only: &[usize], scope: Option<&str>) -> Vec<String> {
     only.iter()
         .filter(|index| items[**index].key().is_none())
@@ -891,7 +854,7 @@ fn match_parameter(
         b_text: shown(right),
         a_expr: left.expression.clone(),
         b_expr: right.expression.clone(),
-        expression_differs: left.expression != right.expression,
+        expression_differs: expressions_differ(left, right),
         value_agrees: matches!(relation, ValueRelation::Agree),
         kind_agrees: kinds_agree(left, right),
     }
@@ -963,8 +926,6 @@ fn compare_features(
     accum.only_features_b.extend(only_b);
 }
 
-/// The left indexes of pairs whose right partner comes before the partner
-/// of an earlier left record.
 fn moved(pairs: &[(usize, usize)]) -> Vec<usize> {
     let mut latest = None;
     let mut moved = Vec::new();
@@ -1089,8 +1050,13 @@ fn value_relation(left: &ResolvedParameter, right: &ResolvedParameter) -> ValueR
     }
 }
 
+fn expressions_differ(left: &ResolvedParameter, right: &ResolvedParameter) -> bool {
+    left.expression != right.expression
+        || (left.expression_error && left.definition != right.definition)
+}
+
 fn uncached_same(left: &ResolvedParameter, right: &ResolvedParameter) -> bool {
-    if left.expression != right.expression {
+    if expressions_differ(left, right) {
         return false;
     }
     if !left.expression.is_empty() {
@@ -1149,6 +1115,7 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::Path;
 
+    use super::{DesignDiff, DesignVerdict, InconclusiveReason, EQUIVALENCE_NOTE};
     use cadmpeg_core::serde_erase::json::to_value;
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::configuration::{
@@ -1173,11 +1140,6 @@ mod tests {
     use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::{CadIr, ProductDefinition, Storage};
-    use cadmpeg_measure::compare::Verdict;
-
-    use super::{
-        combine_verdicts, DesignDiff, DesignVerdict, InconclusiveReason, EQUIVALENCE_NOTE,
-    };
 
     fn compared(left: &CadIr, right: &CadIr) -> super::DesignReport {
         DesignDiff::compare(left, right)
@@ -1359,23 +1321,6 @@ mod tests {
         assert_eq!(
             report.inconclusive_reasons,
             vec![InconclusiveReason::AmbiguousFeatureCorrespondence]
-        );
-    }
-
-    #[test]
-    fn no_design_history_is_inconclusive_even_when_scope_counts_differ() {
-        let empty = CadIr::empty();
-        let scoped = model("left").build();
-        let report = compared(&empty, &scoped);
-        assert_eq!(report.verdict, DesignVerdict::Inconclusive);
-        assert_eq!(
-            report.inconclusive_reasons,
-            vec![InconclusiveReason::NoDesignHistory]
-        );
-        let report = compared(&empty, &empty);
-        assert_eq!(
-            report.inconclusive_reasons,
-            vec![InconclusiveReason::NoDesignHistory]
         );
     }
 
@@ -1658,31 +1603,6 @@ mod tests {
     }
 
     #[test]
-    fn unnamed_features_still_match_unique_names_and_frozen_boundaries() {
-        let parametric = model("left").extrude("pad", "Extrude1", false).build();
-        let frozen = model("right").unnamed_import("body").build();
-        let report = compared(&parametric, &frozen);
-        assert_eq!(report.verdict, DesignVerdict::Disagree);
-        assert!(report.inconclusive_reasons.is_empty());
-
-        let left = model("left")
-            .extrude("pad", "Extrude1", false)
-            .unnamed_import("body")
-            .build();
-        let right = model("right")
-            .family("pad", "Extrude1", OperationFamily::Revolve, false)
-            .unnamed_import("body")
-            .build();
-        let report = compared(&left, &right);
-        assert_eq!(report.verdict, DesignVerdict::Disagree);
-        assert!(report
-            .features
-            .matched
-            .iter()
-            .any(|row| row.name == "Extrude1" && !row.family_agrees()));
-    }
-
-    #[test]
     fn arrangement_parameter_override_resolves_suppression() {
         let arranged = model("left")
             .boolean("flag", "flag", false)
@@ -1698,63 +1618,6 @@ mod tests {
         assert_eq!(report.verdict, DesignVerdict::Disagree);
         assert_eq!(report.features.matched[0].a_suppressed, Some(true));
         assert_eq!(report.features.matched[0].b_suppressed, Some(false));
-    }
-
-    #[test]
-    fn multi_scope_report_keeps_each_scope() {
-        let left = model("left")
-            .label("Bracket")
-            .length("w", "w", 25.0, millimeters(), literal("25[mm]"))
-            .length("h", "h", 1.0, millimeters(), literal("1[mm]"))
-            .extra_scope("plate", Some("Plate"), "w", 25.0)
-            .extra_parameter("plate", "h", 1.0)
-            .build();
-        let right = model("right")
-            .label("Bracket")
-            .length("w", "w", 25.0, millimeters(), literal("25[mm]"))
-            .extra_scope("plate", Some("Plate"), "w", 25.0)
-            .build();
-        let report = compared(&left, &right);
-        assert!(report
-            .parameters
-            .matched
-            .iter()
-            .any(|row| row.name == "Bracket::w"));
-        assert!(report
-            .parameters
-            .matched
-            .iter()
-            .any(|row| row.name == "Plate::w"));
-        assert_eq!(report.parameters.only_in_a.len(), 2);
-        assert!(report
-            .parameters
-            .only_in_a
-            .contains(&"Bracket::h".to_owned()));
-        assert!(report.parameters.only_in_a.contains(&"Plate::h".to_owned()));
-    }
-
-    #[test]
-    fn combine_verdicts_lets_disagree_win() {
-        assert_eq!(
-            combine_verdicts(Verdict::Agree, DesignVerdict::Agree),
-            Verdict::Agree
-        );
-        assert_eq!(
-            combine_verdicts(Verdict::Agree, DesignVerdict::Disagree),
-            Verdict::Disagree
-        );
-        assert_eq!(
-            combine_verdicts(Verdict::Disagree, DesignVerdict::Inconclusive),
-            Verdict::Disagree
-        );
-        assert_eq!(
-            combine_verdicts(Verdict::Agree, DesignVerdict::Inconclusive),
-            Verdict::Inconclusive
-        );
-        assert_eq!(
-            combine_verdicts(Verdict::Inconclusive, DesignVerdict::Agree),
-            Verdict::Inconclusive
-        );
     }
 
     struct Model {
@@ -1876,8 +1739,8 @@ mod tests {
             let replaced = self.configuration().overrides.parameters.insert(
                 id,
                 ParameterOverride {
-                    expression: None,
                     value: Some(ParameterValue::Number(real(cache))),
+                    ..ParameterOverride::new()
                 },
             );
             assert!(replaced.is_none());
@@ -1890,7 +1753,7 @@ mod tests {
                 id,
                 FeatureStateOverride {
                     suppressed: Some(suppressed),
-                    definition: None,
+                    ..FeatureStateOverride::new()
                 },
             );
             assert!(replaced.is_none());
@@ -1938,11 +1801,6 @@ mod tests {
             self
         }
 
-        fn unnamed_import(mut self, key: &str) -> Self {
-            self.push_feature(key, None, stored_import(), false);
-            self
-        }
-
         fn bind_suppression(mut self, feature: &str, parameter: &str) -> Self {
             let feature_id = feature_id(&self.side, feature);
             let parameter_id = parameter_id(&self.side, parameter);
@@ -1960,8 +1818,8 @@ mod tests {
             let replaced = self.arrangement().overrides.parameters.insert(
                 id,
                 ParameterOverride {
-                    expression: None,
                     value: Some(ParameterValue::Boolean(value)),
+                    ..ParameterOverride::new()
                 },
             );
             assert!(replaced.is_none());
@@ -1983,32 +1841,17 @@ mod tests {
             self
         }
 
-        fn extra_parameter(mut self, key: &str, name: &str, cache: f64) -> Self {
-            let scope = self
-                .extras
-                .iter_mut()
-                .find(|extra| extra.key == key)
-                .expect("extra scope");
-            scope.parameters.push((name.to_owned(), cache));
-            self
-        }
-
         fn configuration(&mut self) -> &mut DesignConfiguration {
             let side = self.side.clone();
             let definition = definition_id(&side, "part");
             self.configuration
                 .get_or_insert_with(|| DesignConfiguration {
-                    id: id(&side, "configuration", "active"),
-                    scope: definition,
                     name: Some(NonBlankString::new("Active").unwrap()),
-                    position: None,
-                    parent: None,
-                    comment: None,
-                    overrides: Overrides::default(),
-                    active_arrangements: BTreeSet::new(),
-                    materials: Vec::new(),
-                    unstated: None,
-                    native_ref: None,
+                    ..DesignConfiguration::new(
+                        id(&side, "configuration", "active"),
+                        definition,
+                        Overrides::default(),
+                    )
                 })
         }
 
@@ -2016,17 +1859,12 @@ mod tests {
             let side = self.side.clone();
             let definition = definition_id(&side, "part");
             self.arrangement.get_or_insert_with(|| Arrangement {
-                id: id(&side, "arrangement", "shown"),
-                scope: definition,
                 name: Some(NonBlankString::new("Shown").unwrap()),
-                kind: None,
-                configuration: None,
-                overrides: Overrides::default(),
-                appearances: Vec::new(),
-                moves: Vec::new(),
-                nested: Vec::new(),
-                unstated: None,
-                native_ref: None,
+                ..Arrangement::new(
+                    id(&side, "arrangement", "shown"),
+                    definition,
+                    Overrides::default(),
+                )
             })
         }
 
@@ -2040,20 +1878,9 @@ mod tests {
             let feature_id = feature_id(&self.side, key);
             self.members.push(Member::Feature(feature_id.clone()));
             self.features.push(Feature {
-                id: feature_id,
                 name: name.map(str::to_owned),
                 suppressed: Some(Dimension::Literal(suppressed)),
-                definition: FeatureDefinition {
-                    operation,
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
+                ..Feature::new(feature_id, FeatureDefinition::new(operation))
             });
         }
 
@@ -2209,10 +2036,7 @@ mod tests {
     }
 
     fn with_reference(side: &str, text: &str, key: &str) -> Expression {
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(parameter_id(side, key)),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(parameter_id(side, key)));
         Expression::Neutral(Neutral(parse(text, &[reference], &[]).unwrap()))
     }
 

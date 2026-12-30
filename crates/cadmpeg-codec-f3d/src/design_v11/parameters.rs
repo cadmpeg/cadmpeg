@@ -6,7 +6,9 @@
 //! or a user parameter. `Host` names the feature that takes a parameter of a
 //! companion scope with no timeline item. The feature of a timeline item
 //! without a parameter scope owns the parameters whose owner records the item
-//! names. Another model parameter whose owner
+//! names. The feature that holds a sketch owns the parameter of a dimension
+//! whose owner record has no scope and whose frame names the sketch; the
+//! parameter takes no position. Another model parameter whose owner
 //! is unresolved or is a feature with no timeline item, a parameter with a
 //! blank name, and a parameter of a document with no scope of its own are no
 //! parameters of the design, and one loss per class names them. Its value is
@@ -46,19 +48,15 @@ use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::design::parameters::{
     design_no_unit, item_owners, Display, Host, Owner, Parameter, Value,
 };
-use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::parameters::{
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::parameters::{
     DesignParameter as NativeParameter, DesignParameterOwner as NativeOwner,
 };
 
-/// The source setting that holds the literal the record of a driven
-/// dimension's parameter stores.
 pub(crate) const LITERAL: &str = "f3d:literal";
 
-/// Where the owner record that an owned native parameter names lists it: the
-/// owner's stream and parameter scope record, and its local ordinal there.
 #[derive(Clone)]
 pub(crate) struct OwnerPlace {
     pub(super) list: (String, u32),
@@ -67,9 +65,12 @@ pub(crate) struct OwnerPlace {
     pub(super) evaluated: FiniteReal,
 }
 
-/// The [`OwnerPlace`] of each owned native parameter, by the native
-/// parameter's id. A parameter whose owner record index names no owner
-/// record, or more than one, has none.
+impl OwnerPlace {
+    fn is_unscoped(&self) -> bool {
+        self.list.1 == 0
+    }
+}
+
 pub(crate) fn owner_places(
     owners: &[NativeOwner],
     parameters: &[NativeParameter],
@@ -79,10 +80,7 @@ pub(crate) fn owner_places(
         let Some(stream) = native_stream(owner.id()) else {
             continue;
         };
-        by_index
-            .entry((stream, owner.record_index()))
-            .and_modify(|found| *found = None)
-            .or_insert(Some(owner));
+        cadmpeg_core::decode::insert_unique(&mut by_index, (stream, owner.record_index()), owner);
     }
     parameters
         .iter()
@@ -102,9 +100,6 @@ pub(crate) fn owner_places(
         .collect()
 }
 
-/// `stated` with the feature of a timeline item without a parameter scope as
-/// the owner of each parameter whose owner record that item names. `items`
-/// gives the stream and the record of the item of each feature.
 pub(super) fn with_item_owners<'a, 'b>(
     stated: &'a [Parameter],
     places: &HashMap<String, OwnerPlace>,
@@ -143,24 +138,32 @@ pub(super) fn with_item_owners<'a, 'b>(
         .collect()
 }
 
-/// The parameters of the scopes keyed by document prefix in `scopes`.
-/// `features` holds the ids of the scopes' features. A parameter owned by a
-/// document's parameter scope, the root's or a referenced design's, is a user
-/// parameter of that document's scope. A model parameter whose owner is no
-/// such feature, or is unresolved, has no owner the scope states. A document
-/// in `hosted`, or one `scopes` does not key, has no scope of its own for its
-/// user parameters. One loss per class in `losses` names these parameters and
-/// those with a blank name, which the design omits. A parameter of a feature
-/// takes the local ordinal of its owner record as its position,
-/// where the owner records of all the feature's parameters belong to one
-/// parameter scope and state distinct local ordinals. A parameter whose owner
-/// is a Thread with no timeline item, where that Thread is the one that names
-/// a Hole of the timeline and every Thread of its stream is decoded, belongs
-/// to that Hole and takes no position. A placement parameter of a joint origin
-/// that has a `Host::Joint` belongs to that joint and takes no position, and is
-/// charged unless one operation created the two. Where the design does not
-/// state the feature of that joint or the scope of the document, the owner of
-/// the parameter is unresolved.
+pub(super) fn with_sketch_owners<'a>(
+    stated: Cow<'a, [Parameter]>,
+    places: &HashMap<String, OwnerPlace>,
+    named: &HashMap<(&str, u32), u32>,
+    sketches: &HashMap<(&str, u64), &FeatureId>,
+) -> Cow<'a, [Parameter]> {
+    if named.is_empty() {
+        return stated;
+    }
+    let mut stated = stated.into_owned();
+    for parameter in &mut stated {
+        if matches!(parameter.owner, Owner::Feature(_)) {
+            continue;
+        }
+        let feature = places.get(&parameter.record).and_then(|place| {
+            let stream = place.list.0.as_str();
+            let sketch = named.get(&(stream, place.owner_index))?;
+            sketches.get(&(stream, u64::from(*sketch)))
+        });
+        if let Some(&feature) = feature {
+            parameter.owner = Owner::Feature(feature.clone());
+        }
+    }
+    Cow::Owned(stated)
+}
+
 pub(crate) fn project(
     stated: &[Parameter],
     places: &HashMap<String, OwnerPlace>,
@@ -283,9 +286,15 @@ pub(crate) fn project(
             joint_origins.join(" ")
         )));
     }
+    let unplaced = |parameter: &Parameter| {
+        moved(parameter)
+            || places
+                .get(&parameter.record)
+                .is_some_and(OwnerPlace::is_unscoped)
+    };
     let mut lists = HashMap::<_, Vec<Option<&OwnerPlace>>>::new();
     for (parameter, scope, owner, _) in &scoped {
-        if let Some(owner) = owner.as_ref().filter(|_| !moved(parameter)) {
+        if let Some(owner) = owner.as_ref().filter(|_| !unplaced(parameter)) {
             lists
                 .entry((*scope, *owner))
                 .or_default()
@@ -311,7 +320,7 @@ pub(crate) fn project(
         .map(|(parameter, scope, owner, name)| {
             let mut record = record(parameter, (*scope).clone(), *owner, name.clone());
             record.position = owner
-                .filter(|owner| !moved(parameter) && listed.contains(&(*scope, *owner)))
+                .filter(|owner| !unplaced(parameter) && listed.contains(&(*scope, *owner)))
                 .and_then(|_| places.get(&parameter.record))
                 .map(|place| place.ordinal);
             record
@@ -400,29 +409,22 @@ fn record(
         );
     }
     DesignParameter {
-        id: parameter.id.clone(),
-        scope,
         owner: owner.cloned().map(ParameterOwner::Feature),
-        position: None,
         name: Some(name),
         kind: Some(kind),
         unit,
-        definition: ParameterDefinition::Unset,
         value,
         display: parameter.display.map(|display| match display {
             Display::Diameter => DimensionDisplay::Diameter,
             Display::Radius => DimensionDisplay::Radius,
         }),
-        tolerance: None,
-        decimals: None,
         comment: parameter.comment.clone(),
-        native_options: NativeOptions::new(),
         source_settings,
         native_ref: native_record_id(parameter.record.clone()),
+        ..DesignParameter::new(parameter.id.clone(), scope, ParameterDefinition::Unset)
     }
 }
 
-/// The unit of the Fusion symbol product `text`, and its quantity.
 pub(super) fn parse_unit(text: &str) -> Option<(Unit, Quantity)> {
     let node = parse::<ParameterRef>(&format!("1[{text}]"), &[], &[]).ok()?;
     let (_, unit) = node.as_literal()?;
@@ -430,8 +432,6 @@ pub(super) fn parse_unit(text: &str) -> Option<(Unit, Quantity)> {
     Some((unit.clone(), quantity))
 }
 
-/// The literal `text` states, where it is one number with a unit of the
-/// parameter's quantity, or a bare number of a dimensionless parameter.
 pub(crate) fn literal(text: &str, kind: Option<&ValueKind>) -> Option<Node<ParameterRef>> {
     let kind = kind?;
     let text = text.trim();

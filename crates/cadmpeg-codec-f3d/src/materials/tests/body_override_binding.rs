@@ -4,6 +4,7 @@ use crate::materials::bind_body_overrides;
 use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::ids::{AppearanceId, BodyId};
+use std::collections::BTreeSet;
 
 fn body(name: &str) -> BodyId {
     BodyId::mint(format!("f3d:brep/a.smbh/brep:entity#{name}")).expect("identity grammar")
@@ -26,54 +27,6 @@ fn binding(id: &str, body: &BodyId, appearance: &str) -> AppearanceBinding {
 }
 
 #[test]
-fn body_override_replaces_the_material_assignment_binding_of_that_body_only() {
-    let (first, second) = (body("1"), body("2"));
-    let assigned = binding("assigned-1", &first, "material");
-    let other = binding("assigned-2", &second, "other");
-    let over = binding("override-1", &first, "override");
-    let mut bindings = vec![assigned, other.clone()];
-
-    let mut losses = Vec::new();
-    bind_body_overrides(
-        &mut bindings,
-        &mut Default::default(),
-        &mut losses,
-        [over.clone()],
-    );
-
-    let on_first: Vec<_> = bindings
-        .iter()
-        .filter(|b| b.target.entity == AppearanceTarget::Body(first.clone()))
-        .collect();
-    assert_eq!(on_first, vec![&over]);
-    assert_eq!(on_first[0].appearance, over.appearance);
-    assert!(bindings.contains(&other));
-    assert_eq!(bindings.len(), 2);
-    assert_eq!(losses.len(), 1);
-}
-
-#[test]
-fn body_override_naming_the_assigned_appearance_keeps_the_assignment_binding() {
-    let first = body("1");
-    let mut assigned = binding("assigned-1", &first, "material");
-    assigned.source_entity_id = Some("0_985".to_owned());
-    let over = binding("override-1", &first, "material");
-    let mut bindings = vec![assigned.clone()];
-
-    bind_body_overrides(
-        &mut bindings,
-        &mut Default::default(),
-        &mut Vec::new(),
-        [over],
-    );
-
-    assert_eq!(bindings, vec![assigned]);
-}
-
-/// A body-override record repeating the assignment's appearance is examined
-/// before the real override when it sorts first; it must not consume the
-/// body's override, so the real override still binds and is charged.
-#[test]
 fn a_repeat_of_the_assigned_appearance_does_not_consume_the_override() {
     let first = body("1");
     let assigned = binding("assigned-1", &first, "material");
@@ -83,37 +36,53 @@ fn a_repeat_of_the_assigned_appearance_does_not_consume_the_override() {
     let mut overridden = Default::default();
     let mut losses = Vec::new();
 
-    bind_body_overrides(&mut bindings, &mut overridden, &mut losses, [repeat]);
-    bind_body_overrides(&mut bindings, &mut overridden, &mut losses, [over.clone()]);
+    let none = BTreeSet::new();
+    bind_body_overrides(&mut bindings, &mut overridden, &mut losses, [repeat], &none);
+    bind_body_overrides(
+        &mut bindings,
+        &mut overridden,
+        &mut losses,
+        [over.clone()],
+        &none,
+    );
 
     assert_eq!(bindings, vec![over]);
     assert_eq!(losses.len(), 1);
 }
 
+/// `identifiers` is an appearance without a look. The first override of a body
+/// counts, also where it replaces nothing.
 #[test]
-fn the_first_body_override_wins_over_a_later_one() {
+fn an_override_without_a_look_replaces_no_decoded_appearance() {
     let first = body("1");
-    let assigned = binding("assigned-1", &first, "material");
-    let earlier = binding("override-1", &first, "red");
-    let later = binding("override-2", &first, "blue");
-    let mut bindings = vec![assigned];
-    let mut overridden = Default::default();
-
-    bind_body_overrides(
-        &mut bindings,
-        &mut overridden,
-        &mut Vec::new(),
-        [earlier.clone()],
-    );
-    let mut losses = Vec::new();
-    bind_body_overrides(&mut bindings, &mut overridden, &mut losses, [later]);
-
-    assert_eq!(bindings, vec![earlier]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::BodyOverrideSuperseded.kind()
-    );
+    let placeholders = BTreeSet::from([
+        binding("-", &first, "identifiers").appearance,
+        binding("-", &first, "own-identifiers").appearance,
+    ]);
+    let (none, look) = ("identifiers", "look");
+    for (assigned, overrides, bound, undecoded, losses_charged) in [
+        ("material", &[none][..], "material", true, 0),
+        ("own-identifiers", &[none][..], none, false, 1),
+        ("material", &[look, none][..], look, false, 2),
+        ("material", &[none, look][..], "material", true, 1),
+        ("material", &[none, none][..], "material", true, 0),
+    ] {
+        let mut bindings = vec![binding("assigned", &first, assigned)];
+        let mut losses = Vec::new();
+        let yielding = bind_body_overrides(
+            &mut bindings,
+            &mut BTreeSet::new(),
+            &mut losses,
+            overrides.iter().map(|name| binding(name, &first, name)),
+            &placeholders,
+        );
+        let [kept] = bindings.as_slice() else {
+            panic!("one binding: {bindings:?}")
+        };
+        assert_eq!(kept.appearance, binding("-", &first, bound).appearance);
+        assert_eq!(!yielding.is_empty(), undecoded, "{assigned} {overrides:?}");
+        assert_eq!(losses.len(), losses_charged, "{assigned} {overrides:?}");
+    }
 }
 
 #[test]

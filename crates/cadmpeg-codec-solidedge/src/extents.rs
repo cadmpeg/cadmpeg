@@ -7,10 +7,13 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
+mod combination;
+mod external_vertex;
+mod open_join;
 mod open_side;
 mod sheet_cut;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{
@@ -21,41 +24,40 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure, Targets,
 };
-use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::counterclockwise_sweep;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
 
-use crate::features::feature_id;
-use crate::features::part_functions;
-use crate::features::Kind;
-use crate::features::Listed;
+use crate::feature_list::{feature_id, project_part_functions, Kind, Listed};
 use crate::layout::{
-    between_planes_slots, double_value, extent_slots, hole_slots, key_point_extent,
-    multi_profile_slots, ref_axis, revolve_slots,
+    between_planes_slots, extent_slots, hole_slots, key_point_extent, multi_profile_slots,
+    ref_axis, revolve_slots,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::selection::input_selection;
+use crate::slots::ScalarSlot::{Double, JDim, Measure};
+use crate::slots::{
+    is, named, profile_side, scalar_value, single_side, unit_axis, vec3_at, ScalarSlot, MARK_REF,
+};
+use crate::units::MM_PER_M;
 
-/// The class of a feature stored as a part function.
 pub(crate) const PART_CLASS: &str = "CLSID_JMPart";
-/// The class of a stored number.
-pub(crate) const DOUBLE_CLASS: &str = "Double Value Object";
-/// The class of a stored dimension.
-pub(crate) const DIMENSION_CLASS: &str = "CLSID_JDim";
-/// The class of a stored revolve axis.
 const AXIS_CLASS: &str = "CLSID_JMRefAxis";
 
 /// Bytes from the end of a function name to each parameter slot (§6.1).
@@ -71,189 +73,104 @@ const ANGLE_AFTER_NAME: usize = revolve_slots::ANGLE;
 /// The extent-kind values (§6.2).
 pub(crate) const KIND_FINITE: f64 = 13.0;
 pub(crate) const KIND_THROUGH_NEXT: f64 = 14.0;
-const KIND_FROM_TO: f64 = 15.0;
-/// A full turn of a revolved feature.
+pub(crate) const KIND_FROM_TO: f64 = 15.0;
 const KIND_FULL_TURN: f64 = 17.0;
-const KIND_KEY_POINT: f64 = 72.0;
+pub(crate) const KIND_KEY_POINT: f64 = 72.0;
 pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
-/// The side values (§6.2).
-pub(crate) const SIDE_AGAINST: f64 = 1.0;
-pub(crate) const SIDE_ALONG: f64 = 2.0;
-pub(crate) const SIDE_BOTH: f64 = 3.0;
-/// Both sides of an extent that ends at faces or runs through all material.
 const SIDE_BOTH_THROUGH: f64 = 6.0;
 
-/// A stored enumeration value equals its code within this distance.
-pub(crate) const EPS_CODE: f64 = 1e-9;
-/// Minimum absolute cosine between a limiting plane normal and the profile normal.
 const EPS_LIMIT_PARALLEL: f64 = 1e-9;
-/// Two limiting planes are at least this far apart, in millimetres.
 const EPS_LIMIT_DISTANCE: f64 = 1e-6;
-/// A stored axis direction has unit length within this distance.
 const EPS_AXIS_UNIT: f64 = 1e-6;
-/// A profile point lies on the axis when its distance from it is within this
-/// bound, in millimetres.
 const EPS_ON_AXIS: f64 = 1e-9;
-/// A sweep angle exceeds a full turn by no more than this, in radians.
 const EPS_FULL_TURN: f64 = 1e-9;
-/// Millimetres per metre.
-pub(crate) const MM_PER_M: f64 = 1000.0;
-/// Stored draft-treatment header and slot offsets past the function name
-/// (shifted by [`extrude_profile_shift`] for multi-profile extrudes).
 const DRAFT_HEADER_TAG: u32 = 0x3;
+
+const FULL_TURN_SENSE: &str = "the full-turn profile shows no single side of the axis; positive rotation is assumed for side 2 and negative rotation for side 1; an edit to a partial angle requires a side choice";
+
+const SIDE_OF_OTHER_CURVES: &str =
+    "a profile curve shows no side of the axis; the side of the other curves is assumed for it";
 const DRAFT_TREATMENT_CODE: f64 = 173.0;
 const DRAFT_CODE_HEADER_AFTER_NAME: usize = 448;
 const DRAFT_CODE_MARK_AFTER_NAME: usize = 452;
 const DRAFT_CODE_AFTER_NAME: usize = 456;
 const DRAFT_ANGLE_AFTER_NAME: usize = 476;
 
-/// What a feature function extends.
-#[derive(Clone, Copy)]
-enum Shape {
-    /// An extruded protrusion (`cut` false) or cutout (`cut` true).
-    Extrude { cut: bool },
-    /// A revolved protrusion.
-    Revolve { cut: bool },
-}
+const PROTRUSION_FUNCTION: &str = "JMProtrusionFunction";
+const CUTOUT_FUNCTION: &str = "JMCutoutFunction";
+const REVOLVED_PROTRUSION_FUNCTION: &str = "JMRevolvedProtrusionFunction";
+const REVOLVED_CUTOUT_FUNCTION: &str = "JMRevolvedCutoutFunction";
 
-fn shape(function: &str) -> Option<Shape> {
-    Some(match function {
-        "JMProtrusionFunction" => Shape::Extrude { cut: false },
-        "JMCutoutFunction" | crate::features::SHEET_CUTOUT_FUNCTION => Shape::Extrude { cut: true },
-        "JMRevolvedProtrusionFunction" => Shape::Revolve { cut: false },
-        "JMRevolvedCutoutFunction" => Shape::Revolve { cut: true },
-        _ => return None,
-    })
-}
-
-/// The frame and the curves of the selected part of a sketch, in millimetres.
+/// The frame and the curves of the selected part of a sketch, in millimetres,
+/// without its construction curves, which bound no profile (§5.1).
 pub(crate) struct Profile {
     frame: FrameValue,
     curves: Vec<PlanarCurve>,
 }
 
 impl Profile {
-    /// Sample points of the profile curves: the line ends, the arc ends and
-    /// the four quadrant points of each circle and ellipse.
-    pub(crate) fn samples(&self) -> Vec<Vector3> {
-        let (x, y) = (
-            Vector3::from(self.frame.x_axis),
-            Vector3::from(self.frame.y_axis),
-        );
-        let place = |point: FinitePoint2| model_point(&self.frame, point.get().u, point.get().v);
-        let mut samples = Vec::new();
-        let mut on_arcs = Vec::new();
+    /// The mean point of the curves by length.
+    pub(crate) fn centre(&self) -> Option<Vector3> {
+        let (mut length, mut moment) = (0.0, [0.0; 2]);
         for curve in &self.curves {
-            let (centre, [du, dv], [first, second], range) = match curve {
-                PlanarCurve::Line { start, end } => {
-                    samples.extend([place(*start), place(*end)]);
-                    continue;
-                }
-                PlanarCurve::Circle { center, radius } => (center, [1.0, 0.0], [*radius; 2], None),
-                PlanarCurve::Arc {
-                    center,
-                    radius,
-                    start,
-                    end,
-                } => (center, [1.0, 0.0], [*radius; 2], Some([*start, *end])),
-                PlanarCurve::Ellipse {
-                    center,
-                    major,
-                    radii,
-                    range,
-                } => (center, major.get(), *radii, *range),
-                _ => continue,
-            };
-            let centre = place(*centre);
-            let (first, second) = (first.get(), second.get());
-            let across = x.scale(first * du) + y.scale(first * dv);
-            let up = x.scale(-second * dv) + y.scale(second * du);
-            let mut at = |t: f64| on_arcs.push(centre + across.scale(t.cos()) + up.scale(t.sin()));
-            match range {
-                Some([start, end]) => {
-                    let sweep = (end.get() - start.get()).rem_euclid(std::f64::consts::TAU);
-                    at(start.get());
-                    at(start.get() + sweep);
-                }
-                None => {
-                    for quarter in 0..4 {
-                        at(f64::from(quarter) * std::f64::consts::FRAC_PI_2);
-                    }
-                }
+            let points = chord_points(curve);
+            for (from, to) in points.iter().zip(points.iter().skip(1)) {
+                let chord = (to.u - from.u).portable_hypot(to.v - from.v);
+                length += chord;
+                moment[0] += chord * from.u.midpoint(to.u);
+                moment[1] += chord * from.v.midpoint(to.v);
             }
         }
-        samples.append(&mut on_arcs);
-        samples
+        (length > 0.0).then(|| model_point(&self.frame, moment[0] / length, moment[1] / length))
     }
 }
 
-pub(crate) fn is(value: f64, code: f64) -> bool {
-    (value - code).abs() <= EPS_CODE
-}
-
-/// Slot tag and mark words for single and list object references.
-pub(crate) const TAG_ONE: u32 = 0x10;
-pub(crate) const TAG_LIST: u32 = 0x8000_0010;
-pub(crate) const MARK_REF: u32 = 0x8000_0000;
-pub(crate) const MARK_ALT: u32 = 0x4000_0000;
-
-/// Whether `bytes` holds the `(TAG_ONE, MARK_REF)` slot header at `at`.
-pub(crate) fn has_slot_header(bytes: &[u8], at: usize) -> bool {
-    View::u32_le_at(bytes, at) == Some(TAG_ONE)
-        && at
-            .checked_add(4)
-            .and_then(|next| View::u32_le_at(bytes, next))
-            == Some(MARK_REF)
-}
-
-/// Target identifier of a typed single-object slot whose header starts at `at`.
-pub(crate) fn typed_one_slot(bytes: &[u8], at: usize) -> Option<u32> {
-    if View::u32_le_at(bytes, at)? != TAG_ONE {
-        return None;
-    }
-    let mark = View::u32_le_at(bytes, at.checked_add(4)?)?;
-    if mark != MARK_REF && mark != MARK_ALT {
-        return None;
-    }
-    View::u32_le_at(bytes, at.checked_add(8)?)
-}
-
-/// Target identifier of a typed one-item list slot whose header starts at `at`.
-pub(crate) fn typed_list1_slot(bytes: &[u8], at: usize) -> Option<u32> {
-    if View::u32_le_at(bytes, at)? != TAG_LIST
-        || View::u32_le_at(bytes, at.checked_add(4)?)? != 1
-        || View::u32_le_at(bytes, at.checked_add(8)?)? != MARK_REF
-    {
-        return None;
-    }
-    View::u32_le_at(bytes, at.checked_add(12)?)
-}
-
-/// Finite scalar value of a `Double Value Object` or `CLSID_JDim` target.
-pub(crate) fn scalar_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    if id == 0 {
-        return None;
-    }
-    let target = cluster.object(id)?;
-    match types.class_name(target.form, target.flags) {
-        Some(DOUBLE_CLASS) => {
-            View::f64_le_at(target.bytes, double_value::VALUE).filter(|value| value.is_finite())
+/// Points along `curve`, the ends included, whose chords follow it.
+fn chord_points(curve: &PlanarCurve) -> Vec<Point2> {
+    const CHORDS: u32 = 64;
+    let between = |[from, to]: [f64; 2]| {
+        (0..=CHORDS).map(move |step| from + (to - from) * f64::from(step) / f64::from(CHORDS))
+    };
+    let turned = |from: Angle, to: Angle| {
+        let from = from.get();
+        [from, from + counterclockwise_sweep(from, to.get())]
+    };
+    let range = match curve {
+        PlanarCurve::Nurbs(spline) => {
+            if let Some(spans) = PlanarSpans::build(spline) {
+                return between(spans.domain())
+                    .map(|parameter| spans.point_at(parameter))
+                    .collect();
+            }
+            None
         }
-        Some(DIMENSION_CLASS) => crate::dimension::value(target.bytes),
+        PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. } => {
+            Some([0.0, std::f64::consts::TAU])
+        }
+        PlanarCurve::Arc { start, end, .. }
+        | PlanarCurve::Ellipse {
+            range: Some([start, end]),
+            ..
+        } => Some(turned(*start, *end)),
+        PlanarCurve::Parabola { range, .. } | PlanarCurve::Hyperbola { range, .. } => {
+            range.map(|range| range.map(FiniteReal::get))
+        }
         _ => None,
+    };
+    match range {
+        Some(range) => between(range)
+            .filter_map(|parameter| curve.conic_point(parameter))
+            .map(FinitePoint2::get)
+            .collect(),
+        None => curve
+            .ends()
+            .into_iter()
+            .flatten()
+            .map(FinitePoint2::get)
+            .collect(),
     }
 }
 
-/// Three consecutive finite `f64` values starting at `at`.
-pub(crate) fn vec3_at(bytes: &[u8], at: usize) -> Option<Vector3> {
-    let x = View::f64_le_at(bytes, at)?;
-    let y = View::f64_le_at(bytes, at.checked_add(8)?)?;
-    let z = View::f64_le_at(bytes, at.checked_add(16)?)?;
-    (x.is_finite() && y.is_finite() && z.is_finite()).then_some(Vector3::new(x, y, z))
-}
-
-/// The `u32` identifier stored `after` bytes past the function name ending at
-/// `end`.
 pub(crate) fn slot(object: &Object<'_>, end: usize, after: usize) -> Result<u32, String> {
     end.checked_add(after)
         .and_then(|at| View::u32_le_at(object.bytes, at))
@@ -280,29 +197,9 @@ pub(crate) fn optional_slot(
         .ok_or_else(|| format!("the slot {after} bytes after the feature name is truncated"))
 }
 
-/// The object `id` names and its class.
-pub(crate) fn named<'a>(
-    cluster: &Cluster<'a>,
-    types: &'a TypeTable,
-    id: u32,
-    what: &str,
-) -> Result<(Object<'a>, &'a str), String> {
-    if id == 0 {
-        return Err(format!("the {what} slot names no object"));
-    }
-    let object = cluster
-        .object(id)
-        .ok_or_else(|| format!("the {what} object {id:#x} is not in the cluster"))?;
-    let class = types
-        .class_name(object.form, object.flags)
-        .ok_or_else(|| format!("the {what} object {id:#x} has no class"))?;
-    Ok((object, class))
-}
-
-/// The object `id` names, which is of class `class`.
 pub(crate) fn named_of_class<'a>(
     cluster: &Cluster<'a>,
-    types: &'a TypeTable,
+    types: &TypeTable,
     id: u32,
     what: &str,
     class: &str,
@@ -314,96 +211,84 @@ pub(crate) fn named_of_class<'a>(
     Ok(object)
 }
 
-pub(crate) fn real_at(object: &Object<'_>, at: usize, what: &str) -> Result<f64, String> {
-    View::f64_le_at(object.bytes, at)
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| format!("the {what} object does not hold a finite value"))
-}
-
-/// The value of a `CLSID_JDim` (§7.1).
-pub(crate) fn dimension_value(object: &Object<'_>, what: &str) -> Result<f64, String> {
-    crate::dimension::value(object.bytes)
-        .ok_or_else(|| format!("the {what} object is not a readable dimension"))
-}
-
-/// The value of a `Double Value Object`.
-pub(crate) fn double_slot(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
+#[derive(Clone, Copy)]
+pub(crate) struct FeatureSlots<'a, 'b> {
+    cluster: &'a Cluster<'b>,
+    types: &'a TypeTable,
+    object: &'a Object<'b>,
     end: usize,
-    after: usize,
-    what: &str,
-) -> Result<f64, String> {
-    let id = slot(object, end, after)?;
-    let found = named_of_class(cluster, types, id, what, DOUBLE_CLASS)?;
-    real_at(&found, double_value::VALUE, what)
 }
 
-/// The value of a `Double Value Object` slot that may be absent or empty.
-/// `Ok(None)` where the record ends cleanly at or before the slot or the slot
-/// names no object; `Err` where the slot starts and is cut off or names an
-/// object that does not read.
-pub(crate) fn optional_double_slot(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    end: usize,
-    after: usize,
-    what: &str,
-) -> Result<Option<f64>, String> {
-    let Some(id) = optional_slot(object, end, after)? else {
-        return Ok(None);
-    };
-    let found = named_of_class(cluster, types, id, what, DOUBLE_CLASS)?;
-    real_at(&found, double_value::VALUE, what).map(Some)
-}
+impl<'a, 'b> FeatureSlots<'a, 'b> {
+    pub(crate) const fn new(
+        cluster: &'a Cluster<'b>,
+        types: &'a TypeTable,
+        object: &'a Object<'b>,
+        end: usize,
+    ) -> Self {
+        Self {
+            cluster,
+            types,
+            object,
+            end,
+        }
+    }
 
-/// The value of the `CLSID_JDim` that the slot `after` names.
-pub(crate) fn dimension_slot(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    end: usize,
-    after: usize,
-    what: &str,
-) -> Result<f64, String> {
-    let id = slot(object, end, after)?;
-    let found = named_of_class(cluster, types, id, what, DIMENSION_CLASS)?;
-    dimension_value(&found, what)
-}
+    fn named(&self, after: usize, what: &str) -> Result<(Object<'b>, &'a str), String> {
+        named(
+            self.cluster,
+            self.types,
+            slot(self.object, self.end, after)?,
+            what,
+        )
+    }
 
-/// The value of a `CLSID_JDim` or a `Double Value Object`.
-pub(crate) fn measure_slot(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    end: usize,
-    after: usize,
-    what: &str,
-) -> Result<f64, String> {
-    let id = slot(object, end, after)?;
-    let (found, class) = named(cluster, types, id, what)?;
-    match class {
-        DOUBLE_CLASS => real_at(&found, double_value::VALUE, what),
-        DIMENSION_CLASS => dimension_value(&found, what),
-        other => Err(format!("the {what} object is of class {other}")),
+    fn read_scalar(&self, id: u32, what: &str, kind: ScalarSlot) -> Result<f64, String> {
+        scalar_value(self.cluster, self.types, id, what, kind)
+    }
+
+    pub(crate) fn scalar(&self, after: usize, what: &str, kind: ScalarSlot) -> Result<f64, String> {
+        let id = slot(self.object, self.end, after)?;
+        self.read_scalar(id, what, kind)
+    }
+
+    pub(crate) fn optional_nonzero_scalar(
+        &self,
+        after: usize,
+        what: &str,
+        kind: ScalarSlot,
+    ) -> Result<Option<f64>, String> {
+        let id = slot(self.object, self.end, after)?;
+        if id == 0 {
+            return Ok(None);
+        }
+        self.read_scalar(id, what, kind).map(Some)
+    }
+
+    pub(crate) fn optional_scalar(
+        &self,
+        after: usize,
+        what: &str,
+        kind: ScalarSlot,
+    ) -> Result<Option<f64>, String> {
+        let Some(id) = optional_slot(self.object, self.end, after)? else {
+            return Ok(None);
+        };
+        self.read_scalar(id, what, kind).map(Some)
     }
 }
 
-/// A sweep boolean: a protrusion joins, a cutout cuts. The document does
-/// not name the bodies the boolean applies to, so its targets are unread.
 pub(crate) fn output(cut: bool) -> SolidOutput {
     SolidOutput {
         body: Some(BodyForm::Solid),
         boolean: Some(Boolean::Apply {
             op: if cut { BooleanOp::Cut } else { BooleanOp::Join },
-            targets: Some(Targets::Selected(Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            })),
+            targets: Some(Targets::Selected(Selection::new(
+                Anchor::Input,
+                Picks::Unread,
+            ))),
         }),
+        ..SolidOutput::new()
     }
 }
 
@@ -414,46 +299,125 @@ pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, S
     )
 }
 
-/// A selection of the inputs `targets`, each picked by its identity alone.
-/// `invalid` is the error where the targets are not a member set.
-pub(crate) fn input_selection(
-    targets: impl Iterator<Item = PickTarget>,
-    invalid: &str,
-) -> Result<OrderedSelection, String> {
-    let picks = targets
-        .map(|target| Picked {
-            target,
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
-        .collect();
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks).map_err(|_| invalid.to_owned())?),
-        native: None,
+/// A positive length stored in metres, in millimetres.
+pub(crate) fn positive_length(
+    metres: f64,
+    what: &str,
+) -> Result<Dimension<PositiveLength>, String> {
+    PositiveLength::new(metres * MM_PER_M)
+        .map(Dimension::Literal)
+        .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
+}
+
+/// [`positive_length`] as a signed length.
+pub(crate) fn positive_depth(metres: f64, what: &str) -> Result<Dimension<Length>, String> {
+    positive_length(metres, what)?;
+    Length::new(metres * MM_PER_M)
+        .map(Dimension::Literal)
+        .ok_or_else(|| format!("the {what} is not finite"))
+}
+
+/// A length stored in metres that can be zero, in millimetres.
+pub(crate) fn nonnegative_mm(metres: f64, what: &str) -> Result<NonNegativeLength, String> {
+    NonNegativeLength::new(metres * MM_PER_M)
+        .ok_or_else(|| format!("the {what} {metres} is not a length of zero or more"))
+}
+
+/// [`nonnegative_mm`] as a literal dimension.
+pub(crate) fn nonnegative_length(
+    metres: f64,
+    what: &str,
+) -> Result<Dimension<NonNegativeLength>, String> {
+    nonnegative_mm(metres, what).map(Dimension::Literal)
+}
+
+/// Map a stored extent-kind code (`13`, `14`, or `16`) to a one-sided
+/// [`Limit<Length>`], or `None` for another code. It calls `read_finite_depth`
+/// only for finite extents.
+pub(crate) fn simple_limit(
+    kind: f64,
+    read_finite_depth: impl FnOnce() -> Result<f64, String>,
+    what: &str,
+) -> Result<Option<Limit<Length>>, String> {
+    Ok(if is(kind, KIND_FINITE) {
+        Some(Limit::Amount(positive_depth(read_finite_depth()?, what)?))
+    } else if is(kind, KIND_THROUGH_ALL) {
+        Some(Limit::ThroughAll)
+    } else if is(kind, KIND_THROUGH_NEXT) {
+        Some(Limit::Next)
+    } else {
+        None
     })
 }
 
-fn length(metres: f64) -> Result<Dimension<Length>, String> {
-    Length::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| "a stored length is not finite".to_owned())
+/// Whether the first and the second direction of an extrusion end at a key
+/// point.
+pub(crate) fn ends_at_key_points(operation: &FeatureOperation) -> (bool, bool) {
+    let FeatureOperation::Extrude(extrude) = operation else {
+        return (false, false);
+    };
+    let at_point = |limit: &Limit<Length>| matches!(limit, Limit::ToPoint(_));
+    match &extrude.span {
+        Some(Span::Between { start, end }) => (at_point(end), at_point(start)),
+        Some(Span::Symmetric {
+            limit: Some(limit), ..
+        }) => (at_point(limit), false),
+        _ => (false, false),
+    }
 }
 
-fn key_point_limit(
+/// Charges an external vertex of the key-point extent in slot `after`, and
+/// keeps its link texts under option names that start with `prefix` (§6.2).
+pub(crate) fn charge_external_vertex(
+    slots: &FeatureSlots<'_, '_>,
+    after: usize,
+    prefix: &str,
+    operation: &mut FeatureOperation,
+    losses: &mut Vec<LossNote>,
+) {
+    if let (Some(link), FeatureOperation::Extrude(extrude)) =
+        (external_vertex::read(slots, after), operation)
+    {
+        losses.push(link.loss(slots.object.id));
+        extrude.native_options.extend(link.options(prefix));
+    }
+}
+
+/// The charges of an extrusion that ends at a key point (§6.2).
+pub(crate) fn charge_key_point(
+    operation: &FeatureOperation,
+    object: u32,
+    losses: &mut Vec<LossNote>,
+) {
+    let (first, second) = ends_at_key_points(operation);
+    let key_point = first || second;
+    let both = matches!(
+        operation,
+        FeatureOperation::Extrude(extrude) if matches!(extrude.span, Some(Span::Symmetric { .. }))
+    );
+    if key_point && both {
+        losses.push(SolidEdgeLossCode::FeatureKeyPointSidesAssumed.note(format!(
+            "feature object {object:#x}: the extent to both sides is assumed to reach the key point on one side and the same distance on the other"
+        )));
+    }
+    if key_point {
+        losses.push(SolidEdgeLossCode::FeatureKeyPointPickAssumed.note(format!(
+            "feature object {object:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved"
+        )));
+    }
+}
+
+pub(crate) fn key_point_limit(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
+    after: usize,
 ) -> Result<Limit<Length>, String> {
     let extent = named_of_class(
         cluster,
         types,
-        slot(object, end, DEPTH_AFTER_NAME)?,
+        slot(object, end, after)?,
         "key point extent",
         "CLSID_JMKeyPointExtent",
     )?;
@@ -466,27 +430,23 @@ fn key_point_limit(
         return Err(format!("the limiting vertex object is of class {class}"));
     }
     let point = crate::proxy::key_point(proxy.bytes)
+        .or_else(|| {
+            (class == external_vertex::CLASS)
+                .then(|| external_vertex::point(proxy.bytes))
+                .flatten()
+        })
         .and_then(|p| FinitePoint3::new(Point3::new(p.x, p.y, p.z)))
         .ok_or("the limiting vertex has no finite point of the vertex class")?;
     let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(cadmpeg_ir::design::names::NativeName {
             codec: cadmpeg_ir::codec_id!("solidedge"),
             value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(proxy_id)]),
         }),
-        domain: None,
         witness: Some(Witness {
             point: Some(point),
-            direction: None,
-            endpoints: None,
-            frame: None,
-            curves: Vec::new(),
-            surface: None,
-            body: None,
+            ..Witness::new()
         }),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     Ok(Limit::ToPoint(Construction::<kinds::Point> {
         inputs: vec![ConstructionInput {
@@ -494,62 +454,30 @@ fn key_point_limit(
                 subject: Subject::Whole,
                 relation: Relation::Coincident,
             }),
-            reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(
+            reference: Some(InputReference::Picks(Selection::new(
+                Anchor::Input,
+                Picks::Named(
                     Members::new(vec![pick])
                         .map_err(|_| "the limiting vertex selection is invalid")?,
                 ),
-                native: None,
-            })),
-            value: None,
-            reversed: None,
+            ))),
+            ..ConstructionInput::new()
         }],
         resolved: Some(point),
         ..Construction::default()
     }))
 }
 
-/// The order of two limiting planes along the profile normal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PlaneOrder {
-    /// The start plane is the lower one.
-    Stored,
-    /// The end plane is the lower one.
-    Reversed,
-    /// The planes cross in the profile, or no curve of the profile reads.
-    Unproved,
-}
-
-/// The order of two planes whose height difference over the profile runs from
-/// `low` to `high`, in millimetres. `None` where the planes coincide.
-fn plane_order(low: f64, high: f64) -> Option<PlaneOrder> {
-    let above = high > EPS_LIMIT_DISTANCE;
-    let below = low < -EPS_LIMIT_DISTANCE;
-    if !low.is_finite() || !high.is_finite() {
-        return Some(PlaneOrder::Unproved);
-    }
-    match (above, below) {
-        (true, false) => Some(PlaneOrder::Stored),
-        (false, true) => Some(PlaneOrder::Reversed),
-        (true, true) => Some(PlaneOrder::Unproved),
-        (false, false) => None,
-    }
-}
-
 /// The pick of the end operand of extent kind `15`, and the loss of its
-/// reading. A whole-body pick is named by its body identifier and resolves
-/// through `keys` (§7.6).
+/// reading. A whole-body pick is named by its body identifier; `keys` states
+/// whether a stored body has it (§7.6).
 fn end_pick(
     object: &Object<'_>,
     end_operand: &Object<'_>,
     keys: &BTreeMap<u32, BodyId>,
 ) -> (Picked, Option<LossNote>) {
-    let (native, witness, resolved, note) = if let Some(key) =
-        crate::proxy::picked_body(end_operand.bytes)
-    {
-        let body = keys.get(&key);
-        let note = if body.is_some() {
+    let (native, witness, note) = if let Some(key) = crate::proxy::picked_body(end_operand.bytes) {
+        let note = if keys.contains_key(&key) {
             SolidEdgeLossCode::FeatureLimitBodyAssumed.note(format!(
                     "feature object {:#x}: the end operand picks a whole body; the extent is assumed to end where the profile sweep meets that body",
                     object.id
@@ -563,15 +491,14 @@ fn end_pick(
         (
             cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(key)]),
             None,
-            body.map(|body| vec![EntityRef::Body(body.clone())]),
             Some(note),
         )
     } else {
         let witness = crate::proxy::face_witness(end_operand.bytes);
         let reason = if witness.is_none() {
             Some("the end face does not state a plane, a cylinder or a spline surface")
-        } else if crate::proxy::has_several_records(end_operand.bytes) {
-            Some("the end operand selects several faces and the limit states the first one")
+        } else if !crate::proxy::holds_one_record(end_operand.bytes) {
+            Some("the end operand does not hold one face record alone, and the limit states the first face")
         } else {
             None
         };
@@ -591,19 +518,15 @@ fn end_pick(
                 )
             },
         );
-        (value, witness, None, note)
+        (value, witness, note)
     };
     let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(cadmpeg_ir::design::names::NativeName {
             codec: cadmpeg_ir::codec_id!("solidedge"),
             value: native,
         }),
-        domain: None,
         witness,
-        resolved,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     (pick, note)
 }
@@ -631,65 +554,55 @@ fn between_planes(
             types,
             id,
             "limiting plane",
-            crate::patterns::PLANE_CLASS,
+            crate::feature_list::PLANE_CLASS,
         )?;
         crate::reference_planes::plane(&plane)
     };
     let start = read_plane(slot(object, end, between_planes_slots::START_PLANE)?)?;
     let normal = Vector3::from(frame.z_axis);
-    let height = |plane: &Construction<kinds::Plane>| {
+    let height = |frame: &FrameValue, plane: &Construction<kinds::Plane>| {
         let value = plane
             .resolved
             .as_ref()
             .ok_or("the limiting plane has no position")?;
-        let n = Vector3::from(value.normal);
-        let denominator = n.dot(normal);
-        if denominator.abs() <= EPS_LIMIT_PARALLEL {
-            return Err("a limiting plane is perpendicular to the profile plane");
-        }
-        let gradient = Vector3::new(-n.x / denominator, -n.y / denominator, -n.z / denominator);
-        let origin = value.origin.get();
-        Ok((
-            n.dot(Vector3::new(origin.x, origin.y, origin.z)) / denominator,
-            gradient,
-        ))
+        let plane = (value.origin.get(), Vector3::from(value.normal));
+        LinearForm::along_to_plane(frame, normal, plane, EPS_LIMIT_PARALLEL)
+            .ok_or("a limiting plane is perpendicular to the profile plane")
     };
-    let first = height(&start)?;
-    let mut start = Limit::ToPlane(start);
+    let first = height(frame, &start)?;
     let (mut stop, swap, note) = if plane_id != 0 {
         let plane = read_plane(plane_id)?;
-        let second = height(&plane)?;
-        let gradient = Vector3::new(
-            second.1.x - first.1.x,
-            second.1.y - first.1.y,
-            second.1.z - first.1.z,
-        );
-        let constant = second.0 - first.0;
+        let gap = height(frame, &plane)? - first;
         let mut low = f64::INFINITY;
         let mut high = f64::NEG_INFINITY;
         let mut include = |[least, greatest]: [f64; 2]| {
             low = low.min(least);
             high = high.max(greatest);
         };
-        if gradient.norm() <= EPS_LIMIT_PARALLEL {
-            include([constant; 2]);
+        if gap.slope[0].hypot(gap.slope[1]) <= EPS_LIMIT_PARALLEL {
+            include([gap.constant; 2]);
         }
         for profile in run.geometry {
-            let origin = model_point(&profile.frame, 0.0, 0.0);
-            let gap =
-                LinearForm::on_plane(&profile.frame, constant + gradient.dot(origin), gradient);
+            let gap = height(&profile.frame, &plane)? - height(&profile.frame, &start)?;
             for range in profile.curves.iter().filter_map(|curve| gap.range(curve)) {
                 include(range);
             }
         }
-        let order = plane_order(low, high).ok_or("the limiting planes coincide in the profile")?;
-        let note = (order == PlaneOrder::Unproved).then(|| {
+        let side = if low.is_finite() && high.is_finite() {
+            Side::of([low, high], EPS_LIMIT_DISTANCE)
+        } else {
+            Side::Both
+        };
+        if side == Side::On {
+            return Err("the limiting planes coincide in the profile".into());
+        }
+        let note = (side == Side::Both).then(|| {
             SolidEdgeLossCode::FeatureLimitOrderAssumed.note(format!(
                 "feature object {:#x}: the profile curves do not establish the order of the limiting planes; the extent is assumed to run from the stored start plane to the stored end plane",
                 object.id
             ))
         });
-        (Limit::ToPlane(plane), order == PlaneOrder::Reversed, note)
+        (Limit::ToPlane(plane), side == Side::Negative, note)
     } else {
         let face = named_of_class(
             cluster,
@@ -701,14 +614,13 @@ fn between_planes(
         let (pick, note) = end_pick(object, &face, run.keys);
         (
             Limit::ToGeometry {
-                target: Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Named(
+                target: Selection::new(
+                    Anchor::Input,
+                    Picks::Named(
                         Members::new(vec![pick])
                             .map_err(|_| "the end face selection is invalid")?,
                     ),
-                    native: None,
-                },
+                ),
                 offset: None,
                 extend: None,
                 far: None,
@@ -717,15 +629,13 @@ fn between_planes(
             note,
         )
     };
+    let mut start = Limit::ToPlane(start);
     if swap {
         std::mem::swap(&mut start, &mut stop);
     }
     Ok((Span::between(start, stop), note))
 }
 
-/// The profiles of a protrusion or cutout: the geometry of the profiles that
-/// read, and the count of the stored run. `keys` maps body identifiers to
-/// stored bodies.
 #[derive(Clone, Copy)]
 struct ProfileRun<'a> {
     geometry: &'a [Profile],
@@ -736,8 +646,6 @@ struct ProfileRun<'a> {
     keys: &'a BTreeMap<u32, BodyId>,
 }
 
-/// The operation of a protrusion or cutout, whether its profile side is
-/// unread, the loss of its limits, and any stored draft angle not transferred.
 struct ReadExtrude {
     operation: FeatureOperation,
     profile_side_unread: bool,
@@ -745,8 +653,6 @@ struct ReadExtrude {
     draft_note: Option<LossNote>,
 }
 
-/// Return a loss note when an extrude carries a stored draft treatment whose
-/// angle cannot yet be transferred with a verified sign rule.
 fn unread_extrude_draft(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -758,26 +664,14 @@ fn unread_extrude_draft(
     {
         return None;
     }
-    let code = double_slot(
-        cluster,
-        types,
-        object,
-        shifted_end,
-        DRAFT_CODE_AFTER_NAME,
-        "draft code",
-    )
-    .ok()?;
+    let slots = FeatureSlots::new(cluster, types, object, shifted_end);
+    let code = slots
+        .scalar(DRAFT_CODE_AFTER_NAME, "draft code", Double)
+        .ok()?;
     if !is(code, DRAFT_TREATMENT_CODE) {
         return None;
     }
-    let detail = match dimension_slot(
-        cluster,
-        types,
-        object,
-        shifted_end,
-        DRAFT_ANGLE_AFTER_NAME,
-        "draft angle",
-    ) {
+    let detail = match slots.scalar(DRAFT_ANGLE_AFTER_NAME, "draft angle", JDim) {
         Ok(radians) => {
             format!("the extrude stores a draft angle ({radians:.6} rad) that is not transferred")
         }
@@ -815,43 +709,27 @@ fn extrude(
     let end = end
         .checked_add(shift)
         .ok_or("the parameter offset overflows")?;
+    let slots = FeatureSlots::new(cluster, types, object, end);
     let draft_note = unread_extrude_draft(cluster, types, object, end);
     let profile_side_unread = (|| -> Result<(), String> {
         if stored > 1 && slot(object, end, multi_profile_slots::PROFILE_SIDE)? != 0 {
-            double_slot(
-                cluster,
-                types,
-                object,
-                end,
-                multi_profile_slots::PROFILE_SIDE,
-                "profile side",
-            )?;
+            slots.scalar(multi_profile_slots::PROFILE_SIDE, "profile side", Double)?;
         }
         Ok(())
     })()
     .is_err();
-    let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
+    let kind = slots.scalar(KIND_AFTER_NAME, "extent kind", Double)?;
     if is(kind, KIND_FROM_TO) {
-        let side = optional_double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
-        if side.is_some_and(|side| !is(side, SIDE_ALONG) && !is(side, SIDE_AGAINST)) {
-            return Err("the side of extent kind 15 is not 1 or 2".to_owned());
-        }
+        let side = slots
+            .optional_scalar(SIDE_AFTER_NAME, "side", Double)?
+            .map(single_side)
+            .transpose()?;
         let (span, limit_note) = profile_geometry
             .first()
             .filter(|_| profile_geometry.len() == run.sketch_count)
             .map(|profile| &profile.frame)
             .ok_or_else(|| "the profile plane has no position".to_owned())
-            .and_then(|frame| {
-                between_planes(
-                    cluster,
-                    types,
-                    object,
-                    end,
-                    frame,
-                    run,
-                    side.map(|side| is(side, SIDE_AGAINST)),
-                )
-            })
+            .and_then(|frame| between_planes(cluster, types, object, end, frame, run, side))
             .map_err(|reason| {
                 format!("the limiting planes of extent kind 15 do not read: {reason}")
             })?;
@@ -862,38 +740,32 @@ fn extrude(
             draft_note,
         });
     }
-    let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
+    let side = slots.scalar(SIDE_AFTER_NAME, "side", Double)?;
     let through = is(kind, KIND_THROUGH_ALL) || is(kind, KIND_THROUGH_NEXT);
-    let both = is(side, SIDE_BOTH) || (through && is(side, SIDE_BOTH_THROUGH));
-    let against = is(side, SIDE_AGAINST);
-    if !both && !against && !is(side, SIDE_ALONG) {
-        return Err(format!("the side value {side} is not 1, 2 or 3"));
-    }
-    let span = if is(kind, KIND_FINITE) {
-        finite_span(cluster, types, object, end, DEPTH_AFTER_NAME, both)?
-    } else if is(kind, KIND_KEY_POINT) {
-        let limit = key_point_limit(cluster, types, object, end)?;
+    let (against, both) = if through && is(side, SIDE_BOTH_THROUGH) {
+        (false, true)
+    } else {
+        profile_side(side)?
+    };
+    let span = if is(kind, KIND_KEY_POINT) {
+        let limit = key_point_limit(cluster, types, object, end, DEPTH_AFTER_NAME)?;
         if both {
-            // One stored point, and its mirror image on the other side.
-            Span::Symmetric {
-                amount: None,
-                measure: None,
-                limit: Some(Box::new(limit)),
-            }
+            Span::symmetric_limit(limit)
         } else {
             Span::one_side(limit)
         }
-    } else if through {
-        let limit = || {
-            if is(kind, KIND_THROUGH_ALL) {
-                Limit::ThroughAll
-            } else {
-                Limit::Next
-            }
-        };
-        Span::between(if both { limit() } else { Limit::AtOrigin }, limit())
     } else {
-        return Err(format!("the extent kind {kind} is not 13, 14, 16 or 72"));
+        let limit = simple_limit(
+            kind,
+            || slots.scalar(DEPTH_AFTER_NAME, "depth", Measure),
+            "depth",
+        )?
+        .ok_or_else(|| format!("the extent kind {kind} is not 13, 14, 16 or 72"))?;
+        match (limit, both) {
+            (Limit::Amount(amount), true) => Span::symmetric(amount, SymmetricMeasure::Total),
+            (limit, true) => Span::each_side(limit),
+            (limit, false) => Span::one_side(limit),
+        }
     };
     Ok(ReadExtrude {
         operation: extrusion(selection, span, against, output(cut)),
@@ -903,29 +775,24 @@ fn extrude(
     })
 }
 
-/// The span of the finite extent whose depth the slot `after` names (§6.2).
-pub(crate) fn finite_span(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    end: usize,
-    after: usize,
-    both: bool,
-) -> Result<Span<Length>, String> {
-    let depth = measure_slot(cluster, types, object, end, after, "depth")?;
-    if depth <= 0.0 {
-        return Err(format!("the depth {depth} is not positive"));
-    }
-    let amount = length(depth)?;
-    Ok(if both {
-        // The stored depth is the total extent of both sides.
-        Span::symmetric(amount, SymmetricMeasure::Total)
-    } else {
-        Span::one_side(Limit::Amount(amount))
-    })
+/// Checks that an extent-kind code is finite (`13`, §6.2).
+pub(crate) fn finite_kind(kind: f64) -> Result<(), String> {
+    is(kind, KIND_FINITE)
+        .then_some(())
+        .ok_or_else(|| format!("the extent kind {kind} is not 13"))
 }
 
-/// The extrusion of `profile` along its normal or `against` it.
+/// The depth in the slot `depth_after` of an extrusion whose extent kind, in
+/// the slot `kind_after`, can only be finite (§6.2).
+pub(crate) fn finite_depth(
+    slots: &FeatureSlots<'_, '_>,
+    kind_after: usize,
+    depth_after: usize,
+) -> Result<Dimension<Length>, String> {
+    finite_kind(slots.scalar(kind_after, "extent kind", Double)?)?;
+    positive_depth(slots.scalar(depth_after, "depth", Measure)?, "depth")
+}
+
 pub(crate) fn extrusion(
     profile: OrderedSelection,
     span: Span<Length>,
@@ -933,20 +800,12 @@ pub(crate) fn extrusion(
     output: SolidOutput,
 ) -> FeatureOperation {
     FeatureOperation::Extrude(Box::new(Extrude {
-        profile,
-        loops: None,
         direction: Some(ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(against)),
         }),
         origin: Some(ExtrudeOrigin::ProfilePlane),
         span: Some(span),
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Extrude::new(profile, output)
     }))
 }
 
@@ -977,9 +836,6 @@ pub(crate) fn axis_at(
         .ok_or_else(|| "the axis object does not hold finite values".to_owned())?;
     let direction = vec3_at(found.bytes, ref_axis::DIRECTION)
         .ok_or_else(|| "the axis object does not hold finite values".to_owned())?;
-    if (direction.norm() - 1.0).abs() > EPS_AXIS_UNIT {
-        return Err("the axis direction is not a unit vector".to_owned());
-    }
     Ok(AxisValue {
         origin: FinitePoint3::new(Point3::new(
             point.x * MM_PER_M,
@@ -987,7 +843,7 @@ pub(crate) fn axis_at(
             point.z * MM_PER_M,
         ))
         .ok_or_else(|| "the axis point is not finite".to_owned())?,
-        direction: UnitVector3::normalized(direction)
+        direction: unit_axis(direction, EPS_AXIS_UNIT)
             .ok_or_else(|| "the axis direction is not a unit vector".to_owned())?,
     })
 }
@@ -1010,26 +866,33 @@ pub(crate) fn axis_length_at(
     View::f64_le_at(found.bytes, ref_axis::LENGTH).filter(|&value| value.is_finite() && value > 0.0)
 }
 
-/// The sign of the rotation about `axis` that moves the profile towards its
-/// normal. `Err` where the profile has no point off the axis or points on
-/// both sides of it for a partial turn.
-fn towards_normal(axis: &AxisValue, profile: &Profile, full_turn: bool) -> Result<f64, String> {
+/// The sign of a turn that carries `profile` toward its normal, and the reason
+/// where that sign is an assumption.
+fn towards_normal(
+    axis: &AxisValue,
+    profile: &Profile,
+    full_turn: bool,
+) -> Result<(f64, Option<&'static str>), String> {
     let sense = LinearForm::toward_normal(
         &profile.frame,
         axis.origin.get(),
         Vector3::from(axis.direction),
     );
-    let side = profile
-        .curves
-        .iter()
-        .filter_map(|curve| sense.side(curve, EPS_ON_AXIS))
-        .fold(Side::On, Side::and);
+    let whole = sense.side_over(&profile.curves, EPS_ON_AXIS);
+    let side = whole.unwrap_or_else(|| {
+        let curves = profile.curves.iter();
+        curves
+            .filter_map(|curve| sense.side(curve, EPS_ON_AXIS))
+            .fold(Side::On, Side::and)
+    });
+    let open = whole.is_none().then_some(SIDE_OF_OTHER_CURVES);
     match side {
-        Side::Positive => Ok(1.0),
-        Side::Negative => Ok(-1.0),
-        Side::Both if full_turn => Ok(1.0),
+        Side::Positive => Ok((1.0, open)),
+        Side::Negative => Ok((-1.0, open)),
+        Side::Both if full_turn => Ok((1.0, Some(FULL_TURN_SENSE))),
+        Side::On if full_turn && open.is_some() => Ok((1.0, Some(FULL_TURN_SENSE))),
         Side::Both => Err("the profile lies on both sides of the axis".to_owned()),
-        Side::On => Err("the profile has no point off the axis".to_owned()),
+        Side::On => Err("the profile shows no point off the axis".to_owned()),
     }
 }
 
@@ -1045,61 +908,47 @@ fn revolve(
     let Some(profile) = run.geometry.first() else {
         return Err("the revolution has no profile geometry".to_owned());
     };
-    let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    let kind = slots.scalar(KIND_AFTER_NAME, "extent kind", Double)?;
     if !is(kind, KIND_FINITE) && !is(kind, KIND_FULL_TURN) {
         return Err(format!(
             "the extent kind {kind} of a revolve is not 13 or 17"
         ));
     }
-    let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
+    let side = slots.scalar(SIDE_AFTER_NAME, "side", Double)?;
     let axis = axis(cluster, types, object, end)?;
-    let angle = measure_slot(cluster, types, object, end, ANGLE_AFTER_NAME, "angle")?;
+    let angle = slots.scalar(ANGLE_AFTER_NAME, "angle", Measure)?;
     if angle <= 0.0 || angle > std::f64::consts::TAU + EPS_FULL_TURN {
         return Err(format!("the sweep angle {angle} is not in (0, 2*pi]"));
     }
-    let (span, sense_assumed) = if is(side, SIDE_BOTH) {
-        // The stored angle is the total sweep of both sides.
+    let (against, both) = profile_side(side)?;
+    let (span, sense_assumed) = if both {
         let total = Dimension::Literal(
             Angle::new(angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
         );
-        (Span::symmetric(total, SymmetricMeasure::Total), false)
+        (Span::symmetric(total, SymmetricMeasure::Total), None)
     } else {
         let full_turn = is(angle, std::f64::consts::TAU);
-        let (towards, assumed) = match towards_normal(&axis, profile, false) {
-            Ok(sign) => (sign, false),
-            Err(_) if full_turn => (towards_normal(&axis, profile, true)?, true),
-            Err(reason) => return Err(reason),
-        };
-        let sign = if is(side, SIDE_ALONG) {
-            towards
-        } else if is(side, SIDE_AGAINST) {
-            -towards
-        } else {
-            return Err(format!("the side value {side} is not 1, 2 or 3"));
-        };
+        let (towards, assumed) = towards_normal(&axis, profile, full_turn)?;
+        let sign = if against { -towards } else { towards };
         let turn = Dimension::Literal(
             Angle::new(sign * angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
         );
         (Span::one_side(Limit::Amount(turn)), assumed)
     };
-    if sense_assumed {
-        losses.push(SolidEdgeLossCode::FeatureRevolveSenseAssumed.note(format!(
-            "feature object {:#x}: the full-turn profile crosses the axis; positive rotation is assumed for side 2 and negative rotation for side 1; an edit to a partial angle requires a side choice",
-            object.id
-        )));
+    if let Some(reason) = sense_assumed {
+        losses.push(
+            SolidEdgeLossCode::FeatureRevolveSenseAssumed
+                .note(format!("feature object {:#x}: {reason}", object.id)),
+        );
     }
     let operation = FeatureOperation::Revolve(Box::new(Revolve {
-        profile: selection,
-        loops: None,
         axis: Some(Construction::<kinds::Axis> {
             resolved: Some(axis),
             ..Construction::default()
         }),
         span: Some(span),
-        fit: None,
-        output: output(run.cut),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Revolve::new(selection, output(run.cut))
     }));
     if is(kind, KIND_FULL_TURN) && !is(angle, std::f64::consts::TAU) {
         losses.push(SolidEdgeLossCode::FeatureRevolveAngleAssumed.note(format!(
@@ -1110,16 +959,9 @@ fn revolve(
     Ok(operation)
 }
 
-/// The model-space point of profile coordinates (`u`, `v`), in millimetres.
 pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
-    let origin = frame.origin.get();
-    let x = Vector3::from(frame.x_axis);
-    let y = Vector3::from(frame.y_axis);
-    Vector3::new(
-        origin.x + u * x.x + v * y.x,
-        origin.y + u * x.y + v * y.y,
-        origin.z + u * x.z + v * y.z,
-    )
+    let point = frame.model_point(Point2 { u, v });
+    Vector3::new(point.x, point.y, point.z)
 }
 
 fn entity_pick_filter_in<'a>(
@@ -1154,8 +996,6 @@ fn entity_pick_filter_in<'a>(
     (!entities.is_empty()).then_some(entities)
 }
 
-/// Entity identifiers in `selection` belonging to `sketch`, or `None` when
-/// `selection` picks the whole `sketch` (or selects no entity of `sketch`).
 pub(crate) fn entity_pick_filter(
     ir: &CadIr,
     sketch: &SketchId,
@@ -1179,14 +1019,14 @@ fn profile_from_iter<'a>(
     let frame = plane.resolved.clone()?;
     let filter = entity_pick_filter_in(&sketch.id, selection, rows.clone());
     let entities = rows.filter(|entity| {
-        entity.sketch == sketch.id && filter.as_ref().is_none_or(|set| set.contains(&entity.id))
+        entity.sketch == sketch.id
+            && entity.construction != Some(true)
+            && filter.as_ref().is_none_or(|set| set.contains(&entity.id))
     });
     let curves = entities
-        .filter_map(|entity| match &entity.definition {
-            EntityDefinition::Free(PlanarCurve::Point(_)) | EntityDefinition::Defined { .. } => {
-                None
-            }
-            EntityDefinition::Free(curve) => Some(curve.clone()),
+        .filter_map(|entity| match entity.definition.solved_curve()? {
+            PlanarCurve::Point(_) => None,
+            curve => Some(curve.clone()),
         })
         .collect();
     Some(Profile { frame, curves })
@@ -1216,17 +1056,23 @@ fn profile_of_selection_indexed(
     profile_from_iter(sketch, selection, rows)
 }
 
-/// The object of the first listed feature that can make or change a body:
-/// a function or a pattern group. Sketches, planes and folders precede it.
-fn first_feature(listed: &[Listed]) -> Option<u32> {
+/// The features that can create the first body. An object that does not read
+/// can have created it, so none follows one.
+fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
+    let mut empty = true;
     listed
         .iter()
-        .find(|entry| matches!(entry.kind, Kind::Function(_) | Kind::Group))
+        .filter(|entry| {
+            matches!(
+                entry.kind,
+                Kind::Function(_) | Kind::Group | Kind::Unreadable
+            )
+        })
+        .take_while(move |entry| std::mem::replace(&mut empty, entry.suppressed == Some(true)))
         .map(|entry| entry.object)
 }
 
-/// A protrusion that no feature precedes creates the part's first body.
-fn create_body(operation: &mut FeatureOperation) {
+pub(crate) fn create_body(operation: &mut FeatureOperation) {
     let Some(output) = operation.solid_output_mut() else {
         return;
     };
@@ -1241,20 +1087,16 @@ fn create_body(operation: &mut FeatureOperation) {
     }
 }
 
-/// Let the first listed feature create the part's body where it is a
-/// protrusion of any kind (§6.1).
+/// Let the first active feature, and each suppressed one before it, create the
+/// part's body where it is a protrusion of any kind (§6.1).
 pub(crate) fn create_first_body(listed: &[Listed], ir: &mut CadIr) {
-    let Some(id) = first_feature(listed).map(feature_id) else {
-        return;
-    };
-    if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
-        create_body(&mut feature.definition.operation);
+    for id in first_features(listed).map(feature_id) {
+        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+            create_body(&mut feature.definition.operation);
+        }
     }
 }
 
-/// State the extent of each extrude and revolve feature whose profile is a
-/// stated sketch. A feature that does not read keeps its unresolved operation
-/// and adds `feature.extent-unread`.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1263,7 +1105,12 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = crate::features::feature_indices(&ir.design.features);
+    let legacy_storage = types.has_legacy_feature_storage();
+    let active_older = listed
+        .iter()
+        .filter(|entry| legacy_storage && entry.suppressed == Some(false))
+        .map(|entry| entry.object)
+        .collect::<BTreeSet<_>>();
     let sketch_indices = ir
         .design
         .sketches
@@ -1284,20 +1131,32 @@ pub(crate) fn project(
             .or_default()
             .push(i);
     }
-    for (object_id, function, object, end) in part_functions(cluster, types, listed, |_| true) {
-        let Some(shape) = shape(function) else {
-            continue;
-        };
-        let id = feature_id(object_id);
-        let mut unread = 0_usize;
-        let read = match shape {
-            Shape::Extrude { cut } => (|| {
-                let profiles = crate::sketches::extrusion_profiles(cluster, types, &object, end)?;
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |function| {
+            matches!(
+                function,
+                PROTRUSION_FUNCTION
+                    | CUTOUT_FUNCTION
+                    | crate::feature_list::SHEET_CUTOUT_FUNCTION
+                    | REVOLVED_PROTRUSION_FUNCTION
+                    | REVOLVED_CUTOUT_FUNCTION
+            )
+        },
+        ir,
+        losses,
+        |feature, function, object, end, ir, losses| {
+            let object_id = object.id;
+            let id = &feature.id;
+            let cut = !matches!(function, PROTRUSION_FUNCTION | REVOLVED_PROTRUSION_FUNCTION);
+            let extruded = |losses: &mut Vec<LossNote>| {
+                let profiles = crate::sketches::extrusion_profiles(cluster, types, object, end)?;
                 let mut stated_profiles = Vec::new();
                 let mut sketches = Vec::new();
                 for &profile in &profiles {
-                    if let Ok(sketch) =
-                        crate::sketches::stated_sketch(ir, &id, profile, "extrusion")
+                    if let Ok(sketch) = crate::sketches::stated_sketch(ir, id, profile, "extrusion")
                     {
                         stated_profiles.push(profile);
                         if !sketches.contains(&sketch) {
@@ -1312,7 +1171,7 @@ pub(crate) fn project(
                     ir,
                     cluster,
                     types,
-                    &id,
+                    id,
                     &stated_profiles,
                     false,
                     "extrusion",
@@ -1342,25 +1201,25 @@ pub(crate) fn project(
                     profile_side_unread,
                     limit_note,
                     draft_note,
-                } = extrude(cluster, types, &object, end, selection, &run)?;
+                } = extrude(cluster, types, object, end, selection, &run)?;
                 let has_draft = draft_note.is_some();
                 losses.extend(limit_note);
                 losses.extend(draft_note);
-                if function == crate::features::SHEET_CUTOUT_FUNCTION {
+                if function == crate::feature_list::SHEET_CUTOUT_FUNCTION {
                     let shifted = extrude_profile_shift(profiles.len())
                         .and_then(|shift| end.checked_add(shift))
                         .ok_or_else(|| "the parameter offset overflows".to_owned())?;
                     losses.extend(sheet_cut::state(
                         cluster,
                         types,
-                        &object,
+                        object,
                         shifted,
                         ir,
-                        &id,
+                        id,
                         &mut operation,
                     ));
                 }
-                let side = open_side::read(ir, cluster, types, &object, end, &profiles, &run);
+                let side = open_side::read(ir, cluster, types, object, end, &profiles, &run);
                 let all_closed = profiles.len() > 1
                     && profiles.len() == stated_profiles.len()
                     && !profile_side_unread
@@ -1369,15 +1228,19 @@ pub(crate) fn project(
                         crate::sketches::profile_is_closed_complete(cluster, types, *profile)
                     });
                 if let FeatureOperation::Extrude(extrude) = &mut operation {
+                    let ends = open_join::extrusion_ends(extrude.span.as_ref());
                     let target = &mut extrude.native_options;
-                    open_side::state(side, object.id, !cut, target, losses);
+                    let open = open_side::state(side, object.id, !cut, target, losses);
+                    if open && !cut && active_older.contains(&object_id) {
+                        open_join::state(object, &run, ends, target, losses);
+                    }
                 }
                 if profile_side_unread {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                         "feature object {object_id:#x}: the profile side does not read; the feature keeps its profiles and extent and leaves its members unstated"
                     )));
                 }
-                unread = profiles.len() - stated_profiles.len();
+                let unread = profiles.len() - stated_profiles.len();
                 if unread > 0 {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                         "feature object {:#x}: {unread} of {} profiles do not read; the feature \
@@ -1392,7 +1255,7 @@ pub(crate) fn project(
                         .and_then(|shift| end.checked_add(shift))
                         .ok_or_else(|| "the parameter offset overflows".to_owned())
                         .and_then(|shifted| {
-                            slot(&object, shifted, multi_profile_slots::PROFILE_SIDE)
+                            slot(object, shifted, multi_profile_slots::PROFILE_SIDE)
                         })?
                         == 0
                 {
@@ -1403,37 +1266,17 @@ pub(crate) fn project(
                         object.id
                     )));
                 }
-                if matches!(&operation, FeatureOperation::Extrude(extrude)
-                    if matches!(&extrude.span, Some(Span::Between { start, end })
-                        if matches!(start.as_ref(), Limit::ToPlane(_)) || matches!(end.as_ref(), Limit::ToPlane(_))))
+                charge_key_point(&operation, object_id, losses);
+                if ends_at_key_points(&operation).0 {
+                    let shift = extrude_profile_shift(profiles.len())
+                        .and_then(|shift| end.checked_add(shift))
+                        .ok_or_else(|| "the parameter offset overflows".to_owned())?;
+                    let slots = FeatureSlots::new(cluster, types, object, shift);
+                    charge_external_vertex(&slots, DEPTH_AFTER_NAME, "", &mut operation, losses);
+                }
+                if profiles.len() > 1
+                    && !combination::settled(ir, cluster, types, function, &profiles)
                 {
-                    losses.push(SolidEdgeLossCode::FeatureLimitPlanesAssumed.note(format!(
-                        "feature object {object_id:#x}: the start reference plane and end reference plane or topology proxy are assumed to limit the extent; an end face uses the proxy identifier and an end body its body identifier as a native pick"
-                    )));
-                }
-                let (key_point, both) = match &operation {
-                    FeatureOperation::Extrude(extrude) => match &extrude.span {
-                        Some(Span::Between { end, .. }) => {
-                            (matches!(end.as_ref(), Limit::ToPoint(_)), false)
-                        }
-                        Some(Span::Symmetric {
-                            limit: Some(limit), ..
-                        }) => (matches!(limit.as_ref(), Limit::ToPoint(_)), true),
-                        _ => (false, false),
-                    },
-                    _ => (false, false),
-                };
-                if key_point && both {
-                    losses.push(SolidEdgeLossCode::FeatureKeyPointSidesAssumed.note(format!(
-                        "feature object {object_id:#x}: the extent to both sides is assumed to reach the key point on one side and the same distance on the other"
-                    )));
-                }
-                if key_point {
-                    losses.push(SolidEdgeLossCode::FeatureKeyPointPickAssumed.note(
-                        format!("feature object {object_id:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved")
-                    ));
-                }
-                if profiles.len() > 1 {
                     losses.push(
                         SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(format!(
                             "feature object {object_id:#x}: consecutive profiles are assumed to \
@@ -1443,49 +1286,41 @@ pub(crate) fn project(
                         )),
                     );
                 }
-                unread += usize::from(profile_side_unread) + usize::from(has_draft);
-                Ok(operation)
-            })(),
-            Shape::Revolve { cut } => {
+                Ok((operation, unread > 0 || profile_side_unread || has_draft))
+            };
+            let revolved = |losses: &mut Vec<LossNote>| {
                 let stored = end
                     .checked_add(crate::sketches::PROFILE_AFTER_NAME)
                     .and_then(|at| View::u32_le_at(object.bytes, at));
                 let sketch = stored
                     .and_then(|profile| {
-                        crate::sketches::stated_sketch(ir, &id, profile, "revolution").ok()
+                        crate::sketches::stated_sketch(ir, id, profile, "revolution").ok()
                     })
-                    .or_else(|| sketch_by_owner.get(&id).cloned());
-                let Some(sketch) = sketch else {
-                    continue;
-                };
+                    .or_else(|| sketch_by_owner.get(id).cloned())
+                    .ok_or_else(|| "the revolution has no stated sketch".to_owned())?;
                 let selection = stored
                     .and_then(|profile| {
                         crate::sketches::profiles_selection(
                             ir,
                             cluster,
                             types,
-                            &id,
+                            id,
                             &[profile],
                             false,
                             "revolution",
                         )
                         .ok()
                     })
-                    .or_else(|| profile_selection(&sketch).ok());
-                let (Some(selection), Some(profile)) = (
-                    selection.clone(),
-                    selection.and_then(|sel| {
-                        profile_of_selection_indexed(
-                            ir,
-                            &sketch,
-                            &sel,
-                            &sketch_indices,
-                            &entities_by_sketch,
-                        )
-                    }),
-                ) else {
-                    continue;
-                };
+                    .or_else(|| profile_selection(&sketch).ok())
+                    .ok_or_else(|| "the revolution has no profile selection".to_owned())?;
+                let profile = profile_of_selection_indexed(
+                    ir,
+                    &sketch,
+                    &selection,
+                    &sketch_indices,
+                    &entities_by_sketch,
+                )
+                .ok_or_else(|| "the revolution has no profile geometry".to_owned())?;
                 let run = ProfileRun {
                     geometry: std::slice::from_ref(&profile),
                     sketch_count: 1,
@@ -1494,47 +1329,42 @@ pub(crate) fn project(
                     cut,
                     keys,
                 };
-                revolve(cluster, types, &object, end, selection, &run, losses).map(
+                revolve(cluster, types, object, end, selection, &run, losses).map(
                     |mut operation| {
                         if let FeatureOperation::Revolve(ref mut definition) = operation {
                             let profiles = stored.as_slice();
                             let side =
-                                open_side::read(ir, cluster, types, &object, end, profiles, &run);
+                                open_side::read(ir, cluster, types, object, end, profiles, &run);
+                            let ends = open_join::revolution_ends(definition.span.as_ref());
                             let target = &mut definition.native_options;
-                            // Several chains are settled for extruded cutouts only.
-                            open_side::state(side, object.id, true, target, losses);
+                            let open = open_side::state(side, object.id, true, target, losses);
+                            if open && !cut && active_older.contains(&object_id) {
+                                open_join::state(object, &run, ends, target, losses);
+                            }
                         }
-                        operation
+                        (operation, false)
                     },
                 )
-            }
-        };
-        match read {
-            Ok(operation) => {
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&i| ir.design.features.get_mut(i))
-                {
-                    feature.definition.operation = operation;
-                    if unread > 0 {
-                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                    }
-                }
-            }
-            Err(reason) => {
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&i| ir.design.features.get_mut(i))
-                {
-                    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                }
-                losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+            };
+            let read = if matches!(
+                function,
+                REVOLVED_PROTRUSION_FUNCTION | REVOLVED_CUTOUT_FUNCTION
+            ) {
+                revolved(losses)
+            } else {
+                extruded(losses)
+            };
+            read.map_err(|reason: String| {
+            (
+                SolidEdgeLossCode::FeatureExtentUnread,
+                format!(
                     "the extent of feature object {object_id:#x} ({function}) does not read: {reason}; the \
                      feature stays unresolved"
-                )));
-            }
-        }
-    }
+                ),
+            )
+        })
+        },
+    );
 }
 
 #[cfg(test)]

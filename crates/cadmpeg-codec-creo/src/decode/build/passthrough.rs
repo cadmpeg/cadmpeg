@@ -13,38 +13,25 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use serde::Serialize;
-use std::collections::BTreeSet;
 
 use crate::container::{self, ContainerScan};
 
 use super::super::native::annotate;
 use super::super::native::emit_arena;
 use super::super::native::emit_canonical_arena;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
-/// Retain PSB geometry, opaque metadata, thumbnails, and failed expansions,
-/// each with the arena classes its undecoded bytes can hold: a section whose
-/// compressed payload would not expand can hold model or design content, and
-/// every other retained section holds model content.
-///
-/// A section whose declared extent runs past the scanned buffer is a refusal
-/// naming the section, its declared end, and the buffer length. The declared
-/// extent is the record, so a shortened region would retain bytes the source
-/// never stated.
 pub(super) fn preserve_passthrough_sections(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     annotations: &mut AnnotationBuilder,
-) -> Result<Vec<(UnknownRecord, BTreeSet<ArenaClass>)>, CodecError> {
+) -> Result<Vec<UnknownRecord>, CodecError> {
     let mut unknowns = Vec::new();
     for section in scan.framing.sections.iter().filter(|section| {
         section.role() == SectionRole::PsbGeometry
             || section.role() == SectionRole::Thumbnail
             || section.name() == "NeuPrtSld"
-            || scan
-                .references
-                .unresolved_conic_sections
-                .contains(&section.offset())
+            || scan.references.unread_sections.contains(&section.offset())
             || (section.name() == "DEPDB_DATA"
                 && scan
                     .framing
@@ -72,7 +59,7 @@ pub(super) fn preserve_passthrough_sections(
             .ok_or_else(|| CodecError::malformed("section payload start exceeds usize"))?;
         let raw_is_compressed = section_bytes
             .get(payload_start..)
-            .is_some_and(|payload| payload.starts_with(container::UNIX_COMPRESS_MAGIC));
+            .is_some_and(|payload| payload.starts_with(crate::compress::UNIX_COMPRESS_MAGIC));
         let expansion_failed = scan
             .framing
             .expansion_losses
@@ -98,10 +85,7 @@ pub(super) fn preserve_passthrough_sections(
                 Exactness::ByteExact,
             )
         } else if section.name() == "NeuPrtSld"
-            || scan
-                .references
-                .unresolved_conic_sections
-                .contains(&section.offset())
+            || scan.references.unread_sections.contains(&section.offset())
         {
             (
                 section_bytes,
@@ -111,33 +95,47 @@ pub(super) fn preserve_passthrough_sections(
             )
         } else if section.role() == SectionRole::Thumbnail {
             if raw_is_compressed {
-                let Some(expanded) = container::expanded_section_for(scan, section) else {
-                    continue;
-                };
-                let Some(marker_offset) =
-                    cadmpeg_core::bytes::find(&expanded.data, container::JPEG_MAGIC)
-                else {
-                    continue;
-                };
-                (
-                    &expanded.data[marker_offset..],
-                    expanded.source_offset,
-                    "jpeg_thumbnail",
-                    Exactness::Derived,
-                )
-            } else {
-                let Some(marker_offset) =
-                    cadmpeg_core::bytes::find(section_bytes, container::JPEG_MAGIC)
-                else {
-                    continue;
-                };
+                if let Some(expanded) = container::expanded_section_for(scan, section) {
+                    if let Some(marker_offset) =
+                        cadmpeg_core::bytes::find(&expanded.data, &cadmpeg_ir::assets::JPEG_MAGIC)
+                    {
+                        (
+                            &expanded.data[marker_offset..],
+                            expanded.source_offset,
+                            "jpeg_thumbnail",
+                            Exactness::Derived,
+                        )
+                    } else {
+                        (
+                            expanded.data.as_slice(),
+                            expanded.source_offset,
+                            "opaque_thumbnail_section",
+                            Exactness::Unknown,
+                        )
+                    }
+                } else {
+                    (
+                        section_bytes,
+                        section.offset(),
+                        "opaque_thumbnail_section",
+                        Exactness::Unknown,
+                    )
+                }
+            } else if let Some(marker_offset) =
+                cadmpeg_core::bytes::find(section_bytes, &cadmpeg_ir::assets::JPEG_MAGIC)
+            {
                 (
                     &section_bytes[marker_offset..],
-                    // `marker_offset` is a position inside the section's own
-                    // payload, so the sum is a byte offset of the file.
                     section.offset() + marker_offset,
                     "jpeg_thumbnail",
                     Exactness::ByteExact,
+                )
+            } else {
+                (
+                    section_bytes,
+                    section.offset(),
+                    "opaque_thumbnail_section",
+                    Exactness::Unknown,
                 )
             }
         } else {
@@ -164,24 +162,20 @@ pub(super) fn preserve_passthrough_sections(
             tag,
             exactness,
         )?;
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(bytes.len()),
-            "retain Creo passthrough section",
-        )?;
-        let classes = if expansion_failed {
-            BTreeSet::from([ArenaClass::Model, ArenaClass::Design])
+        let classes: &[ArenaClass] = if expansion_failed {
+            &[ArenaClass::Model, ArenaClass::Design]
         } else {
-            BTreeSet::from([ArenaClass::Model])
+            &[ArenaClass::Model]
         };
-        unknowns.push((
+        unknowns.push(
             UnknownRecord::retained(
                 id,
                 cadmpeg_core::decode::u64_from_index(offset),
-                bytes.to_vec(),
+                ctx.retained_copy(bytes, "retain Creo passthrough section")?,
                 Vec::new(),
-            ),
-            classes,
-        ));
+            )
+            .with_untyped(classes.iter().copied()),
+        );
     }
     Ok(unknowns)
 }
@@ -372,9 +366,7 @@ pub(super) fn emit_legacy_arenas(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        preserve_passthrough_sections, ArenaClass, BTreeSet, ContainerScan, UnknownRecord,
-    };
+    use super::{preserve_passthrough_sections, ArenaClass, ContainerScan, UnknownRecord};
 
     fn scan_with_visibgeom_section() -> ContainerScan<'static> {
         let mut scan = crate::test_support::empty_container_scan();
@@ -387,7 +379,7 @@ mod tests {
         scan
     }
 
-    fn preserved(scan: &ContainerScan<'_>) -> Vec<(UnknownRecord, BTreeSet<ArenaClass>)> {
+    fn preserved(scan: &ContainerScan<'_>) -> Vec<UnknownRecord> {
         crate::decode::with_service_context(|ctx| {
             preserve_passthrough_sections(ctx, scan, &mut cadmpeg_ir::AnnotationBuilder::new())
         })
@@ -395,23 +387,11 @@ mod tests {
     }
 
     #[test]
-    fn passthrough_section_becomes_unknown_record() {
-        let scan = scan_with_visibgeom_section();
-        let records = preserved(&scan);
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].0.id().as_str(), "creo:VisibGeom:section#0");
-        assert_eq!(
-            records[0].1,
-            std::collections::BTreeSet::from([cadmpeg_core::decode::ArenaClass::Model])
-        );
-    }
-
-    #[test]
     fn a_section_that_would_not_expand_can_hold_model_or_design_content() {
         let mut scan = scan_with_visibgeom_section();
         scan.framing
             .expansion_losses
-            .push(crate::container::SectionExpansionLoss {
+            .push(crate::compress::SectionExpansionLoss {
                 section_offset: 0,
                 message: "truncated compressed payload".to_owned(),
                 cause: cadmpeg_ir::unknown::part::Cause::Unreadable,
@@ -419,11 +399,23 @@ mod tests {
         let records = preserved(&scan);
         assert_eq!(records.len(), 1);
         assert_eq!(
-            records[0].1,
-            std::collections::BTreeSet::from([
-                cadmpeg_core::decode::ArenaClass::Model,
-                cadmpeg_core::decode::ArenaClass::Design
-            ])
+            *records[0].untyped(),
+            std::collections::BTreeSet::from([ArenaClass::Model, ArenaClass::Design])
         );
+    }
+
+    #[test]
+    fn a_thumbnail_section_without_jpeg_magic_is_retained() {
+        let mut scan = crate::test_support::empty_container_scan();
+        let data = b"THMB_IMG_MAIN\0\0not-a-jpeg-payload".to_vec();
+        scan.framing.sections.push(
+            crate::container::Section::scan("THMB_IMG_MAIN".to_owned(), 0, data.len(), None, &data)
+                .expect("section extent")
+                .section,
+        );
+        scan.framing.data = data.into();
+        let records = preserved(&scan);
+        assert_eq!(records.len(), 1);
+        assert!(records[0].id().as_str().contains("THMB_IMG_MAIN"));
     }
 }

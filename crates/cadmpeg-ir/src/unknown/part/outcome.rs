@@ -110,11 +110,7 @@ impl<'a> PartOutcome<'a> {
         if inspect {
             part = part.digest_only();
         }
-        let error = match cause {
-            Cause::Unreadable => CodecError::Malformed(detail.to_owned()),
-            Cause::Undecoded => CodecError::NotImplemented(detail.to_owned()),
-        };
-        ctx.give_up_part(part, cause, error).map(Some)
+        ctx.give_up_part(part, cause, cause.error(detail)).map(Some)
     }
 }
 

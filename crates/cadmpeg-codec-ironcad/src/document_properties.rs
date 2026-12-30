@@ -4,53 +4,54 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::CompoundSnapshot;
-use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
-use cadmpeg_core::text::{attribute_text_checked, NonBlankString};
+use cadmpeg_container::property_set::frame::{
+    Dictionary, NamePadding, PropertyEntry, PropertySetStream, Section,
+};
+use cadmpeg_container::property_set::value::{
+    StoredText, Value, ValueHeader, CODE_PAGE_UTF16, VT_FILETIME, VT_I2, VT_LPWSTR, VT_UI4,
+};
+use cadmpeg_container::property_set::{
+    Fault, DOCUMENT_SUMMARY_INFORMATION as DOCUMENT_SUMMARY, PID_CODE_PAGE, PID_DICTIONARY,
+    PID_LOCALE, SUMMARY_INFORMATION as SUMMARY, USER_DEFINED_PROPERTIES as USER_DEFINED,
+};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::text::{attribute_text_checked, stored_guid_text, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use crate::layout::{
-    property_set_dictionary_entry as dictionary_entry,
-    property_set_property_entry as property_entry, property_set_section_entry as section_entry,
-    property_set_section_header as section_header, property_set_stream_header as stream_header,
-    property_set_value_header as value_header,
-};
+use crate::container::{self, DocumentKind, Spare};
 use crate::loss::IronCadLossCode;
 
-/// The stream that holds the summary-information property set.
 pub(crate) const SUMMARY_INFORMATION: &str = "\u{5}SummaryInformation";
 
-/// The stream that holds the document-summary and user-defined property sets.
 pub(crate) const DOCUMENT_SUMMARY_INFORMATION: &str = "\u{5}DocumentSummaryInformation";
 
-/// `F29F85E0-4FF9-1068-AB91-08002B27B3D9`, in stored byte order.
-const SUMMARY: [u8; 16] = [
-    0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3, 0xd9,
-];
-
-/// `D5CDD502-2E9C-101B-9397-08002B2CF9AE`, in stored byte order.
-const DOCUMENT_SUMMARY: [u8; 16] = [
-    0x02, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c, 0xf9, 0xae,
-];
-
-/// `D5CDD505-2E9C-101B-9397-08002B2CF9AE`, in stored byte order.
-const USER_DEFINED: [u8; 16] = [
-    0x05, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c, 0xf9, 0xae,
-];
-
-const PID_DICTIONARY: u32 = 0;
-const PID_CODE_PAGE: u32 = 1;
-const PID_LOCALE: u32 = 0x8000_0000;
+const PID_TITLE: u32 = 2;
+const PID_SUBJECT: u32 = 3;
+const PID_AUTHOR: u32 = 4;
+const PID_KEYWORDS: u32 = 5;
+const PID_COMMENTS: u32 = 6;
+const PID_TEMPLATE: u32 = 7;
 const PID_LAST_AUTHOR: u32 = 8;
+const PID_REVISION_NUMBER: u32 = 9;
+const PID_CREATE_TIME: u32 = 12;
+const PID_LAST_SAVE_TIME: u32 = 13;
+const PID_APP_NAME: u32 = 18;
 
-/// The code page under which the dictionary names are UTF-16LE.
-const CODE_PAGE_UTF16: i16 = 1200;
+const PID_CATEGORY: u32 = 2;
+const PID_MANAGER: u32 = 14;
+const PID_COMPANY: u32 = 15;
 
-const VT_I2: u16 = 0x0002;
-const VT_UI4: u16 = 0x0013;
-const VT_LPWSTR: u16 = 0x001f;
-const VT_FILETIME: u16 = 0x0040;
+const VT_I4: u16 = 0x0003;
+const VT_LPSTR: u16 = 0x001e;
+const CODE_PAGE_WIN1252: u16 = 1252;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    Scene,
+    Drawing,
+}
 
 /// The user-defined properties that §1.4 lists: the stored name, the type,
 /// and the attribute key.
@@ -65,27 +66,32 @@ const USER_PROPERTIES: [(&str, u16, &str); 8] = [
     ("File Name With Full Path", VT_LPWSTR, "file_path"),
 ];
 
-/// The most `ironcad/property.unread` notes that name a part of one stream.
+const DRAWING_TEXT_USER_PROPERTIES: [(&str, &str); 11] = [
+    ("Last Saved In", "last_saved_in"),
+    ("DocumentVersion", "document_version"),
+    ("ShapeVersion", "shape_version"),
+    ("TreeShapeVersion", "tree_shape_version"),
+    ("DrawingVersion", "drawing_version"),
+    ("AppVersion", "app_version"),
+    ("ApplicationVersion", "app_version"),
+    ("File Name", "file_name"),
+    ("File Name With Full Path", "file_path"),
+    ("ReferencedScene", "referenced_scene"),
+    ("LinkedScene", "referenced_scene"),
+];
+
 const UNREAD_NOTES: usize = 32;
 
-/// The most characters of a property name that a note shows.
 const NOTE_NAME_CHARS: usize = 64;
 
-/// What one property-set stream states.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Properties {
-    /// The source attributes, by key, in stored order, then `locale`.
     pub(crate) attributes: Vec<(&'static str, String)>,
-    /// One clause for each of the first `UNREAD_NOTES` parts of the stream
-    /// that are not read.
     pub(crate) unread: Vec<String>,
-    /// The number of other parts of the stream that are not read.
     pub(crate) unread_more: usize,
 }
 
 impl Properties {
-    /// Records the clause of a part that is not read, or counts the part once
-    /// `UNREAD_NOTES` clauses are recorded.
     fn skip(&mut self, clause: impl FnOnce() -> String) {
         if self.unread.len() < UNREAD_NOTES {
             self.unread.push(clause());
@@ -95,164 +101,66 @@ impl Properties {
     }
 }
 
-/// The reason a property-set stream or a section does not read.
 pub(crate) type Refusal = &'static str;
 
-/// One stored property value of a type that §1.4 lists.
-enum Value {
-    I2(i16),
-    Ui4(u32),
-    Text(String),
-    FileTime(u64),
-}
-
-impl Value {
-    fn text(self) -> Option<String> {
-        match self {
-            Self::Text(text) => Some(text),
-            Self::FileTime(ticks) => Some(ticks.to_string()),
-            Self::Ui4(value) => Some(value.to_string()),
-            Self::I2(_) => None,
-        }
-    }
-}
-
-/// The window of `view` from `start` to `end`, relative to its first byte.
-fn within(view: View<'_>, start: u64, end: u64) -> Option<View<'_>> {
-    let start = view.start().checked_add(usize::try_from(start).ok()?)?;
-    let end = view.start().checked_add(usize::try_from(end).ok()?)?;
-    view.child(start, end)
-}
-
-fn u16_at(view: View<'_>, offset: u64) -> Result<u16, Refusal> {
-    let mut field = within(view, offset, offset + 2).ok_or(TRUNCATED)?;
-    field.req_u16_le().map_err(|_| TRUNCATED)
-}
-
-fn u32_at(view: View<'_>, offset: u64) -> Result<u32, Refusal> {
-    let mut field = within(view, offset, offset + 4).ok_or(TRUNCATED)?;
-    field.req_u32_le().map_err(|_| TRUNCATED)
-}
-
-/// The `u16` at `offset` of the fixed record `record`.
-fn field_u16(record: View<'_>, offset: usize) -> Result<u16, Refusal> {
-    u16_at(record, u64_from_index(offset))
-}
-
-/// The `u32` at `offset` of the fixed record `record`.
-fn field_u32(record: View<'_>, offset: usize) -> Result<u32, Refusal> {
-    u32_at(record, u64_from_index(offset))
-}
-
-const TRUNCATED: Refusal = "a field lies outside the stream or its section";
-
-/// The refusal of a stream whose strings the retained-byte budget left by the
-/// scene cannot hold.
 pub(crate) const OVER_BUDGET: Refusal =
     "the retained_bytes budget left by the scene cannot hold its properties";
 
-/// Reads the UTF-16 string of `count` code units at the cursor of `view`,
-/// without its terminating NUL, after taking its stored byte length from the
-/// `left` bytes that the strings of the stream may still take.
-fn utf16(view: &mut View<'_>, count: u32, left: &mut u64) -> Result<String, Refusal> {
-    let units = bounded_len(u64::from(count), 2, view.remaining()).ok_or(TRUNCATED)?;
-    let bytes = u64_from_index(units).checked_mul(2).ok_or(TRUNCATED)?;
-    *left = left.checked_sub(bytes).ok_or(OVER_BUDGET)?;
-    let mut text = Vec::with_capacity(units);
-    for _ in 0..units {
-        text.push(view.req_u16_le().map_err(|_| TRUNCATED)?);
-    }
-    if text.pop() != Some(0) {
-        return Err("a string does not end with a NUL code unit");
-    }
-    String::from_utf16(&text).map_err(|_| "a string is not valid UTF-16")
+fn text(stored: StoredText<'_>, left: &mut u64) -> Result<String, Refusal> {
+    let bytes = stored.view.window().len();
+    *left = left.checked_sub(u64_from_index(bytes)).ok_or(OVER_BUDGET)?;
+    stored.decode().map_err(Fault::reason)
 }
 
-/// The type of the property value at `offset` of `section`.
-fn kind(section: View<'_>, offset: u64) -> Result<u16, Refusal> {
-    let header =
-        within(section, offset, offset + u64_from_index(value_header::LEN)).ok_or(TRUNCATED)?;
-    field_u16(header, value_header::TYPE)
+fn kind(section: &Section<'_>, offset: u32) -> Result<u16, Fault> {
+    ValueHeader::read(&mut section.value_at(offset)?).map(|header| header.type_code)
 }
 
-/// The value of type `kind` of the property at `offset` of `section`, or
-/// `None` for a type that §1.4 does not list. A string takes its stored byte
-/// length from `left`.
-fn value(
-    section: View<'_>,
-    offset: u64,
+fn value<'a>(
+    section: &Section<'a>,
+    offset: u32,
     kind: u16,
-    left: &mut u64,
-) -> Result<Option<Value>, Refusal> {
-    let start = offset + u64_from_index(value_header::LEN);
-    Ok(Some(match kind {
-        VT_I2 => {
-            let mut field = within(section, start, start + 2).ok_or(TRUNCATED)?;
-            Value::I2(field.req_i16_le().map_err(|_| TRUNCATED)?)
-        }
-        VT_UI4 => Value::Ui4(u32_at(section, start)?),
-        VT_FILETIME => Value::FileTime(
-            u64::from(u32_at(section, start)?) | (u64::from(u32_at(section, start + 4)?) << 32),
-        ),
-        VT_LPWSTR => {
-            let mut rest = within(
-                section,
-                start,
-                u64_from_index(section.end() - section.start()),
-            )
-            .ok_or(TRUNCATED)?;
-            let count = rest.req_u32_le().map_err(|_| TRUNCATED)?;
-            Value::Text(utf16(&mut rest, count, left)?)
-        }
-        _ => return Ok(None),
-    }))
+    code_page: u16,
+) -> Result<Value<'a>, Fault> {
+    let mut cursor = section.value_at(offset)?;
+    ValueHeader::read(&mut cursor)?;
+    Value::read(&mut cursor, kind, code_page)
 }
 
-/// The name of each property identifier of the dictionary at `offset` of
-/// `section`, or `None` for an identifier that the dictionary names more than
-/// once, up to the first entry that does not read, and the reason that entry
-/// does not read.
 fn dictionary(
-    section: View<'_>,
-    offset: u64,
+    section: &Section<'_>,
+    offset: u32,
+    code_page: u16,
     left: &mut u64,
 ) -> (BTreeMap<u32, Option<String>>, Option<Refusal>) {
     let mut names = BTreeMap::new();
-    let refusal = dictionary_entries(section, offset, &mut names, left).err();
+    let refusal = dictionary_entries(section, offset, code_page, &mut names, left).err();
     (names, refusal)
 }
 
 fn dictionary_entries(
-    section: View<'_>,
-    offset: u64,
+    section: &Section<'_>,
+    offset: u32,
+    code_page: u16,
     names: &mut BTreeMap<u32, Option<String>>,
     left: &mut u64,
 ) -> Result<(), Refusal> {
-    let mut view = within(
-        section,
-        offset,
-        u64_from_index(section.end() - section.start()),
-    )
-    .ok_or(TRUNCATED)?;
-    let count = view.req_u32_le().map_err(|_| TRUNCATED)?;
-    let entries = view
-        .counted(u64::from(count), dictionary_entry::LEN)
-        .ok_or("the dictionary lies outside its section")?
-        .get();
-    for _ in 0..entries {
-        let prefix = view
-            .req_take_child(dictionary_entry::LEN)
-            .map_err(|_| TRUNCATED)?;
-        let id = field_u32(prefix, dictionary_entry::PROPERTY_ID)?;
-        let length = field_u32(prefix, dictionary_entry::NAME_LENGTH)?;
-        let name = utf16(&mut view, length, left)?;
-        let padding = (length % 2) * 2;
-        view.req_take(usize::try_from(padding).map_err(|_| TRUNCATED)?)
-            .map_err(|_| TRUNCATED)?;
-        names
-            .entry(id)
-            .and_modify(|stated: &mut Option<String>| *stated = None)
-            .or_insert(Some(name));
+    let padding = if code_page == CODE_PAGE_UTF16 {
+        NamePadding::Any
+    } else {
+        NamePadding::Packed
+    };
+    let entries = section
+        .value_at(offset)
+        .and_then(|view| Dictionary::read(view, code_page, padding))
+        .map_err(Fault::reason)?;
+    for entry in entries {
+        let (id, name) = entry.map_err(Fault::reason)?;
+        if name.view.window().is_empty() {
+            return Err(Fault::Unterminated.reason());
+        }
+        let name = text(name, left)?;
+        cadmpeg_core::decode::insert_unique(names, id, name);
     }
     Ok(())
 }
@@ -267,59 +175,48 @@ fn set_name(fmtid: [u8; 16]) -> Option<&'static str> {
     }
 }
 
-/// The format identifier of the section entry `entry`, in the canonical GUID
-/// form.
-fn guid(entry: View<'_>) -> Result<String, Refusal> {
-    let mut fields = entry;
-    fields.skip(section_entry::FMTID).ok_or(TRUNCATED)?;
-    let data1 = fields.req_u32_le().map_err(|_| TRUNCATED)?;
-    let data2 = fields.req_u16_le().map_err(|_| TRUNCATED)?;
-    let data3 = fields.req_u16_le().map_err(|_| TRUNCATED)?;
-    let [d0, d1, d2, d3, d4, d5, d6, d7] = fields.array().ok_or(TRUNCATED)?;
-    Ok(format!(
-        "{data1:08X}-{data2:04X}-{data3:04X}-{d0:02X}{d1:02X}-\
-         {d2:02X}{d3:02X}{d4:02X}{d5:02X}{d6:02X}{d7:02X}"
-    ))
-}
-
 /// Reads one property-set stream, whose sets §1.4 gives as `sets`, into the
 /// attributes that §1.4 lists. Its dictionary names and listed strings take
 /// at most `available` bytes; a stream that needs more is refused with
 /// [`OVER_BUDGET`] before the string that does not fit is allocated.
+#[cfg(test)]
 pub(crate) fn read(
     stream: View<'_>,
     sets: &[[u8; 16]],
     available: u64,
 ) -> Result<Properties, Refusal> {
+    read_profile(stream, sets, available, Profile::Scene)
+}
+
+#[cfg(test)]
+pub(crate) fn read_drawing(
+    stream: View<'_>,
+    sets: &[[u8; 16]],
+    available: u64,
+) -> Result<Properties, Refusal> {
+    read_profile(stream, sets, available, Profile::Drawing)
+}
+
+fn read_profile(
+    stream: View<'_>,
+    sets: &[[u8; 16]],
+    available: u64,
+    profile: Profile,
+) -> Result<Properties, Refusal> {
     let mut left = available;
-    let mut cursor = stream;
-    let header = cursor
-        .req_take_child(stream_header::LEN)
-        .map_err(|_| "the stream is shorter than the 28-byte property-set header")?;
-    if field_u16(header, stream_header::BYTE_ORDER)? != stream_header::BYTE_ORDER_VALUE {
-        return Err("the byte-order mark is not FFFE");
-    }
-    let count = field_u32(header, stream_header::SECTION_COUNT)?;
-    let sections = cursor
-        .counted(u64::from(count), section_entry::LEN)
-        .ok_or("the section list lies outside the stream")?
-        .get();
+    let header = PropertySetStream::read(stream).map_err(Fault::reason)?;
     let mut properties = Properties::default();
     let mut locale = None;
     let mut read_sets = Vec::new();
-    for _ in 0..sections {
-        let entry = cursor
-            .req_take_child(section_entry::LEN)
-            .map_err(|_| TRUNCATED)?;
-        let mut fmtid = entry;
-        fmtid.skip(section_entry::FMTID).ok_or(TRUNCATED)?;
-        let fmtid: [u8; 16] = fmtid.array().ok_or(TRUNCATED)?;
-        let Some(set) = set_name(fmtid) else {
-            let fmtid = guid(entry)?;
-            properties.skip(|| format!("the section of format identifier {fmtid} is not read"));
+    for entry in header.sections() {
+        let Some(set) = set_name(entry.fmtid) else {
+            properties.skip(|| {
+                let fmtid = stored_guid_text(entry.fmtid).to_ascii_uppercase();
+                format!("the section of format identifier {fmtid} is not read")
+            });
             continue;
         };
-        if !sets.contains(&fmtid) {
+        if !sets.contains(&entry.fmtid) {
             properties.skip(|| format!("a {set} section in this stream is not read"));
             continue;
         }
@@ -327,14 +224,18 @@ pub(crate) fn read(
             properties.skip(|| format!("a repeated {set} section is not read"));
             continue;
         }
-        let offset = u64::from(field_u32(entry, section_entry::SECTION_OFFSET)?);
-        let read = u32_at(stream, offset + u64_from_index(section_header::SIZE))
-            .and_then(|size| {
-                within(stream, offset, offset + u64::from(size))
-                    .ok_or("the section lies outside the stream")
-            })
+        let read = Section::read(stream, entry.offset)
+            .map_err(Fault::reason)
             .and_then(|section| {
-                section_properties(section, fmtid, set, &mut locale, &mut properties, &mut left)
+                section_properties(
+                    &section,
+                    entry.fmtid,
+                    set,
+                    profile,
+                    &mut locale,
+                    &mut properties,
+                    &mut left,
+                )
             });
         match read {
             Ok(()) => read_sets.push(set),
@@ -350,56 +251,107 @@ pub(crate) fn read(
     Ok(properties)
 }
 
-/// The property entries of `section`, each identifier once, in stored order,
-/// and the number of entries that repeat an earlier identifier. Of the entries
-/// of one identifier, the first whose value type reads is kept.
-fn entries(section: View<'_>) -> Result<(Vec<(u32, u64)>, usize), Refusal> {
-    let mut entries = section;
-    let header = entries
-        .req_take_child(section_header::LEN)
-        .map_err(|_| TRUNCATED)?;
-    let count = field_u32(header, section_header::PROPERTY_COUNT)?;
-    let count = entries
-        .counted(u64::from(count), property_entry::LEN)
-        .ok_or("the property list lies outside its section")?
-        .get();
-    let mut stored: Vec<(u32, u64)> = Vec::with_capacity(count);
+fn entries(section: &Section<'_>) -> (Vec<PropertyEntry>, usize) {
+    let mut stored: Vec<PropertyEntry> = Vec::with_capacity(section.property_count());
     let mut seen = BTreeMap::new();
     let mut repeated = 0;
-    for _ in 0..count {
-        let entry = entries
-            .req_take_child(property_entry::LEN)
-            .map_err(|_| TRUNCATED)?;
-        let id = field_u32(entry, property_entry::PROPERTY_ID)?;
-        let offset = u64::from(field_u32(entry, property_entry::VALUE_OFFSET)?);
-        match seen.get(&id) {
+    for entry in section.properties() {
+        match seen.get(&entry.id) {
             None => {
-                seen.insert(id, stored.len());
-                stored.push((id, offset));
+                seen.insert(entry.id, stored.len());
+                stored.push(entry);
             }
             Some(&index) => {
                 repeated += 1;
                 if let Some(kept) = stored.get_mut(index) {
-                    if kind(section, kept.1).is_err() && kind(section, offset).is_ok() {
-                        kept.1 = offset;
+                    if kind(section, kept.offset).is_err() && kind(section, entry.offset).is_ok() {
+                        kept.offset = entry.offset;
                     }
                 }
             }
         }
     }
-    Ok((stored, repeated))
+    (stored, repeated)
 }
 
-/// Reads the properties of the section of set `set` into `properties`.
+fn is_text_kind(kind: u16) -> bool {
+    kind == VT_LPWSTR || kind == VT_LPSTR
+}
+
+fn drawing_listed_key(
+    fmtid: [u8; 16],
+    id: u32,
+    kind: u16,
+    name: Option<&Option<String>>,
+) -> Option<&'static str> {
+    if matches!(name, Some(None)) {
+        return None;
+    }
+    if fmtid == SUMMARY {
+        return match id {
+            PID_TITLE if is_text_kind(kind) => Some("title"),
+            PID_SUBJECT if is_text_kind(kind) => Some("subject"),
+            PID_AUTHOR if is_text_kind(kind) => Some("author"),
+            PID_KEYWORDS if is_text_kind(kind) => Some("keywords"),
+            PID_COMMENTS if is_text_kind(kind) => Some("comments"),
+            PID_TEMPLATE if is_text_kind(kind) => Some("template"),
+            PID_LAST_AUTHOR if is_text_kind(kind) => Some("last_author"),
+            PID_REVISION_NUMBER if is_text_kind(kind) => Some("revision_number"),
+            PID_CREATE_TIME if kind == VT_FILETIME => Some("created_filetime"),
+            PID_LAST_SAVE_TIME if kind == VT_FILETIME => Some("last_saved_filetime"),
+            PID_APP_NAME if is_text_kind(kind) => Some("application"),
+            _ => None,
+        };
+    }
+    if fmtid == DOCUMENT_SUMMARY {
+        return match id {
+            PID_CATEGORY if is_text_kind(kind) => Some("category"),
+            PID_MANAGER if is_text_kind(kind) => Some("manager"),
+            PID_COMPANY if is_text_kind(kind) => Some("company"),
+            _ => None,
+        };
+    }
+    if fmtid == USER_DEFINED {
+        let name = name.and_then(Option::as_deref)?;
+        if kind == VT_FILETIME {
+            return USER_PROPERTIES
+                .iter()
+                .find(|(listed, listed_kind, _)| {
+                    *listed_kind == VT_FILETIME && listed.eq_ignore_ascii_case(name)
+                })
+                .map(|(_, _, key)| *key);
+        }
+        if is_text_kind(kind) {
+            if let Some((_, key)) = DRAWING_TEXT_USER_PROPERTIES
+                .iter()
+                .find(|(listed, _)| listed.eq_ignore_ascii_case(name))
+            {
+                return Some(*key);
+            }
+            if name.eq_ignore_ascii_case("SceneFile") {
+                return Some("referenced_scene");
+            }
+            if name.eq_ignore_ascii_case("SheetCount") {
+                return Some("sheet_count");
+            }
+        }
+        if matches!(kind, VT_I2 | VT_I4 | VT_UI4) && name.eq_ignore_ascii_case("SheetCount") {
+            return Some("sheet_count");
+        }
+    }
+    None
+}
+
 fn section_properties(
-    section: View<'_>,
+    section: &Section<'_>,
     fmtid: [u8; 16],
     set: &str,
-    locale: &mut Option<u32>,
+    profile: Profile,
+    locale: &mut Option<u64>,
     properties: &mut Properties,
     left: &mut u64,
 ) -> Result<(), Refusal> {
-    let (stored, repeated) = entries(section)?;
+    let (stored, repeated) = entries(section);
     if repeated > 0 {
         properties.skip(|| {
             format!(
@@ -411,32 +363,38 @@ fn section_properties(
     let offset_of = |wanted: u32| {
         stored
             .iter()
-            .find(|(id, _)| *id == wanted)
-            .map(|(_, offset)| *offset)
+            .find(|entry| entry.id == wanted)
+            .map(|entry| entry.offset)
     };
     let code_page = match offset_of(PID_CODE_PAGE).map(|offset| {
         kind(section, offset).and_then(|kind| match kind {
-            VT_I2 => value(section, offset, kind, left),
+            VT_I2 => value(section, offset, kind, CODE_PAGE_UTF16).map(Some),
             _ => Ok(None),
         })
     }) {
         None => None,
-        Some(Ok(Some(Value::I2(code_page)))) => Some(code_page),
+        Some(Ok(Some(Value::Signed(code_page)))) => Some(code_page),
         Some(Ok(_)) => {
             properties.skip(|| {
                 format!("the code page of the {set} section has another type and is not read")
             });
             None
         }
-        Some(Err(refusal)) => {
-            properties
-                .skip(|| format!("the code page of the {set} section is not read: {refusal}"));
+        Some(Err(fault)) => {
+            let reason = fault.reason();
+            properties.skip(|| format!("the code page of the {set} section is not read: {reason}"));
             None
         }
     };
+    let effective_code_page = match profile {
+        Profile::Scene => CODE_PAGE_UTF16,
+        Profile::Drawing => code_page
+            .and_then(|cp| i16::try_from(cp).ok())
+            .map_or(CODE_PAGE_WIN1252, i16::cast_unsigned),
+    };
     let names = match offset_of(PID_DICTIONARY) {
         None => BTreeMap::new(),
-        Some(_) if code_page != Some(CODE_PAGE_UTF16) => {
+        Some(_) if profile == Profile::Scene && code_page != Some(i64::from(CODE_PAGE_UTF16)) => {
             properties.skip(|| {
                 format!(
                     "the dictionary of the {set} section, which does not state code page 1200, is \
@@ -446,7 +404,7 @@ fn section_properties(
             BTreeMap::new()
         }
         Some(offset) => {
-            let (names, refusal) = dictionary(section, offset, left);
+            let (names, refusal) = dictionary(section, offset, effective_code_page, left);
             if refusal == Some(OVER_BUDGET) {
                 return Err(OVER_BUDGET);
             }
@@ -462,31 +420,29 @@ fn section_properties(
         }
     };
     let mut stated: Vec<&str> = Vec::new();
-    for (id, offset) in stored {
+    for PropertyEntry { id, offset } in stored {
         if id == PID_DICTIONARY || id == PID_CODE_PAGE {
             continue;
         }
         let kind = match kind(section, offset) {
             Ok(kind) => kind,
-            Err(refusal) => {
-                properties.skip(|| format!("{set} property {id:#x} is not read: {refusal}"));
+            Err(fault) => {
+                let reason = fault.reason();
+                properties.skip(|| format!("{set} property {id:#x} is not read: {reason}"));
                 continue;
             }
         };
         if id == PID_LOCALE {
-            let locale_value = match kind {
-                VT_UI4 => value(section, offset, kind, left),
-                _ => Ok(None),
-            };
-            let stated_locale = match (kind, locale_value) {
-                (VT_UI4, Ok(Some(Value::Ui4(stated)))) => stated,
-                (VT_UI4, Err(refusal)) => {
-                    properties.skip(|| format!("the locale property is not read: {refusal}"));
-                    continue;
-                }
-                _ => {
-                    properties
-                        .skip(|| format!("the locale property of type {kind:#06x} is not read"));
+            if kind != VT_UI4 {
+                properties.skip(|| format!("the locale property of type {kind:#06x} is not read"));
+                continue;
+            }
+            let stated_locale = match value(section, offset, kind, effective_code_page) {
+                Ok(Value::Unsigned(stated)) => stated,
+                Ok(_) => continue,
+                Err(fault) => {
+                    let reason = fault.reason();
+                    properties.skip(|| format!("the locale property is not read: {reason}"));
                     continue;
                 }
             };
@@ -500,20 +456,25 @@ fn section_properties(
             continue;
         }
         let name = names.get(&id);
-        let listed = if matches!(name, Some(None)) {
-            None
-        } else if fmtid == SUMMARY && id == PID_LAST_AUTHOR {
-            (kind == VT_LPWSTR).then_some("last_author")
-        } else if fmtid == USER_DEFINED {
-            name.and_then(Option::as_deref)
-                .and_then(|name| {
-                    USER_PROPERTIES.iter().find(|(listed, listed_kind, _)| {
-                        listed.eq_ignore_ascii_case(name) && *listed_kind == kind
-                    })
-                })
-                .map(|(_, _, key)| *key)
-        } else {
-            None
+        let listed = match profile {
+            Profile::Scene => {
+                if matches!(name, Some(None)) {
+                    None
+                } else if fmtid == SUMMARY && id == PID_LAST_AUTHOR {
+                    (kind == VT_LPWSTR).then_some("last_author")
+                } else if fmtid == USER_DEFINED {
+                    name.and_then(Option::as_deref)
+                        .and_then(|name| {
+                            USER_PROPERTIES.iter().find(|(listed, listed_kind, _)| {
+                                listed.eq_ignore_ascii_case(name) && *listed_kind == kind
+                            })
+                        })
+                        .map(|(_, _, key)| *key)
+                } else {
+                    None
+                }
+            }
+            Profile::Drawing => drawing_listed_key(fmtid, id, kind, name),
         };
         let described = describe(set, id, kind, name);
         let Some(key) = listed else {
@@ -529,12 +490,23 @@ fn section_properties(
             continue;
         }
         stated.push(key);
-        match value(section, offset, kind, left) {
-            Ok(value) => {
-                if let Some(text) = value.and_then(Value::text) {
-                    properties.attributes.push((key, text));
+        let read = value(section, offset, kind, effective_code_page)
+            .map_err(Fault::reason)
+            .and_then(|value| match value {
+                Value::Text(stored) => text(stored, left).map(Some),
+                Value::Filetime(ticks) => Ok(Some(ticks.to_string())),
+                Value::Signed(number) if profile == Profile::Drawing => {
+                    Ok(Some(number.to_string()))
                 }
-            }
+                Value::Unsigned(number) if profile == Profile::Drawing => {
+                    Ok(Some(number.to_string()))
+                }
+                _ => Ok(None),
+            });
+        match read {
+            Ok(value) => properties
+                .attributes
+                .extend(value.map(|value| (key, value))),
             Err(OVER_BUDGET) => return Err(OVER_BUDGET),
             Err(refusal) => properties.skip(|| format!("{described} is not read: {refusal}")),
         }
@@ -542,8 +514,6 @@ fn section_properties(
     Ok(())
 }
 
-/// Names the property `id` of type `kind` of set `set` by its dictionary
-/// name.
 fn describe(set: &str, id: u32, kind: u16, name: Option<&Option<String>>) -> String {
     match name {
         Some(Some(name)) => format!("{set} property `{}` of type {kind:#06x}", shown(name)),
@@ -554,8 +524,6 @@ fn describe(set: &str, id: u32, kind: u16, name: Option<&Option<String>>) -> Str
     }
 }
 
-/// The first `NOTE_NAME_CHARS` characters of `name`, followed by `...` when
-/// `name` is longer.
 fn shown(name: &str) -> String {
     match name.char_indices().nth(NOTE_NAME_CHARS) {
         Some((end, _)) => format!("{}...", name.get(..end).unwrap_or_default()),
@@ -563,8 +531,6 @@ fn shown(name: &str) -> String {
     }
 }
 
-/// The first `UNREAD_NOTES` of `notes` for stream `name`, then one note that
-/// counts the other parts that are not read, `more` of them beyond `notes`.
 fn capped(name: &str, mut notes: Vec<LossNote>, more: usize) -> Vec<LossNote> {
     let beyond = notes.len().max(UNREAD_NOTES) - UNREAD_NOTES;
     notes.truncate(UNREAD_NOTES);
@@ -584,7 +550,26 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
+    spare: &mut Spare,
+) -> Result<(), CodecError> {
+    project_profile(ctx, snapshot, Profile::Scene, ir, spare)
+}
+
+pub(crate) fn project_drawing(
+    ctx: &DecodeContext<'_>,
+    snapshot: &CompoundSnapshot<'_>,
+    ir: &mut CadIr,
+    spare: &mut Spare,
+) -> Result<(), CodecError> {
+    project_profile(ctx, snapshot, Profile::Drawing, ir, spare)
+}
+
+fn project_profile(
+    ctx: &DecodeContext<'_>,
+    snapshot: &CompoundSnapshot<'_>,
+    profile: Profile,
+    ir: &mut CadIr,
+    spare: &mut Spare,
 ) -> Result<(), CodecError> {
     let Some(source) = ir.source.as_mut() else {
         return Ok(());
@@ -596,7 +581,15 @@ pub(crate) fn project(
             &[DOCUMENT_SUMMARY, USER_DEFINED][..],
         ),
     ] {
-        project_stream(ctx, snapshot, name, sets, &mut source.attributes, losses)?;
+        project_stream(
+            ctx,
+            snapshot,
+            name,
+            sets,
+            profile,
+            &mut source.attributes,
+            spare,
+        )?;
     }
     Ok(())
 }
@@ -609,61 +602,39 @@ fn project_stream(
     snapshot: &CompoundSnapshot<'_>,
     name: &str,
     sets: &[[u8; 16]],
+    profile: Profile,
     attributes: &mut BTreeMap<NonBlankString, String>,
-    losses: &mut Vec<LossNote>,
+    spare: &mut Spare,
 ) -> Result<(), CodecError> {
-    let Some(entry) = snapshot.stream(name) else {
-        return Ok(());
+    let kind = match profile {
+        Profile::Scene => DocumentKind::Scene,
+        Profile::Drawing => DocumentKind::Drawing,
     };
-    let length = entry.logical_size();
-    if length == 0 || entry.chain_error().is_some() {
-        return Ok(());
-    }
-    let pending = |reason: &str| {
-        IronCadLossCode::SceneStreamsPending.note(format!(
-            "stream `{name}` of {length} bytes is not decoded: {reason}"
-        ))
-    };
-    let stream = match ctx.run_part(|| snapshot.open_part(ctx, entry))? {
-        Ok(stream) => stream,
-        Err(error) => {
-            losses.push(pending(&format!("the stream does not open ({error})")));
-            return Ok(());
+    let notes = container::spare_stream_for(ctx, snapshot, name, kind, spare, |stream| {
+        let properties = match read_profile(stream, sets, ctx.retained_bytes_available(), profile) {
+            Ok(properties) => properties,
+            Err(refusal) => return Ok(Err(refusal.to_owned())),
+        };
+        let more = properties.unread_more;
+        let (mut admitted, notes) = select(name, properties, attributes);
+        let bytes = admitted.iter().try_fold(0_u64, |total, (key, value)| {
+            total
+                .checked_add(u64_from_index(key.as_str().len()))?
+                .checked_add(u64_from_index(value.len()))
+        });
+        let Some(bytes) = bytes else {
+            return Ok(Err("the byte length of its properties overflows".to_owned()));
+        };
+        if let Err(limit) = ctx.admit_optional(bytes, 0, "admit IronCAD document properties") {
+            return Ok(Err(container::unheld(&limit, "its properties")));
         }
-    };
-    let properties = match read(stream, sets, ctx.retained_bytes_available()) {
-        Ok(properties) => properties,
-        Err(refusal) => {
-            losses.push(pending(refusal));
-            return Ok(());
-        }
-    };
-    let more = properties.unread_more;
-    let (mut admitted, notes) = select(name, properties, attributes);
-    let mut notes = capped(name, notes, more);
-    let bytes = admitted.iter().try_fold(0_u64, |total, (key, value)| {
-        total
-            .checked_add(u64_from_index(key.as_str().len()))?
-            .checked_add(u64_from_index(value.len()))
-    });
-    let Some(bytes) = bytes else {
-        losses.push(pending("the byte length of its properties overflows"));
-        return Ok(());
-    };
-    if let Err(limit) = ctx.admit_optional(bytes, 0, "admit IronCAD document properties") {
-        losses.push(pending(&format!(
-            "the {} budget left by the scene cannot hold its properties",
-            limit.dimension.as_str()
-        )));
-        return Ok(());
-    }
-    attributes.append(&mut admitted);
-    losses.append(&mut notes);
+        attributes.append(&mut admitted);
+        Ok(Ok(capped(name, notes, more)))
+    })?;
+    spare.losses.extend(notes.into_iter().flatten());
     Ok(())
 }
 
-/// The attributes of `properties`, read from stream `name`, that `attributes`
-/// does not already state, and the notes for each value that is not stated.
 fn select(
     name: &str,
     properties: Properties,

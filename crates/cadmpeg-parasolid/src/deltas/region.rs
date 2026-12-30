@@ -5,34 +5,16 @@ use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
 /// Region type byte of a REGION node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, error = "region_type: expected S or V")]
 pub enum RegionType {
     /// `S`: a solid region.
+    #[wire(code = b'S')]
     Solid,
     /// `V`: a void region.
+    #[wire(code = b'V')]
     Void,
-}
-
-impl TryFrom<u8> for RegionType {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            b'S' => Ok(Self::Solid),
-            b'V' => Ok(Self::Void),
-            _ => Err("region_type: expected S or V"),
-        }
-    }
-}
-
-impl From<RegionType> for u8 {
-    fn from(value: RegionType) -> Self {
-        match value {
-            RegionType::Solid => b'S',
-            RegionType::Void => b'V',
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

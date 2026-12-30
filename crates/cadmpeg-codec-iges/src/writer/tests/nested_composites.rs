@@ -13,14 +13,13 @@ use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::CadIr;
 
-use crate::writer::mark_curve_descendants;
+use crate::writer::{mark_curve_descendants, CurveLookup};
 use crate::IgesVersion;
 
 fn curve_id(at: usize) -> CurveId {
     CurveId::try_from(format!("test:model:curve#{at:06}")).expect("identity grammar")
 }
 
-/// A line under `depth` composite curves; the outermost is curve 0.
 fn chain(depth: usize) -> CadIr {
     let mut ir = CadIr::empty();
     for at in 0..=depth {
@@ -38,12 +37,9 @@ fn chain(depth: usize) -> CadIr {
                 self_intersect: None,
             }
         };
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id(at),
-            geometry: CurveGeometry::Solved(geometry),
-            source_object: None,
-        });
+        ir.geometry
+            .curves
+            .push(Curve::new(curve_id(at), CurveGeometry::Solved(geometry)));
     }
     ir.finalize();
     ir
@@ -62,6 +58,8 @@ fn a_chain_of_composites_past_the_depth_limit_is_refused_as_a_resource() {
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
 
     let mut consumed = BTreeSet::new();
-    mark_curve_descendants(&ir, &curve_id(0), &mut consumed).expect("the marks of a long chain");
+    let lookup = CurveLookup::new(&ir);
+    mark_curve_descendants(&lookup, &curve_id(0), &mut consumed)
+        .expect("the marks of a long chain");
     assert_eq!(consumed.len(), depth + 1);
 }

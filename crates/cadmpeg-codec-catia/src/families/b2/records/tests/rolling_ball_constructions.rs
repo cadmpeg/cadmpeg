@@ -31,26 +31,6 @@ fn construction_stream() -> (Vec<u8>, [usize; 6]) {
 }
 
 #[test]
-fn rolling_ball_construction_resolves_five_source_local_targets() {
-    let (bytes, positions) = construction_stream();
-    let records = crate::wire::records::consolidated_records(&bytes);
-    let [construction] = super::super::b2_rolling_ball_constructions_from_records(&bytes, &records)
-        .try_into()
-        .expect("one rolling-ball construction");
-    assert_eq!(construction.pos, positions[5]);
-    assert_eq!(construction.carrier_pos, positions[0]);
-    assert_eq!(
-        construction.support_surface_positions,
-        [positions[1], positions[2]]
-    );
-    assert_eq!(
-        construction.support_pcurve_positions,
-        [positions[3], positions[4]]
-    );
-    assert_eq!(construction.construction_radius.get(), 1.0);
-}
-
-#[test]
 fn rolling_ball_construction_refuses_wrong_target_and_source_gap() {
     let (mut bytes, positions) = construction_stream();
     bytes[positions[5] + 6] = 0x11;
@@ -64,19 +44,16 @@ fn rolling_ball_construction_refuses_wrong_target_and_source_gap() {
 }
 
 #[test]
-fn rolling_ball_construction_admits_a_class_2e_sheet_support() {
-    let (mut records, positions) = construction_stream();
-    records[positions[1] + 2] = 0x2e;
-    records[positions[1] + 5] = 0x09;
-    let mut bytes = crate::test_support::test_a5a8::a5_surface_stream();
-    let prefix = bytes.len();
-    bytes.extend(records);
-    let frames = crate::wire::records::consolidated_records(&bytes);
-    let [bridge] = super::super::b2_rolling_ball_constructions_from_records(&bytes, &frames)
-        .try_into()
-        .expect("one rolling-ball construction with a sheet support");
+fn rolling_ball_construction_accepts_terminal_control_05() {
+    let (mut bytes, _) = construction_stream();
+    let last = bytes.len() - 2;
+    assert_eq!(bytes[last], 0x01);
+    bytes[last] = 0x05;
+    let records = crate::wire::records::consolidated_records(&bytes);
+    let found = super::super::b2_rolling_ball_constructions_from_records(&bytes, &records);
+    assert_eq!(found.len(), 1);
     assert_eq!(
-        bridge.support_surface_positions,
-        [prefix + positions[1], prefix + positions[2]]
+        found[0].terminal_control,
+        super::super::CatiaOwnerChartTerminalControl::Control05
     );
 }

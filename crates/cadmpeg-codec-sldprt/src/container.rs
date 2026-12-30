@@ -7,25 +7,30 @@
 //! invariants, validates block CRC-32 values, inflates payloads, decodes stored
 //! section names, and extracts embedded Parasolid streams.
 
+use crate::ascii_case::contains_ascii_case_insensitive;
+use crate::parasolid::WRAPPED_PAYLOAD_MAGIC;
+use crate::sole::sole;
 use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, VerbatimLabel};
+use cadmpeg_core::error::readable;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use cadmpeg_container::compound::{
-    CompoundDeviation, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot,
+    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, MAGIC as COMPOUND_FILE_MAGIC,
 };
-use cadmpeg_container::compression::{
-    explode_dcl_owned, inflate_deflate_owned, inflate_zlib_member_owned,
-};
+use cadmpeg_container::compression::{explode_dcl_owned, inflate_deflate_owned};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{
-    index_from_u32, u64_from_index, ArenaClass, DecodeContext, ExpandSpec, View,
+    index_from_u32, u64_from_index, utf16le, utf16le_lossy, ArenaClass, DecodeContext, ExpandSpec,
+    View,
 };
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_parasolid::stream::DescriptionKind;
 
 mod configuration_bindings;
 pub(crate) mod native_layout;
@@ -34,14 +39,12 @@ use crate::layout::block_frame_header as block_hdr;
 use crate::layout::cache_cell_header as cache_hdr;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::tail_directory_entry as dir_ent;
-use crate::layout::zlb_wrapper_header as zlb_hdr;
+use crate::parasolid::ZlibFrame;
 
-/// Marker shared by block, cache-cell, and directory frames.
 pub(crate) const MARKER: [u8; 6] = block_hdr::MARKER_VALUE;
 /// The stated `version` of the native outer header (spec §1.1).
 const NATIVE_VERSION: u32 = 4;
 
-/// Classified decompressed payload signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PayloadFamily {
     Parasolid,
@@ -71,15 +74,12 @@ impl PayloadFamily {
     }
 }
 
-/// Classify a decompressed block payload by signature.
-///
-/// Unknown signatures return [`PayloadFamily::Unknown`].
 pub(crate) fn payload_family(payload: &[u8]) -> PayloadFamily {
     if payload.starts_with(&[0x89, 0x50, 0x4e, 0x47]) {
         PayloadFamily::PngPreview
     } else if is_bmp_thumbnail(payload) {
         PayloadFamily::BmpThumbnail
-    } else if payload.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) {
+    } else if payload.starts_with(&COMPOUND_FILE_MAGIC) {
         PayloadFamily::Ole2
     } else if contains(payload, b"uoTempBodyTessData_c")
         || contains(payload, b"uoTempFaceTessData_c")
@@ -120,11 +120,6 @@ fn nibble_swap_name(raw: &[u8]) -> Option<String> {
     String::from_utf8(raw.iter().map(|byte| byte.rotate_left(4)).collect()).ok()
 }
 
-/// The admitted name of one compressed block.
-///
-/// Anonymous blocks retain a generated source owner while keeping their
-/// section classification absent. Named and anonymous blocks therefore share
-/// one owning value instead of carrying two writable copies of the name.
 #[derive(Debug, Clone)]
 pub(crate) enum BlockName {
     Named(cadmpeg_ir::StreamName),
@@ -146,76 +141,50 @@ impl BlockName {
     }
 }
 
-/// One validated compressed block.
 #[derive(Debug, Clone)]
 pub(crate) struct Block {
-    /// Byte offset of the marker in the file.
     pub(crate) offset: usize,
-    /// Frame `type_id`.
     pub(crate) type_id: u32,
-    /// Compressed payload length.
     pub(crate) comp_sz: u32,
-    /// OPC section name and admitted source owner.
     pub(crate) section: BlockName,
-    /// Payload family from its signature or extracted Parasolid streams.
     pub(crate) family: PayloadFamily,
-    /// The decompressed payload bytes.
     pub(crate) payload: Vec<u8>,
-    /// Every located and header-validated Parasolid stream carried by this block.
     pub(crate) ps_streams: Vec<crate::parasolid::ExtractedStream>,
     /// The legacy zlib probe stopped at its work limit in this block.
     pub(crate) ps_probe_capped: bool,
 }
 
 impl Block {
-    /// Decompressed payload length.
     pub(crate) fn uncomp_sz(&self) -> usize {
         self.payload.len()
     }
 }
 
-/// One tail-directory entry naming a section.
 #[derive(Debug, Clone)]
 pub(crate) struct DirectoryEntry {
-    /// Byte offset of the marker.
     pub(crate) offset: usize,
-    /// Frame `type_id`.
     pub(crate) type_id: u32,
-    /// ZIP compressed size.
     pub(crate) size: u32,
-    /// Decoded section name.
     pub(crate) name: String,
     /// Per-entry descriptor bytes at frame offset +26.
     pub(crate) descriptor: [u8; 14],
 }
 
-/// One cache-cell section-index entry.
 #[derive(Debug, Clone)]
 pub(crate) struct CacheCell {
-    /// Byte offset of the marker.
     pub(crate) offset: usize,
-    /// The logical cell size `L`.
     pub(crate) logical_len: u32,
-    pub(crate) physical_range: Option<std::ops::Range<usize>>,
-    /// Decoded section name.
+    pub(crate) physical_range: Option<Range<usize>>,
     pub(crate) name: String,
 }
 
-/// One named stream in a Compound File Binary container.
 #[derive(Debug, Clone)]
 pub(crate) struct CompoundStream {
-    /// Storage-qualified stream path and admitted source owner.
     pub(crate) path: cadmpeg_ir::StreamName,
-    /// Unique directory entry identifier.
     pub(crate) directory_id: u32,
-    /// First regular or mini sector identifier.
     pub(crate) start_sector: u32,
-    /// Exact stream bytes.
     pub(crate) payload: Vec<u8>,
-    /// Inflated semantic bytes when the stream uses the `__ZLB` wrapper, and
-    /// exploded semantic bytes of a configuration body stream.
     pub(crate) decoded_payload: Option<Vec<u8>>,
-    /// Every located and header-validated Parasolid stream carried here.
     pub(crate) ps_streams: Vec<crate::parasolid::ExtractedStream>,
     /// The legacy zlib probe stopped at its work limit in this stream.
     pub(crate) ps_probe_capped: bool,
@@ -224,26 +193,18 @@ pub(crate) struct CompoundStream {
     pub(crate) count_mismatch: Option<u32>,
 }
 
-/// Complete result of an outer-container scan.
 pub(crate) struct ContainerScan<'a> {
-    /// Complete source image for exact passthrough writing.
     pub(crate) source_image: &'a [u8],
     /// Big-endian outer version word of a native envelope; a compound file
     /// has none.
     pub(crate) version: Option<u32>,
-    /// CRC-validated compressed blocks, in file order.
     pub(crate) blocks: Vec<Block>,
-    /// Tail directory entries, in file order.
     pub(crate) directory: Vec<DirectoryEntry>,
-    /// Cache-cell grid entries, in file order.
     pub(crate) cache_cells: Vec<CacheCell>,
-    /// Named streams when the source uses the Compound File Binary envelope.
     pub(crate) compound_streams: Vec<CompoundStream>,
-    /// `swSolidWorks` XML facts parsed once from the retained sections.
     pub(crate) solidworks: SolidWorksEnvelopeScan,
     /// Parts the scan could not read (spec §3.3), in file order.
     pub(crate) given_up: Vec<GivenUpPart>,
-    /// Noncanonical CFB encodings the scan read past, each naming its stream.
     pub(crate) noncanonical: Vec<String>,
     /// The part has no partition stream, so each `Config-<N>-Body` stream
     /// is the site of configuration `N` (spec §3.3).
@@ -302,8 +263,6 @@ impl<'a> Section<'a> {
         }
     }
 
-    /// The member's bytes as the file stores them, before `__ZLB` inflation
-    /// or the explode of a configuration body stream.
     pub(crate) fn stored_payload(self) -> &'a [u8] {
         match self {
             Self::Block(block) => &block.payload,
@@ -333,8 +292,6 @@ impl<'a> Section<'a> {
         Some(self.payload())
     }
 
-    /// Whether this is the feature history that earlier cadmpeg releases wrote
-    /// into a part: `Contents/Keywords` or `Contents/Keywords-<n>`.
     pub(crate) fn holds_generated_summary(self) -> bool {
         self.source_stream()
             .as_str()
@@ -377,56 +334,33 @@ impl ContainerScan<'_> {
     }
 }
 
-pub(crate) const COMPOUND_FILE_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
-pub(crate) const WRAPPED_PAYLOAD_MAGIC: [u8; 16] = zlb_hdr::MAGIC_VALUE;
-
-pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
-}
-
-/// Test whether the directory paths of a compound document name a part
-/// file. The `ISolidWorksInformation` stream identifies one. A document without
-/// that stream is identified by the root `Header2` stream together with a
-/// `Contents/*-ResolvedFeatures` stream or an `_MO_VERSION_<n>` storage.
-/// `visit` calls its argument with each path until the argument accepts one,
-/// and returns whether it did.
 pub(crate) fn compound_paths_are_sldprt(
     visit: impl FnOnce(&mut dyn FnMut(&str) -> bool) -> bool,
 ) -> bool {
     let mut header = false;
     let mut resolved_features = false;
     let mut model_version = false;
+    let mut drawing_marker = false;
     let information = visit(&mut |path| {
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         if name.eq_ignore_ascii_case("ISolidWorksInformation") {
             return true;
         }
+        drawing_marker |= is_drawing_compound_path(path);
         header |= parent.is_empty() && name.eq_ignore_ascii_case("Header2");
         resolved_features |= parent.eq_ignore_ascii_case("Contents")
             && name.len() > RESOLVED_FEATURES_SUFFIX.len()
             && name
                 .get(name.len() - RESOLVED_FEATURES_SUFFIX.len()..)
                 .is_some_and(|tail| tail.eq_ignore_ascii_case(RESOLVED_FEATURES_SUFFIX));
-        model_version |= path
-            .split('/')
-            .next()
-            .and_then(|storage| storage.strip_prefix("_MO_VERSION_"))
-            .is_some_and(|version| {
-                !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit())
-            });
+        model_version |= storage_version(path).is_some();
         false
     });
-    information || (header && (resolved_features || model_version))
+    information || drawing_marker || (header && (resolved_features || model_version))
 }
 
 const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
 
-/// Test whether a prefix contains the container marker after its outer header.
-///
-/// This structural check does not validate block framing or CRC-32.
 pub(crate) fn looks_like_sldprt(
     ctx: &DecodeContext<'_>,
     prefix: &[u8],
@@ -499,8 +433,6 @@ fn completed_scan<'a>(
     Ok(scan)
 }
 
-/// Every marker hit is tried as a block first (the CRC gate is effectively
-/// false-positive-free), then as a cache cell, then as a directory entry.
 #[derive(Default)]
 struct NativeMarkers {
     blocks: Vec<Block>,
@@ -509,17 +441,14 @@ struct NativeMarkers {
     given_up: Vec<GivenUpPart>,
 }
 
-/// The part a CFB stream is: opened, retained and ZLB-unwrapped.
 pub(crate) const COMPOUND_STREAM_PART: &str = "compound-stream";
-/// The part a native block frame is: inflated and checked.
 pub(crate) const NATIVE_BLOCK_PART: &str = "native-block";
-/// The part the Parasolid streams of one owner are: extracted together.
+pub(crate) const NATIVE_DIRECTORY_PART: &str = "native-directory";
 pub(crate) const PARASOLID_STREAMS_PART: &str = "parasolid-streams";
 /// The part one ZLB-wrapped zlib member of an owner is: inflated to its
 /// declared size.
 pub(crate) const WRAPPED_MEMBER_PART: &str = "wrapped-member";
 
-/// The classes of content a `SolidWorks` section's bytes can hold.
 const SECTION_HOLDS: [ArenaClass; 2] = [ArenaClass::Model, ArenaClass::Design];
 
 enum ForkedBlock {
@@ -638,8 +567,6 @@ fn walk_native_markers_with_workers(
         }
     }
     let workers = max_workers.min(cands.len());
-    // `None` where no block is read on a fork, and from the first block whose
-    // fork is missing or refused.
     let mut forks = (workers > 1 && cands.len() >= 4).then(|| {
         ctx.fork_each(workers, &cands, |fork_ctx, &(_, off)| {
             fork_ctx
@@ -658,7 +585,6 @@ fn walk_native_markers_with_workers(
             .filter(|_| candidate)
             .and_then(Iterator::next);
         if off < cursor {
-            // The speculative fork of a mark inside an earlier block has no use.
             continue;
         }
         let fork = fork.filter(|fork| ctx.commit_fork(fork));
@@ -706,13 +632,17 @@ fn walk_native_markers_with_workers(
         cursor = off + 1;
     }
     let tail_start = native_layout::validate(
+        ctx,
         bytes,
-        &mut blocks,
-        &mut unreadable_frames,
-        &oversized_frames,
         per_expand,
-        &mut cache_cells,
-        &mut directory,
+        &mut native_layout::LayoutState {
+            blocks: &mut blocks,
+            unreadable: &mut unreadable_frames,
+            oversized: &oversized_frames,
+            cells: &mut cache_cells,
+            directory: &mut directory,
+            given_up: &mut given_up,
+        },
     )?;
     let mut given_up_end = 0;
     for (offset, end) in unreadable_frames {
@@ -742,8 +672,6 @@ fn walk_native_markers_with_workers(
     })
 }
 
-/// The native block whose frame starts at `offset` and whose payload ends at
-/// `end`, as a part to give up.
 fn native_block_part(bytes: &[u8], offset: usize, end: usize) -> Part<'_> {
     let part = Part::at(
         "sldprt",
@@ -776,28 +704,7 @@ fn extract_streams_for_owner(
     match ctx.run_part(|| crate::parasolid::extract_streams_in_section(payload, section, ctx))? {
         Ok(streams) => {
             for span in &streams.unread {
-                let mut member = Part::at(
-                    "sldprt",
-                    WRAPPED_MEMBER_PART,
-                    u64_from_index(span.start),
-                    &payload[span.clone()],
-                    SECTION_HOLDS,
-                )
-                .in_stream(stream.clone())
-                .digest_only();
-                if let Some(section) = section {
-                    member = member.named(section);
-                }
-                given_up.push(ctx.give_up_part(
-                    member,
-                    Cause::Unreadable,
-                    CodecError::malformed(
-                        "the ZLB-wrapped frames from this offset do not read: a zlib member \
-                         does not inflate to its declared size or passes the frame ceiling, a \
-                         frame runs past its section, or bytes after the frames are neither a \
-                         frame nor zero padding",
-                    ),
-                )?);
+                given_up.push(give_up_wrapped_member(ctx, payload, span, stream, section)?);
             }
             Ok(streams)
         }
@@ -809,17 +716,76 @@ fn extract_streams_for_owner(
     }
 }
 
+/// The part given up for the wrapped frames at `span` of `payload`, which do
+/// not read.
+fn give_up_wrapped_member(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    span: &Range<usize>,
+    stream: &cadmpeg_ir::StreamName,
+    section: Option<&str>,
+) -> Result<GivenUpPart, CodecError> {
+    let mut member = Part::at(
+        "sldprt",
+        WRAPPED_MEMBER_PART,
+        u64_from_index(span.start),
+        &payload[span.clone()],
+        SECTION_HOLDS,
+    )
+    .in_stream(stream.clone())
+    .digest_only();
+    if let Some(section) = section {
+        member = member.named(section);
+    }
+    ctx.give_up_part(
+        member,
+        Cause::Unreadable,
+        CodecError::malformed(
+            "the ZLB-wrapped frames from this offset do not read: a zlib member \
+             does not inflate to its declared size or passes the frame ceiling, a \
+             frame runs past its section, or bytes after the frames are neither a \
+             frame nor zero padding",
+        ),
+    )
+}
+
 fn compound_stream(
     ctx: &DecodeContext<'_>,
     path: &str,
     directory_id: u32,
     start_sector: u32,
     bytes: Vec<u8>,
-    decoded_bytes: Option<Vec<u8>>,
+    content: StreamPayload,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<CompoundStream, CodecError> {
-    let semantic_payload = decoded_bytes.as_deref().unwrap_or(&bytes);
     let stream = compound_stream_name(path, directory_id);
+    let (decoded_bytes, count_mismatch) = match content {
+        StreamPayload::Stored => (None, None),
+        StreamPayload::Decoded {
+            bytes,
+            count_mismatch,
+        } => (Some(bytes), count_mismatch),
+        StreamPayload::Unreadable(span) => {
+            given_up.push(give_up_wrapped_member(
+                ctx,
+                &bytes,
+                &span,
+                &stream,
+                Some(path),
+            )?);
+            return Ok(CompoundStream {
+                path: stream,
+                directory_id,
+                start_sector,
+                payload: bytes,
+                decoded_payload: None,
+                ps_streams: Vec::new(),
+                ps_probe_capped: false,
+                count_mismatch: None,
+            });
+        }
+    };
+    let semantic_payload = decoded_bytes.as_deref().unwrap_or(&bytes);
     let part = Part::at("sldprt", PARASOLID_STREAMS_PART, 0, &bytes, SECTION_HOLDS)
         .named(path)
         .in_stream(stream.clone())
@@ -834,19 +800,15 @@ fn compound_stream(
         decoded_payload: decoded_bytes,
         ps_streams: extracted.streams,
         ps_probe_capped: extracted.probe_capped,
-        count_mismatch: None,
+        count_mismatch,
     })
 }
 
-/// The stream name of the CFB stream at `path`, or its directory id where
-/// the path is no stream name.
 fn compound_stream_name(path: &str, directory_id: u32) -> cadmpeg_ir::StreamName {
     cadmpeg_ir::StreamName::try_from(path.to_owned())
         .unwrap_or_else(|_| cadmpeg_ir::stream_name!("compound@").with_suffix(directory_id))
 }
 
-/// Scans an in-memory image, inflating through the decode context's
-/// decompressed-byte limit.
 pub(crate) fn scan<'a>(
     ctx: &DecodeContext<'_>,
     root: View<'a>,
@@ -881,8 +843,6 @@ pub(crate) fn scan_with_workers<'a>(
     )
 }
 
-/// The streams of a CFB envelope, the streams given up, the noncanonical
-/// encodings read past, and whether the envelope has no partition stream.
 #[derive(Default)]
 struct CompoundStreams {
     streams: Vec<CompoundStream>,
@@ -891,31 +851,16 @@ struct CompoundStreams {
     configuration_bodies: bool,
 }
 
-/// CFB directory/FAT/open is [`CompoundSnapshot`]; ZLB unwrap and Parasolid
-/// extract stay codec-local because they are `SolidWorks` payload semantics, not
-/// CFB.
 fn compound_streams_with_workers(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
     max_workers: usize,
 ) -> Result<CompoundStreams, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
-    let mut compound = CompoundStreams::default();
-    for deviation in snapshot.deviations() {
-        let stream = deviation
-            .stream()
-            .and_then(|id| snapshot.stream_by_id(id))
-            .map(cadmpeg_container::compound::CompoundStreamEntry::path);
-        match (deviation, stream) {
-            (CompoundDeviation::StreamChainBroken(_), _) => {}
-            (_, Some(path)) => compound
-                .noncanonical
-                .push(format!("{path}: {}", deviation.description())),
-            (_, None) => compound
-                .noncanonical
-                .push(deviation.description().to_owned()),
-        }
-    }
+    let mut compound = CompoundStreams {
+        noncanonical: snapshot.deviation_notes(|_| true).collect(),
+        ..CompoundStreams::default()
+    };
     let stream_entries: Vec<_> = snapshot
         .entries()
         .iter()
@@ -944,8 +889,16 @@ fn compound_streams_with_workers(
                     ))
                 })
                 .ok()?;
-            let Ok((payload, (decoded_bytes, count_mismatch))) = opened else {
+            let Ok((payload, content)) = opened else {
                 return None;
+            };
+            let (decoded_bytes, count_mismatch) = match content {
+                StreamPayload::Stored => (None, None),
+                StreamPayload::Decoded {
+                    bytes,
+                    count_mismatch,
+                } => (Some(bytes), count_mismatch),
+                StreamPayload::Unreadable(_) => return None,
             };
             let path = entry.path();
             let directory_id = entry.id().directory_id();
@@ -994,7 +947,7 @@ fn compound_streams_with_workers(
         })?;
         let path = entry.path();
         let directory_id = entry.id().directory_id();
-        let (payload, (decoded, count_mismatch)) = match opened {
+        let (payload, content) = match opened {
             Ok(opened) => opened,
             Err(error) => {
                 let located = match snapshot.open_located(ctx, entry) {
@@ -1021,16 +974,15 @@ fn compound_streams_with_workers(
                 continue;
             }
         };
-        let mut stream = compound_stream(
+        let stream = compound_stream(
             ctx,
             path,
             directory_id,
             entry.start_sector(),
             payload,
-            decoded,
+            content,
             &mut compound.given_up,
         )?;
-        stream.count_mismatch = count_mismatch;
         compound.streams.push(stream);
     }
     Ok(compound)
@@ -1040,21 +992,39 @@ fn compound_streams_with_workers(
 /// configuration body stream (spec §1, CM-20).
 const COUNTED_MEMBER_OFFSET: usize = 4;
 
+/// What a compound stream holds (spec §1, §3.3).
+enum StreamPayload {
+    /// The stored bytes are the semantic bytes, or the wrapper is empty.
+    Stored,
+    /// The bytes of a `__ZLB` wrapper or of the implode member of a
+    /// configuration body stream. `count_mismatch` is the count of a counted
+    /// body stream whose member explodes to another length.
+    Decoded {
+        bytes: Vec<u8>,
+        count_mismatch: Option<u32>,
+    },
+    /// A `__ZLB` wrapper with a frame that does not read, from its magic to
+    /// the end of that frame. No frame of it is read.
+    Unreadable(Range<usize>),
+}
+
 /// The semantic bytes of a compound stream that stores them compressed: a
 /// `__ZLB` wrapper, or the implode member of a configuration body stream
-/// (spec §1, §3.3). The second value is the count of a counted body stream
-/// whose member explodes to another length.
+/// (spec §1, §3.3).
 fn decode_stream_payload(
     ctx: &DecodeContext<'_>,
     path: &str,
     source: View<'_>,
     configuration_bodies: bool,
-) -> Result<(Option<Vec<u8>>, Option<u32>), CodecError> {
+) -> Result<StreamPayload, CodecError> {
     if configuration_bodies && is_configuration_body_section(path) {
-        let (exploded, count_mismatch) = decode_imploded_payload(ctx, source)?;
-        return Ok((Some(exploded), count_mismatch));
+        let (bytes, count_mismatch) = decode_imploded_payload(ctx, source)?;
+        return Ok(StreamPayload::Decoded {
+            bytes,
+            count_mismatch,
+        });
     }
-    Ok((decode_wrapped_payload(ctx, source)?, None))
+    decode_wrapped_payload(ctx, source)
 }
 
 /// The exploded transmit of a configuration body stream (spec §1): the
@@ -1091,50 +1061,40 @@ fn decode_imploded_payload(
     }
 }
 
+/// The inflated bytes of a `__ZLB` wrapper (spec §1): its frames joined in
+/// file order. A wrapper with a frame that does not read is unreadable as a
+/// whole, so that a stream never counts as read with its end missing.
 fn decode_wrapped_payload(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
-) -> Result<Option<Vec<u8>>, CodecError> {
+) -> Result<StreamPayload, CodecError> {
     let payload = source.window();
-    if payload.get(..WRAPPED_PAYLOAD_MAGIC.len()) != Some(&WRAPPED_PAYLOAD_MAGIC) {
-        return Ok(None);
+    if !payload.starts_with(&WRAPPED_PAYLOAD_MAGIC) {
+        return Ok(StreamPayload::Stored);
     }
-    let Some(uncompressed_size) =
-        View::u32_le_at(payload, zlb_hdr::UNCOMPRESSED_SIZE).map(u64::from)
-    else {
-        return Ok(None);
-    };
-    let Some(compressed_size) = View::u32_le_at(payload, zlb_hdr::ZLIB_MEMBER_SIZE)
-        .and_then(|size| usize::try_from(size).ok())
-    else {
-        return Ok(None);
-    };
-    if uncompressed_size == 0 || compressed_size == 0 {
-        return Ok(None);
-    }
-    let Some(member_end) = zlb_hdr::LEN.checked_add(compressed_size) else {
-        return Ok(None);
-    };
-    if payload.get(zlb_hdr::LEN..member_end).is_none() {
-        return Ok(None);
-    }
-    let Some(member) = source.child(source.start() + zlb_hdr::LEN, source.start() + member_end)
-    else {
-        return Ok(None);
-    };
-    let (decoded, consumed) =
-        match inflate_zlib_member_owned(ctx, member, ExpandSpec::Exact(uncompressed_size)) {
-            Ok(result) => result,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => return Ok(None),
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    let mut frame_at = WRAPPED_PAYLOAD_MAGIC.len();
+    while let Some(frame) = ZlibFrame::at(payload, frame_at).filter(|frame| !frame.is_empty()) {
+        let Some(decoded) = frame.expand(ctx, payload)? else {
+            return Ok(StreamPayload::Unreadable(0..frame.end().min(payload.len())));
         };
-    if consumed != compressed_size {
-        return Ok(None);
+        frames.push(decoded);
+        frame_at = frame.end();
     }
-    Ok(Some(decoded))
+    let bytes = if frames.len() > 1 {
+        ctx.concat_retained(&frames, "retain joined ZLB frames")?
+    } else {
+        match frames.pop() {
+            Some(only) => only,
+            None => return Ok(StreamPayload::Stored),
+        }
+    };
+    Ok(StreamPayload::Decoded {
+        bytes,
+        count_mismatch: None,
+    })
 }
 
-/// A block plus the preamble length needed to advance past it.
 struct RawBlock {
     offset: usize,
     type_id: u32,
@@ -1231,9 +1191,6 @@ fn block_from_inflated(
         .get(off + block_hdr::LEN..payload_start)
         .unwrap_or(&[]);
     let section = nibble_swap_name(preamble);
-    // A Parasolid block is one from which a `PS\0\0` stream can be extracted (in
-    // plain, wrapped, or nested form); otherwise fall back to a byte-signature
-    // family label.
     let payload_end = payload_start + index_from_u32(frame.comp_sz);
     let mut part = Part::at(
         "sldprt",
@@ -1281,9 +1238,6 @@ fn try_block(
     let Some((frame, payload_start, payload_end)) = read_block_frame(bytes, off) else {
         return Ok(None);
     };
-    // A marker candidate that declares more than the session's per-expansion
-    // allowance is skipped here without fusing; native_layout reports a
-    // resource limit if the ZIP directory references it.
     if u64::from(frame.uncomp_sz) > ctx.per_expand_allowance() {
         return Ok(None);
     }
@@ -1296,14 +1250,13 @@ fn try_block(
     let Some(payload_view) = root.child(abs_start, abs_end) else {
         return Ok(None);
     };
-    let inflated = match inflate_deflate_owned(
+    let Some(inflated) = readable(inflate_deflate_owned(
         ctx,
         payload_view,
         ExpandSpec::Exact(u64::from(frame.uncomp_sz)),
-    ) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    ))?
+    else {
+        return Ok(None);
     };
     block_from_inflated(ctx, bytes, off, &frame, inflated, given_up)
 }
@@ -1367,8 +1320,6 @@ fn try_directory_entry(bytes: &[u8], off: usize) -> Option<DirectoryEntry> {
     })
 }
 
-/// Convert a scan into the generic container inventory returned by
-/// [`cadmpeg_ir::Codec::inspect`].
 pub(crate) fn summarize(scan: &ContainerScan, dialects: DialectLayers) -> ContainerSummary {
     let mut entries = Vec::new();
 
@@ -1443,7 +1394,7 @@ pub(crate) fn summarize(scan: &ContainerScan, dialects: DialectLayers) -> Contai
         });
     }
 
-    ContainerSummary::classified(
+    ContainerSummary::new(
         dialects,
         if scan.compound_streams.is_empty() {
             cadmpeg_ir::ContainerKind::SldprtBlocks
@@ -1459,7 +1410,64 @@ pub(crate) fn summarize(scan: &ContainerScan, dialects: DialectLayers) -> Contai
 const NO_ACTIVE_PARASOLID_NOTE: &str =
     "no unique active Parasolid partition located; available B-rep sites remain decodable";
 
+const DWG_HEADER_SECTION: &str = "dwg/dwg_header";
+const SHEET_NAMES_SECTION: &str = "sheetpreviews/sheetnames";
+const DEFINITION_SECTION: &str = "contents/definition";
+const DRAWING_CLASS_MARKER: &[u8] = b"\xff\xff\x01\x00\x0b\x00moDrawing_c";
+
+pub(crate) fn normalized_section_name(name: &str) -> String {
+    unwrapped_name(name).replace('\\', "/").to_ascii_lowercase()
+}
+
+pub(crate) fn is_drawing_compound_path(path: &str) -> bool {
+    let normalized = normalized_section_name(path);
+    normalized == DWG_HEADER_SECTION || normalized == SHEET_NAMES_SECTION
+}
+
+/// Returns `true` when `scan` holds a `SolidWorks` `.slddrw` drawing document.
+pub(crate) fn is_drawing(scan: &ContainerScan<'_>) -> bool {
+    scan.sections().any(|section| {
+        let Some(name) = section.name() else {
+            return false;
+        };
+        let normalized = normalized_section_name(name);
+        if normalized == DWG_HEADER_SECTION || normalized == SHEET_NAMES_SECTION {
+            return true;
+        }
+        normalized == DEFINITION_SECTION
+            && cadmpeg_core::bytes::contains(section.payload(), DRAWING_CLASS_MARKER)
+    })
+}
+
 pub(crate) fn notes(scan: &ContainerScan<'_>) -> Vec<String> {
+    if is_drawing(scan) {
+        let version = scan
+            .version
+            .map_or_else(|| "none".to_owned(), |word| format!("0x{word:08x}"));
+        let sheet_count = scan
+            .sections()
+            .find(|section| {
+                section
+                    .name()
+                    .is_some_and(|name| normalized_section_name(name) == SHEET_NAMES_SECTION)
+            })
+            .and_then(|section| View::u16_le_at(section.payload(), 0))
+            .unwrap_or(0);
+        return vec![
+            format!(
+                "outer version word: {version}; {} CRC-validated block(s), {} tail-directory \
+                 entry/entries, {} cache-cell(s), {} compound stream(s)",
+                scan.blocks.len(),
+                scan.directory.len(),
+                scan.cache_cells.len(),
+                scan.compound_streams.len()
+            ),
+            format!("SolidWorks drawing document (.slddrw): {sheet_count} named sheet(s)"),
+            "drawing sheets, sheet previews, document metadata, and external model references are \
+             decoded; 2D view geometry and annotations remain untransferred"
+                .to_owned(),
+        ];
+    }
     let mut notes = Vec::new();
     let given_up_streams = scan
         .given_up
@@ -1509,7 +1517,6 @@ pub(crate) fn active_parasolid_summary<'a>(
     ))
 }
 
-/// Test whether either outer envelope carries a framed Parasolid body stream.
 pub(crate) fn has_parasolid_body_stream(scan: &ContainerScan) -> bool {
     scan.sections().any(|section| {
         section
@@ -1519,11 +1526,9 @@ pub(crate) fn has_parasolid_body_stream(scan: &ContainerScan) -> bool {
     })
 }
 
-/// One selected Parasolid partition stream and its source site.
 #[derive(Clone, Copy)]
 pub(crate) struct ActiveParasolidSite<'a> {
     pub(crate) section: Section<'a>,
-    /// Offset of the stream in its section's semantic payload.
     pub(crate) offset: usize,
     pub(crate) payload: &'a [u8],
     pub(crate) header: &'a crate::parasolid::StreamHeader,
@@ -1542,22 +1547,16 @@ impl<'a> ActiveParasolidSite<'a> {
         self.section.site_key()
     }
 
-    /// The name of this stream alone, as its given-up parts name it: the
-    /// section's source stream, `@`, and the stream's offset in the
-    /// section's payload.
     pub(crate) fn part_stream(&self) -> cadmpeg_ir::StreamName {
         self.source_stream()
             .clone()
             .with_suffix(format_args!("@{}", self.offset))
     }
 
-    /// The `: MESH FILE` stream immediately following this stream in the same
-    /// section, if one is present.
     pub(crate) fn mesh_file(&self) -> Option<&'a [u8]> {
         crate::parasolid::following_mesh_file(self.section.ps_streams(), self.offset)
     }
 
-    /// The stream as the shared XT decode reads it.
     pub(crate) fn body_stream(&self) -> crate::brep::xt_host::BodyStream<'a> {
         crate::brep::xt_host::BodyStream::new(self.payload, self.header, self.part_stream())
             .with_mesh_file(self.mesh_file())
@@ -1574,8 +1573,6 @@ pub(crate) fn is_configuration_body_section(name: &str) -> bool {
     is_configuration_stream(name, "-body")
 }
 
-/// Whether the last component of `name` is `Config-<N><suffix>` for a decimal
-/// `N`, with ASCII case-insensitive names and either path separator.
 fn is_configuration_stream(name: &str, suffix: &str) -> bool {
     let name = name
         .rsplit(['/', '\\'])
@@ -1598,15 +1595,9 @@ pub(crate) fn is_site_body_stream(
         || (section
             .name()
             .is_some_and(|name| scan.is_configuration_body(name))
-            && !crate::parasolid::is_mesh_file_stream(header))
+            && crate::parasolid::stream_kind(header) != DescriptionKind::Mesh)
 }
 
-/// Select the unique Parasolid partition stream for the active configuration.
-///
-/// The selector is shared by native and Compound File Binary envelopes. A
-/// body stream is admissible only when its source name and header identify it
-/// as a non-ghost, non-deltas partition. A manifest or explicit source index
-/// narrows the candidates; with no index exactly one candidate is required.
 pub(crate) fn select_active_parasolid_site<'a>(
     scan: &'a ContainerScan<'_>,
 ) -> Option<ActiveParasolidSite<'a>> {
@@ -1640,12 +1631,11 @@ pub(crate) fn select_active_parasolid_site<'a>(
             if !is_site_body_stream(scan, section, &stream.header) {
                 continue;
             }
-            let description = &stream.header.description;
+            let kind = crate::parasolid::stream_kind(&stream.header);
             if !section_is_admissible
-                || contains_ascii_case_insensitive(description, "ghost")
-                || contains_ascii_case_insensitive(description, "deltas")
-                || !(contains_ascii_case_insensitive(description, "partition")
-                    || sole_body_stream && section_is_partition)
+                || contains_ascii_case_insensitive(&stream.header.description, "ghost")
+                || kind == DescriptionKind::Deltas
+                || !(kind == DescriptionKind::Partition || sole_body_stream && section_is_partition)
                 || active_configuration.is_some_and(|active| {
                     section.name().and_then(configuration_index) != Some(active)
                 })
@@ -1666,8 +1656,6 @@ pub(crate) fn select_active_parasolid_site<'a>(
     selected
 }
 
-/// Whether `name` names a section that can hold a configuration's Parasolid
-/// partition.
 pub(crate) fn is_partition_section(name: &str) -> bool {
     contains_ascii_case_insensitive(name, "partition")
         && !contains_ascii_case_insensitive(name, "ghost")
@@ -1677,9 +1665,6 @@ pub(crate) fn is_partition_section(name: &str) -> bool {
         && virtual_component_key(name).is_none()
 }
 
-/// The given-up sections that the choice of the active partition needs:
-/// each partition section, and each features manifest where no manifest row
-/// was read.
 pub(crate) fn unread_active_partition_sections<'s>(scan: &'s ContainerScan<'_>) -> Vec<&'s str> {
     let manifest_read = has_manifest_configuration_rows(scan);
     scan.given_up
@@ -1756,9 +1741,24 @@ pub(crate) fn manifest_configuration_name<'a>(
     scan.solidworks.configuration_bindings.name_for(index)
 }
 
-/// Return the active configuration's unique manifest identity, when one
-/// manifest row provides it. A manifest with zero or several `YES` rows is
-/// deliberately not an index source.
+/// The names of the configurations that a document states beside one of them.
+#[derive(Debug, Default)]
+pub(crate) struct OtherConfigurations<'a> {
+    pub(crate) beside: Vec<&'a str>,
+    /// The names without a known index, one of which can be the name of that
+    /// one configuration.
+    pub(crate) unresolved: Vec<&'a str>,
+}
+
+/// The names of the configurations that the document states beside the one with
+/// `index`.
+pub(crate) fn other_configuration_names<'a>(
+    scan: &'a ContainerScan<'_>,
+    index: usize,
+) -> OtherConfigurations<'a> {
+    scan.solidworks.configuration_bindings.names_beside(index)
+}
+
 #[cfg(test)]
 fn manifest_active_configuration(scan: &ContainerScan<'_>) -> Option<(usize, Option<String>)> {
     scan.solidworks.manifest_active_configuration.unique()
@@ -1773,8 +1773,7 @@ fn is_features_manifest_name(name: Option<&str>) -> bool {
 
 fn explicit_active_configuration_index(scan: &ContainerScan<'_>) -> Option<usize> {
     let active = active_configuration_name_ref(scan)?;
-    let indices = scan.solidworks.configuration_source_indices.get(active)?;
-    (indices.len() == 1).then(|| indices[0])
+    sole(scan.solidworks.configuration_source_indices.get(active)?).copied()
 }
 
 pub(crate) fn active_configuration_name_ref<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
@@ -1783,31 +1782,22 @@ pub(crate) fn active_configuration_name_ref<'a>(scan: &'a ContainerScan<'_>) -> 
         .unique_ref()
         .and_then(|(_, name)| name)
         .or_else(|| {
-            (matches!(
+            matches!(
                 scan.solidworks.manifest_active_configuration,
                 ManifestActiveConfiguration::Absent
-            ) && scan.solidworks.configuration_names.len() == 1)
-                .then(|| {
-                    scan.solidworks
-                        .configuration_names
-                        .iter()
-                        .next()
-                        .map(String::as_str)
-                })
-                .flatten()
+            )
+            .then(|| sole(&scan.solidworks.configuration_names))?
+            .map(String::as_str)
         })
 }
 
-/// Section folder of embedded component documents.
 const EMBEDDED_PREFIX: &str = "ImportedComp/";
-/// Extensions that end the section name of an embedded document.
 const EMBEDDED_EXTENSIONS: [&str; 2] = [".sldprt", ".sldasm"];
 
 /// Whether a section is a complete embedded document (`sldprt.md` §11.4).
 /// The name suffix of a compound stream in the nested payload wrapper (spec §1).
 const WRAPPED_NAME_SUFFIX: &str = "__ZLB";
 
-/// A section name without one trailing wrapper suffix.
 pub(crate) fn unwrapped_name(name: &str) -> &str {
     name.len()
         .checked_sub(WRAPPED_NAME_SUFFIX.len())
@@ -1836,7 +1826,6 @@ pub(crate) fn is_embedded_document(name: &str) -> bool {
 /// Folder of the sections that hold virtual component documents (`sldprt.md`
 /// §11.5).
 const VIRTUAL_PREFIX: &str = "VirtualComp/";
-/// Suffix that ends the section name of a virtual component document.
 const VIRTUAL_SUFFIX: &str = "-sldprt";
 
 /// The key of a virtual component section, its name after `VirtualComp/` in
@@ -1851,24 +1840,58 @@ pub(crate) fn virtual_component_key(name: &str) -> Option<String> {
     (key.len() > VIRTUAL_SUFFIX.len() && key.ends_with(VIRTUAL_SUFFIX)).then_some(key)
 }
 
-/// Lead bytes that a section stores before its XML text.
 const XML_LEAD_MARKERS: [u8; 2] = [0x85, 0x86];
 
-pub(crate) fn xml_text(bytes: &[u8]) -> Option<String> {
-    let bytes = match bytes.split_first() {
-        Some((lead, rest)) if XML_LEAD_MARKERS.contains(lead) => rest,
-        _ => bytes,
-    };
-    if bytes.starts_with(&[0xff, 0xfe]) {
-        let mut view = View::over_retained(&bytes[2..]);
-        let mut units = Vec::new();
-        while let Some(unit) = view.u16_le() {
-            units.push(unit);
+pub(crate) struct DecodedXml<'a> {
+    pub(crate) text: std::borrow::Cow<'a, str>,
+    pub(crate) utf16_damaged: bool,
+}
+
+pub(crate) fn utf16_damage_note(section: &str) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::SldprtLossCode::ContainerXmlUtf16Damaged.note(format!(
+        "{section}: UTF-16LE XML text had an odd trailing byte or unpaired surrogate; \
+         replaced damaged units with U+FFFD and ignored any trailing byte."
+    ))
+}
+
+pub(crate) fn decode_xml_text(
+    bytes: &[u8],
+    strip_lead: bool,
+    admit_utf16: impl FnOnce(usize) -> Result<(), CodecError>,
+) -> Result<DecodedXml<'_>, CodecError> {
+    let bytes = if strip_lead {
+        match bytes.split_first() {
+            Some((lead, rest)) if XML_LEAD_MARKERS.contains(lead) => rest,
+            _ => bytes,
         }
-        Some(String::from_utf16_lossy(&units))
     } else {
-        std::str::from_utf8(bytes).ok().map(str::to_string)
+        bytes
+    };
+    if let Some(body) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        admit_utf16(body.len() / 2)?;
+        let (text, utf16_damaged) = match utf16le(body) {
+            Some(text) => (text, false),
+            None => (utf16le_lossy(body), true),
+        };
+        return Ok(DecodedXml {
+            text: std::borrow::Cow::Owned(text),
+            utf16_damaged,
+        });
     }
+    std::str::from_utf8(bytes)
+        .map(|text| DecodedXml {
+            text: std::borrow::Cow::Borrowed(text),
+            utf16_damaged: false,
+        })
+        .map_err(|_| CodecError::malformed("SolidWorks XML has no supported text encoding"))
+}
+
+pub(crate) fn xml_text_checked(bytes: &[u8]) -> Option<DecodedXml<'_>> {
+    decode_xml_text(bytes, true, |_| Ok(())).ok()
+}
+
+pub(crate) fn xml_text(bytes: &[u8]) -> Option<String> {
+    xml_text_checked(bytes).map(|decoded| decoded.text.into_owned())
 }
 
 /// `text` stored in the encoding of `original`, a section that
@@ -1888,7 +1911,6 @@ pub(crate) fn xml_bytes(original: &[u8], text: &str) -> Vec<u8> {
     output
 }
 
-/// Metadata from the first parsed `swSolidWorks` envelope.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SolidWorksEnvelope {
     pub(crate) sw_version: Option<String>,
@@ -1899,7 +1921,6 @@ pub(crate) struct SolidWorksEnvelope {
     pub(crate) configuration_attributes: BTreeMap<String, String>,
 }
 
-/// Cached facts from all parsed `swSolidWorks` envelopes in one scan.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SolidWorksEnvelopeScan {
     first: Option<SolidWorksEnvelope>,
@@ -1907,6 +1928,7 @@ pub(crate) struct SolidWorksEnvelopeScan {
     manifest_active_configuration: ManifestActiveConfiguration,
     configuration_source_indices: BTreeMap<String, Vec<usize>>,
     configuration_bindings: configuration_bindings::ConfigurationBindings,
+    pub(crate) utf16_damaged: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1932,9 +1954,6 @@ impl ManifestActiveConfiguration {
     }
 }
 
-/// Scans the `swSolidWorks` envelopes of `sections`, each parsed in the
-/// session `ctx` under `operation`. A resource refusal ends the scan; a
-/// section that does not parse holds no envelope.
 fn scan_solidworks_envelopes<'a>(
     sections: impl IntoIterator<Item = (Option<&'a str>, &'a [u8])>,
     ctx: &DecodeContext<'_>,
@@ -1942,13 +1961,15 @@ fn scan_solidworks_envelopes<'a>(
 ) -> Result<SolidWorksEnvelopeScan, CodecError> {
     let mut scan = SolidWorksEnvelopeScan::default();
     for (section, payload) in sections {
-        let Some(text) = xml_text(payload) else {
+        let Some(decoded) = xml_text_checked(payload) else {
             continue;
         };
-        let document = match ctx.parse_xml(&text, operation) {
-            Ok(tree) => tree,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => continue,
+        if decoded.utf16_damaged {
+            scan.utf16_damaged
+                .push(section.unwrap_or("SolidWorks XML envelope").to_owned());
+        }
+        let Some(document) = readable(ctx.parse_xml(decoded.text.as_ref(), operation))? else {
+            continue;
         };
         let root = document.root_element();
         if is_features_manifest_name(section) && root.tag_name().name() == "swSolidWorks" {
@@ -2043,13 +2064,6 @@ fn scan_solidworks_envelopes<'a>(
     Ok(scan)
 }
 
-/// Returns the first parsed `swSolidWorks` envelope of `payloads` even if
-/// an attribute is absent, each payload parsed in the session `ctx`.
-///
-/// # Errors
-///
-/// Returns [`CodecError::ResourceLimit`] where a parse meets a ceiling of
-/// `ctx`.
 pub(crate) fn first_solidworks_envelope<'a>(
     ctx: &DecodeContext<'_>,
     payloads: impl IntoIterator<Item = &'a [u8]>,
@@ -2068,23 +2082,77 @@ pub(crate) fn solidworks_envelope<'a>(
     scan.solidworks.first.as_ref()
 }
 
+/// Parses a `SolidWorks` version token. Zero states no version.
+pub(crate) fn parse_sw_version(value: &str) -> Option<u32> {
+    value
+        .trim_ascii()
+        .parse()
+        .ok()
+        .filter(|version| *version != 0)
+}
+
 /// Returns the first envelope's `swVersion` declaration verbatim.
 pub(crate) fn declared_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
     solidworks_envelope(scan).and_then(|envelope| envelope.sw_version.as_deref())
 }
 
-/// The version of the part: the `swVersion` declaration, else the version
-/// that the `_MO_VERSION_<n>` storage names give (`sldprt.md` §8.2).
-pub(crate) fn part_version(scan: &ContainerScan<'_>) -> Option<u32> {
-    declared_sw_version(scan)
-        .or_else(|| storage_sw_version(scan))
-        .and_then(|version| version.trim().parse().ok())
+/// The version the walk reads a configuration with: the declared `swVersion`
+/// when it is a number, else the u32 at offset 22 of the `Config-N` stream
+/// when it lies in 9000..=40000, else `storage`, the version that the
+/// `_MO_VERSION_<n>` storage names give. `None` when the file states none of
+/// them: the walk does not substitute a grammar for an undeclared dialect.
+pub(crate) fn stated_walk_version(
+    declared: Option<&str>,
+    config: &[u8],
+    storage: Option<&str>,
+) -> Option<u32> {
+    declared
+        .and_then(parse_sw_version)
+        .or_else(|| View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value)))
+        .or_else(|| storage.and_then(parse_sw_version))
 }
 
-/// Prefix of the storage name that carries the writer's version number.
-const VERSION_STORAGE_PREFIX: &str = "_MO_VERSION_";
+/// Whether `name` names the `Contents/Config-<N>` stream of a configuration.
+pub(crate) fn is_configuration(name: &str) -> bool {
+    name.replace('\\', "/")
+        .to_ascii_lowercase()
+        .strip_prefix("contents/config-")
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+}
 
-/// Read decimal version tokens from read and given-up section names.
+/// The section name `name` with `/` separators and without `suffix`, which can
+/// have another case.
+pub(crate) fn section_stem(name: &str, suffix: &str) -> Option<String> {
+    let name = name.replace('\\', "/");
+    let (stem, end) = name.split_at_checked(name.len().checked_sub(suffix.len())?)?;
+    end.eq_ignore_ascii_case(suffix).then(|| stem.to_owned())
+}
+
+/// The first section named `wanted`, without regard to case, separator or
+/// compression suffix.
+pub(crate) fn section_named<'a>(scan: &'a ContainerScan<'_>, wanted: &str) -> Option<Section<'a>> {
+    scan.sections().find(|section| {
+        section.name().is_some_and(|name| {
+            unwrapped_name(name)
+                .replace('\\', "/")
+                .eq_ignore_ascii_case(wanted)
+        })
+    })
+}
+
+/// The payload of the section that [`section_named`] finds.
+pub(crate) fn section_payload<'a>(scan: &'a ContainerScan<'_>, wanted: &str) -> Option<&'a [u8]> {
+    section_named(scan, wanted).map(Section::payload)
+}
+
+/// The version that the storage name `_MO_VERSION_<n>` of `path` states.
+fn storage_version(path: &str) -> Option<&str> {
+    path.split('/')
+        .next()?
+        .strip_prefix("_MO_VERSION_")
+        .filter(|version| !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a str, &'a str)> {
     scan.sections()
         .filter_map(Section::name)
@@ -2094,25 +2162,61 @@ pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a s
                 .filter(|part| matches!(part.kind(), COMPOUND_STREAM_PART | NATIVE_BLOCK_PART))
                 .filter_map(|part| part.name()),
         )
-        .filter_map(|name| {
-            let rest = name.strip_prefix(VERSION_STORAGE_PREFIX)?;
-            let version = rest.split_once('/').map_or(rest, |(version, _)| version);
-            (!version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()))
-                .then_some((name, version))
-        })
+        .filter_map(|name| Some((name, storage_version(name)?)))
         .collect()
 }
 
-/// Select the first storage version when all tokens select one usable row.
-pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
-    let versions = storage_sw_versions(scan);
-    let first = versions.first()?.1;
-    let row = crate::dialect::SldprtDialect::from_declaration(Some(first));
-    (row != crate::dialect::SldprtDialect::Unknown
-        && versions.iter().all(|(_, version)| {
-            crate::dialect::SldprtDialect::from_declaration(Some(version)) == row
-        }))
-    .then_some(first)
+pub(crate) fn active_configuration_position(
+    source: Option<&cadmpeg_ir::SourceMeta>,
+    configurations: &[(Option<&str>, Option<u32>)],
+) -> Option<usize> {
+    let attribute = |key: &str| source.and_then(|source| source.attributes.get(key));
+    let active_name = attribute("sw_configuration_name").map(String::as_str);
+    let active_index = attribute("active_parasolid_block")
+        .and_then(|section| crate::container::configuration_index(section));
+    if let Some(name) = active_name {
+        return sole(
+            configurations
+                .iter()
+                .enumerate()
+                .filter(|(_, (candidate, _))| {
+                    candidate.is_some_and(|candidate| {
+                        cadmpeg_core::text::attribute_text_checked(candidate)
+                            .0
+                            .as_deref()
+                            == Some(name)
+                    })
+                })
+                .map(|(position, _)| position),
+        );
+    }
+    if let Some(index) = active_index {
+        let index = u32::try_from(index).ok()?;
+        return sole(
+            configurations
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, candidate))| *candidate == Some(index))
+                .map(|(position, _)| position),
+        )
+        .or_else(|| matches!(configurations, [(_, None)]).then_some(0));
+    }
+    if attribute("sldprt_active_partition_unresolved").map(String::as_str) == Some("true") {
+        return None;
+    }
+    sole(0..configurations.len())
+}
+
+pub(crate) fn order_partition_streams(streams: &mut [ActiveParasolidSite<'_>]) {
+    streams.sort_by(|left, right| {
+        let key = |stream: &ActiveParasolidSite<'_>| {
+            (
+                !contains_ascii_case_insensitive(stream.source_stream().as_str(), "partition"),
+                !contains_ascii_case_insensitive(&stream.header.description, "partition"),
+            )
+        };
+        key(left).cmp(&key(right))
+    });
 }
 
 #[cfg(test)]

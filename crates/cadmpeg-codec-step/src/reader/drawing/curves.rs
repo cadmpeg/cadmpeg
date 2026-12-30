@@ -11,29 +11,22 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{FiniteVector, HypotDirection2, UnitVector2};
+use cadmpeg_ir::scalar::{FiniteVector, UnitVector2};
 
 use crate::parse::{Exchange, RawRecord, Value};
 
-use super::super::geometry::nurbs_curve_definition;
+use super::super::csg::angles::{near_turn, FULL_TURN_RELATIVE_TOLERANCE};
+use super::super::geometry::{nurbs_curve_definition, prefers_cartesian_trim, trim_selectors};
+use super::super::placement2::{direction2, placement2, point2, Placement2};
 use super::super::{named_parameter, RecordExt, ValueExt};
-use super::{area, placement2, Placement2};
+use super::area;
 
-/// A trim point that lies on its circle or ellipse within this fraction of the
-/// radius.
 const ON_CONIC_RELATIVE_TOLERANCE: f64 = 1.0e-6;
-
-/// Two trims of a circle or an ellipse within this fraction of a turn are at one
-/// point of it.
-const FULL_TURN_RELATIVE_TOLERANCE: f64 = 1.0e-9;
 
 pub(super) fn atan2(y: f64, x: f64) -> f64 {
     y.portable_atan2(x)
 }
 
-/// The curve an `ANNOTATION_CURVE_OCCURRENCE` draws, and the records that
-/// hold it. `unit` is view-frame millimetres per source length unit and
-/// `angle` is radians per source angle unit.
 pub(super) fn stroke(
     exchange: &Exchange,
     id: u64,
@@ -45,19 +38,9 @@ pub(super) fn stroke(
     let mut sources = vec![curve];
     sources.extend(set);
     let geometry = curve_geometry(exchange, curve, unit, angle, &mut sources, losses)?;
-    Some((
-        DrawingCurve {
-            geometry,
-            visibility: None,
-            displayed: None,
-            source: None,
-        },
-        sources,
-    ))
+    Some((DrawingCurve::new(geometry), sources))
 }
 
-/// The curve of an `ANNOTATION_CURVE_OCCURRENCE`, and the set that holds it
-/// alone. A simple instance states name, styles, and item.
 fn drawn(exchange: &Exchange, record: &RawRecord) -> Option<(u64, Option<u64>)> {
     let parameters = match record.simple_name() {
         Some(_) => record.parameters(),
@@ -74,8 +57,6 @@ fn drawn(exchange: &Exchange, record: &RawRecord) -> Option<(u64, Option<u64>)> 
     }
 }
 
-/// The curves that views draw, and the basis of each trimmed one. They lie in
-/// the plane of their view.
 pub(in crate::reader) fn plane_curves(exchange: &Exchange) -> BTreeSet<u64> {
     let mut curves = BTreeSet::new();
     for (_, view) in exchange.entities("PRESENTATION_VIEW") {
@@ -120,7 +101,7 @@ fn curve_geometry(
             .get(1)?
             .list()?
             .iter()
-            .map(|at| FiniteVector::new(point(exchange, at.reference()?, unit)?))
+            .map(|at| FiniteVector::new(point2(exchange, at.reference()?, unit)?))
             .collect::<Option<Vec<_>>>()?;
         match *points.as_slice() {
             [start, end] => DrawingCurveGeometry::Line { start, end },
@@ -135,7 +116,7 @@ fn curve_geometry(
         let trims = Trims {
             exchange,
             unit,
-            by_parameter: master.enumeration() != Some("CARTESIAN"),
+            by_parameter: !prefers_cartesian_trim(master.enumeration()),
         };
         let forward = sense.logical()?;
         let basis = exchange.records().get(basis_id)?;
@@ -154,12 +135,11 @@ fn curve_geometry(
             };
             conic.piece(Some([start, start + sweep]))?
         } else {
-            // A piece of a NURBS curve would need poles of its own.
             let nurbs = nurbs(exchange, basis_id, basis, unit, losses)?;
             let knots = nurbs.knots().as_slice();
             let degree = usize::try_from(nurbs.degree()).ok()?;
             let (low, high) = (knots.get(degree)?, knots.iter().rev().nth(degree)?);
-            let at = |trim: &Value| Trims::parameter(trim.list()?);
+            let at = |trim: &Value| Trims::parameter(trim);
             let whole = forward && at(first)? == *low && at(second)? == *high;
             DrawingCurveGeometry::Nurbs {
                 nurbs: whole.then_some(nurbs)?,
@@ -184,7 +164,7 @@ fn nurbs(
     let poles = definition
         .control_points
         .iter()
-        .map(|&pole| point(exchange, pole, unit).map(|[u, v]| Point2::new(u, v)))
+        .map(|&pole| point2(exchange, pole, unit).map(|[u, v]| Point2::new(u, v)))
         .collect::<Option<Vec<_>>>()?;
     PcurveNurbs::from_lanes(
         definition.degree,
@@ -196,21 +176,16 @@ fn nurbs(
     .ok()
 }
 
-/// The sweep, in radians, from one trim of a closed curve to the next that is
-/// `ahead` of it: a complete turn where the two are at one point of the curve.
 fn directed_sweep(ahead: f64) -> f64 {
     let turn = std::f64::consts::TAU;
-    let tolerance = turn * FULL_TURN_RELATIVE_TOLERANCE;
     let sweep = ahead.rem_euclid(turn);
-    if sweep <= tolerance || turn - sweep <= tolerance {
+    if sweep <= turn * FULL_TURN_RELATIVE_TOLERANCE || near_turn(sweep, turn) {
         turn
     } else {
         sweep
     }
 }
 
-/// A circle or an ellipse. `radii` are along the placement's x axis and
-/// across it.
 struct Conic {
     placement: Placement2,
     radii: [f64; 2],
@@ -229,7 +204,6 @@ impl Conic {
         })
     }
 
-    /// The parameter of a point on the curve.
     fn angle_of(&self, point: [f64; 2]) -> Option<f64> {
         let [x, y] = self.placement.x_axis;
         let [cx, cy] = self.placement.origin;
@@ -240,12 +214,10 @@ impl Conic {
             .then(|| atan2(across, along))
     }
 
-    /// The whole curve, or the piece between the parameters of `range`.
     fn piece(&self, range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
         let stored = EllipseAxes {
-            angle: 0.0,
-            radii: self.radii,
             range,
+            ..EllipseAxes::new(0.0, self.radii)
         };
         let axes = stored.major_first();
         DrawingCurveGeometry::conic_piece(
@@ -260,39 +232,34 @@ impl Conic {
     }
 }
 
-/// The trim values of one trimmed curve.
 struct Trims<'a> {
     exchange: &'a Exchange,
     unit: f64,
-    /// Whether the parameter is the master representation, or neither is.
     by_parameter: bool,
 }
 
 impl Trims<'_> {
-    fn parameter(trim: &[Value]) -> Option<f64> {
-        trim.iter().find_map(|value| match value {
-            Value::Typed(name, value) if name == "PARAMETER_VALUE" => value.typed_number(),
-            _ => None,
-        })
+    fn parameter(trim: &Value) -> Option<f64> {
+        trim_selectors(trim).0.and_then(ValueExt::typed_number)
     }
 
-    fn point(&self, trim: &[Value]) -> Option<[f64; 2]> {
-        trim.iter()
-            .find_map(ValueExt::reference)
-            .and_then(|id| point(self.exchange, id, self.unit))
+    fn point(&self, trim: &Value) -> Option<[f64; 2]> {
+        trim_selectors(trim)
+            .1
+            .and_then(ValueExt::reference)
+            .and_then(|id| point2(self.exchange, id, self.unit))
     }
 
     fn on_line(&self, line: &[Value], trim: &Value) -> Option<[f64; 2]> {
-        let trim = trim.list()?;
         let by_parameter = || {
             let at = Self::parameter(trim)?;
-            let start = point(self.exchange, line.get(1)?.reference()?, self.unit)?;
+            let start = point2(self.exchange, line.get(1)?.reference()?, self.unit)?;
             let vector = self
                 .exchange
                 .records()
                 .get(line.get(2)?.reference()?)?
                 .partial("VECTOR")?;
-            let axis = direction(self.exchange, vector.parameters.get(1)?.reference()?)?;
+            let axis = direction2(self.exchange, vector.parameters.get(1)?.reference()?)?;
             let length = vector.parameters.get(2)?.typed_number()? * self.unit;
             Some([
                 start[0] + at * length * axis[0],
@@ -307,7 +274,6 @@ impl Trims<'_> {
     }
 
     fn on_conic(&self, conic: &Conic, trim: &Value, angle: f64) -> Option<f64> {
-        let trim = trim.list()?;
         let by_parameter = || Self::parameter(trim).map(|at| at * angle);
         let by_point = || self.point(trim).and_then(|point| conic.angle_of(point));
         if self.by_parameter {
@@ -315,24 +281,5 @@ impl Trims<'_> {
         } else {
             by_point().or_else(by_parameter)
         }
-    }
-}
-
-/// A two-dimensional `CARTESIAN_POINT` scaled by `unit`.
-pub(super) fn point(exchange: &Exchange, id: u64, unit: f64) -> Option<[f64; 2]> {
-    let partial = exchange.records().get(id)?.partial("CARTESIAN_POINT")?;
-    match partial.parameters.get(1)?.list()? {
-        [x, y] => Some([x.typed_number()? * unit, y.typed_number()? * unit]),
-        _ => None,
-    }
-}
-
-/// A two-dimensional `DIRECTION` of unit length.
-pub(super) fn direction(exchange: &Exchange, id: u64) -> Option<[f64; 2]> {
-    let partial = exchange.records().get(id)?.partial("DIRECTION")?;
-    match partial.parameters.get(1)?.list()? {
-        [x, y] => HypotDirection2::normalized_with_length([x.typed_number()?, y.typed_number()?])
-            .map(|(direction, _)| direction.get()),
-        _ => None,
     }
 }

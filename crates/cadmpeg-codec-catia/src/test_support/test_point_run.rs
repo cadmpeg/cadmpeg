@@ -8,8 +8,6 @@ use crate::layout::analytic_surface_cylinder as cylinder_row;
 use crate::layout::analytic_surface_plane as plane_row;
 use crate::layout::freeform_surface_core as freeform_row;
 
-/// Corner names of the display mesh: `A` at `+x`, `N` at `+y`, `B` at `-x`,
-/// `S` at `-y`; `0` at the bottom, `1` at the top.
 const A0: u8 = 0;
 const N0: u8 = 1;
 const B0: u8 = 2;
@@ -19,34 +17,25 @@ const N1: u8 = 5;
 const B1: u8 = 6;
 const S1: u8 = 7;
 
-/// Face rows: bottom, top, `+y` side, `-y` side.
 pub(crate) const FACE_COUNT: usize = 4;
-/// The chord of a quarter turn leaves the circle by less than this value.
 pub(crate) const SAG: f32 = 3.0;
 
-/// The curve body of one edge support row.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Support {
     Line,
-    /// Center height of a radius-10 circle.
     Circle(f32),
     Spline,
 }
 
-/// One cylinder store. Each field can be changed before `streams`.
 pub(crate) struct CylinderStore {
     pub(crate) origin: [f32; 3],
     pub(crate) edges: Vec<(Vec<u8>, Support)>,
     pub(crate) vertices: Vec<u8>,
-    /// Another value than 10 makes the side a cone.
     pub(crate) top_radius: f32,
-    /// The `+y` side face stores a freeform core.
     pub(crate) freeform_side: bool,
 }
 
 impl CylinderStore {
-    /// The `N0` corner is a vertex, so two edges of the bottom circle store
-    /// their ends only.
     pub(crate) fn new(origin: [f32; 3]) -> Self {
         Self {
             origin,
@@ -89,7 +78,6 @@ impl CylinderStore {
         [self.origin[0] + x, self.origin[1] + y, self.origin[2] + z]
     }
 
-    /// The main data stream and the surface stream of `stores`, in order.
     pub(crate) fn streams(stores: &[Self]) -> (Vec<u8>, Vec<u8>) {
         let mut main = Vec::new();
         let mut surfaces = Vec::new();
@@ -183,7 +171,6 @@ impl CylinderStore {
         row
     }
 
-    /// A cylinder row, or a cone row without a half-angle.
     fn side(&self, name: usize, y: f32) -> Vec<u8> {
         let mut row = tag(name).to_vec();
         let (kind, last) = if self.top_radius == 10.0 {

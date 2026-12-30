@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests of the shared chart refinement.
 
+use crate::xt::emitted::blend_fit::{BlendGeometry, Side, SolvedSpines};
 use crate::xt::emitted::evaluate;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
@@ -66,8 +67,6 @@ fn a_closed_chart_refines_to_a_curve_with_one_closure_point() {
 
 #[test]
 fn a_chart_where_its_supports_touch_stays_on_both() {
-    // The floor z = 0 and a plane tilted 1e-5 from it about the y axis
-    // touch along the y axis.
     let floor = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -111,7 +110,7 @@ fn a_chart_where_its_supports_touch_stays_on_both() {
     assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
     let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
     for s in [0.0, 0.5, 1.0, 2.0, 3.0] {
-        let point = evaluate::curve_point(&ctx, &solved, s)
+        let point = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, &solved, s))
             .unwrap()
             .unwrap()
             .get();
@@ -123,44 +122,14 @@ fn a_chart_where_its_supports_touch_stays_on_both() {
     }
 }
 
-#[test]
-fn a_node_without_a_tangent_takes_the_arc_through_its_neighbour() {
-    // On the unit circle about the origin, the arc leaving (1, 0, 0)
-    // along +y reaches (0, 1, 0) heading along -x.
-    let tangent = super::arc_tangent(
-        Point3::new(0.0, 1.0, 0.0),
-        Point3::new(1.0, 0.0, 0.0),
-        Some(Vector3::new(0.0, 1.0, 0.0)),
-    )
-    .unwrap();
-    assert!(tangent.cross(Vector3::new(-1.0, 0.0, 0.0)).norm() < 1.0e-12);
-}
-
 fn floor() -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ))
+    SurfaceGeometry::Solved(cadmpeg_test_support::model::xy_plane())
 }
 
 fn tube() -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            10.0,
-        )
-        .unwrap(),
-    ))
+    SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cylinder(10.0))
 }
 
-/// Assert that `curve` lies within `tolerance` of the circle of radius 10
-/// in z = 0 at `samples` parameters, and return its two ends.
 fn assert_on_circle(curve: NurbsCurve, samples: u32, tolerance: f64) -> [Point3; 2] {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -169,7 +138,7 @@ fn assert_on_circle(curve: NurbsCurve, samples: u32, tolerance: f64) -> [Point3;
     let (low, high) = (knots[0], knots[knots.len() - 1]);
     let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
     let point = |t: f64| {
-        evaluate::curve_point(&ctx, &solved, t)
+        evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, &solved, t))
             .unwrap()
             .unwrap()
             .get()
@@ -184,8 +153,6 @@ fn assert_on_circle(curve: NurbsCurve, samples: u32, tolerance: f64) -> [Point3;
 
 #[test]
 fn a_chart_on_a_plane_and_a_cylinder_refines_onto_their_circle() {
-    // Chart points lie near the circle of radius 10 in z = 0, off it by
-    // the chord sag of a coarse polyline.
     let points = (0..=8)
         .map(|k| {
             let angle = std::f64::consts::FRAC_PI_2 * f64::from(k) / 8.0;
@@ -294,12 +261,10 @@ fn a_nurbs_and_plane_intersection_refines_onto_both() {
     assert!(end.distance(Point3::new(0.0, 10.0, 0.0)) < 1.0e-9);
 }
 
-/// A ribbon along the axis that winds three times round the cylinder of radius
-/// 10 and falls by `PITCH` per turn, and a plane that crosses it.
 mod ribbon {
     use super::{
-        CurveGeometry, NurbsCurve, NurbsPoles3, PlaneSurface, Point3, SolvedCurveGeometry,
-        SolvedSurfaceGeometry, SurfaceGeometry, Vector3,
+        CurveGeometry, NurbsCurve, NurbsPoles3, Point3, SolvedCurveGeometry, SolvedSurfaceGeometry,
+        SurfaceGeometry,
     };
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
@@ -307,11 +272,8 @@ mod ribbon {
     const PITCH: f64 = 4.0;
     const WIDTH: f64 = 3.8;
     const QUARTERS: u32 = 12;
-    /// The height of the crossing plane.
     pub(super) const HEIGHT: f64 = -0.4;
 
-    /// The ribbon starts at angle zero with its lower side at height zero.
-    /// `u` runs from the lower to the upper side, `v` counts quarter turns.
     pub(super) fn surface() -> SurfaceGeometry {
         let drop = PITCH / 4.0;
         let row = |side: f64| {
@@ -357,20 +319,11 @@ mod ribbon {
     }
 
     pub(super) fn plane() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, HEIGHT),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        ))
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::xy_plane_at(Point3::new(
+            0.0, 0.0, HEIGHT,
+        )))
     }
 
-    /// The degree-one chart of the crossing, 338 degrees from the ribbon's
-    /// upper side at angle 378 back to angle 40. The height of a rational
-    /// quarter turn is not linear in its angle: at 36 degrees the lower side
-    /// of the ribbon passes 0.01 above the plane, so the chart ends at 40.
     pub(super) fn chart() -> CurveGeometry {
         let (from, to) = (TAU * (WIDTH - HEIGHT) / PITCH, 40.0_f64.to_radians());
         let points = (0..=18)
@@ -389,30 +342,43 @@ mod ribbon {
 }
 
 #[test]
-fn a_point_beside_the_end_of_a_support_is_no_intersection() {
-    // The chart starts 18 degrees into the ribbon's second turn. The start of
-    // the ribbon passes the same angle 0.2 above the plane.
-    let (plane, surface) = (ribbon::plane(), ribbon::surface());
-    let supports = [Support::Analytic(&plane), Support::Analytic(&surface)];
-    let angle = 18.0_f64.to_radians();
-    let point = Point3::new(10.0 * angle.cos(), 10.0 * angle.sin(), ribbon::HEIGHT);
+fn a_point_far_from_the_origin_converges_to_its_rounding() {
+    let center = Point3::new(1.0e5, -2.0e5, 3.0e5);
+    let axis = Vector3::new(2.0 / 7.0, 3.0 / 7.0, 6.0 / 7.0);
+    let reference = Vector3::new(6.0 / 7.0, 2.0 / 7.0, -3.0 / 7.0);
+    let across = axis.cross(reference);
+    let slope = 0.75;
+    let normal = reference.scale(0.6) + axis.scale(0.8);
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(center, normal, across).unwrap(),
+    ));
+    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(center, axis, reference, 10.0).unwrap(),
+    ));
+    let supports = [Support::Analytic(&cylinder), Support::Analytic(&plane)];
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let project_from = |seed: Point2| {
-        let refiner = super::Refiner {
-            ctx: &ctx,
-            supports,
-            hoisted_feet: super::hoist_feet(supports),
-            seeds: std::cell::RefCell::new([None, Some(seed)]),
-            span_hints: std::cell::RefCell::new([None, None]),
-            refusal: std::cell::RefCell::new(None),
-        };
-        super::project(&refiner, point)
+    let refiner = super::Refiner {
+        ctx: &ctx,
+        supports,
+        hoisted_feet: super::hoist_feet(supports),
+        seeds: std::cell::RefCell::new([None, None]),
+        span_hints: std::cell::RefCell::new([None, None]),
+        refusal: std::cell::RefCell::new(None),
     };
-    let (found, _) = project_from(Point2::new(1.0, 4.2)).unwrap();
-    assert!(found.distance(point) < 1.0e-9, "{found:?}");
-    assert!(project_from(Point2::new(0.0, 0.2)).is_none());
+    for index in 0..720_u16 {
+        let angle = 0.5 * f64::from(index).to_radians();
+        let radial = reference.scale(angle.cos()) + across.scale(angle.sin());
+        let on = center.translated(radial + axis.scale(-slope * angle.cos()), 10.0);
+        let (found, _) = super::project(&refiner, on.translated(axis, 1.0e-3))
+            .unwrap_or_else(|| panic!("the point at half degree {index} converges"));
+        assert!(found.distance(on) < 1.0e-2, "{index}: {found:?}");
+        for (slot, support) in supports.into_iter().enumerate() {
+            let (foot, _) = super::support_foot(&refiner, slot, support, found).unwrap();
+            assert!(foot.distance(found) < 1.0e-8, "{index}: {found:?}");
+        }
+    }
 }
 
 #[test]
@@ -433,19 +399,17 @@ fn a_chart_never_refines_onto_the_tangent_past_the_end_of_a_support() {
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(band)) = &surface else {
         panic!("the ribbon is a B-spline surface");
     };
-    // Near the first stored point: the second turn of the ribbon.
     let mut near = Point2::new(1.0, 4.2);
     let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
     for sample in 0..=360 {
         let at = f64::from(sample) / 20.0;
         let on = |curve: &CurveGeometry| {
-            evaluate::curve_point(&ctx, curve, at)
+            evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, curve, at))
                 .unwrap()
                 .unwrap()
                 .get()
         };
         let (stored, refined) = (on(&chart), on(&solved));
-        // The sag of a 19 degree chord on a radius of 10 is 0.137.
         assert!(stored.distance(refined) < 0.14, "{at}: {refined:?}");
         assert!(
             (refined.z - ribbon::HEIGHT).abs() <= super::REFINED_CHORD_TOLERANCE_MM,
@@ -457,6 +421,7 @@ fn a_chart_never_refines_onto_the_tangent_past_the_end_of_a_support() {
             refined,
             Some(near),
             super::REFINED_CHORD_TOLERANCE_MM,
+            None,
         )
         .unwrap()
         .unwrap_or_else(|| panic!("{at}: off the ribbon at {refined:?}"))
@@ -464,13 +429,8 @@ fn a_chart_never_refines_onto_the_tangent_past_the_end_of_a_support() {
     }
 }
 
-/// The flank of a thread: a ruled B-spline band from radius 8 to radius 10
-/// that rises `RISE` across its width and `PITCH` per turn, 24 turns long.
-/// The coarse grid of an unseeded foot search has its `v` nodes three turns
-/// apart, all at angle zero.
 mod flank {
-    use super::{Point3, SolvedSurfaceGeometry, SurfaceGeometry, Vector3};
-    use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+    use super::{Point3, SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 
@@ -478,9 +438,12 @@ mod flank {
     const RISE: f64 = 1.0;
     const QUARTERS: u32 = 96;
 
-    /// `u` runs from radius 8 to radius 10, `v` counts quarter turns.
     pub(super) fn surface() -> SurfaceGeometry {
-        let drop = PITCH / 4.0;
+        surface_with(PITCH, RISE, 8.0, 10.0)
+    }
+
+    pub(super) fn surface_with(pitch: f64, rise: f64, inner: f64, outer: f64) -> SurfaceGeometry {
+        let drop = pitch / 4.0;
         let row = |radius: f64, lift: f64| {
             let mut poles = vec![Point3::new(radius, 0.0, lift)];
             for quarter in 0..QUARTERS {
@@ -514,7 +477,7 @@ mod flank {
                 NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
                 NurbsSurfaceAxis::new(2, knots, false),
                 NurbsSurfaceLanes::new(
-                    vec![row(8.0, 0.0), row(10.0, RISE)],
+                    vec![row(inner, 0.0), row(outer, rise)],
                     Some(vec![weights.clone(), weights]),
                 ),
                 false,
@@ -523,9 +486,18 @@ mod flank {
         ))
     }
 
-    /// The point of the flank at `(u, v)`; for `v` past the last quarter turn,
-    /// the point the winding would reach there.
     pub(super) fn point(u: f64, v: f64) -> Point3 {
+        point_with(PITCH, RISE, 8.0, 10.0, u, v)
+    }
+
+    pub(super) fn point_with(
+        pitch: f64,
+        rise: f64,
+        inner: f64,
+        outer: f64,
+        u: f64,
+        v: f64,
+    ) -> Point3 {
         let quarter = v.floor();
         let part = v - quarter;
         let basis = [
@@ -534,48 +506,27 @@ mod flank {
             part * part,
         ];
         let weight: f64 = basis.iter().sum();
-        // The middle pole is `(radius, radius)` in the frame of the quarter.
         let ahead = (basis[0] + basis[1]) / weight;
         let aside = (basis[1] + basis[2]) / weight;
         let start = quarter * FRAC_PI_2;
-        let radius = 8.0 + 2.0 * u;
-        let rise = (basis[1] * 0.5 + basis[2]) / weight;
+        let radius = inner + (outer - inner) * u;
+        let lift = (basis[1] * 0.5 + basis[2]) / weight;
         Point3::new(
             radius * (ahead * start.cos() - aside * start.sin()),
             radius * (ahead * start.sin() + aside * start.cos()),
-            u * RISE + (quarter + rise) * PITCH / 4.0,
+            u * rise + (quarter + lift) * pitch / 4.0,
         )
     }
 
-    /// The cylinder of radius 9, which the flank crosses at `u = 0.5`.
     pub(super) fn cylinder() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                9.0,
-            )
-            .unwrap(),
-        ))
+        cylinder_with(9.0)
     }
 
-    /// The plane through the axis that holds the ruling of the flank at `v`.
-    pub(super) fn meridian(v: f64) -> SurfaceGeometry {
-        let on = point(0.0, v);
-        let (x, y) = (on.x / 8.0, on.y / 8.0);
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(-y, x, 0.0),
-                Vector3::new(x, y, 0.0),
-            )
-            .unwrap(),
-        ))
+    pub(super) fn cylinder_with(radius: f64) -> SurfaceGeometry {
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cylinder(radius))
     }
 }
 
-/// The degree-one chart through `points`, one parameter unit apart.
 fn polyline(points: Vec<Point3>) -> NurbsCurve {
     let last = f64::from(u32::try_from(points.len() - 1).unwrap());
     let mut knots = vec![0.0];
@@ -586,19 +537,32 @@ fn polyline(points: Vec<Point3>) -> NurbsCurve {
 
 #[test]
 fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
-    let (surface, cylinder) = (flank::surface(), flank::cylinder());
+    // Choose a steeper radial rise and inner-edge sample so even the span-
+    // midpoint restart picks a midpoint on the adjacent turn (~1.79 mm away),
+    // exercising `seed_on_supports` to recover the chart's own turn.
+    let (pitch, rise, inner, outer, u) = (4.0, 8.0, 16.0, 20.0, 0.1);
+    let radius = inner + (outer - inner) * u;
+    let (surface, cylinder) = (
+        flank::surface_with(pitch, rise, inner, outer),
+        flank::cylinder_with(radius),
+    );
     let supports = [Support::Analytic(&surface), Support::Analytic(&cylinder)];
     let points = (0..=8)
-        .map(|k| flank::point(0.5, 29.3 + f64::from(k) / 4.0))
+        .map(|k| flank::point_with(pitch, rise, inner, outer, u, 29.3 + f64::from(k) / 4.0))
         .collect::<Vec<_>>();
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    // The search with no start misses the first point by a turn or more.
-    let (missed, _, _) =
-        evaluate::nurbs_surface_foot_seeded_hinted(&ctx, &surface, points[0], None, &mut None)
-            .unwrap()
-            .unwrap();
+    let (missed, _, _) = evaluate::nurbs_surface_foot_seeded_hinted(
+        &ctx,
+        &surface,
+        points[0],
+        None,
+        &mut None,
+        evaluate::CollapsedNormal::Shared,
+    )
+    .unwrap()
+    .unwrap();
     assert!(missed.distance(points[0]) > 1.0, "{missed:?}");
 
     let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(points.clone())));
@@ -607,13 +571,12 @@ fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
     let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
     for sample in 0..=64 {
         let at = f64::from(sample) / 8.0;
-        let p = evaluate::curve_point(&ctx, &solved, at)
+        let p = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, &solved, at))
             .unwrap()
             .unwrap()
             .get();
-        assert!((p.x.hypot(p.y) - 9.0).abs() < 2.0e-5, "{at}: {p:?}");
-        // Half a turn from the first point to the last, on that turn.
-        let height = flank::point(0.5, 29.3 + at / 4.0).z;
+        assert!((p.x.hypot(p.y) - radius).abs() < 2.0e-5, "{at}: {p:?}");
+        let height = flank::point_with(pitch, rise, inner, outer, u, 29.3 + at / 4.0).z;
         assert!((p.z - height).abs() < 0.05, "{at}: {p:?}");
     }
 }
@@ -638,22 +601,124 @@ fn a_chart_past_the_end_of_a_wound_support_keeps_its_stored_curve() {
 }
 
 #[test]
-fn a_ruling_far_along_a_wound_support_is_already_on_both() {
-    let (surface, meridian) = (flank::surface(), flank::meridian(29.3));
-    let chart = polyline(
-        [0.1, 0.5, 0.9]
-            .into_iter()
-            .map(|u| flank::point(u, 29.3))
-            .collect(),
-    );
+fn a_chart_that_ends_at_the_apex_of_a_dome_refines_onto_both() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    // A quarter of a pointed dome about the z axis, r = 4v and z = 6v - 2v².
+    // Its edge v = 0 collapses to the apex, where the normal differs from one
+    // meridian to the next.
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let meridian = |x: f64, y: f64| {
+        [(0.0, 0.0), (2.0, 3.0), (4.0, 4.0)]
+            .map(|(r, z)| Point3::new(r * x, r * y, z))
+            .to_vec()
+    };
+    let axis = || NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false);
+    let dome = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            axis(),
+            axis(),
+            NurbsSurfaceLanes::new(
+                vec![meridian(1.0, 0.0), meridian(1.0, 1.0), meridian(0.0, 1.0)],
+                Some(vec![vec![1.0; 3], vec![half; 3], vec![1.0; 3]]),
+            ),
+            false,
+        )
+        .unwrap(),
+    ));
+    // The plane x = y holds the axis and cuts the dome along one meridian.
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(half, -half, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        )
+        .unwrap(),
+    ));
+    let points = (0..=8)
+        .map(|k| {
+            let v = 1.0 - f64::from(k) / 8.0;
+            Point3::new(4.0 * v * half, 4.0 * v * half, 6.0 * v - 2.0 * v * v)
+        })
+        .collect();
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(points)));
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let (on_supports, _) = super::stored_on_supports_with_feet(
+    let supports = [Support::Analytic(&plane), Support::Analytic(&dome)];
+    let refined = super::refine(&ctx, &chart, supports).unwrap().unwrap();
+    assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for sample in 0..=64 {
+        let at = f64::from(sample) / 8.0;
+        let p = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, &solved, at))
+            .unwrap()
+            .unwrap()
+            .get();
+        let v = p.x.hypot(p.y) / 4.0;
+        assert!((p.x - p.y).abs() < 2.0e-5, "{at}: {p:?}");
+        assert!(
+            (p.z - (6.0 * v - 2.0 * v * v)).abs() < 5.0e-5,
+            "{at}: {p:?}"
+        );
+    }
+}
+
+#[test]
+fn a_chart_beside_a_contact_track_is_not_on_its_supports() {
+    // A ball of radius 2 rolls along y in the corner of the floor `z = 0` and
+    // the wall `x = 0`, and touches the floor on the line `x = 2`. A chart on
+    // the floor 0.005 beside that line leaves the pipe by 0.005^2 / 4, within
+    // the linear resolution.
+    let floor = floor();
+    let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(vec![
+        Point3::new(2.0, 0.0, 2.0),
+        Point3::new(2.0, 10.0, 2.0),
+    ])));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let solved_spines = SolvedSpines::default();
+    let ball = BlendGeometry::new(
         &ctx,
-        &chart,
-        [Support::Analytic(&surface), Support::Analytic(&meridian)],
+        &spine,
+        [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+        2.0,
+        &solved_spines,
     )
     .unwrap();
-    assert!(on_supports);
+    let supports = [Support::Analytic(&floor), Support::Track(&ball, 0)];
+    let along = |x: f64| polyline(vec![Point3::new(x, 0.25, 0.0), Point3::new(x, 0.75, 0.0)]);
+
+    let on = |chart: &NurbsCurve| {
+        super::stored_on_supports_with_feet(&ctx, chart, supports)
+            .unwrap()
+            .0
+    };
+    assert!(on(&along(2.0)));
+    let beside = along(2.005);
+    assert!(!on(&beside));
+
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(beside));
+    let refined = super::refine(&ctx, &chart, supports).unwrap().unwrap();
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for (parameter, y) in [(0.0, 0.25), (0.5, 0.5), (1.0, 0.75)] {
+        let point = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(
+            &ctx, &solved, parameter,
+        ))
+        .unwrap()
+        .unwrap()
+        .get();
+        assert!(
+            point.distance(Point3::new(2.0, y, 0.0)) <= super::REFINED_CHORD_TOLERANCE_MM,
+            "{point:?}"
+        );
+    }
 }

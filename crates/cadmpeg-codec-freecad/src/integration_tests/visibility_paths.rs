@@ -90,10 +90,7 @@ fn hidden_part_hides_child_body() {
                         .is_some_and(|id| id.ends_with(&format!("#{name}")))
                 })
                 .unwrap();
-            PathStep {
-                occurrence: StepRef::Occurrence(occurrence.id.clone()),
-                configuration: None,
-            }
+            PathStep::new(StepRef::Occurrence(occurrence.id.clone()))
         })
         .collect();
     let target = InstanceTarget {
@@ -162,10 +159,9 @@ fn assert_link_visibility(original: bool, link: bool) {
         assert_eq!(occurrence.visible != Some(false), shown, "{name}");
         let target = InstanceTarget {
             entity: AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()),
-            path: Some(OccurrencePath(vec![PathStep {
-                occurrence: StepRef::Occurrence(occurrence.id.clone()),
-                configuration: None,
-            }])),
+            path: Some(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+                occurrence.id.clone(),
+            ))])),
             state: None,
         };
         assert_eq!(ir.effective_visibility(&target).unwrap(), shown, "{name}");

@@ -35,11 +35,6 @@ fn a_tailless_scope_whose_entering_state_lost_the_creators_body_stays_native() {
     ];
     let (mut ir, scope_def) = base_ir(features, Some((&creator_id, after_creator)));
     ir.design.evaluations.push(Evaluation {
-        id: EvaluationId::mint("f3d:eval:evaluation#after-mid").unwrap(),
-        scope: scope_def.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(mid_id))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -47,7 +42,12 @@ fn a_tailless_scope_whose_entering_state_lost_the_creators_body_stays_native() {
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            EvaluationId::mint("f3d:eval:evaluation#after-mid").unwrap(),
+            scope_def.clone(),
+            Evaluated::State(Position::After(Member::Feature(mid_id))),
+            EvaluationStatus::Current,
+        )
     });
 
     let mut records = document.records;
@@ -85,7 +85,6 @@ fn an_unstored_tail_scope_does_not_pin_a_later_creator() {
 
     let after_creator = held_topology(&["f3d:brep:entity#6"]);
 
-    // Place consumer BEFORE creator in the ordered timeline.
     let features = vec![
         scope_feature(&consumer, operation),
         scope_feature(

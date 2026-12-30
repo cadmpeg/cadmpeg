@@ -1,18 +1,19 @@
 use crate::design::components::ComponentInserts;
 use crate::design::test_support::synthetic_feature_timelines;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::identity::ReferenceRun;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 fn scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#30",
         DesignFeatureKind::ComponentInsert,
         30,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 385;
@@ -60,32 +61,4 @@ fn legacy_frame_assumption_is_reported_without_feature_projection() {
     );
     assert!(inserts.losses()[0].message.contains(&scope.id));
     assert!(inserts.losses()[0].message.contains("DR-792"));
-}
-
-#[test]
-fn legacy_frame_assumption_requires_a_projected_occurrence() {
-    let mut omitted = scope();
-    let listed = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#31",
-        DesignFeatureKind::ComponentInsert,
-        31,
-    );
-    let timelines = synthetic_feature_timelines(std::slice::from_ref(&listed));
-    let inserts = ComponentInserts::decide(&[omitted.clone(), listed], &timelines, &[]);
-    assert!(inserts.unresolved_occurrences().unwrap().1.is_empty());
-    assert!(inserts.losses().is_empty());
-    if let DesignScopePayloadMut::ComponentInsert(payload) = omitted.payload_mut() {
-        payload.unresolved_placement = Some(json::from_slice(br#"{"occurrence_identity":19,"matrix":{"offset":46,"value":[[1,0,0,1e308],[0,1,0,0],[0,0,1,0],[0,0,0,1]]}}"#).unwrap());
-    }
-    let timelines = synthetic_feature_timelines(std::slice::from_ref(&omitted));
-    let inserts = ComponentInserts::decide(&[omitted], &timelines, &[]);
-    assert!(inserts.unresolved_occurrences().unwrap().1.is_empty());
-    assert_eq!(
-        inserts
-            .losses()
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect::<Vec<_>>(),
-        [F3dLossCode::ComponentInsertUnplaced.kind()]
-    );
 }

@@ -5,7 +5,7 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
-use crate::test_support::{run_eval, solidcraft_cli};
+use crate::test_support::{run_eval, solidcraft_cli, without_assumed_joints};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityRole, Operand, PlanarCurve, SketchRelation,
 };
@@ -70,6 +70,7 @@ fn symmetric_measures_write_both_conventions_and_edit() {
         let (output, _, imported, _, losses) =
             document(&symmetric_plate(4.0, measure), Encoding::Json, None).unwrap();
         assert!(!imported);
+        let losses = without_assumed_joints(losses);
         assert!(losses.is_empty(), "{losses:?}");
         let extent = &output["features"][1]["extent"];
         assert_eq!(extent["direction"], "symmetric");
@@ -94,11 +95,11 @@ fn symmetric_measures_write_both_conventions_and_edit() {
 
 #[test]
 fn unstated_symmetric_measure_requires_evaluation_proof() {
+    use cadmpeg_ir::brep::Topology;
     use cadmpeg_ir::design::evaluation::{
         Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
     };
     use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
-    use cadmpeg_ir::document::Topology;
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
@@ -112,12 +113,9 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
             *measure = None;
         }
     }
-    // Without input/after evaluations establishing the convention, the writer
-    // does not invent a convention from the format or operation kind.
     let err = document(&unstated, Encoding::Json, None).unwrap_err();
     assert!(err.to_string().contains("unsupported span"), "{err}");
 
-    // Add unambiguous input and after evaluations with caps at ±2.0 (Total for amount=4.0).
     let scope_def = unstated.design.scopes[0].definition.clone();
     let container_id = unstated.design.scopes[0].roots[0].clone();
     let feat_id = unstated
@@ -132,15 +130,9 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
     let b_id = BodyId::mint("test:solidcraft:body#1").unwrap();
     let r_id = RegionId::mint("test:solidcraft:region#1").unwrap();
     let s_id = ShellId::mint("test:solidcraft:shell#1").unwrap();
-    after_topo.bodies.push(Body {
-        id: b_id.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    after_topo
+        .bodies
+        .push(Body::new(b_id.clone(), BodyKind::Solid));
     after_topo
         .regions
         .push(Region::new(r_id.clone(), b_id, vec![s_id.clone()]));
@@ -148,9 +140,9 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
     for (idx, z) in [(1, -2.0), (2, 2.0)] {
         let surf_id = SurfaceId::mint(format!("test:solidcraft:surf#{idx}")).unwrap();
         let fc_id = FaceId::mint(format!("test:solidcraft:face#{idx}")).unwrap();
-        after_topo.surfaces.push(Surface {
-            id: surf_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        after_topo.surfaces.push(Surface::new(
+            surf_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, z),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -158,38 +150,29 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        after_topo.faces.push(Face {
-            id: fc_id,
-            shell: s_id.clone(),
-            surface: surf_id,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
+        after_topo.faces.push(Face::new(
+            fc_id,
+            s_id.clone(),
+            surf_id,
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        ));
     }
     unstated.design.evaluations = vec![
         Evaluation {
-            id: cadmpeg_ir::design::ids::EvaluationId::mint("test:solidcraft:eval#start").unwrap(),
-            scope: scope_def.clone(),
-            configuration: None,
-            of: Evaluated::State(Position::Start(container_id)),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta::default(),
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                cadmpeg_ir::design::ids::EvaluationId::mint("test:solidcraft:eval#start").unwrap(),
+                scope_def.clone(),
+                Evaluated::State(Position::Start(container_id)),
+                EvaluationStatus::Current,
+            )
         },
         Evaluation {
-            id: cadmpeg_ir::design::ids::EvaluationId::mint("test:solidcraft:eval#after").unwrap(),
-            scope: scope_def,
-            configuration: None,
-            of: Evaluated::State(Position::After(Member::Feature(feat_id))),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta {
@@ -197,12 +180,18 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                cadmpeg_ir::design::ids::EvaluationId::mint("test:solidcraft:eval#after").unwrap(),
+                scope_def,
+                Evaluated::State(Position::After(Member::Feature(feat_id))),
+                EvaluationStatus::Current,
+            )
         },
     ];
     let (output, _, imported_resolved, _, losses_resolved) =
         document(&unstated, Encoding::Json, None).unwrap();
     assert!(!imported_resolved);
+    let losses_resolved = without_assumed_joints(losses_resolved);
     assert!(losses_resolved.is_empty(), "{losses_resolved:?}");
     let extent = &output["features"][1]["extent"];
     assert_eq!(extent["direction"], "symmetric");
@@ -218,11 +207,11 @@ fn a_canvas_is_omitted_without_a_step_import() {
         FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
             marker: Some(cadmpeg_ir::design::feature::TimelineMarker::ReferenceImage),
+            geometry: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         },
     );
-    // Canvas sits between the sketch and the extrude in the timeline.
     let canvas = ir.design.features.pop().unwrap();
     let extrude = ir.design.features.pop().unwrap();
     ir.design.features.push(canvas);
@@ -373,6 +362,7 @@ fn canvas_operation() -> FeatureOperation {
     FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
         marker: Some(cadmpeg_ir::design::feature::TimelineMarker::ReferenceImage),
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }
@@ -387,22 +377,10 @@ fn push_text_parameter(ir: &mut CadIr, id: &str, name: &str) {
         |scope| scope.definition.clone(),
     );
     ir.design.parameters.push(DesignParameter {
-        id: id.try_into().unwrap(),
-        scope,
-        owner: None,
-        position: None,
         name: cadmpeg_core::text::NonBlankString::new(name),
         kind: Some(ValueKind::Text),
-        unit: None,
-        definition: ParameterDefinition::Driven,
         value: Some(ParameterValue::Text("sketch text".into())),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..DesignParameter::new(id.try_into().unwrap(), scope, ParameterDefinition::Driven)
     });
 }
 
@@ -514,18 +492,14 @@ fn text_parameter_loss_survives_empty_history_and_step_fallback() {
 
 #[test]
 fn post_cut_canvas_keeps_feature_outcomes_counts_exact() {
-    use cadmpeg_ir::codec::write::{Consumption, EncodeInput};
-
     let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
     design::push_feature(&mut ir, "Canvas", canvas_operation());
 
-    let body = write(
-        EncodeInput::new(&ir, None),
+    let body = exported(
+        &ir,
         Encoding::Json,
-        Consumption::NotConsumed,
-        Some(crate::writer::import::test_step_exporter),
-    )
-    .unwrap();
+        crate::writer::import::test_step_exporter,
+    );
     assert!(
         body.notes
             .iter()
@@ -533,6 +507,44 @@ fn post_cut_canvas_keeps_feature_outcomes_counts_exact() {
         "{:?}",
         body.notes
     );
+}
+
+#[test]
+fn a_marker_without_a_record_is_omitted_and_the_loss_names_its_options() {
+    use cadmpeg_ir::design::feature::TimelineMarker;
+    use cadmpeg_ir::design::options::NativeOption;
+
+    for marker in [
+        TimelineMarker::ReferenceImage,
+        TimelineMarker::Weldment,
+        TimelineMarker::BodyExport,
+    ] {
+        let mut ir = rectangle(10.0);
+        design::push_feature(
+            &mut ir,
+            "Marker",
+            FeatureOperation::Native {
+                kind: cadmpeg_ir::codec_name!("f3d:Marker"),
+                marker: Some(marker),
+                geometry: None,
+                native_options: NativeOptions::from([(
+                    cadmpeg_ir::codec_name!("f3d:unread"),
+                    NativeOption::Bool(Dimension::Literal(true)),
+                )]),
+                source_settings: NativeOptions::new(),
+            },
+        );
+        let (_, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        let id = design::feature_id("Marker");
+        let named = losses
+            .iter()
+            .filter(|loss| loss.entity.as_deref() == Some(id.as_str()))
+            .filter(|loss| {
+                let fields = loss.fields().unwrap_or_default();
+                matches!(fields, [name] if &**name == "f3d:unread")
+            });
+        assert_eq!(named.count(), 1, "{marker:?}");
+    }
 }
 
 #[test]
@@ -556,6 +568,7 @@ fn weldment_and_body_export_markers_are_omitted_with_a_loss() {
             FeatureOperation::Native {
                 kind: kind.clone(),
                 marker: Some(marker),
+                geometry: None,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
             },

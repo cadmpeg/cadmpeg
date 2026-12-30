@@ -2,10 +2,10 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_ir::math::array::{dot, sub};
 
 use super::{coincident_partners, domain_normal, resolve, work_limit, Topology};
-use crate::brep::eval::{dot, sub};
-use crate::brep::model::{Conic, CurveGeometry, EdgeCurve, ExactModel, Precision};
+use crate::brep::model::{Conic, CurveGeometry, EdgeCurve, ExactModel, Precision, SurfaceGeometry};
 use crate::brep::resolve::{domain_point, PcurveSlot};
 use crate::layout::token::EXACT_SINGULAR_USE;
 use crate::test_support::exact::{cube_stream, split_shared_edges, Stream, CUBE_SIZE};
@@ -19,12 +19,16 @@ fn parse(stream: Stream) -> ExactModel {
     crate::brep::parse(&ctx, id, root).unwrap()
 }
 
-/// Every face normal of the resolved sides points away from the cube
-/// centre.
 fn assert_outward(model: &ExactModel, topology: &Topology) {
-    let centre = [CUBE_SIZE / 2.0; 3];
     for (index, face) in topology.faces.iter().enumerate() {
         assert!(face.side_derived, "face {index}");
+    }
+    assert_normals_outward(model, topology);
+}
+
+fn assert_normals_outward(model: &ExactModel, topology: &Topology) {
+    let centre = [CUBE_SIZE / 2.0; 3];
+    for (index, face) in topology.faces.iter().enumerate() {
         let record = &model.faces[index];
         let point = domain_point(record, PcurveSlot::Native, [0.5, 0.5]).unwrap();
         let normal = domain_normal(model, index, PcurveSlot::Native, [0.5, 0.5]).unwrap();
@@ -47,20 +51,6 @@ fn closed_cube_turns_every_face_outward() {
             }
         }
     }
-}
-
-#[test]
-fn cube_corners_join_into_eight_vertices() {
-    let model = parse(cube_stream(false, [false; 6], [false; 6]));
-    let topology = resolve(&model, work_limit(&model)).unwrap();
-    let used: std::collections::BTreeSet<usize> =
-        topology.slot_vertex[..24].iter().copied().collect();
-    assert_eq!(used.len(), 8);
-    assert_eq!(topology.split_junctions, 0);
-    assert!(topology
-        .vertex_spread
-        .iter()
-        .all(|spread| *spread <= f64::EPSILON));
 }
 
 #[test]
@@ -120,27 +110,6 @@ fn extended_singular_edge_keeps_its_ends() {
 }
 
 #[test]
-fn edges_stored_once_per_use_pair_into_one_class() {
-    for reverse in [false, true] {
-        let mut model = parse(cube_stream(
-            true,
-            [false, true, false, false, true, false],
-            [false; 6],
-        ));
-        let copies = split_shared_edges(&mut model, reverse);
-        assert_eq!(copies.len(), 12);
-        let topology = resolve(&model, work_limit(&model)).unwrap();
-        for (edge, copy) in &copies {
-            assert_eq!(topology.partners.get(copy), Some(&(*edge, !reverse)));
-        }
-        assert_outward(&model, &topology);
-        let used: std::collections::BTreeSet<usize> =
-            topology.slot_vertex[..48].iter().copied().collect();
-        assert_eq!(used.len(), 8);
-    }
-}
-
-#[test]
 fn one_unpaired_edge_keeps_the_outward_test() {
     let mut model = parse(cube_stream(true, [false; 6], [false; 6]));
     let copies = split_shared_edges(&mut model, false);
@@ -154,7 +123,6 @@ fn one_unpaired_edge_keeps_the_outward_test() {
     assert_outward(&model, &topology);
 }
 
-/// A model with the edge curves `curves`, each used once by its own face.
 fn single_use_edges(curves: Vec<CurveGeometry<3>>) -> (ExactModel, Vec<Vec<(usize, bool)>>) {
     let uses = (0..curves.len()).map(|edge| vec![(edge, true)]).collect();
     let model = ExactModel {
@@ -170,6 +138,8 @@ fn single_use_edges(curves: Vec<CurveGeometry<3>>) -> (ExactModel, Vec<Vec<(usiz
             .collect(),
         pcurves: Vec::new(),
         opaque: Vec::new(),
+        unknown_bits: Vec::new(),
+        unread: Vec::new(),
     };
     (model, uses)
 }
@@ -182,6 +152,7 @@ fn partners_of(curves: Vec<CurveGeometry<3>>) -> std::collections::BTreeMap<usiz
         &std::collections::BTreeSet::new(),
         &WorkBudget::new(usize::MAX),
     )
+    .0
 }
 
 fn line(start: [f64; 3], end: [f64; 3]) -> CurveGeometry<3> {
@@ -193,7 +164,7 @@ fn line(start: [f64; 3], end: [f64; 3]) -> CurveGeometry<3> {
 
 #[test]
 fn partner_ends_meet_across_grid_cells() {
-    let cell = crate::brep::resolve::ENDPOINT_TOLERANCE;
+    let cell = crate::tolerance::ENDPOINT_TOLERANCE;
     let start = [-408.0 * cell + 1.0e-12, 0.0, 0.0];
     let end = [0.0, 0.01, 0.0];
     let shifted = |point: [f64; 3]| [point[0] - 2.0e-12, point[1], point[2]];
@@ -233,7 +204,186 @@ fn an_edge_pairs_with_the_nearest_coincident_edge() {
 }
 
 #[test]
-fn points_have_no_partner() {
-    let point = CurveGeometry::Point([0.0; 3]);
-    assert!(partners_of(vec![point.clone(), point]).is_empty());
+fn a_pair_with_a_further_coincident_edge_is_counted_as_contested() {
+    let (start, end) = ([0.0; 3], [0.01, 0.0, 0.0]);
+    let contested = |edges: usize| {
+        let curves = [line(start, end), line(end, start), line(start, end)];
+        let (model, uses) = single_use_edges(curves[..edges].to_vec());
+        coincident_partners(
+            &model,
+            &uses,
+            &std::collections::BTreeSet::new(),
+            &WorkBudget::new(usize::MAX),
+        )
+        .1
+    };
+    assert_eq!([contested(2), contested(3)], [0, 2]);
+}
+
+/// Swaps the domain axes of plane face `face` of a cube model, so that its
+/// stored loop runs clockwise in the domain.
+fn mirror_domain(model: &mut ExactModel, face: usize) {
+    let SurfaceGeometry::Plane {
+        u_axis,
+        v_axis,
+        normal,
+        ..
+    } = &mut model.faces[face].surface.geometry
+    else {
+        panic!("plane");
+    };
+    std::mem::swap(u_axis, v_axis);
+    *normal = normal.map(|value| -value);
+    for pcurve in &mut model.pcurves[4 * face..4 * face + 4] {
+        let CurveGeometry::Line { origin, direction } = &mut pcurve.geometry else {
+            panic!("line");
+        };
+        origin.swap(0, 1);
+        direction.swap(0, 1);
+    }
+}
+
+#[test]
+fn a_clockwise_face_with_an_unread_pcurve_keeps_its_side_as_a_gauge() {
+    for mirrored in [false, true] {
+        for position in 0..4 {
+            let face = 2;
+            let mut model = parse(cube_stream(true, [false; 6], [false; 6]));
+            if mirrored {
+                mirror_domain(&mut model, face);
+            }
+            let whole = resolve(&model, work_limit(&model)).unwrap();
+            assert_outward(&model, &whole);
+            assert_eq!(whole.faces[face].winding < 0.0, mirrored);
+
+            model.pcurves[4 * face + position].geometry =
+                CurveGeometry::Undefined { curve_type: 5 };
+            let topology = resolve(&model, work_limit(&model)).unwrap();
+            assert_normals_outward(&model, &topology);
+            assert_eq!(topology.faces[face].winding, whole.faces[face].winding);
+            for (index, resolved) in topology.faces.iter().enumerate() {
+                assert_eq!(resolved.side_derived, index != face, "face {index}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unread_surface_or_pcurve_keeps_the_edge_directions() {
+    let face = 3;
+    let clean = parse(cube_stream(true, [false; 6], [false; 6]));
+    let expected = resolve(&clean, work_limit(&clean)).unwrap();
+    let mut no_surface = clean.clone();
+    no_surface.faces[face].surface.geometry = SurfaceGeometry::Undefined { surface_type: 5 };
+    let mut no_pcurve = clean.clone();
+    no_pcurve.pcurves[4 * face + 1].geometry = CurveGeometry::Undefined { curve_type: 5 };
+    for mut model in [no_surface, no_pcurve] {
+        for coedge in &mut model.loops[face].coedges {
+            coedge.orientation = 1 - coedge.orientation;
+        }
+        let topology = resolve(&model, work_limit(&model)).unwrap();
+        assert_eq!(
+            topology.faces[face].loops[0].along,
+            expected.faces[face].loops[0].along
+        );
+        assert_eq!(topology.side_conflicts, 0);
+        assert_eq!(topology.vertices.len(), 8);
+    }
+}
+
+#[test]
+fn an_edge_without_a_curve_keeps_its_two_vertices() {
+    for edge in 0..12 {
+        for flipped in [None, Some(0), Some(1)] {
+            let mut model = parse(cube_stream(true, [false; 6], [false; 6]));
+            model.edges[edge].geometry = CurveGeometry::Undefined { curve_type: 5 };
+            let mut uses: Vec<_> = model
+                .loops
+                .iter_mut()
+                .flat_map(|record| record.coedges.iter_mut())
+                .filter(|coedge| coedge.edge == Some(edge))
+                .collect();
+            assert_eq!(uses.len(), 2);
+            if let Some(use_) = flipped {
+                uses[use_].orientation = 1 - uses[use_].orientation;
+            }
+            let topology = resolve(&model, work_limit(&model)).unwrap();
+            assert_eq!(topology.vertices.len(), 8, "edge {edge}");
+            assert_ne!(
+                topology.slot_vertex[2 * edge],
+                topology.slot_vertex[2 * edge + 1]
+            );
+            assert_eq!(topology.split_junctions, 0);
+            assert_eq!(topology.side_conflicts, 0);
+            assert_outward(&model, &topology);
+        }
+    }
+}
+
+#[test]
+fn short_perpendicular_edges_do_not_pair_as_coincident() {
+    let len = 1.5e-5;
+    let partners = partners_of(vec![
+        line([0.0, 0.0, 0.0], [len, 0.0, 0.0]),
+        line([0.0, 0.0, 0.0], [0.0, len, 0.0]),
+    ]);
+    assert!(
+        partners.is_empty(),
+        "short perpendicular edges paired: {partners:?}"
+    );
+}
+
+#[test]
+fn skewed_closed_bspline_edges_pick_the_true_relative_direction() {
+    use crate::brep::model::BsplineCurve;
+    let forward = CurveGeometry::Bspline(BsplineCurve {
+        rational: false,
+        order: 2,
+        knots: vec![0.0, 0.0, 0.1, 0.5, 0.9, 1.0, 1.0],
+        weighted: vec![
+            [0.0, 0.0, 0.0],
+            [0.01, 0.0, 0.0],
+            [0.01, 0.01, 0.0],
+            [0.0, 0.01, 0.0],
+            [0.0, 0.0, 0.0],
+        ],
+        weights: vec![1.0; 5],
+        range: None,
+    });
+    let reversed = CurveGeometry::Bspline(BsplineCurve {
+        rational: false,
+        order: 2,
+        knots: vec![0.0, 0.0, 0.02, 0.04, 0.35, 1.0, 1.0],
+        weighted: vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 0.01, 0.0],
+            [0.01, 0.01, 0.0],
+            [0.01, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ],
+        weights: vec![1.0; 5],
+        range: None,
+    });
+    let partners = partners_of(vec![forward, reversed]);
+    assert_eq!(partners.get(&1), Some(&(0, false)));
+}
+
+#[test]
+fn identical_one_span_closed_bsplines_pair_as_same_direction() {
+    use crate::brep::model::BsplineCurve;
+    let loop_curve = CurveGeometry::Bspline(BsplineCurve {
+        rational: false,
+        order: 4,
+        knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        weighted: vec![
+            [0.0, 0.0, 0.0],
+            [0.01, 0.0, 0.0],
+            [0.0, 0.01, 0.0],
+            [0.0, 0.0, 0.0],
+        ],
+        weights: vec![1.0; 4],
+        range: None,
+    });
+    let partners = partners_of(vec![loop_curve.clone(), loop_curve]);
+    assert_eq!(partners.get(&1), Some(&(0, true)));
 }

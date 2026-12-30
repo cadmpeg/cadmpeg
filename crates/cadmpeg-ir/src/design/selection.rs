@@ -6,6 +6,7 @@
 //! selection record (`native`).
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
 use cadmpeg_core::text::NonBlankString;
@@ -18,17 +19,21 @@ use super::construction::FrameValue;
 use super::dimension::Dimension;
 use super::ids::{ContainerId, PublicationId};
 use super::names::{CodecName, NameKind, NativeName, TopoName};
+use super::ops::sketch::{Planar, SketchEntity};
 use super::refs::{ConfigurationRef, EntityRef, Position};
+use crate::brep::Topology;
 use crate::design::ids::FeatureId;
 use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
-use crate::document::Topology;
 use crate::geometry::{InlineCurve, InlineSurface};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
+use crate::math::Point3;
 use crate::members::BodySelectionError;
+use crate::scalar::UnitVector3;
 use crate::scalar::{Angle, FiniteReal, Length};
+use crate::scalar::{FinitePoint2, FinitePoint3};
 use crate::structural_order::StructuralOrd;
-use crate::units::UnitVector3;
-use crate::units::{FinitePoint2, FinitePoint3};
+use crate::topology::parallel::planes;
+use crate::topology::Sense;
 
 mod sealed {
     pub trait Order {}
@@ -48,11 +53,15 @@ pub trait MemberOrder: sealed::Order {
 /// A member list that keeps source order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Ordered;
 
 /// A member list with no order, sorted by its members' identity keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Unordered;
 
 impl MemberOrder for Ordered {
@@ -132,6 +141,15 @@ impl<T: Keyed, O: MemberOrder> Members<T, O> {
 }
 
 impl<T, O> Members<T, O> {
+    /// The list of one member.
+    #[must_use]
+    pub fn one(item: T) -> Self {
+        Self {
+            items: vec![item],
+            order: PhantomData,
+        }
+    }
+
     /// The members, in list order.
     #[must_use]
     pub fn as_slice(&self) -> &[T] {
@@ -153,8 +171,6 @@ impl<T: Serialize, O> Serialize for Members<T, O> {
 impl<T: Keyed, O: MemberOrder> TryFrom<Vec<T>> for Members<T, O> {
     type Error = &'static str;
 
-    /// Reads a list of members that are distinct by identity. An `Unordered`
-    /// list states its members in identity-key order, its one spelling.
     fn try_from(items: Vec<T>) -> Result<Self, Self::Error> {
         if O::SORTED
             && items.windows(2).any(|pair| pair[0].key() > pair[1].key())
@@ -192,10 +208,11 @@ impl<T: JsonSchema, O: MemberOrder> JsonSchema for Members<T, O> {
 }
 
 /// An operand that picks geometry or design entities.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{O}Selection"))]
 #[serde(deny_unknown_fields, bound = "")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Selection<O: MemberOrder> {
     /// The state the picks resolve in.
     pub at: Anchor,
@@ -207,10 +224,21 @@ pub struct Selection<O: MemberOrder> {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_selections"
     )]
+    #[identities(literal)]
     pub native: Option<NativeSelections>,
 }
 
 impl<O: MemberOrder> Selection<O> {
+    /// A selection of `pick` alone in the state `at`, with no group record.
+    #[must_use]
+    pub fn one(at: Anchor, pick: Picked) -> Self {
+        Self {
+            at,
+            picks: Picks::Named(Members::one(pick)),
+            native: None,
+        }
+    }
+
     /// A selection of the listed `picks` in the state `at`, with no group
     /// record.
     ///
@@ -223,6 +251,42 @@ impl<O: MemberOrder> Selection<O> {
             picks: Picks::Named(Members::new(picks)?),
             native: None,
         })
+    }
+
+    /// The one sketch that every pick lies on: a pick of the sketch, of a
+    /// region of it, or of one of its `entities`. `None` where the picks lie
+    /// on several sketches, and where one is of another kind or names no
+    /// record of `entities`.
+    pub fn sketch<'a>(&'a self, entities: &'a [SketchEntity<Planar>]) -> Option<&'a SketchId> {
+        let Picks::Named(picks) = &self.picks else {
+            return None;
+        };
+        let mut sketches = BTreeSet::new();
+        let mut picked = BTreeSet::new();
+        for pick in picks.as_slice() {
+            match &pick.target {
+                PickTarget::Sketch(sketch)
+                | PickTarget::SketchRegion { sketch, .. }
+                | PickTarget::SketchLoopRegion { sketch, .. } => {
+                    sketches.insert(sketch);
+                }
+                PickTarget::SketchEntity(entity) => {
+                    picked.insert(entity);
+                }
+                _ => return None,
+            }
+        }
+        if !picked.is_empty() {
+            for entity in entities {
+                if picked.remove(&entity.id) {
+                    sketches.insert(&entity.sketch);
+                }
+            }
+        }
+        match sketches.pop_first() {
+            Some(sketch) if picked.is_empty() && sketches.is_empty() => Some(sketch),
+            _ => None,
+        }
     }
 }
 
@@ -241,6 +305,7 @@ pub type SetSelection = Selection<Unordered>;
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Anchor {
     /// The state entering the feature whose definition holds the selection.
     /// It follows edits that insert features before that feature.
@@ -268,6 +333,7 @@ pub enum Anchor {
     deny_unknown_fields,
     bound = ""
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Picks<O: MemberOrder> {
     /// The source holds a selection whose members the decoder did not read.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -340,7 +406,9 @@ pub enum PickResolution {
 }
 
 /// Why a pick remained unresolved against its anchored state.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UnresolvedPick {
@@ -360,6 +428,8 @@ pub struct UnresolvedPick {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub enum UnresolvedPickReason {
     /// No entity in the anchored state matched the pick's operand or identity.
     NotFound,
@@ -458,6 +528,32 @@ struct PickedWire {
     resolution: Option<PickResolution>,
 }
 
+impl Picked {
+    /// A pick of `target` in the definition of the selection's owner, with no
+    /// native name, domain, or cached geometry.
+    #[must_use]
+    pub const fn new(target: PickTarget) -> Self {
+        Self {
+            target,
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: None,
+            resolution: None,
+        }
+    }
+
+    /// The whole occurrence that `path` reaches from the owner's definition.
+    #[must_use]
+    pub fn component(path: OccurrencePath) -> Self {
+        Self {
+            context: Some(PickContext::Occurrence(path)),
+            ..Self::new(PickTarget::Component)
+        }
+    }
+}
+
 impl From<PickedWire> for Picked {
     fn from(wire: PickedWire) -> Self {
         let PickedWire {
@@ -492,6 +588,7 @@ impl From<PickedWire> for Picked {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PickTarget {
     /// A geometric entity, by its structured name.
     Entity(TopoName),
@@ -593,6 +690,7 @@ pub enum PickTarget {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum NativeOwner {
     /// A sketch.
     Sketch(SketchId),
@@ -615,6 +713,7 @@ pub enum NativeOwner {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PickContext {
     /// In the prototype that the path reaches from the owner's definition.
     Occurrence(OccurrencePath),
@@ -642,9 +741,12 @@ pub enum PickContext {
 }
 
 /// A definition, in a configuration where the source states one.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct DefinitionRef {
     /// The definition.
     pub definition: ProductDefinitionId,
@@ -661,12 +763,76 @@ pub struct DefinitionRef {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct OccurrencePath(pub Vec<PathStep>);
 
+impl OccurrencePath {
+    /// The steps below the instance that `occurrences` reaches, outermost
+    /// first, where this path leads through that instance: none where it
+    /// names the instance itself. The configuration of a step is not read.
+    pub fn past<'a>(
+        &self,
+        occurrences: impl IntoIterator<Item = &'a OccurrenceId>,
+    ) -> Option<&[PathStep]> {
+        let mut steps = self.0.iter();
+        for occurrence in occurrences {
+            match &steps.next()?.occurrence {
+                StepRef::Occurrence(step) if step == occurrence => {}
+                _ => return None,
+            }
+        }
+        Some(steps.as_slice())
+    }
+
+    /// Whether this path names the instance that `occurrences` reaches,
+    /// outermost first.
+    pub fn names<'a>(&self, occurrences: impl IntoIterator<Item = &'a OccurrenceId>) -> bool {
+        self.past(occurrences).is_some_and(<[PathStep]>::is_empty)
+    }
+
+    /// The occurrence id of every step, or `None` if any step is `Native`.
+    #[must_use]
+    pub fn occurrence_ids(&self) -> Option<Vec<&OccurrenceId>> {
+        self.0
+            .iter()
+            .map(|step| step.occurrence.occurrence_id())
+            .collect()
+    }
+
+    /// The occurrence id of the first step, or `None` if the path is empty or
+    /// its first step is `Native`.
+    #[must_use]
+    pub fn first_occurrence_id(&self) -> Option<&OccurrenceId> {
+        self.0.first()?.occurrence.occurrence_id()
+    }
+
+    /// The occurrence id of the last step, or `None` if the path is empty or
+    /// its last step is `Native`.
+    #[must_use]
+    pub fn last_occurrence_id(&self) -> Option<&OccurrenceId> {
+        self.0.last()?.occurrence.occurrence_id()
+    }
+}
+
+/// The path through occurrences of this document, outermost first, each read
+/// in the configuration it uses.
+impl FromIterator<OccurrenceId> for OccurrencePath {
+    fn from_iter<I: IntoIterator<Item = OccurrenceId>>(path: I) -> Self {
+        Self(
+            path.into_iter()
+                .map(|occurrence| PathStep::new(StepRef::Occurrence(occurrence)))
+                .collect(),
+        )
+    }
+}
+
 /// One step of an occurrence path.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PathStep {
     /// The occurrence.
     pub occurrence: StepRef,
@@ -692,6 +858,7 @@ pub struct PathStep {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum StepRef {
     /// An occurrence of this document.
     Occurrence(OccurrenceId),
@@ -700,10 +867,22 @@ pub enum StepRef {
     Native(NativeName),
 }
 
+impl StepRef {
+    /// The occurrence id of this step, or `None` if it is `Native`.
+    #[must_use]
+    pub const fn occurrence_id(&self) -> Option<&OccurrenceId> {
+        match self {
+            Self::Occurrence(id) => Some(id),
+            Self::Native(_) => None,
+        }
+    }
+}
+
 /// An origin plane, axis, point, or frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PrincipalEntity {
     /// The XY plane.
     XyPlane,
@@ -723,6 +902,53 @@ pub enum PrincipalEntity {
     Frame,
 }
 
+impl PrincipalEntity {
+    /// The principal planes.
+    pub const PLANES: [Self; 3] = [Self::XyPlane, Self::XzPlane, Self::YzPlane];
+
+    /// The normal of a principal plane: the axis that the plane does not
+    /// hold, in its positive sense. `None` for another element.
+    #[must_use]
+    pub const fn plane_normal(self) -> Option<UnitVector3> {
+        match self {
+            Self::XyPlane => Some(UnitVector3::Z_AXIS),
+            Self::XzPlane => Some(UnitVector3::Y_AXIS),
+            Self::YzPlane => Some(UnitVector3::X_AXIS),
+            Self::XAxis | Self::YAxis | Self::ZAxis | Self::Origin | Self::Frame => None,
+        }
+    }
+
+    /// The sense of `normal` against the normal of this principal plane, and
+    /// the signed distance of `origin` from it along that normal. `None`
+    /// where the plane through `origin` is not parallel to it within `sine`,
+    /// or where this element is no plane.
+    #[must_use]
+    pub fn plane_distance(
+        self,
+        origin: Point3,
+        normal: UnitVector3,
+        sine: f64,
+    ) -> Option<(Sense, f64)> {
+        let model_origin = Point3::new(0.0, 0.0, 0.0);
+        planes((model_origin, self.plane_normal()?), (origin, normal), sine)
+    }
+
+    /// The principal plane that the plane through `origin` is parallel to
+    /// within `sine`, with the sense and the distance of
+    /// [`Self::plane_distance`].
+    #[must_use]
+    pub fn parallel_plane(
+        origin: Point3,
+        normal: UnitVector3,
+        sine: f64,
+    ) -> Option<(Self, Sense, f64)> {
+        Self::PLANES.into_iter().find_map(|plane| {
+            let (sense, distance) = plane.plane_distance(origin, normal, sine)?;
+            Some((plane, sense, distance))
+        })
+    }
+}
+
 /// A part of a datum feature.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
@@ -734,6 +960,9 @@ pub enum PrincipalEntity {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum DatumPart {
     /// One principal entity of a coordinate-frame datum.
     Principal(PrincipalEntity),
@@ -744,10 +973,18 @@ pub enum DatumPart {
 /// A pick's evaluated geometry as the source cached it: a cache of the pick
 /// in its anchored state.
 #[derive(
-    Debug, Clone, Default, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Witness {
     /// A point.
     #[serde(
@@ -804,8 +1041,9 @@ pub struct Witness {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PickDomain {
-    /// An interval in the parameter of the edge's carrier.
+    /// An interval in the parameter of the carrier of an edge or of a spatial-sketch curve.
     EdgeInterval {
         /// The start of the interval.
         start: FiniteReal,
@@ -846,7 +1084,6 @@ impl PickDomain {
     }
 }
 
-/// The order of finite reals by value, with −0 equal to 0.
 fn by_value(left: f64, right: f64) -> Ordering {
     (left + 0.0).total_cmp(&(right + 0.0))
 }
@@ -907,10 +1144,11 @@ impl Ord for PickDomainKey<'_> {
 
 /// One term of a rule selection: a rule applied to seeds, extended by a
 /// propagation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{O}RuleTerm"))]
 #[serde(deny_unknown_fields, bound = "")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RuleTerm<O: MemberOrder> {
     /// The rule.
     pub rule: SelectionRule,
@@ -936,6 +1174,7 @@ pub struct RuleTerm<O: MemberOrder> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SelectionRule {
     /// The seeds themselves.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -988,7 +1227,7 @@ pub enum SelectionRule {
     Affected,
     /// A source rule whose meaning is not established, written
     /// `codec:rule`.
-    Native(CodecName),
+    Native(#[identities(literal)] CodecName),
 }
 
 /// How a rule term extends its result.
@@ -1000,6 +1239,7 @@ pub enum SelectionRule {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Propagation {
     /// The source holds propagation off.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1034,7 +1274,7 @@ pub enum Propagation {
     },
     /// A source propagation whose meaning is not established, written
     /// `codec:propagation`.
-    Native(CodecName),
+    Native(#[identities(literal)] CodecName),
 }
 
 /// The continuity of a connection.
@@ -1046,6 +1286,9 @@ pub enum Propagation {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Continuity {
     /// Touching.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1064,9 +1307,12 @@ pub enum Continuity {
 }
 
 /// One region of a sketch, by its boundary.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SketchRegion {
     /// The outer boundary.
     pub outer: Vec<BoundaryUse>,
@@ -1075,9 +1321,12 @@ pub struct SketchRegion {
 }
 
 /// A use of a sketch entity in a region's boundary.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct BoundaryUse {
     /// The sketch entity.
     pub entity: SketchEntityId,
@@ -1095,6 +1344,7 @@ pub struct BoundaryUse {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_reversed"
     )]
+    #[identities(literal)]
     pub reversed: Option<bool>,
 }
 
@@ -1111,9 +1361,12 @@ impl BoundaryUse {
 }
 
 /// One fragment of a curve that its neighbours cut into pieces.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Fragment {
     /// The fragment, counted from 0.
     pub index: u32,
@@ -1199,7 +1452,6 @@ one_zero_wrapper!(NativeSelections);
 
 impl TryFrom<Vec<String>> for NativeSelections {
     type Error = BodySelectionError;
-    /// Admit nonempty, nonblank, pairwise distinct native names, in source order.
     fn try_from(value: Vec<String>) -> Result<Self, Self::Error> {
         if value.is_empty() {
             return Err(BodySelectionError::Empty);
@@ -1240,5 +1492,40 @@ impl<'de> Deserialize<'de> for NativeSelections {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let values = Vec::<String>::deserialize(deserializer)?;
         Self::try_from(values).map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PrincipalEntity;
+    use crate::math::Point3;
+    use crate::scalar::UnitVector3;
+    use crate::topology::Sense;
+
+    #[test]
+    fn a_principal_plane_gives_the_sense_and_distance_of_a_parallel_plane() {
+        let at = Point3::new(1.0, 2.0, 3.0);
+        for (normal, plane, distance) in [
+            (UnitVector3::Z_AXIS, PrincipalEntity::XyPlane, 3.0),
+            (UnitVector3::Y_AXIS, PrincipalEntity::XzPlane, 2.0),
+            (UnitVector3::X_AXIS, PrincipalEntity::YzPlane, 1.0),
+        ] {
+            assert_eq!(
+                PrincipalEntity::parallel_plane(at, normal, 1e-9),
+                Some((plane, Sense::Forward, distance))
+            );
+            assert_eq!(
+                PrincipalEntity::parallel_plane(at, normal.negated(), 1e-9),
+                Some((plane, Sense::Reversed, distance))
+            );
+        }
+        assert_eq!(
+            PrincipalEntity::XyPlane.plane_distance(at, UnitVector3::X_AXIS, 1e-9),
+            None
+        );
+        assert_eq!(
+            PrincipalEntity::Frame.plane_distance(at, UnitVector3::Z_AXIS, 1e-9),
+            None
+        );
     }
 }

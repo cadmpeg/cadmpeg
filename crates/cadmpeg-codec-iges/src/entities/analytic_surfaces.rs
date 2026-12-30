@@ -1,40 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pointer-defined analytic surface projection.
 
-use super::geometry::{entry_transform, source_object, ProjectionOutcome};
+use super::geometry::{source_object, ProjectionOutcome};
 use super::pointer;
 use super::{push_entity_loss, push_entity_loss_needing};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::DirectoryEntry;
 use crate::global::ProjectedGlobal;
+use crate::parameter::pointers::{analytic_directions, ANALYTIC_LOCATION};
 use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-
-fn admit_analytic<T>(
-    result: Result<T, &str>,
-    entry: &DirectoryEntry,
-    losses: &mut Vec<LossNote>,
-) -> Option<T> {
-    match result {
-        Ok(value) => Some(value),
-        Err(message) => {
-            push_entity_loss(losses, entry, Cause::Undecoded, format_args!("{message}"));
-            None
-        }
-    }
-}
 
 fn point(points: &BTreeMap<&str, Point3>, sequence: u32) -> Option<Point3> {
     let mut storage = [0_u8; 64];
@@ -107,7 +93,6 @@ enum AnalyticDirectionError {
 }
 
 impl AnalyticDirectionError {
-    /// The direction entity that has no Directory Entry in the projection.
     fn needs(&self) -> Option<u32> {
         match self {
             Self::Pointed {
@@ -118,10 +103,6 @@ impl AnalyticDirectionError {
         }
     }
 
-    /// The cause of the give-up of the surface: a direction that the
-    /// surface's placement collapses is a form the decoder does not decode,
-    /// and a pointer or Direction Entity that breaks the format is
-    /// unreadable.
     fn cause(&self) -> Cause {
         match self {
             Self::MissingPointer(_) | Self::Pointed { .. } => Cause::Unreadable,
@@ -150,11 +131,11 @@ impl fmt::Display for AnalyticDirectionError {
 
 fn direction(
     sequence: u32,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
 ) -> Result<UnitVector3, DirectionError> {
     let entry = entries
-        .get(&sequence)
+        .get(sequence)
         .copied()
         .ok_or(DirectionError::MissingEntry(sequence))?;
     if entry.entity_type != 123 || entry.form != 0 {
@@ -187,7 +168,7 @@ fn required_direction(
     record: &ParameterRecord,
     index: usize,
     role: &'static str,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
 ) -> Result<UnitVector3, AnalyticDirectionError> {
     let sequence = pointer(record, index).ok_or(AnalyticDirectionError::MissingPointer(role))?;
@@ -200,7 +181,7 @@ fn transformed_direction(
     index: usize,
     role: &'static str,
     transform: Transform,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
 ) -> Result<UnitVector3, AnalyticDirectionError> {
     let direction = required_direction(record, index, role, entries, records)?;
@@ -216,7 +197,7 @@ fn form_reference_direction(
     index: usize,
     role: &'static str,
     transform: Transform,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
 ) -> Result<Option<UnitVector3>, AnalyticDirectionError> {
     if form == 0 {
@@ -226,40 +207,18 @@ fn form_reference_direction(
     }
 }
 
-enum ReferenceDirectionError {
-    Parallel,
-    NotUnit,
-}
-
-fn reference_direction(
-    axis: UnitVector3,
-    candidate: Option<UnitVector3>,
-) -> Result<UnitVector3, ReferenceDirectionError> {
-    match candidate {
-        Some(candidate) => {
-            let axis_raw = *axis.as_raw();
-            let candidate_raw = *candidate.as_raw();
-            let v = candidate_raw - axis_raw.scale(axis_raw.dot(candidate_raw));
-            let n = v.norm();
-            if !n.is_finite() || n <= 0.0 {
-                return Err(ReferenceDirectionError::Parallel);
-            }
-            UnitVector3::normalized_by_reciprocal(v).ok_or(ReferenceDirectionError::NotUnit)
-        }
-        None => Ok(axis.derived_reference()),
-    }
-}
-
 fn reference_frame(
     axis: UnitVector3,
     candidate: Option<UnitVector3>,
     parallel_message: &'static str,
     frame_message: &'static str,
 ) -> Result<OrthonormalFrame3, &'static str> {
-    let reference = reference_direction(axis, candidate).map_err(|error| match error {
-        ReferenceDirectionError::Parallel => parallel_message,
-        ReferenceDirectionError::NotUnit => frame_message,
-    })?;
+    let reference = match candidate {
+        Some(candidate) => axis
+            .perpendicular_direction(*candidate.as_raw())
+            .ok_or(parallel_message)?,
+        None => axis.derived_reference(),
+    };
     OrthonormalFrame3::from_units(axis, reference).ok_or(frame_message)
 }
 
@@ -272,46 +231,26 @@ pub(super) fn project(
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<ProjectionOutcome, CodecError> {
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut points = None;
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
 
-    for entry in directory.iter().filter(|entry| {
-        matches!(entry.entity_type, 190 | 192 | 194 | 196 | 198) && matches!(entry.form, 0 | 1)
-    }) {
+    for (entry, [axis_index, reference_index]) in directory
+        .iter()
+        .filter(|entry| matches!(entry.form, 0 | 1))
+        .filter_map(|entry| Some((entry, analytic_directions(entry.entity_type)?)))
+    {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            global.length_factor_mm(),
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                push_entity_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
         };
-        let Some(location_index) = pointer(record, 1) else {
+        let Some(location_index) = pointer(record, ANALYTIC_LOCATION) else {
             push_entity_loss(
                 &mut losses,
                 entry,
@@ -329,7 +268,7 @@ pub(super) fn project(
             }
             index
         });
-        let Some(location) = point(index, location_index) else {
+        let Some(local_location) = point(index, location_index) else {
             push_entity_loss_needing(
                 &mut losses,
                 entry,
@@ -339,22 +278,36 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(location) = transform.apply_point(location) else {
+        let Some(local_location_finite) = cadmpeg_ir::scalar::FinitePoint3::new(local_location)
+        else {
             push_entity_loss(
                 &mut losses,
                 entry,
                 Cause::Undecoded,
-                format_args!("placement produces a non-finite point"),
+                format_args!("analytic surface location point is non-finite"),
             );
             continue;
         };
+        let location = if entry.entity_type == 190 {
+            local_location_finite
+        } else {
+            let Some(location) = transform.apply_point(local_location) else {
+                push_entity_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("placement produces a non-finite point"),
+                );
+                continue;
+            };
+            location
+        };
         let result = match entry.entity_type {
             190 => {
-                let axis = match transformed_direction(
+                let local_axis = match required_direction(
                     record,
-                    2,
+                    axis_index,
                     "plane normal",
-                    transform,
                     &entries,
                     &records,
                 ) {
@@ -370,46 +323,63 @@ pub(super) fn project(
                         continue;
                     }
                 };
-                let candidate = match form_reference_direction(
-                    entry.form,
-                    record,
-                    3,
-                    "plane reference direction",
-                    transform,
-                    &entries,
-                    &records,
-                ) {
-                    Ok(candidate) => candidate,
-                    Err(message) => {
-                        push_entity_loss_needing(
-                            &mut losses,
-                            entry,
-                            message.needs(),
-                            message.cause(),
-                            format_args!("{message}"),
-                        );
-                        continue;
+                let local_candidate = if entry.form == 0 {
+                    None
+                } else {
+                    match required_direction(
+                        record,
+                        reference_index,
+                        "plane reference direction",
+                        &entries,
+                        &records,
+                    ) {
+                        Ok(candidate) => Some(candidate),
+                        Err(message) => {
+                            push_entity_loss_needing(
+                                &mut losses,
+                                entry,
+                                message.needs(),
+                                message.cause(),
+                                format_args!("{message}"),
+                            );
+                            continue;
+                        }
                     }
                 };
-                let Some(frame) = admit_analytic(
+                let Some(local_frame) = super::admit_value(
                     reference_frame(
-                        axis,
-                        candidate,
+                        local_axis,
+                        local_candidate,
                         "plane reference direction is parallel to its normal",
                         "PlaneSurface.normal/u_axis must form an orthonormal frame",
                     ),
                     entry,
+                    super::LossDomain::Entity,
                     &mut losses,
                 ) else {
                     continue;
                 };
-                let payload = cadmpeg_ir::geometry::analytic::PlaneSurface::new(location, frame);
+                let local_plane = cadmpeg_ir::geometry::analytic::PlaneSurface::new(
+                    local_location_finite,
+                    local_frame,
+                );
+                let Some((payload, _)) =
+                    cadmpeg_ir::geometry::placement::placed_plane(transform, &local_plane)
+                else {
+                    push_entity_loss(
+                        &mut losses,
+                        entry,
+                        Cause::Undecoded,
+                        format_args!("placement collapses the plane frame"),
+                    );
+                    continue;
+                };
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(payload))
             }
             192 => {
                 let axis = match transformed_direction(
                     record,
-                    2,
+                    axis_index,
                     "cylinder axis",
                     transform,
                     &entries,
@@ -439,7 +409,7 @@ pub(super) fn project(
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    4,
+                    reference_index,
                     "cylinder reference direction",
                     transform,
                     &entries,
@@ -457,7 +427,7 @@ pub(super) fn project(
                         continue;
                     }
                 };
-                let Some(frame) = admit_analytic(
+                let Some(frame) = super::admit_value(
                     reference_frame(
                         axis,
                         candidate,
@@ -465,14 +435,16 @@ pub(super) fn project(
                         "CylinderSurface.axis/ref_direction must form an orthonormal frame",
                     ),
                     entry,
+                    super::LossDomain::Entity,
                     &mut losses,
                 ) else {
                     continue;
                 };
-                let Some(radius) = admit_analytic(
+                let Some(radius) = super::admit_value(
                     PositiveLength::new(radius)
                         .ok_or("CylinderSurface.radius must be positive and finite"),
                     entry,
+                    super::LossDomain::Entity,
                     &mut losses,
                 ) else {
                     continue;
@@ -484,7 +456,7 @@ pub(super) fn project(
             194 => {
                 let axis = match transformed_direction(
                     record,
-                    2,
+                    axis_index,
                     "cone axis",
                     transform,
                     &entries,
@@ -528,7 +500,7 @@ pub(super) fn project(
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    5,
+                    reference_index,
                     "cone reference direction",
                     transform,
                     &entries,
@@ -546,7 +518,7 @@ pub(super) fn project(
                         continue;
                     }
                 };
-                let Some(frame) = admit_analytic(
+                let Some(frame) = super::admit_value(
                     reference_frame(
                         axis,
                         candidate,
@@ -554,14 +526,16 @@ pub(super) fn project(
                         "ConeSurface.axis/ref_direction must form an orthonormal frame",
                     ),
                     entry,
+                    super::LossDomain::Entity,
                     &mut losses,
                 ) else {
                     continue;
                 };
-                let Some(radius) = admit_analytic(
+                let Some(radius) = super::admit_value(
                     NonNegativeLength::new(radius)
                         .ok_or("ConeSurface.radius must be nonnegative and finite"),
                     entry,
+                    super::LossDomain::Entity,
                     &mut losses,
                 ) else {
                     continue;
@@ -590,7 +564,14 @@ pub(super) fn project(
                     continue;
                 };
                 let axis = if entry.form == 1 {
-                    transformed_direction(record, 3, "sphere axis", transform, &entries, &records)
+                    transformed_direction(
+                        record,
+                        axis_index,
+                        "sphere axis",
+                        transform,
+                        &entries,
+                        &records,
+                    )
                 } else {
                     transform
                         .apply_vector(Vector3::new(0.0, 0.0, 1.0))
@@ -613,7 +594,7 @@ pub(super) fn project(
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    4,
+                    reference_index,
                     "sphere reference direction",
                     transform,
                     &entries,
@@ -631,7 +612,7 @@ pub(super) fn project(
                         continue;
                     }
                 };
-                let Some(frame) = admit_analytic(
+                let Some(frame) = super::admit_value(
                     reference_frame(
                         axis,
                         candidate,
@@ -639,6 +620,7 @@ pub(super) fn project(
                         "SphereSurface.axis/ref_direction must form an orthonormal frame",
                     ),
                     entry,
+                    super::LossDomain::Entity,
                     &mut losses,
                 ) else {
                     continue;
@@ -653,7 +635,7 @@ pub(super) fn project(
             198 => {
                 let axis = match transformed_direction(
                     record,
-                    2,
+                    axis_index,
                     "torus axis",
                     transform,
                     &entries,
@@ -671,30 +653,34 @@ pub(super) fn project(
                         continue;
                     }
                 };
-                let radii = [record.number(3), record.number(4)];
-                let [Some(major_radius), Some(minor_radius)] = radii else {
-                    push_entity_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Unreadable,
-                        format_args!("torus radii are not numeric"),
-                    );
+                let Some([major_radius, minor_radius]) = super::record_numbers(
+                    record,
+                    3,
+                    entry,
+                    super::LossDomain::Entity,
+                    &mut losses,
+                    "torus radii are not numeric",
+                ) else {
                     continue;
                 };
                 let (major_radius, minor_radius) = (major_radius * factor, minor_radius * factor);
-                if minor_radius <= 0.0 || minor_radius >= major_radius {
+                if major_radius <= 0.0
+                    || minor_radius <= 0.0
+                    || !major_radius.is_finite()
+                    || !minor_radius.is_finite()
+                {
                     push_entity_loss(
                         &mut losses,
                         entry,
                         Cause::Unreadable,
-                        format_args!("torus radii do not satisfy 0 < minor < major"),
+                        format_args!("torus radii are not positive and finite"),
                     );
                     continue;
                 }
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    5,
+                    reference_index,
                     "torus reference direction",
                     transform,
                     &entries,
@@ -712,7 +698,7 @@ pub(super) fn project(
                         continue;
                     }
                 };
-                let Some(frame) = admit_analytic(
+                let Some(frame) = super::admit_value(
                     reference_frame(
                         axis,
                         candidate,
@@ -720,22 +706,25 @@ pub(super) fn project(
                         "TorusSurface.axis/ref_direction must form an orthonormal frame",
                     ),
                     entry,
+                    super::LossDomain::Entity,
                     &mut losses,
                 ) else {
                     continue;
                 };
-                let Some(major_radius) = admit_analytic(
+                let Some(major_radius) = super::admit_value(
                     PositiveLength::new(major_radius)
                         .ok_or("TorusSurface.major_radius must be positive and finite"),
                     entry,
+                    super::LossDomain::Entity,
                     &mut losses,
                 ) else {
                     continue;
                 };
-                let Some(minor_radius) = admit_analytic(
+                let Some(minor_radius) = super::admit_value(
                     NonZeroLength::new(minor_radius)
                         .ok_or("TorusSurface.minor_radius must be finite and nonzero"),
                     entry,
+                    super::LossDomain::Entity,
                     &mut losses,
                 ) else {
                     continue;
@@ -765,8 +754,6 @@ pub(super) fn project(
 
         ctx.charge_entities(1, "iges_geometry_analytic_surfaces")?;
         ir.geometry.surfaces.push(Surface {
-            id: crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-            geometry: result,
             source_object: Some(match source_object(entry) {
                 Ok(source) => source,
                 Err(error) => {
@@ -780,6 +767,10 @@ pub(super) fn project(
                     continue;
                 }
             }),
+            ..Surface::new(
+                crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
+                result,
+            )
         });
         decoded.insert(entry.sequence);
     }

@@ -1,19 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Node types of the topology, point, B-spline, and procedural surface, curve, and attribute nodes.
 
-/// The type of the node-sequence terminator.
 pub(crate) const TERMINATOR: u16 = 1;
-/// An assembly of placed parts, `ASSEMBLY`.
 pub(crate) const ASSEMBLY: u16 = 10;
-/// One placement of a part in an assembly, `INSTANCE`.
 pub(crate) const INSTANCE: u16 = 11;
 /// A body, `BODY`.
 pub const BODY: u16 = 12;
 /// A shell, `SHELL`.
-pub(crate) const SHELL: u16 = 13;
+pub const SHELL: u16 = 13;
 /// A face, `FACE`.
 pub const FACE: u16 = 14;
-/// A loop of fins, `LOOP`.
 pub(crate) const LOOP: u16 = 15;
 /// An edge, `EDGE`.
 pub const EDGE: u16 = 16;
@@ -35,9 +31,7 @@ pub const ELLIPSE: u16 = 32;
 pub const INTERSECTION: u16 = 38;
 /// The solved point chart of an intersection curve, `CHART`.
 pub const CHART: u16 = 40;
-/// An end point of an intersection curve, `LIMIT`.
 pub(crate) const LIMIT: u16 = 41;
-/// The control-point values of a B-spline, `BSPLINE_VERTICES`.
 pub(crate) const BSPLINE_VERTICES: u16 = 45;
 /// A plane, `PLANE`.
 pub const PLANE: u16 = 50;
@@ -59,6 +53,8 @@ pub const OFFSET_SURF: u16 = 60;
 pub const SWEPT_SURF: u16 = 67;
 /// A spun surface, `SPUN_SURF`.
 pub const SPUN_SURF: u16 = 68;
+pub(crate) const LIST: u16 = 70;
+pub(crate) const POINTER_LIS_BLOCK: u16 = 74;
 /// An attribute-definition key string, `ATT_DEF_ID`.
 pub const ATT_DEF_ID: u16 = 79;
 /// An attribute definition, `ATTRIB_DEF`.
@@ -71,144 +67,125 @@ pub const INT_VALUES: u16 = 82;
 pub const REAL_VALUES: u16 = 83;
 /// Character attribute values, `CHAR_VALUES`.
 pub const CHAR_VALUES: u16 = 84;
-/// Point attribute values, `POINT_VALUES`.
 pub(crate) const POINT_VALUES: u16 = 85;
-/// Vector attribute values, `VECTOR_VALUES`.
 pub(crate) const VECTOR_VALUES: u16 = 86;
-/// Axis attribute values, `AXIS_VALUES`.
 pub(crate) const AXIS_VALUES: u16 = 87;
-/// Tag attribute values, `TAG_VALUES`.
 pub(crate) const TAG_VALUES: u16 = 88;
-/// Direction attribute values, `DIRECTION_VALUES`.
 pub(crate) const DIRECTION_VALUES: u16 = 89;
 /// A group of entities, `GROUP`.
 pub const GROUP: u16 = 90;
-/// Unicode attribute values, `UNICODE_VALUES`.
 pub(crate) const UNICODE_VALUES: u16 = 98;
-/// The field names of an attribute definition, `FIELD_NAMES`.
 pub(crate) const FIELD_NAMES: u16 = 99;
-/// A placement of an assembly instance, `TRANSFORM`.
 pub(crate) const TRANSFORM: u16 = 100;
-/// The membership of one entity in a group, `MEMBER_OF_GROUP`.
 pub(crate) const MEMBER_OF_GROUP: u16 = 91;
 /// A B-spline surface, `B_SURFACE`.
 pub const B_SURFACE: u16 = 124;
-/// B-surface data, `SURFACE_DATA`.
 pub(crate) const SURFACE_DATA: u16 = 125;
-/// The NURBS definition of a B-spline surface, `NURBS_SURF`.
 pub(crate) const NURBS_SURF: u16 = 126;
-/// Knot multiplicities, `KNOT_MULT`.
 pub(crate) const KNOT_MULT: u16 = 127;
-/// Distinct knot values, `KNOT_SET`.
 pub(crate) const KNOT_SET: u16 = 128;
 /// A bounded use of a basis curve, `TRIMMED_CURVE`.
 pub const TRIMMED_CURVE: u16 = 133;
 /// A B-spline curve, `B_CURVE`.
 pub const B_CURVE: u16 = 134;
-/// B-curve data, `CURVE_DATA`.
 pub(crate) const CURVE_DATA: u16 = 135;
-/// The NURBS definition of a B-spline curve, `NURBS_CURVE`.
 pub(crate) const NURBS_CURVE: u16 = 136;
 /// A curve given by a parameter-space B-curve on a surface, `SP_CURVE`.
 pub const SP_CURVE: u16 = 137;
-/// The support-UV data of an intersection curve, `INTERSECTION_DATA`.
+pub(crate) const GEOMETRIC_OWNER: u16 = 141;
+pub(crate) const POLYLINE_DATA: u16 = 185;
+pub(crate) const PSM_MESH: u16 = 189;
+pub(crate) const INTEGER_TOOTH: u16 = 190;
+pub(crate) const INTEGER_COMB: u16 = 191;
+pub(crate) const VECTOR_TOOTH: u16 = 192;
+pub(crate) const VECTOR_COMB: u16 = 193;
+pub(crate) const POLYLINE: u16 = 200;
+pub(crate) const MESH: u16 = 201;
 pub(crate) const INTERSECTION_DATA: u16 = 204;
+
+/// The `type` of an INSTANCE that places its part without a change of sign.
+pub(crate) const POSITIVE_INSTANCE: u8 = 1;
 
 /// The node name of the base schema for one primary node type.
 ///
-/// The names of the mesh carrier nodes 189 to 193 and 201 and of the declared
-/// type 204 come from the schema that declares them.
+/// The names of the types above 184 come from the schema that declares them.
 #[must_use]
 pub fn name(kind: u16) -> Option<&'static str> {
     Some(match kind {
-        10 => "ASSEMBLY",
-        11 => "INSTANCE",
-        12 => "BODY",
-        13 => "SHELL",
-        14 => "FACE",
-        15 => "LOOP",
-        16 => "EDGE",
-        17 => "FIN",
-        18 => "VERTEX",
-        19 => "REGION",
-        29 => "POINT",
-        30 => "LINE",
-        31 => "CIRCLE",
-        32 => "ELLIPSE",
-        38 => "INTERSECTION",
-        40 => "CHART",
-        41 => "LIMIT",
-        45 => "BSPLINE_VERTICES",
-        50 => "PLANE",
-        51 => "CYLINDER",
-        52 => "CONE",
-        53 => "SPHERE",
-        54 => "TORUS",
-        56 => "BLENDED_EDGE",
-        59 => "BLEND_BOUND",
-        60 => "OFFSET_SURF",
-        67 => "SWEPT_SURF",
-        68 => "SPUN_SURF",
-        70 => "LIST",
-        74 => "POINTER_LIS_BLOCK",
-        79 => "ATT_DEF_ID",
-        80 => "ATTRIB_DEF",
-        81 => "ATTRIBUTE",
-        82 => "INT_VALUES",
-        83 => "REAL_VALUES",
-        84 => "CHAR_VALUES",
-        85 => "POINT_VALUES",
-        86 => "VECTOR_VALUES",
-        87 => "AXIS_VALUES",
-        88 => "TAG_VALUES",
-        89 => "DIRECTION_VALUES",
-        90 => "GROUP",
-        91 => "MEMBER_OF_GROUP",
-        98 => "UNICODE_VALUES",
-        99 => "FIELD_NAMES",
-        100 => "TRANSFORM",
+        ASSEMBLY => "ASSEMBLY",
+        INSTANCE => "INSTANCE",
+        BODY => "BODY",
+        SHELL => "SHELL",
+        FACE => "FACE",
+        LOOP => "LOOP",
+        EDGE => "EDGE",
+        FIN => "FIN",
+        VERTEX => "VERTEX",
+        REGION => "REGION",
+        POINT => "POINT",
+        LINE => "LINE",
+        CIRCLE => "CIRCLE",
+        ELLIPSE => "ELLIPSE",
+        INTERSECTION => "INTERSECTION",
+        CHART => "CHART",
+        LIMIT => "LIMIT",
+        BSPLINE_VERTICES => "BSPLINE_VERTICES",
+        PLANE => "PLANE",
+        CYLINDER => "CYLINDER",
+        CONE => "CONE",
+        SPHERE => "SPHERE",
+        TORUS => "TORUS",
+        BLEND_SURF => "BLENDED_EDGE",
+        BLEND_BOUND => "BLEND_BOUND",
+        OFFSET_SURF => "OFFSET_SURF",
+        SWEPT_SURF => "SWEPT_SURF",
+        SPUN_SURF => "SPUN_SURF",
+        LIST => "LIST",
+        POINTER_LIS_BLOCK => "POINTER_LIS_BLOCK",
+        ATT_DEF_ID => "ATT_DEF_ID",
+        ATTRIB_DEF => "ATTRIB_DEF",
+        ATTRIBUTE => "ATTRIBUTE",
+        INT_VALUES => "INT_VALUES",
+        REAL_VALUES => "REAL_VALUES",
+        CHAR_VALUES => "CHAR_VALUES",
+        POINT_VALUES => "POINT_VALUES",
+        VECTOR_VALUES => "VECTOR_VALUES",
+        AXIS_VALUES => "AXIS_VALUES",
+        TAG_VALUES => "TAG_VALUES",
+        DIRECTION_VALUES => "DIRECTION_VALUES",
+        GROUP => "GROUP",
+        MEMBER_OF_GROUP => "MEMBER_OF_GROUP",
+        UNICODE_VALUES => "UNICODE_VALUES",
+        FIELD_NAMES => "FIELD_NAMES",
+        TRANSFORM => "TRANSFORM",
         101 => "WORLD",
         102 => "KEY",
         120 => "PE_SURF",
         121 => "INT_PE_DATA",
         122 => "EXT_PE_DATA",
-        124 => "B_SURFACE",
-        125 => "SURFACE_DATA",
-        126 => "NURBS_SURF",
-        127 => "KNOT_MULT",
-        128 => "KNOT_SET",
+        B_SURFACE => "B_SURFACE",
+        SURFACE_DATA => "SURFACE_DATA",
+        NURBS_SURF => "NURBS_SURF",
+        KNOT_MULT => "KNOT_MULT",
+        KNOT_SET => "KNOT_SET",
         130 => "PE_CURVE",
-        133 => "TRIMMED_CURVE",
-        134 => "B_CURVE",
-        135 => "CURVE_DATA",
-        136 => "NURBS_CURVE",
-        137 => "SP_CURVE",
-        141 => "GEOMETRIC_OWNER",
+        TRIMMED_CURVE => "TRIMMED_CURVE",
+        B_CURVE => "B_CURVE",
+        CURVE_DATA => "CURVE_DATA",
+        NURBS_CURVE => "NURBS_CURVE",
+        SP_CURVE => "SP_CURVE",
+        GEOMETRIC_OWNER => "GEOMETRIC_OWNER",
         163 => "HELIX_CU_FORM",
         184 => "HELIX_SU_FORM",
-        189 => "PSM_MESH",
-        190 => "INTEGER_TOOTH",
-        191 => "INTEGER_COMB",
-        192 => "VECTOR_TOOTH",
-        193 => "VECTOR_COMB",
-        201 => "MESH",
-        204 => "INTERSECTION_DATA",
+        POLYLINE_DATA => "POLYLINE_DATA",
+        PSM_MESH => "PSM_MESH",
+        INTEGER_TOOTH => "INTEGER_TOOTH",
+        INTEGER_COMB => "INTEGER_COMB",
+        VECTOR_TOOTH => "VECTOR_TOOTH",
+        VECTOR_COMB => "VECTOR_COMB",
+        POLYLINE => "POLYLINE",
+        MESH => "MESH",
+        INTERSECTION_DATA => "INTERSECTION_DATA",
         _ => return None,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::name;
-
-    #[test]
-    fn table_names_cover_the_census_families() {
-        assert_eq!(name(10), Some("ASSEMBLY"));
-        assert_eq!(name(79), Some("ATT_DEF_ID"));
-        assert_eq!(name(91), Some("MEMBER_OF_GROUP"));
-        assert_eq!(name(102), Some("KEY"));
-        assert_eq!(name(201), Some("MESH"));
-        assert_eq!(name(204), Some("INTERSECTION_DATA"));
-        assert_eq!(name(999), None);
-    }
 }

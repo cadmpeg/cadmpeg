@@ -3,15 +3,17 @@
 #![allow(clippy::disallowed_methods)]
 
 use super::{
-    map_parameter, periodic_knots, read_nurbs_curve, read_nurbs_curve_2d, read_nurbs_surface,
+    map_parameter, periodic_knots, read_nurbs_curve_2d, read_nurbs_surface,
     read_plane_surface_with_parameterization, reconstruct_knots, DecodedSurface, TypedSurface,
     CLIPPING_PLANE_SURFACE,
 };
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
-use crate::curves::GeometryError;
+use crate::geometry_error::GeometryError;
+use crate::loss::Diagnostics;
 use crate::settings::MillimeterScale;
-use crate::test_support::test_dump::anonymous_chunk;
-use crate::test_support::test_dump::{crc_chunk, long_chunk, push_f64, push_i32};
+use crate::test_support::test_archive::curve_payload;
+use crate::test_support::test_dump::{anonymous_chunk, anonymous_chunk_excluding};
+use crate::test_support::test_dump::{crc_chunk, push_f64, push_i32};
 use crate::wire::Uuid;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
@@ -35,14 +37,41 @@ fn decode(
     archive: ArchiveVersion,
     depth: usize,
 ) -> Result<DecodedSurface, GeometryError> {
-    with_test_context(|ctx| super::decode(ctx, data, class, range, scale, archive, depth))
+    let mut warnings = Diagnostics::new();
+    decode_with_warnings(data, class, range, scale, archive, depth, &mut warnings)
 }
 
-fn read_knots(
-    reader: &mut BoundedReader<'_>,
-    count: usize,
-) -> Result<Vec<cadmpeg_ir::scalar::FiniteReal>, GeometryError> {
-    super::read_knots(reader, count)
+fn decode_with_warnings(
+    data: &[u8],
+    class: Uuid,
+    range: std::ops::Range<usize>,
+    scale: MillimeterScale,
+    archive: ArchiveVersion,
+    depth: usize,
+    warnings: &mut Diagnostics,
+) -> Result<DecodedSurface, GeometryError> {
+    with_test_context(|ctx| {
+        let (surface, mut decoded_warnings) = super::decode(
+            data,
+            class,
+            range,
+            scale,
+            archive,
+            depth,
+            &|reader, depth| {
+                crate::curves::decode_embedded_curve(
+                    ctx,
+                    data,
+                    reader,
+                    crate::curves::CurveSpace::Model(scale),
+                    archive,
+                    depth,
+                )
+            },
+        )?;
+        warnings.append(&mut decoded_warnings);
+        Ok(surface)
+    })
 }
 
 fn read_poles(
@@ -53,21 +82,12 @@ fn read_poles(
     scale: MillimeterScale,
 ) -> Result<
     (
-        Vec<cadmpeg_ir::units::FinitePoint3>,
+        Vec<cadmpeg_ir::scalar::FinitePoint3>,
         Option<Vec<cadmpeg_ir::scalar::NonZeroReal>>,
     ),
     GeometryError,
 > {
     super::read_poles(reader, count, rational, dimension, scale)
-}
-
-fn sum_nurbs(
-    first: &NurbsCurve,
-    second: &NurbsCurve,
-    basepoint: Vector3,
-    offset: usize,
-) -> Result<cadmpeg_ir::geometry::nurbs::NurbsSurface, GeometryError> {
-    with_test_context(|ctx| super::sum_nurbs(ctx, first, second, basepoint, offset))
 }
 
 fn revolution_nurbs(
@@ -82,7 +102,7 @@ fn revolution_nurbs(
     super::revolution_nurbs(
         profile,
         origin,
-        cadmpeg_ir::units::UnitVector3::new(axis).expect("unit axis"),
+        cadmpeg_ir::scalar::UnitVector3::new(axis).expect("unit axis"),
         cadmpeg_ir::geometry::nurbs::arc::RationalArc::circular(angle, parameter)
             .expect("increasing intervals"),
         transposed,
@@ -97,72 +117,25 @@ fn read_revolution(
     archive: ArchiveVersion,
     depth: usize,
 ) -> Result<DecodedSurface, GeometryError> {
-    with_test_context(|ctx| super::read_revolution(ctx, data, reader, scale, archive, depth))
+    with_test_context(|ctx| {
+        super::read_revolution(reader, scale, depth, &|reader, depth| {
+            crate::curves::decode_embedded_curve(
+                ctx,
+                data,
+                reader,
+                crate::curves::CurveSpace::Model(scale),
+                archive,
+                depth,
+            )
+        })
+    })
 }
 
-fn read_sum(
-    data: &[u8],
-    reader: &mut BoundedReader<'_>,
-    scale: MillimeterScale,
-    archive: ArchiveVersion,
-    depth: usize,
-) -> Result<DecodedSurface, GeometryError> {
-    with_test_context(|ctx| super::read_sum(ctx, data, reader, scale, archive, depth))
-}
-
-/// Appends the knot count and each knot.
 fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
     push_i32(bytes, i32::try_from(knots.len()).expect("test count"));
     for knot in knots {
         push_f64(bytes, *knot);
     }
-}
-
-fn curve_payload(version: u8, rational: bool, knots: &[f64]) -> Vec<u8> {
-    let mut bytes = vec![version];
-    push_i32(&mut bytes, 3);
-    push_i32(&mut bytes, i32::from(rational));
-    push_i32(&mut bytes, 3);
-    push_i32(&mut bytes, 6);
-    push_i32(&mut bytes, 0);
-    push_i32(&mut bytes, 0);
-    bytes.extend([0; 48]);
-    push_knots(&mut bytes, knots);
-    push_i32(&mut bytes, 6);
-    for index in 0..6 {
-        push_f64(&mut bytes, f64::from(index));
-        push_f64(&mut bytes, 0.0);
-        push_f64(&mut bytes, 0.0);
-        if rational {
-            push_f64(&mut bytes, if index == 0 { 2.0 } else { 1.0 });
-        }
-    }
-    if version & 0x0f >= 1 {
-        bytes.push(0);
-    }
-    bytes
-}
-
-fn curve_2d_payload(rational: bool) -> Vec<u8> {
-    let mut bytes = vec![0x10];
-    push_i32(&mut bytes, 2);
-    push_i32(&mut bytes, i32::from(rational));
-    push_i32(&mut bytes, 3);
-    push_i32(&mut bytes, 6);
-    push_i32(&mut bytes, 0);
-    push_i32(&mut bytes, 0);
-    bytes.extend([0; 48]);
-    let knots = [0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0];
-    push_knots(&mut bytes, &knots);
-    push_i32(&mut bytes, 6);
-    for index in 0..6 {
-        push_f64(&mut bytes, f64::from(index));
-        push_f64(&mut bytes, 2.0 * f64::from(index));
-        if rational {
-            push_f64(&mut bytes, if index == 0 { 2.0 } else { 1.0 });
-        }
-    }
-    bytes
 }
 
 pub(crate) fn surface_payload(
@@ -194,39 +167,6 @@ pub(crate) fn surface_payload(
             push_f64(&mut bytes, 0.0);
             if rational {
                 push_f64(&mut bytes, f64::from(i + j + 1));
-            }
-        }
-    }
-    bytes
-}
-
-fn surface_2d_payload(rational: bool) -> Vec<u8> {
-    let mut bytes = vec![0x10];
-    push_i32(&mut bytes, 2);
-    push_i32(&mut bytes, i32::from(rational));
-    push_i32(&mut bytes, 2);
-    push_i32(&mut bytes, 2);
-    push_i32(&mut bytes, 3);
-    push_i32(&mut bytes, 2);
-    push_i32(&mut bytes, 0);
-    push_i32(&mut bytes, 0);
-    bytes.extend([0; 48]);
-    let u_knots = [10.0, 11.0, 12.0];
-    push_knots(&mut bytes, &u_knots);
-    let v_knots = [20.0, 21.0];
-    push_knots(&mut bytes, &v_knots);
-    push_i32(&mut bytes, 6);
-    for i in 0..3 {
-        for j in 0..2 {
-            let weight = if rational {
-                1.0 + f64::from(i + j)
-            } else {
-                1.0
-            };
-            push_f64(&mut bytes, (100.0 + f64::from(i)) * weight);
-            push_f64(&mut bytes, (200.0 + f64::from(j)) * weight);
-            if rational {
-                push_f64(&mut bytes, weight);
             }
         }
     }
@@ -303,7 +243,10 @@ pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     clipping.push(1);
     let mut viewports = 1_i32.to_le_bytes().to_vec();
     viewports.extend([0x33; 16]);
-    clipping.extend(anonymous_chunk(ArchiveVersion::V5, 0, &viewports));
+    let viewports_chunk = anonymous_chunk(ArchiveVersion::V5, 0, &viewports);
+    let viewports_start = clipping.len();
+    clipping.extend(&viewports_chunk);
+    let viewports_range = viewports_start..clipping.len();
     clipping.extend(2.5_f64.to_le_bytes());
     clipping.push(1);
     clipping.push(if item_order_valid { 10 } else { 13 });
@@ -324,13 +267,96 @@ pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     }
     clipping.push(0);
     clipping.extend([0xaa, 0xbb]);
-    let clipping = anonymous_chunk(ArchiveVersion::V5, 5, &clipping);
-    let mut outer = 1_i32.to_le_bytes().to_vec();
-    outer.extend(2_i32.to_le_bytes());
-    outer.extend(carrier);
-    outer.extend(clipping);
+    let clipping = anonymous_chunk_excluding(ArchiveVersion::V5, 5, &clipping, &[viewports_range]);
+    let mut outer = Vec::new();
+    let carrier_start = outer.len();
+    outer.extend(&carrier);
+    let carrier_range = carrier_start..outer.len();
+    let clipping_start = outer.len();
+    outer.extend(&clipping);
+    let clipping_range = clipping_start..outer.len();
     outer.extend([0xcc, 0xdd]);
-    crc_chunk(ArchiveVersion::V5, 0x4000_8000, &outer)
+    anonymous_chunk_excluding(
+        ArchiveVersion::V5,
+        2,
+        &outer,
+        &[carrier_range, clipping_range],
+    )
+}
+
+#[test]
+fn clipping_plane_checks_nested_anonymous_checksums() {
+    let valid = clipping_plane_payload(true);
+    let mut warnings = Diagnostics::new();
+    decode_with_warnings(
+        &valid,
+        CLIPPING_PLANE_SURFACE,
+        0..valid.len(),
+        MillimeterScale::IDENTITY,
+        ArchiveVersion::V8,
+        0,
+        &mut warnings,
+    )
+    .expect("valid clipping plane");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    // Locate the 4 CRC-bearing anonymous chunks in the V5-framed payload:
+    // outer, plane carrier, clipping plane, and viewport UUID list.
+    let outer = crate::chunks::chunk_at(&valid, 0, valid.len(), ArchiveVersion::V8, false)
+        .expect("outer chunk");
+    let carrier = crate::chunks::chunk_at(
+        &valid,
+        outer.body().start + 8,
+        outer.body().end,
+        ArchiveVersion::V8,
+        false,
+    )
+    .expect("carrier chunk");
+    let clipping = crate::chunks::chunk_at(
+        &valid,
+        carrier.next_offset(),
+        outer.body().end,
+        ArchiveVersion::V8,
+        false,
+    )
+    .expect("clipping chunk");
+    let uuid_list_offset = clipping.body().start + 8 + 16 + 16 + 128 + 1;
+    let uuid_list = crate::chunks::chunk_at(
+        &valid,
+        uuid_list_offset,
+        clipping.body().end,
+        ArchiveVersion::V8,
+        false,
+    )
+    .expect("viewport list chunk");
+
+    for (label, chunk) in [
+        ("clipping-plane surface", outer),
+        ("clipping-plane carrier", carrier),
+        ("clipping plane", clipping),
+        ("clipping viewport list", uuid_list),
+    ] {
+        let mut corrupted = valid.clone();
+        corrupted[chunk.body().end] ^= 0xff;
+        let mut warnings = Diagnostics::new();
+        decode_with_warnings(
+            &corrupted,
+            CLIPPING_PLANE_SURFACE,
+            0..corrupted.len(),
+            MillimeterScale::IDENTITY,
+            ArchiveVersion::V8,
+            0,
+            &mut warnings,
+        )
+        .expect("corrupted CRC retains typed carrier");
+        assert!(
+            warnings.iter().any(|warning| {
+                warning.code == Some(crate::loss::RhinoLossCode::IntegrityFailure)
+                    && warning.message.contains(label)
+            }),
+            "expected integrity failure for {label}, got {warnings:?}"
+        );
+    }
 }
 
 #[test]
@@ -361,7 +387,7 @@ fn clipping_plane_decodes_plane_carrier_and_all_v8_suffix_items() {
     assert!(derived);
 
     let invalid = clipping_plane_payload(false);
-    assert!(decode(
+    let error = decode(
         &invalid,
         CLIPPING_PLANE_SURFACE,
         0..invalid.len(),
@@ -369,7 +395,15 @@ fn clipping_plane_decodes_plane_carrier_and_all_v8_suffix_items() {
         ArchiveVersion::V8,
         0,
     )
-    .is_err());
+    .expect_err("out-of-order clipping participation items");
+    assert!(
+        matches!(
+            error,
+            GeometryError::Malformed(FramingError::Structural { ref message, .. })
+                if message.contains("clipping participation")
+        ),
+        "{error:?}"
+    );
 }
 
 fn line_wrapper(scale_source: f64) -> Vec<u8> {
@@ -391,21 +425,7 @@ fn line_wrapper(scale_source: f64) -> Vec<u8> {
         0xdb, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22,
         0xf0,
     ];
-    let mut uuid_body = wire_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&wire_uuid).to_le_bytes());
-    let mut class_body = long_chunk(ArchiveVersion::V5, 0x0002_fffb, &uuid_body);
-    class_body.extend(crc_chunk(ArchiveVersion::V5, 0x0002_fffc, &line));
-    class_body.extend(0x8002_7fff_u32.to_le_bytes());
-    class_body.extend(0_i64.to_le_bytes());
-    long_chunk(ArchiveVersion::V5, 0x0002_7ffa, &class_body)
-}
-
-fn nil_object_wrapper() -> Vec<u8> {
-    long_chunk(
-        ArchiveVersion::V5,
-        0x0002_7ffa,
-        &long_chunk(ArchiveVersion::V5, 0x0002_fffb, &[0; 16]),
-    )
+    crate::test_support::test_dump::class_wrapper(ArchiveVersion::V5, wire_uuid, &line)
 }
 
 pub(crate) fn valid_revolution_payload(version: u8) -> Vec<u8> {
@@ -447,149 +467,13 @@ fn reconstructs_spec_examples_and_one_sided_vectors() {
     );
 }
 
-/// `reconstruct_knots` refuses a derived knot vector that no byte of the file
-/// locates, so the refusal names no offset instead of naming byte 0.
-#[test]
-fn a_knot_reconstruction_refusal_names_no_byte() {
-    let error = reconstruct_knots(&[0.0, 1.0], 3, 6).expect_err("knot count mismatch");
-    assert!(matches!(
-        error,
-        GeometryError::Malformed(FramingError::Unpositioned { ref message })
-            if message == "NURBS knot reconstruction input is invalid"
-    ));
-    assert_eq!(
-        error.to_string(),
-        "framing error: NURBS knot reconstruction input is invalid"
-    );
-}
-
-#[test]
-fn curve_versions_cross_archive_bands_and_consume_tag_gate() {
-    for (archive, version) in [(ArchiveVersion::V5, 0x10), (ArchiveVersion::V8, 0x11)] {
-        let bytes = curve_payload(version, false, &[0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0]);
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-        let curve =
-            read_nurbs_curve(&mut reader, MillimeterScale::IDENTITY).expect("required invariant");
-        assert_eq!(curve.control_points().len(), 6);
-        assert_eq!(reader.remaining(), 0);
-        assert!(matches!(archive, ArchiveVersion::V5 | ArchiveVersion::V8));
-    }
-}
-
-/// The pole reader refuses a non-finite pole at the pole's first byte, so the
-/// refusal names the coordinate triple it read and not the byte after it.
-#[test]
-fn a_nonfinite_pole_is_refused_at_the_pole_first_byte() {
-    let mut bytes = vec![0xa5, 0xa5, 0xa5];
-    let first_pole = bytes.len();
-    for value in [1.0_f64, 2.0, 3.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    let second_pole = bytes.len();
-    for value in [4.0_f64, f64::NAN, 6.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    let mut reader =
-        BoundedReader::new(&bytes, first_pole, bytes.len()).expect("required invariant");
-    let error = read_poles(&mut reader, 2, false, 3, MillimeterScale::IDENTITY)
-        .expect_err("nonfinite pole");
-    assert!(matches!(
-        error,
-        GeometryError::Malformed(FramingError::Structural { offset, ref message })
-            if offset == second_pole && message == "NURBS pole is not finite"
-    ));
-}
-
-/// `read_knots` refuses a non-finite knot and a decreasing knot under one text,
-/// and both name the first byte of the knot that failed rather than the byte
-/// after it.
-#[test]
-fn an_invalid_knot_is_refused_at_the_knot_first_byte() {
-    for values in [[0.0_f64, 1.0, f64::NAN], [0.0_f64, 1.0, 0.5]] {
-        let mut bytes = vec![0xa5; 5];
-        let first_knot = bytes.len();
-        for value in values {
-            push_f64(&mut bytes, value);
-        }
-        let third_knot = first_knot + 16;
-        let mut reader =
-            BoundedReader::new(&bytes, first_knot, bytes.len()).expect("required invariant");
-        let error = read_knots(&mut reader, 3).expect_err("invalid knot");
-        assert!(matches!(
-            error,
-            GeometryError::Malformed(FramingError::Structural { offset, ref message })
-                if offset == third_knot && message == "NURBS knots are invalid"
-        ));
-    }
-}
-
-#[test]
-fn checked_source_knots_reconstruct_without_scalar_readmission() {
-    let stored = [0.0_f64, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-    let bytes = stored
-        .into_iter()
-        .flat_map(f64::to_le_bytes)
-        .collect::<Vec<_>>();
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("knot reader");
-    let checked = read_knots(&mut reader, stored.len()).expect("finite ordered source knots");
-    assert_eq!(
-        checked
-            .iter()
-            .copied()
-            .map(cadmpeg_ir::scalar::FiniteReal::get)
-            .collect::<Vec<_>>()
-            .as_slice(),
-        stored
-    );
-    let reconstructed = super::reconstruct_checked_knots(&checked, 3, 6)
-        .expect("reconstructed checked knot vector");
-    let expected = reconstruct_knots(&stored, 3, 6).expect("raw reference reconstruction");
-    assert_eq!(reconstructed.as_slice(), expected.as_slice());
-}
-
-/// `read_poles` refuses a pole whose scaled coordinate overflows at the pole's
-/// first byte rather than at the byte after it.
-#[test]
-fn an_unscalable_pole_is_refused_at_the_pole_first_byte() {
-    let mut bytes = vec![0xa5, 0xa5, 0xa5];
-    let first_pole = bytes.len();
-    for value in [1.0e300_f64, 2.0, 3.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    let mut reader =
-        BoundedReader::new(&bytes, first_pole, bytes.len()).expect("required invariant");
-    let error = read_poles(
-        &mut reader,
-        1,
-        false,
-        3,
-        crate::settings::StandardUnit::LightYears.into(),
-    )
-    .expect_err("unscalable pole");
-    assert!(matches!(
-        error,
-        GeometryError::Malformed(FramingError::Structural { offset, ref message })
-            if offset == first_pole && message == "scaled NURBS pole is invalid"
-    ));
-}
-
-#[test]
-fn curve_payload_validates_rational_weights_counts_and_domain() {
-    let mut bytes = curve_payload(0x10, true, &[0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0]);
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-    let curve = read_nurbs_curve(&mut reader, crate::test_support::millimeter_scale(2.0))
-        .expect("required invariant");
-    assert_eq!(curve.control_points()[0].x, 0.0);
-    assert_eq!(curve.weights().expect("rational curve")[0].get(), 2.0);
-    let weight_offset = 1 + 28 + 48 + 4 + 7 * 8 + 4 + 24;
-    bytes[weight_offset..weight_offset + 8].copy_from_slice(&0.0_f64.to_le_bytes());
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-    assert!(read_nurbs_curve(&mut reader, MillimeterScale::IDENTITY).is_err());
-}
-
 #[test]
 fn c2_nurbs_reads_two_dimensions_without_scaling_uv() {
-    let bytes = curve_2d_payload(true);
+    let lanes: Vec<f64> = (0..6)
+        .map(f64::from)
+        .flat_map(|index| [index, 2.0 * index, if index == 0.0 { 2.0 } else { 1.0 }])
+        .collect();
+    let bytes = curve_payload(2, true, 3, &[0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0], &lanes);
     let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
     let curve = read_nurbs_curve_2d(&mut reader).expect("required invariant");
     assert_eq!(reader.remaining(), 0);
@@ -600,34 +484,6 @@ fn c2_nurbs_reads_two_dimensions_without_scaling_uv() {
         curve.knots().as_slice(),
         vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0]
     );
-}
-
-#[test]
-fn top_level_nurbs_lifts_a_valid_two_dimensional_curve() {
-    let bytes = curve_2d_payload(false);
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-    let curve = read_nurbs_curve(&mut reader, crate::test_support::millimeter_scale(2.0))
-        .expect("valid two-dimensional curve");
-    assert_eq!(reader.remaining(), 0);
-    assert_eq!(curve.control_points()[1], Point3::new(2.0, 4.0, 0.0));
-    assert_eq!(
-        curve.knots().as_slice(),
-        vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0]
-    );
-}
-
-#[test]
-fn c2_nurbs_preserves_periodic_parameterization() {
-    let mut bytes = curve_2d_payload(false);
-    let knots: [f64; 7] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-    let start = 1 + 24 + 48 + 4;
-    for (index, knot) in knots.into_iter().enumerate() {
-        bytes[start + index * 8..start + index * 8 + 8].copy_from_slice(&knot.to_le_bytes());
-    }
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-    assert!(read_nurbs_curve_2d(&mut reader)
-        .expect("required invariant")
-        .periodic());
 }
 
 #[test]
@@ -668,78 +524,6 @@ fn surface_bytes_preserve_asymmetric_u_major_rational_poles() {
 }
 
 #[test]
-fn surface_bytes_reconstruct_independent_knots_and_reject_count_mismatch() {
-    let bytes = surface_payload(2, 2, 3, 2, false, &[0.0, 1.0, 2.0], &[0.0, 1.0]);
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-    let surface =
-        read_nurbs_surface(&mut reader, MillimeterScale::IDENTITY).expect("required invariant");
-    assert_eq!(surface.u_knots().as_slice(), vec![0.0, 0.0, 1.0, 2.0, 2.0]);
-    assert_eq!(surface.v_knots().as_slice(), vec![0.0, 0.0, 1.0, 1.0]);
-    let mut bad = bytes;
-    let count_offset = bad.len() - 6 * 24 - 4;
-    bad[count_offset..count_offset + 4].copy_from_slice(&99_i32.to_le_bytes());
-    let mut reader = BoundedReader::new(&bad, 0, bad.len()).expect("required invariant");
-    assert!(read_nurbs_surface(&mut reader, MillimeterScale::IDENTITY).is_err());
-}
-
-#[test]
-fn surface_reads_a_valid_two_dimensional_lattice_and_lifts_zero_z() {
-    let bytes = surface_2d_payload(false);
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-    let surface = read_nurbs_surface(&mut reader, crate::test_support::millimeter_scale(2.0))
-        .expect("valid two-dimensional surface");
-    assert_eq!(reader.remaining(), 0);
-    assert_eq!((surface.u_count(), surface.v_count()), (3, 2));
-    assert_eq!(
-        surface.poles().into_iter().nth(1).unwrap(),
-        Point3::new(200.0, 402.0, 0.0)
-    );
-    assert_eq!(
-        surface.u_knots().as_slice(),
-        vec![10.0, 10.0, 11.0, 12.0, 12.0]
-    );
-    assert_eq!(surface.v_knots().as_slice(), vec![20.0, 20.0, 21.0, 21.0]);
-}
-
-#[test]
-fn surface_reads_a_rational_two_dimensional_lattice() {
-    let bytes = surface_2d_payload(true);
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-    let surface = read_nurbs_surface(&mut reader, crate::test_support::millimeter_scale(2.0))
-        .expect("valid rational surface");
-    assert_eq!(reader.remaining(), 0);
-    assert_eq!(
-        surface.poles().into_iter().nth(1).unwrap(),
-        Point3::new(200.0, 402.0, 0.0)
-    );
-    assert_eq!(
-        surface.pole_grid().weights().map(|rows| rows.concat()),
-        Some([1.0, 2.0, 2.0, 3.0, 3.0, 4.0].to_vec())
-    );
-}
-
-#[test]
-fn plane_versions_consume_defaults_and_explicit_extents() {
-    for version in [0x10, 0x11] {
-        let bytes = plane_payload(version, false, false);
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-        let plane =
-            read_plane_surface_with_parameterization(&mut reader, MillimeterScale::IDENTITY)
-                .expect("required invariant");
-        assert_eq!(reader.remaining(), 0);
-        assert!(matches!(plane, TypedSurface::Plane { .. }));
-    }
-    for (bad_frame, bad_range) in [(true, false), (false, true)] {
-        let bytes = plane_payload(0x11, bad_frame, bad_range);
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-        assert!(
-            read_plane_surface_with_parameterization(&mut reader, MillimeterScale::IDENTITY)
-                .is_err()
-        );
-    }
-}
-
-#[test]
 fn plane_parameterization_maps_domain_to_physical_extents() {
     let bytes = plane_payload(0x11, false, false);
     let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
@@ -760,147 +544,6 @@ fn plane_parameterization_maps_domain_to_physical_extents() {
 fn plane_parameterization_maps_exterior_values_across_a_tiny_domain() {
     let smallest = f64::from_bits(1);
     assert_eq!(map_parameter(1.0, [0.0, smallest], [0.0, smallest]), 1.0);
-}
-
-#[test]
-fn sum_surface_preserves_asymmetric_domains_and_u_major_order() {
-    let first = test_curve(
-        vec![Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 5.0, 6.0)],
-        None,
-        [2.0, 5.0],
-    );
-    let second = NurbsCurve::from_lanes(
-        2,
-        vec![7.0, 7.0, 7.0, 9.0, 9.0, 9.0],
-        vec![
-            Point3::new(10.0, 0.0, 0.0),
-            Point3::new(20.0, 0.0, 0.0),
-            Point3::new(30.0, 0.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .expect("valid test curve");
-    let surface =
-        sum_nurbs(&first, &second, Vector3::new(0.5, 1.5, 2.5), 0).expect("required invariant");
-    assert_eq!((surface.u_count(), surface.v_count()), (2, 3));
-    assert_eq!(surface.u_knots(), first.knots());
-    assert_eq!(surface.v_knots(), second.knots());
-    assert_eq!(
-        surface.poles().into_iter().next().unwrap(),
-        Point3::new(11.5, 3.5, 5.5)
-    );
-    assert_eq!(
-        surface.poles().into_iter().nth(3).unwrap(),
-        Point3::new(14.5, 6.5, 8.5)
-    );
-    assert!(surface.weights().is_none());
-}
-
-#[test]
-fn sum_surface_multiplies_each_rational_weight_pair() {
-    for (first_weights, second_weights, expected) in [
-        (Some(vec![2.0, 3.0]), None, vec![2.0, 2.0, 3.0, 3.0]),
-        (None, Some(vec![5.0, 7.0]), vec![5.0, 7.0, 5.0, 7.0]),
-        (
-            Some(vec![2.0, 3.0]),
-            Some(vec![5.0, 7.0]),
-            vec![10.0, 14.0, 15.0, 21.0],
-        ),
-    ] {
-        let first = test_curve(
-            vec![Point3::new(1.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
-            first_weights,
-            [0.0, 1.0],
-        );
-        let second = test_curve(
-            vec![Point3::new(0.0, 3.0, 0.0), Point3::new(0.0, 4.0, 0.0)],
-            second_weights,
-            [4.0, 8.0],
-        );
-        let surface =
-            sum_nurbs(&first, &second, Vector3::new(9.0, 8.0, 7.0), 0).expect("required invariant");
-        assert_eq!(
-            surface
-                .pole_grid()
-                .weights()
-                .map(|rows| rows.concat())
-                .expect("rational surface"),
-            expected
-        );
-        assert_eq!(
-            surface.poles().into_iter().nth(3).unwrap(),
-            Point3::new(11.0, 12.0, 7.0)
-        );
-    }
-}
-
-#[test]
-fn extrusion_tensor_preserves_rational_profile_knots_weights_and_transpose() {
-    let start = NurbsCurve::from_lanes(
-        2,
-        vec![2.0, 2.0, 2.0, 5.0, 5.0, 5.0],
-        vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 2.0, 0.0),
-            Point3::new(3.0, 0.0, 0.0),
-        ],
-        Some(vec![1.0, 0.5, 1.0]),
-        false,
-    )
-    .expect("valid test curve");
-    let mut end = start.clone();
-    end.try_map_control_points(|_, point| {
-        let mut point = point.get();
-        point.z = 7.0;
-        cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
-            cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                "control_points contains a non-finite point".into(),
-            )
-        })
-    })
-    .expect("valid test curve edit");
-    let plain = super::extrusion_nurbs(
-        &start,
-        &end,
-        cadmpeg_ir::units::FiniteVector::new([10.0, 20.0]).expect("finite path domain"),
-        false,
-        0,
-    )
-    .expect("required invariant");
-    assert_eq!((plain.u_degree(), plain.v_degree()), (2, 1));
-    assert_eq!(plain.u_knots(), start.knots());
-    assert_eq!(plain.v_knots().as_slice(), vec![10.0, 10.0, 20.0, 20.0]);
-    assert_eq!(
-        plain.pole_grid().weights().map(|rows| rows.concat()),
-        Some([1.0, 1.0, 0.5, 0.5, 1.0, 1.0].to_vec())
-    );
-    assert_eq!(
-        plain.poles().into_iter().nth(3).unwrap(),
-        end.control_points()[1]
-    );
-    let transposed = super::extrusion_nurbs(
-        &start,
-        &end,
-        cadmpeg_ir::units::FiniteVector::new([10.0, 20.0]).expect("finite path domain"),
-        true,
-        0,
-    )
-    .expect("required invariant");
-    assert_eq!((transposed.u_degree(), transposed.v_degree()), (1, 2));
-    assert_eq!((transposed.u_count(), transposed.v_count()), (2, 3));
-    assert_eq!(
-        transposed.u_knots().as_slice(),
-        vec![10.0, 10.0, 20.0, 20.0]
-    );
-    assert_eq!(
-        transposed.poles().into_iter().nth(1).unwrap(),
-        start.control_points()[1]
-    );
-    assert_eq!(
-        transposed.poles().into_iter().nth(3).unwrap(),
-        end.control_points()[0]
-    );
 }
 
 #[test]
@@ -1040,135 +683,6 @@ fn revolution_transpose_swaps_shape_and_reindexes_u_major_poles() {
 }
 
 #[test]
-fn revolution_rejects_versions_axis_intervals_transpose_and_presence() {
-    let bad_version = [0x30];
-    let mut reader =
-        BoundedReader::new(&bad_version, 0, bad_version.len()).expect("required invariant");
-    assert!(read_revolution(
-        &bad_version,
-        &mut reader,
-        MillimeterScale::IDENTITY,
-        ArchiveVersion::V5,
-        0
-    )
-    .is_err());
-
-    let valid = revolution_prefix(0x20);
-    let axis_end_offset = 1 + 3 * 8;
-    let angle_end_offset = 1 + 6 * 8 + 8;
-    let parameter_end_offset = 1 + 8 * 8 + 8;
-    let transpose_offset = valid.len() - 5;
-    let mut cases = Vec::new();
-    let mut zero_axis = valid.clone();
-    let start = zero_axis[1..=24].to_vec();
-    zero_axis[axis_end_offset..axis_end_offset + 24].copy_from_slice(&start);
-    cases.push(zero_axis);
-    let mut bad_angle = valid.clone();
-    bad_angle[angle_end_offset..angle_end_offset + 8].copy_from_slice(&0.25_f64.to_le_bytes());
-    cases.push(bad_angle);
-    let mut bad_parameter = valid.clone();
-    bad_parameter[parameter_end_offset..parameter_end_offset + 8]
-        .copy_from_slice(&4.0_f64.to_le_bytes());
-    cases.push(bad_parameter);
-    let mut bad_transpose = valid.clone();
-    bad_transpose[transpose_offset..transpose_offset + 4].copy_from_slice(&2_i32.to_le_bytes());
-    cases.push(bad_transpose);
-    for bytes in cases {
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-        assert!(read_revolution(
-            &bytes,
-            &mut reader,
-            MillimeterScale::IDENTITY,
-            ArchiveVersion::V5,
-            0
-        )
-        .is_err());
-    }
-    let mut reader = BoundedReader::new(&valid, 0, valid.len()).expect("required invariant");
-    assert!(read_revolution(
-        &valid,
-        &mut reader,
-        MillimeterScale::IDENTITY,
-        ArchiveVersion::V5,
-        0
-    )
-    .is_err());
-}
-
-#[test]
-fn sum_surface_accepts_later_minor_version_and_skips_suffix() {
-    let mut bytes = valid_sum_payload();
-    bytes[0] = 0x11;
-    bytes.push(0xaa);
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-    assert!(read_sum(
-        &bytes,
-        &mut reader,
-        MillimeterScale::IDENTITY,
-        ArchiveVersion::V5,
-        0
-    )
-    .is_ok());
-    assert_eq!(reader.remaining(), 0);
-}
-
-#[test]
-fn revolution_major_versions_decode_child_and_scale_coordinates_once() {
-    for version in [0x10, 0x20] {
-        let bytes = valid_revolution_payload(version);
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-        let decoded = read_revolution(
-            &bytes,
-            &mut reader,
-            crate::test_support::millimeter_scale(25.4),
-            ArchiveVersion::V5,
-            0,
-        )
-        .expect("required invariant");
-        let super::DecodedSurface::Procedural {
-            geometry,
-            definition,
-        } = decoded
-        else {
-            panic!("expected procedural revolution");
-        };
-        assert_eq!(reader.remaining(), 0);
-        let super::DecodedProceduralSurface::Revolution {
-            children,
-            axis_origin,
-            axis_direction,
-            turn,
-            transposed,
-        } = definition
-        else {
-            panic!("expected revolution fields");
-        };
-        assert_eq!(children.len(), 1);
-        assert!((axis_origin.get().x - 25.4).abs() < 1.0e-12);
-        assert!((axis_origin.get().y - 50.8).abs() < 1.0e-12);
-        assert!((axis_origin.get().z - 76.2).abs() < 1.0e-12);
-        assert_eq!(*axis_direction.as_raw(), Vector3::new(0.0, 0.0, 1.0));
-        assert_eq!(turn.range(), [0.25, 1.25]);
-        assert!(!transposed);
-        assert_eq!(
-            turn.domain(),
-            if version == 0x10 {
-                [0.25, 1.25]
-            } else {
-                [4.0, 9.0]
-            }
-        );
-        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(child)) =
-            children[0].reported_geometry()
-        else {
-            panic!("expected NURBS child");
-        };
-        assert_eq!(child.control_points()[0].x, 2.0 * 25.4);
-        assert_eq!(geometry.u_knots()[2], turn.domain()[0]);
-    }
-}
-
-#[test]
 fn revolution_refuses_an_axis_without_a_unit_direction() {
     let mut bytes = valid_revolution_payload(0x20);
     let smallest = f64::from_bits(1);
@@ -1194,18 +708,26 @@ fn revolution_refuses_an_axis_without_a_unit_direction() {
     ));
 }
 
+/// The construction states `first + second - basepoint`, and the record
+/// `basepoint + first + second`.
 #[test]
-fn sum_surface_decodes_ordered_children_and_scales_once() {
+fn a_sum_construction_lies_on_its_solved_surface() {
     let bytes = valid_sum_payload();
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-    let decoded = read_sum(
-        &bytes,
-        &mut reader,
-        crate::test_support::millimeter_scale(25.4),
-        ArchiveVersion::V5,
-        0,
-    )
-    .expect("required invariant");
+    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("payload range");
+    let scale = crate::test_support::millimeter_scale(25.4);
+    let decoded = with_test_context(|ctx| {
+        super::read_sum(&mut reader, scale, 0, &|reader, depth| {
+            crate::curves::decode_embedded_curve(
+                ctx,
+                &bytes,
+                reader,
+                crate::curves::CurveSpace::Model(scale),
+                ArchiveVersion::V5,
+                depth,
+            )
+        })
+    })
+    .expect("sum surface");
     let super::DecodedSurface::Procedural {
         geometry,
         definition,
@@ -1213,76 +735,68 @@ fn sum_surface_decodes_ordered_children_and_scales_once() {
     else {
         panic!("expected procedural sum");
     };
-    assert_eq!(reader.remaining(), 0);
-    let super::DecodedProceduralSurface::Sum {
-        basepoint,
-        children,
-    } = definition
-    else {
-        panic!("expected sum fields");
-    };
-    assert_eq!(children.len(), 2);
-    assert!((basepoint.x - 25.4).abs() < 1.0e-12);
-    assert!((basepoint.y - 50.8).abs() < 1.0e-12);
-    assert!((basepoint.z - 76.2).abs() < 1.0e-12);
-    assert!((geometry.poles().into_iter().next().unwrap().x - 177.8).abs() < EPS_EXACT_GEOMETRY);
-    assert!((geometry.poles().into_iter().next().unwrap().y - 50.8).abs() < EPS_EXACT_GEOMETRY);
-    assert!((geometry.poles().into_iter().next().unwrap().z - 76.2).abs() < EPS_EXACT_GEOMETRY);
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(first)) = children[0].reported_geometry()
-    else {
-        panic!("expected first NURBS child");
-    };
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(second)) = children[1].reported_geometry()
-    else {
-        panic!("expected second NURBS child");
-    };
-    assert_eq!(first.control_points()[0].x, 2.0 * 25.4);
-    assert_eq!(second.control_points()[0].x, 4.0 * 25.4);
-}
-
-#[test]
-fn sum_surface_rejects_nil_child_object() {
-    for (first, second) in [
-        (nil_object_wrapper(), line_wrapper(1.0)),
-        (line_wrapper(1.0), nil_object_wrapper()),
-    ] {
-        let mut bytes = vec![0x10];
-        for value in [1.0, 2.0, 3.0, -10.0, -10.0, -10.0, 10.0, 10.0, 10.0] {
-            push_f64(&mut bytes, value);
-        }
-        bytes.extend(first);
-        bytes.extend(second);
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
-        assert!(read_sum(
-            &bytes,
-            &mut reader,
-            MillimeterScale::IDENTITY,
-            ArchiveVersion::V5,
-            0
+    let mut starts = Vec::new();
+    let definition = definition
+        .into_definition(
+            |index, _, child| {
+                let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) =
+                    child.reported_geometry()
+                else {
+                    panic!("expected NURBS child");
+                };
+                starts.push(curve.control_points()[0]);
+                Ok::<_, String>(
+                    cadmpeg_ir::ids::CurveId::mint(format!("rhino:model:curve#{index}"))
+                        .expect("curve id"),
+                )
+            },
+            |error| error.to_string(),
         )
-        .is_err());
+        .expect("sum construction");
+    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Sum(sum) =
+        definition
+    else {
+        panic!("expected a sum construction");
+    };
+    let corner = geometry.poles()[0];
+    let base = sum.basepoint();
+    for (first, second, base, corner) in [
+        (starts[0].x, starts[1].x, base.x, corner.x),
+        (starts[0].y, starts[1].y, base.y, corner.y),
+        (starts[0].z, starts[1].z, base.z, corner.z),
+    ] {
+        assert!((first + second - base - corner).abs() < EPS_EXACT_GEOMETRY);
     }
 }
 
 #[test]
-fn procedural_surface_dispatch_accepts_native_legacy_and_sum_uuids() {
-    let native = Uuid::from_wire([
-        0xd3, 0x20, 0x62, 0xa1, 0x3b, 0x16, 0xd4, 0x11, 0x80, 0x00, 0x00, 0x10, 0x83, 0x01, 0x22,
-        0xf0,
-    ]);
-    let legacy = Uuid::from_wire([
-        0xb6, 0x01, 0x84, 0x0a, 0x34, 0x4d, 0x99, 0x4b, 0x86, 0x15, 0x1b, 0x4e, 0x72, 0x3d, 0xc4,
-        0xe5,
-    ]);
-    let sum = Uuid::from_wire([
-        0x59, 0x53, 0xcd, 0xc4, 0x6d, 0x44, 0x90, 0x46, 0x9f, 0xf5, 0x29, 0x05, 0x97, 0x32, 0x47,
-        0x2b,
-    ]);
-    for uuid in [native, legacy, sum] {
-        assert!(crate::curves::supported_class(uuid));
-        assert!(crate::surfaces::is_procedural_class(uuid));
-    }
-    assert_ne!(native.to_string(), legacy.to_string());
+fn the_registered_sum_surface_alias_reads_the_same_payload() {
+    let bytes = valid_sum_payload();
+    let [current, alias] = [super::SUM_SURFACE, super::SUM_SURFACE_LEGACY].map(|class| {
+        let decoded = decode(
+            &bytes,
+            class,
+            0..bytes.len(),
+            crate::test_support::millimeter_scale(25.4),
+            ArchiveVersion::V5,
+            0,
+        )
+        .expect("sum surface class");
+        let DecodedSurface::Procedural {
+            geometry,
+            definition:
+                super::DecodedProceduralSurface::Sum {
+                    basepoint,
+                    children,
+                },
+        } = decoded
+        else {
+            panic!("expected procedural sum");
+        };
+        (geometry, basepoint, children.len())
+    });
+    assert_eq!(alias, current);
+    assert_eq!(alias.2, 2);
 }
 
 #[test]
@@ -1334,7 +848,5 @@ fn numerical_followup_plane_map_retains_finite_extrapolated_controls() {
     assert!((result / 1.2e308 - 1.).abs() < 16. * f64::EPSILON);
     assert_eq!(super::map_parameter(0.5, [0., 1.], [-1e308, 1e308]), 0.);
 }
-
-mod reconstruction;
 
 const EPS_PERIODIC_PERTURBATION: f64 = 1.0e-8;

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "sldprt"
+name = "SolidWorks"
+scopes = ["sldprt"]
+codec = "SldprtCodec"
+extensions = ["sldprt", "sldasm", "slddrw"]
+
+[write]
+extensions = ["sldprt", "sldasm"]
+binary = true

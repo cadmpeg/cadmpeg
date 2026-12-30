@@ -18,6 +18,7 @@ impl ScalarTriple {
         Some(Self { origin, atoms })
     }
 
+    #[cfg(test)]
     pub(crate) fn atoms(&self) -> &[PayloadScalarAtom; 3] {
         &self.atoms
     }
@@ -36,37 +37,45 @@ impl ScalarTriple {
     }
 }
 
-/// One three-scalar clause anchored to an ordered operation body reference.
+impl serde::Serialize for ScalarTriple {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(serde::Serialize)]
+        struct Ref<'a> {
+            values: [f64; 3],
+            encodings: [super::scalar::PayloadScalarEncoding; 3],
+            raw_values: [cadmpeg_ir::native::bytes::NativeBytes<&'a [u8]>; 3],
+            source_offsets: [u64; 3],
+        }
+        Ref {
+            values: self.atoms.map(|atom| atom.value().get()),
+            encodings: self.atoms.map(PayloadScalarAtom::encoding),
+            raw_values: self.atoms.each_ref().map(|a| a.raw().into()),
+            source_offsets: self.source_offsets(),
+        }
+        .serialize(serializer)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OperationBodyScalarTriple {
-    /// Zero-based body-reference occurrence order.
     pub(crate) body_reference_ordinal: u32,
-    /// Serialized body object index.
     pub(crate) body_object_index: u32,
-    /// Branch discriminator following the body-reference terminator.
     pub(crate) branch: u8,
-    /// Three scalar atoms in byte order.
     pub(crate) scalars: ScalarTriple,
 }
 
-/// Decode complete three-scalar clauses following ordered operation body fields.
 pub(crate) fn operation_body_scalar_triples(
     record: OperationBodyInput<'_>,
 ) -> Vec<OperationBodyScalarTriple> {
     let mut triples = Vec::new();
     for (ordinal, reference) in super::operation_body_reference_candidates(record).enumerate() {
         let parsed = (|| {
-            let token = reference.offset - record.offset();
-            let end = token + reference.object_index.raw().len();
+            let end = reference.offset - record.offset() + reference.object_index.raw().len();
             let branch = *record.bytes().get(end + 1)?;
-            let mut at = end + 2;
+            let at = end + 2;
             let origin = cadmpeg_core::decode::u64_from_index(record.offset().checked_add(at)?);
-            let mut read = || {
-                let atom = PayloadScalarAtom::read(record.bytes().get(at..)?)?;
-                at += atom.raw().len();
-                Some(atom)
-            };
-            let scalars = ScalarTriple::new(origin, [read()?, read()?, read()?])?;
+            let (atoms, _) = super::read_payload_scalar_triple(record.bytes(), at)?;
+            let scalars = ScalarTriple::new(origin, atoms)?;
             Some(OperationBodyScalarTriple {
                 body_reference_ordinal: u32::try_from(ordinal).ok()?,
                 body_object_index: reference.object_index.value(),

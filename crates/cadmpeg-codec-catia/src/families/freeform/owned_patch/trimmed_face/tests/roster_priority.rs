@@ -40,17 +40,18 @@ fn wide_roster_does_not_override_a_companion_station_or_expand_the_trim() {
         }
     };
     assert_eq!(
-        stations::wide_parameter(
-            &bytes,
-            &records,
-            0,
-            3,
+        stations::StationLookup {
+            bytes: &bytes,
+            records: &records,
+            resolve: &resolve,
+        }
+        .wide_parameter(
+            [0, 3],
             stations::Domain {
                 range: [0.0, 8.0],
                 knots: None,
                 line: false
             },
-            &resolve,
             &mut LaneRefusals::new(),
         ),
         Some(0.5),
@@ -61,6 +62,7 @@ fn wide_roster_does_not_override_a_companion_station_or_expand_the_trim() {
         resolve,
         physical: Some,
         tensors: &BTreeMap::new(),
+        referenced_tensors: RefCell::default(),
         rolling: RollingSupports::default(),
     };
     let ir = CadIr::empty();

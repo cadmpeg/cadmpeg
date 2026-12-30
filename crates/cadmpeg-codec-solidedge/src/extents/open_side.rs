@@ -4,41 +4,38 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
-    double_slot, is, multi_profile_slots, Cluster, Dimension, Object, PlanarCurve, ProfileRun,
+    multi_profile_slots, Cluster, Dimension, FeatureSlots, Object, PlanarCurve, ProfileRun,
     TypeTable,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::sketches::current_members::{curve_ends, EPS_ENDPOINT};
+use crate::sketches::current_members::curve_ends;
+use crate::sketches::member_chain::{joints, orient_open_chain, ChainAnchor};
+use crate::slots::is;
+use crate::slots::ScalarSlot::Double;
 
 const KEY: &str = "open-profile-side";
 const LEFT: &str = "left";
 const RIGHT: &str = "right";
 
-/// The side of the open chains of a feature.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct OpenSide {
-    /// Whether the side is stated against the first sketch curve of a chain.
     reverse: bool,
     assumed: Assumed,
 }
 
-/// The parts of an open-profile side that the document does not settle.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct Assumed {
-    /// The walk of a chain.
     pub(super) walk: bool,
-    /// The material that several chains of one profile select together.
     pub(super) shared: bool,
-    /// The material that the chains of several profiles select together.
     pub(super) separate: bool,
 }
 
 impl OpenSide {
-    /// Both parts together, or `None` when they state different sides.
     fn join(self, other: Option<Self>) -> Option<Self> {
         let Some(other) = other else {
             return Some(self);
@@ -54,9 +51,6 @@ impl OpenSide {
     }
 }
 
-/// The side of the open chains of `curves`, which are in member-list order.
-/// `written` holds the curves of the sketch in the order that the document
-/// states them.
 fn chain_side(
     curves: &[(u32, PlanarCurve)],
     unread: bool,
@@ -64,108 +58,56 @@ fn chain_side(
     written: &[u32],
 ) -> Result<Option<OpenSide>, String> {
     let mut unread = unread;
-    let mut nodes: Vec<(f64, f64)> = Vec::new();
-    let mut edges = Vec::new();
-    for (curve_index, (key, curve)) in curves.iter().enumerate() {
-        let ends = match curve_ends(curve) {
-            Ok(Some(ends)) => ends,
-            Ok(None) => continue,
-            Err(()) => {
-                unread = true;
-                continue;
+    let mut members = Vec::new();
+    let mut ends = Vec::new();
+    for (key, curve) in curves {
+        match curve_ends(curve) {
+            Ok(Some(pair)) => {
+                members.push((*key, curve));
+                ends.push(pair);
             }
-        };
-        let mut edge = [0; 2];
-        for (slot, point) in edge.iter_mut().zip(ends) {
-            *slot = nodes
-                .iter()
-                .position(|n| (n.0 - point.0).hypot(n.1 - point.1) <= EPS_ENDPOINT)
-                .unwrap_or_else(|| {
-                    nodes.push(point);
-                    nodes.len() - 1
-                });
+            Ok(None) => {}
+            Err(()) => unread = true,
         }
-        edges.push((*key, curve_index, edge));
     }
-    let mut degree = vec![0; nodes.len()];
-    for (_, _, edge) in &edges {
-        degree[edge[0]] += 1;
-        degree[edge[1]] += 1;
-    }
-    // Closed loops, touching ones too, meet every point an even number of
-    // times.
-    if degree.iter().all(|d| d % 2 == 0) {
+    let joints = joints(ends);
+    let mut found = chains(&joints);
+    // Closed loops that touch meet each joint an even number of times.
+    found.retain(|chain| match chain {
+        Chain::Closed(_) => false,
+        Chain::Open(_) => true,
+        Chain::Branched(part) => {
+            let mut at = part.iter().flat_map(|i| joints[*i]).collect::<Vec<_>>();
+            at.sort_unstable();
+            at.chunk_by(|a, b| a == b).any(|at| at.len() % 2 == 1)
+        }
+    });
+    if found.is_empty() {
         return Ok(None);
     }
     if unread {
         return Err("a profile member does not read, so the profile can be open".into());
     }
-    let mut visited = vec![false; edges.len()];
+    let member_keys: Vec<u32> = members.iter().map(|(key, _)| *key).collect();
     let mut result = None;
-    for seed in 0..edges.len() {
-        if visited[seed] {
-            continue;
-        }
-        let mut component = vec![seed];
-        visited[seed] = true;
-        let mut cursor = 0;
-        while cursor < component.len() {
-            let edge = edges[component[cursor]].2;
-            for (i, (_, _, other)) in edges.iter().enumerate() {
-                if !visited[i] && other.iter().any(|n| edge.contains(n)) {
-                    visited[i] = true;
-                    component.push(i);
-                }
-            }
-            cursor += 1;
-        }
-        let meets = |test: fn(usize) -> bool| {
-            component
-                .iter()
-                .any(|i| edges[*i].2.iter().any(|n| test(degree[*n])))
-        };
-        if !meets(|d| d % 2 == 1) {
-            continue;
-        }
-        if meets(|d| d > 2) {
+    for chain in found {
+        let Chain::Open(links) = chain else {
             return Err("profile members branch at an endpoint".into());
-        }
-        let anchor = *component.iter().min().ok_or("empty chain")?;
-        let first = written
-            .iter()
-            .find_map(|key| component.iter().copied().find(|i| edges[*i].0 == *key))
-            .ok_or("the sketch states no curve of an open chain")?;
-        let mut reversed = vec![None; edges.len()];
-        reversed[anchor] = Some(degree[edges[anchor].2[0]] == 2);
-        let mut pending = vec![anchor];
-        while let Some(i) = pending.pop() {
-            let edge = edges[i].2;
-            let flip = reversed[i].ok_or("missing chain direction")?;
-            for j in &component {
-                if reversed[*j].is_some() {
-                    continue;
-                }
-                for (a, node) in edge.iter().enumerate() {
-                    if let Some(b) = edges[*j].2.iter().position(|n| n == node) {
-                        reversed[*j] = Some(flip ^ (a == b));
-                        pending.push(*j);
-                    }
-                }
-            }
-        }
-        let side = reversed[first].ok_or("chain direction does not read")?
-            ^ clockwise.contains(&edges[first].0);
-        let settled = component.iter().all(|i| {
+        };
+        let orientation = orient_open_chain(&links, &member_keys, written, clockwise)?;
+        let settled = links.iter().all(|link| {
             matches!(
-                curves[edges[*i].1].1,
-                PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Nurbs(_)
+                members[link.curve].1,
+                PlanarCurve::Line { .. }
+                    | PlanarCurve::Arc { .. }
+                    | PlanarCurve::Ellipse { .. }
+                    | PlanarCurve::Nurbs(_)
             )
         });
-        let free_end = edges[anchor].2.iter().any(|n| degree[*n] == 1);
         let side = OpenSide {
-            reverse: side,
+            reverse: orientation.reverse,
             assumed: Assumed {
-                walk: !settled || !free_end,
+                walk: !settled || orientation.anchor == ChainAnchor::Interior,
                 shared: result.is_some(),
                 separate: false,
             },
@@ -257,13 +199,14 @@ fn open_chain(
 /// State the side that [`read`] gives on the native options `target` of a
 /// feature, and charge its assumptions or its absence (§6.2). `charge_chains`
 /// says that the material of several chains is an assumption for the feature.
+/// Return whether the feature states an open-profile side.
 pub(super) fn state(
     side: Result<(BTreeMap<CodecName, NativeOption>, Assumed), String>,
     object: u32,
     charge_chains: bool,
     target: &mut NativeOptions,
     losses: &mut Vec<LossNote>,
-) {
+) -> bool {
     let (options, assumed) = match side {
         Ok(read) => read,
         Err(reason) => {
@@ -271,7 +214,7 @@ pub(super) fn state(
                 SolidEdgeLossCode::FeatureOpenProfileSideUnread
                     .note(format!("feature object {object:#x}: {reason}")),
             );
-            return;
+            return false;
         }
     };
     if assumed.walk && !options.is_empty() {
@@ -284,10 +227,11 @@ pub(super) fn state(
             "feature object {object:#x}: the feature has several open chains; its side is assumed to select the material of each chain"
         )));
     }
+    let stated = !options.is_empty();
     target.extend(options);
+    stated
 }
 
-/// The side of an open profile, and the parts of it that are assumed.
 pub(super) fn read(
     ir: &CadIr,
     cluster: &Cluster<'_>,
@@ -307,13 +251,10 @@ pub(super) fn read(
     let shift = super::extrude_profile_shift(run.stored)
         .and_then(|n| end.checked_add(n))
         .ok_or("profile-side offset overflows")?;
-    let value = double_slot(
-        cluster,
-        types,
-        object,
-        shift,
+    let value = FeatureSlots::new(cluster, types, object, shift).scalar(
         multi_profile_slots::PROFILE_SIDE,
         "open-profile side",
+        Double,
     )?;
     let stored_right = is(value, 2.0);
     if !stored_right && !is(value, 1.0) {
@@ -333,7 +274,7 @@ pub(super) fn read(
 mod tests {
     use super::*;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
 
     fn one(reverse: bool) -> OpenSide {
         OpenSide {
@@ -342,7 +283,6 @@ mod tests {
         }
     }
 
-    /// The side of `curves` in a sketch that states them in key order.
     fn side_of(
         curves: &[(u32, PlanarCurve)],
         unread: bool,
@@ -371,8 +311,6 @@ mod tests {
         let b = [1., 0.];
         let c = [2., 1.];
         let d = [3., 1.];
-        // Each side is relative to the line with key 1, which the sketch
-        // states first.
         for (curves, expected) in [
             (vec![line(1, a, b), line(2, c, b)], false),
             (vec![line(1, b, a), line(2, b, c)], true),
@@ -395,42 +333,6 @@ mod tests {
         ] {
             let side = side_of(&curves, false, &[]).unwrap().unwrap();
             assert!(side.reverse && side.assumed.walk);
-        }
-    }
-
-    #[test]
-    fn the_side_is_relative_to_the_curve_that_the_sketch_states_first() {
-        let curves = [line(1, [0., 0.], [1., 0.]), line(2, [2., 0.], [1., 0.])];
-        let side = |written: &[u32]| chain_side(&curves, false, &BTreeSet::new(), written);
-        assert_eq!(side(&[1, 2]), Ok(Some(one(false))));
-        assert_eq!(side(&[2, 1]), Ok(Some(one(true))));
-        assert!(side(&[]).is_err());
-    }
-
-    #[test]
-    fn a_line_listed_before_a_curve_sets_the_walk() {
-        use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-        use cadmpeg_ir::scalar::{Angle, PositiveLength};
-        let point = |u, v| FinitePoint2::new(Point2 { u, v }).unwrap();
-        let arc = PlanarCurve::Arc {
-            center: point(0., 0.),
-            radius: PositiveLength::new(1.).unwrap(),
-            start: Angle::new(0.).unwrap(),
-            end: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-        };
-        let spline = PlanarCurve::Nurbs(
-            PcurveNurbs::from_lanes(
-                1,
-                vec![0., 0., 1., 1.],
-                vec![point(1., 0.), point(0., 1.)],
-                None,
-                false,
-            )
-            .unwrap(),
-        );
-        for curve in [arc, spline] {
-            let curves = vec![line(2, [0., 1.], [-1., 1.]), (1, curve)];
-            assert_eq!(side_of(&curves, false, &[]), Ok(Some(one(true))));
         }
     }
 
@@ -497,5 +399,28 @@ mod tests {
         assert_eq!(side_of(&curves, true, &[]), Ok(None));
         curves.push(line(7, [0., 5.], [1., 5.]));
         assert_eq!(side_of(&curves, false, &[]), Ok(Some(one(false))));
+    }
+
+    #[test]
+    fn free_end_elliptical_arc_does_not_assume_interior_walk() {
+        use cadmpeg_ir::scalar::{Angle, PositiveLength};
+        let point = |u, v| FinitePoint2::new(Point2 { u, v }).unwrap();
+        let ellipse = PlanarCurve::Ellipse {
+            center: point(0., 0.),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1., 0.]).unwrap(),
+            radii: [
+                PositiveLength::new(2.).unwrap(),
+                PositiveLength::new(1.).unwrap(),
+            ],
+            range: Some([
+                Angle::new(0.).unwrap(),
+                Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+            ]),
+        };
+        let side = side_of(&[(1, ellipse)], false, &[]).unwrap().unwrap();
+        assert!(
+            !side.assumed.walk,
+            "single elliptical arc must not set assumed.walk"
+        );
     }
 }

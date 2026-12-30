@@ -2,7 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -130,6 +133,8 @@
           "native_ref": "fcstd:native:object#Sketch"
         }
       ],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -1412,7 +1417,8 @@
           "native_ref": "fcstd:native:object#Parameters",
           "row_heights": []
         }
-      ]
+      ],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -3301,8 +3307,11 @@
           "id": "fcstd:appearance:object#Body",
           "name": "Body shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3317,8 +3326,11 @@
           "id": "fcstd:appearance:object#Pad",
           "name": "Pad shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3333,8 +3345,11 @@
           "id": "fcstd:appearance:object#Sketch",
           "name": "Sketch shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3349,8 +3364,11 @@
           "id": "fcstd:appearance:object#XY_Plane",
           "name": "XY_Plane shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3365,8 +3383,11 @@
           "id": "fcstd:appearance:object#XZ_Plane",
           "name": "XZ_Plane shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3381,8 +3402,11 @@
           "id": "fcstd:appearance:object#X_Axis",
           "name": "X_Axis shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3397,8 +3421,11 @@
           "id": "fcstd:appearance:object#YZ_Plane",
           "name": "YZ_Plane shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3413,8 +3440,11 @@
           "id": "fcstd:appearance:object#Y_Axis",
           "name": "Y_Axis shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3429,8 +3459,11 @@
           "id": "fcstd:appearance:object#Z_Axis",
           "name": "Z_Axis shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3601,6 +3634,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -4306,7 +4340,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "36 appearance binding(s) and 0 tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes",
+        "message": "9 appearance binding(s) and 0 tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes",
         "severity": "warning"
       }
     ],

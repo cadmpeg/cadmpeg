@@ -50,9 +50,6 @@ impl Entry {
     }
 }
 
-/// Validate a section-9 payload. A payload that is not a complete tagged
-/// sequence is retained when its length is the fixed-entry form: `count`
-/// entries of a key, a tag, and a 16-byte identifier.
 pub(super) fn validate(payload: View<'_>, count: u32) -> Result<(), CodecError> {
     match validate_tagged(payload, count) {
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
@@ -61,7 +58,6 @@ pub(super) fn validate(payload: View<'_>, count: u32) -> Result<(), CodecError> 
     }
 }
 
-/// True when `payload` has the length of `count` fixed-width entries.
 pub(crate) fn is_fixed_entry_form(payload: View<'_>, count: u32) -> bool {
     usize::try_from(count)
         .ok()

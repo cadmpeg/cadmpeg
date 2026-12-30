@@ -16,14 +16,16 @@ use super::read::{Read, Together};
 use super::records::Records;
 use crate::design::features::Feature;
 use crate::design::parameters::expression_identifiers;
-use crate::ids::native_stream;
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::ids::native_stream;
 
 pub(super) fn report(
     records: &Records,
     stored: &[Feature<'_>],
     design: &Design,
     unread: &BTreeSet<FeatureId>,
+    histories: super::thread::ScopeHistories<'_>,
     losses: &mut Vec<LossNote>,
 ) {
     losses.extend(definition_incomplete(records, design, unread));
@@ -38,14 +40,33 @@ pub(super) fn report(
                 .map(cadmpeg_ir::ids::Identity::as_str)
         })
         .collect::<HashSet<_>>();
-    let missing_scopes = stored
+    let hole_threads = super::thread::stated_by_hole(
+        &design.features,
+        stored,
+        &records.design_parameter_scopes,
+        histories,
+    );
+    let missing = stored
         .iter()
-        .filter(|feature| !stated_scopes.contains(feature.scope.id.as_str()))
-        .count();
-    if missing_scopes != 0 {
-        losses.push(F3dLossCode::FeatureScopeUnprojected.note(format!(
-            "{missing_scopes} decoded feature scope(s) have no neutral construction-history feature."
-        )));
+        .map(|feature| feature.scope.id.as_str())
+        .filter(|scope| !stated_scopes.contains(scope) && hole_threads.get(scope) != Some(&true))
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        let unstated_threads = missing
+            .iter()
+            .filter(|scope| hole_threads.contains_key(*scope))
+            .count();
+        let threads = if unstated_threads == 0 {
+            String::new()
+        } else {
+            format!(" For {unstated_threads} Thread scope(s) of them the feature of the Hole states the thread, but it does not state their suppression state or result, or their stream has a Thread scope that is not read.")
+        };
+        losses.push(F3dLossCode::FeatureScopeUnprojected.note_records(
+            &missing.into_iter().collect::<NamedRecords>(),
+            &format!(
+                "decoded feature scope(s) have no neutral construction-history feature.{threads}"
+            ),
+        ));
     }
     let stated_parameters = design
         .parameters
@@ -60,12 +81,14 @@ pub(super) fn report(
     let missing_parameters = records
         .design_parameters
         .iter()
-        .filter(|parameter| !stated_parameters.contains(parameter.id.as_str()))
-        .count();
-    if missing_parameters != 0 {
-        losses.push(F3dLossCode::ParameterUnprojected.note(format!(
-            "{missing_parameters} decoded Design parameter(s) have no neutral parameter."
-        )));
+        .map(|parameter| parameter.id.as_str())
+        .filter(|parameter| !stated_parameters.contains(parameter))
+        .collect::<NamedRecords>();
+    if !missing_parameters.is_empty() {
+        losses.push(F3dLossCode::ParameterUnprojected.note_records(
+            &missing_parameters,
+            "decoded Design parameter(s) have no neutral parameter.",
+        ));
     }
     let mut names = HashMap::<&str, HashSet<&str>>::new();
     for parameter in &records.design_parameters {
@@ -89,6 +112,7 @@ pub(super) fn report(
         .iter()
         .flat_map(|row| &row.overrides.parameters)
         .filter_map(|(id, cell)| Some((*parameters.get(id)?, cell.expression.as_ref()?)));
+    let mut unbound_parameters = BTreeSet::new();
     let unbound = own
         .chain(cells)
         .filter_map(|(parameter, expression)| {
@@ -98,13 +122,8 @@ pub(super) fn report(
             else {
                 return None;
             };
-            let stream = native_stream(
-                parameter
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)?,
-            )?;
-            let names = names.get(stream)?;
+            let record = parameter.native_ref.as_ref()?.as_str();
+            let names = names.get(native_stream(record)?)?;
             let unplaced = unplaced
                 .iter()
                 .filter_map(|reference| {
@@ -114,30 +133,30 @@ pub(super) fn report(
                     Some(parameters.get(id)?.name.as_ref()?.as_str())
                 })
                 .collect::<HashSet<_>>();
-            Some(
-                tokens
-                    .iter()
-                    .filter_map(|token| match token {
-                        ExpressionToken::Text(text) => Some(text.as_str()),
-                        ExpressionToken::Reference(_) => None,
-                    })
-                    .flat_map(expression_identifiers)
-                    .filter(|name| names.contains(name) && !unplaced.contains(name))
-                    .collect::<HashSet<_>>()
-                    .len(),
-            )
+            let symbols = tokens
+                .iter()
+                .filter_map(|token| match token {
+                    ExpressionToken::Text(text) => Some(text.as_str()),
+                    ExpressionToken::Reference(_) => None,
+                })
+                .flat_map(expression_identifiers)
+                .filter(|name| names.contains(name) && !unplaced.contains(name))
+                .collect::<HashSet<_>>()
+                .len();
+            if symbols != 0 {
+                unbound_parameters.insert(record);
+            }
+            Some(symbols)
         })
         .sum::<usize>();
     if unbound != 0 {
+        let parameters = unbound_parameters.into_iter().collect::<NamedRecords>();
         losses.push(F3dLossCode::ParameterExpressionUnbound.note(format!(
-            "{unbound} decoded parameter expression symbol(s) name same-stream parameters without a neutral dependency edge."
+            "{unbound} decoded parameter expression symbol(s) name same-stream parameters without a neutral dependency edge. Records: {parameters}."
         )));
     }
 }
 
-/// The `feature.definition-incomplete` note of `design`, where a feature is
-/// incomplete when it is marked unstated, its operation is native or
-/// unresolved, or `unread` holds it.
 fn definition_incomplete(
     records: &Records,
     design: &Design,
@@ -149,6 +168,7 @@ fn definition_incomplete(
         .map(|scope| (scope.id.as_str(), scope))
         .collect::<HashMap<_, _>>();
     let mut families = BTreeMap::<String, usize>::new();
+    let mut incomplete = NamedRecords::default();
     for feature in &design.features {
         if feature.unstated.is_none()
             && !unread.contains(&feature.id)
@@ -159,36 +179,35 @@ fn definition_incomplete(
         {
             continue;
         }
-        let family = feature
+        let record = feature
             .native_ref
             .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            .and_then(|id| scopes.get(id))
-            .map_or_else(
-                || match &feature.definition.operation {
-                    FeatureOperation::Native { kind, .. } => kind.as_str().to_owned(),
-                    _ => "unresolved".to_owned(),
-                },
-                |scope| scope.kind().as_str().to_owned(),
-            );
+            .map(cadmpeg_ir::ids::Identity::as_str);
+        incomplete.push(record.unwrap_or(feature.id.as_str()));
+        let family = record.and_then(|id| scopes.get(id)).map_or_else(
+            || match &feature.definition.operation {
+                FeatureOperation::Native { kind, .. } => kind.as_str().to_owned(),
+                FeatureOperation::Stored { .. } => "stored".to_owned(),
+                _ => "unresolved".to_owned(),
+            },
+            |scope| scope.kind().as_str().to_owned(),
+        );
         *families.entry(family).or_default() += 1;
     }
-    let incomplete = families.values().sum::<usize>();
-    if incomplete != 0 {
+    if !incomplete.is_empty() {
         let families = families
             .iter()
             .map(|(family, count)| format!("{family}={count}"))
             .collect::<Vec<_>>()
             .join(", ");
-        return Some(F3dLossCode::FeatureDefinitionIncomplete.note(format!(
-            "{incomplete} feature scope(s) have no complete neutral feature definition: {families}."
-        )));
+        return Some(F3dLossCode::FeatureDefinitionIncomplete.note_records(
+            &incomplete,
+            &format!("feature scope(s) have no complete neutral feature definition: {families}."),
+        ));
     }
     None
 }
 
-/// Restate the `feature.definition-incomplete` note in `losses` after pick
-/// resolution left `unread` as the set of incomplete features.
 pub(super) fn restate_definition_incomplete(
     records: &Records,
     design: &Design,
@@ -249,17 +268,21 @@ mod tests {
 
     #[test]
     fn feature_counts_follow_design_and_positioned_scope_records() {
-        use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-        let scope = DesignParameterScope::empty(
+        use cadmpeg_f3d_native::records::feature::scope::{
+            DesignFeatureKind, DesignParameterScope,
+        };
+        let scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#1",
             DesignFeatureKind::Extrude,
             1,
-        );
-        let missing = DesignParameterScope::empty(
+        )
+        .unwrap();
+        let missing = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#2",
             DesignFeatureKind::Extrude,
             2,
-        );
+        )
+        .unwrap();
         let stored = [&scope, &missing].map(|scope| Feature {
             scope,
             id: crate::record_ids::neutral_feature_id(scope),
@@ -269,20 +292,11 @@ mod tests {
             sketch: None,
         });
         let feature = cadmpeg_ir::design::feature::Feature {
-            id: stored[0].id.clone(),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
             native_ref: cadmpeg_ir::native::native_record_id(scope.id.clone()),
+            ..cadmpeg_ir::design::feature::Feature::new(
+                stored[0].id.clone(),
+                FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude)),
+            )
         };
         let records = Records {
             design_parameter_scopes: vec![scope.clone(), missing.clone()],
@@ -291,13 +305,21 @@ mod tests {
         let mut design = Design::default();
         design.features.push(feature);
         let mut losses = Vec::new();
-        report(&records, &stored, &design, &BTreeSet::new(), &mut losses);
-        for code in [
-            F3dLossCode::FeatureDefinitionIncomplete,
-            F3dLossCode::FeatureScopeUnprojected,
+        report(
+            &records,
+            &stored,
+            &design,
+            &BTreeSet::new(),
+            [None; 2],
+            &mut losses,
+        );
+        for (code, record) in [
+            (F3dLossCode::FeatureDefinitionIncomplete, &scope.id),
+            (F3dLossCode::FeatureScopeUnprojected, &missing.id),
         ] {
             let note = losses.iter().find(|note| note.code == code.kind()).unwrap();
             assert!(note.message.starts_with("1 "), "{}", note.message);
+            assert!(note.message.contains(record), "{}", note.message);
         }
         design.features[0].definition.operation = FeatureOperation::MaterialRemoval;
         losses.clear();
@@ -306,6 +328,7 @@ mod tests {
             &stored[..1],
             &design,
             &BTreeSet::from([stored[0].id.clone()]),
+            [None; 2],
             &mut losses,
         );
         assert!(losses
@@ -317,6 +340,7 @@ mod tests {
             &stored[..1],
             &design,
             &BTreeSet::new(),
+            [None; 2],
             &mut losses,
         );
         assert!(losses.is_empty());
@@ -325,11 +349,13 @@ mod tests {
     #[test]
     fn a_set_that_the_input_state_does_not_hold_completely_is_reported() {
         use crate::design_v11::body::tests::{edge_at, group, scope, state};
-        use crate::records::feature::scope::DesignFeatureKind;
-        use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
-        use crate::records::topology::extrude_selection::DesignOperandRole;
+        use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+        use cadmpeg_f3d_native::records::topology::construction::{
+            DesignGroupEntity, DesignGroupSelection,
+        };
+        use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
         use cadmpeg_ir::math::Point3;
-        use cadmpeg_ir::units::FinitePoint3;
+        use cadmpeg_ir::scalar::FinitePoint3;
 
         let edge = |slot: i32| {
             let middle = FinitePoint3::new(Point3::new(f64::from(slot), 0.0, 0.0)).unwrap();
@@ -361,20 +387,11 @@ mod tests {
             };
             let mut design = Design::default();
             design.features.push(cadmpeg_ir::design::feature::Feature {
-                id: stored[0].id.clone(),
-                name: None,
-                suppressed: None,
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::MaterialRemoval,
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
                 native_ref: cadmpeg_ir::native::native_record_id(scope.id.clone()),
+                ..cadmpeg_ir::design::feature::Feature::new(
+                    stored[0].id.clone(),
+                    FeatureDefinition::new(FeatureOperation::MaterialRemoval),
+                )
             });
             let found = unheld_sets(&records, &stored, &design);
             assert_eq!(found.len(), notes);
@@ -431,18 +448,39 @@ mod tests {
             ..Default::default()
         };
         let mut losses = Vec::new();
-        report(&records, &[], &design, &BTreeSet::new(), &mut losses);
-        for code in [
-            F3dLossCode::ParameterUnprojected,
-            F3dLossCode::ParameterExpressionUnbound,
+        report(
+            &records,
+            &[],
+            &design,
+            &BTreeSet::new(),
+            [None; 2],
+            &mut losses,
+        );
+        for (code, record) in [
+            (
+                F3dLossCode::ParameterUnprojected,
+                "f3d:Other/BulkStream.dat:design-parameter#External",
+            ),
+            (
+                F3dLossCode::ParameterExpressionUnbound,
+                half.record.as_str(),
+            ),
         ] {
             let note = losses.iter().find(|note| note.code == code.kind()).unwrap();
             assert!(note.message.starts_with("1 "), "{}", note.message);
+            assert!(note.message.contains(record), "{}", note.message);
         }
         half.dependencies.push(width.id.clone());
         design.parameters = project(width, half);
         losses.clear();
-        report(&records, &[], &design, &BTreeSet::new(), &mut losses);
+        report(
+            &records,
+            &[],
+            &design,
+            &BTreeSet::new(),
+            [None; 2],
+            &mut losses,
+        );
         assert!(!losses
             .iter()
             .any(|note| note.code == F3dLossCode::ParameterExpressionUnbound.kind()));

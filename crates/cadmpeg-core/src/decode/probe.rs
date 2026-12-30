@@ -9,7 +9,7 @@
 //! failure is classified and cannot be turned back into "try the next
 //! candidate".
 
-use super::error::SourceLocation;
+use crate::error::resource::SourceLocation;
 use crate::CodecError;
 
 /// A classified failure after commitment, with its location.

@@ -3,6 +3,8 @@
 
 pub mod catia;
 pub mod creo;
+#[cfg(feature = "f3d")]
 pub mod f3d;
 pub mod nx;
 pub mod sldprt;
+pub mod solidedge;

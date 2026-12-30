@@ -22,53 +22,130 @@ path = "src/main.rs"
 # Registry ids are the feature names. `fcstd` enables the FreeCAD codec crate.
 default = [
   "cadmpeg-registry/default",
-  "fcstd",
-  "f3d",
-  "inventor",
-  "solidedge",
-  "ironcad",
-  "sldprt",
-  "catia",
-  "creo",
-  "nx",
-  "rhino",
-  "step",
-  "iges",
-  "sat",
-  "pvz",
-  "edrawings",
+  # generated: default formats
+  "3dxml",
   "alibre",
-  "usd",
+  "brep",
+  "brlcad",
+  "c3d",
+  "catia",
+  "catiav4",
+  "cgr",
+  "ckd",
+  "cocreate",
+  "creo",
+  "dgn",
+  "dwf",
+  "dwg",
+  "dxf",
+  "edrawings",
+  "f3d",
+  "fbx",
+  "fcstd",
+  "idf",
+  "idx",
+  "ifc",
+  "iges",
+  "inventor",
+  "ironcad",
+  "jt",
+  "kompas",
+  "nwd",
+  "nx",
   "onshape",
+  "openscad",
+  "plasticity",
+  "pln",
+  "prc",
+  "pvz",
+  "qif",
+  "rhino",
+  "rvt",
+  "sat",
+  "scdoc",
+  "shapr3d",
+  "skp",
+  "sldprt",
+  "slvs",
   "solidcraft",
+  "solidedge",
+  "step",
+  "svg",
+  "topsolid",
+  "u3d",
+  "usd",
+  "vda",
+  "vwx",
+  "wire",
   "xt",
+  "zw3d",
+  # /generated: default formats
 ]
 #
 # Each id forwards to the same feature of `cadmpeg-registry`, which owns the
 # codec registry and constructs the codecs for detection, inspection, and
 # encoding. Direct codec dependencies are needed only by CLI tests.
-fcstd = ["cadmpeg-registry/fcstd", "dep:cadmpeg-codec-freecad"]
-f3d = ["cadmpeg-registry/f3d", "dep:cadmpeg-codec-f3d"]
-solidedge = ["cadmpeg-registry/solidedge"]
-ironcad = ["cadmpeg-registry/ironcad"]
-inventor = ["cadmpeg-registry/inventor"]
-sldprt = ["cadmpeg-registry/sldprt", "dep:cadmpeg-codec-sldprt"]
-catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
-creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
-nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
-rhino = ["cadmpeg-registry/rhino", "dep:cadmpeg-codec-rhino"]
-step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
-iges = ["cadmpeg-registry/iges", "dep:cadmpeg-codec-iges"]
-sat = ["cadmpeg-registry/sat"]
-pvz = ["cadmpeg-registry/pvz"]
-edrawings = ["cadmpeg-registry/edrawings"]
+# generated: format features
+3dxml = ["cadmpeg-registry/3dxml"]
 alibre = ["cadmpeg-registry/alibre"]
+brep = ["cadmpeg-registry/brep", "fcstd"]
+brlcad = ["cadmpeg-registry/brlcad"]
+c3d = ["cadmpeg-registry/c3d"]
+catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
+catiav4 = ["cadmpeg-registry/catiav4"]
+cgr = ["cadmpeg-registry/cgr"]
+ckd = ["cadmpeg-registry/ckd"]
+cocreate = ["cadmpeg-registry/cocreate"]
+creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
+dgn = ["cadmpeg-registry/dgn"]
+dwf = ["cadmpeg-registry/dwf"]
+dwg = ["cadmpeg-registry/dwg"]
+dxf = ["cadmpeg-registry/dxf"]
+edrawings = ["cadmpeg-registry/edrawings"]
+f3d = ["cadmpeg-registry/f3d", "dep:cadmpeg-codec-f3d"]
+fbx = ["cadmpeg-registry/fbx"]
+fcstd = ["cadmpeg-registry/fcstd", "dep:cadmpeg-codec-freecad"]
+idf = ["cadmpeg-registry/idf"]
+idx = ["cadmpeg-registry/idx"]
+ifc = ["cadmpeg-registry/ifc"]
+iges = ["cadmpeg-registry/iges", "dep:cadmpeg-codec-iges"]
+inventor = ["cadmpeg-registry/inventor"]
+ironcad = ["cadmpeg-registry/ironcad"]
+jt = ["cadmpeg-registry/jt"]
+kompas = ["cadmpeg-registry/kompas"]
+nwd = ["cadmpeg-registry/nwd"]
+nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 onshape = ["cadmpeg-registry/onshape", "step"]
-usd = ["cadmpeg-registry/usd"]
+openscad = ["cadmpeg-registry/openscad"]
+plasticity = ["cadmpeg-registry/plasticity"]
+pln = ["cadmpeg-registry/pln"]
+prc = ["cadmpeg-registry/prc"]
+pvz = ["cadmpeg-registry/pvz"]
+qif = ["cadmpeg-registry/qif"]
+rhino = ["cadmpeg-registry/rhino", "dep:cadmpeg-codec-rhino"]
+rvt = ["cadmpeg-registry/rvt"]
+sat = ["cadmpeg-registry/sat"]
+scdoc = ["cadmpeg-registry/scdoc"]
+shapr3d = ["cadmpeg-registry/shapr3d"]
+skp = ["cadmpeg-registry/skp"]
+sldprt = ["cadmpeg-registry/sldprt", "dep:cadmpeg-codec-sldprt"]
+slvs = ["cadmpeg-registry/slvs"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
+solidedge = ["cadmpeg-registry/solidedge"]
+step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
+svg = ["cadmpeg-registry/svg"]
+topsolid = ["cadmpeg-registry/topsolid"]
+u3d = ["cadmpeg-registry/u3d"]
+usd = ["cadmpeg-registry/usd"]
+vda = ["cadmpeg-registry/vda"]
+vwx = ["cadmpeg-registry/vwx"]
+wire = ["cadmpeg-registry/wire"]
 xt = ["cadmpeg-registry/xt"]
+zw3d = ["cadmpeg-registry/zw3d"]
+# /generated: format features
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-container.workspace = true

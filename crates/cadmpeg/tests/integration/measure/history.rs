@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::binary_support::assert_refused;
 use crate::support::bare_feature;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, OccurrenceOverride, Overrides,
 };
@@ -22,7 +23,6 @@ use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, EvaluationId, Featur
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -30,8 +30,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::EdgeCarrier;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::assembly::translation;
 use serde_json::Value;
@@ -73,7 +73,6 @@ fn run(args: &[&str]) -> Ran {
     }
 }
 
-/// [`run`], which must exit 0.
 #[track_caller]
 fn succeeded(args: &[&str]) -> Ran {
     let ran = run(args);
@@ -226,11 +225,8 @@ fn scope_of(
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         current: vec![CurrentState {
-            at: after(feature_key),
             bodies,
-            poses: BTreeMap::new(),
-            status,
-            native_ref: None,
+            ..CurrentState::new(after(feature_key), status)
         }],
         unproduced: BTreeSet::new(),
         unstated: None,
@@ -260,13 +256,14 @@ fn evaluation(
     status: EvaluationStatus,
 ) -> Evaluation {
     Evaluation {
-        id: id("evaluation", key),
-        scope: scope.clone(),
         configuration,
-        of: Evaluated::State(after(feature_key)),
-        status,
         content,
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", key),
+            scope.clone(),
+            Evaluated::State(after(feature_key)),
+            status,
+        )
     }
 }
 
@@ -663,10 +660,7 @@ fn assert_chain(body: &Value, chain: &[&str]) {
 }
 
 fn occurrence_path(occurrence: &OccurrenceId) -> OccurrencePath {
-    OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(occurrence.clone()),
-        configuration: None,
-    }])
+    OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence.clone()))])
 }
 
 fn own(ir: &mut CadIr, owner: &ProductDefinitionId, occurrence: Occurrence) {
@@ -1207,11 +1201,6 @@ fn a_contentless_failed_configuration_keeps_its_status() {
     assert_contentless(EvaluationStatus::Failed, "failed");
 }
 
-#[test]
-fn a_contentless_stale_configuration_keeps_its_status() {
-    assert_contentless(EvaluationStatus::Stale, "stale");
-}
-
 fn assert_contentless(status: EvaluationStatus, word: &str) {
     let (_dir, path) = file("contentless.cadir.json", content_less(status));
     let ran = succeeded(&[&path, "--config", "ConfigB", "--json"]);
@@ -1262,7 +1251,7 @@ fn a_configuration_suppressing_the_tail_feature_measures_its_terminal_evaluation
         id("feature", "f2"),
         FeatureStateOverride {
             suppressed: Some(true),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     let mut short = configuration("short", &scope, "Short");

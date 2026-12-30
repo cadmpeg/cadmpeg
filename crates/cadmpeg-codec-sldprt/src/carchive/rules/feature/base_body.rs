@@ -1,17 +1,16 @@
 //! Imported base bodies: the `moBaseBody_c` head and trailer and the
 //! `moAtom_c` records its head lists.
 
+use crate::framed_string::MARKER as STRING_MARKER;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
 
 use super::super::super::reader::{bad, Ptr, Reader, Res, V};
-use super::{bodyhead, feature, named, objat, FFFEFF, PMARK};
+use super::{bodyhead, feature, named, objat, PMARK};
 
-/// The zero bytes that a base body can write in place of its `moPMarkRecord_c` before its trailer.
 const BASE_BODY_UNMARKED_ZEROS: usize = 64;
 
-/// The body head fields of a `moBaseBody_c`, keyed by property name.
 type HeadFields = BTreeMap<String, String>;
 
 /// `moBaseBody_c`: the feature, its body head, its `moPMarkRecord_c` (or
@@ -38,8 +37,6 @@ pub(crate) fn basebody(r: &mut Reader<'_>) -> Res<V> {
     result
 }
 
-/// The owner name and the body head fields; no head fields when the feature block reaches the
-/// stream end.
 pub(crate) fn basebody_head(r: &mut Reader<'_>) -> Res<(Option<String>, Option<HeadFields>)> {
     feature(r, "moBaseBody_c")?;
     let owner = r.open.last().and_then(|(_, at)| r.names.get(at)).cloned();
@@ -128,14 +125,16 @@ pub(crate) fn basebody_tail(
     r: &mut Reader<'_>,
     properties: &mut BTreeMap<String, String>,
 ) -> Res<V> {
-    if r.zeros(r.p, BASE_BODY_UNMARKED_ZEROS) && r.eq(r.p + BASE_BODY_UNMARKED_ZEROS, &FFFEFF) {
+    if r.zeros(r.p, BASE_BODY_UNMARKED_ZEROS)
+        && r.eq(r.p + BASE_BODY_UNMARKED_ZEROS, &STRING_MARKER)
+    {
         // Zero bytes in place of the mark record, then the trailer.
         r.skip(BASE_BODY_UNMARKED_ZEROS);
     } else {
         r.ptr(Some(PMARK))?;
     }
     let mut nm = V::None;
-    if r.eq(r.p, &FFFEFF) {
+    if r.eq(r.p, &STRING_MARKER) {
         properties.insert("BaseBodyTrailerText".into(), r.cstring()?);
         properties.insert("BaseBodyTrailerWord".into(), r.u32()?.to_string());
         let name = r.cstring()?;

@@ -4,15 +4,15 @@ use crate::history::selection::historical_identity_kind;
 use crate::history::selection::historical_selection_identity_kind;
 use crate::history::selection::unique_entity_selection_edge;
 use crate::history::selection::HistoricalIdentityIndex;
-use crate::history_records::AsmBulletinBoard;
-use crate::history_records::AsmDeltaState;
-use crate::history_records::AsmEntityChange;
-use crate::history_records::AsmEntityChangeKind;
-use crate::history_records::AsmEntityVersion;
-use crate::history_records::AsmHistoricalCoedge;
-use crate::history_records::AsmHistoricalEdge;
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::history_records::AsmBulletinBoard;
+use cadmpeg_f3d_native::history_records::AsmDeltaState;
+use cadmpeg_f3d_native::history_records::AsmEntityChange;
+use cadmpeg_f3d_native::history_records::AsmEntityChangeKind;
+use cadmpeg_f3d_native::history_records::AsmEntityVersion;
+use cadmpeg_f3d_native::history_records::AsmHistoricalCoedge;
+use cadmpeg_f3d_native::history_records::AsmHistoricalEdge;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 #[test]
 fn design_identity_resolves_only_one_invariant_history_family() {
@@ -47,15 +47,15 @@ fn design_identity_resolves_only_one_invariant_history_family() {
             state(
                 3,
                 AsmHistoricalTopology {
-                    edges: vec![42],
+                    edges: vec![42].into(),
                     ..AsmHistoricalTopology::default()
                 },
             ),
             state(
                 5,
                 AsmHistoricalTopology {
-                    edges: vec![42],
-                    vertices: vec![90],
+                    edges: vec![42].into(),
+                    vertices: vec![90].into(),
                     ..AsmHistoricalTopology::default()
                 },
             ),
@@ -142,7 +142,8 @@ fn design_identity_resolves_only_one_invariant_history_family() {
         Some((AsmHistoricalEntityKind::Edge, 42, vec![3, 5]))
     );
     let mut incomplete_revision_history = reconstructed_revision_history.clone();
-    incomplete_revision_history.topology_scope = crate::history_records::AsmTopologyScope::Retained;
+    incomplete_revision_history.topology_scope =
+        cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained;
     assert_eq!(
         historical_selection_identity_kind(std::slice::from_ref(&incomplete_revision_history), 700),
         None
@@ -176,7 +177,7 @@ fn design_identity_resolves_only_one_invariant_history_family() {
         vec![state(
             3,
             AsmHistoricalTopology {
-                vertices: vec![42],
+                vertices: vec![42].into(),
                 ..AsmHistoricalTopology::default()
             },
         )],
@@ -207,7 +208,7 @@ fn design_identity_resolves_only_one_invariant_history_family() {
         vec![state(
             7,
             AsmHistoricalTopology {
-                vertices: vec![42],
+                vertices: vec![42].into(),
                 ..AsmHistoricalTopology::default()
             },
         )],
@@ -218,9 +219,9 @@ fn design_identity_resolves_only_one_invariant_history_family() {
 #[test]
 fn nested_entity_identity_resolves_through_input_coedge_incidence() {
     let topology = AsmHistoricalTopology {
-        coedges: vec![42],
-        edges: vec![17, 18],
-        vertices: vec![50, 51, 52],
+        coedges: vec![42].into(),
+        edges: vec![17, 18].into(),
+        vertices: vec![50, 51, 52].into(),
         coedge_topology: vec![AsmHistoricalCoedge {
             coedge: 42,
             owner_loop: 5,
@@ -286,14 +287,14 @@ fn nested_entity_identity_resolves_through_input_coedge_incidence() {
     assert_eq!(
         candidates,
         [
-            crate::records::topology::entity_selection::DesignEntitySelectionEdgeCandidate {
+            cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionEdgeCandidate {
                 identity_ordinal: 0,
                 local_id: 700,
                 historical_entity_kind: AsmHistoricalEntityKind::Coedge,
                 historical_entity_ref: 42,
                 edge_slots: vec![17],
             },
-            crate::records::topology::entity_selection::DesignEntitySelectionEdgeCandidate {
+            cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionEdgeCandidate {
                 identity_ordinal: 1,
                 local_id: 800,
                 historical_entity_kind: AsmHistoricalEntityKind::Vertex,
@@ -308,7 +309,7 @@ fn nested_entity_identity_resolves_through_input_coedge_incidence() {
 #[test]
 fn partially_bound_history_resolves_no_reconstructed_revision() {
     let topology = AsmHistoricalTopology {
-        edges: vec![42],
+        edges: vec![42].into(),
         ..Default::default()
     };
     let state = |state_id| {
@@ -356,7 +357,7 @@ fn partially_bound_history_resolves_no_reconstructed_revision() {
     history.states_mut()[1].transition = None;
     assert_eq!(
         history.check_transitions(),
-        Err(crate::history_records::AsmTransitionError::MissingTransition)
+        Err(cadmpeg_f3d_native::history_records::AsmTransitionError::MissingTransition)
     );
     assert_eq!(historical_selection_identity_kind(&[history], 700), None);
 }

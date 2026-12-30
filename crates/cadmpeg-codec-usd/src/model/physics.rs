@@ -10,12 +10,11 @@ mod primitive;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeDepth;
-use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::selection::OccurrencePath;
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 
 use cadmpeg_ir::design::ops::shared::{DriveAxis, DriveMode, JointDrive};
@@ -24,10 +23,11 @@ use cadmpeg_ir::physics::{
     Articulation, Collider, ColliderShape, MassProperties, PhysicalMaterial, PhysicsTarget,
     PrincipalInertia, RigidBody,
 };
-use cadmpeg_ir::products::JointId;
+use cadmpeg_ir::products::{sole, JointId, Occurrence, Placements};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
+use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use cadmpeg_ir::physics::solver::SolverTarget;
 
@@ -35,12 +35,8 @@ use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 
 use crate::schema::physics::{Drive, JointData, JointType};
 use crate::schema::physx::Holder;
-use crate::schema::xform::{compose, quaternion, Affine};
-use crate::stage::Prim;
+use crate::stage::{Prim, Stage};
 
-/// The record whose physics a prim's physics schemas describe: the body of
-/// its definition, the mesh that is its definition's geometry, or the
-/// occurrence of the prim.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PhysicsOwner {
     Body,
@@ -48,37 +44,32 @@ pub(super) enum PhysicsOwner {
     Occurrence,
 }
 
-/// A joint prim collected for the pass after the traversal.
 pub(super) struct PendingJoint {
     pub(super) path: String,
     pub(super) data: JointData,
 }
 
-/// Why the decoder leaves a joint prim out of the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum JointRejection {
-    /// A joint frame is not a finite rigid transform.
     FrameMalformed,
-    /// A body relationship names a prim that is not a transferred
-    /// occurrence.
     BodyNotTransferred,
+    /// A body relationship names more than one prim, or a path outside the
+    /// referenced prim of its layer (spec §16.4).
+    BodyAmbiguous,
     /// A body relationship names a path that is no prim of a stage that the
     /// decoder composed whole (spec §16.4).
     BodyAbsent,
-    /// Both body relationships are empty, so each side is the world.
     NoBody,
-    /// A coupling relationship targets no joint that the decoder adds.
     CouplingUnresolved,
-    /// A coupling relationship names no prim in a fully composed stage.
     CoupledPrimAbsent,
 }
 
 impl JointRejection {
-    /// The cause, as the predicate of one joint.
     const fn one(self) -> &'static str {
         match self {
             Self::FrameMalformed => "has a malformed frame",
             Self::BodyNotTransferred => "names a body that is not a transferred prim",
+            Self::BodyAmbiguous => "has a side that does not name one prim of the stage",
             Self::BodyAbsent => "names a body that is no prim of the stage",
             Self::NoBody => "names no body",
             Self::CouplingUnresolved => "couples a joint that is not a transferred joint",
@@ -90,7 +81,7 @@ impl JointRejection {
     /// §16.4.
     const fn cause(self) -> Cause {
         match self {
-            Self::BodyAbsent | Self::CoupledPrimAbsent => Cause::Unreadable,
+            Self::BodyAmbiguous | Self::BodyAbsent | Self::CoupledPrimAbsent => Cause::Unreadable,
             Self::FrameMalformed
             | Self::BodyNotTransferred
             | Self::NoBody
@@ -99,30 +90,18 @@ impl JointRejection {
     }
 }
 
-#[derive(Default)]
-struct JointPaths {
-    prototypes: BTreeMap<OccurrenceId, ProductDefinitionId>,
-    owners: BTreeMap<OccurrenceId, ProductDefinitionId>,
-    sole: BTreeMap<ProductDefinitionId, Option<OccurrenceId>>,
-}
-
 impl super::Builder<'_, '_, '_, '_> {
-    /// The joint frame of one side, in millimetres.
     fn joint_frame(&self, data: &JointData, side: usize) -> Option<Transform> {
-        let mut rotation = quaternion(data.rotations[side])?;
-        for (row, value) in rotation.iter_mut().zip(data.positions[side]) {
-            row[3] = value;
-        }
-        self.transform(&rotation)
+        let rotation = ProperRigidTransform::from_quaternion(data.rotations[side])?;
+        let [x, y, z] = data.positions[side];
+        let position = FiniteVector3::new(Vector3::new(x, y, z))?;
+        self.transform(rotation.with_translation(position).into())
     }
 
-    /// Collects the joints and physics scenes of the subtree at `index`,
-    /// which has no occurrences; `world` is the composed transform of its
-    /// parent.
+    /// which has no occurrences.
     pub(super) fn collect_unplaced(
         &mut self,
         index: usize,
-        world: &Affine,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let stage = self.stage;
         let Some(prim) = stage.prims.get(index) else {
@@ -139,17 +118,12 @@ impl super::Builder<'_, '_, '_, '_> {
             });
             return Ok(());
         }
-        let local = crate::schema::xform::local_transform(prim, &mut self.issues)
-            .map_or(crate::schema::xform::IDENTITY, |local| local.matrix);
-        let world = compose(world, &local);
         for child in prim.children.clone() {
-            self.collect_unplaced(child, &world)?;
+            self.collect_unplaced(child)?;
         }
         Ok(())
     }
 
-    /// Reads the physics API schemas of the prim of occurrence `path`, which
-    /// defines `key` whose geometry is `owner`.
     pub(super) fn physics_apis(
         &mut self,
         prim: &Prim<'_>,
@@ -168,17 +142,19 @@ impl super::Builder<'_, '_, '_, '_> {
         if schemas.contains("PhysicsRigidBodyAPI") {
             let data = crate::schema::physics::rigid_body(prim, &mut self.issues);
             self.ir.model.rigid_bodies.push(RigidBody {
-                id: crate::ids::rigid_body(&prim.path),
-                target: occurrence.clone().into(),
-                kinematic: data.kinematic,
-                enabled: data.enabled,
                 linear_velocity: data.velocity.and_then(|[x, y, z]| {
                     FiniteVector3::new(Vector3::new(x * self.scale, y * self.scale, z * self.scale))
                 }),
                 angular_velocity: data.angular_velocity.and_then(|[x, y, z]| {
                     FiniteVector3::new(Vector3::new(x.to_radians(), y.to_radians(), z.to_radians()))
                 }),
-                starts_asleep: data.starts_asleep,
+                ..RigidBody::new(
+                    crate::ids::rigid_body(&prim.path),
+                    occurrence.clone().into(),
+                    data.kinematic,
+                    data.enabled,
+                    data.starts_asleep,
+                )
             });
             self.admit("usd_rigid_body")?;
         }
@@ -202,11 +178,11 @@ impl super::Builder<'_, '_, '_, '_> {
                 let axes = data
                     .principal_axes
                     .filter(|axes| *axes != [1.0, 0.0, 0.0, 0.0])
-                    .and_then(quaternion)
-                    .and_then(Transform::affine);
+                    .and_then(ProperRigidTransform::from_quaternion)
+                    .map(Transform::from);
                 Some(PrincipalInertia {
-                    moments: [moments[0], moments[1], moments[2]],
                     axes,
+                    ..PrincipalInertia::new([moments[0], moments[1], moments[2]])
                 })
             });
             self.ir.model.mass_properties.push(MassProperties {
@@ -263,9 +239,6 @@ impl super::Builder<'_, '_, '_, '_> {
         Ok(())
     }
 
-    /// Reads the collision schemas of `prim`: a collider of the body or the
-    /// mesh of definition `key` where `owner` names one, and of the occurrence
-    /// of `prim` otherwise.
     pub(super) fn collider(
         &mut self,
         prim: &Prim<'_>,
@@ -305,11 +278,8 @@ impl super::Builder<'_, '_, '_, '_> {
         };
         if self.colliders.insert(id.clone()) {
             self.ir.model.colliders.push(Collider {
-                id: id.clone(),
-                target: target.into(),
-                shape,
-                enabled: data.enabled,
                 material,
+                ..Collider::new(id.clone(), target.into(), shape, data.enabled)
             });
             self.admit("usd_collider")?;
             self.physx(
@@ -336,42 +306,69 @@ impl super::Builder<'_, '_, '_, '_> {
         rejected.insert(id);
     }
 
-    /// The physics material that `prim` binds: its physics-purpose binding,
-    /// or its all-purpose binding, when that material applies
-    /// `PhysicsMaterialAPI`.
     fn physics_material(
         &mut self,
         prim: &Prim<'_>,
     ) -> Result<Option<cadmpeg_ir::ids::PhysicalMaterialId>, cadmpeg_core::CodecError> {
-        let targets = {
-            let physics = prim.relationship_targets("material:binding:physics");
-            if physics.is_empty() {
-                prim.relationship_targets("material:binding")
-            } else {
-                physics
-            }
+        let bound = if prim.relationship_targets(PHYSICS_BINDING).is_empty() {
+            let targets = prim.relationship_targets("material:binding");
+            let first = targets.first();
+            first.and_then(|path| physical_material(self.stage, path))
+        } else {
+            physics_binding(self.stage, prim)
         };
-        let stage = self.stage;
-        let Some(material) = targets
-            .first()
-            .and_then(|path| stage.find(path))
-            .filter(|material| material.api_schemas().contains("PhysicsMaterialAPI"))
-        else {
+        let Some(material) = bound else {
             return Ok(None);
         };
+        self.read_material(material).map(Some)
+    }
+
+    /// Reads the materials that hold engineering data and that no collider
+    /// binds.
+    pub(super) fn materials_with_data(&mut self) -> Result<(), cadmpeg_core::CodecError> {
+        let stage = self.stage;
+        for prim in &stage.prims {
+            if prim.in_instance.is_none()
+                && prim
+                    .api_schemas()
+                    .contains(crate::design::MATERIAL_DATA_API)
+            {
+                self.read_material(prim)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_material(
+        &mut self,
+        material: &Prim<'_>,
+    ) -> Result<cadmpeg_ir::ids::PhysicalMaterialId, cadmpeg_core::CodecError> {
         let id = crate::ids::physical_material(&material.path);
         if self.physical_materials.insert(material.path.clone()) {
             let data = crate::schema::physics::material(material, &mut self.issues);
+            let engineering = super::design::material_data(material, &mut self.issues)
+                .unwrap_or_else(|reason| {
+                    let schema = crate::design::MATERIAL_DATA_API;
+                    self.issues.malformed(material, schema, reason);
+                    None
+                })
+                .map(|(data, unread)| {
+                    for name in unread {
+                        *self.tallies.unread_properties.entry(name).or_default() += 1;
+                    }
+                    data
+                });
             let density = data
                 .density
                 .map(|value| value * self.kilograms_per_unit / self.scale.powi(3));
             self.ir.model.physical_materials.push(PhysicalMaterial {
-                id: id.clone(),
-                name: Some(material.name.clone()),
+                name: Some(material.display_name().to_owned()),
                 density: density.and_then(PositiveReal::new),
                 static_friction: data.static_friction.and_then(NonNegativeReal::new),
                 dynamic_friction: data.dynamic_friction.and_then(NonNegativeReal::new),
                 restitution: data.restitution.and_then(NonNegativeReal::new),
+                data: engineering.map(Box::new),
+                ..PhysicalMaterial::new(id.clone())
             });
             self.admit("usd_physical_material")?;
             self.physx(
@@ -383,11 +380,9 @@ impl super::Builder<'_, '_, '_, '_> {
                 None,
             );
         }
-        Ok(Some(id))
+        Ok(id)
     }
 
-    /// One drive in IR units, or `None` when the joint type has no degree of
-    /// freedom for its instance.
     fn drive(&self, data: &JointData, drive: &Drive) -> Option<JointDrive> {
         let axis = match (data.kind, drive.instance.as_str()) {
             (JointType::Revolute, "angular") => DriveAxis::Rotation {
@@ -396,60 +391,40 @@ impl super::Builder<'_, '_, '_, '_> {
             (JointType::Prismatic, "linear") => DriveAxis::Translation {
                 axis: crate::joint::source_axis(data.axis),
             },
-            (JointType::Generic, instance) => {
-                let letter = instance.chars().last()?;
-                match instance.get(..instance.len() - 1)? {
-                    "trans" => DriveAxis::Translation {
-                        axis: crate::joint::source_axis(letter),
-                    },
-                    "rot" => DriveAxis::Rotation {
-                        axis: crate::joint::source_axis(letter),
-                    },
-                    _ => return None,
-                }
-            }
+            (JointType::Generic, instance) => DriveAxis::ALL
+                .into_iter()
+                .find(|freedom| crate::joint::instance(*freedom) == instance)?,
             _ => return None,
         };
-        let millimetres = self.scale;
-        let kilograms = self.kilograms_per_unit;
-        let degrees = 180.0 / std::f64::consts::PI;
-        // Angular drives state torques per degree; linear drives forces per
-        // scene length. Coefficients are in kilograms, millimetres, seconds,
-        // and radians.
-        let (position, response, limit) = match axis {
-            DriveAxis::Rotation { .. } => (
-                1.0 / degrees,
-                kilograms * millimetres * millimetres * degrees,
-                kilograms * millimetres * millimetres,
-            ),
-            DriveAxis::Translation { .. } => (self.scale, kilograms, kilograms * millimetres),
-        };
+        let factors =
+            crate::joint::DriveFactors::for_axis(axis, self.scale, self.kilograms_per_unit);
         Some(JointDrive {
-            axis,
-            mode: if drive.acceleration {
-                DriveMode::Acceleration
-            } else {
-                DriveMode::Force
-            },
             target_position: drive
                 .target_position
-                .and_then(|value| FiniteReal::new(value * position)),
+                .and_then(|value| FiniteReal::new(value * factors.position)),
             target_velocity: drive
                 .target_velocity
-                .and_then(|value| FiniteReal::new(value * position)),
+                .and_then(|value| FiniteReal::new(value * factors.position)),
             stiffness: drive
                 .stiffness
-                .and_then(|value| NonNegativeReal::new(value * response)),
+                .and_then(|value| NonNegativeReal::new(value * factors.response)),
             damping: drive
                 .damping
-                .and_then(|value| NonNegativeReal::new(value * response)),
+                .and_then(|value| NonNegativeReal::new(value * factors.response)),
             max_force: drive
                 .max_force
-                .and_then(|value| NonNegativeReal::new(value * limit)),
+                .and_then(|value| NonNegativeReal::new(value * factors.limit)),
+            ..JointDrive::new(
+                axis,
+                if drive.acceleration {
+                    DriveMode::Acceleration
+                } else {
+                    DriveMode::Force
+                },
+            )
         })
     }
 
-    /// Adds the joints collected during the traversal.
     pub(super) fn joints(
         &mut self,
         pending: Vec<PendingJoint>,
@@ -461,45 +436,31 @@ impl super::Builder<'_, '_, '_, '_> {
             .iter()
             .map(|occurrence| occurrence.id.to_string())
             .collect();
-        let mut paths = JointPaths::default();
-        if self.ctx.depth() >= DecodeDepth::Design {
-            for occurrence in &self.ir.model.occurrences {
-                paths
-                    .prototypes
-                    .insert(occurrence.id.clone(), occurrence.prototype.clone());
-                paths
-                    .sole
-                    .entry(occurrence.prototype.clone())
-                    .and_modify(|id| *id = None)
-                    .or_insert_with(|| Some(occurrence.id.clone()));
-            }
-            for definition in &self.ir.model.product_definitions {
-                for id in &definition.occurrences {
-                    paths
-                        .owners
-                        .entry(id.clone())
-                        .or_insert_with(|| definition.id.clone());
-                }
-            }
-        }
-        // A coupling joint names the joints it couples, so it is added after
-        // them.
         let mut pending = pending;
         pending.sort_by_key(|joint| {
             matches!(joint.data.kind, JointType::Gear | JointType::RackPinion)
         });
-        // The joints left out so far.
+        let design = self.ctx.depth() >= DecodeDepth::Design;
+        let components = if design {
+            joint_components(&self.ir.model, &pending)
+        } else {
+            pending.iter().map(|_| None).collect()
+        };
         let mut rejected = BTreeSet::new();
         let mut admitted = BTreeSet::new();
-        for PendingJoint { path, data } in pending {
+        for (PendingJoint { path, data }, component) in pending.into_iter().zip(components) {
             let id = crate::ids::joint(&path);
+            let Some(bodies) = &data.bodies else {
+                self.reject_joint(id, JointRejection::BodyAmbiguous, &mut rejected);
+                continue;
+            };
             let mut rejection = None;
-            for side in 0..2 {
+            for (side, body) in bodies.iter().enumerate() {
                 if self.joint_frame(&data, side).is_none() {
                     rejection = Some(JointRejection::FrameMalformed);
                     break;
                 }
-                if let Some(body) = &data.bodies[side] {
+                if let Some(body) = body {
                     let occurrence = crate::ids::occurrence(body);
                     if !occurrences.contains(occurrence.as_str()) {
                         rejection = Some(if self.stage.holds_no_prim(body) {
@@ -512,7 +473,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
             let rejection = rejection.or_else(|| {
-                data.bodies
+                bodies
                     .iter()
                     .all(Option::is_none)
                     .then_some(JointRejection::NoBody)
@@ -521,7 +482,6 @@ impl super::Builder<'_, '_, '_, '_> {
                 self.reject_joint(id, rejection, &mut rejected);
                 continue;
             }
-            // A coupling needs each joint it couples.
             if matches!(data.kind, JointType::Gear | JointType::RackPinion) {
                 if let Some(needed) = data
                     .coupled
@@ -556,22 +516,38 @@ impl super::Builder<'_, '_, '_, '_> {
             let generic = data.kind == JointType::Generic && {
                 let locked = |name: &str| {
                     data.limits
-                        .iter()
-                        .find(|limit| limit.instance == name)
+                        .get(name)
                         .is_some_and(crate::schema::physics::Limit::locks)
                 };
                 ["transX", "transY", "rotX", "rotY"].into_iter().all(locked)
-                    && !data.limits.iter().any(|limit| limit.instance == "distance")
+                    && !data.limits.contains_key("distance")
                     && !(locked("rotZ") && locked("transZ"))
             };
             let mut drives = Vec::new();
             for drive in &data.drives {
                 match self.drive(&data, drive) {
                     Some(stated) => {
-                        if drive.max_force.is_some() && stated.max_force.is_none() {
-                            self.tallies
-                                .joint_properties
-                                .push(format!("{path}: drive:{}:physics:maxForce", drive.instance));
+                        for (field, value, unread) in [
+                            (
+                                "targetPosition",
+                                drive.target_position,
+                                stated.target_position.is_none(),
+                            ),
+                            (
+                                "targetVelocity",
+                                drive.target_velocity,
+                                stated.target_velocity.is_none(),
+                            ),
+                            ("stiffness", drive.stiffness, stated.stiffness.is_none()),
+                            ("damping", drive.damping, stated.damping.is_none()),
+                            ("maxForce", drive.max_force, stated.max_force.is_none()),
+                        ] {
+                            if value.is_some() && unread {
+                                self.tallies.joint_properties.push(format!(
+                                    "{path}: drive:{}:physics:{field}",
+                                    drive.instance
+                                ));
+                            }
                         }
                         drives.push(stated);
                     }
@@ -582,30 +558,62 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
             let mut dropped = data.dropped.clone();
-            if matches!(data.kind, JointType::Revolute | JointType::Prismatic)
-                && matches!((data.lower, data.upper), (Some(lower), Some(upper)) if lower > upper)
-            {
-                dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());
-            }
-            if data.kind == JointType::Distance {
-                if matches!((data.min_distance, data.max_distance), (Some(min), Some(max)) if min > max)
-                {
+            let mut report_limit =
+                |names: [&str; 2], limit: &crate::schema::physics::Limit, factor: f64| {
+                    for (name, value) in names.into_iter().zip(limit.range()) {
+                        if value.is_some_and(|v| !(v * factor).is_finite()) {
+                            self.tallies
+                                .joint_properties
+                                .push(format!("{path}: {name}"));
+                        }
+                    }
+                };
+            let deg = std::f64::consts::PI / 180.0;
+            match data.kind {
+                JointType::Revolute | JointType::Prismatic if data.limit.locks() => {
+                    dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());
+                }
+                JointType::Revolute | JointType::Prismatic => {
+                    let factor = if data.kind == JointType::Revolute {
+                        deg
+                    } else {
+                        self.scale
+                    };
+                    report_limit(
+                        ["physics:lowerLimit", "physics:upperLimit"],
+                        &data.limit,
+                        factor,
+                    );
+                }
+                JointType::Distance if data.distance.locks() => {
                     dropped
                         .push("physics:minDistance and physics:maxDistance (reversed)".to_owned());
-                } else {
-                    for (name, value) in [
-                        ("physics:minDistance", data.min_distance),
-                        ("physics:maxDistance", data.max_distance),
-                    ] {
-                        if value.is_some_and(|value| !(value * self.scale).is_finite()) {
-                            dropped.push(name.to_owned());
+                }
+                JointType::Distance => {
+                    report_limit(
+                        ["physics:minDistance", "physics:maxDistance"],
+                        &data.distance,
+                        self.scale,
+                    );
+                }
+                JointType::Generic => {
+                    for freedom in DriveAxis::ALL {
+                        let dof = crate::joint::instance(freedom);
+                        if let Some(limit) = data.limits.get(dof).filter(|limit| !limit.locks()) {
+                            let factor = match freedom {
+                                DriveAxis::Rotation { .. } => deg,
+                                DriveAxis::Translation { .. } => self.scale,
+                            };
+                            let [low, high] =
+                                ["low", "high"].map(|end| format!("limit:{dof}:physics:{end}"));
+                            report_limit([&low, &high], limit, factor);
                         }
                     }
                 }
+                _ => {}
             }
-            let design = self.ctx.depth() >= DecodeDepth::Design;
             let feature = if design {
-                let feature = self.joint_feature(&path, &data, drives, &paths);
+                let feature = self.joint_feature(&path, &data, drives, component);
                 if feature.is_none() {
                     self.tallies
                         .joint_properties
@@ -613,28 +621,28 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
                 feature
             } else {
-                self.joints_beyond_depth = true;
+                self.design_beyond_depth = true;
                 None
             };
             if feature.is_some() {
                 dropped.retain(|name| {
                     !(data.real_options.iter().any(|(option, value)| {
-                        let factor = if option.contains("coneAngle") {
-                            std::f64::consts::PI / 180.0
-                        } else if option == "physics:breakForce" {
-                            self.kilograms_per_unit * self.scale
-                        } else {
-                            self.kilograms_per_unit * self.scale * self.scale
-                        };
-                        option == name && (value * factor).is_finite()
+                        option == name
+                            && crate::joint::real_option_factor(
+                                option,
+                                self.scale,
+                                self.kilograms_per_unit,
+                            )
+                            .is_some_and(|factor| (value * factor).is_finite())
                     }) || data.bool_options.iter().any(|(option, _)| option == name)
                         || (data.cone_axis.is_some() && name == "physics:axis"))
                 });
             }
             if generic || (data.kind == JointType::Generic && feature.is_some()) {
                 dropped.retain(|name| {
-                    !["transX", "transY", "transZ", "rotX", "rotY", "rotZ"]
+                    !DriveAxis::ALL
                         .into_iter()
+                        .map(crate::joint::instance)
                         .any(|dof| {
                             name == &format!("limit:{dof}:physics:low")
                                 || name == &format!("limit:{dof}:physics:high")
@@ -652,6 +660,7 @@ impl super::Builder<'_, '_, '_, '_> {
             admitted.insert(joint_id.clone());
             self.admit("usd_joint")?;
             let target = feature.map(|feature| {
+                self.joint_paths.insert(path.clone(), feature.clone());
                 self.joint_features.insert(joint_id, feature.clone());
                 SolverTarget::Joint { joint: feature }
             });
@@ -663,25 +672,21 @@ impl super::Builder<'_, '_, '_, '_> {
                     prim,
                     &[Holder::Joint],
                     target.as_ref(),
-                    Some(super::physx::joint_freedom(data.kind)),
+                    Some(data.kind.freedom()),
                 );
             }
         }
-        self.joint_scope()
+        Ok(())
     }
 
-    /// States the design joint feature of the joint prim at `path` and
-    /// returns its id. `None` where the joint's bodies
-    /// have no occurrence path from one definition or the joint has no
-    /// design form.
     fn joint_feature(
         &mut self,
         path: &str,
         data: &JointData,
         drives: Vec<JointDrive>,
-        paths: &JointPaths,
+        component: Option<JointComponent>,
     ) -> Option<FeatureId> {
-        let (component, routes) = Self::joint_component(paths, path, &data.bodies)?;
+        let (component, routes) = component?;
         let mut sides = Vec::new();
         for (side, body) in routes.into_iter().enumerate() {
             let frame = self.joint_frame(data, side)?;
@@ -702,15 +707,15 @@ impl super::Builder<'_, '_, '_, '_> {
         }
         for (name, value) in &data.real_options {
             use cadmpeg_ir::design::options::NativeOption;
+            let Some(factor) =
+                crate::joint::real_option_factor(name, self.scale, self.kilograms_per_unit)
+            else {
+                continue;
+            };
             let option = if name.contains("coneAngle") {
-                cadmpeg_ir::scalar::Angle::new(value.to_radians())
+                cadmpeg_ir::scalar::Angle::new(value * factor)
                     .map(|value| NativeOption::Angle(Dimension::Literal(value)))
             } else {
-                let factor = if name == "physics:breakForce" {
-                    self.kilograms_per_unit * self.scale
-                } else {
-                    self.kilograms_per_unit * self.scale * self.scale
-                };
                 FiniteReal::new(value * factor)
                     .map(|value| NativeOption::Real(Dimension::Literal(value)))
             };
@@ -740,125 +745,100 @@ impl super::Builder<'_, '_, '_, '_> {
             }
         }
         let id = crate::ids::joint_feature(path);
-        let name = self.stage.find(path).map(|prim| prim.name.clone());
+        let name = self
+            .stage
+            .find(path)
+            .map(|prim| prim.display_name().to_owned());
         self.ir.design.features.push(Feature {
-            unstated: None,
-            id: id.clone(),
             name,
             suppressed: Some(Dimension::Literal(!data.enabled)),
-            definition: FeatureDefinition {
-                operation: FeatureOperation::Joint(Box::new(design)),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
             component: Some(component),
-            driven_by: None,
-            native_ref: None,
+            ..Feature::new(
+                id.clone(),
+                FeatureDefinition::new(FeatureOperation::Joint(Box::new(design))),
+            )
         });
         Some(id)
     }
+}
 
-    /// The definition a joint at `path` belongs to, with the occurrence path
-    /// from it to each body: the stage for a world side, otherwise the
-    /// nearest occurrence prim above the joint that places both bodies, or
-    /// the stage. A shared ancestor cannot state a world joint per instance.
-    fn joint_component(
-        paths: &JointPaths,
-        path: &str,
-        bodies: &[Option<String>; 2],
-    ) -> Option<(ProductDefinitionId, [Option<Vec<OccurrenceId>>; 2])> {
-        let route = |component: &ProductDefinitionId, body: &str| {
-            let mut route = vec![crate::ids::occurrence(body)];
-            for _ in 0..=paths.prototypes.len() {
-                let owner = paths.owners.get(route.last()?)?;
-                if owner == component {
-                    route.reverse();
-                    return Some(route);
-                }
-                route.push(paths.sole.get(owner)?.as_ref()?.clone());
-            }
-            None
-        };
-        let mut candidates = Vec::new();
-        let world = bodies.iter().any(Option::is_none);
-        let mut prefix = path;
-        while let Some(end) = prefix.rfind('/').filter(|end| *end > 0) {
-            prefix = &prefix[..end];
-            let occurrence = crate::ids::occurrence(prefix);
-            if let Some(prototype) = paths.prototypes.get(&occurrence) {
-                if world && !matches!(paths.sole.get(prototype), Some(Some(_))) {
-                    return None;
-                }
-                candidates.push(prototype.clone());
-            }
-        }
-        if world {
-            candidates.clear();
-        }
-        candidates.push(crate::ids::stage());
-        candidates.into_iter().find_map(|component| {
-            let [first, second] = bodies;
-            let first = first.as_deref().map(|body| route(&component, body));
-            let second = second.as_deref().map(|body| route(&component, body));
-            let routes = [
-                first.map_or(Some(None), |route| route.map(Some))?,
-                second.map_or(Some(None), |route| route.map(Some))?,
-            ];
-            Some((component, routes))
+fn physical_material<'s, 'l>(stage: &'s Stage<'l>, path: &str) -> Option<&'s Prim<'l>> {
+    stage
+        .find(path)
+        .filter(|material| material.api_schemas().contains("PhysicsMaterialAPI"))
+}
+
+const PHYSICS_BINDING: &str = "material:binding:physics";
+
+/// The material that `material:binding:physics` of `prim` binds. A binding
+/// binds only where it has one target.
+fn physics_binding<'s, 'l>(stage: &'s Stage<'l>, prim: &Prim<'_>) -> Option<&'s Prim<'l>> {
+    match prim.relationship_targets(PHYSICS_BINDING).as_slice() {
+        [target] => physical_material(stage, target),
+        _ => None,
+    }
+}
+
+/// Whether the collider of `prim` takes its material from
+/// `material:binding:physics`.
+pub(super) fn reads_physics_binding(stage: &Stage<'_>, prim: &Prim<'_>) -> bool {
+    crate::schema::physx::applied(prim).contains("PhysicsCollisionAPI")
+        && physics_binding(stage, prim).is_some()
+}
+
+type JointComponent = (ProductDefinitionId, [Option<OccurrencePath>; 2]);
+
+fn joint_components(model: &Model, pending: &[PendingJoint]) -> Vec<Option<JointComponent>> {
+    let placements = Placements::new(&model.product_definitions, &model.occurrences);
+    let occurrences: BTreeMap<_, _> = model
+        .occurrences
+        .iter()
+        .map(|occurrence| (&occurrence.id, occurrence))
+        .collect();
+    pending
+        .iter()
+        .map(|joint| {
+            let bodies = joint.data.bodies.as_ref()?;
+            joint_component(&placements, &occurrences, &joint.path, bodies)
         })
-    }
+        .collect()
+}
 
-    /// Lists the stated joint features in an unordered group that is a root
-    /// container of the stage definition's scope.
-    fn joint_scope(&mut self) -> Result<(), cadmpeg_core::CodecError> {
-        if self.joint_features.is_empty() {
-            return Ok(());
+fn joint_component(
+    placements: &Placements<'_>,
+    occurrences: &BTreeMap<&OccurrenceId, &Occurrence>,
+    path: &str,
+    bodies: &[Option<String>; 2],
+) -> Option<JointComponent> {
+    let route = |component: &ProductDefinitionId, body: &Option<String>| {
+        let Some(body) = body else {
+            return Some(None);
+        };
+        let occurrence = occurrences.get(&crate::ids::occurrence(body))?;
+        let steps = placements.path_to(occurrence, |owner| owner.id == *component, sole)?;
+        Some(Some(
+            steps.into_iter().map(|step| step.id.clone()).collect(),
+        ))
+    };
+    let mut candidates = Vec::new();
+    let world = bodies.iter().any(Option::is_none);
+    let mut prefix = path;
+    while let Some(end) = prefix.rfind('/').filter(|end| *end > 0) {
+        prefix = &prefix[..end];
+        if let Some(occurrence) = occurrences.get(&crate::ids::occurrence(prefix)) {
+            if world && sole(placements.of(&occurrence.prototype)).is_none() {
+                return None;
+            }
+            candidates.push(occurrence.prototype.clone());
         }
-        let group = crate::ids::joint_group();
-        self.ir.design.containers.push(Container::Unordered {
-            name: None,
-            id: group.clone(),
-            kind: UnorderedKind::Group,
-            members: self
-                .joint_features
-                .values()
-                .cloned()
-                .map(Member::Feature)
-                .collect(),
-        });
-        self.admit("usd_joint_group")?;
-        let definition = crate::ids::stage();
-        if let Some(scope) = self
-            .ir
-            .design
-            .scopes
-            .iter_mut()
-            .find(|scope| scope.definition == definition)
-        {
-            scope.roots.push(group);
-            return Ok(());
-        }
-        let spanned = self.ir.spanned_definitions(&definition);
-        let unproduced = self
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .filter(|record| spanned.contains(record.id.as_str()))
-            .flat_map(|record| record.bodies.iter().cloned())
-            .collect();
-        self.ir.design.scopes.push(DesignScope {
-            definition,
-            roots: vec![group],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced,
-            unstated: None,
-        });
-        self.admit("usd_joint_scope")
     }
+    if world {
+        candidates.clear();
+    }
+    candidates.push(crate::ids::stage());
+    candidates.into_iter().find_map(|component| {
+        let [first, second] = bodies;
+        let routes = [route(&component, first)?, route(&component, second)?];
+        Some((component, routes))
+    })
 }

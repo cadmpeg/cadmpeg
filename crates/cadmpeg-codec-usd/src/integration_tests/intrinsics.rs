@@ -9,8 +9,6 @@ use cadmpeg_measure::value::Quantity;
 
 use crate::test_support::decode;
 
-/// Allowance of a measured value beyond its numeric error, per unit of the
-/// expected magnitude.
 const RELATIVE_FLOOR: f64 = 1e-9;
 
 fn fixture() -> String {
@@ -28,8 +26,6 @@ fn value(quantity: Option<&Quantity<cadmpeg_measure::value::Scalar>>) -> (f64, f
     (measured.value().value.get(), measured.numeric_error().get())
 }
 
-/// Volume and area in cubic and square millimetres; the layer is in
-/// centimetres.
 fn expected() -> Vec<(&'static str, Option<f64>, f64)> {
     let cone_slant = (20.0_f64 * 20.0 + 30.0 * 30.0).sqrt();
     let frustum_slant = (10.0_f64 * 10.0 + 30.0 * 30.0).sqrt();
@@ -101,4 +97,54 @@ fn a_capsule_with_unequal_radii_is_reported() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("unequal radii")));
+}
+
+/// The NURBS form of a cylinder whose `v` parameter runs at half the rate
+/// lies on the exact cylinder, but its trim curves are not in its parameters.
+#[test]
+fn trim_curves_that_an_exact_surface_cannot_carry_are_reported() {
+    use crate::loss::UsdLossCode;
+
+    let source = decode(
+        "#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Z\"\n)\n\
+         def Cylinder \"Can\"\n{\n    double height = 0.04\n    double radius = 0.01\n}\n",
+    );
+    let (written, _) = crate::test_support::encode(source.ir());
+    let trims = |text: &str| {
+        let result = decode(text);
+        let codes = result.report().losses.iter();
+        let losses: Vec<String> = codes
+            .filter(|loss| loss.code == UsdLossCode::NurbsTrimNotTransferred.kind())
+            .map(|loss| loss.message.clone())
+            .collect();
+        let cylinders = result.ir().geometry.surfaces.iter();
+        let cylinders = cylinders.filter(|surface| {
+            matches!(
+                surface.geometry,
+                cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                    cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(_)
+                )
+            )
+        });
+        (losses, cylinders.count())
+    };
+    assert_eq!(trims(&written), (Vec::new(), 1));
+
+    let start = written.find("surface:nurb:vKnots").expect("knots");
+    let (head, tail) = written.split_at(start);
+    let mut text = head.replace(
+        "(0, -0.02000100000011565), (6.283185307179586, 0.02000100000011565)",
+        "(0, -0.010000500000057825), (6.283185307179586, 0.010000500000057825)",
+    );
+    text += &tail
+        .replace("0.02000100000011565", "0.010000500000057825")
+        .replace("(0, -0.02)", "(0, -0.01)")
+        .replace("(0, 0.02)", "(0, 0.01)")
+        .replace("(6.283185307179586, -0.02)", "(6.283185307179586, -0.01)")
+        .replace("(6.283185307179586, 0.02)", "(6.283185307179586, 0.01)");
+    assert_ne!(text, written);
+    let (losses, cylinders) = trims(&text);
+    assert_eq!(cylinders, 1);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].contains("left out"), "{losses:?}");
 }

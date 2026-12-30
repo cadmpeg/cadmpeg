@@ -8,9 +8,9 @@
 //! the neutral chart of [`cadmpeg_ir::geometry::SurfaceGeometry`].
 
 use crate::analytic::cone_axis_reversed;
-use crate::nurbs::reader::LEN_TO_MM;
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
+use crate::units::LEN_TO_MM;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
@@ -59,33 +59,36 @@ impl NativeChart {
         (axial_scale.is_finite() && axial_scale != 0.0).then_some(Self::Cone { axial_scale })
     }
 
+    fn axes(self) -> (bool, f64, f64) {
+        match self {
+            Self::Plane { reverse_v, scale } => {
+                let s = scale * LEN_TO_MM;
+                (false, s, sense_sign(reverse_v) * s)
+            }
+            Self::Cone { axial_scale } => (true, axial_scale, 1.0),
+            Self::LatitudeFirst { reverse_v } => (true, 1.0, sense_sign(reverse_v)),
+        }
+    }
+
     /// Map native pcurve coordinates to frame coordinates.
     #[must_use]
     pub fn frame_point(self, native: Point2) -> Point2 {
-        match self {
-            Self::Plane { reverse_v, scale } => Point2::new(
-                native.u * scale * LEN_TO_MM,
-                native.v * sense_sign(reverse_v) * scale * LEN_TO_MM,
-            ),
-            Self::Cone { axial_scale } => Point2::new(native.v, native.u * axial_scale),
-            Self::LatitudeFirst { reverse_v } => {
-                Point2::new(native.v * sense_sign(reverse_v), native.u)
-            }
+        let (swap, su, sv) = self.axes();
+        if swap {
+            Point2::new(native.v * sv, native.u * su)
+        } else {
+            Point2::new(native.u * su, native.v * sv)
         }
     }
 
     /// Map frame coordinates back to native pcurve coordinates.
     #[must_use]
     pub fn native_point(self, frame: Point2) -> Point2 {
-        match self {
-            Self::Plane { reverse_v, scale } => Point2::new(
-                frame.u / (scale * LEN_TO_MM),
-                frame.v * sense_sign(reverse_v) / (scale * LEN_TO_MM),
-            ),
-            Self::Cone { axial_scale } => Point2::new(frame.v / axial_scale, frame.u),
-            Self::LatitudeFirst { reverse_v } => {
-                Point2::new(frame.v, frame.u * sense_sign(reverse_v))
-            }
+        let (swap, su, sv) = self.axes();
+        if swap {
+            Point2::new(frame.v / su, frame.u / sv)
+        } else {
+            Point2::new(frame.u / su, frame.v / sv)
         }
     }
 }
@@ -115,27 +118,13 @@ fn sense_sign(reversed: bool) -> f64 {
     }
 }
 
-/// The map from frame coordinates to the neutral chart of the decoded
-/// surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum FrameMap {
-    /// The neutral chart is the frame chart.
     Frame,
-    /// A decoded cone axis opposite the native axis negates both frame
-    /// coordinates.
     Negated,
-    /// The native sphere chart uses the radius magnitude, while the neutral
-    /// sphere retains a negative radius.
     Antipodal,
-    /// A torus whose decoded radii differ in sign from the radii of its
-    /// native chart.
     Torus {
-        /// The decoded major radius is opposite the native one. The longitude
-        /// `u` and latitude `v` map to `(u + pi, pi - v)`, which reaches the
-        /// same point with the same tube-outward normal.
         opposite_major: bool,
-        /// The decoded minor radius is negative. The native chart uses its
-        /// magnitude, so the latitude moves by `pi`.
         opposite_minor: bool,
     },
 }
@@ -163,22 +152,18 @@ impl FrameMap {
     }
 }
 
-/// The map from a support's native pcurve chart to the neutral chart of its
-/// decoded surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SupportChart {
-    /// A spline, procedural, or absent support whose chart is already
-    /// neutral.
     Canonical,
-    /// An analytic support: its native chart in the carrier frame and the
-    /// map from that frame to the decoded surface's chart.
-    Native { chart: NativeChart, map: FrameMap },
+    /// Transpose native `(u, v)` pcurve coordinates into neutral `(v, u)` order.
+    Swapped,
+    Native {
+        chart: NativeChart,
+        map: FrameMap,
+    },
 }
 
 impl SupportChart {
-    /// The chart of a plane with v-sense slot `reverse_v` and stored
-    /// reference-vector length `scale`. A zero or non-finite length defines no
-    /// chart.
     pub(crate) fn plane(reverse_v: bool, scale: f64) -> Option<Self> {
         (scale.is_finite() && scale > 0.0).then_some(Self::Native {
             chart: NativeChart::Plane { reverse_v, scale },
@@ -186,7 +171,6 @@ impl SupportChart {
         })
     }
 
-    /// The chart of a sphere with signed `radius` and v-sense slot `reverse_v`.
     pub(crate) fn sphere(radius: f64, reverse_v: bool) -> Self {
         Self::Native {
             chart: NativeChart::LatitudeFirst { reverse_v },
@@ -198,11 +182,6 @@ impl SupportChart {
         }
     }
 
-    /// The chart of a torus with stored major radius `major`, minor radius
-    /// `minor`, and v-sense slot `reverse_v`. A negative major radius places
-    /// each tube center on the far side of the axis; the torus decodes with
-    /// its magnitude, the same tube circle. The native chart uses the
-    /// magnitude of the minor radius, and the torus decodes with its sign.
     pub(crate) fn torus(major: f64, minor: f64, reverse_v: bool) -> Self {
         Self::Native {
             chart: NativeChart::LatitudeFirst { reverse_v },
@@ -217,9 +196,6 @@ impl SupportChart {
         }
     }
 
-    /// The chart of a cone or cylinder from its stored `sine`, `cosine`,
-    /// `ratio`, `u_scale`, and u-sense slot `reverse_u`, absent when the
-    /// axial scale defines no chart.
     pub(crate) fn cone(
         sine: f64,
         cosine: f64,
@@ -237,9 +213,6 @@ impl SupportChart {
         })
     }
 
-    /// The chart of a standalone surface record. An analytic record's fields
-    /// start at its first position token and use the embedded support layout;
-    /// a record whose analytic fields do not parse has no chart.
     pub(crate) fn of_surface_record(head: &str, tokens: &[Token]) -> Option<Self> {
         if !matches!(head, "plane" | "cone" | "sphere" | "torus") {
             return Some(Self::Canonical);
@@ -255,11 +228,11 @@ impl SupportChart {
     fn neutral_point(self, native: Point2) -> Point2 {
         match self {
             Self::Canonical => native,
+            Self::Swapped => Point2::new(native.v, native.u),
             Self::Native { chart, map } => map.apply(chart.frame_point(native)),
         }
     }
 
-    /// Apply a record translation and convert native poles to the neutral chart.
     pub(crate) fn normalize_with_offset(
         self,
         pcurve: &mut PcurveNurbs,
@@ -286,19 +259,16 @@ impl SupportChart {
                         point.v + translated.v - origin.v,
                     )
                 };
-                cadmpeg_ir::units::FinitePoint2::new(result).ok_or(())
+                cadmpeg_ir::scalar::FinitePoint2::new(result).ok_or(())
             })
             .ok()
     }
 
-    /// Convert `pcurve` from this native chart to the neutral chart, absent
-    /// when a converted pole is not finite. An absent conversion leaves
-    /// `pcurve` unchanged.
     pub(crate) fn normalize(self, pcurve: &mut PcurveNurbs) -> Option<()> {
-        if let Self::Native { .. } = self {
+        if matches!(self, Self::Swapped | Self::Native { .. }) {
             pcurve
                 .try_map_control_points(|_, point| {
-                    cadmpeg_ir::units::FinitePoint2::new(self.neutral_point(point.get())).ok_or(())
+                    cadmpeg_ir::scalar::FinitePoint2::new(self.neutral_point(point.get())).ok_or(())
                 })
                 .ok()?;
         }

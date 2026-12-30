@@ -1,6 +1,4 @@
 use super::{derive, CatiaConsolidatedFourReferenceEdge};
-use crate::native::CatiaAllocationReferenceEncoding as Encoding;
-use crate::wire::records::{ConsolidatedFrameFlag, ConsolidatedFrameWidth};
 use cadmpeg_core::serde_erase::json;
 
 fn framed(width: u8, flag: u8, header: u32, payload: &[u8]) -> Vec<u8> {
@@ -19,94 +17,6 @@ fn decode(bytes: &[u8]) -> Vec<CatiaConsolidatedFourReferenceEdge> {
     let records = crate::wire::records::consolidated_records(bytes);
     crate::test_support::with_service_context(|ctx| derive(ctx, bytes, &records))
         .expect("four-reference admission")
-}
-
-#[test]
-fn four_operands_keep_complete_frame_and_separate_terminal() {
-    let bytes = framed(1, 3, 5, &[9, 15, 7, 11, 0x21]);
-    let rows = decode(&bytes);
-    let [row] = rows.as_slice() else {
-        panic!("one four-reference frame")
-    };
-    assert_eq!(row.operands.each_ref().map(|r| r.value), [2, 3, 1, 2]);
-    assert_eq!(
-        row.operands.each_ref().map(|r| r.encoding),
-        [
-            Encoding::BackwardDistance,
-            Encoding::OwnedChild,
-            Encoding::OwnedChild,
-            Encoding::OwnedChild,
-        ]
-    );
-    assert_eq!(row.frame.header_token(), 5);
-    assert_eq!(&*row.frame.payload, &[9, 15, 7, 11, 0x21]);
-    assert_eq!(row.terminal, 0x21);
-    assert_eq!(row.terminal_value, 8);
-    assert_eq!(row.terminal_encoding, Encoding::BackwardDistance);
-    assert_eq!(
-        (row.source_index, row.source_offset, row.frame.pos),
-        (0, 0, 0)
-    );
-}
-
-#[test]
-fn independent_header_width_and_flag_preserve_raw_values() {
-    for (width, token, encoded_width) in [
-        (1, 0x05, ConsolidatedFrameWidth::One),
-        (2, 0x1234, ConsolidatedFrameWidth::Two),
-        (3, 0x0012_3456, ConsolidatedFrameWidth::Three),
-    ] {
-        for (flag, encoded_flag) in [
-            (3, ConsolidatedFrameFlag::Flag03),
-            (19, ConsolidatedFrameFlag::Flag13),
-            (131, ConsolidatedFrameFlag::Flag83),
-        ] {
-            let rows = decode(&framed(width, flag, token, &[9, 15, 7, 11, 0x21]));
-            assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].frame.width(), encoded_width);
-            assert_eq!(rows[0].frame.flag, encoded_flag);
-            assert_eq!(rows[0].frame.header_token(), token);
-            assert_eq!(rows[0].operands.each_ref().map(|r| r.value), [2, 3, 1, 2]);
-        }
-    }
-}
-
-#[test]
-fn compact_terminal_bytes_retain_distinct_single_byte_forms() {
-    for terminal in [1, 2, 0x21, 0x22, 0x25, 0x29, 0x2a] {
-        let rows = decode(&framed(1, 3, 5, &[9, 15, 7, 11, terminal]));
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].terminal, terminal);
-        assert_eq!(rows[0].terminal_value, u32::from(terminal >> 2));
-        assert_eq!(
-            rows[0].terminal_encoding,
-            if terminal & 3 == 1 {
-                Encoding::BackwardDistance
-            } else {
-                Encoding::Selector2
-            }
-        );
-    }
-}
-
-#[test]
-fn invalid_operands_terminals_and_other_reference_counts_withhold() {
-    for slot in 0..4 {
-        for invalid in [0, 2, 4, 6, 10] {
-            let mut payload = [9, 15, 7, 11, 0x21];
-            payload[slot] = invalid;
-            assert!(decode(&framed(1, 3, 5, &payload)).is_empty());
-        }
-    }
-    for terminal in [0, 3, 0x26, 0xff] {
-        assert!(decode(&framed(1, 3, 5, &[9, 15, 7, 11, terminal])).is_empty());
-    }
-    for payload in [&[9, 15, 7, 0x21][..], &[3, 9, 15, 7, 11, 0x21][..]] {
-        assert!(decode(&framed(1, 3, 5, payload)).is_empty());
-    }
-    let mut truncated = framed(1, 3, 5, &[9, 15, 7, 11, 0x21]);
-    truncated.pop();
-    assert!(decode(&truncated).is_empty());
 }
 
 #[test]

@@ -24,6 +24,9 @@ schema = ["dep:schemars", "cadmpeg-core/schema"]
 # build, which changes the order every `serde_json::Map` keeps, so only the
 # `committed_schema` integration test runs under it.
 schema-order = ["schema", "schemars/preserve_order"]
+# Test builders and evaluation hooks that the tests of `cadmpeg-check` read.
+# Only test builds enable it.
+test-support = ["cadmpeg-core/test-support"]
 
 [dependencies]
 cadmpeg-core.workspace = true
@@ -36,10 +39,14 @@ thiserror.workspace = true
 sha2.workspace = true
 memchr.workspace = true
 base64.workspace = true
+encoding_rs.workspace = true
 
 [dev-dependencies]
 cadmpeg-test-features.workspace = true
 cadmpeg-core = { workspace = true, features = ["test-support"] }
+# The integration tests link the library as a workspace test build does.
+# Path only, so that packaging drops it.
+cadmpeg-ir = { path = ".", features = ["test-support"] }
 proptest.workspace = true
 # The hand-written-`Deserialize` census parses the wire crates' source.
 syn.workspace = true

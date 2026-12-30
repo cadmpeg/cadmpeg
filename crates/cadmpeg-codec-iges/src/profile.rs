@@ -52,11 +52,48 @@ pub(crate) fn envelope_a_admits(entity_type: i64, form: i64, global_table: Globa
         }
 }
 
-/// User-assigned Macro Instance Entity type numbers are reserved by IGES for
-/// the two ranges below. The macro definition supplies the instance schema,
-/// so the fixed envelope does not impose a form-number table on those types.
 pub(crate) const fn macro_instance_type(entity_type: i64) -> bool {
     matches!(entity_type, 600..=699 | 10_000..=99_999)
+}
+
+/// Whether the entity is a block, wedge, cylinder, cone, sphere, torus or
+/// ellipsoid.
+pub(crate) const fn primitive_solid_type(entity_type: i64) -> bool {
+    matches!(entity_type, 150 | 152 | 154 | 156 | 158 | 160 | 168)
+}
+
+/// Whether a Boolean tree of `tree_form` combines an operand of `operand_type`.
+/// Form 1 also admits a manifold solid boundary representation.
+pub(crate) const fn boolean_operand_type(tree_form: i64, operand_type: i64) -> bool {
+    primitive_solid_type(operand_type)
+        || matches!(operand_type, 162 | 164 | 180 | 430)
+        || (tree_form == 1 && operand_type == 186)
+}
+
+/// Whether a solid assembly of `assembly_form` holds an item of `item_type`.
+/// An item is a Boolean operand or another assembly.
+pub(crate) const fn assembly_item_type(assembly_form: i64, item_type: i64) -> bool {
+    item_type == 184 || boolean_operand_type(assembly_form, item_type)
+}
+
+/// Whether a solid instance of `instance_form` places a solid of `target_type`.
+pub(crate) const fn solid_instance_target_type(instance_form: i64, target_type: i64) -> bool {
+    if instance_form == 1 {
+        target_type == 186
+    } else {
+        assembly_item_type(instance_form, target_type)
+    }
+}
+
+/// Whether the entity is a Type 402 group, ordered or not, with or without back
+/// pointers.
+pub(crate) const fn group_type(entity_type: i64, form: i64) -> bool {
+    entity_type == 402 && matches!(form, 1 | 7 | 14 | 15)
+}
+
+/// Whether the entity is an annotation dimension.
+pub(crate) const fn dimension_type(entity_type: i64) -> bool {
+    matches!(entity_type, 202 | 206 | 216 | 218 | 220 | 222)
 }
 
 fn envelope_a_v4_admits(entity_type: i64, form: i64) -> bool {
@@ -81,9 +118,6 @@ fn envelope_a_v4_admits(entity_type: i64, form: i64) -> bool {
     }
 }
 
-/// IGES 5.0 keeps the 4.0 main entity table and adds the ECOs incorporated
-/// into the 5.0 release.  The gray-page application forms are not part of
-/// that release, and the B-rep entity family was held for 5.1.
 fn envelope_a_v5_0_admits(entity_type: i64, form: i64) -> bool {
     if v4_appendix_i_compatibility_form(entity_type, form) {
         return false;
@@ -111,7 +145,6 @@ fn envelope_a_v5_0_admits(entity_type: i64, form: i64) -> bool {
     }
 }
 
-/// IGES 4.0 Appendix I compatibility forms are obsolete in the V5.0 table.
 const fn v4_appendix_i_compatibility_form(entity_type: i64, form: i64) -> bool {
     matches!((entity_type, form), (402, 6 | 8 | 10 | 11) | (406, 4))
 }
@@ -120,7 +153,7 @@ fn property_form_admitted(form: i64) -> bool {
     matches!(form, 1..=36) || implementor_defined_form(form)
 }
 
-fn implementor_defined_form(form: i64) -> bool {
+pub(crate) fn implementor_defined_form(form: i64) -> bool {
     matches!(form, 5001..=9999)
 }
 
@@ -130,3 +163,13 @@ pub(crate) fn general_note_form_admitted(form: i64) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// A Color Definition, which a color field can name.
+pub(crate) const fn color_definition_type(entity_type: i64, form: i64) -> bool {
+    matches!((entity_type, form), (314, 0))
+}
+
+/// A Line Font Definition, which a line font field can name.
+pub(crate) const fn line_font_definition_type(entity_type: i64, form: i64) -> bool {
+    matches!((entity_type, form), (304, 1 | 2))
+}

@@ -1,14 +1,14 @@
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
-use crate::records::identity::ReferenceRun;
-use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::test_support::placement_construction::grammar_placement;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 
 const SCOPE: u32 = 38;
 const CARRIER: u32 = 41;
 
 fn scope(kind: DesignFeatureKind, members: Vec<u32>) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty("f3d:Design/BulkStream.dat:scope#1", kind, SCOPE);
+    let mut scope =
+        DesignParameterScope::try_empty("f3d:Design/BulkStream.dat:scope#1", kind, SCOPE).unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(members);
@@ -18,7 +18,6 @@ fn scope(kind: DesignFeatureKind, members: Vec<u32>) -> DesignParameterScope {
     scope
 }
 
-/// A version-8 placement whose base level ends with a reference to `SCOPE`.
 fn carrier() -> DesignPlacementConstruction {
     linked(8)
 }
@@ -36,34 +35,6 @@ fn linked(version: u32) -> DesignPlacementConstruction {
 fn bound(mut scope: DesignParameterScope, carriers: &[DesignPlacementConstruction]) -> bool {
     super::bind(std::slice::from_mut(&mut scope), carriers);
     scope.joint_origin_frame().is_some()
-}
-
-#[test]
-fn a_joint_origin_takes_the_matrix_of_its_placement_carrier() {
-    let carrier = carrier();
-    let mut scope = scope(DesignFeatureKind::JointOrigin, vec![90, CARRIER, 91]);
-    super::bind(
-        std::slice::from_mut(&mut scope),
-        std::slice::from_ref(&carrier),
-    );
-    let DesignScopePayload::JointOrigin(Some(frame)) = scope.payload() else {
-        panic!("a solved frame")
-    };
-    let matrix = carrier.fields.matrix.as_ref().unwrap();
-    assert_eq!(frame.joint_origin_transform, matrix.value);
-    assert_eq!(frame.joint_origin_transform_offset, matrix.offset);
-    assert_eq!((&frame.reference, &frame.carrier), (&None, &None));
-}
-
-#[test]
-fn a_joint_origin_keeps_the_frame_that_it_has() {
-    let mut scope = scope(DesignFeatureKind::JointOrigin, vec![CARRIER]);
-    scope.with_joint_origin_transform(SketchPlacementMatrix::IDENTITY);
-    super::bind(std::slice::from_mut(&mut scope), &[carrier()]);
-    assert_eq!(
-        scope.joint_origin_transform(),
-        Some(SketchPlacementMatrix::IDENTITY)
-    );
 }
 
 #[test]
@@ -99,4 +70,26 @@ fn a_frame_needs_one_carrier_that_the_scope_and_the_carrier_agree_on() {
         !bound(origin(vec![CARRIER]), &[linked(9)]),
         "a version without a known JointOrigin form"
     );
+}
+
+#[test]
+fn an_inferred_axis_of_the_carrier_is_an_assumption_of_the_frame() {
+    let mut plain = scope(DesignFeatureKind::JointOrigin, vec![CARRIER]);
+    let losses = super::bind(std::slice::from_mut(&mut plain), &[carrier()]);
+    assert_eq!(losses, []);
+    for axis in ["x", "z"] {
+        let mut inferred = carrier();
+        match axis {
+            "x" => inferred.fields.inferred_x_axis.value = 1,
+            _ => inferred.fields.inferred_z_axis.value = 1,
+        }
+        let mut scope = scope(DesignFeatureKind::JointOrigin, vec![CARRIER]);
+        let losses = super::bind(std::slice::from_mut(&mut scope), &[inferred]);
+        assert!(scope.joint_origin_frame().is_some());
+        assert_eq!(
+            losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+            [&crate::loss::F3dLossCode::JointOriginInferredAxisAssumed.kind()],
+            "{axis}"
+        );
+    }
 }

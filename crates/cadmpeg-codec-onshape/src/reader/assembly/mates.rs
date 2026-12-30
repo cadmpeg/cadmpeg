@@ -1,27 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Evaluated mate connector projection.
 
+use super::Rows;
 use super::{key, Structure};
-use super::{split_rows, Rows};
 use crate::archive::source_record;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
+use crate::reader::history::History;
 use crate::reader::{expression, parameter};
 use crate::reader::{id, optional_rows, rows, text, Mapping};
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ops::shared::{Alignment, AxisLimits, Bounds, JointMotion};
+use cadmpeg_ir::design::ops::shared::{Alignment, AxisLimits, Bounds, DriveAxis, JointMotion};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::products::JointId;
-use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::dropped_with;
 use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// One evaluated mate, as the assembly record stores it.
 #[derive(Debug, Clone)]
 pub(in crate::reader) struct Mate {
     pub(in crate::reader) id: JointId,
@@ -34,17 +33,13 @@ pub(in crate::reader) struct Mate {
     pub(in crate::reader) listed: Vec<String>,
     pub(in crate::reader) suppressed: bool,
     pub(in crate::reader) nested: bool,
-    /// Whether the record stores a quantity of the mate that is not read.
     pub(in crate::reader) unread: bool,
 }
 
-const MATE_AXIS_DOT_TOLERANCE: f64 = 1e-12;
-
-/// Projects the mates of the assembly `assembly`, the source record at
-/// `source`, at the occurrence path `path`.
 pub(super) fn project(
     structure: &mut Structure<'_, '_>,
     assembly: &Value,
+    features: &super::Rows<'_>,
     path: &[String],
     suppressed: bool,
     source: &str,
@@ -53,14 +48,14 @@ pub(super) fn project(
     if structure.mate_exhausted {
         return Ok(());
     }
-    let features = match split_rows(assembly, "features") {
-        Rows::Read(features) => features,
+    let features = match features {
+        Rows::Read(features) => *features,
         Rows::Bounded(reason) => {
             structure.mate_loss(
                 &mut notes,
                 &key(path),
                 OnshapeLossCode::MateUnsupported,
-                reason,
+                reason.clone(),
             )?;
             return Ok(());
         }
@@ -69,7 +64,7 @@ pub(super) fn project(
                 &format!("{source}/features"),
                 &key(path),
                 (Cause::Unreadable, OnshapeLossCode::MateUnsupported),
-                reason,
+                reason.clone(),
             );
             return Ok(());
         }
@@ -132,7 +127,7 @@ pub(super) fn project(
                         "nested matedCS is interpreted in the placed part coordinates; ONSHAPE-011",
                     )?;
                 }
-                if mate.alignment.is_none() {
+                if mate.alignment.is_none() && mate.motion != JointMotion::Ball {
                     structure.mate_loss(
                         &mut notes,
                         native,
@@ -154,7 +149,6 @@ pub(super) fn project(
     Ok(())
 }
 
-/// The mate types that map to a paired joint.
 const PAIRED_MATE_TYPES: [&str; 7] = [
     "FASTENED",
     "REVOLUTE",
@@ -165,12 +159,6 @@ const PAIRED_MATE_TYPES: [&str; 7] = [
     "BALL",
 ];
 
-/// The joint that the mate `feature` at the occurrence path `path` maps to
-/// where the instance that one of its connectors names is given up, and
-/// the source address of that instance. A mate names such a joint where
-/// each of its two connectors states a valid occurrence path and frame, and
-/// each connector under no given-up instance resolves. A planar mate takes
-/// its sense from the placements of both connectors, so it names none.
 fn dropped_joint(
     structure: &Structure<'_, '_>,
     feature: &Value,
@@ -209,7 +197,6 @@ struct Connector {
     frame: Transform,
     world: Option<Transform>,
     nested: bool,
-    /// The native path from the root to the mated occurrence.
     steps: Vec<String>,
 }
 type MateResult = Result<Mate, (OnshapeLossCode, String)>;
@@ -257,6 +244,7 @@ fn mate(
             )))
         }
     };
+    let alignment = alignment.filter(|_| motion != JointMotion::Ball);
     let native = text(feature, "id").map_err(unsupported)?;
     let joint = id("joint", &format!("{}:{native}", key(path)))
         .try_into()
@@ -282,25 +270,8 @@ fn mate(
     })
 }
 fn alignment(first: Option<Transform>, second: Option<Transform>) -> Option<Alignment> {
-    let first = first?.affine_rows();
-    let second = second?.affine_rows();
-    let dot = first
-        .iter()
-        .zip(second)
-        .map(|(a, b)| a[2] * b[2])
-        .sum::<f64>();
-    if !dot.is_finite() {
-        return None;
-    }
-    if dot > MATE_AXIS_DOT_TOLERANCE {
-        Some(Alignment::Aligned)
-    } else if dot < -MATE_AXIS_DOT_TOLERANCE {
-        Some(Alignment::Opposed)
-    } else {
-        None
-    }
+    cadmpeg_ir::design::ops::joint::frame_alignment(&first?, &second?, FrameAxis::Z)
 }
-/// The occurrence path that the mated `entity` of a mate at `parent` names.
 fn occurrence_path(entity: &Value, parent: &[String]) -> Mapping<Vec<String>> {
     let mut path = parent.to_vec();
     let components = rows(entity, "matedOccurrence")?;
@@ -343,7 +314,6 @@ fn connector(
     })
 }
 
-/// The frame that the mated `entity` states in its occurrence.
 fn mated_frame(entity: &Value) -> Mapping<Transform> {
     let cs = entity
         .get("matedCS")
@@ -375,11 +345,9 @@ fn mated_frame(entity: &Value) -> Mapping<Transform> {
     Ok(frame)
 }
 
-/// The stored quantities of a mate that are not read.
 #[derive(Default)]
 struct Unread {
     ids: Vec<String>,
-    /// Whether a list of quantities is not read, or not read to its end.
     partial: bool,
 }
 
@@ -463,8 +431,7 @@ fn quantities(
         .and_then(|row| row.get("value"))
         .and_then(Value::as_bool)
         == Some(true);
-    let mut rotations = BTreeMap::<u8, Bounds<Angle>>::new();
-    let mut translations = BTreeMap::<u8, Bounds<Length>>::new();
+    let mut limits = BTreeMap::<(bool, FrameAxis), [Option<parameter::Parameter>; 2]>::new();
     for (name, value) in parameters {
         if matches!(
             name.as_str(),
@@ -485,26 +452,21 @@ fn quantities(
         if name == "mateLimits" && value.as_object().is_some_and(serde_json::Map::is_empty) {
             continue;
         }
-        if let Some((angle, axis, minimum)) = limit_axis(&name) {
-            if !enabled || !visible_limit(&mate.motion, angle, axis) {
+        if let Some((freedom, minimum)) = limit_axis(&name) {
+            if !enabled || !limits_freedom(&mate.motion, freedom) {
                 continue;
             }
             if let Some(row) = stored.get(&name) {
                 if row.get("isNull").and_then(Value::as_bool) == Some(true) {
                     continue;
                 }
-                let dimension = if angle {
-                    expression::Dimension::Angle
-                } else {
-                    expression::Dimension::Length
+                let (turns, axis, dimension) = match freedom {
+                    DriveAxis::Rotation { axis } => (true, axis, expression::Dimension::Angle),
+                    DriveAxis::Translation { axis } => (false, axis, expression::Dimension::Length),
                 };
                 if let Some(parameter) = limit_parameter(row, dimension, mate) {
-                    if angle {
-                        bind(rotations.entry(axis), minimum, &parameter.id);
-                    } else {
-                        bind(translations.entry(axis), minimum, &parameter.id);
-                    }
-                    mate.parameters.push(parameter);
+                    let [min, max] = limits.entry((turns, axis)).or_default();
+                    *(if minimum { min } else { max }) = Some(parameter);
                     continue;
                 }
             }
@@ -532,8 +494,16 @@ fn quantities(
             if switches.iter().any(|switch| switch.governs(&tokens)) {
                 continue;
             }
-            // A boolean enable switch states a mode. It is not a limit value.
-            if value.is_boolean() && Switch::new(&name).is_some() {
+            if value.as_bool() == Some(true)
+                && matches!(
+                    name.as_str(),
+                    "limitsEnabled"
+                        | "offsetEnabled"
+                        | "mateOffsetEnabled"
+                        | "minimumLimitEnabled"
+                        | "maximumLimitEnabled"
+                )
+            {
                 continue;
             }
             if value.as_bool() == Some(false) {
@@ -557,24 +527,31 @@ fn quantities(
         }
         ids.insert(name);
     }
-    mate.limits.extend(
-        translations
-            .into_iter()
-            .map(|(axis, bounds)| AxisLimits::Translation {
-                axis: frame_axis(axis),
-                limits: Some(bounds),
+    for ((turns, axis), pair) in limits {
+        if let [Some(min), Some(max)] = &pair {
+            if min.value.zip(max.value).is_some_and(|(min, max)| min > max) {
+                ids.extend([min.name.clone(), max.name.clone()]);
+                continue;
+            }
+        }
+        let named = pair
+            .each_ref()
+            .map(|bound| Some(bound.as_ref()?.id.clone()));
+        mate.limits.push(if turns {
+            AxisLimits::Rotation {
+                axis,
+                limits: Some(bounds(named)),
                 rest: None,
-            }),
-    );
-    mate.limits.extend(
-        rotations
-            .into_iter()
-            .map(|(axis, bounds)| AxisLimits::Rotation {
-                axis: frame_axis(axis),
-                limits: Some(bounds),
+            }
+        } else {
+            AxisLimits::Translation {
+                axis,
+                limits: Some(bounds(named)),
                 rest: None,
-            }),
-    );
+            }
+        });
+        mate.parameters.extend(pair.into_iter().flatten());
+    }
     if !mate.limits.is_empty() {
         structure.mate_loss(
             notes,
@@ -589,34 +566,14 @@ fn quantities(
     })
 }
 
-fn frame_axis(axis: u8) -> FrameAxis {
-    match axis {
-        0 => FrameAxis::X,
-        1 => FrameAxis::Y,
-        _ => FrameAxis::Z,
+fn bounds<Q>([min, max]: [Option<ParameterId>; 2]) -> Bounds<Q> {
+    Bounds {
+        min: min.map(Dimension::Parameter),
+        max: max.map(Dimension::Parameter),
+        ..Bounds::new()
     }
 }
 
-/// Binds the lower or upper bound of one axis to `parameter`.
-fn bind<Q>(
-    entry: std::collections::btree_map::Entry<'_, u8, Bounds<Q>>,
-    minimum: bool,
-    parameter: &ParameterId,
-) {
-    let bound = entry.or_insert(Bounds {
-        min: None,
-        max: None,
-    });
-    let binding = Some(Dimension::Parameter(parameter.clone()));
-    if minimum {
-        bound.min = binding;
-    } else {
-        bound.max = binding;
-    }
-}
-
-/// Lowercase words of a parameter name, split at separators and camel-case
-/// boundaries, with a plural `s` removed.
 fn name_tokens(name: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut word = String::new();
@@ -642,15 +599,12 @@ fn name_tokens(name: &str) -> Vec<String> {
     tokens
 }
 
-/// An `enable` switch: the limit or offset family it names and the
-/// qualifying words of its own name.
 struct Switch {
     families: Vec<String>,
     qualifiers: Vec<String>,
 }
 
 impl Switch {
-    /// The switch a parameter name states, if it names a limit or offset.
     fn new(name: &str) -> Option<Self> {
         let tokens = name_tokens(name);
         if !tokens.iter().any(|token| token.starts_with("enable")) {
@@ -666,11 +620,6 @@ impl Switch {
         })
     }
 
-    /// Whether the switch governs the limit or offset whose name has `tokens`:
-    /// the same family, and qualifiers that the switch's name and the name
-    /// share. A switch without qualifiers governs the whole family. A switch
-    /// with more words than the name governs a name with qualifiers that all
-    /// occur in the switch.
     fn governs(&self, tokens: &[String]) -> bool {
         if !self.families.iter().all(|family| tokens.contains(family)) {
             return false;
@@ -679,6 +628,25 @@ impl Switch {
             .iter()
             .filter(|token| !is_family(token.as_str()))
             .collect();
+        if self.qualifiers.is_empty() {
+            return own.iter().all(|token| {
+                matches!(
+                    token.as_str(),
+                    "minimum"
+                        | "maximum"
+                        | "min"
+                        | "max"
+                        | "value"
+                        | "x"
+                        | "y"
+                        | "z"
+                        | "axial"
+                        | "euler"
+                        | "cone"
+                        | "angle"
+                )
+            });
+        }
         self.qualifiers.iter().all(|token| own.contains(&token))
             || (!own.is_empty() && own.iter().all(|token| self.qualifiers.contains(token)))
     }
@@ -710,38 +678,37 @@ fn limit_parameter(
         owner: Some(cadmpeg_ir::design::ids::FeatureId::mint(mate.id.as_str()).ok()?),
         name: name.to_owned(),
         dimension,
-        value: stored.value,
+        value: expression::value(row, dimension, &History::default()),
         definition: expression::Definition::stated(text),
         kind: parameter::Kind::Quantity("mate-limit"),
         row: stored,
     })
 }
 
-fn limit_axis(name: &str) -> Option<(bool, u8, bool)> {
-    Some(match name {
-        "limitXMin" => (false, 0, true),
-        "limitXMax" => (false, 0, false),
-        "limitYMin" => (false, 1, true),
-        "limitYMax" => (false, 1, false),
-        "limitZMin" => (false, 2, true),
-        "limitZMax" => (false, 2, false),
-        "limitAxialXMin" => (true, 0, true),
-        "limitAxialXMax" => (true, 0, false),
-        "limitAxialYMin" => (true, 1, true),
-        "limitAxialYMax" => (true, 1, false),
-        "limitAxialZMin" => (true, 2, true),
-        "limitAxialZMax" => (true, 2, false),
+fn limit_axis(name: &str) -> Option<(DriveAxis, bool)> {
+    let name = name.strip_prefix("limit")?;
+    let (name, minimum) = match name.strip_suffix("Min") {
+        Some(name) => (name, true),
+        None => (name.strip_suffix("Max")?, false),
+    };
+    let (name, turns) = match name.strip_prefix("Axial") {
+        Some(name) => (name, true),
+        None => (name, false),
+    };
+    let axis = match name {
+        "X" => FrameAxis::X,
+        "Y" => FrameAxis::Y,
+        "Z" => FrameAxis::Z,
         _ => return None,
-    })
+    };
+    let freedom = if turns {
+        DriveAxis::Rotation { axis }
+    } else {
+        DriveAxis::Translation { axis }
+    };
+    Some((freedom, minimum))
 }
 
-fn visible_limit(motion: &JointMotion, angle: bool, axis: u8) -> bool {
-    match motion {
-        JointMotion::Revolute { .. } => angle && axis == 2,
-        JointMotion::Slider { .. } => !angle && axis == 2,
-        JointMotion::Cylindrical { .. } => axis == 2,
-        JointMotion::Planar { .. } => (angle && axis == 2) || (!angle && axis < 2),
-        JointMotion::PinSlot { .. } => (angle && axis == 2) || (!angle && axis == 0),
-        _ => false,
-    }
+fn limits_freedom(motion: &JointMotion, freedom: DriveAxis) -> bool {
+    !matches!(motion, JointMotion::Ball) && motion.leaves(freedom) == Some(true)
 }

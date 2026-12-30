@@ -24,7 +24,6 @@ use cadmpeg_ir::CadIr;
 
 use crate::test_support::round_trip;
 
-/// Points checked on each knot span of a read trim curve.
 const SPAN_CHECKS: u32 = 32;
 
 fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &str) -> T {
@@ -35,12 +34,6 @@ fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &st
 /// the patch, counterclockwise about `+z`.
 const CORNERS: [[f64; 2]; 4] = [[3.0, 2.0], [17.0, 6.0], [15.0, 18.0], [4.0, 13.0]];
 
-/// A sheet with one face on a NURBS patch of degree two in `u` over the
-/// square `[0, 20]²` at `z = 0`, whose interior pole row sits off the middle
-/// so that `u` is not proportional to `x`. The face is the part of the
-/// patch inside the quadrilateral `CORNERS`. Its sides are straight lines
-/// with no pcurve, so each trim curve is derived, and none is a line in the
-/// patch parameters.
 pub(super) fn graded_sheet() -> (CadIr, Vec<Point3>) {
     let mut ir = CadIr::empty();
     let pole = |x: f64, y: f64| Point3::new(x, y, 0.0);
@@ -59,61 +52,56 @@ pub(super) fn graded_sheet() -> (CadIr, Vec<Point3>) {
         false,
     )
     .unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: id(SurfaceId::mint, "surface"),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        id(SurfaceId::mint, "surface"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+    ));
     let corners: Vec<Point3> = CORNERS.iter().map(|[x, y]| pole(*x, *y)).collect();
     let key = |index: usize| format!("{index}");
     for (index, corner) in corners.iter().enumerate() {
         ir.geometry.points.push(Point::new(
             id(PointId::mint, &key(index)),
-            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, &key(index)),
-            point: id(PointId::mint, &key(index)),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            id(VertexId::mint, &key(index)),
+            id(PointId::mint, &key(index)),
+        ));
     }
     let mut ring = Vec::new();
     for start in 0..4 {
         let end = (start + 1) % 4;
         let (from, to) = (corners[start], corners[end]);
         let chord = Vector3::new(to.x - from.x, to.y - from.y, to.z - from.z);
-        ir.geometry.curves.push(Curve {
-            id: id(CurveId::mint, &key(start)),
-            source_object: None,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
-                cadmpeg_ir::units::FinitePoint3::new(corners[start]).unwrap(),
-                cadmpeg_ir::units::UnitVector3::normalized(chord).unwrap(),
+        ir.geometry.curves.push(Curve::new(
+            id(CurveId::mint, &key(start)),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
+                cadmpeg_ir::scalar::FinitePoint3::new(corners[start]).unwrap(),
+                cadmpeg_ir::scalar::UnitVector3::normalized(chord).unwrap(),
             ))),
-        });
+        ));
         ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, &key(start)),
-            carrier: EdgeCarrier::new(
-                Some(id(CurveId::mint, &key(start))),
-                Some([0.0, chord.norm()]),
-            )
-            .unwrap(),
             ends: Some(EdgeEnds::new(
                 id(VertexId::mint, &key(start)),
                 id(VertexId::mint, &key(end)),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id(EdgeId::mint, &key(start)),
+                EdgeCarrier::new(
+                    Some(id(CurveId::mint, &key(start))),
+                    Some([0.0, chord.norm()]),
+                )
+                .unwrap(),
+            )
         });
-        ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, &key(start)),
-            owner_loop: id(LoopId::mint, "loop"),
-            edge: id(EdgeId::mint, &key(start)),
-            radial_next: id(CoedgeId::mint, &key(start)),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ir.geometry.coedges.push(Coedge::new(
+            id(CoedgeId::mint, &key(start)),
+            id(LoopId::mint, "loop"),
+            id(EdgeId::mint, &key(start)),
+            id(CoedgeId::mint, &key(start)),
+            Sense::Forward,
+        ));
         ring.push(id(CoedgeId::mint, &key(start)));
     }
     ir.geometry.loops.push(Loop {
@@ -121,16 +109,13 @@ pub(super) fn graded_sheet() -> (CadIr, Vec<Point3>) {
         face: id(FaceId::mint, "face"),
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
     });
-    ir.geometry.faces.push(Face {
-        id: id(FaceId::mint, "face"),
-        shell: id(ShellId::mint, "shell"),
-        surface: id(SurfaceId::mint, "surface"),
-        sense: Sense::Forward,
-        loops: FaceLoops::classified(id(LoopId::mint, "loop"), Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(Face::new(
+        id(FaceId::mint, "face"),
+        id(ShellId::mint, "shell"),
+        id(SurfaceId::mint, "surface"),
+        Sense::Forward,
+        FaceLoops::classified(id(LoopId::mint, "loop"), Vec::new()),
+    ));
     ir.geometry.shells.push(Shell::new(
         id(ShellId::mint, "shell"),
         id(RegionId::mint, "region"),
@@ -141,13 +126,8 @@ pub(super) fn graded_sheet() -> (CadIr, Vec<Point3>) {
         vec![id(ShellId::mint, "shell")],
     ));
     ir.geometry.bodies.push(Body {
-        id: id(BodyId::mint, "sheet"),
-        kind: BodyKind::Sheet,
-        transform: None,
         name: Some("Patch".to_owned()),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(id(BodyId::mint, "sheet"), BodyKind::Sheet)
     });
     ir.finalize();
     (ir, corners)
@@ -175,17 +155,6 @@ fn de_boor(degree: usize, knots: &[f64], points: &[[f64; 2]], s: f64) -> [f64; 2
     local[degree]
 }
 
-/// The distance from `point` to the segment from `a` to `b`.
-fn segment_distance(point: Point3, a: Point3, b: Point3) -> f64 {
-    let along = Vector3::new(b.x - a.x, b.y - a.y, b.z - a.z);
-    let from = Vector3::new(point.x - a.x, point.y - a.y, point.z - a.z);
-    let t = (from.dot(along) / along.dot(along)).clamp(0.0, 1.0);
-    point.distance(a.translated(along, t))
-}
-
-/// Read back from USDA and USDC, each side of the face carries a cubic trim
-/// curve that, mapped onto the read surface, lies within half the model
-/// tolerance of the side at every checked point of every span.
 #[test]
 fn derived_trims_are_cubic_and_follow_their_edges_after_a_round_trip() {
     let (ir, corners) = graded_sheet();
@@ -243,7 +212,7 @@ fn derived_trims_are_cubic_and_follow_their_edges_after_a_round_trip() {
                     )
                     .unwrap()
                     .get();
-                    gap = gap.max(segment_distance(on_surface, ends[0], ends[1]));
+                    gap = gap.max(on_surface.segment_distance(ends[0], ends[1]));
                 }
             }
         }

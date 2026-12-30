@@ -6,23 +6,21 @@ use super::{point_distance, sketch_geometry_parameter_range, sketch_geometry_spe
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
-use cadmpeg_ir::math::planar::line_projection_parameter;
-use cadmpeg_ir::math::planar::segment::{directed_angle_parameter, point_chord_distance};
+use cadmpeg_ir::numeric::planar::line_projection_parameter;
+use cadmpeg_ir::numeric::planar::segment::{directed_angle_parameter, point_chord_distance};
 use cadmpeg_ir::scalar::PositiveLength;
 
 use std::f64::consts::TAU;
 
-/// The pieces of one curve, in the order of their numbers.
 pub(super) struct CurvePieces {
     pub(super) ranges: Vec<[f64; 2]>,
     pub(super) parameter_tolerance: f64,
-    /// The parameter is an angle modulo a full turn.
     pub(super) periodic: bool,
+    /// Whether the curve is a spline whose first and last point are one point.
+    closed_spline: bool,
 }
 
 impl CurvePieces {
-    /// The pieces into which `cuts` divide `entity`. Every cut counts on a
-    /// circle, and those within `tolerance` of any other curve.
     pub(super) fn of(entity: &SketchEntity, cuts: &[Point2], tolerance: f64) -> Option<Self> {
         if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
             let parameter_tolerance = tolerance / radius.get().max(tolerance);
@@ -31,24 +29,60 @@ impl CurvePieces {
                 ranges: circle_pieces(&angles, parameter_tolerance),
                 parameter_tolerance,
                 periodic: true,
+                closed_spline: false,
             });
         }
         let range = sketch_geometry_parameter_range(&entity.geometry)?;
-        let speed = sketch_geometry_speed_bound(&entity.geometry, range)?;
+        let speed = sketch_geometry_speed_bound(&entity.geometry)?;
         let parameters = split_parameters(&entity.geometry, range, cuts, tolerance)?;
         Some(Self {
             ranges: windows(&parameters),
             parameter_tolerance: tolerance / speed.max(tolerance),
             periodic: false,
+            closed_spline: is_closed_spline(&entity.geometry, tolerance),
         })
     }
 
     pub(super) fn numbered(&self, ordinal: u32, count: u32) -> Option<[f64; 2]> {
         numbered(&self.ranges, ordinal, count)
     }
+
+    /// As [`Self::numbered`], for a closed spline that `count` nodes away from
+    /// its ends divide. The first of its `count` pieces runs through the ends
+    /// of its parameter range, and `ranges` has the two parts of this piece. A
+    /// ring along this piece lists the parts as two entries. When two nodes
+    /// divide the spline, the entries have the ordinals one and two, and the
+    /// second is the part before the end of the range when `runs` holds for it.
+    pub(super) fn numbered_through_ends(
+        &self,
+        ordinal: u32,
+        count: u32,
+        runs: impl FnOnce([f64; 2]) -> bool,
+    ) -> Option<[f64; 2]> {
+        let with_both_parts = count.checked_add(1)?;
+        if !self.closed_spline || count < 2 || ordinal > count {
+            return None;
+        }
+        if (ordinal, count) == (2, 2) {
+            let part = numbered(&self.ranges, with_both_parts, with_both_parts)?;
+            if runs(part) {
+                return Some(part);
+            }
+        }
+        numbered(&self.ranges, ordinal, with_both_parts)
+    }
 }
 
-/// Piece `ordinal`, counted from 1, when there are `count` pieces.
+fn is_closed_spline(geometry: &SketchGeometry, tolerance: f64) -> bool {
+    let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = geometry else {
+        return false;
+    };
+    PlanarSpans::build(curve).is_some_and(|spans| {
+        let [start, end] = spans.domain().map(|parameter| spans.point_at(parameter));
+        point_distance(start, end) <= tolerance
+    })
+}
+
 pub(super) fn numbered(pieces: &[[f64; 2]], ordinal: u32, count: u32) -> Option<[f64; 2]> {
     if usize::try_from(count).ok()? != pieces.len() {
         return None;
@@ -64,8 +98,6 @@ fn windows(parameters: &[f64]) -> Vec<[f64; 2]> {
         .collect()
 }
 
-/// The pieces into which nodes at the ascending `angles` divide a circle. The
-/// first piece holds angle zero, or starts there.
 pub(super) fn circle_pieces(angles: &[f64], tolerance: f64) -> Vec<[f64; 2]> {
     let (Some(&first), Some(&last)) = (angles.first(), angles.last()) else {
         return vec![[0.0, TAU]];
@@ -82,7 +114,6 @@ pub(super) fn circle_pieces(angles: &[f64], tolerance: f64) -> Vec<[f64; 2]> {
     pieces
 }
 
-/// The ascending angles, in `0..TAU`, of the nodes on a circle.
 pub(super) fn circle_angles(
     nodes: &[Point2],
     center: Point2,
@@ -118,8 +149,6 @@ fn node_angles<'a>(
     angles
 }
 
-/// The parameters at which the nodes on a curve divide the interval `range`,
-/// with the ends of the interval, in the direction of the interval.
 pub(super) fn split_parameters(
     geometry: &SketchGeometry,
     range: [f64; 2],
@@ -165,8 +194,7 @@ pub(super) fn split_parameters(
         ((left - range[0]) / (range[1] - range[0]))
             .total_cmp(&((right - range[0]) / (range[1] - range[0])))
     });
-    let parameter_tolerance =
-        tolerance / sketch_geometry_speed_bound(geometry, range)?.max(tolerance);
+    let parameter_tolerance = tolerance / sketch_geometry_speed_bound(geometry)?.max(tolerance);
     parameters.dedup_by(|left, right| (*left - *right).abs() <= parameter_tolerance);
     (parameters.len() >= 2).then_some(parameters)
 }

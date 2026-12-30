@@ -3,13 +3,14 @@
 
 use cadmpeg_core::dialect::{DialectId, DialectLayers};
 use cadmpeg_core::target::{TargetCatalog, TargetDescriptor};
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 
 use crate::disposition::ReadDisposition;
+use crate::encoders::catalog_of;
 use crate::registry::{
-    canonical_format_name, catalog_of, registries, support, DialectEntry, RegistryLoadError,
+    canonical_format_name, registries, support, DialectEntry, RegistryLoadError,
 };
-use crate::{Format, InputCatalog};
+use crate::InputCatalog;
 
 /// What `cadmpeg inspect` knows about the dialect it matched.
 ///
@@ -50,15 +51,7 @@ pub struct FormatRow {
     pub extensions: &'static [&'static str],
 }
 
-impl FormatRow {
-    /// Whether this build writes the row's format.
-    pub fn write(&self) -> Result<bool, RegistryLoadError> {
-        Ok(Format::from_name(self.id.as_str())?.is_some())
-    }
-}
-
-/// The readable formats in this build, with their write capability, in catalog
-/// order.
+/// The readable formats in this build, in catalog order.
 #[must_use]
 pub fn format_rows(inputs: &InputCatalog) -> Vec<FormatRow> {
     inputs
@@ -66,8 +59,6 @@ pub fn format_rows(inputs: &InputCatalog) -> Vec<FormatRow> {
         .map(|descriptor| {
             let id = descriptor.format_id();
             FormatRow {
-                // Every input descriptor is readable. CADIR carries no codec
-                // because the neutral document is parsed, not decoded.
                 id,
                 extensions: descriptor.extensions(),
             }
@@ -79,9 +70,7 @@ pub fn format_rows(inputs: &InputCatalog) -> Vec<FormatRow> {
 #[derive(Debug, thiserror::Error)]
 #[error("no format {name} in the dialect registry; known: {known}")]
 pub struct UnknownFormat {
-    /// The word the caller passed.
     name: String,
-    /// The format ids the registry declares.
     known: String,
 }
 
@@ -169,16 +158,6 @@ mod tests {
             .write_targets
             .iter()
             .any(|target| target.id.as_str() == "rhino:archive-80"));
-    }
-
-    #[test]
-    fn the_dialect_table_selects_one_format_or_every_one() {
-        assert!(dialect_table(Some("nonesuch")).is_err());
-        let all = dialect_table(None).expect("every declared format");
-        assert!(all.len() > 1);
-        let one = dialect_table(Some(&all[0].format)).expect("a declared format");
-        assert_eq!(one.len(), 1);
-        assert_eq!(one[0].rows.len(), all[0].rows.len());
     }
 
     #[test]

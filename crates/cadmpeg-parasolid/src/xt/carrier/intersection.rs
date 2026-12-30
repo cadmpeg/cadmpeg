@@ -14,27 +14,30 @@
 //! [`XtKind`], and the host's chart point layout as data. The chart preamble
 //! length comes from [`FixedLayout::chart`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::bytes::find_iter;
-use cadmpeg_core::decode::{unique_index, View};
+use cadmpeg_core::decode::{unique_entries, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::FiniteVector;
 use serde::{Deserialize, Serialize};
 
 pub mod blend_bound_state;
 use blend_bound_state::BlendBoundState;
 pub mod chart_samples;
 pub mod limit_state;
+pub(crate) mod native_parameters;
 pub(crate) mod seam;
 pub mod support_uv_values;
 use support_uv_values::{SupportUvPacking, SupportUvValues};
 
-use chart_samples::{ChartPreamble, ChartSamples, SourceChartData, MISSING_PARAMETER};
+use crate::records::fields::{is_null_real, NULL_REAL};
+use chart_samples::{ChartPreamble, ChartSamples, SourceChartData};
+use native_parameters::PointChart;
 
 use crate::xmt::{NonNullXmt, XmtTarget};
 use crate::xt::framing::read_xmt_width as read_xmt;
@@ -47,7 +50,6 @@ const EPS_INTERSECTION_CHART_POINTS_E9: f64 = 1.0e-9;
 
 const INLINE_TERM_TAIL: &[u8] = b"\x00\x00\x00\x01\x01\x63\x43\x5a";
 const INLINE_UV_TAIL: &[u8] = b"\x00\x00\x00\x02\x01\x66\x01";
-/// Two ordered optional support-surface parameter lanes.
 pub(crate) type SupportUv = [Option<SupportUvLane>; 2];
 
 /// Support parameters checked against their chart sample count.
@@ -58,7 +60,7 @@ impl SupportUvLane {
     pub(super) fn from_present_values(values: Vec<[f64; 2]>) -> Option<Self> {
         let mut checked = Vec::new();
         for pair in values {
-            if pair.contains(&MISSING_PARAMETER) {
+            if pair.iter().copied().any(is_null_real) {
                 return None;
             }
             checked.push(FiniteVector::new(pair)?);
@@ -78,7 +80,6 @@ impl SupportUvLane {
         ))
     }
 
-    /// Construct a lane from values already admitted by a source tuple.
     pub(crate) fn from_checked(values: Vec<FiniteVector<2>>, sample_count: usize) -> Option<Self> {
         (values.len() == sample_count).then_some(Self(values))
     }
@@ -118,8 +119,7 @@ pub enum ChartPointLayout {
 }
 
 impl ChartPointLayout {
-    /// The byte width of one Hvec row.
-    const fn row_width(self) -> usize {
+    pub(super) const fn row_width(self) -> usize {
         match self {
             Self::Xyz3 => 24,
             Self::Ext11 => 88,
@@ -154,7 +154,6 @@ pub struct ChartSourceRecord {
     pub framing: ChartFraming,
     /// Type-tag offset in the inflated stream.
     pub pos: usize,
-    /// Hvec rows after the first `chart_count` rows.
     pub(crate) rows_after_chart: usize,
 }
 
@@ -222,36 +221,21 @@ impl TermUseForm {
         }
     }
 
-    /// The form a stream spells with these bytes after the XMT; `term_use`
-    /// states whether the stream's LIMIT schema carries the inserted field.
-    fn from_discriminator(count: u32, bytes: &[u8], term_use: bool) -> Option<Self> {
-        let form = if term_use {
-            match bytes.get(..2)? {
-                b"L?" => Self::LQuestion,
-                b"H?" => Self::HQuestion,
-                b"B?" => Self::BQuestion,
-                b"TF" => Self::Tf,
-                b"TS" => Self::Ts,
-                _ => return None,
-            }
-        } else {
-            match bytes.first()? {
-                b'L' => Self::L,
-                b'H' => Self::H,
-                b'B' => Self::B,
-                b'T' => Self::T,
-                _ => return None,
-            }
+    fn from_discriminator(count: u32, bytes: &[u8], term_use: bool) -> Option<(Self, usize)> {
+        let len = if term_use { 2 } else { 1 };
+        let form = match bytes.get(..len)? {
+            b"L?" => Self::LQuestion,
+            b"H?" => Self::HQuestion,
+            b"B?" => Self::BQuestion,
+            b"TF" => Self::Tf,
+            b"TS" => Self::Ts,
+            b"L" => Self::L,
+            b"H" => Self::H,
+            b"B" => Self::B,
+            b"T" => Self::T,
+            _ => return None,
         };
-        (form.count() == count).then_some(form)
-    }
-
-    /// Byte length of the limit type and any inserted `term_use` field.
-    fn discriminator_len(self) -> usize {
-        match self {
-            Self::LQuestion | Self::HQuestion | Self::BQuestion | Self::Tf | Self::Ts => 2,
-            Self::L | Self::H | Self::B | Self::T => 1,
-        }
+        (form.count() == count).then_some((form, len))
     }
 }
 
@@ -311,32 +295,25 @@ pub enum AbsentLimit {
 pub struct IntersectionCurve {
     /// Six ordered construction references.
     pub references: [Option<XmtTarget>; 6],
-    /// Cross-reference index of the construction record.
     pub(crate) xmt: u32,
-    /// Resolved primary support-surface reference.
     pub(crate) primary_support: NonNullXmt,
-    /// Resolved secondary support-surface reference.
     pub(crate) secondary_support: Option<NonNullXmt>,
     /// Type-tag offset of the construction record.
     pub pos: usize,
-    /// Paired chart points in millimetres and native parameters.
     pub(crate) samples: ChartSamples,
+    /// The stored points of a chart that states no parameters.
+    pub(crate) point_chart: Option<PointChart>,
     /// Chart chordal error in millimetres; `None` when the chart states a
     /// null chordal error.
     pub(crate) fit_tolerance: Option<FitTolerance>,
-    /// Ordered support UV values in native Parasolid parameter units.
     pub(crate) support_uv: SupportUv,
-    /// Two ext11 UV lanes awaiting assignment to the ordered supports.
     pub(crate) ext_support_uv: SupportUv,
-    /// The start and end that a terminator singularity extends past the chart.
     pub(crate) terminator_extended: [bool; 2],
-    /// Whether a chart endpoint stands for an end by [`AbsentLimit::ChartEnd`].
     pub(crate) limit_absent: bool,
-    /// Whether the chart Hvec array holds rows after its `chart_count` rows.
     pub(crate) rows_after_chart: bool,
+    pub(crate) base_scale_assumed: bool,
 }
 
-/// Two distinct non-null support-surface references.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DistinctSupports([NonNullXmt; 2]);
 
@@ -345,23 +322,16 @@ impl DistinctSupports {
         (first != second).then_some(Self([first, second]))
     }
 
-    /// The two distinct non-null support-surface references in serialized
-    /// order.
     pub(crate) fn references(self) -> [NonNullXmt; 2] {
         self.0
     }
 }
 
-/// A bounded intersection relation without a solved chart cache.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct UnchartedIntersection {
-    /// Cross-reference index of the construction record.
     pub(crate) xmt: u32,
-    /// Two exact, distinct support-surface references.
     pub(crate) supports: DistinctSupports,
-    /// Ordered endpoints of the unique topology edge in millimetres.
     pub(crate) endpoints: [FinitePoint3; 2],
-    /// Edge tolerance in millimetres.
     pub(crate) tolerance: PositiveReal,
 }
 
@@ -401,7 +371,6 @@ impl RejectionCounts {
         }
     }
 
-    /// Add another stream's rejection census.
     pub(crate) fn extend(&mut self, other: Self) {
         self.missing_support += other.missing_support;
         self.missing_chart += other.missing_chart;
@@ -417,20 +386,11 @@ pub struct CurveScan {
     /// Structurally valid constructions remaining after duplicate-identity
     /// removal.
     pub source_constructions: Vec<CompositeCurve>,
-    /// Structurally valid constructions with a solved chart or a typed inbound
-    /// curve reference.
     pub(crate) constructions: Vec<CompositeCurve>,
-    /// Constructions with a complete solved 3D chart carrier.
     pub(crate) curves: Vec<IntersectionCurve>,
-    /// Constructions bounded by exact topology witnesses but lacking a chart.
     pub(crate) uncharted: Vec<UnchartedIntersection>,
-    /// Exact rejection census for the remaining parsed constructions.
     pub(crate) rejected: RejectionCounts,
-    /// Every distinct construction record whose identity another
-    /// construction record of the stream also carries.
     pub(crate) duplicates: Vec<CompositeCurve>,
-    /// The identity and framed bytes of each graph INTERSECTION record whose
-    /// references state no construction.
     pub(crate) unread: Vec<(u32, std::ops::Range<usize>)>,
 }
 
@@ -466,13 +426,11 @@ struct Chart {
     /// The chart's chordal error in millimetres; `None` for a null value.
     fit_tolerance: Option<FitTolerance>,
     ext_support_uv: SupportUv,
-    /// The chord parameter scale of a chart whose parameters accumulate chords.
     chord_scale: Option<f64>,
-    /// Whether the Hvec array holds rows after the `chart_count` rows.
     rows_after_count: bool,
+    base_scale_assumed: bool,
 }
 
-/// The hard endpoint of one LIMIT and the branch point a terminator stores.
 #[derive(Debug, Clone, Copy)]
 struct TermWitness {
     point: Point3,
@@ -498,7 +456,6 @@ pub fn curves(
     Ok(scan(layout, stream, kind, point_layout)?.curves)
 }
 
-/// Decode chart-backed constructions and classify every rejected construction.
 fn scan(
     layout: &dyn FixedLayout,
     stream: &[u8],
@@ -516,14 +473,6 @@ fn scan(
     )
 }
 
-/// Decode chart-backed constructions from an already parsed topology graph.
-///
-/// The graph and `layout` must come from the same stream and host profile.
-/// `absent_limit` is the host reading of an end whose LIMIT is absent.
-///
-/// # Errors
-///
-/// Returns the host resource refusal when a bounded read or allocation fails.
 pub(crate) fn scan_with_graph(
     layout: &dyn FixedLayout,
     stream: &[u8],
@@ -560,8 +509,6 @@ pub(crate) fn scan_with_graph(
     Ok(scan)
 }
 
-/// The node graph and the schema-declaration reader can both read one
-/// first-instance record; that record is one construction.
 fn append_declared_composite_curves(
     stream: &[u8],
     layout: &dyn FixedLayout,
@@ -594,7 +541,6 @@ struct AuxiliaryMaps<'a> {
     bridges: &'a BTreeMap<u32, u32>,
 }
 
-/// Whether two framings read one physical construction record.
 fn same_construction(left: CompositeCurve, right: CompositeCurve) -> bool {
     left.pos == right.pos
 }
@@ -610,8 +556,6 @@ fn scan_with_auxiliaries(
     } = maps;
     let referenced_curves = graph.referenced_curve_xmts();
     let mut result = CurveScan::default();
-    // Two framings of one physical record share its offset; one copy remains.
-    // Distinct records with one identity leave the identity unresolved.
     let mut records = BTreeMap::<u32, Vec<CompositeCurve>>::new();
     let mut order = Vec::new();
     for construction in constructions {
@@ -709,7 +653,11 @@ fn enrich(
             .and_then(|target| terms.get(&u32::from(target)))
             .copied(),
     ];
-    let (samples, terminator_extended) = terminated_samples(chart, witnesses)?;
+    let support_uv_rows = construction.references[5]
+        .and_then(|target| uv.get(&u32::from(target)))
+        .map(SupportUvValues::row_count);
+    let (samples, point_chart, terminator_extended) =
+        terminated_samples(chart, witnesses, support_uv_rows)?;
     let chart_endpoints = samples.endpoints();
     let serialized_terms = witnesses.map(|witness| witness.map(|witness| witness.point));
     let closed_chart = serialized_terms.iter().all(Option::is_none)
@@ -776,48 +724,73 @@ fn enrich(
         secondary_support,
         pos: construction.pos,
         samples,
+        point_chart,
         fit_tolerance: chart.fit_tolerance,
         support_uv,
         ext_support_uv,
         terminator_extended,
         limit_absent,
         rows_after_chart: chart.rows_after_count,
+        base_scale_assumed: chart.base_scale_assumed,
     })
 }
 
-/// The chart samples bounded by the serialized hard limits.
-///
-/// A terminator within the chart's allowance of its chart endpoint replaces
-/// that approximate endpoint at the endpoint's parameter. A terminator whose
-/// singularity misses its chart endpoint but whose branch point lies on it
-/// extends a chord-parameterized chart by the singularity.
+/// A terminator past the chart endpoint that it replaces has the endpoint's
+/// parameter plus its distance at the scale of the chart there: the parameter
+/// that a trimmed curve stores for it.
 fn terminated_samples(
     chart: &Chart,
     witnesses: [Option<TermWitness>; 2],
-) -> Result<(ChartSamples, [bool; 2]), Rejection> {
+    support_uv_rows: Option<usize>,
+) -> Result<(ChartSamples, Option<PointChart>, [bool; 2]), Rejection> {
     let tolerance = chart_allowance(chart.fit_tolerance);
     let endpoints = chart.samples.endpoints();
+    let extendable = [0usize, 1].map(|end| {
+        chart.chord_scale.is_some()
+            && witnesses[end].is_some_and(|witness| {
+                witness.point != endpoints[end]
+                    && witness.branch.is_some_and(|branch| {
+                        branch != witness.point
+                            && Point3::distance(branch, endpoints[end]) <= tolerance
+                    })
+            })
+    });
+    let extend_for_uv = support_uv_rows.is_some_and(|rows| {
+        rows == chart.samples.len() + usize::from(extendable[0]) + usize::from(extendable[1])
+    });
     let mut samples = chart.samples.clone();
+    let mut point_chart = chart.chord_scale.map(|scale| {
+        PointChart::new(
+            chart.samples.iter_finite_points().collect(),
+            chart.samples.parameter_range()[0],
+            scale,
+        )
+    });
     let mut extended = [false, false];
     for (end, witness) in witnesses.into_iter().enumerate() {
-        let Some(witness) = witness else {
+        let Some(TermWitness { point, branch }) = witness else {
             continue;
         };
-        if Point3::distance(witness.point, endpoints[end]) <= tolerance {
-            samples = samples
-                .with_endpoint(end, witness.point)
-                .ok_or(Rejection::EndpointMismatch)?;
-            continue;
-        }
-        samples = witness
-            .branch
-            .filter(|branch| Point3::distance(*branch, endpoints[end]) <= tolerance)
-            .zip(chart.chord_scale)
-            .and_then(|(_, scale)| samples.extended_to(end, witness.point, scale))
-            .ok_or(Rejection::EndpointMismatch)?;
-        extended[end] = true;
+        (samples, extended[end]) = if extend_for_uv && extendable[end] {
+            let scale = chart.chord_scale.ok_or(Rejection::EndpointMismatch)?;
+            (
+                samples
+                    .extended_to(end, point, scale)
+                    .ok_or(Rejection::EndpointMismatch)?,
+                true,
+            )
+        } else {
+            samples
+                .terminated(end, (point, branch), tolerance, chart.chord_scale)
+                .ok_or(Rejection::EndpointMismatch)?
+        };
+        point_chart = if extended[end] {
+            point_chart.and_then(|chart| chart.extended_to(end, point))
+        } else {
+            point_chart.map(|chart| chart.ended_at(end, point))
+        };
     }
-    Ok((samples, extended))
+    Ok((samples, point_chart, extended))
 }
 
 fn construction_supports(
@@ -863,12 +836,9 @@ fn construction_has_endpoint_terms(
             .all(|reference| reference.is_some_and(|target| terms.contains_key(&u32::from(target))))
 }
 
-/// The records whose XMT no other record carries, in XMT order.
 fn sole_records<T>(records: impl IntoIterator<Item = (u32, T)>) -> BTreeMap<u32, T> {
-    unique_index(records)
-        .into_iter()
-        .filter_map(|(xmt, record)| Some((xmt, record?)))
-        .collect()
+    let sole: HashMap<_, _> = unique_entries(records);
+    sole.into_iter().collect()
 }
 
 fn blend_bound_records(stream: &[u8], starts: RecordStarts<'_>) -> BTreeMap<u32, u32> {
@@ -997,9 +967,10 @@ fn is_surface(graph: &topology::Graph, xmt: u32) -> bool {
     .any(|kind| graph.get(kind, xmt).is_some())
 }
 
-/// The distance within which a chart point matches a witness: the chart's
+/// The distance in millimetres within which a chart point matches a witness: the chart's
 /// chordal error, or the linear resolution for a null chordal error.
-pub(crate) fn chart_allowance(fit_tolerance: Option<FitTolerance>) -> f64 {
+#[must_use]
+pub fn chart_allowance(fit_tolerance: Option<FitTolerance>) -> f64 {
     fit_tolerance.map_or(
         crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM,
         FitTolerance::get,
@@ -1015,7 +986,13 @@ fn chart_records(
     let mut out = BTreeMap::new();
     let mut complemented = BTreeSet::new();
     let mut duplicates = BTreeSet::new();
-    for source in chart_source_records_from(layout, stream, point_layout, starts) {
+    for source in chart_source_records_from(
+        layout,
+        stream,
+        point_layout,
+        starts,
+        point_layout == ChartPointLayout::Xyz3,
+    ) {
         if duplicates.contains(&u32::from(source.xmt)) {
             continue;
         }
@@ -1032,6 +1009,7 @@ fn chart_records(
             ext_support_uv,
             chord_scale: (!has_native_parameters).then(|| source.preamble.base_scale()),
             rows_after_count: source.rows_after_chart > 0,
+            base_scale_assumed: source.preamble.base_scale_assumed(),
         };
 
         match out.entry(u32::from(source.xmt)) {
@@ -1078,7 +1056,7 @@ pub fn chart_source_records(
     stream: &[u8],
     point_layout: ChartPointLayout,
 ) -> Vec<ChartSourceRecord> {
-    chart_source_records_from(layout, stream, point_layout, RecordStarts::Scan)
+    chart_source_records_from(layout, stream, point_layout, RecordStarts::Scan, false)
 }
 
 fn chart_source_records_from(
@@ -1086,12 +1064,19 @@ fn chart_source_records_from(
     stream: &[u8],
     point_layout: ChartPointLayout,
     starts: RecordStarts<'_>,
+    allow_null_base_scale: bool,
 ) -> Vec<ChartSourceRecord> {
     let mut out = Vec::new();
     if let RecordStarts::Nodes { .. } = starts {
         for (tag, node_end) in starts.tags(stream, 40) {
-            if let Some((record, _)) = chart_source_record_at(layout, stream, tag, point_layout)
-                .filter(|(_, end)| node_end == Some(*end))
+            if let Some((record, _)) = chart_source_record_at_inner(
+                layout,
+                stream,
+                tag,
+                point_layout,
+                allow_null_base_scale,
+            )
+            .filter(|(_, end)| node_end == Some(*end))
             {
                 out.push(record);
             }
@@ -1102,10 +1087,14 @@ fn chart_source_records_from(
     let mut tag = 0usize;
     while tag.checked_add(2).is_some_and(|end| end <= stream.len()) {
         if stream.get(tag..tag + 2) == Some(&[0, 40]) {
-            if let Some((record, end)) = chart_source_record_at(layout, stream, tag, point_layout) {
+            if let Some((record, end)) = chart_source_record_at_inner(
+                layout,
+                stream,
+                tag,
+                point_layout,
+                allow_null_base_scale,
+            ) {
                 out.push(record);
-                // A complete chart owns its counted point lane. Do not rescan
-                // bytes inside that lane as nested chart candidates.
                 tag = end;
                 continue;
             }
@@ -1113,6 +1102,24 @@ fn chart_source_records_from(
         tag += 1;
     }
     out
+}
+
+fn probe_escape<T>(
+    stream: &[u8],
+    tag: usize,
+    expected_tag: [u8; 2],
+    mut decode: impl FnMut(usize, bool) -> Option<T>,
+) -> Option<T> {
+    (stream.get(tag..tag + 2) == Some(&expected_tag)).then_some(())?;
+    for escaped in [false, true] {
+        if escaped && stream.get(tag + 2) != Some(&0xff) {
+            continue;
+        }
+        if let Some(value) = decode(tag + 2 + usize::from(escaped), escaped) {
+            return Some(value);
+        }
+    }
+    None
 }
 
 /// Decode the complete `CHART_s` source record at `tag`, with its end offset.
@@ -1125,31 +1132,25 @@ pub fn chart_source_record_at(
     tag: usize,
     point_layout: ChartPointLayout,
 ) -> Option<(ChartSourceRecord, usize)> {
-    if stream.get(tag..tag + 2) != Some(&[0, 40]) {
-        return None;
-    }
-    for escape in [0usize, 1] {
-        if escape == 1 && stream.get(tag + 2) != Some(&0xff) {
-            continue;
-        }
-        let base = tag + 2 + escape;
-        let Some(count) = View::over_retained(stream)
+    chart_source_record_at_inner(layout, stream, tag, point_layout, false)
+}
+
+fn chart_source_record_at_inner(
+    layout: &dyn FixedLayout,
+    stream: &[u8],
+    tag: usize,
+    point_layout: ChartPointLayout,
+    allow_null_base_scale: bool,
+) -> Option<(ChartSourceRecord, usize)> {
+    probe_escape(stream, tag, [0, 40], |base, escaped| {
+        let count = View::over_retained(stream)
             .child(base, stream.len())
             .and_then(|mut view| view.u32_be())
-            .and_then(|value| usize::try_from(value).ok())
-        else {
-            continue;
-        };
-        let Some((xmt, xmt_len)) = read_xmt(stream, base + 4) else {
-            continue;
-        };
-        let Ok(xmt) = NonNullXmt::try_from(xmt) else {
-            continue;
-        };
+            .and_then(|value| usize::try_from(value).ok())?;
+        let (xmt, xmt_len) = read_xmt(stream, base + 4)?;
+        let xmt = NonNullXmt::try_from(xmt).ok()?;
         let preamble = base + 4 + xmt_len;
-        let Some(mut head) = View::over_retained(stream).child(preamble, stream.len()) else {
-            continue;
-        };
+        let mut head = View::over_retained(stream).child(preamble, stream.len())?;
         #[rustfmt::skip]
         let (
             Some(base_parameter), Some(base_scale), Some(chart_count), Some(chordal_error),
@@ -1157,47 +1158,45 @@ pub fn chart_source_record_at(
         ) = (
             head.f64_be(), head.f64_be(), head.u32_be(), head.f64_be(), head.f64_be(),
             head.f64_be(), head.f64_be(),
-        ) else { continue; };
+        ) else { return None; };
         let chart_rows = cadmpeg_core::decode::index_from_u32(chart_count);
-        let Some(rows_after_chart) = count.checked_sub(chart_rows) else {
-            continue;
-        };
-        if [e0, e1] != [MISSING_PARAMETER, MISSING_PARAMETER] {
-            continue;
+        let rows_after_chart = count.checked_sub(chart_rows)?;
+        if [e0, e1] != [NULL_REAL, NULL_REAL] {
+            return None;
         }
-        let Ok(preamble_values) =
+        let preamble_values = if allow_null_base_scale && point_layout == ChartPointLayout::Xyz3 {
+            ChartPreamble::new_allowing_null_base_scale(
+                base_parameter,
+                base_scale,
+                chordal_error,
+                angular_error,
+            )
+        } else {
             ChartPreamble::new(base_parameter, base_scale, chordal_error, angular_error)
-        else {
-            continue;
-        };
+        }
+        .ok()?;
         let block = preamble + layout.chart().preamble_len;
-        let Some((data, chart_end)) = chart_points(stream, block, chart_rows, point_layout) else {
-            continue;
-        };
-        let Some(end) = rows_after_chart
+        let (data, chart_end) = chart_points(stream, block, chart_rows, point_layout)?;
+        let end = rows_after_chart
             .checked_mul(point_layout.row_width())
             .and_then(|bytes| chart_end.checked_add(bytes))
-            .filter(|end| *end <= stream.len())
-        else {
-            continue;
-        };
-        return Some((
+            .filter(|end| *end <= stream.len())?;
+        Some((
             ChartSourceRecord {
                 xmt,
                 preamble: preamble_values,
                 data,
-                framing: if escape == 0 {
-                    ChartFraming::Direct
-                } else {
+                framing: if escaped {
                     ChartFraming::Escaped
+                } else {
+                    ChartFraming::Direct
                 },
                 pos: tag,
                 rows_after_chart,
             },
             end,
-        ));
-    }
-    None
+        ))
+    })
 }
 
 fn chart_points(
@@ -1224,13 +1223,14 @@ fn chart_points(
     let mut native_parameters = Vec::new();
     let mut ext_support_uv = [Some(Vec::new()), Some(Vec::new())];
     for index in 0..count {
-        let (point, parameter, lanes) = chart_ext_point_at(stream, block + index * 88)?;
+        let (point, parameter, lanes) =
+            chart_ext_point_at(stream, block + index * ChartPointLayout::Ext11.row_width())?;
         points.push(point);
         native_parameters.push(parameter);
         for lane in 0..2 {
             if lanes[lane]
                 .iter()
-                .all(|value| value.is_finite() && *value != MISSING_PARAMETER)
+                .all(|value| value.is_finite() && !is_null_real(*value))
             {
                 if let Some(values) = &mut ext_support_uv[lane] {
                     values.push(lanes[lane]);
@@ -1245,19 +1245,29 @@ fn chart_points(
         .map(|data| (data, end))
 }
 
-fn chart_ext_point_at(stream: &[u8], at: usize) -> Option<(Point3, f64, [[f64; 2]; 2])> {
-    let point = Point3::from(point_m(stream, at)?.get());
-    let mut mid = View::over_retained(stream).child(at.checked_add(24)?, at.checked_add(88)?)?;
-    let (u0, u1, v0, v1) = (mid.f64_be()?, mid.f64_be()?, mid.f64_be()?, mid.f64_be()?);
+pub(super) fn is_unit_tangent(tangent: [f64; 3]) -> bool {
+    let [x, y, z] = tangent;
+    (x.hypot(y).hypot(z) - 1.0).abs() < EPS_INTERSECTION_CHART_POINTS_E9
+}
+
+pub(super) fn read_ext11_row(
+    stream: &[u8],
+    at: usize,
+) -> Option<(FiniteVector<3>, [f64; 4], [f64; 3], f64)> {
+    let xyz_width = ChartPointLayout::Xyz3.row_width();
+    let ext_width = ChartPointLayout::Ext11.row_width();
+    let point = point_m(stream, at)?;
+    let mut mid = View::over_retained(stream)
+        .child(at.checked_add(xyz_width)?, at.checked_add(ext_width)?)?;
+    let uv = [mid.f64_be()?, mid.f64_be()?, mid.f64_be()?, mid.f64_be()?];
     let tangent = [mid.f64_be()?, mid.f64_be()?, mid.f64_be()?];
     let parameter = mid.f64_be()?;
-    let norm = tangent.iter().map(|v| v * v).sum::<f64>().sqrt();
-    let parameter_lanes = [[u0, v0], [u1, v1]];
-    ((norm - 1.0).abs() < EPS_INTERSECTION_CHART_POINTS_E9).then_some((
-        point,
-        parameter,
-        parameter_lanes,
-    ))
+    is_unit_tangent(tangent).then_some((point, uv, tangent, parameter))
+}
+
+fn chart_ext_point_at(stream: &[u8], at: usize) -> Option<(Point3, f64, [[f64; 2]; 2])> {
+    let (point, [u0, u1, v0, v1], _, parameter) = read_ext11_row(stream, at)?;
+    Some((Point3::from(point.get()), parameter, [[u0, v0], [u1, v1]]))
 }
 
 fn term_records(
@@ -1331,22 +1341,14 @@ pub fn term_use_at(
     layout: ChartPointLayout,
     term_use: bool,
 ) -> Option<(TermUse, usize)> {
-    (stream.get(tag..tag + 2) == Some(&[0, 41])).then_some(())?;
-    for escape in [0usize, 1] {
-        if escape == 1 && stream.get(tag + 2) != Some(&0xff) {
-            continue;
-        }
-        let base = tag + 2 + escape;
-        let framing = if escape == 0 {
-            TermUseFraming::Direct
-        } else {
+    probe_escape(stream, tag, [0, 41], |base, escaped| {
+        let framing = if escaped {
             TermUseFraming::Escaped
+        } else {
+            TermUseFraming::Direct
         };
-        if let Some(term) = term_at(stream, base, framing, tag, layout, term_use) {
-            return Some(term);
-        }
-    }
-    None
+        term_at(stream, base, framing, tag, layout, term_use)
+    })
 }
 
 fn term_at(
@@ -1363,13 +1365,9 @@ fn term_at(
     let (xmt, xmt_len) = read_xmt(stream, base + 4)?;
     let xmt = NonNullXmt::try_from(xmt).ok()?;
     let payload = base + 4 + xmt_len;
-    let form = TermUseForm::from_discriminator(count, stream.get(payload..)?, term_use)?;
-    let (data, end) = limit_state::LimitState::read(
-        stream,
-        payload.checked_add(form.discriminator_len())?,
-        form,
-        layout,
-    )?;
+    let (form, len) = TermUseForm::from_discriminator(count, stream.get(payload..)?, term_use)?;
+    let (data, end) =
+        limit_state::LimitState::read(stream, payload.checked_add(len)?, form, layout)?;
     Some((
         TermUse {
             xmt,
@@ -1418,15 +1416,12 @@ fn support_uv_records_from(stream: &[u8], starts: RecordStarts<'_>) -> Vec<Suppo
     .collect()
 }
 
-/// Every complete direct or escaped support-UV array found by probing tags.
 fn scan_support_uv_tags(stream: &[u8], found: &mut Vec<SupportUvRecord>) {
     let mut tag = 0usize;
     while tag.checked_add(2).is_some_and(|end| end <= stream.len()) {
         if stream.get(tag..tag + 2) == Some(&[0, 204]) {
             if let Some((record, end)) = support_uv_record_at(stream, tag) {
                 found.push(record);
-                // A complete counted UV lane owns its scalar payload. Do not
-                // rescan payload bytes as nested support arrays.
                 tag = end;
                 continue;
             }
@@ -1435,7 +1430,6 @@ fn scan_support_uv_tags(stream: &[u8], found: &mut Vec<SupportUvRecord>) {
     }
 }
 
-/// Every descriptor-inline support-UV array, found by its `values` label.
 fn append_inline_support_uv(stream: &[u8], found: &mut Vec<SupportUvRecord>) {
     let mut label_start = 0;
     while label_start < stream.len() {
@@ -1459,24 +1453,14 @@ fn append_inline_support_uv(stream: &[u8], found: &mut Vec<SupportUvRecord>) {
 
 /// Decode the complete support-UV array at `tag`, with its end offset.
 pub fn support_uv_record_at(stream: &[u8], tag: usize) -> Option<(SupportUvRecord, usize)> {
-    if stream.get(tag..tag + 2) != Some(&[0, 204]) {
-        return None;
-    }
-    for escape in [0usize, 1] {
-        if escape == 1 && stream.get(tag + 2) != Some(&0xff) {
-            continue;
-        }
-        let base = tag + 2 + escape;
-        let framing = if escape == 0 {
-            SupportUvFraming::Direct
-        } else {
+    probe_escape(stream, tag, [0, 204], |base, escaped| {
+        let framing = if escaped {
             SupportUvFraming::Escaped
+        } else {
+            SupportUvFraming::Direct
         };
-        if let Some(record) = uv_at(stream, base, framing, tag) {
-            return Some(record);
-        }
-    }
-    None
+        uv_at(stream, base, framing, tag)
+    })
 }
 
 fn uv_at(
@@ -1524,9 +1508,6 @@ fn uv_at(
     ))
 }
 
-/// The span of each LIMIT, blend-bound, and support-UV record that a reader
-/// scanning all of `stream` reads. A descriptor-inline record spans from its
-/// label. The LIMIT records need the stream's chart point `layout`.
 #[must_use]
 pub(crate) fn scanned_record_extents(
     stream: &[u8],

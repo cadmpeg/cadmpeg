@@ -3,22 +3,22 @@
 
 use std::mem::discriminant;
 
-use crate::kernel_header::RefWidth;
-use cadmpeg_core::decode::{index_from_u32, View};
+use crate::kernel_header::{BinaryHeader, RefWidth};
+use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{ParameterInterval, Sense};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
 
-use crate::asm_header;
+use crate::nurbs::proc_curve::{ContextFields, ProjectionTailFields};
 use crate::nurbs::reader::KnotLayout;
-use crate::nurbs::reader::{LEN_TO_MM, MAX_NURBS_DEGREE};
+use crate::nurbs::reader::MAX_NURBS_DEGREE;
+use crate::nurbs::toks::LexedPayload;
+use crate::units::LEN_TO_MM;
 
-/// Native lengths per canonical millimeter.
 const LENGTH_PER_MILLIMETRE: FiniteReal = match FiniteReal::new(1.0 / LEN_TO_MM) {
     Some(scale) => scale,
     None => panic!("the native length unit must be a finite nonzero millimeter count"),
@@ -26,8 +26,13 @@ const LENGTH_PER_MILLIMETRE: FiniteReal = match FiniteReal::new(1.0 / LEN_TO_MM)
 use crate::sab::{self, Record};
 use cadmpeg_ir::geometry::curve_payloads::SpringCurvePayload;
 use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext;
-use cadmpeg_ir::geometry::procedural_curves::CompoundComponent;
-use cadmpeg_ir::geometry::surface_curves::{ProjectionTail, SurfaceCurveFamily};
+use cadmpeg_ir::geometry::procedural_curves::{
+    CompoundComponent, IntersectionAsm, ProceduralCurveDefinition,
+};
+use cadmpeg_ir::geometry::revision_forms::RevisionCacheForm;
+use cadmpeg_ir::geometry::surface_curves::{
+    CacheFirstCurveForm, ProjectionRole, ProjectionTail, SurfaceCurveFamily, SurfaceCurveTail,
+};
 use cadmpeg_ir::ids::CurveId;
 
 /// Framing and fixed-width write context for one ASM record stream.
@@ -36,9 +41,9 @@ use cadmpeg_ir::ids::CurveId;
 /// Callers retain format-specific edit selection and pass each selected record
 /// to the typed field writers.
 pub struct AsmEditSet {
-    positions: std::sync::OnceLock<crate::brep::FastMap<usize, usize>>,
-    senses: std::sync::OnceLock<crate::brep::FastMap<i64, u8>>,
-    definitions: std::sync::OnceLock<Vec<(usize, usize, String)>>,
+    positions: std::sync::OnceLock<crate::fast_hash::FastMap<usize, usize>>,
+    senses: std::sync::OnceLock<crate::fast_hash::FastMap<i64, u8>>,
+    definitions: std::sync::OnceLock<Vec<(usize, usize)>>,
     records: Vec<Record>,
     ref_width: RefWidth,
 }
@@ -59,6 +64,15 @@ pub enum CacheTarget {
     Solved,
     /// The final curve cache, such as the spine of a rolling-ball blend.
     Final,
+}
+
+/// Which solved procedural cache carries the fit tolerance.
+#[derive(Clone, Copy)]
+pub enum ProceduralCacheKind {
+    /// The surface cache of a spline record.
+    Surface,
+    /// The curve cache of an intcurve record.
+    Curve,
 }
 
 /// Writable values for one solved NURBS curve cache.
@@ -158,20 +172,22 @@ impl AsmEditSet {
             &arena,
             &cadmpeg_core::decode::DecodePolicy::desktop(),
         )?;
-        let header = asm_header::parse(bytes)
+        let header = BinaryHeader::parse(bytes)
             .ok_or_else(|| CodecError::Malformed("active BREP has no SAB record stream".into()))?;
         let start = header
             .record_stream_start(bytes)
             .ok_or_else(|| CodecError::Malformed("active BREP has no SAB record stream".into()))?;
-        let limit = header.solved_record_limit(bytes).unwrap_or(bytes.len());
-        let ref_width = header.width;
-        let records =
-            sab::frame(&ctx, bytes, start, limit, ref_width, None).map_err(|failure| {
-                failure.into_codec_error(&ctx, |error| {
-                    CodecError::malformed(format_args!("cannot frame active BREP: {error}"))
-                })
-            })?;
-        Ok(Self::from_framed(records, ref_width))
+        let solved = sab::frame_solved(&ctx, bytes, start, &header).map_err(|failure| {
+            failure.into_codec_error(&ctx, |error| {
+                CodecError::malformed(format_args!("cannot frame active BREP: {error}"))
+            })
+        })?;
+        if let Some(reason) = solved.unread_tail_loss() {
+            return Err(CodecError::Malformed(format!(
+                "cannot edit active BREP: {reason}"
+            )));
+        }
+        Ok(Self::from_framed(solved.records, header.width))
     }
 
     /// Build a context from an already framed record partition.
@@ -190,13 +206,14 @@ impl AsmEditSet {
         &self.records
     }
 
-    /// Find one solved record by its record-table index.
+    /// Find one solved record by its record-table index. The last record of an
+    /// index holds, as in the decode of the record table.
     pub fn record(&self, index: usize) -> Option<&Record> {
         self.positions
             .get_or_init(|| {
-                let mut map = crate::brep::FastMap::default();
+                let mut map = crate::fast_hash::FastMap::default();
                 for (pos, record) in self.records.iter().enumerate() {
-                    map.entry(record.index).or_insert(pos);
+                    map.insert(record.index, pos);
                 }
                 map
             })
@@ -215,7 +232,6 @@ impl AsmEditSet {
         Self::required_payload_field_at(bytes, record, self.ref_width, index, tag)
     }
 
-    /// Locate the value token of one payload field.
     fn payload_field(
         bytes: &[u8],
         record: &Record,
@@ -250,6 +266,24 @@ impl AsmEditSet {
         Ok(offset)
     }
 
+    fn required_payload_value<T>(
+        &self,
+        bytes: &[u8],
+        record: &Record,
+        index: usize,
+        tag: u8,
+        extract: impl FnOnce(sab::Token) -> Option<T>,
+    ) -> Result<(usize, T), CodecError> {
+        let (offset, token) = Self::payload_field(bytes, record, self.ref_width, index)?;
+        extract(token).map(|value| (offset, value)).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "{} record {} payload field {index} is not tag {tag:#04x}",
+                record.head(),
+                record.index
+            ))
+        })
+    }
+
     /// Locate one double payload and retain its decoded value.
     pub fn required_payload_double(
         &self,
@@ -257,15 +291,10 @@ impl AsmEditSet {
         record: &Record,
         index: usize,
     ) -> Result<(usize, f64), CodecError> {
-        let (offset, token) = Self::payload_field(bytes, record, self.ref_width, index)?;
-        let sab::Token::Double(value) = token else {
-            return Err(CodecError::malformed(format_args!(
-                "{} record {} payload field {index} is not tag 0x06",
-                record.head(),
-                record.index
-            )));
-        };
-        Ok((offset, value))
+        self.required_payload_value(bytes, record, index, 0x06, |token| match token {
+            sab::Token::Double(value) => Some(value),
+            _ => None,
+        })
     }
 
     /// Locate one vector payload and retain its decoded components.
@@ -275,15 +304,10 @@ impl AsmEditSet {
         record: &Record,
         index: usize,
     ) -> Result<(usize, [f64; 3]), CodecError> {
-        let (offset, token) = Self::payload_field(bytes, record, self.ref_width, index)?;
-        let sab::Token::Vector3(value) = token else {
-            return Err(CodecError::malformed(format_args!(
-                "{} record {} payload field {index} is not tag 0x14",
-                record.head(),
-                record.index
-            )));
-        };
-        Ok((offset, value))
+        self.required_payload_value(bytes, record, index, 0x14, |token| match token {
+            sab::Token::Vector3(value) => Some(value),
+            _ => None,
+        })
     }
 
     /// Replace one tagged integer payload without changing its encoded width.
@@ -299,6 +323,24 @@ impl AsmEditSet {
         Self::patch_layout_integer(bytes, offset + 1, self.ref_width, value)
     }
 
+    fn patch_boolean_payload(
+        &self,
+        bytes: &mut [u8],
+        record: &Record,
+        index: usize,
+        value: bool,
+        kind: &str,
+    ) -> Result<(), CodecError> {
+        let (offset, _) = Self::payload_field(bytes, record, self.ref_width, index)?;
+        Self::patch_boolean_at(bytes, offset, value).map_err(|_| {
+            CodecError::malformed(format_args!(
+                "{} record {} payload field {index} is not {kind}",
+                record.head(),
+                record.index
+            ))
+        })
+    }
+
     /// Replace one boolean sense token without changing its field position.
     pub fn patch_sense_field(
         &self,
@@ -307,15 +349,13 @@ impl AsmEditSet {
         index: usize,
         sense: Sense,
     ) -> Result<(), CodecError> {
-        let (offset, _) = Self::payload_field(bytes, record, self.ref_width, index)?;
-        if !matches!(bytes.get(offset), Some(0x0a | 0x0b)) {
-            return Err(CodecError::malformed(format_args!(
-                "{} record {} payload field {index} is not a sense token",
-                record.head(),
-                record.index
-            )));
-        }
-        Self::patch_native_bool(bytes, offset, sense == Sense::Reversed)
+        self.patch_boolean_payload(
+            bytes,
+            record,
+            index,
+            sense == Sense::Reversed,
+            "a sense token",
+        )
     }
 
     /// Replace one boolean token without changing its field position.
@@ -326,21 +366,7 @@ impl AsmEditSet {
         index: usize,
         value: bool,
     ) -> Result<(), CodecError> {
-        let (offset, _) =
-            sab::payload_token(bytes, record, self.ref_width, index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "{} record {} lacks boolean field {index}",
-                    record.head(),
-                    record.index
-                ))
-            })?;
-        Self::patch_boolean_at(bytes, offset, value).map_err(|_| {
-            CodecError::malformed(format_args!(
-                "{} record {} payload field {index} is not a boolean token",
-                record.head(),
-                record.index
-            ))
-        })
+        self.patch_boolean_payload(bytes, record, index, value, "a boolean token")
     }
 
     /// Replace one boolean carrier at an absolute byte offset.
@@ -492,17 +518,10 @@ impl AsmEditSet {
     ) -> Result<(), CodecError> {
         if width == RefWidth::Four && i32::try_from(value).is_err() {
             return Err(CodecError::NotImplemented(
-                "F3D NURBS integer edit exceeds BinaryFile4 range".into(),
+                "ASM NURBS integer edit exceeds BinaryFile4 range".into(),
             ));
         }
-        let end = offset
-            .checked_add(width.bytes())
-            .ok_or_else(|| CodecError::Malformed("ASM integer payload offset overflows".into()))?;
-        let target = bytes.get_mut(offset..end).ok_or_else(|| {
-            CodecError::Malformed("F3D NURBS integer payload is truncated".into())
-        })?;
-        target.copy_from_slice(&value.to_le_bytes()[..width.bytes()]);
-        Ok(())
+        Self::patch_bytes_at(bytes, offset, 0, &value.to_le_bytes()[..width.bytes()])
     }
 
     /// Replace an integer payload whose carrier tag is at `tag_offset`.
@@ -514,7 +533,7 @@ impl AsmEditSet {
     ) -> Result<(), CodecError> {
         if !matches!(bytes.get(tag_offset), Some(0x04 | 0x0c | 0x15)) {
             return Err(CodecError::Malformed(
-                "F3D tagged integer carrier is missing".into(),
+                "ASM tagged integer carrier is missing".into(),
             ));
         }
         Self::patch_layout_integer(bytes, tag_offset + 1, width, value)
@@ -586,21 +605,6 @@ impl AsmEditSet {
         Ok(())
     }
 
-    /// Replace little-endian `f64` payloads relative to one record offset.
-    pub fn patch_f64_payloads(
-        bytes: &mut [u8],
-        record_offset: usize,
-        patches: impl IntoIterator<Item = (usize, f64)>,
-    ) -> Result<(), CodecError> {
-        for (offset, value) in patches {
-            let at = record_offset.checked_add(offset).ok_or_else(|| {
-                CodecError::Malformed("native double payload offset overflows".into())
-            })?;
-            Self::patch_f64_payload(bytes, at, value)?;
-        }
-        Ok(())
-    }
-
     /// Replace three consecutive little-endian `f64` payloads.
     pub fn patch_vector_payload(
         bytes: &mut [u8],
@@ -627,24 +631,18 @@ impl AsmEditSet {
         knots: &[f64],
         int_width: RefWidth,
     ) -> Result<(), CodecError> {
-        let mut runs: Vec<(f64, usize)> = Vec::new();
-        for knot in knots {
-            if let Some((value, count)) = runs.last_mut() {
-                if *value == *knot {
-                    *count += 1;
-                    continue;
-                }
-            }
-            runs.push((*knot, 1));
-        }
-        if runs.len() != layout.value_offsets.len() {
+        let run_count = knots.chunk_by(|a, b| a == b).count();
+        if run_count != layout.value_offsets.len() {
             return Err(CodecError::NotImplemented(
                 "NURBS edit changes the distinct-knot count".into(),
             ));
         }
-        for (ordinal, ((value, expanded_count), value_offset)) in
-            runs.into_iter().zip(&layout.value_offsets).enumerate()
+        for (ordinal, (run, value_offset)) in knots
+            .chunk_by(|a, b| a == b)
+            .zip(&layout.value_offsets)
+            .enumerate()
         {
+            let (value, expanded_count) = (run[0], run.len());
             let endpoint_extra =
                 usize::from(ordinal == 0 || ordinal + 1 == layout.value_offsets.len());
             let stored = expanded_count
@@ -667,8 +665,6 @@ impl AsmEditSet {
         Ok(())
     }
 
-    /// Replace the degree of a spline block. A reader refuses a block whose
-    /// degree is outside the range that this function takes.
     fn patch_degree(
         bytes: &mut [u8],
         offset: usize,
@@ -690,8 +686,6 @@ impl AsmEditSet {
         record: &Record,
         definition: &ProceduralCurveDefinition,
     ) -> Result<(), CodecError> {
-        // The decoder states the support contexts of a reversed cache on `-t`;
-        // the record stores them on the subtype parameter.
         let mut stored;
         let definition = if crate::brep::geometry::carrier_cache_reversed(
             self.senses
@@ -707,108 +701,55 @@ impl AsmEditSet {
         } else {
             definition
         };
+        let fields = &mut FieldWriter::new(bytes, record, self.ref_width)?;
         match definition {
-            ProceduralCurveDefinition::Helix(helix) => {
-                patch_helix_definition(bytes, self.ref_width, record, helix)
-            }
-            ProceduralCurveDefinition::VectorOffset(definition_payload) => {
-                let parameter_range = definition_payload.parameter_range();
-                let offset = definition_payload.offset();
-                patch_vector_offset_definition(
-                    bytes,
-                    self.ref_width,
-                    record,
-                    parameter_range.endpoints(),
-                    offset.get(),
-                )
-            }
-            ProceduralCurveDefinition::Subset(definition_payload) => {
-                let parameter_range = definition_payload.parameter_range();
-                patch_subset_definition(bytes, self.ref_width, record, parameter_range.endpoints())
+            ProceduralCurveDefinition::Helix(helix) => patch_helix_definition(fields, helix),
+            ProceduralCurveDefinition::VectorOffset(definition) => patch_vector_offset_definition(
+                fields,
+                definition.parameter_range().endpoints(),
+                definition.offset().get(),
+            ),
+            ProceduralCurveDefinition::Subset(definition) => {
+                patch_subset_definition(fields, definition.parameter_range().endpoints())
             }
             ProceduralCurveDefinition::Compound(compound) => {
-                let parameters = compound.parameters();
-                let components = compound.components();
-                patch_compound_definition(bytes, self.ref_width, record, parameters, components)
+                patch_compound_definition(fields, compound.parameters(), compound.components())
             }
-            ProceduralCurveDefinition::TwoSidedOffset(definition_payload) => {
-                let context = definition_payload.context();
-                let discontinuity_flag = definition_payload.discontinuity_flag();
-                let offsets = definition_payload.offsets();
+            ProceduralCurveDefinition::TwoSidedOffset(definition) => {
                 patch_two_sided_offset_definition(
-                    bytes,
-                    self.ref_width,
-                    record,
-                    context,
-                    *discontinuity_flag,
-                    offsets.get(),
+                    fields,
+                    definition.context(),
+                    *definition.discontinuity_flag(),
+                    definition.offsets().get(),
                 )
             }
-            ProceduralCurveDefinition::SurfaceOffset(definition_payload) => {
-                let context = definition_payload.context();
-                let discontinuity_flag = definition_payload.discontinuity_flag();
-                patch_surface_offset_definition(
-                    bytes,
-                    self.ref_width,
-                    record,
-                    SurfaceOffsetFields {
-                        context,
-                        discontinuity_flag,
-                        base_u_range: definition_payload.base_u_range(),
-                        base_v_range: definition_payload.base_v_range(),
-                        base_range: definition_payload.base_range(),
-                        distance: definition_payload.distance(),
-                        shift: definition_payload.shift(),
-                        scale: definition_payload.scale(),
-                    },
-                )
+            ProceduralCurveDefinition::SurfaceOffset(definition) => {
+                patch_surface_offset_definition(fields, definition)
             }
-            ProceduralCurveDefinition::Spring(definition_payload) => {
-                patch_spring_definition(bytes, self.ref_width, record, definition_payload)
+            ProceduralCurveDefinition::Spring(definition) => {
+                patch_spring_definition(fields, definition)
             }
-            ProceduralCurveDefinition::Projection(definition_payload) => {
-                let context = definition_payload.context();
-                let discontinuity_flag = definition_payload.discontinuity_flag();
-                let tail = definition_payload.tail();
-                patch_projection_definition(
-                    bytes,
-                    self.ref_width,
-                    record,
-                    context,
-                    *discontinuity_flag,
-                    tail,
-                )
-            }
+            ProceduralCurveDefinition::Projection(definition) => patch_projection_definition(
+                fields,
+                definition.context(),
+                *definition.discontinuity_flag(),
+                definition.tail(),
+            ),
             ProceduralCurveDefinition::Intersection { context, asm, .. } => {
-                let Some(asm) = asm else {
-                    return Err(CodecError::Malformed(
-                        "intersection has no ASM record".into(),
-                    ));
-                };
-                patch_intersection_definition(
-                    bytes,
-                    self.ref_width,
-                    record,
-                    context,
-                    asm.discontinuity_flag,
-                )
+                patch_intersection_definition(fields, context, asm.as_ref())
             }
-            ProceduralCurveDefinition::ThreeSurfaceIntersection(definition_payload) => {
-                let context = definition_payload.context();
-                let selector = definition_payload.selector();
+            ProceduralCurveDefinition::ThreeSurfaceIntersection(definition) => {
                 patch_three_surface_intersection_definition(
-                    bytes,
-                    self.ref_width,
-                    record,
-                    context,
-                    *selector,
+                    fields,
+                    definition.context(),
+                    *definition.selector(),
                 )
             }
             ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
-                patch_surface_curve_definition(bytes, self.ref_width, record, family)
+                patch_surface_curve_definition(fields, family)
             }
-            ProceduralCurveDefinition::Silhouette(definition_payload) => {
-                patch_silhouette_definition(bytes, self.ref_width, record, definition_payload)
+            ProceduralCurveDefinition::Silhouette(definition) => {
+                patch_silhouette_definition(fields, definition)
             }
             ProceduralCurveDefinition::Exact { .. } => Err(CodecError::NotImplemented(
                 "ASM procedural-curve definition is not writable".into(),
@@ -851,43 +792,21 @@ impl AsmEditSet {
         direction: Vector3,
         native_position: Point3,
     ) -> Result<(), CodecError> {
-        let record_bytes = record.bytes_in(bytes)?;
-        let layout = crate::nurbs::proc_curve::extrusion_patch_layout(record_bytes, self.ref_width)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "spline record {} lacks writable extrusion fields",
-                    record.index
-                ))
-            })?;
-        Self::patch_f64_payloads(
-            bytes,
-            record.offset,
-            layout
+        let mut fields = FieldWriter::new(bytes, record, self.ref_width)?;
+        let stored = crate::nurbs::blend::extrusion_fields(fields.tokens()).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "spline record {} lacks writable extrusion fields",
+                record.index
+            ))
+        })?;
+        fields.numbers(
+            stored
                 .parameter_interval
                 .into_iter()
                 .zip(parameter_interval),
         )?;
-        for (base, values) in [
-            (
-                layout.direction,
-                [
-                    direction.x / LEN_TO_MM,
-                    direction.y / LEN_TO_MM,
-                    direction.z / LEN_TO_MM,
-                ],
-            ),
-            (
-                layout.native_position,
-                [
-                    native_position.x / LEN_TO_MM,
-                    native_position.y / LEN_TO_MM,
-                    native_position.z / LEN_TO_MM,
-                ],
-            ),
-        ] {
-            Self::patch_vector_payload(bytes, record.offset + base, values)?;
-        }
-        Ok(())
+        fields.vector(stored.direction, native_lengths(direction))?;
+        fields.vector(stored.native_position, native_lengths(native_position))
     }
 
     /// Apply the two rolling-ball radii to their solved spline carrier.
@@ -897,86 +816,59 @@ impl AsmEditSet {
         record: &Record,
         radii: [f64; 2],
     ) -> Result<(), CodecError> {
-        let record_bytes = record.bytes_in(bytes)?;
-        let layout =
-            crate::nurbs::proc_curve::rolling_ball_patch_layout(record_bytes, self.ref_width)
-                .transpose()?
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "spline record {} lacks a writable rolling-ball radius pair",
-                        record.index
-                    ))
-                })?;
-        Self::patch_f64_payloads(
-            bytes,
-            record.offset,
-            layout
-                .radii
+        let mut fields = FieldWriter::new(bytes, record, self.ref_width)?;
+        let stored =
+            crate::nurbs::blend::rolling_ball_radii_fields(fields.tokens()).ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "spline record {} lacks a writable rolling-ball radius pair",
+                    record.index
+                ))
+            })?;
+        fields.numbers(
+            stored
                 .into_iter()
-                .zip(radii)
-                .map(|(offset, radius)| (offset, radius / LEN_TO_MM)),
+                .zip(radii.map(|radius| radius / LEN_TO_MM)),
         )
     }
 
-    /// Apply the solved procedural-surface fit tolerance.
-    pub fn patch_procedural_surface_fit(
+    /// Apply the solved procedural fit tolerance of `kind`.
+    pub fn patch_procedural_fit(
         &self,
         bytes: &mut [u8],
         record: &Record,
+        kind: ProceduralCacheKind,
         tolerance: f64,
     ) -> Result<(), CodecError> {
-        let layout = crate::nurbs::core::solved_surface_patch_layout(
-            record.bytes_in(bytes)?,
-            self.ref_width,
-        );
-        Self::patch_cache_fit(
-            bytes,
-            record,
-            layout.map(|layout| layout.end()),
-            ("spline", "surface"),
-            tolerance,
-        )
-    }
-
-    /// Apply the solved procedural-curve fit tolerance.
-    pub fn patch_procedural_curve_fit(
-        &self,
-        bytes: &mut [u8],
-        record: &Record,
-        tolerance: f64,
-    ) -> Result<(), CodecError> {
-        let layout =
-            crate::nurbs::core::solved_curve_patch_layout(record.bytes_in(bytes)?, self.ref_width);
-        Self::patch_cache_fit(
-            bytes,
-            record,
-            layout.map(|layout| layout.end()),
-            ("intcurve", "curve"),
-            tolerance,
-        )
-    }
-
-    /// Write the fit tolerance that follows a solved cache ending at
-    /// `cache_end`.
-    fn patch_cache_fit(
-        bytes: &mut [u8],
-        record: &Record,
-        cache_end: Option<usize>,
-        (head, cache): (&str, &str),
-        tolerance: f64,
-    ) -> Result<(), CodecError> {
-        let end = cache_end.ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "{head} record {} has no solved {cache} cache",
-                record.index
-            ))
-        })?;
-        if record.bytes_in(bytes)?.get(end) != Some(&0x06) {
-            return Err(CodecError::NotImplemented(format!(
-                "{head} record {} has no writable fit-tolerance carrier",
-                record.index
-            )));
-        }
+        let end = {
+            let record_bytes = record.bytes_in(bytes)?;
+            let (end, head, cache) = match kind {
+                ProceduralCacheKind::Surface => (
+                    crate::nurbs::core::solved_surface_patch_layout(record_bytes, self.ref_width)
+                        .map(|layout| layout.end()),
+                    "spline",
+                    "surface",
+                ),
+                ProceduralCacheKind::Curve => (
+                    crate::nurbs::core::solved_curve_patch_layout(record_bytes, self.ref_width)
+                        .map(|layout| layout.end()),
+                    "intcurve",
+                    "curve",
+                ),
+            };
+            let end = end.ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "{head} record {} has no solved {cache} cache",
+                    record.index
+                ))
+            })?;
+            if record_bytes.get(end) != Some(&0x06) {
+                return Err(CodecError::NotImplemented(format!(
+                    "{head} record {} has no writable fit-tolerance carrier",
+                    record.index
+                )));
+            }
+            end
+        };
         Self::patch_f64_payload(bytes, record.offset + end + 1, tolerance / LEN_TO_MM)
     }
 
@@ -1005,21 +897,21 @@ impl AsmEditSet {
                 transform.rows()[2][2],
             ],
             [
-                cadmpeg_ir::math::multiply_divide(
+                cadmpeg_ir::scalar::multiply_divide(
                     translation_x,
                     LENGTH_PER_MILLIMETRE,
                     FiniteReal::ONE,
                 )
                 .ok_or_else(|| CodecError::malformed("native transform translation is non-finite"))?
                 .get(),
-                cadmpeg_ir::math::multiply_divide(
+                cadmpeg_ir::scalar::multiply_divide(
                     translation_y,
                     LENGTH_PER_MILLIMETRE,
                     FiniteReal::ONE,
                 )
                 .ok_or_else(|| CodecError::malformed("native transform translation is non-finite"))?
                 .get(),
-                cadmpeg_ir::math::multiply_divide(
+                cadmpeg_ir::scalar::multiply_divide(
                     translation_z,
                     LENGTH_PER_MILLIMETRE,
                     FiniteReal::ONE,
@@ -1084,63 +976,106 @@ const fn native_bool(value: bool) -> u8 {
     }
 }
 
+fn native_lengths(millimetres: impl Into<[f64; 3]>) -> [f64; 3] {
+    millimetres.into().map(|value| value / LEN_TO_MM)
+}
+
+struct FieldWriter<'a> {
+    bytes: &'a mut [u8],
+    record: &'a Record,
+    width: RefWidth,
+    payload: LexedPayload,
+}
+
+impl<'a> FieldWriter<'a> {
+    fn new(bytes: &'a mut [u8], record: &'a Record, width: RefWidth) -> Result<Self, CodecError> {
+        let payload = LexedPayload::new(record.bytes_in(bytes)?, width);
+        Ok(Self {
+            bytes,
+            record,
+            width,
+            payload,
+        })
+    }
+
+    fn tokens(&self) -> &[sab::Token] {
+        self.payload.tokens()
+    }
+
+    fn tag(&self, position: usize) -> Result<usize, CodecError> {
+        self.payload
+            .offset(position)
+            .and_then(|offset| self.record.offset.checked_add(offset))
+            .ok_or_else(|| CodecError::Malformed("ASM field is outside its record".into()))
+    }
+
+    fn numbers(
+        &mut self,
+        values: impl IntoIterator<Item = (usize, f64)>,
+    ) -> Result<(), CodecError> {
+        for (position, value) in values {
+            let tag = self.tag(position)?;
+            AsmEditSet::patch_f64_payload(self.bytes, tag + 1, value)?;
+        }
+        Ok(())
+    }
+
+    fn vector(&mut self, position: usize, value: [f64; 3]) -> Result<(), CodecError> {
+        let tag = self.tag(position)?;
+        AsmEditSet::patch_vector_payload(self.bytes, tag + 1, value)
+    }
+
+    fn boolean(&mut self, position: usize, value: bool) -> Result<(), CodecError> {
+        let tag = self.tag(position)?;
+        AsmEditSet::patch_native_bool(self.bytes, tag, value)
+    }
+
+    fn integer(&mut self, position: usize, value: i64) -> Result<(), CodecError> {
+        let tag = self.tag(position)?;
+        AsmEditSet::patch_tagged_integer_at(self.bytes, tag, self.width, value)
+    }
+
+    fn text(&mut self, position: usize, value: &str) -> Result<(), CodecError> {
+        let start = self
+            .tag(position + 1)?
+            .checked_sub(value.len())
+            .ok_or_else(|| CodecError::Malformed("ASM field is outside its record".into()))?;
+        AsmEditSet::patch_bytes_at(self.bytes, start, 0, value.as_bytes())
+    }
+
+    fn missing(&self, what: &str) -> CodecError {
+        CodecError::malformed(format_args!(
+            "{what} is malformed in record {}",
+            self.record.index
+        ))
+    }
+}
+
 fn patch_helix_definition(
-    bytes: &mut [u8],
-    stream_width: RefWidth,
-    record: &sab::Record,
+    fields: &mut FieldWriter<'_>,
     definition: &cadmpeg_ir::geometry::helix::HelixCurveConstruction,
 ) -> Result<(), CodecError> {
-    let angle_range = definition.angle_range();
-    let center = definition.center().as_raw();
     let major = definition.major();
     let minor = definition.minor();
-    let pitch = definition.pitch();
-    let apex_factor = definition.apex_factor();
     let axis = definition.axis();
-
-    let record_bytes = record.bytes_in(bytes)?;
-    let layout = crate::nurbs::proc_curve::helix_patch_layout(record_bytes, stream_width)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "procedural curve record {} lacks writable helix fields",
-                record.index
-            ))
-        })?;
-    AsmEditSet::patch_f64_payloads(
-        bytes,
-        record.offset,
-        layout.angle_range.into_iter().zip(angle_range.get()),
+    let (_, stored) = crate::nurbs::proc_curve::helix_definition(fields.tokens())
+        .ok_or_else(|| fields.missing("helix construction"))?;
+    fields.numbers(
+        stored
+            .angle_range
+            .into_iter()
+            .zip(definition.angle_range().get()),
     )?;
-    for (offset, value) in layout.frame_vectors.into_iter().zip([
-        [
-            center.x / LEN_TO_MM,
-            center.y / LEN_TO_MM,
-            center.z / LEN_TO_MM,
-        ],
-        [
-            major.x / LEN_TO_MM,
-            major.y / LEN_TO_MM,
-            major.z / LEN_TO_MM,
-        ],
-        [
-            minor.x / LEN_TO_MM,
-            minor.y / LEN_TO_MM,
-            minor.z / LEN_TO_MM,
-        ],
-        [
-            pitch.x / LEN_TO_MM,
-            pitch.y / LEN_TO_MM,
-            pitch.z / LEN_TO_MM,
-        ],
+    for (position, value) in stored.frame_vectors.zip([
+        native_lengths(*definition.center().as_raw()),
+        native_lengths(major.get()),
+        native_lengths(minor.get()),
+        native_lengths(definition.pitch().get()),
     ]) {
-        AsmEditSet::patch_vector_payload(bytes, record.offset + offset, value)?;
+        fields.vector(position, value)?;
     }
-    let apex_at = record.offset + layout.apex_factor;
-    AsmEditSet::patch_f64_payload(bytes, apex_at, apex_factor.get())?;
-    let axis_at = record.offset + layout.axis;
-    // A reversed record states the normal of its stored frame, which is the
-    // opposite of the normal of the definition's frame.
-    let sign = if crate::brep::geometry::record_reversed(record) {
+    fields.numbers([(stored.apex_factor, definition.apex_factor().get())])?;
+    let sign = if crate::brep::geometry::record_reversed(fields.record) {
         -1.0
     } else {
         1.0
@@ -1149,490 +1084,373 @@ fn patch_helix_definition(
         .map(|normal| <[f64; 3]>::from(normal).map(|component| sign * component));
     let axis = [axis.x, axis.y, axis.z];
     let axis_is_stated_normal = stated_axis == Some(axis);
-    let stores_zero_axis = View::f64s_le_at(bytes, axis_at) == Some([0.0; 3]);
+    let stores_zero_axis = fields.tokens().get(stored.axis) == Some(&sab::Token::Vector3([0.0; 3]));
     if !(stores_zero_axis && axis_is_stated_normal) {
-        AsmEditSet::patch_vector_payload(bytes, axis_at, axis)?;
+        fields.vector(stored.axis, axis)?;
     }
     Ok(())
 }
 
 fn patch_vector_offset_definition(
-    bytes: &mut [u8],
-    stream_width: RefWidth,
-    record: &sab::Record,
+    fields: &mut FieldWriter<'_>,
     parameter_range: [f64; 2],
     offset: Vector3,
 ) -> Result<(), CodecError> {
-    let record_bytes = record.bytes_in(bytes)?;
-    let layout = crate::nurbs::proc_curve::vector_offset_patch_layout(record_bytes, stream_width)
-        .ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "vector-offset record {} lacks writable construction fields",
-            record.index
-        ))
-    })?;
-    AsmEditSet::patch_f64_payloads(
-        bytes,
-        record.offset,
-        layout.parameter_range.into_iter().zip(parameter_range),
-    )?;
-    AsmEditSet::patch_vector_payload(
-        bytes,
-        record.offset + layout.offset,
-        [
-            offset.x / LEN_TO_MM,
-            offset.y / LEN_TO_MM,
-            offset.z / LEN_TO_MM,
-        ],
-    )?;
-    Ok(())
+    let (_, stored) = crate::nurbs::proc_curve::vector_offset_definition(fields.tokens())
+        .ok_or_else(|| fields.missing("vector-offset construction"))?;
+    fields.numbers(stored.parameter_range.into_iter().zip(parameter_range))?;
+    fields.vector(stored.offset, native_lengths(offset))
 }
 
 fn patch_subset_definition(
-    bytes: &mut [u8],
-    stream_width: RefWidth,
-    record: &sab::Record,
+    fields: &mut FieldWriter<'_>,
     parameter_range: [f64; 2],
 ) -> Result<(), CodecError> {
-    let record_bytes = record.bytes_in(bytes)?;
-    let layout = crate::nurbs::proc_curve::subset_patch_layout(record_bytes, stream_width)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "subset record {} lacks writable construction fields",
-                record.index
-            ))
-        })?;
-    AsmEditSet::patch_f64_payloads(
-        bytes,
-        record.offset,
-        layout.parameter_range.into_iter().zip(parameter_range),
-    )?;
-    Ok(())
+    let (_, stored) = crate::nurbs::proc_curve::subset_definition(fields.tokens())
+        .ok_or_else(|| fields.missing("subset construction"))?;
+    fields.numbers(stored.into_iter().zip(parameter_range))
 }
 
 fn patch_compound_definition(
-    bytes: &mut [u8],
-    stream_width: RefWidth,
-    record: &sab::Record,
+    fields: &mut FieldWriter<'_>,
     parameters: &[FiniteReal],
     components: &[CompoundComponent<CurveId, FiniteReal>],
 ) -> Result<(), CodecError> {
-    let record_bytes = record.bytes_in(bytes)?;
-    let layout = crate::nurbs::proc_curve::compound_patch_layout(record_bytes, stream_width)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "compound record {} lacks writable parameter arrays",
-                record.index
-            ))
-        })?;
-    if layout.parameters.len() != parameters.len()
-        || layout.component_parameters.len() != components.len()
+    let (_, stored) = crate::nurbs::proc_curve::compound_definition(fields.tokens())
+        .ok_or_else(|| fields.missing("compound construction"))?;
+    if stored.parameters.len() != parameters.len()
+        || stored.component_parameters.len() != components.len()
     {
         return Err(CodecError::NotImplemented(
             "compound edit changes native parameter cardinality".into(),
         ));
     }
-    AsmEditSet::patch_f64_payloads(
-        bytes,
-        record.offset,
-        layout
-            .parameters
-            .into_iter()
-            .chain(layout.component_parameters)
-            .zip(
-                parameters
-                    .iter()
-                    .map(|value| value.get())
-                    .chain(components.iter().map(|item| item.parameter.get())),
-            ),
-    )?;
-    Ok(())
+    fields.numbers(
+        stored.parameters.chain(stored.component_parameters).zip(
+            parameters
+                .iter()
+                .map(|value| value.get())
+                .chain(components.iter().map(|item| item.parameter.get())),
+        ),
+    )
 }
 
 fn patch_two_sided_offset_definition(
-    bytes: &mut [u8],
-    stream_width: RefWidth,
-    record: &sab::Record,
+    fields: &mut FieldWriter<'_>,
     context: &IntcurveSupportContext,
     discontinuity_flag: bool,
     offsets: [f64; 2],
 ) -> Result<(), CodecError> {
-    let Some(lanes) = context.discontinuities() else {
-        return Err(CodecError::Malformed(
-            "two-sided offset layout is malformed".into(),
-        ));
-    };
-    let record_bytes = record.bytes_in(bytes)?;
-    let layout =
-        crate::nurbs::proc_curve::two_sided_offset_patch_layout(record_bytes, stream_width)
-            .filter(|layout| {
-                layout
-                    .discontinuities
-                    .iter()
-                    .map(Vec::len)
-                    .eq(lanes.iter().map(Vec::len))
-            })
-            .ok_or_else(|| CodecError::Malformed("two-sided offset layout is malformed".into()))?;
-    for (at, value) in layout
-        .parameter_range
-        .into_iter()
-        .zip(context.parameter_range().endpoints())
-    {
-        AsmEditSet::patch_f64_payload(bytes, record.offset + at, value)?;
-    }
-    for (locations, values) in layout.discontinuities.iter().zip(lanes) {
-        for (at, value) in locations.iter().zip(values) {
-            AsmEditSet::patch_f64_payload(bytes, record.offset + *at, value.get())?;
-        }
-    }
-    AsmEditSet::patch_native_bool(
-        bytes,
-        record.offset + layout.discontinuity_flag,
-        discontinuity_flag,
+    let (_, stored) = crate::nurbs::proc_curve::embedded_two_sided_offset(fields.tokens())
+        .ok_or_else(|| fields.missing("two-sided offset construction"))?;
+    let flag = Some(discontinuity_flag);
+    patch_intcurve_context(
+        fields,
+        stored.context,
+        context,
+        flag,
+        None,
+        "two-sided offset",
     )?;
-    for (at, value) in layout.offsets.into_iter().zip(offsets) {
-        AsmEditSet::patch_f64_payload(bytes, record.offset + at, value / LEN_TO_MM)?;
-    }
-    Ok(())
+    fields.numbers(
+        stored
+            .offsets
+            .into_iter()
+            .zip(offsets.map(|offset| offset / LEN_TO_MM)),
+    )
 }
 
-#[derive(Clone, Copy)]
-struct SurfaceOffsetFields<'a> {
-    context: &'a IntcurveSupportContext,
-    discontinuity_flag: &'a bool,
-    base_u_range: &'a ParameterInterval,
-    base_v_range: &'a ParameterInterval,
-    base_range: &'a ParameterInterval,
-    distance: FiniteReal,
-    shift: FiniteReal,
-    scale: FiniteReal,
+/// Write an interval whose ends the record states or omits.
+fn patch_optional_range(
+    fields: &mut FieldWriter<'_>,
+    stored: [Option<usize>; 2],
+    range: [Option<f64>; 2],
+    what: &str,
+) -> Result<(), CodecError> {
+    let changed = stored.map(|end| end.is_some()) != range.map(|end| end.is_some());
+    refuse_shape_change(fields.record, what, changed)?;
+    fields.numbers(
+        stored
+            .into_iter()
+            .flatten()
+            .zip(range.into_iter().flatten()),
+    )
 }
 
+/// Write the interval, the discontinuities, the boolean after them and the
+/// cache-first integer of a support context.
 fn patch_intcurve_context(
-    bytes: &mut [u8],
-    record: &Record,
-    parameter_range: [usize; 2],
-    discontinuities: [Vec<usize>; 3],
-    flag: Option<(usize, bool)>,
+    fields: &mut FieldWriter<'_>,
+    stored: ContextFields,
     context: &IntcurveSupportContext,
+    discontinuity_flag: Option<bool>,
+    form: Option<CacheFirstCurveForm>,
     label: &str,
 ) -> Result<(), CodecError> {
-    let Some(lanes) = context.discontinuities() else {
-        return Err(CodecError::malformed(format_args!(
-            "{label} context states no discontinuities"
-        )));
-    };
-    if discontinuities
+    let empty = [const { Vec::new() }; 3];
+    let lanes = context.discontinuities().unwrap_or(&empty);
+    if stored
+        .discontinuities
         .iter()
-        .map(Vec::len)
+        .map(ExactSizeIterator::len)
         .ne(lanes.iter().map(Vec::len))
     {
         return Err(CodecError::malformed(format_args!(
             "{label} context is incomplete"
         )));
     }
-    AsmEditSet::patch_f64_payloads(
-        bytes,
-        record.offset,
-        parameter_range
-            .into_iter()
-            .chain(discontinuities.into_iter().flatten())
-            .zip(
-                context
-                    .parameter_range()
-                    .endpoints()
-                    .into_iter()
-                    .chain(lanes.iter().flatten().map(|value| value.get())),
-            ),
-    )?;
-    if let Some((offset, value)) = flag {
-        AsmEditSet::patch_native_bool(bytes, record.offset + offset, value)?;
+    let record = fields.record;
+    let range = context.parameter_range().endpoints();
+    for ((position, end), solved) in stored.parameter_range.into_iter().zip(range).zip(
+        stored
+            .solved_domain
+            .map_or([None; 2], |domain| domain.map(Some)),
+    ) {
+        let changed = position.is_none() && solved != Some(end);
+        refuse_shape_change(record, "solved range that the solved curve gives", changed)?;
     }
-    Ok(())
+    let extension = match (stored.cache_first, form) {
+        (Some((mut before, position)), Some(form)) => {
+            let stated = stored.parameter_range.map(|end| end.is_some());
+            before.solved_range = std::array::from_fn(|end| stated[end].then_some(range[end]));
+            before.extension = form.extension;
+            if let (
+                RevisionCacheForm::SolvedCache { fit_tolerance },
+                RevisionCacheForm::SolvedCache {
+                    fit_tolerance: target,
+                },
+            ) = (&mut before.cache, &form.cache)
+            {
+                *fit_tolerance = *target;
+            }
+            refuse_shape_change(record, "cache-first form", before != form)?;
+            Some((position, form.extension))
+        }
+        (None, None) => None,
+        _ => return refuse_shape_change(record, "cache layout", true),
+    };
+    match (stored.discontinuity_flag, discontinuity_flag) {
+        (Some(position), Some(flag)) => fields.boolean(position, flag)?,
+        (None, None) => {}
+        _ => return refuse_shape_change(record, "discontinuity flag", true),
+    }
+    if let Some((position, extension)) = extension {
+        fields.integer(position, extension)?;
+    }
+    fields.numbers(
+        stored
+            .parameter_range
+            .into_iter()
+            .zip(range)
+            .filter_map(|(position, end)| Some((position?, end)))
+            .chain(
+                stored
+                    .discontinuities
+                    .into_iter()
+                    .flatten()
+                    .zip(lanes.iter().flatten().map(|value| value.get())),
+            ),
+    )
 }
 
 fn patch_surface_offset_definition(
-    bytes: &mut [u8],
-    stream_width: RefWidth,
-    record: &sab::Record,
-    fields: SurfaceOffsetFields<'_>,
+    fields: &mut FieldWriter<'_>,
+    definition: &cadmpeg_ir::geometry::curve_payloads::SurfaceOffsetCurveConstruction,
 ) -> Result<(), CodecError> {
-    let SurfaceOffsetFields {
-        context,
-        discontinuity_flag,
-        base_u_range,
-        base_v_range,
-        base_range,
-        distance,
-        shift,
-        scale,
-    } = fields;
-
-    let base_u_range = base_u_range.endpoints();
-    let base_v_range = base_v_range.endpoints();
-    let base_range = base_range.endpoints();
-    let record_bytes = record.bytes_in(bytes)?;
-    let layout = crate::nurbs::proc_curve::surface_offset_patch_layout(record_bytes, stream_width)
-        .ok_or_else(|| CodecError::Malformed("surface-offset construction is malformed".into()))?;
+    let stored = crate::nurbs::proc_curve::surface_offset_fields(fields.tokens())
+        .ok_or_else(|| fields.missing("surface-offset construction"))?;
+    let form = definition.cache_first();
+    let flag = *definition.discontinuity_flag();
     patch_intcurve_context(
-        bytes,
-        record,
-        layout.parameter_range,
-        layout.discontinuities,
-        Some((layout.discontinuity_flag, *discontinuity_flag)),
-        context,
+        fields,
+        stored.context,
+        definition.context(),
+        (flag || form.is_none()).then_some(flag),
+        form.map(CacheFirstCurveForm::to_raw),
         "surface-offset",
     )?;
-    AsmEditSet::patch_f64_payloads(
-        bytes,
-        record.offset,
-        layout
-            .base_u_range
-            .into_iter()
-            .chain(layout.base_v_range)
-            .chain(layout.base_range)
-            .chain([layout.distance, layout.shift, layout.scale])
-            .zip(
-                base_u_range
-                    .iter()
-                    .copied()
-                    .chain(base_v_range.iter().copied())
-                    .chain(base_range.iter().copied().chain([
-                        distance.get() / LEN_TO_MM,
-                        shift.get(),
-                        scale.get(),
-                    ])),
-            ),
+    patch_optional_range(
+        fields,
+        stored.base_endpoints,
+        FiniteReal::raw_optional(definition.base_endpoints()),
+        "base-curve endpoints",
     )?;
-    Ok(())
+    for (positions, range) in [
+        (stored.base_u_range, definition.base_u_range()),
+        (stored.base_v_range, definition.base_v_range()),
+        (stored.base_range, definition.base_range()),
+    ] {
+        fields.numbers(positions.into_iter().zip(range.endpoints()))?;
+    }
+    fields.numbers(stored.scalars.zip([
+        definition.distance().get() / LEN_TO_MM,
+        definition.shift().get(),
+        definition.scale().get(),
+    ]))
 }
 
 fn patch_spring_definition(
-    bytes: &mut [u8],
-    stream_width: RefWidth,
-    record: &sab::Record,
+    fields: &mut FieldWriter<'_>,
     definition: &SpringCurvePayload,
 ) -> Result<(), CodecError> {
-    let context = definition.support_context();
-    let layout = definition.layout();
-    let discontinuity_flag = match layout {
-        cadmpeg_ir::geometry::surface_curves::SpringLayout::ContextFirst {
-            discontinuity_flag,
-            ..
-        } => *discontinuity_flag,
-        cadmpeg_ir::geometry::surface_curves::SpringLayout::CacheFirst { .. } => false,
+    use cadmpeg_ir::geometry::surface_curves::SpringLayout;
+    let (flag, form) = match definition.layout() {
+        SpringLayout::ContextFirst {
+            discontinuity_flag, ..
+        } => (Some(*discontinuity_flag), None),
+        SpringLayout::CacheFirst { form, .. } => (None, Some(form.to_raw())),
     };
-    let record_bytes = record.bytes_in(bytes)?;
-    let layout = crate::nurbs::proc_curve::spring_patch_layout(record_bytes, stream_width)
-        .ok_or_else(|| CodecError::Malformed("spring construction is malformed".into()))?;
+    let stored = crate::nurbs::proc_curve::spring_fields(fields.tokens())
+        .ok_or_else(|| fields.missing("spring construction"))?;
     patch_intcurve_context(
-        bytes,
-        record,
-        layout.parameter_range,
-        layout.discontinuities,
-        Some((layout.discontinuity_flag, discontinuity_flag)),
-        context,
+        fields,
+        stored.context,
+        definition.support_context(),
+        flag,
+        form,
         "spring",
     )?;
-
-    AsmEditSet::patch_tagged_integer_at(
-        bytes,
-        record.offset + layout.direction,
-        stream_width,
-        *definition.direction(),
-    )?;
-    Ok(())
+    fields.integer(stored.direction, *definition.direction())
 }
 
 fn patch_projection_definition(
-    bytes: &mut [u8],
-    stream_width: RefWidth,
-    record: &sab::Record,
+    fields: &mut FieldWriter<'_>,
     context: &IntcurveSupportContext,
     discontinuity_flag: bool,
     tail: &ProjectionTail<FiniteReal>,
 ) -> Result<(), CodecError> {
-    let record_bytes = record.bytes_in(bytes)?;
-    let layout = crate::nurbs::proc_curve::projection_patch_layout(record_bytes, stream_width)
-        .ok_or_else(|| CodecError::Malformed("projection construction is malformed".into()))?;
-    let Some(lanes) = context.discontinuities() else {
-        return Err(CodecError::Malformed(
-            "projection context is incomplete".into(),
-        ));
-    };
-    if layout
-        .discontinuities
-        .iter()
-        .map(Vec::len)
-        .ne(lanes.iter().map(Vec::len))
-    {
-        return Err(CodecError::Malformed(
-            "projection context is incomplete".into(),
-        ));
-    }
-    match (&layout.tail, tail) {
+    let (_, stored) = crate::nurbs::proc_curve::embedded_projection(fields.tokens())
+        .ok_or_else(|| fields.missing("projection construction"))?;
+    let (flag_field, flag, range) = match (stored.tail, tail) {
         (
-            crate::nurbs::proc_curve::ProjectionTailPatchLayout::EarlyClose { flag: offset },
-            cadmpeg_ir::geometry::surface_curves::ProjectionTail::EarlyClose { flag },
-        ) => AsmEditSet::patch_native_bool(bytes, record.offset + offset, *flag)?,
+            ProjectionTailFields::EarlyClose { flag: position },
+            ProjectionTail::EarlyClose { flag },
+        ) => (position, *flag, None),
         (
-            crate::nurbs::proc_curve::ProjectionTailPatchLayout::Ranged {
-                flag: flag_offset,
-                parameter_range: range_offsets,
-                role: role_range,
+            ProjectionTailFields::Ranged {
+                flag: position,
+                parameter_range: positions,
+                role: role_position,
             },
-            cadmpeg_ir::geometry::surface_curves::ProjectionTail::Ranged {
+            ProjectionTail::Ranged {
                 flag,
                 parameter_range,
                 role,
             },
-        ) => {
-            AsmEditSet::patch_native_bool(bytes, record.offset + flag_offset, *flag)?;
-            AsmEditSet::patch_f64_payloads(
-                bytes,
-                record.offset,
-                range_offsets
-                    .iter()
-                    .zip(parameter_range)
-                    .map(|(offset, value)| (*offset, value.get())),
-            )?;
-            role_range.write(&mut bytes[record.offset..], *role)?;
-        }
+        ) => (
+            position,
+            *flag,
+            Some((
+                positions.into_iter().zip(parameter_range),
+                role_position,
+                role,
+            )),
+        ),
         _ => {
             return Err(CodecError::NotImplemented(
                 "projection edit cannot change native tail form".into(),
-            ));
+            ))
         }
-    }
-
+    };
+    let discontinuity_flag = Some(discontinuity_flag);
     patch_intcurve_context(
-        bytes,
-        record,
-        layout.parameter_range,
-        layout.discontinuities,
-        Some((layout.discontinuity_flag, discontinuity_flag)),
+        fields,
+        stored.context,
         context,
+        discontinuity_flag,
+        None,
         "projection",
     )?;
-    Ok(())
+    fields.boolean(flag_field, flag)?;
+    let Some((bounds, role_field, role)) = range else {
+        return Ok(());
+    };
+    fields.numbers(bounds.map(|(position, value)| (position, value.get())))?;
+    fields.text(
+        role_field,
+        match role {
+            ProjectionRole::Surf1 => "surf1",
+            ProjectionRole::Surf2 => "surf2",
+        },
+    )
 }
 
 fn patch_intersection_definition(
-    bytes: &mut [u8],
-    stream_width: RefWidth,
-    record: &sab::Record,
+    fields: &mut FieldWriter<'_>,
     context: &IntcurveSupportContext,
-    discontinuity_flag: bool,
+    asm: Option<&IntersectionAsm>,
 ) -> Result<(), CodecError> {
-    let record_bytes = record.bytes_in(bytes)?;
-    let layout = crate::nurbs::proc_curve::intersection_patch_layout(record_bytes, stream_width)
-        .ok_or_else(|| CodecError::Malformed("intersection construction is malformed".into()))?;
-    patch_intcurve_context(
-        bytes,
-        record,
-        layout.parameter_range,
-        layout.discontinuities,
-        Some((layout.discontinuity_flag, discontinuity_flag)),
-        context,
-        "intersection",
-    )?;
-
-    Ok(())
+    let stored = crate::nurbs::proc_curve::intersection_fields(fields.tokens())
+        .ok_or_else(|| fields.missing("intersection construction"))?;
+    let (flag, form) = match asm {
+        Some(IntersectionAsm::DiscontinuityFlag(discontinuity_flag)) => {
+            (Some(*discontinuity_flag), None)
+        }
+        Some(IntersectionAsm::CacheFirst(form)) => (None, Some(form.to_raw())),
+        None => (None, None),
+    };
+    patch_intcurve_context(fields, stored, context, flag, form, "intersection")
 }
 
 fn patch_three_surface_intersection_definition(
-    bytes: &mut [u8],
-    stream_width: RefWidth,
-    record: &sab::Record,
+    fields: &mut FieldWriter<'_>,
     context: &IntcurveSupportContext,
     selector: i64,
 ) -> Result<(), CodecError> {
-    let record_bytes = record.bytes_in(bytes)?;
-    let layout = crate::nurbs::proc_curve::three_surface_patch_layout(record_bytes, stream_width)
-        .ok_or_else(|| {
-        CodecError::Malformed("three-surface construction is malformed".into())
-    })?;
+    let (_, stored) =
+        crate::nurbs::proc_curve::embedded_three_surface_intersection(fields.tokens())
+            .ok_or_else(|| fields.missing("three-surface construction"))?;
     patch_intcurve_context(
-        bytes,
-        record,
-        layout.parameter_range,
-        layout.discontinuities,
-        None,
+        fields,
+        stored.context,
         context,
+        None,
+        None,
         "three-surface intersection",
     )?;
-
-    AsmEditSet::patch_tagged_integer_at(
-        bytes,
-        record.offset + layout.selector,
-        stream_width,
-        selector,
-    )?;
-    Ok(())
+    fields.integer(stored.selector, selector)
 }
 
 fn patch_surface_curve_definition(
-    bytes: &mut [u8],
-    stream_width: RefWidth,
-    record: &sab::Record,
+    fields: &mut FieldWriter<'_>,
     family: &SurfaceCurveFamily,
 ) -> Result<(), CodecError> {
-    let context = family.context();
-    let record_bytes = record.bytes_in(bytes)?;
-    let layout = crate::nurbs::proc_curve::surface_curve_patch_layout(
-        record_bytes,
-        stream_width,
-        family.kind(),
-    )
-    .ok_or_else(|| CodecError::Malformed("surface-curve construction is malformed".into()))?;
+    let (_, stored) = crate::nurbs::proc_curve::surface_curve_fields(fields.tokens())
+        .filter(|(kind, _)| *kind == family.kind())
+        .ok_or_else(|| fields.missing("surface-curve construction"))?;
+    let form = family.cache_first().map(SurfaceCurveTail::to_raw);
     patch_intcurve_context(
-        bytes,
-        record,
-        layout.parameter_range,
-        layout.discontinuities,
+        fields,
+        stored,
+        family.context(),
         None,
-        context,
+        form,
         "surface-curve",
-    )?;
-
-    Ok(())
+    )
 }
 
 fn patch_silhouette_definition(
-    bytes: &mut [u8],
-    stream_width: RefWidth,
-    record: &sab::Record,
+    fields: &mut FieldWriter<'_>,
     construction: &cadmpeg_ir::geometry::curve_payloads::SilhouetteCurveConstruction,
 ) -> Result<(), CodecError> {
+    use cadmpeg_ir::geometry::surface_curves::SilhouetteKind;
     let silhouette = construction.silhouette();
     let light_direction = *construction.light_direction();
-    let draft_factor = match silhouette {
-        cadmpeg_ir::geometry::surface_curves::SilhouetteKind::Standard {}
-        | cadmpeg_ir::geometry::surface_curves::SilhouetteKind::Parametric {} => None,
-        cadmpeg_ir::geometry::surface_curves::SilhouetteKind::Taper { draft_factor } => {
-            Some(draft_factor.get())
-        }
-    };
-    let record_bytes = record.bytes_in(bytes)?;
-    let layout =
-        crate::nurbs::proc_curve::silhouette_patch_layout(record_bytes, stream_width, silhouette)
-            .ok_or_else(|| CodecError::Malformed("silhouette construction is malformed".into()))?;
-    AsmEditSet::patch_vector_payload(
-        bytes,
-        record.offset + layout.light_direction,
+    let (_, stored) = crate::nurbs::proc_curve::embedded_silhouette(fields.tokens())
+        .filter(|(stored, _)| discriminant(&stored.silhouette) == discriminant(silhouette))
+        .ok_or_else(|| fields.missing("silhouette construction"))?;
+    fields.vector(
+        stored.light_direction,
         [light_direction.x, light_direction.y, light_direction.z],
     )?;
-    if let Some(draft_factor) = draft_factor {
-        let draft_offset = layout
-            .draft_factor
-            .ok_or_else(|| CodecError::Malformed("silhouette draft factor is missing".into()))?;
-        let draft_offset = record.offset + draft_offset;
-        AsmEditSet::patch_f64_payload(bytes, draft_offset, draft_factor)?;
+    if let (Some(position), SilhouetteKind::Taper { draft_factor }) =
+        (stored.draft_factor, silhouette)
+    {
+        fields.numbers([(position, draft_factor.get())])?;
     }
     Ok(())
 }
 
-/// Refuse an edit for which the stored spline block of `record` has no room.
 fn refuse_shape_change(record: &sab::Record, what: &str, changed: bool) -> Result<(), CodecError> {
     if changed {
         return Err(CodecError::NotImplemented(format!(
@@ -1641,6 +1459,22 @@ fn refuse_shape_change(record: &sab::Record, what: &str, changed: bool) -> Resul
         )));
     }
     Ok(())
+}
+
+/// Closure written for one edit. Periodic stores 2. A non-periodic edit stores 0
+/// only when the field is already periodic, and leaves a closed value of 1.
+fn closure_to_store(
+    bytes: &[u8],
+    offset: usize,
+    width: RefWidth,
+    periodic: bool,
+) -> Result<i64, CodecError> {
+    if periodic {
+        return Ok(2);
+    }
+    let stored = sab::int_le_at(bytes, offset, width)
+        .ok_or_else(|| CodecError::Malformed("ASM NURBS closure integer is truncated".into()))?;
+    Ok(if stored == 2 { 0 } else { stored })
 }
 
 fn patch_nurbs_surface_record(
@@ -1703,7 +1537,7 @@ fn patch_nurbs_surface_record(
     if let Some(periodic) = edit.periodic {
         for (offset, periodic) in layout.periodic_value_offsets.into_iter().zip(periodic) {
             let at = record.offset + offset;
-            let value = if periodic { 2i64 } else { 0i64 };
+            let value = closure_to_store(bytes, at, stream_width, periodic)?;
             AsmEditSet::patch_layout_integer(bytes, at, stream_width, value)?;
         }
     }
@@ -1786,9 +1620,9 @@ fn patch_nurbs_curve_record(
         stream_width,
     )?;
     if let Some(periodic) = edit.periodic {
-        let periodic = if periodic { 2i64 } else { 0i64 };
         let periodic_at = record.offset + layout.periodic_value_offset;
-        AsmEditSet::patch_layout_integer(bytes, periodic_at, stream_width, periodic)?;
+        let value = closure_to_store(bytes, periodic_at, stream_width, periodic)?;
+        AsmEditSet::patch_layout_integer(bytes, periodic_at, stream_width, value)?;
     }
     let components = if layout.curve.weights().is_some() {
         4
@@ -1839,36 +1673,24 @@ impl PcurvePatchCarrier {
                         _ => None,
                     }
                     .ok_or_else(|| CodecError::malformed("pcurve subtype reference is invalid"))?;
-                    let definitions = edits.definitions.get_or_init(|| {
-                        let mut definitions = Vec::new();
-                        for (pos, owner) in edits.records.iter().enumerate() {
-                            let mut chunk = 0;
-                            for (at, token) in owner.tokens.iter().enumerate() {
-                                if matches!(token, sab::Token::SubtypeOpen) {
-                                    if let Some(
-                                        sab::Token::Ident(name) | sab::Token::SubIdent(name),
-                                    ) = owner.tokens.get(at + 1)
-                                    {
-                                        if name != "ref" {
-                                            definitions.push((pos, chunk, name.to_string()));
-                                        }
-                                    }
-                                }
-                                chunk += usize::from(!token.is_payload_ident());
-                            }
-                        }
-                        definitions
-                    });
-                    let scope = definitions
+                    if crate::nurbs::toks::records_naming_subtype(&edits.records, index) > 1 {
+                        return Err(CodecError::NotImplemented(format!(
+                            "pcurve record {} shares subtype definition {index}",
+                            record.index
+                        )));
+                    }
+                    let scope = edits
+                        .definitions
+                        .get_or_init(|| crate::nurbs::toks::definitions(&edits.records).collect())
                         .get(index)
-                        .and_then(|(pos, chunk, name)| {
-                            sab::payload_subtype_range(
-                                bytes,
-                                &edits.records[*pos],
-                                *chunk,
-                                stream_width,
-                                name,
-                            )
+                        .and_then(|&(owner, at)| {
+                            let owner = &edits.records[owner];
+                            let field = owner.tokens[..at]
+                                .iter()
+                                .filter(|token| !token.is_payload_ident())
+                                .count();
+                            let name = crate::nurbs::toks::definition_name(&owner.tokens, at)?;
+                            sab::payload_subtype_range(bytes, owner, field, stream_width, name)
                         })
                         .ok_or_else(|| {
                             CodecError::malformed(
@@ -1960,8 +1782,8 @@ fn patch_nurbs_pcurve_record(
         stream_width,
     )?;
     if let Some(periodic) = edit.periodic() {
-        let value = if periodic { 2i64 } else { 0i64 };
         let at = scope.start + layout.periodic_value_offset;
+        let value = closure_to_store(bytes, at, stream_width, periodic)?;
         AsmEditSet::patch_layout_integer(bytes, at, stream_width, value)?;
     }
     if let PcurvePatchCarrier::WrappedReference(_) = &carrier {
@@ -1998,7 +1820,6 @@ fn patch_nurbs_pcurve_record(
                 record.index
             )));
         }
-        // Chunk space, because `payload_token` indexes value tokens.
         let suffix_start = record.chunk_len().checked_sub(6).ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "pcurve record {} lacks its native metadata suffix",
@@ -2116,6 +1937,76 @@ mod tests {
     use crate::kernel_header::RefWidth;
 
     #[test]
+    fn an_edit_finds_the_record_that_the_decode_takes_for_its_index() {
+        use crate::sab::Token;
+        use crate::test_support::sab::record;
+
+        let edits = AsmEditSet::from_framed(
+            vec![
+                record(2, "face", vec![Token::Long(7)]),
+                record(1, "edge", vec![Token::Long(8)]),
+                record(2, "face", vec![Token::Long(9)]),
+            ],
+            RefWidth::Four,
+        );
+        let found = edits.record(2).expect("record of the index");
+        assert_eq!(found.tokens.as_slice(), [Token::Long(9)]);
+    }
+
+    #[test]
+    fn an_edit_of_an_unstamped_intersection_writes_only_the_bounds_that_it_states() {
+        use crate::sab::Record;
+        use crate::test_support::sab::{token_bytes, tokens};
+        use cadmpeg_core::CodecError;
+        use cadmpeg_ir::geometry::intersection_curves::{
+            IntcurveSupportContext, IntcurveSupportSide,
+        };
+        use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+
+        let width = RefWidth::Four;
+        let text = |low: &str| {
+            format!(
+                "F {{ surfintcur nubs L1 E0 L2 0. L1 1. L1 0. 0. 0. 1. 0. 0. 0.001 \
+                 null_surface null_surface nullbs nullbs T {low} F }}"
+            )
+        };
+        let stored = token_bytes(&tokens(&text("0.")), width);
+        let record = Record {
+            index: 1,
+            name: "intcurve-curve".into(),
+            tokens: tokens(&text("0.")).into(),
+            offset: 0,
+            len: stored.len(),
+        };
+        let edits = AsmEditSet::from_framed(vec![record.clone()], width);
+        let patched = |range| {
+            let context = IntcurveSupportContext::try_new(
+                std::array::from_fn(|_| IntcurveSupportSide::new()),
+                range,
+                std::array::from_fn(|_| Vec::new()),
+            )
+            .expect("an ordered interval");
+            let definition = ProceduralCurveDefinition::Intersection {
+                context,
+                asm: None,
+                cache: None,
+            };
+            let mut bytes = stored.clone();
+            edits
+                .patch_procedural_curve_definition(&mut bytes, &record, &definition)
+                .map(|()| bytes)
+        };
+        assert_eq!(
+            patched([0.25, 1.0]).expect("an edit of the stated end"),
+            token_bytes(&tokens(&text("0.25")), width)
+        );
+        assert!(matches!(
+            patched([0.25, 0.75]),
+            Err(CodecError::NotImplemented(_))
+        ));
+    }
+
+    #[test]
     fn a_helix_patch_keeps_a_stored_zero_axis_under_its_stated_normal() {
         use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
         use cadmpeg_ir::math::{Point3, Vector3};
@@ -2215,23 +2106,12 @@ mod tests {
                 offset: 0,
                 len: bytes.len(),
             };
-            let layout =
-                crate::nurbs::proc_curve::helix_patch_layout(&bytes, RefWidth::Four).unwrap();
-            super::patch_helix_definition(
-                &mut bytes,
-                RefWidth::Four,
-                &record,
-                &definition(minor, axis),
-            )
-            .unwrap();
-            assert_eq!(
-                cadmpeg_core::decode::View::f64s_le_at(&bytes, layout.axis),
-                Some(written_axis)
-            );
-            assert_eq!(
-                cadmpeg_core::decode::View::f64_le_at(&bytes, layout.angle_range[1]),
-                Some(0.75)
-            );
+            let mut fields = super::FieldWriter::new(&mut bytes, &record, RefWidth::Four).unwrap();
+            super::patch_helix_definition(&mut fields, &definition(minor, axis)).unwrap();
+            let tokens = crate::nurbs::toks::lex_test_span(&bytes, RefWidth::Four).unwrap();
+            let (written, _) = crate::nurbs::proc_curve::helix_definition(&tokens).unwrap();
+            assert_eq!(<[f64; 3]>::from(written.axis), written_axis);
+            assert_eq!(written.angle_range[1], 0.75);
         }
     }
 
@@ -2264,6 +2144,28 @@ mod tests {
             Err(cadmpeg_core::CodecError::ResourceLimit(limit))
                 if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
         ));
+    }
+
+    #[test]
+    fn edit_framing_accepts_acis_binary_header() {
+        let mut bytes = b"ACIS BinaryFile".to_vec();
+        bytes.resize(crate::layout::acisheader_binaryfile4::LEN, 0);
+        bytes[crate::layout::acisheader_binaryfile4::SAVE_FORMAT_VERSION
+            ..crate::layout::acisheader_binaryfile4::SAVE_FORMAT_VERSION + 4]
+            .copy_from_slice(&700_u32.to_le_bytes());
+        bytes.extend_from_slice(&[7, 0, 7, 0, 7, 0]);
+        for _ in 0..3 {
+            bytes.push(6);
+            bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+        }
+        bytes.extend_from_slice(&[0x0d, 1, b'x', 0x11]);
+        assert_eq!(
+            AsmEditSet::frame(&bytes)
+                .expect("ACIS binary header frames cleanly")
+                .records()
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -2304,6 +2206,85 @@ mod tests {
                 .required_payload_double(&bytes[..11], &records[0], 0)
                 .is_err());
         }
+    }
+
+    #[test]
+    fn an_integer_edit_that_does_not_fit_names_asm_and_not_one_product() {
+        let range = AsmEditSet::patch_layout_integer(&mut [0_u8; 8], 0, RefWidth::Four, i64::MAX)
+            .expect_err("a four-byte field cannot store i64::MAX")
+            .to_string();
+        assert!(range.contains("ASM"), "{range}");
+        assert!(!range.contains("F3D"), "{range}");
+
+        let missing = AsmEditSet::patch_tagged_integer_at(&mut [0_u8; 8], 0, RefWidth::Four, 1)
+            .expect_err("a zero byte is not an integer carrier")
+            .to_string();
+        assert!(missing.contains("ASM"), "{missing}");
+        assert!(!missing.contains("F3D"), "{missing}");
+
+        let truncated = AsmEditSet::patch_layout_integer(&mut [0_u8; 2], 0, RefWidth::Four, 1)
+            .expect_err("four bytes do not fit in two")
+            .to_string();
+        assert!(!truncated.contains("F3D"), "{truncated}");
+        assert!(truncated.contains("truncated"), "{truncated}");
+
+        let mut written = [0_u8; 4];
+        AsmEditSet::patch_layout_integer(&mut written, 0, RefWidth::Four, 0x0102_0304)
+            .expect("a four-byte field stores this value");
+        assert_eq!(written, 0x0102_0304_i32.to_le_bytes());
+    }
+
+    #[test]
+    fn vector_field_keeps_its_components_and_rejects_the_wrong_tag() {
+        let mut bytes = vec![0x0d, 1, b'x', 0x14];
+        for value in [1.0_f64, 2.0, 3.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.push(0x11);
+        let records =
+            crate::test_support::sab::frame(&bytes, 0, bytes.len(), RefWidth::Four).unwrap();
+        let edits = AsmEditSet::from_framed(records.clone(), RefWidth::Four);
+        let (offset, value) = edits
+            .required_payload_vector(&bytes, &records[0], 0)
+            .unwrap();
+        assert_eq!((offset, value), (3, [1.0, 2.0, 3.0]));
+        bytes[3] = 0x06;
+        assert!(edits
+            .required_payload_vector(&bytes, &records[0], 0)
+            .unwrap_err()
+            .to_string()
+            .contains("is not tag 0x14"));
+    }
+
+    #[test]
+    fn sense_and_boolean_fields_write_the_native_byte_or_name_the_token() {
+        use cadmpeg_ir::topology::Sense;
+
+        let mut bytes = vec![0x0d, 1, b'x', 0x0b, 0x11];
+        let records =
+            crate::test_support::sab::frame(&bytes, 0, bytes.len(), RefWidth::Four).unwrap();
+        let edits = AsmEditSet::from_framed(records.clone(), RefWidth::Four);
+        edits
+            .patch_boolean_field(&mut bytes, &records[0], 0, true)
+            .unwrap();
+        assert_eq!(bytes[3], 0x0a);
+        edits
+            .patch_sense_field(&mut bytes, &records[0], 0, Sense::Forward)
+            .unwrap();
+        assert_eq!(bytes[3], 0x0b);
+        // A one-byte token that is not a boolean. A wider tag does not fit, so
+        // the field is missing rather than the wrong kind.
+        bytes[3] = 0x0f;
+        assert!(edits
+            .patch_boolean_field(&mut bytes, &records[0], 0, true)
+            .unwrap_err()
+            .to_string()
+            .contains("is not a boolean token"));
+        assert!(edits
+            .patch_sense_field(&mut bytes, &records[0], 0, Sense::Reversed)
+            .unwrap_err()
+            .to_string()
+            .contains("is not a sense token"));
     }
 
     fn projection_fixture(width: RefWidth, early_close: bool) -> (Vec<u8>, crate::sab::Record) {
@@ -2379,7 +2360,6 @@ mod tests {
         (bytes, record)
     }
 
-    /// A support context on `[4, 5]` with no surface and no pcurve.
     fn sideless_context(
         discontinuities: [Vec<f64>; 3],
     ) -> cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext {
@@ -2387,17 +2367,13 @@ mod tests {
             IntcurveSupportContext, IntcurveSupportSide,
         };
         IntcurveSupportContext::try_new(
-            std::array::from_fn(|_| IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            }),
+            std::array::from_fn(|_| IntcurveSupportSide::new()),
             [4.0, 5.0],
             discontinuities,
         )
         .unwrap()
     }
 
-    /// A ranged projection tail on the second surface.
     fn ranged_surf2_tail(
         range: [f64; 2],
     ) -> cadmpeg_ir::geometry::surface_curves::ProjectionTail<cadmpeg_ir::scalar::FiniteReal> {
@@ -2422,10 +2398,9 @@ mod tests {
                     ProjectionTail::EarlyClose { flag: true }
                 };
                 let before = bytes.clone();
-                let error = super::patch_projection_definition(
-                    &mut bytes, width, &record, &context, false, &tail,
-                )
-                .unwrap_err();
+                let mut fields = super::FieldWriter::new(&mut bytes, &record, width).unwrap();
+                let error = super::patch_projection_definition(&mut fields, &context, false, &tail)
+                    .unwrap_err();
                 assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
                 assert_eq!(bytes, before);
             }
@@ -2439,51 +2414,12 @@ mod tests {
             let context = sideless_context(std::array::from_fn(|_| Vec::new()));
             let tail = ranged_surf2_tail([7.0, 8.0]);
             let before = bytes.clone();
-            let error = super::patch_projection_definition(
-                &mut bytes, width, &record, &context, false, &tail,
-            )
-            .unwrap_err();
+            let mut fields = super::FieldWriter::new(&mut bytes, &record, width).unwrap();
+            let error = super::patch_projection_definition(&mut fields, &context, false, &tail)
+                .unwrap_err();
             assert!(
                 matches!(error, cadmpeg_core::CodecError::Malformed(ref message) if message == "projection context is incomplete")
             );
-            assert_eq!(bytes, before);
-        }
-    }
-
-    #[test]
-    fn ascii_field_patch_rejects_a_truncated_payload() {
-        let original = b"\x0d\x01x\x07\x05surf1\x11";
-        let records =
-            crate::test_support::sab::frame(original, 0, original.len(), RefWidth::Eight).unwrap();
-        let edits = AsmEditSet::from_framed(records.clone(), RefWidth::Eight);
-        let mut bytes = original[..7].to_vec();
-        let before = bytes.clone();
-        let error = edits
-            .patch_ascii_field(&mut bytes, &records[0], 0, "surf2")
-            .unwrap_err();
-        assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
-        assert_eq!(bytes, before);
-    }
-
-    #[test]
-    fn truecolor_field_patch_rejects_truncated_payloads() {
-        for (tag, width, payload_width) in [
-            (0x17, RefWidth::Eight, 8),
-            (0x04, RefWidth::Four, 4),
-            (0x04, RefWidth::Eight, 8),
-        ] {
-            let mut original = vec![0x0d, 1, b'x', tag];
-            original.extend_from_slice(&[0; 8][..payload_width]);
-            original.push(0x11);
-            let records =
-                crate::test_support::sab::frame(&original, 0, original.len(), width).unwrap();
-            let edits = AsmEditSet::from_framed(records.clone(), width);
-            let mut bytes = original[..4].to_vec();
-            let before = bytes.clone();
-            let error = edits
-                .patch_truecolor_field(&mut bytes, &records[0], 0, 1)
-                .unwrap_err();
-            assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
             assert_eq!(bytes, before);
         }
     }
@@ -2542,35 +2478,16 @@ mod tests {
     }
 
     #[test]
-    fn native_bool_patch_rejects_a_truncated_record_without_writing() {
-        let original = b"\x0d\x08intcurve\x0b\x11";
-        let records =
-            crate::test_support::sab::frame(original, 0, original.len(), RefWidth::Eight).unwrap();
-        let offset =
-            AsmEditSet::required_payload_field_at(original, &records[0], RefWidth::Eight, 0, 0x0b)
-                .unwrap();
-        let mut truncated = original[..offset].to_vec();
-        let before = truncated.clone();
-        let error = AsmEditSet::patch_native_bool(&mut truncated, offset, true).unwrap_err();
-        assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
-        assert!(error.to_string().contains("truncated"));
-        assert_eq!(truncated, before);
-    }
-
-    #[test]
     fn procedural_writer_returns_malformed_for_a_truncated_framed_record() {
         let original = b"\x0d\x08intcurve\x11";
         let records =
             crate::test_support::sab::frame(original, 0, original.len(), RefWidth::Eight).unwrap();
         let mut truncated = original[..original.len() - 1].to_vec();
         let before = truncated.clone();
-        let error = super::patch_subset_definition(
-            &mut truncated,
-            RefWidth::Eight,
-            &records[0],
-            [0.0, 1.0],
-        )
-        .unwrap_err();
+        let Err(error) = super::FieldWriter::new(&mut truncated, &records[0], RefWidth::Eight)
+        else {
+            panic!("the record is truncated");
+        };
         assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
         assert!(error.to_string().contains("beyond the 10 the stream holds"));
         assert_eq!(truncated, before);
@@ -2674,21 +2591,6 @@ mod tests {
     }
 
     #[test]
-    fn tagged_i64_replaces_only_the_selected_payload() {
-        let mut bytes = vec![0; 27];
-        bytes[9] = 0x0c;
-        bytes[18] = 0x04;
-
-        AsmEditSet::patch_tagged_i64(&mut bytes, 0, 1, 0x0c, -7).expect("tagged reference");
-        AsmEditSet::patch_tagged_i64(&mut bytes, 0, 2, 0x04, 42).expect("tagged integer");
-
-        assert_eq!(&bytes[10..18], &(-7i64).to_le_bytes());
-        assert_eq!(&bytes[19..27], &42i64.to_le_bytes());
-        assert_eq!(bytes[9], 0x0c);
-        assert_eq!(bytes[18], 0x04);
-    }
-
-    #[test]
     fn a_double_payload_holds_one_zero() {
         for (stored, value, written) in [
             (1.0_f64, -0.0_f64, 0.0_f64),
@@ -2703,32 +2605,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn vector_payload_is_three_consecutive_doubles() {
-        let mut bytes = [0u8; 24];
-        AsmEditSet::patch_vector_payload(&mut bytes, 0, [1.5, -2.0, 3.25]).expect("vector payload");
-
-        assert_eq!(&bytes[0..8], &1.5f64.to_le_bytes());
-        assert_eq!(&bytes[8..16], &(-2.0f64).to_le_bytes());
-        assert_eq!(&bytes[16..24], &3.25f64.to_le_bytes());
-    }
-
-    #[test]
-    fn layout_integer_rejects_binary_file4_overflow() {
-        let mut bytes = [0u8; 4];
-        let error = AsmEditSet::patch_layout_integer(
-            &mut bytes,
-            0,
-            RefWidth::Four,
-            i64::from(i32::MAX) + 1,
-        )
-        .expect_err("overflow must fail");
-
-        assert!(error.to_string().contains("BinaryFile4 range"));
-    }
-
-    /// A record of one polynomial spline block of degree one with the knots
-    /// zero and one in each of its `directions`.
     fn spline_record(directions: u32) -> (Vec<u8>, Vec<crate::sab::Record>) {
         use crate::test_support::carrier::{put_double, put_int, put_name};
         let width = RefWidth::Eight;
@@ -2859,5 +2735,130 @@ mod tests {
             patch(unit(), unit(), Some(vec![vec![1.0; 2]; 2])),
             "edit changes the rational form of spline record 0",
         );
+    }
+
+    #[test]
+    fn frame_refuses_truncated_sab_stream() {
+        let mut bytes = Vec::from(b"ASM BinaryFile4".as_slice());
+        for value in [21_800_u32, 0, 2, 0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in ["ASM", "218.0 synthetic", "Synthetic"] {
+            bytes.push(0x07);
+            bytes.push(u8::try_from(value.len()).expect("short string"));
+            bytes.extend_from_slice(value.as_bytes());
+        }
+        for value in [10.0_f64, 1.0e-6, 1.0e-10] {
+            bytes.push(0x06);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(b"\x0d\x04body\x0c");
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+        bytes.push(0x11);
+        bytes.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+        let Err(err) = super::AsmEditSet::frame(&bytes) else {
+            panic!("edit must refuse truncated stream");
+        };
+        assert!(
+            matches!(err, cadmpeg_core::CodecError::Malformed(ref msg) if msg.contains("truncated")),
+            "{err:?}"
+        );
+    }
+
+    /// A `pcurve` that is the only user of a subtype definition may write that
+    /// definition. Two `pcurve` records that name the same definition must not.
+    #[test]
+    fn a_shared_pcurve_subtype_is_not_edited_in_place() {
+        use crate::test_support::carrier::{put_int, put_name};
+        use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+        use cadmpeg_ir::math::Point2;
+
+        fn curve_block(width: RefWidth) -> Vec<u8> {
+            let mut block = crate::nurbs::reader::NUBS_MARKER.to_vec();
+            put_int(&mut block, width, 0x04, 1);
+            put_int(&mut block, width, 0x15, 0);
+            put_int(&mut block, width, 0x04, 2);
+            for knot in [0.0_f64, 1.0] {
+                block.push(0x06);
+                block.extend_from_slice(&knot.to_le_bytes());
+                put_int(&mut block, width, 0x04, 1);
+            }
+            for component in [0.0_f64, 0.0, 1.0, 1.0] {
+                block.push(0x06);
+                block.extend_from_slice(&component.to_le_bytes());
+            }
+            block
+        }
+
+        fn definition(width: RefWidth) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            put_name(&mut bytes, "spline");
+            bytes.push(0x0f);
+            put_name(&mut bytes, "exp_par_cur");
+            bytes.extend_from_slice(&curve_block(width));
+            bytes.push(0x10);
+            bytes.push(0x11);
+            bytes
+        }
+
+        fn pcurve_ref(width: RefWidth) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            put_name(&mut bytes, "pcurve");
+            put_int(&mut bytes, width, 0x0c, -1);
+            put_int(&mut bytes, width, 0x04, -1);
+            put_int(&mut bytes, width, 0x0c, -1);
+            put_int(&mut bytes, width, 0x04, 0);
+            bytes.push(0x0b);
+            bytes.push(0x0f);
+            put_name(&mut bytes, "ref");
+            put_int(&mut bytes, width, 0x04, 0);
+            bytes.push(0x10);
+            bytes.push(0x11);
+            bytes
+        }
+
+        let moved = PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point2::new(0.0, 0.0), Point2::new(2.0, 1.0)],
+            None,
+            false,
+        )
+        .expect("degree, knots and control points agree");
+        let edit = super::PcurveEdit::Inline(super::InlinePcurveEdit::PcurveWrapper {
+            native_geometry: &moved,
+            periodic: None,
+            wrapper_reversed: None,
+            native_tail_flags: None,
+            uv_offset: None,
+            fit_tolerance: None,
+        });
+
+        for width in [RefWidth::Four, RefWidth::Eight] {
+            let mut sole = definition(width);
+            sole.extend(pcurve_ref(width));
+            let sole_records =
+                crate::test_support::sab::frame(&sole, 0, sole.len(), width).expect("two records");
+            assert_eq!(sole_records.len(), 2);
+            AsmEditSet::from_framed(sole_records.clone(), width)
+                .patch_pcurve(&mut sole, &sole_records[1], edit)
+                .expect("the only reference writes the definition");
+
+            let mut shared = definition(width);
+            shared.extend(pcurve_ref(width));
+            shared.extend(pcurve_ref(width));
+            let before = shared.clone();
+            let records = crate::test_support::sab::frame(&shared, 0, shared.len(), width)
+                .expect("three records");
+            assert_eq!(records.len(), 3);
+            let error = AsmEditSet::from_framed(records.clone(), width)
+                .patch_pcurve(&mut shared, &records[1], edit)
+                .expect_err("a shared subtype stays unchanged");
+            assert!(
+                error.to_string().contains("shares subtype definition 0"),
+                "{error}"
+            );
+            assert_eq!(shared, before);
+        }
     }
 }

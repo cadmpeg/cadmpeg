@@ -118,7 +118,6 @@ fn schema(extra_shapes: &[Value], extra_defs: &[(&str, Value)]) -> Value {
     })
 }
 
-/// One document that reaches the circle and leaves the square to the build.
 fn circle() -> Value {
     json!({"thing": {"items": [], "shape": {"kind": "circle", "radius": 1.0}}})
 }
@@ -127,8 +126,6 @@ fn sweep_fixture<T: Serialize + for<'de> Deserialize<'de>>(schema: &Value) -> Sc
     sweep_as::<T>(schema, &circle())
 }
 
-/// The sweep of `schema` over the one `document`, which is also the empty
-/// document, read and written back as a `T`.
 fn sweep_as<T: Serialize + for<'de> Deserialize<'de>>(
     schema: &Value,
     document: &Value,
@@ -267,7 +264,6 @@ fn the_end_of_text_lookahead_matches_as_the_end_of_text() {
     assert!(!schema.pattern_matches(identity, "a:b"));
 }
 
-/// Roots that hold a data-free enum, a set, and a list in source order.
 mod values {
     use std::collections::BTreeSet;
 

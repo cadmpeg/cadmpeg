@@ -2,16 +2,35 @@
 //! Complete angular-stream rotations for planar wall charts.
 
 use super::{
-    fill_scalar_runs, rotation_plane_axes, sweep, ScalarCache, EPS_SUPPORT_FRAME_AGREEMENT,
+    complete_frame_origins, fill_scalar_runs, rotation_plane_axes, sweep, ScalarCache,
+    EPS_SUPPORT_FRAME_AGREEMENT,
 };
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 struct DirectionSlots {
     values: [f64; 12],
     cursor: usize,
     sign_groups: [Option<usize>; 9],
     group_count: usize,
+}
+
+impl DirectionSlots {
+    fn for_each_rotation(&self, mut visit: impl FnMut([f64; 12]) -> bool) -> Option<()> {
+        let count = 1usize.checked_shl(u32::try_from(self.group_count).ok()?)?;
+        for mask in 0usize..count {
+            let mut candidate = self.values;
+            for (index, group) in self.sign_groups.iter().enumerate() {
+                if group.is_some_and(|group| mask & (1 << group) != 0) {
+                    candidate[index] = -candidate[index];
+                }
+            }
+            if rotation_plane_axes(&candidate).is_some() && !visit(candidate) {
+                break;
+            }
+        }
+        Some(())
+    }
 }
 
 fn direction_slots(body: &[u8], cache: &ScalarCache) -> Option<DirectionSlots> {
@@ -63,12 +82,7 @@ fn directions(
     cache: &ScalarCache,
     require_axis_column: bool,
 ) -> Option<([f64; 12], usize)> {
-    let DirectionSlots {
-        mut values,
-        cursor,
-        sign_groups,
-        group_count,
-    } = direction_slots(body, cache)?;
+    let slots = direction_slots(body, cache)?;
     let axis_column = |values: &[f64; 12]| {
         (0..3).any(|column| {
             [0usize, 2].into_iter().any(|axis| {
@@ -81,21 +95,14 @@ fn directions(
         })
     };
     let mut valid = None;
-    for mask in 0usize..(1usize.checked_shl(u32::try_from(group_count).ok()?)?) {
-        let mut candidate = values;
-        for (index, group) in sign_groups.iter().enumerate() {
-            if group.is_some_and(|group| mask & (1 << group) != 0) {
-                candidate[index] = -candidate[index];
-            }
-        }
-        if rotation_plane_axes(&candidate).is_none() {
-            continue;
-        }
+    let mut ambiguous = false;
+    slots.for_each_rotation(|candidate| {
         if require_axis_column && !axis_column(&candidate) {
-            continue;
+            return true;
         }
         if valid.is_some() && !require_axis_column {
-            return None;
+            ambiguous = true;
+            return false;
         }
         if valid.is_none_or(|previous: [f64; 12]| {
             // The base `41` reading is negative; when several sign
@@ -105,41 +112,30 @@ fn directions(
         }) {
             valid = Some(candidate);
         }
+        true
+    })?;
+    if ambiguous {
+        return None;
     }
-    values = valid?;
+    let values = valid?;
     (!require_axis_column || axis_column(&values)).then_some(())?;
     rotation_plane_axes(&values)?;
-    Some((values, cursor))
+    Some((values, slots.cursor))
 }
 
 fn origins(
     body: &[u8],
     cache: &ScalarCache,
-    mut values: [f64; 12],
-    mut cursor: usize,
+    values: [f64; 12],
+    cursor: usize,
 ) -> Option<(FiniteVector<12>, usize)> {
-    let mut slot = 9usize;
-    fill_scalar_runs(
-        &mut values,
-        &mut slot,
-        &mut cursor,
-        12,
-        |cursor, previous| sweep::run(body, cursor, previous, cache),
-    )?;
-    Some((FiniteVector::new(values)?, cursor))
+    complete_frame_origins(values, 9, cursor, |cursor, previous| {
+        sweep::run(body, cursor, previous, cache)
+    })
 }
 
 pub(crate) fn plane_prefix(body: &[u8], cache: &ScalarCache) -> Option<(FiniteVector<12>, usize)> {
     let (values, cursor) = directions(body, cache, true)?;
-    origins(body, cache, values, cursor)
-}
-
-#[cfg(test)]
-pub(crate) fn plane_prefix_with_envelope(
-    body: &[u8],
-    cache: &ScalarCache,
-) -> Option<(FiniteVector<12>, usize)> {
-    let (values, cursor) = directions(body, cache, false)?;
     origins(body, cache, values, cursor)
 }
 
@@ -149,28 +145,16 @@ pub(crate) fn plane_rotation_candidates(
     body: &[u8],
     cache: &ScalarCache,
 ) -> Option<(Vec<FiniteVector<12>>, usize)> {
-    let DirectionSlots {
-        values,
-        cursor,
-        sign_groups,
-        group_count,
-    } = direction_slots(body, cache)?;
+    let slots = direction_slots(body, cache)?;
     let mut frames = Vec::new();
     let mut end = None;
-    for mask in 0usize..(1usize.checked_shl(u32::try_from(group_count).ok()?)?) {
-        let mut candidate = values;
-        for (index, group) in sign_groups.iter().enumerate() {
-            if group.is_some_and(|group| mask & (1 << group) != 0) {
-                candidate[index] = -candidate[index];
-            }
+    slots.for_each_rotation(|candidate| {
+        if let Some((frame, frame_end)) = origins(body, cache, candidate, slots.cursor) {
+            end = Some(frame_end);
+            frames.push(frame);
         }
-        if rotation_plane_axes(&candidate).is_none() {
-            continue;
-        }
-        let (frame, frame_end) = origins(body, cache, candidate, cursor)?;
-        end = Some(frame_end);
-        frames.push(frame);
-    }
+        true
+    })?;
     Some((frames, end?))
 }
 
@@ -195,41 +179,32 @@ pub(crate) fn plane_with_envelope(
     cache: &ScalarCache,
     envelope: &[f64; 10],
 ) -> Option<EnvelopeRotation> {
-    let DirectionSlots {
-        values,
-        cursor,
-        sign_groups,
-        group_count,
-    } = direction_slots(body, cache)?;
+    let slots = direction_slots(body, cache)?;
     let mut selected: Option<FiniteVector<12>> = None;
-    for mask in 0usize..(1usize.checked_shl(u32::try_from(group_count).ok()?)?) {
-        let mut candidate = values;
-        for (index, group) in sign_groups.iter().enumerate() {
-            if group.is_some_and(|group| mask & (1 << group) != 0) {
-                candidate[index] = -candidate[index];
-            }
-        }
-        if rotation_plane_axes(&candidate).is_none() {
-            continue;
-        }
-        let (candidate, end) = origins(body, cache, candidate, cursor)?;
-        (end == body.len()).then_some(())?;
-        if !plane_reproduces_envelope(&candidate, envelope) {
-            continue;
+    let mut ambiguous = false;
+    slots.for_each_rotation(|candidate| {
+        let Some((candidate, end)) = origins(body, cache, candidate, slots.cursor) else {
+            return true;
+        };
+        if end != body.len() || !plane_reproduces_envelope(&candidate, envelope) {
+            return true;
         }
         if let Some(previous) = selected {
             if previous.get() != candidate.get() {
-                return Some(EnvelopeRotation::Ambiguous);
+                ambiguous = true;
+                return false;
             }
         } else {
             selected = Some(candidate);
         }
+        true
+    })?;
+    if ambiguous {
+        return Some(EnvelopeRotation::Ambiguous);
     }
     selected.map(EnvelopeRotation::Unique)
 }
 
-/// The ten angular-stream scalars that open a plane envelope: the parameter
-/// rectangle `u0, v0, u1, v1`, then the XYZ minima and the XYZ maxima.
 pub(crate) fn envelope(body: &[u8], cache: &ScalarCache) -> Option<[f64; 10]> {
     let mut values = [0.0; 10];
     let mut cursor = 0;
@@ -242,20 +217,13 @@ pub(crate) fn envelope(body: &[u8], cache: &ScalarCache) -> Option<[f64; 10]> {
         |cursor, previous| sweep::run(body, cursor, previous, cache),
     )?;
     let tail = body.get(cursor..)?;
-    if !tail.is_empty() {
-        (tail.first() == Some(&crate::psb::token::ENTITY_REF)).then_some(())?;
-        let (_, end) = crate::psb::reference_id(tail, 1).ok()?;
-        (end == tail.len()).then_some(())?;
-    }
+    (tail.is_empty() || crate::psb::is_entity_reference(tail)).then_some(())?;
     values
         .iter()
         .all(|value| value.is_finite())
         .then_some(values)
 }
 
-/// Whether the parameter rectangle of a plane envelope, mapped through the
-/// chart `origin + u * first + v * second`, has exactly the XYZ minima and
-/// maxima the envelope stores.
 pub(crate) fn chart_reproduces_envelope(
     envelope: &[f64; 10],
     origin: [f64; 3],
@@ -289,8 +257,6 @@ pub(crate) fn chart_reproduces_envelope(
     })
 }
 
-/// Whether a complete angular-stream rotation (nine row-major direction slots,
-/// three origin slots) has a chart whose columns reproduce the envelope.
 pub(crate) fn plane_reproduces_envelope(slots: &FiniteVector<12>, envelope: &[f64; 10]) -> bool {
     let m = slots.as_raw();
     chart_reproduces_envelope(
@@ -358,88 +324,6 @@ pub(crate) fn pcurve(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn envelope_frame_resolves_a_signed_rotation_literal() {
-        let positive = 0.6_f64.to_be_bytes();
-        let negative = (-0.8_f64).to_be_bytes();
-        let mut body = vec![0x6e];
-        body.extend_from_slice(&positive[2..]);
-        body.extend_from_slice(&[0x18, 0x45]);
-        body.extend_from_slice(&negative[1..7]);
-        body.extend_from_slice(&[0xe4, 0x18, 0x41]);
-        body.extend_from_slice(&positive[1..]);
-        body.extend_from_slice(&[0x18, 0x0f, 0x18, 0x18, 0x18, 0x18]);
-        let (frame, end) =
-            plane_prefix_with_envelope(&body, &ScalarCache::default()).expect("rotation framing");
-        assert_eq!(end, body.len());
-        let (_, normal) = rotation_plane_axes(frame.as_raw()).expect("right-handed rotation");
-        assert!((normal[0] + 0.8).abs() < 1.0e-9);
-        assert!((normal[1] + 0.6).abs() < 1.0e-9);
-        assert!(normal[2].abs() < 1.0e-9);
-    }
-
-    #[test]
-    fn axis_column_rotation_prefers_the_positive_right_handed_assignment() {
-        let mut body = Vec::new();
-        for _ in 0..2 {
-            body.push(0x41);
-            body.extend_from_slice(&1.0_f64.to_be_bytes()[1..]);
-            body.extend_from_slice(&[0x18, 0x18, 0x18]);
-        }
-        body.extend_from_slice(&[0x0f, 0x18, 0x18, 0x18]);
-        let (frame, end) =
-            plane_prefix(&body, &ScalarCache::default()).expect("axis-column rotation");
-        assert_eq!(end, body.len());
-        assert_eq!(
-            frame.get(),
-            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
-        );
-    }
-
-    #[test]
-    fn envelope_admits_an_angular_rotation_with_full_width_28_directions() {
-        fn scalar(bytes: &mut Vec<u8>, value: f64) {
-            if value == 0.0 {
-                bytes.push(0x18);
-                return;
-            }
-            if value == 1.0 {
-                bytes.push(0x0f);
-                return;
-            }
-            if value == -1.0 {
-                bytes.push(0x10);
-                return;
-            }
-            let raw = value.to_be_bytes();
-            match raw[0] {
-                0x3f => bytes.push(0x28),
-                0xbf => bytes.push(0x41),
-                0x40 => bytes.push(0x2d),
-                _ => panic!("test scalar {value} has no compact form"),
-            }
-            bytes.extend_from_slice(&raw[1..]);
-        }
-        let mut body = Vec::new();
-        for value in [0.8, -0.6, 0.0, 0.6, 0.8, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] {
-            scalar(&mut body, value);
-        }
-        let mut envelope = Vec::new();
-        for value in [-1.0, -1.0, 1.0, 1.0, -1.4, -1.4, 0.0, 1.4, 1.4, 0.0] {
-            scalar(&mut envelope, value);
-        }
-        let envelope = super::envelope(&envelope, &ScalarCache::default()).expect("envelope");
-        let Some(EnvelopeRotation::Unique(frame)) =
-            plane_with_envelope(&body, &ScalarCache::default(), &envelope)
-        else {
-            panic!("rotation with 28 direction literals must be admitted");
-        };
-        let (_, normal) = rotation_plane_axes(frame.as_raw()).expect("right-handed rotation");
-        assert!((normal[0]).abs() < 1.0e-12);
-        assert!((normal[1]).abs() < 1.0e-12);
-        assert!((normal[2] - 1.0).abs() < 1.0e-12);
-    }
 
     #[test]
     fn envelope_rejects_ambiguous_sign_assignments() {

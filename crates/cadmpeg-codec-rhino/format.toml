@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "rhino"
+name = "Rhino"
+scopes = ["rhino"]
+codec = "RhinoCodec"
+extensions = ["3dm"]
+
+[write]
+extensions = ["3dm"]
+binary = true

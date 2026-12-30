@@ -26,7 +26,6 @@ use cadmpeg_parasolid::test_support::parasolid::framed_topology_vertex;
 use cadmpeg_parasolid::test_support::parasolid::tripled_coedge;
 use cadmpeg_parasolid::test_support::parasolid::tripled_world_point;
 
-/// Decodes the triangle partition with `deltas` as its history.
 fn decode_history(deltas: &[u8]) -> DecodeResult {
     SldprtCodec
         .decode(
@@ -45,7 +44,6 @@ fn assert_no_loss(result: &DecodeResult, code: &str) {
         .any(|loss| loss.code.local_code() == code));
 }
 
-/// A container whose configurations 0 and 1 hold the partitions `first` and `second`.
 fn two_partitions(first: &[u8], second: &[u8]) -> Vec<u8> {
     let mut source = outer_header();
     source.extend(make_block(
@@ -284,7 +282,7 @@ fn merged_opaque_geometry_retains_its_owning_site() {
             .find(|unknown| unknown.id == record)
             .is_some_and(|unknown| { unknown.links.iter().any(|link| link.as_str() == geometry) }));
     }
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -307,7 +305,7 @@ fn unselected_deltas_bridges_do_not_enter_partition_membership() {
         .iter()
         .all(|point| point.position().get().x != 10_000.0));
     let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 }
 
@@ -333,7 +331,7 @@ fn a_finite_vertex_tolerance_transfers_in_millimetres() {
     let at = vertex + 19;
     assert_eq!(
         body[at..at + 8],
-        cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE.to_be_bytes()
+        cadmpeg_parasolid::records::fields::NULL_REAL_BYTES
     );
     body[at..at + 8].copy_from_slice(&0.0001_f64.to_be_bytes());
     let result = SldprtCodec
@@ -400,7 +398,7 @@ fn decode_deduplicates_partition_and_deltas_face_bindings() {
             .count(),
         1
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }

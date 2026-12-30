@@ -2,99 +2,52 @@
 //! Copious point, linear-path, and presentation tuple projection.
 
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::entry_transform;
-use super::push_attributed_loss;
+use super::geometry::{
+    entry_transform, points_coincide, WireProjectionInput, WireProjectionOutcome,
+};
 use cadmpeg_ir::unknown::part::Cause;
 
+use crate::copious_form::expected_interpretation;
 use crate::directory::{DirectoryEntry, UseFlag};
-use crate::global::{GlobalTable, ProjectedGlobal};
-use crate::parameter::ParameterRecord;
-use cadmpeg_core::decode::DecodeContext;
+use crate::global::GlobalTable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{
     nurbs::{KnotVector, NurbsCurve},
     CurveGeometry, SolvedCurveGeometry,
 };
-use cadmpeg_ir::ids::{EdgeId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Point, Vertex};
-use cadmpeg_ir::CadIr;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::fmt;
 
 // resource-cap: MAX_COPIOUS_TUPLES = 2
 const MAX_COPIOUS_TUPLES: usize = 1_000_000;
 
-fn copious_note(entry: &DirectoryEntry, reason: fmt::Arguments<'_>) -> LossNote {
-    super::attributed_note(
-        entry,
-        if presentation_form(entry.form) {
-            crate::loss::IgesLossCode::EntityNotProjected
-        } else {
-            crate::loss::IgesLossCode::GeometryNotProjected
-        },
-        format_args!(
-            "IGES entity type {} form {} was not projected: {reason}",
-            entry.entity_type, entry.form
-        ),
-    )
+fn copious_domain(entry: &DirectoryEntry) -> super::LossDomain {
+    if presentation_form(entry.form) {
+        super::LossDomain::Entity
+    } else {
+        super::LossDomain::CopiousGeometry
+    }
 }
 
-/// Pushes the loss of a copious entity that the projection gives up for
-/// `cause`.
 fn push_copious_loss(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
     cause: Cause,
     reason: fmt::Arguments<'_>,
 ) {
-    super::give_up(losses, entry, cause, copious_note(entry, reason));
+    super::push_domain_loss(losses, entry, copious_domain(entry), cause, reason);
 }
 
-pub(super) struct CopiousProjectionOutcome {
-    decoded: BTreeSet<u32>,
-    losses: Vec<LossNote>,
-    wire_edges: Vec<EdgeId>,
-    free_vertices: Vec<VertexId>,
-}
-
-impl CopiousProjectionOutcome {
-    pub(super) fn merge_into(
-        self,
-        decoded: &mut BTreeSet<u32>,
-        losses: &mut Vec<LossNote>,
-        wire_edges: &mut Vec<EdgeId>,
-        free_vertices: &mut Vec<VertexId>,
-    ) {
-        for sequence in self.decoded {
-            decoded.insert(sequence);
-        }
-
-        losses.extend(self.losses);
-
-        wire_edges.extend(self.wire_edges);
-
-        free_vertices.extend(self.free_vertices);
-    }
-}
-
-pub(crate) fn expected_interpretation(form: i64) -> Option<i64> {
-    match form {
-        1 | 11 | 20 | 21 | 31..=38 | 40 | 63 => Some(1),
-        2 | 12 => Some(2),
-        3 | 13 => Some(3),
-        _ => None,
-    }
-}
-
-fn presentation_form(form: i64) -> bool {
+/// Whether a Type 106 entity of `form` is a centerline, section lines, or a
+/// witness line, which the annotation pass states.
+pub(crate) fn presentation_form(form: i64) -> bool {
     matches!(form, 20 | 21 | 31..=38 | 40)
 }
 
-/// Whether a Type 106 entity of `form` carries model geometry: points or a
-/// path.
 pub(crate) fn geometry_form(form: i64) -> bool {
     expected_interpretation(form).is_some() && !presentation_form(form)
 }
@@ -103,105 +56,21 @@ fn presentation_use_flag_valid(form: i64, use_flag: Option<UseFlag>) -> bool {
     !presentation_form(form) || use_flag == Some(UseFlag::Annotation)
 }
 
-fn points_coincident(left: Point3, right: Point3, resolution: f64) -> bool {
-    let distance = left.distance(right);
-    distance == 0.0 || distance < resolution
-}
-
-fn has_forbidden_form_63_duplicate(points: &[Point3], resolution: f64) -> bool {
-    if points.len() == 2 {
-        return true;
-    }
-    let allowed_endpoint_pair = |left: usize, right: usize| left == 0 && right + 1 == points.len();
-    let exact_key = |point: Point3| {
-        let key = |value: f64| {
-            if value == 0.0 {
-                0
-            } else {
-                value.to_bits()
-            }
-        };
-        (key(point.x), key(point.y), key(point.z))
-    };
-    let mut exact_points = None;
-    let mut cells = HashMap::new();
-    let cell_size = resolution * 0.5;
-    for (index, point) in points.iter().copied().enumerate() {
-        if cell_size <= 0.0 {
-            let exact_points = exact_points.get_or_insert_with(HashMap::new);
-
-            if let Some(previous) = exact_points.insert(exact_key(point), index) {
-                if !allowed_endpoint_pair(previous, index) {
-                    return true;
-                }
-            }
-            continue;
-        }
-        let cell_index = |value: f64| {
-            let index = (value / cell_size).floor();
-            cadmpeg_core::convert::truncate_f64_to_i128(index)
-        };
-        let Some((x, y, z)) = cell_index(point.x)
-            .zip(cell_index(point.y))
-            .zip(cell_index(point.z))
-            .map(|((x, y), z)| (x, y, z))
-        else {
-            let exact_points = exact_points.get_or_insert_with(HashMap::new);
-
-            if let Some(previous) = exact_points.insert(exact_key(point), index) {
-                if !allowed_endpoint_pair(previous, index) {
-                    return true;
-                }
-            }
-            continue;
-        };
-        for dx in -2_i128..=2 {
-            for dy in -2_i128..=2 {
-                for dz in -2_i128..=2 {
-                    let Some(neighbor) = x
-                        .checked_add(dx)
-                        .zip(y.checked_add(dy))
-                        .zip(z.checked_add(dz))
-                        .map(|((x, y), z)| (x, y, z))
-                    else {
-                        continue;
-                    };
-                    let Some(&(previous, previous_point)) = cells.get(&neighbor) else {
-                        continue;
-                    };
-                    if points_coincident(point, previous_point, resolution)
-                        && !allowed_endpoint_pair(previous, index)
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        cells.entry((x, y, z)).or_insert((index, point));
-    }
-    false
-}
-
-fn has_form_63_self_intersection(points: &[Point3]) -> bool {
-    let planar_points = points
-        .iter()
-        .map(|point| [point.x, point.y])
-        .collect::<Vec<_>>();
-    super::geometry::planar_polyline_has_self_intersection(&planar_points)
-}
-
 pub(super) fn project(
-    ir: &mut CadIr,
-    directory: &[DirectoryEntry],
-    parameters: &[ParameterRecord],
-    global: &ProjectedGlobal,
+    input: &mut WireProjectionInput<'_, '_>,
     limits: super::geometry::ProjectionLimits,
-    ctx: &DecodeContext<'_>,
-    sequences: &mut super::geometry::SourceSequences,
-) -> Result<CopiousProjectionOutcome, CodecError> {
-    let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+) -> Result<WireProjectionOutcome, CodecError> {
+    let WireProjectionInput {
+        ir,
+        directory,
+        entries,
+        records,
+        global,
+        ctx,
+        sequences,
+    } = input;
+    let (directory, global, ctx) = (*directory, *global, *ctx);
+    let (ir, sequences) = (&mut **ir, &mut **sequences);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut wire_edges = Vec::new();
@@ -329,14 +198,8 @@ pub(super) fn project(
             || (matches!(entry.form, 11..=13)
                 && tuple_count == 1
                 && matches!(global.global_table(), GlobalTable::V4_0));
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
+        let transform = match entry_transform(entry, entries, records, global.matrix_context(), ctx)
+        {
             Ok(transform) => transform,
             Err(error) => {
                 let message = error.non_resource()?;
@@ -354,7 +217,7 @@ pub(super) fn project(
                     record,
                     message.needs(),
                     message.cause(),
-                    copious_note(entry, format_args!("{message}")),
+                    copious_domain(entry).note(entry, format_args!("{message}")),
                 );
                 continue;
             }
@@ -443,15 +306,7 @@ pub(super) fn project(
             continue;
         };
         if presentation_form(entry.form) {
-            push_attributed_loss(
-                &mut losses,
-                entry,
-                crate::loss::IgesLossCode::DisplayDataNotProjected,
-                format_args!(
-                    "IGES entity type {} form {} display data was not projected: copious presentation tuples have no neutral display carrier",
-                    entry.entity_type, entry.form
-                ),
-            );
+            decoded.insert(entry.sequence);
             continue;
         }
         if projects_as_points {
@@ -470,11 +325,9 @@ pub(super) fn project(
                     .push(Point::new(point.clone(), position, None));
 
                 ctx.charge_entities(1, "iges_geometry_copious")?;
-                ir.geometry.vertices.push(Vertex {
-                    id: vertex.clone(),
-                    point,
-                    tolerance: None,
-                });
+                ir.geometry
+                    .vertices
+                    .push(Vertex::new(vertex.clone(), point));
 
                 free_vertices.push(vertex);
             }
@@ -483,9 +336,7 @@ pub(super) fn project(
         }
         let points: Vec<_> = positions.iter().map(|position| position.get()).collect();
         let resolution = global.minimum_resolution_mm();
-        if entry.form == 63 && !points_coincident(points[0], points[points.len() - 1], resolution) {
-            // The Global coincidence rule tests the closure against a
-            // positive field 19; a zero resolution states no tolerance.
+        if entry.form == 63 && !points_coincide(points[0], points[points.len() - 1], resolution) {
             let cause = if resolution > 0.0 {
                 Cause::Unreadable
             } else {
@@ -499,7 +350,9 @@ pub(super) fn project(
             );
             continue;
         }
-        if entry.form == 63 && has_forbidden_form_63_duplicate(&points, resolution) {
+        if entry.form == 63
+            && super::geometry::closed_polyline_has_duplicate(&points, resolution, |point| *point)
+        {
             let reason = if points.len() == 2 {
                 "simple closed path has no non-zero segment"
             } else {
@@ -525,7 +378,10 @@ pub(super) fn project(
             );
             continue;
         }
-        if entry.form == 63 && has_form_63_self_intersection(&definition_points) {
+        if entry.form == 63 && {
+            let planar: Vec<_> = definition_points.iter().map(|p| [p.x, p.y]).collect();
+            super::geometry::planar_polyline_has_self_intersection(&planar)
+        } {
             push_copious_loss(
                 &mut losses,
                 entry,
@@ -594,7 +450,7 @@ pub(super) fn project(
         decoded.insert(entry.sequence);
     }
 
-    Ok(CopiousProjectionOutcome {
+    Ok(WireProjectionOutcome {
         decoded,
         losses,
         wire_edges,

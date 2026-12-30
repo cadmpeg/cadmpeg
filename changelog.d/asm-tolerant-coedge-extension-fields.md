@@ -1,0 +1,1 @@
+Fusion and Inventor parts keep the fields of a tolerant coedge whose last number is not zero, and its own curve when that curve agrees with the edge. Before, such a record reported an unread extension tail.

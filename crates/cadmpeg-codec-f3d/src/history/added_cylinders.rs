@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The bend cylinders that a sheet-metal feature adds to the model.
 
-use super::EPS_HISTORY_PARALLEL_DIRECTIONS_E7;
-use crate::history_records::states::scope_state_pair;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::states::scope_state_pair;
+use cadmpeg_f3d_native::history_records::{
     same_axis_line, AsmHistoricalCylinder, AsmHistoricalTopology, AsmHistory,
 };
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use std::sync::Arc;
 
-/// The states before and after one feature, for the cylinders it adds.
+/// Sine bound matching cosine tolerance `1e-7`: `sqrt(eps * (2 - eps))`.
+const PARALLEL_DIRECTION_SINE: f64 = 4.472_135_843_196_179e-4;
+
 pub(super) struct AddedCylinders<'a> {
     pub(super) before: Arc<AsmHistoricalTopology>,
     after: Arc<AsmHistoricalTopology>,
@@ -38,8 +41,6 @@ impl<'a> AddedCylinders<'a> {
     }
 }
 
-/// The inner and the outer radius of two cylinders about one axis line. The
-/// inner radius can be zero.
 pub(super) fn coaxial_radii(
     first: &AsmHistoricalCylinder,
     second: &AsmHistoricalCylinder,
@@ -55,17 +56,11 @@ pub(super) fn coaxial_radii(
 }
 
 pub(super) fn parallel_directions(left: Vector3, right: Vector3) -> bool {
-    let left_length = left.norm();
-    let right_length = right.norm();
-    if !(left_length.is_finite()
-        && left_length > 0.0
-        && right_length.is_finite()
-        && right_length > 0.0)
-    {
+    let (Some(left), Some(right)) = (
+        UnitVector3::normalized(left),
+        UnitVector3::normalized(right),
+    ) else {
         return false;
-    }
-    let dot = left
-        .scale(1.0 / left_length)
-        .dot(right.scale(1.0 / right_length));
-    dot.is_finite() && (dot.abs() - 1.0).abs() <= EPS_HISTORY_PARALLEL_DIRECTIONS_E7
+    };
+    parallel::directions(left, right, PARALLEL_DIRECTION_SINE).is_some()
 }

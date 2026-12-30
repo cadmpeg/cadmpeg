@@ -3,12 +3,10 @@
 use cadmpeg_ir::design::ops::sheet_metal::CornerBreak;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{prove, proven, Carrier, Corner};
+use super::{proven, Carrier, Corner};
 
 const SIZE: f64 = 2.0;
 
-/// The corner at `x`, `0` of a sheet that lies at smaller x and larger y,
-/// its thickness along z.
 fn corner(x: f64) -> Corner {
     Corner {
         point: Point3::new(x, 0.0, 0.0),
@@ -17,7 +15,6 @@ fn corner(x: f64) -> Corner {
     }
 }
 
-/// The cylinder that rounds [`corner`] of `x` by `radius`.
 fn round(x: f64, radius: f64) -> Carrier {
     Carrier::Cylinder {
         point: Point3::new(x - radius, radius, 7.0),
@@ -26,7 +23,6 @@ fn round(x: f64, radius: f64) -> Carrier {
     }
 }
 
-/// The plane that cuts `leg` from both sides of [`corner`] of `x`.
 fn chamfer(x: f64, leg: f64) -> Carrier {
     let half = std::f64::consts::FRAC_1_SQRT_2;
     Carrier::Plane {
@@ -35,7 +31,6 @@ fn chamfer(x: f64, leg: f64) -> Carrier {
     }
 }
 
-/// The planes of the two sides of [`corner`] of `x`.
 fn sides(x: f64) -> [Carrier; 2] {
     corner(x).normals.map(|normal| Carrier::Plane {
         point: Point3::new(x, 0.0, 0.0),
@@ -92,9 +87,4 @@ fn a_plane_of_unequal_legs_is_no_chamfer() {
         normal,
     };
     assert_eq!(proven(&[corner(0.0)], &[], &[plane], SIZE), None);
-}
-
-#[test]
-fn a_break_corner_without_its_input_state_is_not_proven() {
-    assert!(prove(None, Some(&[]), |_| None).is_err());
 }

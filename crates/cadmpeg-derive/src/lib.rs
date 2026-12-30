@@ -10,14 +10,46 @@
 //!   reading payloads through `cadmpeg_core::tagged`.
 //! - `#[derive(StructuralOrd)]` derives
 //!   `cadmpeg_ir::structural_order::StructuralOrd` from the type declaration.
+//! - `#[derive(Identities)]` generates the walks over the identities and the
+//!   numbers of a CADIR record.
+//! - `#[derive(New)]` generates the constructor `new`, which takes the fields
+//!   that a record must state and leaves each optional field unstated.
+//! - `#[derive(WireCode)]` generates ordinal/wire-code accessors, `From<Self>`,
+//!   and `TryFrom<Wire>` for data-free enums.
 
 use proc_macro::{Delimiter, LexError, TokenStream, TokenTree};
 
+mod attrs;
+mod identities;
+mod lanes;
+mod new;
 mod structural;
 mod tagged;
+mod wire_code;
 
 /// Derives a `Deserialize` that reads a data-free enum from its variant's
 /// name alone.
+///
+/// Refuses serde attributes that give the enum another wire form:
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::DeserializeName)]
+/// #[serde(tag = "kind")]
+/// enum Tagged {
+///     A,
+/// }
+/// ```
+///
+/// The same holds for an attribute of a variant:
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::DeserializeName)]
+/// enum Variant {
+///     A,
+///     #[serde(untagged)]
+///     B,
+/// }
+/// ```
 #[proc_macro_derive(DeserializeName, attributes(serde))]
 pub fn deserialize_name(input: TokenStream) -> TokenStream {
     tokens(parse(input).map(|enumeration| expand(&enumeration)))
@@ -43,8 +75,86 @@ pub fn one_zero(input: TokenStream) -> TokenStream {
     tokens(structural::derive_one_zero(input))
 }
 
-/// The tokens of a derive's `expanded` text, or of the `compile_error!` that
-/// states why there is none.
+/// Derives the walks of `cadmpeg_ir` over the identities and the numbers of a
+/// record. `#[identities(none)]` on a type states that it holds no identity;
+/// its numbers then need `OneZero`. `#[identities(literal)]` on a field keeps
+/// the field's text when identities are renamed.
+#[proc_macro_derive(Identities, attributes(identities))]
+pub fn identities(input: TokenStream) -> TokenStream {
+    tokens(identities::derive(input))
+}
+
+/// Derives `new`, which takes each required field in declared order and leaves
+/// each optional one unstated.
+///
+/// ```
+/// #[derive(cadmpeg_derive::New)]
+/// struct Edge {
+///     id: u32,
+///     name: Option<String>,
+///     uses: Vec<u32>,
+/// }
+///
+/// let edge = Edge { uses: vec![1], ..Edge::new(7) };
+/// assert_eq!((edge.id, edge.name, edge.uses), (7, None, vec![1]));
+/// ```
+///
+/// A record without an optional field has no use for it:
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::New)]
+/// struct Point {
+///     x: f64,
+/// }
+/// ```
+#[proc_macro_derive(New)]
+pub fn new_record(input: TokenStream) -> TokenStream {
+    tokens(new::derive(input))
+}
+
+/// Derives `LaneValue`, `admit`, and `to_raw` for a raw/finite construction
+/// record in `cadmpeg-ir`.
+#[proc_macro_derive(LaneRecord)]
+pub fn lane_record(input: TokenStream) -> TokenStream {
+    tokens(lanes::derive(input))
+}
+
+/// Derives ordinal/wire-code accessors, `From<Self>`, and `TryFrom<Wire>` for a
+/// data-free enum from `#[wire(repr = ..., ...)]`.
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::WireCode)]
+/// enum MissingAttr {
+///     A,
+/// }
+/// ```
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::WireCode)]
+/// #[wire(repr = u8, start = 0)]
+/// enum HoldsData {
+///     A(u8),
+/// }
+/// ```
+///
+/// An implicit variant after a non-integer code is rejected instead of reusing
+/// a stale counter:
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::WireCode)]
+/// #[wire(repr = u8, start = 0x5b, error = "bad code")]
+/// enum StaleCounter {
+///     A,
+///     #[wire(code = b'S')]
+///     Solid,
+///     C,
+/// }
+/// ```
+#[proc_macro_derive(WireCode, attributes(wire))]
+pub fn wire_code(input: TokenStream) -> TokenStream {
+    tokens(wire_code::derive(input))
+}
+
 fn tokens(expanded: Result<String, String>) -> TokenStream {
     expanded
         .unwrap_or_else(|message| compile_error(&message))
@@ -57,9 +167,7 @@ fn compile_error(message: &str) -> String {
     format!("::core::compile_error!({message:?});")
 }
 
-/// The container keys that give an enum another wire form than its
-/// variant's name.
-const REFUSED_KEYS: [&str; 9] = [
+const REFUSED_KEYS: [&str; 12] = [
     "tag",
     "content",
     "untagged",
@@ -69,6 +177,9 @@ const REFUSED_KEYS: [&str; 9] = [
     "transparent",
     "variant_identifier",
     "field_identifier",
+    "with",
+    "serialize_with",
+    "deserialize_with",
 ];
 
 struct Enumeration {
@@ -82,30 +193,49 @@ struct Variant {
     serde: Vec<String>,
 }
 
+/// The `#[serde(...)]` attributes at `tokens[*at..]`, all of which keep a
+/// variant's name as its wire form.
+fn naming_attrs(tokens: &[TokenTree], at: &mut usize) -> Result<Vec<String>, String> {
+    attrs::outer_serde_attrs(tokens, at, "DeserializeName")?
+        .into_iter()
+        .map(|attribute| {
+            let refused = attribute
+                .items
+                .iter()
+                .find(|item| REFUSED_KEYS.contains(&item.key.as_str()));
+            match refused {
+                Some(item) => Err(format!(
+                    "DeserializeName reads the variant's name; serde `{}` gives the enum another wire form",
+                    item.key
+                )),
+                None => Ok(attribute.raw),
+            }
+        })
+        .collect()
+}
+
 fn parse(input: TokenStream) -> Result<Enumeration, String> {
-    let mut tokens = input.into_iter().peekable();
-    let serde = attributes(&mut tokens)?;
-    for attribute in &serde {
-        if let Some(key) = REFUSED_KEYS.iter().find(|key| states_key(attribute, key)) {
-            return Err(format!(
-                "DeserializeName reads the variant's name; serde `{key}` gives the enum another wire form"
-            ));
-        }
-    }
-    let keyword = tokens.by_ref().find_map(|token| match token {
-        TokenTree::Ident(ident) if ["enum", "struct", "union"].contains(&&*ident.to_string()) => {
-            Some(ident.to_string())
-        }
-        _ => None,
+    let tokens: Vec<TokenTree> = input.into_iter().collect();
+    let mut at = 0;
+    let serde = naming_attrs(&tokens, &mut at)?;
+    let keyword = tokens[at..].iter().position(|token| {
+        matches!(attrs::unwrapped(token), TokenTree::Ident(ident)
+            if ["enum", "struct", "union"].contains(&&*ident.to_string()))
     });
-    if keyword.as_deref() != Some("enum") {
+    let Some(offset) = keyword else {
+        return Err("DeserializeName derives the reader of an enum".to_owned());
+    };
+    at += offset;
+    if tokens[at].to_string() != "enum" {
         return Err("DeserializeName derives the reader of an enum".to_owned());
     }
-    let name = match tokens.next() {
+    at += 1;
+    let name = match tokens.get(at).map(attrs::unwrapped) {
         Some(TokenTree::Ident(ident)) => ident.to_string(),
         _ => return Err("DeserializeName derives the reader of an enum".to_owned()),
     };
-    let body = match tokens.next() {
+    at += 1;
+    let body = match tokens.get(at) {
         Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Brace => group.stream(),
         _ => {
             return Err(format!(
@@ -121,113 +251,36 @@ fn parse(input: TokenStream) -> Result<Enumeration, String> {
     })
 }
 
-/// Reads the outer attributes at the head of `tokens` and returns the text
-/// of each `#[serde(...)]` among them.
-fn attributes(
-    tokens: &mut std::iter::Peekable<proc_macro::token_stream::IntoIter>,
-) -> Result<Vec<String>, String> {
-    let mut serde = Vec::new();
-    while matches!(tokens.peek(), Some(TokenTree::Punct(punct)) if punct.as_char() == '#') {
-        tokens.next();
-        let Some(TokenTree::Group(group)) = tokens.next() else {
-            return Err("DeserializeName cannot read an attribute".to_owned());
-        };
-        let meta = transparent(group.stream());
-        match meta.clone().into_iter().next() {
-            Some(TokenTree::Ident(ident)) if ident.to_string() == "serde" => {
-                serde.push(format!("[{meta}]"));
-            }
-            Some(TokenTree::Ident(ident))
-                if ident.to_string() == "cfg_attr" && names_serde(&meta) =>
-            {
-                return Err(
-                    "DeserializeName reads serde attributes stated without a condition".to_owned(),
-                );
-            }
-            Some(TokenTree::Ident(ident)) if ident.to_string() == "cfg" => {
-                return Err("DeserializeName reads variants stated without a condition".to_owned());
-            }
-            _ => {}
-        }
-    }
-    Ok(serde)
-}
-
-/// `stream` without the invisible group a `macro_rules!` fragment arrives
-/// in, where the stream is one such group.
-fn transparent(stream: TokenStream) -> TokenStream {
-    let mut tokens = stream.clone().into_iter();
-    match (tokens.next(), tokens.next()) {
-        (Some(TokenTree::Group(group)), None) if group.delimiter() == Delimiter::None => {
-            transparent(group.stream())
-        }
-        _ => stream,
-    }
-}
-
-fn names_serde(stream: &TokenStream) -> bool {
-    stream.clone().into_iter().any(|token| match token {
-        TokenTree::Ident(ident) => ident.to_string() == "serde",
-        TokenTree::Group(group) => names_serde(&group.stream()),
-        _ => false,
-    })
-}
-
-/// Whether the attribute text `#[serde(...)]` states `key` among its
-/// top-level arguments.
-fn states_key(attribute: &str, key: &str) -> bool {
-    let Ok(stream) = attribute.parse::<TokenStream>() else {
-        return false;
-    };
-    let Some(TokenTree::Group(bracket)) = stream.into_iter().nth(1) else {
-        return false;
-    };
-    let Some(TokenTree::Group(arguments)) = bracket.stream().into_iter().nth(1) else {
-        return false;
-    };
-    let mut at_start = true;
-    for token in arguments.stream() {
-        match &token {
-            TokenTree::Ident(ident) if at_start && ident.to_string() == key => return true,
-            TokenTree::Punct(punct) if punct.as_char() == ',' => {
-                at_start = true;
-                continue;
-            }
-            _ => {}
-        }
-        at_start = false;
-    }
-    false
-}
-
 fn variants(owner: &str, body: TokenStream) -> Result<Vec<Variant>, String> {
+    let tokens: Vec<TokenTree> = body.into_iter().collect();
     let mut found = Vec::new();
-    let mut tokens = body.into_iter().peekable();
-    while tokens.peek().is_some() {
-        let serde = attributes(&mut tokens)?;
-        let name = match tokens
-            .next()
-            .map(|token| transparent(token.into()).into_iter().collect::<Vec<_>>())
-            .as_deref()
-        {
-            Some([TokenTree::Ident(ident)]) => ident.to_string(),
+    let mut at = 0;
+    while at < tokens.len() {
+        let serde = naming_attrs(&tokens, &mut at)?;
+        let name = match tokens.get(at).map(attrs::unwrapped) {
+            Some(TokenTree::Ident(ident)) => ident.to_string(),
             _ => return Err(format!("DeserializeName cannot read a variant of {owner}")),
         };
-        match tokens.peek() {
+        at += 1;
+        match tokens.get(at) {
             Some(TokenTree::Group(_)) => {
                 return Err(format!(
                     "DeserializeName reads a data-free enum; {owner}::{name} holds data"
                 ));
             }
             Some(TokenTree::Punct(punct)) if punct.as_char() == '=' => {
-                for token in tokens.by_ref() {
-                    if matches!(&token, TokenTree::Punct(punct) if punct.as_char() == ',') {
+                at += 1;
+                while at < tokens.len() {
+                    let is_comma =
+                        matches!(&tokens[at], TokenTree::Punct(punct) if punct.as_char() == ',');
+                    at += 1;
+                    if is_comma {
                         break;
                     }
                 }
             }
             Some(TokenTree::Punct(punct)) if punct.as_char() == ',' => {
-                tokens.next();
+                at += 1;
             }
             None => {}
             Some(_) => return Err(format!("DeserializeName cannot read {owner}::{name}")),
@@ -250,14 +303,12 @@ fn expand(enumeration: &Enumeration) -> String {
     } = enumeration;
     let mut container = String::new();
     for attribute in serde {
-        container.push('#');
         container.push_str(attribute);
     }
     let mut shadow = String::new();
     let mut arms = String::new();
     for variant in variants {
         for attribute in &variant.serde {
-            shadow.push('#');
             shadow.push_str(attribute);
         }
         shadow.push_str(&variant.name);

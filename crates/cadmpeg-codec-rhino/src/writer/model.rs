@@ -1,5 +1,6 @@
 use cadmpeg_ir::codec::write::required_edge_ends;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -14,14 +15,19 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Loop, Sense, Vertex};
+use cadmpeg_ir::topology::loop_order::open_joints;
+use cadmpeg_ir::topology::radial_rings;
+use cadmpeg_ir::topology::{
+    Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, Sense, Vertex,
+};
 
 use crate::loss::RhinoLossCode;
 
+use super::trims::{validate_singular_trim, validate_trim, TrimEnd};
 use super::{
     admit_pcurve, check_frame, check_nurbs_curve, check_nurbs_surface, close_point,
-    generated_projected_brep_c2_curve, planar_trim_within, singular_trim_iso,
-    stated_write_tolerance, validate_nurbs_trim, validate_singular_trim, EPS_WRITE_DEGENERATE,
+    generated_projected_brep_c2_curve, per_axis_close, singular_trim_iso, stated_write_tolerance,
+    EPS_WRITE_DEGENERATE,
 };
 
 pub(super) struct WritableModel<'a> {
@@ -32,29 +38,86 @@ pub(super) struct WritableModel<'a> {
     pub(super) loops: Vec<WritableLoop<'a>>,
     pub(super) faces: Vec<WritableFace<'a>>,
     pub(super) surfaces: Vec<WritableFaceSurface<'a>>,
-    /// The losses of the Brep write: `export:record.invalid` for each record
-    /// it writes although its geometry disagrees, and
-    /// `rhino:writer.attributes-omitted` for the face names and colors a Brep
-    /// face does not hold.
     pub(super) losses: Vec<LossNote>,
-    /// The trims of the measured faces ([`Self::try_new`]) that leave
-    /// their edges.
     pub(super) trim_misses: Vec<TrimMiss>,
 }
 
-/// A trim of a measured face that fails a Brep write check at its trim
-/// tolerance: one that leaves its edge curve or its coedge's vertices by more
-/// than that tolerance or cannot be measured, leaves the parameter domain of
-/// its NURBS surface, or, singular, leaves its vertex. The face, and the edge
-/// with the finding.
 pub(super) struct TrimMiss {
     pub(super) face: String,
     pub(super) reason: String,
 }
 
+/// The trims of one conversion of a scope that were measured against their
+/// edges, so that writing the scope again without some faces measures the rest
+/// once.
+#[derive(Default)]
+pub(super) struct TrimChecks {
+    /// The faces that a miss leaves out.
+    refusable: BTreeSet<String>,
+    met: RefCell<HashSet<String>>,
+}
+
+impl TrimChecks {
+    pub(super) fn new(refusable: BTreeSet<String>) -> Self {
+        Self {
+            refusable,
+            met: RefCell::default(),
+        }
+    }
+
+    pub(super) fn forget(&mut self) {
+        self.met.get_mut().clear();
+    }
+
+    fn check(
+        &self,
+        coedge: &Coedge,
+        measure: impl FnOnce() -> Result<Option<String>, CodecError>,
+    ) -> Result<Option<String>, CodecError> {
+        if self.met.borrow().contains(coedge.id.as_str()) {
+            return Ok(None);
+        }
+        let finding = measure()?;
+        if finding.is_none() {
+            self.met.borrow_mut().insert(coedge.id.as_str().to_owned());
+        }
+        Ok(finding)
+    }
+
+    fn miss(&self, face: &Face, coedge: &Coedge, finding: &str) -> Option<TrimMiss> {
+        let face = face.id.as_str();
+        self.refusable.contains(face).then(|| TrimMiss {
+            face: face.to_owned(),
+            reason: format!("edge {}: {finding}", coedge.edge.as_str()),
+        })
+    }
+}
+
 pub(super) struct WritableVertex<'a> {
     pub(super) source: &'a Vertex,
     pub(super) point: Point3,
+    pub(super) tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
+}
+
+impl WritableVertex<'_> {
+    fn source_trim_end(&self, tolerance: f64) -> TrimEnd {
+        TrimEnd {
+            point: self.point,
+            reach: self
+                .source
+                .tolerance
+                .map_or(tolerance, |own| own.get().max(tolerance)),
+        }
+    }
+
+    fn trim_end(&self, tolerance: f64) -> TrimEnd {
+        TrimEnd {
+            point: self.point,
+            reach: self
+                .tolerance
+                .map_or(tolerance, |own| own.get().max(tolerance)),
+        }
+    }
 }
 
 pub(super) struct WritableEdge<'a> {
@@ -74,13 +137,11 @@ pub(super) enum WritableEdgeCurve<'a> {
 }
 
 impl WritableEdgeCurve<'_> {
-    /// The edge curve's point at `parameter`, or why it has no finite point
-    /// there. A NURBS parameter outside the evaluable domain has no value.
     pub(super) fn point(
         self,
         ctx: &DecodeContext<'_>,
         parameter: FiniteReal,
-    ) -> Result<cadmpeg_ir::units::FinitePoint3, cadmpeg_ir::eval::EvaluationFailure<Point3>> {
+    ) -> Result<cadmpeg_ir::scalar::FinitePoint3, cadmpeg_ir::eval::EvaluationFailure<Point3>> {
         match self {
             Self::Line(line) => cadmpeg_ir::eval::decode::curve_point(
                 cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
@@ -98,13 +159,9 @@ impl WritableEdgeCurve<'_> {
     }
 }
 
-/// The edge a trim runs along.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TrimEdge {
-    /// The edge at this position of [`WritableModel::edges`].
     Edge(usize),
-    /// A singular edge, which a 3DM Brep holds as no edge: the trim's ends
-    /// meet at the vertex at this position.
     Singular(usize),
 }
 
@@ -118,11 +175,8 @@ pub(super) struct WritableCoedge<'a> {
     /// coedge's way on a forward face and the other way on a reversed face.
     pub(super) reversed: bool,
     pub(super) c2: ([u8; 16], Vec<u8>),
-    /// The trim's parameter interval: its pcurve's, or its edge's where the
-    /// trim is the edge's projection.
     pub(super) domain: [f64; 2],
     pub(super) fit_tolerance: f64,
-    /// The 3DM iso value of the trim.
     pub(super) iso: i32,
 }
 
@@ -130,16 +184,21 @@ pub(super) struct WritablePcurve<'a> {
     pub(super) source: &'a Pcurve,
     pub(super) payload: ([u8; 16], Vec<u8>),
     pub(super) domain_extent_points: Vec<cadmpeg_ir::math::Point2>,
-    /// The parameter interval the trim runs over.
     pub(super) domain: [f64; 2],
-    /// Whether `payload` runs the pcurve record backwards over `domain`.
     pub(super) reversed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ResolvedLoopRole {
+    Outer,
+    Inner,
 }
 
 pub(super) struct WritableLoop<'a> {
     pub(super) source: &'a Loop,
     pub(super) face: usize,
     pub(super) coedges: Vec<usize>,
+    pub(super) role: ResolvedLoopRole,
 }
 
 pub(super) struct WritableFace<'a> {
@@ -148,15 +207,12 @@ pub(super) struct WritableFace<'a> {
     pub(super) loops: Vec<usize>,
 }
 
-/// A free curve admitted for native Rhino object writing.
 pub(super) struct WritableObjectCurve<'a> {
     geometry: ObjectCurveGeometry<'a>,
 }
 
 enum ObjectCurveGeometry<'a> {
-    /// A circle, or its arc over an angle range of at most one turn.
     Circle(&'a cadmpeg_ir::geometry::analytic::CircleCurve, [f64; 2]),
-    /// A bounded line: its endpoints and its parameter range.
     Line {
         from: Point3,
         to: Point3,
@@ -166,7 +222,6 @@ enum ObjectCurveGeometry<'a> {
 }
 
 impl<'a> WritableObjectCurve<'a> {
-    /// Admits a free curve with writable attributes and geometry.
     pub(super) fn try_new(curve: &'a cadmpeg_ir::geometry::Curve) -> Result<Self, CodecError> {
         let geometry = match &curve.geometry {
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
@@ -209,7 +264,7 @@ impl<'a> WritableObjectCurve<'a> {
                 }
             }
             CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)) => {
-                let nurbs = polyline_nurbs(polyline).map_err(|error| {
+                let nurbs = polyline.to_nurbs().map_err(|error| {
                     CodecError::NotImplemented(format!(
                         "polyline {} has no degree-1 NURBS form: {error}",
                         curve.id.as_str()
@@ -253,7 +308,6 @@ impl<'a> WritableObjectCurve<'a> {
         Ok(Self { geometry })
     }
 
-    /// Encodes the admitted curve as a native class payload.
     pub(super) fn payload(&self) -> Result<([u8; 16], Vec<u8>), CodecError> {
         Ok(match &self.geometry {
             ObjectCurveGeometry::Line { from, to, domain } => (
@@ -282,39 +336,6 @@ impl<'a> WritableObjectCurve<'a> {
     }
 }
 
-/// The degree-1 NURBS curve through the samples of `polyline`, at their
-/// stated parameters or, where it states none, at their indexes.
-fn polyline_nurbs(
-    polyline: &cadmpeg_ir::geometry::sampled::PolylineCurve,
-) -> Result<NurbsCurve, String> {
-    let points = polyline
-        .points()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
-        .collect::<Vec<_>>();
-    if points.len() < 2 {
-        return Err("it holds one sample".into());
-    }
-    let parameters = match polyline.parameters() {
-        Some(parameters) => parameters.map(FiniteReal::get).collect::<Vec<_>>(),
-        None => (0..points.len())
-            .map(|index| {
-                cadmpeg_core::convert::f64_from_index(index)
-                    .ok_or_else(|| "a sample index exceeds the f64 range".to_owned())
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-    };
-    let (Some(first), Some(last)) = (parameters.first(), parameters.last()) else {
-        return Err("it holds no sample".into());
-    };
-    let knots = std::iter::once(*first)
-        .chain(parameters.iter().copied())
-        .chain(std::iter::once(*last))
-        .collect::<Vec<_>>();
-    let poles = cadmpeg_ir::geometry::nurbs::NurbsPoles3::from_lanes(points, None)
-        .map_err(|error| error.to_string())?;
-    NurbsCurve::new(1, knots, poles, false).map_err(|error| error.to_string())
-}
-
 #[derive(Clone, Copy)]
 pub(super) enum WritableFaceSurface<'a> {
     Plane {
@@ -324,8 +345,6 @@ pub(super) enum WritableFaceSurface<'a> {
     },
     Nurbs {
         surface: &'a NurbsSurface,
-        /// Pole count at the archive's own lane width, proven by
-        /// `check_nurbs_surface` when the surface was admitted.
         pole_count: i32,
     },
 }
@@ -399,7 +418,6 @@ fn positions<'a>(
     Ok(positions)
 }
 
-/// The position of the first record with each identifier.
 fn first_positions<'a>(ids: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, usize> {
     let mut positions = BTreeMap::new();
     for (position, id) in ids.enumerate() {
@@ -416,13 +434,10 @@ fn resolve(positions: &BTreeMap<&str, usize>, id: &str) -> Result<usize, CodecEr
 }
 
 impl<'a> WritableModel<'a> {
-    /// The writable Brep of `ir`, with the trims of the faces of `measured`
-    /// that a check finds off their edges measured against their trim
-    /// tolerance.
     pub(super) fn try_new(
         ctx: &DecodeContext<'_>,
         ir: &'a CadIr,
-        measured: &BTreeSet<String>,
+        trims: &TrimChecks,
         write_face_colors: bool,
     ) -> Result<Self, CodecError> {
         let model = &ir.model;
@@ -473,11 +488,8 @@ impl<'a> WritableModel<'a> {
                 "Brep writing requires one shell with one carrier for each face and edge".into(),
             ));
         }
-        if geometry
-            .complete_body_regions(&body.id)
-            .is_none_or(|regions| regions.count() != 1)
-            || geometry.complete_shells(&geometry.regions[0]).is_none()
-        {
+        let shells = geometry.child_lists().complete_body_shells(&body.id);
+        if shells.is_none_or(|regions| regions.len() != 1) {
             return Err(CodecError::NotImplemented(
                 "Brep writing requires a body that states every region, shell, face, and loop"
                     .into(),
@@ -509,24 +521,32 @@ impl<'a> WritableModel<'a> {
         let mut ordered_vertices = Vec::new();
         match layout {
             Layout::SingleFace => {
-                if !geometry.faces[0].loops.boundary().is_some_and(|loops| {
-                    loops
-                        .iter()
-                        .eq(geometry.loops.iter().map(|loop_| &loop_.id))
-                }) {
+                let original_loops =
+                    positions(geometry.loops.iter().map(|loop_| loop_.id.as_str()))?;
+                let boundary = geometry.faces[0].loops.boundary().ok_or_else(|| {
+                    CodecError::Malformed("single-face loop membership is inconsistent".into())
+                })?;
+                if boundary.len() != geometry.loops.len() {
                     return Err(CodecError::Malformed(
-                        "single-face loop order is inconsistent".into(),
+                        "single-face loop membership is inconsistent".into(),
                     ));
                 }
+                let mut seen_loops = BTreeSet::new();
                 let mut used_edges = BTreeSet::new();
                 let mut used_vertices = BTreeSet::new();
-                for loop_ in &geometry.loops {
+                for id in boundary {
+                    if !seen_loops.insert(id.as_str()) {
+                        return Err(CodecError::Malformed(
+                            "single-face loop membership is inconsistent".into(),
+                        ));
+                    }
+                    let loop_ = &geometry.loops[resolve(&original_loops, id.as_str())?];
                     for id in loop_.coedges() {
                         let coedge = &geometry.coedges[resolve(&original_coedges, id.as_str())?];
                         let edge = &geometry.edges[resolve(&original_edges, coedge.edge.as_str())?];
                         if !used_edges.insert(edge.id.as_str()) {
                             return Err(CodecError::NotImplemented(
-                                "planar sheet cannot reuse an edge in one loop".into(),
+                                "single-face Brep cannot reuse an edge in one loop".into(),
                             ));
                         }
                         let ends = required_edge_ends("Rhino", edge)?;
@@ -539,7 +559,7 @@ impl<'a> WritableModel<'a> {
                             &geometry.vertices[resolve(&original_vertices, start.as_str())?];
                         if !used_vertices.insert(vertex.id.as_str()) {
                             return Err(CodecError::Malformed(
-                                "planar loop has repeated traversal vertices".into(),
+                                "single-face Brep loop has repeated traversal vertices".into(),
                             ));
                         }
                         ordered_coedges.push(coedge);
@@ -578,7 +598,7 @@ impl<'a> WritableModel<'a> {
             first_positions(geometry.curves.iter().map(|curve| curve.id.as_str()));
         let pcurve_positions =
             first_positions(geometry.pcurves.iter().map(|pcurve| pcurve.id.as_str()));
-        let vertices = ordered_vertices
+        let mut vertices = ordered_vertices
             .into_iter()
             .map(|vertex| {
                 let point = point_positions
@@ -593,6 +613,7 @@ impl<'a> WritableModel<'a> {
                 Ok(WritableVertex {
                     source: vertex,
                     point: point.position().get(),
+                    tolerance: vertex.tolerance,
                 })
             })
             .collect::<Result<Vec<_>, CodecError>>()?;
@@ -600,6 +621,8 @@ impl<'a> WritableModel<'a> {
         let mut trim_misses = Vec::new();
         let mut edges = Vec::new();
         let mut used_curves = BTreeSet::new();
+        let mut widened_tolerances: Vec<Option<cadmpeg_ir::scalar::PositiveLength>> =
+            vec![None; vertices.len()];
         for edge in ordered_edges {
             let curve_id = edge.curve().ok_or_else(|| {
                 CodecError::NotImplemented(format!(
@@ -716,18 +739,35 @@ impl<'a> WritableModel<'a> {
             let start = resolve(&vertex_positions, ends.start.as_str())?;
             let end = resolve(&vertex_positions, ends.end.as_str())?;
             let tolerance = stated_write_tolerance(edge.tolerance, ir);
-            let reach = |vertex: &WritableVertex<'_>| {
-                vertex
-                    .source
-                    .tolerance
-                    .map_or(tolerance, |own| own.get().max(tolerance))
-            };
-            if !close_point(
-                vertices[start].point,
-                expected_start,
-                reach(&vertices[start]),
-            ) || !close_point(vertices[end].point, expected_end, reach(&vertices[end]))
-            {
+            let mut invalid = false;
+            for (vertex, expected) in [(start, expected_start), (end, expected_end)] {
+                let trim_end = vertices[vertex].source_trim_end(tolerance);
+                if close_point(trim_end.point, expected, trim_end.reach) {
+                    continue;
+                }
+                if per_axis_close(trim_end.point, expected, trim_end.reach) {
+                    let distance = trim_end.point.distance(expected);
+                    if let Some(widened) = cadmpeg_ir::scalar::PositiveLength::new(distance) {
+                        if widened_tolerances[vertex]
+                            .is_none_or(|current| widened.get() > current.get())
+                        {
+                            widened_tolerances[vertex] = Some(widened);
+                        }
+                    }
+                    findings.push(RhinoLossCode::VertexToleranceWidened.note(format!(
+                        "vertex {} tolerance widened from {} to {} mm to match edge {} curve {}",
+                        vertices[vertex].source.id.as_str(),
+                        trim_end.reach,
+                        distance,
+                        edge.id.as_str(),
+                        curve.id.as_str()
+                    )));
+                } else {
+                    invalid = true;
+                    break;
+                }
+            }
+            if invalid {
                 findings.push(record_invalid(
                     EntityKind::Edge,
                     format!(
@@ -747,9 +787,19 @@ impl<'a> WritableModel<'a> {
                 uses: Vec::new(),
             });
         }
+        for (vertex, widened) in vertices.iter_mut().zip(widened_tolerances) {
+            if let Some(widened) = widened {
+                if vertex
+                    .tolerance
+                    .is_none_or(|current| widened.get() > current.get())
+                {
+                    vertex.tolerance = Some(widened);
+                }
+            }
+        }
         if layout == Layout::MultiFace && used_curves.len() != geometry.curves.len() {
             return Err(CodecError::NotImplemented(
-                "multi-face planar sheet requires one distinct line curve per edge".into(),
+                "Brep requires one distinct curve per edge".into(),
             ));
         }
         let surfaces = geometry
@@ -808,7 +858,8 @@ impl<'a> WritableModel<'a> {
             ));
         }
         let mut owned_coedges = BTreeSet::new();
-        let loops = geometry
+        let mut loop_roles = Vec::with_capacity(geometry.loops.len());
+        let mut loops = geometry
             .loops
             .iter()
             .map(|loop_| {
@@ -835,13 +886,34 @@ impl<'a> WritableModel<'a> {
                 if faces[face].source.sense == Sense::Reversed {
                     coedges.reverse();
                 }
+                let declared = faces[face].source.loop_role(&loop_.id);
+                loop_roles.push(declared);
+                let role = match declared {
+                    LoopBoundaryRole::Inner => ResolvedLoopRole::Inner,
+                    LoopBoundaryRole::Outer | LoopBoundaryRole::Unspecified => {
+                        ResolvedLoopRole::Outer
+                    }
+                };
                 Ok(WritableLoop {
                     source: loop_,
                     face,
                     coedges,
+                    role,
                 })
             })
             .collect::<Result<Vec<_>, CodecError>>()?;
+        let mut faces = faces;
+        let face_needs_uv_roles = faces
+            .iter()
+            .map(|face| {
+                face.loops.len() >= 2
+                    && face
+                        .loops
+                        .iter()
+                        .any(|&loop_idx| loop_roles[loop_idx] == LoopBoundaryRole::Unspecified)
+            })
+            .collect::<Vec<_>>();
+        let mut coedge_uvs: Vec<Option<Vec<cadmpeg_ir::math::Point2>>> = Vec::new();
         if owned_coedges.len() != geometry.coedges.len() {
             return Err(CodecError::NotImplemented(
                 "Brep contains orphan coedges".into(),
@@ -870,8 +942,9 @@ impl<'a> WritableModel<'a> {
                         coedge.id.as_str()
                     )));
                 }
-                let face_reversed =
-                    faces[loops[owner_loop].face].source.sense == Sense::Reversed;
+                let face_index = loops[owner_loop].face;
+                let need_uv = face_needs_uv_roles[face_index];
+                let face_reversed = faces[face_index].source.sense == Sense::Reversed;
                 let reversed = (coedge.sense == Sense::Reversed) != face_reversed;
                 let pcurve = match coedge.pcurves.as_slice() {
                     [] => None,
@@ -928,22 +1001,24 @@ impl<'a> WritableModel<'a> {
                             .get(coedge.edge.as_str())
                             .and_then(|(_, edge)| edge.tolerance)
                             .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get);
-                        if let Some(finding) = validate_singular_trim(
-                            ctx,
-                            surfaces[face.surface],
-                            face_tolerance.max(edge_tolerance),
-                            vertices[vertex].point,
-                            &pcurve,
-                        )? {
-                            if measured.contains(face.source.id.as_str()) {
-                                trim_misses.push(TrimMiss {
-                                    face: face.source.id.as_str().to_owned(),
-                                    reason: format!("edge {}: {finding}", coedge.edge.as_str()),
-                                });
-                            }
+                        let finding = trims.check(coedge, || {
+                            validate_singular_trim(
+                                ctx,
+                                surfaces[face.surface],
+                                vertices[vertex].trim_end(face_tolerance.max(edge_tolerance)),
+                                &pcurve,
+                            )
+                        })?;
+                        if let Some(finding) = finding {
+                            trim_misses.extend(trims.miss(face.source, coedge, &finding));
                             findings.push(record_invalid(EntityKind::Pcurve, finding));
                         }
                         let iso = singular_trim_iso(surfaces[face.surface], &pcurve);
+                        coedge_uvs.push(if need_uv {
+                            sample_pcurve_uv(ctx, &pcurve)?
+                        } else {
+                            None
+                        });
                         return Ok(WritableCoedge {
                             source: coedge,
                             edge: TrimEdge::Singular(vertex),
@@ -958,77 +1033,64 @@ impl<'a> WritableModel<'a> {
                     }
                     TrimEdge::Edge(position) => position,
                 };
-                let (c2, domain) = match surfaces[face.surface] {
-                    WritableFaceSurface::Plane { origin, normal, u_axis } => {
-                        let generated = generated_projected_brep_c2_curve(
-                            &vertices, &edges[edge], reversed, origin, normal, u_axis,
-                        )?;
-                        match pcurve {
-                            None => (generated, FiniteReal::raw_array(edges[edge].domain)),
-                            Some(pcurve) => {
-                                if pcurve.payload != generated {
-                                    let finding = format!(
-                                        "pcurve {} does not exactly match its directed planar C3 projection",
-                                        pcurve.source.id.as_str(),
-                                    );
-                                    let (from, to) = if reversed {
-                                        (edges[edge].end, edges[edge].start)
-                                    } else {
-                                        (edges[edge].start, edges[edge].end)
-                                    };
-                                    if measured.contains(face.source.id.as_str())
-                                        && !planar_trim_within(
-                                            ctx,
-                                            (origin, normal, u_axis),
-                                            face_tolerance,
-                                            &edges[edge],
-                                            &edge_samples[edge],
-                                            [vertices[from].point, vertices[to].point],
-                                            &pcurve,
-                                        )?
-                                    {
-                                        trim_misses.push(TrimMiss {
-                                            face: face.source.id.as_str().to_owned(),
-                                            reason: format!(
-                                                "edge {}: pcurve {} does not lie within the trim tolerance of its edge curve and of its coedge's vertices",
-                                                coedge.edge.as_str(),
-                                                pcurve.source.id.as_str(),
-                                            ),
-                                        });
-                                    }
-                                    findings.push(record_invalid(EntityKind::Pcurve, finding));
-                                }
-                                (pcurve.payload, pcurve.domain)
-                            }
-                        }
+                let (c2, domain, uv_samples) = if let Some(pcurve) = pcurve {
+                    let (from, to) = if reversed {
+                        (edges[edge].end, edges[edge].start)
+                    } else {
+                        (edges[edge].start, edges[edge].end)
+                    };
+                    let finding = trims.check(coedge, || {
+                        validate_trim(
+                            ctx,
+                            surfaces[face.surface],
+                            face_tolerance,
+                            &edges[edge],
+                            &edge_samples[edge],
+                            [from, to].map(|vertex| vertices[vertex].trim_end(face_tolerance)),
+                            &pcurve,
+                        )
+                    })?;
+                    if let Some(finding) = finding {
+                        trim_misses.extend(trims.miss(face.source, coedge, &finding));
+                        findings.push(record_invalid(EntityKind::Pcurve, finding));
                     }
-                    WritableFaceSurface::Nurbs { surface, .. } => {
-                        let pcurve = pcurve.ok_or_else(|| {
-                            CodecError::NotImplemented(format!(
-                                "coedge {} has no explicit pcurve", coedge.id.as_str(),
-                            ))
-                        })?;
-                        let (from, to) = if reversed {
-                            (edges[edge].end, edges[edge].start)
-                        } else {
-                            (edges[edge].start, edges[edge].end)
-                        };
-                        let ends = [vertices[from].point, vertices[to].point];
-                        if let Some(finding) = validate_nurbs_trim(
-                            ctx, surface, face_tolerance, &edges[edge], &edge_samples[edge],
-                            ends, &pcurve,
-                        )? {
-                            if measured.contains(face.source.id.as_str()) {
-                                trim_misses.push(TrimMiss {
-                                    face: face.source.id.as_str().to_owned(),
-                                    reason: format!("edge {}: {finding}", coedge.edge.as_str()),
-                                });
-                            }
-                            findings.push(record_invalid(EntityKind::Pcurve, finding));
-                        }
-                        (pcurve.payload, pcurve.domain)
-                    }
+                    let uv_samples = if need_uv {
+                        sample_pcurve_uv(ctx, &pcurve)?
+                    } else {
+                        None
+                    };
+                    (pcurve.payload, pcurve.domain, uv_samples)
+                } else if let WritableFaceSurface::Plane {
+                    origin,
+                    normal,
+                    u_axis,
+                } = surfaces[face.surface]
+                {
+                    let projected = generated_projected_brep_c2_curve(
+                        &vertices,
+                        &edges[edge],
+                        reversed,
+                        origin,
+                        normal,
+                        u_axis,
+                    )?;
+                    let uv_samples = if need_uv {
+                        sample_plane_edge_uv(ctx, &edges[edge], reversed, origin, normal, u_axis)?
+                    } else {
+                        None
+                    };
+                    (
+                        projected,
+                        FiniteReal::raw_array(edges[edge].domain),
+                        uv_samples,
+                    )
+                } else {
+                    return Err(CodecError::NotImplemented(format!(
+                        "coedge {} has no explicit pcurve",
+                        coedge.id.as_str(),
+                    )));
                 };
+                coedge_uvs.push(uv_samples);
                 Ok(WritableCoedge {
                     source: coedge,
                     edge: TrimEdge::Edge(edge),
@@ -1042,6 +1104,13 @@ impl<'a> WritableModel<'a> {
                 })
             })
             .collect::<Result<Vec<_>, CodecError>>()?;
+        trim_misses.extend(resolve_unspecified_loop_roles(
+            &mut faces,
+            &mut loops,
+            &loop_roles,
+            &coedge_uvs,
+            &surfaces,
+        )?);
         if used_pcurves.len() != geometry.pcurves.len() {
             return Err(CodecError::NotImplemented(
                 "orphan Brep pcurves are not writable".into(),
@@ -1059,14 +1128,12 @@ impl<'a> WritableModel<'a> {
             trim_misses,
         };
         for loop_ in &result.loops {
-            for (index, position) in loop_.coedges.iter().copied().enumerate() {
-                let next = loop_.coedges[(index + 1) % loop_.coedges.len()];
-                if result.endpoints(position).1 != result.endpoints(next).0 {
-                    return Err(CodecError::malformed(format_args!(
-                        "loop {} coedge traversal does not close",
-                        loop_.source.id.as_str()
-                    )));
-                }
+            let ends = loop_.coedges.iter().map(|&at| result.endpoints(at));
+            if open_joints(ends).next().is_some() {
+                return Err(CodecError::malformed(format_args!(
+                    "loop {} coedge traversal does not close",
+                    loop_.source.id.as_str()
+                )));
             }
         }
         let mut open_solid_edges = Vec::new();
@@ -1093,26 +1160,16 @@ impl<'a> WritableModel<'a> {
             if body.kind == BodyKind::Solid && uses.len() == 1 {
                 open_solid_edges.push(edge.source.id.as_str().to_owned());
             }
-            let start = uses[0];
-            let mut current = start;
-            let mut ordered = vec![start];
-            while ordered.len() < uses.len() {
-                let next = result.coedges[current].radial_next;
-                if !uses.contains(&next) || ordered.contains(&next) {
-                    return Err(CodecError::malformed(format_args!(
-                        "edge {} radial ring is inconsistent",
-                        edge.source.id.as_str()
-                    )));
-                }
-                ordered.push(next);
-                current = next;
-            }
-            if result.coedges[current].radial_next != start {
+            let next = |at: usize| {
+                let next = result.coedges[at].radial_next;
+                uses.contains(&next).then_some(next)
+            };
+            let Some(ordered) = radial_rings::ring(uses[0], uses.len(), next) else {
                 return Err(CodecError::malformed(format_args!(
-                    "edge {} radial ring does not close",
+                    "edge {} radial ring does not close over its uses",
                     edge.source.id.as_str()
                 )));
-            }
+            };
             if ordered.len() == 2
                 && result.coedges[ordered[0]].source.sense
                     == result.coedges[ordered[1]].source.sense
@@ -1130,30 +1187,6 @@ impl<'a> WritableModel<'a> {
                 return Err(CodecError::NotImplemented(format!(
                     "singular edge {id} has {uses} uses, and a 3DM singular trim is one use"
                 )));
-            }
-        }
-        if layout == Layout::MultiFace {
-            let mut neighbors = vec![Vec::new(); result.faces.len()];
-            let face = |index: usize| result.loops[result.coedges[index].owner_loop].face;
-            for edge in &result.edges {
-                if let &[a, b] = edge.uses.as_slice() {
-                    neighbors[face(a)].push(face(b));
-                    neighbors[face(b)].push(face(a));
-                }
-            }
-            let mut reached = BTreeSet::from([0_usize]);
-            let mut pending = vec![0_usize];
-            while let Some(current) = pending.pop() {
-                for &next in &neighbors[current] {
-                    if reached.insert(next) {
-                        pending.push(next);
-                    }
-                }
-            }
-            if reached.len() != result.faces.len() {
-                return Err(CodecError::NotImplemented(
-                    "multi-face planar sheet must be edge-connected in one shell".into(),
-                ));
             }
         }
         let mut plane_findings = Vec::new();
@@ -1192,7 +1225,7 @@ impl<'a> WritableModel<'a> {
                                 }
                             }
                         }
-                        boundary.push(super::plane_uv(
+                        boundary.push(crate::surfaces::plane_parameters(
                             result.vertices[start].point,
                             origin,
                             normal,
@@ -1225,13 +1258,9 @@ impl<'a> WritableModel<'a> {
                                 }
                                 TrimEdge::Singular(_) => true,
                             });
-                    if layout == Layout::MultiFace && polygonal {
-                        let twice_area = boundary
-                            .iter()
-                            .zip(boundary.iter().cycle().skip(1))
-                            .take(boundary.len())
-                            .map(|(from, to)| from[0] * to[1] - to[0] * from[1])
-                            .sum::<f64>();
+                    if polygonal {
+                        let twice_area = cadmpeg_ir::numeric::planar::polygon_area_twice(&boundary)
+                            .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
                         if !twice_area.is_finite() || twice_area.abs() <= tolerance * tolerance {
                             plane_findings.push(record_invalid(
                                 EntityKind::Loop,
@@ -1288,4 +1317,416 @@ impl<'a> WritableModel<'a> {
             (edge.start, edge.end)
         }
     }
+}
+
+const LOOP_ROLE_CURVE_SAMPLES: u32 = 16;
+const LOOP_UV_AREA_RELATIVE_EPS: f64 = 1e-12;
+const LOOP_UV_CONTAINMENT_RELATIVE_TOL: f64 = 1e-10;
+const LOOP_BAND_RELATIVE_TOL: f64 = 1e-6;
+
+fn sample_parameter(start: f64, end: f64, step: u32, steps: u32) -> f64 {
+    if step == 0 {
+        start
+    } else if step == steps {
+        end
+    } else {
+        let fraction = f64::from(step) / f64::from(steps);
+        let (low, high) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        (start + (end - start) * fraction).clamp(low, high)
+    }
+}
+
+fn sample_pcurve_uv(
+    ctx: &DecodeContext<'_>,
+    pcurve: &WritablePcurve<'_>,
+) -> Result<Option<Vec<cadmpeg_ir::math::Point2>>, CodecError> {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::decode::pcurve_uv;
+    use cadmpeg_ir::eval::EvaluationFailure;
+    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+
+    let [start, end] = pcurve.domain;
+    let steps = match pcurve.source.geometry {
+        PcurveGeometry::Line(_) => 1_u32,
+        _ => LOOP_ROLE_CURVE_SAMPLES,
+    };
+    let Ok(capacity) = usize::try_from(steps + 1) else {
+        return Ok(None);
+    };
+    let mut points = Vec::with_capacity(capacity);
+    for step in 0..=steps {
+        let t = sample_parameter(start, end, step, steps);
+        let point = match pcurve_uv(EvaluationAdmission::Write(ctx), &pcurve.source.geometry, t) {
+            Ok(point) => point,
+            Err(EvaluationFailure::ResourceLimit(limit)) => {
+                return Err(CodecError::ResourceLimit(limit));
+            }
+            Err(_) => return Ok(None),
+        };
+        let raw = point.get();
+        points.push(cadmpeg_ir::math::Point2::new(raw.u, raw.v));
+    }
+    if pcurve.reversed {
+        points.reverse();
+    }
+    Ok(Some(points))
+}
+
+fn sample_plane_edge_uv(
+    ctx: &DecodeContext<'_>,
+    edge: &WritableEdge<'_>,
+    reversed: bool,
+    origin: Point3,
+    normal: Vector3,
+    u_axis: Vector3,
+) -> Result<Option<Vec<cadmpeg_ir::math::Point2>>, CodecError> {
+    use cadmpeg_ir::eval::EvaluationFailure;
+
+    let [start, end] = FiniteReal::raw_array(edge.domain);
+    let steps = match edge.curve {
+        WritableEdgeCurve::Line(_) => 1_u32,
+        WritableEdgeCurve::Nurbs(_) => LOOP_ROLE_CURVE_SAMPLES,
+    };
+    let Ok(capacity) = usize::try_from(steps + 1) else {
+        return Ok(None);
+    };
+    let mut points = Vec::with_capacity(capacity);
+    for step in 0..=steps {
+        let Some(t) = FiniteReal::new(sample_parameter(start, end, step, steps)) else {
+            return Ok(None);
+        };
+        let point = match edge.curve.point(ctx, t) {
+            Ok(point) => point.get(),
+            Err(EvaluationFailure::ResourceLimit(limit)) => {
+                return Err(CodecError::ResourceLimit(limit));
+            }
+            Err(_) => return Ok(None),
+        };
+        let [u, v, _] = super::plane_uv(point, origin, normal, u_axis);
+        points.push(cadmpeg_ir::math::Point2::new(u, v));
+    }
+    if reversed {
+        points.reverse();
+    }
+    Ok(Some(points))
+}
+
+struct LoopUvPolygon {
+    points: Vec<cadmpeg_ir::math::Point2>,
+    min: cadmpeg_ir::math::Point2,
+    max: cadmpeg_ir::math::Point2,
+    abs_twice_area: f64,
+}
+
+impl LoopUvPolygon {
+    fn from_samples(points: Vec<cadmpeg_ir::math::Point2>) -> Option<Self> {
+        use cadmpeg_ir::numeric::planar::{points_bounds, polygon_area_twice};
+
+        if points.len() < 3 || points.iter().any(|pt| !pt.is_finite()) {
+            return None;
+        }
+        let [min, max] = points_bounds(points.iter().copied())?;
+        let twice_area = polygon_area_twice(&points)?.get();
+        let span = (max.u - min.u).max(max.v - min.v);
+        let eps = span * span * LOOP_UV_AREA_RELATIVE_EPS;
+        if twice_area.abs() <= eps.max(EPS_WRITE_DEGENERATE * EPS_WRITE_DEGENERATE) {
+            return None;
+        }
+        Some(Self {
+            points,
+            min,
+            max,
+            abs_twice_area: twice_area.abs(),
+        })
+    }
+
+    fn strictly_contains_point(&self, point: cadmpeg_ir::math::Point2, tol: f64) -> bool {
+        use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses};
+        use cadmpeg_ir::scalar::FinitePoint2;
+
+        if point.u <= self.min.u + tol
+            || point.u >= self.max.u - tol
+            || point.v <= self.min.v + tol
+            || point.v >= self.max.v - tol
+        {
+            return false;
+        }
+        let Some(probe) = FinitePoint2::new(point) else {
+            return false;
+        };
+        let mut inside = false;
+        let n = self.points.len();
+        for i in 0..n {
+            let a = self.points[i];
+            let b = self.points[(i + 1) % n];
+            if let (Some(fa), Some(fb)) = (FinitePoint2::new(a), FinitePoint2::new(b)) {
+                if point_segment_distance(probe, fa, fb) <= tol {
+                    return false;
+                }
+            }
+            inside ^= ray_crosses(point, a, b);
+        }
+        inside
+    }
+
+    fn strictly_encloses(&self, other: &Self) -> bool {
+        use cadmpeg_ir::numeric::planar::segments_intersect;
+
+        if self.abs_twice_area <= other.abs_twice_area {
+            return false;
+        }
+        let span = (self.max.u - self.min.u).max(self.max.v - self.min.v);
+        let tol = (span * LOOP_UV_CONTAINMENT_RELATIVE_TOL).max(EPS_WRITE_DEGENERATE);
+        if !other
+            .points
+            .iter()
+            .all(|&pt| self.strictly_contains_point(pt, tol))
+        {
+            return false;
+        }
+        let outer_len = self.points.len();
+        let inner_len = other.points.len();
+        for outer_idx in 0..outer_len {
+            let outer_start = self.points[outer_idx];
+            let outer_end = self.points[(outer_idx + 1) % outer_len];
+            for inner_idx in 0..inner_len {
+                let inner_start = other.points[inner_idx];
+                let inner_end = other.points[(inner_idx + 1) % inner_len];
+                if segments_intersect(outer_start, outer_end, inner_start, inner_end, tol) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+fn assemble_loop_uv_polygon(
+    loop_: &WritableLoop<'_>,
+    coedge_uvs: &[Option<Vec<cadmpeg_ir::math::Point2>>],
+) -> Option<LoopUvPolygon> {
+    let mut points = Vec::new();
+    for &coedge_idx in &loop_.coedges {
+        let samples = coedge_uvs.get(coedge_idx)?.as_ref()?;
+        if samples.is_empty() {
+            return None;
+        }
+        let take = if samples.len() > 1 {
+            samples.len() - 1
+        } else {
+            samples.len()
+        };
+        for &point in &samples[..take] {
+            if points.last().copied() != Some(point) {
+                points.push(point);
+            }
+        }
+    }
+    if points.len() >= 2 && points.first() == points.last() {
+        points.pop();
+    }
+    LoopUvPolygon::from_samples(points)
+}
+
+fn periodic_band_lower_pos(
+    face: &WritableFace<'_>,
+    loops: &[WritableLoop<'_>],
+    declared_roles: &[LoopBoundaryRole],
+    coedge_uvs: &[Option<Vec<cadmpeg_ir::math::Point2>>],
+    surface: WritableFaceSurface<'_>,
+) -> Option<usize> {
+    use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
+
+    let WritableFaceSurface::Nurbs { surface: nurbs, .. } = surface else {
+        return None;
+    };
+    let [loop_a, loop_b] = face.loops.as_slice() else {
+        return None;
+    };
+    if declared_roles[*loop_a] != LoopBoundaryRole::Unspecified
+        || declared_roles[*loop_b] != LoopBoundaryRole::Unspecified
+    {
+        return None;
+    }
+    let domains = [
+        nurbs_domain_knots(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count()),
+        nurbs_domain_knots(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count()),
+    ];
+    for (span_axis, domain) in domains.into_iter().enumerate() {
+        let Some([s0, s1]) = domain else {
+            continue;
+        };
+        let domain_span = (s1 - s0).abs();
+        if !domain_span.is_finite() || domain_span <= EPS_WRITE_DEGENERATE {
+            continue;
+        }
+        let tol = (domain_span * LOOP_BAND_RELATIVE_TOL).max(EPS_WRITE_DEGENERATE);
+        let constant_ring = |loop_idx: usize| -> Option<f64> {
+            let coedges = loops[loop_idx].coedges.as_slice();
+            if coedges.is_empty() {
+                return None;
+            }
+            let mut fixed: Option<f64> = None;
+            let mut span_min = f64::INFINITY;
+            let mut span_max = f64::NEG_INFINITY;
+            for &coedge_idx in coedges {
+                let samples = coedge_uvs.get(coedge_idx)?.as_ref()?;
+                for pt in samples {
+                    if !pt.is_finite() {
+                        return None;
+                    }
+                    let (span_coord, fixed_coord) = if span_axis == 0 {
+                        (pt.u, pt.v)
+                    } else {
+                        (pt.v, pt.u)
+                    };
+                    let target = *fixed.get_or_insert(fixed_coord);
+                    if (fixed_coord - target).abs() > tol {
+                        return None;
+                    }
+                    span_min = span_min.min(span_coord);
+                    span_max = span_max.max(span_coord);
+                }
+            }
+            let fixed = fixed?;
+            let span = span_max - span_min;
+            ((span - domain_span).abs() <= tol).then_some(fixed)
+        };
+        let (Some(a), Some(b)) = (constant_ring(*loop_a), constant_ring(*loop_b)) else {
+            continue;
+        };
+        if (a - b).abs() > tol {
+            return Some(usize::from(b < a));
+        }
+    }
+    None
+}
+
+fn resolve_unspecified_loop_roles(
+    faces: &mut [WritableFace<'_>],
+    loops: &mut [WritableLoop<'_>],
+    declared_roles: &[LoopBoundaryRole],
+    coedge_uvs: &[Option<Vec<cadmpeg_ir::math::Point2>>],
+    surfaces: &[WritableFaceSurface<'_>],
+) -> Result<Vec<TrimMiss>, CodecError> {
+    let single_face = faces.len() == 1;
+    let mut misses = Vec::new();
+    for face in faces.iter_mut() {
+        let has_unspecified = face
+            .loops
+            .iter()
+            .any(|&loop_idx| declared_roles[loop_idx] == LoopBoundaryRole::Unspecified);
+        if !has_unspecified {
+            continue;
+        }
+        if face.loops.len() == 1 {
+            loops[face.loops[0]].role = ResolvedLoopRole::Outer;
+            continue;
+        }
+        if let Some(lower_pos) = periodic_band_lower_pos(
+            face,
+            loops,
+            declared_roles,
+            coedge_uvs,
+            surfaces[face.surface],
+        ) {
+            for (pos, &loop_idx) in face.loops.iter().enumerate() {
+                loops[loop_idx].role = if pos == lower_pos {
+                    ResolvedLoopRole::Outer
+                } else {
+                    ResolvedLoopRole::Inner
+                };
+            }
+            face.loops.swap(0, lower_pos);
+            continue;
+        }
+        let mut fail = |reason: String| -> Result<(), CodecError> {
+            if single_face {
+                Err(CodecError::NotImplemented(reason))
+            } else {
+                misses.push(TrimMiss {
+                    face: face.source.id.as_str().to_owned(),
+                    reason,
+                });
+                Ok(())
+            }
+        };
+        let Some(polygons) = face
+            .loops
+            .iter()
+            .map(|&loop_idx| assemble_loop_uv_polygon(&loops[loop_idx], coedge_uvs))
+            .collect::<Option<Vec<_>>>()
+        else {
+            fail(format!(
+                "face {} has multiple loops with unspecified boundary roles that cannot be classified in parameter space",
+                face.source.id.as_str()
+            ))?;
+            continue;
+        };
+        let explicit_outers = face
+            .loops
+            .iter()
+            .enumerate()
+            .filter(|(_, &loop_idx)| declared_roles[loop_idx] == LoopBoundaryRole::Outer)
+            .map(|(pos, _)| pos)
+            .collect::<Vec<_>>();
+        let outer_pos = match explicit_outers.as_slice() {
+            [pos] => {
+                let outer = *pos;
+                let all_contained = (0..face.loops.len()).all(|other| {
+                    other == outer
+                        || declared_roles[face.loops[other]] != LoopBoundaryRole::Unspecified
+                        || polygons[outer].strictly_encloses(&polygons[other])
+                });
+                if !all_contained {
+                    fail(format!(
+                        "face {} has an unspecified loop not strictly contained in its explicit outer loop",
+                        face.source.id.as_str()
+                    ))?;
+                    continue;
+                }
+                outer
+            }
+            [] => {
+                let candidates = (0..face.loops.len())
+                    .filter(|&pos| declared_roles[face.loops[pos]] != LoopBoundaryRole::Inner)
+                    .filter(|&pos| {
+                        (0..face.loops.len()).all(|other| {
+                            other == pos || polygons[pos].strictly_encloses(&polygons[other])
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                match candidates.as_slice() {
+                    [pos] => *pos,
+                    _ => {
+                        fail(format!(
+                            "face {} has multiple loops with unspecified boundary roles whose outer loop cannot be uniquely determined from parameter-space containment",
+                            face.source.id.as_str()
+                        ))?;
+                        continue;
+                    }
+                }
+            }
+            _ => {
+                fail(format!(
+                    "face {} declares multiple outer loops",
+                    face.source.id.as_str()
+                ))?;
+                continue;
+            }
+        };
+        for (pos, &loop_idx) in face.loops.iter().enumerate() {
+            loops[loop_idx].role = if pos == outer_pos {
+                ResolvedLoopRole::Outer
+            } else {
+                ResolvedLoopRole::Inner
+            };
+        }
+        face.loops.swap(0, outer_pos);
+    }
+    Ok(misses)
 }

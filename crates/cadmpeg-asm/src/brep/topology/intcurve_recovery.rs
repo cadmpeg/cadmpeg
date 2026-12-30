@@ -2,59 +2,121 @@
 //! Recover 3D curve carriers for procedural `intcurve` edges that store no
 //! inline B-spline cache.
 
-use super::super::emit::{edge_tolerance, evaluated_vertex_tolerance};
-use super::super::geometry::collect_carrier;
+use super::super::count_kind;
+use super::super::entity::{edge_tolerance, evaluated_vertex_tolerance};
+use super::super::geometry::{collect_carrier, sense_at};
+use super::super::stats::{Stats, INTERSECTION_WAY_ASSUMED};
 use crate::nurbs::proc_curve::{
     analytic_surface_isoline_along, conic_edge_arc, exact_line_nurbs, CachelessCurveSupports,
 };
-use crate::nurbs::reader::millimetres;
-use crate::nurbs::reader::LEN_TO_MM;
 use crate::sab::{Record, Token};
+use crate::units::millimetres;
+use crate::units::LEN_TO_MM;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface, SphereSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::section::{
+    plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection, CylinderSectionLimits,
+};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::Sense;
 
 const EPS_ANALYTIC_PARALLEL: f64 = 1.0e-10;
+const EPS_TANGENT_CONTACT: f64 = 1.0e-9;
 const EPS_ARC_MATCH: f64 = 1.0e-3;
 const EPS_DOMAIN_SLACK: f64 = 1.0e-7;
 const EPS_CLOSED_LOOP: f64 = 1.0e-12;
 const EPS_STEP_LEN_MIN: f64 = 1.0e-12;
 const EPS_MARCH_RESIDUAL_MAX: f64 = 1.0e-2;
 const MIN_ENDPOINT_TOL_MM: f64 = 1.0e-3;
-const MARCH_MAX_STEPS: usize = 128;
+const MARCH_MAX_STEPS: usize = 256;
+/// Length of a march, in chords of its span, after which the step may grow.
+const MARCH_EVEN_CHORDS: f64 = 4.0;
+/// Turns of the tangent over one step below which the step grows and above
+/// which it shrinks.
+const MARCH_STEP_TURNS: [f64; 2] = [0.1, 0.2];
+/// Distance from its start, in millimetres, at which a march has left the model.
+const MARCH_REACH_MM: f64 = 1.0e5;
 const PCURVE_FIT_SAMPLES: usize = 33;
+const MARCH_REFINEMENTS: usize = 4;
 
-/// One edge use referencing an uncached curve record.
-pub(super) struct EdgeUseContext {
-    pub(super) start: Option<Point3>,
-    pub(super) end: Option<Point3>,
-    pub(super) raw_range: Option<[f64; 2]>,
-    pub(super) sense: Sense,
-    pub(super) tolerance: f64,
-    pub(super) adjacent_surfaces: Vec<i64>,
-    pub(super) coedge_pcurves: Vec<(i64, PcurveNurbs)>,
+pub(crate) struct EdgeUseContext {
+    pub(crate) start: Option<Point3>,
+    pub(crate) end: Option<Point3>,
+    pub(crate) raw_range: Option<[f64; 2]>,
+    pub(crate) sense: Sense,
+    pub(crate) tolerance: f64,
+    pub(crate) adjacent_surfaces: Vec<i64>,
+    pub(crate) coedge_pcurves: Vec<(i64, PcurveNurbs)>,
 }
 
-/// Outcome of attempting to recover a cacheless procedural `intcurve`.
-pub(super) enum RecoveredCurve {
-    /// Exact analytic curve (or exact pcurve isoline on an analytic surface),
-    /// with zero geometric approximation beyond input tolerances.
-    Exact(NurbsCurve),
-    /// Fitted cubic B-spline approximation with maximum verified residual.
-    Approximated {
-        curve: NurbsCurve,
-        max_residual: f64,
-    },
+impl EdgeUseContext {
+    /// The use of an edge without its faces.
+    pub(in crate::brep) fn of<'r>(
+        edge: &Record,
+        lookup: impl FnMut(i64) -> Option<&'r Record>,
+    ) -> Self {
+        let (start, end, tolerance) = edge_endpoints_and_tolerance(edge, lookup);
+        Self {
+            start,
+            end,
+            raw_range: edge_raw_range(edge),
+            sense: sense_at(edge, 9),
+            tolerance,
+            adjacent_surfaces: Vec::new(),
+            coedge_pcurves: Vec::new(),
+        }
+    }
+
+    /// Add the surface of one coedge of the edge and its parameter curve.
+    pub(in crate::brep) fn add_surface(&mut self, surface: i64, pcurve: Option<&PcurveNurbs>) {
+        if !self.adjacent_surfaces.contains(&surface) {
+            self.adjacent_surfaces.push(surface);
+        }
+        if let Some(pcurve) = pcurve {
+            self.coedge_pcurves.push((surface, pcurve.clone()));
+        }
+    }
 }
 
-/// Forward-parameter interval, endpoint positions, and matching tolerance.
+pub(crate) struct RecoveredCurve {
+    pub(crate) curve: NurbsCurve,
+    /// The largest distance of a fitted curve from the intersection.
+    pub(crate) max_residual: Option<f64>,
+    way: WayRound,
+}
+
+impl RecoveredCurve {
+    fn exact((curve, way): (NurbsCurve, WayRound)) -> Self {
+        Self {
+            curve,
+            max_residual: None,
+            way,
+        }
+    }
+
+    pub(crate) fn count_in(&self, stats: &mut Stats) {
+        stats.nurbs_curves += 1;
+        if self.way == WayRound::Assumed {
+            count_kind(&mut stats.other_record_kinds, INTERSECTION_WAY_ASSUMED);
+        }
+    }
+}
+
+/// Which of the two ways round a closed intersection an edge takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WayRound {
+    /// The file tells, or there is only one way.
+    Stated,
+    /// The shorter way, because nothing tells.
+    Assumed,
+}
+
 #[derive(Clone, Copy)]
 struct CurveSpan {
     domain: [f64; 2],
@@ -63,7 +125,16 @@ struct CurveSpan {
     tol: f64,
 }
 
-/// Center and conjugate semi-axes of a conic section.
+impl CurveSpan {
+    fn middle(&self) -> Point3 {
+        Point3::new(
+            self.p_lo.x.midpoint(self.p_hi.x),
+            self.p_lo.y.midpoint(self.p_hi.y),
+            self.p_lo.z.midpoint(self.p_hi.z),
+        )
+    }
+}
+
 #[derive(Clone, Copy)]
 struct ConicBasis {
     center: Point3,
@@ -71,8 +142,27 @@ struct ConicBasis {
     minor: Vector3,
 }
 
-/// Read an edge's vertex coordinates (in mm) and combined vertex/edge tolerance.
-pub(super) fn edge_endpoints_and_tolerance<'r>(
+impl ConicBasis {
+    /// The ellipse in the plane with the unit `normal` that has `radii[0]`
+    /// along the unit direction `major` and runs counterclockwise about `axis`.
+    fn about(
+        axis: Vector3,
+        center: Point3,
+        normal: Vector3,
+        major: Vector3,
+        radii: [f64; 2],
+    ) -> Self {
+        Self {
+            center,
+            major: major.scale(radii[0]),
+            minor: normal
+                .cross(major)
+                .scale(radii[1].copysign(normal.dot(axis))),
+        }
+    }
+}
+
+pub(in crate::brep) fn edge_endpoints_and_tolerance<'r>(
     edge: &Record,
     mut lookup: impl FnMut(i64) -> Option<&'r Record>,
 ) -> (Option<Point3>, Option<Point3>, f64) {
@@ -95,8 +185,7 @@ pub(super) fn edge_endpoints_and_tolerance<'r>(
     (start, end, tol.max(MIN_ENDPOINT_TOL_MM))
 }
 
-/// Read an edge's native parameter bounds `(t_start, t_end)`.
-pub(super) fn edge_raw_range(edge: &Record) -> Option<[f64; 2]> {
+pub(in crate::brep) fn edge_raw_range(edge: &Record) -> Option<[f64; 2]> {
     match (edge.chunk(4), edge.chunk(6)) {
         (Some(Token::Double(a)), Some(Token::Double(b)))
             if a.is_finite() && b.is_finite() && a != b =>
@@ -107,13 +196,78 @@ pub(super) fn edge_raw_range(edge: &Record) -> Option<[f64; 2]> {
     }
 }
 
-/// Attempt to recover a 3D `NurbsCurve` carrier for a cacheless procedural
-/// `intcurve` shared by `uses`.
-pub(super) fn recover_cacheless_intcurve(
+/// Restartable deterministic iterator over surface pairs for 6-stage `intcurve`
+/// recovery: embedded `[s0, s1]` first, then distinct adjacent surface pairs
+/// `(i, j)` with `0 <= i < j < adj_surfaces.len()`, with zero `O(d²)` `Vec` allocation.
+#[derive(Clone)]
+struct SurfacePairIter<'a> {
+    embedded: Option<[&'a SurfaceGeometry; 2]>,
+    emitted_embedded: bool,
+    adj: &'a [&'a SurfaceGeometry],
+    i: usize,
+    j: usize,
+}
+
+fn is_evaluable_surface(surface: &SurfaceGeometry) -> bool {
+    surface
+        .solved()
+        .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
+}
+
+impl<'a> SurfacePairIter<'a> {
+    fn new(embedded: Option<&'a CachelessCurveSupports>, adj: &'a [&'a SurfaceGeometry]) -> Self {
+        let embedded = embedded.and_then(|emb| match [&emb.surfaces[0], &emb.surfaces[1]] {
+            [Some(s0), Some(s1)] if is_evaluable_surface(s0) && is_evaluable_surface(s1) => {
+                Some([s0, s1])
+            }
+            _ => None,
+        });
+        Self {
+            embedded,
+            emitted_embedded: false,
+            adj,
+            i: 0,
+            j: 1,
+        }
+    }
+
+    fn first_pair(&self) -> Option<[&'a SurfaceGeometry; 2]> {
+        let mut copy = self.clone();
+        copy.emitted_embedded = false;
+        copy.i = 0;
+        copy.j = 1;
+        copy.next()
+    }
+}
+
+impl<'a> Iterator for SurfacePairIter<'a> {
+    type Item = [&'a SurfaceGeometry; 2];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if !self.emitted_embedded {
+            self.emitted_embedded = true;
+            if let Some(pair) = self.embedded {
+                return Some(pair);
+            }
+        }
+        while self.i < self.adj.len() {
+            if self.j < self.adj.len() {
+                let pair = [self.adj[self.i], self.adj[self.j]];
+                self.j += 1;
+                return Some(pair);
+            }
+            self.i += 1;
+            self.j = self.i + 1;
+        }
+        None
+    }
+}
+
+pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
     ctx: &DecodeContext<'_>,
     record_reversed: bool,
-    embedded: Option<&CachelessCurveSupports>,
-    surface_geo: &super::super::FastMap<i64, SurfaceGeometry>,
+    embedded: Option<&'e CachelessCurveSupports>,
+    surface_lookup: impl Fn(i64) -> Option<&'s SurfaceGeometry>,
     uses: &[EdgeUseContext],
 ) -> Result<Option<RecoveredCurve>, CodecError> {
     let Some(primary) = uses.first() else {
@@ -128,8 +282,6 @@ pub(super) fn recover_cacheless_intcurve(
     let (Some(start), Some(end)) = (primary.start, primary.end) else {
         return Ok(None);
     };
-    // Parameter interval in forward-carrier parameterization (before
-    // `emit_carrier_curve` negates reversed-edge carriers).
     let (forward_domain, p_lo, p_hi) =
         forward_domain_and_endpoints(range, primary.sense, start, end);
     let Some((forward_domain, p_lo, p_hi)) = Some((forward_domain, p_lo, p_hi))
@@ -138,28 +290,15 @@ pub(super) fn recover_cacheless_intcurve(
         return Ok(None);
     };
 
-    // Candidate surface pairs: first embedded supports from the intcurve record,
-    // then pairs of distinct adjacent face surfaces on the primary edge.
-    let mut surface_pairs: Vec<[&SurfaceGeometry; 2]> = Vec::new();
-    if let Some(emb) = embedded {
-        if let [Some(s0), Some(s1)] = [&emb.surfaces[0], &emb.surfaces[1]] {
-            surface_pairs.push([s0, s1]);
-        }
-    }
-    let adj_surfaces: Vec<&SurfaceGeometry> = primary
+    let adj_surfaces: Vec<&'e SurfaceGeometry> = primary
         .adjacent_surfaces
         .iter()
-        .filter_map(|si| surface_geo.get(si))
+        .filter_map(|&si| surface_lookup(si))
+        .filter(|surface| is_evaluable_surface(surface))
         .collect();
-    for i in 0..adj_surfaces.len() {
-        for j in (i + 1)..adj_surfaces.len() {
-            surface_pairs.push([adj_surfaces[i], adj_surfaces[j]]);
-        }
-    }
+    let pairs = SurfacePairIter::new(embedded, &adj_surfaces);
 
-    // Collect candidate `(surface, pcurve, is_intcurve_pcurve)` sources for
-    // exact isoline / midpoint disambiguation / pcurve fitting.
-    let mut pcurve_sources: Vec<(&SurfaceGeometry, &PcurveNurbs, bool)> = Vec::new();
+    let mut pcurve_sources: Vec<(&'e SurfaceGeometry, &PcurveNurbs, bool)> = Vec::new();
     if let Some(emb) = embedded {
         for slot in 0..2 {
             if let (Some(s), Some(pc)) = (&emb.surfaces[slot], &emb.pcurves[slot]) {
@@ -168,22 +307,22 @@ pub(super) fn recover_cacheless_intcurve(
         }
     }
     for (fi, pc) in &primary.coedge_pcurves {
-        if let Some(s) = surface_geo.get(fi) {
+        if let Some(s) = surface_lookup(*fi) {
             pcurve_sources.push((s, pc, false));
         }
     }
 
-    // Strategy 1A: single support + linear/isoline pcurve in the intcurve record.
     for &(surf, pcurve, from_intcurve) in &pcurve_sources {
         if let SurfaceGeometry::Solved(solved) = surf {
-            if let Some(mut curve) = analytic_surface_isoline_along(solved, pcurve) {
-                if (from_intcurve && record_reversed)
-                    || (!from_intcurve && primary.sense == Sense::Reversed)
-                {
-                    curve.reverse_parameterization();
-                }
-                if verify_candidate(ctx, &curve, uses, &[], primary.tolerance)? {
-                    return Ok(Some(RecoveredCurve::Exact(curve)));
+            if let Some(base_curve) = analytic_surface_isoline_along(solved, pcurve) {
+                for negate in pcurve_negations(from_intcurve, record_reversed, primary.sense) {
+                    let mut curve = base_curve.clone();
+                    if negate {
+                        curve.reverse_parameterization();
+                    }
+                    if verify_candidate(ctx, &curve, uses, &[], [primary.tolerance; 2])? {
+                        return Ok(Some(RecoveredCurve::exact((curve, WayRound::Stated))));
+                    }
                 }
             }
         }
@@ -195,59 +334,54 @@ pub(super) fn recover_cacheless_intcurve(
         p_hi,
         tol: primary.tolerance,
     };
-    // Optional interior hint from a valid pcurve at midpoint `(t_lo + t_hi)/2`.
     let mid_hint = midpoint_hint(ctx, &pcurve_sources, span, record_reversed, primary.sense)?;
 
-    // Strategy 1B: exact analytic surface-surface intersection.
-    for &[s0, s1] in &surface_pairs {
-        if let Some(curve) = exact_analytic_ssi(s0, s1, span, mid_hint) {
-            if verify_candidate(ctx, &curve, uses, &[s0, s1], primary.tolerance)? {
-                return Ok(Some(RecoveredCurve::Exact(curve)));
+    for [s0, s1] in pairs.clone() {
+        if let Some(found) = exact_analytic_ssi(s0, s1, span, mid_hint) {
+            if verify_candidate(ctx, &found.0, uses, &[s0, s1], [primary.tolerance; 2])? {
+                return Ok(Some(RecoveredCurve::exact(found)));
             }
         }
     }
 
-    // Strategy 2: evaluate a matching support + pcurve (refined onto `s0 ∩ s1`
-    // if a surface pair is available) and fit a cubic NURBS curve.
+    let first_pair = pairs.first_pair();
     for &(surf, pcurve, from_intcurve) in &pcurve_sources {
-        if let Some((curve, residual)) = fit_from_pcurve(
-            ctx,
-            surf,
-            pcurve,
-            (from_intcurve && record_reversed)
-                || (!from_intcurve && primary.sense == Sense::Reversed),
-            surface_pairs.first().copied(),
-            span,
-        )? {
-            if verify_candidate(
-                ctx,
-                &curve,
-                uses,
-                surface_pairs.first().map_or(&[][..], |p| &p[..]),
-                primary.tolerance.max(residual),
-            )? {
-                return Ok(Some(RecoveredCurve::Approximated {
-                    curve,
-                    max_residual: residual,
-                }));
+        for negate in pcurve_negations(from_intcurve, record_reversed, primary.sense) {
+            if let Some((curve, residual)) =
+                fit_from_pcurve(ctx, surf, pcurve, negate, first_pair, span)?
+            {
+                if verify_candidate(
+                    ctx,
+                    &curve,
+                    uses,
+                    first_pair.as_ref().map_or(&[][..], |p| &p[..]),
+                    [primary.tolerance, primary.tolerance.max(residual)],
+                )? {
+                    return Ok(Some(RecoveredCurve {
+                        curve,
+                        max_residual: Some(residual),
+                        way: WayRound::Stated,
+                    }));
+                }
             }
         }
     }
 
-    // Strategy 3: general surface-surface intersection marching between `p_lo`
-    // and `p_hi`.
-    for &[s0, s1] in &surface_pairs {
-        if let Some((curve, residual)) = march_surface_intersection(ctx, [s0, s1], span)? {
+    for [s0, s1] in pairs {
+        if let Some((curve, residual, way)) =
+            march_surface_intersection(ctx, [s0, s1], span, mid_hint)?
+        {
             if verify_candidate(
                 ctx,
                 &curve,
                 uses,
                 &[s0, s1],
-                primary.tolerance.max(residual),
+                [primary.tolerance, primary.tolerance.max(residual)],
             )? {
-                return Ok(Some(RecoveredCurve::Approximated {
+                return Ok(Some(RecoveredCurve {
                     curve,
-                    max_residual: residual,
+                    max_residual: Some(residual),
+                    way,
                 }));
             }
         }
@@ -273,6 +407,20 @@ fn forward_domain_and_endpoints(
     }
 }
 
+fn pcurve_negations(
+    from_intcurve: bool,
+    record_reversed: bool,
+    edge_sense: Sense,
+) -> impl Iterator<Item = bool> {
+    let primary = if from_intcurve {
+        record_reversed
+    } else {
+        edge_sense == Sense::Reversed
+    };
+    let alt = (!from_intcurve && record_reversed != primary).then_some(record_reversed);
+    std::iter::once(primary).chain(alt)
+}
+
 fn midpoint_hint(
     ctx: &DecodeContext<'_>,
     pcurve_sources: &[(&SurfaceGeometry, &PcurveNurbs, bool)],
@@ -280,56 +428,81 @@ fn midpoint_hint(
     record_reversed: bool,
     edge_sense: Sense,
 ) -> Result<Option<Point3>, CodecError> {
-    let admission: EvaluationAdmission<'_, '_> = ctx.into();
-    let t_mid = span.domain[0].midpoint(span.domain[1]);
-    for &(surf, pcurve, from_intcurve) in pcurve_sources {
-        let Some([k0, k1]) = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-            pcurve.degree(),
-            pcurve.knots(),
-            pcurve.pole_rows().count(),
-        )
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints) else {
-            continue;
-        };
-        let map_t = |t: f64| {
-            if (from_intcurve && record_reversed)
-                || (!from_intcurve && edge_sense == Sense::Reversed)
-            {
-                -t
-            } else {
-                t
-            }
-        };
-        let u0 = map_t(span.domain[0]);
-        let u1 = map_t(span.domain[1]);
-        let um = map_t(t_mid);
-        let slack = EPS_DOMAIN_SLACK * (k1 - k0).abs().max(1.0);
-        if u0.min(u1) < k0 - slack || u0.max(u1) > k1 + slack {
-            continue;
-        }
-        let eval_at = |u: f64| -> Result<Option<Point3>, CodecError> {
-            let pgeom = PcurveGeometry::Nurbs {
-                nurbs: pcurve.clone(),
+    let [lo, hi] = span.domain;
+    for &(surface, pcurve, from_intcurve) in pcurve_sources {
+        for negate in pcurve_negations(from_intcurve, record_reversed, edge_sense) {
+            let Some(lifted) = LiftedPcurve::over(surface, pcurve, negate, span.domain) else {
+                continue;
             };
-            let uv = match cadmpeg_ir::eval::decode::pcurve_uv(admission, &pgeom, u.clamp(k0, k1)) {
-                Ok(uv) => uv.get(),
-                Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-                Err(_) => return Ok(None),
+            let (Some(q0), Some(q1), Some(qm)) = (
+                lifted.at(ctx, lo)?,
+                lifted.at(ctx, hi)?,
+                lifted.at(ctx, lo.midpoint(hi))?,
+            ) else {
+                continue;
             };
-            match cadmpeg_ir::eval::decode::surface_point(admission, surf, uv.u, uv.v) {
-                Ok(pt) => Ok(Some(pt.get())),
-                Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
-                Err(_) => Ok(None),
+            if q0.distance(span.p_lo) <= span.tol && q1.distance(span.p_hi) <= span.tol {
+                return Ok(Some(qm));
             }
-        };
-        let (Some(q0), Some(q1), Some(qm)) = (eval_at(u0)?, eval_at(u1)?, eval_at(um)?) else {
-            continue;
-        };
-        if q0.distance(span.p_lo) <= span.tol && q1.distance(span.p_hi) <= span.tol {
-            return Ok(Some(qm));
         }
     }
     Ok(None)
+}
+
+/// The result of an evaluation, or `None` where the geometry has no value. A
+/// resource refusal stays an error.
+fn settled<T, R>(result: Result<T, EvaluationFailure<R>>) -> Result<Option<T>, CodecError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
+        Err(_) => Ok(None),
+    }
+}
+
+/// A pcurve on its support, over the parameter of a carrier curve.
+struct LiftedPcurve<'a> {
+    surface: &'a SurfaceGeometry,
+    geometry: PcurveGeometry,
+    knots: [f64; 2],
+    negate: bool,
+}
+
+impl<'a> LiftedPcurve<'a> {
+    /// `None` where the pcurve does not cover the carrier `domain`.
+    fn over(
+        surface: &'a SurfaceGeometry,
+        pcurve: &PcurveNurbs,
+        negate: bool,
+        domain: [f64; 2],
+    ) -> Option<Self> {
+        let knots = cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
+            pcurve.degree(),
+            pcurve.knots(),
+            pcurve.pole_rows().count(),
+        )?
+        .endpoints();
+        let [k0, k1] = knots;
+        let [lo, hi] = if negate {
+            [-domain[1], -domain[0]]
+        } else {
+            domain
+        };
+        let slack = EPS_DOMAIN_SLACK * (k1 - k0).abs().max(1.0);
+        (lo >= k0 - slack && hi <= k1 + slack).then(|| Self {
+            surface,
+            geometry: PcurveGeometry::Nurbs {
+                nurbs: pcurve.clone(),
+            },
+            knots,
+            negate,
+        })
+    }
+
+    fn at(&self, ctx: &DecodeContext<'_>, t: f64) -> Result<Option<Point3>, CodecError> {
+        let sign = if self.negate { -1.0 } else { 1.0 };
+        let u = (sign * t).clamp(self.knots[0], self.knots[1]);
+        crate::brep::line_pcurves::eval_pcurve_on_surface(ctx, &self.geometry, self.surface, u)
+    }
 }
 
 fn exact_analytic_ssi(
@@ -337,13 +510,13 @@ fn exact_analytic_ssi(
     s1: &SurfaceGeometry,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
+) -> Option<(NurbsCurve, WayRound)> {
     let (SurfaceGeometry::Solved(g0), SurfaceGeometry::Solved(g1)) = (s0, s1) else {
         return None;
     };
     match (g0, g1) {
         (SolvedSurfaceGeometry::Plane(a), SolvedSurfaceGeometry::Plane(b)) => {
-            plane_plane_line(a, b, span.p_lo, span.p_hi, span.domain, span.tol)
+            Some((plane_plane_intersection(a, b, span)?, WayRound::Stated))
         }
         (SolvedSurfaceGeometry::Plane(p), SolvedSurfaceGeometry::Cylinder(c))
         | (SolvedSurfaceGeometry::Cylinder(c), SolvedSurfaceGeometry::Plane(p)) => {
@@ -361,48 +534,37 @@ fn exact_analytic_ssi(
     }
 }
 
-fn plane_plane_line(
+fn plane_plane_intersection(
     a: &PlaneSurface,
     b: &PlaneSurface,
-    p_lo: Point3,
-    p_hi: Point3,
-    domain: [f64; 2],
-    tol: f64,
+    span: CurveSpan,
 ) -> Option<NurbsCurve> {
-    let n1 = *a.frame().axis().as_raw();
-    let n2 = *b.frame().axis().as_raw();
-    let dir = n1.cross(n2);
-    let len = dir.norm();
-    if !len.is_finite() || len <= EPS_ANALYTIC_PARALLEL {
-        return None;
-    }
-    let dir_unit = dir.scale(1.0 / len);
-    let o1 = a.origin().get();
-    let o2 = b.origin().get();
-    let project = |p: Point3| {
-        let d1 = Vector3::new(p.x - o1.x, p.y - o1.y, p.z - o1.z).dot(n1);
-        let d2 = Vector3::new(p.x - o2.x, p.y - o2.y, p.z - o2.z).dot(n2);
-        // Solve p' = p + alpha * n1 + beta * n2 so (p' - o1).n1 = 0 and (p' - o2).n2 = 0.
-        let dot12 = n1.dot(n2);
-        let denom = 1.0 - dot12 * dot12;
-        if denom.abs() <= EPS_ANALYTIC_PARALLEL {
-            return None;
-        }
-        let alpha = (-d1 + dot12 * d2) / denom;
-        let beta = (dot12 * d1 - d2) / denom;
-        let q = Point3::new(
-            p.x + alpha * n1.x + beta * n2.x,
-            p.y + alpha * n1.y + beta * n2.y,
-            p.z + alpha * n1.z + beta * n2.z,
-        );
-        (q.distance(p) <= tol).then_some(q)
+    // From the start of the span, where the line of two almost parallel planes
+    // is best known.
+    let from_start = |plane: &PlaneSurface| {
+        let origin = plane.origin().get().vector_from(span.p_lo);
+        (
+            Point3::new(origin.x, origin.y, origin.z),
+            *plane.frame().axis(),
+        )
     };
-    let q_lo = project(p_lo)?;
-    let q_hi = project(p_hi)?;
-    if dir_unit.norm() <= 0.0 {
-        return None;
-    }
-    exact_line_nurbs(q_lo, q_hi, domain)
+    let line = plane_plane(from_start(a), from_start(b), EPS_ANALYTIC_PARALLEL)?;
+    let origin = line.origin().get();
+    line_over_span(
+        span.p_lo + Vector3::new(origin.x, origin.y, origin.z),
+        *line.direction().as_raw(),
+        span,
+    )
+}
+
+/// The segment of the line through `base` along the unit `direction` between
+/// the feet of the ends of `span`; `None` where an end is off the line.
+fn line_over_span(base: Point3, direction: Vector3, span: CurveSpan) -> Option<NurbsCurve> {
+    let [start, end] = [span.p_lo, span.p_hi]
+        .map(|point| base.translated(direction, point.vector_from(base).dot(direction)));
+    (start.distance(span.p_lo) <= span.tol && end.distance(span.p_hi) <= span.tol)
+        .then(|| exact_line_nurbs(start, end, span.domain))
+        .flatten()
 }
 
 fn plane_cylinder_intersection(
@@ -410,97 +572,45 @@ fn plane_cylinder_intersection(
     cyl: &CylinderSurface,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
-    let n = *plane.frame().axis().as_raw();
-    let o_p = plane.origin().get();
-    let axis = *cyl.frame().axis().as_raw();
-    let o_c = cyl.origin().get();
-    let r = cyl.radius().get();
-    let cos_a = n.dot(axis);
-    let perp = Vector3::new(
-        n.x - cos_a * axis.x,
-        n.y - cos_a * axis.y,
-        n.z - cos_a * axis.z,
-    );
-    let sin_a = perp.norm();
-    let oc_op = Vector3::new(o_c.x - o_p.x, o_c.y - o_p.y, o_c.z - o_p.z);
-    if sin_a <= EPS_ANALYTIC_PARALLEL {
-        // Perpendicular plane ∩ cylinder -> circle.
-        let z_plane = -oc_op.dot(n) / cos_a;
-        let center = Point3::new(
-            o_c.x + z_plane * axis.x,
-            o_c.y + z_plane * axis.y,
-            o_c.z + z_plane * axis.z,
-        );
-        let u_dir = *cyl.frame().reference().as_raw();
-        let v_dir = axis.cross(u_dir);
-        return conic_arc_from_endpoints(
-            ConicBasis {
-                center,
-                major: u_dir.scale(r),
-                minor: v_dir.scale(r),
-            },
-            span,
-            mid_hint,
-        );
-    }
-    if cos_a.abs() <= EPS_ANALYTIC_PARALLEL {
-        // Parallel plane ∩ cylinder -> two rulings.
-        let d = oc_op.dot(n);
-        if d.abs() >= r {
-            return None;
+) -> Option<(NurbsCurve, WayRound)> {
+    let normal = *plane.frame().axis();
+    let axis = *cyl.frame().axis();
+    let radius = cyl.radius().get();
+    let limits = CylinderSectionLimits {
+        parallel: EPS_ANALYTIC_PARALLEL,
+        perpendicular: EPS_ANALYTIC_PARALLEL,
+        contact: EPS_TANGENT_CONTACT,
+    };
+    let (center, major, major_radius) = match plane_cylinder(
+        (plane.origin().get(), normal),
+        (cyl.origin().get(), axis),
+        radius,
+        limits,
+    )? {
+        CylinderSection::Rulings { middle, across } => {
+            return [1.0, -1.0].into_iter().find_map(|side| {
+                let base = middle.translated(across, side);
+                Some((
+                    line_over_span(base, *axis.as_raw(), span)?,
+                    WayRound::Stated,
+                ))
+            });
         }
-        let offset_w = (r * r - d * d).sqrt();
-        let perp_w = axis.cross(n);
-        let candidates = [1.0, -1.0].map(|sign| {
-            Point3::new(
-                o_c.x - d * n.x + sign * offset_w * perp_w.x,
-                o_c.y - d * n.y + sign * offset_w * perp_w.y,
-                o_c.z - d * n.z + sign * offset_w * perp_w.z,
-            )
-        });
-        for base in candidates {
-            let proj = |p: Point3| {
-                let t = Vector3::new(p.x - base.x, p.y - base.y, p.z - base.z).dot(axis);
-                Point3::new(
-                    base.x + t * axis.x,
-                    base.y + t * axis.y,
-                    base.z + t * axis.z,
-                )
-            };
-            let q_lo = proj(span.p_lo);
-            let q_hi = proj(span.p_hi);
-            if q_lo.distance(span.p_lo) <= span.tol && q_hi.distance(span.p_hi) <= span.tol {
-                return exact_line_nurbs(q_lo, q_hi, span.domain);
-            }
-        }
-        return None;
-    }
-    // Oblique plane ∩ cylinder -> exact ellipse.
-    let u_c = perp.scale(1.0 / sin_a);
-    let v_c = axis.cross(u_c);
-    let z0 = -oc_op.dot(n) / cos_a;
-    let center = Point3::new(
-        o_c.x + z0 * axis.x,
-        o_c.y + z0 * axis.y,
-        o_c.z + z0 * axis.z,
-    );
-    let slope = -r * sin_a / cos_a;
-    let major = Vector3::new(
-        r * u_c.x + slope * axis.x,
-        r * u_c.y + slope * axis.y,
-        r * u_c.z + slope * axis.z,
-    );
-    let minor = v_c.scale(r);
-    conic_arc_from_endpoints(
-        ConicBasis {
+        CylinderSection::Circle { center } => (center, *cyl.frame().reference(), radius),
+        CylinderSection::Ellipse {
             center,
-            major,
-            minor,
-        },
-        span,
-        mid_hint,
-    )
+            major_direction,
+            major_radius,
+        } => (center, major_direction, major_radius),
+    };
+    let basis = ConicBasis::about(
+        *axis.as_raw(),
+        center,
+        *normal.as_raw(),
+        *major.as_raw(),
+        [major_radius, radius],
+    );
+    conic_arc_from_endpoints(basis, span, mid_hint)
 }
 
 fn plane_sphere_intersection(
@@ -508,32 +618,21 @@ fn plane_sphere_intersection(
     sphere: &SphereSurface,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
-    let n = *plane.frame().axis().as_raw();
-    let o_p = plane.origin().get();
-    let center_s = sphere.center().get();
-    let r = sphere.radius().get().abs();
-    let d = Vector3::new(o_p.x - center_s.x, o_p.y - center_s.y, o_p.z - center_s.z).dot(n);
-    if d.abs() >= r {
-        return None;
-    }
-    let circle_r = (r * r - d * d).sqrt();
-    let center = Point3::new(
-        center_s.x + d * n.x,
-        center_s.y + d * n.y,
-        center_s.z + d * n.z,
+) -> Option<(NurbsCurve, WayRound)> {
+    let normal = *plane.frame().axis();
+    let (center, radius) = plane_sphere(
+        (plane.origin().get(), normal),
+        sphere.center().get(),
+        sphere.radius().get(),
+    )?;
+    let basis = ConicBasis::about(
+        *normal.as_raw(),
+        center,
+        *normal.as_raw(),
+        *normal.derived_reference().as_raw(),
+        [radius; 2],
     );
-    let u_dir = cadmpeg_ir::geometry::derive_reference_direction(n);
-    let v_dir = n.cross(u_dir);
-    conic_arc_from_endpoints(
-        ConicBasis {
-            center,
-            major: u_dir.scale(circle_r),
-            minor: v_dir.scale(circle_r),
-        },
-        span,
-        mid_hint,
-    )
+    conic_arc_from_endpoints(basis, span, mid_hint)
 }
 
 fn plane_cone_intersection(
@@ -541,110 +640,38 @@ fn plane_cone_intersection(
     cone: &ConeSurface,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
-    if (cone.ratio().get() - 1.0).abs() > EPS_ANALYTIC_PARALLEL {
-        return None;
-    }
-    let half_angle = cone.half_angle().get();
-    let tan_a = half_angle.tan();
-    if !tan_a.is_finite() || tan_a <= EPS_ANALYTIC_PARALLEL {
-        return None;
-    }
-    let n = *plane.frame().axis().as_raw();
-    let o_p = plane.origin().get();
-    let axis = *cone.frame().axis().as_raw();
-    let o_c = cone.origin().get();
-    let base_r = cone.radius().get();
-    let cos_g = n.dot(axis);
-    let perp = Vector3::new(
-        n.x - cos_g * axis.x,
-        n.y - cos_g * axis.y,
-        n.z - cos_g * axis.z,
-    );
-    let sin_g = perp.norm();
-    if sin_g <= EPS_ANALYTIC_PARALLEL {
-        // Perpendicular plane ∩ circular cone -> circle.
-        let z = Vector3::new(o_p.x - o_c.x, o_p.y - o_c.y, o_p.z - o_c.z).dot(axis);
-        let r = base_r + z * tan_a;
-        if r <= EPS_ANALYTIC_PARALLEL {
-            return None;
+) -> Option<(NurbsCurve, WayRound)> {
+    let section = plane_cone(
+        (plane.origin().get(), *plane.frame().axis()),
+        cone,
+        EPS_ANALYTIC_PARALLEL,
+    )?;
+    let (center, frame, radii) = match &section {
+        SolvedCurveGeometry::Circle(circle) => {
+            (circle.center(), circle.frame(), [circle.radius().get(); 2])
         }
-        let center = Point3::new(o_c.x + z * axis.x, o_c.y + z * axis.y, o_c.z + z * axis.z);
-        let u_dir = *cone.frame().reference().as_raw();
-        let v_dir = axis.cross(u_dir);
-        return conic_arc_from_endpoints(
-            ConicBasis {
-                center,
-                major: u_dir.scale(r),
-                minor: v_dir.scale(r),
-            },
-            span,
-            mid_hint,
-        );
-    }
-    // Elliptical section iff |n . axis| > sin(half_angle).
-    if cos_g.abs() <= half_angle.sin() + EPS_ANALYTIC_PARALLEL {
-        return None;
-    }
-    let u_c = perp.scale(1.0 / sin_g);
-    let v_c = axis.cross(u_c);
-    let apex_offset = base_r / tan_a;
-    let apex = Point3::new(
-        o_c.x - apex_offset * axis.x,
-        o_c.y - apex_offset * axis.y,
-        o_c.z - apex_offset * axis.z,
+        SolvedCurveGeometry::Ellipse(ellipse) => (
+            ellipse.center(),
+            ellipse.frame(),
+            [ellipse.major_radius(), ellipse.minor_radius()].map(PositiveLength::get),
+        ),
+        _ => return None,
+    };
+    let basis = ConicBasis::about(
+        *cone.frame().axis().as_raw(),
+        center.get(),
+        *frame.axis().as_raw(),
+        *frame.reference().as_raw(),
+        radii,
     );
-    let d = Vector3::new(o_p.x - apex.x, o_p.y - apex.y, o_p.z - apex.z).dot(n);
-    let denom_plus = cos_g + tan_a * sin_g;
-    let denom_minus = cos_g - tan_a * sin_g;
-    if denom_plus.abs() <= EPS_ANALYTIC_PARALLEL || denom_minus.abs() <= EPS_ANALYTIC_PARALLEL {
-        return None;
-    }
-    let z_plus = d / denom_plus;
-    let z_minus = d / denom_minus;
-    if z_plus * z_minus <= 0.0 {
-        return None;
-    }
-    let p_plus = Point3::new(
-        apex.x + z_plus * (axis.x + tan_a * u_c.x),
-        apex.y + z_plus * (axis.y + tan_a * u_c.y),
-        apex.z + z_plus * (axis.z + tan_a * u_c.z),
-    );
-    let p_minus = Point3::new(
-        apex.x + z_minus * (axis.x - tan_a * u_c.x),
-        apex.y + z_minus * (axis.y - tan_a * u_c.y),
-        apex.z + z_minus * (axis.z - tan_a * u_c.z),
-    );
-    let center = Point3::new(
-        p_plus.x.midpoint(p_minus.x),
-        p_plus.y.midpoint(p_minus.y),
-        p_plus.z.midpoint(p_minus.z),
-    );
-    let major = Vector3::new(
-        0.5 * (p_plus.x - p_minus.x),
-        0.5 * (p_plus.y - p_minus.y),
-        0.5 * (p_plus.z - p_minus.z),
-    );
-    let r_plus = (z_plus * tan_a).abs();
-    let r_minus = (z_minus * tan_a).abs();
-    let b_semi = (r_plus * r_minus).sqrt();
-    let minor = v_c.scale(b_semi);
-    conic_arc_from_endpoints(
-        ConicBasis {
-            center,
-            major,
-            minor,
-        },
-        span,
-        mid_hint,
-    )
+    conic_arc_from_endpoints(basis, span, mid_hint)
 }
 
 fn conic_arc_from_endpoints(
     basis: ConicBasis,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
+) -> Option<(NurbsCurve, WayRound)> {
     let ConicBasis {
         center,
         major,
@@ -680,8 +707,8 @@ fn conic_arc_from_endpoints(
         delta_pos = std::f64::consts::TAU;
     }
     let delta_neg = delta_pos - std::f64::consts::TAU;
+    let mut way = WayRound::Stated;
     let delta = if (delta_pos - std::f64::consts::TAU).abs() < EPS_CLOSED_LOOP {
-        // Closed full loop: pick positive sweep unless midpoint hint specifies negative.
         if let Some(mid) = mid_hint {
             let tm = angle_of(mid)?;
             let dm = (tm - theta0).rem_euclid(std::f64::consts::TAU);
@@ -691,6 +718,7 @@ fn conic_arc_from_endpoints(
                 std::f64::consts::TAU
             }
         } else {
+            way = WayRound::Assumed;
             std::f64::consts::TAU
         }
     } else if let Some(mid) = mid_hint {
@@ -718,15 +746,17 @@ fn conic_arc_from_endpoints(
             && (delta_pos - span_len).abs() > EPS_ARC_MATCH
         {
             delta_neg
-        } else if delta_pos <= std::f64::consts::PI {
-            delta_pos
         } else {
-            delta_neg
+            way = WayRound::Assumed;
+            if delta_pos <= std::f64::consts::PI {
+                delta_pos
+            } else {
+                delta_neg
+            }
         }
     };
-    conic_edge_arc([theta0, theta0 + delta], span.domain)?
-        .curve(center, major, minor)
-        .ok()
+    let arc = conic_edge_arc([theta0, theta0 + delta], span.domain)?;
+    Some((arc.curve(center, major, minor).ok()?, way))
 }
 
 fn fit_from_pcurve(
@@ -737,30 +767,15 @@ fn fit_from_pcurve(
     pair: Option<[&SurfaceGeometry; 2]>,
     span: CurveSpan,
 ) -> Result<Option<(NurbsCurve, f64)>, CodecError> {
+    let beside = span.middle();
     let CurveSpan {
         domain: forward_domain,
         p_lo,
         p_hi,
         tol,
     } = span;
-    let admission: EvaluationAdmission<'_, '_> = ctx.into();
-    let Some([k0, k1]) = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-        pcurve.degree(),
-        pcurve.knots(),
-        pcurve.pole_rows().count(),
-    )
-    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints) else {
+    let Some(lifted) = LiftedPcurve::over(surf, pcurve, negate_parameter, forward_domain) else {
         return Ok(None);
-    };
-    let map_t = |t: f64| if negate_parameter { -t } else { t };
-    let u0 = map_t(forward_domain[0]);
-    let u1 = map_t(forward_domain[1]);
-    let slack = EPS_DOMAIN_SLACK * (k1 - k0).abs().max(1.0);
-    if u0.min(u1) < k0 - slack || u0.max(u1) > k1 + slack {
-        return Ok(None);
-    }
-    let pgeom = PcurveGeometry::Nurbs {
-        nurbs: pcurve.clone(),
     };
     let mut params = Vec::with_capacity(PCURVE_FIT_SAMPLES);
     let mut points = Vec::with_capacity(PCURVE_FIT_SAMPLES);
@@ -769,27 +784,14 @@ fn fit_from_pcurve(
     for i in 0..PCURVE_FIT_SAMPLES {
         let frac = f64::from(u32::try_from(i).unwrap_or(0)) / denom;
         let t = forward_domain[0] + (forward_domain[1] - forward_domain[0]) * frac;
-        let u = map_t(t).clamp(k0, k1);
-        let uv = match cadmpeg_ir::eval::decode::pcurve_uv(admission, &pgeom, u) {
-            Ok(uv) => uv.get(),
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-            Err(_) => return Ok(None),
-        };
-        let mut pt = match cadmpeg_ir::eval::decode::surface_point(admission, surf, uv.u, uv.v) {
-            Ok(pt) => pt.get(),
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-            Err(_) => return Ok(None),
+        let Some(mut pt) = lifted.at(ctx, t)? else {
+            return Ok(None);
         };
         let mut tan = None;
         if let Some(supports) = pair {
-            match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, pt) {
-                Ok(Some((refined, t_vec))) => {
-                    pt = refined;
-                    tan = Some(t_vec);
-                }
-                Ok(None) => {}
-                Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-                Err(_) => {}
+            if let Some((refined, along)) = intersection_near(ctx, supports, pt, beside)? {
+                pt = refined;
+                tan = Some(along);
             }
         }
         params.push(t);
@@ -806,159 +808,268 @@ fn fit_from_pcurve(
     let Some(curve) = build_cubic_hermite_nurbs(&params, &points, &tangents) else {
         return Ok(None);
     };
-    let residual = measure_curve_residual(ctx, &curve, pair, &params, &points)?;
-    Ok(residual.map(|r| (curve, r)))
+    let residuals = span_residuals(ctx, &curve, &params, |t, pt| {
+        let aside = lifted.at(ctx, t)?.map(|expected| pt.distance(expected));
+        let Some(supports) = pair else {
+            return Ok(aside);
+        };
+        if let Some((nearest, _)) = intersection_near(ctx, supports, pt, beside)? {
+            return Ok(Some(pt.distance(nearest)));
+        }
+        let off = farthest_support_distance(ctx, pt, supports)?;
+        Ok(aside.zip(off).map(|(aside, off)| aside.max(off)))
+    })?;
+    Ok(residuals
+        .map(|errors| (curve, worst(&errors)))
+        .filter(|(_, residual)| residual.is_finite()))
 }
 
+fn worst(residuals: &[f64]) -> f64 {
+    residuals.iter().copied().fold(0.0, f64::max)
+}
+
+/// The point and unit tangent on the intersection of `supports` nearest `seed`.
+fn intersection_near(
+    ctx: &DecodeContext<'_>,
+    supports: [&SurfaceGeometry; 2],
+    seed: Point3,
+    beside: Point3,
+) -> Result<Option<(Point3, Vector3)>, CodecError> {
+    let found =
+        cadmpeg_ir::eval::surface_intersection_point_near(ctx.into(), supports, seed, beside);
+    Ok(settled(found)?.flatten())
+}
+
+/// The points of a march along an intersection, with the arc length to each.
+#[derive(Clone)]
+struct Way {
+    points: Vec<Point3>,
+    tangents: Vec<Vector3>,
+    lengths: Vec<f64>,
+    at: (Point3, Vector3),
+    length: f64,
+    turn: f64,
+}
+
+impl Way {
+    fn from_start(at: (Point3, Vector3)) -> Self {
+        Self {
+            points: vec![at.0],
+            tangents: vec![at.1],
+            lengths: vec![0.0],
+            at,
+            length: 0.0,
+            turn: 0.0,
+        }
+    }
+
+    fn extend(&mut self, (point, tangent): (Point3, Vector3)) {
+        let (from, along) = self.at;
+        let along_next = tangent.scale(1.0_f64.copysign(tangent.dot(along)));
+        let turn = along.cross(along_next).norm().atan2(along.dot(along_next));
+        self.turn += turn;
+        self.length += from.distance(point) * (1.0 + turn * turn / 24.0);
+        self.at = (point, along_next);
+        self.points.push(point);
+        self.tangents.push(along_next);
+        self.lengths.push(self.length);
+    }
+
+    /// This way with a further point in each span whose residual is above `tol`,
+    /// or `None` where the intersection gives none.
+    fn refined(
+        &self,
+        near: impl Fn(Point3) -> Result<Option<(Point3, Vector3)>, CodecError>,
+        residuals: &[f64],
+        tol: f64,
+    ) -> Result<Option<Self>, CodecError> {
+        let mut finer = Self::from_start((self.points[0], self.tangents[0]));
+        for (span, residual) in residuals.iter().enumerate() {
+            let ends = [self.points[span], self.points[span + 1]];
+            if *residual > tol {
+                let middle = near(ends[0].translated(ends[1].vector_from(ends[0]), 0.5))?;
+                if let Some(middle) = middle.filter(|(point, _)| {
+                    ends.iter()
+                        .all(|end| point.distance(*end) > EPS_STEP_LEN_MIN)
+                }) {
+                    finer.extend(middle);
+                }
+            }
+            finer.extend((ends[1], self.tangents[span + 1]));
+        }
+        Ok((finer.points.len() > self.points.len()).then_some(finer))
+    }
+
+    fn passes(&self, sample: Point3) -> bool {
+        self.points.windows(2).any(|pair| {
+            pair[0].distance(sample) + sample.distance(pair[1]) <= 1.25 * pair[0].distance(pair[1])
+        })
+    }
+
+    /// Whether a parameter interval of the length `range` is the arc length in
+    /// native units or the angle of this way.
+    fn spans(&self, range: f64) -> bool {
+        (self.length / LEN_TO_MM - range).abs() <= EPS_ARC_MATCH * range
+            || (self.turn - range).abs() <= EPS_ARC_MATCH
+    }
+}
+
+enum March {
+    Arrived(Way),
+    /// The intersection stops before the end of the span.
+    Ended,
+    Undecided,
+}
+
+/// Follow the intersection from `start` along its tangent until `end`.
+fn march_way(
+    near: impl Fn(Point3) -> Result<Option<(Point3, Vector3)>, CodecError>,
+    start: (Point3, Vector3),
+    end: (Point3, Vector3),
+    tol: f64,
+) -> Result<March, CodecError> {
+    let chord = start.0.distance(end.0);
+    let even_step = (chord / 24.0).max(tol * 2.0);
+    let mut step = even_step;
+    let mut way = Way::from_start(start);
+    for _ in 0..MARCH_MAX_STEPS {
+        let (point, tangent) = way.at;
+        let to_end = end.0.vector_from(point);
+        let rem = to_end.norm();
+        if rem <= step * 1.25 && (to_end.dot(tangent) > 0.0 || (rem <= tol && way.points.len() > 1))
+        {
+            if rem > step * 0.5 {
+                if let Some(middle) = near(point.translated(to_end, 0.5))? {
+                    way.extend(middle);
+                }
+            }
+            way.extend(end);
+            return Ok(March::Arrived(way));
+        }
+        let ahead = point.translated(tangent, step.min(rem * 0.5).max(tol));
+        let next = near(ahead)?.filter(|next| point.distance(next.0) > EPS_STEP_LEN_MIN);
+        let Some(next) = next else {
+            if step <= even_step {
+                return Ok(March::Ended);
+            }
+            step = (step * 0.5).max(even_step);
+            continue;
+        };
+        let turned = way.turn;
+        way.extend(next);
+        if next.0.distance(start.0) > MARCH_REACH_MM {
+            return Ok(March::Ended);
+        }
+        if way.length > chord * MARCH_EVEN_CHORDS {
+            let turned = way.turn - turned;
+            if turned < MARCH_STEP_TURNS[0] {
+                step *= 1.5;
+            } else if turned > MARCH_STEP_TURNS[1] {
+                step = (step * 0.5).max(even_step);
+            }
+        }
+    }
+    Ok(March::Undecided)
+}
+
+/// The curve of the intersection of `supports` over `span`. A closed
+/// intersection leads from one end to the other in two ways: `mid_hint`, or else
+/// the length of the parameter interval, tells which one the edge has. Where
+/// neither does, the edge has the shorter one.
 fn march_surface_intersection(
     ctx: &DecodeContext<'_>,
     supports: [&SurfaceGeometry; 2],
     span: CurveSpan,
-) -> Result<Option<(NurbsCurve, f64)>, CodecError> {
+    mid_hint: Option<Point3>,
+) -> Result<Option<(NurbsCurve, f64, WayRound)>, CodecError> {
     let CurveSpan {
-        domain: forward_domain,
+        domain,
         p_lo,
         p_hi,
         tol,
     } = span;
-    let admission: EvaluationAdmission<'_, '_> = ctx.into();
-    let chord = p_lo.distance(p_hi);
-    if !chord.is_finite() || chord <= EPS_STEP_LEN_MIN {
+    let near = |seed| intersection_near(ctx, supports, seed, span.middle());
+    let (Some(start), Some(end)) = (near(p_lo)?, near(p_hi)?) else {
+        return Ok(None);
+    };
+    let chord = end.0.vector_from(start.0);
+    if start.0.distance(p_lo) > tol
+        || end.0.distance(p_hi) > tol
+        || !chord.norm().is_finite()
+        || chord.norm() <= EPS_STEP_LEN_MIN
+    {
         return Ok(None);
     }
-    let Some((start_pt, start_tan)) =
-        (match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, p_lo) {
-            Ok(res) => res,
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-            Err(_) => None,
-        })
-    else {
-        return Ok(None);
-    };
-    let Some((end_pt, _)) =
-        (match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, p_hi) {
-            Ok(res) => res,
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-            Err(_) => None,
-        })
-    else {
-        return Ok(None);
-    };
-    if start_pt.distance(p_lo) > tol || end_pt.distance(p_hi) > tol {
-        return Ok(None);
-    }
-    let chord_dir = Vector3::new(
-        end_pt.x - start_pt.x,
-        end_pt.y - start_pt.y,
-        end_pt.z - start_pt.z,
-    );
-    let first_sign = if chord_dir.dot(start_tan) >= 0.0 {
-        1.0
-    } else {
-        -1.0
-    };
-    let step_len = (chord / 24.0).max(tol * 2.0);
-    for sign in [first_sign, -first_sign] {
-        let mut pts = vec![start_pt];
-        let mut tans = vec![Some(start_tan.scale(sign))];
-        let mut arc = vec![0.0];
-        let mut cur = start_pt;
-        let mut cur_tan = start_tan.scale(sign);
-        let mut total_len = 0.0;
-        let mut reached = false;
-        for _ in 0..MARCH_MAX_STEPS {
-            let rem = cur.distance(end_pt);
-            if rem <= step_len * 1.25 {
-                let to_end = Vector3::new(end_pt.x - cur.x, end_pt.y - cur.y, end_pt.z - cur.z);
-                if to_end.dot(cur_tan) > 0.0 || rem <= tol {
-                    // Sample one midpoint before snapping to end_pt for smooth cubic tangents.
-                    if rem > step_len * 0.5 {
-                        let mid_seed = Point3::new(
-                            cur.x.midpoint(end_pt.x),
-                            cur.y.midpoint(end_pt.y),
-                            cur.z.midpoint(end_pt.z),
-                        );
-                        if let Ok(Some((mid_pt, mid_tan))) =
-                            cadmpeg_ir::eval::surface_intersection_point_near(
-                                admission, supports, mid_seed,
-                            )
-                        {
-                            let oriented = if mid_tan.dot(cur_tan) >= 0.0 {
-                                mid_tan
-                            } else {
-                                mid_tan.scale(-1.0)
-                            };
-                            total_len += cur.distance(mid_pt);
-                            pts.push(mid_pt);
-                            tans.push(Some(oriented));
-                            arc.push(total_len);
-                            cur = mid_pt;
-                        }
-                    }
-                    total_len += cur.distance(end_pt);
-                    pts.push(end_pt);
-                    tans.push(None);
-                    arc.push(total_len);
-                    reached = true;
+    let toward_end = start.1.scale(1.0_f64.copysign(chord.dot(start.1)));
+    let mut arrived = Vec::with_capacity(2);
+    let mut other_ways_end = true;
+    for along in [toward_end, toward_end.scale(-1.0)] {
+        match march_way(near, (start.0, along), end, tol)? {
+            March::Arrived(way) => {
+                arrived.push(way);
+                if mid_hint.is_some_and(|sample| arrived[arrived.len() - 1].passes(sample)) {
                     break;
                 }
             }
-            let h = step_len.min(rem * 0.5).max(tol);
-            let seed = Point3::new(
-                cur.x + h * cur_tan.x,
-                cur.y + h * cur_tan.y,
-                cur.z + h * cur_tan.z,
-            );
-            let next = match cadmpeg_ir::eval::surface_intersection_point_near(
-                admission, supports, seed,
-            ) {
-                Ok(res) => res,
-                Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-                Err(_) => None,
-            };
-            let Some((next_pt, next_tan)) = next else {
-                break;
-            };
-            let step_d = cur.distance(next_pt);
-            if step_d <= EPS_STEP_LEN_MIN {
-                break;
-            }
-            let oriented = if next_tan.dot(cur_tan) >= 0.0 {
-                next_tan
-            } else {
-                next_tan.scale(-1.0)
-            };
-            total_len += step_d;
-            if total_len > chord * 4.0 {
-                break;
-            }
-            pts.push(next_pt);
-            tans.push(Some(oriented));
-            arc.push(total_len);
-            cur = next_pt;
-            cur_tan = oriented;
+            March::Ended => {}
+            March::Undecided => other_ways_end = false,
         }
-        if !reached || total_len <= EPS_STEP_LEN_MIN {
-            continue;
-        }
-        let params: Vec<f64> = arc
+    }
+    let range = domain[1] - domain[0];
+    let stated = |way: &Way| mid_hint.map_or_else(|| way.spans(range), |sample| way.passes(sample));
+    let is_only_way = arrived.len() == 1 && other_ways_end && mid_hint.is_none();
+    let mut stated_ways = arrived.iter().filter(|way| stated(way));
+    let (way, round) = if let (Some(way), None) = (stated_ways.next(), stated_ways.next()) {
+        (way, WayRound::Stated)
+    } else {
+        let shorter = arrived
             .iter()
-            .map(|&s| forward_domain[0] + (forward_domain[1] - forward_domain[0]) * (s / total_len))
+            .min_by(|first, second| first.length.total_cmp(&second.length));
+        let Some(way) = shorter else {
+            return Ok(None);
+        };
+        let round = if is_only_way {
+            WayRound::Stated
+        } else {
+            WayRound::Assumed
+        };
+        (way, round)
+    };
+    let mut way = way.clone();
+    for refinement in 0..=MARCH_REFINEMENTS {
+        let params: Vec<f64> = way
+            .lengths
+            .iter()
+            .map(|&length| domain[0] + range * (length / way.length))
             .collect();
-        let Some(curve) = build_cubic_hermite_nurbs(&params, &pts, &tans) else {
-            continue;
+        let tangents: Vec<_> = way.tangents.iter().copied().map(Some).collect();
+        let Some(curve) = build_cubic_hermite_nurbs(&params, &way.points, &tangents) else {
+            return Ok(None);
         };
-        let Some(residual) = measure_curve_residual(ctx, &curve, Some(supports), &params, &pts)?
+        let Some(residuals) = span_residuals(ctx, &curve, &params, |_, point| {
+            Ok(near(point)?.map(|(nearest, _)| point.distance(nearest)))
+        })?
         else {
-            continue;
+            return Ok(None);
         };
-        if residual <= tol.max(EPS_MARCH_RESIDUAL_MAX) {
-            return Ok(Some((curve, residual)));
-        }
+        let finer = if refinement < MARCH_REFINEMENTS {
+            way.refined(near, &residuals, tol)?
+        } else {
+            None
+        };
+        let Some(finer) = finer else {
+            let residual = worst(&residuals);
+            return Ok(
+                (residual <= tol.max(EPS_MARCH_RESIDUAL_MAX)).then_some((curve, residual, round))
+            );
+        };
+        way = finer;
     }
     Ok(None)
 }
 
+/// The cubic through `points`. A tangent gives a line: its sign follows the
+/// polygon.
 fn build_cubic_hermite_nurbs(
     params: &[f64],
     points: &[Point3],
@@ -971,56 +1082,30 @@ fn build_cubic_hermite_nurbs(
     if n == 2 {
         return exact_line_nurbs(points[0], points[1], [params[0], params[1]]);
     }
-    // Compute parameter-space derivative vectors `dP/dt` at each node.
+    let mut spans = Vec::with_capacity(n - 1);
+    for (points, params) in points.windows(2).zip(params.windows(2)) {
+        let width = params[1] - params[0];
+        if !width.is_finite() || width <= 0.0 {
+            return None;
+        }
+        spans.push((width, points[1].vector_from(points[0]).scale(1.0 / width)));
+    }
     let mut derivs = Vec::with_capacity(n);
     for i in 0..n {
-        let raw = if i == 0 {
-            let h = params[1] - params[0];
-            if h <= 0.0 {
-                return None;
-            }
-            Vector3::new(
-                (points[1].x - points[0].x) / h,
-                (points[1].y - points[0].y) / h,
-                (points[1].z - points[0].z) / h,
-            )
+        // The slope at a point of the parabola through three points.
+        let ((h0, d0), (h1, d1), sign) = if i == 0 {
+            (spans[0], spans[1], -1.0)
         } else if i + 1 == n {
-            let h = params[n - 1] - params[n - 2];
-            if h <= 0.0 {
-                return None;
-            }
-            Vector3::new(
-                (points[n - 1].x - points[n - 2].x) / h,
-                (points[n - 1].y - points[n - 2].y) / h,
-                (points[n - 1].z - points[n - 2].z) / h,
-            )
+            (spans[n - 2], spans[n - 3], -1.0)
         } else {
-            let h0 = params[i] - params[i - 1];
-            let h1 = params[i + 1] - params[i];
-            if h0 <= 0.0 || h1 <= 0.0 {
-                return None;
-            }
-            let d0 = Vector3::new(
-                (points[i].x - points[i - 1].x) / h0,
-                (points[i].y - points[i - 1].y) / h0,
-                (points[i].z - points[i - 1].z) / h0,
-            );
-            let d1 = Vector3::new(
-                (points[i + 1].x - points[i].x) / h1,
-                (points[i + 1].y - points[i].y) / h1,
-                (points[i + 1].z - points[i].z) / h1,
-            );
-            let w0 = h1 / (h0 + h1);
-            let w1 = h0 / (h0 + h1);
-            Vector3::new(
-                w0 * d0.x + w1 * d1.x,
-                w0 * d0.y + w1 * d1.y,
-                w0 * d0.z + w1 * d1.z,
-            )
+            (spans[i - 1], spans[i], 1.0)
         };
+        let weight = sign * h0 / (h0 + h1);
+        let raw = d0.scale(1.0 - weight) + d1.scale(weight);
         let d = if let Some(unit_tan) = tangents[i] {
-            let speed = raw.dot(unit_tan).max(raw.norm() * 0.5);
-            unit_tan.scale(speed)
+            let along = raw.dot(unit_tan);
+            let speed = along.abs().max(raw.norm() * 0.5);
+            unit_tan.scale(speed.copysign(along))
         } else {
             raw
         };
@@ -1031,22 +1116,9 @@ fn build_cubic_hermite_nurbs(
     let mut knots = Vec::with_capacity(3 * m + 5);
     knots.extend_from_slice(&[params[0], params[0], params[0], params[0]]);
     poles.push(points[0]);
-    for i in 0..m {
-        let h = params[i + 1] - params[i];
-        if !h.is_finite() || h <= 0.0 {
-            return None;
-        }
-        let s = h / 3.0;
-        poles.push(Point3::new(
-            points[i].x + s * derivs[i].x,
-            points[i].y + s * derivs[i].y,
-            points[i].z + s * derivs[i].z,
-        ));
-        poles.push(Point3::new(
-            points[i + 1].x - s * derivs[i + 1].x,
-            points[i + 1].y - s * derivs[i + 1].y,
-            points[i + 1].z - s * derivs[i + 1].z,
-        ));
+    for (i, (width, _)) in spans.into_iter().enumerate() {
+        poles.push(points[i].translated(derivs[i], width / 3.0));
+        poles.push(points[i + 1].translated(derivs[i + 1], -width / 3.0));
         poles.push(points[i + 1]);
         let mult = if i + 1 == m { 4 } else { 3 };
         for _ in 0..mult {
@@ -1056,39 +1128,46 @@ fn build_cubic_hermite_nurbs(
     NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points: poles }, false).ok()
 }
 
-fn measure_curve_residual(
+/// The largest `distance` of `curve` at three parameters of each span.
+fn span_residuals(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
-    supports: Option<[&SurfaceGeometry; 2]>,
     params: &[f64],
-    nodes: &[Point3],
-) -> Result<Option<f64>, CodecError> {
-    let admission: EvaluationAdmission<'_, '_> = ctx.into();
+    distance: impl Fn(f64, Point3) -> Result<Option<f64>, CodecError>,
+) -> Result<Option<Vec<f64>>, CodecError> {
     let solved = SolvedCurveGeometry::Nurbs(curve.clone());
-    let mut max_err = 0.0_f64;
-    for (pair, node_pair) in params.windows(2).zip(nodes.windows(2)) {
-        let t_mid = pair[0].midpoint(pair[1]);
-        let pt = match cadmpeg_ir::eval::decode::curve_point_solved(admission, &solved, t_mid) {
-            Ok(pt) => pt.get(),
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-            Err(_) => return Ok(None),
-        };
-        if let Some(supports) = supports {
-            for surf in supports {
-                let d = point_surface_distance(ctx, pt, surf)?;
-                let Some(d) = d else { return Ok(None) };
-                max_err = max_err.max(d);
-            }
-        } else {
-            let expected_mid = Point3::new(
-                node_pair[0].x.midpoint(node_pair[1].x),
-                node_pair[0].y.midpoint(node_pair[1].y),
-                node_pair[0].z.midpoint(node_pair[1].z),
-            );
-            max_err = max_err.max(pt.distance(expected_mid));
+    let mut residuals = Vec::with_capacity(params.len());
+    for pair in params.windows(2) {
+        let mut residual = 0.0_f64;
+        for fraction in [0.25, 0.5, 0.75] {
+            let t = pair[0] + (pair[1] - pair[0]) * fraction;
+            let point = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, t);
+            let Some(point) = settled(point)? else {
+                return Ok(None);
+            };
+            let Some(at) = distance(t, point.get())? else {
+                return Ok(None);
+            };
+            residual = residual.max(at);
         }
+        residuals.push(residual);
     }
-    Ok(Some(max_err))
+    Ok(Some(residuals))
+}
+
+fn farthest_support_distance(
+    ctx: &DecodeContext<'_>,
+    point: Point3,
+    supports: [&SurfaceGeometry; 2],
+) -> Result<Option<f64>, CodecError> {
+    let mut farthest = 0.0_f64;
+    for surface in supports {
+        let Some(d) = point_surface_distance(ctx, point, surface)? else {
+            return Ok(None);
+        };
+        farthest = farthest.max(d);
+    }
+    Ok(Some(farthest))
 }
 
 fn verify_candidate(
@@ -1096,9 +1175,8 @@ fn verify_candidate(
     curve: &NurbsCurve,
     uses: &[EdgeUseContext],
     surfaces: &[&SurfaceGeometry],
-    tol: f64,
+    [endpoint_tol, support_tol]: [f64; 2],
 ) -> Result<bool, CodecError> {
-    let admission: EvaluationAdmission<'_, '_> = ctx.into();
     let mut reversed = curve.clone();
     reversed.reverse_parameterization();
     let solved_fwd = SolvedCurveGeometry::Nurbs(curve.clone());
@@ -1112,16 +1190,13 @@ fn verify_candidate(
             Sense::Reversed => &solved_rev,
         };
         let eval_pt = |t: f64| -> Result<Option<Point3>, CodecError> {
-            match cadmpeg_ir::eval::decode::curve_point_solved(admission, solved, t) {
-                Ok(pt) => Ok(Some(pt.get())),
-                Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
-                Err(_) => Ok(None),
-            }
+            let point = cadmpeg_ir::eval::decode::curve_point(ctx, solved, t);
+            Ok(settled(point)?.map(cadmpeg_ir::scalar::FinitePoint3::get))
         };
         let (Some(at_start), Some(at_end)) = (eval_pt(range[0])?, eval_pt(range[1])?) else {
             return Ok(false);
         };
-        if at_start.distance(start) > tol || at_end.distance(end) > tol {
+        if at_start.distance(start) > endpoint_tol || at_end.distance(end) > endpoint_tol {
             return Ok(false);
         }
         if !surfaces.is_empty() {
@@ -1134,7 +1209,7 @@ fn verify_candidate(
                     let Some(d) = point_surface_distance(ctx, mid, surf)? else {
                         return Ok(false);
                     };
-                    if d > tol {
+                    if d > support_tol {
                         return Ok(false);
                     }
                 }
@@ -1149,26 +1224,661 @@ fn point_surface_distance(
     point: Point3,
     surface: &SurfaceGeometry,
 ) -> Result<Option<f64>, CodecError> {
-    let admission: EvaluationAdmission<'_, '_> = ctx.into();
     let Some(solved) = surface.solved() else {
         return Ok(None);
     };
-    if let Some(uv) = cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point) {
-        let uv = uv.get();
-        return match cadmpeg_ir::eval::decode::surface_point(admission, surface, uv.u, uv.v) {
-            Ok(foot) => Ok(Some(foot.get().distance(point))),
-            Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
-            Err(_) => Ok(None),
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = solved else {
+        return Ok(solved.signed_distance(point).map(f64::abs));
+    };
+    let foot =
+        cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(ctx, nurbs, point, None)?;
+    Ok(foot.map(|(_, foot)| foot.get().distance(point)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        build_cubic_hermite_nurbs, farthest_support_distance, fit_from_pcurve, intersection_near,
+        march_surface_intersection, plane_plane_intersection, plane_sphere_intersection,
+        recover_cacheless_intcurve, CurveSpan, EdgeUseContext, Sense, WayRound,
+    };
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_ir::geometry::analytic::{
+        CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
+    };
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+    use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+    /// Planes a few arc seconds apart still have an exact line, here far from
+    /// the origin of the coordinates.
+    #[test]
+    fn two_planes_that_are_almost_parallel_give_their_line() {
+        let at = |y| Point3::new(400.0, y, 7.0);
+        let plane = |tilt: f64| {
+            let normal = Vector3::new(tilt.sin(), 0.0, tilt.cos());
+            PlaneSurface::try_new(at(-50.0), normal, Vector3::new(0.0, 1.0, 0.0)).unwrap()
         };
-    }
-    if let SolvedSurfaceGeometry::Nurbs(nurbs) = solved {
-        return match cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
-            ctx, nurbs, point, None,
-        ) {
-            Ok(Some((_, foot))) => Ok(Some(foot.get().distance(point))),
-            Ok(None) => Ok(None),
-            Err(limit) => Err(limit.into()),
+        let span = CurveSpan {
+            domain: [0.0, 1.0],
+            p_lo: at(2.0),
+            p_hi: at(9.0),
+            tol: 1.0e-3,
         };
+        let line = plane_plane_intersection(&plane(0.0), &plane(5.0e-6), span).unwrap();
+        for (pole, y) in line.control_points().into_iter().zip([2.0, 9.0]) {
+            assert!(pole.get().distance(at(y)) < 1.0e-6);
+        }
+        assert!(plane_plane_intersection(&plane(0.0), &plane(0.0), span).is_none());
     }
-    Ok(None)
+
+    fn cylinder(axis: Vector3, radius: f64) -> SurfaceGeometry {
+        let reference = Vector3::new(axis.y, axis.z, axis.x);
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(Point3::new(0.0, 0.0, 0.0), axis, reference, radius).unwrap(),
+        ))
+    }
+
+    /// The point at `angle` on the smaller of two crossing cylinders, on the
+    /// branch that lies on the larger one.
+    fn crossing(angle: f64, [small, large]: [f64; 2]) -> Point3 {
+        let (sin, cos) = angle.sin_cos();
+        let y = small * sin;
+        Point3::new(small * cos, y, (large * large - y * y).sqrt())
+    }
+
+    /// The largest distance of `curve` from the two crossing cylinders at the
+    /// given fractions of each span, span by span.
+    fn span_errors(
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        curve: &NurbsCurve,
+        [small, large]: [f64; 2],
+        fractions: &[f64],
+    ) -> Vec<f64> {
+        let mut knots = curve.knots().to_vec();
+        knots.dedup();
+        let solved = SolvedCurveGeometry::Nurbs(curve.clone());
+        knots
+            .windows(2)
+            .map(|span| {
+                fractions.iter().fold(0.0_f64, |worst, fraction| {
+                    let at = span[0] + (span[1] - span[0]) * fraction;
+                    let p = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, at)
+                        .unwrap()
+                        .get();
+                    worst
+                        .max((p.x.hypot(p.y) - small).abs())
+                        .max((p.y.hypot(p.z) - large).abs())
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_marched_curve_leaves_its_supports_at_the_far_end_no_more_than_at_the_near_end() {
+        let radii = [10.0, 10.5];
+        let supports = [
+            cylinder(Vector3::new(0.0, 0.0, 1.0), radii[0]),
+            cylinder(Vector3::new(1.0, 0.0, 0.0), radii[1]),
+        ];
+        let span = CurveSpan {
+            domain: [0.0, 1.0],
+            p_lo: crossing(0.2, radii),
+            p_hi: crossing(1.4, radii),
+            tol: 1.0e-3,
+        };
+        crate::test_support::with_service_context(&[], |ctx| {
+            let (curve, ..) =
+                march_surface_intersection(ctx, [&supports[0], &supports[1]], span, None)
+                    .unwrap()
+                    .expect("the march reaches the far end");
+            let errors = span_errors(ctx, &curve, radii, &[0.25, 1.0 / 3.0, 0.5, 0.75]);
+            let [.., before_last, last] = errors.as_slice() else {
+                panic!("more than one span")
+            };
+            assert!(
+                *last <= 4.0 * before_last,
+                "the last span bows by {last}, the one before by {before_last}"
+            );
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn the_residual_of_a_marched_curve_holds_between_the_middles_of_its_spans() {
+        let radii = [10.0, 10.05];
+        let supports = [
+            cylinder(Vector3::new(0.0, 0.0, 1.0), radii[0]),
+            cylinder(Vector3::new(1.0, 0.0, 0.0), radii[1]),
+        ];
+        crate::test_support::with_service_context(&[], |ctx| {
+            for [from, to] in [[0.2, 1.4], [1.0, 1.56], [0.1, 1.3]] {
+                let span = CurveSpan {
+                    domain: [0.0, 1.0],
+                    p_lo: crossing(from, radii),
+                    p_hi: crossing(to, radii),
+                    tol: 1.0e-3,
+                };
+                let (curve, residual, _) =
+                    march_surface_intersection(ctx, [&supports[0], &supports[1]], span, None)
+                        .unwrap()
+                        .expect("the march reaches the far end");
+                let worst = span_errors(ctx, &curve, radii, &[0.25, 0.5, 0.75])
+                    .into_iter()
+                    .fold(0.0_f64, f64::max);
+                assert!(
+                    worst <= residual * (1.0 + 1.0e-6) + 1.0e-12,
+                    "[{from}, {to}]: the curve leaves its supports by {worst}, not {residual}"
+                );
+            }
+        })
+        .unwrap();
+    }
+
+    /// The direction of the tangent that the intersection gives depends on the
+    /// order of the two supports; the fitted curve must not.
+    #[test]
+    fn a_pcurve_fit_does_not_depend_on_the_order_of_the_supports() {
+        let radii = [10.0, 14.0];
+        let supports = [
+            cylinder(Vector3::new(0.0, 0.0, 1.0), radii[0]),
+            cylinder(Vector3::new(1.0, 0.0, 0.0), radii[1]),
+        ];
+        let angles: Vec<f64> = (0..=16).map(|i| 0.2 + 0.05 * f64::from(i)).collect();
+        // The reference of the first cylinder is +y: its angle runs from there.
+        let points = angles
+            .iter()
+            .map(|&angle| {
+                let p = crossing(angle, radii);
+                let u = (-p.x).atan2(p.y);
+                cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, p.z))
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let mut knots = vec![angles[0]];
+        knots.extend(&angles);
+        knots.push(angles[16]);
+        let pcurve = PcurveNurbs::new(1, knots, PcurveNurbsPoles::Polynomial { points }, false)
+            .expect("a polyline pcurve");
+        let span = CurveSpan {
+            domain: [angles[0], angles[16]],
+            p_lo: crossing(angles[0], radii),
+            p_hi: crossing(angles[16], radii),
+            tol: 1.0e-2,
+        };
+        crate::test_support::with_service_context(&[], |ctx| {
+            let residual = |pair: [&SurfaceGeometry; 2]| {
+                fit_from_pcurve(ctx, &supports[0], &pcurve, false, Some(pair), span)
+                    .unwrap()
+                    .expect("the pcurve gives a fit")
+                    .1
+            };
+            let [one, other] = [
+                residual([&supports[0], &supports[1]]),
+                residual([&supports[1], &supports[0]]),
+            ];
+            assert!(one.max(other) < 1.0e-3, "residuals {one} and {other}");
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_fitted_curve_does_not_depend_on_the_side_of_the_tangents() {
+        let params = [0.0, 0.5, 1.0, 1.5];
+        let points = params.map(|t: f64| Point3::new(t.cos(), t.sin(), 0.0));
+        let along = params.map(|t| Some(Vector3::new(-t.sin(), t.cos(), 0.0)));
+        let against = along.map(|tangent| tangent.map(|tangent| tangent.scale(-1.0)));
+        let forward = build_cubic_hermite_nurbs(&params, &points, &along).expect("fitted curve");
+        let backward = build_cubic_hermite_nurbs(&params, &points, &against).expect("fitted curve");
+        assert_eq!(forward, backward);
+    }
+
+    fn with_context<T>(body: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        body(&DecodeContext::new(&arena, &policy, DecodeDepth::Design))
+    }
+
+    /// A ring with the radii 10 and 2 on the plane `z = 0`.
+    fn ring() -> SurfaceGeometry {
+        let up = Vector3::new(0.0, 0.0, 1.0);
+        let along = Vector3::new(1.0, 0.0, 0.0);
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            TorusSurface::try_new(Point3::new(0.0, 0.0, 2.0), up, along, 10.0, 2.0).unwrap(),
+        ))
+    }
+
+    fn floor(height: f64) -> SurfaceGeometry {
+        let up = Vector3::new(0.0, 0.0, 1.0);
+        let along = Vector3::new(1.0, 0.0, 0.0);
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(Point3::new(0.0, 0.0, height), up, along).unwrap(),
+        ))
+    }
+
+    /// A flat patch over `x` and over `y` from -20 to 20.
+    fn patch(x: [f64; 2], height: f64) -> SurfaceGeometry {
+        let y = [-20.0, 20.0];
+        let axis = |over: [f64; 2]| {
+            NurbsSurfaceAxis::new(1, vec![over[0], over[0], over[1], over[1]], false)
+        };
+        let rows = x.map(|x| y.map(|y| Point3::new(x, y, height)).to_vec());
+        let poles = NurbsPoleGrid::Polynomial {
+            rows: rows.to_vec(),
+        };
+        let patch = NurbsSurface::new(axis(x), axis(y), poles, false).unwrap();
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(patch))
+    }
+
+    /// Radius of the outer circle in which the ring meets the plane at `height`.
+    fn circle_radius(height: f64) -> f64 {
+        10.0 + (4.0 - (height - 2.0).powi(2)).sqrt()
+    }
+
+    /// Marches from `ends[0]` to `ends[1]` on that circle. Gives the angle of the
+    /// middle of the curve, after a check of the curve against the circle, and
+    /// what tells the way.
+    fn marched_middle(
+        base: &SurfaceGeometry,
+        height: f64,
+        ends: [f64; 2],
+        range: f64,
+        middle: Option<f64>,
+    ) -> (f64, WayRound) {
+        let radius = circle_radius(height);
+        let on = |angle: f64| Point3::new(radius * angle.cos(), radius * angle.sin(), height);
+        let span = CurveSpan {
+            domain: [0.0, range],
+            p_lo: on(ends[0]),
+            p_hi: on(ends[1]),
+            tol: 1.0e-3,
+        };
+        with_context(|ctx| {
+            let supports = [base, &ring()];
+            let marched = march_surface_intersection(ctx, supports, span, middle.map(on)).unwrap();
+            let (curve, residual, way) = marched.unwrap();
+            let solved = SolvedCurveGeometry::Nurbs(curve);
+            let at = |step: u32| {
+                let parameter = range * f64::from(step) / 400.0;
+                cadmpeg_ir::eval::decode::curve_point(ctx, &solved, parameter)
+                    .unwrap()
+                    .get()
+            };
+            let aside = (0..=400)
+                .map(|step| (at(step).x.hypot(at(step).y) - radius).abs())
+                .fold(0.0, f64::max);
+            assert!(
+                aside <= residual + 1.0e-4,
+                "{aside} mm off, {residual} stated"
+            );
+            let middle = at(200).y.atan2(at(200).x).rem_euclid(TAU);
+            (middle, way)
+        })
+    }
+
+    const TOUCHING: f64 = 0.0;
+    const CROSSING: f64 = 1.0;
+
+    fn assert_middle(found: (f64, WayRound), middle: f64, way: WayRound) {
+        assert!(
+            (found.0 - middle).abs() < 1.0e-3,
+            "{} is not {middle}",
+            found.0
+        );
+        assert_eq!(found.1, way);
+    }
+
+    #[test]
+    fn a_march_round_a_closed_intersection_takes_the_way_of_the_middle_sample() {
+        for height in [TOUCHING, CROSSING] {
+            for turn in [FRAC_PI_2, PI, 1.5 * PI] {
+                let middle = 0.5 * turn;
+                let found = marched_middle(&floor(height), height, [0.0, turn], 1.0, Some(middle));
+                assert_middle(found, middle, WayRound::Stated);
+            }
+        }
+    }
+
+    #[test]
+    fn a_march_round_a_closed_intersection_takes_the_way_of_the_parameter_interval() {
+        for height in [TOUCHING, CROSSING] {
+            for turn in [FRAC_PI_2, 1.5 * PI] {
+                let centimetres = turn * circle_radius(height) / 10.0;
+                for range in [turn, centimetres] {
+                    let found = marched_middle(&floor(height), height, [0.0, turn], range, None);
+                    assert_middle(found, 0.5 * turn, WayRound::Stated);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_march_round_a_closed_intersection_assumes_the_shorter_way_where_nothing_tells() {
+        for height in [TOUCHING, CROSSING] {
+            for (turn, range, middle) in [
+                (0.02, 5.0, 0.01),
+                (FRAC_PI_2, 1.0, 0.25 * PI),
+                (1.5 * PI, 1.0, 1.75 * PI),
+            ] {
+                let found = marched_middle(&floor(height), height, [0.0, turn], range, None);
+                assert_middle(found, middle, WayRound::Assumed);
+            }
+            let (_, way) = marched_middle(&floor(height), height, [0.0, PI], PI, None);
+            assert_eq!(way, WayRound::Assumed);
+            let elsewhere = Some(0.75 * PI);
+            let found = marched_middle(
+                &patch([-1.0, 20.0], height),
+                height,
+                [0.0, 1.0],
+                9.0,
+                elsewhere,
+            );
+            assert_middle(found, 0.5, WayRound::Assumed);
+        }
+    }
+
+    #[test]
+    fn a_march_takes_the_only_way_that_stays_on_both_surfaces() {
+        let third = PI / 3.0;
+        for height in [TOUCHING, CROSSING] {
+            let left = patch([-20.0, 7.0], height);
+            let far = marched_middle(&left, height, [third, 5.0 * third], 1.0, None);
+            assert_middle(far, PI, WayRound::Stated);
+            let right = patch([-7.0, 20.0], height);
+            let near = marched_middle(&right, height, [0.0, third], 1.0, None);
+            assert_middle(near, 0.5 * third, WayRound::Stated);
+        }
+    }
+
+    #[test]
+    fn a_circular_section_assumes_the_shorter_arc_where_nothing_tells() {
+        let up = Vector3::new(0.0, 0.0, 1.0);
+        let along = Vector3::new(1.0, 0.0, 0.0);
+        let center = Point3::new(0.0, 0.0, 0.0);
+        let plane = PlaneSurface::try_new(center, up, along).unwrap();
+        let sphere = SphereSurface::try_new(center, up, along, 10.0).unwrap();
+        let on = |angle: f64| Point3::new(10.0 * angle.cos(), 10.0 * angle.sin(), 0.0);
+        for (turn, range, sample, middle, way) in [
+            (1.5 * PI, 1.5 * PI, None, 0.75 * PI, WayRound::Stated),
+            (1.5 * PI, 1.0, Some(0.75 * PI), 0.75 * PI, WayRound::Stated),
+            (1.5 * PI, 1.0, None, 1.75 * PI, WayRound::Assumed),
+            (FRAC_PI_2, 1.0, None, 0.25 * PI, WayRound::Assumed),
+            (TAU, TAU, None, PI, WayRound::Assumed),
+        ] {
+            let span = CurveSpan {
+                domain: [0.0, range],
+                p_lo: on(0.0),
+                p_hi: if turn == TAU { on(0.0) } else { on(turn) },
+                tol: 1.0e-3,
+            };
+            let (curve, found) =
+                plane_sphere_intersection(&plane, &sphere, span, sample.map(on)).unwrap();
+            assert_eq!(found, way, "{turn} {range}");
+            let solved = SolvedCurveGeometry::Nurbs(curve);
+            let at = with_context(|ctx| {
+                cadmpeg_ir::eval::decode::curve_point(ctx, &solved, 0.5 * range)
+                    .unwrap()
+                    .get()
+            });
+            assert!(at.distance(on(middle)) < 1.0e-6, "{turn} {range}: {at:?}");
+        }
+    }
+
+    #[test]
+    fn a_point_beside_a_contact_is_as_far_from_it_as_it_is_aside() {
+        let supports = [&floor(0.0), &ring()];
+        let beside = Point3::new(10.02, 0.0, 0.0);
+        with_context(|ctx| {
+            let (contact, _) = intersection_near(ctx, supports, beside, beside)
+                .unwrap()
+                .unwrap();
+            assert!((contact.distance(beside) - 0.02).abs() < 1.0e-4);
+            let off = farthest_support_distance(ctx, beside, supports)
+                .unwrap()
+                .unwrap();
+            assert!(off < 2.0e-4);
+        });
+    }
+
+    #[test]
+    fn a_pcurve_fit_with_a_large_residual_is_kept_but_does_not_widen_endpoint_checks() {
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::scalar::FinitePoint2;
+
+        let cyl_solved = SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                10.0,
+            )
+            .unwrap(),
+        );
+        let cyl = SurfaceGeometry::Solved(cyl_solved.clone());
+        let pcurve = PcurveNurbs::new(
+            1,
+            vec![0.0, 0.0, 0.5, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(0.5, 50.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
+                ],
+            },
+            false,
+        )
+        .expect("a polyline pcurve with a sharp corner");
+        let (kept, rejected) = with_context(|ctx| {
+            let start = cadmpeg_ir::eval::decode::surface_point(ctx, &cyl_solved, 0.0, 0.0)
+                .unwrap()
+                .get();
+            let end = cadmpeg_ir::eval::decode::surface_point(ctx, &cyl_solved, 1.0, 0.0)
+                .unwrap()
+                .get();
+            let primary = EdgeUseContext {
+                start: Some(start),
+                end: Some(end),
+                raw_range: Some([0.0, 1.0]),
+                sense: Sense::Forward,
+                tolerance: 1.0e-3,
+                adjacent_surfaces: vec![1],
+                coedge_pcurves: vec![(1, pcurve)],
+            };
+            let kept = recover_cacheless_intcurve(
+                ctx,
+                false,
+                None,
+                |id| (id == 1).then_some(&cyl),
+                std::slice::from_ref(&primary),
+            )
+            .unwrap();
+            let mismatched_use = EdgeUseContext {
+                start: Some(Point3::new(start.x, start.y, start.z + 0.1)),
+                end: Some(end),
+                raw_range: Some([0.0, 1.0]),
+                sense: Sense::Forward,
+                tolerance: 1.0e-3,
+                adjacent_surfaces: Vec::new(),
+                coedge_pcurves: Vec::new(),
+            };
+            let rejected = recover_cacheless_intcurve(
+                ctx,
+                false,
+                None,
+                |id| (id == 1).then_some(&cyl),
+                &[primary, mismatched_use],
+            )
+            .unwrap();
+            (kept, rejected)
+        });
+        let kept = kept.expect("a fitted curve with exact endpoints is kept with its residual");
+        let residual = kept.max_residual.expect("residual reported in loss");
+        assert!(residual > 0.1, "expected large residual, got {residual}");
+        assert!(
+            rejected.is_none(),
+            "endpoint check must use primary.tolerance instead of widening to residual {residual}"
+        );
+    }
+
+    #[test]
+    fn point_surface_distance_finds_true_foot_on_tightly_folded_surface() {
+        use super::point_surface_distance;
+
+        let u_count = 33usize;
+        let mut u_knots = vec![0.0; 4];
+        for i in 1..=(u_count - 4) {
+            u_knots.push(
+                f64::from(u32::try_from(i).unwrap())
+                    / f64::from(u32::try_from(u_count - 3).unwrap()),
+            );
+        }
+        u_knots.extend([1.0; 4]);
+        let u_axis = NurbsSurfaceAxis::new(3, u_knots, false);
+        let v_axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+        let denom = f64::from(u32::try_from(u_count - 1).unwrap());
+        let rows: Vec<Vec<Point3>> = (0..u_count)
+            .map(|i| {
+                let u = f64::from(u32::try_from(i).unwrap()) / denom;
+                let x = 100.0 * u;
+                let z = 20.0 * (TAU * 8.0 * u).sin();
+                vec![Point3::new(x, -10.0, z), Point3::new(x, 10.0, z)]
+            })
+            .collect();
+        let nurbs =
+            NurbsSurface::new(u_axis, v_axis, NurbsPoleGrid::Polynomial { rows }, false).unwrap();
+        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs.clone()));
+        let on_peak = with_context(|ctx| {
+            let point = cadmpeg_ir::eval::decode::surface_point(
+                ctx,
+                &SolvedSurfaceGeometry::Nurbs(nurbs),
+                1.0 / 32.0,
+                0.5,
+            )
+            .unwrap()
+            .get();
+            let dist = point_surface_distance(ctx, point, &surface)
+                .unwrap()
+                .expect("distance to folded surface");
+            (point, dist)
+        });
+        assert!(
+            on_peak.1 < 1.0e-3,
+            "point {:?} on the surface reported distance {} mm",
+            on_peak.0,
+            on_peak.1
+        );
+    }
+
+    #[test]
+    fn a_coedge_pcurve_recovers_a_reversed_intcurve_on_a_forward_edge() {
+        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ));
+        // Coedge pcurve parameterized in the un-reversed curve domain [10, 20]:
+        // t = 10 -> (10, 0), t = 20 -> (20, 0).
+        let pcurve = PcurveNurbs::new(
+            1,
+            vec![10.0, 10.0, 20.0, 20.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(10.0, 0.0))
+                        .unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(20.0, 0.0))
+                        .unwrap(),
+                ],
+            },
+            false,
+        )
+        .unwrap();
+        // Forward edge using a reversed intcurve spans t in [-20, -10] from (20, 0, 0) to (10, 0, 0).
+        let uses = [EdgeUseContext {
+            start: Some(Point3::new(20.0, 0.0, 0.0)),
+            end: Some(Point3::new(10.0, 0.0, 0.0)),
+            raw_range: Some([-20.0, -10.0]),
+            sense: Sense::Forward,
+            tolerance: 1.0e-3,
+            adjacent_surfaces: vec![0],
+            coedge_pcurves: vec![(0, pcurve)],
+        }];
+        let recovered = with_context(|ctx| {
+            recover_cacheless_intcurve(ctx, true, None, |id| (id == 0).then_some(&plane), &uses)
+                .unwrap()
+                .expect("reversed intcurve should recover from un-reversed coedge pcurve")
+        });
+        let solved = SolvedCurveGeometry::Nurbs(recovered.curve);
+        with_context(|ctx| {
+            let p_start = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, -20.0)
+                .unwrap()
+                .get();
+            let p_end = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, -10.0)
+                .unwrap()
+                .get();
+            assert!(p_start.distance(Point3::new(20.0, 0.0, 0.0)) < 1.0e-6);
+            assert!(p_end.distance(Point3::new(10.0, 0.0, 0.0)) < 1.0e-6);
+        });
+    }
+
+    #[test]
+    fn a_coedge_pcurve_recovers_an_intcurve_beside_an_unknown_surface() {
+        let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+        let cyl = cylinder(Vector3::new(0.0, 0.0, 1.0), 10.0);
+        // Non-isoline quadratic pcurve on a cylinder so recovery goes through
+        // `fit_from_pcurve` rather than `analytic_surface_isoline_along`.
+        let pcurve = PcurveNurbs::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
+                        .unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.5, 5.0))
+                        .unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 10.0))
+                        .unwrap(),
+                ],
+            },
+            false,
+        )
+        .unwrap();
+        let on_cyl = |u: f64, v: f64| {
+            // `cylinder(axis = +Z)` uses reference `(0, 1, 0)` and `axis × ref = (-1, 0, 0)`.
+            Point3::new(-10.0 * u.sin(), 10.0 * u.cos(), v)
+        };
+        let uses = [EdgeUseContext {
+            start: Some(on_cyl(0.0, 0.0)),
+            end: Some(on_cyl(1.0, 10.0)),
+            raw_range: Some([0.0, 1.0]),
+            sense: Sense::Forward,
+            tolerance: 1.0e-3,
+            adjacent_surfaces: vec![0, 1],
+            coedge_pcurves: vec![(1, pcurve)],
+        }];
+        let lookup = |id| match id {
+            0 => Some(&unknown),
+            1 => Some(&cyl),
+            _ => None,
+        };
+        let recovered = with_context(|ctx| {
+            recover_cacheless_intcurve(ctx, false, None, lookup, &uses)
+                .unwrap()
+                .expect("curved coedge pcurve should still fit beside an unknown adjacent surface")
+        });
+        assert!(recovered.max_residual.is_some());
+        let solved = SolvedCurveGeometry::Nurbs(recovered.curve);
+        with_context(|ctx| {
+            for (t, u, v) in [(0.0, 0.0, 0.0), (0.5, 0.5, 5.0), (1.0, 1.0, 10.0)] {
+                let p = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, t)
+                    .unwrap()
+                    .get();
+                assert!(p.distance(on_cyl(u, v)) < 1.0e-3, "at t={t}: {p:?}");
+            }
+        });
+    }
 }

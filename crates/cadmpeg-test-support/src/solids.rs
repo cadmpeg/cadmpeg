@@ -12,11 +12,11 @@ use cadmpeg_ir::ids::{
     VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
     Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 
 /// Radius of [`solid_cylinder`] in millimeters.
@@ -29,14 +29,15 @@ pub const CYLINDER_HEIGHT: f64 = 30.0;
 #[must_use]
 pub fn closed_edge(edge: &str, curve: &str, vertex: &str) -> Edge {
     Edge {
-        id: id(EdgeId::mint, "edge", edge),
-        carrier: EdgeCarrier::new(Some(id(CurveId::mint, "curve", curve)), None)
-            .expect("a curve with no range is a carrier"),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             id(VertexId::mint, "vertex", vertex),
             id(VertexId::mint, "vertex", vertex),
         )),
-        tolerance: None,
+        ..Edge::new(
+            id(EdgeId::mint, "edge", edge),
+            EdgeCarrier::new(Some(id(CurveId::mint, "curve", curve)), None)
+                .expect("a curve with no range is a carrier"),
+        )
     }
 }
 
@@ -66,58 +67,56 @@ pub fn cylinder_with_curve_sources(
         ir.geometry
             .points
             .push(Point::new(id(PointId::mint, "point", key), position, None));
-        ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, "vertex", key),
-            point: id(PointId::mint, "point", key),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            id(VertexId::mint, "vertex", key),
+            id(PointId::mint, "point", key),
+        ));
         ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id(CurveId::mint, "curve", key),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                CircleCurve::try_new(Point3::new(0.0, 0.0, z), axis, reference, r).expect("circle"),
-            )),
             source_object: curve_source(key),
+            ..Curve::new(
+                id(CurveId::mint, "curve", key),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                    CircleCurve::try_new(Point3::new(0.0, 0.0, z), axis, reference, r)
+                        .expect("circle"),
+                )),
+            )
         });
         ir.geometry.edges.push(closed_edge(key, key, key));
-        ir.geometry.surfaces.push(Surface {
-            id: id(SurfaceId::mint, "surface", key),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            id(SurfaceId::mint, "surface", key),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(Point3::new(0.0, 0.0, z), axis, reference).expect("plane"),
             )),
-            source_object: None,
-        });
+        ));
     }
     ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id(CurveId::mint, "curve", "seam"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            LineCurve::try_new(Point3::new(r, 0.0, 0.0), axis).expect("line"),
-        )),
         source_object: curve_source("seam"),
+        ..Curve::new(
+            id(CurveId::mint, "curve", "seam"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::new(r, 0.0, 0.0), axis).expect("line"),
+            )),
+        )
     });
     ir.geometry.edges.push(Edge {
-        id: id(EdgeId::mint, "edge", "seam"),
-        carrier: EdgeCarrier::new(Some(id(CurveId::mint, "curve", "seam")), Some([0.0, h]))
-            .expect("bounded seam"),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             id(VertexId::mint, "vertex", "bottom"),
             id(VertexId::mint, "vertex", "top"),
         )),
-        tolerance: None,
+        ..Edge::new(
+            id(EdgeId::mint, "edge", "seam"),
+            EdgeCarrier::new(Some(id(CurveId::mint, "curve", "seam")), Some([0.0, h]))
+                .expect("bounded seam"),
+        )
     });
-    ir.geometry.surfaces.push(Surface {
-        id: id(SurfaceId::mint, "surface", "side"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+    ir.geometry.surfaces.push(Surface::new(
+        id(SurfaceId::mint, "surface", "side"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             CylinderSurface::try_new(Point3::new(0.0, 0.0, 0.0), axis, reference, r)
                 .expect("cylinder"),
         )),
-        source_object: None,
-    });
+    ));
 
-    // (coedge, loop, edge, sense, radial partner). The side ring runs
-    // counterclockwise about the outward normal; each cap traverses its
-    // circle opposite to the side's use of it.
     let coedges = [
         ("side-bottom", "side", "bottom", Sense::Forward, "bottom"),
         (
@@ -139,15 +138,13 @@ pub fn cylinder_with_curve_sources(
         ("top", "top", "top", Sense::Forward, "side-top"),
     ];
     for (coedge, owner, edge, sense, partner) in coedges {
-        ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, "coedge", coedge),
-            owner_loop: id(LoopId::mint, "loop", owner),
-            edge: id(EdgeId::mint, "edge", edge),
-            radial_next: id(CoedgeId::mint, "coedge", partner),
+        ir.geometry.coedges.push(Coedge::new(
+            id(CoedgeId::mint, "coedge", coedge),
+            id(LoopId::mint, "loop", owner),
+            id(EdgeId::mint, "edge", edge),
+            id(CoedgeId::mint, "coedge", partner),
             sense,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ));
     }
 
     let faces = [
@@ -174,14 +171,14 @@ pub fn cylinder_with_curve_sources(
             ),
         });
         ir.geometry.faces.push(Face {
-            id: id(FaceId::mint, "face", face),
-            shell: id(ShellId::mint, "shell", "cylinder"),
-            surface: id(SurfaceId::mint, "surface", face),
-            sense,
-            loops: FaceLoops::classified(id(LoopId::mint, "loop", face), Vec::new()),
             name: Some(face.to_owned()),
-            color: None,
-            tolerance: None,
+            ..Face::new(
+                id(FaceId::mint, "face", face),
+                id(ShellId::mint, "shell", "cylinder"),
+                id(SurfaceId::mint, "surface", face),
+                sense,
+                FaceLoops::classified(id(LoopId::mint, "loop", face), Vec::new()),
+            )
         });
     }
 
@@ -195,13 +192,8 @@ pub fn cylinder_with_curve_sources(
         vec![id(ShellId::mint, "shell", "cylinder")],
     ));
     ir.geometry.bodies.push(Body {
-        id: id(BodyId::mint, "body", "cylinder"),
-        kind: BodyKind::Solid,
-        transform: None,
         name: Some("cylinder".into()),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(id(BodyId::mint, "body", "cylinder"), BodyKind::Solid)
     });
     ir.finalize();
     ir

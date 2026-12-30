@@ -3,21 +3,18 @@
 
 use cadmpeg_core::serde_erase::json;
 
-use crate::records::xref::XrefCurrentPose;
 use crate::test_support::appended_records::with_records;
 use crate::test_support::body_map_fixture::f3d_with_breps_and_design;
 use crate::test_support::component_design::nested_local_component_design;
 use crate::test_support::local_reference;
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
+use cadmpeg_f3d_native::records::xref::XrefCurrentPose;
 
-/// The component that `CHILD` places, and an occurrence of it in the module.
 const CHILD_COMPONENT: u64 = 300;
 const CHILD: u64 = 402;
-/// The two occurrences of the module in the root component.
 const MODULES: [u64; 2] = [401, 404];
 const PATH: u64 = 900;
 
-/// A component path of `CHILD` with the closing occurrence chain `chain`.
 fn child_path(chain: &[u64]) -> Vec<u8> {
     let mut bytes = 3_u32.to_le_bytes().to_vec();
     bytes.extend(b"000");
@@ -80,7 +77,6 @@ fn a_local_current_pose_from_before_a_move_into_a_component_is_marked() {
         (&[CHILD][..], true),
         (&[MODULES[0], CHILD], false),
         (&[MODULES[1], CHILD], false),
-        // A chain that names no occurrence carrier cannot be followed.
         (&[9, CHILD], false),
         (&[], false),
     ] {

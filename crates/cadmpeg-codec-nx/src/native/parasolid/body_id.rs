@@ -14,14 +14,148 @@ pub(in crate::native) struct BodyIdMatch<'a> {
     pub(in crate::native) value_record: &'a str,
 }
 
-/// The operation family fixes the declared field and identity convention.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::native) enum BodyIdEncoding {
     CurveMeshIgnored,
     BrepInteger,
 }
 
-/// Duplicate definitions, instances, values, or matching streams are unresolved.
+pub(in crate::native) fn encoding(
+    record: &crate::native::features::operation_record::FeatureOperationRecord,
+    labels: &std::collections::BTreeMap<
+        &str,
+        Option<&crate::native::features::FeatureOperationLabel>,
+    >,
+) -> Option<BodyIdEncoding> {
+    if matches!(
+        record.core,
+        Some(crate::om::operation_core::OperationCore::CurveMesh(_))
+    ) {
+        Some(BodyIdEncoding::CurveMeshIgnored)
+    } else if labels
+        .get(record.operation_label.as_str())
+        .copied()
+        .flatten()
+        .is_some_and(|owner| owner.value == "BREP")
+    {
+        Some(BodyIdEncoding::BrepInteger)
+    } else {
+        None
+    }
+}
+
+use std::collections::BTreeMap;
+
+use cadmpeg_core::decode::{insert_unique, unique_index};
+
+pub(in crate::native) struct BodyIdIndex<'a>(
+    BTreeMap<(BodyIdEncoding, u32), Option<BodyIdMatch<'a>>>,
+);
+
+impl<'a> BodyIdIndex<'a> {
+    pub(in crate::native) fn new(
+        definitions: &'a [ParasolidAttributeDefinition],
+        entities: &'a [ParasolidEntity51Record],
+        integers: &'a [ParasolidEntity52IntegerRecord],
+    ) -> Self {
+        let mut body_id_defs = BTreeMap::new();
+        let mut def_xmts = BTreeMap::new();
+        for definition in definitions {
+            insert_unique(
+                &mut def_xmts,
+                (definition.stream_ordinal, u32::from(definition.xmt)),
+                (),
+            );
+            if definition.name.as_str() == "body_id" {
+                insert_unique(&mut body_id_defs, definition.stream_ordinal, definition);
+            }
+        }
+        let mut entities_by_def = BTreeMap::new();
+        let mut entity_xmts = BTreeMap::new();
+        for entity in entities {
+            insert_unique(
+                &mut entities_by_def,
+                (entity.stream_ordinal, entity.definition_xmt),
+                entity,
+            );
+            insert_unique(
+                &mut entity_xmts,
+                (entity.stream_ordinal, u32::from(entity.xmt)),
+                (),
+            );
+        }
+        let integers_by_xmt = unique_index(
+            integers
+                .iter()
+                .map(|integer| ((integer.stream_ordinal, u32::from(integer.xmt)), integer)),
+        );
+        let mut by_encoding = BTreeMap::new();
+        for (stream, definition) in body_id_defs {
+            let Some(definition) = definition else {
+                continue;
+            };
+            if !matches!(
+                def_xmts.get(&(stream, u32::from(definition.xmt))),
+                Some(Some(()))
+            ) {
+                continue;
+            }
+            let Some(Some(entity)) = entities_by_def.get(&(stream, u32::from(definition.xmt)))
+            else {
+                continue;
+            };
+            if !matches!(
+                entity_xmts.get(&(stream, u32::from(entity.xmt))),
+                Some(Some(()))
+            ) {
+                continue;
+            }
+            let [target] = entity.trailing_references.values() else {
+                continue;
+            };
+            let Some(Some(integer)) = integers_by_xmt.get(&(stream, *target)) else {
+                continue;
+            };
+            let [stored] = integer.values.as_slice() else {
+                continue;
+            };
+            let body_xmt = entity.leading_references[0];
+            if body_xmt <= 1 {
+                continue;
+            }
+            let matched = BodyIdMatch {
+                stream,
+                body_xmt,
+                definition: &definition.id,
+                entity: &entity.id,
+                value_record: &integer.id,
+            };
+            let encoding = match definition.field_codes.as_slice() {
+                [super::AttributeField::Ignored] => BodyIdEncoding::CurveMeshIgnored,
+                [super::AttributeField::Integer] if definition.type_id.get() == 9000 => {
+                    BodyIdEncoding::BrepInteger
+                }
+                _ => continue,
+            };
+            insert_unique(&mut by_encoding, (encoding, *stored), matched);
+        }
+        Self(by_encoding)
+    }
+
+    pub(in crate::native) fn resolve(
+        &self,
+        identity: u8,
+        encoding: BodyIdEncoding,
+    ) -> Option<BodyIdMatch<'a>> {
+        let value = match encoding {
+            BodyIdEncoding::CurveMeshIgnored => u32::from(identity),
+            BodyIdEncoding::BrepInteger => u32::from(identity.checked_sub(1)?),
+        };
+        self.0.get(&(encoding, value)).copied().flatten()
+    }
+}
+
+#[cfg(test)]
 pub(in crate::native) fn resolve<'a>(
     identity: u8,
     encoding: BodyIdEncoding,
@@ -29,83 +163,7 @@ pub(in crate::native) fn resolve<'a>(
     entities: &'a [ParasolidEntity51Record],
     integers: &'a [ParasolidEntity52IntegerRecord],
 ) -> Option<BodyIdMatch<'a>> {
-    let (field, value) = match encoding {
-        BodyIdEncoding::CurveMeshIgnored => (super::AttributeField::Ignored, u32::from(identity)),
-        BodyIdEncoding::BrepInteger => {
-            let value = identity.checked_sub(1)?;
-            (super::AttributeField::Integer, u32::from(value))
-        }
-    };
-    let mut found = None;
-    for definition in definitions {
-        if definition.name.as_str() != "body_id" {
-            continue;
-        }
-        let stream = definition.stream_ordinal;
-        if definitions
-            .iter()
-            .filter(|d| {
-                d.stream_ordinal == stream
-                    && (d.name.as_str() == "body_id" || d.xmt == definition.xmt)
-            })
-            .count()
-            != 1
-            || definition.field_codes.as_slice() != [field]
-            || (matches!(encoding, BodyIdEncoding::BrepInteger) && definition.type_id.get() != 9000)
-        {
-            continue;
-        }
-        let mut instances = entities.iter().filter(|e| {
-            e.stream_ordinal == stream && e.definition_xmt == u32::from(definition.xmt)
-        });
-        let Some(entity) = instances.next() else {
-            continue;
-        };
-        if instances.next().is_some() {
-            continue;
-        }
-        if entities
-            .iter()
-            .filter(|e| e.stream_ordinal == stream && e.xmt == entity.xmt)
-            .count()
-            != 1
-        {
-            continue;
-        }
-        let [target] = entity.trailing_references.values() else {
-            continue;
-        };
-        let mut storage = integers
-            .iter()
-            .filter(|r| r.stream_ordinal == stream && u32::from(r.xmt) == *target);
-        let Some(integer) = storage.next() else {
-            continue;
-        };
-        if storage.next().is_some() {
-            continue;
-        }
-        let [stored] = integer.values.as_slice() else {
-            continue;
-        };
-        if *stored != value {
-            continue;
-        }
-        let body_xmt = entity.leading_references[0];
-        if body_xmt <= 1 {
-            continue;
-        }
-        if found.is_some() {
-            return None;
-        }
-        found = Some(BodyIdMatch {
-            stream,
-            body_xmt,
-            definition: &definition.id,
-            entity: &entity.id,
-            value_record: &integer.id,
-        });
-    }
-    found
+    BodyIdIndex::new(definitions, entities, integers).resolve(identity, encoding)
 }
 
 #[cfg(test)]

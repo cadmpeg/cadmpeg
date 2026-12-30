@@ -6,10 +6,82 @@ use std::collections::HashMap;
 use cadmpeg_core::convert::truncate_f64_to_i64;
 
 use super::portable::Portable;
-use crate::index::FastBuildHasher;
+use crate::disjoint_set;
+use crate::identity_hash::FastBuildHasher;
 
-/// The least width of a cell.
 const MIN_CELL: f64 = 1.0e-6;
+
+/// Numbered points indexed into fixed-width grid cells, without a distance
+/// tolerance.
+///
+/// Use [`PointGrid`] when querying points within a tolerance.
+#[derive(Debug, Clone)]
+pub struct CellGrid<P, const N: usize> {
+    cell_width: f64,
+    points: Vec<P>,
+    cells: HashMap<[i64; N], usize, FastBuildHasher>,
+    before: Vec<Option<usize>>,
+}
+
+impl<P: Copy + Into<[f64; N]>, const N: usize> CellGrid<P, N> {
+    /// An empty grid whose cells have the stated edge `cell_width`.
+    pub fn new(cell_width: f64) -> Self {
+        Self {
+            cell_width,
+            points: Vec::new(),
+            cells: HashMap::default(),
+            before: Vec::new(),
+        }
+    }
+
+    /// Adds a point and returns its number: the count of points before it.
+    pub fn push(&mut self, point: P) -> usize {
+        let number = self.points.len();
+        self.points.push(point);
+        let cell = self.cell_at(point.into(), 0.0);
+        self.before.push(self.cells.insert(cell, number));
+        number
+    }
+
+    /// The cell coordinates of `point` in this grid.
+    pub fn cell_of(&self, point: P) -> [i64; N] {
+        self.cell_at(point.into(), 0.0)
+    }
+
+    /// The numbers of the points stored in `cell`, in no order.
+    pub fn in_cell(&self, cell: [i64; N]) -> impl Iterator<Item = usize> + '_ {
+        let last = self.cells.get(&cell).copied();
+        std::iter::successors(last, |number| self.before[*number])
+    }
+
+    fn cell_at(&self, point: [f64; N], offset: f64) -> [i64; N] {
+        let width = self.cell_width;
+        if !width.is_finite() {
+            return [0; N];
+        }
+        point.map(|coordinate| {
+            let sum = coordinate + offset;
+            let step = if sum.is_finite() {
+                (sum / width).floor()
+            } else {
+                (coordinate / width + offset / width).floor()
+            };
+            if let Some(cell) = truncate_f64_to_i64(step) {
+                return cell;
+            }
+            let base = (coordinate / width).floor();
+            if truncate_f64_to_i64(base).is_some() {
+                if step.is_sign_negative() {
+                    i64::MIN
+                } else {
+                    i64::MAX
+                }
+            } else {
+                base.to_bits().cast_signed()
+            }
+        })
+    }
+}
 
 /// Numbered points, each found again by a point within one tolerance of it.
 ///
@@ -19,11 +91,7 @@ const MIN_CELL: f64 = 1.0e-6;
 #[derive(Debug, Clone)]
 pub struct PointGrid<P, const N: usize> {
     tolerance: f64,
-    points: Vec<P>,
-    cells: HashMap<[i64; N], Vec<usize>, FastBuildHasher>,
-    /// The points without a cell number: a coordinate is not finite or too
-    /// large for the cell width. Each search reads them all.
-    outside: Vec<usize>,
+    grid: CellGrid<P, N>,
 }
 
 impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
@@ -31,43 +99,45 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
     pub fn new(tolerance: f64) -> Self {
         Self {
             tolerance,
-            points: Vec::new(),
-            cells: HashMap::default(),
-            outside: Vec::new(),
+            grid: CellGrid::new((4.0 * tolerance).max(MIN_CELL)),
         }
+    }
+
+    /// A grid of `points`, which are numbered in their order.
+    pub fn of(tolerance: f64, points: impl IntoIterator<Item = P>) -> Self {
+        let mut grid = Self::new(tolerance);
+        for point in points {
+            grid.push(point);
+        }
+        grid
     }
 
     /// The points by number.
     pub fn points(&self) -> &[P] {
-        &self.points
+        &self.grid.points
+    }
+
+    /// The points by number, without the grid.
+    pub fn into_points(self) -> Vec<P> {
+        self.grid.points
     }
 
     /// Adds a point and returns its number: the count of points before it.
     pub fn push(&mut self, point: P) -> usize {
-        let number = self.points.len();
-        self.points.push(point);
-        match self.cell(point.into(), 0.0) {
-            Some(cell) => self.cells.entry(cell).or_default().push(number),
-            None => self.outside.push(number),
-        }
-        number
+        self.grid.push(point)
     }
 
     /// The lowest number of a point near `point`.
     pub fn first_near(&self, point: P) -> Option<usize> {
-        let mut first = None;
-        self.each_near(point, |number| {
-            if first.is_none_or(|first| number < first) {
-                first = Some(number);
-            }
-        });
-        first
+        self.nearby(point).map(|(number, _)| number).min()
     }
 
     /// The numbers of the points near `point`, in ascending order.
     pub fn near(&self, point: P) -> Vec<usize> {
-        let mut near = Vec::new();
-        self.each_near(point, |number| near.push(number));
+        let mut near = self
+            .nearby(point)
+            .map(|(number, _)| number)
+            .collect::<Vec<_>>();
         near.sort_unstable();
         near
     }
@@ -78,47 +148,62 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
         self.first_near(point).unwrap_or_else(|| self.push(point))
     }
 
-    fn each_near(&self, point: P, mut visit: impl FnMut(usize)) {
-        let at = point.into();
-        let mut check = |numbers: &[usize]| {
-            for number in numbers {
-                if distance(self.points[*number].into(), at) <= self.tolerance {
-                    visit(*number);
-                }
+    /// For each point the lowest number of a point that a chain of near points
+    /// joins it to.
+    pub fn joints(&self) -> Vec<usize> {
+        let mut parents = (0..self.grid.points.len()).collect::<Vec<_>>();
+        for (number, point) in self.grid.points.iter().enumerate() {
+            for (other, _) in self.nearby(*point).filter(|(other, _)| *other < number) {
+                disjoint_set::union_to_least(&mut parents, other, number);
             }
-        };
-        // The reach is half a tolerance beyond the points that are near, so
-        // that no rounding of a cell number hides one of them.
-        let reach = 1.5 * self.tolerance;
-        let Some((low, high)) = self.cell(at, -reach).zip(self.cell(at, reach)) else {
-            for number in 0..self.points.len() {
-                check(&[number]);
-            }
-            return;
-        };
-        let mut cell = low;
-        loop {
-            if let Some(numbers) = self.cells.get(&cell) {
-                check(numbers);
-            }
-            let Some(axis) = (0..N).find(|axis| cell[*axis] < high[*axis]) else {
-                break;
-            };
-            cell[axis] += 1;
-            cell[..axis].copy_from_slice(&low[..axis]);
         }
-        check(&self.outside);
+        disjoint_set::roots(parents)
     }
 
-    /// The cell that holds the point `offset` beyond `point` on each axis.
-    fn cell(&self, point: [f64; N], offset: f64) -> Option<[i64; N]> {
-        let width = (4.0 * self.tolerance).max(MIN_CELL);
-        let mut cell = [0; N];
-        for (number, coordinate) in cell.iter_mut().zip(point) {
-            *number = truncate_f64_to_i64(((coordinate + offset) / width).floor())?;
-        }
-        Some(cell)
+    /// The number and the distance of each point near `point`, in no order.
+    pub fn nearby(&self, point: P) -> impl Iterator<Item = (usize, f64)> + '_ {
+        let at = point.into();
+        self.around(point).filter_map(move |number| {
+            let distance = distance(self.grid.points[number].into(), at);
+            (distance <= self.tolerance).then_some((number, distance))
+        })
     }
+
+    /// The numbers of the points in the cells about `point`, in no order: each
+    /// point near it, and points that are farther away. A caller with a limit
+    /// on its work counts these.
+    pub fn around(&self, point: P) -> impl Iterator<Item = usize> + '_ {
+        let reach = 1.5 * self.tolerance;
+        let low = self.grid.cell_at(point.into(), -reach);
+        let high = self.grid.cell_at(point.into(), reach);
+        range_cells(low, high).flat_map(|cell| self.grid.in_cell(cell))
+    }
+}
+
+/// Yields every cell in the inclusive box `[low, high]`.
+pub fn range_cells<const N: usize>(
+    low: [i64; N],
+    high: [i64; N],
+) -> impl Iterator<Item = [i64; N]> {
+    let mut next = (0..N).all(|axis| low[axis] <= high[axis]).then_some(low);
+    std::iter::from_fn(move || {
+        let cell = next?;
+        next = (0..N).find(|axis| cell[*axis] < high[*axis]).map(|axis| {
+            let mut after = cell;
+            after[..axis].copy_from_slice(&low[..axis]);
+            after[axis] += 1;
+            after
+        });
+        Some(cell)
+    })
+}
+
+/// Yields `cell` and its immediate neighbors along each axis (up to `3^N`
+/// cells, skipping coordinates outside `i64`).
+pub fn neighbor_cells<const N: usize>(cell: [i64; N]) -> impl Iterator<Item = [i64; N]> {
+    let low = cell.map(|c| c.checked_sub(1).unwrap_or(c));
+    let high = cell.map(|c| c.checked_add(1).unwrap_or(c));
+    range_cells(low, high)
 }
 
 fn distance<const N: usize>(left: [f64; N], right: [f64; N]) -> f64 {

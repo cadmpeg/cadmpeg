@@ -190,9 +190,11 @@ A list-valued field holds a list operation. The forms are:
 | `append key = [ … ]` | put these items after the weaker items |
 | `delete key = [ … ]` | remove these items from the weaker items |
 | `add key = [ … ]` | add these items if absent (deprecated form of `append`) |
-| `reorder key = [ … ]` | order the weaker items by this list |
+| `reorder key = [ … ]` | order the weaker items by this list; each named item moves with the unnamed items behind it, and unnamed items before the first named one stay first |
 
-One field can have one statement of each list-op form. In a single layer with no weaker layer, the effective list of a field is its explicit items, or its prepended items then its appended and added items.
+One field can have one statement of each list-op form in one specification. An explicit list replaces the weaker items and the other statements of its specification. Without one, the statements of a specification apply to the weaker items in the order delete, add, prepend, append, reorder. A prepended or appended item that the weaker items hold moves to its new place. With no weaker item, the effective list is the prepended items, then the added items, then the appended items.
+
+The specifications of a field apply from the weakest to the strongest. Relationship targets and connection sources compose over all opinions of a prim (§8.1), as paths of the stage. References, payloads, inherits, and specializes compose over the specifications of one prim path in one layer stack (§8.4). Two references are equal when they name one layer, prim path, and time offset.
 
 ### 4.3 Layer metadata
 
@@ -266,6 +268,8 @@ Prim metadata keys with defined meaning:
 | `displayName` | string | the name an application displays for the prim |
 | `assetInfo`, `customData` | dictionary | application data |
 
+The name of a record is the `displayName` of its prim, and the prim name where the prim has none. This holds for occurrences, definitions, bodies, materials, joints, and physics scenes. A definition that a reference or another arc places takes its name from the prim that the arc targets. The writer makes each prim name an identifier that no sibling has, and it writes `displayName` where the prim name is not the name of the record.
+
 A prim is a model when its `kind` is `assembly`, `group`, `component`, or a kind derived from one of them, and its parent is the pseudo-root or a prim whose `kind` is `group` or `assembly`. A `component` holds no model below it. A prim with `kind` but with a parent that is not a `group` or `assembly` is not a model.
 
 A reference with an asset path and no prim path targets the `defaultPrim` of the referenced layer. A reference with a prim path and no asset path targets a prim of the same layer stack. A layer offset maps time: `time_in_target = (time - offset) / scale`.
@@ -304,7 +308,7 @@ order-stmt = "reorder" sep ( "nameChildren" | "properties" ) "=" name-list
 
 A child prim and a variant set statement end at a line end. A property and an order statement end at a line end or at `;`. A non-empty prim body therefore starts on a new line after `{`; an empty body `{ }` is valid on one line.
 
-`reorder nameChildren` and `reorder properties` state an order for child prims and properties. A name that the prim does not have is ignored. Unnamed children and properties follow the named ones in their authored order.
+`reorder nameChildren` and `reorder properties` state an order for child prims and properties. A name that the prim does not have is ignored. Each named child or property moves with the unnamed ones behind it, and unnamed ones before the first named one stay first.
 
 ### 5.3 Name order
 
@@ -517,13 +521,15 @@ The arc target's children become children of the referencing prim. The referenci
 
 A prim with `instanceable = true` and at least one reference, payload, inherit, or specialize arc is an instance. All instances whose composed arcs are equal share one prototype. Descendants of an instance are the prototype's descendants. Opinions authored under an instance prim, below the instance root, have no effect.
 
+An instance below another instance is an instance of its own prototype. The opinions that the outer prototype states on the inner instance root place that instance and are not a part of the inner prototype.
+
 ### 8.4 Layer stacks
 
 A relative asset path resolves against the directory of the layer that states it. In a layer of a USDZ package (§1), a relative asset path that names a member of the package names that member; another asset path resolves against the directory of the package file. An absolute asset path names its file directly. Two asset paths that name one file name one layer.
 
 The layer stack of a layer is the layer, then the layer stacks of its sublayers in `subLayers` order. A layer occurs once in a stack; a sublayer that the stack already holds adds no opinions. The root layer stack is the layer stack of the decoded layer.
 
-A prim path names a prim in the namespace of a layer stack. The opinions of a prim at path `P` in a stack are the specifications at `P` in each layer of the stack, strong to weak. The root prims of the stage are the root prims of every layer in the root layer stack, in the order of the strongest `reorder rootPrims` statement.
+A prim path names a prim in the namespace of a layer stack. The opinions of a prim at path `P` in a stack are the specifications at `P` in each layer of the stack, strong to weak. All of them are stronger than the opinions that the arcs of the prim add. The root prims of the stage are the root prims of every layer in the root layer stack, in the order of the strongest `reorder rootPrims` statement.
 
 An inherit, a specialize, and a reference or payload with no asset path target a prim in the layer stack of their own arc's layer stack. A reference or payload with an asset path targets a prim in the layer stack of the layer that the asset path names: the prim that its prim path names, or the prim that the layer's `defaultPrim` names. The target prim path maps to the referencing prim, with the descendants of each.
 
@@ -884,11 +890,15 @@ A `Mesh` prim is a polygonal surface.
 
 The length of `faceVertexIndices` is the sum of `faceVertexCounts`. Each index is less than the length of `points`. A face has at least three vertices. A face whose count is below three is degenerate and is not part of the surface. A face listed in `holeIndices` is not part of the surface.
 
+A face is the region that its polygon encloses, and the polygon can be concave.
+
 For `rightHanded`, the front side of a face is the side from which its vertices go counterclockwise. For `leftHanded`, the front side is the opposite side.
 
 `subdivisionScheme = none` states that the faces are the surface. Another scheme states that the faces are a control cage and the surface is the limit surface of that scheme.
 
 A face-varying primvar has one value per entry of `faceVertexIndices`. A uniform primvar has one value per face.
+
+A `Mesh` has no attribute for the chordal deflection, the feature edges, or the strip partition of a tessellation. The writer reports each (`usd/export.mesh-property-not-written`).
 
 ### 12.1 Geometry subsets
 
@@ -960,9 +970,11 @@ When `pointWeights` is authored, it has one entry per point and the curves are r
 
 A closed or periodic NURBS curve is written as an open curve whose first and last points coincide, with the knot vector that gives the required continuity.
 
-This codec writes a wire edge or free curve whose carrier is a circle, ellipse, parabola, or hyperbola, alone or under a placement that keeps lengths in proportion and orientation, as the exact rational form of that curve. The form runs on the stated parameter range, and a circle or ellipse spans at most one turn. A wire edge on a NURBS curve keeps the control points and knots of that curve and writes the range in `ranges`; a range that crosses the seam of a periodic NURBS curve leaves its knot domain, and the edge is then written over the whole curve (`usd/export.curve-range-not-written`). A free curve with no range, and a closed edge with no vertex, is the whole curve: the parameters of a trimmed curve, one full turn from angle 0 of a circle or ellipse, or the knot domain of a NURBS curve. Any other curve with no range is not written.
+This codec writes a wire edge or free curve whose carrier is a circle, ellipse, parabola, or hyperbola, alone or under any placement, as the exact rational form of that curve. The form runs on the stated parameter range, and a circle or ellipse spans at most one turn. A polyline is a curve of order 2 on its points. A wire edge on a NURBS curve keeps the control points and knots of that curve and writes the range in `ranges`. A range that crosses the seam of a periodic NURBS curve leaves its knot domain; the edge is then written on the clamped part of the curve over that range, here and in a `BrepArray` (§17.2). A curve that is open at that seam has no such part, and a wire edge on it is written over the whole curve (`usd/export.curve-range-not-written`). A free curve with no range, and a closed edge with no vertex, is the whole curve: the parameters of a trimmed curve, one full turn from angle 0 of a circle or ellipse, or the knot domain of a NURBS curve. Any other curve with no range is not written.
 
-An edge with no stated range, as a wire edge or as an edge of a `BrepArray` (§17.2), takes the range that its vertices fix on its curve. Each vertex inverts onto the curve within the allowance of the edge: the largest of the coincidence tolerance, the linear tolerance of the document, and the tolerances of the edge, its two vertices and the cache fit of its curve. An edge whose two ends are one vertex is one full turn of a circle or ellipse from that vertex, and the whole of a NURBS curve or a trimmed curve. A circle or ellipse edge runs forward from its start vertex. A trimmed curve does not repeat, whatever curve it is trimmed from. An edge that runs against a curve that does not repeat is written with its ends exchanged and its uses reversed. Where the curve passes a vertex on two arcs, the edge takes the shortest arc that passes neither vertex between its ends (`usd/export.edge-range-assumed`). An edge with exchanged ends on a closed curve does not pass the closing point, and has the same loss. An edge on a line, a circle, an ellipse, a parabola or a hyperbola whose vertex lies beyond the allowance runs between the vertices' feet on the curve, the nearer end of a trimmed curve for a foot past it, and is charged `export:record.invalid`. On any other such edge, a vertex farther from the end of the range than its own allowance has its tolerance raised to that distance (`usd/export.vertex-tolerance-widened`). An open edge on a NURBS curve that misses a vertex by more than the allowance runs between the nearest parameters in a `BrepArray` and over the whole curve as a wire edge (`usd/export.curve-range-not-written`).
+A free composite curve is written as its pieces, each as a curve of its own. A composite whose range ends before its last piece does is not written. A curve, surface or point that no edge, face or vertex uses is free unless its source states it as a support, or a composite, a construction or a parameter curve names it and its source does not state it as independent. A carrier that only supports another one is not written. Both are charged `usd/export.carrier-not-written`.
+
+An edge with no stated range, as a wire edge or as an edge of a `PrelimBrep` (§17.2), takes the range that its vertices fix on its curve. Each vertex inverts onto the curve within the allowance of the edge: the largest of the coincidence tolerance, the linear tolerance of the document, and the tolerances of the edge, its two vertices and the cache fit of its curve. An edge whose two ends are one vertex is one full turn of a circle or ellipse from that vertex, and the whole of a NURBS curve or a trimmed curve. A circle or ellipse edge runs forward from its start vertex. A trimmed curve does not repeat, whatever curve it is trimmed from. An edge that runs against a curve that does not repeat is written with its ends exchanged and its uses reversed. Where the curve passes a vertex on two arcs, the edge takes the shortest arc that passes neither vertex between its ends (`usd/export.edge-range-assumed`). An edge with exchanged ends on a closed curve does not pass the closing point, and has the same loss. An edge on a line, a circle, an ellipse, a parabola or a hyperbola whose vertex lies beyond the allowance runs between the vertices' feet on the curve, the nearer end of a trimmed curve for a foot past it, and is charged `export:record.invalid`. On any other such edge, a vertex farther from the end of the range than its own allowance has its tolerance raised to that distance (`usd/export.vertex-tolerance-widened`). An open edge on a NURBS curve that misses a vertex by more than the allowance runs between the nearest parameters in a `BrepArray` and over the whole curve as a wire edge (`usd/export.curve-range-not-written`).
 
 ## 14. NurbsPatch
 
@@ -1015,7 +1027,7 @@ The `RiTrimCurve` reference that the schema links to defines the inside of the t
 
 In loops that obey both rules, a loop at an even nesting depth runs counterclockwise in `(u, v)` and a loop at an odd depth runs clockwise.
 
-This codec reads the region inside the trim loops by the odd winding rule as the surface, and writes each outer loop counterclockwise and each inner loop clockwise. The region that a `NurbsPatch` keeps, and the region of loops that disobey the curve orientation rule, are open item USD-01.
+This codec reads the region inside the trim loops by the odd winding rule as the surface, and writes each outer loop counterclockwise and each inner loop clockwise. The region that a `NurbsPatch` keeps, and the region of loops that disobey the curve orientation rule, are open item USD-01. It writes trim curves only when they stay in the knot domain of the patch and each loop closes. A face with other trims is written as a `Mesh`.
 
 ## 15. Shading
 
@@ -1024,6 +1036,8 @@ This codec reads the region inside the trim loops by the odd winding rule as the
 A prim binds a material with the relationship `material:binding`, which targets a `Material` prim. A binding on a prim applies to the prim and its descendants, unless a descendant has its own binding. A binding of a GeomSubset of the `materialBind` family applies to the subset's faces. On a `Mesh` prim exported from a tessellation whose triangle group names a B-rep face and has no binding of its own, the triangles of that group join the `materialBind` subset of the material bound to that face; no `GeomSubset` property states the face identity. A binding with the purpose suffix (`material:binding:full`, `material:binding:preview`) applies to that purpose only.
 
 This codec reads the binding for the `preview` purpose: the `material:binding:preview` of a prim or of its ancestors takes priority over each `material:binding`. A preview binding above an instance applies to that instance only, and the prototype keeps its own bindings.
+
+The writer states the binding of a definition on the prim that holds the content of the definition: the prototype of a shared definition, else the prim of its one occurrence. The binding of the occurrence replaces the binding of the definition on that prim. A binding that no prim states, such as the binding of an edge, is reported with its identifier.
 
 The binding relationship's `bindMaterialAs` metadata is `weakerThanDescendants` (the default) or `strongerThanDescendants`.
 
@@ -1112,9 +1126,9 @@ An image texture drives a surface shader input through a connection to a texture
 
 `UsdUVTexture` reads the image in `asset inputs:file` at the coordinates of `float2 inputs:st`. `token inputs:wrapS` and `token inputs:wrapT` give the wrap mode along `u` and `v`: `repeat`, `mirror`, `clamp`, `black`, or `useMetadata` (the mode the image file states, and `repeat` when it states none). The output `float3 outputs:rgb` is the color, and the outputs `float outputs:r`, `outputs:g`, `outputs:b`, and `outputs:a` are one channel each. Each output is `scale · texel + bias`, component by component, with `float4 inputs:scale` (unauthored value `(1, 1, 1, 1)`) and `float4 inputs:bias` (unauthored value `(0, 0, 0, 0)`). A tangent-space normal map has `inputs:scale = (2, 2, 2, 1)` and `inputs:bias = (-1, -1, -1, 0)`. `token inputs:sourceColorSpace` is `raw`, `sRGB`, or `auto`; a texture of a non-color input is `raw`.
 
-`UsdPrimvarReader_float2` outputs `float2 outputs:result`, the value of the primvar that `string inputs:varname` names. `UsdTransform2d` maps `float2 inputs:in` to `float2 outputs:result = translation + R(rotation) · (scale ⊙ in)`, with `float2 inputs:scale` (unauthored value `(1, 1)`), `float inputs:rotation` in degrees counterclockwise (unauthored value `0`), and `float2 inputs:translation` (unauthored value `(0, 0)`).
+`UsdPrimvarReader_float2` outputs `float2 outputs:result`, the value of the primvar that `string inputs:varname` names. `UsdTransform2d` maps `float2 inputs:in` to `float2 outputs:result = translation + R(rotation) · (scale ⊙ in)`, with `float2 inputs:scale` (unauthored value `(1, 1)`), `float inputs:rotation` in degrees counterclockwise (unauthored value `0`), and `float2 inputs:translation` (unauthored value `(0, 0)`). The `MaterialX` nodes `ND_UsdUVTexture` (`ND_UsdUVTexture_22`, `ND_UsdUVTexture_23`), `ND_UsdPrimvarReader_vector2`, and `ND_UsdTransform2d` are the same nodes. The input of a transform node can be the output of another one. The image is then read at the coordinates that the nodes give one after the other, starting at the primvar reader.
 
-A `MaterialX` image node `ND_image_<type>` reads `asset inputs:file` at `float2 inputs:texcoord`, with the address modes `string inputs:uaddressmode` and `inputs:vaddressmode` (`constant`, `clamp`, `periodic`, or `mirror`). `ND_tiledimage_<type>` reads at `texcoord · uvtiling + uvoffset`, with `float2 inputs:uvtiling` (unauthored value `(1, 1)`) and `float2 inputs:uvoffset` (unauthored value `(0, 0)`), and repeats the image. `ND_geompropvalue_vector2` outputs the primvar that `string inputs:geomprop` names, and `ND_texcoord_vector2` the texture-coordinate set `int inputs:index` (`0` is `st`). `ND_extract_<type>` outputs channel `int inputs:index` of `inputs:in`, `0` to `3` for red to alpha. `ND_normalmap_vector2` and `ND_normalmap_float` map a tangent-space normal map image `inputs:in` to a normal.
+A `MaterialX` image node `ND_image_<type>` reads `asset inputs:file` at `float2 inputs:texcoord`, with the address modes `string inputs:uaddressmode` and `inputs:vaddressmode` (`constant`, `clamp`, `periodic`, or `mirror`). `ND_tiledimage_<type>` reads at `texcoord ⊙ uvtiling − uvoffset`, with `float2 inputs:uvtiling` (unauthored value `(1, 1)`) and `float2 inputs:uvoffset` (unauthored value `(0, 0)`), and repeats the image. `ND_geompropvalue_vector2` outputs the primvar that `string inputs:geomprop` names, and `ND_texcoord_vector2` the texture-coordinate set `int inputs:index` (`0` is `st`). `ND_extract_<type>` outputs channel `int inputs:index` of `inputs:in`, `0` to `3` for red to alpha. `ND_multiply_vector2` and `ND_add_vector2` output the component-wise product and the sum of `float2 inputs:in1` and `float2 inputs:in2`, and `ND_rotate2d_vector2` outputs `R(−amount) · in`, with `float inputs:amount` in degrees (unauthored value `0`): the node of the `MaterialX` library turns `inputs:in` clockwise by a positive amount. `ND_place2d_vector2` maps `float2 inputs:texcoord` with `float2 inputs:pivot` (unauthored value `(0, 0)`), `float2 inputs:scale` (`(1, 1)`), `float inputs:rotate` in degrees (`0`), and `float2 inputs:offset` (`(0, 0)`). It outputs `R(−rotate) · ((texcoord − pivot) ⊘ scale) − offset + pivot`, where `⊘` divides component by component, or, with `int inputs:operationorder = 1` (unauthored value `0`), `(R(−rotate) · (texcoord − pivot − offset)) ⊘ scale + pivot`. `ND_normalmap_vector2` and `ND_normalmap_float` map a tangent-space normal map image `inputs:in` to a normal, scaled by `inputs:scale` (unauthored value `1`); a non-scalar scale or one on a non-normal input is reported in `usd/appearance.texture-value-approximated`.
 
 | Surface input | `UsdPreviewSurface` | `OpenPBR` | Standard Surface | `OmniPBR` |
 | --- | --- | --- | --- | --- |
@@ -1128,6 +1142,8 @@ A `MaterialX` image node `ND_image_<type>` reads `asset inputs:file` at `float2 
 | coat | `clearcoat` | `coat_weight` | `coat` | |
 | coat roughness | `clearcoatRoughness` | `coat_roughness` | `coat_roughness` | |
 | specular color | `specularColor` | `specular_color` | `specular_color` | |
+
+A texture record states for each image axis that the image repeats or that its edge does. The decoder reads `repeat` and `periodic` as the first and `clamp` as the second. It reads `mirror` and `useMetadata` as repeat, and `black` and `constant` as clamp, and names the input and the mode in `usd/appearance.texture-value-approximated`. The same code names an `inputs:scale` or an `inputs:bias` that changes a component that the surface input reads, except the pair of a tangent-space normal map on a normal input. The record keeps the image without the scale and the bias.
 
 An `OmniPBR` material reads every texture at the coordinate set `st`, transformed as `UsdTransform2d` transforms it, with `float2 inputs:texture_scale` (unauthored value `(1, 1)`), `float inputs:texture_rotate` in degrees (unauthored value `0`), and `float2 inputs:texture_translate` (unauthored value `(0, 0)`).
 
@@ -1167,7 +1183,7 @@ The layer metadata `kilogramsPerUnit` (double, unauthored value `1`, a positive 
 
 `physics:diagonalInertia` and `physics:principalAxes` are both authored or both not authored. A stated mass takes precedence over a density, and a density over the density of the collider material.
 
-`PhysicsCollisionAPI` makes a gprim a collider, with `physics:collisionEnabled` (bool, unauthored value `true`). `PhysicsMeshCollisionAPI` on a `Mesh` collider gives the contact shape in `uniform token physics:approximation`:
+`PhysicsCollisionAPI` makes a gprim a collider, with `physics:collisionEnabled` (bool, unauthored value `true`). `PhysicsMeshCollisionAPI` on a `Mesh` collider gives the contact shape in `uniform token physics:approximation`, which has no effect on a prim without the schema:
 
 | Token | Shape |
 | --- | --- |
@@ -1178,11 +1194,13 @@ The layer metadata `kilogramsPerUnit` (double, unauthored value `1`, a positive 
 | `boundingSphere` | the bounding sphere |
 | `meshSimplification` | a mesh with fewer faces |
 
-A `Capsule`, `Sphere`, or `Cube` prim with `PhysicsCollisionAPI` and `uniform token purpose = "guide"` is a primitive collider: contact geometry with nothing to render. The prim has no children and no external arcs, and it states only its shape, its transform, its collision schemas, and its physics material binding; another such prim is geometry. A primitive collider is not a fallback of a `BrepArray` in its group. Its shape is in the coordinates of the definition of its parent prim: a capsule is the segment of length `height` along `axis` through the prim origin, swept by `radius`; a sphere has `radius`; a cube has edge length `size` along each axis. The prim transform is a rotation, a translation, and a scale. The scale of a capsule or a sphere is uniform; a cube can have a different scale on each axis. A prim whose transform does not meet these rules is read as geometry. The writer writes each primitive collider of an occurrence or a definition as a child prim of the occurrence's or the definition's prim, with a `matrix4d xformOp:transform` and, for a box, `double size = 1` and a `double3 xformOp:scale` of its edge lengths. `physics:collisionEnabled` and the physics material binding are as on other colliders. A primitive collider of a body, or of an occurrence of a shared definition, has no prim to hold it and is reported.
+The writer puts the collider of a body on each `Mesh` and `NurbsPatch` prim of the body, and the approximation on its `Mesh` prims only. An approximation of a body that has a patch or more than one mesh covers only a part of the body on each prim, and is reported. An approximation of an occurrence or a definition goes on its prim only where that prim is a single `Mesh`, and is otherwise reported. The physical records of a definition are on each prim that places the definition, and those of the root definition are on the root prim. The physical records of a body or a definition with no prim are reported (`usd/export.physics-not-written`). A body with no geometry prim is reported (`usd/export.body-not-written`).
+
+A `Capsule`, `Sphere`, or `Cube` prim with `PhysicsCollisionAPI` and `uniform token purpose = "guide"` is a primitive collider: contact geometry with nothing to render. The prim has no children and no external arcs, and it states only its shape, its transform, its collision schemas, and its physics material binding; another such prim is geometry. A primitive collider is not a fallback of a B-rep prim in its group. Its shape is in the coordinates of the definition of its parent prim: a capsule is the segment of length `height` along `axis` through the prim origin, swept by `radius`; a sphere has `radius`; a cube has edge length `size` along each axis. The prim transform is a rotation, a translation, and a scale. The scale of a capsule or a sphere is uniform; a cube can have a different scale on each axis. A prim whose transform does not meet these rules is read as geometry. The writer writes each primitive collider of an occurrence or a definition as a child prim of the occurrence's or the definition's prim, with a `matrix4d xformOp:transform` and, for a box, `double size = 1` and a `double3 xformOp:scale` of its edge lengths. `physics:collisionEnabled` and the physics material binding are as on other colliders. A primitive collider of a body, or of an occurrence of a shared definition, has no prim to hold it and is reported.
 
 ### 16.4 Joints
 
-A joint prim relates two bodies through `rel physics:body0` and `rel physics:body1`. A relationship with no target is the world. Each target of `physics:body0` and `physics:body1` is the path of a prim of the stage. Each side has a joint frame in the local frame of its body: `point3f physics:localPos0`, `quatf physics:localRot0` (`(real, i, j, k)`), and the same with `1`. The joint constrains the two frames.
+A joint prim relates two bodies through `rel physics:body0` and `rel physics:body1`. A relationship with no target is the world. Each relationship has at most one target, the path of a prim of the stage. A target that the arcs of its layer do not map to the stage (§8) is not the world. Each side has a joint frame in the local frame of its body: `point3f physics:localPos0`, `quatf physics:localRot0` (`(real, i, j, k)`), and the same with `1`. The joint constrains the two frames.
 
 | Type | Constraint |
 | --- | --- |
@@ -1194,6 +1212,8 @@ A joint prim relates two bodies through `rel physics:body0` and `rel physics:bod
 | `PhysicsJoint` | the limits of its `PhysicsLimitAPI` instances |
 | `PhysxPhysicsGearJoint` | couples the revolute joints `physics:hinge0` and `physics:hinge1`: ω₁ = −`physics:gearRatio` · ω₀, with ω₀ and ω₁ the angular velocities of their joints about their axes. A positive ratio turns the gears opposite ways. For external gears with `N0` and `N1` teeth the ratio is `N0 / N1` |
 | `PhysxPhysicsRackAndPinionJoint` | couples the revolute joint `physics:hinge` to the prismatic joint `physics:prismatic`: ω = `physics:ratio` · v, with ω the angular velocity of the revolute joint about its axis in degrees per second and v the linear velocity of the prismatic joint along its axis |
+
+CADIR decision: a joint is written with two frames that coincide where its free coordinates are zero. The first frame is the frame of the first connector, moved by the x, y and z offset that the motion locks. The second frame is the frame of the second connector, turned back by the offset angle that the motion locks, and by a half turn about x where the z axes of the connectors oppose. A joint that states no sense takes it from the placed frames, and a joint that leaves no rotation and states no angle also takes the half turn about z from them. A side is written on the component that its connector names, with the frame that the connector states in that component: the frame of its steps for a whole component, and the resolved frame for an element of it. A joint is not written where a side states no such frame, or where a parameter holds an offset that the motion locks. An offset on a free coordinate is not written.
 
 The frames of a coupling joint do not change the coupling. Each relationship of a coupling joint targets exactly one joint of its type. `physics:axis` is `X` (unauthored value), `Y`, or `Z`. `physics:lowerLimit` and `physics:upperLimit` (float, unauthored values `-inf` and `inf`) bound the motion: degrees for a revolute joint and lengths for a prismatic joint.
 
@@ -1224,6 +1244,8 @@ The drive output is `stiffness · (targetPosition − position) + damping · (ta
 ### 16.6 Physics materials
 
 `PhysicsMaterialAPI` on a `Material` prim states `physics:density`, `physics:staticFriction`, `physics:dynamicFriction`, and `physics:restitution` (float, unauthored value `0`). A collider takes the material of its `material:binding:physics` relationship, or of its all-purpose `material:binding` relationship (§15.1).
+
+`CadmpegMaterialDataAPI` on the prim states the engineering data of the material. `cadmpeg:material:designation` and `cadmpeg:material:description` are strings. The token `cadmpeg:material:family` is `wood`, `polymer`, `glass`, `metal`, or `other`. The properties below `cadmpeg:op:` hold the other designations, the sources, and the properties of the material with their conditions, in the record encoding (§19.2). Densities are in kilograms per cubic millimetre, thicknesses in millimetres, and all other quantities in SI units. An absent list is empty. The decoder reads a material with this schema also when no collider binds it. A `Material` whose data does not decode keeps its physics values.
 
 ### 16.7 Physics scenes
 
@@ -1285,15 +1307,15 @@ Units are in layer units (§16.1). The joint type names the degree of freedom as
 | `newton:limitStiffness` | force / length | torque / degree |
 | `newton:mimicCoef0` | length | degree |
 
-`newton:mimicCoef1` has no unit: the follower joint position is `newton:mimicCoef0` + `newton:mimicCoef1` · the position of the joint that `newton:mimicJoint` targets. `newton:mimicJoint` targets a joint. `mjc:solref` and `mjc:solimp` are lists of MuJoCo constraint solver parameters with no unit. `MjcEqualityJointAPI` takes its leader joint and its coefficients from the `NewtonMimicAPI` properties of the same prim.
+`newton:mimicCoef1` has the unit of the follower position over the unit of the leader position, each a length or a degree: the follower joint position is `newton:mimicCoef0` + `newton:mimicCoef1` · the position of the joint that `newton:mimicJoint` targets. `newton:mimicJoint` targets a joint. `mjc:solref` and `mjc:solimp` are lists of MuJoCo constraint solver parameters with no unit. `MjcEqualityJointAPI` takes its leader joint and its coefficients from the `NewtonMimicAPI` properties of the same prim.
 
-## 17. BrepArray
+## 17. PrelimBrep
 
-A `BrepArray` prim holds one or more boundary representations (B-reps) in packed arrays. It is the preliminary `UsdSolid` schema: library `prelimUsdSolid`, class prefix `PrelimUsdSolid`. OpenUSD does not register the type. The type inherits `Gprim`, so a `BrepArray` prim has `extent`, `visibility`, and transform ops. A reader that does not know the type composes the prim and ignores it.
+A `PrelimBrep` prim holds one boundary representation (B-rep) in packed arrays. It is the preliminary `UsdSolid` schema of OpenUSD proposal 109. An OpenUSD release does not register the type. The type inherits `Gprim`, so a `PrelimBrep` prim has `extent`, `visibility`, and transform ops. A reader that does not know the type composes the prim and ignores it. A prim of type `Brep` has the same arrays.
 
-Each B-rep partitions space into regions. Regions are bounded by shells, shells by faceuses, faces by loops, loops by edgeuses, and edges by vertices. Each face has two faceuses, one for each side.
+The B-rep partitions space into regions. Regions are bounded by shells, shells by faceuses, faces by loops, loops by edgeuses, and edges by vertices. Each face has two faceuses, one for each side.
 
-All lengths are in stage units (§10.1). All `BrepArray` attributes are uniform.
+All lengths are in stage units (§10.1). All `PrelimBrep` attributes are uniform.
 
 These API schemas add the geometry:
 
@@ -1310,9 +1332,7 @@ These API schemas add the geometry:
 
 | Attribute | Type | Elements |
 | --- | --- | --- |
-| `brep:intersectTol3d` | `double[]` | one for each B-rep: the largest distance at which two objects intersect, and the smallest distance at which two points are different |
-| `brep:extent` | `double3[]` | two for each B-rep: the minimum and maximum corners of its bounds |
-| `brep:regionCount` | `uint[]` | one for each B-rep |
+| `brep:intersectTol3d` | `double` | the largest distance at which two objects intersect, and the smallest distance at which two points are different |
 | `region:shellCount` | `uint[]` | one for each region |
 | `region:type` | `token[]` | one for each region: `solidRegion` or `voidRegion` |
 | `shell:faceuseCount`, `shell:wireEdgeCount` | `uint[]` | one for each shell |
@@ -1332,13 +1352,17 @@ These API schemas add the geometry:
 | `edge:vertexIndices`, `wireEdge:vertexIndices` | `int2[]` | one for each edge or wire edge: the start and end vertex |
 | `vertex:pointType` | `token[]` | one for each vertex: `BrepPointAPI` |
 
-A count array partitions the next level into consecutive runs. The regions of B-rep `i` are the `brep:regionCount[i]` regions that follow the regions of the B-reps before it. In the same way, `region:shellCount` gives the shells of each region, `shell:faceuseCount` the faceuses and `shell:wireEdgeCount` the wire edges of each shell, `face:loopCount` the loops of each face, and `loop:edgeuseCount` the edgeuses of each loop.
+A count array partitions the next level into consecutive runs. `region:shellCount` gives the shells of each region, `shell:faceuseCount` the faceuses and `shell:wireEdgeCount` the wire edges of each shell, `face:loopCount` the loops of each face, and `loop:edgeuseCount` the edgeuses of each loop.
 
-The first shell of a region is its outer shell; the other shells bound cavities. The first loop of a face is its outer loop. `faceuse:faceIndex`, `edgeuse:edgeIndex`, `edgeuse:nextRadialEUIndex`, `loop:vertexIndex`, and the vertex indices of edges are positions in their arrays over all B-reps of the prim.
+The first shell of a region is its outer shell; the other shells bound cavities. The first loop of a face is its outer loop. `faceuse:faceIndex`, `edgeuse:edgeIndex`, `edgeuse:nextRadialEUIndex`, `loop:vertexIndex`, and the vertex indices of edges are positions in their arrays.
+
+The number of faces is the length of `face:surfaceType`, the number of edges is the length of `edge:curveType`, and the number of vertices is the length of `vertex:pointType`.
+
+A face of the model can hold more than one loop and not state which is the outer one. The writer then takes a loop that goes around a period of the surface, else the one loop that no other loop holds in the parameter plane of the surface, and writes it first. When neither exists and the surface has no period, the body has no `PrelimBrep` prim (`usd/export.brep-not-written`). On a surface with a period the loops keep the order of the model.
 
 The geometry of face `i` is surface `k` of `BrepSurfaceNurbAPI`, where `k` is the number of faces before `i` with the same `face:surfaceType`. The curve of an edge, the curve of a wire edge, and the position of a vertex use the same rule with `edge:curveType` and `brep:edge3dNurb`, `wireEdge:curveType` and `brep:wireEdge3dNurb`, and `vertex:pointType` and `brep:vertexPoint`. The position of point shell `k`, the `k`-th shell with `shell:pointType = BrepPointAPI`, is `brep:shellPoint:point:position[k]`. A shell with faceuses or wire edges has no point; its `shell:pointType` is `none`.
 
-When `BrepCurveUvNurbAPI` holds one curve for each edgeuse, curve `i` is the trim curve of edgeuse `i`.
+When `BrepCurveUvNurbAPI` holds one curve for each edgeuse, curve `i` is the trim curve of edgeuse `i`. This codec reads a curve with order 0 and vertex count 0 as a trim curve that the prim does not state. That curve has no control vertices, weights, or knots.
 
 ### 17.2 Topology
 
@@ -1355,13 +1379,13 @@ This codec writes any other edge that has one vertex at both ends as a degenerat
 - On a NURBS face, each pcurve keeps one parameter at a clamped end of the domain of the surface, and its other parameter stays inside the domain. The surface control points at that end all have positive weights and lie within the larger of the B-rep tolerance and the edge tolerance of the vertex. The image of the pcurve is then a convex combination of these control points.
 - The B-rep has a trim curve for each edgeuse.
 
-Otherwise it writes no `BrepArray` prim for the body.
+Otherwise it writes no `PrelimBrep` prim for the body.
 
 `edgeuse:nextRadialEUIndex` is the next edgeuse in a right-hand traversal about the direction of the edge. An edgeuse of an edge that bounds one face once is its own next edgeuse. `edgeuse:thisRadialEntryType = topEntry` states that the traversal enters the face of the edgeuse from its `same` side, and `bottomEntry` from its `opposite` side.
 
 `face:range` is in the parameter domain of the face surface. `face:trimType = rectangular` states that the outer loop is the four boundary isoparameter lines of the range.
 
-On a torus, `u` is the angle about the axis and `v` the angle about the tube. Two loops that each go once around the axis bound two bands of the tube, and the `v` values of their pcurves do not tell which band is the face. This codec traces, for each edgeuse with a pcurve, the image of its edge curve on the torus in angles, on the angle branches of the pcurve. It gives the band on the side of the face to a torus face with exactly two loops when each edgeuse of these loops has a pcurve and the traced curves of each loop go one whole turn of `u` and no turn of `v`. A loop that goes toward increasing `u` has the face toward increasing `v` when the face sense agrees with the outward normal of the torus, and toward decreasing `v` when it does not. A loop that goes toward decreasing `u` has the face on the other side. The loop with the face toward increasing `v` is the lower loop. The `v` range of a loop is the range of `v` over the control points of its traced curves. The codec moves the other loop, with its trim curves, by the whole turns of `v` that put the middle of its `v` range above the middle of the `v` range of the lower loop and at most one turn above it. The surface of the face then spans the `v` range of both loops: when the length of that range is within `1e-5` turns of `2π`, the `v` domain is `[low, low + 2π]`, starting at the lower end of that range when its length is at most `2π` and centered on that range otherwise; for any other length, the `v` range is widened at each end by `1e-6` times the largest of the length of that range, the magnitude of its lower end, and 1. It writes no `BrepArray` prim for the body when both loops have the face on the same side, or when the torus does not have a positive tube radius less than its major radius.
+On a torus, `u` is the angle about the axis and `v` the angle about the tube. Two loops that each go once around the axis bound two bands of the tube, and the `v` values of their pcurves do not tell which band is the face. This codec traces, for each edgeuse with a pcurve, the image of its edge curve on the torus in angles, on the angle branches of the pcurve. It gives the band on the side of the face to a torus face with exactly two loops when each edgeuse of these loops has a pcurve and the traced curves of each loop go one whole turn of `u` and no turn of `v`. A loop that goes toward increasing `u` has the face toward increasing `v` when the face sense agrees with the outward normal of the torus, and toward decreasing `v` when it does not. A loop that goes toward decreasing `u` has the face on the other side. The loop with the face toward increasing `v` is the lower loop. The `v` range of a loop is the range of `v` over the control points of its traced curves. The codec moves the other loop, with its trim curves, by the whole turns of `v` that put the middle of its `v` range above the middle of the `v` range of the lower loop and at most one turn above it. The surface of the face then spans the `v` range of both loops: when the length of that range is within `1e-5` turns of `2π`, the `v` domain is `[low, low + 2π]`, starting at the lower end of that range when its length is at most `2π` and centered on that range otherwise; for any other length, the `v` range is widened at each end by `1e-6` times the largest of the length of that range, the magnitude of its lower end, and 1. It writes no `PrelimBrep` prim for the body when both loops have the face on the same side, or when the torus does not have a positive tube radius less than its major radius.
 
 On a sphere, `u` is the angle about the axis and `v` the latitude. A loop that goes once around the axis bounds two caps of the sphere, and the `v` values of its pcurves give only the latitudes of the loop. This codec gives a sphere face the `v` range from its loop to the pole on the side of the face when all of these are true:
 
@@ -1370,7 +1394,7 @@ On a sphere, `u` is the angle about the axis and `v` the latitude. A loop that g
 - The traced curves of one loop end within `1e-5` turns of one turn of `u`, toward increasing or decreasing `u`, from the `u` where they start, and within `2π · 1e-5` of the `v` where they start.
 - The traced curves of each other loop end within `1e-5` turns of the `u` where they start.
 
-A loop that goes toward increasing `u` has the face toward the upper pole when the face sense agrees with the outward normal of the sphere, and toward the lower pole when it does not. A loop that goes toward decreasing `u` has the face on the other side. The `v` range of the loop is the range of `v` over the control points of its traced curves. The surface of the face then spans that range and the pole, widened at each end by `1e-6` times the largest of the length of that span, the magnitude of its lower end, and 1, and cut to `[-π/2, π/2]`. A face with another loop whose `v` range is not inside that widened span keeps the range of its pcurves. The codec writes no `BrepArray` prim for the body when the sphere of such a face does not have a positive radius. Every other face on a sphere keeps the `v` range that this codec gives it from its pcurves, cut to `[-π/2, π/2]`.
+A loop that goes toward increasing `u` has the face toward the upper pole when the face sense agrees with the outward normal of the sphere, and toward the lower pole when it does not. A loop that goes toward decreasing `u` has the face on the other side. The `v` range of the loop is the range of `v` over the control points of its traced curves. The surface of the face then spans that range and the pole, widened at each end by `1e-6` times the largest of the length of that span, the magnitude of its lower end, and 1, and cut to `[-π/2, π/2]`. A face with another loop whose `v` range is not inside that widened span keeps the range of its pcurves. The codec writes no `PrelimBrep` prim for the body when the sphere of such a face does not have a positive radius. Every other face on a sphere keeps the `v` range that this codec gives it from its pcurves, cut to `[-π/2, π/2]`.
 
 The range `[t0, t1]` of an edge has `t0 < t1` and is in the parameter domain of its curve. The curve goes from the start vertex at `t0` to the end vertex at `t1`. The trim curve of an edgeuse is in the parameter space of the surface of its face, and goes in the direction of the edgeuse.
 
@@ -1409,15 +1433,51 @@ A surface of `BrepSurfaceNurbAPI` has `uOrder`, `vOrder`, `uVertexCount`, and `v
 
 This codec writes each angle of the surface of a face on a cylinder, cone, sphere, or torus as rational quadratic arcs whose knots are the angles at their ends.
 
-This codec gives a face on a linear sweep the surface `S(u, v) = C(u) + v·d`, with `C` the directrix and `d` the direction of the sweep. It gives a face on an extrusion the same surface of the directrix and direction of the extrusion when all of these are true: the extrusion states no directrix parameter interval and no revision form, and the surface of the face has no solved cache, or a solved cache of unknown geometry. For both, it does this only when it writes a curve record for `C` and `√(d·d)`, computed in binary64, is finite and positive. Otherwise it gives the face the surface record of the solved cache, when it writes one. When the face gets no surface, the codec writes no `BrepArray` prim for its body.
+This codec gives a face on a linear sweep the surface `S(u, v) = C(u) + v·d`, with `C` the directrix and `d` the direction of the sweep. It gives a face on an extrusion the same surface of the directrix and direction of the extrusion when all of these are true: the extrusion states no directrix parameter interval and no revision form, and the surface of the face has no solved cache, or a solved cache of unknown geometry. For both, it does this only when it writes a curve record for `C` and `√(d·d)`, computed in binary64, is finite and positive. Otherwise it gives the face the surface record of the solved cache, when it writes one. When the face gets no surface, the codec writes no `PrelimBrep` prim for its body.
 
 ### 17.4 Geometry subsets
 
-A `GeomSubset` child of a `BrepArray` prim with `elementType = "face"` selects faces by their position in the face arrays; one with `elementType = "brep"` selects B-reps by their position. A subset that applies `MaterialBindingAPI` belongs to the family `materialBind` and binds its material to the elements it selects.
+A `GeomSubset` child of a `PrelimBrep` prim with `elementType = "face"` selects faces by their position in the face arrays. A subset that applies `MaterialBindingAPI` belongs to the family `materialBind` and binds its material to the faces it selects.
 
 ### 17.5 Fallback prims
 
-A geometry prim that states `customData = { string brepArray = "N" }` is a fallback of the sibling `BrepArray` prim named `N`: a `Mesh` is a tessellation of its B-reps, and a `NurbsPatch` is a face of them. A reader that reads the B-reps of `N` reads a fallback `Mesh` as their tessellation and does not read a fallback `NurbsPatch`. A constant `primvars:displayColor` of a fallback `Mesh` that differs from the color of its body does not transfer.
+A `Mesh` prim that applies `CadmpegBrepMeshAPI` is a tessellation of the B-rep that the relationship `cadmpeg:brepMesh:source` names. A reader that reads the B-rep reads the mesh as its tessellation. A constant `primvars:displayColor` of the mesh that differs from the color of its body does not transfer.
+
+### 17.6 BrepArray
+
+An earlier version of the preliminary schema has the type `BrepArray`. A `BrepArray` prim holds one or more B-reps, and it has the arrays of §17.1 with these differences:
+
+| Attribute | Type | Elements |
+| --- | --- | --- |
+| `brep:intersectTol3d` | `double[]` | one for each B-rep |
+| `brep:extent` | `double3[]` | two for each B-rep: the minimum and maximum corners of its bounds |
+| `brep:regionCount` | `uint[]` | one for each B-rep |
+
+The regions of B-rep `i` are the `brep:regionCount[i]` regions that follow the regions of the B-reps before it. An index is a position in an array over all B-reps of the prim. A `GeomSubset` with `elementType = "brep"` selects B-reps by their position.
+
+A geometry prim that states `customData = { string brepArray = "N" }` is a fallback of the sibling `BrepArray` prim named `N`: a `Mesh` is a tessellation of its B-reps, and a `NurbsPatch` is a face of them. A reader that reads the B-reps of `N` does not read a fallback `NurbsPatch`.
+
+This codec reads a `BrepArray` prim and does not write one.
+
+### 17.7 Exact carriers
+
+The NURBS arrays give the rational form of a plane, a quadric, or a conic. An instance of the multiple-apply schema `CadmpegBrepExactCarrierAPI` states the exact carrier of some faces or edges. The attributes of instance `N` have the prefix `cadmpeg:brepExactCarrier:N:`.
+
+| Attribute | Type | Elements |
+| --- | --- | --- |
+| `elementType` | `token` | `face` or `edge` |
+| `carrierType` | `token` | `plane`, `cylinder`, `cone`, `sphere`, or `torus` for faces; `line`, `circle`, `ellipse`, `parabola`, or `hyperbola` for edges |
+| `elementIndices` | `int[]` | the positions of the elements in the arrays of §17.1 |
+| `origin` | `point3d[]` | one for each element: the origin or the center |
+| `axis` | `vector3d[]` | one for each element: the axis or the normal; for a line, the direction |
+| `refDirection` | `vector3d[]` | one for each element, except for lines: the direction of the first axis |
+| `radius` | `double[]` | one for each element with a radius: the radius, the major radius of a torus, the radius along `refDirection` of an ellipse or hyperbola, or the focal distance of a parabola |
+| `secondaryRadius` | `double[]` | one for each element with a second radius: the minor radius of a torus, or the radius along the second axis of an ellipse or hyperbola |
+| `semiAngle` | `double[]` | one for each cone, in radians |
+
+The parameterizations are those of ISO 10303-42.
+
+The decoder gives an element its exact carrier when the NURBS form lies on the carrier within `brep:intersectTol3d` and a relative rounding of `1e-12`. The normals of the two forms of a surface must have the same side, and the two forms of a curve must have the same direction. The decoder keeps the trim curves of a face with an exact surface when each trim curve gives the points of its edge on that surface. If one does not, the decoder does not transfer the trim curves of the face. The decoder keeps the NURBS form of an element whose carrier it cannot read or that does not agree, and charges `usd/brep.exact-carrier-not-transferred`.
 
 ## 18. Given-up records and strict floors
 
@@ -1427,28 +1487,140 @@ The decoder gives up a record (CADIR §3.3) in these cases. Each give-up is one 
 |---|---|---|
 | The tessellation of a `Mesh` prim | A value of `points`, `faceVertexCounts`, or `faceVertexIndices` is malformed, or each face breaks §12. | `record.unreadable` |
 | The tessellation of a `Mesh` prim | The prim states no `points`, or no face; or the tessellation refuses the triangles. | `record.undecoded` |
-| The body of a `BasisCurves` or `NurbsCurves` prim | A value that the batch needs is malformed, or a curve that the batch leaves out breaks §13. | `record.unreadable` |
+| The body of a `BasisCurves` or `NurbsCurves` prim | A value that the batch needs is malformed, a `NurbsCurves` batch does not have one weight for each point, or a curve that the batch leaves out breaks §13. | `record.unreadable` |
 | The body of a `BasisCurves` or `NurbsCurves` prim | The prim states no value that the batch needs, or each curve has a form with no reading: a `type`, `basis`, or `wrap` token outside §13.1, a linear curve below two points, or three when periodic, a periodic cubic curve of no points, or a curve that the IR refuses. | `record.undecoded` |
 | The body of a `NurbsPatch` prim | A count, order, or array is malformed or breaks §14, or a knot vector decreases. | `record.unreadable` |
 | The body of a `NurbsPatch` prim | The prim states no value that the surface needs, or the IR refuses the surface. | `record.undecoded` |
-| The bodies of a `BrepArray` prim | An array breaks §17.1 or §17.3: an array whose length breaks its "one for each" rule or its count arrays, an index that names no element, a token outside its two values, a negative index, a face without two faceuses of opposite orientation, or an order outside `1 … vertexCount`. | `record.unreadable` |
-| The bodies of a `BrepArray` prim | A type token names a geometry API other than those of §17, a face bounds two solid regions, or a surface vertex count passes the platform bound. | `record.undecoded` |
-| The body of one B-rep of a `BrepArray` prim | The IR refuses the B-rep, and its NURBS geometry breaks §17.3: a weight that is not positive, or a knot vector that decreases. | `record.unreadable` |
-| The body of one B-rep of a `BrepArray` prim | The IR refuses the B-rep, and its NURBS geometry keeps §17.3. | `record.undecoded` |
+| The bodies of a `PrelimBrep` or `BrepArray` prim | An array breaks §17.1 or §17.3: an array whose length breaks its "one for each" rule or its count arrays, an index that names no element, a token outside its two values, a negative index, a face without two faceuses of opposite orientation, or an order outside `1 … vertexCount`. | `record.unreadable` |
+| The bodies of a `PrelimBrep` or `BrepArray` prim | A type token names a geometry API other than those of §17, a face bounds two solid regions, or a surface vertex count passes the platform bound. | `record.undecoded` |
+| The body of one B-rep of a `PrelimBrep` or `BrepArray` prim | The IR refuses the B-rep, and its NURBS geometry breaks §17.3: a weight that is not positive, or a knot vector that decreases. | `record.unreadable` |
+| The body of one B-rep of a `PrelimBrep` or `BrepArray` prim | The IR refuses the B-rep, and its NURBS geometry keeps §17.3. | `record.undecoded` |
+| The rest of a text layer | The text breaks the grammar of §2 to §7 after the end of a prim. The decoder keeps every prim that ends before the error and the prims that hold them. The rest starts after the last prim that it keeps. An error before the end of the first prim refuses the layer. | `record.unreadable` |
+| A joint | A body relationship has more than one target, or a target that does not map to the stage. | `record.unreadable` |
 | A joint | A body relationship names a path that is no prim of the stage, and the composition opened every layer and resolved every arc and variant, and left out no ancestor of the path. | `record.unreadable` |
 | A joint | A joint frame is not a finite rigid transform, a body relationship names a prim that is not a transferred occurrence, or both body relationships are empty. | `record.undecoded` |
+| A design record of §19 | An array of a sketch breaks §19.4, a record property breaks §19.2, a reference names no prim of the stage, or the record does not have the members that CADIR needs. | `record.undecoded` |
 
 A gear or rack-and-pinion joint that couples a given-up joint is dropped with it (`record.dropped-with`).
+
+A record that needs a given-up design record is dropped with it, and so is each record that needs that record. A record that only holds a reference to it loses the reference. The loss of the given-up record names both groups.
 
 These codes report recovery from input that breaks the format, and carry strict floor Warning (CADIR §3.2):
 
 | Code | Input |
 |---|---|
+| `usd/container.directory-recovered` | The central directory of a package does not read. The decoder reads the members from their local headers. |
 | `usd/composition.target-missing` | A reference or payload names a prim that its layer stack does not hold (§8.2), where every sublayer of the stack opened and no ancestor specification of the target holds a variant set or an arc; or an asset path names a layer with no `defaultPrim` and the arc states no prim path (§8.4). |
-| `usd/attribute.value-malformed` | A value does not have the type that its declaration or its schema table states (§7.2), or a layer metric breaks §10.1 or §16.1. |
+| `usd/attribute.value-malformed` | A value does not have the type that its declaration or its schema table states (§7.2), a layer metric breaks §10.1 or §16.1, a physics value is not finite or is negative where §16 states a magnitude, or an index of a `GeomSubset` names no face of its mesh (§12.1). |
 | `usd/xform.malformed` | `!resetXformStack!` is not the first entry, an entry is not a transform op, an op type is outside the table of §11.4, or an op value does not have the shape of its op type. |
 | `usd/mesh.face-rejected` | A face breaks §12: a negative vertex count, indices that end early, an index past `points`, or a face below three vertices. |
 | `usd/curves.rejected` | A curve breaks §13: a vertex count that breaks the condition of its cubic type and wrap, or that passes the end of `points`; a missing or out-of-range order; knots that end early or decrease; or a range outside its knot domain. |
 | `usd/nurbs.range-not-transferred` | A `uRange` or `vRange` breaks §14: `min ≥ max`, or a bound outside the knot domain. |
 
 `usd/composition.target-unresolved`, `usd/xform.not-transferred`, and `usd/curves.not-transferred` report valid input that the decoder does not transfer. No other USD code carries a strict floor.
+
+## 19. CAD design schemas
+
+The schemas `cadmpegDesign`, `cadmpegBrep`, `cadmpegMate`, `cadmpegPmi`, and `cadmpegSource` state CAD design data. They are prototypes of the cadmpeg project, and no OpenUSD or AOUSD body has reviewed them. The schema files are in `crates/cadmpeg-codec-usd/schemas`. The design and its reasons are in [the proposal](../usd/design-intent-proposal.md). This section gives the forms that this codec reads and writes.
+
+### 19.1 Prims
+
+| Type | Record |
+| --- | --- |
+| `CadmpegDesign` | the design of the closest ancestor prim that has a definition, or of the prim that `cadmpeg:design:component` names |
+| `CadmpegParameter` | a parameter |
+| `CadmpegHistory` | a container of features; `cadmpeg:history:members` gives the members, in build order when `cadmpeg:history:order = "ordered"` |
+| `CadmpegFeature` | a feature |
+| `CadmpegSketch` | a planar or spatial sketch with its entities and constraints |
+| `CadmpegTopologyNames` | the persistent names of the document |
+| `CadmpegRecord` | a record with no schema of its own; `cadmpeg:record:domain` and `cadmpeg:record:recordType` give its arena |
+
+The path of the prim identifies the record. The name of the record is `displayName`, or the prim name when the prim has no `displayName`. The owner of a sketch supplies its name.
+
+The stored states of a design (`design.evaluations`) have no prim. The encoder charges `usd/export.design-not-written` for them.
+
+### 19.2 Record encoding
+
+A record member that no schema property holds is a typed property below `cadmpeg:op:`. The property name is the path of the member, in camel case, with `:` between the parts. `P` is the property name of a value.
+
+| Value | Property |
+| --- | --- |
+| Boolean, integer, real, or text | `P`, with the type `bool`, `int64` (`uint64` above its range), `double`, or `string` |
+| Null | `P:_null = true` |
+| Structure | `P:field` for each field |
+| Structure with no field | `P:_empty = true` |
+| Structure with the real fields `x y z`, `x y z w`, `x y`, or `u v` | `P:_xyz`, `P:_xyzw`, `P:_xy`, or `P:_uv`, as a tuple |
+| Array of booleans, integers, reals, or texts | `P`, with the array type |
+| Array of one tuple form | `P:_xyz`, `P:_xyzw`, `P:_xy`, or `P:_uv`, as an array of tuples |
+| Other array | `P:_count`, and the items `P:_0`, `P:_1`, and so on |
+| Map with text keys | `P:_keys`, and the values `P:_0`, `P:_1`, and so on |
+| Map with references as keys | `P:_keyRefs`, with `P:_keyElements` and `P:_keyIndices` when a key names a part of a prim, and the values `P:_0`, `P:_1`, and so on |
+| Reference | `P:_ref`, the index of the prim in the relationship `cadmpeg:op:_references` |
+| Reference to a part of a prim | also `P:_element`, the type of the part, and `P:_index`, its position |
+| Number that a parameter drives | `P`, with a connection to `cadmpeg:parameter:value` of the parameter |
+
+The parts of a prim are `definition`, `occurrence`, `body`, `face`, `edge`, `vertex`, `mesh`, `material`, `appearance`, `entity`, and `constraint`. The numbers below `cadmpeg:op:` are in the units of CADIR: millimetres and radians. The operands of a feature are below `cadmpeg:op:operation:`.
+
+A property of a schema and a property below `cadmpeg:op:` do not state the same member.
+
+The decoder reports each `cadmpeg:` property of a design prim that it does not read, and each applied API schema of the prim that this section does not give.
+
+A stage can leave out these members. The decoder then uses this meaning:
+
+| Member | Meaning when absent |
+| --- | --- |
+| Rollback of an ordered history | the end of the history |
+| Unproduced bodies of a design | the bodies of the design that no current state of a design holds |
+| Definition of a parameter with a value, or the definition `unset` with a value | the value as a literal |
+| Extrusion direction, reversal, origin, and span | the profile normal, not reversed, from the profile plane, between two limits |
+| Hold lines of a fillet set of edges | none |
+| Corners, limits, and transitions of a fillet | none |
+| Frame of a planar sketch other than its transform | a placed frame with no inputs |
+| Status of a solved sketch | current |
+
+A stage that knows that the source does not state the rollback, or the direction, origin, or span of an extrusion, writes the member as `_null`. A feature whose `cadmpeg:op:unstated` is authored gets no such meaning.
+
+### 19.3 Operand schemas
+
+The properties of these schemas hold the members of the feature record that they name. Lengths are in stage units and angles in degrees. A number is a `double` with a connection when a parameter drives it.
+
+| Schema | Operations |
+| --- | --- |
+| `CadmpegLimitAPI:start`, `CadmpegLimitAPI:end` | extrusion, revolution, and the end of a hole |
+| `CadmpegResultAPI` | operations that make or change a body |
+| `CadmpegExtrudeAPI`, `CadmpegRevolveAPI` | extrusion, revolution |
+| `CadmpegFilletAPI:setN`, `CadmpegChamferAPI:setN` | set `N` of a fillet or chamfer |
+| `CadmpegHoleAPI`, `CadmpegDraftAPI`, `CadmpegPrimitiveAPI`, `CadmpegDatumAPI` | hole, draft, primitive, datum |
+| `CadmpegPatternAPI:first`, `CadmpegPatternAPI:second` | the directions of a pattern |
+
+The schema files give the attributes and tokens. When a member has a value that the property cannot state, the member stays in the record encoding.
+
+### 19.4 Sketch arrays
+
+The attributes of a `CadmpegSketch` prim have the prefix `cadmpeg:sketch:`. The transform of the prim is the solved plane of a planar sketch.
+
+`entityIds` and `constraintIds` number the entities and constraints. The other arrays use these numbers. `entityTypes`, `entityPointCounts`, `entityScalarCounts`, and `entityUses` have one element for each entity. Consecutive runs of `entityPoints` and `entityScalars` hold its data:
+
+| Entity type | Points | Scalars |
+| --- | --- | --- |
+| `point` | position | none |
+| `line` | start, end | none |
+| `infiniteLine` | a point of the line | direction `u`, `v` |
+| `circle` | center | radius |
+| `arc` | center | radius, start angle, end angle |
+| `ellipse` | center | major direction `u`, `v`, major radius, minor radius, and the start and end angles of an elliptic arc |
+| `nurbs` | poles | order, knots, and the weights of a rational curve |
+
+`loopCounts`, `loopEntities`, and `loopReversed` give the profile loops. `constraintTypes` and `constraintOperandCounts` have one element for each constraint. Consecutive runs of `operandEntities` and `operandRoles` hold its operands. The entity number `-1` names the sketch frame, and the role is then `xAxis`, `yAxis`, or `origin`. `constraintValues` holds the value of each dimension, and `constraintParameters` the position of its parameter in the relationship `cadmpeg:sketch:parameters`, or `-1`. `negatedConstraints` lists the dimensions that use the negative of the parameter value.
+
+`centerlineEntities` lists the centerlines. `roleEntities`, `roleOwners`, `roleTypes`, and `roleIndices` state that one entity is a part of another, such as the center point of an arc. `solveState` is the state of the solver.
+
+An entity or constraint that the arrays cannot hold whole keeps the other members in the record encoding, in `entities` or `constraints`. `places` gives the positions and `data` the members.
+
+### 19.5 View prims
+
+A `CadmpegRecord` can have a child prim that a viewer shows. The writer adds the child only where the parent of the record has the coordinates of the record: the definition of the root prim, or the document when the root prim has no transform.
+
+The camera of a `savedView` record is a child `Camera` prim, and the record then has no `camera` member. The camera looks along the negative `z` axis of its transform. `focusDistance` is the distance from the eye to the target. A perspective camera has the vertical field of view `2 atan(verticalAperture / (2 focalLength))`. An orthographic camera shows the height `verticalAperture / 10` in stage units. `horizontalAperture` and `clippingRange` are for display, and the decoder does not read them. A camera that gives no line of sight, or whose `focusDistance` is not positive, gives up the record. A record that has a `camera` member uses it, and not the child prim.
+
+The accepted shape of a `cableRoute` record and the positions of a `motionTrace` record are a child `BasisCurves` prim with `type = "linear"` and `purpose = "guide"`. A route has one curve for each span. The width is the diameter of a round cable, the width of a ribbon, or 0.5 mm. The record holds the exact values, and the decoder does not read the child prim.

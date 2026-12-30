@@ -1,241 +1,141 @@
 // SPDX-License-Identifier: Apache-2.0
+//! The two frames of a solid cut that goes through all on both sides.
 
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 
-use super::frame_layouts::stream_offsets;
-use crate::bytes::lp_utf16_bounded;
-use crate::design::decode::scopes::prologue_fields::{unit_normal_at, Fields};
-use crate::design::decode::scopes::shared_frames::marked_record_reference;
-use crate::layout::class_349_two_sided_through_all_extrude_frame as layout;
-use crate::records::feature::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+use super::frame_layouts::{
+    is_solid_cut, stream_offsets, FixedLayout, ScopeFrame, CLASS_323_THROUGH_ALL,
+    CLASS_349_THROUGH_ALL,
 };
-use crate::records::feature::scope::DesignParameterScope;
+use super::shifted_prefix_holds;
+use crate::design::decode::scopes::prologue_fields::{nullable_slots, u32_pair_at, unit_normal_at};
+use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::layout::class_349_two_sided_through_all_extrude_frame as full;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded_view;
+use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::records::feature::derived_context::ZERO_GUID;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologue;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-/// The fixed content of one two-sided through-all frame, as frame offsets with
-/// the value that each holds.
-pub(super) struct FixedFrame<'a> {
-    pub(super) words: &'a [(usize, u32)],
-    pub(super) flags: &'a [(usize, u8)],
-    pub(super) runs: &'a [(usize, &'a [u8])],
-    /// Each marked reference with the ordinal of the member that it names.
-    pub(super) references: &'a [(usize, usize)],
-    pub(super) profile_normal: usize,
+const FIRST_TAPER_SLOT: usize = 5;
+const SECOND_TAPER: usize = full::SECOND_TAPER_REFERENCE - full::SECOND_SIDE_EXTENT;
+
+/// One frame, with the places in the reference table that its slots and its
+/// second taper reference name.
+pub(super) struct ThroughAll {
+    layout: &'static FixedLayout,
+    slots: [Option<usize>; 7],
+    second_taper: usize,
+    groups: bool,
 }
 
-impl FixedFrame<'_> {
-    pub(super) fn admit(&self, bytes: &[u8], start: usize, references: &[u32]) -> Option<()> {
-        for &(offset, expected) in self.words {
-            if View::u32_le_at(bytes, start.checked_add(offset)?)? != expected {
-                return None;
-            }
-        }
-        for &(offset, expected) in self.flags {
-            if bytes.get(start.checked_add(offset)?).copied()? != expected {
-                return None;
-            }
-        }
-        for &(offset, expected) in self.runs {
-            let at = start.checked_add(offset)?;
-            if bytes.get(at..at.checked_add(expected.len())?)? != expected {
-                return None;
-            }
-        }
-        for &(offset, ordinal) in self.references {
-            if marked_record_reference(bytes, start.checked_add(offset)?)?
-                != *references.get(ordinal)?
-            {
-                return None;
-            }
-        }
-        unit_normal_at(bytes, start.checked_add(self.profile_normal)?)
+static FULL: ThroughAll = ThroughAll {
+    layout: &CLASS_349_THROUGH_ALL,
+    slots: [None, None, None, Some(10), Some(7), Some(6), Some(4)],
+    second_taper: 9,
+    groups: true,
+};
+
+static COMPACT: ThroughAll = ThroughAll {
+    layout: &CLASS_323_THROUGH_ALL,
+    slots: [None, None, None, Some(8), Some(5), Some(4), None],
+    second_taper: 7,
+    groups: false,
+};
+
+impl ThroughAll {
+    pub(super) fn of(frame: ScopeFrame<'_>) -> Option<&'static Self> {
+        [&COMPACT, &FULL]
+            .into_iter()
+            .find(|form| form.layout.matches(frame))
     }
-}
 
-/// The prologue that an admitted through-all frame states: a solid Cut from the
-/// profile plane whose direction is not reversed.
-pub(super) fn fixed_prologue(
-    start: usize,
-    operation: usize,
-    direction_face_extend_values: [u32; 2],
-    side_extents: [usize; 2],
-    side_extent_discriminators: [u32; 2],
-) -> Option<DesignExtrudePrologue> {
-    let fields = Fields {
-        prefix_marker_offset: None,
-        operation_offset: start.checked_add(operation)?,
-        operation: DesignExtrudeOperation::Cut,
-        direction_face_extend_values,
-        direction_reversed: false,
-        solid_operation: true,
-        start: DesignExtrudeStart::ProfilePlane,
-    };
-    Some(fields.legacy_shifted(
-        stream_offsets(start, side_extents)?,
-        side_extent_discriminators,
-        DesignExtrudeExtent::TwoSidedThroughAll,
-    ))
-}
-
-/// Whether `scope` holds a through-all prologue with its operation at
-/// `operation` in a frame that `matches_frame` admits.
-pub(super) fn states_fixed_prologue(
-    scope: &DesignParameterScope,
-    operation: usize,
-    matches_frame: fn(u64, u64, usize) -> bool,
-) -> bool {
-    if !matches!(scope.extrude_prologue(), Some(DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset: None, operation_offset,
-        extent: Some(DesignExtrudeExtent::TwoSidedThroughAll), ..
-    }) if scope.byte_offset().checked_add(u64_from_index(operation)) == Some(operation_offset))
-    {
-        return false;
-    }
-    scope
-        .canonical_name_frame_length()
-        .zip(
-            scope
-                .reference_count_offset()
-                .checked_sub(scope.byte_offset()),
+    /// Whether one of two sides goes through all and the other has no extent
+    /// that another layout reads at this place.
+    pub(super) fn states_through_all(&self, bytes: &[u8], start: usize) -> Option<bool> {
+        let direction = View::u32_le_at(bytes, start.checked_add(full::DIRECTION)?)?;
+        let codes = u32_pair_at(bytes, stream_offsets(start, self.layout.side_extents)?)?;
+        Some(
+            direction == full::DIRECTION_VALUE
+                && codes.contains(&full::FIRST_SIDE_EXTENT_VALUE)
+                && !codes.iter().any(|code| matches!(code, 1..=3)),
         )
-        .is_some_and(|(frame_length, offset)| {
-            matches_frame(frame_length, offset, scope.reference_members().len())
-        })
-}
-
-pub(crate) fn matches_frame(
-    length: u64,
-    reference_count_offset: u64,
-    reference_count: usize,
-) -> bool {
-    length == u64_from_index(layout::LEN)
-        && reference_count_offset == u64_from_index(layout::REFERENCE_COUNT)
-        && u32::try_from(reference_count) == Ok(layout::REFERENCE_COUNT_VALUE)
-}
-
-pub(crate) fn matches_scope(scope: &DesignParameterScope) -> bool {
-    if super::compact_through_all::matches_scope(scope) {
-        return true;
     }
-    states_fixed_prologue(scope, layout::OPERATION, matches_frame)
+
+    pub(super) fn read(
+        &self,
+        bytes: &[u8],
+        start: usize,
+        references: &[u32],
+    ) -> Option<DesignExtrudePrologue> {
+        let at = |offset: usize| start.checked_add(offset);
+        let member = |ordinal: usize| references.get(ordinal).copied();
+        let [first, second] = stream_offsets(start, self.layout.side_extents)?;
+        let second_taper = second.checked_add(SECOND_TAPER)?;
+        let slots = nullable_slots(bytes, at(full::ABSENT_SLOTS)?, false)?;
+        if !zeros_in(bytes, at(full::ZERO_RUN_9)?..at(full::PREFIX_CONSTANT)?)
+            || !shifted_prefix_holds(bytes, start, full::OPERATION)?
+            || !zeros_in(bytes, at(full::NORMAL_PADDING)?..at(full::PROFILE_NORMAL)?)
+            || slots != (self.slots.map(|slot| slot.and_then(member)), first)
+            || !zeros_in(bytes, first.checked_add(4)?..second)
+            || !zeros_in(bytes, second.checked_add(4)?..second_taper)
+            || marked_record_reference(bytes, second_taper)? != member(self.second_taper)?
+            || (self.groups && !groups_hold(bytes, start, references)?)
+        {
+            return None;
+        }
+        unit_normal_at(bytes, at(full::PROFILE_NORMAL)?)?;
+        self.layout
+            .read(bytes, start)
+            .filter(|prologue| is_solid_cut(*prologue) && !prologue.direction_reversed())
+    }
 }
 
-pub(super) fn exact(
-    bytes: &[u8],
-    start: usize,
-    references: &[u32],
-) -> Option<DesignExtrudePrologue> {
-    FixedFrame {
-        words: &[
-            (layout::PREFIX_CONSTANT, layout::PREFIX_CONSTANT_VALUE),
-            (layout::OPERATION, layout::OPERATION_VALUE),
-            (layout::DIRECTION, layout::DIRECTION_VALUE),
-            (layout::FACE_EXTEND, layout::FACE_EXTEND_VALUE),
-            (layout::FIRST_SIDE_EXTENT, layout::FIRST_SIDE_EXTENT_VALUE),
-            (layout::SECOND_SIDE_EXTENT, layout::SECOND_SIDE_EXTENT_VALUE),
-            (
-                layout::PROFILE_GROUP_COUNT,
-                layout::PROFILE_GROUP_COUNT_VALUE,
-            ),
-            (layout::BODY_GROUP_COUNT, layout::BODY_GROUP_COUNT_VALUE),
-            (layout::REFERENCE_COUNT, layout::REFERENCE_COUNT_VALUE),
-        ],
-        flags: &[
-            (layout::DIRECTION_REVERSED, layout::DIRECTION_REVERSED_VALUE),
-            (layout::GEOMETRY_KIND, layout::GEOMETRY_KIND_VALUE),
-            (layout::START_SUPPORT, layout::START_SUPPORT_VALUE),
-        ],
-        runs: &[
-            (layout::ZERO_RUN_9, layout::ZERO_RUN_9_VALUE.as_slice()),
-            (layout::ZERO_RUN_3, layout::ZERO_RUN_3_VALUE.as_slice()),
-            (
-                layout::NORMAL_PADDING,
-                layout::NORMAL_PADDING_VALUE.as_slice(),
-            ),
-            (layout::ABSENT_SLOTS, layout::ABSENT_SLOTS_VALUE.as_slice()),
-            (
-                layout::EXTENT_SEPARATOR,
-                layout::EXTENT_SEPARATOR_VALUE.as_slice(),
-            ),
-            (
-                layout::SECOND_TAPER_PADDING,
-                layout::SECOND_TAPER_PADDING_VALUE.as_slice(),
-            ),
-            (
-                layout::PROFILE_GROUP_PADDING,
-                layout::PROFILE_GROUP_PADDING_VALUE.as_slice(),
-            ),
-            (
-                layout::BODY_GROUP_PADDING,
-                layout::BODY_GROUP_PADDING_VALUE.as_slice(),
-            ),
-            (
-                layout::REFERENCE_COUNT_PADDING,
-                layout::REFERENCE_COUNT_PADDING_VALUE.as_slice(),
-            ),
-        ],
-        references: &[
-            (layout::TRAILING_REFERENCE, 10),
-            (layout::SECOND_BODY_GROUP_REFERENCE, 7),
-            (layout::FIRST_TAPER_REFERENCE, 6),
-            (layout::FIRST_BODY_GROUP_REFERENCE, 4),
-            (layout::SECOND_TAPER_REFERENCE, 9),
-            (layout::PROFILE_GROUP_REFERENCE, 2),
-            (layout::BODY_GROUP_REFERENCE, 0),
-        ],
-        profile_normal: layout::PROFILE_NORMAL,
-    }
-    .admit(bytes, start, references)?;
-    let (guid, guid_end) = lp_utf16_bounded(bytes, start.checked_add(layout::NULL_GUID)?, 36..=36)?;
-    if guid != "00000000-0000-0000-0000-000000000000"
-        || guid_end != start.checked_add(layout::REFERENCE_COUNT_PADDING)?
-    {
-        return None;
-    }
-    prologue(start)
-}
-
-pub(crate) fn valid_prologue(scope: &DesignParameterScope, value: DesignExtrudePrologue) -> bool {
-    if super::compact_through_all::matches_scope(scope) {
-        return super::compact_through_all::valid_prologue(scope, value);
-    }
-    matches_scope(scope)
-        && usize::try_from(scope.byte_offset()).ok().and_then(prologue) == Some(value)
-}
-
-fn prologue(start: usize) -> Option<DesignExtrudePrologue> {
-    fixed_prologue(
-        start,
-        layout::OPERATION,
-        [layout::DIRECTION_VALUE, layout::FACE_EXTEND_VALUE],
-        [layout::FIRST_SIDE_EXTENT, layout::SECOND_SIDE_EXTENT],
-        [
-            layout::FIRST_SIDE_EXTENT_VALUE,
-            layout::SECOND_SIDE_EXTENT_VALUE,
-        ],
+fn groups_hold(bytes: &[u8], start: usize, references: &[u32]) -> Option<bool> {
+    let at = |offset: usize| start.checked_add(offset);
+    let word = |offset: usize| View::u32_le_at(bytes, at(offset)?);
+    let reference = |offset: usize| marked_record_reference(bytes, at(offset)?);
+    let (guid, guid_end) =
+        lp_utf16_bounded_view(bytes, at(full::NULL_GUID)?, 36..=36, Utf16Controls::Allow)?;
+    Some(
+        zeros_in(
+            bytes,
+            at(full::PROFILE_GROUP_PADDING)?..at(full::PROFILE_GROUP_COUNT)?,
+        ) && word(full::PROFILE_GROUP_COUNT)? == full::PROFILE_GROUP_COUNT_VALUE
+            && reference(full::PROFILE_GROUP_REFERENCE)? == *references.get(2)?
+            && zeros_in(
+                bytes,
+                at(full::BODY_GROUP_PADDING)?..at(full::BODY_GROUP_COUNT)?,
+            )
+            && word(full::BODY_GROUP_COUNT)? == full::BODY_GROUP_COUNT_VALUE
+            && reference(full::BODY_GROUP_REFERENCE)? == *references.first()?
+            && guid.chars().eq(ZERO_GUID.chars())
+            && guid_end == at(full::REFERENCE_COUNT_PADDING)?
+            && zeros_in(bytes, guid_end..at(full::REFERENCE_COUNT)?)
+            && word(full::REFERENCE_COUNT)? == full::REFERENCE_COUNT_VALUE,
     )
 }
 
 pub(crate) fn taper_parameters_match<'a>(
     scope: &DesignParameterScope,
-    parameters: impl IntoIterator<Item = &'a crate::records::parameters::DesignParameter>,
+    parameters: impl IntoIterator<Item = &'a cadmpeg_f3d_native::records::parameters::DesignParameter>,
 ) -> bool {
-    let compact = super::compact_through_all::matches_scope(scope);
+    let form = ScopeFrame::of(scope)
+        .and_then(ThroughAll::of)
+        .unwrap_or(&FULL);
     let mut seen = [false; 2];
     for parameter in parameters {
         let (side, ordinal) = match parameter.source_kind().as_str() {
-            "TaperAngle" => (0, if compact { 4 } else { 6 }),
-            "Side2TaperAngle" => (1, if compact { 7 } else { 9 }),
+            "TaperAngle" => (0, form.slots[FIRST_TAPER_SLOT]),
+            "Side2TaperAngle" => (1, Some(form.second_taper)),
             _ => return false,
         };
-        let owner = scope.reference_members().values().nth(ordinal).copied();
-        if seen[side] || owner.is_none() || parameter.owner_record_index() != owner {
+        let owner = ordinal.and_then(|ordinal| scope.reference_members().values().nth(ordinal));
+        if seen[side] || owner.is_none() || parameter.owner_record_index().as_ref() != owner {
             return false;
         }
         seen[side] = true;
     }
     seen == [true, true]
 }
-
-#[cfg(test)]
-mod tests;

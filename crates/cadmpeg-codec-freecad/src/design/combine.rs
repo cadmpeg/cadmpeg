@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Booleans, compounds, and the shape copies as their properties store them.
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::operand::{Links, ReadSelection};
@@ -14,34 +13,29 @@ pub(super) enum ReadCombineOp {
     Intersect,
 }
 
-/// The operands of a boolean.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadOperands {
     TargetTools {
         target: ReadSelection,
         tools: ReadSelection,
     },
-    /// The `Shapes` of a fusion or a common of several objects, at least two.
     Peers(ReadSelection),
 }
 
-/// One boolean of objects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadCombine {
     pub(super) op: ReadCombineOp,
     pub(super) operands: ReadOperands,
-    /// A `PartDesign` boolean consumes its tools. A Part boolean leaves them.
     pub(super) keeps_tools: bool,
 }
 
 pub(super) fn read(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadCombine>, CodecError> {
     let op = if kind == "PartDesign::Boolean" {
-        match required!(super::enumeration_selector(ctx, properties, "Type", 0)?) {
+        match required!(super::enumeration_selector(properties, "Type", 0)) {
             0 => ReadCombineOp::Join,
             1 => ReadCombineOp::Cut,
             2 => ReadCombineOp::Intersect,
@@ -58,12 +52,12 @@ pub(super) fn read(
         super::singular_operand(properties, name).map(|property| links.selection(property))
     };
     let operands = if kind == "PartDesign::Boolean" {
-        let group = required!(super::property(properties, "Group"));
+        let group = required!(crate::native::property(properties, "Group"));
         if group.links().is_empty() {
             return Ok(None);
         }
         let mut tools = links.selection(group);
-        let target = if super::property(properties, "BaseFeature").is_some_and(|property| {
+        let target = if crate::native::property(properties, "BaseFeature").is_some_and(|property| {
             property
                 .links()
                 .iter()
@@ -80,19 +74,15 @@ pub(super) fn read(
             }
         };
         ReadOperands::TargetTools { target, tools }
-    } else if super::property(properties, "Base").is_some()
-        || super::property(properties, "Tool").is_some()
+    } else if crate::native::property(properties, "Base").is_some()
+        || crate::native::property(properties, "Tool").is_some()
     {
         ReadOperands::TargetTools {
             target: required!(operand("Base")),
             tools: required!(operand("Tool")),
         }
     } else {
-        let shapes = required!(super::property(properties, "Shapes"));
-        if shapes.links().len() < 2 {
-            return Ok(None);
-        }
-        ReadOperands::Peers(links.selection(shapes))
+        ReadOperands::Peers(required!(read_selection(properties, links, "Shapes", 2..)))
     };
     Ok(Some(ReadCombine {
         op,
@@ -101,20 +91,14 @@ pub(super) fn read(
     }))
 }
 
-/// A `Part::Compound`: its `Links`, at least one.
-pub(super) fn read_compound(
+pub(super) fn read_selection(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
+    name: &str,
+    count: impl std::ops::RangeBounds<usize>,
 ) -> Option<ReadSelection> {
-    let members = super::property(properties, "Links")?;
-    (!members.links().is_empty()).then(|| links.selection(members))
-}
-
-/// The one `Source` of a `Part::Refine` or a `Part::Reverse`.
-pub(super) fn read_source(
-    properties: &[&PropertyRecord],
-    links: &Links<'_>,
-) -> Option<ReadSelection> {
-    let source = super::property(properties, "Source")?;
-    (source.links().len() == 1).then(|| links.selection(source))
+    let property = crate::native::property(properties, name)?;
+    count
+        .contains(&property.links().len())
+        .then(|| links.selection(property))
 }

@@ -17,7 +17,7 @@ use crate::process::groups::{ProcessDefinition, ProcessOwner, ProcessParameter};
 use crate::process::setup::Setup;
 use crate::process::stock::Wcs;
 use crate::products::{ProductDefinition, Storage};
-use crate::validate::design::fixture::{id, parameter};
+use crate::test_support::design::{id, parameter};
 
 fn part() -> ProductDefinition {
     ProductDefinition::new(id("definition", "part"), Storage::Embedded)
@@ -72,26 +72,11 @@ fn a_design_scope_references_the_model_through_its_definition() {
 fn a_setup_references_the_model_through_its_scope() {
     let mut ir = CadIr::empty();
     ir.model.product_definitions.push(part());
-    ir.process.setups.push(Setup {
-        id: id("setup", "1"),
-        scope: id("definition", "part"),
-        name: None,
-        job: None,
-        axes: None,
-        steps: Vec::new(),
-        workpieces: Vec::new(),
-        fixtures: None,
-        stock: None,
-        wcs: Wcs {
-            orientation: None,
-            origin: None,
-            placement: None,
-        },
-        work_offsets: Vec::new(),
-        machine: None,
-        unstated: None,
-        native_ref: None,
-    });
+    ir.process.setups.push(Setup::new(
+        id("setup", "1"),
+        id("definition", "part"),
+        Wcs::new(),
+    ));
     ir.set_scope(ContentScope::container().with(ArenaClass::Process, true));
     assert_eq!(
         ir.scope_violations(),
@@ -112,19 +97,20 @@ fn a_process_expression_references_the_design_through_a_design_parameter() {
     ir.design
         .parameters
         .push(parameter("depth", ValueKind::Quantity(Quantity::LENGTH)));
-    let depth = ParamRef::Design(ParameterRef {
-        target: RefTarget::Parameter(id("parameter", "depth")),
-        through: None,
-    });
+    let depth = ParamRef::Design(ParameterRef::new(RefTarget::Parameter(id(
+        "parameter",
+        "depth",
+    ))));
     ir.process.parameters.push(ProcessParameter {
-        id: id("process-parameter", "stepdown"),
-        owner: ProcessOwner::Setup(id("setup", "1")),
-        name: NonBlankString::new("stepdown").unwrap(),
         kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
-        definition: ProcessDefinition::Expression(Expression::Neutral(Neutral(
-            parse("$0 / 2", &[depth], &[]).unwrap(),
-        ))),
-        value: None,
+        ..ProcessParameter::new(
+            id("process-parameter", "stepdown"),
+            ProcessOwner::Setup(id("setup", "1")),
+            NonBlankString::new("stepdown").unwrap(),
+            ProcessDefinition::Expression(Expression::Neutral(Neutral(
+                parse("$0 / 2", &[depth], &[]).unwrap(),
+            ))),
+        )
     });
     ir.set_scope(ContentScope::geometry().with(ArenaClass::Process, true));
     assert_eq!(
@@ -145,16 +131,15 @@ fn an_arena_of_an_excluded_class_is_reported_once() {
     let mut ir = CadIr::empty();
     ir.model.product_definitions.push(part());
     ir.design.scopes.push(design_scope());
-    ir.model.solver_settings.push(SolverSettings {
-        id: crate::ids::SolverSettingsId::mint("test:model:solver#hinge").unwrap(),
-        solver: "physx".to_owned(),
-        schema: "PhysxJointAPI".to_owned(),
-        target: SolverTarget::Joint {
+    ir.model.solver_settings.push(SolverSettings::new(
+        crate::ids::SolverSettingsId::mint("test:model:solver#hinge").unwrap(),
+        "physx".to_owned(),
+        "PhysxJointAPI".to_owned(),
+        SolverTarget::Joint {
             joint: id("feature", "hinge"),
         }
         .into(),
-        values: BTreeMap::new(),
-    });
+    ));
     ir.set_scope(ContentScope::container());
     assert_eq!(
         ir.scope_violations(),

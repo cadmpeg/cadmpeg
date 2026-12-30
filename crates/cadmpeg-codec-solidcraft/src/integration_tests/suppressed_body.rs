@@ -37,32 +37,18 @@ pub(super) fn suppressed_body_remove() -> Vec<u8> {
             .unwrap(),
     );
     let producer = decoded.ir().design.features[1].id.clone();
-    let bodies = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(vec![Picked {
-                target: PickTarget::FeatureResult(producer),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
-            .unwrap(),
-        ),
-        native: None,
-    };
+    let bodies = Selection::new(
+        Anchor::Input,
+        Picks::Named(Members::new(vec![Picked::new(PickTarget::FeatureResult(producer))]).unwrap()),
+    );
     {
         let mut ir = decoded.ir_mut();
         cadmpeg_test_support::design::push_feature(
             &mut ir,
             "Remove",
             FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-                bodies,
                 retain: Some(Retention::DeleteSelected),
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
+                ..DeleteBodies::new(bodies)
             })),
         );
     }

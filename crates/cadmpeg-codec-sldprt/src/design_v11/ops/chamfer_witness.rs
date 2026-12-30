@@ -8,47 +8,41 @@
 use std::f64::consts::FRAC_PI_2;
 
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::topology::parallel;
 
 use super::super::names::class;
 use super::Reader;
+use crate::sole;
 
-/// How far, in radians, the angle between two faces can lie from the angle of
-/// the chamfer.
 const EPS_ANGLE: f64 = 1.0e-6;
-/// How far the cosine between two axes can lie from `1`, or from `0`.
-const EPS_AXIS: f64 = 1.0e-9;
+const EPS_AXIS_SINE: f64 = 4.472_135_953_881_545e-5;
 
-/// The position in `sides`, the stored lists of the two faces beside the edge,
-/// of the one face that every face of the chamfer meets at `angle` radians.
 pub(super) fn reference(reader: &Reader<'_>, sides: &[Vec<u32>], angle: f64) -> Option<usize> {
     let source = reader.record.source_value()?;
     let chamfers = surfaces(
-        reader,
-        |values| matches!(values, [class::FILLET, producer, ..] if *producer == source),
+        reader.context,
+        reader
+            .context
+            .identities_of_producer(source)
+            .iter()
+            .filter(|identity| matches!(identity.values[..], [class::FILLET, ..]))
+            .map(|identity| &identity.target),
     )?;
     let [one, other] = sides else {
         return None;
     };
-    let one = surfaces(reader, |values| values == one)?;
-    let other = surfaces(reader, |values| values == other)?;
+    let one = surfaces(reader.context, reader.context.names.faces_of(one))?;
+    let other = surfaces(reader.context, reader.context.names.faces_of(other))?;
     side(&chamfers, [&one, &other], angle)
 }
 
-/// The surfaces of the faces of the solid whose list `of` holds for, at least
-/// one.
 fn surfaces<'a>(
-    reader: &Reader<'a>,
-    of: impl Fn(&[u32]) -> bool,
+    context: &super::super::swept::Context<'a>,
+    faces: impl IntoIterator<Item = &'a cadmpeg_ir::ids::FaceId>,
 ) -> Option<Vec<&'a SurfaceGeometry>> {
-    let context = reader.context;
-    let identities = context.names.identities().iter();
-    let faces = identities.filter(|identity| of(&identity.values));
     let found = faces
-        .map(|identity| {
-            let face = context.faces.iter().find(|row| row.id == identity.target)?;
-            let surface = context.surfaces.iter().find(|row| row.id == face.surface)?;
-            Some(&surface.geometry)
-        })
+        .into_iter()
+        .map(|face| Some(&context.surface_of(face)?.geometry))
         .collect::<Option<Vec<_>>>()?;
     (!found.is_empty()).then_some(found)
 }
@@ -59,16 +53,12 @@ fn side(
     angle: f64,
 ) -> Option<usize> {
     let meets = |faces: &[&SurfaceGeometry]| {
-        let mut held = None;
-        for chamfer in chamfers {
-            for face in faces {
-                let at = (between(chamfer, face)? - angle).abs() <= EPS_ANGLE;
-                if *held.get_or_insert(at) != at {
-                    return None;
-                }
-            }
-        }
-        held
+        let pairs = chamfers
+            .iter()
+            .flat_map(|chamfer| faces.iter().map(move |face| (chamfer, face)));
+        sole::unanimous(pairs.map(|(chamfer, face)| {
+            between(chamfer, face).map(|between| (between - angle).abs() <= EPS_ANGLE)
+        }))?
     };
     match (meets(sides[0])?, meets(sides[1])?) {
         (true, false) => Some(0),
@@ -77,25 +67,19 @@ fn side(
     }
 }
 
-/// The acute angle between `chamfer` and `face` along a common edge: two
-/// planes, or a cone and a plane across its axis or a cylinder about it.
 fn between(chamfer: &SurfaceGeometry, face: &SurfaceGeometry) -> Option<f64> {
     use SolvedSurfaceGeometry::{Cone, Cylinder, Plane};
-    let along = |cosine: f64| 1.0 - cosine.abs() <= EPS_AXIS;
+    let along = |axis, other| parallel::directions(axis, other, EPS_AXIS_SINE).is_some();
     match (chamfer.solved()?, face.solved()?) {
         (Plane(chamfer), Plane(face)) => {
             let normal = face.frame().axis().as_raw();
             let cosine = chamfer.frame().axis().as_raw().dot(*normal);
             Some(cosine.abs().min(1.0).acos())
         }
-        (Cone(cone), Plane(face)) => {
-            let normal = face.frame().axis().as_raw();
-            along(cone.frame().axis().as_raw().dot(*normal))
-                .then(|| FRAC_PI_2 - cone.half_angle().get().abs())
-        }
+        (Cone(cone), Plane(face)) => along(*cone.frame().axis(), *face.frame().axis())
+            .then(|| FRAC_PI_2 - cone.half_angle().get().abs()),
         (Cone(cone), Cylinder(face)) => {
-            let axis = face.frame().axis().as_raw();
-            along(cone.frame().axis().as_raw().dot(*axis)).then(|| cone.half_angle().get().abs())
+            along(*cone.frame().axis(), *face.frame().axis()).then(|| cone.half_angle().get().abs())
         }
         _ => None,
     }
@@ -139,7 +123,6 @@ mod tests {
         let shown = |sides: [&[&SurfaceGeometry]; 2], angle| side(&[&chamfer], sides, angle);
         assert_eq!(shown([&[&top], &[&wall]], ANGLE), Some(0));
         assert_eq!(shown([&[&wall], &[&top]], ANGLE), Some(1));
-        // Neither face, and both faces, stand at the angle.
         assert_eq!(shown([&[&top], &[&wall]], 0.3), None);
         assert_eq!(shown([&[&top], &[&top]], ANGLE), None);
     }
@@ -160,7 +143,6 @@ mod tests {
         assert_eq!(side(&[&cone], [&[&cap], &[&wall]], ANGLE), Some(0));
         let complement = std::f64::consts::FRAC_PI_2 - ANGLE;
         assert_eq!(side(&[&cone], [&[&cap], &[&wall]], complement), Some(1));
-        // A cone whose axis the cap does not cross shows no face.
         let tilted = plane([0.6, 0.0, 0.8], [0.0, 1.0, 0.0]);
         assert_eq!(side(&[&cone], [&[&tilted], &[&wall]], ANGLE), None);
     }

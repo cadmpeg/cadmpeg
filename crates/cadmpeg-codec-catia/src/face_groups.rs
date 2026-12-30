@@ -9,23 +9,19 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::topology::BodyKind;
 
-/// The faces of one body, grouped over shared edges.
 pub(crate) struct FaceGroups {
-    /// The group of each face. Groups are numbered in the order of their first
-    /// faces.
     pub(crate) labels: Vec<usize>,
     pub(crate) count: usize,
-    /// Solid when each group has an edge and each of its edges has two uses.
-    /// General when only some groups do, or an edge has more than two uses.
     pub(crate) kind: BodyKind,
 }
 
-/// Groups `face_count` faces from `uses`, one `(face, edge)` for each use of an
-/// edge by a face.
+/// `whole` is indexed by face. A face past its end is not whole, so an empty
+/// slice leaves an edgeless body a sheet.
 pub(crate) fn face_groups<E: Copy + Eq + Hash>(
     ctx: &DecodeContext<'_>,
     face_count: usize,
     uses: &[(usize, E)],
+    whole: &[bool],
 ) -> Result<FaceGroups, CodecError> {
     let labels = disjoint_set::labels(face_count, uses.iter().copied());
     let count = labels.iter().max().map_or(0, |&label| label + 1);
@@ -33,7 +29,6 @@ pub(crate) fn face_groups<E: Copy + Eq + Hash>(
     for &(face, edge) in uses {
         edges.entry(edge).or_insert((labels[face], 0)).1 += 1;
     }
-    // Whether each group has an edge, and whether each of its edges is closed.
     let mut groups = ctx.alloc_filled(count, (false, true), "catia_face_group_closure")?;
     let mut branched = false;
     for &(group, uses) in edges.values() {
@@ -41,10 +36,12 @@ pub(crate) fn face_groups<E: Copy + Eq + Hash>(
         groups[group].1 &= uses == 2;
         branched |= uses > 2;
     }
-    let closed = groups
-        .iter()
-        .filter(|(edges, closed)| *edges && *closed)
-        .count();
+    for (face, &group) in labels.iter().enumerate() {
+        if !groups[group].0 && !whole.get(face).copied().unwrap_or(false) {
+            groups[group].1 = false;
+        }
+    }
+    let closed = groups.iter().filter(|(_, closed)| *closed).count();
     let kind = if branched {
         BodyKind::General
     } else {
@@ -57,7 +54,6 @@ pub(crate) fn face_groups<E: Copy + Eq + Hash>(
     })
 }
 
-/// The kind of a body of `groups` face groups of which `closed` bound a volume.
 pub(crate) fn kind_of_closed_groups(closed: usize, groups: usize) -> BodyKind {
     match closed {
         0 => BodyKind::Sheet,
@@ -75,28 +71,29 @@ mod tests {
     #[test]
     fn faces_are_grouped_by_shared_edges_and_the_closed_groups_give_the_kind() {
         crate::test_support::with_service_context(|ctx| {
-            let kind = |faces, uses: &[(usize, u32)]| {
-                let groups = face_groups(ctx, faces, uses).expect("face groups");
+            let kind = |faces, uses: &[(usize, u32)], whole: &[bool]| {
+                let groups = face_groups(ctx, faces, uses, whole).expect("face groups");
                 (groups.labels, groups.count, groups.kind)
             };
             assert_eq!(
-                kind(3, &[(2, 7), (0, 8), (2, 8), (1, 9)]),
+                kind(3, &[(2, 7), (0, 8), (2, 8), (1, 9)], &[]),
                 (vec![0, 1, 0], 2, BodyKind::Sheet)
             );
             assert_eq!(
-                kind(2, &[(0, 1), (1, 1), (0, 2), (1, 2)]),
+                kind(2, &[(0, 1), (1, 1), (0, 2), (1, 2)], &[]),
                 (vec![0, 0], 1, BodyKind::Solid)
             );
             assert_eq!(
-                kind(2, &[(0, 1), (0, 1), (1, 2)]),
+                kind(2, &[(0, 1), (0, 1), (1, 2)], &[]),
                 (vec![0, 1], 2, BodyKind::General)
             );
             assert_eq!(
-                kind(1, &[(0, 1), (0, 1), (0, 1)]),
+                kind(1, &[(0, 1), (0, 1), (0, 1)], &[]),
                 (vec![0], 1, BodyKind::General)
             );
-            assert_eq!(kind(1, &[]), (vec![0], 1, BodyKind::Sheet));
-            assert_eq!(kind(0, &[]), (Vec::new(), 0, BodyKind::Sheet));
+            assert_eq!(kind(1, &[], &[]), (vec![0], 1, BodyKind::Sheet));
+            assert_eq!(kind(1, &[], &[true]), (vec![0], 1, BodyKind::Solid));
+            assert_eq!(kind(0, &[], &[]), (Vec::new(), 0, BodyKind::Sheet));
         });
     }
 }

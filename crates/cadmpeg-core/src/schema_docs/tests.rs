@@ -4,7 +4,6 @@ use serde_json::Value;
 use super::check_descriptions;
 use crate::json;
 
-/// The findings in `schema` under a documented root.
 fn findings(mut schema: Value) -> Vec<String> {
     schema["description"] = "Root.".into();
     check_descriptions(&schema)

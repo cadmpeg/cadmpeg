@@ -5,7 +5,7 @@ use crate::design::construction::{
 use crate::design::dimension::Dimension;
 use crate::design::ids::{ConfigurationId, ParameterId};
 use crate::design::names::NativeNameValue;
-use crate::design::options::{NativeOption, NativeOptions};
+use crate::design::options::NativeOption;
 use crate::design::refs::StateRef;
 use crate::design::selection::OrderedSelection;
 use crate::scalar::Length;
@@ -97,44 +97,40 @@ fn construction_graph_walks_nested_selections_bindings_and_configuration_keys() 
     })).unwrap();
     let point = Construction::<kinds::Point> {
         inputs: vec![ConstructionInput {
-            role: None,
             reference: Some(InputReference::Picks(selection)),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }],
         after: vec![PostStep::Translate {
             axis: FrameAxis::X,
             distance: Dimension::Parameter(ParameterId::mint(literal).unwrap()),
         }],
         mode: Some(SourceMode {
-            codec: crate::codec_id!("f3d"),
-            method: NativeNameValue::Text(
-                cadmpeg_core::text::NonBlankString::new(literal).unwrap(),
-            ),
             native_options: std::collections::BTreeMap::from([(
                 crate::design::names::CodecName::try_from(literal.to_owned()).unwrap(),
                 NativeOption::Text(Dimension::Literal(
                     cadmpeg_core::text::NonBlankString::new(literal).unwrap(),
                 )),
             )]),
-            source_settings: NativeOptions::new(),
+            ..SourceMode::new(
+                crate::codec_id!("f3d"),
+                NativeNameValue::Text(cadmpeg_core::text::NonBlankString::new(literal).unwrap()),
+            )
         }),
         resolved_in: std::collections::BTreeMap::from([(
             ConfigurationId::mint("test:model:configuration#two").unwrap(),
-            crate::units::FinitePoint3::new(crate::math::Point3::new(1.0, 2.0, 3.0)).unwrap(),
+            crate::scalar::FinitePoint3::new(crate::math::Point3::new(1.0, 2.0, 3.0)).unwrap(),
         )]),
         solution: None,
         resolved: None,
     };
     let input = ConstructionInput {
-        role: None,
         reference: Some(InputReference::Built(Box::new(AnyConstruction::Point(
             point,
         )))),
         value: Some(crate::design::construction::ScalarDimension::Length(
             Dimension::Literal(Length::new(4.0).unwrap()),
         )),
-        reversed: None,
+        ..ConstructionInput::new()
     };
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut seen = std::collections::BTreeSet::new();

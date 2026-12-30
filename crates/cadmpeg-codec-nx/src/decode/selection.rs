@@ -7,12 +7,15 @@
 //! topology projection.
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, VertexId};
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
+use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::queries::body_reach::{BodyIndex, ReachedIds, UsedRecord};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use cadmpeg_parasolid::xt::identity::XtIdScope;
-
-use super::xt_host::NX_PROFILES;
+use super::current_bodies::{
+    exported_streams, stated_colors, states_no_body, RecordSelection, StatedColors,
+};
+use crate::container::Container;
 use crate::parasolid::{Stream, StreamKind};
 
 pub(super) fn rmfastload_selected_bodies(
@@ -39,17 +42,74 @@ pub(super) fn rmfastload_allows_terminal_lineage(
     body_count > 1 && rmfastload_selected.is_empty()
 }
 
-/// Selector name of the `RMFastLoad` object-id membership rule.
-pub(super) const RMFASTLOAD_MEMBERSHIP_SELECTOR: &str = "rmfastload_object_id_membership";
+pub(super) const MODEL_BODY_RECORD_SELECTOR: &str = "model_body_records";
 
-/// The stream ordinal a body identity names.
-fn body_stream_index(body: &BodyId) -> Option<usize> {
-    XtIdScope::of_identity(NX_PROFILES.identity.format(), body.as_str())?.stream_index()
+/// The payload that holds the segment index.
+fn segment_payload<'a>(container: &'a Container<'_>) -> Option<(u64, &'a [u8])> {
+    let (entry, _) = container.segment_index()?;
+    let (start, _) = entry.file_span()?;
+    Some((start, container.bounded_entry_tail(start)?))
 }
 
-/// Return the stream ordinals that can contain selected body images. A
-/// malformed body identity disables preselection rather than guessing a
-/// stream owner.
+/// Whether the segment index and the model section state that the part has no
+/// body.
+pub(super) fn part_states_no_body(container: &Container<'_>) -> bool {
+    segment_payload(container).is_some_and(|(_, payload)| states_no_body(payload))
+}
+
+/// The ordinal of each body stream, and its offset from `start`.
+fn body_stream_offsets(start: u64, streams: &[Stream]) -> Option<Vec<(usize, usize)>> {
+    let start = usize::try_from(start).ok()?;
+    Some(
+        streams
+            .iter()
+            .enumerate()
+            .filter(|(_, stream)| {
+                matches!(stream.kind(), StreamKind::Partition | StreamKind::Plain)
+            })
+            .filter_map(|(ordinal, stream)| Some((ordinal, stream.file_offset.checked_sub(start)?)))
+            .collect(),
+    )
+}
+
+/// The bodies that the body records of the model section state as exported, or `None` when the part states no complete selection.
+pub(super) fn model_record_streams(
+    container: &Container<'_>,
+    streams: &[Stream],
+) -> Option<RecordSelection> {
+    let (start, payload) = segment_payload(container)?;
+    exported_streams(payload, &body_stream_offsets(start, streams)?)
+}
+
+/// The colors that the body and face records of the part content state.
+pub(super) fn model_record_colors(
+    container: &Container<'_>,
+    streams: &[Stream],
+) -> Option<StatedColors> {
+    let (start, _) = container.part_entry()?.file_span()?;
+    let payload = container.bounded_entry_tail(start)?;
+    Some(stated_colors(
+        payload,
+        &body_stream_offsets(start, streams)?,
+    ))
+}
+
+/// The emitted bodies of the given streams.
+pub(super) fn bodies_of_streams(ir: &CadIr, streams: &BTreeSet<usize>) -> BTreeSet<BodyId> {
+    ir.geometry
+        .bodies
+        .iter()
+        .map(|body| &body.id)
+        .filter(|body| body_stream_index(body).is_some_and(|stream| streams.contains(&stream)))
+        .cloned()
+        .collect()
+}
+
+pub(super) const RMFASTLOAD_MEMBERSHIP_SELECTOR: &str = "rmfastload_object_id_membership";
+pub(super) const TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR: &str = "terminal_feature_body_lineage";
+
+use crate::parasolid::body_stream_index;
+
 pub(super) fn rmfastload_stream_indices(selected: &BTreeSet<BodyId>) -> Option<BTreeSet<usize>> {
     let mut streams = BTreeSet::new();
     for body in selected {
@@ -58,7 +118,6 @@ pub(super) fn rmfastload_stream_indices(selected: &BTreeSet<BodyId>) -> Option<B
     Some(streams)
 }
 
-/// Whether a part has both partition streams and plain cached-body streams.
 pub(super) fn has_plain_beside_partition_streams(
     kinds: impl IntoIterator<Item = StreamKind>,
 ) -> bool {
@@ -73,9 +132,6 @@ pub(super) fn has_plain_beside_partition_streams(
     partition && plain
 }
 
-/// The stream-level preselection. Plain history images beside partition
-/// streams are withheld before terminal lineage selects, so terminal-lineage
-/// preselection runs only for a part without them.
 pub(super) fn body_preselection<T>(
     membership: Option<T>,
     terminal_lineage: Option<T>,
@@ -88,8 +144,6 @@ pub(super) fn body_preselection<T>(
     }
 }
 
-/// The plain-stream bodies of a part that also has partition-stream bodies.
-/// A body identity without a known stream withholds nothing.
 pub(super) fn plain_history_images<'a>(
     stream_kind: impl Fn(usize) -> Option<StreamKind>,
     bodies: impl IntoIterator<Item = &'a BodyId>,
@@ -108,7 +162,6 @@ pub(super) fn plain_history_images<'a>(
     (partition && !plain.is_empty()).then_some(plain)
 }
 
-/// Remove plain-stream history images and return their count.
 pub(super) fn withhold_plain_history_images(ir: &mut CadIr, streams: &[Stream]) -> usize {
     let Some(images) = plain_history_images(
         |index| streams.get(index).map(Stream::kind),
@@ -154,7 +207,7 @@ pub(super) fn apply_preselected_active_body_selection(
                 Some(cadmpeg_core::nonblank_literal!("rmfastload_hits")),
                 cadmpeg_core::nonblank_literal!("rmfastload_active_body_count"),
             ),
-            "terminal_feature_body_lineage" => (
+            TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR => (
                 None,
                 cadmpeg_core::nonblank_literal!("feature_terminal_body_count"),
             ),
@@ -213,87 +266,43 @@ pub(super) fn select_terminal_feature_bodies(
     for body in &ir.geometry.bodies {
         emitted.insert(body.id.clone());
     }
-    // A complete terminal mapping resolves composition even when every emitted
-    // body is terminal. The absence of pruning is a valid result: it means the
-    // retained body images are all final, not that lineage was unresolved.
     let Some(selected) =
         crate::native::model::terminal_feature_body_ids(&emitted, bindings, statuses)
     else {
         return false;
     };
-    apply_preselected_active_body_selection(ir, &selected, "terminal_feature_body_lineage", None)
+    apply_preselected_active_body_selection(
+        ir,
+        &selected,
+        TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR,
+        None,
+    )
 }
 
-/// Drop the topology of every body outside `selected`. The host drops the
-/// carriers this leaves unreferenced through
-/// [`cadmpeg_ir::geometry::carrier_use::drop_unused_carriers`].
 fn prune_inactive_topology(ir: &mut CadIr, selected: &BTreeSet<BodyId>) {
-    ir.geometry
-        .bodies
-        .retain(|body| selected.contains(&body.id));
-    ir.geometry
-        .regions
-        .retain(|region| selected.contains(&region.body));
-    let mut regions: BTreeSet<RegionId> = BTreeSet::new();
-    for region in &ir.geometry.regions {
-        regions.insert(region.id.clone());
-    }
-    ir.geometry
-        .shells
-        .retain(|shell| regions.contains(&shell.region));
-    let mut shells: BTreeSet<ShellId> = BTreeSet::new();
-    for shell in &ir.geometry.shells {
-        shells.insert(shell.id.clone());
-    }
-    ir.geometry
-        .faces
-        .retain(|face| shells.contains(&face.shell));
-    let mut faces: BTreeSet<FaceId> = BTreeSet::new();
-    for face in &ir.geometry.faces {
-        faces.insert(face.id.clone());
-    }
-    ir.geometry
-        .loops
-        .retain(|loop_| faces.contains(&loop_.face));
-    let mut loops: BTreeSet<LoopId> = BTreeSet::new();
-    for loop_ in &ir.geometry.loops {
-        loops.insert(loop_.id.clone());
-    }
-    ir.geometry
-        .coedges
-        .retain(|coedge| loops.contains(&coedge.owner_loop));
-    let mut edges: BTreeSet<EdgeId> = BTreeSet::new();
-    for coedge in &ir.geometry.coedges {
-        edges.insert(coedge.edge.clone());
-    }
-    for shell in &ir.geometry.shells {
-        for edge in shell.wire_edges() {
-            edges.insert(edge.clone());
+    let used: HashSet<String, FastBuildHasher> = {
+        let geometry = &ir.geometry;
+        let index = BodyIndex::new(geometry);
+        let mut reached = ReachedIds::default();
+        for body in &geometry.bodies {
+            if selected.contains(&body.id) {
+                index.walk(UsedRecord::Body(&body.id), |record| {
+                    reached.insert(record.as_str())
+                });
+            }
         }
-    }
-    ir.geometry.edges.retain(|edge| edges.contains(&edge.id));
-    let mut vertices: BTreeSet<VertexId> = BTreeSet::new();
-    for edge in &ir.geometry.edges {
-        vertices.extend(edge.vertices().cloned());
-    }
-    for shell in &ir.geometry.shells {
-        for vertex in shell.free_vertices() {
-            vertices.insert(vertex.clone());
-        }
-    }
-    for loop_ in &ir.geometry.loops {
-        vertices.extend(loop_.vertices().cloned());
-    }
-    ir.geometry
-        .vertices
-        .retain(|vertex| vertices.contains(&vertex.id));
-    let mut points: BTreeSet<PointId> = BTreeSet::new();
-    for vertex in &ir.geometry.vertices {
-        points.insert(vertex.point.clone());
-    }
-    ir.geometry
-        .points
-        .retain(|point| points.contains(&point.id));
+        reached.extend(geometry.surfaces.iter().map(|row| row.id.as_str()));
+        reached.extend(geometry.curves.iter().map(|row| row.id.as_str()));
+        reached.extend(
+            geometry
+                .procedural_surfaces
+                .iter()
+                .map(|row| row.id.as_str()),
+        );
+        reached.extend(geometry.procedural_curves.iter().map(|row| row.id.as_str()));
+        reached.into_iter().map(str::to_owned).collect()
+    };
+    ir.geometry.cut_to(|id| used.contains(id));
 }
 
 #[cfg(test)]

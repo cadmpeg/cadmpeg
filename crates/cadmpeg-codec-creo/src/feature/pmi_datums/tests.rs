@@ -157,47 +157,6 @@ fn joins_step_datum_labels_to_definition_slots_and_keeps_a_typed_plane_reference
 }
 
 #[test]
-fn reports_absent_and_null_arrays_without_dropped_tag_losses() {
-    assert_eq!(
-        decode(b"no datum tag array"),
-        DatumTagOutcome::AbsentOrEmpty
-    );
-
-    let empty = [
-        array(b"\x00set_datum_tag_xar", 0, 30, 0, &[]).as_slice(),
-        field(b"\x00drf_data_xar", &[0xe1]).as_slice(),
-    ]
-    .concat();
-    assert_eq!(decode(&empty), DatumTagOutcome::AbsentOrEmpty);
-
-    let nulls = [
-        array(b"\x00set_datum_tag_xar", 3, 30, 3, &[]).as_slice(),
-        field(b"\x00drf_data_xar", &[0xe1]).as_slice(),
-    ]
-    .concat();
-    assert_eq!(decode(&nulls), DatumTagOutcome::AbsentOrEmpty);
-}
-
-#[test]
-fn retains_labels_when_a_definition_slot_join_is_unresolved() {
-    let payload = full_fixture(None, b"A", Some((0x25, 106)));
-    assert!(decode(&payload).label_roster_complete());
-    let (tags, unresolved) = decoded(&payload);
-    assert_eq!(tags[0].identification, "A");
-    assert_eq!(tags[0].definition_id, None);
-    assert_eq!(tags[0].definition_slot, None);
-    assert_eq!(tags[0].attachment, None);
-    assert_eq!(tags[1].definition_slot, Some(14));
-    assert_eq!(unresolved, 1);
-
-    let (tags, unresolved) = decoded(&full_fixture(Some(14), b"A", Some((0x25, 106))));
-    assert_eq!(tags[0].identification, "A");
-    assert_eq!(tags[0].definition_slot, None);
-    assert_eq!(tags[0].attachment, None);
-    assert_eq!(unresolved, 1);
-}
-
-#[test]
 fn refuses_duplicate_array_owners() {
     let item = full_fixture(Some(13), b"A", Some((0x25, 106)));
     let payload = [item.as_slice(), item.as_slice()].concat();
@@ -207,186 +166,6 @@ fn refuses_duplicate_array_owners() {
             populated_slots: None
         }
     );
-}
-
-#[test]
-fn requires_the_prototype_at_the_first_occupied_tag_slot() {
-    let mut payload = definition_array(16, 13, Some((0x25, 106)));
-    let mut tag = array(
-        b"\x00set_datum_tag_xar",
-        16,
-        30,
-        13,
-        b"\xe3\xe0\x01unknown\0\x01\xf1\xf7\x1e\xe3",
-    );
-    tag.extend_from_slice(&tag_prototype(Some(13), b"A"));
-    tag.extend_from_slice(&positional_tag(14, b"B", true));
-    tag.extend_from_slice(&positional_tag(15, b"C", false));
-    payload.extend_from_slice(&tag);
-    payload.extend_from_slice(&field(b"\x00drf_data_xar", &[0xe1]));
-    assert_eq!(
-        decode(&payload),
-        DatumTagOutcome::Unresolved {
-            populated_slots: Some(3)
-        }
-    );
-}
-
-#[test]
-fn does_not_read_a_tag_name_after_the_first_prototype_row() {
-    let mut payload = definition_array(16, 13, Some((0x25, 106)));
-    let mut tag = array(
-            b"\x00set_datum_tag_xar",
-            16,
-            30,
-            13,
-            b"\xe3\xe0\x09attributes\0\x01\xe0\x01dtm_def_id\0\x0d\xe0\x00p_sld_info\0\xe3\xf1\xf7\x1e\xe3",
-        );
-    tag.extend_from_slice(b"\xe0\x0ap_datum_tag_name\0C\0\xf1\xf7\x1e\xe3");
-    payload.extend_from_slice(&tag);
-    payload.extend_from_slice(&field(b"\x00drf_data_xar", &[0xe1]));
-    assert_eq!(
-        decode(&payload),
-        DatumTagOutcome::Unresolved {
-            populated_slots: Some(3)
-        }
-    );
-}
-
-#[test]
-fn does_not_read_a_leader_attachment_after_the_definition_row() {
-    let mut payload = definition_array(16, 13, None);
-    payload.extend_from_slice(
-        b"\xe0\x00p_ldr\0\xe3\xe0\x00note_att\0\xe3\xe0\x01type\0%\xe0\x01attach_id\0j",
-    );
-    payload.extend_from_slice(&tag_array(16, 13, Some(13), b"A", true));
-    payload.extend_from_slice(&field(b"\x00drf_data_xar", &[0xe1]));
-    let (tags, _) = decoded(&payload);
-    assert_eq!(tags[0].identification, "A");
-    assert_eq!(tags[0].definition_slot, Some(13));
-    assert_eq!(tags[0].attachment, None);
-}
-
-#[test]
-fn keeps_the_first_tag_and_counts_rows_with_unsupported_positional_framing() {
-    let mut payload = definition_array(16, 13, Some((0x25, 106)));
-    let mut tags = tag_array(16, 13, Some(13), b"A", false);
-    tags.extend_from_slice(&positional_tag(14, b"B", true));
-    payload.extend_from_slice(&tags);
-    payload.extend_from_slice(&field(b"\x00drf_data_xar", &[0xe1]));
-    let (tags, unresolved) = decoded(&payload);
-    assert_eq!(tags.len(), 1);
-    assert_eq!(tags[0].identification, "A");
-    assert_eq!(unresolved, 2);
-}
-
-#[test]
-fn preserves_absolute_view_offsets_while_parsing_a_bounded_section() {
-    let prefix = b"source-prefix";
-    let payload = full_fixture(Some(13), b"A", Some((0x25, 106)));
-    let expected_offset = prefix.len()
-        + payload
-            .windows(b"\xe0\x0ap_datum_tag_name\0".len())
-            .position(|window| window == b"\xe0\x0ap_datum_tag_name\0")
-            .expect("datum label field");
-    let mut source = prefix.to_vec();
-    source.extend_from_slice(&payload);
-    source.extend_from_slice(b"\xe3\x80\xdb\xe3\x3e\x12D\0\xe3\x3e\x12\0");
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, root) = DecodeContext::from_root_bytes(&source, &arena, &policy)
-        .expect("test input fits decode limits");
-    let view = root
-        .child(prefix.len(), prefix.len() + payload.len())
-        .expect("section view");
-    let (tags, unresolved) = match datum_tags(&ctx, view).expect("datum rows allocate") {
-        DatumTagOutcome::Decoded {
-            tags,
-            unresolved_populated_slots,
-            ..
-        } => (tags, unresolved_populated_slots),
-        outcome => panic!("expected bounded datum tags, got {outcome:?}"),
-    };
-    assert_eq!(tags[0].identification, "A");
-    assert_eq!(tags[0].source_offset, expected_offset);
-    assert_eq!(tags.len(), 3);
-    assert_eq!(unresolved, 0);
-}
-
-#[test]
-fn ignores_typed_leader_and_label_markers_after_the_selected_array() {
-    let mut payload = definition_array(16, 13, Some((0x25, 106)));
-    payload.extend_from_slice(&tag_array(16, 13, Some(13), b"A", false));
-    payload.extend_from_slice(&field(b"\x00drf_data_xar", &[0xe1]));
-    payload.extend_from_slice(&positional_tag(14, b"B", true));
-    let (tags, unresolved) = decoded(&payload);
-    assert_eq!(tags.len(), 1);
-    assert_eq!(tags[0].identification, "A");
-    assert_eq!(unresolved, 2);
-}
-
-#[test]
-fn keeps_repeated_labels_as_separate_definition_slot_identities() {
-    let mut payload = definition_array(16, 13, Some((0x25, 106)));
-    let mut tags = tag_array(16, 13, Some(13), b"A", false);
-    tags.extend_from_slice(&positional_tag(14, b"A", true));
-    tags.extend_from_slice(&positional_tag(15, b"C", false));
-    payload.extend_from_slice(&tags);
-    payload.extend_from_slice(&field(b"\x00drf_data_xar", &[0xe1]));
-    let (tags, unresolved) = decoded(&payload);
-    assert_eq!(
-        tags.iter()
-            .map(|tag| tag.identification.as_str())
-            .collect::<Vec<_>>(),
-        ["A", "A", "C"]
-    );
-    assert_eq!(
-        tags.iter()
-            .map(|tag| tag.definition_slot)
-            .collect::<Vec<_>>(),
-        [Some(13), Some(14), Some(15)]
-    );
-    assert_eq!(unresolved, 0);
-}
-
-#[test]
-fn reads_two_byte_attributes_and_definition_ids_before_slave_info() {
-    let mut payload = definition_array(16, 13, Some((0x25, 106)));
-    let mut tags = tag_array(16, 13, Some(13), b"A", false);
-    tags.extend_from_slice(&positional_tag_with_prefix(
-        &[0xa0, 0x01, 0x81, 0x25],
-        b"B",
-        true,
-    ));
-    tags.extend_from_slice(&positional_tag(15, b"C", false));
-    payload.extend_from_slice(&tags);
-    payload.extend_from_slice(&field(b"\x00drf_data_xar", &[0xe1]));
-
-    let (tags, unresolved) = decoded(&payload);
-    assert_eq!(tags[1].identification, "B");
-    assert_eq!(tags[1].definition_id, Some(0x125));
-    assert_eq!(tags[1].definition_slot, None);
-    assert_eq!(tags[2].identification, "C");
-    assert_eq!(tags[2].definition_id, Some(15));
-    assert_eq!(tags[2].definition_slot, Some(15));
-    assert_eq!(unresolved, 1);
-}
-
-#[test]
-fn retains_labels_when_a_control_prefix_precedes_a_candidate_id() {
-    let mut payload = definition_array(16, 13, Some((0x25, 106)));
-    let mut tags = tag_array(16, 13, Some(13), b"A", false);
-    tags.extend_from_slice(&positional_tag_with_prefix(&[0xa0, 0xf0, 0x25], b"B", true));
-    tags.extend_from_slice(&positional_tag(15, b"C", false));
-    payload.extend_from_slice(&tags);
-    payload.extend_from_slice(&field(b"\x00drf_data_xar", &[0xe1]));
-
-    let (tags, unresolved) = decoded(&payload);
-    assert_eq!(tags[1].identification, "B");
-    assert_eq!(tags[1].definition_id, None);
-    assert_eq!(tags[1].definition_slot, None);
-    assert_eq!(tags[2].definition_slot, Some(15));
-    assert_eq!(unresolved, 1);
 }
 
 #[test]
@@ -410,12 +189,12 @@ fn does_not_label_join_when_an_unparsed_row_could_repeat_a_known_label() {
     else {
         panic!("expected a decoded first datum label");
     };
-    assert_eq!(tags.len(), 1);
+    assert_eq!(tags.len(), 2);
     assert_eq!(tags[0].identification, "A");
-    assert_eq!(unparsed_label_slots, 2);
+    assert_eq!(tags[1].identification, "A");
+    assert_eq!(unparsed_label_slots, 1);
 }
 
-/// A definition array whose later rows replay `p_ldr.note_att` surface leaders.
 fn definition_array_with_leaders(count: u8, nulls: usize, leaders: &[u8]) -> Vec<u8> {
     let mut bytes = array(
             b"\x00gtol_datum_def_xar",
@@ -487,32 +266,130 @@ fn later_definition_leaders_fill_the_slots_after_the_prototype() {
 }
 
 #[test]
-fn definition_leaders_need_one_row_per_later_slot() {
-    let (tags, unresolved) = decoded(&leader_fixture(&[0x52]));
-    assert_eq!(unresolved, 2);
-    assert!(tags
-        .iter()
-        .skip(1)
-        .all(|tag| tag.definition_slot.is_none() && tag.attachment.is_none()));
+fn definition_and_tag_slots_include_gaps_and_trailing_nulls() {
+    let mut definitions = definition_array_with_leaders(18, 13, &[0x52, 0x5e]);
+    let close = b"\xf1\xf7\x0a";
+    let at = definitions
+        .windows(close.len())
+        .position(|w| w == close)
+        .expect("prototype close")
+        + close.len();
+    definitions.insert(at, 0xe1);
+    definitions.push(0xe1);
+    let mut tags = tag_array(18, 13, Some(13), b"A", false);
+    tags.pop();
+    tags.push(0xe1);
+    tags.extend_from_slice(&positional_tag(15, b"B", false));
+    tags.extend_from_slice(&positional_tag(16, b"C", false));
+    tags.push(0xe1);
+    definitions.extend_from_slice(&tags);
+    definitions.extend_from_slice(&field(b"\x00drf_data_xar", &[0xe1]));
+    let (tags, unresolved) = decoded(&definitions);
+    assert_eq!(unresolved, 0);
+    assert_eq!(
+        tags.iter()
+            .map(|tag| tag.definition_slot)
+            .collect::<Vec<_>>(),
+        [Some(13), Some(15), Some(16)]
+    );
+    let mut bad = definitions.clone();
+    let at = bad
+        .windows(b"\xe0\x00gtol_datum_def_xar\0\xf2\xf8".len())
+        .position(|w| w == b"\xe0\x00gtol_datum_def_xar\0\xf2\xf8")
+        .expect("array header")
+        + b"\xe0\x00gtol_datum_def_xar\0\xf2\xf8".len();
+    *bad.get_mut(at).expect("count") = 19;
+    let (tags, unresolved) = decoded(&bad);
+    assert!(unresolved > 0);
+    assert!(tags.iter().skip(1).all(|tag| tag.definition_slot.is_none()));
 }
 
 #[test]
-fn a_positional_prototype_leader_keeps_its_type_and_identifier() {
-    let mut payload = definition_array_with_leaders(16, 13, &[0x52, 0x5e]);
-    let named = b"\xe3\xe0\x01type\0\x25\xe0\x01attach_id\0\x6a\xe0\x00att_offsets\0";
-    let start = payload
-        .windows(named.len())
-        .position(|window| window == named)
-        .expect("named prototype leader");
-    payload.splice(start..start + named.len(), *b"\xe3\xf7\x63\x05\x81\x7f");
-    payload.extend_from_slice(&tag_array(16, 13, Some(13), b"A", true));
-    payload.extend_from_slice(&field(b"\x00drf_data_xar", &[0xe1]));
-    let (tags, _) = decoded(&payload);
+fn additional_text_is_independent_of_the_datum_label() {
+    for (text, expected) in [
+        (b"\xf1\xe3\xf7\x2e\x3e\x12SIDE\0".as_slice(), Some("SIDE")),
+        (b"\xf1\xe3\xf7\x2e\x3e\x12\0", Some("")),
+        (b"\xf1\xe3\x3e\x11SIDE\0", None),
+    ] {
+        let value = super::additional_text_value(cadmpeg_core::decode::View::over_retained(text));
+        assert_eq!(value.as_deref(), expected);
+    }
+    let text = b"\xe3\x80\xdb\x03\xe3\x3e\x12B\0\xe3\x3e\x12SIDE\0";
+    let texts = super::positional_tag_texts(cadmpeg_core::decode::View::over_retained(text))
+        .expect("two texts");
+    assert_eq!(texts.identification, "B");
     assert_eq!(
-        tags[0].attachment,
-        Some(DatumAttachment {
-            reference_type: 5,
-            id: 0x17f
-        })
+        texts.additional.as_ref().map(|(text, _)| text.as_str()),
+        Some("SIDE")
     );
+    assert!(
+        super::positional_tag_texts(cadmpeg_core::decode::View::over_retained(
+            b"\xe3\x3e\x12B\0"
+        ))
+        .is_none()
+    );
+}
+
+#[test]
+fn null_slot_runs_skip_complete_class_references() {
+    let bytes = b"\x10\xe1\xf7\x02\xe1\xf7\x80\xe1";
+    assert_eq!(
+        super::empty_slots_before(
+            cadmpeg_core::decode::View::over_retained(bytes),
+            bytes.len()
+        ),
+        2
+    );
+    let bytes = b"\xe1\xf7\x80";
+    assert_eq!(
+        super::empty_slots_before(
+            cadmpeg_core::decode::View::over_retained(bytes),
+            bytes.len()
+        ),
+        0
+    );
+}
+
+#[test]
+fn a_single_tag_selects_its_stored_definition_id_independently_of_array_order() {
+    for (id, expected) in [(14, Some((14, 0x52))), (16, None)] {
+        let mut bytes = definition_array_with_leaders(16, 13, &[0x52, 0x5e]);
+        bytes.extend_from_slice(&tag_array(1, 0, Some(id), b"A", false));
+        bytes.extend_from_slice(&field(b"\x00drf_data_xar", &[0xe1]));
+        let (tags, unresolved) = decoded(&bytes);
+        let [tag] = tags.as_slice() else {
+            panic!("one tag");
+        };
+        assert_eq!(tag.identification, "A");
+        assert_eq!(tag.definition_slot, expected.map(|(slot, _)| slot));
+        assert_eq!(
+            tag.attachment,
+            expected.map(|(_, id)| DatumAttachment {
+                reference_type: 0x25,
+                id
+            })
+        );
+        assert_eq!(unresolved, usize::from(expected.is_none()));
+    }
+}
+
+#[test]
+fn positional_tag_integer_payloads_can_contain_control_byte_values() {
+    for (prefix, expected) in [
+        (b"\xa0\xe1\x80\xe1".as_slice(), Some(225)),
+        (b"\xf6\x80\xe1".as_slice(), None),
+    ] {
+        let mut bytes = definition_array(16, 13, None);
+        bytes.extend_from_slice(&tag_array(15, 13, Some(13), b"A", false));
+        bytes.extend_from_slice(&positional_tag_with_prefix(prefix, b"B", true));
+        bytes.extend_from_slice(&field(b"\x00drf_data_xar", &[0xe1]));
+        let (tags, unresolved) = decoded(&bytes);
+        let [_, tag] = tags.as_slice() else {
+            panic!("two tags");
+        };
+        assert_eq!(tag.identification, "B");
+        assert_eq!(tag.definition_id, expected);
+        assert_eq!(tag.definition_slot, None);
+        assert_eq!(unresolved, 1);
+    }
 }

@@ -37,7 +37,6 @@ pub fn weighted_metres(millimetres: f64, weight: f64, length_scale: f64) -> f64 
     )
 }
 
-/// The candidate nearest `estimate` that `read` maps closest to `target`.
 fn preimage(estimate: f64, target: f64, read: impl Fn(f64) -> f64) -> f64 {
     if !estimate.is_finite() {
         return estimate;
@@ -47,6 +46,78 @@ fn preimage(estimate: f64, target: f64, read: impl Fn(f64) -> f64) -> f64 {
         .into_iter()
         .min_by(|left, right| error(*left).total_cmp(&error(*right)))
         .unwrap_or(estimate)
+}
+
+use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsPoles3};
+use cadmpeg_ir::scalar::FinitePoint3;
+
+/// Runs of equal knots paired with their multiplicity.
+pub(crate) fn unique_knots(knots: &[f64]) -> Vec<(f64, usize)> {
+    let mut unique: Vec<(f64, usize)> = Vec::new();
+    for &knot in knots {
+        if let Some((previous, multiplicity)) = unique.last_mut() {
+            if *previous == knot {
+                *multiplicity += 1;
+                continue;
+            }
+        }
+        unique.push((knot, 1));
+    }
+    unique
+}
+
+pub(crate) fn curve_homogeneous_poles(
+    poles: &NurbsPoles3<FinitePoint3>,
+    scale: f64,
+) -> Option<Vec<f64>> {
+    match poles {
+        NurbsPoles3::Polynomial { points } => {
+            homogeneous_poles(points.iter().map(|&p| (p, None)), scale)
+        }
+        NurbsPoles3::Rational { points } => homogeneous_poles(
+            points.iter().map(|p| (p.point, Some(p.weight.get()))),
+            scale,
+        ),
+    }
+}
+
+pub(crate) fn grid_homogeneous_poles(
+    poles: &NurbsPoleGrid<FinitePoint3>,
+    scale: f64,
+) -> Option<Vec<f64>> {
+    match poles {
+        NurbsPoleGrid::Polynomial { rows } => {
+            homogeneous_poles(rows.iter().flatten().map(|&p| (p, None)), scale)
+        }
+        NurbsPoleGrid::Rational { rows } => homogeneous_poles(
+            rows.iter()
+                .flatten()
+                .map(|p| (p.point, Some(p.weight.get()))),
+            scale,
+        ),
+    }
+}
+
+fn homogeneous_poles(
+    poles: impl Iterator<Item = (FinitePoint3, Option<f64>)>,
+    scale: f64,
+) -> Option<Vec<f64>> {
+    let mut out = Vec::new();
+    for (point, weight) in poles {
+        let point = point.get();
+        let homogeneous = [point.x, point.y, point.z].map(|value| match weight {
+            Some(w) => weighted_metres(value, w, scale),
+            None => metres(value, scale),
+        });
+        if !homogeneous.iter().all(|value| value.is_finite()) {
+            return None;
+        }
+        out.extend(homogeneous);
+        if let Some(w) = weight {
+            out.push(w);
+        }
+    }
+    Some(out)
 }
 
 #[cfg(test)]

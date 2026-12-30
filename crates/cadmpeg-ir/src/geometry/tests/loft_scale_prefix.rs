@@ -6,12 +6,7 @@ use crate::math::Vector3;
 use cadmpeg_core::serde_erase::json;
 
 fn scale() -> CompoundLoftScale {
-    CompoundLoftScale {
-        members: Vec::new(),
-        path: "test:model:curve#0".try_into().unwrap(),
-        auxiliaries: Vec::new(),
-        tail: [0, 0],
-    }
+    CompoundLoftScale::new("test:model:curve#0".try_into().unwrap(), [0, 0])
 }
 
 fn compound(count: usize) -> CompoundLoftConstruction {

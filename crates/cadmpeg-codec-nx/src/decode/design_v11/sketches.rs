@@ -1,65 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NX sketches (§6.1): the sketch each `SKETCH` operation owns, with the
-//! entities the decoder reads.
+//! entities and resolved plane frame the decoder reads.
 //!
-//! An entity states its native class in the `nx` namespace with no solved
-//! curve: the decoder reads each NX sketch entity as a native point record. It
-//! reads no sketch support, so the plane states one input with no role and an
-//! `Unread` selection of the support (§5.9).
+//! Solved planar entities from the `model` OM section state `Free` curves on
+//! the resolved sketch plane frame (`SketchOrigin::Stored`). Fallback native
+//! point records from `feature_history` state their native class in the `nx`
+//! namespace with no solved curve.
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::{kinds, Construction};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, EntityForm, Planar, Sketch, SketchEntity, SketchPlane, SketchSolve,
+    EntityDefinition, EntityForm, Planar, Sketch, SketchEntity, SketchOrigin, SketchPlane,
+    SketchSolve,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::native::native_record_id;
 
-use super::operation::resolved_construction;
-use crate::native::operation::SketchRecord;
+use super::operation::{resolved_construction, taken_frame};
+use crate::native::operation::{SketchEntityContent, SketchRecord};
 
-/// The design sketch of `record`, which `owner` owns, with its entities.
+/// The plane of the sketch, from the coordinate system that places it.
+fn plane(record: &SketchRecord) -> Construction<kinds::Frame> {
+    let resolved = record.plane.clone();
+    match &record.frame {
+        Some(datum) => taken_frame(datum, resolved),
+        None => resolved_construction(resolved),
+    }
+}
+
 pub(super) fn state(
     owner: &FeatureId,
     record: &SketchRecord,
 ) -> Result<(Sketch, Vec<SketchEntity<Planar>>), CodecError> {
     let sketch = Sketch {
-        loops: Vec::new(),
-        id: record.id.clone(),
-        owner: owner.clone(),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(resolved_construction(None))),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        name: record.name.clone(),
+        origin: record.plane.as_ref().map(|_| SketchOrigin::Stored),
         native_ref: native_record_id(record.native_ref.clone()),
+        ..Sketch::new(
+            record.id.clone(),
+            owner.clone(),
+            SketchPlane::Placed(Box::new(plane(record))),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     };
     let entities = record
         .entities
         .iter()
         .map(|entity| {
-            let kind = NonBlankString::new(format!("nx:{}", entity.kind.name()))
-                .ok_or_else(|| CodecError::malformed("NX sketch entity kind is blank"))?;
+            let definition = match &entity.content {
+                SketchEntityContent::Solved(curve) => EntityDefinition::Free(curve.clone()),
+                SketchEntityContent::Native(kind) => {
+                    let kind = NonBlankString::new(format!("nx:{}", kind.name()))
+                        .ok_or_else(|| CodecError::malformed("NX sketch entity kind is blank"))?;
+                    EntityDefinition::Defined {
+                        form: Box::new(EntityForm::Native(kind)),
+                        solved: None,
+                    }
+                }
+            };
             Ok(SketchEntity::<Planar> {
-                id: entity.id.clone(),
-                sketch: record.id.clone(),
-                definition: EntityDefinition::Defined {
-                    form: Box::new(EntityForm::Native(kind)),
-                    solved: None,
-                },
-                roles: Vec::new(),
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-                native_ref: native_record_id(entity.native_ref.clone()),
+                native_ref: entity.native_ref.clone().and_then(native_record_id),
+                ..SketchEntity::<Planar>::new(entity.id.clone(), record.id.clone(), definition)
             })
         })
         .collect::<Result<Vec<_>, CodecError>>()?;

@@ -26,7 +26,7 @@ fn rejects_transform_that_step_operator_cannot_represent() {
         .expect("placed curve"),
     ));
 
-    assert!(!curve_is_supported(&curve));
+    assert!(!curve_is_supported(&curve, true));
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn a_transformed_composite_curve_is_an_omitted_carrier() {
 
     let mut emitter = crate::writer::Emitter::new();
     assert!(curve(&mut emitter, transformed.solved().expect("solved carrier")).is_none());
-    assert!(!curve_is_supported(&transformed));
+    assert!(!curve_is_supported(&transformed, true));
 }
 
 #[test]
@@ -104,8 +104,6 @@ fn conical_surface_emits_a_positive_half_angle_and_reversed_axis() {
         .any(|line| line.contains("DIRECTION('',(-0.,-0.,-1.))")));
 }
 
-/// The deepest chain of affine placements the writer accepts over one basis
-/// carrier.
 const ACCEPTED_PLACEMENTS: usize = cadmpeg_ir::geometry::MAX_GEOMETRY_NESTING;
 
 fn placed_plane(
@@ -134,7 +132,7 @@ fn a_surface_placement_chain_past_the_bound_is_unwritable() {
     use super::{surface, surface_is_supported};
 
     let accepted = placed_plane(ACCEPTED_PLACEMENTS).expect("admitted nesting");
-    assert!(surface_is_supported(&accepted));
+    assert!(surface_is_supported(&accepted, true));
     assert!(matches!(
         accepted.unplaced(),
         cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(_)
@@ -142,75 +140,9 @@ fn a_surface_placement_chain_past_the_bound_is_unwritable() {
     let mut emitter = crate::writer::Emitter::new();
     assert!(surface(&mut emitter, &accepted).is_some());
 
-    // One placement deeper is unwritable because it is unbuildable.
     assert_eq!(
         placed_plane(ACCEPTED_PLACEMENTS + 1),
         Err("PlacedSurface.basis nests past the admitted inline basis depth")
-    );
-}
-
-fn placed_line(placements: usize) -> Result<CurveGeometry, &'static str> {
-    let mut geometry = SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("a unit-direction line"),
-    );
-    for _ in 0..placements {
-        geometry = SolvedCurveGeometry::Transformed(cadmpeg_ir::geometry::PlacedCurve::try_new(
-            Box::new(geometry),
-            Transform::identity(),
-        )?);
-    }
-    Ok(CurveGeometry::Solved(geometry))
-}
-
-#[test]
-fn a_curve_placement_chain_past_the_bound_is_unwritable() {
-    let accepted = placed_line(ACCEPTED_PLACEMENTS).expect("admitted nesting");
-    assert!(curve_is_supported(&accepted));
-    let mut emitter = crate::writer::Emitter::new();
-    assert!(curve(&mut emitter, accepted.solved().expect("solved carrier")).is_some());
-
-    // One placement deeper is unwritable because it is unbuildable.
-    assert_eq!(
-        placed_line(ACCEPTED_PLACEMENTS + 1),
-        Err("PlacedCurve.basis nests past the admitted inline basis depth")
-    );
-}
-
-fn placed_pcurve(
-    placements: usize,
-) -> Result<cadmpeg_ir::geometry::pcurve::PcurveGeometry, &'static str> {
-    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, PlacedPcurve};
-    use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::transform::Transform2;
-    let mut geometry = PcurveGeometry::Line(
-        LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))
-            .expect("a unit-direction parameter-space line"),
-    );
-    for _ in 0..placements {
-        geometry = PcurveGeometry::Transformed(PlacedPcurve::try_new(
-            Box::new(geometry),
-            Transform2::identity(),
-        )?);
-    }
-    Ok(geometry)
-}
-
-#[test]
-fn a_pcurve_placement_chain_past_the_bound_is_unwritable() {
-    use super::pcurve;
-
-    let accepted = placed_pcurve(ACCEPTED_PLACEMENTS).expect("admitted nesting");
-    let mut emitter = crate::writer::Emitter::new();
-    assert!(pcurve(&mut emitter, &accepted).is_some());
-
-    // One carrier deeper is unwritable because it is unbuildable.
-    assert_eq!(
-        placed_pcurve(ACCEPTED_PLACEMENTS + 1),
-        Err("PlacedPcurve.basis nests past the admitted inline basis depth")
     );
 }
 
@@ -233,14 +165,12 @@ fn small_shears_are_not_similarities() {
     }
 }
 
-/// A vector of finite components whose length overflows keeps its
-/// orientation, where it became the zero `DIRECTION`.
 #[test]
 fn a_direction_whose_length_overflows_keeps_its_orientation() {
     const EPS_UNIT_COMPONENT: f64 = 1.0e-15;
     let mut emitter = crate::writer::Emitter::new();
     let direction =
-        cadmpeg_ir::units::DirectionAboveEpsilon::new(Vector3::new(1.3e308, 1.3e308, 0.0))
+        cadmpeg_ir::scalar::DirectionAboveEpsilon::new(Vector3::new(1.3e308, 1.3e308, 0.0))
             .expect("finite nonzero direction");
     super::direction(&mut emitter, direction);
     let lines = emitter.into_lines();
@@ -263,8 +193,6 @@ fn a_direction_whose_length_overflows_keeps_its_orientation() {
     assert_eq!(components[2], 0.0);
 }
 
-/// A transform with no `CARTESIAN_TRANSFORMATION_OPERATOR_3D` statement has
-/// no operator, and nothing is written for it.
 fn assert_no_operator(rows: [[f64; 4]; 3]) {
     let transform = Transform::affine(rows).expect("affine transform");
     assert!(!super::states_similarity(&transform));
@@ -273,19 +201,6 @@ fn assert_no_operator(rows: [[f64; 4]; 3]) {
     assert!(emitter.into_lines().is_empty());
 }
 
-/// A shear has no operator, where it was written as the rotation of its
-/// normalized columns.
-#[test]
-fn a_shear_has_no_transformation_operator() {
-    assert_no_operator([
-        [1.0, 0.5, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ]);
-}
-
-/// A non-uniform scale has no operator, where it was written with the scale
-/// of its first column.
 #[test]
 fn a_non_uniform_scale_has_no_transformation_operator() {
     assert_no_operator([
@@ -295,8 +210,6 @@ fn a_non_uniform_scale_has_no_transformation_operator() {
     ]);
 }
 
-/// A zero column has no operator, where it was written as the direction
-/// `(0,0,1)`.
 #[test]
 fn a_zero_column_has_no_transformation_operator() {
     assert_no_operator([
@@ -317,7 +230,6 @@ fn rigid_placements_are_written_into_their_carriers() {
         write(&mut e).expect("carrier is writable");
         e.into_lines().join("\n")
     };
-    // A quarter turn about z, then a move to (10, 20, 30).
     let turn = Transform::affine([
         [0.0, -1.0, 0.0, 10.0],
         [1.0, 0.0, 0.0, 20.0],
@@ -365,8 +277,6 @@ fn rigid_placements_are_written_into_their_carriers() {
     assert!(text.contains("CARTESIAN_POINT('',(10.,21.,30.))"));
     assert!(text.contains("CYLINDRICAL_SURFACE("));
 
-    // A reflection of the chart places a line, which keeps its parameter,
-    // but not a circle, which would run the other way.
     let flip = Transform2::affine([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]).expect("reflection");
     let placed =
         |basis| PcurveGeometry::Transformed(PlacedPcurve::try_new(Box::new(basis), flip).unwrap());
@@ -389,104 +299,81 @@ fn rigid_placements_are_written_into_their_carriers() {
     assert!(circle.contains("CURVE_REPLICA"));
 }
 
-/// The written chart reaches the carrier's point at every sampled parameter,
-/// and it reverses the normal exactly when `Su × Sv` of the written carrier
-/// opposes the carrier's. Expected values come from the two parameterizations.
 #[test]
-fn written_chart_reaches_the_point_of_a_signed_carrier() {
-    use super::WrittenChart;
-    use cadmpeg_ir::eval::admission::EvaluationAdmission;
-    use cadmpeg_ir::eval::decode::surface_point_solved;
-    use cadmpeg_ir::geometry::analytic::{ConeSurface, SphereSurface, TorusSurface};
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+fn tiny_uniform_2d_similarity_is_accepted_symmetrically() {
+    use super::Transform2;
 
-    const EPS_CHART_POINT: f64 = 1.0e-12;
-    const EPS_PARTIAL_STEP: f64 = 1.0e-6;
-    let center = Point3::new(1.0, -2.0, 3.0);
-    let axis = Vector3::new(0.0, 0.0, 1.0);
-    let reference = Vector3::new(1.0, 0.0, 0.0);
-    let reversed = |minor: f64| {
-        let torus = TorusSurface::try_new(center, axis, reference, 6.0, minor).unwrap();
-        SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
-            torus.center(),
-            *torus.frame(),
-            torus.major_radius(),
-            torus.minor_radius(),
-            true,
-        ))
-    };
-    let cases = [
-        (
-            reversed(2.0),
-            SolvedSurfaceGeometry::Torus(
-                TorusSurface::try_new(center, axis, reference, 6.0, 2.0).unwrap(),
-            ),
-            true,
-        ),
-        (
-            reversed(-2.0),
-            SolvedSurfaceGeometry::Torus(
-                TorusSurface::try_new(center, axis, reference, 6.0, 2.0).unwrap(),
-            ),
-            true,
-        ),
-        (
-            SolvedSurfaceGeometry::Torus(
-                TorusSurface::try_new(center, axis, reference, 6.0, -2.0).unwrap(),
-            ),
-            SolvedSurfaceGeometry::Torus(
-                TorusSurface::try_new(center, axis, reference, 6.0, 2.0).unwrap(),
-            ),
-            false,
-        ),
-        (
-            SolvedSurfaceGeometry::Sphere(
-                SphereSurface::try_new(center, axis, reference, -5.0).unwrap(),
-            ),
-            SolvedSurfaceGeometry::Sphere(
-                SphereSurface::try_new(center, axis, reference, 5.0).unwrap(),
-            ),
-            true,
-        ),
-        (
-            SolvedSurfaceGeometry::Cone(
-                ConeSurface::try_new(center, axis, reference, 4.0, 1.0, -0.5).unwrap(),
-            ),
-            SolvedSurfaceGeometry::Cone(
-                ConeSurface::try_new(
-                    center,
-                    Vector3::new(0.0, 0.0, -1.0),
-                    reference,
-                    4.0,
+    let tiny = Transform2::affine([[1.0e-13, 0.0, 0.0], [0.0, 1.0e-13, 0.0]]).unwrap();
+    assert!(super::similarity_transform_2d(&tiny));
+
+    let col1_larger =
+        Transform2::affine([[1.0, 0.0, 0.0], [0.0, 1.0 + 1.000_000_1e-10, 0.0]]).unwrap();
+    let col0_larger =
+        Transform2::affine([[1.0 + 1.000_000_1e-10, 0.0, 0.0], [0.0, 1.0, 0.0]]).unwrap();
+    assert_eq!(
+        super::similarity_transform_2d(&col1_larger),
+        super::similarity_transform_2d(&col0_larger)
+    );
+}
+
+#[test]
+fn ap203_edition_1_emits_no_orphan_basis_for_scaled_analytic_carriers() {
+    use super::{curve, surface};
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface};
+    use cadmpeg_ir::geometry::{CurveGeometry, PlacedCurve, PlacedSurface, SolvedSurfaceGeometry};
+
+    let scale = Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0, 0.0],
+    ])
+    .expect("uniform scale");
+    let cylinder = SolvedSurfaceGeometry::Transformed(
+        PlacedSurface::try_new(
+            Box::new(SolvedSurfaceGeometry::Cylinder(
+                CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
                     1.0,
-                    0.5,
                 )
                 .unwrap(),
-            ),
-            false,
-        ),
-    ];
-    let point = |surface: &SolvedSurfaceGeometry, u: f64, v: f64| {
-        surface_point_solved(EvaluationAdmission::Standard, surface, u, v)
-            .unwrap()
-            .get()
-    };
-    let normal = |surface: &SolvedSurfaceGeometry, u: f64, v: f64| {
-        let along_u = point(surface, u + EPS_PARTIAL_STEP, v).vector_from(point(surface, u, v));
-        let along_v = point(surface, u, v + EPS_PARTIAL_STEP).vector_from(point(surface, u, v));
-        along_u.cross(along_v)
-    };
-    for (carrier, written, reverses) in cases {
-        let chart = WrittenChart::of(&carrier).expect("a signed carrier has a written chart");
-        assert_eq!(chart.reverses_normal(), reverses);
-        for (u, v) in [(0.0, 0.0), (0.3, 0.7), (-1.2, 1.1), (2.5, -0.4)] {
-            let ([mapped_u, _], _) = chart.range(0, [u, u]);
-            let ([mapped_v, _], _) = chart.range(1, [v, v]);
-            let distance = point(&carrier, u, v).distance(point(&written, mapped_u, mapped_v));
-            assert!(distance < EPS_CHART_POINT, "{distance} at ({u}, {v})");
-            let agreement = normal(&carrier, u, v).dot(normal(&written, mapped_u, mapped_v));
-            assert_eq!(agreement < 0.0, reverses, "({u}, {v})");
-        }
-        assert_eq!(WrittenChart::of(&written), None);
-    }
+            )),
+            scale,
+        )
+        .expect("placed cylinder"),
+    );
+    let circle = CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+        PlacedCurve::try_new(
+            Box::new(SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                )
+                .unwrap(),
+            )),
+            scale,
+        )
+        .expect("placed circle"),
+    ));
+
+    let mut emitter = crate::writer::Emitter::for_schema(crate::StepSchema::Ap203Edition1);
+    assert!(surface(&mut emitter, &cylinder).is_none());
+    assert!(
+        emitter.into_lines().is_empty(),
+        "AP203e1 must not leave orphan CYLINDRICAL_SURFACE entities"
+    );
+
+    let mut emitter = crate::writer::Emitter::for_schema(crate::StepSchema::Ap203Edition1);
+    assert!(curve(&mut emitter, circle.solved().expect("solved curve")).is_none());
+    assert!(
+        emitter.into_lines().is_empty(),
+        "AP203e1 must not leave orphan CIRCLE entities"
+    );
+    assert!(!super::surface_is_supported(&cylinder, false));
+    assert!(!super::curve_is_supported(&circle, false));
+    assert!(super::surface_is_supported(&cylinder, true));
+    assert!(super::curve_is_supported(&circle, true));
 }

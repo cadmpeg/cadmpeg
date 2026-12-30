@@ -4,8 +4,8 @@ use super::deltas_event_id;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
-use cadmpeg_parasolid::deltas::pmark_state::PmarkState;
-use cadmpeg_parasolid::deltas::section::{MapEntry, SectionKind, TerminalBytes};
+use cadmpeg_parasolid::records::deltas::pmark_state::PmarkState;
+use cadmpeg_parasolid::records::deltas::section::{MapEntry, SectionKind, TerminalBytes};
 use cadmpeg_parasolid::records::deltas::Metadata;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -216,16 +216,15 @@ impl ParasolidDeltasMetadata {
     }
 }
 
-/// A stored Parasolid state: a mark of a Deltas stream, named by its
-/// metadata record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StoredState {
     pub(crate) id: String,
+    pub(crate) stream_ordinal: u32,
+    pub(crate) xmt: u32,
     pub(crate) identifier: u32,
     pub(crate) forward: bool,
 }
 
-/// The marks of the Deltas streams of `namespace`, in stream order.
 pub(crate) fn stored_states(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
@@ -238,6 +237,8 @@ pub(crate) fn stored_states(
         .filter_map(|record| match record.production {
             Production::Pmark { state } => Some(StoredState {
                 id: record.id,
+                stream_ordinal: record.stream_ordinal,
+                xmt: state.xmt(),
                 identifier: state.identifier(),
                 forward: state.delta_is_forward(),
             }),
@@ -252,22 +253,17 @@ pub(in crate::native) fn admit(
 ) -> Result<(), NativeConvertError> {
     let mut records = namespace
         .arena_as_for_decode::<ParasolidDeltasMetadata>(ctx, "parasolid_deltas_metadata")?;
-    records.sort_unstable_by_key(|record| (record.stream_ordinal, record.inflated_offset));
-    let mut previous: Option<(u32, u64)> = None;
-    for record in records {
-        if previous.is_some_and(|(stream, end)| {
-            stream == record.stream_ordinal && end > record.inflated_offset
-        }) {
-            return Err(NativeConvertError::InvalidCollection(
-                "duplicate or overlapping Deltas metadata".into(),
-            ));
-        }
-        previous = Some((
-            record.stream_ordinal,
-            record.inflated_offset + record.byte_len,
-        ));
-    }
-    Ok(())
+    super::check_non_overlapping_ranges(
+        &mut records,
+        |record| {
+            (
+                record.stream_ordinal,
+                record.inflated_offset,
+                record.byte_len,
+            )
+        },
+        "duplicate or overlapping Deltas metadata",
+    )
 }
 
 #[cfg(test)]

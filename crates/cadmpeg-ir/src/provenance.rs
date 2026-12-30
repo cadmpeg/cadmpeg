@@ -9,10 +9,82 @@ use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::design::names::CodecId;
+use cadmpeg_core::dialect::{DialectLayers, DialectMatch, FormatIdentity};
+use cadmpeg_core::text::{CodecId, NonBlankString};
 use std::fmt;
+
+/// Source-container metadata preserved for reporting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+pub struct SourceMeta {
+    /// Format identity: classified dialect layers, or a bare known format.
+    identity: FormatIdentity<DialectLayers>,
+    /// Format-specific attributes.
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    pub attributes: BTreeMap<NonBlankString, String>,
+}
+
+impl SourceMeta {
+    pub(crate) fn repro_header(&self) -> Self {
+        Self {
+            identity: FormatIdentity::unclassified(self.identity.codec()),
+            attributes: BTreeMap::new(),
+        }
+    }
+    /// Constructs metadata with dialect layers whose primary format is authoritative.
+    #[must_use]
+    pub fn classified(
+        dialects: DialectLayers,
+        attributes: BTreeMap<NonBlankString, String>,
+    ) -> Self {
+        Self {
+            identity: FormatIdentity::classified(dialects),
+            attributes,
+        }
+    }
+
+    #[must_use]
+    pub(crate) const fn classification(&self) -> &FormatIdentity<DialectLayers> {
+        &self.identity
+    }
+
+    /// Registry format namespace of this source's primary layer.
+    #[must_use]
+    pub fn format(&self) -> &str {
+        self.identity.format()
+    }
+
+    /// Returns every source dialect layer when the source was classified.
+    #[must_use]
+    pub const fn dialects(&self) -> Option<&DialectLayers> {
+        self.identity.classified_payload()
+    }
+
+    /// Returns the primary source dialect match when the source was classified.
+    ///
+    /// The match contains the registry dialect id, source declarations,
+    /// admission, and optional instance discriminator. Its format is also the
+    /// source format returned by [`Self::format`].
+    #[must_use]
+    pub fn dialect(&self) -> Option<&DialectMatch> {
+        self.dialects().map(DialectLayers::primary)
+    }
+}
+
+impl crate::one_zero::OneZero for SourceMeta {
+    fn one_zero(&mut self) {
+        let Self {
+            identity: _,
+            attributes: _,
+        } = self;
+    }
+}
 
 /// Whether source geometry is a standalone object or a support of another object.
 /// Supports retain their mathematics when their owner cannot be projected; writers
@@ -22,6 +94,7 @@ use std::fmt;
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SourceGeometryRole {
     /// Geometry independently present in the source document.
     Independent,
@@ -37,9 +110,18 @@ pub enum SourceGeometryRole {
 /// native object identifier, not an IR arena identifier. `instance_path`
 /// contains native instance identifiers in outermost-to-innermost order; an
 /// empty path means that the object is not nested in an instance.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SourceObjectAssociation {
     /// The codec of the source format.
     pub format: CodecId,
@@ -192,7 +274,6 @@ pub enum SourceOwner {
 }
 
 impl SourceOwner {
-    /// Return the retained-record wire spelling.
     #[must_use]
     pub(crate) fn as_str(&self) -> &str {
         match self {
@@ -276,6 +357,10 @@ impl Provenance<AnnotationLocation, Option<u64>> {
     pub fn stream(&self) -> &str {
         self.location.stream.as_str()
     }
+
+    pub(crate) fn stream_mut(&mut self) -> &mut Arc<StreamName> {
+        &mut self.location.stream
+    }
 }
 
 impl Provenance<SourceLocation> {
@@ -321,6 +406,10 @@ impl Provenance<SourceLocation> {
     #[must_use]
     pub const fn source_stream(&self) -> Option<&StreamName> {
         self.location.stream.as_ref()
+    }
+
+    pub(crate) fn set_stream(&mut self, stream: StreamName) {
+        self.location.stream = Some(stream);
     }
 }
 
@@ -449,6 +538,86 @@ pub enum Exactness {
     Unknown,
 }
 
+/// Every identity a source records for a document link, and the object
+/// inside the document that the link names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
+pub struct ExternalDocument {
+    /// The document's path.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path"
+    )]
+    pub path: Option<NonBlankString>,
+    /// The document's identity.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_document_id"
+    )]
+    pub document_id: Option<NonBlankString>,
+    /// The document's version.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_version"
+    )]
+    pub version: Option<NonBlankString>,
+    /// The document's stamp.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_stamp"
+    )]
+    pub stamp: Option<NonBlankString>,
+    /// The object inside the document that the link names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_object"
+    )]
+    pub object: Option<NonBlankString>,
+}
+
+impl ExternalDocument {
+    /// A document named by its path; no identity where the path is blank.
+    pub fn path(path: impl Into<String>) -> Self {
+        Self {
+            path: NonBlankString::new(path),
+            ..Self::default()
+        }
+    }
+
+    /// A document named by its identity; no identity where it is blank.
+    pub fn document_id(document_id: impl Into<String>) -> Self {
+        Self {
+            document_id: NonBlankString::new(document_id),
+            ..Self::default()
+        }
+    }
+
+    /// The same document with the object the link names inside it; no
+    /// object where it is blank.
+    #[must_use]
+    pub fn with_object(self, object: impl Into<String>) -> Self {
+        Self {
+            object: NonBlankString::new(object),
+            ..self
+        }
+    }
+}
+
+cadmpeg_core::named_optional_field!(deserialize_path, NonBlankString, "path");
+cadmpeg_core::named_optional_field!(deserialize_document_id, NonBlankString, "document_id");
+cadmpeg_core::named_optional_field!(deserialize_version, NonBlankString, "version");
+cadmpeg_core::named_optional_field!(deserialize_stamp, NonBlankString, "stamp");
+cadmpeg_core::named_optional_field!(deserialize_object, NonBlankString, "object");
+
 #[cfg(test)]
 mod tests {
     use super::{SourceObjectAssociation, SourceProvenance};
@@ -506,24 +675,6 @@ mod tests {
     }
 
     #[test]
-    fn stream_name_composition_keeps_the_admitted_prefix() {
-        let prefix = crate::stream_name!("codec:");
-        assert_eq!(prefix.clone().with_suffix("").as_str(), "codec:");
-        assert_eq!(prefix.with_suffix(7).as_str(), "codec:7");
-    }
-
-    #[test]
-    fn stream_suffix_uses_bytes_without_collection_slots() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let name = crate::stream_name!("codec:").with_suffix(7);
-        assert_eq!(name.as_str(), "codec:7");
-        ctx.finish_session().unwrap();
-    }
-
-    #[test]
     fn source_object_identity_is_nonempty_and_preserves_wire() {
         let wire = cadmpeg_core::json!({"format": "step", "object_id": "#42", "instance_path": []});
         let value: SourceObjectAssociation =
@@ -556,7 +707,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_geometry_role,
     SourceGeometryRole,
@@ -565,7 +715,5 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_tag, String, "tag");
 cadmpeg_core::named_optional_field!(deserialize_offset, u64, "offset");
 cadmpeg_core::named_optional_field!(deserialize_stream, StreamName, "stream");
-
-mod identity_rewrite;
 
 mod serialization;

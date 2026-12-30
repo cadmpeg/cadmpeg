@@ -5,18 +5,19 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::decode::CoverageKey;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
 use crate::coverage as key;
+use crate::loss::CreoLossCode;
 
 use super::super::feature_history::round::replayed_torus_minor_radius;
 use super::super::feature_record::FeatureRecord;
 use super::super::operation::{
-    Effect, FillBoundary, Helix, HelixAxis, HoleForm, HolePlacement, Operand, Operation, Profile,
+    Edges, Effect, Extrude, Faces, FillBoundary, Helix, HelixAxis, HoleForm, HolePlacement,
+    Operand, Operation, Profile, Revolve, Travel,
 };
 
-/// The measures of [`Tally`]. A report states each of them, also where no
-/// feature counts towards it.
 const FEATURE_KEYS: [CoverageKey; 76] = [
     key::TRANSFERRED_CHAMFER_FEATURE_COUNT,
     key::TRANSFERRED_DRAFT_FEATURE_COUNT,
@@ -96,20 +97,93 @@ const FEATURE_KEYS: [CoverageKey; 76] = [
     key::TRANSFERRED_VARIABLE_RADIUS_FILLET_FEATURE_COUNT,
 ];
 
-/// The features that count towards each measure.
-struct Tally(BTreeMap<CoverageKey, usize>);
+/// The losses of each feature counter that stands for unread source semantics.
+const FEATURE_LOSSES: [(CreoLossCode, &str, &[CoverageKey]); 7] = [
+    (
+        CreoLossCode::FeatureSweepIncomplete,
+        "Profile sweep features retain incomplete required construction operands",
+        &[
+            key::TRANSFERRED_INCOMPLETE_EXTRUDE_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_REVOLVE_FEATURE_COUNT,
+        ],
+    ),
+    (
+        CreoLossCode::FeatureDatumPlaneUnplaced,
+        "Datum plane features state no placed plane: no unique owned plane row, active datum \
+         outline, or complete local system fixes their origin and normal, so their parent \
+         references stay unread",
+        &[key::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT],
+    ),
+    (
+        CreoLossCode::FeatureSurfaceOperationIncomplete,
+        "Surface construction features retain incomplete required operands",
+        &[
+            key::TRANSFERRED_INCOMPLETE_FILLED_SURFACE_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_KNIT_SURFACE_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_THICKEN_FEATURE_COUNT,
+        ],
+    ),
+    (
+        CreoLossCode::FeatureConstructionIncomplete,
+        "Construction features retain unresolved neutral operands",
+        &[
+            key::TRANSFERRED_INCOMPLETE_SECTION_SHAPE_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_PATTERN_FEATURE_COUNT,
+            key::TRANSFERRED_NATIVE_AXIS_HELIX_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_OTHER_CONSTRUCTION_FEATURE_COUNT,
+        ],
+    ),
+    (
+        CreoLossCode::FeatureRecognizedIncomplete,
+        "Recognized non-sweep features retain incomplete required construction operands",
+        &[
+            key::TRANSFERRED_INCOMPLETE_HOLE_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_FILLET_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_CHAMFER_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_DRAFT_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_RECOGNIZED_FEATURE_COUNT,
+        ],
+    ),
+    (
+        CreoLossCode::FeatureNativeSemantics,
+        "Features retain only source-native semantics",
+        &[key::TRANSFERRED_NATIVE_FEATURE_COUNT],
+    ),
+    (
+        CreoLossCode::FeatureConstructionUnresolved,
+        "Typed features retain an explicitly unresolved model-space construction",
+        &[
+            key::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT,
+            key::TRANSFERRED_UNRESOLVED_DATUM_COORDINATE_SYSTEM_FEATURE_COUNT,
+            key::TRANSFERRED_UNRESOLVED_BOUNDARY_SURFACE_FEATURE_COUNT,
+            key::TRANSFERRED_EXPLICITLY_UNRESOLVED_DRAFT_FEATURE_COUNT,
+        ],
+    ),
+];
+
+struct Tally {
+    feature: String,
+    named: BTreeMap<CoverageKey, Vec<String>>,
+}
 
 impl Tally {
     fn new() -> Self {
-        Self(FEATURE_KEYS.into_iter().map(|key| (key, 0)).collect())
+        Self {
+            feature: String::new(),
+            named: FEATURE_KEYS
+                .into_iter()
+                .map(|key| (key, Vec::new()))
+                .collect(),
+        }
     }
 
     fn count(&mut self, key: CoverageKey) {
-        *self.0.entry(key).or_default() += 1;
+        self.named
+            .entry(key)
+            .or_default()
+            .push(self.feature.clone());
     }
 
-    /// Counts a feature of `kind`, which is incomplete where one of `open`
-    /// holds.
     fn operation(
         &mut self,
         kind: CoverageKey,
@@ -125,61 +199,60 @@ impl Tally {
         }
     }
 
-    fn sum(&self, keys: &[CoverageKey]) -> usize {
-        keys.iter().filter_map(|key| self.0.get(key)).sum()
+    fn mark_incomplete(&mut self, key: CoverageKey, holds: bool) {
+        if holds
+            && self
+                .named
+                .get(&key)
+                .is_none_or(|names| names.last() != Some(&self.feature))
+        {
+            self.count(key);
+        }
+    }
+
+    fn names(&self, keys: &[CoverageKey]) -> Vec<String> {
+        keys.iter()
+            .filter_map(|key| self.named.get(key))
+            .flatten()
+            .cloned()
+            .collect()
     }
 }
 
-/// Counts the features of `records` by kind, and by whether the rows give
-/// their operands, in `coverage`.
 pub(super) fn collect_feature_coverage(
     scan: &ContainerScan,
     records: &[FeatureRecord],
     geometry_generator_feature_count: usize,
     coverage: &mut cadmpeg_ir::report::decode::Coverage,
+    losses: &mut Vec<LossNote>,
 ) {
     let mut tally = Tally::new();
     for record in records {
+        tally.feature = record.id.to_string();
         tally_feature(&mut tally, scan, record);
     }
-    let sweeps = tally.sum(&[
-        key::TRANSFERRED_INCOMPLETE_EXTRUDE_FEATURE_COUNT,
-        key::TRANSFERRED_INCOMPLETE_REVOLVE_FEATURE_COUNT,
-    ]);
-    let recognized = tally.sum(&[
-        key::TRANSFERRED_INCOMPLETE_HOLE_FEATURE_COUNT,
-        key::TRANSFERRED_INCOMPLETE_FILLET_FEATURE_COUNT,
-        key::TRANSFERRED_INCOMPLETE_CHAMFER_FEATURE_COUNT,
-        key::TRANSFERRED_INCOMPLETE_DRAFT_FEATURE_COUNT,
-    ]);
-    let surface_operations = tally.sum(&[
-        key::TRANSFERRED_INCOMPLETE_FILLED_SURFACE_FEATURE_COUNT,
-        key::TRANSFERRED_INCOMPLETE_KNIT_SURFACE_FEATURE_COUNT,
-        key::TRANSFERRED_INCOMPLETE_THICKEN_FEATURE_COUNT,
-    ]);
-    let other_constructions = tally.sum(&[
-        key::TRANSFERRED_INCOMPLETE_SECTION_SHAPE_FEATURE_COUNT,
-        key::TRANSFERRED_INCOMPLETE_PATTERN_FEATURE_COUNT,
-        key::TRANSFERRED_NATIVE_AXIS_HELIX_FEATURE_COUNT,
-    ]);
-    let explicitly_unresolved = tally.sum(&[
-        key::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT,
-        key::TRANSFERRED_UNRESOLVED_DATUM_COORDINATE_SYSTEM_FEATURE_COUNT,
-        key::TRANSFERRED_UNRESOLVED_BOUNDARY_SURFACE_FEATURE_COUNT,
-        key::TRANSFERRED_EXPLICITLY_UNRESOLVED_DRAFT_FEATURE_COUNT,
-    ]);
-    let typed = records.len() - tally.sum(&[key::TRANSFERRED_NATIVE_FEATURE_COUNT]);
-    coverage.extend(tally.0);
+    let [sweeps, _, surface_operations, other_constructions, recognized, native, unresolved] =
+        FEATURE_LOSSES.map(|(code, text, keys)| {
+            let names = tally.names(keys);
+            losses.extend(code.notes_naming(text, &names));
+            names.len()
+        });
+    coverage.extend(
+        tally
+            .named
+            .into_iter()
+            .map(|(key, names)| (key, names.len())),
+    );
     coverage.extend([
         (key::TRANSFERRED_FEATURE_COUNT, records.len()),
-        (key::TRANSFERRED_TYPED_FEATURE_COUNT, typed),
+        (key::TRANSFERRED_TYPED_FEATURE_COUNT, records.len() - native),
         (
             key::TRANSFERRED_GEOMETRY_GENERATOR_FEATURE_COUNT,
             geometry_generator_feature_count,
         ),
         (
             key::TRANSFERRED_EXPLICITLY_UNRESOLVED_FEATURE_COUNT,
-            explicitly_unresolved,
+            unresolved,
         ),
         (key::TRANSFERRED_INCOMPLETE_SWEEP_FEATURE_COUNT, sweeps),
         (
@@ -197,6 +270,39 @@ pub(super) fn collect_feature_coverage(
     ]);
 }
 
+pub(in crate::decode::build) fn extrude_incomplete(extrude: &Extrude) -> bool {
+    !matches!(
+        extrude.travel,
+        Travel::Vector(vector)
+            if cadmpeg_ir::scalar::UnitVector3::normalized_nonzero(vector.into()).is_some()
+    ) || !extrude.measured_from_section
+        || extrude.extent.is_none()
+        || extrude.effect == Effect::Unread
+        || extrude.solid.is_none()
+}
+
+pub(in crate::decode::build) fn revolve_incomplete(revolve: &Revolve) -> bool {
+    revolve.axis.is_none()
+        || revolve.angle.is_none()
+        || revolve.effect == Effect::Unread
+        || revolve.solid.is_none()
+}
+
+pub(in crate::decode::build) fn edge_dressup_incomplete(
+    edges: &Edges,
+    length: Option<cadmpeg_ir::scalar::PositiveLength>,
+) -> bool {
+    *edges == Edges::Unread || edges.is_native() || length.is_none()
+}
+
+pub(in crate::decode::build) fn shell_incomplete(
+    removed: &Faces,
+    thickness: Option<cadmpeg_ir::scalar::PositiveLength>,
+    side: Option<&cadmpeg_ir::design::options::WallSide>,
+) -> bool {
+    *removed == Faces::Unread || removed.is_native() || thickness.is_none() || side.is_none()
+}
+
 fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord) {
     match &record.operation {
         Operation::DatumPlane(None) => {
@@ -208,97 +314,116 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
         Operation::BoundaryBlend => {
             tally.count(key::TRANSFERRED_UNRESOLVED_BOUNDARY_SURFACE_FEATURE_COUNT);
         }
-        Operation::Extrude(extrude) => tally.operation(
-            key::TRANSFERRED_EXTRUDE_FEATURE_COUNT,
-            key::TRANSFERRED_INCOMPLETE_EXTRUDE_FEATURE_COUNT,
-            &[
-                (
-                    key::TRANSFERRED_UNRESOLVED_EXTRUDE_PROFILE_FEATURE_COUNT,
-                    extrude.profile == Profile::Unread,
-                ),
-                (
-                    key::TRANSFERRED_NATIVE_EXTRUDE_PROFILE_FEATURE_COUNT,
-                    matches!(extrude.profile, Profile::Native(_)),
-                ),
-                (
-                    key::TRANSFERRED_INCOMPLETE_EXTRUDE_TERMINATION_FEATURE_COUNT,
-                    extrude.extent.is_none(),
-                ),
-                (
-                    key::TRANSFERRED_UNRESOLVED_EXTRUDE_BOOLEAN_OPERATION_FEATURE_COUNT,
-                    extrude.effect == Effect::Unread,
-                ),
-            ],
-        ),
-        Operation::Revolve(revolve) => tally.operation(
-            key::TRANSFERRED_REVOLVE_FEATURE_COUNT,
-            key::TRANSFERRED_INCOMPLETE_REVOLVE_FEATURE_COUNT,
-            &[
-                (
-                    key::TRANSFERRED_UNRESOLVED_REVOLVE_PROFILE_FEATURE_COUNT,
-                    revolve.profile == Profile::Unread,
-                ),
-                (
-                    key::TRANSFERRED_NATIVE_REVOLVE_PROFILE_FEATURE_COUNT,
-                    matches!(revolve.profile, Profile::Native(_)),
-                ),
-                (
-                    key::TRANSFERRED_UNRESOLVED_REVOLVE_AXIS_FEATURE_COUNT,
-                    revolve.axis.is_none(),
-                ),
-                (
-                    key::TRANSFERRED_INCOMPLETE_REVOLVE_EXTENT_FEATURE_COUNT,
-                    revolve.angle.is_none(),
-                ),
-                (
-                    key::TRANSFERRED_UNRESOLVED_REVOLVE_BOOLEAN_OPERATION_FEATURE_COUNT,
-                    revolve.effect == Effect::Unread,
-                ),
-            ],
-        ),
-        Operation::Hole(hole) => tally.operation(
-            key::TRANSFERRED_HOLE_FEATURE_COUNT,
-            key::TRANSFERRED_INCOMPLETE_HOLE_FEATURE_COUNT,
-            &[
-                (
-                    key::TRANSFERRED_UNRESOLVED_HOLE_LOCATION_FEATURE_COUNT,
-                    hole.placements.is_empty(),
-                ),
-                (
-                    key::TRANSFERRED_UNRESOLVED_HOLE_FACE_SELECTION_FEATURE_COUNT,
-                    hole.entry == Some(Operand::Unread),
-                ),
-                (
-                    key::TRANSFERRED_NATIVE_HOLE_FACE_SELECTION_FEATURE_COUNT,
-                    matches!(hole.entry, Some(Operand::Native(_))),
-                ),
-                (
-                    key::TRANSFERRED_UNRESOLVED_HOLE_DIRECTION_FEATURE_COUNT,
-                    !hole
-                        .placements
-                        .iter()
-                        .any(|placement| matches!(placement, HolePlacement::Directed { .. })),
-                ),
-                (
-                    key::TRANSFERRED_UNRESOLVED_HOLE_KIND_FEATURE_COUNT,
-                    match hole.form {
-                        HoleForm::Simple | HoleForm::Drilled { .. } => false,
-                        HoleForm::Counterbore { diameter, depth } => {
-                            diameter.is_none() || depth.is_none()
-                        }
-                        HoleForm::Unread => true,
-                    },
-                ),
-                (
-                    key::TRANSFERRED_UNRESOLVED_HOLE_DIAMETER_FEATURE_COUNT,
-                    hole.diameter.is_none(),
-                ),
-                (
-                    key::TRANSFERRED_INCOMPLETE_HOLE_TERMINATION_FEATURE_COUNT,
-                    hole.depth.is_none(),
-                ),
-            ],
-        ),
+        Operation::Extrude(extrude) => {
+            tally.operation(
+                key::TRANSFERRED_EXTRUDE_FEATURE_COUNT,
+                key::TRANSFERRED_INCOMPLETE_EXTRUDE_FEATURE_COUNT,
+                &[
+                    (
+                        key::TRANSFERRED_UNRESOLVED_EXTRUDE_PROFILE_FEATURE_COUNT,
+                        extrude.profile == Profile::Unread,
+                    ),
+                    (
+                        key::TRANSFERRED_NATIVE_EXTRUDE_PROFILE_FEATURE_COUNT,
+                        matches!(extrude.profile, Profile::Native(_)),
+                    ),
+                    (
+                        key::TRANSFERRED_INCOMPLETE_EXTRUDE_START_FEATURE_COUNT,
+                        !extrude.measured_from_section,
+                    ),
+                    (
+                        key::TRANSFERRED_INCOMPLETE_EXTRUDE_TERMINATION_FEATURE_COUNT,
+                        extrude.extent.is_none(),
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_EXTRUDE_BOOLEAN_OPERATION_FEATURE_COUNT,
+                        extrude.effect == Effect::Unread,
+                    ),
+                ],
+            );
+            tally.mark_incomplete(
+                key::TRANSFERRED_INCOMPLETE_EXTRUDE_FEATURE_COUNT,
+                extrude_incomplete(extrude),
+            );
+        }
+        Operation::Revolve(revolve) => {
+            tally.operation(
+                key::TRANSFERRED_REVOLVE_FEATURE_COUNT,
+                key::TRANSFERRED_INCOMPLETE_REVOLVE_FEATURE_COUNT,
+                &[
+                    (
+                        key::TRANSFERRED_UNRESOLVED_REVOLVE_PROFILE_FEATURE_COUNT,
+                        revolve.profile == Profile::Unread,
+                    ),
+                    (
+                        key::TRANSFERRED_NATIVE_REVOLVE_PROFILE_FEATURE_COUNT,
+                        matches!(revolve.profile, Profile::Native(_)),
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_REVOLVE_AXIS_FEATURE_COUNT,
+                        revolve.axis.is_none(),
+                    ),
+                    (
+                        key::TRANSFERRED_INCOMPLETE_REVOLVE_EXTENT_FEATURE_COUNT,
+                        revolve.angle.is_none(),
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_REVOLVE_BOOLEAN_OPERATION_FEATURE_COUNT,
+                        revolve.effect == Effect::Unread,
+                    ),
+                ],
+            );
+            tally.mark_incomplete(
+                key::TRANSFERRED_INCOMPLETE_REVOLVE_FEATURE_COUNT,
+                revolve_incomplete(revolve),
+            );
+        }
+        Operation::Hole(hole) => {
+            tally.operation(
+                key::TRANSFERRED_HOLE_FEATURE_COUNT,
+                key::TRANSFERRED_INCOMPLETE_HOLE_FEATURE_COUNT,
+                &[
+                    (
+                        key::TRANSFERRED_UNRESOLVED_HOLE_LOCATION_FEATURE_COUNT,
+                        hole.placements.is_empty(),
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_HOLE_FACE_SELECTION_FEATURE_COUNT,
+                        hole.entry == Some(Operand::Unread),
+                    ),
+                    (
+                        key::TRANSFERRED_NATIVE_HOLE_FACE_SELECTION_FEATURE_COUNT,
+                        matches!(hole.entry, Some(Operand::Native(_))),
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_HOLE_DIRECTION_FEATURE_COUNT,
+                        !hole
+                            .placements
+                            .iter()
+                            .any(|placement| matches!(placement, HolePlacement::Directed { .. })),
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_HOLE_KIND_FEATURE_COUNT,
+                        match hole.form {
+                            HoleForm::Simple | HoleForm::Drilled { .. } => false,
+                            HoleForm::Counterbore { diameter, depth } => {
+                                diameter.is_none() || depth.is_none()
+                            }
+                            HoleForm::Unread => true,
+                        },
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_HOLE_DIAMETER_FEATURE_COUNT,
+                        hole.diameter.is_none(),
+                    ),
+                    (
+                        key::TRANSFERRED_INCOMPLETE_HOLE_TERMINATION_FEATURE_COUNT,
+                        hole.depth.is_none(),
+                    ),
+                ],
+            );
+            tally.mark_incomplete(key::TRANSFERRED_INCOMPLETE_HOLE_FEATURE_COUNT, true);
+        }
         Operation::Round(round) => {
             let generates_surface =
                 crate::identity::numbered_identity(record.id.as_str(), "creo:model:feature#")
@@ -319,7 +444,7 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                     ),
                     (
                         key::TRANSFERRED_NATIVE_FILLET_EDGE_SELECTION_FEATURE_COUNT,
-                        matches!(round.edges, Operand::Native(_) | Operand::Partial { .. }),
+                        round.edges.is_native(),
                     ),
                     (
                         key::TRANSFERRED_UNRESOLVED_FILLET_RADIUS_FEATURE_COUNT,
@@ -335,27 +460,35 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                     ),
                 ],
             );
+            tally.mark_incomplete(
+                key::TRANSFERRED_INCOMPLETE_FILLET_FEATURE_COUNT,
+                edge_dressup_incomplete(&round.edges, round.radius),
+            );
         }
-        Operation::Chamfer(chamfer) => tally.operation(
-            key::TRANSFERRED_CHAMFER_FEATURE_COUNT,
-            key::TRANSFERRED_INCOMPLETE_CHAMFER_FEATURE_COUNT,
-            &[
-                (
-                    key::TRANSFERRED_UNRESOLVED_CHAMFER_EDGE_SELECTION_FEATURE_COUNT,
-                    chamfer.edges == Operand::Unread,
-                ),
-                (
-                    key::TRANSFERRED_NATIVE_CHAMFER_EDGE_SELECTION_FEATURE_COUNT,
-                    matches!(chamfer.edges, Operand::Native(_) | Operand::Partial { .. }),
-                ),
-                (
-                    key::TRANSFERRED_UNRESOLVED_CHAMFER_SPEC_FEATURE_COUNT,
-                    chamfer.distance.is_none(),
-                ),
-            ],
-        ),
-        // The decoder reads no faces, pull direction, angle or sense of a
-        // draft.
+        Operation::Chamfer(chamfer) => {
+            tally.operation(
+                key::TRANSFERRED_CHAMFER_FEATURE_COUNT,
+                key::TRANSFERRED_INCOMPLETE_CHAMFER_FEATURE_COUNT,
+                &[
+                    (
+                        key::TRANSFERRED_UNRESOLVED_CHAMFER_EDGE_SELECTION_FEATURE_COUNT,
+                        chamfer.edges == Operand::Unread,
+                    ),
+                    (
+                        key::TRANSFERRED_NATIVE_CHAMFER_EDGE_SELECTION_FEATURE_COUNT,
+                        chamfer.edges.is_native(),
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_CHAMFER_SPEC_FEATURE_COUNT,
+                        chamfer.distance.is_none(),
+                    ),
+                ],
+            );
+            tally.mark_incomplete(
+                key::TRANSFERRED_INCOMPLETE_CHAMFER_FEATURE_COUNT,
+                edge_dressup_incomplete(&chamfer.edges, chamfer.distance),
+            );
+        }
         Operation::Draft { neutral } => tally.operation(
             key::TRANSFERRED_DRAFT_FEATURE_COUNT,
             key::TRANSFERRED_INCOMPLETE_DRAFT_FEATURE_COUNT,
@@ -401,29 +534,31 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                 ),
                 (
                     key::TRANSFERRED_NATIVE_KNIT_SURFACE_FACES_FEATURE_COUNT,
-                    matches!(faces, Operand::Native(_)),
+                    faces.is_native(),
                 ),
             ],
         ),
-        Operation::Thicken(thicken) => tally.operation(
-            key::TRANSFERRED_THICKEN_FEATURE_COUNT,
-            key::TRANSFERRED_INCOMPLETE_THICKEN_FEATURE_COUNT,
-            &[
-                (
-                    key::TRANSFERRED_UNRESOLVED_THICKEN_FACES_FEATURE_COUNT,
-                    matches!(thicken.faces, Operand::Unread | Operand::Native(_)),
-                ),
-                (
-                    key::TRANSFERRED_UNRESOLVED_THICKEN_THICKNESS_FEATURE_COUNT,
-                    thicken.offset.is_none(),
-                ),
-                (
-                    key::TRANSFERRED_UNRESOLVED_THICKEN_SIDE_FEATURE_COUNT,
-                    thicken.offset.is_none(),
-                ),
-            ],
-        ),
-        // The decoder reads no operand of an intersection or a mirror.
+        Operation::Thicken(thicken) => {
+            tally.operation(
+                key::TRANSFERRED_THICKEN_FEATURE_COUNT,
+                key::TRANSFERRED_INCOMPLETE_THICKEN_FEATURE_COUNT,
+                &[
+                    (
+                        key::TRANSFERRED_UNRESOLVED_THICKEN_FACES_FEATURE_COUNT,
+                        thicken.faces == Operand::Unread || thicken.faces.is_native(),
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_THICKEN_THICKNESS_FEATURE_COUNT,
+                        thicken.offset.is_none(),
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_THICKEN_SIDE_FEATURE_COUNT,
+                        thicken.offset.is_none(),
+                    ),
+                ],
+            );
+            tally.mark_incomplete(key::TRANSFERRED_INCOMPLETE_THICKEN_FEATURE_COUNT, true);
+        }
         Operation::Intersect => {
             tally.count(key::TRANSFERRED_SECTION_SHAPE_FEATURE_COUNT);
             tally.count(key::TRANSFERRED_INCOMPLETE_SECTION_SHAPE_FEATURE_COUNT);
@@ -446,13 +581,23 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
         Operation::CurveEquation { .. } | Operation::Native { .. } => {
             tally.count(key::TRANSFERRED_NATIVE_FEATURE_COUNT);
         }
-        Operation::Flange { .. }
-        | Operation::Wall { .. }
-        | Operation::Sketch(_)
+        Operation::Shell {
+            removed,
+            thickness,
+            side,
+            ..
+        } => {
+            if shell_incomplete(removed, *thickness, side.as_ref()) {
+                tally.count(key::TRANSFERRED_INCOMPLETE_RECOGNIZED_FEATURE_COUNT);
+            }
+        }
+        Operation::Flange { .. } | Operation::Wall { .. } => {
+            tally.count(key::TRANSFERRED_INCOMPLETE_OTHER_CONSTRUCTION_FEATURE_COUNT);
+        }
+        Operation::Sketch(_)
         | Operation::DatumPlane(Some(_))
         | Operation::CoordinateSystem(Some(_))
         | Operation::StoredGeometry
-        | Operation::Shell { .. }
         | Operation::TreeNode(_)
         | Operation::Helix(Helix {
             axis: HelixAxis::Placed { .. },
@@ -529,4 +674,185 @@ where
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::{collect_feature_coverage, FeatureRecord, Operation};
+    use crate::loss::CreoLossCode;
+
+    #[test]
+    fn a_feature_loss_names_its_features() {
+        let records = [
+            ("creo:model:feature#4", Operation::DatumPlane(None)),
+            ("creo:model:feature#6", Operation::Intersect),
+            ("creo:model:feature#7", Operation::StoredGeometry),
+        ]
+        .map(|(id, operation)| {
+            FeatureRecord::new(
+                cadmpeg_ir::design::ids::FeatureId::mint(id).expect("feature id"),
+                operation,
+            )
+        });
+        let mut losses = Vec::new();
+        collect_feature_coverage(
+            &crate::test_support::empty_container_scan(),
+            &records,
+            0,
+            &mut cadmpeg_ir::report::decode::Coverage::default(),
+            &mut losses,
+        );
+        let named = losses
+            .iter()
+            .map(|loss| {
+                let (_, names) = loss.message.rsplit_once(": ").expect("names");
+                (loss.code.clone(), names)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            named,
+            [
+                (
+                    CreoLossCode::FeatureDatumPlaneUnplaced.kind(),
+                    "creo:model:feature#4"
+                ),
+                (
+                    CreoLossCode::FeatureConstructionIncomplete.kind(),
+                    "creo:model:feature#6"
+                ),
+                (
+                    CreoLossCode::FeatureConstructionUnresolved.kind(),
+                    "creo:model:feature#4"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn incomplete_shell_wall_and_flange_increment_incomplete_feature_coverage() {
+        let records = [
+            (
+                "creo:model:feature#10",
+                Operation::Shell {
+                    removed: crate::decode::operation::Faces::Unread,
+                    removed_from_reference: false,
+                    thickness: None,
+                    side: None,
+                },
+            ),
+            (
+                "creo:model:feature#11",
+                Operation::Wall {
+                    profile: crate::decode::operation::Profile::Unread,
+                    thickness: None,
+                },
+            ),
+            ("creo:model:feature#12", Operation::Flange { angle: None }),
+        ]
+        .map(|(id, operation)| {
+            FeatureRecord::new(
+                cadmpeg_ir::design::ids::FeatureId::mint(id).expect("feature id"),
+                operation,
+            )
+        });
+        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let mut losses = Vec::new();
+        collect_feature_coverage(
+            &crate::test_support::empty_container_scan(),
+            &records,
+            0,
+            &mut coverage,
+            &mut losses,
+        );
+        let incomplete_total = coverage
+            .get(crate::coverage::TRANSFERRED_INCOMPLETE_RECOGNIZED_FEATURE_COUNT.as_str())
+            .copied()
+            .unwrap_or(0)
+            + coverage
+                .get(
+                    crate::coverage::TRANSFERRED_INCOMPLETE_SURFACE_OPERATION_FEATURE_COUNT
+                        .as_str(),
+                )
+                .copied()
+                .unwrap_or(0)
+            + coverage
+                .get(
+                    crate::coverage::TRANSFERRED_INCOMPLETE_OTHER_CONSTRUCTION_FEATURE_COUNT
+                        .as_str(),
+                )
+                .copied()
+                .unwrap_or(0);
+        assert_eq!(incomplete_total, 3);
+    }
+
+    #[test]
+    fn extrude_without_direction_and_thicken_count_as_incomplete() {
+        use crate::decode::operation::{
+            Effect, Extrude, ExtrudeExtent, Faces, Profile, Thicken, Travel,
+        };
+        let records = [
+            (
+                "creo:model:feature#20",
+                Operation::Extrude(Extrude {
+                    measured_from_section: true,
+                    profile: Profile::Sketch(
+                        cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#1".to_owned())
+                            .expect("sketch id"),
+                    ),
+                    travel: Travel::Unread,
+                    extent: Some(ExtrudeExtent::ThroughAll),
+                    effect: Effect::NewBody,
+                    solid: Some(true),
+                }),
+            ),
+            (
+                "creo:model:feature#21",
+                Operation::Thicken(Thicken {
+                    faces: Faces::Generated {
+                        entities: vec![(
+                            cadmpeg_ir::design::ids::FeatureId::mint(
+                                "creo:model:feature#1".to_owned(),
+                            )
+                            .expect("feature id"),
+                            2,
+                        )],
+                        native: cadmpeg_core::text::NonBlankString::new(
+                            "creo:allfeatur:srf#2".to_owned(),
+                        )
+                        .expect("native"),
+                    },
+                    offset: Some((
+                        cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("offset"),
+                        crate::decode::operation::ThickenSide::Forward,
+                    )),
+                }),
+            ),
+        ]
+        .map(|(id, operation)| {
+            FeatureRecord::new(
+                cadmpeg_ir::design::ids::FeatureId::mint(id).expect("feature id"),
+                operation,
+            )
+        });
+        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let mut losses = Vec::new();
+        collect_feature_coverage(
+            &crate::test_support::empty_container_scan(),
+            &records,
+            0,
+            &mut coverage,
+            &mut losses,
+        );
+        assert_eq!(
+            coverage
+                .get(crate::coverage::TRANSFERRED_INCOMPLETE_EXTRUDE_FEATURE_COUNT.as_str())
+                .copied()
+                .unwrap_or(0),
+            1
+        );
+        assert_eq!(
+            coverage
+                .get(crate::coverage::TRANSFERRED_INCOMPLETE_THICKEN_FEATURE_COUNT.as_str())
+                .copied()
+                .unwrap_or(0),
+            1
+        );
+    }
+}

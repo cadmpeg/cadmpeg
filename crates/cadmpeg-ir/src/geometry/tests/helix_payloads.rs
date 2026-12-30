@@ -10,13 +10,7 @@ use cadmpeg_core::serde_erase::json;
 fn curve(radius: f64) -> HelixCurveConstruction {
     HelixCurveConstruction::try_new(
         [0.0, 1.0],
-        HelixFrame {
-            center: Point3::new(0.0, 0.0, 0.0),
-            major: Vector3::new(radius, 0.0, 0.0),
-            minor: Vector3::new(0.0, radius, 0.0),
-            pitch: Vector3::new(0.0, 0.0, 1.0),
-            axis: Vector3::new(0.0, 0.0, 1.0),
-        },
+        crate::test_support::z_helix_frame(Point3::new(0.0, 0.0, 0.0), radius, 1.0, 1.0),
         0.0,
         None,
     )
@@ -209,51 +203,54 @@ fn helix_reversal_accepts_an_overflowing_finite_angle_span() {
     assert_eq!(value.angle_range().get(), [-f64::MAX, f64::MAX]);
 }
 
+fn admitted([major, minor]: [f64; 2]) -> [Result<(), &'static str>; 2] {
+    let frame = HelixFrame {
+        center: Point3::new(0.0, 0.0, 0.0),
+        major: Vector3::new(major, 0.0, 0.0),
+        minor: Vector3::new(0.0, minor, 0.0),
+        pitch: Vector3::new(0.0, 0.0, 1.0),
+        axis: Vector3::new(0.0, 0.0, 1.0),
+    };
+    [
+        HelixPathConstruction::try_new([0.0, 1.0], frame, 0.0).map(drop),
+        HelixCurveConstruction::try_new([0.0, 1.0], frame, 0.0, None).map(drop),
+    ]
+}
+
 #[test]
-fn helix_surface_and_curve_keep_distinct_radius_tolerances() {
-    const RADIUS_DIFFERENCE: f64 = 5.0e-7;
-    let center = Point3::new(0.0, 0.0, 0.0);
-    let major = Vector3::new(1000.0, 0.0, 0.0);
-    let minor = Vector3::new(0.0, 1000.0 + RADIUS_DIFFERENCE, 0.0);
-    let pitch = Vector3::new(0.0, 0.0, 1.0);
-    let axis = Vector3::new(0.0, 0.0, 1.0);
-    assert!(HelixPathConstruction::try_new(
+fn a_helix_path_and_a_helix_curve_have_one_relative_radius_rule() {
+    for (radii, circular) in [
+        ([1.0e-9, 2.0e-9], false),
+        ([1000.0, 1001.0], false),
+        ([1.0, 1.0 + 2.0e-9], false),
+        ([1000.0, 1000.0 + 5.0e-7], true),
+        ([1.0e4, 1.0e4 + 2.0e-9], true),
+    ] {
+        assert_eq!(
+            admitted(radii).map(|result| result.is_ok()),
+            [circular; 2],
+            "{radii:?}"
+        );
+    }
+}
+
+#[test]
+fn a_helix_curve_stays_admitted_in_another_length_unit() {
+    let mut value = HelixCurveConstruction::try_new(
         [0.0, 1.0],
         HelixFrame {
-            center,
-            major,
-            minor,
-            pitch,
-            axis
-        },
-        0.0
-    )
-    .is_ok());
-    assert!(HelixCurveConstruction::try_new(
-        [0.0, 1.0],
-        HelixFrame {
-            center,
-            major,
-            minor,
-            pitch,
-            axis
+            center: Point3::new(0.0, 0.0, 0.0),
+            major: Vector3::new(1.0, 0.0, 0.0),
+            minor: Vector3::new(0.0, 1.0 + 5.0e-10, 0.0),
+            pitch: Vector3::new(0.0, 0.0, 1.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
         },
         0.0,
-        None
+        None,
     )
-    .is_err());
-    assert!(HelixPathConstruction::try_new(
-        [0.0, 1.0],
-        HelixFrame {
-            center,
-            major,
-            minor: Vector3::new(0.0, 1001.0, 0.0),
-            pitch,
-            axis
-        },
-        0.0
-    )
-    .is_err());
+    .unwrap();
+    assert_eq!(value.try_scale_lengths(1000.0), Ok(()));
+    assert_eq!(*value.major(), Vector3::new(1000.0, 0.0, 0.0));
 }
 
 #[test]
@@ -292,50 +289,6 @@ fn helix_surface_preserves_finite_directed_ranges_and_signed_profiles() {
 }
 
 #[test]
-fn numerical_followup_circular_helix_admits_finite_radial_scales() {
-    use crate::geometry::helix::{HelixFrame, HelixPathConstruction};
-    use crate::math::{Point3, Vector3};
-    for radius in [1.0, 1e200, 1e-200] {
-        let frame = HelixFrame {
-            center: Point3::new(0., 0., 0.),
-            major: Vector3::new(radius, 0., 0.),
-            minor: Vector3::new(0., radius, 0.),
-            pitch: Vector3::new(0., 0., 1.),
-            axis: Vector3::new(0., 0., 1.),
-        };
-        assert!(HelixPathConstruction::try_new([0., 1.], frame, 0.).is_ok());
-    }
-}
-
-#[test]
-fn helix_path_unit_axis_keeps_the_raw_construction_and_wire() {
-    use crate::units::UnitVector3;
-
-    let frame = HelixFrame {
-        center: Point3::new(1.0, 2.0, 3.0),
-        major: Vector3::new(2.0, 0.0, 0.0),
-        minor: Vector3::new(0.0, 2.0, 0.0),
-        pitch: Vector3::new(0.0, 0.0, 1.0),
-        axis: Vector3::new(0.0, 0.0, 1.0),
-    };
-    let raw = HelixPathConstruction::try_new([0.0, 1.0], frame, 0.5).unwrap();
-    let typed = HelixPathConstruction::try_with_unit_axis(
-        [0.0, 1.0],
-        HelixFrame {
-            center: frame.center,
-            major: frame.major,
-            minor: frame.minor,
-            pitch: frame.pitch,
-            axis: UnitVector3::Z_AXIS,
-        },
-        0.5,
-    )
-    .unwrap();
-    assert_eq!(raw, typed);
-    assert_eq!(json::to_vec(&raw).unwrap(), json::to_vec(&typed).unwrap());
-}
-
-#[test]
 fn numerical_followup_helix_path_requires_two_equal_nonzero_radii() {
     for radius in [1e-200, 1e-10, 1.0, 1e200] {
         for ratio in [0.0, 0.5, 1.0] {
@@ -355,45 +308,55 @@ fn numerical_followup_helix_path_requires_two_equal_nonzero_radii() {
     }
 }
 
-#[test]
-fn helix_curve_finite_center_returns_the_admitted_center() {
-    use crate::units::FinitePoint3;
+fn helix_surface(
+    profile: HelixSurfaceProfile,
+    [surface_range, path_range]: [[f64; 2]; 2],
+    apex_factor: f64,
+) -> HelixSurfaceConstruction {
+    let path = HelixPathConstruction::try_new(
+        path_range,
+        HelixFrame {
+            center: Point3::new(1.0, 2.0, 3.0),
+            major: Vector3::new(4.0, 0.0, 0.0),
+            minor: Vector3::new(0.0, 4.0, 0.0),
+            pitch: Vector3::new(0.0, 0.0, 5.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+        },
+        apex_factor,
+    )
+    .expect("admitted helix path");
+    HelixSurfaceConstruction::try_new([-1.0, 1.0], surface_range, path, profile)
+        .expect("admitted helix surface")
+}
 
-    for center in [
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(-0.0, 1.5, -2.0e300),
-        Point3::new(f64::MAX, 5.0e-324, -f64::MAX),
-    ] {
-        let helix = HelixCurveConstruction::try_new(
-            [0.0, 1.0],
-            HelixFrame {
-                center,
-                major: Vector3::new(1.0, 0.0, 0.0),
-                minor: Vector3::new(0.0, 1.0, 0.0),
-                pitch: Vector3::new(0.0, 0.0, 1.0),
-                axis: Vector3::new(0.0, 0.0, 1.0),
-            },
-            0.0,
-            None,
+#[test]
+fn circular_helix_chart_is_settled_only_at_the_zero_values() {
+    let circle = |angle, radius| {
+        HelixSurfaceProfile::Circle(
+            HelixCircleProfile::try_new(angle, radius).expect("admitted circle profile"),
         )
-        .unwrap();
-        let finite = *helix.center();
-        assert_eq!(
-            [finite.x, finite.y, finite.z].map(f64::to_bits),
-            [center.x, center.y, center.z].map(f64::to_bits)
-        );
-        assert_eq!(FinitePoint3::new(center), Some(finite));
+    };
+    let settled = |profile, ranges, apex_factor| {
+        helix_surface(profile, ranges, apex_factor).chart_is_settled()
+    };
+    let up = [0.0, 7.0];
+    assert!(settled(circle(0.0, 0.5), [up, up], 0.0));
+    assert!(!settled(circle(std::f64::consts::PI, 0.5), [up, up], 0.0));
+    assert!(!settled(circle(0.0, -0.5), [up, up], 0.0));
+    assert!(!settled(circle(0.0, 0.5), [up, up], 0.25));
+    // Each interval alone: one that starts elsewhere, and one that runs
+    // downward from zero or to it.
+    let turn = std::f64::consts::TAU;
+    for other in [[1.0, 7.0], [0.0, -turn], [turn, 0.0]] {
+        assert!(!settled(circle(0.0, 0.5), [other, up], 0.0), "{other:?}");
+        assert!(!settled(circle(0.0, 0.5), [up, other], 0.0), "{other:?}");
     }
 }
 
 #[test]
-fn a_helix_line_profile_holds_its_admitted_direction() {
-    let direction = Vector3::new(0.0, -2.0, 0.5);
-    let profile = HelixLineProfile::try_new(direction).unwrap();
-    assert_eq!(
-        profile.direction(),
-        crate::units::FiniteVector3::new(direction).unwrap()
+fn linear_helix_chart_is_settled_at_any_path_start() {
+    let line = HelixSurfaceProfile::Line(
+        HelixLineProfile::try_new(Vector3::new(0.0, 0.0, 1.0)).expect("admitted line profile"),
     );
-    assert!(HelixLineProfile::try_new(Vector3::new(0.0, 0.0, 0.0)).is_err());
-    assert!(HelixLineProfile::try_new(Vector3::new(f64::NAN, 1.0, 0.0)).is_err());
+    assert!(helix_surface(line, [[1.0, 7.0], [1.0, 7.0]], 0.25).chart_is_settled());
 }

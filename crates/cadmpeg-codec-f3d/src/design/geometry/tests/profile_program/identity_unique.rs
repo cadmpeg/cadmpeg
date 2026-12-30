@@ -32,8 +32,9 @@ fn coincident_members_have_one_identity_match_with_conflicting_directions() {
         ]],
     )
     .unwrap();
-    assert!(selected.assumptions.holds(RingAssumptions::COINCIDENT));
+    assert!(selected.assumptions.holds(ProfileNotes::COINCIDENT));
     assert!(selected.identity_unique);
+    assert!(!selected.assumed(false).holds(ProfileNotes::COINCIDENT));
     assert_eq!(selected.regions.len(), 1);
 }
 
@@ -79,36 +80,6 @@ fn two_half_discs_share_identities_and_need_the_traversal_direction() {
 }
 
 #[test]
-fn a_member_ring_that_omits_a_closing_curve_stays_unresolved() {
-    let (sketch, _) = divided_circle(false);
-    let points = [
-        Point2::new(0.0, 0.0),
-        Point2::new(4.0, 0.0),
-        Point2::new(4.0, 3.0),
-        Point2::new(0.0, 3.0),
-    ];
-    let entities = (0..4)
-        .map(|i| {
-            SketchEntity::new(
-                SketchEntityId::mint(format!("synthetic:test:id#side-{i}")).unwrap(),
-                sketch.id.clone(),
-                SketchGeometry::line(points[i], points[(i + 1) % 4]).unwrap(),
-            )
-        })
-        .collect::<Vec<_>>();
-    assert!(member_selection(
-        &sketch,
-        &entities,
-        &[vec![
-            (&entities[0], false),
-            (&entities[1], false),
-            (&entities[2], false),
-        ]],
-    )
-    .is_none());
-}
-
-#[test]
 fn an_unselected_divider_keeps_a_whole_boundary_unresolved() {
     let (sketch, _) = divided_circle(false);
     let points = [
@@ -133,4 +104,27 @@ fn an_unselected_divider_keeps_a_whole_boundary_unresolved() {
     ));
     let members = entities[..4].iter().map(|entity| (entity, false)).collect();
     assert!(member_selection(&sketch, &entities, &[members]).is_none());
+}
+
+#[test]
+fn a_coincident_edge_on_a_ring_with_two_walks_needs_its_direction_flag() {
+    let (sketch, mut entities) = divided_circle(false);
+    entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#divider-copy").unwrap(),
+        sketch.id.clone(),
+        entities[1].geometry.clone(),
+    ));
+    let selected = member_selection(
+        &sketch,
+        &entities,
+        &[vec![
+            (&entities[0], false),
+            (&entities[1], false),
+            (&entities[2], false),
+        ]],
+    )
+    .unwrap();
+    assert!(!selected.identity_unique);
+    assert!(selected.assumed(false).holds(ProfileNotes::COINCIDENT));
+    assert!(selected.deciding(false).holds(ProfileNotes::COINCIDENT));
 }

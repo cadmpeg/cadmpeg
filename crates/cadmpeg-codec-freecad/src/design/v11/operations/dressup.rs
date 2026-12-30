@@ -26,7 +26,6 @@ use super::{
     NativeOption, Picked, Picks, RuleTerm, Selection, SelectionRule, Stating,
 };
 
-/// The design fillet of `read`, and whether a stored operand is not in it.
 pub(super) fn fillet(
     read: &ReadFillet,
     stating: &Stating<'_>,
@@ -41,8 +40,7 @@ pub(super) fn fillet(
                 read.radius,
                 read.radius.get(),
             ))),
-            profile: None,
-            weight: None,
+            ..FilletSection::new()
         },
         spine: None,
         hold: [None, None],
@@ -50,14 +48,11 @@ pub(super) fn fillet(
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![set],
-        controls: BlendControls::default(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Fillet::new(BlendControls::default())
     }));
     (operation, false)
 }
 
-/// The design chamfer of `read`, and whether a stored operand is not in it.
 pub(super) fn chamfer(
     read: &ReadChamfer,
     stating: &Stating<'_>,
@@ -76,26 +71,61 @@ pub(super) fn chamfer(
             angle: Some(stating.dimension("Angle", angle, angle.get())),
         },
     };
-    let set = ChamferSet {
-        edges: edges(&read.edges, stating, &mut dropped),
-        size: Some(size),
-        reference: None,
-        flip: Some(Dimension::Literal(read.flip)),
-        measure: None,
-    };
+    let sets = chamfer_sets(
+        &read.edges,
+        read.against.as_deref(),
+        &size,
+        read.flip,
+        stating,
+        &mut dropped,
+    );
+    let mut native_options = NativeOptions::new();
+    if read.flip && sets.iter().any(|set| set.flip.is_none()) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:FlipDirection"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        );
+    }
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Chamfer(Box::new(Chamfer {
-        sets: vec![set],
-        controls: BlendControls::default(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        sets,
+        native_options,
+        ..Chamfer::new(BlendControls::default())
     }));
     (operation, false)
 }
 
-/// The design shell of `read`, and whether a stored operand is not in it. A
-/// `PartDesign` thickness shells its base feature. A Part thickness shells the
-/// object its faces are in.
+pub(super) fn chamfer_sets(
+    read: &ReadEdges,
+    against: Option<&[bool]>,
+    size: &ChamferSize,
+    flip: bool,
+    stating: &Stating<'_>,
+    dropped: &mut Vec<&'static str>,
+) -> Vec<ChamferSet> {
+    let set = |edges, flip: Option<bool>| ChamferSet {
+        size: Some(size.clone()),
+        flip: flip.map(Dimension::Literal),
+        ..ChamferSet::new(edges)
+    };
+    if matches!(size, ChamferSize::Distance(_)) {
+        return vec![set(edges(read, stating, dropped), Some(flip))];
+    }
+    let sides = against.and_then(|against| Some((against, *against.first()?)));
+    let Some((against, first)) = sides else {
+        dropped.push("face that the first size of the chamfer is on");
+        return vec![set(edges(read, stating, dropped), None)];
+    };
+    [first, !first]
+        .into_iter()
+        .filter(|side| against.contains(side))
+        .filter_map(|side| {
+            let part = read.filtered(|place| against.get(place) == Some(&side))?;
+            Some(set(edges(&part, stating, dropped), Some(flip != side)))
+        })
+        .collect()
+}
+
 pub(super) fn thickness(
     read: &ReadThickness,
     stating: &Stating<'_>,
@@ -110,7 +140,6 @@ pub(super) fn thickness(
             .map(|picks| stating.selection(Some(picks), selection)),
         _ => None,
     };
-    // A positive length is not bound to the negation of a parameter.
     let value = read.wall().map(|wall| {
         if read.value.get() > 0.0 {
             stating.dimension("Value", wall, wall.get())
@@ -121,7 +150,6 @@ pub(super) fn thickness(
     });
     let operation = FeatureOperation::Shell(Box::new(ShellFeature {
         bodies,
-        removed: faces(&read.faces, stating, &mut dropped),
         thickness: Some(Thickness::OneSide {
             value,
             side: Some(if read.outward() {
@@ -130,18 +158,15 @@ pub(super) fn thickness(
                 WallSide::Inside
             }),
         }),
-        faces: Vec::new(),
         join: Some(offset_join(read.join)),
         face_meeting: read.intersection.map(face_meeting),
-        native_options: BTreeMap::new(),
         source_settings: offset_settings(read.mode, read.self_intersection, stating),
+        ..ShellFeature::new(faces(&read.faces, stating, &mut dropped))
     }));
     stating.note(&dropped, losses);
     (operation, false)
 }
 
-/// The corner law of an offset. Open CASCADE runs a tangent join on to the
-/// intersection of the neighbours.
 pub(super) fn offset_join(join: ReadOffsetJoin) -> OffsetJoin {
     match join {
         ReadOffsetJoin::Arc => OffsetJoin::Round,
@@ -157,7 +182,6 @@ pub(super) fn face_meeting(intersection: bool) -> FaceMeeting {
     }
 }
 
-/// The settings of an offset that its modeler stores and never reads.
 pub(super) fn offset_settings(
     mode: Option<ReadOffsetMode>,
     self_intersection: Option<bool>,
@@ -183,7 +207,6 @@ pub(super) fn offset_settings(
     mode.into_iter().chain(self_intersection).collect()
 }
 
-/// The design draft of `read`, and whether a stored operand is not in it.
 pub(super) fn draft(
     read: &ReadDraft,
     stating: &Stating<'_>,
@@ -195,8 +218,7 @@ pub(super) fn draft(
             relation,
         }),
         reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     };
     let neutral = Construction::<kinds::Plane> {
         inputs: vec![input(Relation::Coincident, &read.neutral)],
@@ -213,14 +235,14 @@ pub(super) fn draft(
         ReadPullSource::Link(selection) => (Relation::Parallel, selection),
     };
     let mut pull_input = input(relation.clone(), source);
-    if matches!(read.pull_source, ReadPullSource::Link(_))
-        && super::along_line(&mut pull_input, source, relation)
-    {
-        stating.assumed_pull.set(true);
+    if matches!(read.pull_source, ReadPullSource::Link(_)) {
+        super::along_line(&mut pull_input, source, relation);
     }
     let mut pull = Construction::<kinds::Direction>::new(vec![pull_input], read.pull);
     if read.reversed {
         pull = pull.flipped(stating.flag("Reversed", true));
+    } else {
+        pull.after = stating.flips("Reversed", false);
     }
     let mut dropped = Vec::new();
     let faces = faces(&read.faces, stating, &mut dropped);
@@ -228,25 +250,20 @@ pub(super) fn draft(
     let operation = FeatureOperation::Draft(Box::new(Draft {
         sets: vec![DraftSet {
             faces: Some(faces),
-            fixed: None,
             angle: Some(DraftAngle::One(stating.dimension(
                 "Angle",
                 read.angle,
                 read.angle.get(),
             ))),
+            ..DraftSet::new()
         }],
         pull: Some(pull),
         neutral: Some(neutral),
-        parting: None,
-        steps: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Draft::new()
     }));
     (operation, false)
 }
 
-/// The faces a selection names. A link that names an object and no face of it
-/// selects no face, so the selection is unread.
 fn faces(read: &ReadFaces, stating: &Stating<'_>, dropped: &mut Vec<&'static str>) -> SetSelection {
     let selection = &read.selection;
     let whole = selection
@@ -269,7 +286,7 @@ fn faces(read: &ReadFaces, stating: &Stating<'_>, dropped: &mut Vec<&'static str
     stating.selection(picks, selection)
 }
 
-fn edges<O: MemberOrder>(
+pub(super) fn edges<O: MemberOrder>(
     read: &ReadEdges,
     stating: &Stating<'_>,
     dropped: &mut Vec<&'static str>,
@@ -286,11 +303,7 @@ fn edges<O: MemberOrder>(
                 dropped.push("all edges of base");
                 return unread(None, &stating.anchor);
             };
-            Selection {
-                at,
-                picks,
-                native: None,
-            }
+            Selection::new(at, picks)
         }
         ReadEdges::Named {
             base,
@@ -314,15 +327,13 @@ fn edges<O: MemberOrder>(
             let mut names = vec![base.property.clone()];
             names.extend(numbers.map(|(property, _)| property.clone()));
             Selection {
-                at: stating.place_of(&stating.anchor, base),
-                picks: Picks::Named(picks),
                 native: names.try_into().ok(),
+                ..Selection::new(stating.place_of(&stating.anchor, base), Picks::Named(picks))
             }
         }
     }
 }
 
-/// Every edge of the one object `base` links.
 fn all_edges<O: MemberOrder>(base: &ReadSelection, stating: &Stating<'_>) -> Option<Picks<O>> {
     let [Some(link)] = base.links.as_slice() else {
         return None;
@@ -335,20 +346,17 @@ fn all_edges<O: MemberOrder>(base: &ReadSelection, stating: &Stating<'_>) -> Opt
         pick(stating.result(target)?, None)
     };
     Some(Picks::Rule {
-        terms: vec![RuleTerm {
-            rule: SelectionRule::Of {
+        terms: vec![RuleTerm::new(
+            SelectionRule::Of {
                 kind: NameKind::Edge,
             },
-            seeds: Members::new(vec![seed]).unwrap_or_default(),
-            propagation: None,
-        }],
+            Members::new(vec![seed]).unwrap_or_default(),
+        )],
         excluded: Vec::new(),
         resolved: None,
     })
 }
 
-/// The edges that the sub-elements of `base` name, or that `numbers` counts
-/// on the object it links.
 fn named_edges(
     base: &ReadSelection,
     numbers: Option<&[i32]>,

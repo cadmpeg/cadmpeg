@@ -8,28 +8,33 @@
 mod inversion;
 
 use cadmpeg_ir::eval::decode::{curve_point, curve_tangent};
+use cadmpeg_ir::eval::edge_range::closes_within_rounding;
+use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use inversion::CurveInverter;
 
-use super::placement::Placement;
+use crate::cached_values::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::geom::{combine, offset};
 use crate::reason::UnavailableReason;
 use crate::report::CurveKind;
 
-/// Gauss-Newton steps that move an accepted curve parameter to the foot point.
 // resource-cap: MAX_FOOT_POINT_STEPS = 4
 const MAX_FOOT_POINT_STEPS: usize = 16;
 
-/// A model-space chart of a curve.
+const FOOT_POINT_TRIALS: usize = 8;
+
 #[derive(Debug, Clone)]
 pub(crate) enum CurveShape {
-    /// `P = origin + t·direction`; `direction` has the curve's speed.
-    Line { origin: Point3, direction: Vector3 },
-    /// `P = center + a·cos t·e1 + b·sin t·e2` with unit orthogonal `e1`, `e2`.
+    Line {
+        origin: Point3,
+        direction: Vector3,
+    },
     Conic {
         center: Point3,
         e1: Vector3,
@@ -37,25 +42,22 @@ pub(crate) enum CurveShape {
         major: f64,
         minor: f64,
     },
-    /// One point.
-    Degenerate { point: Point3 },
-    /// Evaluated by the IR evaluators and mapped by the body placement.
+    Degenerate {
+        point: Point3,
+    },
     Evaluated,
-    /// No parameterization in this build.
     Unsupported(UnavailableReason),
 }
 
-/// A curve carrier in model space.
 #[derive(Debug)]
 pub(crate) struct CurveChart<'ir> {
     pub(crate) curve: &'ir Curve,
     pub(crate) kind: CurveKind,
     pub(crate) body: Placement,
-    /// The composed placement of the curve's chain and the body.
     pub(crate) placement: Placement,
     pub(crate) shape: CurveShape,
     nurbs: Option<&'ir cadmpeg_ir::geometry::nurbs::NurbsCurve>,
-    span_epoch: Option<u64>,
+    span_cache: super::column::CurveSpanCache,
 }
 
 impl Clone for CurveChart<'_> {
@@ -67,12 +69,11 @@ impl Clone for CurveChart<'_> {
             placement: self.placement,
             shape: self.shape.clone(),
             nurbs: self.nurbs,
-            span_epoch: self.span_epoch,
+            span_cache: self.span_cache.clone(),
         }
     }
 }
 
-/// The leaf of a curve's placement chain and the chain's composed placement.
 fn leaf(geometry: &SolvedCurveGeometry) -> Measure<(&SolvedCurveGeometry, Placement)> {
     let mut chain = Placement::identity();
     for transform in geometry.placements() {
@@ -98,7 +99,6 @@ fn solved_kind(geometry: &SolvedCurveGeometry) -> CurveKind {
 }
 
 impl<'ir> CurveChart<'ir> {
-    /// The chart of `curve` placed by `body`.
     pub(crate) fn new(curve: &'ir Curve, body: Placement) -> Measure<Self> {
         let (kind, placement, shape, nurbs) = match &curve.geometry {
             CurveGeometry::Procedural {
@@ -135,9 +135,14 @@ impl<'ir> CurveChart<'ir> {
                 )
             }
         };
-        let span_epoch = nurbs
-            .filter(|n| (1..=3).contains(&n.degree()))
-            .map(|_| super::column::next_curve_span_epoch());
+        let span_cache = if matches!(shape, CurveShape::Evaluated) {
+            nurbs.map_or(
+                super::column::CurveSpanCache::None,
+                super::column::CurveSpanCache::for_nurbs,
+            )
+        } else {
+            super::column::CurveSpanCache::None
+        };
         Ok(Self {
             curve,
             kind,
@@ -145,7 +150,7 @@ impl<'ir> CurveChart<'ir> {
             placement,
             shape,
             nurbs,
-            span_epoch,
+            span_cache,
         })
     }
 
@@ -221,18 +226,14 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
-    /// The curve's ID.
     pub(crate) fn id(&self) -> &'ir str {
         self.curve.id.as_str()
     }
 
-    /// The underlying NURBS leaf curve, if this chart wraps one.
     pub(crate) fn nurbs(&self) -> Option<&'ir cadmpeg_ir::geometry::nurbs::NurbsCurve> {
         self.nurbs
     }
 
-    /// Evaluate curve speeds `|C'(t)|` across `K` ordered nodes inside one
-    /// knot span using a single cache lock and `SoA` Horner loop.
     pub(crate) fn sample_speeds_batch<const K: usize>(
         &self,
         eval: &Eval<'_, '_>,
@@ -249,11 +250,10 @@ impl<'ir> CurveChart<'ir> {
             nurbs,
             xs,
             self.placement,
-            self.span_epoch,
+            &self.span_cache,
         )
     }
 
-    /// The parameter period of a closed curve.
     pub(crate) fn period(&self) -> Option<f64> {
         if matches!(self.shape, CurveShape::Conic { .. }) {
             return Some(std::f64::consts::TAU);
@@ -292,26 +292,22 @@ impl<'ir> CurveChart<'ir> {
             }
         };
         let (start, end) = (self.placement.point(start), self.placement.point(end));
-        let scale = start.distance(Point3::new(0.0, 0.0, 0.0)).max(1.0);
-        (start.distance(end) <= scale * (f64::EPSILON * 1024.0)).then_some(high - low)
+        closes_within_rounding(start, start.distance(end)).then_some(high - low)
     }
 
-    /// The finite parameter domain the carrier states, when it states one.
     pub(crate) fn domain(&self) -> Option<[f64; 2]> {
         if let Some(range) = self.curve.parameter_range {
             return Some(range.endpoints());
         }
         match self.curve.geometry.solved().map(leaf) {
             Some(Ok((SolvedCurveGeometry::Nurbs(nurbs), _))) => {
-                cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             }
             _ => None,
         }
     }
 
-    /// Parameters where the curve's smoothness may break: the knots of a
-    /// NURBS leaf.
     pub(crate) fn breaks(&self) -> Vec<f64> {
         match self.curve.geometry.solved().map(leaf) {
             Some(Ok((SolvedCurveGeometry::Nurbs(nurbs), _))) => nurbs.knots().to_vec(),
@@ -319,7 +315,6 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
-    /// Arithmetic scale of a continuous, nonperiodic spline of degree one to three.
     pub(crate) fn cubic_box_magnitude(&self) -> Option<f64> {
         let (SolvedCurveGeometry::Nurbs(nurbs), _) = self
             .curve
@@ -364,12 +359,43 @@ impl<'ir> CurveChart<'ir> {
         magnitude.is_finite().then_some(magnitude)
     }
 
-    /// The model-space point and first derivative at `t`, computed in one pass
-    /// for closed-form and NURBS curves.
+    fn cached_nurbs_point_and_tangent(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        local: &mut Option<super::column::CurveSpanPower>,
+    ) -> Measure<Option<(Point3, Vector3)>> {
+        let Some(nurbs) = self.nurbs else {
+            return Ok(None);
+        };
+        super::column::nurbs_curve_point_and_tangent_cached(
+            eval,
+            nurbs,
+            t,
+            &self.placement,
+            &self.span_cache,
+            local,
+        )
+    }
+
+    fn unsupported(&self, reason: UnavailableReason) -> MeasureFailure {
+        MeasureFailure::unavailable(reason, Some(self.id()), "the curve has no parameterization")
+    }
+
     pub(crate) fn point_and_tangent(
         &self,
         eval: &Eval<'_, '_>,
         t: f64,
+    ) -> Measure<(Point3, Vector3)> {
+        let mut local = None;
+        self.point_and_tangent_with_local(eval, t, &mut local)
+    }
+
+    fn point_and_tangent_with_local(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        local: &mut Option<super::column::CurveSpanPower>,
     ) -> Measure<(Point3, Vector3)> {
         match &self.shape {
             CurveShape::Line { origin, direction } => {
@@ -393,28 +419,15 @@ impl<'ir> CurveChart<'ir> {
             }
             CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0))),
             CurveShape::Evaluated => {
-                if let Some(nurbs) = self.nurbs {
-                    if let Some(evaluated) = super::column::nurbs_curve_point_and_tangent_cached(
-                        eval,
-                        nurbs,
-                        t,
-                        self.placement,
-                        self.span_epoch,
-                    )? {
-                        return Ok(evaluated);
-                    }
+                if let Some(evaluated) = self.cached_nurbs_point_and_tangent(eval, t, local)? {
+                    return Ok(evaluated);
                 }
                 Ok((self.point(eval, t)?, self.tangent(eval, t)?))
             }
-            CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
-                *reason,
-                Some(self.id()),
-                "the curve has no parameterization",
-            )),
+            CurveShape::Unsupported(reason) => Err(self.unsupported(*reason)),
         }
     }
 
-    /// The model-space point at `t`.
     pub(crate) fn point(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Point3> {
         match &self.shape {
             CurveShape::Line { origin, direction } => Ok(offset(*origin, direction.scale(t))),
@@ -433,16 +446,11 @@ impl<'ir> CurveChart<'ir> {
             }
             CurveShape::Degenerate { point } => Ok(*point),
             CurveShape::Evaluated => {
-                if let Some(nurbs) = self.nurbs {
-                    if let Some((point, _)) = super::column::nurbs_curve_point_and_tangent_cached(
-                        eval,
-                        nurbs,
-                        t,
-                        self.placement,
-                        self.span_epoch,
-                    )? {
-                        return Ok(point);
-                    }
+                let mut local = None;
+                if let Some((point, _)) =
+                    self.cached_nurbs_point_and_tangent(eval, t, &mut local)?
+                {
+                    return Ok(point);
                 }
                 eval.charge(1)?;
                 let local = match &self.curve.geometry {
@@ -457,15 +465,10 @@ impl<'ir> CurveChart<'ir> {
                 };
                 Ok(self.body.point(local.get()))
             }
-            CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
-                *reason,
-                Some(self.id()),
-                "the curve has no parameterization",
-            )),
+            CurveShape::Unsupported(reason) => Err(self.unsupported(*reason)),
         }
     }
 
-    /// The model-space derivative at `t`.
     pub(crate) fn tangent(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Vector3> {
         match &self.shape {
             CurveShape::Line { direction, .. } => Ok(*direction),
@@ -481,16 +484,11 @@ impl<'ir> CurveChart<'ir> {
             }
             CurveShape::Degenerate { .. } => Ok(Vector3::new(0.0, 0.0, 0.0)),
             CurveShape::Evaluated => {
-                if let Some(nurbs) = self.nurbs {
-                    if let Some((_, tangent)) = super::column::nurbs_curve_point_and_tangent_cached(
-                        eval,
-                        nurbs,
-                        t,
-                        self.placement,
-                        self.span_epoch,
-                    )? {
-                        return Ok(tangent);
-                    }
+                let mut local = None;
+                if let Some((_, tangent)) =
+                    self.cached_nurbs_point_and_tangent(eval, t, &mut local)?
+                {
+                    return Ok(tangent);
                 }
                 if matches!(
                     self.curve.geometry,
@@ -508,17 +506,10 @@ impl<'ir> CurveChart<'ir> {
                 })?;
                 Ok(self.body.vector(local.get()))
             }
-            CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
-                *reason,
-                Some(self.id()),
-                "the curve has no parameterization",
-            )),
+            CurveShape::Unsupported(reason) => Err(self.unsupported(*reason)),
         }
     }
 
-    /// The model-space second derivative at `t`; `None` for a curve with no
-    /// second-derivative evaluator: a procedural curve without a solved
-    /// cache, a degenerate curve, or one without a parameterization.
     pub(crate) fn second_derivative(
         &self,
         eval: &Eval<'_, '_>,
@@ -543,12 +534,14 @@ impl<'ir> CurveChart<'ir> {
             CurveShape::Evaluated => {
                 if let Some(nurbs) = self.nurbs {
                     eval.charge(1)?;
+                    let mut local = None;
                     if let Some(second) = super::column::nurbs_curve_second_derivative_cached(
                         eval,
                         nurbs,
                         t,
                         self.placement,
-                        self.span_epoch,
+                        &self.span_cache,
+                        &mut local,
                     )? {
                         return Ok(Some(second));
                     }
@@ -576,8 +569,6 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
-    /// The parameter of `point` on a closed-form chart, or `None` for an
-    /// evaluated chart.
     pub(crate) fn closed_form_parameter(&self, point: Point3) -> Option<f64> {
         match &self.shape {
             CurveShape::Line { origin, direction } => {
@@ -606,8 +597,6 @@ impl<'ir> CurveChart<'ir> {
         CurveInverter::new(basis)
     }
 
-    /// The parameter of a model point on the curve within `tolerance`, near
-    /// `seed`.
     pub(crate) fn parameter(
         &self,
         eval: &Eval<'_, '_>,
@@ -632,7 +621,7 @@ impl<'ir> CurveChart<'ir> {
                     let found = match inverter {
                         Some(inverter) if std::ptr::eq(inverter.curve(), nurbs) => inverter
                             .parameter(eval.ctx, local, tolerance / self.placement.scale, seed),
-                        _ => cadmpeg_ir::eval::nurbs_curve_parameter_near_point(
+                        _ => cadmpeg_ir::eval::nurbs_curve_witness_near_point(
                             eval.ctx,
                             nurbs,
                             local,
@@ -676,30 +665,24 @@ impl<'ir> CurveChart<'ir> {
         ) {
             return Ok(t);
         }
-        let clamp = |value: f64| {
-            self.domain()
-                .map_or(value, |[lower, upper]| value.clamp(lower, upper))
+        let Some(start) = FiniteReal::new(t) else {
+            return Ok(t);
         };
-        let mut best = (self.point(eval, t)?.distance(point), t);
-        let mut current = t;
-        for _ in 0..MAX_FOOT_POINT_STEPS {
-            let tangent = self.tangent(eval, current)?;
-            let speed = tangent.dot(tangent);
-            if !speed.is_finite() || speed <= 0.0 {
-                break;
-            }
-            let residual = self.point(eval, current)?.vector_from(point);
-            let next = clamp(current - residual.dot(tangent) / speed);
-            if !next.is_finite() || next == current {
-                break;
-            }
-            let distance = self.point(eval, next)?.distance(point);
-            if distance >= best.0 {
-                break;
-            }
-            best = (distance, next);
-            current = next;
-        }
-        Ok(best.1)
+        let search = FootSearch {
+            axes: [self.domain().map_or(FootAxis::Free, FootAxis::between)],
+            steps: MAX_FOOT_POINT_STEPS,
+            trials: FOOT_POINT_TRIALS,
+            reach: 0.0,
+        };
+        let mut last_span = None;
+        let foot = curve_foot(&search, point, start, |at| {
+            let (place, tangent) =
+                self.point_and_tangent_with_local(eval, at.get(), &mut last_span)?;
+            Ok::<_, MeasureFailure>(FinitePoint3::new(place).map(|point| FootJet {
+                partials: FiniteVector3::new(tangent).map(|tangent| [tangent]),
+                ..FootJet::new(point)
+            }))
+        })?;
+        Ok(foot.map_or(t, |foot| foot.parameters[0].get()))
     }
 }

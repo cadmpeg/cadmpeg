@@ -7,48 +7,43 @@
 //! is linear between those rows within its fit tolerance, and each row ends on
 //! the section that the record states for it.
 
-use crate::nurbs::core::surface_block;
-use crate::nurbs::reader::{millimetres, LEN_TO_MM};
+use crate::nurbs::proc_curve::{take_bounded_base_curve, BaseCurve};
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
+use crate::units::LEN_TO_MM;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::math::Point3;
 
-/// Smallest distance, in millimetres, that separates two points when the
-/// stored fit tolerance is smaller.
 const COINCIDENT_MM: f64 = 1e-9;
 
-/// The two directrices of a ruled two-section skin and the fit tolerance of
-/// its solved surface in millimetres.
 pub(super) struct RuledSkin {
     pub(super) first: NurbsCurve,
     pub(super) second: NurbsCurve,
     pub(super) fit_tolerance: f64,
 }
 
-/// The end points that a section descriptor states, in millimetres.
 struct Section {
     start: Point3,
     end: Point3,
     line: bool,
 }
 
-/// Read `scope`, the tokens of one `skinsur` subtype from its opening to its
-/// close, as a ruled two-section skin.
 pub(super) fn ruled_two_section_skin(scope: &[Token]) -> Option<RuledSkin> {
     let mut cur = Cur::at(scope, 2);
-    cur.take_long()?;
-    if [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?] != [false, true, false]
-        || cur.take_long()? != 2
-    {
+    let ruled = if cur.take_word("FALSE") {
+        cur.take_word("ISO") && cur.take_word("SKIN")
+    } else {
+        cur.take_long()?;
+        [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?] == [false, true, false]
+    };
+    if !ruled || cur.take_long()? != 2 {
         return None;
     }
     let sections = [section(&mut cur, 0.0)?, section(&mut cur, 1.0)?];
     if cur.take_long()? != 0 || cur.take_enum()? != 0 {
         return None;
     }
-    let (surface, end) = surface_block(scope, cur.pos())?;
-    cur.set_pos(end);
+    let surface = cur.take_surface_block()?;
     let fit_tolerance = cur.take_f64()? * LEN_TO_MM;
     for _ in 0..6 {
         if !cur.take_float_array()?.is_empty() {
@@ -66,9 +61,10 @@ pub(super) fn ruled_two_section_skin(scope: &[Token]) -> Option<RuledSkin> {
             return None;
         }
         if section.line
-            && row
-                .iter()
-                .any(|pole| distance_to_line(*pole, section.start, section.end) > tolerance)
+            && row.iter().any(|pole| {
+                let d = distance_to_line(*pole, section.start, section.end);
+                !d.is_finite() || d > tolerance
+            })
         {
             return None;
         }
@@ -89,79 +85,40 @@ pub(super) fn ruled_two_section_skin(scope: &[Token]) -> Option<RuledSkin> {
     })
 }
 
-/// One section: four `-1`, its section parameter, a curve descriptor with both
-/// bounds, a zero vector, and no support, law, or parameter curve.
 fn section(cur: &mut Cur<'_>, parameter: f64) -> Option<Section> {
     for expected in [-1.0, -1.0, -1.0, -1.0, parameter] {
         if cur.take_f64()? != expected {
             return None;
         }
     }
-    let kind = cur.take_ident()?;
-    let origin = millimetres(cur.take_position()?);
-    let section = match kind {
-        "straight" => {
-            let direction = millimetres(cur.take_vector3()?);
-            if cur.take_f64()? != 1.0 {
-                return None;
-            }
-            let [low, high] = bounds(cur)?;
-            let at = |t: f64| {
-                Point3::new(
-                    origin.x + direction.x * t,
-                    origin.y + direction.y * t,
-                    origin.z + direction.z * t,
-                )
-            };
-            Section {
-                start: at(low),
-                end: at(high),
-                line: true,
-            }
-        }
-        "ellipse" => {
-            let n = cur.take_vector3()?;
-            let major = millimetres(cur.take_vector3()?);
-            if cur.take_f64()? != 1.0 {
-                return None;
-            }
-            let [low, high] = bounds(cur)?;
-            // The second axis is `normal x major` for a circle.
-            let minor = Point3::new(
-                n[1] * major.z - n[2] * major.y,
-                n[2] * major.x - n[0] * major.z,
-                n[0] * major.y - n[1] * major.x,
-            );
-            let at = |t: f64| {
-                let (sin, cos) = t.sin_cos();
-                Point3::new(
-                    origin.x + major.x * cos + minor.x * sin,
-                    origin.y + major.y * cos + minor.y * sin,
-                    origin.z + major.z * cos + minor.z * sin,
-                )
-            };
-            Section {
-                start: at(low),
-                end: at(high),
-                line: false,
-            }
-        }
+    let (curve, bounds) = take_bounded_base_curve(cur)?;
+    let [Some(low), Some(high)] = bounds else {
+        return None;
+    };
+    let (curve, line) = match curve {
+        BaseCurve::Line(line) => (line.over([low, high])?, true),
+        BaseCurve::Conic(conic) => (conic.nurbs(bounds)?, false),
         _ => return None,
+    };
+    let poles = curve.control_points();
+    let section = Section {
+        start: poles.first()?.get(),
+        end: poles.last()?.get(),
+        line,
     };
     let zero = cur.take_vector3()?;
     if zero != [0.0; 3]
         || cur.take_ident()? != "null_surface"
         || cur.take_f64()? != 0.0
         || cur.take_str()? != "null_law"
-        || cur.take_ident()? != "null_pcurve"
     {
         return None;
     }
+    // A record without a revision integer ends the section at the law.
+    cur.take_word("null_pcurve");
     Some(section)
 }
 
-/// The rows of `surface` at the two ends of its v domain `[0, 1]`, when the
-/// surface is polynomial and linear in v within `tolerance`.
 fn boundary_rows(surface: &NurbsSurface, tolerance: f64) -> Option<[Vec<Point3>; 2]> {
     let v_degree = surface.v_degree();
     let degree = usize::try_from(v_degree).ok()?;
@@ -179,7 +136,6 @@ fn boundary_rows(surface: &NurbsSurface, tolerance: f64) -> Option<[Vec<Point3>;
         let first = surface.pole(u, 0)?.get();
         let last = surface.pole(u, degree)?.get();
         for (v, step) in (1..v_degree).zip(1..degree) {
-            // Equally spaced Bezier poles are a linear function of v.
             let t = f64::from(v) / f64::from(v_degree);
             let linear = Point3::new(
                 first.x + (last.x - first.x) * t,
@@ -196,18 +152,6 @@ fn boundary_rows(surface: &NurbsSurface, tolerance: f64) -> Option<[Vec<Point3>;
     Some(rows)
 }
 
-fn bounds(cur: &mut Cur<'_>) -> Option<[f64; 2]> {
-    let mut values = [0.0; 2];
-    for value in &mut values {
-        if !cur.take_bool()? {
-            return None;
-        }
-        *value = cur.take_f64()?;
-    }
-    Some(values)
-}
-
-/// The distance from `left`, in millimetres, to `right`, in millimetres.
 fn distance(left: Point3, right: Point3) -> f64 {
     (left.x - right.x)
         .hypot(left.y - right.y)
@@ -218,6 +162,9 @@ fn distance_to_line(at: Point3, start: Point3, end: Point3) -> f64 {
     let along = [end.x - start.x, end.y - start.y, end.z - start.z];
     let offset = [at.x - start.x, at.y - start.y, at.z - start.z];
     let length = along[0].hypot(along[1]).hypot(along[2]);
+    if length == 0.0 {
+        return distance(at, start);
+    }
     let cross = [
         along[1] * offset[2] - along[2] * offset[1],
         along[2] * offset[0] - along[0] * offset[2],
@@ -231,80 +178,83 @@ mod tests {
     use super::ruled_two_section_skin;
     use crate::sab::Token;
 
-    fn straight(parameter: f64, height: f64) -> Vec<Token> {
-        let mut tokens = vec![Token::Double(-1.0); 4];
-        tokens.extend([
-            Token::Double(parameter),
-            Token::Ident("straight".into()),
-            Token::Position([1.0, 0.0, height]),
-            Token::Vector3([0.0, 1.0, 0.0]),
-            Token::Double(1.0),
-            Token::True,
-            Token::Double(0.0),
-            Token::True,
-            Token::Double(2.0),
-            Token::Vector3([0.0; 3]),
-            Token::Ident("null_surface".into()),
-            Token::Double(0.0),
-            Token::Str("null_law".into()),
-            Token::Ident("null_pcurve".into()),
-        ]);
-        tokens
-    }
-
-    /// A skin between two parallel lines 2 cm apart, degree 1 along the
-    /// sections and degree 2 across them. `bulge` moves the middle row of
-    /// poles off the ruled surface, in centimetres.
-    fn skin(bulge: f64) -> Vec<Token> {
-        let mut tokens = vec![
+    fn two_section_skin_scope(direction: [f64; 3], mid_pole: [f64; 3], end_x: f64) -> Vec<Token> {
+        let mut scope = vec![
             Token::SubtypeOpen,
             Token::Ident("skinsur".into()),
-            Token::Long(0),
-            Token::False,
-            Token::True,
-            Token::False,
+            Token::Ident("FALSE".into()),
+            Token::Ident("ISO".into()),
+            Token::Ident("SKIN".into()),
             Token::Long(2),
         ];
-        tokens.extend(straight(0.0, 0.0));
-        tokens.extend(straight(1.0, 2.0));
-        tokens.extend([Token::Long(0), Token::Enum(0), Token::Ident("nubs".into())]);
-        tokens.extend([Token::Long(1), Token::Long(2)]);
-        tokens.extend(vec![Token::Enum(0); 4]);
-        tokens.extend([Token::Long(2), Token::Long(2)]);
-        for multiplicity in [1, 2] {
-            for knot in [0.0, 1.0] {
-                tokens.extend([Token::Double(knot), Token::Long(multiplicity)]);
+        for parameter in [0.0, 1.0] {
+            for value in [-1.0, -1.0, -1.0, -1.0, parameter] {
+                scope.push(Token::Double(value));
             }
+            scope.extend([
+                Token::Ident("straight".into()),
+                Token::Position([0.0, 0.0, parameter]),
+                Token::Vector3(direction),
+                Token::True,
+                Token::Double(0.0),
+                Token::True,
+                Token::Double(1.0),
+                Token::Vector3([0.0, 0.0, 0.0]),
+                Token::Ident("null_surface".into()),
+                Token::Double(0.0),
+                Token::Str("null_law".into()),
+            ]);
         }
-        for (x, z) in [(1.0, 0.0), (1.0 + bulge, 1.0), (1.0, 2.0)] {
-            for y in [0.0, 2.0] {
-                tokens.extend([Token::Double(x), Token::Double(y), Token::Double(z)]);
-            }
+        // Degree-2 u, degree-1 v Bezier surface with v-major pole layout.
+        scope.extend([
+            Token::Long(0),
+            Token::Enum(0),
+            Token::Ident("nubs".into()),
+            Token::Long(2),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(2),
+            Token::Double(1.0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+        ]);
+        for [x, y, z] in [
+            [0.0, 0.0, 0.0],
+            mid_pole,
+            [end_x, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [end_x * 0.5, 0.0, 1.0],
+            [end_x, 0.0, 1.0],
+        ] {
+            scope.extend([Token::Double(x), Token::Double(y), Token::Double(z)]);
         }
-        tokens.push(Token::Double(1e-6));
-        tokens.extend(vec![Token::Long(0); 6]);
-        tokens.push(Token::SubtypeClose);
-        tokens
+        scope.push(Token::Double(0.001));
+        for _ in 0..6 {
+            scope.push(Token::Long(0));
+        }
+        scope.push(Token::SubtypeClose);
+        scope
     }
 
     #[test]
-    fn a_linear_skin_states_its_two_boundary_rows() {
-        let skin = ruled_two_section_skin(&skin(0.0)).unwrap();
-        for (curve, height) in [(skin.first, 0.0), (skin.second, 20.0)] {
-            let poles = curve
-                .control_points()
-                .into_iter()
-                .map(|pole| {
-                    let pole = pole.get();
-                    [pole.x, pole.y, pole.z]
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(poles, [[10.0, 0.0, height], [10.0, 20.0, height]]);
-        }
-    }
-
-    #[test]
-    fn a_skin_that_leaves_the_ruled_surface_is_not_typed() {
-        assert!(ruled_two_section_skin(&skin(0.1)).is_none());
+    fn degenerate_straight_section_rejects_curved_boundary_row() {
+        let valid = two_section_skin_scope([1.0, 0.0, 0.0], [0.5, 0.0, 0.0], 1.0);
+        assert!(
+            ruled_two_section_skin(&valid).is_some(),
+            "control fixture must parse as a ruled two-section skin"
+        );
+        // Zero direction with bounds [0.0, 1.0] gives section.start == section.end;
+        // a bulging interior pole must not pass via 0.0 / 0.0 = NaN.
+        let degenerate = two_section_skin_scope([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], 0.0);
+        assert!(ruled_two_section_skin(&degenerate).is_none());
     }
 }

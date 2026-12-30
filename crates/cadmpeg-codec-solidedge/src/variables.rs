@@ -12,28 +12,25 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{number_length, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{
-    AddOp, Expression, ExpressionDialect, MulOp, Neutral, Node, UnaryOp,
-};
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ops::sketch::SketchRelation;
+use cadmpeg_ir::design::expr::{CanonicalText, Expression, ExpressionDialect, Neutral, Node};
+use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::ops::sketch::{Planar, RadialMeasure, SketchConstraint, SketchRelation};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
+use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::Unstated;
 
-use crate::extents::MM_PER_M;
-use crate::features::feature_id;
+use crate::dimension::{diameter, parse_jdim_tail};
+use crate::feature_list::feature_id;
 use crate::layout::{
     assoc_relation_header, assoc_relation_port, double_value_object, jdim_kind_header,
     name_manager_header,
@@ -41,38 +38,29 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{constraint_id, sketch_profile_ids};
+use crate::slots::DOUBLE_CLASSES;
+use crate::units::MM_PER_M;
+use crate::{counted_rows, counted_span, counted_words};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];
 const ASSOC_RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
-const DOUBLE_CLASSES: [&str; 2] = ["Double Value Object", "CLSID_JDoubleValue"];
 const DIMENSION_CLASSES: [&str; 2] = ["CLSID_JDim", "JDim Object"];
 
 const NM_TAG_NONE: u32 = 0;
 const NM_TAG_GROUP: u32 = 1;
 const NM_TAG_FEATURE: u32 = 2;
 const NM_TAG_FEATURE_SUB: u32 = 3;
-/// System `Name Manager object` groups omitted from design parameters:
-/// physical properties (3), weld-bead properties (5), mass/inertia properties
-/// (7), and material thermal/mechanical properties (8).
+const NM_TAG_PROFILE_PLANE: u32 = 5;
+const NM_PROFILE_PLANE_WORDS: usize = 8;
+const NM_MIN_ENTRY_LEN: usize = 8;
+const NM_COPY_SUFFIX: char = '_';
+const NM_PHYSICAL_PROPERTIES: [&str; 2] =
+    ["PhysicalProperties_Density", "PhysicalProperties_Accuracy"];
 const NM_SYSTEM_GROUPS: [u32; 4] = [3, 5, 7, 8];
 const NM_SHEET_METAL_GROUP: u32 = 4;
 
-/// `Double Value Object` flag marking a shadow copy mirroring a grouped system
-/// variable when listed with `tag == 0`.
 const DVO_FLAG_SHADOW: u16 = 0x0100;
-/// `Double Value Object` flag marking a numeric sheet-metal quantity rather
-/// than an internal option code.
 const DVO_FLAG_SHEET_NUMERIC: u16 = 0x0200;
-
-const JDIM_MARKER: [u8; 2] = [0x01, 0x00];
-const JDIM_TAIL_KIND_PLAIN: u8 = 0x01;
-const JDIM_TAIL_KIND_ALT: u8 = 0x0F;
-const JDIM_TAIL_STR_ORDER: [u8; 5] = [0x10, 0x04, 0x02, 0x01, 0x08];
-const JDIM_TAIL_COMMENT_BIT: u8 = 0x10;
-const JDIM_TAIL_KNOWN_BITS: u8 = 0x1F;
-const JDIM_TAIL_MAX_BACKSCAN: usize = 300;
-const JDIM_TAIL_MIN_ZERO_LEN: usize = 36;
-const JDIM_TAIL_MAX_ZERO_LEN: usize = 74;
 
 const ASSOC_PORT_OUTPUT: u16 = 0x4000;
 const ASSOC_PORT_INPUT: u16 = 0x8000;
@@ -94,21 +82,18 @@ const MAX_ASSOC_PORTS: usize = 64;
 const MAX_ASSOC_SIG_BYTES: usize = 256;
 // resource-cap: MAX_ASSOC_TEXT_UNITS = 1
 const MAX_ASSOC_TEXT_UNITS: usize = 4096;
-// resource-cap: MAX_JDIM_STR_UNITS = 1
-const MAX_JDIM_STR_UNITS: usize = 128;
-// resource-cap: MAX_EXPR_DEPTH = 1
-const MAX_EXPR_DEPTH: usize = 64;
 
-/// Ownership tag of a `Name Manager object` entry.
+const SAME_VALUE_TOLERANCE: f64 = 1e-9;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum OwnerTag {
     None,
+    Unstated,
     Group { group: u32 },
     Feature { refs: Vec<u32> },
     FeatureSub { refs: Vec<u32> },
 }
 
-/// One row of the `Name Manager object` variable table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NameEntry {
     object_id: u32,
@@ -116,7 +101,11 @@ struct NameEntry {
     owner: OwnerTag,
 }
 
-/// One parsed `Assoc subsystem Standard Relation implementation` formula.
+struct NameTable {
+    entries: Vec<NameEntry>,
+    unread: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RelationFormula {
     output: u32,
@@ -124,7 +113,11 @@ struct RelationFormula {
     text: String,
 }
 
-/// The value of a variable object, in the canonical unit of its quantity.
+struct FormulaRecords {
+    formulas: BTreeMap<u32, RelationFormula>,
+    external_links: BTreeMap<u32, u32>,
+}
+
 #[derive(Debug, Clone)]
 struct ReadValue {
     kind: Option<ValueKind>,
@@ -132,15 +125,23 @@ struct ReadValue {
     comment: Option<String>,
 }
 
-/// Emitted parameter metadata used by formula translation and feature-slot
-/// linking.
 pub(super) struct BoundParam {
     pub(super) id: ParameterId,
-    pub(super) quantity: Option<Quantity>,
+    pub(super) kind: Option<ValueKind>,
     pub(super) value: Option<f64>,
 }
 
-/// A variable entry retained for projection into `ir.design.parameters`.
+impl BoundParam {
+    fn reference(&self) -> ParameterRef {
+        ParameterRef::new(RefTarget::Parameter(self.id.clone()))
+    }
+
+    fn holds(&self, stored: f64, quantity: Quantity) -> bool {
+        self.kind == Some(ValueKind::Quantity(quantity))
+            && self.value.is_some_and(|value| same_value(stored, value))
+    }
+}
+
 struct KeptEntry {
     ordinal: u32,
     entry: NameEntry,
@@ -148,17 +149,55 @@ struct KeptEntry {
     read: Option<ReadValue>,
 }
 
-/// Projects named document variables, feature/sketch dimensions, and formula
-/// relations from `cluster` into `ir.design.parameters`.
-///
-/// If the space map, type table, or cluster header fails to parse, returns
-/// `Ok(())` without emitting a duplicate loss (`feature.storage-unread`
-/// already reports unreadable cluster storage).
+mod sketch_dimensions;
+
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     definition: &ProductDefinitionId,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let (formulas, external_links) = collect_formulas(ctx, cluster, types, losses);
+    let records = FormulaRecords {
+        formulas,
+        external_links,
+    };
+    project_named(ctx, cluster, types, definition, &records, ir, losses)?;
+    sketch_dimensions::project(ctx, cluster, types, definition, &records, ir, losses)?;
+    let scope_sketches = sketch_profiles_in_scope(ir, &features_in_scope(ir, definition));
+    let by_oid = bound_parameters(ir, definition);
+    let dim_links = by_oid
+        .iter()
+        .filter_map(|(&member, parameter)| {
+            cluster.object_of_classes(types, member, &DIMENSION_CLASSES)?;
+            let Some(ValueKind::Quantity(quantity @ (Quantity::LENGTH | Quantity::ANGLE))) =
+                parameter.kind
+            else {
+                return None;
+            };
+            Some((member, (parameter.id.clone(), quantity, parameter.value?)))
+        })
+        .collect();
+    link_sketch_dimensions(
+        &scope_sketches,
+        &dim_links,
+        &by_oid,
+        &records.formulas,
+        &records.external_links,
+        ir,
+        losses,
+    );
+    Ok(())
+}
+
+fn project_named(
+    ctx: &DecodeContext<'_>,
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    definition: &ProductDefinitionId,
+    records: &FormulaRecords,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -169,32 +208,27 @@ pub(crate) fn project(
     }) else {
         return Ok(());
     };
-    let entries = match parse_name_manager(ctx, manager.bytes) {
-        Ok(entries) => entries,
-        Err(reason) => {
-            losses.push(SolidEdgeLossCode::ParametersUnread.note(format!(
-                "the Name Manager object {:#x} does not read: {reason}; no parameters are \
-                 transferred",
-                manager.id
-            )));
+    let NameTable { entries, unread } = parse_name_manager(manager.bytes);
+    if let Some(reason) = unread {
+        losses.push(SolidEdgeLossCode::ParametersUnread.note(format!(
+            "the Name Manager object {:#x} does not read past its first {} entries: {reason}; the \
+             later parameters are not transferred",
+            manager.id,
+            entries.len()
+        )));
+        if entries.is_empty() {
             return Ok(());
         }
-    };
-    let (formulas, external_links) = collect_formulas(ctx, cluster, types, losses);
-    let kept = filter_entries(ctx, cluster, types, entries, losses);
+    }
+    let FormulaRecords {
+        formulas,
+        external_links,
+    } = records;
     let existing_features = features_in_scope(ir, definition);
+    let scope_sketches = sketch_profiles_in_scope(ir, &existing_features);
+    let diameters = sketch_diameters(ir, &scope_sketches);
+    let kept = filter_entries(ctx, cluster, types, entries, &diameters, losses);
     if kept.is_empty() {
-        if !formulas.is_empty() || !external_links.is_empty() {
-            link_sketch_dimensions(
-                &existing_features,
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                &formulas,
-                &external_links,
-                ir,
-                losses,
-            );
-        }
         return Ok(());
     }
     let def_units = ir
@@ -206,32 +240,21 @@ pub(crate) fn project(
     let by_oid: BTreeMap<u32, BoundParam> = kept
         .iter()
         .map(|item| {
-            let (quantity, value) = match &item.read {
-                Some(read) => {
-                    let qty = match &read.kind {
-                        Some(ValueKind::Quantity(q)) => Some(*q),
-                        _ => None,
-                    };
-                    let val = FiniteReal::new(read.value).map(FiniteReal::get);
-                    (qty, val)
-                }
-                None => (None, None),
+            let read = item.read.as_ref();
+            let parameter = BoundParam {
+                id: item.id.clone(),
+                kind: read.and_then(|read| read.kind.clone()),
+                value: read
+                    .map(|read| read.value)
+                    .filter(|value| value.is_finite()),
             };
-            (
-                item.entry.object_id,
-                BoundParam {
-                    id: item.id.clone(),
-                    quantity,
-                    value,
-                },
-            )
+            (item.entry.object_id, parameter)
         })
         .collect();
 
     let Some(dialect) = NonBlankString::new("solidedge").map(ExpressionDialect::Native) else {
         return Ok(());
     };
-    let mut dim_links = BTreeMap::new();
     let mut emitted = false;
     for item in kept {
         ctx.charge_entities(1, "project Solid Edge parameter")?;
@@ -243,10 +266,6 @@ pub(crate) fn project(
             ),
             None => (None, None),
         };
-        let target_quantity = match &kind {
-            Some(ValueKind::Quantity(q)) => Some(*q),
-            _ => None,
-        };
         if let Some(&rel_id) = external_links.get(&item.entry.object_id) {
             losses.push(SolidEdgeLossCode::ParameterExpressionUnread.note(format!(
                 "variable object {:#x} is driven by relation object {:#x} with a 0M external link; \
@@ -256,112 +275,67 @@ pub(crate) fn project(
         }
         let expression = match formulas.get(&item.entry.object_id) {
             Some(formula) => {
-                build_formula_expression(formula, &by_oid, target_quantity, &dialect, losses)
+                build_formula_expression(formula, &by_oid, kind.as_ref(), &dialect, losses)
             }
             None => build_literal_expression(item.read.as_ref(), def_units.as_ref(), &dialect),
         };
-        if let Some(read) = &item.read {
-            let is_jdim = cluster
-                .object(item.entry.object_id)
-                .and_then(|object| types.class_name(object.form, object.flags))
-                .is_some_and(|class| DIMENSION_CLASSES.contains(&class));
-            if is_jdim {
-                if let Some(ValueKind::Quantity(qty @ (Quantity::LENGTH | Quantity::ANGLE))) =
-                    read.kind
-                {
-                    dim_links.insert(item.entry.object_id, (item.id.clone(), qty, read.value));
-                }
-            }
-        }
         ir.design.parameters.push(DesignParameter {
-            id: item.id,
-            scope: definition.clone(),
             owner,
             position: Some(item.ordinal),
             name: NonBlankString::new(item.entry.name),
             kind,
-            unit: None,
-            definition: ParameterDefinition::Expression(expression),
             value,
-            display: None,
-            tolerance: None,
-            decimals: None,
             comment: item.read.and_then(|read| read.comment),
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
+            ..DesignParameter::new(
+                item.id,
+                definition.clone(),
+                ParameterDefinition::Expression(expression),
+            )
         });
         emitted = true;
     }
     if emitted {
         ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
-        ensure_scope(ir, definition);
         links::link_feature_inputs(cluster, types, &existing_features, &by_oid, ir, losses);
-        link_sketch_dimensions(
-            &existing_features,
-            &dim_links,
-            &by_oid,
-            &formulas,
-            &external_links,
-            ir,
-            losses,
-        );
     }
     Ok(())
 }
 
-fn features_in_scope(ir: &CadIr, definition: &ProductDefinitionId) -> BTreeSet<FeatureId> {
-    let containers: BTreeMap<_, _> = ir
-        .design
-        .containers
+fn bound_parameters(ir: &CadIr, definition: &ProductDefinitionId) -> BTreeMap<u32, BoundParam> {
+    ir.design
+        .parameters
         .iter()
-        .map(|container| (container.id(), container))
-        .collect();
-    let mut stack = Vec::new();
-    for scope in &ir.design.scopes {
-        if scope.definition == *definition {
-            stack.extend(scope.roots.iter().cloned());
-        }
-    }
-    let mut seen = BTreeSet::new();
-    let mut features = BTreeSet::new();
-    while let Some(container_id) = stack.pop() {
-        if !seen.insert(container_id.clone()) {
-            continue;
-        }
-        let Some(container) = containers.get(&container_id) else {
-            continue;
-        };
-        for member in container.members() {
-            match member {
-                Member::Feature(id) => {
-                    features.insert(id.clone());
-                }
-                Member::Container(nested) => stack.push(nested.clone()),
+        .filter(|parameter| parameter.scope == *definition)
+        .filter_map(|parameter| {
+            let (_, key) = parameter.id.as_str().rsplit_once('#')?;
+            let member = key.parse::<u32>().ok()?;
+            if parameter.id != parameter_id(member) {
+                return None;
             }
-        }
-    }
-    features
+            Some((
+                member,
+                BoundParam {
+                    id: parameter.id.clone(),
+                    kind: parameter.kind.clone(),
+                    value: match &parameter.value {
+                        Some(ParameterValue::Number(value)) => Some(value.get()),
+                        _ => None,
+                    },
+                },
+            ))
+        })
+        .collect()
 }
 
-fn ensure_scope(ir: &mut CadIr, definition: &ProductDefinitionId) {
-    if ir
-        .design
+fn features_in_scope(ir: &CadIr, definition: &ProductDefinitionId) -> BTreeSet<FeatureId> {
+    let timelines = Timelines::new(&ir.design);
+    ir.design
         .scopes
         .iter()
-        .all(|scope| scope.definition != *definition)
-    {
-        ir.design.scopes.push(DesignScope {
-            definition: definition.clone(),
-            roots: Vec::new(),
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: Some(Unstated::Members),
-        });
-    }
+        .filter(|scope| scope.definition == *definition)
+        .flat_map(|scope| timelines.of(scope).features)
+        .map(|at| at.feature.clone())
+        .collect()
 }
 
 fn parameter_id(object_id: u32) -> ParameterId {
@@ -377,7 +351,7 @@ fn feature_owner(
 ) -> Option<ParameterOwner> {
     let refs = match tag {
         OwnerTag::Feature { refs, .. } | OwnerTag::FeatureSub { refs, .. } => refs,
-        OwnerTag::None | OwnerTag::Group { .. } => return None,
+        OwnerTag::None | OwnerTag::Unstated | OwnerTag::Group { .. } => return None,
     };
     if refs.len() != 1 {
         return None;
@@ -388,18 +362,18 @@ fn feature_owner(
         .then_some(ParameterOwner::Feature(id))
 }
 
-/// Applies the inclusion filter separating user variables and feature/sketch
-/// dimensions from system-computed properties, shadow copies, enum codes, and
-/// unnamed internal constants.
 fn filter_entries(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     entries: Vec<NameEntry>,
+    diameters: &BTreeMap<u32, f64>,
     losses: &mut Vec<LossNote>,
 ) -> Vec<KeptEntry> {
+    let copies = unstated_copies(cluster, &entries);
     let mut seen_names = BTreeSet::new();
     let mut kept = Vec::new();
+    let mut assumed = Vec::new();
     for (index, entry) in entries.into_iter().enumerate() {
         let Ok(ordinal) = u32::try_from(index) else {
             break;
@@ -408,6 +382,9 @@ fn filter_entries(
             if NM_SYSTEM_GROUPS.contains(&group) {
                 continue;
             }
+        }
+        if copies.contains(&entry.object_id) {
+            continue;
         }
         let Some(object) = cluster.object(entry.object_id) else {
             losses.push(SolidEdgeLossCode::ParametersUnread.note(format!(
@@ -486,7 +463,13 @@ fn filter_entries(
         let read = if is_double {
             read_double_value(object.bytes)
         } else {
-            read_dimension_value(ctx, object.bytes)
+            let circle = diameters.get(&entry.object_id);
+            read_dimension_value(ctx, object.bytes, circle).map(|(read, by_form)| {
+                if by_form {
+                    assumed.push(trimmed.to_owned());
+                }
+                read
+            })
         };
         if read.is_none() {
             losses.push(SolidEdgeLossCode::ParameterValueUnread.note(format!(
@@ -500,6 +483,13 @@ fn filter_entries(
             entry,
             read,
         });
+    }
+    if !assumed.is_empty() {
+        losses.push(SolidEdgeLossCode::ParameterDiameterAssumed.note(format!(
+            "a diameter dimension without a trailing value and without a sketch circle is read \
+             as its driving state gives it, which no other value confirms: {}",
+            assumed.join(", ")
+        )));
     }
     kept
 }
@@ -526,13 +516,24 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
     })
 }
 
-fn read_dimension_value(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<ReadValue> {
+/// The value of a `CLSID_JDim` object, where `circle` is the diameter in
+/// millimetres that its sketch dimension states, and whether only the diameter
+/// form states it.
+fn read_dimension_value(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    circle: Option<&f64>,
+) -> Option<(ReadValue, bool)> {
     let kind_byte = *bytes.get(jdim_kind_header::KIND)?;
     let primary = crate::dimension::value(bytes);
     let tail = parse_jdim_tail(ctx, bytes);
-    let raw = match kind_byte {
-        4 | 5 => tail.as_ref().map(|(value, _)| *value).or(primary)?,
-        _ => primary.or_else(|| tail.as_ref().map(|(value, _)| *value))?,
+    let trailing = tail.as_ref().map(|(value, _)| *value);
+    let (raw, by_form) = match kind_byte {
+        4 | 5 => {
+            let circle = circle.map(|circle| circle / MM_PER_M);
+            diameter(bytes, primary, trailing, circle)?
+        }
+        _ => (primary.or(trailing)?, false),
     };
     if !raw.is_finite() {
         return None;
@@ -543,231 +544,154 @@ fn read_dimension_value(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<ReadVal
         3 | 7 => (Some(ValueKind::Quantity(Quantity::ANGLE)), raw),
         _ => (None, raw),
     };
-    Some(ReadValue {
+    let read = ReadValue {
         kind,
         value,
         comment,
-    })
+    };
+    Some((read, by_form))
 }
 
-/// Reads the trailing `(f64 value, 0x01 0x00 <kind> <flags>, optional UTF-16LE
-/// strings, zero tail)` block of a `CLSID_JDim` object.
-pub(crate) fn parse_jdim_tail(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-) -> Option<(f64, Option<String>)> {
-    let len = bytes.len();
-    if len >= 12 {
-        let mpos = len - 4;
-        if bytes[mpos..mpos + 2] == JDIM_MARKER
-            && matches!(bytes[mpos + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            && bytes[mpos + 3] == 0
-        {
-            if let Some(value) = View::f64_le_at(bytes, mpos - 8).filter(|v| v.is_finite()) {
-                return Some((value, None));
-            }
-        }
-    }
-    for tlen in (JDIM_TAIL_MIN_ZERO_LEN..=JDIM_TAIL_MAX_ZERO_LEN).step_by(2) {
-        let Some(end) = len.checked_sub(tlen) else {
-            break;
-        };
-        if end < 20 {
-            break;
-        }
-        if bytes[end] > 3
-            || bytes[end + 1..end + 4] != [0, 0, 0]
-            || bytes[end + 4..].iter().any(|byte| *byte != 0)
-        {
-            continue;
-        }
-        let mpos = end - 4;
-        if bytes[mpos..mpos + 2] == JDIM_MARKER
-            && matches!(bytes[mpos + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            && bytes[mpos + 3] == 0
-        {
-            if let Some(value) = View::f64_le_at(bytes, mpos - 8).filter(|v| v.is_finite()) {
-                return Some((value, None));
-            }
-        }
-        let floor = end
-            .checked_sub(JDIM_TAIL_MAX_BACKSCAN)
-            .unwrap_or(16)
-            .max(16);
-        let Some(mut scan) = end.checked_sub(6) else {
-            continue;
-        };
-        while scan >= floor {
-            if bytes[scan..scan + 2] == JDIM_MARKER
-                && matches!(bytes[scan + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            {
-                let flags = bytes[scan + 3];
-                if flags != 0 && (flags & !JDIM_TAIL_KNOWN_BITS) == 0 {
-                    let mut comment = None;
-                    if parse_jdim_tail_strings(ctx, bytes, scan + 4, end, flags, &mut comment) {
-                        if let Some(value) =
-                            View::f64_le_at(bytes, scan - 8).filter(|v| v.is_finite())
-                        {
-                            return Some((value, comment));
-                        }
-                    }
-                }
-            }
-            if scan == 0 {
-                break;
-            }
-            scan -= 1;
-        }
-    }
-    None
+/// The objects of entries without an owner that hold a physical property or
+/// the `_` copy of another entry with the same value and unit.
+fn unstated_copies(cluster: &Cluster<'_>, entries: &[NameEntry]) -> BTreeSet<u32> {
+    let stored = |id: u32| {
+        cluster
+            .object(id)?
+            .bytes
+            .get(double_value_object::VALUE..double_value_object::FLAGS)
+    };
+    let values: BTreeMap<&str, Option<&[u8]>> = entries
+        .iter()
+        .map(|entry| (entry.name.as_str(), stored(entry.object_id)))
+        .collect();
+    entries
+        .iter()
+        .filter(|entry| entry.owner == OwnerTag::Unstated)
+        .filter(|entry| {
+            let original = entry.name.strip_suffix(NM_COPY_SUFFIX);
+            NM_PHYSICAL_PROPERTIES.contains(&original.unwrap_or(&entry.name))
+                || original
+                    .and_then(|original| values.get(original))
+                    .is_some_and(|value| value.is_some() && *value == stored(entry.object_id))
+        })
+        .map(|entry| entry.object_id)
+        .collect()
 }
 
-fn parse_jdim_tail_strings(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    mut at: usize,
-    end: usize,
-    flags: u8,
-    comment: &mut Option<String>,
-) -> bool {
-    *comment = None;
-    for bit in JDIM_TAIL_STR_ORDER {
-        if flags & bit == 0 {
-            continue;
+fn parse_name_manager(bytes: &[u8]) -> NameTable {
+    let count = match name_entry_count(bytes) {
+        Ok(count) => count,
+        Err(reason) => {
+            return NameTable {
+                entries: Vec::new(),
+                unread: Some(reason),
+            }
         }
-        let Some(next) = at.checked_add(4) else {
-            return false;
-        };
-        if next > end {
-            return false;
-        }
-        let Some(units) = View::u32_le_at(bytes, at).and_then(|v| usize::try_from(v).ok()) else {
-            return false;
-        };
-        at = next;
-        if units == 0 || units > MAX_JDIM_STR_UNITS {
-            return false;
-        }
-        let Some(width) = units.checked_mul(2) else {
-            return false;
-        };
-        let Some(raw_end) = at.checked_add(width) else {
-            return false;
-        };
-        if raw_end > end {
-            return false;
-        }
-        let Some(raw) = bytes.get(at..raw_end) else {
-            return false;
-        };
-        let Ok(text) = ctx.utf16le_text(raw, units, false, "Solid Edge dimension string") else {
-            return false;
-        };
-        if bit == JDIM_TAIL_COMMENT_BIT && !text.is_empty() {
-            *comment = Some(text);
-        }
-        at = raw_end;
+    };
+    let owned = parse_name_entries(bytes, count, read_owner);
+    if owned.unread.is_none() {
+        return owned;
     }
-    at == end
+    let unowned = parse_name_entries(bytes, count, |_, _, _| Ok(OwnerTag::Unstated));
+    if unowned.unread.is_none() {
+        return unowned;
+    }
+    owned
 }
 
-fn parse_name_manager(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameEntry>, String> {
+fn name_entry_count(bytes: &[u8]) -> Result<usize, String> {
     if bytes.len() < name_manager_header::LEN {
         return Err("the object is shorter than its 12-byte header".to_owned());
     }
-    let count = usize::try_from(
-        View::u32_le_at(bytes, name_manager_header::COUNT)
-            .ok_or_else(|| "the entry count is missing".to_owned())?,
-    )
-    .map_err(|_| "the entry count overflows".to_owned())?;
-    if count > MAX_NM_ENTRIES || count > (bytes.len() - name_manager_header::LEN) / 13 {
+    let count = View::u32_le_at(bytes, name_manager_header::COUNT)
+        .and_then(|count| usize::try_from(count).ok())
+        .ok_or_else(|| "the entry count is missing".to_owned())?;
+    if count > MAX_NM_ENTRIES || count > (bytes.len() - name_manager_header::LEN) / NM_MIN_ENTRY_LEN
+    {
         return Err(format!("the entry count {count} exceeds the stream bounds"));
     }
+    Ok(count)
+}
+
+/// The entries up to the first one that does not read. A table that does not
+/// end at the end of its object states a reason and keeps its entries.
+fn parse_name_entries(
+    bytes: &[u8],
+    count: usize,
+    owner: impl Fn(&[u8], &mut usize, usize) -> Result<OwnerTag, String>,
+) -> NameTable {
     let mut at = name_manager_header::LEN;
     let mut entries = Vec::with_capacity(count);
     for ordinal in 0..count {
-        let object_id = View::u32_le_at(bytes, at)
-            .ok_or_else(|| format!("entry {ordinal} has no object id"))?;
-        let name_units = usize::try_from(
-            View::u32_le_at(bytes, at + 4)
-                .ok_or_else(|| format!("entry {ordinal} has no name length"))?,
-        )
-        .map_err(|_| format!("entry {ordinal} name length overflows"))?;
-        at += 8;
-        if name_units > MAX_NM_NAME_UNITS {
-            return Err(format!(
-                "entry {ordinal} name exceeds {MAX_NM_NAME_UNITS} units"
-            ));
+        let read = read_name(bytes, &mut at, ordinal)
+            .and_then(|(object_id, name)| Ok((object_id, name, owner(bytes, &mut at, ordinal)?)));
+        match read {
+            Ok((object_id, name, owner)) => entries.push(NameEntry {
+                object_id,
+                name,
+                owner,
+            }),
+            Err(reason) => {
+                return NameTable {
+                    entries,
+                    unread: Some(reason),
+                }
+            }
         }
-        let name_bytes = name_units
-            .checked_mul(2)
-            .ok_or_else(|| format!("entry {ordinal} name length overflows"))?;
-        let raw_name = bytes
-            .get(at..at.checked_add(name_bytes).ok_or("name offset overflow")?)
-            .ok_or_else(|| format!("entry {ordinal} name is truncated"))?;
-        let name = ctx
-            .utf16le_text(raw_name, name_units, false, "Solid Edge variable name")
-            .map_err(|_| format!("entry {ordinal} name is not valid UTF-16LE"))?;
-        at += name_bytes;
-        let tag = View::u32_le_at(bytes, at)
-            .ok_or_else(|| format!("entry {ordinal} has no owner tag"))?;
-        at += 4;
-        let owner = match tag {
-            NM_TAG_NONE => {
-                if at >= bytes.len() {
-                    return Err(format!("entry {ordinal} tag-0 flag is truncated"));
-                }
-                at += 1;
-                OwnerTag::None
-            }
-            NM_TAG_GROUP => {
-                let group = View::u32_le_at(bytes, at)
-                    .ok_or_else(|| format!("entry {ordinal} tag-1 group is truncated"))?;
-                let _slot = View::u32_le_at(bytes, at + 4)
-                    .ok_or_else(|| format!("entry {ordinal} tag-1 slot is truncated"))?;
-                if at + 9 > bytes.len() {
-                    return Err(format!("entry {ordinal} tag-1 flag is truncated"));
-                }
-                at += 9;
-                OwnerTag::Group { group }
-            }
-            NM_TAG_FEATURE => {
-                let refs = read_u32_vec(bytes, &mut at, ordinal, "tag-2 refs")?;
-                let _x = View::u32_le_at(bytes, at)
-                    .ok_or_else(|| format!("entry {ordinal} tag-2 x is truncated"))?;
-                let _y = View::u32_le_at(bytes, at + 4)
-                    .ok_or_else(|| format!("entry {ordinal} tag-2 y is truncated"))?;
-                if at + 9 > bytes.len() {
-                    return Err(format!("entry {ordinal} tag-2 flag is truncated"));
-                }
-                at += 9;
-                OwnerTag::Feature { refs }
-            }
-            NM_TAG_FEATURE_SUB => {
-                let refs = read_u32_vec(bytes, &mut at, ordinal, "tag-3 refs")?;
-                let _sub = read_u32_vec(bytes, &mut at, ordinal, "tag-3 sub")?;
-                let _z = View::u32_le_at(bytes, at)
-                    .ok_or_else(|| format!("entry {ordinal} tag-3 z is truncated"))?;
-                if at + 5 > bytes.len() {
-                    return Err(format!("entry {ordinal} tag-3 flag is truncated"));
-                }
-                at += 5;
-                OwnerTag::FeatureSub { refs }
-            }
-            other => {
-                return Err(format!("entry {ordinal} has unsupported owner tag {other}"));
-            }
-        };
-        entries.push(NameEntry {
-            object_id,
-            name,
-            owner,
-        });
     }
-    if at != bytes.len() {
-        return Err(format!("{} trailing byte(s) remain", bytes.len() - at));
+    let unread =
+        (at != bytes.len()).then(|| format!("{} trailing byte(s) remain", bytes.len() - at));
+    NameTable { entries, unread }
+}
+
+fn read_name(bytes: &[u8], at: &mut usize, ordinal: usize) -> Result<(u32, String), String> {
+    let object_id =
+        View::u32_le_at(bytes, *at).ok_or_else(|| format!("entry {ordinal} has no object id"))?;
+    let (raw_name, name_end) = counted_span(bytes, *at + 4, 2)
+        .filter(|(raw, _)| raw.len() / 2 <= MAX_NM_NAME_UNITS)
+        .ok_or_else(|| {
+            format!("entry {ordinal} has no name of at most {MAX_NM_NAME_UNITS} units")
+        })?;
+    let name = cadmpeg_core::decode::utf16le_text(raw_name, raw_name.len() / 2, false)
+        .map_err(|_| format!("entry {ordinal} name is not valid UTF-16LE"))?;
+    *at = name_end;
+    Ok((object_id, name))
+}
+
+fn read_owner(bytes: &[u8], at: &mut usize, ordinal: usize) -> Result<OwnerTag, String> {
+    let tag =
+        View::u32_le_at(bytes, *at).ok_or_else(|| format!("entry {ordinal} has no owner tag"))?;
+    *at += 4;
+    let (owner, words) = match tag {
+        NM_TAG_NONE => (OwnerTag::None, 0),
+        NM_TAG_GROUP => {
+            let group = View::u32_le_at(bytes, *at)
+                .ok_or_else(|| format!("entry {ordinal} tag-1 group is truncated"))?;
+            (OwnerTag::Group { group }, 2)
+        }
+        NM_TAG_FEATURE => {
+            let refs = read_u32_vec(bytes, at, ordinal, "tag-2 refs")?;
+            (OwnerTag::Feature { refs }, 2)
+        }
+        NM_TAG_FEATURE_SUB => {
+            let refs = read_u32_vec(bytes, at, ordinal, "tag-3 refs")?;
+            let _sub = read_u32_vec(bytes, at, ordinal, "tag-3 sub")?;
+            (OwnerTag::FeatureSub { refs }, 1)
+        }
+        NM_TAG_PROFILE_PLANE => {
+            let refs = read_u32_vec(bytes, at, ordinal, "tag-5 refs")?;
+            (OwnerTag::Feature { refs }, NM_PROFILE_PLANE_WORDS)
+        }
+        other => {
+            return Err(format!("entry {ordinal} has unsupported owner tag {other}"));
+        }
+    };
+    *at += 4 * words + 1;
+    if *at > bytes.len() {
+        return Err(format!("entry {ordinal} tag-{tag} payload is truncated"));
     }
-    Ok(entries)
+    Ok(owner)
 }
 
 fn read_u32_vec(
@@ -776,29 +700,13 @@ fn read_u32_vec(
     ordinal: usize,
     label: &str,
 ) -> Result<Vec<u32>, String> {
-    let count = usize::try_from(
-        View::u32_le_at(bytes, *at)
-            .ok_or_else(|| format!("entry {ordinal} {label} count missing"))?,
-    )
-    .map_err(|_| format!("entry {ordinal} {label} count overflows"))?;
-    *at += 4;
-    let remaining = bytes
-        .len()
-        .checked_sub(*at)
-        .ok_or_else(|| format!("entry {ordinal} {label} offset out of bounds"))?;
-    if count > MAX_NM_OWNER_REFS || count > remaining / 4 {
-        return Err(format!(
-            "entry {ordinal} {label} count {count} out of bounds"
-        ));
-    }
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        let value = View::u32_le_at(bytes, *at)
-            .ok_or_else(|| format!("entry {ordinal} {label} truncated"))?;
-        out.push(value);
-        *at += 4;
-    }
-    Ok(out)
+    let (words, end) = counted_words::<Vec<u32>>(bytes, *at)
+        .filter(|(words, _)| words.len() <= MAX_NM_OWNER_REFS)
+        .ok_or_else(|| {
+            format!("entry {ordinal} has no {label} of at most {MAX_NM_OWNER_REFS} words")
+        })?;
+    *at = end;
+    Ok(words)
 }
 
 fn collect_formulas(
@@ -851,42 +759,35 @@ fn collect_formulas(
     (out, external_links)
 }
 
-fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<RelationFormula, ()> {
-    let sig_len = View::u32_le_at(bytes, assoc_relation_header::SIG_LEN)
-        .and_then(|v| usize::try_from(v).ok())
-        .ok_or(())?;
-    if !(2..=MAX_ASSOC_SIG_BYTES).contains(&sig_len) {
+fn parse_assoc_relation(_ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<RelationFormula, ()> {
+    let (sig, sig_end) = counted_rows(
+        bytes,
+        assoc_relation_header::SIG_LEN,
+        assoc_relation_header::LEN,
+        1,
+    )
+    .ok_or(())?;
+    if !(2..=MAX_ASSOC_SIG_BYTES).contains(&sig.len()) {
         return Err(());
     }
-    let start = assoc_relation_header::LEN;
-    let sig_end = start.checked_add(sig_len).ok_or(())?;
-    let sig = bytes.get(start..sig_end).ok_or(())?;
     if !sig.is_ascii() || !sig.starts_with(b"%>") {
         return Err(());
     }
-    let port_count = sig_end
-        .checked_add(ASSOC_PORT_COUNT_OFFSET)
-        .and_then(|off| View::u32_le_at(bytes, off))
-        .and_then(|v| usize::try_from(v).ok())
-        .ok_or(())?;
-    if port_count == 0 || port_count > MAX_ASSOC_PORTS {
-        return Err(());
-    }
-    let mut at = sig_end.checked_add(ASSOC_AFTER_SIG_LEN).ok_or(())?;
-    let ports_bytes = port_count.checked_mul(assoc_relation_port::LEN).ok_or(())?;
-    if at
-        .checked_add(ports_bytes)
-        .and_then(|off| off.checked_add(4))
-        .ok_or(())?
-        > bytes.len()
-    {
+    let (ports, at) = counted_rows(
+        bytes,
+        sig_end.checked_add(ASSOC_PORT_COUNT_OFFSET).ok_or(())?,
+        sig_end.checked_add(ASSOC_AFTER_SIG_LEN).ok_or(())?,
+        assoc_relation_port::LEN,
+    )
+    .ok_or(())?;
+    if ports.is_empty() || ports.len() / assoc_relation_port::LEN > MAX_ASSOC_PORTS {
         return Err(());
     }
     let mut output = None;
     let mut inputs = Vec::new();
-    for index in 0..port_count {
-        let flag = View::u16_le_at(bytes, at + assoc_relation_port::FLAG).ok_or(())?;
-        let oid = View::u32_le_at(bytes, at + assoc_relation_port::OBJECT_ID).ok_or(())?;
+    for (index, port) in ports.chunks_exact(assoc_relation_port::LEN).enumerate() {
+        let flag = View::u16_le_at(port, assoc_relation_port::FLAG).ok_or(())?;
+        let oid = View::u32_le_at(port, assoc_relation_port::OBJECT_ID).ok_or(())?;
         if index == 0 {
             if flag != ASSOC_PORT_OUTPUT {
                 return Err(());
@@ -898,32 +799,19 @@ fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Relatio
             }
             inputs.push(oid);
         }
-        at += assoc_relation_port::LEN;
     }
-    let text_units = View::u32_le_at(bytes, at)
-        .and_then(|v| usize::try_from(v).ok())
-        .ok_or(())?;
-    at += 4;
-    if text_units == 0 || text_units > MAX_ASSOC_TEXT_UNITS {
+    let (raw, text_end) = counted_span(bytes, at, 2).ok_or(())?;
+    let text_units = raw.len() / 2;
+    if text_units == 0 || text_units > MAX_ASSOC_TEXT_UNITS || text_end != bytes.len() {
         return Err(());
     }
-    let text_end = text_units
-        .checked_mul(2)
-        .and_then(|w| at.checked_add(w))
-        .ok_or(())?;
-    if text_end != bytes.len() {
-        return Err(());
-    }
-    let raw = bytes.get(at..text_end).ok_or(())?;
     let units = if raw.ends_with(&[0, 0]) {
         text_units - 1
     } else {
         text_units
     };
     let text_bytes = raw.get(..units.checked_mul(2).ok_or(())?).ok_or(())?;
-    let text = ctx
-        .utf16le_text(text_bytes, units, false, "Solid Edge relation formula")
-        .map_err(|_| ())?;
+    let text = cadmpeg_core::decode::utf16le_text(text_bytes, units, false).map_err(|_| ())?;
     if !text.starts_with("0E") && !text.starts_with("1E") && !text.starts_with("0M") {
         return Err(());
     }
@@ -934,7 +822,6 @@ fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Relatio
     })
 }
 
-/// The unit in which the literal of a stored value is written.
 fn literal_unit(quantity: Quantity, def_units: Option<&UnitSystem>) -> Option<Unit> {
     const MASS: Quantity = Quantity::of(0, 1, 0, 0);
     const VOLUME: Quantity = Quantity::of(3, 0, 0, 0);
@@ -978,16 +865,14 @@ fn build_literal_expression(
 fn build_formula_expression(
     formula: &RelationFormula,
     by_oid: &BTreeMap<u32, BoundParam>,
-    target_quantity: Option<Quantity>,
+    kind: Option<&ValueKind>,
     dialect: &ExpressionDialect,
     losses: &mut Vec<LossNote>,
 ) -> Expression {
-    if let (Some(body), Some(target_q)) = (formula.text.strip_prefix("0E"), target_quantity) {
+    if let (Some(body), Some(kind)) = (formula.text.strip_prefix("0E"), kind) {
         let trimmed = body.trim().strip_prefix('=').unwrap_or(body).trim();
-        if let Some((node, q)) = parse_arithmetic(trimmed, &formula.inputs, by_oid) {
-            if q == target_q {
-                return Expression::Neutral(Neutral(node));
-            }
+        if let Some(node) = arithmetic(trimmed, &formula.inputs, by_oid, kind) {
+            return Expression::Neutral(Neutral(node));
         }
     }
     losses.push(SolidEdgeLossCode::ParameterExpressionUnread.note(format!(
@@ -998,8 +883,17 @@ fn build_formula_expression(
     Expression::source(dialect.clone(), &formula.text, placed, [])
 }
 
-/// The parameters that `text` names as `$n`, the n-th input from 1, each with
-/// its byte range.
+fn port_name(text: &str) -> Option<(usize, usize)> {
+    let digits = text.strip_prefix('$')?;
+    let end = digits
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(digits.len());
+    Some((
+        digits[..end].parse::<usize>().ok()?.checked_sub(1)?,
+        1 + end,
+    ))
+}
+
 fn placed_references(
     text: &str,
     inputs: &[u32],
@@ -1007,264 +901,73 @@ fn placed_references(
 ) -> Vec<(Range<usize>, ParameterRef)> {
     text.match_indices('$')
         .filter_map(|(at, _)| {
-            let from = at + 1;
-            let digits = text[from..].bytes().take_while(u8::is_ascii_digit);
-            let end = from + digits.count();
-            let index = text[from..end].parse::<usize>().ok()?.checked_sub(1)?;
-            let parameter = by_oid.get(inputs.get(index)?)?;
-            let reference = ParameterRef {
-                target: RefTarget::Parameter(parameter.id.clone()),
-                through: None,
-            };
-            Some((at..end, reference))
+            let (port, length) = port_name(&text[at..])?;
+            let parameter = by_oid.get(inputs.get(port)?)?;
+            Some((at..at + length, parameter.reference()))
         })
         .collect()
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum Tok {
-    Plus,
-    Minus,
-    Star,
-    Slash,
-    LParen,
-    RParen,
-    Ref(usize),
-    Num(f64),
-}
-
-fn tokenize(text: &str) -> Option<Vec<Tok>> {
-    let mut out = Vec::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b' ' | b'\t' => i += 1,
-            b'+' => {
-                out.push(Tok::Plus);
-                i += 1;
-            }
-            b'-' => {
-                out.push(Tok::Minus);
-                i += 1;
-            }
-            b'*' => {
-                out.push(Tok::Star);
-                i += 1;
-            }
-            b'/' => {
-                out.push(Tok::Slash);
-                i += 1;
-            }
-            b'(' => {
-                out.push(Tok::LParen);
-                i += 1;
-            }
-            b')' => {
-                out.push(Tok::RParen);
-                i += 1;
-            }
-            b'$' => {
-                let start = i + 1;
-                let mut j = start;
-                while j < bytes.len() && bytes[j].is_ascii_digit() {
-                    j += 1;
-                }
-                if j == start {
-                    return None;
-                }
-                let index = text[start..j].parse::<usize>().ok()?;
-                if index == 0 {
-                    return None;
-                }
-                out.push(Tok::Ref(index));
-                i = j;
-            }
-            b'0'..=b'9' | b'.' => {
-                let start = i;
-                let mut has_digit = false;
-                while i < bytes.len() && bytes[i].is_ascii_digit() {
-                    has_digit = true;
-                    i += 1;
-                }
-                if i < bytes.len() && bytes[i] == b'.' {
-                    i += 1;
-                    while i < bytes.len() && bytes[i].is_ascii_digit() {
-                        has_digit = true;
-                        i += 1;
-                    }
-                }
-                if !has_digit {
-                    return None;
-                }
-                if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
-                    i += 1;
-                    if i < bytes.len() && matches!(bytes[i], b'+' | b'-') {
-                        i += 1;
-                    }
-                    let exp_start = i;
-                    while i < bytes.len() && bytes[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                    if i == exp_start {
-                        return None;
-                    }
-                }
-                let value = text[start..i].parse::<f64>().ok()?;
-                if !value.is_finite() || value < 0.0 {
-                    return None;
-                }
-                out.push(Tok::Num(value));
-            }
-            _ => return None,
-        }
-    }
-    (!out.is_empty()).then_some(out)
-}
-
-fn parse_arithmetic(
+fn arithmetic(
     text: &str,
     inputs: &[u32],
     by_oid: &BTreeMap<u32, BoundParam>,
-) -> Option<(Node<ParameterRef>, Quantity)> {
-    let tokens = tokenize(text)?;
-    let mut parser = Parser {
-        tokens: &tokens,
-        pos: 0,
-        inputs,
-        by_oid,
-    };
-    let result = parser.expr(0)?;
-    (parser.pos == tokens.len()).then_some(result)
-}
-
-struct Parser<'a> {
-    tokens: &'a [Tok],
-    pos: usize,
-    inputs: &'a [u32],
-    by_oid: &'a BTreeMap<u32, BoundParam>,
-}
-
-impl Parser<'_> {
-    fn peek(&self) -> Option<&Tok> {
-        self.tokens.get(self.pos)
+    kind: &ValueKind,
+) -> Option<Node<ParameterRef>> {
+    let mut canonical = CanonicalText::default();
+    let mut kinds = BTreeMap::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let length = match first {
+            ' ' | '\t' => 1,
+            '+' | '-' | '*' | '/' | '(' | ')' => {
+                canonical.mark(first);
+                1
+            }
+            '$' => {
+                let (port, length) = port_name(rest)?;
+                let parameter = by_oid.get(inputs.get(port)?)?;
+                kinds.insert(&parameter.id, parameter.kind.as_ref()?);
+                canonical.reference(parameter.reference());
+                length
+            }
+            _ => {
+                let length = number_length(rest.as_bytes())?;
+                canonical.number(rest[..length].parse().ok()?, None).ok()?;
+                length
+            }
+        };
+        rest = &rest[length..];
     }
-
-    fn expr(&mut self, depth: usize) -> Option<(Node<ParameterRef>, Quantity)> {
-        if depth > MAX_EXPR_DEPTH {
-            return None;
-        }
-        let (mut node, qty) = self.term(depth + 1)?;
-        while let Some(op) = match self.peek() {
-            Some(Tok::Plus) => Some(AddOp::Add),
-            Some(Tok::Minus) => Some(AddOp::Subtract),
-            _ => None,
-        } {
-            self.pos += 1;
-            let (rhs, rhs_q) = self.term(depth + 1)?;
-            if rhs_q != qty {
-                return None;
-            }
-            node = Node::add(node, op, rhs);
-        }
-        Some((node, qty))
-    }
-
-    fn term(&mut self, depth: usize) -> Option<(Node<ParameterRef>, Quantity)> {
-        if depth > MAX_EXPR_DEPTH {
-            return None;
-        }
-        let (mut node, mut qty) = self.unary(depth + 1)?;
-        while let Some((op, sign)) = match self.peek() {
-            Some(Tok::Star) => Some((MulOp::Multiply, 1_i8)),
-            Some(Tok::Slash) => Some((MulOp::Divide, -1_i8)),
-            _ => None,
-        } {
-            self.pos += 1;
-            let (rhs, rhs_q) = self.unary(depth + 1)?;
-            qty = qty.combined(rhs_q, sign)?;
-            node = Node::mul(node, op, rhs);
-        }
-        Some((node, qty))
-    }
-
-    fn unary(&mut self, depth: usize) -> Option<(Node<ParameterRef>, Quantity)> {
-        if depth > MAX_EXPR_DEPTH {
-            return None;
-        }
-        match self.peek() {
-            Some(Tok::Plus) => {
-                self.pos += 1;
-                self.unary(depth + 1)
-            }
-            Some(Tok::Minus) => {
-                self.pos += 1;
-                let (operand, qty) = self.unary(depth + 1)?;
-                Some((
-                    Node::Unary {
-                        op: UnaryOp::Negate,
-                        operand: Box::new(operand),
-                    },
-                    qty,
-                ))
-            }
-            _ => self.primary(depth + 1),
-        }
-    }
-
-    fn primary(&mut self, depth: usize) -> Option<(Node<ParameterRef>, Quantity)> {
-        if depth > MAX_EXPR_DEPTH {
-            return None;
-        }
-        match self.peek()?.clone() {
-            Tok::Num(value) => {
-                self.pos += 1;
-                Some((Node::literal(value, Unit::default())?, Quantity::REAL))
-            }
-            Tok::Ref(one_based) => {
-                self.pos += 1;
-                let oid = *self.inputs.get(one_based.checked_sub(1)?)?;
-                let param = self.by_oid.get(&oid)?;
-                Some((
-                    Node::Reference(ParameterRef {
-                        target: RefTarget::Parameter(param.id.clone()),
-                        through: None,
-                    }),
-                    param.quantity?,
-                ))
-            }
-            Tok::LParen => {
-                self.pos += 1;
-                let inner = self.expr(depth + 1)?;
-                if !matches!(self.peek(), Some(Tok::RParen)) {
-                    return None;
-                }
-                self.pos += 1;
-                Some(inner)
-            }
-            _ => None,
-        }
-    }
+    let tree = canonical.tree().ok()?;
+    parameter_expression_matches(&tree, kind, &|reference| {
+        kinds.get(reference.local()?).copied()
+    })
+    .then_some(tree)
 }
 
 mod links;
 
-fn single_ref_index(text: &str) -> Option<usize> {
+fn single_port(text: &str) -> Option<usize> {
     let body = text.strip_prefix("0E")?.trim();
-    let trimmed = body.strip_prefix('=').unwrap_or(body).trim();
-    let digits = trimmed.strip_prefix('$')?;
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse::<usize>().ok()?.checked_sub(1)
+    let name = body.strip_prefix('=').unwrap_or(body).trim();
+    let (port, length) = port_name(name)?;
+    (length == name.len()).then_some(port)
 }
 
-fn within_rel_tol(stored: f64, evaluated: f64) -> bool {
-    if !stored.is_finite() || !evaluated.is_finite() {
-        return false;
-    }
-    let scale = stored.abs().max(evaluated.abs());
-    (stored - evaluated).abs() <= links::EPS_LINK * scale
+fn same_value(left: f64, right: f64) -> bool {
+    (left - right).abs() <= SAME_VALUE_TOLERANCE * left.abs().max(right.abs()).max(1.0)
+}
+
+fn formula_parameter<'a>(
+    formula: &RelationFormula,
+    by_oid: &'a BTreeMap<u32, BoundParam>,
+    literal: f64,
+    quantity: Quantity,
+) -> Option<&'a BoundParam> {
+    let port = single_port(&formula.text)?;
+    let parameter = by_oid.get(formula.inputs.get(port)?)?;
+    parameter.holds(literal, quantity).then_some(parameter)
 }
 
 fn apply_formula_to_dim<T>(
@@ -1275,44 +978,18 @@ fn apply_formula_to_dim<T>(
     by_oid: &BTreeMap<u32, BoundParam>,
     unread_formula_dims: &mut usize,
 ) {
-    let matched = single_ref_index(&formula.text)
-        .and_then(|idx| formula.inputs.get(idx))
-        .and_then(|oid| by_oid.get(oid))
-        .filter(|param| {
-            param.quantity == Some(qty)
-                && param.value.is_some_and(|val| within_rel_tol(literal, val))
-        })
-        .map(|param| param.id.clone());
-    if let Some(param_id) = matched {
-        *value = Dimension::Parameter(param_id);
+    if let Some(parameter) = formula_parameter(formula, by_oid, literal, qty) {
+        *value = Dimension::Parameter(parameter.id.clone());
     } else {
         *unread_formula_dims += 1;
     }
 }
 
-/// Binds each sketch dimension constraint whose member object identifier
-/// matches a named `CLSID_JDim` parameter in the same scope when its literal
-/// quantity and value agree.
-///
-/// For an emitted literal sketch dimension whose member object is not in the
-/// `Name Manager object`, binds a direct `0E$1` reference to a kept parameter
-/// when quantity and value agree within relative tolerance `1e-9`; reports
-/// other formulas and `0M` external links with one grouped
-/// `parameters.expression-unread` loss per kind.
-fn link_sketch_dimensions(
+fn sketch_profiles_in_scope(
+    ir: &CadIr,
     scope_features: &BTreeSet<FeatureId>,
-    dim_links: &BTreeMap<u32, (ParameterId, Quantity, f64)>,
-    by_oid: &BTreeMap<u32, BoundParam>,
-    formulas: &BTreeMap<u32, RelationFormula>,
-    external_links: &BTreeMap<u32, u32>,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) {
-    if dim_links.is_empty() && formulas.is_empty() && external_links.is_empty() {
-        return;
-    }
-    let scope_sketches: BTreeMap<_, BTreeSet<u32>> = ir
-        .design
+) -> BTreeMap<SketchId, BTreeSet<u32>> {
+    ir.design
         .sketches
         .iter()
         .filter(|sketch| scope_features.contains(&sketch.owner))
@@ -1323,7 +1000,54 @@ fn link_sketch_dimensions(
             )
         })
         .filter(|(_, profiles): &(_, BTreeSet<u32>)| !profiles.is_empty())
-        .collect();
+        .collect()
+}
+
+fn constraint_member(
+    constraint: &SketchConstraint<Planar>,
+    scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
+) -> Option<u32> {
+    let profiles = scope_sketches.get(&constraint.sketch)?;
+    let (_, key) = constraint.id.as_str().rsplit_once('#')?;
+    let (profile, member) = key.split_once('-')?;
+    let (profile, member) = (profile.parse::<u32>().ok()?, member.parse::<u32>().ok()?);
+    (profiles.contains(&profile) && constraint.id == constraint_id(profile, member))
+        .then_some(member)
+}
+
+fn sketch_diameters(
+    ir: &CadIr,
+    scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
+) -> BTreeMap<u32, f64> {
+    ir.design
+        .sketch_constraints
+        .iter()
+        .filter_map(|constraint| {
+            let SketchRelation::Radial {
+                measure: RadialMeasure::Diameter,
+                value: Dimension::Literal(value),
+                ..
+            } = &constraint.relation
+            else {
+                return None;
+            };
+            Some((constraint_member(constraint, scope_sketches)?, value.get()))
+        })
+        .collect()
+}
+
+fn link_sketch_dimensions(
+    scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
+    dim_links: &BTreeMap<u32, (ParameterId, Quantity, f64)>,
+    by_oid: &BTreeMap<u32, BoundParam>,
+    formulas: &BTreeMap<u32, RelationFormula>,
+    external_links: &BTreeMap<u32, u32>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    if dim_links.is_empty() && formulas.is_empty() && external_links.is_empty() {
+        return;
+    }
     if scope_sketches.is_empty() {
         return;
     }
@@ -1333,56 +1057,50 @@ fn link_sketch_dimensions(
         if constraint.name.is_some() {
             continue;
         }
-        let Some(profiles) = scope_sketches.get(&constraint.sketch) else {
+        let Some(member) = constraint_member(constraint, scope_sketches) else {
             continue;
         };
-        let Some((_, key)) = constraint.id.as_str().rsplit_once('#') else {
-            continue;
-        };
-        let Some((profile_s, member_s)) = key.split_once('-') else {
-            continue;
-        };
-        let (Ok(id_profile), Ok(member)) = (profile_s.parse::<u32>(), member_s.parse::<u32>())
-        else {
-            continue;
-        };
-        if !profiles.contains(&id_profile) || constraint.id != constraint_id(id_profile, member) {
-            continue;
-        }
         if let Some((param_id, qty, param_val)) = dim_links.get(&member) {
-            let tol = links::EPS_LINK * param_val.abs().max(1.0);
-            match (&mut constraint.relation, *qty) {
-                (
-                    SketchRelation::Distance {
-                        value: value @ Dimension::Literal(_),
-                        ..
-                    }
-                    | SketchRelation::Radial {
-                        value: value @ Dimension::Literal(_),
-                        ..
-                    },
-                    Quantity::LENGTH,
-                ) => {
-                    if let Dimension::Literal(len) = *value {
-                        if (len.get() - param_val).abs() <= tol {
-                            *value = Dimension::Parameter(param_id.clone());
-                        }
-                    }
+            let (stated, quantity) = match &constraint.relation {
+                SketchRelation::Distance {
+                    value: Dimension::Literal(length),
+                    ..
                 }
-                (
-                    SketchRelation::Angle {
-                        value: value @ Dimension::Literal(_),
-                        ..
-                    },
-                    Quantity::ANGLE,
-                ) => {
-                    if let Dimension::Literal(ang) = *value {
-                        if (ang.get() - param_val).abs() <= tol {
-                            *value = Dimension::Parameter(param_id.clone());
-                        }
+                | SketchRelation::Radial {
+                    value: Dimension::Literal(length),
+                    ..
+                } => (length.get(), Quantity::LENGTH),
+                SketchRelation::Angle {
+                    value: Dimension::Literal(angle),
+                    ..
+                } => (angle.get(), Quantity::ANGLE),
+                _ => continue,
+            };
+            let mismatch = if *qty != quantity {
+                Some("has a different quantity from the sketch constraint".to_owned())
+            } else if !same_value(stated, *param_val) {
+                Some(format!(
+                    "holds {param_val} but the sketch constraint states {stated}"
+                ))
+            } else {
+                match &mut constraint.relation {
+                    SketchRelation::Distance { value, .. }
+                    | SketchRelation::Radial { value, .. } => {
+                        *value = Dimension::Parameter(param_id.clone());
                     }
+                    SketchRelation::Angle { value, .. } => {
+                        *value = Dimension::Parameter(param_id.clone());
+                    }
+                    _ => {}
                 }
-                _ => {}
+                None
+            };
+            if let Some(reason) = mismatch {
+                losses.push(SolidEdgeLossCode::ParameterLinkMismatch.note(format!(
+                    "sketch dimension object {member:#x}: parameter {} {reason}; the constraint \
+                     keeps its literal value",
+                    param_id.as_str()
+                )));
             }
             continue;
         }

@@ -5,21 +5,18 @@ pub(crate) mod constraints;
 pub(crate) mod frame;
 pub(crate) mod geometry;
 pub(crate) mod outer_sheet;
-pub(crate) mod record;
 
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 
-use crate::decode::ModelingGraphScope;
 use crate::design_feature::DesignFeatureTransfer;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::{CatiaDesignObject, CatiaNative};
-use record::SketchRecord;
+use crate::object_graph::ModelingGraphScope;
+use crate::sketch_record::SketchRecord;
 
-/// Read the placement, the curves, and the constraints of each admitted
-/// sketch.
 pub(crate) fn transfer<'a>(
     ctx: &DecodeContext<'_>,
     native: &'a CatiaNative,
@@ -42,10 +39,8 @@ pub(crate) fn transfer<'a>(
     constraints::transfer(ctx, &records, feature_transfer)
 }
 
-/// The records of the modeling graphs.
 struct SketchRecords<'n, 'a> {
     named: &'n NamedRecords<'a>,
-    /// `None` marks an identity that two or more objects carry.
     design_objects: HashMap<&'a str, Option<&'a CatiaDesignObject>>,
     graph_scope: &'n ModelingGraphScope,
 }

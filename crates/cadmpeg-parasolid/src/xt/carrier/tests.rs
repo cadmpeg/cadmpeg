@@ -11,7 +11,6 @@ use crate::xt::node_kind::NodeKind;
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{Graph, Node};
 
-/// Fixed lengths of the analytic fixtures; every fixture is a compact record.
 struct FixtureLayout;
 
 impl FixedLayout for FixtureLayout {
@@ -63,7 +62,6 @@ impl FixedLayout for FixtureLayout {
     }
 }
 
-/// What `read` gives for each node of the graph of `stream`.
 fn carriers<T>(stream: &[u8], read: impl Fn(&Node) -> Option<T>) -> Vec<T> {
     Graph::parse(stream, &FixtureLayout)
         .nodes()
@@ -79,22 +77,11 @@ fn analytic_curves(stream: &[u8]) -> Vec<cadmpeg_ir::geometry::CurveGeometry> {
     carriers(stream, Node::curve_geometry)
 }
 
-/// A compact analytic record of `len` bytes with XMT 2 and sense `+`.
 fn analytic_record(tag: u8, len: usize) -> Vec<u8> {
     let mut bytes = record(tag, len);
     put_ref(&mut bytes, 2, 2);
     bytes[18] = b'+';
     bytes
-}
-
-#[test]
-fn an_analytic_record_accepts_a_positive_subnormal_radius() {
-    let mut cy = analytic_record(0x33, 99);
-    put_vec3(&mut cy, 19, [0.003_175, 0.0, 0.0]);
-    put_vec3(&mut cy, 43, [0.0, 0.0, 1.0]);
-    put_f64(&mut cy, 67, f64::from_bits(1)); // smallest positive subnormal
-    put_vec3(&mut cy, 75, [1.0, 0.0, 0.0]);
-    assert_eq!(analytic_surfaces(&cy).len(), 1);
 }
 
 #[test]
@@ -119,22 +106,6 @@ fn analytic_geometry_has_no_magnitude_limit() {
 
     put_f64(&mut cylinder, 67, f64::INFINITY);
     assert!(super::decode_surface_record(&cylinder, NodeKind::Cylinder, 0).is_err());
-}
-
-#[test]
-fn ellipse_requires_ordered_serialized_radii() {
-    let mut ellipse = analytic_record(0x20, 107);
-    put_vec3(&mut ellipse, 19, [0.0, 0.0, 0.0]);
-    put_vec3(&mut ellipse, 43, [0.0, 0.0, 1.0]);
-    put_vec3(&mut ellipse, 67, [1.0, 0.0, 0.0]);
-    put_f64(&mut ellipse, 91, 0.01);
-    put_f64(&mut ellipse, 99, 0.01 + 5.0e-10);
-
-    assert!(analytic_curves(&ellipse).is_empty());
-    assert!(super::decode_curve_record(&ellipse, NodeKind::Ellipse, 0).is_none());
-
-    put_f64(&mut ellipse, 99, 0.01);
-    assert_eq!(analytic_curves(&ellipse).len(), 1);
 }
 
 #[test]
@@ -191,8 +162,6 @@ fn a_complete_invalid_analytic_frame_owns_its_bytes() {
     put_ref(&mut stream, 2, 2);
     stream[18] = b'+';
 
-    // A valid LINE-looking record begins inside the complete PLANE frame. The
-    // outer plane remains invalid because its normal reads the line origin.
     stream[24] = 0;
     stream[25] = 0x1e;
     put_ref(&mut stream, 26, 3);

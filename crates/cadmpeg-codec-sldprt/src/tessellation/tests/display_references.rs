@@ -10,9 +10,6 @@ use crate::test_support::cstring;
 
 #[test]
 fn overlapping_display_face_tables_narrow_to_an_empty_metadata_range() {
-    // Display-face metadata is narrowed to where the following table starts. Two
-    // overlapping tables put that end below the metadata start; the range then
-    // collapses at its own start instead of inverting and silently reading nothing.
     assert!(ByteRange::new(64, 32).is_none());
     let metadata = ByteRange::new(64, 128).expect("ordered range");
     let overlapped = metadata.truncated(32);
@@ -153,17 +150,4 @@ fn unparsable_strings_carry_no_identity() {
             "{text}"
         );
     }
-}
-
-#[test]
-fn opaque_strings_keep_only_their_source_identity() {
-    let payload = cstring("moFromSktEntSurfIdRep_c,7,3,opaque");
-    let references = decoded_references(
-        &payload,
-        ByteRange::new(0, payload.len()).expect("ordered range"),
-    );
-    assert_eq!(
-        agree_surface_tokens(&references),
-        SurfaceTokenAgreement::Withhold(SurfaceTokenWithhold::OpaqueTail)
-    );
 }

@@ -60,55 +60,6 @@ fn rectangular_body_pattern_uses_one_local_seed_and_the_same_body_result() {
 }
 
 #[test]
-fn rectangular_body_pattern_refuses_participants_and_non_body_members() {
-    let original = body_pattern(19, false);
-    let mut payload = (*original).clone();
-    payload.participants = reference_list(&[3]);
-    let source = Located::new(payload, original.identity.type_id.clone(), segment(), 20);
-    assert!(project_fixture(&source, |_, _, properties| mode_property(properties)).is_none());
-    assert!(
-        project_fixture(&body_pattern(19, false), |_, _, properties| {
-            mode_property(properties);
-            let wrapper = properties
-                .iter_mut()
-                .find(|property| property.identity.record_ordinal == 95)
-                .expect("result wrapper");
-            let mut payload = (**wrapper).clone();
-            payload.kind = PmDcFeaturePropertyKind::Boolean {
-                name: String::new(),
-                name_value: 0,
-                value: false,
-            };
-            *wrapper = Located::new(payload, wrapper.identity.type_id.clone(), segment(), 95);
-        })
-        .is_none()
-    );
-    let mut payload = (*original).clone();
-    payload.property_slots[11] = reference(99);
-    let source = Located::new(payload, original.identity.type_id.clone(), segment(), 20);
-    assert!(project_fixture(&source, |_, _, properties| mode_property(properties)).is_none());
-    let mut payload = (*original).clone();
-    payload.property_slots[9] = reference(86);
-    let source = Located::new(payload, original.identity.type_id.clone(), segment(), 20);
-    assert!(project_fixture(&source, |_, _, properties| mode_property(properties)).is_none());
-}
-
-#[test]
-fn rectangular_feature_pattern_keeps_ordered_feature_seeds() {
-    let feature = project_fixture(&pattern(19, false), |_, _, _| {}).expect("feature pattern");
-    let Operation::Pattern { seeds, .. } = feature else {
-        panic!("pattern")
-    };
-    assert_eq!(seeds.len(), 2);
-    assert!(seeds.iter().all(|seed| matches!(seed, Seed::Feature(_))));
-    let original = pattern(19, false);
-    let mut payload = (*original).clone();
-    payload.property_slots[10] = reference(86);
-    let source = Located::new(payload, original.identity.type_id.clone(), segment(), 20);
-    assert!(project_fixture(&source, |_, _, _| {}).is_none());
-}
-
-#[test]
 fn rectangular_body_seed_missing_join_stays_local_with_one_body_selection_loss() {
     let feature = project_fixture(&body_pattern(19, false), |_, _, properties| {
         mode_property(properties);

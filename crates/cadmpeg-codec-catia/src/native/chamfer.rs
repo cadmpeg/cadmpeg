@@ -40,7 +40,7 @@ pub(super) fn consolidated_chamfers(
     records: &[ConsolidatedRecord],
     parameter_points: &[CatiaConsolidatedParameterPoint],
 ) -> Vec<CatiaConsolidatedChamfer> {
-    let constructions = b2::chamfer::records(bytes);
+    let constructions = b2::chamfer::records(bytes, records);
     if constructions.is_empty() {
         return Vec::new();
     }
@@ -134,5 +134,21 @@ mod tests {
         let at = bytes.len() - 22;
         bytes[at + 2] = 3;
         assert!(with_service_context(|_ctx| object_chamfers(&bytes)).is_empty());
+    }
+
+    #[test]
+    fn object_chamfers_ignores_chamfer_bytes_inside_another_frame() {
+        let mut payload = vec![
+            0x85, 0x28, 0x34, 0x02, 0x83, 0x84, 0x85, 0x86, 0x05, 0x05, 0x01, 0x03, 0x03, 0x11,
+        ];
+        payload.extend_from_slice(&0.2_f64.to_le_bytes());
+        payload.extend_from_slice(&std::f64::consts::FRAC_PI_6.to_le_bytes());
+        let mut inner = vec![0xb5, 0x03, 0x3b, u8::try_from(payload.len()).expect("len")];
+        inner.extend_from_slice(&7_u32.to_le_bytes());
+        inner.extend_from_slice(&payload);
+        let mut wrapped = vec![0xb5, 0x03, 0x42, u8::try_from(inner.len()).expect("len")];
+        wrapped.extend_from_slice(&9_u32.to_le_bytes());
+        wrapped.extend_from_slice(&inner);
+        assert!(with_service_context(|_ctx| object_chamfers(&wrapped)).is_empty());
     }
 }

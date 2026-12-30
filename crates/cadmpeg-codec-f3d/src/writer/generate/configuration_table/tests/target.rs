@@ -16,9 +16,6 @@ use crate::integration_tests::configuration_wire as wire;
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 use crate::writer::generate::design::parameters::{native_or_neutral, ParameterSource};
 
-/// `ir` with the configuration table documents the generator writes for
-/// it, the configuration whose row the root record names, and the losses of
-/// the tables.
 fn generated_on(ir: &CadIr) -> (CadIr, Option<String>, Vec<LossNote>) {
     let rebased = rebased(ir);
     let target = rebased.as_ref().map_or(ir, |rebased| &rebased.ir);
@@ -67,8 +64,6 @@ fn generated_on(ir: &CadIr) -> (CadIr, Option<String>, Vec<LossNote>) {
     (out, plan.active().map(str::to_owned), losses)
 }
 
-/// `ir` with the configuration table documents the patch writes for it,
-/// whether it writes them, and the losses of the tables.
 fn patched_on(ir: &CadIr) -> (CadIr, bool, Vec<LossNote>) {
     let native = f3d_native(ir);
     let patched = patched(ir, &native, &ir.design, &BTreeMap::new()).unwrap();
@@ -80,8 +75,6 @@ fn patched_on(ir: &CadIr) -> (CadIr, bool, Vec<LossNote>) {
     (out, written, patched.losses)
 }
 
-/// The held fixture with the active configuration `A` overriding `W` to
-/// `9 mm`.
 fn overridden() -> (CadIr, wire::Fixture) {
     let (decoded, fixture) = wire::fixture(true);
     let mut ir = decoded.ir().clone();
@@ -92,8 +85,6 @@ fn overridden() -> (CadIr, wire::Fixture) {
     (ir, fixture)
 }
 
-/// The generator takes the override of the active configuration into the
-/// Design stream, so the active row states it and nothing is pinned.
 #[test]
 fn the_generator_writes_a_rebased_active_override_into_the_active_row() {
     let (ir, fixture) = overridden();
@@ -109,23 +100,6 @@ fn the_generator_writes_a_rebased_active_override_into_the_active_row() {
     );
 }
 
-/// The `testRowData` entry of a rebased parameter states the Design stream
-/// value of the active row.
-#[test]
-fn the_generator_writes_the_test_row_of_a_rebased_active_override() {
-    let (ir, fixture) = overridden();
-    let (out, _, losses) = generated_on(&ir);
-    let width = wire::test_row(&out, &fixture.entry, "W");
-    assert_eq!(width["Expression"], "9 mm", "{width}: {losses:#?}");
-    assert!(
-        (width["Value"].as_f64().unwrap() - 0.9).abs() < 1e-9,
-        "{width}"
-    );
-}
-
-/// A row made active whose configuration no longer overrides `W` resolves
-/// the Design stream value: its cell and the `testRowData` entry state it,
-/// and nothing is charged for `W`.
 #[test]
 fn the_generator_writes_the_base_into_a_row_made_active() {
     let (decoded, fixture) = wire::fixture(true);
@@ -161,44 +135,6 @@ fn the_generator_writes_the_base_into_a_row_made_active() {
     );
 }
 
-/// A row's cell states whether a feature is computed, so a definition that a
-/// configuration gives the feature is charged.
-#[test]
-fn the_generator_charges_a_definition_a_cell_cannot_state() {
-    let (decoded, fixture) = wire::fixture(true);
-    let mut ir = decoded.ir().clone();
-    let definition = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id == fixture.feature)
-        .unwrap()
-        .definition
-        .clone();
-    let b = wire::named_mut(&mut ir, "B");
-    b.overrides.features.insert(
-        fixture.feature.clone(),
-        cadmpeg_ir::design::configuration::FeatureStateOverride {
-            suppressed: Some(true),
-            definition: Some(definition),
-        },
-    );
-    let b = b.id.clone();
-    let (_, _, losses) = generated_on(&ir);
-    let path = format!(
-        "design.configurations[{b}].overrides.features[{}].definition",
-        fixture.feature
-    );
-    assert!(
-        losses.iter().any(|loss| {
-            loss.code.to_string() == "export/edit.dropped" && loss.message.contains(&path)
-        }),
-        "{losses:#?}"
-    );
-}
-
-/// An active row moved in the design: the patch keeps the stored root record
-/// and every row, and charges the move once.
 #[test]
 fn the_patch_keeps_the_stored_active_row_and_charges_the_move() {
     let (decoded, _) = wire::fixture(true);

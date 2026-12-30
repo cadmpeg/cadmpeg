@@ -4,32 +4,25 @@
 use super::unique_feature_match;
 use crate::design::face_resolve::extrude_profile_group_roots;
 use crate::design::face_resolve::resolved_extrude_profile_face_group;
-use crate::ids::native_stream;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
+use crate::design::scope_members::{Operands, ScopeGroups};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
-/// The profile that the records of an `Extrude` scope select.
 pub(crate) fn extrude_profile(
     ctx: &DecodeContext<'_>,
     scope: &DesignParameterScope,
-    construction_groups: &[DesignConstructionOperandGroup],
-    face_operands: &[DesignFaceOperand],
+    construction_groups: &ScopeGroups<'_>,
+    face_operands: &Operands<'_, DesignFaceOperand>,
     placements: &[DesignSketchPlacement],
 ) -> Result<Option<crate::design::profiles::ProfileRef>, CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
-    let scope_groups = construction_groups
-        .iter()
-        .filter(|group| {
-            native_stream(&group.id) == native_stream(&scope.id)
-                && group.scope_record_index == scope.record_index
-        })
-        .collect::<Vec<_>>();
+    let scope_groups = construction_groups.of_scope(scope);
     let profile_groups = or_none!(extrude_profile_group_roots(
         ctx,
         scope,

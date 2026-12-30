@@ -5,6 +5,7 @@ use cadmpeg_core::decode::u64_from_index;
 
 use std::collections::HashMap;
 
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
@@ -15,19 +16,19 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeo
 use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, PointId, ProceduralCurveId, RegionId, ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 
+use crate::admission::FamilyEntityAdmission;
 use crate::assemble::{
-    annotate, clear_trial_topology, give_up_faces, link_payload_carriers,
-    neutral_model_is_admissible, preserve_raw_payload,
+    annotate, give_up_faces, link_payload_carriers, preserve_raw_payload, try_topology,
 };
-use crate::container::{self, ContainerScan};
-use crate::families::{FamilyEntityAdmission, FamilyOutput};
+use crate::container;
+use crate::families::scan::FamilyScan;
+use crate::families::FamilyOutput;
 use crate::loss::CatiaLossCode;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -123,7 +124,7 @@ fn append_oriented_wire_curve(
         Option<cadmpeg_ir::geometry::legacy_cache::FitTolerance>,
     )>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let geometry = if let Some((definition, cache_fit_tolerance)) = procedural {
+    let procedural = if let Some((mut definition, cache_fit_tolerance)) = procedural {
         let construction_id =
             ProceduralCurveId::mint(format!("{}-construction", curve_id.as_str()))
                 .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -136,39 +137,15 @@ fn append_oriented_wire_curve(
             Exactness::Derived,
         )?;
         annotations.derived(&construction_id, "definition")?;
-        let mut definition = definition;
-        let cached =
-            match cache_fit_tolerance.map(cadmpeg_ir::geometry::legacy_cache::LegacyCache::new) {
-                Some(cache) => definition
-                    .set_legacy_cache(cache)
-                    .map_err(|error| error.to_string()),
-                None => {
-                    definition.clear_legacy_cache();
-                    Ok(())
-                }
-            };
-        let admitted = match cached {
-            Ok(()) => Ok(ProceduralCurve::new(construction_id.clone(), definition)),
-            Err(error) => Err(error),
-        };
-        match admitted {
-            Ok(procedural) => {
-                let cache = match geometry {
-                    CurveGeometry::Procedural { cache, .. } => cache,
-                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. }) => None,
-                    CurveGeometry::Solved(geometry) => Some(geometry),
-                };
-                admission.charge()?;
-                ir.geometry.procedural_curves.push(procedural);
-                CurveGeometry::Procedural {
-                    construction: construction_id,
-                    cache,
-                }
-            }
-            Err(error) => return Err(cadmpeg_core::CodecError::malformed(error)),
+        match cache_fit_tolerance.map(cadmpeg_ir::geometry::legacy_cache::LegacyCache::new) {
+            Some(cache) => definition
+                .set_legacy_cache(cache)
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+            None => definition.clear_legacy_cache(),
         }
+        Some(ProceduralCurve::new(construction_id, definition))
     } else {
-        geometry
+        None
     };
     annotate(
         annotations,
@@ -180,13 +157,19 @@ fn append_oriented_wire_curve(
     )?;
     annotations.derived(&curve_id, "geometry")?;
     admission.charge()?;
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id,
-        geometry,
-        source_object: None,
-    });
-    Ok(())
+    let mut curve = Curve::new(curve_id, geometry);
+    let Some(procedural) = procedural else {
+        ir.geometry.curves.push(curve);
+        return Ok(());
+    };
+    admission.charge()?;
+    if let CurveGeometry::Procedural { cache, .. } = curve.geometry {
+        curve.geometry =
+            CurveGeometry::Solved(cache.unwrap_or(SolvedCurveGeometry::Unknown { record: None }));
+    }
+    ir.geometry
+        .add_constructed(curve, procedural)
+        .map_err(cadmpeg_core::CodecError::malformed)
 }
 
 fn copy_zero_procedural_definition(
@@ -236,9 +219,6 @@ fn source_wire_procedural(
         .transpose()
 }
 
-/// Transfer closed face-local boundary wires without assigning unresolved
-/// source physical-edge or face identities. A complete ownership root groups
-/// the wires under its one source shell and body.
 fn transfer_closed_wire_loops(
     admission: &mut FamilyEntityAdmission<'_, '_>,
     ir: &mut CadIr,
@@ -254,9 +234,24 @@ fn transfer_closed_wire_loops(
             && support_runs.iter().all(|run| run.face.is_some())
     });
     let mut owned_edge_ids = Vec::new();
+    let mut curve_indices = ir
+        .geometry
+        .curves
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| (candidate.id.clone(), index))
+        .collect::<HashMap<_, _>>();
+    let mut procedural_indices = ir
+        .geometry
+        .procedural_curves
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| (candidate.id.clone(), index))
+        .collect::<HashMap<_, _>>();
     let mut source_curve_geometries = HashMap::<CurveId, Option<CurveGeometry>>::new();
     let mut source_curve_procedurals = HashMap::<CurveId, Option<WireSourceProcedural>>::new();
     let mut source_curve_orientations = HashMap::<CurveId, WireCurveOrientation>::new();
+    let mut rangeless_curves = std::collections::HashSet::<CurveId>::new();
 
     for run in support_runs {
         let Some(face) = run.face.as_ref() else {
@@ -348,9 +343,8 @@ fn transfer_closed_wire_loops(
                     .push(Point::new(point_id.clone(), start, None));
                 admission.charge()?;
                 ir.geometry.vertices.push(Vertex {
-                    id: vertex_id.clone(),
-                    point: point_id,
                     tolerance: Some(ZERO_ENTITY_WIRE_TOLERANCE),
+                    ..Vertex::new(vertex_id.clone(), point_id)
                 });
                 vertex_ids.push(vertex_id);
                 counts.points += 1;
@@ -384,11 +378,9 @@ fn transfer_closed_wire_loops(
                         oriented_range
                     };
                     if !source_curve_geometries.contains_key(curve) {
-                        let geometry = ir
-                            .geometry
-                            .curves
-                            .iter()
-                            .find(|candidate| candidate.id == *curve)
+                        let geometry = curve_indices
+                            .get(curve)
+                            .and_then(|&index| ir.geometry.curves.get(index))
                             .map(|candidate| candidate.geometry.clone());
                         source_curve_geometries.insert(curve.clone(), geometry);
                     }
@@ -454,11 +446,11 @@ fn transfer_closed_wire_loops(
                             source_curve_procedurals.get(curve).and_then(Option::as_ref);
                         let oriented = if reversed {
                             match source_procedural {
-                                Some(procedural) => crate::nurbs::reverse_helix_definition(
+                                Some(procedural) => crate::nurbs::reverse_procedural_definition(
                                     &procedural.definition,
                                     source_range,
                                     refusal,
-                                    "zero-entity helix edge reversed onto its coedge",
+                                    "zero-entity procedural edge curve reversed onto its coedge",
                                 )
                                 .map(|(definition, edge_range)| {
                                     (
@@ -492,17 +484,15 @@ fn transfer_closed_wire_loops(
                             ))
                         };
                         if let Some((geometry, edge_range, procedural)) = oriented {
-                            if existing.is_none() {
+                            if existing.is_none() && !rangeless_curves.contains(curve) {
                                 let carrier_updated = if reversed {
                                     if let (Some((definition, _)), Some(source_procedural)) =
                                         (procedural.as_ref(), source_procedural.as_ref())
                                     {
-                                        if let Some(candidate) = ir
-                                            .geometry
-                                            .procedural_curves
-                                            .iter_mut()
-                                            .find(|candidate| {
-                                                candidate.id == source_procedural.construction_id
+                                        if let Some(candidate) = procedural_indices
+                                            .get(&source_procedural.construction_id)
+                                            .and_then(|&index| {
+                                                ir.geometry.procedural_curves.get_mut(index)
                                             })
                                         {
                                             candidate.replace_definition(
@@ -513,11 +503,9 @@ fn transfer_closed_wire_loops(
                                             false
                                         }
                                     } else {
-                                        if let Some(candidate) = ir
-                                            .geometry
-                                            .curves
-                                            .iter_mut()
-                                            .find(|candidate| candidate.id == *curve)
+                                        if let Some(candidate) = curve_indices
+                                            .get(curve)
+                                            .and_then(|&index| ir.geometry.curves.get_mut(index))
                                         {
                                             candidate.geometry = geometry.clone();
                                             true
@@ -546,6 +534,8 @@ fn transfer_closed_wire_loops(
                                     "catia:zero-entity:wire-curve#{carrier_ordinal}-{face_ordinal}-{loop_ordinal}-{index}"
                                 ))
                                 .map_err(cadmpeg_core::CodecError::malformed)?;
+                                let new_curve_index = ir.geometry.curves.len();
+                                let new_proc_index = ir.geometry.procedural_curves.len();
                                 append_oriented_wire_curve(
                                     admission,
                                     ir,
@@ -555,6 +545,13 @@ fn transfer_closed_wire_loops(
                                     support.pos,
                                     procedural,
                                 )?;
+                                curve_indices.insert(oriented_curve_id.clone(), new_curve_index);
+                                if let Some(proc_curve) =
+                                    ir.geometry.procedural_curves.get(new_proc_index)
+                                {
+                                    procedural_indices
+                                        .insert(proc_curve.id.clone(), new_proc_index);
+                                }
                                 (oriented_curve_id, Some(edge_range))
                             }
                         } else {
@@ -567,10 +564,9 @@ fn transfer_closed_wire_loops(
                     (curve.clone(), None)
                 };
                 let param_range = param_range.and_then(|range| {
-                    ir.geometry
-                        .curves
-                        .iter()
-                        .find(|candidate| candidate.id == curve_id)
+                    curve_indices
+                        .get(&curve_id)
+                        .and_then(|&index| ir.geometry.curves.get(index))
                         .map(|candidate| (range, &candidate.geometry))
                 });
                 let param_range = match param_range {
@@ -582,6 +578,9 @@ fn transfer_closed_wire_loops(
                     ),
                     None => None,
                 };
+                if param_range.is_none() {
+                    rangeless_curves.insert(curve_id.clone());
+                }
                 annotate(
                     annotations,
                     &edge_id,
@@ -595,14 +594,16 @@ fn transfer_closed_wire_loops(
                 annotations.derived(&edge_id, "ends.end")?;
                 admission.charge()?;
                 ir.geometry.edges.push(Edge {
-                    id: edge_id.clone(),
-                    carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), param_range)
-                        .map_err(cadmpeg_core::CodecError::malformed)?,
                     ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                         vertex_ids[index].clone(),
                         vertex_ids[(index + 1) % member_count].clone(),
                     )),
                     tolerance: Some(ZERO_ENTITY_WIRE_TOLERANCE),
+                    ..Edge::new(
+                        edge_id.clone(),
+                        cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), param_range)
+                            .map_err(cadmpeg_core::CodecError::malformed)?,
+                    )
                 });
                 if param_range.is_some() {
                     annotations.derived(&edge_id, "carrier.param_range")?;
@@ -789,7 +790,7 @@ fn zero_entity_coverage(
 
 pub(in crate::families) fn try_decode_zero_entity(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<FamilyOutput>, cadmpeg_core::CodecError> {
     (|| -> Option<Result<FamilyOutput, cadmpeg_core::CodecError>> {
@@ -802,8 +803,16 @@ pub(in crate::families) fn try_decode_zero_entity(
         };
     }
     let preamble = container::outer_preamble_range(&scan.data)?;
-    let records = crate::families::zero_entity::records::zero_entity_records_in_range(&scan.data, preamble);
-    let surfaces = crate::families::zero_entity::records::zero_entity_surfaces_from_records(&scan.data, &records, refusal);
+    let (records, truncated_at) =
+        crate::families::zero_entity::records::zero_entity_records_in_range_checked(
+            &scan.data, preamble,
+        );
+    let surfaces = match crate::families::zero_entity::records::zero_entity_surfaces_from_records(
+        ctx, &scan.data, &records, refusal,
+    ) {
+        Ok(surfaces) => surfaces,
+        Err(error) => return Some(Err(error)),
+    };
     if surfaces.is_empty() {
         return None;
     }
@@ -828,6 +837,7 @@ pub(in crate::families) fn try_decode_zero_entity(
         &mut unknowns,
         &mut annotations,
         scan,
+        scan.variant,
         admitted!(cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#zero-entity".to_owned()).map_err(cadmpeg_core::CodecError::malformed)),
     ) {
         Ok(index) => index,
@@ -841,11 +851,7 @@ pub(in crate::families) fn try_decode_zero_entity(
         if let Err(error) = admission.charge() {
             return Some(Err(error));
         }
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: surface.geometry,
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(id.clone(), surface.geometry));
         surface_ids_by_position.insert(surface.pos, id);
     }
 
@@ -869,12 +875,7 @@ pub(in crate::families) fn try_decode_zero_entity(
                 if let Err(error) = admission.charge() {
                     return Some(Err(error));
                 }
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: curve_id.clone(),
-                    geometry,
-                    source_object: None,
-                });
+                ir.geometry.curves.push(Curve::new(curve_id.clone(), geometry));
                 support_curve_ids.insert(support.record_ordinal, curve_id);
                 transferred_support_curves += 1;
                 continue;
@@ -912,16 +913,7 @@ pub(in crate::families) fn try_decode_zero_entity(
                     let PcurveGeometry::Nurbs { nurbs } = &pcurve else {
                         continue;
                     };
-                    let Some(parameter_range) = usize::try_from(nurbs.degree())
-                        .ok()
-                        .and_then(|degree| {
-                            Some([
-                                *nurbs.knots().get(degree)?,
-                                *nurbs.knots().get(nurbs.pole_rows().count())?,
-                            ])
-                        })
-                        .filter(|range| range[0] < range[1])
-                    else {
+                    let Some(parameter_range) = nurbs_pcurve_parameter_range(nurbs) else {
                         continue;
                     };
                     transferred_parametric_surface_curves += 1;
@@ -929,14 +921,8 @@ pub(in crate::families) fn try_decode_zero_entity(
                         ProceduralCurveDefinition::SurfaceCurve {
                             family: SurfaceCurveFamily::Parametric {
                                 context: IntcurveSupportContext::without_discontinuities([
-                                        IntcurveSupportSide {
-                                            surface: Some(surface.clone()),
-                                            pcurve: Some(pcurve.into()),
-                                        },
-                                        IntcurveSupportSide {
-                                            surface: None,
-                                            pcurve: None,
-                                        },
+                                        IntcurveSupportSide { surface: Some(surface.clone()), pcurve: Some(pcurve.into()), ..IntcurveSupportSide::new() },
+                                        IntcurveSupportSide::new(),
                                     ], parameter_range)
                                 .ok()?,
                                 tail: None,
@@ -955,15 +941,10 @@ pub(in crate::families) fn try_decode_zero_entity(
             admitted!(annotate(&mut annotations, &construction_id, "zero_entity_a9_03", u64_from_index(support.pos), role, Exactness::Derived));
             admitted!(annotations.derived(&construction_id, "definition").map_err(cadmpeg_core::CodecError::from));
             admitted!(admission.charge());
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: curve_id.clone(),
-                geometry: CurveGeometry::Procedural {
+            ir.geometry.curves.push(Curve::new(curve_id.clone(), CurveGeometry::Procedural {
                     construction: construction_id.clone(),
                     cache: None,
-                },
-                source_object: None,
-            });
+                }));
             if let Err(error) = admission.charge() {
                 return Some(Err(error));
             }
@@ -975,51 +956,34 @@ pub(in crate::families) fn try_decode_zero_entity(
         }
     }
 
-    let topology_counts = if let Some(allocation_topology) = &allocation_topology {
-        let mut candidate_ir = std::mem::replace(&mut ir, CadIr::empty());
-        let mut candidate_annotations = annotations.copy_transaction();
-        let counts = crate::families::zero_entity::topology_transfer::transfer_closed_face_topology(
+    let topology_counts = match &allocation_topology {
+        Some(allocation_topology) => admitted!(try_topology(
             &mut admission,
-            &mut candidate_ir,
-            &mut candidate_annotations,
-            crate::families::zero_entity::topology_transfer::ZeroEntityClosedTopology {
-                allocation_topology,
-                support_runs: &support_runs,
-                surface_ids_by_position: &surface_ids_by_position,
-                support_curve_ids: &support_curve_ids,
-                ownership_root: ownership_root.as_ref(),
+            &mut ir,
+            &mut annotations,
+            &unknowns,
+            |admission, trial, trial_annotations| {
+                crate::families::zero_entity::topology_transfer::transfer_closed_face_topology(
+                    admission,
+                    trial,
+                    trial_annotations,
+                    crate::families::zero_entity::topology_transfer::ZeroEntityClosedTopology {
+                        allocation_topology,
+                        support_runs: &support_runs,
+                        surface_ids_by_position: &surface_ids_by_position,
+                        support_curve_ids: &support_curve_ids,
+                        ownership_root: ownership_root.as_ref(),
+                    },
+                    refusal,
+                )
             },
-            refusal,
-        );
-        let admissible = match &counts {
-            Ok(Some(_)) => match neutral_model_is_admissible(ctx, &mut candidate_ir, &unknowns) {
-                Ok(admissible) => admissible,
-                Err(limit) => return Some(Err(limit)),
-            },
-            _ => false,
-        };
-        match counts {
-            Ok(Some(counts)) if admissible => {
-                ir = candidate_ir;
-                annotations = candidate_annotations.into_retained();
-                Some(counts)
-            }
-            Err(error) => return Some(Err(error)),
-            _ => {
-                // Only source carriers precede this transfer. Remove its
-                // speculative topology before the wire fallback uses them.
-                clear_trial_topology(&mut candidate_ir);
-                candidate_ir.geometry.vertices.clear();
-                candidate_ir.geometry.points.clear();
-                ir = candidate_ir;
-                None
-            },
-        }
-    } else { None };
+        )),
+        None => None,
+    };
     let wire_counts = if topology_counts.is_some() {
         WireTransferCounts::default()
     } else {
-        match transfer_closed_wire_loops(
+        match crate::families::pass_or_limit(transfer_closed_wire_loops(
             &mut admission,
             &mut ir,
             &mut annotations,
@@ -1027,10 +991,9 @@ pub(in crate::families) fn try_decode_zero_entity(
             &support_curve_ids,
             ownership_root.as_ref(),
             refusal,
-        ) {
+        ))? {
             Ok(counts) => counts,
-            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Some(Err(error)),
-            Err(_) => return None,
+            Err(error) => return Some(Err(error)),
         }
     };
 
@@ -1061,6 +1024,11 @@ pub(in crate::families) fn try_decode_zero_entity(
         CatiaLossCode::TopologyZeroEntityFaceUnresolved
     };
     let mut losses = vec![topology_loss.note(topology_message.to_string())];
+    if let Some(offset) = truncated_at {
+        losses.push(CatiaLossCode::TopologyZeroEntityFaceUnresolved.note(format!(
+            "The zero-entity record walk stopped at byte offset {offset} after a malformed or truncated record; later records in the preamble were not decoded."
+        )));
+    }
     if topology_counts.is_none() {
         let face_records =
             crate::families::zero_entity::records::zero_entity_face_ordinals_from_records(
@@ -1104,24 +1072,50 @@ body
     .transpose()
 }
 
-/// The curve the route mints for `support` on a NURBS carrier when the
-/// support's pcurve bounds a parameter range, and the construction of that
-/// curve unless an exact model curve can replace it.
+fn nurbs_pcurve_parameter_range(
+    nurbs: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
+) -> Option<[f64; 2]> {
+    usize::try_from(nurbs.degree())
+        .ok()
+        .and_then(|degree| {
+            Some([
+                *nurbs.knots().get(degree)?,
+                *nurbs.knots().get(nurbs.pole_rows().count())?,
+            ])
+        })
+        .filter(|range| range[0] < range[1])
+}
+
+fn support_curve_emission_has_construction(
+    support: &crate::families::zero_entity::records::ZeroEntitySupportOccurrence,
+) -> Option<bool> {
+    if support.model_curve.is_some() {
+        return Some(false);
+    }
+    if support.model_curve_construction.is_some() {
+        return Some(true);
+    }
+    let PcurveGeometry::Nurbs { nurbs } = support.pcurve.as_ref()? else {
+        return None;
+    };
+    nurbs_pcurve_parameter_range(nurbs)?;
+    let poles: Vec<_> = nurbs
+        .control_points()
+        .into_iter()
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
+        .collect();
+    let isoparametric = poles.first().is_some_and(|first| {
+        poles.iter().all(|pole| pole.u == first.u) || poles.iter().all(|pole| pole.v == first.v)
+    });
+    Some(support.uv_endpoints.is_none() || nurbs.periodic() || !isoparametric)
+}
+
 fn refused_carrier_support_records(
     support: &crate::families::zero_entity::records::ZeroEntitySupportOccurrence,
 ) -> Result<Vec<cadmpeg_ir::ids::Identity>, cadmpeg_core::CodecError> {
-    let Some(PcurveGeometry::Nurbs { nurbs }) = support.pcurve.as_ref() else {
+    let Some(has_construction) = support_curve_emission_has_construction(support) else {
         return Ok(Vec::new());
     };
-    let bounded = usize::try_from(nurbs.degree())
-        .ok()
-        .and_then(|degree| {
-            Some(*nurbs.knots().get(degree)? < *nurbs.knots().get(nurbs.pole_rows().count())?)
-        })
-        .unwrap_or(false);
-    if !bounded {
-        return Ok(Vec::new());
-    }
     let mut records = vec![cadmpeg_ir::ids::Identity::from(
         crate::resource::compose_u32_id(
             &cadmpeg_ir::identity_namespace!("catia", "zero-entity", "support-curve"),
@@ -1129,15 +1123,7 @@ fn refused_carrier_support_records(
             CurveId::mint,
         )?,
     )];
-    let poles: Vec<_> = nurbs
-        .control_points()
-        .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint2::get)
-        .collect();
-    let isoparametric = poles.first().is_some_and(|first| {
-        poles.iter().all(|pole| pole.u == first.u) || poles.iter().all(|pole| pole.v == first.v)
-    });
-    if support.uv_endpoints.is_none() || nurbs.periodic() || !isoparametric {
+    if has_construction {
         records.push(cadmpeg_ir::ids::Identity::from(
             crate::resource::compose_u32_id(
                 &cadmpeg_ir::identity_namespace!(
@@ -1156,7 +1142,6 @@ fn refused_carrier_support_records(
 #[cfg(test)]
 mod tests {
     use super::{transfer_closed_wire_loops, WireTransferCounts};
-    use crate::families::zero_entity::decode::closed_wire_loop_members;
     use crate::families::zero_entity::records::{
         ZeroEntityFace, ZeroEntityFaceControl, ZeroEntityLoop, ZeroEntityLoopClass,
         ZeroEntityLoopMembers, ZeroEntityOwnershipRoot, ZeroEntitySupportOccurrence,
@@ -1172,8 +1157,8 @@ mod tests {
     use cadmpeg_ir::ids::ProceduralCurveId;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::BodyKind;
-    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::AnnotationBuilder;
     use std::collections::HashMap;
     use std::num::NonZeroUsize;
@@ -1263,12 +1248,7 @@ mod tests {
     }
 
     fn solved_curve(id: &str, geometry: SolvedCurveGeometry) -> Curve {
-        Curve {
-            parameter_range: None,
-            id: test_curve_id(id),
-            geometry: CurveGeometry::Solved(geometry),
-            source_object: None,
-        }
+        Curve::new(test_curve_id(id), CurveGeometry::Solved(geometry))
     }
 
     fn line(origin: Point3, direction: Vector3) -> SolvedCurveGeometry {
@@ -1285,7 +1265,7 @@ mod tests {
         ownership_root: Option<&ZeroEntityOwnershipRoot>,
     ) -> WireTransferCounts {
         crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+            let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
             transfer_closed_wire_loops(
                 &mut admission,
                 ir,
@@ -1304,7 +1284,7 @@ mod tests {
         assert_eq!(
             ir.geometry.edges[edge]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some(expected)
         );
     }
@@ -1514,7 +1494,6 @@ mod tests {
     }
 
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn closed_wire_reverses_helix_construction_and_clones_mixed_orientation() {
         let first = Point3::new(0.0, 0.0, 0.0);
         let corner = Point3::new(1.0, 0.0, 0.0);
@@ -1538,15 +1517,13 @@ mod tests {
             .unwrap(),
         );
         let mut ir = CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Procedural {
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Procedural {
                 construction: construction_id.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry
             .add_procedural_curve(
                 &curve_id,
@@ -1614,63 +1591,35 @@ mod tests {
     }
 
     #[test]
-    fn incomplete_face_local_loop_is_not_emitted_as_wire() {
-        let first = Point3::new(0.0, 0.0, 0.0);
-        let second = Point3::new(1.0, 0.0, 0.0);
-        let support_runs = vec![face_support_run(
-            vec![9, 8],
-            vec![outer_loop(8, &[4], &[true], [first, second])],
-            vec![support(4, 30, [first, second])],
-        )];
-        let mut ir = CadIr::empty();
-        let counts = transfer_wires(&mut ir, &support_runs, &HashMap::new(), None);
-
-        assert_eq!(counts, WireTransferCounts::default());
-        assert!(ir.geometry.bodies.is_empty());
-    }
-
-    #[test]
-    fn zero_entity_coverage_counts_transferred_support_curves() {
-        let build = |_: &cadmpeg_core::decode::DecodeContext<'_>| {
-            super::zero_entity_coverage(1, 1, WireTransferCounts::default(), None)
-        };
-        let service = crate::test_support::with_service_context(build);
-        assert_eq!(
-            service.get(crate::coverage::TRANSFERRED_ZERO_ENTITY_SUPPORT_CURVE_COUNT.as_str()),
-            Some(&1)
-        );
-    }
-
-    #[test]
-    fn closed_wire_loop_yields_one_member() {
-        let point = Point3::new(0.0, 0.0, 0.0);
-        let run = ZeroEntitySupportRun {
-            carrier_pos: 0,
-            carrier_record_ordinal: 1,
-            face: None,
-            supports: vec![support(7, 10, [point, point])],
-        };
-        let loop_record = ZeroEntityLoop {
-            record_ordinal: 2,
-            ..outer_loop(2, &[7], &[true], [point, point])
-        };
-        let curve_ids = HashMap::from([(7, test_curve_id("catia:test:wire#0"))]);
-        let service = { closed_wire_loop_members(&run, &loop_record, &curve_ids) };
-        assert_eq!(service.expect("closed wire").len(), 1);
-    }
-
-    #[test]
-    fn wire_nurbs_geometry_clone_equals_the_original() {
-        let nurbs = NurbsCurve::from_lanes(
+    fn rangeless_wire_edge_prevents_in_place_reversal_of_shared_curve() {
+        let curve_id = test_curve_id("catia:zero-entity:support-curve#1");
+        let curve = NurbsCurve::from_lanes(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
             vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
             None,
             false,
         )
-        .expect("valid linear NURBS");
-        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-        let service = { geometry.clone() };
-        assert_eq!(service, geometry);
+        .expect("curve");
+        let mut ir = CadIr::empty();
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        ));
+        let first = Point3::new(0.0, 0.0, 0.0);
+        let corner = Point3::new(1.0, 0.0, 0.0);
+        let support_runs = vec![face_support_run(
+            vec![8, 9],
+            vec![outer_loop(8, &[4, 5], &[true, false], [first, corner])],
+            vec![
+                support_with_parameters(4, 20, [first, corner], None),
+                support_with_parameters(5, 30, [first, corner], Some([0.0, 1.0])),
+            ],
+        )];
+        let support_curve_ids = HashMap::from([(4, curve_id.clone()), (5, curve_id.clone())]);
+        let counts = transfer_wires(&mut ir, &support_runs, &support_curve_ids, None);
+        assert_eq!(counts.edges, 2);
+        assert_eq!(ir.geometry.edges[0].curve(), Some(&curve_id));
+        assert_ne!(ir.geometry.edges[1].curve(), Some(&curve_id));
     }
 }

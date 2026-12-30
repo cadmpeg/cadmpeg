@@ -4,38 +4,34 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeArena, DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
+use cadmpeg_ir::codec::write::ListedExportLoss;
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::{CadIr, Design};
-use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
 use crate::design::configurations::CellValue;
 use crate::design::decode::parameters::decode_parameter_frame;
-use crate::design::decode::record::is_fatal;
 use crate::design_v11::configurations::agree;
 use crate::design_v11::configurations::rebase::{rebased, Rebased};
-use crate::ids::{native_scope_matches, native_stream};
 use crate::metastream::next_indexed_record_offset;
-use crate::native::F3dNative;
 use crate::record_ids::neutral_parameter_id;
-use crate::records::parameters::DesignParameter as Native;
 use crate::writer::generate::design::parameters::{
     database_value, printed_expression, reference_ids,
 };
 use crate::writer::generate::design::position;
-use crate::writer::primitives::f3d_native;
-use crate::writer::RetainedArchive;
+use cadmpeg_f3d_native::ids::{native_scope_matches, native_stream};
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::parameters::DesignParameter as Native;
 
 use super::design::Edit;
 
-/// The parameter edits of a patch, and the byte patches that write them.
 pub(super) struct Parameters {
     changes: BTreeMap<ParameterId, Change>,
     bulk: BTreeMap<String, Vec<Replacement>>,
@@ -43,8 +39,6 @@ pub(super) struct Parameters {
     pub(super) written: BTreeMap<ParameterId, Written>,
 }
 
-/// The expression text and the cached value that a byte patch stores in a
-/// parameter record.
 pub(in crate::writer) struct Written {
     pub(in crate::writer) expression: Option<String>,
     pub(in crate::writer) value: Option<CellValue>,
@@ -71,9 +65,8 @@ struct Replacement {
 
 impl Parameters {
     pub(super) fn plan(
-        ctx: &DecodeContext<'_>,
-        archive: &[u8],
-        baseline: &RetainedArchive<'_>,
+        scan: &ContainerScan<'_>,
+        baseline: &DecodeResult,
         edits: &[Edit<'_>],
         native: Option<&F3dNative>,
     ) -> Result<Self, CodecError> {
@@ -94,7 +87,7 @@ impl Parameters {
             }
         }
         if !changes.is_empty()
-            && baseline.decoded.report().dialects().is_some_and(|layers| {
+            && baseline.report().dialects().is_some_and(|layers| {
                 crate::dialect::REPLAY_ROWS.contains(layers.primary().dialect())
             })
         {
@@ -113,23 +106,7 @@ impl Parameters {
             return Ok(plan);
         };
 
-        let arena = DecodeArena::new();
-        let result = ctx.with_arena(&arena, |local| {
-            let root = local.register_slice(
-                View::over_retained(archive),
-                ByteRange {
-                    start: 0,
-                    end: u64_from_index(archive.len()),
-                },
-            )?;
-            let scan = crate::container::scan_configurations(local, root)?;
-            plan.locate(&scan, native, &baseline.decoded.ir().design)
-        });
-        match result {
-            Ok(()) => {}
-            Err(error) if is_fatal(&error) => return Err(error),
-            Err(_) => {}
-        }
+        readable(plan.locate(scan, native, &baseline.ir().design))?;
         for edit in plan.bulk.values().flatten() {
             plan.written.insert(
                 edit.id.clone(),
@@ -193,11 +170,9 @@ impl Parameters {
                 continue;
             }
             if edits.iter().any(Replacement::resizes) {
-                if let Some(name) = entry
-                    .name
-                    .strip_suffix("BulkStream.dat")
-                    .map(|prefix| format!("{prefix}MetaStream.dat"))
-                    .filter(|name| scan.entries.iter().any(|entry| entry.name == *name))
+                if let Some(name) = scan
+                    .paired_meta(&entry.name)
+                    .map(|entry| entry.name.clone())
                 {
                     match scan.entry_bytes(&name).and_then(|meta| {
                         crate::metastream::relocate_records(meta, &name, bytes.len(), |offset| {
@@ -207,7 +182,7 @@ impl Parameters {
                         Ok(meta) => {
                             self.meta.insert(name, meta);
                         }
-                        Err(error) if is_fatal(&error) => return Err(error),
+                        Err(error) if error.is_fatal() => return Err(error),
                         Err(_) => edits.retain(|edit| !edit.resizes()),
                     }
                 }
@@ -234,39 +209,28 @@ impl Parameters {
         Ok(())
     }
 
-    pub(super) fn verify(
+    pub(super) fn is_empty(&self) -> bool {
+        self.changes.is_empty()
+    }
+
+    pub(super) fn differences(
         &self,
-        ctx: &DecodeContext<'_>,
-        token: NativeToken,
-        archive: &[u8],
         target: &CadIr,
-        losses: &mut Vec<LossNote>,
-    ) -> Result<(), CodecError> {
-        if self.changes.is_empty() {
-            return Ok(());
-        }
-        let arena = DecodeArena::new();
-        let decoded = ctx.with_arena(&arena, |ctx| {
-            let decoded = RetainedArchive::read(ctx, token, archive)?.decoded;
-            let native = f3d_native(ctx, token, decoded.ir())?.unwrap_or_default();
-            Ok((decoded, native))
-        });
-        let (decoded, native) = match decoded {
-            Ok((decoded, native)) => (Some(decoded), native),
-            Err(error) if is_fatal(&error) => return Err(error),
-            Err(_) => (None, F3dNative::default()),
-        };
+        read: &CadIr,
+        native: &F3dNative,
+    ) -> Option<LossNote> {
         let records = native
             .design_parameters
             .iter()
             .map(|record| (neutral_parameter_id(record), record))
             .collect::<BTreeMap<_, _>>();
-        let design = decoded
+        let design = read
+            .design
+            .parameters
             .iter()
-            .flat_map(|decoded| &decoded.ir().design.parameters)
             .map(|parameter| (&parameter.id, parameter))
             .collect::<BTreeMap<_, _>>();
-        losses.extend(value_unwritable(
+        ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "reads these edited Design parameters with a missing or different expression or value",
             self.changes
@@ -275,20 +239,25 @@ impl Parameters {
                     !change.reads_back(design.get(*id).copied(), &records, &target.tolerances)
                 })
                 .map(|(id, _)| id.to_string()),
-        ));
-        Ok(())
+        )
+    }
+
+    pub(super) fn unread(&self, error: &CodecError) -> Option<LossNote> {
+        ListedExportLoss::ValueUnwritable.note(
+            "F3D",
+            &format!("cannot read these edited Design parameters back ({error})"),
+            self.changes.keys().map(ToString::to_string),
+        )
     }
 
     pub(super) fn stale_losses(&self, target: &CadIr, losses: &mut Vec<LossNote>) {
-        losses.extend(evaluation_stale(
+        losses.extend(ListedExportLoss::EvaluationStale.note(
             "F3D",
             "writes these parameter edits without regenerating stored geometry or history states, which may still reflect the previous values",
             self.written.keys().map(ToString::to_string),
         ));
-        let status = |status| match status {
-            EvaluationStatus::Current => None,
-            EvaluationStatus::Stale => Some("stale"),
-            EvaluationStatus::Failed => Some("failed"),
+        let status = |status: EvaluationStatus| {
+            (status != EvaluationStatus::Current).then_some(status.as_str())
         };
         let evaluations = target.design.evaluations.iter().filter_map(|evaluation| {
             status(evaluation.status).map(|status| format!("{} ({status})", evaluation.id))
@@ -304,7 +273,7 @@ impl Parameters {
                 })
             })
         });
-        losses.extend(evaluation_stale(
+        losses.extend(ListedExportLoss::EvaluationStale.note(
             "F3D",
             "writes these states without a stale or failure mark",
             evaluations.chain(current),
@@ -338,8 +307,6 @@ impl Replacement {
 }
 
 impl Change {
-    /// Whether `read`, the parameter as the written archive states it, holds
-    /// the edit. `records` are the stored records of that archive.
     fn reads_back(
         &self,
         read: Option<&DesignParameter>,
@@ -426,7 +393,7 @@ fn replacement(
         let at = usize::try_from(parsed.expression_offset()).ok()?;
         let end = at.checked_add(parsed.expression().encode_utf16().count().checked_mul(2)?)?;
         let range = at.checked_sub(size_of::<u32>())?..end;
-        let payload = crate::bytes::lp_utf16_bytes(&text).ok()?;
+        let payload = cadmpeg_f3d_native::bytes::lp_utf16_bytes(&text).ok()?;
         Some(Field {
             range,
             bytes: payload,

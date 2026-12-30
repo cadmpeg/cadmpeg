@@ -4,42 +4,6 @@ use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 
-/// Control-point blends that one Bézier extraction, split, or degree
-/// elevation of a curve may perform.
-///
-/// Splitting or elevating a span of degree `d` blends about `(d + 1)²`
-/// controls, so [`bezier_blends`] bounds the work of a curve by its span
-/// count. A curve over this limit is not processed, and its caller reports
-/// a loss naming this limit.
-// resource-cap: MAX_BEZIER_BLENDS = 4
-pub(crate) const MAX_BEZIER_BLENDS: usize = 1 << 26;
-
-/// The blends that processing `spans` Bézier spans of `degree` costs, or
-/// `None` when the count does not fit `usize`.
-pub(crate) fn bezier_blends(spans: usize, degree: usize) -> Option<usize> {
-    let width = degree.checked_add(1)?;
-    spans.checked_mul(width)?.checked_mul(width)
-}
-
-/// The nonempty spans of the non-decreasing `knots` inside `domain`: one
-/// more than the distinct knots strictly between its ends.
-pub(crate) fn bezier_span_count(knots: &[f64], domain: [f64; 2]) -> usize {
-    let mut previous = None;
-    let mut interior = 0_usize;
-    for &knot in knots {
-        if domain[0] < knot && knot < domain[1] && previous != Some(knot) {
-            interior += 1;
-        }
-        previous = Some(knot);
-    }
-    interior + 1
-}
-
-/// The part of `surface` over its active `ranges`, in the same parameters.
-/// `None` where a range has no part of the surface, or ends at a break.
-///
-/// A surface takes the pole after a full inner knot as its point there. The
-/// part before the knot ends at the pole before it, so the two must agree.
 pub(crate) fn trim_surface(surface: &NurbsSurface, ranges: [[f64; 2]; 2]) -> Option<NurbsSurface> {
     let [rows, columns] = [surface.u_count(), surface.v_count()];
     let u_domain_end = surface.u_knots()[rows];

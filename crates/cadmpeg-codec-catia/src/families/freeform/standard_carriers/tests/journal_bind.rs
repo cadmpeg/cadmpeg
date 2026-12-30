@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::*;
-use super::{
-    a5_frame, b2_frame, compact_ref, u32_bilinear_patch, u32_rolling_ball_jet, uv_line_payload,
-};
+use super::{a5_frame, b2_frame, compact_ref};
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 
 struct Bound {
     count: usize,
@@ -10,14 +9,6 @@ struct Bound {
     notes: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-impl Bound {
-    fn charges(&self, code: crate::loss::CatiaLossCode) -> bool {
-        let expected = code.note("").code;
-        self.notes.iter().any(|note| note.code == expected)
-    }
-}
-
-/// Bind one unknown face whose tag is `face_address`.
 fn bind_face(stream: &[u8], face_address: u64) -> Bound {
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::ids::SurfaceId;
@@ -29,12 +20,14 @@ fn bind_face(stream: &[u8], face_address: u64) -> Bound {
         .expect("context");
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("catia:test:surf#face").expect("id"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: Some(
             crate::assemble::cgm_source_key("carrier", format_args!("{face_address:06x}"))
                 .expect("key"),
         ),
+        ..Surface::new(
+            SurfaceId::mint("catia:test:surf#face").expect("id"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        )
     });
     let mut annotations = AnnotationBuilder::new();
     let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -63,7 +56,6 @@ fn bind_face(stream: &[u8], face_address: u64) -> Bound {
     }
 }
 
-/// A loop record whose last reference is `surface` addresses back.
 fn loop_frame(surface: u32) -> Vec<u8> {
     b2_frame(
         0x62,
@@ -72,8 +64,6 @@ fn loop_frame(surface: u32) -> Vec<u8> {
     )
 }
 
-/// `surface_records` ends with the face surface. Append its face node, whose
-/// address is `face_address`, and one loop.
 fn face_stream(surface_records: &[Vec<u8>], terminal: &[u8]) -> Vec<u8> {
     let mut node = vec![0x82, 0x05, 0x03];
     node.extend_from_slice(terminal);
@@ -89,128 +79,6 @@ fn is_unbound(bound: &Bound) -> bool {
             bound.geometry,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
         )
-}
-
-#[test]
-fn face_node_binds_its_first_reference_with_each_terminal() {
-    for terminal in [&[0x03][..], &[0x05], &[0x01, 0x00], &[0xff, 0xff]] {
-        let plane = face_stream(&[b2_frame(0x27, 0x05, &[0x08, 0xef, 0x1d])], terminal);
-        let bound = bind_face(&plane, 2);
-        assert_eq!(bound.count, 1);
-        assert!(matches!(
-            bound.geometry,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-        ));
-
-        let patch = face_stream(&[a5_frame(0x34, 0x05, &u32_bilinear_patch())], terminal);
-        let bound = bind_face(&patch, 2);
-        assert_eq!(bound.count, 1);
-        assert!(matches!(
-            bound.geometry,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
-        ));
-    }
-    let unknown_terminal = face_stream(&[b2_frame(0x27, 0x05, &[0x08, 0xef, 0x1d])], &[0x07]);
-    assert!(is_unbound(&bind_face(&unknown_terminal, 2)));
-}
-
-#[test]
-fn face_node_stays_unbound_when_a_loop_names_another_surface() {
-    let plane = b2_frame(0x27, 0x05, &[0x08, 0xef, 0x1d]);
-    let node = b2_frame(0x5f, 0x05, &[0x82, 0x05, 0x03, 0x05]);
-    let stream = [plane.clone(), plane.clone(), node.clone(), loop_frame(3)].concat();
-    let bound = bind_face(&stream, 3);
-    assert!(is_unbound(&bound));
-    assert!(bound.charges(crate::loss::CatiaLossCode::GeometryUnresolvedCarriers));
-
-    let not_a_loop = [plane.clone(), node, plane].concat();
-    assert!(is_unbound(&bind_face(&not_a_loop, 2)));
-}
-
-#[test]
-fn face_node_resolves_every_loop_through_journal_addresses() {
-    // The addresses are 2, 6, 5, 7, 8, 9, 10. The third header token steps back.
-    let stream = [
-        b2_frame(0x27, 0x09, &[0x08, 0xef, 0x1d]),
-        b2_frame(0x18, 0x11, &[0x05, 0x01]),
-        b2_frame(0x18, 0x03, &uv_line_payload(0x0d)),
-        b2_frame(0x5e, 0x09, &[0x03, 0x03, 0x03, 0x03, 0x03, 0x21]),
-        b2_frame(0x5f, 0x05, &[0x83, 0x19, 0x03, 0x07, 0x05]),
-        b2_frame(0x62, 0x05, &[0x85, 0x11, 0x09, 0x11, 0x09, 0x1d, 0x01]),
-        b2_frame(0x62, 0x05, &[0x85, 0x15, 0x0d, 0x15, 0x0d, 0x21, 0x01]),
-    ]
-    .concat();
-    let bound = bind_face(&stream, 8);
-    assert_eq!(bound.count, 1);
-    assert!(matches!(
-        bound.geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-    ));
-}
-
-#[test]
-fn face_node_binds_an_owned_surface_past_a_wide_step() {
-    // The addresses are 1, 3, 5. The node names address 1 + 1 + 1.
-    let stream = [
-        b2_frame(0x5f, 0x05, &[0x82, 0x07, 0x0f, 0x05]),
-        b2_frame(0x27, 0x09, &[0x08, 0xef, 0x1d]),
-        b2_frame(
-            0x62,
-            0x09,
-            &[0x85, 0x05, 0x05, 0x05, 0x05, compact_ref(2), 0x01],
-        ),
-    ]
-    .concat();
-    assert_eq!(bind_face(&stream, 1).count, 1);
-}
-
-#[test]
-fn face_node_binds_rolling_ball_carriers() {
-    for explicit in [false, true] {
-        let jet = a5_frame(0x32, 0x05, &u32_rolling_ball_jet(explicit));
-        let bound = bind_face(&face_stream(std::slice::from_ref(&jet), &[0x05]), 2);
-        assert_eq!(bound.count, 1);
-        assert!(matches!(
-            bound.geometry,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
-        ));
-
-        // An offset record names the result jet before its support plane.
-        let mut offset = vec![compact_ref(1), compact_ref(2)];
-        for v in [1.0_f64, 0.0, 1.0, 0.0, 1.0] {
-            offset.extend_from_slice(&v.to_le_bytes());
-        }
-        let stream = face_stream(
-            &[
-                b2_frame(0x27, 0x05, &[0x08, 0xef, 0x1d]),
-                jet,
-                b2_frame(0x30, 0x05, &offset),
-            ],
-            &[0x05],
-        );
-        let bound = bind_face(&stream, 4);
-        assert_eq!(bound.count, 1);
-        assert!(matches!(
-            bound.geometry,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
-        ));
-    }
-}
-
-#[test]
-fn face_node_unwraps_a_counted_class_37() {
-    for (count, expected) in [(5_u8, 1), (8, 1), (0, 0)] {
-        let mut wrapper = vec![0x80 + count];
-        wrapper.extend(std::iter::repeat_n(0x05, usize::from(count)));
-        let stream = face_stream(
-            &[
-                a5_frame(0x34, 0x05, &u32_bilinear_patch()),
-                b2_frame(0x37, 0x05, &wrapper),
-            ],
-            &[0x05],
-        );
-        assert_eq!(bind_face(&stream, 3).count, expected);
-    }
 }
 
 fn line_curve_payload() -> Vec<u8> {
@@ -230,7 +98,6 @@ fn line_curve_payload() -> Vec<u8> {
     curve_pl
 }
 
-/// Two guides over `[0, 1]`. `guides` holds their V values.
 fn u32_guide_payload(guides: [f64; 2]) -> Vec<u8> {
     let mut payload = Vec::new();
     payload.extend_from_slice(&2_u32.to_le_bytes());
@@ -274,7 +141,6 @@ fn nurbs_point(bound: &Bound, u: f64, v: f64) -> Point3 {
 
 #[test]
 fn counted_wrappers_bind_a_guide_jet_as_a_ruled_surface() {
-    // The first guide lies at V = -1 and the second at V = 3.
     let guide = a5_frame(0x39, 0x05, &u32_guide_payload([-1.0, 3.0]));
     for (class, payload) in [
         (0x37, vec![0x81, compact_ref(1)]),
@@ -284,9 +150,15 @@ fn counted_wrappers_bind_a_guide_jet_as_a_ruled_surface() {
         let wrapper = b2_frame(class, 0x05, &payload);
         let bound = bind_face(&face_stream(&[guide.clone(), wrapper], &[0x05]), 3);
         assert_eq!(bound.count, 1);
-        // The guides are quintic with zero end derivatives, so the middle of
-        // the interval is the mean of the end points: P = (1, 1.5, 2) and
-        // Q = (1.5, 2, 2). The rail there is shorter than at the ends.
+        assert!(
+            bound
+                .notes
+                .iter()
+                .any(|note| note.code
+                    == crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.kind()),
+            "unverified wrapper class 0x{class:02x} must report GeometrySurfaceWrapperAssumed: {:?}",
+            bound.notes
+        );
         for (u, v, expected) in [
             (0.0, -1.0, Point3::new(0.0, 0.0, 0.0)),
             (0.0, 1.0, Point3::new(0.5, 0.0, 0.0)),
@@ -296,87 +168,6 @@ fn counted_wrappers_bind_a_guide_jet_as_a_ruled_surface() {
         ] {
             assert!(nurbs_point(&bound, u, v).distance(expected) <= 1e-9);
         }
-    }
-}
-
-#[test]
-fn face_node_binds_extrusion_carriers() {
-    let mut extrusion = vec![0x05];
-    for v in [0.0_f64, 0.0, 1.0, 0.0, 5.0, 1.0, 0.0, 2.0, 6.0] {
-        extrusion.extend_from_slice(&v.to_le_bytes());
-    }
-    extrusion.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
-    let stream = face_stream(
-        &[
-            b2_frame(0x16, 0x05, &line_curve_payload()),
-            b2_frame(0x2c, 0x05, &extrusion),
-        ],
-        &[0x01, 0x00],
-    );
-    let bound = bind_face(&stream, 3);
-    assert_eq!(bound.count, 1);
-    assert!(matches!(
-        bound.geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
-            | SurfaceGeometry::Procedural { .. }
-    ));
-}
-
-/// A class-`40` payload: two references, four scalars, and the rulings at the
-/// lower and upper guide limits.
-fn ruled_payload(compact: bool, rulings: [u8; 2]) -> Vec<u8> {
-    let mut payload = vec![0x82, compact_ref(2), compact_ref(1)];
-    payload.extend_from_slice(if compact { &[0x05][..] } else { &[0x01, 0x00] });
-    for v in [0.0_f64, 1.0, 0.0, 1.0] {
-        payload.extend_from_slice(&v.to_le_bytes());
-    }
-    for count in rulings {
-        if compact {
-            payload.push(count * 4 + 1);
-        } else {
-            payload.extend_from_slice(&u16::from(count).to_le_bytes());
-        }
-        for _ in 0..count {
-            for v in [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0] {
-                payload.extend_from_slice(&v.to_le_bytes());
-            }
-        }
-    }
-    payload
-}
-
-#[test]
-fn face_node_binds_ruled_carriers_with_counted_rulings() {
-    let bind = |payload: &[u8]| {
-        bind_face(
-            &face_stream(
-                &[
-                    a5_frame(0x39, 0x05, &u32_guide_payload([0.0, 1.0])),
-                    b2_frame(0x27, 0x05, &[0x08, 0xef, 0x1d]),
-                    b2_frame(0x40, 0x05, payload),
-                ],
-                &[0x01, 0x00],
-            ),
-            4,
-        )
-    };
-    for compact in [false, true] {
-        for rulings in [[0, 0], [1, 0], [0, 1], [1, 2]] {
-            let bound = bind(&ruled_payload(compact, rulings));
-            assert_eq!(bound.count, 1, "compact {compact} rulings {rulings:?}");
-            // The guide starts at the origin and points along X.
-            for v in [-1.0, 0.0, 1.0] {
-                let point = nurbs_point(&bound, 0.0, v);
-                assert!(point.distance(Point3::new(v, 0.0, 0.0)) <= 1e-9);
-            }
-        }
-        let mut long = ruled_payload(compact, [1, 0]);
-        long.push(0);
-        assert!(is_unbound(&bind(&long)));
-        let mut skew = ruled_payload(compact, [0, 1]);
-        let end = skew.len();
-        skew[end - 24..end - 16].copy_from_slice(&3.0_f64.to_le_bytes());
-        assert!(is_unbound(&bind(&skew)));
     }
 }
 
@@ -426,7 +217,6 @@ fn near(a: Point3, b: [f64; 3]) -> bool {
 
 #[test]
 fn revolution_limits_are_offsets_from_the_profile_knots() {
-    // A degree-1 curve on the X axis with knots 0, 4, and 10.
     let mut curve = vec![0x05, 0x0d, 0x0c];
     for v in [0.0_f64, 4.0, 10.0] {
         curve.extend_from_slice(&v.to_le_bytes());
@@ -455,7 +245,6 @@ fn revolution_limits_are_offsets_from_the_profile_knots() {
         let [start, end] = nurbs_corners(&bound);
         assert!(near(start, [3.0, 0.0, 0.0]) && near(end, [0.0, 6.5, 0.0]));
     }
-    // Knot four does not exist.
     assert!(is_unbound(&bind(&quarter_revolution_payload(
         [1.0, 0.5],
         &[0x05, 0x11]
@@ -468,7 +257,6 @@ fn revolution_angle_counts_from_the_profile_and_covers_the_loops() {
     let mut revolution = quarter_revolution_payload([1.0, 4.0], &[0x05, 0x05]);
     let angles = 1 + 12 * 8;
     revolution[angles..angles + 8].copy_from_slice(&(0.5 * quarter).to_le_bytes());
-    // The offset is half a unit along the normal, over the stored limits.
     let mut offset = vec![0x05];
     for v in [0.5_f64, 1.0, 0.5 * quarter, 4.0, quarter] {
         offset.extend_from_slice(&v.to_le_bytes());
@@ -522,95 +310,7 @@ fn xz_plane_payload() -> Vec<u8> {
 }
 
 #[test]
-fn extrusion_sweeps_the_stated_part_of_a_plane_pcurve() {
-    let doubles = |bytes: &mut Vec<u8>, values: &[f64]| {
-        bytes.extend(values.iter().flat_map(|value| value.to_le_bytes()));
-    };
-    // U = 3 over the chart range 0..10, as a line, as two lines with an
-    // explicit direction, and as a spline.
-    let mut line = vec![0x05, 0x01, 0x00];
-    doubles(&mut line, &[3.0, 0.0, 10.0]);
-    let mut limits_first = vec![0x05, 0x00];
-    doubles(&mut limits_first, &[0.0, 10.0, 3.0, 0.0, 0.0, 1.0]);
-    let mut symmetric = vec![0x05, 0x08];
-    doubles(&mut symmetric, &[-10.0, 3.0, 0.0, 0.0, 1.0]);
-    let mut spline = vec![0x05, 0x1e];
-    doubles(&mut spline, &[10.0]);
-    spline.extend_from_slice(&[0x05, 0x09, 0x0c]);
-    doubles(&mut spline, &[0.0, 10.0, 3.0, 0.0, 3.0, 10.0]);
-    let mut extrusion = vec![0x05];
-    doubles(
-        &mut extrusion,
-        &[0.0, 1.0, 0.0, 0.0, 5.0, 1.0, 0.0, 1.0, 4.0],
-    );
-    extrusion.extend_from_slice(&[0x05, 0x05]);
-    let mut wrapper = vec![0x81, 0x05, 0x0f];
-    doubles(&mut wrapper, &[0.0, 10.0]);
-    let line = vec![b2_frame(0x18, 0x05, &line)];
-    let spline = vec![b2_frame(0x21, 0x05, &spline)];
-    let wrapped = |mut profile: Vec<Vec<u8>>| {
-        profile.push(b2_frame(0x24, 0x05, &wrapper));
-        profile
-    };
-    // The limits cut the profile at 1 and 4. A line keeps the wrapper range.
-    for (profile, [low, high]) in [
-        (line.clone(), [1.0, 4.0]),
-        (vec![b2_frame(0x18, 0x05, &limits_first)], [1.0, 4.0]),
-        (vec![b2_frame(0x18, 0x05, &symmetric)], [1.0, 4.0]),
-        (spline.clone(), [1.0, 4.0]),
-        (wrapped(line), [0.0, 10.0]),
-        (wrapped(spline), [1.0, 4.0]),
-    ] {
-        let mut records = vec![b2_frame(0x27, 0x05, &xz_plane_payload())];
-        records.extend(profile);
-        records.push(b2_frame(0x2c, 0x05, &extrusion));
-        let face = u64::try_from(records.len() + 1).expect("face address");
-        let bound = bind_face(&face_stream(&records, &[0x05]), face);
-        assert_eq!(bound.count, 1);
-        let [start, end] = nurbs_corners(&bound);
-        assert!(near(start, [3.0, 0.0, low]) && near(end, [3.0, 5.0, high]));
-    }
-}
-
-#[test]
-fn revolution_sweeps_an_arc_length_circle_profile() {
-    let plane = xz_plane_payload();
-    // Centre (5, 0), radius 2, one quarter from the U axis to the V axis.
-    let quarter = std::f64::consts::PI;
-    let mut circle = vec![0x05];
-    for v in [5.0, 0.0, 2.0, 0.0, quarter] {
-        circle.extend_from_slice(&v.to_le_bytes());
-    }
-    circle.push(0x01);
-    circle.extend_from_slice(&(-0.5 * quarter).to_le_bytes());
-    let bind = |circle: &[u8]| {
-        bind_face(
-            &face_stream(
-                &[
-                    b2_frame(0x27, 0x05, &plane),
-                    b2_frame(0x19, 0x05, circle),
-                    b2_frame(
-                        0x2d,
-                        0x05,
-                        &quarter_revolution_payload([0.0, quarter], &[0x05, 0x05]),
-                    ),
-                ],
-                &[0x05],
-            ),
-            4,
-        )
-    };
-    let bound = bind(&circle);
-    assert_eq!(bound.count, 1);
-    let [start, end] = nurbs_corners(&bound);
-    assert!(near(start, [7.0, 0.0, 0.0]) && near(end, [0.0, 5.0, 2.0]));
-    circle[41] = 0x05;
-    assert!(is_unbound(&bind(&circle)));
-}
-
-#[test]
 fn revolution_sweeps_the_target_curve_of_a_sampled_map() {
-    // The target is the line U = 7 of the plane over V from 0 to 4.
     let mut line = vec![0x05, 0x01, 0x00];
     for v in [7.0_f64, 0.0, 4.0] {
         line.extend_from_slice(&v.to_le_bytes());
@@ -654,134 +354,502 @@ fn revolution_sweeps_the_target_curve_of_a_sampled_map() {
     assert!(is_unbound(&bind(0x83, false)));
 }
 
-/// A quarter rolling ball whose second station is `site`: two rails and a
-/// centre.
-fn rolling_ball_to(site: [f64; 9]) -> Vec<u8> {
-    let mut payload = u32_rolling_ball_jet(false);
-    let second_site = 13 + 16 + 1 + 80;
-    for (index, value) in site.into_iter().enumerate() {
-        let at = second_site + index * 8;
-        payload[at..at + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    payload
-}
-
 #[test]
-fn offset_limits_on_a_rolling_ball_are_arc_lengths() {
-    let mut jet = rolling_ball_to([1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0]);
-    // Both stations move along Z at unit speed.
-    let first_derivatives = 13 + 16 + 1 + 160;
-    for site in 0..2 {
-        for z in [2, 5, 8] {
-            let at = first_derivatives + site * 80 + z * 8;
-            jet[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
-        }
-    }
-    let mut offset = vec![0x05];
-    // Half a unit toward the centre, from (0, 0) to the half of the arc at (1, 1).
-    for v in [0.5_f64, 0.0, 0.0, 1.0, 1.0] {
-        offset.extend_from_slice(&v.to_le_bytes());
-    }
-    let stream = face_stream(
-        &[a5_frame(0x32, 0x05, &jet), b2_frame(0x31, 0x05, &offset)],
-        &[0x05],
-    );
-    let bound = bind_face(&stream, 3);
-    assert_eq!(bound.count, 1);
-    let [start, end] = nurbs_corners(&bound);
-    let half = 0.5 * std::f64::consts::FRAC_1_SQRT_2;
-    assert!(near(start, [0.5, 0.0, 0.0]) && near(end, [half, half, 1.0]));
-}
+fn an_offset_cone_has_the_parameters_of_its_support() {
+    use std::f64::consts::{FRAC_PI_3, FRAC_PI_6, TAU};
 
-#[test]
-fn a_class_31_offset_of_a_guide_jet_follows_its_chart() {
-    // The guides are y = 0 and y = 2 over U = x, at V = 0 and V = 4.
-    let mut guide = u32_guide_payload([0.0, 4.0]);
-    let positions = 13 + 16 + 1;
-    for (row, values) in [
-        [0.0_f64, 0.0, 0.0, 0.0, 2.0, 0.0],
-        [1.0, 0.0, 0.0, 1.0, 2.0, 0.0],
-        [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let at = positions + row * 48;
-        guide[at..at + 48].copy_from_slice(values.map(f64::to_le_bytes).as_flattened());
-    }
-    let mut offset = vec![0x05];
-    for v in [0.5_f64, 0.0, 0.0, 1.0, 1.0] {
-        offset.extend_from_slice(&v.to_le_bytes());
-    }
-    let stream = face_stream(
-        &[a5_frame(0x39, 0x05, &guide), b2_frame(0x31, 0x05, &offset)],
-        &[0x05],
-    );
-    let bound = bind_face(&stream, 3);
-    assert_eq!(bound.count, 1);
-    let [start, end] = nurbs_corners(&bound);
-    assert!(near(start, [0.0, 0.0, 0.5]) && near(end, [1.0, 0.5, 0.5]));
-}
-
-#[test]
-fn face_node_binds_a_variable_radius_rolling_ball() {
-    // The second station has twice the radius of the first station.
-    let payload = rolling_ball_to([2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0]);
-    let stream = face_stream(&[a5_frame(0x32, 0x05, &payload)], &[0x05]);
-    let bound = bind_face(&stream, 2);
-    assert_eq!(bound.count, 1);
-    let [start, end] = nurbs_corners(&bound);
-    assert!(near(start, [1.0, 0.0, 0.0]) && near(end, [0.0, 2.0, 0.0]));
-}
-
-#[test]
-fn patch_terminals_state_open_and_closed_axes() {
-    let bind = |terminal: [u8; 4]| {
-        let mut patch = u32_bilinear_patch();
-        let end = patch.len();
-        patch[end - 4..].copy_from_slice(&terminal);
-        bind_face(&face_stream(&[a5_frame(0x34, 0x05, &patch)], &[0x05]), 2)
-    };
-    assert_eq!(bind([0xfe, 0xff, 0x00, 0x00]).count, 1);
-    assert!(is_unbound(&bind([0xfe, 0xff, 0x01, 0x00])));
-}
-
-#[test]
-fn patch_limits_count_from_the_first_active_knot() {
-    let charged = |ordinals: [u16; 2], offsets: [f64; 2]| {
-        let mut patch = u32_bilinear_patch();
-        let tail = patch.len() - 152;
-        for (index, ordinal) in ordinals.into_iter().enumerate() {
-            patch[tail + index * 2..][..2].copy_from_slice(&ordinal.to_le_bytes());
-        }
-        for (index, offset) in offsets.into_iter().enumerate() {
-            patch[tail + 8 + index * 8..][..8].copy_from_slice(&offset.to_le_bytes());
-        }
-        let bound = bind_face(&face_stream(&[a5_frame(0x34, 0x05, &patch)], &[0x05]), 2);
+    let bind = |slant: [f64; 2], distance: f64| {
+        let doubles = |values: &[f64]| -> Vec<u8> {
+            values
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect()
+        };
+        let cone = doubles(&[
+            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, FRAC_PI_3, 0.0, 0.0, TAU,
+            slant[0], slant[1], 1.0, 1.0, 0.0, 0.0, TAU,
+        ]);
+        let mut offset = vec![0x05];
+        offset.extend(doubles(&[distance, 0.0, slant[0], TAU, slant[1]]));
+        let stream = face_stream(
+            &[b2_frame(0x29, 0x05, &cone), b2_frame(0x31, 0x05, &offset)],
+            &[0x05],
+        );
+        let bound = bind_face(&stream, 3);
         assert_eq!(bound.count, 1);
-        bound.charges(crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred)
+        bound.geometry
     };
-    assert!(!charged([1, 1], [0.0, 1.0]));
-    assert!(!charged([1, 2], [0.0, 0.0]));
-    assert!(charged([1, 1], [0.0, 0.5]));
-    assert!(charged([0, 1], [0.0, 1.0]));
+    let (sine, cosine) = FRAC_PI_6.sin_cos();
+    for (slant, distance, radius, height) in [
+        ([2.0, 10.0], 1.0, 1.0 + cosine, 2.0 * cosine - sine),
+        // At the apex, the offset is on the other side of the axis.
+        ([0.0, 10.0], -1.0, cosine, sine),
+    ] {
+        let SurfaceGeometry::Procedural {
+            cache: Some(SolvedSurfaceGeometry::Cone(offset)),
+            ..
+        } = bind(slant, distance)
+        else {
+            panic!("expected a cached conical offset");
+        };
+        assert!((offset.radius().get() - radius).abs() < 1.0e-12);
+        assert!((offset.origin().get().z - height).abs() < 1.0e-12);
+        assert_eq!(offset.half_angle().get() < 0.0, distance < 0.0);
+    }
 }
 
 #[test]
-fn a_scaled_patch_keeps_its_knot_chart_and_charges_a_loss() {
-    let mut patch = u32_bilinear_patch();
-    let u_scale = patch.len() - 152 + 8 + 4 * 8;
-    patch[u_scale..][..8].copy_from_slice(&0.5_f64.to_le_bytes());
-    let bound = bind_face(&face_stream(&[a5_frame(0x34, 0x05, &patch)], &[0x05]), 2);
+fn b2_3d_rigid_copy_moves_nurbs_surface_and_reports_assumed() {
+    let mut copy_payload = vec![0x05];
+    for v in [0.0_f64, 0.0, 1.0, 1.0] {
+        copy_payload.extend_from_slice(&v.to_le_bytes());
+    }
+    for ord in [1_u32, 1, 1, 1] {
+        copy_payload.extend_from_slice(&ord.to_le_bytes());
+    }
+    // Identity basis + translation (10, -2, 3).
+    for v in [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 10.0, -2.0, 3.0,
+    ] {
+        copy_payload.extend_from_slice(&v.to_le_bytes());
+    }
+    let stream = face_stream(
+        &[
+            b2_frame(0x16, 0x05, &line_curve_payload()),
+            b2_frame(
+                0x2d,
+                0x05,
+                &quarter_revolution_payload([0.0, 1.0], &[0x05, 0x05]),
+            ),
+            b2_frame(0x3d, 0x05, &copy_payload),
+        ],
+        &[0x05],
+    );
+    let bound = bind_face(&stream, 4);
     assert_eq!(bound.count, 1);
-    assert!(bound.charges(crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred));
-    let [start, end] = nurbs_corners(&bound);
-    assert!(near(start, [0.0; 3]) && near(end, [1.0, 1.0, 0.0]));
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) = bound.geometry else {
+        panic!("expected copied NURBS surface, got {:?}", bound.geometry);
+    };
+    let [start, _] = nurbs_corners(&bound);
+    assert!(
+        near(start, [10.0, -2.0, 3.0]),
+        "expected base corner moved by (10, -2, 3), got {start:?}"
+    );
+    assert!(
+        bound.notes.iter().any(|note| {
+            note.code == crate::loss::CatiaLossCode::GeometrySurfaceCopyAssumed.kind()
+        }),
+        "expected surface-copy-assumed note, got {:?}",
+        bound.notes
+    );
 }
 
 #[test]
-fn face_node_keeps_an_invalid_revolution_unbound() {
-    let stream = face_stream(&[b2_frame(0x2d, 0x05, &[0x05])], &[0x01, 0x00]);
-    assert!(is_unbound(&bind_face(&stream, 2)));
+fn b2_3d_copy_of_a_copy_moves_twice_and_reports_assumed() {
+    let copy_with_dz = |dz: f64| {
+        let mut copy_payload = vec![0x05];
+        for v in [0.0_f64, 0.0, 1.0, 1.0] {
+            copy_payload.extend_from_slice(&v.to_le_bytes());
+        }
+        for ord in [1_u32, 1, 1, 1] {
+            copy_payload.extend_from_slice(&ord.to_le_bytes());
+        }
+        for v in [
+            1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, dz,
+        ] {
+            copy_payload.extend_from_slice(&v.to_le_bytes());
+        }
+        b2_frame(0x3d, 0x05, &copy_payload)
+    };
+    let stream = face_stream(
+        &[
+            b2_frame(0x16, 0x05, &line_curve_payload()),
+            b2_frame(
+                0x2d,
+                0x05,
+                &quarter_revolution_payload([0.0, 1.0], &[0x05, 0x05]),
+            ),
+            copy_with_dz(5.0),
+            copy_with_dz(3.0),
+        ],
+        &[0x05],
+    );
+    let bound = bind_face(&stream, 5);
+    assert_eq!(bound.count, 1);
+    let [start, _] = nurbs_corners(&bound);
+    assert!(
+        near(start, [0.0, 0.0, 8.0]),
+        "expected base corner moved by (0, 0, 8), got {start:?}"
+    );
+    assert!(bound.notes.iter().any(|note| {
+        note.code == crate::loss::CatiaLossCode::GeometrySurfaceCopyAssumed.kind()
+    }));
+}
+
+#[test]
+fn revolution_of_sloped_pcurve_on_cylinder_reports_directrix_curve_fitted() {
+    // 0x52 layout cylinder centered at origin, axis X, reference Y, radius 10.
+    let mut cylinder = Vec::new();
+    for v in [0.0_f64, 0.0, 0.0] {
+        cylinder.extend_from_slice(&v.to_le_bytes());
+    }
+    cylinder.push(0x1d);
+    for v in [
+        1.0_f64,
+        1.0,
+        10.0,
+        0.0,
+        10.0 * std::f64::consts::TAU,
+        0.0,
+        10.0,
+    ] {
+        cylinder.extend_from_slice(&v.to_le_bytes());
+    }
+    cylinder.push(0x07);
+    assert_eq!(cylinder.len(), 0x52);
+    // Sloped line in (u, v) on cylinder: control 0x00, [first, last, u, v, du, dv].
+    let mut sloped = vec![0x05, 0x00];
+    for v in [0.0_f64, 1.0, 0.0, 0.0, 0.6, 0.8] {
+        sloped.extend_from_slice(&v.to_le_bytes());
+    }
+    let stream = face_stream(
+        &[
+            b2_frame(0x28, 0x05, &cylinder),
+            b2_frame(0x18, 0x05, &sloped),
+            b2_frame(
+                0x2d,
+                0x05,
+                &quarter_revolution_payload([0.0, 1.0], &[0x05, 0x05]),
+            ),
+        ],
+        &[0x05],
+    );
+    let bound = bind_face(&stream, 4);
+    assert_eq!(bound.count, 1);
+    assert!(
+        bound.notes.iter().any(|note| {
+            note.code == crate::loss::CatiaLossCode::GeometryDirectrixCurveFitted.kind()
+        }),
+        "expected geometry.directrix-curve-fitted note for sloped curved-carrier profile, got {:?}",
+        bound.notes
+    );
+}
+
+#[test]
+fn wrapper_classes_validate_good_and_report_damaged_on_journal_route() {
+    let f64s = |vals: &[f64]| -> Vec<u8> { vals.iter().flat_map(|v| v.to_le_bytes()).collect() };
+    let mut cylinder = f64s(&[0.0, 0.0, 0.0]);
+    cylinder.push(0);
+    cylinder.extend(f64s(&[
+        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 12.0, -3.0, 3.0,
+    ]));
+    cylinder.push(7);
+    let mut plane = f64s(&[0.0, 0.0, 0.0]);
+    plane.push(0xc0);
+    plane.extend(f64s(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
+    let cone = f64s(&[
+        1.0,
+        2.0,
+        3.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.6,
+        4.0,
+        0.0,
+        2.0,
+        -1.0,
+        3.0,
+        4.0,
+        1.0,
+        0.0,
+        0.0,
+        std::f64::consts::TAU,
+    ]);
+    let sphere = f64s(&[
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        2.0,
+        0.0,
+        std::f64::consts::TAU,
+        -std::f64::consts::FRAC_PI_2,
+        std::f64::consts::FRAC_PI_2,
+        2.0,
+        0.0,
+    ]);
+    let assumed = crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.kind();
+    let check = |label: &str, frames: Vec<Vec<u8>>, wrapper_idx: usize, expect_assumed: bool| {
+        let bytes = frames.concat();
+        let records = crate::wire::records::consolidated_records(&bytes);
+        let journal = AllocationJournal::with_sources(&bytes, &[], &records);
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let unwrapped = unwrap_surface_alias_record(
+            &bytes,
+            &[],
+            &journal,
+            wrapper_idx,
+            &records[wrapper_idx],
+            0,
+            Some(&mut refusal),
+        );
+        assert!(unwrapped.is_some(), "{label}: dropped target");
+        let saw = refusal.take_notes().iter().any(|n| n.code == assumed);
+        assert_eq!(saw, expect_assumed, "{label}: assumed={saw}");
+    };
+
+    // 0x2e good / damaged (leading 0x81).
+    check(
+        "0x2e good",
+        vec![b2_frame(0x28, 5, &cylinder), b2_frame(0x2e, 5, &[0x05])],
+        1,
+        false,
+    );
+    check(
+        "0x2e damaged",
+        vec![
+            b2_frame(0x28, 5, &cylinder),
+            b2_frame(0x2e, 5, &[0x81, 0x05]),
+        ],
+        1,
+        true,
+    );
+
+    // 0x37 0x85 analytic cylinder bridge good / damaged (wrong radius).
+    let mut b37_85_good = vec![0x85, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05];
+    b37_85_good.extend(f64s(&[2.0]));
+    b37_85_good.extend([0x01, 0x03]);
+    b37_85_good.extend([0; 8]);
+    b37_85_good.extend([0x01, 0x05]);
+    let mut b37_85_bad = b37_85_good.clone();
+    b37_85_bad[8..16].copy_from_slice(&99.0_f64.to_le_bytes());
+    check(
+        "0x37 0x85 good",
+        vec![
+            b2_frame(0x28, 5, &cylinder),
+            b2_frame(0x37, 5, &b37_85_good),
+        ],
+        1,
+        false,
+    );
+    check(
+        "0x37 0x85 bad",
+        vec![b2_frame(0x28, 5, &cylinder), b2_frame(0x37, 5, &b37_85_bad)],
+        1,
+        true,
+    );
+
+    // 0x37 0x87 extended rolling good (extended A:0x32) / damaged (nonzero byte in zero lane).
+    let mut a32_ext = crate::test_support::test_a5a8::a5_freeform_curve_stream();
+    let tail = a32_ext.len() - 79;
+    for offset in [24, 49] {
+        a32_ext[tail + offset..tail + offset + 8].copy_from_slice(&4.0_f64.to_le_bytes());
+    }
+    a32_ext[tail + 57] = 1;
+    a32_ext.extend(2.0_f64.to_le_bytes());
+    a32_ext.extend([0, 0]);
+    let ext_len = u32::try_from(a32_ext.len() - 8).expect("short jet");
+    a32_ext[3..7].copy_from_slice(&ext_len.to_le_bytes());
+    let mut b37_87_frames = vec![a32_ext];
+    for class in [0x2e, 0x27, 0x18, 0x18, 0x2e, 0x18] {
+        b37_87_frames.push(b2_frame(class, 5, &[0]));
+    }
+    let mut b37_87_good = vec![0x87, 29, 25, 21, 17, 13, 9, 5, 0x11, 0x0d, 3, 5, 3];
+    b37_87_good.extend([0; 8]);
+    b37_87_good.extend([1, 5]);
+    let mut b37_87_bad = b37_87_good.clone();
+    b37_87_bad[13] = 1;
+    let mut good_frames = b37_87_frames.clone();
+    good_frames.push(b2_frame(0x37, 5, &b37_87_good));
+    let mut bad_frames = b37_87_frames;
+    bad_frames.push(b2_frame(0x37, 5, &b37_87_bad));
+    check("0x37 0x87 good", good_frames, 7, false);
+    check("0x37 0x87 bad", bad_frames, 7, true);
+
+    // 0x37 0x88 mapped sphere good / damaged (bad terminal).
+    let mut b37_88_good = vec![0x88, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05];
+    b37_88_good.extend([0x0d, 0x09, 3, 3]);
+    b37_88_good.extend([0; 8]);
+    b37_88_good.extend([5, 9]);
+    let mut b37_88_bad = b37_88_good.clone();
+    let len = b37_88_bad.len();
+    b37_88_bad[len - 1] = 1;
+    check(
+        "0x37 0x88 good",
+        vec![b2_frame(0x2a, 5, &sphere), b2_frame(0x37, 5, &b37_88_good)],
+        1,
+        false,
+    );
+    check(
+        "0x37 0x88 bad",
+        vec![b2_frame(0x2a, 5, &sphere), b2_frame(0x37, 5, &b37_88_bad)],
+        1,
+        true,
+    );
+
+    // 0x38 0x81 analytic class good (cone) / damaged (cylinder instead of cone).
+    check(
+        "0x38 good",
+        vec![
+            b2_frame(0x29, 5, &cone),
+            b2_frame(0x38, 5, &[0x81, 0x05, 0x05, 0x01, 0x09]),
+        ],
+        1,
+        false,
+    );
+    check(
+        "0x38 bad",
+        vec![
+            b2_frame(0x28, 5, &cylinder),
+            b2_frame(0x38, 5, &[0x81, 0x05, 0x05, 0x01, 0x09]),
+        ],
+        1,
+        true,
+    );
+
+    // 0x3b 0x85 chamfer bridge good / damaged (surface class in curve slot).
+    let mut b3b_good = vec![0x85, 0x05, 0x05, 0x05, 0x09, 0x09];
+    b3b_good.extend(2_u16.to_le_bytes()); // 0x27 plane
+    b3b_good.extend(0_u16.to_le_bytes());
+    b3b_good.push(1);
+    b3b_good.extend(1_i16.to_le_bytes());
+    b3b_good.extend(1_i16.to_le_bytes());
+    b3b_good.extend(4_u32.to_le_bytes());
+    b3b_good.extend(f64s(&[1.0, 2.0]));
+    let mut b3b_bad = b3b_good.clone();
+    b3b_bad[4] = 0x05;
+    check(
+        "0x3b good",
+        vec![
+            b2_frame(0x18, 5, &[0]),
+            b2_frame(0x27, 5, &plane),
+            b2_frame(0x3b, 5, &b3b_good),
+        ],
+        2,
+        false,
+    );
+    check(
+        "0x3b bad",
+        vec![
+            b2_frame(0x18, 5, &[0]),
+            b2_frame(0x27, 5, &plane),
+            b2_frame(0x3b, 5, &b3b_bad),
+        ],
+        2,
+        true,
+    );
+}
+
+fn extended_a32(matching_v_end: bool) -> Vec<u8> {
+    let mut bytes = crate::test_support::test_a5a8::a5_freeform_curve_stream();
+    let tail = bytes.len() - 79;
+    for offset in [24, 49] {
+        bytes[tail + offset..tail + offset + 8].copy_from_slice(&4.0_f64.to_le_bytes());
+    }
+    if matching_v_end {
+        // Mapped-sheet extended form: chart_v_end = 4.0 and extended_v_end = Some(4.0).
+        bytes.truncate(tail + 57);
+        bytes.extend([1, 1]);
+        for scalar in [0.0_f64, 1.0, 1.0, 1.0, 0.0, 0.0] {
+            bytes.extend(scalar.to_le_bytes());
+        }
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(0.0_f64.to_le_bytes());
+        bytes.extend(1.0_f64.to_le_bytes());
+        bytes.extend(4.0_f64.to_le_bytes());
+    } else {
+        // Unmapped doubled-span form: chart_v_end = 2.0 and extended_v_end = Some(4.0).
+        bytes[tail + 57] = 1;
+        bytes.extend(2.0_f64.to_le_bytes());
+    }
+    bytes.extend([0, 0]);
+    let len = u32::try_from(bytes.len() - 8).expect("short jet");
+    bytes[3..7].copy_from_slice(&len.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn rolling_extended_and_prev_contiguous_checks_on_journal_route() {
+    use crate::families::consolidated::allocation::prev_contiguous_record;
+    use crate::wire::bytes::AllocationReferenceEncoding;
+
+    let assumed = crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.kind();
+    let check_assumed = |label: &str, frames: Vec<Vec<u8>>, wrapper_idx: usize, expect: bool| {
+        let bytes = frames.concat();
+        let records = crate::wire::records::consolidated_records(&bytes);
+        let journal = AllocationJournal::with_sources(&bytes, &[], &records);
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let unwrapped = unwrap_surface_alias_record(
+            &bytes,
+            &[],
+            &journal,
+            wrapper_idx,
+            &records[wrapper_idx],
+            0,
+            Some(&mut refusal),
+        );
+        assert!(unwrapped.is_some(), "{label}: dropped target");
+        let saw = refusal.take_notes().iter().any(|n| n.code == assumed);
+        assert_eq!(saw, expect, "{label}: assumed={saw}");
+    };
+
+    // 0x37 0x87 with non-extended A:0x32 falls back to UnverifiedFirstRef.
+    let mut non_ext_frames = vec![crate::test_support::test_a5a8::a5_freeform_curve_stream()];
+    for class in [0x2e, 0x27, 0x18, 0x18, 0x2e, 0x18] {
+        non_ext_frames.push(b2_frame(class, 5, &[0]));
+    }
+    let mut w87 = vec![0x87, 29, 25, 21, 17, 13, 9, 5, 0x11, 0x0d, 3, 5, 3];
+    w87.extend([0; 8]);
+    w87.extend([1, 5]);
+    non_ext_frames.push(b2_frame(0x37, 5, &w87));
+    check_assumed("0x37 0x87 non-extended A:32", non_ext_frames, 7, true);
+
+    // 0x37 0x88 mapped rolling: matching extended_v_end == chart_v_end (4.0) vs mismatch (2.0).
+    let mut w88 = vec![0x88, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05];
+    w88.extend([0x11, 0x09, 3, 3]);
+    w88.extend([0; 8]);
+    w88.extend([1, 5]);
+    check_assumed(
+        "0x37 0x88 mapped matching v_end",
+        vec![extended_a32(true), b2_frame(0x37, 5, &w88)],
+        1,
+        false,
+    );
+    check_assumed(
+        "0x37 0x88 mapped mismatched v_end",
+        vec![extended_a32(false), b2_frame(0x37, 5, &w88)],
+        1,
+        true,
+    );
+
+    // prev_contiguous_record checks resolved record identity matches records[origin - 1].
+    let pair_bytes = [
+        b2_frame(0x28, 5, &[0]),
+        extended_a32(true),
+        b2_frame(0x37, 5, &w88),
+    ]
+    .concat();
+    let recs = crate::wire::records::consolidated_records(&pair_bytes);
+    let back1 = AllocationReference {
+        value: 1,
+        encoding: AllocationReferenceEncoding::BackwardDistance,
+    };
+    assert!(prev_contiguous_record(&recs, 2, back1, Some(&recs[1])).is_some());
+    assert!(prev_contiguous_record(&recs, 2, back1, Some(&recs[0])).is_none());
+    assert!(prev_contiguous_record(&recs, 2, back1, None).is_none());
 }

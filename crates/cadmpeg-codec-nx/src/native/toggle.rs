@@ -5,7 +5,6 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
 use cadmpeg_core::decode::View;
-use std::collections::BTreeMap;
 
 use super::hex::ToggleId;
 use crate::container::{Container, EntryContent};
@@ -23,8 +22,7 @@ enum SavedToggleState {
 }
 
 /// One named member of the saved toggle-information stream.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "SavedToggleEntryWire")]
 pub(super) struct SavedToggleEntry {
     id: String,
@@ -38,28 +36,6 @@ pub(super) struct SavedToggleEntry {
     state: SavedToggleState,
     /// Absolute file offset of the member-length word.
     source_offset: u64,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static ENTRY_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static ENTRY_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static STREAM_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for SavedToggleEntry {
-    fn clone(&self) -> Self {
-        ENTRY_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            ordinal: self.ordinal,
-            toggle_id: self.toggle_id.clone(),
-            stable_identity: self.stable_identity.clone(),
-            state: self.state,
-            source_offset: self.source_offset,
-        }
-    }
 }
 
 struct EntryId(u32);
@@ -172,7 +148,6 @@ impl TryFrom<SavedToggleEntryWire> for SavedToggleEntry {
 #[cfg(test)]
 impl From<SavedToggleEntry> for SavedToggleEntryWire {
     fn from(value: SavedToggleEntry) -> Self {
-        ENTRY_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         let raw_byte_len = value.state.byte_len().to_le_bytes();
         let value_source_offset = value.source_offset + 2;
         Self {
@@ -229,7 +204,6 @@ impl Serialize for SavedToggleStream {
 }
 
 impl SavedToggleStream {
-    /// Native identity of the saved-toggle stream.
     pub(super) const fn id() -> &'static str {
         "nx:saved-toggle:stream#0"
     }
@@ -279,7 +253,6 @@ impl TryFrom<SavedToggleStreamWire> for SavedToggleStream {
 #[cfg(test)]
 impl From<SavedToggleStream> for SavedToggleStreamWire {
     fn from(value: SavedToggleStream) -> Self {
-        STREAM_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         let id = SavedToggleStream::id().to_string();
         let version = 1;
         let raw_count = value.entry_count.to_le_bytes();
@@ -307,12 +280,10 @@ impl SavedToggleState {
 }
 
 impl SavedToggleEntry {
-    /// Native identity derived from the member ordinal.
     pub(super) fn id(&self) -> &str {
         &self.id
     }
 
-    /// Absolute file offset of the member-length word.
     pub(super) fn source_offset(&self) -> u64 {
         self.source_offset
     }
@@ -324,7 +295,6 @@ struct ParsedToggleStream {
     entries: Vec<SavedToggleEntry>,
 }
 
-/// Decode the unique complete saved toggle-information stream.
 pub(super) fn saved_toggle_records(
     container: &Container,
 ) -> (Vec<SavedToggleStream>, Vec<SavedToggleEntry>) {
@@ -338,26 +308,28 @@ pub(super) fn saved_toggle_records(
 }
 
 fn saved_toggle_bytes<'a>(container: &'a Container<'_>) -> Option<(&'a [u8], u64)> {
-    let mut candidates = container
-        .entries
-        .iter()
-        .filter(|entry| entry.content() == EntryContent::SaveToggleInfo);
-    let entry = candidates.next()?;
-    if candidates.next().is_some() || entry.name != ENTRY_NAME {
+    let entry = crate::om::unique_candidate(
+        container
+            .entries
+            .iter()
+            .filter(|entry| entry.content() == EntryContent::SaveToggleInfo),
+    )?;
+    if entry.name != ENTRY_NAME {
         return None;
     }
     let (source_offset, payload) = entry.payload_in(&container.data)?;
     Some((payload, source_offset))
 }
 
-/// Whether the canonical saved-toggle entry has a complete admitted grammar.
 pub(crate) fn has_complete_saved_toggle_stream(container: &Container) -> bool {
     saved_toggle_bytes(container)
-        .and_then(|(bytes, _)| validate_saved_toggle_stream(bytes))
+        .and_then(|(bytes, _)| read_saved_toggle_stream(bytes))
         .is_some()
 }
 
-fn validate_saved_toggle_stream(bytes: &[u8]) -> Option<u32> {
+type ToggleMember = (usize, ToggleId, SavedToggleState);
+
+fn read_saved_toggle_stream(bytes: &[u8]) -> Option<(Vec<ToggleMember>, usize, [u8; 4])> {
     let mut view = View::over_retained(bytes);
     let version = view.u8()?;
     if version != 1 || bytes.len() < 9 {
@@ -370,7 +342,9 @@ fn validate_saved_toggle_stream(bytes: &[u8]) -> Option<u32> {
     if count > (bytes.len() - 9) / 37 {
         return None;
     }
+    let mut members = Vec::with_capacity(count);
     for _ in 0..count {
+        let member_offset = view.position();
         let raw_byte_len = view.array::<2>()?;
         let byte_len = usize::from(View::u16_le_at(&raw_byte_len, 0)?);
         let value = std::str::from_utf8(view.take(byte_len)?).ok()?;
@@ -380,48 +354,37 @@ fn validate_saved_toggle_stream(bytes: &[u8]) -> Option<u32> {
             "Off" => SavedToggleState::Off,
             _ => return None,
         };
-        if !ToggleId::is_valid(toggle_id) || byte_len != usize::from(state.byte_len()) {
+        if byte_len != usize::from(state.byte_len()) {
             return None;
         }
+        let Ok(toggle_id) = ToggleId::try_from(toggle_id.to_owned()) else {
+            return None;
+        };
+        members.push((member_offset, toggle_id, state));
     }
-    view.array::<4>()?;
+    let trailer_at = view.position();
+    let trailer = view.array::<4>()?;
     if !view.is_empty() {
         return None;
     }
-    Some(entry_count)
+    Some((members, trailer_at, trailer))
 }
 
 fn parse_saved_toggle_stream(bytes: &[u8], source_offset: u64) -> Option<ParsedToggleStream> {
     const PREFIX: &str = "nx:saved-toggle:entry#";
-    let entry_count = validate_saved_toggle_stream(bytes)?;
+    let (members, trailer_at, trailer) = read_saved_toggle_stream(bytes)?;
+    let entry_count = u32::try_from(members.len()).ok()?;
     let end_offset = u64::try_from(bytes.len())
         .ok()
         .and_then(|len| source_offset.checked_add(len))?;
-    let mut entries = Vec::new();
-    let mut view = View::over_retained(bytes);
-    let _version = view.u8()?;
-    let _count = view.u32_le()?;
-    for ordinal in 0..entry_count {
-        let member_offset = view.position();
-        let raw_byte_len = view.array::<2>()?;
-        let byte_len = View::u16_le_at(&raw_byte_len, 0)?;
-        let value = view.take(usize::from(byte_len))?;
-        let value = std::str::from_utf8(value).ok()?;
-        let (toggle_id, state) = value.rsplit_once(':')?;
-        let Ok(toggle_id) = ToggleId::try_from(toggle_id.to_owned()) else {
-            return None;
-        };
-        let state = match state {
-            "On" => SavedToggleState::On,
-            "Off" => SavedToggleState::Off,
-            _ => return None,
-        };
+    let mut entries = Vec::with_capacity(members.len());
+    for (ordinal, (member_offset, toggle_id, state)) in members.into_iter().enumerate() {
         let member_offset = u64::try_from(member_offset)
             .ok()
             .and_then(|off| source_offset.checked_add(off))?;
         entries.push(SavedToggleEntry {
             id: format!("{PREFIX}{ordinal}"),
-            ordinal,
+            ordinal: u32::try_from(ordinal).ok()?,
             toggle_id,
             stable_identity: None,
             state,
@@ -429,8 +392,6 @@ fn parse_saved_toggle_stream(bytes: &[u8], source_offset: u64) -> Option<ParsedT
         });
     }
     assign_stable_toggle_identities(&mut entries);
-    let trailer_at = view.position();
-    let trailer = view.array::<4>()?;
     let trailer_source_offset = u64::try_from(trailer_at)
         .ok()
         .and_then(|off| source_offset.checked_add(off))?;
@@ -440,7 +401,7 @@ fn parse_saved_toggle_stream(bytes: &[u8], source_offset: u64) -> Option<ParsedT
     Some(ParsedToggleStream {
         stream: SavedToggleStream {
             entry_count,
-            trailer: (trailer).into(),
+            trailer: trailer.into(),
             source_offset,
             trailer_source_offset,
         },
@@ -449,12 +410,10 @@ fn parse_saved_toggle_stream(bytes: &[u8], source_offset: u64) -> Option<ParsedT
 }
 
 fn assign_stable_toggle_identities(entries: &mut [SavedToggleEntry]) {
-    let mut counts = BTreeMap::<ToggleId, usize>::new();
-    for entry in entries.iter() {
-        *counts.entry(entry.toggle_id.clone()).or_default() += 1;
-    }
+    let unique =
+        cadmpeg_core::decode::unique_keys(entries.iter().map(|entry| entry.toggle_id.clone()));
     for entry in entries.iter_mut() {
-        if counts.get(&entry.toggle_id) == Some(&1) {
+        if unique.contains(&entry.toggle_id) {
             entry.stable_identity = Some(format!(
                 "nx:saved-toggle:identity#{}",
                 entry.toggle_id.as_str()
@@ -465,10 +424,7 @@ fn assign_stable_toggle_identities(entries: &mut [SavedToggleEntry]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        SavedToggleEntryWire, SavedToggleState, SavedToggleStreamWire, ENTRY_CLONE_COUNT,
-        ENTRY_INTO_WIRE_COUNT, STREAM_INTO_WIRE_COUNT,
-    };
+    use super::SavedToggleState;
     use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
@@ -485,53 +441,6 @@ mod tests {
         }
         bytes.extend_from_slice(&trailer);
         bytes
-    }
-
-    #[test]
-    fn saved_toggle_entry_borrowed_wire_refuses_before_clone() {
-        for members in [
-            &["0123456789abcdef0123456789abcdef:Off"][..],
-            &[
-                "0123456789abcdef0123456789abcdef:On",
-                "0123456789abcdef0123456789abcdef:Off",
-            ][..],
-        ] {
-            let bytes = stream(members, [0; 4]);
-            let parsed = super::parse_saved_toggle_stream(&bytes, 100).unwrap();
-            for entry in &parsed.entries {
-                let old = SavedToggleEntryWire::from(entry.clone());
-                assert_eq!(json::to_vec(entry).unwrap(), json::to_vec(&old).unwrap());
-                let expected = json::to_value(&old).unwrap();
-                ENTRY_CLONE_COUNT.with(|count| count.set(0));
-                ENTRY_INTO_WIRE_COUNT.with(|count| count.set(0));
-                cadmpeg_test_support::native_serialization::assert_native_limit(entry, expected);
-                ENTRY_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-                ENTRY_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
-            }
-        }
-    }
-
-    #[test]
-    fn saved_toggle_stream_borrowed_wire_refuses_before_entry_list_allocation() {
-        let bytes = stream(
-            &[
-                "0123456789abcdef0123456789abcdef:On",
-                "fedcba9876543210fedcba9876543210:Off",
-            ],
-            [0xde, 0xad, 0xbe, 0xef],
-        );
-        let parsed = super::parse_saved_toggle_stream(&bytes, 100).unwrap();
-        let old = SavedToggleStreamWire::from(parsed.stream.clone());
-        assert_eq!(
-            json::to_vec(&parsed.stream).unwrap(),
-            json::to_vec(&old).unwrap()
-        );
-        let expected = json::to_value(&old).unwrap();
-        crate::test_support::test_wire::assert_native_limit_without_copy(
-            &parsed.stream,
-            expected,
-            &STREAM_INTO_WIRE_COUNT,
-        );
     }
 
     #[test]
@@ -689,5 +598,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");

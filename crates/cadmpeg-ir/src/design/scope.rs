@@ -13,9 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use super::configuration::{ArrangementRef, ParameterOverride};
 use super::evaluation::CurrentState;
-use super::ids::{ArrangementId, ContainerId};
+use super::ids::{ArrangementId, ConfigurationId, ContainerId, ParameterId};
 use super::refs::ConfigurationRef;
-use crate::design::ids::{ConfigurationId, ParameterId};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 
 /// The design of one product definition.
@@ -61,8 +60,27 @@ pub struct DesignScope {
     pub unstated: Option<crate::topology::Unstated>,
 }
 
+arena_record!(DesignScope, DesignScope, definition);
+
+impl DesignScope {
+    /// The scope of `definition` with no design.
+    #[must_use]
+    pub fn new(definition: ProductDefinitionId) -> Self {
+        Self {
+            definition,
+            roots: Vec::new(),
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        }
+    }
+}
+
 /// The base design state of one occurrence.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -97,6 +115,18 @@ pub struct OccurrenceDesign {
     /// by parameter of the prototype's scope.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub parameters: BTreeMap<ParameterId, ParameterOverride>,
+}
+
+impl OccurrenceDesign {
+    /// The state of an occurrence of which the source states only that it
+    /// fixes it in place.
+    #[must_use]
+    pub fn grounded() -> Self {
+        Self {
+            grounded: Some(true),
+            ..Self::default()
+        }
+    }
 }
 
 cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");

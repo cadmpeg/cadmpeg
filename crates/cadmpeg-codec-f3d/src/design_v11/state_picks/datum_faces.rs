@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, InputReference,
+    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, InputReference, InputRole,
     PlaneValue, Relation, ScalarDimension,
 };
 use cadmpeg_ir::design::dimension::Dimension;
@@ -17,12 +17,14 @@ use cadmpeg_ir::design::selection::{Members, PickTarget, Picks};
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::Exactness;
+
+use crate::history::datum_inputs::DATUM_INPUT_LINE_SINE;
 
 use super::{integer_native_record, EntityKind, FeatureWalker, LiveState, Mark, MarkOwner};
 
-/// The number that each evaluated parameter holds.
 pub(super) fn evaluated(parameters: &[DesignParameter]) -> HashMap<&ParameterId, f64> {
     parameters
         .iter()
@@ -33,14 +35,27 @@ pub(super) fn evaluated(parameters: &[DesignParameter]) -> HashMap<&ParameterId,
         .collect()
 }
 
-fn between(from: Point3, to: Point3) -> Vector3 {
-    Vector3::new(to.x - from.x, to.y - from.y, to.z - from.z)
+/// Whether an input of `role` is a face that the datum is normal to.
+pub(super) fn is_normal(role: Option<&InputRole>) -> bool {
+    role.is_some_and(|role| matches!(role.relation, Relation::Perpendicular))
 }
 
 impl FeatureWalker<'_, '_> {
-    /// The faces of the input state that the face recipe of the datum operand
-    /// `record` references. `None` where a referenced slot names no one face
-    /// of every stored state.
+    /// Whether `resolved` is a plane face whose normal runs along the solved
+    /// axis that the face is normal to in no stored state.
+    pub(super) fn turns_from_datum(&self, resolved: &[EntityRef]) -> bool {
+        let (Some(direction), [EntityRef::Face(face)]) = (self.datum_face_normal, resolved) else {
+            return false;
+        };
+        let turned = |normal: &UnitVector3| {
+            parallel::directions(direction, *normal, DATUM_INPUT_LINE_SINE).is_none()
+        };
+        self.states
+            .topo
+            .stored_plane_normals(face)
+            .is_some_and(|normals| !normals.is_empty() && normals.iter().all(turned))
+    }
+
     pub(super) fn datum_recipe_faces(
         &self,
         stored: &[&LiveState],
@@ -52,17 +67,18 @@ impl FeatureWalker<'_, '_> {
         };
         let candidates = self.slots.datum_face_candidates.contains_key(&key);
         let mut faces = Vec::with_capacity(slots.len());
-        for slot in slots {
+        for (slot, brep) in slots {
             let kind = EntityKind::Face;
+            let source = self.brep_source.or(brep);
             let held = self
                 .states
-                .slot_entities(stored, self.prefix, self.brep_source, kind, slot);
+                .slot_entities(stored, self.prefix, source, kind, slot);
             if held == 0 && candidates {
                 continue;
             }
             let EntityRef::Face(face) =
                 self.states
-                    .match_slot(stored, self.prefix, self.brep_source, kind, slot)?
+                    .match_slot(stored, self.prefix, source, kind, slot)?
             else {
                 return None;
             };
@@ -76,37 +92,39 @@ impl FeatureWalker<'_, '_> {
         Some(faces)
     }
 
-    /// Resolves the face inputs of a work axis that its solved line states: a
-    /// plane face normal to the line at its origin, or a cylinder or cone face
-    /// about the line.
-    pub(super) fn settle_axis_faces(&mut self, axis: &mut Construction<kinds::Axis>) {
-        if let Some(solved) = axis.resolved.clone() {
-            self.settle_faces(axis, |walker, input, faces| {
-                walker.axis_fits(&solved, input, faces)
-            });
-        }
+    pub(super) fn is_midway(&self, plane: &Construction<kinds::Plane>) -> bool {
+        let (Some(solved), [input]) = (&plane.resolved, plane.inputs.as_slice()) else {
+            return false;
+        };
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            return false;
+        };
+        let Picks::Named(members) = &selection.picks else {
+            return false;
+        };
+        let faces = members
+            .as_slice()
+            .iter()
+            .map(|pick| match pick.resolved.as_deref() {
+                Some([EntityRef::Face(face)]) => Some(face),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>();
+        faces.is_some_and(|faces| faces.len() == 2 && self.plane_fits(solved, input, &faces))
     }
 
-    /// Resolves the face inputs of a work plane that its solved frame states:
-    /// two plane faces that it lies midway between, or a plane face that it
-    /// meets at the evaluated angle.
-    pub(super) fn settle_plane_faces(&mut self, plane: &mut Construction<kinds::Plane>) {
-        if let Some(solved) = plane.resolved.clone() {
-            self.settle_faces(plane, |walker, input, faces| {
-                walker.plane_fits(&solved, input, faces)
-            });
-        }
-    }
-
-    /// Resolves the picks of each input for which exactly one choice among the
-    /// referenced faces of the input state `fits`.
-    fn settle_faces<K: ConstructionKind>(
+    pub(super) fn settle_faces<K: ConstructionKind>(
         &mut self,
         construction: &mut Construction<K>,
-        fits: impl Fn(&Self, &ConstructionInput, &[&FaceId]) -> bool,
+        fits: impl Fn(&Self, &K::Value, &ConstructionInput, &[&FaceId]) -> bool,
     ) {
+        let Some(solved) = construction.resolved.clone() else {
+            return;
+        };
         for (index, input) in construction.inputs.iter_mut().enumerate() {
-            let Some(chosen) = self.sole_fit(input, &fits) else {
+            let Some(chosen) = self.sole_fit(input, &|walker, input, faces| {
+                fits(walker, &solved, input, faces)
+            }) else {
                 continue;
             };
             let Some(InputReference::Picks(selection)) = &mut input.reference else {
@@ -177,23 +195,24 @@ impl FeatureWalker<'_, '_> {
             .then(|| chosen.into_iter().cloned().collect())
     }
 
-    fn axis_fits(&self, axis: &AxisValue, input: &ConstructionInput, faces: &[&FaceId]) -> bool {
+    pub(super) fn axis_fits(
+        &self,
+        axis: &AxisValue,
+        input: &ConstructionInput,
+        faces: &[&FaceId],
+    ) -> bool {
         let [face] = faces else {
             return false;
         };
-        let direction = Vector3::from(axis.direction);
-        let parallel =
-            |other: Vector3| direction.cross(other).norm() <= self.angular_tolerance.portable_sin();
+        let sine = self.angular_tolerance.portable_sin();
+        let line = (axis.origin.get(), axis.direction);
         match input.role.as_ref().map(|role| &role.relation) {
             Some(Relation::Perpendicular) => self
                 .states
                 .topo
                 .face_oriented_plane(face)
-                .is_some_and(|(origin, normal)| {
-                    parallel(normal)
-                        && between(origin, axis.origin.get()).dot(normal).abs()
-                            <= self.linear_tolerance
-                }),
+                .and_then(|plane| parallel::planes(plane, line, sine))
+                .is_some_and(|(_, distance)| distance.abs() <= self.linear_tolerance),
             Some(Relation::AxisOf) => {
                 let (origin, frame) = match self.states.topo.face_surface(face) {
                     Some((InlineSurface::Cylinder(cylinder), _)) => {
@@ -202,25 +221,26 @@ impl FeatureWalker<'_, '_> {
                     Some((InlineSurface::Cone(cone), _)) => (cone.origin(), *cone.frame()),
                     _ => return false,
                 };
-                parallel(Vector3::from(*frame.axis()))
-                    && between(origin.get(), axis.origin.get())
-                        .cross(direction)
-                        .norm()
-                        <= self.linear_tolerance
+                parallel::lines(line, (origin.get(), *frame.axis()), sine)
+                    .is_some_and(|(_, distance)| distance <= self.linear_tolerance)
             }
             _ => false,
         }
     }
 
-    fn plane_fits(&self, plane: &PlaneValue, input: &ConstructionInput, faces: &[&FaceId]) -> bool {
-        let normal = Vector3::from(plane.normal);
+    pub(super) fn plane_fits(
+        &self,
+        plane: &PlaneValue,
+        input: &ConstructionInput,
+        faces: &[&FaceId],
+    ) -> bool {
         let face = |face: &FaceId| self.states.topo.face_oriented_plane(face);
         match (input.role.as_ref().map(|role| &role.relation), faces) {
             (Some(Relation::Midway), [first, second]) => {
+                let sine = self.angular_tolerance.portable_sin();
                 let distance = |id: &FaceId| {
-                    let (origin, face_normal) = face(id)?;
-                    (normal.cross(face_normal).norm() <= self.angular_tolerance.portable_sin())
-                        .then(|| between(plane.origin.get(), origin).dot(normal))
+                    parallel::planes((plane.origin.get(), plane.normal), face(id)?, sine)
+                        .map(|(_, distance)| distance)
                 };
                 distance(first)
                     .zip(distance(second))
@@ -240,6 +260,7 @@ impl FeatureWalker<'_, '_> {
                 let Some((value, (_, face_normal))) = value.zip(face(only)) else {
                     return false;
                 };
+                let (normal, face_normal) = (plane.normal.as_raw(), *face_normal.as_raw());
                 let expected = value.abs().rem_euclid(std::f64::consts::PI);
                 let found = normal
                     .cross(face_normal)

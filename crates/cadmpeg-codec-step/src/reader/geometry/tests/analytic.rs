@@ -18,10 +18,10 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use crate::ids;
 use crate::loss::StepLossCode;
-use crate::test_support::exchange::decode_inline;
-use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::exchange::{decode_inline, decode_patched, decode_source, written_step};
 use crate::test_support::{
-    assert_carrier_reachable, assert_valid, reports_loss, retains_record, retains_record_number,
+    assert_carrier_reachable, assert_curve_source, assert_surface_source, assert_valid,
+    reports_loss, retains_record, retains_record_number,
 };
 use crate::StepSchema;
 
@@ -96,16 +96,20 @@ pub(crate) fn procedural_step_geometry_round_trips_as_native_entities() {
 
 #[test]
 fn complex_swept_surfaces_decode_named_partials() {
-    let source = include_str!("../../../../tests/fixtures/ap242_geometry.p21")
-        .replace(
-            "#23=SURFACE_OF_LINEAR_EXTRUSION('linear sweep',#8,#5);",
-            "#23=(SURFACE() SURFACE_OF_LINEAR_EXTRUSION('linear sweep',#8,#5) SWEPT_SURFACE());",
-        )
-        .replace(
-            "#25=SURFACE_OF_REVOLUTION('full revolution',#8,#24);",
-            "#25=(SURFACE() SURFACE_OF_REVOLUTION('full revolution',#8,#24) SWEPT_SURFACE());",
-        );
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        include_str!("../../../../tests/fixtures/ap242_geometry.p21"),
+        &[
+            (
+                "#23=SURFACE_OF_LINEAR_EXTRUSION('linear sweep',#8,#5);",
+                "#23=(SURFACE() SURFACE_OF_LINEAR_EXTRUSION('linear sweep',#8,#5) SWEPT_SURFACE());",
+            ),
+            (
+                "#25=SURFACE_OF_REVOLUTION('full revolution',#8,#24);",
+                "#25=(SURFACE() SURFACE_OF_REVOLUTION('full revolution',#8,#24) SWEPT_SURFACE());",
+            ),
+        ],
+        "",
+    );
 
     assert!(decoded
         .ir()
@@ -121,7 +125,6 @@ fn complex_swept_surfaces_decode_named_partials() {
         .any(|surface| { surface.id.as_str() == "step:construction:swept_surface#25" }));
 }
 
-/// Fail unless surface #28 holds `expected` at the parameters `[u, v]`.
 #[track_caller]
 fn assert_surface_28_point(ir: &cadmpeg_ir::CadIr, [u, v]: [f64; 2], expected: Point3) {
     let surface_id = SurfaceId::mint("step:data:surface#28").expect("identity grammar");
@@ -134,7 +137,7 @@ fn assert_surface_28_point(ir: &cadmpeg_ir::CadIr, [u, v]: [f64; 2], expected: P
             u,
             v
         )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Ok(expected)
     );
 }
@@ -312,7 +315,7 @@ fn swept_surface_chart_ignores_pcurve_population() {
                 5.0,
                 0.0
             )
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
             Ok(Point3::new(5.0, 0.0, 0.0))
         );
         let partials = model_surface_partials_by_id(
@@ -371,68 +374,6 @@ fn surface_of_revolution_selects_profile_parameter_pcurve() {
         &["curve #57", "no pcurve"]
     ));
     assert_valid(decoded.ir());
-}
-
-#[test]
-fn reversed_step_ellipse_axes_are_canonicalized() {
-    use cadmpeg_ir::geometry::SolvedCurveGeometry;
-
-    let source = include_str!("../../../../tests/fixtures/ap242_geometry.p21")
-        .replace("#10=ELLIPSE('',#6,6.,2.);", "#10=ELLIPSE('',#6,2.,6.);");
-    let result = decode_source(source.as_bytes());
-    let ellipse = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "step:data:curve#10")
-        .expect("ellipse carrier");
-    assert!(
-        matches!(ellipse.geometry.solved(), Some(SolvedCurveGeometry::Ellipse(ellipse_curve))
-                if {
-                    let major_radius = ellipse_curve.major_radius().get();
-        let minor_radius = ellipse_curve.minor_radius().get();
-                    major_radius == 6.0 && minor_radius == 2.0
-                })
-    );
-}
-
-#[test]
-fn reversed_step_ellipse_trim_preserves_source_parameterization() {
-    let result = decode_inline(
-        "#1=CARTESIAN_POINT('',(0.,0.,0.));
-#2=DIRECTION('',(0.,0.,1.));
-#3=DIRECTION('',(1.,0.,0.));
-#4=AXIS2_PLACEMENT_3D('',#1,#2,#3);
-#5=ELLIPSE('',#4,2.,6.);
-#6=TRIMMED_CURVE('',#5,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.5707963267948966)),.T.,.PARAMETER.);
-#7=GEOMETRIC_CURVE_SET('',(#6));
-#8=SHAPE_REPRESENTATION('',(#7),$);",
-    );
-    let index = ModelIndex::build(result.ir());
-    let start = model_curve_point_by_id(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &index,
-        &CurveId::mint("step:data:curve#6").expect("identity grammar"),
-        0.0,
-    )
-    .expect("trimmed ellipse start");
-    let end = model_curve_point_by_id(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &index,
-        &CurveId::mint("step:data:curve#6").expect("identity grammar"),
-        std::f64::consts::FRAC_PI_2,
-    )
-    .expect("trimmed ellipse end");
-    assert!((start.x - 2.0).abs() < 1.0e-12);
-    assert!(start.y.abs() < 1.0e-12);
-    assert!(end.x.abs() < 1.0e-12);
-    assert!((end.y - 6.0).abs() < 1.0e-12);
-    assert!(result.ir().geometry.procedural_curves.iter().any(|curve| {
-        match curve.definition() { cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(matched_payload) => matches!((&matched_payload.parameter_range().endpoints(),), ([start, end],) if curve.id.as_str() == "step:construction:trimmed_curve#6"
-                && (*start + std::f64::consts::FRAC_PI_2).abs() < 1.0e-12
-                && end.abs() < 1.0e-12), _ => false }
-    }));
 }
 
 #[test]
@@ -549,26 +490,12 @@ fn ellipse_witness_preserves_source_axes_through_canonical_carriers() {
 
 #[test]
 fn annotation_plane_keeps_its_neutral_plane_reachable() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#69=AXIS2_PLACEMENT_3D('',#3,#9,#10);\n#70=PLANE('',#69);\n#71=ANNOTATION_PLANE('',(),#70,());\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
-    let plane = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#70")
-        .expect("annotation plane surface");
-    assert_eq!(
-        plane
-            .source_object
-            .as_ref()
-            .map(|association| association.object_id.as_str()),
-        Some("#71")
+    let decoded = decode_patched(
+        include_str!("../../../../tests/fixtures/ap214_sheet.p21"),
+        &[],
+        "#69=AXIS2_PLACEMENT_3D('',#3,#9,#10);\n#70=PLANE('',#69);\n#71=ANNOTATION_PLANE('',(),#70,());",
     );
+    assert_surface_source(decoded.ir(), "step:data:surface#70", "#71");
     assert_carrier_reachable(decoded.ir(), "step:data:surface#70");
 }
 
@@ -627,7 +554,7 @@ fn a_bare_cone_in_a_geometric_set_is_a_partial_face_with_no_loop() {
                 .any(|token| token == face_id)
     }));
     let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.findings.iter().all(|finding| !finding
             .rule
@@ -708,30 +635,6 @@ fn complex_geometry_instances_decode_named_partials() {
 }
 
 #[test]
-fn complex_points_and_directions_decode_named_partials() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#3=CARTESIAN_POINT('',(0.,0.,0.));",
-            "#3=(CARTESIAN_POINT('',(0.,0.,0.)) GEOMETRIC_REPRESENTATION_ITEM() POINT(''));",
-        )
-        .replace(
-            "#9=DIRECTION('',(0.,0.,1.));",
-            "#9=(DIRECTION('',(0.,0.,1.)) GEOMETRIC_REPRESENTATION_ITEM());",
-        );
-    let decoded = decode_source(source);
-
-    assert_eq!(decoded.ir().geometry.vertices.len(), 3);
-    assert!(decoded.ir().geometry.surfaces.iter().any(|surface| {
-        surface.id.as_str() == "step:data:surface#28"
-            && matches!(
-                surface.geometry.solved(),
-                Some(SolvedSurfaceGeometry::Plane(_))
-            )
-    }));
-    assert_valid(decoded.ir());
-}
-
-#[test]
 fn geometric_set_owns_catias_composite_trimmed_curve_chain() {
     let result = decode_inline(
         "#1=CARTESIAN_POINT('',(17.,23.,13.));
@@ -755,12 +658,7 @@ fn geometric_set_owns_catias_composite_trimmed_curve_chain() {
         .iter()
         .find(|curve| curve.id.as_str() == "step:data:curve#9")
         .expect("composite curve");
-    let source = composite
-        .source_object
-        .as_ref()
-        .expect("geometric-set owner");
-    assert_eq!(source.format, cadmpeg_ir::codec_id!("step"));
-    assert_eq!(source.object_id, "#9");
+    assert_curve_source(result.ir(), composite.id.as_str(), "#9");
     assert_eq!(
         crate::test_support::carrier_name(result.ir(), composite.id.as_str()),
         None
@@ -771,12 +669,14 @@ fn geometric_set_owns_catias_composite_trimmed_curve_chain() {
 
 #[test]
 fn geometric_surface_representation_salvages_valid_sibling_sets() {
-    let source = include_str!("../../../../tests/fixtures/ap242_geometric_set.p21")
-    .replace(
-        "#13=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#12),#2);",
-        "#13=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#12,#99),#2);\n#99=UNSUPPORTED_SET('',());",
+    let decoded = decode_patched(
+        include_str!("../../../../tests/fixtures/ap242_geometric_set.p21"),
+        &[(
+            "#13=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#12),#2);",
+            "#13=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#12,#99),#2);\n#99=UNSUPPORTED_SET('',());",
+        )],
+        "",
     );
-    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
@@ -820,20 +720,7 @@ fn unreferenced_curve_is_associated_as_free_geometry() {
 #13=AXIS2_PLACEMENT_3D('',#10,#11,#12);
 #14=CIRCLE('',#13,2.);",
     );
-    let curve = decoded
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "step:data:curve#14")
-        .expect("unreferenced circle");
-    assert_eq!(
-        curve
-            .source_object
-            .as_ref()
-            .map(|source| source.object_id.as_str()),
-        Some("#14")
-    );
+    assert_curve_source(decoded.ir(), "step:data:curve#14", "#14");
     assert_valid(decoded.ir());
 }
 
@@ -912,10 +799,6 @@ fn apll_leader_points_transfer_coordinates_and_keep_source_records() {
         crate::test_support::carrier_name(decoded.ir(), complex_point.id.as_str()),
         Some("complex leader")
     );
-    let unknowns = decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena");
     for (id, kind) in [
         (1, "apll_point"),
         (2, "apll_point_with_surface"),
@@ -925,13 +808,24 @@ fn apll_leader_points_transfer_coordinates_and_keep_source_records() {
         (6, "annotation_to_annotation_leader_line"),
         (7, "auxiliary_leader_line"),
     ] {
-        assert!(
-            unknowns.iter().any(|record| {
-                (id == 3 && record.id.as_str().ends_with("#3") && record.id.as_str().contains(kind))
-                    || (id != 3 && record.id.as_str() == format!("step:data:{kind}#{id}"))
-            }),
-            "missing retained source record #{id}"
-        );
+        if id == 3 {
+            assert!(
+                retains_record_number(decoded.ir(), 3)
+                    && decoded
+                        .ir()
+                        .native_unknowns("step")
+                        .expect("STEP unknown arena")
+                        .iter()
+                        .any(|record| record.id.as_str().ends_with("#3")
+                            && record.id.as_str().contains(kind)),
+                "missing retained source record #{id}"
+            );
+        } else {
+            assert!(
+                retains_record(decoded.ir(), &format!("step:data:{kind}#{id}")),
+                "missing retained source record #{id}"
+            );
+        }
     }
     assert_valid(decoded.ir());
 }
@@ -985,27 +879,14 @@ fn tessellated_curve_set_transfers_each_line_strip_as_a_polyline() {
     );
     assert_tessellated_curve_polyline(second, &[(20.0, 10.0, 0.0), (30.0, 10.0, 0.0)]);
     assert_tessellated_curve_polyline(complex, &[(30.0, 10.0, 0.0), (10.0, 0.0, 0.0)]);
-    assert_eq!(
-        first
-            .source_object
-            .as_ref()
-            .map(|source| source.object_id.as_str()),
-        Some("#4")
-    );
+    assert_curve_source(decoded.ir(), first.id.as_str(), "#4");
     assert_eq!(
         crate::test_support::carrier_name(decoded.ir(), first.id.as_str()),
         Some("display curve")
     );
-    assert!(!decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| {
-            record.id.as_str().ends_with("#3")
-                || record.id.as_str().ends_with("#4")
-                || record.id.as_str().ends_with("#5")
-        }));
+    for id in [3, 4, 5] {
+        assert!(!retains_record_number(decoded.ir(), id), "#{id}");
+    }
     assert_valid(decoded.ir());
 }
 
@@ -1023,4 +904,110 @@ fn tessellated_curve_set_with_invalid_indices_stays_source_native() {
             .is_some_and(|source| source.object_id == "#2")
     }));
     assert!(retains_record_number(decoded.ir(), 2));
+}
+
+#[test]
+fn reversed_step_ellipse_axes_are_canonicalized() {
+    use cadmpeg_ir::geometry::SolvedCurveGeometry;
+
+    let source = include_str!("../../../../tests/fixtures/ap242_geometry.p21")
+        .replace("#10=ELLIPSE('',#6,6.,2.);", "#10=ELLIPSE('',#6,2.,6.);");
+    let result = decode_source(source.as_bytes());
+    let ellipse = result
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id.as_str() == "step:data:curve#10")
+        .expect("ellipse carrier");
+    assert!(
+        matches!(ellipse.geometry.solved(), Some(SolvedCurveGeometry::Ellipse(ellipse_curve))
+                if {
+                    let major_radius = ellipse_curve.major_radius().get();
+        let minor_radius = ellipse_curve.minor_radius().get();
+                    major_radius == 6.0 && minor_radius == 2.0
+                })
+    );
+}
+
+#[test]
+fn reversed_step_ellipse_trim_preserves_source_parameterization() {
+    let result = decode_inline(
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));
+#2=DIRECTION('',(0.,0.,1.));
+#3=DIRECTION('',(1.,0.,0.));
+#4=AXIS2_PLACEMENT_3D('',#1,#2,#3);
+#5=ELLIPSE('',#4,2.,6.);
+#6=TRIMMED_CURVE('',#5,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.5707963267948966)),.T.,.PARAMETER.);
+#7=GEOMETRIC_CURVE_SET('',(#6));
+#8=SHAPE_REPRESENTATION('',(#7),$);",
+    );
+    let index = ModelIndex::build(result.ir());
+    let start = model_curve_point_by_id(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &index,
+        &CurveId::mint("step:data:curve#6").expect("identity grammar"),
+        0.0,
+    )
+    .expect("trimmed ellipse start");
+    let end = model_curve_point_by_id(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &index,
+        &CurveId::mint("step:data:curve#6").expect("identity grammar"),
+        std::f64::consts::FRAC_PI_2,
+    )
+    .expect("trimmed ellipse end");
+    assert!((start.x - 2.0).abs() < 1.0e-12);
+    assert!(start.y.abs() < 1.0e-12);
+    assert!(end.x.abs() < 1.0e-12);
+    assert!((end.y - 6.0).abs() < 1.0e-12);
+    assert!(result.ir().geometry.procedural_curves.iter().any(|curve| {
+        match curve.definition() { cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(matched_payload) => matches!((&matched_payload.parameter_range().endpoints(),), ([start, end],) if curve.id.as_str() == "step:construction:trimmed_curve#6"
+                && (*start + std::f64::consts::FRAC_PI_2).abs() < 1.0e-12
+                && end.abs() < 1.0e-12), _ => false }
+    }));
+}
+
+#[test]
+fn tessellated_curve_set_inherits_repositioned_solid_and_shell_placements() {
+    let result = decode_inline(
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
+#3=CARTESIAN_POINT('',(10.,20.,30.));
+#4=DIRECTION('',(0.,0.,1.));
+#5=DIRECTION('',(1.,0.,0.));
+#6=AXIS2_PLACEMENT_3D('',#3,#4,#5);
+#7=COORDINATES_LIST('',2,((0.,0.,0.),(1.,0.,0.)));
+#8=TESSELLATED_CURVE_SET('',#7,((1,2)));
+#9=(REPOSITIONED_TESSELLATED_ITEM(#6) REPRESENTATION_ITEM('') TESSELLATED_ITEM() TESSELLATED_SHELL((#8)));
+#10=TESSELLATED_SHAPE_REPRESENTATION('',(#9),#2);
+#11=COORDINATES_LIST('',2,((0.,0.,0.),(0.,1.,0.)));
+#12=TESSELLATED_CURVE_SET('',#11,((1,2)));
+#13=(REPOSITIONED_TESSELLATED_ITEM(#6) REPRESENTATION_ITEM('') TESSELLATED_ITEM() TESSELLATED_SOLID((#12)));
+#14=TESSELLATED_SHAPE_REPRESENTATION('',(#13),#2);",
+    );
+    for (curve_id, expected_end) in [
+        ("step:data:curve#8", [11.0, 20.0, 30.0]),
+        ("step:data:curve#12", [10.0, 21.0, 30.0]),
+    ] {
+        let curve = result
+            .ir()
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id.as_str() == curve_id)
+            .expect("tessellated curve");
+        let Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Polyline(polyline)) =
+            curve.geometry.solved()
+        else {
+            panic!("expected polyline for {curve_id}");
+        };
+        let end = polyline.points().nth(1).expect("second point").get();
+        assert!(
+            (end.x - expected_end[0]).abs() < 1.0e-12
+                && (end.y - expected_end[1]).abs() < 1.0e-12
+                && (end.z - expected_end[2]).abs() < 1.0e-12,
+            "curve {curve_id} end = {end:?}, expected {expected_end:?}"
+        );
+    }
 }

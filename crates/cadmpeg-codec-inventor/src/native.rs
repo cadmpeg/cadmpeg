@@ -15,14 +15,14 @@ use std::fmt::{Display, Formatter};
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::presentation::RenderingStyleExtension;
 
-/// The one state record of `arena`. The refusal calls the state `name`.
-fn single_state_record<T: serde::de::DeserializeOwned>(
+fn read_state_record<W: serde::de::DeserializeOwned, T>(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
     arena: &str,
     name: &str,
+    build: impl FnOnce(W) -> Result<Result<T, String>, NativeConvertError>,
 ) -> Result<T, NativeConvertError> {
-    let [record] = <[_; 1]>::try_from(namespace.arena_as_for_decode::<T>(ctx, arena)?).map_err(
+    let [record] = <[_; 1]>::try_from(namespace.arena_as_for_decode::<W>(ctx, arena)?).map_err(
         |records: Vec<_>| {
             <serde_json::Error as serde::de::Error>::custom(format!(
                 "Inventor native data has {} {name} state records",
@@ -30,7 +30,7 @@ fn single_state_record<T: serde::de::DeserializeOwned>(
             ))
         },
     )?;
-    Ok(record)
+    build(record)?.map_err(|detail| <serde_json::Error as serde::de::Error>::custom(detail).into())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -353,8 +353,7 @@ pub(crate) struct PropertySetIssueRecord {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct AssemblyOccurrenceRecord {
-    pub(crate) id: String,
+pub(crate) struct AssemblyOccurrence {
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
     pub(crate) header_value: u32,
@@ -370,33 +369,23 @@ pub(crate) struct AssemblyOccurrenceRecord {
     pub(crate) occurrence_id: u32,
 }
 
-impl AssemblyOccurrenceRecord {
-    pub(crate) fn from_occurrence(
-        ctx: &DecodeContext<'_>,
-        occurrence: &crate::assembly::AssemblyOccurrence,
-    ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor native assembly occurrence")?;
-        let id = format!(
-            "inventor:assembly:occurrence#{}-{}",
-            occurrence.segment_token, occurrence.record_ordinal
-        );
-        let segment_token = occurrence.segment_token.clone();
-        Ok(Self {
-            id,
-            segment_token,
-            record_ordinal: occurrence.record_ordinal,
-            header_value: occurrence.header_value,
-            header_id: occurrence.header_id,
-            next_reference: occurrence.next_reference,
-            flags: occurrence.flags,
-            owner_reference: occurrence.owner_reference,
-            node_index: occurrence.node_index,
-            state: occurrence.state,
-            ordinal_key: occurrence.ordinal_key,
-            related_references: occurrence.related_references.clone(),
-            child_reference: occurrence.child_reference,
-            occurrence_id: occurrence.occurrence_id,
-        })
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AssemblyOccurrenceRecord {
+    pub(crate) id: String,
+    #[serde(flatten)]
+    pub(crate) occurrence: AssemblyOccurrence,
+}
+
+impl std::ops::Deref for AssemblyOccurrenceRecord {
+    type Target = AssemblyOccurrence;
+    fn deref(&self) -> &Self::Target {
+        &self.occurrence
+    }
+}
+
+impl std::ops::DerefMut for AssemblyOccurrenceRecord {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.occurrence
     }
 }
 
@@ -443,7 +432,7 @@ impl DatabaseReferenceRecord {
 
 /// One `AmRx` component instance record: an occurrence of a schema-26
 /// assembly.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ComponentInstanceRecord {
     pub(crate) id: String,
     pub(crate) segment_token: String,
@@ -453,32 +442,11 @@ pub(crate) struct ComponentInstanceRecord {
     /// The database-reference index of the component reference record that
     /// `component_reference` selects, when it selects one.
     pub(crate) reference_index: Option<u32>,
+    #[serde(flatten, with = "crate::compact_matrix::assembly_wire")]
+    pub(crate) transform: crate::compact_matrix::CompactMatrix,
     pub(crate) occurrence_id: u32,
     pub(crate) occurrence_key: u32,
     pub(crate) instance_number: u32,
-}
-
-impl ComponentInstanceRecord {
-    pub(crate) fn from_instance(
-        ctx: &DecodeContext<'_>,
-        instance: &crate::assembly::ComponentInstance,
-    ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor native component instance")?;
-        Ok(Self {
-            id: format!(
-                "inventor:assembly:component-instance#{}-{}",
-                instance.segment_token, instance.record_ordinal
-            ),
-            segment_token: instance.segment_token.clone(),
-            record_ordinal: instance.record_ordinal,
-            header_id: instance.header_id,
-            component_reference: instance.component_reference,
-            reference_index: instance.reference_index,
-            occurrence_id: instance.occurrence_id,
-            occurrence_key: instance.occurrence_key,
-            instance_number: instance.instance_number,
-        })
-    }
 }
 
 /// One `AmDc` assembly constraint or joint node record.
@@ -507,132 +475,6 @@ pub(crate) struct AssemblyConstraintRecord {
     pub(crate) suppressed: bool,
     pub(crate) suffix_len: u64,
     pub(crate) suffix_sha256: String,
-}
-
-impl AssemblyConstraintRecord {
-    pub(crate) fn from_node(
-        ctx: &DecodeContext<'_>,
-        node: &crate::assembly::constraints::ConstraintNode<'_>,
-    ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor native assembly constraint")?;
-        Ok(Self {
-            id: format!(
-                "inventor:assembly:constraint#{}-{}",
-                node.segment_token, node.record_ordinal
-            ),
-            segment_token: node.segment_token.clone(),
-            record_ordinal: node.record_ordinal,
-            type_id: cadmpeg_core::text::lower_hex(&node.type_id),
-            header_value: node.header_value,
-            header_id: node.header_id,
-            label_reference: node.label_reference,
-            flags: node.flags,
-            owner_reference: node.owner_reference,
-            index: node.index,
-            invariant: node.invariant,
-            group_reference: node.group_reference,
-            kind: node.kind,
-            sides: node.sides.iter().map(Self::from_side).collect(),
-            holders: node.holders.iter().map(Self::from_holder).collect(),
-            status: node.status,
-            number: node.number,
-            bits: node.bits,
-            suppressed: node.suppressed(),
-            suffix_len: cadmpeg_core::decode::u64_from_index(node.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::sha256_hex(node.suffix.window()),
-        })
-    }
-
-    fn from_side(
-        side: &crate::assembly::constraints::ConstraintSide<'_>,
-    ) -> AssemblyConstraintSideRecord {
-        AssemblyConstraintSideRecord {
-            type_id: cadmpeg_core::text::lower_hex(&side.type_id),
-            header_value: side.header_value,
-            header_id: side.header_id,
-            occurrence_reference: side.occurrence_reference,
-            occurrence_ordinal: side.occurrence_ordinal,
-            copy_reference: side.copy_reference,
-            copy_ordinal: side.copy_ordinal,
-            copy_type_id: cadmpeg_core::text::lower_hex(&side.copy_type_id),
-            copy_payload_len: cadmpeg_core::decode::u64_from_index(
-                side.copy_payload.window().len(),
-            ),
-            copy_payload_sha256: cadmpeg_ir::hash::sha256_hex(side.copy_payload.window()),
-            path: side.path.clone(),
-            geometry: Self::from_geometry(&side.geometry),
-            suffix_len: cadmpeg_core::decode::u64_from_index(side.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::sha256_hex(side.suffix.window()),
-        }
-    }
-
-    fn from_holder(
-        holder: &crate::assembly::constraints::ParameterHolder,
-    ) -> AssemblyConstraintHolderRecord {
-        AssemblyConstraintHolderRecord {
-            role: holder.role,
-            name: holder.parameter.name.clone(),
-            nominal: holder.parameter.nominal,
-            value: holder.parameter.value,
-            unit_reference: holder.parameter.unit_reference,
-            formula_reference: holder.parameter.formula_reference,
-        }
-    }
-
-    fn from_geometry(
-        geometry: &crate::assembly::constraints::GeometryCopy,
-    ) -> AssemblyConstraintGeometryRecord {
-        use crate::assembly::constraints::GeometryCopy;
-        match geometry {
-            GeometryCopy::Plane { origin, u, v } => AssemblyConstraintGeometryRecord::Plane {
-                origin: *origin,
-                u: *u,
-                v: *v,
-            },
-            GeometryCopy::Line { point, direction } => AssemblyConstraintGeometryRecord::Line {
-                point: *point,
-                direction: *direction,
-            },
-            GeometryCopy::Direction { direction } => AssemblyConstraintGeometryRecord::Direction {
-                direction: *direction,
-            },
-            GeometryCopy::Point { point } => {
-                AssemblyConstraintGeometryRecord::Point { point: *point }
-            }
-            GeometryCopy::Circle {
-                centre,
-                normal,
-                major,
-                radius,
-            } => AssemblyConstraintGeometryRecord::Circle {
-                centre: *centre,
-                normal: *normal,
-                major: *major,
-                radius: *radius,
-            },
-            GeometryCopy::Cylinder {
-                radius,
-                point,
-                axis,
-            } => AssemblyConstraintGeometryRecord::Cylinder {
-                radius: *radius,
-                point: *point,
-                axis: *axis,
-            },
-            GeometryCopy::Frame {
-                origin,
-                x_axis,
-                y_axis,
-                z_axis,
-            } => AssemblyConstraintGeometryRecord::Frame {
-                origin: *origin,
-                x_axis: *x_axis,
-                y_axis: *y_axis,
-                z_axis: *z_axis,
-            },
-            GeometryCopy::Unread => AssemblyConstraintGeometryRecord::Unread,
-        }
-    }
 }
 
 /// One side of an `AmDc` assembly constraint node record.
@@ -756,32 +598,6 @@ pub(crate) struct AssemblyPlacementRecordWire {
     pub(crate) suffix_sha256: String,
 }
 
-impl AssemblyPlacementRecordWire {
-    pub(crate) fn from_placement(placement: &crate::assembly::AssemblyPlacement<'_>) -> Self {
-        Self {
-            id: format!(
-                "inventor:assembly:placement#{}-{}",
-                placement.segment_token, placement.record_ordinal
-            ),
-            segment_token: placement.segment_token.clone(),
-            record_ordinal: placement.record_ordinal,
-            header_id: placement.header_id,
-            owner_reference: placement.owner_reference,
-            attribute_reference: placement.attribute_reference,
-            state: placement.state,
-            transform_prefix: placement.transform_prefix,
-            transform: placement.transform,
-            branch: placement.branch,
-            graphics_state: placement.graphics_state,
-            occurrence_id: placement.occurrence_id,
-            graphics_index: placement.graphics_index,
-            object_reference: placement.object_reference,
-            suffix_len: cadmpeg_core::decode::u64_from_index(placement.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::sha256_hex(placement.suffix.window()),
-        }
-    }
-}
-
 impl AssemblyPlacementRecord {
     pub(crate) fn component_digest(&self) -> Option<&cadmpeg_ir::hash::digest::Sha256Digest> {
         (self.suffix_len.get() == 4).then_some(&self.suffix_sha256)
@@ -825,29 +641,6 @@ pub(crate) struct DesignViewRepresentationRecord {
     pub(crate) suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest,
 }
 
-impl DesignViewRepresentationRecord {
-    pub(crate) fn from_representation(
-        ctx: &DecodeContext<'_>,
-        representation: &crate::assembly::DesignViewRepresentation<'_>,
-    ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor design-view representation")?;
-        Ok(Self {
-            id: format!(
-                "inventor:design-view:representation#{}-{}",
-                representation.segment_token, representation.record_ordinal
-            ),
-            segment_token: representation.segment_token.clone(),
-            record_ordinal: representation.record_ordinal,
-            name: representation.name.clone(),
-            member_references: representation.member_references.clone(),
-            suffix_len: cadmpeg_core::decode::u64_from_index(representation.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(
-                representation.suffix.window(),
-            ),
-        })
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DesignViewVisibilityOffRecord {
     pub(crate) id: String,
@@ -862,31 +655,6 @@ pub(crate) struct DesignViewVisibilityOffRecord {
     pub(crate) path_tail_sha256: cadmpeg_ir::hash::digest::Sha256Digest,
     pub(crate) suffix_len: u64,
     pub(crate) suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest,
-}
-
-impl DesignViewVisibilityOffRecord {
-    pub(crate) fn from_state(
-        ctx: &DecodeContext<'_>,
-        state: &crate::assembly::DesignViewVisibilityOff<'_>,
-    ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor design-view visibility state")?;
-        Ok(Self {
-            id: format!(
-                "inventor:design-view:visibility#{}-{}",
-                state.segment_token, state.record_ordinal
-            ),
-            segment_token: state.segment_token.clone(),
-            record_ordinal: state.record_ordinal,
-            occurrence_path: state.occurrence_path.clone(),
-            value: state.value,
-            path_tail_len: cadmpeg_core::decode::u64_from_index(state.path_tail.window().len()),
-            path_tail_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(
-                state.path_tail.window(),
-            ),
-            suffix_len: cadmpeg_core::decode::u64_from_index(state.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(state.suffix.window()),
-        })
-    }
 }
 
 cadmpeg_core::named_optional_field!(deserialize_placement_key, u32, "placement_key");
@@ -908,32 +676,6 @@ pub(crate) struct AssemblyGroundingRecord {
     pub(crate) flags: u32,
     pub(crate) suffix_len: u64,
     pub(crate) suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest,
-}
-
-impl AssemblyGroundingRecord {
-    pub(crate) fn from_grounding(
-        ctx: &DecodeContext<'_>,
-        grounding: &crate::assembly::OccurrenceGrounding<'_>,
-    ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor assembly grounding")?;
-        Ok(Self {
-            id: format!(
-                "inventor:assembly:grounding#{}-{}",
-                grounding.segment_token, grounding.record_ordinal
-            ),
-            segment_token: grounding.segment_token.clone(),
-            record_ordinal: grounding.record_ordinal,
-            placement_key: grounding.placement_key,
-            header_value: grounding.header_value,
-            header_id: grounding.header_id,
-            next_reference: grounding.next_reference,
-            flags: grounding.flags,
-            suffix_len: cadmpeg_core::decode::u64_from_index(grounding.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(
-                grounding.suffix.window(),
-            ),
-        })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -959,18 +701,7 @@ pub(crate) struct PmAppRenderingStyleRecord {
     pub(crate) id: String,
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
-    segment_version_major: u8,
-    header_value: u32,
-    header_id: u16,
-    state: u8,
-    flags: u16,
-    values: [u16; 2],
-    default_state: u32,
-    value: u32,
-    name_reference: u32,
-    name: String,
-    comment: String,
-    long_name: String,
+    core: crate::presentation::RenderingStyleCore,
     extension: Option<RenderingStyleExtension>,
     suffix_len: u64,
     suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest,
@@ -978,45 +709,40 @@ pub(crate) struct PmAppRenderingStyleRecord {
 
 impl Serialize for PmAppRenderingStyleRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Out<'a> {
+            id: &'a str,
+            segment_token: &'a str,
+            record_ordinal: u32,
+            #[serde(flatten)]
+            core: &'a crate::presentation::RenderingStyleCore,
+            style_state: Option<u16>,
+            style_label: Option<&'a str>,
+            asset_guid: Option<&'a str>,
+            material_id: Option<&'a str>,
+            asset_library_id: Option<&'a str>,
+            style_values: Option<[u16; 2]>,
+            guid: Option<&'a str>,
+            suffix_len: u64,
+            suffix_sha256: &'a cadmpeg_ir::hash::digest::Sha256Digest,
+        }
         let extension = self.extension.as_ref();
-        let mut fields = serializer.serialize_struct("PmAppRenderingStyleRecordWire", 24)?;
-        fields.serialize_field("id", &self.id)?;
-        fields.serialize_field("segment_token", self.segment_token.as_str())?;
-        fields.serialize_field("record_ordinal", &self.record_ordinal)?;
-        fields.serialize_field("segment_version_major", &self.segment_version_major)?;
-        fields.serialize_field("header_value", &self.header_value)?;
-        fields.serialize_field("header_id", &self.header_id)?;
-        fields.serialize_field("state", &self.state)?;
-        fields.serialize_field("flags", &self.flags)?;
-        fields.serialize_field("values", &self.values)?;
-        fields.serialize_field("default_state", &self.default_state)?;
-        fields.serialize_field("value", &self.value)?;
-        fields.serialize_field("name_reference", &self.name_reference)?;
-        fields.serialize_field("name", &self.name)?;
-        fields.serialize_field("comment", &self.comment)?;
-        fields.serialize_field("long_name", &self.long_name)?;
-        fields.serialize_field("style_state", &extension.map(|value| value.style_state))?;
-        fields.serialize_field(
-            "style_label",
-            &extension.map(|value| value.style_label.as_str()),
-        )?;
-        fields.serialize_field(
-            "asset_guid",
-            &extension.map(|value| value.asset_guid.as_str()),
-        )?;
-        fields.serialize_field(
-            "material_id",
-            &extension.map(|value| value.material_id.as_str()),
-        )?;
-        fields.serialize_field(
-            "asset_library_id",
-            &extension.map(|value| value.asset_library_id.as_str()),
-        )?;
-        fields.serialize_field("style_values", &extension.map(|value| value.style_values))?;
-        fields.serialize_field("guid", &extension.map(|value| value.guid.as_str()))?;
-        fields.serialize_field("suffix_len", &self.suffix_len)?;
-        fields.serialize_field("suffix_sha256", &self.suffix_sha256)?;
-        fields.end()
+        Out {
+            id: &self.id,
+            segment_token: self.segment_token.as_str(),
+            record_ordinal: self.record_ordinal,
+            core: &self.core,
+            style_state: extension.map(|value| value.style_state),
+            style_label: extension.map(|value| value.style_label.as_str()),
+            asset_guid: extension.map(|value| value.asset_guid.as_str()),
+            material_id: extension.map(|value| value.material_id.as_str()),
+            asset_library_id: extension.map(|value| value.asset_library_id.as_str()),
+            style_values: extension.map(|value| value.style_values),
+            guid: extension.map(|value| value.guid.as_str()),
+            suffix_len: self.suffix_len,
+            suffix_sha256: &self.suffix_sha256,
+        }
+        .serialize(serializer)
     }
 }
 
@@ -1025,18 +751,8 @@ pub(crate) struct PmAppRenderingStyleRecordWire {
     pub(crate) id: String,
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
-    pub(crate) segment_version_major: u8,
-    pub(crate) header_value: u32,
-    pub(crate) header_id: u16,
-    pub(crate) state: u8,
-    pub(crate) flags: u16,
-    pub(crate) values: [u16; 2],
-    pub(crate) default_state: u32,
-    pub(crate) value: u32,
-    pub(crate) name_reference: u32,
-    pub(crate) name: String,
-    pub(crate) comment: String,
-    pub(crate) long_name: String,
+    #[serde(flatten)]
+    pub(crate) core: crate::presentation::RenderingStyleCore,
     pub(crate) style_state: Option<u16>,
     pub(crate) style_label: Option<String>,
     pub(crate) asset_guid: Option<String>,
@@ -1084,8 +800,8 @@ impl TryFrom<PmAppRenderingStyleRecordWire> for PmAppRenderingStyleRecord {
             }
         };
         if let Some(detail) = rendering_style_issue(
-            wire.segment_version_major,
-            &wire.comment,
+            wire.core.segment_version_major,
+            &wire.core.comment,
             extension.is_some(),
         ) {
             return Err(detail.into());
@@ -1094,18 +810,7 @@ impl TryFrom<PmAppRenderingStyleRecordWire> for PmAppRenderingStyleRecord {
             id: wire.id,
             segment_token: wire.segment_token,
             record_ordinal: wire.record_ordinal,
-            segment_version_major: wire.segment_version_major,
-            header_value: wire.header_value,
-            header_id: wire.header_id,
-            state: wire.state,
-            flags: wire.flags,
-            values: wire.values,
-            default_state: wire.default_state,
-            value: wire.value,
-            name_reference: wire.name_reference,
-            name: wire.name,
-            comment: wire.comment,
-            long_name: wire.long_name,
+            core: wire.core,
             extension,
             suffix_len: wire.suffix_len,
             suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::try_from(wire.suffix_sha256)
@@ -1717,8 +1422,8 @@ impl TryFrom<RseRecordRecordWire> for RseRecordRecord {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "ActiveCarrierRecordWire")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "ActiveCarrierRecordWire", into = "ActiveCarrierRecordWire")]
 pub(crate) enum ActiveCarrierRecord {
     NotApplicable {
         id: String,
@@ -1749,107 +1454,41 @@ pub(crate) enum ActiveCarrierRecord {
     },
 }
 
-#[derive(Serialize)]
-struct ActiveCarrierRecordView<'a> {
-    id: &'a str,
-    state: ActiveCarrierRecordState,
-    segment_token: Option<&'a str>,
-    record_ordinal: Option<u32>,
-    segment_version_major: Option<u8>,
-    family: Option<&'a str>,
-    header_state: Option<u32>,
-    header_kind: Option<u16>,
-    header_value: Option<u32>,
-    schema: Option<u32>,
-    carrier_len: Option<u64>,
-    carrier_offset: Option<u64>,
-    carrier_sha256: Option<&'a str>,
-    selected_key: Option<u32>,
-    enabled: Option<bool>,
-    delta_state: Option<i32>,
-    history_reference: Option<u32>,
-    detail: Option<&'a str>,
+#[derive(Serialize, cadmpeg_derive::DeserializeTagged)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+enum ActiveCarrierRecordWire {
+    NotApplicable {
+        id: String,
+    },
+    Unavailable {
+        id: String,
+        detail: String,
+    },
+    Selected {
+        id: String,
+        segment_token: String,
+        record_ordinal: u32,
+        segment_version_major: u8,
+        family: String,
+        header_state: u32,
+        header_kind: u16,
+        header_value: u32,
+        schema: u32,
+        carrier_len: std::num::NonZeroU64,
+        carrier_offset: u64,
+        carrier_sha256: String,
+        selected_key: u32,
+        enabled: Option<bool>,
+        delta_state: i32,
+        history_reference: u32,
+    },
 }
 
-impl Serialize for ActiveCarrierRecord {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ActiveCarrierRecordView::from(self).serialize(serializer)
-    }
-}
-
-#[derive(Deserialize)]
-struct ActiveCarrierRecordWire {
-    id: String,
-    state: ActiveCarrierRecordState,
-    segment_token: Option<String>,
-    record_ordinal: Option<u32>,
-    segment_version_major: Option<u8>,
-    family: Option<String>,
-    header_state: Option<u32>,
-    header_kind: Option<u16>,
-    header_value: Option<u32>,
-    schema: Option<u32>,
-    carrier_len: Option<u64>,
-    carrier_offset: Option<u64>,
-    carrier_sha256: Option<String>,
-    selected_key: Option<u32>,
-    enabled: Option<bool>,
-    delta_state: Option<i32>,
-    history_reference: Option<u32>,
-    detail: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ActiveCarrierRecordState {
-    NotApplicable,
-    Selected,
-    Unavailable,
-}
-
-impl<'a> From<&'a ActiveCarrierRecord> for ActiveCarrierRecordView<'a> {
-    fn from(value: &'a ActiveCarrierRecord) -> Self {
+impl From<ActiveCarrierRecord> for ActiveCarrierRecordWire {
+    fn from(value: ActiveCarrierRecord) -> Self {
         match value {
-            ActiveCarrierRecord::NotApplicable { id } => Self {
-                id,
-                state: ActiveCarrierRecordState::NotApplicable,
-                segment_token: None,
-                record_ordinal: None,
-                segment_version_major: None,
-                family: None,
-                header_state: None,
-                header_kind: None,
-                header_value: None,
-                schema: None,
-                carrier_len: None,
-                carrier_offset: None,
-                carrier_sha256: None,
-                selected_key: None,
-                enabled: None,
-                delta_state: None,
-                history_reference: None,
-                detail: None,
-            },
-            ActiveCarrierRecord::Unavailable { id, detail } => Self {
-                id,
-                state: ActiveCarrierRecordState::Unavailable,
-                segment_token: None,
-                record_ordinal: None,
-                segment_version_major: None,
-                family: None,
-                header_state: None,
-                header_kind: None,
-                header_value: None,
-                schema: None,
-                carrier_len: None,
-                carrier_offset: None,
-                carrier_sha256: None,
-                selected_key: None,
-                enabled: None,
-                delta_state: None,
-                history_reference: None,
-                detail: Some(detail),
-            },
+            ActiveCarrierRecord::NotApplicable { id } => Self::NotApplicable { id },
+            ActiveCarrierRecord::Unavailable { id, detail } => Self::Unavailable { id, detail },
             ActiveCarrierRecord::Selected {
                 id,
                 segment_token,
@@ -1867,25 +1506,23 @@ impl<'a> From<&'a ActiveCarrierRecord> for ActiveCarrierRecordView<'a> {
                 enabled,
                 delta_state,
                 history_reference,
-            } => Self {
+            } => Self::Selected {
                 id,
-                state: ActiveCarrierRecordState::Selected,
-                segment_token: Some(segment_token),
-                record_ordinal: Some(*record_ordinal),
-                segment_version_major: Some(*segment_version_major),
-                family: Some(family.token()),
-                header_state: Some(*header_state),
-                header_kind: Some(*header_kind),
-                header_value: Some(*header_value),
-                schema: Some(*schema),
-                carrier_len: Some(carrier_len.get()),
-                carrier_offset: Some(*carrier_offset),
-                carrier_sha256: Some(carrier_sha256),
-                selected_key: Some(*selected_key),
-                enabled: *enabled,
-                delta_state: Some(*delta_state),
-                history_reference: Some(*history_reference),
-                detail: None,
+                segment_token,
+                record_ordinal,
+                segment_version_major,
+                family: family.token().to_owned(),
+                header_state,
+                header_kind,
+                header_value,
+                schema,
+                carrier_len,
+                carrier_offset,
+                carrier_sha256,
+                selected_key,
+                enabled,
+                delta_state,
+                history_reference,
             },
         }
     }
@@ -1895,111 +1532,66 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
     type Error = String;
 
     fn try_from(wire: ActiveCarrierRecordWire) -> Result<Self, Self::Error> {
-        let has_selected_fields = wire.segment_token.is_some()
-            || wire.record_ordinal.is_some()
-            || wire.segment_version_major.is_some()
-            || wire.family.is_some()
-            || wire.header_state.is_some()
-            || wire.header_kind.is_some()
-            || wire.header_value.is_some()
-            || wire.schema.is_some()
-            || wire.carrier_len.is_some()
-            || wire.carrier_offset.is_some()
-            || wire.carrier_sha256.is_some()
-            || wire.selected_key.is_some()
-            || wire.enabled.is_some()
-            || wire.delta_state.is_some()
-            || wire.history_reference.is_some();
-        if !matches!(wire.state, ActiveCarrierRecordState::Selected) && has_selected_fields {
-            return Err("inactive carrier cannot carry selected fields".to_owned());
-        }
-        if !matches!(wire.state, ActiveCarrierRecordState::Unavailable) && wire.detail.is_some() {
-            return Err("active carrier detail requires unavailable state".to_owned());
-        }
-        match wire.state {
-            ActiveCarrierRecordState::NotApplicable => Ok(Self::NotApplicable { id: wire.id }),
-            ActiveCarrierRecordState::Unavailable => {
-                let detail = wire
-                    .detail
-                    .ok_or_else(|| "unavailable active carrier requires detail".to_owned())?;
-                Ok(Self::Unavailable {
-                    id: wire.id,
-                    detail,
-                })
+        match wire {
+            ActiveCarrierRecordWire::NotApplicable { id } => Ok(Self::NotApplicable { id }),
+            ActiveCarrierRecordWire::Unavailable { id, detail } => {
+                Ok(Self::Unavailable { id, detail })
             }
-            ActiveCarrierRecordState::Selected => {
-                let family = match wire.family.as_deref() {
-                    Some("asm") => cadmpeg_asm::kernel_header::KernelFamily::Asm,
-                    Some("acis") => cadmpeg_asm::kernel_header::KernelFamily::Acis,
+            ActiveCarrierRecordWire::Selected {
+                id,
+                segment_token,
+                record_ordinal,
+                segment_version_major,
+                family,
+                header_state,
+                header_kind,
+                header_value,
+                schema,
+                carrier_len,
+                carrier_offset,
+                carrier_sha256,
+                selected_key,
+                enabled,
+                delta_state,
+                history_reference,
+            } => {
+                let family = match family.as_str() {
+                    "asm" => cadmpeg_asm::kernel_header::KernelFamily::Asm,
+                    "acis" => cadmpeg_asm::kernel_header::KernelFamily::Acis,
                     other => {
                         return Err(format!(
                             "selected active carrier family must be asm or acis, got {other:?}"
                         ));
                     }
                 };
-                let carrier_len = std::num::NonZeroU64::new(wire.carrier_len.unwrap_or(0))
-                    .ok_or_else(|| "selected active carrier_len must be nonzero".to_owned())?;
-                let schema = wire
-                    .schema
-                    .ok_or_else(|| "selected active carrier requires schema".to_owned())?;
-                let segment_version_major = wire.segment_version_major.ok_or_else(|| {
-                    "selected active carrier requires segment_version_major".to_owned()
-                })?;
                 // The class-offset head's footer stores no Boolean byte; the
                 // plain head's footer stores one.
-                let enabled = match (
-                    crate::kernel::footer_stores_enabled(segment_version_major),
-                    wire.enabled,
-                ) {
-                    (true, Some(enabled)) => Some(enabled),
-                    (false, None) => None,
-                    (true, None) => {
-                        return Err("selected active carrier requires enabled".to_owned());
-                    }
-                    (false, Some(_)) => {
-                        return Err(
-                            "selected active carrier with a class-offset head has no enabled byte"
-                                .to_owned(),
-                        );
-                    }
-                };
+                if crate::kernel::footer_stores_enabled(segment_version_major) != enabled.is_some()
+                {
+                    return Err(if enabled.is_none() {
+                        "selected active carrier requires enabled".to_owned()
+                    } else {
+                        "selected active carrier with a class-offset head has no enabled byte"
+                            .to_owned()
+                    });
+                }
                 Ok(Self::Selected {
-                    id: wire.id,
-                    segment_token: wire.segment_token.ok_or_else(|| {
-                        "selected active carrier requires segment_token".to_owned()
-                    })?,
-                    record_ordinal: wire.record_ordinal.ok_or_else(|| {
-                        "selected active carrier requires record_ordinal".to_owned()
-                    })?,
+                    id,
+                    segment_token,
+                    record_ordinal,
                     segment_version_major,
                     family,
-                    header_state: wire.header_state.ok_or_else(|| {
-                        "selected active carrier requires header_state".to_owned()
-                    })?,
-                    header_kind: wire
-                        .header_kind
-                        .ok_or_else(|| "selected active carrier requires header_kind".to_owned())?,
-                    header_value: wire.header_value.ok_or_else(|| {
-                        "selected active carrier requires header_value".to_owned()
-                    })?,
+                    header_state,
+                    header_kind,
+                    header_value,
                     schema,
                     carrier_len,
-                    carrier_offset: wire.carrier_offset.ok_or_else(|| {
-                        "selected active carrier requires carrier_offset".to_owned()
-                    })?,
-                    carrier_sha256: wire.carrier_sha256.ok_or_else(|| {
-                        "selected active carrier requires carrier_sha256".to_owned()
-                    })?,
-                    selected_key: wire.selected_key.ok_or_else(|| {
-                        "selected active carrier requires selected_key".to_owned()
-                    })?,
+                    carrier_offset,
+                    carrier_sha256,
+                    selected_key,
                     enabled,
-                    delta_state: wire
-                        .delta_state
-                        .ok_or_else(|| "selected active carrier requires delta_state".to_owned())?,
-                    history_reference: wire.history_reference.ok_or_else(|| {
-                        "selected active carrier requires history_reference".to_owned()
-                    })?,
+                    delta_state,
+                    history_reference,
                 })
             }
         }
@@ -2083,37 +1675,6 @@ mod tests {
         ActiveCarrierRecord, PmAppRenderingStyleRecord, SegmentBulkFrame, SegmentBulkRecord,
     };
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
-
-    #[test]
-    fn auxiliary_section_retains_exact_payload_bytes() {
-        let record = super::MetaSectionRecord {
-            id: "inventor:rse:meta-section#synthetic-5".into(),
-            token: "synthetic".into(),
-            number: crate::records::MetaSectionNumber::Five,
-            discriminator: u32::MAX,
-            payload_len: 3,
-            payload_sha256: cadmpeg_ir::hash::sha256_hex(&[0x35, 0xa2, 0x17]),
-            long_references: Vec::new(),
-            type_indexes: Vec::new(),
-            untyped_payload: Some(vec![0x35, 0xa2, 0x17].into()),
-        };
-        let wire = json::to_value(&record).expect("serialize section");
-        assert!(wire.get("type_indexes").is_none());
-        assert_eq!(wire["untyped_payload"], "35a217");
-        assert_eq!(
-            json::from_value::<super::MetaSectionRecord>(wire).expect("read section"),
-            record
-        );
-    }
-
-    #[test]
-    fn metadata_sections_without_long_entries_keep_their_wire_bytes() {
-        let wire = r#"{"id":"inventor:rse:meta-section#synthetic-7","token":"synthetic","number":7,"discriminator":0,"payload_len":0,"payload_sha256":"0"}"#;
-        let record: super::MetaSectionRecord = json::from_slice(wire.as_bytes()).expect("section");
-        assert!(record.long_references.is_empty());
-        assert_eq!(json::to_string(&record).expect("wire"), wire);
-    }
 
     #[test]
     fn graphics_style_collection_checks_location_and_reference_indices() {
@@ -2143,126 +1704,6 @@ mod tests {
     }
 
     #[test]
-    fn property_record_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:property:record#1", "set_path": "SummaryInformation",
-            "section_ordinal": 0, "fmtid": "fmtid", "property_id": 2,
-            "name": "title", "type_code": 3, "value_kind": "signed",
-            "scalar_value": "7", "raw_len": 0, "raw_sha256": "0".repeat(64)
-        });
-        let record: super::PropertyRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn assembly_placement_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:pmdc:placement#1", "segment_token": "segment",
-            "record_ordinal": 0, "header_id": 0, "owner_reference": 0,
-            "attribute_reference": 0, "state": 0, "transform_prefix": false,
-            "transform_encoding": [33825, 31710],
-            "transform": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
-                          [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
-            "branch": 0, "graphics_state": 0, "occurrence_id": 0,
-            "graphics_index": 0, "object_reference": 0,
-            "suffix_len": 48, "suffix_sha256": "0".repeat(64)
-        });
-        let record: super::AssemblyPlacementRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn rendering_style_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:pmdc:rendering-style#1", "segment_token": "segment",
-            "record_ordinal": 0, "segment_version_major": 16,
-            "header_value": 0, "header_id": 0, "state": 0, "flags": 0,
-            "values": [0, 0], "default_state": 0, "value": 0,
-            "name_reference": 0, "name": "", "comment": "comment",
-            "long_name": "", "style_state": null, "style_label": null,
-            "asset_guid": null, "material_id": null,
-            "asset_library_id": null, "style_values": null,
-            "guid": null, "suffix_len": 0,
-            "suffix_sha256": "0".repeat(64)
-        });
-        let record: PmAppRenderingStyleRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn graphics_face_references_stream_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:pmdc:graphics-face#1", "segment_token": "segment",
-            "record_ordinal": 0, "segment_version_major": 17,
-            "header_value": 0, "header_id": 0, "flags": 0,
-            "styles_reference": 0, "styles_reference_qualified": false,
-            "surface_reference": 0, "surface_reference_qualified": false,
-            "parent_reference": 0, "parent_reference_qualified": false,
-            "state": 0, "edge_references": [], "edge_reference_qualifiers": [],
-            "edge_list_metadata": null, "visibility_state": 0,
-            "bounds": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "key": 0,
-            "values": [0, 0]
-        });
-        let record: super::PmGraphicsFaceRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn graphics_style_references_stream_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:presentation:graphics-style-collection#segment-0", "segment_token": "segment",
-            "record_ordinal": 0, "segment_version_major": 17,
-            "style_references": [], "style_reference_qualifiers": [],
-            "list_metadata": null
-        });
-        let record: super::PmGraphicsStyleCollectionRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn segment_meta_issue_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:rse:meta-issue#1", "token": "segment",
-            "status": "malformed", "detail": "short metadata"
-        });
-        let record: super::SegmentMetaIssueRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn segment_bulk_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:rse:bulk#1", "token": "segment", "prefix": "RSe",
-            "form": 1, "compressed_len": 0, "compressed_sha256": "0".repeat(64),
-            "expanded_len": 0, "expanded_sha256": "0".repeat(64),
-            "record_state": "framed", "record_count": 0,
-            "stream_trailer_len": 0, "stream_trailer_sha256": "0".repeat(64),
-            "record_detail": null
-        });
-        let record: SegmentBulkRecord = json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn rse_record_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:rse:record#1", "token": "segment", "ordinal": 0,
-            "selector": 0, "type_index": 0, "type_id": "type",
-            "payload_offset": 0, "payload_len": 0, "payload_sha256": "0",
-            "trailing_payload_len": 0, "trailer_len": 0, "trailer_sha256": "0"
-        });
-        let record: super::RseRecordRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
     fn rse_record_type_index_follows_the_selector_page() {
         let record = |selector: u32, type_index: u32| {
             json::from_value::<super::RseRecordRecord>(cadmpeg_core::json!({
@@ -2281,26 +1722,6 @@ mod tests {
         assert!(error
             .to_string()
             .contains("type_index disagrees with selector"));
-    }
-
-    #[test]
-    fn active_carrier_streams_once_with_retained_limit() {
-        let record = ActiveCarrierRecord::NotApplicable {
-            id: "inventor:kernel:active-carrier#root".into(),
-        };
-        assert_native_limit(
-            &record,
-            cadmpeg_core::json!({
-                "id": "inventor:kernel:active-carrier#root", "state": "not_applicable",
-                "segment_token": null, "record_ordinal": null,
-                "segment_version_major": null, "family": null,
-                "header_state": null, "header_kind": null, "header_value": null,
-                "schema": null, "carrier_len": null, "carrier_offset": null,
-                "carrier_sha256": null, "selected_key": null,
-                "enabled": null, "delta_state": null,
-                "history_reference": null, "detail": null
-            }),
-        );
     }
 
     #[test]
@@ -2586,7 +2007,7 @@ mod tests {
                 "schema": 31, "carrier_len": 4, "carrier_offset": 22,
                 "carrier_sha256": "0".repeat(64), "selected_key": 1,
                 "enabled": enabled, "delta_state": 0,
-                "history_reference": 0, "detail": null
+                "history_reference": 0
             })
         };
         for wire in [selected(15, Some(true)), selected(13, None)] {

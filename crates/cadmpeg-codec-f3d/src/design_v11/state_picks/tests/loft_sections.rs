@@ -6,15 +6,15 @@ use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::ids::{EdgeId, FaceId, LoopId, VertexId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::FaceLoops;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::*;
-use crate::records::feature::work_geometry::{
+use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignEdgeTreatmentVertexOperand, DesignVertexRecipe, DesignVertexRecipeDraft,
     DesignVertexResolution,
 };
-use crate::records::topology::edge_identity::{
+use cadmpeg_f3d_native::records::topology::edge_identity::{
     DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeIdentityOperandDraft,
 };
 
@@ -246,7 +246,6 @@ fn square_face_to_smaller_square_resolves_face_and_preserves_section_order() {
     );
     let mut records = Records::default();
     records.design_parameter_scopes.push(scope);
-    // Face index 1 in cube_topology_with_slots() is the top face (slot 11, z = 10).
     records
         .design_face_operands
         .push(face_operand(101, 0, vec![11]));
@@ -296,8 +295,6 @@ fn selected_closed_edge_loop_on_body_orders_and_orients_edges() {
         FeatureOperation::unresolved(OperationFamily::Extrude),
     );
     let scope = scope_at(DesignFeatureKind::Loft, SCOPE);
-    // Top face loop edges in cube_topology_with_slots() are slots 24, 25, 26, 27
-    // forming vertices 44->45, 45->46, 46->47, 47->44. Give them out of order.
     let loft = loft_feature(
         &scope.id,
         None,
@@ -337,7 +334,6 @@ fn selected_closed_edge_loop_on_body_orders_and_orients_edges() {
     };
     let ordered = picks.as_slice();
     assert_eq!(ordered.len(), 4);
-    // Verify consecutive endpoints chain head-to-tail into a closed loop.
     for pair in ordered.windows(2) {
         let end = pair[0].witness.as_ref().unwrap().endpoints.unwrap()[1];
         let start = pair[1].witness.as_ref().unwrap().endpoints.unwrap()[0];
@@ -361,7 +357,6 @@ fn terminal_body_vertex_resolves_to_vertex_and_world_position() {
         FeatureOperation::unresolved(OperationFamily::Extrude),
     );
     let scope = scope_at(DesignFeatureKind::Loft, SCOPE);
-    // Vertex index 6 (slot 46) in unit_cube is corner (10, 10, 10).
     let loft = loft_feature(
         &scope.id,
         None,
@@ -428,7 +423,6 @@ fn face_with_hole_stays_native_with_ambiguity_loss() {
         None,
     );
     let mut topo = cube_topology_with_slots();
-    // Give face 11 (index 1) a second loop to model a face with an inner hole.
     let inner_loop = LoopId::mint("synthetic:cube:loop#hole").unwrap();
     topo.faces[1].loops = FaceLoops::Classified {
         outer: match &topo.faces[1].loops {
@@ -483,7 +477,6 @@ fn unresolved_later_state_and_ambiguous_selections_stay_native_with_named_reason
             profile_section("input", &[native(101)]),
             profile_section("input", &[native(102)]),
             profile_section("current", &[native(103)]),
-            // Disconnected edges 20 and 22 (opposite sides of bottom face).
             profile_section("input", &[native(104), native(105)]),
         ],
         None,
@@ -502,11 +495,6 @@ fn unresolved_later_state_and_ambiguous_selections_stay_native_with_named_reason
     let mut later_topo = Topology::default();
     later_topo.faces.push(bare_face("f3d:brep:entity#99"));
     ir.design.evaluations.push(Evaluation {
-        id: EvaluationId::mint("f3d:eval:evaluation#after-3").unwrap(),
-        scope: scope_def.clone(),
-        of: Evaluated::State(Position::After(Member::Feature(f3_id))),
-        configuration: None,
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Evaluation(EvaluationId::mint("f3d:eval:evaluation#after-1").unwrap()),
             delta: StateDelta {
@@ -514,17 +502,19 @@ fn unresolved_later_state_and_ambiguous_selections_stay_native_with_named_reason
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            EvaluationId::mint("f3d:eval:evaluation#after-3").unwrap(),
+            scope_def.clone(),
+            Evaluated::State(Position::After(Member::Feature(f3_id))),
+            EvaluationStatus::Current,
+        )
     });
 
     let mut records = Records::default();
     records.design_parameter_scopes.push(scope);
     records.design_face_operands.extend([
-        // 101 resolves only in later state (slot 99)
         face_operand(101, 0, vec![99]),
-        // 102 resolves nowhere (slot 999)
         face_operand(102, 1, vec![999]),
-        // 103 anchors at non-input state `current`
         face_operand(103, 2, vec![10]),
     ]);
     records.design_edge_identity_operands.extend([
@@ -648,7 +638,6 @@ fn renaming_native_loft_selections_produces_identical_neutral_operands() {
     let first = run_with_records(101, [111, 112, 113, 114], 121);
     let renamed = run_with_records(501, [511, 512, 513, 514], 521);
     assert_eq!(first, renamed);
-    // Sanity check unit vector witness orientation exists on edges.
     let SectionForm::Profile(edges) = &first.sections[1].form else {
         panic!("expected profile")
     };
@@ -675,4 +664,74 @@ fn the_first_branching_vertex_in_pick_order_is_named() {
     ];
     assert_eq!(super::super::first_branch(&ends), Some((&vertex("b"), 3)));
     assert_eq!(super::super::first_branch(&ends[..2]), None);
+}
+
+#[test]
+fn edge_witness_on_circular_arc_populates_midpoint_and_tangent() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CurveId, PointId};
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::ParameterInterval;
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+
+    let pid = |name: &str| PointId::mint(format!("f3d:brep:point#{name}")).unwrap();
+    let vid = |name: &str| VertexId::mint(format!("f3d:brep:vertex#{name}")).unwrap();
+    let cid = CurveId::mint("f3d:brep:curve#arc").unwrap();
+    let eid = EdgeId::mint("f3d:brep:edge#arc").unwrap();
+    let p_start = FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap();
+    let p_end = FinitePoint3::new(Point3::new(0.0, 1.0, 0.0)).unwrap();
+    let circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .unwrap();
+    let curve = Curve::new(
+        cid.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+    );
+    let mut edge = Edge::new(eid.clone(), EdgeCarrier::Curve(cid));
+    edge.ends = Some(EdgeEnds {
+        start: vid("a"),
+        end: vid("b"),
+    });
+    edge.set_param_range(Some(
+        ParameterInterval::new([0.0, std::f64::consts::FRAC_PI_2]).unwrap(),
+    ));
+    let model = Topology {
+        points: vec![
+            Point::new(pid("a"), p_start, None),
+            Point::new(pid("b"), p_end, None),
+        ],
+        vertices: vec![
+            Vertex::new(vid("a"), pid("a")),
+            Vertex::new(vid("b"), pid("b")),
+        ],
+        curves: vec![curve],
+        edges: vec![edge],
+        ..Topology::default()
+    };
+    let base = super::super::topo::BaseGeometry::new(&model);
+    let topo = super::super::topo::TopoIndex::new(&base.layer);
+    let mut pick = cadmpeg_ir::design::selection::Picked {
+        target: PickTarget::Native { within: None },
+        context: None,
+        native: None,
+        domain: None,
+        witness: None,
+        resolved: None,
+        resolution: None,
+    };
+    super::super::populate_edge_witness(&mut pick, &eid, true, &topo);
+    let witness = pick.witness.expect("witness should be populated");
+    assert!(
+        witness.point.is_some(),
+        "curved edge witness should populate midpoint"
+    );
+    assert!(
+        witness.direction.is_some(),
+        "curved edge witness should populate midpoint tangent direction"
+    );
 }

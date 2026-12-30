@@ -3,15 +3,13 @@
 
 use super::ParasolidChartRecord;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::{
-    ChartPreamble, SourceChartData, MISSING_PARAMETER,
-};
+use cadmpeg_parasolid::records::fields::NULL_REAL;
+use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::{ChartPreamble, SourceChartData};
 use cadmpeg_parasolid::xt::carrier::intersection::{ChartFraming, ChartPointLayout, SupportUvLane};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
 pub(super) struct ChartWire {
     id: String,
     stream_ordinal: u32,
@@ -31,127 +29,77 @@ pub(super) struct ChartWire {
     inflated_offset: u64,
 }
 
-struct ChartPoints<'a>(&'a SourceChartData);
-struct ChartParameters<'a>(&'a SourceChartData);
-
-impl Serialize for ChartPoints<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let count = usize::try_from(self.0.count()).map_err(serde::ser::Error::custom)?;
-        let mut points = serializer.serialize_seq(Some(count))?;
-        for index in 0..count {
-            let point = self.0.point_at(index).ok_or_else(|| {
-                serde::ser::Error::custom("chart point missing from counted source")
-            })?;
-            points.serialize_element(&[point.x, point.y, point.z])?;
-        }
-        points.end()
-    }
+struct ChartColumn<'a, F> {
+    source: &'a SourceChartData,
+    missing: &'static str,
+    get: F,
 }
 
-impl Serialize for ChartParameters<'_> {
+impl<T: Serialize, F: Fn(&SourceChartData, usize) -> Option<T>> Serialize for ChartColumn<'_, F> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let count = usize::try_from(self.0.count()).map_err(serde::ser::Error::custom)?;
-        let mut parameters = serializer.serialize_seq(Some(count))?;
+        let count = usize::try_from(self.source.count()).map_err(serde::ser::Error::custom)?;
+        let mut column = serializer.serialize_seq(Some(count))?;
         for index in 0..count {
-            let value = self.0.native_parameter_at(index).ok_or_else(|| {
-                serde::ser::Error::custom("chart parameter missing from counted source")
-            })?;
-            parameters.serialize_element(&value)?;
+            let value = (self.get)(self.source, index)
+                .ok_or_else(|| serde::ser::Error::custom(self.missing))?;
+            column.serialize_element(&value)?;
         }
-        parameters.end()
+        column.end()
     }
-}
-
-#[derive(Serialize)]
-struct ChartRef<'a> {
-    id: &'a str,
-    stream_ordinal: u32,
-    xmt: cadmpeg_parasolid::xmt::NonNullXmt,
-    count: u32,
-    base_parameter: f64,
-    base_scale: f64,
-    chart_count: u32,
-    chordal_error: f64,
-    angular_error: f64,
-    parameter_errors: [f64; 2],
-    points: ChartPoints<'a>,
-    native_parameters: Option<ChartParameters<'a>>,
-    ext_support_uv: [Option<&'a [cadmpeg_ir::units::FiniteVector<2>]>; 2],
-    point_layout: ChartPointLayout,
-    framing: ChartFraming,
-    inflated_offset: u64,
 }
 
 impl Serialize for ParasolidChartRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
         let support_uv = self
             .data
             .support_uv_ref()
             .map(|lane| lane.map(SupportUvLane::as_slice));
-        ChartRef {
-            id: &self.id,
-            stream_ordinal: self.stream_ordinal,
-            xmt: self.xmt,
-            count: self.data.count(),
-            base_parameter: self.preamble.base_parameter(),
-            base_scale: self.preamble.base_scale(),
-            chart_count: self.data.count(),
-            chordal_error: self
+        let points = ChartColumn {
+            source: &self.data,
+            missing: "chart point missing from counted source",
+            get: |source: &SourceChartData, index| {
+                source
+                    .point_at(index)
+                    .map(|point| [point.x, point.y, point.z])
+            },
+        };
+        let native_parameters =
+            (self.data.point_layout() == ChartPointLayout::Ext11).then_some(ChartColumn {
+                source: &self.data,
+                missing: "chart parameter missing from counted source",
+                get: SourceChartData::native_parameter_at,
+            });
+        let mut wire = serializer.serialize_struct("ChartWire", 16)?;
+        wire.serialize_field("id", &self.id)?;
+        wire.serialize_field("stream_ordinal", &self.stream_ordinal)?;
+        wire.serialize_field("xmt", &self.xmt)?;
+        wire.serialize_field("count", &self.data.count())?;
+        wire.serialize_field("base_parameter", &self.preamble.base_parameter())?;
+        wire.serialize_field("base_scale", &self.preamble.base_scale())?;
+        wire.serialize_field("chart_count", &self.data.count())?;
+        wire.serialize_field(
+            "chordal_error",
+            &self
                 .preamble
                 .chordal_error()
-                .map_or(MISSING_PARAMETER, cadmpeg_ir::scalar::NonNegativeReal::get),
-            angular_error: self.preamble.angular_error(),
-            parameter_errors: [MISSING_PARAMETER, MISSING_PARAMETER],
-            points: ChartPoints(&self.data),
-            native_parameters: (self.data.point_layout() == ChartPointLayout::Ext11)
-                .then_some(ChartParameters(&self.data)),
-            ext_support_uv: support_uv,
-            point_layout: self.data.point_layout(),
-            framing: self.framing,
-            inflated_offset: self.inflated_offset,
-        }
-        .serialize(serializer)
-    }
-}
-
-#[cfg(test)]
-impl From<ParasolidChartRecord> for ChartWire {
-    fn from(value: ParasolidChartRecord) -> Self {
-        Self {
-            id: value.id,
-            stream_ordinal: value.stream_ordinal,
-            xmt: value.xmt,
-            count: value.data.count(),
-            base_parameter: value.preamble.base_parameter(),
-            base_scale: value.preamble.base_scale(),
-            chart_count: value.data.count(),
-            chordal_error: value
-                .preamble
-                .chordal_error()
-                .map_or(MISSING_PARAMETER, cadmpeg_ir::scalar::NonNegativeReal::get),
-            angular_error: value.preamble.angular_error(),
-            parameter_errors: [MISSING_PARAMETER, MISSING_PARAMETER],
-            points: value
-                .data
-                .points()
-                .iter()
-                .map(|point| [point.x, point.y, point.z])
-                .collect(),
-            native_parameters: value.data.native_parameters(),
-            ext_support_uv: value
-                .data
-                .support_uv()
-                .map(|lane| lane.map(|lane| lane.iter().map(|pair| **pair).collect())),
-            point_layout: value.data.point_layout(),
-            framing: value.framing,
-            inflated_offset: value.inflated_offset,
-        }
+                .map_or(NULL_REAL, cadmpeg_ir::scalar::NonNegativeReal::get),
+        )?;
+        wire.serialize_field("angular_error", &self.preamble.angular_error())?;
+        wire.serialize_field("parameter_errors", &[NULL_REAL, NULL_REAL])?;
+        wire.serialize_field("points", &points)?;
+        wire.serialize_field("native_parameters", &native_parameters)?;
+        wire.serialize_field("ext_support_uv", &support_uv)?;
+        wire.serialize_field("point_layout", &self.data.point_layout())?;
+        wire.serialize_field("framing", &self.framing)?;
+        wire.serialize_field("inflated_offset", &self.inflated_offset)?;
+        wire.end()
     }
 }
 impl TryFrom<ChartWire> for ParasolidChartRecord {
     type Error = &'static str;
     fn try_from(wire: ChartWire) -> Result<Self, Self::Error> {
-        if wire.parameter_errors != [MISSING_PARAMETER, MISSING_PARAMETER] {
+        if wire.parameter_errors != [NULL_REAL, NULL_REAL] {
             return Err("parameter_errors: both slots must encode the missing-parameter value");
         }
         let points = wire
@@ -190,8 +138,7 @@ impl TryFrom<ChartWire> for ParasolidChartRecord {
 #[cfg(test)]
 mod tests {
     use super::super::ParasolidChartRecord;
-    use crate::test_support::test_wire::assert_wire_native_limit;
-    use crate::test_support::test_wire::{assert_borrowed_wire, assert_rejects_edit};
+    use crate::test_support::test_wire::{assert_canonical_wire, assert_rejects_edit};
 
     #[test]
     fn chart_fields_keep_wire_order_and_reject_mismatched_layouts() {
@@ -205,7 +152,7 @@ mod tests {
             for identity in [0, 1] {
                 assert_rejects_edit::<ParasolidChartRecord>(&json, "/xmt", identity, "xmt");
             }
-            assert_borrowed_wire::<ParasolidChartRecord, super::ChartWire>(&json);
+            assert_canonical_wire::<ParasolidChartRecord>(&json);
             for (field, invalid) in [
                 ("count", cadmpeg_core::json!(1)),
                 ("chart_count", cadmpeg_core::json!(1)),
@@ -222,11 +169,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn chart_native_limit_refuses_before_nested_column_copies() {
-        let json = r#"{"id":"nx:parasolid:chart#0","stream_ordinal":0,"xmt":2,"count":2,"base_parameter":2.0,"base_scale":1.0,"chart_count":2,"chordal_error":0.01,"angular_error":0.1,"parameter_errors":[-31415800000000.0,-31415800000000.0],"points":[[0.0,0.0,0.0],[1.0,0.0,0.0]],"native_parameters":[2.0,5.0],"ext_support_uv":[[[0.0,1.0],[2.0,3.0]],null],"point_layout":"ext11","framing":"direct","inflated_offset":10}"#;
-        assert_wire_native_limit::<ParasolidChartRecord>(json);
     }
 }

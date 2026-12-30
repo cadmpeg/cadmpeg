@@ -4,10 +4,10 @@
 //! A transmit file opens with a text preamble of two banner lines and
 //! `**PART<n>;` sections, and the transmit stream follows the end-of-header
 //! line. The preamble `FORMAT` key names the stream form. A neutral-binary
-//! stream (`.x_b`) decodes through the shared Parasolid driver into boundary
-//! topology and carriers. A text stream (`.x_t`) reads into the
-//! neutral-binary stream that its tokens state and decodes through the same
-//! driver.
+//! stream (`.x_b`, `.xmt_bin`) decodes through the shared Parasolid driver into
+//! boundary topology and carriers. A text stream (`.x_t`, `.xmt_txt`) reads
+//! into the neutral-binary stream that its tokens state and decodes through the
+//! same driver.
 //!
 //! The writer synthesizes `xt:transmit-binary` files from neutral IR: the
 //! preamble with `FORMAT=binary`, then one neutral-binary stream that holds
@@ -34,7 +34,8 @@ use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ContainerSummary;
 
 /// Standalone Parasolid transmit-file codec.
@@ -77,7 +78,6 @@ impl CodecBackend for XtCodec {
 impl EncoderBackend for XtCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "XT";
-    /// The transmit stream carries B-Rep topology, carriers, and occurrences.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
@@ -86,12 +86,12 @@ impl EncoderBackend for XtCodec {
 
     fn plan_resolved(
         &self,
-        _ctx: &DecodeContext<'_>,
+        ctx: &DecodeContext<'_>,
         _token: cadmpeg_ir::native::NativeToken,
         input: EncodeInput<'_>,
         _target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        encode::encode(input)
+        encode::encode(ctx, input)
     }
 }
 

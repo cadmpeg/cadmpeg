@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact surface extend, offset, boundary and stitch operation scopes.
 
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::bytes::reference_run;
+use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
-use crate::bytes::lp_ascii_filtered_view;
+use super::shared_frames::zero_run_end;
 use crate::design::decode::operands::construction_groups::parse_construction_operand_group;
 use crate::design::decode::operands::construction_groups::ConstructionOperandGroupParse;
 use crate::design::decode::operands::construction_groups::RecordFrame;
@@ -14,26 +19,26 @@ use crate::design::decode::text::fixed_guid_end;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::compact_flag_record as flag_record;
 use crate::layout::surface_boundary_group_tail_87 as tail_87;
 use crate::layout::surface_boundary_group_tail_88 as tail_88;
 use crate::layout::surface_extend_scope_prologue as extend;
-use crate::layout::surface_extend_short_prologue as short_extend;
 use crate::layout::surface_untrim_prologue as untrim;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::surface_ops::DesignSurfaceExtendOperation;
-use crate::records::feature::surface_ops::DesignSurfaceOffsetOperation;
-use crate::records::feature::surface_ops::DesignSurfaceOffsetSupport;
-use crate::records::feature::surface_ops::DesignSurfaceStitchOperation;
-use crate::records::feature::surface_ops::DesignSurfaceUntrimLoops;
-use crate::records::feature::surface_ops::DesignSurfaceUntrimOperation;
-use crate::records::recipes::ConstructionRecipe;
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceExtendOperation;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceOffsetOperation;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceOffsetSupport;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceStitchOperation;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceUntrimLoops;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceUntrimOperation;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use std::collections::HashSet;
 
 pub(super) fn exact_surface_extend_operation(
@@ -72,12 +77,11 @@ pub(super) fn exact_surface_extend_operation(
     })
 }
 
-/// The loss of a `SurfaceExtend` operation whose distance or method is unsettled.
 pub(super) fn surface_extend_loss(
     scope_id: &str,
     operation: &DesignSurfaceExtendOperation,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    use crate::records::feature::surface_ops::SurfaceExtension;
+    use cadmpeg_f3d_native::records::feature::surface_ops::SurfaceExtension;
     let distance = operation.distance.get();
     let opposite_side = distance < 0.0
         && matches!(
@@ -91,7 +95,7 @@ pub(super) fn surface_extend_loss(
             )),
         );
     }
-    (operation.extension() == crate::records::feature::surface_ops::SurfaceExtension::Unresolved).then(|| {
+    (operation.extension() == cadmpeg_f3d_native::records::feature::surface_ops::SurfaceExtension::Unresolved).then(|| {
         crate::loss::F3dLossCode::FeatureSurfaceExtendMethodUnresolved.note(
             match operation.method_code {
                 Some(code) => format!(
@@ -105,7 +109,6 @@ pub(super) fn surface_extend_loss(
     })
 }
 
-/// The method code of the fixed or short `SurfaceExtend` scope prologue and its byte offset.
 fn surface_extend_method(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -114,35 +117,14 @@ fn surface_extend_method(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let frame_end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
     let bytes = bytes.get(..frame_end)?;
-    let at = |offset: usize| start.checked_add(offset);
-    let all_zero = |from: Option<usize>, to: Option<usize>| {
-        from.zip(to)
-            .and_then(|(from, to)| bytes.get(from..to))
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-    };
-    let names_distance = |offset: Option<usize>| {
-        offset.and_then(|offset| marked_record_reference(bytes, offset))
-            == Some(distance_record_index)
-    };
-    let method = if all_zero(at(extend::ZERO_RUN_9), at(extend::PROLOGUE_MARKER))
-        && at(extend::PROLOGUE_MARKER).and_then(|marker| bytes.get(marker)) == Some(&1)
-        && all_zero(at(extend::ZERO_RUN_8), at(extend::EXTENSION_METHOD))
-        && names_distance(at(extend::DISTANCE_REFERENCE))
-    {
-        at(extend::EXTENSION_METHOD)?
-    } else if all_zero(
-        at(short_extend::ZERO_RUN_14),
-        at(short_extend::EXTENSION_METHOD),
-    ) && names_distance(at(short_extend::DISTANCE_REFERENCE))
-    {
-        at(short_extend::EXTENSION_METHOD)?
-    } else {
+    let method = zero_run_end(bytes, empty_prologue_end(bytes, start)?, U32_LEN)?;
+    let distance = method.checked_add(extend::DISTANCE_REFERENCE - extend::EXTENSION_METHOD)?;
+    if marked_record_reference(bytes, distance)? != distance_record_index {
         return None;
-    };
+    }
     Some((View::u32_le_at(bytes, method)?, u64_from_index(method)))
 }
 
-const MARKED_REFERENCE_LEN: usize = 11;
 const U32_LEN: usize = 4;
 
 pub(super) fn exact_surface_untrim_operation(
@@ -152,7 +134,8 @@ pub(super) fn exact_surface_untrim_operation(
     scope: &DesignParameterScope,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<DesignSurfaceUntrimOperation>, CodecError> {
-    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::SurfaceUntrim {
+    if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceUntrim
+    {
         return Ok(None);
     }
     let Some(frame) = surface_untrim_frame(bytes, scope) else {
@@ -211,7 +194,7 @@ pub(super) fn exact_surface_untrim_operation(
             "SurfaceUntrim {} reads the uniquely closed unpadded reference runs as the same loop-removal frame (DR-600).", scope.id
         )));
     }
-    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at)? else {
+    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at) else {
         return Ok(None);
     };
     if identity.as_str() != "00000000-0000-0000-0000-000000000000" {
@@ -241,23 +224,11 @@ fn surface_untrim_frame<'a>(
     let bytes = bytes.get(..prefix_end)?;
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let count_at = start.checked_add(untrim::LOOP_GROUP_COUNT)?;
-    if bytes
-        .get(start.checked_add(untrim::ZERO_RUN)?..count_at)?
-        .iter()
-        .any(|byte| *byte != 0)
-    {
+    if !zeros_in(bytes, start.checked_add(untrim::ZERO_RUN)?..count_at) {
         return None;
     }
     let mut view = View::over_retained(bytes.get(count_at..)?);
-    let count = view.u32_le()?;
-    let count = view.counted(u64::from(count), MARKED_REFERENCE_LEN)?.get();
-    let groups = view.take(count.checked_mul(MARKED_REFERENCE_LEN)?)?;
-    if groups
-        .chunks_exact(MARKED_REFERENCE_LEN)
-        .any(|chunk| marked_record_reference(chunk, 0).is_none())
-    {
-        return None;
-    }
+    let groups = reference_run(&mut view, false)?;
     let mut cursor = count_at.checked_add(view.position())?;
     let extension_record_index = marked_record_reference(bytes, cursor)?;
     cursor = cursor.checked_add(MARKED_REFERENCE_LEN)?;
@@ -444,7 +415,6 @@ fn surface_boundary_flag_loss(
     }
 }
 
-/// The grouped support form and the ordinal of each of its groups.
 fn exact_surface_offset_face_groups(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -570,7 +540,10 @@ fn exact_construction_operand_group(
     scope_reference_ordinal: u32,
     record_index: u32,
 ) -> Option<
-    Result<crate::records::topology::construction::DesignConstructionOperandGroup, CodecError>,
+    Result<
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
+        CodecError,
+    >,
 > {
     let mut candidate = None;
     for (start, _) in records.frames(record_index) {
@@ -620,11 +593,6 @@ struct SurfaceBoundaryTail {
     ordinal_copy: usize,
     second_next_reference: usize,
     flag_prefix: Option<usize>,
-    variant: usize,
-    closing_flag: usize,
-    next_reference: usize,
-    zero_byte: usize,
-    scope_reference: usize,
 }
 
 const SURFACE_BOUNDARY_TAILS: [SurfaceBoundaryTail; 2] = [
@@ -640,11 +608,6 @@ const SURFACE_BOUNDARY_TAILS: [SurfaceBoundaryTail; 2] = [
         ordinal_copy: tail_88::ORDINAL_COPY,
         second_next_reference: tail_88::SECOND_NEXT_REFERENCE,
         flag_prefix: Some(tail_88::FLAG_PREFIX),
-        variant: tail_88::VARIANT,
-        closing_flag: tail_88::CLOSING_FLAG,
-        next_reference: tail_88::NEXT_REFERENCE,
-        zero_byte: tail_88::ZERO_BYTE,
-        scope_reference: tail_88::SCOPE_REFERENCE,
     },
     SurfaceBoundaryTail {
         len: tail_87::LEN,
@@ -658,11 +621,6 @@ const SURFACE_BOUNDARY_TAILS: [SurfaceBoundaryTail; 2] = [
         ordinal_copy: tail_87::ORDINAL_COPY,
         second_next_reference: tail_87::SECOND_NEXT_REFERENCE,
         flag_prefix: None,
-        variant: tail_87::VARIANT,
-        closing_flag: tail_87::CLOSING_FLAG,
-        next_reference: tail_87::NEXT_REFERENCE,
-        zero_byte: tail_87::ZERO_BYTE,
-        scope_reference: tail_87::SCOPE_REFERENCE,
     },
 ];
 
@@ -740,6 +698,19 @@ fn exact_surface_boundary_group(
     role: DesignOperandRole,
     scope_record_index: u32,
 ) -> Option<(u32, u64, cadmpeg_ir::scalar::PositiveReal, u64)> {
+    const _: () = assert!(
+        tail_88::SECOND_NEXT_REFERENCE + 11 == tail_88::FLAG_PREFIX
+            && tail_88::FLAG_PREFIX + 1 == tail_88::VARIANT
+            && tail_88::VARIANT + 1 == tail_88::CLOSING_FLAG
+            && tail_88::CLOSING_FLAG + 1 == tail_88::NEXT_REFERENCE
+            && tail_88::NEXT_REFERENCE + 11 == tail_88::ZERO_BYTE
+            && tail_88::ZERO_BYTE + 1 == tail_88::SCOPE_REFERENCE
+            && tail_87::SECOND_NEXT_REFERENCE + 11 == tail_87::VARIANT
+            && tail_87::VARIANT + 1 == tail_87::CLOSING_FLAG
+            && tail_87::CLOSING_FLAG + 1 == tail_87::NEXT_REFERENCE
+            && tail_87::NEXT_REFERENCE + 11 == tail_87::ZERO_BYTE
+            && tail_87::ZERO_BYTE + 1 == tail_87::SCOPE_REFERENCE
+    );
     let tail = start
         .checked_add(25)?
         .checked_add(member_record_indices.len().checked_mul(11)?)?;
@@ -747,20 +718,16 @@ fn exact_surface_boundary_group(
         .iter()
         .find(|layout| tail.checked_add(layout.len) == Some(end))?;
     let (class_tag, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
-    let flag = |at: usize| bytes.get(tail + at).is_some_and(|value| *value <= 1);
     let ordinal = View::u32_le_at(bytes, tail + layout.ordinal)?;
     let complete = after_tag == start + 7
         && class_tag.len() == 3
         && class_tag.bytes().all(|byte| byte.is_ascii_digit())
         && bytes.get(start + 11..start + 21)? == [0; 10]
-        && View::u32_le_at(bytes, start + 21)?
-            == u32::try_from(member_record_indices.len()).ok()?
-        && member_record_indices
+        && located_references_at(bytes, start + 21, false)?
+            .0
             .iter()
-            .enumerate()
-            .all(|(position, record_index)| {
-                marked_record_reference(bytes, start + 25 + position * 11) == Some(*record_index)
-            })
+            .map(|member| &member.value)
+            .eq(member_record_indices)
         && bytes.get(tail + layout.absent_optional_references..tail + layout.trailing_count)?
             == [0; 2]
         && View::u32_le_at(bytes, tail + layout.trailing_count)? == 1
@@ -768,18 +735,18 @@ fn exact_surface_boundary_group(
         && bytes.get(tail + layout.zero_run_10..tail + layout.ordinal)? == [0; 10]
         && ordinal != 0
         && View::u32_le_at(bytes, tail + layout.ordinal_copy)? == ordinal
-        && marked_record_reference(bytes, tail + layout.second_next_reference)
-            == record_index.checked_add(2)
-        && layout
-            .flag_prefix
-            .is_none_or(|at| bytes.get(tail + at) == Some(&1))
-        && flag(layout.variant)
-        && flag(layout.closing_flag)
-        && marked_record_reference(bytes, tail + layout.next_reference)
-            == record_index.checked_add(1)
-        && bytes.get(tail + layout.zero_byte) == Some(&0)
-        && marked_record_reference(bytes, tail + layout.scope_reference)
-            == Some(scope_record_index);
+        && crate::design::decode::operands::tail_marker::exact_selection_close(
+            bytes,
+            tail + layout.second_next_reference,
+            record_index,
+            scope_record_index,
+            Some(end),
+        )
+        .is_some_and(|close| match (layout.flag_prefix, close.separator) {
+            (Some(_), [1, a, b]) => *a <= 1 && *b <= 1,
+            (None, [a, b]) => *a <= 1 && *b <= 1,
+            _ => false,
+        });
     if !complete {
         return None;
     }

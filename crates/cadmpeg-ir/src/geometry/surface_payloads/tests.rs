@@ -13,8 +13,6 @@ fn support() -> SurfaceId {
     SurfaceId::mint("synthetic:test:surface#support").unwrap()
 }
 
-/// The positive serializer-revision lane at `pointer` in an admitted
-/// definition's wire refuses `0` and `-1` and admits `i64::MAX`.
 fn assert_positive_revision_lane(wire: &serde_json::Value, pointer: &str) {
     assert!(
         wire.pointer(pointer)
@@ -181,7 +179,7 @@ fn an_offset_extension_layout_carries_only_the_keys_its_own_arm_owns() {
         legacy
     );
     assert_eq!(
-        json::from_value::<OffsetSurfaceConstruction>(revision_wire.clone()).unwrap(),
+        json::from_value::<OffsetSurfaceConstruction>(revision_wire).unwrap(),
         revision
     );
 
@@ -193,13 +191,6 @@ fn an_offset_extension_layout_carries_only_the_keys_its_own_arm_owns() {
         .to_string();
     assert!(error.contains("form"), "{error}");
 
-    let error = json::from_value::<LegacyExtensionFlags>(
-        cadmpeg_core::json!({"kind": "disabled", "secondary": true}),
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("unknown field `secondary`"), "{error}");
-
     for wire in [
         cadmpeg_core::json!({"kind": "absent"}),
         cadmpeg_core::json!({"kind": "disabled"}),
@@ -209,16 +200,6 @@ fn an_offset_extension_layout_carries_only_the_keys_its_own_arm_owns() {
         let flags = json::from_value::<LegacyExtensionFlags>(wire.clone()).unwrap();
         assert_eq!(json::to_value(flags).unwrap(), wire);
     }
-
-    let mut short_run = revision_wire;
-    short_run["asm"]["form"]["flags"] = cadmpeg_core::json!([true, true, true]);
-    let error = json::from_value::<OffsetSurfaceConstruction>(short_run)
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("invalid length 3, expected an array of length 4"),
-        "{error}"
-    );
 }
 
 #[test]
@@ -241,7 +222,7 @@ fn an_exact_spline_layout_carries_only_the_keys_its_own_arm_owns() {
         trailing_flags: Vec::new(),
     };
     let unstated = ExactSurfacePayload::try_new(Some([[0.0, 1.0]; 2]), None).unwrap();
-    let interval = crate::topology::IncreasingParameterInterval::between(
+    let interval = crate::scalar::IncreasingParameterInterval::between(
         crate::scalar::FiniteReal::new(0.0).unwrap(),
         crate::scalar::FiniteReal::new(1.0).unwrap(),
     )
@@ -293,7 +274,6 @@ fn an_exact_spline_layout_carries_only_the_keys_its_own_arm_owns() {
         );
     }
 
-    // One record states the rectangle, and one states the tolerance.
     assert!(ExactSurfacePayload::try_new(None, None).is_err());
     assert!(ExactSurfacePayload::try_new(None, Some(legacy_spline)).is_err());
     assert!(ExactSurfacePayload::try_new(Some([[0.0, 1.0]; 2]), Some(revision_spline)).is_err());
@@ -342,7 +322,10 @@ fn exact_and_compound_payloads_reject_nonfinite_nested_parameters() {
     let mut invalid = wire;
     invalid["parameter_ranges"][0] = cadmpeg_core::json!([2.0, 1.0]);
     assert!(json::from_value::<ProceduralSurfaceDefinition>(invalid).is_err());
-    assert!(CompoundSurfacePayload::try_new(Vec::new(), None).is_ok());
+    assert!(matches!(
+        CompoundSurfacePayload::try_new(Vec::new(), None),
+        Err(crate::geometry::legacy_cache::ProceduralGeometryError::Payload(_))
+    ));
     for parameter in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(CompoundSurfacePayload::try_new(
             vec![CompoundComponent {
@@ -363,19 +346,10 @@ fn loft_payload_admits_only_finite_entries_and_bridge_doubles() {
     let sections = |parameter| {
         [
             LoftSection {
-                entries: vec![LoftSectionEntry {
-                    parameter,
-                    profile: Vec::new(),
-                    path: LoftPath {
-                        path: None,
-                        auxiliaries: Vec::new(),
-                        flag: 0,
-                    },
-                }],
+                entries: vec![LoftSectionEntry::new(parameter, LoftPath::new(0))],
+                ..LoftSection::new()
             },
-            LoftSection {
-                entries: Vec::new(),
-            },
+            LoftSection::new(),
         ]
     };
     let loft = |parameter, bridge| {
@@ -422,20 +396,19 @@ fn a_compound_loft_scale_member_direction_is_refused_by_the_payload_admission() 
                     type_code: 0,
                     curve: "test:model:curve#member".try_into().unwrap(),
                     data: ClassicLoftProfileData {
-                        surface: support(),
-                        pcurve: None,
-                        first_flag: false,
-                        asm_extension: 0,
-                        subdata: LoftSubdata::Type211 {
-                            dimensions: [1, 0],
-                            row: [0.0, 1.0],
-                        },
                         direction,
+                        ..ClassicLoftProfileData::new(
+                            support(),
+                            false,
+                            0,
+                            LoftSubdata::Type211 {
+                                dimensions: [1, 0],
+                                row: [0.0, 1.0],
+                            },
+                        )
                     },
                 }],
-                path: "test:model:curve#path".try_into().unwrap(),
-                auxiliaries: Vec::new(),
-                tail: [0, 0],
+                ..CompoundLoftScale::new("test:model:curve#path".try_into().unwrap(), [0, 0])
             }])
             .unwrap(),
             flags: [false; 2],
@@ -465,8 +438,6 @@ fn a_compound_loft_scale_member_direction_is_refused_by_the_payload_admission() 
         )
         .is_err());
     }
-    // JSON states no infinity or NaN, so the wire cannot spell the refused
-    // direction; the admission above is the route that reads it.
     assert_eq!(
         wire["construction"]["scales"][0]["members"][0]["data"]["direction"],
         cadmpeg_core::json!({"x": 0.0, "y": 0.0, "z": 1.0})
@@ -493,18 +464,13 @@ fn a_loft_member_form_direction_is_refused_by_the_loft_and_net_payload_admission
         row: [0.0, 1.0],
     };
     let member = |form| LoftProfileMember {
-        profile: LoftPathCurve {
-            id: CurveId::mint("synthetic:test:curve#profile").unwrap(),
-            endpoints: None,
-        },
+        profile: LoftPathCurve::new(CurveId::mint("synthetic:test:curve#profile").unwrap()),
         form,
     };
-    // Both forms carry the field, so both are exercised in every section.
     let sections = |support_direction, pair_direction| {
         [
             LoftSection {
                 entries: vec![LoftSectionEntry {
-                    parameter: 0.0,
                     profile: vec![
                         member(LoftMemberForm::Support {
                             type_code: 1,
@@ -524,16 +490,11 @@ fn a_loft_member_form_direction_is_refused_by_the_loft_and_net_payload_admission
                             direction: pair_direction,
                         }),
                     ],
-                    path: LoftPath {
-                        path: None,
-                        auxiliaries: Vec::new(),
-                        flag: 0,
-                    },
+                    ..LoftSectionEntry::new(0.0, LoftPath::new(0))
                 }],
+                ..LoftSection::new()
             },
-            LoftSection {
-                entries: Vec::new(),
-            },
+            LoftSection::new(),
         ]
     };
     let legacy = || LoftLayout::Legacy {
@@ -581,8 +542,6 @@ fn a_loft_member_form_direction_is_refused_by_the_loft_and_net_payload_admission
         json::from_value::<ProceduralSurfaceDefinition>(wire.clone()).unwrap(),
         definition
     );
-    // The admitted direction is the only one the profile writes, and the
-    // absent one writes no key at all.
     let profile = &wire["sections"][0]["entries"][0]["profile"];
     assert_eq!(
         profile[0]["form"]["direction"],
@@ -597,9 +556,6 @@ fn a_loft_member_form_direction_is_refused_by_the_loft_and_net_payload_admission
     assert!(loft(Some(admitted), Some(admitted)).is_ok());
     assert!(net(Some(admitted), Some(admitted)).is_ok());
 
-    // JSON itself states no infinity or NaN, so the wire cannot spell a
-    // refused direction; `TryFrom<…Wire>` is the conversion the deserializer
-    // runs, and it is exercised directly here.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let degenerate = Vector3::new(value, 0.0, 1.0);
         assert!(loft(Some(degenerate), None).is_err());
@@ -629,8 +585,6 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
     use crate::ids::CurveId;
     use crate::math::Vector3;
 
-    // One value per float field family the two admissions reach and the
-    // predecessor left unrefused.
     #[derive(Clone, Copy)]
     struct Fields {
         extra: Option<[f64; 2]>,
@@ -653,16 +607,14 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
         intervals: [[Some(0.0), Some(1.0)], [None, Some(4.0)]],
     };
     let curve = || CurveId::mint("synthetic:test:curve#profile").unwrap();
-    // `extra` is stored by the table form only; type 211 has no row to carry it.
     let sections = |fields: Fields| {
         [
             LoftSection {
                 entries: vec![LoftSectionEntry {
-                    parameter: 0.0,
                     profile: vec![LoftProfileMember {
                         profile: LoftPathCurve {
-                            id: curve(),
                             endpoints: fields.profile_endpoints,
+                            ..LoftPathCurve::new(curve())
                         },
                         form: LoftMemberForm::Support {
                             type_code: 1,
@@ -674,28 +626,28 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
                             subdata: LoftSubdata::table(
                                 3,
                                 vec![LoftSubdataRow {
-                                    parameters: [0.0, 1.0],
-                                    columns: Vec::new(),
                                     extra: fields.extra,
+                                    ..LoftSubdataRow::new([0.0, 1.0])
                                 }],
                             )
                             .unwrap(),
                             direction: None,
                         },
                     }],
-                    path: LoftPath {
-                        path: Some(LoftPathCurve {
-                            id: curve(),
-                            endpoints: fields.path_endpoints,
-                        }),
-                        auxiliaries: Vec::new(),
-                        flag: 0,
-                    },
+                    ..LoftSectionEntry::new(
+                        0.0,
+                        LoftPath {
+                            path: Some(LoftPathCurve {
+                                endpoints: fields.path_endpoints,
+                                ..LoftPathCurve::new(curve())
+                            }),
+                            ..LoftPath::new(0)
+                        },
+                    )
                 }],
+                ..LoftSection::new()
             },
-            LoftSection {
-                entries: Vec::new(),
-            },
+            LoftSection::new(),
         ]
     };
     let form = |fields: Fields| LoftRevisionForm {
@@ -733,8 +685,6 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
             layout: layout(fields),
         })
     };
-    // The net construction states no revision cache form, so it carries the
-    // section fields only.
     let construction = |fields: Fields| {
         Box::new(NetSurfaceConstruction {
             sections: Box::new(sections(fields)),
@@ -802,9 +752,6 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
     assert!(net(admitted).is_ok());
     assert!(net_wire(admitted).is_ok());
 
-    // JSON itself states no infinity or NaN, so the wire cannot spell a
-    // refused value; `TryFrom<…Wire>` is the conversion the deserializer
-    // runs, and it is exercised directly here.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for fields in [
             Fields {
@@ -872,10 +819,9 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
     };
     use crate::ids::CurveId;
     use crate::math::{Point3, Vector3};
-    use crate::units::FinitePoint3;
-    use crate::units::UnitVector3;
+    use crate::scalar::FinitePoint3;
+    use crate::scalar::UnitVector3;
 
-    // One value per float field family the shared revision-gated form carries.
     #[derive(Clone, Copy)]
     struct Fields {
         support_bounds: [Option<f64>; 4],
@@ -1031,14 +977,16 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
     };
     let deformable_construction = |fields: Fields| {
         Box::new(DeformableSurfaceConstruction {
-            support: support(),
-            data: DeformableSurfaceData::Minimal {
-                vectors: [Vector3::new(0.0, 0.0, 1.0); 4],
-                selector: 0,
-            },
             cache: cache(fields),
-            discontinuities: Default::default(),
-            discontinuity_flag: false,
+            ..DeformableSurfaceConstruction::new(
+                support(),
+                DeformableSurfaceData::Minimal {
+                    vectors: [Vector3::new(0.0, 0.0, 1.0); 4],
+                    selector: 0,
+                },
+                Default::default(),
+                false,
+            )
         })
     };
     let deformable =
@@ -1088,9 +1036,6 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
         assert!(ok);
     }
 
-    // JSON itself states no infinity or NaN, so the wire cannot spell a
-    // refused value; `TryFrom<…Wire>` is the conversion the deserializer
-    // runs, and it is exercised directly here.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for fields in [
             Fields {
@@ -1133,8 +1078,6 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
             }
         }
 
-        // The revolution axis is admitted before `try_new`, which takes the
-        // checked axis types, and no interval rule reads it.
         assert!(
             admit_revolution_axis(Point3::new(value, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0))
                 .is_err()
@@ -1173,7 +1116,6 @@ fn the_sweep_and_vertex_blend_admissions_refuse_their_remaining_optional_scalars
     use crate::ids::CurveId;
     use crate::math::Vector3;
 
-    // One value per float field family these two admissions left unrefused.
     #[derive(Clone, Copy)]
     struct Fields {
         profile_endpoints: [Option<f64>; 2],
@@ -1193,7 +1135,6 @@ fn the_sweep_and_vertex_blend_admissions_refuse_their_remaining_optional_scalars
 
     let sweep_construction = |fields: Fields| {
         Box::new(SweepSurfaceConstruction {
-            primary_kind: 0,
             cache: CacheContract::from_form(Some(SweepRevisionForm {
                 revision: crate::scalar::PositiveI64::new(1).expect("positive revision"),
                 primary_flag: false,
@@ -1208,17 +1149,20 @@ fn the_sweep_and_vertex_blend_admissions_refuse_their_remaining_optional_scalars
                     v_singularity: 0,
                 }),
             })),
-            layout: SweepSurfaceLayout::ProfileFirst {
-                secondary_kind: 0,
-                directions: [Vector3::new(0.0, 0.0, 1.0); 5],
-                origin: crate::math::Point3::new(0.0, 0.0, 0.0),
-                parameters: [0.0; 4],
-                formulas: Box::new(std::array::from_fn(|_| {
-                    crate::geometry::laws::LawFormula::Null {}
-                })),
-            },
-            discontinuities: Default::default(),
-            discontinuity_flag: false,
+            ..SweepSurfaceConstruction::new(
+                0,
+                SweepSurfaceLayout::ProfileFirst {
+                    secondary_kind: 0,
+                    directions: [Vector3::new(0.0, 0.0, 1.0); 5],
+                    origin: crate::math::Point3::new(0.0, 0.0, 0.0),
+                    parameters: [0.0; 4],
+                    formulas: Box::new(std::array::from_fn(|_| {
+                        crate::geometry::laws::LawFormula::Null {}
+                    })),
+                },
+                Default::default(),
+                false,
+            )
         })
     };
     let sweep = |fields: Fields| {
@@ -1277,9 +1221,21 @@ fn the_sweep_and_vertex_blend_admissions_refuse_their_remaining_optional_scalars
                         curve_endpoints: fields.curve_endpoints,
                     },
                 },
+                VertexBlendBoundary {
+                    boundary_type: true,
+                    magic: Vector3::new(0.0, 0.0, 1.0),
+                    u_smoothing: false,
+                    v_smoothing: false,
+                    fullness: 1.0,
+                    geometry: VertexBlendBoundaryGeometry::Exact {
+                        curve: curve(),
+                        curve_endpoints: fields.curve_endpoints,
+                        offset_curve: curve(),
+                        offset_curve_endpoints: fields.curve_endpoints,
+                    },
+                },
             ],
-            grid_size: 0,
-            fit_tolerance: FitTolerance::try_new(0.0).unwrap(),
+            ..VertexBlendConstruction::new(0, FitTolerance::try_new(0.0).unwrap())
         })
     };
     let vertex = |fields: Fields| VertexBlendSurfacePayload::try_new(*vertex_construction(fields));
@@ -1317,9 +1273,6 @@ fn the_sweep_and_vertex_blend_admissions_refuse_their_remaining_optional_scalars
     assert!(vertex(admitted).is_ok());
     assert!(vertex_wire(admitted).is_ok());
 
-    // JSON itself states no infinity or NaN, so the wire cannot spell a
-    // refused value; `TryFrom<…Wire>` is the conversion the deserializer
-    // runs, and it is exercised directly here.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for fields in [
             Fields {
@@ -1378,8 +1331,6 @@ fn the_blend_admission_refuses_a_non_finite_radius_law() {
         })
     };
 
-    // The sign of a radius selects the support offset side, so a negative
-    // radius is admitted on both routes.
     let admitted = ProceduralSurfaceDefinition::Blend(
         blend_new(BlendRadiusLaw::linear(-1.5, 2.5).unwrap()).unwrap(),
     );
@@ -1394,8 +1345,6 @@ fn the_blend_admission_refuses_a_non_finite_radius_law() {
     assert!(blend_new(BlendRadiusLaw::constant(-3.0).unwrap()).is_ok());
     assert!(blend_wire(BlendRadiusLaw::constant(-3.0).unwrap()).is_ok());
 
-    // The law types state finiteness, so a non-finite radius is refused where
-    // the law is admitted, with the refusal the payload stated for it.
     let refusal = Err(
         crate::geometry::legacy_cache::ProceduralGeometryError::Payload(
             "blend radius law is not finite",
@@ -1413,39 +1362,6 @@ fn the_blend_admission_refuses_a_non_finite_radius_law() {
 }
 
 #[test]
-fn an_axis_revolution_replaces_its_origin_and_keeps_the_admitted_direction() {
-    use super::AxisRevolutionSurfaceConstruction;
-    use crate::ids::CurveId;
-    use crate::math::{Point3, Vector3};
-    use crate::units::FinitePoint3;
-
-    let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();
-    let direction = Vector3::new(0.0, 0.6, 0.8);
-    let mut payload = AxisRevolutionSurfaceConstruction::try_new(
-        directrix.clone(),
-        Point3::new(1.0, 2.0, 3.0),
-        direction,
-    )
-    .unwrap();
-    let moved = Point3::new(-0.0, f64::MAX, 5.0e-324);
-    payload.set_axis_origin(FinitePoint3::new(moved).unwrap());
-    assert_eq!(
-        payload,
-        AxisRevolutionSurfaceConstruction::try_new(directrix, moved, direction).unwrap()
-    );
-    assert_eq!(
-        [
-            payload.axis_origin().x,
-            payload.axis_origin().y,
-            payload.axis_origin().z
-        ]
-        .map(f64::to_bits),
-        [moved.x, moved.y, moved.z].map(f64::to_bits)
-    );
-    assert_eq!(*payload.axis_direction().as_raw(), direction);
-}
-
-#[test]
 fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
     use super::{
         admit_revolution_axis, RevolutionSurfaceConstruction, RevolutionSurfaceConstructionWire,
@@ -1453,8 +1369,8 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
     use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use crate::ids::CurveId;
     use crate::math::{Point3, Vector3};
-    use crate::units::FinitePoint3;
-    use crate::units::UnitVector3;
+    use crate::scalar::FinitePoint3;
+    use crate::scalar::UnitVector3;
 
     let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();
     let wire = |axis_origin: Point3, axis_direction: Vector3| RevolutionSurfaceConstructionWire {
@@ -1488,8 +1404,6 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
         Vector3::new(0.0, f64::NAN, 1.0),
         Vector3::new(0.0, 0.0, f64::INFINITY),
     ] {
-        // The raw route into `try_new` and both deserialization routes refuse
-        // a direction whose norm is not within the unit tolerance.
         assert!(admit_revolution_axis(origin, direction).is_err());
         assert!(RevolutionSurfaceConstruction::try_from(wire(origin, direction)).is_err());
         let mut definition = admitted_wire.clone();
@@ -1508,7 +1422,6 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
         .is_err());
     }
 
-    // A direction within the tolerance is stored as given, not renormalized.
     let near_unit = Vector3::new(0.0, 0.0, 1.0 + 1.0e-10);
     let payload = RevolutionSurfaceConstruction::try_from(wire(origin, near_unit)).unwrap();
     assert_eq!(
@@ -1535,234 +1448,11 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
 }
 
 #[test]
-fn admitted_revolution_axis_keeps_its_finite_origin_and_unit_refusal() {
-    use super::{admit_revolution_axis, admit_revolution_axis_from_parts};
-    use crate::math::{Point3, Vector3};
-    use crate::units::{FinitePoint3, FiniteVector3};
-
-    let origin = Point3::new(1.0, 2.0, 3.0);
-    for direction in [Vector3::new(0.0, 0.0, 1.0), Vector3::new(0.0, 0.0, 2.0)] {
-        assert_eq!(
-            admit_revolution_axis_from_parts(
-                FinitePoint3::new(origin).unwrap(),
-                FiniteVector3::new(direction).unwrap(),
-            ),
-            admit_revolution_axis(origin, direction),
-        );
-    }
-}
-
-#[test]
-fn a_revolution_replaces_its_origin_and_keeps_the_admitted_fields() {
-    use super::RevolutionSurfaceConstruction;
-    use crate::ids::CurveId;
-    use crate::math::Point3;
-    use crate::units::FinitePoint3;
-    use crate::units::UnitVector3;
-
-    let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();
-    let build = |origin: FinitePoint3| {
-        RevolutionSurfaceConstruction::try_new(
-            directrix.clone(),
-            (origin, UnitVector3::Y_AXIS),
-            [0.0, 2.0],
-            Some([1.0, 3.0]),
-            Some([-1.0, 4.0]),
-            true,
-            None,
-        )
-        .unwrap()
-    };
-    let mut payload = build(FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap());
-    let moved = FinitePoint3::new(Point3::new(-0.0, f64::MAX, 5.0e-324)).unwrap();
-    payload.set_axis_origin(moved);
-    assert_eq!(payload, build(moved));
-    assert_eq!(
-        [
-            payload.axis_origin().x,
-            payload.axis_origin().y,
-            payload.axis_origin().z
-        ]
-        .map(f64::to_bits),
-        [moved.x, moved.y, moved.z].map(f64::to_bits)
-    );
-}
-
-#[test]
-fn revolution_refusals_name_the_cache_form_first_then_each_interval() {
-    use super::RevolutionSurfaceConstruction;
-    use crate::geometry::legacy_cache::CacheContract;
-    use crate::geometry::revision_forms::{
-        RevisionCacheForm, RevisionSurfaceForm, RevisionSurfaceParameterization,
-    };
-    use crate::ids::CurveId;
-    use crate::units::FinitePoint3;
-    use crate::units::UnitVector3;
-
-    let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();
-    let axis = (FinitePoint3::ZERO, UnitVector3::Y_AXIS);
-    let raw = |angular: [f64; 2],
-               angular_parameter: Option<[f64; 2]>,
-               parameter: Option<[f64; 2]>,
-               cache: Option<CacheContract<RevisionSurfaceForm>>| {
-        RevolutionSurfaceConstruction::try_new(
-            directrix.clone(),
-            axis,
-            angular,
-            angular_parameter,
-            parameter,
-            true,
-            cache,
-        )
-    };
-
-    // Each interval refusal names its interval.
-    assert_eq!(
-        raw([1.0, 1.0], None, None, None).unwrap_err().to_string(),
-        "revolution angular_interval must be finite and strictly increasing"
-    );
-    assert_eq!(
-        raw([0.0, 2.0], Some([f64::NAN, 1.0]), None, None)
-            .unwrap_err()
-            .to_string(),
-        "revolution angular_parameter_interval must be finite and strictly increasing"
-    );
-    assert_eq!(
-        raw([0.0, 2.0], Some([1.0, 3.0]), Some([4.0, -1.0]), None)
-            .unwrap_err()
-            .to_string(),
-        "revolution parameter_interval must be finite and strictly increasing"
-    );
-
-    // A refused cache form is reported before a refused interval.
-    let invalid_cache = || {
-        CacheContract::from_form(Some(RevisionSurfaceForm {
-            revision: crate::scalar::PositiveI64::new(1).expect("positive revision"),
-            support_bounds: [Some(f64::NAN), None, None, None],
-            reference_endpoints: [None; 2],
-            second_endpoints: [None; 2],
-            flags: Vec::new(),
-            cache: RevisionCacheForm::Parameterization(RevisionSurfaceParameterization::default()),
-            discontinuities: Default::default(),
-            tail_flag: false,
-            trailing_flags: Vec::new(),
-        }))
-    };
-    let cache_refusal = raw([0.0, 2.0], None, None, invalid_cache()).unwrap_err();
-    assert_eq!(
-        cache_refusal.to_string(),
-        "revolution cache form is invalid"
-    );
-    assert_eq!(
-        raw([1.0, 1.0], None, None, invalid_cache()).unwrap_err(),
-        cache_refusal
-    );
-    assert_eq!(
-        raw([0.0, 2.0], Some([f64::NAN, 1.0]), None, invalid_cache()).unwrap_err(),
-        cache_refusal
-    );
-}
-
-#[test]
-fn a_legacy_revolution_from_admitted_parts_matches_its_raw_admission() {
-    use super::RevolutionSurfaceConstruction;
-    use crate::ids::CurveId;
-    use crate::topology::IncreasingParameterInterval;
-    use crate::units::FinitePoint3;
-    use crate::units::UnitVector3;
-
-    let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();
-    let axis = (FinitePoint3::ZERO, UnitVector3::Y_AXIS);
-    let interval = |range: [f64; 2]| IncreasingParameterInterval::new(range).expect("increasing");
-    for (angular_parameter, parameter, transposed) in [
-        (
-            Some(interval([1.0, 3.0])),
-            Some(interval([-1.0, 4.0])),
-            true,
-        ),
-        (None, None, false),
-    ] {
-        assert_eq!(
-            RevolutionSurfaceConstruction::try_new(
-                directrix.clone(),
-                axis,
-                [0.5, 0.5 + std::f64::consts::TAU],
-                angular_parameter.map(IncreasingParameterInterval::endpoints),
-                parameter.map(IncreasingParameterInterval::endpoints),
-                transposed,
-                None,
-            ),
-            Ok(RevolutionSurfaceConstruction::legacy(
-                directrix.clone(),
-                axis,
-                interval([0.5, 0.5 + std::f64::consts::TAU]),
-                angular_parameter,
-                parameter,
-                transposed,
-                None,
-            ))
-        );
-    }
-}
-
-#[test]
-fn a_legacy_extrusion_from_admitted_parts_matches_its_raw_admission() {
-    use super::ExtrusionSurfaceConstruction;
-    use crate::geometry::legacy_cache::{CacheContract, FitTolerance, LegacyCache};
-    use crate::ids::CurveId;
-    use crate::math::{Point3, Vector3};
-    use crate::topology::IncreasingParameterInterval;
-    use crate::units::{FinitePoint3, FiniteVector3};
-    use crate::units::{FiniteVector, UnitVector3};
-
-    let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();
-    let interval = IncreasingParameterInterval::new([-1.5, 4.0]).unwrap();
-    let direction = UnitVector3::new(Vector3::new(0.6, 0.0, 0.8)).unwrap();
-    assert_eq!(
-        ExtrusionSurfaceConstruction::try_new(
-            directrix.clone(),
-            Some(interval.endpoints()),
-            *direction.as_raw(),
-            None,
-            None,
-        ),
-        Ok(ExtrusionSurfaceConstruction::legacy(
-            directrix.clone(),
-            Some(FiniteVector::from(interval)),
-            FiniteVector3::from(direction),
-            None,
-            None,
-        ))
-    );
-    let sweep = Vector3::new(0.0, 0.0, 2.0);
-    let position = Point3::new(1.0, 2.0, 3.0);
-    let cache = LegacyCache::new(FitTolerance::try_new(1.0e-6).unwrap());
-    assert_eq!(
-        ExtrusionSurfaceConstruction::try_new(
-            directrix.clone(),
-            None,
-            sweep,
-            Some(position),
-            Some(CacheContract::Legacy { cache }),
-        ),
-        Ok(ExtrusionSurfaceConstruction::legacy(
-            directrix,
-            None,
-            FiniteVector3::new(sweep).unwrap(),
-            FinitePoint3::new(position),
-            Some(cache),
-        ))
-    );
-}
-
-#[test]
 fn a_loft_closure_states_only_what_its_own_record_holds() {
     use super::{LoftClosure, LoftLayout, LoftSurfacePayload};
     use crate::geometry::lofts::{LoftRevisionForm, LoftSection};
 
-    let section = || LoftSection {
-        entries: Vec::new(),
-    };
+    let section = || LoftSection::new();
     let closed = LoftClosure::Closed { interval: None };
     let wrapped = |interval| LoftClosure::Closed {
         interval: Some(interval),
@@ -1797,19 +1487,53 @@ fn a_loft_closure_states_only_what_its_own_record_holds() {
     assert!(admits(revision(LoftClosure::Open {})));
     assert!(admits(revision(wrapped([Some(0.0), Some(1.0)]))));
     assert!(admits(revision(wrapped([None, Some(1.0)]))));
-    // An open direction has one spelling.
     assert!(!admits(revision(wrapped([Some(1.0), Some(0.0)]))));
     assert!(!admits(revision(closed)));
     assert!(!admits(revision(LoftClosure::Periodic {})));
 }
 
 #[test]
-fn a_legacy_cache_contract_states_its_tolerance() {
-    use crate::geometry::legacy_cache::CacheContract;
+fn an_extrusion_states_a_rising_directrix_interval() {
+    use super::{ExtrusionSurfaceConstruction, ProceduralGeometryError};
+    use crate::ids::CurveId;
+    use crate::math::Vector3;
 
-    type Contract = CacheContract<bool>;
-    assert!(json::from_value::<Contract>(cadmpeg_core::json!({"kind": "legacy"})).is_err());
-    let stated = cadmpeg_core::json!({"kind": "legacy", "cache": {"fit_tolerance": 0.5}});
-    let contract = json::from_value::<Contract>(stated.clone()).unwrap();
-    assert_eq!(json::to_value(&contract).unwrap(), stated);
+    let extrusion = |interval| {
+        ExtrusionSurfaceConstruction::try_new(
+            CurveId::mint("test:model:curve#directrix").unwrap(),
+            Some(interval),
+            Vector3::new(0.0, 0.0, 1.0),
+            None,
+            None,
+        )
+    };
+    assert!(extrusion([0.0, 1.0]).is_ok());
+    for refused in [[1.0, 0.0], [1.0, 1.0]] {
+        assert_eq!(
+            extrusion(refused).unwrap_err(),
+            ProceduralGeometryError::Payload(
+                "Extrusion.parameter_interval must be finite and strictly increasing"
+            )
+        );
+    }
+}
+
+#[test]
+fn extrusion_refuses_zero_direction_and_compound_surface_refuses_empty_components() {
+    use super::{CompoundSurfacePayload, ExtrusionSurfaceConstruction};
+    use crate::ids::CurveId;
+    use crate::math::Vector3;
+
+    assert!(ExtrusionSurfaceConstruction::try_new(
+        CurveId::mint("test:model:curve#directrix").unwrap(),
+        None,
+        Vector3::new(0.0, 0.0, 0.0),
+        None,
+        None,
+    )
+    .is_err());
+    assert!(matches!(
+        CompoundSurfacePayload::try_new(Vec::new(), None),
+        Err(crate::geometry::legacy_cache::ProceduralGeometryError::Payload(_))
+    ));
 }

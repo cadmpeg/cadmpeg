@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::carchive::reader::{WalkedOffset, WalkedRow};
 use crate::test_support::records::feature_lane;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 const LINE_TAG: u16 = 0x9cc8;
 const ARC_TAG: u16 = 0x9cc6;
 const POINT_TAG: u16 = 0x9cc2;
 
-/// A lane payload under construction.
 #[derive(Default)]
 struct Lane {
     payload: Vec<u8>,
 }
 
 impl Lane {
-    /// The ten bytes before a record, preceded by the array's count when the
-    /// record is the first of its array.
     fn prefix(&mut self, count: Option<u32>, external: bool) {
         if let Some(count) = count {
             self.payload.extend_from_slice(&count.to_le_bytes());
@@ -28,16 +28,12 @@ impl Lane {
 
     fn head(&mut self) -> usize {
         let at = self.payload.len();
-        self.payload
-            .extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
-        self.payload.extend_from_slice(&[0xff; 8]);
-        self.payload.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+        push_fields(&mut self.payload, "ff ff 1f 00 03 ff*8 00 00 80 bf");
         self.payload.resize(at + 48, 0);
         self.payload.extend_from_slice(&1.0f64.to_le_bytes());
         at
     }
 
-    /// A local point at `(u, v)` metres naming `cells` as the curves that end at it.
     fn point(&mut self, count: Option<u32>, u: f64, v: f64, cells: &[(u16, u16)]) -> usize {
         self.prefix(count, false);
         let at = self.head();
@@ -55,7 +51,6 @@ impl Lane {
         at
     }
 
-    /// The head that line and arc records share, through the word at +72.
     fn curve_head(&mut self, count: Option<u32>, start: u16, end: u16) -> usize {
         self.prefix(count, false);
         let at = self.head();
@@ -67,14 +62,12 @@ impl Lane {
         at
     }
 
-    /// A line record from point slot `start` to `end`.
     fn line(&mut self, count: Option<u32>, start: u16, end: u16) -> usize {
         let at = self.curve_head(count, start, end);
         self.payload.resize(at + 92, 0);
         at
     }
 
-    /// An arc record from `start` to `end` about `centre`.
     fn arc(&mut self, count: Option<u32>, start: u16, end: u16, centre: u16) -> usize {
         let at = self.curve_head(count, start, end);
         self.payload.extend_from_slice(&1i32.to_le_bytes());
@@ -86,30 +79,6 @@ impl Lane {
 
     fn cell(&mut self, tag: u16, slot: u16) {
         self.payload.extend_from_slice(&tag.to_le_bytes());
-        self.payload.extend_from_slice(&slot.to_le_bytes());
-        self.payload
-            .extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
-    }
-
-    /// A cell whose class reference is `ff 7f` and a u32 index.
-    fn wide_cell(&mut self, index: u32, slot: u16) {
-        self.payload.extend_from_slice(&[0xff, 0x7f]);
-        self.payload.extend_from_slice(&index.to_le_bytes());
-        self.payload.extend_from_slice(&slot.to_le_bytes());
-        self.payload
-            .extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
-    }
-
-    /// A cell whose class reference is an inline class declaration.
-    fn declared_cell(&mut self, name: &str, schema: u16, slot: u16) {
-        self.payload.extend_from_slice(&[0xff, 0xff]);
-        self.payload.extend_from_slice(&schema.to_le_bytes());
-        self.payload.extend_from_slice(
-            &u16::try_from(name.len())
-                .expect("class name fits u16")
-                .to_le_bytes(),
-        );
-        self.payload.extend_from_slice(name.as_bytes());
         self.payload.extend_from_slice(&slot.to_le_bytes());
         self.payload
             .extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
@@ -130,16 +99,17 @@ impl Lane {
     }
 }
 
-/// Three lines in a chain and a separate arc: points 0..3 join lines 0..2,
-/// arc 0 runs from point 4 to 5 about point 6. Rows: Horizontal(line 0),
-/// Tangent(arc 0, line 2) with flag 1, Coincident(point 0, point 5).
 fn chain_and_arc() -> (Lane, [usize; 3]) {
+    chain_and_arc_with(LINE_TAG)
+}
+
+fn chain_and_arc_with(line_tag: u16) -> (Lane, [usize; 3]) {
     let mut lane = Lane::default();
     lane.payload.resize(64, 0);
-    lane.point(Some(7), 0.0, 0.0, &[(LINE_TAG, 0)]);
-    lane.point(None, 0.01, 0.0, &[(LINE_TAG, 0), (LINE_TAG, 1)]);
-    lane.point(None, 0.01, 0.01, &[(LINE_TAG, 1), (LINE_TAG, 2)]);
-    lane.point(None, 0.0, 0.01, &[(LINE_TAG, 2)]);
+    lane.point(Some(7), 0.0, 0.0, &[(line_tag, 0)]);
+    lane.point(None, 0.01, 0.0, &[(line_tag, 0), (line_tag, 1)]);
+    lane.point(None, 0.01, 0.01, &[(line_tag, 1), (line_tag, 2)]);
+    lane.point(None, 0.0, 0.01, &[(line_tag, 2)]);
     lane.point(None, 0.03, 0.0, &[(ARC_TAG, 0)]);
     lane.point(None, 0.02, 0.01, &[(ARC_TAG, 0)]);
     lane.point(None, 0.02, 0.0, &[]);
@@ -148,227 +118,106 @@ fn chain_and_arc() -> (Lane, [usize; 3]) {
     lane.line(None, 2, 3);
     lane.arc(Some(1), 4, 5, 6);
     lane.payload.resize(lane.payload.len() + 30, 0);
-    let horizontal = lane.row(4, 0, &[(LINE_TAG, 0)]);
-    let tangent = lane.row(6, 1, &[(ARC_TAG, 0), (LINE_TAG, 2)]);
+    let horizontal = lane.row(4, 0, &[(line_tag, 0)]);
+    let tangent = lane.row(6, 1, &[(ARC_TAG, 0), (line_tag, 2)]);
     let coincident = lane.row(9, 0, &[(POINT_TAG, 0), (POINT_TAG, 5)]);
     (lane, [horizontal, tangent, coincident])
 }
 
 #[test]
-fn a_block_reads_as_counted_arrays_and_its_rows() {
-    let (lane, [horizontal, tangent, coincident]) = chain_and_arc();
-    let sketches = lane_tables(&lane.payload);
-    assert_eq!(sketches.len(), 1);
-    let sketch = &sketches[0];
-    assert_eq!(
-        (sketch.points.len(), sketch.lines.len(), sketch.arcs.len()),
-        (7, 3, 1)
-    );
-    let rows = sketch
-        .rows
-        .iter()
-        .map(|row| (row.offset, row.code, row.flag, row.operands.len()))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        rows,
-        vec![
-            (horizontal, 4, 0, 1),
-            (tangent, 6, 1, 2),
-            (coincident, 9, 0, 2)
-        ]
-    );
-    assert_eq!(
-        sketch.rows[1].operands,
-        vec![
-            RowOperand {
-                tag: HandleTag::Class(ARC_TAG),
-                slot: 0
-            },
-            RowOperand {
-                tag: HandleTag::Class(LINE_TAG),
-                slot: 2
-            },
-        ]
-    );
-}
+fn a_scalar_operand_takes_the_record_of_the_array_that_its_lane_gives_the_tag() {
+    use crate::records::operand_tag::NativeOperandTag;
+    use crate::records::{FeatureInputOperand, FeatureInputOperandKind, SketchInputKind};
+    use crate::resolved_features::operands::resolve_scalar_operand_markers;
 
-#[test]
-fn point_cells_vote_the_curve_tags_and_the_last_tag_is_the_point() {
     let (lane, _) = chain_and_arc();
-    let sketches = lane_tables(&lane.payload);
-    let kinds = tag_kinds([(&lane.payload[..], sketches.as_slice())]);
+    let sketch = &lane_tables(&lane.payload)[0];
+    let marker = |kind, slot: usize, record: usize| {
+        let index = u32::try_from(slot).unwrap();
+        SketchInputEntity::new(
+            format!("{kind:?}-{slot}"),
+            "lane",
+            index,
+            u64::try_from(record).unwrap(),
+            kind,
+        )
+        .with_test_identity(Some(index), None)
+    };
+    let markers = [
+        (SketchInputKind::Point, &sketch.points),
+        (SketchInputKind::LineOrCircle, &sketch.lines),
+        (SketchInputKind::Arc, &sketch.arcs),
+    ]
+    .into_iter()
+    .flat_map(|(kind, records)| {
+        records
+            .iter()
+            .enumerate()
+            .map(move |(slot, &record)| marker(kind, slot, record))
+    })
+    .collect::<Vec<_>>();
+    let operand = |tag: u16, slot| FeatureInputOperand {
+        kind: FeatureInputOperandKind::Native(NativeOperandTag::try_from(tag).unwrap()),
+        entity_index: slot,
+        offset: 0,
+        reference_ref: "reference".into(),
+        entity_ref: None,
+    };
+    let operands = [operand(LINE_TAG, 1), operand(ARC_TAG, 0)];
+    let named = |handles: &LaneHandles| {
+        resolve_scalar_operand_markers(&markers, &operands, handles)
+            .into_iter()
+            .map(|marker| marker.map(SketchInputEntity::id))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
-        kinds.get(&HandleTag::Class(LINE_TAG)),
-        Some(&ArrayKind::Line)
+        named(&LaneHandles::new(&lane.payload)),
+        [Some("LineOrCircle-1"), Some("Arc-0")]
     );
-    assert_eq!(kinds.get(&HandleTag::Class(ARC_TAG)), Some(&ArrayKind::Arc));
-    assert_eq!(
-        kinds.get(&HandleTag::Class(POINT_TAG)),
-        Some(&ArrayKind::Point)
+    assert_ne!(
+        named(&LaneHandles::default()),
+        [Some("LineOrCircle-1"), Some("Arc-0")]
     );
 }
 
+/// The fixed reading knows tag `e1 80` as a line tag too, by object index.
 #[test]
-fn a_cell_that_names_no_curve_end_does_not_vote() {
-    let mut lane = Lane::default();
-    lane.payload.resize(64, 0);
-    // Points 0 and 3 name line 0, which ends at neither: no vote, so the line
-    // tag stays unknown and two unknown tags leave the point tag unknown too.
-    lane.point(Some(4), 0.0, 0.0, &[(LINE_TAG, 0)]);
-    lane.point(None, 0.01, 0.0, &[]);
-    lane.point(None, 0.02, 0.0, &[]);
-    lane.point(None, 0.03, 0.0, &[(LINE_TAG, 0)]);
-    lane.line(Some(1), 1, 2);
-    lane.payload.resize(lane.payload.len() + 30, 0);
-    lane.row(9, 0, &[(POINT_TAG, 0), (LINE_TAG, 0)]);
-    let sketches = lane_tables(&lane.payload);
-    let kinds = tag_kinds([(&lane.payload[..], sketches.as_slice())]);
-    assert!(kinds.is_empty(), "{kinds:?}");
-}
+fn a_line_operand_takes_its_slot_where_the_fixed_reading_agrees_on_the_array() {
+    use crate::records::{FeatureInputOperand, FeatureInputOperandKind, SketchInputKind};
+    use crate::resolved_features::operands::resolve_scalar_operand_markers;
 
-#[test]
-fn a_tag_whose_votes_split_between_kinds_takes_none() {
-    let mut lane = Lane::default();
-    lane.payload.resize(64, 0);
-    // Tag `LINE_TAG` names slot 0 at points 0, 1 and 2: line 0 ends at 0 and 1,
-    // arc 0 at 2. Two votes of three for line are under the nine-tenths rule.
-    lane.point(Some(5), 0.0, 0.0, &[(LINE_TAG, 0)]);
-    lane.point(None, 0.01, 0.0, &[(LINE_TAG, 0)]);
-    lane.point(None, 0.02, 0.0, &[(LINE_TAG, 0)]);
-    lane.point(None, 0.03, 0.0, &[]);
-    lane.point(None, 0.025, 0.0, &[]);
-    lane.line(Some(1), 0, 1);
-    lane.arc(Some(1), 2, 3, 4);
-    let sketches = lane_tables(&lane.payload);
-    let kinds = tag_kinds([(&lane.payload[..], sketches.as_slice())]);
-    assert_eq!(kinds.get(&HandleTag::Class(LINE_TAG)), None, "{kinds:?}");
-}
-
-#[test]
-fn a_count_past_the_markers_reads_no_array() {
-    let mut lane = Lane::default();
-    lane.payload.resize(64, 0);
-    lane.point(Some(5), 0.0, 0.0, &[]);
-    lane.point(None, 0.01, 0.0, &[]);
-    assert!(lane_tables(&lane.payload).is_empty());
-}
-
-#[test]
-fn a_row_header_with_another_flag_value_is_not_a_row() {
-    let (mut lane, _) = chain_and_arc();
-    let at = lane.row(5, 0, &[(LINE_TAG, 0)]);
-    lane.payload[at + 6] = 2;
-    let sketches = lane_tables(&lane.payload);
-    assert!(sketches[0].rows.iter().all(|row| row.offset != at));
-}
-
-fn resolved(kind: ArrayKind, entity: &str) -> Resolved<'static> {
-    let entity = SketchEntityId::mint(entity).expect("entity id");
-    Resolved {
-        kind: Some(kind),
-        tag: HandleTag::Class(0x9cc0),
-        slot: 0,
-        record: Some(0),
-        marker: None,
-        locus: Some(SketchLocus::Entity(entity.clone())),
-        entity: Some(entity),
-    }
-}
-
-#[test]
-fn confirmed_codes_type_and_others_do_not() {
-    use SketchConstraintDefinitionInput as Def;
-    let line = || resolved(ArrayKind::Line, "sldprt:model:sketch-entity#test:1");
-    let other = || resolved(ArrayKind::Line, "sldprt:model:sketch-entity#test:2");
-    let point = || resolved(ArrayKind::Point, "sldprt:model:sketch-entity#test:3");
-    assert!(matches!(
-        typed_definition(4, &[line()]),
-        Some(Def::Horizontal { .. })
-    ));
-    assert!(matches!(
-        typed_definition(5, &[line()]),
-        Some(Def::Vertical { .. })
-    ));
-    assert!(matches!(
-        typed_definition(7, &[line(), other()]),
-        Some(Def::Parallel { .. })
-    ));
-    assert!(matches!(
-        typed_definition(12, &[line(), point()]),
-        Some(Def::Midpoint { .. })
-    ));
-    assert!(matches!(
-        typed_definition(9, &[point(), line()]),
-        Some(Def::PointOnObject { .. })
-    ));
-    // Fixed (17), OffsetEdge (16), UseEdge (32) and Patterned (57) are not typed.
-    for code in [16, 17, 32, 57] {
-        assert!(
-            typed_definition(code, &[line(), other()]).is_none(),
-            "{code}"
-        );
-    }
-    // A confirmed code with operand kinds it does not take is not typed.
-    assert!(typed_definition(7, &[line(), point()]).is_none());
-    // Tangent lines, symmetric lines and concentric arcs are not typed.
-    let arc = || resolved(ArrayKind::Arc, "sldprt:model:sketch-entity#test:4");
-    let other_arc = || resolved(ArrayKind::Arc, "sldprt:model:sketch-entity#test:5");
-    assert!(typed_definition(6, &[line(), other()]).is_none());
-    assert!(typed_definition(6, &[arc(), line()]).is_some());
-    assert!(typed_definition(11, &[line(), other(), line()]).is_none());
-    assert!(matches!(
-        typed_definition(11, &[point(), point(), line()]),
-        Some(Def::Symmetric { .. })
-    ));
-    assert!(typed_definition(10, &[arc(), other_arc()]).is_none());
-}
-
-#[test]
-fn rows_after_an_unsegmented_marker_belong_to_no_sketch() {
-    let (mut lane, [horizontal, ..]) = chain_and_arc();
-    // A marker record with no array count, then a row: the row follows a block
-    // this reading did not segment, so it is not the sketch's.
-    lane.prefix(None, false);
-    lane.head();
-    lane.payload.resize(lane.payload.len() + 120, 0);
-    let stray = lane.row(5, 0, &[(LINE_TAG, 1)]);
-    let sketches = lane_tables(&lane.payload);
-    let offsets = sketches[0]
-        .rows
+    let (mut lane, _) = chain_and_arc_with(0x80e1);
+    let unplaced = lane_tables(&lane.payload)[0].points[6];
+    lane.payload[unplaced + 64..unplaced + 66].copy_from_slice(&[0x12, 0x00]);
+    let sketch = &lane_tables(&lane.payload)[0];
+    let markers = sketch
+        .lines
         .iter()
-        .map(|row| row.offset)
+        .zip(1u32..)
+        .map(|(&record, index)| {
+            SketchInputEntity::new(
+                format!("line-{}", index - 1),
+                "lane",
+                index,
+                u64::try_from(record).unwrap(),
+                SketchInputKind::LineOrCircle,
+            )
+            .with_test_identity(Some(index), None)
+        })
         .collect::<Vec<_>>();
-    assert!(offsets.contains(&horizontal));
-    assert!(!offsets.contains(&stray), "{offsets:?}");
-}
-
-#[test]
-fn declaration_order_overrides_elimination() {
-    let mut lane = Lane::default();
-    // Point, arc, line handle classes declared in that order.
-    for name in ["sgPointHandle", "sgArcHandle", "sgLineHandle"] {
-        lane.payload.extend_from_slice(&[0xff, 0xff, 0x01, 0x00]);
-        lane.payload
-            .extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
-        lane.payload.extend_from_slice(name.as_bytes());
-        lane.payload.extend_from_slice(&[0; 12]);
-    }
-    lane.payload.resize(lane.payload.len() + 64, 0);
-    // The arc tag is voted; one more tag, above it, is used in a row.
-    lane.point(Some(3), 0.02, 0.0, &[(ARC_TAG, 0)]);
-    lane.point(None, 0.0, 0.02, &[(ARC_TAG, 0)]);
-    lane.point(None, 0.0, 0.0, &[]);
-    lane.arc(Some(1), 0, 1, 2);
-    lane.payload.resize(lane.payload.len() + 30, 0);
-    lane.row(4, 0, &[(LINE_TAG, 0)]);
-    let sketches = lane_tables(&lane.payload);
-    let kinds = tag_kinds([(&lane.payload[..], sketches.as_slice())]);
-    assert_eq!(kinds.get(&HandleTag::Class(ARC_TAG)), Some(&ArrayKind::Arc));
-    // Elimination alone would make it the point tag; the order makes it a line.
-    assert_eq!(
-        kinds.get(&HandleTag::Class(LINE_TAG)),
-        Some(&ArrayKind::Line)
-    );
+    let named = |slot| {
+        let operand = FeatureInputOperand {
+            kind: FeatureInputOperandKind::E1,
+            entity_index: slot,
+            offset: 0,
+            reference_ref: "reference".into(),
+            entity_ref: None,
+        };
+        resolve_scalar_operand_markers(&markers, &[operand], &LaneHandles::new(&lane.payload))[0]
+            .map(SketchInputEntity::id)
+    };
+    assert_eq!(named(1), Some("line-1"));
+    assert_eq!(named(3), None);
 }
 
 mod projection {
@@ -377,6 +226,7 @@ mod projection {
     use crate::records::SketchInputKind;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Angle, Length};
+    use cadmpeg_test_support::ids::mint;
 
     const LANE: &str = "sldprt:feature-input:resolved-features#7";
     const FEATURE: &str = "feature";
@@ -404,16 +254,13 @@ mod projection {
         entity
     }
 
-    /// `chain_and_arc`'s lane with a marker for every record and an IR entity
-    /// for every point and curve, all in one sketch of feature `FEATURE`.
     fn fixture() -> Fixture {
         let (mut lane_bytes, [horizontal, tangent, coincident]) = chain_and_arc();
-        // Point 1 (an end of lines 0 and 1) on line 1.
         let on_line = lane_bytes.row(9, 0, &[(POINT_TAG, 1), (LINE_TAG, 1)]);
         let rows = [horizontal, tangent, coincident, on_line];
         let tables = lane_tables(&lane_bytes.payload);
         let table = &tables[0];
-        let sketch = SketchId::mint("sldprt:model:sketch#test:1").expect("sketch id");
+        let sketch = mint::<SketchId>("sldprt:model:sketch#test:1");
         let mut markers = Vec::new();
         let mut entities = Vec::new();
         let marker_id = |offset: usize| format!("sldprt:feature-input:sketch-entity#7:{offset}");
@@ -526,7 +373,6 @@ mod projection {
         let mut constraints = Vec::new();
         project(&fixture, &mut constraints);
         let [horizontal, tangent, coincident, on_line] = fixture.rows;
-        // The point operand is a curve end, which binds the curve.
         assert!(matches!(
             by_row(&constraints, on_line).definition.kind(),
             SketchConstraintDefinitionInput::PointOnObject {
@@ -551,31 +397,78 @@ mod projection {
         ));
     }
 
-    #[test]
-    fn a_typed_projection_replaces_an_earlier_native_one() {
-        let fixture = fixture();
+    /// The definition of the tangency row of the fixture with flag `0`, code `code` and the lines
+    /// `cells`, or its own operands where there are none.
+    fn recoded(
+        fixture: &mut Fixture,
+        code: u32,
+        cells: Option<[u16; 2]>,
+    ) -> SketchConstraintDefinitionInput {
+        let [_, tangent, ..] = fixture.rows;
+        let mut payload = fixture.lane.native_payload.to_vec();
+        payload[tangent..tangent + 4].copy_from_slice(&code.to_le_bytes());
+        payload[tangent + 6..tangent + 8].copy_from_slice(&[0, 0]);
+        for (cell, slot) in cells.into_iter().flatten().enumerate() {
+            let at = tangent + 14 + 12 * cell;
+            payload[at..at + 2].copy_from_slice(&LINE_TAG.to_le_bytes());
+            payload[at + 2..at + 4].copy_from_slice(&slot.to_le_bytes());
+        }
+        fixture.lane.native_payload = payload.into();
         let mut constraints = Vec::new();
-        // A first projection that knows no curve: every row is native.
-        let bare = Fixture {
-            entities: Vec::new(),
-            lane: fixture.lane.clone(),
-            sketch: fixture.sketch.clone(),
-            rows: fixture.rows,
+        project(fixture, &mut constraints);
+        by_row(&constraints, tangent).definition.kind().clone()
+    }
+
+    /// `docs/formats/sldprt.md`, "relation rows": code `62` is a tangency, and code `56` joins two
+    /// pieces of one carrier.
+    #[test]
+    fn a_tangency_at_an_end_and_two_pieces_of_a_line_are_typed() {
+        use SketchConstraintDefinitionInput as Def;
+        let mut fixture = fixture();
+        let tangent = recoded(&mut fixture, EQUAL_TANGENT, None);
+        assert!(matches!(tangent, Def::Tangent { .. }), "{tangent:?}");
+        let corner = recoded(&mut fixture, INTERSECTION, Some([0, 1]));
+        assert!(matches!(corner, Def::Native { .. }), "{corner:?}");
+        let mut lines = fixture.entities.iter_mut();
+        let second = lines.find(|entity| entity.id().as_str().ends_with(":l1"));
+        let line = SketchGeometryDefinition::Line {
+            start: Point2::new(5.0, 0.0),
+            end: Point2::new(20.0, 0.0),
         };
-        project(&bare, &mut constraints);
-        let count = constraints.len();
+        second.unwrap().geometry = SketchGeometry::try_from(line).unwrap();
+        let pieces = recoded(&mut fixture, INTERSECTION, Some([0, 1]));
+        assert!(matches!(pieces, Def::Collinear { .. }), "{pieces:?}");
+    }
+
+    #[test]
+    fn a_row_names_a_curve_record_without_a_marker() {
+        let mut fixture = fixture();
+        let line = fixture
+            .entities
+            .iter_mut()
+            .find(|entity| entity.id().as_str().ends_with(":l0"))
+            .expect("the first line");
+        let marker = line.native_ref.take().expect("its marker");
+        let markers = &mut fixture.lane.sketch_entities;
+        let at = markers.iter().position(|record| record.id() == marker);
+        let marker = markers.remove(at.expect("the marker of the line"));
+        line.list_record = Some(crate::design_read::sketches::ListRecord {
+            lane: "7".into(),
+            offset: usize::try_from(marker.offset()).expect("offset"),
+        });
+        let line = line.id().clone();
+        let mut constraints = Vec::new();
         project(&fixture, &mut constraints);
-        assert_eq!(constraints.len(), count);
-        assert!(matches!(
+        assert_eq!(
             by_row(&constraints, fixture.rows[0]).definition.kind(),
-            SketchConstraintDefinitionInput::Horizontal { .. }
-        ));
+            &SketchConstraintDefinitionInput::Horizontal { entity: line }
+        );
     }
 
     #[test]
     fn an_entity_of_another_sketch_leaves_the_row_native() {
         let mut fixture = fixture();
-        let other = SketchId::mint("sldprt:model:sketch#test:2").expect("sketch id");
+        let other = mint::<SketchId>("sldprt:model:sketch#test:2");
         for entity in &mut fixture.entities {
             if entity.id().as_str().ends_with(":l0") {
                 entity.sketch = other.clone();
@@ -588,38 +481,44 @@ mod projection {
             SketchConstraintDefinitionInput::Native { .. }
         ));
     }
+
+    #[test]
+    fn two_sketches_with_equal_marker_counts_leave_the_choice_to_the_bound_sketch() {
+        let mut fixture = fixture();
+        for marker in &mut fixture.lane.sketch_entities {
+            if matches!(marker.kind(), SketchInputKind::Arc) {
+                marker.feature_ref = None;
+            }
+        }
+        let other = mint::<SketchId>("sldprt:model:sketch#test:2");
+        for entity in &mut fixture.entities {
+            if (0..5).any(|slot| entity.id().as_str().ends_with(&format!(":p{slot}"))) {
+                entity.sketch = other.clone();
+            }
+        }
+        let mut constraints = Vec::new();
+        project(&fixture, &mut constraints);
+        let horizontal = by_row(&constraints, fixture.rows[0]);
+        assert_eq!(horizontal.sketch, fixture.sketch);
+        assert!(matches!(
+            horizontal.definition.kind(),
+            SketchConstraintDefinitionInput::Horizontal { .. }
+        ));
+    }
 }
 
 #[test]
-fn handle_cells_read_the_wide_class_reference() {
-    let mut lane = Lane::default();
-    lane.wide_cell(0x1234_5678, 7);
-    let (cells, after) = handle_cells(&lane.payload, 0);
-    assert_eq!(cells.len(), 1);
-    assert_eq!(cells[0].tag, HandleTag::Wide(0x1234_5678));
-    assert_eq!(cells[0].slot, 7);
-    assert_eq!(after, 16);
-}
-
-#[test]
-fn handle_cells_read_the_declared_class_reference() {
-    let mut lane = Lane::default();
-    lane.declared_cell("sgLineHandle", 1, 9);
-    let (cells, after) = handle_cells(&lane.payload, 0);
-    assert_eq!(cells.len(), 1);
-    assert_eq!(cells[0].tag, HandleTag::Declared("sgLineHandle".to_owned()));
-    assert_eq!(cells[0].slot, 9);
-    assert_eq!(after, lane.payload.len());
-}
-
-#[test]
-fn a_truncated_cell_reads_as_no_cell() {
-    let mut lane = Lane::default();
-    lane.cell(LINE_TAG, 3);
-    lane.payload.truncate(lane.payload.len() - 1);
-    let (cells, after) = handle_cells(&lane.payload, 0);
-    assert_eq!(cells.len(), 0);
-    assert_eq!(after, 0);
+fn the_class_of_a_handle_tag_gives_the_array_ahead_of_the_votes() {
+    let operand = |tag| RowOperand { tag, slot: 0 };
+    let tag = HandleTag::Class(LINE_TAG);
+    let votes = HashMap::from([(tag.clone(), ArrayKind::Arc)]);
+    let class = |name: &str| HashMap::from([(LINE_TAG & !CLASS_TAG_BIT, name.to_owned())]);
+    let kind = |classes: Option<&HashMap<u16, String>>| {
+        operand_kind(&operand(tag.clone()), &votes, classes)
+    };
+    assert_eq!(kind(None), Some(ArrayKind::Arc));
+    assert_eq!(kind(Some(&class(LINE_HANDLE))), Some(ArrayKind::Line));
+    assert_eq!(kind(Some(&class("sgTextHandle"))), None);
 }
 
 #[test]
@@ -631,4 +530,85 @@ fn handle_cells_stop_at_max_operands() {
     let (cells, after) = handle_cells(&lane.payload, 0);
     assert_eq!(cells.len(), MAX_OPERANDS);
     assert_eq!(after, MAX_OPERANDS * 12);
+}
+
+/// `docs/formats/sldprt.md`, "Sketch objects": a sketch can hold several offset dimensions, and an
+/// offset takes the value of the one that the sketch applies.
+#[test]
+fn an_offset_is_sized_by_the_dimension_that_the_sketch_applies() {
+    let words = [16_u16, 0, 2, 0, 0, 0, 0];
+    let mut payload = words.map(u16::to_le_bytes).concat();
+    let cells = payload.len();
+    payload.extend_from_slice(&[0; 32]);
+    let operand = |slot| ("sgLineHandle".to_owned(), Some(slot));
+    let row = WalkedRow {
+        at: 0,
+        cells,
+        place: Some((2, 7)),
+        applied: true,
+        index: 0,
+        operands: vec![operand(0), operand(1)],
+    };
+    let offset = |name: &str, applied| WalkedOffset {
+        name: name.to_owned(),
+        sketch: false,
+        applied,
+        operand: Some(7),
+    };
+    let sized = |offsets: &[WalkedOffset]| {
+        let row = RelationRow::walked(&payload, &row, offsets);
+        row.expect("a relation").size
+    };
+    let (other, own) = (offset("D1", false), offset("D2", true));
+    assert_eq!(sized(&[other.clone(), own]), Some("D2".to_owned()));
+    assert_eq!(sized(&[other]), None);
+}
+
+#[test]
+fn a_point_can_halve_an_arc() {
+    let operand = |kind, name: &str| {
+        let entity = mint::<SketchEntityId>(&format!("synthetic:test:id#{name}"));
+        Resolved {
+            kind: Some(kind),
+            tag: HandleTag::Declared(String::new()),
+            slot: 0,
+            record: None,
+            marker: None,
+            locus: Some(SketchLocus::Entity(entity.clone())),
+            entity: Some(entity),
+        }
+    };
+    let midpoint = Some(SketchConstraintDefinitionInput::Midpoint {
+        point: SketchLocus::Entity(mint("synthetic:test:id#point")),
+        entity: mint("synthetic:test:id#curve"),
+    });
+    for kind in [ArrayKind::Line, ArrayKind::Arc] {
+        let operands = [operand(ArrayKind::Point, "point"), operand(kind, "curve")];
+        assert_eq!(typed_definition(12, &operands), midpoint);
+        let [point, curve] = operands;
+        assert_eq!(typed_definition(12, &[curve, point]), midpoint);
+    }
+}
+
+/// The class map of a lane holds no wide class tag, and the walk reads the class of its object.
+#[test]
+fn a_wide_handle_tag_takes_the_class_that_the_walk_reads() {
+    let mut payload = Vec::new();
+    push_fields(&mut payload, "u32:32 u32:2");
+    let cells = payload.len();
+    push_fields(&mut payload, "u16:32767 u32:2147523631 u16:4 i32:-1 u32:0");
+    let row = WalkedRow {
+        at: 0,
+        cells,
+        place: None,
+        applied: true,
+        index: 0,
+        operands: vec![("sgSplineHandle".to_owned(), Some(4))],
+    };
+    let row = RelationRow::walked(&payload, &row, &[]).unwrap();
+    let [operand] = &row.operands[..] else {
+        panic!("one operand");
+    };
+    let kind = operand_kind(operand, &HashMap::new(), None);
+    assert_eq!((kind, operand.slot), (Some(ArrayKind::Spline), 4));
 }

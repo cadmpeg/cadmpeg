@@ -3,31 +3,38 @@
 
 use super::curve_conversion::angularly_equal;
 use super::geometry::{
-    curve_geometry_coplanar, entry_transform, linear_nurbs_points,
-    planar_polyline_has_self_intersection, plane_coordinates, resolve_transform, PlanarPairBudget,
-    ProjectionOutcome, TransformFailure, TransformResolutionError,
+    curve_geometry_coplanar, entry_transform, linear_nurbs_points, plane_coordinates,
+    points_coincide, resolve_transform, PlanarPairBudget, ProjectionOutcome, TransformFailure,
+    TransformResolutionError,
 };
+use super::trimming::winding::{closed_curve_winding, BoundaryWinding};
 use super::{existing_pointer, point_position};
-use crate::directory::{DirectoryEntry, Hierarchy, Subordinate, UseFlag};
-use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
-use crate::parameter::{
-    connect_node_layout, signal_string_layout, text_node_layout, ParameterRecord, TokenValue,
-    TrailingPointerAnalysis,
+use crate::directory::{
+    negated_sequence, negated_text_font, stated_sequence, stated_target, DirectoryEntry, Hierarchy,
+    Subordinate, UseFlag,
 };
+use crate::global::{GlobalTable, MatrixContext, ProjectedGlobal};
+use crate::parameter::attribute_table;
+use crate::parameter::{
+    connect_node_layout, pointer_owners, signal_string_layout, text_node_layout, trailing_groups,
+    ParameterRecord, ResolvedGroups, TokenValue, TrailingPointerAnalysis,
+};
+use crate::profile::{assembly_item_type, dimension_type, group_type, solid_instance_target_type};
+use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::draft::{CommitSession, ModelDraft};
-use cadmpeg_ir::geometry::{
-    nurbs::NurbsCurve, parallel, SolvedCurveGeometry, SolvedSurfaceGeometry,
-};
-use cadmpeg_ir::ids::{CurveId, FaceId};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Loop, Region, Sense, Shell};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,192 +72,55 @@ struct SolidAssembly {
     items: Vec<(u32, u32)>,
 }
 
-#[derive(Clone)]
-struct SubfigureDefinition {
-    depth: usize,
-    members: Vec<u32>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SubfigureDirectoryFields {
+    Canonical,
+    NoncanonicalUseFlag,
+    Invalid,
 }
 
-#[derive(Clone)]
-struct NetworkDefinition {
-    depth: usize,
-    members: Vec<u32>,
-    connect_points: Vec<Option<u32>>,
-}
-
-#[derive(Clone)]
-struct NetworkInstance {
-    definition: u32,
-    connect_points: Vec<Option<u32>>,
-}
-
-fn network_connect_points(
-    record: &ParameterRecord,
-    count_index: usize,
-    first_pointer_index: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    global_table: GlobalTable,
-) -> Option<Vec<Option<u32>>> {
-    let count = record.count(count_index)?;
-    let mut points = Vec::new();
-    for index in 0..count {
-        let value = if matches!(global_table, GlobalTable::V4_0) {
-            record.integer(first_pointer_index + index)
-        } else {
-            record.integer_or(first_pointer_index + index, 0)
-        };
-        let value = value?;
-        let point = if value == 0 {
-            if matches!(global_table, GlobalTable::V4_0) {
-                return None;
-            }
-            None
-        } else {
-            let sequence = u32::try_from(value).ok().filter(|sequence| {
-                sequence % 2 == 1
-                    && entries
-                        .get(sequence)
-                        .is_some_and(|entry| entry.entity_type == 132)
-            })?;
-            Some(sequence)
-        };
-
-        points.push(point);
-    }
-    Some(points)
-}
-
-fn network_connectivity_valid(
-    definition: &[Option<u32>],
-    instance: &[Option<u32>],
-    global_table: GlobalTable,
-) -> bool {
-    let slots_match = definition
-        .iter()
-        .zip(instance)
-        .all(|(definition, instance)| definition.is_some() || instance.is_none());
-    definition.len() == instance.len()
-        && slots_match
-        && (!matches!(global_table, GlobalTable::V4_0)
-            || (definition.iter().all(Option::is_some) && instance.iter().all(Option::is_some)))
-}
-
-/// How a Type 308 or Type 320 definition holds one member.
-#[derive(Clone, Copy)]
-enum Member {
-    /// The member is not an instance, or it is a decodable instance of a
-    /// shallower definition.
-    Held,
-    /// The member instance places a definition whose depth is not below the
-    /// containing definition's depth.
-    TooDeep(u32),
-    /// The member has no decodable instance in the projection.
-    Needed(u32),
-}
-
-/// Decodes the Type 308 or Type 320 definition `entry` whose members are
-/// held as `members`, or charges its loss. Invalid own fields and a member
-/// of a definition that is not shallower break the definition's rules. A
-/// member that the projection does not hold makes the definition a
-/// dependent of that member.
-fn settle_definition(
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    decoded: &mut BTreeSet<u32>,
-    entry: &DirectoryEntry,
-    fields_valid: bool,
-    members: &[Member],
-    kind: &str,
-) {
-    let too_deep = members.iter().find_map(|member| match member {
-        Member::TooDeep(sequence) => Some(*sequence),
-        Member::Held | Member::Needed(_) => None,
-    });
-    if !fields_valid {
-        super::push_entity_loss(
-            losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("{kind} definition fields or nesting depth is invalid"),
-        );
-        return;
-    }
-    if let Some(sequence) = too_deep {
-        super::push_entity_loss(
-            losses,
-            entry,
-            Cause::Unreadable,
-            format_args!(
-                "{kind} definition member D{sequence} places a definition whose depth is not \
-                 below this definition's depth"
-            ),
-        );
-        return;
-    }
-    let needed = members
-        .iter()
-        .filter_map(|member| match member {
-            Member::Needed(sequence) => Some(*sequence),
-            Member::Held | Member::TooDeep(_) => None,
-        })
-        .collect::<Vec<_>>();
-    if needed.is_empty() {
-        decoded.insert(entry.sequence);
-        return;
-    }
-    for sequence in needed {
-        super::push_entity_loss_needing(
-            losses,
-            entry,
-            Some(sequence),
-            Cause::Undecoded,
-            format_args!("{kind} definition member D{sequence} is not decoded"),
-        );
-    }
-}
-
-fn subfigure_definition_directory_fields_valid(
+fn subfigure_definition_directory_fields(
     entry: &DirectoryEntry,
     global_table: GlobalTable,
-) -> bool {
-    entry.status.use_flag(global_table) == Some(UseFlag::Definition)
-        && (!matches!(global_table, GlobalTable::V4_0)
-            || (entry.status.subordinate() == Some(Subordinate::Independent)
-                && (entry.status.hierarchy() == Some(Hierarchy::GlobalDefer)
-                    || entry.line_font.is_none_or(|value| value != 0))))
+) -> SubfigureDirectoryFields {
+    let v4_extra_ok = !matches!(global_table, GlobalTable::V4_0)
+        || (entry.status.subordinate() == Some(Subordinate::Independent)
+            && (entry.status.hierarchy() == Some(Hierarchy::GlobalDefer)
+                || entry.line_font.is_none_or(|value| value != 0)));
+    if !v4_extra_ok {
+        return SubfigureDirectoryFields::Invalid;
+    }
+    match entry.status.use_flag(global_table) {
+        Some(UseFlag::Definition) => SubfigureDirectoryFields::Canonical,
+        Some(UseFlag::Geometry)
+            if entry.entity_type == 308
+                && matches!(global_table, GlobalTable::V5_0 | GlobalTable::V5Later) =>
+        {
+            SubfigureDirectoryFields::NoncanonicalUseFlag
+        }
+        _ => SubfigureDirectoryFields::Invalid,
+    }
 }
 
 fn subfigure_definition_label_display_valid(
     entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     entry.label_display.is_none_or(|pointer| {
         pointer == 0
-            || u32::try_from(pointer)
-                .ok()
-                .filter(|sequence| sequence % 2 == 1)
-                .is_some_and(|sequence| {
-                    entries
-                        .get(&sequence)
-                        .is_some_and(|target| target.entity_type == 402 && target.form == 5)
-                })
+            || stated_target(pointer, entries)
+                .is_some_and(|target| target.entity_type == 402 && target.form == 5)
     })
 }
 
 fn subfigure_definition_transform_valid(
     entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    match entry_transform(
-        entry,
-        entries,
-        records,
-        global.length_factor_mm(),
-        global.real_precision(),
-        ctx,
-    ) {
+    match entry_transform(entry, entries, records, global.matrix_context(), ctx) {
         Ok(_) => Ok(true),
         Err(error) => {
             error.non_resource()?;
@@ -288,7 +158,7 @@ pub(crate) fn array_base_type(entity_type: i64, form: i64) -> bool {
             | 308
             | 412
             | 414
-    ) || (entity_type == 402 && matches!(form, 1 | 7 | 14 | 15))
+    ) || group_type(entity_type, form)
 }
 
 pub(crate) fn signal_string_geometry_target(entity_type: i64, form: i64) -> bool {
@@ -381,8 +251,7 @@ fn flow_connection_target_valid(
     }
     target.entity_type == 132
         || (!matches!(global_table, GlobalTable::V4_0)
-            && target.entity_type == 402
-            && matches!(target.form, 1 | 7 | 14 | 15))
+            && group_type(target.entity_type, target.form))
 }
 
 fn flow_display_target_valid(
@@ -447,17 +316,12 @@ fn array_mask_valid(
         }
 }
 
-fn has_association_back_pointer(
+pub(super) fn has_association_back_pointer(
     record: &ParameterRecord,
     group_sequence: u32,
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
 ) -> bool {
-    trailing_pointer_analysis
-        .get(&record.directory_sequence)
-        .and_then(|analysis| match analysis {
-            TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-            _ => None,
-        })
+    trailing_groups(trailing_pointer_analysis, record.directory_sequence)
         .is_some_and(|groups| groups.associations().contains(&group_sequence))
 }
 
@@ -467,18 +331,13 @@ fn legacy_primary_end_valid(
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
 ) -> bool {
     record.parameter_end() == primary_end
-        || trailing_pointer_analysis
-            .get(&record.directory_sequence)
-            .and_then(|analysis| match analysis {
-                TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                _ => None,
-            })
+        || trailing_groups(trailing_pointer_analysis, record.directory_sequence)
             .is_some_and(|groups| groups.token_start == primary_end)
 }
 
 struct LegacyAssociativityContext<'map, 'data> {
     entry: &'map DirectoryEntry,
-    entries: &'map BTreeMap<u32, &'data DirectoryEntry>,
+    entries: &'map crate::directory::SeqIndex<&'data DirectoryEntry>,
     records: &'map BTreeMap<u32, &'data ParameterRecord>,
     trailing_pointer_analysis: &'map BTreeMap<u32, TrailingPointerAnalysis>,
 }
@@ -495,7 +354,7 @@ impl LegacyAssociativityContext<'_, '_> {
             let Some(sequence) = existing_pointer(record, index, self.entries) else {
                 return false;
             };
-            let Some(target) = self.entries.get(&sequence) else {
+            let Some(target) = self.entries.get(sequence) else {
                 return false;
             };
             accepts(target)
@@ -522,27 +381,19 @@ fn point_target(target: &DirectoryEntry) -> bool {
 fn negative_font_pointer_valid(
     record: &ParameterRecord,
     index: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     match record.integer_or(index, 1) {
         Some(value) if value > 0 => true,
-        Some(value) if value < 0 => value
-            .checked_neg()
-            .and_then(|value| u32::try_from(value).ok())
-            .is_some_and(|sequence| {
-                sequence % 2 == 1
-                    && entries
-                        .get(&sequence)
-                        .is_some_and(|target| target.entity_type == 310 && target.form == 0)
-            }),
-        _ => false,
+        Some(value) => negated_text_font(value, entries),
+        None => false,
     }
 }
 
 fn legacy_associativity_valid(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
     global_table: GlobalTable,
@@ -632,17 +483,14 @@ fn attribute_value_valid(
     record: &ParameterRecord,
     index: usize,
     data_type: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     match (data_type, record.value(index)) {
         (0 | 5, Some(TokenValue::Omitted))
         | (1, Some(TokenValue::Integer(_)))
         | (3, Some(TokenValue::String(_))) => true,
         (2, Some(TokenValue::Integer(_) | TokenValue::Real(_))) => record.number(index).is_some(),
-        (4, Some(TokenValue::Integer(value))) => u32::try_from(*value)
-            .ok()
-            .filter(|sequence| sequence % 2 == 1)
-            .is_some_and(|sequence| entries.contains_key(&sequence)),
+        (4, Some(TokenValue::Integer(value))) => stated_target(*value, entries).is_some(),
         (6, Some(TokenValue::Integer(value))) => matches!(*value, 0..=1),
         _ => false,
     }
@@ -828,7 +676,7 @@ fn generic_property_value_valid(
     record: &ParameterRecord,
     index: usize,
     data_type: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     match data_type {
         0 => matches!(record.value(index), Some(TokenValue::Omitted)),
@@ -841,10 +689,6 @@ fn generic_property_value_valid(
             .is_some_and(|value| matches!(value, 0..=1)),
         _ => false,
     }
-}
-
-fn dimension_entity_type(entity_type: i64) -> bool {
-    matches!(entity_type, 202 | 206 | 216 | 218 | 220 | 222)
 }
 
 fn closure_owner_dimension(entity_type: i64) -> Option<usize> {
@@ -880,12 +724,8 @@ fn property_fields_valid(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
     end: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
-    // The property count is stated in `u64`: every caller derives it from an
-    // in-memory token count, and the record's own declaration is compared in
-    // that width. A declaration a `u64` cannot state — a negative one — equals
-    // no count, so it is refused by the comparison rather than folded.
     let exact = |count: u64| {
         record
             .integer(1)
@@ -1169,9 +1009,10 @@ fn type402_structure_valid(entry: &DirectoryEntry, global_table: GlobalTable) ->
 fn predefined_associativity_valid(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
+    association_owners: &BTreeMap<u32, Vec<u32>>,
 ) -> bool {
     let end = record.parameter_end();
     match entry.form {
@@ -1184,12 +1025,12 @@ fn predefined_associativity_valid(
                     let start = 2 + offset * 7;
                     existing_pointer(record, start, entries).is_some_and(|sequence| {
                         entries
-                            .get(&sequence)
+                            .get(sequence)
                             .is_some_and(|target| target.entity_type == 410)
                     }) && (start + 1..=start + 3).all(|index| record.number(index).is_some())
                         && existing_pointer(record, start + 4, entries).is_some_and(|sequence| {
                             entries
-                                .get(&sequence)
+                                .get(sequence)
                                 .is_some_and(|target| target.entity_type == 214)
                         })
                         && record.integer(start + 5).is_some_and(|level| level >= 0)
@@ -1217,7 +1058,7 @@ fn predefined_associativity_valid(
             visible_count.is_some_and(|count| end == 4 + count)
                 && view.is_some_and(|sequence| {
                     entries
-                        .get(&sequence)
+                        .get(sequence)
                         .is_some_and(|target| target.entity_type == 410)
                         && records.get(&sequence).is_some_and(|record| {
                             has_association_back_pointer(
@@ -1242,17 +1083,14 @@ fn predefined_associativity_valid(
                         )
                     })
             };
-            // The legacy bounded-plane face gives up the slot of a child
-            // pointer that names no entry, and of a Type 108 child without
-            // its back pointer, and keeps its other holes.
             let plane_parent = existing_pointer(record, 3, entries)
-                .and_then(|parent| entries.get(&parent))
+                .and_then(|parent| entries.get(parent))
                 .is_some_and(|parent| parent.entity_type == 108 && parent.form == 1);
             let plane_slot = |index: usize| {
                 plane_parent
                     && match existing_pointer(record, index, entries) {
                         Some(child) => entries
-                            .get(&child)
+                            .get(child)
                             .is_some_and(|child| child.entity_type == 108),
                         None => record.integer(index).is_some(),
                     }
@@ -1285,15 +1123,16 @@ fn predefined_associativity_valid(
                             .all(|offset| existing_pointer(record, 4 + offset, entries).is_some())
                 })
                 && dimension.is_some_and(|sequence| {
-                    entries.get(&sequence).is_some_and(|target| {
-                        matches!(target.entity_type, 202 | 206 | 216 | 218 | 220 | 222)
-                    }) && records.get(&sequence).is_some_and(|member| {
-                        has_association_back_pointer(
-                            member,
-                            entry.sequence,
-                            trailing_pointer_analysis,
-                        )
-                    })
+                    entries
+                        .get(sequence)
+                        .is_some_and(|target| dimension_type(target.entity_type))
+                        && records.get(&sequence).is_some_and(|member| {
+                            has_association_back_pointer(
+                                member,
+                                entry.sequence,
+                                trailing_pointer_analysis,
+                            )
+                        })
                 })
         }
         16 => {
@@ -1302,7 +1141,7 @@ fn predefined_associativity_valid(
                 Some(0) => true,
                 Some(_) => existing_pointer(record, 3, entries).is_some_and(|sequence| {
                     entries
-                        .get(&sequence)
+                        .get(sequence)
                         .is_some_and(|target| target.entity_type == 124 && target.form == 0)
                 }),
                 None => false,
@@ -1318,7 +1157,7 @@ fn predefined_associativity_valid(
         21 => {
             let geometry_count = record.count(2).filter(|count| *count > 0);
             let dimension = existing_pointer(record, 3, entries);
-            let dimension_entry = dimension.and_then(|sequence| entries.get(&sequence).copied());
+            let dimension_entry = dimension.and_then(|sequence| entries.get(sequence).copied());
             let orientation_valid = record.integer(4).is_some_and(|orientation| {
                 dimension_entry.is_some_and(|dimension| match dimension.entity_type {
                     202 => matches!(orientation, 0..=3),
@@ -1356,16 +1195,14 @@ fn predefined_associativity_valid(
                             .into_iter()
                             .filter_map(|index| existing_pointer(dimension_record, index, entries))
                             .filter(|sequence| {
-                                entries.get(sequence).is_some_and(|leader| leader.form != 4)
+                                entries
+                                    .get(*sequence)
+                                    .is_some_and(|leader| leader.form != 4)
                             })
                             .count()
                     })
                     .unwrap_or_default();
                 arrow_count != 2 || geometry_count == Some(2)
-            });
-            let mut back_pointer_owners = records.iter().filter_map(|(sequence, owner)| {
-                has_association_back_pointer(owner, entry.sequence, trailing_pointer_analysis)
-                    .then_some(*sequence)
             });
             record.integer(1) == Some(1)
                 && orientation_valid
@@ -1373,8 +1210,9 @@ fn predefined_associativity_valid(
                 && geometry_valid
                 && arrow_cardinality_valid
                 && dimension.is_some_and(|dimension| {
-                    back_pointer_owners.next() == Some(dimension)
-                        && back_pointer_owners.next().is_none()
+                    association_owners
+                        .get(&entry.sequence)
+                        .is_some_and(|owners| owners[..] == [dimension])
                 })
                 && entry.status.is_physically_dependent()
         }
@@ -1404,15 +1242,10 @@ fn planes_are_coplanar(
         .is_some_and(|(_, distance)| distance.abs() <= resolution)
 }
 
-fn points_coincident(left: Point3, right: Point3, resolution: f64) -> bool {
-    let distance = left.distance(right);
-    distance == 0.0 || (resolution > 0.0 && distance < resolution)
-}
-
 fn linear_nurbs_is_simple_closed(
     nurbs: &NurbsCurve,
     parameter_range: [f64; 2],
-    context: PlaneBoundarySimplicity<'_, '_, '_>,
+    context: PlaneBoundarySimplicity<'_, '_>,
 ) -> Result<bool, PlaneBoundaryError> {
     let Some(points) =
         linear_nurbs_points(nurbs, parameter_range, |weight| weight <= 0.0, context.ctx)?
@@ -1425,7 +1258,7 @@ fn linear_nurbs_is_simple_closed(
             context
                 .transform
                 .apply_point(point)
-                .map(cadmpeg_ir::units::FinitePoint3::get)
+                .map(cadmpeg_ir::scalar::FinitePoint3::get)
         })
         .collect::<Option<Vec<_>>>()
     else {
@@ -1434,30 +1267,28 @@ fn linear_nurbs_is_simple_closed(
     closed_points_are_simple(&points, context)
 }
 
-/// Whether a closed point sequence has no coincident points and, projected
-/// into the plane, no self-intersection.
 fn closed_points_are_simple(
     points: &[Point3],
-    context: PlaneBoundarySimplicity<'_, '_, '_>,
+    context: PlaneBoundarySimplicity<'_, '_>,
 ) -> Result<bool, PlaneBoundaryError> {
     let resolution = context.resolution;
     if points.len() < 3
-        || !points_coincident(points[0], *points.last().unwrap_or(&points[0]), resolution)
+        || !points_coincide(points[0], *points.last().unwrap_or(&points[0]), resolution)
     {
         return Ok(false);
     }
     if !context.pairs.admit(points.len()) {
         return Err(PlaneBoundaryError::PairLimit);
     }
-    if super::geometry::closed_polyline_has_duplicate(points, |left, right| {
-        points_coincident(*left, *right, resolution)
-    }) {
-        return Ok(false);
-    }
     let Some(projected) = plane_coordinates(points, context.plane) else {
         return Ok(false);
     };
-    Ok(!planar_polyline_has_self_intersection(&projected))
+    Ok(super::geometry::closed_polyline_is_simple(
+        points,
+        &projected,
+        resolution,
+        |point| *point,
+    ))
 }
 
 fn analytic_curve_is_simple_closed(
@@ -1475,17 +1306,14 @@ fn analytic_curve_is_simple_closed(
 }
 
 #[derive(Clone, Copy)]
-struct PlaneBoundarySimplicity<'index, 'ir, 'ctx> {
-    index: &'index ModelIndex<'ir>,
+struct PlaneBoundarySimplicity<'pass, 'ctx> {
     plane: (Point3, Vector3),
     resolution: f64,
-    pairs: &'index PlanarPairBudget,
+    pairs: &'pass PlanarPairBudget,
     transform: Transform,
     ctx: &'ctx DecodeContext<'ctx>,
 }
 
-/// The tolerance and point-pair allowance that one structure pass's plane
-/// boundary checks share.
 #[derive(Clone, Copy)]
 struct PlaneBoundaryRules<'pass> {
     resolution: f64,
@@ -1494,10 +1322,9 @@ struct PlaneBoundaryRules<'pass> {
 
 fn bounded_plane_curve_is_simple(
     geometry: &SolvedCurveGeometry,
-    context: PlaneBoundarySimplicity<'_, '_, '_>,
+    context: PlaneBoundarySimplicity<'_, '_>,
     source_is_certified_simple: bool,
     parameter_range: Option<[f64; 2]>,
-    active: &mut BTreeSet<CurveId>,
 ) -> Result<bool, PlaneBoundaryError> {
     let _nested = context.ctx.enter_nested("iges plane boundary simplicity")?;
     match geometry {
@@ -1505,38 +1332,8 @@ fn bounded_plane_curve_is_simple(
         | SolvedCurveGeometry::Line(_)
         | SolvedCurveGeometry::Parabola(_)
         | SolvedCurveGeometry::Hyperbola(_)
+        | SolvedCurveGeometry::Composite { .. }
         | SolvedCurveGeometry::Unknown { .. } => Ok(false),
-        SolvedCurveGeometry::Composite {
-            segments,
-            self_intersect,
-        } => {
-            if self_intersect != &Some(false) {
-                return Ok(false);
-            }
-            for segment in segments {
-                let Some(curve) = context
-                    .index
-                    .curves(segment.curve.as_str(), cadmpeg_ir::index::StandardIndex)
-                else {
-                    return Ok(false);
-                };
-                if active.contains(&segment.curve) {
-                    return Ok(false);
-                }
-                let active_id = segment.curve.clone();
-                active.insert(active_id);
-                let Some(geometry) = curve.geometry.solved() else {
-                    active.remove(&segment.curve);
-                    return Ok(false);
-                };
-                let valid = bounded_plane_curve_is_simple(geometry, context, false, None, active);
-                active.remove(&segment.curve);
-                if !valid? {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        }
         SolvedCurveGeometry::Transformed(placed) => {
             let Ok(transform) = context.transform.compose(*placed.transform()) else {
                 return Ok(false);
@@ -1549,7 +1346,6 @@ fn bounded_plane_curve_is_simple(
                 },
                 source_is_certified_simple,
                 parameter_range,
-                active,
             )
         }
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
@@ -1583,7 +1379,7 @@ fn bounded_plane_curve_is_simple(
                     context
                         .transform
                         .apply_point(point.get())
-                        .map(cadmpeg_ir::units::FinitePoint3::get)
+                        .map(cadmpeg_ir::scalar::FinitePoint3::get)
                 })
                 .collect::<Option<Vec<_>>>();
             let Some(points) = points else {
@@ -1626,26 +1422,6 @@ impl PlaneBoundaryError {
             Self::Resource(error) => return Err(error),
         })
     }
-
-    fn legacy_message(self) -> Result<&'static str, CodecError> {
-        Ok(match self {
-            Self::MissingEdge => "legacy single-parent plane boundary was not projected",
-            Self::MissingCurve | Self::MissingCurveCarrier => {
-                "legacy single-parent plane boundary carrier is invalid"
-            }
-            Self::NotSimple => {
-                "legacy single-parent plane boundary is not proven simple, degenerate, cyclic, or self-intersecting"
-            }
-            Self::PairLimit => {
-                "legacy single-parent plane boundary simplicity check does not fit the pass's remaining MAX_PLANAR_POINT_PAIRS allowance"
-            }
-            Self::NotCoplanar => "legacy single-parent plane boundary does not lie in the plane",
-            Self::MissingStart => "legacy single-parent boundary start vertex is missing",
-            Self::MissingEnd => "legacy single-parent boundary end vertex is missing",
-            Self::NotClosed => "legacy single-parent plane boundary is not closed",
-            Self::Resource(error) => return Err(error),
-        })
-    }
 }
 
 impl From<CodecError> for PlaneBoundaryError {
@@ -1654,14 +1430,41 @@ impl From<CodecError> for PlaneBoundaryError {
     }
 }
 
-fn plane_boundary_edge(
+struct PlaneBoundary {
+    index: usize,
+    edge: Edge,
+    winding: BoundaryWinding,
+}
+
+fn push_unresolved_plane_windings(
+    losses: &mut Vec<LossNote>,
+    entry: &DirectoryEntry,
+    boundaries: &[PlaneBoundary],
+) {
+    for boundary in boundaries {
+        if let BoundaryWinding::Unresolved(reason) = boundary.winding {
+            super::push_attributed_loss(
+                losses,
+                entry,
+                crate::loss::IgesLossCode::BoundaryWindingUnresolved,
+                format_args!(
+                    "IGES plane boundary {} keeps its source traversal: {reason}",
+                    boundary.index
+                ),
+            );
+        }
+    }
+}
+
+fn plane_boundary(
     index: &ModelIndex<'_>,
     (origin, normal): (Point3, UnitVector3),
-    boundary_sequence: u32,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    face_normal: UnitVector3,
+    (boundary_index, boundary_sequence): (usize, u32),
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     rules: PlaneBoundaryRules<'_>,
     ctx: &DecodeContext<'_>,
-) -> Result<Edge, PlaneBoundaryError> {
+) -> Result<PlaneBoundary, PlaneBoundaryError> {
     let plane = (origin, *normal.as_raw());
     let resolution = rules.resolution;
     let mut key_storage = [0_u8; 64];
@@ -1681,28 +1484,22 @@ fn plane_boundary_edge(
         return Err(PlaneBoundaryError::MissingCurveCarrier);
     };
     let source_is_certified_simple = entries
-        .get(&boundary_sequence)
+        .get(boundary_sequence)
         .is_some_and(|entry| entry.entity_type == 106 && entry.form == 63);
-    let mut active = BTreeSet::new();
-    let active_id = curve_id.clone();
-    if !active.insert(active_id)
-        || !bounded_plane_curve_is_simple(
-            geometry,
-            PlaneBoundarySimplicity {
-                index,
-                plane,
-                resolution,
-                pairs: rules.pairs,
-                transform: Transform::identity(),
-                ctx,
-            },
-            source_is_certified_simple,
-            source_edge
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
-            &mut active,
-        )?
-    {
+    if !bounded_plane_curve_is_simple(
+        geometry,
+        PlaneBoundarySimplicity {
+            plane,
+            resolution,
+            pairs: rules.pairs,
+            transform: Transform::identity(),
+            ctx,
+        },
+        source_is_certified_simple,
+        source_edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
+    )? {
         return Err(PlaneBoundaryError::NotSimple);
     }
     if !curve_geometry_coplanar(
@@ -1724,17 +1521,30 @@ fn plane_boundary_edge(
         .end()
         .and_then(|vertex| point_position(index, vertex).map(FinitePoint3::get))
         .ok_or(PlaneBoundaryError::MissingEnd)?;
-    if start.distance(end) > resolution {
+    if !points_coincide(start, end, resolution) {
         return Err(PlaneBoundaryError::NotClosed);
     }
-    Ok(super::trimming::clone_boundary_edge(source_edge))
+    let winding = match source_edge.param_range() {
+        Some(range) => closed_curve_winding(
+            (&curve.geometry, range.get()),
+            *face_normal.as_raw(),
+            boundary_index == 0,
+            ctx,
+        )?,
+        None => BoundaryWinding::Unresolved("its curve states no parameter range"),
+    };
+    Ok(PlaneBoundary {
+        index: boundary_index,
+        edge: source_edge.clone(),
+        winding,
+    })
 }
 
 fn plane_face_draft(
     surface_sequence: u32,
     source_sequence: u32,
     stem: &crate::ids::Stem,
-    boundary_edges: Vec<(usize, Edge)>,
+    boundaries: Vec<PlaneBoundary>,
     resolution: f64,
     sequences: &mut super::geometry::SourceSequences,
     ctx: &DecodeContext<'_>,
@@ -1755,7 +1565,12 @@ fn plane_face_draft(
     sequences.record_face(&face_id, source_sequence);
     let mut candidate = ModelDraft::new();
     let mut loop_ids = Vec::new();
-    for (boundary_index, edge) in boundary_edges {
+    for PlaneBoundary {
+        index: boundary_index,
+        edge,
+        winding,
+    } in boundaries
+    {
         let edge_id = edge.id.clone();
 
         ctx.charge_entities(1, "iges_geometry_structure")?;
@@ -1764,15 +1579,17 @@ fn plane_face_draft(
         let coedge_id = crate::ids::coedge(&stem.slot(boundary_index));
 
         ctx.charge_entities(1, "iges_geometry_structure")?;
-        candidate.geometry_mut().coedges.push(Coedge {
-            id: coedge_id.clone(),
-            owner_loop: loop_id.clone(),
-            edge: edge_id,
-            radial_next: coedge_id.clone(),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        candidate.geometry_mut().coedges.push(Coedge::new(
+            coedge_id.clone(),
+            loop_id.clone(),
+            edge_id,
+            coedge_id.clone(),
+            if winding == BoundaryWinding::Reversed {
+                Sense::Reversed
+            } else {
+                Sense::Forward
+            },
+        ));
         let ring_coedges = vec![coedge_id];
         let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(ring_coedges, Vec::new()) else {
             return Err("legacy plane loop ring is invalid".into());
@@ -1795,14 +1612,14 @@ fn plane_face_draft(
 
     ctx.charge_entities(1, "iges_geometry_structure")?;
     candidate.geometry_mut().faces.push(Face {
-        id: face_id.clone(),
-        shell: shell_id.clone(),
-        surface: crate::ids::surface(&crate::ids::Stem::directory(surface_sequence)),
-        sense: Sense::Forward,
-        loops: face_loops,
-        name: None,
-        color: None,
         tolerance,
+        ..Face::new(
+            face_id.clone(),
+            shell_id.clone(),
+            crate::ids::surface(&crate::ids::Stem::directory(surface_sequence)),
+            Sense::Forward,
+            face_loops,
+        )
     });
     let shell = Shell::new(shell_id.clone(), region_id.clone());
 
@@ -1818,15 +1635,10 @@ fn plane_face_draft(
     ));
 
     ctx.charge_entities(1, "iges_geometry_structure")?;
-    candidate.geometry_mut().bodies.push(Body {
-        id: body_id,
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    candidate
+        .geometry_mut()
+        .bodies
+        .push(Body::new(body_id, BodyKind::Sheet));
     candidate.model_mut().finalize();
     Ok(candidate)
 }
@@ -1860,30 +1672,24 @@ impl LegacyPlaneError {
 #[derive(Clone, Copy)]
 struct LegacyPlaneSource<'a> {
     entry: &'a DirectoryEntry,
+    records: &'a BTreeMap<u32, &'a ParameterRecord>,
     record: &'a ParameterRecord,
     /// The sequence of the Type 108 Form 1 face that bounds the hole.
     parent: u32,
     trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
 }
 
-/// A child of a Type 402 Form 9 relation that bounds no hole of the
-/// relation's face: the loop it would state, the child it names, and why.
 struct LostHole {
     loop_id: cadmpeg_ir::ids::LoopId,
     child: LostChild,
 }
 
-/// The child of a [`LostHole`].
 enum LostChild {
     Malformed,
-    /// The child pointer names no Directory entry.
     Dangling(i64),
-    /// The child at this Directory sequence bounds no hole, and why.
     Unbounded(u32, &'static str),
 }
 
-/// The face a Type 402 Form 9 relation states: its draft, the Type 108
-/// planes it bounds with, and the children that bound no hole of it.
 struct LegacyFace {
     draft: ModelDraft,
     planes: Vec<u32>,
@@ -1893,14 +1699,15 @@ struct LegacyFace {
 fn legacy_single_parent_face(
     index: &ModelIndex<'_>,
     source: LegacyPlaneSource<'_>,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     rules: PlaneBoundaryRules<'_>,
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<LegacyFace>, LegacyPlaneError> {
     let LegacyPlaneSource {
         entry,
+        records,
         record,
         parent: parent_sequence,
         trailing_pointer_analysis,
@@ -1917,12 +1724,12 @@ fn legacy_single_parent_face(
     }
     let has_plane_child = children.iter().any(|(_, sequence)| {
         sequence
-            .and_then(|sequence| entries.get(&sequence))
+            .and_then(|sequence| entries.get(sequence))
             .is_some_and(|child| child.entity_type == 108 && child.form == -1)
     });
     let has_independent_plane = children.iter().any(|(_, sequence)| {
         sequence
-            .and_then(|sequence| entries.get(&sequence))
+            .and_then(|sequence| entries.get(sequence))
             .is_some_and(|child| child.entity_type == 108 && child.form == 1)
     });
     if !has_plane_child
@@ -1934,35 +1741,41 @@ fn legacy_single_parent_face(
     let resolution = rules.resolution;
     let stem =
         crate::ids::Stem::word_directory(crate::ids::Word::LegacySingleParent, entry.sequence);
-    let boundary_edge = |boundary_index: usize,
-                         plane_sequence: u32,
-                         plane: (Point3, UnitVector3)|
-     -> Result<(usize, Edge), LegacyPlaneError> {
+    let parent_plane = plane_carrier(index, parent_sequence)
+        .ok_or("legacy single-parent parent plane was not projected")?;
+    let boundary = |boundary_index: usize,
+                    plane_sequence: u32,
+                    plane: (Point3, UnitVector3)|
+     -> Result<PlaneBoundary, LegacyPlaneError> {
         let boundary_sequence = records
             .get(&plane_sequence)
             .and_then(|plane| existing_pointer(plane, 5, entries))
             .ok_or("legacy single-parent plane has an invalid boundary pointer")?;
-        let mut edge = plane_boundary_edge(index, plane, boundary_sequence, entries, rules, ctx)
-            .map_err(|error| match error.legacy_message() {
-                Ok(message) => LegacyPlaneError::Invalid(message),
-                Err(resource) => LegacyPlaneError::Resource(resource),
-            })?;
-        edge.id = crate::ids::edge(&stem.tail_index(boundary_index));
-        if let Some(ends) = &mut edge.ends {
+        let mut boundary = plane_boundary(
+            index,
+            plane,
+            parent_plane.1,
+            (boundary_index, boundary_sequence),
+            entries,
+            rules,
+            ctx,
+        )
+        .map_err(|error| match error.message() {
+            Ok(message) => LegacyPlaneError::Invalid(message),
+            Err(resource) => LegacyPlaneError::Resource(resource),
+        })?;
+        boundary.edge.id = crate::ids::edge(&stem.tail_index(boundary_index));
+        if let Some(ends) = &mut boundary.edge.ends {
             ends.end = ends.start.clone();
         }
-        Ok((boundary_index, edge))
+        Ok(boundary)
     };
-    let parent_plane = plane_carrier(index, parent_sequence)
-        .ok_or("legacy single-parent parent plane was not projected")?;
-    let mut boundary_edges = vec![boundary_edge(0, parent_sequence, parent_plane)?];
+    let mut boundaries = vec![boundary(0, parent_sequence, parent_plane)?];
     let mut planes = vec![parent_sequence];
-    // Each child bounds its own hole: one that does not leaves the holes of
-    // the others stated (§3.3).
     let mut lost = Vec::new();
     for (offset, (pointer, child)) in children.into_iter().enumerate().filter(|(_, (_, child))| {
         !child
-            .and_then(|id| entries.get(&id))
+            .and_then(|id| entries.get(id))
             .is_some_and(|entry| entry.entity_type == 108 && entry.form == 1)
             && (has_plane_child || child.is_none())
     }) {
@@ -1975,7 +1788,7 @@ fn legacy_single_parent_face(
             continue;
         };
         let hole = entries
-            .get(&child)
+            .get(child)
             .filter(|child| child.entity_type == 108)
             .ok_or("legacy single-parent plane hole names a child that is not a Type 108 plane")
             .and_then(|child_entry| {
@@ -2009,10 +1822,10 @@ fn legacy_single_parent_face(
                     .ok_or("legacy single-parent plane boundaries are not coplanar")
             })
             .map_err(LegacyPlaneError::Invalid)
-            .and_then(|plane| boundary_edge(boundary_index, child, plane));
+            .and_then(|plane| boundary(boundary_index, child, plane));
         match hole {
-            Ok(edge) => {
-                boundary_edges.push(edge);
+            Ok(hole) => {
+                boundaries.push(hole);
                 planes.push(child);
             }
             Err(LegacyPlaneError::Invalid(why)) => lost.push(LostHole {
@@ -2022,11 +1835,12 @@ fn legacy_single_parent_face(
             Err(resource) => return Err(resource),
         }
     }
+    push_unresolved_plane_windings(losses, entry, &boundaries);
     let mut draft = plane_face_draft(
         parent_sequence,
         entry.sequence,
         &stem,
-        boundary_edges,
+        boundaries,
         resolution,
         sequences,
         ctx,
@@ -2063,77 +1877,26 @@ fn state_holes_unstated(candidate: &mut ModelDraft) {
     }
 }
 
-enum FlowPointer {
-    Null,
-    Sequence(u32),
-}
-
-fn read_flow_pointer(
+/// Reads `count` pointers from `cursor`. A zero is null.
+fn read_flow_pointers(
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    cursor: &mut usize,
-    nullable: bool,
-) -> Option<FlowPointer> {
-    let raw = record.integer(*cursor)?;
-    let index = *cursor;
-    *cursor = cursor.checked_add(1)?;
-    if nullable && raw == 0 {
-        return Some(FlowPointer::Null);
-    }
-    existing_pointer(record, index, entries).map(FlowPointer::Sequence)
-}
-
-fn read_flow_required_pointers(
-    record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    cursor: &mut usize,
-    count: usize,
-) -> Option<Vec<u32>> {
-    (0..count)
-        .map(
-            |_| match read_flow_pointer(record, entries, cursor, false)? {
-                FlowPointer::Null => None,
-                FlowPointer::Sequence(sequence) => Some(sequence),
-            },
-        )
-        .collect()
-}
-
-fn read_flow_optional_pointers(
-    record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     cursor: &mut usize,
     count: usize,
 ) -> Option<Vec<Option<u32>>> {
-    (0..count)
-        .map(|_| {
-            Some(match read_flow_pointer(record, entries, cursor, true)? {
-                FlowPointer::Null => None,
-                FlowPointer::Sequence(sequence) => Some(sequence),
-            })
-        })
-        .collect()
-}
-
-/// The `count` member pointers of a Type 308 or Type 320 definition, each a
-/// positive odd Directory sequence. A member that the projection does not
-/// hold makes the definition a dependent of that member.
-fn definition_members(record: &ParameterRecord, count: usize) -> Option<Vec<u32>> {
-    let mut members = Vec::new();
-    for index in 0..count {
-        let sequence = record
-            .integer(4 + index)
-            .and_then(|value| u32::try_from(value).ok())
-            .filter(|sequence| sequence % 2 == 1)?;
-        members.push(sequence);
-    }
-    Some(members)
+    let end = cursor.checked_add(count)?;
+    let pointers = (*cursor..end).map(|index| match record.integer(index)? {
+        0 => Some(None),
+        _ => existing_pointer(record, index, entries).map(Some),
+    });
+    *cursor = end;
+    pointers.collect()
 }
 
 fn flow_associativity(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
     global_table: GlobalTable,
@@ -2169,9 +1932,14 @@ fn flow_associativity(
         return None;
     }
     let mut cursor = if form == 18 { 10 } else { 9 };
-    let associated = read_flow_required_pointers(record, entries, &mut cursor, counts[0])?;
-    let connections = read_flow_required_pointers(record, entries, &mut cursor, counts[1])?;
-    let joins = read_flow_required_pointers(record, entries, &mut cursor, counts[2])?;
+    let required = |cursor: &mut usize, count| -> Option<Vec<u32>> {
+        read_flow_pointers(record, entries, cursor, count)?
+            .into_iter()
+            .collect()
+    };
+    let associated = required(&mut cursor, counts[0])?;
+    let connections = required(&mut cursor, counts[1])?;
+    let joins = required(&mut cursor, counts[2])?;
     for _ in 0..counts[3] {
         if record.string(cursor).is_none_or(<[u8]>::is_empty) {
             return None;
@@ -2179,16 +1947,16 @@ fn flow_associativity(
         let next = cursor.checked_add(1)?;
         cursor = next;
     }
-    let displays = read_flow_required_pointers(record, entries, &mut cursor, counts[4])?;
-    let continuations = read_flow_optional_pointers(record, entries, &mut cursor, counts[5])?;
+    let displays = required(&mut cursor, counts[4])?;
+    let continuations = read_flow_pointers(record, entries, &mut cursor, counts[5])?;
     let associated_valid = associated.iter().all(|sequence| {
         entries
-            .get(sequence)
+            .get(*sequence)
             .is_some_and(|target| target.entity_type == 402 && target.form == form)
     });
     let connections_valid = connections.iter().all(|sequence| {
         entries
-            .get(sequence)
+            .get(*sequence)
             .is_some_and(|target| flow_connection_target_valid(target, form, global_table))
             && (form == 20
                 || records.get(sequence).is_some_and(|member| {
@@ -2201,17 +1969,17 @@ fn flow_associativity(
                 has_association_back_pointer(member, entry.sequence, trailing_pointer_analysis)
             }))
             && entries
-                .get(sequence)
+                .get(*sequence)
                 .is_some_and(|target| flow_join_target_valid(target, global_table))
     });
     let displays_valid = displays.iter().all(|sequence| {
         entries
-            .get(sequence)
+            .get(*sequence)
             .is_some_and(|target| flow_display_target_valid(target, form, global_table))
     });
     let continuations_valid = continuations.iter().flatten().all(|sequence| {
         entries
-            .get(sequence)
+            .get(*sequence)
             .is_some_and(|target| flow_continuation_target_valid(target, form, global_table))
             && (form == 20
                 || records.get(sequence).is_some_and(|member| {
@@ -2231,7 +1999,6 @@ fn flow_associativity(
         })
 }
 
-/// The structure admission failure for one product instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlacementRejection {
     MissingRecord,
@@ -2240,14 +2007,11 @@ pub(crate) enum PlacementRejection {
     InvalidMetadata { definition: u32 },
 }
 
-/// The local affine placement of a subfigure or network instance.
 pub(crate) enum PlacementAffineError {
     Invalid(PlacementFailure),
     Resource(CodecError),
 }
 
-/// Why the placement of a subfigure or network instance has no affine
-/// transform.
 #[derive(Debug)]
 pub(crate) enum PlacementFailure {
     /// The definition pointer or a supplied placement field has the wrong
@@ -2255,13 +2019,10 @@ pub(crate) enum PlacementFailure {
     Field,
     /// The finite placement fields compose to a non-finite transform.
     NonFinite,
-    /// The Directory transformation does not resolve.
     Transform(TransformFailure),
 }
 
 impl PlacementFailure {
-    /// The cause of the give-up of the instance that this failure keeps
-    /// from its placement.
     pub(crate) fn cause(&self) -> Cause {
         match self {
             Self::Field => Cause::Unreadable,
@@ -2270,8 +2031,6 @@ impl PlacementFailure {
         }
     }
 
-    /// The transformation entity that has no Directory Entry in the
-    /// projection.
     pub(crate) fn needs(&self) -> Option<u32> {
         match self {
             Self::Transform(failure) => failure.needs(),
@@ -2322,13 +2081,13 @@ impl PlacementAffineError {
 pub(crate) fn placement_affine(
     instance: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
-    length_factor: f64,
-    precision: RealPrecision,
+    matrices: MatrixContext,
     ctx: &DecodeContext<'_>,
 ) -> Result<(u32, Transform), PlacementAffineError> {
-    let definition = u32::try_from(record.integer(1).ok_or(())?).map_err(|_| ())?;
+    let length_factor = matrices.length_factor_mm;
+    let definition = super::pointer(record, 1).ok_or(())?;
     let translation_component = |index| {
         record
             .number_or(index, 0.0)
@@ -2385,8 +2144,7 @@ pub(crate) fn placement_affine(
             instance.transform,
             entries,
             records,
-            length_factor,
-            precision,
+            matrices,
             &mut std::collections::BTreeSet::new(),
             ctx,
         )
@@ -2411,12 +2169,18 @@ pub(super) struct ProjectInputs<'a> {
     pub(super) limits: super::geometry::ProjectionLimits,
 }
 
+pub(super) struct StructureProjection {
+    pub(super) outcome: ProjectionOutcome,
+    pub(super) placement_rejections: BTreeMap<u32, PlacementRejection>,
+    pub(super) root_occurrences: Vec<cadmpeg_ir::ids::OccurrenceId>,
+}
+
 pub(super) fn project(
     ir: &mut CadIr,
     inputs: ProjectInputs<'_>,
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
-) -> Result<(ProjectionOutcome, BTreeMap<u32, PlacementRejection>), CodecError> {
+) -> Result<StructureProjection, CodecError> {
     let ProjectInputs {
         directory,
         parameters,
@@ -2426,7 +2190,18 @@ pub(super) fn project(
         limits,
     } = inputs;
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
+    let association_owners =
+        pointer_owners(trailing_pointer_analysis, ResolvedGroups::associations);
+    let sheet_identity = |record: &'_ ParameterRecord| -> Option<(i64, Vec<u8>)> {
+        record.integer(2).zip(record.string(3).map(<[u8]>::to_vec))
+    };
+    let unique_sheets = cadmpeg_core::decode::unique_keys(
+        directory
+            .iter()
+            .filter(|entry| entry.entity_type == 406 && entry.form == 33)
+            .filter_map(|entry| sheet_identity(records.get(&entry.sequence)?)),
+    );
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let planar_pairs = PlanarPairBudget::new(limits);
@@ -2434,7 +2209,6 @@ pub(super) fn project(
         resolution: global.minimum_resolution_mm(),
         pairs: &planar_pairs,
     };
-    let mut placement_rejections = BTreeMap::new();
     let mut assemblies = BTreeMap::new();
     let mut attribute_shapes = BTreeMap::<u32, Vec<(i64, usize)>>::new();
     let mut legacy_face_candidates = Vec::<(&DirectoryEntry, u32, FaceId, ModelDraft)>::new();
@@ -2442,8 +2216,6 @@ pub(super) fn project(
     let mut legacy_plane_sequences = BTreeSet::new();
     let mut failed_holes = Vec::<(&DirectoryEntry, u32, cadmpeg_ir::report::loss::LossNote)>::new();
     let mut lost_holes = Vec::<(&DirectoryEntry, FaceId, LostHole)>::new();
-    // The Type 402 Form 9 relation that names each Type 108 child of a
-    // Type 108 Form 1 parent.
     let mut hole_relations = BTreeMap::<u32, u32>::new();
     let mut flows = BTreeMap::new();
     for entry in directory
@@ -2469,12 +2241,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 406 && matches!(entry.form, 2..=15 | 18..=36))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let owners = owners_by_property
@@ -2485,12 +2253,23 @@ pub(super) fn project(
             .filter(|sequence| *sequence != entry.sequence)
             .collect::<Vec<_>>();
         let fields_valid = property_fields_valid(entry, record, record.parameter_end(), &entries);
-        let attachment_valid =
-            entry.status.subordinate() == Some(Subordinate::Independent) || !owners.is_empty();
+        let noncanonical_unattached_file_list = entry.form == 12
+            && owners.is_empty()
+            && entry
+                .status
+                .subordinate()
+                .is_some_and(|sub| sub != Subordinate::Independent);
+        let attachment_valid = entry.status.subordinate() == Some(Subordinate::Independent)
+            || !owners.is_empty()
+            || noncanonical_unattached_file_list;
+        let noncanonical_generic_data_subordinate = entry.form == 27
+            && owners.len() == 1
+            && entry.status.subordinate().is_some()
+            && !entry.status.is_physically_dependent();
         let reference_designator_valid = entry.form != 7
             || owners.iter().all(|owner| {
                 entries
-                    .get(owner)
+                    .get(*owner)
                     .is_some_and(|owner| owner.entity_type != 420)
             });
         let owner_kind_valid = match entry.form {
@@ -2498,33 +2277,37 @@ pub(super) fn project(
                 !owners.is_empty()
                     && owners.iter().all(|owner| {
                         entries
-                            .get(owner)
+                            .get(*owner)
                             .is_some_and(|owner| owner.entity_type == 404)
                     })
             }
             23 => {
                 !owners.is_empty()
                     && owners.iter().all(|owner| {
-                        entries.get(owner).is_some_and(|owner| {
-                            owner.entity_type == 402 && matches!(owner.form, 1 | 7 | 14 | 15)
-                        })
+                        entries
+                            .get(*owner)
+                            .is_some_and(|owner| group_type(owner.entity_type, owner.form))
                     })
             }
             26 => {
                 !owners.is_empty()
                     && owners.iter().all(|owner| {
                         entries
-                            .get(owner)
+                            .get(*owner)
                             .is_some_and(|owner| matches!(owner.entity_type, 116 | 132))
                     })
             }
-            27 => entry.status.is_physically_dependent() && owners.len() == 1,
+            27 => {
+                owners.len() == 1
+                    && (entry.status.is_physically_dependent()
+                        || noncanonical_generic_data_subordinate)
+            }
             28 | 29 => {
                 !owners.is_empty()
                     && owners.iter().all(|owner| {
                         entries
-                            .get(owner)
-                            .is_some_and(|owner| dimension_entity_type(owner.entity_type))
+                            .get(*owner)
+                            .is_some_and(|owner| dimension_type(owner.entity_type))
                     })
             }
             30 => {
@@ -2532,24 +2315,22 @@ pub(super) fn project(
                 let owners_valid = !owners.is_empty()
                     && (note_count == 0 || owners.len() == 1)
                     && owners.iter().all(|owner| {
-                        let Some(owner_entry) = entries.get(owner) else {
+                        let Some(owner_entry) = entries.get(*owner) else {
                             return false;
                         };
-                        if !dimension_entity_type(owner_entry.entity_type) {
+                        if !dimension_type(owner_entry.entity_type) {
                             return false;
                         }
                         let Some(owner_record) = records.get(owner) else {
                             return false;
                         };
-                        let groups = trailing_pointer_analysis
-                            .get(&owner_record.directory_sequence)
-                            .and_then(|analysis| match analysis {
-                                TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                                _ => None,
-                            });
+                        let groups = trailing_groups(
+                            trailing_pointer_analysis,
+                            owner_record.directory_sequence,
+                        );
                         let has_basic = groups.as_ref().is_some_and(|groups| {
                             groups.properties().iter().any(|sequence| {
-                                entries.get(sequence).is_some_and(|property| {
+                                entries.get(*sequence).is_some_and(|property| {
                                     property.entity_type == 406 && property.form == 31
                                 })
                             })
@@ -2559,7 +2340,7 @@ pub(super) fn project(
                                 .properties()
                                 .iter()
                                 .filter(|sequence| {
-                                    entries.get(sequence).is_some_and(|property| {
+                                    entries.get(**sequence).is_some_and(|property| {
                                         property.entity_type == 406 && property.form == 30
                                     })
                                 })
@@ -2569,7 +2350,7 @@ pub(super) fn project(
                         let notes_valid = note_count == 0
                             || existing_pointer(owner_record, 1, &entries).is_some_and(|note| {
                                 entries
-                                    .get(&note)
+                                    .get(note)
                                     .is_some_and(|note| note.entity_type == 212)
                                     && records
                                         .get(&note)
@@ -2590,45 +2371,29 @@ pub(super) fn project(
                 entry.status.is_physically_dependent()
                     && owners.len() == 1
                     && entries
-                        .get(&owners[0])
-                        .is_some_and(|owner| dimension_entity_type(owner.entity_type))
+                        .get(owners[0])
+                        .is_some_and(|owner| dimension_type(owner.entity_type))
             }
             32 => {
                 !owners.is_empty()
                     && owners.iter().all(|owner| {
                         entries
-                            .get(owner)
+                            .get(*owner)
                             .is_some_and(|owner| owner.entity_type == 404)
                     })
             }
             33 => {
-                let identity = record.integer(2).zip(record.string(3));
-                let unique_identity = identity.is_some_and(|identity| {
-                    directory
-                        .iter()
-                        .filter(|candidate| candidate.entity_type == 406 && candidate.form == 33)
-                        .filter(|candidate| {
-                            records.get(&candidate.sequence).is_some_and(|candidate| {
-                                candidate.integer(2).zip(candidate.string(3)) == Some(identity)
-                            })
-                        })
-                        .count()
-                        == 1
-                });
+                let unique_identity = sheet_identity(record)
+                    .is_some_and(|identity| unique_sheets.contains(&identity));
                 let sole_sheet_id = owners.first().is_some_and(|owner| {
                     records.get(owner).is_some_and(|owner_record| {
-                        trailing_pointer_analysis
-                            .get(&owner_record.directory_sequence)
-                            .and_then(|analysis| match analysis {
-                                TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                                _ => None,
-                            })
+                        trailing_groups(trailing_pointer_analysis, owner_record.directory_sequence)
                             .is_some_and(|groups| {
                                 groups
                                     .properties()
                                     .iter()
                                     .filter(|sequence| {
-                                        entries.get(sequence).is_some_and(|property| {
+                                        entries.get(**sequence).is_some_and(|property| {
                                             property.entity_type == 406 && property.form == 33
                                         })
                                     })
@@ -2639,7 +2404,7 @@ pub(super) fn project(
                 });
                 owners.len() == 1
                     && entries
-                        .get(&owners[0])
+                        .get(owners[0])
                         .is_some_and(|owner| owner.entity_type == 404)
                     && unique_identity
                     && sole_sheet_id
@@ -2647,13 +2412,13 @@ pub(super) fn project(
             34 => {
                 owners.len() == 1
                     && entries
-                        .get(&owners[0])
+                        .get(owners[0])
                         .is_some_and(|owner| owner.entity_type == 212)
             }
             35 => {
                 owners.len() == 1
                     && entries
-                        .get(&owners[0])
+                        .get(owners[0])
                         .is_some_and(|owner| matches!(owner.entity_type, 212 | 312))
             }
             36 => {
@@ -2663,7 +2428,7 @@ pub(super) fn project(
                 !owners.is_empty()
                     && owners.iter().all(|owner| {
                         entries
-                            .get(owner)
+                            .get(*owner)
                             .and_then(|owner| closure_owner_dimension(owner.entity_type))
                             == arity
                     })
@@ -2671,6 +2436,17 @@ pub(super) fn project(
             _ => true,
         };
         if fields_valid && attachment_valid && reference_designator_valid && owner_kind_valid {
+            if noncanonical_unattached_file_list || noncanonical_generic_data_subordinate {
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    crate::loss::IgesLossCode::DirectoryMetadataNoncanonical,
+                    format_args!(
+                        "Directory D{} Type 406 Form {} subordinate switch is noncanonical; property retained",
+                        entry.sequence, entry.form
+                    ),
+                );
+            }
             decoded.insert(entry.sequence);
         } else {
             super::push_entity_finding(
@@ -2685,12 +2461,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 322 && matches!(entry.form, 0..=2))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let name_valid = matches!(
@@ -2700,62 +2472,32 @@ pub(super) fn project(
         let list_type_valid = record.integer(2).is_some_and(|value| {
             attribute_list_type_meaning(value, global.global_table()).is_some()
         });
-        let attribute_count = record.count(3).filter(|count| *count > 0);
-        let mut cursor = 4;
-        let mut attributes_valid = attribute_count.is_some();
+        let attributes = attribute_table::attributes(record, entry.form, record.parameter_end())
+            .map_or_else(Vec::new, |(attributes, _)| attributes);
         let mut attribute_types = BTreeSet::new();
-        let mut shape = Vec::new();
-        for _ in 0..attribute_count.unwrap_or_default() {
-            let attribute_type_valid = match record.integer(cursor) {
-                Some(value) if (0..=9999).contains(&value) => attribute_types.insert(value),
-                _ => false,
-            };
-            let data_type = record
-                .integer(cursor + 1)
-                .filter(|value| matches!(value, 0..=6));
-            let value_count = match record.value(cursor + 2) {
-                None | Some(TokenValue::Omitted) => record.integer_or(cursor + 2, 1).map(|_| 1),
-                Some(TokenValue::Integer(value)) => {
-                    usize::try_from(*value).ok().and_then(|count| {
-                        (entry.form == 0
-                            || cursor
-                                .checked_add(3)
-                                .and_then(|start| record.parameter_end().checked_sub(start))
-                                .is_some_and(|available| count <= available))
-                        .then_some(count)
-                    })
-                }
-                Some(TokenValue::Real(_) | TokenValue::String(_) | TokenValue::Unreadable(_)) => {
-                    None
-                }
-            };
-            cursor += 3;
-            attributes_valid &=
-                attribute_type_valid && data_type.is_some() && value_count.is_some();
-            if let Some(descriptor) = data_type.zip(value_count) {
-                shape.push(descriptor);
-            }
-            if entry.form != 0 {
-                for _ in 0..value_count.unwrap_or_default() {
-                    attributes_valid &= data_type.is_some_and(|data_type| {
-                        attribute_value_valid(record, cursor, data_type, &entries)
-                    });
-                    cursor += 1;
-                    if entry.form == 2 {
-                        attributes_valid &= record.integer_or(cursor, 0).is_some_and(|value| {
-                            value == 0
-                                || u32::try_from(value).ok().is_some_and(|sequence| {
-                                    entries
-                                        .get(&sequence)
-                                        .is_some_and(|target| target.entity_type == 312)
-                                })
+        let shape = attributes
+            .iter()
+            .map(|attribute| {
+                record
+                    .integer(attribute.at)
+                    .filter(|value| (0..=9999).contains(value) && attribute_types.insert(*value))?;
+                let data_type = record
+                    .integer(attribute.at + 1)
+                    .filter(|value| matches!(value, 0..=6))?;
+                let values_valid = attribute.values(entry.form).all(|value| {
+                    let template_valid = entry.form != 2
+                        || record.integer_or(value + 1, 0).is_some_and(|template| {
+                            template == 0
+                                || stated_target(template, &entries)
+                                    .is_some_and(|target| target.entity_type == 312)
                         });
-                        cursor += 1;
-                    }
-                }
-            }
-        }
-        if name_valid && list_type_valid && attributes_valid {
+                    template_valid && attribute_value_valid(record, value, data_type, &entries)
+                });
+                values_valid.then_some((data_type, attribute.count?))
+            })
+            .collect::<Option<Vec<_>>>()
+            .filter(|shape| !shape.is_empty());
+        if let Some(shape) = shape.filter(|_| name_valid && list_type_valid) {
             decoded.insert(entry.sequence);
             if entry.form == 0 {
                 attribute_shapes.insert(entry.sequence, shape);
@@ -2769,49 +2511,50 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 422 && matches!(entry.form, 0..=1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
-        let definition = entry
-            .structure
-            .checked_neg()
-            .and_then(|value| u32::try_from(value).ok())
-            .filter(|sequence| sequence % 2 == 1);
+        let definition = negated_sequence(entry.structure);
         let shape = definition.and_then(|sequence| attribute_shapes.get(&sequence));
-        let declared_row_count = if entry.form == 0 {
-            Some(1)
-        } else {
-            record.count(1).filter(|count| *count > 0)
-        };
-        let value_start = if entry.form == 0 { 1 } else { 2 };
-        let values_per_row = shape.and_then(|shape| {
-            shape
-                .iter()
-                .try_fold(0_usize, |total, (_, count)| total.checked_add(*count))
-        });
-        let row_count = declared_row_count
-            .zip(values_per_row)
-            .and_then(|(rows, width)| {
-                record
-                    .parameter_end()
-                    .checked_sub(value_start)
-                    .and_then(|available| (width == 0 || rows <= available / width).then_some(rows))
-            });
-        let mut cursor = value_start;
-        let mut values_valid = shape.is_some() && row_count.is_some();
-        for _ in 0..row_count.unwrap_or_default() {
-            for (data_type, count) in shape.into_iter().flatten() {
-                for _ in 0..*count {
-                    values_valid &= attribute_value_valid(record, cursor, *data_type, &entries);
-                    cursor += 1;
-                }
+        let states_rows = entry.form == 0 || record.integer(1).is_some_and(|count| count > 0);
+        let values = definition
+            .filter(|sequence| {
+                entries
+                    .get(*sequence)
+                    .is_some_and(|entry| entry.entity_type == 322 && entry.form == 0)
+            })
+            .and_then(|sequence| records.get(&sequence))
+            .map(|definition| {
+                let width =
+                    attribute_table::values_per_row(definition, definition.parameter_end())?;
+                attribute_table::instance_values(record, entry.form, width, record.parameter_end())
+            })
+            .transpose();
+        let values = match values {
+            Ok(values) => values,
+            Err(refusal) => {
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    crate::loss::IgesLossCode::AttributeTableCountUnstatable,
+                    format_args!("{}", refusal.message(entry.sequence)),
+                );
+                continue;
             }
-        }
+        };
+        let values_valid =
+            values
+                .zip(shape)
+                .filter(|_| states_rows)
+                .is_some_and(|(values, shape)| {
+                    let types = shape
+                        .iter()
+                        .flat_map(|(data_type, count)| std::iter::repeat_n(*data_type, *count));
+                    values.zip(types.cycle()).all(|(value, data_type)| {
+                        attribute_value_valid(record, value, data_type, &entries)
+                    })
+                });
         if values_valid {
             decoded.insert(entry.sequence);
         } else {
@@ -2829,12 +2572,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 316 && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let count = record.count(1).filter(|count| *count > 0);
@@ -2877,12 +2616,8 @@ pub(super) fn project(
     }
 
     for entry in directory.iter().filter(|entry| entry.entity_type == 302) {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let class_count = record.count(1).filter(|count| *count > 0);
@@ -2924,36 +2659,64 @@ pub(super) fn project(
 
     for entry in directory
         .iter()
-        .filter(|entry| entry.entity_type == 402 && matches!(entry.form, 1 | 7 | 14 | 15))
+        .filter(|entry| group_type(entry.entity_type, entry.form))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let count = record.count(1).filter(|count| *count > 0);
-        let members_valid = count.is_some_and(|count| {
-            (0..count).all(|index| {
-                record
-                    .integer(2 + index)
-                    .and_then(|value| u32::try_from(value).ok())
-                    .filter(|sequence| sequence % 2 == 1 && entries.contains_key(sequence))
-                    .is_some_and(|sequence| {
-                        !matches!(entry.form, 1 | 14)
-                            || records.get(&sequence).is_some_and(|member_record| {
-                                has_association_back_pointer(
-                                    member_record,
-                                    entry.sequence,
-                                    trailing_pointer_analysis,
-                                )
-                            })
-                    })
+        let member_sequences = count.and_then(|count| {
+            (0..count)
+                .map(|index| existing_pointer(record, 2 + index, &entries))
+                .collect::<Option<Vec<_>>>()
+        });
+        let Some(member_sequences) = member_sequences else {
+            super::push_entity_finding(
+                &mut losses,
+                entry,
+                format_args!("group member list or required association back pointer is invalid"),
+            );
+            continue;
+        };
+        if !matches!(entry.form, 1 | 14) {
+            decoded.insert(entry.sequence);
+            continue;
+        }
+        let all_have_back_pointer = member_sequences.iter().all(|sequence| {
+            records.get(sequence).is_some_and(|member_record| {
+                has_association_back_pointer(
+                    member_record,
+                    entry.sequence,
+                    trailing_pointer_analysis,
+                )
             })
         });
-        if members_valid {
+        if all_have_back_pointer {
+            decoded.insert(entry.sequence);
+            continue;
+        }
+        let missing_back_pointer_only = member_sequences.iter().all(|sequence| {
+            records.contains_key(sequence)
+                && matches!(
+                    trailing_pointer_analysis.get(sequence),
+                    None | Some(
+                        TrailingPointerAnalysis::Unambiguous(_)
+                            | TrailingPointerAnalysis::Ambiguous { candidates: 0, .. }
+                    )
+                )
+        });
+        if missing_back_pointer_only {
+            super::push_attributed_loss(
+                &mut losses,
+                entry,
+                crate::loss::IgesLossCode::DirectoryMetadataNoncanonical,
+                format_args!(
+                    "Directory D{} Type 402 Form {} group omits required member association back \
+                     pointer; group retained",
+                    entry.sequence, entry.form
+                ),
+            );
             decoded.insert(entry.sequence);
         } else {
             super::push_entity_finding(
@@ -2968,12 +2731,8 @@ pub(super) fn project(
         entry.entity_type == 402
             && matches!(entry.form, 2 | 5 | 6 | 8 | 9 | 10 | 11 | 12 | 13 | 16 | 21)
     }) {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let valid = type402_structure_valid(entry, global.global_table())
@@ -2993,6 +2752,7 @@ pub(super) fn project(
                     &entries,
                     &records,
                     trailing_pointer_analysis,
+                    &association_owners,
                 )
             };
         let recoverable_plane_relation = entry.form == 9
@@ -3004,7 +2764,7 @@ pub(super) fn project(
                 .is_some_and(|count| record.parameter_end() == 4 + count)
             && existing_pointer(record, 3, &entries).is_some_and(|parent| {
                 entries
-                    .get(&parent)
+                    .get(parent)
                     .is_some_and(|parent| parent.entity_type == 108 && parent.form == 1)
                     && records.get(&parent).is_some_and(|parent| {
                         has_association_back_pointer(
@@ -3020,7 +2780,7 @@ pub(super) fn project(
             }
             let parent = existing_pointer(record, 3, &entries).filter(|parent| {
                 entries
-                    .get(parent)
+                    .get(*parent)
                     .is_some_and(|parent| parent.entity_type == 108 && parent.form == 1)
             });
             if let (9, Some(parent)) = (entry.form, parent) {
@@ -3034,15 +2794,16 @@ pub(super) fn project(
                     &index,
                     LegacyPlaneSource {
                         entry,
+                        records: &records,
                         record,
                         parent,
                         trailing_pointer_analysis,
                     },
                     &entries,
-                    &records,
                     boundary_rules,
                     ctx,
                     sequences,
+                    &mut losses,
                 ) {
                     Ok(Some(LegacyFace {
                         draft,
@@ -3120,25 +2881,27 @@ pub(super) fn project(
             continue;
         };
         match entry.form {
-            1 => match plane_boundary_edge(
+            1 => match plane_boundary(
                 &index,
                 plane,
-                boundary_sequence,
+                plane.1,
+                (0, boundary_sequence),
                 &entries,
                 boundary_rules,
                 ctx,
             ) {
-                Ok(mut edge) => {
-                    edge.id = crate::ids::edge(&stem);
-                    if let Some(ends) = &mut edge.ends {
+                Ok(mut boundary) => {
+                    boundary.edge.id = crate::ids::edge(&stem);
+                    if let Some(ends) = &mut boundary.edge.ends {
                         ends.end = ends.start.clone();
                     }
-                    let boundary_edges = vec![(0, edge)];
+                    let boundaries = vec![boundary];
+                    push_unresolved_plane_windings(&mut losses, entry, &boundaries);
                     let candidate = plane_face_draft(
                         entry.sequence,
                         entry.sequence,
                         &stem,
-                        boundary_edges,
+                        boundaries,
                         global.minimum_resolution_mm(),
                         sequences,
                         ctx,
@@ -3170,10 +2933,11 @@ pub(super) fn project(
                     );
                 }
             },
-            -1 => match plane_boundary_edge(
+            -1 => match plane_boundary(
                 &index,
                 plane,
-                boundary_sequence,
+                plane.1,
+                (0, boundary_sequence),
                 &entries,
                 boundary_rules,
                 ctx,
@@ -3207,7 +2971,7 @@ pub(super) fn project(
     }
 
     drop(index);
-    let mut commit_session = CommitSession::new(ir, ctx, None)?;
+    let mut commit_session = CommitSession::new(&mut *ir, ctx, None)?;
     let mut partial_faces = BTreeMap::new();
     let mut committed_faces = BTreeSet::new();
     for (entry, parent, face, mut candidate) in legacy_face_candidates {
@@ -3310,7 +3074,7 @@ pub(super) fn project(
                         .is_some_and(|target_flow| target_flow.form == flow.form)
                 })
                 && flow.continuations.iter().flatten().all(|target| {
-                    entries.get(target).is_some_and(|target_entry| {
+                    entries.get(*target).is_some_and(|target_entry| {
                         (flow.form == 18 && target_entry.form == 11)
                             || flows
                                 .get(target)
@@ -3336,12 +3100,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 416 && matches!(entry.form, 0..=4))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let nonempty_string = |index| record.string(index).is_some_and(|value| !value.is_empty());
@@ -3371,7 +3131,7 @@ pub(super) fn project(
         if let Some(target) = records
             .get(&entry.sequence)
             .and_then(|record| record.integer(1))
-            .and_then(|value| u32::try_from(value).ok())
+            .and_then(stated_sequence)
         {
             array_targets.insert(entry.sequence, target);
         }
@@ -3382,19 +3142,14 @@ pub(super) fn project(
         .iter()
         .filter(|entry| matches!(entry.entity_type, 412 | 414) && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let target_valid = array_targets.get(&entry.sequence).is_some_and(|target| {
-            target % 2 == 1
-                && entries
-                    .get(target)
-                    .is_some_and(|base| array_base_type(base.entity_type, base.form))
+            entries
+                .get(*target)
+                .is_some_and(|base| array_base_type(base.entity_type, base.form))
         });
         let cyclic = cyclic_arrays.contains(&entry.sequence);
         let transform_valid =
@@ -3438,7 +3193,8 @@ pub(super) fn project(
                 }
         };
         if target_valid && !cyclic && transform_valid && fields_valid {
-            decoded.insert(entry.sequence);
+            // Leave valid Type 412/414 arrays out of `decoded` so the reader
+            // reports EntityRetainedUnprojected until neutral copies are emitted.
         } else {
             super::push_entity_finding(
                 &mut losses,
@@ -3454,23 +3210,16 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 132 && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let position_valid = (1..=3).all(|index| record.number(index).is_some());
         let optional_pointer_valid = |index: usize, entity_type: Option<i64>| {
             record.integer_or(index, 0).is_some_and(|value| {
                 value == 0
-                    || u32::try_from(value).ok().is_some_and(|sequence| {
-                        sequence % 2 == 1
-                            && entries.get(&sequence).is_some_and(|target| {
-                                entity_type.is_none_or(|expected| target.entity_type == expected)
-                            })
+                    || stated_target(value, &entries).is_some_and(|target| {
+                        entity_type.is_none_or(|expected| target.entity_type == expected)
                     })
             })
         };
@@ -3494,12 +3243,8 @@ pub(super) fn project(
             .is_some_and(|value| matches!(value, 0..=1));
         let owner_valid = record.integer_or(14, 0).is_some_and(|value| {
             value == 0
-                || u32::try_from(value).ok().is_some_and(|sequence| {
-                    sequence % 2 == 1
-                        && entries
-                            .get(&sequence)
-                            .is_some_and(|target| matches!(target.entity_type, 320 | 420))
-                })
+                || stated_target(value, &entries)
+                    .is_some_and(|target| matches!(target.entity_type, 320 | 420))
         });
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
@@ -3534,18 +3279,11 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 430 && matches!(entry.form, 0 | 1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
-        let target = record.integer(1).and_then(|value| {
-            let sequence = u32::try_from(value).ok()?;
-            (sequence % 2 == 1).then_some(sequence)
-        });
+        let target = super::pointer(record, 1);
         if let Some(target) = target {
             solid_instances.insert(entry.sequence, target);
         } else {
@@ -3562,21 +3300,17 @@ pub(super) fn project(
         .map(|(&instance, &solid)| (instance, [solid]));
     let cyclic_instances: BTreeSet<u32> = keyed_cycles(instanced).unordered().collect();
     for (sequence, target) in &solid_instances {
-        let entry = entries[sequence];
-        let target_valid = entries.get(target).is_some_and(|target_entry| {
-            if entry.form == 1 {
-                target_entry.entity_type == 186
-            } else {
-                matches!(
-                    target_entry.entity_type,
-                    150 | 152 | 154 | 156 | 158 | 160 | 162 | 164 | 168 | 180 | 184 | 430
-                )
-            }
+        let Some(entry) = entries.get(*sequence).copied() else {
+            continue;
+        };
+        let target_valid = entries.get(*target).is_some_and(|target_entry| {
+            solid_instance_target_type(entry.form, target_entry.entity_type)
         });
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
         if target_valid && transform_valid && !cyclic_instances.contains(sequence) {
-            decoded.insert(*sequence);
+            // Leave valid Type 430 instances out of `decoded` so the reader
+            // reports EntityRetainedUnprojected until neutral copies are emitted.
         } else {
             super::push_entity_finding(
                 &mut losses,
@@ -3590,12 +3324,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 184 && matches!(entry.form, 0 | 1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let Some(count) = record.count(1).filter(|count| *count > 0) else {
@@ -3610,14 +3340,12 @@ pub(super) fn project(
         let mut items_valid = true;
         for index in 0..count {
             let Some(item) = (|| {
-                let item = record.integer(2 + index).and_then(|value| {
-                    let sequence = u32::try_from(value).ok()?;
-                    (sequence % 2 == 1).then_some(sequence)
-                })?;
-                let transformation = record
-                    .integer(2 + count + index)
-                    .and_then(|value| u32::try_from(value).ok())?;
-                (transformation == 0 || transformation % 2 == 1).then_some((item, transformation))
+                let item = super::pointer(record, 2 + index)?;
+                let transformation = match record.integer(2 + count + index)? {
+                    0 => 0,
+                    value => stated_sequence(value)?,
+                };
+                Some((item, transformation))
             })() else {
                 items_valid = false;
                 break;
@@ -3647,32 +3375,30 @@ pub(super) fn project(
     });
     let cyclic_assemblies: BTreeSet<u32> = keyed_cycles(assembled).unordered().collect();
     for (sequence, assembly) in &assemblies {
-        let entry = entries[sequence];
+        let Some(entry) = entries.get(*sequence).copied() else {
+            continue;
+        };
         let has_brep = assembly.items.iter().any(|(item, _)| {
             entries
-                .get(item)
+                .get(*item)
                 .is_some_and(|target| target.entity_type == 186)
         });
         let mut items_valid = true;
         for (item, transformation) in &assembly.items {
-            let item_valid = entries.get(item).is_some_and(|target| {
-                matches!(
-                    target.entity_type,
-                    150 | 152 | 154 | 156 | 158 | 160 | 162 | 164 | 168 | 180 | 184 | 430
-                ) || (assembly.form == 1 && target.entity_type == 186)
-            });
+            let item_valid = entries
+                .get(*item)
+                .is_some_and(|target| assembly_item_type(assembly.form, target.entity_type));
             let transform_valid = if *transformation == 0 {
                 true
             } else if entries
-                .get(transformation)
+                .get(*transformation)
                 .is_some_and(|target| target.entity_type == 124)
             {
                 match resolve_transform(
                     i64::from(*transformation),
                     &entries,
                     &records,
-                    global.length_factor_mm(),
-                    global.real_precision(),
+                    global.matrix_context(),
                     &mut BTreeSet::new(),
                     ctx,
                 ) {
@@ -3705,463 +3431,34 @@ pub(super) fn project(
                     "solid-assembly use flag, form, members, transforms, or acyclicity is invalid"
                 ),
             );
-            continue;
         }
-        decoded.insert(*sequence);
+        // Leave valid Type 184 assemblies out of `decoded` so the reader
+        // reports EntityRetainedUnprojected until neutral trees are emitted.
     }
 
-    let mut definitions = BTreeMap::new();
-    let mut definition_fields_valid = BTreeSet::new();
-    for entry in directory
-        .iter()
-        .filter(|entry| entry.entity_type == 308 && entry.form == 0)
-    {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
-            continue;
-        };
-        let depth = record
-            .integer(1)
-            .and_then(|value| usize::try_from(value).ok());
-        let name_valid = record.string(2).is_some_and(|name| !name.is_empty());
-        let count = record.count(3);
-        let members = match count {
-            Some(count) => definition_members(record, count),
-            None => None,
-        };
-        let (Some(depth), Some(members)) = (depth, members) else {
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("subfigure depth, member count, or member pointer is invalid"),
-            );
-            continue;
-        };
-        definitions.insert(entry.sequence, SubfigureDefinition { depth, members });
-        if name_valid
-            && subfigure_definition_directory_fields_valid(entry, global.global_table())
-            && subfigure_definition_label_display_valid(entry, &entries)
-            && subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?
-        {
-            definition_fields_valid.insert(entry.sequence);
-        }
-    }
+    let (placement_rejections, root_occurrences) = subfigures::project(
+        ir,
+        &subfigures::Sources {
+            directory,
+            entries: &entries,
+            records: &records,
+            global,
+            sequences,
+            trailing_pointer_analysis,
+        },
+        &mut decoded,
+        &mut losses,
+        ctx,
+    )?;
 
-    let mut instances = BTreeMap::new();
-    let mut instance_fields_valid = BTreeSet::new();
-    // The placement failure of each parsed Type 408 or Type 420 instance.
-    let mut placement_failures = BTreeMap::<u32, PlacementFailure>::new();
-    // The parsed Type 420 instances whose own fields or connect-point list
-    // break their rules.
-    let mut network_instance_fields_damaged = BTreeSet::new();
-    for entry in directory
-        .iter()
-        .filter(|entry| entry.entity_type == 408 && entry.form == 0)
-    {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            placement_rejections.insert(entry.sequence, PlacementRejection::MissingRecord);
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
-            continue;
-        };
-        let definition = record.integer(1).and_then(|value| {
-            let sequence = u32::try_from(value).ok()?;
-            (sequence % 2 == 1 && definitions.contains_key(&sequence)).then_some(sequence)
-        });
-        let placement = match placement_affine(
-            entry,
-            record,
-            &entries,
-            &records,
-            global.length_factor_mm(),
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(_) => None,
-            Err(error) => Some(error.non_resource()?),
-        };
-        if placement.is_some() {
-            placement_rejections.insert(entry.sequence, PlacementRejection::InvalidPlacement);
-        }
-        let placement_damaged = placement
-            .as_ref()
-            .is_some_and(|failure| failure.cause() == Cause::Unreadable);
-        let Some(definition) = definition else {
-            placement_rejections
-                .entry(entry.sequence)
-                .or_insert(PlacementRejection::InvalidDefinition);
-            super::push_entity_loss_needing(
-                &mut losses,
-                entry,
-                super::pointer(record, 1).filter(|target| {
-                    !placement_damaged
-                        && entries
-                            .get(target)
-                            .is_none_or(|target| target.entity_type == 308)
-                }),
-                Cause::Unreadable,
-                format_args!("subfigure-instance definition pointer is invalid"),
-            );
-            continue;
-        };
-        instances.insert(entry.sequence, definition);
-        match placement {
-            Some(failure) => {
-                placement_failures.insert(entry.sequence, failure);
-            }
-            None => {
-                instance_fields_valid.insert(entry.sequence);
-            }
-        }
-    }
-
-    let mut network_definitions = BTreeMap::new();
-    let mut network_definition_fields_valid = BTreeSet::new();
-    for entry in directory
-        .iter()
-        .filter(|entry| entry.entity_type == 320 && entry.form == 0)
-    {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
-            continue;
-        };
-        let depth = record
-            .integer(1)
-            .and_then(|value| usize::try_from(value).ok());
-        let name_valid = record.string(2).is_some_and(|name| !name.is_empty());
-        let member_count = record.count(3);
-        let members = match member_count {
-            Some(count) => definition_members(record, count),
-            None => None,
-        };
-        let Some((depth, member_count, members)) = depth
-            .zip(member_count)
-            .zip(members)
-            .map(|((depth, member_count), members)| (depth, member_count, members))
-        else {
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("network definition header or member list is invalid"),
-            );
-            continue;
-        };
-        let type_flag_valid = record
-            .integer(4 + member_count)
-            .is_some_and(|value| matches!(value, 0..=2));
-        let designator_valid = record.string_or_empty(5 + member_count).is_some();
-        let display_valid = record.integer_or(6 + member_count, 0).is_some_and(|value| {
-            value == 0
-                || u32::try_from(value).ok().is_some_and(|sequence| {
-                    entries
-                        .get(&sequence)
-                        .is_some_and(|target| target.entity_type == 312)
-                })
-        });
-        let Some(connect_points) = network_connect_points(
-            record,
-            7 + member_count,
-            8 + member_count,
-            &entries,
-            global.global_table(),
-        ) else {
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("network definition connect-point count is invalid"),
-            );
-            continue;
-        };
-        network_definitions.insert(
-            entry.sequence,
-            NetworkDefinition {
-                depth,
-                members,
-                connect_points,
-            },
-        );
-        if name_valid
-            && type_flag_valid
-            && designator_valid
-            && display_valid
-            && subfigure_definition_directory_fields_valid(entry, global.global_table())
-            && subfigure_definition_label_display_valid(entry, &entries)
-            && subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?
-        {
-            network_definition_fields_valid.insert(entry.sequence);
-        }
-    }
-
-    let mut network_instances = BTreeMap::new();
-    let mut network_instance_fields_valid = BTreeSet::new();
-    for entry in directory
-        .iter()
-        .filter(|entry| entry.entity_type == 420 && entry.form == 0)
-    {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            placement_rejections.insert(entry.sequence, PlacementRejection::MissingRecord);
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
-            continue;
-        };
-        let definition = record.integer(1).and_then(|value| {
-            let sequence = u32::try_from(value).ok()?;
-            network_definitions
-                .contains_key(&sequence)
-                .then_some(sequence)
-        });
-        let type_flag_valid = record
-            .integer_or(8, 0)
-            .is_some_and(|value| matches!(value, 0..=2));
-        let designator_valid = record.string_or_empty(9).is_some();
-        let display_valid = record.integer_or(10, 0).is_some_and(|value| {
-            value == 0
-                || u32::try_from(value).ok().is_some_and(|sequence| {
-                    entries
-                        .get(&sequence)
-                        .is_some_and(|target| target.entity_type == 312)
-                })
-        });
-        let connect_points =
-            network_connect_points(record, 11, 12, &entries, global.global_table());
-        let placement = match placement_affine(
-            entry,
-            record,
-            &entries,
-            &records,
-            global.length_factor_mm(),
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(_) => None,
-            Err(error) => Some(error.non_resource()?),
-        };
-        if placement.is_some() {
-            placement_rejections.insert(entry.sequence, PlacementRejection::InvalidPlacement);
-        }
-        let placement_damaged = placement
-            .as_ref()
-            .is_some_and(|failure| failure.cause() == Cause::Unreadable);
-        let connect_points_valid = connect_points.is_some();
-        let (Some(definition), Some(connect_points)) = (definition, connect_points) else {
-            placement_rejections
-                .entry(entry.sequence)
-                .or_insert_with(|| match definition {
-                    Some(definition) => PlacementRejection::InvalidMetadata { definition },
-                    None => PlacementRejection::InvalidDefinition,
-                });
-            super::push_entity_loss_needing(
-                &mut losses,
-                entry,
-                super::pointer(record, 1).filter(|target| {
-                    definition.is_none()
-                        && entries
-                            .get(target)
-                            .is_none_or(|target| target.entity_type == 320)
-                        && connect_points_valid
-                        && !placement_damaged
-                        && type_flag_valid
-                        && designator_valid
-                        && display_valid
-                }),
-                Cause::Unreadable,
-                format_args!("network instance definition or count is invalid"),
-            );
-            continue;
-        };
-        network_instances.insert(
-            entry.sequence,
-            NetworkInstance {
-                definition,
-                connect_points,
-            },
-        );
-        if !(type_flag_valid && designator_valid && display_valid) {
-            network_instance_fields_damaged.insert(entry.sequence);
-        } else if let Some(failure) = placement {
-            placement_failures.insert(entry.sequence, failure);
-        } else {
-            network_instance_fields_valid.insert(entry.sequence);
-        }
-    }
-
-    // How a definition of depth `depth` holds its member `member`.
-    let member = |member: u32, depth: usize| {
-        let Some(member_entry) = entries.get(&member) else {
-            return Member::Needed(member);
-        };
-        let (fields_valid, child_depth) = match member_entry.entity_type {
-            408 => {
-                let Some(definition) = instances.get(&member) else {
-                    return Member::Needed(member);
-                };
-                (
-                    instance_fields_valid.contains(&member)
-                        && definition_fields_valid.contains(definition),
-                    definitions.get(definition).map(|child| child.depth),
-                )
-            }
-            420 => {
-                let Some(instance) = network_instances.get(&member) else {
-                    return Member::Needed(member);
-                };
-                (
-                    network_instance_fields_valid.contains(&member)
-                        && network_definition_fields_valid.contains(&instance.definition),
-                    network_definitions
-                        .get(&instance.definition)
-                        .map(|child| child.depth),
-                )
-            }
-            _ => return Member::Held,
-        };
-        match child_depth {
-            Some(child_depth) if child_depth >= depth => Member::TooDeep(member),
-            Some(_) if fields_valid => Member::Held,
-            _ => Member::Needed(member),
-        }
-    };
-    for (sequence, definition) in &definitions {
-        let entry = entries[sequence];
-        let members = definition
-            .members
-            .iter()
-            .map(|sequence| member(*sequence, definition.depth))
-            .collect::<Vec<_>>();
-        settle_definition(
-            &mut losses,
-            &mut decoded,
-            entry,
-            definition_fields_valid.contains(sequence),
-            &members,
-            "subfigure",
-        );
-    }
-    for (sequence, definition_sequence) in &instances {
-        let entry = entries[sequence];
-        if instance_fields_valid.contains(sequence)
-            && definition_fields_valid.contains(definition_sequence)
-            && decoded.contains(definition_sequence)
-        {
-            decoded.insert(*sequence);
-            continue;
-        }
-        placement_rejections
-            .entry(*sequence)
-            .or_insert(PlacementRejection::InvalidDefinition);
-        match placement_failures.get(sequence) {
-            Some(failure) => super::push_entity_loss_needing(
-                &mut losses,
-                entry,
-                failure.needs(),
-                failure.cause(),
-                format_args!("subfigure-instance placement is invalid: {failure}"),
-            ),
-            None => super::push_entity_loss_needing(
-                &mut losses,
-                entry,
-                Some(*definition_sequence),
-                Cause::Undecoded,
-                format_args!("subfigure-instance definition D{definition_sequence} is not decoded"),
-            ),
-        }
-    }
-    for (sequence, definition) in &network_definitions {
-        let entry = entries[sequence];
-        let members = definition
-            .members
-            .iter()
-            .map(|sequence| member(*sequence, definition.depth))
-            .collect::<Vec<_>>();
-        settle_definition(
-            &mut losses,
-            &mut decoded,
-            entry,
-            network_definition_fields_valid.contains(sequence),
-            &members,
-            "network",
-        );
-    }
-    for (sequence, instance) in &network_instances {
-        let entry = entries[sequence];
-        let connectivity_valid =
-            network_definitions
-                .get(&instance.definition)
-                .is_some_and(|definition| {
-                    network_connectivity_valid(
-                        &definition.connect_points,
-                        &instance.connect_points,
-                        global.global_table(),
-                    )
-                });
-        if network_instance_fields_valid.contains(sequence)
-            && connectivity_valid
-            && decoded.contains(&instance.definition)
-        {
-            decoded.insert(*sequence);
-            continue;
-        }
-        placement_rejections.entry(*sequence).or_insert(
-            if decoded.contains(&instance.definition) {
-                PlacementRejection::InvalidMetadata {
-                    definition: instance.definition,
-                }
-            } else {
-                PlacementRejection::InvalidDefinition
-            },
-        );
-        if network_instance_fields_damaged.contains(sequence) || !connectivity_valid {
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("network instance fields or connection list is invalid"),
-            );
-        } else if let Some(failure) = placement_failures.get(sequence) {
-            super::push_entity_loss_needing(
-                &mut losses,
-                entry,
-                failure.needs(),
-                failure.cause(),
-                format_args!("network instance placement is invalid: {failure}"),
-            );
-        } else {
-            super::push_entity_loss_needing(
-                &mut losses,
-                entry,
-                Some(instance.definition),
-                Cause::Undecoded,
-                format_args!(
-                    "network instance definition D{} is not decoded",
-                    instance.definition
-                ),
-            );
-        }
-    }
-
-    Ok((ProjectionOutcome { decoded, losses }, placement_rejections))
+    Ok(StructureProjection {
+        outcome: ProjectionOutcome { decoded, losses },
+        placement_rejections,
+        root_occurrences,
+    })
 }
 
+mod subfigures;
+pub(crate) use subfigures::definition_member_pointers;
 #[cfg(test)]
 mod tests;

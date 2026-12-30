@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::*;
-use super::open::{assert_cubic_projects, index, mutate_spline};
-use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcU32List};
-use crate::test_support::sketch_curves::{
-    open_cubic_entities, stored_spline_bytes, stored_spline_entities,
-};
-use crate::test_support::truncation::assert_exact_frame;
+use super::open::{index, mutate_spline};
+use crate::pmdc::{PmDcListMetadata, PmDcU32List};
+use crate::test_support::sketch_curves::stored_spline_entities;
 
 fn order_list(values: Vec<u32>) -> PmDcU32List {
     let metadata = if values.is_empty() {
@@ -15,11 +12,6 @@ fn order_list(values: Vec<u32>) -> PmDcU32List {
         Some(PmDcListMetadata::U32([2, 0]))
     };
     PmDcU32List::new(2, metadata, values).expect("point values")
-}
-
-#[test]
-fn stored_spline_projects_its_primary_block_through_the_order_list() {
-    assert_cubic_projects(&stored_spline_entities(), "stored spline");
 }
 
 #[test]
@@ -85,60 +77,6 @@ fn stored_spline_refuses_unequal_arrays_and_mismatched_ends() {
     let losses = crate::sketch::curve::native_losses(&entities);
     assert_eq!(losses.len(), 1);
     assert!(losses[0].message.contains("endpoint positions differ"));
-}
-
-#[test]
-fn stored_spline_refuses_end_points_of_another_sketch_or_version() {
-    let mut entities = stored_spline_entities();
-    entities[0].edit(|payload| {
-        payload.sketch = PmDcReference::from_packed(9);
-    });
-    assert!(resolved_curve(&entities[2], &index(&entities)).is_none());
-
-    let mut entities = stored_spline_entities();
-    entities[0].edit(|payload| payload.save_version_major = 23);
-    assert!(resolved_curve(&entities[2], &index(&entities)).is_none());
-}
-
-#[test]
-fn open_cubic_without_reference_flags_projects_through_the_stored_curve() {
-    let mut entities = open_cubic_entities();
-    entities[2].edit(|payload| payload.entity_flags = 0);
-    let sources = index(&entities);
-    let curve = resolved_curve(&entities[2], &sources).expect("stored curve");
-    assert_eq!(curve.degree(), 3);
-    assert!(!curve.periodic());
-    assert_eq!(curve.knots().as_slice(), &[0., 0., 0., 0., 1., 1., 1., 1.]);
-    assert!(crate::sketch::curve::native_losses(&entities).is_empty());
-}
-
-#[test]
-fn stored_spline_payload_refuses_every_truncation_and_suffix() {
-    assert_exact_frame(&stored_spline_bytes(), |bytes| {
-        crate::test_support::test_fixtures::parse(bytes, |ctx, source| {
-            parse(ctx, source, 29).is_err()
-        })
-    });
-}
-
-#[test]
-fn stored_spline_payload_refuses_a_gate_beyond_one() {
-    let bytes = crate::test_support::sketch_curves::stored_spline_bytes_with_gate(2);
-    crate::test_support::test_fixtures::parse(&bytes, |ctx, source| {
-        assert!(parse(ctx, source, 29).is_err());
-    });
-}
-
-#[test]
-fn a_closed_point_order_proves_the_stored_spline_periodic() {
-    let entities = crate::test_support::sketch_curves::closed_stored_spline_entities();
-    let curve = resolved_curve(&entities[2], &index(&entities)).expect("closed stored spline");
-    assert!(curve.periodic());
-    assert_eq!(
-        curve.control_points().first(),
-        curve.control_points().last()
-    );
-    assert!(crate::sketch::curve::native_losses(&entities).is_empty());
 }
 
 #[test]

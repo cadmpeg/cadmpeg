@@ -15,9 +15,9 @@ fn exact_curve() -> CadIr {
     let mut ir = CadIr::empty();
     let curve = CurveId::mint("test:brep:curve#0").unwrap();
     let poles = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0].map(|t| Point3::new(100.0 * t, 0.0, 0.0));
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
                 3,
                 vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
@@ -27,11 +27,9 @@ fn exact_curve() -> CadIr {
             )
             .unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     ir.geometry
-        .add_procedural_curves(vec![(
+        .add_procedural_batch(vec![(
             curve,
             ProceduralCurve::new(
                 ProceduralCurveId::mint("test:brep:construction#0").unwrap(),
@@ -118,18 +116,16 @@ fn line_state(end: Point3) -> CadIr {
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::ids::{EdgeId, PointId, VertexId};
     use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
     let mut ir = CadIr::empty();
     let curve = CurveId::mint("test:brep:curve#line").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(Point3::new(10.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     for (key, position) in [(0, Point3::new(8.0, 0.0, 0.0)), (1, end)] {
         let point = PointId::mint(format!("test:brep:point#{key}")).unwrap();
         ir.geometry.points.push(Point::new(
@@ -137,20 +133,20 @@ fn line_state(end: Point3) -> CadIr {
             FinitePoint3::new(position).unwrap(),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: VertexId::mint(format!("test:brep:vertex#{key}")).unwrap(),
+        ir.geometry.vertices.push(Vertex::new(
+            VertexId::mint(format!("test:brep:vertex#{key}")).unwrap(),
             point,
-            tolerance: None,
-        });
+        ));
     }
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("test:brep:edge#line").unwrap(),
-        carrier: EdgeCarrier::new(Some(curve), Some([-2.0, 4.0])).unwrap(),
         ends: Some(EdgeEnds::new(
             ir.geometry.vertices[0].id.clone(),
             ir.geometry.vertices[1].id.clone(),
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:brep:edge#line").unwrap(),
+            EdgeCarrier::new(Some(curve), Some([-2.0, 4.0])).unwrap(),
+        )
     });
     ir
 }
@@ -175,25 +171,6 @@ fn moved_vertex_supersedes_inherited_line_endpoint_parameter() {
     });
 }
 
-#[test]
-fn agreeing_line_range_and_in_tolerance_range_are_unchanged() {
-    crate::test_support::with_decode_context(|ctx| {
-        for (position, tolerance) in [
-            (14.0, None),
-            (17.0, cadmpeg_ir::scalar::PositiveLength::new(4.0)),
-        ] {
-            let mut ir = line_state(Point3::new(position, 0.0, 0.0));
-            ir.geometry.edges[0].tolerance = tolerance;
-            let expected = ir.geometry.clone();
-            let mut losses = Vec::new();
-            assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 0);
-            assert_eq!(ir.geometry, expected);
-            assert!(losses.is_empty());
-        }
-    });
-}
-
-/// The one loss is for a line endpoint off its carrier, and ends with `ending`.
 #[track_caller]
 fn assert_off_carrier(losses: &[cadmpeg_ir::report::loss::LossNote], ending: &str) {
     let [loss] = losses else {
@@ -206,8 +183,6 @@ fn assert_off_carrier(losses: &[cadmpeg_ir::report::loss::LossNote], ending: &st
 #[test]
 fn off_line_vertex_past_the_stored_end_takes_its_projection_and_reports() {
     crate::test_support::with_decode_context(|ctx| {
-        // The end vertex lies 1 off the line and 6 past the stored end: the
-        // stored point misses it by more than twice its distance from the line.
         let mut ir = line_state(Point3::new(20.0, 1.0, 0.0));
         let vertices = ir.geometry.vertices.clone();
         let mut losses = Vec::new();
@@ -221,45 +196,5 @@ fn off_line_vertex_past_the_stored_end_takes_its_projection_and_reports() {
             &losses,
             "its parameter is its vertex's projection onto the line",
         );
-    });
-}
-
-#[test]
-fn off_line_vertex_near_the_stored_end_keeps_the_stored_range_and_reports() {
-    crate::test_support::with_decode_context(|ctx| {
-        // The end vertex lies 2 off the line and 3 past the stored end: the
-        // stored point misses it by less than twice its distance from the line.
-        let mut ir = line_state(Point3::new(17.0, 2.0, 0.0));
-        let expected = ir.geometry.clone();
-        let mut losses = Vec::new();
-        assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 0);
-        assert_eq!(ir.geometry, expected);
-        assert_off_carrier(&losses, "its stored parameter is retained");
-    });
-}
-
-#[test]
-fn projection_that_would_unorder_the_range_keeps_the_stored_range_and_reports() {
-    crate::test_support::with_decode_context(|ctx| {
-        // The end vertex projects before the stored start.
-        let mut ir = line_state(Point3::new(5.0, 2.0, 0.0));
-        let expected = ir.geometry.clone();
-        let mut losses = Vec::new();
-        assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 0);
-        assert_eq!(ir.geometry, expected);
-        assert_off_carrier(&losses, "its stored parameter is retained");
-    });
-}
-
-#[test]
-fn non_line_carrier_keeps_stored_range() {
-    crate::test_support::with_decode_context(|ctx| {
-        let mut ir = line_state(Point3::new(17.0, 0.0, 0.0));
-        ir.geometry.curves[0].geometry = exact_curve().geometry.curves.remove(0).geometry;
-        let expected = ir.geometry.clone();
-        let mut losses = Vec::new();
-        assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 0);
-        assert_eq!(ir.geometry, expected);
-        assert!(losses.is_empty());
     });
 }

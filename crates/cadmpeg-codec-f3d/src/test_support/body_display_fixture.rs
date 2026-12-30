@@ -8,20 +8,16 @@ use super::streams_fixture::{
     GeneratedDesignMetastreamVariant,
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
+use cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 
-/// The display members and the registration of the body-presentation record.
 #[derive(Clone, Copy)]
 pub(crate) struct Display {
     pub(crate) version: u32,
-    /// The display flag byte.
     pub(crate) flag: u8,
     pub(crate) opacity: f32,
-    /// Whether the archive holds the appearance of the body.
     pub(crate) appearance: bool,
 }
 
-/// The byte `1`, the display flag, the run of four f64 `-1`, and the opacity.
 pub(crate) fn display_members(flag: u8, opacity: f32) -> Vec<u8> {
     let mut members = vec![1, flag];
     for _ in 0..4 {
@@ -31,8 +27,6 @@ pub(crate) fn display_members(flag: u8, opacity: f32) -> Vec<u8> {
     members
 }
 
-/// An archive with one body whose body-presentation record stores `display`
-/// after its entity header.
 pub(crate) fn f3d_with_body_display(smbh: &[u8], display: Display) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_bulkstream();
     let mut entity_id = Vec::new();

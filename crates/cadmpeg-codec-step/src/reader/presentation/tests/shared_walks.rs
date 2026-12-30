@@ -11,9 +11,6 @@ use crate::parse::Exchange;
 const LEVELS: u64 = 40;
 const TOP: u64 = LEVELS + 1;
 
-/// `#1` is `bottom`; `#2` to `#{TOP}` are `set` records that each name the
-/// one before twice, so a walk that revisits shared records takes
-/// `2^LEVELS` steps.
 fn doubling_source(set: &str, bottom: &str) -> String {
     let mut source = format!("ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1={bottom};");
     for id in 2..=TOP {

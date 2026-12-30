@@ -13,9 +13,9 @@ use super::surface_curves::{ProjectionTail, SpringLayout, SpringPcurve, SpringSu
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::Vector3;
 use crate::scalar::FiniteReal;
-use crate::topology::ParameterInterval;
-use crate::units::{FinitePoint3, FiniteVector3};
-use crate::units::{FiniteVector, UnitVector3};
+use crate::scalar::ParameterInterval;
+use crate::scalar::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FiniteVector, UnitVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -30,8 +30,6 @@ fn admit_base_endpoint(value: Option<f64>) -> Result<Option<FiniteReal>, Procedu
         .transpose()
 }
 
-const EPS_OFFSET_PLANE_NORMAL: f64 = 1.0e-10;
-
 /// Admitted surface offset curve parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -40,6 +38,7 @@ const EPS_OFFSET_PLANE_NORMAL: f64 = 1.0e-10;
     schemars(with = "SurfaceOffsetCurveConstructionWire")
 )]
 #[serde(try_from = "SurfaceOffsetCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SurfaceOffsetCurveConstruction {
     /// Shared first two support pairs.
     context: IntcurveSupportContext,
@@ -233,6 +232,7 @@ impl TryFrom<SurfaceOffsetCurveConstructionWire> for SurfaceOffsetCurveConstruct
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "DeformableCurveConstructionWire"))]
 #[serde(try_from = "DeformableCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct DeformableCurveConstruction {
     /// Shared cache-first support context.
     context: IntcurveSupportContext,
@@ -347,6 +347,7 @@ impl TryFrom<DeformableCurveConstructionWire> for DeformableCurveConstruction {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "OffsetCurveConstructionWire"))]
 #[serde(try_from = "OffsetCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct OffsetCurveConstruction {
     /// Curve this curve is offset from.
     source: CurveId,
@@ -415,9 +416,9 @@ impl OffsetCurveConstruction {
     pub fn along_direction(
         source: CurveId,
         distance: FiniteReal,
-        direction: crate::units::UnitVector3,
+        direction: crate::scalar::UnitVector3,
         support: Option<SurfaceId>,
-        parameter_range: crate::topology::IncreasingParameterInterval,
+        parameter_range: crate::scalar::IncreasingParameterInterval,
     ) -> Self {
         Self {
             source,
@@ -442,7 +443,7 @@ impl OffsetCurveConstruction {
     ) -> Result<Self, ProceduralGeometryError> {
         let side = side.admit().filter(|side| match side {
             OffsetSide::PlaneNormal { normal } => {
-                (normal.norm() - 1.0).abs() <= EPS_OFFSET_PLANE_NORMAL
+                crate::scalar::UnitVector3::new(normal.get()).is_some()
             }
             OffsetSide::Direction { direction, .. } => direction.norm() > 0.0,
         });
@@ -454,7 +455,7 @@ impl OffsetCurveConstruction {
     pub fn with_unit_plane_normal(
         source: CurveId,
         distance: f64,
-        normal: crate::units::UnitVector3,
+        normal: crate::scalar::UnitVector3,
         range: Option<CurveOffsetRange>,
     ) -> Result<Self, ProceduralGeometryError> {
         Self::with_admitted_side(
@@ -534,6 +535,7 @@ impl TryFrom<OffsetCurveConstructionWire> for OffsetCurveConstruction {
     schemars(with = "SpatialOffsetCurveConstructionWire")
 )]
 #[serde(try_from = "SpatialOffsetCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SpatialOffsetCurveConstruction {
     /// Curve being offset.
     source: CurveId,
@@ -645,6 +647,7 @@ impl TryFrom<SpatialOffsetCurveConstructionWire> for SpatialOffsetCurveConstruct
     schemars(with = "TwoSidedOffsetCurveConstructionWire")
 )]
 #[serde(try_from = "TwoSidedOffsetCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TwoSidedOffsetCurveConstruction {
     /// Shared surfaces, UV curves, interval, and discontinuity metadata.
     context: IntcurveSupportContext,
@@ -723,6 +726,7 @@ impl TryFrom<TwoSidedOffsetCurveConstructionWire> for TwoSidedOffsetCurveConstru
     schemars(with = "VectorOffsetCurveConstructionWire")
 )]
 #[serde(try_from = "VectorOffsetCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct VectorOffsetCurveConstruction {
     /// Curve being offset.
     source: CurveId,
@@ -810,6 +814,7 @@ impl TryFrom<VectorOffsetCurveConstructionWire> for VectorOffsetCurveConstructio
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "SubsetCurveConstructionWire"))]
 #[serde(try_from = "SubsetCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubsetCurveConstruction {
     /// Parent curve being restricted.
     source: CurveId,
@@ -842,22 +847,6 @@ struct SubsetCurveConstructionWire {
 }
 
 impl SubsetCurveConstruction {
-    /// Build from finite source endpoints, checking only their order.
-    pub fn from_finite_parts(
-        source: CurveId,
-        parameter_range: [crate::scalar::FiniteReal; 2],
-        sense: bool,
-        cache: Option<LegacyCache>,
-    ) -> Result<Self, ProceduralGeometryError> {
-        Ok(Self {
-            cache,
-            source,
-            parameter_range: ParameterInterval::from_finite_endpoints(parameter_range.into())
-                .map_err(ProceduralGeometryError::Payload)?,
-            sense,
-        })
-    }
-
     /// Admit the construction parameters.
     pub fn try_new(
         source: CurveId,
@@ -898,6 +887,7 @@ impl TryFrom<SubsetCurveConstructionWire> for SubsetCurveConstruction {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "SilhouetteCurveConstructionWire"))]
 #[serde(try_from = "SilhouetteCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SilhouetteCurveConstruction {
     /// Shared first two support pairs.
     context: IntcurveSupportContext,
@@ -940,7 +930,7 @@ impl SilhouetteCurveConstruction {
         context: IntcurveSupportContext,
         silhouette: SilhouetteKind,
         cast_surface: SurfaceId,
-        light_direction: crate::units::UnitVector3,
+        light_direction: crate::scalar::UnitVector3,
         cache: Option<LegacyCache>,
     ) -> Self {
         Self {
@@ -1006,7 +996,6 @@ impl TryFrom<SilhouetteCurveConstructionWire> for SilhouetteCurveConstruction {
     }
 }
 
-/// The support sides a context-first spring layout states.
 fn spring_context_sides<R>(
     supports: &[SpringSupport<R>; 2],
     first_pcurve: &SpringPcurve<R>,
@@ -1025,6 +1014,7 @@ fn spring_context_sides<R>(
                 )),
                 SpringPcurve::Range(_) => None,
             },
+            ..IntcurveSupportSide::new()
         },
         IntcurveSupportSide {
             surface: match &supports[1] {
@@ -1034,6 +1024,7 @@ fn spring_context_sides<R>(
             pcurve: second_pcurve
                 .cloned()
                 .map(|pcurve| super::procedural_curves::SupportPcurve::new(pcurve, None)),
+            ..IntcurveSupportSide::new()
         },
     ]
 }
@@ -1043,6 +1034,7 @@ fn spring_context_sides<R>(
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "SpringCurvePayloadWire"))]
 #[serde(try_from = "SpringCurvePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SpringCurvePayload {
     layout: SpringLayout<FiniteReal, ParameterInterval>,
     #[serde(skip)]
@@ -1140,6 +1132,7 @@ impl TryFrom<SpringCurvePayloadWire> for SpringCurvePayload {
     schemars(with = "ThreeSurfaceIntersectionCurvePayloadWire")
 )]
 #[serde(try_from = "ThreeSurfaceIntersectionCurvePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ThreeSurfaceIntersectionCurvePayload {
     context: IntcurveSupportContext,
 
@@ -1222,6 +1215,7 @@ impl TryFrom<ThreeSurfaceIntersectionCurvePayloadWire> for ThreeSurfaceIntersect
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "ProjectionCurvePayloadWire"))]
 #[serde(try_from = "ProjectionCurvePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ProjectionCurvePayload {
     context: IntcurveSupportContext,
 
@@ -1326,96 +1320,8 @@ impl SpringCurvePayload {
     }
 }
 
-impl SubsetCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    /// Mutable legacy solved-cache slot this construction states.
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl VectorOffsetCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    /// Mutable legacy solved-cache slot this construction states.
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl SpatialOffsetCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    /// Mutable legacy solved-cache slot this construction states.
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl TwoSidedOffsetCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    /// Mutable legacy solved-cache slot this construction states.
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl SilhouetteCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    /// Mutable legacy solved-cache slot this construction states.
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl ThreeSurfaceIntersectionCurvePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    /// Mutable legacy solved-cache slot this construction states.
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl ProjectionCurvePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    /// Mutable legacy solved-cache slot this construction states.
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
+super::legacy_cache::owns_legacy_cache!(optional: SubsetCurveConstruction, VectorOffsetCurveConstruction, SpatialOffsetCurveConstruction, TwoSidedOffsetCurveConstruction, SilhouetteCurveConstruction, ThreeSurfaceIntersectionCurvePayload, ProjectionCurvePayload);
+super::legacy_cache::owns_legacy_cache!(contract: SurfaceOffsetCurveConstruction);
 
 impl SpringCurvePayload {
     /// Solved-cache fit contract the context-first layout states.
@@ -1427,8 +1333,6 @@ impl SpringCurvePayload {
         }
     }
 
-    /// Mutable legacy solved-cache slot of the context-first layout. The
-    /// cache-first layout states its tolerance in its cache form.
     pub(super) fn legacy_cache_slot_mut(
         &mut self,
     ) -> Option<&mut dyn super::legacy_cache::LegacyCacheHome> {
@@ -1439,23 +1343,6 @@ impl SpringCurvePayload {
     }
 }
 
-impl SurfaceOffsetCurveConstruction {
-    /// Solved-cache fit contract the context-first layout states.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    /// Mutable legacy solved-cache slot, absent when a revision-gated form
-    /// states the tolerance instead.
-    pub(super) fn legacy_cache_slot_mut(
-        &mut self,
-    ) -> Option<&mut dyn super::legacy_cache::LegacyCacheHome> {
-        CacheContract::legacy_cache_home(&mut self.cache)
-    }
-}
-
-/// Whether an admitted pair is ordered.
 fn ordered(range: &[FiniteReal; 2]) -> bool {
     range[0] <= range[1]
 }
@@ -1467,11 +1354,8 @@ mod support_reversal;
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_range, CurveOffsetRange, "range");
 cadmpeg_core::named_optional_field!(deserialize_cache, LegacyCache, "cache");
-
-mod identity_rewrite;
 
 cadmpeg_core::named_optional_field!(deserialize_self_intersect, bool, "self_intersect");
 cadmpeg_core::named_optional_field!(deserialize_contract<F>, CacheContract<F>, "cache");

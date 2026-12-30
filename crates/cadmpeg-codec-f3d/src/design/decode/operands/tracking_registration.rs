@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registration admission for construction tracking wrappers and carriers.
 use crate::metastream::MetaStream;
-use crate::records::entity_header::SegmentTypeData;
-use crate::records::references::DesignClassTag;
-use crate::records::topology::construction::DesignConstructionTrackingPath;
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionTrackingPath;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -16,47 +16,30 @@ enum Kind {
 
 pub(super) struct Registry {
     meta: Arc<MetaStream>,
-    kinds: crate::history_records::fast_map::FastMap<usize, Kind>,
+    kinds: cadmpeg_f3d_native::history_records::fast_map::FastMap<usize, Kind>,
     entities: HashSet<(usize, u64)>,
 }
 
-fn registration(kind: &SegmentTypeData) -> Option<Kind> {
-    if kind.module != "EntityTracking" {
-        return None;
-    }
-    let base = kind.base_type_guid.value()?.as_str();
-    if kind.version == 0
-        && kind
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case("335CC7BD-BBE5-40AA-9E8C-5EC99D427A3A")
-        && base.eq_ignore_ascii_case("5C069ACB-169F-4555-9792-815B4671DDA0")
-    {
-        Some(Kind::Wrapper)
-    } else if kind.version == 2
-        && kind
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case("2DEE34BE-FA70-4D54-979C-164D86FDA786")
-        && base.eq_ignore_ascii_case("70F5E801-1E8E-436E-8A09-36487F8A2859")
-    {
-        Some(Kind::Carrier)
-    } else if kind.version == 0
-        && kind
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case("2DF7DA30-A4E4-4260-AFD1-D9C7154CB44B")
-        && base.eq_ignore_ascii_case("872045B4-F653-4691-9752-ABC7684834BF")
-    {
-        Some(Kind::TrailingTransform)
-    } else {
-        None
-    }
+use crate::design::registrations::{
+    Registration, PLACEMENT_TRACKING_FLAG, TRACKING_CARRIER, TRACKING_WRAPPER,
+};
+
+const TYPES: [(Registration, Kind); 3] = [
+    (TRACKING_WRAPPER, Kind::Wrapper),
+    (TRACKING_CARRIER, Kind::Carrier),
+    (PLACEMENT_TRACKING_FLAG, Kind::TrailingTransform),
+];
+
+fn registration(row: &SegmentTypeData) -> Option<Kind> {
+    TYPES
+        .into_iter()
+        .find(|(reg, _)| reg.matches(row))
+        .map(|(_, kind)| kind)
 }
 
 impl Registry {
     pub(super) fn new(meta: Arc<MetaStream>) -> Self {
-        let mut kinds = crate::history_records::fast_map::FastMap::default();
+        let mut kinds = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
         let mut entities = HashSet::new();
         for (ordinal, row) in meta.types.iter().enumerate() {
             let Some(kind) = registration(row) else {
@@ -87,7 +70,7 @@ impl Registry {
 
     pub(super) fn supports_transform(
         &self,
-        transform: &crate::records::topology::construction::DesignConstructionOperandTransform,
+        transform: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandTransform,
     ) -> bool {
         if !self.header(
             &transform.class_tag,

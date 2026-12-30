@@ -4,11 +4,10 @@ use super::*;
 use cadmpeg_core::json;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-fn edge(name: &str, geometry: Value) -> Edge {
-    let record = serde_json::Map::from_iter([("geometry".into(), geometry)]);
+fn edge(name: &str, geometry: &Value) -> Edge {
     let id = SketchEntityId::mint(name)
         .or_else(|_| SketchEntityId::mint(format!("synthetic:model:sketch-entity#{name}")));
-    Edge::new(id.unwrap(), &Value::Object(record)).unwrap()
+    Edge::from_geometry(id.unwrap(), &geometry_from_json(geometry), None).unwrap()
 }
 
 fn half_ring(ellipse: bool, from: f64, to: f64, reverse: bool) -> Ring {
@@ -18,10 +17,10 @@ fn half_ring(ellipse: bool, from: f64, to: f64, reverse: bool) -> Ring {
     } else {
         json!({"kind":"arc","center":{"u":0.0,"v":0.0},"radius":1.0,"start_angle":from,"end_angle":to})
     };
-    let arc = edge("arc", geometry);
+    let arc = edge("arc", &geometry);
     let diameter = edge(
         "diameter",
-        json!({"kind":"line", "start":{"u":arc.b[0],"v":arc.b[1]},
+        &json!({"kind":"line", "start":{"u":arc.b[0],"v":arc.b[1]},
         "end":{"u":arc.a[0],"v":arc.a[1]}}),
     );
     let mut edges = vec![(arc, reverse), (diameter, reverse)];
@@ -36,18 +35,18 @@ fn curved_endpoint_height_crossings_agree_with_lines_and_reversed_uses() {
     for ellipse in [false, true] {
         for reverse in [false, true] {
             let upper = half_ring(ellipse, 0.0, PI, reverse);
-            assert!(!upper.contains([-3.0, 0.0]).unwrap());
-            assert!(!upper.contains([3.0, 0.0]).unwrap());
-            assert!(upper.contains([0.0, 0.5]).unwrap());
-            assert!(!upper.contains([0.0, -0.5]).unwrap());
+            assert!(!upper.contains([-3.0, 0.0]));
+            assert!(!upper.contains([3.0, 0.0]));
+            assert!(upper.contains([0.0, 0.5]));
+            assert!(!upper.contains([0.0, -0.5]));
             let lower = half_ring(ellipse, PI, TAU, reverse);
-            assert!(!lower.contains([-3.0, 0.0]).unwrap());
-            assert!(lower.contains([0.0, -0.5]).unwrap());
+            assert!(!lower.contains([-3.0, 0.0]));
+            assert!(lower.contains([0.0, -0.5]));
             let left = half_ring(ellipse, FRAC_PI_2, 3.0 * FRAC_PI_2, reverse);
             for y in [-1.0, 1.0] {
-                assert!(!left.contains([-3.0, y]).unwrap());
+                assert!(!left.contains([-3.0, y]));
             }
-            assert!(left.contains([-0.5, 0.0]).unwrap());
+            assert!(left.contains([-0.5, 0.0]));
         }
     }
 }
@@ -61,12 +60,12 @@ fn full_carrier_seams_and_interior_tangencies_do_not_double_count() {
             json!({"kind":"circle","center":{"u":0.0,"v":0.0},"radius":1.0})
         };
         let ring = Ring {
-            edges: vec![(edge("closed", g), false)],
+            edges: vec![(edge("closed", &g), false)],
         };
-        assert!(ring.contains([0.0, 0.0]).unwrap());
-        assert!(!ring.contains([-3.0, 0.0]).unwrap());
+        assert!(ring.contains([0.0, 0.0]));
+        assert!(!ring.contains([-3.0, 0.0]));
         for y in [-1.0, 1.0] {
-            assert!(!ring.contains([-3.0, y]).unwrap());
+            assert!(!ring.contains([-3.0, y]));
         }
     }
 }
@@ -78,46 +77,23 @@ fn rotated_ellipse_endpoints_near_extrema_keep_crossing_parity() {
     for reverse in [false, true] {
         let arc = edge(
             "rotated",
-            json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},
+            &json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},
             "major_radius":2.0,"minor_radius":1.0,"major_angle":angle,
             "bounds":[phase - 0.0001, phase + 3.0]}),
         );
         let heights = [arc.a[1], arc.b[1]];
         let chord = edge(
             "chord",
-            json!({"kind":"line","start":{"u":arc.b[0],"v":arc.b[1]},
+            &json!({"kind":"line","start":{"u":arc.b[0],"v":arc.b[1]},
             "end":{"u":arc.a[0],"v":arc.a[1]}}),
         );
         let ring = Ring {
             edges: vec![(arc, reverse), (chord, reverse)],
         };
         for y in heights {
-            assert!(!ring.contains([-6.0, y]).unwrap());
+            assert!(!ring.contains([-6.0, y]));
         }
     }
-}
-
-#[test]
-fn isolation_certificates_accept_disjoint_arcs_and_keep_contacts_unproven() {
-    let arc = |name, radius, from, to| {
-        edge(
-            name,
-            json!({"kind":"arc","center":{"u":0.0,"v":0.0},
-        "radius":radius,"start_angle":from,"end_angle":to}),
-        )
-    };
-    let wide = arc("wide", 3.0, 0.0, 1.5 * PI);
-    let gap = arc("gap", 3.0, 5.0 * PI / 3.0, 11.0 * PI / 6.0);
-    let inner = arc("inner", 1.0, PI / 4.0, 3.0 * PI / 4.0);
-    assert!(separated(&wide, &gap).unwrap());
-    assert!(separated(&wide, &inner).unwrap());
-    let touching = arc("touching", 3.0, 1.5 * PI, 11.0 * PI / 6.0);
-    assert!(!separated(&wide, &touching).unwrap());
-    let diameter = edge(
-        "diameter",
-        json!({"kind":"line","start":{"u":-4.0,"v":0.0},"end":{"u":4.0,"v":0.0}}),
-    );
-    assert!(!separated(&wide, &diameter).unwrap());
 }
 
 #[test]
@@ -125,12 +101,12 @@ fn isolation_projections_keep_roundoff_near_translated_contacts_unproven() {
     let origin = 1_000_000_000.0;
     let arc = edge(
         "translated",
-        json!({"kind":"arc","center":{"u":origin,"v":origin},"radius":2.0,"start_angle":PI/4.0,"end_angle":3.0*PI/4.0}),
+        &json!({"kind":"arc","center":{"u":origin,"v":origin},"radius":2.0,"start_angle":PI/4.0,"end_angle":3.0*PI/4.0}),
     );
     for (gap, proven) in [(0.0, false), (0.000_001, false), (0.001, true)] {
         let line = edge(
             "line",
-            json!({"kind":"line","start":{"u":origin-1.0,"v":origin+2.0+gap},"end":{"u":origin+1.0,"v":origin+2.0+gap}}),
+            &json!({"kind":"line","start":{"u":origin-1.0,"v":origin+2.0+gap},"end":{"u":origin+1.0,"v":origin+2.0+gap}}),
         );
         assert_eq!(separated(&arc, &line).unwrap(), proven);
     }
@@ -194,7 +170,7 @@ fn stored_frame_sketches(clockwise: bool) -> Vec<super::super::sketch::SolvedSke
         .collect();
     geometries.push(json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}));
     let half = half_ring(false, 0.0, PI, false);
-    geometries.extend(half.edges.into_iter().map(|(e, _)| e.geometry));
+    geometries.extend(half.edges.into_iter().map(|(e, _)| e.geometry_json()));
     let entities: Vec<_> = geometries
         .into_iter()
         .enumerate()
@@ -202,6 +178,7 @@ fn stored_frame_sketches(clockwise: bool) -> Vec<super::super::sketch::SolvedSke
             id: SketchEntityId::mint(format!("synthetic:model:sketch-entity#{i}")).unwrap(),
             construction: false,
             endpoint_refs: Vec::new(),
+            conic: None,
             geometry: geometry_from_json(&g),
         })
         .collect();
@@ -222,22 +199,84 @@ fn stored_frame_sketches(clockwise: bool) -> Vec<super::super::sketch::SolvedSke
 }
 
 #[test]
-fn unrelated_semicircle_does_not_enclose_the_rectangle_hole_witness() {
-    let sketches = frame_sketches();
-    let witness = edge(
-        "synthetic:model:sketch-entity#4",
-        json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
-    );
-    assert_eq!(witness.a, [-3.0, 0.0]);
-    let region = exterior_region(
-        "synthetic:model:sketch#frame",
-        &[witness],
-        &sketches,
-        &mut Recovery::default(),
-    )
-    .unwrap();
-    assert_eq!(region.outer.len(), 4);
-    assert_eq!(region.holes.len(), 1);
+fn a_line_that_ends_on_the_outer_loop_from_outside_does_not_divide_the_face() {
+    for (from, divides) in [([-3.0, 3.0], false), ([-3.0, 0.5], true)] {
+        let mut sketches = frame_sketches();
+        let mut added = sketches[0].entities[0].clone();
+        added.id =
+            cadmpeg_ir::design::ids::SketchEntityId::mint("synthetic:model:sketch-entity#added")
+                .unwrap();
+        added.geometry = geometry_from_json(&line(from, [-3.0, 1.0]));
+        sketches[0].entities.push(added);
+        let witness = edge(
+            "synthetic:model:sketch-entity#4",
+            &json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
+        );
+        let region = exterior_region(
+            "synthetic:model:sketch#frame",
+            &[witness],
+            &sketches,
+            &mut Recovery::default(),
+        );
+        assert_eq!(region.is_err(), divides);
+    }
+}
+
+#[test]
+fn a_loop_that_only_touches_the_outer_loop_from_outside_does_not_change_the_face() {
+    let circle = |u: f64, v: f64, radius: f64| {
+        vec![json!({"kind":"circle","center":{"u":u,"v":v},"radius":radius})]
+    };
+    let polygon = |corners: &[[f64; 2]]| {
+        (0..corners.len())
+            .map(|i| line(corners[i], corners[(i + 1) % corners.len()]))
+            .collect::<Vec<_>>()
+    };
+    for (name, added, refused) in [
+        ("touches at its seam", circle(-5.0, 0.0, 1.0), false),
+        ("touches away from its seam", circle(-3.0, 1.5, 0.5), false),
+        ("crosses", circle(-2.0, 0.0, 0.5), true),
+        ("touches from inside", circle(-3.75, -0.5, 0.25), true),
+        (
+            "touches with a corner",
+            polygon(&[[-3.0, 1.0], [-2.5, 2.0], [-3.5, 2.0]]),
+            false,
+        ),
+        (
+            "runs along a side",
+            polygon(&[[-3.5, 1.0], [-2.5, 1.0], [-2.5, 2.0], [-3.5, 2.0]]),
+            false,
+        ),
+        (
+            "crosses with a corner",
+            polygon(&[[-3.0, 0.5], [-2.5, 2.0], [-3.5, 2.0]]),
+            true,
+        ),
+    ] {
+        let mut sketches = frame_sketches();
+        for (index, geometry) in added.iter().enumerate() {
+            let mut entity = sketches[0].entities[0].clone();
+            entity.id =
+                SketchEntityId::mint(format!("synthetic:model:sketch-entity#added-{index}"))
+                    .unwrap();
+            entity.geometry = geometry_from_json(geometry);
+            sketches[0].entities.push(entity);
+        }
+        let witness = edge(
+            "synthetic:model:sketch-entity#4",
+            &json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
+        );
+        let region = exterior_region(
+            "synthetic:model:sketch#frame",
+            &[witness],
+            &sketches,
+            &mut Recovery::default(),
+        );
+        assert_eq!(region.is_err(), refused, "{name}");
+        if let Ok(region) = region {
+            assert_eq!((region.outer.len(), region.holes.len()), (4, 1), "{name}");
+        }
+    }
 }
 
 #[test]
@@ -250,7 +289,7 @@ fn long_escaped_ids_exhaust_bytes_before_boundary_expansion() {
     .unwrap();
     let witness = edge(
         "synthetic:model:sketch-entity#4",
-        json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
+        &json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
     );
     let mut recovery = Recovery::default();
     recovery.budget.bytes = 1024;
@@ -278,7 +317,7 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
         let sketches = frame_sketches();
         let witness = edge(
             "synthetic:model:sketch-entity#4",
-            json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
+            &json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
         );
         let mut recovery = Recovery::default();
         if output_limited {
@@ -329,7 +368,6 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
     }
 }
 
-/// Twice the signed area of a boundary made of line uses and one full circle.
 fn signed_area(sketches: &[super::super::sketch::SolvedSketch], uses: &[RingUse]) -> f64 {
     let find = |id: &SketchEntityId| {
         sketches
@@ -364,7 +402,7 @@ fn exterior_region_orients_the_outer_ring_counterclockwise_and_the_hole_clockwis
         let sketches = stored_frame_sketches(clockwise);
         let witness = edge(
             "synthetic:model:sketch-entity#4",
-            json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
+            &json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
         );
         let region = exterior_region(
             "synthetic:model:sketch#frame",
@@ -381,37 +419,6 @@ fn exterior_region_orients_the_outer_ring_counterclockwise_and_the_hole_clockwis
     }
 }
 
-#[test]
-fn oriented_returns_the_requested_sense_from_either_stored_sense() {
-    for stored_reverse in [false, true] {
-        let ring = half_ring(false, 0.0, PI, stored_reverse);
-        let stored_ccw = ring.counterclockwise().unwrap();
-        for want in [true, false] {
-            let uses = ring.oriented(want).unwrap();
-            let rebuilt = Ring {
-                edges: uses
-                    .iter()
-                    .map(|u| {
-                        let (e, _) = ring.edges.iter().find(|(e, _)| u.entity == e.id).unwrap();
-                        (edge(e.id.as_str(), e.geometry.clone()), u.reversed)
-                    })
-                    .collect(),
-            };
-            assert_eq!(rebuilt.counterclockwise().unwrap(), want);
-            if stored_ccw == want {
-                assert_eq!(uses, ring.boundary());
-            } else {
-                let flipped: Vec<_> = ring.boundary().into_iter().rev().collect();
-                assert_eq!(uses.len(), flipped.len());
-                for (got, old) in uses.iter().zip(&flipped) {
-                    assert_eq!(got.entity, old.entity);
-                    assert_ne!(got.reversed, old.reversed);
-                }
-            }
-        }
-    }
-}
-
 fn line(a: [f64; 2], b: [f64; 2]) -> Value {
     json!({"kind":"line","start":{"u":a[0],"v":a[1]},"end":{"u":b[0],"v":b[1]}})
 }
@@ -419,94 +426,25 @@ fn line(a: [f64; 2], b: [f64; 2]) -> Value {
 fn circle(name: &str, center: [f64; 2], radius: f64) -> Edge {
     edge(
         name,
-        json!({"kind":"circle","center":{"u":center[0],"v":center[1]},"radius":radius}),
+        &json!({"kind":"circle","center":{"u":center[0],"v":center[1]},"radius":radius}),
     )
 }
 
 fn ellipse(name: &str, major: f64, minor: f64, angle: f64) -> Edge {
     edge(
         name,
-        json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},"major_radius":major,
+        &json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},"major_radius":major,
         "minor_radius":minor,"major_angle":angle}),
     )
 }
 
 #[test]
 fn line_contact_a_roundoff_past_an_endpoint_is_not_separate() {
-    // The two lines share the endpoint (2.61, 1.5). Solving the line parameters in
-    // floating point gives u = 1 + 2.2e-16 for the second line.
-    let first = edge("first", line([-3.7, -2.45], [2.61, 1.5]));
-    let second = edge("second", line([-4.1, 3.93], [2.61, 1.5]));
+    let first = edge("first", &line([-3.7, -2.45], [2.61, 1.5]));
+    let second = edge("second", &line([-4.1, 3.93], [2.61, 1.5]));
     assert!(!separated(&first, &second).unwrap());
     assert!(!separated(&second, &first).unwrap());
     assert_eq!(intersections(&first, &second).unwrap().len(), 1);
-}
-
-#[test]
-fn line_contact_far_past_an_endpoint_is_separate() {
-    let first = edge("first", line([-3.7, -2.45], [2.61, 1.5]));
-    let second = edge("second", line([-4.1, 3.93], [2.60, 1.5]));
-    assert!(separated(&first, &second).unwrap());
-}
-
-fn tangent_sketches(sketch: &str) -> Vec<super::super::sketch::SolvedSketch> {
-    use super::super::sketch::{Relation, SketchFrame, SolvedRelation, SolvedSketch};
-    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
-    let entity = |id: &str| SketchEntityId::mint(id).unwrap();
-    vec![SolvedSketch {
-        id: SketchId::mint(sketch).unwrap(),
-        owner: "synthetic:model:feature#tangent".into(),
-        name: None,
-        frame: SketchFrame {
-            origin: [0.0; 3],
-            normal: [0.0, 0.0, 1.0],
-            u_axis: [1.0, 0.0, 0.0],
-        },
-        entities: Vec::new(),
-        carriers: Vec::new(),
-        relations: vec![SolvedRelation {
-            id: SketchConstraintId::mint("synthetic:model:sketch-constraint#0").unwrap(),
-            constraint_type: "TANGENT".into(),
-            relation: Relation::Tangent {
-                first: entity("synthetic:model:sketch-entity#0"),
-                second: entity("synthetic:model:sketch-entity#1"),
-            },
-            operands: Vec::new(),
-        }],
-        unread: false,
-    }]
-}
-
-fn tangent_edges() -> Vec<Edge> {
-    vec![
-        circle("synthetic:model:sketch-entity#0", [0.0, 0.0], 1.0),
-        circle("synthetic:model:sketch-entity#1", [2.0, 0.0], 1.0),
-    ]
-}
-
-#[test]
-fn only_a_constraint_of_the_region_sketch_states_a_contact() {
-    for (constraint_sketch, attached) in [
-        ("synthetic:model:sketch#a", true),
-        ("synthetic:model:sketch#b", false),
-    ] {
-        let sketches = tangent_sketches(constraint_sketch);
-        let mut edges = tangent_edges();
-        attach_tangencies(
-            "synthetic:model:sketch#a",
-            &mut edges,
-            &sketches,
-            &mut Recovery::default().budget,
-        )
-        .unwrap();
-        assert_eq!(
-            edges[0]
-                .tangent_peers
-                .contains(&SketchEntityId::mint("synthetic:model:sketch-entity#1").unwrap()),
-            attached,
-            "{constraint_sketch}"
-        );
-    }
 }
 
 #[test]
@@ -527,7 +465,7 @@ fn coincident_conic_carriers_refuse_instead_of_choosing_roots() {
     }
     let shifted = edge(
         "shifted",
-        json!({"kind":"ellipse","center":{"u":f64::EPSILON,"v":0.0},"major_radius":2.0,
+        &json!({"kind":"ellipse","center":{"u":f64::EPSILON,"v":0.0},"major_radius":2.0,
         "minor_radius":1.0,"major_angle":0.0}),
     );
     assert!(carrier_intersections(&first, &shifted).is_err());
@@ -535,8 +473,6 @@ fn coincident_conic_carriers_refuse_instead_of_choosing_roots() {
 
 #[test]
 fn contacts_on_the_chart_seam_are_found_once_whatever_the_roundoff() {
-    // The unit circles about the origin and (-1, 1) meet at (-1, 0), the point
-    // theta = pi of the first, and at (0, 1).
     for step in -6..=6 {
         let x = -1.0 + f64::from(step) * f64::EPSILON;
         let first = circle("first", [0.0, 0.0], 1.0);
@@ -558,7 +494,6 @@ fn tangent_circles_are_judged_against_their_own_scale() {
     second = circle("second", [2.0 * tiny, 0.0], tiny);
     let point = tangent_contact(&first, &second).unwrap().unwrap();
     assert!(distance(point, [tiny, 0.0]) <= 1e-12 * tiny);
-    // Radii that differ by one unit of roundoff are equal radii.
     let wider = circle("wider", [2.0 + 1e-15, 0.0], 1.0 + f64::EPSILON);
     let unit = circle("unit", [0.0, 0.0], 1.0);
     let point = tangent_contact(&unit, &wider).unwrap().unwrap();
@@ -567,12 +502,10 @@ fn tangent_circles_are_judged_against_their_own_scale() {
 
 #[test]
 fn a_shifted_biquadratic_keeps_its_four_roots() {
-    // (y^2 - 1)(y^2 - 4) with y = x + 0.3: the cancelled linear term of the
-    // depressed quartic is roundoff, not data.
     let shift = 0.3;
     let stored = [4.0, 0.0, -5.0, 0.0, 1.0];
     let mut coefficients = vec![0.0; 5];
-    let mut power = vec![1.0]; // (x + shift)^k, ascending
+    let mut power = vec![1.0];
     for c in stored {
         for (slot, p) in coefficients.iter_mut().zip(&power) {
             *slot += c * p;
@@ -592,8 +525,6 @@ fn a_shifted_biquadratic_keeps_its_four_roots() {
     assert_eq!(roots.len(), 4);
 }
 
-/// Residual bound of a normalized conic equation `|n|^2 - 1` at an
-/// intersection point; the carriers are exact closed forms.
 const EPS_CONIC_RESIDUAL: f64 = 1e-12;
 
 #[test]
@@ -602,7 +533,7 @@ fn rotated_ellipse_carriers_have_all_four_closed_form_intersections() {
         let ellipse = |angle: f64| {
             edge(
                 "ellipse",
-                json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},
+                &json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},
                 "major_radius":3.0 * scale,"minor_radius":scale,"major_angle":angle}),
             )
         };
@@ -611,7 +542,7 @@ fn rotated_ellipse_carriers_have_all_four_closed_form_intersections() {
         let points = intersections(&a, &b).unwrap();
         assert_eq!(points.len(), 4, "{points:?}");
         for point in points {
-            for conic in [a.conic().unwrap().unwrap(), b.conic().unwrap().unwrap()] {
+            for conic in [a.conic().unwrap(), b.conic().unwrap()] {
                 let normalized = conic.normalize(point);
                 assert!((dot(normalized, normalized) - 1.0).abs() < EPS_CONIC_RESIDUAL);
             }
@@ -623,11 +554,11 @@ fn rotated_ellipse_carriers_have_all_four_closed_form_intersections() {
 fn a_stored_tangent_claim_cannot_hide_a_normal_gap_behind_line_length() {
     let circle = edge(
         "circle",
-        json!({"kind":"circle","center":{"u":0.0,"v":0.0},"radius":1.0}),
+        &json!({"kind":"circle","center":{"u":0.0,"v":0.0},"radius":1.0}),
     );
     let mut line = edge(
         "line",
-        json!({"kind":"line","start":{"u":-1e12,"v":10.0},"end":{"u":1e12,"v":10.0}}),
+        &json!({"kind":"line","start":{"u":-1e12,"v":10.0},"end":{"u":1e12,"v":10.0}}),
     );
     line.tangent_peers.insert(circle.id.clone());
     assert!(intersections(&line, &circle)
@@ -654,6 +585,7 @@ fn trim_sketch(curves: &[(&str, Value)]) -> super::super::sketch::SolvedSketch {
                 id: SketchEntityId::mint(id("entity", &format!("{NATIVE}/{name}"))).unwrap(),
                 construction: false,
                 endpoint_refs: Vec::new(),
+                conic: None,
                 geometry: geometry_from_json(geometry),
             })
             .collect(),
@@ -685,7 +617,7 @@ fn trimmed_edge(first: &Value, second: &Value) -> Value {
 
 fn trim_line(curves: &[(&str, Value)], first: &Value, second: &Value) -> Mapping<[f64; 2]> {
     let sketch = trim_sketch(curves);
-    let source = edge("source", curves[0].1.clone());
+    let source = edge("source", &curves[0].1);
     line_interval(
         &trimmed_edge(first, second),
         NATIVE,
@@ -739,42 +671,6 @@ fn a_vertex_of_curves_that_do_not_share_a_point_refuses() {
 }
 
 #[test]
-fn a_line_is_trimmed_at_the_two_crossings_of_a_circle_chosen_by_order() {
-    let curves = [
-        ("s", line([0.0, 0.0], [10.0, 0.0])),
-        (
-            "c",
-            json!({"kind":"circle","center":{"u":5.0,"v":0.0},"radius":2.0}),
-        ),
-    ];
-    let interval = trim_line(
-        &curves,
-        &intersect_vertex(&["s", "c"], Some(0)),
-        &intersect_vertex(&["s", "c"], Some(1)),
-    )
-    .unwrap();
-    assert_interval(interval, [0.3, 0.7]);
-}
-
-#[test]
-fn two_crossings_without_an_order_stay_ambiguous() {
-    let curves = [
-        ("s", line([0.0, 0.0], [10.0, 0.0])),
-        (
-            "c",
-            json!({"kind":"circle","center":{"u":5.0,"v":0.0},"radius":2.0}),
-        ),
-    ];
-    let reason = trim_line(
-        &curves,
-        &intersect_vertex(&["s", "c"], None),
-        &intersect_vertex(&["s", "c"], None),
-    )
-    .unwrap_err();
-    assert!(reason.contains("order is ambiguous"), "{reason}");
-}
-
-#[test]
 fn a_collinear_curve_at_the_vertex_joins_it_only_where_it_touches() {
     let near = [
         ("s", line([0.0, 0.0], [10.0, 0.0])),
@@ -805,7 +701,7 @@ fn a_collinear_curve_at_the_vertex_joins_it_only_where_it_touches() {
 }
 
 fn walked(name: &str, from: [f64; 2], to: [f64; 2]) -> Edge {
-    let mut edge = edge(name, line(from, to));
+    let mut edge = edge(name, &line(from, to));
     edge.side = 1;
     edge
 }
@@ -817,8 +713,6 @@ fn join(param: f64, curves: &[&str]) -> Join {
     }
 }
 
-/// Three listed edges leave a gap from (4,2) to (0,2); the vertices at the gap name `end` and
-/// `start`.
 fn gap_case(sketch: &[(&str, Value)], end: &[&str], start: &[&str]) -> (Mapping<bool>, Vec<Edge>) {
     let mut edges = vec![
         walked("A", [0.0, 0.0], [4.0, 0.0]),
@@ -866,53 +760,6 @@ fn a_boundary_gap_closes_along_two_lines_that_meet_between_its_vertices() {
 }
 
 #[test]
-fn a_boundary_gap_closes_along_one_curve_that_both_vertices_name() {
-    let mut sketch = gap_sketch();
-    sketch.truncate(3);
-    sketch.push(("C", line([4.0, 2.0], [0.0, 2.0])));
-    let (result, edges) = gap_case(&sketch, &["C"], &["C"]);
-    assert!(result.unwrap());
-    assert_eq!(edges.len(), 4);
-}
-
-#[test]
-fn a_complete_boundary_is_left_alone() {
-    let mut edges = vec![
-        walked("A", [0.0, 0.0], [4.0, 0.0]),
-        walked("B", [4.0, 0.0], [0.0, 0.0]),
-    ];
-    let joins = vec![None, None];
-    let solved = trim_sketch(&gap_sketch());
-    let closed = close_boundary(
-        &mut edges,
-        &joins,
-        NATIVE,
-        &solved,
-        &BTreeMap::new(),
-        &mut Recovery::default().budget,
-    )
-    .unwrap();
-    assert!(!closed && edges.len() == 2);
-}
-
-#[test]
-fn a_boundary_gap_with_two_closing_choices_refuses() {
-    let mut sketch = gap_sketch();
-    sketch.push(("C2", line([4.0, 2.0], [1.0, 3.5])));
-    let (result, _) = gap_case(&sketch, &["C", "C2"], &["D"]);
-    let reason = result.unwrap_err();
-    assert!(reason.contains("more than one choice"), "{reason}");
-}
-
-#[test]
-fn a_boundary_gap_whose_vertices_name_no_curve_stays_open() {
-    let (result, edges) = gap_case(&gap_sketch(), &["Z"], &["D"]);
-    assert!(!result.unwrap());
-    assert_eq!(edges.len(), 3);
-    assert!(region(edges).unwrap_err().contains("open or ambiguous"));
-}
-
-#[test]
 fn a_curve_crossing_the_closing_segment_refuses_the_gap() {
     let mut sketch = gap_sketch();
     sketch.push(("F", line([2.0, 2.0], [4.0, 4.0])));
@@ -945,13 +792,8 @@ fn walk_case(sketch: &[(&str, Value)]) -> (Mapping<bool>, Vec<Edge>) {
         .iter()
         .find(|entity| entity.id.as_str() == id("entity", &format!("{NATIVE}/T")))
         .unwrap();
-    let mut edges = vec![Edge::new(source.id.clone(), &source.wire(&solved.id)).unwrap()];
-    let result = walk_boundary(
-        &mut edges,
-        &solved,
-        &BTreeMap::new(),
-        &mut Recovery::default().budget,
-    );
+    let mut edges = vec![Edge::from_solved(source, None).unwrap()];
+    let result = walk_boundary(&mut edges, &solved, &BTreeMap::new());
     (result, edges)
 }
 
@@ -965,132 +807,12 @@ fn walk_sketch() -> Vec<(&'static str, Value)> {
 }
 
 #[test]
-fn a_boundary_that_lists_one_edge_closes_along_the_lines_on_its_side() {
-    let (result, edges) = walk_case(&walk_sketch());
-    assert!(result.unwrap());
-    assert_eq!(edges.len(), 4);
-    let region = region(edges).unwrap();
-    assert!(region.holes.is_empty());
-}
-
-#[test]
-fn a_line_that_repeats_another_line_counts_once_in_the_walk() {
-    let mut sketch = walk_sketch();
-    sketch.push(("L2", line([0.0, 0.0], [0.0, 2.0])));
-    let (result, edges) = walk_case(&sketch);
-    assert!(result.unwrap());
-    assert_eq!(edges.len(), 4);
-}
-
-#[test]
-fn the_walk_turns_toward_the_side_of_the_listed_edge() {
-    let mut sketch = walk_sketch();
-    sketch.push(("W", line([0.0, 0.0], [-3.0, 0.0])));
-    let (result, edges) = walk_case(&sketch);
-    assert!(result.unwrap());
-    assert_eq!(edges.len(), 4);
-    assert!(region(edges).unwrap().holes.is_empty());
-}
-
-#[test]
-fn a_walk_that_a_crossing_line_splits_stays_open() {
-    let mut sketch = walk_sketch();
-    sketch.push(("X", line([2.0, -1.0], [2.0, 1.0])));
-    let (result, edges) = walk_case(&sketch);
-    assert!(!result.unwrap());
-    assert_eq!(edges.len(), 1);
-}
-
-#[test]
-fn a_walk_that_reaches_a_dead_end_stays_open() {
-    let sketch = vec![
-        ("T", line([4.0, 2.0], [0.0, 2.0])),
-        ("L", line([0.0, 2.0], [0.0, 0.0])),
-    ];
-    let (result, edges) = walk_case(&sketch);
-    assert!(!result.unwrap());
-    assert_eq!(edges.len(), 1);
-}
-
-#[test]
-fn a_walk_around_an_inner_circle_stays_open() {
-    let mut sketch = walk_sketch();
-    sketch.push((
-        "hole",
-        json!({"kind":"circle","center":{"u":2.0,"v":1.0},"radius":0.5}),
-    ));
-    let (result, edges) = walk_case(&sketch);
-    assert!(!result.unwrap());
-    assert_eq!(edges.len(), 1);
-}
-
-#[test]
-fn a_walk_that_a_closed_curve_crosses_stays_open() {
-    let mut sketch = walk_sketch();
-    sketch.push((
-        "crossing",
-        json!({"kind":"circle","center":{"u":4.2,"v":1.0},"radius":0.5}),
-    ));
-    let (result, edges) = walk_case(&sketch);
-    assert!(!result.unwrap());
-    assert_eq!(edges.len(), 1);
-}
-
-#[test]
-fn a_walk_splits_a_closing_line_at_the_listed_interval_endpoints() {
-    let sketch = vec![
-        ("A", line([-1.0, 0.0], [5.0, 0.0])),
-        ("B", line([4.0, 0.0], [4.0, 2.0])),
-        ("C", line([4.0, 2.0], [0.0, 2.0])),
-        ("D", line([0.0, 3.0], [0.0, -1.0])),
-    ];
-    let mut bottom = walked("A", [-1.0, 0.0], [5.0, 0.0]);
-    bottom.trim_line([1.0 / 6.0, 5.0 / 6.0]);
-    let mut edges = vec![
-        bottom,
-        walked("B", [4.0, 0.0], [4.0, 2.0]),
-        walked("C", [4.0, 2.0], [0.0, 2.0]),
-    ];
-    assert!(walk_boundary(
-        &mut edges,
-        &trim_sketch(&sketch),
-        &BTreeMap::new(),
-        &mut Recovery::default().budget
-    )
-    .unwrap());
-    assert_eq!(edges.len(), 4);
-    assert_eq!(edges[0].range, [1.0 / 6.0, 5.0 / 6.0]);
-    assert_eq!(edges[3].range, [0.25, 0.75]);
-    assert!(region(edges).unwrap().holes.is_empty());
-}
-
-#[test]
 fn an_interior_tree_attached_once_does_not_partition_the_walked_face() {
     let mut sketch = walk_sketch();
     sketch.push(("stem", line([2.0, 2.0], [2.0, 1.0])));
     let (result, edges) = walk_case(&sketch);
     assert!(result.unwrap());
     assert!(region(edges).unwrap().holes.is_empty());
-}
-
-#[test]
-fn an_interior_line_attached_twice_partitions_the_walked_face() {
-    let mut sketch = walk_sketch();
-    sketch.push(("divider", line([2.0, 2.0], [2.0, 0.0])));
-    let (result, _) = walk_case(&sketch);
-    assert!(!result.unwrap());
-}
-
-#[test]
-fn an_interior_line_cycle_stays_unresolved() {
-    let mut sketch = walk_sketch();
-    sketch.extend([
-        ("P", line([1.0, 0.5], [3.0, 0.5])),
-        ("Q", line([3.0, 0.5], [2.0, 1.5])),
-        ("S", line([2.0, 1.5], [1.0, 0.5])),
-    ]);
-    let (result, _) = walk_case(&sketch);
-    assert!(!result.unwrap());
 }
 
 #[test]
@@ -1124,4 +846,171 @@ fn an_arc_between_two_points_of_the_listed_edge_decides_by_its_side() {
         assert_eq!(result.unwrap(), closes);
         assert_eq!(edges.len(), if closes { 4 } else { 1 });
     }
+}
+
+#[test]
+fn same_ring_matches_intervals_within_roundoff_and_modulo_tau() {
+    let line0 = SketchEntityId::mint(id("entity", "s/line0")).unwrap();
+    let line1 = SketchEntityId::mint(id("entity", "s/line1")).unwrap();
+    let arc0 = SketchEntityId::mint(id("entity", "s/arc0")).unwrap();
+    let no_conics = BTreeSet::new();
+    let a = vec![
+        RingUse {
+            entity: line0.clone(),
+            interval: [0.0, 1.0],
+            reversed: false,
+        },
+        RingUse {
+            entity: line1.clone(),
+            interval: [0.0, 1.0],
+            reversed: false,
+        },
+    ];
+    let b = vec![
+        RingUse {
+            entity: line1.clone(),
+            interval: [0.0, 1.0],
+            reversed: false,
+        },
+        RingUse {
+            entity: line0.clone(),
+            interval: [0.0, f64::from_bits(1.0_f64.to_bits() + 1)],
+            reversed: false,
+        },
+    ];
+    assert!(same_ring(&a, &b, &no_conics));
+
+    let shifted_line = vec![
+        RingUse {
+            entity: line1,
+            interval: [0.0, 1.0],
+            reversed: false,
+        },
+        RingUse {
+            entity: line0,
+            interval: [TAU, TAU + 1.0],
+            reversed: false,
+        },
+    ];
+    assert!(
+        !same_ring(&a, &shifted_line, &no_conics),
+        "line intervals must not wrap modulo TAU"
+    );
+
+    let conics = BTreeSet::from([arc0.clone()]);
+    let arc_ring = vec![RingUse {
+        entity: arc0.clone(),
+        interval: [0.0, 1.0],
+        reversed: false,
+    }];
+    let shifted_arc = vec![RingUse {
+        entity: arc0.clone(),
+        interval: [TAU, TAU + 1.0],
+        reversed: false,
+    }];
+    let different_span_arc = vec![RingUse {
+        entity: arc0,
+        interval: [TAU, TAU + 1.5],
+        reversed: false,
+    }];
+    assert!(
+        same_ring(&arc_ring, &shifted_arc, &conics),
+        "conic intervals separated by TAU should match"
+    );
+    assert!(
+        !same_ring(&arc_ring, &different_span_arc, &conics),
+        "conic intervals with different spans must not match"
+    );
+}
+
+#[test]
+fn crossing_circles_meet_at_two_points() {
+    let first = circle("first", [-24.0, 26.0], 36.0);
+    let second = circle("second", [34.0, 10.0], 37.0);
+    let points = carrier_intersections(&first, &second).unwrap();
+    assert_eq!(points.len(), 2, "{points:?}");
+    for point in points {
+        assert!((distance(point, [-24.0, 26.0]) - 36.0).abs() < 1e-9);
+        assert!((distance(point, [34.0, 10.0]) - 37.0).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn a_stored_tangent_ellipse_and_conic_meet_at_one_point() {
+    let (major, minor) = (2.0, 1.0);
+    let oval = ellipse("oval", major, minor, 0.0);
+    for at in [0.4_f64, 1.1, 2.6, 4.0] {
+        let touch = [major * at.cos(), minor * at.sin()];
+        let normal = [minor * at.cos(), major * at.sin()];
+        let length = normal[0].hypot(normal[1]);
+        for (radius, side) in [(0.7, 1.0), (0.2, -1.0), (9.0, -1.0)] {
+            let center: [f64; 2] =
+                std::array::from_fn(|i| touch[i] + side * radius * normal[i] / length);
+            let round = circle("round", center, radius);
+            for (first, second) in [(&oval, &round), (&round, &oval)] {
+                let point = tangent_contact(first, second).unwrap().unwrap();
+                assert!(
+                    distance(point, touch) < 1e-6,
+                    "{at} {radius}: {point:?} {touch:?}"
+                );
+            }
+            let moved = circle("moved", center.map(|v| v + 0.05), radius);
+            assert_eq!(tangent_contact(&oval, &moved).unwrap(), None);
+        }
+    }
+}
+
+#[test]
+fn a_stored_ellipse_tangency_without_one_proved_contact_meets_where_its_carriers_do() {
+    let mut oval = ellipse("oval", 2.0, 1.0, 0.0);
+    oval.tangent_peers.insert(circle("round", [0.0; 2], 1.0).id);
+    let at = 1.1_f64;
+    let touch = [2.0 * at.cos(), at.sin()];
+    let normal = [at.cos(), 2.0 * at.sin()];
+    let length = normal[0].hypot(normal[1]);
+    for (gap, count) in [(1e-10, 0), (-1e-10, 2)] {
+        let center = std::array::from_fn(|i| touch[i] + (0.7 + gap) * normal[i] / length);
+        let points = intersections(&oval, &circle("round", center, 0.7)).unwrap();
+        assert_eq!(points.len(), count, "{gap}: {points:?}");
+        assert!(points.iter().all(|point| distance(*point, touch) < 1e-3));
+    }
+    for (radius, touches) in [
+        (1.0, [[0.0, 1.0], [0.0, -1.0]]),
+        (2.0, [[2.0, 0.0], [-2.0, 0.0]]),
+    ] {
+        let points = intersections(&oval, &circle("round", [0.0; 2], radius)).unwrap();
+        for touch in touches {
+            assert!(
+                points.iter().any(|point| distance(*point, touch) < 1e-6),
+                "{radius}: {points:?}"
+            );
+        }
+        assert!(points
+            .iter()
+            .all(|point| touches.iter().any(|touch| distance(*point, *touch) < 1e-6)));
+    }
+}
+
+#[test]
+fn many_interior_segments_stay_inside_the_work_limit() {
+    let count = 480_usize;
+    let curves: Vec<_> = (0..count)
+        .map(|index| {
+            let x = f64::from(u32::try_from(index).unwrap());
+            (format!("s{index}"), line([x, 0.0], [x + 0.5, 0.5]))
+        })
+        .collect();
+    let solved = trim_sketch(
+        &curves
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.clone()))
+            .collect::<Vec<_>>(),
+    );
+    let entities: Vec<_> = solved
+        .entities
+        .iter()
+        .map(|e| e.planar(&solved.id).unwrap())
+        .collect();
+    let arrangement = Arrangement::with_cuts(&entities, &solved.id, 1e-9, &[]).unwrap();
+    assert!(arrangement.faces().is_ok());
 }

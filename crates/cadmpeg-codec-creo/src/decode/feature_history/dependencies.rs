@@ -10,6 +10,7 @@ use crate::decode::sketch_transfer::recipe::{
 };
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::feature::rows::agreed_feature_affected_ids;
+use crate::uniqueness::all_equal;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
@@ -102,67 +103,96 @@ pub(in super::super) fn feature_entity_dependencies(
 ) -> Vec<u32> {
     let consumers = tables
         .iter()
-        .filter(|table| table.feature_id == feature_id && table.table_class_id == 100)
-        .flat_map(|table| &table.entries)
-        .map(|entry| entry.entity_id);
-    let mut producers = BTreeMap::new();
-    for id in consumers.clone() {
-        producers.insert(id, None);
+        .enumerate()
+        .filter(|(_, table)| table.feature_id == feature_id && table.table_class_id == 100)
+        .flat_map(|(table_index, table)| {
+            table
+                .entries
+                .iter()
+                .enumerate()
+                .map(move |(entry_index, entry)| {
+                    let position = (table.offset, entry.offset, table_index, entry_index);
+                    (entry.entity_id, position)
+                })
+        });
+    let mut producers = BTreeMap::<u32, (EntryPosition, Option<u32>)>::new();
+    for (id, position) in consumers.clone() {
+        let (last_use, _) = producers.entry(id).or_insert((position, None));
+        *last_use = position.max(*last_use);
     }
     if producers.is_empty() {
         return Vec::new();
     }
-    for table in tables {
-        for entry in &table.entries {
-            if entry.class_id() != 200 {
-                continue;
-            }
-            if let Some(owner) = producers.get_mut(&entry.entity_id) {
-                if *owner.get_or_insert(table.feature_id) != table.feature_id {
-                    // Conflicting owners permanently disqualify this entity.
-                    producers.remove(&entry.entity_id);
-                }
+    for (entity_id, producer, position) in produced_entities(tables) {
+        if producer == feature_id {
+            continue;
+        }
+        if let Some((last_use, owner)) = producers.get_mut(&entity_id) {
+            if position < *last_use && *owner.get_or_insert(producer) != producer {
+                producers.remove(&entity_id);
             }
         }
     }
     let mut seen = BTreeSet::new();
     consumers
-        .filter_map(|id| producers.remove(&id).flatten())
-        .filter(|&owner| owner != feature_id && seen.insert(owner))
+        .filter_map(|(id, _)| producers.remove(&id)?.1)
+        .filter(|&owner| seen.insert(owner))
         .collect()
 }
 
-fn unique_preceding_feature_entity_producer(
+pub(super) type EntryPosition = (usize, usize, usize, usize);
+
+pub(super) fn produced_entities(
     tables: &[crate::feature::entity::FeatureEntityTable],
-    entity_id: u32,
-    consumer_offset: usize,
-) -> Option<u32> {
-    let mut producer = None;
-    for table in tables {
-        for entry in &table.entries {
-            if entry.entity_id == entity_id
-                && entry.offset < consumer_offset
-                && entry.class_id() == 200
-            {
-                if producer.is_some() {
-                    return None;
-                }
-                producer = Some(table.feature_id);
-            }
-        }
-    }
-    producer
+) -> impl Iterator<Item = (u32, u32, EntryPosition)> + '_ {
+    tables.iter().enumerate().flat_map(|(table_index, table)| {
+        table
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.class_id() == 200)
+            .map(move |(entry_index, entry)| {
+                (
+                    entry.entity_id,
+                    table.feature_id,
+                    (table.offset, entry.offset, table_index, entry_index),
+                )
+            })
+    })
 }
 
-fn agreed_surface_merge_replay_quilt_ids(
-    records: &[crate::feature::rows::FeatureSurfaceMergeAffectedIds],
+pub(super) fn preceding_producers<'a>(
+    tables: &'a [crate::feature::entity::FeatureEntityTable],
+    entity_id: u32,
+    precedes: impl Fn(EntryPosition) -> bool + 'a,
+) -> impl Iterator<Item = u32> + 'a {
+    produced_entities(tables)
+        .filter(move |(id, _, position)| *id == entity_id && precedes(*position))
+        .map(|(_, feature_id, _)| feature_id)
+}
+
+pub(super) fn preceding_other_producer(
+    tables: &[crate::feature::entity::FeatureEntityTable],
     feature_id: u32,
-) -> Option<&[u32]> {
-    agreed_ids(
+    entity_id: u32,
+    precedes: impl Fn(EntryPosition) -> bool,
+) -> Option<u32> {
+    all_equal(
+        preceding_producers(tables, entity_id, precedes).filter(|producer| *producer != feature_id),
+    )
+}
+
+pub(in super::super) fn agreed_feature_record_ids<'a, R, T: PartialEq>(
+    records: &'a [R],
+    feature_id: u32,
+    record_feature_id: impl Fn(&R) -> u32,
+    ids: impl Fn(&'a R) -> &'a [T],
+) -> Option<&'a [T]> {
+    all_equal(
         records
             .iter()
-            .filter(|record| record.feature_id == feature_id)
-            .map(|record| record.quilt_ids.as_slice()),
+            .filter(|record| record_feature_id(record) == feature_id)
+            .map(ids),
     )
 }
 
@@ -171,21 +201,21 @@ pub(in super::super) fn surface_merge_quilt_ids<'a>(
     replay: &'a [crate::feature::rows::FeatureSurfaceMergeAffectedIds],
     feature_id: u32,
 ) -> Option<&'a [u32]> {
-    if let Some(ids) = agreed_feature_affected_ids(
+    agreed_else_replay(
         affected_ids,
         feature_id,
         crate::feature::rows::AffectedIdKind::Quilts,
-    ) {
-        return (!ids.is_empty()).then_some(ids);
-    }
-    if has_feature_affected_ids(
-        affected_ids,
-        feature_id,
-        crate::feature::rows::AffectedIdKind::Quilts,
-    ) {
-        return None;
-    }
-    agreed_surface_merge_replay_quilt_ids(replay, feature_id).filter(|ids| !ids.is_empty())
+        || {
+            agreed_feature_record_ids(
+                replay,
+                feature_id,
+                |record| record.feature_id,
+                |record| record.quilt_ids.as_slice(),
+            )
+        },
+    )
+    .map(|(ids, _)| ids)
+    .filter(|ids| !ids.is_empty())
 }
 
 pub(super) fn surface_merge_quilt_state_offset(
@@ -194,40 +224,37 @@ pub(super) fn surface_merge_quilt_state_offset(
     feature_id: u32,
     quilt_ids: &[u32],
 ) -> Option<usize> {
-    if let Some(ids) = agreed_feature_affected_ids(
+    let (ids, source) = agreed_else_replay(
         affected_ids,
         feature_id,
         crate::feature::rows::AffectedIdKind::Quilts,
-    ) {
-        return (ids == quilt_ids)
-            .then(|| {
-                affected_ids
-                    .iter()
-                    .filter(|record| {
-                        record.feature_id == feature_id
-                            && record.kind == crate::feature::rows::AffectedIdKind::Quilts
-                            && record.ids == quilt_ids
-                    })
-                    .map(|record| record.offset)
-                    .min()
-            })
-            .flatten();
-    }
-    if has_feature_affected_ids(
-        affected_ids,
-        feature_id,
-        crate::feature::rows::AffectedIdKind::Quilts,
-    ) {
+        || {
+            agreed_feature_record_ids(
+                replay,
+                feature_id,
+                |record| record.feature_id,
+                |record| record.quilt_ids.as_slice(),
+            )
+        },
+    )?;
+    if ids != quilt_ids {
         return None;
     }
-    let ids = agreed_surface_merge_replay_quilt_ids(replay, feature_id)?;
-    (ids == quilt_ids).then(|| {
-        replay
+    match source {
+        AffectedSource::Named => affected_ids
             .iter()
-            .filter(|record| record.feature_id == feature_id && record.quilt_ids == quilt_ids)
+            .filter(|record| {
+                record.feature_id == feature_id
+                    && record.kind == crate::feature::rows::AffectedIdKind::Quilts
+            })
             .map(|record| record.offset)
-            .min()
-    })?
+            .min(),
+        AffectedSource::Replay => replay
+            .iter()
+            .filter(|record| record.feature_id == feature_id)
+            .map(|record| record.offset)
+            .min(),
+    }
 }
 
 pub(in super::super) fn surface_merge_entity_dependencies(
@@ -247,18 +274,30 @@ pub(in super::super) fn surface_merge_entity_dependencies(
     let mut dependencies = Vec::new();
     for &entity_id in ids {
         let Some(owner) =
-            unique_preceding_feature_entity_producer(tables, entity_id, consumer_offset)
+            preceding_other_producer(tables, feature_id, entity_id, |(_, entry_offset, _, _)| {
+                entry_offset < consumer_offset
+            })
         else {
             continue;
         };
-        if owner != feature_id && !dependencies.contains(&owner) {
+        if !dependencies.contains(&owner) {
             dependencies.push(owner);
         }
     }
     dependencies
 }
 
-pub(in super::super) fn has_feature_affected_ids(
+/// The records that state the ids a feature affects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in super::super) enum AffectedSource {
+    /// The named rows of the feature.
+    Named,
+    /// The positional replay records of the feature.
+    Replay,
+}
+
+/// Whether a named row states the ids of `kind` that `feature_id` affects.
+pub(super) fn has_named_ids(
     records: &[crate::feature::rows::FeatureAffectedIds],
     feature_id: u32,
     kind: crate::feature::rows::AffectedIdKind,
@@ -266,6 +305,22 @@ pub(in super::super) fn has_feature_affected_ids(
     records
         .iter()
         .any(|record| record.feature_id == feature_id && record.kind == kind)
+}
+
+/// The ids of `kind` that the named rows of `feature_id` agree on, or `replay`
+/// where the feature has no such row.
+pub(super) fn agreed_else_replay<'a>(
+    records: &'a [crate::feature::rows::FeatureAffectedIds],
+    feature_id: u32,
+    kind: crate::feature::rows::AffectedIdKind,
+    replay: impl FnOnce() -> Option<&'a [u32]>,
+) -> Option<(&'a [u32], AffectedSource)> {
+    if has_named_ids(records, feature_id, kind) {
+        agreed_feature_affected_ids(records, feature_id, kind)
+            .map(|ids| (ids, AffectedSource::Named))
+    } else {
+        replay().map(|ids| (ids, AffectedSource::Replay))
+    }
 }
 
 fn agreed_feature_parent_ids(
@@ -340,30 +395,6 @@ pub(in super::super) fn add_surface_prototype_feature_dependencies(
             producers.push(producer);
         }
     }
-}
-
-pub(in super::super) fn agreed_feature_replay_geometry_ids(
-    records: &[crate::feature::rows::FeatureReplayAffectedIds],
-    feature_id: u32,
-) -> Option<&[u32]> {
-    agreed_ids(
-        records
-            .iter()
-            .filter(|record| record.feature_id == feature_id)
-            .map(|record| record.geometry_ids.as_slice()),
-    )
-}
-
-pub(in super::super) fn agreed_feature_replay_edge_ids(
-    records: &[crate::feature::rows::FeatureReplayAffectedIds],
-    feature_id: u32,
-) -> Option<&[u32]> {
-    agreed_ids(
-        records
-            .iter()
-            .filter(|record| record.feature_id == feature_id)
-            .map(|record| record.edge_ids.as_slice()),
-    )
 }
 
 pub(in super::super) fn reconcile_feature_links(
@@ -448,11 +479,6 @@ pub(in super::super) fn reconciled_dependencies(
         }
     }
     Ok(dependencies)
-}
-
-fn agreed_ids<'a>(mut values: impl Iterator<Item = &'a [u32]>) -> Option<&'a [u32]> {
-    let first = values.next()?;
-    values.all(|value| value == first).then_some(first)
 }
 
 #[cfg(test)]

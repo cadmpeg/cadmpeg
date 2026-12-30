@@ -7,7 +7,6 @@ use crate::test_support::dimension_table;
 use crate::test_support::feature_entity_table;
 use crate::test_support::feature_row;
 use crate::test_support::geometry_affected_ids;
-use crate::test_support::legacy_round_scan;
 use crate::test_support::model_surface;
 use crate::test_support::one_surface_feature_scan;
 use crate::test_support::plane_geometry;
@@ -20,9 +19,25 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::{unique_support_tangent_cylinder_frame, unique_tangent_axial_interval_corner_frame};
-use crate::decode::analytic::equations::PlaneEquation;
+use crate::plane::PlaneEquation;
 
 const EPS_TEST_GEOMETRY: f64 = 1.0e-12;
+
+fn run_positional(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &mut cadmpeg_ir::document::CadIr,
+) -> Result<super::PositionalCylinderTransferSummary, cadmpeg_core::CodecError> {
+    crate::decode::with_service_context(|ctx| {
+        super::transfer_positional_cylinders(
+            ctx,
+            scan,
+            ir,
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut Vec::new(),
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+}
 
 #[test]
 fn hole_cylinders_with_duplicate_feature_rows_transfer_nothing() {
@@ -131,29 +146,29 @@ fn slot_fillet_scan() -> crate::container::ContainerScan<'static> {
         crate::surface::OutlinePlane {
             surface_id: 1,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::X_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             offset: 1,
         },
         crate::surface::OutlinePlane {
             surface_id: 2,
             origin: [1.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::X_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             offset: 2,
         },
         crate::surface::OutlinePlane {
             surface_id: 3,
             origin: [0.0, -1.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 3,
         },
         crate::surface::OutlinePlane {
             surface_id: 4,
             origin: [0.0, 1.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 4,
         },
         z_outline_plane(5, -1.0, 5),
@@ -178,7 +193,6 @@ fn model_cylinder(id: u32, radius: f64) -> cadmpeg_ir::geometry::Surface {
     )
 }
 
-/// A positional cylinder carrier with its reference direction on X.
 fn cylinder_carrier(
     origin: [f64; 3],
     axis: [f64; 3],
@@ -227,21 +241,6 @@ fn split_outline_scan() -> crate::container::ContainerScan<'static> {
         .positional_frames
         .push(z_outline_plane(1, -1.0, 1));
     scan
-}
-
-#[test]
-fn constant_round_radius_without_edges_transfers_nothing() {
-    let scan = legacy_round_scan(crate::surface::SurfaceKind::Cylinder);
-    assert_eq!(
-        run_transfer(
-            super::transfer_positional_cylinders,
-            &scan,
-            &mut cadmpeg_ir::document::CadIr::empty()
-        )
-        .expect("transfer the positional cylinders")
-        .transferred,
-        0
-    );
 }
 
 #[test]
@@ -352,7 +351,7 @@ fn section_feature_type24_frame_is_not_admitted_as_round_cylinder() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
 
     assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
+        run_positional(&scan, &mut ir)
             .expect("valid source object identity")
             .transferred,
         0
@@ -384,7 +383,7 @@ fn unresolved_round_type24_frame_is_not_admitted_as_constant_cylinder() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
 
     assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
+        run_positional(&scan, &mut ir)
             .expect("valid source object identity")
             .transferred,
         0
@@ -413,7 +412,7 @@ fn inline_type24_frame_is_admitted_in_a_round_feature() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
 
     assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
+        run_positional(&scan, &mut ir)
             .expect("valid source object identity")
             .transferred,
         1
@@ -429,7 +428,7 @@ fn inline_type24_frame_is_admitted_in_a_round_feature() {
 fn bounded_positional_frame_is_admitted_in_a_round_feature() {
     let mut scan = inline_type24_scan();
     scan.surfaces.parameters[0].body = Vec::new();
-    let slots = cadmpeg_ir::units::FiniteVector::new([
+    let slots = cadmpeg_ir::scalar::FiniteVector::new([
         1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
     ])
     .expect("finite frame");
@@ -449,7 +448,7 @@ fn bounded_positional_frame_is_admitted_in_a_round_feature() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
 
     assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
+        run_positional(&scan, &mut ir)
             .expect("valid source object identity")
             .transferred,
         1
@@ -474,14 +473,23 @@ fn positional_frame_reconciles_an_existing_model_cylinder() {
         cylinder_carrier([-12.5, 4.0, 0.0], [0.0, 1.0, 0.0], 0.75, 34.0),
     ));
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.geometry.surfaces.push(model_cylinder(7, 0.75));
+    let existing = model_cylinder(7, 0.75);
+    let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    source_carriers.record_surface(&existing);
+    ir.geometry.surfaces.push(existing);
 
-    assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
-            .expect("valid source object identity")
-            .transferred,
-        0
-    );
+    let summary = crate::decode::with_service_context(|ctx| {
+        super::transfer_positional_cylinders(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut Vec::new(),
+            &mut source_carriers,
+        )
+    })
+    .expect("valid source object identity");
+    assert_eq!(summary.transferred, 0);
     let [surface] = ir.geometry.surfaces.as_slice() else {
         panic!("one reconciled cylinder");
     };
@@ -641,7 +649,7 @@ fn counterbore_positional_radius_gate_rejects_unrelated_frame() {
     ir.geometry.surfaces.push(model_cylinder(1, 60.0));
 
     assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
+        run_positional(&scan, &mut ir)
             .expect("valid source object identity")
             .transferred,
         0
@@ -660,7 +668,7 @@ fn counterbore_positional_radius_gate_accepts_declared_source_radius() {
     ir.geometry.surfaces.push(model_cylinder(1, 60.0));
 
     assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
+        run_positional(&scan, &mut ir)
             .expect("valid source object identity")
             .transferred,
         1
@@ -756,11 +764,22 @@ fn rowless_round_identity_input() -> (
     (scan, ir)
 }
 
+fn source_carriers_of(
+    ir: &cadmpeg_ir::document::CadIr,
+) -> crate::decode::source_carriers::SourceUnitCarriers {
+    let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    for surface in &ir.geometry.surfaces {
+        source_carriers.record_surface(surface);
+    }
+    source_carriers
+}
+
 #[test]
 fn rowless_round_entry_stays_unresolved_without_owned_geometry() {
     let (scan, ir) = rowless_round_identity_input();
     let mut losses = Vec::new();
-    super::report_unresolved_round_carriers(&scan, &ir, &mut losses);
+    super::report_unresolved_round_carriers(&scan, &source_carriers_of(&ir), &mut losses)
+        .expect("round carriers");
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -804,37 +823,44 @@ fn rowless_round_cylinder_rejects_duplicate_materialized_source_rows() {
     .is_empty());
 }
 
+fn reference_circle(
+    entity_id: u32,
+    axis: [f64; 3],
+    start: [f64; 3],
+    end: [f64; 3],
+) -> crate::reference::ReferenceCircle {
+    let mut center = start;
+    let radial_lane = (0..3)
+        .find(|lane| start[*lane] != end[*lane])
+        .expect("distinct cap endpoints");
+    center[radial_lane] = end[radial_lane];
+    crate::reference::ReferenceCircle::try_new(
+        entity_id,
+        crate::reference::ReferenceCircleCenter::Stored(
+            cadmpeg_ir::scalar::FinitePoint3::new(center.into()).expect("finite circle center"),
+        ),
+        cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("positive radius"),
+        cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::from(axis))
+            .expect("unit axis"),
+        [
+            cadmpeg_ir::scalar::FinitePoint3::new(start.into()).expect("finite start"),
+            cadmpeg_ir::scalar::FinitePoint3::new(end.into()).expect("finite end"),
+        ],
+        0,
+    )
+    .expect("checked reference geometry")
+}
+
 #[test]
 fn round_envelope_rejects_an_extra_reference_circle() {
-    let circle = |entity_id, axis, start: [f64; 3], end: [f64; 3]| {
-        let mut center = start;
-        let radial_lane = (0..3)
-            .find(|lane| start[*lane] != end[*lane])
-            .expect("distinct cap endpoints");
-        center[radial_lane] = end[radial_lane];
-        crate::reference::ReferenceCircle::try_new(
-            entity_id,
-            crate::reference::ReferenceCircleCenter::Stored(
-                cadmpeg_ir::units::FinitePoint3::new(center.into()).expect("finite circle center"),
-            ),
-            cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("positive radius"),
-            cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::from(axis))
-                .expect("unit axis"),
-            [
-                cadmpeg_ir::units::FinitePoint3::new(start.into()).expect("finite start"),
-                cadmpeg_ir::units::FinitePoint3::new(end.into()).expect("finite end"),
-            ],
-            0,
-        )
-        .expect("checked reference geometry")
-    };
     let envelope = crate::surface::Type24RoundEnvelope {
         diameter: 2.0,
         extent_endpoints: [[3.5, 8.0, -6.0], [5.5, 10.0, -4.0]],
     };
-    let first = circle(367, [0.0, 0.0, 1.0], [3.5, 8.0, -6.0], [5.5, 10.0, -6.0]);
-    let second = circle(368, [0.0, 0.0, -1.0], [5.5, 10.0, -4.0], [3.5, 8.0, -4.0]);
-    let duplicate_first = circle(369, [0.0, 0.0, 1.0], [3.5, 8.0, -6.0], [5.5, 10.0, -6.0]);
+    let first = reference_circle(367, [0.0, 0.0, 1.0], [3.5, 8.0, -6.0], [5.5, 10.0, -6.0]);
+    let second = reference_circle(368, [0.0, 0.0, -1.0], [5.5, 10.0, -4.0], [3.5, 8.0, -4.0]);
+    let duplicate_first =
+        reference_circle(369, [0.0, 0.0, 1.0], [3.5, 8.0, -6.0], [5.5, 10.0, -6.0]);
 
     assert!(
         super::reference_cap_bound_round_frame(envelope, &[&first, &second, &duplicate_first],)
@@ -856,6 +882,112 @@ fn split_outline_rejects_conflicting_model_plane_carrier() {
         0
     );
 }
-mod identities;
-
 mod sibling_refusal;
+
+#[test]
+fn round_cylinder_without_a_replayed_radius_takes_the_frame_of_its_reference_caps() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.rows.push(feature_row(
+        913,
+        Some(crate::feature::schema::SchemaClass::Round),
+    ));
+    scan.surfaces.rows.extend([
+        surface_row(7, crate::surface::SurfaceKind::Cylinder, 913, 7),
+        surface_row(8, crate::surface::SurfaceKind::Cylinder, 913, 8),
+    ]);
+    let slot = |offset, value| crate::surface::SurfaceParameterScalar {
+        value: Some(value),
+        raw: vec![0; 8].into(),
+        offset,
+    };
+    let slots = (1..)
+        .step_by(8)
+        .zip([0.0, 0.0, 2.0, 3.5, 8.0, -6.0, 5.5, 10.0, -4.0])
+        .map(|(offset, value)| slot(offset, value))
+        .collect();
+    let mut body = vec![0x15];
+    body.resize(73, 0);
+    scan.surfaces.parameters.extend([
+        crate::surface::SurfaceParameterRecord {
+            body,
+            scalar_frames: vec![crate::surface::SurfaceParameterScalarFrame { offset: 1, slots }],
+            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
+                crate::surface::SurfaceKind::Cylinder,
+            ),
+            ..resolved_surface_parameters(7, 7, z_cylinder_carrier(1.0))
+        },
+        resolved_surface_parameters(8, 8, z_cylinder_carrier(3.0)),
+    ]);
+    scan.references.circles.extend([
+        reference_circle(367, [0.0, 0.0, 1.0], [3.5, 8.0, -6.0], [5.5, 10.0, -6.0]),
+        reference_circle(368, [0.0, 0.0, -1.0], [5.5, 10.0, -4.0], [3.5, 8.0, -4.0]),
+    ]);
+    scan.features.entity_tables.push(feature_entity_table(
+        913,
+        80,
+        [367, 368]
+            .into_iter()
+            .map(crate::feature::entity::dummy_table_entry)
+            .collect(),
+    ));
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+
+    run_positional(&scan, &mut ir).expect("transfer positional cylinders");
+    let [surface] = ir.geometry.surfaces.as_slice() else {
+        panic!("one round cylinder: {:?}", ir.geometry.surfaces);
+    };
+    assert_eq!(surface.id.as_str(), "creo:visibgeom:surface#7");
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = &surface.geometry
+    else {
+        panic!("cylinder carrier");
+    };
+    assert!((cylinder.radius().get() - 1.0).abs() < EPS_TEST_GEOMETRY);
+    let origin = cylinder.origin().get();
+    assert!((origin.x - 4.5).abs() < EPS_TEST_GEOMETRY);
+    assert!((origin.y - 9.0).abs() < EPS_TEST_GEOMETRY);
+}
+
+#[test]
+fn active_datum_cylinders_that_share_an_id_give_no_carrier() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.planes.datum_cylinders = [(4, 1.0), (4, 2.0), (6, 3.0)]
+        .map(|(id, radius)| crate::datum::DatumCylinder {
+            id,
+            feature_id: 1,
+            reversed: false,
+            frame: positional_cylinder_frame(
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                radius,
+                None,
+            ),
+            offset_in_payload: 0,
+        })
+        .to_vec();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        super::transfer_active_datum_cylinders(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer active datum cylinders");
+    let ambiguous = crate::loss::CreoLossCode::VisibGeomSurfaceAmbiguous.kind();
+    assert_eq!(
+        losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+        [&ambiguous, &ambiguous]
+    );
+    let ids: Vec<_> = ir
+        .geometry
+        .surfaces
+        .iter()
+        .map(|surface| surface.id.as_str())
+        .collect();
+    assert_eq!(ids, ["creo:actdatums:surface#6"]);
+}

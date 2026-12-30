@@ -70,8 +70,13 @@
 //! resolver binds nothing. That is a loss inside a dialect, expressed through
 //! the ordinary loss vocabulary, not an admission state.
 
+use crate::container::declared_sw_version;
+use crate::container::parse_sw_version;
+use crate::container::stated_walk_version;
+use crate::container::storage_sw_versions;
 use crate::container::{ContainerScan, Section};
 use crate::loss::SldprtLossCode;
+use crate::sole::unanimous_by;
 use cadmpeg_core::dialect::{Admission, DialectId, DialectLayers, DialectMatch};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
@@ -87,38 +92,15 @@ use self::registry_ids::{
 #[cfg(test)]
 const PARASOLID_FORMAT: &str = "parasolid";
 
-/// The one dialect this writer synthesizes.
-///
-/// `writer::generated_solidworks_xml` emits a `swSolidWorks` block with no
-/// `swVersion` attribute, so a synthesized part carries no version declaration
-/// and classifies into the registry's totality row. Every versioned row is
-/// reachable only by preserving a retained part.
 pub(crate) const TARGETS: &[TargetDescriptor] = &[TargetDescriptor {
     id: SldprtDialect::Unknown.id(),
     aliases: &[],
 }];
 
-/// Key of the `swSolidWorks` `swVersion` attribute in
-/// [`DialectMatch::declared`].
-///
-/// Absent when the document declares no `swVersion`, which is every document
-/// carrying no `swSolidWorks` XML payload at all. The value is the attribute
-/// text exactly as written, including declarations that do not read as a
-/// number.
 const DECLARED_SW_VERSION: &str = "sw_version";
 
-/// Key of the version number the `_MO_VERSION_<n>` section names state, in
-/// [`DialectMatch::declared`].
-///
-/// Present when the storage tokens select one usable row. The envelope takes
-/// precedence over this value.
 const DECLARED_STORAGE_VERSION: &str = "storage_version";
 
-/// One row of `crates/cadmpeg-registry/docs/dialects.toml` under the `sldprt` namespace.
-///
-/// Three rows, and the classification is total over them: the two grammar
-/// classes selected by the padding boundary, plus the mandatory `unknown` row that
-/// absorbs every declaration it cannot use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum SldprtDialect {
     SwVersionPre12000,
@@ -126,13 +108,10 @@ pub(crate) enum SldprtDialect {
     Unknown,
 }
 
-/// Dialect layers admitted from one container and classification damage that
-/// could not be represented in the unique layer identity set.
 pub(crate) struct LayerClassification {
     host: SldprtDialect,
     layers: DialectLayers,
     losses: Vec<LossNote>,
-    /// The given-up sections that can hold the `swSolidWorks` envelope.
     unread_envelopes: Vec<String>,
 }
 
@@ -160,7 +139,6 @@ impl crate::SldprtCodec {
     ];
 }
 
-/// Classify the host document and every framed Parasolid stream it carries.
 pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassification, CodecError> {
     let mut kernels = Vec::new();
     for section in scan.sections() {
@@ -169,8 +147,6 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
             Section::Compound(stream) => ("compound", u64::from(stream.directory_id)),
         };
         for stream in section.ps_streams() {
-            // A nameless section states its absence by omission: the site
-            // key and the stream offset already separate two of them.
             let carrier = match section.name() {
                 Some(name) => format!("{site_prefix}@{site_ordinal}:{name}+{}", stream.offset),
                 None => format!("{site_prefix}@{site_ordinal}+{}", stream.offset),
@@ -182,15 +158,8 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
             kernels.push((schema, cadmpeg_parasolid::Carrier::new(carrier)));
         }
     }
-    let declaration = crate::container::declared_sw_version(scan);
-    let storage = crate::container::storage_sw_version(scan);
-    let host = SldprtDialect::from_declaration(declaration.or_else(|| {
-        crate::container::solidworks_envelope(scan)
-            .is_none()
-            .then_some(storage)
-            .flatten()
-    }));
-    let mut layers = DialectLayers::of(host.matched(declaration, storage));
+    let (host, host_match) = SldprtDialect::classify_host(scan);
+    let mut layers = DialectLayers::of(host_match);
     let report = cadmpeg_parasolid::add_layers(
         &mut layers,
         kernels,
@@ -215,7 +184,6 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
 }
 
 impl SldprtDialect {
-    /// The registry-generated id for this variant.
     pub(crate) const fn id(self) -> DialectId {
         match self {
             Self::SwVersionPre12000 => SLDPRT_SW_VERSION_PRE_12000,
@@ -224,22 +192,14 @@ impl SldprtDialect {
         }
     }
 
-    /// The row a `swVersion` declaration selects.
-    ///
-    /// The padding this row owns is the discriminant, so a classification bug
-    /// and a decode bug cannot be different bugs. The
-    /// boundary value 12000 belongs to the `Eight` arm, and every declaration
-    /// the padding rule cannot use — absent, non-numeric, negative,
-    /// wider than `u32`, or zero — lands on [`Self::Unknown`].
     pub(crate) fn from_declaration(sw_version: Option<&str>) -> Self {
-        match sw_version.and_then(|value| value.parse::<u32>().ok()) {
-            Some(1..12_000) => Self::SwVersionPre12000,
-            Some(12_000..) => Self::SwVersion12000Plus,
-            _ => Self::Unknown,
+        match sw_version.and_then(crate::container::parse_sw_version) {
+            Some(..12_000) => Self::SwVersionPre12000,
+            Some(_) => Self::SwVersion12000Plus,
+            None => Self::Unknown,
         }
     }
 
-    /// Feature-operation form-code padding width selected by this row.
     pub(crate) const fn form_code_padding(self) -> Option<usize> {
         match self {
             Self::SwVersionPre12000 => Some(4),
@@ -279,21 +239,16 @@ impl SldprtDialect {
         .with_declared(declared)
     }
 
-    /// Classifies one scanned document, reading the declaration from the scan.
-    ///
-    /// The read is [`crate::container::declared_sw_version`], so the retained
-    /// declaration has one extraction and one report location.
+    fn classify_host(scan: &ContainerScan<'_>) -> (Self, DialectMatch) {
+        let declaration = crate::container::declared_sw_version(scan);
+        let storage = crate::dialect::storage_sw_version(scan);
+        let host = Self::from_declaration(declaration.or_else(|| fallback_storage_version(scan)));
+        (host, host.matched(declaration, storage))
+    }
+
     #[cfg(test)]
     fn classify_scan(scan: &ContainerScan<'_>) -> DialectMatch {
-        let declaration = crate::container::declared_sw_version(scan);
-        let storage = crate::container::storage_sw_version(scan);
-        Self::from_declaration(declaration.or_else(|| {
-            crate::container::solidworks_envelope(scan)
-                .is_none()
-                .then_some(storage)
-                .flatten()
-        }))
-        .matched(declaration, storage)
+        Self::classify_host(scan).1
     }
 }
 
@@ -308,7 +263,7 @@ fn storage_disagreements(scan: &ContainerScan<'_>) -> Vec<LossNote> {
             }
         }
         if let Some(declaration) = crate::container::declared_sw_version(scan) {
-            if *version != declaration {
+            if *version != declaration.trim_ascii() {
                 losses.push(SldprtLossCode::SourceDialectUnverified.note(format!(
                     "storage name {name:?} declares {version}, which disagrees with swSolidWorks swVersion {declaration:?}; swVersion takes precedence")));
             }
@@ -320,8 +275,6 @@ fn storage_disagreements(scan: &ContainerScan<'_>) -> Vec<LossNote> {
 /// The outer version word of every observed native envelope (`sldprt.md` §1.1).
 const OBSERVED_OUTER_VERSION: u32 = 4;
 
-/// Report a native envelope whose outer version word is not the observed
-/// value: the block grammar is applied to it as an assumption.
 fn outer_version_loss(scan: &ContainerScan<'_>) -> Option<LossNote> {
     let version = scan
         .version
@@ -331,8 +284,6 @@ fn outer_version_loss(scan: &ContainerScan<'_>) -> Option<LossNote> {
     )))
 }
 
-/// The given-up sections that can hold the `swSolidWorks` envelope: every
-/// given-up stream or block, by its stored name where one was read.
 fn unread_envelopes(scan: &ContainerScan<'_>) -> Vec<String> {
     let mut unnamed = 0_usize;
     let mut sections = Vec::new();
@@ -353,7 +304,6 @@ fn unread_envelopes(scan: &ContainerScan<'_>) -> Vec<String> {
     sections
 }
 
-/// Report an unchecked document identity or a storage-based layout assumption.
 fn host_loss(matched: &DialectMatch, unread_envelopes: &[String]) -> Option<LossNote> {
     if !unread_envelopes.is_empty() {
         if let Some(version) = matched
@@ -394,6 +344,40 @@ fn host_loss(matched: &DialectMatch, unread_envelopes: &[String]) -> Option<Loss
             Some(SldprtLossCode::SourceDialectUnverified.note(message))
         }
     }
+}
+
+/// The version of the part: the `swVersion` declaration, else the version
+/// that the `_MO_VERSION_<n>` storage names give when no `swSolidWorks`
+/// envelope is present (`sldprt.md` §8.2). A declaration that is no version,
+/// or a silent `swSolidWorks` envelope, does not fall back to the storage
+/// names.
+pub(crate) fn part_version(scan: &ContainerScan<'_>) -> Option<u32> {
+    declared_sw_version(scan)
+        .or_else(|| fallback_storage_version(scan))
+        .and_then(parse_sw_version)
+}
+
+/// The version that the archive walk reads the feature stream beside `config`
+/// with.
+pub(crate) fn walk_version(scan: &ContainerScan<'_>, config: &[u8]) -> Option<u32> {
+    stated_walk_version(
+        declared_sw_version(scan),
+        config,
+        fallback_storage_version(scan),
+    )
+}
+
+fn fallback_storage_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
+    storage_sw_version(scan).filter(|_| crate::container::solidworks_envelope(scan).is_none())
+}
+
+pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
+    let row = |version: &str| SldprtDialect::from_declaration(Some(version));
+    let versions = storage_sw_versions(scan)
+        .into_iter()
+        .map(|(_, version)| version);
+    unanimous_by(versions, |a, b| row(a) == row(b))
+        .filter(|version| row(version) != SldprtDialect::Unknown)
 }
 
 #[cfg(test)]

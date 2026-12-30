@@ -1,10 +1,12 @@
 use super::{
-    read_reference_slot, MeshOperationFraming, MeshOperationRecords, MeshReference, ScopeCursor,
+    read_reference_slot, Cursor, MeshOperationFraming, MeshOperationRecords, MeshReference,
 };
 use crate::layout::mesh_operation_scope_prefix as prefix;
-use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::mesh_operation::{
+    DesignMeshOperation, DesignMeshSettings,
+};
 
 pub(crate) const SOURCE_KIND: &str = "MeshCombine";
 
@@ -27,8 +29,6 @@ pub(crate) struct MeshCombineScope<'a> {
 }
 
 impl MeshCombineScope<'_> {
-    /// The target group, then the tool groups in source order, and the
-    /// operation of a scope whose fields all parse.
     pub(crate) fn operation(&self) -> Option<(Vec<Option<u32>>, DesignMeshOperation)> {
         if self.framing.is_some() || self.prefix.iter().any(|byte| *byte != 0) {
             return None;
@@ -57,12 +57,12 @@ impl MeshCombineScope<'_> {
     }
 }
 
-impl<'a> ScopeCursor<'a> {
-    fn reference(
+impl<'a> Cursor<'a> {
+    fn mesh_reference(
         &mut self,
         field: &'static str,
     ) -> Result<MeshReference<'a>, MeshOperationFraming> {
-        read_reference_slot(&mut self.0, field)
+        read_reference_slot(&mut self.view, field)
     }
 }
 
@@ -112,7 +112,7 @@ pub(crate) fn read_scope<'a>(
         target: None,
         framing: None,
     };
-    let mut cursor = ScopeCursor(frame);
+    let mut cursor = Cursor::new(frame);
     let read = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
         let result = (|| -> Result<(), MeshOperationFraming> {
             let at = frame
@@ -120,33 +120,33 @@ pub(crate) fn read_scope<'a>(
                 .checked_add(prefix::FLAG)
                 .ok_or(MeshOperationFraming("combine prefix"))?;
             cursor
-                .0
+                .view
                 .seek(at)
                 .ok_or(MeshOperationFraming("combine prefix"))?;
-            let flag = cursor.byte("combine flag")?;
+            let flag = cursor.u8("combine flag")?;
             parsed.flag = Some(flag);
             match flag {
                 0 => (),
-                1 => parsed.prefix_word = Some(cursor.word("combine prefix word")?),
+                1 => parsed.prefix_word = Some(cursor.u32("combine prefix word")?),
                 _ => return Err(MeshOperationFraming("combine flag")),
             }
-            parsed.control = Some(cursor.word("combine operation")?);
+            parsed.control = Some(cursor.u32("combine operation")?);
             if version == 2 {
-                parsed.extra_word = Some(cursor.word("combine version word")?);
+                parsed.extra_word = Some(cursor.u32("combine version word")?);
             }
-            parsed.raw_byte = Some(cursor.byte("combine control byte")?);
-            parsed.tool_count = Some(cursor.word("combine tool count")?);
+            parsed.raw_byte = Some(cursor.u8("combine control byte")?);
+            parsed.tool_count = Some(cursor.u32("combine tool count")?);
             Ok(())
         })();
         if let Err(error) = result {
             return Ok(Err(error));
         }
         let declared = parsed.tool_count.unwrap_or(0);
-        let complete = bounded_len(u64::from(declared), 1, cursor.0.remaining());
-        let count = complete.unwrap_or(cursor.0.remaining());
+        let complete = bounded_len(u64::from(declared), 1, cursor.view.remaining());
+        let count = complete.unwrap_or(cursor.view.remaining());
         parsed.tools = ctx.alloc_filled(count, MeshReference::Null, "F3D mesh combine tools")?;
         for ordinal in 0..count {
-            match cursor.reference("combine tool reference") {
+            match cursor.mesh_reference("combine tool reference") {
                 Ok(reference) => parsed.tools[ordinal] = reference,
                 Err(error) => {
                     parsed.tools.truncate(ordinal);
@@ -158,10 +158,10 @@ pub(crate) fn read_scope<'a>(
             return Ok(Err(MeshOperationFraming("combine tool count")));
         }
         Ok((|| {
-            parsed.output_geometry = Some(cursor.reference("combine output geometry")?);
-            parsed.input_geometry = Some(cursor.reference("combine input geometry")?);
-            parsed.tail_word = Some(cursor.word("combine tail word")?);
-            parsed.target = Some(cursor.reference("combine target group")?);
+            parsed.output_geometry = Some(cursor.mesh_reference("combine output geometry")?);
+            parsed.input_geometry = Some(cursor.mesh_reference("combine input geometry")?);
+            parsed.tail_word = Some(cursor.u32("combine tail word")?);
+            parsed.target = Some(cursor.mesh_reference("combine target group")?);
             Ok(())
         })())
     })()?;

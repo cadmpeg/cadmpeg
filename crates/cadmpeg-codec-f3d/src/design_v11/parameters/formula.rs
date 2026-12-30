@@ -7,11 +7,11 @@ use std::fmt::Write;
 use std::ops::Range;
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::parameter_expression_matches;
 use cadmpeg_ir::design::expr::{
     format_number, parse, AddOp, BinaryOp, Constant, Expression, ExpressionDialect,
     ExpressionToken, Function, MulOp, Neutral, Node, UnaryOp, WriterExpression,
 };
+use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::Unit;
@@ -19,7 +19,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 
 use crate::design::parameters::lex::{function, lex, Kind};
 use crate::design::parameters::{design_angle_unit, design_length_unit};
-use crate::ids::native_stream;
+use cadmpeg_f3d_native::ids::native_stream;
 
 // resource-cap: MAX_LEXEMES = N
 const MAX_LEXEMES: usize = 4096;
@@ -29,10 +29,7 @@ fn stream(parameter: &DesignParameter) -> Option<&str> {
 }
 
 fn reference(id: &ParameterId) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(id.clone()))
 }
 
 type Key<'a> = (&'a ProductDefinitionId, Option<&'a str>, &'a str);
@@ -56,14 +53,11 @@ impl<'a> Vocabulary<'a> {
 
     pub(crate) fn insert(&mut self, name: &'a str, parameter: &'a DesignParameter) {
         self.records.insert(&parameter.id, parameter);
-        self.names
-            .entry((&parameter.scope, stream(parameter), name))
-            .and_modify(|id| {
-                if *id != Some(&parameter.id) {
-                    *id = None;
-                }
-            })
-            .or_insert(Some(&parameter.id));
+        cadmpeg_core::collections::insert_consistent(
+            &mut self.names,
+            (&parameter.scope, stream(parameter), name),
+            &parameter.id,
+        );
     }
 
     pub(crate) fn resolve(
@@ -145,7 +139,6 @@ enum Paren {
     },
 }
 
-/// The tree of the Fusion arithmetic `source`, whose names are those of `placed`.
 fn arithmetic(source: &str, placed: &[(Range<usize>, ParameterRef)]) -> Option<Node<ParameterRef>> {
     let mut text = String::new();
     let mut names = placed.iter().enumerate().peekable();
@@ -206,7 +199,6 @@ fn arithmetic(source: &str, placed: &[(Range<usize>, ParameterRef)]) -> Option<N
                     multiple: false,
                 } = stack.pop()?
                 {
-                    // Fusion's one-argument min and max are identities.
                     text.replace_range(offset..offset + 3, "   ");
                 }
                 text.push(')');
@@ -239,7 +231,6 @@ fn arithmetic(source: &str, placed: &[(Range<usize>, ParameterRef)]) -> Option<N
     parse(&text, &references, &[]).ok()
 }
 
-/// Parameter records and configuration cells use the same Fusion grammar.
 pub(crate) fn print<'a>(
     expression: &Expression,
     name: &impl Fn(&ParameterId) -> Option<&'a str>,

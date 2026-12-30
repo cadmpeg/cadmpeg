@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "onshape"
+name = "Onshape"
+scopes = ["onshape"]
+codec = "OnshapeCodec"
+extensions = ["onshape-bundle"]
+requires = ["step"]
+built_by_hand = true

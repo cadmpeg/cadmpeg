@@ -1,29 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{next_header, rebase};
+use super::rebase;
 use crate::sab::{Record, Token};
-
-#[test]
-fn concatenated_header_requires_a_complete_line_and_known_boundaries() {
-    assert_eq!(
-        next_header(b"\n104 3 0 0\nbody $-1 $1 $-1 $-1 #\n", 0, false),
-        Some(1)
-    );
-    assert!(next_header(b"104 3 0 #\n", 0, false).is_none());
-    assert!(next_header(b"-0 body $-1 $1 $-1 $-1 #\n104 0 0 0\n", 0, true).is_none());
-    let descriptive = b"result\n104 3 0 0\n";
-    assert!(next_header(descriptive, 0, false).is_none());
-    assert_eq!(next_header(descriptive, 0, true), Some(7));
-    for terminator in ["End-of-ASM-data", "End-of-ACIS-data"] {
-        let source = format!("{terminator}\nresult\n104 3 0 0\n");
-        assert!(next_header(source.as_bytes(), 0, true).is_none());
-    }
-    for payload in [
-        b"unknown @14\n104 3 0 0\n".as_slice(),
-        b"unknown {\n104 3 0 0\n".as_slice(),
-    ] {
-        assert!(next_header(payload, 0, true).is_none());
-    }
-}
 
 #[test]
 fn table_rebasing_keeps_entity_and_subtype_references_in_their_stream() {

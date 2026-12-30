@@ -1,570 +1,227 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Compact carrier, NURBS, and value-array emission.
-
-use std::num::NonZeroU16;
+//! Compact analytic carrier values.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::length::{metres, weighted_metres};
-use super::record::{be16, be32, bef64, tag, take_attr};
+use super::construction::NoConeRecord;
+use super::length::metres;
 
-/// Writes one compact analytic surface payload: tag byte and big-endian values.
-pub fn surface_values(
-    geometry: &SurfaceGeometry,
-    reference: cadmpeg_ir::math::Vector3,
+/// Give the fields that the record of an analytic surface states after its
+/// sense to `push`, in their order. The sense of a sphere states the sign of
+/// its radius. `false` for a surface without an analytic record.
+pub(super) fn surface_fields(
+    geometry: &SolvedSurfaceGeometry,
+    reference: Vector3,
     length_scale: f64,
-    label: &str,
-) -> Result<(u8, Vec<f64>), CodecError> {
+    mut push: impl FnMut(f64),
+) -> bool {
     let scaled = |value: f64| metres(value, length_scale);
-    let result = match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            (
-                0x32,
-                vec![
-                    scaled(origin.x),
-                    scaled(origin.y),
-                    scaled(origin.z),
-                    normal.x,
-                    normal.y,
-                    normal.z,
-                    reference.x,
-                    reference.y,
-                    reference.z,
-                ],
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let radius = cylinder_surface.radius().get();
-            (
-                0x33,
-                vec![
-                    scaled(origin.x),
-                    scaled(origin.y),
-                    scaled(origin.z),
-                    axis.x,
-                    axis.y,
-                    axis.z,
-                    scaled(radius),
-                    reference.x,
-                    reference.y,
-                    reference.z,
-                ],
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-            let origin = cone_surface.origin().get();
-            let axis = cone_surface.frame().axis().as_raw();
-            let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
-            let half_angle = cone_surface.half_angle().get();
-            if ratio != 1.0 {
-                return Err(CodecError::NotImplemented(format!(
-                    "{label} compact cone carriers encode circular cones only"
-                )));
-            }
-            if !(half_angle > 0.0 && half_angle < std::f64::consts::FRAC_PI_2) {
-                return Err(CodecError::NotImplemented(format!(
-                    "{label} compact cone carriers require an acute positive half-angle"
-                )));
-            }
-            let [sine, cosine] = super::angle::cone_half_angle_fields(half_angle);
-            (
-                0x34,
-                vec![
-                    scaled(origin.x),
-                    scaled(origin.y),
-                    scaled(origin.z),
-                    axis.x,
-                    axis.y,
-                    axis.z,
-                    scaled(radius),
-                    sine,
-                    cosine,
-                    reference.x,
-                    reference.y,
-                    reference.z,
-                ],
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) => {
-            let center = sphere_surface.center().get();
-            let axis = sphere_surface.frame().axis().as_raw();
-            let radius = sphere_surface.radius().get();
-            if radius < 0.0 {
-                return Err(CodecError::NotImplemented(format!(
-                    "{label} compact sphere carriers require a positive radius"
-                )));
-            }
-            let axis = *axis;
-            (
-                0x35,
-                vec![
-                    scaled(center.x),
-                    scaled(center.y),
-                    scaled(center.z),
-                    scaled(radius),
-                    axis.x,
-                    axis.y,
-                    axis.z,
-                    reference.x,
-                    reference.y,
-                    reference.z,
-                ],
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-            let center = torus_surface.center().get();
-            let axis = torus_surface.frame().axis().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            if !(major_radius > minor_radius && minor_radius > 0.0) {
-                return Err(CodecError::NotImplemented(format!(
-                    "{label} compact torus carriers require major > minor > 0"
-                )));
-            }
-            // A negative major radius states the reversed parameter frame.
-            let stated_major = if torus_surface.parameter_frame_reversed() {
-                -major_radius
-            } else {
-                major_radius
-            };
-            (
-                0x36,
-                vec![
-                    scaled(center.x),
-                    scaled(center.y),
-                    scaled(center.z),
-                    axis.x,
-                    axis.y,
-                    axis.z,
-                    scaled(stated_major),
-                    scaled(minor_radius),
-                    reference.x,
-                    reference.y,
-                    reference.z,
-                ],
-            )
-        }
-        SurfaceGeometry::Solved(
-            SolvedSurfaceGeometry::Nurbs(_)
-            | SolvedSurfaceGeometry::Polygonal(_)
-            | SolvedSurfaceGeometry::Transformed(_)
-            | SolvedSurfaceGeometry::Unknown { .. },
-        )
-        | SurfaceGeometry::Procedural { .. } => {
-            return Err(CodecError::NotImplemented(format!(
-                "semantic {label} writer does not support this surface carrier"
-            )))
+    let position = |point: Point3| <[f64; 3]>::from(point).map(scaled);
+    let mut state = |fields: &[&[f64]]| {
+        for value in fields.iter().copied().flatten() {
+            push(*value);
         }
     };
-    Ok(result)
-}
-
-/// Writes one NURBS surface wrapper, descriptor, and value arrays.
-pub fn write_nurbs_surface(
-    out: &mut Vec<u8>,
-    wrapper: u16,
-    nurbs: &NurbsSurface,
-    next: &mut u16,
-    length_scale: f64,
-    entity: &str,
-    label: &str,
-) -> Result<(), CodecError> {
-    let u_degree = u16::try_from(nurbs.u_degree()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "{label} NURBS surface {entity} u degree exceeds the native u16 field"
-        ))
-    })?;
-    let v_degree = u16::try_from(nurbs.v_degree()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "{label} NURBS surface {entity} v degree exceeds the native u16 field"
-        ))
-    })?;
-    if u_degree == 0 || v_degree == 0 {
-        return Err(CodecError::Malformed(
-            "NURBS surface degree must be positive".into(),
-        ));
-    }
-    let u_count = u32::try_from(nurbs.u_count()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "{label} NURBS surface {entity} u pole count exceeds the native u32 field"
-        ))
-    })?;
-    let v_count = u32::try_from(nurbs.v_count()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "{label} NURBS surface {entity} v pole count exceeds the native u32 field"
-        ))
-    })?;
-    let u_unique = unique_knots(nurbs.u_knots(), entity, label)?;
-    let v_unique = unique_knots(nurbs.v_knots(), entity, label)?;
-    let poles = homogeneous_grid_poles(nurbs.pole_grid(), length_scale, label)?;
-    let dimension = if nurbs.weights().is_some() { 4 } else { 3 };
-    let u_knot_count = u32::try_from(u_unique.len()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "{label} NURBS surface {entity} u distinct knot count exceeds the native u32 field"
-        ))
-    })?;
-    let v_knot_count = u32::try_from(v_unique.len()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "{label} NURBS surface {entity} v distinct knot count exceeds the native u32 field"
-        ))
-    })?;
-    let descriptor = take_attr(next, label)?;
-    let control = take_attr(next, label)?;
-    let u_multiplicity = take_attr(next, label)?;
-    let v_multiplicity = take_attr(next, label)?;
-    let u_knots = take_attr(next, label)?;
-    let v_knots = take_attr(next, label)?;
-    tag(out, 0x7c);
-    be16(out, wrapper);
-    be32(out, 1);
-    out.extend_from_slice(&[0; 10]);
-    out.push(if nurbs.normal_reversed() { b'-' } else { b'+' });
-    be16(out, descriptor);
-    be16(out, 0);
-    tag(out, 0x7e);
-    be16(out, descriptor);
-    // Descriptor `u_periodic` and `v_periodic`, the two logical bytes at +4
-    // and +5 of the type-126 descriptor (`parasolid.md` §6.2).
-    out.push(u8::from(nurbs.u_periodic()));
-    out.push(u8::from(nurbs.v_periodic()));
-    be16(out, u_degree);
-    be16(out, v_degree);
-    be32(out, u_count);
-    be32(out, v_count);
-    out.extend_from_slice(&[1, 1]);
-    be32(out, u_knot_count);
-    be32(out, v_knot_count);
-    out.push(u8::from(nurbs.weights().is_some()));
-    out.extend_from_slice(&[0, 0]);
-    out.push(0x0c);
-    be16(out, dimension);
-    for attr in [control, u_multiplicity, v_multiplicity, u_knots, v_knots] {
-        be16(out, attr);
-    }
-    f64_array(out, 0x2d, control, poles.into_iter(), entity, label)?;
-    u16_array(
-        out,
-        u_multiplicity,
-        u_unique.iter().map(|(_, multiplicity)| multiplicity.get()),
-        entity,
-        label,
-    )?;
-    u16_array(
-        out,
-        v_multiplicity,
-        v_unique.iter().map(|(_, multiplicity)| multiplicity.get()),
-        entity,
-        label,
-    )?;
-    f64_array(
-        out,
-        0x80,
-        u_knots,
-        u_unique.iter().map(|(knot, _)| *knot),
-        entity,
-        label,
-    )?;
-    f64_array(
-        out,
-        0x80,
-        v_knots,
-        v_unique.iter().map(|(knot, _)| *knot),
-        entity,
-        label,
-    )?;
-    Ok(())
-}
-
-fn append_homogeneous_pole(
-    out: &mut Vec<f64>,
-    point: FinitePoint3,
-    weight: Option<f64>,
-    length_scale: f64,
-    index: usize,
-    label: &str,
-) -> Result<(), CodecError> {
-    let point = point.get();
-    let homogeneous = [point.x, point.y, point.z].map(|value| match weight {
-        Some(weight) => weighted_metres(value, weight, length_scale),
-        None => metres(value, length_scale),
-    });
-    if !homogeneous.iter().all(|value| value.is_finite()) {
-        return Err(CodecError::NotImplemented(format!(
-            "{label} NURBS pole {index} scaled by its weight has no finite coordinate"
-        )));
-    }
-    out.extend(homogeneous);
-    if let Some(weight) = weight {
-        out.push(weight);
-    }
-    Ok(())
-}
-
-fn homogeneous_grid_poles(
-    poles: &NurbsPoleGrid<FinitePoint3>,
-    length_scale: f64,
-    label: &str,
-) -> Result<Vec<f64>, CodecError> {
-    let mut out = Vec::new();
-    match poles {
-        NurbsPoleGrid::Polynomial { rows } => {
-            for (index, point) in rows.iter().flatten().enumerate() {
-                append_homogeneous_pole(&mut out, *point, None, length_scale, index, label)?;
-            }
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            for (index, pole) in rows.iter().flatten().enumerate() {
-                append_homogeneous_pole(
-                    &mut out,
-                    pole.point,
-                    Some(pole.weight.get()),
-                    length_scale,
-                    index,
-                    label,
-                )?;
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// Collapses a knot vector into distinct values and their multiplicities.
-pub(super) fn unique_knots(
-    knots: &[f64],
-    entity: &str,
-    label: &str,
-) -> Result<Vec<(f64, NonZeroU16)>, CodecError> {
-    let mut out: Vec<(f64, NonZeroU16)> = Vec::new();
-    for &knot in knots {
-        if let Some((previous, multiplicity)) = out.last_mut() {
-            if *previous == knot {
-                *multiplicity = multiplicity.checked_add(1).ok_or_else(|| {
-                    CodecError::NotImplemented(format!(
-                        "{label} NURBS carrier {entity} knot multiplicity exceeds the native u16 field"
-                    ))
-                })?;
-                continue;
-            }
-        }
-        out.push((knot, NonZeroU16::MIN));
-    }
-    Ok(out)
-}
-
-/// The header of a counted value array of `kind` that holds `len` values.
-fn array_header(
-    out: &mut Vec<u8>,
-    kind: u8,
-    attr: u16,
-    len: usize,
-    entity: &str,
-    label: &str,
-) -> Result<(), CodecError> {
-    let count = u32::try_from(len).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "{label} NURBS carrier {entity} array length exceeds the native u32 field"
-        ))
-    })?;
-    tag(out, kind);
-    out.push(0x2b);
-    be32(out, count);
-    be16(out, attr);
-    Ok(())
-}
-
-fn f64_array(
-    out: &mut Vec<u8>,
-    kind: u8,
-    attr: u16,
-    values: impl ExactSizeIterator<Item = f64>,
-    entity: &str,
-    label: &str,
-) -> Result<(), CodecError> {
-    array_header(out, kind, attr, values.len(), entity, label)?;
-    for value in values {
-        bef64(out, value);
-    }
-    Ok(())
-}
-
-fn u16_array(
-    out: &mut Vec<u8>,
-    attr: u16,
-    values: impl ExactSizeIterator<Item = u16>,
-    entity: &str,
-    label: &str,
-) -> Result<(), CodecError> {
-    array_header(out, 0x7f, attr, values.len(), entity, label)?;
-    for value in values {
-        be16(out, value);
-    }
-    Ok(())
-}
-
-/// Writes one compact analytic curve payload: tag byte and big-endian values.
-pub fn curve_values(
-    geometry: &CurveGeometry,
-    length_scale: f64,
-    label: &str,
-) -> Result<(u8, Vec<f64>), CodecError> {
-    let scaled = |value: f64| metres(value, length_scale);
-    let result = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-            let origin = line_curve.origin().get();
-            let direction = *line_curve.direction().as_raw();
-            (
-                0x1e,
-                vec![
-                    scaled(origin.x),
-                    scaled(origin.y),
-                    scaled(origin.z),
-                    direction.x,
-                    direction.y,
-                    direction.z,
-                ],
-            )
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-            let center = circle_curve.center().get();
-            let axis = circle_curve.frame().axis().as_raw();
-            let ref_direction = circle_curve.frame().reference().as_raw();
-            let radius = circle_curve.radius().get();
-            let reference = *ref_direction;
-            (
-                0x1f,
-                vec![
-                    scaled(center.x),
-                    scaled(center.y),
-                    scaled(center.z),
-                    axis.x,
-                    axis.y,
-                    axis.z,
-                    reference.x,
-                    reference.y,
-                    reference.z,
-                    scaled(radius),
-                ],
-            )
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-            let center = ellipse_curve.center().get();
-            let axis = ellipse_curve.frame().axis().as_raw();
-            let major_direction = ellipse_curve.frame().reference().as_raw();
-            let major_radius = ellipse_curve.major_radius().get();
-            let minor_radius = ellipse_curve.minor_radius().get();
-            (
-                0x20,
-                vec![
-                    scaled(center.x),
-                    scaled(center.y),
-                    scaled(center.z),
-                    axis.x,
-                    axis.y,
-                    axis.z,
-                    major_direction.x,
-                    major_direction.y,
-                    major_direction.z,
-                    scaled(major_radius),
-                    scaled(minor_radius),
-                ],
-            )
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Parabola(_)) => {
-            return Err(CodecError::NotImplemented(format!(
-                "semantic {label} writer does not support parabola or hyperbola curves"
-            )))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(_)) => {
-            return Err(CodecError::NotImplemented(format!(
-                "semantic {label} writer does not support parabola or hyperbola curves"
-            )))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(_)) => {
-            return Err(CodecError::NotImplemented(format!(
-                "semantic {label} writer does not support degenerate curves"
-            )))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. }) => {
-            return Err(CodecError::NotImplemented(format!(
-                "semantic {label} writer does not support composite curves"
-            )))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_)) => {
-            return Err(CodecError::NotImplemented(format!(
-                "semantic {label} writer does not support NURBS curves"
-            )))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(_)) => {
-            return Err(CodecError::NotImplemented(format!(
-                "semantic {label} writer does not support polyline curve carriers"
-            )))
-        }
-        CurveGeometry::Procedural { .. } => {
-            return Err(CodecError::NotImplemented(format!(
-                "semantic {label} writer does not support procedural curve carriers"
-            )))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(_)) => {
-            return Err(CodecError::NotImplemented(format!(
-                "semantic {label} writer does not support transformed curve carriers"
-            )))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. }) => {
-            return Err(CodecError::NotImplemented(format!(
-                "semantic {label} writer cannot regenerate an opaque curve"
-            )))
-        }
-    };
-    Ok(result)
-}
-
-/// Reference direction the compact carrier record states for `geometry`.
-///
-/// A transformed carrier states the default direction and no basis is read.
-/// Both callers pass the same carrier to `surface_values`, which refuses every
-/// transformed surface, so a transformed carrier leaves the writer through
-/// `CodecError::NotImplemented` and the direction stated here reaches no
-/// record.
-pub fn surface_reference(geometry: &SolvedSurfaceGeometry) -> cadmpeg_ir::math::Vector3 {
-    const DEFAULT_REFERENCE: cadmpeg_ir::math::Vector3 = cadmpeg_ir::math::Vector3 {
-        x: 1.0,
-        y: 0.0,
-        z: 0.0,
-    };
+    let reference = <[f64; 3]>::from(reference);
     match geometry {
-        SolvedSurfaceGeometry::Plane(plane_surface) => {
-            let u_axis = plane_surface.frame().reference().as_raw();
-            *u_axis
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder_surface) => {
-            let ref_direction = cylinder_surface.frame().reference().as_raw();
-            *ref_direction
-        }
-        SolvedSurfaceGeometry::Cone(cone_surface) => {
-            let ref_direction = cone_surface.frame().reference().as_raw();
-            *ref_direction
-        }
-        SolvedSurfaceGeometry::Torus(torus_surface) => {
-            let ref_direction = torus_surface.frame().reference().as_raw();
-            *ref_direction
-        }
-        SolvedSurfaceGeometry::Sphere(sphere_surface) => {
-            let ref_direction = sphere_surface.frame().reference().as_raw();
-            *ref_direction
+        SolvedSurfaceGeometry::Plane(plane) => state(&[
+            &position(plane.origin().get()),
+            &<[f64; 3]>::from(*plane.frame().axis().as_raw()),
+            &reference,
+        ]),
+        SolvedSurfaceGeometry::Cylinder(cylinder) => state(&[
+            &position(cylinder.origin().get()),
+            &<[f64; 3]>::from(*cylinder.frame().axis().as_raw()),
+            &[scaled(cylinder.radius().get())],
+            &reference,
+        ]),
+        SolvedSurfaceGeometry::Cone(cone) => state(&[
+            &position(cone.origin().get()),
+            &<[f64; 3]>::from(*cone.frame().axis().as_raw()),
+            &[scaled(cone.radius().get())],
+            &super::angle::cone_half_angle_fields(cone.half_angle().get()),
+            &reference,
+        ]),
+        SolvedSurfaceGeometry::Sphere(sphere) => state(&[
+            &position(sphere.center().get()),
+            &[scaled(sphere.radius().get().abs())],
+            &<[f64; 3]>::from(*sphere.frame().axis().as_raw()),
+            &reference,
+        ]),
+        SolvedSurfaceGeometry::Torus(torus) => {
+            let major = scaled(torus.major_radius().get());
+            let major = if torus.parameter_frame_reversed() {
+                -major
+            } else {
+                major
+            };
+            state(&[
+                &position(torus.center().get()),
+                &<[f64; 3]>::from(*torus.frame().axis().as_raw()),
+                &[major, scaled(torus.minor_radius().get().abs())],
+                &reference,
+            ]);
         }
         SolvedSurfaceGeometry::Nurbs(_)
         | SolvedSurfaceGeometry::Polygonal(_)
         | SolvedSurfaceGeometry::Transformed(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => DEFAULT_REFERENCE,
+        | SolvedSurfaceGeometry::Unknown { .. } => return false,
     }
+    true
+}
+
+/// The values of one compact analytic surface payload.
+///
+/// # Errors
+///
+/// Returns [`CodecError::NotImplemented`] for a surface that has no compact
+/// record.
+pub fn surface_values(
+    geometry: &SurfaceGeometry,
+    reference: Vector3,
+    length_scale: f64,
+    label: &str,
+) -> Result<Vec<f64>, CodecError> {
+    let refused = |text: &str| Err(CodecError::NotImplemented(format!("{label} {text}")));
+    match geometry {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
+            match NoConeRecord::of(cone) {
+                Some(NoConeRecord::Elliptical) => {
+                    return refused("compact cone carriers encode circular cones only");
+                }
+                Some(NoConeRecord::HalfAngle) => {
+                    return refused("compact cone carriers require an acute positive half-angle");
+                }
+                None => {}
+            }
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere))
+            if sphere.radius().get() < 0.0 =>
+        {
+            // In-place patching overwrites trailing reals only and cannot flip the sense byte.
+            return refused("compact sphere carriers require a positive radius");
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus))
+            if !(torus.major_radius().get() > 0.0 && torus.minor_radius().get() > 0.0) =>
+        {
+            return refused("compact torus carriers require positive major and minor radii");
+        }
+        _ => {}
+    }
+    let mut values = Vec::new();
+    match geometry {
+        SurfaceGeometry::Solved(solved)
+            if surface_fields(solved, reference, length_scale, |value| values.push(value)) =>
+        {
+            Ok(values)
+        }
+        _ => Err(CodecError::NotImplemented(format!(
+            "semantic {label} writer does not support this surface carrier"
+        ))),
+    }
+}
+
+/// Give the fields that the record of an analytic curve states after its sense
+/// to `push`, in their order. `false` for a curve without an analytic record.
+pub(super) fn curve_fields(
+    geometry: &SolvedCurveGeometry,
+    length_scale: f64,
+    mut push: impl FnMut(f64),
+) -> bool {
+    let scaled = |value: f64| metres(value, length_scale);
+    let position = |point: Point3| <[f64; 3]>::from(point).map(scaled);
+    let mut state = |fields: &[&[f64]]| {
+        for value in fields.iter().copied().flatten() {
+            push(*value);
+        }
+    };
+    match geometry {
+        SolvedCurveGeometry::Line(line) => state(&[
+            &position(line.origin().get()),
+            &<[f64; 3]>::from(*line.direction().as_raw()),
+        ]),
+        SolvedCurveGeometry::Circle(circle) => state(&[
+            &position(circle.center().get()),
+            &<[f64; 3]>::from(*circle.frame().axis().as_raw()),
+            &<[f64; 3]>::from(*circle.frame().reference().as_raw()),
+            &[scaled(circle.radius().get())],
+        ]),
+        SolvedCurveGeometry::Ellipse(ellipse) => state(&[
+            &position(ellipse.center().get()),
+            &<[f64; 3]>::from(*ellipse.frame().axis().as_raw()),
+            &<[f64; 3]>::from(*ellipse.frame().reference().as_raw()),
+            &[
+                scaled(ellipse.major_radius().get()),
+                scaled(ellipse.minor_radius().get()),
+            ],
+        ]),
+        SolvedCurveGeometry::Parabola(_)
+        | SolvedCurveGeometry::Hyperbola(_)
+        | SolvedCurveGeometry::Degenerate(_)
+        | SolvedCurveGeometry::Composite { .. }
+        | SolvedCurveGeometry::Nurbs(_)
+        | SolvedCurveGeometry::Polyline(_)
+        | SolvedCurveGeometry::Transformed(_)
+        | SolvedCurveGeometry::Unknown { .. } => return false,
+    }
+    true
+}
+
+/// The values of one compact analytic curve payload.
+///
+/// # Errors
+///
+/// Returns [`CodecError::NotImplemented`] for a curve that has no compact
+/// record.
+pub fn curve_values(
+    geometry: &CurveGeometry,
+    length_scale: f64,
+    label: &str,
+) -> Result<Vec<f64>, CodecError> {
+    let refusal = match geometry {
+        CurveGeometry::Procedural { .. } => "does not support procedural curve carriers",
+        CurveGeometry::Solved(solved) => {
+            let mut values = Vec::new();
+            if curve_fields(solved, length_scale, |value| values.push(value)) {
+                return Ok(values);
+            }
+            match solved {
+                SolvedCurveGeometry::Parabola(_) | SolvedCurveGeometry::Hyperbola(_) => {
+                    "does not support parabola or hyperbola curves"
+                }
+                SolvedCurveGeometry::Degenerate(_) => "does not support degenerate curves",
+                SolvedCurveGeometry::Composite { .. } => "does not support composite curves",
+                SolvedCurveGeometry::Nurbs(_) => "does not support NURBS curves",
+                SolvedCurveGeometry::Polyline(_) => "does not support polyline curve carriers",
+                SolvedCurveGeometry::Transformed(_) => {
+                    "does not support transformed curve carriers"
+                }
+                _ => "cannot regenerate an opaque curve",
+            }
+        }
+    };
+    Err(CodecError::NotImplemented(format!(
+        "semantic {label} writer {refusal}"
+    )))
+}
+
+/// The reference direction that the record of `geometry` states. A surface
+/// without an analytic record states the x axis, which no writer reads.
+pub fn surface_reference(geometry: &SolvedSurfaceGeometry) -> Vector3 {
+    let frame = match geometry {
+        SolvedSurfaceGeometry::Plane(plane) => plane.frame(),
+        SolvedSurfaceGeometry::Cylinder(cylinder) => cylinder.frame(),
+        SolvedSurfaceGeometry::Cone(cone) => cone.frame(),
+        SolvedSurfaceGeometry::Sphere(sphere) => sphere.frame(),
+        SolvedSurfaceGeometry::Torus(torus) => torus.frame(),
+        SolvedSurfaceGeometry::Nurbs(_)
+        | SolvedSurfaceGeometry::Polygonal(_)
+        | SolvedSurfaceGeometry::Transformed(_)
+        | SolvedSurfaceGeometry::Unknown { .. } => return Vector3::new(1.0, 0.0, 0.0),
+    };
+    *frame.reference().as_raw()
 }

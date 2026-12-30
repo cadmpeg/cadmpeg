@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::NumericRun;
+use super::{NumericRun, RowFault};
 use cadmpeg_core::decode::index_from_u32;
 use serde::Serialize;
 
@@ -14,39 +14,38 @@ pub(crate) struct NumericArray<T> {
 }
 
 impl<T> NumericArray<T> {
-    /// Admits an array whose runs state the extent product.
-    ///
-    /// The extent product and the run-count sum are both taken as indices: an
-    /// array with more elements than the address space can index is refused
-    /// here, so [`NumericArray::element_count`] states an index and no later
-    /// conversion can fail.
-    pub(super) fn try_new(dimensions: Vec<u32>, runs: Vec<NumericRun<T>>) -> Option<Self> {
-        let expected = dimensions.iter().try_fold(1usize, |count, dimension| {
-            count.checked_mul(index_from_u32(*dimension))
-        });
-        let expected = expected?;
-        let actual = runs.iter().try_fold(0usize, |count, run| {
-            count.checked_add(index_from_u32(run.count))
-        });
-        let actual = actual?;
-        (expected == actual).then_some(Self {
+    pub(super) fn try_new(
+        dimensions: Vec<u32>,
+        runs: Vec<NumericRun<T>>,
+    ) -> Result<Self, RowFault> {
+        let expected = dimensions
+            .iter()
+            .try_fold(1usize, |count, dimension| {
+                count.checked_mul(index_from_u32(*dimension))
+            })
+            .ok_or(RowFault::Unread)?;
+        let actual = runs
+            .iter()
+            .try_fold(0usize, |count, run| {
+                count.checked_add(index_from_u32(run.count))
+            })
+            .ok_or(RowFault::Unread)?;
+        if expected != actual {
+            return Err(RowFault::Miscounted);
+        }
+        Ok(Self {
             dimensions,
             runs,
             element_count: actual,
         })
     }
 
-    /// Array extents from outermost to innermost dimension.
     pub(crate) fn dimensions(&self) -> &[u32] {
         &self.dimensions
     }
-    /// Source runs in element order.
     pub(crate) fn runs(&self) -> &[NumericRun<T>] {
         &self.runs
     }
-    /// Number of logical scalar elements.
-    ///
-    /// The constructor checks and retains this count during run admission.
     pub(super) fn element_count(&self) -> usize {
         self.element_count
     }
@@ -86,10 +85,5 @@ mod tests {
             cadmpeg_core::json!({"form": "array", "dimensions": [2, 2], "runs": [{"count": 4, "value": -1}]})
         );
         assert!(NumericPayload::<i32>::array(vec![0], vec![]).is_some());
-    }
-    #[test]
-    fn numeric_array_counts_extent_product_elements() {
-        let payload = NumericPayload::array(vec![2, 2], vec![NumericRun { count: 4, value: 0 }]);
-        assert_eq!(payload.expect("array").element_count(), 4);
     }
 }

@@ -4,18 +4,17 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6, PI};
 
 use super::{CurveImage, Departure};
 use crate::eval::admission::EvaluationAdmission::Standard;
-use crate::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
+use crate::eval::decode::{curve_point, pcurve_uv, surface_point};
 use crate::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, HyperbolaCurve, LineCurve,
     ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
 use crate::geometry::nurbs::NurbsCurve;
-use crate::geometry::pcurve::PcurveGeometry;
+use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
 use crate::geometry::revolved::RevolvedForm;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point2, Point3, Vector3};
 
-/// A direction of the oblique frame that the surfaces of these tests share.
 fn direction([x, y, z]: [f64; 3]) -> Vector3 {
     Vector3::new(
         (2.0 * x - 2.0 * y + z) / 3.0,
@@ -111,8 +110,6 @@ fn line(origin: [f64; 3], through: [f64; 3]) -> SolvedCurveGeometry {
     SolvedCurveGeometry::Line(LineCurve::try_new(start, along).expect("line"))
 }
 
-/// The greatest distance between the curve and the surface points of its
-/// image over a turn.
 fn distance(
     surface: &SolvedSurfaceGeometry,
     curve: &SolvedCurveGeometry,
@@ -122,9 +119,8 @@ fn distance(
         .map(|step| {
             let t = f64::from(step) * PI / 6.0;
             let uv = pcurve_uv(Standard, pcurve, t).expect("image").get();
-            let lifted =
-                surface_point_solved(Standard, surface, uv.u, uv.v).expect("surface point");
-            let stated = curve_point_solved(Standard, curve, t).expect("curve point");
+            let lifted = surface_point(Standard, surface, uv.u, uv.v).expect("surface point");
+            let stated = curve_point(Standard, curve, t).expect("curve point");
             lifted.get().distance(stated.get())
         })
         .fold(0.0, f64::max)
@@ -288,9 +284,19 @@ fn an_image_on_a_surface_of_revolution_follows_its_curve() {
 }
 
 #[test]
+fn an_almost_round_ellipse_on_a_cylinder_has_the_line_of_the_circle() {
+    let (level, oblique) = ([0.0, 0.0, 1.0], [0.6, 0.8, 0.0]);
+    let round = circle([0.0, 0.0, 1.0], level, oblique, 2.0);
+    let ellipse = ellipse([0.0, 0.0, 1.0], level, oblique, 2.0 + 1.0e-12, 2.0);
+    for at in [0.0, 2.0, -5.0, 9.0] {
+        let [expected, found] = [&round, &ellipse].map(|curve| image(&cylinder(2.0), curve, at));
+        assert_eq!(found.pcurve, expected.pcurve);
+        assert!(found.departure.radius < 2.0e-12, "{:?}", found.departure);
+    }
+}
+
+#[test]
 fn a_meridian_takes_the_chart_of_the_sphere_that_holds_the_parameter() {
-    // The latitude rises from the equator, reaches the pole at a quarter turn
-    // and falls on the opposite half.
     let great_circle = circle([0.0; 3], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0], 5.0);
     let line = |radius: f64, at: f64| image(&sphere(radius), &great_circle, at).pcurve;
     let (rising, falling) = (Point2::new(0.0, 1.0), Point2::new(0.0, -1.0));
@@ -302,10 +308,82 @@ fn a_meridian_takes_the_chart_of_the_sphere_that_holds_the_parameter() {
     assert_line(&line(-5.0, 0.0), Point2::new(PI, 0.0), falling);
 }
 
+fn chart_line(origin: Point2, direction: Point2) -> LinePcurve {
+    LinePcurve::try_new(origin, direction).expect("line")
+}
+
+/// The ends of the pieces of `line`, each of which gives the points of `line`
+/// at latitudes within the poles.
+fn piece_ends(line: &LinePcurve, range: [f64; 2], margin: f64) -> Vec<f64> {
+    let sphere = sphere(5.0);
+    let mut ends = vec![range[0]];
+    for (piece, [start, end]) in line.pieces_between_poles(range, margin) {
+        assert_eq!(ends.last(), Some(&start));
+        ends.push(end);
+        for at in [start, start.midpoint(end), end] {
+            let uv = |line: &LinePcurve| {
+                pcurve_uv(Standard, &PcurveGeometry::Line(*line), at)
+                    .expect("evaluation")
+                    .get()
+            };
+            let point = |uv: Point2| {
+                surface_point(Standard, &sphere, uv.u, uv.v)
+                    .expect("evaluation")
+                    .get()
+            };
+            assert!(uv(&piece).v.abs() <= FRAC_PI_2 + 1.0e-12 + margin);
+            assert!(point(uv(&piece)).distance(point(uv(line))) < 1.0e-11);
+        }
+    }
+    ends
+}
+
+fn assert_ends(actual: &[f64], expected: &[f64]) {
+    assert_eq!(actual.len(), expected.len(), "{actual:?} != {expected:?}");
+    for (actual, expected) in actual.iter().zip(expected) {
+        assert!((actual - expected).abs() < 1.0e-12);
+    }
+}
+
+#[test]
+fn a_meridian_has_a_piece_between_each_two_poles() {
+    let ends =
+        |origin, direction, range| piece_ends(&chart_line(origin, direction), range, 1.0e-10);
+    let rising = Point2::new(0.0, 1.0);
+    let poles = [0.5, 1.5, 2.5, 3.5, 4.5].map(|half_turns| half_turns * PI);
+    let mut expected = vec![0.0];
+    expected.extend(poles);
+    expected.push(5.0 * PI);
+    for longitude in [-0.3, -0.0, 0.0, 2.5, PI] {
+        let start = Point2::new(longitude, 0.0);
+        assert_ends(&ends(start, rising, [0.0, 5.0 * PI]), &expected);
+    }
+    let fast = ends(Point2::new(0.3, 0.2), Point2::new(0.0, -2.0), [-1.0, 1.5]);
+    let pole = |latitude: f64| (0.2 - latitude) / 2.0;
+    assert_ends(&fast, &[-1.0, pole(FRAC_PI_2), pole(-FRAC_PI_2), 1.5]);
+    let parallel = ends(Point2::new(0.3, 0.2), Point2::new(1.0, 0.0), [0.0, 6.0]);
+    assert_ends(&parallel, &[0.0, 6.0]);
+}
+
+#[test]
+fn a_meridian_keeps_a_pole_within_the_margin_of_an_end() {
+    let margin = 1.0e-9;
+    for (phase, turn) in [(0.4, 1.0), (-0.4, -1.0)] {
+        let line = chart_line(Point2::new(0.3, phase), Point2::new(0.0, turn));
+        let pole = FRAC_PI_2 - 0.4;
+        let count = |start: f64, end: f64| piece_ends(&line, [start, end], margin).len() - 1;
+        assert_eq!(count(0.0, 2.0), 2);
+        assert_eq!(count(pole - 0.5 * margin, 2.0), 1);
+        assert_eq!(count(0.0, pole + 0.5 * margin), 1);
+        assert_eq!(count(pole - 1.5 * margin, pole + 1.5 * margin), 2);
+        for arc in [1.9e-9, 1.0e-9, 1.0e-10] {
+            assert_eq!(count(pole - 0.5 * arc, pole + 0.5 * arc), 1);
+        }
+    }
+}
+
 #[test]
 fn a_circle_plane_beyond_the_pole_departs_from_the_sphere() {
-    // The radius is within rounding of zero, so that the plane alone states
-    // the sphere.
     let station = |height: f64, radius: f64| {
         let circle = circle([0.0, 0.0, height], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0e-9);
         let CurveImage { pcurve, departure } = image(&sphere(radius), &circle, 0.0);
@@ -525,8 +603,8 @@ fn a_spline_on_a_ruled_surface_follows_its_curve() {
         let curve = SolvedCurveGeometry::Nurbs(curve);
         for t in [0.0, 0.25, 0.5, 1.0] {
             let uv = pcurve_uv(Standard, &pcurve, t).expect("image").get();
-            let lifted = surface_point_solved(Standard, &surface, uv.u, uv.v).expect("point");
-            let stated = curve_point_solved(Standard, &curve, t).expect("point");
+            let lifted = surface_point(Standard, &surface, uv.u, uv.v).expect("point");
+            let stated = curve_point(Standard, &curve, t).expect("point");
             assert!(lifted.get().distance(stated.get()) < 1.0e-12);
         }
     }

@@ -7,17 +7,20 @@ use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 
 fn decode(bytes: &[u8]) -> Option<NurbsSurface> {
-    a5_surface(
-        bytes,
-        ConsolidatedFrame {
-            pos: 0,
-            payload: 0,
-            end: bytes.len(),
-            header_token: 5,
-        },
-        &mut LaneRefusals::new(),
-        true,
-    )
+    crate::test_support::with_service_context(|ctx| {
+        a5_surface(
+            ctx,
+            bytes,
+            ConsolidatedFrame {
+                pos: 0,
+                payload: 0,
+                end: bytes.len(),
+                header_token: 5,
+            },
+            &mut LaneRefusals::new(),
+            true,
+        )
+    })
     .expect("bounded surface parser")
     .map(|surface| surface.geometry)
 }
@@ -114,51 +117,42 @@ fn owned_linear_knot_marker_preserves_cubic_ruled_geometry_on_either_axis() {
 }
 
 #[test]
-fn linear_knot_marker_requires_an_owned_two_knot_linear_axis() {
-    use super::super::a5_array_marker;
-
-    let bytes = [0x0e, 0];
-    assert_eq!(a5_array_marker(&bytes, 0, true, 1, 2), Some(1));
-    for (owned, degree, count) in [(false, 1, 2), (true, 3, 2), (true, 1, 3)] {
-        assert_eq!(a5_array_marker(&bytes, 0, owned, degree, count), None);
+fn mode_05_unusable_weights_records_refusal() {
+    let mut bytes = vec![5, 9, 0x0e];
+    scalar(&mut bytes, 0.0);
+    scalar(&mut bytes, 1.0);
+    bytes.extend([5, 9, 0x0e]);
+    scalar(&mut bytes, 0.0);
+    scalar(&mut bytes, 1.0);
+    bytes.push(0x05);
+    for (x, y) in [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)] {
+        scalar(&mut bytes, x);
+        scalar(&mut bytes, y);
+        scalar(&mut bytes, 0.0);
     }
-}
-
-#[test]
-fn owned_compact_array_controls_preserve_the_complete_plane() {
-    for control in [0x01, 0x05, 0x09, 0x0d, 0x11, 0x15, 0x19, 0x1d, 0x21, 0xfd] {
-        let mut bytes = Vec::new();
-        for _ in 0..2 {
-            bytes.extend([5, 9, 8, control]);
-            scalar(&mut bytes, 0.0);
-            scalar(&mut bytes, 1.0);
-        }
-        bytes.push(1);
-        for u in [0.0, 1.0] {
-            for v in [0.0, 1.0] {
-                for value in [u, v, u + v] {
-                    scalar(&mut bytes, value);
-                }
-            }
-        }
-        bytes.extend(a5_surface_tail());
-        let surface = decode(&bytes).expect("complete plane with compact array controls");
-        for u in [0.0, 0.23, 0.61, 1.0] {
-            for v in [0.0, 0.17, 0.79, 1.0] {
-                let point = eval::decode::nurbs_surface_point(
-                    EvaluationAdmission::Standard,
-                    &surface,
-                    u,
-                    v,
-                )
-                .expect("finite plane point")
-                .get();
-                assert!((point.x - u).abs() < 1.0e-10);
-                assert!((point.y - v).abs() < 1.0e-10);
-                assert!((point.z - u - v).abs() < 1.0e-10);
-            }
-        }
-        bytes.pop();
-        assert!(decode(&bytes).is_none());
+    for w in [1.0, 0.0, 1.0, 1.0] {
+        scalar(&mut bytes, w);
     }
+    bytes.extend(a5_surface_tail());
+    let mut refusal = LaneRefusals::new();
+    let decoded = crate::test_support::with_service_context(|ctx| {
+        a5_surface(
+            ctx,
+            &bytes,
+            ConsolidatedFrame {
+                pos: 0,
+                payload: 0,
+                end: bytes.len(),
+                header_token: 5,
+            },
+            &mut refusal,
+            true,
+        )
+    })
+    .expect("bounded surface parser");
+    assert!(decoded.is_none());
+    assert!(
+        refusal.note_count() > 0,
+        "failed mode 0x05 weight program must record a refusal note"
+    );
 }

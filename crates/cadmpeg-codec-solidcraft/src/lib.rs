@@ -34,6 +34,7 @@
 //! # }
 //! ```
 
+mod body_counter;
 mod cache;
 mod canvas;
 mod decode;
@@ -44,12 +45,16 @@ mod history;
 mod inspect;
 mod look;
 mod loss;
+mod materials;
 mod migrate;
 mod notes;
 mod package;
 mod points;
+mod section;
 mod seed_replay;
 mod source;
+mod spelling;
+mod views;
 mod writer;
 
 #[doc(hidden)]
@@ -61,7 +66,8 @@ use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ContainerSummary;
 
 /// Codec for `SolidCraft` designs.
@@ -70,6 +76,8 @@ pub struct SolidcraftCodec;
 
 /// Exports a neutral model as a STEP document.
 pub type StepExporter = fn(&cadmpeg_ir::document::CadIr) -> Result<Vec<u8>, CodecError>;
+
+pub use writer::import::export_step_with;
 
 /// Encoder with an optional STEP exporter for imported geometry.
 #[derive(Default)]
@@ -102,6 +110,10 @@ impl CodecBackend for SolidcraftCodec {
         detect::confidence(ctx, prefix.window())
     }
 
+    fn is_package(members: &[&str]) -> bool {
+        members.contains(&package::MARKER_MEMBER) && members.contains(&package::DOCUMENT_MEMBER)
+    }
+
     fn inspect_impl(
         &self,
         ctx: &DecodeContext<'_>,
@@ -123,7 +135,6 @@ impl CodecBackend for SolidcraftCodec {
 impl EncoderBackend for SolidcraftCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "SolidCraft";
-    /// Generation reads the design layer.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;

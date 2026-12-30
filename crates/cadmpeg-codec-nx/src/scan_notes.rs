@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Notes shared by NX decode and inspection summaries.
 
-use cadmpeg_core::bytes::assemble_u32_be;
 use cadmpeg_core::CodecError;
 
-use crate::decode::{self, Scan};
+use crate::container::Container;
 use crate::parasolid::StreamKind;
+use crate::scan::{BodylessContent, Scan};
 
-/// Classify a scan and build its inspection and decode notes.
 pub(super) fn summarize(
     scan: &Scan,
+    bodyless: Option<BodylessContent>,
 ) -> Result<(crate::dialect::LayerClassification, Vec<String>), CodecError> {
     let c = &scan.container;
     let header_entry_count = c.entry_count(crate::container::Region::Header);
@@ -22,23 +22,23 @@ pub(super) fn summarize(
             if header_entry_count == 1 { "y" } else { "ies" },
         )),
         crate::container::ContainerLayout::Modern {
-            file_tag,
+            part_offset,
             footer: Some(footer),
             ..
         } => notes.push(format!(
-            "SPLMSSTR container: file tag {}, footer offset {}, {} HEADER and {} FOOTER directory entry/ies, fingerprint {:08x}",
-            file_tag,
+            "SPLMSSTR container: part offset {}, footer offset {}, {} HEADER and {} FOOTER directory entry/ies, checksum {:08x}",
+            part_offset,
             footer.offset,
             header_entry_count,
             footer_entry_count,
-            assemble_u32_be(footer.fingerprint),
+            footer.checksum.stated,
         )),
         crate::container::ContainerLayout::Modern {
-            file_tag,
+            part_offset,
             footer: None,
             ..
         } => notes.push(format!(
-            "SPLMSSTR container: file tag {file_tag}, no FOOTER region, {header_entry_count} HEADER directory entry/ies"
+            "SPLMSSTR container: part offset {part_offset}, no FOOTER region, {header_entry_count} HEADER directory entry/ies"
         )),
     }
     notes.push(format!(
@@ -49,7 +49,7 @@ pub(super) fn summarize(
             scan.count(StreamKind::Preview),
         ),
     );
-    let (control_count, classified_control_count) = decode::offset_store_control_counts(c);
+    let (control_count, classified_control_count) = offset_store_control_counts(c);
     if control_count != 0 {
         notes.push(format!(
                 "NX object model: {classified_control_count} of {control_count} bounded offset-store control block(s) have an admitted complete grammar"
@@ -104,11 +104,34 @@ pub(super) fn summarize(
             );
         }
     }
-    if !scan.has_parasolid() && c.has_external_references() {
-        notes.push(
+    match bodyless {
+        Some(BodylessContent::Assembly) => notes.push(
             "no inline Parasolid geometry (assembly .prt: geometry in external child parts)"
                 .to_string(),
-        );
+        ),
+        Some(BodylessContent::Part) => {
+            notes.push("no inline Parasolid geometry (the part has no body)".to_string());
+        }
+        Some(BodylessContent::Unstated) | None => {}
     }
     Ok((crate::dialect::classify_layers(scan), notes))
+}
+
+pub(super) fn offset_store_control_counts(container: &Container) -> (usize, usize) {
+    let mut total = 0;
+    let mut classified = 0;
+    for ((_, section), form) in container
+        .indexed_om_sections()
+        .into_iter()
+        .zip(container.offset_store_control_forms())
+    {
+        if section.as_offset_only().is_none() {
+            continue;
+        }
+        total += 1;
+        if form.is_some() {
+            classified += 1;
+        }
+    }
+    (total, classified)
 }

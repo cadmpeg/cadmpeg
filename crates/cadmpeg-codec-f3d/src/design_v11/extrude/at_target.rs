@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The target word of a second side that ends at a face (f3d.md §3.1).
+//! The place where a side of an extrusion ends at a target that the profile
+//! meets at several places (f3d.md §3.1).
 
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::selection::{Picks, SetSelection};
 use cadmpeg_ir::geometry::InlineSurface;
@@ -8,54 +10,83 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 
 use super::super::body::Source;
+use crate::design::decode::scopes::extrude::place_words::settles_target_words;
+use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::{DesignExtrudeExtent as Form, DesignExtrudePrologue};
-use crate::records::feature::scope::DesignExtrudeScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 
-/// Charge the nonzero target word of a second side behind a distance or
-/// through-all first side, where the profile can meet the target of the side at
-/// several places.
-pub(super) fn charge(
+const NEAREST: u32 = 1;
+const FARTHEST: u32 = 2;
+
+pub(super) fn state(
     stored: &DesignExtrudeScope,
-    span: Option<&Span<Length>>,
+    last: usize,
+    at_body: [bool; 2],
+    span: &mut Option<Span<Length>>,
+    faces: &LimitGroups<'_>,
     source: &Source<'_>,
     losses: &mut Vec<LossNote>,
 ) {
-    let form = stored
-        .extrude_prologue
-        .and_then(DesignExtrudePrologue::extent);
-    if !matches!(
-        form,
-        Some(
-            Form::TwoSidedDistanceToFace
-                | Form::TwoSidedDistanceToFaceControlOne
-                | Form::TwoSidedThroughAllToFace
-        )
-    ) {
-        return;
-    }
-    let Some(word) = stored
-        .extrude_target_words
-        .and_then(|words| words.second)
-        .filter(|word| *word != 0)
+    let (Some(prologue), Some(words)) = (stored.extrude_prologue, stored.extrude_target_words)
     else {
         return;
     };
-    let Some(Span::Between { start, .. }) = span else {
+    let Some(Span::Between { start, end }) = span else {
         return;
     };
-    let Limit::ToGeometry { target, .. } = &**start else {
-        return;
+    let (first, second) = if last == 0 {
+        (end, start)
+    } else {
+        (start, end)
     };
-    if !is_one_plane(target) {
+    let settled = settles_target_words(prologue, source.scope.has_typed_references());
+    let mut assumed = Vec::new();
+    let lacks = |side: usize| {
+        let group = faces.two_ends()[side].or_else(|| faces.end());
+        group.is_some_and(|group| source.lacks_limit(group))
+    };
+    for (side, limit, word, known) in [
+        ("first", first, words.first, !at_body[0]),
+        ("second", second, words.second, false),
+    ] {
+        let (Limit::ToGeometry { target, far, .. }, Some(word)) = (&mut **limit, word) else {
+            continue;
+        };
+        let farthest = word == FARTHEST;
+        *far = Some(Dimension::Literal(farthest));
+        let stated = settled && known && matches!(word, NEAREST | FARTHEST);
+        let absent = lacks(usize::from(side == "second"));
+        if !stated && (absent || !is_one_plane(target)) {
+            let place = if farthest { "farthest" } else { "nearest" };
+            assumed.push(format!(
+                "target word {word} of the {side} side selects the {place} place"
+            ));
+        }
+    }
+    if !assumed.is_empty() {
         losses.push(F3dLossCode::FeatureExtrudeTargetWordAssumed.note(format!(
-            "Extrude {} assumes that target word {word} of the second side ends the side at the selected target as word 0 does, and leaves the place unstated where the profile meets the target at several places (DR-329).",
-            source.feature
+            "Extrude {} assumes that {} where the profile meets the target (DR-329).",
+            source.feature,
+            assumed.join(" and ")
         )));
     }
 }
 
-/// Whether `target` is one plane face. The profile meets it at one place.
+pub(super) fn names_a_body(
+    group: Option<&DesignConstructionOperandGroup>,
+    source: &Source<'_>,
+) -> bool {
+    group.is_some_and(|group| {
+        group.members().iter().any(|member| {
+            source
+                .read
+                .body_recipe(source.scope, member.value)
+                .is_some()
+        })
+    })
+}
+
 fn is_one_plane(target: &SetSelection) -> bool {
     let (Picks::Named(members)
     | Picks::Rule {

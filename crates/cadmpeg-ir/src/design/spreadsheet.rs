@@ -7,30 +7,33 @@
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
-use serde::ser::SerializeStruct;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
 use std::collections::HashSet;
 use std::num::NonZeroU32;
 
 use crate::design::ids::{ParameterId, SpreadsheetId};
 use crate::ids::Identity;
-use serialization::Dimensions;
 
 /// One sheet and its ordered cell and layout state. The feature whose
 /// operation names the sheet owns it.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "SpreadsheetWire", into = "SpreadsheetWire")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "SpreadsheetWire")]
 pub struct Spreadsheet {
     /// The sheet's identity.
     pub id: SpreadsheetId,
     cells: Vec<SpreadsheetCell>,
+    #[serde(serialize_with = "serialization::columns")]
     column_widths: Vec<SpreadsheetDimension>,
+    #[serde(serialize_with = "serialization::rows")]
     row_heights: Vec<SpreadsheetDimension>,
     merged_ranges: Vec<SpreadsheetRange>,
     /// The sheet's native record.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub native_ref: Option<Identity>,
 }
+
+arena_record!(Spreadsheet, DesignSpreadsheet, id);
 
 impl Spreadsheet {
     /// Builds a sheet with distinct cells and dimensions and disjoint merged
@@ -84,25 +87,9 @@ impl Spreadsheet {
     }
 }
 
-impl Serialize for Spreadsheet {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let length = 5 + usize::from(self.native_ref.is_some());
-        let mut wire = serializer.serialize_struct("Spreadsheet", length)?;
-        wire.serialize_field("id", &self.id)?;
-        wire.serialize_field("cells", &self.cells)?;
-        wire.serialize_field("column_widths", &Dimensions::columns(&self.column_widths))?;
-        wire.serialize_field("row_heights", &Dimensions::rows(&self.row_heights))?;
-        wire.serialize_field("merged_ranges", &self.merged_ranges)?;
-        if let Some(native_ref) = &self.native_ref {
-            wire.serialize_field("native_ref", native_ref)?;
-        }
-        wire.end()
-    }
-}
-
 /// One sheet and its ordered cell and layout state. The feature whose
 /// operation names the sheet owns it.
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "Spreadsheet"))]
 #[serde(deny_unknown_fields)]
@@ -161,9 +148,9 @@ impl JsonSchema for Spreadsheet {
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 
 /// One used spreadsheet cell and its A1 address.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(try_from = "SpreadsheetCellWire", into = "SpreadsheetCellWire")]
+#[serde(try_from = "SpreadsheetCellWire")]
 pub struct SpreadsheetCell {
     /// One-based row and column.
     pub address: CellAddress,
@@ -171,7 +158,7 @@ pub struct SpreadsheetCell {
     pub parameter: ParameterId,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct SpreadsheetCellWire {
@@ -237,8 +224,6 @@ impl CellAddress {
     }
 }
 
-/// Refuses repeated cells and dimension indices, a merged range whose start
-/// has no cell, and overlapping merged ranges.
 pub(crate) fn check_layout(
     cells: &[SpreadsheetCell],
     column_widths: &[SpreadsheetDimension],
@@ -292,7 +277,6 @@ fn ranges_overlap(left: &SpreadsheetRange, right: &SpreadsheetRange) -> bool {
         && right.start().col() <= left.end().col()
 }
 
-/// Reads column widths, each named by its column letters.
 pub(crate) fn column_widths(
     wires: Vec<SpreadsheetDimensionWire>,
 ) -> Result<Vec<SpreadsheetDimension>, String> {
@@ -301,7 +285,6 @@ pub(crate) fn column_widths(
     })
 }
 
-/// Reads row heights, each named by its row number.
 pub(crate) fn row_heights(
     wires: Vec<SpreadsheetDimensionWire>,
 ) -> Result<Vec<SpreadsheetDimension>, String> {
@@ -338,7 +321,7 @@ pub struct SpreadsheetDimension {
 
 /// The wire form of a row height or column width: the row number or column
 /// letters, and the size.
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "SpreadsheetDimension"))]
 #[serde(deny_unknown_fields)]
@@ -350,15 +333,15 @@ pub(crate) struct SpreadsheetDimensionWire {
 }
 
 /// Inclusive rectangular spreadsheet range.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(try_from = "SpreadsheetRangeWire", into = "SpreadsheetRangeWire")]
+#[serde(try_from = "SpreadsheetRangeWire")]
 pub struct SpreadsheetRange {
     start: CellAddress,
     end: CellAddress,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct SpreadsheetRangeWire {
@@ -449,28 +432,7 @@ mod tests {
         assert_eq!(json::to_value(sheet).expect("serialize dimensions"), value);
     }
 
-    use super::{CellAddress, SpreadsheetCell, SpreadsheetId};
-    use crate::design::ids::ParameterId;
     use crate::design::spreadsheet::Spreadsheet;
-
-    #[test]
-    fn spreadsheet_round_trip_preserves_b2_address() {
-        let sheet = Spreadsheet::new(
-            SpreadsheetId::mint("synthetic:test:spreadsheet#sheet").unwrap(),
-            vec![SpreadsheetCell {
-                address: CellAddress::new(2, 2).unwrap(),
-                parameter: ParameterId::mint("synthetic:test:parameter#parameter").unwrap(),
-            }],
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            None,
-        )
-        .unwrap();
-        let json = json::to_string(&sheet).unwrap();
-        let decoded: Spreadsheet = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded, sheet);
-    }
 
     fn base_sheet() -> serde_json::Value {
         cadmpeg_core::json!({

@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::branch_reference::{check_references, BranchReference, Target};
+use super::branch_reference::{check_references, take_branch_items, BranchReference, Target};
 use crate::om::{
     branch_items::BranchItems, reference_index::PayloadIndexToken, scalar::ShiftedBinary64,
     swp104_state::Swp104StateLane, Swp104PayloadLeadingBranch,
@@ -63,7 +63,6 @@ impl FeatureSwp104LeadingBranch {
         })
     }
 
-    /// The source offset of each member reference, in serialized order.
     fn member_offsets(&self) -> impl Iterator<Item = u64> + '_ {
         let mut at = self.source_offset + self.members_position();
         self.members.as_slice().iter().map(move |(token, _)| {
@@ -175,11 +174,7 @@ impl TryFrom<FeatureSwp104LeadingBranchWire> for FeatureSwp104LeadingBranch {
         let [a, b, c, d] = std::array::from_fn::<_, 4, _>(|i| {
             ShiftedBinary64::from_wire(wire.scalars[i], *wire.raw_scalars[i])
         });
-        let members = wire
-            .members
-            .iter_mut()
-            .map(BranchReference::take_target)
-            .collect();
+        let members = take_branch_items(&mut wire.members)?;
         let branch = Self {
             id: wire.id,
             operation_label: wire.operation_label,
@@ -191,7 +186,7 @@ impl TryFrom<FeatureSwp104LeadingBranchWire> for FeatureSwp104LeadingBranch {
                 wire.witnessed_count,
                 wire.state_lane.into_inner(),
             )?,
-            members: BranchItems::new(members).map_err(|error| format!("members: {error}"))?,
+            members,
             successor: wire.successor.take_target(),
             source_offset: wire.source_offset,
         };
@@ -216,7 +211,6 @@ impl TryFrom<FeatureSwp104LeadingBranchWire> for FeatureSwp104LeadingBranch {
 
 #[cfg(test)]
 mod tests {
-    // Source frames are explicit; wire assertions exercise derived positions.
     use super::FeatureSwp104LeadingBranch;
     use cadmpeg_core::serde_erase::json;
 
@@ -257,9 +251,7 @@ mod tests {
                     let record =
                         crate::om::operation_record::OperationPayload::new(&payload, 200, "SWP104")
                             .unwrap();
-                    let source = crate::om::swp104_payload_leading_branch(record)
-                        .unwrap()
-                        .unwrap();
+                    let source = crate::om::swp104_payload_leading_branch(record).unwrap();
                     let branch = from_source_for_test(
                         "branch".to_owned(),
                         "operation".to_owned(),
@@ -298,5 +290,4 @@ mod tests {
     }
 }
 
-// The optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_witnessed_count, u8, "witnessed_count");

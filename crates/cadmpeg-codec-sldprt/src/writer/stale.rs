@@ -7,36 +7,25 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
-use cadmpeg_ir::codec::write::evaluation_stale;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::patch::ShapingEdit;
 use crate::design_read::configurations::Configuration;
 
-/// The states of one write that take the stale mark.
 #[derive(Default)]
 pub(super) struct StaleStates {
-    /// The configurations, by name, whose row takes the mark.
     pub(super) configurations: BTreeSet<String>,
-    /// The records whose written edit the stored state of a configuration
-    /// does not show, by the name of that configuration; `None` for those of
-    /// no named configuration.
     edited: BTreeMap<Option<String>, BTreeSet<String>>,
-    /// The evaluations the document states `Stale` or `Failed`, by the name
-    /// of their configuration; `None` for those of no named configuration.
     evaluations: BTreeMap<Option<String>, Vec<String>>,
 }
 
 impl StaleStates {
-    /// The states of `ir` that take the stale mark: the configuration of
-    /// each edit in `shaped`, which the write carries without regenerating
-    /// the solid it shapes, and the configuration of each evaluation the
-    /// document states `Stale` or `Failed`.
     pub(super) fn of(ir: &CadIr, configurations: &[Configuration], shaped: &[ShapingEdit]) -> Self {
         let mut states = Self::default();
         let names = ir
@@ -101,25 +90,17 @@ impl StaleStates {
                 if current.status == EvaluationStatus::Current {
                     continue;
                 }
-                let id = match &current.at {
-                    Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
-                    Position::After(Member::Feature(id)) => id.as_str(),
-                };
                 states.configurations.extend(name.clone());
                 states
                     .evaluations
                     .entry(name.clone())
                     .or_default()
-                    .push(id.to_owned());
+                    .push(current.at.id().to_owned());
             }
         }
         states
     }
 
-    /// The `export:evaluation.stale` losses of the write, given the
-    /// configurations whose row the output marks: one naming the edits of
-    /// each configuration, and one naming each `Stale` or `Failed`
-    /// evaluation whose configuration has no row the output marks.
     pub(super) fn losses(&self, marked: &BTreeSet<String>) -> Vec<LossNote> {
         let mut losses = Vec::new();
         for (name, edits) in &self.edited {
@@ -136,7 +117,11 @@ impl StaleStates {
                          no named configuration row to mark"
                     .to_owned(),
             };
-            losses.extend(evaluation_stale("SLDPRT", &reason, edits.iter().cloned()));
+            losses.extend(ListedExportLoss::EvaluationStale.note(
+                "SLDPRT",
+                &reason,
+                edits.iter().cloned(),
+            ));
         }
         let unmarked = self
             .evaluations
@@ -144,7 +129,7 @@ impl StaleStates {
             .filter(|(name, _)| name.as_ref().is_none_or(|name| !marked.contains(name)))
             .flat_map(|(_, evaluations)| evaluations.iter().cloned())
             .collect::<Vec<_>>();
-        losses.extend(evaluation_stale(
+        losses.extend(ListedExportLoss::EvaluationStale.note(
             "SLDPRT",
             "writes these Stale or Failed states with no configuration row that takes their \
              stale mark",
@@ -154,13 +139,8 @@ impl StaleStates {
     }
 }
 
-/// A payload with the stale mark, and the names of the rows that carry it.
 type Marked = (Vec<u8>, Vec<String>);
 
-/// `payload` with `swConfigurationNeedsUpdate="YES"` on each `swConfiguration`
-/// row whose `swName` is in `names`, and the names of the rows that carry the
-/// mark, parsed in the session `ctx`. `None` where `payload` is no
-/// `swSolidWorks` document or holds no such row.
 pub(super) fn mark(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -169,15 +149,12 @@ pub(super) fn mark(
     let Some(text) = crate::container::xml_text(payload) else {
         return Ok(None);
     };
-    match ctx.parse_xml(&text, "SLDPRT stale configuration mark") {
-        Ok(document) => Ok(marked(&document, &text, payload, names)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
+    Ok(
+        readable(ctx.parse_xml(&text, "SLDPRT stale configuration mark"))?
+            .and_then(|document| marked(&document, &text, payload, names)),
+    )
 }
 
-/// `text`, parsed as `document`, with the stale mark on each row of `names`
-/// ([`mark`]).
 fn marked(
     document: &XmlDocument<'_>,
     text: &str,
@@ -225,9 +202,6 @@ fn marked(
     Some((crate::container::xml_bytes(payload, &output), marked))
 }
 
-/// Sets the stale mark of each configuration in `names` on the
-/// `swSolidWorks` documents of `sections`, and returns the names of the rows
-/// that carry it.
 pub(super) fn mark_sections(
     ctx: &DecodeContext<'_>,
     sections: &mut [(String, Vec<u8>)],

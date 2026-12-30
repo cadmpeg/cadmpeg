@@ -1,15 +1,16 @@
 //! Marker-to-sketch transform selection.
 
-use super::grid::{quantize, GridCoordinate, GridPoint};
+use super::grid::{located, native_cell, quantize, GridCoordinate, GridPoint};
+use crate::frame::Frame;
+use crate::sole::sole;
 
-use crate::design_read::relations::SketchLocus;
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::design::stated_relation::{CurvePoint, SketchLocus};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point2;
 
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
@@ -17,9 +18,6 @@ use std::hash::BuildHasher;
 const EPS_TRANSFORMS_AXIS_ALIGNED_SKETCH_FRAME_MARKER_TRANSFORM_E8: f64 = 1.0e-8;
 const EPS_TRANSFORMS_AFFINE_SKETCH_FRAME_MARKER_TRANSFORM_E8: f64 = 1.0e-8;
 const EPS_TRANSFORMS_DIMENSIONED_CIRCLE_SURFACE_TRANSFORMS_E8: f64 = 1.0e-8;
-
-/// The origin, the normal and the u axis of a sketch in model space.
-pub(crate) type Frame = (FinitePoint3, FiniteVector3, FiniteVector3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct MarkerTransform {
@@ -55,7 +53,6 @@ pub(super) enum ProfileAxis {
 }
 
 impl ProfileAxis {
-    /// The distance between two points along this axis.
     pub(super) fn separation(self, first: Point2, second: Point2) -> f64 {
         match self {
             Self::U => (second.u - first.u).abs(),
@@ -105,6 +102,16 @@ impl MarkerTransform {
             point.0.checked_add(self.translation.0)?,
             point.1.checked_add(self.translation.1)?,
         ))
+    }
+
+    /// Where the transform places a cell of the stored coordinates, in millimetres.
+    pub(super) fn place(self, cell: impl Into<GridPoint>) -> Option<Point2> {
+        located(self.apply(cell)?)
+    }
+
+    /// Where the transform places a point stated in metres, in millimetres.
+    pub(super) fn place_native(self, position: [f64; 2]) -> Option<Point2> {
+        self.place(native_cell(position))
     }
 
     pub(super) fn profile_axis_for_native(self, native_axis: usize) -> Option<ProfileAxis> {
@@ -176,27 +183,25 @@ fn axis_aligned_sketch_frame_marker_transform(
     ];
     let origin = [origin.x, origin.y, origin.z];
     let axis = |vector: [f64; 3]| {
-        let mut matches = vector
-            .iter()
-            .enumerate()
-            .filter(|(_, value)| {
-                (value.abs() - 1.0).abs()
-                    <= EPS_TRANSFORMS_AXIS_ALIGNED_SKETCH_FRAME_MARKER_TRANSFORM_E8
-            })
-            .map(|(index, value)| {
-                (
-                    index,
-                    if *value < 0.0 {
-                        Sign::Negative
-                    } else {
-                        Sign::Positive
-                    },
-                )
-            });
-        let (index, sign) = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
+        let (index, sign) = sole(
+            vector
+                .iter()
+                .enumerate()
+                .filter(|(_, value)| {
+                    (value.abs() - 1.0).abs()
+                        <= EPS_TRANSFORMS_AXIS_ALIGNED_SKETCH_FRAME_MARKER_TRANSFORM_E8
+                })
+                .map(|(index, value)| {
+                    (
+                        index,
+                        if *value < 0.0 {
+                            Sign::Negative
+                        } else {
+                            Sign::Positive
+                        },
+                    )
+                }),
+        )?;
         vector
             .iter()
             .enumerate()
@@ -237,31 +242,33 @@ fn axis_aligned_sketch_frame_marker_transform(
     })
 }
 
-/// The sketch-id kind of a marker profile sketch.
 pub(super) const MARKER_SKETCH_KIND: &str = "markers";
-/// The sketch-id kind of a compact profile sketch.
 pub(super) const COMPACT_SKETCH_KIND: &str = "compact";
-/// The sketch-id kind of a legacy-configuration profile sketch.
 pub(super) const LEGACY_CONFIG_SKETCH_KIND: &str = "legacy-config";
 
-/// Whether the sketch comes from a path that places it on the frame of its
-/// support plane: the marker and compact sketches (`feature_input_sketch_frame`)
-/// and the legacy-configuration sketches (the same table, or the unique frame of
-/// their lane). `bore:` sketches take their frame from the same table but project
-/// their points from model space, so their pair is not a sketch coordinate.
+fn sketch_kind<'a>(id: &'a str, arena: &str) -> Option<&'a str> {
+    let (kind, _) = id.strip_prefix(arena)?.split_once(':')?;
+    Some(kind)
+}
+
+pub(super) fn is_compact_sketch(sketch: &cadmpeg_ir::design::ids::SketchId) -> bool {
+    sketch_kind(sketch.as_str(), "sldprt:model:sketch#") == Some(COMPACT_SKETCH_KIND)
+}
+
+pub(super) fn is_compact_sketch_entity(entity: &SketchEntityId) -> bool {
+    sketch_kind(entity.as_str(), "sldprt:model:sketch-entity#") == Some(COMPACT_SKETCH_KIND)
+}
+
 fn support_plane_sketch_kind(sketch: &cadmpeg_ir::design::ids::SketchId) -> bool {
-    sketch
-        .as_str()
-        .strip_prefix("sldprt:model:sketch#")
-        .and_then(|rest| rest.split_once(':'))
-        .is_some_and(|(kind, _)| {
-            [
-                MARKER_SKETCH_KIND,
-                COMPACT_SKETCH_KIND,
-                LEGACY_CONFIG_SKETCH_KIND,
-            ]
-            .contains(&kind)
-        })
+    let kind = sketch_kind(sketch.as_str(), "sldprt:model:sketch#");
+    kind.is_some_and(|kind| {
+        [
+            MARKER_SKETCH_KIND,
+            COMPACT_SKETCH_KIND,
+            LEGACY_CONFIG_SKETCH_KIND,
+        ]
+        .contains(&kind)
+    })
 }
 
 /// The model-component reading of the feature-input marker pair on a frame the
@@ -283,8 +290,6 @@ fn affine_sketch_frame_marker_transform(
         normal[0] * u_axis[1] - normal[1] * u_axis[0],
     ];
     let origin = [origin.x, origin.y, origin.z];
-    // The resolved frame holds finite axes and origin; the product axis is
-    // computed and can overflow.
     if !(v_axis.into_iter().all(f64::is_finite) && quantum.is_finite() && quantum > 0.0) {
         return None;
     }
@@ -505,23 +510,7 @@ fn unique_marker_transform(
                     },
                     translation: (0, 0),
                 };
-                let transformed = marker_points
-                    .iter()
-                    .filter_map(|point| transform.apply_axes(*point))
-                    .collect::<HashSet<_>>();
-                let mut translations = HashMap::<(i64, i64), usize>::new();
-                for marker in &transformed {
-                    for locus in locus_points {
-                        let Some(translation) = locus
-                            .0
-                            .checked_sub(marker.0)
-                            .zip(locus.1.checked_sub(marker.1))
-                        else {
-                            continue;
-                        };
-                        *translations.entry(translation).or_default() += 1;
-                    }
-                }
+                let translations = translation_counts(transform, marker_points, locus_points);
                 scored.extend(translations.into_iter().map(|(translation, count)| {
                     (
                         MarkerTransform {
@@ -546,36 +535,12 @@ fn unique_marker_transform(
     if let [transform] = candidates.as_slice() {
         return Some(*transform);
     }
-    let mut zero_translation = candidates
-        .iter()
-        .copied()
-        .filter(|transform| transform.translation == (0, 0));
-    let first = zero_translation.next()?;
-    zero_translation.next().is_none().then_some(first)
-}
-
-#[cfg(test)]
-fn unique_compatible_marker_transform(
-    compatible_locus_points: &HashMap<(i64, i64), HashSet<(i64, i64)>>,
-) -> Option<MarkerTransform> {
-    let candidates = compatible_marker_transform_candidates(
-        &compatible_locus_points
+    sole(
+        candidates
             .iter()
-            .map(|(point, loci)| {
-                (
-                    GridPoint::from(*point),
-                    loci.iter()
-                        .copied()
-                        .map(GridPoint::from)
-                        .collect::<HashSet<_>>(),
-                )
-            })
-            .collect::<HashMap<_, _>>(),
-    );
-    let [transform] = candidates.as_slice() else {
-        return None;
-    };
-    Some(*transform)
+            .copied()
+            .filter(|transform| transform.translation == (0, 0)),
+    )
 }
 
 pub(super) fn compatible_marker_transform_candidates<V, S, VS>(
@@ -614,26 +579,11 @@ where
             }
         }
     };
-    let identity = MarkerTransform {
-        axes: Axes::Aligned {
-            swap: false,
-            u: Sign::Positive,
-            v: Sign::Positive,
-        },
-        translation: (0, 0),
-    };
-    score(identity, &mut translations);
-    if let Some(transform) = unique_scored_transform(identity, &translations) {
-        return vec![transform];
-    }
     let mut candidates = Vec::new();
     let mut maximum = 2;
     for swap in [false, true] {
         for u_sign in [Sign::Negative, Sign::Positive] {
             for v_sign in [Sign::Negative, Sign::Positive] {
-                if !swap && u_sign == Sign::Positive && v_sign == Sign::Positive {
-                    continue;
-                }
                 let axes = MarkerTransform {
                     axes: Axes::Aligned {
                         swap,
@@ -664,7 +614,12 @@ where
             }
         }
     }
-    if candidates.len() > 1
+    let distinct_axes = candidates
+        .iter()
+        .enumerate()
+        .all(|(i, a)| candidates[..i].iter().all(|b| b.axes != a.axes));
+    if distinct_axes
+        && candidates.len() > 1
         && candidates
             .iter()
             .any(|transform| transform.translation == (0, 0))
@@ -674,36 +629,17 @@ where
     candidates
 }
 
-fn unique_scored_transform(
-    axes: MarkerTransform,
-    translations: &HashMap<(i64, i64), usize, FastBuildHasher>,
-) -> Option<MarkerTransform> {
-    let maximum = translations
-        .values()
-        .copied()
-        .max()
-        .filter(|count| *count >= 2)?;
-    let mut candidates = translations
-        .iter()
-        .filter_map(|(&translation, &count)| (count == maximum).then_some(translation));
-    let translation = candidates.next()?;
-    candidates.next().is_none().then_some(MarkerTransform {
-        translation,
-        ..axes
-    })
-}
-
 #[cfg(test)]
-fn unique_transform_translation(
+fn translation_counts(
     transform: MarkerTransform,
     marker_points: &HashSet<(i64, i64)>,
     locus_points: &HashSet<(i64, i64)>,
-) -> Option<MarkerTransform> {
+) -> HashMap<(i64, i64), usize, FastBuildHasher> {
     let transformed = marker_points
         .iter()
         .filter_map(|point| transform.apply_axes(*point))
         .collect::<HashSet<_>>();
-    let mut translations = HashMap::<(i64, i64), usize>::new();
+    let mut translations = HashMap::<(i64, i64), usize, FastBuildHasher>::default();
     for marker in &transformed {
         for locus in locus_points {
             let Some(translation) = locus
@@ -716,147 +652,64 @@ fn unique_transform_translation(
             *translations.entry(translation).or_default() += 1;
         }
     }
+    translations
+}
+
+#[cfg(test)]
+fn unique_scored_transform(
+    axes: MarkerTransform,
+    translations: &HashMap<(i64, i64), usize, FastBuildHasher>,
+) -> Option<MarkerTransform> {
     let maximum = translations
         .values()
         .copied()
         .max()
         .filter(|count| *count >= 2)?;
-    let mut candidates = translations
-        .into_iter()
-        .filter_map(|(translation, count)| (count == maximum).then_some(translation));
-    let translation = candidates.next()?;
-    candidates.next().is_none().then_some(MarkerTransform {
+    let translation = sole(
+        translations
+            .iter()
+            .filter_map(|(&translation, &count)| (count == maximum).then_some(translation)),
+    )?;
+    Some(MarkerTransform {
         translation,
-        ..transform
+        ..axes
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum SketchLocusRole {
-    Entity,
-    Start,
-    End,
-    Center,
-}
-
-impl SketchLocusRole {
-    pub(super) const fn of_locus(locus: &SketchLocus) -> Self {
-        match locus {
-            SketchLocus::Entity(_) => Self::Entity,
-            SketchLocus::Start(_) => Self::Start,
-            SketchLocus::End(_) => Self::End,
-            SketchLocus::Center(_) => Self::Center,
-        }
-    }
-
-    pub(super) fn copy_locus(self, entity: &SketchEntityId) -> SketchLocus {
-        let entity = entity.clone();
-        match self {
-            Self::Entity => SketchLocus::Entity(entity),
-            Self::Start => SketchLocus::Start(entity),
-            Self::End => SketchLocus::End(entity),
-            Self::Center => SketchLocus::Center(entity),
-        }
-    }
-
-    pub(super) fn matches(self, locus: &SketchLocus) -> bool {
-        self == Self::of_locus(locus)
-    }
+#[cfg(test)]
+fn unique_transform_translation(
+    transform: MarkerTransform,
+    marker_points: &HashSet<(i64, i64)>,
+    locus_points: &HashSet<(i64, i64)>,
+) -> Option<MarkerTransform> {
+    let translations = translation_counts(transform, marker_points, locus_points);
+    unique_scored_transform(transform, &translations)
 }
 
 pub(super) fn sketch_entity_locus_points(
     entity: &SketchEntity,
-) -> [Option<(Point2, SketchLocusRole)>; 3] {
-    let locus = |point: Point2, role| Some((point, role));
-    match entity.geometry.definition() {
+) -> [Option<(Point2, Option<CurvePoint>)>; 3] {
+    let center = match entity.geometry.definition() {
         SketchGeometryDefinition::Point { position } => {
-            [locus(position.get(), SketchLocusRole::Entity), None, None]
+            return [Some((position.get(), None)), None, None];
         }
-        SketchGeometryDefinition::Line { start, end } => [
-            locus(start.get(), SketchLocusRole::Start),
-            locus(end.get(), SketchLocusRole::End),
-            None,
-        ],
-        SketchGeometryDefinition::Circle { center, .. } => {
-            [locus(center.get(), SketchLocusRole::Center), None, None]
-        }
-        SketchGeometryDefinition::Ellipse {
-            center,
-            major_angle,
-            radii,
-            bounds,
-        } => {
-            let major_radius = radii.major();
-            let minor_radius = radii.minor();
-            let mut loci = [locus(center.get(), SketchLocusRole::Center), None, None];
-            if let Some([start, end]) = bounds {
-                let point = |parameter: f64| {
-                    Point2::new(
-                        center.u + major_angle.get().cos() * major_radius.get() * parameter.cos()
-                            - major_angle.get().sin() * minor_radius.get() * parameter.sin(),
-                        center.v
-                            + major_angle.get().sin() * major_radius.get() * parameter.cos()
-                            + major_angle.get().cos() * minor_radius.get() * parameter.sin(),
-                    )
-                };
-                loci[1] = locus(point(start.get()), SketchLocusRole::Start);
-                loci[2] = locus(point(end.get()), SketchLocusRole::End);
-            }
-            loci
-        }
-        SketchGeometryDefinition::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => [
-            locus(center.get(), SketchLocusRole::Center),
-            locus(
-                Point2::new(
-                    center.u + radius.get() * start_angle.get().cos(),
-                    center.v + radius.get() * start_angle.get().sin(),
-                ),
-                SketchLocusRole::Start,
-            ),
-            locus(
-                Point2::new(
-                    center.u + radius.get() * end_angle.get().cos(),
-                    center.v + radius.get() * end_angle.get().sin(),
-                ),
-                SketchLocusRole::End,
-            ),
-        ],
-        SketchGeometryDefinition::Nurbs { curve } => {
-            let control_points = curve.control_points();
-            [
-                locus(control_points[0].get(), SketchLocusRole::Start),
-                locus(
-                    control_points[control_points.len() - 1].get(),
-                    SketchLocusRole::End,
-                ),
-                None,
-            ]
-        }
-        SketchGeometryDefinition::Native { .. } => [None, None, None],
-    }
-}
-
-pub(super) fn locus_key(locus: &SketchLocus) -> (&str, u8) {
-    match locus {
-        SketchLocus::Entity(entity) => (entity.as_str(), 0),
-        SketchLocus::Start(entity) => (entity.as_str(), 1),
-        SketchLocus::End(entity) => (entity.as_str(), 2),
-        SketchLocus::Center(entity) => (entity.as_str(), 3),
-    }
-}
-
-pub(super) fn locus_entity(locus: &SketchLocus) -> &SketchEntityId {
-    match locus {
-        SketchLocus::Entity(entity)
-        | SketchLocus::Start(entity)
-        | SketchLocus::End(entity)
-        | SketchLocus::Center(entity) => entity,
-    }
+        SketchGeometryDefinition::Circle { center, .. }
+        | SketchGeometryDefinition::Ellipse { center, .. }
+        | SketchGeometryDefinition::Arc { center, .. } => Some(center.get()),
+        SketchGeometryDefinition::Line { .. }
+        | SketchGeometryDefinition::Nurbs { .. }
+        | SketchGeometryDefinition::Native { .. } => None,
+    };
+    let [start, end] = entity
+        .geometry
+        .ends()
+        .map_or([None; 2], |ends| ends.map(Some));
+    [
+        (center, CurvePoint::Center),
+        (start, CurvePoint::Start),
+        (end, CurvePoint::End),
+    ]
+    .map(|(point, role)| Some((point?, Some(role))))
 }
 
 #[derive(Clone, Copy)]
@@ -865,6 +718,8 @@ pub(super) enum MarkerEntityFilter<'a> {
     Lines(&'a [SketchEntity]),
 }
 
+/// The sketch entities that `marker_id` names through its links. None where
+/// the links are too many to follow, as a part of them can name a wrong one.
 pub(super) fn marker_entities<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     marker_id: &'a str,
@@ -881,35 +736,26 @@ pub(super) fn marker_entities<'a>(
         visited: HashSet::new(),
         settled: HashMap::new(),
         remaining: MARKER_ENTITY_WALK_EXPANSIONS,
+        exhausted: false,
     };
-    let mut result = walk
-        .entities(marker_id)?
-        .entities
-        .into_iter()
-        .cloned()
-        .collect::<Vec<_>>();
+    let found = walk.entities(marker_id)?.entities;
+    if walk.exhausted {
+        return Ok(Vec::new());
+    }
+    let mut result = found.into_iter().cloned().collect::<Vec<_>>();
     if sort {
         sort_marker_entity_ids(&mut result);
     }
     Ok(result)
 }
 
-/// The entities one marker resolves to, and whether the walk met a marker
-/// already on its path.
 struct MarkerEntities<'loci> {
     entities: HashSet<&'loci SketchEntityId>,
     cut_by_path: bool,
 }
 
-/// Marker expansions one linked-entity walk performs before it stops.
 const MARKER_ENTITY_WALK_EXPANSIONS: usize = 1 << 16;
 
-/// One depth-first walk over marker links.
-///
-/// A result whose walk met no marker on its path does not depend on the
-/// path, so `settled` reuses it for every later visit of that marker. After
-/// [`MARKER_ENTITY_WALK_EXPANSIONS`] expansions, each further marker
-/// contributes no entities.
 struct MarkerEntityWalk<'a, 'loci, 'm, 'f, 'c> {
     ctx: &'m cadmpeg_core::decode::DecodeContext<'c>,
     markers_by_id: &'m HashMap<&'m str, &'a SketchInputEntity>,
@@ -918,6 +764,7 @@ struct MarkerEntityWalk<'a, 'loci, 'm, 'f, 'c> {
     visited: HashSet<&'a str>,
     settled: HashMap<&'a str, HashSet<&'loci SketchEntityId>>,
     remaining: usize,
+    exhausted: bool,
 }
 
 impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
@@ -931,7 +778,7 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
         if let Some(loci) = self.loci_by_marker.get(marker_id) {
             let mut identities = HashSet::new();
             for locus in loci {
-                let identity = locus_entity(locus);
+                let identity = locus.entity();
                 if let MarkerEntityFilter::Lines(entities) = self.filter {
                     let Some(entity) =
                         super::relation_loci::find_profile_entity(entities, identity)
@@ -961,7 +808,8 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
                 cut_by_path: false,
             });
         }
-        if self.remaining == 0 || !self.visited.insert(marker_id) {
+        self.exhausted |= self.remaining == 0;
+        if self.exhausted || !self.visited.insert(marker_id) {
             return Ok(MarkerEntities {
                 entities: HashSet::new(),
                 cut_by_path: true,

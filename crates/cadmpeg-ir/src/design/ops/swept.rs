@@ -12,7 +12,7 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::design::construction::{kinds, Construction};
+use crate::design::construction::{kinds, Construction, ConstructionInput};
 use crate::design::dimension::Dimension;
 use crate::design::ops::shared::{
     Interpolation, Law, Limit, OffsetJoin, RadialDimension, SheetCutNormal, Span,
@@ -23,14 +23,19 @@ use crate::design::options::{
 };
 use crate::design::selection::{OrderedSelection, SetSelection};
 use crate::design::units::PositiveArea;
+use crate::scalar::UnitVector3;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonZeroLength, PositiveLength,
     PositiveReal,
 };
+use crate::topology::parallel;
+use crate::topology::Sense;
+
+const EPS_PROFILE_NORMAL_SINE: f64 = 4.472_135_954e-5;
 
 /// An extrude: a profile swept along a direction over a span measured from
 /// an origin.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -107,6 +112,83 @@ pub struct Extrude {
     pub source_settings: NativeOptions,
 }
 
+impl Extrude {
+    /// Whether the material lies against the profile normal before the span
+    /// turns it, `false` where the extrude states no direction or no
+    /// reversal.
+    ///
+    /// `normal` is the profile normal where no edit turns it. A direction
+    /// built from its value and parallel to it is then the profile normal or
+    /// its reverse, and a length along the one is a length along the other.
+    /// `None` along each other constructed direction, and where a parameter
+    /// selects how lengths are measured.
+    #[must_use]
+    pub fn normal_reversal(&self, normal: Option<UnitVector3>) -> Option<Dimension<bool>> {
+        match &self.direction {
+            None => Some(Dimension::Literal(false)),
+            Some(ExtrudeDirection::ProfileNormal { reversed }) => {
+                Some(reversed.clone().unwrap_or(Dimension::Literal(false)))
+            }
+            Some(ExtrudeDirection::Along {
+                lengths_along_normal: Some(Dimension::Parameter(_) | Dimension::Negated(_)),
+                ..
+            }) => None,
+            Some(ExtrudeDirection::Along {
+                direction,
+                lengths_along_normal: None | Some(Dimension::Literal(_)),
+            }) => {
+                let reversed = ExtrudeDirection::reversal_against_normal(
+                    *direction.built_from_value()?,
+                    normal?,
+                )?;
+                Some(Dimension::Literal(reversed))
+            }
+        }
+    }
+
+    /// The inputs of the constructed direction.
+    #[must_use]
+    pub fn direction_inputs(&self) -> &[ConstructionInput] {
+        match &self.direction {
+            Some(ExtrudeDirection::Along { direction, .. }) => &direction.inputs,
+            Some(ExtrudeDirection::ProfileNormal { .. }) | None => &[],
+        }
+    }
+
+    /// The typed options that make the swept material another than the
+    /// span of the profile's regions from the profile plane. A stated
+    /// default is no option.
+    pub fn options(&self) -> impl Iterator<Item = ExtrudeOption> {
+        let outside = !matches!(self.outside, None | Some(Dimension::Literal(false)));
+        let origin = !matches!(self.origin, None | Some(ExtrudeOrigin::ProfilePlane));
+        [
+            (origin, ExtrudeOption::Origin),
+            (self.draft.is_some(), ExtrudeOption::Draft),
+            (self.fit.is_some(), ExtrudeOption::Fit),
+            (outside, ExtrudeOption::Outside),
+            (self.sheet_cut.is_some(), ExtrudeOption::SheetCut),
+        ]
+        .into_iter()
+        .filter_map(|(stated, option)| stated.then_some(option))
+    }
+}
+
+/// An option of an [`Extrude`] that its typed fields state and that changes
+/// the swept material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtrudeOption {
+    /// An origin other than the profile plane.
+    Origin,
+    /// A draft.
+    Draft,
+    /// An offset of the profile in its plane.
+    Fit,
+    /// The outside of the profile, or a flag that a parameter holds.
+    Outside,
+    /// The way a sheet-metal wall is cut.
+    SheetCut,
+}
+
 /// The direction an extrude sweeps its profile along.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -137,6 +219,17 @@ pub enum ExtrudeDirection {
         )]
         lengths_along_normal: Option<Dimension<bool>>,
     },
+}
+
+impl ExtrudeDirection {
+    /// Whether a fixed 3D `travel` vector is parallel to `normal` within the
+    /// profile-normal cone: `Some(false)` when aligned, `Some(true)` when
+    /// opposed, and `None` when oblique.
+    #[must_use]
+    pub fn reversal_against_normal(travel: UnitVector3, normal: UnitVector3) -> Option<bool> {
+        parallel::directions(normal, travel, EPS_PROFILE_NORMAL_SINE)
+            .map(|sense| sense == Sense::Reversed)
+    }
 }
 
 /// The plane an extrude's span is measured from. Editing an origin offset
@@ -176,7 +269,7 @@ pub enum ExtrudeOrigin {
 
 /// The taper of an extrude. A positive angle narrows the profile's outer
 /// loop away from the origin.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -213,6 +306,42 @@ pub struct ExtrudeDraft {
         deserialize_with = "deserialize_holes"
     )]
     pub holes: Option<HoleDraft>,
+}
+
+impl ExtrudeDraft {
+    /// Construct an [`ExtrudeDraft`] matching `span`'s invariants, omitting
+    /// all-zero literal drafts (§2.4).
+    #[must_use]
+    pub fn for_span(
+        span: Option<&Span<Length>>,
+        end: Option<Dimension<Angle>>,
+        start: Option<Dimension<Angle>>,
+        symmetric: bool,
+        neutral: Option<DraftNeutral>,
+        holes: Option<HoleDraft>,
+    ) -> Option<Self> {
+        let start = match span {
+            Some(Span::Between { start: limit, .. }) if !matches!(**limit, Limit::AtOrigin) => {
+                if symmetric {
+                    end.clone()
+                } else {
+                    start
+                }
+            }
+            Some(Span::Symmetric { .. } | Span::Between { .. }) => None,
+            None => start,
+        };
+        let drafted = [&end, &start]
+            .into_iter()
+            .flatten()
+            .any(|a| !matches!(a, Dimension::Literal(a) if a.get() == 0.0));
+        drafted.then_some(Self {
+            end,
+            start,
+            neutral,
+            holes,
+        })
+    }
 }
 
 /// The plane at which a drafted extrude's cross-section equals its profile.
@@ -266,7 +395,7 @@ pub enum HoleDraft {
 /// An offset of a profile in its plane before the operation uses it. A
 /// positive value moves a loop outward from itself, so a region grows and its
 /// holes grow. An offset of 0 states no fit.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -303,7 +432,7 @@ pub struct ProfileFit {
 
 /// A revolve: a profile turned about an axis over an angular span. The
 /// origin of the span is the profile.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -351,7 +480,7 @@ pub struct Revolve {
 
 /// A sweep: one section moved along one path. Several sections along a path
 /// are a loft with a spine.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -545,7 +674,7 @@ pub enum Apex {
 }
 
 /// How a section is oriented, twisted, and scaled along a path.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -689,7 +818,7 @@ pub enum ScalingLaw {
 }
 
 /// A curve a sweep's section follows besides the path.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -706,7 +835,7 @@ pub struct SweepGuide {
 }
 
 /// The fractions of a path or guide swept on either side of the section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -743,7 +872,7 @@ pub enum ProfilePlacement {
 /// How a positioned profile is moved onto the path start: `origin` lies on
 /// the path start and `direction` aligns with the first axis of the moving
 /// frame there, then the profile turns by `angle`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -779,7 +908,7 @@ pub struct ProfilePosition {
 }
 
 /// Relimiting elements on a path.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -802,7 +931,7 @@ pub struct SpineLimits {
 
 /// A helical sweep: a section moved along a helix that the operation
 /// defines. A coil is a helical sweep of a generated section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -859,7 +988,7 @@ pub enum SectionPlacement {
 }
 
 /// A helix or a planar spiral.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1103,7 +1232,7 @@ pub enum SpiralLaw {
 
 /// A rib: a wall of `thickness` grown about open profile curves until it
 /// meets material. A web is a rib whose profile holds several curves.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1221,7 +1350,7 @@ pub enum RibEnd {
 }
 
 /// A primitive: a stated shape in a local frame.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1421,7 +1550,7 @@ pub enum PrimitiveShape {
 /// A loft: a surface or solid built through sections, between optional point
 /// ends, with an optional second direction of sections, an optional spine,
 /// guides, correspondence, shape controls, and output.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1473,7 +1602,7 @@ pub struct Loft {
 }
 
 /// A section of a loft.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1556,7 +1685,7 @@ pub enum Seam {
 }
 
 /// A point section, which exists only at a loft's start or end.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1606,7 +1735,7 @@ pub enum PointCondition {
 }
 
 /// A guide of a loft.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1680,7 +1809,7 @@ pub enum Spine {
 }
 
 /// A section of a stated area placed along a loft's centerline.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1727,7 +1856,7 @@ pub enum CenterlineAt {
 }
 
 /// How a loft's sections are coupled to each other.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1791,7 +1920,7 @@ pub struct Connector {
 }
 
 /// The shape controls of a loft.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1865,7 +1994,7 @@ pub struct LoftShape {
 
 /// The tolerances within which a loft's result departs from the exact loft.
 /// The result is the source's evaluation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

@@ -3,43 +3,29 @@
 //! reads it: an `=` content is a formula, a number, a number with a unit, or
 //! a fraction of those is a value, and every other content is text.
 
-use std::f64::consts::PI;
-
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::units::{Quantity, Unit as IrUnit, UnitFactor, UnitSymbol};
 
 pub(crate) mod formula;
+pub(crate) mod neutral;
 
-/// What a cell's content states.
 pub(super) enum CellContent<'a> {
-    /// A formula: the text after the `=`.
     Formula(&'a str),
-    /// Text: the content after a leading `'`, or the whole content.
     Text(&'a str),
-    /// A number, a number with a unit, or a fraction of those.
     Value(CellValue),
 }
 
-/// The value of a cell whose content is a value.
 pub(super) struct CellValue {
-    /// The value in the canonical unit of a `Quantity` kind, and the number
-    /// as written for a `Native` kind.
     pub(super) number: f64,
     pub(super) kind: CellKind,
-    /// The value as neutral expression text, where its number is finite and
-    /// each of its units has a `UnitSymbol`.
     pub(super) neutral: Option<String>,
 }
 
-/// The kind of a cell's value.
 pub(super) enum CellKind {
     Quantity(Quantity),
-    /// A value whose unit has a dimension other than length, mass, angle, and
-    /// time, named by the unit as written.
     Native(NonBlankString),
 }
 
-/// The reading of `content`.
 pub(super) fn read(content: &str) -> CellContent<'_> {
     if let Some(formula) = content.strip_prefix('=') {
         return CellContent::Formula(formula);
@@ -90,12 +76,10 @@ fn hexadecimal(text: &str) -> Option<f64> {
     Some(if negative { -value } else { value })
 }
 
-/// The unit `text` names, where its quantity is one of length, mass, angle,
-/// and time and each of its words has a `UnitSymbol`.
 pub(super) fn neutral_unit(text: &str) -> Option<(Quantity, IrUnit)> {
-    let mut cursor = Cursor { text, at: 0 };
+    let mut cursor = Cursor::new(text);
     cursor.skip_space();
-    let unit = cursor.unit_expression(0)?;
+    let unit = parse_unit_expression(&mut cursor, &mut 0)?;
     cursor.skip_space();
     if !cursor.done() || unit.native {
         return None;
@@ -114,11 +98,8 @@ pub(super) fn neutral_unit(text: &str) -> Option<(Quantity, IrUnit)> {
     Some((quantity, IrUnit(factors)))
 }
 
-/// `NUM [UNIT] [/ (NUM [UNIT] | UNIT)]`, the forms `FreeCAD` takes as a
-/// value: a number with a unit, and a division whose numerator is a number
-/// or a number with a unit.
 fn value(text: &str) -> Option<CellValue> {
-    let mut cursor = Cursor { text, at: 0 };
+    let mut cursor = Cursor::new(text);
     let top = cursor.number()?;
     let numerator = cursor.term(top, 0);
     cursor.skip_space();
@@ -178,16 +159,12 @@ fn value(text: &str) -> Option<CellValue> {
     })
 }
 
-/// A unit as `FreeCAD` writes it: its quantity, its factor to the canonical unit
-/// of that quantity, and its symbols.
 #[derive(Debug, Clone)]
 pub(crate) struct Unit {
     quantity: Quantity,
     scale: f64,
     compound: bool,
-    /// A word of the unit has a dimension other than the four.
     native: bool,
-    /// The symbol and power of each word, where each word has a symbol.
     symbols: Option<Vec<(UnitSymbol, i32)>>,
     text: String,
 }
@@ -204,7 +181,6 @@ impl Unit {
         }
     }
 
-    /// The product of the unit and `other` to the power `sign`, 1 or -1.
     fn times(self, other: Self, sign: i8) -> Option<Self> {
         let symbols = match (self.symbols, other.symbols) {
             (Some(mut left), Some(right)) => {
@@ -237,22 +213,27 @@ impl Unit {
     }
 
     fn power(self, power: i8) -> Option<Self> {
+        let symbols = match self.symbols {
+            Some(symbols) => Some(
+                symbols
+                    .into_iter()
+                    .map(|(symbol, exponent)| {
+                        Some((symbol, exponent.checked_mul(i32::from(power))?))
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+            None => None,
+        };
         Some(Self {
             quantity: Quantity::REAL.combined(self.quantity, power)?,
             scale: self.scale.powi(i32::from(power)),
             compound: true,
             native: self.native,
-            symbols: self.symbols.map(|symbols| {
-                symbols
-                    .into_iter()
-                    .map(|(symbol, exponent)| (symbol, exponent * i32::from(power)))
-                    .collect()
-            }),
+            symbols,
             text: format!("{}^{power}", self.text),
         })
     }
 
-    /// The unit in neutral expression syntax.
     pub(crate) fn spelling(&self) -> Option<String> {
         let symbols = self.symbols.as_ref()?;
         let factors = symbols
@@ -266,12 +247,73 @@ impl Unit {
     }
 }
 
+trait UnitCursor {
+    fn atom(&mut self) -> Option<(Unit, bool)>;
+    fn eat(&mut self, ch: char) -> bool;
+    fn integer(&mut self) -> Option<i8>;
+    fn close(&mut self, unit: Unit) -> Unit {
+        unit
+    }
+    fn over_limit(&mut self) {}
+}
+
+fn parse_unit_term<S: UnitCursor>(source: &mut S, nesting: &mut usize) -> Option<(Unit, bool)> {
+    let (mut unit, mut bare) = if source.eat('(') {
+        if *nesting == formula::MAX_NESTING {
+            source.over_limit();
+            return None;
+        }
+        *nesting += 1;
+        let inner = parse_unit_expression(source, nesting);
+        *nesting -= 1;
+        let inner = inner?;
+        if !source.eat(')') {
+            return None;
+        }
+        (source.close(inner), false)
+    } else {
+        source.atom()?
+    };
+    while source.eat('^') {
+        let negative = source.eat('-');
+        if !negative {
+            source.eat('+');
+        }
+        let power = source.integer()?;
+        let power = if negative {
+            power.checked_neg()?
+        } else {
+            power
+        };
+        unit = unit.power(power)?;
+        bare = false;
+    }
+    Some((unit, bare))
+}
+
+fn parse_unit_expression<S: UnitCursor>(source: &mut S, nesting: &mut usize) -> Option<Unit> {
+    let mut unit = parse_unit_term(source, nesting)?.0;
+    loop {
+        let sign = if source.eat('*') {
+            1
+        } else if source.eat('/') {
+            -1
+        } else {
+            return Some(unit);
+        };
+        unit = unit.times(parse_unit_term(source, nesting)?.0, sign)?;
+    }
+}
+
 struct Cursor<'a> {
     text: &'a str,
     at: usize,
 }
 
-impl Cursor<'_> {
+impl<'a> Cursor<'a> {
+    const fn new(text: &'a str) -> Self {
+        Self { text, at: 0 }
+    }
     fn peek(&self) -> Option<char> {
         self.text[self.at..].chars().next()
     }
@@ -302,8 +344,6 @@ impl Cursor<'_> {
         self.at - start
     }
 
-    /// A number as `FreeCAD`'s expression lexer reads one: `d*[.,]d+(e[+-]?d+)?`,
-    /// `d+e[+-]?d+`, or `d+`.
     fn number(&mut self) -> Option<f64> {
         let start = self.at;
         let whole = self.digits();
@@ -328,7 +368,6 @@ impl Cursor<'_> {
         self.text[start..self.at].replace(',', ".").parse().ok()
     }
 
-    /// A number and the unit that follows it.
     fn term(&mut self, number: f64, nesting: usize) -> (f64, Option<Unit>) {
         let before = self.at;
         self.skip_space();
@@ -367,79 +406,18 @@ impl Cursor<'_> {
         let end = text
             .find(|ch: char| !ch.is_alphanumeric() && ch != '_')
             .unwrap_or(text.len());
-        let number = match &text[..end] {
-            "pi" => PI,
-            "e" => std::f64::consts::E,
-            _ => return None,
-        };
+        let number = formula::math_constant(&text[..end])?;
         self.at += end;
         Some(number)
     }
 
-    /// A unit word, or a parenthesized unit expression, with an optional
-    /// integer power.
-    fn unit(&mut self, nesting: usize) -> Option<Unit> {
+    fn unit(&mut self, mut nesting: usize) -> Option<Unit> {
         let start = self.at;
-        let atom = if self.eat('(') {
-            if nesting == formula::MAX_NESTING {
-                self.at = start;
-                return None;
-            }
-            self.skip_space();
-            let inner = self.unit_expression(nesting + 1);
-            self.skip_space();
-            match inner {
-                Some(mut inner) if self.eat(')') => {
-                    inner.text = format!("({})", inner.text);
-                    Some(inner)
-                }
-                _ => None,
-            }
-        } else {
-            self.word()
-        };
-        let Some(atom) = atom else {
+        let result = parse_unit_term(self, &mut nesting).map(|(unit, _)| unit);
+        if result.is_none() {
             self.at = start;
-            return None;
-        };
-        let before = self.at;
-        self.skip_space();
-        if !self.eat('^') {
-            self.at = before;
-            return Some(atom);
         }
-        self.skip_space();
-        let negative = self.eat('-');
-        if !negative {
-            self.eat('+');
-        }
-        let digits_start = self.at;
-        self.digits();
-        let power = self.text[digits_start..self.at].parse::<i8>().ok()?;
-        atom.power(if negative {
-            power.checked_neg()?
-        } else {
-            power
-        })
-    }
-
-    /// Units joined by `*` and `/`.
-    fn unit_expression(&mut self, nesting: usize) -> Option<Unit> {
-        let mut unit = self.unit(nesting)?;
-        loop {
-            let before = self.at;
-            self.skip_space();
-            let sign = if self.eat('*') {
-                1
-            } else if self.eat('/') {
-                -1
-            } else {
-                self.at = before;
-                return Some(unit);
-            };
-            self.skip_space();
-            unit = unit.times(self.unit(nesting)?, sign)?;
-        }
+        result
     }
 
     fn word(&mut self) -> Option<Unit> {
@@ -459,6 +437,36 @@ impl Cursor<'_> {
     }
 }
 
+impl UnitCursor for Cursor<'_> {
+    fn atom(&mut self) -> Option<(Unit, bool)> {
+        self.skip_space();
+        self.word().map(|unit| (unit, false))
+    }
+
+    fn eat(&mut self, ch: char) -> bool {
+        let before = self.at;
+        self.skip_space();
+        if Self::eat(self, ch) {
+            true
+        } else {
+            self.at = before;
+            false
+        }
+    }
+
+    fn integer(&mut self) -> Option<i8> {
+        self.skip_space();
+        let digits_start = self.at;
+        self.digits();
+        self.text[digits_start..self.at].parse().ok()
+    }
+
+    fn close(&mut self, mut unit: Unit) -> Unit {
+        unit.text = format!("({})", unit.text);
+        unit
+    }
+}
+
 const VOLUME: Quantity = Quantity::of(3, 0, 0, 0);
 const MASS: Quantity = Quantity::of(0, 1, 0, 0);
 const FREQUENCY: Quantity = Quantity::of(0, 0, 0, -1);
@@ -468,18 +476,12 @@ const PRESSURE: Quantity = Quantity::of(-1, 1, 0, -2);
 const POWER: Quantity = Quantity::of(2, 1, 0, -3);
 const ENERGY: Quantity = Quantity::of(2, 1, 0, -2);
 
-/// The SI prefix micro.
 const MICRO: f64 = 1e-6;
-/// The SI prefix nano.
 const NANO: f64 = 1e-9;
-/// Kilograms per avoirdupois pound.
 const POUND: f64 = 0.453_592_37;
-/// Pascals per pound-force per square inch.
 const PSI: f64 = 6_894.757_293_168;
-/// Joules per electronvolt.
 const ELECTRONVOLT: f64 = 1.602_176_634e-19;
 
-/// A unit word of `FreeCAD`'s expression lexer.
 fn unit_word(word: &str) -> Option<Unit> {
     let symbol = match word {
         "nm" => Some(UnitSymbol::Nm),

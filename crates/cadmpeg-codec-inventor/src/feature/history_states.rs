@@ -9,14 +9,16 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::ControlFlow;
 
 use cadmpeg_asm::history::{
     archived_active_record_count, decode_record_archive_with_frames,
     frame_history_chain_with_preframed, historical_record_archive, insert_only_active_record_count,
-    walk_entity_versions, ChainFraming, DeltaStateView, EntityChange, FramedSpan, HistoryChain,
-    RecordArchiveFrames,
+    walk_entity_versions, walk_entity_versions_until, ChainFraming, DeltaStateView, EntityChange,
+    FramedSpan, HistoryChain, PreframedRecords, RecordArchiveFrames,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
+use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -25,26 +27,18 @@ use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
 
 use super::body_selection::WrapperLink;
+use super::naming_attribute::{chain_ends_with, is_custom, leading_class, NamingAttribute};
 use super::{PmDcFeature, PmDcFeatureProperty, PmDcKernelEntityLink};
 use crate::native::ActiveCarrierRecord;
 
-/// Local work cap of one state-index read: the live records of the head state,
-/// the changes that lead to each older state, and the body keys that the index
-/// holds for each state.
 // resource-cap: MAX_STATE_SCAN_WORK = 4
 pub(crate) const MAX_STATE_SCAN_WORK: usize = 1 << 24;
 
-/// Source tag of a Split feature that partitions one body.
 pub(crate) const SPLIT_TAG: &str = "split_body";
-/// Source tag of a stored-body base feature.
 pub(crate) const BASE_TAG: &str = "base";
-/// Kind of a base feature whose result body does not join the current model.
 pub(crate) const NATIVE_BASE_KIND: &str = "native:Base";
-/// Source tag of a derived stored-body feature.
 pub(crate) const DERIVED_TAG: &str = "derived_part";
 
-/// Whether features of `kind` create their result body: Base and derived
-/// stored-body features, typed or native.
 pub(crate) fn creates_body(kind: &str) -> bool {
     kind == BASE_TAG
         || kind == NATIVE_BASE_KIND
@@ -53,83 +47,57 @@ pub(crate) fn creates_body(kind: &str) -> bool {
             .strip_prefix("native:InventorClass:")
             .is_some_and(|class| class == super::derived::CLASS_ID.to_string())
 }
-/// Source tag of a loft feature.
 pub(crate) const LOFT_TAG: &str = "loft";
 
-/// Schema-44 attribute families that carry source-name pairs.
-const SCHEMA_44_FAMILIES: [&str; 6] = [
+const SCHEMA_44_FAMILIES: [&str; 8] = [
     "INV_NMX_GEN_TAG",
+    "INV_NMX_BASE_TAG",
+    "INV_NMX_IMPORT_TAG",
     "INV_NMX_SWEEPGENERATED_TAG",
     "INV_NMX_FLANGE_TAG",
     "INV_NMX_BEND_TAG",
     "INV_NMX_BLEND_TAG",
     "INV_NMX_FEATURE_TAG",
 ];
-/// Class-chain suffix of the schema-38, -40, and -42 naming tags.
-const NAMING_TAG_SUFFIX: &str = "NMx_Brep_tag-NamingMatching-attrib";
-/// Integers that follow the family string of a schema-44 naming tag, before
-/// the source-name count: the form 1 and the schema 44.
-const SCHEMA_44_PREFIX: [i64; 2] = [1, 44];
+const NAMING_TAG_CHAIN: [&str; 3] = ["NMx_Brep_tag", "NamingMatching", "attrib"];
 
-/// One state of the chain, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IndexedState {
-    /// State identifier of the `delta_state` header.
     pub(crate) state_id: i64,
-    /// Sorted keys of the body records alive in the state.
     pub(crate) body_keys: Vec<i64>,
 }
 
-/// The states of a closed chain and the first state of each source index.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct StateIndex {
-    /// States, oldest first.
     pub(crate) states: Vec<IndexedState>,
-    /// Oldest-first ordinal of the oldest state whose live naming attributes
-    /// list the source index.
     pub(crate) first: HashMap<u32, u32>,
-    /// Source indices that a live naming attribute lists with a stored schema
-    /// other than the carrier schema.
     pub(crate) schema_mismatch: BTreeSet<u32>,
 }
 
-/// Why a state index could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unread {
-    /// The chain does not frame, does not close, or does not agree with the
-    /// archived records.
     Unclosed,
-    /// The scan passed its work cap.
     Bounded,
 }
 
-/// A chain that was not read, and the byte offset of its first `delta_state`
-/// marker in the carrier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct UnreadChain {
     pub(crate) reason: Unread,
     pub(crate) start: usize,
 }
 
-/// Result of reading the history of a carrier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Reading {
-    /// The chain was not read.
     Unread(Unread),
-    /// The chain closed.
     Read(StateIndex),
 }
 
-/// Class of a record that a state scan keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Class {
-    /// A body record with its key.
     Body(i64),
-    /// A naming attribute with its stored schema and the source indices it lists.
     Naming(i64, Vec<u32>),
 }
 
-/// The integer at payload position `index`.
 fn long(record: &Record, index: usize) -> Option<i64> {
     match record.chunk(index) {
         Some(Token::Long(value)) => Some(*value),
@@ -137,81 +105,45 @@ fn long(record: &Record, index: usize) -> Option<i64> {
     }
 }
 
-/// Source indices of the `count` pairs that start at payload position
-/// `first`. A pair is a source index and a signed name value.
-fn pairs(record: &Record, count_at: usize) -> Option<Vec<u32>> {
-    let count = usize::try_from(long(record, count_at)?).ok()?;
-    if count == 0 || count_at + 1 + count.checked_mul(2)? > record.chunk_len() {
+pub(crate) fn naming_tag(record: &Record) -> Option<(i64, Vec<u32>)> {
+    let named = is_custom(record)
+        || (leading_class(record)?.starts_with("NMx_")
+            && chain_ends_with(record, &NAMING_TAG_CHAIN));
+    if !named {
         return None;
     }
-    let mut sources = Vec::with_capacity(count);
-    for pair in 0..count {
-        let at = count_at + 1 + pair * 2;
-        let source = u32::try_from(long(record, at)?).ok()?;
-        long(record, at + 1)?;
-        sources.push(source);
+    let naming = NamingAttribute::of_record(record)?;
+    if naming.custom
+        && !SCHEMA_44_FAMILIES.contains(&naming.family)
+        && !super::edge_selection::SPLIT_NAME_FAMILIES.contains(&naming.family)
+    {
+        return None;
     }
-    Some(sources)
+    Some((naming.schema, naming.sources()?))
 }
 
-/// The stored schema and the source indices of a naming attribute, or `None`
-/// when the record is not a naming tag of a recognized form.
-pub(crate) fn naming_tag(record: &Record) -> Option<(i64, Vec<u32>)> {
-    if record.name == "ATTRIB_CUSTOM-attrib" {
-        let Some(Token::Str(family)) = record.chunk(5) else {
-            return None;
-        };
-        if !SCHEMA_44_FAMILIES.contains(&family.as_str()) {
-            return None;
-        }
-        if SCHEMA_44_PREFIX
-            .iter()
-            .enumerate()
-            .any(|(offset, expected)| long(record, 6 + offset) != Some(*expected))
-        {
-            return None;
-        }
-        return Some((44, pairs(record, 8)?));
-    }
-    if record.name.starts_with("NMx_") && record.name.ends_with(NAMING_TAG_SUFFIX) {
-        return Some((long(record, 5)?, pairs(record, 6)?));
-    }
-    None
-}
-
-/// Class of one record, or `None` when a scan ignores it.
 fn classify(record: &Record) -> Option<Class> {
-    if record.head() == "body" {
+    if super::naming_attribute::record_head(record) == "body" {
         return Some(Class::Body(long(record, 1).filter(|key| *key >= 0)?));
     }
     naming_tag(record).map(|(schema, sources)| Class::Naming(schema, sources))
 }
 
-/// A framed chain together with the records it archives.
 pub(crate) struct Chain<'a> {
-    /// Views of the states, in stream order.
     pub(crate) views: Vec<DeltaStateView<'a>>,
-    /// Framed active and archived records.
     pub(crate) frames: RecordArchiveFrames,
-    /// Sorted revision identifiers of the archived records.
     pub(crate) archived_ids: Vec<i64>,
-    /// Length of the active record table.
     pub(crate) active_count: i64,
 }
 
-/// Result of framing the chain of a carrier.
 pub(crate) enum Prepared<'a> {
-    /// The chain was not read.
     Unread(Unread),
-    /// The chain frames and agrees with its archived records.
     Ready(Box<Chain<'a>>),
 }
 
-/// Framed `delta_state` chain paired with its preframed records keyed by byte
-/// offset, so preparing the record archive reuses them without re-lexing.
 pub(crate) struct FramedChain {
     chain: HistoryChain,
-    preframed: RefCell<HashMap<usize, Record>>,
+    preframed: RefCell<PreframedRecords>,
 }
 
 impl std::ops::Deref for FramedChain {
@@ -222,8 +154,6 @@ impl std::ops::Deref for FramedChain {
     }
 }
 
-/// Frame the chain of `bytes` and check it against the archived records.
-/// `active` holds the active records when the caller framed them already.
 pub(crate) fn prepare<'a>(
     ctx: &DecodeContext<'_>,
     chain: &'a FramedChain,
@@ -233,15 +163,15 @@ pub(crate) fn prepare<'a>(
 ) -> Result<Prepared<'a>, CodecError> {
     let views = chain.views(bytes);
     let mut preframed = chain.preframed.borrow_mut();
-    let Some(frames) = decode_record_archive_with_frames(
+    let frames = decode_record_archive_with_frames(
         ctx,
         &views,
         bytes,
         width,
         active,
         Some(&mut *preframed),
-    )?
-    else {
+    )?;
+    let Some(frames) = frames else {
         return Ok(Prepared::Unread(Unread::Unclosed));
     };
     let archived_ids = views
@@ -270,13 +200,9 @@ pub(crate) fn prepare<'a>(
     })))
 }
 
-/// Result of framing the `delta_state` chain of a stream.
 pub(crate) enum Framing {
-    /// The stream holds no `delta_state` record.
     Absent,
-    /// The chain does not frame.
     Unread(UnreadChain),
-    /// Every state frames.
     Framed(FramedChain),
 }
 
@@ -293,7 +219,6 @@ impl Read<'_> {
     }
 }
 
-/// Frame the `delta_state` chain of `bytes` as a stream of the given reference width.
 pub(crate) fn frame_chain(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -313,15 +238,10 @@ pub(crate) fn frame_chain(
     })
 }
 
-/// The classified records of the state that the walk visits, by slot, so that
-/// the changes of one state update them without a scan of the whole table.
 #[derive(Default)]
 struct LiveClasses {
-    /// The revision at each slot whose record has a class.
     slots: HashMap<i64, i64>,
-    /// Live body records by body key.
     bodies: BTreeMap<i64, usize>,
-    /// Live naming attributes by the source indices they list.
     sources: BTreeMap<u32, usize>,
 }
 
@@ -348,8 +268,6 @@ impl LiveClasses {
         }
     }
 
-    /// Remove the record at `slot` and push each source index that no live
-    /// naming attribute lists any more onto `released`.
     fn remove(&mut self, slot: i64, classes: &HashMap<i64, Class>, released: &mut Vec<u32>) {
         let Some(class) = self
             .slots
@@ -373,7 +291,6 @@ impl LiveClasses {
     }
 }
 
-/// Decrement the count of `key`; true when the count reaches zero.
 fn release<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) -> bool {
     let std::collections::btree_map::Entry::Occupied(mut entry) = counts.entry(key) else {
         return false;
@@ -386,8 +303,6 @@ fn release<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) -> bool {
     false
 }
 
-/// Read the state index of a prepared chain with a work cap of `limit`, as
-/// [`MAX_STATE_SCAN_WORK`] counts it.
 pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Reading {
     let Chain {
         views,
@@ -539,7 +454,6 @@ pub(crate) enum Binding {
     },
 }
 
-/// Body check that a feature kind requires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Check {
     None,
@@ -598,24 +512,16 @@ cadmpeg_core::named_optional_field!(deserialize_state_before, u32, "state_before
 cadmpeg_core::named_optional_field!(deserialize_body_key, i64, "body_key");
 cadmpeg_core::named_optional_field!(deserialize_result_key, i64, "result_key");
 
-/// Records the join reads.
 pub(crate) struct Inputs<'a> {
-    /// Stored result collections of the projected features.
     pub(crate) results: &'a [super::result::FeatureResult],
-    /// `PmDc` feature records.
     pub(crate) features: &'a [PmDcFeature],
-    /// History nodes, and the operation records keyed by their record id.
     pub(crate) nodes: super::node::Nodes<'a>,
-    /// Kernel-entity links.
     pub(crate) kernel_links: &'a [PmDcKernelEntityLink],
-    /// Joins of wrappers to kernel-entity links.
     pub(crate) wrapper_links: &'a [WrapperLink],
-    /// Feature property records, which include the surface-body wrappers.
     pub(crate) properties: &'a [PmDcFeatureProperty],
 }
 
-/// Feature-label class whose wrappers a body-creating `kind` uses.
-pub(crate) fn class_of(kind: &str) -> super::ClassId {
+pub(crate) fn class_of(kind: &str) -> crate::label::ClassId {
     if kind == DERIVED_TAG || kind.ends_with(&super::derived::CLASS_ID.to_string()) {
         super::derived::CLASS_ID
     } else {
@@ -623,13 +529,10 @@ pub(crate) fn class_of(kind: &str) -> super::ClassId {
     }
 }
 
-/// Whether features of `kind` need a body-key check to bind.
 fn body_checked(kind: &str) -> bool {
     kind == SPLIT_TAG || creates_body(kind)
 }
 
-/// Kind of a feature node: the tag of its operation, with the native family
-/// of a feature whose operands are not read.
 fn node_kind(node: &super::node::Node, operations: &super::operation::Operations) -> String {
     match (
         node.operation(operations),
@@ -647,46 +550,21 @@ fn target_wrapper<'a>(
     node.operation(operations)?.split_target_native()
 }
 
-/// Join the features that the neutral model projects from `PmDc` feature
-/// records to the states of `index`.
 pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistoryState> {
-    let features = inputs
-        .features
-        .iter()
-        .map(|feature| (feature.id(), feature))
-        .collect::<HashMap<_, _>>();
-    let links = inputs
-        .kernel_links
-        .iter()
-        .map(|link| (link.id(), link))
-        .collect::<HashMap<_, _>>();
+    let features = crate::record_identity::records_by_id(inputs.features);
+    let links = crate::record_identity::records_by_id(inputs.kernel_links);
     let wrappers = inputs
         .wrapper_links
         .iter()
         .map(|join| (join.wrapper.as_str(), join))
         .collect::<HashMap<_, _>>();
-    let properties = inputs
-        .properties
-        .iter()
-        .map(|property| {
-            (
-                (
-                    property.identity.segment_token.as_str(),
-                    property.identity.record_ordinal,
-                ),
-                property,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let properties = crate::record_identity::record_index(inputs.properties);
     let results = cadmpeg_core::decode::unique_index(
         inputs
             .results
             .iter()
             .map(|result| (&result.output_of, result)),
     );
-    // The body key that a feature's own result wrappers state, joined through
-    // the current-model join. A feature states a key when every wrapper its
-    // result records name joins, and all of them join to one distinct key.
     let mut by_feature = HashMap::<&FeatureId, Vec<&super::result::FeatureResult>>::new();
     for result in inputs.results {
         by_feature
@@ -701,7 +579,7 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
         for wrapper in results.iter().flat_map(|result| result.bodies.iter()) {
             match wrappers
                 .get(wrapper.as_str())
-                .and_then(|join| links.get(join.link.as_str()))
+                .and_then(|join| *links.get(join.link.as_str())?)
                 .map(|link| i64::from(link.entity_id))
             {
                 Some(key) => {
@@ -723,7 +601,7 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
     let mut records = Vec::new();
     for node in inputs.nodes.nodes {
         let native = node.record.as_str();
-        let Some(feature) = features.get(native) else {
+        let Some(Some(feature)) = features.get(native) else {
             continue;
         };
         let kind = node_kind(node, inputs.nodes.operations);
@@ -735,9 +613,7 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
             _ if creates_body(&kind) => (
                 Check::Base,
                 super::base::wrappers(feature, class_of(&kind), |ordinal| {
-                    properties
-                        .get(&(feature.identity.segment_token.as_str(), ordinal))
-                        .copied()
+                    *properties.get(&(feature.identity.segment_token.as_str(), ordinal))?
                 })
                 .map(|(_, output)| output.id()),
             ),
@@ -756,7 +632,7 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
             .and_then(|wrapper| wrappers.get(wrapper))
             .map(|join| join.link.as_str());
         let key = link
-            .and_then(|id| links.get(id))
+            .and_then(|id| *links.get(id)?)
             .map(|link| i64::from(link.entity_id));
         let stated = if check == Check::None {
             stated_keys.get(&node.id).copied()
@@ -767,10 +643,7 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
         records.push(bind(
             index,
             FeatureHistoryState {
-                id: format!(
-                    "inventor:pmdc:feature-history-state#{}-{}",
-                    feature.identity.segment_token, feature.identity.record_ordinal
-                ),
+                id: feature.identity.id("feature-history-state"),
                 feature: native.to_owned(),
                 source_index,
                 kind,
@@ -788,7 +661,6 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
     records
 }
 
-/// Fill the states and the binding of one record.
 fn bind(
     index: &StateIndex,
     mut record: FeatureHistoryState,
@@ -814,10 +686,6 @@ fn bind(
     });
     record.state_before = after.checked_sub(1);
     if check == Check::None {
-        // The result wrappers state one body key. That key states the result
-        // when a body record live in the state after the feature holds it.
-        // Other body keys in the same state do not erase it. A key that no
-        // live body record has states nothing.
         record.body_key = key;
         if let Some(key) = stated.filter(|key| state.body_keys.binary_search(key).is_ok()) {
             record.result_key = Some(key);
@@ -850,24 +718,87 @@ fn bind(
     record
 }
 
-/// A closed chain with its state index. The archive of historical records is
-/// built on first use, because only a nest or an evidence view reads it.
+pub(crate) struct VisitedState<'v, 'c> {
+    pub(crate) ordinal: u32,
+    pub(crate) view: &'c DeltaStateView<'c>,
+    pub(crate) versions: &'v BTreeMap<i64, i64>,
+}
+
+pub(crate) enum Cut {
+    Bounded,
+    Refused(CodecError),
+}
+
+impl From<CodecError> for Cut {
+    fn from(error: CodecError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Walked {
+    All,
+    Bounded,
+}
+
+/// The readers whose walk a local work limit can cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StateReader {
+    TreatmentEdges,
+    PlateEdges,
+    ContourAttachments,
+    StepEffects,
+}
+
+impl StateReader {
+    fn loss(self, features: usize) -> LossNote {
+        let read = match self {
+            Self::TreatmentEdges => {
+                "take the edges of the join over all stored records and not those of their input state"
+            }
+            Self::PlateEdges => "have sheet-metal input edges that no history state confirms",
+            Self::ContourAttachments => "have contour-flange attachment edges that stay unread",
+            Self::StepEffects => "have no known effect of their history step on the part solid",
+        };
+        crate::loss::InventorLossCode::FeatureInputStateBounded.note(format!(
+            "The walk over the history states reached the local work limit: {features} feature(s) {read}."
+        ))
+    }
+}
+
 pub(crate) struct Closed<'a> {
-    /// Views of the states, in stream order.
     pub(crate) views: Vec<DeltaStateView<'a>>,
-    /// Sorted revision identifiers of the archived records.
     pub(crate) archived_ids: Vec<i64>,
-    /// Length of the active record table.
     pub(crate) active_count: i64,
-    /// States of the chain and the first state of each source index.
     pub(crate) index: StateIndex,
+    save_format_version: Option<u32>,
     frames: RefCell<Option<RecordArchiveFrames>>,
     archive: OnceCell<Option<HashMap<i64, Record>>>,
+    subtypes: OnceCell<SubtypeTable>,
+    cut: RefCell<Vec<(StateReader, usize)>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Stream<'c> {
+    pub(crate) archive: &'c HashMap<i64, Record>,
+    pub(crate) subtypes: &'c SubtypeTable,
+}
+
+pub(crate) fn stream_subtype_table(
+    archive: &HashMap<i64, Record>,
+    save_format_version: Option<u32>,
+) -> SubtypeTable {
+    let mut records: Vec<&Record> = archive.values().collect();
+    records.sort_by_key(|record| (record.offset, record.index));
+    SubtypeTable::from_record_refs(&records).with_save_format_version(save_format_version)
 }
 
 impl<'a> Closed<'a> {
-    /// Join a prepared chain to its state index.
-    pub(crate) fn new(chain: Chain<'a>, index: StateIndex) -> Self {
+    pub(crate) fn new(
+        chain: Chain<'a>,
+        index: StateIndex,
+        save_format_version: Option<u32>,
+    ) -> Self {
         let Chain {
             views,
             frames,
@@ -879,19 +810,62 @@ impl<'a> Closed<'a> {
             archived_ids,
             active_count,
             index,
+            save_format_version,
             frames: RefCell::new(Some(frames)),
             archive: OnceCell::new(),
+            subtypes: OnceCell::new(),
+            cut: RefCell::default(),
         }
     }
 
-    /// Whether the archive was built.
-    #[cfg(test)]
-    pub(crate) fn archive_built(&self) -> bool {
-        self.archive.get().is_some()
+    /// Records that a work limit left `features` features without the states
+    /// that `reader` needs.
+    pub(crate) fn note_cut(&self, reader: StateReader, features: usize) {
+        if features > 0 {
+            self.cut.borrow_mut().push((reader, features));
+        }
     }
 
-    /// Records of every revision, by revision identifier. `None` when the
-    /// archive does not close.
+    pub(crate) fn take_cut(&self) -> Vec<(StateReader, usize)> {
+        self.cut.take()
+    }
+
+    pub(crate) fn walk_back_to<'c>(
+        &'c self,
+        oldest: u32,
+        mut visit: impl FnMut(VisitedState<'_, 'c>) -> Result<(), Cut>,
+    ) -> Result<Walked, CodecError> {
+        let mut ordinals = (0..self.views.len()).rev();
+        let mut cut = Ok(());
+        let end = walk_entity_versions_until(
+            &self.views,
+            self.active_count,
+            &self.archived_ids,
+            |place, versions| {
+                let next = ordinals.next();
+                let Some(ordinal) = next.and_then(|ordinal| u32::try_from(ordinal).ok()) else {
+                    return true;
+                };
+                cut = visit(VisitedState {
+                    ordinal,
+                    view: &self.views[place],
+                    versions,
+                });
+                cut.is_ok() && ordinal > oldest
+            },
+        );
+        debug_assert_ne!(
+            end,
+            ControlFlow::Continue(false),
+            "the state index shows that the walk closes"
+        );
+        match cut {
+            Ok(()) => Ok(Walked::All),
+            Err(Cut::Bounded) => Ok(Walked::Bounded),
+            Err(Cut::Refused(error)) => Err(error),
+        }
+    }
+
     pub(crate) fn archive(&self) -> Option<&HashMap<i64, Record>> {
         self.archive
             .get_or_init(|| {
@@ -900,36 +874,93 @@ impl<'a> Closed<'a> {
             })
             .as_ref()
     }
+
+    pub(crate) fn stream(&self) -> Option<Stream<'_>> {
+        let archive = self.archive()?;
+        Some(Stream {
+            archive,
+            subtypes: self
+                .subtypes
+                .get_or_init(|| stream_subtype_table(archive, self.save_format_version)),
+        })
+    }
 }
 
-/// The history of the active carrier as it was read.
 pub(crate) enum Read<'a> {
-    /// The carrier has no chain to read: it is not an ASM carrier, its header
-    /// does not parse, or the stream holds no `delta_state` record.
     Absent,
-    /// The chain was not read.
     Unread(UnreadChain),
-    /// The chain closed.
     Closed(Box<Closed<'a>>),
 }
 
-/// Frame the `delta_state` chain of the active carrier.
-pub(crate) fn frame_carrier(
+pub(crate) struct History<'a> {
+    carrier: Option<&'a crate::kernel::ActiveCarrier<'a>>,
+    framing: &'a OnceCell<Framing>,
+    read: OnceCell<Read<'a>>,
+    selectors: OnceCell<HashMap<String, Vec<super::edge_selection::historical::StoredSelector>>>,
+}
+
+impl<'a> History<'a> {
+    pub(crate) fn new(
+        carrier: &'a crate::kernel::ActiveCarrierState<'a>,
+        framing: &'a OnceCell<Framing>,
+    ) -> Self {
+        Self {
+            carrier: match carrier {
+                crate::kernel::ActiveCarrierState::Selected(carrier) => Some(carrier),
+                _ => None,
+            },
+            framing,
+            read: OnceCell::new(),
+            selectors: OnceCell::new(),
+        }
+    }
+
+    pub(in crate::feature) fn selectors_or_init(
+        &self,
+        init: impl FnOnce() -> Result<
+            HashMap<String, Vec<super::edge_selection::historical::StoredSelector>>,
+            CodecError,
+        >,
+    ) -> Result<&HashMap<String, Vec<super::edge_selection::historical::StoredSelector>>, CodecError>
+    {
+        if let Some(selectors) = self.selectors.get() {
+            return Ok(selectors);
+        }
+        let parsed = init()?;
+        Ok(self.selectors.get_or_init(|| parsed))
+    }
+
+    pub(crate) fn read(
+        &self,
+        ctx: &DecodeContext<'_>,
+        active: Option<FramedSpan>,
+    ) -> Result<&Read<'a>, CodecError> {
+        if let Some(read) = self.read.get() {
+            return Ok(read);
+        }
+        let first = match self.carrier {
+            Some(carrier) => {
+                let framed = frame_carrier(ctx, carrier)?;
+                let framing = self.framing.get_or_init(|| framed);
+                read(ctx, carrier, framing, active)?
+            }
+            None => Read::Absent,
+        };
+        Ok(self.read.get_or_init(|| first))
+    }
+}
+
+fn frame_carrier(
     ctx: &DecodeContext<'_>,
     carrier: &crate::kernel::ActiveCarrier<'_>,
 ) -> Result<Framing, CodecError> {
-    if carrier.family != cadmpeg_asm::kernel_header::KernelFamily::Asm {
-        return Ok(Framing::Absent);
-    }
     let Ok(header) = carrier.header.as_ref() else {
         return Ok(Framing::Absent);
     };
     frame_chain(ctx, carrier.bytes.window(), header.width)
 }
 
-/// Read the framed chain of the active carrier and its state index. `active`
-/// holds the active records that the kernel decode framed.
-pub(crate) fn read<'a>(
+fn read<'a>(
     ctx: &DecodeContext<'_>,
     carrier: &crate::kernel::ActiveCarrier<'a>,
     framed: &'a Framing,
@@ -951,25 +982,22 @@ pub(crate) fn read<'a>(
     };
     Ok(
         match index_chain(&chain, carrier.schema, MAX_STATE_SCAN_WORK) {
-            Reading::Read(index) => Read::Closed(Box::new(Closed::new(*chain, index))),
+            Reading::Read(index) => Read::Closed(Box::new(Closed::new(
+                *chain,
+                index,
+                header.metadata.save_format_version,
+            ))),
             Reading::Unread(reason) => Read::Unread(UnreadChain { reason, start }),
         },
     )
 }
 
-/// Records of the active carrier and the losses that the read reports.
 pub(crate) struct Projection {
-    /// Joined features; empty when the chain was not read.
     pub(crate) records: Vec<FeatureHistoryState>,
-    /// Unread reading, if any.
     pub(crate) unread: Option<UnreadChain>,
-    /// Features that retain a state from a naming tag with a stored schema
-    /// other than the carrier schema, bound or not.
+    pub(crate) cut: Vec<(StateReader, usize)>,
     pub(crate) schema_assumed: usize,
-    /// History bodies of the joined features.
     pub(crate) bodies: super::history_bodies::Built,
-    /// The classified effect of each joined feature's step on the part
-    /// solids, keyed by the feature's native record id.
     pub(crate) step_effects: BTreeMap<String, super::step_effects::StepEffect>,
 }
 
@@ -978,6 +1006,7 @@ impl Projection {
         Self {
             records: Vec::new(),
             unread,
+            cut: Vec::new(),
             schema_assumed: 0,
             bodies: super::history_bodies::Built::default(),
             step_effects: BTreeMap::new(),
@@ -985,8 +1014,6 @@ impl Projection {
     }
 }
 
-/// Features that retain a state derived from a naming tag whose stored schema
-/// differs from the carrier schema, bound or left unbound by the body check.
 fn schema_assumed(records: &[FeatureHistoryState], index: &StateIndex) -> usize {
     records
         .iter()
@@ -996,7 +1023,6 @@ fn schema_assumed(records: &[FeatureHistoryState], index: &StateIndex) -> usize 
         .count()
 }
 
-/// Join the features to the history of the active carrier.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     carrier: &crate::kernel::ActiveCarrier<'_>,
@@ -1014,7 +1040,6 @@ pub(crate) fn project(
         "join Inventor features to history states",
     )?;
     let schema_assumed = schema_assumed(&records, &closed.index);
-    let bodies = super::history_bodies::build(ctx, carrier, closed, &records, inputs.nodes.nodes)?;
     let part_keys = super::step_effects::part_solid_keys(inputs.kernel_links, carrier);
     let step_effects = super::step_effects::classify(
         ctx,
@@ -1023,16 +1048,24 @@ pub(crate) fn project(
         &part_keys,
         super::step_effects::MAX_STEP_EFFECT_WORK,
     )?;
+    let bodies = super::history_bodies::build(
+        ctx,
+        carrier,
+        closed,
+        &records,
+        &step_effects,
+        inputs.nodes.nodes,
+    )?;
     Ok(Projection {
         records,
         unread: None,
+        cut: closed.take_cut(),
         schema_assumed,
         bodies,
         step_effects,
     })
 }
 
-/// The loss of an unread chain whose carrier is not given up.
 pub(crate) fn unread_note(unread: Unread) -> LossNote {
     use crate::loss::InventorLossCode;
     match unread {
@@ -1045,17 +1078,14 @@ pub(crate) fn unread_note(unread: Unread) -> LossNote {
     }
 }
 
-/// Losses that a projection reports for Split and Base features without a
-/// bound state.
 pub(crate) fn losses(projection: &Projection) -> Vec<LossNote> {
     use crate::loss::InventorLossCode;
-    let mut notes = Vec::new();
-    if projection.schema_assumed > 0 {
-        notes.push(InventorLossCode::KernelHistoryTagSchemaAssumed.note(format!(
-            "{} feature(s) retain a history state from a naming tag whose stored schema differs from the carrier schema, including features that the body check leaves unbound; the state assumes that the tag still names the feature.",
-            projection.schema_assumed
-        )));
-    }
+    let mut notes = projection
+        .cut
+        .iter()
+        .map(|&(reader, features)| reader.loss(features))
+        .collect::<Vec<_>>();
+    notes.extend(InventorLossCode::KernelHistoryTagSchemaAssumed.counted(projection.schema_assumed, |count| format!("{count} feature(s) retain a history state from a naming tag whose stored schema differs from the carrier schema, including features that the body check leaves unbound; the state assumes that the tag still names the feature.")));
     let mut counts = [0_usize; 4];
     for record in &projection.records {
         if !body_checked(&record.kind) {
@@ -1077,14 +1107,38 @@ pub(crate) fn losses(projection: &Projection) -> Vec<LossNote> {
             "Split and Base features have no bound history state: {no_tag} without a naming tag, {no_predecessor} at the oldest state, {unresolved} with an unresolved body key, {mismatch} with a body key that does not change as the feature requires."
         )));
     }
-    notes.extend(body_losses(&projection.bodies.outcome));
+    let unbuilt_undecoded = projection
+        .bodies
+        .unbuilt
+        .iter()
+        .filter(|(_, why, _)| {
+            matches!(
+                why,
+                super::history_bodies::Unbuilt::Undecoded
+                    | super::history_bodies::Unbuilt::Unsolved
+                    | super::history_bodies::Unbuilt::Ambiguous
+            )
+        })
+        .count();
+    if let Some(absent_undecoded) = projection
+        .bodies
+        .outcome
+        .undecoded
+        .checked_sub(unbuilt_undecoded)
+    {
+        notes.extend(InventorLossCode::FeatureHistoryBodyUndecoded.counted(
+            absent_undecoded,
+            |count| {
+                format!("{count} history state(s) did not materialize or decode to the body of the feature; those bodies have no history body.")
+            },
+        ));
+    }
     for (body, why, feature) in &projection.bodies.unbuilt {
         notes.push(body_given_up(body, *why, feature));
     }
     notes
 }
 
-/// The give-up of the history body `body`.
 fn body_given_up(
     body: &cadmpeg_ir::ids::Identity,
     why: super::history_bodies::Unbuilt,
@@ -1111,76 +1165,38 @@ fn body_given_up(
         ),
         Unbuilt::NotClosed(Open::Kind) => (
             InventorLossCode::FeatureHistoryBodyNotClosed,
-            "the body is not a solid body",
+            "the body is not a solid or sheet body with a face",
         ),
         Unbuilt::NotClosed(Open::Edge) => (
             InventorLossCode::FeatureHistoryBodyNotClosed,
-            "the body has an edge that joins other than two coedges or one self-partnered coedge on an edge collapsed to a point",
+            "the body has an edge whose coedges do not close a solid or a sheet",
+        ),
+        Unbuilt::NotClosed(Open::Rule) => (
+            InventorLossCode::FeatureHistoryBodyNotClosed,
+            "a record of the body breaks a rule of a closed topology",
         ),
         Unbuilt::Unlinked => (
             InventorLossCode::FeatureHistoryBodyUnlinked,
             "the feature of the body is not projected",
         ),
         Unbuilt::ResourceBounded(limit) => {
-            let code = InventorLossCode::FeatureHistoryBodyBounded;
-            return cadmpeg_ir::unknown::part::GivenUpRecord::new(
-                body,
-                cadmpeg_ir::unknown::part::Cause::Undecoded,
-                format_args!(
-                    "{}: {feature} history body: {} during {}",
-                    code.kind(),
+            return InventorLossCode::FeatureHistoryBodyBounded
+                .note(format!(
+                    "record {body} given up: {feature} history body: {} during {}",
                     CodecError::ResourceLimit(limit),
                     limit.operation
-                ),
-            )
-            .loss();
+                ))
+                .with_entity(body.as_str());
         }
         Unbuilt::Bounded => (
             InventorLossCode::FeatureHistoryBodyBounded,
             "the body reached a history body resource limit",
         ),
     };
-    cadmpeg_ir::unknown::part::GivenUpRecord::new(
-        body,
-        cadmpeg_ir::unknown::part::Cause::Undecoded,
-        format_args!("{}: {detail}", code.kind()),
-    )
-    .loss()
+    code.note(format!("record {body} given up: {detail}"))
+        .with_entity(body.as_str())
 }
 
-/// Losses of the history bodies: bodies that were asked for and not produced.
-fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
-    use crate::loss::InventorLossCode;
-    let mut notes = Vec::new();
-    if outcome.undecoded > 0 {
-        notes.push(InventorLossCode::FeatureHistoryBodyUndecoded.note(format!(
-            "{} history state(s) of Split and Base features did not materialize or decode to the body of the feature; those bodies have no history body.",
-            outcome.undecoded
-        )));
-    }
-    if outcome.not_closed() > 0 {
-        let [reference, kind, edge] = outcome.open;
-        notes.push(InventorLossCode::FeatureHistoryBodyNotClosed.note(format!(
-            "{} body(ies) of Split and Base features are not closed manifold solids in their history state ({reference} with a reference outside the body, {kind} not solid bodies, {edge} with an edge that joins other than two coedges or one self-partnered coedge on an edge collapsed to a point); those bodies have no history body.",
-            outcome.not_closed()
-        )));
-    }
-    if outcome.unlinked > 0 {
-        notes.push(InventorLossCode::FeatureHistoryBodyUnlinked.note(format!(
-            "{} decoded body(ies) of Split and Base features belong to a feature that is not projected; those bodies have no history body.",
-            outcome.unlinked
-        )));
-    }
-    if outcome.bounded > 0 {
-        notes.push(InventorLossCode::FeatureHistoryBodyBounded.note(format!(
-            "{} body(ies) of Split and Base features reached a history body resource limit; those bodies have no history body.",
-            outcome.bounded
-        )));
-    }
-    notes
-}
-
-/// Findings of the references in an arena of joined features.
 pub(crate) fn validate(
     records: &[FeatureHistoryState],
     features: &[PmDcFeature],

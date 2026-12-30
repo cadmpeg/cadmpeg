@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The losses of the sketch-profile operands whose selection record gives no
+//! region (§3.1).
+
+use std::collections::BTreeSet;
+
+use super::body::Source;
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignSelectedProfile;
+
+pub(super) fn charge(source: &mut Source<'_>) {
+    let (scope, read) = (source.scope, source.read);
+    let Some(stream) = native_stream(&scope.id) else {
+        return;
+    };
+    let shown = read.resolved_profile(scope);
+    if shown.is_some_and(|profile| !matches!(profile, DesignSelectedProfile::Sketch(_))) {
+        return;
+    }
+    let swept = shown.is_none()
+        && matches!(
+            scope.payload(),
+            DesignScopePayload::Extrude(_) | DesignScopePayload::Revolve(_)
+        );
+    let mut charged = BTreeSet::new();
+    for operand in read.profile_operands(scope) {
+        let Some(sketch) = read.profile_sketch(stream, operand) else {
+            continue;
+        };
+        if !charged.insert(operand.record_index) {
+            continue;
+        }
+        if let Some((record, Err(reason))) = operand
+            .text_record_index
+            .zip(read.profile_text(stream, operand))
+        {
+            source.assume(
+                F3dLossCode::FeatureProfileRegionUnresolved,
+                format_args!(
+                    "its profile stays a native pick within Sketch {sketch}: it names Sketch text record {record}, {reason}"
+                ),
+            );
+        } else if operand.selection_unread && !swept {
+            source.assume(
+                F3dLossCode::FeatureProfileWholeSketchAssumed,
+                format_args!(
+                    "the profile operand at record {} is assumed to select the whole Sketch {sketch}, because its selection record is not read (DR-780)",
+                    operand.record_index
+                ),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

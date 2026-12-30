@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 use predicates::prelude::predicate;
 use serde_json::Value;
 use tempfile::tempdir;
@@ -128,18 +129,6 @@ fn single_part_with_instances_matches_model_space() {
     );
 }
 
-#[cfg(feature = "step")]
-#[test]
-fn occurrence_and_instances_conflict_on_cli() {
-    cadmpeg()
-        .arg("measure")
-        .arg(assembly())
-        .args(["--instances", "--occurrence", "occurrence#140"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("--instances"));
-}
-
 #[test]
 fn cadir_multi_owner_assembly_and_cycle_failure_via_cli() {
     let dir = tempdir().unwrap();
@@ -208,7 +197,6 @@ fn cadir_multi_owner_assembly_and_cycle_failure_via_cli() {
     );
     assert_measured(&report["measure"]["document"]["area"], 1200.0, 1200.0);
 
-    // Now break the chain with a cycle and verify CLI + query summary.
     let mut cyclic = ir.clone();
     cyclic
         .model

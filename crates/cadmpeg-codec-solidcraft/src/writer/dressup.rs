@@ -11,6 +11,7 @@ use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Chamfer, ChamferMeasure, ChamferSize, Fillet, FilletProfile, FilletSet,
     FilletSize,
 };
+use cadmpeg_ir::design::options::Targets;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, PickDomain, Picks, Selection, SelectionRule,
 };
@@ -165,10 +166,6 @@ fn record(
     let names: Option<Vec<_>> = selected.iter().map(|e| e.name.as_ref()).collect();
     if let Some(names) = names {
         result.insert("edge_names".into(), json!(names));
-    }
-    let refs: Option<Vec<_>> = selected.iter().map(|e| e.edge_ref.as_ref()).collect();
-    if let Some(refs) = refs {
-        result.insert("edge_refs".into(), json!(refs));
     }
     Ok(result)
 }
@@ -536,24 +533,23 @@ pub(super) fn hole(
         DepthTo, HoleBottom, HoleHead, HolePositions, HoleShape,
     };
     use cadmpeg_ir::design::ops::shared::Limit;
-    use cadmpeg_ir::design::options::Targets;
     if value.standard.is_some()
         || value.thread.is_some()
         || !value.series.is_empty()
         || !value.native_options.is_empty()
-        || !matches!(
-            &value.targets,
-            None | Some(Targets::Selected(
-                cadmpeg_ir::design::selection::Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Unread,
-                    native: None
-                }
-            ))
-        )
     {
         return Err(refuse("hole options are unsupported"));
     }
+    // A hole without a read target is in the only body, or it is refused below.
+    let stated = value.targets.as_ref().filter(|targets| {
+        !matches!(targets, Targets::Selected(body)
+            if body.at == Anchor::Input && body.picks == Picks::Unread)
+    });
+    let target = match super::body_ops::targets(lineage, stated)?.as_deref() {
+        None => None,
+        Some([body]) => Some(body.clone()),
+        Some(_) => return Err(refuse("hole requires one target body")),
+    };
     let HolePositions::Placed(positions) = &value.positions else {
         return Err(refuse("hole positions are unsupported"));
     };
@@ -626,8 +622,13 @@ pub(super) fn hole(
         let [face] = selected.as_slice() else {
             return Err(refuse("hole requires one start face"));
         };
+        if target.is_some_and(|body| body != face.body) {
+            return Err(refuse("hole starts on a face of another body"));
+        }
         record["face_names"] = json!([face.name]);
         record["body"] = json!(face.body);
+    } else if let Some(body) = target {
+        record["body"] = json!(body);
     } else {
         lineage.refuse_untargeted()?;
         match lineage.sole_active_body()? {
@@ -684,25 +685,19 @@ mod tests {
             ..Default::default()
         };
         let mut value = ShellFeature {
-            bodies: None,
-            removed: Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(Members::new(vec![]).unwrap()),
-                native: Some(vec!["group".to_owned()].try_into().unwrap()),
-            },
             thickness: Some(Thickness::OneSide {
                 value: Some(Dimension::Literal(PositiveLength::new(1.0).unwrap())),
                 side: Some(WallSide::Inside),
             }),
-            faces: vec![],
-            join: None,
-            face_meeting: None,
-            native_options: std::collections::BTreeMap::new(),
             source_settings: [(
                 cadmpeg_ir::codec_name!("test:display"),
                 NativeOption::Bool(Dimension::Literal(true)),
             )]
             .into(),
+            ..ShellFeature::new(Selection {
+                native: Some(vec!["group".to_owned()].try_into().unwrap()),
+                ..Selection::new(Anchor::Input, Picks::Named(Members::new(vec![]).unwrap()))
+            })
         };
         let write = |value: &ShellFeature| shell(&ir, &lineage, value, 2, "Shell", false);
         let record = write(&value).unwrap();
@@ -713,5 +708,87 @@ mod tests {
         value.native_options.clear();
         value.removed.picks = Picks::Unread;
         assert!(write(&value).is_err());
+    }
+
+    #[test]
+    fn draft_on_origin_plane_round_trips() {
+        let doc = json!({
+            "format": "solidcraft/87",
+            "name": "DraftTest",
+            "units": "mm",
+            "params": [],
+            "features": [
+                cadmpeg_test_support::solidcraft::rectangle(
+                    1,
+                    "Sketch",
+                    &json!({"type": "origin", "name": "XY"}),
+                    [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+                ),
+                {
+                    "id": 2,
+                    "name": "Extrude1",
+                    "type": "extrude",
+                    "sketch": 1,
+                    "profiles": {"type": "all"},
+                    "extent": {"distance": "5 mm", "direction": "positive"},
+                    "operation": "new_body"
+                },
+                {
+                    "id": 3,
+                    "name": "Draft1",
+                    "type": "draft",
+                    "faces": [[5.0, 5.0, 5.0]],
+                    "face_names": ["F2:top"],
+                    "neutral": "XY",
+                    "pull": [0.0, 0.0, 1.0],
+                    "angle": "3 deg"
+                }
+            ]
+        });
+        let ir = crate::test_support::design_ir(&doc);
+        let mut lowered = super::super::lower::lower(&ir).unwrap();
+        let sketch = &ir.design.sketches[0];
+        let (_, entities) = super::super::sketch::record(
+            &super::super::sketch::SketchSource::new(&ir),
+            &sketch.id,
+            lowered.features[0].id,
+            "Sketch",
+            false,
+            false,
+            &lowered.lineage,
+        )
+        .unwrap();
+        lowered.lineage.sketches.insert(sketch.id.clone(), entities);
+        lowered.lineage.producers.insert(
+            ir.design.features[1].id.clone(),
+            super::super::lower::ProducerMeta::Extrude {
+                target_id: 2,
+                sketch: sketch.id.clone(),
+                body: "Body1".to_owned(),
+                plane_origin: [0.0; 3],
+                plane_normal: [0.0, 0.0, 1.0],
+                reversed: false,
+                symmetric: false,
+                start_offset: false,
+                two_sided: false,
+            },
+        );
+        let cadmpeg_ir::design::feature::FeatureOperation::Draft(value) =
+            &ir.design.features[2].definition.operation
+        else {
+            panic!("draft");
+        };
+        let written = draft(&ir, &lowered.lineage, value, 3, "Draft1", false).unwrap();
+        let mut round_trip_doc = doc;
+        round_trip_doc["features"][2] = written;
+        let round_trip = crate::test_support::design_ir(&round_trip_doc);
+        assert!(
+            matches!(
+                round_trip.design.features[2].definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Draft(_)
+            ),
+            "round-tripped draft decoded as {:?}",
+            round_trip.design.features[2].definition.operation
+        );
     }
 }

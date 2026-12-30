@@ -10,19 +10,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
-use cadmpeg_ir::geometry::carrier_use::drop_unused_carriers;
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::{BodyId, FaceId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::carrier_use::drop_unused_carriers;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::AnnotationBuilder;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_parasolid::xt::attribute::attribute_facts_with_primary;
 use cadmpeg_parasolid::xt::driver::{XtHostHooks, XtSelection};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
-    ParasolidAnnotationProfile, ParasolidIdentityProfile, XtProfiles, XtScopeRole,
+    ParasolidAnnotationProfile, ParasolidIdentityProfile, XtIdentityKind, XtProfiles, XtScopeRole,
 };
+use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
@@ -30,31 +33,31 @@ use cadmpeg_parasolid::xt::transfer::extras::extras_from_records;
 use cadmpeg_parasolid::xt::transfer::group::{attach_groups, stream_groups, StreamGroups};
 use cadmpeg_parasolid::xt::XtStream;
 
-/// The NX identity and annotation profiles.
 pub(super) const NX_PROFILES: XtProfiles<'static> = XtProfiles::new(
     &ParasolidIdentityProfile::new("nx"),
     &ParasolidAnnotationProfile,
 );
 
+use super::current_bodies::{RecordSelection, StatedColors};
 use super::selection::{
-    apply_preselected_active_body_selection, body_preselection, has_plain_beside_partition_streams,
+    apply_preselected_active_body_selection, bodies_of_streams, body_preselection,
+    has_plain_beside_partition_streams, model_record_colors, model_record_streams,
     rmfastload_allows_terminal_lineage, rmfastload_selected_bodies, rmfastload_stream_indices,
     select_active_body, select_terminal_feature_bodies, withhold_plain_history_images,
-    RMFASTLOAD_MEMBERSHIP_SELECTOR,
+    MODEL_BODY_RECORD_SELECTOR, RMFASTLOAD_MEMBERSHIP_SELECTOR,
+    TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR,
 };
-use crate::decode::Scan;
 use crate::loss::NxLossCode;
 use crate::native::model::{
     extract_segment_lineage, terminal_feature_body_ids, NativeModel, SegmentLineage,
 };
+use crate::scan::Scan;
 
-/// One stored preselection: the retained body images and the selector that named them.
 struct Preselection {
     selected: BTreeSet<BodyId>,
     source: &'static str,
 }
 
-/// The NX state one driver decode reads and fills.
 pub(super) struct NxXtHost<'a, 'scan> {
     token: NativeToken,
     scan: &'a Scan<'scan>,
@@ -69,17 +72,17 @@ pub(super) struct NxXtHost<'a, 'scan> {
     body_node_ids: BTreeMap<BodyId, BTreeSet<u32>>,
     rmfastload_ids: Vec<u32>,
     preselection: Option<Preselection>,
+    record_selection: Option<RecordSelection>,
+    body_colors: BTreeMap<BodyId, Color>,
+    face_colors: BTreeMap<FaceId, Option<Color>>,
     selection_applied: bool,
-    /// Whether the body selection dropped topology whose carriers stay.
+    pruned_streams: bool,
     carriers_unpruned: bool,
-    /// Attribute facts of every parsed stream.
     attributes: Vec<StreamAttributes>,
-    /// GROUP records of every parsed stream that states one.
     groups: Vec<StreamGroups>,
 }
 
 impl<'a, 'scan> NxXtHost<'a, 'scan> {
-    /// Build the host state of one decode.
     pub(super) fn new(
         token: NativeToken,
         scan: &'a Scan<'scan>,
@@ -100,46 +103,86 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
             body_node_ids: BTreeMap::new(),
             rmfastload_ids: Vec::new(),
             preselection: None,
+            record_selection: None,
+            body_colors: BTreeMap::new(),
+            face_colors: BTreeMap::new(),
             selection_applied: false,
+            pruned_streams: false,
             carriers_unpruned: false,
             attributes: Vec::new(),
             groups: Vec::new(),
         }
     }
 
-    /// The extracted native model, when extraction ran.
     pub(super) fn native_model(&self) -> Option<&NativeModel> {
         self.native_model.as_ref()
     }
 
-    /// Whether the active-body selection retained a body subset.
     pub(super) fn selection_applied(&self) -> bool {
         self.selection_applied
     }
 
-    /// Take the losses the active-body selection charged.
     pub(super) fn take_selection_losses(&mut self) -> Vec<LossNote> {
         std::mem::take(&mut self.selection_losses)
     }
 
-    /// Take the losses the native attachment charged.
     pub(super) fn take_attach_losses(&mut self) -> Vec<LossNote> {
         std::mem::take(&mut self.attach_losses)
     }
 
-    /// The feature history the native attachment read.
     pub(super) fn take_history(&mut self) -> crate::native::operation::History {
         std::mem::take(&mut self.history)
     }
 
-    /// The records the native attachment gave up.
     pub(super) fn take_given_up(&mut self) -> Vec<cadmpeg_ir::unknown::part::GivenUpPart> {
         std::mem::take(&mut self.given_up)
     }
 
-    /// Attaches the XT attribute rows and GROUP records of every stream that
-    /// keeps a body after selection, and charges the unresolved attribute
-    /// facts of every stream.
+    /// Names the bodies and faces to which the model section gives a color.
+    fn name_colored(&mut self, parsed: &ParsedStreams<'_>) -> Result<(), CodecError> {
+        let Some(StatedColors {
+            bodies,
+            faces,
+            mut unresolved,
+        }) = model_record_colors(&self.scan.container, &self.scan.streams)
+        else {
+            return Ok(());
+        };
+        let identity = NX_PROFILES.identity;
+        let mut placed = BTreeSet::new();
+        for (ordinal, stream) in parsed.iter() {
+            let scope = identity.scope(XtScopeRole::Stream(ordinal))?;
+            if let Some(color) = bodies.get(&ordinal) {
+                let kind = identity.kind(XtIdentityKind::Body);
+                for body in stream.graph.of_kind(NodeKind::Body) {
+                    self.body_colors
+                        .insert(scope.id_from_display_kind(kind, body.xmt())?, *color);
+                }
+            }
+            let kind = identity.kind(XtIdentityKind::Face);
+            for face in stream.graph.of_kind(NodeKind::Face) {
+                let name = face.node_id().map(|id| (ordinal, id));
+                if let Some((name, color)) = name.and_then(|name| faces.get_key_value(&name)) {
+                    placed.insert(*name);
+                    self.face_colors
+                        .insert(scope.id_from_display_kind(kind, face.xmt())?, *color);
+                }
+            }
+        }
+        // The records whose face no stream holds.
+        unresolved += faces
+            .iter()
+            .filter(|(name, color)| color.is_some() && !placed.contains(*name))
+            .count();
+        if unresolved != 0 {
+            self.attach_losses
+                .push(NxLossCode::DisplayColorUnresolved.note(format!(
+                "The colors of {unresolved} body or face record(s) are not decoded or name no face. These bodies and faces keep no color from the records."
+            )));
+        }
+        Ok(())
+    }
+
     fn attach_xt_attributes(
         &mut self,
         ir: &mut CadIr,
@@ -160,17 +203,22 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
                 live.insert(stream.ordinal);
             }
         }
+        let (groups, withheld_groups): (Vec<_>, Vec<_>) = if self.pruned_streams {
+            std::mem::take(&mut self.groups)
+                .into_iter()
+                .partition(|stream| live.contains(&stream.ordinal))
+        } else {
+            (std::mem::take(&mut self.groups), Vec::new())
+        };
         let labels: BTreeMap<usize, String> = live
             .iter()
-            .map(|ordinal| (*ordinal, format!("s{ordinal}")))
+            .copied()
+            .chain(groups.iter().map(|stream| stream.ordinal))
+            .map(|ordinal| (ordinal, format!("s{ordinal}")))
             .collect();
         let (attributes, withheld): (Vec<_>, Vec<_>) = std::mem::take(&mut self.attributes)
             .into_iter()
             .partition(|stream| live.contains(&stream.ordinal));
-        let groups = std::mem::take(&mut self.groups)
-            .into_iter()
-            .filter(|stream| live.contains(&stream.ordinal))
-            .collect();
         let mut unresolved = attach_attributes(
             ir,
             annotations,
@@ -191,8 +239,40 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
         attach_groups(ir, NX_PROFILES, &labels, groups, &BTreeMap::new())?;
         self.attach_losses
             .extend(crate::loss::attribute_fact_losses(&unresolved));
+        if !withheld_groups.is_empty() {
+            self.attach_losses.push(NxLossCode::AttributeRecordUnresolved.note(format!(
+                "Withheld Parasolid GROUP records from {} stream(s) whose bodies were pruned by active-body selection.",
+                withheld_groups.len()
+            )));
+        }
         Ok(())
     }
+}
+
+/// Gives the named bodies and faces their colors, in place of a color that a
+/// Parasolid attribute gives. The color of a face that has the color of its
+/// body is on the body.
+pub(super) fn attach_stated_colors(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    bodies: &BTreeMap<BodyId, Color>,
+    faces: &BTreeMap<FaceId, Option<Color>>,
+) -> Result<(), CodecError> {
+    for body in &mut ir.geometry.bodies {
+        if let Some(color) = bodies.get(&body.id) {
+            body.color = Some(*color);
+            annotations.derived(&body.id, "color")?;
+        }
+    }
+    for face in &mut ir.geometry.faces {
+        if let Some(color) = faces.get(&face.id) {
+            face.color = *color;
+            if color.is_some() {
+                annotations.derived(&face.id, "color")?;
+            }
+        }
+    }
+    Ok(())
 }
 
 impl XtHostHooks for NxXtHost<'_, '_> {
@@ -209,6 +289,12 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             .rmfastload_object_id_table()
             .map(|(_, table)| table.object_ids.as_slice().to_vec())
             .unwrap_or_default();
+        self.record_selection = model_record_streams(&self.scan.container, &self.scan.streams);
+        if let Some(selection) = &self.record_selection {
+            return Ok(Some(XtSelection {
+                streams: selection.streams.clone(),
+            }));
+        }
         let rmfastload_selected = rmfastload_selected_bodies(body_node_ids, &self.rmfastload_ids);
         let allow_terminal_lineage =
             rmfastload_allows_terminal_lineage(body_node_ids.len(), &rmfastload_selected);
@@ -236,8 +322,9 @@ impl XtHostHooks for NxXtHost<'_, '_> {
                 terminal_feature_body_ids(&emitted, &lineage.bindings, &lineage.statuses)
                     .filter(|selected| selected.len() < body_node_ids.len())
                     .and_then(|selected| {
-                        rmfastload_stream_indices(&selected)
-                            .map(|streams| (selected, streams, "terminal_feature_body_lineage"))
+                        rmfastload_stream_indices(&selected).map(|streams| {
+                            (selected, streams, TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR)
+                        })
                     })
             }
             None => None,
@@ -277,8 +364,19 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             parsed,
             lineage,
         )?);
+        self.name_colored(parsed)?;
+        let mut precomputed_facts = self
+            .native_model
+            .as_mut()
+            .map(NativeModel::take_attribute_facts)
+            .unwrap_or_default()
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
         for (ordinal, stream) in parsed.iter() {
-            let facts = attribute_facts_with_primary(stream.source, parsed.primary(ordinal))?;
+            let facts = match precomputed_facts.remove(&ordinal) {
+                Some(facts) => facts,
+                None => attribute_facts_with_primary(stream.source, parsed.primary(ordinal))?,
+            };
             self.attributes
                 .push(stream_attributes(&stream.graph, ordinal, facts));
             let extras = parsed
@@ -294,7 +392,23 @@ impl XtHostHooks for NxXtHost<'_, '_> {
     }
 
     fn apply_body_selection(&mut self, ir: &mut CadIr) -> Result<(), CodecError> {
-        let (mut applied, membership_selection) = if let Some(preselection) = &self.preselection {
+        let (mut applied, membership_selection) = if let Some(selection) = &self.record_selection {
+            let selected = bodies_of_streams(ir, &selection.streams);
+            let applied = apply_preselected_active_body_selection(
+                ir,
+                &selected,
+                MODEL_BODY_RECORD_SELECTOR,
+                None,
+            );
+            let (records, images) = (selection.assumed_records, selection.unnamed_images);
+            if records != 0 || images != 0 {
+                self.selection_losses
+                    .push(NxLossCode::BodyRecordStateAssumed.note(format!(
+                        "The body records select the current bodies on assumed readings: {records} record(s) have a blank, disposition or body_kind value with an assumed meaning, and {images} body image(s) without a record are taken as historical or tool bodies. The streams remain retained source records."
+                    )));
+            }
+            (applied, applied)
+        } else if let Some(preselection) = &self.preselection {
             let selected_hits = preselection
                 .selected
                 .iter()
@@ -318,6 +432,7 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         if !membership_selection {
             let withheld = withhold_plain_history_images(ir, &self.scan.streams);
             if withheld != 0 {
+                self.pruned_streams = true;
                 self.carriers_unpruned = true;
                 self.selection_losses
                     .push(NxLossCode::PlainHistoryImagesWithheld.note(format!(
@@ -337,6 +452,7 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             );
         }
         self.selection_applied = applied;
+        self.pruned_streams |= applied;
         self.carriers_unpruned |= applied;
         Ok(())
     }
@@ -365,11 +481,8 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         )?;
         self.history = history;
         self.given_up.extend(given_up);
-        self.attach_xt_attributes(ir, annotations)
-    }
-
-    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
-        &[cadmpeg_core::decode::ArenaClass::Model]
+        self.attach_xt_attributes(ir, annotations)?;
+        attach_stated_colors(ir, annotations, &self.body_colors, &self.face_colors)
     }
 
     fn retain_stream_data(
@@ -385,3 +498,6 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         super::emit::retain_unknown_stream_data(ctx, stream, unknown)
     }
 }
+
+#[cfg(test)]
+mod tests;

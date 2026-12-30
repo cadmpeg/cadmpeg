@@ -8,9 +8,7 @@ use super::CadIr;
 use crate::design::ids::SketchId;
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 
-/// The ids of the configurations, parameters, features, and sketches a
-/// document's design holds.
-pub(crate) struct DesignRecords<'a> {
+pub struct DesignRecords<'a> {
     configurations: BTreeSet<&'a str>,
     parameters: BTreeSet<&'a str>,
     features: BTreeSet<&'a str>,
@@ -18,7 +16,7 @@ pub(crate) struct DesignRecords<'a> {
 }
 
 impl<'a> DesignRecords<'a> {
-    pub(crate) fn of(ir: &'a CadIr) -> Self {
+    pub fn of(ir: &'a CadIr) -> Self {
         let design = &ir.design;
         Self {
             configurations: design
@@ -44,19 +42,19 @@ impl<'a> DesignRecords<'a> {
         }
     }
 
-    pub(crate) fn holds_configuration(&self, id: &ConfigurationId) -> bool {
+    pub fn holds_configuration(&self, id: &ConfigurationId) -> bool {
         self.configurations.contains(id.as_str())
     }
 
-    pub(crate) fn holds_parameter(&self, id: &ParameterId) -> bool {
+    pub fn holds_parameter(&self, id: &ParameterId) -> bool {
         self.parameters.contains(id.as_str())
     }
 
-    pub(crate) fn holds_feature(&self, id: &FeatureId) -> bool {
+    pub fn holds_feature(&self, id: &FeatureId) -> bool {
         self.features.contains(id.as_str())
     }
 
-    pub(crate) fn holds_sketch(&self, id: &SketchId) -> bool {
+    pub fn holds_sketch(&self, id: &SketchId) -> bool {
         self.sketches.contains(id.as_str())
     }
 }

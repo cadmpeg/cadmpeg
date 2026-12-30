@@ -7,10 +7,14 @@ use crate::feature::operation::BodyBoolean;
 use crate::design::PmDcParameter;
 use crate::feature::profile::selection::{SectionWire, SelectedPath};
 use crate::feature::{
-    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
+    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeatureReferenceFamily, ProjectionIndex,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::pmdc::{type_id_string, PmDcReference};
+
+use crate::feature::history_views::StateLimit;
+use cadmpeg_core::CodecError;
 
 use super::{projection, SWEEP_MODE_TYPE, SWEEP_ORIENTATION_TYPE, SWEEP_SCALING_TYPE};
 
@@ -29,7 +33,37 @@ pub(crate) enum NativeReason {
     Path,
     PathCorner,
     ResultTopology,
+    ResultStateFailed,
+    ResultStateBounded(StateLimit),
     ResultIdentity,
+}
+
+pub(super) enum Refusal {
+    Native(NativeReason),
+    Codec(CodecError),
+}
+
+impl From<NativeReason> for Refusal {
+    fn from(reason: NativeReason) -> Self {
+        Self::Native(reason)
+    }
+}
+
+impl From<projection::evidence::Unproved> for Refusal {
+    fn from(failure: projection::evidence::Unproved) -> Self {
+        match failure {
+            projection::evidence::Unproved::Result | projection::evidence::Unproved::NotJoined => {
+                Self::Native(NativeReason::ResultTopology)
+            }
+            projection::evidence::Unproved::StateFailed => {
+                Self::Native(NativeReason::ResultStateFailed)
+            }
+            projection::evidence::Unproved::Bounded(limit) => {
+                Self::Native(NativeReason::ResultStateBounded(limit))
+            }
+            projection::evidence::Unproved::Codec(error) => Self::Codec(error),
+        }
+    }
 }
 
 impl NativeReason {
@@ -61,6 +95,11 @@ impl NativeReason {
                 "generator-owned result faces do not match the section and path curve pairs"
                     .to_owned()
             }
+            Self::ResultStateFailed => "history state of the sweep does not decode".to_owned(),
+            Self::ResultStateBounded(StateLimit::Work) => {
+                "history state of the sweep passed the local work cap of state views".to_owned()
+            }
+            Self::ResultStateBounded(limit) => format!("history state of the sweep reached {limit}"),
             Self::ResultIdentity => "result body identity does not resolve".to_owned(),
         };
         crate::loss::InventorLossCode::FeatureSweepControlsUnresolved
@@ -75,12 +114,9 @@ pub(crate) struct Operands {
     op: BodyBoolean,
 }
 
-/// The type value of the orientation enumeration at a segment major: type 1
-/// at majors 19 and 23, type 2 at majors 25 and 29 through 31. No other major
-/// has an evidenced form.
 fn orientation_type(major: u8) -> Option<i16> {
     match major {
-        19 | 23 => Some(1),
+        19 | 23 | 28 => Some(1),
         25 | 29..=31 => Some(2),
         _ => None,
     }
@@ -115,7 +151,6 @@ pub(crate) fn operands<'a>(
                 == type_id_string(crate::feature::PART_OPERATION_TYPE)
         })
         .ok_or(NativeReason::Slot(2))?;
-    // The face proof has no intersect case.
     let op = match BodyBoolean::from_code(code) {
         Some(op @ (BodyBoolean::NewBody | BodyBoolean::Cut | BodyBoolean::Join)) => op,
         Some(BodyBoolean::Intersect) | None => return Err(NativeReason::Operation),
@@ -216,14 +251,7 @@ fn selection_link(property: &PmDcFeatureProperty) -> Option<PmDcReference> {
     }
 }
 
-/// Check the generator-owned faces of the result against the section and the
-/// path.
-///
-/// A new body of one whole circle section keeps its own form: the path can
-/// stay a native reference, and the faces are checked against the circle
-/// radius and the path curves that the keyed wire joins. The line and arc
-/// partition needs the model-space span of every path edge and tangent
-/// continuity between them.
+#[cfg(test)]
 fn prove(
     result: &cadmpeg_ir::CadIr,
     generator: u32,
@@ -232,58 +260,103 @@ fn prove(
     path: &SelectedPath,
     section: Option<&SectionWire>,
 ) -> Result<(), NativeReason> {
-    if let Some((radius, name)) = circle {
-        if op == BodyBoolean::Cut {
-            return Err(NativeReason::ResultTopology);
-        }
-        return projection::evidence::sweep(
-            result,
-            generator,
-            op != BodyBoolean::NewBody,
-            radius,
-            name,
-            &path
-                .names
-                .iter()
-                .enumerate()
-                .map(|(at, name)| (*name, path.curves.get(at).copied()))
-                .collect::<Vec<_>>(),
-            path.endpoints,
-        )
-        .ok_or(NativeReason::ResultTopology);
-    }
-    let section = section.ok_or(NativeReason::Section)?;
-    if path.spans.is_empty() {
-        return Err(NativeReason::Path);
-    }
-    if !path.tangent {
-        return Err(NativeReason::PathCorner);
-    }
-    projection::evidence::sweep_partition(
-        result,
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("context");
+    match prove_with_fallback(
+        &ctx,
+        (Some(result), None),
         generator,
         op,
-        &section.curves,
-        section.plane,
-        &path.spans,
-    )
-    .ok_or(NativeReason::ResultTopology)
+        circle,
+        path,
+        section,
+    ) {
+        Ok(()) => Ok(()),
+        Err(Refusal::Native(reason)) => Err(reason),
+        Err(Refusal::Codec(error)) => panic!("unexpected codec error: {error}"),
+    }
 }
 
-/// The loss of the slot 9 orientation law for a typed sweep whose section is
-/// not one whole circle.
-pub(super) fn orientation_law_loss() -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::InventorLossCode::FeatureSweepControlsUnresolved.note(
-        "Typed Inventor sweep leaves its orientation law unstated: slot 9 value 0 turns the section with the path, and the neutral sweep carries no orientation for a non-circular section."
-            .to_owned(),
-    )
+fn prove_with_fallback(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    (final_model, states): (
+        Option<&cadmpeg_ir::CadIr>,
+        Option<&dyn crate::feature::history_views::ResultStates>,
+    ),
+    generator: u32,
+    op: BodyBoolean,
+    circle: Option<(f64, i64)>,
+    path: &SelectedPath,
+    section: Option<&SectionWire>,
+) -> Result<(), Refusal> {
+    if let Some((radius, name)) = circle {
+        if op == BodyBoolean::Cut {
+            return Err(NativeReason::ResultTopology.into());
+        }
+        let spans = path
+            .names
+            .iter()
+            .enumerate()
+            .map(|(at, name)| (*name, path.spans.get(at).map(|span| span.curve)))
+            .collect::<Vec<_>>();
+        projection::evidence::prove_sweep_with_fallback(
+            ctx,
+            final_model,
+            states,
+            generator,
+            |ir| {
+                projection::evidence::sweep_in(
+                    ir,
+                    generator,
+                    op != BodyBoolean::NewBody,
+                    radius,
+                    name,
+                    &spans,
+                    path.endpoints,
+                )
+                .is_some()
+            },
+        )?;
+    } else {
+        let section = section.ok_or(NativeReason::Section)?;
+        if path.spans.is_empty() {
+            return Err(NativeReason::Path.into());
+        }
+        if !path.tangent {
+            return Err(NativeReason::PathCorner.into());
+        }
+        projection::evidence::prove_sweep_with_fallback(
+            ctx,
+            final_model,
+            states,
+            generator,
+            |ir| {
+                projection::evidence::sweep_partition_in(
+                    ir,
+                    generator,
+                    op,
+                    &section.curves,
+                    section.plane,
+                    &path.spans,
+                )
+                .is_some()
+            },
+        )?;
+    }
+    Ok(())
 }
 
 pub(super) fn project(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Result<Option<cadmpeg_ir::report::loss::LossNote>, NativeReason> {
+) -> Result<(), Refusal> {
     let token = source.identity.segment_token.as_str();
     let links = operands(
         source,
@@ -317,9 +390,9 @@ pub(super) fn project(
             &sketches,
         )
         .ok_or(NativeReason::Path)?;
-    let result = index.result_model.ok_or(NativeReason::ResultTopology)?;
-    // A section of one whole circle keeps its form for a new body or a join,
-    // whatever the path.
+    if index.result_model.is_none() && index.result_states.is_none() {
+        return Err(NativeReason::ResultTopology.into());
+    }
     let mut circles = sketches.iter().filter_map(|(ordinal, sketch)| {
         index.profiles.circle(token, *ordinal, sketch, section_link)
     });
@@ -336,14 +409,18 @@ pub(super) fn project(
                     Some((
                         *ordinal,
                         *sketch,
-                        index
-                            .profiles
-                            .regions(token, *ordinal, sketch, &[section_link])?,
+                        index.profiles.select(
+                            token,
+                            *ordinal,
+                            sketch,
+                            &[section_link],
+                            super::super::profile::ProfileMode::Regions,
+                        )?,
                     ))
                 })
                 .collect::<Vec<_>>();
             let [(section_ordinal, section_sketch, profile)] = regions.as_slice() else {
-                return Err(NativeReason::Section);
+                return Err(NativeReason::Section.into());
             };
             let section = index
                 .profiles
@@ -352,15 +429,15 @@ pub(super) fn project(
             (profile.clone(), Some(section))
         }
     };
-    prove(
-        result,
+    prove_with_fallback(
+        ctx,
+        (index.result_model, index.result_states),
         source.header.source_index,
         links.op,
         circle,
         &path,
         section.as_ref(),
     )?;
-    let law_loss = circle.is_none().then(orientation_law_loss);
     index.note_operation(
         &source.id(),
         super::super::operation::Operation::Sweep {
@@ -369,7 +446,7 @@ pub(super) fn project(
             op: links.op,
         },
     );
-    Ok(law_loss)
+    Ok(())
 }
 
 #[cfg(test)]

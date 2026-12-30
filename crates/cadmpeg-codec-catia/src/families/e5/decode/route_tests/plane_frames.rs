@@ -2,160 +2,16 @@
 
 use crate::families::e5::graph::E5BoundEntry;
 use crate::families::e5::graph::E5Bounds;
-use crate::families::e5::graph::{E5Edge, E5Face, E5Loop, E5Pcurve, E5Topology};
+use crate::families::e5::graph::{E5Edge, E5Face, E5Loop, E5Pcurve, E5PcurveKind, E5Topology};
 use crate::families::e5::records::E5Surface;
 use crate::families::e5::support::E5EdgeSupport;
 use crate::families::e5::tests::e5_loop_members;
 use crate::test_support::test_b5::finite;
-use crate::test_support::test_b5::finite_lane;
 use crate::test_support::test_b5::finite_pair;
 use crate::test_support::test_e5::affine_support;
+use crate::test_support::test_geometry::{self};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::FiniteVector;
 use std::collections::BTreeMap;
-
-fn uv(values: [f64; 2]) -> FiniteVector<2> {
-    FiniteVector::new(values).expect("finite fixture pair")
-}
-
-#[test]
-fn e5_native_uv_endpoints_hand_back_admitted_pairs() {
-    let line = |direction: [f64; 2]| E5Pcurve::Line {
-        surface: 100,
-        origin: finite_pair([1.0, 2.0]),
-        direction: finite_pair(direction),
-        range: finite_pair([0.0, 2.0]),
-    };
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| super::super::e5_native_uv_endpoints(
-            ctx,
-            &line([3.0, -1.0]),
-            [0.0, 2.0],
-        ))
-        .expect("compute the E5 native UV endpoints"),
-        Some([uv([1.0, 2.0]), uv([7.0, 0.0])])
-    );
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| super::super::e5_native_uv_endpoints(
-            ctx,
-            &line([f64::MAX, 0.0]),
-            [0.0, 2.0],
-        ))
-        .expect("compute the E5 native UV endpoints"),
-        None
-    );
-}
-
-#[test]
-fn e5_native_uv_endpoints_evaluate_a_linear_nurbs_pcurve() {
-    let pcurve = E5Pcurve::Nurbs {
-        surface: 100,
-        degree: 1,
-        knots: finite_lane(&[0.0, 0.0, 1.0, 1.0]),
-        control_points: vec![finite_pair([0.0, 0.0]), finite_pair([1.0, 1.0])],
-        weights: None,
-        range: finite_pair([0.0, 1.0]),
-    };
-    assert!(
-        crate::test_support::with_service_context(|ctx| super::super::e5_native_uv_endpoints(
-            ctx,
-            &pcurve,
-            [0.0, 1.0]
-        ))
-        .expect("compute the E5 native UV endpoints")
-        .is_some()
-    );
-}
-
-#[test]
-fn e5_vertices_derive_from_line_pcurve_bounds_on_a_plane() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    use cadmpeg_ir::math::Point3;
-    let topology = E5Topology {
-        bodies: Vec::new(),
-        faces: vec![E5Face {
-            record_id: 1,
-            surface: 100,
-            trailer_sign: crate::families::e5::graph::Sign::Positive,
-            loops: vec![E5Loop {
-                record_id: 2,
-                surface: 100,
-                members: e5_loop_members(&[20], &[10], &[false]),
-                oriented_members: None,
-                outer: true,
-                absolute_orientation: crate::families::e5::graph::Sign::Positive,
-            }],
-        }],
-        edges: BTreeMap::from([(
-            10,
-            E5Edge {
-                support: 0,
-                start_vertex: 1,
-                end_vertex: 2,
-                parameter_start: 30,
-                parameter_end: 31,
-            },
-        )]),
-        pcurves: BTreeMap::from([(
-            20,
-            E5Pcurve::Line {
-                surface: 100,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
-                range: finite_pair([0.0, 1.0]),
-            },
-        )]),
-        bounds: BTreeMap::from([
-            (
-                30,
-                E5Bounds {
-                    entries: vec![E5BoundEntry {
-                        representation: 20,
-                        parameter: finite(0.0),
-                        code: 1,
-                    }],
-                },
-            ),
-            (
-                31,
-                E5Bounds {
-                    entries: vec![E5BoundEntry {
-                        representation: 20,
-                        parameter: finite(1.0),
-                        code: 1,
-                    }],
-                },
-            ),
-        ]),
-        curve_supports: BTreeMap::new(),
-        vertex_refs: vec![1, 2],
-    };
-    let surface = E5Surface {
-        pos: 0,
-        record_id: 100,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid plane fixture"),
-        )),
-        uv_scale: finite_pair([1.0, 1.0]),
-        procedure: None,
-        assumed_form: false,
-    };
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| super::super::derive_e5_vertices(
-            ctx,
-            &topology,
-            &super::super::E5Carriers::new(&[], vec![surface.clone()]),
-            &mut crate::nurbs::LaneRefusals::new(),
-        ))
-        .expect("derive E5 vertices"),
-        Ok(vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)])
-    );
-}
 
 #[test]
 fn e5_vertices_derive_from_bound_parameters_outside_the_native_range() {
@@ -163,11 +19,13 @@ fn e5_vertices_derive_from_bound_parameters_outside_the_native_range() {
     let mut topology = plane_line_topology();
     topology.pcurves.insert(
         20,
-        E5Pcurve::Line {
+        E5Pcurve {
             surface: 100,
-            origin: finite_pair([0.0, 0.0]),
-            direction: finite_pair([1.0, 0.0]),
             range: finite_pair([0.0, 1.0]),
+            kind: E5PcurveKind::Line {
+                origin: finite_pair([0.0, 0.0]),
+                direction: finite_pair([1.0, 0.0]),
+            },
         },
     );
     topology.bounds.insert(
@@ -266,11 +124,13 @@ fn e5_one_sided_bounds_on_sibling_occurrences_fix_both_vertices() {
     });
     topology.pcurves.insert(
         21,
-        E5Pcurve::Line {
+        E5Pcurve {
             surface: 100,
-            origin: finite_pair([0.0, 0.0]),
-            direction: finite_pair([1.0, 0.0]),
             range: finite_pair([0.0, 4.0]),
+            kind: E5PcurveKind::Line {
+                origin: finite_pair([0.0, 0.0]),
+                direction: finite_pair([1.0, 0.0]),
+            },
         },
     );
     topology.bounds.insert(
@@ -312,7 +172,6 @@ fn one_pass_refuses_every_face_whose_pcurve_has_no_position() {
     for record_id in [3, 5] {
         let mut face = topology.faces[0].clone();
         face.record_id = record_id;
-        // No record has the identity of this p-curve.
         face.loops[0].members = e5_loop_members(&[90 + record_id], &[10], &[false]);
         topology.faces.push(face);
     }
@@ -366,11 +225,13 @@ fn e5_unbound_edge_follows_a_vertex_fixed_by_a_named_bound() {
     );
     topology.pcurves.insert(
         21,
-        E5Pcurve::Line {
+        E5Pcurve {
             surface: 100,
-            origin: finite_pair([2.0, 0.0]),
-            direction: finite_pair([-1.0, 0.0]),
             range: finite_pair([0.0, 1.0]),
+            kind: E5PcurveKind::Line {
+                origin: finite_pair([2.0, 0.0]),
+                direction: finite_pair([-1.0, 0.0]),
+            },
         },
     );
     topology.vertex_refs = vec![1, 2, 3];
@@ -380,6 +241,76 @@ fn e5_unbound_edge_follows_a_vertex_fixed_by_a_named_bound() {
             ctx,
             &topology,
             &super::super::E5Carriers::new(&[], vec![surface.clone()]),
+            &mut crate::nurbs::LaneRefusals::new(),
+        ))
+        .expect("derive E5 vertices"),
+        Ok(vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+        ])
+    );
+}
+
+#[test]
+fn e5_image_of_a_named_bound_places_a_vertex_before_a_native_end() {
+    use cadmpeg_ir::math::Point3;
+
+    let mut topology = plane_line_topology();
+    for (face, edge, pcurve, support, bounds) in
+        [(3, 11, 21, 0, [40, 41]), (5, 12, 22, 300, [42, 43])]
+    {
+        let mut added = topology.faces[0].clone();
+        added.record_id = face;
+        added.loops[0].record_id = face + 1;
+        added.loops[0].members = e5_loop_members(&[pcurve], &[edge], &[false]);
+        topology.faces.push(added);
+        topology.edges.insert(
+            edge,
+            E5Edge {
+                support,
+                start_vertex: 2,
+                end_vertex: 3,
+                parameter_start: bounds[0],
+                parameter_end: bounds[1],
+            },
+        );
+    }
+    for pcurve in [21, 22, 23] {
+        topology.pcurves.insert(
+            pcurve,
+            E5Pcurve {
+                surface: 100,
+                range: finite_pair([0.0, 3.0]),
+                kind: E5PcurveKind::Line {
+                    origin: finite_pair([1.0, 0.0]),
+                    direction: finite_pair([1.0, 0.0]),
+                },
+            },
+        );
+    }
+    let support = affine_support([22, 23], finite_pair([0.0, 3.0]));
+    topology
+        .curve_supports
+        .insert(300, E5EdgeSupport::Read(support));
+    for (bound, parameter) in [(42, 0.0), (43, 1.0)] {
+        topology.bounds.insert(
+            bound,
+            E5Bounds {
+                entries: vec![E5BoundEntry {
+                    representation: 23,
+                    parameter: finite(parameter),
+                    code: 1,
+                }],
+            },
+        );
+    }
+    topology.vertex_refs = vec![1, 2, 3];
+    assert_eq!(
+        crate::test_support::with_service_context(|ctx| super::super::derive_e5_vertices(
+            ctx,
+            &topology,
+            &super::super::E5Carriers::new(&[], vec![xy_plane()]),
             &mut crate::nurbs::LaneRefusals::new(),
         ))
         .expect("derive E5 vertices"),
@@ -402,11 +333,13 @@ fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
                     y: f64| {
         topology.pcurves.insert(
             pcurve_id,
-            E5Pcurve::Line {
+            E5Pcurve {
                 surface: 100,
-                origin: finite_pair([0.0, y]),
-                direction: finite_pair([1.0, 0.0]),
                 range: finite_pair([0.0, 1.0]),
+                kind: E5PcurveKind::Line {
+                    origin: finite_pair([0.0, y]),
+                    direction: finite_pair([1.0, 0.0]),
+                },
             },
         );
         topology.bounds.insert(
@@ -453,7 +386,6 @@ fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
             }],
         });
     };
-    // Face 1 (bad, y=0) vs face 2 (y=5): tie refuses both symmetrically.
     add_face(&mut topology, 2, 11, 21, [32, 33], 5.0);
     let carriers = super::super::E5Carriers::new(&[], vec![xy_plane()]);
     let tie = crate::test_support::with_service_context(|ctx| {
@@ -472,7 +404,6 @@ fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
         ))
     );
 
-    // Adding face 3 (y=5) makes faces 2 and 3 a strict majority, refusing only face 1.
     add_face(&mut topology, 3, 12, 22, [34, 35], 5.0);
     let majority = crate::test_support::with_service_context(|ctx| {
         super::super::derive_e5_vertices(
@@ -492,19 +423,11 @@ fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
 }
 
 fn xy_plane() -> E5Surface {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
     E5Surface {
         pos: 0,
         record_id: 100,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid plane fixture"),
-        )),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         uv_scale: finite_pair([1.0, 1.0]),
         procedure: None,
         assumed_form: false,
@@ -539,11 +462,13 @@ fn plane_line_topology() -> E5Topology {
         )]),
         pcurves: BTreeMap::from([(
             20,
-            E5Pcurve::Line {
+            E5Pcurve {
                 surface: 100,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
                 range: finite_pair([0.0, 1.0]),
+                kind: E5PcurveKind::Line {
+                    origin: finite_pair([0.0, 0.0]),
+                    direction: finite_pair([1.0, 0.0]),
+                },
             },
         )]),
         bounds: BTreeMap::from([
@@ -576,7 +501,7 @@ fn plane_line_topology() -> E5Topology {
 #[test]
 fn e5_plane_carrier_keeps_the_stored_frame() {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     let axis = |row: [f64; 3]| UnitVector3::new(Vector3::from(row)).expect("unit axis");
     let mut plane =
@@ -599,7 +524,6 @@ fn e5_plane_carrier_keeps_the_stored_frame() {
     assert_eq!([uv.u, uv.v], [2.0, 3.0]);
 }
 
-/// A result reads its loops again after each refused face, up to a limit.
 #[test]
 fn a_refused_face_charges_one_more_reading_of_the_loops() {
     use super::super::{place_e5_vertices, E5Carriers, MEMBER_REREADS_FLOOR};

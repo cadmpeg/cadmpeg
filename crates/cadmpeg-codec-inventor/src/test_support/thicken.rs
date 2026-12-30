@@ -5,6 +5,7 @@ use super::test_fixtures::{
     push_utf16,
 };
 use crate::test_support::reference_list::push_reference_list;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn guid(value: &str) -> [u8; 16] {
     std::array::from_fn(|index| {
@@ -27,10 +28,7 @@ fn references(bytes: &mut Vec<u8>, values: &[u32]) {
 
 fn header() -> Vec<u8> {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 16);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u32:0 u16:16 u32:0 u32:0");
     bytes
 }
 
@@ -87,13 +85,9 @@ fn unit(base: u32) -> Vec<u8> {
     for value in [3, 0x3000] {
         push_u16(&mut bytes, value);
     }
-    push_u32(&mut bytes, 1);
-    push_u16(&mut bytes, 1);
-    push_u16(&mut bytes, 0);
+    push_fields(&mut bytes, "u32:1 u16:1 u16:0");
     push_u32(&mut bytes, packed(base));
-    push_u16(&mut bytes, 3);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u16:3 u16:0x3000 u32:0");
     bytes.push(1);
     push_u32(&mut bytes, 0);
     bytes
@@ -138,8 +132,48 @@ pub(crate) fn offset_fixture_with_controls(
     build_fixture(slot_two, slot_sixteen, operation, true, 19)
 }
 
-pub(crate) fn offset_fixture_at_version(version: u8) -> Vec<u8> {
-    build_fixture(false, true, 3, true, version)
+/// A model root record that names its parameter table and kernel segment.
+pub(crate) fn model_root_bytes(table: u32, segment: &str, members: &[u32]) -> Vec<u8> {
+    let mut bytes = header();
+    bytes.extend_from_slice(&[0x39; 16]);
+    push_utf16(&mut bytes, "Synthetic model");
+    push_reference_list(&mut bytes, members);
+    let mut values = [0; 15];
+    values[3] = table;
+    values[9] = table;
+    values[12] = 1;
+    for value in values {
+        push_u32(&mut bytes, value);
+    }
+    push_utf16(&mut bytes, segment);
+    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+    push_u32(&mut bytes, 0);
+    bytes
+}
+
+/// A parameter table record that lists `members` and names references.
+pub(crate) fn parameter_table_bytes(
+    context: u32,
+    members: &[u32],
+    names: &[(&str, u32)],
+) -> Vec<u8> {
+    let mut bytes = header();
+    push_u32(&mut bytes, context);
+    push_reference_list(&mut bytes, members);
+    push_u16(&mut bytes, 6);
+    push_u16(&mut bytes, 0x3000);
+    let count = u32::try_from(names.len()).expect("fixture name count");
+    push_u32(&mut bytes, count);
+    if names.is_empty() {
+        return bytes;
+    }
+    push_u32(&mut bytes, count);
+    push_u32(&mut bytes, 0);
+    for &(name, member) in names {
+        push_utf16(&mut bytes, name);
+        push_u32(&mut bytes, member);
+    }
+    bytes
 }
 
 fn build_fixture(
@@ -149,44 +183,16 @@ fn build_fixture(
     selected: bool,
     version: u8,
 ) -> Vec<u8> {
-    let mut root = header();
-    root.extend_from_slice(&[0x39; 16]);
-    push_utf16(&mut root, "Synthetic model");
-    references(&mut root, &[2, 11]);
-    let mut root_values = [0; 15];
-    root_values[3] = packed(2);
-    root_values[9] = packed(2);
-    root_values[12] = 1;
-    for value in root_values {
-        push_u32(&mut root, value);
-    }
-    push_utf16(&mut root, "PmBRepSegment");
-    root.extend_from_slice(&1.0_f64.to_le_bytes());
-    push_u32(&mut root, 0);
-
-    let mut table = header();
-    push_u32(&mut table, packed(1));
-    let parameter_refs = if selected {
-        &[8, 10, 26][..]
-    } else {
-        &[8, 10][..]
-    };
-    references(&mut table, parameter_refs);
-    push_u16(&mut table, 6);
-    push_u16(&mut table, 0x3000);
-    let parameter_count = u32::try_from(parameter_refs.len()).expect("parameter count");
-    for value in [parameter_count, parameter_count, 0] {
-        push_u32(&mut table, value);
-    }
-    for (name, reference) in [("SyntheticThickness", 8), ("SyntheticControl", 10)] {
-        push_utf16(&mut table, name);
-        push_u32(&mut table, packed(reference));
-    }
-
+    let root = model_root_bytes(packed(2), "PmBRepSegment", &[packed(2), packed(11)]);
+    let mut names = vec![
+        ("SyntheticThickness", packed(8)),
+        ("SyntheticControl", packed(10)),
+    ];
     if selected {
-        push_utf16(&mut table, "SyntheticOffset");
-        push_u32(&mut table, packed(26));
+        names.push(("SyntheticOffset", packed(26)));
     }
+    let members: Vec<u32> = names.iter().map(|&(_, member)| member).collect();
+    let table = parameter_table_bytes(packed(1), &members, &names);
 
     let mut feature = content(11, 1);
     push_u32(&mut feature, 0);
@@ -302,11 +308,7 @@ fn build_fixture(
         }
         face.extend_from_slice(&(-1i32).to_le_bytes());
         let mut dimension = Vec::new();
-        push_u32(&mut dimension, 0);
-        push_u16(&mut dimension, 16);
-        push_u32(&mut dimension, 0x3000_0002);
-        push_u32(&mut dimension, 0);
-        dimension.extend_from_slice(&[0; 5]);
+        push_fields(&mut dimension, "u32:0 u16:16 u32:0x30000002 u32:0 00*5");
         push_u32(&mut dimension, packed(26));
         records.extend([
             (guid("f1b2bc24d01121dd0008d0bc0663dc09"), faces),

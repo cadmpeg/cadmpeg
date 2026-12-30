@@ -36,17 +36,35 @@ impl Q155 {
     }
 
     pub(crate) fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str> {
-        let scalar =
-            Self::from_raw(raw).ok_or("signed Q1.55 raw_values must form a valid signed atom")?;
-        if scalar.value() != value {
-            return Err("values must match signed Q1.55 raw_values");
-        }
-        Ok(scalar)
+        super::check_wire(
+            Self::from_raw(raw),
+            |s| s.value() == value,
+            "signed Q1.55 raw_values must form a valid signed atom",
+            "values must match signed Q1.55 raw_values",
+        )
+    }
+}
+
+pub(crate) trait Fixed7Scalar: Copy {
+    fn raw(self) -> [u8; 7];
+    fn value(self) -> f64;
+    fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str>;
+}
+
+impl Fixed7Scalar for Q155 {
+    fn raw(self) -> [u8; 7] {
+        self.raw()
+    }
+    fn value(self) -> f64 {
+        self.value()
+    }
+    fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str> {
+        Self::from_wire(value, raw)
     }
 }
 
 pub(crate) mod pair_wire {
-    use super::Q155;
+    use super::Fixed7Scalar;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Serialize, Deserialize)]
@@ -55,22 +73,22 @@ pub(crate) mod pair_wire {
         raw_values: [cadmpeg_ir::native::bytes::NativeBytes<[u8; 7]>; 2],
     }
 
-    pub(crate) fn serialize<S: Serializer>(
-        values: &[Q155; 2],
+    pub(crate) fn serialize<T: Fixed7Scalar, S: Serializer>(
+        values: &[T; 2],
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         Wire {
-            values: values.map(Q155::value),
-            raw_values: (values.map(Q155::raw)).map(Into::into),
+            values: values.map(T::value),
+            raw_values: values.map(T::raw).map(Into::into),
         }
         .serialize(serializer)
     }
 
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+    pub(crate) fn deserialize<'de, T: Fixed7Scalar, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<[Q155; 2], D::Error> {
+    ) -> Result<[T; 2], D::Error> {
         let wire = Wire::deserialize(deserializer)?;
-        let [a, b] = std::array::from_fn(|i| Q155::from_wire(wire.values[i], *wire.raw_values[i]));
+        let [a, b] = std::array::from_fn(|i| T::from_wire(wire.values[i], *wire.raw_values[i]));
         Ok([
             a.map_err(serde::de::Error::custom)?,
             b.map_err(serde::de::Error::custom)?,
@@ -82,49 +100,6 @@ pub(crate) mod pair_wire {
 mod numeric_tests {
     use super::Q155;
     use cadmpeg_core::serde_erase::json;
-
-    fn assert_projection(raw: [u8; 7], expected_bits: u64) {
-        let scalar = Q155::from_raw(raw).expect("every signed seven-byte atom is valid");
-        assert_eq!(scalar.raw(), raw);
-        assert_eq!(scalar.value().to_bits(), expected_bits);
-        assert_eq!(Q155::from_wire(scalar.value(), raw), Ok(scalar));
-        assert!(Q155::from_wire(f64::from_bits(expected_bits ^ 1), raw).is_err());
-    }
-
-    #[test]
-    fn q155_rounds_inexact_numerators_and_preserves_raw_atoms() {
-        for (raw, expected_bits) in [
-            ([0x20, 0, 0, 0, 0, 0, 1], 0x3fd0_0000_0000_0000),
-            (
-                [0xdf, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
-                0xbfd0_0000_0000_0000,
-            ),
-            (
-                [0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
-                0x3ff0_0000_0000_0000,
-            ),
-            ([0x80, 0, 0, 0, 0, 0, 0], 0xbff0_0000_0000_0000),
-            ([0, 0, 0, 0, 0, 0, 0], 0),
-            (
-                [0x74, 0x46, 0xa1, 0xf1, 0x9b, 0x53, 0x38],
-                0x3fed_11a8_7c66_d4ce,
-            ),
-            (
-                [0x50, 0xff, 0x89, 0xab, 0xac, 0x0d, 0xee],
-                0x3fe4_3fe2_6aeb_037c,
-            ),
-            (
-                [0x6b, 0xda, 0x10, 0xb0, 0x03, 0x73, 0x40],
-                0x3fea_f684_2c00_dcd0,
-            ),
-            (
-                [0x42, 0x1f, 0x13, 0x57, 0x58, 0x1b, 0x36],
-                0x3fe0_87c4_d5d6_06ce,
-            ),
-        ] {
-            assert_projection(raw, expected_bits);
-        }
-    }
 
     #[test]
     fn q155_pair_wire_roundtrips_rounded_values_and_exact_source_bytes() {

@@ -510,7 +510,7 @@ Unstated regions:
 
 Spec §2 · layout: byte offsets · size: 104 B
 
-Equal radial indices use the explicit center index in the complete coordinate-bearing geometry roster.
+The equal radial indices and the center index are zero-based positions in the points of the feature.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/endpoints.rs`
@@ -544,7 +544,7 @@ Unstated regions:
 
 Spec §2 · layout: byte offsets · size: 104 B
 
-The repeated radial index uses the unique direct-object or one-based point-roster resolution rule.
+The repeated radial index and the center index at +76 are zero-based positions in the points of the feature.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/endpoints.rs`
@@ -563,7 +563,7 @@ Parsed by:
 | 60 | 4 | `endpoint_selector` | `u32` | little | spec | u32 `1` at marker +60 · value `1` |
 | 64 | 8 | `signed_radius_selector` | `f64` | little | spec | f64 `-1` at marker +64 · value `-1.0` |
 | 72 | 4 | `arc_selector` | `i32` | little | spec | signed selector `1` or `-1` |
-| 76 | 2 | `auxiliary_index` | `u16` | little | spec | four `fe ff ff ff` sentinels |
+| 76 | 2 | `center_index` | `u16` | little | spec | Marker +76 stores the index of the center |
 | 78 | 16 | `reference_sentinels` | `bytes[16]` | little | spec | four `fe ff ff ff` sentinels · value `[254, 255, 255, 255, 254, 255, 255, 255, 254, 255, 255, 255, 254, 255, 255, 255]` |
 | 94 | 2 | `terminator` | `u16` | little | spec | zero u16 at marker +94 · value `0` |
 | 96 | 8 | `trailer_identities` | `u32[2]` | little | spec | trailer identities |
@@ -578,7 +578,7 @@ Unstated regions:
 
 Spec §2 · layout: byte offsets · size: 145 B
 
-The repeated one-based point-roster index selects the radial point; the first point is the center.
+The repeated radial index and the center index at +76 are zero-based positions in the points of the feature.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/endpoints.rs`
@@ -597,7 +597,7 @@ Parsed by:
 | 60 | 4 | `endpoint_selector` | `u32` | little | spec | u32 `1` at marker +60 · value `1` |
 | 64 | 8 | `signed_radius_selector` | `f64` | little | spec | f64 `-1` at marker +64 · value `-1.0` |
 | 72 | 4 | `arc_selector` | `i32` | little | spec | signed selector `1` or `-1` at marker +72 |
-| 76 | 2 | `auxiliary_index` | `u16` | little | spec | marker +78 through marker +93 store four `fe ff ff ff` sentinels |
+| 76 | 2 | `center_index` | `u16` | little | spec | the center index at marker +76 |
 | 78 | 16 | `reference_sentinels` | `bytes[16]` | little | spec | four `fe ff ff ff` sentinels · value `[254, 255, 255, 255, 254, 255, 255, 255, 254, 255, 255, 255, 254, 255, 255, 255]` |
 | 94 | 32 | `zero_trailer` | `bytes[32]` | little | spec | Marker +94 through marker +125 are zero · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 126 | 2 | `dimension_kind` | `u16` | little | spec | Marker +126 stores u16 `2` or `4` |
@@ -816,7 +816,7 @@ Unstated regions:
 
 Spec §2 · layout: byte offsets · size: 160 B
 
-The equal-index circle uses the preceding entry in the complete coordinate-bearing geometry roster as its center.
+The repeated radial index and the center index at +76 are zero-based positions in the points of the feature.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -827,12 +827,12 @@ The equal-index circle uses the preceding entry in the complete coordinate-beari
 | 29 | 2 | `state` | `u16` | little | spec | role and state u16 values are `1` |
 | 31 | 8 | `selector` | `bytes[8]` | little | spec | selector bytes at marker +31 are `00 00 80 bf 00 00 04 00` |
 | 48 | 8 | `state_value` | `f64` | little | spec | f64 `1` at marker +48 |
-| 56 | 2 | `endpoint_first` | `u16` | little | spec | Marker +56 and marker +58 contain the same nonzero one-based index in the complete coordinate-bearing geometry roster |
-| 58 | 2 | `endpoint_second` | `u16` | little | spec | Marker +56 and marker +58 contain the same nonzero one-based index in the complete coordinate-bearing geometry roster |
+| 56 | 2 | `endpoint_first` | `u16` | little | spec | Marker +56 and marker +58 contain the same nonzero index of the radial point |
+| 58 | 2 | `endpoint_second` | `u16` | little | spec | Marker +56 and marker +58 contain the same nonzero index of the radial point |
 | 60 | 4 | `endpoint_selector` | `u32` | little | spec | marker +60 stores u32 `1` |
 | 64 | 8 | `signed_radius_selector` | `f64` | little | spec | marker +64 stores f64 `-1` |
 | 72 | 4 | `arc_selector` | `i32` | little | spec | marker +72 stores signed selector `1` or `-1` |
-| 76 | 2 | `auxiliary_index` | `u16` | little | spec | Marker +76 stores u16 auxiliary index |
+| 76 | 2 | `center_index` | `u16` | little | spec | Marker +76 stores the u16 index of the center |
 | 78 | 16 | `reference_sentinels` | `bytes[16]` | little | spec | marker +78 contains four i32 `-2` cells |
 | 94 | 34 | `terminal_padding` | `bytes[34]` | little | spec | marker +94 through +127 are zero |
 | 128 | 2 | `dimension_kind` | `u16` | little | spec | marker +128 stores u16 `4` |
@@ -2210,6 +2210,34 @@ Spec §2 · layout: byte offsets · size: 29 B
 | 3 | 24 | `origin` | `f64[3]` | little | spec | Three finite f64 LE values at +3 store the origin in metres |
 | 27 | 2 | `terminator` | `u16` | little | spec | The final u16 token is nonzero |
 
+## `coordinate_system_numerical_frame`
+
+Spec §2 · layout: byte offsets · size: 366 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 7 | `header_zeros` | `bytes[7]` | little | spec | Name-end +0 stores seven zero bytes and schema byte `40` or `c0` · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 7 | 1 | `schema` | `u8` | little | spec | Name-end +0 stores seven zero bytes and schema byte `40` or `c0` |
+| 8 | 4 | `object_id` | `u32` | little | spec | +8 stores the feature object ID as u32 LE |
+| 12 | 4 | `zero_after_id` | `bytes[4]` | little | spec | and +12 stores four zero bytes · value `[0, 0, 0, 0]` |
+| 259 | 24 | `origin` | `f64[3]` | little | spec | Name-end +259 stores three finite f64 LE values as the origin in metres |
+| 283 | 4 | `form_word` | `u32` | little | spec | +283 stores u32 LE `4` · value `4` |
+| 287 | 12 | `zero_before_axes` | `bytes[12]` | little | spec | +287 stores twelve zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 299 | 2 | `x_axis_ordinal` | `u16` | little | spec | +299 stores u16 LE `1` · value `1` |
+| 301 | 2 | `y_axis_ordinal` | `u16` | little | spec | +301 stores u16 LE `2` · value `2` |
+| 303 | 7 | `zero_before_repeated_origin` | `bytes[7]` | little | spec | and +303 stores seven zero bytes · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 310 | 24 | `repeated_origin` | `f64[3]` | little | spec | Name-end +310 repeats the three finite f64 LE origin values in metres |
+| 334 | 4 | `translation_flag` | `u32` | little | spec | Name-end +334 stores a u32 LE translation flag (`0` or `1`) |
+| 338 | 4 | `rotation_flag` | `u32` | little | spec | +338 stores a u32 LE rotation flag (`0` or `1`) |
+| 342 | 24 | `rotation_angles` | `f64[3]` | little | spec | and +342 stores three finite f64 LE rotation angles `(rx, ry, rz)` in radians |
+
+Unstated regions:
+
+- `16..259` (243 B): Feature block metadata, timestamps, and flags between the object ID header and the solved numerical origin.
+
 ## `constructed_reference_plane_fixed_frame`
 
 Spec §2 · layout: byte offsets · size: 97 B
@@ -2521,7 +2549,8 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 14 | `zeros` | `bytes[14]` | little | spec | fourteen zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 14 | 4 | `relation_type` | `u32` | little | spec | the u32 relation type |
-| 18 | 4 | `second` | `u32` | little | spec | a u32, a u32 in place of the u16 |
+| 18 | 2 | `operand_count` | `u16` | little | spec | the operand count, the row flag |
+| 20 | 2 | `row_flag` | `u16` | little | spec | the operand count, the row flag |
 | 22 | 4 | `third` | `u32` | little | spec | a u32 in place of the u16 (its high half is zero) |
 | 26 | 4 | `last` | `u32` | little | spec | and the last u32 |
 
@@ -2622,6 +2651,30 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `zero` | `u32` | little | spec | writes little-endian u32 `0` · value `0` |
 | 4 | 4 | `one` | `u32` | little | spec | u32 `1` of its own · value `1` |
+
+## `body_move_transform`
+
+Spec §2 · layout: byte offsets · size: 204 B
+
+Offsets begin after the last body of the moMoveCopyBodyData_c. Lengths use metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/body_move.rs`
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/direct_edits.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 72 | `rotation` | `f64[9]` | little | spec | nine little-endian f64 of a 3 by 3 rotation |
+| 72 | 8 | `words` | `u32[2]` | little | spec | two little-endian u32, the first `1` for the identity |
+| 80 | 24 | `shift` | `f64[3]` | little | spec | the whole translation at +80 |
+| 104 | 8 | `unit` | `f64` | little | spec | f64 `1.0` at +104 · value `1.0` |
+| 112 | 8 | `zeros` | `bytes[8]` | little | spec | eight zero bytes at +112 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 120 | 24 | `center` | `f64[3]` | little | spec | the center of the bodies at +120 |
+| 144 | 4 | `zero` | `bytes[4]` | little | spec | four zero bytes at +144 · value `[0, 0, 0, 0]` |
+| 148 | 24 | `angles` | `f64[3]` | little | spec | three angles in radians at +148 |
+| 172 | 24 | `delta` | `f64[3]` | little | spec | the stated translation at +172 |
+| 196 | 4 | `copy` | `u32` | little | spec | a little-endian u32 at +196 |
+| 200 | 4 | `copies` | `u32` | little | spec | the little-endian u32 count of the copies at +200 |
 
 ## `revolution_turn_block`
 
@@ -2744,6 +2797,7 @@ Parsed by:
 | 123 | 8 | `unit_second` | `f64` | little | spec | f64 `1` at +123 · value `1.0` |
 | 131 | 8 | `unit_third` | `f64` | little | spec | f64 `1` at +131 · value `1.0` |
 | 160 | 16 | `flags_lead` | `bytes[16]` | little | spec | the sixteen bytes `01 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00` at +160 · value `[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]` |
+| 188 | 4 | `merge` | `u32` | little | spec | `0` for a result of its own, `1` or `2` for a join. |
 | 192 | 9 | `flags_tail` | `bytes[9]` | little | spec | the nine bytes `01 01 01 01 01 00 00 00 00` at +192 · value `[1, 1, 1, 1, 1, 0, 0, 0, 0]` |
 
 Unstated regions:
@@ -2755,7 +2809,7 @@ Unstated regions:
 - `64..72` (8 B): The two u32 words at +64; their meaning is open item DR-1191.
 - `96..99` (3 B): The three bytes at +96; their meaning is open item DR-1191.
 - `139..160` (21 B): The 21 bytes at +139; their meaning is open item DR-1191.
-- `176..192` (16 B): The sixteen bytes at +176; their meaning is open item DR-1191.
+- `176..188` (12 B): The twelve bytes at +176; their meaning is open item DR-1191.
 
 ## `axis_tail_version_15000_prefix`
 
@@ -2973,7 +3027,7 @@ The variable component-path entries follow this prefix. Offsets begin at the lan
 | 72 | 2 | `instance_token` | `u16` | little | spec | +72 \| u16 LE \| tagged instance token |
 | 74 | 4 | `role` | `u32` | little | spec | +74 \| u32 LE \| role word |
 | 78 | 4 | `zero_at_78` | `u32` | little | spec | +78 \| u32 LE \| zero |
-| 82 | 4 | `cell_count` | `u32` | little | spec | +82 \| u32 LE \| component-vector cell count in `2..65` |
+| 82 | 4 | `cell_count` | `u32` | little | spec | +82 \| u32 LE \| component-vector cell count, two or more |
 | 86 | 4 | `path_kind` | `bytes[4]` | little | spec | +86 \| bytes[4] \| component-vector selector: byte 1 is `02` or `03`, byte 0 is a lane-specific subtype, and bytes 2–3 are zero |
 | 90 | 4 | `selector` | `u32` | little | spec | +90 \| u32 LE \| component selector |
 | 94 | 16 | `component_marker` | `bytes[16]` | little | spec | +94 \| bytes[16] \| duplicated component-vector marker |
@@ -2984,18 +3038,18 @@ Unstated regions:
 - `19..47` (28 B): Zero bytes.
 - `63..72` (9 B): Zero bytes.
 
-## `draft_compact_selection_prefix`
+## `component_vector_header`
 
 Spec §2 · layout: byte offsets · size: 30 B
 
-Variable mixed component paths follow this prefix. Offsets begin at the bounded cell field.
+The cells of the component paths follow this header, which every component vector has.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/drafts.rs`
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `cell_field` | `u32` | little | spec | a bounded u32 LE cell field in `1..65` |
+| 0 | 4 | `cell_count` | `u32` | little | spec | a nonzero u32 LE cell count |
 | 4 | 4 | `selection_role` | `bytes[4]` | little | spec | a component-vector selector whose byte 1 is `02` for the parting-tool selection or `03` for a drafted-face selection, whose byte 0 is a lane-specific subtype, and whose final two bytes are zero |
 | 8 | 4 | `selector` | `u32` | little | spec | a u32 LE selector |
 | 12 | 16 | `component_marker` | `bytes[16]` | little | spec | the 16-byte duplicated component marker |
@@ -3998,7 +4052,7 @@ Spec §2 · layout: byte offsets · size: 25 B
 Offsets begin after the type and optional first-of-type schema marker. This layout uses short XMT/pointer fields; extended indices shift subsequent fields.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs`
+- `crates/cadmpeg-parasolid/src/records/primary.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -4023,7 +4077,7 @@ Spec §2 · layout: byte offsets · size: 8 B
 Relative to the end of the schema token. Zero user-field width and a first BODY define this supported construction-stream prefix.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs`
+- `crates/cadmpeg-parasolid/src/records/primary.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -4101,7 +4155,7 @@ Native ZIP EOCD header, including substituted signature. Its count and both dire
 Spec §8 · layout: byte offsets · size: 6 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/carchive/declaration.rs`
+- `crates/cadmpeg-codec-sldprt/src/declaration.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -4145,71 +4199,6 @@ Parsed by:
 | 0 | 4 | `opaque_prefix` | `bytes[4]` | little | spec | type-signature bytes 4 through 7 contain the native feature object ID |
 | 4 | 4 | `native_feature_object_id` | `u32` | little | spec | type-signature bytes 4 through 7 contain the native feature object ID |
 | 8 | 4 | `opaque_suffix` | `bytes[4]` | little | spec | type-signature bytes 4 through 7 contain the native feature object ID |
-
-## `oleps_stream_header`
-
-Spec §8.1 · layout: byte offsets · size: 28 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `byte_order` | `u16` | little | spec | byte-order u16 · value `65534` |
-| 2 | 2 | `version` | `u16` | little | spec | version u16 |
-| 4 | 4 | `system_identifier` | `u32` | little | spec | system identifier u32 |
-| 8 | 16 | `clsid` | `bytes[16]` | little | spec | CLSID bytes[16] |
-| 24 | 4 | `section_count` | `u32` | little | spec | section count u32 |
-
-## `oleps_section_descriptor`
-
-Spec §8.1 · layout: byte offsets · size: 20 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 16 | `fmtid` | `bytes[16]` | little | spec | FMTID bytes[16] |
-| 16 | 4 | `section_offset` | `u32` | little | spec | stream-relative section offset u32 |
-
-## `oleps_property_set_header`
-
-Spec §8.1 · layout: byte offsets · size: 8 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `size` | `u32` | little | spec | total size u32 |
-| 4 | 4 | `property_count` | `u32` | little | spec | property count u32 |
-
-## `oleps_property_identifier_offset`
-
-Spec §8.1 · layout: byte offsets · size: 8 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `pid` | `u32` | little | spec | PID u32 |
-| 4 | 4 | `value_offset` | `u32` | little | spec | set-relative value offset u32 |
-
-## `oleps_typed_value_header`
-
-Spec §8.1 · layout: byte offsets · size: 4 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `type` | `u16` | little | spec | type u16 |
-| 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 · value `0` |
-
-## `oleps_dictionary_header`
-
-Spec §8.1 · layout: byte offsets · size: 4 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `entry_count` | `u32` | little | spec | dictionary-entry count u32 |
-
-## `oleps_dictionary_entry_prefix`
-
-Spec §8.1 · layout: byte offsets · size: 8 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `pid` | `u32` | little | spec | PID u32 |
-| 4 | 4 | `name_length` | `u32` | little | spec | name length u32 |
 
 ## `parasolid_terminal`
 
@@ -4353,24 +4342,6 @@ Parsed by:
 Unstated regions:
 
 - `60..84` (24 B): Bytes between the bounds and the normal. The pull does not use them.
-
-## `compact_line_reference_terminated_eight`
-
-Spec §2 · layout: byte offsets · size: 136 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `handles` | `bytes[8]` | little | spec | Its handle pair is at +0 |
-| 8 | 4 | `zero_at_8` | `u32` | little | spec | zero u32 at +8 |
-| 12 | 4 | `version` | `u32` | little | spec | nonzero version number at +12 |
-| 16 | 8 | `prefix_zero` | `bytes[8]` | little | spec | eight zero bytes at +16 |
-| 24 | 40 | `leading_scalars` | `f64[5]` | little | spec | Five leading scalar values start at +24 |
-| 64 | 24 | `direction` | `f64[3]` | little | spec | the unit xyz direction starts at +64 |
-| 88 | 14 | `zero_trailer` | `bytes[14]` | little | spec | Fourteen zero bytes start at +88 |
-| 102 | 4 | `first_one` | `u32` | little | spec | u32 values `1` and `1` are at +102 and +106 |
-| 106 | 4 | `second_one` | `u32` | little | spec | u32 values `1` and `1` are at +102 and +106 |
-| 110 | 24 | `zero_tail` | `bytes[24]` | little | spec | 24 zero bytes start at +110 |
-| 134 | 2 | `terminal` | `u16` | little | spec | a non-sentinel high-bit u16 instance token is at +134 |
 
 ## `relation_row_header`
 
@@ -4549,7 +4520,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `source` | `u32` | little | spec | The u32 at +0 is the feature number of the datum plane that the profile lies on, or zero |
 | 4 | 4 | `time_stamp` | `u32` | little | spec | the u32 at +4 is a time stamp |
-| 8 | 2 | `reserved` | `bytes[2]` | little | spec | has the fields of `compact_component_plane_frame` · value `[0, 0]` |
+| 8 | 2 | `reserved` | `bytes[2]` | little | spec | Zero, or the u16 handle of the plane object where the source is not zero. |
 | 10 | 4 | `selector` | `u32` | little | spec | has the fields of `compact_component_plane_frame` · value `0` |
 | 14 | 1 | `matrix_present` | `u8` | little | spec | has the fields of `compact_component_plane_frame` · value `1` |
 | 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |
@@ -4822,6 +4793,19 @@ Parsed by:
 | 4 | 4 | `form` | `u32` | little | spec | the form, a little-endian u32 at +4 |
 | 8 | 4 | `form_word` | `u32` | little | spec | the form word, a little-endian u32 at +8 |
 
+## `wrap_values`
+
+Spec §2.3 · layout: byte offsets · size: 13 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/wrap.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `u32` | little | spec | a marker, a little-endian u32 `1` at +0 · value `1` |
+| 4 | 8 | `depth` | `f64` | little | spec | its depth as a little-endian f64 in metres at +4 |
+| 12 | 1 | `kind` | `u8` | little | spec | a byte for its kind at +12 |
+
 ## `sweep_wire_contact`
 
 Spec §2 · layout: byte offsets · size: 62 B
@@ -4952,13 +4936,20 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 8 | `scale` | `f64` | little | spec | The options hold f64 `1` at +8 · value `1.0` |
+| 35 | 1 | `thin` | `u8` | little | spec | a thin byte (`0` or `1`) at +35 |
+| 36 | 8 | `thickness` | `f64` | little | spec | the wall thickness as an f64 in metres at +36 |
+| 44 | 8 | `second_thickness` | `f64` | little | spec | a second f64 thickness at +44 |
+| 52 | 4 | `wall_type` | `u32` | little | spec | the u32 wall type at +52 |
 | 86 | 2 | `circular_section` | `u16` | little | spec | Their circular-section selector u16 |
 | 88 | 2 | `section_word` | `u16` | little | spec | A zero section word follows the selector · value `0` |
 | 90 | 8 | `diameter` | `f64` | little | spec | The section diameter f64 is in metres |
 
 Unstated regions:
 
-- `0..86` (86 B): Sweep options before the section fields.
+- `0..8` (8 B): Sweep options before the f64 1.
+- `16..35` (19 B): Sweep options between the f64 1 and the thin byte.
+- `56..86` (30 B): Sweep options between the wall type and the section fields.
 - `98..105` (7 B): Sweep options after the section diameter.
 
 ## `sweep_reference_blob_trailer`
@@ -5057,6 +5048,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `object_id` | `u32` | little | spec | the parameter's object identifier as a little-endian u32 at trailer +0 |
+| 18 | 4 | `measure` | `u32` | little | spec | the operand count stands at trailer +22 |
 | 22 | 2 | `operand_count` | `u16` | little | spec | the operand count stands at trailer +22 |
 | 24 | 4 | `word` | `u32` | little | spec | the u32 at trailer +24 |
 | 28 | 2 | `flag` | `u16` | little | spec | Before 10000 the u16 at trailer +28 is a separate word |
@@ -5065,7 +5057,6 @@ Parsed by:
 Unstated regions:
 
 - `4..18` (14 B): Fourteen bytes.
-- `18..22` (4 B): The relation code of the measure, two bytes before its place in later files.
 
 ## `sketch_external_handle_block_54`
 
@@ -5546,6 +5537,120 @@ Unstated regions:
 - `60..68` (8 B): The first two identifiers of the object the class tag opens (DR-1179).
 - `72..76` (4 B): The third identifier of the object the class tag opens (DR-1179).
 
+## `corner_relief_round_parameters`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 62 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `0` · value `0` |
+| 30 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 34 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 38 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 42 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `2` |
+| 54 | 8 | `radius` | `f64` | little | spec | the radius in metres |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..30` (14 B): No reader checks these bytes (EV-247).
+- `46..54` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_round_parameters_long`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 64 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `0` · value `0` |
+| 32 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 36 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 40 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 44 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `2` |
+| 56 | 8 | `radius` | `f64` | little | spec | the radius in metres |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..32` (16 B): No reader checks these bytes (EV-247).
+- `48..56` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_square_parameters`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 78 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `1` · value `1` |
+| 38 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 42 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 46 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 50 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `3` |
+| 62 | 8 | `width` | `f64` | little | spec | the width in metres |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..38` (22 B): No reader checks these bytes (EV-247).
+- `54..62` (8 B): The meaning of the f64 is open (EV-247).
+- `70..78` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_tear_parameters`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 46 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `3` · value `3` |
+| 22 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 26 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 30 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 34 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..22` (6 B): No reader checks these bytes (EV-247).
+- `38..46` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_bend_component`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 93 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `component_tag` | `u16` | little | spec | the class tag of the unit component |
+| 2 | 2 | `form` | `u16` | little | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes · value `2` |
+| 6 | 39 | `zeros_first` | `bytes[39]` | n/a | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes |
+| 45 | 16 | `ff_run` | `bytes[16]` | n/a | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes |
+| 61 | 20 | `zeros_second` | `bytes[20]` | n/a | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes |
+| 81 | 4 | `version` | `u32` | little | spec | the u32 version number |
+| 85 | 4 | `feature` | `u32` | little | spec | the u32 object identifier of the bend |
+
+Unstated regions:
+
+- `4..6` (2 B): The flag word of the unit component; the reader does not check it.
+- `89..93` (4 B): The time stamp of the bend; the reader does not check it.
+
 ## `block_definition_identity`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 20 B
@@ -5889,7 +5994,8 @@ Parsed by:
 | 0 | 14 | `zeros` | `bytes[14]` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 | 14 | 2 | `flag` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 | 16 | 4 | `relation_type` | `u32` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
-| 20 | 4 | `second` | `u32` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
+| 20 | 2 | `operand_count` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
+| 22 | 2 | `row_flag` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 | 24 | 2 | `third` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 | 26 | 4 | `last` | `u32` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 
@@ -5912,6 +6018,26 @@ Parsed by:
 | 74 | 8 | `operand_ff` | `bytes[8]` | little | spec | Each relation in this form is 126 bytes |
 | 82 | 24 | `tail_zeros` | `bytes[24]` | little | spec | Each relation in this form is 126 bytes |
 | 106 | 20 | `member_data` | `bytes[20]` | little | spec | Each relation in this form is 126 bytes |
+
+## `sketch_group_member`
+
+Spec §Sketch objects · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `entry` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 2 | 2 | `previous` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 4 | 2 | `next` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 6 | 2 | `own` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 8 | 2 | `step` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 10 | 2 | `one` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 12 | 2 | `first_steps` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 14 | 2 | `zero` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 16 | 2 | `second_steps` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 18 | 2 | `last_zero` | `u16` | little | spec | each followed by a 20-byte group member record |
 
 ## `compact_mirror_plane_tail`
 
@@ -6195,8 +6321,8 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `angle` | `f64` | little | spec | Radians. |
 | 8 | 8 | `constant` | `f64` | little | spec | The f64 0.5. |
-| 16 | 8 | `length` | `f64` | little | spec | an f64 length in metres that equals the child's `D8` and `D9` |
-| 24 | 8 | `length_repeat` | `f64` | little | spec | the same f64 again |
+| 16 | 8 | `first_length` | `f64` | little | spec | Metres. Equal to the second length where the first flag is 1. |
+| 24 | 8 | `radius` | `f64` | little | spec | Metres. |
 | 32 | 4 | `first_flag` | `u32` | little | spec | The word at +32 is `0` or `1` |
 | 36 | 4 | `zero_word` | `u32` | little | spec | the word at +36 is `0` · value `0` |
 | 40 | 4 | `bend_position` | `u32` | little | spec | 1 is material inside the plane of the edge, 2 is material outside it. |
@@ -6440,7 +6566,7 @@ Parsed by:
 | 20 | 4 | `first_word` | `u32` | little | spec | Two other little-endian u32 can stand in place of the two i32 `-12345` of a named block |
 | 24 | 4 | `second_word` | `u32` | little | spec | Two other little-endian u32 can stand in place of the two i32 `-12345` of a named block |
 | 28 | 4 | `reserved` | `u32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes · value `0` |
-| 32 | 4 | `version` | `u32` | little | spec | when its version word is a multiple of 100 from 4400 |
+| 32 | 4 | `version` | `u32` | little | spec | when its version word is a multiple of 100 from 3000 |
 | 36 | 18 | `tail` | `bytes[18]` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes |
 
 Unstated regions:
@@ -6483,7 +6609,7 @@ Parsed by:
 | 20 | 4 | `first_sentinel` | `i32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `-12345` |
 | 24 | 4 | `second_sentinel` | `i32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `-12345` |
 | 28 | 4 | `reserved` | `u32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `0` |
-| 32 | 4 | `version` | `u32` | little | spec | its version word can be a multiple of 100 from 4400 |
+| 32 | 4 | `version` | `u32` | little | spec | its version word can be a multiple of 100 from 3000 |
 
 ## `up_to_surface_short_tail`
 
@@ -6568,7 +6694,7 @@ Parsed by:
 
 Spec §In-context references · layout: byte offsets · size: 58 B
 
-The bytes after the moCompEdge_c of a fillet's radius entry in a file of swVersion 6000 to 9000.
+The bytes after the moCompEdge_c of a fillet's radius entry in a file of swVersion 6000 to 9000, and in some files of swVersion 5000.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/fillet_tail.rs`
@@ -6581,7 +6707,7 @@ Parsed by:
 
 Spec §In-context references · layout: byte offsets · size: 35 B
 
-A fillet's end block in a file of swVersion 7000 to 9000; a file of swVersion 6000 writes its first 26 bytes.
+A fillet's end block in a file of swVersion 7000 to 9000; a file of swVersion 6000, and some files of swVersion 5000, write its first 26 bytes.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/fillet_tail.rs`
@@ -6783,6 +6909,39 @@ Cross-checked against code:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — The second table starts after the first table and the u32 that a nonzero count adds.
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — The next object opens at the end of the second table, which places the end of the block tail.
 
+## `sketch_pattern_reference_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 54 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/patterns/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `zero_prefix` | `bytes[12]` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
+| 12 | 4 | `kind` | `u32` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
+| 16 | 2 | `separator` | `u16` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
+| 18 | 24 | `point` | `f64[3]` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
+| 42 | 12 | `zero_tail` | `bytes[12]` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
+
+## `sketch_pattern_signed_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 58 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/patterns/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `zero_prefix` | `bytes[12]` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 12 | 4 | `minus_one` | `bytes[4]` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. · value `[255, 255, 255, 255]` |
+| 16 | 4 | `kind` | `u32` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 20 | 2 | `separator` | `u16` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 22 | 8 | `x` | `f64` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 30 | 8 | `y` | `f64` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 38 | 8 | `z` | `f64` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 46 | 12 | `zero_tail` | `bytes[12]` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+
 ## `three_sentinel_box_block`
 
 Spec §In-context references · layout: byte offsets · size: 64 B
@@ -6812,6 +6971,514 @@ Parsed by:
 | 0 | 1 | `flag` | `u8` | little | spec | a flag byte, two i32 `-1` and six zero bytes |
 | 1 | 8 | `minus_ones` | `bytes[8]` | little | spec | a flag byte, two i32 `-1` and six zero bytes · value `[255, 255, 255, 255, 255, 255, 255, 255]` |
 | 9 | 6 | `zeros` | `bytes[6]` | little | spec | a flag byte, two i32 `-1` and six zero bytes |
+
+## `macro_mesh_vertex`
+
+Spec §2.3 · layout: byte offsets · size: 28 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/macro_meshes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `count` | `u32` | little | spec | A vertex record is a little-endian u32 `3` and three little-endian f64, the coordinates in metres in the space of the model · value `3` |
+| 4 | 24 | `coordinates` | `f64[3]` | little | spec | A vertex record is a little-endian u32 `3` and three little-endian f64, the coordinates in metres in the space of the model |
+
+## `macro_mesh_face`
+
+Spec §2.3 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/macro_meshes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `count` | `u32` | little | spec | A triangle record is a little-endian u32 `3` and three little-endian u32, the zero-based positions of its vertices · value `3` |
+| 4 | 12 | `vertices` | `u32[3]` | little | spec | A triangle record is a little-endian u32 `3` and three little-endian u32, the zero-based positions of its vertices |
+
+## `held_line`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 100 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/reader.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `run` | `bytes[12]` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line · value `[199, 207, 255, 255, 199, 207, 255, 255, 199, 207, 255, 255]` |
+| 12 | 4 | `zero` | `u32` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line |
+| 16 | 4 | `version` | `u32` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line |
+| 20 | 12 | `zeros` | `bytes[12]` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line |
+| 32 | 4 | `minus_one` | `bytes[4]` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line · value `[255, 255, 255, 255]` |
+| 36 | 8 | `tail_zeros` | `bytes[8]` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line |
+| 44 | 56 | `line` | `f64[7]` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line |
+
+## `held_line_short`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 96 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/reader.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `run` | `bytes[12]` | little | spec | A short form writes twenty zero bytes after the version and then the line |
+| 12 | 4 | `zero` | `u32` | little | spec | A short form writes twenty zero bytes after the version and then the line |
+| 16 | 4 | `version` | `u32` | little | spec | A short form writes twenty zero bytes after the version and then the line |
+| 20 | 20 | `zeros` | `bytes[20]` | little | spec | A short form writes twenty zero bytes after the version and then the line |
+| 40 | 56 | `line` | `f64[7]` | little | spec | A short form writes twenty zero bytes after the version and then the line |
+
+## `held_line_old`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 88 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/reader.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `run` | `bytes[8]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line · value `[199, 207, 255, 255, 199, 207, 255, 255]` |
+| 8 | 4 | `zero` | `u32` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line |
+| 12 | 4 | `version` | `u32` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line |
+| 16 | 16 | `zeros` | `bytes[16]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line |
+| 32 | 56 | `line` | `f64[7]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line |
+
+## `flex_data`
+
+Spec §2 · layout: byte offsets · size: 136 B
+
+Offsets begin after the eight zero bytes of the last body of the moBendingData_c and a u16 0. Lengths use metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/flex.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `origin` | `f64[3]` | little | spec | its origin, three f64 |
+| 24 | 72 | `axes` | `f64[9]` | little | spec | the directions of three axes at +24 |
+| 96 | 8 | `angle` | `f64` | little | spec | the angle in radians at +96 |
+| 104 | 8 | `length` | `f64` | little | spec | the length between the trim planes at +104 |
+| 112 | 4 | `kind` | `u32` | little | spec | a little-endian u32 kind at +112 |
+| 116 | 8 | `below` | `f64` | little | spec | the distance from the origin back to the first trim plane at +116 |
+| 124 | 8 | `above` | `f64` | little | spec | the distance from the origin on to the second one at +124 |
+| 132 | 4 | `word` | `u32` | little | spec | u32 `1` at +132 · value `1` |
+
+## `flex_tail`
+
+Spec §2 · layout: byte offsets · size: 26 B
+
+Offsets begin 26 bytes before the next feature object. Lengths use metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/flex.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `word` | `u32` | little | spec | u32 `1`, the two trims as signed f64 · value `1` |
+| 4 | 16 | `trims` | `f64[2]` | little | spec | u32 `1`, the two trims as signed f64 |
+| 20 | 4 | `last` | `u32` | little | spec | u32 `3` and u16 `0` · value `3` |
+| 24 | 2 | `zero` | `bytes[2]` | little | spec | u32 `3` and u16 `0` · value `[0, 0]` |
+
+## `listed_document_tail`
+
+Spec §11.9 · layout: byte offsets · size: 27 B
+
+Offsets are from the end of the document name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/documents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 24 | 3 | `configuration` | `bytes[3]` | little | spec | the configuration name (framed string) · value `[255, 254, 255]` |
+
+Unstated regions:
+
+- `0..24` (24 B): The spec gives no field here.
+
+## `listed_document_end`
+
+Spec §11.9 · layout: byte offsets · size: 12 B
+
+Offsets are from the end of the configuration name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/documents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `number` | `u32` | little | spec | a u32 number, often `0xffffffff` |
+
+Unstated regions:
+
+- `4..12` (8 B): The spec gives no field here.
+
+## `listed_root_tail`
+
+Spec §11.9 · layout: byte offsets · size: 22 B
+
+Offsets are from the end of the name of the assembly. The count is absent when the list flag is 0.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 7 | 1 | `form` | `u8` | little | spec | the form byte `40` or `c0` |
+| 16 | 4 | `lists` | `u32` | little | spec | and the list flag |
+| 20 | 2 | `count` | `u16` | little | spec | a u16 entry count |
+
+Unstated regions:
+
+- `0..7` (7 B): The spec gives no field here.
+- `8..16` (8 B): The spec gives no field here.
+
+## `listed_root_tail_short`
+
+Spec §11.9 · layout: byte offsets · size: 18 B
+
+Offsets are from the end of the name of the assembly. The count is absent when the list flag is 0.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 7 | 1 | `form` | `u8` | little | spec | the form byte `40` or `c0` |
+| 12 | 4 | `lists` | `u32` | little | spec | and the list flag |
+| 16 | 2 | `count` | `u16` | little | spec | a u16 entry count |
+
+Unstated regions:
+
+- `0..7` (7 B): The spec gives no field here.
+- `8..12` (4 B): The spec gives no field here.
+
+## `listed_entry_name_tail`
+
+Spec §11.9 · layout: byte offsets · size: 41 B
+
+Offsets are from the end of the name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 3 | `zeros` | `bytes[3]` | little | spec | three zero bytes · value `[0, 0, 0]` |
+| 7 | 1 | `form` | `u8` | little | spec | the form byte `40` or `c0` |
+| 8 | 4 | `source_id` | `u32` | little | spec | the u32 identifier |
+| 40 | 1 | `message` | `u8` | little | spec | the message flag |
+
+Unstated regions:
+
+- `0..4` (4 B): The spec gives no field here.
+- `12..40` (28 B): The spec gives no field here.
+
+## `listed_entry_name_tail_short`
+
+Spec §11.9 · layout: byte offsets · size: 37 B
+
+Offsets are from the end of the name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 3 | `zeros` | `bytes[3]` | little | spec | three zero bytes · value `[0, 0, 0]` |
+| 7 | 1 | `form` | `u8` | little | spec | the form byte `40` or `c0` |
+| 8 | 4 | `source_id` | `u32` | little | spec | the u32 identifier |
+| 36 | 1 | `message` | `u8` | little | spec | the message flag |
+
+Unstated regions:
+
+- `0..4` (4 B): The spec gives no field here.
+- `12..36` (24 B): The spec gives no field here.
+
+## `listed_entry_message_tail`
+
+Spec §11.9 · layout: byte offsets · size: 33 B
+
+Offsets are from the end of the message, or of the name tail when there is no message.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 30 | 3 | `comment` | `bytes[3]` | little | spec | The comment (framed string, often empty) · value `[255, 254, 255]` |
+
+Unstated regions:
+
+- `0..30` (30 B): The spec gives no field here.
+
+## `listed_component_comment_tail`
+
+Spec §11.9 · layout: byte offsets · size: 57 B
+
+Offsets are from the end of the comment.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 54 | 1 | `mark` | `u8` | little | spec | a mark byte `0` or `2` |
+| 55 | 1 | `zero` | `u8` | little | spec | a zero byte · value `0` |
+| 56 | 1 | `one` | `u8` | little | spec | and a byte `1` · value `1` |
+
+Unstated regions:
+
+- `0..54` (54 B): The spec gives no field here.
+
+## `listed_component_comment_tail_short`
+
+Spec §11.9 · layout: byte offsets · size: 47 B
+
+Offsets are from the end of the comment.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 42 | 4 | `mark` | `bytes[4]` | little | spec | has four `ff` bytes · value `[255, 255, 255, 255]` |
+| 46 | 1 | `one` | `u8` | little | spec | and a byte `1` · value `1` |
+
+Unstated regions:
+
+- `0..42` (42 B): The spec gives no field here.
+
+## `listed_component_placement`
+
+Spec §11.9 · layout: byte offsets · size: 33 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `turned` | `u8` | little | spec | With the rotation flag `0` · value `0` |
+| 1 | 24 | `translation` | `f64[3]` | little | spec | the translation (three f64) in metres |
+| 25 | 8 | `scale` | `f64` | little | spec | the f64 scale `1` |
+
+## `listed_component_placement_turned`
+
+Spec §11.9 · layout: byte offsets · size: 105 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `turned` | `u8` | little | spec | With the rotation flag `1` · value `1` |
+| 1 | 72 | `rotation` | `f64[9]` | little | spec | nine f64 come first |
+| 73 | 24 | `translation` | `f64[3]` | little | spec | the translation (three f64) in metres |
+| 97 | 8 | `scale` | `f64` | little | spec | the f64 scale `1` |
+
+## `listed_component_box_absent`
+
+Spec §11.9 · layout: byte offsets · size: 2 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `flag` | `bytes[2]` | little | spec | the bytes `00 00` · value `[0, 0]` |
+
+## `listed_component_box`
+
+Spec §11.9 · layout: byte offsets · size: 82 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `flag` | `bytes[2]` | little | spec | or `00 01` and ten f64 · value `[0, 1]` |
+| 2 | 80 | `values` | `f64[10]` | little | spec | or `00 01` and ten f64 |
+
+## `listed_component_document_tail`
+
+Spec §11.9 · layout: byte offsets · size: 11 B
+
+Offsets are from the end of the object reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 3 | `configuration` | `bytes[3]` | little | spec | The configuration name (framed string) · value `[255, 254, 255]` |
+
+Unstated regions:
+
+- `0..8` (8 B): The spec gives no field here.
+
+## `listed_component_configuration_tail`
+
+Spec §11.9 · layout: byte offsets · size: 14 B
+
+Offsets are from the end of the configuration name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 10 | 4 | `stamp` | `u32` | little | spec | the u32 component stamp |
+
+Unstated regions:
+
+- `0..10` (10 B): The spec gives no field here.
+
+## `managed_component_state`
+
+Spec §11.9 · layout: byte offsets · size: 40 B
+
+The display state name follows the words.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/states.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `visibility` | `u32` | little | spec | the visibility words |
+| 8 | 4 | `shown` | `u32` | little | spec | the visibility words |
+| 16 | 4 | `resolution` | `u32` | little | spec | The resolution word |
+| 20 | 4 | `suppressed` | `u32` | little | spec | The suppression word |
+| 24 | 4 | `zero` | `u32` | little | spec | The last four are `0`, `6`, `1`, `0` · value `0` |
+| 28 | 4 | `six` | `u32` | little | spec | The last four are `0`, `6`, `1`, `0` · value `6` |
+| 32 | 4 | `one` | `u32` | little | spec | The last four are `0`, `6`, `1`, `0` · value `1` |
+| 36 | 4 | `end` | `u32` | little | spec | The last four are `0`, `6`, `1`, `0` · value `0` |
+
+Unstated regions:
+
+- `4..8` (4 B): Word 1 is open (AS-5315).
+- `12..16` (4 B): Word 3 is open (AS-5315).
+
+## `managed_component_display_tail`
+
+Spec §11.9 · layout: byte offsets · size: 22 B
+
+Offsets are from the end of the display state name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/states.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 2 | `component` | `u16` | little | spec | and a `moContextChainComponent_c` object follow |
+
+Unstated regions:
+
+- `0..20` (20 B): The spec gives no field here.
+
+## `managed_component_display_tail_short`
+
+Spec §11.9 · layout: byte offsets · size: 18 B
+
+Offsets are from the end of the display state name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/states.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 2 | `component` | `u16` | little | spec | and a `moContextChainComponent_c` object follow |
+
+Unstated regions:
+
+- `0..16` (16 B): The spec gives no field here.
+
+## `managed_component_display_tail_bare`
+
+Spec §11.9 · layout: byte offsets · size: 6 B
+
+Offsets are from the end of the display state name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/states.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 2 | `component` | `u16` | little | spec | and a `moContextChainComponent_c` object follow |
+
+Unstated regions:
+
+- `0..4` (4 B): The spec gives no field here.
+
+## `managed_component_assembly_tail`
+
+Spec §11.9 · layout: byte offsets · size: 7 B
+
+Offsets are from the end of the title of the assembly.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/states.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `kind` | `u16` | little | spec | with the u16 `3` · value `3` |
+
+Unstated regions:
+
+- `2..7` (5 B): The spec gives no field here.
+
+## `managed_component_feature_tail`
+
+Spec §11.9 · layout: byte offsets · size: 9 B
+
+Offsets are from the end of the framed string.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/states.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 5 | 4 | `source_id` | `u32` | little | spec | which ends with the u32 identifier |
+
+Unstated regions:
+
+- `0..5` (5 B): The spec gives no field here.
+
+## `face_move_lead`
+
+Spec §2.3 · layout: byte offsets · size: 16 B
+
+The words of a face move before its first face.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/face_moves.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `motion` | `u32` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces |
+| 4 | 2 | `zero` | `u16` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces · value `0` |
+| 6 | 4 | `reversed` | `u32` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces |
+| 10 | 4 | `one` | `u32` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces · value `1` |
+| 14 | 2 | `face_count` | `u16` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces |
+
+## `face_move_frame_tail`
+
+Spec §2.3 · layout: byte offsets · size: 200 B
+
+The frame of a face move from its rotation to the bytes that close it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/face_moves.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 72 | `rotation` | `f64[9]` | little | spec | a rotation (nine f64) and, after u32 `0`, a translation (three f64), all in metres |
+| 72 | 4 | `zero` | `u32` | little | spec | a rotation (nine f64) and, after u32 `0`, a translation (three f64), all in metres · value `0` |
+| 76 | 24 | `translation` | `f64[3]` | little | spec | a rotation (nine f64) and, after u32 `0`, a translation (three f64), all in metres |
+| 186 | 14 | `end` | `bytes[14]` | little | spec | `03 02` and twelve zero bytes stand 186 bytes after the start of the rotation · value `[3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+
+Unstated regions:
+
+- `100..186` (86 B): Undecoded bytes between the translation and the closing bytes.
 
 ## Not tabulated
 

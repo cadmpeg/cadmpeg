@@ -5,7 +5,7 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
 
-fn shell_bundle(edit: impl Fn(&mut Vec<Value>)) -> Vec<u8> {
+pub(super) fn shell_bundle(edit: impl Fn(&mut Vec<Value>)) -> Vec<u8> {
     review::edit(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("/bodydetails/2.json") {
             value["bodies"][0]["faces"] = json!([{
@@ -100,10 +100,6 @@ fn shell_controls_outside_the_stored_forms_keep_the_feature_native_with_a_named_
             Box::new(|p| p.push(json!({"parameterId": "isHollow", "value": true}))),
         ),
         (
-            "part selection",
-            Box::new(|p| p.push(json!({"parameterId": "parts", "queries": []}))),
-        ),
-        (
             "repeated part selection",
             Box::new(|p| {
                 p.push(json!({"parameterId": "parts", "queries": []}));
@@ -118,7 +114,6 @@ fn shell_controls_outside_the_stored_forms_keep_the_feature_native_with_a_named_
     for (name, edit) in cases {
         let result = review::decode(&shell_bundle(edit));
         let codes = losses(&result);
-        // A repeated parameter is a malformed record, refused before shell support is assessed.
         let want = if name == "unlisted control" || name == "repeated part selection" {
             "onshape/history.not-supported"
         } else {

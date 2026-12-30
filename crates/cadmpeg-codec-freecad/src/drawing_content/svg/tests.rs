@@ -43,6 +43,33 @@ fn normalizes_lines_rectangles_paths_and_resolved_text() {
     assert_eq!(geometry.texts[0].text, "Resolved title");
     assert_eq!(geometry.texts[0].position, [115.0, 19.0]);
     assert_eq!(geometry.texts[0].height.unwrap().get(), 4.0);
+    assert_eq!(field(&geometry.texts[0]), Some("Title"));
+}
+
+fn field(text: &TemplateText) -> Option<&str> {
+    text.field.as_ref().map(NonBlankString::as_str)
+}
+
+#[test]
+fn each_text_of_a_field_names_the_field_and_an_unplaced_one_is_named_in_the_loss() {
+    let (geometry, losses) = parse_svg(
+        r#"<text x="1" y="2" freecad:editable="Title">Old</text><text x="3" y="4" freecad:editable="Title">Old</text><text x="5" y="6">Resolved title</text><text x="7" y="8" transform="rotate(90)" freecad:editable="Title">Old</text><text x="9" y="10" freecad:editable="Author">Nobody</text>"#,
+    );
+    assert_eq!(
+        geometry.texts.iter().map(field).collect::<Vec<_>>(),
+        [Some("Title"), Some("Title"), None]
+    );
+    for key in ["Title", "Author"] {
+        let named = format!("SVG text subtree of the editable text {key:?}");
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.message.contains(&named))
+                .count(),
+            1,
+            "{key}"
+        );
+    }
 }
 
 #[test]
@@ -52,6 +79,7 @@ fn text_without_font_size_keeps_content_and_position() {
         panic!("one text")
     };
     assert_eq!(text.text, "cadmpeg CC0");
+    assert_eq!(field(text), None);
     for (actual, expected) in text.position.get().into_iter().zip([10.0, 9.0]) {
         assert!((actual - expected).abs() < EPS_COORDINATE);
     }
@@ -126,7 +154,12 @@ fn stylesheet_effects_refuse_the_whole_template() {
         width: PositiveLength::new(210.0).unwrap(),
         height: PositiveLength::new(297.0).unwrap(),
     };
-    assert!(parse(&xml, &size, &BTreeMap::new(), "Template", &mut Vec::new()).is_err());
+    let error = parse(&xml, &size, &BTreeMap::new(), "Template", &mut Vec::new())
+        .expect_err("stylesheet must refuse the template");
+    assert!(
+        matches!(&error, CodecError::Malformed(message) if message.contains("SVG stylesheet or script")),
+        "{error}"
+    );
 }
 
 #[test]
@@ -154,4 +187,54 @@ fn foreign_spans_have_no_svg_text_projection() {
     assert!(losses.iter().any(|loss| loss
         .message
         .contains("unsupported or invalid SVG text subtree")));
+}
+
+#[test]
+fn path_supports_scientific_notation_coordinates() {
+    let (geometry, losses) = parse_svg(r#"<path d="M 0 0 L 1e-3 10 L 2.5E+1 1e1"/>"#);
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "drawing.template-not-transferred"),
+        "{losses:?}"
+    );
+    assert_eq!(geometry.curves.len(), 2);
+    assert!(
+        matches!(
+            &geometry.curves[0],
+            DrawingCurveGeometry::Line { start, end }
+                if (start[0] - 0.0).abs() < EPS_COORDINATE
+                    && (start[1] - 297.0).abs() < EPS_COORDINATE
+                    && (end[0] - 0.001).abs() < EPS_COORDINATE
+                    && (end[1] - 287.0).abs() < EPS_COORDINATE
+        ),
+        "{:?}",
+        geometry.curves[0]
+    );
+    assert!(
+        matches!(
+            &geometry.curves[1],
+            DrawingCurveGeometry::Line { start, end }
+                if (start[0] - 0.001).abs() < EPS_COORDINATE
+                    && (start[1] - 287.0).abs() < EPS_COORDINATE
+                    && (end[0] - 25.0).abs() < EPS_COORDINATE
+                    && (end[1] - 287.0).abs() < EPS_COORDINATE
+        ),
+        "{:?}",
+        geometry.curves[1]
+    );
+}
+
+#[test]
+fn path_commands_need_no_separator() {
+    let (joined, losses) = parse_svg(r#"<path d="M0 0L10 0ZM0 10L1.e1 10zm5 5h2v3"/>"#);
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "drawing.template-not-transferred"),
+        "{losses:?}"
+    );
+    let (spaced, _) = parse_svg(r#"<path d="M 0 0 L 10 0 Z M 0 10 L 10 10 z m 5 5 h 2 v 3"/>"#);
+    assert_eq!(joined.curves.len(), 6);
+    assert_eq!(joined.curves, spaced.curves);
 }

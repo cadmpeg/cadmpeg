@@ -6,19 +6,16 @@ use expectation::{ExpectationLabel, ReferenceExpectation};
 
 use crate::card::{CardScan, Section};
 
-use crate::directory::{DirectoryEntry, SeqIndex};
+use crate::directory::{card_sequence, DirectoryEntry, SeqIndex};
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
 use cadmpeg_core::graph::keyed_cycles;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::{btree_map::Entry, BTreeMap};
-
-/// The largest sequence address representable by an IGES pointer constant.
-// resource-cap: MAX_POINTER_SEQUENCE = 1
-const MAX_POINTER_SEQUENCE: i64 = 9_999_999;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -43,7 +40,6 @@ enum Resolution {
 }
 
 impl Resolution {
-    /// The report vocabulary this resolution is named by, everywhere it is named.
     const fn key(self) -> &'static str {
         match self {
             Self::Resolved(_) => "resolved",
@@ -126,23 +122,8 @@ pub(crate) struct ReferenceEdge {
     expected: ReferenceExpectation,
 }
 
-struct TargetId(u32);
-
-impl std::fmt::Display for TargetId {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "iges:entity:directory#{}", self.0)
-    }
-}
-
-impl Serialize for TargetId {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
 impl Serialize for ReferenceEdge {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Members in ascending key order need no reordering by the canonical writer.
         #[derive(Serialize)]
         struct Wire<'a> {
             expected: &'a ReferenceExpectation,
@@ -151,7 +132,7 @@ impl Serialize for ReferenceEdge {
             parameter_index: Option<usize>,
             raw_pointer: i64,
             resolution: Resolution,
-            target: Option<TargetId>,
+            target: Option<crate::ids::DirectoryId>,
         }
         Wire {
             expected: &self.expected,
@@ -159,7 +140,10 @@ impl Serialize for ReferenceEdge {
             parameter_index: self.origin.parameter_index(),
             raw_pointer: self.raw_pointer,
             resolution: self.resolution,
-            target: self.resolution.target_sequence().map(TargetId),
+            target: self
+                .resolution
+                .target_sequence()
+                .map(crate::ids::DirectoryId),
         }
         .serialize(serializer)
     }
@@ -182,11 +166,63 @@ impl ReferenceEdge {
     }
 }
 
+/// A pointer field, which states the sequence of its target or the negative
+/// of that sequence.
 #[derive(Debug, Clone, Copy)]
-struct Candidate {
-    kind: ReferenceKind,
-    raw_pointer: i64,
-    target_sequence: Option<u32>,
+pub(crate) enum Pointer {
+    Sequence(i64),
+    Negated(i64),
+}
+
+impl From<i64> for Pointer {
+    fn from(value: i64) -> Self {
+        Self::Sequence(value)
+    }
+}
+
+impl Pointer {
+    fn raw(self) -> i64 {
+        match self {
+            Self::Sequence(value) | Self::Negated(value) => value,
+        }
+    }
+
+    fn sequence(self) -> Option<u32> {
+        match self {
+            Self::Sequence(value) => card_sequence(value),
+            Self::Negated(value) => card_sequence(value.checked_neg()?),
+        }
+    }
+
+    fn edge(
+        self,
+        origin: ReferenceOrigin,
+        directory: &SeqIndex<&DirectoryEntry>,
+        expected: ReferenceExpectation,
+        accepts: impl FnOnce(&ReferenceExpectation, &DirectoryEntry) -> bool,
+    ) -> ReferenceEdge {
+        let sequence = self.sequence();
+        let target = sequence.and_then(|sequence| directory.get(sequence).copied());
+        ReferenceEdge {
+            origin,
+            raw_pointer: self.raw(),
+            resolution: classify(sequence, target, |target| accepts(&expected, target)),
+            expected,
+        }
+    }
+}
+
+fn append_edges(
+    graph: &mut BTreeMap<u32, Vec<ReferenceEdge>>,
+    source: u32,
+    mut edges: Vec<ReferenceEdge>,
+) {
+    match graph.entry(source) {
+        Entry::Vacant(slot) => {
+            slot.insert(edges);
+        }
+        Entry::Occupied(mut slot) => slot.get_mut().append(&mut edges),
+    }
 }
 
 pub(crate) struct ParameterResolver<'a> {
@@ -202,88 +238,52 @@ impl<'a> ParameterResolver<'a> {
         }
     }
 
-    /// Resolves a raw pointer to its target sequence, recording the
-    /// reference edge. Link builders pass raw pointer fields unguarded.
     pub(crate) fn resolve(
         &self,
         source: u32,
         parameter_index: usize,
-        raw_pointer: i64,
+        pointer: impl Into<Pointer>,
         expected: ReferenceExpectation,
         accepts: impl FnOnce(&DirectoryEntry) -> bool,
     ) -> Option<u32> {
-        self.resolve_sequence(
-            source,
-            parameter_index,
-            raw_pointer,
-            positive_pointer_sequence(raw_pointer),
-            expected,
-            accepts,
-        )
+        self.resolve_expected(source, parameter_index, pointer, expected, |_, target| {
+            accepts(target)
+        })
     }
 
-    pub(crate) fn resolve_negative(
+    fn resolve_expected(
         &self,
         source: u32,
         parameter_index: usize,
-        raw_pointer: i64,
+        pointer: impl Into<Pointer>,
         expected: ReferenceExpectation,
-        accepts: impl FnOnce(&DirectoryEntry) -> bool,
+        accepts: impl FnOnce(&ReferenceExpectation, &DirectoryEntry) -> bool,
     ) -> Option<u32> {
-        self.resolve_sequence(
-            source,
-            parameter_index,
-            raw_pointer,
-            negative_pointer_sequence(raw_pointer),
-            expected,
-            accepts,
-        )
-    }
-
-    /// Records the reference edge of `raw_pointer` to `target_sequence`. A zero
-    /// raw pointer resolves to `None` before any edge is recorded or predicate
-    /// runs.
-    fn resolve_sequence(
-        &self,
-        source: u32,
-        parameter_index: usize,
-        raw_pointer: i64,
-        target_sequence: Option<u32>,
-        expected: ReferenceExpectation,
-        accepts: impl FnOnce(&DirectoryEntry) -> bool,
-    ) -> Option<u32> {
-        if raw_pointer == 0 {
+        let pointer = pointer.into();
+        if pointer.raw() == 0 {
             return None;
         }
-        let target = target_sequence.and_then(|sequence| self.directory.get(sequence).copied());
-        let resolution = classify(target_sequence, target, accepts);
-        let mut graph = self.edges.borrow_mut();
-
-        let edges = match graph.entry(source) {
-            Entry::Vacant(slot) => slot.insert(Vec::new()),
-            Entry::Occupied(slot) => slot.into_mut(),
+        let origin = ReferenceOrigin::Parameter {
+            index: parameter_index,
         };
-
-        edges.push(ReferenceEdge {
-            origin: ReferenceOrigin::Parameter {
-                index: parameter_index,
-            },
-            raw_pointer,
-            resolution,
-            expected,
-        });
+        let edge = pointer.edge(origin, &self.directory, expected, accepts);
+        let resolution = edge.resolution;
+        self.edges
+            .borrow_mut()
+            .entry(source)
+            .or_default()
+            .push(edge);
         match resolution {
             Resolution::Resolved(sequence) => Some(sequence),
             _ => None,
         }
     }
 
-    fn resolve_typed_sequence(
+    pub(crate) fn resolve_type(
         &self,
         source: u32,
         parameter_index: usize,
-        raw_pointer: i64,
-        target_sequence: Option<u32>,
+        pointer: impl Into<Pointer>,
         entity_type: i64,
         forms: &[i64],
     ) -> Option<u32> {
@@ -291,52 +291,24 @@ impl<'a> ParameterResolver<'a> {
             entity_type,
             forms: forms.to_vec(),
         };
-        self.resolve_sequence(
+        self.resolve_named(source, parameter_index, pointer, expected)
+    }
+
+    /// Resolves a pointer to a target of a type and a form that `expected`
+    /// spells out.
+    pub(crate) fn resolve_named(
+        &self,
+        source: u32,
+        parameter_index: usize,
+        pointer: impl Into<Pointer>,
+        expected: ReferenceExpectation,
+    ) -> Option<u32> {
+        self.resolve_expected(
             source,
             parameter_index,
-            raw_pointer,
-            target_sequence,
+            pointer,
             expected,
-            |target| {
-                target.entity_type == entity_type
-                    && (forms.is_empty() || forms.contains(&target.form))
-            },
-        )
-    }
-
-    pub(crate) fn resolve_type(
-        &self,
-        source: u32,
-        parameter_index: usize,
-        raw_pointer: i64,
-        entity_type: i64,
-        forms: &[i64],
-    ) -> Option<u32> {
-        self.resolve_typed_sequence(
-            source,
-            parameter_index,
-            raw_pointer,
-            positive_pointer_sequence(raw_pointer),
-            entity_type,
-            forms,
-        )
-    }
-
-    pub(crate) fn resolve_negative_type(
-        &self,
-        source: u32,
-        parameter_index: usize,
-        raw_pointer: i64,
-        entity_type: i64,
-        forms: &[i64],
-    ) -> Option<u32> {
-        self.resolve_typed_sequence(
-            source,
-            parameter_index,
-            raw_pointer,
-            negative_pointer_sequence(raw_pointer),
-            entity_type,
-            forms,
+            ReferenceExpectation::names,
         )
     }
 
@@ -364,118 +336,53 @@ impl<'a> ParameterResolver<'a> {
         parameter_index: usize,
         raw_pointer: i64,
         types: (i64, i64, &[i64]),
-        accepts: impl FnOnce(&DirectoryEntry) -> bool,
     ) -> Option<ReferenceEdge> {
         if raw_pointer == 0 {
             return None;
         }
         let (first, second, rest) = types;
-        let target_sequence = positive_pointer_sequence(raw_pointer);
-        let target = target_sequence.and_then(|sequence| directory.get(sequence).copied());
-        let resolution = classify(target_sequence, target, accepts);
-        Some(ReferenceEdge {
-            origin: ReferenceOrigin::Parameter {
-                index: parameter_index,
-            },
-            raw_pointer,
-            resolution,
-            expected: ReferenceExpectation::AnyOf {
-                first,
-                second,
-                rest: rest.to_vec(),
-            },
-        })
+        let origin = ReferenceOrigin::Parameter {
+            index: parameter_index,
+        };
+        let expected = ReferenceExpectation::AnyOf {
+            first,
+            second,
+            rest: rest.to_vec(),
+        };
+        let pointer = Pointer::from(raw_pointer);
+        Some(pointer.edge(origin, directory, expected, ReferenceExpectation::names))
     }
 
-    pub(crate) fn push_edges(&self, source: u32, mut new_edges: Vec<ReferenceEdge>) {
-        if new_edges.is_empty() {
-            return;
-        }
-        let mut graph = self.edges.borrow_mut();
-        match graph.entry(source) {
-            Entry::Vacant(slot) => {
-                slot.insert(new_edges);
-            }
-            Entry::Occupied(mut slot) => {
-                slot.get_mut().append(&mut new_edges);
-            }
+    pub(crate) fn push_edges(&self, source: u32, new_edges: Vec<ReferenceEdge>) {
+        if !new_edges.is_empty() {
+            append_edges(&mut self.edges.borrow_mut(), source, new_edges);
         }
     }
 
     pub(crate) fn append_to(self, graph: &mut BTreeMap<u32, Vec<ReferenceEdge>>) {
-        for (source, mut edges) in self.edges.into_inner() {
-            match graph.entry(source) {
-                Entry::Vacant(slot) => {
-                    slot.insert(edges);
-                }
-                Entry::Occupied(mut slot) => {
-                    slot.get_mut().append(&mut edges);
-                }
-            }
+        for (source, edges) in self.edges.into_inner() {
+            append_edges(graph, source, edges);
         }
     }
 }
 
-fn negative_candidate(kind: ReferenceKind, raw_pointer: i64) -> Candidate {
-    Candidate {
-        kind,
-        raw_pointer,
-        target_sequence: negative_pointer_sequence(raw_pointer),
-    }
-}
-
-fn positive_candidate(kind: ReferenceKind, raw_pointer: i64) -> Candidate {
-    Candidate {
-        kind,
-        raw_pointer,
-        target_sequence: positive_pointer_sequence(raw_pointer),
-    }
-}
-
-fn positive_pointer_sequence(raw_pointer: i64) -> Option<u32> {
-    if !(1..=MAX_POINTER_SEQUENCE).contains(&raw_pointer) {
-        return None;
-    }
-    u32::try_from(raw_pointer).ok()
-}
-
-fn negative_pointer_sequence(raw_pointer: i64) -> Option<u32> {
-    if raw_pointer >= 0 {
-        return None;
-    }
-    let magnitude = raw_pointer.checked_abs()?;
-    if !(1..=MAX_POINTER_SEQUENCE).contains(&magnitude) {
-        return None;
-    }
-    u32::try_from(magnitude).ok()
-}
-
-fn candidates(entry: &DirectoryEntry) -> impl Iterator<Item = Candidate> {
+fn directory_pointers(entry: &DirectoryEntry) -> impl Iterator<Item = (ReferenceKind, Pointer)> {
+    let negated = |kind, field: Option<i64>| {
+        let value = field.filter(|value| *value < 0)?;
+        Some((kind, Pointer::Negated(value)))
+    };
+    let stated = |kind, field: Option<i64>| {
+        let value = field.filter(|value| *value != 0)?;
+        Some((kind, Pointer::Sequence(value)))
+    };
     [
-        (entry.structure < 0)
-            .then(|| negative_candidate(ReferenceKind::Structure, entry.structure)),
-        entry
-            .line_font
-            .filter(|value| *value < 0)
-            .map(|value| negative_candidate(ReferenceKind::LineFont, value)),
-        entry
-            .level
-            .filter(|value| *value < 0)
-            .map(|value| negative_candidate(ReferenceKind::Level, value)),
-        entry
-            .view
-            .filter(|value| *value != 0)
-            .map(|value| positive_candidate(ReferenceKind::View, value)),
-        (entry.transform != 0)
-            .then(|| positive_candidate(ReferenceKind::Transform, entry.transform)),
-        entry
-            .label_display
-            .filter(|value| *value != 0)
-            .map(|value| positive_candidate(ReferenceKind::LabelDisplay, value)),
-        entry
-            .color
-            .filter(|value| *value < 0)
-            .map(|value| negative_candidate(ReferenceKind::Color, value)),
+        negated(ReferenceKind::Structure, Some(entry.structure)),
+        negated(ReferenceKind::LineFont, entry.line_font),
+        negated(ReferenceKind::Level, entry.level),
+        stated(ReferenceKind::View, entry.view),
+        stated(ReferenceKind::Transform, Some(entry.transform)),
+        stated(ReferenceKind::LabelDisplay, entry.label_display),
+        negated(ReferenceKind::Color, entry.color),
     ]
     .into_iter()
     .flatten()
@@ -502,7 +409,7 @@ fn expected(kind: ReferenceKind, source: &DirectoryEntry) -> ReferenceExpectatio
         },
         ReferenceKind::LineFont => ReferenceExpectation::Type {
             entity_type: 304,
-            forms: Vec::new(),
+            forms: vec![1, 2],
         },
         ReferenceKind::Level => ReferenceExpectation::Type {
             entity_type: 406,
@@ -521,36 +428,29 @@ fn expected(kind: ReferenceKind, source: &DirectoryEntry) -> ReferenceExpectatio
         },
         ReferenceKind::Color => ReferenceExpectation::Type {
             entity_type: 314,
-            forms: Vec::new(),
+            forms: vec![0],
         },
     }
 }
 
-fn accepts(kind: ReferenceKind, source: &DirectoryEntry, target: &DirectoryEntry) -> bool {
-    match kind {
-        ReferenceKind::Structure => match source.entity_type {
-            422 if matches!(source.form, 0..=1) => target.entity_type == 322 && target.form == 0,
-            402 if matches!(source.form, 5001..=9999) => {
-                target.entity_type == 302 && target.form == source.form
-            }
-            entity_type if crate::profile::macro_instance_type(entity_type) => {
-                matches!(target.entity_type, 306 | 416)
-            }
-            _ => false,
-        },
-        ReferenceKind::LineFont => target.entity_type == 304 && matches!(target.form, 1 | 2),
-        ReferenceKind::Level => target.entity_type == 406 && target.form == 1,
-        ReferenceKind::View => {
+/// Whether `target` is what `expected` names for a Directory field of `source`.
+fn accepts(
+    expected: &ReferenceExpectation,
+    source: &DirectoryEntry,
+    target: &DirectoryEntry,
+) -> bool {
+    match expected {
+        ReferenceExpectation::Named(ExpectationLabel::Type302MatchingForm) => {
+            target.entity_type == 302 && target.form == source.form
+        }
+        ReferenceExpectation::Named(ExpectationLabel::Type410OrType402Form3419) => {
             target.entity_type == 410
                 || (target.entity_type == 402 && matches!(target.form, 3 | 4 | 19))
         }
-        ReferenceKind::Transform => target.entity_type == 124,
-        ReferenceKind::LabelDisplay => target.entity_type == 402 && target.form == 5,
-        ReferenceKind::Color => target.entity_type == 314 && target.form == 0,
+        _ => expected.names(target),
     }
 }
 
-/// The entries on a cycle of transformation matrix pointers.
 fn cyclic_transform_nodes(edges: &BTreeMap<u32, Vec<ReferenceEdge>>) -> Vec<u32> {
     let transforms = edges.iter().filter_map(|(&source, edges)| {
         let target = edges
@@ -567,53 +467,25 @@ fn build_entry_edges(
     entry: &DirectoryEntry,
     index: &SeqIndex<&DirectoryEntry>,
 ) -> Vec<ReferenceEdge> {
-    let mut edges = Vec::new();
-    for candidate in candidates(entry) {
-        let target = candidate
-            .target_sequence
-            .and_then(|value| index.get(value).copied());
-        let resolution = classify(candidate.target_sequence, target, |value| {
-            accepts(candidate.kind, entry, value)
-        });
-        let expected = expected(candidate.kind, entry);
-
-        edges.push(ReferenceEdge {
-            origin: ReferenceOrigin::Directory(candidate.kind),
-            raw_pointer: candidate.raw_pointer,
-            resolution,
-            expected,
-        });
-    }
-    edges
+    directory_pointers(entry)
+        .map(|(kind, pointer)| {
+            pointer.edge(
+                ReferenceOrigin::Directory(kind),
+                index,
+                expected(kind, entry),
+                |expected, target| accepts(expected, entry, target),
+            )
+        })
+        .collect()
 }
 
 pub(crate) fn build(directory: &[DirectoryEntry]) -> BTreeMap<u32, Vec<ReferenceEdge>> {
     let index = crate::directory::seq_index(directory.iter());
-    let mut graph = BTreeMap::new();
-    if directory.len() < GRAPH_BUILD_CHUNK {
-        for entry in directory {
-            graph.insert(entry.sequence, build_entry_edges(entry, &index));
-        }
-    } else {
-        let chunks: Vec<_> = directory.chunks(GRAPH_BUILD_CHUNK).collect();
-        let chunk_fn = |at: usize| -> Vec<(u32, Vec<ReferenceEdge>)> {
-            chunks[at]
-                .iter()
-                .map(|entry| (entry.sequence, build_entry_edges(entry, &index)))
-                .collect()
-        };
-        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-            chunks.len(),
-            &chunk_fn,
-            || Some(()),
-            |(): &(), at| chunk_fn(at),
-        );
-        for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
-            for (sequence, edges) in chunk {
-                graph.insert(sequence, edges);
-            }
-        }
-    }
+    let mut graph = Schedule::default()
+        .map_chunks(directory, GRAPH_BUILD_CHUNK, |entry| {
+            (entry.sequence, build_entry_edges(entry, &index))
+        })
+        .collect::<BTreeMap<_, _>>();
     let cyclic = cyclic_transform_nodes(&graph);
     for source in cyclic {
         if let Some(edge) = graph.get_mut(&source).and_then(|edges| {
@@ -706,7 +578,7 @@ pub(crate) fn losses(
         {
             let parameter_location = edge.origin.parameter_index().and_then(|index| {
                 let record = records.get(*source)?;
-                let span = record.tokens().get(index)?.span.start;
+                let span = record.tokens().get(index)?.span_start();
                 let card = u32::try_from(span / 64).ok()?;
                 let sequence = record.line_range.start.checked_add(card)?;
                 let offset = parameter_lines
@@ -719,7 +591,7 @@ pub(crate) fn losses(
             } else {
                 directory_offsets
                     .get(*source)
-                    .map(|offset| (*offset, format!("D{source}")))
+                    .map(|offset| (*offset, format!("D{source}:directory")))
             };
             let message = format!(
                 "IGES Directory Entry D{source} {:?} pointer {} has {} resolution; expected {}",

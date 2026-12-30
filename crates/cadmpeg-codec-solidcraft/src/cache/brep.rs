@@ -10,7 +10,6 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-/// The B-rep schemas this decoder reads.
 pub(super) const SCHEMAS: std::ops::RangeInclusive<u32> = 4..=5;
 
 /// One body slice: the solid, its metadata, and its runtime measures.

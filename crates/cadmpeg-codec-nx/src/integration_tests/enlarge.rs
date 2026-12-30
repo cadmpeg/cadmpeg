@@ -7,8 +7,6 @@ use crate::test_support::set_nx_arena;
 use cadmpeg_core::serde_erase::json;
 
 fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
-    // Independent bounded grammar: two payload references, a compact middle
-    // index, one shifted binary64 and three zero atoms, then four references.
     let mut prefix = vec![selector, 0, 0, 1, 0, 0xf0, 0, 0xf1, 1, 0, 0x80, 0];
     prefix.extend([0, 0, 0, 0, 0, 0, 0xff, 0, 5, 2, 0xa0, 0x4c, 0x4a, 1, 5]);
     prefix.extend([0x2f, 0xf0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -44,7 +42,8 @@ fn enlarge_pipeline_resolves_the_owning_class_without_inventing_face_roles() {
     ));
     assert!(extend.method.is_none());
     let (mut ir, _report, fidelity) = result.into_parts();
-    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
+    let validation =
+        cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
         assert!(native_findings(ctx, &ir).is_empty());
@@ -70,4 +69,28 @@ fn enlarge_pipeline_resolves_the_owning_class_without_inventing_face_roles() {
             .arenas()
             .contains_key("feature_enlarge_construction_envelopes"));
     }
+}
+
+#[test]
+fn enlarge_rejects_ambiguous_duplicated_parameter_class_table() {
+    let mut prefix = vec![3, 0, 0, 1, 0, 0xf0, 0, 0xf1, 1, 0, 0x80, 0];
+    prefix.extend([0, 0, 0, 0, 0, 0, 0xff, 0, 5, 2, 0xa0, 0x4c, 0x4a, 1, 5]);
+    prefix.extend([0x2f, 0xf0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    prefix.extend([1, 3, 8, 2, 0xf0, 2, 0xf0, 3, 0xf0, 4, 0xf0, 5]);
+    prefix.extend([
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0,
+    ]);
+    let part = crate::test_support::test_om::composed_feature_history_payload_with_classes(
+        &[(&[0xff; 4], "ENLARGE", prefix)],
+        &["UGS::MODIFYSRF_isotrim_parms"],
+        &[],
+    );
+    let result = crate::test_support::decode_prt(crate::test_support::test_prt::ug_part_prt(part));
+    assert!(!result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .unwrap()
+        .arenas()
+        .contains_key("feature_enlarge_construction_envelopes"));
 }

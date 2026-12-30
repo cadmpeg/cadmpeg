@@ -22,8 +22,6 @@ pub fn surface_record(head: &str, tokens: Vec<Token>) -> Record {
     record(1, &format!("{head}-surface"), tokens)
 }
 
-/// Runs one framing function over `bytes` with the service decode policy and
-/// reports its failure as a stream error.
 fn framed(
     bytes: &[u8],
     start: usize,
@@ -67,7 +65,7 @@ pub fn frame(
     width: RefWidth,
 ) -> Result<Vec<Record>, StreamError> {
     framed(bytes, start, |ctx| {
-        crate::sab::frame(ctx, bytes, start, limit, width, None)
+        crate::sab::frame(ctx, bytes, start, limit, width)
     })
 }
 
@@ -79,11 +77,10 @@ pub fn frame_history(
     width: RefWidth,
 ) -> Result<Vec<Record>, StreamError> {
     framed(bytes, start, |ctx| {
-        crate::sab::frame_history(ctx, bytes, start, limit, width, None)
+        crate::sab::frame_history(ctx, bytes, start, limit, width)
     })
 }
 
-/// One SAB name chain: each part before the last a sub-identifier.
 fn name_chain(bytes: &mut Vec<u8>, chain: &[&str]) {
     for (index, part) in chain.iter().enumerate() {
         let tag = if index + 1 == chain.len() { 0x0d } else { 0x0e };
@@ -145,4 +142,69 @@ pub fn payload_token_offsets(
         }
     }
     Ok(offsets)
+}
+
+/// The tokens that `text` writes, separated by white space: `{` and `}` open
+/// and close a subtype scope, `T` and `F` are booleans, `L5` is an integer,
+/// `E5` an enum, `P1,2,3` a position, `V1,2,3` a vector, `"name"` a string, a
+/// number with a decimal point a double, and each other word an identifier.
+#[cfg(test)]
+pub(crate) fn tokens(text: &str) -> Vec<Token> {
+    let triple = |rest: &str| -> Option<[f64; 3]> {
+        let lanes: Vec<f64> = rest
+            .split(',')
+            .map(|lane| lane.parse().ok())
+            .collect::<Option<_>>()?;
+        lanes.try_into().ok()
+    };
+    text.split_whitespace()
+        .map(|word| match word {
+            "{" => Token::SubtypeOpen,
+            "}" => Token::SubtypeClose,
+            "T" => Token::True,
+            "F" => Token::False,
+            _ => {
+                let rest = word.get(1..).unwrap_or_default();
+                let tagged = match word.as_bytes()[0] {
+                    b'L' => rest.parse().ok().map(Token::Long),
+                    b'E' => rest.parse().ok().map(Token::Enum),
+                    b'P' => triple(rest).map(Token::Position),
+                    b'V' => triple(rest).map(Token::Vector3),
+                    b'"' => Some(Token::Str(rest.trim_end_matches('"').into())),
+                    _ if word.contains('.') => word.parse().ok().map(Token::Double),
+                    _ => None,
+                };
+                tagged.unwrap_or_else(|| Token::Ident(word.into()))
+            }
+        })
+        .collect()
+}
+
+/// The payload bytes that store `tokens`.
+#[cfg(test)]
+pub(crate) fn token_bytes(tokens: &[Token], width: RefWidth) -> Vec<u8> {
+    use super::carrier::put_int;
+
+    let mut bytes = Vec::new();
+    for token in tokens {
+        let mut put = |tag: u8, payload: &[u8]| {
+            bytes.push(tag);
+            bytes.extend_from_slice(payload);
+        };
+        match token {
+            Token::True => put(0x0a, &[]),
+            Token::False => put(0x0b, &[]),
+            Token::SubtypeOpen => put(0x0f, &[]),
+            Token::SubtypeClose => put(0x10, &[]),
+            Token::Double(value) => put(0x06, &value.to_le_bytes()),
+            Token::Ident(name) => {
+                put(0x0d, &[u8::try_from(name.len()).expect("a short name")]);
+                bytes.extend_from_slice(name.as_bytes());
+            }
+            Token::Long(value) => put_int(&mut bytes, width, 0x04, *value),
+            Token::Enum(value) => put_int(&mut bytes, width, 0x15, *value),
+            other => panic!("no byte form for {other:?}"),
+        }
+    }
+    bytes
 }

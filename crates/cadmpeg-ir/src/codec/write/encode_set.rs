@@ -7,17 +7,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::OutputNames;
-use crate::design::edit::history::History;
-use crate::design::feature::FeatureOperation;
-use crate::design::ids::FeatureId;
-use crate::design::ids::SpreadsheetId;
-use crate::design::ids::{SketchId, SpatialSketchId};
-use crate::design::refs::Member;
+use super::{NamedOutside, OutputNames};
+use crate::arenas::{Arena, Seed};
+use crate::design::ids::{ContainerId, FeatureId};
 use crate::document::{CadIr, Design};
-use crate::give_up::{Arena, Released, Seed};
+use crate::give_up::Released;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::products::{ExternalDocument, ProductDefinition, Storage};
+use crate::products::{ProductDefinition, Storage};
+use crate::provenance::ExternalDocument;
+use crate::queries::history::{visit_owned_by_features, MemberOwner};
+use crate::queries::timeline::Timelines;
 use crate::report::loss::LossNote;
 use crate::tessellation::Meshed;
 
@@ -45,7 +44,8 @@ use crate::tessellation::Meshed;
 /// where its scope is unqualified (§2.2). A record that no definition owns belongs to
 /// the root output; the output of another definition holds it only where a
 /// record that output holds names it. Returns the document with what the
-/// removal of the records it leaves out released.
+/// removal of the records it leaves out released. Each output of one encode
+/// set passes the same `outside` ([`super::without_faces_and_bodies`]).
 ///
 /// # Errors
 ///
@@ -57,6 +57,7 @@ pub(super) fn output_document(
     definition: Option<&ProductDefinitionId>,
     root: Option<&ProductDefinitionId>,
     names: &OutputNames,
+    outside: &mut Option<NamedOutside>,
 ) -> Result<(CadIr, Released), CodecError> {
     let model = &ir.model;
     let definitions: BTreeMap<&ProductDefinitionId, &ProductDefinition> = model
@@ -73,7 +74,7 @@ pub(super) fn output_document(
     let mut held: BTreeSet<&ProductDefinitionId> = definition.into_iter().collect();
     if is_root {
         held.extend(
-            crate::products::unplaced_definitions(model)
+            crate::queries::placed::unplaced_definitions(model)
                 .filter(|definition| matches!(definition.storage, Storage::Embedded))
                 .map(|definition| &definition.id),
         );
@@ -100,25 +101,14 @@ pub(super) fn output_document(
             }
         }
     }
-    let listed = |definition: &'_ ProductDefinition| -> Vec<BodyId> {
-        definition
-            .bodies
-            .iter()
-            .chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-            .cloned()
-            .collect()
-    };
-    let kept: BTreeSet<BodyId> = held
+    let kept: BTreeSet<&BodyId> = held
         .iter()
         .filter_map(|id| definitions.get(id))
-        .flat_map(|definition| listed(definition))
+        .flat_map(|definition| definition.listed_bodies())
         .collect();
-    let owned: BTreeSet<BodyId> = model.product_definitions.iter().flat_map(listed).collect();
+    let owned: BTreeSet<&BodyId> = (model.product_definitions.iter())
+        .flat_map(ProductDefinition::listed_bodies)
+        .collect();
     let removed: BTreeSet<&BodyId> = ir
         .geometry
         .bodies
@@ -130,9 +120,11 @@ pub(super) fn output_document(
         ir.clone()
     } else {
         super::without_faces_and_bodies(
+            ctx,
             ir,
             &BTreeSet::new(),
             &removed.iter().map(|body| body.as_str()).collect(),
+            outside,
         )?
     };
     super::cages::forget_bodies(&mut out, &removed);
@@ -194,37 +186,24 @@ pub(super) fn output_document(
     Ok((out, released))
 }
 
-/// What the outputs of an encode set hold of its document: the first output
-/// that holds each record, by its position, and what each written output
-/// left out, by its position.
 #[derive(Default)]
 pub(super) struct Holdings {
     held: BTreeMap<String, usize>,
     outputs: BTreeMap<usize, Output>,
 }
 
-/// What the removals that planned one output left out of it.
 struct Output {
-    /// The records each record named that the output left out.
     needs: BTreeMap<String, BTreeSet<String>>,
-    /// The records the output holds in a partial form.
     partial: BTreeSet<String>,
 }
 
-/// How an entry of `export:record.unheld` stands to the output it names.
 #[derive(Clone, Copy)]
 enum Unheld {
-    /// The output left the record out.
     Dropped,
-    /// The output holds the record in a partial form.
     Partial,
 }
 
 impl Holdings {
-    /// Adds `document`, the document of the written output at `output`, and
-    /// what planning it `released`. A record that the removals marked, or
-    /// whose delta they changed, is a partial copy where `document` still
-    /// holds it: a seed removed after another removal marked it is gone.
     pub(super) fn add(&mut self, output: usize, document: &CadIr, released: Released) {
         let holds = record_ids(document);
         let partial = released
@@ -279,13 +258,15 @@ impl Holdings {
                 .iter()
                 .map(|id| self.entry(id, *output, left, Unheld::Partial, names))
         });
-        super::loss::record_unheld(
+        super::loss::listed(
+            super::loss::ExportLossCode::RecordUnheld,
             format,
             "holds these records in no output of the encode set",
             lost,
         )
         .into_iter()
-        .chain(super::loss::record_unheld(
+        .chain(super::loss::listed(
+            super::loss::ExportLossCode::RecordUnheld,
             format,
             "holds these records without the records of other outputs they name",
             partial,
@@ -293,11 +274,6 @@ impl Holdings {
         .collect()
     }
 
-    /// The entry of `record` at the output at `output`, whose removals
-    /// `left` states and which left it out or holds it in part: its id,
-    /// that output's name, and each record of another output that it needs
-    /// there, with that output's name. A record it needs that no output
-    /// holds stands for the records that one needs in the same output.
     fn entry(
         &self,
         record: &str,
@@ -339,7 +315,6 @@ impl Holdings {
     }
 }
 
-/// The id of each record of `ir`, native records included.
 fn record_ids(ir: &CadIr) -> BTreeSet<String> {
     ir.arenas()
         .record_ids()
@@ -356,7 +331,6 @@ fn record_ids(ir: &CadIr) -> BTreeSet<String> {
         .collect()
 }
 
-/// The ids of the geometry, product definitions, and occurrences of `ir`.
 fn identities(ir: &CadIr) -> BTreeSet<&str> {
     ir.geometry
         .identities()
@@ -376,74 +350,84 @@ fn identities(ir: &CadIr) -> BTreeSet<&str> {
         .collect()
 }
 
-/// Which output holds a record.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reach {
-    /// The output whose definitions a stated owner names.
     Held,
-    /// The output of another definition.
     Other,
-    /// No definition owns the record.
     Unowned,
 }
 
-/// The id of each record of an arena with the definition of its scope.
 type ScopedRecords<'a> = Vec<(&'a str, Option<&'a ProductDefinitionId>)>;
 
-/// The id of each record of a design with the definition of its scope, by
-/// arena. A container and a feature belong to the scope whose root holds
-/// them, at any depth; a sketch to the scope of its owner, and its entities
-/// and constraints with it; a spreadsheet to the scope of the feature that
-/// is it. A feature that no container holds has no scope.
-fn design_records(design: &Design) -> [(&'static str, ScopedRecords<'_>); 17] {
+fn design_records(design: &Design) -> [(&'static str, ScopedRecords<'_>); 23] {
     let Design {
         scopes,
         containers,
         features,
-        sketches,
-        sketch_entities,
-        sketch_constraints,
-        spatial_sketches,
-        spatial_sketch_entities,
-        spatial_sketch_constraints,
+        sketches: _,
+        sketch_entities: _,
+        sketch_constraints: _,
+        spatial_sketches: _,
+        spatial_sketch_entities: _,
+        spatial_sketch_constraints: _,
         sheet_metal_rules,
         parameters,
-        spreadsheets,
+        spreadsheets: _,
         programs,
         configurations,
         arrangements,
         publications,
         evaluations,
+        welds,
+        cable_routes,
+        motion_studies,
+        motion_traces,
+        contact_sets,
+        configuration_rules,
         names: _,
     } = design;
-    let history = History::new(design);
-    let mut placed: BTreeMap<Member, &ProductDefinitionId> = BTreeMap::new();
+    let timelines = Timelines::new(design);
+    let mut feature_scopes: BTreeMap<&FeatureId, &ProductDefinitionId> = BTreeMap::new();
+    let mut container_scopes: BTreeMap<&ContainerId, &ProductDefinitionId> = BTreeMap::new();
     for scope in scopes {
-        for root in &scope.roots {
-            for member in history.members_under(&Member::Container(root.clone())) {
-                placed.entry(member).or_insert(&scope.definition);
-            }
+        let timeline = timelines.of(scope);
+        for held in &timeline.containers {
+            container_scopes
+                .entry(held.container.id())
+                .or_insert(&scope.definition);
+        }
+        for entry in &timeline.features {
+            feature_scopes
+                .entry(entry.feature)
+                .or_insert(&scope.definition);
         }
     }
-    let member = |member: Member| placed.get(&member).copied();
-    let feature = |id: &FeatureId| member(Member::Feature(id.clone()));
-    let planar: BTreeMap<&SketchId, _> = sketches
-        .iter()
-        .map(|sketch| (&sketch.id, feature(&sketch.owner)))
-        .collect();
-    let spatial: BTreeMap<&SpatialSketchId, _> = spatial_sketches
-        .iter()
-        .map(|sketch| (&sketch.id, feature(&sketch.owner)))
-        .collect();
-    let sheets: BTreeMap<&SpreadsheetId, _> = features
-        .iter()
-        .filter_map(|stated| match &stated.definition.operation {
-            FeatureOperation::Spreadsheet(sheet) => Some((sheet, feature(&stated.id))),
-            _ => None,
-        })
-        .collect();
-    let of_planar = |id: &SketchId| planar.get(id).copied().flatten();
-    let of_spatial = |id: &SpatialSketchId| spatial.get(id).copied().flatten();
+    let feature = |id: &FeatureId| feature_scopes.get(id).copied();
+    let mut sketches = Vec::new();
+    let mut sketch_entities = Vec::new();
+    let mut sketch_constraints = Vec::new();
+    let mut spatial_sketches = Vec::new();
+    let mut spatial_sketch_entities = Vec::new();
+    let mut spatial_sketch_constraints = Vec::new();
+    let mut spreadsheets = Vec::new();
+    visit_owned_by_features(design, |arena, id, owner| {
+        let scope = match owner {
+            Some(MemberOwner::Feature(f)) => feature(f),
+            Some(MemberOwner::Container(c)) => container_scopes.get(c).copied(),
+            None => None,
+        };
+        let target = match arena {
+            "sketches" => &mut sketches,
+            "sketch_entities" => &mut sketch_entities,
+            "sketch_constraints" => &mut sketch_constraints,
+            "spatial_sketches" => &mut spatial_sketches,
+            "spatial_sketch_entities" => &mut spatial_sketch_entities,
+            "spatial_sketch_constraints" => &mut spatial_sketch_constraints,
+            "spreadsheets" => &mut spreadsheets,
+            _ => return,
+        };
+        target.push((id, scope));
+    });
     macro_rules! rows {
         ($arena:ident, $record:ident => $scope:expr) => {
             (
@@ -469,25 +453,31 @@ fn design_records(design: &Design) -> [(&'static str, ScopedRecords<'_>); 17] {
                 .iter()
                 .map(|container| {
                     let id = container.id();
-                    (id.as_str(), member(Member::Container(id.clone())))
+                    (id.as_str(), container_scopes.get(id).copied())
                 })
                 .collect(),
         ),
         rows!(features, stated => feature(&stated.id)),
-        rows!(sketches, sketch => feature(&sketch.owner)),
-        rows!(sketch_entities, entity => of_planar(&entity.sketch)),
-        rows!(sketch_constraints, constraint => of_planar(&constraint.sketch)),
-        rows!(spatial_sketches, sketch => feature(&sketch.owner)),
-        rows!(spatial_sketch_entities, entity => of_spatial(&entity.sketch)),
-        rows!(spatial_sketch_constraints, constraint => of_spatial(&constraint.sketch)),
+        ("sketches", sketches),
+        ("sketch_entities", sketch_entities),
+        ("sketch_constraints", sketch_constraints),
+        ("spatial_sketches", spatial_sketches),
+        ("spatial_sketch_entities", spatial_sketch_entities),
+        ("spatial_sketch_constraints", spatial_sketch_constraints),
         rows!(sheet_metal_rules, rule => Some(&rule.scope)),
         rows!(parameters, parameter => Some(&parameter.scope)),
-        rows!(spreadsheets, sheet => sheets.get(&sheet.id).copied().flatten()),
+        ("spreadsheets", spreadsheets),
         rows!(programs, program => Some(&program.scope)),
         rows!(configurations, configuration => Some(&configuration.scope)),
         rows!(arrangements, arrangement => Some(&arrangement.scope)),
         rows!(publications, publication => Some(&publication.scope)),
         rows!(evaluations, evaluation => Some(&evaluation.scope)),
+        rows!(welds, record => Some(&record.scope)),
+        rows!(cable_routes, record => Some(&record.scope)),
+        rows!(motion_studies, record => Some(&record.scope)),
+        rows!(motion_traces, record => Some(&record.scope)),
+        rows!(contact_sets, record => Some(&record.scope)),
+        rows!(configuration_rules, record => Some(&record.scope)),
     ]
 }
 
@@ -529,12 +519,7 @@ fn unheld_records(
         .filter(|(_, definition)| matches!(definition.storage, Storage::File { .. }))
         .filter_map(|(id, _)| Some((id.as_str().split_once('#')?.1, *id)))
         .collect();
-    let scoped = |id: &str| {
-        let scope = id.split(':').nth(1).unwrap_or_default();
-        scope
-            .split_once('@')
-            .map(|(key, _)| of(files.get(key).copied()))
-    };
+    let scoped = |id: &str| crate::ids::component::key(id).map(|key| of(files.get(key).copied()));
     let mut others = Vec::new();
     let mut unowned = Vec::new();
     let mut sort = |home: &'static str,

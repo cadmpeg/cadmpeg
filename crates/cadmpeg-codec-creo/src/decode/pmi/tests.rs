@@ -2,14 +2,12 @@
 
 use cadmpeg_ir::pmi::modifiers::DatumModifier;
 
-use super::{datum_part, text_magnitude};
-
-const VALUE_TOLERANCE: f64 = 1.0e-12;
+use super::datum_part;
 
 #[test]
 fn frame_decorations_keep_first_values_and_reject_unknown_logicals() {
-    use super::attributes::{Attribute, Value};
     use super::{add_attribute, Tolerance};
+    use crate::attributes::{Attribute, Value};
 
     let attribute = |name, value| Attribute {
         name,
@@ -48,16 +46,6 @@ fn frame_decorations_keep_first_values_and_reject_unknown_logicals() {
 }
 
 #[test]
-fn reads_composite_segment_magnitudes_from_the_text() {
-    for (text, expected) in [(&b"\xe8\xe2\x8c\x800.3"[..], 0.3), (&b".2"[..], 0.2)] {
-        let value = text_magnitude(text).expect("numeric segment magnitude");
-        assert!((value - expected).abs() < VALUE_TOLERANCE);
-    }
-    assert!(text_magnitude(b".").is_none());
-    assert!(text_magnitude(b"unknown").is_none());
-}
-
-#[test]
 fn reads_datum_material_modifiers_from_labels() {
     assert_eq!(
         datum_part("EⓂ"),
@@ -69,4 +57,35 @@ fn reads_datum_material_modifiers_from_labels() {
     );
     assert_eq!(datum_part("A"), Some(("A", None)));
     assert_eq!(datum_part("A?"), None);
+}
+
+#[test]
+fn a_datum_label_of_another_type_marks_only_its_own_segment() {
+    use crate::attributes::{Attribute, Value};
+    for (name, expected) in [
+        (b"PTC_GTOL_1_DTM_PRIM_STRING".as_slice(), [true, false]),
+        (b"PTC_GTOL_2_DTM_PRIM_STRING", [false, true]),
+    ] {
+        let mut tolerance = super::Tolerance::default();
+        let attribute = Attribute {
+            name,
+            value: Value::Other,
+            owner: Some(1),
+            owner_type: Some(219),
+            unit: b"",
+            offset: 1,
+            end: 2,
+        };
+        super::add_attribute(&mut tolerance, attribute);
+        assert_eq!(tolerance.invalid_datums, expected);
+        let mut tolerance = super::Tolerance::default();
+        super::add_attribute(
+            &mut tolerance,
+            Attribute {
+                value: Value::Text(b"A"),
+                ..attribute
+            },
+        );
+        assert_eq!(tolerance.invalid_datums, [false, false]);
+    }
 }

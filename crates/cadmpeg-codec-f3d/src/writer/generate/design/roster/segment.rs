@@ -7,11 +7,11 @@ use cadmpeg_core::CodecError;
 
 use super::super::frames::DesignRecords;
 use crate::metastream::RecordIndexEntry;
-use crate::records::references::DesignClassTag;
 use crate::writer::generate::metastream::{GeneratedMetaStream, SegmentHeader};
 use crate::writer::generate::presentation::{dynamic_class_tag, GeneratedDesignRegistry, TypeRow};
+use crate::writer::generate::records::primary_record;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
-/// The three segments of a Base Feature design.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::writer::generate) enum SegmentKind {
     Design,
@@ -20,7 +20,6 @@ pub(in crate::writer::generate) enum SegmentKind {
 }
 
 impl SegmentKind {
-    /// The segment ID: the target of a cross-segment reference.
     pub(in crate::writer::generate) const fn id(self) -> u32 {
         match self {
             Self::Design => 0,
@@ -29,7 +28,6 @@ impl SegmentKind {
         }
     }
 
-    /// The segment type, which is also the short name.
     const fn name(self) -> &'static str {
         match self {
             Self::Design => "FusionDesignSegmentType",
@@ -38,7 +36,6 @@ impl SegmentKind {
         }
     }
 
-    /// The segment type code.
     const fn code(self) -> u32 {
         match self {
             Self::Design => 1,
@@ -47,22 +44,16 @@ impl SegmentKind {
         }
     }
 
-    /// The archive folder of the segment's streams.
     pub(super) fn folder(self) -> String {
         format!("{}1", self.name())
     }
 }
 
-/// A type table: rows in class-tag order with the record indices of each.
 pub(in crate::writer::generate) struct TypeTable {
     registry: GeneratedDesignRegistry,
 }
 
 impl TypeTable {
-    /// The rows of `records`' types in ascending record index, each
-    /// followed by the rows of its ancestor types that no earlier row lists,
-    /// from the nearest ancestor up; then every row of `known` no earlier row
-    /// lists. A base type is looked up among `records` and `known`.
     pub(super) fn new(records: &[(u32, TypeRow)], known: &[TypeRow]) -> Result<Self, CodecError> {
         let mut ordered = records.to_vec();
         ordered.sort_by_key(|&(index, _)| index);
@@ -117,10 +108,7 @@ impl TypeTable {
     }
 
     fn position(&self, guid: &str) -> Option<usize> {
-        self.registry
-            .types
-            .iter()
-            .position(|row| row.type_guid.as_str().eq_ignore_ascii_case(guid))
+        self.registry.types.iter().position(|row| row.is_type(guid))
     }
 
     pub(in crate::writer::generate::design) fn write_configuration_root(
@@ -135,16 +123,13 @@ impl TypeTable {
         if let Some(bulk) = bulk {
             let start = out.bytes.len();
             for record in bulk.primary_records {
-                let index = u32::try_from(record.entity_id).map_err(|_| {
-                    CodecError::NotImplemented("Design record index exceeds u32".into())
-                })?;
                 let offset = usize::try_from(record.bulk_offset)
                     .ok()
                     .and_then(|offset| start.checked_add(offset))
                     .ok_or_else(|| {
                         CodecError::NotImplemented("Design record offset exceeds usize".into())
                     })?;
-                out.primaries.push((index, offset));
+                out.primaries.push((record.entity_id, offset));
             }
             out.bytes.extend(bulk.bytes);
         }
@@ -164,7 +149,6 @@ impl TypeTable {
             })
     }
 
-    /// The class tag of the row of `guid`: `256` plus its position.
     pub(super) fn class(&self, guid: &str) -> Result<DesignClassTag, CodecError> {
         let position = self.position(guid).ok_or_else(|| {
             CodecError::malformed(format_args!("the type table lists no row {guid}"))
@@ -173,20 +157,15 @@ impl TypeTable {
     }
 }
 
-/// A segment's records with its type table and indexes.
 pub(in crate::writer::generate) struct Segment<'a> {
     pub(super) kind: SegmentKind,
     pub(super) table: &'a TypeTable,
-    /// The records in ascending record index.
     pub(super) records: &'a DesignRecords,
-    /// The records that store an LP-ASCII name after four zero bytes.
     pub(super) named: Vec<u32>,
     pub(super) next_entity: u64,
 }
 
 impl Segment<'_> {
-    /// The segment's `(MetaStream, BulkStream)` member paths and bytes,
-    /// relative to the design folder.
     pub(super) fn members(&self) -> Result<[(String, Vec<u8>); 2], CodecError> {
         let folder = self.kind.folder();
         Ok([
@@ -209,27 +188,19 @@ impl Segment<'_> {
             },
             types: &self.table.registry.types,
             named: &self.named,
-            primary: &index(&self.records.primaries)?,
-            secondary: &index(&self.records.secondaries)?,
+            primary: &index(&self.records.primaries),
+            secondary: &index(&self.records.secondaries),
             next_entity: self.next_entity,
         }
         .encode()
     }
 }
 
-/// The index entries of `records` in ascending offset order.
-fn index(records: &[(u32, usize)]) -> Result<Vec<RecordIndexEntry>, CodecError> {
+fn index(records: &[(impl Into<u64> + Copy, usize)]) -> Vec<RecordIndexEntry> {
     let mut entries = records
         .iter()
-        .map(|&(id, offset)| {
-            Ok(RecordIndexEntry {
-                entity_id: u64::from(id),
-                bulk_offset: u64::try_from(offset).map_err(|_| {
-                    CodecError::NotImplemented("Design record offset exceeds u64".into())
-                })?,
-            })
-        })
-        .collect::<Result<Vec<_>, CodecError>>()?;
+        .map(|&(id, offset)| primary_record(id.into(), offset))
+        .collect::<Vec<_>>();
     entries.sort_by_key(|entry| entry.bulk_offset);
-    Ok(entries)
+    entries
 }

@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Metadata-only fallback and retained-source-image decode tests.
 
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+use crate::loss::SldprtLossCode;
 use crate::test_support::container::make_block;
 use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::container::sldprt_with_partition_and_deltas;
 use crate::test_support::container::synthetic_sldprt;
 use crate::test_support::history::resolved_features_payload_with_names;
-use crate::test_support::parasolid::legacy_probe_payload;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
@@ -48,19 +49,13 @@ fn decode_surfaces_preview_and_solidworks_xml_metadata() {
     let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
     png.extend_from_slice(&13u32.to_be_bytes());
     png.extend_from_slice(b"IHDR");
-    png.extend_from_slice(&640u32.to_be_bytes());
-    png.extend_from_slice(&480u32.to_be_bytes());
-    png.extend_from_slice(&[8, 6, 0, 0, 1]);
-    png.extend_from_slice(&0u32.to_be_bytes());
+    push_fields(&mut png, "u32be:640 u32be:480 08 06 00 00 01 u32be:0");
 
     let mut bmp = vec![0; 28];
-    bmp[4..8].copy_from_slice(&40u32.to_le_bytes());
-    bmp[8..12].copy_from_slice(&320i32.to_le_bytes());
-    bmp[12..16].copy_from_slice(&(-200i32).to_le_bytes());
-    bmp[16..18].copy_from_slice(&1u16.to_le_bytes());
-    bmp[18..20].copy_from_slice(&8u16.to_le_bytes());
-    bmp[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bmp[24..28].copy_from_slice(&12_345u32.to_le_bytes());
+    set_fields(
+        &mut bmp,
+        "@4 u32:40 i32:320 i32:-200 u16:1 u16:8 u32:1 u32:12345",
+    );
 
     let xml = br#"<?xml version="1.0"?><swSolidWorks swVersion="34000" swCreationTime="1700000000" swPath="C:\part.SLDPRT"><swModel id="1" swName="Part" swConfigurationName="Default"/><swConfigurationList><swConfiguration swID="0" swName="Default" swMostRecentConfiguration="NO" swConfigurationNeedsUpdate="YES" swConfigurationFlags="384" swConfigurationAlternateName="Default derived"/></swConfigurationList></swSolidWorks>"#;
     let mut source = outer_header();
@@ -77,6 +72,15 @@ fn decode_surfaces_preview_and_solidworks_xml_metadata() {
         ),
     ));
 
+    let container = SldprtCodec
+        .decode(
+            &mut Cursor::new(&source),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("decode the container");
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .expect("decode metadata fixture");
@@ -87,6 +91,16 @@ fn decode_surfaces_preview_and_solidworks_xml_metadata() {
         .expect("source metadata")
         .attributes;
     assert_eq!(attributes["png_preview_0_width"], "640");
+    assert_eq!(attributes["parasolid_description"], "partition body");
+    assert_eq!(
+        &container
+            .ir()
+            .source
+            .as_ref()
+            .expect("source metadata")
+            .attributes,
+        attributes
+    );
     assert_eq!(attributes["png_preview_0_height"], "480");
     assert_eq!(attributes["png_preview_0_color_type"], "6");
     for key in [
@@ -116,6 +130,26 @@ fn decode_surfaces_preview_and_solidworks_xml_metadata() {
         attributes["sw_configuration_0_alternate_name"],
         "Default derived"
     );
+}
+
+#[test]
+fn a_path_with_a_control_character_is_an_attribute_without_it_and_a_loss() {
+    let mut source = synthetic_sldprt();
+    source.extend(make_block(
+        0x12,
+        "SolidWorksMetadata",
+        br#"<?xml version="1.0"?><swSolidWorks swVersion="34000" swPath="C:\pa&#9;rt.SLDPRT"/>"#,
+    ));
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .expect("decode metadata fixture");
+    let source = decoded.ir().source.as_ref().expect("source metadata");
+    assert_eq!(source.attributes["sw_path"], r"C:\part.SLDPRT");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == SldprtLossCode::HeaderControlsOmitted.kind()));
 }
 
 #[test]
@@ -154,12 +188,11 @@ fn decode_without_geometry_falls_back_to_metadata() {
 
 #[test]
 fn capped_parasolid_probe_reports_the_section() {
-    let stream = parasolid_with_body("partition body", "SCH_SW_33103_11000", &[0x31; 5000]);
     let mut source = outer_header();
     source.extend(make_block(
         0x20,
         "Contents/Config-0-Partition",
-        &legacy_probe_payload(&stream, crate::parasolid::PROBE_WORK_PER_PAYLOAD_BYTE + 1),
+        &crate::test_support::parasolid::legacy_quadratic_probe_payload(),
     ));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
@@ -193,6 +226,32 @@ fn decode_explicit_empty_partition_and_deltas_as_an_empty_model() {
         loss.message.contains("geometry was not transferred")
             || loss.message.contains("topology graph")
     }));
+}
+
+/// A partition of its WORLD record alone states that the part has no body.
+#[test]
+fn a_partition_that_reads_to_its_end_without_a_body_is_an_empty_model() {
+    use crate::test_support::parasolid::sequence::direct_sequence_of;
+    use cadmpeg_parasolid::test_support::sequence::F::{I, L, P};
+
+    let mut world = vec![P(1); 7];
+    world.extend([L(true), P(1), I(1), I(1)]);
+    let (stream, _) = direct_sequence_of("SCH_999_13006", &[(101, 2, world)]);
+    let losses = |payload: &[u8]| {
+        let mut source = outer_header();
+        source.extend(make_block(0x41, "Contents/Config-0-Partition", payload));
+        let decoded = SldprtCodec
+            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+            .unwrap();
+        assert!(decoded.ir().geometry.bodies.is_empty());
+        let code = SldprtLossCode::GeometryParasolidNotTransferred.kind();
+        decoded.report().losses.iter().any(|loss| loss.code == code)
+    };
+    assert!(!losses(&stream));
+    assert!(
+        losses(&stream[..stream.len() - 6]),
+        "a stream that ends early"
+    );
 }
 
 #[test]

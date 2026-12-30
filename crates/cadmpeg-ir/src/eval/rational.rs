@@ -3,19 +3,17 @@
 use super::admission::EvaluationRefusal;
 use super::decode;
 use crate::geometry::nurbs::{NurbsPoleGrid, WeightedPole3};
-use crate::math::sum::{
+use crate::scalar::sum::{
     scaled_finite, separable_product_sum, ExactSignedSum, LaneProductSums, LaneSum, ScaledValue,
 };
+use crate::scalar::FinitePoint3;
 use crate::scalar::FiniteReal;
-use crate::units::FinitePoint3;
 
-/// Cloneable pole traversal. Admission precedes each input-dependent advance.
 #[derive(Clone)]
 struct SumTerms<'scratch, 'ctx, 'arena, I> {
     terms: I,
     scratch: &'scratch decode::Scratch<'ctx, 'arena>,
     input_sized: bool,
-    /// The work steps this traversal has charged.
     charged: usize,
 }
 
@@ -24,7 +22,6 @@ impl<I: Iterator> Iterator for SumTerms<'_, '_, '_, I> {
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.input_sized {
-            // An exhausted traversal charges no step for its end.
             if self.terms.size_hint().1 == Some(0) {
                 return None;
             }
@@ -35,15 +32,11 @@ impl<I: Iterator> Iterator for SumTerms<'_, '_, '_, I> {
     }
 }
 
-/// Charge a traversal of the terms that a shared traversal has already made:
-/// `work` steps, the count one traversal charged.
 fn charge_traversal(
     scratch: &decode::Scratch<'_, '_>,
     work: usize,
 ) -> Result<(), EvaluationRefusal> {
     if work > 0 {
-        // A refused charge is recorded in `scratch`, which `unless_refused`
-        // states.
         scratch.work(work);
     }
     scratch.unless_refused()
@@ -77,8 +70,6 @@ impl Homogeneous {
         self.values[3].is_some()
     }
 
-    /// The exact zero sum over `work` pole steps, charged at once when
-    /// `work` is `Some` and the slice can pay `5 * work`.
     pub(super) fn zero_charged(
         scratch: &decode::Scratch<'_, '_>,
         work: Option<usize>,
@@ -89,23 +80,34 @@ impl Homogeneous {
         Some(Self::zero())
     }
 
-    /// The four lanes are summed as `product_sum` sums each, and a constant
-    /// coordinate is one every term with a nonzero blend shares.
-    ///
-    /// One traversal forms the f64 pass of every lane and the constant
-    /// coordinates; a lane that `product_sum` would replay is replayed through
-    /// the exact accumulator. Work is charged as for one traversal per lane,
-    /// one per replay and one for the constant coordinates, in that order, so
-    /// the budget and the point of any refusal do not depend on how the
-    /// traversals are shared.
-    ///
-    /// An admission without a work slice charges nothing, and no step of the
-    /// sum records a refusal or changes the session's, so the refusal it
-    /// holds on entry is the one every check would find. It is checked once,
-    /// before the terms are read.
     pub(super) fn sum(
         scratch: &decode::Scratch<'_, '_>,
         terms: impl Iterator<Item = Option<([f64; 2], f64, FinitePoint3)>> + Clone,
+    ) -> Result<Option<Self>, EvaluationRefusal> {
+        Self::sum_with_separable(scratch, terms, None)
+    }
+
+    pub(super) fn curve_sum(
+        scratch: &decode::Scratch<'_, '_>,
+        values: &[f64],
+        pole: impl Fn(usize) -> Option<FinitePoint3>,
+        weight: impl Fn(usize) -> Option<f64>,
+        first: usize,
+    ) -> Result<Option<Self>, EvaluationRefusal> {
+        let terms = values.iter().copied().enumerate().map(|(local, basis)| {
+            Some((
+                [basis, 1.0],
+                weight(first + local).unwrap_or(1.0),
+                pole(first + local)?,
+            ))
+        });
+        Self::sum_with_separable(scratch, terms, Some(values))
+    }
+
+    fn sum_with_separable(
+        scratch: &decode::Scratch<'_, '_>,
+        terms: impl Iterator<Item = Option<([f64; 2], f64, FinitePoint3)>> + Clone,
+        curve_values: Option<&[f64]>,
     ) -> Result<Option<Self>, EvaluationRefusal> {
         let charged = scratch.admission.work_slice().is_some();
         let check = || {
@@ -120,7 +122,8 @@ impl Homogeneous {
         }
         let input_sized = charged && terms.size_hint().1.is_none_or(|count| count > 2);
         if !super::charges_each_step() {
-            if let Some(sum) = Self::sum_paid_at_once(scratch, terms.clone(), charged, input_sized)
+            if let Some(sum) =
+                Self::sum_paid_at_once(scratch, terms.clone(), charged, input_sized, curve_values)
             {
                 return Ok(Some(sum));
             }
@@ -136,8 +139,6 @@ impl Homogeneous {
         let mut constant = [None; 3];
         let mut first = true;
         for term in traversal.by_ref() {
-            // A missing pole or a factor that is not finite leaves the first
-            // lane undefined, and `product_sum` stops there.
             let Some((basis, weight, point)) = term else {
                 check()?;
                 return Ok(None);
@@ -169,8 +170,6 @@ impl Homogeneous {
             if axis > 0 && charged {
                 charge_traversal(scratch, traversal_work)?;
             }
-            // `values` carries the same exact zero that `ExactSignedSum::finish`
-            // and `add_scaled_product` state as `None`.
             *value = match lane {
                 LaneSum::Settled(value) => value,
                 LaneSum::Replay => {
@@ -198,21 +197,18 @@ impl Homogeneous {
         Ok(Some(Self { values, constant }))
     }
 
-    /// [`Self::sum`] with its work paid in one charge: the sum when every
-    /// term is present and finite and the slice can pay all the steps that
-    /// the traversals of [`Self::sum`] charge. Every one of those charges then
-    /// succeeds, so one charge of their total leaves the slice and its
-    /// ancestors with the same remainders. Otherwise nothing is charged and
-    /// `None` leaves the sum to [`Self::sum`].
     fn sum_paid_at_once(
         scratch: &decode::Scratch<'_, '_>,
         terms: impl Iterator<Item = Option<([f64; 2], f64, FinitePoint3)>> + Clone,
         charged: bool,
         input_sized: bool,
+        curve_values: Option<&[f64]>,
     ) -> Option<Self> {
+        const UNIT_V: [f64; 1] = [1.0];
         let mut traversal = terms.clone();
         let mut traversal_work = 0_usize;
         let mut pass = LanePass::default();
+        let mut all_unit_weight = curve_values.is_some();
         loop {
             if input_sized {
                 if traversal.size_hint().1 == Some(0) {
@@ -227,17 +223,20 @@ impl Homogeneous {
             if !basis[0].is_finite() || !basis[1].is_finite() || !weight.is_finite() {
                 return None;
             }
-            pass.add(basis, weight, point);
+            all_unit_weight &= weight == 1.0;
+            pass.add_term(
+                [basis[0], basis[1], weight],
+                point,
+                basis[0] != 0.0 && basis[1] != 0.0 && weight != 0.0,
+            );
         }
         let work = if charged { Some(traversal_work) } else { None };
-        pass.settle(scratch, work, &terms.flatten(), None)
+        let separable = curve_values
+            .filter(|_| all_unit_weight)
+            .map(|values| [values, &UNIT_V[..]]);
+        pass.settle(scratch, work, &terms.flatten(), separable)
     }
 
-    /// [`Self::sum`] over the poles of `grid` local to a span: rows from
-    /// `first[0]` blended by `values[0]` and columns from `first[1]` blended
-    /// by `values[1]`, in `u`-major order. A pole outside the grid and a
-    /// blend that is not finite leave `None`, with nothing charged, and so
-    /// does a slice that cannot pay the work of [`Self::sum`] at once.
     pub(super) fn grid_sum(
         scratch: &decode::Scratch<'_, '_>,
         grid: &NurbsPoleGrid<FinitePoint3>,
@@ -259,103 +258,72 @@ impl Homogeneous {
         }
         let rows = first[0]..first[0].checked_add(u_values.len())?;
         let columns = first[1]..first[1].checked_add(v_values.len())?;
-        let mut pass = LanePass::default();
         match grid {
-            NurbsPoleGrid::Polynomial { rows: grid } => {
-                let rows_slice = grid.get(rows)?;
-                if u_values.iter().all(|&x| x == 0.0) || v_values.iter().all(|&x| x == 0.0) {
-                    if rows_slice
-                        .iter()
-                        .any(|row| row.get(columns.clone()).is_none())
-                    {
-                        return None;
-                    }
-                    let work = if charged {
-                        Some(u_values.len().checked_mul(v_values.len())?)
-                    } else {
-                        None
-                    };
-                    return Self::zero_charged(scratch, work);
-                }
-                for (row, &u_value) in rows_slice.iter().zip(u_values) {
-                    let row = row.get(columns.clone())?;
-                    if u_value == 0.0 {
-                        continue;
-                    }
-                    for (&point, &v_value) in row.iter().zip(v_values) {
-                        if v_value == 0.0 {
-                            continue;
-                        }
-                        pass.add_polynomial(u_value, v_value, point);
-                    }
-                }
-                let work = if charged {
-                    Some(u_values.len().checked_mul(v_values.len())?)
-                } else {
-                    None
-                };
-                let (lanes, replays) = pass.finish_lanes();
-                if let Some(traversal_work) = work {
-                    let total = traversal_work.checked_mul(5 + replays)?;
-                    if !scratch.can_pay(total) {
-                        return None;
-                    }
-                    if total > 0 {
-                        scratch.work(total)?;
-                    }
-                }
-                Some(pass.settle_polynomial(lanes, rows_slice, columns, u_values, v_values))
-            }
-            NurbsPoleGrid::Rational { rows: grid } => {
-                let rows_slice = grid.get(rows)?;
-                if u_values.iter().all(|&x| x == 0.0) || v_values.iter().all(|&x| x == 0.0) {
-                    if rows_slice
-                        .iter()
-                        .any(|row| row.get(columns.clone()).is_none())
-                    {
-                        return None;
-                    }
-                    let work = if charged {
-                        Some(u_values.len().checked_mul(v_values.len())?)
-                    } else {
-                        None
-                    };
-                    return Self::zero_charged(scratch, work);
-                }
-                for (row, &u_value) in rows_slice.iter().zip(u_values) {
-                    let row = row.get(columns.clone())?;
-                    if u_value == 0.0 {
-                        continue;
-                    }
-                    for (pole, &v_value) in row.iter().zip(v_values) {
-                        if v_value == 0.0 {
-                            continue;
-                        }
-                        pass.add([u_value, v_value], pole.weight.get(), pole.point);
-                    }
-                }
-                let work = if charged {
-                    Some(u_values.len().checked_mul(v_values.len())?)
-                } else {
-                    None
-                };
-                let (lanes, replays) = pass.finish_lanes();
-                if let Some(traversal_work) = work {
-                    let total = traversal_work.checked_mul(5 + replays)?;
-                    if !scratch.can_pay(total) {
-                        return None;
-                    }
-                    if total > 0 {
-                        scratch.work(total)?;
-                    }
-                }
-                Some(pass.settle_rational(lanes, rows_slice, columns, u_values, v_values))
-            }
+            NurbsPoleGrid::Polynomial { rows: grid } => Self::grid_sum_with(
+                scratch,
+                grid,
+                [rows, columns],
+                values,
+                charged,
+                |pass, u, v, &point| pass.add_term([u, v], point, true),
+                |pass, lanes, rows_slice, columns| {
+                    pass.settle_grid_polynomial(lanes, rows_slice, columns, u_values, v_values)
+                },
+            ),
+            NurbsPoleGrid::Rational { rows: grid } => Self::grid_sum_with(
+                scratch,
+                grid,
+                [rows, columns],
+                values,
+                charged,
+                |pass, u, v, pole| {
+                    let weight = pole.weight.get();
+                    pass.add_term([u, v, weight], pole.point, weight != 0.0);
+                },
+                |pass, lanes, rows_slice, columns| {
+                    pass.settle_grid_rational(lanes, rows_slice, columns, u_values, v_values)
+                },
+            ),
         }
     }
 
-    /// Keep source weights when they remain normal. Otherwise choose one
-    /// binary scale for the complete output net, preserving relative weights.
+    fn grid_sum_with<P: Copy>(
+        scratch: &decode::Scratch<'_, '_>,
+        grid: &[Vec<P>],
+        [rows, columns]: [std::ops::Range<usize>; 2],
+        [u_values, v_values]: [&[f64]; 2],
+        charged: bool,
+        mut add_pole: impl FnMut(&mut LanePass, f64, f64, &P),
+        settle: impl FnOnce(&LanePass, [LaneSum; 4], &[Vec<P>], std::ops::Range<usize>) -> Self,
+    ) -> Option<Self> {
+        let rows_slice = grid.get(rows)?;
+        let mut pass = LanePass::default();
+        let mut any_term = false;
+        for (row, &u_value) in rows_slice.iter().zip(u_values) {
+            let row = row.get(columns.clone())?;
+            if u_value == 0.0 {
+                continue;
+            }
+            for (pole, &v_value) in row.iter().zip(v_values) {
+                if v_value == 0.0 {
+                    continue;
+                }
+                any_term = true;
+                add_pole(&mut pass, u_value, v_value, pole);
+            }
+        }
+        let work = if charged {
+            Some(u_values.len().checked_mul(v_values.len())?)
+        } else {
+            None
+        };
+        if !any_term {
+            return Self::zero_charged(scratch, work);
+        }
+        let lanes = pass.finish_grid_pass(scratch, work)?;
+        Some(settle(&pass, lanes, rows_slice, columns))
+    }
+
     pub(super) fn weights(
         scratch: &decode::Scratch<'_, '_>,
         values: &[Self],
@@ -408,7 +376,6 @@ impl Homogeneous {
             if lower > upper {
                 return None;
             }
-            // Select the nearest exponent to zero that preserves the complete net.
             let exponent = if 0 < lower {
                 lower
             } else if 0 > upper {
@@ -432,13 +399,6 @@ impl Homogeneous {
         Ok(result)
     }
 
-    /// Subtract the specified weight derivatives, then divide by the base
-    /// weight. Repeated corrections express second derivatives without first
-    /// multiplying a possibly large first derivative by two.
-    ///
-    /// A zero base weight, and a correction outside the accumulator's range,
-    /// leave no value. Each lane is its coordinate, or the signed infinity of
-    /// a quotient that overflows.
     pub(super) fn project(
         self,
         base: Self,
@@ -447,7 +407,6 @@ impl Homogeneous {
         let denominator = base.values[3]?;
         let mut lanes = [Ok(FiniteReal::ZERO); 3];
         for (axis, lane) in lanes.iter_mut().enumerate() {
-            // A constant coordinate divides out exactly, including at f64::MAX.
             if subtract.is_empty() {
                 if let Some(value) = self.constant[axis] {
                     *lane = Ok(value);
@@ -475,50 +434,48 @@ impl Homogeneous {
     }
 }
 
-/// The traversal that [`Homogeneous::sum`] makes before its replays: the
-/// f64 pass of every lane and the constant coordinates.
 #[derive(Default)]
 pub(super) struct LanePass {
     lanes: LaneProductSums<4>,
     constant: [Option<FiniteReal>; 3],
+    constant_mask: u8,
     started: bool,
 }
 
 impl LanePass {
-    /// Add a term whose blends and weight are finite.
     #[inline]
-    pub(super) fn add(&mut self, basis: [f64; 2], weight: f64, point: FinitePoint3) {
-        self.lanes.add_finite(
-            [basis[0], basis[1], weight],
-            [point.x, point.y, point.z, 1.0],
-        );
-        self.record_constant(basis, weight, point);
-    }
-
-    /// Add a polynomial term (`weight == 1.0`) whose blends are finite.
-    #[inline]
-    pub(super) fn add_polynomial(&mut self, u_value: f64, v_value: f64, point: FinitePoint3) {
+    pub(super) fn add_term<const K: usize>(
+        &mut self,
+        factors: [f64; K],
+        point: FinitePoint3,
+        nonzero: bool,
+    ) {
         self.lanes
-            .add_finite([u_value, v_value], [point.x, point.y, point.z, 1.0]);
-        self.record_constant([u_value, v_value], 1.0, point);
+            .add_finite(factors, [point.x, point.y, point.z, 1.0]);
+        if nonzero {
+            self.record_constant_nonzero(point);
+        }
     }
 
     #[inline]
-    fn record_constant(&mut self, basis: [f64; 2], weight: f64, point: FinitePoint3) {
-        if self.started && self.constant.iter().all(Option::is_none) {
+    fn record_constant_nonzero(&mut self, point: FinitePoint3) {
+        if !self.started {
+            self.constant = point.coordinates().map(Some);
+            self.constant_mask = 0b111;
+            self.started = true;
             return;
         }
-        if basis.contains(&0.0) || weight == 0.0 {
+        if self.constant_mask == 0 {
             return;
         }
-        for (axis, coordinate) in point.coordinates().into_iter().enumerate() {
-            if !self.started {
-                self.constant[axis] = Some(coordinate);
-            } else if self.constant[axis] != Some(coordinate) {
+        let coords = point.coordinates();
+        for (axis, coordinate) in coords.into_iter().enumerate() {
+            let bit = 1_u8 << axis;
+            if self.constant_mask & bit != 0 && self.constant[axis] != Some(coordinate) {
                 self.constant[axis] = None;
+                self.constant_mask &= !bit;
             }
         }
-        self.started = true;
     }
 
     pub(super) fn finish_lanes(&self) -> ([LaneSum; 4], usize) {
@@ -530,7 +487,25 @@ impl LanePass {
         (lanes, replays)
     }
 
-    pub(super) fn settle_polynomial(
+    fn finish_grid_pass(
+        &self,
+        scratch: &decode::Scratch<'_, '_>,
+        work: Option<usize>,
+    ) -> Option<[LaneSum; 4]> {
+        let (lanes, replays) = self.finish_lanes();
+        if let Some(traversal_work) = work {
+            let total = traversal_work.checked_mul(5 + replays)?;
+            if !scratch.can_pay(total) {
+                return None;
+            }
+            if total > 0 {
+                scratch.work(total)?;
+            }
+        }
+        Some(lanes)
+    }
+
+    pub(super) fn settle_grid_polynomial(
         &self,
         lanes: [LaneSum; 4],
         rows_slice: &[Vec<FinitePoint3>],
@@ -538,36 +513,17 @@ impl LanePass {
         u_values: &[f64],
         v_values: &[f64],
     ) -> Homogeneous {
-        let mut values = [None; 4];
-        for (axis, (value, lane)) in values.iter_mut().zip(lanes).enumerate() {
-            *value = match lane {
-                LaneSum::Settled(value) => value,
-                LaneSum::Replay => {
-                    let shared = if axis == 3 {
-                        Some(1.0)
-                    } else {
-                        self.constant[axis].map(FiniteReal::get)
-                    };
-                    let separated = shared.map_or(LaneSum::Replay, |s| {
-                        separable_product_sum(u_values, v_values, s)
-                    });
-                    if let LaneSum::Settled(value) = separated {
-                        value
-                    } else {
-                        exact_pole_sum(rows_slice, &columns, u_values, v_values, |u, v, point| {
-                            [u, v, [point.x, point.y, point.z, 1.0][axis]]
-                        })
-                    }
-                }
-            };
-        }
-        Homogeneous {
-            values,
-            constant: self.constant,
-        }
+        self.settle_grid(
+            lanes,
+            rows_slice,
+            columns,
+            [u_values, v_values],
+            true,
+            |axis, u, v, point| [u, v, [point.x, point.y, point.z, 1.0][axis]],
+        )
     }
 
-    pub(super) fn settle_rational(
+    pub(super) fn settle_grid_rational(
         &self,
         lanes: [LaneSum; 4],
         rows_slice: &[Vec<WeightedPole3<FinitePoint3>>],
@@ -575,17 +531,45 @@ impl LanePass {
         u_values: &[f64],
         v_values: &[f64],
     ) -> Homogeneous {
+        self.settle_grid(
+            lanes,
+            rows_slice,
+            columns,
+            [u_values, v_values],
+            false,
+            |axis, u, v, pole| {
+                let coord = [pole.point.x, pole.point.y, pole.point.z, 1.0][axis];
+                [u, v, pole.weight.get(), coord]
+            },
+        )
+    }
+
+    fn settle_grid<P: Copy, const N: usize>(
+        &self,
+        lanes: [LaneSum; 4],
+        rows_slice: &[Vec<P>],
+        columns: std::ops::Range<usize>,
+        [u_values, v_values]: [&[f64]; 2],
+        try_separable: bool,
+        factors: impl Fn(usize, f64, f64, P) -> [f64; N],
+    ) -> Homogeneous {
         let mut values = [None; 4];
         for (axis, (value, lane)) in values.iter_mut().zip(lanes).enumerate() {
-            *value = match lane {
-                LaneSum::Settled(value) => value,
-                LaneSum::Replay => {
-                    exact_pole_sum(rows_slice, &columns, u_values, v_values, |u, v, pole| {
-                        let coord = [pole.point.x, pole.point.y, pole.point.z, 1.0][axis];
-                        [u, v, pole.weight.get(), coord]
-                    })
-                }
-            };
+            let separable = try_separable
+                .then(|| {
+                    let shared = if axis == 3 {
+                        Some(1.0)
+                    } else {
+                        self.constant[axis].map(FiniteReal::get)
+                    };
+                    shared.map(|s| (u_values, v_values, s))
+                })
+                .flatten();
+            *value = settle_lane(lane, separable, || {
+                exact_pole_sum(rows_slice, &columns, u_values, v_values, |u, v, pole| {
+                    factors(axis, u, v, pole)
+                })
+            });
         }
         Homogeneous {
             values,
@@ -593,11 +577,6 @@ impl LanePass {
         }
     }
 
-    /// The sum, when the slice can pay at once the steps [`Homogeneous::sum`]
-    /// charges: one traversal of `traversal_work` steps for each lane, one
-    /// for each replay and one for the constant coordinates. `None` for
-    /// `traversal_work` states an admission that charges nothing. `terms`
-    /// are the terms again, for the replays.
     fn settle(
         self,
         scratch: &decode::Scratch<'_, '_>,
@@ -605,51 +584,29 @@ impl LanePass {
         terms: &(impl Iterator<Item = ([f64; 2], f64, FinitePoint3)> + Clone),
         separable: Option<[&[f64]; 2]>,
     ) -> Option<Homogeneous> {
-        let lanes = self.lanes.finish();
-        if let Some(traversal_work) = traversal_work {
-            let replays = lanes
-                .iter()
-                .filter(|lane| matches!(lane, LaneSum::Replay))
-                .count();
-            let work = traversal_work.checked_mul(5 + replays)?;
-            if !scratch.can_pay(work) {
-                return None;
-            }
-            if work > 0 {
-                scratch.work(work)?;
-            }
-        }
+        let lanes = self.finish_grid_pass(scratch, traversal_work)?;
         let mut values = [None; 4];
         for (axis, (value, lane)) in values.iter_mut().zip(lanes).enumerate() {
-            *value = match lane {
-                LaneSum::Settled(value) => value,
-                LaneSum::Replay => {
-                    let shared = if axis == 3 {
-                        Some(1.0)
-                    } else {
-                        self.constant[axis].map(FiniteReal::get)
-                    };
-                    let separated = separable
-                        .zip(shared)
-                        .map_or(LaneSum::Replay, |([u, v], shared)| {
-                            separable_product_sum(u, v, shared)
-                        });
-                    if let LaneSum::Settled(value) = separated {
-                        value
-                    } else {
-                        let mut sum = ExactSignedSum::default();
-                        for (basis, weight, point) in terms.clone() {
-                            sum.add_factors([
-                                basis[0],
-                                basis[1],
-                                weight,
-                                [point.x, point.y, point.z, 1.0][axis],
-                            ]);
-                        }
-                        sum.finish()
-                    }
+            let sep = separable.and_then(|[u, v]| {
+                let shared = if axis == 3 {
+                    Some(1.0)
+                } else {
+                    self.constant[axis].map(FiniteReal::get)
+                };
+                shared.map(|s| (u, v, s))
+            });
+            *value = settle_lane(lane, sep, || {
+                let mut sum = ExactSignedSum::default();
+                for (basis, weight, point) in terms.clone() {
+                    sum.add_factors([
+                        basis[0],
+                        basis[1],
+                        weight,
+                        [point.x, point.y, point.z, 1.0][axis],
+                    ]);
                 }
-            };
+                sum.finish()
+            });
         }
         Some(Homogeneous {
             values,
@@ -658,8 +615,25 @@ impl LanePass {
     }
 }
 
-/// The exact sum of the factors `factors` gives each pole of the block,
-/// skipping each pole whose blend is zero.
+#[inline]
+fn settle_lane(
+    lane: LaneSum,
+    separable: Option<(&[f64], &[f64], f64)>,
+    exact: impl FnOnce() -> Option<ScaledValue>,
+) -> Option<ScaledValue> {
+    match lane {
+        LaneSum::Settled(value) => value,
+        LaneSum::Replay => {
+            if let Some((u, v, shared)) = separable {
+                if let LaneSum::Settled(value) = separable_product_sum(u, v, shared) {
+                    return value;
+                }
+            }
+            exact()
+        }
+    }
+}
+
 fn exact_pole_sum<P: Copy, const N: usize>(
     rows_slice: &[Vec<P>],
     columns: &std::ops::Range<usize>,
@@ -682,7 +656,6 @@ fn exact_pole_sum<P: Copy, const N: usize>(
     sum.finish()
 }
 
-/// The weight lane sum of a polynomial surface patch (`weight == 1.0`).
 pub(super) fn polynomial_weight_only(u_values: &[f64], v_values: &[f64]) -> Option<ScaledValue> {
     let mut lanes = LaneProductSums::<1>::default();
     for &u_value in u_values {
@@ -696,32 +669,23 @@ pub(super) fn polynomial_weight_only(u_values: &[f64], v_values: &[f64]) -> Opti
             lanes.add_finite([u_value, v_value], [1.0]);
         }
     }
-    match lanes.finish()[0] {
-        LaneSum::Settled(value) => value,
-        LaneSum::Replay => {
-            if let LaneSum::Settled(value) = separable_product_sum(u_values, v_values, 1.0) {
-                return value;
+    settle_lane(lanes.finish()[0], Some((u_values, v_values, 1.0)), || {
+        let mut sum = ExactSignedSum::default();
+        for &u_value in u_values {
+            if u_value == 0.0 {
+                continue;
             }
-            let mut sum = ExactSignedSum::default();
-            for &u_value in u_values {
-                if u_value == 0.0 {
+            for &v_value in v_values {
+                if v_value == 0.0 {
                     continue;
                 }
-                for &v_value in v_values {
-                    if v_value == 0.0 {
-                        continue;
-                    }
-                    sum.add_factors([u_value, v_value]);
-                }
+                sum.add_factors([u_value, v_value]);
             }
-            sum.finish()
         }
-    }
+        sum.finish()
+    })
 }
 
-/// Binary64 fast path for [`Homogeneous::project`] when every term is normal
-/// and does not cancel significantly; returns [`LaneSum::Replay`] to fall back
-/// to [`ExactSignedSum`].
 fn fast_project_numerator(
     base: Option<ScaledValue>,
     subtract: &[(Homogeneous, [FiniteReal; 3])],
@@ -772,8 +736,6 @@ fn fast_project_numerator(
     LaneSum::Settled(scaled_finite(sum))
 }
 
-/// The coordinates when every lane is finite. Otherwise the value of every
-/// lane: the coordinate, or the signed infinity of a lane that overflows.
 pub(super) fn finite_lanes<const N: usize>(
     lanes: [Result<FiniteReal, f64>; N],
 ) -> Result<[FiniteReal; N], [f64; N]> {

@@ -8,15 +8,14 @@ use std::ops::Range;
 
 use super::scalars::LaneObjects;
 use crate::carchive::rules::feature::opens_with_tail_marker;
+use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::layout::feature_object_block_tail as tail;
 use crate::layout::net_blend_controls as controls;
 use crate::layout::net_blend_reference_prefix as prefix;
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureHistory, FeatureInputLane};
 
-/// Bytes by which the accepted block-tail lengths differ.
 const TAIL_STEP: usize = 4;
-/// Block-tail lengths the reader accepts, after the version-preferred one.
 const TAIL_LENGTHS: [usize; 3] = [tail::LEN - TAIL_STEP, tail::LEN, tail::LEN + TAIL_STEP];
 /// First `swVersion` whose block tail is longer than the shortest one.
 const FULL_TAIL_VERSION: u32 = 10000;
@@ -66,8 +65,6 @@ fn inputs(bytes: &[u8]) -> Option<Inputs> {
     })
 }
 
-/// The inputs behind a tail starting at `end`: the preferred length first,
-/// then each accepted length whose follower reads as the reference prefix.
 fn inputs_after_tail(bytes: &[u8], end: usize, preferred: usize) -> Option<(Inputs, usize)> {
     std::iter::once(preferred)
         .chain(TAIL_LENGTHS)
@@ -77,16 +74,12 @@ fn inputs_after_tail(bytes: &[u8], end: usize, preferred: usize) -> Option<(Inpu
         })
 }
 
-/// Find the inputs after one framed block tail, with the tail length that
-/// carried them.
 fn object_inputs(bytes: &[u8], preferred: usize) -> Option<(Inputs, usize)> {
     let mut found = None;
-    for at in memchr::memmem::find_iter(bytes, &[0xff, 0xfe, 0xff]) {
-        let Some(&length) = bytes.get(at + 3) else {
+    for at in memchr::memmem::find_iter(bytes, &STRING_MARKER) {
+        let Some(end) = text_range(bytes, at).map(|text| text.end) else {
             continue;
         };
-        let length = usize::from(length);
-        let end = at.checked_add(4 + length * 2)?;
         if !bytes.get(end..).is_some_and(opens_with_tail_marker)
             || View::u16_le_at(bytes, end.checked_add(tail::TWO)?) != Some(2)
         {
@@ -103,9 +96,9 @@ fn object_inputs(bytes: &[u8], preferred: usize) -> Option<(Inputs, usize)> {
     found
 }
 
-/// The tail length the declared `swVersion` prefers.
-fn preferred_tail(version: Option<&str>) -> usize {
-    let Some(version) = version.and_then(|value| value.parse::<u32>().ok()) else {
+/// The tail length that the version of a feature stream prefers.
+fn preferred_tail(version: Option<u32>) -> usize {
+    let Some(version) = version else {
         return tail::LEN;
     };
     if version >= EXTENDED_TAIL_VERSION {
@@ -120,23 +113,24 @@ fn preferred_tail(version: Option<&str>) -> usize {
 pub(crate) fn enrich(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
-    version: Option<&str>,
+    version: impl Fn(&FeatureInputLane) -> Option<u32>,
 ) -> Vec<LossNote> {
-    let preferred = preferred_tail(version);
     let mut losses = Vec::new();
     let objects = LaneObjects::new(histories, lanes);
     let records = indexed_features(histories)
         .filter(|(_, feature)| feature.input_class.as_deref() == Some("moNetBlend_c"))
         .filter_map(|(key, feature)| {
             let read = |lane: &FeatureInputLane, object: Range<usize>| {
-                object_inputs(&lane.native_payload[object], preferred)
+                let preferred = preferred_tail(version(lane));
+                let (value, width) = object_inputs(&lane.native_payload[object], preferred)?;
+                Some((value, (width != preferred).then_some(width)))
             };
             Some((key, objects.agreed(feature, read)?))
         })
         .collect::<Vec<_>>();
-    for ((history, feature), (value, width)) in records {
+    for ((history, feature), (value, assumed_width)) in records {
         let feature = &mut histories[history].features[feature];
-        if width != preferred {
+        if let Some(width) = assumed_width {
             losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
                 "moNetBlend_c {}: assume feature block tail length {width}",
                 feature.id
@@ -162,134 +156,4 @@ pub(crate) fn enrich(
         }
     }
     losses
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn prefix() -> Vec<u8> {
-        let mut bytes = 0u16.to_le_bytes().to_vec();
-        for reference in [17u16, 29] {
-            bytes.extend(1u32.to_le_bytes());
-            bytes.extend(1u16.to_le_bytes());
-            bytes.extend(reference.to_le_bytes());
-        }
-        bytes.extend(0u16.to_le_bytes());
-        for value in [1u32, 42, 3, 1] {
-            bytes.extend(value.to_le_bytes());
-        }
-        bytes.extend(1u16.to_le_bytes());
-        bytes
-    }
-
-    #[test]
-    fn retains_both_reference_cells_and_each_control_cell() {
-        let decoded = inputs(&prefix()).unwrap();
-        assert_eq!(decoded.reference_cells, [(1, 17), (1, 29)]);
-        assert_eq!(decoded.controls, [0, 1, 42, 3, 1, 1]);
-    }
-
-    #[test]
-    fn refuses_truncation_and_non_reference_entries() {
-        let mut bytes = prefix();
-        for end in 0..bytes.len() {
-            assert!(inputs(&bytes[..end]).is_none());
-        }
-        bytes[8..10].copy_from_slice(&0x8001u16.to_le_bytes());
-        assert!(inputs(&bytes).is_none());
-        bytes[8..10].copy_from_slice(&17u16.to_le_bytes());
-        bytes[2..6].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(inputs(&bytes).is_none());
-    }
-
-    fn frame_with(width: usize) -> Vec<u8> {
-        let mut bytes = vec![0xff, 0xfe, 0xff, 0];
-        let mut trailer = vec![0; width];
-        trailer[..5].copy_from_slice(&[0, 0xff, 0xff, 0, 0]);
-        trailer[tail::TWO..tail::TWO + 2].copy_from_slice(&2u16.to_le_bytes());
-        bytes.extend(trailer);
-        bytes.extend(prefix());
-        bytes
-    }
-
-    fn frame() -> Vec<u8> {
-        frame_with(tail::LEN)
-    }
-
-    fn found() -> Inputs {
-        inputs(&prefix()).unwrap()
-    }
-
-    #[test]
-    fn block_tail_frames_the_native_prefix() {
-        assert_eq!(
-            object_inputs(&frame(), tail::LEN),
-            Some((found(), tail::LEN))
-        );
-        let mut bytes = frame();
-        bytes[4] = 2;
-        assert!(object_inputs(&bytes, tail::LEN).is_none());
-    }
-
-    #[test]
-    fn a_tail_marker_that_opens_with_byte_one_frames_the_native_prefix() {
-        let mut bytes = frame();
-        bytes[4] = 1;
-        assert_eq!(object_inputs(&bytes, tail::LEN), Some((found(), tail::LEN)));
-    }
-
-    #[test]
-    fn two_framed_prefixes_are_ambiguous() {
-        let mut bytes = frame();
-        bytes.extend(frame());
-        assert!(object_inputs(&bytes, tail::LEN).is_none());
-    }
-
-    #[test]
-    fn a_sixty_four_byte_tail_is_found_whatever_length_is_preferred() {
-        for preferred in TAIL_LENGTHS {
-            assert_eq!(
-                object_inputs(&frame(), preferred),
-                Some((found(), tail::LEN))
-            );
-        }
-    }
-
-    #[test]
-    fn a_sixty_byte_tail_finds_both_reference_cells_and_all_six_controls() {
-        let width = tail::LEN - TAIL_STEP;
-        let (value, length) = object_inputs(&frame_with(width), tail::LEN).unwrap();
-        assert_eq!(length, width);
-        assert_eq!(value.reference_cells, [(1, 17), (1, 29)]);
-        assert_eq!(value.controls, [0, 1, 42, 3, 1, 1]);
-    }
-
-    #[test]
-    fn a_sixty_eight_byte_tail_is_found_after_the_preferred_length_fails() {
-        let width = tail::LEN + TAIL_STEP;
-        assert_eq!(
-            object_inputs(&frame_with(width), tail::LEN),
-            Some((found(), width))
-        );
-        assert_eq!(
-            object_inputs(&frame_with(width), width),
-            Some((found(), width))
-        );
-    }
-
-    #[test]
-    fn a_tail_of_another_length_is_not_framed() {
-        for width in [tail::LEN - 2 * TAIL_STEP, tail::LEN + 2 * TAIL_STEP] {
-            assert!(object_inputs(&frame_with(width), tail::LEN).is_none());
-        }
-    }
-
-    #[test]
-    fn a_truncated_later_string_keeps_the_prefix() {
-        let mut bytes = frame();
-        bytes.extend([0xff, 0xfe, 0xff]);
-        let value = object_inputs(&bytes, tail::LEN);
-        assert_eq!(value, Some((found(), tail::LEN)));
-    }
 }

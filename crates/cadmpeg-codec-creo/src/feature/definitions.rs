@@ -6,102 +6,94 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
-use crate::psb;
+use crate::psb::{self, array_count_and_entity_ref, expand_compact_slot_code};
 use crate::scalar;
+use crate::uniqueness::{all_equal, exactly_one};
 
+use super::corner::{corner, Carrier};
 use super::entity::{generated_class_200_source_entity_ids, FeatureEntityTable};
 use super::helpers::find_bytes;
 use super::operations::FeatureOperation;
 use super::rows::FeatureGeometryTable;
 use super::segment_rows::{SegmentRow, SegmentRows};
 
+mod section_frames;
+pub(crate) mod section_owners;
+mod section_scalar;
+mod table_header;
+
+use section_scalar::section_scalar;
+use table_header::TableHeader;
+
 const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-9;
 
-/// The byte before `offset`. There is no preceding byte at the start of the
-/// payload, so a row at offset zero has no separator before it.
 fn preceding_byte(payload: &[u8], offset: usize) -> Option<u8> {
     payload.get(offset.checked_sub(1)?).copied()
 }
 
-/// Definition-space parameter-frame field in a `FeatDefs` record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureParameterFrameKind {
-    /// `local_sys` frame field.
     LocalSystem,
-    /// `transf` transform field.
     Transform,
 }
 
-/// Record that owns a definition-space parameter frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureParameterFrameOwner {
-    /// First field of the feature's `place_rec_ptr` placement record.
     PlacementRecord,
-    /// `gsec2d_ptr` section-location field, followed by `rigid_data`.
     SectionLocation,
-    /// Any other owning record.
     Other,
 }
 
-/// One `f9 04 03` definition-space parameter frame.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureParameterFrame {
-    /// Frame field kind.
     pub(crate) kind: FeatureParameterFrameKind,
-    /// Record that owns the frame field.
     pub(crate) owner: FeatureParameterFrameOwner,
-    /// Exact scalar-body bytes after `f9 04 03`.
     pub(crate) body: Vec<u8>,
-    /// Twelve values when the body consists entirely of defined scalar tokens.
-    pub(crate) decoded_values: Option<cadmpeg_ir::units::FiniteVector<12>>,
-    /// Byte offset of the field label in the original stream.
+    pub(crate) decoded_values: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
     pub(crate) offset: usize,
 }
 
-/// One instantiated row from a feature definition's `place_instruction_ptrs`
-/// table.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub(crate) enum PlacementInstructionOffset {
+    Zero,
+    Value(f64),
+    Unread,
+}
+
+impl PlacementInstructionOffset {
+    pub(crate) fn is_zero(self) -> bool {
+        matches!(self, Self::Zero)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeaturePlacementInstruction {
-    /// Stored placement instruction family.
     pub(crate) kind: u32,
-    /// Whether the scalar offset lane stores exact zero.
-    pub(crate) zero_offset: bool,
-    /// Optional driving dimension identifier.
+    pub(crate) offset_value: PlacementInstructionOffset,
     pub(crate) dimension_id: Option<u32>,
-    /// Optional referenced placement object.
     pub(crate) reference_id: Option<u32>,
-    /// First optional geometry operand.
     pub(crate) geometry1_id: Option<u32>,
-    /// Second optional geometry operand.
     pub(crate) geometry2_id: Option<u32>,
-    /// First membership selector.
     pub(crate) member1: u32,
-    /// Second membership selector.
     pub(crate) member2: u32,
-    /// Byte offset of the positional row marker.
     pub(crate) offset: usize,
 }
 
-/// Feature-history phase associated with a local outline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutlinePhase {
-    /// Labeled `outline` before rollback.
     PreRollback,
-    /// Positional replay after rollback.
     PostRollback,
-    /// Positional replay after regeneration.
     PostRegen,
 }
 
-/// Six-slot feature-local outline bounds.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureOutline {
-    /// Feature-history phase.
     pub(crate) phase: OutlinePhase,
-    /// Six scalar slots and their encoded bodies; undefined values remain `None`.
     pub(crate) local_scalars: [DecodedField<Option<f64>>; 6],
-    /// Byte offset of the outline label in the original stream.
     pub(crate) offset: usize,
 }
 
@@ -131,7 +123,6 @@ fn outline_scalars(payload: &[u8], cache: &scalar::ScalarCache) -> [DecodedField
     fields
 }
 
-/// Stored state of a solver scalar token.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum ScalarLane {
     Value(f64),
@@ -148,7 +139,6 @@ impl ScalarLane {
     }
 }
 
-/// Solver-variable class carried by a compact integer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum VariableType {
     Dimension,
@@ -162,7 +152,6 @@ pub(crate) enum VariableType {
     Unknown(UnknownVariableType),
 }
 
-/// Unclassified code, constructed only by normalizing the encoded integer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct UnknownVariableType(u32);
 
@@ -198,55 +187,34 @@ impl VariableType {
     }
 }
 
-/// One positional solver-variable row from `var_arr`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureVariableRow {
-    /// Variable class: `1` is section `u`, `2` is section `v`, `3` is radius.
     pub(crate) variable_type: VariableType,
-    /// Point or solver-variable key.
     pub(crate) key: u32,
-    /// Solved value when the scalar token is defined inline.
     pub(crate) value: ScalarLane,
-    /// Exact encoded scalar body of the stored value.
     pub(crate) value_body: Vec<u8>,
-    /// Pre-solve estimate when defined inline.
     pub(crate) guess: ScalarLane,
-    /// Exact encoded scalar body of the pre-solve estimate.
     pub(crate) guess_body: Vec<u8>,
-    /// Stored solver-known flag.
     pub(crate) known: Option<u32>,
-    /// Stored solver homogeneity class.
     pub(crate) homogeneity: Option<u32>,
-    /// Solver unknown identifier from the third trailing compact field.
     pub(crate) uvar_id: Option<u32>,
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One section-frame point joined from `var_arr` type-1/type-2 rows.
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSectionPoint {
-    /// Shared variable-row key.
     pub(crate) point_id: u32,
-    /// Section `u` coordinate.
     pub(crate) u: Option<f64>,
-    /// Section `v` coordinate.
     pub(crate) v: Option<f64>,
 }
 
-/// Solved section-variable table from one feature definition.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureVariableTable {
-    /// Count declared by the `f8` opener.
     pub(crate) declared_count: u32,
-    /// Entity-table reference following the opener.
     pub(crate) entity_ref: Option<u32>,
-    /// Positional variable rows in stored order.
     pub(crate) rows: Vec<FeatureVariableRow>,
-    /// Byte offset in the original stream where the row reader stopped.
     pub(crate) rows_end: usize,
-    /// Byte offset of the `var_arr` label in the original stream.
     pub(crate) offset: usize,
 }
 
@@ -257,12 +225,10 @@ pub(crate) struct ReconciledPoints<T> {
 }
 
 impl FeatureVariableTable {
-    /// Whether every row declared by the table decoded.
     pub(crate) fn is_complete(&self) -> bool {
         usize::try_from(self.declared_count).ok() == Some(self.rows.len())
     }
 
-    /// Join unique coordinate rows by point identity.
     #[cfg(test)]
     pub(crate) fn points(&self) -> Vec<FeatureSectionPoint> {
         let mut coordinates = BTreeMap::<u32, (Option<f64>, Option<f64>)>::new();
@@ -297,7 +263,6 @@ impl FeatureVariableTable {
             .collect()
     }
 
-    /// Reconcile repeated and complementary section-point rows by identity.
     pub(crate) fn reconciled_points(&self) -> ReconciledPoints<[Option<f64>; 2]> {
         let mut by_point = BTreeMap::new();
         for row in self
@@ -311,26 +276,16 @@ impl FeatureVariableTable {
         let mut ambiguous = BTreeSet::new();
         for (point_id, rows) in by_point {
             let mut point = [None; 2];
-            let mut conflict = rows
-                .iter()
-                .any(|row| row.value == ScalarLane::OpaqueFullWidth);
+            let mut conflict = false;
             for coordinate in 0..2 {
                 let variable_type = [VariableType::U, VariableType::V][coordinate];
-                let values = || {
+                match reconcile_scalar_rows(
                     rows.iter()
                         .filter(|row| row.variable_type == variable_type)
-                        .filter_map(|row| row.value.value())
-                };
-                let Some(first) = values().next() else {
-                    continue;
-                };
-                let scale = values().map(f64::abs).fold(1.0, f64::max);
-                if values()
-                    .all(|candidate| (candidate - first).abs() <= EPS_PARAMETER_AGREEMENT * scale)
-                {
-                    point[coordinate] = Some(first);
-                } else {
-                    conflict = true;
+                        .map(|row| row.value),
+                ) {
+                    Ok(value) => point[coordinate] = value.map(cadmpeg_ir::scalar::FiniteReal::get),
+                    Err(()) => conflict = true,
                 }
             }
             if conflict {
@@ -343,42 +298,24 @@ impl FeatureVariableTable {
     }
 }
 
-/// One positional solver-equation row from `eqtn_arr`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureEquation {
-    /// Equation identifier from the first positional field.
     pub(crate) equation_id: u32,
-    /// Solver function identifier from the second positional field.
     pub(crate) function_id: u32,
-    /// Explicit argument-slot count, when the row uses the counted form.
     pub(crate) explicit_argument_count: Option<u32>,
-    /// Argument slots in stored order. Expansion markers occupy their
-    /// documented number of slots; `None` is the native null slot.
     pub(crate) arguments: Vec<Option<u32>>,
-    /// Exact encoded argument body between the argument-count marker and the
-    /// auxiliary marker.
     pub(crate) arguments_body: Vec<u8>,
-    /// Exact encoded auxiliary field body.
     pub(crate) auxiliary_body: Vec<u8>,
-    /// Exact row bytes, including the `e2` row terminator when present.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Solver-equation table from one feature definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureEquationTable {
-    /// Count declared by the `f8` opener. Its relationship to replay rows is
-    /// retained without assuming whether it includes the prototype.
     pub(crate) declared_count: u32,
-    /// Entity-table reference following the opener, when present.
     pub(crate) entity_ref: Option<u32>,
-    /// Exact named prototype body, including its row-class reference.
     pub(super) prototype_body: Vec<u8>,
-    /// Positional equation rows in stored order.
     pub(crate) rows: Vec<FeatureEquation>,
-    /// Byte offset of the `eqtn_arr` label in the original stream.
     pub(crate) offset: usize,
 }
 
@@ -409,46 +346,28 @@ impl FeatureEquationTable {
     }
 }
 
-/// Defined positional segment family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureSegmentKind {
-    /// Type `2` line segment with its endpoint IDs.
     Line([u32; 2]),
-    /// Type `3` circular-arc segment with its endpoint IDs.
     Arc([u32; 2]),
-    /// Type `5` isolated point entity with its point ID.
     Point(u32),
 }
 
-/// One positional `segtab_ptr` replay row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSegment {
-    /// Segment family and its point identifiers.
     pub(crate) kind: FeatureSegmentKind,
-    /// Three direction fields; control-range sentinels remain `None`.
     pub(crate) directions: [Option<u32>; 3],
-    /// Arc center point ID, or `None` for the null sentinel.
     pub(crate) center_id: Option<u32>,
-    /// Arc orientation field.
     pub(crate) arc_orientation: Option<u32>,
-    /// Vertical/horizontal constraint field.
     pub(crate) vertical_horizontal: Option<u32>,
-    /// Radius reference field.
     pub(crate) radius_ref: Option<u32>,
-    /// Secondary radius reference field.
     pub(crate) radius2_ref: Option<u32>,
-    /// External segment identifier used by the order table.
     pub(crate) external_id: u32,
-    /// Exact positional row bytes from the optional type wrapper or family
-    /// discriminator through the `e2` row close. Empty for a labeled
-    /// prototype row.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureSegment {
-    /// Endpoint slots into the section variable table. A point repeats its ID.
     pub(crate) fn point_ids(&self) -> [u32; 2] {
         match self.kind {
             FeatureSegmentKind::Line(points) | FeatureSegmentKind::Arc(points) => points,
@@ -457,147 +376,90 @@ impl FeatureSegment {
     }
 }
 
-/// One circular type `10` `segtab_ptr` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureCircleSegment {
-    /// Center point ID into the section variable table.
     pub(crate) center_id: u32,
-    /// Radius reference into the section solver namespace.
     pub(crate) radius_ref: u32,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One point type `1` `segtab_ptr` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeaturePointSegment {
-    /// Point ID stored in the center-point field.
     pub(crate) point_id: u32,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One centered construction-line type `47` `segtab_ptr` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureCenteredLineSegment {
-    /// Center point reference stored by the section solver.
     pub(crate) center_id: u32,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One type `25` section-reference line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureReferenceLineSegment {
-    /// Three stored direction fields.
     pub(crate) directions: [Option<u32>; 3],
-    /// Optional endpoint IDs into the section variable table.
     pub(crate) point_ids: [Option<u32>; 2],
-    /// Vertical/horizontal constraint field.
     pub(crate) vertical_horizontal: Option<u32>,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One type `12` bounded section curve.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureBoundedCurveSegment {
-    /// Three stored direction fields.
     pub(crate) directions: [Option<u32>; 3],
-    /// Endpoint IDs into the section variable table.
     pub(crate) point_ids: [u32; 2],
-    /// Stored center-point field.
     pub(crate) center_id: Option<u32>,
-    /// Stored arc-orientation field.
     pub(crate) arc_orientation: Option<u32>,
-    /// Stored vertical/horizontal field.
     pub(crate) vertical_horizontal: Option<u32>,
-    /// Stored radius-reference field.
     pub(crate) radius_ref: Option<u32>,
-    /// Stored secondary-radius-reference field.
     pub(crate) radius2_ref: Option<u32>,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One type `58` saved-conic section row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureConicSegment {
-    /// Center point reference stored by the section solver.
     pub(crate) center_id: u32,
-    /// First coefficient reference stored by the section solver.
     pub(crate) first_coefficient_ref: u32,
-    /// Second coefficient reference stored by the section solver.
     pub(crate) second_coefficient_ref: u32,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One fully framed `segtab_ptr` row outside the core segment-family enum.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureOpaqueSegment {
-    /// Stored segment-family discriminator.
     pub(crate) kind: u32,
-    /// Three stored direction fields.
     pub(crate) directions: [Option<u32>; 3],
-    /// Two stored point fields.
     pub(crate) point_ids: [Option<u32>; 2],
-    /// Stored center-point field.
     pub(crate) center_id: Option<u32>,
-    /// Stored arc-orientation field.
     pub(crate) arc_orientation: Option<u32>,
-    /// Stored vertical/horizontal field.
     pub(crate) vertical_horizontal: Option<u32>,
-    /// Stored radius-reference field.
     pub(crate) radius_ref: Option<u32>,
-    /// Stored secondary-radius-reference field.
     pub(crate) radius2_ref: Option<u32>,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Exact positional row bytes from the optional type wrapper or family
-    /// discriminator through the `e2` row close. Empty for a labeled
-    /// prototype row.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Defining-sketch segment table from one feature definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSegmentTable {
-    /// Count declared by the `f8` opener.
     pub(crate) declared_count: u32,
-    /// Whether the declared count includes an inherited prototype omitted from
-    /// the positional replay body.
     pub(crate) has_elided_prototype: bool,
-    /// Entity-table reference following the opener.
     pub(crate) entity_ref: Option<u32>,
-    /// Source rows admitted by external identity across all segment families.
     pub(crate) rows: SegmentRows,
-    /// Byte offset of the `segtab_ptr` label in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureSegmentTable {
-    /// Whether every row declared by the table decoded.
     pub(crate) fn is_complete(&self) -> bool {
-        usize::try_from(self.declared_count).ok()
-            == Some(usize::from(self.has_elided_prototype) + self.rows.len())
+        !self.rows.has_skipped_bytes()
+            && usize::try_from(self.declared_count).ok()
+                == Some(usize::from(self.has_elided_prototype) + self.rows.len())
     }
 
-    /// Resolve a unique ordinary row without requiring whole-table completeness.
     pub(crate) fn unique_segment(&self, external_id: u32) -> Option<&FeatureSegment> {
         match self.rows.get(external_id)? {
             SegmentRow::Ordinary(row) => Some(row),
@@ -605,42 +467,28 @@ impl FeatureSegmentTable {
         }
     }
 
-    /// Resolve a uniquely identified defining-sketch segment from a complete table.
     pub(crate) fn segment(&self, external_id: u32) -> Option<&FeatureSegment> {
         self.is_complete().then_some(())?;
         self.unique_segment(external_id)
     }
 }
 
-/// Solved/trimmed section entity family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TrimEntityKind {
-    /// No center vertex: trimmed line.
     Line,
-    /// Center vertex present: trimmed circular arc.
-    Arc {
-        /// Solved center vertex identifier.
-        center_vertex: u32,
-    },
+    Arc { center_vertex: u32 },
 }
 
-/// One positional `ent_tab` replay row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureTrimEntity {
-    /// External ID matching a `segtab` row.
     pub(crate) external_id: u32,
-    /// Entity mode field.
     pub(crate) mode: Option<u32>,
-    /// Solved start and end vertex IDs.
     pub(crate) vertices: [u32; 2],
-    /// Trimmed entity geometry.
     pub(crate) kind: TrimEntityKind,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureTrimEntity {
-    /// Solved center vertex identifier for an arc.
     pub(crate) fn center_vertex(&self) -> Option<u32> {
         match self.kind {
             TrimEntityKind::Line => None,
@@ -649,60 +497,41 @@ impl FeatureTrimEntity {
     }
 }
 
-/// One stored hash bucket in a native trim table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureTrimBucket {
-    /// Zero-based bucket index.
     pub(crate) index: u32,
-    /// Number of entries declared by the bucket array opener.
     pub(crate) declared_entry_count: u32,
-    /// Number of structurally complete entries decoded within the bucket
-    /// frame. Absent when the scan decodes more entries than the stored `u32`
-    /// count can be compared against.
     pub(crate) decoded_entry_count: Option<u32>,
-    /// Byte offset of the stored bucket index.
     pub(crate) offset: usize,
 }
 
 impl FeatureTrimBucket {
-    /// Whether every declared entry has one complete stored body.
     fn is_complete(&self) -> bool {
         self.decoded_entry_count == Some(self.declared_entry_count)
     }
 }
 
-/// Solved/trimmed entity graph for one feature definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureTrimEntityTable {
-    /// Count declared by the table opener when present.
     pub(crate) declared_count: Option<u32>,
-    /// Native table-class reference when present.
     pub(crate) entity_ref: Option<u32>,
-    /// Native row-class reference when present.
     pub(crate) entry_ref: Option<u32>,
-    /// Explicit hash buckets decoded in stored order.
     pub(crate) buckets: Vec<FeatureTrimBucket>,
-    /// Complete positional rows in stored order.
     pub(crate) rows: Vec<FeatureTrimEntity>,
-    /// Sorted external IDs present in the trimmed profile.
     pub(crate) solved_external_ids: Vec<u32>,
-    /// Byte offset of the `ent_tab` label in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureTrimEntityTable {
-    /// Whether every declared hash-bucket index was decoded in order.
     fn has_complete_bucket_index_sequence(&self) -> bool {
         complete_bucket_index_sequence(self.declared_count, &self.buckets)
     }
 
-    /// Whether every declared bucket and entry body is structurally complete.
     pub(crate) fn has_complete_bucket_frame(&self) -> bool {
         self.has_complete_bucket_index_sequence()
             && self.buckets.iter().all(FeatureTrimBucket::is_complete)
     }
 
-    /// Whether each retained external entity identifier occurs once.
     pub(crate) fn has_unique_external_ids(&self) -> bool {
         self.unique_external_ids().is_some()
     }
@@ -716,43 +545,29 @@ impl FeatureTrimEntityTable {
     }
 }
 
-/// One solved trim vertex and the two trimmed entities incident to it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureTrimVertex {
-    /// Vertex identifier shared with `ent_tab` endpoint and center fields.
     pub(crate) vertex_id: u32,
-    /// Distinct `ent_tab` external entity identifiers meeting at the vertex.
     pub(crate) entities: Vec<u32>,
-    /// Solved section-frame coordinates for a uniquely resolved carrier junction.
-    pub(crate) section_coordinates: Option<cadmpeg_ir::units::FinitePoint2>,
-    /// Byte offset of the positional triple in the original stream.
+    pub(crate) section_coordinates: Option<cadmpeg_ir::scalar::FinitePoint2>,
     pub(crate) offset: usize,
 }
 
-/// Solved trim-vertex adjacency table for one feature definition.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureTrimVertexTable {
-    /// Count declared by the table opener when present.
     pub(crate) declared_count: Option<u32>,
-    /// Native table-class reference when present.
     pub(crate) entity_ref: Option<u32>,
-    /// Native row-class reference when present.
     pub(crate) entry_ref: Option<u32>,
-    /// Explicit hash buckets decoded in stored order.
     pub(crate) buckets: Vec<FeatureTrimBucket>,
-    /// Complete validated vertex rows in stored order.
     pub(crate) rows: Vec<FeatureTrimVertex>,
-    /// Byte offset of the `vert_tab` label in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureTrimVertexTable {
-    /// Whether every declared hash-bucket index was decoded in order.
     fn has_complete_bucket_index_sequence(&self) -> bool {
         complete_bucket_index_sequence(self.declared_count, &self.buckets)
     }
 
-    /// Whether every declared bucket and entry body is structurally complete.
     pub(crate) fn has_complete_bucket_frame(&self) -> bool {
         self.has_complete_bucket_index_sequence()
             && self.buckets.iter().all(FeatureTrimBucket::is_complete)
@@ -769,77 +584,65 @@ fn complete_bucket_index_sequence(
     })
 }
 
-/// One generated-entity ordering row from a gsec3d section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureOrderRow {
-    /// Section entity identifier matching a defining-sketch segment.
     pub(crate) external_id: u32,
-    /// One-based position in the feature's generated-entity table.
     pub(crate) internal_id: u32,
-    /// Orientation and side flags stored for the generated entity.
     pub(crate) bitmask: u32,
-    /// Byte offset of the positional triple in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Generated-entity ordering table for one gsec3d section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureOrderTable {
-    /// Count declared by the `f8` opener.
     pub(crate) declared_count: u32,
-    /// Whether `declared_count` includes a structural prototype outside `rows`.
     pub(crate) has_prototype: bool,
-    /// Entity-table class reference following the opener.
     pub(crate) entity_ref: Option<u32>,
-    /// Complete positional triples in stored order.
     pub(crate) rows: Vec<FeatureOrderRow>,
-    /// Byte offset of the `order_table` label in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureOrderTable {
-    /// Whether every entry declared by the table opener was decoded.
     pub(crate) fn is_complete(&self) -> bool {
         usize::try_from(self.declared_count).ok()
             == Some(usize::from(self.has_prototype) + self.rows.len())
     }
 
-    /// Resolve a generated-entity position to its section entity identifier.
     pub(crate) fn external_id(&self, internal_id: u32) -> Option<u32> {
-        let external_id =
-            self.only_partner(internal_id, |row| (row.internal_id, row.external_id))?;
-        let inverse = self.only_partner(external_id, |row| (row.external_id, row.internal_id))?;
-        (inverse == internal_id).then_some(external_id)
+        self.bijective_partner(internal_id, |row| (row.internal_id, row.external_id))
     }
 
-    /// Resolve a section entity identifier to its generated-entity position.
     pub(crate) fn internal_id(&self, external_id: u32) -> Option<u32> {
-        let internal_id =
-            self.only_partner(external_id, |row| (row.external_id, row.internal_id))?;
-        let inverse = self.only_partner(internal_id, |row| (row.internal_id, row.external_id))?;
-        (inverse == external_id).then_some(internal_id)
+        self.bijective_partner(external_id, |row| (row.external_id, row.internal_id))
     }
 
-    /// The one identifier that every row of a complete table pairs with `key`.
+    fn bijective_partner(
+        &self,
+        key: u32,
+        pair: impl Fn(&FeatureOrderRow) -> (u32, u32),
+    ) -> Option<u32> {
+        let partner = self.only_partner(key, &pair)?;
+        let inverse = self.only_partner(partner, |row| {
+            let (first, second) = pair(row);
+            (second, first)
+        })?;
+        (inverse == key).then_some(partner)
+    }
+
     fn only_partner(&self, key: u32, pair: impl Fn(&FeatureOrderRow) -> (u32, u32)) -> Option<u32> {
         self.is_complete().then_some(())?;
-        let mut partners = self
-            .rows
-            .iter()
-            .map(pair)
-            .filter(|&(candidate, _)| candidate == key)
-            .map(|(_, partner)| partner);
-        let partner = partners.next()?;
-        partners.all(|other| other == partner).then_some(partner)
+        all_equal(
+            self.rows
+                .iter()
+                .map(pair)
+                .filter(|&(candidate, _)| candidate == key)
+                .map(|(_, partner)| partner),
+        )
     }
 }
 
-/// Defined value of a one-byte binary section flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BinaryFlag {
-    /// Stored byte `00`.
     Clear,
-    /// Stored byte `01`.
     Set,
 }
 
@@ -853,56 +656,35 @@ impl BinaryFlag {
     }
 }
 
-/// Reference fields that orient a gsec3d sketch frame.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct FeatureSectionOrientation {
-    /// Section-side flip.
     pub(crate) section_flip: Option<BinaryFlag>,
-    /// Orientation-reference type discriminator.
     pub(crate) reference_type: Option<u32>,
-    /// Referenced sketch segment identifier.
     pub(crate) segment_id: Option<u32>,
-    /// Referenced-plane flip.
     pub(crate) reference_flip: Option<BinaryFlag>,
 }
 
-/// One positional gsec3d reference-plane row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSectionReferencePlane {
-    /// Row `plane_id` entity identifier.
     pub(crate) plane_entity_id: u32,
-    /// Row `ref_type` discriminator.
     pub(crate) reference_type: Option<u32>,
-    /// Row `ext_ref_id` identifier.
     pub(crate) external_reference_id: Option<u32>,
-    /// Row `seg_id` identifier.
     pub(crate) segment_id: Option<u32>,
-    /// Row `sub_index` value.
     pub(crate) sub_index: Option<u32>,
-    /// Row `flip_flag`.
     pub(crate) reference_flip: Option<BinaryFlag>,
 }
 
-/// Byte-backed gsec3d placement and ordering inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSection3d {
-    /// Sketch-plane entity identifier.
     pub(crate) sketch_plane_entity_id: Option<u32>,
-    /// Sketch-plane side flag.
     pub(crate) sketch_plane_flip: Option<BinaryFlag>,
-    /// Named entity references or complete positional rows in stored order.
     pub(crate) reference_planes: ReferencePlanes,
-    /// Geometry identifier joining the reference plane to its datum surface.
     pub(crate) reference_plane_datum_geometry_id: Option<u32>,
-    /// Singleton named-record orientation fields.
     pub(crate) orientation: FeatureSectionOrientation,
-    /// Stored dimension identifiers in section order.
     pub(crate) dimension_ids: Vec<u32>,
-    /// Byte offset of the gsec3d record header in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Reference-plane representation selected by the section layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReferencePlanes {
     Named(Vec<u32>),
@@ -922,44 +704,30 @@ impl ReferencePlanes {
     }
 }
 
-/// Interpretation of a stored feature-dimension value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DimensionUnit {
     /// Type `0x0a` angle value stored in radians.
     Radians,
-    /// Linear dimension value stored in model millimeters.
     Millimeters,
-    /// Dimension type whose unit is defined by its enclosing section schema.
     SchemaDefined,
 }
 
-/// One row from a dimension's nested `dim_ref` table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureDimensionReference {
-    /// Nullable item identifier stored by the reference row.
     pub(crate) item_id: Option<u32>,
-    /// Nullable sense selector stored by the reference row.
     pub(crate) sense: Option<u32>,
-    /// Nullable two-slot point selector stored by the reference row.
     pub(crate) point: [Option<u32>; 2],
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Nested `dim_ref` table carried by a named `dimtab_ptr` prototype.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureDimensionReferenceTable {
-    /// Count declared by the nested table's `f8` opener.
     pub(crate) declared_count: u32,
-    /// Entity-table class reference following the nested opener.
     pub(crate) entity_ref: Option<u32>,
-    /// Named prototype and positional replay rows in stored order.
     pub(crate) rows: Vec<FeatureDimensionReference>,
-    /// Byte offset of the `dim_ref` label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Primary dimension scalar state.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DimensionValue {
     Resolved(f64),
@@ -993,26 +761,16 @@ impl DimensionValue {
     }
 }
 
-/// One dimension record from a gsec2d `dimtab_ptr` table.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureDimension {
-    /// Dimension type discriminator.
     pub(crate) dimension_type: u32,
-    /// Decoded primary scalar or unresolved state.
     pub(crate) value: DimensionValue,
-    /// Exact encoded scalar body of the primary value.
     pub(crate) value_body: Vec<u8>,
-    /// Stored direction byte.
     pub(crate) direction_byte: u8,
-    /// Decoded auxiliary scalar, when its prefix is defined.
     pub(crate) auxiliary_value: Option<f64>,
-    /// Exact encoded scalar body of the auxiliary value.
     pub(crate) auxiliary_body: Vec<u8>,
-    /// External dimension identifier.
     pub(crate) external_id: u32,
-    /// Nested named-prototype dimension references, when present.
     pub(crate) references: Option<FeatureDimensionReferenceTable>,
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
@@ -1022,75 +780,68 @@ impl FeatureDimension {
     }
 }
 
-/// Dimension table for one gsec2d section.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureDimensionTable {
-    /// Count declared by the `f8` opener.
     pub(crate) declared_count: u32,
-    /// Entity-table class reference following the opener.
     pub(crate) entity_ref: Option<u32>,
-    /// Labeled prototype followed by positional replay rows.
     pub(crate) rows: Vec<FeatureDimension>,
-    /// Byte offset of the `dimtab_ptr` label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One positional constraint-relation row from `relat_ptr`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRelation {
-    /// Relation identifier from the first positional field.
     pub(crate) relation_id: u32,
-    /// Stored `used` field from the second positional field.
     pub(crate) used: u32,
-    /// Exact encoded `a`, `b`, and `c` operand-vector block.
     pub(crate) operands: Vec<u8>,
-    /// Decoded four-slot `a`, `b`, and `c` operand vectors.
     pub(crate) operand_vectors: Option<[[Option<u32>; 4]; 3]>,
-    /// Stored relation sign selector.
-    pub(crate) sign: u32,
-    /// Stored dimension selector.
-    pub(crate) dimension_id: u32,
-    /// Stored relation-type discriminator.
+    /// The stored token `f6` is minus one.
+    pub(crate) sign: i64,
+    pub(crate) dimension_id: Option<u32>,
     pub(crate) relation_type: u32,
-    /// Complete positional fields before the `e2` row terminator.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Counted `relat_ptr` constraint-relation table.
+impl FeatureRelation {
+    /// The index of the relation's dimension in the section's dimension table.
+    pub(crate) fn dimension_ordinal(&self) -> Option<usize> {
+        usize::try_from(self.dimension_id?).ok()
+    }
+
+    pub(crate) fn bound_radius(&self) -> Option<u32> {
+        if self.relation_type != 14 || self.sign != 1 {
+            return None;
+        }
+        let vectors = self.operand_vectors?;
+        let [Some(radius), Some(0), Some(0), Some(0)] = vectors[0] else {
+            return None;
+        };
+        (vectors[1] == [Some(0); 4] && vectors[2] == [Some(15), Some(0), Some(0), Some(0)])
+            .then_some(radius)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRelationTable {
-    /// Allocation count declared by the table's `f8` opener. One is the empty
-    /// table form; larger counts include two structural entries.
     pub(crate) declared_count: u32,
-    /// Relation entity-class reference following the opener.
     pub(crate) entity_ref: Option<u32>,
-    /// Complete positional relation rows in stored order.
     pub(crate) rows: Vec<FeatureRelation>,
-    /// Section-entity incidence records used by solver equations.
     pub(crate) skamps: Option<SolverSubtable<FeatureSkamp>>,
-    /// Joins between relation, equation, and incidence identifiers.
     pub(crate) triples: Option<SolverSubtable<FeatureRelationTriple>>,
-    /// Byte offset in the original stream where the row reader stopped.
     pub(crate) rows_end: Option<usize>,
-    /// Byte offset of the `relat_ptr` label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// A solver table declaration with retained rows, or rows with no decoded declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SolverSubtable<T> {
     Declared {
         header: FeatureSolverTableHeader,
         rows: Vec<T>,
-        /// Byte offset in the original stream where the row reader stopped.
         rows_end: Option<usize>,
     },
     Unframed(NonEmptySolverRows<T>),
 }
 
-/// Retained rows without a decoded table declaration. The collection is nonempty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NonEmptySolverRows<T>(Vec<T>);
 
@@ -1149,15 +900,10 @@ impl<T> SolverSubtable<T> {
         }
     }
 
-    /// Declared rows that did not decode. Rows decoded past the declaration are
-    /// an over-run, not a shortfall, and `is_complete` reports that state.
     pub(crate) fn missing_rows(&self) -> usize {
         match self {
             Self::Declared { header, rows, .. } => {
                 let declared = cadmpeg_core::decode::index_from_u32(header.declared_count);
-                // The two cases the doc sentence above names: a declaration
-                // above the decoded count is the shortfall, and rows decoded
-                // past the declaration are an over-run, not a shortfall.
                 if declared > rows.len() {
                     declared - rows.len()
                 } else {
@@ -1169,7 +915,6 @@ impl<T> SolverSubtable<T> {
     }
 }
 
-/// A solver row with a mutable source offset.
 pub(crate) trait HasOffset {
     fn offset_mut(&mut self) -> &mut usize;
 }
@@ -1187,7 +932,6 @@ impl HasOffset for FeatureRelationTriple {
 }
 
 impl<T: HasOffset> SolverSubtable<T> {
-    /// Rebases the table header and row offsets.
     pub(crate) fn shift_offsets(&mut self, delta: usize) {
         let rows = match self {
             Self::Declared {
@@ -1219,229 +963,141 @@ impl FeatureRelationTable {
     }
 }
 
-/// Header identity for a counted solver subtable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSolverTableHeader {
-    /// Count declared by the table's `f8` opener.
     pub(crate) declared_count: u32,
-    /// Table-class reference following the count.
     pub(crate) entity_ref: u32,
-    /// Byte offset of the table label or positional array opener.
     pub(crate) offset: usize,
 }
 
-/// One entity incidence within a section solver `skamp_ptr` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSkampItem {
-    /// External section-entity identifier.
     pub(crate) entity_id: u32,
-    /// Stored endpoint or locus selector.
     pub(crate) sense: u32,
 }
 
-/// One counted section solver `skamp_ptr` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSkamp {
-    /// Incidence identifier referenced by `triples_ptr`.
     pub(crate) id: u32,
-    /// Stored incidence family.
     pub(crate) kind: u32,
-    /// Stored flags.
     pub(crate) flags: u32,
-    /// Stored solver status.
     pub(crate) status: u32,
-    /// Counted entity incidences in stored order.
     pub(crate) items: Vec<FeatureSkampItem>,
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One `triples_ptr` join between solver namespaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRelationTriple {
-    /// Relation identifier, or the native null sentinel.
     pub(crate) relation_id: Option<u32>,
-    /// Equation identifier, or the native null sentinel.
     pub(crate) equation_id: Option<u32>,
-    /// Incidence identifier, or the native null sentinel.
     pub(crate) skamp_id: Option<u32>,
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One solved line retained in feature-definition section coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSavedLine {
-    /// Saved-section entity identifier.
     pub(crate) entity_id: u32,
-    /// Entity references preceding or embedded in the record.
     pub(crate) references: Vec<u32>,
-    /// Five-byte `eb` attribute payloads in stored order.
     pub(crate) attributes: Vec<cadmpeg_ir::native::bytes::NativeBytes<[u8; 5]>>,
-    /// Two three-dimensional endpoints in the section sketch frame.
     pub(crate) endpoints: [[Option<f64>; 3]; 2],
-    /// Exact row bytes through the final owned token, excluding the structural boundary.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the record preamble in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One solved circular arc retained in section coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSavedArc {
-    /// Saved-section entity identifier.
     pub(crate) entity_id: u32,
-    /// Arc center in the section sketch frame.
     pub(crate) center: [Option<f64>; 3],
-    /// Arc radius.
     pub(crate) radius: Option<f64>,
-    /// Trimmed arc endpoints in the section sketch frame.
     pub(crate) endpoints: [[Option<f64>; 3]; 2],
-    /// Start and end curve parameters.
     pub(crate) parameters: [Option<f64>; 2],
-    /// Exact entity-body or positional-row bytes, excluding the structural boundary.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the entity label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One solved circle retained in section coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSavedCircle {
-    /// Saved-section entity identifier.
     pub(crate) entity_id: u32,
-    /// Circle center in the section sketch frame.
     pub(crate) center: [Option<f64>; 3],
-    /// Circle radius.
     pub(crate) radius: Option<f64>,
-    /// Exact entity-body bytes, excluding the following entity boundary.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the entity label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One solved conic retained in section coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSavedConic {
-    /// Saved-section entity identifier.
     pub(crate) entity_id: u32,
-    /// Two stored endpoint triples.
     pub(crate) endpoints: [[Option<f64>; 3]; 2],
-    /// Start and end conic parameters.
     pub(crate) parameters: [Option<f64>; 2],
-    /// Semi-axis coefficients.
     pub(crate) coefficients: [Option<f64>; 2],
-    /// Two in-plane axes, positive normal, and origin.
-    pub(crate) local_system: Option<cadmpeg_ir::units::FiniteVector<12>>,
-    /// Exact entity-body bytes, excluding the following entity boundary.
+    pub(crate) local_system: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the entity label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// A decoded field and its complete encoded value bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DecodedField<T> {
     pub(crate) value: T,
     pub(crate) body: Vec<u8>,
 }
 
-/// One saved interpolation spline retained in section coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSavedSpline {
-    /// Saved-section entity identifier, when stored.
     pub(crate) entity_id: Option<u32>,
-    /// Declared interpolation-point count, when its extent is valid.
     pub(crate) declared_point_count: Option<u32>,
-    /// Complete interpolation-point prefix in stored parameter order.
     pub(crate) interpolation_points: Vec<[f64; 3]>,
-    /// Exact `i_pnts` value bytes through the last complete interpolation point.
     pub(crate) interpolation_points_body: Vec<u8>,
-    /// Complete endpoint tangent triples and `end_tangts` bytes with the array wrapper.
     pub(crate) endpoint_tangents: Option<DecodedField<[[f64; 3]; 2]>>,
-    /// Complete interpolation parameters and `params` bytes with the array wrapper.
     pub(crate) parameters: Option<DecodedField<Vec<f64>>>,
-    /// Byte offset of the entity label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One saved placeholder entity without analytic geometry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSavedDummy {
-    /// Saved-section entity identifier, when stored.
     pub(crate) entity_id: Option<u32>,
-    /// Exact entity-body bytes, excluding the following entity boundary.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the entity label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Solved saved-section entity with kind-specific valid fields.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FeatureSavedEntity {
-    /// Saved straight-line entity.
     Line(FeatureSavedLine),
-    /// Saved circular-arc entity.
     Arc(FeatureSavedArc),
-    /// Saved full-circle entity.
     Circle(FeatureSavedCircle),
-    /// Saved conic entity.
     Conic(FeatureSavedConic),
-    /// Saved interpolation-spline entity.
     Spline(FeatureSavedSpline),
-    /// Saved non-geometric placeholder.
     Dummy(FeatureSavedDummy),
 }
 
-/// Solved entity table stored below `p_saved_result`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSavedSection {
-    /// Solved entities in stored table order.
     pub(crate) entities: Vec<FeatureSavedEntity>,
-    /// Byte offset of the `p_saved_result` record header in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One byte-bounded feature-definition template or instantiated saved section.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureDefinition {
-    /// Parsed definition identity and any established canonical owner.
     pub(crate) identity: DefinitionIdentity,
-    /// Exact record bytes through the next feature definition or section end.
     pub(crate) body: Vec<u8>,
-    /// Definition-space local-system and transform fields.
     pub(crate) parameter_frames: Vec<FeatureParameterFrame>,
-    /// Feature-local outline records in history order.
     pub(crate) outlines: Vec<FeatureOutline>,
-    /// Section solver-variable table, when present and structurally valid.
     pub(crate) variables: Option<FeatureVariableTable>,
-    /// Defining-sketch segment table, when present and structurally valid.
     pub(crate) segments: Option<FeatureSegmentTable>,
-    /// Solved/trimmed entity graph, when present and structurally valid.
     pub(crate) trim_entities: Option<FeatureTrimEntityTable>,
-    /// Solved trim-vertex adjacency, when present and structurally valid.
     pub(crate) trim_vertices: Option<FeatureTrimVertexTable>,
-    /// gsec3d generated-entity ordering, when present and structurally valid.
     pub(crate) order_table: Option<FeatureOrderTable>,
-    /// gsec3d placement and ordering inputs, when present.
     pub(crate) section_3d: Option<FeatureSection3d>,
-    /// gsec2d dimension table, when present and structurally valid.
     pub(crate) dimensions: Option<FeatureDimensionTable>,
-    /// gsec2d constraint-relation table, when present and structurally valid.
     pub(crate) relations: Option<FeatureRelationTable>,
-    /// Solved saved-section entities, when present and structurally valid.
     pub(crate) saved_section: Option<FeatureSavedSection>,
-    /// Byte offset of the record name in the original stream.
     pub(crate) offset: usize,
 }
 
-/// A position inside one definition's copied body.
 pub(crate) struct DefinitionBodyPosition<'a> {
     definition: &'a FeatureDefinition,
     relative: usize,
 }
 
-/// A checked position in the source stream.
 pub(crate) struct SourcePosition(usize);
 
 impl FeatureDefinition {
@@ -1477,16 +1133,12 @@ impl SourcePosition {
     }
 }
 
-/// A definition is named by its stored identifier, or by the owner that a
-/// replay binding or an exact owner join selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DefinitionIdentity {
-    /// A recorded or inherited identifier, with ownership independent of its name.
     Parsed {
         schema_id: Option<NonZeroU32>,
         owner_feature_id: Option<u32>,
     },
-    /// A unique join selects the canonical owner for record naming.
     BoundOwner {
         schema_id: Option<NonZeroU32>,
         owner_feature_id: u32,
@@ -1494,7 +1146,6 @@ pub(crate) enum DefinitionIdentity {
 }
 
 impl DefinitionIdentity {
-    /// Numeric record identity. Anonymous source definitions retain zero on the wire.
     pub(crate) fn id(self) -> u32 {
         match self {
             Self::Parsed { schema_id, .. } => schema_id.map_or(0, NonZeroU32::get),
@@ -1522,43 +1173,11 @@ impl DefinitionIdentity {
     }
 }
 
-fn decode_parameter_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> Option<(f64, usize)> {
-    const DICT_PREFIXES: &[u8] = &[
-        0x5e, 0x60, 0x68, 0x6f, 0x71, 0x74, 0x81, 0x85, 0x8b, 0x90, 0x91, 0x99, 0xa1, 0xa2, 0xb7,
-    ];
-    let prefix = *payload.get(offset)?;
-    if DICT_PREFIXES.contains(&prefix) && offset + 7 <= end {
-        let (first, second) = if prefix == 0xb7 {
-            (0x3f, 0xe4)
-        } else {
-            // wrapping-exception: DICT prefix remapping reconstructs the low IEEE byte modulo 256
-            let second = prefix.wrapping_sub(0x8b);
-            (if second >= 0x80 { 0x3f } else { 0x40 }, second)
-        };
-        return scalar::ieee7_with_prefix(payload, offset, first, second);
-    }
-    if let Some((value, next)) =
-        scalar::decode_in_lane(payload, offset, cache).filter(|(_, next)| *next <= end)
-    {
-        return Some((value, next));
-    }
-    None
-}
-
 fn variable_row_trailing_fields(payload: &[u8], mut cursor: usize, end: usize) -> Option<[u32; 3]> {
     let mut fields = [0; 3];
     for field in &mut fields {
-        let &head = payload.get(cursor)?;
-        if head >= 0xc0 {
-            return None;
-        }
-        let (value, next) = psb::compact_int(payload, cursor);
-        (next > cursor && next <= end).then_some(())?;
+        let (value, next) = psb::compact_int(payload, cursor)?;
+        (next <= end).then_some(())?;
         *field = value;
         cursor = next;
     }
@@ -1584,126 +1203,14 @@ fn decode_variable_scalar(
     end: usize,
     cache: &scalar::ScalarCache,
 ) -> (ScalarLane, usize) {
-    let Some(&prefix) = payload.get(offset).filter(|_| offset < end) else {
+    if offset >= end {
         return (ScalarLane::Undefined, offset);
-    };
-    if matches!(prefix, 0x90 | 0xd7) && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(if prefix == 0x90 {
-            &[0x40, 0x05]
-        } else {
-            &[0xc0, 0x05]
-        });
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
     }
-    if prefix == 0xd5 && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0xbf;
-        raw[1..7].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0x4f && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        raw[1..7].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if matches!(prefix, 0x19 | 0x28 | 0x32 | 0x37 | 0x41) && offset + 8 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 8);
-    }
-    if prefix == 0x31 && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x40;
-        raw[1..7].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    let variable_dict = match prefix {
-        0x51 | 0x53..=0xa3 => scalar::positive_dict_head(prefix).map(u16::to_be_bytes),
-        0xad => Some([0x3f, 0xd9]),
-        0xa7..=0xac | 0xae => Some((0xbf2c_u16 + u16::from(prefix)).to_be_bytes()),
-        0xb3 => Some([0xbf, 0xe0]),
-        0xbd => Some([0xbf, 0xea]),
-        0xc3 => Some([0xbf, 0xf0]),
-        0xc6..=0xce => Some((0xbf2d_u16 + u16::from(prefix)).to_be_bytes()),
-        0xd0 => Some([0xbf, 0xfe]),
-        0xd2 => Some([0xc0, 0x00]),
-        0xd4 => Some([0xc0, 0x02]),
-        0xd6 => Some([0xc0, 0x04]),
-        0xd8 => Some([0xc0, 0x06]),
-        0xda => Some([0xc0, 0x08]),
-        0xdd => Some([0xc0, 0x0c]),
-        _ => None,
-    };
-    if let (Some(head), Some(tail), true) = (
-        variable_dict,
-        payload.get(offset + 1..offset + 7),
-        offset + 7 <= end,
-    ) {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&head);
-        raw[2..].copy_from_slice(tail);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0x18
-        && payload
-            .get(offset + 1)
-            .is_some_and(|next| matches!(next, 0x18 | 0xe0 | 0xe2 | 0xe3 | 0x10 | 0xe4 | 0xe6))
-    {
-        return (ScalarLane::Value(0.0), offset + 1);
-    }
-    if prefix == 0x18 && unresolved_variable_guess_end(payload, offset + 1, end).is_some() {
-        return (ScalarLane::Value(0.0), offset + 1);
-    }
-    if prefix == 0xed && offset + 9 <= end {
+    if payload.get(offset) == Some(&0xed) && offset + 9 <= end {
         return (ScalarLane::OpaqueFullWidth, offset + 9);
     }
-    decode_parameter_scalar(payload, offset, end, cache)
-        .map_or((ScalarLane::Undefined, offset + 1), |(value, next)| {
-            (ScalarLane::Value(value), next)
-        })
-}
-
-fn decode_section_coordinate_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> (ScalarLane, usize) {
-    match payload.get(offset) {
-        Some(0x00 | 0x34) if offset + 3 <= end => return (ScalarLane::Undefined, offset + 3),
-        Some(0x01) if offset + 4 <= end => return (ScalarLane::Undefined, offset + 4),
-        _ => {}
-    }
-    let world_lead = match payload.get(offset) {
-        Some(0x2d) => Some(0x40),
-        Some(0x46) => Some(0xc0),
-        _ => None,
-    };
-    if let Some(lead) = world_lead.filter(|_| offset + 8 <= end) {
-        let mut raw = [0; 8];
-        raw[0] = lead;
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 8);
-    }
-    if payload.get(offset) == Some(&0xde) && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&[0xc0, 0x10]);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    decode_variable_scalar(payload, offset, end, cache)
+    let (value, next) = section_scalar(payload, offset, end, cache);
+    (value.map_or(ScalarLane::Undefined, ScalarLane::Value), next)
 }
 
 fn decode_typed_variable_field(
@@ -1730,7 +1237,7 @@ fn decode_typed_variable_field(
                 )
             });
     }
-    decode_section_coordinate_scalar(payload, offset, end, cache)
+    decode_variable_scalar(payload, offset, end, cache)
 }
 
 fn decode_variable_guess(
@@ -1741,24 +1248,12 @@ fn decode_variable_guess(
     variable_type: VariableType,
 ) -> (ScalarLane, usize) {
     if payload.get(offset) == Some(&0x18) {
-        let mut trailing = offset + 1;
-        let complete_suffix = (0..3).all(|_| {
-            if trailing >= end || payload[trailing] >= 0xc0 {
-                return false;
-            }
-            let (_, next) = psb::compact_int(payload, trailing);
-            if next <= trailing {
-                return false;
-            }
-            trailing = next;
-            true
+        let suffix = (0..3).try_fold(offset + 1, |at, _| {
+            let (_, next) = psb::compact_int(payload, at).filter(|_| at < end)?;
+            Some(next)
         });
-        if complete_suffix
-            && (trailing == end
-                || payload
-                    .get(trailing)
-                    .is_some_and(|byte| matches!(byte, 0xe0..=0xe3 | 0xf1..=0xf3)))
-        {
+        let ends = |at| at == end || matches!(payload.get(at), Some(0xe0..=0xe3 | 0xf1..=0xf3));
+        if suffix.is_some_and(ends) {
             return (ScalarLane::Value(0.0), offset + 1);
         }
     }
@@ -1799,9 +1294,9 @@ fn named_variable_prototype(
     }
     let offset = cursor;
     cursor = variable_named_field(payload, cursor, b"type\0")?;
-    let (variable_type, next) = psb::complete_compact_int(payload, cursor)?;
+    let (variable_type, next) = psb::compact_int(payload, cursor)?;
     cursor = variable_named_field(payload, next, b"key\0")?;
-    let (key, next) = psb::complete_compact_int(payload, cursor)?;
+    let (key, next) = psb::compact_int(payload, cursor)?;
     let value_start = variable_named_field(payload, next, b"value\0")?;
     let (value, value_end) =
         decode_typed_variable_field(payload, value_start, end, cache, variable_type.into());
@@ -1822,7 +1317,7 @@ fn named_variable_prototype(
             .zip([b"known\0".as_slice(), b"homogeneity\0", b"uvar_id\0"])
     {
         cursor = variable_named_field(payload, cursor, name)?;
-        let (value, next) = psb::complete_compact_int(payload, cursor)?;
+        let (value, next) = psb::compact_int(payload, cursor)?;
         *state = Some(value);
         cursor = next;
     }
@@ -1846,6 +1341,45 @@ fn named_variable_prototype(
     ))
 }
 
+fn variable_row(
+    payload: &[u8],
+    offset: usize,
+    end: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<(FeatureVariableRow, usize)> {
+    let (variable_type, key_start) = psb::compact_int(payload, offset)?;
+    let (key, value_start) = psb::compact_int(payload, key_start).filter(|_| key_start < end)?;
+    let variable_type = variable_type.into();
+    let (value, value_end) =
+        decode_typed_variable_field(payload, value_start, end, cache, variable_type);
+    (value_end > value_start).then_some(())?;
+    let (guess, guess_end) = decode_variable_guess(payload, value_end, end, cache, variable_type);
+    (guess_end > value_end).then_some(())?;
+    let mut next = guess_end;
+    let mut states = [None; 3];
+    for state in &mut states {
+        let Some((value, after)) = psb::compact_int(payload, next).filter(|_| next < end) else {
+            break;
+        };
+        *state = Some(value);
+        next = after;
+    }
+    let [known, homogeneity, uvar_id] = states;
+    let row = FeatureVariableRow {
+        variable_type,
+        key,
+        value,
+        value_body: payload.get(value_start..value_end)?.to_vec(),
+        guess,
+        guess_body: payload.get(value_end..guess_end)?.to_vec(),
+        known,
+        homogeneity,
+        uvar_id,
+        offset,
+    };
+    Some((row, next))
+}
+
 fn variable_table(
     payload: &[u8],
     start: usize,
@@ -1854,17 +1388,12 @@ fn variable_table(
 ) -> Option<FeatureVariableTable> {
     let payload = payload.get(..end)?;
     let table = find_bytes(payload, b"var_arr\0", start, end)?;
-    let mut cursor = table + b"var_arr\0".len();
-    if payload.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
+    let cursor = table + b"var_arr\0".len();
+    let (declared_count, Some((row_class, _)), mut cursor) =
+        array_count_and_entity_ref(payload, cursor)?
+    else {
         return None;
-    }
-    let (declared_count, after_count) = psb::complete_compact_int(payload, cursor + 1)?;
-    cursor = after_count;
-    if payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
-        return None;
-    }
-    let (row_class, next) = psb::reference_id(payload, cursor + 1).ok()?;
-    cursor = next;
+    };
     let entity_ref = Some(row_class);
     let (named_row, close) = named_variable_prototype(payload, cursor, end, cache)?;
     let (closed_class, after_close_ref) = psb::reference_id(payload, close + 2).ok()?;
@@ -1875,80 +1404,17 @@ fn variable_table(
     if payload.get(cursor) == Some(&0xe2) {
         cursor += 1;
     }
-    let mut rows = Vec::new();
-    if let Some(row) = named_row {
-        rows.push(row);
-    }
-    // Each row consumes at least one byte, so the declared count cannot admit
-    // more rows than the unread bytes in the table window.
     let window = payload.get(cursor..end).map_or(0, <[u8]>::len);
     let max_rows = bounded_len(u64::from(declared_count), 1, window).unwrap_or(window);
-    let mut rows_end = cursor;
-    while cursor < end && rows.len() < max_rows {
-        if payload[cursor] == 0xe2 {
-            cursor += 1;
-            continue;
-        }
-        if payload[cursor] >= 0xc0 {
-            break;
-        }
-        let row_offset = cursor;
-        let (variable_type, next) = psb::compact_int(payload, cursor);
-        cursor = next;
-        if cursor >= end || payload[cursor] >= 0xc0 {
-            break;
-        }
-        let (key, next) = psb::compact_int(payload, cursor);
-        cursor = next;
-        let value_start = cursor;
-        let (value, next) =
-            decode_typed_variable_field(payload, cursor, end, cache, variable_type.into());
-        if next <= cursor {
-            break;
-        }
-        cursor = next;
-        let value_end = cursor;
-        let guess_start = cursor;
-        let (guess, next) =
-            decode_variable_guess(payload, cursor, end, cache, variable_type.into());
-        if next <= cursor {
-            break;
-        }
-        cursor = next;
-        let guess_end = cursor;
-        let mut trailing = [None; 3];
-        let mut trailing_count = 0;
-        while cursor < end && payload[cursor] != 0xe2 && trailing_count < 3 {
-            if payload[cursor] >= 0xc0 {
-                break;
-            }
-            let (field, next) = psb::compact_int(payload, cursor);
-            if next == cursor {
-                break;
-            }
-            trailing[trailing_count] = Some(field);
-            trailing_count += 1;
-            cursor = next;
-        }
-        let Some(delimiter) = payload[cursor..end].iter().position(|&byte| byte == 0xe2) else {
-            break;
-        };
-        cursor += delimiter + 1;
-        let row = FeatureVariableRow {
-            variable_type: variable_type.into(),
-            key,
-            value,
-            value_body: payload[value_start..value_end].to_vec(),
-            guess,
-            guess_body: payload[guess_start..guess_end].to_vec(),
-            known: trailing[0],
-            homogeneity: trailing[1],
-            uvar_id: trailing[2],
-            offset: row_offset,
-        };
-        rows.push(row);
-        rows_end = cursor;
-    }
+    let (rows, rows_end) = variable_table_rows(
+        payload,
+        cursor,
+        end,
+        max_rows,
+        named_row,
+        VariableTableMode::Named,
+        cache,
+    );
     Some(FeatureVariableTable {
         rows_end,
         declared_count,
@@ -1958,6 +1424,68 @@ fn variable_table(
     })
 }
 
+#[derive(Clone, Copy)]
+enum VariableTableMode<'a> {
+    Named,
+    Positional(&'a [u8]),
+}
+
+fn variable_table_rows(
+    payload: &[u8],
+    mut cursor: usize,
+    end: usize,
+    row_limit: usize,
+    prototype: Option<FeatureVariableRow>,
+    mode: VariableTableMode<'_>,
+    cache: &scalar::ScalarCache,
+) -> (Vec<FeatureVariableRow>, usize) {
+    let mut rows = Vec::new();
+    if let Some(row) = prototype {
+        rows.push(row);
+    }
+    let mut rows_end = cursor;
+    while cursor < end && rows.len() < row_limit {
+        if matches!(mode, VariableTableMode::Named) && payload[cursor] == 0xe2 {
+            cursor += 1;
+            continue;
+        }
+        let Some((row, next)) = variable_row(payload, cursor, end, cache) else {
+            break;
+        };
+        match mode {
+            VariableTableMode::Named => {
+                let Some(separator) = cadmpeg_core::bytes::find_in(payload, &[0xe2], next, end)
+                else {
+                    break;
+                };
+                cursor = separator + 1;
+            }
+            VariableTableMode::Positional(class_bytes) => {
+                if row.uvar_id.is_none() && next < end && payload[next] != 0xe2 {
+                    break;
+                }
+                cursor = next;
+                if rows.len() + 1 < row_limit {
+                    if rows.is_empty() {
+                        if !class_close_at(payload, cursor, 0xf1, class_bytes) {
+                            break;
+                        }
+                        cursor += class_bytes.len() + 2;
+                    } else {
+                        if payload.get(cursor) != Some(&0xe2) {
+                            break;
+                        }
+                        cursor += 1;
+                    }
+                }
+            }
+        }
+        rows.push(row);
+        rows_end = cursor;
+    }
+    (rows, rows_end)
+}
+
 fn positional_variable_table(
     payload: &[u8],
     start: usize,
@@ -1965,129 +1493,32 @@ fn positional_variable_table(
     table_class: u32,
     cache: &scalar::ScalarCache,
 ) -> Option<FeatureVariableTable> {
-    let mut candidates = (start..end).filter_map(|table| {
-        (payload.get(table) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-        let (declared_count, after_count) = psb::compact_int(payload, table + 1);
-        (payload.get(after_count) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (class, after_reference) = psb::reference_id(payload, after_count + 1).ok()?;
-        (class == table_class
-            && payload.get(after_reference..after_reference + 2) == Some(&[0xfb, 0xe2]))
-        .then(|| {
-            (
-                table,
-                declared_count,
-                after_reference + 2,
-                &payload[after_count + 1..after_reference],
-            )
-        })
-    });
-    let (table, declared_count, mut cursor, reference_bytes) = candidates.next()?;
-    // A positional definition has one variable array. Do not bind the first
-    // header when another array in the same bounded definition matches it.
-    if candidates.next().is_some() || payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
-        return None;
-    }
-    let Ok((_, after_row_class)) = psb::reference_id(payload, cursor + 1) else {
-        return None;
-    };
-    cursor = after_row_class;
-
-    let row_limit = index_from_u32(declared_count);
-    // Each row consumes at least one byte before its 0xe2 separator, so the row
-    // count cannot exceed the unread bytes in the table window.
-    let mut rows = Vec::new();
-    let prototype_separator_len = 2 + reference_bytes.len() + 1;
-    let mut rows_end = cursor;
-    'rows: while cursor < end && rows.len() < row_limit {
-        let row_offset = cursor;
-        let (variable_type, next) = psb::compact_int(payload, cursor);
-        cursor = next;
-        let (key, next) = psb::compact_int(payload, cursor);
-        cursor = next;
-        let value_start = cursor;
-        let (value, next) =
-            decode_typed_variable_field(payload, cursor, end, cache, variable_type.into());
-        if next <= cursor {
-            break;
-        }
-        cursor = next;
-        let value_end = cursor;
-        let guess_start = cursor;
-        let (guess, next) =
-            decode_variable_guess(payload, cursor, end, cache, variable_type.into());
-        if next <= cursor {
-            break;
-        }
-        cursor = next;
-        let guess_end = cursor;
-        let mut trailing = [None; 3];
-        let mut trailing_count = 0;
-        while cursor < end && payload[cursor] != 0xe2 && trailing_count < 3 {
-            if payload[cursor] >= 0xc0 {
-                break 'rows;
-            }
-            let (field, next) = psb::compact_int(payload, cursor);
-            if next <= cursor {
-                break 'rows;
-            }
-            trailing[trailing_count] = Some(field);
-            trailing_count += 1;
-            cursor = next;
-        }
-        if rows.len() + 1 < row_limit {
-            if rows.is_empty() {
-                if payload.get(cursor..cursor + 2) != Some(&[0xf1, psb::token::ENTITY_REF])
-                    || payload.get(cursor + 2..cursor + 2 + reference_bytes.len())
-                        != Some(reference_bytes)
-                    || payload.get(cursor + prototype_separator_len - 1) != Some(&0xe2)
-                {
-                    break;
-                }
-                cursor += prototype_separator_len;
-            } else {
-                if payload.get(cursor) != Some(&0xe2) {
-                    break;
-                }
-                cursor += 1;
-            }
-        }
-        let row = FeatureVariableRow {
-            variable_type: variable_type.into(),
-            key,
-            value,
-            value_body: payload[value_start..value_end].to_vec(),
-            guess,
-            guess_body: payload[guess_start..guess_end].to_vec(),
-            known: trailing[0],
-            homogeneity: trailing[1],
-            uvar_id: trailing[2],
-            offset: row_offset,
-        };
-        rows.push(row);
-        rows_end = cursor;
-    }
+    let (header, cursor) = TableHeader::sole_positional(payload, start, end, table_class)?;
+    let (rows, rows_end) = variable_table_rows(
+        payload,
+        cursor,
+        end,
+        index_from_u32(header.declared_count),
+        None,
+        VariableTableMode::Positional(header.class_bytes),
+        cache,
+    );
     Some(FeatureVariableTable {
         rows_end,
-        declared_count,
+        declared_count: header.declared_count,
         entity_ref: Some(table_class),
         rows,
-        offset: table,
+        offset: header.offset,
     })
 }
 
 fn segment_int(payload: &[u8], offset: usize) -> (Option<u32>, usize) {
-    let Some(&head) = payload.get(offset) else {
+    if offset >= payload.len() {
         return (None, offset);
-    };
-    match head {
-        0..=0x7f => (Some(u32::from(head)), offset + 1),
-        0x80..=0xbf => payload.get(offset + 1).map_or((None, offset + 1), |&tail| {
-            (
-                Some((u32::from(head - 0x80) << 8) | u32::from(tail)),
-                offset + 2,
-            )
-        }),
-        _ => (None, offset + 1),
+    }
+    match psb::compact_int(payload, offset) {
+        Some((value, next)) => (Some(value), next),
+        None => (None, offset + 1),
     }
 }
 
@@ -2099,12 +1530,6 @@ fn next_segment_int(payload: &[u8], offset: &mut usize) -> Option<u32> {
 
 fn next_solver_int(payload: &[u8], offset: &mut usize) -> Option<u32> {
     let &head = payload.get(*offset)?;
-    if (0xc0..=0xdf).contains(&head) {
-        let high = *payload.get(*offset + 1)?;
-        let low = *payload.get(*offset + 2)?;
-        *offset += 3;
-        return Some((u32::from(head - 0xc0) << 16) | (u32::from(high) << 8) | u32::from(low));
-    }
     if head == 0xea {
         let low = *payload.get(*offset + 1)?;
         let middle = *payload.get(*offset + 2)?;
@@ -2112,16 +1537,20 @@ fn next_solver_int(payload: &[u8], offset: &mut usize) -> Option<u32> {
         *offset += 4;
         return Some(u32::from(low) | (u32::from(middle) << 8) | (u32::from(high) << 16));
     }
+    if (0xc0..=0xdf).contains(&head) {
+        let (value, next) = psb::packed_compact_int(payload, *offset)?;
+        *offset = next;
+        return Some(value);
+    }
     next_segment_int(payload, offset)
 }
 
-fn next_bounded_compact_int(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
-    let head = *payload.get(offset)?;
-    if (0x80..=0xbf).contains(&head) {
-        payload.get(offset + 1)?;
+fn next_nullable_solver_int(payload: &[u8], offset: &mut usize) -> Result<Option<u32>, ()> {
+    if payload.get(*offset) == Some(&0xf6) {
+        *offset += 1;
+        return Ok(None);
     }
-    let (value, next) = psb::compact_int(payload, offset);
-    (next > offset).then_some((value, next))
+    next_solver_int(payload, offset).map(Some).ok_or(())
 }
 
 fn next_nullable_segment_int(payload: &[u8], offset: &mut usize) -> Result<Option<u32>, ()> {
@@ -2137,32 +1566,19 @@ fn segment_slots(payload: &[u8], offset: &mut usize, count: usize) -> Option<[Op
     let mut values = [None; 7];
     let mut filled = 0;
     while filled < count {
-        match *payload.get(*offset)? {
-            0xe4 => {
-                values[filled] = Some(1);
-                filled += 1;
-                *offset += 1;
-            }
-            0xe5 => {
-                (filled + 2 <= count).then_some(())?;
-                values[filled..filled + 2].fill(Some(0));
-                filled += 2;
-                *offset += 1;
-            }
-            0xe6 => {
-                (filled + 3 <= count).then_some(())?;
-                values[filled..filled + 3].fill(Some(0));
-                filled += 3;
-                *offset += 1;
-            }
-            0xf6 => {
-                filled += 1;
-                *offset += 1;
-            }
-            _ => {
-                values[filled] = Some(next_segment_int(payload, offset)?);
-                filled += 1;
-            }
+        let &byte = payload.get(*offset)?;
+        if let Some(expanded) = expand_compact_slot_code(byte) {
+            let width = expanded.len();
+            (filled + width <= count).then_some(())?;
+            values[filled..filled + width].copy_from_slice(expanded);
+            filled += width;
+            *offset += 1;
+        } else if byte >= 0xc0 {
+            filled += 1;
+            *offset += 1;
+        } else {
+            values[filled] = Some(next_segment_int(payload, offset)?);
+            filled += 1;
         }
     }
     Some(values)
@@ -2172,24 +1588,13 @@ fn equation_argument_slots(
     payload: &[u8],
     offset: &mut usize,
 ) -> Option<([Option<u32>; 3], usize)> {
-    match *payload.get(*offset)? {
-        0xe4 => {
-            *offset += 1;
-            Some(([Some(1), None, None], 1))
-        }
-        0xe5 => {
-            *offset += 1;
-            Some(([Some(0), Some(0), None], 2))
-        }
-        0xe6 => {
-            *offset += 1;
-            Some(([Some(0), Some(0), Some(0)], 3))
-        }
-        0xf6 => {
-            *offset += 1;
-            Some(([None; 3], 1))
-        }
-        _ => Some(([Some(next_solver_int(payload, offset)?), None, None], 1)),
+    if let Some(expanded) = expand_compact_slot_code(*payload.get(*offset)?) {
+        let mut slots = [None; 3];
+        slots[..expanded.len()].copy_from_slice(expanded);
+        *offset += 1;
+        Some((slots, expanded.len()))
+    } else {
+        Some(([Some(next_solver_int(payload, offset)?), None, None], 1))
     }
 }
 
@@ -2219,8 +1624,6 @@ fn equation_arguments(
         .then_some(arguments)
 }
 
-/// Decode the structurally framed `eqtn_arr` solver table in one bounded
-/// feature definition.
 pub(crate) fn equation_table(
     payload: &[u8],
     start: usize,
@@ -2234,20 +1637,8 @@ pub(crate) fn equation_table(
     if payload.get(cursor) == Some(&0xf2) {
         cursor += 1;
     }
-    if payload.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return None;
-    }
-    let (declared_count, after_count) = next_bounded_compact_int(payload, cursor + 1)?;
-    cursor = after_count;
-    let entity_ref = if payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let Ok((entity_ref, next)) = psb::reference_id(payload, cursor + 1) else {
-            return None;
-        };
-        cursor = next;
-        Some(entity_ref)
-    } else {
-        None
-    };
+    let (declared_count, entity_ref, mut cursor) = array_count_and_entity_ref(payload, cursor)?;
+    let entity_ref = entity_ref.map(|(value, _)| value);
     if payload.get(cursor..cursor + 2) != Some(&[psb::token::ARRAY_CLOSE, 0xe2]) {
         return None;
     }
@@ -2290,7 +1681,9 @@ pub(crate) fn equation_table(
             break;
         };
         let explicit_argument_count = if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-            let (count, next) = next_bounded_compact_int(payload, cursor + 1)?;
+            let Some((count, next)) = psb::compact_int(payload, cursor + 1) else {
+                break;
+            };
             cursor = next;
             Some(count)
         } else {
@@ -2299,7 +1692,9 @@ pub(crate) fn equation_table(
         let arguments_start = cursor;
         let explicit_argument_count_usize = match explicit_argument_count {
             Some(count) => {
-                let count = usize::try_from(count).ok()?;
+                let Ok(count) = usize::try_from(count) else {
+                    break;
+                };
                 Some(count)
             }
             None => None,
@@ -2352,12 +1747,51 @@ pub(crate) fn equation_table(
     })
 }
 
-/// Decode instantiated placement-instruction rows from one bounded feature
-/// definition.
 pub(crate) fn placement_instructions(
     definition: &FeatureDefinition,
 ) -> impl Iterator<Item = FeaturePlacementInstruction> + '_ {
     placement_instruction_rows(&definition.body, definition.offset)
+}
+
+fn placement_instruction_offset(
+    payload: &[u8],
+    cursor: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<(PlacementInstructionOffset, usize)> {
+    // `place_instruction_ptrs` uses the unit-token table (§3.3/§3.4/§9.1):
+    // 0x18 = 0.0, 0x0d = 0.25, 0x0e = 0.5, 0x0f = 1.0, 0x10 = -1.0.
+    // Repeat tokens 0xe4..=0xe6 have no preceding offset scalar in this
+    // single-column field, so they are marked unread rather than falling
+    // through to row-lane constants in `scalar::decode`.
+    match payload.get(cursor)? {
+        0x18 => Some((PlacementInstructionOffset::Zero, cursor + 1)),
+        0x0d => Some((PlacementInstructionOffset::Value(0.25), cursor + 1)),
+        0x0e => Some((PlacementInstructionOffset::Value(0.5), cursor + 1)),
+        0x0f => Some((PlacementInstructionOffset::Value(1.0), cursor + 1)),
+        0x10 => Some((PlacementInstructionOffset::Value(-1.0), cursor + 1)),
+        0xe4..=0xe6 => Some((PlacementInstructionOffset::Unread, cursor + 1)),
+        _ => {
+            let (value, next) = decode_variable_scalar(payload, cursor, payload.len(), cache);
+            match value {
+                ScalarLane::Value(scalar) if next > cursor => {
+                    let offset = if scalar == 0.0 {
+                        PlacementInstructionOffset::Zero
+                    } else {
+                        PlacementInstructionOffset::Value(scalar)
+                    };
+                    Some((offset, next))
+                }
+                ScalarLane::OpaqueFullWidth if next > cursor => {
+                    Some((PlacementInstructionOffset::Unread, next))
+                }
+                // A token of the lane without a known value keeps its width.
+                ScalarLane::Undefined if next > cursor + 1 => {
+                    Some((PlacementInstructionOffset::Unread, next))
+                }
+                _ => None,
+            }
+        }
+    }
 }
 
 fn placement_instruction_rows(
@@ -2365,6 +1799,8 @@ fn placement_instruction_rows(
     definition_offset: usize,
 ) -> impl Iterator<Item = FeaturePlacementInstruction> + '_ {
     let table_class = named_array_class(payload, b"place_instruction_ptrs\0", 0, payload.len());
+    let cache = scalar::ScalarCache::default();
+    let mut previous_end = None;
     (0..payload.len()).filter_map(move |marker| {
         let table_class = table_class?;
         if payload.get(marker..marker + 2) != Some(&[0xf1, psb::token::ENTITY_REF]) {
@@ -2378,28 +1814,35 @@ fn placement_instruction_rows(
         }
         let mut cursor = after_class + 1;
         let kind = next_solver_int(payload, &mut cursor)?;
-        let zero_offset = payload.get(cursor) == Some(&0x18);
-        if !zero_offset {
-            return None;
-        }
-        cursor += 1;
-        let Ok(dimension_id) = next_nullable_segment_int(payload, &mut cursor) else {
-            return None;
+        let Some((offset_value, after_offset)) =
+            placement_instruction_offset(payload, cursor, &cache)
+        else {
+            // The columns behind an offset of unknown width have no known place.
+            // The class and the closer also occur outside the table, so only the
+            // place directly behind a row that reads proves this is a row.
+            return (previous_end == Some(marker)).then(|| FeaturePlacementInstruction {
+                kind,
+                offset_value: PlacementInstructionOffset::Unread,
+                dimension_id: None,
+                reference_id: None,
+                geometry1_id: None,
+                geometry2_id: None,
+                member1: 0,
+                member2: 0,
+                offset: definition_offset + marker,
+            });
         };
-        let Ok(reference_id) = next_nullable_segment_int(payload, &mut cursor) else {
-            return None;
-        };
-        let Ok(geometry1_id) = next_nullable_segment_int(payload, &mut cursor) else {
-            return None;
-        };
-        let Ok(geometry2_id) = next_nullable_segment_int(payload, &mut cursor) else {
-            return None;
-        };
+        cursor = after_offset;
+        let dimension_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+        let reference_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+        let geometry1_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+        let geometry2_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
         let member1 = next_segment_int(payload, &mut cursor)?;
         let member2 = next_segment_int(payload, &mut cursor)?;
+        previous_end = Some(cursor);
         Some(FeaturePlacementInstruction {
             kind,
-            zero_offset,
+            offset_value,
             dimension_id,
             reference_id,
             geometry1_id,
@@ -2438,35 +1881,38 @@ fn positional_segment_table(
     segment_table_body(payload, cursor, cursor, end, PrototypeRow::Elided)
 }
 
-/// Whether a segment table's declared count includes an elided prototype row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PrototypeRow {
-    /// The first declared row is elided from the body.
     Elided,
-    /// Every declared row is present in the body.
     Present,
+}
+
+/// Whether the bytes between two segment rows are a separator and not a
+/// damaged row: nothing, one compound close, or a structural trailer that ends
+/// in `e3 e2 <values> e2`.
+fn is_segment_row_separator(gap: &[u8]) -> bool {
+    if matches!(gap, [] | [0xe3]) {
+        return true;
+    }
+    let mut parts = gap.split(|byte| *byte == 0xe2);
+    let (Some(head), Some(values), Some([]), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    head.last() == Some(&0xe3) && !values.is_empty()
 }
 
 fn segment_table_body(
     payload: &[u8],
     table: usize,
-    mut cursor: usize,
+    cursor: usize,
     end: usize,
     prototype_row: PrototypeRow,
 ) -> Option<FeatureSegmentTable> {
     let has_elided_prototype = prototype_row == PrototypeRow::Elided;
-    if payload.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return None;
-    }
-    let (declared_count, after_count) = psb::compact_int(payload, cursor + 1);
-    cursor = after_count;
-    let entity_ref = if payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let (value, next) = psb::compact_int(payload, cursor + 1);
-        cursor = next;
-        Some(value)
-    } else {
-        None
-    };
+    let (declared_count, entity_ref, mut cursor) = array_count_and_entity_ref(payload, cursor)?;
+    let entity_ref = entity_ref.map(|(value, _)| value);
     let (close, after_close_ref) = (cursor..end).find_map(|offset| {
         (payload.get(offset..offset + 2) == Some(&[0xf2, psb::token::ENTITY_REF])).then_some(())?;
         let (class, after_reference) = psb::reference_id(payload, offset + 2).ok()?;
@@ -2478,7 +1924,7 @@ fn segment_table_body(
         let offset = find_bytes(payload, label, cursor, close)?;
         let mut p = offset + label.len();
         if payload.get(p) == Some(&psb::token::ARRAY_OPEN) {
-            let (declared, next) = psb::compact_int(payload, p + 1);
+            let (declared, next) = psb::compact_int(payload, p + 1)?;
             (usize::try_from(declared).ok()? == count).then_some(())?;
             p = next;
         }
@@ -2542,15 +1988,10 @@ fn segment_table_body(
     let Ok(row_limit) = usize::try_from(declared_body_rows) else {
         return None;
     };
-    // The reader resumes at the next byte after a row it cannot read, so the
-    // first unread row starts where the last row read before it ends.
     let mut next_row = first_row;
     let mut first_unread = None;
     while cursor < region_end && rows.len() < row_limit {
         let row_start = cursor;
-        if row_start != next_row {
-            first_unread.get_or_insert(next_row);
-        }
         let kind_offset = if matches!(
             payload.get(cursor..cursor + 2),
             Some([0xc0, 0x80] | [0xc1, 0x00])
@@ -2631,9 +2072,13 @@ fn segment_table_body(
                     _ => {}
                 }
                 rows.push(row);
-                if first_unread.is_none() {
-                    next_row = p + 1;
+                if !payload
+                    .get(next_row..row_start)
+                    .is_some_and(is_segment_row_separator)
+                {
+                    first_unread.get_or_insert(next_row);
                 }
+                next_row = p + 1;
             }
             cursor = p + 1;
         } else {
@@ -2644,7 +2089,8 @@ fn segment_table_body(
         declared_count,
         has_elided_prototype,
         entity_ref,
-        rows: SegmentRows::from_parsed_rows(rows, first_unread.unwrap_or(next_row)),
+        rows: SegmentRows::from_parsed_rows(rows, first_unread.unwrap_or(next_row))
+            .with_skipped_bytes(first_unread.is_some()),
         offset: table,
     })
 }
@@ -2797,45 +2243,25 @@ fn trim_entity_table(payload: &[u8], start: usize, end: usize) -> Option<Feature
         cursor += 1;
     }
     let first_row = cursor;
-    let region_end = find_bytes(payload, b"vert_tab", cursor, end).unwrap_or(end);
+    let region_end = find_bytes(payload, b"vert_tab", first_row, end).unwrap_or(end);
     let buckets = match header {
         Some(header) => trim_buckets(payload, table, region_end, header, TrimEntryKind::Entity),
         None => Vec::new(),
     };
-    let mut rows = Vec::new();
-    let mut seen = BTreeSet::new();
-    while cursor < region_end {
-        if cursor != first_row && preceding_byte(payload, cursor) != Some(0xe3) {
-            cursor += 1;
-            continue;
-        }
-        let row_offset = cursor;
-        let mut p = row_offset;
-        let external_id = next_segment_int(payload, &mut p);
-        let mode = next_segment_int(payload, &mut p);
-        let start_vertex = next_segment_int(payload, &mut p);
-        let end_vertex = next_segment_int(payload, &mut p);
-        let center_vertex = next_segment_int(payload, &mut p);
-        if let (Some(external_id), Some(start_vertex), Some(end_vertex)) =
-            (external_id, start_vertex, end_vertex)
-        {
-            if external_id != 0 && payload.get(p) == Some(&0) {
-                seen.insert(external_id);
-                rows.push(FeatureTrimEntity {
-                    external_id,
-                    mode,
-                    vertices: [start_vertex, end_vertex],
-                    kind: center_vertex.map_or(TrimEntityKind::Line, |center_vertex| {
-                        TrimEntityKind::Arc { center_vertex }
-                    }),
-                    offset: row_offset,
-                });
+    let starts = (first_row..region_end)
+        .filter(|&offset| offset == first_row || preceding_byte(payload, offset) == Some(0xe3));
+    let (mut rows, mut solved_external_ids) = trim_entity_rows(payload, starts, region_end);
+    if let Some(header) = header {
+        if named_trim_entity_prototype_complete(payload, table, region_end, header.classes) {
+            if let Some(row) = named_trim_entity_row(payload, prototype, first_row) {
+                if !solved_external_ids.contains(&row.external_id) {
+                    solved_external_ids.push(row.external_id);
+                    solved_external_ids.sort_unstable();
+                }
+                rows.insert(0, row);
             }
         }
-        cursor += 1;
     }
-    let mut solved_external_ids = Vec::new();
-    solved_external_ids.extend(seen);
     Some(FeatureTrimEntityTable {
         declared_count: header.map(|header| header.declared_count),
         entity_ref: header.map(|header| header.classes.table),
@@ -2845,6 +2271,46 @@ fn trim_entity_table(payload: &[u8], start: usize, end: usize) -> Option<Feature
         rows,
         offset: table,
     })
+}
+
+fn trim_entity_row(payload: &[u8], offset: usize, end: usize) -> Option<FeatureTrimEntity> {
+    let mut cursor = offset;
+    let fields: [_; 5] = std::array::from_fn(|_| next_segment_int(payload, &mut cursor));
+    let [Some(external_id), mode, Some(start_vertex), Some(end_vertex), center_vertex] = fields
+    else {
+        return None;
+    };
+    if external_id == 0 || cursor >= end || payload.get(cursor) != Some(&0) {
+        return None;
+    }
+    Some(FeatureTrimEntity {
+        external_id,
+        mode,
+        vertices: [start_vertex, end_vertex],
+        kind: center_vertex.map_or(TrimEntityKind::Line, |center_vertex| TrimEntityKind::Arc {
+            center_vertex,
+        }),
+        offset,
+    })
+}
+
+fn trim_entity_rows(
+    payload: &[u8],
+    starts: impl Iterator<Item = usize>,
+    end: usize,
+) -> (Vec<FeatureTrimEntity>, Vec<u32>) {
+    let mut rows = Vec::new();
+    let mut external_ids = BTreeSet::new();
+    for offset in starts {
+        let Some(row) = trim_entity_row(payload, offset, end) else {
+            continue;
+        };
+        external_ids.insert(row.external_id);
+        rows.push(row);
+    }
+    let mut solved_external_ids = Vec::new();
+    solved_external_ids.extend(external_ids);
+    (rows, solved_external_ids)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2912,8 +2378,6 @@ fn trim_buckets(
             let (Some(index), next) = segment_int(payload, offset) else {
                 return None;
             };
-            // The stored index is compared in the wider type the position is
-            // counted in.
             (index_from_u32(index) == starts.len()).then_some((offset, index, next))
         }) else {
             break;
@@ -2933,8 +2397,6 @@ fn trim_buckets(
     }
     let mut buckets = Vec::new();
     for (position, start) in starts.iter().enumerate() {
-        // Every bucket start after the first follows an 0xe2 separator, so
-        // it has a preceding byte.
         let body_end = starts
             .get(position + 1)
             .and_then(|next| next.offset.checked_sub(1))
@@ -2976,16 +2438,14 @@ fn positional_trim_bucket_count(
     match payload.get(cursor)? {
         &psb::token::ARRAY_OPEN => trim_bucket_array_count(payload, cursor, classes.bucket),
         0xf0 => {
-            (payload.get(cursor + 1) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-            let (class, next) = psb::reference_id(payload, cursor + 2).ok()?;
+            let (class, next) = psb::entity_ref(payload, cursor + 1)?;
             (class == classes.bucket).then_some(())?;
             cursor = next;
             (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
             trim_bucket_array_count(payload, cursor, classes.bucket)
         }
         0xf1 => {
-            (payload.get(cursor + 1) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-            let (class, next) = psb::reference_id(payload, cursor + 2).ok()?;
+            let (class, next) = psb::entity_ref(payload, cursor + 1)?;
             (class == classes.table && payload.get(next) == Some(&0xe2)).then_some((0, next + 1))
         }
         0xe2 | 0xe0 if cursor < end => Some((0, cursor + 1)),
@@ -2998,9 +2458,10 @@ fn trim_bucket_array_count(
     opener: usize,
     bucket_class: u32,
 ) -> Option<(u32, usize)> {
-    let (count, after_count) = psb::compact_int(payload, opener + 1);
-    (payload.get(after_count) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-    let (class, after_reference) = psb::reference_id(payload, after_count + 1).ok()?;
+    let (count, Some((class, _)), after_reference) = array_count_and_entity_ref(payload, opener)?
+    else {
+        return None;
+    };
     (class == bucket_class
         && payload.get(after_reference..after_reference + 2) == Some(&[0xfb, 0xe3]))
     .then_some((count, after_reference + 2))
@@ -3027,9 +2488,6 @@ fn trim_bucket_entry_count(
             let prototype = usize::from(
                 named_first && named_trim_entity_prototype_complete(payload, start, end, classes),
             );
-            // Decoded rows counted over `start..end`, not a stated count. The
-            // count is stated in the width the declared count is stored in,
-            // and a scan that passes that width states none.
             u32::try_from(rows + prototype).ok()
         }
         TrimEntryKind::Vertex => {
@@ -3053,9 +2511,6 @@ fn trim_bucket_entry_count(
             let prototype = usize::from(
                 named_first && named_trim_vertex_prototype_complete(payload, start, end, classes),
             );
-            // Decoded rows counted over `start..end`, not a stated count. The
-            // count is stated in the width the declared count is stored in,
-            // and a scan that passes that width states none.
             u32::try_from(rows.len() + prototype).ok()
         }
     }
@@ -3063,8 +2518,18 @@ fn trim_bucket_entry_count(
 
 fn complete_trim_entity_entry(payload: &[u8], offset: usize, end: usize) -> bool {
     let mut cursor = offset;
-    for _ in 0..5 {
-        let Some(next) = trim_entry_field(payload, cursor, end) else {
+    // Required ID/vertex lanes allow 0 and 0xf6 (as in main) so incomplete
+    // bucket entries stay framed while rejecting structural tokens >= 0xc0;
+    // nullable mode/center lanes accept any c0..ff null sentinel.
+    for nullable in [false, true, false, false, true] {
+        let next = if nullable {
+            trim_entry_field(payload, cursor, end)
+        } else {
+            psb::nullable_compact_int(payload, cursor)
+                .map(|(_, next)| next)
+                .filter(|&next| next <= end)
+        };
+        let Some(next) = next else {
             return false;
         };
         cursor = next;
@@ -3079,7 +2544,7 @@ fn trim_vertex_entry_bounds(
 ) -> Option<(usize, u32, usize, usize)> {
     let mut cursor = offset;
     if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let (count, next) = psb::compact_int(payload, cursor + 1);
+        let (count, next) = psb::compact_int(payload, cursor + 1)?;
         cursor = next;
         let entities_start = cursor;
         for _ in 0..count {
@@ -3100,7 +2565,23 @@ fn trim_vertex_entry_bounds(
     let entities_start = cursor;
     let mut value_count = 0usize;
     let mut vertex_id = None;
-    while cursor < end && payload.get(cursor) != Some(&0) {
+    // A zero attribute byte ends the row, and only a structural byte can follow
+    // it. Of two zeros after the entities, the first is therefore vertex
+    // identifier zero and the second ends the row.
+    while cursor < end {
+        if payload.get(cursor) == Some(&0) {
+            let zero_pair = cursor
+                .checked_add(1)
+                .filter(|&next| next < end)
+                .and_then(|next| payload.get(next))
+                == Some(&0);
+            if zero_pair && value_count >= 2 {
+                vertex_id = Some(0);
+                cursor += 1;
+                value_count += 1;
+            }
+            break;
+        }
         let (value, next) = segment_int(payload, cursor);
         vertex_id = Some(value?);
         (next <= end).then_some(())?;
@@ -3111,6 +2592,10 @@ fn trim_vertex_entry_bounds(
         }
     }
     if value_count < 3 || cursor >= end {
+        return None;
+    }
+    let follower = cursor.checked_add(1).and_then(|next| payload.get(next));
+    if follower.is_some_and(|&byte| byte < psb::token::NAMED_RECORD) {
         return None;
     }
     Some((value_count - 1, vertex_id?, cursor + 1, entities_start))
@@ -3129,12 +2614,39 @@ fn trim_vertex_entry(payload: &[u8], offset: usize, end: usize) -> Option<(Vec<u
     Some((entities, vertex_id, next))
 }
 
+fn named_trim_entity_row(payload: &[u8], start: usize, end: usize) -> Option<FeatureTrimEntity> {
+    let field = |label: &[u8]| {
+        let mut cursor = find_bytes(payload, label, start, end)? + label.len();
+        let value = next_segment_int(payload, &mut cursor);
+        (cursor <= end).then_some(value)
+    };
+    let external_id = field(b"xid\0")??;
+    (external_id != 0).then_some(())?;
+    let mode = field(b"ent_mode\0")?;
+    let start_vertex = field(b"start_vtx\0")??;
+    let end_vertex = field(b"end_vtx\0")??;
+    let center_vertex = field(b"center_vtx\0")?;
+    Some(FeatureTrimEntity {
+        external_id,
+        mode,
+        vertices: [start_vertex, end_vertex],
+        kind: center_vertex.map_or(TrimEntityKind::Line, |center_vertex| TrimEntityKind::Arc {
+            center_vertex,
+        }),
+        offset: start,
+    })
+}
+
 fn trim_entry_field(payload: &[u8], offset: usize, end: usize) -> Option<usize> {
     let &head = payload.get(offset)?;
-    let next = match head {
-        0..=0x7f | 0xf6 => offset + 1,
-        0x80..=0xbf if offset + 1 < end => offset + 2,
-        _ => return None,
+    let is_structural = matches!(
+        head,
+        0xe0 | 0xe2 | 0xe3 | 0xf0..=0xf5 | 0xf7 | 0xf8 | 0xf9 | 0xfb
+    );
+    let next = if head >= 0xc0 && !is_structural {
+        offset + 1
+    } else {
+        psb::nullable_compact_int(payload, offset)?.1
     };
     (next <= end).then_some(next)
 }
@@ -3193,10 +2705,9 @@ fn named_trim_vertex_prototype_complete(
     if payload.get(array) != Some(&psb::token::ARRAY_OPEN) {
         return false;
     }
-    let (count, mut cursor) = psb::compact_int(payload, array + 1);
-    if count < 2 {
+    let Some((count @ 2.., mut cursor)) = psb::compact_int(payload, array + 1) else {
         return false;
-    }
+    };
     for _ in 0..count {
         let (value, next) = segment_int(payload, cursor);
         if value.is_none() || next > end {
@@ -3234,18 +2745,20 @@ fn trim_table_header(
 ) -> Option<TrimTableHeader> {
     let table = find_bytes(payload, label, start, end)? + label.len();
     let opener = (table..end).find(|&offset| payload[offset] == psb::token::ARRAY_OPEN)?;
-    let (declared_count, after_count) = psb::compact_int(payload, opener + 1);
-    (payload.get(after_count) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-    let (table_class, _) = psb::reference_id(payload, after_count + 1).ok()?;
+    let (declared_count, Some((table_class, _)), after_count) =
+        array_count_and_entity_ref(payload, opener)?
+    else {
+        return None;
+    };
     let bucket_label = find_bytes(payload, b"bucket_xar\0", table, end)? + b"bucket_xar\0".len();
     let bucket_opener =
         (bucket_label..end).find(|&offset| payload[offset] == psb::token::ARRAY_OPEN)?;
-    let (_, after_bucket_count) = psb::compact_int(payload, bucket_opener + 1);
-    (payload.get(after_bucket_count) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-    let (bucket_class, _) = psb::reference_id(payload, after_bucket_count + 1).ok()?;
+    let (_, Some((bucket_class, _)), _) = array_count_and_entity_ref(payload, bucket_opener)?
+    else {
+        return None;
+    };
     let entry_class = (after_count..end).find_map(|offset| {
-        (payload.get(offset) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (class, after_reference) = psb::reference_id(payload, offset + 1).ok()?;
+        let (class, after_reference) = psb::entity_ref(payload, offset)?;
         if label == b"vert_tab\0" {
             let (first, next) = segment_int(payload, after_reference);
             let (second, next) = segment_int(payload, next);
@@ -3275,34 +2788,12 @@ fn positional_table_region(
     end: usize,
     table_class: u32,
     next_table_class: Option<u32>,
-) -> Option<(usize, u32, usize, usize)> {
-    let (table, declared_count, rows_start) = (start..end).find_map(|table| {
-        (payload.get(table) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-        let (declared_count, after_count) = psb::compact_int(payload, table + 1);
-        (payload.get(after_count) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (class, after_reference) = psb::reference_id(payload, after_count + 1).ok()?;
-        (class == table_class
-            && payload.get(after_reference..after_reference + 2) == Some(&[0xfb, 0xe2]))
-        .then_some((table, declared_count, after_reference + 2))
-    })?;
+) -> Option<(TableHeader<'_>, usize)> {
+    let header = TableHeader::sole(payload, start, end, table_class)?;
     let region_end = next_table_class
-        .and_then(|next_class| {
-            (rows_start..end).find(|&offset| {
-                if payload.get(offset) != Some(&psb::token::ARRAY_OPEN) {
-                    return false;
-                }
-                let (_, after_count) = psb::compact_int(payload, offset + 1);
-                if payload.get(after_count) != Some(&psb::token::ENTITY_REF) {
-                    return false;
-                }
-                psb::reference_id(payload, after_count + 1).is_ok_and(|(class, after_reference)| {
-                    class == next_class
-                        && payload.get(after_reference..after_reference + 2) == Some(&[0xfb, 0xe2])
-                })
-            })
-        })
-        .unwrap_or(end);
-    Some((table, declared_count, rows_start, region_end))
+        .and_then(|class| TableHeader::first(payload, header.rows_start, end, class))
+        .map_or(end, |next| next.offset);
+    Some((header, region_end))
 }
 
 fn positional_trim_entity_table(
@@ -3317,11 +2808,9 @@ fn positional_trim_entity_table(
         entry: entry_class,
         ..
     } = classes;
-    let (table, declared_count, rows_start, region_end) =
+    let (header, region_end) =
         positional_table_region(payload, start, end, table_class, next_table_class)?;
-    let mut rows = Vec::new();
-    let mut seen = BTreeSet::new();
-    let has_entry_class = (rows_start..region_end).any(|offset| {
+    let has_entry_class = (header.rows_start..region_end).any(|offset| {
         if payload.get(offset) != Some(&psb::token::ENTITY_REF) {
             return false;
         }
@@ -3330,61 +2819,31 @@ fn positional_trim_entity_table(
                 && payload.get(after_reference..after_reference + 2) == Some(&[0, 0xe3])
         })
     });
-    let mut cursor = if declared_count == 0 || has_entry_class {
-        rows_start
+    let starts = if header.declared_count == 0 || has_entry_class {
+        header.rows_start + 1..region_end
     } else {
-        region_end
+        region_end..region_end
     };
-    while cursor < region_end {
-        if cursor == rows_start || preceding_byte(payload, cursor) != Some(0xe3) {
-            cursor += 1;
-            continue;
-        }
-        let row_offset = cursor;
-        let mut p = row_offset;
-        let external_id = next_segment_int(payload, &mut p);
-        let mode = next_segment_int(payload, &mut p);
-        let start_vertex = next_segment_int(payload, &mut p);
-        let end_vertex = next_segment_int(payload, &mut p);
-        let center_vertex = next_segment_int(payload, &mut p);
-        if let (Some(external_id), Some(start_vertex), Some(end_vertex)) =
-            (external_id, start_vertex, end_vertex)
-        {
-            if external_id != 0 && payload.get(p) == Some(&0) {
-                seen.insert(external_id);
-                rows.push(FeatureTrimEntity {
-                    external_id,
-                    mode,
-                    vertices: [start_vertex, end_vertex],
-                    kind: center_vertex.map_or(TrimEntityKind::Line, |center_vertex| {
-                        TrimEntityKind::Arc { center_vertex }
-                    }),
-                    offset: row_offset,
-                });
-            }
-        }
-        cursor += 1;
-    }
+    let starts = starts.filter(|&offset| preceding_byte(payload, offset) == Some(0xe3));
+    let (rows, solved_external_ids) = trim_entity_rows(payload, starts, region_end);
     let buckets = trim_buckets(
         payload,
-        table,
+        header.offset,
         region_end,
         TrimTableHeader {
-            declared_count,
+            declared_count: header.declared_count,
             classes,
         },
         TrimEntryKind::Entity,
     );
-    let mut solved_external_ids = Vec::new();
-    solved_external_ids.extend(seen);
     Some(FeatureTrimEntityTable {
-        declared_count: Some(declared_count),
+        declared_count: Some(header.declared_count),
         entity_ref: Some(table_class),
         entry_ref: Some(entry_class),
         buckets,
         solved_external_ids,
         rows,
-        offset: table,
+        offset: header.offset,
     })
 }
 
@@ -3416,20 +2875,12 @@ fn trim_vertex_table(
         .and_then(|after_label| after_label.checked_add(CHAINS_WINDOW))
         .map_or(end, |window_end| window_end.min(end));
     let chains = find_bytes(payload, b"chains\0", table, chains_end)?;
-    let mut cursor = chains + b"chains\0".len();
-    if payload.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return None;
-    }
-    let (_, after_count) = psb::compact_int(payload, cursor + 1);
-    cursor = after_count;
-    if payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
-        return None;
-    }
-    let reference_start = cursor + 1;
-    let Ok((_, reference_end)) = psb::reference_id(payload, reference_start) else {
+    let (_, Some((_, reference_bytes)), reference_end) =
+        array_count_and_entity_ref(payload, chains + b"chains\0".len())?
+    else {
         return None;
     };
-    let reference = payload.get(reference_start..reference_end)?;
+    let reference = reference_bytes.get(1..)?;
     let marker_len = reference.len().checked_add(3)?;
     let is_block_marker = |offset: usize| {
         payload.get(offset..region_end).is_some_and(|tail| {
@@ -3440,9 +2891,10 @@ fn trim_vertex_table(
         })
     };
     let first_marker = (reference_end..region_end).find(|&offset| is_block_marker(offset))?;
-    cursor = first_marker;
+    let mut cursor = first_marker;
 
     let mut rows = Vec::new();
+    let reconciled = variables.map(FeatureVariableTable::reconciled_points);
     if let Some(header) = header {
         if named_trim_vertex_prototype_complete(
             payload,
@@ -3452,7 +2904,7 @@ fn trim_vertex_table(
         ) {
             let label = find_bytes(payload, b"ent_ids\0", table, first_marker)?;
             let array = label + b"ent_ids\0".len();
-            let (count, mut position) = psb::compact_int(payload, array + 1);
+            let (count, mut position) = psb::compact_int(payload, array + 1)?;
             let mut entities = Vec::new();
             for _ in 0..count {
                 entities.push(next_segment_int(payload, &mut position)?);
@@ -3461,7 +2913,12 @@ fn trim_vertex_table(
             let mut position = label + b"vertex_id\0".len();
             let vertex_id = next_segment_int(payload, &mut position)?;
             rows.push(FeatureTrimVertex {
-                section_coordinates: trim_vertex_intersection(&entities, segments, variables),
+                section_coordinates: trim_vertex_corner_with(
+                    &entities,
+                    segments,
+                    variables,
+                    reconciled.as_ref(),
+                ),
                 vertex_id,
                 entities,
                 offset: array,
@@ -3481,8 +2938,11 @@ fn trim_vertex_table(
                     trim_vertex_entry(payload, cursor, region_end)
                 {
                     rows.push(FeatureTrimVertex {
-                        section_coordinates: trim_vertex_intersection(
-                            &entities, segments, variables,
+                        section_coordinates: trim_vertex_corner_with(
+                            &entities,
+                            segments,
+                            variables,
+                            reconciled.as_ref(),
                         ),
                         vertex_id,
                         entities,
@@ -3490,8 +2950,8 @@ fn trim_vertex_table(
                     });
                     cursor = next;
                 } else {
-                    let (_, next) = psb::compact_int(payload, cursor + 1);
-                    cursor = next;
+                    cursor =
+                        psb::compact_int(payload, cursor + 1).map_or(cursor + 1, |(_, next)| next);
                 }
                 continue;
             }
@@ -3505,8 +2965,11 @@ fn trim_vertex_table(
                         trim_vertex_entry(payload, next, region_end)
                     {
                         rows.push(FeatureTrimVertex {
-                            section_coordinates: trim_vertex_intersection(
-                                &entities, segments, variables,
+                            section_coordinates: trim_vertex_corner_with(
+                                &entities,
+                                segments,
+                                variables,
+                                reconciled.as_ref(),
                             ),
                             vertex_id,
                             entities,
@@ -3532,7 +2995,12 @@ fn trim_vertex_table(
             continue;
         };
         rows.push(FeatureTrimVertex {
-            section_coordinates: trim_vertex_intersection(&entities, segments, variables),
+            section_coordinates: trim_vertex_corner_with(
+                &entities,
+                segments,
+                variables,
+                reconciled.as_ref(),
+            ),
             vertex_id,
             entities,
             offset: row_offset,
@@ -3566,10 +3034,10 @@ fn positional_trim_vertex_table(
         entry: entry_class,
         ..
     } = classes;
-    let (table, declared_count, rows_start, region_end) =
-        positional_table_region(payload, start, end, table_class, None)?;
+    let (header, region_end) = positional_table_region(payload, start, end, table_class, None)?;
+    let reconciled = variables.map(FeatureVariableTable::reconciled_points);
     let mut rows = Vec::new();
-    let mut cursor = rows_start;
+    let mut cursor = header.rows_start;
     while cursor < region_end {
         if payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
             cursor += 1;
@@ -3590,7 +3058,12 @@ fn positional_trim_vertex_table(
             continue;
         };
         rows.push(FeatureTrimVertex {
-            section_coordinates: trim_vertex_intersection(&entities, segments, variables),
+            section_coordinates: trim_vertex_corner_with(
+                &entities,
+                segments,
+                variables,
+                reconciled.as_ref(),
+            ),
             vertex_id,
             entities,
             offset: row_offset,
@@ -3599,69 +3072,45 @@ fn positional_trim_vertex_table(
     }
     let buckets = trim_buckets(
         payload,
-        table,
+        header.offset,
         region_end,
         TrimTableHeader {
-            declared_count,
+            declared_count: header.declared_count,
             classes,
         },
         TrimEntryKind::Vertex,
     );
     Some(FeatureTrimVertexTable {
-        declared_count: Some(declared_count),
+        declared_count: Some(header.declared_count),
         entity_ref: Some(table_class),
         entry_ref: Some(entry_class),
         buckets,
         rows,
-        offset: table,
+        offset: header.offset,
     })
 }
 
 const TRIM_COORDINATE_EPS: f64 = 1.0e-9;
 const TRIM_INTERSECTION_EPS: f64 = 1.0e-12;
 
-#[derive(Clone, Copy)]
-enum TrimCarrier {
-    Line {
-        start: [f64; 2],
-        end: [f64; 2],
-    },
-    Circle {
-        center: [f64; 2],
-        radius: cadmpeg_ir::scalar::PositiveReal,
-    },
-}
-
-fn trim_vertex_intersection(
-    entities: &[u32],
-    segments: Option<&FeatureSegmentTable>,
-    variables: Option<&FeatureVariableTable>,
-) -> Option<cadmpeg_ir::units::FinitePoint2> {
-    entity_intersection(entities, segments, variables).and_then(|[u, v]| {
-        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v))
-    })
-}
-
-fn resolved_trim_scalar(
-    variables: &FeatureVariableTable,
-    variable_type: VariableType,
-    key: u32,
+fn reconcile_scalar_rows(
+    rows: impl Iterator<Item = ScalarLane>,
 ) -> Result<Option<cadmpeg_ir::scalar::FiniteReal>, ()> {
     let mut first: Option<cadmpeg_ir::scalar::FiniteReal> = None;
     let mut missing = false;
-    for row in variables
-        .rows
-        .iter()
-        .filter(|row| row.variable_type == variable_type && row.key == key)
-    {
-        let Some(value) = row.value.value() else {
-            missing = true;
-            continue;
+    for lane in rows {
+        let value = match lane {
+            ScalarLane::Value(value) => value,
+            ScalarLane::Undefined => {
+                missing = true;
+                continue;
+            }
+            ScalarLane::OpaqueFullWidth => return Err(()),
         };
         let value = cadmpeg_ir::scalar::FiniteReal::new(value).ok_or(())?;
         if let Some(first) = first {
             let scale = first.get().abs().max(value.get().abs()).max(1.0);
-            ((value.get() - first.get()).abs() <= TRIM_COORDINATE_EPS * scale)
+            ((value.get() - first.get()).abs() <= EPS_PARAMETER_AGREEMENT * scale)
                 .then_some(())
                 .ok_or(())?;
         } else {
@@ -3673,6 +3122,20 @@ fn resolved_trim_scalar(
     } else {
         Ok(first)
     }
+}
+
+fn resolved_trim_scalar(
+    variables: &FeatureVariableTable,
+    variable_type: VariableType,
+    key: u32,
+) -> Result<Option<cadmpeg_ir::scalar::FiniteReal>, ()> {
+    reconcile_scalar_rows(
+        variables
+            .rows
+            .iter()
+            .filter(|row| row.variable_type == variable_type && row.key == key)
+            .map(|row| row.value),
+    )
 }
 
 fn trim_endpoint_radius(
@@ -3727,159 +3190,50 @@ fn trim_carrier(
     segment: &FeatureSegment,
     points: &BTreeMap<u32, [Option<f64>; 2]>,
     variables: &FeatureVariableTable,
-) -> Option<TrimCarrier> {
-    let point = |point_id| {
-        let coordinates = points.get(&point_id).copied()?;
-        let [Some(u), Some(v)] = coordinates else {
-            return None;
-        };
-        (u.is_finite() && v.is_finite()).then_some([u, v])
-    };
+) -> Option<Carrier> {
+    let point = |point_id| finite_point(points.get(&point_id).copied()?);
     match segment.kind {
         FeatureSegmentKind::Line(_) => {
-            let start = point(segment.point_ids()[0])?;
-            let end = point(segment.point_ids()[1])?;
-            let scale = start
-                .into_iter()
-                .chain(end)
+            let [start, end] = segment.point_ids().map(point);
+            let (start, end) = (start?, end?);
+            let scale = [start.u, start.v, end.u, end.v]
                 .map(f64::abs)
+                .into_iter()
                 .fold(1.0, f64::max);
-            ((end[0] - start[0]).hypot(end[1] - start[1]) > TRIM_INTERSECTION_EPS * scale)
-                .then_some(TrimCarrier::Line { start, end })
+            ((end.u - start.u).hypot(end.v - start.v) > TRIM_INTERSECTION_EPS * scale)
+                .then_some(Carrier::Segment([start, end]))
         }
         FeatureSegmentKind::Arc(_) => {
             let center = point(segment.center_id?)?;
-            let radius = trim_radius(segment, center, points, variables)?;
-            Some(TrimCarrier::Circle { center, radius })
+            let radius = trim_radius(segment, [center.u, center.v], points, variables)?.get();
+            Some(Carrier::Circle { center, radius })
         }
         FeatureSegmentKind::Point(_) => None,
     }
 }
 
-fn trim_line_line_intersection(
-    first_start: [f64; 2],
-    first_end: [f64; 2],
-    second_start: [f64; 2],
-    second_end: [f64; 2],
-) -> Option<[f64; 2]> {
-    use cadmpeg_ir::math::Vector3;
-    let first = Vector3::new(
-        first_end[0] - first_start[0],
-        first_end[1] - first_start[1],
-        0.0,
-    );
-    let second = Vector3::new(
-        second_end[0] - second_start[0],
-        second_end[1] - second_start[1],
-        0.0,
-    );
-    let first_unit = cadmpeg_ir::units::FiniteVector3::new(first)?.unit_nonzero()?;
-    let second_unit = cadmpeg_ir::units::FiniteVector3::new(second)?.unit_nonzero()?;
-    if first_unit.cross(second_unit).z.abs() <= TRIM_INTERSECTION_EPS {
-        return None;
-    }
-    // Solve in component-scaled directions. Unit directions are for the
-    // angular gate; their square roots need not perturb exact junctions.
-    let first_scale = first.x.abs().max(first.y.abs());
-    let second_scale = second.x.abs().max(second.y.abs());
-    let first = [first.x / first_scale, first.y / first_scale];
-    let second = [second.x / second_scale, second.y / second_scale];
-    let determinant = first[0].mul_add(second[1], -first[1] * second[0]);
-    let relative = [
-        second_start[0] - first_start[0],
-        second_start[1] - first_start[1],
-    ];
-    let parameter = relative[0].mul_add(second[1], -relative[1] * second[0]) / determinant;
-    let point = [
-        parameter.mul_add(first[0], first_start[0]),
-        parameter.mul_add(first[1], first_start[1]),
-    ];
-    point.iter().all(|value| value.is_finite()).then_some(point)
+fn finite_point([u, v]: [Option<f64>; 2]) -> Option<FinitePoint2> {
+    FinitePoint2::new(Point2::new(u?, v?))
 }
 
-fn trim_line_circle_intersection(
-    start: [f64; 2],
-    end: [f64; 2],
-    center: [f64; 2],
-    radius: f64,
-) -> Option<[f64; 2]> {
-    let intersections = cadmpeg_ir::math::planar::line_circle_intersections(
-        cadmpeg_ir::math::Point2::new(start[0], start[1]),
-        cadmpeg_ir::math::Point2::new(end[0], end[1]),
-        cadmpeg_ir::math::Point2::new(center[0], center[1]),
-        radius,
-    )?;
-    let endpoint_tolerance = TRIM_COORDINATE_EPS * radius;
-    // A segment end that is not finite has no distance to measure.
-    let segment =
-        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(start[0], start[1]))
-            .zip(cadmpeg_ir::units::FinitePoint2::new(
-                cadmpeg_ir::math::Point2::new(end[0], end[1]),
-            ));
-    let mut inside = intersections.into_iter().filter(|(_, point)| {
-        segment.is_some_and(|(start, end)| {
-            cadmpeg_ir::math::planar::point_segment_distance(*point, start, end)
-                <= endpoint_tolerance
-        })
-    });
-    let (_, point) = inside.next()?;
-    if inside.next().is_some_and(|(_, other)| other != point) {
-        return None;
-    }
-    let radial = (point.u - center[0]).hypot(point.v - center[1]);
-    ((radial - radius).abs() <= endpoint_tolerance).then_some([point.u, point.v])
-}
-
-fn trim_circle_circle_intersection(
-    first_center: [f64; 2],
-    first_radius: f64,
-    second_center: [f64; 2],
-    second_radius: f64,
-) -> Option<[f64; 2]> {
-    let delta = [
-        second_center[0] - first_center[0],
-        second_center[1] - first_center[1],
-    ];
-    let distance = delta[0].hypot(delta[1]);
-    let scale = distance.max(first_radius).max(second_radius);
-    if !distance.is_finite() || distance <= TRIM_INTERSECTION_EPS * scale {
-        return None;
-    }
-    let distance_scaled = distance / scale;
-    let first = first_radius / scale;
-    let second = second_radius / scale;
-    if !first.is_finite() || !second.is_finite() || first <= 0.0 || second <= 0.0 {
-        return None;
-    }
-    let axial_scaled = (first * first - second * second + distance_scaled * distance_scaled)
-        / (2.0 * distance_scaled);
-    let height_squared = first.mul_add(first, -(axial_scaled * axial_scaled));
-    let tolerance = TRIM_INTERSECTION_EPS * (first * first + axial_scaled * axial_scaled);
-    if !height_squared.is_finite()
-        || height_squared.abs() > tolerance
-        || (axial_scaled.abs() - first).abs() > TRIM_COORDINATE_EPS
-        || ((distance_scaled - axial_scaled).abs() - second).abs() > TRIM_COORDINATE_EPS
-    {
-        return None;
-    }
-    let axial = axial_scaled * scale;
-    let direction = [delta[0] / distance, delta[1] / distance];
-    let coordinate = [
-        first_center[0] + axial * direction[0],
-        first_center[1] + axial * direction[1],
-    ];
-    coordinate
-        .into_iter()
-        .all(f64::is_finite)
-        .then_some(coordinate)
-}
-
-fn entity_intersection(
+#[cfg(test)]
+fn trim_vertex_corner(
     entity_ids: &[u32],
     segments: Option<&FeatureSegmentTable>,
     variables: Option<&FeatureVariableTable>,
-) -> Option<[f64; 2]> {
-    let (Some(segments), Some(variables)) = (segments, variables) else {
+) -> Option<FinitePoint2> {
+    let reconciled = variables.map(FeatureVariableTable::reconciled_points);
+    trim_vertex_corner_with(entity_ids, segments, variables, reconciled.as_ref())
+}
+
+fn trim_vertex_corner_with(
+    entity_ids: &[u32],
+    segments: Option<&FeatureSegmentTable>,
+    variables: Option<&FeatureVariableTable>,
+    reconciled: Option<&ReconciledPoints<[Option<f64>; 2]>>,
+) -> Option<FinitePoint2> {
+    let (Some(segments), Some(variables), Some(reconciled)) = (segments, variables, reconciled)
+    else {
         return None;
     };
     if !variables.is_complete() || entity_ids.len() < 2 {
@@ -3892,86 +3246,56 @@ fn entity_intersection(
         }
         unique_entities.insert(*entity_id);
     }
-    let crate::feature::definitions::ReconciledPoints {
+    let ReconciledPoints {
         points,
         ambiguous: ambiguous_points,
-    } = variables.reconciled_points();
-    let mut segments_for_intersection = Vec::new();
+    } = reconciled;
+    let mut incident = Vec::new();
     for entity_id in entity_ids {
         let segment = segments.unique_segment(*entity_id)?;
-        segments_for_intersection.push(segment);
+        incident.push(segment);
     }
-    if entity_ids.len() == 2 {
-        let first_ids = segments_for_intersection[0].point_ids();
-        let second_ids = segments_for_intersection[1].point_ids();
+    if let [first, second] = incident.as_slice() {
+        let (first_ids, second_ids) = (first.point_ids(), second.point_ids());
         let mut common = first_ids.into_iter().filter(|id| second_ids.contains(id));
         let point_id = common.next();
-        if let Some(point_id) = point_id.filter(|id| common.all(|other| other == *id)) {
-            if !ambiguous_points.contains(&point_id) {
-                if let Some([Some(u), Some(v)]) = points.get(&point_id).copied() {
-                    if u.is_finite() && v.is_finite() {
-                        return Some([u, v]);
-                    }
-                }
+        let stored = point_id
+            .filter(|id| common.all(|other| other == *id) && !ambiguous_points.contains(id))
+            .and_then(|id| finite_point(points.get(&id).copied()?));
+        if let Some(stored) = stored {
+            let contradicted = [first, second].into_iter().any(|segment| {
+                let FeatureSegmentKind::Arc(_) = segment.kind else {
+                    return false;
+                };
+                let Some(center) = segment
+                    .center_id
+                    .and_then(|id| finite_point(points.get(&id).copied()?))
+                else {
+                    return false;
+                };
+                let stored_radius = segment.radius_ref.and_then(|radius_ref| {
+                    resolved_trim_scalar(variables, VariableType::Radius, radius_ref).ok()?
+                });
+                let Some(radius) = stored_radius else {
+                    return trim_endpoint_radius(segment, [center.u, center.v], points).is_err();
+                };
+                let distance = (stored.u - center.u).hypot(stored.v - center.v);
+                let scale = radius.get().abs().max(distance).max(1.0);
+                (radius.get() - distance).abs() > TRIM_COORDINATE_EPS * scale
+            });
+            if !contradicted {
+                return Some(stored);
             }
         }
     }
     let mut carriers = Vec::new();
-    for segment in &segments_for_intersection {
-        let carrier = trim_carrier(segment, &points, variables)?;
+    for segment in incident {
+        let carrier = trim_carrier(segment, points, variables)?;
         carriers.push(carrier);
     }
-    let mut intersections = Vec::new();
-    for first in 0..carriers.len() {
-        for second in first + 1..carriers.len() {
-            let coordinate = (match (carriers[first], carriers[second]) {
-                (
-                    TrimCarrier::Line { start, end },
-                    TrimCarrier::Line {
-                        start: second_start,
-                        end: second_end,
-                    },
-                ) => trim_line_line_intersection(start, end, second_start, second_end),
-                (TrimCarrier::Line { start, end }, TrimCarrier::Circle { center, radius })
-                | (TrimCarrier::Circle { center, radius }, TrimCarrier::Line { start, end }) => {
-                    trim_line_circle_intersection(start, end, center, radius.get())
-                }
-                (
-                    TrimCarrier::Circle { center, radius },
-                    TrimCarrier::Circle {
-                        center: second_center,
-                        radius: second_radius,
-                    },
-                ) => trim_circle_circle_intersection(
-                    center,
-                    radius.get(),
-                    second_center,
-                    second_radius.get(),
-                ),
-            })?;
-            intersections.push(coordinate);
-        }
-    }
-    let first = intersections.first().copied()?;
-    let rest = &intersections[1..];
-    let scale = first
-        .into_iter()
-        .chain(
-            rest.iter()
-                .flat_map(|coordinate| coordinate.iter().copied()),
-        )
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    rest.iter()
-        .all(|coordinate| {
-            (coordinate[0] - first[0]).hypot(coordinate[1] - first[1])
-                <= TRIM_COORDINATE_EPS * scale
-        })
-        .then_some(first)
+    corner(&carriers)
 }
 
-/// The identifier pairs of the order rows read so far. One pair can recur
-/// with a different bitmask; an identifier never takes a second partner.
 #[derive(Default)]
 struct OrderPairs {
     internal_by_external: BTreeMap<u32, u32>,
@@ -3995,24 +3319,65 @@ impl OrderPairs {
     }
 }
 
+/// Read up to `row_limit` rows `<ext_id> <int_id> <bitmask>`, with `f6` after each
+/// when the prototype has a null `rg_ref_id`. `e2` closes a row, and the end of
+/// the table can close the last one. A row that `end` cuts refuses the table.
+fn order_rows(
+    payload: &[u8],
+    mut cursor: usize,
+    end: usize,
+    null_reference: bool,
+    row_limit: usize,
+) -> Option<Vec<FeatureOrderRow>> {
+    let view = View::over_retained(payload).child(cursor.min(end), end)?;
+    let mut rows = Vec::new();
+    let mut pairs = OrderPairs::default();
+    while cursor < end && rows.len() < row_limit {
+        if payload.get(cursor) == Some(&0xe2) {
+            cursor += 1;
+            continue;
+        }
+        let offset = cursor;
+        let (external_id, next) = segment_int(payload, offset);
+        let (internal_id, next) = segment_int(payload, next);
+        let (bitmask, next) = segment_int(payload, next);
+        let (Some(external_id), Some(internal_id), Some(bitmask)) =
+            (external_id, internal_id, bitmask)
+        else {
+            break;
+        };
+        let mut tail = view.child(next, end)?;
+        if null_reference && tail.u8() != Some(0xf6) {
+            break;
+        }
+        let row_separator = tail.unread().first() == Some(&0xe2);
+        let table_boundary = matches!(
+            tail.unread(),
+            [] | [0xe0 | 0xf1 | 0xf3, ..] | [0xf2, psb::token::ENTITY_REF, ..]
+        );
+        if !(row_separator || table_boundary) || !pairs.admit(external_id, internal_id, bitmask) {
+            break;
+        }
+        rows.push(FeatureOrderRow {
+            external_id,
+            internal_id,
+            bitmask,
+            offset,
+        });
+        if !row_separator {
+            break;
+        }
+        cursor = tail.position() + 1;
+    }
+    Some(rows)
+}
+
 fn order_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureOrderTable> {
     let view = View::over_retained(payload).child(start, end)?;
     let table = find_bytes(payload, b"order_table\0", start, end)?;
-    let mut cursor = table + b"order_table\0".len();
-    if payload.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return None;
-    }
-    let (declared_count, next) = psb::compact_int(payload, cursor + 1);
-    cursor = next;
-    let entity_ref = if payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let Ok((value, next)) = psb::reference_id(payload, cursor + 1) else {
-            return None;
-        };
-        cursor = next;
-        Some(value)
-    } else {
-        None
-    };
+    let (declared_count, entity_ref, mut cursor) =
+        array_count_and_entity_ref(payload, table + b"order_table\0".len())?;
+    let entity_ref = entity_ref.map(|(value, _)| value);
     let close = find_bytes(payload, &[0xf1, psb::token::ENTITY_REF], cursor, end)?;
     let prototype = (|| {
         let mut field = cursor;
@@ -4035,63 +3400,13 @@ fn order_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureOrderT
     if payload.get(cursor) == Some(&0xe2) {
         cursor += 1;
     }
-    let mut rows = Vec::new();
-    let mut pairs = OrderPairs::default();
-    // A decoded prototype row is one of the declared rows. A declared count of
-    // zero with the prototype row present states a body-row count the table
-    // cannot hold, and refuses the table.
     let declared_body_rows = if prototype.is_some() {
         declared_count.checked_sub(1)?
     } else {
         declared_count
     };
-    let Ok(row_limit) = usize::try_from(declared_body_rows) else {
-        return None;
-    };
-    while cursor < end && rows.len() < row_limit {
-        if payload[cursor] == 0xe2 {
-            cursor += 1;
-            continue;
-        }
-        if matches!(payload[cursor], 0xe0 | 0xf1) {
-            break;
-        }
-        let row_offset = cursor;
-        let (external_id, next) = segment_int(payload, cursor);
-        let (internal_id, next) = segment_int(payload, next);
-        let (bitmask, next) = segment_int(payload, next);
-        let (Some(external_id), Some(internal_id), Some(bitmask)) =
-            (external_id, internal_id, bitmask)
-        else {
-            break;
-        };
-        let mut tail = view.child(next, end)?;
-        if prototype == Some(true) && tail.u8() != Some(0xf6) {
-            break;
-        }
-        let next = tail.position();
-        let row_separator = payload.get(next) == Some(&0xe2);
-        let table_boundary = next == end
-            || payload
-                .get(next)
-                .is_some_and(|byte| matches!(byte, 0xe0 | 0xf1 | 0xf3));
-        if !row_separator && !table_boundary {
-            break;
-        }
-        if !pairs.admit(external_id, internal_id, bitmask) {
-            break;
-        }
-        rows.push(FeatureOrderRow {
-            external_id,
-            internal_id,
-            bitmask,
-            offset: row_offset,
-        });
-        if !row_separator {
-            break;
-        }
-        cursor = next + 1;
-    }
+    let row_limit = usize::try_from(declared_body_rows).ok()?;
+    let rows = order_rows(payload, cursor, end, prototype == Some(true), row_limit)?;
     Some(FeatureOrderTable {
         declared_count,
         has_prototype: prototype.is_some(),
@@ -4108,18 +3423,10 @@ fn positional_order_table(
     table_class: u32,
 ) -> Option<FeatureOrderTable> {
     let view = View::over_retained(payload).child(start, end)?;
-    let (table, declared_count, cursor) = (start..end).find_map(|table| {
-        (payload.get(table) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-        let (declared_count, after_count) = psb::compact_int(payload, table + 1);
-        (payload.get(after_count) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (class, after_reference) = psb::reference_id(payload, after_count + 1).ok()?;
-        (class == table_class
-            && payload.get(after_reference..after_reference + 2) == Some(&[0xfb, 0xe2]))
-        .then_some((table, declared_count, after_reference + 2))
-    })?;
+    let header = TableHeader::sole(payload, start, end, table_class)?;
+    let cursor = header.rows_start;
     let prototype = (|| {
-        (payload.get(cursor) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (_, mut prototype) = psb::reference_id(payload, cursor + 1).ok()?;
+        let (_, mut prototype) = psb::entity_ref(payload, cursor)?;
         for _ in 0..3 {
             let (_, next) = segment_int(payload, prototype);
             (next > prototype).then_some(())?;
@@ -4136,72 +3443,19 @@ fn positional_order_table(
         (class == table_class && payload.get(after_reference) == Some(&0xe2)).then_some(())?;
         Some((after_reference + 1, null_reference))
     })();
-    // The declared count of a positional order table counts its prototype row.
-    // A declared count of zero with the prototype row present states a body-row
-    // count the table cannot hold, and refuses the table. Each row consumes at
-    // least one byte before its 0xe2 separator, so the row count cannot exceed
-    // the unread bytes in the table window.
-    let row_limit = match prototype.filter(|&(rows_start, _)| rows_start < end) {
-        Some(_) => {
-            let declared_body_rows = declared_count.checked_sub(1)?;
-            let Ok(row_limit) = usize::try_from(declared_body_rows) else {
-                return None;
-            };
-            row_limit
+    let rows = match prototype.filter(|&(rows_start, _)| rows_start < end) {
+        Some((rows_start, null_reference)) => {
+            let row_limit = index_from_u32(header.declared_count.checked_sub(1)?);
+            order_rows(payload, rows_start, end, null_reference, row_limit)?
         }
-        None => 0,
+        None => Vec::new(),
     };
-    let mut rows = Vec::new();
-    let (mut cursor, null_reference) = prototype.unwrap_or((end, false));
-    let mut pairs = OrderPairs::default();
-    while cursor < end && rows.len() < row_limit {
-        let row_offset = cursor;
-        let (external_id, next) = segment_int(payload, cursor);
-        let (internal_id, next) = segment_int(payload, next);
-        let (bitmask, next) = segment_int(payload, next);
-        let (Some(external_id), Some(internal_id), Some(bitmask)) =
-            (external_id, internal_id, bitmask)
-        else {
-            break;
-        };
-        let mut tail = view.child(next, end)?;
-        if null_reference && tail.u8() != Some(0xf6) {
-            break;
-        }
-        let next = tail.position();
-        if !pairs.admit(external_id, internal_id, bitmask) {
-            break;
-        }
-        let row = FeatureOrderRow {
-            external_id,
-            internal_id,
-            bitmask,
-            offset: row_offset,
-        };
-        cursor = next;
-        if rows.len() + 1 == row_limit {
-            let at_boundary = cursor == end
-                || matches!(
-                    view.child(cursor, end)?.window(),
-                    [0xe0 | 0xe2 | 0xf1 | 0xf3, ..] | [0xf2, psb::token::ENTITY_REF, ..]
-                );
-            if at_boundary {
-                rows.push(row);
-            }
-            break;
-        }
-        if payload.get(cursor) != Some(&0xe2) {
-            break;
-        }
-        cursor += 1;
-        rows.push(row);
-    }
     Some(FeatureOrderTable {
-        declared_count,
+        declared_count: header.declared_count,
         has_prototype: prototype.is_some(),
         entity_ref: Some(table_class),
         rows,
-        offset: table,
+        offset: header.offset,
     })
 }
 
@@ -4256,8 +3510,10 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
     let mut reference_plane_datum_geometry_id = None;
     if let Some(references) = find_bytes(payload, b"\xe0\x00ref_planes\0", section, placement_end) {
         let mut cursor = references + b"\xe0\x00ref_planes\0".len();
-        if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-            let (count, next) = psb::compact_int(payload, cursor + 1);
+        let array = (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN))
+            .then(|| psb::compact_int(payload, cursor + 1))
+            .flatten();
+        if let Some((count, next)) = array {
             cursor = next;
             for _ in 0..count {
                 if payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
@@ -4288,7 +3544,7 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
     };
 
     let mut dimension_ids = Vec::new();
-    if let Some(table) = find_bytes(payload, b"dim_id_tab\0", section, end) {
+    if let Some(table) = find_bytes(payload, b"dim_id_tab\0", section, record_end) {
         let mut cursor = table + b"dim_id_tab\0".len();
         while payload
             .get(cursor)
@@ -4296,8 +3552,10 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
         {
             cursor += 1;
         }
-        if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-            let (count, next) = psb::compact_int(payload, cursor + 1);
+        let array = (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN))
+            .then(|| psb::compact_int(payload, cursor + 1))
+            .flatten();
+        if let Some((count, next)) = array {
             cursor = next;
             for _ in 0..count {
                 let (Some(value), next) = segment_int(payload, cursor) else {
@@ -4319,9 +3577,6 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
     })
 }
 
-/// The header of a positional `gsec3d_ptr` record whose section has no
-/// `S2D<N>` name: the length byte, the placeholder name `NONAME`, and its
-/// terminator.
 const NAMELESS_PLACEMENT_HEADER: &[u8] = b"\x07NONAME\0";
 
 pub(crate) fn positional_section_3d(
@@ -4366,7 +3621,7 @@ pub(crate) fn positional_section_3d(
     if next_nullable_segment_int(payload, &mut cursor).is_err() {
         return Some(result);
     }
-    let (sketch_plane_entity_id, next) = segment_int(payload, cursor);
+    let (sketch_plane_entity_id, next) = section_frames::plane_id(payload, cursor);
     if next <= cursor {
         return Some(result);
     }
@@ -4377,23 +3632,11 @@ pub(crate) fn positional_section_3d(
     };
     result.sketch_plane_flip = BinaryFlag::decode(sketch_plane_flip);
     cursor += 1;
-    if payload.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return Some(result);
-    }
-    let (reference_count, next) = psb::compact_int(payload, cursor + 1);
-    if next <= cursor + 1 {
-        return Some(result);
-    }
-    cursor = next;
-    if payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
-        return Some(result);
-    }
-    let table_reference_start = cursor + 1;
-    let Ok((_, next)) = psb::reference_id(payload, table_reference_start) else {
+    let Some((reference_count, Some((_, table_reference)), mut cursor)) =
+        array_count_and_entity_ref(payload, cursor)
+    else {
         return Some(result);
     };
-    let table_reference = &payload[table_reference_start - 1..next];
-    cursor = next;
     if payload.get(cursor..cursor + 2) != Some(&[0xfb, 0xe2]) {
         return Some(result);
     }
@@ -4481,7 +3724,7 @@ fn named_dimension_reference(
     let point_label = find_bytes(payload, b"point\0", cursor, end)?;
     cursor = point_label + b"point\0".len();
     (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-    let (declared_count, after_count) = psb::compact_int(payload, cursor + 1);
+    let (declared_count, after_count) = psb::compact_int(payload, cursor + 1)?;
     (declared_count == 2).then_some(())?;
     cursor = after_count;
     let point = segment_slots(payload, &mut cursor, 2)?;
@@ -4510,22 +3753,11 @@ fn dimension_reference_table(
     {
         cursor += 1;
     }
-    if payload.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return None;
-    }
-    let (declared_count, after_count) = psb::compact_int(payload, cursor + 1);
-    cursor = after_count;
-    let mut reference_bytes = None;
-    let entity_ref = if payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let reference_start = cursor + 1;
-        let Ok((value, next)) = psb::reference_id(payload, reference_start) else {
-            return None;
-        };
-        reference_bytes = payload.get(reference_start..next);
-        cursor = next;
-        Some(value)
-    } else {
-        None
+    let (declared_count, entity_ref_info, mut cursor) =
+        array_count_and_entity_ref(payload, cursor)?;
+    let (entity_ref, reference_bytes) = match entity_ref_info {
+        Some((value, bytes)) => (Some(value), bytes.get(1..)),
+        None => (None, None),
     };
     if payload.get(cursor..cursor + 2) == Some(&[psb::token::ARRAY_CLOSE, 0xe2]) {
         cursor += 2;
@@ -4615,6 +3847,26 @@ fn dimension_reference_table(
     })
 }
 
+/// Read the `value` or `aux_value` slot of a dimension row.
+///
+/// The constants `11` to `17` are angles, also with replaced low bytes. A row
+/// whose type is not an angle states no value there.
+fn dimension_scalar(
+    payload: &[u8],
+    offset: usize,
+    end: usize,
+    dimension_type: u32,
+    cache: &scalar::ScalarCache,
+) -> (Option<f64>, usize) {
+    let (value, next) = decode_variable_scalar(payload, offset, end, cache);
+    let angle_in_other_row = dimension_unit(dimension_type) != DimensionUnit::Radians
+        && matches!(
+            payload.get(offset..next),
+            Some([0x11..=0x17] | [0x00..=0x02, 0x11..=0x17, ..])
+        );
+    (value.value().filter(|_| !angle_in_other_row), next)
+}
+
 fn labeled_dimension(
     payload: &[u8],
     start: usize,
@@ -4626,16 +3878,16 @@ fn labeled_dimension(
     let dimension_type = dimension_type?;
     let value_label = find_bytes(payload, b"value\0", after_type, end)?;
     let value_start = value_label + b"value\0".len();
-    let (value, after_value) = decode_variable_scalar(payload, value_start, end, cache);
+    let (value, after_value) = dimension_scalar(payload, value_start, end, dimension_type, cache);
     let value_bytes = payload.get(value_start..after_value)?;
     let value_body = value_bytes.to_vec();
-    let value = DimensionValue::decoded(value.value(), &value_body);
+    let value = DimensionValue::decoded(value, &value_body);
     let direction_label = find_bytes(payload, b"direct\0", after_value, end)?;
     let &direction_byte = payload.get(direction_label + b"direct\0".len())?;
     let auxiliary_label = find_bytes(payload, b"aux_value\0", direction_label, end)?;
     let auxiliary_start = auxiliary_label + b"aux_value\0".len();
     let (auxiliary_value, after_auxiliary) =
-        decode_variable_scalar(payload, auxiliary_start, end, cache);
+        dimension_scalar(payload, auxiliary_start, end, dimension_type, cache);
     let auxiliary_bytes = payload.get(auxiliary_start..after_auxiliary)?;
     let auxiliary_body = auxiliary_bytes.to_vec();
     let external_label = find_bytes(payload, b"ext_id\0", after_auxiliary, end)?;
@@ -4647,7 +3899,7 @@ fn labeled_dimension(
         value,
         value_body,
         direction_byte,
-        auxiliary_value: auxiliary_value.value(),
+        auxiliary_value,
         auxiliary_body,
         external_id,
         references,
@@ -4664,24 +3916,14 @@ fn positional_dimension(
     let (dimension_type, cursor) = segment_int(payload, start);
     let dimension_type = dimension_type?;
     let value_start = cursor;
-    let (value, cursor) = match payload.get(cursor) {
-        Some(0x00) if cursor + 3 <= end => (ScalarLane::Undefined, cursor + 3),
-        Some(0x01) if cursor + 4 <= end => (ScalarLane::Undefined, cursor + 4),
-        Some(0x0e) => (ScalarLane::Value(-0.5), cursor + 1),
-        Some(0x18) => (ScalarLane::Value(0.0), cursor + 1),
-        _ => decode_variable_scalar(payload, cursor, end, cache),
-    };
+    let (value, cursor) = dimension_scalar(payload, cursor, end, dimension_type, cache);
     let value_bytes = payload.get(value_start..cursor)?;
     let value_body = value_bytes.to_vec();
-    let value = DimensionValue::decoded(value.value(), &value_body);
+    let value = DimensionValue::decoded(value, &value_body);
     let &direction_byte = payload.get(cursor).filter(|_| cursor < end)?;
     let auxiliary_start = cursor + 1;
-    let (auxiliary_value, cursor) = if payload.get(auxiliary_start) == Some(&0x18) {
-        (Some(0.0), auxiliary_start + 1)
-    } else {
-        let (value, next) = decode_variable_scalar(payload, auxiliary_start, end, cache);
-        (value.value(), next)
-    };
+    let (auxiliary_value, cursor) =
+        dimension_scalar(payload, auxiliary_start, end, dimension_type, cache);
     let auxiliary_bytes = payload.get(auxiliary_start..cursor)?;
     let auxiliary_body = auxiliary_bytes.to_vec();
     let (external_id, _) = segment_int(payload, cursor);
@@ -4713,22 +3955,10 @@ fn dimension_table(
     {
         cursor += 1;
     }
-    if payload.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return None;
-    }
-    let (declared_count, next) = psb::compact_int(payload, cursor + 1);
-    cursor = next;
-    let mut reference_bytes = None;
-    let entity_ref = if payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let reference_start = cursor + 1;
-        let Ok((value, next)) = psb::reference_id(payload, reference_start) else {
-            return None;
-        };
-        reference_bytes = payload.get(cursor..next);
-        cursor = next;
-        Some(value)
-    } else {
-        None
+    let (declared_count, entity_ref_info, cursor) = array_count_and_entity_ref(payload, cursor)?;
+    let (entity_ref, reference_bytes) = match entity_ref_info {
+        Some((value, bytes)) => (Some(value), Some(bytes)),
+        None => (None, None),
     };
     let region_end = find_bytes(payload, b"\xe0\x00relat_ptr\0", cursor, end).unwrap_or(end);
     let first_end = if let Some(class) = reference_bytes {
@@ -4742,19 +3972,16 @@ fn dimension_table(
     }
     if let Some(class) = reference_bytes {
         let separator_len = class.len() + 2;
-        let mut replay = first_end;
-        while replay < region_end && rows.len() < index_from_u32(declared_count) {
-            if !class_close_at(payload, replay, 0xf3, class) {
-                break;
-            }
-            replay += separator_len;
-            let next_separator =
-                find_class_close(payload, replay, region_end, 0xf3, class).unwrap_or(region_end);
-            let Some(row) = positional_dimension(payload, replay, next_separator, cache) else {
-                break;
-            };
-            rows.push(row);
-            replay = next_separator;
+        if class_close_at(payload, first_end, 0xf3, class) {
+            positional_dimension_rows(
+                payload,
+                first_end + separator_len,
+                region_end,
+                class,
+                index_from_u32(declared_count),
+                &mut rows,
+                cache,
+            );
         }
     }
     Some(FeatureDimensionTable {
@@ -4765,6 +3992,29 @@ fn dimension_table(
     })
 }
 
+fn positional_dimension_rows(
+    payload: &[u8],
+    mut cursor: usize,
+    end: usize,
+    class_bytes: &[u8],
+    row_limit: usize,
+    rows: &mut Vec<FeatureDimension>,
+    cache: &scalar::ScalarCache,
+) {
+    let separator_len = class_bytes.len() + 2;
+    while cursor < end && rows.len() < row_limit {
+        let row_end = find_class_close(payload, cursor, end, 0xf3, class_bytes).unwrap_or(end);
+        let Some(row) = positional_dimension(payload, cursor, row_end, cache) else {
+            break;
+        };
+        rows.push(row);
+        if rows.len() == row_limit || !class_close_at(payload, row_end, 0xf3, class_bytes) {
+            break;
+        }
+        cursor = row_end + separator_len;
+    }
+}
+
 fn positional_dimension_table(
     payload: &[u8],
     start: usize,
@@ -4772,23 +4022,17 @@ fn positional_dimension_table(
     table_class: u32,
     cache: &scalar::ScalarCache,
 ) -> Option<FeatureDimensionTable> {
-    let (table, declared_count, mut cursor, reference_bytes) = (start..end).find_map(|table| {
-        (payload.get(table) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-        let (declared_count, after_count) = psb::compact_int(payload, table + 1);
-        (payload.get(after_count) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let reference_start = after_count + 1;
-        let (class, after_reference) = psb::reference_id(payload, reference_start).ok()?;
-        (class == table_class
-            && payload.get(after_reference..after_reference + 2) == Some(&[0xfb, 0xe2]))
-        .then(|| {
-            (
-                table,
-                declared_count,
-                after_reference + 2,
-                &payload[reference_start - 1..after_reference],
-            )
-        })
-    })?;
+    let header = TableHeader::sole(payload, start, end, table_class)?;
+    positional_dimensions(payload, header, end, cache)
+}
+
+fn positional_dimensions(
+    payload: &[u8],
+    header: TableHeader<'_>,
+    end: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<FeatureDimensionTable> {
+    let mut cursor = header.rows_start;
     if payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
         return None;
     }
@@ -4797,28 +4041,21 @@ fn positional_dimension_table(
     };
     cursor = after_row_class;
 
-    let separator_len = reference_bytes.len() + 2;
     let mut rows = Vec::new();
-    let row_limit = index_from_u32(declared_count);
-    while cursor < end && rows.len() < row_limit {
-        let row_end = find_class_close(payload, cursor, end, 0xf3, reference_bytes).unwrap_or(end);
-        let Some(row) = positional_dimension(payload, cursor, row_end, cache) else {
-            break;
-        };
-        rows.push(row);
-        if rows.len() == row_limit {
-            break;
-        }
-        if !class_close_at(payload, row_end, 0xf3, reference_bytes) {
-            break;
-        }
-        cursor = row_end + separator_len;
-    }
+    positional_dimension_rows(
+        payload,
+        cursor,
+        end,
+        header.class_bytes,
+        index_from_u32(header.declared_count),
+        &mut rows,
+        cache,
+    );
     Some(FeatureDimensionTable {
-        declared_count,
-        entity_ref: Some(table_class),
+        declared_count: header.declared_count,
+        entity_ref: Some(header.class),
         rows,
-        offset: table,
+        offset: header.offset,
     })
 }
 
@@ -4828,41 +4065,18 @@ fn self_described_positional_dimension_table(
     end: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<FeatureDimensionTable> {
-    let mut candidate = None;
-    for table in start..end {
-        if payload.get(table) != Some(&psb::token::ARRAY_OPEN) {
-            continue;
-        }
-        let (declared_count, after_count) = psb::compact_int(payload, table + 1);
-        if payload.get(after_count) != Some(&psb::token::ENTITY_REF) {
-            continue;
-        }
-        let Ok((table_class, after_reference)) = psb::reference_id(payload, after_count + 1) else {
-            continue;
-        };
-        if payload.get(after_reference..after_reference + 2) != Some(&[0xfb, 0xe2]) {
-            continue;
-        }
-        let Some(found) = positional_dimension_table(payload, table, end, table_class, cache)
-        else {
-            continue;
-        };
-        if found.offset == table
-            && declared_count > 1
-            && found.declared_count == declared_count
-            && usize::try_from(declared_count).ok() == Some(found.rows.len())
-            && found
-                .rows
-                .iter()
-                .all(|row| matches!(row.dimension_type, 0x01..=0x05 | 0x0a))
-        {
-            if candidate.is_some() {
-                return None;
-            }
-            candidate = Some(found);
-        }
-    }
-    candidate
+    exactly_one(
+        TableHeader::all(payload, start, end)
+            .filter(|header| header.declared_count > 1)
+            .filter_map(|header| positional_dimensions(payload, header, end, cache))
+            .filter(|table| {
+                usize::try_from(table.declared_count).ok() == Some(table.rows.len())
+                    && table
+                        .rows
+                        .iter()
+                        .all(|row| matches!(row.dimension_type, 0x01..=0x05 | 0x0a))
+            }),
+    )
 }
 
 fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp>, Option<usize>) {
@@ -4878,17 +4092,11 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
     } else if payload.get(cursor..cursor + 2) == Some(&[0xf4, 0x05]) {
         cursor += 2;
     }
-    if payload.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return (Vec::new(), None);
-    }
-    let (declared_count, next) = psb::compact_int(payload, cursor + 1);
-    cursor = next;
-    let class_start = cursor;
-    let Ok((_, next)) = psb::reference_id(payload, cursor + 1) else {
+    let Some((declared_count, Some((_, class_encoding)), mut cursor)) =
+        array_count_and_entity_ref(payload, cursor)
+    else {
         return (Vec::new(), None);
     };
-    let class_encoding = &payload[class_start..next];
-    cursor = next;
     if payload.get(cursor..cursor + 2) != Some(&[psb::token::ARRAY_CLOSE, 0xe2]) {
         return (Vec::new(), None);
     }
@@ -4905,17 +4113,11 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
     let Some(items_label) = find_bytes(payload, b"items\0", cursor, prototype_end) else {
         return (Vec::new(), None);
     };
-    let mut item_cursor = items_label + b"items\0".len();
-    if payload.get(item_cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return (Vec::new(), None);
-    }
-    let (prototype_item_count, after_count) = psb::compact_int(payload, item_cursor + 1);
-    item_cursor = after_count;
-    let item_class_start = item_cursor;
-    let Ok((_, after_item_class)) = psb::reference_id(payload, item_cursor + 1) else {
+    let Some((prototype_item_count, Some((_, item_class_encoding)), after_item_class)) =
+        array_count_and_entity_ref(payload, items_label + b"items\0".len())
+    else {
         return (Vec::new(), None);
     };
-    let item_class_encoding = &payload[item_class_start..after_item_class];
     let named_item_end = find_class_close(
         payload,
         after_item_class,
@@ -4933,7 +4135,7 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
         }
         None => return (Vec::new(), None),
     };
-    item_cursor = named_item_end + named_item_close_len;
+    let mut item_cursor = named_item_end + named_item_close_len;
     let mut prototype_items = Vec::new();
     if let Some(item) = named_item {
         prototype_items.push(item);
@@ -4982,12 +4184,7 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
         let Some(status) = next_solver_int(payload, &mut cursor) else {
             break;
         };
-        if payload.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-            break;
-        }
-        let (item_count, next) = psb::compact_int(payload, cursor + 1);
-        cursor = next;
-        let Ok((_, next)) = psb::reference_id(payload, cursor + 1) else {
+        let Some((item_count, Some(_), next)) = array_count_and_entity_ref(payload, cursor) else {
             break;
         };
         cursor = next;
@@ -5029,7 +4226,6 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
         } else if payload.get(cursor) == Some(&0xe2) {
             cursor += 1;
         } else if payload.get(cursor) == Some(&0xe0) {
-            // The final row is terminated by the following named table.
         } else {
             break;
         }
@@ -5050,11 +4246,10 @@ fn named_array_class(payload: &[u8], label: &[u8], start: usize, end: usize) -> 
     let label = find_bytes(payload, label, start, end)? + label.len();
     let array =
         (label..end).find(|offset| payload.get(*offset) == Some(&psb::token::ARRAY_OPEN))?;
-    let (_, after_count) = psb::compact_int(payload, array + 1);
-    (payload.get(after_count) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-    psb::reference_id(payload, after_count + 1)
-        .ok()
-        .map(|(class, _)| class)
+    let (_, Some((class, _)), _) = array_count_and_entity_ref(payload, array)? else {
+        return None;
+    };
+    Some(class)
 }
 
 fn named_solver_table_header(
@@ -5076,10 +4271,10 @@ fn named_solver_table_header(
     {
         cursor += 2;
     }
-    (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-    let (declared_count, after_count) = psb::compact_int(payload, cursor + 1);
-    (payload.get(after_count) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-    let (entity_ref, _) = psb::reference_id(payload, after_count + 1).ok()?;
+    let (declared_count, Some((entity_ref, _)), _) = array_count_and_entity_ref(payload, cursor)?
+    else {
+        return None;
+    };
     Some(FeatureSolverTableHeader {
         declared_count,
         entity_ref,
@@ -5093,38 +4288,12 @@ fn positional_solver_table_header(
     end: usize,
     table_class: u32,
 ) -> Option<FeatureSolverTableHeader> {
-    let (offset, declared_count, _, _) = positional_array_header(payload, start, end, table_class)?;
+    let header = TableHeader::sole(payload, start, end, table_class)?;
     Some(FeatureSolverTableHeader {
-        declared_count,
+        declared_count: header.declared_count,
         entity_ref: table_class,
-        offset,
+        offset: header.offset,
     })
-}
-
-fn positional_array_header(
-    payload: &[u8],
-    start: usize,
-    end: usize,
-    table_class: u32,
-) -> Option<(usize, u32, usize, &[u8])> {
-    let mut candidates = (start..end).filter_map(|offset| {
-        (payload.get(offset) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-        let (count, after_count) = psb::compact_int(payload, offset + 1);
-        (payload.get(after_count) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let reference_start = after_count + 1;
-        let (class, after_class) = psb::reference_id(payload, reference_start).ok()?;
-        (class == table_class && payload.get(after_class..after_class + 2) == Some(&[0xfb, 0xe2]))
-            .then(|| {
-                (
-                    offset,
-                    count,
-                    after_class + 2,
-                    &payload[after_count..after_class],
-                )
-            })
-    });
-    let candidate = candidates.next()?;
-    candidates.next().is_none().then_some(candidate)
 }
 
 fn class_close_at(payload: &[u8], offset: usize, prefix: u8, class: &[u8]) -> bool {
@@ -5189,18 +4358,11 @@ fn positional_feature_skamps(
     end: usize,
     table_class: u32,
 ) -> (Vec<FeatureSkamp>, Option<usize>) {
-    let Some((_, count, mut cursor, table_class_encoding)) =
-        positional_array_header(payload, start, end, table_class)
+    let Some((header, mut cursor)) = TableHeader::sole_positional(payload, start, end, table_class)
     else {
         return (Vec::new(), None);
     };
-    if payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
-        return (Vec::new(), None);
-    }
-    let Ok((_, after_row_class)) = psb::reference_id(payload, cursor + 1) else {
-        return (Vec::new(), None);
-    };
-    cursor = after_row_class;
+    let (count, table_class_encoding) = (header.declared_count, header.class_bytes);
     let mut rows = Vec::new();
     let mut item_classes = None::<(&[u8], &[u8])>;
     let mut rows_end = cursor;
@@ -5325,24 +4487,24 @@ fn positional_skamp_item_array_candidate<'a>(
     expected_table_class: Option<&[u8]>,
     expected_row_class: Option<&[u8]>,
 ) -> Option<(u32, usize, &'a [u8], &'a [u8])> {
-    (payload.get(array) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-    let (count, after_count) = psb::compact_int(payload, array + 1);
-    (payload.get(after_count) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-    let (_, after_table_class) = psb::reference_id(payload, after_count + 1).ok()?;
-    let table_class = payload.get(after_count..after_table_class)?;
+    let header = TableHeader::at(payload, array)?;
+    let table_class = header.class_bytes;
     expected_table_class
         .is_none_or(|expected| expected == table_class)
         .then_some(())?;
-    (payload.get(after_table_class..after_table_class + 2) == Some(&[0xfb, 0xe2])).then_some(())?;
-    let row_class_start = after_table_class + 2;
-    (payload.get(row_class_start) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-    let (_, after_row_class) = psb::reference_id(payload, row_class_start + 1).ok()?;
+    let row_class_start = header.rows_start;
+    let (_, after_row_class) = psb::entity_ref(payload, row_class_start)?;
     (after_row_class <= end).then_some(())?;
     let row_class = payload.get(row_class_start..after_row_class)?;
     expected_row_class
         .is_none_or(|expected| expected == row_class)
         .then_some(())?;
-    Some((count, after_row_class, table_class, row_class))
+    Some((
+        header.declared_count,
+        after_row_class,
+        table_class,
+        row_class,
+    ))
 }
 
 fn positional_skamp_item_array_body_end(
@@ -5400,15 +4562,8 @@ fn positional_skamp_item_array_has_valid_boundary(
             let (_, after_table_class) = psb::reference_id(payload, cursor + 3).ok()?;
             (after_table_class <= end).then_some(())?;
             if payload.get(after_table_class) == Some(&psb::token::ARRAY_OPEN) {
-                let (_, after_count) = psb::compact_int(payload, after_table_class + 1);
-                (after_count < end && payload.get(after_count) == Some(&psb::token::ENTITY_REF))
-                    .then_some(())?;
-                let (_, after_next_table_class) =
-                    psb::reference_id(payload, after_count + 1).ok()?;
-                (after_next_table_class + 2 <= end
-                    && payload.get(after_next_table_class..after_next_table_class + 2)
-                        == Some(&[0xfb, 0xe2]))
-                .then_some(())
+                let header = TableHeader::at(payload, after_table_class)?;
+                (header.rows_start <= end).then_some(())
             } else {
                 payload
                     .get(after_table_class)
@@ -5424,18 +4579,9 @@ fn positional_skamp_following_table_header(
     end: usize,
     item_table_class: &[u8],
 ) -> Option<()> {
-    (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-    let (_, after_count) = psb::compact_int(payload, cursor + 1);
-    (after_count < end && payload.get(after_count) == Some(&psb::token::ENTITY_REF))
-        .then_some(())?;
-    let reference_start = after_count + 1;
-    let (_, after_table_class) = psb::reference_id(payload, reference_start).ok()?;
-    let table_class = payload.get(after_count..after_table_class)?;
-    (table_class != item_table_class
-        && after_table_class + 2 <= end
-        && payload.get(after_table_class..after_table_class + 2) == Some(&[0xfb, 0xe2]))
-    .then_some(())?;
-    let (_, after_row_class) = psb::reference_id(payload, after_table_class + 3).ok()?;
+    let header = TableHeader::at(payload, cursor)?;
+    (header.class_bytes != item_table_class && header.rows_start <= end).then_some(())?;
+    let (_, after_row_class) = psb::reference_id(payload, header.rows_start + 1).ok()?;
     (after_row_class <= end).then_some(())
 }
 
@@ -5451,15 +4597,10 @@ fn feature_relation_triples(
     if payload.get(cursor..cursor + 2) == Some(&[0xf4, 0x04]) {
         cursor += 2;
     }
-    if payload.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return (Vec::new(), None);
-    }
-    let (declared_count, next) = psb::compact_int(payload, cursor + 1);
-    cursor = next;
-    let Ok((_, next)) = psb::reference_id(payload, cursor + 1) else {
+    let Some((declared_count, Some(_), mut cursor)) = array_count_and_entity_ref(payload, cursor)
+    else {
         return (Vec::new(), None);
     };
-    cursor = next;
     if payload.get(cursor..cursor + 2) != Some(&[psb::token::ARRAY_CLOSE, 0xe2]) {
         return (Vec::new(), None);
     }
@@ -5514,18 +4655,11 @@ fn positional_relation_triples(
     end: usize,
     table_class: u32,
 ) -> (Vec<FeatureRelationTriple>, Option<usize>) {
-    let Some((_, count, mut cursor, class_encoding)) =
-        positional_array_header(payload, start, end, table_class)
+    let Some((header, mut cursor)) = TableHeader::sole_positional(payload, start, end, table_class)
     else {
         return (Vec::new(), None);
     };
-    if payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
-        return (Vec::new(), None);
-    }
-    let Ok((_, after_row_class)) = psb::reference_id(payload, cursor + 1) else {
-        return (Vec::new(), None);
-    };
-    cursor = after_row_class;
+    let (count, class_encoding) = (header.declared_count, header.class_bytes);
     let mut rows = Vec::new();
     let mut rows_end = cursor;
     while rows.len() < index_from_u32(count) {
@@ -5587,35 +4721,20 @@ fn owned_relation_operand_vectors(
 }
 
 fn relation_operand_vectors(bytes: &[u8]) -> Option<[[Option<u32>; 4]; 3]> {
-    let mut values = [None; 14];
+    let mut values = [None; 12];
     let mut filled = 0;
     let mut cursor = 0;
     while cursor < bytes.len() && filled < 12 {
-        match bytes[cursor] {
-            0xe4 => {
-                values[filled] = Some(1);
-                filled += 1;
-                cursor += 1;
-            }
-            0xe5 => {
-                values[filled..filled + 2].fill(Some(0));
-                filled += 2;
-                cursor += 1;
-            }
-            0xe6 => {
-                values[filled..filled + 3].fill(Some(0));
-                filled += 3;
-                cursor += 1;
-            }
-            0xf6 => {
-                filled += 1;
-                cursor += 1;
-            }
-            _ => {
-                let value = next_solver_int(bytes, &mut cursor)?;
-                values[filled] = Some(value);
-                filled += 1;
-            }
+        if let Some(expanded) = expand_compact_slot_code(bytes[cursor]) {
+            let width = expanded.len();
+            (filled + width <= 12).then_some(())?;
+            values[filled..filled + width].copy_from_slice(expanded);
+            filled += width;
+            cursor += 1;
+        } else {
+            let value = next_solver_int(bytes, &mut cursor)?;
+            values[filled] = Some(value);
+            filled += 1;
         }
     }
     if cursor != bytes.len() || filled != 12 {
@@ -5634,20 +4753,8 @@ fn relation_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureRel
     if payload.get(cursor..cursor + 2) == Some(&[0xf4, 0x04]) {
         cursor += 2;
     }
-    if payload.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return None;
-    }
-    let (declared_count, next) = psb::compact_int(payload, cursor + 1);
-    cursor = next;
-    let entity_ref = if payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let Ok((value, next)) = psb::reference_id(payload, cursor + 1) else {
-            return None;
-        };
-        cursor = next;
-        Some(value)
-    } else {
-        None
-    };
+    let (declared_count, entity_ref, mut cursor) = array_count_and_entity_ref(payload, cursor)?;
+    let entity_ref = entity_ref.map(|(value, _)| value);
     if payload.get(cursor) == Some(&psb::token::ARRAY_CLOSE) {
         cursor += 1;
     }
@@ -5693,10 +4800,6 @@ fn relation_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureRel
     })
 }
 
-/// Body rows stated by a `relat_ptr` allocation count. A count of one is the
-/// empty table form, and a count of zero is the invalid form the decoder
-/// reports from the retained declared count. Every larger count states two
-/// structural entries before its body rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RelationBodyRows {
     InvalidZero,
@@ -5704,7 +4807,6 @@ enum RelationBodyRows {
 }
 
 impl RelationBodyRows {
-    /// Structural entries inside a relation table's declared count.
     const STRUCTURAL_ENTRIES: u32 = 2;
 
     fn from_declared(declared_count: u32) -> Self {
@@ -5744,32 +4846,26 @@ fn positional_relation_rows(
         else {
             break;
         };
-        let (relation_id, after_id) = psb::compact_int(payload, cursor);
-        if after_id <= cursor || after_id >= row_end {
+        let row = &payload[..row_end];
+        let mut id_cursor = cursor;
+        let Some(relation_id) = next_solver_int(row, &mut id_cursor) else {
             break;
-        }
-        let (used, after_used) = psb::compact_int(payload, after_id);
-        if after_used <= after_id || after_used >= row_end {
+        };
+        let Some(used) = next_solver_int(row, &mut id_cursor) else {
             break;
-        }
-        let mut suffix = None;
-        for suffix_start in after_used..row_end {
-            let (sign, after_sign) = psb::compact_int(payload, suffix_start);
-            let (dimension_id, after_dimension) = psb::compact_int(payload, after_sign);
-            let (relation_type, after_type) = psb::compact_int(payload, after_dimension);
-            if after_sign > suffix_start
-                && after_dimension > after_sign
-                && after_type > after_dimension
-                && after_type == row_end
-            {
-                if suffix.is_some() {
-                    suffix = None;
-                    break;
-                }
-                suffix = Some((suffix_start, sign, dimension_id, relation_type));
-            }
-        }
-        let Some((suffix_start, sign, dimension_id, relation_type)) = suffix else {
+        };
+        let after_used = id_cursor;
+        let mut suffixes = (after_used..row_end).filter_map(|start| {
+            let mut at = start;
+            let sign = next_nullable_solver_int(row, &mut at).ok()?;
+            let dimension_id = next_nullable_solver_int(row, &mut at).ok()?;
+            let relation_type = next_solver_int(row, &mut at)?;
+            let sign = sign.map_or(-1, i64::from);
+            (at == row_end).then_some((start, sign, dimension_id, relation_type))
+        });
+        let (Some((suffix_start, sign, dimension_id, relation_type)), None) =
+            (suffixes.next(), suffixes.next())
+        else {
             break;
         };
         let operands = payload[after_used..suffix_start].to_vec();
@@ -5796,28 +4892,12 @@ fn positional_relation_table(
     end: usize,
     table_class: u32,
 ) -> Option<FeatureRelationTable> {
-    let (table, declared_count, cursor, reference_bytes) = (start..end).find_map(|table| {
-        (payload.get(table) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-        let (declared_count, after_count) = psb::compact_int(payload, table + 1);
-        (payload.get(after_count) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let reference_start = after_count + 1;
-        let (class, after_reference) = psb::reference_id(payload, reference_start).ok()?;
-        (class == table_class
-            && payload.get(after_reference..after_reference + 2) == Some(&[0xfb, 0xe2]))
-        .then(|| {
-            (
-                table,
-                declared_count,
-                after_reference + 2,
-                &payload[reference_start - 1..after_reference],
-            )
-        })
-    })?;
+    let header = TableHeader::sole(payload, start, end, table_class)?;
+    let cursor = header.rows_start;
     let rows_start = (|| {
-        (payload.get(cursor) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (_, prototype) = psb::reference_id(payload, cursor + 1).ok()?;
-        let prototype_end = find_class_close(payload, prototype, end, 0xf1, reference_bytes)?;
-        Some(prototype_end + reference_bytes.len() + 2)
+        let (_, prototype) = psb::entity_ref(payload, cursor)?;
+        let prototype_end = find_class_close(payload, prototype, end, 0xf1, header.class_bytes)?;
+        Some(prototype_end + header.class_bytes.len() + 2)
     })();
     let (rows, rows_end) = match rows_start {
         Some(rows_start) => {
@@ -5825,7 +4905,7 @@ fn positional_relation_table(
                 payload,
                 rows_start,
                 end,
-                RelationBodyRows::from_declared(declared_count),
+                RelationBodyRows::from_declared(header.declared_count),
             );
             (rows, Some(stop))
         }
@@ -5833,114 +4913,15 @@ fn positional_relation_table(
     };
     Some(FeatureRelationTable {
         rows_end,
-        declared_count,
+        declared_count: header.declared_count,
         entity_ref: Some(table_class),
         rows,
         skamps: None,
         triples: None,
-        offset: table,
+        offset: header.offset,
     })
 }
 
-fn saved_section_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> (Option<f64>, usize) {
-    let Some(&prefix) = payload.get(offset).filter(|_| offset < end) else {
-        return (None, offset);
-    };
-    if prefix == 0x18
-        && payload
-            .get(offset + 1)
-            .is_some_and(|next| matches!(next, 0x18 | 0x81 | 0xe0 | 0xe3 | 0xf0 | 0xf1))
-    {
-        return (Some(0.0), offset + 1);
-    }
-    if matches!(prefix, 0x90 | 0xd7) && offset + 7 <= end {
-        return (None, offset + 7);
-    }
-    if prefix == 0x41 && offset + 8 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 8);
-    }
-    if matches!(prefix, 0x2d | 0x46) && offset + 8 <= end {
-        let mut raw = [0; 8];
-        raw[0] = if prefix == 0x2d { 0x40 } else { 0xc0 };
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 8);
-    }
-    if matches!(prefix, 0x74 | 0x75) && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        // wrapping-exception: DICT prefix remapping reconstructs the low IEEE byte modulo 256
-        raw[1] = prefix.wrapping_sub(0x8b);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0x99 && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&[0xc0, 0x0e]);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0xdd && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&[0x40, 0x0c]);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    let supplied_head = match prefix {
-        0xb3 => Some([0xbf, 0xe0]),
-        0xcb => Some([0xbf, 0xf8]),
-        0xd6 => Some([0xc0, 0x04]),
-        _ => None,
-    };
-    if let Some(head) = supplied_head.filter(|_| offset + 7 <= end) {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&head);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0xd5 && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0xbf;
-        raw[1..7].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    scalar::decode_in_lane(payload, offset, cache)
-        .filter(|(_, next)| *next <= end)
-        .map_or((None, offset + 1), |(value, next)| (Some(value), next))
-}
-
-/// Decode a named saved circle or arc `radius`, whose positive DICT prefixes
-/// use the DICT head rule.
-fn saved_radius_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> (Option<f64>, usize) {
-    if let Some((value, next)) =
-        scalar::decode_positive_dict(payload, offset).filter(|&(_, next)| next <= end)
-    {
-        return (Some(value), next);
-    }
-    saved_section_scalar(payload, offset, end, cache)
-}
-
-/// The `gen_info` value a replayed `save_entity_ptr(line)` row stores before
-/// its coordinates.
 const SAVED_LINE_GEN_INFO: u8 = 0x08;
 
 fn saved_line_block(
@@ -6073,7 +5054,7 @@ fn saved_line_block(
                 cursor += 1;
                 continue;
             }
-            let (value, next) = saved_section_scalar(payload, cursor, segment_end, cache);
+            let (value, next) = section_scalar(payload, cursor, segment_end, cache);
             if next <= cursor {
                 break;
             }
@@ -6170,12 +5151,6 @@ fn saved_line_entities(
     entities
 }
 
-/// Reads the named saved line that opens an `entity(line)` body, and the offset
-/// just past its `e3` separator.
-///
-/// The named record ends at the next `entity(` label, so a following named
-/// record never lends it a field. The `id` and `end1` fields precede the close,
-/// and the `f1 f7 <ref> e3` close follows the `end2` scalars.
 fn named_saved_line(
     payload: &[u8],
     body_start: usize,
@@ -6189,7 +5164,7 @@ fn named_saved_line(
         b"end2",
         (body_start, named_end),
         cache,
-        saved_section_scalar,
+        section_scalar,
     )?;
     let close = find_bytes(
         payload,
@@ -6223,21 +5198,27 @@ fn saved_named_scalars<const N: usize>(
     end: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<[Option<f64>; N]> {
-    saved_named_scalars_in(payload, field, (start, end), cache, saved_section_scalar)
+    saved_named_scalars_span(payload, field, (start, end), cache, section_scalar)
+        .map(|(values, _)| values)
 }
 
-fn saved_named_scalars_in<const N: usize>(
+fn saved_endpoints_and_parameters(
     payload: &[u8],
-    field: &[u8],
-    span: (usize, usize),
+    body_start: usize,
+    body_end: usize,
     cache: &scalar::ScalarCache,
-    read: SavedScalarReader,
-) -> Option<[Option<f64>; N]> {
-    saved_named_scalars_span(payload, field, span, cache, read).map(|(values, _)| values)
+) -> ([[Option<f64>; 3]; 2], [Option<f64>; 2]) {
+    let first = saved_named_scalars::<3>(payload, b"end1", body_start, body_end, cache)
+        .unwrap_or([None; 3]);
+    let second = saved_named_scalars::<3>(payload, b"end2", body_start, body_end, cache)
+        .unwrap_or([None; 3]);
+    let start_parameter =
+        saved_named_scalars::<1>(payload, b"t0", body_start, body_end, cache).unwrap_or([None])[0];
+    let end_parameter =
+        saved_named_scalars::<1>(payload, b"t1", body_start, body_end, cache).unwrap_or([None])[0];
+    ([first, second], [start_parameter, end_parameter])
 }
 
-/// Reads a named saved scalar field and returns the offset just past its last
-/// scalar.
 fn saved_named_scalars_span<const N: usize>(
     payload: &[u8],
     field: &[u8],
@@ -6259,7 +5240,7 @@ fn saved_named_scalars_span<const N: usize>(
         cursor += 1;
     }
     if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let (count, next) = psb::compact_int(payload, cursor + 1);
+        let (count, next) = psb::compact_int(payload, cursor + 1)?;
         (usize::try_from(count).ok()? == N).then_some(())?;
         cursor = next;
     }
@@ -6294,8 +5275,9 @@ fn saved_repeat(
     filled: &[Option<f64>],
 ) -> Option<(Option<f64>, usize, usize)> {
     let copies = |byte: u8| match byte {
-        0xe4 => Some(1),
-        0xe5 => Some(2),
+        0xe4 | 0xe5 => {
+            psb::repeat_run(std::slice::from_ref(&byte), 0, |_, _| None).map(|(count, _)| count)
+        }
         _ => None,
     };
     if let Some(&previous) = filled.last() {
@@ -6313,72 +5295,6 @@ fn saved_entity_id(payload: &[u8], start: usize, end: usize) -> Option<u32> {
     named_compact_int(payload, b"\xe0\x01id\0", start, end)
 }
 
-fn saved_arc_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> (Option<f64>, usize) {
-    if payload.get(offset) == Some(&0x18)
-        && payload.get(offset + 1).is_some_and(|next| {
-            matches!(
-                next,
-                0x28 | 0x5e | 0x60 | 0x64 | 0x9b
-                    ..=0xa0 | 0xad | 0xcc | 0xd0 | 0xd2 | 0xd5 | 0xde | 0xdf
-            )
-        })
-    {
-        return (Some(0.0), offset + 1);
-    }
-    if payload.get(offset) == Some(&0x28) && offset + 8 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 8);
-    }
-    let arc_dict = match payload.get(offset).copied() {
-        Some(0x9b) => Some([0x40, 0x10]),
-        Some(0x9c) => Some([0x40, 0x11]),
-        Some(0x9d) => Some([0x40, 0x12]),
-        Some(0x9e) => Some([0x40, 0x13]),
-        Some(0x9f) => Some([0x40, 0x14]),
-        Some(0xa0) => Some([0x40, 0x15]),
-        Some(0x5e) => Some([0x3f, 0xd3]),
-        Some(0x60) => Some([0x3f, 0xd5]),
-        Some(0x64) => Some([0x3f, 0xd9]),
-        Some(0xad) => Some([0x3f, 0xd9]),
-        Some(0xcc) => Some([0xbf, 0xf9]),
-        Some(0xd0) => Some([0xbf, 0xfe]),
-        Some(0xd2) => Some([0xc0, 0x00]),
-        Some(0xd5) => Some([0xc0, 0x03]),
-        Some(0xde) => Some([0xc0, 0x10]),
-        Some(0xdf) => Some([0xc0, 0x11]),
-        _ => None,
-    };
-    if let (Some(head), Some(tail)) = (arc_dict, payload.get(offset + 1..offset + 7)) {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&head);
-        raw[2..].copy_from_slice(tail);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    let decoded = saved_section_scalar(payload, offset, end, cache);
-    if decoded.1 > offset + 1 || decoded.0.is_some() {
-        return decoded;
-    }
-    if payload
-        .get(offset)
-        .is_some_and(|prefix| matches!(prefix, 0x80..=0xdf))
-        && offset + 7 <= end
-    {
-        return (None, offset + 7);
-    }
-    decoded
-}
-
-/// Start the scalar body only after a complete supported saved-row header.
-/// Local validation does not establish the enclosing candidate boundary.
 fn saved_generated_scalar_start(payload: &[u8], start: usize, end: usize) -> Option<usize> {
     let payload = payload.get(..end)?;
     match payload.get(start)? {
@@ -6445,7 +5361,6 @@ fn saved_positional_generated_entities(
 
     let mut entities = Vec::new();
     for (index, row_start) in starts.iter().copied().enumerate() {
-        // Every row start follows an 0xe3 separator, so it has a preceding byte.
         let row_end = starts
             .get(index + 1)
             .and_then(|next| next.checked_sub(1))
@@ -6502,7 +5417,7 @@ fn saved_positional_generated_entities(
                 cursor += 1;
                 continue;
             }
-            let (value, next) = saved_arc_scalar(payload, cursor, row_end, cache);
+            let (value, next) = section_scalar(payload, cursor, row_end, cache);
             if next <= cursor {
                 break;
             }
@@ -6605,14 +5520,14 @@ fn saved_circular_entities(
             };
             let center = saved_named_scalars::<3>(payload, b"center", body_start, body_end, cache)
                 .unwrap_or([None; 3]);
-            let radius = saved_named_scalars_in::<1>(
+            let radius = saved_named_scalars_span::<1>(
                 payload,
                 b"radius",
                 (body_start, body_end),
                 cache,
-                saved_radius_scalar,
+                section_scalar,
             )
-            .unwrap_or([None])[0];
+            .map_or([None], |(values, _)| values)[0];
             if kind == "arc" {
                 let positional = saved_positional_generated_entities(
                     payload,
@@ -6629,24 +5544,26 @@ fn saved_circular_entities(
                     .map_or(body_end, |row_start| {
                         saved_positional_body_end(payload, row_start)
                     });
-                let first = saved_named_scalars::<3>(payload, b"end1", body_start, body_end, cache)
-                    .unwrap_or([None; 3]);
-                let second =
-                    saved_named_scalars::<3>(payload, b"end2", body_start, body_end, cache)
-                        .unwrap_or([None; 3]);
-                let start_parameter =
-                    saved_named_scalars::<1>(payload, b"t0", body_start, body_end, cache)
-                        .unwrap_or([None])[0];
-                let end_parameter =
-                    saved_named_scalars::<1>(payload, b"t1", body_start, body_end, cache)
-                        .unwrap_or([None])[0];
+                let (endpoints, _) =
+                    saved_endpoints_and_parameters(payload, body_start, body_end, cache);
+                let parameter = |name| {
+                    saved_named_scalars_span::<1>(
+                        payload,
+                        name,
+                        (body_start, body_end),
+                        cache,
+                        section_scalar,
+                    )
+                    .and_then(|(values, _)| values.into_iter().next().flatten())
+                };
+                let parameters = [parameter(b"t0"), parameter(b"t1")];
                 let body = payload[body_start..named_body_end].to_vec();
                 entities.push(FeatureSavedEntity::Arc(FeatureSavedArc {
                     entity_id,
                     center,
                     radius,
-                    endpoints: [first, second],
-                    parameters: [start_parameter, end_parameter],
+                    endpoints,
+                    parameters,
                     body,
                     offset: entity_offset,
                 }));
@@ -6688,14 +5605,10 @@ fn saved_conic_entities(
             search = body_end;
             continue;
         }
-        let first = saved_named_scalars::<3>(payload, b"end1", body_start, body_end, cache)
-            .unwrap_or([None; 3]);
-        let second = saved_named_scalars::<3>(payload, b"end2", body_start, body_end, cache)
-            .unwrap_or([None; 3]);
-        let start_parameter = saved_named_scalars::<1>(payload, b"t0", body_start, body_end, cache)
-            .unwrap_or([None])[0];
-        let end_parameter = saved_named_scalars::<1>(payload, b"t1", body_start, body_end, cache)
-            .unwrap_or([None])[0];
+        let (endpoints, parameters) =
+            saved_endpoints_and_parameters(payload, body_start, body_end, cache);
+        let [first, second] = endpoints;
+        let [start_parameter, end_parameter] = parameters;
         let first_coefficient =
             saved_named_scalars::<1>(payload, b"c1", body_start, body_end, cache).unwrap_or([None])
                 [0];
@@ -6744,14 +5657,6 @@ fn saved_dummy_entities(payload: &[u8], start: usize, end: usize) -> Vec<Feature
     entities
 }
 
-/// Interpolation points a saved-spline body of `remaining` bytes can state.
-///
-/// A point is three coordinate lanes and every answer
-/// [`scalar::decode_in_lane`] gives advances the cursor by at least one byte,
-/// so `declared` points need at least `declared * 3` bytes. A declaration that
-/// asks for more is not a count this body states, and the body decodes no
-/// points at all. There is no floor: a body with no bytes left states no
-/// point.
 fn admitted_interpolation_point_count(declared: u32, remaining: usize) -> Option<usize> {
     let declared = usize::try_from(declared).ok()?;
     (declared.checked_mul(3)? <= remaining).then_some(declared)
@@ -6783,9 +5688,9 @@ fn saved_spline_entities(
         if let Some(points_label) = points_label {
             let value_start = points_label + POINTS_LABEL.len();
             let extents_start = points_label + POINTS.len();
-            let (declared, dimensions_end) = psb::compact_int(payload, extents_start);
-            let (coordinate_count, mut cursor) = psb::compact_int(payload, dimensions_end);
-            if dimensions_end > extents_start && cursor > dimensions_end && coordinate_count == 3 {
+            let extents = psb::compact_int(payload, extents_start)
+                .and_then(|(declared, next)| Some((declared, psb::compact_int(payload, next)?)));
+            if let Some((declared, (3, mut cursor))) = extents {
                 declared_point_count = Some(declared);
                 interpolation_body_range = Some((value_start, cursor));
                 point_count = payload.get(cursor..body_end).and_then(|remaining| {
@@ -6877,8 +5782,8 @@ fn saved_spline_parameters(
     let label = find_bytes(payload, PARAMETERS, start, end)?;
     let value_start = label + PARAMETERS_LABEL.len();
     let count_at = label + PARAMETERS.len();
-    let (count, mut cursor) = psb::compact_int(payload, count_at);
-    if usize::try_from(count).ok() != Some(point_count) || cursor <= count_at {
+    let (count, mut cursor) = psb::compact_int(payload, count_at)?;
+    if usize::try_from(count).ok() != Some(point_count) {
         return None;
     }
     let mut values = Vec::new();
@@ -6983,8 +5888,6 @@ fn positional_saved_section(
     Some(FeatureSavedSection { entities, offset })
 }
 
-/// Owner of the frame field whose label starts at `label` and whose bounded
-/// body ends at `body_end`.
 fn parameter_frame_owner(
     payload: &[u8],
     label: usize,
@@ -6992,9 +5895,16 @@ fn parameter_frame_owner(
 ) -> FeatureParameterFrameOwner {
     const PLACEMENT_RECORD_OPEN: &[u8] = b"\xe0\x00place_rec_ptr\0\xe3\xe0\x02";
     const SECTION_LOCATION_SUCCESSOR: &[u8] = b"\xe0\x00rigid_data\0";
-    if payload[..label].ends_with(PLACEMENT_RECORD_OPEN) {
+    if payload
+        .get(..label)
+        .is_some_and(|head| head.ends_with(PLACEMENT_RECORD_OPEN))
+    {
         FeatureParameterFrameOwner::PlacementRecord
-    } else if payload[body_end..].starts_with(SECTION_LOCATION_SUCCESSOR) {
+    } else if payload
+        .get(body_end..)
+        .is_some_and(|tail| tail.starts_with(SECTION_LOCATION_SUCCESSOR))
+        || section_frames::labelled_successors(payload, body_end)
+    {
         FeatureParameterFrameOwner::SectionLocation
     } else {
         FeatureParameterFrameOwner::Other
@@ -7009,119 +5919,27 @@ fn parameter_frame_owner(
 fn compact_section_location_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
-    let supports = scalar::decode_compact_plane_rotation(body, cache)?
-        .ok()?
-        .get();
-    let u_axis = [supports[0], supports[1], supports[2]];
-    let v_axis = [supports[6], supports[7], supports[8]];
-    let normal = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(u_axis).cross(cadmpeg_ir::math::Vector3::from(v_axis)),
-    );
-    cadmpeg_ir::units::FiniteVector::new([
-        u_axis[0],
-        u_axis[1],
-        u_axis[2],
-        v_axis[0],
-        v_axis[1],
-        v_axis[2],
-        normal[0],
-        normal[1],
-        normal[2],
-        supports[9],
-        supports[10],
-        supports[11],
-    ])
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
+    let supports = scalar::decode_compact_plane_rotation(body, cache)?.ok()?;
+    scalar::support_slots_frame(supports, true)
 }
 
-/// The frame a section-location `local_sys` body states: the compact identity
-/// frame, a full local-system slot run, or a compact signed rotation with an
-/// origin.
 fn section_location_values(
     body: &[u8],
     cache: &scalar::ScalarCache,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
-    if scalar::decode_compact_plane_rotation(body, cache)
-        .and_then(Result::ok)
-        .is_some_and(|frame| {
-            frame.get() == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
-        })
-    {
-        return cadmpeg_ir::units::FiniteVector::new([
-            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
-        ]);
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
+    match scalar::decode_compact_plane_rotation(body, cache) {
+        Some(Ok(_)) => compact_section_location_frame(body, cache),
+        Some(Err(_)) => None,
+        None => scalar::decode_feature_local_system_slots(body, cache),
     }
-    scalar::decode_feature_local_system_slots(body, cache)
-        .or_else(|| compact_section_location_frame(body, cache))
-}
-
-/// The section-location frame of a positional definition stored without the
-/// `local_sys` label.
-///
-/// That frame is the compact rotation body between an `f7` class reference
-/// and the `e1 e3 e1 e3` close that follows the placement fields, the same
-/// body the labelled `local_sys` field stores. The search starts at the
-/// `NONAME` placement header or, when the definition has no `07 S2D` header,
-/// at an `e3 S2D<digits> 00` definition boundary. The frame is read only when
-/// exactly one such class reference and body, whose bytes decode completely
-/// as a compact rotation with an origin, lies between that start and the end
-/// of the definition.
-pub(crate) fn unlabelled_section_location_frame(
-    payload: &[u8],
-    start: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> Option<FeatureParameterFrame> {
-    const CLOSE: &[u8] = b"\xe1\xe3\xe1\xe3";
-    const BODY_WINDOW: usize = 48;
-    let header = find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end).or_else(|| {
-        find_bytes(payload, b"\x07S2D", start, end)
-            .is_none()
-            .then_some(())?;
-        let body = payload.get(start..end)?;
-        let name = body.strip_prefix(b"\xe3S2D")?;
-        let length = name.iter().position(|byte| *byte == 0)?;
-        (length > 0 && name.get(..length)?.iter().all(u8::is_ascii_digit)).then_some(start)
-    })?;
-    let mut found = Vec::new();
-    for close in cadmpeg_core::bytes::find_iter(&payload[header..end], CLOSE) {
-        let close = header + close;
-        for class_offset in close.checked_sub(BODY_WINDOW).unwrap_or(header).max(header)..close {
-            if class_offset < header || payload[class_offset] != psb::token::ENTITY_REF {
-                continue;
-            }
-            let Ok((_, body_start)) = psb::reference_id(payload, class_offset + 1) else {
-                continue;
-            };
-            if body_start >= close {
-                continue;
-            }
-            let body = &payload[body_start..close];
-            if scalar::decode_compact_plane_rotation(body, cache)
-                .and_then(Result::ok)
-                .is_some()
-            {
-                found.push((class_offset, body));
-            }
-        }
-    }
-    let [(class_offset, body)] = found.as_slice() else {
-        return None;
-    };
-    Some(FeatureParameterFrame {
-        kind: FeatureParameterFrameKind::LocalSystem,
-        owner: FeatureParameterFrameOwner::SectionLocation,
-        decoded_values: section_location_values(body, cache),
-        body: body.to_vec(),
-        offset: *class_offset,
-    })
 }
 
 fn definitions_in_ranges(
     payload: &[u8],
     starts: &[DefinitionStart],
 ) -> Result<Vec<FeatureDefinition>, CodecError> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let cache = scalar::ScalarCache::from_section(payload);
     let mut result = Vec::new();
     let mut replay_dimension_class = None;
     let mut replay_variable_class = None;
@@ -7131,6 +5949,8 @@ fn definitions_in_ranges(
     let mut replay_trim_entity_classes: Option<TrimTableClasses> = None;
     let mut replay_trim_vertex_classes: Option<TrimTableClasses> = None;
     let mut replay_order_class = None;
+    let mut enclosing_placement = None;
+    let mut previous_start = 0;
     let mut next_schema_start = vec![payload.len(); starts.len()];
     let mut next_non_positional = payload.len();
     for i in (0..starts.len()).rev() {
@@ -7153,6 +5973,21 @@ fn definitions_in_ranges(
             .get(index + 1)
             .map_or(payload.len(), |entry| entry.offset);
         let schema_end = next_schema_start[index];
+        enclosing_placement = if positional {
+            // A labelled feature opens its own record. Only the section replays
+            // that follow a feature share its placement.
+            match section_frames::enclosing_placement(payload, previous_start, start, &cache) {
+                section_frames::EnclosingFeature::Placed(placement) => Some(placement),
+                section_frames::EnclosingFeature::Unplaced => None,
+                section_frames::EnclosingFeature::Absent => {
+                    enclosing_placement.filter(|_| owner_override.is_none())
+                }
+            }
+        } else {
+            None
+        };
+        previous_start = start;
+        let named_copy = section_frames::named_copy(payload, start, end, &cache);
         let mut parameter_frames = Vec::new();
         for &(needle, kind) in &[
             (
@@ -7175,11 +6010,19 @@ fn definitions_in_ranges(
                 )
                 .unwrap_or(end);
                 let body = payload[body_start..body_end].to_vec();
-                let owner = parameter_frame_owner(payload, field_offset, body_end);
+                let owner = if named_copy.is_some() && kind == FeatureParameterFrameKind::Transform
+                {
+                    FeatureParameterFrameOwner::PlacementRecord
+                } else {
+                    parameter_frame_owner(payload, field_offset, body_end)
+                };
                 let decoded_values = if kind == FeatureParameterFrameKind::LocalSystem
                     && owner == FeatureParameterFrameOwner::SectionLocation
                 {
                     section_location_values(&body, &cache)
+                } else if kind == FeatureParameterFrameKind::LocalSystem {
+                    compact_section_location_frame(&body, &cache)
+                        .or_else(|| scalar::decode_feature_local_system_slots(&body, &cache))
                 } else {
                     scalar::decode_feature_local_system_slots(&body, &cache)
                 };
@@ -7193,14 +6036,35 @@ fn definitions_in_ranges(
                 from = body_start;
             }
         }
-        if positional
-            && !parameter_frames
+        if let Some(array) = named_copy.filter(|_| {
+            parameter_frames
                 .iter()
-                .any(|frame| frame.owner == FeatureParameterFrameOwner::SectionLocation)
-        {
-            parameter_frames.extend(unlabelled_section_location_frame(
-                payload, start, end, &cache,
-            ));
+                .all(|frame| frame.kind != FeatureParameterFrameKind::Transform)
+        }) {
+            let body_end =
+                cadmpeg_core::bytes::find_byte_in(payload, psb::token::NAMED_RECORD, array, end)
+                    .unwrap_or(end);
+            parameter_frames.push(FeatureParameterFrame {
+                kind: FeatureParameterFrameKind::Transform,
+                owner: FeatureParameterFrameOwner::PlacementRecord,
+                decoded_values: None,
+                body: payload[array..body_end].to_vec(),
+                offset: array,
+            });
+        }
+        let labelled_location = parameter_frames
+            .iter()
+            .any(|frame| frame.owner == FeatureParameterFrameOwner::SectionLocation);
+        if !labelled_location {
+            parameter_frames.extend(section_frames::unlabelled(payload, start, end, &cache));
+        }
+        let own_placement = labelled_location
+            || find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end).is_some()
+            || find_bytes(payload, b"\x07S2D", start, end).is_some();
+        if let Some((frame, copied)) = &enclosing_placement {
+            if *copied || !own_placement {
+                parameter_frames.push(frame.clone());
+            }
         }
         parameter_frames
             .as_mut_slice()
@@ -7247,111 +6111,102 @@ fn definitions_in_ranges(
             }
         }
         outlines.as_mut_slice().sort_by_key(|left| left.offset);
-        let variables = match variable_table(payload, start, end, &cache) {
-            Some(variables) => Some(variables),
-            None if positional => match replay_variable_class {
-                Some(table_class) => {
-                    positional_variable_table(payload, start, end, table_class, &cache)
-                }
-                None => None,
-            },
-            None => None,
-        };
-        if !positional {
-            replay_variable_class = variables.as_ref().and_then(|table| table.entity_ref);
-        }
-        let segments = match segment_table(payload, start, end) {
-            Some(segments) => Some(segments),
-            None if positional => positional_segment_table(payload, start, end),
-            None => None,
-        };
+        // A labelled record without a section, such as a placement template,
+        // declares no table classes and keeps those of the section before it.
+        let declares_section =
+            !positional && find_bytes(payload, b"gsec2d_ptr\0", start, end).is_some();
+        let variables = named_or_positional(
+            positional,
+            declares_section,
+            &mut replay_variable_class,
+            variable_table(payload, start, end, &cache),
+            |table| table.entity_ref,
+            |table_class| positional_variable_table(payload, start, end, table_class, &cache),
+        );
+        let segments = segment_table(payload, start, end).or_else(|| {
+            positional
+                .then(|| positional_segment_table(payload, start, end))
+                .flatten()
+        });
         let trim_entities = match trim_entity_table(payload, start, end) {
             Some(table) => Some(table),
-            None if positional => match replay_trim_entity_classes {
-                Some(classes) => positional_trim_entity_table(
+            None if positional => replay_trim_entity_classes.and_then(|classes| {
+                positional_trim_entity_table(
                     payload,
                     start,
                     end,
                     classes,
                     replay_trim_vertex_classes.map(|classes| classes.table),
-                ),
-                None => None,
-            },
+                )
+            }),
             None => None,
         };
         if !positional {
-            replay_trim_entity_classes =
-                trim_table_header(payload, b"ent_tab\0", start, end).map(|header| header.classes);
+            let header = trim_table_header(payload, b"ent_tab\0", start, end);
+            if declares_section || header.is_some() {
+                replay_trim_entity_classes = header.map(|header| header.classes);
+            }
         }
         let trim_vertices =
             match trim_vertex_table(payload, start, end, segments.as_ref(), variables.as_ref()) {
                 Some(table) => Some(table),
-                None if positional => match replay_trim_vertex_classes {
-                    Some(classes) => positional_trim_vertex_table(
+                None if positional => replay_trim_vertex_classes.and_then(|classes| {
+                    positional_trim_vertex_table(
                         payload,
                         start,
                         end,
                         classes,
                         segments.as_ref(),
                         variables.as_ref(),
-                    ),
-                    None => None,
-                },
+                    )
+                }),
                 None => None,
             };
         if !positional {
-            replay_trim_vertex_classes =
-                trim_table_header(payload, b"vert_tab\0", start, end).map(|header| header.classes);
-        }
-        let order_table = match order_table(payload, start, end) {
-            Some(table) => Some(table),
-            None if positional => match replay_order_class {
-                Some(class) => positional_order_table(payload, start, end, class),
-                None => None,
-            },
-            None => None,
-        };
-        if !positional {
-            replay_order_class = order_table.as_ref().and_then(|table| table.entity_ref);
-        }
-        let section_3d = match section_3d(payload, start, end) {
-            Some(section) => Some(section),
-            None if positional => positional_section_3d(payload, start, end),
-            None => None,
-        };
-        let dimensions = if let Some(table) = dimension_table(payload, start, end, &cache) {
-            Some(table)
-        } else if positional {
-            match replay_dimension_class {
-                Some(table_class) => {
-                    match positional_dimension_table(payload, start, end, table_class, &cache) {
-                        Some(table) => Some(table),
-                        None => {
-                            self_described_positional_dimension_table(payload, start, end, &cache)
-                        }
-                    }
-                }
-                None => self_described_positional_dimension_table(payload, start, end, &cache),
+            let header = trim_table_header(payload, b"vert_tab\0", start, end);
+            if declares_section || header.is_some() {
+                replay_trim_vertex_classes = header.map(|header| header.classes);
             }
-        } else {
-            None
-        };
-        if !positional {
-            replay_dimension_class = dimensions.as_ref().and_then(|table| table.entity_ref);
         }
-        let mut relations = match relation_table(payload, start, end) {
+        let order_table = named_or_positional(
+            positional,
+            declares_section,
+            &mut replay_order_class,
+            order_table(payload, start, end),
+            |table| table.entity_ref,
+            |class| positional_order_table(payload, start, end, class),
+        );
+        let section_3d = section_3d(payload, start, end).or_else(|| {
+            positional
+                .then(|| positional_section_3d(payload, start, end))
+                .flatten()
+        });
+        let dimensions = match named_or_positional(
+            positional,
+            declares_section,
+            &mut replay_dimension_class,
+            dimension_table(payload, start, end, &cache),
+            |table| table.entity_ref,
+            |table_class| positional_dimension_table(payload, start, end, table_class, &cache),
+        ) {
             Some(table) => Some(table),
-            None if positional => match replay_relation_class {
-                Some(table_class) => positional_relation_table(payload, start, end, table_class),
-                None => None,
-            },
+            None if positional => {
+                self_described_positional_dimension_table(payload, start, end, &cache)
+            }
             None => None,
         };
-        if !positional {
-            replay_relation_class = relations.as_ref().and_then(|table| table.entity_ref);
+        let mut relations = named_or_positional(
+            positional,
+            declares_section,
+            &mut replay_relation_class,
+            relation_table(payload, start, end),
+            |table| table.entity_ref,
+            |table_class| positional_relation_table(payload, start, end, table_class),
+        );
+        if declares_section || (!positional && relations.is_some()) {
             replay_skamp_class = named_array_class(payload, b"skamp_ptr\0", start, schema_end);
             replay_triples_class = named_array_class(payload, b"triples_ptr\0", start, schema_end);
-        } else if let Some(table) = &mut relations {
+        } else if let Some(table) = relations.as_mut().filter(|_| positional) {
             if table
                 .skamps
                 .as_ref()
@@ -7367,13 +6222,12 @@ fn definitions_in_ranges(
                         rows,
                     });
                 } else {
-                    table.skamps = match replay_skamp_class {
-                        Some(table_class) => SolverSubtable::from_parts(
+                    table.skamps = replay_skamp_class.and_then(|table_class| {
+                        SolverSubtable::from_parts(
                             positional_solver_table_header(payload, start, end, table_class),
                             positional_feature_skamps(payload, start, end, table_class),
-                        ),
-                        None => None,
-                    };
+                        )
+                    });
                 }
             }
             if table
@@ -7392,41 +6246,42 @@ fn definitions_in_ranges(
                         rows,
                     });
                 } else {
-                    table.triples = match replay_triples_class {
-                        Some(table_class) => SolverSubtable::from_parts(
+                    table.triples = replay_triples_class.and_then(|table_class| {
+                        SolverSubtable::from_parts(
                             positional_solver_table_header(payload, start, end, table_class),
                             positional_relation_triples(payload, start, end, table_class),
-                        ),
-                        None => None,
-                    };
+                        )
+                    });
                 }
             }
         }
-        let named_saved_section = saved_section(
+        let saved_section = saved_section(
             payload,
             start,
             end,
             &cache,
             order_table.as_ref(),
             segments.as_ref(),
-        )?;
-        let saved_section = match named_saved_section {
-            Some(section) => Some(section),
-            None if positional => positional_saved_section(
-                payload,
-                start,
-                end,
-                &cache,
-                order_table.as_ref(),
-                segments.as_ref(),
-            ),
-            None => None,
-        };
+        )?
+        .or_else(|| {
+            positional
+                .then(|| {
+                    positional_saved_section(
+                        payload,
+                        start,
+                        end,
+                        &cache,
+                        order_table.as_ref(),
+                        segments.as_ref(),
+                    )
+                })
+                .flatten()
+        });
         let owner_feature_id = owner_override.or_else(|| {
-            let mut ids = contextual_references(payload, start, end, b"feat_id", b"gsec2d_ptr")
-                .map(|(_, id)| id);
-            let first = ids.next()?;
-            ids.all(|id| id == first).then_some(first)
+            all_equal(
+                contextual_references(payload, start, end, b"feat_id", b"gsec2d_ptr")
+                    .map(|(_, id)| id),
+            )
         });
         let body = payload[start..end].to_vec();
         result.push(FeatureDefinition {
@@ -7481,8 +6336,6 @@ fn contextual_references<'a>(
     })
 }
 
-/// Decode `FeatDefs` feature-definition records and their `f9 04 03`
-/// definition-space parameter frames.
 #[derive(Debug, Clone, Copy)]
 struct DefinitionStart {
     offset: usize,
@@ -7541,44 +6394,60 @@ fn definition_starts(payload: &[u8]) -> Vec<DefinitionStart> {
     starts
 }
 
-fn depdb_gsec2d_starts(payload: &[u8]) -> Vec<DefinitionStart> {
-    const GSEC: &[u8] = b"gsec2d_ptr\0";
-    const NAME: &[u8] = b"name\0S2D";
-    const NAME_WINDOW: usize = 128;
-    let candidates = cadmpeg_core::bytes::find_iter(payload, GSEC).filter_map(|start| {
-        let search_end = start
-            .checked_add(NAME_WINDOW)
-            .map_or(payload.len(), |window_end| window_end.min(payload.len()));
-        let digits_start = find_bytes(payload, NAME, start, search_end)? + NAME.len();
-        let digits_end = cadmpeg_core::bytes::find_byte_in(payload, 0, digits_start, search_end)?;
-        let digits = payload.get(digits_start..digits_end)?;
-        if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        let id = std::str::from_utf8(digits).ok()?.parse::<u32>().ok()?;
-        Some(DefinitionStart {
-            offset: start,
-            id: NonZeroU32::new(id),
-            owner_override: None,
-            positional: false,
-        })
-    });
-    let mut starts = Vec::new();
-    for start in candidates {
-        starts.push(start);
+fn named_or_positional<T, C: Copy>(
+    positional: bool,
+    declares_section: bool,
+    saved: &mut Option<C>,
+    named: Option<T>,
+    save: impl FnOnce(&T) -> Option<C>,
+    decode_positional: impl FnOnce(C) -> Option<T>,
+) -> Option<T> {
+    let table = match named {
+        Some(table) => Some(table),
+        None if positional => (*saved).and_then(decode_positional),
+        None => None,
+    };
+    if declares_section || (!positional && table.is_some()) {
+        *saved = table.as_ref().and_then(save);
     }
-    starts
+    table
 }
 
-/// Decode `FeatDefs` feature-definition records and their `f9 04 03`
-/// definition-space parameter frames.
+fn depdb_s2d_section_id(payload: &[u8], start: usize) -> Option<u32> {
+    const NAME: &[u8] = b"name\0S2D";
+    const NAME_WINDOW: usize = 128;
+    let search_end = start
+        .checked_add(NAME_WINDOW)
+        .map_or(payload.len(), |window_end| window_end.min(payload.len()));
+    let digits_start = find_bytes(payload, NAME, start, search_end)? + NAME.len();
+    let digits_end = cadmpeg_core::bytes::find_byte_in(payload, 0, digits_start, search_end)?;
+    let digits = payload.get(digits_start..digits_end)?;
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(digits).ok()?.parse::<u32>().ok()
+}
+
+fn depdb_gsec2d_starts(payload: &[u8]) -> Vec<DefinitionStart> {
+    const GSEC: &[u8] = b"gsec2d_ptr\0";
+    cadmpeg_core::bytes::find_iter(payload, GSEC)
+        .filter_map(|start| {
+            let id = depdb_s2d_section_id(payload, start)?;
+            Some(DefinitionStart {
+                offset: start,
+                id: NonZeroU32::new(id),
+                owner_override: None,
+                positional: false,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 pub(crate) fn definitions(payload: &[u8]) -> Result<Vec<FeatureDefinition>, CodecError> {
     Ok(definitions_and_positional_replays(payload)?.0)
 }
 
-/// Decode both labelled `FeatDefs` definitions and unlabeled positional `S2D`
-/// replay instances in a single `definitions_in_ranges` pass.
 pub(crate) fn definitions_and_positional_replays(
     payload: &[u8],
 ) -> Result<(Vec<FeatureDefinition>, Vec<FeatureDefinition>), CodecError> {
@@ -7623,13 +6492,12 @@ pub(crate) fn definitions_and_positional_replays(
     Ok((retained, pending))
 }
 
-/// Decode labelled and positional feature definitions embedded directly in a
-/// DEPDB section. A labelled `gsec2d_ptr` definition supplies the table schema
-/// for its following positional `S2D` instances.
 pub(crate) fn depdb_definitions(payload: &[u8]) -> Result<Vec<FeatureDefinition>, CodecError> {
     let mut starts = definition_starts(payload);
     let depdb_starts = depdb_gsec2d_starts(payload);
     starts.extend(depdb_starts);
+    starts.sort_unstable_by_key(|left| left.offset);
+    starts.dedup_by_key(|entry| entry.offset);
     let replay_markers = s2d_replay_starts(payload);
     let claimed_markers = claimed_s2d_replay_markers(payload, &starts, &replay_markers);
     for offset in replay_markers {
@@ -7699,43 +6567,18 @@ fn claimed_s2d_replay_markers(
     markers
 }
 
-/// Decode unlabeled positional `S2D` replay instances without assigning an
-/// owner. Ownership remains absent unless an independent entity join proves it.
-#[cfg(test)]
-pub(crate) fn positional_replay_definitions(
-    payload: &[u8],
-) -> Result<Vec<FeatureDefinition>, CodecError> {
-    Ok(definitions_and_positional_replays(payload)?.1)
-}
-
-/// Decode one standalone DEPDB `gsec2d_ptr` section with an optional proven owner.
-/// The sole `gsec2d_ptr` starts the range, so no contextual owner pair occurs inside it.
 pub(crate) fn depdb_section_definition(
     payload: &[u8],
     owner_feature_id: Option<u32>,
 ) -> Result<Option<FeatureDefinition>, CodecError> {
     const GSEC: &[u8] = b"gsec2d_ptr\0";
-    const NAME: &[u8] = b"name\0S2D";
-    const NAME_WINDOW: usize = 128;
     const PREFIX: &[u8] = b"feat_defs_";
     let mut starts = cadmpeg_core::bytes::find_iter(payload, GSEC);
     let Some((start, section_id, end)) = (|| {
         let (Some(start), None) = (starts.next(), starts.next()) else {
             return None;
         };
-        let name_search_end = start
-            .checked_add(NAME_WINDOW)
-            .map_or(payload.len(), |window_end| window_end.min(payload.len()));
-        let name = find_bytes(payload, NAME, start, name_search_end)? + NAME.len();
-        let name_end = payload[name..name_search_end]
-            .iter()
-            .position(|byte| *byte == 0)?
-            + name;
-        let digits = payload.get(name..name_end)?;
-        if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        let section_id = std::str::from_utf8(digits).ok()?.parse::<u32>().ok()?;
+        let section_id = depdb_s2d_section_id(payload, start)?;
         let end =
             find_bytes(payload, PREFIX, start + GSEC.len(), payload.len()).unwrap_or(payload.len());
         Some((start, section_id, end))
@@ -7754,171 +6597,240 @@ pub(crate) fn depdb_section_definition(
     .pop())
 }
 
-/// Bind an owner omitted by `feat_id` through the section's unique generated
-/// datum entry. An explicit canonical `feat_id` remains authoritative.
+/// The feature whose datum table alone names the plane of a section without an
+/// owner.
+fn datum_table_owner(
+    definition: &FeatureDefinition,
+    geometry_tables: &[FeatureGeometryTable],
+) -> Option<u32> {
+    if definition.identity.owner_feature_id().is_some() {
+        return None;
+    }
+    let sketch_plane = definition.section_3d.as_ref()?.sketch_plane_entity_id?;
+    let owners = geometry_tables
+        .iter()
+        .filter(|table| {
+            table
+                .kind
+                .datum_ids()
+                .is_some_and(|ids| ids.contains(&sketch_plane))
+        })
+        .map(|table| table.feature_id);
+    all_equal(owners)
+}
+
+/// The features that a repeated section cannot take: those that own a section
+/// here, and those that a section without an owner still points to.
+pub(crate) fn section_claims(
+    definitions: &[FeatureDefinition],
+    geometry_tables: &[FeatureGeometryTable],
+) -> BTreeSet<u32> {
+    definitions
+        .iter()
+        .filter(|definition| definition.section_3d.is_some())
+        .filter_map(|definition| {
+            definition
+                .identity
+                .owner_feature_id()
+                .or_else(|| datum_table_owner(definition, geometry_tables))
+        })
+        .collect()
+}
+
+/// Bind each section without an owner to the feature whose datum table names its
+/// plane. A feature that a definition already names as its owner, here or in
+/// `external_claimed`, takes no other one. Two sections that name the same feature
+/// leave it unbound.
 pub(crate) fn bind_definition_owners(
     mut definitions: Vec<FeatureDefinition>,
     geometry_tables: &[FeatureGeometryTable],
+    external_claimed: &BTreeSet<u32>,
 ) -> Vec<FeatureDefinition> {
-    for definition in &mut definitions {
-        if definition.identity.owner_feature_id().is_some() {
-            continue;
-        }
-        let Some(sketch_plane) = definition
-            .section_3d
-            .as_ref()
-            .and_then(|section| section.sketch_plane_entity_id)
-        else {
-            continue;
-        };
-        let mut owners = geometry_tables
+    let mut claimed_owner_ids = external_claimed.clone();
+    claimed_owner_ids.extend(
+        definitions
             .iter()
-            .filter(|table| {
-                table
-                    .kind
-                    .datum_ids()
-                    .is_some_and(|ids| ids.contains(&sketch_plane))
-            })
-            .map(|table| table.feature_id);
-        let Some(owner) = owners.next() else {
-            continue;
-        };
-        if owners.any(|candidate| candidate != owner) {
-            continue;
+            .filter_map(|definition| definition.identity.owner_feature_id()),
+    );
+    let candidates = definitions
+        .iter()
+        .map(|definition| {
+            if definition.identity.owner_feature_id().is_some() {
+                return None;
+            }
+            let sketch_plane = definition
+                .section_3d
+                .as_ref()
+                .and_then(|section| section.sketch_plane_entity_id)?;
+            let owners = geometry_tables
+                .iter()
+                .filter(|table| {
+                    !claimed_owner_ids.contains(&table.feature_id)
+                        && table
+                            .kind
+                            .datum_ids()
+                            .is_some_and(|ids| ids.contains(&sketch_plane))
+                })
+                .map(|table| table.feature_id);
+            all_equal(owners)
+        })
+        .collect::<Vec<_>>();
+    let unique_owners = cadmpeg_core::decode::unique_keys(candidates.iter().flatten().copied());
+    for (definition, owner) in definitions.iter_mut().zip(candidates) {
+        if let Some(owner) = owner.filter(|owner| unique_owners.contains(owner)) {
+            definition.identity = DefinitionIdentity::Parsed {
+                schema_id: definition.identity.schema_id(),
+                owner_feature_id: Some(owner),
+            };
         }
-        definition.identity = DefinitionIdentity::Parsed {
-            schema_id: definition.identity.schema_id(),
-            owner_feature_id: Some(owner),
-        };
     }
     definitions
 }
 
-/// Bind instantiated saved sections through the exact set of trimmed section
-/// entities copied into the owning feature's generated-entity table. Schema
-/// identifiers remain unchanged; only the omitted canonical owner is filled.
+fn matched_section_owners(
+    definitions: &[FeatureDefinition],
+    entity_tables: &[FeatureEntityTable],
+    claimed_owner_ids: &BTreeSet<u32>,
+    match_order: bool,
+) -> Vec<Option<u32>> {
+    let candidates =
+        section_owner_candidates(definitions, entity_tables, claimed_owner_ids, match_order);
+    let unique_owners = cadmpeg_core::decode::unique_keys(candidates.iter().flatten().copied());
+    candidates
+        .iter()
+        .map(|owners| {
+            exactly_one(owners.iter().copied()).filter(|owner| unique_owners.contains(owner))
+        })
+        .collect()
+}
+
+/// Features whose generated entities match each section without an owner.
+fn section_owner_candidates(
+    definitions: &[FeatureDefinition],
+    entity_tables: &[FeatureEntityTable],
+    claimed_owner_ids: &BTreeSet<u32>,
+    match_order: bool,
+) -> Vec<BTreeSet<u32>> {
+    let sources: Vec<_> = entity_tables
+        .iter()
+        .filter(|table| !claimed_owner_ids.contains(&table.feature_id))
+        .map(|table| {
+            (
+                table.feature_id,
+                generated_class_200_source_entity_ids(table),
+            )
+        })
+        .filter(|(_, ids)| !ids.is_empty())
+        .collect();
+    let owners_where = |matches: &dyn Fn(&BTreeSet<u32>) -> bool| -> BTreeSet<u32> {
+        sources
+            .iter()
+            .filter(|(_, ids)| matches(ids))
+            .map(|(owner, _)| *owner)
+            .collect()
+    };
+    let mut candidates = Vec::new();
+    for definition in definitions {
+        if definition.identity.owner_feature_id().is_some() {
+            candidates.push(BTreeSet::new());
+            continue;
+        }
+        let trimmed = unique_trimmed_external_ids(definition);
+        let mut owners = owners_where(&|ids| ids.iter().eq(trimmed));
+        if let Some(table) = definition
+            .order_table
+            .as_ref()
+            .filter(|_| match_order && owners.is_empty())
+        {
+            let ordered: BTreeSet<_> = table.rows.iter().map(|row| row.external_id).collect();
+            owners = owners_where(&|ids| ids.is_subset(&ordered));
+        }
+        candidates.push(owners);
+    }
+    candidates
+}
+
 pub(crate) fn bind_trimmed_definition_owners(
     mut definitions: Vec<FeatureDefinition>,
     entity_tables: &[FeatureEntityTable],
 ) -> Vec<FeatureDefinition> {
-    let mut claimed_owner_ids = BTreeSet::new();
-    for owner in definitions
+    let claimed = definitions
         .iter()
         .filter_map(|definition| definition.identity.owner_feature_id())
-    {
-        claimed_owner_ids.insert(owner);
-    }
-    let mut candidates = Vec::new();
-    for definition in &definitions {
-        let external_ids = unique_trimmed_external_ids(definition);
-        let mut owners = BTreeSet::new();
-        if definition.identity.owner_feature_id().is_none() && !external_ids.is_empty() {
-            for table in entity_tables {
-                let owner = table.feature_id;
-                if claimed_owner_ids.contains(&owner) {
-                    continue;
-                }
-                let source_ids = generated_class_200_source_entity_ids(table);
-                if source_ids.len() == external_ids.len()
-                    && source_ids.iter().copied().eq(external_ids.iter().copied())
-                {
-                    owners.insert(owner);
-                }
-            }
+        .collect();
+    let owners = matched_section_owners(&definitions, entity_tables, &claimed, false);
+    for (definition, owner) in definitions.iter_mut().zip(owners) {
+        if owner.is_some() {
+            definition.identity = DefinitionIdentity::Parsed {
+                schema_id: definition.identity.schema_id(),
+                owner_feature_id: owner,
+            };
         }
-        candidates.push(owners);
-    }
-    let mut owner_candidate_counts = BTreeMap::new();
-    for owner in candidates.iter().flat_map(|owners| owners.iter()) {
-        *owner_candidate_counts.entry(*owner).or_insert(0usize) += 1;
-    }
-    for (definition, owners) in definitions.iter_mut().zip(candidates) {
-        let Some(owner) = owners
-            .first()
-            .copied()
-            .filter(|_| owners.len() == 1)
-            .filter(|owner| owner_candidate_counts.get(owner) == Some(&1))
-        else {
-            continue;
-        };
-        definition.identity = DefinitionIdentity::Parsed {
-            schema_id: definition.identity.schema_id(),
-            owner_feature_id: Some(owner),
-        };
     }
     definitions
 }
 
-/// Bind unlabeled positional definitions through section-entity IDs in the
-/// owning generated-entity table. A uniquely keyed trimmed-entity roster is
-/// exact; otherwise the generated IDs must be a nonempty subset of the order
-/// table. Empty and non-unique joins remain unbound.
+/// Bind the positional sections to features that no definition in `bound` owns.
+///
+/// A sketch feature and the feature that uses the sketch can each store the
+/// section. Both copies have the same curves, so equal curves do not say which
+/// copy a feature owns. When its datum table names the plane of exactly one
+/// positional section, that section has the feature.
+pub(crate) fn bind_replay_sections(
+    definitions: Vec<FeatureDefinition>,
+    bound: &[FeatureDefinition],
+    entity_tables: &[FeatureEntityTable],
+    geometry_tables: &[FeatureGeometryTable],
+) -> Vec<FeatureDefinition> {
+    let section_claims = section_claims(bound, geometry_tables);
+    let mut claimed_owner_ids: BTreeSet<_> = bound
+        .iter()
+        .filter_map(|definition| definition.identity.owner_feature_id())
+        .collect();
+    // The owner names its section in the entity join. A feature whose entities
+    // match several copies, or another copy, names its own copy the same way.
+    let named: BTreeSet<_> =
+        section_owner_candidates(&definitions, entity_tables, &claimed_owner_ids, true)
+            .into_iter()
+            .flatten()
+            .collect();
+    let listed = cadmpeg_core::decode::unique_keys(
+        definitions
+            .iter()
+            .filter_map(|definition| datum_table_owner(definition, geometry_tables)),
+    );
+    claimed_owner_ids.extend(
+        listed
+            .into_iter()
+            .filter(|owner| !section_claims.contains(owner)),
+    );
+    let definitions = bind_replay_definition_owners(definitions, entity_tables, &claimed_owner_ids);
+    let mut definitions = bind_definition_owners(definitions, geometry_tables, &section_claims);
+    for definition in &mut definitions {
+        let owner = definition.identity.owner_feature_id();
+        if let Some(owner_feature_id) = owner.filter(|owner| named.contains(owner)) {
+            definition.identity = DefinitionIdentity::BoundOwner {
+                schema_id: definition.identity.schema_id(),
+                owner_feature_id,
+            };
+        }
+    }
+    definitions
+}
+
 pub(crate) fn bind_replay_definition_owners(
     mut definitions: Vec<FeatureDefinition>,
     entity_tables: &[FeatureEntityTable],
     claimed_owner_ids: &BTreeSet<u32>,
 ) -> Vec<FeatureDefinition> {
-    let mut candidates = Vec::new();
-    for definition in &definitions {
-        let mut owners = BTreeSet::new();
-        if definition.identity.owner_feature_id().is_none() {
-            let trimmed_external_ids = unique_trimmed_external_ids(definition);
-            let mut order_external_ids = BTreeSet::new();
-            if let Some(table) = &definition.order_table {
-                for row in &table.rows {
-                    order_external_ids.insert(row.external_id);
-                }
-            }
-            if !trimmed_external_ids.is_empty() || !order_external_ids.is_empty() {
-                for table in entity_tables {
-                    let owner = table.feature_id;
-                    if claimed_owner_ids.contains(&owner) {
-                        continue;
-                    }
-                    let source_ids = generated_class_200_source_entity_ids(table);
-                    if !trimmed_external_ids.is_empty()
-                        && source_ids.len() == trimmed_external_ids.len()
-                        && source_ids
-                            .iter()
-                            .copied()
-                            .eq(trimmed_external_ids.iter().copied())
-                    {
-                        owners.insert(owner);
-                    }
-                }
-                if owners.is_empty() {
-                    for table in entity_tables {
-                        let owner = table.feature_id;
-                        if claimed_owner_ids.contains(&owner) {
-                            continue;
-                        }
-                        let source_ids = generated_class_200_source_entity_ids(table);
-                        if !source_ids.is_empty() && source_ids.is_subset(&order_external_ids) {
-                            owners.insert(owner);
-                        }
-                    }
-                }
-            }
+    let owners = matched_section_owners(&definitions, entity_tables, claimed_owner_ids, true);
+    for (definition, owner) in definitions.iter_mut().zip(owners) {
+        if let Some(owner_feature_id) = owner {
+            definition.identity = DefinitionIdentity::BoundOwner {
+                schema_id: definition.identity.schema_id(),
+                owner_feature_id,
+            };
         }
-        candidates.push(owners);
-    }
-    let mut owner_candidate_counts = BTreeMap::new();
-    for owner in candidates.iter().flat_map(|owners| owners.iter()) {
-        *owner_candidate_counts.entry(*owner).or_insert(0usize) += 1;
-    }
-    for (definition, owners) in definitions.iter_mut().zip(candidates) {
-        let Some(owner) = owners
-            .first()
-            .copied()
-            .filter(|_| owners.len() == 1)
-            .filter(|owner| owner_candidate_counts.get(owner) == Some(&1))
-        else {
-            continue;
-        };
-        definition.identity = DefinitionIdentity::BoundOwner {
-            schema_id: definition.identity.schema_id(),
-            owner_feature_id: owner,
-        };
     }
     definitions
 }
@@ -7932,10 +6844,6 @@ fn unique_trimmed_external_ids(definition: &FeatureDefinition) -> &[u32] {
         .unwrap_or_default()
 }
 
-/// Bind bounded section definitions through the consecutive recipe, internal
-/// datum, and sketch-plane identifier chain. Repeated definitions for one
-/// plane remain unowned because the current regeneration snapshot is not
-/// established.
 pub(crate) fn bind_section_owners(
     mut definitions: Vec<FeatureDefinition>,
     operations: &[FeatureOperation],
@@ -7953,13 +6861,12 @@ pub(crate) fn bind_section_owners(
     {
         claimed_owner_ids.insert(owner);
     }
-    let mut definitions_per_plane = BTreeMap::new();
-    for plane_id in definitions.iter().filter_map(|definition| {
-        (definition.identity.owner_feature_id().is_none() && in_section_range(definition.offset))
+    let unique_planes =
+        cadmpeg_core::decode::unique_keys(definitions.iter().filter_map(|definition| {
+            (definition.identity.owner_feature_id().is_none()
+                && in_section_range(definition.offset))
             .then_some(definition.section_3d.as_ref()?.sketch_plane_entity_id?)
-    }) {
-        *definitions_per_plane.entry(plane_id).or_insert(0usize) += 1;
-    }
+        }));
     let mut ordered_operations = operations.iter().collect::<Vec<_>>();
     ordered_operations
         .as_mut_slice()
@@ -7977,7 +6884,7 @@ pub(crate) fn bind_section_owners(
         else {
             continue;
         };
-        if definitions_per_plane.get(&plane_id) != Some(&1) {
+        if !unique_planes.contains(&plane_id) {
             continue;
         }
         let owner_id = plane_id - 2;
@@ -8012,10 +6919,6 @@ pub(crate) fn bind_section_owners(
     definitions
 }
 
-/// Name each definition that stores no identifier by its owner, as a bound
-/// owner, when no other definition has that number as its identity or its
-/// owner. Otherwise the definition keeps identity zero and an offset-qualified
-/// name, so that one number never names two definitions.
 pub(crate) fn name_definitions_by_owner(
     mut definitions: Vec<FeatureDefinition>,
 ) -> Vec<FeatureDefinition> {
@@ -8026,21 +6929,15 @@ pub(crate) fn name_definitions_by_owner(
         } => owner_feature_id,
         DefinitionIdentity::Parsed { .. } | DefinitionIdentity::BoundOwner { .. } => None,
     };
-    let mut uses = BTreeMap::new();
-    for definition in &definitions {
+    let used_once = cadmpeg_core::decode::unique_keys(definitions.iter().flat_map(|definition| {
         let identity = definition.identity;
-        for number in [Some(identity.id()), identity.owner_feature_id()]
-            .into_iter()
-            .flatten()
-        {
-            *uses.entry(number).or_insert(0usize) += 1;
-        }
-    }
+        std::iter::once(identity.id()).chain(identity.owner_feature_id())
+    }));
     for definition in &mut definitions {
         let Some(owner) = unnamed_owner(definition.identity) else {
             continue;
         };
-        if uses.get(&owner) == Some(&1) {
+        if used_once.contains(&owner) {
             definition.identity = DefinitionIdentity::BoundOwner {
                 schema_id: None,
                 owner_feature_id: owner,
@@ -8057,9 +6954,6 @@ pub(crate) mod test_support;
 mod owners_tests;
 
 #[cfg(test)]
-mod section_pointer_tests;
-
-#[cfg(test)]
 mod saved_tests;
 
 #[cfg(test)]
@@ -8068,317 +6962,7 @@ mod tables_tests;
 #[cfg(test)]
 mod tests {
 
-    #[test]
-    fn local_system_frame_owner_follows_its_enclosing_record() {
-        use super::{parameter_frame_owner, FeatureParameterFrameOwner};
-        const BODY: &[u8] = b"\xf9\x04\x03\x0f\x18\xe5\x0f\x18\xe5\x0f\x18\xe5";
-        let frame = |prefix: &[u8], suffix: &[u8]| {
-            let mut payload = prefix.to_vec();
-            payload.extend_from_slice(b"\xe0\x02");
-            let label = payload.len();
-            payload.extend_from_slice(b"local_sys\0");
-            payload.extend_from_slice(BODY);
-            let body_end = payload.len();
-            payload.extend_from_slice(suffix);
-            parameter_frame_owner(&payload, label, body_end)
-        };
-
-        assert_eq!(
-            frame(b"\xe0\x00place_rec_ptr\0\xe3", b"\xe0\x01own_ref_id\0"),
-            FeatureParameterFrameOwner::PlacementRecord
-        );
-        assert_eq!(
-            frame(b"\xe0\x00p_saved_result\0\xe3", b"\xe0\x00rigid_data\0"),
-            FeatureParameterFrameOwner::SectionLocation
-        );
-        assert_eq!(
-            frame(
-                b"\xe0\x00p_saved_result\0\xe3",
-                b"\xe0\x01entities_to_hide\0"
-            ),
-            FeatureParameterFrameOwner::Other
-        );
-    }
-
-    #[test]
-    fn trim_endpoint_radius_preserves_missing_agreement_and_refusal() {
-        let segment = super::FeatureSegment {
-            kind: super::FeatureSegmentKind::Arc([1, 2]),
-            directions: [None; 3],
-            center_id: Some(3),
-            arc_orientation: None,
-            vertical_horizontal: None,
-            radius_ref: None,
-            radius2_ref: None,
-            external_id: 7,
-            body: Vec::new(),
-            offset: 0,
-        };
-        for (points, expected) in [
-            (Vec::new(), Ok(None)),
-            (vec![(1, [Some(3.0), Some(4.0)])], Ok(Some(5.0))),
-            (
-                vec![(1, [Some(3.0), Some(4.0)]), (2, [Some(0.0), Some(5.0)])],
-                Ok(Some(5.0)),
-            ),
-            (
-                vec![(1, [Some(3.0), Some(4.0)]), (2, [Some(0.0), Some(6.0)])],
-                Err(()),
-            ),
-            (vec![(1, [Some(0.0), Some(0.0)])], Err(())),
-            (vec![(1, [Some(f64::NAN), Some(0.0)])], Err(())),
-        ] {
-            let points = points.into_iter().collect();
-            assert_eq!(
-                super::trim_endpoint_radius(&segment, [0.0; 2], &points)
-                    .map(|radius| radius.map(cadmpeg_ir::scalar::PositiveReal::get)),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn resolved_trim_scalar_preserves_missing_duplicate_and_conflict_rules() {
-        use super::{
-            resolved_trim_scalar, FeatureVariableRow, FeatureVariableTable, ScalarLane,
-            VariableType,
-        };
-
-        let row = |value| FeatureVariableRow {
-            variable_type: VariableType::Radius,
-            key: 7,
-            value,
-            value_body: Vec::new(),
-            guess: ScalarLane::Undefined,
-            guess_body: Vec::new(),
-            known: None,
-            homogeneity: None,
-            uvar_id: None,
-            offset: 0,
-        };
-        let table = |rows: Vec<FeatureVariableRow>| FeatureVariableTable {
-            rows_end: 0,
-            declared_count: u32::try_from(rows.len()).expect("row count fits"),
-            entity_ref: None,
-            rows,
-            offset: 0,
-        };
-        let resolve = |rows| resolved_trim_scalar(&table(rows), VariableType::Radius, 7);
-        assert_eq!(resolve(Vec::new()), Ok(None));
-        assert_eq!(resolve(vec![row(ScalarLane::Undefined)]), Ok(None));
-        assert_eq!(resolve(vec![row(ScalarLane::OpaqueFullWidth)]), Ok(None));
-        assert_eq!(
-            resolve(vec![
-                row(ScalarLane::Value(2.0)),
-                row(ScalarLane::Value(2.0))
-            ])
-            .expect("matching values")
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-            Some(2.0)
-        );
-        assert_eq!(
-            resolve(vec![
-                row(ScalarLane::Undefined),
-                row(ScalarLane::Value(2.0))
-            ]),
-            Err(())
-        );
-        assert_eq!(
-            resolve(vec![
-                row(ScalarLane::Value(2.0)),
-                row(ScalarLane::Undefined)
-            ]),
-            Err(())
-        );
-        assert_eq!(
-            resolve(vec![
-                row(ScalarLane::Value(2.0)),
-                row(ScalarLane::Value(3.0))
-            ]),
-            Err(())
-        );
-        assert_eq!(resolve(vec![row(ScalarLane::Value(f64::NAN))]), Err(()));
-    }
-
-    #[test]
-    fn numerical_ranges_trim_line_intersection_is_scale_independent() {
-        for length in [1e-7, 1.0, 1e150] {
-            assert_eq!(
-                super::trim_line_line_intersection(
-                    [-length, 0.],
-                    [length, 0.],
-                    [0., -length],
-                    [0., length]
-                ),
-                Some([0., 0.])
-            );
-            assert_eq!(
-                super::trim_line_line_intersection(
-                    [-length, 0.],
-                    [length, 0.],
-                    [-length, length],
-                    [length, length]
-                ),
-                None
-            );
-        }
-    }
-
-    #[test]
-    fn numerical_followup_circle_intersection_requires_a_unique_tangent() {
-        for r in [1.0, 1e-6, 1e-150, 1e150] {
-            assert_eq!(
-                super::trim_circle_circle_intersection([0., 0.], r, [r, 0.], r),
-                None
-            );
-            assert_eq!(
-                super::trim_circle_circle_intersection([0., 0.], r, [2. * r, 0.], r),
-                Some([r, 0.])
-            );
-            assert_eq!(
-                super::trim_circle_circle_intersection([0., 0.], r, [3. * r, 0.], r),
-                None
-            );
-        }
-    }
-
-    #[test]
-    fn numerical_audit_trim_line_circle_rejects_disjoint_small_carriers() {
-        for radius in [1.0e-150, 1.0e-4, 1.0, 1.0e150] {
-            assert_eq!(
-                super::trim_line_circle_intersection(
-                    [-radius, 2.0 * radius],
-                    [radius, 2.0 * radius],
-                    [0.0; 2],
-                    radius
-                ),
-                None
-            );
-            assert_eq!(
-                super::trim_line_circle_intersection(
-                    [-radius, radius],
-                    [radius, radius],
-                    [0.0; 2],
-                    radius
-                ),
-                Some([0.0, radius])
-            );
-        }
-    }
-
-    use super::{
-        order_table, positional_order_table, segment_table_body, PrototypeRow, RelationBodyRows,
-        VariableType,
-    };
-
-    #[test]
-    fn equation_argument_tokens_expand_into_fixed_stack_slots() {
-        for (token, expected, count) in [
-            (0xe4, [Some(1), None, None], 1),
-            (0xe5, [Some(0), Some(0), None], 2),
-            (0xe6, [Some(0), Some(0), Some(0)], 3),
-            (0xf6, [None, None, None], 1),
-            (0x2a, [Some(42), None, None], 1),
-        ] {
-            let mut offset = 0;
-            assert_eq!(
-                super::equation_argument_slots(&[token], &mut offset),
-                Some((expected, count))
-            );
-            assert_eq!(offset, 1);
-        }
-    }
-
-    #[test]
-    fn variable_classes_normalize_known_codes_and_preserve_unknown_codes() {
-        for (code, class) in [
-            (0, VariableType::Dimension),
-            (1, VariableType::U),
-            (2, VariableType::V),
-            (3, VariableType::Radius),
-            (4, VariableType::Parameter),
-            (5, VariableType::Selector),
-            (6, VariableType::Result),
-            (7, VariableType::Auxiliary),
-        ] {
-            assert_eq!(VariableType::from(code), class);
-            assert_eq!(class.code(), code);
-        }
-        for code in [8, 255, u32::MAX] {
-            let class = VariableType::from(code);
-            assert!(matches!(class, VariableType::Unknown(_)));
-            assert_eq!(class.code(), code);
-        }
-    }
-
-    #[test]
-    fn elided_prototype_segment_table_refuses_a_declared_count_below_its_prototype_row() {
-        let zero = b"\xf8\x00\xf7\x01\xfb\xe2\xf2\xf7\x01\xe2";
-        let one = b"\xf8\x01\xf7\x01\xfb\xe2\xf2\xf7\x01\xe2";
-
-        assert!(segment_table_body(zero, 0, 0, zero.len(), PrototypeRow::Elided).is_none());
-        assert_eq!(
-            segment_table_body(one, 0, 0, one.len(), PrototypeRow::Elided)
-                .map(|table| (table.declared_count, table.rows.ordinary().count())),
-            Some((1, 0))
-        );
-        assert_eq!(
-            segment_table_body(zero, 0, 0, zero.len(), PrototypeRow::Present)
-                .map(|table| table.declared_count),
-            Some(0)
-        );
-    }
-
-    #[test]
-    fn order_table_refuses_a_zero_declared_count_with_a_prototype_row() {
-        let prototype_row = b"\xe0\x01ext_id\0\x09\xe0\x01int_id\0\x01\
-            \xe0\x01bitmask\0\x00\xf1\xf7\x42\xe2";
-        let table = |declared_count: u8| {
-            let mut payload = b"order_table\0\xf8".to_vec();
-            payload.push(declared_count);
-            payload.extend_from_slice(b"\xf7\x42\xfb\xe2");
-            payload.extend_from_slice(prototype_row);
-            payload
-        };
-
-        let zero = table(0);
-        assert!(order_table(&zero, 0, zero.len()).is_none());
-
-        let one = table(1);
-        assert_eq!(
-            order_table(&one, 0, one.len()).map(|table| (
-                table.declared_count,
-                table.has_prototype,
-                table.rows.len()
-            )),
-            Some((1, true, 0))
-        );
-    }
-
-    #[test]
-    fn positional_order_table_refuses_a_zero_declared_count_with_a_prototype_row() {
-        let table = |declared_count: u8| {
-            let mut payload = b"prefix\xf8".to_vec();
-            payload.push(declared_count);
-            payload.extend_from_slice(
-                b"\xf7\x42\xfb\xe2\xf7\x43\x09\x01\x00\xf1\xf7\x42\xe2\x0a\x02\x01\xe2",
-            );
-            payload
-        };
-
-        let zero = table(0);
-        assert!(positional_order_table(&zero, 0, zero.len(), 66).is_none());
-
-        let two = table(2);
-        assert_eq!(
-            positional_order_table(&two, 0, two.len(), 66).map(|table| (
-                table.declared_count,
-                table.has_prototype,
-                table.rows.len()
-            )),
-            Some((2, true, 1))
-        );
-    }
+    use super::order_table;
 
     #[test]
     fn order_table_keeps_a_pair_repeated_under_another_bitmask() {
@@ -8398,8 +6982,6 @@ mod tests {
         assert_eq!(repeated.external_id(2), Some(9));
 
         for rows in [
-            // One external identifier with two internal ones, the reverse,
-            // and one row stated twice.
             b"\x07\x01\x04\xe2\x09\x02\x22\xe2\x09\x03\x04\xe2",
             b"\x07\x01\x04\xe2\x09\x02\x22\xe2\x08\x02\x04\xe2",
             b"\x07\x01\x04\xe2\x09\x02\x22\xe2\x09\x02\x22\xe2",
@@ -8411,104 +6993,41 @@ mod tests {
     }
 
     #[test]
-    fn positional_order_table_ends_its_last_row_at_a_table_separator() {
-        let rows = |separator: &[u8]| {
-            let mut payload = b"prefix\xf8\x04\xf7\x42\xfb\xe2\xf7\x43\x04\x00\x22\xf1\xf7\x42\xe2\
-                \x05\x01\x00\xe2\x06\x02\x00\xe2\x07\x03\x04"
-                .to_vec();
-            payload.extend_from_slice(separator);
-            positional_order_table(&payload, 0, payload.len(), 66)
-                .expect("order table")
-                .rows
-                .iter()
-                .map(|row| (row.external_id, row.internal_id, row.bitmask))
-                .collect::<Vec<_>>()
+    fn a_labelled_record_without_a_section_keeps_the_table_classes() {
+        const SECTION: &[u8] = b"feat_defs_40\0\xe0\0gsec2d_ptr\0\xe0\0order_table\0\
+            \xf8\x02\xf7\x42\xfb\xe2\xe0\x01ext_id\0\x07\xe0\x01int_id\0\x01\
+            \xe0\x01bitmask\0\x00\xf1\xf7\x42\xe2\x09\x02\x00\xe2";
+        const REPLAY: &[u8] = b"\xe3S2D0001\0\xf8\x02\xf7\x42\xfb\xe2\xf7\x43\
+            \x07\x01\x00\xf1\xf7\x42\xe2\x0b\x03\x00\xe2";
+        const TEMPLATE: &[u8] = b"feat_defs_41\0\xe0\0plc_template\0\xf6";
+        const EMPTY_SECTION: &[u8] = b"feat_defs_42\0\xe0\0gsec2d_ptr\0\xf6";
+
+        let last_order = |records: &[&[u8]]| {
+            let (_, replays) =
+                super::definitions_and_positional_replays(&records.concat()).expect("definitions");
+            let replay = replays.last().expect("unlabelled section").clone();
+            replay.order_table.and_then(|table| table.internal_id(11))
         };
 
-        assert_eq!(rows(b"\xf2\xf7\x43"), [(5, 1, 0), (6, 2, 0), (7, 3, 4)]);
-        assert_eq!(rows(b"\xf2\x00"), [(5, 1, 0), (6, 2, 0)]);
-    }
-
-    #[test]
-    fn relation_body_rows_state_preserves_invalid_zero_and_empty_counts() {
-        assert_eq!(
-            RelationBodyRows::from_declared(0),
-            RelationBodyRows::InvalidZero
-        );
-        for declared_count in [1, 2] {
-            assert_eq!(
-                RelationBodyRows::from_declared(declared_count).get(),
-                Some(0)
-            );
-        }
-        assert_eq!(RelationBodyRows::from_declared(3).get(), Some(1));
-        assert_eq!(
-            RelationBodyRows::from_declared(u32::MAX).get(),
-            Some(u32::MAX - 2)
-        );
-    }
-
-    #[test]
-    fn a_solver_subtable_reports_the_shortfall_and_reports_an_over_run_as_none() {
-        let table = |declared: u32, decoded: usize| {
-            super::SolverSubtable::from_parts(
-                Some(super::FeatureSolverTableHeader {
-                    declared_count: declared,
-                    entity_ref: 0,
-                    offset: 0,
-                }),
-                (vec![(); decoded], None),
-            )
-            .expect("a declared header always frames a table")
-        };
-
-        assert_eq!(table(5, 2).missing_rows(), 3);
-        assert!(!table(5, 2).is_complete());
-
-        assert_eq!(table(2, 2).missing_rows(), 0);
-        assert!(table(2, 2).is_complete());
-
-        assert_eq!(table(2, 5).missing_rows(), 0);
-        assert!(!table(2, 5).is_complete());
-
-        assert_eq!(
-            table(u32::MAX, 1).missing_rows(),
-            usize::try_from(u32::MAX).expect("fixture index fits usize") - 1
-        );
+        assert_eq!(last_order(&[SECTION, REPLAY]), Some(3));
+        assert_eq!(last_order(&[SECTION, TEMPLATE, REPLAY]), Some(3));
+        assert_eq!(last_order(&[SECTION, EMPTY_SECTION, REPLAY]), None);
+        assert_eq!(last_order(&[TEMPLATE, REPLAY]), None);
     }
 
     #[test]
     fn a_saved_spline_admits_only_the_points_the_remaining_bytes_can_state() {
         use super::admitted_interpolation_point_count as admitted;
 
-        // A point is three lanes and a lane consumes at least one byte.
         assert_eq!(admitted(1, 0), None);
         assert_eq!(admitted(1, 2), None);
         assert_eq!(admitted(1, 3), Some(1));
         assert_eq!(admitted(2, 5), None);
         assert_eq!(admitted(2, 6), Some(2));
 
-        // A body with no bytes left states no point, and zero points need no
-        // bytes.
         assert_eq!(admitted(0, 0), Some(0));
         assert_eq!(admitted(4, 0), None);
         assert_eq!(admitted(u32::MAX, 0), None);
-    }
-
-    #[test]
-    fn segment_slots_keep_zero_runs_and_nullable_positions() {
-        let payload = [0xe5, 0xf6, 0xe6, 0xe4];
-        let mut offset = 0;
-        let slots = super::segment_slots(&payload, &mut offset, 7)
-            .expect("seven slots fit the fixed segment frame");
-        assert_eq!(
-            slots,
-            [Some(0), Some(0), None, Some(0), Some(0), Some(0), Some(1)]
-        );
-        assert_eq!(offset, payload.len());
-
-        let mut offset = 0;
-        assert_eq!(super::segment_slots(&payload, &mut offset, 1), None);
     }
 
     #[test]
@@ -8522,7 +7041,32 @@ mod tests {
             Some((2, 3, 4, 0))
         );
     }
-}
 
-#[cfg(test)]
-mod numerical_range_tests;
+    #[test]
+    fn a_trim_vertex_row_can_state_vertex_zero() {
+        // Two zeros after two entities are the vertex and the row end.
+        assert_eq!(
+            super::trim_vertex_entry(&[12, 11, 0, 0, 0xe2], 0, 5),
+            Some((vec![12, 11], 0, 4))
+        );
+        // The same holds for a junction of three entities.
+        assert_eq!(
+            super::trim_vertex_entry(&[3, 7, 17, 0, 0, 0xe2], 0, 6),
+            Some((vec![3, 7, 17], 0, 5))
+        );
+        // Only a structural byte can follow the row end.
+        assert_eq!(super::trim_vertex_entry(&[3, 7, 0, 0, 0, 0xe2], 0, 6), None);
+        assert_eq!(super::trim_vertex_entry(&[3, 7, 17, 0, 5], 0, 5), None);
+        assert_eq!(super::trim_vertex_entry(&[3, 7, 0, 0, 5], 0, 5), None);
+        // One zero ends a row that names another vertex.
+        assert_eq!(
+            super::trim_vertex_entry(&[3, 7, 17, 0, 0xe2], 0, 5),
+            Some((vec![3, 7], 17, 4))
+        );
+        // A counted row states the same corner.
+        assert_eq!(
+            super::trim_vertex_entry(&[0xf8, 3, 3, 7, 17, 0, 0, 0xe2], 0, 8),
+            Some((vec![3, 7, 17], 0, 7))
+        );
+    }
+}

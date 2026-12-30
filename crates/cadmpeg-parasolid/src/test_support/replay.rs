@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 13006 partition and Deltas streams built from POINT, GROUP, LIMIT, and
-//! field-less nodes, for main-line replay tests. A stream uses the plain base
+//! 13006 partition and Deltas streams built from POINT, GROUP,
+//! `MEMBER_OF_GROUP`, FACE, LIMIT, and field-less nodes, for main-line replay tests. A stream uses the plain base
 //! schema, or an embedded schema whose first node of each type declares its
 //! field list.
 
@@ -8,18 +8,14 @@ use super::transmit::transmit_header_of;
 use std::collections::BTreeSet;
 
 use crate::pointer;
-use crate::records::node_type::{GROUP, LIMIT, POINT};
+use crate::records::node_type::{FACE, GROUP, LIMIT, MEMBER_OF_GROUP, POINT};
 
 const SCHEMA: &[u8] = b"SCH_1_13006";
 const EMBEDDED_SCHEMA: &[u8] = b"SCH_1_1_13006";
-/// The maximum node type an embedded-schema header declares.
 const EMBEDDED_MAXIMUM: u16 = 250;
-/// The first-use declaration of a type's base field list.
 const BASE_DECLARATION: &[u8] = &[0xff];
-/// The first-use declaration of an empty field list: count `0`, then `Z`.
 const EMPTY_DECLARATION: &[u8] = &[0, b'Z'];
 
-/// The declarations an embedded-schema stream has written.
 #[derive(Debug, Clone, Default)]
 struct Declared(Option<BTreeSet<u16>>);
 
@@ -28,7 +24,6 @@ impl Declared {
         Self(Some(BTreeSet::new()))
     }
 
-    /// Write `declaration` when the stream is embedded and `kind` is new.
     fn write(&mut self, out: &mut Vec<u8>, kind: u16, declaration: &[u8]) {
         if self
             .0
@@ -40,12 +35,14 @@ impl Declared {
     }
 }
 
-/// One POINT or GROUP node, or a node of any type with no field. `value` is
+/// One POINT, GROUP, `MEMBER_OF_GROUP`, or FACE node, or a node of any type with no
+/// field. `value` is
 /// the POINT's `pvec` x or the GROUP's `type` byte, so two images of one node
 /// can differ.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TestNode {
-    /// Node type: POINT or GROUP, or any type for a bare node.
+    /// Node type: POINT, GROUP, `MEMBER_OF_GROUP`, or FACE, or any type for a
+    /// bare node.
     pub kind: u16,
     /// Node index.
     pub xmt: u32,
@@ -57,6 +54,10 @@ pub struct TestNode {
     /// declares an empty field list, so it belongs in an embedded-schema
     /// stream.
     pub bare: bool,
+    /// The GROUP and the member entity of a `MEMBER_OF_GROUP` node.
+    pub membership: Option<(u32, u32)>,
+    /// The surface of a FACE node that stores its fields.
+    pub surface: Option<u32>,
 }
 
 impl TestNode {
@@ -69,6 +70,8 @@ impl TestNode {
             next,
             value,
             bare: false,
+            membership: None,
+            surface: None,
         }
     }
 
@@ -81,6 +84,8 @@ impl TestNode {
             next,
             value: 0,
             bare: false,
+            membership: None,
+            surface: None,
         }
     }
 
@@ -93,6 +98,36 @@ impl TestNode {
             next: 1,
             value: 0,
             bare: true,
+            membership: None,
+            surface: None,
+        }
+    }
+
+    /// A `MEMBER_OF_GROUP` node that names a GROUP and a member entity.
+    #[must_use]
+    pub const fn member(xmt: u32, group: u32, owner: u32) -> Self {
+        Self {
+            kind: MEMBER_OF_GROUP,
+            xmt,
+            next: 1,
+            value: 0,
+            bare: false,
+            membership: Some((group, owner)),
+            surface: None,
+        }
+    }
+
+    /// A FACE node on the surface at `surface`.
+    #[must_use]
+    pub const fn face(xmt: u32, surface: u32) -> Self {
+        Self {
+            kind: FACE,
+            xmt,
+            next: 1,
+            value: 0,
+            bare: false,
+            membership: None,
+            surface: Some(surface),
         }
     }
 
@@ -115,6 +150,24 @@ impl TestNode {
             return;
         }
         out.extend(self.xmt.to_be_bytes());
+        if let Some((group, owner)) = self.membership {
+            for target in [group, owner, 1, 1, 1, 1] {
+                reference(out, target);
+            }
+            return;
+        }
+        if let Some(surface) = self.surface {
+            reference(out, 1);
+            out.extend(0_f64.to_be_bytes());
+            for target in [1, 1, 1, 1, surface] {
+                reference(out, target);
+            }
+            out.push(b'+');
+            for target in [1; 5] {
+                reference(out, target);
+            }
+            return;
+        }
         for target in [1, 1, self.next, 1] {
             reference(out, target);
         }

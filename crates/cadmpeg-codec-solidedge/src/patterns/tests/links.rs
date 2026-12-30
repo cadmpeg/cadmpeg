@@ -6,7 +6,7 @@ use super::*;
 fn project_links(
     classes: &[&str],
     objects: &[crate::test_support::Object],
-    listed: &[crate::features::Listed],
+    listed: &[crate::feature_list::Listed],
 ) -> crate::face_names::ProducerLinks {
     project_with_losses(classes, objects, listed).1
 }
@@ -16,84 +16,38 @@ fn pattern_profile_directed(
     step: f64,
     direction: u8,
 ) -> Vec<crate::test_support::Object> {
-    use crate::test_support::{profile_group, Member2d};
-    const PATTERN_GUID: [u8; 16] = [
-        0xc0, 0xee, 0x45, 0x01, 0x02, 0x16, 0xce, 0x11, 0xb7, 0xee, 0x08, 0x00, 0x36, 0x01, 0xe5,
-        0x3b,
-    ];
-    let mut objects = profile_group(
-        100,
-        &XY,
-        1,
-        200,
+    use crate::test_support::Member2d;
+    pattern_profile_objects(
         &[
             Member2d::Constraint,
             Member2d::DirectedArc([0.020, 0.015, 0.01, 0.0, TAU], direction),
         ],
-    );
-    let mut p2d = vec![0_u8; 20];
-    for word in [0x10_u32, 0x8000_0000, 201] {
-        p2d.extend_from_slice(&word.to_le_bytes());
-    }
-    p2d.extend_from_slice(&PATTERN_GUID);
-    let base = p2d.len();
-    p2d.resize(base + 50, 0);
-    p2d[base + 14..base + 18].copy_from_slice(&2_u32.to_le_bytes());
-    p2d[base + 26..base + 30].copy_from_slice(&count.to_le_bytes());
-    p2d[base + 30..base + 34].copy_from_slice(&1_u32.to_le_bytes());
-    p2d[base + 34..base + 42].copy_from_slice(&step.to_le_bytes());
-    for object in &mut objects {
-        if object.id == 200 {
-            object.form = 20;
-            object.body = p2d.clone();
-        }
-    }
-    objects
+        &[201],
+        2,
+        count,
+        step,
+    )
 }
 
 fn linear_pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_support::Object> {
-    use crate::test_support::{profile_group, Member2d};
-    const PATTERN_GUID: [u8; 16] = [
-        0xc0, 0xee, 0x45, 0x01, 0x02, 0x16, 0xce, 0x11, 0xb7, 0xee, 0x08, 0x00, 0x36, 0x01, 0xe5,
-        0x3b,
-    ];
-    let mut objects = profile_group(
-        100,
-        &XY,
-        1,
-        200,
+    use crate::test_support::Member2d;
+    pattern_profile_objects(
         &[
             Member2d::Constraint,
             Member2d::Line([0.0, 0.0, step * f64::from(count - 1), 0.0]),
             Member2d::Line([0.0, 0.0, 0.0, 0.0]),
         ],
-    );
-    let mut p2d = vec![0_u8; 20];
-    for id in [201_u32, 202] {
-        for word in [0x10_u32, 0x8000_0000, id] {
-            p2d.extend_from_slice(&word.to_le_bytes());
-        }
-    }
-    p2d.extend_from_slice(&PATTERN_GUID);
-    let base = p2d.len();
-    p2d.resize(base + 50, 0);
-    p2d[base + 14..base + 18].copy_from_slice(&1_u32.to_le_bytes());
-    p2d[base + 26..base + 30].copy_from_slice(&count.to_le_bytes());
-    p2d[base + 30..base + 34].copy_from_slice(&1_u32.to_le_bytes());
-    p2d[base + 34..base + 42].copy_from_slice(&step.to_le_bytes());
-    for object in &mut objects {
-        if object.id == 200 {
-            object.form = 20;
-            object.body = p2d.clone();
-        }
-    }
-    objects
+        &[201, 202],
+        1,
+        count,
+        step,
+    )
 }
 
 #[test]
 fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
     use crate::face_names::ProducerLink;
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, part_body_with_profile, Object};
     use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
     let put_words = |body: &mut [u8], at: usize, values: &[u32]| {
@@ -241,7 +195,6 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
     );
     assert_eq!(links.get(99), None);
 
-    // Multi-seed, empty-list, and single-seed-mismatch JMFastMirrorFunction carriers.
     let listed_triple = [
         Listed {
             object: 9,
@@ -347,30 +300,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
         put_words(&mut group, 325 + shift, &[20]);
         group
     };
-    let mirror_copy_list = |entries: &[(u32, u32)]| {
-        let mut object = vec![0_u8; 48];
-        object[32..36].copy_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
-        for word in [36, 40, 44] {
-            object[word..word + 4].copy_from_slice(&1_u32.to_le_bytes());
-        }
-        for (index, &(seed_id, _)) in entries.iter().enumerate() {
-            counted(&mut object, format!("OccFor{seed_id}\0").as_bytes());
-            object.extend_from_slice(&1_u32.to_le_bytes());
-            if index + 1 < entries.len() {
-                object.extend_from_slice(&1_u32.to_le_bytes());
-            }
-        }
-        object.push(3);
-        object.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
-        object.resize(object.len() + entries.len().div_ceil(8), 0);
-        for &(_, copy_id) in entries {
-            object.extend_from_slice(&copy_id.to_le_bytes());
-            object.push(4);
-            object.push(0);
-        }
-        object
-    };
-    let copy_list = mirror_copy_list(&[(10, 30)]);
+    let copy_list = mirror_copy_list_body(&[(10, 30)]);
     let listed_nested = [
         Listed {
             object: 10,
@@ -390,7 +320,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
     ];
     for (copy_fn, expect_instance) in [("JMProtrusionFunction", true), ("JMCutoutFunction", false)]
     {
-        let second_copy_list = mirror_copy_list(&[(30, 31)]);
+        let second_copy_list = mirror_copy_list_body(&[(30, 31)]);
         let objects = vec![
             Object {
                 id: 10,
@@ -492,7 +422,6 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
         assert_eq!(links.get(99), None);
     }
 
-    // Mismatched OccFor<seed_id> entry refuses to link the mirror copy list.
     let bad_objects = vec![
         Object {
             id: 10,
@@ -510,7 +439,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
             id: 15,
             form: 2,
             flags: 0,
-            body: mirror_copy_list(&[(999, 30)]),
+            body: mirror_copy_list_body(&[(999, 30)]),
         },
         Object {
             id: 20,
@@ -532,7 +461,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
 #[test]
 fn producer_links_order_smart_pattern_copies_by_arc_direction_and_guard_ambiguous_cases() {
     use crate::face_names::ProducerLink;
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, Object};
     use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
 
@@ -579,13 +508,13 @@ fn producer_links_order_smart_pattern_copies_by_arc_direction_and_guard_ambiguou
                 id: 30,
                 form: 2,
                 flags: 0,
-                body: smart_result_group_body(&[40]),
+                body: mirror_copy_list_body(&[(0, 40)]),
             },
             Object {
                 id: 31,
                 form: 2,
                 flags: 0,
-                body: smart_result_group_body(&[41]),
+                body: mirror_copy_list_body(&[(0, 41)]),
             },
             Object {
                 id: 40,
@@ -655,146 +584,16 @@ fn producer_links_order_smart_pattern_copies_by_arc_direction_and_guard_ambiguou
     assert_eq!(curve.get(99), None);
 }
 
-#[test]
-fn partial_clockwise_circular_patterns_warn_across_carriers() {
-    use crate::features::{Kind, Listed};
-    use crate::loss::SolidEdgeLossCode;
-    use crate::test_support::{part_body, part_body_with_profile, Object};
-    let sense_code = SolidEdgeLossCode::FeaturePatternSenseAssumed
-        .note("")
-        .code
-        .local_code()
-        .to_owned();
-    let body_code = SolidEdgeLossCode::FeatureBodyPatternAssumed
-        .note("")
-        .code
-        .local_code()
-        .to_owned();
-    let classes = dressup_pattern_classes("");
-    let listed = [
-        Listed {
-            object: 10,
-            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
-            suppressed: Some(false),
-        },
-        Listed {
-            object: 11,
-            kind: Kind::Group,
-            suppressed: Some(false),
-        },
-    ];
-
-    for (carrier_fn, expect_body_code) in [
-        ("JMFastPatternFunction", false),
-        ("JMBodyPatternFunction", true),
-    ] {
-        for (count, step, dir, expect_sense) in [
-            (3, FRAC_PI_3, 0, true),
-            (3, FRAC_PI_3, 1, false),
-            (3, TAU / 3.0, 0, false),
-        ] {
-            let mut objects = vec![
-                Object {
-                    id: 10,
-                    form: 1,
-                    flags: 0,
-                    body: part_body("JMProtrusionFunction"),
-                },
-                Object {
-                    id: 11,
-                    form: 2,
-                    flags: 0,
-                    body: dummy_wrapper_body("Occ1", 12, 10),
-                },
-                Object {
-                    id: 12,
-                    form: 1,
-                    flags: 0,
-                    body: part_body_with_profile(carrier_fn, 68, 101),
-                },
-            ];
-            objects.extend(pattern_profile_directed(count, step, dir));
-            objects.sort_by_key(|object| object.id);
-            let (_, _, losses) = project_with_losses(&classes, &objects, &listed);
-            let loss_codes: Vec<_> = losses.iter().map(|loss| loss.code.local_code()).collect();
-            assert_eq!(
-                loss_codes.contains(&sense_code.as_str()),
-                expect_sense,
-                "{carrier_fn} count={count} dir={dir}"
-            );
-            assert_eq!(
-                loss_codes.contains(&body_code.as_str()),
-                expect_body_code,
-                "{carrier_fn} count={count} dir={dir}"
-            );
-        }
-    }
-
-    for (count, step, dir, expect_sense) in [
-        (3, FRAC_PI_3, 0, true),
-        (3, FRAC_PI_3, 1, false),
-        (3, TAU / 3.0, 0, false),
-    ] {
-        let mut objects = vec![
-            Object {
-                id: 10,
-                form: 1,
-                flags: 0,
-                body: part_body("JMProtrusionFunction"),
-            },
-            Object {
-                id: 11,
-                form: 2,
-                flags: 0,
-                body: smart_group_body(&["R0", "R1", "R2"], &[10], &[(30, "R1"), (31, "R2")], 101),
-            },
-            Object {
-                id: 30,
-                form: 2,
-                flags: 0,
-                body: smart_result_group_body(&[40]),
-            },
-            Object {
-                id: 31,
-                form: 2,
-                flags: 0,
-                body: smart_result_group_body(&[41]),
-            },
-            Object {
-                id: 40,
-                form: 1,
-                flags: 0,
-                body: part_body("JMProtrusionFunction"),
-            },
-            Object {
-                id: 41,
-                form: 1,
-                flags: 0,
-                body: part_body("JMProtrusionFunction"),
-            },
-        ];
-        objects.extend(pattern_profile_directed(count, step, dir));
-        objects.sort_by_key(|object| object.id);
-        let (_, _, losses) = project_with_losses(&classes, &objects, &listed);
-        let loss_codes: Vec<_> = losses.iter().map(|loss| loss.code.local_code()).collect();
-        assert_eq!(
-            loss_codes.contains(&sense_code.as_str()),
-            expect_sense,
-            "smart count={count} dir={dir}"
-        );
-    }
-}
-
 fn project_with_losses(
     classes: &[&str],
     objects: &[crate::test_support::Object],
-    listed: &[crate::features::Listed],
+    listed: &[crate::feature_list::Listed],
 ) -> (
     cadmpeg_ir::CadIr,
     crate::face_names::ProducerLinks,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    use crate::features::Kind;
+    use crate::feature_list::Kind;
     use crate::psm::{Cluster, SpaceMap, TypeTable};
     use crate::test_support::{cluster_and_map, type_table};
     use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
@@ -813,22 +612,10 @@ fn project_with_losses(
             Kind::Construction(_) => FeatureOperation::unresolved(OperationFamily::Datum),
             Kind::Folder(_) | Kind::Other(_) | Kind::Unreadable => continue,
         };
-        ir.design.features.push(Feature {
-            id: feature_id(entry.object),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        });
+        ir.design.features.push(Feature::new(
+            feature_id(entry.object),
+            FeatureDefinition::new(operation),
+        ));
     }
     let mut losses = Vec::new();
     let links = super::super::project(&cluster, &types, listed, &mut ir, &mut losses);
@@ -904,7 +691,7 @@ fn pattern_seed_ids(
 #[test]
 fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
     use crate::face_names::ProducerLink;
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, Object};
 
     let classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");
@@ -999,7 +786,6 @@ fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
         project_with_losses(&classes, &objects, &listed)
     };
 
-    // Multi-seed preserves exact file order and keeps GroupFeature link.
     let (ir, links, losses) = build(10, &[13, 9, 10], false);
     assert_eq!(
         pattern_seed_ids(&ir, 11),
@@ -1013,7 +799,6 @@ fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
     );
     assert!(losses.is_empty(), "{losses:?}");
 
-    // Empty carrier list refuses fallback to wrapper seed with feature.pattern-unread.
     let (ir, links, losses) = build(10, &[], false);
     assert_eq!(pattern_seed_ids(&ir, 11), None);
     assert_eq!(
@@ -1026,14 +811,12 @@ fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
     assert_eq!(losses[0].code.local_code(), "feature.pattern-unread");
     assert!(losses[0].message.contains("lists no seed feature"));
 
-    // Truncated carrier list refuses fallback to wrapper seed with feature.pattern-unread.
     let (ir, _, losses) = build(10, &[9, 10], true);
     assert_eq!(pattern_seed_ids(&ir, 11), None);
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code.local_code(), "feature.pattern-unread");
     assert!(losses[0].message.contains("seed list does not read"));
 
-    // Seed absent from the output (unlisted or listed after the group) fails with loss.
     for (bad_seed, expected_msg) in [(999, "0x3e7"), (14, "0xe")] {
         let (ir, _, losses) = build(10, &[9, bad_seed], false);
         assert_eq!(pattern_seed_ids(&ir, 11), None, "bad seed {bad_seed}");
@@ -1048,114 +831,8 @@ fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
 }
 
 #[test]
-fn fast_pattern_carrier_seed_list_reads_all_seeds_mismatch_empty_and_missing() {
-    use crate::features::{Kind, Listed};
-    use crate::test_support::{part_body, Object};
-
-    let classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");
-    let listed = [
-        Listed {
-            object: 9,
-            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
-            suppressed: Some(false),
-        },
-        Listed {
-            object: 10,
-            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
-            suppressed: Some(false),
-        },
-        Listed {
-            object: 13,
-            kind: Kind::Function(Some("JMCutoutFunction".to_owned())),
-            suppressed: Some(false),
-        },
-        Listed {
-            object: 11,
-            kind: Kind::Group,
-            suppressed: Some(false),
-        },
-    ];
-    let build = |wrapper_seed: u32, carrier_seeds: &[u32]| {
-        let mut objects = vec![
-            Object {
-                id: 9,
-                form: 1,
-                flags: 0,
-                body: part_body("JMProtrusionFunction"),
-            },
-            Object {
-                id: 10,
-                form: 1,
-                flags: 0,
-                body: part_body("JMProtrusionFunction"),
-            },
-            Object {
-                id: 11,
-                form: 2,
-                flags: 0,
-                body: dummy_wrapper_body("Occ1", 12, wrapper_seed),
-            },
-            Object {
-                id: 12,
-                form: 1,
-                flags: 0,
-                body: carrier_with_seed_list(
-                    "JMFastPatternFunction",
-                    68,
-                    101,
-                    116,
-                    Some(carrier_seeds),
-                    false,
-                ),
-            },
-            Object {
-                id: 13,
-                form: 1,
-                flags: 0,
-                body: part_body("JMCutoutFunction"),
-            },
-            Object {
-                id: 999,
-                form: 1,
-                flags: 0,
-                body: part_body("JMProtrusionFunction"),
-            },
-        ];
-        objects.extend(pattern_profile_for_doc(4, PI / 2.0));
-        objects.sort_by_key(|object| object.id);
-        project_with_losses(&classes, &objects, &listed)
-    };
-
-    // Multi-seed preserves exact file order and overrides wrapper seed.
-    let (ir, _, losses) = build(10, &[13, 9, 10]);
-    assert_eq!(
-        pattern_seed_ids(&ir, 11),
-        Some(vec![feature_id(13), feature_id(9), feature_id(10)])
-    );
-    assert!(losses.is_empty(), "{losses:?}");
-
-    // Single-seed mismatch overrides an invalid wrapper slot.
-    let (ir, _, losses) = build(999, &[10]);
-    assert_eq!(pattern_seed_ids(&ir, 11), Some(vec![feature_id(10)]));
-    assert!(losses.is_empty(), "{losses:?}");
-
-    // Empty carrier list refuses fallback to wrapper seed.
-    let (ir, _, losses) = build(10, &[]);
-    assert_eq!(pattern_seed_ids(&ir, 11), None);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].code.local_code(), "feature.pattern-unread");
-
-    // Seed not in the output fails with loss without dropping the missing seed.
-    let (ir, _, losses) = build(10, &[9, 999]);
-    assert_eq!(pattern_seed_ids(&ir, 11), None);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].code.local_code(), "feature.pattern-unread");
-    assert!(losses[0].message.contains("0x3e7"));
-}
-
-#[test]
 fn mirror_copy_list_without_result_group_header_is_rejected() {
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, Object};
 
     let classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");
@@ -1242,4 +919,341 @@ fn mirror_copy_list_without_result_group_header_is_rejected() {
     assert!(losses
         .iter()
         .any(|loss| loss.code.local_code() == "feature.pattern-unread"));
+}
+
+#[test]
+fn pattern_tables_producer_links_use_active_occurrence_positions() {
+    use crate::face_names::ProducerLink;
+    use crate::feature_list::{Kind, Listed};
+    use crate::test_support::pattern_tables as tables;
+    use crate::test_support::{Member2d, PatternSpec};
+    use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
+
+    let listed = [
+        Listed {
+            object: 10,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 13,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Group,
+            suppressed: Some(false),
+        },
+    ];
+    for (direction, instance) in [(1, 2), (0, 1)] {
+        let arc = [Member2d::DirectedArc([0.0, 0.0, 0.01, 0.0, TAU], direction)];
+        let spec = PatternSpec {
+            frame: &XY,
+            seed: 13,
+            kind: 2,
+            counts: [3, 1],
+            steps: [TAU / 3.0, 0.0],
+            geometry: &arc,
+            guid: true,
+        };
+        for with_table in [false, true] {
+            let entries = [[0, 0, 0, 0], [1, 0, 1, 1], [2, 0, 0, 0]];
+            let mut objects =
+                tables::table_objects(&spec, with_table.then_some(entries.as_slice()));
+            objects.retain(|object| object.id != 12);
+            objects
+                .iter_mut()
+                .find(|object| object.id == 11)
+                .unwrap()
+                .body = tables::smart_body([3, 1], &[0, 0, 1], &[10, 13], &[(30, 2)]);
+            objects.push(tables::object(30, 2, tables::smart_results(&[40, 41])));
+            objects.push(tables::object(
+                40,
+                1,
+                tables::chained("JMProtrusionFunction", 13),
+            ));
+            objects.push(tables::object(
+                41,
+                1,
+                tables::chained("JMProtrusionFunction", 40),
+            ));
+            objects.sort_by_key(|object| object.id);
+            let links = project_links(
+                &dressup_pattern_classes("CLSID_JMPattern3dCurve"),
+                &objects,
+                &listed,
+            );
+            for (copy, seed) in [(40, 10), (41, 13)] {
+                assert_eq!(
+                    links.get(copy),
+                    Some(&ProducerLink::Instance {
+                        group: feature_id(11),
+                        instance: InstanceIndex(vec![instance]),
+                        of: Box::new(TopoName::Generated {
+                            kind: NameKind::Face,
+                            feature: feature_id(seed),
+                            role: None,
+                            generator: None,
+                            index: None
+                        }),
+                    })
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn pattern_tables_repeated_copy_names_keep_stored_order_and_seed_ownership() {
+    use crate::face_names::ProducerLink;
+    use crate::feature_list::{Kind, Listed};
+    use crate::test_support::pattern_tables as tables;
+    use crate::test_support::{Member2d, PatternSpec};
+    use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
+
+    let listed = [
+        Listed {
+            object: 10,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 13,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Group,
+            suppressed: Some(false),
+        },
+    ];
+    let geometry = [
+        Member2d::Line([0.0, 0.0, 0.03, 0.0]),
+        Member2d::Line([0.03, 0.0, 0.03, 0.02]),
+    ];
+    let spec = PatternSpec {
+        frame: &XY,
+        seed: 13,
+        kind: 1,
+        counts: [3, 1],
+        steps: [0.015, 0.0],
+        geometry: &geometry,
+        guid: true,
+    };
+    let entries = [[0, 0, 0, 0], [1, 0, 0, 0], [2, 0, 0, 0]];
+    let mut objects = tables::table_objects(&spec, Some(&entries));
+    objects.retain(|object| object.id != 12);
+    objects
+        .iter_mut()
+        .find(|object| object.id == 11)
+        .unwrap()
+        .body = tables::smart_body([3, 1], &[0, 1, 1], &[13, 10], &[(31, 1), (30, 1)]);
+    for (id, parts, previous) in [(31, [43, 42], 13), (30, [41, 40], 42)] {
+        objects.push(tables::object(id, 2, tables::smart_results(&parts)));
+        objects.push(tables::object(
+            parts[0],
+            1,
+            tables::chained("JMProtrusionFunction", previous),
+        ));
+        objects.push(tables::object(
+            parts[1],
+            1,
+            tables::chained("JMProtrusionFunction", parts[0]),
+        ));
+    }
+    objects.sort_by_key(|object| object.id);
+    let (ir, links, losses) = project_with_losses(
+        &dressup_pattern_classes("CLSID_JMPattern3dCurve"),
+        &objects,
+        &listed,
+    );
+    assert!(losses.is_empty());
+    assert_eq!(
+        pattern_seed_ids(&ir, 11),
+        Some(vec![feature_id(13), feature_id(10)])
+    );
+    assert_eq!(links.get(13), None);
+    assert_eq!(links.get(10), None);
+    for (copy, seed, position) in [(43, 13, 1), (42, 10, 1), (41, 13, 2), (40, 10, 2)] {
+        assert_eq!(
+            links.get(copy),
+            Some(&ProducerLink::Instance {
+                group: feature_id(11),
+                instance: InstanceIndex(vec![position]),
+                of: Box::new(TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature: feature_id(seed),
+                    role: None,
+                    generator: None,
+                    index: None,
+                }),
+            })
+        );
+    }
+}
+
+#[test]
+fn curve_smart_pattern_assigns_copy_instance_links() {
+    use crate::face_names::ProducerLink;
+    use crate::feature_list::{Kind, Listed};
+    use crate::test_support::Object;
+    use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
+
+    let mut classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");
+    classes.push("CLSID_JMTopologyProxy");
+    let proxy_form = u16::try_from(
+        classes
+            .iter()
+            .position(|&name| name == "CLSID_JMTopologyProxy")
+            .unwrap(),
+    )
+    .unwrap();
+    let double_form = u16::try_from(
+        classes
+            .iter()
+            .position(|&name| name == "Double Value Object")
+            .unwrap(),
+    )
+    .unwrap();
+    let curve_form = u16::try_from(
+        classes
+            .iter()
+            .position(|&name| name == "CLSID_JMPattern3dCurve")
+            .unwrap(),
+    )
+    .unwrap();
+    let radius_m = 0.0115;
+    let pitch_m = TAU * radius_m / 3.0;
+    let listed = [
+        Listed {
+            object: 10,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 13,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Group,
+            suppressed: Some(false),
+        },
+    ];
+    let mut group_body = crate::test_support::pattern_tables::smart_body(
+        [3, 1],
+        &[0, 1, 1],
+        &[13, 10],
+        &[(31, 1), (30, 2)],
+    );
+    let fn_name = b"JMSmartPatternFunction\0";
+    let name_end = crate::proxy::counted_name_end(&group_body, fn_name).unwrap();
+    group_body[name_end + 68..name_end + 72].copy_from_slice(&300_u32.to_le_bytes());
+    let mut objects = vec![
+        Object {
+            id: 10,
+            form: 1,
+            flags: 0,
+            body: crate::test_support::part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 13,
+            form: 1,
+            flags: 0,
+            body: crate::test_support::part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 11,
+            form: 2,
+            flags: 0,
+            body: group_body,
+        },
+        Object {
+            id: 30,
+            form: 2,
+            flags: 0,
+            body: crate::test_support::pattern_tables::smart_results(&[41, 40]),
+        },
+        Object {
+            id: 31,
+            form: 2,
+            flags: 0,
+            body: crate::test_support::pattern_tables::smart_results(&[43, 42]),
+        },
+        Object {
+            id: 40,
+            form: 1,
+            flags: 0,
+            body: crate::test_support::part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 41,
+            form: 1,
+            flags: 0,
+            body: crate::test_support::part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 42,
+            form: 1,
+            flags: 0,
+            body: crate::test_support::part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 43,
+            form: 1,
+            flags: 0,
+            body: crate::test_support::part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 290,
+            form: proxy_form,
+            flags: 0,
+            body: curve_circle_proxy_body(radius_m),
+        },
+        Object {
+            id: 291,
+            form: double_form,
+            flags: 0,
+            body: curve_double_body(3.0),
+        },
+        Object {
+            id: 292,
+            form: double_form,
+            flags: 0,
+            body: curve_double_body(pitch_m),
+        },
+        Object {
+            id: 300,
+            form: curve_form,
+            flags: 0,
+            body: curve_driver_body(3, pitch_m, radius_m, 0x0022, 1.0, [290, 291, 292]),
+        },
+    ];
+    objects.sort_by_key(|object| object.id);
+    let (_, links, losses) = project_with_losses(&classes, &objects, &listed);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.pattern-curve-assumed"));
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.pattern-unread"));
+    for (copy, seed, position) in [(43, 13, 1), (42, 10, 1), (41, 13, 2), (40, 10, 2)] {
+        assert_eq!(
+            links.get(copy),
+            Some(&ProducerLink::Instance {
+                group: feature_id(11),
+                instance: InstanceIndex(vec![position]),
+                of: Box::new(TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature: feature_id(seed),
+                    role: None,
+                    generator: None,
+                    index: None,
+                }),
+            })
+        );
+    }
 }

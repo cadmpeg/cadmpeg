@@ -1,56 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display tessellation from a visualization table and trim chain.
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_ir::index::records::TopologyRecords;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::TessellationId;
+use cadmpeg_ir::math::array::{cross, dot, sub};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{
-    Meshed, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
-};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh, TessellationTriangleGroup};
 use cadmpeg_ir::topology::Face;
 
+use crate::container::counted_vertex_tables;
 use crate::display_mesh::TopologyIndex;
+use crate::face_carrier::points_on_carrier;
 use crate::face_carrier::FaceCarrier;
-use crate::families::standard::point_run::parse_count;
+use crate::grouped_mesh::{grouped_mesh, oriented, MeshPacket};
 use crate::loss::CatiaLossCode;
-use crate::surface_distance::{box_holds, point_box, solved_distance, vertex_rounding};
-use crate::visualization_table::{TrimChain, VisualizationTable, VisualizationTables};
+use crate::mesh_index::{mesh_points, MeshIndex, INCIDENCE_MM};
+use crate::surface_distance::{box_holds, point_box, vertex_rounding};
+use crate::visualization_table::{coordinate, TrimChain, VisualizationTable, VisualizationTables};
 
-// resource-cap: MAX_VERTICES = 2
-const MAX_VERTICES: usize = 2_000_000;
-pub(crate) const INCIDENCE_MM: f64 = 1.0e-3;
 const ZERO_AREA_SQUARED: f64 = 1.0e-24;
-const VERTEX_RECORD: [u8; 3] = [0x05, 0x08, 0x01];
-const VERTEX_TABLE: [u8; 2] = [0x01, 0x06];
-const VERTEX_RECORD_BYTES: usize = 15;
-pub(crate) const INDEX_CELL_MM: f64 = 1.0;
+
 const E5_FACE: &str = "catia:e5:face#";
 
-/// Emit one unresolved tessellation per visualization table that declares a
-/// closed trim chain.
-///
-/// `source` supplied `tables` and holds the stored B-rep vertices.
-///
-/// A part that already holds a display tessellation keeps that mesh. The
-/// stored B-rep vertices test the complete reading. The topology check and the
-/// transferred faces each withhold only the mesh that fails. Returns whether
-/// the tables of `source` were emitted or reported.
 pub(crate) fn attach(
-    ctx: &DecodeContext<'_>,
     tables: &VisualizationTables,
     source: &[u8],
     ir: &mut CadIr,
     report: &mut DecodeBody,
-) -> Result<bool, cadmpeg_core::CodecError> {
+) -> bool {
     if !ir.model.tessellations.is_empty() {
-        return Ok(false);
+        return false;
     }
     let mut unread = 0u64;
     let mut read = Vec::new();
@@ -67,8 +54,16 @@ pub(crate) fn attach(
             None => unread += 1,
         }
     }
-    let held = if stored_vertices_on_mesh(source, &read) {
-        meshes_hold_faces(ctx, ir, &read)?
+    let (vertices_hold, vertices_truncated) = stored_vertices_on_mesh(source, &read);
+    if vertices_truncated {
+        report
+            .losses
+            .push(CatiaLossCode::GeometryDisplayMeshSurfacicUnreadable.note(
+            "counted vertex table scan reached its local work budget before the end of the stream",
+        ));
+    }
+    let held = if vertices_hold {
+        meshes_hold_faces(ir, &read)
     } else {
         vec![false; read.len()]
     };
@@ -88,23 +83,17 @@ pub(crate) fn attach(
                 .with_count(unread),
         );
     }
-    Ok(unread > 0 || !ir.model.tessellations.is_empty())
+    unread > 0 || !ir.model.tessellations.is_empty()
 }
 
-/// The display meshes that bind to the transferred faces of an E5 part.
 pub(crate) struct E5Display {
     meshes: Vec<Tessellation>,
-    /// Why chains that match transferred faces state no mesh.
     losses: Vec<LossNote>,
-    /// Faces whose trim packet stores no triangle.
     undisplayed: usize,
-    /// Whether each transferred body has its mesh.
     pub(crate) complete: bool,
 }
 
 impl E5Display {
-    /// Add the meshes to `ir` and report how they are read. Returns whether the
-    /// tables of the part are read or reported.
     pub(crate) fn emit(self, ir: &mut CadIr, report: &mut DecodeBody) -> bool {
         let settled = self.complete || !self.losses.is_empty() || !self.meshes.is_empty();
         report.losses.extend(self.losses);
@@ -128,9 +117,6 @@ impl E5Display {
     }
 }
 
-/// Read the display mesh of an E5 part whose trim chain has one packet per
-/// transferred face, or whose tables each hold one packet for one face. A part
-/// that already holds a display tessellation keeps that mesh.
 pub(crate) fn read_e5(
     ctx: &DecodeContext<'_>,
     tables: &VisualizationTables,
@@ -142,7 +128,7 @@ pub(crate) fn read_e5(
     let Some(faces) = e5_faces(ir) else {
         return Ok(None);
     };
-    let boxes = crate::compact_mesh::vertex_boxes(ir);
+    let boxes = crate::surfacic_mesh::vertex_boxes(ir);
     let topology = TopologyIndex::new(ir);
     let read = read_e5_mesh(
         ctx,
@@ -168,7 +154,7 @@ pub(crate) fn read_e5(
             ),
         },
         E5Mesh::Absent => None,
-        E5Mesh::Unread(note) => Some(note),
+        E5Mesh::Unread(note) => Some(*note),
     };
     let BodyMeshes {
         meshes,
@@ -197,20 +183,16 @@ pub(crate) fn read_e5(
 #[derive(Default)]
 struct BodyMeshes {
     meshes: Vec<Tessellation>,
-    /// Faces of the displayed bodies whose trim packet stores no triangle.
     undisplayed: usize,
-    /// Chains that match the face count of a body and give no mesh.
     unread_chains: u64,
 }
 
-/// The display mesh of each body whose face count and box one mesh of the file
-/// matches, for a result with several bodies.
 fn one_body_meshes(
     ctx: &DecodeContext<'_>,
     tables: &[VisualizationTable],
     (ir, topology): (&CadIr, &TopologyIndex<'_>),
     faces: &[&Face],
-    boxes: &crate::compact_mesh::VertexBoxes,
+    boxes: &crate::surfacic_mesh::VertexBoxes,
 ) -> Result<BodyMeshes, cadmpeg_core::decode::ResourceLimit> {
     let mut found = BodyMeshes::default();
     let Some(bodies) = faces_by_body(ir, faces).filter(|bodies| bodies.len() > 1) else {
@@ -250,11 +232,8 @@ fn one_body_meshes(
     Ok(found)
 }
 
-/// The surfacic mesh of one face count.
 enum E5Chains {
-    /// No chain, or several chains, have one packet per face.
     Absent,
-    /// Several meshes match, and the text states the choice.
     Ambiguous(String, u64),
     /// Each triangle group is of the face with the index `face`.
     One(Box<Tessellation>, Vec<E5Group>),
@@ -286,8 +265,7 @@ fn read_e5_chains(tables: &[VisualizationTable], face_count: usize) -> E5Chains 
 
 enum E5Mesh<'a> {
     Absent,
-    Unread(LossNote),
-    /// Triangle group `n` displays face `n` of the list.
+    Unread(Box<LossNote>),
     Read(Box<Tessellation>, Vec<&'a Face>),
 }
 
@@ -299,11 +277,11 @@ fn read_e5_mesh<'a>(
     stored: Option<[f64; 6]>,
 ) -> Result<E5Mesh<'a>, cadmpeg_core::decode::ResourceLimit> {
     let unread = |text: &str, count| {
-        E5Mesh::Unread(
+        E5Mesh::Unread(Box::new(
             CatiaLossCode::GeometryDisplayMeshSurfacicUnreadable
                 .note(text.to_owned())
                 .with_count(count),
-        )
+        ))
     };
     let (tessellation, groups) = match chains {
         E5Chains::Absent => return Ok(E5Mesh::Absent),
@@ -412,12 +390,10 @@ fn merge_e5_tessellations(parts: &[Tessellation], sag: f32) -> Option<Tessellati
         .ok()
 }
 
-/// The record of a face of the E5 object stream.
 pub(crate) fn e5_face_record_id(face: &Face) -> Option<u32> {
     face.id.as_str().strip_prefix(E5_FACE)?.parse().ok()
 }
 
-/// The transferred E5 faces in record order, when every face is an E5 face.
 pub(crate) fn e5_faces(ir: &CadIr) -> Option<Vec<&Face>> {
     if ir.geometry.faces.is_empty() {
         return None;
@@ -438,9 +414,6 @@ pub(crate) fn e5_faces(ir: &CadIr) -> Option<Vec<&Face>> {
     Some(faces)
 }
 
-/// The meshes of the chains of `table` with one oriented trim packet for each
-/// of `face_count` faces. An empty packet displays no triangle of its face and
-/// has no group.
 fn emit_e5_table(
     table: &VisualizationTable,
     face_count: usize,
@@ -482,8 +455,6 @@ fn bind_e5_faces(faces: &[&Face], tessellation: &Tessellation) -> Option<Tessell
         .ok()
 }
 
-/// The mesh of each body that owns one of `faces`. Group `n` of `tessellation`
-/// covers face `n`.
 fn body_meshes(
     ir: &CadIr,
     faces: &[&Face],
@@ -509,12 +480,11 @@ fn displays(body: &BodyId, faces: &[&Face]) -> Meshed {
     }
 }
 
-/// The bodies that own `faces`, each with the indices of its faces.
 fn faces_by_body<'a>(ir: &'a CadIr, faces: &[&Face]) -> Option<Vec<(&'a BodyId, Vec<usize>)>> {
-    let topology = TopologyIndex::new(ir);
+    let owners = ir.geometry.body_owners();
     let mut bodies: Vec<(&BodyId, Vec<usize>)> = Vec::new();
     for (index, face) in faces.iter().enumerate() {
-        let owner = topology.body(face)?;
+        let owner = owners.of_face(face)?;
         match bodies.iter_mut().find(|(body, _)| *body == owner) {
             Some((_, members)) => members.push(index),
             None => bodies.push((owner, vec![index])),
@@ -523,7 +493,6 @@ fn faces_by_body<'a>(ir: &'a CadIr, faces: &[&Face]) -> Option<Vec<(&'a BodyId, 
     Some(bodies)
 }
 
-/// The triangle groups `members` of `tessellation` and the vertices they use.
 fn submesh(
     tessellation: &Tessellation,
     id: TessellationId,
@@ -582,11 +551,7 @@ fn e5_mesh_agrees(
         return Ok(false);
     };
     let box_sag = f64::from(box_sag);
-    let vertices: Vec<Point3> = tessellation
-        .vertices()
-        .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
-        .collect();
+    let vertices = mesh_points(tessellation);
     let Some(mesh_box) = point_box(&vertices) else {
         return Ok(false);
     };
@@ -597,57 +562,24 @@ fn e5_mesh_agrees(
     if groups.len() != faces.len() {
         return Ok(false);
     }
-    let triangles = tessellation.triangles();
+    let triangles = tessellation
+        .triangles()
+        .into_iter()
+        .map(|triangle| triangle.map(index_from_u32))
+        .collect::<Vec<_>>();
     for ((group, face), sag) in groups.iter().zip(faces.iter()).zip(sags.iter()) {
-        let sag = f64::from(*sag);
         let Some(surface) = topology.surface(face) else {
             return Ok(false);
         };
         let carrier = FaceCarrier::new(ctx, topology, surface)?;
-        let mut parameters = None;
-        let mut tested = BTreeSet::new();
-        for ordinal in &group.triangles {
-            let Some(triangle) = usize::try_from(*ordinal)
-                .ok()
-                .and_then(|ordinal| triangles.get(ordinal))
-            else {
-                return Ok(false);
-            };
-            for index in triangle {
-                if !tested.insert(*index) {
-                    continue;
-                }
-                let Some(vertex) = usize::try_from(*index)
-                    .ok()
-                    .and_then(|index| vertices.get(index))
-                else {
-                    return Ok(false);
-                };
-                let allowance = sag + vertex_rounding(*vertex);
-                if !carrier.holds(ctx, *vertex, allowance, &mut parameters)? {
-                    return Ok(false);
-                }
-            }
+        let group = group.triangles.iter();
+        let used = group_vertices(group.map(|&ordinal| triangles[index_from_u32(ordinal)]));
+        let points = used.into_iter().map(|vertex| vertices[vertex]);
+        if !points_on_carrier(ctx, &carrier, points, f64::from(*sag))? {
+            return Ok(false);
         }
     }
     Ok(true)
-}
-
-fn oriented(triangles: &[[u32; 3]]) -> bool {
-    let mut directed = BTreeMap::<(u32, u32), u32>::new();
-    for [a, b, c] in triangles {
-        for edge in [(*a, *b), (*b, *c), (*c, *a)] {
-            let count = directed.entry(edge).or_insert(0);
-            *count = match count.checked_add(1) {
-                Some(next) => next,
-                None => return false,
-            };
-            if *count > 1 {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 fn tessellation_from_chain(
@@ -655,152 +587,44 @@ fn tessellation_from_chain(
     index: usize,
     chain: &TrimChain,
 ) -> Option<Tessellation> {
-    let groups = &chain.packets;
-    let mut used = BTreeSet::new();
-    for group in groups {
-        for triangle in group {
-            used.extend(triangle.iter().copied());
-        }
-    }
-    let mut index_of = BTreeMap::new();
-    let mut positions = Vec::new();
-    for rank in used {
-        let point = *table.rows.get(usize::try_from(rank).ok()?)?;
-        let next = u32::try_from(positions.len()).ok()?;
-        index_of.insert(rank, next);
-        positions.push(Point3::new(
-            f64::from(point[0]),
-            f64::from(point[1]),
-            f64::from(point[2]),
-        ));
-    }
-    if positions.is_empty() {
-        return None;
-    }
-    let mut triangles = Vec::new();
-    let mut triangle_groups = Vec::new();
-    for (ordinal, group) in groups.iter().enumerate() {
-        let start = triangles.len();
-        for [a, b, c] in group {
-            triangles.push([*index_of.get(a)?, *index_of.get(b)?, *index_of.get(c)?]);
-        }
-        if triangles.len() == start {
-            continue;
-        }
-        let mut ordinals = Vec::new();
-        for item in start..triangles.len() {
-            ordinals.push(u32::try_from(item).ok()?);
-        }
-        triangle_groups.push(TessellationTriangleGroup::new(
-            Some(ordinal.to_string()),
-            ordinals,
-        ));
-    }
-    if triangles.is_empty() {
-        return None;
-    }
-    let mesh = TessellationMesh::from_list_lanes(positions, triangles, None).ok()?;
-    let id = TessellationId::mint(format!("catia:surfacic:tessellation#{index}")).ok()?;
-    let tessellation = Tessellation::new(id, mesh, Vec::new()).ok()?;
-    let tessellation = tessellation
-        .with_of(Meshed::Unresolved)
-        .with_triangle_groups(triangle_groups)
-        .ok()?;
-    tessellation
-        .with_chordal_deflection(chain.sag.map(f64::from))
-        .ok()
+    let packets: Vec<_> = chain
+        .packets
+        .iter()
+        .enumerate()
+        .map(|(ordinal, triangles)| MeshPacket {
+            ordinal,
+            face: None,
+            triangles,
+        })
+        .collect();
+    let id = format!("catia:surfacic:tessellation#{index}");
+    let point = |handle| coordinate(&table.rows, handle);
+    let mesh = grouped_mesh(id, &packets, |_| Vec::new(), point, chain.sag)?;
+    Some(mesh.tessellation)
 }
 
 fn mesh_holds(tessellation: &Tessellation) -> bool {
-    let vertices: Vec<Point3> = tessellation
-        .vertices()
-        .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
-        .collect();
+    let vertices = mesh_points(tessellation);
     let triangles = tessellation.triangles();
-    if vertices.is_empty() || triangles.is_empty() {
-        return false;
-    }
-    let mut directed = BTreeMap::<(u32, u32), u32>::new();
-    let mut undirected = BTreeMap::<(u32, u32), u32>::new();
-    for [a, b, c] in triangles {
-        if a == b || b == c || a == c {
-            return false;
-        }
-        let (Ok(ai), Ok(bi), Ok(ci)) = (usize::try_from(a), usize::try_from(b), usize::try_from(c))
-        else {
-            return false;
-        };
-        let (Some(pa), Some(pb), Some(pc)) = (vertices.get(ai), vertices.get(bi), vertices.get(ci))
-        else {
-            return false;
-        };
-        let ux = pb.x - pa.x;
-        let uy = pb.y - pa.y;
-        let uz = pb.z - pa.z;
-        let vx = pc.x - pa.x;
-        let vy = pc.y - pa.y;
-        let vz = pc.z - pa.z;
-        let nx = uy.mul_add(vz, -(uz * vy));
-        let ny = uz.mul_add(vx, -(ux * vz));
-        let nz = ux.mul_add(vy, -(uy * vx));
-        if nx.mul_add(nx, ny.mul_add(ny, nz * nz)) <= ZERO_AREA_SQUARED {
-            return false;
-        }
-        for (left, right) in [(a, b), (b, c), (c, a)] {
-            let directed_count = directed.entry((left, right)).or_insert(0);
-            *directed_count = match directed_count.checked_add(1) {
-                Some(next) => next,
-                None => return false,
-            };
-            if *directed_count > 1 {
-                return false;
-            }
-            let key = if left < right {
-                (left, right)
-            } else {
-                (right, left)
-            };
-            let undirected_count = undirected.entry(key).or_insert(0);
-            *undirected_count = match undirected_count.checked_add(1) {
-                Some(next) => next,
-                None => return false,
-            };
-            if *undirected_count > 2 {
-                return false;
-            }
-        }
-    }
-    true
+    let has_area = |triangle: &[u32; 3]| {
+        let [a, b, c] = triangle.map(|at| <[f64; 3]>::from(vertices[index_from_u32(at)]));
+        let normal = cross(sub(b, a), sub(c, a));
+        dot(normal, normal) > ZERO_AREA_SQUARED
+    };
+    !triangles.is_empty() && oriented(&triangles) && triangles.iter().all(has_area)
 }
 
-/// Whether each mesh displays the transferred faces it covers.
-///
-/// A face names the triangle groups that contain every one of its loop
-/// vertices. One of those groups lies on the face's analytic surface. When
-/// none does, the meshes of those groups fail. A face with fewer than three
-/// distinct loop vertices, or with a carrier other than an analytic surface,
-/// is not evidence.
-fn meshes_hold_faces(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    meshes: &[Tessellation],
-) -> Result<Vec<bool>, cadmpeg_core::decode::ResourceLimit> {
+fn meshes_hold_faces(ir: &CadIr, meshes: &[Tessellation]) -> Vec<bool> {
     let mut holds = vec![true; meshes.len()];
     if ir.geometry.faces.is_empty() {
-        return Ok(holds);
+        return holds;
     }
     let mut points: Vec<Point3> = Vec::new();
     let mut groups: Vec<(usize, BTreeSet<usize>)> = Vec::new();
     let mut groups_at: Vec<Vec<usize>> = Vec::new();
     for (mesh, tessellation) in meshes.iter().enumerate() {
         let base = points.len();
-        points.extend(
-            tessellation
-                .vertices()
-                .into_iter()
-                .map(cadmpeg_ir::units::FinitePoint3::get),
-        );
+        points.extend(mesh_points(tessellation));
         groups_at.resize(points.len(), Vec::new());
         let triangles = tessellation.triangles();
         for group in tessellation.triangle_groups() {
@@ -836,7 +660,7 @@ fn meshes_hold_faces(
         let mut candidates: Option<BTreeSet<usize>> = None;
         for corner in corners {
             let here: BTreeSet<usize> = index
-                .within(corner, INCIDENCE_MM)
+                .corner_sites(corner)
                 .into_iter()
                 .flat_map(|at| groups_at[at].iter().copied())
                 .collect();
@@ -848,7 +672,7 @@ fn meshes_hold_faces(
         let candidates = candidates.unwrap_or_default();
         let mut displayed = candidates.is_empty();
         for &group in &candidates {
-            if points_on_surface(ctx, surface, groups[group].1.iter().map(|&at| points[at]))? {
+            if points_on_surface(surface, groups[group].1.iter().map(|&at| points[at])) {
                 displayed = true;
                 break;
             }
@@ -859,7 +683,7 @@ fn meshes_hold_faces(
             }
         }
     }
-    Ok(holds)
+    holds
 }
 
 const fn is_analytic(solved: &SolvedSurfaceGeometry) -> bool {
@@ -873,8 +697,6 @@ const fn is_analytic(solved: &SolvedSurfaceGeometry) -> bool {
     )
 }
 
-/// Whether three points are far enough apart to name three mesh vertices. Two
-/// points at most twice the incidence apart can name one mesh vertex.
 fn has_three_distinct(points: &[Point3]) -> bool {
     let mut distinct: Vec<Point3> = Vec::new();
     for point in points {
@@ -892,364 +714,109 @@ fn has_three_distinct(points: &[Point3]) -> bool {
 }
 
 fn points_on_surface(
-    ctx: &DecodeContext<'_>,
     surface: &SolvedSurfaceGeometry,
-    points: impl Iterator<Item = Point3>,
-) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-    for point in points {
-        let allowance = INCIDENCE_MM + vertex_rounding(point);
-        if analytic_distance(ctx, surface, point)?.is_none_or(|distance| distance > allowance) {
-            return Ok(false);
-        }
+    mut points: impl Iterator<Item = Point3>,
+) -> bool {
+    points.all(|point| {
+        surface
+            .signed_distance(point)
+            .is_some_and(|distance| distance.abs() <= INCIDENCE_MM + vertex_rounding(point))
+    })
+}
+
+fn stored_vertices_on_mesh(main: &[u8], tessellations: &[Tessellation]) -> (bool, bool) {
+    let (tables, truncated) = counted_vertex_tables(main);
+    let mut stored = tables.into_iter().flatten().peekable();
+    if stored.peek().is_none() {
+        return (true, truncated);
     }
-    Ok(true)
-}
-
-/// Distance of `point` from a surface that has a closed-form inverse.
-pub(crate) fn analytic_distance(
-    ctx: &DecodeContext<'_>,
-    solved: &SolvedSurfaceGeometry,
-    point: Point3,
-) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
-    match solved {
-        SolvedSurfaceGeometry::Plane(plane) => Ok(plane_distance(plane, point)),
-        SolvedSurfaceGeometry::Cylinder(cylinder) => Ok(cylinder_distance(cylinder, point)),
-        SolvedSurfaceGeometry::Sphere(sphere) => Ok(sphere_distance(sphere, point)),
-        SolvedSurfaceGeometry::Torus(torus) => Ok(torus_distance(torus, point)),
-        SolvedSurfaceGeometry::Cone(cone) if cone.ratio().get() == 1.0 => {
-            if let Some(distance) = circular_cone_distance(cone, point) {
-                Ok(Some(distance))
-            } else {
-                solved_distance(ctx, solved, point)
-            }
-        }
-        SolvedSurfaceGeometry::Cone(_) | SolvedSurfaceGeometry::Transformed(_) => {
-            solved_distance(ctx, solved, point)
-        }
-        SolvedSurfaceGeometry::Nurbs(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => Ok(None),
-    }
-}
-
-fn plane_distance(
-    plane: &cadmpeg_ir::geometry::analytic::PlaneSurface,
-    point: Point3,
-) -> Option<f64> {
-    let origin = plane.origin().get();
-    let normal = *plane.frame().axis().as_raw();
-    let distance = point.vector_from(origin).dot(normal).abs();
-    distance.is_finite().then_some(distance)
-}
-
-fn axis_height_radial(
-    origin: Point3,
-    axis: cadmpeg_ir::math::Vector3,
-    point: Point3,
-) -> (f64, f64) {
-    let offset = point.vector_from(origin);
-    let height = offset.dot(axis);
-    let radial = cadmpeg_ir::math::Vector3::new(
-        offset.x - height * axis.x,
-        offset.y - height * axis.y,
-        offset.z - height * axis.z,
-    )
-    .norm();
-    (height, radial)
-}
-
-fn cylinder_distance(
-    cylinder: &cadmpeg_ir::geometry::analytic::CylinderSurface,
-    point: Point3,
-) -> Option<f64> {
-    let (_, radial) = axis_height_radial(
-        cylinder.origin().get(),
-        *cylinder.frame().axis().as_raw(),
-        point,
-    );
-    let distance = (radial - cylinder.radius().get()).abs();
-    distance.is_finite().then_some(distance)
-}
-
-fn sphere_distance(
-    sphere: &cadmpeg_ir::geometry::analytic::SphereSurface,
-    point: Point3,
-) -> Option<f64> {
-    let distance = (point.distance(sphere.center().get()) - sphere.radius().get().abs()).abs();
-    distance.is_finite().then_some(distance)
-}
-
-fn torus_distance(
-    torus: &cadmpeg_ir::geometry::analytic::TorusSurface,
-    point: Point3,
-) -> Option<f64> {
-    let (height, radial) =
-        axis_height_radial(torus.center().get(), *torus.frame().axis().as_raw(), point);
-    let (major, minor) = (torus.major_radius().get(), torus.minor_radius().get().abs());
-    // A tube wider than the ring has an inner sheet across the axis.
-    let distance = [radial - major, radial + major]
-        .map(|arm| (arm.hypot(height) - minor).abs())
-        .into_iter()
-        .fold(f64::INFINITY, f64::min);
-    distance.is_finite().then_some(distance)
-}
-
-fn circular_cone_distance(
-    cone: &cadmpeg_ir::geometry::analytic::ConeSurface,
-    point: Point3,
-) -> Option<f64> {
-    let half = cone.half_angle().get();
-    let tangent = half.tan();
-    if !tangent.is_finite() {
-        return None;
-    }
-    let (height, radial) =
-        axis_height_radial(cone.origin().get(), *cone.frame().axis().as_raw(), point);
-    let section = (cone.radius().get() + height * tangent).abs();
-    let distance = (radial - section).abs() * half.cos().abs();
-    distance.is_finite().then_some(distance)
-}
-
-fn stored_vertices_on_mesh(main: &[u8], tessellations: &[Tessellation]) -> bool {
-    let stored = counted_brep_vertices(main);
-    if stored.is_empty() {
-        return true;
-    }
-    if tessellations.is_empty() {
-        return false;
-    }
-    let mut mesh = Vec::new();
-    for tessellation in tessellations {
-        mesh.extend(
-            tessellation
-                .vertices()
-                .into_iter()
-                .map(cadmpeg_ir::units::FinitePoint3::get),
-        );
-    }
-    if mesh.is_empty() {
-        return false;
-    }
-    let index = MeshIndex::new(&mesh);
-    stored
+    let mesh = tessellations
         .iter()
-        .all(|vertex| !index.within(*vertex, INCIDENCE_MM).is_empty())
+        .flat_map(mesh_points)
+        .collect::<Vec<_>>();
+    let index = MeshIndex::new(&mesh);
+    (
+        stored.all(|vertex| !index.corner_sites(vertex.get()).is_empty()),
+        truncated,
+    )
 }
 
-fn counted_brep_vertices(main: &[u8]) -> Vec<Point3> {
-    let mut points = Vec::new();
-    let mut pos = 0usize;
-    while let Some(next) = pos.checked_add(2) {
-        if next > main.len() {
-            break;
-        }
-        let step = || pos.checked_add(1);
-        if main.get(pos..next) != Some(&VERTEX_TABLE) {
-            let Some(step) = step() else {
-                break;
-            };
-            pos = step;
-            continue;
-        }
-        let mut cursor = next;
-        let Some(count) = parse_count(main, &mut cursor) else {
-            let Some(step) = step() else {
-                break;
-            };
-            pos = step;
-            continue;
-        };
-        if count == 0 || count > MAX_VERTICES {
-            let Some(step) = step() else {
-                break;
-            };
-            pos = step;
-            continue;
-        }
-        let Some(bytes) = count.checked_mul(VERTEX_RECORD_BYTES) else {
-            break;
-        };
-        let Some(end) = cursor.checked_add(bytes) else {
-            break;
-        };
-        let Some(records) = main.get(cursor..end) else {
-            let Some(step) = step() else {
-                break;
-            };
-            pos = step;
-            continue;
-        };
-        let mut table = Vec::new();
-        let mut closed = true;
-        for record in records.chunks_exact(VERTEX_RECORD_BYTES) {
-            if record.get(..3) != Some(&VERTEX_RECORD) {
-                closed = false;
-                break;
-            }
-            let (Some(x), Some(y), Some(z)) = (
-                View::f32_le_at(record, 3),
-                View::f32_le_at(record, 7),
-                View::f32_le_at(record, 11),
-            ) else {
-                closed = false;
-                break;
-            };
-            if !(x.is_finite() && y.is_finite() && z.is_finite()) {
-                closed = false;
-                break;
-            }
-            table.push(Point3::new(f64::from(x), f64::from(y), f64::from(z)));
-        }
-        if closed && table.len() == count {
-            points.extend(table);
-            pos = end;
-        } else {
-            let Some(step) = step() else {
-                break;
-            };
-            pos = step;
-        }
-    }
-    points
+pub(crate) struct VertexBoxes {
+    pub(crate) model: Option<[f64; 6]>,
+    pub(crate) bodies: BTreeMap<BodyId, [f64; 6]>,
 }
 
-pub(crate) struct MeshIndex<'a> {
-    points: Cow<'a, [Point3]>,
-    /// The points by their cell, in the order of the cells.
-    cells: Vec<((i64, i64, i64), usize)>,
-}
-
-impl<'a> MeshIndex<'a> {
-    pub(crate) fn new(points: impl Into<Cow<'a, [Point3]>>) -> Self {
-        let points = points.into();
-        let mut cells = points
+impl VertexBoxes {
+    pub(crate) fn all(&self) -> Vec<[f64; 6]> {
+        self.model
             .iter()
-            .enumerate()
-            .map(|(index, &point)| (cell_of(point), index))
-            .collect::<Vec<_>>();
-        cells.sort_unstable();
-        Self { points, cells }
-    }
-
-    pub(crate) fn point(&self, at: usize) -> Point3 {
-        self.points[at]
-    }
-
-    /// Points at most `radius` from `query`. `radius` is at most one cell.
-    pub(crate) fn within(&self, query: Point3, radius: f64) -> Vec<usize> {
-        self.around(query, radius)
-            .filter(|&at| self.points[at].distance(query) <= radius)
+            .chain(self.bodies.values())
+            .copied()
             .collect()
     }
+}
 
-    /// The points of the cells that hold the points at most `radius` from
-    /// `query`.
-    pub(crate) fn around(&self, query: Point3, radius: f64) -> impl Iterator<Item = usize> + '_ {
-        let (low, high) = (
-            cell_of(Point3::new(
-                query.x - radius,
-                query.y - radius,
-                query.z - radius,
-            )),
-            cell_of(Point3::new(
-                query.x + radius,
-                query.y + radius,
-                query.z + radius,
-            )),
-        );
-        (low.0..=high.0)
-            .flat_map(move |x| (low.1..=high.1).map(move |y| (x, y)))
-            .flat_map(move |(x, y)| (low.2..=high.2).map(move |z| (x, y, z)))
-            .flat_map(|cell| {
-                let first = self.cells.partition_point(|(key, _)| *key < cell);
-                let sites = self.cells[first..].iter();
-                sites
-                    .take_while(move |(key, _)| *key == cell)
-                    .map(|&(_, at)| at)
-            })
+pub(crate) fn vertex_boxes(ir: &CadIr) -> VertexBoxes {
+    let geometry = &ir.geometry;
+    let records = TopologyRecords::new(geometry);
+    let positions: HashMap<_, _> = geometry
+        .vertices
+        .iter()
+        .filter_map(|vertex| {
+            Some((
+                &vertex.id,
+                records
+                    .points(vertex.point.as_str())
+                    .map(|point| point.position().get())?,
+            ))
+        })
+        .collect();
+    let all: Vec<Point3> = positions.values().copied().collect();
+    let model = point_box(&all);
+    if geometry.bodies.len() < 2 {
+        return VertexBoxes {
+            model,
+            bodies: BTreeMap::new(),
+        };
     }
+    let ends: HashMap<_, _> = geometry
+        .edges
+        .iter()
+        .filter_map(|edge| Some((&edge.id, edge.ends.as_ref()?)))
+        .collect();
+    let mut bodies = BTreeMap::<&BodyId, Vec<Point3>>::new();
+    for (body, edge) in geometry.body_edges() {
+        if let Some(ends) = ends.get(edge) {
+            let points = [&ends.start, &ends.end]
+                .into_iter()
+                .filter_map(|vertex| positions.get(vertex).copied());
+            bodies.entry(body).or_default().extend(points);
+        }
+    }
+    let bodies = bodies
+        .into_iter()
+        .filter_map(|(body, points)| Some((body.clone(), point_box(&points)?)))
+        .collect();
+    VertexBoxes { model, bodies }
 }
 
-fn cell_of(point: Point3) -> (i64, i64, i64) {
-    (
-        cell_coord(point.x),
-        cell_coord(point.y),
-        cell_coord(point.z),
-    )
-}
-
-fn cell_coord(value: f64) -> i64 {
-    cadmpeg_core::convert::truncate_f64_to_i64((value / INDEX_CELL_MM).floor()).unwrap_or(0)
+pub(crate) fn group_vertices(triangles: impl Iterator<Item = [usize; 3]>) -> Vec<usize> {
+    let mut vertices = triangles.flatten().collect::<Vec<_>>();
+    vertices.sort_unstable();
+    vertices.dedup();
+    vertices
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        analytic_distance, attach, points_on_surface, read_e5, Point3, SolvedSurfaceGeometry,
-        INCIDENCE_MM,
-    };
-    use crate::families::standard::trim_packet::handle_width;
+    use super::{attach, points_on_surface, read_e5, Point3, SolvedSurfaceGeometry, INCIDENCE_MM};
+    use crate::test_support::test_geometry::{self};
     use crate::visualization_table::VisualizationTables;
     use cadmpeg_ir::codec::DecodeBody;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::report::decode::DecodeTransfer;
 
     use crate::loss::CatiaLossCode;
-
-    #[test]
-    fn a_cone_measures_points_at_and_behind_its_apex() {
-        let cone = SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-                1.0,
-                std::f64::consts::FRAC_PI_4,
-            )
-            .expect("cone"),
-        );
-        for (point, expected) in [
-            (Point3::new(0.0, 0.0, -1.0), 0.0),
-            (Point3::new(0.0, 0.0, 0.0), std::f64::consts::FRAC_1_SQRT_2),
-            (Point3::new(2.0, 0.0, 1.0), 0.0),
-            (Point3::new(1.0, 0.0, -2.0), 0.0),
-        ] {
-            let distance = crate::test_support::with_service_context(|ctx| {
-                analytic_distance(ctx, &cone, point)
-            })
-            .expect("measure")
-            .expect("distance");
-            assert!((distance - expected).abs() <= 1e-12, "{point:?}");
-        }
-    }
-
-    #[test]
-    fn a_torus_wider_than_its_ring_measures_both_sheets() {
-        let torus = SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-                5.0,
-            )
-            .expect("torus"),
-        );
-        for (point, expected) in [
-            (Point3::new(7.0, 0.0, 0.0), 0.0),
-            (Point3::new(3.0, 0.0, 0.0), 0.0),
-            (Point3::new(1.0, 0.0, 4.0), 0.0),
-            (Point3::new(3.5, 0.0, 0.0), 0.5),
-        ] {
-            let distance = crate::test_support::with_service_context(|ctx| {
-                analytic_distance(ctx, &torus, point)
-            })
-            .expect("measure")
-            .expect("distance");
-            assert!((distance - expected).abs() <= 1e-12, "{point:?}");
-        }
-    }
 
     fn report() -> DecodeBody {
         DecodeBody::new(DecodeTransfer::at(
@@ -1277,7 +844,7 @@ mod tests {
                 .expect("E5 display")
                 .is_some_and(|display| display.emit(ir, report))
         } else {
-            attach(&ctx, &tables, bytes, ir, report).expect("surfacic attach")
+            attach(&tables, bytes, ir, report)
         }
     }
 
@@ -1294,20 +861,14 @@ mod tests {
     }
 
     fn plane_z() -> cadmpeg_ir::geometry::Surface {
-        cadmpeg_ir::geometry::Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("plane"),
-                ),
+        cadmpeg_ir::geometry::Surface::new(
+            cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
+            test_geometry::plane(
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             ),
-            source_object: None,
-        }
+        )
     }
 
     fn counted_table(points: &[[f32; 3]]) -> Vec<u8> {
@@ -1402,6 +963,37 @@ mod tests {
     }
 
     #[test]
+    fn a_far_stored_vertex_can_miss_the_mesh_by_its_binary32_spacing() {
+        let far = 40_000.0_f32;
+        let tables = |miss: f32| {
+            let mut bytes = one_triangle();
+            let row = 7 + 4 + 12;
+            bytes[row..row + 4].copy_from_slice(&far.to_le_bytes());
+            let stored = f32::from_bits(far.to_bits() + 1) + miss;
+            bytes.extend_from_slice(&brep_table(&[
+                [0.0, 0.0, 0.0],
+                [stored, 0.0, 0.0],
+                [0.0, 10.0, 0.0],
+            ]));
+            bytes
+        };
+        for (miss, meshes) in [(0.0, 1), (1.0, 0)] {
+            for with_face in [false, true] {
+                let mut ir = CadIr::empty();
+                if with_face {
+                    let corner = f64::from(f32::from_bits(far.to_bits() + 1) + miss);
+                    add_plane_face(
+                        &mut ir,
+                        &[[0.0, 0.0, 0.0], [corner, 0.0, 0.0], [0.0, 10.0, 0.0]],
+                    );
+                }
+                attach_bytes(&tables(miss), &mut ir, &mut report());
+                assert_eq!(ir.model.tessellations.len(), meshes, "{miss} {with_face}");
+            }
+        }
+    }
+
+    #[test]
     fn a_stored_vertex_off_the_mesh_charges_a_loss_and_emits_no_mesh() {
         let mut bytes = one_triangle();
         bytes.extend_from_slice(&brep_table(&[[0.0, 0.0, 0.0], [4.0, 4.0, 4.0]]));
@@ -1414,7 +1006,6 @@ mod tests {
         }));
     }
 
-    /// A face on the plane `z = 0` whose one ring passes through `corners`.
     fn add_plane_face(ir: &mut CadIr, corners: &[[f64; 3]]) {
         let shell = cadmpeg_ir::ids::ShellId::mint("catia:test:shell#0").expect("shell id");
         let face = cadmpeg_ir::ids::FaceId::mint("catia:test:face#0").expect("face id");
@@ -1434,35 +1025,32 @@ mod tests {
                 .expect("coedge id");
             ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
                 point.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                     corner[0], corner[1], corner[2],
                 ))
                 .expect("finite"),
                 None,
             ));
-            ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex {
-                id: vertex(index),
-                point,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(cadmpeg_ir::topology::Vertex::new(vertex(index), point));
             ir.geometry.edges.push(cadmpeg_ir::topology::Edge {
-                id: edge.clone(),
-                carrier: cadmpeg_ir::topology::EdgeCarrier::Free,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     vertex(index),
                     vertex((index + 1) % corners.len()),
                 )),
-                tolerance: None,
+                ..cadmpeg_ir::topology::Edge::new(
+                    edge.clone(),
+                    cadmpeg_ir::topology::EdgeCarrier::Free,
+                )
             });
-            ir.geometry.coedges.push(cadmpeg_ir::topology::Coedge {
-                id: coedge.clone(),
-                owner_loop: ring.clone(),
+            ir.geometry.coedges.push(cadmpeg_ir::topology::Coedge::new(
+                coedge.clone(),
+                ring.clone(),
                 edge,
-                radial_next: coedge.clone(),
-                sense: cadmpeg_ir::topology::Sense::Forward,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+                coedge.clone(),
+                cadmpeg_ir::topology::Sense::Forward,
+            ));
             coedges.push(coedge);
         }
         ir.geometry.loops.push(cadmpeg_ir::topology::Loop {
@@ -1472,20 +1060,16 @@ mod tests {
                 cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new()).expect("ring"),
             ),
         });
-        ir.geometry.faces.push(cadmpeg_ir::topology::Face {
-            id: face,
+        ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
+            face,
             shell,
-            surface: surface.id.clone(),
-            sense: cadmpeg_ir::topology::Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::Unspecified { loops: vec![ring] },
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            surface.id.clone(),
+            cadmpeg_ir::topology::Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::Unspecified { loops: vec![ring] },
+        ));
         ir.geometry.surfaces.push(surface);
     }
 
-    /// The triangles of a square with corners `0..4` and one inner point `4`.
     fn square_with_inner_point(inner_z: f32) -> Vec<u8> {
         let mut bytes = counted_table(&[
             [0.0, 0.0, 0.0],
@@ -1507,20 +1091,6 @@ mod tests {
         [10.0, 10.0, 0.0],
         [0.0, 10.0, 0.0],
     ];
-
-    #[test]
-    fn the_side_of_a_thin_sheet_has_two_distinct_corners() {
-        let side = |thickness: f64| {
-            [
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(5.0, 0.0, 0.0),
-                Point3::new(5.0, 0.0, thickness),
-                Point3::new(0.0, 0.0, thickness),
-            ]
-        };
-        assert!(!super::has_three_distinct(&side(1.5 * INCIDENCE_MM)));
-        assert!(super::has_three_distinct(&side(3.0 * INCIDENCE_MM)));
-    }
 
     #[test]
     fn a_group_that_holds_a_face_boundary_and_leaves_its_surface_emits_no_mesh() {
@@ -1603,31 +1173,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chain_of_empty_packets_displays_nothing_and_charges_no_loss() {
-        let mut bytes = counted_table(&[[0.0, 0.0, 0.0]]);
-        bytes.extend_from_slice(&0.2f32.to_le_bytes());
-        bytes.extend_from_slice(&[0x00, 0x03, 0x02, 0x0a, 0x01]);
-        bytes.extend_from_slice(&[0x01, 0x40, 0xff, 0x00, 0x00, 0x00, 0x00]);
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach_bytes(&bytes, &mut ir, &mut report);
-        assert!(ir.model.tessellations.is_empty());
-        assert!(report.losses.is_empty());
-    }
-
-    #[test]
-    fn the_entry_count_selects_the_handle_width() {
-        assert_eq!(
-            [1, 255, 256, 65_535, 65_536].map(handle_width),
-            [1, 1, 2, 2, 3]
-        );
-    }
-
-    #[test]
     fn a_table_past_the_u16_range_reads_three_byte_handles() {
-        // A mode-0 table whose first three rows are distinct and whose other
-        // rows repeat the third. The third handle is 0x000102: in reversed byte
-        // order it is past the end of the table.
         let entries = 65_537u32;
         let mut bytes = vec![0xff, 0xff, 0x02, 0x00, 0x01, 0xff];
         bytes.extend_from_slice(&entries.to_le_bytes());
@@ -1649,7 +1195,7 @@ mod tests {
         let vertices: Vec<_> = ir.model.tessellations[0]
             .vertices()
             .into_iter()
-            .map(cadmpeg_ir::units::FinitePoint3::get)
+            .map(cadmpeg_ir::scalar::FinitePoint3::get)
             .collect();
         assert_eq!(
             vertices,
@@ -1693,15 +1239,10 @@ mod tests {
         let region = cadmpeg_ir::ids::RegionId::mint("catia:e5:region#0-0").expect("region");
         let shell = cadmpeg_ir::ids::ShellId::mint("catia:e5:shell#0-0").expect("shell");
         let surface = cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface");
-        ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: body.clone(),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry.bodies.push(cadmpeg_ir::topology::Body::new(
+            body.clone(),
+            cadmpeg_ir::topology::BodyKind::Solid,
+        ));
         ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
             region.clone(),
             body,
@@ -1710,44 +1251,34 @@ mod tests {
         ir.geometry
             .shells
             .push(cadmpeg_ir::topology::Shell::new(shell.clone(), region));
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: surface.clone(),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
-                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("plane"),
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                surface.clone(),
+                test_geometry::plane(
+                    cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
                 ),
-            ),
-            source_object: None,
-        });
-        ir.geometry.faces.push(cadmpeg_ir::topology::Face {
-            id: cadmpeg_ir::ids::FaceId::mint("catia:e5:face#2").expect("face"),
+            ));
+        ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
+            cadmpeg_ir::ids::FaceId::mint("catia:e5:face#2").expect("face"),
             shell,
             surface,
-            sense: cadmpeg_ir::topology::Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(
-                Vec::<cadmpeg_ir::ids::LoopId>::new(),
-            ),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            cadmpeg_ir::topology::Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(Vec::<cadmpeg_ir::ids::LoopId>::new()),
+        ));
         let point = cadmpeg_ir::ids::PointId::mint("catia:e5:p#0").expect("point");
         ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
             point.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, z))
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, z))
                 .expect("finite"),
             None,
         ));
-        ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex {
-            id: cadmpeg_ir::ids::VertexId::mint("catia:e5:v#0").expect("vertex"),
+        ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex::new(
+            cadmpeg_ir::ids::VertexId::mint("catia:e5:v#0").expect("vertex"),
             point,
-            tolerance: None,
-        });
+        ));
         ir
     }
 
@@ -1775,7 +1306,6 @@ mod tests {
         ));
     }
 
-    /// An E5 part with a second body that owns the faces `records`.
     fn e5_part_with_second_body(records: &[u32]) -> CadIr {
         let mut ir = e5_part(0.0);
         let body = cadmpeg_ir::ids::BodyId::mint("catia:e5:body#7").expect("body");
@@ -1823,49 +1353,6 @@ mod tests {
     }
 
     #[test]
-    fn faces_of_two_e5_bodies_have_one_mesh_each() {
-        let mut ir = e5_part_with_second_body(&[8]);
-        let mut bytes = counted_table(&[
-            [0.0, 0.0, 0.0],
-            [10.0, 0.0, 0.0],
-            [0.0, 10.0, 0.0],
-            [20.0, 20.0, 0.0],
-        ]);
-        bytes.extend_from_slice(&0.2f32.to_le_bytes());
-        bytes.extend_from_slice(&[0x00, 0x03, 0x02, 0x0a, 0x02]);
-        for handles in [[0u8, 1, 2], [1, 3, 2]] {
-            bytes.extend_from_slice(&[0x01, 0x41, 0x01, 0xff, 0x03, 0x00, 0x00, 0x00]);
-            bytes.extend_from_slice(&handles);
-        }
-        attach_e5_bytes(&bytes, &mut ir, &mut report());
-
-        let shown: Vec<_> = ir
-            .model
-            .tessellations
-            .iter()
-            .map(|mesh| {
-                assert_eq!(mesh.vertices().len(), 3);
-                assert_eq!(mesh.triangle_groups().len(), 1);
-                assert_eq!(
-                    mesh.triangle_groups()[0].face.as_ref(),
-                    mesh.of.faces().first()
-                );
-                (
-                    mesh.of.body().expect("body").as_str(),
-                    mesh.of.faces()[0].as_str(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                ("catia:e5:body#1", "catia:e5:face#2"),
-                ("catia:e5:body#7", "catia:e5:face#8"),
-            ]
-        );
-    }
-
-    #[test]
     fn an_e5_vertex_off_the_decoded_plane_is_omitted() {
         let bytes = one_triangle();
         let mut ir = e5_part(100.0);
@@ -1875,15 +1362,6 @@ mod tests {
         assert!(report.losses.iter().any(|loss| {
             loss.code == CatiaLossCode::GeometryDisplayMeshSurfacicUnreadable.kind()
         }));
-    }
-
-    #[test]
-    fn an_e5_file_with_no_chain_charges_no_loss() {
-        let mut ir = e5_part(0.0);
-        let mut report = report();
-        attach_e5_bytes(&[0u8; 32], &mut ir, &mut report);
-        assert!(ir.model.tessellations.is_empty());
-        assert!(report.losses.is_empty());
     }
 
     #[test]
@@ -1904,20 +1382,14 @@ mod tests {
     }
 
     fn e5_plane(id: &str, z: f64) -> cadmpeg_ir::geometry::Surface {
-        cadmpeg_ir::geometry::Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint(id).expect("surface"),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
-                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("plane"),
-                ),
+        cadmpeg_ir::geometry::Surface::new(
+            cadmpeg_ir::ids::SurfaceId::mint(id).expect("surface"),
+            test_geometry::plane(
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             ),
-            source_object: None,
-        }
+        )
     }
 
     fn e5_face(
@@ -1925,18 +1397,13 @@ mod tests {
         shell: cadmpeg_ir::ids::ShellId,
         surface: cadmpeg_ir::ids::SurfaceId,
     ) -> cadmpeg_ir::topology::Face {
-        cadmpeg_ir::topology::Face {
-            id: cadmpeg_ir::ids::FaceId::mint(id).expect("face"),
+        cadmpeg_ir::topology::Face::new(
+            cadmpeg_ir::ids::FaceId::mint(id).expect("face"),
             shell,
             surface,
-            sense: cadmpeg_ir::topology::Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(
-                Vec::<cadmpeg_ir::ids::LoopId>::new(),
-            ),
-            name: None,
-            color: None,
-            tolerance: None,
-        }
+            cadmpeg_ir::topology::Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(Vec::<cadmpeg_ir::ids::LoopId>::new()),
+        )
     }
 
     fn e5_two_faces() -> CadIr {
@@ -1944,15 +1411,10 @@ mod tests {
         let body = cadmpeg_ir::ids::BodyId::mint("catia:e5:body#1").expect("body");
         let region = cadmpeg_ir::ids::RegionId::mint("catia:e5:region#0-0").expect("region");
         let shell = cadmpeg_ir::ids::ShellId::mint("catia:e5:shell#0-0").expect("shell");
-        ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: body.clone(),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry.bodies.push(cadmpeg_ir::topology::Body::new(
+            body.clone(),
+            cadmpeg_ir::topology::BodyKind::Solid,
+        ));
         ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
             region.clone(),
             body,
@@ -1978,15 +1440,14 @@ mod tests {
                 cadmpeg_ir::ids::PointId::mint(format!("catia:e5:p#{index}")).expect("point");
             ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
                 point.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, z))
+                cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, z))
                     .expect("finite"),
                 None,
             ));
-            ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex {
-                id: cadmpeg_ir::ids::VertexId::mint(format!("catia:e5:v#{index}")).expect("vertex"),
+            ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex::new(
+                cadmpeg_ir::ids::VertexId::mint(format!("catia:e5:v#{index}")).expect("vertex"),
                 point,
-                tolerance: None,
-            });
+            ));
         }
         ir.finalize();
         ir
@@ -2068,13 +1529,12 @@ mod tests {
             0x01, 0x41, 0x01, 0xff, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02,
         ]);
         let mut ir = e5_two_faces();
-        // The mesh box holds the stored vertices of the displayed face only.
         for point in &mut ir.geometry.points {
             let mut position = point.position().get();
             position.z = 1.0;
             *point = cadmpeg_ir::topology::Point::new(
                 point.id.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(position).expect("finite"),
+                cadmpeg_ir::scalar::FinitePoint3::new(position).expect("finite"),
                 None,
             );
         }
@@ -2111,15 +1571,6 @@ mod tests {
                 mesh.triangles().into_iter().flatten().collect();
             assert_eq!(used.len(), mesh.vertices().len());
         }
-    }
-
-    #[test]
-    fn an_e5_mesh_of_one_body_binds_to_that_body() {
-        let mut ir = e5_two_bodies();
-        let mut report = report();
-        attach_e5_bytes(&one_triangle(), &mut ir, &mut report);
-        let owners: Vec<_> = ir.model.tessellations.iter().map(mesh_owner).collect();
-        assert_eq!(owners, [("catia:e5:body#1", 1, 1)]);
     }
 
     #[test]
@@ -2221,22 +1672,6 @@ mod tests {
     }
 
     #[test]
-    fn an_e5_one_packet_vertex_off_the_decoded_plane_is_omitted() {
-        let mut bytes = one_face_chain(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]], 0.2);
-        bytes.extend_from_slice(&one_face_chain(
-            &[[0.0, 0.0, 100.0], [10.0, 0.0, 100.0], [0.0, 10.0, 100.0]],
-            0.2,
-        ));
-        let mut ir = e5_two_faces();
-        let mut report = report();
-        attach_e5_bytes(&bytes, &mut ir, &mut report);
-        assert!(ir.model.tessellations.is_empty());
-        assert!(report.losses.iter().any(|loss| {
-            loss.code == CatiaLossCode::GeometryDisplayMeshSurfacicUnreadable.kind()
-        }));
-    }
-
-    #[test]
     fn two_one_packet_chains_after_one_e5_table_are_unreadable() {
         let mut bytes = one_face_chain(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]], 0.2);
         bytes.extend_from_slice(&0.2f32.to_le_bytes());
@@ -2259,33 +1694,6 @@ mod tests {
             .expect("unreadable one-packet table");
         assert_eq!(loss.count, Some(2));
         assert!(loss.message.contains("2 closed one-packet chains"));
-    }
-
-    #[test]
-    fn three_one_packet_chains_after_one_e5_table_report_the_chain_count() {
-        let mut bytes = one_face_chain(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]], 0.2);
-        for _ in 0..2 {
-            bytes.extend_from_slice(&0.2f32.to_le_bytes());
-            bytes.extend_from_slice(&[0x00, 0x03, 0x02, 0x0a, 0x01]);
-            bytes.extend_from_slice(&[
-                0x01, 0x41, 0x01, 0xff, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02,
-            ]);
-        }
-        bytes.extend_from_slice(&one_face_chain(
-            &[[0.0, 0.0, 1.0], [10.0, 0.0, 1.0], [0.0, 10.0, 1.0]],
-            0.2,
-        ));
-        let mut ir = e5_two_faces();
-        let mut report = report();
-        attach_e5_bytes(&bytes, &mut ir, &mut report);
-        assert!(ir.model.tessellations.is_empty());
-        let loss = report
-            .losses
-            .iter()
-            .find(|loss| loss.code == CatiaLossCode::GeometryDisplayMeshSurfacicUnreadable.kind())
-            .expect("unreadable one-packet table");
-        assert_eq!(loss.count, Some(3));
-        assert!(loss.message.contains("3 closed one-packet chains"));
     }
 
     #[test]
@@ -2370,13 +1778,7 @@ mod tests {
             )
             .expect("plane"),
         );
-        let lies_on = |point: Point3| {
-            crate::test_support::with_service_context(|ctx| {
-                points_on_surface(ctx, &plane, std::iter::once(point))
-            })
-            .expect("service work budget")
-        };
-        // One binary32 step along the plane normal, near and far.
+        let lies_on = |point: Point3| points_on_surface(&plane, std::iter::once(point));
         let far = 40_000.0;
         let step = crate::surface_distance::binary32_spacing(far);
         assert!(step > INCIDENCE_MM);

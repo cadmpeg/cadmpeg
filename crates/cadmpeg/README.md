@@ -2,7 +2,7 @@
 
 Command-line tool for inspecting native CAD containers, dumping models to CADIR JSON, validating and measuring geometry, comparing models, converting across formats, and editing parameters and configurations.
 
-Supported export formats include CADIR JSON, STEP Part 21 (AP203, AP214, AP242), IGES Fixed ASCII (4.0 through 5.3), OpenUSD (USDA, USDC, USDZ), Parasolid binary transmit (`.x_b`), and supported native subsets of `.FCStd`, `.f3d`, `.sldprt`/`.sldasm`, `.3dm`, and `.solidcraft`/`.sc`.
+Supported export formats include CADIR JSON, STEP Part 21 (AP203, AP214, AP242), IGES Fixed ASCII (4.0 through 5.3), OpenUSD (USDA, USDC, USDZ), Parasolid binary transmit (`.x_b`/`.xmt_bin`), and supported native subsets of `.FCStd`, `.f3d`, `.sldprt`/`.sldasm`, `.3dm`, and `.solidcraft`/`.sc`.
 
 Each codec transfers a specific subset of geometry, topology, design intent, presentation, and metadata. Consult [format support][support] before relying on a conversion path.
 
@@ -79,7 +79,7 @@ By default, `convert` writes output even when validation finds errors, leaves mo
 Additional decode and export flags:
 
 - `--missing-states=geometry-true|history-true` (default `geometry-true`): controls how writers represent features whose state is absent from the document.
-- `--full-decode`: forces full source decoding. By default, `convert` decodes only as deeply as the target format requires (STEP, IGES, Rhino, and Parasolid `.x_b` outputs decode geometry and skip design intent). Any `--reject-lossy` flag also triggers a full decode.
+- `--full-decode`: forces full source decoding. By default, `convert` decodes only as deeply as the target format requires (STEP, IGES, Rhino, and Parasolid `.x_b`/`.xmt_bin` outputs decode geometry and skip design intent). Any `--reject-lossy` flag also triggers a full decode.
 - `--geometry-findings`: includes the orientation, loop-winding, and order warnings from `cadmpeg check`; these warnings change neither the output nor the exit status.
 
 ## Edit
@@ -145,7 +145,7 @@ Common input admission flags:
 
 - `--input-format` (`--from`): forces the reader and skips detection.
 - `--limits desktop|service` (default `desktop`): selects the input-admission and work-budget profile.
-- `--max-input-bytes N`: overrides the profile's physical input cap. The read ceiling of `inspect features` is that cap plus the expansion ceiling, because the scan reads nested documents again from expanded bytes.
+- `--max-input-bytes N`: overrides the profile's physical input cap. `inspect find`, `strings`, `container`, `extract`, and `cmp` refuse a larger file. The read ceiling of `inspect features` is that cap plus the expansion ceiling, because the scan reads nested documents again from expanded bytes.
 
 ### Dump to CADIR JSON
 
@@ -179,6 +179,8 @@ cadmpeg check model.cadir.json --report report.json
 cadmpeg repro --report report.json --finding 0 -o bundle.json
 cadmpeg check --fragment bundle.json
 ```
+
+`check --fragment` reads the bundle as JSON and refuses the flags of a native read (`--input-format`, `--container-only`, `--no-salvage`, `--limits`, `--max-input-bytes`).
 
 Add `--shrink` to reduce the fragment while keeping the finding signature reproducible:
 
@@ -237,7 +239,7 @@ Any field except `padN` accepts `:name`; unnamed fields default to `f<index>`. `
 
 ### Containers and byte comparison
 
-- `inspect container` lists ZIP (`header/data/packed/unpacked/method/crc32/name`) and CFB (`id/kind/size/alloc/path`) members, single-quoting names so brackets in `.f3d` paths remain shell-safe. Other container formats are summarized by `cadmpeg inspect FILE`.
+- `inspect container` lists ZIP (`header/data/packed/unpacked/method/crc32/name`) and CFB (`id/kind/size/alloc/path`) members, single-quoting names so brackets in `.f3d` paths remain shell-safe. Other container formats are summarized by `cadmpeg inspect FILE`. When the ZIP central directory does not read, the members come from their local headers: a note on standard error, or `directory_recovered` in `--json`, gives the reason.
 - `inspect extract FILE MEMBER` writes one decompressed, CRC-checked ZIP entry or CFB stream to `-o FILE` or stdout using exact member-name matching.
 - `inspect cmp A B` compares the members of two ZIP files or two CFB files when both inputs are the same container kind, and the raw bytes otherwise. `--bytes` forces the byte comparison.
   - Byte mode reports the first differing offset, the total differing bytes, and the differing spans.
@@ -366,7 +368,7 @@ Without `--evaluation` or `--config`, `measure` measures the document as loaded.
 
 ## Inputs and outputs
 
-Built-in decoders detect formats by content, covering `.f3d`/`.f3z`, `.FCStd`, `.ipt`/`.iam`, `.sldprt`/`.sldasm`, `.3dm`, `.CATPart`, IGES, STEP, bare ASM/ACIS (`.sat`/`.smt`/`.smb`/`.sab`), Parasolid (`.x_b`/`.x_t`), NX `.prt`, Creo `.prt`, Creo View `.pvz`, SolidWorks eDrawings `.eprt`/`.easm`, Alibre `.AD_PRT`/`.AD_ASM`, Solid Edge `.par`/`.psm`/`.asm`, IronCAD `.ics`, Onshape bundles, OpenUSD (`.usda`/`.usdc`/`.usdz`), SolidCraft (`.solidcraft`/`.sc`), and CADIR JSON.
+Built-in decoders detect formats by content, covering `.f3d`/`.f3z`, `.FCStd`, `.ipt`/`.iam`, `.sldprt`/`.sldasm`, `.3dm`, `.CATPart`, IGES, STEP, bare ASM/ACIS (`.sat`/`.smt`/`.smb`/`.sab`), Parasolid (`.x_b`/`.x_t`/`.xmt_bin`/`.xmt_txt`), NX `.prt`, Creo `.prt`, Creo View `.pvz`, SolidWorks eDrawings `.eprt`/`.easm`/`.edrw`, Alibre `.AD_PRT`/`.AD_ASM`, Solid Edge `.par`/`.psm`/`.asm`, IronCAD `.ics`, Onshape bundles, OpenUSD (`.usda`/`.usdc`/`.usdz`), SolidCraft (`.solidcraft`/`.sc`), and CADIR JSON.
 
 - Pass `--input-format` (`--from`) to bypass format detection.
 - Single-file commands accept `--input FILE` as an alias for the positional input; two-file commands (`diff`, `inspect cmp`, `inspect extract`) and `query` views require positional arguments.
@@ -490,16 +492,16 @@ cadmpeg query fidelity part.cadir.fidelity.json --stream S -o s.bin
 | `item` (`record`) | CADIR, native CAD | JSON (or TSV with `--fields`) | Looks up records by exact ID or unique suffix across `<home>.<arena>` or `native.<codec>.<arena>` (positional ARENA or `--arena ARENA`). A unique bare `<arena>` name resolves to its home (including `names` for `design.names`); ambiguous bare names `features`, `parameters`, and `programs` require `design.<name>` or `process.<name>`. With no ID, prints the first record (with a stderr note when more exist), or every record that matches `--where`; `--head N` prints the first `N` and `--all` prints every record. |
 | `group` | CADIR, native CAD | TSV | Counts records in one arena (positional ARENA or `--arena ARENA`) by the scalar at `--by PATH`. |
 | `graph` | CADIR, native CAD | JSON | Walks ID references from positional ARENA or `--arena ARENA` (`--hops N` default `1`, `0` starts only; `--follow PATH,...`; `--reverse`; `--max-paths` default `10000` truncates with stderr note and exits `0`). |
-| `join` | CADIR, native CAD | JSON | Matches two arenas on `--left-key` and `--right-key` (`matched`, `unmatched`, or `all`). `--right-file` joins across two documents (`--from-right` / `--input-format-right` forces its format). |
+| `join` | CADIR, native CAD | JSON | Matches two arenas on `--left-key` and `--right-key` (`matched`, `unmatched`, or `all`). Keys compare as in `group`: equal numbers match in any written form, and a text matches no number. A path that reaches no value in any record is refused. `--right-file` joins across two documents (`--from-right` / `--input-format-right` forces its format). |
 | `schema` | Compile-time, sidecar, CADIR, native CAD | TSV / JSON Schema | `schema` and `schema types [ARENA]` print neutral IR types; `schema sidecar` prints sidecar shape; `schema file FILE [ARENA]` (or `--arena ARENA`) infers paths, types, samples, and `relation` (`id`, `ref`, `refs`). `--raw` prints compiled JSON Schema without an envelope (conflicts with `--json`; refused with an arena name or `schema file`). |
 | `coverage`, `losses` | Report, decode sidecar | TSV | Projects decode coverage or codec losses. `losses --json` adds `entity`, the ID of the record a loss is about, where the loss states one. |
 | `findings` | `check` or `convert` report | TSV | Projects validation findings. `index` is the finding's position in the report, the value `repro --finding` takes. |
 | `fidelity` | Decode sidecar | TSV / raw bytes | Lists retained source records; `--stream NAME -o FILE` reassembles that stream byte-exactly and refuses gapped or extent-only records. |
 | `lowering` | `convert` / `edit` report | TSV | Lists `editable`, `frozen`, or `omitted` per reported feature. `--freeze-boundaries` lists boundaries instead. Without lowering data, prints the header and a note on stderr, exit `0`. `--json` distinguishes absent data (`payload.reported: false`) from a reported empty list. A refused report states its refusal. Native CAD files and reports without `export` exit `2`. |
-| `params` | CADIR, native CAD | TSV | One row per parameter, grouped by `owner` (the feature, container, or attribute that holds it) in timeline order. Each scope resolves its active configuration, else its base with its active arrangements in force; `--scope` and `--config` select by ID, name, or unique suffix. `value_kind` is the value kind; `value` is in `unit` with twelve significant digits. `driver` is `expression`, `driven`, `assigned`, or `unset`; `overridden` is `yes` when a configuration or an arrangement in force states the parameter. |
+| `params` | CADIR, native CAD | TSV | One row per parameter, grouped by `owner` (the feature, container, or attribute that holds it) in timeline order. Each scope resolves its active configuration, else its base with its active arrangements in force; `--scope` and `--config` select by ID, name, or unique suffix. `value_kind` is the value kind; `value` is in `unit` with twelve significant digits, in exponent form below 1e-5 and from 1e12. `driver` is `expression`, `driven`, `assigned`, or `unset`; `overridden` is `yes` when a configuration or an arrangement in force states the parameter. |
 | `features` | CADIR, native CAD | TSV | Timeline order of decoded design (omits unplaced features). Columns are `scope`, `container`, `ordinal`, `id`, `name`, `operation`, `suppressed`, `rolled_back`, and `status`. `suppressed` is `yes`, `no`, or `unknown` where no level states it. `status` is the status of the stored state after the feature, from an evaluation or the scope's current state: `current`, `stale`, `failed`, `stateless`, or `none`. Unlike `inspect features`, reads decoded design rather than running a bounded native scan. |
 | `history` | CADIR, native CAD | TSV | Scope order, then timeline position. `kind` is `current_state` or `evaluation`; `name` is the feature the position follows. `bodies` counts the bodies of the resolved state and is empty where the evaluation stores no content or its base chain does not resolve. `base_depth` is `0` for a current state or an evaluation with no content, and empty on a cycle or a missing evaluation. |
-| `assembly` | CADIR, native CAD | TSV | Walks from each root product definition, or from the definition `--scope` names. `--config` applies to occurrences whose owner scope contains it. Columns include `id` and `name` of the occurrence; `path` joins occurrence IDs with ` > ` in TSV and is an array in JSON. `suppressed` and `visible` are `unknown` where no record states them. `transform_kind` is `identity`, `rigid`, `similarity`, or `affine`, within single-precision tolerance. `--bom` prints `count` and `active_count` (instances not known to be suppressed) per prototype. |
+| `assembly` | CADIR, native CAD | TSV | Walks from each root product definition and from one definition of each placement cycle that no root reaches, or from the definition `--scope` names. A table of more than 1048576 placed occurrences or 1024 levels is refused. `--config` applies to occurrences whose owner scope contains it. Columns include `id` and `name` of the occurrence; `path` joins occurrence IDs with ` > ` in TSV and is an array in JSON. `suppressed` and `visible` are `unknown` where no record states them. `suppressed` is also `yes` for an occurrence that a feature after the rollback creates. `transform_kind` is `identity`, `rigid`, `similarity`, or `affine`, within single-precision tolerance. `--bom` prints `count` and `active_count` (instances not known to be suppressed) per prototype. |
 | `dependents` | CADIR, native CAD | TSV | Resolves canonical expression `$i`/`@i` references, `StateRead` anchors, timeline order, owned sketch/sheet rollup, and config/occurrence overrides from `--parameter` or `--feature`. The default lists what reads the seed: the evaluations and current states that an edit of the seed makes stale. `--upstream` lists what the seed reads, without the seed's own output state. `--scope` limits the seed and every row to one product definition. |
 
 For native decodes inside `query`, native format detection runs first (override with `--input-format` / `--from`, `--limits desktop|service`, `--max-input-bytes N`). An unrecognized JSON object is parsed as a CADIR document, command report, or decode sidecar, ignoring any leading UTF-8 BOM.

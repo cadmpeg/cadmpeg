@@ -9,43 +9,30 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::scalar::PositiveLength;
 
-use super::axes::model_feature_ids;
+use super::axes::model_feature_order;
 use super::knit::{
     feature_result_surface_ids, feature_result_surface_ids_by_feature, thicken_plane_offset,
 };
 use super::selections::{feature_face_selection, generated_entity_refs};
 use crate::container::ContainerScan;
-use crate::decode::analytic::equations::PlaneEquation;
+use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::operation::{Faces, ThickenSide};
 use crate::decode::source_carriers::SourceUnitCarriers;
-use crate::decode::uniqueness::exactly_one;
+use crate::plane::PlaneEquation;
+use crate::uniqueness::exactly_one;
 
 const EPS_SHELL_DIMENSION_AGREEMENT: f64 = 1.0e-9;
 
 fn oriented_plane(ir: &CadIr, carriers: &SourceUnitCarriers, id: u32) -> Option<PlaneEquation> {
-    let surface = exactly_one(ir.geometry.surfaces.iter().filter(|surface| {
-        crate::identity::matches_numbered_identity(
-            surface.id.as_str(),
-            "creo:visibgeom:surface#",
-            id,
-        )
-    }))?;
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) =
-        carriers.surface_geometry(surface)
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = carriers
+        .visible_surface(ir, id)
+        .and_then(NamedSurfaces::unique)?
     else {
         return None;
     };
-    let origin = plane.origin().get();
-    let normal = plane.frame().axis().as_raw();
-    Some(PlaneEquation {
-        origin: [origin.x, origin.y, origin.z],
-        normal: [normal.x, normal.y, normal.z],
-    })
+    Some(PlaneEquation::of(plane))
 }
 
-/// The faces a shell removes: the affected-geometry roster where the feature
-/// stores one, else the face its entity table references without an offset. The
-/// flag tells the second source from the first.
 pub(super) fn removed_faces(
     scan: &ContainerScan,
     feature_id: u32,
@@ -65,9 +52,11 @@ pub(super) fn removed_faces(
         return Ok((Faces::Unread, false));
     };
     let faces = generated_entity_refs(
+        scan,
+        cadmpeg_ir::design::names::NameKind::Surface,
+        feature_id,
         &[id],
-        &scan.surfaces.rows,
-        &model_feature_ids(scan)?,
+        &model_feature_order(scan)?,
         &feature_result_surface_ids_by_feature(&scan.features.entity_tables, &scan.surfaces.rows),
     )?;
     Ok(faces.map_or((Faces::Unread, false), |faces| {
@@ -76,9 +65,6 @@ pub(super) fn removed_faces(
     }))
 }
 
-/// The preceding surface of the only related-form class-214 entry, where the
-/// table holds a class-210 link and it is the only result surface without one
-/// among the producers of the named and the linked surfaces.
 fn referenced_removed_face(scan: &ContainerScan, feature_id: u32) -> Option<u32> {
     let entries = || {
         scan.features
@@ -129,8 +115,6 @@ fn referenced_removed_face(scan: &ContainerScan, feature_id: u32) -> Option<u32>
     Some(removed)
 }
 
-/// Infer the wall side from the offset plane walls, whose source-unit carriers
-/// are oriented, and the wall dimension.
 pub(super) fn wall_side(
     scan: &ContainerScan,
     feature_id: u32,

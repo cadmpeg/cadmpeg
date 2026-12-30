@@ -39,14 +39,12 @@ pub(crate) enum DirectReference {
     Tagged28(Tagged28),
 }
 
-/// A bounded record reference and its same-section resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecordReference<T> {
     Direct(DirectReference),
     RecordOrdinal16 { ordinal: u16, target: T },
 }
 
-/// A reference marker at its absolute source offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LocatedReference<T> {
     pub(crate) offset: usize,

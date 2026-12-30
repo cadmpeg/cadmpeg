@@ -44,7 +44,7 @@ fn edge_blend_bound_reference_replaces_unknown_curve() {
                 .count(),
             1
         );
-        let report = cadmpeg_ir::validate::validate_neutral(ir).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(ir).unwrap();
         assert!(!report.findings.iter().any(|f| f.rule.as_str()
             == "carriers_parameterization.orphan-carrier"
             && f.entity.as_deref() == Some(curve.id.as_str())));

@@ -72,20 +72,16 @@ pub(crate) const CATALOG: [&str; 63] = [
     "Hinge.1!Pin.1!Seat",
 ];
 
-/// The document identity that [`external`] states.
 pub(crate) const DOCUMENT: [u8; 16] = [
     0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
 ];
 
-/// Twelve stored coefficients of the identity placement.
 pub(crate) const IDENTITY: [u8; 12] = [
     0xe7, 0xe8, 0xe8, 0xe8, 0xe7, 0xe8, 0xe8, 0xe8, 0xe7, 0xe8, 0xe8, 0xe8,
 ];
 
-/// One entity record and the head of its object record.
 pub(crate) type ProductRecord = (ValuedEntity, Vec<u8>);
 
-/// The compact field token of a [`CATALOG`] entry.
 pub(crate) fn tag(name: &str) -> u8 {
     let ordinal = CATALOG
         .iter()
@@ -94,12 +90,10 @@ pub(crate) fn tag(name: &str) -> u8 {
     0x34 + u8::try_from(ordinal).expect("fixture ordinal")
 }
 
-/// The compact identity token of an entity.
 pub(crate) fn entity(entity_id: u32) -> u8 {
     0x81 + u8::try_from(entity_id).expect("fixture identity")
 }
 
-/// `record` with one more list field.
 pub(crate) fn with_list(record: ProductRecord, field: &str, members: &[u32]) -> ProductRecord {
     let (mut record, head) = record;
     let end = record.payload.len() - 1;
@@ -107,7 +101,6 @@ pub(crate) fn with_list(record: ProductRecord, field: &str, members: &[u32]) -> 
     (record, head)
 }
 
-/// `record` with one more field that holds the entity `member` without a list.
 pub(crate) fn with_entity(record: ProductRecord, field: &str, member: u32) -> ProductRecord {
     let (mut record, head) = record;
     let end = record.payload.len() - 1;
@@ -126,7 +119,6 @@ fn list(field: &str, members: &[u32]) -> Vec<u8> {
     bytes
 }
 
-/// `record` with the text property `name` before its other properties.
 pub(crate) fn with_text(record: ProductRecord, name: &str, text: &str) -> ProductRecord {
     let (mut record, head) = record;
     let property = [tag(name), 0x81, 0xe8, 0xc1, 0x12, 0x37, tag(text), 0xfe];
@@ -134,8 +126,6 @@ pub(crate) fn with_text(record: ProductRecord, name: &str, text: &str) -> Produc
     (record, head)
 }
 
-/// `record` with the property `name` before its other properties. Its value is
-/// the number `value` of the kind `kind`.
 pub(crate) fn with_number(
     record: ProductRecord,
     name: &str,
@@ -148,8 +138,6 @@ pub(crate) fn with_number(
     (record, head)
 }
 
-/// A record without fields and properties, whose definition prefix names
-/// `class` and `name`.
 pub(crate) fn plain(entity_id: u32, class: &str, name: &str) -> ProductRecord {
     let record = ValuedEntity {
         entity_id,
@@ -161,7 +149,6 @@ pub(crate) fn plain(entity_id: u32, class: &str, name: &str) -> ProductRecord {
     (record, vec![0x12, 0x86, 0x83])
 }
 
-/// A value of type `LENGTH` with the record name `name`.
 pub(crate) fn length(entity_id: u32, name: &str, millimetres: f64) -> ProductRecord {
     let (mut record, head) = plain(entity_id, "LENGTH", name);
     record.suffix = vec![0x85, 0x96, 0x82, tag("LENGTH"), 0xe6];
@@ -170,7 +157,6 @@ pub(crate) fn length(entity_id: u32, name: &str, millimetres: f64) -> ProductRec
     (record, head)
 }
 
-/// A definition with part number `name` and the instances `components`.
 pub(crate) fn definition(entity_id: u32, name: &str, components: &[u32]) -> ProductRecord {
     let mut payload = Vec::new();
     if !components.is_empty() {
@@ -198,8 +184,6 @@ pub(crate) fn definition(entity_id: u32, name: &str, components: &[u32]) -> Prod
     (record, vec![0x04, 0x01, 0x85])
 }
 
-/// An instance `name` that recorded `part_number` and lists the
-/// representation record after it.
 pub(crate) fn instance(
     entity_id: u32,
     name: &str,
@@ -229,7 +213,6 @@ pub(crate) fn instance(
     (record, head)
 }
 
-/// The representation record of an instance, with its stored position.
 pub(crate) fn representation(entity_id: u32, coefficients: Option<&[u8]>) -> ProductRecord {
     let value = coefficients.map_or_else(
         || vec![0xfe],
@@ -250,7 +233,6 @@ pub(crate) fn representation(entity_id: u32, coefficients: Option<&[u8]>) -> Pro
     (record, vec![0x12, 0x86, entity(entity_id - 1)])
 }
 
-/// [`representation`] of a part: `_Reps` names the shape record `shape`.
 pub(crate) fn part_representation(entity_id: u32, shape: u32) -> ProductRecord {
     let (mut record, head) = representation(entity_id, Some(&IDENTITY));
     record.payload = list("_Reps", &[shape]);
@@ -258,32 +240,47 @@ pub(crate) fn part_representation(entity_id: u32, shape: u32) -> ProductRecord {
     (record, head)
 }
 
-/// The head of an instance of the definition `prototype`.
 pub(crate) fn embedded(prototype: u32, owner: u32) -> Vec<u8> {
     vec![0x16, 0x85, entity(prototype), entity(owner)]
 }
 
-/// The persistent identity of entity 2 of [`DOCUMENT`] at `time`.
 pub(crate) fn external_identity(time: u32) -> Vec<u8> {
     linked_identity(DOCUMENT, 2, time)
 }
 
-/// The persistent identity of `entity_id` of `document` at `time`.
 pub(crate) fn linked_identity(document: [u8; 16], entity_id: u32, time: u32) -> Vec<u8> {
-    identity_token(document, entity_id, b"", time)
+    let mut name = vec![0x09];
+    name.extend(entity_id.to_le_bytes());
+    identity_token(document, &name, b"", time)
 }
 
-/// The persistent identity of `entity_id` in another container of the same
-/// document.
+/// The persistent identity of a prefixed name of `document` at `time`.
+pub(crate) fn prefixed_identity(
+    document: [u8; 16],
+    prefix: [u8; 12],
+    number: u32,
+    time: u32,
+) -> Vec<u8> {
+    let mut name = vec![0x02, 0x10];
+    name.extend(prefix);
+    name.extend(number.to_be_bytes());
+    identity_token(document, &name, b"", time)
+}
+
 pub(crate) fn own_identity(entity_id: u32) -> Vec<u8> {
-    identity_token(DOCUMENT, entity_id, b"XYZAB", 0)
+    let mut name = vec![0x09];
+    name.extend(entity_id.to_le_bytes());
+    identity_token(DOCUMENT, &name, b"XYZAB", 0)
 }
 
-fn identity_token(document: [u8; 16], entity_id: u32, application: &[u8], time: u32) -> Vec<u8> {
+fn identity_token(document: [u8; 16], name: &[u8], application: &[u8], time: u32) -> Vec<u8> {
+    let name_len = u16::try_from(name.len()).expect("fixture name length");
+    let names_len = u32::from(name_len) + 2;
     let mut identity = vec![0x11, 0x03];
     identity.extend(document);
-    identity.extend([0x07, 0, 0, 0, 0x05, 0, 0x09]);
-    identity.extend(entity_id.to_le_bytes());
+    identity.extend(names_len.to_le_bytes());
+    identity.extend(name_len.to_le_bytes());
+    identity.extend(name);
     identity.push(u8::try_from(application.len()).expect("fixture application"));
     identity.extend(application);
     identity.push(0x0c);
@@ -301,7 +298,6 @@ fn identity_token(document: [u8; 16], entity_id: u32, application: &[u8], time: 
     bytes
 }
 
-/// The head of an instance of entity 2 of [`DOCUMENT`] at `time`.
 pub(crate) fn external(time: u32, owner: u32) -> Vec<u8> {
     let mut head = vec![0x16, 0x85];
     head.extend(external_identity(time));
@@ -314,8 +310,6 @@ pub(crate) fn stream(records: Vec<ProductRecord>) -> Vec<u8> {
     stream_with_catalog_values_and_heads(&entities, &heads, &CATALOG)
 }
 
-/// [`stream`] with a value block: the display values by property name of each
-/// entity in `displays`.
 pub(crate) fn displayed_stream(
     records: Vec<ProductRecord>,
     displays: &[(u32, &str, &[u8])],
@@ -336,10 +330,6 @@ pub(crate) fn displayed_stream(
     stream_with_value_block_and_heads(&entities, &heads, &groups, &CATALOG)
 }
 
-/// The frame of [`frame`] with the instances that its instances list for the
-/// inside of their components: instance 12 of the hinge stands for the pin 10
-/// and has a position, and instance 14 of the first bolt stands for entity 2 of
-/// [`DOCUMENT`].
 pub(crate) fn nested_frame() -> Vec<ProductRecord> {
     let mut raised = IDENTITY[..11].to_vec();
     raised.push(0xe7);
@@ -360,9 +350,6 @@ pub(crate) fn nested_frame() -> Vec<ProductRecord> {
     records
 }
 
-/// A frame that places two bolts of one document, the second one 5 mm along
-/// Z, and a hinge stored in the frame's document. The hinge places one pin
-/// that states no position.
 pub(crate) fn frame() -> Vec<ProductRecord> {
     let mut raised = IDENTITY[..11].to_vec();
     raised.push(0xe6);

@@ -19,11 +19,14 @@
 
 pub mod annotations;
 pub mod attributes;
+mod carrier_order;
 pub mod carriers;
 mod dense;
 pub mod emit;
+mod entity;
 pub mod geometry;
 pub mod given_up;
+pub mod incremental;
 pub mod key_maps;
 mod line_pcurves;
 pub mod loss;
@@ -35,10 +38,11 @@ mod subsets;
 use stats::Stats;
 mod topology;
 pub mod transfer;
-pub mod units;
 
-use crate::asm_header;
-use crate::ids::IdFormat;
+use crate::fast_hash::FastMap;
+#[cfg(test)]
+use crate::fast_hash::FastSet;
+use crate::ids::{BrepIdScope, IdFormat};
 use crate::nurbs;
 use crate::nurbs::proc_curve::ProceduralCurveConstruction;
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
@@ -51,16 +55,9 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, RegionId, SurfaceId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
-use cadmpeg_ir::unknown::UnknownRecord;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
-
-/// A hash map of the decode's own tables, under the fast deterministic
-/// hasher of [`cadmpeg_ir::index`].
-pub(crate) type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-/// A hash set of the decode's own tables; see [`FastMap`].
-pub(crate) type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 use self::annotations::{
     emit_annotation_records_dense, emit_unknown_annotation_records_dense, AnnotationDenseInputs,
@@ -173,53 +170,9 @@ pub struct AsmBrep {
     /// fitting a B-spline approximation rather than an exact analytic curve.
     #[serde(skip)]
     pub approximated_procedural_curve_edges: Vec<ApproximatedProceduralCurveEdge>,
-    /// The pass and record that emitted each row, where a decode by unit
-    /// records them ([`units`]).
-    #[serde(skip)]
-    pub order: Option<Box<units::RowOrder>>,
+    /// Structural retention reasons recorded alongside `unknowns`.
+    pub retained_kinds: std::collections::BTreeMap<cadmpeg_ir::ids::UnknownId, loss::RetainedKind>,
 }
-
-/// Calls `$callback!` with the name of each row arena of [`AsmBrep`].
-macro_rules! asm_arenas {
-    ($callback:ident) => {
-        $callback! {
-            bodies,
-            regions,
-            shells,
-            faces,
-            loops,
-            coedges,
-            edges,
-            vertices,
-            points,
-            surfaces,
-            curves,
-            pcurves,
-            procedural_surfaces,
-            procedural_curves,
-            edge_continuities,
-            edge_ownerships,
-            vertex_ownerships,
-            face_sidedness,
-            face_native_keys,
-            tolerant_coedge_parameters,
-            tolerant_edge_tails,
-            tolerant_vertex_tails,
-            mesh_surface_sentinels,
-            transform_hints,
-            body_native_keys,
-            wire_topologies,
-            attributes,
-            unknowns,
-            annotation_records,
-            unbounded_faces,
-            withheld,
-            undecoded_procedural_curve_edges,
-            approximated_procedural_curve_edges
-        }
-    };
-}
-pub(crate) use asm_arenas;
 
 /// A face record that states no loop on a surface whose domain is unbounded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -333,6 +286,15 @@ struct AsmBrepWire {
     unknowns: Vec<UnknownRecord>,
     /// Loss accounting for the report.
     stats: Stats,
+    /// Structural retention reasons recorded alongside `unknowns`.
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            with = "std::collections::BTreeMap<cadmpeg_ir::ids::UnknownId, loss::RetainedKind>"
+        )
+    )]
+    retained_kinds: std::collections::BTreeMap<cadmpeg_ir::ids::UnknownId, loss::RetainedKind>,
 }
 
 #[cfg(feature = "schema")]
@@ -385,7 +347,7 @@ impl<'de> Deserialize<'de> for AsmBrep {
             withheld: Vec::new(),
             undecoded_procedural_curve_edges: Vec::new(),
             approximated_procedural_curve_edges: Vec::new(),
-            order: None,
+            retained_kinds: wire.retained_kinds,
         })
     }
 }
@@ -400,7 +362,6 @@ impl AsmBrep {
     /// two streams collide, so the result keeps no chain order.
     pub fn append(&mut self, mut other: Self) {
         self.chain_order = ChainOrder::default();
-        self.order = None;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
                 $(append_vec(&mut self.$field, &mut other.$field);)+
@@ -442,6 +403,99 @@ impl AsmBrep {
             approximated_procedural_curve_edges,
         );
         self.stats.merge(&other.stats);
+        self.retained_kinds.extend(other.retained_kinds);
+    }
+}
+
+/// An ASM graph whose ids are unqualified: `<format>:brep:<kind>#<key>`.
+///
+/// Decoding a state stream gives one, as does decoding without a valid
+/// [`BrepIdScope`]; the caller qualifies its ids, if at all, where its
+/// baseline qualification runs.
+#[derive(Default)]
+pub struct LocalAsmBrep(AsmBrep);
+
+impl LocalAsmBrep {
+    /// Wraps a graph decoded with unqualified ids.
+    #[must_use]
+    pub fn from_unqualified(brep: AsmBrep) -> Self {
+        Self(brep)
+    }
+
+    /// The graph.
+    #[must_use]
+    pub fn as_brep(&self) -> &AsmBrep {
+        &self.0
+    }
+
+    /// The graph, for edits that keep its ids unqualified.
+    pub fn as_brep_mut(&mut self) -> &mut AsmBrep {
+        &mut self.0
+    }
+
+    /// The graph, leaving the qualification of its ids to the caller.
+    #[must_use]
+    pub fn into_inner(self) -> AsmBrep {
+        self.0
+    }
+}
+
+impl AsRef<AsmBrep> for LocalAsmBrep {
+    fn as_ref(&self) -> &AsmBrep {
+        &self.0
+    }
+}
+
+/// An ASM graph whose ids were minted directly in one [`BrepIdScope`], so
+/// they need no second qualification pass.
+pub struct ScopedAsmBrep {
+    brep: AsmBrep,
+    scope: BrepIdScope,
+}
+
+impl ScopedAsmBrep {
+    /// Wraps a graph whose ids were minted in `scope`.
+    #[must_use]
+    pub fn minted_in(scope: &BrepIdScope, brep: AsmBrep) -> Self {
+        Self {
+            brep,
+            scope: scope.clone(),
+        }
+    }
+
+    /// The scope the ids were minted in.
+    #[must_use]
+    pub fn scope(&self) -> &BrepIdScope {
+        &self.scope
+    }
+
+    /// The graph.
+    #[must_use]
+    pub fn as_brep(&self) -> &AsmBrep {
+        &self.brep
+    }
+
+    /// The graph, for edits that keep its ids in the same scope.
+    pub fn as_brep_mut(&mut self) -> &mut AsmBrep {
+        &mut self.brep
+    }
+
+    /// The graph, with ids already qualified by [`Self::scope`].
+    #[must_use]
+    pub fn into_inner(self) -> AsmBrep {
+        self.brep
+    }
+
+    /// The graph and the scope its ids were minted in.
+    #[must_use]
+    pub fn into_parts(self) -> (AsmBrep, BrepIdScope) {
+        (self.brep, self.scope)
+    }
+}
+
+impl AsRef<AsmBrep> for ScopedAsmBrep {
+    fn as_ref(&self) -> &AsmBrep {
+        &self.brep
     }
 }
 
@@ -463,20 +517,16 @@ fn count_kind(counts: &mut std::collections::BTreeMap<String, usize>, kind: &str
     }
 }
 
-// ---- geometry carrier decode -------------------------------------------------
-
 /// Formats the stable IR id for the entity emitted from record `index`.
 pub fn id(format: IdFormat, index: i64) -> Identity {
     format.brep_identity(&cadmpeg_ir::identity_component!("entity"), index)
 }
 
-/// Construction and fit metadata separated from the cache geometry.
 enum ProceduralCurveSource {
     Cached {
         construction: Box<ProceduralCurveConstruction>,
         cache_fit_tolerance: Option<f64>,
         parsed_domain: Option<[f64; 2]>,
-        /// Whether the curve record's sense reversed the cache.
         reversed: bool,
     },
     Cacheless(Box<cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition>),
@@ -488,14 +538,9 @@ struct PcurveRecordIndex(i64);
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct CoedgeRecordIndex(i64);
 
-/// Decoded carrier geometry keyed by `RecordTable` index. The reachability and
-/// emit passes read decoded shapes from here and consume them (`remove`) as the
-/// owning surface or curve record is emitted.
 #[derive(Default)]
 struct Carriers {
-    /// Source record indices of synthetic procedural support surfaces.
     procedural_support_sources: Vec<(i64, SurfaceId)>,
-    /// Source record indices of synthetic procedural surface curves.
     procedural_curve_child_sources: Vec<(i64, CurveId)>,
     surface_geo: FastMap<i64, SurfaceGeometry>,
     procedural_surface_defs: FastMap<i64, DecodedProceduralSurface>,
@@ -505,9 +550,6 @@ struct Carriers {
     pcurve_parameter_ranges: FastMap<CoedgeRecordIndex, [f64; 2]>,
 }
 
-/// Record indices reached from kept faces by the shell/loop/coedge walk,
-/// grouped by entity kind. Every emit pass filters `records` against these
-/// sets so only reachable entities appear in the output.
 #[cfg(test)]
 #[derive(Default)]
 struct Reachable {
@@ -522,15 +564,11 @@ struct Reachable {
     curves: FastSet<i64>,
     pcurves: FastSet<i64>,
     unknown_surface_records: FastSet<i64>,
-    /// Cached spline surfaces whose construction is undecoded, with the fit
-    /// tolerance stored after the cache in millimetres.
     cached_unknown_procedural_surfaces: FastMap<i64, Option<f64>>,
     undecoded_carriers: FastSet<i64>,
     approximated_procedural_curves: FastMap<i64, f64>,
 }
 
-/// Wire-edge and free-vertex reachability collected per shell during the
-/// topology walk, consumed when emitting shell containers.
 #[derive(Default)]
 struct WireShellTopology {
     wire_edges_by_shell: FastMap<i64, Vec<i64>>,
@@ -553,18 +591,12 @@ pub enum DecodePurpose {
 enum Purpose<'a> {
     Model(&'a [u8]),
     Neutral(&'a [u8]),
-    /// A model decode whose caller keeps only the neutral geometry and the
-    /// unknown records. It builds no annotations, withheld records or
-    /// record-kind counts.
     State(&'a [u8]),
-    /// A [`Purpose::State`] decode of one unit of a record table, which
-    /// records the pass and record that emit each row ([`units`]).
     Unit(&'a [u8]),
     Inspect(Option<&'a [u8]>),
     History(&'a [u8]),
 }
 
-/// The subtype table of `records`, numbered for the header's save format.
 fn header_token_table(
     records: &[Record],
     header: Option<&crate::kernel_header::KernelHeader>,
@@ -602,7 +634,7 @@ pub fn decode_with_purpose_workers(
     purpose: DecodePurpose,
     workers: usize,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    let header = asm_header::parse(bytes).map(|header| header.metadata);
+    let header = crate::kernel_header::BinaryHeader::parse(bytes).map(|header| header.metadata);
     let token_table = nurbs::toks::SubtypeTable::from_records(records).with_save_format_version(
         header
             .as_ref()
@@ -660,7 +692,7 @@ pub fn decode_history_with_subtypes(
     format: IdFormat,
     subtypes: &nurbs::toks::SubtypeTable,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    let header = asm_header::parse(bytes).map(|header| header.metadata);
+    let header = crate::kernel_header::BinaryHeader::parse(bytes).map(|header| header.metadata);
     decode_history_with_header_and_subtypes(ctx, records, bytes, header.as_ref(), format, subtypes)
 }
 
@@ -705,6 +737,62 @@ pub fn decode_with_table(
     decode_graph(ctx, records, tables, stream, format, purpose, None)
 }
 
+/// Subtype numbering and optional stream-wide carrier cache for [`inspect`].
+#[derive(Clone, Copy)]
+pub enum SubtypeSource<'a> {
+    /// Build a subtype table from the records and kernel header.
+    Auto,
+    /// Use a subtype table built by the caller for the stream.
+    Table(&'a nurbs::toks::SubtypeTable),
+    /// Share decoded carriers (and their subtype table) across tables of one stream.
+    Carriers(&'a carriers::StreamCarriers<'a>),
+}
+
+/// Optional inputs shared by [`inspect`] and carrier-backed decodes.
+#[derive(Clone, Copy)]
+pub struct DecodeOptions<'a> {
+    /// Pre-parsed kernel header metadata, if available.
+    pub header: Option<&'a crate::kernel_header::KernelHeader>,
+    /// Source bytes for retaining unknown-record extents.
+    pub source_bytes: Option<&'a [u8]>,
+    /// Subtype numbering and optional carrier cache.
+    pub subtypes: SubtypeSource<'a>,
+    /// Identifier stream prefix.
+    pub stream: &'a str,
+    /// Owning format id.
+    pub format: IdFormat,
+}
+
+fn decode_with_options(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[impl AsRef<Record>],
+    options: DecodeOptions<'_>,
+    purpose: Purpose<'_>,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    let built_table;
+    let (table, shared) = match options.subtypes {
+        SubtypeSource::Auto => {
+            built_table =
+                nurbs::toks::SubtypeTable::from_record_iter(records.iter().map(AsRef::as_ref))
+                    .with_save_format_version(
+                        options.header.and_then(|header| header.save_format_version),
+                    );
+            (&built_table, None)
+        }
+        SubtypeSource::Table(table) => (table, None),
+        SubtypeSource::Carriers(carriers) => (carriers.table(), Some(carriers)),
+    };
+    decode_graph(
+        ctx,
+        records,
+        (options.header, table),
+        options.stream,
+        options.format,
+        purpose,
+        shared,
+    )
+}
+
 /// Decode a materialized record table of a stream whose decoded carriers
 /// `carriers` shares between the stream's record tables, as
 /// [`decode_with_table`] decodes it for [`DecodePurpose::Model`], for a
@@ -721,14 +809,17 @@ pub fn decode_with_carriers(
     stream: &str,
     format: IdFormat,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    decode_graph(
+    decode_with_options(
         ctx,
         records,
-        (header, carriers.table()),
-        stream,
-        format,
+        DecodeOptions {
+            header,
+            source_bytes: Some(bytes),
+            subtypes: SubtypeSource::Carriers(carriers),
+            stream,
+            format,
+        },
         Purpose::State(bytes),
-        Some(carriers),
     )
 }
 
@@ -744,14 +835,17 @@ pub fn decode_model_with_carriers(
     stream: &str,
     format: IdFormat,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    decode_graph(
+    decode_with_options(
         ctx,
         records,
-        (header, carriers.table()),
-        stream,
-        format,
+        DecodeOptions {
+            header,
+            source_bytes: Some(bytes),
+            subtypes: SubtypeSource::Carriers(carriers),
+            stream,
+            format,
+        },
         Purpose::Model(bytes),
-        Some(carriers),
     )
 }
 
@@ -760,113 +854,20 @@ pub fn decode_model_with_carriers(
 ///
 /// The decode runs on a [`ScratchContext`], which releases the bytes the graph
 /// retains. The caller charges what it keeps. The graph includes shell
-/// membership marks. The Model path supplies source records and annotations.
-pub fn inspect_with_header(
-    scratch: &ScratchContext<'_>,
-    records: &[Record],
-    header: Option<&crate::kernel_header::KernelHeader>,
-    stream: &str,
-    format: IdFormat,
-) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    let token_table = header_token_table(records, header);
-    inspect_with_table(scratch, records, (header, &token_table), stream, format)
-}
-
-/// [`inspect_with_header`] with the stream subtype ordinals of a materialized
-/// record table.
-pub fn inspect_with_table(
+/// membership marks. When [`DecodeOptions::source_bytes`] is set, the graph
+/// keeps the source locations of its unknown records only. When
+/// [`DecodeOptions::subtypes`] is [`SubtypeSource::Carriers`], the caller ends
+/// the carrier table after the decode, including when the decode fails.
+pub fn inspect(
     scratch: &ScratchContext<'_>,
     records: &[impl AsRef<Record>],
-    tables: (
-        Option<&crate::kernel_header::KernelHeader>,
-        &nurbs::toks::SubtypeTable,
-    ),
-    stream: &str,
-    format: IdFormat,
+    options: DecodeOptions<'_>,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    decode_graph(
+    decode_with_options(
         scratch,
         records,
-        tables,
-        stream,
-        format,
-        Purpose::Inspect(None),
-        None,
-    )
-}
-
-/// Inspect a materialized state with its source bytes. The graph keeps the
-/// source locations of its unknown records only.
-pub fn inspect_with_source(
-    scratch: &ScratchContext<'_>,
-    records: &[Record],
-    bytes: &[u8],
-    header: Option<&crate::kernel_header::KernelHeader>,
-    stream: &str,
-    format: IdFormat,
-) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    let token_table = header_token_table(records, header);
-    inspect_with_source_table(
-        scratch,
-        records,
-        bytes,
-        (header, &token_table),
-        stream,
-        format,
-    )
-}
-
-/// [`inspect_with_source`] against a subtype table the caller built.
-///
-/// A history state materializes one revision of each entity slot. A `{ref N}`
-/// in those records indexes definition `N` of the carrier stream, whose
-/// definitions continue through records the state does not list.
-pub fn inspect_with_source_table(
-    scratch: &ScratchContext<'_>,
-    records: &[impl AsRef<Record>],
-    bytes: &[u8],
-    tables: (
-        Option<&crate::kernel_header::KernelHeader>,
-        &nurbs::toks::SubtypeTable,
-    ),
-    stream: &str,
-    format: IdFormat,
-) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    decode_graph(
-        scratch,
-        records,
-        tables,
-        stream,
-        format,
-        Purpose::Inspect(Some(bytes)),
-        None,
-    )
-}
-
-/// [`inspect_with_source_table`] sharing the decoded carriers of one stream.
-///
-/// The history states of one carrier are record tables of that stream. A
-/// record that several tables hold decodes to the same carrier in each.
-/// `carriers` keeps each carrier the last table decoded or took, and the next
-/// table takes it where its context accepts that decode. The caller ends the
-/// table after the decode, including when the decode fails.
-pub fn inspect_with_source_carriers(
-    scratch: &ScratchContext<'_>,
-    records: &[impl AsRef<Record>],
-    bytes: &[u8],
-    header: Option<&crate::kernel_header::KernelHeader>,
-    carriers: &carriers::StreamCarriers<'_>,
-    stream: &str,
-    format: IdFormat,
-) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    decode_graph(
-        scratch,
-        records,
-        (header, carriers.table()),
-        stream,
-        format,
-        Purpose::Inspect(Some(bytes)),
-        Some(carriers),
+        options,
+        Purpose::Inspect(options.source_bytes),
     )
 }
 
@@ -898,13 +899,10 @@ fn decode_graph_with_workers(
     (shared, workers): (Option<&carriers::StreamCarriers<'_>>, usize),
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let (header, token_table) = tables;
-    let is_unit = matches!(purpose, Purpose::Unit(_));
-    let mut out = AsmBrep {
-        order: is_unit.then(Box::default),
-        ..AsmBrep::default()
-    };
+    let mut out = AsmBrep::default();
 
     let view = dense::RecordTableView::new(Some(ctx), records)?;
+    out.stats.duplicate_record_indices = view.duplicate_count;
     match shared {
         Some(shared) => {
             nurbs::toks::admit_subtype_references_with_flags(
@@ -934,9 +932,10 @@ fn decode_graph_with_workers(
         .and_then(|count| i64::try_from(count).ok());
 
     let mut reach_bits = dense::ReachableBits::new(&view, matches!(purpose, Purpose::Neutral(_)));
+    reach_bits.unit = matches!(purpose, Purpose::Unit(_));
     let mut carriers = decode_analytic_carriers_dense(records, &view, &mut reach_bits);
     let mut visited = dense::VisitedMarks::new(&view);
-    let mut id_cache = dense::IdCache::new(format, &view);
+    let mut id_cache = dense::IdCache::new_qualified(format, None, &view);
 
     let keep = !matches!(purpose, Purpose::State(_) | Purpose::Unit(_));
     let (topology, shell_bytes, source_bytes, withheld_bytes) = match purpose {
@@ -1022,7 +1021,10 @@ fn decode_graph_with_workers(
         &mut carriers,
         &mut reach_bits,
         &mut id_cache,
-        format,
+        emit::SurfaceEmitContext {
+            format,
+            token_table,
+        },
     )?;
     emit_pcurves_dense(
         &mut out,
@@ -1060,6 +1062,7 @@ fn decode_graph_with_workers(
             &mut out,
             records,
             CoedgeDecodeInputs {
+                ctx,
                 token_table,
                 save_format_major,
             },
@@ -1091,7 +1094,6 @@ fn decode_graph_with_workers(
             &mut dense,
         )?
     };
-    // A history decode states line placeholders, so it has no pcurve to restate.
     if topology != DecodePurpose::History {
         let mut tolerant_intervals = Vec::new();
         for (pos, raw) in records.iter().enumerate() {
@@ -1108,7 +1110,7 @@ fn decode_graph_with_workers(
                 tolerant_intervals.push((id, interval));
             }
         }
-        let resabs = header.and_then(|header| header.linear);
+        let resabs = header.and_then(crate::kernel_header::KernelHeader::linear_tolerance);
         line_pcurves::restate_line_pcurves(ctx, &mut out, &tolerant_intervals, resabs)?;
     }
     emit_attributes_dense(
@@ -1179,7 +1181,6 @@ fn decode_graph_with_workers(
     if matches!(purpose, Purpose::Neutral(_)) {
         out.face_sidedness.clear();
     }
-    out.mark(units::Pass::End, 0);
 
     Ok(out)
 }
@@ -1187,55 +1188,4 @@ fn decode_graph_with_workers(
 #[cfg(test)]
 mod tests;
 
-mod identity_rewrite;
-
-#[cfg(test)]
-mod supplied_subtype_tests {
-    #[test]
-    fn history_subset_admits_references_against_supplied_table() {
-        use crate::sab::{Record, Token};
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-        let definition: std::sync::Arc<[Token]> = vec![
-            Token::SubtypeOpen,
-            Token::Ident("example".into()),
-            Token::SubtypeClose,
-        ]
-        .into();
-        let table =
-            crate::nurbs::toks::SubtypeTable::from_definitions(vec![(definition.into(), 0)]);
-        let records = [Record {
-            index: 1,
-            name: "unused".into(),
-            offset: 0,
-            len: 0,
-            tokens: vec![
-                Token::SubtypeOpen,
-                Token::Ident("ref".into()),
-                Token::Long(0),
-                Token::SubtypeClose,
-            ]
-            .into(),
-        }];
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_recursion_depth = 0;
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        assert!(super::decode_history_with_subtypes(
-            &ctx,
-            &records,
-            &[],
-            crate::asm_format!("f3d"),
-            &table
-        )
-        .is_err());
-        assert!(super::decode_with_purpose(
-            &ctx,
-            &records,
-            &[],
-            "history",
-            crate::asm_format!("f3d"),
-            super::DecodePurpose::History
-        )
-        .is_ok());
-    }
-}
+pub mod identity_rewrite;

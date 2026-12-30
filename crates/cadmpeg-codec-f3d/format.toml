@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "f3d"
+name = "Fusion"
+scopes = ["f3d", "f3z", "fusion"]
+codec = "F3dCodec"
+extensions = ["f3d", "f3z"]
+
+[write]
+extensions = ["f3d"]
+binary = true

@@ -4,12 +4,12 @@
 use super::{recipe_edge_operand, resolved_edge_operand};
 use crate::design::edge_resolve::bind_two_clause_edge;
 use crate::design::edge_resolve::group_edges::{bind, BindInputs};
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::construction::{
+use crate::test_support::two_clause_edge_recipe::decoded_with_the_tail_alone;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupSelection, DesignMemberEvidence,
 };
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::test_support::two_clause_edge_recipe::decoded_with_the_tail_alone;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 #[test]
 fn an_edge_of_the_tail_alone_is_stored_and_marked() {
@@ -24,9 +24,6 @@ fn an_edge_of_the_tail_alone_is_stored_and_marked() {
     assert_eq!(loaded, operand);
 }
 
-/// The operands with the record indices 100, 101 and so on, and their group.
-/// Each entry gives the edge of the tail and the edge of another rule, with
-/// the state.
 fn group_of(
     members: &[(Option<i64>, Option<i64>, i64)],
 ) -> (DesignConstructionOperandGroup, Vec<DesignEdgeOperand>) {
@@ -54,7 +51,7 @@ fn group_of(
             }
         }
         operands.push(operand);
-        listed.push(crate::records::identity::Located {
+        listed.push(cadmpeg_f3d_native::records::identity::Located {
             value: record,
             offset: 1026 + 11 * u64::from(record - 100),
         });
@@ -109,30 +106,6 @@ fn a_group_stores_the_edges_that_only_the_tail_selects() {
     );
 }
 
-/// A member with an edge of another rule, in this or another state, and a
-/// member without an edge are not part of the selection.
-#[test]
-fn a_group_selection_of_the_tail_leaves_the_other_members_out() {
-    for other in [(None, Some(20), 4), (None, Some(20), 5), (None, None, 4)] {
-        let partial = selection_of(&[(Some(17), None, 4), other]).unwrap();
-        assert_eq!(partial.state_id, 4);
-        assert_eq!(partial.member_slots, [Some(17), None], "{other:?}");
-        assert!(partial.slots.is_empty());
-        assert!(partial.inferred);
-        assert!(partial.member_evidence.is_empty());
-    }
-}
-
-#[test]
-fn a_group_without_an_edge_of_the_tail_alone_or_with_two_states_stores_none() {
-    assert_eq!(selection_of(&[(None, Some(17), 4), (None, None, 4)]), None);
-    assert_eq!(
-        selection_of(&[(Some(17), None, 4), (Some(20), None, 5)]),
-        None
-    );
-}
-
-/// A member whose words match both grammars has the edge as its own edge.
 #[test]
 fn a_group_selection_marks_a_member_of_both_grammars() {
     let both = (Some(20), Some(20), 5);

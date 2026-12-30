@@ -2,13 +2,18 @@
 //! Directory display attributes and color definitions.
 
 use super::geometry::ProjectionOutcome;
+use super::properties::{attached_properties, attached_property, PropertyRead, PropertyValue};
 use super::{mirror_flag_valid, push_attributed_loss, vertical_text_flag_valid};
 use cadmpeg_ir::unknown::part::Cause;
 
-use crate::directory::{DirectoryEntry, Hierarchy, Subordinate, UseFlag};
+use crate::directory::{
+    negated_sequence, negated_target, negated_text_font, DirectoryEntry, Hierarchy, Subordinate,
+    UseFlag,
+};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TokenValue, TrailingPointerAnalysis};
+use crate::profile::{color_definition_type, line_font_definition_type};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
@@ -17,7 +22,7 @@ use cadmpeg_ir::document::Model;
 use cadmpeg_ir::ids::AppearanceId;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Clone, Copy)]
 struct TextFontDefinition {
@@ -39,57 +44,29 @@ pub(crate) fn standard_color(number: i64) -> Option<Color> {
     Color::new(r, g, b, 1.0)
 }
 
-fn presentation_note(entry: &DirectoryEntry, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
-    super::attributed_note(
-        entry,
-        IgesLossCode::DisplayDataNotProjected,
-        format_args!(
-            "IGES entity type {} form {} display data was not projected: {reason}",
-            entry.entity_type, entry.form
-        ),
-    )
+/// The decoded Definition Levels property whose sequence a level field states as
+/// its negative.
+fn definition_levels<'a>(
+    level: i64,
+    entries: &crate::directory::SeqIndex<&'a DirectoryEntry>,
+    decoded: &BTreeSet<u32>,
+) -> Option<&'a DirectoryEntry> {
+    negated_target(level, entries).filter(|target| {
+        target.entity_type == 406 && target.form == 1 && decoded.contains(&target.sequence)
+    })
 }
 
-/// Pushes the loss of a presentation definition that the projection gives
-/// up for `cause`.
-fn push_presentation_loss(
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    entry: &DirectoryEntry,
-    cause: Cause,
-    reason: &str,
-) {
-    super::give_up(losses, entry, cause, presentation_note(entry, reason));
-}
-
-/// Pushes a presentation loss that gives up no record: a display attribute
-/// of an entity whose record the projection keeps, or the finding of a pass
-/// that only validates a definition whose native record the document keeps.
 fn push_retained_presentation_loss(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     entry: &DirectoryEntry,
     reason: &str,
 ) {
-    losses.push(presentation_note(entry, reason));
-}
-
-fn text_font_definition_pointer_valid(
-    value: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-) -> bool {
-    value
-        .checked_neg()
-        .and_then(|value| u32::try_from(value).ok())
-        .is_some_and(|sequence| {
-            sequence % 2 == 1
-                && entries
-                    .get(&sequence)
-                    .is_some_and(|entry| entry.entity_type == 310 && entry.form == 0)
-        })
+    losses.push(super::LossDomain::DisplayData.note(entry, format_args!("{reason}")));
 }
 
 pub(super) fn general_note_font_valid_for_global_table(
     value: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global_table: GlobalTable,
 ) -> bool {
     let standard = match global_table {
@@ -110,7 +87,7 @@ pub(super) fn general_note_font_valid_for_global_table(
             )
         }
     };
-    standard || text_font_definition_pointer_valid(value, entries)
+    standard || negated_text_font(value, entries)
 }
 
 pub(super) fn new_general_note_font_valid(value: i64) -> bool {
@@ -119,10 +96,9 @@ pub(super) fn new_general_note_font_valid(value: i64) -> bool {
 
 pub(super) fn new_general_note_charset_valid(
     value: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
-    matches!(value, 1 | 1001 | 1002 | 1003 | 2001 | 3001)
-        || text_font_definition_pointer_valid(value, entries)
+    matches!(value, 1 | 1001 | 1002 | 1003 | 2001 | 3001) || negated_text_font(value, entries)
 }
 
 fn line_font_definition_directory_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
@@ -160,36 +136,35 @@ fn directory_line_weight_is_semantic(entry: &DirectoryEntry, global_table: Globa
     !(matches!(global_table, GlobalTable::V4_0) && matches!(entry.entity_type, 124 | 314 | 406))
 }
 
-fn appearance(
-    model: &mut Model,
-    id: AppearanceId,
-    name: Option<String>,
-    color: Color,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    if model.appearances.iter().all(|item| item.id != id) {
+#[derive(Default)]
+struct Colors(HashSet<AppearanceId>);
+
+impl Colors {
+    fn state(
+        &mut self,
+        model: &mut Model,
+        id: &AppearanceId,
+        name: Option<String>,
+        color: Color,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(), CodecError> {
+        if self.0.contains(id) {
+            return Ok(());
+        }
         ctx.charge_entities(1, "iges_geometry_presentation")?;
+        self.0.insert(id.clone());
         model.appearances.push(Appearance {
-            id,
             name,
-            asset_guid: None,
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: Some("IGES color".to_string()),
-            category: None,
-            base_color: Some(color),
-            properties: BTreeMap::new(),
-            textures: Vec::new(),
+            ..Appearance::of_color(id.clone(), "IGES color", color)
         });
+        Ok(())
     }
-    Ok(())
 }
 
 fn text_font_definition(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global_table: GlobalTable,
 ) -> Option<TextFontDefinition> {
     let parameter_end = record.parameter_end();
@@ -205,15 +180,9 @@ fn text_font_definition(
     let supersedes = match record.value(3) {
         None | Some(TokenValue::Omitted) => None,
         Some(TokenValue::Integer(value)) if *value >= 0 => None,
-        Some(TokenValue::Integer(value)) => value
-            .checked_neg()
-            .and_then(|value| u32::try_from(value).ok())
-            .filter(|sequence| sequence % 2 == 1)
-            .filter(|sequence| {
-                entries
-                    .get(sequence)
-                    .is_some_and(|target| target.entity_type == 310 && target.form == 0)
-            }),
+        Some(TokenValue::Integer(value)) => {
+            negated_sequence(*value).filter(|_| negated_text_font(*value, entries))
+        }
         Some(TokenValue::Real(_) | TokenValue::String(_) | TokenValue::Unreadable(_)) => {
             return None
         }
@@ -249,14 +218,15 @@ fn text_font_definition(
     (cursor == parameter_end).then_some(TextFontDefinition { supersedes })
 }
 
-/// What the passes before the presentation pass state.
 #[derive(Clone, Copy)]
 pub(super) struct Earlier<'a> {
-    /// The Directory sequence of each projected record.
     pub(super) sequences: &'a super::geometry::SourceSequences,
-    /// The entities those passes admitted.
     pub(super) admitted: &'a BTreeSet<u32>,
 }
+
+/// The appearance of the Directory color of each admitted Type 106 line
+/// display that has one, by Directory sequence.
+pub(super) type LineColors = BTreeMap<u32, AppearanceId>;
 
 pub(super) fn project(
     ir: &mut CadIr,
@@ -266,15 +236,16 @@ pub(super) fn project(
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
     earlier: &Earlier<'_>,
-) -> Result<ProjectionOutcome, CodecError> {
+) -> Result<(ProjectionOutcome, LineColors), CodecError> {
     let Earlier {
         sequences,
         admitted,
     } = *earlier;
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
+    let mut colors = Colors::default();
     let mut defined = BTreeMap::new();
     let mut text_fonts = BTreeMap::new();
     for entry in directory
@@ -382,7 +353,7 @@ pub(super) fn project(
 
     for entry in directory
         .iter()
-        .filter(|entry| entry.entity_type == 304 && matches!(entry.form, 1 | 2))
+        .filter(|entry| line_font_definition_type(entry.entity_type, entry.form))
     {
         let Some(record) = records.get(&entry.sequence).copied() else {
             push_retained_presentation_loss(&mut losses, entry, "Parameter Data record is missing");
@@ -397,15 +368,12 @@ pub(super) fn project(
             continue;
         }
         let valid = if entry.form == 1 {
-            let template = record
-                .integer(2)
-                .and_then(|value| u32::try_from(value).ok());
+            let template = super::pointer(record, 2);
             matches!(record.integer(1), Some(0 | 1))
                 && template.is_some_and(|sequence| {
-                    sequence % 2 == 1
-                        && entries
-                            .get(&sequence)
-                            .is_some_and(|target| target.entity_type == 308 && target.form == 0)
+                    entries
+                        .get(sequence)
+                        .is_some_and(|target| target.entity_type == 308 && target.form == 0)
                 })
                 && record
                     .number(3)
@@ -445,14 +413,15 @@ pub(super) fn project(
 
     for entry in directory
         .iter()
-        .filter(|entry| entry.entity_type == 314 && entry.form == 0)
+        .filter(|entry| color_definition_type(entry.entity_type, entry.form))
     {
         let Some(record) = records.get(&entry.sequence).copied() else {
-            push_presentation_loss(
+            super::push_domain_loss(
                 &mut losses,
                 entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "Parameter Data record is missing",
+                format_args!("Parameter Data record is missing"),
             );
             continue;
         };
@@ -462,11 +431,12 @@ pub(super) fn project(
                 .filter(|value| (0.0..=100.0).contains(value))
         });
         let [Some(red), Some(green), Some(blue)] = components else {
-            push_presentation_loss(
+            super::push_domain_loss(
                 &mut losses,
                 entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "RGB percentage is outside 0 through 100",
+                format_args!("RGB percentage is outside 0 through 100"),
             );
             continue;
         };
@@ -481,46 +451,73 @@ pub(super) fn project(
             {
                 None
             }
+            Some(crate::parameter::TokenValue::Unreadable(
+                crate::parameter::ParameterDefect::HollerithCountZero,
+            )) => None,
             Some(
                 crate::parameter::TokenValue::Integer(_)
                 | crate::parameter::TokenValue::Real(_)
                 | crate::parameter::TokenValue::Unreadable(_),
             ) => {
-                push_presentation_loss(
+                super::push_domain_loss(
                     &mut losses,
                     entry,
+                    super::LossDomain::DisplayData,
                     Cause::Unreadable,
-                    "optional color name is not a string",
+                    format_args!("optional color name is not a string"),
                 );
                 continue;
             }
         };
-        let directory_valid = entry.status.subordinate() == Some(Subordinate::Independent)
-            && entry.status.use_flag(global.global_table()) == Some(UseFlag::Definition)
-            && entry.color.is_none_or(|color| matches!(color, 0..=8));
-        if !directory_valid {
-            push_presentation_loss(
+        let (Some(subordinate), Some(use_flag)) = (
+            entry.status.subordinate(),
+            entry.status.use_flag(global.global_table()),
+        ) else {
+            super::push_domain_loss(
                 &mut losses,
                 entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "color definition Directory fields are invalid",
+                format_args!("color definition Directory fields are invalid"),
+            );
+            continue;
+        };
+        if !entry.color.is_none_or(|color| matches!(color, 0..=8)) {
+            super::push_domain_loss(
+                &mut losses,
+                entry,
+                super::LossDomain::DisplayData,
+                Cause::Unreadable,
+                format_args!("color definition Directory fields are invalid"),
             );
             continue;
         }
-        let color = Color::new(red / 100.0, green / 100.0, blue / 100.0, 1.0);
-        let Some(color) = color else {
-            push_presentation_loss(
+        if subordinate != Subordinate::Independent || use_flag != UseFlag::Definition {
+            push_attributed_loss(
                 &mut losses,
                 entry,
+                IgesLossCode::DirectoryMetadataNoncanonical,
+                format_args!(
+                    "Directory D{} Type 314 status is not independent definition; color retained",
+                    entry.sequence
+                ),
+            );
+        }
+        let color = Color::new(red / 100.0, green / 100.0, blue / 100.0, 1.0);
+        let Some(color) = color else {
+            super::push_domain_loss(
+                &mut losses,
+                entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "color definition components are outside [0, 100]",
+                format_args!("color definition components are outside [0, 100]"),
             );
             continue;
         };
         defined.insert(entry.sequence, color);
-        appearance(
+        colors.state(
             &mut ir.model,
-            crate::ids::appearance_color(&crate::ids::Stem::directory(entry.sequence)),
+            &crate::ids::appearance_color(&crate::ids::Stem::directory(entry.sequence)),
             name,
             color,
             ctx,
@@ -532,12 +529,11 @@ pub(super) fn project(
         match value.cmp(&0) {
             std::cmp::Ordering::Greater => standard_color(value),
             std::cmp::Ordering::Less => {
-                let sequence = u32::try_from(value.checked_neg()?).ok()?;
-                let entry = entries.get(&sequence)?;
-                if entry.entity_type != 314 || entry.form != 0 {
+                let entry = negated_target(value, &entries)?;
+                if !color_definition_type(entry.entity_type, entry.form) {
                     return None;
                 }
-                defined.get(&sequence).copied()
+                defined.get(&entry.sequence).copied()
             }
             std::cmp::Ordering::Equal => None,
         }
@@ -549,10 +545,7 @@ pub(super) fn project(
         let id = if value > 0 {
             crate::ids::appearance_standard(&crate::ids::Stem::number(value))
         } else {
-            let Some(sequence) = value
-                .checked_neg()
-                .and_then(|value| u32::try_from(value).ok())
-            else {
+            let Some(sequence) = negated_sequence(value) else {
                 return Ok(None);
             };
             crate::ids::appearance_color(&crate::ids::Stem::directory(sequence))
@@ -581,13 +574,7 @@ pub(super) fn project(
             .filter(|level| *level < 0)
             .map(|level| (entry, level))
     }) {
-        let sequence = level.unsigned_abs();
-        if u32::try_from(sequence).ok().is_none_or(|sequence| {
-            !decoded.contains(&sequence)
-                || entries
-                    .get(&sequence)
-                    .is_none_or(|target| target.entity_type != 406 || target.form != 1)
-        }) {
+        if definition_levels(level, &entries, &decoded).is_none() {
             push_retained_presentation_loss(
                 &mut losses,
                 entry,
@@ -611,44 +598,44 @@ pub(super) fn project(
         }
     }
 
-    for index in 0..ir.geometry.bodies.len() {
-        let body_id = ir.geometry.bodies[index].id.clone();
-        let Some((sequence, color_number)) = sequences
-            .body(&body_id)
-            .and_then(|sequence| Some((sequence, entries.get(&sequence)?.color?)))
+    let bodies = ir.geometry.bodies.iter().map(|body| {
+        let target = AppearanceTarget::Body(body.id.clone());
+        (sequences.body(&body.id), crate::ids::Word::Body, target)
+    });
+    let faces = ir.geometry.faces.iter().map(|face| {
+        let target = AppearanceTarget::Face(face.id.clone());
+        (sequences.face(&face.id), crate::ids::Word::Face, target)
+    });
+    for (sequence, word, target) in bodies.chain(faces) {
+        let Some((sequence, color_number)) =
+            sequence.and_then(|sequence| Some((sequence, entries.get(sequence)?.color?)))
         else {
             continue;
         };
-        let Some((appearance_id, color)) = resolve(color_number)? else {
+        let Some((appearance, color)) = resolve(color_number)? else {
             continue;
         };
-        appearance(&mut ir.model, appearance_id.clone(), None, color, ctx)?;
-
+        colors.state(&mut ir.model, &appearance, None, color, ctx)?;
         ctx.charge_entities(1, "iges_geometry_presentation")?;
-        ir.model.appearance_bindings.push(AppearanceBinding {
-            id: crate::ids::appearance_binding(&crate::ids::Stem::word_directory(
-                crate::ids::Word::Body,
-                sequence,
-            )),
-            target: AppearanceTarget::Body(body_id).into(),
-            appearance: appearance_id,
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
-        });
+        ir.model.appearance_bindings.push(AppearanceBinding::new(
+            crate::ids::appearance_binding(&crate::ids::Stem::word_directory(word, sequence)),
+            target,
+            appearance,
+        ));
     }
     for body in &mut ir.geometry.bodies {
         let Some(sequence) = sequences.body(&body.id) else {
             continue;
         };
-        body.visible = entries
-            .get(&sequence)
-            .map(|entry| entry.status.is_visible());
-        match name_property(sequence, &entries, &records, trailing_pointer_analysis) {
-            NameProperty::Conflicting => {
-                if let Some(entry) = entries.get(&sequence) {
+        body.visible = entries.get(sequence).map(|entry| entry.status.is_visible());
+        match attached_property(
+            attached_properties(trailing_pointer_analysis, sequence),
+            15,
+            &entries,
+            &records,
+        ) {
+            PropertyRead::Conflicting => {
+                if let Some(entry) = entries.get(sequence) {
                     push_attributed_loss(
                         &mut losses,
                         entry,
@@ -659,57 +646,51 @@ pub(super) fn project(
                     );
                 }
             }
-            NameProperty::Name(name) => body.name = Some(name.to_owned()),
-            NameProperty::None => {}
+            PropertyRead::Value {
+                value: PropertyValue::Name(name),
+                ..
+            } => body.name = Some(String::from_utf8_lossy(name).into_owned()),
+            _ => {}
         }
     }
     for face in &mut ir.geometry.faces {
         let Some((sequence, entry)) = sequences
             .face(&face.id)
-            .and_then(|sequence| Some((sequence, entries.get(&sequence)?)))
+            .and_then(|sequence| Some((sequence, entries.get(sequence)?)))
             .filter(|(_, entry)| entry.entity_type == 510)
         else {
             continue;
         };
-        match name_property(sequence, &entries, &records, trailing_pointer_analysis) {
-            NameProperty::Conflicting => push_attributed_loss(
+        match attached_property(
+            attached_properties(trailing_pointer_analysis, sequence),
+            15,
+            &entries,
+            &records,
+        ) {
+            PropertyRead::Conflicting => push_attributed_loss(
                 &mut losses,
                 entry,
                 IgesLossCode::FaceNameAmbiguous,
                 format_args!("IGES face D{sequence} has conflicting valid Type 406 Form 15 names"),
             ),
-            NameProperty::Name(name) => face.name = Some(name.to_owned()),
-            NameProperty::None => {}
+            PropertyRead::Value {
+                value: PropertyValue::Name(name),
+                ..
+            } => face.name = Some(String::from_utf8_lossy(name).into_owned()),
+            _ => {}
         }
     }
 
-    for index in 0..ir.geometry.faces.len() {
-        let face_id = ir.geometry.faces[index].id.clone();
-        let Some((sequence, color_number)) = sequences
-            .face(&face_id)
-            .and_then(|sequence| Some((sequence, entries.get(&sequence)?.color?)))
-        else {
-            continue;
-        };
-        let Some((appearance_id, color)) = resolve(color_number)? else {
-            continue;
-        };
-        appearance(&mut ir.model, appearance_id.clone(), None, color, ctx)?;
-
-        ctx.charge_entities(1, "iges_geometry_presentation")?;
-        ir.model.appearance_bindings.push(AppearanceBinding {
-            id: crate::ids::appearance_binding(&crate::ids::Stem::word_directory(
-                crate::ids::Word::Face,
-                sequence,
-            )),
-            target: AppearanceTarget::Face(face_id).into(),
-            appearance: appearance_id,
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
-        });
+    let mut line_colors = LineColors::new();
+    for entry in directory.iter().filter(|entry| {
+        entry.entity_type == 106
+            && super::copious::presentation_form(entry.form)
+            && admitted.contains(&entry.sequence)
+    }) {
+        if let Some((id, color)) = entry.color.map(resolve).transpose()?.flatten() {
+            colors.state(&mut ir.model, &id, None, color, ctx)?;
+            line_colors.insert(entry.sequence, id);
+        }
     }
     carriers::state(
         ir,
@@ -721,55 +702,14 @@ pub(super) fn project(
             sequences,
         },
         &resolve,
+        &mut colors,
         ctx,
         &mut losses,
     )?;
 
-    Ok(ProjectionOutcome { decoded, losses })
+    Ok((ProjectionOutcome { decoded, losses }, line_colors))
 }
 
-/// What the Type 406 Form 15 Name properties of one entity state.
-enum NameProperty<'a> {
-    None,
-    Name(&'a str),
-    Conflicting,
-}
-
-/// The name that the valid Name properties (Type 406 Form 15) in the
-/// property group of the entity of Directory sequence `sequence` state.
-fn name_property<'a>(
-    sequence: u32,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &'a ParameterRecord>,
-    trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
-) -> NameProperty<'a> {
-    let Some(TrailingPointerAnalysis::Unambiguous(groups)) =
-        trailing_pointer_analysis.get(&sequence)
-    else {
-        return NameProperty::None;
-    };
-    let mut names = groups.properties().iter().filter_map(|pointer| {
-        entries
-            .get(pointer)
-            .filter(|entry| entry.entity_type == 406 && entry.form == 15)?;
-        let record = records.get(pointer)?;
-        (record.integer(1) == Some(1))
-            .then(|| record.string(2))
-            .flatten()
-            .filter(|name| !name.is_empty())
-            .filter(|name| {
-                name.iter()
-                    .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
-            })
-            .and_then(|name| std::str::from_utf8(name).ok())
-    });
-    match names.next() {
-        None => NameProperty::None,
-        Some(first) if names.any(|name| name != first) => NameProperty::Conflicting,
-        Some(first) => NameProperty::Name(first),
-    }
-}
-
-mod carriers;
+pub(super) mod carriers;
 #[cfg(test)]
 mod tests;

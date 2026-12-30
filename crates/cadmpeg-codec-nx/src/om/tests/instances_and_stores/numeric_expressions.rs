@@ -1,5 +1,4 @@
 use crate::om::numeric_expressions;
-use crate::om::reference_value::{DirectReference, Tagged28};
 use crate::om::ExpressionUnit;
 use crate::test_support::test_om::global_variable_expressions;
 
@@ -11,28 +10,6 @@ fn expression_declaration_name_for_test(
     bytes: &[u8],
 ) -> Option<crate::om::ExpressionDeclarationName<'_>> {
     crate::om::expression_declaration_name(bytes)
-}
-
-fn references_for_test(
-    bytes: &[u8],
-    base_offset: usize,
-) -> Vec<crate::om::LocatedReference<DirectReference>> {
-    crate::om::references(bytes, base_offset)
-}
-
-fn record_references_for_test(
-    bytes: &[u8],
-    base_offset: usize,
-) -> Vec<crate::om::LocatedReference<DirectReference>> {
-    crate::om::record_references(bytes, base_offset)
-}
-
-fn counted_record_references_for_test(
-    bytes: &[u8],
-    base_offset: usize,
-    record_count: usize,
-) -> Vec<crate::om::LocatedReference<u16>> {
-    crate::om::counted_record_references(bytes, base_offset, record_count)
 }
 
 #[test]
@@ -138,68 +115,30 @@ fn om_numeric_expression_parser_handles_deep_nesting_without_recursion() {
 }
 
 #[test]
-fn om_string_value_requires_marker_length_printability_and_terminator() {
-    let bytes = b"\x66\x32\x03\x0cSKETCH_001\0\x66\x32\x03\x03A\0\x66\x32\x03\x03A\x01";
-    let values = crate::om::string_values(bytes, 100);
-    assert_eq!(values.len(), 2);
-    assert_eq!(values[0].offset, 100);
-    assert_eq!(values[0].value.as_str(), "SKETCH_001");
-    assert_eq!(values[1].value.as_str(), "A");
-}
-
-#[test]
-fn om_tagged_references_preserve_family_value_order_and_bounds() {
-    let bytes = b"\xe0\x12\x34\x56\x78\xca\xbc\xde\xf0\xe0\x01";
-    let references = references_for_test(bytes, 20);
-    assert_eq!(references.len(), 2);
-    assert_eq!(references[0].offset, 20);
+fn om_numeric_expression_evaluates_deep_operator_nesting_past_document_depth() {
+    const DEPTH: usize = 65;
+    let formula = format!("{}1{}", "1-(".repeat(DEPTH), ")".repeat(DEPTH));
+    // 1 - (1 - (1 - ... 1)) with 65 nested subtractions evaluates to 0.0.
     assert_eq!(
-        references[0].value,
-        DirectReference::PersistentHandle(0x1234_5678)
+        evaluate_constant_expression_for_test(&formula).map(cadmpeg_ir::scalar::FiniteReal::get),
+        Some(0.0)
     );
-    assert_eq!(references[1].offset, 25);
-    assert_eq!(
-        references[1].value,
-        DirectReference::Tagged28(Tagged28::try_from(0x0abc_def0).unwrap())
-    );
-}
 
-#[test]
-fn om_counted_record_references_require_a_complete_in_bounds_run() {
-    let bytes = b"\xff\x01\x03\x90\x00\x02\x90\x00\x04\x01\x02\x90\x00\x05";
-    let references = counted_record_references_for_test(bytes, 100, 5);
-    assert_eq!(references.len(), 2);
-    assert_eq!(references[0].offset, 103);
-    assert_eq!(references[0].value, 2);
-    assert_eq!(references[1].value, 4);
-}
-
-#[test]
-fn om_record_references_require_adjacent_persistent_tagged_pairs() {
-    let mut dense = b"ordinary-prefix".to_vec();
-    for value in 1..=8u32 {
-        dense.push(0xe0);
-        dense.extend_from_slice(&value.to_be_bytes());
-        dense.extend_from_slice(&(0xc000_0000 | value).to_be_bytes());
+    // Deep formula gives the exact same IEEE-754 bits as the flat expression via expr_eval.
+    for flat in ["2^0.5", "-2^2", "2^-3^2", "2^3^2", "(-2)^2", "3*4-5/2"] {
+        let deep = format!("{}({flat}){}", "0+(".repeat(DEPTH), ")".repeat(DEPTH));
+        let deep_bits = evaluate_constant_expression_for_test(&deep).map(|v| v.get().to_bits());
+        let flat_bits = evaluate_constant_expression_for_test(flat).map(|v| v.get().to_bits());
+        assert_eq!(deep_bits, flat_bits, "mismatch for {flat}");
+        assert!(flat_bits.is_some(), "expected value for {flat}");
     }
-    let references = record_references_for_test(&dense, 100);
-    assert_eq!(references.len(), 16);
-    assert_eq!(references[0].offset, 115);
 
-    let mut unpaired = dense;
-    unpaired.extend_from_slice(&[0xc0, 0, 0, 2]);
-    assert_eq!(
-        record_references_for_test(&unpaired, 0)
-            .into_iter()
-            .filter(|reference| matches!(reference.value, DirectReference::Tagged28(_)))
-            .count(),
-        8
-    );
-
-    let lone_tagged = [0xc0, 0, 0, 1];
-    assert!(record_references_for_test(&lone_tagged, 0)
-        .into_iter()
-        .all(|reference| !matches!(reference.value, DirectReference::Tagged28(_))));
+    // Domain refusals stay refused both flat and deep.
+    for invalid in ["1/0", "(-2)^0.5"] {
+        assert_eq!(evaluate_constant_expression_for_test(invalid), None);
+        let deep = format!("{}({invalid}){}", "0+(".repeat(DEPTH), ")".repeat(DEPTH));
+        assert_eq!(evaluate_constant_expression_for_test(&deep), None);
+    }
 }
 
 #[test]

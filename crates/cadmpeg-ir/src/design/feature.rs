@@ -27,6 +27,7 @@ use super::ops::dressup::{
     Chamfer, Decal, Dome, Draft, Emboss, EmbossEffect, Fillet, Hole, Offset, OffsetResult,
     ShellFeature, Thicken, Thread,
 };
+use super::ops::fabrication::{CellField, LivingHinge, PlateJoint};
 use super::ops::shared::Joint;
 use super::ops::sheet_metal::SheetMetal;
 use super::ops::surface::{
@@ -39,13 +40,13 @@ use super::selection::{DefinitionRef, SetSelection};
 use crate::design::ids::FeatureId;
 use crate::design::ids::SpreadsheetId;
 use crate::design::ids::{SketchId, SpatialSketchId};
+use crate::ids::TessellationId;
 use crate::ids::{BodyId, Identity, ProductDefinitionId};
 use crate::scalar::{PositiveLength, PositiveReal};
-use crate::tessellation::TessellationId;
 use crate::transform::Transform;
 
 /// A feature of a scope's history.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -110,6 +111,92 @@ pub struct Feature {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Feature, DesignFeature, id);
+
+/// What a feature states beside its operation that has a part in its result.
+/// A writer whose target holds only the operation refuses each one, or names
+/// its loss.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BesideOperation<'a> {
+    /// Operands of the operation that the document does not state.
+    Unstated,
+    /// A placement of the result after the operation.
+    Placement,
+    /// A feature of another scope that defines this one.
+    DrivenBy,
+    /// Participants in an assembly.
+    Assembly,
+    /// Whether redundant splitter boundaries are removed from the result.
+    Refine(bool),
+    /// The Boolean tolerance.
+    FuzzyTolerance(&'a FuzzyTolerance),
+}
+
+impl Feature {
+    /// What the feature states beside the operation of `definition`, its own
+    /// or the one that applies in a configuration. Its suppression and the
+    /// definition that lists it are not among them.
+    pub fn beside_operation<'a>(
+        &'a self,
+        definition: &'a FeatureDefinition,
+    ) -> impl Iterator<Item = BesideOperation<'a>> {
+        let Self {
+            id: _,
+            name: _,
+            suppressed: _,
+            definition: _,
+            placement,
+            component: _,
+            driven_by,
+            unstated,
+            native_ref: _,
+        } = self;
+        let FeatureDefinition {
+            operation: _,
+            assembly,
+            refine,
+            fuzzy_tolerance,
+        } = definition;
+        [
+            unstated.map(|_| BesideOperation::Unstated),
+            placement.as_ref().map(|_| BesideOperation::Placement),
+            driven_by.as_ref().map(|_| BesideOperation::DrivenBy),
+            assembly.as_ref().map(|_| BesideOperation::Assembly),
+            refine.map(BesideOperation::Refine),
+            fuzzy_tolerance
+                .as_ref()
+                .map(BesideOperation::FuzzyTolerance),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// Whether the feature asks for a treatment of its result that a kernel
+    /// does not give by itself: the removal of splitter boundaries, or a
+    /// Boolean tolerance of its own.
+    #[must_use]
+    pub fn treats_its_result(&self) -> bool {
+        let tolerance = self.definition.fuzzy_tolerance.as_ref();
+        self.definition.refine == Some(true)
+            || tolerance.is_some_and(|tolerance| *tolerance != FuzzyTolerance::KernelDefault)
+    }
+
+    /// Whether the feature states that it is suppressed, as a literal.
+    #[must_use]
+    pub const fn is_suppressed(&self) -> bool {
+        matches!(self.suppressed, Some(Dimension::Literal(true)))
+    }
+
+    /// Whether the feature is stateless (§5.4) by its own statement: it is
+    /// suppressed, or its operation cannot change a state.
+    /// [`CadIr::is_stateless`](crate::CadIr::is_stateless) also reads the
+    /// configurations and the parameters.
+    #[must_use]
+    pub fn is_stateless(&self) -> bool {
+        self.is_suppressed() || self.definition.operation.cannot_change_state()
+    }
+}
+
 /// The feature that defines a feature generated in another scope.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -130,7 +217,7 @@ pub enum Driver {
 /// A feature's one operation, the assembly context it runs in, and the
 /// cleanup the source states for its result. On the wire it has no wrapper
 /// level.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -256,6 +343,12 @@ pub enum FeatureOperation {
     TransformBodies(Box<TransformBodies>),
     /// A flex (§6.5).
     Flex(Box<Flex>),
+    /// A field of repeated cells (§6.4).
+    CellField(Box<CellField>),
+    /// A living hinge (§6.4).
+    LivingHinge(Box<LivingHinge>),
+    /// A joint of plates (§6.4).
+    PlateJoint(Box<PlateJoint>),
     /// A move of faces (§6.5).
     MoveFaces(Box<MoveFaces>),
     /// A deletion of faces (§6.5).
@@ -349,6 +442,14 @@ pub enum FeatureOperation {
             deserialize_with = "deserialize_marker"
         )]
         marker: Option<TimelineMarker>,
+        /// What the source states about the feature's geometry, including
+        /// bodies, faces, edges, and sketches. An absent field means unknown.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_geometry"
+        )]
+        geometry: Option<NativeGeometry>,
         /// Options whose meaning is not established.
         #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
         native_options: NativeOptions,
@@ -356,6 +457,18 @@ pub enum FeatureOperation {
         #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
         source_settings: NativeOptions,
     },
+}
+
+/// What the source states about a native feature's geometric result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum NativeGeometry {
+    /// The source states no geometry for the feature.
+    None,
+    /// The source states geometry for the feature that the decoder did not read.
+    Unread,
 }
 
 /// The effect of a timeline item that does not construct or change bodies.
@@ -381,13 +494,14 @@ pub enum TimelineMarker {
 }
 
 impl FeatureOperation {
-    /// An operation kept as its source names it, with no marker and no
-    /// retained option or setting.
+    /// An operation kept as its source names it, with no marker, geometry
+    /// statement, retained option, or setting.
     #[must_use]
     pub const fn native(kind: CodecName) -> Self {
         Self::Native {
             kind,
             marker: None,
+            geometry: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         }
@@ -464,15 +578,84 @@ impl FeatureOperation {
         )
     }
 
-    /// The operation's family: the [`OperationFamily`] whose wire name is
-    /// the operation's `kind`. `Unresolved` states its own family; `Native`
-    /// and `Stored` have none.
-    pub(crate) fn family(&self) -> Option<OperationFamily> {
-        if let Self::Unresolved { family, .. } = self {
-            return Some(*family);
+    /// The operation's family discriminant, or `None` for `Stored` and
+    /// `Native`.
+    #[must_use]
+    pub fn family(&self) -> Option<OperationFamily> {
+        Some(match self {
+            Self::Sketch(_) => OperationFamily::Sketch,
+            Self::SpatialSketch(_) => OperationFamily::SpatialSketch,
+            Self::Spreadsheet(_) => OperationFamily::Spreadsheet,
+            Self::Datum(_) => OperationFamily::Datum,
+            Self::Extrude(_) => OperationFamily::Extrude,
+            Self::Revolve(_) => OperationFamily::Revolve,
+            Self::Sweep(_) => OperationFamily::Sweep,
+            Self::HelicalSweep(_) => OperationFamily::HelicalSweep,
+            Self::Rib(_) => OperationFamily::Rib,
+            Self::Primitive(_) => OperationFamily::Primitive,
+            Self::Loft(_) => OperationFamily::Loft,
+            Self::Fillet(_) => OperationFamily::Fillet,
+            Self::Chamfer(_) => OperationFamily::Chamfer,
+            Self::Shell(_) => OperationFamily::Shell,
+            Self::Draft(_) => OperationFamily::Draft,
+            Self::Thicken(_) => OperationFamily::Thicken,
+            Self::Offset(_) => OperationFamily::Offset,
+            Self::Hole(_) => OperationFamily::Hole,
+            Self::Thread(_) => OperationFamily::Thread,
+            Self::Emboss(_) => OperationFamily::Emboss,
+            Self::Dome(_) => OperationFamily::Dome,
+            Self::Decal(_) => OperationFamily::Decal,
+            Self::Pattern(_) => OperationFamily::Pattern,
+            Self::TemplateInstance(_) => OperationFamily::TemplateInstance,
+            Self::Combine(_) => OperationFamily::Combine,
+            Self::Split(_) => OperationFamily::Split,
+            Self::DeleteBodies(_) => OperationFamily::DeleteBodies,
+            Self::ReverseBodies(_) => OperationFamily::ReverseBodies,
+            Self::Extract(_) => OperationFamily::Extract,
+            Self::TransformBodies(_) => OperationFamily::TransformBodies,
+            Self::Flex(_) => OperationFamily::Flex,
+            Self::MoveFaces(_) => OperationFamily::MoveFaces,
+            Self::DeleteFaces(_) => OperationFamily::DeleteFaces,
+            Self::ReplaceFaces(_) => OperationFamily::ReplaceFaces,
+            Self::Graft(_) => OperationFamily::Graft,
+            Self::Patch(_) => OperationFamily::Patch,
+            Self::Knit(_) => OperationFamily::Knit,
+            Self::Unsew(_) => OperationFamily::Unsew,
+            Self::UnsewFaces(_) => OperationFamily::UnsewFaces,
+            Self::Extend(_) => OperationFamily::Extend,
+            Self::ImplicitSweep(_) => OperationFamily::ImplicitSweep,
+            Self::BoundaryFill(_) => OperationFamily::BoundaryFill,
+            Self::Curve(_) => OperationFamily::Curve,
+            Self::Form(_) => OperationFamily::Form,
+            Self::SheetMetal(_) => OperationFamily::SheetMetal,
+            Self::Mesh(_) => OperationFamily::Mesh,
+            Self::Place(_) => OperationFamily::Place,
+            Self::PlaceSet(_) => OperationFamily::PlaceSet,
+            Self::Joint(_) => OperationFamily::Joint,
+            Self::RigidGroup(_) => OperationFamily::RigidGroup,
+            Self::ComponentPattern(_) => OperationFamily::ComponentPattern,
+            Self::MirrorComponents(_) => OperationFamily::MirrorComponents,
+            Self::CellField(_) => OperationFamily::CellField,
+            Self::LivingHinge(_) => OperationFamily::LivingHinge,
+            Self::PlateJoint(_) => OperationFamily::PlateJoint,
+            Self::MaterialRemoval => OperationFamily::MaterialRemoval,
+            Self::Unresolved { family, .. } => *family,
+            Self::Stored { .. } | Self::Native { .. } => return None,
+        })
+    }
+
+    /// The operation's variant name, derived from [`Self::family`] plus the
+    /// variants without a single family.
+    #[must_use]
+    pub fn variant_name(&self) -> String {
+        match self {
+            Self::Stored { .. } => "Stored".to_owned(),
+            Self::Unresolved { .. } => "Unresolved".to_owned(),
+            Self::Native { .. } => "Native".to_owned(),
+            other => other
+                .family()
+                .map_or_else(|| "Feature".to_owned(), |family| format!("{family:?}")),
         }
-        let wire = crate::hash::finite_json::to_json_value(self).ok()?;
-        cadmpeg_core::serde_erase::from_json_value::<OperationFamily>(wire.get("kind")?).ok()
     }
 }
 
@@ -495,7 +678,7 @@ pub enum StoredOrigin {
 }
 
 /// The link of a frozen copy of geometry to the geometry it copies.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -640,6 +823,12 @@ pub enum OperationFamily {
     TransformBodies,
     /// A flex.
     Flex,
+    /// A field of repeated cells.
+    CellField,
+    /// A living hinge.
+    LivingHinge,
+    /// A joint of plates.
+    PlateJoint,
     /// A move of faces.
     MoveFaces,
     /// A deletion of faces.
@@ -694,6 +883,7 @@ cadmpeg_core::named_optional_field!(deserialize_document<T>, T, "document");
 cadmpeg_core::named_optional_field!(deserialize_driven_by<T>, T, "driven_by");
 cadmpeg_core::named_optional_field!(deserialize_fuzzy_tolerance<T>, T, "fuzzy_tolerance");
 cadmpeg_core::named_optional_field!(deserialize_marker<T>, T, "marker");
+cadmpeg_core::named_optional_field!(deserialize_geometry<T>, T, "geometry");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");
@@ -705,16 +895,20 @@ cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_transform<T>, T, "transform");
 cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 
-/// What an operation states about the body it builds.
 enum Built<Output, Field> {
-    /// A solid output, with its form and its `Boolean`.
     Solid(Output),
-    /// A `Boolean` only.
     Joined(Field),
-    /// A result whose output is unstated.
     Unstated,
-    /// No `Boolean`.
     Absent,
+}
+
+impl<Output, Field> Built<Output, Field> {
+    fn solid(self) -> Option<Output> {
+        match self {
+            Self::Solid(output) => Some(output),
+            Self::Joined(_) | Self::Unstated | Self::Absent => None,
+        }
+    }
 }
 
 /// What `$operation` states about the body it builds, borrowed with
@@ -764,6 +958,9 @@ macro_rules! built {
             | FeatureOperation::Extract(_)
             | FeatureOperation::TransformBodies(_)
             | FeatureOperation::Flex(_)
+            | FeatureOperation::CellField(_)
+            | FeatureOperation::LivingHinge(_)
+            | FeatureOperation::PlateJoint(_)
             | FeatureOperation::MoveFaces(_)
             | FeatureOperation::DeleteFaces(_)
             | FeatureOperation::ReplaceFaces(_)
@@ -808,6 +1005,7 @@ macro_rules! option_field {
             Datum, Extrude, Revolve, Sweep, HelicalSweep, Rib, Primitive, Loft, Fillet, Chamfer,
             Shell, Draft, Thicken, Offset, Hole, Thread, Emboss, Dome, Decal, Pattern,
             TemplateInstance, Combine, Split, DeleteBodies, ReverseBodies, Extract, TransformBodies, Flex,
+            CellField, LivingHinge, PlateJoint,
             MoveFaces, DeleteFaces, ReplaceFaces, Graft, Patch, Knit, Unsew, UnsewFaces, Extend,
             ImplicitSweep, BoundaryFill, Curve, Form, SheetMetal, Mesh, Place, PlaceSet, Joint,
             RigidGroup, ComponentPattern, MirrorComponents,
@@ -834,18 +1032,12 @@ impl FeatureOperation {
     /// that a swept, primitive, or implicit operation builds.
     #[must_use]
     pub fn solid_output(&self) -> Option<&SolidOutput> {
-        match built!(self, &) {
-            Built::Solid(output) => Some(output),
-            Built::Joined(_) | Built::Unstated | Built::Absent => None,
-        }
+        built!(self, &).solid()
     }
 
     /// The output that [`Self::solid_output`] gives, to change it.
     pub fn solid_output_mut(&mut self) -> Option<&mut SolidOutput> {
-        match built!(self, &mut) {
-            Built::Solid(output) => Some(output),
-            Built::Joined(_) | Built::Unstated | Built::Absent => None,
-        }
+        built!(self, &mut).solid()
     }
 
     /// The `Boolean` field of the operation's result.
@@ -898,35 +1090,5 @@ pub fn builds_tool_body(operation: &FeatureOperation) -> Option<bool> {
     }
 }
 
-impl crate::document::Design {
-    /// Every feature definition the design states, with the record that
-    /// states it and the feature it defines: each feature's own, and each
-    /// definition override of a configuration or an arrangement.
-    pub(crate) fn feature_definitions(
-        &self,
-    ) -> impl Iterator<Item = (&str, &str, &FeatureDefinition)> {
-        let overrides = self
-            .configurations
-            .iter()
-            .map(|configuration| (configuration.id.as_str(), &configuration.overrides))
-            .chain(
-                self.arrangements
-                    .iter()
-                    .map(|arrangement| (arrangement.id.as_str(), &arrangement.overrides)),
-            );
-        self.features
-            .iter()
-            .map(|feature| {
-                let id = feature.id.as_str();
-                (id, id, &feature.definition)
-            })
-            .chain(overrides.flat_map(|(holder, overrides)| {
-                overrides
-                    .features
-                    .iter()
-                    .filter_map(move |(feature, state)| {
-                        Some((holder, feature.as_str(), state.definition.as_ref()?))
-                    })
-            }))
-    }
-}
+#[cfg(test)]
+mod tests;

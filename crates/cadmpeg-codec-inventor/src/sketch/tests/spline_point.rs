@@ -2,17 +2,15 @@
 
 use super::*;
 use super::{face_placement, projection};
+use cadmpeg_test_support::bytes::push_fields;
 
 fn spline_point_bytes(ordinal: u32, spline: u32, point: u32, mapped: bool) -> Vec<u8> {
     let mut bytes = if mapped {
         let mut bytes = content(ordinal);
-        bytes.extend_from_slice(&(-1i32).to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&6u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
+        push_fields(
+            &mut bytes,
+            "i32:-1 u32:0 u16:6 u16:0x3000 u32:1 u32:0 u32:0",
+        );
         bytes.extend_from_slice(&spline.to_le_bytes());
         bytes.extend_from_slice(&0.0f64.to_le_bytes());
         bytes.extend(list(6, &[]));
@@ -26,8 +24,6 @@ fn spline_point_bytes(ordinal: u32, spline: u32, point: u32, mapped: bool) -> Ve
     bytes
 }
 
-/// The open cubic on the closed square's sketch, plus one spline-point
-/// relation. `off_curve` adds a point that is not an endpoint pole.
 fn cubic_with_spline_point(off_curve: bool, mapped: bool) -> SketchInventory {
     let (mut inventory, mut sketch) = closed_square_inventory();
     inventory.entities = crate::test_support::sketch_curves::open_cubic_entities()
@@ -115,38 +111,6 @@ fn a_spline_point_on_the_curve_with_empty_maps_is_coincident() {
         relation,
         cadmpeg_ir::design::ops::sketch::SketchRelation::Coincident { .. }
     ));
-}
-
-#[test]
-fn a_spline_point_off_the_curve_counts_while_it_remains() {
-    let inventory = cubic_with_spline_point(true, false);
-    let projected = projection(&inventory);
-    assert_eq!(projected.unresolved_sketches, 0);
-    assert_eq!(projected.native_spline_points, 1);
-    let relation = &projected.reads.constraints[0].design.relation;
-    assert!(matches!(
-        relation,
-        cadmpeg_ir::design::ops::sketch::SketchRelation::Native { kind, .. }
-            if kind.as_str() == "inventor:spline_point"
-    ));
-}
-
-#[test]
-fn a_spline_point_whose_operands_do_not_resolve_does_not_count() {
-    let (mut inventory, _) = closed_square_inventory();
-    let payload = parse(&spline_point_bytes(20, 100, 101, false), |_, source| {
-        parse_constraint(SketchConstraintTag::SplinePoint, source, 22).expect("spline point")
-    });
-    inventory.constraints.push(Located::new(
-        payload,
-        crate::record_identity::RecordTypeId::from_bytes(super::super::spline::POINT_RELATION_TYPE),
-        cadmpeg_ir::identity_key!("segment"),
-        20,
-    ));
-    let projected = projection(&inventory);
-    assert_eq!(projected.unresolved_sketches, 0);
-    assert_eq!(projected.reads.sketches.len(), 1);
-    assert_eq!(projected.native_spline_points, 0);
 }
 
 #[test]

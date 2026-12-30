@@ -9,9 +9,6 @@ use super::projection::stored_thin;
 use crate::reader::id;
 use crate::test_support::review::{decode, edit, members, parameter, validate, wire};
 
-/// A thin extrude over an open line sketch that follows an earlier solid-producing extrude,
-/// with one stored body in the state before the thin feature. `reverse` flips the stored
-/// line and sets `oppositeDirection` together; `missing` removes one thin parameter.
 fn thin_after_producer(
     reverse: bool,
     flip: bool,
@@ -76,7 +73,6 @@ fn thin_after_producer(
     })
 }
 
-/// The design record of the thin extrude.
 fn plate(output: &Value) -> &Value {
     output["design"]["features"]
         .as_array()

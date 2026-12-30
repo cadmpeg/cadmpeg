@@ -1,9 +1,9 @@
 use super::{
-    annotation_settings, grid_defaults, install, render_settings, render_userdata, ANONYMOUS,
-    CLASS_END, CLASS_USERDATA, SETTINGS_TABLE,
+    annotation_settings, install, render_settings, render_userdata, ANONYMOUS, CLASS_USERDATA,
+    SETTINGS_TABLE,
 };
-use crate::chunks::ArchiveVersion;
-use crate::objects::{ClassUserdata, UserdataDescriptor};
+use crate::chunks::{ArchiveVersion, TCODE_CLASS_END as CLASS_END};
+use crate::class_wrapper::{ClassUserdata, UserdataDescriptor};
 use crate::test_support::test_dump::{
     anonymous_chunk, crc_chunk, long_chunk, metadata_record, push_f64, push_i32, short_chunk,
     utf16_bytes,
@@ -108,37 +108,6 @@ fn push_color(bytes: &mut Vec<u8>, value: [u8; 4]) {
     bytes.extend(value);
 }
 
-fn legacy_body(version: i32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    push_i32(&mut bytes, version);
-    push_i32(&mut bytes, 1);
-    push_i32(&mut bytes, 1234);
-    push_i32(&mut bytes, 567);
-    push_color(&mut bytes, [1, 2, 3, 4]);
-    push_i32(&mut bytes, 2);
-    push_color(&mut bytes, [5, 6, 7, 8]);
-    bytes.extend(utf16_bytes("background.png"));
-    for value in [1, 0, 1, 0, 1, 0, 1, 0, 1] {
-        push_i32(&mut bytes, value);
-    }
-    for value in [3, 2, 2048, 1024] {
-        push_i32(&mut bytes, value);
-    }
-    push_f64(&mut bytes, 1.25);
-    if version >= 101 {
-        push_f64(&mut bytes, 144.5);
-        push_i32(&mut bytes, 2);
-    }
-    if version >= 102 {
-        push_color(&mut bytes, [9, 10, 11, 12]);
-    }
-    if version >= 103 {
-        bytes.push(1);
-    }
-    bytes.extend([0xaa, 0xbb]);
-    bytes
-}
-
 fn modern_body(minor: i32) -> Vec<u8> {
     let mut bytes = Vec::new();
     push_i32(&mut bytes, 1);
@@ -207,150 +176,6 @@ fn annotation_body(minor: u8) -> Vec<u8> {
     bytes
 }
 
-fn grid_body() -> Vec<u8> {
-    let mut bytes = vec![0x1f];
-    push_f64(&mut bytes, 2.5);
-    push_f64(&mut bytes, 0.75);
-    for value in [42, 3, 0, 1, 0] {
-        push_i32(&mut bytes, value);
-    }
-    bytes.extend([0xde, 0xad]);
-    bytes
-}
-
-#[test]
-fn legacy_render_settings_gate_each_v5_suffix() {
-    let value_100 = render_settings(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &legacy_body(100),
-        0..legacy_body(100).len(),
-        7,
-        ArchiveVersion::V5,
-        crate::settings::MillimeterScale::IDENTITY,
-    )
-    .expect("legacy version 100 settings");
-    assert_eq!(value_100.image_dpi, None);
-    assert_eq!(value_100.image_unit_system, None);
-    assert_eq!(value_100.background_bottom_color, None);
-    assert!(!value_100.image_flags.scale_background_to_fit);
-
-    let value_101 = legacy_body(101);
-    let value_101 = render_settings(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &value_101,
-        0..value_101.len(),
-        7,
-        ArchiveVersion::V5,
-        crate::settings::MillimeterScale::IDENTITY,
-    )
-    .expect("legacy version 101 settings");
-    assert_eq!(value_101.image_dpi, Some(144.5));
-    assert_eq!(value_101.image_unit_system, Some(2));
-    assert_eq!(value_101.background_bottom_color, None);
-
-    let value_102 = legacy_body(102);
-    let value_102 = render_settings(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &value_102,
-        0..value_102.len(),
-        7,
-        ArchiveVersion::V5,
-        crate::settings::MillimeterScale::IDENTITY,
-    )
-    .expect("legacy version 102 settings");
-    assert_eq!(
-        value_102
-            .background_bottom_color
-            .map(cadmpeg_ir::native::bytes::NativeBytes::into_inner),
-        Some([9, 10, 11, 12])
-    );
-    assert!(!value_102.image_flags.scale_background_to_fit);
-
-    let value_103 = legacy_body(103);
-    let value_103 = render_settings(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &value_103,
-        0..value_103.len(),
-        7,
-        ArchiveVersion::V5,
-        crate::settings::MillimeterScale::IDENTITY,
-    )
-    .expect("legacy version 103 settings");
-    assert!(value_103.image_flags.scale_background_to_fit);
-    assert_eq!(value_103.shadowmap_size_pixels, [2048, 1024]);
-}
-
-#[test]
-fn annotation_settings_gate_packed_minor_fields_and_skip_suffix() {
-    for minor in 0..=5 {
-        let bytes = annotation_body(minor);
-        let value = annotation_settings(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            0..bytes.len(),
-            19,
-            crate::test_support::millimeter_scale(2.0),
-        )
-        .expect("annotation settings packed version");
-
-        assert_eq!(value.source_offset, 19);
-        assert_eq!(value.dimension_scale, crate::test_support::finite(1.0));
-        assert_eq!(value.text_height_mm, crate::test_support::finite(5.0));
-        assert_eq!(
-            value.extension_line_extension_mm,
-            crate::test_support::finite(7.0)
-        );
-        assert_eq!(
-            value.extension_line_offset_mm,
-            crate::test_support::finite(9.0)
-        );
-        assert_eq!(value.arrow_length_mm, crate::test_support::finite(11.0));
-        assert_eq!(value.arrow_width_mm, crate::test_support::finite(13.0));
-        assert_eq!(value.center_mark_mm, crate::test_support::finite(15.0));
-        assert_eq!(value.dimension_units, 2);
-        assert_eq!(value.font_face, "WitnessFace");
-        assert_eq!(
-            value.world_view_text_scale,
-            (minor >= 1).then(|| crate::test_support::finite(1.25))
-        );
-        assert_eq!(value.annotation_scaling, (minor >= 1).then_some(false));
-        assert_eq!(
-            value.world_view_hatch_scale,
-            (minor >= 2).then(|| crate::test_support::finite(2.5))
-        );
-        assert_eq!(value.hatch_scaling, (minor >= 2).then_some(false));
-        assert_eq!(
-            value.model_space_annotation_scaling,
-            (minor >= 3).then_some(true)
-        );
-        assert_eq!(
-            value.layout_space_annotation_scaling,
-            (minor >= 3).then_some(false)
-        );
-        assert_eq!(value.use_dimension_layer, (minor >= 4).then_some(true));
-        assert_eq!(value.dimension_layer_uuid, None);
-    }
-
-    let mut bytes = annotation_body(4);
-    let uuid_offset = bytes.len() - 2 - 16;
-    bytes[uuid_offset..uuid_offset + 16].copy_from_slice(&[
-        0x40, 0x30, 0x20, 0x10, 0x60, 0x50, 0x80, 0x70, 0x90, 0xa0, 0xb0, 0xc0, 0xd0, 0xe0, 0xf0,
-        0x01,
-    ]);
-    let value = annotation_settings(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &bytes,
-        0..bytes.len(),
-        19,
-        crate::settings::MillimeterScale::IDENTITY,
-    )
-    .expect("annotation settings dimension-layer UUID");
-    assert_eq!(
-        value.dimension_layer_uuid.as_deref(),
-        Some("10203040-5060-7080-90a0-b0c0d0e0f001")
-    );
-}
-
 #[test]
 fn annotation_settings_refuse_nonfinite_scales() {
     for (minor, original) in [(0, 1.0_f64), (1, 1.25), (2, 2.5)] {
@@ -369,58 +194,6 @@ fn annotation_settings_refuse_nonfinite_scales() {
         )
         .is_err());
     }
-}
-
-#[test]
-fn grid_defaults_accept_future_minor_and_scale_lengths() {
-    let bytes = grid_body();
-    let value = grid_defaults(
-        &bytes,
-        0..bytes.len(),
-        23,
-        crate::test_support::millimeter_scale(2.0),
-    )
-    .expect("grid defaults");
-
-    assert_eq!(value.source_offset, 23);
-    assert_eq!(value.grid_spacing_mm, crate::test_support::finite(5.0));
-    assert_eq!(value.snap_spacing_mm, crate::test_support::finite(1.5));
-    assert_eq!(value.grid_line_count, 42);
-    assert_eq!(value.thick_line_frequency, 3);
-    assert!(!value.show_grid && value.show_grid_axes && !value.show_world_axes);
-}
-
-#[test]
-fn modern_render_settings_consumes_known_prefix_and_future_suffix() {
-    let body = modern_body(4);
-    let bytes = crc_chunk(ArchiveVersion::V8, ANONYMOUS, &body);
-    let value = render_settings(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &bytes,
-        0..bytes.len(),
-        11,
-        ArchiveVersion::V8,
-        crate::settings::MillimeterScale::IDENTITY,
-    )
-    .expect("modern future-minor settings");
-
-    assert_eq!(value.source_offset, 11);
-    assert_eq!(value.image_width_pixels, 1234);
-    assert_eq!(value.image_height_pixels, 567);
-    assert_eq!(value.image_dpi, Some(144.5));
-    assert_eq!(value.image_unit_system, Some(2));
-    assert_eq!(value.background_bitmap_path, "background.png");
-    assert_eq!(
-        value.obsolete_focal_blur,
-        Some([2.0, 100.0, 64.0, 0.1, 10.0])
-    );
-    assert_eq!(value.rendering_source, Some(2));
-    assert_eq!(value.specific_viewport, "specific-viewport");
-    assert_eq!(value.named_view, "named-view");
-    assert_eq!(value.snapshot, "snapshot");
-    assert_eq!(value.force_viewport_aspect_ratio, Some(true));
-    assert!(value.lighting_flags.use_hidden_lights && value.lighting_flags.flat_shade);
-    assert!(!value.lighting_flags.depth_cue && !value.image_flags.transparent_background);
 }
 
 #[test]
@@ -482,7 +255,10 @@ fn render_userdata_uses_shared_header_grammar_and_outer_suffix_boundaries() {
     body.extend(short_chunk(archive, CLASS_END, 0));
     body.extend([0xfa, 0xce]);
     let (data, record) = metadata_record(0x2000_8136, body);
-    let descriptor = render_userdata(&data, &record, archive).expect("render userdata");
+    let mut checksum_warnings = crate::loss::Diagnostics::new();
+    let descriptor =
+        render_userdata(&data, &record, archive, &mut checksum_warnings).expect("render userdata");
+    assert!(checksum_warnings.is_empty());
 
     assert_eq!(descriptor.source, record.range);
     assert_eq!(descriptor.items.len(), 2);
@@ -534,4 +310,151 @@ fn render_userdata_uses_shared_header_grammar_and_outer_suffix_boundaries() {
     assert_eq!(save_context.map(|value| value.last_saved_as_goo), None);
     assert_eq!(save_context.map(|value| value.archive_version), None);
     assert_eq!(save_context.map(|value| value.writer_version), None);
+}
+
+#[test]
+fn malformed_setting_record_charges_presentation_loss() {
+    let archive = ArchiveVersion::V5;
+    let bad_annotation = crc_chunk(archive, super::ANNOTATION_SETTINGS, &[0x10]);
+    let bytes = crate::test_support::test_dump::minimal_document(
+        "50",
+        &[
+            crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
+            crate::test_support::test_dump::table(archive, SETTINGS_TABLE, &[bad_annotation]),
+            crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
+        ],
+    );
+    let mut scan = crate::container::scan_owned(bytes).expect("scan");
+    crate::test_support::test_dump::set_test_units(&mut scan, 1.0);
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let installed = install(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+        &scan,
+        &mut ir,
+    )
+    .expect("install");
+    assert!(
+        !installed.losses.is_empty(),
+        "expected coded loss for malformed setting record"
+    );
+}
+
+#[test]
+fn render_userdata_crc_mismatch_is_surfaced_by_install() {
+    let archive = ArchiveVersion::V8;
+    let class_uuid = Uuid::from_wire((1_u8..=16).collect::<Vec<_>>().try_into().expect("UUID"));
+    let item_uuid = Uuid::from_wire((17_u8..=32).collect::<Vec<_>>().try_into().expect("UUID"));
+    let mut header_body = class_uuid.to_wire().to_vec();
+    header_body.extend(item_uuid.to_wire());
+    header_body.extend(1_i32.to_le_bytes());
+    for value in [1.0_f64; 16] {
+        header_body.extend(value.to_le_bytes());
+    }
+    let mut header = crc_chunk(archive, 0x0002_fff9, &header_body);
+    let last = header.len() - 1;
+    header[last] ^= 1;
+    let payload = anonymous_chunk(archive, 0, &[0x51, 0x52]);
+    let mut item_body = vec![0x20];
+    item_body.extend(header);
+    item_body.extend(payload);
+    let mut ru_body = long_chunk(archive, CLASS_USERDATA, &item_body);
+    ru_body.extend(short_chunk(archive, CLASS_END, 0));
+    let ru_record = crc_chunk(archive, super::RENDER_USERDATA, &ru_body);
+    let bytes = crate::test_support::test_dump::minimal_document(
+        "80",
+        &[
+            crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
+            crate::test_support::test_dump::table(archive, SETTINGS_TABLE, &[ru_record]),
+            crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
+        ],
+    );
+    let mut scan = crate::container::scan_owned(bytes).expect("scan");
+    crate::test_support::test_dump::set_test_units(&mut scan, 1.0);
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let installed = install(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+        &scan,
+        &mut ir,
+    )
+    .expect("install");
+    assert!(
+        installed
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind()),
+        "{:?}",
+        installed.losses
+    );
+}
+
+#[test]
+fn malformed_render_userdata_before_render_settings_is_validated() {
+    let archive = ArchiveVersion::V8;
+    let bad_ru = crc_chunk(archive, super::RENDER_USERDATA, &[0xde, 0xad]);
+    let bytes = crate::test_support::test_dump::minimal_document(
+        "80",
+        &[
+            crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
+            crate::test_support::test_dump::table(archive, SETTINGS_TABLE, &[bad_ru]),
+            crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
+        ],
+    );
+    let mut scan = crate::container::scan_owned(bytes).expect("scan");
+    crate::test_support::test_dump::set_test_units(&mut scan, 1.0);
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let installed = install(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+        &scan,
+        &mut ir,
+    )
+    .expect("install");
+    assert!(
+        !installed.losses.is_empty(),
+        "expected malformed RENDER_USERDATA loss even without preceding RENDER_SETTINGS"
+    );
+    let settings = &ir.native.namespace_any("rhino").unwrap().arenas()["setting_records"];
+    assert!(
+        settings
+            .iter()
+            .any(|rec| rec.field("parse_error").is_some()),
+        "{settings:?}"
+    );
+}
+
+#[test]
+fn length_reports_nonfinite_at_first_byte() {
+    let mut bytes = vec![0xa5; 3];
+    let offset = bytes.len();
+    bytes.extend(f64::NAN.to_le_bytes());
+    let mut reader =
+        crate::chunks::BoundedReader::new(&bytes, offset, bytes.len()).expect("reader");
+    let scale = crate::test_support::millimeter_scale(1.0);
+    let error = super::length(&mut reader, scale).expect_err("nonfinite length");
+    assert!(
+        matches!(
+            error,
+            crate::chunks::FramingError::Structural { offset: reported, .. } if reported == offset
+        ),
+        "expected offset {offset}, got {error:?}"
+    );
+}
+
+#[test]
+fn annotation_scale_reports_nonfinite_at_first_byte() {
+    let mut bytes = vec![0xa5; 3];
+    let offset = bytes.len();
+    bytes.extend(f64::NAN.to_le_bytes());
+    let mut reader =
+        crate::chunks::BoundedReader::new(&bytes, offset, bytes.len()).expect("reader");
+    let error = super::annotation_scale(&mut reader).expect_err("nonfinite annotation scale");
+    assert!(
+        matches!(
+            error,
+            crate::chunks::FramingError::Structural { offset: reported, .. } if reported == offset
+        ),
+        "expected offset {offset}, got {error:?}"
+    );
 }

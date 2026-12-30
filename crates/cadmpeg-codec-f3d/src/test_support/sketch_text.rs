@@ -16,7 +16,7 @@ pub(crate) struct TextRecordCase {
 }
 
 impl TextRecordCase {
-    pub(crate) fn decode(&self) -> crate::records::sketch_geometry::SketchText {
+    pub(crate) fn decode(&self) -> cadmpeg_f3d_native::records::sketch_geometry::SketchText {
         crate::design::decode::sketch::decode_sketch_text_record(
             self.source_hex.as_ref(),
             "Design/BulkStream.dat",
@@ -25,7 +25,6 @@ impl TextRecordCase {
             self.record_index,
             0,
         )
-        .unwrap()
         .unwrap_or_else(|| panic!("{}", self.label))
     }
 }
@@ -38,16 +37,16 @@ pub(crate) fn text_fixture_records() -> Vec<TextRecordCase> {
     .unwrap()
 }
 
-pub(crate) fn neutral_text_record() -> crate::records::sketch_geometry::SketchText {
+pub(crate) fn neutral_text_record() -> cadmpeg_f3d_native::records::sketch_geometry::SketchText {
     let mut bytes = Vec::new();
-    super::lp_ascii(&mut bytes, "376");
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, "376");
     bytes.extend_from_slice(&20u64.to_le_bytes());
-    super::lp_ascii(&mut bytes, "");
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, "");
     bytes.extend_from_slice(&[0, 1]);
     bytes.extend_from_slice(&2u32.to_le_bytes());
     for (key, value) in [("EntityGenesis", 0u64), ("textex_tag", 20)] {
-        super::lp_ascii(&mut bytes, key);
-        super::lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
+        cadmpeg_test_support::bytes::push_lp(&mut bytes, key);
+        cadmpeg_test_support::bytes::push_lp(&mut bytes, "IntrinsicMetaTypeuint64");
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.push(1);
@@ -84,6 +83,5 @@ pub(crate) fn neutral_text_record() -> crate::records::sketch_geometry::SketchTe
         20,
         20,
     )
-    .unwrap()
     .unwrap()
 }

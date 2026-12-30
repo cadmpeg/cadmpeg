@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
-use cadmpeg_ir::report::check::{Check, Finding};
+use cadmpeg_ir::report::check::{Check, Finding, RuleName};
 use cadmpeg_ir::report::Severity;
 
 use super::{
@@ -18,6 +18,8 @@ use crate::native::{
     StructuralIssueRecord,
 };
 use crate::records::MetaSectionNumber;
+
+const DRAWING_RECORDS: RuleName = cadmpeg_ir::rule_name!("inventor/validate.drawing-records");
 
 pub(crate) fn validate_native(
     ctx: &DecodeContext<'_>,
@@ -38,22 +40,20 @@ pub(crate) fn validate_native(
     let records: Vec<Record> = match namespace.arena_as_for_decode(ctx, "drawing_records") {
         Ok(records) => records,
         Err(error) => {
-            let detail = crate::issue_detail(error.into())?;
-            findings.push(finding(
-                format!("Inventor drawing native records are invalid: {detail}"),
-                None,
-            ));
+            findings.push(error.into_finding(
+                DRAWING_RECORDS,
+                "Inventor drawing native records are invalid",
+            )?);
             return Ok(());
         }
     };
     let tables: Vec<Tables> = match namespace.arena_as_for_decode(ctx, "drawing_reference_tables") {
         Ok(tables) => tables,
         Err(error) => {
-            let detail = crate::issue_detail(error.into())?;
-            findings.push(finding(
-                format!("Inventor drawing reference tables are invalid: {detail}"),
-                None,
-            ));
+            findings.push(error.into_finding(
+                DRAWING_RECORDS,
+                "Inventor drawing reference tables are invalid",
+            )?);
             return Ok(());
         }
     };
@@ -72,12 +72,10 @@ pub(crate) fn validate_native(
             family.type_name(),
         ))
     });
-    let table_meta = cadmpeg_core::decode::unique_index(
-        valid_meta.clone().map(|(token, id, _)| ((token, id), ())),
-    );
-    let record_meta = cadmpeg_core::decode::unique_index(
-        valid_meta.map(|(token, _, family)| ((token, family), ())),
-    );
+    let table_meta =
+        cadmpeg_core::decode::unique_keys(valid_meta.clone().map(|(token, id, _)| (token, id)));
+    let record_meta =
+        cadmpeg_core::decode::unique_keys(valid_meta.map(|(token, _, family)| (token, family)));
     let sections = cadmpeg_core::decode::unique_index(
         sections
             .iter()
@@ -87,13 +85,10 @@ pub(crate) fn validate_native(
     for table in &tables {
         let valid = table.valid(ctx)?
             && table_tokens.insert(table.segment_token.as_str())
-            && matches!(
-                table_meta.get(&(
-                    table.segment_token.as_str(),
-                    table.segment_id.to_string().as_str()
-                )),
-                Some(Some(()))
-            )
+            && table_meta.contains(&(
+                table.segment_token.as_str(),
+                table.segment_id.to_string().as_str(),
+            ))
             && [
                 MetaSectionNumber::Seven,
                 MetaSectionNumber::Eight,
@@ -148,10 +143,7 @@ pub(crate) fn validate_native(
             })
             && links_valid(record)
             && identities.insert((&record.segment_token, record.ordinal))
-            && matches!(
-                record_meta.get(&(record.segment_token.as_str(), record.family.type_name())),
-                Some(Some(()))
-            )
+            && record_meta.contains(&(record.segment_token.as_str(), record.family.type_name()))
             && source
                 .get(&(record.segment_token.as_str(), record.ordinal))
                 .and_then(|frame| *frame)
@@ -171,11 +163,10 @@ pub(crate) fn validate_native(
         match namespace.arena_as_for_decode(ctx, "drawing_metadata_references") {
             Ok(records) => records,
             Err(error) => {
-                let detail = crate::issue_detail(error.into())?;
-                findings.push(finding(
-                    format!("Inventor drawing metadata references are invalid: {detail}"),
-                    None,
-                ));
+                findings.push(error.into_finding(
+                    DRAWING_RECORDS,
+                    "Inventor drawing metadata references are invalid",
+                )?);
                 return Ok(());
             }
         };
@@ -248,11 +239,10 @@ pub(crate) fn validate_native(
         match namespace.arena_as_for_decode(ctx, "drawing_record_issues") {
             Ok(records) => records,
             Err(error) => {
-                let detail = crate::issue_detail(error.into())?;
-                findings.push(finding(
-                    format!("Inventor drawing refusal records are invalid: {detail}"),
-                    None,
-                ));
+                findings.push(error.into_finding(
+                    DRAWING_RECORDS,
+                    "Inventor drawing refusal records are invalid",
+                )?);
                 return Ok(());
             }
         };
@@ -276,7 +266,7 @@ fn family_for_segment(
     segment_id: &str,
     kind: &str,
     registry: &[SegmentRegistryRecord],
-) -> Option<super::Family> {
+) -> Option<crate::rse::Family> {
     let mut matching = registry
         .iter()
         .filter(|entry| entry.segment_id == segment_id);
@@ -284,18 +274,19 @@ fn family_for_segment(
     if matching.next().is_some() {
         return None;
     }
-    let family = super::Family::from_type_name(&entry.type_name)?;
+    let family = crate::rse::Family::from_type_name(&entry.type_name)?;
     (kind == family.type_name()).then_some(family)
 }
 
 fn finding(message: String, entity: Option<String>) -> Finding {
     Finding {
-        related: Vec::new(),
-        check: Check::NativeLinks,
-        rule: cadmpeg_ir::rule_name!("inventor/validate.drawing-records"),
-        severity: Severity::Error,
-        message,
         entity,
+        ..Finding::new(
+            Check::NativeLinks,
+            DRAWING_RECORDS,
+            Severity::Error,
+            message,
+        )
     }
 }
 

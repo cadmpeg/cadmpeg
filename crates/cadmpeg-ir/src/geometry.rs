@@ -7,11 +7,12 @@
 //! entities.
 
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
-use crate::math::{Point3, Vector3};
+use crate::math::Point3;
 use crate::provenance::SourceObjectAssociation;
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
+use crate::scalar::{FinitePoint3, UnitVector3};
 use crate::transform::Transform;
-use crate::units::{FinitePoint3, UnitVector3};
 use analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
     LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
@@ -21,7 +22,7 @@ use intersection_curves::IntcurveSupportContext;
 use legacy_cache::{CacheContractError, FitTolerance, LegacyCache};
 use nurbs::{NurbsCurve, NurbsSurface};
 use pcurve::PcurveGeometry;
-use procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use procedural_curves::ProceduralCurveDefinition;
 use procedural_surfaces::ProceduralSurfaceDefinition;
 use revision_forms::RevisionSurfaceForm;
 use sampled::{PolygonalSurface, PolylineCurve};
@@ -30,7 +31,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub mod blends;
-pub mod carrier_use;
 pub mod curve_offsets;
 pub mod deformable_surfaces;
 pub mod helix;
@@ -48,13 +48,16 @@ pub mod tsplines;
 pub mod variable_blends;
 
 pub mod analytic;
+pub mod isoline;
 pub mod nurbs;
-pub mod parallel;
 pub mod pcurve;
+#[doc(hidden)]
+pub mod periods;
 pub mod placement;
 pub mod revolved;
 pub mod sampled;
 pub mod scaling;
+pub mod section;
 
 /// Checked procedural curve payloads.
 pub mod curve_payloads;
@@ -75,6 +78,75 @@ pub mod surface_payloads;
 // resource-cap: MAX_GEOMETRY_NESTING = 1
 pub const MAX_GEOMETRY_NESTING: usize = 256;
 
+/// The constructor, accessors and wire admission of a placement of an inline
+/// basis carrier.
+macro_rules! placed_carrier {
+    ($placed:ident($basis:ty, $transform:ty) from $wire:ident) => {
+        impl $placed {
+            /// Place a basis, refusing a chain past
+            /// [`MAX_GEOMETRY_NESTING`](crate::geometry::MAX_GEOMETRY_NESTING).
+            ///
+            /// # Errors
+            ///
+            /// Refuses a basis already at the bound, whose placement would
+            /// produce a carrier one deeper than the IR admits.
+            pub fn try_new(
+                basis: Box<$basis>,
+                transform: $transform,
+            ) -> Result<Self, &'static str> {
+                let depth = crate::geometry::depth_above(basis.nesting_depth()).ok_or(concat!(
+                    stringify!($placed),
+                    ".basis nests past the admitted inline basis depth"
+                ))?;
+                Ok(Self {
+                    basis,
+                    transform,
+                    depth,
+                })
+            }
+
+            /// Return the basis.
+            #[must_use]
+            pub const fn basis(&self) -> &$basis {
+                &self.basis
+            }
+
+            /// Return the transform.
+            #[must_use]
+            pub const fn transform(&self) -> &$transform {
+                &self.transform
+            }
+        }
+
+        impl TryFrom<$wire> for $placed {
+            type Error = &'static str;
+            fn try_from(wire: $wire) -> Result<Self, Self::Error> {
+                Self::try_new(wire.basis, wire.transform)
+            }
+        }
+    };
+}
+pub(crate) use placed_carrier;
+
+/// Edits a copy of `value` and stores it, unless the edit refuses.
+fn edit_atomically<T: Clone, E>(
+    value: &mut T,
+    edit: impl FnOnce(&mut T) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut candidate = value.clone();
+    edit(&mut candidate)?;
+    *value = candidate;
+    Ok(())
+}
+
+/// The depth of a carrier over a basis of depth `basis`, or `None` past
+/// [`MAX_GEOMETRY_NESTING`].
+pub(crate) fn depth_above(basis: usize) -> Option<usize> {
+    basis
+        .checked_add(1)
+        .filter(|depth| *depth <= MAX_GEOMETRY_NESTING)
+}
+
 /// Admitted conditional flag shapes in the pre-revision offset-surface layout.
 #[derive(
     Debug,
@@ -88,6 +160,9 @@ pub const MAX_GEOMETRY_NESTING: usize = 256;
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum LegacyExtensionFlags {
     /// The compact `offsur` layout has no extension flag.
     Absent {},
@@ -109,8 +184,6 @@ pub enum LegacyExtensionFlags {
 }
 
 /// Mutually exclusive pre-revision and revision-gated offset layouts.
-// A source states raw scalars; an `OffsetSurfaceConstruction` holds the
-// admitted extension, whose scalars are `FiniteReal` values.
 #[derive(
     Debug,
     Clone,
@@ -122,6 +195,7 @@ pub enum LegacyExtensionFlags {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum OffsetAsm<R = f64> {
     /// Pre-revision record.
     Legacy {
@@ -160,6 +234,7 @@ pub enum OffsetAsm<R = f64> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SolvedSurfaceGeometry {
     /// Infinite plane through `origin` with the given `normal`.
     Plane(PlaneSurface),
@@ -200,10 +275,10 @@ pub enum SolvedSurfaceGeometry {
 }
 
 impl SolvedSurfaceGeometry {
-    /// Placements enclosing the leaf of this carrier's inline basis chain.
-    ///
-    /// [`PlacedSurface`] stores its own depth, so this reads one field and
-    /// building a chain costs one addition per placement.
+    pub(crate) fn is_stated(&self) -> bool {
+        !matches!(self.unplaced(), Self::Unknown { record: None })
+    }
+
     #[must_use]
     pub(crate) const fn nesting_depth(&self) -> usize {
         match self {
@@ -237,6 +312,22 @@ impl SolvedSurfaceGeometry {
         }
     }
 
+    /// Whether this carrier is a sphere or a torus through every placement.
+    /// A face can cover one whole, so a face on it that states no loop closes.
+    #[must_use]
+    pub fn sphere_or_torus(&self) -> bool {
+        match self {
+            Self::Sphere(_) | Self::Torus(_) => true,
+            Self::Transformed(placed) => placed.basis().sphere_or_torus(),
+            Self::Plane(_)
+            | Self::Cylinder(_)
+            | Self::Cone(_)
+            | Self::Nurbs(_)
+            | Self::Polygonal(_)
+            | Self::Unknown { .. } => false,
+        }
+    }
+
     /// A point and the direction of the axis that a cylinder, a cone or a
     /// torus turns about.
     #[must_use]
@@ -256,6 +347,33 @@ impl SolvedSurfaceGeometry {
     }
 }
 
+/// Reduces a carrier to what was read (§3.3) and gives the solved carrier that
+/// replaces it, if any. `cache` is the cache slot of a procedural carrier and
+/// absent for a solved one. `construction` states whether the procedural
+/// construction is dropped, and `held` whether the geometry held besides that
+/// construction needs a dropped record. A procedural carrier whose construction
+/// stays loses its cache where the cache needs a dropped record. One whose
+/// construction is dropped is its cache where the cache needs none, and
+/// `unknown` otherwise. A solved carrier that needs a dropped record is
+/// `unknown`.
+fn released_carrier<S>(
+    cache: Option<&mut Option<S>>,
+    unknown: S,
+    construction: bool,
+    held: bool,
+) -> Option<S> {
+    match cache {
+        Some(cache) if construction => Some(cache.take().filter(|_| !held).unwrap_or(unknown)),
+        Some(cache) => {
+            if held {
+                *cache = None;
+            }
+            None
+        }
+        None => held.then_some(unknown),
+    }
+}
+
 /// Exact affine placement of an inline basis surface.
 ///
 /// `try_new` is the only constructor and refuses a chain deeper than
@@ -264,6 +382,7 @@ impl SolvedSurfaceGeometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "PlacedSurfaceWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PlacedSurface {
     basis: Box<SolvedSurfaceGeometry>,
     transform: Transform,
@@ -281,53 +400,12 @@ struct PlacedSurfaceWire {
     transform: Transform,
 }
 
+placed_carrier!(PlacedSurface(SolvedSurfaceGeometry, Transform) from PlacedSurfaceWire);
+
 impl PlacedSurface {
-    /// Place a basis surface, refusing a chain past [`MAX_GEOMETRY_NESTING`].
-    ///
-    /// # Errors
-    ///
-    /// Refuses a basis already at the bound, whose placement would produce a
-    /// carrier one deeper than the IR admits.
-    pub fn try_new(
-        basis: Box<SolvedSurfaceGeometry>,
-        transform: Transform,
-    ) -> Result<Self, &'static str> {
-        let Some(depth) = basis
-            .nesting_depth()
-            .checked_add(1)
-            .filter(|depth| *depth <= MAX_GEOMETRY_NESTING)
-        else {
-            return Err("PlacedSurface.basis nests past the admitted inline basis depth");
-        };
-        Ok(Self {
-            basis,
-            transform,
-            depth,
-        })
-    }
-
-    /// Return the basis.
-    #[must_use]
-    pub const fn basis(&self) -> &SolvedSurfaceGeometry {
-        &self.basis
-    }
-
-    /// Return the transform.
-    #[must_use]
-    pub const fn transform(&self) -> &Transform {
-        &self.transform
-    }
-
     /// Replace the transform. The basis chain, and so the depth, is unchanged.
     pub const fn set_transform(&mut self, transform: Transform) {
         self.transform = transform;
-    }
-}
-
-impl TryFrom<PlacedSurfaceWire> for PlacedSurface {
-    type Error = &'static str;
-    fn try_from(wire: PlacedSurfaceWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.basis, wire.transform)
     }
 }
 
@@ -343,6 +421,7 @@ impl TryFrom<PlacedSurfaceWire> for PlacedSurface {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SurfaceGeometry {
     /// Exact surface defined by a procedural construction in the same model.
     Procedural {
@@ -371,29 +450,15 @@ impl SurfaceGeometry {
     }
 
     /// States this carrier in the form that holds only what was read
-    /// (§3.3). `construction` states whether its procedural construction is
-    /// dropped, and `held` whether the geometry it holds besides that
-    /// construction needs a dropped record. A procedural carrier whose
-    /// construction stays loses its cache where the cache needs a dropped
-    /// record. One whose construction is dropped is its cache where the cache
-    /// needs none, and `Unknown` otherwise. A solved carrier that needs a
-    /// dropped record is `Unknown`.
+    /// (§3.3), by [`released_carrier`].
     pub(crate) fn release(&mut self, construction: bool, held: bool) {
-        let unknown = || Self::Solved(SolvedSurfaceGeometry::Unknown { record: None });
-        match self {
-            Self::Procedural { cache, .. } if !construction => {
-                if held {
-                    *cache = None;
-                }
-            }
-            Self::Procedural { cache, .. } => {
-                *self = cache
-                    .take()
-                    .filter(|_| !held)
-                    .map_or_else(unknown, Self::Solved);
-            }
-            Self::Solved(_) if held => *self = unknown(),
-            Self::Solved(_) => {}
+        let cache = match self {
+            Self::Procedural { cache, .. } => Some(cache),
+            Self::Solved(_) => None,
+        };
+        let unknown = SolvedSurfaceGeometry::Unknown { record: None };
+        if let Some(solved) = released_carrier(cache, unknown, construction, held) {
+            *self = Self::Solved(solved);
         }
     }
 
@@ -418,9 +483,18 @@ impl SurfaceGeometry {
 }
 
 /// An identified surface carrier.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Surface {
     /// Arena id.
     pub id: SurfaceId,
@@ -435,6 +509,8 @@ pub struct Surface {
     pub source_object: Option<SourceObjectAssociation>,
 }
 
+entity_schema!(Surface, Surface);
+
 /// The analytic or free-form shape of a 3D curve carrier established without a
 /// construction.
 #[derive(
@@ -448,6 +524,7 @@ pub struct Surface {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SolvedCurveGeometry {
     /// Infinite line.
     Line(LineCurve),
@@ -492,10 +569,14 @@ pub enum SolvedCurveGeometry {
 }
 
 impl SolvedCurveGeometry {
-    /// Placements enclosing the leaf of this carrier's inline basis chain.
-    ///
-    /// [`PlacedCurve`] stores its own depth, so this reads one field and
-    /// building a chain costs one addition per placement.
+    pub(crate) fn is_stated(&self) -> bool {
+        let mut geometry = self;
+        while let Self::Transformed(placed) = geometry {
+            geometry = placed.basis();
+        }
+        !matches!(geometry, Self::Unknown { record: None })
+    }
+
     #[must_use]
     pub(crate) const fn nesting_depth(&self) -> usize {
         match self {
@@ -520,12 +601,12 @@ impl SolvedCurveGeometry {
     /// only where both ends evaluate to one point, so a closed edge with no
     /// stored range traverses this interval when its vertex lies at both ends.
     #[must_use]
-    pub fn closed_traversal_range(&self) -> Option<crate::topology::IncreasingParameterInterval> {
+    pub fn closed_traversal_range(&self) -> Option<crate::scalar::IncreasingParameterInterval> {
         match self {
             Self::Circle(_) | Self::Ellipse(_) => {
-                crate::topology::IncreasingParameterInterval::new([0.0, std::f64::consts::TAU])
+                crate::scalar::IncreasingParameterInterval::new([0.0, std::f64::consts::TAU])
             }
-            Self::Nurbs(nurbs) => crate::eval::nurbs_curve_parameter_domain(nurbs),
+            Self::Nurbs(nurbs) => crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs),
             Self::Transformed(placed) => placed.basis().closed_traversal_range(),
             Self::Line(_)
             | Self::Parabola(_)
@@ -541,7 +622,7 @@ impl SolvedCurveGeometry {
     /// repeats with it: a circle, an ellipse or a periodic NURBS curve, at any
     /// placement.
     #[must_use]
-    pub fn period(&self) -> Option<crate::topology::IncreasingParameterInterval> {
+    pub fn period(&self) -> Option<crate::scalar::IncreasingParameterInterval> {
         match self {
             Self::Circle(_) | Self::Ellipse(_) => self.closed_traversal_range(),
             Self::Nurbs(nurbs) if nurbs.periodic() => self.closed_traversal_range(),
@@ -572,6 +653,7 @@ impl SolvedCurveGeometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "PlacedCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PlacedCurve {
     basis: Box<SolvedCurveGeometry>,
     transform: Transform,
@@ -589,53 +671,12 @@ struct PlacedCurveWire {
     transform: Transform,
 }
 
+placed_carrier!(PlacedCurve(SolvedCurveGeometry, Transform) from PlacedCurveWire);
+
 impl PlacedCurve {
-    /// Place a basis curve, refusing a chain past [`MAX_GEOMETRY_NESTING`].
-    ///
-    /// # Errors
-    ///
-    /// Refuses a basis already at the bound, whose placement would produce a
-    /// carrier one deeper than the IR admits.
-    pub fn try_new(
-        basis: Box<SolvedCurveGeometry>,
-        transform: Transform,
-    ) -> Result<Self, &'static str> {
-        let Some(depth) = basis
-            .nesting_depth()
-            .checked_add(1)
-            .filter(|depth| *depth <= MAX_GEOMETRY_NESTING)
-        else {
-            return Err("PlacedCurve.basis nests past the admitted inline basis depth");
-        };
-        Ok(Self {
-            basis,
-            transform,
-            depth,
-        })
-    }
-
-    /// Return the basis.
-    #[must_use]
-    pub const fn basis(&self) -> &SolvedCurveGeometry {
-        &self.basis
-    }
-
-    /// Return the transform.
-    #[must_use]
-    pub const fn transform(&self) -> &Transform {
-        &self.transform
-    }
-
     /// Replace the transform. The basis chain, and so the depth, is unchanged.
     pub const fn set_transform(&mut self, transform: Transform) {
         self.transform = transform;
-    }
-}
-
-impl TryFrom<PlacedCurveWire> for PlacedCurve {
-    type Error = &'static str;
-    fn try_from(wire: PlacedCurveWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.basis, wire.transform)
     }
 }
 
@@ -652,6 +693,7 @@ impl TryFrom<PlacedCurveWire> for PlacedCurve {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum InlineCurve {
     /// Infinite line.
     Line(LineCurve),
@@ -676,7 +718,72 @@ pub enum InlineCurve {
     },
 }
 
+pub(crate) enum CurveLeafMut<'a> {
+    Line(&'a mut LineCurve),
+    Circle(&'a mut CircleCurve),
+    Ellipse(&'a mut EllipseCurve),
+    Parabola(&'a mut ParabolaCurve),
+    Hyperbola(&'a mut HyperbolaCurve),
+    Nurbs(&'a mut NurbsCurve),
+    Polyline(&'a mut PolylineCurve),
+}
+
+pub(crate) enum SurfaceLeafMut<'a> {
+    Plane(&'a mut PlaneSurface),
+    Cylinder(&'a mut CylinderSurface),
+    Cone(&'a mut ConeSurface),
+    Sphere(&'a mut SphereSurface),
+    Torus(&'a mut TorusSurface),
+    Nurbs(&'a mut NurbsSurface),
+    Polygonal(&'a mut PolygonalSurface),
+}
+
+macro_rules! impl_leaf_mut {
+    ($enum:ident -> $leaf:ident { $($variant:ident),* $(,)? }) => {
+        impl $enum {
+            pub(crate) fn leaf_mut(&mut self) -> Option<$leaf<'_>> {
+                Some(match self {
+                    $(Self::$variant(value) => $leaf::$variant(value),)*
+                    _ => return None,
+                })
+            }
+        }
+    };
+}
+
+impl_leaf_mut!(SolvedCurveGeometry -> CurveLeafMut { Line, Circle, Ellipse, Parabola, Hyperbola, Nurbs, Polyline });
+impl_leaf_mut!(InlineCurve -> CurveLeafMut { Line, Circle, Ellipse, Parabola, Hyperbola, Nurbs, Polyline });
+
+macro_rules! impl_open_carrier {
+    ($enum:ident) => {
+        impl $enum {
+            /// Whether the carrier under every placement is a line, parabola,
+            /// or hyperbola, which has no finite domain without a stated range.
+            #[must_use]
+            pub fn is_open(&self) -> bool {
+                matches!(
+                    self.unplaced(),
+                    Self::Line(_) | Self::Parabola(_) | Self::Hyperbola(_)
+                )
+            }
+        }
+    };
+}
+
+impl_open_carrier!(SolvedCurveGeometry);
+impl_open_carrier!(InlineCurve);
+
 impl InlineCurve {
+    /// The carrier under every placement of this one.
+    #[must_use]
+    pub fn unplaced(&self) -> &Self {
+        let mut current = self;
+        while let Self::Transformed { basis, .. } = current {
+            current = basis;
+        }
+        current
+    }
+
     /// The inline form of a solved curve. A degenerate, composite or unknown
     /// curve has none.
     #[must_use]
@@ -713,6 +820,7 @@ impl InlineCurve {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum InlineSurface {
     /// Infinite plane.
     Plane(PlaneSurface),
@@ -736,6 +844,9 @@ pub enum InlineSurface {
         transform: Transform,
     },
 }
+
+impl_leaf_mut!(SolvedSurfaceGeometry -> SurfaceLeafMut { Plane, Cylinder, Cone, Sphere, Torus, Nurbs, Polygonal });
+impl_leaf_mut!(InlineSurface -> SurfaceLeafMut { Plane, Cylinder, Cone, Sphere, Torus, Nurbs, Polygonal });
 
 impl InlineSurface {
     /// The inline form of a solved surface. An unknown surface has none.
@@ -770,6 +881,7 @@ impl InlineSurface {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CurveGeometry {
     /// Exact curve defined by a procedural construction in the same model.
     Procedural {
@@ -798,29 +910,15 @@ impl CurveGeometry {
     }
 
     /// States this carrier in the form that holds only what was read
-    /// (§3.3). `construction` states whether its procedural construction is
-    /// dropped, and `held` whether the geometry it holds besides that
-    /// construction needs a dropped record. A procedural carrier whose
-    /// construction stays loses its cache where the cache needs a dropped
-    /// record. One whose construction is dropped is its cache where the cache
-    /// needs none, and `Unknown` otherwise. A solved carrier that needs a
-    /// dropped record is `Unknown`.
+    /// (§3.3), by [`released_carrier`].
     pub(crate) fn release(&mut self, construction: bool, held: bool) {
-        let unknown = || Self::Solved(SolvedCurveGeometry::Unknown { record: None });
-        match self {
-            Self::Procedural { cache, .. } if !construction => {
-                if held {
-                    *cache = None;
-                }
-            }
-            Self::Procedural { cache, .. } => {
-                *self = cache
-                    .take()
-                    .filter(|_| !held)
-                    .map_or_else(unknown, Self::Solved);
-            }
-            Self::Solved(_) if held => *self = unknown(),
-            Self::Solved(_) => {}
+        let cache = match self {
+            Self::Procedural { cache, .. } => Some(cache),
+            Self::Solved(_) => None,
+        };
+        let unknown = SolvedCurveGeometry::Unknown { record: None };
+        if let Some(solved) = released_carrier(cache, unknown, construction, held) {
+            *self = Self::Solved(solved);
         }
     }
 
@@ -834,12 +932,18 @@ impl CurveGeometry {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) const fn solved_cache_mut(&mut self) -> Option<&mut SolvedCurveGeometry> {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub const fn solved_cache_mut(&mut self) -> Option<&mut SolvedCurveGeometry> {
         match self {
             Self::Procedural { cache, .. } => cache.as_mut(),
             Self::Solved(_) => None,
         }
+    }
+
+    pub(crate) fn read_cache(&self) -> Option<&SolvedCurveGeometry> {
+        self.solved_cache()
+            .filter(|cache| !matches!(cache, SolvedCurveGeometry::Unknown { .. }))
     }
 
     /// Geometry that evaluates this carrier without following a construction.
@@ -856,6 +960,7 @@ impl CurveGeometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[serde(try_from = "Vec<CompositeCurveSegment>")]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CompositeCurveSegments(Vec<CompositeCurveSegment>);
 
 impl TryFrom<Vec<CompositeCurveSegment>> for CompositeCurveSegments {
@@ -896,6 +1001,7 @@ impl<'a> IntoIterator for &'a CompositeCurveSegments {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CompositeCurveSegment {
     /// Referenced child curve carrier.
     pub curve: CurveId,
@@ -912,6 +1018,7 @@ pub struct CompositeCurveSegment {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CompositeCurveTransition {
     /// No positional continuity is asserted.
     Discontinuous,
@@ -923,28 +1030,19 @@ pub enum CompositeCurveTransition {
     ContSameGradientSameCurvature,
 }
 
-/// Derive a stable in-plane reference direction from an axis.
-///
-/// The least-aligned global basis axis is projected onto the plane normal to
-/// `axis`, then normalized. Degenerate axes fall back to global x.
-pub fn derive_reference_direction(axis: Vector3) -> Vector3 {
-    let norm = axis.norm();
-    let axis = if norm.is_finite() && norm != 0.0 {
-        Vector3::new(axis.x / norm, axis.y / norm, axis.z / norm)
-    } else if let Some(unit) =
-        crate::units::FiniteVector3::new(axis).and_then(crate::units::FiniteVector3::unit_nonzero)
-    {
-        unit
-    } else {
-        return Vector3::new(1.0, 0.0, 0.0);
-    };
-    crate::units::reference::shared(axis)
-}
-
 /// A 3D curve carrier.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Curve {
     /// Arena id.
     pub id: CurveId,
@@ -960,7 +1058,7 @@ pub struct Curve {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_carrier_parameter_range"
     )]
-    pub parameter_range: Option<crate::topology::IncreasingParameterInterval>,
+    pub parameter_range: Option<crate::scalar::IncreasingParameterInterval>,
     /// Native source-object identity and effective display metadata.
     #[serde(
         default,
@@ -969,6 +1067,8 @@ pub struct Curve {
     )]
     pub source_object: Option<SourceObjectAssociation>,
 }
+
+entity_schema!(Curve, Curve);
 
 /// Four optional finite parameter bounds retained from one native surface
 /// record.
@@ -979,6 +1079,9 @@ pub struct Curve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "[Option<f64>; 4]", into = "[Option<f64>; 4]")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct RecordBounds([Option<f64>; 4]);
 
 /// A record-bound quartet contained a non-finite value.
@@ -1001,8 +1104,8 @@ impl RecordBounds {
     /// of an admitted interval is finite, so nothing is checked.
     #[must_use]
     pub const fn from_corners(
-        u: crate::topology::IncreasingParameterInterval,
-        v: crate::topology::IncreasingParameterInterval,
+        u: crate::scalar::IncreasingParameterInterval,
+        v: crate::scalar::IncreasingParameterInterval,
     ) -> Self {
         Self([
             Some(u.lower()),
@@ -1022,6 +1125,11 @@ impl RecordBounds {
             Some(third.get()),
             Some(fourth.get()),
         ])
+    }
+
+    #[must_use]
+    pub(crate) fn finite_values(self) -> [Option<FiniteReal>; 4] {
+        self.0.map(|value| value.and_then(FiniteReal::new))
     }
 
     /// Return the admitted quartet. Every present position is finite.
@@ -1049,6 +1157,7 @@ impl From<RecordBounds> for [Option<f64>; 4] {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ProceduralSurface {
     /// Stable construction identity.
     pub id: ProceduralSurfaceId,
@@ -1066,6 +1175,8 @@ pub struct ProceduralSurface {
     )]
     record_bounds: Option<RecordBounds>,
 }
+
+entity_schema!(ProceduralSurface, ProceduralSurface);
 
 impl ProceduralSurface {
     /// Build a procedural surface from its construction definition.
@@ -1157,12 +1268,15 @@ impl ProceduralSurface {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ProceduralCurve {
     /// Stable construction identity.
     pub id: ProceduralCurveId,
     /// Neutral construction definition, which states its own cache contract.
     definition: ProceduralCurveDefinition,
 }
+
+entity_schema!(ProceduralCurve, ProceduralCurve);
 
 impl ProceduralCurve {
     /// The sides of the support context that keep a native parameter curve
@@ -1295,12 +1409,10 @@ pub(crate) struct ProceduralCurveRow {
 }
 
 impl ProceduralSurfaceRow {
-    /// The construction's identity.
     pub(crate) fn id_str(&self) -> &str {
         self.id.as_str()
     }
 
-    /// The row a construction and its carrier state.
     pub(crate) fn new(surface: SurfaceId, procedural: &ProceduralSurface) -> Self {
         Self {
             id: procedural.id.clone(),
@@ -1310,7 +1422,6 @@ impl ProceduralSurfaceRow {
         }
     }
 
-    /// The carrier and the construction this row states.
     pub(crate) fn into_parts(self) -> (SurfaceId, ProceduralSurface) {
         (
             self.surface,
@@ -1320,12 +1431,10 @@ impl ProceduralSurfaceRow {
 }
 
 impl ProceduralCurveRow {
-    /// The construction's identity.
     pub(crate) fn id_str(&self) -> &str {
         self.id.as_str()
     }
 
-    /// The row a construction and its carrier state.
     pub(crate) fn new(curve: CurveId, procedural: &ProceduralCurve) -> Self {
         Self {
             id: procedural.id.clone(),
@@ -1334,7 +1443,6 @@ impl ProceduralCurveRow {
         }
     }
 
-    /// The carrier and the construction this row states.
     pub(crate) fn into_parts(self) -> (CurveId, ProceduralCurve) {
         (
             self.curve,
@@ -1349,10 +1457,9 @@ impl ProceduralCurveRow {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_carrier_parameter_range,
-    crate::topology::IncreasingParameterInterval,
+    crate::scalar::IncreasingParameterInterval,
     "parameter_range"
 );
 cadmpeg_core::named_optional_field!(deserialize_tertiary, bool, "tertiary");
@@ -1386,8 +1493,6 @@ cadmpeg_core::named_optional_field!(deserialize_record_bounds, RecordBounds, "re
 
 mod identity_rewrite;
 
-mod serialization;
-
 mod reversal;
 
 mod support_reversal;
@@ -1398,6 +1503,3 @@ cadmpeg_core::named_optional_field!(
     "record_bounds"
 );
 cadmpeg_core::named_optional_field!(deserialize_self_intersect, bool, "self_intersect");
-
-/// Boundary-based spindle torus sheet selection.
-pub mod torus_sheet;

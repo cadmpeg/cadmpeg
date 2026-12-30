@@ -6,34 +6,38 @@
 //! §15.1 stores the density. A mass and a volume that `PartsLiteData` stores
 //! are the check of that density.
 
+use std::collections::BTreeMap;
+
+use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
+use cadmpeg_container::property_set::value::{Value, ValueHeader, CODE_PAGE_UTF16, VT_LPWSTR};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{
     AttributeId, BodyId, MassPropertiesId, PhysicalMaterialId, ProductDefinitionId,
 };
-use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
+use cadmpeg_ir::physics::{
+    MassProperties, PhysicalMaterial, PhysicsTarget, KG_PER_M3_TO_KG_PER_MM3,
+};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 
 use crate::container::DocStreams;
-use crate::layout::{
-    material_property_entry as entry, material_section_header as section,
-    material_set_header as header,
-};
+use crate::layout::material_set_header as header;
 use crate::loss::SolidEdgeLossCode;
 use crate::sheet_metal;
 
-/// The stream that holds the material property set.
-const STREAM: &str = "\u{5}K4teagxwOttdbfkuIaamtae3Ie";
+pub(crate) const STREAM: &str = "\u{5}K4teagxwOttdbfkuIaamtae3Ie";
 
-/// The property that holds the material name.
 const NAME: u32 = 3;
+const FACE_STYLE: u32 = 20;
+const FACE_STYLE_NAME: &str = "Face Style";
 /// The other named properties of §2.3.
 const PROPERTIES: [(u32, &str); 11] = [
-    (20, "Face Style"),
+    (FACE_STYLE, FACE_STYLE_NAME),
     (21, "Fill Style"),
     (22, "Virtual Style"),
     (24, "Coef. of Thermal Exp"),
@@ -46,31 +50,66 @@ const PROPERTIES: [(u32, &str); 11] = [
     (31, "Elongation"),
 ];
 /// The property type of an IEEE 754 binary64 value.
-const TYPE_REAL: u32 = 5;
-/// The property type of a counted UTF-16LE text.
-const TYPE_TEXT: u32 = 31;
+const TYPE_REAL: u16 = 5;
 
-/// The unit types of a mass and a volume variable of `PartsLiteData`.
 const UNIT_MASS: u32 = 3;
 const UNIT_VOLUME: u32 = 56;
 
-const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
-/// The largest relative difference of two densities that agree.
 const DENSITY_AGREEMENT: f64 = 1.0e-6;
 
-/// The material property set of a document.
 #[derive(Debug, Default)]
 struct Stored {
-    /// The material name; empty where the document selects no material.
     name: String,
-    /// The other named properties, in stored order.
     properties: Vec<(u32, &'static str, AttributeValue)>,
-    /// The named properties whose value does not read.
     unread: Vec<&'static str>,
 }
 
-/// The mass divided by the volume that the variables of `PartsLiteData`
-/// `bytes` state, in kilograms per cubic metre.
+/// The set properties of a stated material that have no neutral field, and
+/// the face style among them.
+#[derive(Debug, Default)]
+pub(crate) struct Untyped {
+    names: Vec<&'static str>,
+    pub(crate) face_style: Option<String>,
+}
+
+impl Untyped {
+    /// Charges the properties that stay attributes only. The face style is
+    /// not one of them when each body of `bodies` is bound to the appearance
+    /// that it names.
+    pub(crate) fn charge(self, bodies: &[BodyId], ir: &CadIr, losses: &mut Vec<LossNote>) {
+        let bound = self.face_style.as_ref().is_some_and(|style| {
+            !bodies.is_empty() && bodies.iter().all(|body| shows_style(ir, body, style))
+        });
+        let names: Vec<_> = self
+            .names
+            .into_iter()
+            .filter(|name| !bound || *name != FACE_STYLE_NAME)
+            .collect();
+        if !names.is_empty() {
+            losses.push(SolidEdgeLossCode::MaterialPropertyUntyped.note(format!(
+                "material properties without a neutral field stay attributes of the material, \
+                 with the stored values: {}",
+                names.join(", ")
+            )));
+        }
+    }
+}
+
+/// Whether `body` is bound to an appearance with the name `style`.
+fn shows_style(ir: &CadIr, body: &BodyId, style: &str) -> bool {
+    ir.model
+        .appearance_bindings
+        .iter()
+        .filter(|binding| {
+            matches!(&binding.target.entity, AppearanceTarget::Body(bound) if bound == body)
+        })
+        .any(|binding| {
+            ir.model.appearances.iter().any(|appearance| {
+                appearance.id == binding.appearance && appearance.name.as_deref() == Some(style)
+            })
+        })
+}
+
 pub(crate) fn mass_per_volume(bytes: &[u8]) -> Option<f64> {
     let mass = variable(bytes, "Mass", UNIT_MASS)?;
     let volume = variable(bytes, "Volume", UNIT_VOLUME)?;
@@ -79,8 +118,6 @@ pub(crate) fn mass_per_volume(bytes: &[u8]) -> Option<f64> {
         .filter(|density| density.is_finite())
 }
 
-/// The value of the one variable record named `name` with the unit type
-/// `unit`; `None` where the stream holds no such record or more than one.
 fn variable(bytes: &[u8], name: &str, unit: u32) -> Option<f64> {
     let units = u32::try_from(name.encode_utf16().count()).ok()?;
     let mut pattern = units.to_le_bytes().to_vec();
@@ -91,7 +128,6 @@ fn variable(bytes: &[u8], name: &str, unit: u32) -> Option<f64> {
         .enumerate()
         .filter(|(_, window)| *window == pattern)
         .filter_map(|(at, _)| {
-            // The record is a zero word, an identifier, then the pattern.
             let zero = View::u32_le_at(bytes, at.checked_sub(8)?)?;
             (zero == 0).then(|| View::f64_le_at(bytes, at + pattern.len()))?
         });
@@ -99,77 +135,85 @@ fn variable(bytes: &[u8], name: &str, unit: u32) -> Option<f64> {
     values.next().is_none().then_some(value)
 }
 
-/// The material property set that `bytes` store.
-fn property_set(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Stored, String> {
-    let truncated = || "the property set is truncated".to_owned();
-    if View::u16_le_at(bytes, header::BYTE_ORDER) != Some(header::BYTE_ORDER_VALUE) {
-        return Err("the stream has no property-set byte-order mark".into());
+fn property_set(
+    ctx: &DecodeContext<'_>,
+    stream: View<'_>,
+) -> Result<Result<Stored, String>, CodecError> {
+    let parsed = match PropertySetStream::read(stream) {
+        Ok(parsed) => parsed,
+        Err(fault) => return Ok(Err(fault.reason().to_owned())),
+    };
+    let Some(first) = parsed.sections().next() else {
+        return Ok(Err("the property set has no sections".into()));
+    };
+    if first.fmtid != header::FORMAT_IDENTIFIER_VALUE {
+        return Ok(Err("the first section is not the material section".into()));
     }
-    let format = bytes
-        .get(header::FORMAT_IDENTIFIER..header::SECTION_OFFSET)
-        .ok_or_else(truncated)?;
-    if format != header::FORMAT_IDENTIFIER_VALUE {
-        return Err("the first section is not the material section".into());
-    }
-    let start = View::u32_le_at(bytes, header::SECTION_OFFSET)
-        .and_then(|offset| usize::try_from(offset).ok())
-        .ok_or_else(truncated)?;
-    let stored = bytes.get(start..).ok_or_else(truncated)?;
-    let count = View::u32_le_at(stored, section::COUNT)
-        .and_then(|count| usize::try_from(count).ok())
-        .ok_or_else(truncated)?;
-    let entries = stored.get(section::LEN..).ok_or_else(truncated)?;
-    if count > entries.len() / entry::LEN {
-        return Err(truncated());
-    }
-    let mut found = Stored::default();
-    let mut named = false;
-    for record in entries.chunks_exact(entry::LEN).take(count) {
-        let id = View::u32_le_at(record, entry::ID).ok_or_else(truncated)?;
-        let at = View::u32_le_at(record, entry::VALUE_OFFSET)
-            .and_then(|offset| usize::try_from(offset).ok())
-            .ok_or_else(truncated)?;
-        if id == NAME {
-            let Some(AttributeValue::String(name)) = value(ctx, stored, at) else {
-                return Err("the material name does not read".into());
-            };
-            found.name = name;
-            named = true;
-        } else if let Some((_, name)) = PROPERTIES.iter().find(|(known, _)| *known == id) {
-            match value(ctx, stored, at) {
-                Some(value) => found.properties.push((id, *name, value)),
-                None => found.unread.push(*name),
+    let section = match Section::read(stream, first.offset) {
+        Ok(section) => section,
+        Err(fault) => return Ok(Err(fault.reason().to_owned())),
+    };
+    let slots = match section.slots(ctx) {
+        Ok(slots) => slots,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => return Ok(Err(error.to_string())),
+    };
+    let mut name: Option<String> = None;
+    let mut name_count = 0_usize;
+    let mut entries: BTreeMap<u32, (&'static str, Option<AttributeValue>)> = BTreeMap::new();
+    for slot in slots.iter() {
+        if slot.id == NAME {
+            name_count += 1;
+            if name_count > 1 {
+                return Ok(Err(
+                    "the property set lists the material name more than once".into(),
+                ));
             }
+            let Some(AttributeValue::String(text)) = value(slot.view) else {
+                return Ok(Err("the material name does not read".into()));
+            };
+            name = Some(text);
+        } else if let Some((_, prop_name)) = PROPERTIES.iter().find(|(known, _)| *known == slot.id)
+        {
+            let decoded = value(slot.view);
+            entries
+                .entry(slot.id)
+                .and_modify(|(_, existing)| *existing = None)
+                .or_insert((*prop_name, decoded));
         }
     }
-    if named {
-        Ok(found)
-    } else {
-        Err("the property set stores no material name".into())
+    let Some(name) = name else {
+        return Ok(Err("the property set stores no material name".into()));
+    };
+    let mut found = Stored {
+        name,
+        properties: Vec::new(),
+        unread: Vec::new(),
+    };
+    for (id, (prop_name, decoded)) in entries {
+        match decoded {
+            Some(value) => found.properties.push((id, prop_name, value)),
+            None => found.unread.push(prop_name),
+        }
     }
+    Ok(Ok(found))
 }
 
-/// The text or real value at `at` of a section.
-fn value(ctx: &DecodeContext<'_>, section: &[u8], at: usize) -> Option<AttributeValue> {
-    let content = section.get(at.checked_add(4)?..)?;
-    match View::u32_le_at(section, at)? {
-        TYPE_REAL => View::f64_le_at(content, 0).and_then(AttributeValue::float),
-        TYPE_TEXT => {
-            let units = usize::try_from(View::u32_le_at(content, 0)?).ok()?;
-            ctx.utf16le_text(
-                content.get(4..)?,
-                units,
-                true,
-                "Solid Edge material property",
-            )
-            .ok()
-            .map(AttributeValue::String)
-        }
+fn value(mut slot: View<'_>) -> Option<AttributeValue> {
+    let header = ValueHeader::read_padded(&mut slot).ok()?;
+    match header.type_code {
+        TYPE_REAL => match Value::read(&mut slot, header.type_code, CODE_PAGE_UTF16).ok()? {
+            Value::Float(real) => AttributeValue::float(real),
+            _ => None,
+        },
+        VT_LPWSTR => match Value::read(&mut slot, header.type_code, CODE_PAGE_UTF16).ok()? {
+            Value::Text(text) => text.decode().ok().map(AttributeValue::String),
+            _ => None,
+        },
         _ => None,
     }
 }
 
-/// Whether `value` states more than an empty text or zero.
 fn is_set(value: &AttributeValue) -> bool {
     match value {
         AttributeValue::String(text) => !text.is_empty(),
@@ -178,7 +222,6 @@ fn is_set(value: &AttributeValue) -> bool {
     }
 }
 
-/// The density of the variable table, in kilograms per cubic metre.
 fn table_density<'a>(
     ctx: &DecodeContext<'a>,
     member: &DocStreams<'_, 'a>,
@@ -193,9 +236,6 @@ fn table_density<'a>(
     }
 }
 
-/// State the material and the density of the document on its design bodies
-/// `bodies`, or on `definition` where no body has the design role.
-/// `mass_per_volume` is the density that the stored mass and volume give.
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
     member: &DocStreams<'_, 'a>,
@@ -204,12 +244,12 @@ pub(crate) fn project<'a>(
     definition: &ProductDefinitionId,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Untyped, CodecError> {
     let Some(stream) = member.stream(STREAM) else {
-        return Ok(());
+        return Ok(Untyped::default());
     };
     let stored = match member.open(ctx, stream) {
-        Ok(stream) => property_set(ctx, stream.window()),
+        Ok(stream) => property_set(ctx, stream)?,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => Err(error.to_string()),
     }
@@ -220,9 +260,9 @@ pub(crate) fn project<'a>(
         Stored::default()
     });
     let density = density(ctx, member, mass_per_volume, &stored, losses)?;
-    let material = material(ctx, stored, ir, losses)?;
+    let (material, untyped) = material(ctx, stored, ir, losses)?;
     if material.is_none() && density.is_none() {
-        return Ok(());
+        return Ok(untyped);
     }
     let targets: Vec<_> = if bodies.is_empty() {
         vec![PhysicsTarget::Definition {
@@ -252,11 +292,9 @@ pub(crate) fn project<'a>(
             material: material.clone(),
         });
     }
-    Ok(())
+    Ok(untyped)
 }
 
-/// The density to state, with a loss where the variable table gives none for
-/// a named material and where the stored mass and volume give another one.
 fn density<'a>(
     ctx: &DecodeContext<'a>,
     member: &DocStreams<'_, 'a>,
@@ -302,14 +340,12 @@ fn density<'a>(
     Ok(density)
 }
 
-/// State the named material and keep its other properties as attributes of
-/// it. `None` where the document names no material.
 fn material(
     ctx: &DecodeContext<'_>,
     stored: Stored,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<Option<PhysicalMaterialId>, CodecError> {
+) -> Result<(Option<PhysicalMaterialId>, Untyped), CodecError> {
     let Stored {
         name,
         properties,
@@ -334,15 +370,19 @@ fn material(
                 set.join(", ")
             )));
         }
-        return Ok(None);
+        return Ok((None, Untyped::default()));
     }
-    if !set.is_empty() {
-        losses.push(SolidEdgeLossCode::MaterialPropertyUntyped.note(format!(
-            "material properties without a neutral field stay attributes of the material, with \
-             the stored values: {}",
-            set.join(", ")
-        )));
-    }
+    let untyped = Untyped {
+        names: set,
+        face_style: properties
+            .iter()
+            .find_map(|(property, _, value)| match value {
+                AttributeValue::String(style) if *property == FACE_STYLE && !style.is_empty() => {
+                    Some(style.clone())
+                }
+                _ => None,
+            }),
+    };
     ctx.charge_entities(
         u64_from_index(properties.len() + 1),
         "project Solid Edge material",
@@ -352,30 +392,28 @@ fn material(
         cadmpeg_ir::identity_key!("root"),
     );
     ir.model.physical_materials.push(PhysicalMaterial {
-        id: id.clone(),
         name: Some(name),
-        density: None,
-        static_friction: None,
-        dynamic_friction: None,
-        restitution: None,
+        ..PhysicalMaterial::new(id.clone())
     });
     for (property, name, value) in properties {
         ir.model.attributes.push(SourceAttribute {
-            id: AttributeId::compose(
-                &cadmpeg_ir::identity_namespace!("solidedge", "model", "material-property"),
-                u64::from(property),
-            ),
-            target: AttributeTarget::Record {
-                arena: cadmpeg_core::nonblank_literal!("physical_materials"),
-                id: id.clone().into(),
-            }
-            .into(),
-            name: name.to_owned(),
             values: vec![Some(value)],
+            ..SourceAttribute::new(
+                AttributeId::compose(
+                    &cadmpeg_ir::identity_namespace!("solidedge", "model", "material-property"),
+                    u64::from(property),
+                ),
+                AttributeTarget::Record {
+                    arena: cadmpeg_core::nonblank_literal!("physical_materials"),
+                    id: id.clone().into(),
+                }
+                .into(),
+                name.to_owned(),
+            )
         });
     }
-    Ok(Some(id))
+    Ok((Some(id), untyped))
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

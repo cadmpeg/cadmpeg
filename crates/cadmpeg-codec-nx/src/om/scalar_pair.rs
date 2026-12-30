@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Closed discriminators for fixed scalar pairs.
 
+const THREE_MEMBER_DISCRIMINATOR: [u8; 15] = [
+    0x0b, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00, 0x03,
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchPairForm {
     Legacy,
@@ -22,15 +26,11 @@ impl SketchPairForm {
             0x08, 0x02, 0x03, 0x01, 0xc0, 0x40, 0x02, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86,
             0x02, 0x00, 0x01,
         ];
-        const THREE_MEMBER: [u8; 15] = [
-            0x0b, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00,
-            0x03,
-        ];
         match self {
             Self::Legacy => &LEGACY,
             Self::Short => &SHORT,
             Self::Extended => &EXTENDED,
-            Self::ThreeMember => &THREE_MEMBER,
+            Self::ThreeMember => &THREE_MEMBER_DISCRIMINATOR,
         }
     }
     pub(super) fn separator_width(self) -> usize {
@@ -50,25 +50,18 @@ pub(crate) enum DatumPairForm {
 impl DatumPairForm {
     pub(super) const ALL: [Self; 2] = [Self::Initial, Self::Continuation];
     pub(super) fn discriminator(self) -> &'static [u8] {
-        const DISCRIMINATORS: [&[u8]; 2] = [
-            &[
-                0x0b, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00,
-                0x03,
-            ],
-            &[
-                0x80, 0x8d, 0x00, 0xff, 0x80, 0x81, 0x01, 0x02, 0x01, 0x00, 0x00, 0x00, 0x87, 0xd7,
-                0x01, 0x01, 0x01, 0x01, 0x02, 0xa5, 0x30, 0x21, 0xa5, 0x30, 0x21, 0x01, 0x00, 0x01,
-                0xaf, 0xff, 0xdf, 0x02, 0x01, 0x02,
-            ],
+        const CONTINUATION: [u8; 34] = [
+            0x80, 0x8d, 0x00, 0xff, 0x80, 0x81, 0x01, 0x02, 0x01, 0x00, 0x00, 0x00, 0x87, 0xd7,
+            0x01, 0x01, 0x01, 0x01, 0x02, 0xa5, 0x30, 0x21, 0xa5, 0x30, 0x21, 0x01, 0x00, 0x01,
+            0xaf, 0xff, 0xdf, 0x02, 0x01, 0x02,
         ];
         match self {
-            Self::Initial => DISCRIMINATORS[0],
-            Self::Continuation => DISCRIMINATORS[1],
+            Self::Initial => &THREE_MEMBER_DISCRIMINATOR,
+            Self::Continuation => &CONTINUATION,
         }
     }
 }
 
-/// Closed framing contract for two scalar atoms.
 pub(crate) trait PairForm: Copy + 'static {
     const ALL_FORMS: &'static [Self];
     fn prefix(self) -> &'static [u8];
@@ -104,11 +97,46 @@ impl PairForm for MixedPairForm {
     }
 }
 
-/// Pair position whose derived atom offsets fit the payload address space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PairPosition<F> {
     form: F,
     offset: u64,
+}
+
+#[derive(serde::Deserialize)]
+struct PairPositionWire {
+    discriminator: cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,
+    payload_offset: u64,
+    value_payload_offsets: [u64; 2],
+}
+
+impl<F: PairForm> serde::Serialize for PairPosition<F> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(serde::Serialize)]
+        struct Ref<'a> {
+            discriminator: cadmpeg_ir::native::bytes::NativeBytes<&'a [u8]>,
+            payload_offset: u64,
+            value_payload_offsets: [u64; 2],
+        }
+        Ref {
+            discriminator: self.discriminator().into(),
+            payload_offset: self.offset(),
+            value_payload_offsets: self.value_offsets(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de, F: PairForm> serde::Deserialize<'de> for PairPosition<F> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = PairPositionWire::deserialize(deserializer)?;
+        Self::from_wire(
+            &wire.discriminator,
+            wire.payload_offset,
+            wire.value_payload_offsets,
+        )
+        .map_err(serde::de::Error::custom)
+    }
 }
 impl<F: PairForm> PairPosition<F> {
     pub(crate) fn new(form: F, offset: u64) -> Option<Self> {

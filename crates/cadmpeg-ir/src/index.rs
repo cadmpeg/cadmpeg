@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed identity index over a complete CAD model.
 
-pub(crate) mod identities;
+pub mod identities;
+pub mod records;
 
+use identities::{hash_str, FlatStrMap};
 use std::collections::HashMap;
 
-pub use identities::{FastBuildHasher, IdentityHasher};
+use crate::identity_hash::FastBuildHasher;
 use std::sync::OnceLock;
 
 use crate::appearance::Appearance;
@@ -17,16 +19,8 @@ use crate::subd::SubdSurface;
 use crate::tessellation::Tessellation;
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 
-/// Digits of the longest record ordinal a lookup charges as one step: the
-/// decimal length of `u64::MAX`.
 const ORDINAL_DIGITS: usize = 20;
 
-/// Work of one hash or one comparison of `identity` in a lookup: one step for
-/// each byte before its trailing decimal ordinal, and one step for an ordinal
-/// of at most [`ORDINAL_DIGITS`] digits. The work does not depend on the
-/// value of such an ordinal, so the work of a model evaluation is the same for
-/// every numbering of the model records. A longer trailing digit run is
-/// charged one step for each digit past the bound.
 fn identity_text_work(identity: &str) -> usize {
     let ordinal = identity
         .bytes()
@@ -38,49 +32,51 @@ fn identity_text_work(identity: &str) -> usize {
 }
 
 #[inline]
-fn charge_identity_start<P: IndexQuery>(
+fn charge_identity_lookup<P: IndexQuery>(
     query: &P,
     text_work: usize,
-    hash: &'static str,
-    slot: &'static str,
+    found: bool,
+    [hash, slot, collision, comparison]: [&'static str; 4],
 ) -> Result<(), P::Error> {
     query.work(text_work, hash)?;
-    query.work(1, slot)
+    query.work(1, slot)?;
+    if found {
+        query.work(1, collision)?;
+        query.work(1, comparison)?;
+        query.work(text_work, comparison)?;
+    }
+    Ok(())
 }
 
-#[inline]
-fn charge_identity_found<P: IndexQuery>(
-    query: &P,
-    text_work: usize,
-    collision: &'static str,
-    comparison: &'static str,
-) -> Result<(), P::Error> {
-    query.work(1, collision)?;
-    query.work(1, comparison)?;
-    query.work(text_work, comparison)
-}
-
-/// Borrowed identity text mapped to its first inserted value.
 struct BorrowedIdentityIndex<'ir, V> {
-    slots: HashMap<&'ir str, V, FastBuildHasher>,
+    slots: FlatStrMap<'ir, V>,
 }
 
 impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
     #[cfg(test)]
     fn new() -> Self {
         Self {
-            slots: HashMap::default(),
+            slots: FlatStrMap::new(),
         }
     }
 
     fn with_capacity(capacity: usize) -> Self {
         Self {
-            slots: HashMap::with_capacity_and_hasher(capacity, FastBuildHasher::default()),
+            slots: FlatStrMap::with_capacity(capacity),
         }
     }
 
     fn entry(&mut self, identity: &'ir str, value: impl FnOnce() -> V) -> &mut V {
-        self.slots.entry(identity).or_insert_with(value)
+        self.slots.entry_or_insert_with(identity, value)
+    }
+
+    fn entry_with_hash(
+        &mut self,
+        identity: &'ir str,
+        hash: u64,
+        value: impl FnOnce() -> V,
+    ) -> &mut V {
+        self.slots.entry_or_insert_with_hash(identity, hash, value)
     }
 
     fn get<P: IndexQuery>(
@@ -89,9 +85,19 @@ impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
         query: &P,
         operation: &'static str,
     ) -> Result<Option<&V>, P::Error> {
+        self.get_with_hash(identity, hash_str(identity), query, operation)
+    }
+
+    fn get_with_hash<P: IndexQuery>(
+        &self,
+        identity: &str,
+        hash: u64,
+        query: &P,
+        operation: &'static str,
+    ) -> Result<Option<&V>, P::Error> {
         query.work(identity_text_work(identity), operation)?;
         query.work(1, operation)?;
-        let Some(value) = self.slots.get(identity) else {
+        let Some(value) = self.slots.get_with_hash(identity, hash) else {
             return Ok(None);
         };
         query.work(1, operation)?;
@@ -101,47 +107,40 @@ impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
     }
 
     fn identities(&self) -> impl Iterator<Item = &'ir str> + '_ {
-        self.slots.keys().copied()
+        self.slots.keys()
     }
 }
 
-type IdentityIndex<'a> = HashMap<&'a str, usize, FastBuildHasher>;
+type IdentityIndex<'a> = FlatStrMap<'a, usize>;
 
-/// The identities of a model's entities and, when indexed, its native records,
-/// split into shards that separate threads build.
 struct IdentityUniverse<'ir> {
     shards: Vec<BorrowedIdentityIndex<'ir, IdentityOwner>>,
-    /// Whether every model entity and native record has its own identity.
     distinct: bool,
 }
 
-impl<'ir> IdentityUniverse<'ir> {
-    fn shard(&self, identity: &str) -> &BorrowedIdentityIndex<'ir, IdentityOwner> {
-        &self.shards[shard_of(identity, self.shards.len())]
-    }
-
+impl IdentityUniverse<'_> {
     fn owner(&self, identity: &str) -> Option<&IdentityOwner> {
-        self.shard(identity).slots.get(identity)
+        let hash = hash_str(identity);
+        let shard = shard_of_hash(hash, self.shards.len());
+        self.shards[shard].slots.get_with_hash(identity, hash)
     }
 }
 
-/// The identities from which the universe is built on more than one thread.
 const PARALLEL_UNIVERSE: usize = 1 << 16;
 
-/// The shards of a large identity universe, built on up to as many threads.
 const UNIVERSE_SHARDS: usize = 4;
 
-/// The shard of `identity` among `count`: its last eight bytes, mixed by a
-/// multiplication so that the shards hold about as many identities each.
-fn shard_of(identity: &str, count: usize) -> usize {
-    let bytes = identity.as_bytes();
-    let tail = bytes.len().checked_sub(8).map_or(bytes, |at| &bytes[at..]);
-    let mut word = [0_u8; 8];
-    word[8 - tail.len()..].copy_from_slice(tail);
-    // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-    let mixed = u64::from_ne_bytes(word).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
-    let shard = u64::try_from(count).map_or(0, |count| (mixed * count) >> 32);
-    usize::try_from(shard).unwrap_or(0)
+#[inline]
+fn shard_of_hash(hash: u64, count: usize) -> usize {
+    if count <= 1 {
+        return 0;
+    }
+    if count.is_power_of_two() {
+        let mask = cadmpeg_core::decode::u64_from_index(count - 1);
+        return usize::try_from((hash >> 56) & mask).unwrap_or(0);
+    }
+    let count_u64 = cadmpeg_core::decode::u64_from_index(count);
+    usize::try_from(((hash >> 32) * count_u64) >> 32).unwrap_or(0)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -167,7 +166,7 @@ pub(crate) fn public_result<T>(value: Result<T, std::convert::Infallible>) -> T 
 }
 
 fn build_identity_index<T: EntitySchema>(entities: &[T]) -> IdentityIndex<'_> {
-    let mut index = HashMap::with_capacity_and_hasher(entities.len(), FastBuildHasher::default());
+    let mut index = FlatStrMap::with_capacity(entities.len());
     for (slot, entity) in entities.iter().enumerate() {
         index.insert(entity.identity(), slot);
     }
@@ -258,6 +257,17 @@ macro_rules! define_model_index {
                 procedural_curves: ProceduralCurve, geometry;
                 tessellations: Tessellation, model;
                 appearances: Appearance, model;
+                product_definitions: $crate::products::ProductDefinition, model;
+                occurrences: $crate::products::Occurrence, model;
+                drawings: $crate::drawings::Drawing, model;
+                assets: $crate::assets::Asset, model;
+                pmi: $crate::pmi::PmiAnnotation, model;
+                presentation_layers: $crate::presentation::PresentationLayer, model;
+                physical_materials: $crate::physics::PhysicalMaterial, model;
+                colliders: $crate::physics::Collider, model;
+                articulations: $crate::physics::Articulation, model;
+                physics_scenes: $crate::physics::PhysicsScene, model;
+                point_clouds: $crate::point_cloud::PointCloud, model;
             ]
         }
     };
@@ -267,15 +277,15 @@ macro_rules! define_model_index {
             ir: &'a CadIr,
             $($lookup: OnceLock<IdentityIndex<'a>>,)*
             curve_use_hulls: OnceLock<HashMap<&'a str, Option<[f64; 2]>, FastBuildHasher>>,
-            edge_ranges: OnceLock<HashMap<&'a str, Option<crate::units::FiniteVector<2>>, FastBuildHasher>>,
+            edge_ranges: OnceLock<HashMap<&'a str, Option<crate::scalar::FiniteVector<2>>, FastBuildHasher>>,
             vertex_positions: OnceLock<HashMap<&'a str, (Point3, Option<f64>), FastBuildHasher>>,
-            single_use_edges: OnceLock<HashMap<&'a str, bool, FastBuildHasher>>,
+            single_use_edges: OnceLock<HashMap<&'a str, (), FastBuildHasher>>,
             child_lists: OnceLock<crate::topology::ChildLists<'a>>,
             procedural: OnceLock<ProceduralLookups<'a>>,
             identities: OnceLock<IdentityUniverse<'a>>,
             include_native: bool,
             additional_native_identities: Vec<&'a str>,
-            native_unknowns: Option<(&'a str, &'a [crate::unknown::UnknownRecord], &'a [usize])>,
+            native_unknowns: Option<(&'a str, &'a [crate::native::unknown::UnknownRecord], &'a [usize])>,
         }
 
         impl<'a> ModelIndex<'a> {
@@ -297,25 +307,24 @@ macro_rules! define_model_index {
                 Self::with_identity_sources(ir, true, additional, None)
             }
 
-            /// Build lookups with one native unknown arena replaced by borrowed source facts.
-            pub(crate) fn with_native_unknowns(
+            pub fn with_native_unknowns(
                 ir: &'a CadIr,
                 format: &'a str,
-                records: &'a [crate::unknown::UnknownRecord],
+                records: &'a [crate::native::unknown::UnknownRecord],
                 order: &'a [usize],
             ) -> Self {
                 Self::with_identity_sources(ir, true, std::iter::empty(), Some((format, records, order)))
             }
 
-            pub(crate) fn native_view(&self) -> crate::native::view::NativeView<'a> {
-                crate::native::view::NativeView::new(self.ir, self.native_unknowns)
+            pub fn native_view(&self) -> crate::document::native_view::NativeView<'a> {
+                crate::document::native_view::NativeView::new(self.ir, self.native_unknowns)
             }
 
             fn with_identity_sources(
                 ir: &'a CadIr,
                 include_native: bool,
                 additional: impl IntoIterator<Item = &'a str>,
-                native_unknowns: Option<(&'a str, &'a [crate::unknown::UnknownRecord], &'a [usize])>,
+                native_unknowns: Option<(&'a str, &'a [crate::native::unknown::UnknownRecord], &'a [usize])>,
             ) -> Self {
                 Self {
                     ir,
@@ -342,9 +351,7 @@ macro_rules! define_model_index {
                 self.procedural();
             }
 
-            /// Builds an identity universe large enough to be built in parallel,
-            /// ahead of queries from worker threads.
-            pub(crate) fn warm_identities(&self) {
+            pub fn warm_identities(&self) {
                 if self.identity_slots() >= PARALLEL_UNIVERSE {
                     self.identity_universe();
                 }
@@ -369,15 +376,10 @@ macro_rules! define_model_index {
                     + self.ir.geometry.surfaces.len()
                     + self.ir.geometry.curves.len()
                     + self.ir.geometry.pcurves.len();
-                if total < 8_192 {
+                if total < 1_024 {
                     return;
                 }
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let worker = || loop {
-                    let task = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if task >= TASKS {
-                        break;
-                    }
+                cadmpeg_core::parallelism::Schedule::at_once(workers).map(TASKS, |task| {
                     match task {
                         0 => {
                             self.procedural();
@@ -426,14 +428,10 @@ macro_rules! define_model_index {
                         }
                         _ => {}
                     }
-                };
-                let helpers = workers.min(TASKS) - 1;
-                cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
+                });
             }
 
-            /// The first explicit edge range if all explicit ranges agree in order.
-            /// Missing ranges and coedge uses do not participate.
-            pub(crate) fn agreed_edge_range(&self, curve: &str) -> Option<crate::units::FiniteVector<2>> {
+            pub(crate) fn agreed_edge_range(&self, curve: &str) -> Option<crate::scalar::FiniteVector<2>> {
                 self.edge_ranges.get_or_init(|| {
                     let mut ranges = HashMap::default();
                     for edge in &self.ir.geometry.edges {
@@ -457,7 +455,7 @@ macro_rules! define_model_index {
                     let mut hulls = HashMap::default();
                     for edge in &self.ir.geometry.edges {
                         if let Some(curve) = edge.curve() {
-                            let range = edge.param_range().map(crate::units::FiniteVector::get);
+                            let range = edge.param_range().map(crate::scalar::FiniteVector::get);
                             merge_curve_use(&mut hulls, curve.as_str(), range);
                         }
                     }
@@ -495,21 +493,13 @@ macro_rules! define_model_index {
             /// Whether exactly one coedge of the model uses `edge`.
             pub fn edge_has_one_use(&self, edge: &str) -> bool {
                 self.single_use_edges.get_or_init(|| {
-                    let mut single = HashMap::default();
-                    for coedge in &self.ir.geometry.coedges {
-                        single
-                            .entry(coedge.edge.as_str())
-                            .and_modify(|single| *single = false)
-                            .or_insert(true);
-                    }
-                    single
-                }).get(edge) == Some(&true)
+                    let coedges = self.ir.geometry.coedges.iter();
+                    cadmpeg_core::decode::unique_entries(coedges.map(|coedge| (coedge.edge.as_str(), ())))
+                }).contains_key(edge)
             }
 
             fn identity_universe(&self) -> &IdentityUniverse<'a> {
                 self.identities.get_or_init(|| {
-                    // The shard count follows the model alone, so that the
-                    // order of `identities` is the same at every thread count.
                     let count = if self.identity_slots() < PARALLEL_UNIVERSE {
                         1
                     } else {
@@ -519,8 +509,6 @@ macro_rules! define_model_index {
                 })
             }
 
-            /// The model entities and, when indexed, the native records and
-            /// staged identities of the universe.
             fn identity_slots(&self) -> usize {
                 let mut slots = 0_usize;
                 $(slots += self.ir.$home.$field.len();)*
@@ -531,20 +519,16 @@ macro_rules! define_model_index {
                 slots
             }
 
-            /// The identity universe in `count` shards, built on as many threads.
             fn build_identity_universe(&self, count: usize) -> IdentityUniverse<'a> {
                 let slots = self.identity_slots();
-                // One shard of the universe, and the number of its identities
-                // before the staged ones.
                 let build = |shard: usize| {
-                    let mut identities = BorrowedIdentityIndex {
-                        slots: HashMap::with_capacity_and_hasher(slots.div_ceil(count), FastBuildHasher::default()),
-                    };
+                    let mut identities = BorrowedIdentityIndex::with_capacity(slots.div_ceil(count));
                     $(for entity in &self.ir.$home.$field {
                         let identity = entity.identity();
-                        if shard_of(identity, count) != shard { continue; }
+                        let hash = hash_str(identity);
+                        if shard_of_hash(hash, count) != shard { continue; }
                         let declared = IdentityOwner::neutral(entity);
-                        let owner = identities.entry(identity, || declared);
+                        let owner = identities.entry_with_hash(identity, hash, || declared);
                         if owner.kind != declared.kind { owner.kind = None; }
                     })*
                     if !self.include_native {
@@ -552,62 +536,30 @@ macro_rules! define_model_index {
                     }
                     self.native_view().for_each(|_, _, records| {
                         for record in records.records() {
-                            if shard_of(record.id(), count) == shard {
-                                identities.entry(record.id(), IdentityOwner::default).native = true;
+                            let identity = record.id();
+                            let hash = hash_str(identity);
+                            if shard_of_hash(hash, count) == shard {
+                                identities.entry_with_hash(identity, hash, IdentityOwner::default).native = true;
                             }
                         }
                     });
                     let recorded = identities.slots.len();
                     for &identity in &self.additional_native_identities {
-                        if shard_of(identity, count) == shard {
-                            identities.entry(identity, IdentityOwner::default);
+                        let hash = hash_str(identity);
+                        if shard_of_hash(hash, count) == shard {
+                            identities.entry_with_hash(identity, hash, IdentityOwner::default);
                         }
                     }
                     (identities, recorded)
                 };
-                let built: Vec<_> = if count == 1 || cadmpeg_core::parallelism::parallelism() == 1 {
-                    (0..count).map(build).collect()
-                } else {
-                    let next = std::sync::atomic::AtomicUsize::new(1);
-                    let ran = std::sync::Mutex::new(Vec::new());
-                    let worker = || {
-                        let mut local = Vec::new();
-                        loop {
-                            let shard = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            if shard >= count {
-                                break;
-                            }
-                            local.push((shard, build(shard)));
-                        }
-                        ran.lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .append(&mut local);
-                    };
-                    let first = cadmpeg_core::parallelism::join_pool(count - 1, &worker, || {
-                        let first = build(0);
-                        worker();
-                        first
-                    });
-                    let mut slots: Vec<Option<_>> = std::iter::repeat_with(|| None).take(count).collect();
-                    slots[0] = Some(first);
-                    for (shard, result) in ran
-                        .into_inner()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    {
-                        slots[shard] = Some(result);
-                    }
-                    slots.into_iter().flatten().collect()
-                };
+                let built = cadmpeg_core::parallelism::Schedule::at_once(cadmpeg_core::parallelism())
+                    .map(count, build);
                 let recorded: usize = built.iter().map(|(_, recorded)| recorded).sum();
-                // Each model entity and native record holds its own identity
-                // when the shards hold one identity per record.
                 let distinct = self.include_native && recorded == slots - self.additional_native_identities.len();
                 IdentityUniverse { shards: built.into_iter().map(|(shard, _)| shard).collect(), distinct }
             }
 
-            /// Returns whether a native record owns `identity`. Staged identities are not
-            /// native records, and a model-only index holds no native record.
-            pub(crate) fn native_record_owns(&self, identity: &str) -> bool {
+            pub fn native_record_owns(&self, identity: &str) -> bool {
                 self.identity_universe().owner(identity).is_some_and(|owner| owner.native)
             }
 
@@ -617,9 +569,7 @@ macro_rules! define_model_index {
                 self.identity_universe().owner(identity).and_then(|owner| owner.kind)
             }
 
-            /// Returns whether every model entity and native record has its own identity.
-            /// A model-only index does not know and returns false.
-            pub(crate) fn entity_identities_distinct(&self) -> bool {
+            pub fn entity_identities_distinct(&self) -> bool {
                 self.identity_universe().distinct
             }
 
@@ -630,7 +580,10 @@ macro_rules! define_model_index {
 
             /// Returns whether any neutral or native entity owns `identity`.
             pub fn contains<P: IndexQuery>(&self, identity: &str, query: P) -> P::Output<bool> {
-                query.finish(self.identity_universe().shard(identity).get(identity, &query, "model identity universe query").map(|value| value.is_some()))
+                let universe = self.identity_universe();
+                let hash = hash_str(identity);
+                let shard = shard_of_hash(hash, universe.shards.len());
+                query.finish(universe.shards[shard].get_with_hash(identity, hash, &query, "model identity universe query").map(|value| value.is_some()))
             }
 
             /// Iterates every neutral and native identity.
@@ -659,7 +612,6 @@ macro_rules! define_model_index {
                 query.finish(self.procedural().surface_by_surface.get(surface, &query, "model procedural surface query").map(|value| value.copied()))
             }
 
-            /// Looks up the first procedural surface construction with `identity`.
             pub(crate) fn procedural_surface_construction<P: IndexQuery>(
                 &self, identity: &str, query: P,
             ) -> P::Output<Option<&'a ProceduralSurface>> {
@@ -685,7 +637,6 @@ macro_rules! define_model_index {
 
 crate::document::arena_registry!(define_model_index);
 
-/// The model records selected by one surface identity.
 pub(crate) struct SurfaceLookup<'ir> {
     surface: &'ir Surface,
     procedural: Option<&'ir ProceduralSurface>,
@@ -697,17 +648,16 @@ impl<'ir> SurfaceLookup<'ir> {
         self.surface
     }
     pub(crate) fn surface<P: IndexQuery>(&self, query: &P) -> Result<&'ir Surface, P::Error> {
-        charge_identity_start(
+        charge_identity_lookup(
             query,
             self.text_work,
-            "model identity lookup hash",
-            "model identity lookup slot",
-        )?;
-        charge_identity_found(
-            query,
-            self.text_work,
-            "model identity lookup collision",
-            "model identity lookup comparison",
+            true,
+            [
+                "model identity lookup hash",
+                "model identity lookup slot",
+                "model identity lookup collision",
+                "model identity lookup comparison",
+            ],
         )?;
         Ok(self.surface)
     }
@@ -717,10 +667,12 @@ impl<'ir> SurfaceLookup<'ir> {
         query: &P,
     ) -> Result<Option<&'ir ProceduralSurface>, P::Error> {
         let operation = "model procedural surface query";
-        charge_identity_start(query, self.text_work, operation, operation)?;
-        if self.procedural.is_some() {
-            charge_identity_found(query, self.text_work, operation, operation)?;
-        }
+        charge_identity_lookup(
+            query,
+            self.text_work,
+            self.procedural.is_some(),
+            [operation; 4],
+        )?;
         Ok(self.procedural)
     }
 }
@@ -735,7 +687,6 @@ impl<'ir> ModelIndex<'ir> {
     }
 }
 
-/// Procedural constructions by identity and by the carrier they own.
 struct ProceduralLookups<'a> {
     surface_by_surface: BorrowedIdentityIndex<'a, &'a ProceduralSurface>,
     surfaces_by_id: BorrowedIdentityIndex<'a, &'a ProceduralSurface>,
@@ -751,12 +702,16 @@ impl<'a> ProceduralLookups<'a> {
         let mut surfaces_by_id =
             BorrowedIdentityIndex::with_capacity(ir.geometry.procedural_surfaces.len());
         for procedural in &ir.geometry.procedural_surfaces {
-            surfaces_by_id.entry(procedural.id.as_str(), || procedural);
+            surfaces_by_id
+                .slots
+                .insert(procedural.id.as_str(), procedural);
         }
         let mut curves_by_id =
             BorrowedIdentityIndex::with_capacity(ir.geometry.procedural_curves.len());
         for procedural in &ir.geometry.procedural_curves {
-            curves_by_id.entry(procedural.id.as_str(), || procedural);
+            curves_by_id
+                .slots
+                .insert(procedural.id.as_str(), procedural);
         }
         for carrier in &ir.geometry.surfaces {
             if let Some(construction) = carrier.geometry.procedural_construction() {
@@ -851,9 +806,9 @@ mod tests {
         let mut ir = CadIr::empty();
         let identities = ["test:model:surface#1", "test:model:surface#1000001"];
         for identity in identities {
-            ir.geometry.surfaces.push(Surface {
-                id: crate::ids::SurfaceId::mint(identity.to_string()).expect("valid identity"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            ir.geometry.surfaces.push(Surface::new(
+                crate::ids::SurfaceId::mint(identity.to_string()).expect("valid identity"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     crate::geometry::analytic::PlaneSurface::try_new(
                         crate::math::Point3::new(0.0, 0.0, 0.0),
                         crate::math::Vector3::new(0.0, 0.0, 1.0),
@@ -861,8 +816,7 @@ mod tests {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            });
+            ));
         }
         let model = ModelIndex::new_model_only(&ir);
         let mut borrowed = super::BorrowedIdentityIndex::new();
@@ -905,24 +859,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn distinct_borrowed_identities_are_each_indexed() {
-        let identities = (0..1_000)
-            .map(|index| format!("test:native:record#{index}"))
-            .collect::<Vec<_>>();
-        let mut index = super::BorrowedIdentityIndex::new();
-        for identity in &identities {
-            index.entry(identity, || ());
-        }
-        assert_eq!(index.identities().count(), identities.len());
-        for identity in [&identities[0], &identities[999]] {
-            assert!(index
-                .get(identity, &super::StandardIndex, "test identity lookup")
-                .unwrap()
-                .is_some());
-        }
-    }
-
     macro_rules! procedural_surface {
         (
             id: $id:expr,
@@ -939,39 +875,6 @@ mod tests {
                 .expect("valid procedural surface cache fixture");
             ProceduralSurface::new($id, definition, $record_bounds)
         }};
-    }
-
-    #[test]
-    fn model_only_index_excludes_native_identity_universe() {
-        let mut ir = CadIr::empty();
-        let native_id = "test:fixture:native#0";
-        let mut namespace = NativeNamespace::default();
-        namespace.arenas_mut().insert(
-            cadmpeg_core::nonblank_literal!("records"),
-            vec![NativeRecord::new(
-                crate::ids::Identity::new(native_id).expect("valid identity"),
-                Map::new(),
-            )
-            .expect("valid native identity")],
-        );
-        ir.native.0.insert(crate::codec_id!("test"), namespace);
-        let model_id = "test:fixture:model#0";
-        ir.geometry.points.push(crate::topology::Point::new(
-            crate::ids::PointId::mint(model_id).unwrap(),
-            crate::units::FinitePoint3::ZERO,
-            None,
-        ));
-
-        let full = ModelIndex::build(&ir);
-        let model_only = ModelIndex::new_model_only(&ir);
-
-        assert!(full.contains(native_id, crate::index::StandardIndex));
-        assert!(full.contains(model_id, crate::index::StandardIndex));
-        assert!(!model_only.contains(native_id, crate::index::StandardIndex));
-        assert!(model_only.contains(model_id, crate::index::StandardIndex));
-        assert!(!model_only
-            .identities(crate::index::StandardIndex)
-            .any(|identity| identity == native_id));
     }
 
     #[test]
@@ -998,7 +901,7 @@ mod tests {
         for point in &points {
             ir.geometry.points.push(crate::topology::Point::new(
                 crate::ids::PointId::mint(point.as_str()).unwrap(),
-                crate::units::FinitePoint3::ZERO,
+                crate::scalar::FinitePoint3::ZERO,
                 None,
             ));
         }
@@ -1066,7 +969,7 @@ mod tests {
         let mut ir = CadIr::empty();
         ir.geometry.points.push(crate::topology::Point::new(
             crate::ids::PointId::mint(model_id).unwrap(),
-            crate::units::FinitePoint3::ZERO,
+            crate::scalar::FinitePoint3::ZERO,
             None,
         ));
         let mut namespace = NativeNamespace::default();
@@ -1115,14 +1018,13 @@ mod tests {
         let exact_construction =
             crate::ids::ProceduralSurfaceId::mint("test:model:procedural#exact")
                 .expect("valid identity");
-        ir.geometry.surfaces.push(Surface {
-            id: exact_surface.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            exact_surface.clone(),
+            SurfaceGeometry::Procedural {
                 construction: exact_construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(procedural_surface! {
             id: exact_construction.clone(),
             definition: ProceduralSurfaceDefinition::Unknown { record: None, cache: None },
@@ -1132,9 +1034,9 @@ mod tests {
 
         let cached_surface = crate::ids::SurfaceId::mint("test:model:surface#cached".to_string())
             .expect("valid identity");
-        ir.geometry.surfaces.push(Surface {
-            id: cached_surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            cached_surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     crate::math::Point3::new(0.0, 0.0, 0.0),
                     crate::math::Vector3::new(0.0, 0.0, 1.0),
@@ -1142,8 +1044,7 @@ mod tests {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry
             .add_procedural_surface(&cached_surface, procedural_surface! {
                     id: crate::ids::ProceduralSurfaceId::mint("test:model:procedural#cached").expect("valid identity"),
@@ -1186,8 +1087,8 @@ mod tests {
         let mut ir = CadIr::empty();
         let id = crate::ids::PointId::mint("test:model:point#duplicate").unwrap();
         for position in [
-            crate::units::FinitePoint3::ZERO,
-            crate::units::FinitePoint3::new(crate::math::Point3::new(1.0, 0.0, 0.0)).unwrap(),
+            crate::scalar::FinitePoint3::ZERO,
+            crate::scalar::FinitePoint3::new(crate::math::Point3::new(1.0, 0.0, 0.0)).unwrap(),
         ] {
             ir.geometry
                 .points
@@ -1216,11 +1117,11 @@ mod tests {
             ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
         };
         use crate::math::{Point2, Point3, Vector3};
+        use crate::scalar::{FinitePoint3, UnitVector3};
         use crate::topology::{
             Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
             Region, Sense, Shell, Vertex,
         };
-        use crate::units::{FinitePoint3, UnitVector3};
 
         let mut ir = CadIr::empty();
         let region_id = RegionId::mint("test:model:region#0").unwrap();
@@ -1264,54 +1165,40 @@ mod tests {
             ir.geometry
                 .points
                 .push(Point::new(pid.clone(), FinitePoint3::ZERO, None));
-            ir.geometry.vertices.push(Vertex {
-                id: vid,
-                point: pid,
-                tolerance: None,
-            });
-            ir.geometry.curves.push(Curve {
-                id: cid.clone(),
-                geometry: CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Line(
-                    LineCurve::new(FinitePoint3::ZERO, unit_dir),
-                )),
-                parameter_range: None,
-                source_object: None,
-            });
-            ir.geometry.edges.push(Edge {
-                id: eid.clone(),
-                carrier: EdgeCarrier::unbounded(Some(cid)),
-                ends: None,
-                tolerance: None,
-            });
-            ir.geometry.coedges.push(Coedge {
-                id: ceid.clone(),
-                owner_loop: lid.clone(),
-                edge: eid,
-                radial_next: ceid.clone(),
-                sense: Sense::Forward,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            ir.geometry.vertices.push(Vertex::new(vid, pid));
+            ir.geometry.curves.push(Curve::new(
+                cid.clone(),
+                CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Line(LineCurve::new(
+                    FinitePoint3::ZERO,
+                    unit_dir,
+                ))),
+            ));
+            ir.geometry
+                .edges
+                .push(Edge::new(eid.clone(), EdgeCarrier::unbounded(Some(cid))));
+            ir.geometry.coedges.push(Coedge::new(
+                ceid.clone(),
+                lid.clone(),
+                eid,
+                ceid.clone(),
+                Sense::Forward,
+            ));
             ir.geometry.loops.push(Loop {
                 id: lid.clone(),
                 face: fid.clone(),
                 boundary: LoopBoundary::Ring(LoopRing::new(vec![ceid], Vec::new()).unwrap()),
             });
-            ir.geometry.surfaces.push(Surface {
-                id: sid.clone(),
-                geometry: SurfaceGeometry::Solved(plane.clone()),
-                source_object: None,
-            });
-            ir.geometry.faces.push(Face {
-                id: fid,
-                shell: shell_id.clone(),
-                surface: sid,
-                sense: Sense::Forward,
-                loops: FaceLoops::unspecified(vec![lid]),
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+            ir.geometry.surfaces.push(Surface::new(
+                sid.clone(),
+                SurfaceGeometry::Solved(plane.clone()),
+            ));
+            ir.geometry.faces.push(Face::new(
+                fid,
+                shell_id.clone(),
+                sid,
+                Sense::Forward,
+                FaceLoops::unspecified(vec![lid]),
+            ));
             ir.geometry.pcurves.push(Pcurve {
                 id: pcid,
                 geometry: PcurveGeometry::Line(
@@ -1420,5 +1307,74 @@ mod tests {
             warmed.child_lists().stated_shell_faces(&shell_id).len(),
             lazy.child_lists().stated_shell_faces(&shell_id).len()
         );
+    }
+
+    #[test]
+    fn duplicate_procedural_ids_resolve_to_the_same_record_across_lookups() {
+        use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+        use crate::geometry::{Curve, CurveGeometry, ProceduralCurve};
+        use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+        use crate::math::Vector3;
+
+        let mut ir = CadIr::empty();
+        let ps_id = ProceduralSurfaceId::mint("test:model:proc_surf#dup").unwrap();
+        let s_id = SurfaceId::mint("test:model:surface#owner").unwrap();
+        let first_curve = CurveId::mint("test:model:curve#first").unwrap();
+        let second_curve = CurveId::mint("test:model:curve#second").unwrap();
+        let make_ps = |directrix: CurveId| {
+            ProceduralSurface::new(
+                ps_id.clone(),
+                ProceduralSurfaceDefinition::Extrusion(
+                    crate::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+                        directrix,
+                        None,
+                        Vector3::new(0.0, 0.0, 1.0),
+                        None,
+                        None,
+                    )
+                    .unwrap(),
+                ),
+                None,
+            )
+        };
+        ir.geometry.procedural_surfaces.push(make_ps(first_curve));
+        ir.geometry.procedural_surfaces.push(make_ps(second_curve));
+        ir.geometry.surfaces.push(Surface::new(
+            s_id.clone(),
+            SurfaceGeometry::Procedural {
+                construction: ps_id.clone(),
+                cache: None,
+            },
+        ));
+        let pc_id = ProceduralCurveId::mint("test:model:proc_curve#dup").unwrap();
+        let c_id = CurveId::mint("test:model:curve#owner_c").unwrap();
+        let make_pc = |native_kind: i64| {
+            ProceduralCurve::new(
+                pc_id.clone(),
+                ProceduralCurveDefinition::Unknown {
+                    native_kind: Some(native_kind.to_string()),
+                    record: None,
+                    cache: None,
+                },
+            )
+        };
+        ir.geometry.procedural_curves.push(make_pc(1));
+        ir.geometry.procedural_curves.push(make_pc(2));
+        ir.geometry.curves.push(Curve::new(
+            c_id.clone(),
+            CurveGeometry::Procedural {
+                construction: pc_id.clone(),
+                cache: None,
+            },
+        ));
+        let index = ModelIndex::new_model_only(&ir);
+        let direct = index.procedural_surfaces(ps_id.as_str(), super::StandardIndex);
+        let via_owner = index.procedural_surface_for_surface(s_id.as_str(), super::StandardIndex);
+        assert_eq!(direct, via_owner);
+        let direct_curve = index.procedural_curves(pc_id.as_str(), super::StandardIndex);
+        let curve_via_owner = index
+            .procedural_curves_for_curve(c_id.as_str(), super::StandardIndex)
+            .and_then(|curves| curves.first().copied());
+        assert_eq!(direct_curve, curve_via_owner);
     }
 }

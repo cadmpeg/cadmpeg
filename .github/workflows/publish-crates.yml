@@ -35,6 +35,13 @@ jobs:
       - name: Install stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Verify package sizes and members
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fetch --locked
+          python3 scripts/check-crate-package.py package --skip-fetch
+
       - name: Publish workspace to crates.io
         shell: bash
         # `cargo publish --workspace` (stable since 1.90) publishes member

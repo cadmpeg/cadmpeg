@@ -3,9 +3,11 @@ name: FreeCAD native regression
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/freecad-interop.yml'
       - 'crates/cadmpeg-codec-f3d/**'
+      - 'crates/cadmpeg-f3d-native/**'
       - 'crates/cadmpeg-codec-freecad/**'
       - 'crates/cadmpeg-codec-solidcraft/**'
       - 'crates/cadmpeg-codec-step/**'
@@ -36,6 +38,7 @@ env:
 jobs:
   native:
     name: Native FCStd writes and STEP geometry
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -86,3 +89,10 @@ jobs:
           name: freecad-native-${{ github.run_id }}
           path: ${{ runner.temp }}/freecad-results
           if-no-files-found: warn
+      - name: Upload rustc telemetry
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustc-telemetry-freecad-${{ github.run_id }}
+          path: ${{ runner.temp }}/cadmpeg-telemetry
+          if-no-files-found: ignore

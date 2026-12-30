@@ -35,14 +35,15 @@ pub(crate) fn transfer(
     ir: &mut cadmpeg_ir::document::CadIr,
     annotations: &mut cadmpeg_ir::Annotations,
     native: &crate::native::CatiaNative,
-    scope: &crate::decode::ModelingGraphScope,
-) -> Result<usize, cadmpeg_core::CodecError> {
-    let plans = source::plans(ctx, source_data, native, scope, ir.tolerances.linear.get())?;
+    scope: &crate::object_graph::ModelingGraphScope,
+) -> Result<(usize, usize), cadmpeg_core::CodecError> {
+    let (plans, refused) =
+        source::plans(ctx, source_data, native, scope, ir.tolerances.linear.get())?;
     if plans.is_empty() {
-        return Ok(0);
+        return Ok((0, refused));
     }
     let mut builder = cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(annotations));
     let count = emit::emit(ctx, ir, &mut builder, &plans)?;
     *annotations = builder.build();
-    Ok(count)
+    Ok((count, refused))
 }

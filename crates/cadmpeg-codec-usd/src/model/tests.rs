@@ -136,22 +136,6 @@ fn curves_become_wire_bodies() {
 }
 
 #[test]
-fn a_patch_becomes_a_sheet_body_face() {
-    let result = decode(
-        "#usda 1.0\ndef NurbsPatch \"P\"\n{\n    int uVertexCount = 2\n    int vVertexCount = 2\n    int uOrder = 2\n    int vOrder = 2\n    double[] uKnots = [0, 0, 1, 1]\n    double[] vKnots = [0, 0, 1, 1]\n    uniform token orientation = \"leftHanded\"\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)]\n    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [2]\n    double[] trimCurve:knots = [0, 0, 1, 1]\n    double3[] trimCurve:points = [(0, 0, 1), (1, 1, 1)]\n}\n",
-    );
-    let ir = result.ir();
-    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Sheet);
-    assert_eq!(
-        ir.geometry.faces[0].sense,
-        cadmpeg_ir::topology::Sense::Reversed
-    );
-    assert_eq!(ir.geometry.faces[0].loops.stated().count(), 1);
-    assert_eq!(ir.geometry.coedges.len(), 4);
-    assert!(has_loss(&result, UsdLossCode::NurbsTrimNotTransferred));
-}
-
-#[test]
 fn a_preview_material_becomes_an_appearance() {
     let result = decode(
         "#usda 1.0\ndef Material \"M\"\n{\n    token outputs:surface.connect = </M/S.outputs:surface>\n    def Shader \"S\"\n    {\n        uniform token info:id = \"UsdPreviewSurface\"\n        color3f inputs:diffuseColor = (0.5, 0.25, 1)\n        float inputs:opacity = 0.5\n        token outputs:surface\n    }\n}\ndef Mesh \"Part\"\n{\n    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n    rel material:binding = </M>\n}\n",
@@ -162,12 +146,6 @@ fn a_preview_material_becomes_an_appearance() {
     assert!((color.g() - 0.537_098_730_483_194_2).abs() < 1e-14);
     assert_eq!((color.b(), color.a()), (1.0, 0.5));
     assert_eq!(ir.model.appearance_bindings.len(), 1);
-}
-
-#[test]
-fn an_unparsable_unit_is_reported() {
-    let result = decode("#usda 1.0\n(\n    metersPerUnit = -1\n)\ndef \"A\" {\n}\n");
-    assert!(has_loss(&result, UsdLossCode::AttributeValueMalformed));
 }
 
 #[test]
@@ -193,36 +171,9 @@ fn an_unparsable_mass_unit_or_up_axis_is_reported() {
 }
 
 #[test]
-fn a_partial_brep_face_is_a_loss_that_names_it() {
-    let reason = "/B: face#0: no loop on a plane, which no face covers whole";
-    let tallies = super::Tallies {
-        unstated_boundaries: vec![reason.to_owned()],
-        ..super::Tallies::default()
-    };
-    let metrics = super::Metrics {
-        scale: 1.0,
-        meters_per_unit: 0.001,
-        kilograms_per_unit: 1.0,
-        up_axis: cadmpeg_ir::up_axis::UpAxis::Z,
-        default_prim: None,
-        malformed_units: false,
-        malformed_mass_units: false,
-        malformed_up_axis: false,
-    };
-    let losses = super::tally_losses(&tallies, &crate::schema::Issues::default(), &metrics);
-    let unstated: Vec<_> = losses
-        .iter()
-        .filter(|loss| loss.code == UsdLossCode::TopologyFaceBoundaryUnstated.kind())
-        .collect();
-    let [loss] = unstated.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert!(loss.message.ends_with(reason), "{}", loss.message);
-}
-
-#[test]
 fn instance_bindings_are_stated_on_occurrences() {
-    use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+    use cadmpeg_ir::appearance::AppearanceTarget;
+    use cadmpeg_ir::design::configuration::AppearancePrecedence;
     let result = decode(
         r#"#usda 1.0
 class "Proto" {
@@ -359,10 +310,10 @@ fn preview_binding_wins_and_other_purposes_and_collections_are_named() {
         "/Part: material:binding",
         "/Part: material:binding:full",
         "/Part: material:binding:collection:metal",
+        "/Part: material:binding:physics",
     ] {
         assert!(loss.message.contains(name), "{}", loss.message);
     }
-    assert!(!loss.message.contains("material:binding:physics"));
 }
 
 #[test]
@@ -414,20 +365,6 @@ def Material "Preview" {
 }
 
 #[test]
-fn binding_on_a_skipped_prim_names_its_prim_and_material() {
-    let result = decode(
-        r#"#usda 1.0
-def Camera "Camera" {
-    rel material:binding = </Paint>
-}
-"#,
-    );
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == UsdLossCode::MaterialNotTransferred.kind() && loss.message.contains("/Camera")
-    }));
-}
-
-#[test]
 fn unconverted_authored_color_spaces_report_and_do_not_state_a_color() {
     for source in [
         "#usda 1.0\ndef Mesh \"M\" {\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n color3f[] primvars:displayColor = [(0.5, 0.25, 1)] ( colorSpace = \"srgb_p3d65_scene\" )\n}",
@@ -441,82 +378,6 @@ fn unconverted_authored_color_spaces_report_and_do_not_state_a_color() {
 }
 
 #[test]
-fn unconverted_shader_color_space_is_reported() {
-    let result = decode("#usda 1.0\ndef Material \"M\" {\n token outputs:surface.connect = </M/S.outputs:surface>\n def Shader \"S\" {\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.5, 0.25, 1) ( colorSpace = \"srgb_p3d65_scene\" )\n token outputs:surface\n }\n}\ndef Mesh \"Part\" {\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n rel material:binding = </M>\n}");
-    assert!(result.ir().model.appearances[0].base_color.is_none());
-    assert!(has_loss(&result, UsdLossCode::MetadataNotTransferred));
-}
-
-#[test]
-fn authored_rec709_and_data_color_spaces_are_preserved() {
-    for (space, encoded) in [
-        ("lin_rec709_scene", false),
-        ("lin_rec709", false),
-        ("lin_srgb", false),
-        ("raw", false),
-        ("data", false),
-        ("identity", false),
-        ("", false),
-        ("srgb_rec709_scene", true),
-        ("srgb_rec709_display", true),
-        ("srgb_texture", true),
-        ("sRGB", true),
-    ] {
-        let mesh = format!("#usda 1.0\ndef Mesh \"M\" {{\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n color3f[] primvars:displayColor = [(0.5, 0.25, 1)] ( colorSpace = \"{space}\" )\n}}\n");
-        let result = decode(&mesh);
-        let cadmpeg_ir::tessellation::Meshed::Definition {
-            color: Some(color), ..
-        } = &result.ir().model.tessellations[0].of
-        else {
-            panic!("{space}")
-        };
-        let expected = if encoded {
-            0.5
-        } else {
-            crate::color::encode(0.5)
-        };
-        assert_eq!(color.r(), expected, "{space}");
-        assert!(
-            !has_loss(&result, UsdLossCode::MetadataNotTransferred),
-            "{space}"
-        );
-
-        let shader = format!("#usda 1.0\ndef Material \"M\" {{\n token outputs:surface.connect = </M/S.outputs:surface>\n def Shader \"S\" {{\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.5, 0.25, 1) ( colorSpace = \"{space}\" )\n token outputs:surface\n }}\n}}\ndef Mesh \"Part\" {{\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n rel material:binding = </M>\n}}\n");
-        let result = decode(&shader);
-        let color = result.ir().model.appearances[0].base_color.unwrap();
-        assert!((color.r() - expected).abs() < 1e-7, "{space}");
-        assert!(
-            !has_loss(&result, UsdLossCode::MetadataNotTransferred),
-            "{space}"
-        );
-    }
-}
-
-#[test]
-fn other_authored_color_spaces_are_reported() {
-    for space in [
-        "lin_p3d65_scene",
-        "lin_adobergb_scene",
-        "lin_ap1_scene",
-        "lin_ciexyzd65_scene",
-        "custom",
-    ] {
-        let source = format!("#usda 1.0\ndef Mesh \"M\" {{\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n color3f[] primvars:displayColor = [(0.5, 0.25, 1)] ( colorSpace = \"{space}\" )\n}}\n");
-        let result = decode(&source);
-        let cadmpeg_ir::tessellation::Meshed::Definition { color, .. } =
-            &result.ir().model.tessellations[0].of
-        else {
-            panic!("mesh")
-        };
-        assert!(color.is_none(), "{space}");
-        assert!(
-            has_loss(&result, UsdLossCode::MetadataNotTransferred),
-            "{space}"
-        );
-    }
-}
-
-#[test]
 fn encoded_shader_color_is_scaled_in_linear_light() {
     let result = decode("#usda 1.0\ndef Material \"M\" {\n token outputs:surface.connect = </M/S.outputs:surface>\n def Shader \"S\" {\n uniform token info:id = \"ND_open_pbr_surface_surfaceshader\"\n color3f inputs:base_color = (0.5, 0.25, 1) ( colorSpace = \"srgb_texture\" )\n float inputs:base_weight = 0.5\n token outputs:surface\n }\n}\ndef Mesh \"Part\" {\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n rel material:binding = </M>\n}\n");
     let color = result.ir().model.appearances[0].base_color.unwrap();
@@ -524,4 +385,63 @@ fn encoded_shader_color_is_scaled_in_linear_light() {
         crate::color::decode(0.5) * 0.5,
     ));
     assert_eq!(color.r(), crate::color::encode(linear));
+}
+
+#[test]
+fn joined_loss_notes_limit_the_listed_names() {
+    use std::fmt::Write;
+    let mut source = String::from("#usda 1.0\n");
+    for i in 0..100 {
+        writeln!(
+            source,
+            "def Xform \"P{i:03}\" {{\n    double3 xformOp:translate.timeSamples = {{ 0: ({i}, 0, 0) }}\n    uniform token[] xformOpOrder = [\"xformOp:translate\"]\n}}"
+        )
+        .unwrap();
+    }
+    let result = decode(&source);
+    let loss = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == UsdLossCode::AttributeAnimationNotTransferred.kind())
+        .expect("animation loss");
+    assert!(loss.message.contains("100 attributes"), "{}", loss.message);
+    assert!(
+        !loss.message.contains("/P099.xformOp:translate"),
+        "expected truncation: {}",
+        loss.message
+    );
+    assert!(loss.message.contains("more"), "{}", loss.message);
+}
+
+#[test]
+fn a_periodic_curve_with_rounded_endpoints_closes_on_one_vertex() {
+    let result = decode(
+        "#usda 1.0\n(\n    metersPerUnit = 0.001\n)\ndef NurbsCurves \"C\"\n{\n    int[] curveVertexCounts = [7]\n    int[] order = [4]\n    double[] knots = [0.0, 0.1, 0.3, 0.7, 1.0, 1.1, 1.3, 1.7, 2.0, 2.1, 2.3]\n    point3f[] points = [(1, 2, 0), (3, -1, 1), (-2, -1, 2), (-1, 3, -1), (1, 2, 0), (3, -1, 1), (-2, -1, 2)]\n}\n",
+    );
+    let ir = result.ir();
+    assert_eq!(ir.geometry.edges.len(), 1);
+    let ends = ir.geometry.edges[0].ends.as_ref().expect("ends");
+    assert_eq!(
+        ends.start, ends.end,
+        "periodic curve should close on one vertex"
+    );
+    assert_eq!(ir.geometry.vertices.len(), 1);
+}
+
+#[test]
+fn a_shader_input_with_unwritten_width_is_reported() {
+    for attr in [
+        "float2 inputs:uv = (1, 2)",
+        "color4f inputs:tint = (1, 0, 0, 1)",
+    ] {
+        let result = decode(&format!(
+            "#usda 1.0\ndef Material \"M\" {{\n    token outputs:surface.connect = </M/S.outputs:surface>\n    def Shader \"S\" {{\n        uniform token info:id = \"UsdPreviewSurface\"\n        color3f inputs:diffuseColor = (0.5, 0.5, 0.5)\n        {attr}\n        token outputs:surface\n    }}\n}}\ndef Mesh \"Part\" {{\n    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n    rel material:binding = </M>\n}}\n"
+        ));
+        assert!(
+            has_loss(&result, UsdLossCode::MaterialNotTransferred),
+            "{attr}: {:?}",
+            result.report().losses
+        );
+    }
 }

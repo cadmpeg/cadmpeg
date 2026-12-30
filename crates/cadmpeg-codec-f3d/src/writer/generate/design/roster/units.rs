@@ -8,8 +8,6 @@ use super::super::frames::DesignRecords;
 use super::fixed::UNIT_SYSTEMS;
 use super::{count, Context, UNIT_ROOT};
 
-/// One unit system: name, description, modelling length and mass units,
-/// and its unit types.
 struct UnitGroup {
     name: &'static str,
     description: &'static str,
@@ -18,7 +16,6 @@ struct UnitGroup {
     types: &'static [(u32, &'static str, &'static str)],
 }
 
-/// The unit types of a metric group: code, type name and unit.
 const METRIC: [(u32, &str, &str); 17] = [
     (0, "Length", "meter"),
     (1, "Mass", "kilogram"),
@@ -39,7 +36,6 @@ const METRIC: [(u32, &str, &str); 17] = [
     (33, "Pieces", "pieces"),
 ];
 
-/// The unit types of an imperial group.
 const IMPERIAL: [(u32, &str, &str); 14] = [
     (0, "Length", "foot"),
     (1, "Mass", "lbmass"),
@@ -57,7 +53,6 @@ const IMPERIAL: [(u32, &str, &str); 14] = [
     (33, "Pieces", "pieces"),
 ];
 
-/// The groups in record order.
 const GROUPS: [UnitGroup; 6] = [
     UnitGroup {
         name: "CmMKS",
@@ -103,7 +98,6 @@ const GROUPS: [UnitGroup; 6] = [
     },
 ];
 
-/// The common data namespace of the member records.
 const NAMESPACE: &str = "NsCommonData";
 
 pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> {

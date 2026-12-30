@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature census from Fusion Design timeline tables.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use cadmpeg_container::scan::ScanZip;
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -13,6 +13,8 @@ use crate::design::decode::meta::{
     is_supported_feature_timeline_type, local_reference, parse_feature_timeline_record,
     FEATURE_TIMELINE_TYPE_GUID, FEATURE_TIMELINE_TYPE_VERSIONS,
 };
+
+use crate::metastream::RegisteredTypes;
 
 const META_STORAGE_PER_BYTE: u64 = 32;
 const TIMELINE_STORAGE_PER_BYTE: u64 = 32;
@@ -38,9 +40,8 @@ fn admit_parser(
 }
 
 struct Meta<'a> {
-    kinds: HashMap<u64, Vec<&'a str>>,
+    kinds: RegisteredTypes<'a>,
     timelines: BTreeMap<u64, String>,
-    /// Timeline entities whose registration the decoder reports as unread.
     unregistered: bool,
 }
 
@@ -48,29 +49,24 @@ fn metadata<'a>(
     source: &'a crate::metastream::MetaStream,
     budget: &ScanBudget<'_>,
 ) -> Result<Meta<'a>, StopReason> {
-    let mut kinds: HashMap<u64, Vec<&str>> = HashMap::new();
+    let mut kinds = RegisteredTypes::default();
     let mut timelines = BTreeMap::new();
     let mut unregistered = false;
     for (ordinal, registration) in source.types.iter().enumerate() {
         budget.check()?;
         let guid = registration.type_guid.as_str();
         let is_timeline = guid.eq_ignore_ascii_case(FEATURE_TIMELINE_TYPE_GUID);
-        // The decoder reports a timeline of an unsupported version, an incompatible
-        // registration or an unrepresentable class tag as unread and reads the rest.
         let readable = !is_timeline
             || (FEATURE_TIMELINE_TYPE_VERSIONS.contains(&registration.version)
                 && is_supported_feature_timeline_type(registration));
         for id in registration.entities.values() {
             budget.check()?;
             budget.retain(160)?;
-            kinds.entry(*id).or_default().push(guid);
+            kinds.insert(*id, guid);
             if is_timeline {
-                let class = u64_from_index(ordinal)
-                    .checked_add(256)
-                    .filter(|class| *class <= 999);
-                match class {
+                match cadmpeg_f3d_native::records::references::row_tag(ordinal) {
                     Some(class) if readable => {
-                        timelines.insert(*id, class.to_string());
+                        timelines.insert(*id, class.into());
                     }
                     _ => unregistered = true,
                 }
@@ -102,7 +98,6 @@ fn timeline(
         0,
         &meta.kinds,
     ) else {
-        // The decoder reports a record that misses its exact frame as unread.
         return Ok(false);
     };
     budget.check()?;
@@ -119,9 +114,9 @@ fn timeline(
                 .len()
                 .checked_sub(at)
                 .ok_or_else(|| malformed("Fusion timeline item offset"))?
-                .min(crate::bytes::TYPED_LOCAL_REFERENCE_LEN),
+                .min(cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN),
         ))?;
-        let reference = crate::bytes::take_reference(source.window(), &mut at)
+        let reference = cadmpeg_f3d_native::bytes::take_reference(source.window(), &mut at)
             .ok_or_else(|| malformed("Fusion timeline reference"))?;
         let target = local_reference(&reference, &meta.kinds)
             .ok_or_else(|| malformed("Fusion timeline local reference"))?;
@@ -132,33 +127,30 @@ fn timeline(
             budget.depth(depth.checked_add(1).ok_or(StopReason::NestingDepth)?)?;
             return Err(malformed("Fusion timeline references itself"));
         }
-        let mut kind: Option<crate::records::feature::scope::DesignFeatureKind> = None;
-        if let Some(registered) = meta.kinds.get(&target) {
-            for guid in registered {
-                budget.check()?;
-                if inline.is_some_and(|inline| !inline.eq_ignore_ascii_case(guid)) {
-                    continue;
-                }
-                budget.retain(128)?;
-                if let Some(candidate) =
-                    crate::design::decode::scopes::parameter_scope::scan_kind(guid)
+        let mut kind: Option<cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind> = None;
+        for guid in meta.kinds.of(target) {
+            budget.check()?;
+            if inline.is_some_and(|inline| !inline.eq_ignore_ascii_case(guid)) {
+                continue;
+            }
+            budget.retain(128)?;
+            if let Some(candidate) = crate::design::decode::scopes::parameter_scope::scan_kind(guid)
+            {
+                if kind
+                    .as_ref()
+                    .is_some_and(|old| old.as_str() != candidate.as_str())
                 {
-                    if kind
-                        .as_ref()
-                        .is_some_and(|old| old.as_str() != candidate.as_str())
-                    {
-                        kind = None;
-                        break;
-                    }
-                    kind = Some(candidate);
+                    kind = None;
+                    break;
                 }
+                kind = Some(candidate);
             }
         }
         scan.record_feature(
             visit,
             kind.as_ref().map_or(
                 "unknown",
-                crate::records::feature::scope::DesignFeatureKind::as_str,
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::as_str,
             ),
         )?;
     }
@@ -186,7 +178,6 @@ fn document(
             budget.depth(nested_depth)?;
             scan.declared_size(budget, &entry.name, entry.declared_size)?;
             let bytes = archive.open(entry.ordinal)?;
-            // The decoder reports a member without a readable timeline and continues.
             if document(
                 budget.view(&bytes)?,
                 budget,
@@ -227,20 +218,20 @@ fn document(
         }
         let bulk = entries
             .iter()
-            .find(|entry| entry.name.strip_prefix(prefix) == Some("BulkStream.dat"))
+            .find(|bulk| cadmpeg_f3d_native::ids::are_paired_streams(&entry.name, &bulk.name))
             .ok_or_else(|| malformed("Fusion timeline BulkStream is absent"))?;
         scan.declared_size(budget, &bulk.name, bulk.declared_size)?;
         let bytes = archive.open(bulk.ordinal)?;
         let source = budget.view(&bytes)?;
         let mut previous = None;
-        let mut ids = BTreeMap::<u64, u64>::new();
+        let mut ids = BTreeMap::<u64, Option<()>>::new();
         for record in &parsed.records {
             budget.check()?;
             budget.retain(64)?;
             if previous.is_some_and(|at| at >= record.bulk_offset) {
                 return Err(malformed("Fusion primary record index order"));
             }
-            *ids.entry(record.entity_id).or_default() += 1;
+            cadmpeg_core::decode::insert_unique(&mut ids, record.entity_id, ());
             previous = Some(record.bulk_offset);
         }
         *unread |= meta.unregistered;
@@ -250,8 +241,7 @@ fn document(
             let Some(class) = meta.timelines.get(&id) else {
                 continue;
             };
-            if ids.get(&id) != Some(&1) {
-                // No unique primary record-index entry: unread in the decoder.
+            if ids.get(&id) != Some(&Some(())) {
                 *unread = true;
                 continue;
             }
@@ -297,7 +287,6 @@ impl crate::F3dCodec {
         let mut unread = false;
         let result = document(input, budget, &mut scan, 1, true, &mut unread).and_then(|found| {
             if unread {
-                // Readable rows stay listed; the listing is not claimed complete.
                 Err(malformed("Fusion timeline records are unread"))
             } else if found {
                 scan.complete();

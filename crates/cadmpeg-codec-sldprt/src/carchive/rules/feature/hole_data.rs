@@ -2,11 +2,13 @@
 //! Fixed headers in a Hole Wizard catalogue record.
 
 use crate::carchive::reader::{bad, Reader, Res, V};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::{
     hole_instance_tail as instance_tail, hole_wizard_catalog_tail as tail,
     hole_wizard_catalog_tail_short as short_tail, hole_wizard_data_header as header,
     hole_wizard_face_form_lead as face_lead, hole_wizard_second_data_form as second,
 };
+use cadmpeg_core::decode::View;
 
 const CATALOG_CELL_OFFSET: usize = short_tail::LEN;
 const CATALOG_CELL_LEN: usize = tail::LEN - CATALOG_CELL_OFFSET;
@@ -18,7 +20,6 @@ pub(super) const SHORT_PREFIX_ASSUMED: &str =
 /// The `swVersion` below which a catalogue prefix can end at its sentinel.
 const SHORT_PREFIX_BELOW: u32 = 10000;
 
-/// The layout assumption a catalogue record whose close its two `CString` values leave out.
 pub(super) const CLOSE_ABSENT_ASSUMED: &str =
     "hole catalogue: assume the record ends after its two strings where an object opens after them";
 
@@ -43,18 +44,55 @@ pub(super) fn read_face_form(reader: &mut Reader<'_>) -> Res<bool> {
     Ok(true)
 }
 
-/// A data header: the bytes before its f64, and the f64.
 #[derive(Debug, PartialEq)]
 pub(super) struct Header {
     pub(super) native: [u8; header::DEPTH],
     pub(super) depth: f64,
 }
 
+pub(crate) const THIRD_WORDS: [u32; 2] = [0, 3];
+
+/// Checks whether a Hole Wizard data header slice holds `header::ONE_VALUE`.
+pub(crate) fn data_header_valid(bytes: &[u8]) -> bool {
+    View::u32_le_at(bytes, header::ONE) == Some(header::ONE_VALUE)
+}
+
+/// Checks whether a 56-byte slice holds the second Hole Wizard data form.
+pub(crate) fn is_second_form(bytes: &[u8]) -> bool {
+    let f64_is = |at: usize, value: f64| {
+        View::f64_le_at(bytes, at).map(f64::to_bits) == Some(value.to_bits())
+    };
+    f64_is(second::FIRST_SIGN, second::FIRST_SIGN_VALUE)
+        && f64_is(second::FIRST_UNIT, second::FIRST_UNIT_VALUE)
+        && f64_is(second::SECOND_UNIT, second::SECOND_UNIT_VALUE)
+        && f64_is(second::SECOND_SIGN, second::SECOND_SIGN_VALUE)
+        && View::u32_le_at(bytes, second::SEPARATOR) == Some(second::SEPARATOR_VALUE)
+        && f64_is(second::DEPTH, second::DEPTH_VALUE)
+        && View::u32_le_at(bytes, second::ONE) == Some(second::ONE_VALUE)
+}
+
+/// Steps over the two leading names, three words, and three catalogue
+/// designation strings (standard, type, size) of a Hole Wizard record.
+pub(super) fn read_designation(reader: &mut Reader<'_>) -> Res<()> {
+    reader.skip_cstring()?;
+    reader.skip_cstring()?;
+    reader.u32()?;
+    reader.u32()?;
+    reader.u32()?;
+    reader.skip_cstring()?;
+    reader.skip_cstring()?;
+    reader.skip_cstring()?;
+    Ok(())
+}
+
 /// Reads the data header and steps past it (§2). Its leading f64 is the
-/// diameter.
+/// depth (or zero).
 pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<Header> {
     let start = reader.p;
-    if reader.pu32(start + header::ONE)? != header::ONE_VALUE {
+    if start + header::LEN > reader.len() {
+        return Err(crate::carchive::reader::Stop::End(start));
+    }
+    if !data_header_valid(reader.slice(start, header::LEN)) {
         return Err(bad(format!("hole data header at +{start}")));
     }
     let depth = reader.pf64(start + header::DEPTH)?;
@@ -66,7 +104,6 @@ pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<Header> {
     Ok(Header { native, depth })
 }
 
-/// The layout assumption a flag word among the zero bytes after the instance table.
 pub(super) const INSTANCE_TAIL_FLAG_ASSUMED: &str =
     "hole instance tail: assume the u32 after the first four zero bytes is a flag of 0 or 1";
 
@@ -121,7 +158,7 @@ pub(super) fn take_short_catalog_prefix(reader: &mut Reader<'_>) -> bool {
         && reader.pu32(at + short_tail::SECOND_ONE) == Ok(short_tail::SECOND_ONE_VALUE)
         && reader.pu32(at + short_tail::SENTINEL) == Ok(short_tail::SENTINEL_VALUE)
         && (at + short_tail::LEN == reader.len() || super::objat(reader, at + short_tail::LEN))
-        && !reader.eq(at + tail::LEN, &[0xff, 0xfe, 0xff]);
+        && !reader.eq(at + tail::LEN, &STRING_MARKER);
     if ends {
         reader
             .layout_assumptions
@@ -155,12 +192,7 @@ pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CEL
 /// reports it as a layout assumption ([`CLOSE_ABSENT_ASSUMED`]).
 pub(super) fn ends_after_catalogue_names(reader: &mut Reader<'_>) -> bool {
     let at = reader.p;
-    let ends = at == reader.len()
-        || super::objat(reader, at)
-        || matches!(
-            super::named_object_start(reader, at + 4, false),
-            Ok(Some(start)) if start == at
-        );
+    let ends = at == reader.len() || super::objat(reader, at) || super::named_object_at(reader, at);
     if ends {
         reader
             .layout_assumptions
@@ -183,8 +215,6 @@ fn object_starts(reader: &Reader<'_>, at: usize) -> bool {
             && !super::objat(reader, at + 2))
 }
 
-/// Reads the zero bytes that end a Hole Wizard record, up to the next declared or class-tagged
-/// object or the end of the stream.
 pub(super) fn read_zero_suffix(reader: &mut Reader<'_>, what: &str) -> Res<()> {
     while reader.p < reader.len() && !object_starts(reader, reader.p) {
         if reader.byte(reader.p)? != 0 {
@@ -195,11 +225,8 @@ pub(super) fn read_zero_suffix(reader: &mut Reader<'_>, what: &str) -> Res<()> {
     Ok(())
 }
 
-/// The most bytes of `0` and `1` that end a record where it writes no [`RECORD_END`] word.
 const RECORD_END_LEAD: usize = 64;
 
-/// The start of the next object, or the end of the stream, when bytes of `0` and `1` end the
-/// record before it, within [`RECORD_END_LEAD`] bytes.
 fn record_end_object(reader: &Reader<'_>) -> Option<usize> {
     let end = reader.p.checked_add(RECORD_END_LEAD)?.min(reader.len());
     (reader.p + 1..end)
@@ -212,8 +239,6 @@ fn record_end_object(reader: &Reader<'_>) -> Option<usize> {
         })
 }
 
-/// Whether the bytes from the reader to `at` hold bytes of `0` and `1`, with at most one thread
-/// pitch among them.
 fn record_end_lead(reader: &Reader<'_>, at: usize) -> bool {
     let flags = |from: usize, to: usize| {
         from <= to && reader.slice(from, to - from).iter().all(|&byte| byte <= 1)
@@ -257,7 +282,6 @@ pub(super) fn read_record_end(reader: &mut Reader<'_>) -> Res<()> {
 /// eight zero bytes.
 const CLOSE_LEN: usize = 20;
 
-/// The layout assumption a close that the end of the stream cuts short.
 pub(super) const CLOSE_TRUNCATED_ASSUMED: &str =
     "hole catalogue: assume the record ends at the end of the stream inside its close";
 
@@ -278,19 +302,11 @@ pub(super) fn read_close(reader: &mut Reader<'_>) -> Res<()> {
     read_record_end(reader)
 }
 
-/// The words that open a Hole Wizard's instance list: `0`, or `2` for the
-/// flagged list.
 const LIST_WORDS: [u32; 2] = [0, LIST_FLAGGED];
-/// The word of the flagged instance list.
 const LIST_FLAGGED: u32 = 2;
-/// The most instances a Hole Wizard lists.
 const LIST_MAX: u32 = 4096;
-/// The most zero bytes before a Hole Wizard's thread pitch.
 const PITCH_LEAD: usize = 20;
-/// A thread pitch is less than this many metres.
 const PITCH_MAX_M: f64 = 1.0;
-/// The least length in metres that a thread pitch among the bytes of `0` and `1` can state. A
-/// record's leading word read as an f64 is far below it.
 const PITCH_MIN_M: f64 = 1.0e-5;
 
 /// A Hole Wizard's instance list: a u32 word (`0`, or `2` for the flagged
@@ -337,9 +353,6 @@ pub(super) fn skip_pitch(reader: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests;
-
 pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
     use super::{isclass, ptrs, u32s, V};
 
@@ -363,7 +376,7 @@ pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
     let Some(count) = count else {
         return Ok(V::None);
     };
-    if count > super::HOLE_BODY_IDS {
+    if count > super::BODY_SELECTOR_IDS {
         return Err(bad("hole body ids"));
     }
     let ids = u32s(reader, count)?;

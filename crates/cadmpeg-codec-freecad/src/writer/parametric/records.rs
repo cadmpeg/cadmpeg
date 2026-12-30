@@ -5,14 +5,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::dimension::RefTarget;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::dimension::{Bound, Dimension, RefTarget};
+use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::ops::sketch::Sketch;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
+use cadmpeg_ir::design::walk::{Named, Reference, Visit, Walk};
 use cadmpeg_ir::document::CadIr;
 
 use super::sketch::Members;
@@ -24,7 +27,7 @@ pub(super) struct Records<'a> {
 }
 
 impl<'a> Records<'a> {
-    pub(super) fn read(ir: &'a CadIr) -> Result<Self, CodecError> {
+    pub(super) fn read(ctx: &DecodeContext<'_>, ir: &'a CadIr) -> Result<Self, CodecError> {
         let design = &ir.design;
         let containers: BTreeMap<_, _> = design.containers.iter().map(|c| (c.id(), c)).collect();
         let features: BTreeMap<_, _> = design.features.iter().map(|f| (&f.id, f)).collect();
@@ -37,7 +40,7 @@ impl<'a> Records<'a> {
             features,
         };
         records.check_members(ir)?;
-        records.check_sketch_features()?;
+        records.check_named(ctx, ir)?;
         records.check_parameters(ir)?;
         Ok(records)
     }
@@ -64,16 +67,20 @@ impl<'a> Records<'a> {
         Ok(())
     }
 
-    fn check_sketch_features(&self) -> Result<(), CodecError> {
-        for feature in self.features.values() {
-            if let FeatureOperation::Sketch(sketch) = &feature.definition.operation {
-                if !self.sketches.contains_key(sketch) {
-                    return Err(CodecError::malformed(format_args!(
-                        "feature {} has no sketch {sketch}",
-                        feature.id
-                    )));
-                }
-            }
+    fn check_named(&self, ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<(), CodecError> {
+        let parameters = &ir.design.parameters;
+        let mut held = Held {
+            holder: "",
+            sketches: self.sketches.keys().map(|id| id.as_str()).collect(),
+            parameters: parameters.iter().map(|p| p.id.as_str()).collect(),
+        };
+        for feature in &ir.design.features {
+            held.holder = feature.id.as_str();
+            feature.walk(ctx, &mut held)?;
+        }
+        for constraint in &ir.design.sketch_constraints {
+            held.holder = constraint.id.as_str();
+            constraint.walk(ctx, &mut held)?;
         }
         for (id, (sketch, _)) in &self.sketches {
             if !self.features.contains_key(&sketch.owner) {
@@ -117,7 +124,60 @@ impl<'a> Records<'a> {
     }
 }
 
-/// The parameters of this document that the expression of `parameter` names.
+/// Refuses a sketch or a parameter that a walked record names and the document
+/// does not hold.
+struct Held<'a> {
+    holder: &'a str,
+    sketches: BTreeSet<&'a str>,
+    parameters: BTreeSet<&'a str>,
+}
+
+impl<'a> Visit<'a> for Held<'_> {
+    fn selection<O: MemberOrder>(&mut self, selection: &'a Selection<O>) -> Result<(), CodecError> {
+        let Picks::Named(picks) = &selection.picks else {
+            return Ok(());
+        };
+        for pick in picks.as_slice() {
+            if let PickTarget::Sketch(sketch)
+            | PickTarget::SketchRegion { sketch, .. }
+            | PickTarget::SketchLoopRegion { sketch, .. } = &pick.target
+            {
+                self.reference(Reference {
+                    kind: Named::Sketch,
+                    id: sketch.as_str(),
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn reference(&mut self, reference: Reference<'a>) -> Result<(), CodecError> {
+        let Reference { kind, id } = reference;
+        let (held, name) = match kind {
+            Named::Sketch => (self.sketches.contains(id), "sketch"),
+            Named::Parameter => (self.parameters.contains(id), "parameter"),
+            _ => return Ok(()),
+        };
+        if held {
+            return Ok(());
+        }
+        Err(CodecError::malformed(format_args!(
+            "{} has no {name} {id}",
+            self.holder
+        )))
+    }
+
+    fn dimension<T: Bound>(&mut self, dimension: &'a Dimension<T>) -> Result<(), CodecError> {
+        match dimension {
+            Dimension::Literal(_) => Ok(()),
+            Dimension::Parameter(id) | Dimension::Negated(id) => self.reference(Reference {
+                kind: Named::Parameter,
+                id: id.as_str(),
+            }),
+        }
+    }
+}
+
 fn targets(parameter: &DesignParameter) -> impl Iterator<Item = &ParameterId> {
     let references = match &parameter.definition {
         ParameterDefinition::Expression(expression) => expression.references(),
@@ -133,7 +193,6 @@ fn targets(parameter: &DesignParameter) -> impl Iterator<Item = &ParameterId> {
         })
 }
 
-/// Each sketch with its entities and constraints.
 fn sketches(ir: &CadIr) -> Result<BTreeMap<&SketchId, (&Sketch, Members<'_>)>, CodecError> {
     let design = &ir.design;
     let mut sketches: BTreeMap<_, _> = design

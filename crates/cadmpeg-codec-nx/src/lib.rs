@@ -51,23 +51,13 @@
 //! assembly placement frames. Inspect
 //! [`cadmpeg_ir::report::decode::DecodeReport`] before consuming decoded data.
 
-macro_rules! propagate_resource {
-    ($result:expr) => {
-        match $result {
-            Ok(value) => value,
-            Err(error) => return Some(Err(error)),
-        }
-    };
-}
-
 mod canonical_uuid;
 mod container;
 mod decode;
 mod dialect;
 mod formula;
+mod ids;
 mod inspect;
-mod jt;
-mod jt_topology;
 /// Byte-offset constants generated from `docs/layouts/nx.toml`.
 mod layout;
 mod loss;
@@ -76,6 +66,7 @@ mod om;
 mod om_tokens;
 mod parasolid;
 mod payload_text;
+mod scan;
 mod scan_notes;
 
 const RETAINED_PARASOLID_STREAM_ID_PREFIX: &str = "nx:container:parasolid#";
@@ -85,7 +76,8 @@ pub mod fuzz;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
@@ -102,38 +94,23 @@ impl CodecBackend for NxCodec {
         ir: &cadmpeg_ir::CadIr,
         source: Option<&cadmpeg_ir::SourceFidelity>,
     ) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
-        let Some(namespace) = ir.native.own(token) else {
-            return Ok(Vec::new());
-        };
-        let admitted =
-            native::display_jt::admission::DisplayJtGraph::from_namespace(ctx, namespace)
-                .and_then(|_| {
-                    native::structure::occurrences::FastLoadOccurrences::from_namespace(
-                        ctx, namespace,
-                    )
-                })
-                .and_then(|_| native::admit_construction_records(ctx, namespace))
-                .and_then(|()| native::rmfastload_storage::admit(ctx, namespace))
-                .and_then(|()| native::assembly_placement::admit_object_records(ctx, namespace))
-                .and_then(|()| native::admit_deltas_records(ctx, namespace, source));
-        Ok(match admitted {
-            Ok(findings) => findings,
-            Err(error) => {
-                let message = error.to_string();
-                let codec_error = CodecError::from(error);
-                if matches!(codec_error, CodecError::ResourceLimit(_)) {
-                    return Err(codec_error);
-                }
-                vec![cadmpeg_ir::report::check::Finding {
-                    related: Vec::new(),
-                    check: cadmpeg_ir::report::check::Check::NativeLinks,
-                    rule: cadmpeg_ir::rule_name!("nx/lib.native-namespace"),
-                    severity: cadmpeg_ir::report::Severity::Error,
-                    message,
-                    entity: None,
-                }]
-            }
-        })
+        const RULE: cadmpeg_ir::report::check::RuleName =
+            cadmpeg_ir::rule_name!("nx/lib.native-namespace");
+        cadmpeg_ir::native::validate_own_native(
+            ir.native.own(token),
+            RULE,
+            "NX native namespace is invalid",
+            |namespace| {
+                native::display_jt::admission::DisplayJtGraph::from_namespace(ctx, namespace)?;
+                native::structure::occurrences::FastLoadOccurrences::from_namespace(
+                    ctx, namespace,
+                )?;
+                native::admit_construction_records(ctx, namespace)?;
+                native::rmfastload_storage::admit(ctx, namespace)?;
+                native::assembly_placement::admit_object_records(ctx, namespace)?;
+                native::admit_deltas_records(ctx, namespace, source)
+            },
+        )
     }
     fn detect_impl(
         &self,
@@ -153,7 +130,7 @@ impl CodecBackend for NxCodec {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        let scan = decode::scan(ctx, root)?;
+        let scan = scan::scan(ctx, root)?;
         inspect::summarize(&scan)
     }
 

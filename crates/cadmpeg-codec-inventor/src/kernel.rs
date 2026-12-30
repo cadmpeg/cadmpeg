@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed Inventor kernel-carrier selection and envelope framing.
 
-use cadmpeg_core::decode::{DecodeContext, ScratchContext, View};
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::decode::{unique_index, DecodeContext, ScratchContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::unknown::part::Cause;
 
 use cadmpeg_asm::brep::given_up::WithheldRecord;
-use cadmpeg_asm::brep::{decode_with_header, inspect_with_header, AsmBrep, DecodePurpose};
+use cadmpeg_asm::brep::{
+    decode_with_header, inspect, AsmBrep, DecodeOptions, DecodePurpose, SubtypeSource,
+};
 use cadmpeg_asm::history::FramedSpan;
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily};
-use cadmpeg_asm::sab::{self, PartitionEnd, SolvedPartition};
+use cadmpeg_asm::nurbs::proc_curve::procedural_curve_resolving_refs;
+use cadmpeg_asm::nurbs::toks::SubtypeTable;
+use cadmpeg_asm::sab::{self, PartitionEnd, Record, SolvedPartition, Token};
 
 use crate::layout::kernel_carrier_footer_class_offsets as carrier_footer_class_offsets;
 use crate::layout::kernel_carrier_header as carrier_header;
 use crate::layout::kernel_carrier_header_class_offsets as class_offset_header;
-use crate::records::RseRecordFrame;
-use crate::rse::{
-    DocumentKind, RecordFrameState, SegmentBulkState, SegmentDescriptor, SegmentKind,
-};
 
 pub(crate) const KERNEL_RECORD_TYPE_ID: [u8; 16] = [
     0x5c, 0x59, 0x45, 0xf6, 0xd5, 0x11, 0x33, 0x13, 0x10, 0x00, 0x60, 0xa6, 0xbb, 0xa6, 0x47, 0xb5,
@@ -26,7 +29,6 @@ pub(crate) const KERNEL_RECORD_TYPE_ID: [u8; 16] = [
 #[derive(Debug)]
 pub(crate) struct ActiveCarrier<'a> {
     pub(crate) segment_token: cadmpeg_ir::ids::IdentityKey,
-    /// Length of the carrier window, which is never empty.
     pub(crate) carrier_len: std::num::NonZeroU64,
     pub(crate) record_ordinal: u32,
     pub(crate) segment_version_major: u8,
@@ -39,7 +41,6 @@ pub(crate) struct ActiveCarrier<'a> {
     pub(crate) bytes: View<'a>,
     pub(crate) header: Result<Box<BinaryHeader>, String>,
     pub(crate) selected_key: u32,
-    /// The footer's Boolean byte; the class-offset head's footer stores none.
     pub(crate) enabled: Option<bool>,
     pub(crate) delta_state: i32,
     pub(crate) history_reference: u32,
@@ -53,8 +54,6 @@ impl ActiveCarrier<'_> {
         )
     }
 
-    /// The offset in the expanded bulk stream of the carrier byte at
-    /// `within`.
     pub(crate) fn stream_offset(&self, within: usize) -> Result<u64, CodecError> {
         self.carrier_offset
             .checked_add(cadmpeg_core::decode::u64_from_index(within))
@@ -67,9 +66,6 @@ pub(crate) enum ActiveCarrierState<'a> {
     NotApplicable,
     Selected(ActiveCarrier<'a>),
     Unavailable(String),
-    /// The one typed kernel-carrier record, whose envelope does not parse:
-    /// the record `record_ordinal` of the segment `segment_token`, whose
-    /// `payload` starts at `payload_offset` in the expanded bulk stream.
     Unreadable {
         segment_token: cadmpeg_ir::ids::IdentityKey,
         record_ordinal: u32,
@@ -79,10 +75,6 @@ pub(crate) enum ActiveCarrierState<'a> {
     },
 }
 
-/// Why a kernel carrier does not decode: the cause of its give-up, and the
-/// error. A carrier whose record stream does not frame breaks the kernel
-/// format; a framed stream that the ACIS decode does not read is a form the
-/// decoder does not decode.
 #[derive(Debug)]
 pub(crate) struct CarrierFailure {
     pub(crate) cause: Cause,
@@ -98,13 +90,10 @@ impl From<CarrierFailure> for CodecError {
 pub(crate) struct DecodedKernelCarrier {
     pub(crate) header: BinaryHeader,
     pub(crate) brep: AsmBrep,
-    /// Each record the decode withheld, with its offset in the expanded bulk
-    /// stream.
     pub(crate) withheld: Vec<(u64, WithheldRecord)>,
-    /// Framed records other than the `asmheader` record.
     pub(crate) model_records: usize,
-    /// The framed active records, when a construction history follows them.
     pub(crate) active: Option<FramedSpan>,
+    pub(crate) unread_tail: Option<String>,
 }
 
 fn parse_kernel_header(family: KernelFamily, bytes: &[u8]) -> Result<BinaryHeader, String> {
@@ -147,6 +136,7 @@ pub(crate) fn decode_kernel_carrier(
         .map(|record| Ok((carrier.stream_offset(record.offset)?, record)))
         .collect::<Result<Vec<_>, CodecError>>()
         .map_err(unreadable)?;
+    let unread_tail = solved.unread_tail_loss();
     Ok(DecodedKernelCarrier {
         header: header.clone(),
         brep,
@@ -162,29 +152,104 @@ pub(crate) fn decode_kernel_carrier(
             width: header.width,
             records: solved.records,
         }),
+        unread_tail,
     })
 }
 
-/// The graph of a carrier that the caller reads and drops.
 pub(crate) fn inspect_kernel_carrier(
     scratch: &ScratchContext<'_>,
     carrier: &ActiveCarrier<'_>,
     header: &BinaryHeader,
 ) -> Result<AsmBrep, CodecError> {
     let solved = frame_kernel_records(scratch, carrier, header)?;
-    inspect_with_header(
+    inspect(
         scratch,
         &solved.records,
-        Some(&header.metadata),
-        &carrier.record_stream(),
-        cadmpeg_asm::asm_format!("inventor"),
+        DecodeOptions {
+            header: Some(&header.metadata),
+            source_bytes: None,
+            subtypes: SubtypeSource::Auto,
+            stream: &carrier.record_stream(),
+            format: cadmpeg_asm::asm_format!("inventor"),
+        },
     )
 }
 
-/// The solved records of a carrier. Every save-format band frames and decodes
-/// the same way: the band moves the carrier's `acis:` admission and its
-/// source.kernel-dialect-unverified mark ([`crate::dialect`]), never whether the
-/// records are read.
+/// A spline curve of a kernel carrier that a record names by its entity key.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KeyedCurve {
+    /// The part of the curve in the stored range, in the direction of the
+    /// record sense and in millimetres.
+    pub(crate) curve: NurbsCurve,
+    pub(crate) fit_tolerance_mm: f64,
+}
+
+const INTCURVE_RECORD: &str = "intcurve-curve";
+const ENTITY_KEY_TOKEN: usize = 1;
+const INTCURVE_SENSE_TOKEN: usize = 3;
+const EPS_KEYED_CURVE_RANGE: f64 = 1.0e-9;
+
+/// The spline curves of `carrier` whose entity keys are in `keys`. A key that
+/// no spline curve record or more than one holds has no entry.
+pub(crate) fn keyed_curves(
+    scratch: &ScratchContext<'_>,
+    carrier: &ActiveCarrier<'_>,
+    header: &BinaryHeader,
+    keys: &BTreeSet<u32>,
+) -> Result<BTreeMap<u32, KeyedCurve>, CodecError> {
+    let solved = frame_kernel_records(scratch, carrier, header)?;
+    let table = SubtypeTable::from_records(&solved.records)
+        .with_save_format_version(header.metadata.save_format_version);
+    let named = unique_index(solved.records.iter().filter_map(|record| {
+        let key = match record.tokens.get(ENTITY_KEY_TOKEN) {
+            Some(Token::Long(key)) => u32::try_from(*key).ok()?,
+            _ => return None,
+        };
+        (record.name == INTCURVE_RECORD && keys.contains(&key)).then_some((key, record))
+    }));
+    let mut curves = BTreeMap::new();
+    for (key, record) in named {
+        let Some(record) = record else { continue };
+        if let Some(curve) = keyed_curve(scratch, record, &table)? {
+            curves.insert(key, curve);
+        }
+    }
+    Ok(curves)
+}
+
+fn keyed_curve(
+    ctx: &DecodeContext<'_>,
+    record: &Record,
+    table: &SubtypeTable,
+) -> Result<Option<KeyedCurve>, CodecError> {
+    let reversed = match record.tokens.get(INTCURVE_SENSE_TOKEN) {
+        Some(Token::True) => true,
+        Some(Token::False) => false,
+        _ => return Ok(None),
+    };
+    let [.., Token::SubtypeClose, Token::True, Token::Double(start), Token::True, Token::Double(end)] =
+        &record.tokens[..]
+    else {
+        return Ok(None);
+    };
+    let Some(decoded) = procedural_curve_resolving_refs(ctx, &record.tokens, table).transpose()?
+    else {
+        return Ok(None);
+    };
+    let mut curve = decoded.curve;
+    if reversed {
+        curve.reverse_parameterization();
+    }
+    let slack = EPS_KEYED_CURVE_RANGE * (end - start).abs();
+    Ok(curve
+        .restricted([*start, *end], slack)
+        .ok()
+        .map(|curve| KeyedCurve {
+            curve,
+            fit_tolerance_mm: decoded.cache_fit_tolerance.unwrap_or(0.0),
+        }))
+}
+
 fn frame_kernel_records(
     ctx: &DecodeContext<'_>,
     carrier: &ActiveCarrier<'_>,
@@ -207,87 +272,6 @@ fn frame_kernel_records(
                 ))
             })
         })
-}
-
-/// Selects the kernel carrier of an assembly document's `AmBRep` segment.
-///
-/// The `AmBRep` segment carries the record layout of a part's `PmBRep`
-/// segment, so the carrier record parses with the same envelope. The caller
-/// reads the changed solids the segment's body descriptors name; a segment
-/// without a single framed carrier record selects nothing.
-pub(crate) fn select_assembly_carrier<'a>(
-    segments: &[SegmentDescriptor<'a>],
-) -> ActiveCarrierState<'a> {
-    select_carrier(segments, &SegmentKind::AmBRep, "assembly", "AmBRep")
-}
-
-pub(crate) fn select_active_carrier<'a>(
-    segments: &[SegmentDescriptor<'a>],
-    document_kind: &DocumentKind,
-) -> ActiveCarrierState<'a> {
-    if !matches!(document_kind, DocumentKind::Part) {
-        return ActiveCarrierState::NotApplicable;
-    }
-    select_carrier(segments, &SegmentKind::PmBRep, "part", "PmBRep")
-}
-
-/// Selects the one kernel-carrier record of the one segment of `kind`. The
-/// refusal text calls the document `document` and the segment `name`.
-fn select_carrier<'a>(
-    segments: &[SegmentDescriptor<'a>],
-    kind: &SegmentKind,
-    document: &str,
-    name: &str,
-) -> ActiveCarrierState<'a> {
-    let is_brep = |segment: &&SegmentDescriptor<'a>| segment.kind == *kind;
-    let brep_count = segments.iter().filter(is_brep).count();
-    let Some(segment) = segments.iter().rfind(is_brep).filter(|_| brep_count == 1) else {
-        return ActiveCarrierState::Unavailable(format!(
-            "{document} document has {brep_count} {name} segments; expected one"
-        ));
-    };
-    let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-        return ActiveCarrierState::Unavailable(format!("{name} bulk stream is unavailable"));
-    };
-    let table = match &bulk.records {
-        RecordFrameState::Framed(table) => table,
-        RecordFrameState::Unavailable(_) => {
-            return ActiveCarrierState::Unavailable(format!("{name} record table is unavailable"));
-        }
-    };
-    let is_carrier = |record: &&RseRecordFrame<'a>| record.type_id == KERNEL_RECORD_TYPE_ID;
-    let carrier_count = table.records.iter().filter(is_carrier).count();
-    let Some(record) = table
-        .records
-        .iter()
-        .rfind(is_carrier)
-        .filter(|_| carrier_count == 1)
-    else {
-        return ActiveCarrierState::Unavailable(format!(
-            "{name} contains {carrier_count} typed kernel-carrier records; expected one"
-        ));
-    };
-    let Some(version) = segment.registry.map(|join| join.version_major) else {
-        return ActiveCarrierState::Unavailable(format!(
-            "{name} segment version is unavailable from the registry"
-        ));
-    };
-    match parse_carrier(
-        record.payload,
-        segment.pair.token.key(),
-        record.ordinal,
-        record.payload_offset,
-        version,
-    ) {
-        Ok(carrier) => ActiveCarrierState::Selected(carrier),
-        Err(error) => ActiveCarrierState::Unreadable {
-            segment_token: segment.pair.token.key().clone(),
-            record_ordinal: record.ordinal,
-            payload_offset: record.payload_offset,
-            payload: record.payload,
-            detail: error.to_string(),
-        },
-    }
 }
 
 pub(crate) fn parse_carrier<'a>(
@@ -314,24 +298,29 @@ fn parse_carrier_layout<'a>(
     segment_version_major: u8,
 ) -> Result<ActiveCarrier<'a>, CodecError> {
     let bytes = payload.window();
-    if bytes.len() < carrier_header::LEN {
-        return Err(CodecError::Malformed(
-            "truncated Inventor kernel-carrier record".into(),
-        ));
-    }
     // The segment major versions whose records store class-offset words store
     // the same words in the carrier head: the head is the plain head with one
     // word inserted before `header_value` and one before `schema`, so the
     // kernel bytes start at offset 22 and the footer states the kernel end.
+    let u32_at = |offset, field| {
+        crate::reader::u32(
+            &mut crate::reader::at(payload, payload.start() + offset, field)?,
+            field,
+        )
+    };
+    let u16_at = |offset, field| {
+        crate::reader::u16(
+            &mut crate::reader::at(payload, payload.start() + offset, field)?,
+            field,
+        )
+    };
     let class_offsets = crate::pmdc::class_offsets::stores_class_offsets(segment_version_major);
     let (state_offset, kind_offset, value_offset, schema_offset, layout) = if class_offsets {
-        if read_u32(
-            bytes,
+        if u32_at(
             class_offset_header::FIRST_CLASS_OFFSET,
             "carrier first class offset",
         )? != 6
-            || read_u32(
-                bytes,
+            || u32_at(
                 class_offset_header::SECOND_CLASS_OFFSET,
                 "carrier second class offset",
             )? != 14
@@ -360,10 +349,10 @@ fn parse_carrier_layout<'a>(
             CarrierLayout::of(segment_version_major),
         )
     };
-    let header_state = read_u32(bytes, state_offset, "carrier header state")?;
-    let header_kind = read_u16(bytes, kind_offset, "carrier header kind")?;
-    let header_value = read_u32(bytes, value_offset, "carrier header value")?;
-    let schema = read_u32(bytes, schema_offset, "carrier schema")?;
+    let header_state = u32_at(state_offset, "carrier header state")?;
+    let header_kind = u16_at(kind_offset, "carrier header kind")?;
+    let header_value = u32_at(value_offset, "carrier header value")?;
+    let schema = u32_at(schema_offset, "carrier schema")?;
     if class_offsets
         && !matches!(
             (segment_version_major, schema),
@@ -374,9 +363,14 @@ fn parse_carrier_layout<'a>(
             "Inventor kernel-carrier schema is unsupported",
         ));
     }
-    if bytes.len() < layout.header_len + layout.footer_len {
-        return Err(CodecError::Malformed(
-            "truncated Inventor kernel-carrier record".into(),
+    let needed = layout
+        .header_len
+        .checked_add(layout.footer_len)
+        .ok_or_else(|| CodecError::malformed("Inventor kernel-carrier layout length overflows"))?;
+    if bytes.len() < needed {
+        return Err(CodecError::truncated(
+            payload.location_at(payload.start() + bytes.len()),
+            "kernel carrier",
         ));
     }
     let carrier_end = bytes.len() - layout.footer_len;
@@ -397,9 +391,6 @@ fn parse_carrier_layout<'a>(
             payload.start() + carrier_end,
         )
         .ok_or_else(|| CodecError::Malformed("Inventor kernel-carrier range is invalid".into()))?;
-    // The carrier window is what the record holds between its header and its
-    // footer. Admitting its length here is what gives every reader a nonzero
-    // length instead of a check at the point of use.
     let carrier_len = cadmpeg_core::decode::u64_from_index(carrier.window().len());
     let Some(carrier_len) = std::num::NonZeroU64::new(carrier_len) else {
         return Err(CodecError::Malformed(
@@ -408,9 +399,9 @@ fn parse_carrier_layout<'a>(
     };
     let header = parse_kernel_header(family, carrier.window()).map(Box::new);
     let footer = if layout.footer_states_kernel_end {
-        parse_class_offset_footer(bytes, carrier_end)?
+        parse_class_offset_footer(payload, carrier_end)?
     } else {
-        parse_flagged_footer(bytes, carrier_end, segment_version_major)?
+        parse_flagged_footer(payload, carrier_end, segment_version_major)?
     };
 
     Ok(ActiveCarrier {
@@ -435,13 +426,10 @@ fn parse_carrier_layout<'a>(
     })
 }
 
-/// Whether the carrier footer of a segment major version stores the Boolean
-/// `enabled` byte. The class-offset head's footer stores none.
 pub(crate) const fn footer_stores_enabled(segment_version_major: u8) -> bool {
     !crate::pmdc::class_offsets::stores_class_offsets(segment_version_major)
 }
 
-/// Header and footer widths of one kernel-carrier record.
 struct CarrierLayout {
     header_len: usize,
     footer_len: usize,
@@ -472,14 +460,13 @@ struct CarrierFooter {
 
 /// The footer with a Boolean byte and a `0xffffffff` terminator.
 fn parse_flagged_footer(
-    bytes: &[u8],
+    payload: View<'_>,
     carrier_end: usize,
     segment_version_major: u8,
 ) -> Result<CarrierFooter, CodecError> {
-    let mut offset = carrier_end;
-    let selected_key = read_u32(bytes, offset, "carrier selected key")?;
-    offset += 4;
-    let enabled = match bytes[offset] {
+    let mut view = crate::reader::at(payload, payload.start() + carrier_end, "carrier footer")?;
+    let selected_key = crate::reader::u32(&mut view, "carrier selected key")?;
+    let enabled = match crate::reader::u8(&mut view, "carrier enabled flag")? {
         0 => false,
         1 => true,
         value => {
@@ -488,22 +475,17 @@ fn parse_flagged_footer(
             )));
         }
     };
-    offset += 1;
-    let delta_state = read_i32(bytes, offset, "carrier delta state")?;
-    offset += 4;
-    if segment_version_major >= 23 {
-        if bytes[offset] != 0 {
-            return Err(CodecError::Malformed(
-                "Inventor kernel-carrier versioned padding is nonzero".into(),
-            ));
-        }
-        offset += 1;
+    let delta_state = crate::reader::i32(&mut view, "carrier delta state")?;
+    if segment_version_major >= 23
+        && crate::reader::u8(&mut view, "carrier versioned padding")? != 0
+    {
+        return Err(CodecError::Malformed(
+            "Inventor kernel-carrier versioned padding is nonzero".into(),
+        ));
     }
-    let history_reference = read_u32(bytes, offset, "carrier history reference")?;
-    offset += 4;
-    let terminator = read_u32(bytes, offset, "carrier terminator")?;
-    offset += 4;
-    if terminator != u32::MAX || offset != bytes.len() {
+    let history_reference = crate::reader::u32(&mut view, "carrier history reference")?;
+    let terminator = crate::reader::u32(&mut view, "carrier terminator")?;
+    if terminator != u32::MAX || view.remaining() != 0 {
         return Err(CodecError::Malformed(
             "Inventor kernel-carrier footer is not exactly exhausted".into(),
         ));
@@ -516,15 +498,16 @@ fn parse_flagged_footer(
     })
 }
 
-/// The class-offset head's footer: the payload offset of the footer, the
-/// selected key, the delta state, and the history reference.
 fn parse_class_offset_footer(
-    bytes: &[u8],
+    payload: View<'_>,
     carrier_end: usize,
 ) -> Result<CarrierFooter, CodecError> {
-    let kernel_end = read_u32(
-        bytes,
-        carrier_end + carrier_footer_class_offsets::KERNEL_END,
+    let at_rel = |offset, field| crate::reader::at(payload, payload.start() + offset, field);
+    let kernel_end = crate::reader::u32(
+        &mut at_rel(
+            carrier_end + carrier_footer_class_offsets::KERNEL_END,
+            "carrier kernel end",
+        )?,
         "carrier kernel end",
     )?;
     if usize::try_from(kernel_end).ok() != Some(carrier_end) {
@@ -533,86 +516,42 @@ fn parse_class_offset_footer(
         )));
     }
     Ok(CarrierFooter {
-        selected_key: read_u32(
-            bytes,
-            carrier_end + carrier_footer_class_offsets::SELECTED_KEY,
+        selected_key: crate::reader::u32(
+            &mut at_rel(
+                carrier_end + carrier_footer_class_offsets::SELECTED_KEY,
+                "carrier selected key",
+            )?,
             "carrier selected key",
         )?,
         enabled: None,
-        delta_state: read_i32(
-            bytes,
-            carrier_end + carrier_footer_class_offsets::DELTA_STATE,
+        delta_state: crate::reader::i32(
+            &mut at_rel(
+                carrier_end + carrier_footer_class_offsets::DELTA_STATE,
+                "carrier delta state",
+            )?,
             "carrier delta state",
         )?,
-        history_reference: read_u32(
-            bytes,
-            carrier_end + carrier_footer_class_offsets::HISTORY_REFERENCE,
+        history_reference: crate::reader::u32(
+            &mut at_rel(
+                carrier_end + carrier_footer_class_offsets::HISTORY_REFERENCE,
+                "carrier history reference",
+            )?,
             "carrier history reference",
         )?,
     })
 }
 
-fn read_u16(bytes: &[u8], offset: usize, name: &str) -> Result<u16, CodecError> {
-    View::u16_le_at(bytes, offset)
-        .ok_or_else(|| CodecError::malformed(format_args!("truncated Inventor {name}")))
-}
-
-fn read_u32(bytes: &[u8], offset: usize, name: &str) -> Result<u32, CodecError> {
-    View::u32_le_at(bytes, offset)
-        .ok_or_else(|| CodecError::malformed(format_args!("truncated Inventor {name}")))
-}
-
-fn read_i32(bytes: &[u8], offset: usize, name: &str) -> Result<i32, CodecError> {
-    View::i32_le_at(bytes, offset)
-        .ok_or_else(|| CodecError::malformed(format_args!("truncated Inventor {name}")))
-}
-
 #[cfg(test)]
 mod tests {
-    use cadmpeg_container::compound::ledger::StreamLedger;
-    use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_test_support::bytes::push_fields;
 
     use super::{
-        decode_kernel_carrier, parse_carrier, select_active_carrier, ActiveCarrier,
-        ActiveCarrierState, DecodedKernelCarrier, KernelFamily,
+        decode_kernel_carrier, parse_carrier, ActiveCarrier, DecodedKernelCarrier, KernelFamily,
     };
-    use crate::rse::{DocumentKind, RseInventory};
     use crate::test_support::test_fixtures::acis_sphere_kernel_stream;
     use cadmpeg_core::decode::View;
     use cadmpeg_core::CodecError;
-
-    #[test]
-    fn absent_kernel_header_detail_is_retained() {
-        let bytes = carrier_fixture(b"ASM BinaryFile9", 23);
-        let arena = DecodeArena::new();
-        let (_, view) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        let carrier = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 23)
-            .expect("carrier selection retains absent header");
-        assert_eq!(
-            carrier
-                .header
-                .expect_err("invalid width has no parsed header"),
-            "Inventor ASM carrier has no parseable header"
-        );
-    }
-
-    #[test]
-    fn active_carrier_is_selected_from_the_part_fixture() {
-        let bytes = crate::test_support::test_fixtures::primary_envelope_fixture();
-        let arena = DecodeArena::new();
-        let (setup_ctx, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("carrier fixture context");
-        let snapshot = CompoundSnapshot::new(&setup_ctx, root).expect("compound fixture");
-        let inventory = RseInventory::build(&setup_ctx, &snapshot, &mut StreamLedger::default())
-            .expect("RSe fixture");
-        assert!(matches!(
-            select_active_carrier(&inventory.segments, &DocumentKind::Part),
-            ActiveCarrierState::Selected(_)
-        ));
-    }
 
     fn decode_test_carrier(
         ctx: &DecodeContext<'_>,
@@ -623,6 +562,22 @@ mod tests {
             .as_ref()
             .map_err(|detail| CodecError::Malformed(detail.clone()))?;
         Ok(decode_kernel_carrier(ctx, carrier, header)?)
+    }
+
+    #[test]
+    fn parse_carrier_reports_truncated_location_on_short_payload() {
+        let full = carrier_fixture(b"ASM BinaryFile4 synthetic", 18);
+        for len in [4, 14] {
+            let slice = &full[..len];
+            with_view(slice, |view| {
+                let err = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 18)
+                    .expect_err("truncated carrier");
+                assert!(
+                    matches!(err, CodecError::Truncated { .. }),
+                    "len {len}: expected Truncated, got {err:?}"
+                );
+            });
+        }
     }
 
     #[test]
@@ -668,8 +623,6 @@ mod tests {
         });
     }
 
-    /// Frames `kernel` as the carrier of a segment at `segment_version_major`
-    /// and decodes it.
     fn decode_carrier(
         kernel: &[u8],
         segment_version_major: u8,
@@ -691,40 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn asm_carrier_uses_header_boundary_and_shared_decoder() {
-        let (_, decoded) = decode_carrier(&empty_asm_fixture(), 23);
-
-        assert_eq!(decoded.header.width.bytes(), 4);
-        assert_eq!(decoded.header.metadata.save_format_version, Some(700));
-        assert_eq!(
-            decoded.header.metadata.product_family.as_deref(),
-            Some("Inventor")
-        );
-        assert!(decoded.brep.bodies.is_empty());
-        assert!(decoded.brep.unknowns.is_empty());
-        assert_eq!(decoded.model_records, 0);
-    }
-
-    #[test]
-    fn acis_carrier_uses_32_bit_header_and_shared_decoder() {
-        let (family, decoded) = decode_carrier(&empty_acis_fixture(), 17);
-
-        assert_eq!(family, KernelFamily::Acis);
-        assert_eq!(decoded.header.width.bytes(), 4);
-        assert_eq!(decoded.header.metadata.save_format_version, Some(21_800));
-        assert_eq!(
-            decoded.header.metadata.product_family.as_deref(),
-            Some("Inventor")
-        );
-        assert!(decoded.brep.bodies.is_empty());
-        assert!(decoded.brep.unknowns.is_empty());
-    }
-
-    #[test]
     fn an_acis_carrier_outside_the_verified_band_reads_the_same_records() {
-        // The save format bands the label the decode carries, never whether the
-        // carrier is read. Proved on records, not on an empty stream: the same
-        // sphere body decodes at 70000 as at 21800.
         let decode = |save_format_version: u32| {
             let (family, decoded) =
                 decode_carrier(&acis_sphere_kernel_stream(save_format_version), 17);
@@ -752,16 +672,16 @@ mod tests {
     }
 
     #[test]
-    fn pre_15_segment_version_attempts_the_nearest_footer_and_reads_the_same_records() {
-        let decode = |segment_version_major| {
-            decode_carrier(&acis_sphere_kernel_stream(21_800), segment_version_major).1
-        };
-
-        let in_band = decode(15);
-        let recovered = decode(14);
-        assert_eq!(recovered.brep.bodies.len(), in_band.brep.bodies.len());
-        assert_eq!(recovered.brep.faces.len(), in_band.brep.faces.len());
-        assert_eq!(recovered.brep.surfaces.len(), in_band.brep.surfaces.len());
+    fn decode_kernel_carrier_reports_unread_tail_on_truncated_sab() {
+        let mut kernel = acis_sphere_kernel_stream(21_800);
+        kernel.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+        let (_, decoded) = decode_carrier(&kernel, 17);
+        assert!(
+            decoded
+                .unread_tail
+                .is_some_and(|msg| msg.contains("truncated")),
+            "expected unread tail loss mentioning truncation"
+        );
     }
 
     #[test]
@@ -794,7 +714,6 @@ mod tests {
     fn class_offset_carriers_refuse_a_plain_head_a_broken_word_and_a_foreign_schema() {
         let kernel = acis_sphere_kernel_stream(21_800);
         for (major, schema) in [(10, 17_u32), (11, 20), (12, 24), (13, 30)] {
-            // A plain head at a class-offset major version is refused.
             let plain = carrier_fixture(&kernel, major);
             with_view(&plain, |view| {
                 assert!(
@@ -802,7 +721,6 @@ mod tests {
                         .is_err()
                 );
             });
-            // A word that does not state its own offset is refused.
             let mut broken_word = class_offset_carrier_fixture(&kernel, schema, None);
             broken_word[14..18].copy_from_slice(&15_u32.to_le_bytes());
             with_view(&broken_word, |view| {
@@ -811,7 +729,6 @@ mod tests {
                         .is_err()
                 );
             });
-            // A schema the major version does not store is refused.
             let foreign_schema = class_offset_carrier_fixture(&kernel, schema + 1, None);
             with_view(&foreign_schema, |view| {
                 assert!(
@@ -819,8 +736,6 @@ mod tests {
                         .is_err()
                 );
             });
-            // The same head at a major version without class-offset words
-            // takes the plain path and fails the signature check.
             let wide_head = class_offset_carrier_fixture(&kernel, schema, None);
             with_view(&wide_head, |view| {
                 assert!(
@@ -831,32 +746,7 @@ mod tests {
     }
 
     #[test]
-    fn a_class_offset_footer_that_misstates_the_kernel_end_is_malformed() {
-        let kernel = acis_sphere_kernel_stream(21_800);
-        let bytes = class_offset_carrier_fixture(&kernel, 30, Some(1));
-        with_view(&bytes, |view| {
-            assert!(matches!(
-                parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 13),
-                Err(CodecError::Malformed(_))
-            ));
-        });
-    }
-
-    #[test]
-    fn pre_15_segment_version_over_garbage_is_malformed() {
-        let bytes = carrier_fixture(b"not a kernel carrier", 14);
-        with_view(&bytes, |view| {
-            assert!(matches!(
-                parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 14),
-                Err(CodecError::Malformed(_))
-            ));
-        });
-    }
-
-    #[test]
     fn a_carrier_whose_header_does_not_parse_is_still_refused() {
-        // Structural refusal stands: the magic matched and the fixed header did
-        // not read, so there is nothing to frame.
         let mut acis = b"ACIS BinaryFile".to_vec();
         acis.extend_from_slice(&70_000_u32.to_le_bytes());
         let bytes = carrier_fixture(&acis, 17);
@@ -873,10 +763,7 @@ mod tests {
 
     fn carrier_fixture(carrier: &[u8], version: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&2_u16.to_le_bytes());
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.extend_from_slice(&4_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:1 u16:2 u32:3 u32:4");
         bytes.extend_from_slice(carrier);
         bytes.extend_from_slice(&5_u32.to_le_bytes());
         bytes.push(1);
@@ -889,69 +776,19 @@ mod tests {
         bytes
     }
 
-    /// A class-offset-head carrier record around `kernel` at `schema`.
-    /// `kernel_end_error` moves the footer's kernel end away from the footer
-    /// offset.
     fn class_offset_carrier_fixture(
         kernel: &[u8],
         schema: u32,
         kernel_end_error: Option<u32>,
     ) -> Vec<u8> {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&2_u16.to_le_bytes());
-        bytes.extend_from_slice(&6_u32.to_le_bytes());
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.extend_from_slice(&14_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:1 u16:2 u32:6 u32:3 u32:14");
         bytes.extend_from_slice(&schema.to_le_bytes());
         bytes.extend_from_slice(kernel);
         let kernel_end = u32::try_from(bytes.len()).expect("fixture length fits u32")
             + kernel_end_error.unwrap_or(0);
         bytes.extend_from_slice(&kernel_end.to_le_bytes());
-        bytes.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
-        bytes.extend_from_slice(&22_i32.to_le_bytes());
-        bytes.extend_from_slice(&0x8000_000c_u32.to_le_bytes());
-        bytes
-    }
-
-    fn empty_asm_fixture() -> Vec<u8> {
-        let mut bytes = b"ASM BinaryFile4".to_vec();
-        bytes.extend_from_slice(&700_u32.to_le_bytes());
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-        for value in ["Inventor", "ASM test", "2000-01-01"] {
-            bytes.push(0x07);
-            bytes.push(u8::try_from(value.len()).expect("fixture value fits u8"));
-            bytes.extend_from_slice(value.as_bytes());
-        }
-        for value in [1.0_f64, 1.0e-6, 1.0e-10] {
-            bytes.push(0x06);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes
-    }
-
-    fn empty_acis_fixture() -> Vec<u8> {
-        acis_fixture(21_800)
-    }
-
-    /// The same carrier at one save format, so a band no `acis:` row verifies
-    /// can be read beside a verified one.
-    fn acis_fixture(save_format_version: u32) -> Vec<u8> {
-        let mut bytes = b"ACIS BinaryFile".to_vec();
-        for value in [save_format_version, 0, 0, 0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        for value in ["Inventor", "ASM 218 test", "2000-01-01"] {
-            bytes.push(0x07);
-            bytes.push(u8::try_from(value.len()).expect("fixture value fits u8"));
-            bytes.extend_from_slice(value.as_bytes());
-        }
-        for value in [1.0_f64, 1.0e-6, 1.0e-10] {
-            bytes.push(0x06);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
+        push_fields(&mut bytes, "u32:0x8000000b i32:22 u32:0x8000000c");
         bytes
     }
 

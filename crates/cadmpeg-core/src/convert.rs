@@ -49,7 +49,6 @@ pub fn f32_from_f64(value: f64) -> Option<f32> {
     }
 }
 
-/// The integral part of `value`, where `range` holds it.
 fn truncated_within(value: f64, range: Range<f64>) -> Option<f64> {
     let value = value.trunc();
     range.contains(&value).then_some(value)
@@ -82,6 +81,11 @@ pub fn truncate_f64_to_i128(value: f64) -> Option<i128> {
 /// Truncates a finite `f64` to a `u8` when the result fits.
 pub fn truncate_f64_to_u8(value: f64) -> Option<u8> {
     truncated_within(value, 0.0..256.0).map(|value| value as u8)
+}
+
+/// The integer nearest to `fraction` of 255, for a fraction from zero to one.
+pub fn unit_f64_to_u8(fraction: f64) -> u8 {
+    (fraction * 255.0).round() as u8
 }
 
 /// Truncates a finite `f64` to a `u16` when the result fits.

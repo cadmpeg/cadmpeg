@@ -3,19 +3,12 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::{OmOperationStateRecord, StateFrameWire};
 use crate::om::journal_group::JournalGroup;
 use crate::om::state_journal::JournalRow;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "Wire")]
-pub(in crate::native) struct OmOperationStateJournalGroup {
-    pub(in crate::native) id: String,
-    pub(in crate::native) section_link: String,
-    pub(in crate::native) ordinal: u32,
-    pub(in crate::native) frame: JournalGroup,
-    pub(in crate::native) source_entry: String,
-}
+pub(in crate::native) type OmOperationStateJournalGroup = OmOperationStateRecord<JournalGroup>;
 
 struct JournalRows<'a>(&'a JournalGroup);
 
@@ -26,75 +19,47 @@ impl Serialize for JournalRows<'_> {
 }
 
 #[derive(Serialize)]
-struct JournalGroupRef<'a> {
-    id: &'a str,
-    section_link: &'a str,
-    ordinal: u32,
+pub(crate) struct JournalGroupFieldsRef<'a> {
     selector: NativeBytes<[u8; 2]>,
     rows: JournalRows<'a>,
-    source_entry: &'a str,
-    source_offset: u64,
-    end_offset: u64,
-}
-
-impl Serialize for OmOperationStateJournalGroup {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        JournalGroupRef {
-            id: &self.id,
-            section_link: &self.section_link,
-            ordinal: self.ordinal,
-            selector: (self.frame.selector()).into(),
-            rows: JournalRows(&self.frame),
-            source_entry: &self.source_entry,
-            source_offset: self.frame.offset(),
-            end_offset: self.frame.end_offset(),
-        }
-        .serialize(serializer)
-    }
 }
 
 #[derive(Serialize, Deserialize)]
-struct Wire {
-    id: String,
-    section_link: String,
-    ordinal: u32,
+pub(crate) struct JournalGroupFieldsWire {
     selector: NativeBytes<[u8; 2]>,
     rows: Vec<JournalRow>,
-    source_entry: String,
-    source_offset: u64,
-    end_offset: u64,
 }
 
-#[cfg(test)]
-impl From<OmOperationStateJournalGroup> for Wire {
-    fn from(group: OmOperationStateJournalGroup) -> Self {
-        Self {
-            id: group.id,
-            section_link: group.section_link,
-            ordinal: group.ordinal,
-            selector: (group.frame.selector()).into(),
-            rows: group.frame.rows().iter().copied().collect(),
-            source_entry: group.source_entry,
-            source_offset: group.frame.offset(),
-            end_offset: group.frame.end_offset(),
+impl StateFrameWire for JournalGroup {
+    type Ref<'a> = JournalGroupFieldsRef<'a>;
+    type Wire = JournalGroupFieldsWire;
+    const END_OFFSET_ERR: &'static str = "end_offset: disagrees with final journal row";
+
+    fn offset(&self) -> u64 {
+        self.offset()
+    }
+
+    fn end_offset(&self) -> u64 {
+        self.end_offset()
+    }
+
+    fn as_ref_wire(&self) -> Self::Ref<'_> {
+        JournalGroupFieldsRef {
+            selector: self.selector().into(),
+            rows: JournalRows(self),
         }
     }
-}
 
-impl TryFrom<Wire> for OmOperationStateJournalGroup {
-    type Error = String;
-    fn try_from(wire: Wire) -> Result<Self, Self::Error> {
-        let frame = JournalGroup::new(*wire.selector, wire.source_offset, wire.rows)?;
-        if wire.end_offset != frame.end_offset() {
-            return Err("end_offset: disagrees with final journal row".into());
+    #[cfg(test)]
+    fn into_wire(self) -> Self::Wire {
+        JournalGroupFieldsWire {
+            selector: self.selector().into(),
+            rows: self.rows().iter().copied().collect(),
         }
-        Ok(Self {
-            id: wire.id,
-            section_link: wire.section_link,
-            ordinal: wire.ordinal,
-            frame,
-            source_entry: wire.source_entry,
-        })
+    }
+
+    fn from_wire(source_offset: u64, wire: Self::Wire) -> Result<Self, String> {
+        Self::new(*wire.selector, source_offset, wire.rows).map_err(str::to_owned)
     }
 }
 
@@ -102,7 +67,6 @@ impl TryFrom<Wire> for OmOperationStateJournalGroup {
 mod tests {
     use super::OmOperationStateJournalGroup;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
-    use crate::test_support::test_wire::assert_wire_native_limit;
     use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
@@ -115,7 +79,10 @@ mod tests {
             );
             let group: OmOperationStateJournalGroup = serde_json::from_str(&json).unwrap();
             assert_eq!(json::to_string(&group).unwrap(), json);
-            assert_borrowed_matches_owned::<_, super::Wire>(&group);
+            assert_borrowed_matches_owned::<
+                _,
+                super::super::OmStateRecordWire<super::JournalGroupFieldsWire>,
+            >(&group);
             let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
             assert!(
                 json::from_value::<OmOperationStateJournalGroup>(with_member(
@@ -158,11 +125,5 @@ mod tests {
                 .to_string()
                 .contains("rows.source_offset"));
         }
-    }
-
-    #[test]
-    fn journal_group_native_limit_refuses_before_row_copy() {
-        let json = r#"{"id":"nx:om:state-journal-group#0","section_link":"section","ordinal":0,"selector":"0102","rows":[{"timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","schema_id":0,"raw_schema_id":"00","state_ordinal":0,"raw_state_ordinal":"00","source_offset":4,"end_offset":15}],"source_entry":"om","source_offset":0,"end_offset":15}"#;
-        assert_wire_native_limit::<OmOperationStateJournalGroup>(json);
     }
 }

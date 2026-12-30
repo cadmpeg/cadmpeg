@@ -2,8 +2,10 @@
 //! Bounded reference and result-frame reads shared by complete operation cores.
 
 use super::body_write::BodyWriteIndex;
+use super::compact::CompactIndexAtom;
 use super::reference_index::{FeatureReferenceToken, PayloadIndexToken};
 use super::scalar::ShiftedBinary64;
+use super::state_index::StateIndexToken;
 use std::num::NonZeroU8;
 
 pub(super) struct Reader<'a> {
@@ -23,7 +25,6 @@ impl<'a> Reader<'a> {
     pub(super) fn fixed(&mut self, expected: &[u8]) -> Option<()> {
         (self.take(expected.len())? == expected).then_some(())
     }
-    /// Skip one atom: a single zero byte or an eight-byte shifted binary64.
     pub(super) fn zero_or_binary64(&mut self) -> Option<()> {
         if self.bytes.get(self.at) == Some(&0) {
             self.byte()?;
@@ -47,6 +48,42 @@ impl<'a> Reader<'a> {
         self.at += token.raw().len();
         Some(token)
     }
+    pub(super) fn compact(&mut self) -> Option<CompactIndexAtom> {
+        let atom = CompactIndexAtom::read(self.bytes.get(self.at..)?)?;
+        self.at += usize::from(atom.byte_len());
+        Some(atom)
+    }
+    pub(super) fn state_index(&mut self) -> Option<StateIndexToken> {
+        let token = StateIndexToken::read_at(self.bytes, self.at)?;
+        self.at += token.raw().len();
+        Some(token)
+    }
+    /// Reads the `UGS::ModlDirect::Constrain::ManagerOptions` core header:
+    /// tolerance (`zero_or_binary64`), `03 50 44 00 00`, one compact token,
+    /// `46`, two state-index tokens separated by `01`, `01 01`, one varying
+    /// byte, and `04 02 01 02 01 00 00 00 00`. Varying field meanings stay
+    /// unnamed.
+    pub(super) fn manager_options(&mut self) -> Option<()> {
+        self.zero_or_binary64()?;
+        self.fixed(b"\x03\x50\x44\0\0")?;
+        self.compact()?;
+        self.fixed(b"\x46")?;
+        self.state_index()?;
+        self.fixed(b"\x01")?;
+        self.state_index()?;
+        self.fixed(b"\x01\x01")?;
+        self.byte()?;
+        self.fixed(b"\x04\x02\x01\x02\x01\0\0\0\0")
+    }
+    pub(super) fn body_write_frame(&mut self) -> Option<u8> {
+        self.fixed(b"\x01\x02")?;
+        self.byte()?;
+        self.body()?;
+        self.fixed(b"\x97\x75\x01\x02")?;
+        let endpoint = NonZeroU8::new(self.byte()?)?.get();
+        self.body()?;
+        Some(endpoint)
+    }
     pub(super) fn image(&mut self) -> Option<(NonZeroU8, BodyWriteIndex, usize)> {
         let class = NonZeroU8::new(self.byte()?)?;
         let offset = self.at;
@@ -56,8 +93,6 @@ impl<'a> Reader<'a> {
         self.fixed(b"\x01")?;
         Some((class, image, offset))
     }
-    /// The block that an operation inherits, with the two control bytes that
-    /// end it.
     pub(super) fn inherited_prefix(&mut self, control: [u8; 2]) -> Option<()> {
         self.fixed(b"\x0d\x01\x02\x01\0\0\0")?;
         self.feature()?;
@@ -69,13 +104,16 @@ impl<'a> Reader<'a> {
         self.fixed(b"\xc0\x1f\xff\xff\x01")?;
         self.fixed(&control)
     }
-    /// An ordinal that is stored twice.
+    pub(super) fn inherited_tail(&mut self, control: [u8; 2]) -> Option<()> {
+        self.inherited_prefix(control)?;
+        self.feature()?;
+        self.feature()?;
+        self.fixed(b"\x01\x03\x02")
+    }
     pub(super) fn repeated_ordinal(&mut self) -> Option<()> {
         let ordinal = self.feature()?;
         (self.feature()?.raw() == ordinal.raw()).then_some(())
     }
-    /// The end of a complete record: the ordinal pair, the last reference and
-    /// a zero byte, with no bytes after them.
     pub(super) fn record_end(&mut self) -> Option<()> {
         self.repeated_ordinal()?;
         self.feature()?;

@@ -21,17 +21,21 @@ pub(crate) enum SegmentRow {
 }
 
 impl SegmentRow {
-    fn external_id(&self) -> u32 {
+    fn header(&self) -> (u32, usize) {
         match self {
-            Self::Ordinary(row) => row.external_id,
-            Self::Circle(row) => row.external_id,
-            Self::Point(row) => row.external_id,
-            Self::CenteredLine(row) => row.external_id,
-            Self::ReferenceLine(row) => row.external_id,
-            Self::BoundedCurve(row) => row.external_id,
-            Self::Conic(row) => row.external_id,
-            Self::Opaque(row) => row.external_id,
+            Self::Ordinary(row) => (row.external_id, row.offset),
+            Self::Circle(row) => (row.external_id, row.offset),
+            Self::Point(row) => (row.external_id, row.offset),
+            Self::CenteredLine(row) => (row.external_id, row.offset),
+            Self::ReferenceLine(row) => (row.external_id, row.offset),
+            Self::BoundedCurve(row) => (row.external_id, row.offset),
+            Self::Conic(row) => (row.external_id, row.offset),
+            Self::Opaque(row) => (row.external_id, row.offset),
         }
+    }
+
+    fn external_id(&self) -> u32 {
+        self.header().0
     }
 
     fn add_offset(&mut self, base: usize) {
@@ -49,28 +53,16 @@ impl SegmentRow {
     }
 
     fn offset(&self) -> usize {
-        match self {
-            Self::Ordinary(row) => row.offset,
-            Self::Circle(row) => row.offset,
-            Self::Point(row) => row.offset,
-            Self::CenteredLine(row) => row.offset,
-            Self::ReferenceLine(row) => row.offset,
-            Self::BoundedCurve(row) => row.offset,
-            Self::Conic(row) => row.offset,
-            Self::Opaque(row) => row.offset,
-        }
+        self.header().1
     }
 }
 
-/// An ID resolves only while its source row is unique across all families.
-/// Conflicting rows remain available for the native record projection.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SegmentRows {
     rows: Vec<SegmentRow>,
     identities: BTreeMap<u32, Option<usize>>,
-    /// Byte offset in the original stream of the first row the reader did
-    /// not read, or of the end of the rows it read.
     rows_end: usize,
+    skipped_bytes: bool,
 }
 
 #[cfg(test)]
@@ -84,25 +76,29 @@ impl SegmentRows {
     pub(crate) fn from_parsed_rows(rows: Vec<SegmentRow>, rows_end: usize) -> Self {
         let mut identities = BTreeMap::new();
         for (ordinal, row) in rows.iter().enumerate() {
-            identities
-                .entry(row.external_id())
-                .and_modify(|held| *held = None)
-                .or_insert(Some(ordinal));
+            cadmpeg_core::decode::insert_unique(&mut identities, row.external_id(), ordinal);
         }
         Self {
             rows,
             identities,
             rows_end,
+            skipped_bytes: false,
         }
     }
 
-    /// Byte offset in the original stream of the first row the reader did
-    /// not read, or of the end of the rows it read.
+    pub(crate) fn with_skipped_bytes(mut self, skipped_bytes: bool) -> Self {
+        self.skipped_bytes = skipped_bytes;
+        self
+    }
+
+    pub(crate) fn has_skipped_bytes(&self) -> bool {
+        self.skipped_bytes
+    }
+
     pub(crate) fn rows_end(&self) -> usize {
         self.rows_end
     }
 
-    /// Byte offsets in the original stream of the rows the reader read.
     pub(crate) fn offsets(&self) -> impl Iterator<Item = usize> + '_ {
         self.rows.iter().map(SegmentRow::offset)
     }
@@ -220,64 +216,3 @@ impl SegmentRows {
 
 #[cfg(test)]
 mod test_support;
-
-#[cfg(test)]
-mod tests {
-    use super::{FeatureCircleSegment, FeaturePointSegment, SegmentRow, SegmentRows};
-
-    #[test]
-    fn conflicting_ids_retain_each_family_in_source_order() {
-        let point = |external_id, offset| {
-            SegmentRow::Point(FeaturePointSegment {
-                point_id: 1,
-                external_id,
-                offset,
-            })
-        };
-        let circle = |external_id, offset| {
-            SegmentRow::Circle(FeatureCircleSegment {
-                center_id: 2,
-                radius_ref: 3,
-                external_id,
-                offset,
-            })
-        };
-        let mut rows: SegmentRows = [
-            point(7, 300),
-            circle(2, 10),
-            point(3, 200),
-            circle(7, 9),
-            point(7, 1),
-            point(8, 100),
-        ]
-        .into_iter()
-        .collect();
-
-        assert_eq!(rows.len(), 6);
-        assert!(rows.get(7).is_none());
-        assert_eq!(rows.unique_ids().collect::<Vec<_>>(), [2, 3, 8]);
-        assert_eq!(rows.conflicting_ids().collect::<Vec<_>>(), [7]);
-        assert_eq!(
-            rows.points()
-                .map(|row| (row.external_id, row.offset))
-                .collect::<Vec<_>>(),
-            [(7, 300), (3, 200), (7, 1), (8, 100)]
-        );
-        assert_eq!(
-            rows.circles()
-                .map(|row| (row.external_id, row.offset))
-                .collect::<Vec<_>>(),
-            [(2, 10), (7, 9)]
-        );
-
-        rows.add_offset(200);
-        assert_eq!(
-            rows.points().map(|row| row.offset).collect::<Vec<_>>(),
-            [500, 400, 201, 300]
-        );
-        assert_eq!(
-            rows.circles().map(|row| row.offset).collect::<Vec<_>>(),
-            [210, 209]
-        );
-    }
-}

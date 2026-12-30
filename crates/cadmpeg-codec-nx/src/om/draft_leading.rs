@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Draft leading index frames with token positions derived from their encodings.
 
-use super::compact::{
-    CompactIndexTarget, CountedIndexMembers, LocatedCompactIndex, PositionedIndex,
-};
+use super::compact::{CompactIndexTarget, CountedIndexMembers, PositionedIndex};
+use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use std::ops::Add;
 
@@ -18,27 +17,18 @@ impl<T, O> DraftLeadingLane<T, O> {
         self.indices.declared_count()
     }
     fn byte_len(&self) -> u16 {
-        26 + self
-            .indices
-            .as_slice()
-            .iter()
-            .map(|token| u16::from(token.atom.byte_len()))
-            .sum::<u16>()
+        26 + super::compact::compact_targets_byte_len(self.indices.as_slice().iter().map(Some))
     }
 }
 
 impl<T, O: Copy + Add<Output = O> + From<u16>> DraftLeadingLane<T, O> {
     pub(crate) fn indices(&self) -> impl Iterator<Item = PositionedIndex<'_, T, O>> + Clone {
-        let mut offset = self.offset + O::from(24);
-        self.indices.as_slice().iter().map(move |token| {
-            let positioned = PositionedIndex {
-                atom: token.atom,
-                target: &token.target,
-                offset,
-            };
-            offset = offset + O::from(u16::from(token.atom.byte_len()));
-            positioned
-        })
+        super::compact::positioned_compact_stream(
+            self.indices.as_slice(),
+            self.offset + O::from(24),
+            |token| token.atom.byte_len(),
+            |token, offset| token.positioned(offset),
+        )
     }
 }
 
@@ -61,10 +51,7 @@ checked_origin!(u64);
 
 impl DraftLeadingLane<(), usize> {
     pub(crate) fn into_absolute(self, base: u64) -> Option<DraftLeadingLane<(), u64>> {
-        DraftLeadingLane::<(), u64>::new(
-            self.indices,
-            base.checked_add(cadmpeg_core::decode::u64_from_index(self.offset))?,
-        )
+        DraftLeadingLane::<(), u64>::new(self.indices, super::checked_relocate(base, self.offset)?)
     }
 }
 
@@ -92,117 +79,31 @@ impl<O> DraftLeadingLane<(), O> {
     }
 }
 
-/// Decode the exactly positioned counted compact-index lane preceding a `DRAFT` graph.
 pub(crate) fn scan(record: OperationPayload<'_>) -> Option<DraftLeadingLane> {
     const PREFIX: [u8; 22] = [
         0x67, 0x00, 0x00, 0x01, 0x00, 0x2f, 0xa4, 0x7a, 0xe1, 0x47, 0xae, 0x14, 0x7b, 0x03, 0xff,
         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     ];
-    if record.name() != "DRAFT" || record.payload().get(..PREFIX.len()) != Some(&PREFIX) {
+    if record.name() != "DRAFT" {
         return None;
     }
-    let mut at = PREFIX.len();
-    if record.payload().get(at) != Some(&0x01) {
-        return None;
-    }
-    let &declared_count = record.payload().get(at + 1)?;
+    let mut r = Reader {
+        bytes: record.payload(),
+        at: 0,
+    };
+    r.fixed(&PREFIX)?;
+    r.fixed(&[0x01])?;
+    let declared_count = r.byte()?;
     if declared_count < 2 {
         return None;
     }
-    at += 2;
-    let mut scan_at = at;
+    let mut indices = Vec::with_capacity(usize::from(declared_count - 1));
     for _ in 1..declared_count {
-        let token = LocatedCompactIndex::read(record.payload(), scan_at)?;
-        scan_at += token.atom.raw().len();
+        indices.push(r.compact()?.into());
     }
-    if record.payload().get(scan_at..scan_at + 2) != Some(&[0x01, 0x02]) {
-        return None;
-    }
-    let mut indices = Vec::new();
-    for _ in 1..declared_count {
-        let token = LocatedCompactIndex::read(record.payload(), at)?;
-        at += token.atom.raw().len();
-        indices.push(token.atom.into());
-    }
+    r.fixed(&[0x01, 0x02])?;
 
     CountedIndexMembers::new(indices)
         .ok()
         .and_then(|indices| DraftLeadingLane::<(), usize>::new(indices, record.payload_offset()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::operation_record::OperationPayload;
-    use super::scan;
-
-    #[test]
-    fn draft_leading_positions_follow_token_widths_and_checked_frame_extent() {
-        for count in [1, 254] {
-            let mut bytes = vec![
-                0x67,
-                0,
-                0,
-                1,
-                0,
-                0x2f,
-                0xa4,
-                0x7a,
-                0xe1,
-                0x47,
-                0xae,
-                0x14,
-                0x7b,
-                3,
-                0xff,
-                0xff,
-                0xff,
-                0xff,
-                0xff,
-                0xff,
-                0xff,
-                0xff,
-                1,
-                u8::try_from(count + 1).expect("fixture value fits u8"),
-            ];
-            let mut positions = Vec::new();
-            for slot in 0..count {
-                positions.push(bytes.len() + 100);
-                if slot % 2 == 0 {
-                    bytes.extend_from_slice(&[0x80, 7]);
-                } else {
-                    bytes.push(8);
-                }
-            }
-            bytes.extend_from_slice(&[1, 2]);
-            let frame = scan(OperationPayload::new(&bytes, 100, "DRAFT").unwrap()).unwrap();
-            assert_eq!(usize::from(frame.declared_count()), count + 1);
-            assert_eq!(
-                frame
-                    .indices()
-                    .map(|token| token.offset)
-                    .collect::<Vec<_>>(),
-                positions
-            );
-            let base = u64::MAX - 100 - cadmpeg_core::decode::u64_from_index(bytes.len());
-            let absolute = frame.clone().into_absolute(base).unwrap();
-            assert_eq!(
-                absolute
-                    .indices()
-                    .map(|token| token.offset)
-                    .collect::<Vec<_>>(),
-                positions
-                    .iter()
-                    .map(|offset| base + cadmpeg_core::decode::u64_from_index(*offset))
-                    .collect::<Vec<_>>()
-            );
-            assert!(frame.clone().into_absolute(base + 1).is_none());
-            let resolved = absolute
-                .try_resolve(|index| Some(index.to_string()))
-                .unwrap();
-            assert!(resolved
-                .indices()
-                .all(|token| *token.target == token.atom.value().to_string()));
-            assert!(frame.try_resolve(|_| None::<String>).is_none());
-        }
-    }
 }

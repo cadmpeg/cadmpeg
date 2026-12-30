@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
 use cadmpeg_ir::design::feature::Feature;
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -18,41 +18,80 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::text::{stored_scale, Text};
 use super::{Patcher, Unwritable};
-use crate::design_read::configurations::Configuration;
+use crate::design_read::DesignRead;
 use crate::design_v11::parameters::typed_cache;
-use crate::history::configuration::configuration_lane_assignments;
+use crate::equation;
 use crate::history::literals::format_parameter_value;
 use crate::history::parameters::eval::exact_integer_f64;
-use crate::history::parameters::{
-    evaluate_parameters, expression_identifier_tokens, rewrite_parameter_expression,
-};
+use crate::history::parameters::{evaluate_parameters, rewrite_parameter_expression};
 use crate::native::SldprtNative;
-use crate::records::FeatureInputScalarRole;
+use crate::records::{FeatureInputLane, FeatureInputScalarRole};
+use crate::resolved_features::relation_geometry::is_reference_relation_parameter;
+use crate::resolved_features::scalars::{stating, FeatureObjects};
 use crate::resolved_features::suppression;
+use crate::stored::NATIVE_TO_IR;
 
-/// A request to rewrite one serialized object name.
-///
-/// A stored `FeatureInputName::value` states the payload bytes at that
-/// record's offset and is never edited. A feature rename is this distinct
-/// input, which the writer splices into the payload it emits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureInputRename {
-    /// Identifier of the lane that owns the renamed object name.
     pub(crate) lane: String,
-    /// Position of the renamed record in that lane's `names` arena.
     pub(crate) name_index: usize,
-    /// The object name to write.
     pub(crate) value: NonBlankString,
 }
 
-/// The relative difference up to which a scalar holds a parameter's value.
 const SAME_VALUE: f64 = 1.0e-9;
+/// The size in SI units below which two numbers differ by rounding alone.
+const SAME_VALUE_FLOOR: f64 = 1.0e-3;
 
-/// The place of a record in the native histories.
+/// For each stream, the places of the scalars that state each parameter.
+pub(super) type StatingScalars = Vec<HashMap<ParameterId, Vec<usize>>>;
+
+/// The stored scalar of an edited parameter.
+enum StoredScalar {
+    None,
+    /// Scalars of its name, and no single one with its value.
+    Unresolved,
+    At(usize, usize),
+}
+
+pub(super) fn stating_scalars(native: &SldprtNative, read: &DesignRead) -> StatingScalars {
+    let nodes = read
+        .nodes
+        .iter()
+        .rev()
+        .map(|node| (&node.id, node.native_ref.as_str()))
+        .collect::<HashMap<_, _>>();
+    let of_lane = |lane: &FeatureInputLane| {
+        let names = crate::resolved_features::scalars::name_values(lane);
+        let objects = FeatureObjects::new(&native.feature_histories, lane);
+        let mut named = HashMap::<_, Vec<_>>::new();
+        for (at, scalar) in lane.scalars.iter().enumerate() {
+            let feature = scalar.feature_ref.as_deref().or_else(|| {
+                let (_, feature) = objects
+                    .before(usize::try_from(scalar.offset).ok()?)
+                    .last()?;
+                Some(feature.id.as_str())
+            });
+            if let (Some(feature), Some(&name)) = (feature, names.get(scalar.name.as_str())) {
+                named.entry((feature, name)).or_default().push(at);
+            }
+        }
+        read.parameters
+            .iter()
+            .filter(|parameter| !is_reference_relation_parameter(&parameter.properties))
+            .filter_map(|parameter| {
+                let feature = *nodes.get(parameter.owner.as_ref()?)?;
+                let named = named.get(&(feature, parameter.name.as_str()))?.clone();
+                let stating = stating(named, |&at| lane.scalars[at].role);
+                (!stating.is_empty()).then(|| (parameter.id.clone(), stating))
+            })
+            .collect()
+    };
+    native.feature_input_lanes.iter().map(of_lane).collect()
+}
+
 type RecordPlace = (usize, usize);
 
 impl Patcher<'_> {
-    /// The place of the history record `id`.
     fn record(&self, id: &str) -> Option<RecordPlace> {
         self.native
             .feature_histories
@@ -64,7 +103,6 @@ impl Patcher<'_> {
             })
     }
 
-    /// The place of the history record of `feature`, which states no other.
     pub(super) fn feature_record(&self, feature: &Feature) -> Result<RecordPlace, Unwritable> {
         let place = feature
             .native_ref
@@ -82,14 +120,11 @@ impl Patcher<'_> {
         }
     }
 
-    /// The record that holds `parameter` and the name it holds it under.
     fn parameter_record<'p>(
         &self,
         parameter: &'p DesignParameter,
     ) -> Option<(RecordPlace, &'p str)> {
         let name = parameter.name.as_ref()?.as_str();
-        // The design states no owner of a global variable, whose record is
-        // that of the part's equations.
         let stated = self
             .source
             .parameters
@@ -108,7 +143,6 @@ impl Patcher<'_> {
             .then_some((place, name))
     }
 
-    /// The text the stored record of `parameter` holds.
     pub(super) fn stored_text(&self, parameter: &DesignParameter) -> Option<&str> {
         let (place, name) = self.parameter_record(parameter)?;
         self.native.feature_histories[place.0].features[place.1]
@@ -117,65 +151,48 @@ impl Patcher<'_> {
             .map(String::as_str)
     }
 
-    /// The place of the lane scalar that holds `parameter`'s value: the one
-    /// the decode binds, else the one of its name and value in its feature.
-    fn scalar(&self, parameter: &DesignParameter) -> Option<(usize, usize)> {
-        let Some(id) = parameter
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-        else {
-            return self.unbound_scalar(parameter);
-        };
-        self.native
-            .feature_input_lanes
-            .iter()
-            .enumerate()
-            .find_map(|(lane, records)| {
+    fn scalar(&self, parameter: &DesignParameter) -> StoredScalar {
+        let streams = &self.native.feature_input_lanes;
+        if let Some(id) = &parameter.native_ref {
+            let bound = streams.iter().enumerate().find_map(|(lane, records)| {
                 let at = records.scalars.iter().position(|scalar| {
-                    scalar.id == id && scalar.role != FeatureInputScalarRole::Display
+                    scalar.id == id.as_str() && scalar.role != FeatureInputScalarRole::Display
                 })?;
-                Some((lane, at))
+                Some(StoredScalar::At(lane, at))
+            });
+            return bound.unwrap_or(StoredScalar::None);
+        }
+        let of_lane = |(lane, scalars): (usize, &HashMap<_, Vec<usize>>)| {
+            let places = scalars.get(&parameter.id).into_iter().flatten();
+            places.map(|&at| (lane, at)).collect::<Vec<_>>()
+        };
+        let stating = self.scalars.iter().enumerate().flat_map(of_lane);
+        let stating = stating.collect::<Vec<_>>();
+        let configurations = &self.source.configurations;
+        let mut lanes = self.lanes.iter();
+        let active = lanes.find(|(configuration, _)| configurations[*configuration].active);
+        let is_active = |place: &(usize, usize)| active.is_none_or(|(_, lane)| *lane == place.0);
+        let number = parameter.value.as_ref();
+        let number = number
+            .and_then(|value| history_value(parameter.kind.as_ref(), value))
+            .and_then(|value| scalar_number(&value));
+        let mut same = stating.clone();
+        same.retain(|&(lane, at)| {
+            let stored = streams[lane].scalars[at].value.map(FiniteReal::get);
+            stored.zip(number).is_some_and(|(stored, number)| {
+                (stored - number).abs() <= SAME_VALUE * number.abs().max(SAME_VALUE_FLOOR)
             })
-    }
-
-    fn unbound_scalar(&self, parameter: &DesignParameter) -> Option<(usize, usize)> {
-        let ((history, at), name) = self.parameter_record(parameter)?;
-        let record = &self.native.feature_histories[history].features[at].id;
-        let value = history_value(parameter.kind.as_ref(), parameter.value.as_ref()?)?;
-        let number = scalar_number(&value)?;
-        let mut candidates = Vec::new();
-        for (lane, records) in self.native.feature_input_lanes.iter().enumerate() {
-            let names = records
-                .names
-                .iter()
-                .filter(|n| n.value == name)
-                .map(|n| n.id.as_str())
-                .collect::<HashSet<_>>();
-            for (at, scalar) in records.scalars.iter().enumerate() {
-                let named = names.contains(scalar.name.as_str());
-                let same = scalar
-                    .value
-                    .is_some_and(|value| (value.get() - number).abs() <= SAME_VALUE * number.abs());
-                if scalar.feature_ref.as_deref() == Some(record.as_str()) && named && same {
-                    candidates.push((scalar.role, (lane, at)));
-                }
-            }
+        });
+        if stating.iter().any(is_active) {
+            same.retain(is_active);
         }
-        let role = [
-            FeatureInputScalarRole::Driving,
-            FeatureInputScalarRole::Native,
-        ]
-        .into_iter()
-        .find(|role| candidates.iter().any(|(stated, _)| stated == role))?;
-        candidates.retain(|(stated, _)| *stated == role);
-        match candidates.as_slice() {
-            [(_, place)] => Some(*place),
-            _ => None,
+        match same.as_slice() {
+            [(lane, at)] => StoredScalar::At(*lane, *at),
+            _ if stating.iter().any(is_active) => StoredScalar::Unresolved,
+            _ => StoredScalar::None,
         }
     }
 
-    /// Whether a PMI record holds `parameter`'s value.
     fn pmi_record(&self, parameter: &DesignParameter) -> bool {
         self.source
             .parameters
@@ -183,9 +200,6 @@ impl Patcher<'_> {
             .any(|stated| stated.id == parameter.id && stated.pmi.is_some())
     }
 
-    /// The text that states `expression` in the record of `parameter`, or
-    /// `None` where only a scalar or a PMI record states the parameter, which
-    /// holds a literal's value.
     pub(super) fn parameter_text(
         &self,
         parameter: &DesignParameter,
@@ -195,7 +209,8 @@ impl Patcher<'_> {
             let text = self.expression_text(parameter, expression, stored)?;
             return Ok(Some(text));
         }
-        if self.scalar(parameter).is_none() && !self.pmi_record(parameter) {
+        let stored = matches!(self.scalar(parameter), StoredScalar::At(..));
+        if !stored && !self.pmi_record(parameter) {
             return Err("no stored record states the parameter".into());
         }
         match self.expression_text(parameter, expression, "")? {
@@ -204,8 +219,6 @@ impl Patcher<'_> {
         }
     }
 
-    /// Writes the value of `parameter`, and the text of its edited
-    /// definition, to the records that state them.
     pub(super) fn write_parameter(
         &mut self,
         before: &DesignParameter,
@@ -246,8 +259,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// Writes `value` to the value attribute and the scalar that state
-    /// `parameter`.
     fn write_value(
         &mut self,
         parameter: &DesignParameter,
@@ -262,22 +273,29 @@ impl Patcher<'_> {
                 *stated = format_parameter_value(value);
             }
         }
-        if let (Some((lane, at)), Some(number)) = (self.scalar(parameter), scalar_number(value)) {
-            write_scalar(&mut self.native, lane, at, number)?;
+        match (self.scalar(parameter), scalar_number(value)) {
+            (StoredScalar::None, _) => Ok(()),
+            (StoredScalar::At(lane, at), Some(number)) => {
+                write_scalar(&mut self.native, lane, at, number)
+            }
+            (StoredScalar::At(..), None) | (StoredScalar::Unresolved, _) => {
+                self.unresolved.push(parameter.id.as_str().to_owned());
+                Ok(())
+            }
         }
-        Ok(())
     }
 
-    /// Writes the value of each of `driven`, whose text the decoder's
-    /// evaluation reads and the design's does not. A parameter whose text has
-    /// another kind of value than the parameter keeps its stored value.
-    pub(super) fn write_driven(&mut self, driven: &[&DesignParameter]) -> Result<(), CodecError> {
+    pub(super) fn write_driven(
+        &mut self,
+        driven: &[(&DesignParameter, &DesignParameter)],
+    ) -> Result<(), CodecError> {
         evaluate_parameters(
             self.ctx,
             &self.native.feature_histories,
             &mut self.source.parameters,
+            crate::design_v11::length_unit(&self.image.scan),
         )?;
-        for parameter in driven {
+        for (before, parameter) in driven {
             let value = self
                 .source
                 .parameters
@@ -289,14 +307,12 @@ impl Patcher<'_> {
                     kind.is_none_or(|kind| has_kind(kind, value))
                 });
             if let Some(value) = value {
-                self.write_value(parameter, &value)?;
+                self.write_value(before, &value)?;
             }
         }
         Ok(())
     }
 
-    /// Writes `name` to the record of `feature`, to the serialized object of
-    /// the record, and to the texts that name the feature's parameters.
     pub(super) fn write_feature_name(
         &mut self,
         feature: &Feature,
@@ -308,17 +324,14 @@ impl Patcher<'_> {
             .ok_or("a stored history record has a name")?;
         let record = &self.native.feature_histories[history].features[at];
         let old = record.name.clone();
-        if let Some(rename) = feature_input_rename(&self.native, record, &name)? {
-            self.renames.push(rename);
-        }
+        let renames = feature_input_renames(&self.native, record, &name)?;
+        self.renames.extend(renames);
         name.as_str()
             .clone_into(&mut self.native.feature_histories[history].features[at].name);
         self.rename_references(&feature.id, &old, name.as_str());
         Ok(())
     }
 
-    /// Writes the name `new` in place of `old` where a text names a parameter
-    /// of `feature` with its owner's name.
     fn rename_references(&mut self, feature: &FeatureId, old: &str, new: &str) {
         let stored = self.stored;
         let owner = ParameterOwner::Feature(feature.clone());
@@ -390,18 +403,17 @@ impl Patcher<'_> {
             if !refers {
                 continue;
             }
-            let aliases = expression_identifier_tokens(text)
-                .unwrap_or_default()
+            let aliases = equation::names(text)
                 .into_iter()
-                .filter_map(|token| {
-                    let base = token.value().strip_suffix(&format!("@{old}"))?;
-                    Some((token.value().to_owned(), format!("{base}@{new}")))
+                .flatten()
+                .filter_map(|name| {
+                    let renamed = format!("{}@{new}", name.text.strip_suffix(&format!("@{old}"))?);
+                    Some((name.text.into_owned(), renamed))
                 })
                 .collect::<HashMap<_, _>>();
             if let Some(rewritten) = rewrite_parameter_expression(text, &aliases) {
                 *text = rewritten;
             }
-            // The design spells a reference that the decode does not bind.
             let replayed = self.replayed.design.parameters.get_mut(i);
             if let Some(ParameterDefinition::Expression(Expression::Source { tokens, .. })) =
                 replayed.map(|parameter| &mut parameter.definition)
@@ -417,13 +429,6 @@ impl Patcher<'_> {
         }
     }
 
-    /// Writes the suppression `flag` of `feature` as the base suppression.
-    ///
-    /// The flag of the active configuration's lane carries the base where the
-    /// lane gives it and the feature tree does not suppress the feature;
-    /// otherwise the feature tree carries it, and it then holds in every
-    /// configuration. Each lane whose flag is the old base takes the new one.
-    /// A configuration whose own suppression is then the base states none.
     pub(super) fn write_suppressed(
         &mut self,
         feature: &Feature,
@@ -433,26 +438,24 @@ impl Patcher<'_> {
         let record = &self.native.feature_histories[history].features[at];
         let tree = record.suppressed;
         let object = record.source_value();
-        let lanes = configuration_lane_assignments(
-            self.source.configurations.iter().map(Configuration::slot),
-            &self.native.feature_input_lanes,
-        )
-        .into_iter()
-        .map(|(configuration, lane)| {
-            let field = object.and_then(|object| {
-                let lane = &self.native.feature_input_lanes[lane];
-                suppression::fields(lane, self.source.flag_fields.get(&lane.id))
-                    .get(&object)
-                    .copied()
-                    .flatten()
-            });
-            (
-                self.source.configurations[configuration].active,
-                lane,
-                field,
-            )
-        })
-        .collect::<Vec<_>>();
+        let lanes = self
+            .lanes
+            .iter()
+            .map(|&(configuration, lane)| {
+                let field = object.and_then(|object| {
+                    let lane = &self.native.feature_input_lanes[lane];
+                    suppression::fields(lane, self.source.flag_fields.get(&lane.id))
+                        .get(&object)
+                        .copied()
+                        .flatten()
+                });
+                (
+                    self.source.configurations[configuration].active,
+                    lane,
+                    field,
+                )
+            })
+            .collect::<Vec<_>>();
         let lane_carried = !tree
             && lanes
                 .iter()
@@ -504,7 +507,6 @@ impl Patcher<'_> {
     }
 }
 
-/// Writes `number` to the scalar at `at` in the lane at `lane`.
 pub(super) fn write_scalar(
     native: &mut SldprtNative,
     lane: usize,
@@ -535,11 +537,9 @@ pub(super) fn write_scalar(
     Ok(())
 }
 
-/// The number a lane scalar stores for `value`: metres, radians, or the
-/// plain number.
 pub(super) fn scalar_number(value: &HistoryValue) -> Option<f64> {
     match value {
-        HistoryValue::Length(length) => Some(length.get() / 1000.0),
+        HistoryValue::Length(length) => Some(length.get() / NATIVE_TO_IR),
         HistoryValue::Angle(angle) => Some(angle.get()),
         HistoryValue::Real(number) => Some(number.get()),
         HistoryValue::Integer(integer) => exact_integer_f64(*integer),
@@ -548,8 +548,6 @@ pub(super) fn scalar_number(value: &HistoryValue) -> Option<f64> {
     }
 }
 
-/// Whether a parameter of the kind `kind` can have `value`. A whole real is an
-/// integer.
 fn has_kind(kind: &ValueKind, value: &HistoryValue) -> bool {
     match (kind, value) {
         (ValueKind::Integer, HistoryValue::Real(number)) => number.get().fract() == 0.0,
@@ -557,8 +555,6 @@ fn has_kind(kind: &ValueKind, value: &HistoryValue) -> bool {
     }
 }
 
-/// The decoder's form of `value`, of the kind `kind`. A number of no stated
-/// kind is a real.
 pub(super) fn history_value(
     kind: Option<&ValueKind>,
     value: &ParameterValue,
@@ -579,15 +575,14 @@ pub(super) fn history_value(
     })
 }
 
-/// The serialized object name to rewrite for the rename of `record` to
-/// `name`; `None` where the record states no serialized object.
-fn feature_input_rename(
+/// The rename of the object name of the record in each stream that holds it.
+fn feature_input_renames(
     native: &SldprtNative,
     record: &crate::records::Feature,
     name: &NonBlankString,
-) -> Result<Option<FeatureInputRename>, Unwritable> {
+) -> Result<Vec<FeatureInputRename>, Unwritable> {
     let Some(input_class) = &record.input_class else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let mut matches = Vec::<(usize, usize)>::new();
     for (lane_index, lane) in native.feature_input_lanes.iter().enumerate() {
@@ -608,8 +603,6 @@ fn feature_input_rename(
             }
         }
     }
-    // A later object of the class is a repeated-class record away from
-    // the declaration; it is linked when one lane name carries the name.
     if matches.is_empty() {
         matches = native
             .feature_input_lanes
@@ -624,16 +617,19 @@ fn feature_input_rename(
             })
             .collect();
     }
-    let [(lane, name_index)] = matches.as_slice() else {
+    if matches.is_empty() || matches.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err(format!(
             "the serialized object name {:?} is not uniquely linked",
             record.name
         )
         .into());
-    };
-    Ok(Some(FeatureInputRename {
-        lane: native.feature_input_lanes[*lane].id.clone(),
-        name_index: *name_index,
-        value: name.clone(),
-    }))
+    }
+    let renames = matches
+        .into_iter()
+        .map(|(lane, name_index)| FeatureInputRename {
+            lane: native.feature_input_lanes[lane].id.clone(),
+            name_index,
+            value: name.clone(),
+        });
+    Ok(renames.collect())
 }

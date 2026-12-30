@@ -14,7 +14,6 @@ fn component_insert_binds_the_occurrence_a_joint_moved() {
         include_bytes!("../../../../corpus/f3d/component_insert_moved_by_joint.f3z").to_vec(),
     );
     let ir = result.ir();
-    // The native records the decoder keeps for the moved carrier validate.
     let findings = crate::test_support::with_decode_context(|ctx| {
         crate::validate::validate_native(ctx, ir).unwrap()
     });
@@ -24,7 +23,6 @@ fn component_insert_binds_the_occurrence_a_joint_moved() {
             .all(|finding| finding.severity != cadmpeg_ir::report::Severity::Error),
         "{findings:#?}"
     );
-    // The plate and three screws; the insert adds no unresolved occurrence of its own.
     assert_eq!(ir.model.occurrences.len(), 4);
     assert!(ir.model.occurrences.iter().all(|occurrence| occurrence
         .native_ref
@@ -58,11 +56,8 @@ fn component_insert_binds_the_occurrence_a_joint_moved() {
     let [(name, place)] = places.as_slice() else {
         panic!("one Place feature, found {}", places.len());
     };
-    // The item is named after the occurrence that it inserts.
     assert_eq!(*name, Some("Component Insert f2sc-screws-plate:1"));
     assert_eq!(place.occurrence, plate.id);
-    // The joint's pose, not the insertion matrix (5 mm along y): the plate's
-    // corner at x = 1.0425 mm in its own design sits on the origin.
     let rows = plate.transform.unwrap().rows();
     assert!(
         (rows[0][3] + 1.042_546_720_383_512_6).abs() < EPS_POSE_MM,
@@ -72,7 +67,6 @@ fn component_insert_binds_the_occurrence_a_joint_moved() {
         rows[1][3].abs() < EPS_POSE_MM && rows[2][3].abs() < EPS_POSE_MM,
         "{rows:?}"
     );
-    // The screws stay where their Screw features seat them.
     let mut screws = ir
         .model
         .occurrences
@@ -95,8 +89,6 @@ fn component_insert_binds_the_occurrence_a_joint_moved() {
     }
 }
 
-/// A cut `Revolve` whose angle parameter is a wide frame with family
-/// discriminator 2 reads as a revolve with its span.
 #[test]
 fn a_revolve_with_a_discriminator_2_angle_parameter_is_a_revolve() {
     let result = decode(

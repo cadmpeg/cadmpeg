@@ -16,7 +16,6 @@ fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
         payload.extend(text.as_bytes());
         payload.push(0);
     }
-    // Shifted binary64 0.1 gives a point at z=25mm; preserve both copies.
     let tuple = [0, 0, 0x2f, 0xb9, 0x99, 0x99, 0x99, 0x99, 0x99, 0x9a];
     payload.extend(tuple);
     payload.extend(tuple);
@@ -48,7 +47,8 @@ fn symbolic_thread_pipeline_checks_witness_without_inventing_faces_or_extent() {
     );
     assert!(thread.spec.length.is_none());
     let (mut ir, _report, fidelity) = result.into_parts();
-    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
+    let validation =
+        cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
         assert!(native_findings(ctx, &ir).is_empty());
@@ -81,4 +81,30 @@ fn symbolic_thread_pipeline_checks_witness_without_inventing_faces_or_extent() {
         };
         assert!(thread.spec.major_diameter.is_none());
     }
+}
+
+#[test]
+fn symbolic_thread_rejects_ambiguous_duplicated_parameter_class_table() {
+    let mut payload = vec![3];
+    for text in ["M Profile", "M3_x_0.5"] {
+        payload.extend([3, u8::try_from(text.len() + 2).unwrap()]);
+        payload.extend(text.as_bytes());
+        payload.push(0);
+    }
+    let tuple = [0, 0, 0x2f, 0xb9, 0x99, 0x99, 0x99, 0x99, 0x99, 0x9a];
+    payload.extend(tuple);
+    payload.extend(tuple);
+    payload.extend([1, 3, 0xf0, 0, 0xf0, 255, 0xf1, 1, 0, 255]);
+    payload.extend(b"\x03\x05Cut\0");
+    let part = crate::test_support::test_om::composed_feature_history_payload_with_classes(
+        &[(&[0xff; 4], "SYMBOLIC_THREAD", payload)],
+        &["UGS::SYMB_THD_PARMS"],
+        &[],
+    );
+    let result = crate::test_support::decode_prt(crate::test_support::test_prt::ug_part_prt(part));
+    let wire = json::to_value(
+        &result.ir().native.namespace_any("nx").unwrap().arenas()["feature_symbolic_threads"][0],
+    )
+    .unwrap();
+    assert!(wire.get("construction").is_none());
 }

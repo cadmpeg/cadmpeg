@@ -64,7 +64,7 @@ fn malformed_smt_metadata_keeps_geometry_and_reports_recovery() {
                 expected.ir().tolerances.linear
             );
         }
-        assert!(cadmpeg_ir::validate_neutral(recovered.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(recovered.ir())
             .unwrap()
             .findings
             .iter()
@@ -98,7 +98,7 @@ fn binary_product_encoding_recovery_keeps_independent_geometry() {
         assert!(recovered.report().losses.iter().any(
             |loss| loss.code == crate::loss::F3dLossCode::KernelHeaderMetadataUnresolved.kind()
         ));
-        assert!(cadmpeg_ir::validate_neutral(recovered.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(recovered.ir())
             .unwrap()
             .is_ok());
         cursor += 2 + usize::from(original[cursor + 1]);
@@ -153,14 +153,26 @@ fn invalid_binary_kernel_tolerances_keep_independent_geometry() {
     };
     let expected = decode(&original);
     assert!(!expected.ir().geometry.faces.is_empty());
-    // The header builder ends with three tagged doubles; each payload is 8 bytes.
     let header_end = smbh_header_prefix().len();
-    for (offset, values) in [
+    let default = cadmpeg_ir::units::Tolerances::default();
+    let stated = expected.ir().tolerances;
+    for (offset, values, kept) in [
         (
             header_end - 17,
             &[f64::NAN, f64::INFINITY, -1.0, 0.0, f64::MAX][..],
+            cadmpeg_ir::units::Tolerances {
+                linear: default.linear,
+                ..stated
+            },
         ),
-        (header_end - 8, &[f64::NAN, f64::INFINITY, -1.0, 0.0][..]),
+        (
+            header_end - 8,
+            &[f64::NAN, f64::INFINITY, -1.0, 0.0][..],
+            cadmpeg_ir::units::Tolerances {
+                angular: default.angular,
+                ..stated
+            },
+        ),
     ] {
         for value in values {
             let mut modified = original.clone();
@@ -168,13 +180,40 @@ fn invalid_binary_kernel_tolerances_keep_independent_geometry() {
             let recovered = decode(&modified);
             assert_eq!(recovered.ir().geometry, expected.ir().geometry);
             assert_eq!(recovered.ir().model, expected.ir().model);
+            assert_eq!(recovered.ir().tolerances, kept);
             assert!(recovered.report().losses.iter().any(|loss| loss.code
                 == crate::loss::F3dLossCode::KernelHeaderToleranceUnresolved.kind()));
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
+            assert!(cadmpeg_check::validate::validate_neutral(recovered.ir())
                 .unwrap()
                 .is_ok());
         }
     }
+}
+
+#[test]
+fn a_tiny_binary_kernel_tolerance_is_the_document_tolerance() {
+    use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+    use crate::test_support::smbh_header_fixture::smbh_header_prefix;
+    use crate::test_support::zip_fixture::f3d_with_smbh;
+    let decode = |source: &[u8]| {
+        F3dCodec
+            .decode(
+                &mut Cursor::new(f3d_with_smbh(source)),
+                &DecodeOptions::default(),
+            )
+            .unwrap()
+    };
+    let mut modified = synthetic_geometry_smbh();
+    let expected = decode(&modified);
+    let resabs = smbh_header_prefix().len() - 17;
+    modified[resabs..resabs + 8].copy_from_slice(&1.0e-9_f64.to_le_bytes());
+    let recovered = decode(&modified);
+    assert_eq!(recovered.ir().geometry, expected.ir().geometry);
+    assert!((recovered.ir().tolerances.linear.get() - 1.0e-8).abs() < 1.0e-20);
+    assert_eq!(
+        recovered.ir().tolerances.angular,
+        expected.ir().tolerances.angular
+    );
 }
 
 #[test]
@@ -236,7 +275,7 @@ fn manifest_metadata_recovery_preserves_geometry_and_exact_archive() {
             .losses
             .iter()
             .any(|loss| loss.code == crate::loss::F3dLossCode::ManifestMetadataUnresolved.kind()));
-        assert!(cadmpeg_ir::validate_neutral(recovered.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(recovered.ir())
             .unwrap()
             .is_ok());
         let mut replay = Vec::new();

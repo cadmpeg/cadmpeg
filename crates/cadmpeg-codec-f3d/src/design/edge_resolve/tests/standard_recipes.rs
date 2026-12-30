@@ -6,11 +6,11 @@ fn standard_recipe_group_keeps_proven_members_and_unresolved_recipe_identity() {
     let mut selection_group = group(2, 10);
     selection_group
         .try_set_members(vec![
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 10,
                 offset: 0,
             },
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 11,
                 offset: 11,
             },
@@ -19,10 +19,10 @@ fn standard_recipe_group_keeps_proven_members_and_unresolved_recipe_identity() {
     let mut first = recipe_edge_operand(10, &[], &[]);
     first.recipe_state_id = Some(7);
     first.recipe_structure = Some(
-        crate::records::topology::edge_recipe::DesignEdgeRecipeStructure {
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure {
             root: 1,
             sides: vec![
-                crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
+                cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide {
                     header_value: 1,
                     scalars: Vec::new(),
                     payload_prefix: vec![0],
@@ -43,8 +43,7 @@ fn standard_recipe_group_keeps_proven_members_and_unresolved_recipe_identity() {
         &[],
         Some(7),
         None,
-    )
-    .unwrap();
+    );
     let GroupEdges::State {
         state_id: 7,
         slots,

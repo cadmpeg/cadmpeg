@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular-pattern operands and bounded neutral projection.
 
+use super::result::FeatureResult;
 use super::{
-    charge_history_feature, history, history_feature_id, length_reference, resolve_property,
-    result::FeatureResult, result_from_collection, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex, WORK_AXIS_TYPE,
+    charge_history_feature, history, length_reference, resolve_property, result_from_collection,
+    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcPatternFamily, PmDcPatternFeature,
+    ProjectionIndex,
 };
 use crate::layout::{
     pm_dc_content_header as header, pm_dc_content_header_v28 as header_v28,
@@ -15,13 +16,16 @@ use crate::layout::{
     pm_dc_pattern_suppression_pair as suppression_pair,
     pm_dc_pattern_suppression_prefix as suppression,
 };
-use crate::pmdc::{content_header, state_content_header, Cursor};
+use crate::pmdc::{content_header, state_content_header};
+use crate::reader::Cursor;
+use crate::record_identity::history_feature_id;
 use crate::record_identity::{Located, RecordPayload, RecordTypeId};
+use crate::sketch::spatial::WORK_AXIS_TYPE;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::NonzeroVector3;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::NonzeroVector3;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -31,7 +35,6 @@ pub(super) const SUPPRESSION_TYPE: [u8; 16] = [
 const SELECTION_CONTROL_TYPE: [u8; 16] = [
     0x5a, 0x4a, 0x68, 0x99, 0xd2, 0x11, 0x7f, 0xec, 0x60, 0x00, 0xb0, 0xab, 0xc8, 0x43, 0x3c, 0xb0,
 ];
-/// The record that binds a count integer variable to a parameter.
 pub(super) const COUNT_BINDING_TYPE: [u8; 16] = [
     0x14, 0xe8, 0xb3, 0x17, 0xd2, 0x11, 0x4d, 0x68, 0x60, 0x00, 0x34, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
 ];
@@ -53,9 +56,7 @@ pub(crate) struct Operands {
     records: HashMap<(String, u32), Option<Operand>>,
     raw: HashMap<(String, u32), Option<[u8; 16]>>,
     lengths: HashMap<(String, u32), u64>,
-    /// The parameter each count integer variable is bound to, by segment token
-    /// and the ordinal of the count record.
-    count_bindings: HashMap<(String, u32), Option<crate::pmdc::PmDcReference>>,
+    pub(super) count_bindings: HashMap<(String, u32), Option<crate::pmdc::PmDcReference>>,
 }
 
 #[derive(Debug, Clone, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -80,20 +81,35 @@ pub(crate) enum Operand {
         #[serde(default = "single_segment", skip_serializing_if = "is_single_segment")]
         segments: u32,
     },
+    Arc {
+        state: i32,
+        reverse: crate::pmdc::PmDcReference,
+        geometry: crate::pmdc::PmDcReference,
+        links: [crate::pmdc::PmDcReference; 2],
+        center: Vector3,
+        axis: Vector3,
+        ref_dir: Vector3,
+        radius: f64,
+        start_angle: f64,
+        end_angle: f64,
+        pick: Vector3,
+    },
 }
+
+const ARC_CURVE_FORM_VALUE: u32 = 11;
+const CACHED_ARC_EDGE_BODY_LEN: usize = 151;
+const EPS_ARC_FRAME: f64 = 1e-9;
+const EPS_ARC_PICK: f64 = 1e-9;
 
 fn single_segment() -> u32 {
     1
 }
 
-/// serde's `skip_serializing_if` passes the field by reference.
 fn is_single_segment<T: PartialEq<u32>>(segments: &T) -> bool {
     *segments == 1
 }
 
-/// Largest gap, in internal centimetres, between the end of a cached line entry and the start of the next one.
 const EPS_CHAIN_JOIN: f64 = 1e-9;
-/// Largest sine of the angle between the spans of two entries of one straight chain.
 const EPS_CHAIN_PARALLEL: f64 = 1e-9;
 
 pub(super) fn is_operand(type_id: [u8; 16]) -> bool {
@@ -139,11 +155,7 @@ impl Operands {
             let key = (record.token.as_str().to_owned(), record.ordinal);
             operands.lengths.insert(key.clone(), record.payload_len());
             let type_id = hex_type(&record.type_id);
-            operands
-                .raw
-                .entry(key)
-                .and_modify(|value| *value = None)
-                .or_insert(type_id);
+            cadmpeg_core::decode::insert_unique_with(&mut operands.raw, key, || type_id);
         }
         for record in records {
             let key = (
@@ -158,11 +170,7 @@ impl Operands {
             } else {
                 None
             };
-            operands
-                .records
-                .entry(key)
-                .and_modify(|value| *value = None)
-                .or_insert(value);
+            cadmpeg_core::decode::insert_unique_with(&mut operands.records, key, || value);
         }
         operands
     }
@@ -177,10 +185,7 @@ impl Operands {
     }
 
     pub(super) fn note_record(&mut self, token: &str, ordinal: u32, type_id: [u8; 16]) {
-        self.raw
-            .entry((token.to_owned(), ordinal))
-            .and_modify(|value| *value = None)
-            .or_insert(Some(type_id));
+        cadmpeg_core::decode::insert_unique(&mut self.raw, (token.to_owned(), ordinal), type_id);
     }
 
     fn resolves(&self, token: &str, reference: crate::pmdc::PmDcReference) -> bool {
@@ -191,9 +196,6 @@ impl Operands {
         })
     }
 
-    /// Reads a count binding: its marker, the parameter, and the count integer
-    /// variable that parameter drives. The count record keys the binding, and a
-    /// record that does not parse leaves its count a literal.
     pub(super) fn read_count_binding(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -216,18 +218,14 @@ impl Operands {
         };
         ctx.charge_entities(1, "admit Inventor pattern count binding")?;
         let parameter = parameter.record_ordinal().map(|_| parameter);
-        match self.count_bindings.entry((token.to_owned(), ordinal)) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(parameter);
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
+        cadmpeg_core::decode::insert_unique_with(
+            &mut self.count_bindings,
+            (token.to_owned(), ordinal),
+            || parameter,
+        );
         Ok(())
     }
 
-    /// The record of the parameter that drives the count record at `ordinal`.
     fn count_parameter(&self, token: &str, ordinal: u32) -> Option<crate::pmdc::PmDcReference> {
         self.count_bindings
             .get(&(token.to_owned(), ordinal))?
@@ -250,14 +248,11 @@ impl Operands {
             cadmpeg_core::decode::u64_from_index(source.window().len()),
         );
         ctx.charge_entities(1, "admit Inventor rectangular-pattern operand")?;
-        match self.records.entry((token.to_owned(), ordinal)) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(operand));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
+        cadmpeg_core::decode::insert_unique(
+            &mut self.records,
+            (token.to_owned(), ordinal),
+            operand,
+        );
         Ok(())
     }
 
@@ -291,7 +286,7 @@ impl Operands {
                 )
             })?
         };
-        if pairs.iter().any(|pair| pair[1] > first || pair[0] > second) {
+        if !super::circpat::suppression_pairs_valid(pairs, Some(first), Some(second)) {
             return Err(CodecError::malformed(
                 "Inventor pattern suppression coordinate exceeds its instance count",
             ));
@@ -366,6 +361,59 @@ fn parse(
             let zero = cursor.u16("pattern selection value")?;
             let curve_form = cursor.u32("pattern selection curve form")?;
             let chain = type_id == LINE_DIRECTION_TYPE && selection_form > 1;
+            if type_id == EDGE_DIRECTION_TYPE
+                && selection_form == cached_edge::SELECTION_FORM_VALUE
+                && zero == cached_edge::ZERO_VALUE
+                && curve_form == ARC_CURVE_FORM_VALUE
+            {
+                if body_len != CACHED_ARC_EDGE_BODY_LEN {
+                    return Ok(Operand::Unresolved);
+                }
+                let vec3 = |cursor: &mut Cursor<'_>, label: &'static str| {
+                    let v = cursor.f64_array::<3>(label)?;
+                    Ok::<_, CodecError>(Vector3::new(v[0].get(), v[1].get(), v[2].get()))
+                };
+                let center = vec3(&mut cursor, "pattern arc center")?;
+                let axis = vec3(&mut cursor, "pattern arc axis")?;
+                let ref_dir = vec3(&mut cursor, "pattern arc ref direction")?;
+                let radius = cursor.f64("pattern arc radius")?.get();
+                let start_angle = cursor.f64("pattern arc start angle")?.get();
+                let end_angle = cursor.f64("pattern arc end angle")?.get();
+                let pick = vec3(&mut cursor, "pattern arc selection point")?;
+                if cursor.u8("pattern arc state")? != cached_edge::LINE_STATE_VALUE {
+                    return Ok(Operand::Unresolved);
+                }
+                let links = [
+                    cursor.reference("pattern arc source")?,
+                    cursor.reference("pattern arc source")?,
+                ];
+                let norm = |v: Vector3| (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
+                let dot = |a: Vector3, b: Vector3| a.x * b.x + a.y * b.y + a.z * b.z;
+                let rel = Vector3::new(pick.x - center.x, pick.y - center.y, pick.z - center.z);
+                if radius <= 0.0
+                    || start_angle.to_bits() == end_angle.to_bits()
+                    || (norm(axis) - 1.0).abs() > EPS_ARC_FRAME
+                    || (norm(ref_dir) - 1.0).abs() > EPS_ARC_FRAME
+                    || dot(axis, ref_dir).abs() > EPS_ARC_FRAME
+                    || dot(rel, axis).abs() > EPS_ARC_PICK
+                    || (norm(rel) - radius).abs() > EPS_ARC_PICK * radius.max(1.0)
+                {
+                    return Ok(Operand::Unresolved);
+                }
+                return cursor.finish("pattern operand").map(|()| Operand::Arc {
+                    state,
+                    reverse,
+                    geometry,
+                    links,
+                    center,
+                    axis,
+                    ref_dir,
+                    radius,
+                    start_angle,
+                    end_angle,
+                    pick,
+                });
+            }
             if curve_form != cached_edge::CURVE_FORM_VALUE
                 || (selection_form != cached_edge::SELECTION_FORM_VALUE && !chain)
             {
@@ -401,14 +449,14 @@ fn parse(
                 {
                     return Ok(Operand::Unresolved);
                 }
-                let origin = cursor.f64_triple("pattern line origin")?;
-                let span = cursor.f64_triple("pattern line span")?;
+                let origin = cursor.f64_array::<3>("pattern line origin")?;
+                let span = cursor.f64_array::<3>("pattern line span")?;
                 entries.push((
                     Vector3::new(origin[0].get(), origin[1].get(), origin[2].get()),
                     Vector3::new(span[0].get(), span[1].get(), span[2].get()),
                 ));
             }
-            cursor.f64_triple("pattern line selection point")?;
+            cursor.f64_array::<3>("pattern line selection point")?;
             if cursor.u8("pattern line state")? != cached_edge::LINE_STATE_VALUE {
                 if chain {
                     return Ok(Operand::Unresolved);
@@ -450,7 +498,6 @@ fn parse(
     Ok(operand)
 }
 
-/// Entry count of a cached line chain whose body has `body_len` bytes, when the length fits `selection_form` entries.
 fn chain_segments(selection_form: u32, body_len: usize) -> Option<u32> {
     let extra = usize::try_from(selection_form.checked_sub(1)?)
         .ok()?
@@ -517,6 +564,7 @@ fn operand_length(version: u8, type_id: [u8; 16], operand: &Operand) -> Option<u
                     cached_line::LEN
                 }
         }
+        Operand::Arc { .. } => prefix + CACHED_ARC_EDGE_BODY_LEN,
         Operand::Unresolved => return None,
     };
     Some(cadmpeg_core::decode::u64_from_index(len))
@@ -531,6 +579,7 @@ fn operand_type(operand: &Operand, type_id: [u8; 16]) -> bool {
             LINE_DIRECTION_TYPE => links.len() == 1,
             _ => false,
         },
+        Operand::Arc { .. } => type_id == EDGE_DIRECTION_TYPE,
         Operand::Unresolved => matches!(type_id, EDGE_DIRECTION_TYPE | LINE_DIRECTION_TYPE),
     }
 }
@@ -604,18 +653,10 @@ fn direction(
         .get(&(token, reference.record_ordinal()?))
         .and_then(Option::as_ref)
     {
-        if record.entity_flags != 0
-            || record.parameter.get() != 0.0
-            || record.extension.is_some_and(|value| value != 0)
-        {
+        if !record.is_plain() {
             return None;
         }
-        return cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
-            record.direction[0].get(),
-            record.direction[1].get(),
-            record.direction[2].get(),
-        ))
-        .map(NonzeroVector3::from);
+        return record.unit().map(NonzeroVector3::from);
     }
     let Operand::Line {
         state,
@@ -640,7 +681,7 @@ fn direction(
     {
         return None;
     }
-    let mut vector = cadmpeg_ir::units::UnitVector3::normalized(*span)?;
+    let mut vector = cadmpeg_ir::scalar::UnitVector3::normalized(*span)?;
     if operands
         .raw
         .get(&(token.to_owned(), geometry.record_ordinal()?))
@@ -650,7 +691,9 @@ fn direction(
             resolve_property(token, geometry.index(), index)?,
             source.save_version_major,
         )?;
-        if vector != axis {
+        if cadmpeg_ir::topology::parallel::directions(vector, axis, EPS_CHAIN_PARALLEL)
+            != Some(cadmpeg_ir::topology::Sense::Forward)
+        {
             return None;
         }
     }
@@ -665,7 +708,7 @@ fn direction(
 fn axis_direction(
     record: &PmDcFeatureProperty,
     version: u8,
-) -> Option<cadmpeg_ir::units::UnitVector3> {
+) -> Option<cadmpeg_ir::scalar::UnitVector3> {
     let PmDcFeaturePropertyKind::WorkAxis {
         entity_flags: 0,
         values,
@@ -684,7 +727,7 @@ fn axis_direction(
     {
         return None;
     }
-    cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
+    cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(
         span[0].get(),
         span[1].get(),
         span[2].get(),
@@ -720,23 +763,22 @@ fn axis(
         direction,
         spacing,
         count,
-        count_parameter: count_parameter(source, base + axis, count, index, operands),
+        count_parameter: slot(source, base + axis)
+            .and_then(crate::pmdc::PmDcReference::record_ordinal)
+            .and_then(|ordinal| count_parameter(source, ordinal, count, index, operands)),
         symmetric: false,
         whole_length,
     })
 }
 
-/// The parameter that drives the count in `slot_number`, when the record binds
-/// one to a dimensionless parameter whose value is that count.
-fn count_parameter(
+pub(super) fn count_parameter(
     source: &PmDcPatternFeature,
-    slot_number: usize,
+    ordinal: u32,
     count: u32,
     index: &ProjectionIndex<'_>,
     operands: &Operands,
 ) -> Option<cadmpeg_ir::design::ids::ParameterId> {
     let token = source.identity.segment_token.as_str();
-    let ordinal = slot(source, slot_number)?.record_ordinal()?;
     let parameter = operands.count_parameter(token, ordinal)?;
     let record = index.parameter(token, parameter.record_ordinal()?)?;
     let bound = index.parameter_values.get(record.id().as_str())?;
@@ -769,14 +811,10 @@ fn fixed_header(source: &PmDcPatternFeature) -> bool {
                 .all(|number| slot(source, number).is_some_and(|reference| reference.index() == 0)))
 }
 
-/// Largest slot-2 computation-mode value that the projection reads.
 const COMPUTATION_MODE_MAX: u32 = 2;
 
-/// Slot of the computation-mode integer variable.
 const COMPUTATION_MODE_SLOT: usize = 2;
 
-/// The computation-mode value of a slot-2 integer variable whose nominal and
-/// model words agree.
 fn computation_mode(record: &PmDcFeatureProperty) -> Option<u32> {
     match record.kind {
         PmDcFeaturePropertyKind::RdxVariable {
@@ -788,7 +826,6 @@ fn computation_mode(record: &PmDcFeatureProperty) -> Option<u32> {
     }
 }
 
-/// First direction slot of the count, spacing, direction, and control groups.
 fn direction_base(version: u8) -> usize {
     if version >= 21 {
         18
@@ -797,17 +834,14 @@ fn direction_base(version: u8) -> usize {
     }
 }
 
-/// Spacing-parameter slot of direction `axis`.
 fn spacing_slot(source: &PmDcPatternFeature, axis: usize) -> usize {
     direction_base(source.save_version_major) + 2 + axis
 }
 
-/// Spacing-parameter slots of the first and second directions.
 pub(crate) fn spacing_slots(source: &PmDcPatternFeature) -> [usize; 2] {
     [spacing_slot(source, 0), spacing_slot(source, 1)]
 }
 
-/// The one property record that slot `number` of `source` references.
 fn unique_property<'a>(
     source: &PmDcPatternFeature,
     number: usize,
@@ -890,14 +924,11 @@ fn construction<'a>(
     if !fixed_extensions(source, count) || count < 2 {
         return None;
     }
-    let mut distinct = HashSet::new();
-    if suppressed.iter().any(|pair| {
-        pair.contains(&0)
-            || *pair == [1, 1]
-            || pair[1] > first.count
-            || pair[0] > second.as_ref().map_or(1, |axis| axis.count)
-            || !distinct.insert(*pair)
-    }) {
+    if !super::circpat::suppression_pairs_valid(
+        suppressed,
+        Some(first.count),
+        Some(second.as_ref().map_or(1, |axis| axis.count)),
+    ) {
         return None;
     }
     Some(LinearConstruction {
@@ -958,8 +989,28 @@ fn fixed_extensions(source: &PmDcPatternFeature, count: u32) -> bool {
             .all(|(index, value)| *value == if index == 5 { count } else { 0 })
 }
 
-/// Whether the record that `reference` names is a feature record of a kind
-/// that a pattern can repeat.
+pub(super) fn feature_seeds(
+    source: &PmDcPatternFeature,
+    history: &history::History,
+    placement: history::HistoryPlacement,
+) -> Option<Result<Vec<super::operation::Seed>, CodecError>> {
+    let mut seeds = Vec::new();
+    let mut distinct = HashSet::new();
+    for reference in source.participants.references() {
+        let ordinal = reference.record_ordinal()?;
+        if !history.seed(ordinal, placement)?.model_history || !distinct.insert(ordinal) {
+            return None;
+        }
+        let mut identity = source.identity.clone();
+        identity.record_ordinal = ordinal;
+        match history_feature_id(&identity) {
+            Ok(id) => seeds.push(super::operation::Seed::Feature(id)),
+            Err(error) => return Some(Err(error)),
+        }
+    }
+    (!seeds.is_empty()).then_some(Ok(seeds))
+}
+
 fn is_seed_record(
     source: &PmDcPatternFeature,
     reference: crate::pmdc::PmDcReference,
@@ -1018,30 +1069,22 @@ pub(super) fn project(
         return None;
     }
     let bodies_mode = bool_at(source, 6, index)?;
-    let mut seeds = Vec::new();
-    if bodies_mode {
-        seeds.push(super::operation::Seed::Bodies(body_seed(source, index)?));
-    }
-    let mut distinct = HashSet::new();
-    for reference in source.participants.references() {
-        if !is_seed_record(source, *reference, operands) {
+    let seeds = if bodies_mode {
+        vec![super::operation::Seed::Bodies(body_seed(source, index)?)]
+    } else {
+        if !source
+            .participants
+            .references()
+            .iter()
+            .all(|reference| is_seed_record(source, *reference, operands))
+        {
             return None;
         }
-        let ordinal = reference.record_ordinal()?;
-        if !history.seed(ordinal, placement)?.model_history || !distinct.insert(ordinal) {
-            return None;
-        }
-        let mut identity = source.identity.clone();
-        identity.record_ordinal = ordinal;
-        let id = match history_feature_id(&identity) {
-            Ok(id) => id,
+        match feature_seeds(source, history, placement)? {
+            Ok(seeds) => seeds,
             Err(error) => return Some(Err(error)),
-        };
-        seeds.push(super::operation::Seed::Feature(id));
-    }
-    if seeds.is_empty() {
-        return None;
-    }
+        }
+    };
     let collection = property_at(source, if bodies_mode { 10 } else { 9 }, index)?;
     let result = match result_from_collection(ctx, &source.identity, collection, index)? {
         Ok(result) => result,
@@ -1062,8 +1105,6 @@ pub(super) fn project(
     Some(Ok(result))
 }
 
-/// The slot-2 computation-mode value of a pattern, when its slot resolves to
-/// one integer variable with equal nominal and model words.
 fn stated_computation_mode(
     source: &PmDcPatternFeature,
     properties: &[PmDcFeatureProperty],
@@ -1110,9 +1151,6 @@ pub(crate) fn native_losses<'a>(
         .collect()
 }
 
-/// The assumption note for the Adjust or Optimized option of a stated
-/// rectangular pattern. The neutral linear pattern is the Identical
-/// construction.
 pub(crate) fn computation_assumed_loss(
     source: &PmDcPatternFeature,
     properties: &[PmDcFeatureProperty],
@@ -1134,8 +1172,6 @@ pub(crate) fn computation_assumed_loss(
     )
 }
 
-/// The assumption note for a direction whose stored spacing is the distance
-/// from its first instance to its last.
 pub(crate) fn whole_length_assumed_loss(
     source: &PmDcPatternFeature,
     properties: &[PmDcFeatureProperty],

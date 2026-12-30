@@ -5,13 +5,10 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use super::{
-    parse_property, property, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, PmDcKernelEntityLink,
+    parse_property, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
+    PmDcFeatureReferenceFamily, PmDcKernelEntityLink,
 };
-use crate::pmdc::{
-    content_header, reference_list, type_id_string, Cursor, PmDcListMetadata, PmDcReference,
-    PmDcReferenceList,
-};
+use crate::pmdc::{reference_list, type_id_string, PmDcReference};
 
 pub(crate) mod controls;
 pub(super) mod projection;
@@ -20,7 +17,7 @@ pub(crate) mod sweep;
 
 pub(crate) fn retained_control_losses(
     nodes: super::node::Nodes<'_>,
-    refused_surface_lofts: &std::collections::HashSet<String>,
+    refused: &std::collections::HashSet<String>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use slots::Family;
 
@@ -28,53 +25,36 @@ pub(crate) fn retained_control_losses(
     let mut lofts = 0_usize;
     let mut surface_lofts = 0_usize;
     for (node, kind) in nodes.native() {
+        if refused.contains(&node.record) {
+            continue;
+        }
         if kind == Family::Sweep.native_name() {
             sweeps += 1;
         } else if kind == Family::SolidLoft.native_name() {
             lofts += 1;
-        } else if kind == Family::SurfaceLoft.native_name()
-            && !refused_surface_lofts.contains(&node.record)
-        {
-            // A surface loft that the wrapper guard refused has its own
-            // operation loss, so it is not counted here.
+        } else if kind == Family::SurfaceLoft.native_name() {
             surface_lofts += 1;
         }
     }
     let mut losses = Vec::new();
-    if sweeps != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSweepControlsUnresolved.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureSweepControlsUnresolved.counted(sweeps, |sweeps| format!(
             "Retained {sweeps} native Inventor sweep feature(s): the operands, controls, or complete per-feature result topology do not close the neutral sweep construction."
         )));
-    }
-    if lofts != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureLoftControlsUnresolved.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureLoftControlsUnresolved.counted(lofts, |lofts| format!(
             "Construction operands remain native for {lofts} Inventor loft feature(s): the section conditions, operands, controls, or complete per-feature result topology do not close the neutral loft construction."
         )));
-    }
-    if surface_lofts != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSurfaceLoftSectionsNative.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureSurfaceLoftSectionsNative.counted(surface_lofts, |surface_lofts| format!(
             "Retained {surface_lofts} native Inventor surface loft feature(s): the section selections do not close the neutral loft construction."
         )));
-    }
     losses
 }
 
-/// A selection of a refused loft or sweep that the profile joins resolved.
-/// The design projection keys these reads by the id of the selection record
-/// that states them, and emits a read where the join holds.
 #[derive(Clone)]
 pub(crate) enum ResolvedSelection {
-    /// The sketch profile that the selection's keyed wire bounds.
     Profile(super::maps::ProfileRead),
-    /// The path that the selection's keyed wire runs along: whole sketch
-    /// curves, or the stored straight wire edges.
     Path(super::operation::PathRead),
 }
 
-/// The losses for sweeps whose path joins no sketch curve: the selected wire
-/// needs a complete directed sketch curve or input body edge join. A wire of
-/// straight edges keeps its stored edges as witnessed picks; any other wire
-/// stays a native reference.
 pub(crate) fn native_path_losses<'a>(
     operations: impl IntoIterator<Item = &'a super::operation::Operation>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -95,16 +75,12 @@ pub(crate) fn native_path_losses<'a>(
         }
     }
     let mut losses = Vec::new();
-    if native_paths != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSweepPathNative.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureSweepPathNative.counted(native_paths, |native_paths| format!(
             "Retained {native_paths} native Inventor sweep path(s): the selected wire requires a complete directed sketch curve or input body edge join (DE-06)."
         )));
-    }
-    if wire_paths != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.counted(wire_paths, |wire_paths| format!(
             "Retained {wire_paths} Inventor sweep path(s) as stored straight wire edges with their end points and midpoints: the chain order and travel direction run from the stored first edge, and the tangents are the chord directions (DE-06)."
         )));
-    }
     losses
 }
 
@@ -114,10 +90,14 @@ pub(super) const SECTION_LIST_TYPE: [u8; 16] = [
 pub(crate) const SECTION_TYPE: [u8; 16] = [
     0xe8, 0x50, 0x31, 0x4b, 0xd1, 0x11, 0xd6, 0x41, 0x00, 0x08, 0x80, 0xba, 0x32, 0xa3, 0xdc, 0x09,
 ];
-/// The participant record of a surface-loft label that lists the edge items
-/// of a face-loop section.
 pub(super) const FACE_LOOP_PARTICIPANT_TYPE: [u8; 16] = [
     0x7c, 0xa8, 0x82, 0xb3, 0xf4, 0x45, 0xb9, 0xff, 0xfe, 0x4a, 0x74, 0x86, 0x10, 0x48, 0x13, 0xa4,
+];
+pub(super) const FACE_LOOP_GROUP_TYPE: [u8; 16] = [
+    0xb5, 0x70, 0x49, 0xda, 0xcb, 0x41, 0xe6, 0x9b, 0xd6, 0x69, 0xc1, 0xab, 0x1e, 0xc8, 0x9a, 0xf8,
+];
+pub(super) const FACE_LOOP_ALT_GROUP_TYPE: [u8; 16] = [
+    0x53, 0x20, 0x79, 0xee, 0xd4, 0x4e, 0x16, 0xb5, 0x0a, 0xf2, 0x19, 0xa3, 0x54, 0x16, 0x35, 0x4f,
 ];
 pub(crate) const SECTION_CONDITION_TYPE: [u8; 16] = [
     0x6c, 0x1c, 0x6c, 0x3c, 0x9a, 0x43, 0xe3, 0x94, 0x73, 0x18, 0xe2, 0xbb, 0xd0, 0xc3, 0x9f, 0xf8,
@@ -134,64 +114,26 @@ pub(super) const SWEEP_ORIENTATION_TYPE: [u8; 16] = [
 pub(super) const SWEEP_SCALING_TYPE: [u8; 16] = [
     0xe2, 0x11, 0xb0, 0x5c, 0x3e, 0x46, 0x58, 0x3e, 0x92, 0x8a, 0x0c, 0xbf, 0x3a, 0x08, 0x58, 0x34,
 ];
-/// The slot-8 operand of a loft that maps points by hand: a list of
-/// mapped-point records.
 pub(crate) const POINT_MAP_TYPE: [u8; 16] = [
     0xf0, 0xfc, 0xb1, 0x04, 0xd6, 0x11, 0xef, 0x62, 0xd3, 0x97, 0x3a, 0xad, 0x7f, 0x7b, 0xbf, 0x66,
 ];
-/// One mapped point of a loft point map: a sketch curve reference and an
-/// endpoint selector.
 pub(crate) const MAPPED_POINT_TYPE: [u8; 16] = [
     0xc0, 0x8e, 0xf7, 0xcd, 0xd6, 0x11, 0x68, 0x89, 0xbe, 0xf1, 0x47, 0xad, 0x7f, 0x45, 0x82, 0x82,
 ];
 
 pub(super) fn parse_sections(
-    ctx: &DecodeContext<'_>,
+    _: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    if cursor.u32("loft section list marker")? != 0x3000_0002 {
-        return Err(CodecError::malformed(
-            "Inventor loft section list marker is invalid",
-        ));
-    }
-    let count = cursor.u32("loft section list count")?;
-    let metadata = if count == 0 {
-        None
-    } else {
-        Some(PmDcListMetadata::U32(
-            cursor.u32_array("loft section list metadata")?,
-        ))
-    };
-    let mut source = cursor.into_view();
-    let count = source.counted(u64::from(count), 4).ok_or_else(|| {
-        CodecError::malformed("Inventor loft section list count exceeds remaining payload")
-    })?;
-    let mut items = ctx.alloc_filled_bounded(
-        count,
-        PmDcReference::from_packed(0),
-        "retain Inventor loft section references",
-    )?;
-    for reference in &mut items {
-        *reference = crate::reader::pmdc_reference(&mut source, "loft section reference")?;
-    }
-    Cursor::new(source).finish("loft section list")?;
-    let items = PmDcReferenceList::new(2, metadata, items).ok_or_else(|| {
-        CodecError::malformed("Inventor loft section list metadata disagrees with length")
-    })?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::References {
+    parse_property(source, version, "loft section list", |cursor| {
+        Ok(PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::LoftSections,
-            items,
-        },
-    ))
+            items: reference_list(cursor, 2, "loft section list")?,
+        })
+    })
 }
 
-/// Admits section records with an empty type-7 map.
 pub(super) fn parse_section(
     _: &DecodeContext<'_>,
     source: View<'_>,
@@ -227,8 +169,65 @@ pub(super) fn parse_section(
     })
 }
 
-/// Parses the slot-8 operand of a loft that maps points by hand: a
-/// type-2 reference list of mapped-point records.
+pub(super) fn parse_face_loop_participant(
+    _: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    parse_property(source, version, "loft face-loop participant", |cursor| {
+        let face_item = cursor.reference("loft face-loop participant face item")?;
+        let edge_items = reference_list(cursor, 2, "loft face-loop participant edge items")?;
+        let group = cursor.reference("loft face-loop participant group")?;
+        let value = cursor.u32("loft face-loop participant value")?;
+        if face_item.index() == 0 || edge_items.references().is_empty() || group.index() == 0 {
+            return Err(CodecError::malformed(
+                "Inventor loft face-loop participant has an empty link",
+            ));
+        }
+        Ok(PmDcFeaturePropertyKind::LoftFaceLoopParticipant {
+            face_item,
+            edge_items,
+            group,
+            value,
+        })
+    })
+}
+
+pub(super) fn parse_face_loop_group(
+    _: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    let (header, state, items, owner) = crate::pmdc::parse_state_record(
+        source,
+        version,
+        "loft face-loop group state",
+        "loft face-loop group",
+        |cursor, header, state| {
+            Ok((
+                header,
+                state,
+                reference_list(cursor, 2, "loft face-loop group items")?,
+                cursor.reference("loft face-loop group owner")?,
+            ))
+        },
+    )?;
+    if state != -1 || items.references().is_empty() || owner.index() == 0 {
+        return Err(CodecError::malformed(
+            "Inventor loft face-loop group has an invalid state or empty link",
+        ));
+    }
+    Ok(super::property(
+        version,
+        header,
+        PmDcFeaturePropertyKind::LoftFaceLoopGroup {
+            state,
+            items,
+            owner,
+        },
+    ))
+}
+
 pub(super) fn parse_point_map(
     _: &DecodeContext<'_>,
     source: View<'_>,
@@ -243,8 +242,6 @@ pub(super) fn parse_point_map(
     })
 }
 
-/// Parses one mapped point: a reference to a sketch curve record and an
-/// endpoint selector, 0 for the curve start and 1 for the curve end.
 pub(super) fn parse_mapped_point(
     _: &DecodeContext<'_>,
     source: View<'_>,
@@ -272,6 +269,16 @@ pub(crate) fn valid_references<'a, 'b>(
                 family: PmDcFeatureReferenceFamily::LoftSections,
                 ..
             }
+        )
+    } else if type_id == type_id_string(FACE_LOOP_PARTICIPANT_TYPE) {
+        matches!(
+            property.kind,
+            PmDcFeaturePropertyKind::LoftFaceLoopParticipant { .. }
+        )
+    } else if type_id == type_id_string(FACE_LOOP_GROUP_TYPE) {
+        matches!(
+            property.kind,
+            PmDcFeaturePropertyKind::LoftFaceLoopGroup { .. }
         )
     } else if [
         SECTION_CONDITION_TYPE,
@@ -340,6 +347,41 @@ pub(crate) fn valid_references<'a, 'b>(
                     .references()
                     .iter()
                     .all(|reference| referenced_type(*reference) == Some(section_type.as_str()))
+        }
+        PmDcFeaturePropertyKind::LoftFaceLoopParticipant {
+            face_item,
+            edge_items,
+            group,
+            value,
+        } => {
+            let face_item_type = type_id_string(super::FACE_ITEM_TYPE);
+            let edge_item_type = type_id_string(super::EDGE_ITEM_TYPE);
+            let group_type = type_id_string(FACE_LOOP_GROUP_TYPE);
+            let alt_group_type = type_id_string(FACE_LOOP_ALT_GROUP_TYPE);
+            let group_matches = match *value {
+                1 => referenced_type(*group) == Some(group_type.as_str()),
+                0 => referenced_type(*group) == Some(alt_group_type.as_str()),
+                _ => false,
+            };
+            property.identity.type_id.as_str() == type_id_string(FACE_LOOP_PARTICIPANT_TYPE)
+                && group_matches
+                && referenced_type(*face_item) == Some(face_item_type.as_str())
+                && !edge_items.references().is_empty()
+                && edge_items
+                    .references()
+                    .iter()
+                    .all(|reference| referenced_type(*reference) == Some(edge_item_type.as_str()))
+        }
+        PmDcFeaturePropertyKind::LoftFaceLoopGroup {
+            state,
+            items,
+            owner,
+        } => {
+            let participant_type = type_id_string(FACE_LOOP_PARTICIPANT_TYPE);
+            property.identity.type_id.as_str() == type_id_string(FACE_LOOP_GROUP_TYPE)
+                && *state == -1
+                && !items.references().is_empty()
+                && referenced_type(*owner) == Some(participant_type.as_str())
         }
         _ => true,
     }

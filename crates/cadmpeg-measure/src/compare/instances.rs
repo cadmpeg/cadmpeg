@@ -19,13 +19,13 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use super::{Operand, Row, Rule};
+use super::{CompareCause, Operand, Row, Rule};
 use crate::instances::enumerate_instances;
 use crate::value::Unit;
 
-/// The placements of each body of a document, by body ID, or `None` when an
-/// occurrence chain repeats, a placement does not compose to a finite
-/// transform, or the instances exceed `MAX_COMPARE_INSTANCES`.
+// resource-cap: MAX_EXACT_MATCHING_INSTANCES = N
+const MAX_EXACT_MATCHING_INSTANCES: usize = 256;
+
 pub(super) fn world_instances(ir: &CadIr) -> Option<BTreeMap<&str, Vec<Transform>>> {
     let instances = enumerate_instances(ir).ok()?;
     let mut placed: BTreeMap<&str, Vec<Transform>> = BTreeMap::new();
@@ -38,9 +38,6 @@ pub(super) fn world_instances(ir: &CadIr) -> Option<BTreeMap<&str, Vec<Transform
     Some(placed)
 }
 
-/// The distance by which `b` moves a point of a box of diagonal `scale`
-/// away from where `a` places it, bounded by the translation difference
-/// plus `scale` times the largest difference of a linear coefficient.
 fn deviation(a: Transform, b: Transform, scale: f64) -> f64 {
     let (a, b) = (a.affine_rows(), b.affine_rows());
     let mut translation = 0.0_f64;
@@ -55,10 +52,112 @@ fn deviation(a: Transform, b: Transform, scale: f64) -> f64 {
     translation.sqrt() + scale * linear
 }
 
-/// The instance rows of two documents whose bodies `pairs` pairs: the
-/// instance count of the paired bodies, and whether each pair's instances
-/// in one document match its instances in the other one to one within
-/// `tolerance`.
+/// The smallest largest deviation of a pairing of `first` with `second`. `None`
+/// where a deviation is not finite, or where more than
+/// [`MAX_EXACT_MATCHING_INSTANCES`] placements need the exact search.
+fn min_bottleneck_distance(first: &[Transform], second: &[Transform], scale: f64) -> Option<f64> {
+    let n = first.len();
+    if n == 0 {
+        return Some(0.0);
+    }
+    if !scale.is_finite() {
+        return None;
+    }
+    let x = |i: usize| second[i].affine_rows()[0][3];
+    let mut order: Vec<_> = (0..n).collect();
+    order.sort_unstable_by(|&a, &b| x(a).total_cmp(&x(b)));
+    let mut active: std::collections::BTreeSet<_> = (0..n).collect();
+    let mut greedy_max = 0.0_f64;
+    let mut min_second_best = f64::INFINITY;
+    for placement in first {
+        let tx = placement.affine_rows()[0][3];
+        let mid = order.partition_point(|&i| x(i) < tx);
+        let mut best = f64::INFINITY;
+        let mut second_best = f64::INFINITY;
+        let mut chosen = None;
+        let mut consider = |rank: usize| -> Option<bool> {
+            let i = order[rank];
+            let dx = (tx - x(i)).abs();
+            if dx > second_best {
+                return Some(false);
+            }
+            let distance = deviation(*placement, second[i], scale);
+            if !distance.is_finite() {
+                return None;
+            }
+            if distance < best {
+                second_best = best;
+                best = distance;
+                chosen = Some(rank);
+            } else if distance < second_best {
+                second_best = distance;
+            }
+            Some(true)
+        };
+        for &rank in active.range(mid..) {
+            if !consider(rank)? {
+                break;
+            }
+        }
+        for &rank in active.range(..mid).rev() {
+            if !consider(rank)? {
+                break;
+            }
+        }
+        let rank = chosen?;
+        greedy_max = greedy_max.max(best);
+        min_second_best = min_second_best.min(second_best);
+        active.remove(&rank);
+    }
+    if !greedy_max.is_finite() {
+        return None;
+    }
+    if greedy_max <= min_second_best {
+        return Some(greedy_max);
+    }
+    if n > MAX_EXACT_MATCHING_INSTANCES {
+        return None;
+    }
+    // Placements are close enough that greedy matching can depend on order;
+    // binary search the minimum bottleneck distance with bipartite matching.
+    let mut distances = Vec::with_capacity(n * n);
+    for (i, a) in first.iter().enumerate() {
+        for (j, b) in second.iter().enumerate() {
+            let d = deviation(*a, *b, scale);
+            if !d.is_finite() {
+                return None;
+            }
+            distances.push((i, j, d));
+        }
+    }
+    let mut candidates: Vec<f64> = distances.iter().map(|&(_, _, d)| d).collect();
+    candidates.sort_unstable_by(f64::total_cmp);
+    candidates.dedup();
+    let mut adj: Vec<Vec<(usize, f64)>> = (0..n).map(|_| Vec::with_capacity(n)).collect();
+    for (i, j, d) in distances {
+        adj[i].push((j, d));
+    }
+    let mut low = 0_usize;
+    let mut high = candidates.len();
+    while low + 1 < high {
+        let mid = low + (high - low) / 2;
+        let threshold = candidates[mid - 1];
+        let feasible = cadmpeg_core::matching::complete(n, |i| {
+            adj[i]
+                .iter()
+                .filter(move |&&(_, d)| d <= threshold)
+                .map(|&(j, _)| j)
+        })
+        .is_some();
+        if feasible {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    Some(candidates[low])
+}
+
 pub(super) fn instance_rows(
     a: &BTreeMap<&str, Vec<Transform>>,
     b: &BTreeMap<&str, Vec<Transform>>,
@@ -69,7 +168,7 @@ pub(super) fn instance_rows(
     let empty = Vec::new();
     let mut counts = [0_usize; 2];
     let mut matched = true;
-    let mut largest = 0.0_f64;
+    let mut largest = Some(0.0_f64);
     for (body_a, body_b) in pairs {
         let first = a.get(body_a).unwrap_or(&empty);
         let second = b.get(body_b).unwrap_or(&empty);
@@ -79,56 +178,27 @@ pub(super) fn instance_rows(
             matched = false;
             continue;
         }
-        // Rank by translation for pruning, but break ties by the current
-        // swap_remove slot, not by rank or original input order.
-        let x = |i: usize| second[i].affine_rows()[0][3];
-        let mut order: Vec<_> = (0..second.len()).collect();
-        order.sort_unstable_by(|&a, &b| x(a).total_cmp(&x(b)));
-        let mut active: std::collections::BTreeSet<_> = (0..order.len()).collect();
-        let mut free: Vec<_> = (0..second.len()).collect();
-        let mut slot = free.clone();
-        for placement in first {
-            let tx = placement.affine_rows()[0][3];
-            let mid = order.partition_point(|&i| x(i) < tx);
-            let mut best = f64::INFINITY;
-            let mut chosen = None;
-            let mut consider = |rank: usize| {
-                let i = order[rank];
-                let dx = tx - x(i);
-                // Match deviation's rounding, including underflow.
-                if (dx * dx).sqrt() > best {
-                    return false;
-                }
-                let distance = deviation(*placement, second[i], scale);
-                if chosen
-                    .is_none_or(|(_, at)| distance.total_cmp(&best).then(slot[i].cmp(&at)).is_lt())
-                {
-                    best = distance;
-                    chosen = Some((rank, slot[i]));
-                }
-                true
-            };
-            for &rank in active.range(mid..) {
-                if !consider(rank) {
-                    break;
-                }
-            }
-            for &rank in active.range(..mid).rev() {
-                if !consider(rank) {
-                    break;
-                }
-            }
-            if let Some((rank, at)) = chosen {
-                largest = largest.max(best);
-                active.remove(&rank);
-                free.swap_remove(at);
-                if let Some(&moved) = free.get(at) {
-                    slot[moved] = at;
-                }
-            }
-        }
+        largest = largest.and_then(|largest| {
+            min_bottleneck_distance(first, second, scale).map(|distance| largest.max(distance))
+        });
     }
-    let agrees = matched && largest <= tolerance;
+    // Different counts disagree without a deviation.
+    let compared = !matched || largest.is_some();
+    let placement_row = Row {
+        quantity: "instance_placement".to_owned(),
+        unit: Some(Unit::Millimeter),
+        a: None,
+        b: None,
+        difference: largest.filter(|_| matched),
+        tolerance: Some(tolerance),
+        rule: if compared {
+            Rule::Equal
+        } else {
+            Rule::NotCompared
+        },
+        agrees: compared.then(|| matched && largest.is_some_and(|largest| largest <= tolerance)),
+        cause: (!compared).then_some(CompareCause::Unavailable),
+    };
     vec![
         Row {
             quantity: "instances".to_owned(),
@@ -141,17 +211,7 @@ pub(super) fn instance_rows(
             agrees: Some(counts[0] == counts[1]),
             cause: None,
         },
-        Row {
-            quantity: "instance_placement".to_owned(),
-            unit: Some(Unit::Millimeter),
-            a: None,
-            b: None,
-            difference: matched.then_some(largest),
-            tolerance: Some(tolerance),
-            rule: Rule::Equal,
-            agrees: Some(agrees),
-            cause: None,
-        },
+        placement_row,
     ]
 }
 

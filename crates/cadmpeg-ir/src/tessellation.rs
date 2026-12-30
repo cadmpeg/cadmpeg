@@ -8,19 +8,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::assets::AssetId;
 use crate::design::refs::StateRef;
-use crate::ids::{BodyId, FaceId, PmiId, ProductDefinitionId};
+use crate::ids::{BodyId, FaceId, PmiId, ProductDefinitionId, TessellationId};
 use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
+use crate::scalar::FinitePoint2;
 use crate::scalar::NonNegativeReal;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::topology::Color;
-use crate::units::FinitePoint2;
-use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::text::NonBlankString;
-
-crate::ids::id_type!(
-    /// Stable tessellation identity.
-    TessellationId, compose
-);
 
 /// Admission error in a tessellation mesh or channel carrier.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,11 +43,10 @@ fn tessellation_error(message: impl Into<String>) -> TessellationError {
 }
 
 /// One mesh vertex carrying its shading normal.
-// A source states raw coordinates; a `Tessellation` holds the admitted row,
-// whose position is a `FinitePoint3` and whose normal is a `FiniteVector3`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ShadedVertex<P = Point3, N = Vector3> {
     /// Vertex position in document units.
     pub position: P,
@@ -61,11 +55,10 @@ pub struct ShadedVertex<P = Point3, N = Vector3> {
 }
 
 /// One triangle carrying a shading normal at each of its corners.
-// A source states raw normals; a `Tessellation` holds the admitted row, whose
-// normals are `FiniteVector3` values.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ShadedTriangle<N = Vector3> {
     /// Zero-based vertex indices, with source winding preserved.
     pub corners: [u32; 3],
@@ -82,6 +75,7 @@ pub struct ShadedTriangle<N = Vector3> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{V}Strip"))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Strip<V>(Vec<V>);
 
 impl<V> Strip<V> {
@@ -129,6 +123,7 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Strip<V> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{V}Strips"))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Strips<V>(Vec<Strip<V>>);
 
 impl<V> Strips<V> {
@@ -160,10 +155,6 @@ impl<V> Strips<V> {
         self.0.iter_mut().flat_map(Strip::vertices_mut)
     }
 
-    /// Map every vertex in strip order, keeping each strip's vertex count.
-    ///
-    /// Every strip keeps the count the mint proved, so the mapped strips
-    /// satisfy the same proof without a second check.
     fn try_map<W, E>(self, mut map: impl FnMut(V) -> Result<W, E>) -> Result<Strips<W>, E> {
         self.0
             .into_iter()
@@ -181,6 +172,18 @@ impl<V> Strips<V> {
 }
 
 impl<V> Strips<V> {
+    /// Total number of vertices across all strips.
+    #[must_use]
+    pub fn vertex_count(&self) -> usize {
+        self.0.iter().map(|strip| strip.vertices().len()).sum()
+    }
+
+    /// Total number of triangles across all strips.
+    #[must_use]
+    pub fn triangle_count(&self) -> usize {
+        self.0.iter().map(Strip::triangle_count).sum()
+    }
+
     /// Cut a flat vertex lane into the strips `spans` names.
     ///
     /// A source that states its strip spans beside one vertex array pairs the
@@ -222,13 +225,11 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Strips<V> {
 /// per-corner normals and never both, and never a normal run that does not
 /// cover the mesh. A strip owns the vertices it spans, so a strip mesh states
 /// neither a triangle list nor a vertex total: both are derived.
-// A source states raw positions and normals. A `Tessellation` holds the
-// admitted mesh, whose positions are `FinitePoint3` values and whose normals
-// are `FiniteVector3` values.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum TessellationMesh<P = Point3, N = Vector3> {
     /// Independent triangle list carrying no shading normals.
     List {
@@ -263,17 +264,10 @@ pub enum TessellationMesh<P = Point3, N = Vector3> {
     },
 }
 
-/// Expand strip runs into triangles in strip order.
-///
-/// [`Strips::new`] proves the strips span no more vertices than a `u32` index
-/// can name, so every index below is in range and the expansion is total.
 fn strip_triangles<V>(strips: &Strips<V>) -> Vec<[u32; 3]> {
     let mut triangles = Vec::new();
     let mut base: u32 = 0;
     for strip in strips.as_slice() {
-        // The walk counts in the `u32` the proof is stated in, so no in-memory
-        // count is narrowed here. A strip holds two more vertices than it has
-        // triangles, so `index` ends at the strip's vertex count less two.
         let mut index: u32 = 0;
         for _ in 0..strip.triangle_count() {
             let a = base + index;
@@ -371,7 +365,9 @@ impl TessellationMesh {
             .ok_or(TessellationLaneError::Strips { spans: spans.len() })?;
         Ok(Self::ShadedStrips { strips })
     }
+}
 
+impl<P, N> TessellationMesh<P, N> {
     /// Pair a source's flat triangle-list lanes into mesh rows.
     ///
     /// An unshaded mesh is stated by absence — `None` — not by an empty lane.
@@ -381,16 +377,6 @@ impl TessellationMesh {
     /// Refuses a normal lane whose length differs from the vertex lane, naming
     /// both counts.
     pub fn from_list_lanes(
-        positions: Vec<Point3>,
-        triangles: Vec<[u32; 3]>,
-        normals: Option<Vec<Vector3>>,
-    ) -> Result<Self, TessellationLaneError> {
-        Self::pair_list_lanes(positions, triangles, normals)
-    }
-}
-
-impl<P, N> TessellationMesh<P, N> {
-    fn pair_list_lanes(
         positions: Vec<P>,
         triangles: Vec<[u32; 3]>,
         normals: Option<Vec<N>>,
@@ -448,16 +434,8 @@ impl<P: Copy, N: Copy> TessellationMesh<P, N> {
         match self {
             Self::List { vertices, .. } | Self::CornerShadedList { vertices, .. } => vertices.len(),
             Self::ShadedList { vertices, .. } => vertices.len(),
-            Self::Strips { strips } => strips
-                .as_slice()
-                .iter()
-                .map(|strip| strip.vertices().len())
-                .sum(),
-            Self::ShadedStrips { strips } => strips
-                .as_slice()
-                .iter()
-                .map(|strip| strip.vertices().len())
-                .sum(),
+            Self::Strips { strips } => strips.vertex_count(),
+            Self::ShadedStrips { strips } => strips.vertex_count(),
         }
     }
 
@@ -482,11 +460,17 @@ impl<P: Copy, N: Copy> TessellationMesh<P, N> {
         match self {
             Self::List { triangles, .. } | Self::ShadedList { triangles, .. } => triangles.len(),
             Self::CornerShadedList { triangles, .. } => triangles.len(),
-            Self::Strips { strips } => strips.as_slice().iter().map(Strip::triangle_count).sum(),
-            Self::ShadedStrips { strips } => {
-                strips.as_slice().iter().map(Strip::triangle_count).sum()
-            }
+            Self::Strips { strips } => strips.triangle_count(),
+            Self::ShadedStrips { strips } => strips.triangle_count(),
         }
+    }
+
+    fn lists_triangles(&self) -> bool {
+        !matches!(self, Self::Strips { .. } | Self::ShadedStrips { .. })
+    }
+
+    fn has_normals(&self) -> bool {
+        !matches!(self, Self::List { .. } | Self::Strips { .. })
     }
 
     /// Per-vertex shading normals; empty when the mesh carries none.
@@ -550,70 +534,6 @@ impl<P: Copy, N: Copy> TessellationMesh<P, N> {
             ),
         }
     }
-
-    /// Edit every vertex position in place, keeping every accepted edit.
-    ///
-    /// A refusal leaves the mesh partly edited, so the caller owns the copy
-    /// that states the prior positions.
-    fn apply_positions(
-        &mut self,
-        mut edit: impl FnMut(&mut P) -> Result<(), TessellationError>,
-    ) -> Result<(), TessellationError> {
-        match self {
-            Self::List { vertices, .. } | Self::CornerShadedList { vertices, .. } => {
-                for vertex in vertices.iter_mut() {
-                    edit(vertex)?;
-                }
-            }
-            Self::ShadedList { vertices, .. } => {
-                for vertex in vertices.iter_mut() {
-                    edit(&mut vertex.position)?;
-                }
-            }
-            Self::Strips { strips } => {
-                for vertex in strips.vertices_mut() {
-                    edit(vertex)?;
-                }
-            }
-            Self::ShadedStrips { strips } => {
-                for vertex in strips.vertices_mut() {
-                    edit(&mut vertex.position)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Edit every shading normal in place, keeping every accepted edit.
-    ///
-    /// A refusal leaves the mesh partly edited, so the caller owns the copy
-    /// that states the prior normals.
-    fn apply_normals(
-        &mut self,
-        mut edit: impl FnMut(&mut N) -> Result<(), TessellationError>,
-    ) -> Result<bool, TessellationError> {
-        match self {
-            Self::List { .. } | Self::Strips { .. } => return Ok(false),
-            Self::ShadedList { vertices, .. } => {
-                for vertex in vertices.iter_mut() {
-                    edit(&mut vertex.normal)?;
-                }
-            }
-            Self::CornerShadedList { triangles, .. } => {
-                for triangle in triangles.iter_mut() {
-                    for normal in &mut triangle.normals {
-                        edit(normal)?;
-                    }
-                }
-            }
-            Self::ShadedStrips { strips } => {
-                for vertex in strips.vertices_mut() {
-                    edit(&mut vertex.normal)?;
-                }
-            }
-        }
-        Ok(true)
-    }
 }
 
 impl<P, N> TessellationMesh<P, N> {
@@ -663,8 +583,6 @@ impl<P, N> TessellationMesh<P, N> {
         })
     }
 
-    /// Map every vertex position in mesh order, keeping the triangles, the
-    /// strip spans and the normals.
     fn try_map_points<Q, E>(
         self,
         mut point: impl FnMut(P) -> Result<Q, E>,
@@ -713,8 +631,6 @@ impl<P, N> TessellationMesh<P, N> {
         })
     }
 
-    /// Map every shading normal in mesh order, keeping the positions, the
-    /// triangles and the strip spans.
     fn try_map_normals<M, E>(
         self,
         mut normal: impl FnMut(N) -> Result<M, E>,
@@ -772,15 +688,6 @@ impl<P, N> TessellationMesh<P, N> {
 }
 
 impl TessellationMesh<FinitePoint3, FiniteVector3> {
-    /// Pair admitted triangle-list positions and normals without checking
-    /// their scalar values again.
-    pub fn from_checked_list_lanes(
-        positions: Vec<FinitePoint3>,
-        triangles: Vec<[u32; 3]>,
-        normals: Option<Vec<FiniteVector3>>,
-    ) -> Result<Self, TessellationLaneError> {
-        Self::pair_list_lanes(positions, triangles, normals)
-    }
     /// The mesh with raw positions and normals, for a reader that edits or
     /// writes them.
     #[must_use]
@@ -793,13 +700,11 @@ impl TessellationMesh<FinitePoint3, FiniteVector3> {
     }
 }
 
-/// Admit one mesh position whose every coordinate is finite.
 fn admit_vertex(point: Point3) -> Result<FinitePoint3, TessellationError> {
     FinitePoint3::new(point)
         .ok_or_else(|| tessellation_error("vertices contain a non-finite coordinate"))
 }
 
-/// Admit one shading normal whose every component is finite.
 fn admit_normal(normal: Vector3) -> Result<FiniteVector3, TessellationError> {
     FiniteVector3::new(normal)
         .ok_or_else(|| tessellation_error("normals contain a non-finite coordinate"))
@@ -814,6 +719,7 @@ fn admit_normal(normal: Vector3) -> Result<FiniteVector3, TessellationError> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ChannelAddressing {
     /// Vertex-order addressing with no explicit index table.
     Vertex {},
@@ -841,7 +747,7 @@ impl ChannelAddressing {
 }
 
 /// One indexed triangle mesh decoded from a source display or facet stream.
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct TessellationWire {
@@ -892,7 +798,7 @@ struct TessellationWire {
 }
 
 /// One descriptor from the source tessellation table.
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct TessellationChannelWire {
@@ -921,6 +827,7 @@ struct TessellationChannelWire {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Meshed {
     /// A mesh that displays one body, in the coordinates of the definition
     /// that owns the body.
@@ -1009,8 +916,9 @@ impl Meshed {
 }
 
 /// One indexed triangle mesh decoded from a source display or facet stream.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "TessellationWire", into = "TessellationWire")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "TessellationWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Tessellation {
     /// Stable source-derived identifier.
     pub id: TessellationId,
@@ -1018,10 +926,13 @@ pub struct Tessellation {
     pub of: Meshed,
     /// The state whose geometry the mesh displays or is. `None` is the
     /// current geometry.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<StateRef>,
     /// Source chordal deflection tolerance, when carried.
+    #[serde(skip_serializing_if = "Option::is_none")]
     chordal_deflection: Option<NonNegativeReal>,
     /// Native source-object identity and effective display metadata.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source_object: Option<SourceObjectAssociation>,
     mesh: TessellationMesh<FinitePoint3, FiniteVector3>,
     /// Undirected geometric feature edges.
@@ -1033,9 +944,12 @@ pub struct Tessellation {
     /// Named texture-coordinate sets.
     texture_coordinates: Vec<TextureCoordinates>,
     /// Colours the source stores per vertex, corner, or triangle.
+    #[serde(skip_serializing_if = "Option::is_none")]
     colors: Option<MeshColors>,
     channels: Vec<TessellationChannel>,
 }
+
+entity_schema!(Tessellation, Tessellation);
 
 /// A property that a tessellation states beside its vertices, its triangles and
 /// its vertex normals.
@@ -1086,6 +1000,7 @@ impl MeshProperty {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TessellationTriangleGroup {
     /// Source group identity, when the source stores one.
     #[serde(
@@ -1125,9 +1040,10 @@ impl TessellationTriangleGroup {
 }
 
 /// One source texture resource assigned directly to tessellation triangles.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TessellationTextureAssignment {
     /// Source texture-resource identity, when the source stores one.
     #[serde(
@@ -1146,6 +1062,7 @@ pub struct TessellationTextureAssignment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum TextureCoordinateAddressing {
     /// One value per vertex, in vertex order.
     Vertex,
@@ -1154,9 +1071,10 @@ pub enum TextureCoordinateAddressing {
 }
 
 /// One named set of `(u, v)` texture coordinates of a tessellation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TextureCoordinates {
     /// Set name, unique in the tessellation, such as a source primvar or
     /// map-channel name.
@@ -1171,6 +1089,7 @@ pub struct TextureCoordinates {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ColorAddressing {
     /// One value per vertex, in vertex order.
     Vertex,
@@ -1181,9 +1100,10 @@ pub enum ColorAddressing {
 }
 
 /// The colours a source stores per element of a mesh.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct MeshColors {
     /// The mesh element of each value.
     pub addressing: ColorAddressing,
@@ -1192,16 +1112,20 @@ pub struct MeshColors {
 }
 
 /// One descriptor from the source tessellation table.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "TessellationChannelWire", into = "TessellationChannelWire")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "TessellationChannelWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TessellationChannel {
     addressing: ChannelAddressing,
     item_size: u32,
     kind: crate::design::names::CodecName,
+    #[serde(skip_serializing_if = "Option::is_none")]
     flags: Option<u32>,
+    #[serde(with = "crate::bytes")]
     data: Vec<u8>,
     /// Element count, computed and bounded at construction. The channel is
     /// immutable once built, so this is the count [`Self::data`] holds.
+    #[serde(skip)]
     count: u32,
 }
 
@@ -1221,9 +1145,6 @@ fn require_triangle_indices<'a>(
     Ok(())
 }
 
-/// Requires each triangle of `mesh` to name vertices of it. A strip's
-/// triangles do so by construction: [`Strips::new`] proves that the vertex
-/// span fits a `u32` index, and [`Strip::new`] that a row holds a triangle.
 fn require_mesh_indices<P, N>(mesh: &TessellationMesh<P, N>) -> Result<(), TessellationError> {
     match mesh {
         TessellationMesh::List {
@@ -1288,20 +1209,20 @@ fn require_feature_edges(
 }
 
 fn require_texture_coordinates(
-    vertex_count: usize,
-    triangle_count: usize,
+    mesh: &TessellationMesh<FinitePoint3, FiniteVector3>,
     sets: &[TextureCoordinates],
 ) -> Result<(), TessellationError> {
-    let corner_count = triangle_count
-        .checked_mul(3)
-        .ok_or_else(|| tessellation_error("tessellation corner count overflows usize"))?;
+    let lists_triangles = mesh.lists_triangles();
     let mut names = std::collections::BTreeSet::new();
     for set in sets {
         let expected = match set.addressing {
-            TextureCoordinateAddressing::Vertex => vertex_count,
-            TextureCoordinateAddressing::Corner => corner_count,
+            TextureCoordinateAddressing::Vertex => Some(mesh.vertex_count()),
+            TextureCoordinateAddressing::Corner if lists_triangles => {
+                mesh.triangle_count().checked_mul(3)
+            }
+            TextureCoordinateAddressing::Corner => None,
         };
-        if set.values.len() != expected || !names.insert(set.name.as_str()) {
+        if expected != Some(set.values.len()) || !names.insert(set.name.as_str()) {
             return Err(tessellation_error(
                 "contains an invalid tessellation texture-coordinate set",
             ));
@@ -1317,10 +1238,7 @@ fn require_colors(
     let Some(colors) = colors else {
         return Ok(());
     };
-    let lists_triangles = !matches!(
-        mesh,
-        TessellationMesh::Strips { .. } | TessellationMesh::ShadedStrips { .. }
-    );
+    let lists_triangles = mesh.lists_triangles();
     let expected = match colors.addressing {
         ColorAddressing::Vertex => Some(mesh.vertex_count()),
         ColorAddressing::Corner if lists_triangles => mesh.triangle_count().checked_mul(3),
@@ -1336,8 +1254,6 @@ fn require_colors(
     }
 }
 
-/// Claims in `memberships` each triangle of `triangles`, which must rise
-/// strictly and name no triangle that is already claimed.
 fn claim_triangles(triangles: &[u32], memberships: &mut [bool]) -> bool {
     triangles
         .windows(2)
@@ -1356,60 +1272,76 @@ fn claim_triangles(triangles: &[u32], memberships: &mut [bool]) -> bool {
         })
 }
 
-fn require_triangle_groups(
+fn require_triangle_claims<'a, T>(
     triangle_count: usize,
-    triangle_groups: &[TessellationTriangleGroup],
+    items: &'a [T],
+    require_complete: bool,
+    error_message: &'static str,
+    triangles: impl Fn(&'a T) -> &'a [u32],
+    mut check_item: impl FnMut(&'a T) -> bool,
 ) -> Result<(), TessellationError> {
-    if triangle_groups.is_empty() {
+    if items.is_empty() {
         return Ok(());
     }
     let mut memberships = std::iter::repeat_with(|| false)
         .take(triangle_count)
         .collect::<Vec<_>>();
-    let mut source_ids = std::collections::BTreeSet::new();
-    let mut faces = std::collections::BTreeSet::new();
-    let valid = triangle_groups.iter().all(|group| {
-        !group.triangles.is_empty()
-            && claim_triangles(&group.triangles, &mut memberships)
-            && group.source_id.as_ref().is_none_or(|source_id| {
-                !source_id.is_empty() && source_ids.insert(source_id.as_str())
-            })
-            && group.face.as_ref().is_none_or(|face| faces.insert(face))
-    }) && memberships.iter().all(|visited| *visited);
+    let valid = items.iter().all(|item| {
+        let claimed = triangles(item);
+        !claimed.is_empty() && check_item(item) && claim_triangles(claimed, &mut memberships)
+    }) && (!require_complete || memberships.iter().all(|visited| *visited));
     if !valid {
-        return Err(tessellation_error(
-            "contains an invalid tessellation triangle-group partition",
-        ));
+        return Err(tessellation_error(error_message));
     }
     Ok(())
+}
+
+fn require_triangle_groups(
+    triangle_count: usize,
+    triangle_groups: &[TessellationTriangleGroup],
+) -> Result<(), TessellationError> {
+    let mut source_ids = std::collections::BTreeSet::new();
+    let mut faces = std::collections::BTreeSet::new();
+    require_triangle_claims(
+        triangle_count,
+        triangle_groups,
+        true,
+        "contains an invalid tessellation triangle-group partition",
+        |group| &group.triangles,
+        |group| {
+            group.source_id.as_ref().is_none_or(|source_id| {
+                !source_id.is_empty() && source_ids.insert(source_id.as_str())
+            }) && group.face.as_ref().is_none_or(|face| faces.insert(face))
+        },
+    )
 }
 
 fn require_texture_assignments(
     triangle_count: usize,
     texture_assignments: &[TessellationTextureAssignment],
 ) -> Result<(), TessellationError> {
-    if texture_assignments.is_empty() {
-        return Ok(());
-    }
-    let mut memberships = std::iter::repeat_with(|| false)
-        .take(triangle_count)
-        .collect::<Vec<_>>();
     let mut source_ids = std::collections::BTreeSet::new();
     let mut anonymous_textures = std::collections::BTreeSet::new();
-    let valid = texture_assignments.iter().all(|assignment| {
-        !assignment.triangles.is_empty()
-            && match assignment.source_id.as_deref() {
-                Some(source_id) => !source_id.is_empty() && source_ids.insert(source_id),
-                None => anonymous_textures.insert(&assignment.texture),
-            }
-            && claim_triangles(&assignment.triangles, &mut memberships)
-    });
-    if !valid {
-        return Err(tessellation_error(
-            "contains invalid tessellation texture assignments",
-        ));
-    }
-    Ok(())
+    require_triangle_claims(
+        triangle_count,
+        texture_assignments,
+        false,
+        "contains invalid tessellation texture assignments",
+        |assignment| &assignment.triangles,
+        |assignment| match assignment.source_id.as_deref() {
+            Some(source_id) => !source_id.is_empty() && source_ids.insert(source_id),
+            None => anonymous_textures.insert(&assignment.texture),
+        },
+    )
+}
+
+fn edit_lane<Raw, Admitted>(
+    mut raw: Raw,
+    edit: &mut impl FnMut(&mut Raw) -> Result<(), TessellationError>,
+    admit: impl FnOnce(Raw) -> Result<Admitted, TessellationError>,
+) -> Result<Admitted, TessellationError> {
+    edit(&mut raw)?;
+    admit(raw)
 }
 
 impl Tessellation {
@@ -1466,11 +1398,7 @@ impl Tessellation {
         require_feature_edges(mesh.vertex_count(), &self.feature_edges)?;
         require_triangle_groups(triangle_count, &self.triangle_groups)?;
         require_texture_assignments(triangle_count, &self.texture_assignments)?;
-        require_texture_coordinates(
-            mesh.vertex_count(),
-            triangle_count,
-            &self.texture_coordinates,
-        )?;
+        require_texture_coordinates(&mesh, &self.texture_coordinates)?;
         require_colors(&mesh, self.colors.as_ref())?;
         Ok(Self {
             mesh,
@@ -1552,14 +1480,12 @@ impl Tessellation {
     /// The closure states its own refusal, which discards the whole edit.
     pub fn edit_vertices(
         &mut self,
-        edit: impl FnMut(&mut Point3) -> Result<(), TessellationError>,
+        mut edit: impl FnMut(&mut Point3) -> Result<(), TessellationError>,
     ) -> Result<(), TessellationError> {
-        let Ok(mut mesh) = self
+        self.mesh = self
             .mesh
             .clone()
-            .try_map_points(|point| Ok::<_, std::convert::Infallible>(point.get()));
-        mesh.apply_positions(edit)?;
-        self.mesh = mesh.try_map_points(admit_vertex)?;
+            .try_map_points(|point| edit_lane(point.get(), &mut edit, admit_vertex))?;
         Ok(())
     }
 
@@ -1594,16 +1520,15 @@ impl Tessellation {
     /// The closure states its own refusal, which discards the whole edit.
     pub fn edit_normals(
         &mut self,
-        edit: impl FnMut(&mut Vector3) -> Result<(), TessellationError>,
+        mut edit: impl FnMut(&mut Vector3) -> Result<(), TessellationError>,
     ) -> Result<(), TessellationError> {
-        let Ok(mut mesh) = self
-            .mesh
-            .clone()
-            .try_map_normals(|normal| Ok::<_, std::convert::Infallible>(normal.get()));
-        if !mesh.apply_normals(edit)? {
+        if !self.mesh.has_normals() {
             return Err(tessellation_error("mesh has no shading normals to edit"));
         }
-        self.mesh = mesh.try_map_normals(admit_normal)?;
+        self.mesh = self
+            .mesh
+            .clone()
+            .try_map_normals(|normal| edit_lane(normal.get(), &mut edit, admit_normal))?;
         Ok(())
     }
 
@@ -1733,11 +1658,7 @@ impl Tessellation {
         mut self,
         texture_coordinates: Vec<TextureCoordinates>,
     ) -> Result<Self, TessellationError> {
-        require_texture_coordinates(
-            self.mesh.vertex_count(),
-            self.mesh.triangle_count(),
-            &texture_coordinates,
-        )?;
+        require_texture_coordinates(&self.mesh, &texture_coordinates)?;
         self.texture_coordinates = texture_coordinates;
         Ok(self)
     }
@@ -1795,8 +1716,6 @@ impl TessellationChannel {
             ));
         }
         let element_count = match std::num::NonZeroUsize::new(item_size_usize) {
-            // A zero item size is admitted only with empty data, checked
-            // above, so the channel holds no element.
             None => 0,
             Some(item_size) => data.len() / item_size,
         };
@@ -1950,7 +1869,6 @@ impl JsonSchema for TessellationChannel {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_name, NonBlankString, "name");
 cadmpeg_core::named_optional_field!(deserialize_color, Color, "color");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
@@ -1966,9 +1884,5 @@ cadmpeg_core::named_optional_field!(deserialize_face, FaceId, "face");
 cadmpeg_core::named_optional_field!(deserialize_channel_flags, u32, "flags");
 cadmpeg_core::named_optional_field!(deserialize_colors, MeshColors, "colors");
 
-mod identity_rewrite;
-
 mod placement;
 pub use placement::MeshPlacementError;
-
-mod serialization;

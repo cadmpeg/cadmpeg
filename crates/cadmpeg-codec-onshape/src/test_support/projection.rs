@@ -22,7 +22,6 @@ pub(crate) fn changed_fixture(fixture: &[u8], mut edit: impl FnMut(&mut Value)) 
     })
 }
 
-/// `archive` rebuilt with each member's bytes as `edit` leaves them.
 pub(crate) fn rewritten(archive: &[u8], mut edit: impl FnMut(&str, &mut Vec<u8>)) -> Vec<u8> {
     let mut archive = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -44,8 +43,6 @@ pub(crate) fn selected(response: &mut Value) -> &mut Value {
     &mut response["features"][1]["parameters"][2]["queries"][0]
 }
 
-/// `fixture` with `variables` placed before its features. Every later feature moves down by
-/// as many rollback positions, so the body details captured at those rollbacks move with it.
 pub(crate) fn with_variables(
     fixture: &[u8],
     variables: &[Value],

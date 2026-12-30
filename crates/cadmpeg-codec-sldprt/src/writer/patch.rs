@@ -13,9 +13,8 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edit_dropped_note;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -24,87 +23,63 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
-use cadmpeg_ir::document::{ArenaName, CadIr};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::report::strictness::Strictness;
-use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_lower::edits::{dropped_edits, replay_expressions, unwritten_edits, DesignEdit};
 
 use super::RetainedImage;
+use crate::design_read::configurations::Configuration;
 use crate::design_read::DesignRead;
 use crate::native::SldprtNative;
+use crate::resolved_features::assembly::configuration_lane_assignments;
 
 mod carriers;
 mod configurations;
 mod difference;
 mod reversal;
+mod sketch_write;
 mod sketches;
 mod text;
 
 pub(crate) use carriers::FeatureInputRename;
 pub(crate) use difference::Expected;
 
-/// An edit of a design record that the stored records carry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Edit {
-    /// The expression of a parameter.
     Parameter(ParameterId),
-    /// The name of a feature.
     FeatureName(FeatureId),
-    /// The stated suppression of a feature.
     Suppressed(FeatureId),
-    /// The reversal of an extrusion, cleared.
     ExtrudeReversed(FeatureId),
-    /// The curve of a planar sketch entity.
     EntityGeometry(SketchEntityId),
-    /// The curve of a spatial sketch entity.
     SpatialEntityGeometry(SpatialSketchEntityId),
-    /// The name of a configuration.
     ConfigurationName(ConfigurationId),
-    /// The value of a parameter in a configuration.
     ConfigurationValue(ConfigurationId, ParameterId),
-    /// The active configuration of a scope.
     ActiveConfiguration(ProductDefinitionId),
 }
 
-/// A record whose written edit the stored state of a configuration does not
-/// show, with that configuration; `None` is the active one.
 pub(crate) type ShapingEdit = (Option<ConfigurationId>, String);
 
-/// A document as the semantic writer writes it onto its retained source.
 pub(crate) struct Patch {
-    /// The document.
     pub(crate) ir: CadIr,
-    /// What the decode of its source read of the design, each written edit
-    /// applied.
     pub(crate) read: DesignRead,
-    /// The document's native records with each written edit applied.
     pub(crate) native: Option<SldprtNative>,
-    /// The serialized object names to rewrite.
     pub(crate) renames: Vec<FeatureInputRename>,
-    /// The parameters whose value the write changes.
     pub(crate) values: HashSet<ParameterId>,
-    /// Whether the document XML takes the name of the active configuration.
     pub(crate) active_configuration: bool,
-    /// The written edits that no stored state shows.
     pub(crate) shaped: Vec<ShapingEdit>,
-    /// The design the written part reads back as, where an edit is written.
     pub(crate) expected: Option<Expected>,
-    /// The edits that the output keeps as stored, and what else the writing
-    /// of the edits reports.
     pub(crate) losses: Vec<LossNote>,
 }
 
 impl Patch {
-    /// Whether the output keeps every design edit of the document as stored.
     pub(crate) fn keeps_stored(&self) -> bool {
         self.expected.is_none() && !self.losses.is_empty()
     }
 }
 
-/// The design edits of `ir` against the decode of `image`, its retained
-/// source, written into the document's native records.
 pub(crate) fn patch(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -131,6 +106,12 @@ pub(crate) fn patch(
     }
     let held = native.is_some();
     let replayed = stored.clone();
+    let native = native.unwrap_or_default();
+    let lanes = configuration_lane_assignments(
+        source.configurations.iter().map(Configuration::slot),
+        &native.feature_input_lanes,
+    );
+    let scalars = carriers::stating_scalars(&native, &source);
     let mut patcher = Patcher {
         ctx,
         token,
@@ -138,13 +119,16 @@ pub(crate) fn patch(
         stored,
         image,
         source,
-        native: native.unwrap_or_default(),
+        native,
+        lanes,
+        scalars,
         written,
         replayed,
         edits: Vec::new(),
         refused: Vec::new(),
         renames: Vec::new(),
         values: HashSet::new(),
+        unresolved: Vec::new(),
         shaped: Vec::new(),
         losses: Vec::new(),
     };
@@ -152,14 +136,11 @@ pub(crate) fn patch(
         patcher.parameters()?;
         patcher.features()?;
         patcher.configurations()?;
-        // A sketch edit can move the rest of its lane, so it is the last.
         patcher.sketches()?;
     }
     patcher.finish(held)
 }
 
-/// The document written without a decode of its source: with its native
-/// records, or with none where it is `synthesized`.
 pub(crate) fn unpatched(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -184,7 +165,6 @@ pub(crate) fn unpatched(
     })
 }
 
-/// The native records of `ir`.
 fn native_records(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -197,8 +177,6 @@ fn native_records(
         .map_err(CodecError::from)
 }
 
-/// Why the stored records do not carry an edit, or the limit that stops the
-/// write.
 #[derive(Clone)]
 pub(super) enum Unwritable {
     Edit(String),
@@ -238,45 +216,44 @@ impl From<EditError> for Unwritable {
 pub(super) struct Patcher<'a> {
     ctx: &'a DecodeContext<'a>,
     token: NativeToken,
-    /// The document of the write.
     read: &'a CadIr,
-    /// The decode of its retained source.
     stored: &'a CadIr,
     image: &'a RetainedImage<'a>,
-    /// What the decode of the source read, with each written edit applied.
     source: DesignRead,
     native: SldprtNative,
+    /// The places of each configuration that has a stream of its own, and of
+    /// that stream.
+    lanes: Vec<(usize, usize)>,
+    scalars: carriers::StatingScalars,
     written: CadIr,
-    /// `stored` with each written edit applied, and what it derives.
     replayed: CadIr,
     edits: Vec<Edit>,
-    /// The path of each edit that is not written, with why.
-    refused: Vec<(String, String)>,
+    refused: Vec<DesignEdit>,
     renames: Vec<FeatureInputRename>,
     values: HashSet<ParameterId>,
+    /// The parameters whose stored number stays.
+    unresolved: Vec<String>,
     shaped: Vec<ShapingEdit>,
     losses: Vec<LossNote>,
 }
 
 impl Patcher<'_> {
-    /// Records `edit` as written, or the edit at `path` as one the output
-    /// keeps as stored.
     fn settle(
         &mut self,
         edit: Edit,
-        path: String,
+        (arena, record, field): (&str, &str, &str),
         written: Result<(), Unwritable>,
     ) -> Result<(), CodecError> {
         match written {
             Ok(()) => self.edits.push(edit),
-            Err(Unwritable::Edit(why)) => self.refused.push((path, why)),
+            Err(Unwritable::Edit(why)) => self
+                .refused
+                .push(DesignEdit::refused(arena, record, field, why)),
             Err(Unwritable::Session(limit)) => return Err(limit.into()),
         }
         Ok(())
     }
 
-    /// The parameters whose definition differs, then the stored value of
-    /// each parameter that those definitions change.
     fn parameters(&mut self) -> Result<(), CodecError> {
         let read = self.read;
         let stored = self
@@ -286,7 +263,8 @@ impl Patcher<'_> {
             .iter()
             .map(|parameter| (&parameter.id, parameter))
             .collect::<HashMap<_, _>>();
-        let mut edits = Vec::new();
+        let mut expressions = Vec::new();
+        let mut texts = HashMap::new();
         for parameter in &read.design.parameters {
             let Some(before) = stored.get(&parameter.id).copied() else {
                 continue;
@@ -295,37 +273,35 @@ impl Patcher<'_> {
                 continue;
             };
             match self.parameter_text(before, &definition) {
-                Ok(text) => edits.push((&parameter.id, definition, text)),
+                Ok(text) => {
+                    expressions.push((parameter.id.clone(), definition));
+                    texts.insert(parameter.id.clone(), text);
+                }
                 Err(why) => self.settle(
                     Edit::Parameter(parameter.id.clone()),
-                    format!("design.parameters[{}]", parameter.id),
+                    ("parameters", parameter.id.as_str(), ""),
                     Err(why),
                 )?,
             }
         }
-        let mut texts = HashMap::new();
-        let mut replayed = std::mem::replace(&mut self.replayed, CadIr::empty());
-        let mut editor = (!edits.is_empty())
-            .then(|| replayed.edit(&Strictness::default()))
-            .transpose()
-            .map_err(CodecError::malformed)?;
-        for (id, definition, text) in edits {
-            let written = editor.as_mut().map_or(Ok(()), |editor| {
-                editor
-                    .set_parameter_expression(id, definition)
-                    .map_err(Unwritable::from)
-            });
-            if written.is_ok() {
-                texts.insert(id.clone(), text);
-            }
-            self.settle(
-                Edit::Parameter(id.clone()),
-                format!("design.parameters[{id}]"),
-                written,
-            )?;
+        let edited = expressions
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        let mut refused = replay_expressions(&mut self.replayed, expressions)?
+            .into_iter()
+            .collect::<HashMap<_, _>>();
+        for id in edited {
+            let written = match refused.remove(&id) {
+                Some(error) => {
+                    texts.remove(&id);
+                    Err(Unwritable::from(error))
+                }
+                None => Ok(()),
+            };
+            let at = ("parameters", id.as_str(), "");
+            self.settle(Edit::Parameter(id.clone()), at, written)?;
         }
-        drop(editor);
-        self.replayed = replayed;
         let changed = self
             .replayed
             .design
@@ -349,6 +325,7 @@ impl Patcher<'_> {
         let driven = changed
             .iter()
             .filter(|parameter| parameter.value.is_none())
+            .filter_map(|parameter| Some((*stored.get(&parameter.id)?, parameter)))
             .collect::<Vec<_>>();
         if !driven.is_empty() {
             self.write_driven(&driven)?;
@@ -368,7 +345,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// The names, stated suppressions and cleared reversals that differ.
     fn features(&mut self) -> Result<(), CodecError> {
         let (read, stored) = (self.read, self.stored);
         let before = stored
@@ -382,7 +358,7 @@ impl Patcher<'_> {
             let Some((at, before)) = before.get(&feature.id).copied() else {
                 continue;
             };
-            let path = |field: &str| format!("design.features[{}].{field}", feature.id);
+            let id = feature.id.as_str();
             if feature.name != before.name {
                 let written = self.write_feature_name(before, feature.name.as_deref());
                 if written.is_ok() {
@@ -390,7 +366,11 @@ impl Patcher<'_> {
                         .name
                         .clone_from(&feature.name);
                 }
-                self.settle(Edit::FeatureName(feature.id.clone()), path("name"), written)?;
+                self.settle(
+                    Edit::FeatureName(feature.id.clone()),
+                    ("features", id, ".name"),
+                    written,
+                )?;
             }
             if feature.suppressed != before.suppressed {
                 let written = match &feature.suppressed {
@@ -405,7 +385,7 @@ impl Patcher<'_> {
                 }
                 self.settle(
                     Edit::Suppressed(feature.id.clone()),
-                    path("suppressed"),
+                    ("features", id, ".suppressed"),
                     written,
                 )?;
             }
@@ -452,7 +432,7 @@ impl Patcher<'_> {
                 }
                 self.settle(
                     Edit::ExtrudeReversed(feature.id.clone()),
-                    path("definition.operation.value.direction"),
+                    ("features", id, ".definition.operation.value.direction"),
                     written,
                 )?;
             }
@@ -460,28 +440,38 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// The patched document with every difference accounted for.
     fn finish(mut self, held: bool) -> Result<Patch, CodecError> {
-        let read = difference::json(&self.read.design)?;
-        let before = difference::json(&self.stored.design)?;
-        let replayed = difference::json(&self.replayed.design)?;
-        let refused = std::mem::take(&mut self.refused);
-        let mut dropped = difference::residue(difference::DOCUMENT, &read, &before, &replayed)
-            .into_iter()
-            .filter(|(path, _)| !refused.iter().any(|(edit, _)| path.starts_with(edit)))
-            .collect::<Vec<_>>();
-        dropped.extend(refused.into_iter().map(|(path, why)| (path, Some(why))));
-        dropped.sort();
-        self.losses.extend(dropped_losses(&dropped));
-        let expected = (!self.edits.is_empty()).then(|| {
+        let mut dropped = unwritten_edits(
+            &self.read.design,
+            &self.stored.design,
+            &self.replayed.design,
+        )?;
+        dropped.retain(|edit| !self.refused.iter().any(|refused| edit.is_part_of(refused)));
+        dropped.append(&mut self.refused);
+        self.losses.extend(dropped_edits("SLDPRT", &dropped));
+        self.losses.extend(ListedExportLoss::ValueUnwritable.note(
+            "SLDPRT",
+            "writes the new values of these parameters into the stored history alone: the stored \
+             streams hold more than one number under the name of each, or none with its old \
+             value, and keep them",
+            std::mem::take(&mut self.unresolved),
+        ));
+        let expected = if self.edits.is_empty() {
+            None
+        } else {
             let rewritten = self.read.geometry != self.stored.geometry
                 || self.read.native.own(self.token) != self.stored.native.own(self.token)
                 || self
                     .edits
                     .iter()
                     .any(|edit| matches!(edit, Edit::ActiveConfiguration(_)));
-            Expected::new(&before, &replayed, &self.edits, !rewritten)
-        });
+            Some(Expected::new(
+                &difference::json(&self.stored.design)?,
+                &difference::json(&self.replayed.design)?,
+                &self.edits,
+                !rewritten,
+            ))
+        };
         self.mark_stale();
         let active_configuration = self.edits.iter().any(|edit| match edit {
             Edit::ActiveConfiguration(_) => true,
@@ -505,8 +495,6 @@ impl Patcher<'_> {
         })
     }
 
-    /// States `Stale` in the written document for each state that the written
-    /// edits make so.
     fn mark_stale(&mut self) {
         let design = &self.replayed.design;
         let stale = design
@@ -541,8 +529,6 @@ impl Patcher<'_> {
     }
 }
 
-/// The expression that defines `parameter`, where `before` has another
-/// definition.
 fn defined(parameter: &DesignParameter, before: &DesignParameter) -> Option<Expression> {
     match &parameter.definition {
         ParameterDefinition::Expression(expression)
@@ -554,7 +540,6 @@ fn defined(parameter: &DesignParameter, before: &DesignParameter) -> Option<Expr
     }
 }
 
-/// The stated reversal of the extrusion `feature` along its profile normal.
 fn reversal(feature: &Feature, direction: Option<&ExtrudeDirection>) -> Option<bool> {
     match direction {
         Some(ExtrudeDirection::ProfileNormal { reversed }) => match reversed {
@@ -564,44 +549,6 @@ fn reversal(feature: &Feature, direction: Option<&ExtrudeDirection>) -> Option<b
         },
         _ => None,
     }
-}
-
-/// One `export:edit.dropped` loss per design arena of `dropped`, naming each
-/// edit by its path, with why where the write knows it.
-fn dropped_losses(dropped: &[(String, Option<String>)]) -> Vec<LossNote> {
-    let mut arenas: Vec<(EntityKind, Vec<String>)> = Vec::new();
-    for (path, why) in dropped {
-        let kind = ArenaName::ALL
-            .iter()
-            .zip(EntityKind::ALL.iter().copied())
-            .find(|(arena, _)| {
-                path.strip_prefix("design.")
-                    .and_then(|path| path.strip_prefix(arena.as_str()))
-                    .is_some_and(|rest| rest.starts_with('['))
-            })
-            .map_or(EntityKind::DesignScope, |(_, kind)| kind);
-        let entry = match why {
-            Some(why) => format!("{path} ({why})"),
-            None => path.clone(),
-        };
-        match arenas.iter_mut().find(|(seen, _)| *seen == kind) {
-            Some((_, paths)) => paths.push(entry),
-            None => arenas.push((kind, vec![entry])),
-        }
-    }
-    arenas
-        .into_iter()
-        .map(|(kind, paths)| {
-            edit_dropped_note(
-                kind,
-                format!(
-                    "the stored records of the SLDPRT source part do not carry these design \
-                     edits, so the output keeps the stored state: {}",
-                    paths.join("; ")
-                ),
-            )
-        })
-        .collect()
 }
 
 #[cfg(test)]

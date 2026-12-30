@@ -2,6 +2,8 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [
         {
           "active_arrangements": [],
@@ -19,6 +21,7 @@
           "scope": "sldprt:model:product-definition#root"
         }
       ],
+      "contact_sets": [],
       "containers": [
         {
           "kind": "unordered",
@@ -47,6 +50,8 @@
           "name": "feature input arc sketch"
         }
       ],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -316,7 +321,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -529,6 +535,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -1116,22 +1123,22 @@
           "tag": "ff_ff_1f_00_03"
         },
         "sldprt:file:block#1084": {
-          "offset": 1084,
+          "offset": 0,
           "stream": "Contents/Features",
           "tag": "unknown"
         },
         "sldprt:file:block#12": {
-          "offset": 12,
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },
         "sldprt:file:block#386": {
-          "offset": 386,
+          "offset": 0,
           "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
         },
         "sldprt:file:block#511": {
-          "offset": 511,
+          "offset": 0,
           "stream": "Contents/Config-0-ResolvedFeatures",
           "tag": "parasolid"
         },

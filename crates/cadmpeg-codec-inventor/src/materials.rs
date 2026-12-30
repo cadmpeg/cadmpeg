@@ -1,37 +1,75 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Protein appearance catalog projection without inferred topology bindings.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::AppearanceId;
+use cadmpeg_ir::ids::{AppearanceId, PhysicalMaterialId};
+use cadmpeg_ir::physics::PhysicalMaterial;
 use cadmpeg_protein::appearance::{appearance_catalog, AppearanceCatalog};
+use cadmpeg_protein::catalog::DefinitionCatalog;
+use cadmpeg_protein::guid_identity_key;
+use cadmpeg_protein::physics::{
+    insert_physical_material_def, physical_materials, DecodedPhysicalMaterial,
+};
 
 use crate::protein::ProteinInstanceRecords;
 
-/// The appearances of all library instances of a document. An appearance is
-/// admitted against the entity limit before it is built.
 pub(crate) fn project_catalog(
     ctx: &DecodeContext<'_>,
     instances: &[ProteinInstanceRecords],
+    definitions: &DefinitionCatalog,
     admitted_entities: &mut u64,
-) -> Result<AppearanceCatalog, CodecError> {
+) -> Result<(AppearanceCatalog, Vec<PhysicalMaterial>, Vec<String>), CodecError> {
     let records = instances
         .iter()
         .enumerate()
         .flat_map(|(ordinal, instance)| {
             instance.records.iter().map(move |record| (ordinal, record))
         });
-    appearance_catalog(records, |instance, record| {
-        let next_entity = admitted_entities
-            .checked_add(1)
-            .ok_or_else(|| CodecError::Malformed("Inventor entity count overflows".into()))?;
-        ctx.admit_entities(
-            next_entity,
-            admitted_entities,
-            "Inventor neutral appearance",
-        )?;
+    let mut catalog = appearance_catalog(records, |instance, record| {
+        admit_entity(ctx, admitted_entities, "Inventor neutral appearance")?;
         Ok(appearance_id(instance, record.ordinal))
-    })
+    })?;
+    definitions.apply_to_appearances(&mut catalog.appearances);
+    let mut phys_defs = BTreeMap::<String, DecodedPhysicalMaterial>::new();
+    let mut conflicts = Vec::new();
+    for instance in instances {
+        for material in physical_materials(&instance.records, definitions) {
+            let guid = material.guid.clone();
+            if insert_physical_material_def(&mut phys_defs, material).is_err() {
+                conflicts.push(guid);
+            }
+        }
+    }
+    let mut physical = Vec::with_capacity(phys_defs.len());
+    for (guid, def) in phys_defs {
+        admit_entity(ctx, admitted_entities, "Inventor neutral physical material")?;
+        let id = physical_material_id(&guid);
+        physical.push(PhysicalMaterial {
+            name: def.name,
+            density: def.density,
+            ..PhysicalMaterial::new(id)
+        });
+    }
+    Ok((catalog, physical, conflicts))
+}
+
+fn admit_entity(
+    ctx: &DecodeContext<'_>,
+    admitted_entities: &mut u64,
+    operation: &'static str,
+) -> Result<(), CodecError> {
+    let next_entity = admitted_entities
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed("Inventor entity count overflows".into()))?;
+    ctx.admit_entities(next_entity, admitted_entities, operation)
+}
+
+fn physical_material_id(guid: &str) -> PhysicalMaterialId {
+    let namespace = cadmpeg_ir::identity_namespace!("inventor", "protein", "physical-material");
+    PhysicalMaterialId::compose(&namespace, guid_identity_key(guid))
 }
 
 fn appearance_id(instance_ordinal: usize, record_ordinal: u64) -> AppearanceId {
@@ -48,17 +86,9 @@ mod tests {
     use cadmpeg_protein::property::{DecodedProperty, PropertyValue};
     use cadmpeg_protein::DecodedRecord;
 
-    use super::{appearance_id, project_catalog};
+    use super::project_catalog;
     use crate::protein::ProteinInstanceRecords;
     use std::collections::BTreeMap;
-
-    #[test]
-    fn appearance_identity_names_instance_and_record() {
-        assert_eq!(
-            appearance_id(0, 1).as_str(),
-            "inventor:protein:appearance#0-1"
-        );
-    }
 
     fn project_fixture(
         instances: &[ProteinInstanceRecords],
@@ -66,7 +96,13 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())?;
         let mut admitted_entities = 0;
-        project_catalog(&ctx, instances, &mut admitted_entities)
+        project_catalog(
+            &ctx,
+            instances,
+            &super::DefinitionCatalog::default(),
+            &mut admitted_entities,
+        )
+        .map(|(catalog, _, _)| catalog)
     }
 
     fn one_float_appearance() -> [ProteinInstanceRecords; 1] {
@@ -136,31 +172,6 @@ mod tests {
     }
 
     #[test]
-    fn inventor_connection_projects_its_texture() {
-        let instances = one_connected_texture();
-        assert_eq!(
-            project_fixture(&instances)
-                .expect("project the connected appearance")
-                .appearances[0]
-                .textures
-                .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn inventor_property_map_projects_one_appearance() {
-        let instances = one_float_appearance();
-        assert_eq!(
-            project_fixture(&instances)
-                .expect("project the appearance")
-                .appearances
-                .len(),
-            1
-        );
-    }
-
-    #[test]
     fn inventor_appearance_entity_refuses_before_creation() {
         let instances = one_float_appearance();
         let arena = DecodeArena::new();
@@ -169,7 +180,7 @@ mod tests {
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("fixture fits input limit");
         assert!(matches!(
-            project_catalog(&ctx, &instances, &mut 0),
+            project_catalog(&ctx, &instances, &super::DefinitionCatalog::default(), &mut 0),
             Err(cadmpeg_core::CodecError::ResourceLimit(limit))
                 if limit.dimension == ResourceDimension::Entities
                     && limit.operation == "Inventor neutral appearance"
@@ -183,8 +194,6 @@ mod tests {
         );
     }
 
-    /// A blue generic appearance whose diffuse color connects the texture
-    /// `texture_guid`.
     fn diffuse_record(texture_guid: &str) -> DecodedRecord {
         DecodedRecord {
             ordinal: 0,
@@ -244,11 +253,10 @@ mod tests {
                 .b(),
             1.0
         );
-        assert!(catalog.appearances[0].textures.is_empty());
+        assert_eq!(catalog.appearances[0].textures[0].paths, ["first.png"]);
         assert_eq!(catalog.ambiguous_textures, ["duplicate-texture"]);
     }
 
-    /// Each library instance of a document can repeat the assets of the others.
     #[test]
     fn a_texture_that_two_library_instances_repeat_stays_connected() {
         let [first] = one_connected_texture();

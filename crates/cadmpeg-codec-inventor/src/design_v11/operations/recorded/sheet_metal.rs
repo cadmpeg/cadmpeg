@@ -4,10 +4,11 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal as sheet;
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picked, Picks};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
-use cadmpeg_ir::units::{NonzeroVector3, UnitVector3};
+use cadmpeg_ir::scalar::{NonzeroVector3, UnitVector3};
 
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::PlateSide;
@@ -36,9 +37,21 @@ pub(super) fn native_options(
             NativeOption::OrderedSelection(selections::edges(attachment)?),
         );
     }
+    if let Operation::UnchangedBend { inside_radius, .. } = operation {
+        options.insert(
+            cadmpeg_ir::codec_name!("inventor:inside_radius"),
+            NativeOption::Length(Dimension::Literal(
+                Length::new(inside_radius.get()).ok_or("the bend inside radius is invalid")?,
+            )),
+        );
+    }
     let controls = match operation {
         Operation::Bend(bend) => Some((&bend.relief, bend.transition)),
         Operation::BendWithUnreadLine {
+            controls: Some(controls),
+            ..
+        }
+        | Operation::UnchangedBend {
             controls: Some(controls),
             ..
         } => Some((&controls.relief, controls.transition)),
@@ -172,6 +185,20 @@ pub(super) fn kind(
             inside_radius,
             ..
         } => unread_bend(native, *inside_radius)?,
+        Operation::UnchangedBend { plate, .. } => {
+            let wall = nodes
+                .stated()
+                .find(|(node, _)| node.id == plate.plate)
+                .map(|(_, operation)| operation)
+                .ok_or("the unchanged bend wall is absent")?;
+            if !matches!(wall, Operation::Wall { .. }) {
+                return Err("the unchanged bend wall has a different kind");
+            }
+            kind(wall, sketches, nodes)?;
+            sheet::SheetMetalKind::UnchangedBend {
+                plate: plate.plate.clone(),
+            }
+        }
         Operation::CornerSeam { edges, seam } => corner_seam(edges, seam.as_deref(), nodes)?,
         Operation::Corner { bend } => {
             let source = nodes
@@ -194,7 +221,6 @@ pub(super) fn kind(
     })
 }
 
-/// The corner of two resolved edges, or the native source kind.
 fn corner_seam(
     edges: &crate::feature::operation::operands::EdgeRead,
     seam: Option<&crate::feature::operation::operands::SeamRead>,
@@ -295,7 +321,7 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
         bend: sheet::BendSpec {
             radius: Some(Dimension::Literal(*inside_radius)),
             radius_side: Some(sheet::RadiusSide::Inside),
-            relief: None,
+            ..sheet::BendSpec::new()
         },
         vertex_bends: Vec::new(),
         rule: None,
@@ -326,13 +352,8 @@ fn contour_extent(
     let travel = swept::direction(NonzeroVector3::from(direction))?
         .resolved
         .ok_or("the contour direction is unresolved")?;
-    let reversed = if travel == normal {
-        false
-    } else if travel == normal.reversed() {
-        true
-    } else {
-        return Err("the contour direction differs from both senses of its sketch normal");
-    };
+    let reversed = ExtrudeDirection::reversal_against_normal(travel, normal)
+        .ok_or("the contour direction differs from both senses of its sketch normal")?;
     let amount = Length::new(distance.get()).ok_or("the contour span is invalid")?;
     let span = Span::one_side(Limit::Amount(Dimension::Literal(amount)));
     Ok(if reversed { span.turned() } else { span })

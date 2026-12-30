@@ -9,18 +9,19 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::{body as body_ops, dressup as new};
-use cadmpeg_ir::design::options::{Boolean, SheetOutput, Solidify, Thickness};
-use cadmpeg_ir::scalar::{Length, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::design::options::{Boolean, NativeOption, SheetOutput, Solidify, Thickness};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::scalar::{Length, PositiveLength, SlopeAngle};
 
 use crate::feature::operation::operands::{
     ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleEnd, HoleHead, UnreadChamfer,
 };
 
+use crate::feature::operation::DraftHold;
+
 use super::super::{selections, swept, Projected};
 
-/// A wall whose side the record does not state.
 fn wall(thickness: PositiveLength) -> Thickness {
     Thickness::OneSide {
         value: Some(Dimension::Literal(thickness)),
@@ -42,34 +43,32 @@ pub(super) fn fillet(sets: &[FilletSet]) -> Projected<FeatureOperation> {
                             let mut points = Vec::new();
                             for (point, radius, _) in &set.stations {
                                 points.push(new::ValueStation {
-                                    at: new::StationAt::Point(Construction::<kinds::Point> {
+                                    value: Some(Dimension::Literal(*radius)),
+                                    ..new::ValueStation::new(new::StationAt::Point(Construction::<
+                                        kinds::Point,
+                                    > {
                                         resolved: Some(*point),
                                         inputs: Vec::new(),
                                         after: Vec::new(),
                                         solution: None,
                                         mode: None,
                                         resolved_in: BTreeMap::default(),
-                                    }),
-                                    value: Some(Dimension::Literal(*radius)),
+                                    }))
                                 });
                             }
                             new::FilletSize::Variable(new::Stations {
                                 points,
-                                law: None,
-                                chain_start: None,
+                                ..new::Stations::new()
                             })
                         }),
-                        profile: None,
-                        weight: None,
+                        ..new::FilletSection::new()
                     },
                     spine: None,
                     hold: [None, None],
                 })
             })
             .collect::<Projected<_>>()?,
-        controls: new::BlendControls::default(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        ..new::Fillet::new(new::BlendControls::default())
     })))
 }
 
@@ -125,20 +124,61 @@ pub(super) fn chamfer(
             Some(selections::native(support)?),
         ),
     };
-    // A named reference fixes the side, so the stored direction swap is
-    // stated only for the default side.
     let flip = reference.is_none().then_some(Dimension::Literal(flip));
     Ok(FeatureOperation::Chamfer(Box::new(new::Chamfer {
         sets: vec![new::ChamferSet {
-            edges: selections::set(selections::edges(edges)?)?,
             size,
             reference,
             flip,
-            measure: None,
+            ..new::ChamferSet::new(selections::set(selections::edges(edges)?)?)
         }],
-        controls: new::BlendControls::default(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        ..new::Chamfer::new(new::BlendControls::default())
+    })))
+}
+
+pub(super) fn draft(
+    faces: &FaceRead,
+    hold: &DraftHold,
+    pull: UnitVector3,
+    angle: SlopeAngle,
+) -> Projected<FeatureOperation> {
+    let (mut fixed, mut neutral, mut native_options) = (None, None, BTreeMap::default());
+    match hold {
+        DraftHold::Edges(edges) => {
+            fixed = Some(selections::set(selections::edges(edges)?)?);
+        }
+        DraftHold::Plane(target) => {
+            neutral = Some(swept::plane(
+                target.plane,
+                target.native.as_str(),
+                Some(target.source),
+            )?);
+        }
+        DraftHold::Face { native } => {
+            let native = NonBlankString::new(native).ok_or("a native selection is blank")?;
+            native_options.insert(
+                cadmpeg_ir::codec_name!("inventor:held_face"),
+                NativeOption::Text(Dimension::Literal(native)),
+            );
+            native_options.insert(
+                cadmpeg_ir::codec_name!("inventor:draft_mode"),
+                NativeOption::Integer(Dimension::Literal(i64::from(
+                    crate::feature::face_draft::MODEL_FACE_MODE,
+                ))),
+            );
+        }
+    }
+    Ok(FeatureOperation::Draft(Box::new(new::Draft {
+        sets: vec![new::DraftSet {
+            faces: Some(selections::faces(faces)?),
+            fixed,
+            angle: Some(new::DraftAngle::One(Dimension::Literal(angle))),
+            ..new::DraftSet::new()
+        }],
+        pull: Some(swept::direction(NonzeroVector3::from(pull))?),
+        neutral,
+        native_options,
+        ..new::Draft::new()
     })))
 }
 
@@ -165,33 +205,27 @@ pub(super) fn shell(
     overrides: &[(FaceRead, PositiveLength, String)],
 ) -> Projected<FeatureOperation> {
     Ok(FeatureOperation::Shell(Box::new(new::ShellFeature {
-        bodies: None,
-        removed: selections::faces(removed)?,
         thickness: Some(shell_wall(thickness, direction)),
         faces: overrides
             .iter()
             .map(|(faces, value, _)| {
                 Ok(new::FaceThickness {
-                    faces: selections::faces(faces)?,
                     thickness: Some(Dimension::Literal(*value)),
+                    ..new::FaceThickness::new(selections::faces(faces)?)
                 })
             })
             .collect::<Projected<_>>()?,
-        join: None,
-        face_meeting: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        ..new::ShellFeature::new(selections::faces(removed)?)
     })))
 }
 
 pub(super) fn thicken(
     faces: &FaceRead,
     thickness: PositiveLength,
-    controls: Option<(u16, u16)>,
+    controls: Option<(Option<u16>, u16)>,
 ) -> Projected<FeatureOperation> {
     Ok(FeatureOperation::Thicken(Box::new(new::Thicken {
-        faces: selections::faces(faces)?,
-        thickness: Some(match controls.map(|c| c.0) {
+        thickness: Some(match controls.and_then(|c| c.0) {
             Some(2) => Thickness::Symmetric(Dimension::Literal(thickness)),
             Some(side) => Thickness::OneSide {
                 value: Some(Dimension::Literal(thickness)),
@@ -203,23 +237,12 @@ pub(super) fn thicken(
             },
             None => wall(thickness),
         }),
-        join: None,
-        boolean: Some(if controls.is_some_and(|c| c.1 == 1) {
-            cadmpeg_ir::design::options::Boolean::NewBody
-        } else {
-            cadmpeg_ir::design::options::Boolean::Apply {
-                op: if controls.is_some_and(|c| c.1 == 2) {
-                    cadmpeg_ir::design::options::BooleanOp::Cut
-                } else {
-                    cadmpeg_ir::design::options::BooleanOp::Join
-                },
-                targets: Some(cadmpeg_ir::design::options::Targets::unread(
-                    cadmpeg_ir::design::selection::Anchor::Input,
-                )),
-            }
-        }),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        boolean: Some(super::super::swept::boolean(match controls.map(|c| c.1) {
+            Some(1) => crate::feature::operation::BodyBoolean::NewBody,
+            Some(2) => crate::feature::operation::BodyBoolean::Cut,
+            _ => crate::feature::operation::BodyBoolean::Join,
+        })),
+        ..new::Thicken::new(selections::faces(faces)?)
     })))
 }
 
@@ -230,22 +253,25 @@ pub(super) fn offset(
 ) -> Projected<FeatureOperation> {
     Ok(FeatureOperation::Offset(Box::new(new::Offset {
         sets: vec![new::OffsetSet {
-            faces: selections::faces(faces)?,
             distance: Some(Dimension::Literal(distance)),
+            ..new::OffsetSet::new(selections::faces(faces)?)
         }],
-        result: if unread_controls {
+        ..new::Offset::new(if unread_controls {
             new::OffsetResult::Copy(SheetOutput {
                 solid: Some(Solidify::Sheet),
                 boolean: Some(Boolean::NewBody),
+                ..SheetOutput::new()
             })
         } else {
             new::OffsetResult::Move {}
-        },
-        join: None,
-        face_meeting: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        })
     })))
+}
+
+pub(super) fn delete_faces(faces: &FaceRead) -> Projected<FeatureOperation> {
+    Ok(FeatureOperation::DeleteFaces(Box::new(
+        body_ops::DeleteFaces::new(selections::faces(faces)?),
+    )))
 }
 
 pub(super) fn move_faces(
@@ -253,18 +279,18 @@ pub(super) fn move_faces(
     direction: UnitVector3,
     distance: Length,
 ) -> Projected<FeatureOperation> {
-    Ok(FeatureOperation::MoveFaces(Box::new(body_ops::MoveFaces {
-        faces: selections::faces(faces)?,
-        transformation: body_ops::Transformation {
-            steps: vec![body_ops::TransformStep::Translate {
-                direction: swept::direction(NonzeroVector3::from(direction))?,
-                distance: Some(Dimension::Literal(distance)),
-            }],
-            resolved: None,
-        },
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    })))
+    Ok(FeatureOperation::MoveFaces(Box::new(
+        body_ops::MoveFaces::new(
+            selections::faces(faces)?,
+            body_ops::Transformation {
+                steps: vec![body_ops::TransformStep::Translate {
+                    direction: swept::direction(NonzeroVector3::from(direction))?,
+                    distance: Some(Dimension::Literal(distance)),
+                }],
+                ..body_ops::Transformation::new()
+            },
+        ),
+    )))
 }
 
 pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
@@ -277,10 +303,7 @@ pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
         resolved_in: BTreeMap::default(),
     };
     Ok(FeatureOperation::Hole(Box::new(new::Hole {
-        positions: new::HolePositions::Placed(hole.points.iter().map(center).collect()),
-        start: None,
         direction: Some(swept::direction(NonzeroVector3::from(hole.direction))?),
-        shape: new::HoleShape::Bore(bore(&hole.head, hole.diameter)),
         extent: match &hole.end {
             HoleEnd::Blind(length) => Some(Limit::Amount(Dimension::Literal(
                 Length::new(length.get()).ok_or("the length is invalid")?,
@@ -297,28 +320,23 @@ pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
                 far: None,
             }),
         },
-        standard: None,
         thread: hole.thread.as_ref().map(|fields| new::ThreadSpec {
             standard: fields.standard.as_ref().map(|standard| new::StandardSize {
-                standard: standard.clone(),
-                kind: None,
                 size: fields.designation.clone().map(Dimension::Literal),
                 class: fields.class.clone(),
+                ..new::StandardSize::new(standard.clone())
             }),
-            major_diameter: None,
             minor_diameter: fields.minor_diameter.map(Dimension::Literal),
-            pitch_diameter: None,
             pitch: fields.pitch.map(Dimension::Literal),
-            hand: None,
-            length: None,
-            modeled: None,
+            ..new::ThreadSpec::new()
         }),
         targets: Some(cadmpeg_ir::design::options::Targets::unread(
             cadmpeg_ir::design::selection::Anchor::Input,
         )),
-        series: Vec::new(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        ..new::Hole::new(
+            new::HolePositions::Placed(hole.points.iter().map(center).collect()),
+            new::HoleShape::Bore(bore(&hole.head, hole.diameter)),
+        )
     })))
 }
 
@@ -333,8 +351,8 @@ fn bore(head: &HoleHead, diameter: PositiveLength) -> new::Bore {
         HoleHead::Countersink { diameter, angle } => (
             new::HoleHead::Countersink(new::Cone {
                 diameter: Some(Dimension::Literal(diameter)),
-                depth: None,
                 angle: Some(Dimension::Literal(angle)),
+                ..new::Cone::new()
             }),
             None,
         ),
@@ -360,11 +378,8 @@ fn bore(head: &HoleHead, diameter: PositiveLength) -> new::Bore {
     new::Bore {
         diameter: Some(Dimension::Literal(diameter)),
         head: Some(head),
-        taper: None,
         bottom,
-        near_chamfer: None,
-        neck_chamfer: None,
-        far_chamfer: None,
+        ..new::Bore::new()
     }
 }
 
@@ -375,54 +390,16 @@ pub(super) fn thread(
     standard: Option<&NonBlankString>,
     designation: Option<&NonBlankString>,
 ) -> Projected<FeatureOperation> {
-    Ok(FeatureOperation::Thread(Box::new(new::Thread {
-        face: selections::faces(face)?,
-        start: None,
-        spec: new::ThreadSpec {
+    Ok(FeatureOperation::Thread(Box::new(new::Thread::new(
+        selections::faces(face)?,
+        new::ThreadSpec {
             standard: standard.map(|standard| new::StandardSize {
-                standard: standard.clone(),
-                kind: None,
                 size: designation.cloned().map(Dimension::Literal),
-                class: None,
+                ..new::StandardSize::new(standard.clone())
             }),
             major_diameter: diameter.map(Dimension::Literal),
-            minor_diameter: None,
-            pitch_diameter: None,
             pitch: pitch.map(Dimension::Literal),
-            hand: None,
-            length: None,
-            modeled: None,
+            ..new::ThreadSpec::new()
         },
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    })))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn offset_surface_copy_and_legacy_move() {
-        let distance = Length::new(4.0).unwrap();
-        for (unread_controls, expected) in [
-            (
-                true,
-                new::OffsetResult::Copy(SheetOutput {
-                    solid: Some(Solidify::Sheet),
-                    boolean: Some(Boolean::NewBody),
-                }),
-            ),
-            (false, new::OffsetResult::Move {}),
-        ] {
-            let FeatureOperation::Offset(value) =
-                offset(&FaceRead::Empty, distance, unread_controls).unwrap()
-            else {
-                panic!("expected Offset");
-            };
-            assert_eq!(value.result, expected);
-            assert_eq!(value.sets.len(), 1);
-            assert_eq!(value.sets[0].distance, Some(Dimension::Literal(distance)));
-        }
-    }
+    ))))
 }

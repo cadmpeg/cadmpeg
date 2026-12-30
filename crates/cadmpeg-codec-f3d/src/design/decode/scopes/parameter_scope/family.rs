@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable type identities of parameter-scope families.
 
+use super::super::occurrence_transfer::{paste_prefix_table, PasteKind};
 use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
-use crate::records::feature::derived_base;
-use crate::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::feature::derived_base;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
 const FAMILIES: &[(&str, DesignFeatureKind)] = &[
     (
@@ -21,6 +22,14 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
     (
         "ACE707B5-1490-4837-A69A-724A92CEB69F",
         DesignFeatureKind::ConvertToSheetMetal,
+    ),
+    (
+        "DF92E94F-7F86-495F-814D-B3DD2D139C5E",
+        DesignFeatureKind::Rip,
+    ),
+    (
+        "25C0150F-1326-46F3-8F4F-BAA52D09251E",
+        DesignFeatureKind::CornerClosure,
     ),
     (
         "359F7902-43B0-445C-8F4B-FED1D15B2680",
@@ -104,7 +113,7 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::Extrude,
     ),
     (
-        "A07D5F17-68CB-464D-9935-BF68E98A865F",
+        super::super::fillet_set::SCOPE_TYPE_GUID,
         DesignFeatureKind::Fillet,
     ),
     (
@@ -189,7 +198,7 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::Scale,
     ),
     (
-        "D45FD6C4-161B-4240-BFAC-83A7C2C97A0C",
+        super::super::direct_face::OWNER_SCALE_TYPE_GUID,
         DesignFeatureKind::Scale,
     ),
     (
@@ -209,11 +218,11 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::SilhouetteSplit,
     ),
     (
-        crate::records::feature::motion_link::SCOPE_TYPE,
+        cadmpeg_f3d_native::records::feature::motion_link::SCOPE_TYPE,
         DesignFeatureKind::MotionLink,
     ),
     (
-        crate::records::feature::geometric_relationship::SCOPE_TYPE,
+        cadmpeg_f3d_native::records::feature::geometric_relationship::SCOPE_TYPE,
         DesignFeatureKind::GeometricRelationship,
     ),
     (
@@ -291,8 +300,7 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
     ),
 ];
 
-/// Type GUID that `CopyPaste` and `CutPaste` scopes share.
-const PASTE_TYPE: &str = "D57B1A22-9D5A-4D7D-A909-E08C579612CA";
+pub(in crate::design::decode) const PASTE_TYPE: &str = "D57B1A22-9D5A-4D7D-A909-E08C579612CA";
 
 pub(super) fn paste_scope_prefix(
     guid: &str,
@@ -302,9 +310,9 @@ pub(super) fn paste_scope_prefix(
     if !guid.eq_ignore_ascii_case(PASTE_TYPE) {
         return None;
     }
-    let copy = super::super::occurrence_transfer::copy_paste_prefix_table(bytes, start)
+    let copy = paste_prefix_table(PasteKind::Copy, bytes, start)
         .map(|table_at| (table_at, DesignFeatureKind::CopyPaste));
-    let cut = super::super::occurrence_transfer::cut_paste_prefix_table(bytes, start)
+    let cut = paste_prefix_table(PasteKind::Cut, bytes, start)
         .map(|table_at| (table_at, DesignFeatureKind::native("CutPaste")));
     match (copy, cut) {
         (Some(_), Some(_)) => None,
@@ -314,7 +322,6 @@ pub(super) fn paste_scope_prefix(
     }
 }
 
-/// Families that have no typed kind, by type GUID: the scope takes the family name.
 const NATIVE_FAMILIES: &[(&str, &str)] = &[
     (super::super::position::TYPE_GUID, "Position"),
     (derived_base::TYPE_GUID, derived_base::FAMILY),
@@ -346,7 +353,7 @@ pub(crate) fn from_type_guid(guid: &str) -> Option<DesignFeatureKind> {
         .find(|(registered, _)| registered.eq_ignore_ascii_case(guid))
         .map(|(_, kind)| kind.clone())
         .or_else(|| {
-            crate::records::feature::mesh_face_groups::SCOPE_TYPES
+            cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
                 .iter()
                 .find(|(registered, _, _)| registered.eq_ignore_ascii_case(guid))
                 .map(|(_, _, kind)| kind.clone())

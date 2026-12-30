@@ -3,10 +3,11 @@
 
 use super::{SupportUv, SupportUvLane};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 /// The exact packing marker of a support-UV values array.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, cadmpeg_derive::WireCode)]
+#[wire(repr = u8, start = 2, error = "marker: must be 2, 3, or 4")]
 pub enum SupportUvPacking {
     /// Marker 2: two scalars per tuple.
     Form2,
@@ -16,25 +17,11 @@ pub enum SupportUvPacking {
     Form4,
 }
 
-impl TryFrom<u8> for SupportUvPacking {
-    type Error = &'static str;
-    fn try_from(marker: u8) -> Result<Self, Self::Error> {
-        match marker {
-            2 => Ok(Self::Form2),
-            3 => Ok(Self::Form3),
-            4 => Ok(Self::Form4),
-            _ => Err("marker: must be 2, 3, or 4"),
-        }
-    }
-}
 impl SupportUvPacking {
     fn marker(self) -> u8 {
-        match self {
-            Self::Form2 => 2,
-            Self::Form3 => 3,
-            Self::Form4 => 4,
-        }
+        u8::from(self)
     }
+
     fn width(self) -> usize {
         match self {
             Self::Form2 | Self::Form3 => 2,
@@ -79,6 +66,9 @@ impl SupportUvValues {
     pub(super) fn packing(&self) -> SupportUvPacking {
         self.packing
     }
+    pub(super) fn row_count(&self) -> usize {
+        self.values.len() / self.packing.width()
+    }
     /// The stored scalars in source order.
     pub fn values(&self) -> &[FiniteReal] {
         &self.values
@@ -93,9 +83,14 @@ impl SupportUvValues {
         if sample_count < 2 {
             return [None, None];
         }
+        let rows = self.row_count();
+        if rows != sample_count && sample_count.checked_add(1) != Some(rows) {
+            return [None, None];
+        }
         let first = self
             .values()
             .chunks_exact(self.packing.width())
+            .take(sample_count)
             .map(|row| FiniteVector::from([row[0], row[1]]))
             .collect();
         let second = match self.packing {
@@ -103,6 +98,7 @@ impl SupportUvValues {
             SupportUvPacking::Form4 => Some(
                 self.values()
                     .chunks_exact(4)
+                    .take(sample_count)
                     .map(|row| FiniteVector::from([row[2], row[3]]))
                     .collect(),
             ),
@@ -140,24 +136,22 @@ mod tests {
         }
         assert!(SupportUvPacking::try_from(1).is_err());
     }
-}
-
-#[cfg(test)]
-mod physical_lane_tests {
-    use super::{SupportUvPacking, SupportUvValues};
 
     #[test]
-    fn single_support_uv_tuple_survives_without_chart_projection() {
-        for marker in [2, 3, 4] {
-            let packing = SupportUvPacking::try_from(marker).unwrap();
-            let scalars = [0.0].repeat(packing.width());
-            let values = SupportUvValues::new(packing, scalars.clone()).unwrap();
-            assert_eq!(values.count(), u32::try_from(scalars.len()).unwrap());
-            assert_eq!(values.marker(), marker);
-            assert_eq!(values.into_values(), scalars);
-            let values = SupportUvValues::new(packing, scalars).unwrap();
-            assert_eq!(values.support_uv(1), [None, None]);
-            assert_eq!(values.support_uv(2), [None, None]);
-        }
+    fn seam_wrapped_values_array_keeps_chart_rows() {
+        let values = SupportUvValues::new(
+            SupportUvPacking::Form2,
+            vec![0.0, 1.0, 2.0, 3.0, std::f64::consts::TAU, 1.0],
+        )
+        .unwrap();
+        let lanes = values.support_uv(2);
+        let lane = lanes[0]
+            .as_ref()
+            .expect("n + 1 rows should keep the n chart rows");
+        assert_eq!(lane.as_slice().len(), 2);
+        assert_eq!(lane.as_slice()[0].get(), [0.0, 1.0]);
+        assert_eq!(lane.as_slice()[1].get(), [2.0, 3.0]);
+        assert!(values.support_uv(1)[0].is_none());
+        assert!(values.support_uv(4)[0].is_none());
     }
 }

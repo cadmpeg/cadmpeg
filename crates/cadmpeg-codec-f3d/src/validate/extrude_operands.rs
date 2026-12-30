@@ -5,9 +5,9 @@ use super::{design_stream, push_constant_finding, Ctx};
 use crate::design;
 use crate::design::decode::scopes::extrude::frame_layouts::CLASS_296_TO_FACES;
 use crate::design::decode::scopes::extrude::through_all;
-use crate::records;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::decode::id_from_index;
+use cadmpeg_f3d_native::records;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::check::Finding;
 
@@ -28,11 +28,6 @@ pub(super) fn one_sided_face_target_lacks_only_its_termination(
             .map(Some))
 }
 
-/// Validate Extrude profile, operation, start, and extent operand agreement.
-/// The body operands are design-intent records, so the operation is checked
-/// against them only in a document that holds them. In a boolean Extrude
-/// whose profile group closes, an unclosed group stands for the body-operand
-/// group.
 pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let parameters_by_index = &ctx.parameters_by_index;
@@ -69,10 +64,7 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                             .and_then(|ordinal| scope.reference_members().values().nth(ordinal))
                             == Some(&profile.record_index)
                     }
-                    (Some(group), None) => {
-                        group.members().first().map(|member| &member.value)
-                            == Some(&profile.record_index)
-                    }
+                    (Some(group), None) => group.has_member(profile.record_index),
                     (Some(_), Some(_)) => false,
                 }
             });
@@ -165,13 +157,8 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 continue;
             };
             let parameter_kind_count = |source_kind: &str| {
-                native
-                    .design_parameter_owners
-                    .iter()
-                    .filter(|owner| {
-                        design_stream(owner.id()) == native_stream
-                            && owner.scope_record_index() == scope.record_index
-                    })
+                scope
+                    .owners_among(&native.design_parameter_owners)
                     .filter_map(|owner| {
                         parameters_by_index.get(&(native_stream, owner.parameter_record_index()))
                     })
@@ -179,13 +166,8 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                     .count()
             };
             let parameter_kind_values = |source_kind: &'static str| {
-                native
-                    .design_parameter_owners
-                    .iter()
-                    .filter(|owner| {
-                        design_stream(owner.id()) == native_stream
-                            && owner.scope_record_index() == scope.record_index
-                    })
+                scope
+                    .owners_among(&native.design_parameter_owners)
                     .filter_map(|owner| {
                         parameters_by_index.get(&(native_stream, owner.parameter_record_index()))
                     })
@@ -195,21 +177,18 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
             let along_count = parameter_kind_count("AlongDistance");
             let against_count = parameter_kind_count("AgainstDistance");
             let fixed_lanes = scope.fixed_extrude_parameters();
-            // A fixed lane is usually also the parameter owner of its source
-            // kind; it adds a carrier only when it is not.
             let lane_count = |source_kind: &str,
                               lane: Option<
                 &records::feature::fixed_parameters::DesignFixedExtrudeScalar,
             >| {
                 let lane_is_owner = lane.is_some_and(|lane| {
-                    native.design_parameter_owners.iter().any(|owner| {
-                        design_stream(owner.id()) == native_stream
-                            && owner.scope_record_index() == scope.record_index
-                            && owner.record_index() == lane.record_index
-                            && parameters_by_index
+                    scope
+                        .owners_at(lane.record_index, &native.design_parameter_owners)
+                        .any(|owner| {
+                            parameters_by_index
                                 .get(&(native_stream, owner.parameter_record_index()))
                                 .is_some_and(|parameter| parameter.source_kind() == source_kind)
-                    })
+                        })
                 });
                 parameter_kind_count(source_kind) + usize::from(lane.is_some() && !lane_is_owner)
             };
@@ -221,8 +200,6 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 "Side1Offset",
                 fixed_lanes.and_then(|fixed| fixed.side_one_offset.as_ref()),
             );
-            // A to-face Extrude's fixed lanes carry only its termination
-            // offset and taper.
             let fixed_lanes_are_to_face_lanes = fixed_lanes.is_none_or(|fixed| {
                 fixed.along_distance.is_none()
                     && fixed.against_distance.is_none()
@@ -311,6 +288,13 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                         && side_two_offset_count == 0
                         && !prologue.direction_reversed()
                 }
+                records::feature::extrude::DesignExtrudeExtent::TwoSidedThroughAllDistance => {
+                    along_count == 0
+                        && !has_fixed_along
+                        && has_one_against_carrier
+                        && side_one_offset_count == 0
+                        && side_two_offset_count == 0
+                }
                 records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFace
                 | records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFaceControlOne => {
                     along_count == 1
@@ -358,13 +342,7 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                         && !prologue.direction_reversed()
                         && through_all::taper_parameters_match(
                             scope,
-                            native
-                                .design_parameter_owners
-                                .iter()
-                                .filter(|owner| {
-                                    design_stream(owner.id()) == native_stream
-                                        && owner.scope_record_index() == scope.record_index
-                                })
+                            scope.owners_among(&native.design_parameter_owners)
                                 .filter_map(|owner| {
                                     parameters_by_index
                                         .get(&(native_stream, owner.parameter_record_index()))
@@ -481,7 +459,8 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
             let invalid_face_groups_hide_extent_conflict =
                 class_296_two_faces_layout && face_operand_group_count == 0;
             // DR-322: a new-body one-sided distance scope with start-support
-            // byte 2, a ProfileOffset, and no face group of any role.
+            // byte 2, a ProfileOffset, and no face group of any role, or a
+            // one-sided scope whose one group belongs to its first side.
             let selected_start_without_group = matches!(
                 extrude_start,
                 records::feature::extrude::DesignExtrudeStart::FromFace
@@ -494,11 +473,20 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 && face_groups.is_empty())
                 || (matches!(
                     extrude_extent,
+                    records::feature::extrude::DesignExtrudeExtent::OneSidedThroughAll
+                ) && face_groups.is_empty()
+                    && target_shape_group_count == 1)
+                || (matches!(
+                    extrude_extent,
                     records::feature::extrude::DesignExtrudeExtent::OneSidedToFace
+                        | records::feature::extrude::DesignExtrudeExtent::OneSidedThroughAll
                 ) && face_groups.len() == 1
                     && face_groups.iter().all(|group| {
                         group.extrude_face_role()
                             == Some(records::topology::extrude_selection::DesignExtrudeFaceRole::Termination)
+                            && (extrude_extent
+                                == records::feature::extrude::DesignExtrudeExtent::OneSidedToFace
+                                || group.role() == DesignOperandRole::ROLE_0X5)
                     })));
             // DR-360: a one-sided face target whose roster stores every
             // expected group except its termination group.

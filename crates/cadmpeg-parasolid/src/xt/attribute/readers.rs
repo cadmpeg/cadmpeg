@@ -16,86 +16,15 @@ use cadmpeg_core::CodecError;
 use crate::pointer::{self, read_at as read_xmt};
 use crate::records::node_type;
 use crate::records::PrimaryRecords;
+use crate::stream;
+use crate::stream::{DescriptionKind, TransmitForm, NODE_SEQUENCE_TERMINATOR};
 use crate::xmt::{NonNullXmt, XmtTarget};
-use crate::xt::stream::{self, DescriptionKind, TransmitForm, NODE_SEQUENCE_TERMINATOR};
 
 use super::attribute_action::AttributeAction;
-use super::attribute_field::AttributeField;
 use super::attribute_nodes;
 use super::entity_references::EntityReferences;
 use super::name_references::NameReferences;
 use super::value_records;
-
-/// Owner-flag layouts admitted by the attribute-definition grammar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LegalOwnerFlags {
-    /// Fourteen flags in the compact definition layout.
-    Fourteen([bool; 14]),
-    /// Sixteen flags in the extended definition layout.
-    Sixteen([bool; 16]),
-}
-
-impl LegalOwnerFlags {
-    /// Borrow the declared owner flags in declaration order.
-    pub fn as_slice(&self) -> &[bool] {
-        match self {
-            Self::Fourteen(flags) => flags,
-            Self::Sixteen(flags) => flags,
-        }
-    }
-
-    /// Fixed-width native JSON representation, padded after the source flags.
-    pub fn padded(self) -> [u8; 16] {
-        let mut padded = [0; 16];
-        for (byte, flag) in padded.iter_mut().zip(self.as_slice()) {
-            *byte = u8::from(*flag);
-        }
-        padded
-    }
-}
-
-impl TryFrom<&[u8]> for LegalOwnerFlags {
-    type Error = &'static str;
-    fn try_from(flags: &[u8]) -> Result<Self, Self::Error> {
-        if !flags.iter().all(|flag| matches!(flag, 0 | 1)) {
-            return Err("legal_owner_flags must be binary");
-        }
-        if let Ok(flags) = <[u8; 16]>::try_from(flags) {
-            Ok(Self::Sixteen(flags.map(|flag| flag == 1)))
-        } else if let Ok(flags) = <[u8; 14]>::try_from(flags) {
-            Ok(Self::Fourteen(flags.map(|flag| flag == 1)))
-        } else {
-            Err("attribute owner flags require fourteen or sixteen bytes")
-        }
-    }
-}
-
-/// One Parasolid type-80 attribute definition joined to its type-79 identifier.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AttributeDefinition<'a> {
-    /// Inflated-stream offset of the `00 50` definition tag.
-    pub offset: usize,
-    /// Stream-local definition record identity.
-    pub xmt: NonNullXmt,
-    /// Optional stream-local next-definition target.
-    pub next_definition_xmt: Option<XmtTarget>,
-    /// Stream-local type-79 identifier identity.
-    pub identifier_xmt: NonNullXmt,
-    /// Inflated-stream offset of the resolved `00 4f` identifier tag.
-    pub identifier_offset: usize,
-    /// Exact printable class name.
-    pub name: PrintableString<&'a str>,
-    /// Numeric attribute type identifier.
-    pub type_id: NonZeroU32,
-    /// Ordered actions for the eight logged event families.
-    pub action_codes: [AttributeAction; 8],
-    /// Optional stream-local field-name-list target.
-    pub field_names_xmt: Option<XmtTarget>,
-    /// Ordered legal-owner flags.
-    pub legal_owner_flags: LegalOwnerFlags,
-    /// One serialized field code for every declared field.
-    pub field_codes: Vec<AttributeField>,
-}
 
 /// One framed type-81 Parasolid entity/attribute-list record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,8 +55,7 @@ impl Entity51Record {
             .copied()
     }
 
-    /// Whether `other` states the same fields, at any offset.
-    fn states_the_fields_of(&self, other: &Self) -> bool {
+    pub(super) fn states_the_fields_of(&self, other: &Self) -> bool {
         self.sequence == other.sequence
             && self.definition_xmt == other.definition_xmt
             && self.leading_references == other.leading_references
@@ -148,16 +76,17 @@ pub struct FieldNamesRecord {
     pub name_xmts: NameReferences,
 }
 
-/// The records of one family after each identity is settled.
+impl FieldNamesRecord {
+    pub(super) fn states_the_fields_of(&self, other: &Self) -> bool {
+        self.name_xmts == other.name_xmts
+    }
+}
+
 pub(super) struct Settled<T> {
-    /// One record for each identity whose records all state the same fields.
     pub(super) records: Vec<T>,
-    /// Every record of an identity that states more than one set of fields.
     pub(super) conflicting: Vec<T>,
 }
 
-/// Settles each identity of `records` on its first record, or on none when
-/// its records differ under `same`.
 pub(super) fn settle<T>(
     records: Vec<T>,
     identity: impl Fn(&T) -> u32,
@@ -196,7 +125,7 @@ pub(super) fn settled_field_names(records: Vec<FieldNamesRecord>) -> Vec<FieldNa
     settle(
         records,
         |record| u32::from(record.xmt),
-        |held, record| held.name_xmts == record.name_xmts,
+        FieldNamesRecord::states_the_fields_of,
     )
     .records
 }
@@ -230,7 +159,6 @@ pub fn referenced_value_records_in<'a>(
     value_records_of_references(bytes, primary, &referenced_value_xmts(bytes, primary))
 }
 
-/// Decode the unique snapshot values that a reference set selects.
 pub(super) fn value_records_of_references<'a>(
     bytes: &'a [u8],
     primary: Option<&PrimaryRecords<'_>>,
@@ -252,35 +180,40 @@ pub fn referenced_value_record_offsets(bytes: &[u8]) -> Vec<usize> {
     value_offsets(bytes, terminated_nodes(bytes).as_ref())
 }
 
-/// Locate the value records that settled owners reference.
-///
-/// An identity whose value records, or whose owning records, differ is a
-/// historical sequence rather than a snapshot and names no value here.
 fn value_offsets(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>) -> Vec<usize> {
     let references = referenced_value_xmts(bytes, primary);
     value_offsets_with_references(bytes, primary, &references)
 }
 
-/// Locate the value record of each identity in one reference set. An identity
-/// whose records state different values has none.
 fn value_offsets_with_references(
     bytes: &[u8],
     primary: Option<&PrimaryRecords<'_>>,
     references: &BTreeSet<u32>,
 ) -> Vec<usize> {
-    let mut candidates = BTreeMap::<u32, Vec<usize>>::new();
+    let mut candidates = BTreeMap::<(u16, u32), Vec<usize>>::new();
     match primary {
         Some(primary) => {
             for node in primary.nodes() {
                 if VALUE_NODE_TYPES.contains(&node.kind()) && references.contains(&node.index()) {
                     candidates
-                        .entry(node.index())
+                        .entry((node.kind(), node.index()))
                         .or_default()
                         .push(node.range().start);
                 }
             }
         }
-        None => candidates = value_records::value_record_candidates(bytes, references),
+        None => {
+            for (xmt, positions) in value_records::value_record_candidates(bytes, references) {
+                for offset in positions {
+                    if let Some(&tag) = bytes.get(offset + 1) {
+                        candidates
+                            .entry((u16::from(tag), xmt))
+                            .or_default()
+                            .push(offset);
+                    }
+                }
+            }
+        }
     }
     candidates
         .into_values()
@@ -295,7 +228,6 @@ fn value_offsets_with_references(
         .collect()
 }
 
-/// The node types of attribute values.
 const VALUE_NODE_TYPES: [u16; 9] = [
     node_type::INT_VALUES,
     node_type::REAL_VALUES,
@@ -310,11 +242,16 @@ const VALUE_NODE_TYPES: [u16; 9] = [
 
 /// Collect the identities that settled owners reference.
 pub fn referenced_value_xmts(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>) -> BTreeSet<u32> {
-    let referenced_lists = attribute_definitions_in(bytes, primary)
-        .into_iter()
-        .filter_map(|definition| definition.field_names_xmt)
-        .map(u32::from)
-        .collect::<BTreeSet<_>>();
+    let referenced_lists = match primary.filter(|primary| primary.is_terminated()) {
+        Some(primary) => {
+            attribute_nodes::name_lists(&attribute_nodes::declarations(bytes, primary).records)
+        }
+        None => {
+            let identifiers = attribute_identifiers(bytes);
+            let scan = scanned_definition_prefixes(bytes, &identifiers);
+            scanned_name_lists(&scan.prefixes, &identifiers)
+        }
+    };
     referenced_xmts(
         &settled_entities(entity_51_records_in(bytes, primary)).records,
         &settled_field_names(field_names_records_in(bytes, primary)),
@@ -322,8 +259,6 @@ pub fn referenced_value_xmts(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>)
     )
 }
 
-/// Collect the identities that the settled `entities` and the referenced lists
-/// among the settled `field_names` reference.
 pub(super) fn referenced_xmts(
     entities: &[Entity51Record],
     field_names: &[FieldNamesRecord],
@@ -377,7 +312,6 @@ pub fn field_names_record_at(bytes: &[u8], offset: usize) -> Option<FieldNamesRe
     let count = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
     at += 4;
     let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-    // Each reference requires at least two source bytes.
     (count <= bytes.len().checked_sub(at)? / 2).then_some(())?;
     let mut name_xmts = Vec::new();
     for _ in 0..count {
@@ -403,17 +337,14 @@ pub fn entity_51_records_in(
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Vec<Entity51Record> {
     if let Some(primary) = primary.filter(|primary| primary.is_terminated()) {
-        return attribute_nodes::attributes(primary);
+        return attribute_nodes::attributes(primary).records;
     }
     scanned_entity_51(bytes).records
 }
 
 /// The scanned type-81 records of a stream and the headers that frame none.
 pub(super) struct ScannedEntity51 {
-    /// The decoded records in stream order.
     pub(super) records: Vec<Entity51Record>,
-    /// The offset and the stated identity of each header that frames no
-    /// decoded record.
     pub(super) refused: Vec<(usize, NonNullXmt)>,
 }
 
@@ -451,8 +382,6 @@ struct Entity51Frame {
 }
 
 impl Entity51Frame {
-    /// The first offset where the next record can start. The last byte of a
-    /// prefixed lane can also be the first byte of the next tag.
     fn next_offset(&self) -> Option<usize> {
         if self.prefixed {
             self.end.checked_sub(1)
@@ -483,8 +412,6 @@ fn entity_51_header_at(bytes: &[u8], offset: usize) -> Option<Entity51Header> {
     let sequence = NonZeroU32::new(View::u32_be_at(bytes, at)?)?;
     at += 4;
     let definition_xmt = read_xmt(bytes, &mut at)?;
-    // A value lane can hold 81 and then 0. The owner tells a record without
-    // fields from such a lane.
     let states_an_owner = || read_xmt(bytes, &mut { at }).is_some_and(|owner| owner > 1);
     (flags <= 0x20 && (flags > 0 || states_an_owner())).then_some(())?;
     Some(Entity51Header {
@@ -537,16 +464,12 @@ fn entity_51_record_from_frame(bytes: &[u8], frame: &Entity51Frame) -> Option<En
     })
 }
 
-/// Why a reference lane does not read in one form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LaneFault {
-    /// The bytes end inside the lane.
     Cut,
-    /// The lane holds a byte that the form does not admit.
     Invalid,
 }
 
-/// The end of the `count` references at `start` in one form.
 fn reference_lane_end(
     bytes: &[u8],
     start: usize,
@@ -606,8 +529,6 @@ fn entity_51_reference_end(bytes: &[u8], start: usize, count: usize) -> Option<(
     }
 }
 
-/// Whether the tag of a known node type, the terminator, or the end of the
-/// bytes is at `at`.
 fn starts_a_record(bytes: &[u8], at: usize) -> bool {
     match bytes.get(at..) {
         Some([]) => true,
@@ -678,99 +599,25 @@ pub(super) fn attribute_identifiers(
     index
 }
 
-/// Decode complete type-80 attribute definitions and resolve their type-79
-/// identifiers.
-///
-/// Candidate field codes overlap, but codes are 0 through 10 and a type-80 tag
-/// is `00 50`, so a field-code check stops before the next candidate's tag.
-pub fn attribute_definitions(bytes: &[u8]) -> Vec<AttributeDefinition<'_>> {
-    attribute_definitions_in(bytes, terminated_nodes(bytes).as_ref())
-}
-
-/// [`attribute_definitions`] over the stream's already framed node sequence,
-/// when it ends at its terminator.
-pub fn attribute_definitions_in<'a>(
-    bytes: &'a [u8],
-    primary: Option<&PrimaryRecords<'_>>,
-) -> Vec<AttributeDefinition<'a>> {
-    let primary = primary.filter(|primary| primary.is_terminated());
-    if let Some(primary) = primary {
-        return attribute_nodes::definitions(bytes, primary);
-    }
-    let identifiers = attribute_identifiers(bytes);
-    let scan = scanned_definition_prefixes(bytes, &identifiers);
-    scanned_attribute_definitions(bytes, &scan.prefixes, &identifiers)
-}
-
-/// The scanned type-80 declarations whose identifier and extent resolve.
-pub(super) fn scanned_attribute_definitions<'a>(
-    bytes: &[u8],
-    prefixes: &[DefinitionPrefix],
-    identifiers: &BTreeMap<u32, Option<AttributeIdentifier<'a>>>,
-) -> Vec<AttributeDefinition<'a>> {
-    let mut records = Vec::new();
-    for prefix in prefixes {
-        let Some(identifier) = identifiers
-            .get(&u32::from(prefix.identifier_xmt))
-            .and_then(Option::as_ref)
-        else {
-            continue;
-        };
-        let Ok(field_count) = usize::try_from(prefix.field_count) else {
-            continue;
-        };
-        let Some((legal_owner_flags, field_codes)) = [16_usize, 14]
-            .into_iter()
-            .find_map(|flag_count| definition_extent(bytes, prefix, flag_count, field_count))
-        else {
-            continue;
-        };
-        records.push(AttributeDefinition {
-            offset: prefix.offset,
-            xmt: prefix.xmt,
-            next_definition_xmt: prefix.next_definition_xmt,
-            identifier_xmt: prefix.identifier_xmt,
-            identifier_offset: identifier.offset,
-            name: identifier.name,
-            type_id: prefix.type_id,
-            action_codes: prefix.action_codes,
-            field_names_xmt: prefix.field_names_xmt,
-            legal_owner_flags,
-            field_codes,
-        });
-    }
-    records
-}
-
 /// The extent-independent fields of a scanned type-80 declaration.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct DefinitionPrefix {
     /// Inflated-stream offset of the `00 50` tag.
     pub(super) offset: usize,
-    /// Serialized declared field count.
     pub(super) field_count: u32,
-    /// Stream-local declaration identity.
     pub(super) xmt: NonNullXmt,
-    /// Optional stream-local next-declaration target.
     pub(super) next_definition_xmt: Option<XmtTarget>,
     /// Stream-local type-79 identifier reference.
     pub(super) identifier_xmt: NonNullXmt,
-    /// Numeric attribute type identifier.
     pub(super) type_id: NonZeroU32,
-    /// Ordered actions for the eight logged event families.
     pub(super) action_codes: [AttributeAction; 8],
-    /// Optional stream-local field-name-list target.
     pub(super) field_names_xmt: Option<XmtTarget>,
-    /// Offset of the first owner-flag byte.
     pub(super) flags_at: usize,
 }
 
 /// The scanned type-80 declarations of a stream before their extents.
 pub(super) struct ScannedDefinitionPrefixes {
-    /// The extent-independent fields of each declaration in stream order.
     pub(super) prefixes: Vec<DefinitionPrefix>,
-    /// The offset and the stated identity of each declaration with a later
-    /// field that does not read.
     pub(super) refused: Vec<(usize, NonNullXmt)>,
 }
 
@@ -791,6 +638,24 @@ pub(super) fn scanned_definition_prefixes(
     ScannedDefinitionPrefixes { prefixes, refused }
 }
 
+/// The type-99 field-name lists that the scanned declarations with a resolved
+/// identifier reference.
+pub(super) fn scanned_name_lists(
+    prefixes: &[DefinitionPrefix],
+    identifiers: &BTreeMap<u32, Option<AttributeIdentifier<'_>>>,
+) -> BTreeSet<u32> {
+    prefixes
+        .iter()
+        .filter(|prefix| {
+            identifiers
+                .get(&u32::from(prefix.identifier_xmt))
+                .is_some_and(Option::is_some)
+        })
+        .filter_map(|prefix| prefix.field_names_xmt)
+        .map(u32::from)
+        .collect()
+}
+
 /// Read the extent-independent fields of a scanned type-80 declaration, or the
 /// identity of a declaration with a later field that does not read.
 fn definition_prefix_at(
@@ -806,8 +671,34 @@ fn definition_prefix_at(
     let field_count = View::u32_be_at(bytes, at)?;
     at += 4;
     let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-    let next_definition_xmt = XmtTarget::from_wire(read_xmt(bytes, &mut at)?);
-    let identifier_xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
+    let next_at = at;
+    let next_definition_xmt = match read_xmt(bytes, &mut at) {
+        Some(raw) => XmtTarget::from_wire(raw),
+        None => {
+            let first = View::u16_be_at(bytes, next_at)?.cast_signed();
+            let mut id_at = next_at.checked_add(if first < 0 { 4 } else { 2 })?;
+            let id = NonNullXmt::try_from(read_xmt(bytes, &mut id_at)?).ok()?;
+            return identifiers.contains_key(&u32::from(id)).then_some(Err(xmt));
+        }
+    };
+    let identifier_at = at;
+    let Some(identifier_xmt) =
+        read_xmt(bytes, &mut at).and_then(|raw| NonNullXmt::try_from(raw).ok())
+    else {
+        let first = View::u16_be_at(bytes, identifier_at)?.cast_signed();
+        let mut tail_at = identifier_at.checked_add(if first < 0 { 4 } else { 2 })?;
+        let valid_type_id = View::u32_be_at(bytes, tail_at).is_some_and(|id| id != 0);
+        tail_at = tail_at.checked_add(4)?;
+        let actions_end = tail_at.checked_add(8)?;
+        let valid_actions = bytes.get(tail_at..actions_end).is_some_and(|actions| {
+            actions
+                .iter()
+                .all(|byte| AttributeAction::try_from(*byte).is_ok())
+        });
+        tail_at = actions_end;
+        let valid_names = read_xmt(bytes, &mut tail_at).is_some();
+        return (valid_type_id && valid_actions && valid_names).then_some(Err(xmt));
+    };
     let mut prefix = || -> Option<DefinitionPrefix> {
         let type_id = NonZeroU32::new(View::u32_be_at(bytes, at)?)?;
         at += 4;
@@ -829,32 +720,8 @@ fn definition_prefix_at(
             flags_at: at,
         })
     };
-    // The tag value also occurs inside other records. A known identifier tells
-    // a declaration from them.
     let known = identifiers.contains_key(&u32::from(identifier_xmt));
     prefix().map(Ok).or(known.then_some(Err(xmt)))
-}
-
-/// Read one owner-flag extent and the field codes that follow it.
-fn definition_extent(
-    bytes: &[u8],
-    prefix: &DefinitionPrefix,
-    flag_count: usize,
-    field_count: usize,
-) -> Option<(LegalOwnerFlags, Vec<AttributeField>)> {
-    let flags = bytes.get(prefix.flags_at..prefix.flags_at.checked_add(flag_count)?)?;
-    let legal_owner_flags = LegalOwnerFlags::try_from(flags).ok()?;
-    let field_codes_start = prefix.flags_at.checked_add(flag_count)?;
-    let field_codes_end = field_codes_start.checked_add(field_count)?;
-    let field_codes = bytes.get(field_codes_start..field_codes_end)?;
-    if flag_count == 14 && !attribute_definition_boundary(bytes, field_codes_end) {
-        return None;
-    }
-    let field_codes = field_codes
-        .iter()
-        .map(|code| AttributeField::try_from(*code).ok())
-        .collect::<Option<Vec<_>>>()?;
-    Some((legal_owner_flags, field_codes))
 }
 
 /// The first byte after a complete attribute-family record starting at `offset`.
@@ -886,13 +753,6 @@ pub(crate) fn attribute_record_end(bytes: &[u8], offset: usize) -> Option<usize>
     NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
     let end = at.checked_add(count.checked_mul(width)?)?;
     bytes.get(at..end).map(|_| end)
-}
-
-fn attribute_definition_boundary(bytes: &[u8], offset: usize) -> bool {
-    offset
-        .checked_add(2)
-        .and_then(|end| bytes.get(offset..end))
-        .is_some_and(|tag| tag[0] == 0 && (0x4f..=0x63).contains(&tag[1]))
 }
 
 #[cfg(test)]

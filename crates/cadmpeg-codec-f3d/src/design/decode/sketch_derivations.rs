@@ -10,10 +10,11 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
 use crate::layout::sketch_derivation_prefix as prefix_v1;
+use crate::layout::sketch_derivation_prefix_v3 as prefix_v3;
 use crate::layout::sketch_derivation_prefix_v4 as prefix_v4;
 use crate::layout::sketch_derivation_result_map_prefix as result_map;
 use crate::loss::F3dLossCode;
-use crate::records::sketch_geometry::SketchDerivation;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchDerivation;
 
 use super::meta::DesignPrimaryFrame;
 use super::sketch::{decode_sketch_streams_with_frames, take_local_sketch_reference};
@@ -24,10 +25,8 @@ const RESULT_MAP_TYPE: &str = "CA72DD8E-2861-4DDD-9721-03039B5FB113";
 const SKETCH_SCOPE_TYPE: &str = "8DA771B7-52ED-42FC-94E2-2353FE141373";
 const SOURCE_SELECTION_TYPE: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 
-/// The bytes that close a result map.
 const RESULT_MAP_CLOSE: [u8; 8] = [1, 0, 0, 0, 0, 0, 0, 0];
 
-/// The fields of a derivation record, before its references are checked.
 #[derive(Debug, PartialEq)]
 struct Parsed {
     projected: bool,
@@ -37,7 +36,6 @@ struct Parsed {
     source: u32,
 }
 
-/// The frames of one Design stream by record index.
 struct Frames<'f, 'a>(HashMap<u64, &'f DesignPrimaryFrame<'a>>);
 
 impl<'f, 'a> Frames<'f, 'a> {
@@ -50,20 +48,16 @@ impl<'f, 'a> Frames<'f, 'a> {
         )
     }
 
-    /// The primary members of record `index`, where its type is `guid`.
     fn members<'b>(&self, bytes: &'b [u8], index: u32, guid: &str) -> Option<&'b [u8]> {
         let frame = self.0.get(&u64::from(index))?;
         frame
             .design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(guid)
+            .is_type(guid)
             .then(|| bytes.get(frame.start..frame.member_end))
             .flatten()
     }
 }
 
-/// A local reference whose inline type, where it stores one, is `guid`.
 fn reference(payload: &[u8], cursor: &mut usize, guid: &str) -> Option<u32> {
     let (target, inline) = take_local_sketch_reference(payload, cursor)?;
     inline
@@ -71,7 +65,6 @@ fn reference(payload: &[u8], cursor: &mut usize, guid: &str) -> Option<u32> {
         .then_some(target)
 }
 
-/// A local reference of any type.
 fn any_reference(payload: &[u8], cursor: &mut usize) -> Option<u32> {
     take_local_sketch_reference(payload, cursor).map(|(target, _)| target)
 }
@@ -94,11 +87,15 @@ fn f64_at(payload: &[u8], cursor: &mut usize) -> Option<f64> {
     Some(value)
 }
 
-/// The fields of the derivation record `payload` of class version `version`.
 fn parse_derivation(payload: &[u8], version: u32) -> Option<Parsed> {
     let zero_run = |at: usize| payload.get(at..at + 10) == Some(&[0; 10][..]);
     let (flag_at, mut cursor) = match version {
         1 if zero_run(prefix_v1::ZERO_RUN) => (prefix_v1::PROJECTION_FLAG, prefix_v1::LEN),
+        3 if zero_run(prefix_v3::ZERO_RUN)
+            && payload.get(prefix_v3::ZERO_PAIR..prefix_v3::PROJECTION_FLAG) == Some(&[0; 2]) =>
+        {
+            (prefix_v3::PROJECTION_FLAG, prefix_v3::LEN)
+        }
         4 if zero_run(prefix_v4::ZERO_RUN)
             && payload
                 .get(prefix_v4::LEADING_FLAG)
@@ -115,7 +112,7 @@ fn parse_derivation(payload: &[u8], version: u32) -> Option<Parsed> {
         _ => return None,
     };
     let result_map = reference(payload, &mut cursor, RESULT_MAP_TYPE)?;
-    if version == 4 {
+    if matches!(version, 3 | 4) {
         if u8_at(payload, &mut cursor)? > 1 {
             return None;
         }
@@ -153,8 +150,6 @@ fn parse_derivation(payload: &[u8], version: u32) -> Option<Parsed> {
     })
 }
 
-/// The result record indexes of the result map `payload`, in stored order,
-/// with `None` for an entry with all bits set.
 fn parse_result_map(payload: &[u8]) -> Option<Vec<Option<u32>>> {
     if payload.get(result_map::ZERO_RUN..result_map::RESULT_COUNT) != Some(&[0; 10][..]) {
         return None;
@@ -188,13 +183,10 @@ fn decode_stream(
     let by_index = Frames::new(frames);
     let mut out = Vec::new();
     let mut undecoded = Vec::new();
-    for frame in frames.iter().filter(|frame| {
-        frame
-            .design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(DERIVATION_TYPE)
-    }) {
+    for frame in frames
+        .iter()
+        .filter(|frame| frame.design_type.is_type(DERIVATION_TYPE))
+    {
         let decoded = (|| {
             let index = u32::try_from(frame.entity_id).ok()?;
             let payload = bytes.get(frame.start..frame.member_end)?;
@@ -215,9 +207,11 @@ fn decode_stream(
                 results,
                 resolved_source: None,
                 resolved_sketch_source: None,
+                datum_source: None,
                 sibling_candidates: Vec::new(),
                 sibling_occurrence_records: Vec::new(),
                 assumed_source: None,
+                source_places: None,
             })
         })();
         match decoded {
@@ -234,7 +228,6 @@ fn decode_stream(
     out
 }
 
-/// The sketch derivation records of every Design stream of `scan`.
 pub(crate) fn decode_sketch_derivations(
     scan: &ContainerScan,
     losses: &mut Vec<LossNote>,

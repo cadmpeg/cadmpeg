@@ -3,16 +3,33 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::json;
+use cadmpeg_core::{json, CodecError};
+use cadmpeg_ir::appearance::AppearanceBinding;
+use cadmpeg_ir::codec::write::ArenaDisposition;
+use cadmpeg_ir::design::construction::FrameAxis;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::display::DisplayIndex;
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::nested_override::NestedOverride;
+use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, Joint, JointConnector};
+use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::{PickTarget, Picked, StepRef, Witness};
+use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::string_values::string_values;
+use cadmpeg_ir::topology::Face;
+use cadmpeg_ir::transform::Transform;
 use serde_json::{Map, Value};
 
-use super::lower::LoweredFeature;
+use super::lower::{Lineage, LoweredFeature};
+use super::references::ResolvedFace;
 use crate::loss::SolidcraftLossCode;
 
 // resource-cap: MAX_OCCURRENCE_PATH_DEPTH = N
@@ -23,7 +40,6 @@ const MAX_OCCURRENCE_PATHS: usize = 100_000;
 struct OccurrenceEdge {
     id: u64,
     component: u64,
-    hidden: bool,
 }
 
 pub(super) struct AssemblyPlan {
@@ -33,6 +49,8 @@ pub(super) struct AssemblyPlan {
     pub occurrence_records: Vec<Value>,
     pub has_grounded_occurrence: bool,
     pub hidden_occurrences: Vec<Vec<u64>>,
+    /// The occurrence of each hidden state whose path has a step without a record.
+    pub unwritten_hides: Vec<OccurrenceId>,
     /// Suppressed occurrences, and the occurrences inside omitted components.
     pub omitted_occurrences: BTreeSet<OccurrenceId>,
     /// Components that only suppressed occurrences reach. Each keeps its id in
@@ -40,22 +58,20 @@ pub(super) struct AssemblyPlan {
     pub omitted_components: BTreeSet<ProductDefinitionId>,
 }
 
-/// Refuses an occurrence whose active configuration or arrangement states
-/// another suppression than the occurrence.
-fn refuse_configured_suppression(ir: &CadIr) -> Result<(), cadmpeg_core::CodecError> {
+fn refuse_configured_suppression(ir: &CadIr) -> Result<(), CodecError> {
     for scope in &ir.design.scopes {
         if scope.active_configuration.is_none() && scope.active_arrangements.is_empty() {
             continue;
         }
         let states = ir
             .configured_occurrence_states(&scope.definition, scope.active_configuration.as_ref())
-            .map_err(|error| cadmpeg_core::CodecError::NotImplemented(error.to_string()))?;
+            .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
         for occurrence in &ir.model.occurrences {
             let Some(state) = states.get(&occurrence.id) else {
                 continue;
             };
             if state.suppressed.unwrap_or(false) != occurrence.suppressed.unwrap_or(false) {
-                return Err(cadmpeg_core::CodecError::NotImplemented(format!(
+                return Err(CodecError::NotImplemented(format!(
                     "the active configuration or arrangement changes the suppression of occurrence {}",
                     occurrence.id
                 )));
@@ -65,100 +81,66 @@ fn refuse_configured_suppression(ir: &CadIr) -> Result<(), cadmpeg_core::CodecEr
     Ok(())
 }
 
-/// The definitions that the root and the unplaced definitions reach.
-fn reached<'a>(
-    ir: &'a CadIr,
-    root: Option<&'a ProductDefinitionId>,
-    follow: impl Fn(&Occurrence) -> bool,
-) -> BTreeSet<&'a ProductDefinitionId> {
-    let definitions: BTreeMap<_, _> = ir
-        .model
-        .product_definitions
-        .iter()
-        .map(|product| (&product.id, product))
-        .collect();
-    let occurrences: BTreeMap<_, _> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| (&occurrence.id, occurrence))
-        .collect();
-    let placed: BTreeSet<_> = occurrences
-        .values()
-        .map(|occurrence| &occurrence.prototype)
-        .collect();
-    let mut pending: Vec<_> = definitions
-        .keys()
-        .copied()
-        .filter(|id| Some(*id) == root || !placed.contains(id))
-        .collect();
-    let mut found = BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        if !found.insert(id) {
-            continue;
-        }
-        let children = definitions
-            .get(id)
-            .into_iter()
-            .flat_map(|product| &product.occurrences)
-            .filter_map(|child| occurrences.get(child).copied())
-            .filter(|child| follow(child));
-        pending.extend(children.map(|child| &child.prototype));
-    }
-    found
-}
-
+/// The paths from the root of what the occurrences in `hides` hide. Each hides
+/// what the paths below it say, itself where such a path is empty, and does so
+/// in each placement of the component that holds it.
 fn hidden_occurrence_paths(
     edges_by_parent: &BTreeMap<u64, Vec<OccurrenceEdge>>,
-    hidden_count: usize,
-) -> Result<Vec<Vec<u64>>, cadmpeg_core::CodecError> {
-    if hidden_count == 0 {
+    hides: &BTreeMap<u64, Vec<Vec<u64>>>,
+) -> Result<Vec<Vec<u64>>, CodecError> {
+    if hides.is_empty() {
         return Ok(Vec::new());
     }
-    let mut found = std::collections::BTreeSet::new();
-    let mut paths = Vec::new();
+    let mut found = BTreeSet::new();
+    let mut paths = BTreeSet::new();
     let mut stack = vec![(0_u64, Vec::new())];
     let mut placements = 0;
     while let Some((parent, path)) = stack.pop() {
         for edge in edges_by_parent.get(&parent).into_iter().flatten().rev() {
             if path.len() == MAX_OCCURRENCE_PATH_DEPTH {
-                return Err(cadmpeg_core::CodecError::NotImplemented(
+                return Err(CodecError::NotImplemented(
                     "hidden occurrence path exceeds the placement depth limit".into(),
                 ));
             }
             placements += 1;
             if placements > MAX_OCCURRENCE_PATHS {
-                return Err(cadmpeg_core::CodecError::NotImplemented(
+                return Err(CodecError::NotImplemented(
                     "hidden occurrence paths exceed the placement count limit".into(),
                 ));
             }
             if path.contains(&edge.id) {
-                return Err(cadmpeg_core::CodecError::NotImplemented(
+                return Err(CodecError::NotImplemented(
                     "hidden occurrence paths contain a component cycle".into(),
                 ));
             }
             let mut child_path = path.clone();
             child_path.push(edge.id);
-            if edge.hidden {
+            for below in hides.get(&edge.id).into_iter().flatten() {
                 found.insert(edge.id);
-                paths.push(child_path.clone());
+                if child_path.len() + below.len() > MAX_OCCURRENCE_PATH_DEPTH
+                    || paths.len() == MAX_OCCURRENCE_PATHS
+                {
+                    return Err(CodecError::NotImplemented(
+                        "hidden occurrence paths exceed the placement limits".into(),
+                    ));
+                }
+                paths.insert([child_path.as_slice(), below].concat());
             }
             if edges_by_parent.contains_key(&edge.component) {
                 stack.push((edge.component, child_path));
             }
         }
     }
-    if found.len() != hidden_count {
-        return Err(cadmpeg_core::CodecError::NotImplemented(
+    if found.len() != hides.len() {
+        return Err(CodecError::NotImplemented(
             "hidden occurrence is unreachable from the assembly root".into(),
         ));
     }
-    paths.sort_unstable();
-    Ok(paths)
+    Ok(paths.into_iter().collect())
 }
 
 impl AssemblyPlan {
-    pub(super) fn build(ir: &CadIr) -> Result<Self, cadmpeg_core::CodecError> {
+    pub(super) fn build(ir: &CadIr) -> Result<Self, CodecError> {
         let root = ir
             .model
             .product_definitions
@@ -178,7 +160,7 @@ impl AssemblyPlan {
         }
         for product in &ir.model.product_definitions {
             if product.active == Some(false) || !product.instance_bodies.is_empty() {
-                return Err(cadmpeg_core::CodecError::NotImplemented(format!(
+                return Err(CodecError::NotImplemented(format!(
                     "unsupported assembly state for product {}",
                     product.id
                 )));
@@ -197,18 +179,18 @@ impl AssemblyPlan {
             };
             for occurrence in &product.occurrences {
                 if owners.insert(occurrence.clone(), owner).is_some() {
-                    return Err(cadmpeg_core::CodecError::NotImplemented(
+                    return Err(CodecError::NotImplemented(
                         "occurrence has multiple owners".into(),
                     ));
                 }
             }
         }
         refuse_configured_suppression(ir)?;
-        let omitted_components: BTreeSet<_> = reached(ir, root, |_| true)
-            .difference(&reached(ir, root, |occurrence| {
-                occurrence.suppressed != Some(true)
-            }))
-            .map(|id| (*id).clone())
+        let omitted_components: BTreeSet<_> = Presence::new(ir)
+            .absent_parts()
+            .definitions
+            .into_iter()
+            .cloned()
             .collect();
         let omitted_owners: BTreeSet<_> = omitted_components
             .iter()
@@ -249,8 +231,15 @@ impl AssemblyPlan {
         let mut has_grounded_occurrence = false;
         let mut edges_by_parent = BTreeMap::<u64, Vec<OccurrenceEdge>>::new();
         for occurrence in written() {
-            if occurrence.suppressed == Some(true) || !occurrence.overrides.is_empty() {
-                return Err(cadmpeg_core::CodecError::NotImplemented(
+            let only_hides = |nested: &NestedOverride| {
+                *nested
+                    == NestedOverride {
+                        visible: Some(false),
+                        ..NestedOverride::new(nested.path.clone())
+                    }
+            };
+            if occurrence.suppressed == Some(true) || !occurrence.overrides.iter().all(only_hides) {
+                return Err(CodecError::NotImplemented(
                     "unsupported occurrence state".into(),
                 ));
             }
@@ -258,27 +247,21 @@ impl AssemblyPlan {
                 if Some(&occurrence.prototype) == root {
                     continue;
                 }
-                return Err(cadmpeg_core::CodecError::NotImplemented(
-                    "occurrence has no owner".into(),
-                ));
+                return Err(CodecError::NotImplemented("occurrence has no owner".into()));
             };
-            let component = *components.get(&occurrence.prototype).ok_or_else(|| {
-                cadmpeg_core::CodecError::NotImplemented("occurrence prototype missing".into())
-            })?;
+            let component = *components
+                .get(&occurrence.prototype)
+                .ok_or_else(|| CodecError::NotImplemented("occurrence prototype missing".into()))?;
             let id = cadmpeg_core::decode::u64_from_index(occurrences.len() + 1);
             if occurrences.insert(occurrence.id.clone(), id).is_some() {
-                return Err(cadmpeg_core::CodecError::NotImplemented(
+                return Err(CodecError::NotImplemented(
                     "occurrence identity is ambiguous".into(),
                 ));
             }
             edges_by_parent
                 .entry(parent)
                 .or_default()
-                .push(OccurrenceEdge {
-                    id,
-                    component,
-                    hidden: occurrence.visible == Some(false),
-                });
+                .push(OccurrenceEdge { id, component });
             let rows = occurrence.transform.unwrap_or_default().affine_rows();
             let matrix = [0, 1, 2, 3].map(|column| {
                 [
@@ -292,15 +275,32 @@ impl AssemblyPlan {
             has_grounded_occurrence |= grounded;
             occurrence_records.push(json!({"id": id, "component": component, "parent": parent, "name": occurrence.name.as_deref().unwrap_or("Occurrence"), "transform": matrix, "grounded": grounded}));
         }
-        let hidden_count = written()
-            .filter(|occurrence| occurrence.visible == Some(false))
-            .count();
-        let hidden_occurrences = hidden_occurrence_paths(&edges_by_parent, hidden_count)?;
+        let mut hides = BTreeMap::<u64, Vec<Vec<u64>>>::new();
+        let mut unwritten_hides = Vec::new();
+        for occurrence in written() {
+            let mut hide =
+                |below: Option<Vec<u64>>| match occurrences.get(&occurrence.id).copied().zip(below)
+                {
+                    Some((id, below)) => hides.entry(id).or_default().push(below),
+                    None => unwritten_hides.push(occurrence.id.clone()),
+                };
+            if occurrence.visible == Some(false) {
+                hide(Some(Vec::new()));
+            }
+            for nested in &occurrence.overrides {
+                let steps = nested.path.0.iter().map(|step| match &step.occurrence {
+                    StepRef::Occurrence(step) => occurrences.get(step).copied(),
+                    StepRef::Native(_) => None,
+                });
+                hide(steps.collect());
+            }
+        }
+        let hidden_occurrences = hidden_occurrence_paths(&edges_by_parent, &hides)?;
         let component_records = ir.model.product_definitions.iter().filter_map(|product| {
             let id = *components.get(&product.id)?;
             if id == 0 || omitted_components.contains(&product.id) { return None; }
             let parent=first_parent.get(&product.id).copied().unwrap_or(0);
-            Some(json!({"id": id, "name": product.label.as_deref().or(product.source_name.as_deref()).unwrap_or("Component"), "parent": parent}))
+            Some(json!({"id": id, "name": product.name().unwrap_or("Component"), "parent": parent}))
         }).collect();
         Ok(Self {
             components,
@@ -309,21 +309,38 @@ impl AssemblyPlan {
             occurrence_records,
             has_grounded_occurrence,
             hidden_occurrences,
+            unwritten_hides,
             omitted_occurrences,
             omitted_components,
         })
+    }
+
+    /// Whether the design is one part: each definition but the root is an
+    /// external document that no occurrence places and that holds no body and
+    /// no feature.
+    pub(super) fn is_part(&self, ir: &CadIr) -> bool {
+        let is_root = |id| self.components.get(id) == Some(&0);
+        ir.model.occurrences.is_empty()
+            && ir.model.product_definitions.iter().all(|product| {
+                is_root(&product.id)
+                    || (matches!(product.storage, Storage::External(_))
+                        && product.bodies.is_empty())
+            })
+            && ir
+                .design
+                .features
+                .iter()
+                .all(|feature| feature.component.as_ref().is_none_or(is_root))
     }
 
     pub(super) fn has_omissions(&self) -> bool {
         !self.omitted_occurrences.is_empty()
     }
 
-    /// Whether the document holds the component of `product`.
     pub(super) fn writes(&self, product: &ProductDefinition) -> bool {
         !self.omitted_components.contains(&product.id)
     }
 
-    /// Whether a component that the document holds owns a body.
     pub(super) fn holds_bodies(&self, ir: &CadIr) -> bool {
         ir.model
             .product_definitions
@@ -331,32 +348,31 @@ impl AssemblyPlan {
             .any(|product| self.writes(product) && !product.bodies.is_empty())
     }
 
-    /// The omitted occurrence that `feature` places or connects.
     pub(super) fn omitted_operand(
         &self,
         feature: &Feature,
-    ) -> Result<Option<&OccurrenceId>, cadmpeg_core::CodecError> {
+    ) -> Result<Option<&OccurrenceId>, CodecError> {
         if !self.has_omissions() {
             return Ok(None);
         }
         match &feature.definition.operation {
             FeatureOperation::Place(place) => Ok(self.omitted_occurrences.get(&place.occurrence)),
+            FeatureOperation::MirrorComponents(mirror) => Ok(mirror
+                .results
+                .iter()
+                .find_map(|result| self.omitted_occurrences.get(&result.occurrence))),
             FeatureOperation::Joint(joint) => {
-                let joint = cadmpeg_core::serde_erase::json::to_value(joint)
-                    .map_err(|error| cadmpeg_core::CodecError::NotImplemented(error.to_string()))?;
                 let mut named = BTreeSet::new();
-                strings(&joint, &mut named);
-                Ok(self
-                    .omitted_occurrences
-                    .iter()
-                    .find(|id| named.contains(id.as_str())))
+                string_values(&**joint, &mut |name| {
+                    named.insert(name.to_owned());
+                })?;
+                let mut omitted = self.omitted_occurrences.iter();
+                Ok(omitted.find(|id| named.contains(id.as_str())))
             }
             _ => Ok(None),
         }
     }
 
-    /// One loss for each occurrence and each component that the document
-    /// leaves out.
     pub(super) fn omission_losses(&self, ir: &CadIr, features: &[LoweredFeature]) -> Vec<LossNote> {
         let mut losses = Vec::new();
         for occurrence in &ir.model.occurrences {
@@ -379,6 +395,12 @@ impl AssemblyPlan {
                 )),
             );
         }
+        losses.extend(self.unwritten_hides.iter().map(|id| {
+            SolidcraftLossCode::WriterHiddenOccurrenceOmitted.note(format!(
+                "The document does not state a hidden state that occurrence {id} gives. A step of its path has no record or is not resolved."
+            ))
+            .with_entity(id.as_str())
+        }));
         for product in &ir.model.product_definitions {
             if self.writes(product) {
                 continue;
@@ -406,131 +428,314 @@ impl AssemblyPlan {
     }
 }
 
-/// Every string in `value`.
-pub(super) fn strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
-    match value {
-        Value::String(value) => {
-            found.insert(value);
-        }
-        Value::Object(fields) => fields.values().for_each(|child| strings(child, found)),
-        Value::Array(items) => items.iter().for_each(|child| strings(child, found)),
-        _ => {}
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Freedom {
+    Turn,
+    Slide,
+}
+
+fn limit_record(limit: &AxisLimits, offset: f64, angle: f64) -> Option<(Freedom, Value)> {
+    fn range<Q: Copy>(
+        limits: Option<&Bounds<Q>>,
+        number: fn(Q) -> f64,
+        zero: f64,
+    ) -> Option<Value> {
+        let Some(limits) = limits else {
+            return Some(Value::Null);
+        };
+        let (Some(Dimension::Literal(minimum)), Some(Dimension::Literal(maximum))) =
+            (&limits.min, &limits.max)
+        else {
+            return None;
+        };
+        Some(json!([number(*minimum) - zero, number(*maximum) - zero]))
+    }
+    match limit {
+        AxisLimits::Rotation {
+            axis: FrameAxis::Z,
+            limits,
+            rest: None,
+        } => Some((Freedom::Turn, range(limits.as_ref(), Angle::get, angle)?)),
+        AxisLimits::Translation {
+            axis: FrameAxis::Z,
+            limits,
+            rest: None,
+        } => Some((Freedom::Slide, range(limits.as_ref(), Length::get, offset)?)),
+        _ => None,
     }
 }
 
-pub(super) fn joint_record(
-    joint: &cadmpeg_ir::design::ops::shared::Joint,
-    id: u64,
-    name: &str,
+fn coordinate(joint: &Joint, freedom: Freedom) -> Option<(CodecName, f64)> {
+    let name = match freedom {
+        Freedom::Turn => "angle",
+        Freedom::Slide => "distance",
+    };
+    let name = CodecName::new(&cadmpeg_ir::codec_id!("solidcraft"), name)?;
+    let value = match joint.native_options.get(&name)? {
+        NativeOption::Angle(Dimension::Literal(angle)) => angle.get(),
+        NativeOption::Length(Dimension::Literal(length)) => length.get(),
+        _ => return None,
+    };
+    Some((name, value))
+}
+
+/// The joint origin of `connector`, a frame on an occurrence.
+pub(super) fn joint_origin(
+    connector: &JointConnector,
     plan: &AssemblyPlan,
-) -> Result<Value, cadmpeg_core::CodecError> {
-    use cadmpeg_ir::design::construction::{FrameAxis, InputReference};
-    use cadmpeg_ir::design::ops::shared::{JointConnector, JointKind, JointMotion};
-    use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
-    let fail = || cadmpeg_core::CodecError::NotImplemented("unsupported joint".into());
-    let JointKind::Motion {
-        motion,
-        axes,
-        limits,
-        drives,
-        offset,
-    } = &joint.kind
+) -> Result<Value, &'static str> {
+    let (path, frame) = connector
+        .component_frame()
+        .ok_or("has a connector without a frame, which has no snap")?;
+    let Some(StepRef::Occurrence(component)) = path
+        .and_then(|path| path.0.last())
+        .map(|step| &step.occurrence)
     else {
-        return Err(fail());
+        return Err("has a connector on no occurrence, which has no snap");
     };
-    if axes.is_some() || !limits.is_empty() || !drives.is_empty() {
-        return Err(fail());
-    }
-    let kind = match motion {
-        JointMotion::Rigid => "rigid",
-        JointMotion::Ball => "ball",
-        JointMotion::Revolute { axis: FrameAxis::Z } => "revolute",
-        JointMotion::Slider { axis: FrameAxis::Z } => "slider",
-        JointMotion::Cylindrical { axis: FrameAxis::Z } => "cylindrical",
-        _ => return Err(fail()),
-    };
-    let length = |v: &Option<
-        cadmpeg_ir::design::dimension::Dimension<cadmpeg_ir::scalar::Length>,
-    >| match v {
-        None => Ok(0.0),
-        Some(cadmpeg_ir::design::dimension::Dimension::Literal(v)) => Ok(v.get()),
-        _ => Err(fail()),
-    };
-    let angle = match &offset.angle {
-        None => 0.0,
-        Some(cadmpeg_ir::design::dimension::Dimension::Literal(v)) => v.get(),
-        _ => return Err(fail()),
-    };
-    let connector = |connector: &JointConnector| -> Result<Value, cadmpeg_core::CodecError> {
-        let JointConnector::Frame(frame) = connector else {
-            return Err(fail());
-        };
-        let resolved = frame.resolved.as_ref().ok_or_else(fail)?;
-        let occurrence = frame
-            .inputs
-            .iter()
-            .find_map(|input| {
-                let Some(InputReference::Picks(selection)) = &input.reference else {
-                    return None;
-                };
-                let Picks::Named(picks) = &selection.picks else {
-                    return None;
-                };
-                picks.as_slice().iter().find_map(|pick| {
-                    let Some(PickContext::Occurrence(path)) = &pick.context else {
-                        return None;
-                    };
-                    let StepRef::Occurrence(id) = &path.0.last()?.occurrence else {
-                        return None;
-                    };
-                    plan.occurrences.get(id).copied()
-                })
-            })
-            .ok_or_else(fail)?;
-        let o = resolved.origin.get();
-        let x = cadmpeg_ir::math::Vector3::from(resolved.x_axis);
-        let z = cadmpeg_ir::math::Vector3::from(resolved.z_axis);
-        Ok(
-            json!({"occurrence": occurrence, "snap": {"type": "frame", "origin": [o.x,o.y,o.z], "x": [x.x,x.y,x.z], "z": [z.x,z.y,z.z]}}),
-        )
-    };
+    let occurrence = plan
+        .occurrences
+        .get(component)
+        .ok_or("names an occurrence that has no record")?;
+    let rows = frame.affine_rows();
+    let [x, z, origin] = [0, 2, 3].map(|column| rows.map(|row| row[column]));
     Ok(
-        json!({"id": id, "name": name, "kind": kind, "a": connector(&joint.connectors[0])?, "b": connector(&joint.connectors[1])?, "offset_xy": [length(&offset.x)?, length(&offset.y)?], "offset": length(&offset.z)?, "angle": angle, "flip": matches!(joint.alignment, Some(cadmpeg_ir::design::ops::shared::Alignment::Aligned))}),
+        json!({"occurrence": occurrence, "snap": {"type": "frame", "origin": origin, "x": x, "z": z}}),
     )
 }
 
-pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) -> Value {
+pub(super) fn joint_record(
+    joint: &Joint,
+    id: u64,
+    name: &str,
+    plan: &AssemblyPlan,
+    placement: impl Fn(&OccurrenceId) -> Option<Transform>,
+) -> Result<(Value, Option<LossNote>), CodecError> {
+    use cadmpeg_ir::design::ops::shared::{JointKind, JointMotion};
+    let refuse =
+        |reason: &str| CodecError::NotImplemented(format!("joint {name} {reason} in SolidCraft"));
+    let connector = |connector: &JointConnector| joint_origin(connector, plan).map_err(&refuse);
+    let [a, b] = [&joint.connectors[0], &joint.connectors[1]].map(connector);
+    let flip = joint.opposed(&placement) != Some(true);
+    let mut record = json!({"id": id, "name": name, "a": a?, "b": b?, "flip": flip});
+    let mut unwritten = joint.native_options.clone();
+    let mut unwritten_limits = 0_usize;
+    match &joint.kind {
+        JointKind::Parallel => record["kind"] = json!("parallel"),
+        JointKind::Perpendicular => record["kind"] = json!("perpendicular"),
+        JointKind::Angle {
+            angle: Some(Dimension::Literal(angle)),
+            limits: None,
+        } => {
+            record["kind"] = json!("angle");
+            record["angle"] = json!(angle.get());
+        }
+        JointKind::Angle { .. } => {
+            return Err(refuse(
+                "has a limited, bound, or unread angle, which has no record",
+            ));
+        }
+        JointKind::Motion {
+            motion,
+            axes,
+            limits,
+            drives,
+            offset,
+        } => {
+            if axes.is_some() {
+                return Err(refuse(
+                    "moves along axes of a frame of its own, which has no record",
+                ));
+            }
+            if !drives.is_empty() {
+                return Err(refuse("has a drive, which has no record"));
+            }
+            let (kind, freedoms): (_, &[Freedom]) = match motion {
+                JointMotion::Rigid => ("rigid", &[]),
+                JointMotion::Ball => ("ball", &[]),
+                JointMotion::Revolute { axis: FrameAxis::Z } => ("revolute", &[Freedom::Turn]),
+                JointMotion::Slider { axis: FrameAxis::Z } => ("slider", &[Freedom::Slide]),
+                JointMotion::Cylindrical { axis: FrameAxis::Z } => {
+                    ("cylindrical", &[Freedom::Turn, Freedom::Slide])
+                }
+                _ => return Err(refuse("has a motion that has no record")),
+            };
+            let bound = || refuse("has a displacement that a parameter gives, which has no record");
+            let length = |v: &Option<Dimension<Length>>| match v {
+                None => Ok(0.0),
+                Some(Dimension::Literal(v)) => Ok(v.get()),
+                _ => Err(bound()),
+            };
+            let along = length(&offset.z)?;
+            let angle = match &offset.angle {
+                None if joint.half_turned(&placement) => std::f64::consts::PI,
+                None => 0.0,
+                Some(Dimension::Literal(v)) => v.get(),
+                _ => return Err(bound()),
+            };
+            let mut ranges = BTreeMap::new();
+            for limit in limits {
+                match limit_record(limit, along, angle) {
+                    Some((freedom, range)) if freedoms.contains(&freedom) => {
+                        ranges.insert(freedom, range);
+                    }
+                    _ => unwritten_limits += 1,
+                }
+            }
+            let limits: Vec<_> = freedoms
+                .iter()
+                .map(|freedom| ranges.remove(freedom).unwrap_or(Value::Null))
+                .collect();
+            record["kind"] = json!(kind);
+            record["offset_xy"] = json!([length(&offset.x)?, length(&offset.y)?]);
+            record["offset"] = json!(along);
+            record["angle"] = json!(angle);
+            if !freedoms.is_empty() {
+                record["limits"] = json!(limits);
+                let values = freedoms.iter().map(|freedom| coordinate(joint, *freedom));
+                if let Some(values) = values.collect::<Option<Vec<_>>>() {
+                    let (names, values): (Vec<_>, Vec<_>) = values.into_iter().unzip();
+                    record["values"] = json!(values);
+                    unwritten.retain(|option, _| !names.contains(option));
+                }
+            }
+        }
+        _ => return Err(refuse("is of a kind that has no record")),
+    }
+    let loss = (!unwritten.is_empty() || unwritten_limits > 0).then(|| {
+        let mut omitted: Vec<_> = unwritten.keys().map(CodecName::to_string).collect();
+        if unwritten_limits > 0 {
+            omitted.push(format!("{unwritten_limits} limits"));
+        }
+        SolidcraftLossCode::WriterJointOptionOmitted.note(format!(
+            "The writer omits {} of joint {name}. No joint record states them.",
+            omitted.join(", ")
+        ))
+    });
+    Ok((record, loss))
+}
+
+/// The looks that the document states, and what stays behind.
+pub(super) struct Appearances {
+    pub record: Value,
+    pub loss: Option<LossNote>,
+    pub coverage: ArenaDisposition,
+}
+
+/// The looks of the bodies that `lineage` names, and of the faces that the
+/// name table names after a feature that `lineage` holds.
+pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
     let display = DisplayIndex::of(ir);
-    let mut looks = Map::new();
-    for (id, name) in bodies {
-        let Some(look) = display.look(id) else {
-            continue;
-        };
-        let Some(color) = look.color else { continue };
-        let channels = [color.r.get(), color.g.get(), color.b.get()]
-            .map(|c| cadmpeg_core::convert::truncate_f64_to_u8((c * 255.0).round()));
-        let [Some(r), Some(g), Some(b)] = channels else {
-            continue;
-        };
-        let appearance = look
+    let look_record = |look: &Look<'_>| {
+        let color = look.color?;
+        let [r, g, b, _] = color.to_rgba8();
+        let name = look
             .appearance
             .and_then(|appearance| appearance.name.as_deref())
             .unwrap_or("Custom");
-        looks.insert(
-            name.clone(),
-            json!({"name": appearance, "color": [r, g, b], "opacity": color.a.get()}),
-        );
+        Some(json!({"name": name, "color": [r, g, b], "opacity": color.a.get()}))
+    };
+    let mut omitted = Vec::new();
+    // Whether the written look of the record says all that is bound to it.
+    let says_all = |bindings: &[&AppearanceBinding]| match bindings {
+        [] => true,
+        [only] => display.shows(only) && only.channels.is_empty() && only.visible.is_none(),
+        _ => false,
+    };
+    let mut bindings = 0;
+    let mut complete = true;
+    let mut bodies = Map::new();
+    for body in &ir.geometry.bodies {
+        let bound = display.bindings(&body.id);
+        bindings += bound.len();
+        complete &= says_all(bound);
+        let Some(look) = display.look(&body.id).and_then(|look| look_record(&look)) else {
+            continue;
+        };
+        match lineage.body_ids.get(&body.id) {
+            Some(name) => {
+                bodies.insert(name.clone(), look);
+            }
+            None => omitted.push(body.id.as_str()),
+        }
     }
-    json!({"bodies": looks})
+    let records = TopologyRecords::new(&ir.geometry);
+    let mut faces = Vec::new();
+    for face in &ir.geometry.faces {
+        let bound = display.bindings(&face.id);
+        bindings += bound.len();
+        complete &= says_all(bound);
+        let Some(look) = display.stated(&face.id).and_then(|look| look_record(&look)) else {
+            continue;
+        };
+        match named_face(ir, lineage, &records, face) {
+            Some(named) => faces.push(
+                json!({"body": named.body, "point": named.point, "name": named.name, "look": look}),
+            ),
+            None => omitted.push(face.id.as_str()),
+        }
+    }
+    let mut record = json!({"bodies": bodies});
+    if !faces.is_empty() {
+        record["faces"] = json!(faces);
+    }
+    let used: BTreeSet<_> = (ir.model.appearance_bindings.iter())
+        .map(|binding| &binding.appearance)
+        .collect();
+    complete &= bindings == ir.model.appearance_bindings.len()
+        && ir.model.appearances.iter().all(|look| {
+            used.contains(&look.id)
+                && look.properties.is_empty()
+                && look.textures.is_empty()
+                && look.physical_token.is_none()
+        });
+    let loss = omitted.first().map(|first| {
+        SolidcraftLossCode::WriterLookOmitted.note(format!(
+            "The writer omits the looks of {} bodies and faces, {first} first. No written feature names them.",
+            omitted.len()
+        ))
+    });
+    let coverage = match &loss {
+        _ if !complete => ArenaDisposition::Omitted,
+        Some(_) => ArenaDisposition::Reported,
+        None => ArenaDisposition::Written,
+    };
+    Appearances {
+        record,
+        loss,
+        coverage,
+    }
+}
+
+fn named_face(
+    ir: &CadIr,
+    lineage: &Lineage,
+    records: &TopologyRecords<'_>,
+    face: &Face,
+) -> Option<ResolvedFace> {
+    let entry = ir
+        .design
+        .names
+        .entries()
+        .get(&EntityRef::Face(face.id.clone()))?;
+    let mut pick = Picked::new(PickTarget::Entity(entry.name.clone()?));
+    let surface = records.surfaces(face.surface.as_str())?;
+    pick.witness = Some(Witness::of_face(face, &surface.geometry));
+    super::references::resolve_face(ir, lineage, &pick, None).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::appearance::AppearanceTarget;
-    use cadmpeg_ir::topology::Color;
+    use cadmpeg_ir::design::ops::shared::JointKind;
+    use cadmpeg_ir::products::Occurrence;
+    use cadmpeg_ir::ExternalDocument;
 
     fn assembly_ir() -> CadIr {
+        displaced_ir(false, [0.0, 0.0], 0.0, 0.0)
+    }
+
+    fn displaced_ir(flip: bool, offset_xy: [f64; 2], offset: f64, angle: f64) -> CadIr {
         crate::test_support::design_ir(&json!({
             "format": "solidcraft/87", "name": "Assembly", "units": "mm",
             "params": [], "features": [],
@@ -541,10 +746,78 @@ mod tests {
             ],
             "assembly": {"joints": [{
                 "id": 1, "name": "Joint", "kind": "rigid",
+                "flip": flip, "offset_xy": offset_xy, "offset": offset, "angle": angle,
                 "a": {"occurrence": 1, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}},
                 "b": {"occurrence": 2, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}
             }]}
         }))
+    }
+
+    fn joint_of(ir: &CadIr) -> Result<Value, CodecError> {
+        joint_placed(ir, |_| Some(Transform::identity()))
+    }
+
+    fn joint_placed(
+        ir: &CadIr,
+        placement: impl Fn(&OccurrenceId) -> Option<Transform>,
+    ) -> Result<Value, CodecError> {
+        let plan = AssemblyPlan::build(ir).unwrap();
+        let [feature] = ir.design.features.as_slice() else {
+            panic!("one feature")
+        };
+        let FeatureOperation::Joint(joint) = &feature.definition.operation else {
+            panic!("a joint")
+        };
+        joint_record(joint, 1, "Joint", &plan, placement).map(|(record, _)| record)
+    }
+
+    #[test]
+    fn a_joint_without_a_stated_sense_takes_it_from_the_placed_parts() {
+        use std::f64::consts::PI;
+
+        let mut ir = assembly_ir();
+        let FeatureOperation::Joint(joint) = &mut ir.design.features[0].definition.operation else {
+            panic!("a joint")
+        };
+        joint.alignment = None;
+        let JointKind::Motion { offset, .. } = &mut joint.kind else {
+            panic!("a motion")
+        };
+        offset.angle = None;
+        for ([x, y, z], flip, angle) in [
+            ([1.0, 1.0, 1.0], true, 0.0),
+            ([1.0, -1.0, -1.0], false, 0.0),
+            ([-1.0, 1.0, -1.0], false, PI),
+            ([-1.0, -1.0, 1.0], true, PI),
+        ] {
+            let record = joint_placed(&ir, |id| {
+                if id.as_str().ends_with("#1") {
+                    return Some(Transform::identity());
+                }
+                Transform::affine([[x, 0.0, 0.0, 0.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0]])
+            })
+            .unwrap();
+            assert_eq!(record["flip"], flip, "{record}");
+            assert_eq!(record["angle"], angle, "{record}");
+        }
+    }
+
+    #[test]
+    fn a_joint_side_without_a_resolved_frame_is_written_from_its_steps() {
+        use cadmpeg_ir::design::ops::shared::JointConnector;
+
+        let mut ir = assembly_ir();
+        let stated = joint_of(&ir).unwrap();
+        let FeatureOperation::Joint(joint) = &mut ir.design.features[0].definition.operation else {
+            panic!("a joint")
+        };
+        for connector in &mut joint.connectors {
+            let JointConnector::Frame(frame) = connector else {
+                panic!("a frame")
+            };
+            frame.resolved = None;
+        }
+        assert_eq!(joint_of(&ir).unwrap(), stated);
     }
 
     #[test]
@@ -575,21 +848,59 @@ mod tests {
         assert_ne!(plan.components[&component], 0);
     }
 
+    /// Only external documents that no occurrence places and that hold no body
+    /// leave a part one part.
     #[test]
-    fn suppressed_occurrence_leaves_the_shared_component() {
-        let mut ir = assembly_ir();
-        ir.model.occurrences[0].suppressed = Some(true);
-        ir.model.occurrences[0].visible = Some(false);
-        let plan = AssemblyPlan::build(&ir).unwrap();
-        assert_eq!(
-            plan.omitted_occurrences,
-            BTreeSet::from([ir.model.occurrences[0].id.clone()])
+    fn a_placed_or_an_embedded_definition_makes_a_part_an_assembly() {
+        let is_part = |ir: &CadIr| AssemblyPlan::build(ir).unwrap().is_part(ir);
+        let definition = |storage| {
+            ProductDefinition::new("test:model:definition#other".try_into().unwrap(), storage)
+        };
+        let assembly = assembly_ir();
+        assert!(!is_part(&assembly));
+        let mut part = assembly.clone();
+        part.model.occurrences.clear();
+        part.model
+            .product_definitions
+            .retain(ProductDefinition::is_root);
+        part.model.product_definitions[0].occurrences.clear();
+        assert!(is_part(&part));
+        let mut embedded = part.clone();
+        let mut external = part;
+        embedded
+            .model
+            .product_definitions
+            .push(definition(Storage::Embedded));
+        assert!(!is_part(&embedded));
+        let source = definition(Storage::External(ExternalDocument::default()));
+        let placed = Occurrence::new(
+            "test:model:occurrence#other".try_into().unwrap(),
+            source.id.clone(),
+            Some(cadmpeg_ir::transform::Transform::default()),
         );
-        assert!(plan.omitted_components.is_empty());
-        assert_eq!(plan.component_records.len(), 1);
-        assert_eq!(plan.occurrence_records.len(), 1);
-        assert!(plan.hidden_occurrences.is_empty());
-        assert!(!plan.occurrences.contains_key(&ir.model.occurrences[0].id));
+        external.model.product_definitions.push(source);
+        assert!(is_part(&external));
+        let mut with_body = external.clone();
+        let source = with_body.model.product_definitions.last_mut().unwrap();
+        source
+            .bodies
+            .push("test:model:body#other".try_into().unwrap());
+        assert!(!is_part(&with_body));
+        let mut with_feature = external.clone();
+        let mut features = cadmpeg_test_support::design::cube_with_extrusion()
+            .design
+            .features;
+        assert!(features.iter().all(|feature| feature.component.is_none()));
+        with_feature.design.features.clone_from(&features);
+        assert!(is_part(&with_feature));
+        features[0].component = Some("test:model:definition#other".try_into().unwrap());
+        with_feature.design.features = features;
+        assert!(!is_part(&with_feature));
+        external.model.product_definitions[0]
+            .occurrences
+            .push(placed.id.clone());
+        external.model.occurrences.push(placed);
+        assert!(!is_part(&external));
     }
 
     #[test]
@@ -613,55 +924,9 @@ mod tests {
         ir.model.occurrences.pop();
         occurrence.suppressed = Some(true);
         ir.model.occurrences.push(occurrence);
-        let Err(cadmpeg_core::CodecError::NotImplemented(reason)) = AssemblyPlan::build(&ir) else {
+        let Err(CodecError::NotImplemented(reason)) = AssemblyPlan::build(&ir) else {
             panic!("a suppressed root occurrence is refused");
         };
         assert_eq!(reason, "unsupported occurrence state");
-    }
-
-    #[test]
-    fn refuses_overridden_occurrences_and_maps_hidden_paths() {
-        let mut ir = assembly_ir();
-        ir.model.occurrences[0].visible = Some(false);
-        let plan = AssemblyPlan::build(&ir).unwrap();
-        assert_eq!(plan.hidden_occurrences, [vec![1]]);
-
-        let mut ir = assembly_ir();
-        ir.model.occurrences[0]
-            .overrides
-            .push(cadmpeg_ir::products::NestedOverride {
-                path: cadmpeg_ir::design::selection::OccurrencePath(Vec::new()),
-                transform: None,
-                suppressed: None,
-                visible: None,
-                representation: None,
-            });
-        assert!(matches!(
-            AssemblyPlan::build(&ir),
-            Err(cadmpeg_core::CodecError::NotImplemented(_))
-        ));
-    }
-
-    #[test]
-    fn writes_body_color_and_opacity() {
-        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let body = ir.geometry.bodies[0].id.clone();
-        ir.geometry.bodies[0].color = None;
-        cadmpeg_test_support::appearance::bind_color(
-            &mut ir,
-            AppearanceTarget::Body(body.clone()),
-            "Red",
-            Color::new(1.0, 0.0, 0.5, 0.75),
-        );
-        let bodies = BTreeMap::from([(body, "Body1".into())]);
-        assert_eq!(
-            body_appearances(&ir, &bodies),
-            json!({"bodies": {"Body1": {"name": "Red", "color": [255, 0, 128], "opacity": 0.75}}})
-        );
-        ir.geometry.bodies[0].color = Color::new(0.0, 0.0, 1.0, 1.0);
-        assert_eq!(
-            body_appearances(&ir, &bodies),
-            json!({"bodies": {"Body1": {"name": "Custom", "color": [0, 0, 255], "opacity": 1.0}}})
-        );
     }
 }

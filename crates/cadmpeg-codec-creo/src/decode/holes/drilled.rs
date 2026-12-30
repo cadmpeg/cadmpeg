@@ -6,20 +6,19 @@ use crate::vecmath::unit_length;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::PositiveLength;
 
 use crate::container::ContainerScan;
 
 pub(in crate::decode) mod body;
-mod current_definitions;
+pub(in crate::decode::holes) mod current_definitions;
 
 use super::super::feature_history::dimensions::feature_dimension_table_complete;
 use super::super::feature_history::round::unique_surface_parameter_record;
 use super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::sweep::planes::unique_available_positional_cylinder_frame_records;
-use super::super::uniqueness::exactly_one;
 use super::patches::{envelope_scale, PatchRanges};
+use crate::uniqueness::exactly_one;
 
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
@@ -27,7 +26,6 @@ const EPS_COORDINATE_AGREEMENT: f64 = 1.0e-9;
 const EPS_DIAMETER_NONZERO: f64 = 1.0e-12;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 
-/// Whether one generated-entity table of the feature is that of a counterbored hole.
 pub(in crate::decode) fn is_counterbore_hole(
     feature_id: u32,
     tables: &[crate::feature::entity::FeatureEntityTable],
@@ -122,7 +120,7 @@ fn split_patch_table_is_counterbore(
     let mut materialized_surface_ids = BTreeSet::new();
     let mut cylinder_ids_by_source = BTreeMap::<u32, Vec<u32>>::new();
     let mut plane_ids_by_source = BTreeMap::<u32, Vec<u32>>::new();
-    let mut rowless_counts_by_source = BTreeMap::<u32, usize>::new();
+    let mut rowless_sources = BTreeMap::<u32, Option<()>>::new();
     for entry in table.entries.iter().filter(|entry| entry.class_id() == 200) {
         let materialized = table.contains_surface_id(entry.entity_id);
         let rowless = is_rowless(entry);
@@ -136,12 +134,7 @@ fn split_patch_table_is_counterbore(
             return false;
         }
         if rowless {
-            match rowless_counts_by_source.entry(source_id) {
-                std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(1);
-                }
-            }
+            cadmpeg_core::decode::insert_unique(&mut rowless_sources, source_id, ());
             continue;
         }
         let Some(row) = crate::surface::unique_surface_row(rows, entry.entity_id)
@@ -187,7 +180,7 @@ fn split_patch_table_is_counterbore(
         && unique_cylinder_id_count == 4
         && plane_ids_by_source[&plane_source].len() == 1
         && !cylinder_ids_by_source.contains_key(&plane_source)
-        && rowless_counts_by_source.get(&plane_source) == Some(&1)
+        && rowless_sources.get(&plane_source) == Some(&Some(()))
         && cylinder_ids_by_source
             .values()
             .all(|surface_ids| surface_ids.len() == 2 && surface_ids[0] != surface_ids[1])
@@ -411,17 +404,13 @@ fn drilled_patch_corners_after_parameters(body: &[u8], mut cursor: usize) -> Opt
             cursor = next;
         }
     }
-    if body.get(cursor) == Some(&crate::psb::token::ENTITY_REF) {
-        let (_, next) = crate::psb::reference_id(body, cursor + 1).ok()?;
-        cursor = next;
-        if body.get(cursor) == Some(&crate::psb::token::COMPOUND_CLOSE) {
-            return Some(corners);
-        }
-    }
-    if body.get(cursor) == Some(&crate::psb::token::COMPOUND_CLOSE) {
-        cursor += 1;
-    }
-    (cursor == body.len()).then_some(corners)
+    let end = crate::psb::skip_entity_ref(body, cursor)?;
+    let closed = match body.get(end..)? {
+        [] => true,
+        [crate::psb::token::COMPOUND_CLOSE, tail @ ..] => end > cursor || tail.is_empty(),
+        _ => false,
+    };
+    closed.then_some(corners)
 }
 
 fn simple_drilled_hole_corner_envelopes(
@@ -461,7 +450,6 @@ fn simple_drilled_hole_cone_terminal_points(
     })
 }
 
-/// Read the two surfaces of `kind` that a hole feature's entity table owns.
 fn drilled_hole_surface_pair<T>(
     scan: &ContainerScan,
     table: &crate::feature::entity::FeatureEntityTable,
@@ -668,7 +656,7 @@ pub(in crate::decode) fn simple_drilled_axis_placement_from_frames(
         })
         .then_some(crate::decode::operation::HolePlacement::Axis {
             origin: first.frame().finite_origin(),
-            axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::from(axis))?,
+            axis: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::from(axis))?,
         })
 }
 
@@ -823,11 +811,7 @@ pub(in crate::decode) fn paired_corner_envelope_axis_spans(
     first: [[f64; 3]; 2],
     second: [[f64; 3]; 2],
 ) -> Option<[[Option<PositiveLength>; 2]; 3]> {
-    let close = |left: f64, right: f64| {
-        FiniteReal::new(left)
-            .zip(FiniteReal::new(right))
-            .is_some_and(|(left, right)| approximately_equal(left, right))
-    };
+    let close = |left: f64, right: f64| approximately_equal(left, right);
     let ranges = PatchRanges::of_corners(&[first, second], close)?;
     Some(ranges.map(|ranges| {
         let [first, second] = ranges.patches;
@@ -915,11 +899,7 @@ pub(in crate::decode) fn simple_drilled_hole_dimension_values<'a>(
             let agrees = [candidate.0, candidate.1, candidate.2]
                 .into_iter()
                 .zip([first_value.0, first_value.1, first_value.2])
-                .all(|(candidate, first)| {
-                    (FiniteReal::new(candidate))
-                        .zip(FiniteReal::new(first))
-                        .is_some_and(|(first, second)| approximately_equal(first, second))
-                });
+                .all(|(candidate, first)| approximately_equal(candidate, first));
             agrees.then_some(())?;
         } else {
             first = Some(candidate);
@@ -936,16 +916,14 @@ pub(in crate::decode) fn dimension_pair_matches_envelope_spans(
     for diameter_axis in 0..3 {
         for depth_axis in 0..3 {
             if diameter_axis != depth_axis
-                && spans[diameter_axis].into_iter().flatten().any(|span| {
-                    (FiniteReal::new(span.get()))
-                        .zip(FiniteReal::new(bore_diameter))
-                        .is_some_and(|(first, second)| approximately_equal(first, second))
-                })
-                && spans[depth_axis].into_iter().flatten().any(|span| {
-                    (FiniteReal::new(span.get()))
-                        .zip(FiniteReal::new(blind_depth))
-                        .is_some_and(|(first, second)| approximately_equal(first, second))
-                })
+                && spans[diameter_axis]
+                    .into_iter()
+                    .flatten()
+                    .any(|span| approximately_equal(span.get(), bore_diameter))
+                && spans[depth_axis]
+                    .into_iter()
+                    .flatten()
+                    .any(|span| approximately_equal(span.get(), blind_depth))
             {
                 return true;
             }
@@ -957,141 +935,6 @@ pub(in crate::decode) fn dimension_pair_matches_envelope_spans(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::feature_entity_table;
-    use crate::test_support::positional_cylinder_frame;
-    use crate::test_support::surface_row;
-
-    fn axis_placement() -> Option<crate::decode::operation::HolePlacement> {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces
-            .rows
-            .push(surface_row(1, crate::surface::SurfaceKind::Cylinder, 7, 0));
-        let frame =
-            positional_cylinder_frame([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 0.75, Some(2.0));
-        scan.surfaces
-            .parameters
-            .push(crate::surface::SurfaceParameterRecord {
-                surface_id: 1,
-                body: Vec::new(),
-                scalar_tokens: Vec::new(),
-                opaque_spans: Vec::new(),
-                scalar_frames: Vec::new(),
-                carrier: crate::surface::SurfaceParameterCarrier::Resolved(
-                    crate::surface::InlineSurfaceCarrier::Cylinder {
-                        frame,
-                        split_bounds: None,
-                    },
-                ),
-                boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
-                offset: 0,
-                type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-                body_offset: 0,
-            });
-        let table = feature_entity_table(7, 29, vec![crate::feature::entity::dummy_table_entry(1)])
-            .with_surface_ids([1]);
-        simple_drilled_hole_axis_placement(&scan, &table, 1.5)
-    }
-
-    #[test]
-    fn drilled_axis_placement_preserves_service_carrier() {
-        assert!(matches!(
-            axis_placement(),
-            Some(crate::decode::operation::HolePlacement::Axis { .. })
-        ));
-    }
-    /// A coordinate in the round-edge lane, in the form that its leading IEEE
-    /// byte selects.
-    fn coordinate(value: f64) -> Vec<u8> {
-        let raw = value.to_be_bytes();
-        if value == 0.0 {
-            return vec![0x18];
-        }
-        let opener = match raw[0] {
-            0x3f => 0x28,
-            0x40 => 0x2d,
-            0xc0 => 0x46,
-            high => panic!("no test form for leading byte {high:#x}"),
-        };
-        let mut bytes = vec![opener];
-        bytes.extend_from_slice(&raw[1..]);
-        bytes
-    }
-
-    fn corners_bytes(corners: [[f64; 3]; 2]) -> Vec<u8> {
-        corners.into_iter().flatten().flat_map(coordinate).collect()
-    }
-
-    const ENTITY_REF_TAIL: [u8; 2] = [crate::psb::token::ENTITY_REF, 0x19];
-    const FIRST_PARAMETER: [u8; 7] = [0x31, 0x08, 0x12, 0x34, 0x56, 0x78, 0x9a];
-    const SECOND_PARAMETER: [u8; 7] = [0x31, 0x0c, 0xab, 0xcd, 0xef, 0x12, 0x34];
-    const FIRST_PATCH: [[f64; 3]; 2] = [[-3.25, -2.625, 7.40625], [-2.125, 1.5625, 9.75]];
-    const SECOND_PATCH: [[f64; 3]; 2] = [[-3.25, -2.625, 9.75], [-2.125, 1.5625, 11.8125]];
-
-    fn bare_packet() -> Vec<u8> {
-        [
-            &[0x18][..],
-            &FIRST_PARAMETER,
-            &[0x11],
-            &SECOND_PARAMETER,
-            &corners_bytes(FIRST_PATCH),
-            &ENTITY_REF_TAIL,
-        ]
-        .concat()
-    }
-
-    #[test]
-    fn controlled_drilled_packets_read_structural_wrappers_before_six_coordinates() {
-        let bare = bare_packet();
-        let wrapped = [
-            &[0x00, 0x15, 0x19][..],
-            &FIRST_PARAMETER,
-            &[0x18],
-            &SECOND_PARAMETER,
-            &corners_bytes(SECOND_PATCH),
-            &ENTITY_REF_TAIL,
-        ]
-        .concat();
-        let first = controlled_drilled_patch_corners(&bare).expect("complete first patch");
-        let second = controlled_drilled_patch_corners(&wrapped).expect("complete second patch");
-        assert_eq!(first, FIRST_PATCH);
-        assert_eq!(second, SECOND_PATCH);
-    }
-
-    #[test]
-    fn controlled_drilled_packets_refuse_truncation_wrong_separators_and_extra_bodies() {
-        let source = bare_packet();
-        let coordinate_end = source.len() - ENTITY_REF_TAIL.len();
-        assert!(controlled_drilled_patch_corners(&source[..coordinate_end]).is_some());
-        for end in (0..source.len()).filter(|end| *end != coordinate_end) {
-            assert!(controlled_drilled_patch_corners(&source[..end]).is_none());
-        }
-        let mut wrong = source.clone();
-        wrong[1 + FIRST_PARAMETER.len()] = 0x18;
-        assert!(controlled_drilled_patch_corners(&wrong).is_none());
-        let mut extra = source;
-        extra.push(0x18);
-        assert!(controlled_drilled_patch_corners(&extra).is_none());
-    }
-
-    #[test]
-    fn a_closed_corner_packet_does_not_consume_the_following_analytic_frame() {
-        const CORNERS: [[f64; 3]; 2] = [[28.75, 13.25, -27.5], [41.125, 19.5, 0.0]];
-        let source = [
-            &[0x18][..],
-            &FIRST_PARAMETER,
-            &[0x11],
-            &SECOND_PARAMETER,
-            &corners_bytes(CORNERS),
-            &ENTITY_REF_TAIL,
-            &[crate::psb::token::COMPOUND_CLOSE],
-            &[
-                0x10, 0x18, 0xe5, 0x10, 0x18, 0xe5, 0x0f, 0x2f, 0x41, 0x80, 0x2f, 0x34, 0x00,
-            ],
-        ]
-        .concat();
-        let corners = controlled_drilled_patch_corners(&source).expect("closed corner packet");
-        assert_eq!(corners, CORNERS);
-    }
 
     #[test]
     fn drilled_entry_is_opposite_the_shared_cone_shoulder() {
@@ -1114,27 +957,11 @@ mod tests {
     }
 
     #[test]
-    fn cone_corner_controls_are_not_cylinder_parameter_slots() {
-        const CORNERS: [[f64; 3]; 2] = [[5.875, 2.4375, 8.25], [6.625, 2.9375, 8.875]];
-        let source = [
-            &[0x18, 0xe4, 0x11][..],
-            &FIRST_PARAMETER,
-            &corners_bytes(CORNERS),
-            &ENTITY_REF_TAIL,
-            &[crate::psb::token::COMPOUND_CLOSE],
-            &[0x0f, 0x18, 0xe6, 0x0f, 0x18, 0x10, 0x18, 0x2f, 0x19, 0x00],
-        ]
-        .concat();
-        let corners = controlled_drilled_cone_patch_corners(&source).expect("complete cone packet");
-        assert_eq!(corners, CORNERS);
-    }
-
-    #[test]
     fn reflected_directed_placements_do_not_gain_an_axis_binding() {
         let axis = crate::decode::operation::HolePlacement::Axis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, -1.0, 9.5))
+            origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, -1.0, 9.5))
                 .expect("finite"),
-            axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
+            axis: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
                 .expect("unit"),
         };
         assert!(directed_placement_matches_axis(

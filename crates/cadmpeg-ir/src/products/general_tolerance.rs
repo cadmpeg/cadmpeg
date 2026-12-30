@@ -13,9 +13,12 @@ use crate::pmi::PmiQuantity;
 
 /// The tolerance of a dimension that states `Tolerance::General`: one rule
 /// in force for lengths and one for angles.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct GeneralTolerance {
     /// The rule for lengths, radii, and diameters.
     #[serde(
@@ -71,6 +74,9 @@ impl GeneralTolerance {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum LinearGeneral {
     /// ISO 2768-1 table 1 applied to every length, radius, and diameter: the
     /// symmetric deviation by the class and the nominal size's range.
@@ -95,6 +101,9 @@ pub enum LinearGeneral {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum AngularGeneral {
     /// The deviations by the dimension's `decimals`, the key the rule looks
     /// a dimension up by.
@@ -111,6 +120,7 @@ pub enum AngularGeneral {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum LinearGeneralClass {
     /// Class f.
     Fine,
@@ -136,6 +146,5 @@ impl LinearGeneralClass {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_linear, LinearGeneral, "linear");
 cadmpeg_core::named_optional_field!(deserialize_angular, AngularGeneral, "angular");

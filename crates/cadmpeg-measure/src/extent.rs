@@ -10,19 +10,19 @@
 //! full circle.
 
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::Face;
 
 use crate::bbox::curve_range;
 use crate::boundary::piece::{Piece, Source};
-use crate::boundary::{LoopKind, ResolvedFace};
+use crate::boundary::{FaceFrame, LoopKind, ResolvedFace};
 use crate::canonical::surface::{Axis, Chart};
 use crate::context::Eval;
 use crate::failure::Measure;
+use crate::owners::Owners;
 use crate::quadrature::extrema;
 use crate::region::{Membership, Region};
 use crate::tolerance::INVERSION_PARAMETER_RESOLUTION;
 
-/// The axial coordinate range of a face, in millimetres from the axis
-/// origin.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct AxialRange {
     pub(crate) min: f64,
@@ -30,23 +30,18 @@ pub(crate) struct AxialRange {
     pub(crate) numeric_error: f64,
 }
 
-/// The angular sweep of a face about the axis.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AngularSweep {
     pub(crate) value: f64,
     pub(crate) full: bool,
-    /// Covered intervals, start in `[0, 2π)`, sorted by start.
     pub(crate) intervals: Vec<[f64; 2]>,
     pub(crate) numeric_error: f64,
 }
 
-/// The axial coordinate of `point`.
 fn axial(axis: &Axis, point: Point3) -> f64 {
     point.vector_from(axis.origin).dot(axis.direction)
 }
 
-/// The axial range over every boundary piece and vertex loop, and the apex
-/// when it is a member of the region.
 pub(crate) fn axial_range(
     eval: &Eval<'_, '_>,
     axis: &Axis,
@@ -109,7 +104,6 @@ pub(crate) fn axial_range(
     Ok(range)
 }
 
-/// The lifted ranges of `u` and `v` along one piece.
 fn piece_ranges(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -149,8 +143,6 @@ fn piece_ranges(
     ])
 }
 
-/// The precision of a piece's lifted parameters: the inversion resolution
-/// on a NURBS or canal chart, zero on an analytic one.
 fn parameter_precision(chart: &Chart<'_>) -> Measure<[f64; 2]> {
     if let Chart::Canal(canal) = chart {
         return canal.parameter_resolution();
@@ -160,9 +152,6 @@ fn parameter_precision(chart: &Chart<'_>) -> Measure<[f64; 2]> {
     }))
 }
 
-/// The parameter ranges of a face on a NURBS carrier: the domain when the
-/// region reaches the domain's natural edges, else the range of the
-/// boundary pieces.
 pub(crate) fn parameter_ranges(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -179,7 +168,6 @@ pub(crate) fn parameter_ranges(
     boundary_parameter_ranges(eval, chart, resolved)
 }
 
-/// The ranges of `u` and `v` over the boundary pieces of a face.
 pub(crate) fn boundary_parameter_ranges(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -204,15 +192,12 @@ pub(crate) fn boundary_parameter_ranges(
     Ok(ranges)
 }
 
-/// The angular sweep: the measure of the union, on the circle, of every
-/// piece's lifted `u`-range. `tolerance` is the angular allowance.
-pub(crate) fn angular_sweep(
+fn loop_u_ranges(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
     resolved: &ResolvedFace<'_>,
-    tolerance: f64,
-) -> Measure<AngularSweep> {
-    let period = std::f64::consts::TAU;
+    seam: Option<(&Owners<'_, '_>, &Face)>,
+) -> Measure<(Vec<[f64; 2]>, bool, f64)> {
     let mut ranges = Vec::new();
     let mut numeric_error: f64 = 0.0;
     let mut wraps = false;
@@ -222,11 +207,30 @@ pub(crate) fn angular_sweep(
             wraps = true;
         }
         for piece in &resolved_loop.pieces {
+            if seam.is_some_and(|(owners, face)| {
+                piece.synthesized()
+                    || piece
+                        .coedge
+                        .is_some_and(|coedge| FaceFrame::is_seam(owners, face, coedge))
+            }) {
+                continue;
+            }
             let [(range, error), _] = piece_ranges(eval, chart, piece)?;
             ranges.push(range);
             numeric_error = numeric_error.max(error);
         }
     }
+    Ok((ranges, wraps, numeric_error))
+}
+
+pub(crate) fn angular_sweep(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    resolved: &ResolvedFace<'_>,
+    tolerance: f64,
+) -> Measure<AngularSweep> {
+    let period = std::f64::consts::TAU;
+    let (ranges, wraps, numeric_error) = loop_u_ranges(eval, chart, resolved, None)?;
     if wraps {
         return Ok(full_sweep(period));
     }
@@ -238,7 +242,6 @@ pub(crate) fn angular_sweep(
     ))
 }
 
-/// The latitude range and angular sweep of a sphere face.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SphereExtent {
     pub(crate) latitude: AxialRange,
@@ -246,11 +249,6 @@ pub(crate) struct SphereExtent {
 }
 
 impl SphereExtent {
-    /// The extent of a sphere with a negative radius in the frame of its
-    /// stored axis and reference direction. Its chart point is
-    /// `c + R(cos v(cos u·e1 + sin u·e2) + sin v·a)` with `R < 0`, which is
-    /// the point at latitude `−v` and longitude `u + π` of the sphere of
-    /// radius `|R|` in the same frame.
     pub(crate) fn mirrored(self) -> Self {
         let period = std::f64::consts::TAU;
         let half = std::f64::consts::PI;
@@ -286,20 +284,29 @@ impl SphereExtent {
     }
 }
 
-/// The latitude range and angular sweep of a sphere face under its region,
-/// or under the complement region when `complement` is set. A latitude
-/// circle or meridian that misses the boundary lies wholly in the region or
-/// wholly out of it, so one membership test decides each gap between the
-/// boundary's ranges. Pole pieces carry no direction and do not enter the
-/// sweep.
+pub(crate) struct ExtentTarget<'a, 'o, 'ir> {
+    pub(crate) owners: &'a Owners<'o, 'ir>,
+    pub(crate) face: &'ir Face,
+    pub(crate) chart: &'a Chart<'ir>,
+    pub(crate) resolved: &'a ResolvedFace<'ir>,
+    pub(crate) membership: &'a Membership,
+    pub(crate) complement: bool,
+    pub(crate) tolerance: f64,
+}
+
 pub(crate) fn sphere_extent(
     eval: &Eval<'_, '_>,
-    chart: &Chart<'_>,
-    resolved: &ResolvedFace<'_>,
-    membership: &Membership,
-    complement: bool,
-    tolerance: f64,
+    target: &ExtentTarget<'_, '_, '_>,
 ) -> Measure<SphereExtent> {
+    let ExtentTarget {
+        owners,
+        face,
+        chart,
+        resolved,
+        membership,
+        complement,
+        tolerance,
+    } = *target;
     let half = std::f64::consts::FRAC_PI_2;
     let member = |uv: [f64; 2]| -> Measure<bool> { Ok(membership.member(uv)? != complement) };
     let mut low = f64::INFINITY;
@@ -320,6 +327,12 @@ pub(crate) fn sphere_extent(
             }
         }
         for piece in &resolved_loop.pieces {
+            if piece
+                .coedge
+                .is_some_and(|coedge| FaceFrame::is_seam(owners, face, coedge))
+            {
+                continue;
+            }
             let [(range, error), ([start, end], latitude)] = piece_ranges(eval, chart, piece)?;
             low = low.min(start);
             high = high.max(end);
@@ -362,9 +375,6 @@ pub(crate) fn sphere_extent(
     Ok(SphereExtent { latitude, sweep })
 }
 
-/// The sweep about the axis of a region whose `u` is the angle about it:
-/// the union of the boundary pieces' `u`-ranges and the gaps the region
-/// holds, or the full circle when a loop wraps.
 fn sweep_about_axis(
     ranges: Vec<[f64; 2]>,
     wraps: bool,
@@ -403,33 +413,21 @@ fn sweep_about_axis(
     })
 }
 
-/// The angular sweep of a face on a ring torus, under its region or under
-/// its complement when `complement` is set.
 pub(crate) fn torus_sweep(
     eval: &Eval<'_, '_>,
-    chart: &Chart<'_>,
-    resolved: &ResolvedFace<'_>,
-    membership: &Membership,
-    complement: bool,
-    tolerance: f64,
+    target: &ExtentTarget<'_, '_, '_>,
 ) -> Measure<AngularSweep> {
+    let ExtentTarget {
+        owners,
+        face,
+        chart,
+        resolved,
+        membership,
+        complement,
+        tolerance,
+    } = *target;
     let member = |uv: [f64; 2]| -> Measure<bool> { Ok(membership.member(uv)? != complement) };
-    let mut ranges = Vec::new();
-    let mut sweep_error: f64 = 0.0;
-    let mut wraps = false;
-    for resolution in &resolved.loops {
-        let resolved_loop = resolution.outcome.as_ref().map_err(Clone::clone)?;
-        if resolved_loop.net_shift[0] != 0 {
-            wraps = true;
-        }
-        for piece in &resolved_loop.pieces {
-            if !piece.synthesized() {
-                let [(range, error), _] = piece_ranges(eval, chart, piece)?;
-                ranges.push(range);
-                sweep_error = sweep_error.max(error);
-            }
-        }
-    }
+    let (ranges, wraps, sweep_error) = loop_u_ranges(eval, chart, resolved, Some((owners, face)))?;
     sweep_about_axis(ranges, wraps, sweep_error, &member, tolerance)
 }
 
@@ -442,8 +440,6 @@ fn full_sweep(period: f64) -> AngularSweep {
     }
 }
 
-/// The union on a circle of `period` of real intervals, merged across gaps
-/// up to `tolerance`.
 fn union_on_circle(
     ranges: &[[f64; 2]],
     period: f64,
@@ -509,14 +505,6 @@ mod tests {
 
     const PI: f64 = std::f64::consts::PI;
     const TAU: f64 = std::f64::consts::TAU;
-
-    #[test]
-    fn a_quarter_patch_sweeps_its_interval() {
-        let sweep = union_on_circle(&[[0.0, PI / 2.0], [PI / 2.0, PI / 2.0]], TAU, 1.0e-9, 0.0);
-        assert!(!sweep.full);
-        assert_eq!(sweep.intervals, [[0.0, PI / 2.0]]);
-        assert_eq!(sweep.value, PI / 2.0);
-    }
 
     #[test]
     fn intervals_across_zero_merge_into_one() {

@@ -11,24 +11,17 @@
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{index_from_u32, View};
+use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_core::printable::PrintableString;
 use cadmpeg_core::CodecError;
 
 use super::primary::{header, Header, HeaderRead, Sequence};
-use super::{base, base_plan, own_definition, read_edit_program, DataType, SchemaPlan};
-use crate::xt::stream::{read as read_transmit_header, TransmitForm};
+use super::{base_plan, node_type, read_edit_program, DataType, SchemaPlan, SchemaSource};
+use crate::stream::{read as read_transmit_header, TransmitForm};
 
 pub(crate) mod little_endian;
 
-/// The underscore-separated components of a schema token that declares
-/// embedded schema edits and a maximum node type.
 const EMBEDDED_TOKEN_COMPONENTS: usize = 4;
-
-/// The node type of the terminator.
-const TERMINATOR_KIND: u16 = 1;
-
-/// The first-use count that declares the base field list.
-const BASE_LIST_COUNT: u8 = 0xff;
 
 /// Where and why a stored transmit stream stopped before its terminator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,17 +82,13 @@ impl std::fmt::Display for TransmitStopReason {
     }
 }
 
-/// The strings of the transmit grammar, by the field that states their
-/// length.
 #[derive(Clone, Copy)]
 pub(crate) enum StringKind {
     Description,
     SchemaToken,
-    /// A name in a first-use declaration.
     Short,
 }
 
-/// The value readings of one stored encoding.
 pub(crate) trait Encoding {
     /// Byte offset of the next value.
     fn position(&mut self) -> usize;
@@ -113,6 +102,8 @@ pub(crate) trait Encoding {
     /// One character byte, such as an edit operation.
     fn character(&mut self) -> Result<u8, TransmitStopReason>;
     fn byte(&mut self) -> Result<u8, TransmitStopReason>;
+    /// Transmit flag of a declared variable field.
+    fn transmit_flag(&mut self) -> Result<u8, TransmitStopReason>;
     fn short(&mut self) -> Result<u16, TransmitStopReason>;
     fn integer(&mut self) -> Result<u32, TransmitStopReason>;
     /// One logical index: zero is null.
@@ -124,9 +115,13 @@ pub(crate) trait Encoding {
         count: usize,
         out: &mut Vec<u8>,
     ) -> Result<(), TransmitStopReason>;
+    /// Whether this encoding consumes trailing `user_fields` integer words
+    /// after each non-terminator node.
+    fn allows_user_fields(&self) -> bool {
+        false
+    }
 }
 
-/// Writes one logical index as its encoded pointer.
 pub(crate) fn write_index(out: &mut Vec<u8>, index: u32) -> Result<(), TransmitStopReason> {
     index
         .checked_add(1)
@@ -134,27 +129,13 @@ pub(crate) fn write_index(out: &mut Vec<u8>, index: u32) -> Result<(), TransmitS
         .ok_or(TransmitStopReason::InvalidToken)
 }
 
-/// What one walk read.
 #[derive(Debug)]
 pub(crate) struct Transcoded {
-    /// Where the walk stopped before the terminator.
     pub(crate) stop: Option<TransmitStop>,
-    /// Declarations of node types absent from the base schema.
     pub(crate) new_types: usize,
-    /// Declared variable fields, each of which states a transmit flag.
     pub(crate) transmit_flags: usize,
 }
 
-/// Writes the transmit stream of `source` in the neutral-binary encoding.
-///
-/// `keep` receives the header, then each complete node up to and including
-/// the terminator. A walk that stops earlier has kept every node before the
-/// stop.
-///
-/// # Errors
-///
-/// Returns an error of `keep`, or an error when an embedded field name is
-/// outside printable ASCII.
 pub(crate) fn transcode(
     source: &mut impl Encoding,
     mut keep: impl FnMut(&[u8]) -> Result<(), CodecError>,
@@ -171,7 +152,7 @@ pub(crate) fn transcode(
         }
     };
     keep(&walk.out)?;
-    let header = match header {
+    let (header, user_fields) = match header {
         Ok(header) => header,
         Err(reason) => {
             let offset = walk.source.position();
@@ -179,10 +160,11 @@ pub(crate) fn transcode(
         }
     };
     let mut plans = BTreeMap::new();
+    let mut user_field_buf = Vec::new();
     loop {
         walk.out.clear();
         let offset = walk.source.position();
-        match walk.node(&header, &mut plans) {
+        match walk.node(&header, user_fields, &mut user_field_buf, &mut plans) {
             Ok(terminated) => {
                 keep(&walk.out)?;
                 if terminated {
@@ -197,8 +179,6 @@ pub(crate) fn transcode(
     }
 }
 
-/// The neutral-binary transmit header that `source` states, or `None` when
-/// its values frame none.
 pub(crate) fn binary_header(source: &mut impl Encoding) -> Option<Vec<u8>> {
     let mut walk = Walk::new(source);
     if walk.header().is_err() {
@@ -208,7 +188,6 @@ pub(crate) fn binary_header(source: &mut impl Encoding) -> Option<Vec<u8>> {
     Some(walk.out)
 }
 
-/// Why one node read ended early: a stop in the stream, or a decode error.
 enum NodeFault {
     Stop(TransmitStopReason),
     Codec(CodecError),
@@ -226,8 +205,6 @@ impl From<CodecError> for NodeFault {
     }
 }
 
-/// One stored source and the neutral-binary bytes of its current header or
-/// node.
 struct Walk<'s, S> {
     source: &'s mut S,
     out: Vec<u8>,
@@ -283,7 +260,6 @@ impl<'s, S: Encoding> Walk<'s, S> {
         Ok(value)
     }
 
-    /// A u32 length and the bytes. Returns the offset of the bytes.
     fn long_string(&mut self, kind: StringKind) -> Result<usize, TransmitStopReason> {
         let length = self.source.string_length(kind)?;
         self.out.extend_from_slice(&length.to_be_bytes());
@@ -293,18 +269,20 @@ impl<'s, S: Encoding> Walk<'s, S> {
         Ok(start)
     }
 
-    /// A byte count and the bytes.
-    fn short_string(&mut self) -> Result<(), TransmitStopReason> {
+    fn short_string(&mut self) -> Result<String, TransmitStopReason> {
         let length = self.source.string_length(StringKind::Short)?;
         self.out
             .push(u8::try_from(length).map_err(|_| TransmitStopReason::InvalidDefinition)?);
+        let start = self.out.len();
         self.source
-            .string_bytes(index_from_u32(length), &mut self.out)
+            .string_bytes(index_from_u32(length), &mut self.out)?;
+        let bytes = self.out.get(start..).unwrap_or_default();
+        let text = std::str::from_utf8(bytes).map_err(|_| TransmitStopReason::InvalidDefinition)?;
+        PrintableString::new(text).map_err(|_| TransmitStopReason::InvalidDefinition)?;
+        Ok(text.to_owned())
     }
 
-    /// Reads the header. The inner result is the field-list state, or why
-    /// the header names no node sequence that the walk frames.
-    fn header(&mut self) -> Result<Result<Header, TransmitStopReason>, TransmitStopReason> {
+    fn header(&mut self) -> Result<Result<(Header, u32), TransmitStopReason>, TransmitStopReason> {
         self.source.signature()?;
         self.out.extend_from_slice(b"PS");
         self.long_string(StringKind::Description)?;
@@ -320,10 +298,19 @@ impl<'s, S: Encoding> Walk<'s, S> {
         }
         let size = self.integer()?;
         if size != 0 {
-            return Ok(Err(TransmitStopReason::UserFields { size }));
+            if !self.source.allows_user_fields() {
+                return Ok(Err(TransmitStopReason::UserFields { size }));
+            }
+            let len = self.out.len();
+            if let Some(slot) = len
+                .checked_sub(4)
+                .and_then(|start| self.out.get_mut(start..len))
+            {
+                slot.copy_from_slice(&0_u32.to_be_bytes());
+            }
         }
         Ok(match header(&self.out, Sequence::Transmit) {
-            HeaderRead::Framed(header, _) | HeaderRead::Assumed(header, _) => Ok(header),
+            HeaderRead::Framed(header, _) | HeaderRead::Assumed(header, _) => Ok((header, size)),
             HeaderRead::UnestablishedBase { base, .. } => {
                 Err(TransmitStopReason::UnestablishedBase { base })
             }
@@ -331,14 +318,15 @@ impl<'s, S: Encoding> Walk<'s, S> {
         })
     }
 
-    /// Reads one node and returns whether it is the terminator.
     fn node(
         &mut self,
         header: &Header,
+        user_fields: u32,
+        user_field_buf: &mut Vec<u8>,
         plans: &mut BTreeMap<u16, SchemaPlan>,
     ) -> Result<bool, NodeFault> {
         let kind = self.short()?;
-        if kind == TERMINATOR_KIND {
+        if kind == node_type::TERMINATOR {
             if self.index()? != 0 {
                 return Err(TransmitStopReason::InvalidToken.into());
             }
@@ -371,68 +359,62 @@ impl<'s, S: Encoding> Walk<'s, S> {
             self.source
                 .elements(field.data_type, count, &mut self.out)?;
         }
+        if user_fields != 0 {
+            let count = index_from_u32(user_fields);
+            if count > self.source.remaining() {
+                return Err(TransmitStopReason::Truncated.into());
+            }
+            user_field_buf.clear();
+            self.source
+                .elements(DataType::Integer, count, user_field_buf)?;
+            if user_field_buf.iter().any(|&byte| byte != 0) {
+                return Err(TransmitStopReason::UserFields { size: user_fields }.into());
+            }
+        }
         Ok(false)
     }
 
-    /// The field list that the first node of type `kind` establishes.
     fn first_use(&mut self, header: &Header, kind: u16) -> Result<SchemaPlan, NodeFault> {
         let plan = if header.embedded {
             let count = self.byte()?;
-            let start = self.out.len();
-            self.declaration(base::fields(header.version, kind).is_some(), count)?;
-            let mut view = View::over_retained(self.out.get(start..).unwrap_or_default());
-            read_edit_program(&mut view, header.version, kind, count)?
-                .map(|program| program.plan().clone())
-        } else {
-            match header.assumed {
-                Some(assumed) => base::assumed_fields(assumed.lists, kind)
-                    .map(|fields| own_definition(kind, fields))
-                    .transpose()?,
-                None => base_plan(header.version, kind)?,
+            let plan = read_edit_program(self, header.version, kind, count)?;
+            if plan.as_ref().is_some_and(|plan| plan.custom_name.is_some()) {
+                self.new_types += 1;
             }
+            plan
+        } else {
+            base_plan(
+                header.version,
+                header.assumed.map(|assumed| assumed.lists),
+                kind,
+            )?
         };
         plan.ok_or_else(|| TransmitStopReason::InvalidDefinition.into())
     }
+}
 
-    /// Reads one first-use declaration after its count: an edit program over
-    /// the base list, or the complete declaration of a type that the base
-    /// schema lacks.
-    fn declaration(&mut self, in_base: bool, count: u8) -> Result<(), TransmitStopReason> {
-        if count == BASE_LIST_COUNT {
-            return Ok(());
-        }
-        if in_base {
-            loop {
-                match self.character()? {
-                    b'Z' => return Ok(()),
-                    b'C' | b'D' => {}
-                    b'I' | b'A' => self.descriptor()?,
-                    _ => return Err(TransmitStopReason::InvalidDefinition),
-                }
-            }
-        }
-        self.new_types += 1;
-        self.short_string()?;
-        self.short_string()?;
-        for _ in 0..count {
-            self.descriptor()?;
-        }
-        Ok(())
+impl<S: Encoding> SchemaSource for Walk<'_, S> {
+    type Error = TransmitStopReason;
+
+    fn opcode(&mut self) -> Result<Option<u8>, Self::Error> {
+        self.character().map(Some)
     }
 
-    /// Reads one field declaration: name, pointer class, extent, the type
-    /// when the class is zero, and the transmit flag of a variable field.
-    fn descriptor(&mut self) -> Result<(), TransmitStopReason> {
-        self.short_string()?;
-        let class = self.short()?;
-        let extent = self.index()?;
-        if class == 0 {
-            self.short_string()?;
-        }
-        if extent == 1 {
-            self.byte()?;
-            self.transmit_flags += 1;
-        }
-        Ok(())
+    fn short_string(&mut self) -> Result<Option<String>, Self::Error> {
+        self.short_string().map(Some)
+    }
+
+    fn short(&mut self) -> Result<Option<u16>, Self::Error> {
+        self.short().map(Some)
+    }
+
+    fn index(&mut self) -> Result<Option<u32>, Self::Error> {
+        self.index().map(Some)
+    }
+
+    fn transmit_flag(&mut self) -> Result<Option<u8>, Self::Error> {
+        let flag = self.source.transmit_flag()?;
+        self.out.push(flag);
+        Ok(Some(flag))
     }
 }

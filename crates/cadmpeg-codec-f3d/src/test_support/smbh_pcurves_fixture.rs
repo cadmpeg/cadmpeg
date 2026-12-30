@@ -13,8 +13,6 @@ use crate::test_support::smbh_records::{
 use crate::test_support::tokens_fixture::{t_dbl, t_end, t_ident, t_long, t_ref, t_subident};
 use cadmpeg_asm::sab::Record;
 
-/// Add a generated inline 2D `nubs` pcurve to the first coedge of the base
-/// topology fixture. The new record is appended at `RecordTable` index 19.
 pub(crate) fn synthetic_geometry_with_pcurve_smbh() -> Vec<u8> {
     synthetic_geometry_with_pcurve_block_smbh(generated_planar_pcurve_block())
 }
@@ -48,38 +46,6 @@ pub(crate) fn synthetic_geometry_with_wrapped_ref_pcurve_smbh() -> Vec<u8> {
     target.push(0x10);
     t_end(&mut target);
     insert_before_history(&mut bytes, target);
-    bytes
-}
-
-pub(crate) fn synthetic_geometry_with_inline_pcurve_on_nurbs_surface_smbh() -> Vec<u8> {
-    replace_generated_face_with_nurbs_surface(synthetic_geometry_with_pcurve_smbh())
-}
-
-pub(crate) fn synthetic_inline_pcurve_with_referenced_support_smbh() -> Vec<u8> {
-    let mut bytes = synthetic_geometry_with_inline_pcurve_on_nurbs_surface_smbh();
-    let records = solved_records(&bytes);
-    let asmheader_end = records[0].offset + records[0].len - 1;
-
-    let mut target = vec![0x0f];
-    t_ident(&mut target, "int_int_cur");
-    target.extend_from_slice(&generated_pcurve_block());
-    target.push(0x10);
-    bytes.splice(asmheader_end..asmheader_end, target);
-
-    let opener = bytes
-        .windows(b"\x0f\x0d\x0bexp_par_cur".len())
-        .position(|window| window == b"\x0f\x0d\x0bexp_par_cur")
-        .expect("inline pcurve scope");
-    let close = bytes[opener..]
-        .windows([0x10, 0x0a, 0x0b, 0x0a, 0x0b].len())
-        .position(|window| window == [0x10, 0x0a, 0x0b, 0x0a, 0x0b])
-        .map(|offset| opener + offset)
-        .expect("inline pcurve scope close");
-    let mut reference = vec![0x0f];
-    t_ident(&mut reference, "ref");
-    t_long(&mut reference, 0);
-    reference.push(0x10);
-    bytes.splice(close..close, reference);
     bytes
 }
 
@@ -162,9 +128,6 @@ fn synthetic_geometry_with_pcurve_block_smbh(block: Vec<u8>) -> Vec<u8> {
     let records = solved_records(&bytes);
     point_at_added_record(&mut bytes, COEDGE_PCURVE);
 
-    // Move the coedge's edge endpoints onto the pcurve's neutral surface image.
-    // The native chart of a `forward_v` plane stores neutral `(u, v)` as
-    // `(u / 10, v / 10)`.
     for (index, position_cm) in [(16usize, [0.025, 0.05, 0.0]), (17, [0.075, 0.15, 0.0])] {
         let point = &records[index];
         let record = &mut bytes[point.offset..point.offset + point.len];
@@ -224,8 +187,6 @@ fn generated_pcurve(records: &[Record]) -> &Record {
         .expect("generated pcurve record")
 }
 
-/// The first position of `marker` in the companion record that the ref-form
-/// pcurve of `bytes` names.
 #[track_caller]
 fn ref_pcurve_companion_position(bytes: &[u8], marker: &[u8], expected: &str) -> usize {
     let records = solved_records(bytes);

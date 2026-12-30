@@ -20,10 +20,12 @@ keywords = ["cad", "solidworks", "sldprt", "parasolid", "geometry"]
 categories = ["encoding", "parser-implementations", "graphics"]
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-ir.workspace = true
+cadmpeg-lower.workspace = true
 cadmpeg-parasolid.workspace = true
 sha2.workspace = true
 flate2.workspace = true

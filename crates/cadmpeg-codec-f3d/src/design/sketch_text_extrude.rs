@@ -4,33 +4,22 @@
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::sketches::SketchEntity;
-use crate::ids::native_stream;
-use crate::records::sketch_geometry::SketchText;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchText;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// One sketch-profile operand whose `N+3` record is a text selection.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SketchTextPick {
-    /// Record index of the Sketch entity named by the operand.
     pub(crate) sketch_entity: u64,
-    /// Record index named by the text selection.
     pub(crate) text_record: u32,
 }
 
-/// An Extrude whose every sketch-profile operand carries a text selection.
 #[derive(Debug)]
 pub(crate) struct SketchTextExtrudeCandidate {
-    /// Parameter scope that owns the operands.
     pub(crate) scope_id: String,
-    /// The picks, in operand order.
     pub(crate) picks: Vec<SketchTextPick>,
 }
 
-/// Give each Extrude whose picks name Sketch texts of the operand's Sketch a
-/// profile of those text entities.
-///
-/// A candidate whose picks do not all name such a text keeps its profile. When
-/// it has several operands, it gets the unresolved group-composition loss.
 pub(crate) fn bind_sketch_text_extrude_profiles(
     extrusions: &mut [Extrusion<'_>],
     candidates: &[SketchTextExtrudeCandidate],
@@ -40,6 +29,13 @@ pub(crate) fn bind_sketch_text_extrude_profiles(
     let mut losses = Vec::new();
     for candidate in candidates {
         let stream = native_stream(&candidate.scope_id);
+        let owner = extrusions
+            .iter()
+            .find(|extrusion| extrusion.scope.id == candidate.scope_id)
+            .map_or_else(
+                || candidate.scope_id.clone(),
+                |extrusion| extrusion.feature.to_string(),
+            );
         let Some(picked) = candidate
             .picks
             .iter()
@@ -55,6 +51,7 @@ pub(crate) fn bind_sketch_text_extrude_profiles(
             if candidate.picks.len() > 1 {
                 losses.push(
                     crate::design::decode::operands::sketch_profiles::unresolved_profile_group_loss(
+                        &owner,
                         candidate.picks.len(),
                     ),
                 );
@@ -97,7 +94,7 @@ pub(crate) fn bind_sketch_text_extrude_profiles(
         if !bound {
             losses.push(
                 crate::loss::F3dLossCode::FeatureExtrudeSketchTextSkipped.note(format!(
-                    "{} sketch-text extrude profile(s) were skipped.",
+                    "Feature {owner}: {} sketch-text extrude profile(s) were skipped.",
                     candidate.picks.len(),
                 )),
             );

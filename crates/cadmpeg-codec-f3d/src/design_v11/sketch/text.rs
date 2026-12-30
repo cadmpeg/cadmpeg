@@ -21,8 +21,9 @@ use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition as Kind, SketchEntity as Stored,
 };
 use crate::loss::F3dLossCode;
-use crate::records::sketch_geometry::{SketchText as Record, SketchTextLayout};
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchText as Record, SketchTextLayout};
 
 pub(super) struct Layouts<'a> {
     records: HashMap<&'a SketchEntityId, Option<&'a SketchConstraint>>,
@@ -111,19 +112,16 @@ impl<'a> Layouts<'a> {
                 return native("has an occupied anchor identity", losses);
             }
             out.entities.push(SketchEntity {
-                id: anchor,
-                sketch: entity.sketch.clone(),
-                definition: EntityDefinition::Free(PlanarCurve::Point(placement.anchor)),
                 roles: vec![EntityRole {
                     of: id.clone(),
                     role: DefiningRole::Anchor,
                 }],
                 construction: Some(true),
-                centerline: None,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-                native_ref: None,
+                ..SketchEntity::new(
+                    anchor,
+                    entity.sketch.clone(),
+                    EntityDefinition::Free(PlanarCurve::Point(placement.anchor)),
+                )
             });
         }
         if let Some(Some(constraint)) = relation {
@@ -157,7 +155,10 @@ impl<'a> Layouts<'a> {
             )));
         }
         (
-            EntityForm::Text(Box::new(SketchText { text, layout })),
+            EntityForm::Text(Box::new(SketchText {
+                layout,
+                ..SketchText::new(text)
+            })),
             options,
         )
     }
@@ -168,21 +169,29 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
         SketchTextLayout::TextexTag {
             second_reference: Some(index),
             ..
-        } => return Err(format!("has content driven by parameter record {index}")),
+        } => {
+            return Err(format!(
+                "has content driven by the parameter of owner record {index}"
+            ))
+        }
         SketchTextLayout::TextexTag {
             first_reference: Some(index),
             ..
         } => {
-            let parameter = crate::ids::neutral_parameter_id_of(&stored.id, index);
-            let value = scope.records.stored_value(&parameter, Quantity::LENGTH);
+            let parameter = native_stream(&stored.id)
+                .and_then(|stream| scope.records.owned_by(stream, index))
+                .ok_or_else(|| {
+                    format!("names the height owner {index}, which owns no single parameter")
+                })?;
+            let value = scope.records.stored_value(parameter, Quantity::LENGTH);
             if !value.is_some_and(|v| scalar_close(v.get(), stored.height.get()))
                 || !scope.parameters.iter().any(|p| {
-                    p.id == parameter && p.kind == Some(ValueKind::Quantity(Quantity::LENGTH))
+                    p.id == *parameter && p.kind == Some(ValueKind::Quantity(Quantity::LENGTH))
                 })
             {
                 return Err(format!("cannot bind its height to {parameter}"));
             }
-            Dimension::Parameter(parameter)
+            Dimension::Parameter(parameter.clone())
         }
         _ => Dimension::Literal(Length::new(stored.height.get()).ok_or("has invalid height")?),
     };
@@ -205,7 +214,6 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
         }
     };
     Ok(TextContent {
-        content: NonBlankString::new(stored.text.clone()).ok_or("has blank content")?,
         font: Some(
             NonBlankString::new(stored.font_family.clone()).ok_or("has a blank font family")?,
         ),
@@ -218,10 +226,6 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
         angle: stored.placement().map(|p| Dimension::Literal(p.rotation)),
         horizontal,
         vertical,
-        horizontal_box: None,
-        vertical_box: None,
-        tracking: None,
-        oblique: None,
-        filled: None,
+        ..TextContent::new(NonBlankString::new(stored.text.clone()).ok_or("has blank content")?)
     })
 }

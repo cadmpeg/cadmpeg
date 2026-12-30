@@ -2,10 +2,8 @@
 
 use cadmpeg_core::decode::test_support::work_charged;
 
-use super::super::{
-    brep_stream, parse_outer_stream_directory, reconstruct_logical_stream, scan_bytes, InnerDir,
-    DIR_MAGIC, OUTER_MAGIC,
-};
+use super::super::{brep_stream, parse_outer_stream_directory, InnerDir, DIR_MAGIC, OUTER_MAGIC};
+use crate::families::scan::FamilyScan;
 use crate::test_support::test_container::{descriptor, fragmented_catpart};
 use crate::test_support::test_e5::append_e5_record;
 use crate::test_support::with_service_context;
@@ -15,7 +13,6 @@ fn fits(value: usize) -> u32 {
     u32::try_from(value).expect("fixture value fits u32")
 }
 
-/// A nested store of `streams` with the entry-0 value `entry0`.
 fn store(streams: &[(&str, &[u8])], entry0: u32) -> Vec<u8> {
     let mut body = Vec::new();
     let mut directory = DIR_MAGIC.to_vec();
@@ -38,7 +35,6 @@ fn store(streams: &[(&str, &[u8])], entry0: u32) -> Vec<u8> {
     file
 }
 
-/// An outer file with one stream for each of `contents`.
 fn outer(contents: &[&[u8]]) -> Vec<u8> {
     let mut body = Vec::new();
     let mut directory = DIR_MAGIC.to_vec();
@@ -69,7 +65,11 @@ fn stream(file: &[u8], directory: &InnerDir, name: &str) -> Vec<u8> {
         .iter()
         .find(|descriptor| descriptor.name == name)
         .expect("catalogued stream");
-    reconstruct_logical_stream(file, descriptor, directory.inner)
+    descriptor
+        .logical_extents(directory.inner, file.len())
+        .and_then(|extents| extents.read_all(file))
+        .map(std::borrow::Cow::into_owned)
+        .unwrap_or_default()
 }
 
 #[test]
@@ -112,8 +112,6 @@ fn the_store_that_catalogs_both_brep_streams_is_selected() {
     assert_eq!(stream(&file, &directory, "MainDataStream"), b"first");
 }
 
-/// Streams of one file do not overlap, so their catalogs are together not
-/// longer than the file.
 #[test]
 fn descriptors_over_one_catalog_do_not_multiply_the_work() {
     let image = store(&[("MainDataStream", b"body")], 132);
@@ -158,7 +156,6 @@ fn an_embedded_document_is_not_the_store() {
 
 #[test]
 fn an_unadmitted_face_run_leaves_the_e5_route() {
-    // The preamble starts at the byte count of the directory.
     let mut records = vec![0; 512];
     for id in 0..10 {
         append_e5_record(&mut records, 0xfe, id, &[]);
@@ -169,7 +166,7 @@ fn an_unadmitted_face_run_leaves_the_e5_route() {
         132,
     );
     let file = outer(&[&records, &nested]);
-    let scan = with_service_context(|ctx| scan_bytes(ctx, file)).expect("scan the container");
+    let scan = with_service_context(|ctx| FamilyScan::read(ctx, file)).expect("scan the container");
     assert!(scan.inner.is_some());
     assert_eq!(scan.variant, Variant::E5Stream);
 }

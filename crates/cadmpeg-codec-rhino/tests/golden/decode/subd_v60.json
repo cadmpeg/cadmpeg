@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,7 +23,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -69,8 +75,8 @@
                   0.875
                 ],
                 "sharpness": [
-                  0.25,
-                  0.25
+                  0.0,
+                  0.0
                 ],
                 "tag": "smooth",
                 "vertices": [
@@ -84,8 +90,8 @@
                   0.875
                 ],
                 "sharpness": [
-                  0.25,
-                  0.25
+                  0.0,
+                  0.0
                 ],
                 "tag": "smooth",
                 "vertices": [
@@ -99,8 +105,8 @@
                   0.875
                 ],
                 "sharpness": [
-                  0.25,
-                  0.25
+                  0.0,
+                  0.0
                 ],
                 "tag": "smooth",
                 "vertices": [
@@ -114,8 +120,8 @@
                   0.875
                 ],
                 "sharpness": [
-                  0.25,
-                  0.25
+                  0.0,
+                  0.0
                 ],
                 "tag": "smooth",
                 "vertices": [
@@ -246,6 +252,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -408,18 +415,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "container.scan-diagnostic",
-            "kind": "decode_diagnostic",
-            "namespace": "rhino"
-          }
-        },
-        "message": "object at 177 has nil object UUID",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "container.integrity-failure",
             "kind": "integrity_failure",
             "namespace": "rhino"
@@ -427,6 +422,18 @@
         },
         "message": "f09ba4d9-455b-42c3-ba3b-e6ccacef853b: SubD anonymous CRC mismatch at offset 258",
         "severity": "error"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "object.decode-diagnostic",
+            "kind": "decode_diagnostic",
+            "namespace": "rhino"
+          }
+        },
+        "message": "SubD with an edge sharpness, which the class reads only from archive version 80 on: the neutral cage does not hold it",
+        "severity": "warning"
       }
     ],
     "notes": [

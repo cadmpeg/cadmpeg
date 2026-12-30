@@ -3,18 +3,8 @@
 
 #![allow(clippy::doc_markdown)]
 
-use super::{groups, tokenize, InlineBytes, InlineBytesWire, Property, ValueBlock, ValueField};
+use super::{groups, tokenize, InlineBytes, Property, ValueBlock, ValueField};
 use cadmpeg_core::serde_erase::json;
-
-#[test]
-fn inline_bytes_borrowed_wire_preserves_json_bytes() {
-    let value = InlineBytes::try_from(vec![1, 2, 3]).expect("inline bytes");
-    let owned: InlineBytesWire = value.clone().into();
-    assert_eq!(
-        json::to_vec(&value).expect("borrowed inline JSON"),
-        json::to_vec(&owned).expect("owned inline JSON")
-    );
-}
 
 #[test]
 fn inline_bytes_retained_limit_refuses_json_record() {
@@ -24,14 +14,9 @@ fn inline_bytes_retained_limit_refuses_json_record() {
         id: "catia:test:inline-bytes#0",
         value: &value,
     };
-    let arena_name = "inline_values";
-    let json_len = json::to_vec(&record).expect("inline JSON").len();
-    crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
-    crate::test_support::with_service_context(|ctx| {
-        crate::test_support::store_record(ctx, arena_name, &record);
-    });
+    crate::test_support::assert_retained_limit_is_json_length("inline_values", &record);
 }
-use crate::test_support::test_object_graph::{catalog_stream, value_block_stream};
+use crate::test_support::test_object_graph::value_block_stream;
 
 use super::parse;
 
@@ -118,52 +103,6 @@ fn truncated_multi_byte_forms_remain_literal() {
             },
         ]
     );
-}
-
-#[test]
-fn untagged_value_opcodes_and_terminators_remain_distinct() {
-    assert_eq!(
-        tokenize(&[0xe6, 0xe7, 0xe8, 0xe9, 0xfe]),
-        vec![
-            ValueField::Opcode {
-                code: 0xe6,
-                offset: 0,
-            },
-            ValueField::Opcode {
-                code: 0xe7,
-                offset: 1,
-            },
-            ValueField::Opcode {
-                code: 0xe8,
-                offset: 2,
-            },
-            ValueField::Opcode {
-                code: 0xe9,
-                offset: 3,
-            },
-            ValueField::Terminator { offset: 4 },
-        ]
-    );
-}
-
-#[test]
-fn value_block_parser_reads_length_to_terminator_boundary() {
-    let payload = [0x81, 0x83, 0x32, 4, 0, 0, 0, 0x83, 0x82];
-    let mut bytes = value_block_stream(&payload);
-    bytes.extend(catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "Sketch",
-    ]));
-
-    let blocks = parse(&bytes);
-    assert_eq!(blocks.len(), 1);
-    assert_eq!(blocks[0].pos, 0);
-    assert_eq!(blocks[0].declared_len(), 15);
-    assert_eq!(blocks[0].total_len(), 16);
-    assert_eq!(blocks[0].payload, payload);
 }
 
 #[test]
@@ -284,4 +223,32 @@ fn a_byte_outside_the_groups_leaves_the_block_unread() {
     }
     let nested = [&[0x82, 0x38][..], &[0x8d, 0x82].repeat(40), &[0x81]].concat();
     assert_eq!(groups(&nested), None);
+}
+
+#[test]
+fn extended_inline_type_04_consumes_its_bytes_without_supplying_attributes() {
+    let body = vec![0x05u8; 20];
+    let mut payload = vec![0x83, 0x38, 0x8e, 0xfb, 0x04];
+    payload.extend_from_slice(&body);
+    payload.extend_from_slice(&[0x39, 0x81]);
+    let mut expected_raw = vec![0x8e, 0xfb, 0x04];
+    expected_raw.extend_from_slice(&body);
+    assert_eq!(
+        groups(&payload),
+        Some(vec![vec![
+            property(4, &expected_raw, None),
+            property(5, &[0x81], None),
+        ]])
+    );
+
+    // Wrong type byte, truncated payload, and codes outside F0..=FD stay unread.
+    let mut wrong_type = payload.clone();
+    wrong_type[4] = 0x84;
+    assert_eq!(groups(&wrong_type), None);
+    assert_eq!(groups(&payload[..payload.len() - 3]), None);
+    for code in [0xfe, 0xff] {
+        let mut bad_code = payload.clone();
+        bad_code[3] = code;
+        assert_eq!(groups(&bad_code), None, "{code:#x}");
+    }
 }

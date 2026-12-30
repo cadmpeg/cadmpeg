@@ -2,6 +2,7 @@
 //! Retain source CAM definitions and derived native values.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use std::collections::BTreeMap;
 
@@ -14,7 +15,7 @@ use cadmpeg_core::json;
 use cadmpeg_ir::native::{NativeConvertError, NativeToken};
 use serde_json::Value;
 
-use crate::records::cam::{Manufacturing, ManufacturingParameter};
+use cadmpeg_f3d_native::records::cam::{Manufacturing, ManufacturingParameter};
 
 fn native_error(error: NativeConvertError) -> CodecError {
     CodecError::from(error)
@@ -43,75 +44,50 @@ pub(crate) fn store(
     Ok(())
 }
 
-pub(crate) fn retained_for_decode(
-    ctx: &DecodeContext<'_>,
-    token: NativeToken,
-    ir: &CadIr,
-) -> Result<Manufacturing, CodecError> {
+#[cfg(test)]
+pub(crate) fn retained(ir: &CadIr) -> Result<Manufacturing, CodecError> {
+    let ctx = &cadmpeg_core::decode::test_support::service_decode_context();
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
     let Some(namespace) = ir.native.own(token) else {
         return Ok(Manufacturing::default());
     };
     let mut cam = Manufacturing {
-        setups: namespace
-            .arena_as_for_decode(ctx, "cam_setups")
+        setups: cadmpeg_f3d_native::native::load_cam_setups(ctx, namespace)
             .map_err(native_error)?,
-        operations: namespace
-            .arena_as_for_decode(ctx, "cam_operations")
+        operations: cadmpeg_f3d_native::native::load_cam_operations(ctx, namespace)
             .map_err(native_error)?,
-        tools: namespace
-            .arena_as_for_decode(ctx, "cam_tools")
-            .map_err(native_error)?,
+        tools: cadmpeg_f3d_native::native::load_cam_tools(ctx, namespace).map_err(native_error)?,
     };
-    cam.setups.sort_by(|left, right| {
-        (&left.source.member, left.source.start).cmp(&(&right.source.member, right.source.start))
-    });
-    cam.operations.sort_by(|left, right| {
-        (&left.source.member, left.source.start).cmp(&(&right.source.member, right.source.start))
-    });
-    cam.tools.sort_by(|left, right| {
-        (&left.source.member, left.source.start).cmp(&(&right.source.member, right.source.start))
-    });
+    cam.setups
+        .sort_by_cached_key(|setup| (setup.source.member.clone(), setup.source.start));
+    cam.operations
+        .sort_by_cached_key(|operation| (operation.source.member.clone(), operation.source.start));
+    cam.tools
+        .sort_by_cached_key(|tool| (tool.source.member.clone(), tool.source.start));
     Ok(cam)
-}
-
-#[cfg(test)]
-pub(crate) fn retained(ir: &CadIr) -> Result<Manufacturing, CodecError> {
-    retained_for_decode(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        ir,
-    )
-}
-
-pub(crate) fn recover(
-    result: Result<(), CodecError>,
-    losses: &mut Vec<LossNote>,
-    item: &str,
-) -> Result<(), CodecError> {
-    match result {
-        Ok(()) => Ok(()),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => {
-            losses.push(F3dLossCode::CamDocumentUnreadable.note(format!("CAM {item}: {error}")));
-            Ok(())
-        }
-    }
 }
 
 pub(crate) fn collect(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     scan: &crate::container::ContainerScan<'_>,
+    archive_member: Option<&str>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let mut cam = Manufacturing::default();
-    super::read(ctx, scan, &mut cam, losses)?;
+    super::read(ctx, scan, archive_member, &mut cam, losses)?;
     if cam.is_empty() {
         return Ok(());
     }
     let result = admit(ctx, token, ir, &cam, losses);
-    recover(result, losses, "native projection")
+    crate::design::decode::record::contain(result, |error| {
+        losses.push(
+            F3dLossCode::CamDocumentUnreadable.note(format!("CAM native projection: {error}")),
+        );
+        Ok(())
+    })?;
+    Ok(())
 }
 
 fn admit(
@@ -163,50 +139,19 @@ impl Projection {
 pub(crate) fn projection(ir: &CadIr) -> Projection {
     let ns = ir.native.namespace_any("f3d").unwrap();
     Projection {
-        setups: ns.arena_as("cam_setup_definitions").unwrap(),
-        operations: ns.arena_as("cam_operation_definitions").unwrap(),
-        tools: ns.arena_as("cam_tool_definitions").unwrap(),
-        parameters: ns.arena_as("cam_parameters").unwrap(),
+        setups: cadmpeg_f3d_native::native::arena_json_values(ns, "cam_setup_definitions").unwrap(),
+        operations: cadmpeg_f3d_native::native::arena_json_values(ns, "cam_operation_definitions")
+            .unwrap(),
+        tools: cadmpeg_f3d_native::native::arena_json_values(ns, "cam_tool_definitions").unwrap(),
+        parameters: cadmpeg_f3d_native::native::arena_json_values(ns, "cam_parameters").unwrap(),
     }
 }
 
-pub(crate) fn scope(
-    ctx: &DecodeContext<'_>,
-    token: NativeToken,
-    ir: &mut CadIr,
-    member: &str,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    recover(scope_inner(ctx, token, ir, member, losses), losses, member)
-}
-
-fn scope_inner(
-    ctx: &DecodeContext<'_>,
-    token: NativeToken,
-    ir: &mut CadIr,
-    member: &str,
-    losses: &mut [LossNote],
-) -> Result<(), CodecError> {
-    let mut cam = retained_for_decode(ctx, token, ir)?;
-    if cam.is_empty() {
-        return Ok(());
-    }
-    super::scope_member(&mut cam, member, losses)?;
-    let mut projection = Projection::default();
-    // `admit` charged the losses of this projection.
-    project(ctx, &mut projection, &cam, &mut Vec::new())?;
-    projection.store(ctx, token, ir)?;
-    store(ctx, token, ir, &cam)
-}
-
-/// A native dimension or native value of a source parameter.
 type Dim = (i32, i32, i32);
 const LENGTH: Dim = (1, 0, 0);
 const FEED: Dim = (1, 0, -1);
 const SPEED: Dim = (0, 1, -1);
 
-/// The factor to CADIR units (millimeters, radians, seconds) and the
-/// quantity of a parameter `unit` text.
 fn unit_scale(unit: &str) -> Option<(f64, Dim)> {
     Some(match unit {
         "mm" => (1.0, LENGTH),
@@ -216,8 +161,6 @@ fn unit_scale(unit: &str) -> Option<(f64, Dim)> {
     })
 }
 
-/// The finite value of a numeric parameter in CADIR units, with its
-/// quantity, where its `unit` names one.
 fn measure(parameter: &ManufacturingParameter) -> Option<(f64, Dim)> {
     let number = parameter.value.parse::<f64>().ok()?;
     let (scale, quantity) = unit_scale(parameter.unit.as_deref()?)?;
@@ -225,8 +168,6 @@ fn measure(parameter: &ManufacturingParameter) -> Option<(f64, Dim)> {
     (number.is_finite() && converted.is_finite()).then_some((converted, quantity))
 }
 
-/// The native parameter ids of one owner, by source name. The first
-/// parameter of a name owns it.
 type Ids = BTreeMap<String, String>;
 
 fn parameters(
@@ -274,16 +215,13 @@ fn parameters(
     Ok(ids)
 }
 
-/// The `expression` attribute of a parameter's source element, or its value
-/// text where the element states none.
 fn expression(
     ctx: &DecodeContext<'_>,
     parameter: &ManufacturingParameter,
 ) -> Result<String, CodecError> {
-    let document = match ctx.parse_xml(&parameter.native_xml, "parse CAM parameter XML") {
-        Ok(document) => document,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(parameter.value.clone()),
+    let Some(document) = readable(ctx.parse_xml(&parameter.native_xml, "parse CAM parameter XML"))?
+    else {
+        return Ok(parameter.value.clone());
     };
     Ok(document
         .root_element()
@@ -291,7 +229,6 @@ fn expression(
         .map_or_else(|| parameter.value.clone(), str::to_owned))
 }
 
-/// A setup's or operation's parameters, with the ids their records carry.
 struct Named<'a> {
     source: &'a [ManufacturingParameter],
     ids: &'a Ids,
@@ -308,7 +245,6 @@ impl Named<'_> {
             .filter(|text| !text.trim().is_empty())
     }
 
-    /// The ids of the parameters a choice is read from.
     fn choice(&self, names: &[&str]) -> Vec<&str> {
         names
             .iter()
@@ -316,8 +252,6 @@ impl Named<'_> {
             .collect()
     }
 
-    /// A dimension bound to the native parameter `name`, where that
-    /// parameter states a number in the quantity `want` by its unit.
     fn dimension(&self, name: &str, want: Dim) -> Option<Value> {
         let (_, quantity) = measure(self.parameter(name)?)?;
         let id = self.ids.get(name)?;
@@ -364,9 +298,6 @@ fn literal(value: f64) -> Value {
     json!({"kind":"literal", "value":value})
 }
 
-/// The stock rule. `job_stockMode` `default` is a relative box, whose
-/// offsets `job_stockOffsetMode` `simple` states; any other stock mode, or an
-/// offset mode other than `simple`, keeps the source's mode name.
 fn stock(named: &Named<'_>, losses: &mut Vec<LossNote>) -> Option<Value> {
     let mode = named.text("job_stockMode")?;
     let mut value = json!({"kind":"native","value":mode});
@@ -382,16 +313,18 @@ fn stock(named: &Named<'_>, losses: &mut Vec<LossNote>) -> Option<Value> {
                 "high":[sides.clone(), sides, top]}});
         } else {
             losses.push(F3dLossCode::CamStockOffsetModeUnread.note(format!(
-                "CAM stock offset mode {:?} is not the simple mode; the stock keeps its source mode name and the offsets stay in the setup parameters",
-                named.text("job_stockOffsetMode").unwrap_or("")
+                "CAM stock offset mode {:?} of parameter {} is not the simple mode; the stock keeps its source mode name and the offsets stay in the setup parameters",
+                named.text("job_stockOffsetMode").unwrap_or(""),
+                named
+                    .ids
+                    .get("job_stockOffsetMode")
+                    .map_or("(absent)", String::as_str)
             )));
         }
     }
     Some(json!({"value":value, "parameters":named.choice(&read)}))
 }
 
-/// The WCS rules: `wcs_orientation_mode` `modelOrientation` is the model
-/// axes; every other mode keeps its source name.
 fn wcs(named: &Named<'_>) -> Value {
     let mut wcs = json!({});
     if let Some(mode) = named.text("wcs_origin_mode") {
@@ -499,7 +432,7 @@ fn project(
                 }
                 let Some(tool_scale) = tool_scale else {
                     losses.push(F3dLossCode::CamToolUnitUnread.note(format!(
-                        "Tool {} cutter {field}: unit {}",
+                        "Tool {} cutter {field}: unit {:?}",
                         tool.id,
                         tool_unit.map_or("", |parameter| parameter.value.as_str())
                     )));
@@ -551,7 +484,7 @@ fn project(
     let setups: std::collections::BTreeSet<&NativeId> =
         cam.setups.iter().map(|setup| &setup.id).collect();
     for operation in &cam.operations {
-        use crate::records::cam::ManufacturingStrategy;
+        use cadmpeg_f3d_native::records::cam::ManufacturingStrategy;
         if !setups.contains(&operation.setup) {
             losses.push(F3dLossCode::CamOperationUnreadable.note(format!(
                 "CAM operation {} names undefined setup {}; operation omitted",

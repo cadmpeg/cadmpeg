@@ -36,6 +36,29 @@ use classes::{classes, Class};
 use fallback::{fallback_pairs, Unpaired};
 use rows::{body_rows, document_rows, Context};
 
+/// Combined error tolerance for comparing `actual` and `expected` with
+/// `relative_floor` times the largest of `|actual|`, `|expected|`, and `scale`.
+#[must_use]
+pub fn comparison_tolerance(
+    (actual, actual_error): (f64, f64),
+    (expected, expected_error): (f64, f64),
+    scale: f64,
+    relative_floor: f64,
+) -> f64 {
+    actual_error + expected_error + relative_floor * actual.abs().max(expected.abs()).max(scale)
+}
+
+/// Whether `actual` and `expected` agree within [`comparison_tolerance`].
+#[must_use]
+pub fn values_agree(
+    actual: (f64, f64),
+    expected: (f64, f64),
+    scale: f64,
+    relative_floor: f64,
+) -> bool {
+    (actual.0 - expected.0).abs() <= comparison_tolerance(actual, expected, scale, relative_floor)
+}
+
 /// Options of an ID-free comparison.
 #[derive(Debug, Clone, Copy)]
 pub struct CompareOptions {
@@ -165,7 +188,6 @@ pub enum Rule {
 }
 
 impl Rule {
-    /// Whether the rule compares a numeric quantity.
     const fn numeric(self) -> bool {
         matches!(self, Self::Equal | Self::Containment)
     }
@@ -454,7 +476,6 @@ impl Comparison {
     }
 }
 
-/// The larger diagonal of the two document boxes.
 fn scale(a: &MeasureReport, b: &MeasureReport) -> f64 {
     [a, b]
         .iter()
@@ -483,9 +504,10 @@ pub fn compare(
     b: &MeasureReport,
     options: &CompareOptions,
 ) -> Result<Comparison, ResourceLimit> {
+    let worlds = [a_ir, b_ir].map(instances::world_instances);
     let placement = Placements {
-        a: placement::class(a_ir),
-        b: placement::class(b_ir),
+        a: placement::class(a_ir, worlds[0].as_ref()),
+        b: placement::class(b_ir, worlds[1].as_ref()),
     };
     let context = Context {
         floor: options.relative_floor,
@@ -598,8 +620,9 @@ pub fn compare(
     let instances = (placement.a == PlacementClass::Occurrences
         || placement.b == PlacementClass::Occurrences)
         .then(|| {
-            let world_a = instances::world_instances(a_ir)?;
-            let world_b = instances::world_instances(b_ir)?;
+            let [Some(world_a), Some(world_b)] = &worlds else {
+                return None;
+            };
             let paired: Vec<(&str, &str)> = pairs
                 .iter()
                 .map(|pair| (pair.a.as_str(), pair.b.as_str()))
@@ -608,8 +631,8 @@ pub fn compare(
                 + a_ir.tolerances.linear.get()
                 + b_ir.tolerances.linear.get();
             Some(instances::instance_rows(
-                &world_a,
-                &world_b,
+                world_a,
+                world_b,
                 &paired,
                 context.scale,
                 tolerance,

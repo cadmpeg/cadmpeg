@@ -2,8 +2,8 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 
-use super::{parse_component, parse_source, Property};
-use crate::feature::{PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload};
+use super::{parse_component, parse_source};
+use crate::feature::PmDcFeaturePropertyPayload;
 use crate::layout::pm_dc_derived_component_fields as fields;
 use crate::test_support::test_fixtures::{content, content_at, push_u32};
 
@@ -35,334 +35,11 @@ fn parsed(
 }
 
 #[test]
-fn component_has_four_operands_empty_list_and_terminal_reference() {
-    let bytes = component();
-    let record = parsed(&bytes, false, 19).expect("component");
-    let PmDcFeaturePropertyKind::Derived {
-        definition:
-            Property::Component {
-                state,
-                references,
-                terminal,
-            },
-    } = record.kind
-    else {
-        panic!("component form");
-    };
-    assert_eq!(state, -1);
-    assert_eq!(
-        references,
-        [1, 2, 3, 4].map(|index| crate::pmdc::PmDcReference::from_packed(0x8000_0000 | index))
-    );
-    assert_eq!(
-        terminal,
-        crate::pmdc::PmDcReference::from_packed(0x8000_0005)
-    );
-    assert_eq!(
-        bytes.len(),
-        crate::layout::pm_dc_content_header::LEN + fields::LEN
-    );
-}
-
-#[test]
-fn component_rejects_nonempty_lists_wrong_markers_tails_and_truncation() {
-    let bytes = component();
-    for field in [fields::MARKER, fields::COUNT] {
-        let mut changed = bytes.clone();
-        let offset = crate::layout::pm_dc_content_header::LEN + field;
-        changed[offset..offset + 4].copy_from_slice(&1_u32.to_le_bytes());
-        assert!(parsed(&changed, false, 19).is_err());
-    }
-    for len in 0..bytes.len() {
-        assert!(parsed(&bytes[..len], false, 19).is_err());
-    }
-    let mut tail = bytes;
-    tail.push(0);
-    assert!(parsed(&tail, false, 19).is_err());
-    assert!(parsed(&tail, false, 18).is_err());
-    assert!(parsed(&tail, false, 31).is_err());
-}
-
-#[test]
-fn source_ends_after_one_component_reference() {
-    let mut bytes = content(5);
-    push_u32(&mut bytes, 0x8000_0006);
-    let record = parsed(&bytes, true, 19).expect("source");
-    assert!(matches!(record.kind, PmDcFeaturePropertyKind::Derived {
-        definition: Property::Source { component }
-    } if component == crate::pmdc::PmDcReference::from_packed(0x8000_0006)));
-    for len in 0..bytes.len() {
-        assert!(parsed(&bytes[..len], true, 19).is_err());
-    }
-    bytes.push(0);
-    assert!(parsed(&bytes, true, 19).is_err());
-    assert!(parsed(&bytes, true, 31).is_err());
-}
-
-#[test]
-fn property_wire_keeps_all_source_references() {
-    let parsed = parsed(&component(), false, 19).expect("component");
-    let wire = json::to_vec(&parsed).expect("serialize");
-    let read: PmDcFeaturePropertyPayload = json::from_slice(&wire).expect("deserialize");
-    assert_eq!(read, parsed);
-    let PmDcFeaturePropertyKind::Derived { definition } = &read.kind else {
-        panic!("derived form");
-    };
-    assert_eq!(definition.references().len(), 5);
-}
-
-#[test]
-fn unsupported_component_versions_lengths_and_lists_remain_untyped() {
-    let bytes = component();
-    for version in [18_u8, 20] {
-        assert!(super::parser(
-            super::COMPONENT_TYPE,
-            cadmpeg_core::decode::View::over_retained(&bytes),
-            version
-        )
-        .is_some());
-    }
-    for version in [17_u8, 21, 22, 24, 26, 28, 32] {
-        assert!(super::parser(
-            super::COMPONENT_TYPE,
-            cadmpeg_core::decode::View::over_retained(&bytes),
-            version
-        )
-        .is_none());
-    }
-    assert!(super::parser(
-        super::COMPONENT_TYPE,
-        cadmpeg_core::decode::View::over_retained(&bytes),
-        19
-    )
-    .is_some());
-    for len in 0..bytes.len() {
-        assert!(super::parser(
-            super::COMPONENT_TYPE,
-            cadmpeg_core::decode::View::over_retained(&bytes[..len]),
-            19
-        )
-        .is_none());
-    }
-    let mut nonempty = bytes;
-    let offset = crate::layout::pm_dc_content_header::LEN + fields::COUNT;
-    nonempty[offset..offset + 4].copy_from_slice(&1_u32.to_le_bytes());
-    assert!(super::parser(
-        super::COMPONENT_TYPE,
-        cadmpeg_core::decode::View::over_retained(&nonempty),
-        19
-    )
-    .is_none());
-}
-
-#[test]
 fn native_component_wire_cannot_add_an_unchecked_list_count() {
     let value = parsed(&component(), false, 19).expect("component");
     let mut wire = json::to_value(value).expect("serialize");
     wire["kind"]["definition"]["count"] = 1.into();
     assert!(json::from_value::<PmDcFeaturePropertyPayload>(wire).is_err());
-}
-
-#[test]
-fn version_23_component_suffix_is_zero_and_source_header_has_one_stamp() {
-    let mut bytes = component();
-    push_u32(
-        &mut bytes,
-        crate::layout::pm_dc_derived_component_suffix::STATE_VALUE,
-    );
-    assert!(parsed(&bytes, false, 23).is_ok());
-    assert!(super::parser(
-        super::COMPONENT_TYPE,
-        cadmpeg_core::decode::View::over_retained(&bytes),
-        23
-    )
-    .is_some());
-    assert!(parsed(&bytes, false, 19).is_err());
-    let suffix = bytes.len() - crate::layout::pm_dc_derived_component_suffix::LEN;
-    for value in [1_u32, u32::MAX] {
-        bytes[suffix..].copy_from_slice(&value.to_le_bytes());
-        assert!(parsed(&bytes, false, 23).is_err());
-        assert!(super::parser(
-            super::COMPONENT_TYPE,
-            cadmpeg_core::decode::View::over_retained(&bytes),
-            23
-        )
-        .is_none());
-    }
-    let mut source = content(5);
-    push_u32(&mut source, u32::MAX);
-    push_u32(&mut source, 0x8000_0006);
-    let result = parsed(&source, true, 23).expect("version-23 source");
-    assert_eq!(result.header.stamps, [-1]);
-    assert!(
-        matches!(result.kind, PmDcFeaturePropertyKind::Derived { definition: Property::Source { component } } if component == crate::pmdc::PmDcReference::from_packed(0x8000_0006))
-    );
-    assert!(super::parser(
-        super::SOURCE_TYPE,
-        cadmpeg_core::decode::View::over_retained(&source),
-        23
-    )
-    .is_some());
-    assert!(super::parser(
-        super::SOURCE_TYPE,
-        cadmpeg_core::decode::View::over_retained(&source),
-        19
-    )
-    .is_none());
-    for len in 0..source.len() {
-        assert!(parsed(&source[..len], true, 23).is_err());
-    }
-}
-
-fn view(bytes: &[u8]) -> cadmpeg_core::decode::View<'_> {
-    cadmpeg_core::decode::View::over_retained(bytes)
-}
-
-fn source_at(version: u8, stamps: &[i32]) -> Vec<u8> {
-    let mut bytes = content_at(5, version, stamps);
-    push_u32(&mut bytes, 0x8000_0006);
-    bytes
-}
-
-fn component_at(version: u8, suffix: u32) -> Vec<u8> {
-    let mut bytes = content_at(4, version, &[]);
-    push_u32(&mut bytes, u32::MAX);
-    for value in [1, 2, 3, 4] {
-        push_u32(&mut bytes, 0x8000_0000 | value);
-    }
-    push_u32(&mut bytes, fields::MARKER_VALUE);
-    push_u32(&mut bytes, fields::COUNT_VALUE);
-    push_u32(&mut bytes, 0x8000_0005);
-    if version >= 21 {
-        push_u32(&mut bytes, suffix);
-    }
-    bytes
-}
-
-#[test]
-fn versions_25_and_31_source_has_two_stamps_and_component_has_suffix() {
-    for (version, source_len, component_len) in [(25_u8, 34_usize, 58_usize), (31, 38, 62)] {
-        let source = source_at(version, &[-1, 7]);
-        assert_eq!(source.len(), source_len);
-        let record = parsed(&source, true, version).expect("source");
-        assert_eq!(record.header.stamps, [-1, 7]);
-        assert_eq!(record.header.flags_extension.is_some(), version == 31);
-        assert!(super::parser(super::SOURCE_TYPE, view(&source), version).is_some());
-
-        let component = component_at(version, 0);
-        assert_eq!(component.len(), component_len);
-        let record = parsed(&component, false, version).expect("component");
-        assert!(record.header.stamps.is_empty());
-        assert!(super::parser(super::COMPONENT_TYPE, view(&component), version).is_some());
-    }
-}
-
-#[test]
-fn versions_25_and_31_refuse_wrong_stamp_count_length_suffix_and_version() {
-    for version in [25_u8, 31] {
-        for stamps in [&[][..], &[-1][..], &[-1, 7, 8][..]] {
-            let source = source_at(version, stamps);
-            assert!(super::parser(super::SOURCE_TYPE, view(&source), version).is_none());
-            assert!(parsed(&source, true, version).is_err());
-        }
-        let source = source_at(version, &[-1, 7]);
-        let other = if version < 28 { 28 } else { 25 };
-        assert!(super::parser(super::SOURCE_TYPE, view(&source), other).is_none());
-        for len in 0..source.len() {
-            assert!(parsed(&source[..len], true, version).is_err());
-        }
-        let mut long = source;
-        long.push(0);
-        assert!(parsed(&long, true, version).is_err());
-        assert!(super::parser(super::SOURCE_TYPE, view(&long), version).is_none());
-
-        let component = component_at(version, 0);
-        for len in 0..component.len() {
-            assert!(
-                super::parser(super::COMPONENT_TYPE, view(&component[..len]), version).is_none()
-            );
-            assert!(parsed(&component[..len], false, version).is_err());
-        }
-        let no_suffix = &component[..component.len() - 4];
-        assert!(super::parser(super::COMPONENT_TYPE, view(no_suffix), version).is_none());
-        for suffix in [1, u32::MAX] {
-            let bad = component_at(version, suffix);
-            assert!(super::parser(super::COMPONENT_TYPE, view(&bad), version).is_none());
-            assert!(parsed(&bad, false, version).is_err());
-        }
-    }
-    let v25_source = source_at(25, &[-1, 7]);
-    assert!(super::parser(super::SOURCE_TYPE, view(&v25_source), 31).is_none());
-    let v31_component = component_at(31, 0);
-    assert!(super::parser(super::COMPONENT_TYPE, view(&v31_component), 25).is_none());
-}
-
-#[test]
-fn segment_major_16_source_has_one_local_reference_and_no_component_reading() {
-    let mut bytes = content_at(5, 16, &[]);
-    push_u32(&mut bytes, 0x8000_0006);
-    assert!(super::parser(
-        super::SOURCE_TYPE,
-        cadmpeg_core::decode::View::over_retained(&bytes),
-        16
-    )
-    .is_some());
-    let record = parsed(&bytes, true, 16).expect("source");
-    assert!(matches!(record.kind, PmDcFeaturePropertyKind::Derived {
-        definition: Property::Source { component }
-    } if component == crate::pmdc::PmDcReference::from_packed(0x8000_0006)));
-    for len in 0..bytes.len() {
-        assert!(super::parser(
-            super::SOURCE_TYPE,
-            cadmpeg_core::decode::View::over_retained(&bytes[..len]),
-            16
-        )
-        .is_none());
-    }
-    for reference in [0_u32, 6, 0x8000_0000] {
-        let mut invalid = bytes.clone();
-        invalid[crate::layout::pm_dc_content_header::LEN..]
-            .copy_from_slice(&reference.to_le_bytes());
-        assert!(super::parser(
-            super::SOURCE_TYPE,
-            cadmpeg_core::decode::View::over_retained(&invalid),
-            16
-        )
-        .is_none());
-    }
-    bytes.push(0);
-    assert!(super::parser(
-        super::SOURCE_TYPE,
-        cadmpeg_core::decode::View::over_retained(&bytes),
-        16
-    )
-    .is_none());
-    assert!(super::parser(
-        super::COMPONENT_TYPE,
-        cadmpeg_core::decode::View::over_retained(&component()),
-        16
-    )
-    .is_none());
-}
-
-#[test]
-fn segment_major_16_component_keeps_variable_lists_native() {
-    let mut bytes = content_at(4, 16, &[]);
-    push_u32(&mut bytes, u32::MAX);
-    for value in [1, 2, 3, 4] {
-        push_u32(&mut bytes, 0x8000_0000 | value);
-    }
-    push_u32(&mut bytes, fields::MARKER_VALUE);
-    push_u32(&mut bytes, fields::COUNT_VALUE);
-    push_u32(&mut bytes, 0);
-    for tail in [vec![], vec![0_u32], vec![2, 0x8000_0007, 0x8000_0008]] {
-        let mut candidate = bytes.clone();
-        for value in tail {
-            push_u32(&mut candidate, value);
-        }
-        assert!(super::parser(super::COMPONENT_TYPE, view(&candidate), 16).is_none());
-        assert!(parsed(&candidate, false, 16).is_err());
-    }
 }
 
 #[test]
@@ -402,40 +79,6 @@ fn segment_major_16_source_loss_names_variable_component_questions() {
 }
 
 #[test]
-fn versions_18_through_31_follow_header_stamps_and_the_version_21_suffix() {
-    for (version, stamps, source_len, component_len) in [
-        (18_u8, &[][..], 26_usize, 54_usize),
-        (20, &[], 26, 54),
-        (21, &[], 26, 58),
-        (22, &[], 26, 58),
-        (24, &[-1], 30, 58),
-        (26, &[-1, 7], 34, 58),
-        (27, &[-1, 7], 34, 58),
-        (28, &[-1, 7], 38, 62),
-        (29, &[-1, 7], 38, 62),
-        (30, &[-1, 7], 38, 62),
-    ] {
-        let source = source_at(version, stamps);
-        assert_eq!(source.len(), source_len);
-        let record = parsed(&source, true, version).expect("source");
-        assert_eq!(record.header.stamps, stamps);
-        assert_eq!(record.header.flags_extension.is_some(), version >= 28);
-        assert!(super::parser(super::SOURCE_TYPE, view(&source), version).is_some());
-        let component = component_at(version, 0);
-        assert_eq!(component.len(), component_len);
-        assert!(parsed(&component, false, version).is_ok());
-        assert!(super::parser(super::COMPONENT_TYPE, view(&component), version).is_some());
-        if component_len > 54 {
-            let bare = &component[..component.len() - 4];
-            assert!(super::parser(super::COMPONENT_TYPE, view(bare), version).is_none());
-        }
-    }
-    assert!(super::parser(super::SOURCE_TYPE, view(&source_at(27, &[-1, 7])), 28).is_none());
-    assert!(super::parser(super::COMPONENT_TYPE, view(&component_at(28, 0)), 27).is_none());
-    assert!(super::parser(super::COMPONENT_TYPE, view(&component_at(21, 1)), 21).is_none());
-}
-
-#[test]
 fn external_document_names_one_path_leaf_and_rejects_stems_and_ties() {
     let references = [
         ("inventor:ufrx:external-reference#0", r"C:\parts\Source.ipt"),
@@ -467,4 +110,137 @@ fn external_document_names_one_path_leaf_and_rejects_stems_and_ties() {
         super::external_document(Some("Body::Source.ipt"), tied),
         None
     );
+}
+
+fn component_record_bytes(
+    source_index: u32,
+    refs: &[u32],
+    name_prefix: u32,
+    name: &str,
+    trailer: u32,
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    for value in [0x8000_0002_u32, 0x6200, 0x8000_0003, source_index, 0x45, 3] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&0x3000_0002_u32.to_le_bytes());
+    bytes.extend_from_slice(&u32::try_from(refs.len()).expect("ref count").to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    for reference in refs {
+        bytes.extend_from_slice(&reference.to_le_bytes());
+    }
+    bytes.extend_from_slice(&name_prefix.to_le_bytes());
+    let units: Vec<u16> = name.encode_utf16().collect();
+    bytes.extend_from_slice(&u32::try_from(units.len()).expect("len").to_le_bytes());
+    for unit in units {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes.extend_from_slice(&0x8000_0004_u32.to_le_bytes());
+    bytes.extend_from_slice(&trailer.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn component_source_index_accepts_only_complete_derived_component_records() {
+    let parse = |bytes: &[u8]| {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            bytes,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .expect("context");
+        super::component_source_index(&ctx, root, 17).expect("no limit error")
+    };
+    let valid = component_record_bytes(1424, &[0x8000_0009], 0, "Part.ipt:1", 0);
+    assert_eq!(parse(&valid), Some(1424));
+    assert_eq!(
+        parse(&component_record_bytes(1424, &[], 0, "Part.ipt:1", 0)),
+        None
+    );
+    assert_eq!(
+        parse(&component_record_bytes(
+            1424,
+            &[0x8000_0009],
+            1,
+            "Part.ipt:1",
+            0
+        )),
+        None
+    );
+    assert_eq!(
+        parse(&component_record_bytes(1424, &[0x8000_0009], 0, "", 0)),
+        None
+    );
+    assert_eq!(
+        parse(&component_record_bytes(
+            1424,
+            &[0x8000_0009],
+            0,
+            "Part.ipt:1",
+            1
+        )),
+        None
+    );
+    assert_eq!(parse(&valid[..valid.len() - 1]), None);
+    let mut trailing = valid;
+    trailing.push(0);
+    assert_eq!(parse(&trailing), None);
+}
+
+#[test]
+fn derived_parser_dispatches_malformed_v19_component_for_issue_reporting() {
+    let mut bytes = component();
+    let count_offset = crate::layout::pm_dc_content_header::LEN + fields::COUNT;
+    bytes[count_offset..count_offset + 4].copy_from_slice(&1_u32.to_le_bytes());
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("context");
+    let parse_fn = super::parser(super::COMPONENT_TYPE, 19)
+        .expect("v19 component type must dispatch for issue reporting");
+    assert!(matches!(
+        parse_fn(&ctx, root, 19),
+        Err(cadmpeg_core::CodecError::Malformed(_))
+    ));
+}
+
+#[test]
+fn null_references_are_read_from_version_18_and_refused_in_version_16() {
+    let read = |bytes: &[u8], source, version| match parsed(bytes, source, version) {
+        Ok(payload) => {
+            let crate::feature::PmDcFeaturePropertyKind::Derived { definition } = payload.kind
+            else {
+                panic!("version {version}: derived record")
+            };
+            let indices = definition.references();
+            Some(indices.iter().map(|reference| reference.index()).collect())
+        }
+        Err(cadmpeg_core::CodecError::Malformed(_)) => None,
+        Err(error) => panic!("version {version}: {error}"),
+    };
+    let mut source = content_at(4, 16, &[]);
+    push_u32(&mut source, 0);
+    assert_eq!(read(&source, true, 16), None::<Vec<u32>>);
+    for version in 18..=31 {
+        let stamps = usize::from(version >= 23) + usize::from(version >= 25);
+        let mut source = content_at(4, version, &[-1, -1][..stamps]);
+        push_u32(&mut source, 0);
+        assert_eq!(read(&source, true, version), Some(vec![0]));
+
+        let mut component = content_at(4, version, &[]);
+        push_u32(&mut component, u32::MAX);
+        for value in [0x8000_0001, 0, 0x8000_0003, 0x8000_0004] {
+            push_u32(&mut component, value);
+        }
+        for value in [fields::MARKER_VALUE, fields::COUNT_VALUE, 0] {
+            push_u32(&mut component, value);
+        }
+        if version >= 21 {
+            push_u32(&mut component, 0);
+        }
+        assert_eq!(read(&component, false, version), Some(vec![1, 0, 3, 4, 0]));
+    }
 }

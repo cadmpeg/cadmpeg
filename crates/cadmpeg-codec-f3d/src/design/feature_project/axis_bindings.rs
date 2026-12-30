@@ -1,7 +1,7 @@
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::ids::{self, native_stream};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::ids::{self, native_stream};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
 
 pub(in crate::design) enum AxisBinding<'a> {
     OutsideAxis,
@@ -11,7 +11,7 @@ pub(in crate::design) enum AxisBinding<'a> {
 
 pub(in crate::design) struct AxisBindings<'a> {
     owners: FastMap<(&'a str, u32), Option<&'a DesignParameterOwner>>,
-    parameters: FastMap<(&'a str, u32), usize>,
+    parameters: FastMap<(&'a str, u32), Option<()>>,
     scopes: FastMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
 }
 impl<'a> AxisBindings<'a> {
@@ -28,10 +28,11 @@ impl<'a> AxisBindings<'a> {
         let mut scope_records = FastMap::default();
         for scope in scopes {
             if let Some(stream) = native_stream(&scope.id) {
-                scope_records
-                    .entry((stream, scope.record_index))
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(scope));
+                cadmpeg_core::decode::insert_unique(
+                    &mut scope_records,
+                    (stream, scope.record_index),
+                    scope,
+                );
             }
         }
         let owner_keys = owners
@@ -47,20 +48,18 @@ impl<'a> AxisBindings<'a> {
             if let Some(stream) = native_stream(owner.id()) {
                 let key = (stream, owner.record_index());
                 if owner_keys.contains(&key) {
-                    unique
-                        .entry(key)
-                        .and_modify(|entry| *entry = None)
-                        .or_insert(Some(owner));
+                    cadmpeg_core::decode::insert_unique(&mut unique, key, owner);
                 }
             }
         }
         let mut parameters = FastMap::default();
-        for parameter in native {
-            let stream = native_stream(&parameter.id).unwrap_or(ids::DEFAULT_STREAM);
-            *parameters
-                .entry((stream, parameter.record_index))
-                .or_insert(0usize) += 1;
-        }
+        cadmpeg_core::decode::extend_unique(
+            &mut parameters,
+            native.iter().map(|parameter| {
+                let stream = native_stream(&parameter.id).unwrap_or(ids::DEFAULT_STREAM);
+                ((stream, parameter.record_index), ())
+            }),
+        );
         Self {
             owners: unique,
             parameters,
@@ -79,7 +78,7 @@ impl<'a> AxisBindings<'a> {
         }
         match self.owners.get(&key).copied().flatten().filter(|owner| {
             owner.parameter_record_index() == parameter
-                && self.parameters.get(&(stream, parameter)) == Some(&1)
+                && self.parameters.get(&(stream, parameter)) == Some(&Some(()))
                 && self
                     .scopes
                     .get(&(stream, owner.scope_record_index()))

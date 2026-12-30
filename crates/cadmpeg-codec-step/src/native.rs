@@ -4,7 +4,6 @@
 use cadmpeg_ir::ids::Identity;
 use serde::{Deserialize, Serialize};
 
-/// Native arena holding the document's STEP length-unit resolution.
 pub(crate) const LENGTH_UNITS_ARENA: &str = "length_units";
 
 /// Resolution status of a STEP length-unit declaration or document fallback.
@@ -134,8 +133,6 @@ pub(crate) struct StepLengthUnitRecord {
 }
 
 impl StepLengthUnitRecord {
-    /// Whether this record states a declared SI millimetre unit that the STEP
-    /// writer regenerates directly as `SI_UNIT(.MILLI.,.METRE.)`.
     pub(crate) fn is_si_millimetre(&self) -> bool {
         fn unit_is_si_mm(decl: &StepLengthUnitDecl) -> bool {
             matches!(

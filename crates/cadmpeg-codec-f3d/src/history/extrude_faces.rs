@@ -15,21 +15,18 @@ use crate::design::face_resolve::{
     selected_limit, ExtrudeFaceResolution,
 };
 use crate::design::sketches::Sketch;
-use crate::history_records::AsmHistory;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole;
 
 pub(crate) struct Inputs<'a> {
     pub(crate) resolution: ExtrudeFaceResolution<'a>,
-    /// What the groups select that stored caps decide.
     pub(crate) targets: &'a Targets,
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a HashMap<String, String>,
 }
 
-/// State on the operands of each start and end group that selects no face yet
-/// the face that a plane shows.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     sketches: &[Sketch],
@@ -91,8 +88,6 @@ pub(crate) fn bind(
     Ok(())
 }
 
-/// Whether neither the stored caps nor the operands of `group` show the faces
-/// that it selects.
 fn unselected(
     extrusion: &Extrusion<'_>,
     group: &DesignConstructionOperandGroup,
@@ -106,7 +101,8 @@ fn unselected(
     {
         return Ok(target.face.is_none());
     }
-    let mut selection = selected_limit(scope, group, inputs.resolution.operands)?;
+    let operands = inputs.resolution.places.list(inputs.resolution.operands);
+    let mut selection = selected_limit(scope, group, &operands)?;
     if let Some(state) = extrude_selection_state(scope, inputs.scope_histories, inputs.histories) {
         let history = &inputs.histories[state.history];
         let transition = history.states()[state.state].transition.as_ref();
@@ -119,7 +115,7 @@ fn unselected(
                 &mut selection,
                 scope,
                 inputs.resolution.groups,
-                inputs.resolution.operands,
+                &operands,
                 &transition.topology.faces.updated,
             );
         }

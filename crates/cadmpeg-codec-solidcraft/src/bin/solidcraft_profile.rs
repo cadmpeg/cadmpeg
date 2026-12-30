@@ -26,12 +26,10 @@ use cadmpeg_ir::report::Severity;
 use serde::Serialize;
 use serde_json::Value;
 
-/// The families and records that decode natively by decision, and the open
-/// item or ladder step that keeps each one open.
 const L6_GAPS: &[&str] = &[
     "SC-02: sketch planes built from the model (midplane, two edges, axis and point, three points, tangent, along a path, perpendicular, through a point)",
     "SC-03: variable and spline fillet radii",
-    "SC-04: operations the neutral pattern and sweep models cannot state (a mirror that joins its copies, a path pattern whose copies turn, a sweep held by a direction or by two rails, a loft whose rails stretch it, a coil on a sketch profile)",
+    "SC-04: operations whose SolidCraft conventions or neutral forms are unverified (a mirror that joins its copies, a path pattern whose copies turn, a sweep held by a direction or by two rails, a loft whose rails stretch it, a coil on a sketch profile)",
     "SC-05: periodic splines, fit splines with tangent handles, and the sketch pattern, slot, and arc-length relations",
 ];
 const L7_GAPS: &[&str] = &[
@@ -74,7 +72,6 @@ struct Fixture {
 #[serde(transparent)]
 struct WriteAssertions(BTreeMap<&'static str, bool>);
 
-/// The write assertions, with what each one states.
 const WRITE_ASSERTIONS: &[(&str, &str)] = &[
     ("replay_identical", "unedited designs replay byte for byte"),
     ("parameter_edit_round_trip", "a parameter edit reads back"),
@@ -158,11 +155,7 @@ fn native_kinds(ir: &cadmpeg_ir::CadIr) -> BTreeSet<String> {
 }
 
 fn body_count(ir: &cadmpeg_ir::CadIr) -> usize {
-    ir.census()
-        .iter()
-        .filter(|(key, _)| format!("{key:?}").to_lowercase().contains("bod"))
-        .map(|(_, count)| *count)
-        .sum()
+    ir.census().get("bodies").copied().unwrap_or(0)
 }
 
 struct Profiled {
@@ -221,7 +214,6 @@ fn fixture(path: &Path, bytes: &[u8], dialect: String) -> Result<Profiled, Failu
     })
 }
 
-/// Edit parameter `name`, write, and read the edit back.
 fn parameter_edit(
     ir: &cadmpeg_ir::CadIr,
     fidelity: &cadmpeg_ir::SourceFidelity,
@@ -262,14 +254,13 @@ fn parameter_edit(
         .any(|parameter| named(parameter) && wanted.as_ref() == Some(&parameter.definition)))
 }
 
-/// Generate the model without its source; the bytes are returned.
 fn source_less(ir: &cadmpeg_ir::CadIr) -> Result<Vec<u8>, Failure> {
     let mut bare = ir.clone();
     bare.source = None;
     let out = plan_bytes(
         &bare,
         None,
-        TargetRequest::Explicit("solidcraft:container-1-v57"),
+        TargetRequest::Explicit("solidcraft:container-1-v87"),
     )?;
     let back = decode(&out)?;
     if back.ir().design.features.len() != ir.design.features.len() {
@@ -278,7 +269,6 @@ fn source_less(ir: &cadmpeg_ir::CadIr) -> Result<Vec<u8>, Failure> {
     Ok(out)
 }
 
-/// Whether `solidcraft-cli` evaluates `bytes` without an error.
 fn native_accepts(bytes: &[u8]) -> bool {
     let Some(cli) = std::env::var_os("SOLIDCRAFT_CLI") else {
         return false;
@@ -388,14 +378,17 @@ fn gates(fixtures: &[Fixture], write: &WriteAssertions) -> Vec<Gate> {
         gate(
             "L5",
             "no fixture keeps a feature of an untyped family native",
-            Vec::new(),
+            each(
+                fixtures,
+                |f| f.native_features.is_empty(),
+                "keeps a feature native",
+            ),
         ),
         gate("L6", "constraints, expressions and every operation family are typed", gaps(L6_GAPS)),
         gate("L7", "components, joints and persistent names validate", gaps(L7_GAPS)),
         gate("L8", "appearances and application data are typed or retained with identity", gaps(L8_GAPS)),
         gate("L9", "writes are deterministic, edits survive, targets are refused or generated, SolidCraft accepts the output", write_blockers),
     ];
-    // A gate passes only when every earlier one does.
     let mut open = false;
     for gate in &mut gates {
         if open {
@@ -436,7 +429,6 @@ fn main() -> Result<(), Failure> {
     let mut unsupported_edit = true;
     for path in paths(Path::new(&root))? {
         let bytes = fs::read(&path)?;
-        // A drawing container is no design: the ladder counts designs.
         let dialect = dialect(&bytes);
         if dialect.contains("drawing") {
             continue;
@@ -511,4 +503,64 @@ fn main() -> Result<(), Failure> {
     json.push('\n');
     fs::write(output, json)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_fixture(native_features: BTreeSet<String>) -> Fixture {
+        Fixture {
+            filename: "sample.sc".to_owned(),
+            sha256: "0".repeat(64),
+            dialect: "solidcraft:container-1-v87".to_owned(),
+            deterministic: true,
+            blocking_losses: 0,
+            loss_codes: BTreeSet::new(),
+            features: 1,
+            native_features,
+            bodies: 1,
+            parameters: 0,
+            replay_identical: true,
+            parameter_edit_round_trip: Some(true),
+            source_less_generation: Some(true),
+        }
+    }
+
+    #[test]
+    fn gate_l5_fails_when_a_fixture_keeps_a_native_feature() {
+        let fixtures = vec![sample_fixture(BTreeSet::from(["import".to_owned()]))];
+        let write = WriteAssertions(
+            WRITE_ASSERTIONS
+                .iter()
+                .map(|(key, _)| (*key, true))
+                .collect(),
+        );
+        let l5 = gates(&fixtures, &write)
+            .into_iter()
+            .find(|gate| gate.level == "L5")
+            .unwrap();
+        assert!(
+            !l5.passed,
+            "L5 passed with native_features: {:?}",
+            l5.blockers
+        );
+        assert!(!l5.blockers.is_empty());
+    }
+
+    #[test]
+    fn body_count_ignores_rigid_bodies() {
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let rigid: cadmpeg_ir::physics::RigidBody =
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "id": "test:model:rigid-body#1",
+                "target": {"entity": {"kind": "body", "body": "test:model:body#1"}},
+                "kinematic": false,
+                "enabled": true,
+                "starts_asleep": false
+            }))
+            .unwrap();
+        ir.model.rigid_bodies.push(rigid);
+        assert_eq!(body_count(&ir), 0);
+    }
 }

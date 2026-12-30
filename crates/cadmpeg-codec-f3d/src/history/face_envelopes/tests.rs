@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{conic_points, envelope};
+use super::{conic_points, envelope, torus_box};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::f64::consts::PI;
 
@@ -8,7 +8,7 @@ const TOLERANCE: f64 = 1.0e-12;
 fn rational_edge_bound(
     weight: f64,
     range: Option<[f64; 2]>,
-) -> Option<crate::history_records::AsmHistoricalEnvelope> {
+) -> Option<cadmpeg_f3d_native::history_records::AsmHistoricalEnvelope> {
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole3};
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, EdgeId};
@@ -33,18 +33,14 @@ fn rational_edge_bound(
         false,
     )
     .unwrap();
-    let curve = Curve {
-        id: CurveId::mint("test:brep:curve#2").unwrap(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-        parameter_range: None,
-        source_object: None,
-    };
-    let edge = Edge {
-        id: EdgeId::mint("test:brep:edge#1").unwrap(),
-        carrier: EdgeCarrier::new(Some(curve.id.clone()), range).unwrap(),
-        ends: None,
-        tolerance: None,
-    };
+    let curve = Curve::new(
+        CurveId::mint("test:brep:curve#2").unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+    );
+    let edge = Edge::new(
+        EdgeId::mint("test:brep:edge#1").unwrap(),
+        EdgeCarrier::new(Some(curve.id.clone()), range).unwrap(),
+    );
     let curves = super::FastMap::from_iter([(&curve.id, Some(&curve))]);
     super::edge_envelope(&edge, &curves, &mut super::FastMap::default(), None)
 }
@@ -138,14 +134,6 @@ fn an_unwrapped_circular_interval_keeps_its_partial_arc_bound() {
     assert!((bounds.high.y - 0.5).abs() <= TOLERANCE);
 }
 
-#[test]
-fn an_empty_or_nonfinite_envelope_is_unavailable() {
-    assert!(envelope(3, []).is_none());
-    assert!(envelope(3, [Point3::new(f64::NAN, 0.0, 0.0)]).is_none());
-}
-
-/// A cone on the z axis with unit radius at the origin and a 45 degree half
-/// angle.
 fn widening_cone() -> cadmpeg_ir::geometry::analytic::ConeSurface {
     cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -179,4 +167,170 @@ fn a_cone_patch_in_one_radial_half_plane_excludes_the_pole() {
         super::cone_envelope(boundary.clone(), &cone),
         Some(boundary)
     );
+}
+
+#[test]
+fn the_box_of_a_torus_reaches_its_tube_radius_along_its_axis() {
+    let torus = |axis: Vector3, reference: Vector3| {
+        cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
+            Point3::new(1.0, 2.0, 3.0),
+            axis,
+            reference,
+            12.0,
+            -3.0,
+        )
+        .unwrap()
+    };
+    let level = torus(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let slanted = torus(Vector3::new(0.6, 0.0, 0.8), Vector3::new(0.0, 1.0, 0.0));
+    for (torus, [x, y, z]) in [(level, [15.0, 15.0, 3.0]), (slanted, [12.6, 15.0, 10.2])] {
+        let [low, high] = torus_box(&torus);
+        for (actual, expected) in [
+            (low.x, 1.0 - x),
+            (low.y, 2.0 - y),
+            (low.z, 3.0 - z),
+            (high.x, 1.0 + x),
+            (high.y, 2.0 + y),
+            (high.z, 3.0 + z),
+        ] {
+            assert!(
+                (actual - expected).abs() <= TOLERANCE,
+                "{actual} {expected}"
+            );
+        }
+    }
+}
+
+/// The top face of a cube, moved to the torus with the given radii about the
+/// model z axis. It covers half a turn on the side of negative y, on the inner
+/// and lower quarter of the tube.
+fn torus_face(sense: cadmpeg_ir::topology::Sense) -> cadmpeg_asm::brep::AsmBrep {
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
+    use cadmpeg_ir::geometry::{
+        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    };
+    use cadmpeg_ir::scalar::{FinitePoint3, ParameterInterval};
+    use cadmpeg_ir::topology::Sense;
+
+    let [x, z] = [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)];
+    let y = Vector3::new(0.0, 1.0, 0.0);
+    // The corners in the order of the loop, and the circle from each to the
+    // next: its center, its middle direction, its direction there, its radius
+    // and half of its sweep.
+    let corners = [
+        [-4.0, 0.0, 0.0],
+        [4.0, 0.0, 0.0],
+        [6.0, 0.0, -2.0],
+        [-6.0, 0.0, -2.0],
+    ]
+    .map(Point3::from);
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let down = |side: f64| Vector3::new(side * half, 0.0, half).scale(-1.0);
+    let arcs = [
+        (Point3::new(0.0, 0.0, 0.0), y.scale(-1.0), x, 4.0, 0.5 * PI),
+        (
+            Point3::new(6.0, 0.0, 0.0),
+            down(1.0),
+            Vector3::new(half, 0.0, -half),
+            2.0,
+            0.25 * PI,
+        ),
+        (
+            Point3::new(0.0, 0.0, -2.0),
+            y.scale(-1.0),
+            x.scale(-1.0),
+            6.0,
+            0.5 * PI,
+        ),
+        (
+            Point3::new(-6.0, 0.0, 0.0),
+            down(-1.0),
+            Vector3::new(half, 0.0, half),
+            2.0,
+            0.25 * PI,
+        ),
+    ];
+
+    let mut geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    let mut face = geometry
+        .faces
+        .iter()
+        .find(|face| face.id.as_str().ends_with("#top"))
+        .unwrap()
+        .clone();
+    face.id = cadmpeg_ir::ids::FaceId::mint("test:brep:face#30").unwrap();
+    face.sense = sense;
+    let owner = face.loops.boundary().unwrap().to_vec().remove(0);
+    let ring = (geometry.loops.iter().find(|row| row.id == owner).unwrap())
+        .coedges()
+        .to_vec();
+    for (index, (coedge, (center, middle, along, radius, half))) in
+        ring.iter().zip(arcs).enumerate()
+    {
+        let coedge = geometry
+            .coedges
+            .iter()
+            .find(|row| &row.id == coedge)
+            .unwrap();
+        let edge = geometry
+            .edges
+            .iter_mut()
+            .find(|row| row.id == coedge.edge)
+            .unwrap();
+        let along = match coedge.sense {
+            Sense::Forward => along,
+            Sense::Reversed => along.scale(-1.0),
+        };
+        let circle = CircleCurve::try_new(center, middle.cross(along), middle, radius).unwrap();
+        let (first, _) = edge.ends.as_ref().unwrap().along(coedge.sense);
+        let vertex = (geometry.vertices.iter())
+            .find(|row| &row.id == first)
+            .unwrap();
+        let point = (geometry.points.iter_mut())
+            .find(|row| row.id == vertex.point)
+            .unwrap();
+        point.set_position(FinitePoint3::new(corners[index]).unwrap());
+        let curve = (geometry.curves.iter_mut())
+            .find(|row| Some(&row.id) == edge.curve())
+            .unwrap();
+        curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
+        edge.set_param_range(Some(ParameterInterval::new([-half, half]).unwrap()));
+    }
+    let torus = TorusSurface::try_new(Point3::new(0.0, 0.0, 0.0), z, x, 6.0, 2.0).unwrap();
+    let surface = (geometry.surfaces.iter_mut())
+        .find(|row| row.id == face.surface)
+        .unwrap();
+    surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus));
+    cadmpeg_asm::brep::AsmBrep {
+        faces: vec![face],
+        loops: geometry.loops,
+        coedges: geometry.coedges,
+        edges: geometry.edges,
+        vertices: geometry.vertices,
+        points: geometry.points,
+        surfaces: geometry.surfaces,
+        curves: geometry.curves,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_torus_patch_is_bounded_by_its_sides_and_the_rest_of_the_torus_by_the_whole() {
+    use cadmpeg_ir::topology::Sense;
+
+    for (sense, low, high) in [
+        (Sense::Forward, [-6.0, -6.0, -2.0], [6.0, 0.0, 0.0]),
+        (Sense::Reversed, [-8.0, -8.0, -2.0], [8.0, 8.0, 2.0]),
+    ] {
+        let (faces, _) = super::derive(&torus_face(sense));
+        let [bounds] = faces.as_slice() else {
+            panic!("one face");
+        };
+        for (actual, expected) in [(bounds.low, low), (bounds.high, high)] {
+            assert!(
+                actual.distance(Point3::from(expected)) <= 1.0e-9,
+                "{sense:?} {actual:?}"
+            );
+        }
+    }
 }

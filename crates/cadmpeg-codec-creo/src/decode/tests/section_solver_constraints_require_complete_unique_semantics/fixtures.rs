@@ -73,7 +73,7 @@ pub(super) fn base_definition() -> crate::feature::definitions::FeatureDefinitio
             operands: vec![12, 4],
             operand_vectors: None,
             sign: 1,
-            dimension_id: 0,
+            dimension_id: Some(0),
             relation_type: 99,
             body: Vec::new(),
             offset: 80,
@@ -408,7 +408,7 @@ pub(super) fn distance_definition(
         .rows[0];
     distance_relation.relation_type = 0;
     distance_relation.sign = 1;
-    distance_relation.dimension_id = 0;
+    distance_relation.dimension_id = Some(0);
     distance_relation.operand_vectors = Some([
         [Some(1), Some(2), None, Some(1)],
         [Some(0), Some(0), Some(0), Some(0)],

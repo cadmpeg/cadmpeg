@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse and transfer independent shape properties in a bounded window.
 
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
+use cadmpeg_brep::{transfer_curves, transfer_surfaces, BrepPayloadRef};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::parallelism::{parallelism, stream, Window};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
+use super::topology_transfer;
 use super::{
     EntryRecord, PayloadJob, PayloadJobs, PropertyRecord, ShapePayloadMeta, ShapePayloadRecord,
 };
-use crate::topology_transfer::{self, TopologyOccurrence};
 
-/// Whether `error` states that the content of one shape does not read or does
-/// not transfer, which costs that shape only. A resource refusal,
-/// cancellation or I/O failure ends the decode.
 pub(crate) fn costs_one_shape(error: &CodecError) -> bool {
     matches!(
         error,
@@ -25,7 +25,6 @@ pub(crate) fn costs_one_shape(error: &CodecError) -> bool {
     )
 }
 
-/// The loss of the shape `record` of `property`, given up for `error`.
 pub(crate) fn shape_given_up(
     record: String,
     property: &PropertyRecord,
@@ -39,8 +38,6 @@ pub(crate) fn shape_given_up(
     )
 }
 
-/// A payload owns its carrier ids. Tables precede application geometry,
-/// which precedes the located geometry the topology adds.
 struct Transferred {
     tables: Topology,
     located: Topology,
@@ -53,17 +50,24 @@ fn transfer(
     ctx: &DecodeContext<'_>,
     payload: &ShapePayloadRecord,
     owner: &str,
+    selection: bool,
 ) -> Result<Transferred, CodecError> {
-    let mut curves = super::transfer_text_curves(ctx, payload, owner)?;
-    let surfaces = super::transfer_text_surfaces(ctx, payload, owner, &mut curves)?;
+    let profile = topology_transfer::freecad_profile();
+    let payload_ref = BrepPayloadRef {
+        id: &payload.id,
+        property: &payload.property,
+        payload: &payload.payload,
+    };
+    let mut curves = transfer_curves(ctx, payload_ref, owner, &profile)?;
+    let surfaces = transfer_surfaces(ctx, payload_ref, owner, &profile, &mut curves)?;
     let mut ir = CadIr::empty();
     ir.geometry.curves = curves.curves;
     ir.geometry
-        .add_procedural_curves(curves.procedural)?
+        .add_procedural_batch(curves.procedural)?
         .map_err(CodecError::malformed)?;
     ir.geometry.surfaces = surfaces.surfaces;
     ir.geometry
-        .add_procedural_surfaces(surfaces.procedural)?
+        .add_procedural_batch(surfaces.procedural)?
         .map_err(CodecError::malformed)?;
     let lengths = (
         ir.geometry.curves.len(),
@@ -72,7 +76,11 @@ fn transfer(
         ir.geometry.procedural_surfaces.len(),
     );
     let mut losses = Vec::new();
-    let occurrences = topology_transfer::transfer(ctx, &mut ir, payload, owner, &mut losses)?;
+    let occurrences = if selection {
+        topology_transfer::transfer_selection(ctx, &mut ir, payload, owner, &mut losses)?
+    } else {
+        topology_transfer::transfer(ctx, &mut ir, payload, owner, &mut losses)?
+    };
     let mut tables = Topology::default();
     let mut located = ir.geometry;
     macro_rules! separate {
@@ -94,6 +102,27 @@ fn transfer(
     })
 }
 
+pub(crate) fn append_selection(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    payload: &ShapePayloadRecord,
+    owner: &str,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<cadmpeg_ir::ids::BodyId>, CodecError> {
+    let item = transfer(ctx, payload, owner, true)?;
+    let bodies = item
+        .located
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    ir.geometry.append(item.tables);
+    ir.geometry.append(item.located);
+    ir.model.tessellations.extend(item.tessellations);
+    losses.extend(item.losses);
+    Ok(bodies)
+}
+
 pub(crate) struct Read {
     shapes: Vec<ShapePayloadMeta>,
     occurrences: Vec<TopologyOccurrence>,
@@ -101,7 +130,6 @@ pub(crate) struct Read {
     tables: Topology,
     located: Topology,
     tessellations: Vec<Tessellation>,
-    error: Option<CodecError>,
 }
 
 impl Read {
@@ -140,12 +168,8 @@ impl Read {
         self.losses.append(&mut item.losses);
     }
 
-    pub(crate) fn install_tables(&mut self, ir: &mut CadIr) -> Result<(), CodecError> {
-        if let Some(error) = self.error.take() {
-            return Err(error);
-        }
+    pub(crate) fn install_tables(&mut self, ir: &mut CadIr) {
         ir.geometry = std::mem::take(&mut self.tables);
-        Ok(())
     }
 
     pub(crate) fn install_topology(
@@ -199,7 +223,6 @@ pub(crate) fn read<'p>(
         tables: Topology::default(),
         located: Topology::default(),
         tessellations: Vec::new(),
-        error: None,
     };
     for (property, error) in &jobs.refused {
         let record = crate::native::native_child_id("shape-payload", &property.id, "carrier");
@@ -209,7 +232,7 @@ pub(crate) fn read<'p>(
     let checkpoint = ctx.checkpoint();
     let run = |worker: &DecodeContext<'_>, job: &PayloadJob<'_, '_>| {
         let payload = job.record(job.parse()?);
-        let result = transfer(worker, &payload, &job.property.owner);
+        let result = transfer(worker, &payload, &job.property.owner, false);
         Ok::<_, CodecError>((payload.into_meta(), result))
     };
     let mut refused = None;
@@ -218,16 +241,17 @@ pub(crate) fn read<'p>(
         workers,
         Window {
             items: workers * 2,
-            weight: usize::MAX,
+            weight: crate::native::WAVE_BYTES,
         },
         |index| {
+            let job = &jobs.jobs[index];
             let arena = DecodeArena::new();
             let worker = checkpoint.resume(&arena);
-            let result = run(&worker, &jobs.jobs[index]);
-            (result, worker.take_trace())
+            let result = run(&worker, job);
+            (job.entry.data().len(), result, worker.take_trace())
         },
-        |_| 0,
-        |index, (result, trace)| {
+        |item| item.0,
+        |index, (_, result, trace)| {
             let job = &jobs.jobs[index];
             let result = if ctx.accept_trace(&trace) {
                 result
@@ -235,19 +259,10 @@ pub(crate) fn read<'p>(
                 drop(result);
                 run(ctx, job)
             };
-            // Each payload transfers into its own document, so a given-up
-            // shape leaves no record, position or occurrence behind.
             let failed = match result {
                 Ok((meta, Ok(item))) => {
                     output.shapes.push(meta);
-                    if output.error.is_none() {
-                        output.merge(item);
-                    }
-                    return true;
-                }
-                Ok((meta, Err(error))) if !costs_one_shape(&error) => {
-                    output.shapes.push(meta);
-                    output.error.get_or_insert(error);
+                    output.merge(item);
                     return true;
                 }
                 Ok((_, Err(error))) | Err(error) => error,

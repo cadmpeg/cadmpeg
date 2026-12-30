@@ -6,55 +6,65 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::dressup::StandardSize;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::ids::{BodyId, FaceId};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3, UnitVector3};
 use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
 use super::features::FeatureBooleanKind;
+use crate::om::feature_constructions::{
+    FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimits, ResolvedHole, ResolvedPattern,
+    ResolvedThicken,
+};
+use crate::om::operation_state::OperationState;
 
-/// One labeled operation of the feature history.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Operation {
     pub(crate) id: FeatureId,
-    /// The operation's stored label, which is its only stored name.
     pub(crate) label: String,
-    /// The operation label record.
     pub(crate) native_ref: String,
     pub(crate) definition: Definition,
-    /// The result bodies the operation record relates to it.
+    /// `None` where the operation has no single state frame.
+    pub(crate) state: Option<OperationState>,
     pub(crate) outputs: Vec<BodyId>,
-    /// Earlier operations that supply a body or construction used by this operation.
     pub(crate) parents: Vec<FeatureId>,
     pub(crate) uses: Vec<ParameterUse>,
+    pub(crate) combined: CombinedResults,
 }
 
-/// One expression the operation consumes.
+/// The bodies that an operation combines, each by the feature that wrote it
+/// last. `None` where one of a list is not read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CombinedResults {
+    pub(crate) targets: Option<Vec<FeatureId>>,
+    pub(crate) tools: Option<Vec<FeatureId>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParameterUse {
-    /// The parameter use record.
     pub(crate) id: String,
-    /// The expression record the use names.
     pub(crate) expression: String,
 }
 
-/// What an operation does, with the operands the decoder reads of it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Definition {
     Block(Block),
-    /// A sphere that makes a new body, recognized from the result body.
     Sphere(Sphere),
-    /// A body-writing sphere whose construction is unread.
+    ResolvedSphere {
+        center: FinitePoint3,
+        diameter_expression: String,
+        mode: Option<PrimitiveMode>,
+    },
     UnreadSphere {
         mode: Option<PrimitiveMode>,
     },
-    Cylinder {
-        mode: Option<PrimitiveMode>,
-    },
+    Cylinder(Cylinder),
     Cone {
         mode: Option<PrimitiveMode>,
     },
@@ -85,6 +95,7 @@ pub(crate) enum Definition {
         faces: FaceOperand,
         thickness: Option<PositiveLength>,
         side: Option<ThickenSide>,
+        resolved: Option<ResolvedThicken>,
     },
     Offset {
         faces: FaceOperand,
@@ -93,69 +104,57 @@ pub(crate) enum Definition {
     SymbolicThread(SymbolicThread),
     Thread,
     DetailedThread,
-    /// Boundary geometry the operation stores, whose result bodies are
-    /// resolved.
     StoredBrep,
-    /// A body-writing boundary operation whose result bodies are not resolved.
     Brep,
-    /// A captured result.
     Snapshot,
     Sketch(SketchRecord),
-    /// A history record with no modeling relation.
     HistoryNode,
-    EdgeBlend,
+    EdgeBlend(EdgeBlend),
     FaceBlend,
     Datum(DatumKind),
     BridgeCurve,
     ProjectedCurve,
-    /// A curve of two projected curve sections, with the expressions it
-    /// consumes by name.
     CombinedProjection {
         parameters: BTreeMap<NonBlankString, String>,
     },
     IntersectionCurve,
-    /// A line segment that a construction builds from references.
     AssociativeLine,
-    /// The outlines of a text.
     TextCurve {
         content: NonBlankString,
         font: Option<NonBlankString>,
     },
     Loft,
-    /// A revolution whose profile, axis and extent are unread.
-    Revolve,
-    /// A sweep whose profile and path are unread.
-    Sweep,
-    /// A ruled surface between two section strings whose inputs are unread.
+    Revolve(Revolve),
+    Sweep(Sweep),
     RuledSurface,
-    /// A planar sheet bounded by one closed string whose boundary is unread.
     BoundedPlane,
     CurveMesh,
     FreeformSurface,
-    Draft,
+    Draft(DraftRecord),
     FillHole,
     MoveFace,
     MoveObject,
     DeleteFace,
     MirrorFace,
-    MirrorFeature,
+    MirrorFeature(MirrorFeatureRecord),
     Subdivision,
     TopologyOptimization,
     Rib,
-    Shell,
+    Shell(ShellRecord),
     ExtendSheet,
-    Chamfer,
-    Pattern,
+    Chamfer(ChamferRecord),
+    Pattern {
+        geometry: bool,
+        resolved: Option<ResolvedPattern>,
+        repeats: Option<PatternRecord>,
+    },
     Hole(Hole),
-    /// An operation whose label assigns no construction, with the expressions
-    /// it consumes by name.
     Native {
         parameters: BTreeMap<NonBlankString, String>,
     },
 }
 
 impl Definition {
-    /// The body operands.
     pub(crate) fn bodies(&self) -> Vec<&BodyOperand> {
         match self {
             Self::Combine { target, tools, .. } | Self::TrimBody { target, tools } => {
@@ -168,20 +167,18 @@ impl Definition {
     }
 }
 
-/// A rectangular block.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Block {
     pub(crate) size: Option<BlockSize>,
-    /// The proper rigid frame recognized from the result body.
     pub(crate) placement: Option<Transform>,
     pub(crate) new_body: bool,
+    pub(crate) resolved_expressions: Option<[String; 3]>,
+    pub(crate) resolved_frame: Option<FrameValue>,
 }
 
-/// The ordered dimension set of a block.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BlockSize {
     pub(crate) values: [PositiveLength; 3],
-    /// The expression record of each dimension.
     pub(crate) expressions: [String; 3],
 }
 
@@ -191,7 +188,6 @@ pub(crate) struct Sphere {
     pub(crate) radius: PositiveLength,
 }
 
-/// The Boolean mode a primitive's complete core stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrimitiveMode {
     Create,
@@ -212,10 +208,106 @@ impl PrimitiveMode {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Extrude {
-    /// The construction profile record.
     pub(crate) profile: Option<String>,
+    pub(crate) sketch: Option<SketchId>,
+    pub(crate) direction: Option<UnitVector3>,
+    pub(crate) limits: Option<ResolvedExtrudeLimits>,
+    pub(crate) boolean: Option<FeatureBooleanMode>,
     pub(crate) new_body: bool,
     pub(crate) form: Option<ExtrudeForm>,
+    /// The curves of the profile in loop order, where they are a part of the
+    /// curves of `sketch` or lie in several sketches.
+    pub(crate) curves: Vec<SketchEntityId>,
+    /// The sketch curve that makes a face, by the label of the face.
+    pub(crate) sides: BTreeMap<u32, SketchEntityId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Revolve {
+    pub(crate) sketch: Option<SketchId>,
+    pub(crate) axis: Option<AxisValue>,
+    pub(crate) start_angle_expression: Option<String>,
+    pub(crate) end_angle_expression: Option<String>,
+    pub(crate) boolean: Option<FeatureBooleanMode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Sweep {
+    pub(crate) tube: Option<TubeSection>,
+    pub(crate) boolean: Option<FeatureBooleanMode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TubeSection {
+    pub(crate) outer_diameter_expression: String,
+    pub(crate) inner_diameter_expression: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct EdgeBlend {
+    pub(crate) radius_expression: Option<String>,
+    pub(crate) edges: Option<Vec<PickedEdge>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct ChamferRecord {
+    pub(crate) size: Option<ResolvedChamfer>,
+    pub(crate) edges: Option<Vec<PickedEdge>>,
+}
+
+/// What a pattern of features repeats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PatternRecord {
+    pub(crate) seeds: Vec<FeatureId>,
+    /// The index of each instance and its features, one for each seed in the
+    /// order of the seeds. `None` where the instances are not read.
+    pub(crate) members: Option<Vec<(Vec<i32>, Vec<FeatureId>)>>,
+}
+
+/// An edge that an operation picks, by the two faces beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PickedEdge {
+    pub(crate) faces: [PickedFace; 2],
+    /// The number of the edge among the edges of the same two faces.
+    pub(crate) number: u32,
+}
+
+/// A face beside a picked edge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PickedFace {
+    /// The feature that made the face.
+    pub(crate) feature: FeatureId,
+    /// The label of the face in the feature.
+    pub(crate) label: u32,
+    /// The sketch curve that the feature made the face from.
+    pub(crate) curve: Option<SketchEntityId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct ShellRecord {
+    pub(crate) thickness_expression: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct DraftRecord {
+    pub(crate) angle_expression: Option<String>,
+    pub(crate) pull: Option<UnitVector3>,
+    pub(crate) neutral: Option<PlaneValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct MirrorFeatureRecord {
+    pub(crate) plane: Option<PlaneValue>,
+    pub(crate) repeats: Option<PatternRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Cylinder {
+    pub(crate) mode: Option<PrimitiveMode>,
+    pub(crate) origin: Option<FinitePoint3>,
+    pub(crate) axis: Option<UnitVector3>,
+    pub(crate) diameter_expression: Option<String>,
+    pub(crate) height_expression: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,41 +316,33 @@ pub(crate) enum ExtrudeForm {
     Sheet,
 }
 
-/// The side of the thickened faces that the wall lies on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ThickenSide {
-    /// Along the face normals.
     Outside,
-    /// Against the face normals.
     Inside,
     Both,
 }
 
-/// A symbolic thread. `face` is the cylinder recognized at the construction
-/// point.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct SymbolicThread {
     pub(crate) face: FaceOperand,
     pub(crate) diameter: Option<PositiveLength>,
     pub(crate) pitch: Option<PositiveLength>,
     pub(crate) standard: Option<StandardSize>,
-    /// The text of the mode frame.
     pub(crate) mode: Option<NonBlankString>,
 }
 
-/// The source a WAVE link's cache names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WaveSource {
-    /// The handle of the source face.
     pub(crate) face: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DatumKind {
-    Plane,
-    Axis,
-    Point,
-    CoordinateSystem,
+    Plane(Option<PlaneValue>),
+    Axis(Option<AxisValue>),
+    Point(Option<FinitePoint3>),
+    CoordinateSystem(Option<FrameValue>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -268,8 +352,8 @@ pub(crate) struct Hole {
     pub(crate) far_chamfer: Option<HoleChamfer>,
     pub(crate) diameter: Option<PositiveLength>,
     pub(crate) extent: Option<HoleExtent>,
-    /// The positions recognized from the result body.
     pub(crate) positions: Vec<HolePosition>,
+    pub(crate) resolved: Option<ResolvedHole>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -286,7 +370,6 @@ pub(crate) struct Counterbore {
     pub(crate) depth: PositiveLength,
 }
 
-/// A chamfer the hole's template states.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum HoleChamfer {
     Unread,
@@ -307,29 +390,24 @@ pub(crate) enum HoleExtent {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum HolePosition {
-    /// A line the hole lies on, with no drilling direction.
     Axis {
         origin: FinitePoint3,
         axis: NonzeroVector3,
     },
-    /// The entry point and the drilling direction.
     Directed {
         position: FinitePoint3,
         direction: NonzeroVector3,
     },
 }
 
-/// A body operand. `native` is the operand's stored object indices.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BodyOperand {
     Unread,
     Native(String),
-    /// The feature input records of the bodies.
     Local {
         bodies: Vec<String>,
         native: String,
     },
-    /// The object record of each body, with its current body.
     Resolved {
         bodies: Vec<(String, BodyId)>,
         native: String,
@@ -337,34 +415,35 @@ pub(crate) enum BodyOperand {
 }
 
 impl BodyOperand {
-    /// The operand with the input records `bodies`, or with only its object
-    /// indices where the records do not name distinct bodies.
-    pub(crate) fn local(bodies: Vec<String>, native: String) -> Self {
+    fn is_distinct_nonempty<'a, T, K: Ord>(
+        bodies: &'a [T],
+        key: impl Fn(&'a T) -> Option<K>,
+    ) -> bool {
         let mut seen = BTreeSet::new();
-        let named = !bodies.is_empty()
+        !bodies.is_empty()
             && bodies
                 .iter()
-                .all(|body| !body.trim().is_empty() && seen.insert(body.as_str()));
-        if named {
+                .all(|body| key(body).is_some_and(|k| seen.insert(k)))
+    }
+
+    pub(crate) fn local(bodies: Vec<String>, native: String) -> Self {
+        if Self::is_distinct_nonempty(&bodies, |body| {
+            (!body.trim().is_empty()).then_some(body.as_str())
+        }) {
             Self::Local { bodies, native }
         } else {
             Self::Native(native)
         }
     }
 
-    /// The operand with the current bodies `bodies`, or with only its object
-    /// indices where they are not distinct bodies.
     pub(crate) fn resolved(bodies: Vec<(String, BodyId)>, native: String) -> Self {
-        let mut seen = BTreeSet::new();
-        if !bodies.is_empty() && bodies.iter().all(|(_, body)| seen.insert(body)) {
+        if Self::is_distinct_nonempty(&bodies, |(_, body)| Some(body)) {
             Self::Resolved { bodies, native }
         } else {
             Self::Native(native)
         }
     }
 
-    /// The bodies that the operand finds in the current geometry, each with
-    /// its object record.
     pub(crate) fn current(&self) -> &[(String, BodyId)] {
         match self {
             Self::Unread | Self::Native(_) | Self::Local { .. } => &[],
@@ -372,7 +451,6 @@ impl BodyOperand {
         }
     }
 
-    /// The number of bodies the operand names.
     pub(crate) fn known(&self) -> Option<usize> {
         match self {
             Self::Unread | Self::Native(_) => None,
@@ -382,7 +460,6 @@ impl BodyOperand {
     }
 }
 
-/// A face operand recognized from the support surfaces of the result body.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum FaceOperand {
     #[default]
@@ -394,31 +471,69 @@ pub(crate) enum FaceOperand {
     },
 }
 
-/// The records of the feature history that the design layer is stated from.
 #[derive(Debug, Default)]
 pub(crate) struct History {
-    /// The operations in construction order.
     pub(crate) operations: Vec<Operation>,
     pub(crate) arrangements: Vec<ArrangementRecord>,
     pub(crate) results: Vec<ResultState>,
+    pub(crate) redundant_marks: BTreeSet<(usize, u32)>,
+    pub(crate) lineages: BTreeMap<String, EntityLineage>,
 }
 
-/// The decoded records of one `SKETCH` operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EntityLineage {
+    pub(crate) maker: FeatureId,
+    pub(crate) modifiers: Vec<FeatureId>,
+    pub(crate) collectors: BTreeSet<FeatureId>,
+}
+
+impl EntityLineage {
+    pub(crate) fn accounts_for(&self, features: &BTreeSet<&FeatureId>) -> bool {
+        features.iter().all(|&feature| {
+            *feature == self.maker
+                || self.modifiers.contains(feature)
+                || self.collectors.contains(feature)
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRecord {
     pub(crate) id: SketchId,
-    /// The operation label record.
+    pub(crate) name: Option<String>,
+    pub(crate) plane: Option<FrameValue>,
     pub(crate) native_ref: String,
-    /// The entities in file order, empty where the decoder reads none.
     pub(crate) entities: Vec<SketchEntityRecord>,
+    /// Whether the sketch has entities that are not read.
+    pub(crate) entities_unprojected: bool,
+    /// The earlier coordinate system whose frame is the plane of the sketch.
+    pub(crate) frame: Option<FeatureId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl SketchRecord {
+    /// Whether the plane and every curve are read.
+    pub(crate) fn is_solved(&self) -> bool {
+        self.plane.is_some()
+            && !self.entities_unprojected
+            && self
+                .entities
+                .iter()
+                .all(|entity| matches!(entity.content, SketchEntityContent::Solved(_)))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchEntityRecord {
     pub(crate) id: SketchEntityId,
-    pub(crate) kind: SketchEntityKind,
-    pub(crate) native_ref: String,
+    pub(crate) content: SketchEntityContent,
+    pub(crate) native_ref: Option<String>,
     pub(crate) source_offset: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SketchEntityContent {
+    Native(SketchEntityKind),
+    Solved(PlanarCurve),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -438,17 +553,14 @@ impl SketchEntityKind {
     }
 }
 
-/// One NX arrangement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ArrangementRecord {
     pub(crate) id: ArrangementId,
     pub(crate) name: String,
     pub(crate) native_ref: String,
-    /// The attribute use that names the arrangement as the active one.
     pub(crate) active_use: Option<String>,
 }
 
-/// The current members of the GROUPs that an operation's body writes name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResultState {
     pub(crate) feature: FeatureId,

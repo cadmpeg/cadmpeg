@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "inventor"
+name = "Inventor"
+scopes = ["inventor"]
+codec = "InventorCodec"
+extensions = ["ipt", "iam", "idw", "ipn"]

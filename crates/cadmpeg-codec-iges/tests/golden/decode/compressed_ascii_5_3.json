@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,7 +23,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -190,6 +196,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -213,7 +220,7 @@
             "id": "iges:physical:card#10",
             "line_ending": "0a",
             "offset": 729,
-            "payload": "5320202020202031472020202020203244202020202020345020202020202032202020202020202020202020202020202020202020202020202020202020202020202020202020205420202020202031",
+            "payload": "5330303030303031473030303030303244303030303030345030303030303032202020202020202020202020202020202020202020202020202020202020202020202020202020205420202020202031",
             "section": "terminate",
             "sequence": 1
           },

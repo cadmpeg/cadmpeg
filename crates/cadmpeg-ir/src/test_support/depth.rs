@@ -8,11 +8,8 @@ use crate::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PlacedPcurve};
 use crate::math::Point2;
 use crate::transform::Transform2;
 
-/// Asserts that `walk` refuses, as `operation`, a depth cap of zero and of two
-/// with and without a frame the caller holds, and that the session keeps each
-/// refusal.
 #[track_caller]
-pub(crate) fn assert_session_depth_refusals<T: std::fmt::Debug>(
+pub fn assert_session_depth_refusals<T: std::fmt::Debug>(
     operation: &str,
     walk: impl Fn(&DecodeContext<'_>) -> Result<T, cadmpeg_core::decode::ResourceLimit>,
 ) {
@@ -35,9 +32,7 @@ pub(crate) fn assert_session_depth_refusals<T: std::fmt::Debug>(
     }
 }
 
-/// Runs `walk` under a decode whose recursion ceiling admits the deepest
-/// carrier nesting.
-pub(crate) fn under_admitted_nesting(walk: impl FnOnce(&DecodeContext<'_>)) {
+pub fn under_admitted_nesting(walk: impl FnOnce(&DecodeContext<'_>)) {
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
     policy.limits.max_recursion_depth =
@@ -46,8 +41,7 @@ pub(crate) fn under_admitted_nesting(walk: impl FnOnce(&DecodeContext<'_>)) {
     walk(&ctx);
 }
 
-/// The degree-one spline pcurve from (0, 0) to (1, 1) over `[0, 1]`.
-pub(crate) fn nurbs_pcurve_leaf() -> PcurveGeometry {
+pub fn nurbs_pcurve_leaf() -> PcurveGeometry {
     PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(
             1,
@@ -60,8 +54,7 @@ pub(crate) fn nurbs_pcurve_leaf() -> PcurveGeometry {
     }
 }
 
-/// `leaf` under `placements` identity placements.
-pub(crate) fn placed_pcurve(
+pub fn placed_pcurve(
     placements: usize,
     leaf: PcurveGeometry,
 ) -> Result<PcurveGeometry, &'static str> {

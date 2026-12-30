@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Work that starts at the checkpoints of a history while a thread stores them.
+
+use crate::history_records::AsmHistory;
+use std::sync::{Condvar, Mutex, PoisonError};
+
+pub struct Checkpoints {
+    stored: Mutex<usize>,
+    changed: Condvar,
+}
+
+impl Checkpoints {
+    fn stored_through(checkpoint: usize) -> Self {
+        Self {
+            stored: Mutex::new(checkpoint),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn reach(&self, checkpoint: usize) {
+        let mut stored = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
+        *stored = (*stored).max(checkpoint);
+        self.changed.notify_all();
+    }
+
+    pub fn wait(&self, checkpoint: usize) {
+        let mut stored = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
+        while *stored < checkpoint {
+            stored = self
+                .changed
+                .wait(stored)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+impl AsmHistory {
+    pub fn with_checkpoints<R>(&self, max_rank: usize, work: impl FnOnce(&Checkpoints) -> R) -> R {
+        if self.has_checkpoints_through(max_rank) {
+            return work(&Checkpoints::stored_through(usize::MAX));
+        }
+        let checkpoints = Checkpoints::stored_through(0);
+        crate::scoped::scope(|scope| {
+            let producer = scope.spawn(|| {
+                self.warm_checkpoints_streaming(max_rank, |checkpoint| {
+                    checkpoints.reach(checkpoint);
+                });
+            });
+            let result = work(&checkpoints);
+            drop(producer.join());
+            result
+        })
+    }
+}

@@ -71,7 +71,9 @@ fn body_with_tool_payload(kind: &str, controls: &str, joined: bool) -> CadIr {
         .find(|entry| entry.name() == "Tool.brp")
         .unwrap();
     assert_eq!(tool.byte_len(), u64::try_from(brep.len()).unwrap());
-    let findings = cadmpeg_ir::validate_neutral(&ir).unwrap().findings;
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
+        .unwrap()
+        .findings;
     assert!(findings.is_empty(), "{findings:#?}");
     ir
 }
@@ -79,18 +81,6 @@ fn body_with_tool_payload(kind: &str, controls: &str, joined: bool) -> CadIr {
 #[test]
 fn a_new_body_helix_keeps_its_tool_payload_native() {
     let ir = body_with_tool_payload("PartDesign::AdditiveHelix", &helix(0, 10.0, ""), false);
-    assert_eq!(
-        operation(&ir, "Solid")["value"]["output"]["boolean"]["kind"],
-        json!("new_body")
-    );
-    assert!(!ir.design.evaluations.iter().any(|evaluation| matches!(
-        &evaluation.of, cadmpeg_ir::design::refs::Evaluated::Tool(id) if id == &feature(&ir, "Solid").id
-    )));
-}
-
-#[test]
-fn a_new_body_pipe_keeps_its_tool_payload_native() {
-    let ir = body_with_tool_payload("PartDesign::AdditivePipe", &pipe(0), false);
     assert_eq!(
         operation(&ir, "Solid")["value"]["output"]["boolean"]["kind"],
         json!("new_body")

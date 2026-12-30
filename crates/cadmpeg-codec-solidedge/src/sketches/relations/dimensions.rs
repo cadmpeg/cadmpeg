@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch dimension constraints (`CLSID_JDim`, `docs/formats/solidedge.md` §5.5).
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -9,22 +9,29 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, DistanceAxis, Operand, PlanarCurve, RadialMeasure, SketchRelation,
 };
+use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::sketch_measure::{Shape, Straight, Tolerance};
 use cadmpeg_ir::scalar::{Angle, Length};
 
-use super::{constraint_id, make_constraint, MemberOutcome, PointKind, RelationCtx};
-use crate::extents::MM_PER_M;
-use crate::layout::{sketch_dim_header, sketch_dim_operand};
+use super::origin_proxy;
+use super::{constraint_id, MemberOutcome, PointKind, RelationCtx};
+use crate::counted_span;
+use crate::dimension::diameter as diameter_of;
+use crate::layout::{
+    sketch_dim_after_operands, sketch_dim_compact_operand, sketch_dim_header,
+    sketch_dim_legacy_counts, sketch_dim_legacy_operand, sketch_dim_operand,
+    sketch_dim_short_operand,
+};
+use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
+use crate::units::MM_PER_M;
 
 const DIM_CLASS: &str = "CLSID_JDim";
 
 /// Candidate offsets of the operand count across document releases (§5.5).
 const OPERAND_BASES: [usize; 6] = [144, 140, 136, 124, 120, 104];
-/// Maximum operand entries accepted in one profile dimension.
 // resource-cap: MAX_OPERANDS = 1
 const MAX_OPERANDS: usize = 4;
-/// Bytes from the operand list header to the end of the block before the value.
-const VALUE_HEADER_BYTES: usize = 20;
 
 const KIND_LINEAR: u8 = 1;
 const KIND_RADIUS: u8 = 2;
@@ -53,6 +60,8 @@ struct ParsedDim {
     radial_flag: u8,
     operands: Vec<OperandEntry>,
     value: f64,
+    driving: Option<bool>,
+    reference_line: Option<u32>,
 }
 
 fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'static str> {
@@ -64,23 +73,35 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
         return Err("unexpected record length");
     };
     let mut missing_reason = None;
-    for base in OPERAND_BASES {
-        let Some(raw_count) = View::u32_le_at(bytes, base) else {
+    let layouts = OPERAND_BASES
+        .into_iter()
+        .map(|base| (base, sketch_dim_operand::LEN, false))
+        .chain([
+            (
+                sketch_dim_legacy_counts::STANDARD,
+                sketch_dim_legacy_operand::LEN,
+                true,
+            ),
+            (
+                sketch_dim_legacy_counts::COMPACT,
+                sketch_dim_compact_operand::LEN,
+                true,
+            ),
+            (
+                sketch_dim_legacy_counts::SHORT,
+                sketch_dim_short_operand::LEN,
+                true,
+            ),
+        ]);
+    for (base, width, legacy) in layouts {
+        let Some((rows, end)) = counted_span(bytes, base, width) else {
             continue;
         };
-        let Ok(count) = usize::try_from(raw_count) else {
-            continue;
-        };
+        let count = rows.len() / width;
         if count == 0 || count > MAX_OPERANDS {
             continue;
         }
-        let Some(span) = count.checked_mul(sketch_dim_operand::LEN) else {
-            continue;
-        };
-        let Some(val_off) = base
-            .checked_add(VALUE_HEADER_BYTES)
-            .and_then(|n| n.checked_add(span))
-        else {
+        let Some(val_off) = end.checked_add(sketch_dim_after_operands::VALUE) else {
             continue;
         };
         let Some(value) = View::f64_le_at(bytes, val_off).filter(|v| v.is_finite()) else {
@@ -89,22 +110,61 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
         let mut operands = Vec::with_capacity(count);
         let mut ids = Vec::with_capacity(count);
         let mut all_exist = true;
-        let mut all_in_sketch = true;
-        for index in 0..count {
-            let entry_at = base + 4 + index * sketch_dim_operand::LEN;
-            let (Some(entity), Some(selector)) = (
-                View::u32_le_at(bytes, entry_at + sketch_dim_operand::ENTITY),
-                View::u32_le_at(bytes, entry_at + sketch_dim_operand::SELECTOR),
-            ) else {
+        let mut in_sketch = 0usize;
+        let mut proxy_count = 0usize;
+        for row in rows.chunks_exact(width) {
+            let selector_at = if legacy {
+                sketch_dim_legacy_operand::POINT_INDEX
+            } else {
+                sketch_dim_operand::SELECTOR
+            };
+            let selector = if width == sketch_dim_operand::LEN {
+                View::u32_le_at(row, selector_at)
+            } else {
+                Some(0)
+            };
+            let (Some(entity), Some(mut selector)) =
+                (View::u32_le_at(row, sketch_dim_operand::ENTITY), selector)
+            else {
                 all_exist = false;
                 break;
             };
-            if entity == 0 || rctx.cluster.object(entity).is_none() {
+            let Some(obj) = (entity != 0).then(|| rctx.cluster.object(entity)).flatten() else {
                 all_exist = false;
                 break;
+            };
+            if rctx.sketch.curves.contains_key(&entity) {
+                in_sketch += 1;
+            } else if rctx.types.class_name(obj.form, obj.flags) == Some(PROXY_CLASS) {
+                proxy_count += 1;
             }
-            if !rctx.sketch.curves.contains_key(&entity) {
-                all_in_sketch = false;
+            if legacy && count == 2 {
+                if width != sketch_dim_operand::LEN {
+                    all_exist = false;
+                    break;
+                }
+                selector = match (
+                    rctx.sketch.curves.get(&entity).map(|(_, curve)| curve),
+                    selector,
+                ) {
+                    (Some(PlanarCurve::Line { .. } | PlanarCurve::Nurbs(_)), 0) => super::SEL_START,
+                    (Some(PlanarCurve::Line { .. } | PlanarCurve::Nurbs(_)), 1) => super::SEL_END,
+                    (Some(PlanarCurve::Line { .. }), 2) => super::SEL_MIDPOINT,
+                    (
+                        Some(
+                            PlanarCurve::Circle { .. }
+                            | PlanarCurve::Arc { .. }
+                            | PlanarCurve::Point(_),
+                        ),
+                        0,
+                    ) => super::SEL_CENTER,
+                    (Some(PlanarCurve::Arc { .. }), 1) => super::SEL_START,
+                    (Some(PlanarCurve::Arc { .. }), 2) => super::SEL_END,
+                    _ => {
+                        all_exist = false;
+                        break;
+                    }
+                };
             }
             ids.push(entity);
             operands.push(OperandEntry { entity, selector });
@@ -112,13 +172,40 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
         if !all_exist {
             continue;
         }
-        if all_in_sketch {
+        if in_sketch == count
+            || (kind == KIND_LINEAR && count == 2 && in_sketch == 1 && proxy_count == 1)
+        {
             return Ok(ParsedDim {
                 kind,
-                orientation,
+                orientation: if legacy && kind == KIND_LINEAR {
+                    let axis = if bytes
+                        .get(sketch_dim_header::MEASURE)
+                        .is_some_and(|flags| flags & 1 != 0)
+                    {
+                        orientation & DIM_AXIS_VERT
+                    } else {
+                        DIM_AXIS_ALIGNED
+                    };
+                    (orientation & DIM_RADIAL_DIFF_BIT) | axis
+                } else {
+                    orientation
+                },
                 radial_flag,
                 operands,
                 value,
+                reference_line: if legacy {
+                    View::u32_le_at(bytes, end + sketch_dim_after_operands::REFERENCE_LINE)
+                        .filter(|id| *id != 0)
+                } else {
+                    None
+                },
+                driving: if width == sketch_dim_operand::LEN {
+                    bytes
+                        .get(sketch_dim_header::STATE)
+                        .map(|flags| flags & 1 != 0)
+                } else {
+                    None
+                },
             });
         }
         missing_reason = Some(rctx.missing_operand_reason(&ids));
@@ -145,17 +232,38 @@ pub(super) fn project_member(
         KIND_ANGLE => project_angle(rctx, object.id, &dim)?,
         _ => MemberOutcome::Unread("unsupported dimension kind"),
     };
+    if matches!(outcome, MemberOutcome::Emitted) {
+        let driving = dim.driving.unwrap_or(true);
+        if let Some(constraint) = rctx.out.constraints.last_mut() {
+            constraint.native_options.insert(
+                cadmpeg_ir::codec_name!("solidedge:dimension-driven"),
+                NativeOption::Bool(Dimension::Literal(!driving)),
+            );
+        }
+        if dim.driving.is_none() {
+            rctx.out.assumed_dimensions += 1;
+        }
+    }
     Ok(Some(outcome))
 }
 
-fn line_dir(curve: &PlanarCurve) -> Option<(f64, f64)> {
-    let PlanarCurve::Line { start, end } = curve else {
-        return None;
-    };
-    let (a, b) = (start.get(), end.get());
-    let (dx, dy) = (b.u - a.u, b.v - a.v);
-    let len = dx.hypot(dy);
-    (len > EPS_DIM_MM).then_some((dx / len, dy / len))
+fn saved_line(curve: &PlanarCurve) -> Option<Straight> {
+    match Shape::of_planar(curve)? {
+        Shape::Line(line) if line.length > Some(EPS_DIM_MM) => Some(line),
+        _ => None,
+    }
+}
+
+pub(super) struct SavedGeometry;
+
+impl Tolerance for SavedGeometry {
+    fn length(&self, _: f64) -> f64 {
+        EPS_DIM_MM
+    }
+
+    fn angle(&self, _: f64) -> f64 {
+        EPS_ANG_RAD
+    }
 }
 
 fn project_linear(
@@ -194,11 +302,9 @@ fn project_linear(
         };
         let a_id = rctx.keypoints.realize(rctx.ctx, p0, rctx.out)?;
         let b_id = rctx.keypoints.realize(rctx.ctx, p1, rctx.out)?;
-        rctx.ctx
-            .charge_entities(1, "project Solid Edge sketch linear dimension")?;
-        rctx.out.constraints.push(make_constraint(
+        rctx.emit(
             constraint_id(rctx.source_profile, member),
-            rctx.sketch.sketch.clone(),
+            "project Solid Edge sketch linear dimension",
             SketchRelation::Distance {
                 a: Operand::Entity(a_id),
                 b: Operand::Entity(b_id),
@@ -206,7 +312,7 @@ fn project_linear(
                 doubled: None,
                 value: Dimension::Literal(length),
             },
-        ));
+        )?;
         return Ok(MemberOutcome::Emitted);
     }
     if dim.operands.len() != 2 {
@@ -215,40 +321,170 @@ fn project_linear(
     if dim.radial_flag != 0 || (dim.orientation & DIM_RADIAL_DIFF_BIT) != 0 {
         return Ok(MemberOutcome::Unread("radial difference between curves"));
     }
+    if let Some(reference) = dim.reference_line {
+        let other = if reference == op0.entity {
+            &dim.operands[1]
+        } else if reference == dim.operands[1].entity {
+            op0
+        } else {
+            return Ok(MemberOutcome::Unread("reference line is not an operand"));
+        };
+        let Some((line_id, line)) = rctx.sketch.curves.get(&reference) else {
+            return Ok(MemberOutcome::Unread("reference line is not in sketch"));
+        };
+        if !matches!(line, PlanarCurve::Line { .. }) {
+            return Ok(MemberOutcome::Unread("reference operand is not a line"));
+        }
+        let Some(plan) = rctx
+            .keypoints
+            .plan(rctx.sketch, other.entity, other.selector)
+        else {
+            return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
+        };
+        let Some(point) = rctx.keypoints.coords(&plan) else {
+            return Ok(MemberOutcome::Unread("unsupported operand type"));
+        };
+        let Some(distance) =
+            Shape::of_planar(line).and_then(|line| line.distance(Shape::point([point.0, point.1])))
+        else {
+            return Ok(MemberOutcome::Unread("unsupported operand type"));
+        };
+        if (distance - v_mm).abs() > EPS_DIM_MM {
+            return Ok(MemberOutcome::Disagrees(
+                "stored distance disagrees with reference line",
+            ));
+        }
+        let line_id = line_id.clone();
+        let point_id = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
+        rctx.emit(
+            constraint_id(rctx.source_profile, member),
+            "project Solid Edge sketch reference-line dimension",
+            SketchRelation::Distance {
+                a: Operand::Entity(line_id),
+                b: Operand::Entity(point_id),
+                along: Some(DistanceAxis::Aligned),
+                doubled: None,
+                value: Dimension::Literal(length),
+            },
+        )?;
+        return Ok(MemberOutcome::Emitted);
+    }
     let op1 = &dim.operands[1];
+    let has_0 = rctx.sketch.curves.contains_key(&op0.entity);
+    let has_1 = rctx.sketch.curves.contains_key(&op1.entity);
+    if has_0 ^ has_1 {
+        let (curve_op, proxy_op, proxy_first) = if has_0 {
+            (op0, op1, false)
+        } else {
+            (op1, op0, true)
+        };
+        if let Some(line) = origin_proxy::resolve_ref_plane_line(
+            rctx.cluster,
+            rctx.types,
+            rctx.listed_index,
+            rctx.sketch.user_object,
+            &rctx.sketch.frame,
+            proxy_op.entity,
+        )
+        .or_else(|| {
+            origin_proxy::resolve_projected_line(
+                rctx.cluster,
+                rctx.types,
+                &rctx.sketch.frame,
+                proxy_op.entity,
+            )
+        }) {
+            if let Some((curve_id, PlanarCurve::Line { start, end })) =
+                rctx.sketch.curves.get(&curve_op.entity)
+            {
+                let (p0, p1) = (start.get(), end.get());
+                if line.line_parallel((p0.u, p0.v), (p1.u, p1.v))
+                    && [p0, p1].iter().all(|p| {
+                        (line.signed_distance((p.u, p.v)).abs() - v_mm).abs() <= EPS_DIM_MM
+                    })
+                {
+                    let curve_operand = Operand::Entity(curve_id.clone());
+                    let (a, b) = if proxy_first {
+                        (line.operand, curve_operand)
+                    } else {
+                        (curve_operand, line.operand)
+                    };
+                    rctx.emit(
+                        constraint_id(rctx.source_profile, member),
+                        "project Solid Edge sketch parallel-line dimension",
+                        SketchRelation::Distance {
+                            a,
+                            b,
+                            along: Some(DistanceAxis::Aligned),
+                            doubled: None,
+                            value: Dimension::Literal(length),
+                        },
+                    )?;
+                    return Ok(MemberOutcome::Emitted);
+                }
+            }
+            if let Some(plan) = rctx
+                .keypoints
+                .plan(rctx.sketch, curve_op.entity, curve_op.selector)
+            {
+                if rctx
+                    .keypoints
+                    .coords(&plan)
+                    .is_some_and(|pt| (line.signed_distance(pt).abs() - v_mm).abs() <= EPS_DIM_MM)
+                {
+                    let pt_id = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
+                    let pt_operand = Operand::Entity(pt_id);
+                    let (a, b) = if proxy_first {
+                        (line.operand, pt_operand)
+                    } else {
+                        (pt_operand, line.operand)
+                    };
+                    rctx.emit(
+                        constraint_id(rctx.source_profile, member),
+                        "project Solid Edge sketch keypoint distance dimension",
+                        SketchRelation::Distance {
+                            a,
+                            b,
+                            along: Some(DistanceAxis::Aligned),
+                            doubled: None,
+                            value: Dimension::Literal(length),
+                        },
+                    )?;
+                    return Ok(MemberOutcome::Emitted);
+                }
+            }
+        }
+        return Ok(MemberOutcome::Unread(
+            rctx.missing_operand_reason(&[op0.entity, op1.entity]),
+        ));
+    }
     let (Some((id0, c0)), Some((id1, c1))) = (
         rctx.sketch.curves.get(&op0.entity),
         rctx.sketch.curves.get(&op1.entity),
     ) else {
         return Ok(MemberOutcome::Unread("operand not in sketch"));
     };
-    if let (
-        PlanarCurve::Line { start: s0, .. },
-        PlanarCurve::Line { start: s1, .. },
-        Some(d0),
-        Some(d1),
-    ) = (c0, c1, line_dir(c0), line_dir(c1))
-    {
-        if (d0.0 * d1.1 - d0.1 * d1.0).abs() <= EPS_PARALLEL {
-            let (p0, p1) = (s0.get(), s1.get());
-            let perp = ((p1.u - p0.u) * -d0.1 + (p1.v - p0.v) * d0.0).abs();
-            if (perp - v_mm).abs() <= EPS_DIM_MM {
-                let (id0, id1) = (id0.clone(), id1.clone());
-                rctx.ctx
-                    .charge_entities(1, "project Solid Edge sketch parallel-line dimension")?;
-                rctx.out.constraints.push(make_constraint(
-                    constraint_id(rctx.source_profile, member),
-                    rctx.sketch.sketch.clone(),
-                    SketchRelation::Distance {
-                        a: Operand::Entity(id0),
-                        b: Operand::Entity(id1),
-                        along: Some(DistanceAxis::Aligned),
-                        doubled: None,
-                        value: Dimension::Literal(length),
-                    },
-                ));
-                return Ok(MemberOutcome::Emitted);
-            }
+    if let (Some(l0), Some(l1)) = (saved_line(c0), saved_line(c1)) {
+        let at_distance = |from: Straight, line: Straight| {
+            line.end()
+                .into_iter()
+                .chain([line.through])
+                .all(|point| (from.distance(point) - v_mm).abs() <= EPS_DIM_MM)
+        };
+        if l0.sine(l1) <= EPS_PARALLEL && at_distance(l0, l1) && at_distance(l1, l0) {
+            let relation = SketchRelation::Distance {
+                a: Operand::Entity(id0.clone()),
+                b: Operand::Entity(id1.clone()),
+                along: Some(DistanceAxis::Aligned),
+                doubled: None,
+                value: Dimension::Literal(length),
+            };
+            rctx.emit(
+                constraint_id(rctx.source_profile, member),
+                "project Solid Edge sketch parallel-line dimension",
+                relation,
+            )?;
+            return Ok(MemberOutcome::Emitted);
         }
     }
     let (Some(plan0), Some(plan1)) = (
@@ -311,11 +547,9 @@ fn project_linear(
     let e0 = rctx.keypoints.realize(rctx.ctx, plan0, rctx.out)?;
     let e1 = rctx.keypoints.realize(rctx.ctx, plan1, rctx.out)?;
     let (a_id, b_id) = if swap { (e1, e0) } else { (e0, e1) };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch keypoint distance dimension")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, member),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch keypoint distance dimension",
         SketchRelation::Distance {
             a: Operand::Entity(a_id),
             b: Operand::Entity(b_id),
@@ -323,7 +557,7 @@ fn project_linear(
             doubled: None,
             value: Dimension::Literal(length),
         },
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -349,21 +583,16 @@ fn project_radial(
     };
     let id = id.clone();
     let (measure, target_mm) = if diameter {
-        let diam_mm =
-            if let Some((tail, _)) = crate::variables::parse_jdim_tail(rctx.ctx, object.bytes) {
-                if !tail.is_finite() || tail <= 0.0 {
-                    return Ok(MemberOutcome::Unread("invalid dimension value"));
-                }
-                tail * MM_PER_M
-            } else {
-                let stored_mm = dim.value * MM_PER_M;
-                if (stored_mm - radius).abs() > EPS_DIM_MM {
-                    return Ok(MemberOutcome::Disagrees(
-                        "stored diameter disagrees with circle radius",
-                    ));
-                }
-                2.0 * stored_mm
-            };
+        let tail = crate::dimension::parse_jdim_tail(rctx.ctx, object.bytes).map(|(tail, _)| tail);
+        let circle = 2.0 * radius / MM_PER_M;
+        let Some((stated, _)) = diameter_of(object.bytes, Some(dim.value), tail, Some(circle))
+        else {
+            return Ok(MemberOutcome::Unread("unexpected record length"));
+        };
+        if stated <= 0.0 {
+            return Ok(MemberOutcome::Unread("invalid dimension value"));
+        }
+        let diam_mm = stated * MM_PER_M;
         if (diam_mm - 2.0 * radius).abs() > EPS_DIM_MM {
             return Ok(MemberOutcome::Disagrees(
                 "stored diameter disagrees with circle radius",
@@ -382,17 +611,15 @@ fn project_radial(
     let Some(length) = Length::new(target_mm) else {
         return Ok(MemberOutcome::Unread("invalid dimension value"));
     };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch radial dimension")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch radial dimension",
         SketchRelation::Radial {
             of: id,
             measure,
             value: Dimension::Literal(length),
         },
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -414,15 +641,10 @@ fn project_angle(
     ) else {
         return Ok(MemberOutcome::Unread("operand not in sketch"));
     };
-    let (Some(d0), Some(d1)) = (line_dir(c0), line_dir(c1)) else {
+    let (Some(l0), Some(l1)) = (saved_line(c0), saved_line(c1)) else {
         return Ok(MemberOutcome::Unread("unsupported operand type"));
     };
-    let dot = (d0.0 * d1.0 + d0.1 * d1.1).clamp(-1.0, 1.0);
-    let ang = dot.acos();
-    let matches = [ang, PI - ang, TAU - ang, PI + ang]
-        .into_iter()
-        .any(|candidate| (dim.value - candidate).abs() <= EPS_ANG_RAD);
-    if !matches {
+    if !l0.at_angle(l1, dim.value, &SavedGeometry).holds() {
         return Ok(MemberOutcome::Disagrees(
             "stored angle disagrees with line angle",
         ));
@@ -431,16 +653,14 @@ fn project_angle(
         return Ok(MemberOutcome::Unread("invalid dimension value"));
     };
     let (id0, id1) = (id0.clone(), id1.clone());
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch angular dimension")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, member),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch angular dimension",
         SketchRelation::Angle {
             between: AngleOperands::Between([Operand::Entity(id0), Operand::Entity(id1)]),
             sector: None,
             value: Dimension::Literal(angle),
         },
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }

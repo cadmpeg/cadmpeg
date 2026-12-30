@@ -4,9 +4,11 @@
 use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodePolicy;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::report::loss::LossNote;
 
+use crate::loss::SldprtLossCode;
 use crate::test_support::container::{make_block, outer_header};
 use crate::test_support::parasolid::sequence::loopless_nodes;
 use crate::test_support::parasolid::sequence::node_fields;
@@ -14,6 +16,10 @@ use crate::SldprtCodec;
 use cadmpeg_parasolid::test_support::sequence::{sequence_of, F};
 
 fn decode(nodes: &[(u16, u16, Vec<F>)]) -> Topology {
+    decode_with_losses(nodes).0
+}
+
+fn decode_with_losses(nodes: &[(u16, u16, Vec<F>)]) -> (Topology, Vec<LossNote>) {
     let (payload, _) = sequence_of(nodes);
     let mut file = outer_header();
     file.extend_from_slice(&make_block(0x20, "Contents/Config-0-Partition", &payload));
@@ -21,12 +27,13 @@ fn decode(nodes: &[(u16, u16, Vec<F>)]) -> Topology {
         policy: DecodePolicy::service(),
         ..DecodeOptions::default()
     };
-    SldprtCodec
+    let decoded = SldprtCodec
         .decode(&mut Cursor::new(file), &options)
-        .unwrap()
-        .ir()
-        .geometry
-        .clone()
+        .unwrap();
+    (
+        decoded.ir().geometry.clone(),
+        decoded.report().losses.clone(),
+    )
 }
 
 fn ellipse_sheet(partner: bool) -> Vec<(u16, u16, Vec<F>)> {
@@ -82,6 +89,25 @@ fn decreasing_full_ring_bounds_keep_the_face_boundary() {
 }
 
 #[test]
+fn full_ring_bounds_with_rounded_ends_keep_the_face_boundary() {
+    use std::f64::consts::{PI, TAU};
+    let range = [PI - 4.0 * f64::EPSILON, 3.0 * PI - 4.0 * f64::EPSILON];
+    assert_ne!(range[1] - range[0], TAU);
+    for range in [range, [range[1], range[0]]] {
+        let mut nodes = ellipse_sheet(true);
+        bound_ellipse(&mut nodes, range);
+        let out = decode(&nodes);
+        assert_eq!(
+            (out.faces.len(), out.edges.len(), out.vertices.len()),
+            (1, 1, 1)
+        );
+        assert!(!out.faces[0].loops.is_partial());
+        let ends = out.edges[0].ends.as_ref().unwrap();
+        assert_eq!(ends.start, ends.end);
+    }
+}
+
+#[test]
 fn decreasing_bounds_require_a_full_traversal_and_reciprocal_fins() {
     for (range, partner, same_sense) in [
         ([std::f64::consts::PI, 0.0], true, false),
@@ -97,5 +123,23 @@ fn decreasing_bounds_require_a_full_traversal_and_reciprocal_fins() {
         let out = decode(&nodes);
         assert!(out.edges.is_empty());
         assert!(out.faces[0].loops.is_partial());
+    }
+}
+
+#[test]
+fn a_ring_whose_trim_states_another_point_starts_on_its_curve() {
+    let conflict = SldprtLossCode::TopologyRingEdgeStartConflict.kind();
+    for (moved, charged) in [(0.0, false), (0.001, true)] {
+        let mut nodes = ellipse_sheet(true);
+        bound_ellipse(&mut nodes, [0.0, std::f64::consts::TAU]);
+        let trim = node_fields(&mut nodes, 133, 21);
+        for point in &mut trim[8..10] {
+            *point = F::V([0.007, moved, 0.0]);
+        }
+        let (out, losses) = decode_with_losses(&nodes);
+        assert_eq!(out.points.len(), 1);
+        let start = out.points[0].position().get();
+        assert!(start.distance([7.0, 0.0, 0.0].into()) < 1.0e-9, "{start:?}");
+        assert_eq!(losses.iter().any(|loss| loss.code == conflict), charged);
     }
 }

@@ -14,13 +14,16 @@
 //! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#openusd-layers)).
 //! <!-- /generated: capability usd -->
 
+mod asset_path;
 mod brep;
 mod color;
 mod decode;
+mod design;
 mod detect;
 mod dialect;
 mod ids;
 mod inspect;
+mod intrinsic;
 mod joint;
 mod layers;
 /// Byte-offset constants generated from `docs/layouts/usd.toml`.
@@ -37,18 +40,18 @@ mod writer;
 #[doc(hidden)]
 pub mod fuzz;
 
-use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, NativeDemand, Product, View};
+use cadmpeg_container::PackageEvidence;
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, NativeDemand, View};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ContainerSummary;
 
-/// The write targets: the USDA text layer of each declared version, and a
-/// USDZ package of a USDA 1.0 root layer.
 const TARGETS: &[TargetDescriptor] = &[
     TargetDescriptor {
         id: dialect::registry_ids::USD_USDA_1_0,
@@ -76,7 +79,6 @@ const TARGETS: &[TargetDescriptor] = &[
     },
 ];
 
-/// The header version of the text layer of each target in [`TARGETS`].
 const TARGET_VERSIONS: [&str; 6] = ["1.0", "1.1", "1.2", "1.3", "1.0", "1.0"];
 
 /// Codec for `OpenUSD` layers.
@@ -91,10 +93,14 @@ impl CodecBackend for UsdCodec {
         ctx: &DecodeContext<'_>,
         prefix: View<'_>,
     ) -> Result<Confidence, CodecError> {
-        if usdz::detect(ctx, prefix.window())? {
-            return Ok(Confidence::High);
-        }
-        Ok(detect::confidence(prefix.window()))
+        Ok(match usdz::detect(ctx, prefix.window())? {
+            PackageEvidence::Zip | PackageEvidence::None => detect::confidence(prefix.window()),
+            named => named.confidence(),
+        })
+    }
+
+    fn is_package(members: &[&str]) -> bool {
+        members.iter().any(|name| usdz::is_layer_name(name))
     }
 
     fn inspect_impl(
@@ -115,7 +121,7 @@ impl CodecBackend for UsdCodec {
         decoded.ir.state_root_definition(
             ctx,
             crate::ids::stage(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
         Ok(decoded)
     }
@@ -124,17 +130,27 @@ impl CodecBackend for UsdCodec {
 impl EncoderBackend for UsdCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "USD";
-    /// Writes topology, geometry, tessellations, appearances, placements,
-    /// and the joint features of the design.
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design)
-        .without(Product::StoredStates)
-        .without(Product::ModelingHistory)
-        .with_native(NativeDemand::None);
+    const DEMAND: DecodeDemand =
+        DecodeDemand::at(DecodeDepth::Design).with_native(NativeDemand::None);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
+    const USES_SPOOL: bool = true;
     const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = cadmpeg_ir::write_catalog!(TARGETS, Some(0));
+
+    fn uses_spool(target: cadmpeg_ir::codec::write::target::TargetRequest<'_>) -> bool {
+        let cadmpeg_ir::codec::write::target::TargetRequest::Explicit(name) = target else {
+            return true;
+        };
+        !TARGETS
+            .iter()
+            .filter(|entry| {
+                entry.id == dialect::registry_ids::USD_USDZ
+                    || entry.id == dialect::registry_ids::USD_USDC_0_8_0
+            })
+            .any(|entry| entry.accepted_tokens().any(|token| token == name))
+    }
 
     fn plan_resolved(
         &self,
@@ -155,12 +171,13 @@ impl EncoderBackend for UsdCodec {
         if binary {
             let (bytes, left_out) = crate_layer(ctx, &body.bytes, stored)?;
             body.bytes = bytes;
-            body.losses
-                .extend(cadmpeg_ir::codec::write::value_unwritable(
+            body.losses.extend(
+                cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
                     "USDC",
                     "leaves out the fields whose value has no USDC 0.8.0 form",
                     left_out,
-                ));
+                ),
+            );
             let metres = input
                 .scene
                 .meters_per_unit
@@ -181,12 +198,6 @@ impl EncoderBackend for UsdCodec {
     }
 }
 
-/// The USDC form of the written text layer `text`, which holds the values
-/// `stored` beside it, and the fields left out because their value has no
-/// USDC form.
-///
-/// The text is this writer's own, so it parses: only the encode session's
-/// budget stops the parse.
 fn crate_layer(
     ctx: &DecodeContext<'_>,
     text: &[u8],

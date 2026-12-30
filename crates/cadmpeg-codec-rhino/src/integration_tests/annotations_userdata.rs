@@ -6,7 +6,7 @@ use cadmpeg_test_support::EditableDecodeResult;
 use super::fixtures::plane;
 use super::{assert_valid, decode_object};
 use crate::chunks::ArchiveVersion;
-use crate::test_support::test_dump::utf16_bytes;
+use crate::loss::RhinoLossCode;
 use crate::wire::Uuid;
 
 const LEGACY_TEXT: [u8; 16] = [
@@ -20,21 +20,15 @@ const OPENNURBS5_APPLICATION: [u8; 16] = [
 ];
 
 fn legacy_text_payload(archive: ArchiveVersion) -> Vec<u8> {
-    let mut fields = 7_i32.to_le_bytes().to_vec();
-    fields.extend(0_i32.to_le_bytes());
-    fields.extend(plane());
-    fields.extend(0_i32.to_le_bytes());
-    fields.extend(utf16_bytes("legacy text"));
-    fields.extend(0_i32.to_le_bytes());
-    fields.extend(0_i32.to_le_bytes());
-    fields.extend(1.5_f64.to_le_bytes());
-    fields.extend(0_i32.to_le_bytes());
-    fields.push(0);
-    fields.extend(utf16_bytes(""));
-    fields.extend(0_i32.to_le_bytes());
-    fields.extend((-1_i32).to_le_bytes());
-
-    let base = crate::test_support::test_dump::anonymous_chunk(archive, 3, &fields);
+    let annotation = crate::test_support::test_dump::LegacyAnnotation {
+        kind: 7,
+        plane: plane(),
+        points: &[],
+        text: "legacy text",
+        user_positioned: 0,
+        style_index: 0,
+    };
+    let base = annotation.chunk(archive, 0, false, "", [0, -1]);
     crate::test_support::test_dump::anonymous_chunk(archive, 0, &base)
 }
 
@@ -124,32 +118,38 @@ fn current_v5_text_extra_reaches_annotation_native_fields() {
 }
 
 #[test]
-fn future_v5_text_extra_keeps_annotation_and_drops_carrier() {
+fn a_second_v5_text_extra_is_reported_and_the_first_is_used() {
     let archive = ArchiveVersion::V5;
-    let userdata = text_userdata(archive, &versioned_text_extra_payload(archive, 2, false));
+    let first = versioned_text_extra_payload(archive, 1, true);
+    let mut second = first.clone();
+    let mask = second
+        .windows(4)
+        .position(|bytes| bytes == [0x11, 0x22, 0x33, 0x44])
+        .expect("mask color");
+    second[mask] = 0x55;
+    let end = second.len() - 4;
+    let checksum = crc32fast::hash(&second[12..end]);
+    second[end..].copy_from_slice(&checksum.to_le_bytes());
+    let userdata = [first, second]
+        .map(|payload| text_userdata(archive, &payload))
+        .concat();
     let record = text_record(archive, &userdata);
     let result = decode_object(202_608_010, &record);
 
-    let annotation = assert_text_and_retention(&result, &record);
-    assert!(annotation.field("v5_text_extra").is_none());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("V5 text-extra userdata") && loss.message.contains("unsupported")
-    }));
-    assert_valid(&result);
-}
-
-#[test]
-fn malformed_v5_text_extra_keeps_annotation_and_drops_carrier() {
-    let archive = ArchiveVersion::V5;
-    let userdata = text_userdata(archive, &versioned_text_extra_payload(archive, 1, false));
-    let record = text_record(archive, &userdata);
-    let result = decode_object(202_608_010, &record);
-
-    let annotation = assert_text_and_retention(&result, &record);
-    assert!(annotation.field("v5_text_extra").is_none());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("V5 text-extra userdata")
-            && loss.message.contains("could not be transferred")
-    }));
-    assert_valid(&result);
+    let extra = assert_text_and_retention(&result, &record)
+        .field("v5_text_extra")
+        .expect("first V5 text extra");
+    assert_eq!(
+        extra["mask_color"],
+        cadmpeg_core::json!(cadmpeg_ir::native::bytes::NativeBytes::from([
+            17, 34, 51, 68
+        ]))
+    );
+    let duplicates = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == RhinoLossCode::DuplicateRecordResolved.kind())
+        .count();
+    assert_eq!(duplicates, 1);
 }

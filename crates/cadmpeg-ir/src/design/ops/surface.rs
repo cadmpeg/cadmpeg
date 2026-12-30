@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::shared::{Law, ToolDisposition};
 use super::sketch::TextContent;
 use super::swept::{CornerTransition, Helix, SpineLimits};
+use crate::brep::Topology;
 use crate::design::construction::{kinds, Construction};
 use crate::design::dimension::Dimension;
 use crate::design::ids::SketchId;
@@ -23,12 +24,11 @@ use crate::design::options::{
     SheetOutput, SolidOutput,
 };
 use crate::design::selection::{Continuity, OrderedSelection, SetSelection};
-use crate::document::Topology;
 use crate::scalar::{Angle, Fraction, Length, NonNegativeLength, PositiveLength, PositiveReal};
 
 /// A patch: a sheet spanning a closed boundary, optionally through passing
 /// elements, around inner boundaries.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -90,7 +90,7 @@ pub enum PatchBounds {
 }
 
 /// One segment of a patch boundary.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -108,7 +108,7 @@ pub struct PatchEdge {
 }
 
 /// A knit: sheets, wires, or solids joined along shared boundaries.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -158,7 +158,7 @@ pub struct Knit {
 
 /// A deformation of a knit's elements so that gaps up to the knit's tolerance
 /// close. The deformation is the source's, and the result is its evaluation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -196,7 +196,7 @@ pub struct Healing {
 /// An unsew by edges: a sheet cut in two along `edges`. The faces on the two
 /// sides become two sheet bodies, each with its own copy of the picked edges,
 /// the input body keeping one side and a new body holding the other.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -214,7 +214,7 @@ pub struct Unsew {
 /// An unsew by faces: each picked face cut out of its body as a sheet body of
 /// its own, with its own copies of its edges. The faces left behind keep the
 /// input body, open where the picked faces were.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -230,7 +230,7 @@ pub struct UnsewFaces {
 }
 
 /// An extension of sheets or wires beyond their free boundary edges.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -324,7 +324,7 @@ pub enum ExtendMethod {
 /// The section at each station lies in the plane normal to the spine there, and
 /// each guide, surface, or direction acts through its point or trace in that
 /// plane.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -710,7 +710,7 @@ pub enum CircleMode {
 
 /// A boundary fill: tools partition space into cells, and the kept cells become
 /// bodies.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -779,7 +779,7 @@ pub enum RegionKind {
 }
 
 /// A curve that is design geometry.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1027,7 +1027,7 @@ pub enum EquationCoordinates {
 
 /// A spline through constructed points with optional tangent directions and
 /// magnitudes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1051,7 +1051,7 @@ pub struct SplineCurve {
 }
 
 /// A point of a spline.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1075,7 +1075,7 @@ pub struct SplinePoint {
 }
 
 /// One end of a bridge curve.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1114,7 +1114,7 @@ pub struct BridgeEnd {
 }
 
 /// The outlines of a text.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1153,7 +1153,7 @@ pub enum TextPlacement {
 }
 
 /// One curve of a combined curve, with its extrusion direction.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1201,7 +1201,7 @@ pub enum OffsetMeasure {
 /// A subdivision form. Its control cages are its definition, not a state; its
 /// B-rep evaluation is the state after the feature, with the limit-surface
 /// carriers.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1219,7 +1219,7 @@ pub struct Form {
 /// A mesh operation: an edit of mesh bodies, the tessellations with no body
 /// that a mesh import contributes and that earlier mesh operations make. It is
 /// not a B-rep operation with a mesh operand.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

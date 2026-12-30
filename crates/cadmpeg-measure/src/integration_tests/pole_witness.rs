@@ -296,14 +296,12 @@ fn a_degenerate_carrier_away_from_its_vertex_cannot_witness_the_pole() {
         .edge
         .clone();
     let curve = CurveId::mint("test:misplaced:curve#pole").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
             DegenerateCurve::try_new(Point3::new(0.0, 0.0, -10.0)).unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     ir.geometry
         .edges
         .iter_mut()

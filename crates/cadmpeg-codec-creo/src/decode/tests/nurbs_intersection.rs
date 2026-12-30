@@ -135,10 +135,9 @@ fn source_ir() -> CadIr {
         ),
     ]);
     let y = 5.0_f64.sqrt();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("creo:visibgeom:curve#10".to_string()).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("creo:visibgeom:curve#10".to_string()).expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
@@ -148,8 +147,7 @@ fn source_ir() -> CadIr {
             )
             .expect("valid intersection witness curve"),
         )),
-        source_object: None,
-    });
+    ));
     ir
 }
 
@@ -160,6 +158,8 @@ fn carrier_intersection_uses_nurbs_boundary_endpoints_to_select_a_generator() {
         CurveId::mint("creo:visibgeom:curve#10".to_string()).expect("identity grammar")
     ]);
 
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     let mut with_witness = source_ir();
     let transferred = crate::decode::with_service_context(|ctx| {
         transfer_carrier_intersection_curves(
@@ -168,6 +168,7 @@ fn carrier_intersection_uses_nurbs_boundary_endpoints_to_select_a_generator() {
             &mut with_witness,
             &mut AnnotationBuilder::new(),
             &witness,
+            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
@@ -201,6 +202,7 @@ fn carrier_intersection_uses_nurbs_boundary_endpoints_to_select_a_generator() {
             &mut without_witness,
             &mut AnnotationBuilder::new(),
             &BTreeSet::new(),
+            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         ))
         .expect("valid source object identity")

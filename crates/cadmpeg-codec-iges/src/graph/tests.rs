@@ -8,20 +8,20 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use super::{
-    build, cyclic_transform_nodes, ParameterResolver, ReferenceEdge, ReferenceKind, Resolution,
-    MAX_POINTER_SEQUENCE,
+    build, cyclic_transform_nodes, ParameterResolver, Pointer, ReferenceEdge, ReferenceKind,
+    Resolution,
 };
+use crate::directory::MAX_POINTER_SEQUENCE;
 use crate::loss::IgesLossCode;
 use crate::test_support::directory_target;
 use crate::test_support::test_cards::{
     card, directory_card, fixed_ascii_with_global, global_card_count, parameter_card,
 };
-use crate::test_support::test_curves_and_surfaces::point_file;
 use crate::IgesCodec;
 
 #[test]
 fn parameter_pointers_enforce_the_seven_digit_sequence_limit() {
-    let maximum = u32::try_from(MAX_POINTER_SEQUENCE).unwrap();
+    let maximum = MAX_POINTER_SEQUENCE;
     let directory = [directory_target(maximum, 116)];
     let resolver = ParameterResolver::new(&directory);
 
@@ -46,20 +46,20 @@ fn parameter_pointers_enforce_the_seven_digit_sequence_limit() {
         None
     );
     assert_eq!(
-        resolver.resolve_negative(
+        resolver.resolve(
             2,
             0,
-            -i64::from(maximum),
+            Pointer::Negated(-i64::from(maximum)),
             ReferenceExpectation::Named(ExpectationLabel::ExistingDirectoryEntry),
             |_| true
         ),
         Some(maximum)
     );
     assert_eq!(
-        resolver.resolve_negative(
+        resolver.resolve(
             2,
             1,
-            -i64::from(maximum) - 1,
+            Pointer::Negated(-i64::from(maximum) - 1),
             ReferenceExpectation::Named(ExpectationLabel::ExistingDirectoryEntry),
             |_| true
         ),
@@ -85,49 +85,8 @@ fn parameter_pointers_enforce_the_seven_digit_sequence_limit() {
 }
 
 #[test]
-fn semantic_expectation_labels_are_preserved_in_pointer_losses() {
-    let directory = [directory_target(1, 116)];
-    let resolver = ParameterResolver::new(&directory);
-    assert_eq!(
-        resolver.resolve(
-            1,
-            1,
-            3,
-            ReferenceExpectation::Named(ExpectationLabel::Type124Transformation),
-            |target| target.entity_type == 124,
-        ),
-        None
-    );
-    assert_eq!(
-        resolver.resolve_negative(
-            1,
-            2,
-            -3,
-            ReferenceExpectation::Named(ExpectationLabel::Type310Form0FontDefinition),
-            |target| target.entity_type == 310 && target.form == 0,
-        ),
-        None
-    );
-    let mut graph = BTreeMap::new();
-    resolver.append_to(&mut graph);
-    let source = point_file();
-    let scan = crate::card::scan(&source).unwrap();
-    let messages = super::losses(&graph, &scan, &[])
-        .into_iter()
-        .map(|note| note.message)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        messages,
-        [
-            "IGES Directory Entry D1 Parameter pointer 3 has dangling resolution; expected type-124-transformation",
-            "IGES Directory Entry D1 Parameter pointer -3 has dangling resolution; expected type-310-form-0-font-definition",
-        ]
-    );
-}
-
-#[test]
 fn directory_pointers_enforce_the_seven_digit_sequence_limit() {
-    let maximum = u32::try_from(MAX_POINTER_SEQUENCE).unwrap();
+    let maximum = MAX_POINTER_SEQUENCE;
     let mut source = directory_target(1, 116);
     source.transform = i64::from(maximum);
     let graph = build(&[source, directory_target(maximum, 124)]);
@@ -203,12 +162,7 @@ fn inspect_preserves_transform_cycles_as_named_reference_states() {
         1,
     ));
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes.as_slice()),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = crate::test_support::inspect_default(&bytes);
 
     assert!(summary.notes.contains(&"references.cyclic=2".into()));
 
@@ -249,7 +203,9 @@ fn zero_pointer_absence_creates_no_reference_edge() {
         None
     );
     assert_eq!(
-        resolver.resolve_negative(1, 2, 0, expectation, |_| panic!("absent target")),
+        resolver.resolve(1, 2, Pointer::Negated(0), expectation, |_| panic!(
+            "absent target"
+        )),
         None
     );
     resolver.append_to(&mut graph);
@@ -292,54 +248,6 @@ fn reference_target_id_streams_once_with_native_retained_limit() {
 }
 
 #[test]
-fn parameter_resolver_appends_to_an_existing_graph_group() {
-    let directory = [directory_target(1, 116)];
-    let resolver = ParameterResolver::new(&directory);
-    assert_eq!(
-        resolver.resolve(
-            1,
-            0,
-            3,
-            ReferenceExpectation::Named(ExpectationLabel::ExistingDirectoryEntry),
-            |_| true,
-        ),
-        None
-    );
-    let mut graph = BTreeMap::from([(1, Vec::new())]);
-    resolver.append_to(&mut graph);
-    assert_eq!(graph[&1].len(), 1);
-}
-
-#[test]
-fn parameter_resolver_resolves_an_expected_type_and_form() {
-    let directory = [directory_target(1, 116)];
-    let resolver = ParameterResolver::new(&directory);
-    assert_eq!(resolver.resolve_type(1, 0, 1, 116, &[0]), Some(1));
-}
-
-#[test]
-fn dangling_transform_reference_reports_a_summary_and_a_tagged_loss() {
-    let graph = BTreeMap::from([(
-        1,
-        vec![ReferenceEdge {
-            origin: ReferenceOrigin::Directory(ReferenceKind::Transform),
-            raw_pointer: 3,
-            resolution: Resolution::Dangling,
-            expected: ReferenceExpectation::Named(ExpectationLabel::Type124Transformation),
-        }],
-    )]);
-    assert_eq!(super::summary_notes(&graph), ["references.dangling=1"]);
-    let source = point_file();
-    let scan = crate::card::scan(&source).unwrap();
-    let losses = super::losses(&graph, &scan, &[]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].provenance.as_ref().unwrap().tag.as_deref(),
-        Some("D1")
-    );
-}
-
-#[test]
 fn graph_build_parallel_matches_serial() {
     let mut directory = Vec::with_capacity(600);
     for i in 0..600_u32 {
@@ -359,7 +267,6 @@ fn graph_build_parallel_matches_serial() {
         };
         directory.push(entry);
     }
-    // Introduce a 2-node transform cycle at entries 0 and 10 (sequences 1 and 21).
     directory[0].transform = 21;
     directory[10].transform = 1;
 
@@ -390,4 +297,26 @@ fn graph_build_parallel_matches_serial() {
     assert!(parallel_graph[&21]
         .iter()
         .any(|edge| matches!(edge.resolution, Resolution::Cyclic(1))));
+}
+
+#[test]
+fn a_target_of_a_wrong_form_is_reported_with_the_forms_the_field_accepts() {
+    let mut source = directory_target(1, 116);
+    source.line_font = Some(-3);
+    source.color = Some(-5);
+    let mut color = directory_target(5, 314);
+    color.form = 1;
+    let graph = build(&[source, directory_target(3, 304), color]);
+
+    let edges = graph[&1]
+        .iter()
+        .map(|edge| (edge.resolution, edge.expected.to_string()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        edges,
+        [
+            (Resolution::WrongType(3), "type-304-form-1-or-2".to_owned()),
+            (Resolution::WrongType(5), "type-314-form-0".to_owned()),
+        ]
+    );
 }

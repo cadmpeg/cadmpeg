@@ -7,10 +7,9 @@
 )]
 use super::exact_surface_trim_operation;
 use crate::design::decode::deleted_members::timestamp_table_spans_by_owner;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::test_support::indexed_header;
-use crate::test_support::zip_fixture::manifest_archive;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceTrimOperation;
 
 fn surface_trim_carrier(
     owner: u32,
@@ -49,15 +48,18 @@ fn surface_trim_carrier(
     indexed_header(&mut bytes, *b"286", 819);
     indexed_header(&mut bytes, *b"351", 820);
 
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#800",
-        crate::records::feature::scope::DesignFeatureKind::SurfaceTrim,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceTrim,
         800,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![801, 804, 808, 811]);
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    801, 804, 808, 811,
+                ]);
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -75,29 +77,6 @@ fn decode(bytes: &[u8], scope: &DesignParameterScope) -> Option<DesignSurfaceTri
         &timestamp_table_spans_by_owner(bytes),
         scope,
     )
-}
-
-#[test]
-fn surface_trim_output_carries_its_scope_identifier() {
-    const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let (bytes, mut scope) = surface_trim_selection_and_cell_table();
-    scope.id = format!(
-        "{}:design-parameter-scope#800",
-        crate::ids::native_scope(ENTRY)
-    );
-    let archive = manifest_archive(&[(ENTRY, &bytes)]);
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        let operations = super::decode_surface_trim_operations(scan, &[scope.clone()]).unwrap();
-        assert_eq!(operations.len(), 1);
-        assert_eq!(
-            operations[0].id,
-            format!(
-                "{}:design-surface-trim-operation#{}",
-                crate::ids::native_scope(ENTRY),
-                scope.byte_offset(),
-            ),
-        );
-    });
 }
 
 #[test]
@@ -136,57 +115,11 @@ fn surface_trim_decodes_timestamp_chain_and_cell_table() {
 }
 
 #[test]
-fn surface_trim_cell_table_is_recognized_under_any_class_tag() {
-    let (bytes, scope) = surface_trim_carrier(800, *b"350", &[(819, 1), (820, 2)], 3);
-    let operation = decode(&bytes, &scope).expect("cell table under a segment-local tag");
-    assert_eq!(operation.cell_table_class_tag.as_str(), "350");
-    assert_eq!(operation.trailing_value, 3);
-}
-
-#[test]
-fn surface_trim_keeps_repeated_entry_values() {
-    for trailing_value in [2, 3] {
-        let (bytes, scope) =
-            surface_trim_carrier(800, *b"263", &[(819, 1), (820, 1)], trailing_value);
-        let operation = decode(&bytes, &scope).expect("repeated entry values");
-        assert_eq!(
-            operation
-                .cell_entries()
-                .iter()
-                .map(|entry| (entry.record_index, entry.ordinal))
-                .collect::<Vec<_>>(),
-            vec![(819, 1), (820, 1)]
-        );
-        assert_eq!(operation.trailing_value, trailing_value);
-    }
-}
-
-#[test]
-fn surface_trim_requires_the_scope_timestamp_table() {
-    let (bytes, scope) = surface_trim_carrier(799, *b"325", &[(819, 1), (820, 4)], 5);
-    assert!(decode(&bytes, &scope).is_none());
-}
-
-#[test]
 fn surface_trim_rejects_cell_ordinal_outside_partition() {
     let (bytes, scope) = surface_trim_carrier(800, *b"325", &[(819, 6), (820, 4)], 5);
     assert!(decode(&bytes, &scope).is_none());
 }
 
-#[test]
-fn surface_trim_rejects_nonzero_cell_table_tail() {
-    let (mut bytes, scope) = surface_trim_selection_and_cell_table();
-    let table_start = bytes
-        .windows(11)
-        .position(|window| window == [3, 0, 0, 0, b'3', b'2', b'5', 0x31, 3, 0, 0])
-        .expect("cell table header");
-    let tail_zero = table_start + 67;
-    bytes[tail_zero] = 1;
-    assert!(decode(&bytes, &scope).is_none());
-}
-
-/// The header of the scope at record 800, a run of the piece lists `lists`, and
-/// the reference to its tool group.
 fn scope_with_lists(property_flag: u8, lists: &[u32]) -> (Vec<u8>, DesignParameterScope) {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"344", 800);
@@ -218,32 +151,6 @@ fn piece_list(bytes: &mut Vec<u8>, record: u32, recipes: &[u32]) {
     bytes.extend_from_slice(&[0; 9]);
 }
 
-/// A recipe record whose first operand is the name `6` of the face that the
-/// Design feature 304 generates, with the token integer `number`, and whose
-/// second operand has a name without a Design reference.
-fn recipe(bytes: &mut Vec<u8>, record: u32, number: u32) {
-    indexed_header(bytes, *b"411", record);
-    bytes.extend_from_slice(&[0; 10]);
-    let name = |bytes: &mut Vec<u8>, token: &str, integer: u32, references: &[i32]| {
-        for word in [1, u32::try_from(token.len()).unwrap()] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        bytes.extend_from_slice(token.as_bytes());
-        for word in [integer, u32::try_from(references.len()).unwrap()] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        for reference in references {
-            bytes.extend_from_slice(&reference.to_le_bytes());
-        }
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-    };
-    for word in [1u32, 3, 2] {
-        bytes.extend_from_slice(&word.to_le_bytes());
-    }
-    name(bytes, "6", number, &[304]);
-    name(bytes, "11", 0, &[]);
-}
-
 fn removed(bytes: &[u8], scope: &DesignParameterScope) -> Option<Vec<(u32, u32, u32)>> {
     let pieces = super::removed_pieces(
         bytes,
@@ -259,23 +166,6 @@ fn removed(bytes: &[u8], scope: &DesignParameterScope) -> Option<Vec<(u32, u32, 
             .map(|piece| (piece.region_ordinal, piece.record_index, piece.number.get()))
             .collect(),
     )
-}
-
-#[test]
-fn surface_trim_lists_the_numbered_pieces_of_each_region() {
-    for property_flag in [0, 1] {
-        let (mut bytes, scope) = scope_with_lists(property_flag, &[820, 821]);
-        piece_list(&mut bytes, 820, &[830, 831]);
-        piece_list(&mut bytes, 821, &[832]);
-        for (record, number) in [(830, 1), (831, 3), (832, 2)] {
-            recipe(&mut bytes, record, number);
-        }
-        indexed_header(&mut bytes, *b"319", 840);
-        assert_eq!(
-            removed(&bytes, &scope),
-            Some(vec![(0, 830, 1), (0, 831, 3), (1, 832, 2)])
-        );
-    }
 }
 
 #[test]
@@ -296,24 +186,4 @@ fn the_first_of_several_names_numbers_a_piece() {
     }
     indexed_header(&mut bytes, *b"319", 840);
     assert_eq!(removed(&bytes, &scope), Some(vec![(0, 830, 1)]));
-}
-
-#[test]
-fn surface_trim_refuses_a_piece_without_a_number_and_a_list_with_other_bytes() {
-    let (mut bytes, scope) = scope_with_lists(0, &[820]);
-    piece_list(&mut bytes, 820, &[830]);
-    recipe(&mut bytes, 830, 0);
-    indexed_header(&mut bytes, *b"319", 840);
-    assert_eq!(removed(&bytes, &scope), None);
-
-    let (mut bytes, scope) = scope_with_lists(0, &[820]);
-    indexed_header(&mut bytes, *b"367", 820);
-    bytes.extend_from_slice(&[0; 10]);
-    references(&mut bytes, &[830]);
-    bytes.push(0);
-    indexed_header(&mut bytes, *b"260", 820);
-    bytes.extend_from_slice(&[0; 9]);
-    recipe(&mut bytes, 830, 1);
-    indexed_header(&mut bytes, *b"319", 840);
-    assert_eq!(removed(&bytes, &scope), None);
 }

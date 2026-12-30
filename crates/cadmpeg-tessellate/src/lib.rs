@@ -29,11 +29,14 @@ mod ordered;
 mod pcurve;
 mod plane;
 mod refine;
+mod refusal;
 mod surface;
 mod triangulate;
 
-pub use face::{CoedgeTrace, FaceMesh, Refusal};
+pub use face::{CoedgeTrace, FaceMesh};
 pub use pcurve::DerivedPcurve;
+pub use refusal::Refusal;
+pub use triangulate::polygon;
 
 use std::collections::{HashMap, HashSet};
 
@@ -41,6 +44,15 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::CadIr;
+
+pub(crate) fn eval_in_slice<T, R>(
+    admission: EvaluationAdmission<'_, '_>,
+    work: &cadmpeg_core::decode::WorkBudget,
+    eval: impl FnOnce(EvaluationAdmission<'_, '_>) -> Result<T, cadmpeg_ir::eval::EvaluationFailure<R>>,
+) -> Result<Option<T>, Refusal> {
+    cadmpeg_ir::eval::finite_or_refusal(admission.within_work_slice(work, eval))
+        .map_err(Refusal::resource)
+}
 
 /// Accuracy and size limits of a tessellation.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -299,7 +311,6 @@ impl<'ir> Tessellator<'ir> {
         results
     }
 
-    /// The mesh of `face` with `limit` units of evaluation work.
     #[cfg(test)]
     pub(crate) fn face_within(&mut self, face: &FaceId, limit: usize) -> Result<FaceMesh, Refusal> {
         let mut batch = self.batch();
@@ -374,8 +385,6 @@ impl<'ir> FaceBatch<'_, 'ir> {
         )
     }
 
-    /// Samples each edge of `faces` that has no samples yet, taking the
-    /// samples [`Tessellator::mesh_ahead`] took to the same limits.
     fn sample_edges(&mut self, faces: &[&FaceId]) {
         let index = self.index;
         let mut seen = HashSet::new();

@@ -30,7 +30,27 @@ pub(crate) fn with_decode_context<T>(
     )
 }
 
-/// Decode a synthesized part image with default options.
+/// The features of a part in the order of its one timeline.
+pub(crate) fn timeline_features(
+    design: &cadmpeg_ir::document::Design,
+) -> Vec<&cadmpeg_ir::design::feature::Feature> {
+    let [cadmpeg_ir::design::container::Container::Ordered { members, .. }] =
+        design.containers.as_slice()
+    else {
+        panic!("one timeline");
+    };
+    members
+        .iter()
+        .map(|member| {
+            let features = design.features.iter();
+            let mut same = features.filter(|feature| {
+                *member == cadmpeg_ir::design::refs::Member::Feature(feature.id.clone())
+            });
+            same.next().expect("a timeline of features")
+        })
+        .collect()
+}
+
 #[track_caller]
 pub(crate) fn decode_prt(file: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::Codec;
@@ -43,7 +63,6 @@ pub(crate) fn decode_prt(file: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
         .expect("synthesized NX part should decode")
 }
 
-/// A registry that defines `names` in order.
 pub(crate) fn type_definitions<'a>(
     names: impl IntoIterator<Item = &'a str>,
 ) -> Vec<crate::om::TypeDefinition<'a>> {
@@ -58,7 +77,6 @@ pub(crate) fn type_definitions<'a>(
         .collect()
 }
 
-/// One-byte data blocks of the first OM store, each at its ordinal offset.
 pub(crate) fn placeholder_data_blocks(
     ordinals: std::ops::RangeInclusive<u32>,
 ) -> std::collections::BTreeMap<String, (&'static [u8], u64)> {
@@ -72,15 +90,13 @@ pub(crate) fn placeholder_data_blocks(
         .collect()
 }
 
-/// Assert that `ir` passes the neutral model check.
 #[track_caller]
 pub(crate) fn assert_valid_ir(ir: &cadmpeg_ir::CadIr) {
     let validation =
-        cadmpeg_ir::validate::validate_neutral(ir).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
-/// The findings of the NX native check on `ir`, without source fidelity.
 #[track_caller]
 pub(crate) fn native_findings(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -95,7 +111,6 @@ pub(crate) fn native_findings(
     .expect("native check runs")
 }
 
-/// The identifiers a loss message lists between `opening` and `]`.
 pub(crate) fn listed_ids<'a>(
     loss: &'a cadmpeg_ir::report::loss::LossNote,
     opening: &str,
@@ -107,12 +122,10 @@ pub(crate) fn listed_ids<'a>(
         .unwrap_or_default()
 }
 
-/// The native findings for `ir` under a default decode context.
 pub(crate) fn validate_native(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     with_decode_context(|ctx| native_findings(ctx, ir))
 }
 
-/// Make `records` the NX arena `arena` of `ir`.
 #[track_caller]
 pub(crate) fn set_nx_arena(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -126,7 +139,6 @@ pub(crate) fn set_nx_arena(
         .expect("NX arena is admitted");
 }
 
-/// `findings` is one native-link error whose message contains `message`.
 #[track_caller]
 pub(crate) fn assert_native_link_error(
     findings: &[cadmpeg_ir::report::check::Finding],
@@ -161,7 +173,7 @@ pub(crate) fn extract_streams(bytes: &[u8]) -> Vec<crate::parasolid::Stream> {
             let root = cadmpeg_core::decode::View::over_retained(bytes);
             let container =
                 crate::container::scan_bytes(bytes.to_vec()).expect("test SPLMSSTR container");
-            crate::parasolid::extract_streams(ctx, root, &container)
+            crate::parasolid::extract_streams(ctx, root, &container, &mut Vec::new())
                 .expect("test Parasolid streams")
         },
     )

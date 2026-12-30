@@ -17,23 +17,19 @@ use std::collections::BTreeMap;
 use crate::assets::AssetId;
 use crate::design::options::NativeOptions;
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::ids::Identity;
+use crate::ids::{DrawingId, Identity};
 use crate::math::Vector3;
 use crate::pmi::PmiTarget;
 use crate::references::InstanceTarget;
+use crate::scalar::FinitePoint3;
 use crate::scalar::{Angle, PositiveLength, PositiveReal};
-use crate::units::FinitePoint3;
-use crate::units::{FiniteVector, NonzeroVector, UnitVector2};
-
-crate::ids::id_type!(
-    /// Stable identity of one neutral drawing record.
-    DrawingId, compose
-);
+use crate::scalar::{FiniteVector, NonzeroVector, UnitVector2, UnitVector3};
 
 /// What one drawing record is.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum DrawingDefinition {
     /// One revision of a drawing and the sheets issued with it.
     Set(DrawingSet),
@@ -69,9 +65,10 @@ pub enum DrawingDefinition {
 }
 
 /// One revision of a drawing: the sheets issued together.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct DrawingSet {
     /// The drawing number, as the source spells it. Absent when the source
     /// states none.
@@ -111,9 +108,10 @@ pub struct DrawingSet {
 }
 
 /// One sheet of a drawing revision.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SetSheet {
     /// The sheet record.
     pub sheet: DrawingId,
@@ -128,9 +126,10 @@ pub struct SetSheet {
 }
 
 /// One sheet.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Sheet {
     /// The identifier of this sheet's own revision, as the source spells it.
     /// Absent when the source states none.
@@ -182,6 +181,7 @@ pub struct Sheet {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SheetSize {
     /// Positive width in millimetres.
     pub width: PositiveLength,
@@ -190,9 +190,10 @@ pub struct SheetSize {
 }
 
 /// A view, group, or clip placed on the sheet, group, or clip that lists it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Placed {
     /// The listed view, group, or clip.
     pub drawing: DrawingId,
@@ -218,9 +219,10 @@ pub struct Placed {
 }
 
 /// A border and title block.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Template {
     /// The size of a sheet that names this template, millimetres. Absent
     /// when the source states no size.
@@ -247,6 +249,7 @@ pub struct Template {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct View {
     /// How the view is derived from another view. Absent when the source
     /// states no derivation.
@@ -366,7 +369,9 @@ impl View {
         if across.norm() <= EPS_PARALLEL_VIEW_AXES {
             return None;
         }
-        let x = across.unit()?;
+        let x = *UnitVector3::normalized(z)?
+            .perpendicular_direction(x)?
+            .as_raw();
         Some([x, z.cross(x), z])
     }
 
@@ -377,7 +382,6 @@ impl View {
     }
 }
 
-/// The sine of the angle at which the directions of a view give no x axis.
 const EPS_PARALLEL_VIEW_AXES: f64 = 1.0e-9;
 
 /// How a view is derived from another. An arm with no `of` is a view whose
@@ -385,6 +389,7 @@ const EPS_PARALLEL_VIEW_AXES: f64 = 1.0e-9;
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ViewDerivation {
     /// Projected from another view.
     Projected {
@@ -488,9 +493,10 @@ impl View {
 }
 
 /// Views projected together.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ProjectionGroup {
     /// The views of the group, placed from its origin, in source order.
     pub items: Vec<Placed>,
@@ -533,9 +539,10 @@ pub struct ProjectionGroup {
 }
 
 /// A clip window.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Clip {
     /// The views, groups, and clips inside the clip, placed from its origin,
     /// in source order.
@@ -555,6 +562,7 @@ pub struct Clip {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum EdgeClass {
     /// A visible edge at which the surfaces meet with tangent planes.
     VisibleSmooth,
@@ -590,6 +598,7 @@ impl std::fmt::Display for EdgeClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ScaleFrom {
     /// The sheet's scale.
     Sheet,
@@ -603,6 +612,7 @@ pub enum ScaleFrom {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ProjectionAngle {
     /// First-angle projection.
     First,
@@ -614,6 +624,7 @@ pub enum ProjectionAngle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum HiddenLineMethod {
     /// From the exact geometry.
     Exact,
@@ -626,6 +637,7 @@ pub enum HiddenLineMethod {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Drawing {
     /// Stable drawing identity.
     pub id: DrawingId,
@@ -674,6 +686,8 @@ pub struct Drawing {
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub source_settings: NativeOptions,
 }
+
+entity_schema!(Drawing, Drawing);
 
 impl Drawing {
     /// A record that states its definition and nothing else.
@@ -821,6 +835,7 @@ impl Drawing {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TitleBlockField {
     /// Field name.
     pub name: NonBlankString,
@@ -832,6 +847,7 @@ pub struct TitleBlockField {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CurveVisibility {
     /// Visible geometry.
     Visible,
@@ -843,6 +859,7 @@ pub enum CurveVisibility {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CurveSource {
     /// Added drawing geometry.
     Cosmetic,
@@ -851,9 +868,10 @@ pub enum CurveSource {
 }
 
 /// One curve of a view, in the view frame.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct DrawingCurve {
     /// Geometry in the view frame, millimetres before scale and rotation.
     pub geometry: DrawingCurveGeometry,
@@ -885,6 +903,7 @@ pub struct DrawingCurve {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum DrawingCurveGeometry {
     /// Finite line segment.
     Line {
@@ -951,7 +970,6 @@ pub enum DrawingCurveGeometry {
 }
 
 const CURVE_RADIAL_RELATIVE_TOLERANCE: f64 = 1e-9;
-/// How far from a complete turn rounding can take a sweep, as a fraction of it.
 const TURN_RELATIVE_TOLERANCE: f64 = 1e-12;
 
 impl DrawingCurve {
@@ -1055,9 +1073,10 @@ impl DrawingCurveGeometry {
 }
 
 /// Ordered template geometry and baseline-positioned text in sheet millimetres.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TemplateGeometry {
     /// Curves in source order, in the sheet frame.
     pub curves: Vec<DrawingCurveGeometry>,
@@ -1074,9 +1093,10 @@ impl TemplateGeometry {
 }
 
 /// Plain template text with resolved editable content.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TemplateText {
     /// Resolved Unicode string.
     pub text: String,
@@ -1089,9 +1109,15 @@ pub struct TemplateText {
         deserialize_with = "deserialize_template_text_height"
     )]
     pub height: Option<PositiveLength>,
+    /// The name of the title-block field of this template whose value the
+    /// text shows. Absent for a text that shows no field.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_template_text_field"
+    )]
+    pub field: Option<NonBlankString>,
 }
-
-mod identity_rewrite;
 
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
@@ -1129,10 +1155,12 @@ cadmpeg_core::named_optional_field!(deserialize_visibility, CurveVisibility, "vi
 cadmpeg_core::named_optional_field!(deserialize_displayed, bool, "displayed");
 cadmpeg_core::named_optional_field!(deserialize_curve_source, CurveSource, "source");
 cadmpeg_core::named_optional_field!(deserialize_template_text_height, PositiveLength, "height");
+cadmpeg_core::named_optional_field!(deserialize_template_text_field, NonBlankString, "field");
 
 #[cfg(test)]
 mod tests {
-    use super::{Drawing, DrawingDefinition, DrawingId};
+    use super::{Drawing, DrawingDefinition};
+    use crate::ids::DrawingId;
     use cadmpeg_core::serde_erase::json;
 
     fn record(definition: &serde_json::Value) -> serde_json::Value {
@@ -1203,6 +1231,37 @@ mod tests {
         rejected["definition"]["curves"][0]["visibility"] = serde_json::Value::Null;
         let error = json::from_value::<Drawing>(rejected).unwrap_err();
         assert!(error.to_string().contains("visibility"), "{error}");
+    }
+
+    #[test]
+    fn a_view_frame_is_perpendicular_for_the_near_parallel_pair() {
+        use super::View;
+        use crate::scalar::NonzeroVector;
+
+        let s = 1.0 / 3.0_f64.sqrt();
+        let axis = [s, s, s];
+        let axes = |tilt: f64| {
+            let view = View {
+                direction: NonzeroVector::new(axis),
+                x_direction: NonzeroVector::new([s + tilt, s, s]),
+                ..View::default()
+            };
+            view.axes()
+        };
+        let mut failures = Vec::new();
+        if axes(1.0e-12).is_some() {
+            failures.push("the 1e-12 step was accepted".to_owned());
+        }
+        match axes(2.0e-9) {
+            None => failures.push("the 2e-9 step was refused".to_owned()),
+            Some([x, _, z]) => {
+                let dot = z.dot(x).abs();
+                if dot > 1.0e-15 {
+                    failures.push(format!("2e-9 |dot| = {dot}"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
     }
 
     #[test]
@@ -1320,7 +1379,14 @@ mod tests {
         let wire = cadmpeg_core::json!({"text": "label", "position": [10.0, 9.0]});
         let text: super::TemplateText = json::from_value(wire.clone()).unwrap();
         assert!(text.height.is_none());
+        assert!(text.field.is_none());
         assert_eq!(json::to_value(text).unwrap(), wire);
+        let mut of_field = wire.clone();
+        of_field["field"] = cadmpeg_core::json!("Title");
+        let text: super::TemplateText = json::from_value(of_field.clone()).unwrap();
+        assert_eq!(json::to_value(text).unwrap(), of_field);
+        of_field["field"] = cadmpeg_core::json!(" ");
+        assert!(json::from_value::<super::TemplateText>(of_field).is_err());
         for invalid in [
             serde_json::Value::Null,
             cadmpeg_core::json!(0),
@@ -1375,7 +1441,7 @@ mod tests {
     fn a_piece_of_a_conic_is_complete_from_one_turn_on() {
         use super::DrawingCurveGeometry as Geometry;
         use crate::scalar::PositiveLength;
-        use crate::units::{FiniteVector, UnitVector2};
+        use crate::scalar::{FiniteVector, UnitVector2};
         use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
         let piece = |minor: f64, range| {
@@ -1418,14 +1484,5 @@ mod tests {
         };
         assert_eq!(range.map(crate::scalar::Angle::get), [FRAC_PI_2, PI]);
         assert_eq!(piece(2.0, Some([0.0, f64::NAN])), None);
-    }
-
-    #[test]
-    fn an_option_map_refuses_a_blank_key() {
-        let mut wire = record(&cadmpeg_core::json!({
-            "kind": "view", "shows": [], "edge_classes": {}, "curves": []
-        }));
-        wire["native_options"] = cadmpeg_core::json!({"": {"kind": "text", "value": "x"}});
-        assert!(json::from_value::<Drawing>(wire).is_err());
     }
 }

@@ -1,0 +1,461 @@
+{
+  "explicit_ap242_e3": {
+    "output": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CAD model exported by cadmpeg'),'2;1');\nFILE_NAME('cadmpeg_model','1970-01-01T00:00:00',(''),(''),'cadmpeg-step','cadmpeg','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }'));\nENDSEC;\nDATA;\n#1 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );\n#2 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n#3 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n#4 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#1,'distance_accuracy_value','maximum model space distance');\n#5 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2,#3)) REPRESENTATION_CONTEXT('Context','3D') );\n#6 = CARTESIAN_POINT('',(0.,0.,0.));\n#7 = DIRECTION('',(0.,0.,1.));\n#8 = DIRECTION('',(1.,0.,0.));\n#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#10 = PLANE('',#9);\n#11 = VERTEX_POINT('',#6);\n#12 = CARTESIAN_POINT('',(10.,0.,0.));\n#13 = VERTEX_POINT('',#12);\n#14 = VECTOR('',#8,1.);\n#15 = LINE('',#6,#14);\n#16 = EDGE_CURVE('',#11,#13,#15,.T.);\n#17 = ORIENTED_EDGE('',*,*,#16,.T.);\n#18 = CARTESIAN_POINT('',(0.,10.,0.));\n#19 = VERTEX_POINT('',#18);\n#20 = DIRECTION('',(-0.7071067811865476,0.7071067811865476,0.));\n#21 = VECTOR('',#20,1.);\n#22 = LINE('',#12,#21);\n#23 = EDGE_CURVE('',#13,#19,#22,.T.);\n#24 = ORIENTED_EDGE('',*,*,#23,.T.);\n#25 = DIRECTION('',(0.,-1.,0.));\n#26 = VECTOR('',#25,1.);\n#27 = LINE('',#18,#26);\n#28 = EDGE_CURVE('',#19,#11,#27,.T.);\n#29 = ORIENTED_EDGE('',*,*,#28,.T.);\n#30 = EDGE_LOOP('',(#17,#24,#29));\n#31 = FACE_OUTER_BOUND('',#30,.T.);\n#32 = ADVANCED_FACE('',(#31),#10,.T.);\n#33 = OPEN_SHELL('',(#32));\n#34 = SHELL_BASED_SURFACE_MODEL('',(#33));\n#35 = COORDINATES_LIST('step:tessellation:mesh#4', 3,((0.,0.,0.),(10.,0.,0.),(0.,10.,0.)));\n#36 = TRIANGULATED_FACE('step:tessellation:mesh#4',#35,3,((0.,0.,1.),(0.,0.,1.),(0.,0.,1.)),$,(1,2,3),((1,2,3)));\n#37 = TESSELLATED_SHELL('step:tessellation:mesh#4',(#36),#33);\n#38 = COORDINATES_LIST('step:tessellation:mesh#7', 4,((10.,10.,0.),(0.,10.,0.),(10.,0.,0.),(0.,0.,0.)));\n#39 = TRIANGULATED_SURFACE_SET('step:tessellation:mesh#7',#38,4,((1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(0.,0.,-1.)),(1,2,3,4),((1,2,3),(3,2,4),(1,2,4)));\n#40 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#41 = APPLICATION_CONTEXT('managed model based 3d engineering');\n#42 = APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2022,#41);\n#43 = PRODUCT_CONTEXT('',#41,'mechanical');\n#44 = PRODUCT('cadmpeg_model','cadmpeg_model','',(#43));\n#45 = PRODUCT_DEFINITION_FORMATION('','',#44);\n#46 = PRODUCT_DEFINITION_CONTEXT('part definition',#41,'design');\n#47 = PRODUCT_DEFINITION('design','',#45,#46);\n#48 = PRODUCT_DEFINITION_SHAPE('','',#47);\n#49 = SHAPE_REPRESENTATION('',(#34,#40),#5);\n#50 = SHAPE_DEFINITION_REPRESENTATION(#48,#49);\n#51 = TESSELLATED_SHAPE_REPRESENTATION('',(#37,#39),#5);\n#52 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#49,#51);\n#53 = COLOUR_RGB('mesh green',0.1,0.8,0.2);\n#54 = FILL_AREA_STYLE_COLOUR('',#53);\n#55 = FILL_AREA_STYLE('',(#54));\n#56 = SURFACE_STYLE_FILL_AREA(#55);\n#57 = SURFACE_SIDE_STYLE('',(#56));\n#58 = SURFACE_STYLE_USAGE(.BOTH.,#57);\n#59 = PRESENTATION_STYLE_ASSIGNMENT((#58));\n#60 = STYLED_ITEM('color',(#59),#39);\n#61 = MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#60),#5);\nENDSEC;\nEND-ISO-10303-21;\n",
+    "report": {
+      "census": {
+        "basis": "target_records",
+        "counts": {
+          "ADVANCED_FACE": 1,
+          "APPLICATION_CONTEXT": 1,
+          "APPLICATION_PROTOCOL_DEFINITION": 1,
+          "AXIS2_PLACEMENT_3D": 2,
+          "CARTESIAN_POINT": 3,
+          "COLOUR_RGB": 1,
+          "COORDINATES_LIST": 2,
+          "DIRECTION": 4,
+          "EDGE_CURVE": 3,
+          "EDGE_LOOP": 1,
+          "FACE_OUTER_BOUND": 1,
+          "FILL_AREA_STYLE": 1,
+          "FILL_AREA_STYLE_COLOUR": 1,
+          "GEOMETRIC_REPRESENTATION_CONTEXT": 1,
+          "LENGTH_UNIT": 1,
+          "LINE": 3,
+          "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION": 1,
+          "OPEN_SHELL": 1,
+          "ORIENTED_EDGE": 3,
+          "PLANE": 1,
+          "PLANE_ANGLE_UNIT": 1,
+          "PRESENTATION_STYLE_ASSIGNMENT": 1,
+          "PRODUCT": 1,
+          "PRODUCT_CONTEXT": 1,
+          "PRODUCT_DEFINITION": 1,
+          "PRODUCT_DEFINITION_CONTEXT": 1,
+          "PRODUCT_DEFINITION_FORMATION": 1,
+          "PRODUCT_DEFINITION_SHAPE": 1,
+          "SHAPE_DEFINITION_REPRESENTATION": 1,
+          "SHAPE_REPRESENTATION": 1,
+          "SHAPE_REPRESENTATION_RELATIONSHIP": 1,
+          "SHELL_BASED_SURFACE_MODEL": 1,
+          "SOLID_ANGLE_UNIT": 1,
+          "STYLED_ITEM": 1,
+          "SURFACE_SIDE_STYLE": 1,
+          "SURFACE_STYLE_FILL_AREA": 1,
+          "SURFACE_STYLE_USAGE": 1,
+          "TESSELLATED_SHAPE_REPRESENTATION": 1,
+          "TESSELLATED_SHELL": 1,
+          "TRIANGULATED_FACE": 1,
+          "TRIANGULATED_SURFACE_SET": 1,
+          "UNCERTAINTY_MEASURE_WITH_UNIT": 1,
+          "VECTOR": 3,
+          "VERTEX_POINT": 3
+        }
+      },
+      "identity": {
+        "kind": "native",
+        "target": "step:ap242-e3"
+      },
+      "losses": [
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "target.source-dialect-displaced",
+              "kind": "source_dialect_displaced",
+              "namespace": "step"
+            }
+          },
+          "message": "source dialect step:ap242 was displaced by target dialect step:ap242-e3; the source dialect identity is not preserved",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "tessellation.role-unresolved",
+              "kind": "reference_graph_not_closed",
+              "namespace": "step"
+            }
+          },
+          "message": "mesh 'step:tessellation:mesh#7' was written with an unresolved role",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "validation.declared-measure-not-written",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "declared measure 'step:data:declared_measure#41-43' is not written as a geometric validation property: its target does not resolve to bodies",
+          "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "validation.declared-measure-not-written",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "declared measure 'step:data:declared_measure#46-48' is not written as a geometric validation property: its target does not resolve to bodies",
+          "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "validation.declared-measure-not-written",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "declared measure 'step:data:declared_measure#50-52' is not written as a geometric validation property: its target does not resolve to bodies",
+          "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "validation.declared-measure-not-written",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "declared measure 'step:data:declared_measure#57-59' is not written as a geometric validation property: its target does not resolve to bodies",
+          "severity": "info"
+        }
+      ],
+      "notes": [],
+      "write_path": {
+        "fidelity": {
+          "kind": "not_provided"
+        },
+        "kind": "synthesized"
+      }
+    }
+  },
+  "explicit_default": {
+    "output": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CAD model exported by cadmpeg'),'2;1');\nFILE_NAME('cadmpeg_model','1970-01-01T00:00:00',(''),(''),'cadmpeg-step','cadmpeg','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );\n#2 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n#3 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n#4 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#1,'distance_accuracy_value','maximum model space distance');\n#5 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2,#3)) REPRESENTATION_CONTEXT('Context','3D') );\n#6 = CARTESIAN_POINT('',(0.,0.,0.));\n#7 = DIRECTION('',(0.,0.,1.));\n#8 = DIRECTION('',(1.,0.,0.));\n#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#10 = PLANE('',#9);\n#11 = VERTEX_POINT('',#6);\n#12 = CARTESIAN_POINT('',(10.,0.,0.));\n#13 = VERTEX_POINT('',#12);\n#14 = VECTOR('',#8,1.);\n#15 = LINE('',#6,#14);\n#16 = EDGE_CURVE('',#11,#13,#15,.T.);\n#17 = ORIENTED_EDGE('',*,*,#16,.T.);\n#18 = CARTESIAN_POINT('',(0.,10.,0.));\n#19 = VERTEX_POINT('',#18);\n#20 = DIRECTION('',(-0.7071067811865476,0.7071067811865476,0.));\n#21 = VECTOR('',#20,1.);\n#22 = LINE('',#12,#21);\n#23 = EDGE_CURVE('',#13,#19,#22,.T.);\n#24 = ORIENTED_EDGE('',*,*,#23,.T.);\n#25 = DIRECTION('',(0.,-1.,0.));\n#26 = VECTOR('',#25,1.);\n#27 = LINE('',#18,#26);\n#28 = EDGE_CURVE('',#19,#11,#27,.T.);\n#29 = ORIENTED_EDGE('',*,*,#28,.T.);\n#30 = EDGE_LOOP('',(#17,#24,#29));\n#31 = FACE_OUTER_BOUND('',#30,.T.);\n#32 = ADVANCED_FACE('',(#31),#10,.T.);\n#33 = OPEN_SHELL('',(#32));\n#34 = SHELL_BASED_SURFACE_MODEL('',(#33));\n#35 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#36 = APPLICATION_CONTEXT('automotive design');\n#37 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#36);\n#38 = PRODUCT_CONTEXT('',#36,'mechanical');\n#39 = PRODUCT('cadmpeg_model','cadmpeg_model','',(#38));\n#40 = PRODUCT_DEFINITION_FORMATION('','',#39);\n#41 = PRODUCT_DEFINITION_CONTEXT('part definition',#36,'design');\n#42 = PRODUCT_DEFINITION('design','',#40,#41);\n#43 = PRODUCT_DEFINITION_SHAPE('','',#42);\n#44 = SHAPE_REPRESENTATION('',(#34,#35),#5);\n#45 = SHAPE_DEFINITION_REPRESENTATION(#43,#44);\nENDSEC;\nEND-ISO-10303-21;\n",
+    "report": {
+      "census": {
+        "basis": "target_records",
+        "counts": {
+          "ADVANCED_FACE": 1,
+          "APPLICATION_CONTEXT": 1,
+          "APPLICATION_PROTOCOL_DEFINITION": 1,
+          "AXIS2_PLACEMENT_3D": 2,
+          "CARTESIAN_POINT": 3,
+          "DIRECTION": 4,
+          "EDGE_CURVE": 3,
+          "EDGE_LOOP": 1,
+          "FACE_OUTER_BOUND": 1,
+          "GEOMETRIC_REPRESENTATION_CONTEXT": 1,
+          "LENGTH_UNIT": 1,
+          "LINE": 3,
+          "OPEN_SHELL": 1,
+          "ORIENTED_EDGE": 3,
+          "PLANE": 1,
+          "PLANE_ANGLE_UNIT": 1,
+          "PRODUCT": 1,
+          "PRODUCT_CONTEXT": 1,
+          "PRODUCT_DEFINITION": 1,
+          "PRODUCT_DEFINITION_CONTEXT": 1,
+          "PRODUCT_DEFINITION_FORMATION": 1,
+          "PRODUCT_DEFINITION_SHAPE": 1,
+          "SHAPE_DEFINITION_REPRESENTATION": 1,
+          "SHAPE_REPRESENTATION": 1,
+          "SHELL_BASED_SURFACE_MODEL": 1,
+          "SOLID_ANGLE_UNIT": 1,
+          "UNCERTAINTY_MEASURE_WITH_UNIT": 1,
+          "VECTOR": 3,
+          "VERTEX_POINT": 3
+        }
+      },
+      "identity": {
+        "kind": "native",
+        "target": "step:ap214"
+      },
+      "losses": [
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "target.source-dialect-displaced",
+              "kind": "source_dialect_displaced",
+              "namespace": "step"
+            }
+          },
+          "message": "source dialect step:ap242 was displaced by target dialect step:ap214; the source dialect identity is not preserved",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "tessellation.requires-ap242",
+              "kind": "tessellation_omitted",
+              "namespace": "step"
+            }
+          },
+          "message": "tessellation 'step:tessellation:mesh#4' requires an AP242 target; AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 } does not carry tessellated geometry",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "tessellation.requires-ap242",
+              "kind": "tessellation_omitted",
+              "namespace": "step"
+            }
+          },
+          "message": "tessellation 'step:tessellation:mesh#7' requires an AP242 target; AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 } does not carry tessellated geometry",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "validation.declared-measure-not-written",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "declared measure 'step:data:declared_measure#41-43' is not written as a geometric validation property: its target does not resolve to bodies",
+          "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "validation.declared-measure-not-written",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "declared measure 'step:data:declared_measure#46-48' is not written as a geometric validation property: its target does not resolve to bodies",
+          "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "validation.declared-measure-not-written",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "declared measure 'step:data:declared_measure#50-52' is not written as a geometric validation property: its target does not resolve to bodies",
+          "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "validation.declared-measure-not-written",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "declared measure 'step:data:declared_measure#57-59' is not written as a geometric validation property: its target does not resolve to bodies",
+          "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "appearance.display-color-unstyled",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "1 display color(s) had no emitted STEP item and were not written to STEP presentation",
+          "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "appearance.reduced-to-base-color",
+              "kind": "appearance_reduced",
+              "namespace": "step"
+            }
+          },
+          "message": "1 appearance asset(s) were reduced to STYLED_ITEM base colors; unsupported schemas, textures, and shader properties were not written to STEP",
+          "severity": "info"
+        }
+      ],
+      "notes": [],
+      "write_path": {
+        "fidelity": {
+          "kind": "not_provided"
+        },
+        "kind": "synthesized"
+      }
+    }
+  },
+  "inherit": {
+    "output": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CAD model exported by cadmpeg'),'2;1');\nFILE_NAME('cadmpeg_model','1970-01-01T00:00:00',(''),(''),'cadmpeg-step','cadmpeg','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );\n#2 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n#3 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n#4 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#1,'distance_accuracy_value','maximum model space distance');\n#5 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2,#3)) REPRESENTATION_CONTEXT('Context','3D') );\n#6 = CARTESIAN_POINT('',(0.,0.,0.));\n#7 = DIRECTION('',(0.,0.,1.));\n#8 = DIRECTION('',(1.,0.,0.));\n#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#10 = PLANE('',#9);\n#11 = VERTEX_POINT('',#6);\n#12 = CARTESIAN_POINT('',(10.,0.,0.));\n#13 = VERTEX_POINT('',#12);\n#14 = VECTOR('',#8,1.);\n#15 = LINE('',#6,#14);\n#16 = EDGE_CURVE('',#11,#13,#15,.T.);\n#17 = ORIENTED_EDGE('',*,*,#16,.T.);\n#18 = CARTESIAN_POINT('',(0.,10.,0.));\n#19 = VERTEX_POINT('',#18);\n#20 = DIRECTION('',(-0.7071067811865476,0.7071067811865476,0.));\n#21 = VECTOR('',#20,1.);\n#22 = LINE('',#12,#21);\n#23 = EDGE_CURVE('',#13,#19,#22,.T.);\n#24 = ORIENTED_EDGE('',*,*,#23,.T.);\n#25 = DIRECTION('',(0.,-1.,0.));\n#26 = VECTOR('',#25,1.);\n#27 = LINE('',#18,#26);\n#28 = EDGE_CURVE('',#19,#11,#27,.T.);\n#29 = ORIENTED_EDGE('',*,*,#28,.T.);\n#30 = EDGE_LOOP('',(#17,#24,#29));\n#31 = FACE_OUTER_BOUND('',#30,.T.);\n#32 = ADVANCED_FACE('',(#31),#10,.T.);\n#33 = OPEN_SHELL('',(#32));\n#34 = SHELL_BASED_SURFACE_MODEL('',(#33));\n#35 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#36 = APPLICATION_CONTEXT('automotive design');\n#37 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#36);\n#38 = PRODUCT_CONTEXT('',#36,'mechanical');\n#39 = PRODUCT('cadmpeg_model','cadmpeg_model','',(#38));\n#40 = PRODUCT_DEFINITION_FORMATION('','',#39);\n#41 = PRODUCT_DEFINITION_CONTEXT('part definition',#36,'design');\n#42 = PRODUCT_DEFINITION('design','',#40,#41);\n#43 = PRODUCT_DEFINITION_SHAPE('','',#42);\n#44 = SHAPE_REPRESENTATION('',(#34,#35),#5);\n#45 = SHAPE_DEFINITION_REPRESENTATION(#43,#44);\nENDSEC;\nEND-ISO-10303-21;\n",
+    "report": {
+      "census": {
+        "basis": "target_records",
+        "counts": {
+          "ADVANCED_FACE": 1,
+          "APPLICATION_CONTEXT": 1,
+          "APPLICATION_PROTOCOL_DEFINITION": 1,
+          "AXIS2_PLACEMENT_3D": 2,
+          "CARTESIAN_POINT": 3,
+          "DIRECTION": 4,
+          "EDGE_CURVE": 3,
+          "EDGE_LOOP": 1,
+          "FACE_OUTER_BOUND": 1,
+          "GEOMETRIC_REPRESENTATION_CONTEXT": 1,
+          "LENGTH_UNIT": 1,
+          "LINE": 3,
+          "OPEN_SHELL": 1,
+          "ORIENTED_EDGE": 3,
+          "PLANE": 1,
+          "PLANE_ANGLE_UNIT": 1,
+          "PRODUCT": 1,
+          "PRODUCT_CONTEXT": 1,
+          "PRODUCT_DEFINITION": 1,
+          "PRODUCT_DEFINITION_CONTEXT": 1,
+          "PRODUCT_DEFINITION_FORMATION": 1,
+          "PRODUCT_DEFINITION_SHAPE": 1,
+          "SHAPE_DEFINITION_REPRESENTATION": 1,
+          "SHAPE_REPRESENTATION": 1,
+          "SHELL_BASED_SURFACE_MODEL": 1,
+          "SOLID_ANGLE_UNIT": 1,
+          "UNCERTAINTY_MEASURE_WITH_UNIT": 1,
+          "VECTOR": 3,
+          "VERTEX_POINT": 3
+        }
+      },
+      "identity": {
+        "kind": "native",
+        "target": "step:ap214"
+      },
+      "losses": [
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "target.source-dialect-displaced",
+              "kind": "source_dialect_displaced",
+              "namespace": "step"
+            }
+          },
+          "message": "source dialect step:ap242 was displaced by target dialect step:ap214; the source dialect identity is not preserved",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "tessellation.requires-ap242",
+              "kind": "tessellation_omitted",
+              "namespace": "step"
+            }
+          },
+          "message": "tessellation 'step:tessellation:mesh#4' requires an AP242 target; AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 } does not carry tessellated geometry",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "tessellation.requires-ap242",
+              "kind": "tessellation_omitted",
+              "namespace": "step"
+            }
+          },
+          "message": "tessellation 'step:tessellation:mesh#7' requires an AP242 target; AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 } does not carry tessellated geometry",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "validation.declared-measure-not-written",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "declared measure 'step:data:declared_measure#41-43' is not written as a geometric validation property: its target does not resolve to bodies",
+          "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "validation.declared-measure-not-written",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "declared measure 'step:data:declared_measure#46-48' is not written as a geometric validation property: its target does not resolve to bodies",
+          "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "validation.declared-measure-not-written",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "declared measure 'step:data:declared_measure#50-52' is not written as a geometric validation property: its target does not resolve to bodies",
+          "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "validation.declared-measure-not-written",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "declared measure 'step:data:declared_measure#57-59' is not written as a geometric validation property: its target does not resolve to bodies",
+          "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "appearance.display-color-unstyled",
+              "kind": "attributes_not_transferred",
+              "namespace": "step"
+            }
+          },
+          "message": "1 display color(s) had no emitted STEP item and were not written to STEP presentation",
+          "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "appearance.reduced-to-base-color",
+              "kind": "appearance_reduced",
+              "namespace": "step"
+            }
+          },
+          "message": "1 appearance asset(s) were reduced to STYLED_ITEM base colors; unsupported schemas, textures, and shader properties were not written to STEP",
+          "severity": "info"
+        }
+      ],
+      "notes": [],
+      "write_path": {
+        "fidelity": {
+          "kind": "not_provided"
+        },
+        "kind": "synthesized"
+      }
+    }
+  }
+}

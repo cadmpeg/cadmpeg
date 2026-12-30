@@ -38,6 +38,7 @@ from dialect_support_data import (
     joined_rows,
     load_identity_support,
 )
+import format_manifests
 
 ROOT = Path(__file__).resolve().parent.parent
 IDENTITY_REL = Path("crates") / "cadmpeg-registry" / "docs" / "dialects.toml"
@@ -75,17 +76,23 @@ class Row:
 
 @dataclass(frozen=True)
 class Format:
-    """One format's owner-declared level and rows."""
+    """One format's owner-declared level, inapplicable levels, extras, and rows."""
 
     fmt: str
     level: int | None
     rows: tuple[Row, ...]
+    inapplicable: tuple[int, ...] = ()
+    extras: tuple[tuple[str, str], ...] = ()
 
     @property
     def headline(self) -> str:
         if self.level is None:
             raise RenderError(f"{SUPPORT_REL}: format.{self.fmt} has no level")
         return f"L{self.level}"
+
+    @property
+    def has_design(self) -> bool:
+        return not (4 in self.inapplicable and 6 in self.inapplicable)
 
 
 def load_formats(root: Path) -> dict[str, Format]:
@@ -113,11 +120,26 @@ def load_formats(root: Path) -> dict[str, Format]:
     result = {}
     for fmt, rows in grouped.items():
         block = format_levels.get(fmt)
-        level = block.get("level") if isinstance(block, dict) else None
+        is_block = isinstance(block, dict)
+        level = block.get("level") if is_block else None
+        raw_inapp = block.get("inapplicable") if is_block else None
+        inapplicable = (
+            tuple(raw_inapp)
+            if isinstance(raw_inapp, list) and all(isinstance(v, int) for v in raw_inapp)
+            else ()
+        )
+        raw_extras = block.get("extras") if is_block else None
+        extras = (
+            tuple(sorted(raw_extras.items()))
+            if isinstance(raw_extras, dict)
+            else ()
+        )
         result[fmt] = Format(
             fmt=fmt,
             level=level if isinstance(level, int) else None,
             rows=tuple(rows),
+            inapplicable=inapplicable,
+            extras=extras,
         )
     return result
 
@@ -147,15 +169,40 @@ def splice(text: str, marker: str, body: str, *, rel: Path, prefix: str = "") ->
     return "\n".join(lines[: starts[0] + 1] + replacement + lines[ends[0] :])
 
 
-def _table(header: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
-    widths = [len(cell) for cell in header]
+def _table(
+    header: tuple[str, ...],
+    rows: list[tuple[str, ...]],
+    *,
+    alignments: tuple[str, ...] | None = None,
+) -> str:
+    widths = [max(3, len(cell)) for cell in header] if alignments else [len(cell) for cell in header]
     for row in rows:
         widths = [max(width, len(cell)) for width, cell in zip(widths, row)]
 
-    def line(cells: tuple[str, ...]) -> str:
-        return "| " + " | ".join(cell.ljust(width) for cell, width in zip(cells, widths)) + " |"
+    def fmt_cell(cell: str, width: int, align: str) -> str:
+        return cell.center(width) if align == "center" else cell.ljust(width)
 
-    out = [line(header), "| " + " | ".join("-" * width for width in widths) + " |"]
+    col_aligns = alignments or ("left",) * len(header)
+
+    def line(cells: tuple[str, ...]) -> str:
+        return (
+            "| "
+            + " | ".join(
+                fmt_cell(cell, width, align)
+                for cell, width, align in zip(cells, widths, col_aligns)
+            )
+            + " |"
+        )
+
+    sep = (
+        "| "
+        + " | ".join(
+            f":{'-' * (width - 2)}:" if align == "center" else "-" * width
+            for width, align in zip(widths, col_aligns)
+        )
+        + " |"
+    )
+    out = [line(header), sep]
     out.extend(line(row) for row in rows)
     return "\n".join(out)
 
@@ -187,6 +234,21 @@ LADDER_STAGES: dict[int, str] = {
 }
 
 
+CAPABILITY_GLYPHS: dict[str, str] = {
+    "full": "●",
+    "partial": "◐",
+    "none": "",
+}
+CAPABILITY_RANK: dict[str, int] = {
+    "full": 2,
+    "partial": 1,
+    "none": 0,
+}
+README_CAD_ALIGNMENTS = ("left", "center", "center", "center", "center", "center")
+README_GEOM_ALIGNMENTS = ("left", "center", "center", "center")
+HEADING_EXT = re.compile(r"`(\.[A-Za-z0-9_-]+)`")
+
+
 def _write_capability(entry: Format) -> str:
     writes = {row.write for row in entry.rows}
     if writes & {"verified", "emitted"}:
@@ -194,6 +256,51 @@ def _write_capability(entry: Format) -> str:
     if "preserved" in writes:
         return "Preserved"
     return "No"
+
+
+def _domains(entry: Format) -> tuple[str, str, str, str]:
+    assert entry.level is not None
+    level = entry.level
+    writes = _write_capability(entry) == "Yes"
+    extras = dict(entry.extras)
+    read_geo = extras.get("read_geometry") or (
+        "full" if level >= 3 else "partial" if level == 2 else "none"
+    )
+    read_des = (
+        "none"
+        if not entry.has_design
+        else extras.get("read_design") or ("full" if level >= 4 else "none")
+    )
+    write_geo = extras.get("write_geometry") or (
+        "full" if level >= 9 else "partial" if writes else "none"
+    )
+    write_des = (
+        "none"
+        if not entry.has_design
+        else extras.get("write_design") or ("full" if level >= 9 else "none")
+    )
+    return read_geo, read_des, write_geo, write_des
+
+
+def _load_manifests(root: Path) -> dict[str, format_manifests.Format]:
+    if not (root / "crates").is_dir():
+        return {}
+    manifests = format_manifests.formats(root)
+    return {manifest.id: manifest for manifest in manifests}
+
+
+def _display_name(profile: Profile, manifest: format_manifests.Format | None) -> str:
+    return manifest.name if manifest is not None else profile.name
+
+
+def _format_cell(profile: Profile, manifest: format_manifests.Format | None) -> str:
+    name = _display_name(profile, manifest)
+    link = f"[{name}](docs/format-support.md#{profile.anchor})"
+    if manifest is None or not manifest.extensions:
+        return link
+    cased = {ext.lower(): ext for ext in HEADING_EXT.findall(profile.name)}
+    exts = [cased.get(f".{ext.lower()}", f".{ext}") for ext in manifest.extensions]
+    return f"{link} " + " ".join(f"`{ext}`" for ext in exts)
 
 
 def ladder_table(formats: dict[str, Format], profiles: dict[str, Profile]) -> str:
@@ -208,28 +315,86 @@ def format_section(fmt: str, formats: dict[str, Format]) -> str:
     return f"\n**Ladder: {entry.headline}.**\n\n{_table(header, rows)}\n"
 
 
-def readme_lines(formats: dict[str, Format], profiles: dict[str, Profile]) -> str:
-    ordered = sorted(
-        profiles.items(),
-        key=lambda item: (
-            -(formats[item[0]].level if formats[item[0]].level is not None else -1),
-            item[1].name.casefold(),
-        ),
-    )
-    rows = []
-    for fmt, profile in ordered:
+def readme_lines(
+    formats: dict[str, Format],
+    profiles: dict[str, Profile],
+    manifests: dict[str, format_manifests.Format] | None = None,
+) -> str:
+    by_id = manifests or {}
+    cad_rows: list[tuple[tuple, tuple[str, ...]]] = []
+    geom_rows: list[tuple[tuple, tuple[str, ...]]] = []
+    l0_links: list[tuple[str, str]] = []
+
+    for fmt, profile in profiles.items():
         entry = formats[fmt]
-        headline = entry.headline
         assert entry.level is not None
-        rows.append(
-            (
-                f"[{profile.name}](docs/format-support.md#{profile.anchor})",
-                headline,
-                LADDER_STAGES[entry.level],
-                _write_capability(entry),
+        manifest = by_id.get(fmt)
+        name = _display_name(profile, manifest)
+        read_geo, read_des, write_geo, write_des = _domains(entry)
+        active = entry.level > 0 or any(
+            cap in {"full", "partial"} for cap in (read_geo, read_des, write_geo, write_des)
+        )
+        if not active:
+            l0_links.append((name.casefold(), f"[{name}](docs/format-support.md#{profile.anchor})"))
+            continue
+        sort_key = (
+            -entry.level,
+            -CAPABILITY_RANK[write_geo],
+            -CAPABILITY_RANK[write_des],
+            -CAPABILITY_RANK[read_geo],
+            -CAPABILITY_RANK[read_des],
+            name.casefold(),
+        )
+        if entry.has_design:
+            cad_rows.append(
+                (
+                    sort_key,
+                    (
+                        _format_cell(profile, manifest),
+                        entry.headline,
+                        CAPABILITY_GLYPHS[read_geo],
+                        CAPABILITY_GLYPHS[read_des],
+                        CAPABILITY_GLYPHS[write_geo],
+                        CAPABILITY_GLYPHS[write_des],
+                    ),
+                )
+            )
+        else:
+            geom_rows.append(
+                (
+                    sort_key,
+                    (
+                        _format_cell(profile, manifest),
+                        entry.headline,
+                        CAPABILITY_GLYPHS[read_geo],
+                        CAPABILITY_GLYPHS[write_geo],
+                    ),
+                )
+            )
+
+    sections: list[str] = []
+    if cad_rows:
+        cad_rows.sort(key=lambda item: item[0])
+        sections.append(
+            _table(
+                ("Design formats", "Level", "Read geometry", "Read design", "Write geometry", "Write design"),
+                [row for _, row in cad_rows],
+                alignments=README_CAD_ALIGNMENTS,
             )
         )
-    return f"\n{_table(('Format', 'Level', 'Stage', 'Write'), rows)}\n"
+    if geom_rows:
+        geom_rows.sort(key=lambda item: item[0])
+        sections.append(
+            _table(
+                ("Geometry formats", "Level", "Read geometry", "Write geometry"),
+                [row for _, row in geom_rows],
+                alignments=README_GEOM_ALIGNMENTS,
+            )
+        )
+    if l0_links:
+        l0_links.sort(key=lambda item: item[0])
+        sections.append("Container parsed (L0): " + ", ".join(link for _, link in l0_links) + ".")
+    return "\n" + "\n\n".join(sections) + "\n"
 
 
 def crate_line(fmt: str, formats: dict[str, Format], profiles: dict[str, Profile]) -> str:
@@ -330,9 +495,10 @@ def render(root: Path) -> dict[Path, str]:
         )
     out = {ladder_rel: ladder}
 
+    manifests = _load_manifests(root)
     readme = _read(root, README_REL)
     out[README_REL] = splice(
-        readme, MARKER_README_LINES, readme_lines(formats, profiles), rel=README_REL
+        readme, MARKER_README_LINES, readme_lines(formats, profiles, manifests), rel=README_REL
     )
 
     targets = capability_targets(root)

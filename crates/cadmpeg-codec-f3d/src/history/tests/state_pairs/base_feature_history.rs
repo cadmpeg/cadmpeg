@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope history binding through the body entity suffixes of a Base Feature.
 
-use crate::history::scope_histories::bind_scope_histories;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
+use crate::history::scope_histories::{bind_scope_histories, named_by_stored_data};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology};
 
 #[test]
 fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
-    use crate::records::bodies::DesignBodyBinding;
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
 
@@ -46,11 +46,12 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
     };
     let histories = [history("first"), history("second")];
     let stream = "f3d:Design/BulkStream.dat";
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#100"),
         DesignFeatureKind::BaseFeature,
         100,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(4);
@@ -80,7 +81,7 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
         .unwrap(),
     );
     let binding = |entity_suffix, source: &str| {
-        DesignBodyBinding::try_from(crate::records::bodies::DesignBodyBindingWire {
+        DesignBodyBinding::try_from(cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
             component_owner: None,
             component_owner_unresolved: false,
             history_only: true,
@@ -112,9 +113,18 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
         )
     };
     assert_eq!(bind(&[binding(80, "second")])[&scope.id], histories[1].id);
+    for (suffix, named) in [(80, Some(&histories[1].id)), (90, None)] {
+        let bodies = [binding(suffix, "second")];
+        let found = named_by_stored_data(std::slice::from_ref(&scope), &bodies, &histories);
+        assert_eq!(found.get(&scope.id), named, "{suffix}");
+    }
     assert!(!bind(&[binding(90, "second")]).contains_key(&scope.id));
+    // Equal pairs of one suffix are one pair (f3d.md §3).
+    let repeated = [binding(80, "second"), binding(80, "second")];
+    assert_eq!(bind(&repeated)[&scope.id], histories[1].id);
+    let contradictory = [binding(80, "second"), binding(80, "first")];
+    assert!(!bind(&contradictory).contains_key(&scope.id));
 
-    // A partial suffix match (suffix 80 resolves, suffix 81 does not) must not bind.
     let DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() else {
         panic!("Base Feature payload");
     };
@@ -158,13 +168,10 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
     assert_eq!(both_bound[&scope.id], histories[1].id);
 }
 
-/// A body-map suffix between a scope and the next scope that a later Base
-/// Feature stores as its result body is that Base Feature's result body, so
-/// it selects no history for the earlier scope.
 #[test]
 fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
-    use crate::records::bodies::DesignBodyBinding;
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
 
@@ -203,11 +210,12 @@ fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
     let histories = [history("first"), history("second")];
     let stream = "f3d:Design/BulkStream.dat";
     let base_scope = |record_index: u32, suffix: u64| {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{stream}:design-parameter-scope#{record_index}"),
             DesignFeatureKind::BaseFeature,
             record_index,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(4);
@@ -239,7 +247,7 @@ fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
         scope
     };
     let binding = |entity_suffix, source: &str| {
-        DesignBodyBinding::try_from(crate::records::bodies::DesignBodyBindingWire {
+        DesignBodyBinding::try_from(cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
             component_owner: None,
             component_owner_unresolved: false,
             history_only: true,
@@ -273,11 +281,12 @@ fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
     assert_eq!(bound[&earlier.id], histories[1].id);
     assert_eq!(bound[&later.id], histories[0].id);
 
-    let mut extrude = DesignParameterScope::empty(
+    let mut extrude = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#100"),
         DesignFeatureKind::Extrude,
         100,
-    );
+    )
+    .unwrap();
     extrude
         .try_edit(|draft| {
             draft.history_state_id = Some(4);
@@ -299,12 +308,12 @@ fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
 
 #[test]
 fn ambiguous_combine_histories_use_the_blob_of_its_body_nodes() {
-    use crate::records::bodies::DesignBodyBinding;
-    use crate::records::feature::combine::{
+    use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+    use cadmpeg_f3d_native::records::feature::combine::{
         BooleanKind, DesignCombineBodyNode, DesignCombineBodySelection, DesignCombineDestination,
         DesignCombineForm, DesignCombineOperation, DesignCombineTools,
     };
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
 
@@ -342,11 +351,12 @@ fn ambiguous_combine_histories_use_the_blob_of_its_body_nodes() {
     };
     let histories = [history("first"), history("second")];
     let stream = "f3d:Design/BulkStream.dat";
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#100"),
         DesignFeatureKind::Combine,
         100,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(4);
@@ -384,7 +394,7 @@ fn ambiguous_combine_histories_use_the_blob_of_its_body_nodes() {
         consumed_body_nodes: Vec::new(),
     });
     let binding = |entity_suffix, source: &str| {
-        DesignBodyBinding::try_from(crate::records::bodies::DesignBodyBindingWire {
+        DesignBodyBinding::try_from(cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
             component_owner: None,
             component_owner_unresolved: false,
             history_only: true,

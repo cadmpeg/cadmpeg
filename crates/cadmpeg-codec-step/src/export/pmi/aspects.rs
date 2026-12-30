@@ -3,26 +3,36 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
+use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiTarget};
 use cadmpeg_ir::references::InstanceTarget;
 
 use super::{Writer, DATUM_FEATURE, SHAPE_ASPECT};
+use crate::export::representations::Uses;
 use crate::export::Builder;
+use crate::loss::StepLossCode;
 use crate::writer::{refs, string, Ref};
+
+/// The component that a path of usages, from the assembly down, places.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct Place {
+    usages: Vec<Ref>,
+    /// The product definitions of the assembly and of the component.
+    relating: Ref,
+    related: Ref,
+}
 
 /// A part of a side that one aspect identifies.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Part {
     Items(Vec<Ref>),
-    /// Items of the prototype with the shape `shape`, in the component that
-    /// the assembly usage `usage` places.
+    /// Items of the prototype with the shape `shape`, in the component at
+    /// `place`.
     Component {
-        usage: Ref,
+        place: Place,
         shape: Ref,
         items: Vec<Ref>,
     },
-    /// A target known by its name only.
     Named(String),
 }
 
@@ -35,41 +45,29 @@ impl Part {
     }
 }
 
-/// The targets that one aspect of the shape `shape` stands for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Side {
     pub(super) shape: Ref,
     pub(super) parts: Vec<Part>,
-    /// Whether `parts` identify every target.
     pub(super) complete: bool,
 }
 
 impl Side {
-    /// The items of no component, where the side has some.
-    pub(super) fn items(&self) -> Option<Vec<Ref>> {
-        self.parts.iter().find_map(|part| match part {
-            Part::Items(items) => Some(items.clone()),
-            Part::Component { .. } | Part::Named(_) => None,
-        })
-    }
-
-    /// Whether a target is known by its name only.
     pub(super) fn named(&self) -> bool {
         self.parts.iter().any(|part| matches!(part, Part::Named(_)))
     }
 
-    /// Each item in a part of its own.
     pub(super) fn apart(&self) -> Self {
         let parts = self.parts.iter().flat_map(|part| match part {
             Part::Items(items) => items.iter().map(|item| Part::Items(vec![*item])).collect(),
             Part::Component {
-                usage,
+                place,
                 shape,
                 items,
             } => items
                 .iter()
                 .map(|item| Part::Component {
-                    usage: *usage,
+                    place: place.clone(),
                     shape: *shape,
                     items: vec![*item],
                 })
@@ -83,12 +81,12 @@ impl Side {
     }
 }
 
-/// The aspects written so far, and the items that they identify.
 pub(super) struct Aspects {
     pub(super) default_shape: Ref,
     written: HashMap<(&'static str, Ref, Vec<Part>), Ref>,
-    components: HashMap<(Ref, Vec<Ref>), Ref>,
-    /// The items of each aspect, with the shape that the aspect is of.
+    components: HashMap<(Vec<Ref>, Vec<Ref>), Ref>,
+    /// The location of each component that several usages place.
+    locations: HashMap<Vec<Ref>, Ref>,
     usages: Vec<(Ref, Ref, Vec<Ref>)>,
 }
 
@@ -98,18 +96,17 @@ impl Aspects {
             default_shape,
             written: HashMap::new(),
             components: HashMap::new(),
+            locations: HashMap::new(),
             usages: Vec::new(),
         }
     }
 
-    /// States that `aspect`, which is one of `shape`, identifies `items`.
     pub(super) fn usage(&mut self, shape: Ref, aspect: Ref, items: Vec<Ref>) {
         self.usages.push((shape, aspect, items));
     }
 }
 
 impl Builder<'_> {
-    /// The items that the reader finds `target` by.
     fn pmi_items(&self, target: &PmiTarget) -> Vec<Ref> {
         let reference = match target {
             PmiTarget::Edge { edge } => {
@@ -128,8 +125,10 @@ impl Builder<'_> {
             PmiTarget::Point { point } => self.point_refs.get(point.as_str()),
             PmiTarget::Curve { curve } => self.curve_refs.get(curve.as_str()),
             PmiTarget::Surface { surface } => {
-                let surface = self.surface_refs.get(surface.as_str());
-                surface.map(|surface| &surface.reference)
+                return self
+                    .written_surface_ref(surface.as_str())
+                    .into_iter()
+                    .collect();
             }
             PmiTarget::Tessellation { tessellation } => {
                 self.mesh_step_refs.get(tessellation.as_str())
@@ -148,8 +147,6 @@ impl Builder<'_> {
 }
 
 impl<'a> Writer<'_, 'a> {
-    /// The definition that `target` is of. A surface is of the definition of
-    /// its faces.
     pub(super) fn definition(&self, target: &InstanceTarget<PmiTarget>) -> Option<&'a str> {
         let (PmiTarget::Surface { surface }, None) = (&target.entity, &target.path) else {
             return self.contexts.of_target(target);
@@ -164,8 +161,6 @@ impl<'a> Writer<'_, 'a> {
             .then_some(first)
     }
 
-    /// The shape of the one definition that `targets` are of, where they name
-    /// one.
     pub(super) fn named_owner<'t>(
         &self,
         targets: impl IntoIterator<Item = &'t InstanceTarget<PmiTarget>>,
@@ -194,35 +189,180 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// The shape that `annotation` is of by `targets`, or else the one that is
-    /// assumed, which is charged where the annotation is written.
-    pub(super) fn owner<'t>(
+    pub(super) fn definition_label(&self, shape: Ref) -> Option<&'a str> {
+        self.b
+            .ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| self.b.definition_shapes.get(definition.id.as_str()) == Some(&shape))
+            .map(|definition| definition.id.as_str())
+    }
+
+    pub(super) fn owner_or_report<'t>(
         &mut self,
         annotation: &'a PmiAnnotation,
         targets: impl IntoIterator<Item = &'t InstanceTarget<PmiTarget>>,
-    ) -> Result<Ref, &'static str> {
-        Ok(match self.named_owner(targets)? {
-            Some(shape) => shape,
-            None => {
+    ) -> Option<Ref> {
+        let targets = targets.into_iter().collect::<Vec<_>>();
+        match self.named_owner(targets.iter().copied()) {
+            Ok(Some(shape)) => Some(shape),
+            Ok(None) => {
                 self.assumed.insert(annotation.id.as_str());
-                self.aspects.default_shape
+                Some(self.aspects.default_shape)
             }
-        })
+            Err(why) => {
+                let details = targets
+                    .iter()
+                    .map(|target| {
+                        let owner = self.definition(target).unwrap_or("unstated");
+                        format!("{} (definition '{owner}')", describe_target(target))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                self.b.loss(
+                    StepLossCode::PmiAnnotationNotWritten,
+                    format!(
+                        "PMI annotation '{}' was not written to STEP; {why}: {details}",
+                        annotation.id
+                    ),
+                );
+                None
+            }
+        }
     }
 
-    /// The targets of `annotation`, where the file has an item for one of them
-    /// or it has none.
-    pub(super) fn target_side(
-        &mut self,
-        annotation: &'a PmiAnnotation,
-    ) -> Result<Side, &'static str> {
+    pub(super) fn target_side_or_report(&mut self, annotation: &'a PmiAnnotation) -> Option<Side> {
         let targets = &annotation.targets;
-        let shape = self.owner(annotation, targets)?;
+        let shape = self.owner_or_report(annotation, targets)?;
         let side = self.side_of_shape(targets, shape);
         if side.parts.is_empty() && !targets.is_empty() {
-            return Err("none of the targets of an annotation has an item in the file");
+            self.report_missing_targets(annotation, targets, shape);
+            return None;
         }
-        Ok(side)
+        Some(side)
+    }
+
+    pub(super) fn report_missing_targets(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+        targets: &[InstanceTarget<PmiTarget>],
+        shape: Ref,
+    ) {
+        let scope = self
+            .definition_label(shape)
+            .map(|label| format!(" (scope '{label}')"))
+            .unwrap_or_default();
+        let missing = self.missing_target_details(targets, shape).join("; ");
+        self.b.loss(
+            StepLossCode::PmiAnnotationNotWritten,
+            format!(
+                "PMI annotation '{}' was not written to STEP; none of the targets of an annotation has an item in the file{scope}: {missing}",
+                annotation.id
+            ),
+        );
+    }
+
+    pub(super) fn report_missing_side(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+        side_label: &str,
+        targets: &[InstanceTarget<PmiTarget>],
+        shape: Ref,
+    ) {
+        let scope = self
+            .definition_label(shape)
+            .map(|label| format!(" (scope '{label}')"))
+            .unwrap_or_default();
+        let missing = self.missing_target_details(targets, shape).join("; ");
+        self.b.loss(
+            StepLossCode::PmiAnnotationNotWritten,
+            format!(
+                "PMI annotation '{}' was not written to STEP; a side of a dimension has no item in the file ({side_label} side{scope}): {missing}",
+                annotation.id
+            ),
+        );
+    }
+
+    pub(super) fn missing_target_details(
+        &self,
+        targets: &[InstanceTarget<PmiTarget>],
+        shape: Ref,
+    ) -> Vec<String> {
+        targets
+            .iter()
+            .filter(|target| self.part(target, shape).is_none())
+            .map(|target| self.missing_target_detail(target, shape))
+            .collect()
+    }
+
+    pub(super) fn missing_target_detail(
+        &self,
+        target: &InstanceTarget<PmiTarget>,
+        shape: Ref,
+    ) -> String {
+        let desc = describe_target(target);
+        if target.state.is_some() {
+            return format!("{desc} (target state is not represented in STEP)");
+        }
+        if let Some(OccurrencePath(steps)) = &target.path {
+            let mut last = None::<Ref>;
+            let mut last_occ = None;
+            let mut placed = None;
+            for step in steps {
+                let StepRef::Occurrence(occurrence) = &step.occurrence else {
+                    return format!("{desc} (non-occurrence path step)");
+                };
+                if step.configuration.is_some() {
+                    return format!(
+                        "{desc} (configuration-qualified path step '{occurrence}' is not represented in STEP)"
+                    );
+                }
+                let occ = occurrence.as_str();
+                if !self.b.occurrence_step_refs.contains_key(occ) {
+                    return format!("{desc} (occurrence '{occ}' is missing from the assembly)");
+                }
+                let Some(&(parent, child)) = self.b.occurrence_definitions.get(occ) else {
+                    return format!("{desc} (occurrence '{occ}' has no written definition link)");
+                };
+                if let Some(prev) = last {
+                    if prev != parent {
+                        return format!(
+                            "{desc} (path step '{occ}' does not connect to the placed definition)"
+                        );
+                    }
+                }
+                last = Some(child);
+                last_occ = Some(occ);
+                placed = self.b.occurrence_prototypes.get(occ);
+            }
+            if let Some((prototype, _)) = placed {
+                let entity_def = self.definition(&InstanceTarget::new(target.entity.clone()));
+                if entity_def != Some(prototype.as_str()) {
+                    let occ = last_occ.unwrap_or("unstated");
+                    return format!(
+                        "{desc} (entity does not belong to definition '{prototype}' placed by occurrence '{occ}')"
+                    );
+                }
+            }
+        }
+        if let Some(definition) = self.definition(target) {
+            if !self.b.definition_shapes.is_empty() {
+                match self.b.definition_shapes.get(definition).copied() {
+                    Some(of) if of != shape => {
+                        let owner = self.definition_label(shape).unwrap_or("unstated");
+                        return format!(
+                            "{desc} (belongs to definition '{definition}', not '{owner}')"
+                        );
+                    }
+                    None => {
+                        return format!("{desc} (definition '{definition}' was not written)");
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        format!("{desc} (has no item in the file)")
     }
 
     pub(super) fn side_of_shape(&self, targets: &[InstanceTarget<PmiTarget>], shape: Ref) -> Side {
@@ -236,9 +376,9 @@ impl<'a> Writer<'_, 'a> {
                 complete = false;
                 continue;
             };
-            let usage = match &part {
-                Part::Items(_) => None,
-                Part::Component { usage, .. } => Some(*usage),
+            let usages = match &part {
+                Part::Items(_) => Vec::new(),
+                Part::Component { place, .. } => place.usages.clone(),
                 Part::Named(name) => {
                     if names.insert(name.clone()) {
                         parts.push(part);
@@ -247,13 +387,13 @@ impl<'a> Writer<'_, 'a> {
                 }
             };
             let items = part.items_mut().map(std::mem::take).unwrap_or_default();
-            let index = *held.entry(usage).or_insert_with(|| {
+            let index = *held.entry(usages.clone()).or_insert_with(|| {
                 parts.push(part);
                 parts.len() - 1
             });
             if let Some(held) = parts.get_mut(index).and_then(Part::items_mut) {
                 let items = items.into_iter();
-                held.extend(items.filter(|item| distinct.insert((usage, *item))));
+                held.extend(items.filter(|item| distinct.insert((usages.clone(), *item))));
             }
         }
         Side {
@@ -263,8 +403,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// The part of an aspect of `shape` that `target` is. An element that no
-    /// definition owns is of the definition of its annotation.
     fn part(&self, target: &InstanceTarget<PmiTarget>, shape: Ref) -> Option<Part> {
         if target.state.is_some() {
             return None;
@@ -284,47 +422,61 @@ impl<'a> Writer<'_, 'a> {
         let Some(OccurrencePath(steps)) = &target.path else {
             return Some(Part::Items(items));
         };
-        let [step] = &steps[..] else {
-            return None;
-        };
-        let StepRef::Occurrence(occurrence) = &step.occurrence else {
-            return None;
-        };
-        if step.configuration.is_some() {
-            return None;
-        }
-        let usage = *self.b.occurrence_step_refs.get(occurrence.as_str())?;
-        let (prototype, shape) = self.b.occurrence_prototypes.get(occurrence.as_str())?;
+        let (place, prototype, shape) = self.end_of(steps)?;
         let definition = self.definition(&InstanceTarget::new(target.entity.clone()));
-        (definition == Some(prototype.as_str())).then_some(Part::Component {
-            usage,
-            shape: *shape,
+        (definition == Some(prototype)).then_some(Part::Component {
+            place,
+            shape,
             items,
         })
     }
 
-    /// The aspect of `side` that semantic annotations share, which is its datum
-    /// feature where it has one.
-    pub(super) fn semantic_aspect(&mut self, side: &Side) -> Ref {
-        let feature = (DATUM_FEATURE, side.shape, side.parts.clone());
-        match self.aspects.written.get(&feature) {
-            Some(feature) => *feature,
-            None => self.plain_aspect(side),
+    /// The place that `steps` lead to, with the definition of the document that
+    /// the last of them places and its shape. Each step is an occurrence of the
+    /// definition that the step before it places.
+    fn end_of(&self, steps: &[PathStep]) -> Option<(Place, &str, Ref)> {
+        let mut usages = Vec::with_capacity(steps.len());
+        let mut ends = None::<(Ref, Ref)>;
+        let mut placed = None;
+        for step in steps {
+            let StepRef::Occurrence(occurrence) = &step.occurrence else {
+                return None;
+            };
+            if step.configuration.is_some() {
+                return None;
+            }
+            let occurrence = occurrence.as_str();
+            let usage = self.b.occurrence_step_refs.get(occurrence)?;
+            let (parent, child) = *self.b.occurrence_definitions.get(occurrence)?;
+            let relating = match ends {
+                Some((_, last)) if last != parent => return None,
+                Some((first, _)) => first,
+                None => parent,
+            };
+            ends = Some((relating, child));
+            usages.push(*usage);
+            placed = self.b.occurrence_prototypes.get(occurrence);
         }
+        let (relating, related) = ends?;
+        let (prototype, shape) = placed?;
+        let place = Place {
+            usages,
+            relating,
+            related,
+        };
+        Some((place, prototype.as_str(), *shape))
     }
 
-    /// The aspect of `side` that is no datum feature. The reader takes a datum
-    /// feature that a presentation names as the datum.
-    pub(super) fn plain_aspect(&mut self, side: &Side) -> Ref {
-        let key = (SHAPE_ASPECT, side.shape, side.parts.clone());
-        match self.aspects.written.get(&key) {
-            Some(aspect) => *aspect,
-            None => self.new_aspect(SHAPE_ASPECT, side),
-        }
+    pub(super) fn aspect(&mut self, side: &Side, entities: &[&'static str]) -> Ref {
+        entities
+            .iter()
+            .find_map(|entity| {
+                let key = (*entity, side.shape, side.parts.clone());
+                self.aspects.written.get(&key).copied()
+            })
+            .unwrap_or_else(|| self.new_aspect(SHAPE_ASPECT, side))
     }
 
-    /// An aspect of `side` that is no other aspect. Where `side` has no part,
-    /// no other annotation can be of it.
     pub(super) fn new_aspect(&mut self, entity: &'static str, side: &Side) -> Ref {
         let shape = side.shape;
         if side.parts.is_empty() {
@@ -346,10 +498,10 @@ impl<'a> Writer<'_, 'a> {
                 feature
             }
             [Part::Component {
-                usage,
+                place,
                 shape: prototype,
                 items,
-            }] => self.component(*usage, *prototype, items, shape, again),
+            }] => self.component(place, *prototype, items, shape, again),
             parts => {
                 let composite = if entity == DATUM_FEATURE {
                     self.b.emitter.emit_raw(
@@ -372,7 +524,6 @@ impl<'a> Writer<'_, 'a> {
         aspect
     }
 
-    /// The all-around aspect of `side`, whose members are its single items.
     pub(super) fn all_around(&mut self, side: &Side) -> Ref {
         let scope = self.emit_aspect("ALL_AROUND_SHAPE_ASPECT", "", side.shape);
         for part in &side.parts {
@@ -391,7 +542,7 @@ impl<'a> Writer<'_, 'a> {
         if again {
             self.new_aspect(SHAPE_ASPECT, &side)
         } else {
-            self.plain_aspect(&side)
+            self.aspect(&side, &[SHAPE_ASPECT])
         }
     }
 
@@ -400,13 +551,13 @@ impl<'a> Writer<'_, 'a> {
     /// another component aspect.
     fn component(
         &mut self,
-        usage: Ref,
+        place: &Place,
         prototype: Ref,
         items: &[Ref],
         shape: Ref,
         again: bool,
     ) -> Ref {
-        let key = (usage, items.to_vec());
+        let key = (place.usages.clone(), items.to_vec());
         if let (Some(held), false) = (self.aspects.components.get(&key), again) {
             return *held;
         }
@@ -418,14 +569,40 @@ impl<'a> Writer<'_, 'a> {
         let component = if again {
             self.new_aspect(SHAPE_ASPECT, &side)
         } else {
-            self.plain_aspect(&side)
+            self.aspect(&side, &[SHAPE_ASPECT])
         };
+        let location = self.component_location(place);
         let aspect = self.b.emitter.emit(
             "COMPONENT_PATH_SHAPE_ASPECT",
-            &format!("'','',{shape},.T.,{usage},{component}"),
+            &format!("'','',{shape},.T.,{location},{component}"),
         );
         self.aspects.components.entry(key).or_insert(aspect);
         aspect
+    }
+
+    /// The usage of a component of the assembly itself, or else the designator
+    /// of the path of usages.
+    fn component_location(&mut self, place: &Place) -> Ref {
+        if let [usage] = place.usages[..] {
+            return usage;
+        }
+        if let Some(location) = self.aspects.locations.get(&place.usages) {
+            return *location;
+        }
+        let location = self.b.emitter.emit(
+            "MULTI_LEVEL_REFERENCE_DESIGNATOR",
+            &format!(
+                "{},'','',{},{},$,{}",
+                string(&format!("path {}", refs(&place.usages))),
+                place.relating,
+                place.related,
+                refs(&place.usages)
+            ),
+        );
+        self.aspects
+            .locations
+            .insert(place.usages.clone(), location);
+        location
     }
 
     fn emit_aspect(&mut self, entity: &'static str, name: &str, shape: Ref) -> Ref {
@@ -442,15 +619,14 @@ impl<'a> Writer<'_, 'a> {
     pub(super) fn usages(&mut self) {
         let usages = std::mem::take(&mut self.aspects.usages);
         let mut representations = BTreeMap::<(usize, u64), (Vec<Ref>, Vec<(Ref, Vec<Ref>)>)>::new();
-        let mut uses = HashMap::<Vec<Ref>, usize>::new();
+        let mut uses = Uses::default();
         for (shape, aspect, items) in usages {
             let mut key = items.clone();
             key.sort_by_key(|item| item.0);
-            let index = uses.entry(key).or_default();
-            let (held, rows) = representations.entry((*index, shape.0)).or_default();
+            let index = uses.further([key]);
+            let (held, rows) = representations.entry((index, shape.0)).or_default();
             held.extend(&items);
             rows.push((aspect, items));
-            *index += 1;
         }
         for (items, rows) in representations.into_values() {
             let mut distinct = HashSet::new();
@@ -464,20 +640,44 @@ impl<'a> Writer<'_, 'a> {
                 ),
             );
             for (aspect, items) in rows {
-                match items[..] {
-                    [item] => self.b.emitter.emit(
-                        "GEOMETRIC_ITEM_SPECIFIC_USAGE",
-                        &format!("'','',{aspect},{representation},{item}"),
-                    ),
-                    _ => self.b.emitter.emit(
-                        "ITEM_IDENTIFIED_REPRESENTATION_USAGE",
-                        &format!(
-                            "'','',{aspect},{representation},SET_REPRESENTATION_ITEM({})",
-                            refs(&items)
-                        ),
-                    ),
-                };
+                self.b.emit_item_usage(aspect, representation, &items);
             }
         }
     }
+}
+
+pub(super) fn describe_target(target: &InstanceTarget<PmiTarget>) -> String {
+    let entity = match &target.entity {
+        PmiTarget::Body { body } => format!("body {body}"),
+        PmiTarget::Face { face } => format!("face {face}"),
+        PmiTarget::Edge { edge } => format!("edge {edge}"),
+        PmiTarget::Vertex { vertex } => format!("vertex {vertex}"),
+        PmiTarget::Point { point } => format!("point {point}"),
+        PmiTarget::Curve { curve } => format!("curve {curve}"),
+        PmiTarget::Surface { surface } => format!("surface {surface}"),
+        PmiTarget::Tessellation { tessellation } => format!("tessellation {tessellation}"),
+        PmiTarget::Product { product } => format!("product {product}"),
+        PmiTarget::Occurrence { occurrence } => format!("occurrence {occurrence}"),
+        PmiTarget::Annotation { annotation } => format!("annotation {annotation}"),
+        PmiTarget::Feature { feature } => format!("feature {feature}"),
+        PmiTarget::ViewElement { view, .. } => format!("view element in {view}"),
+        PmiTarget::Subd { subd } => format!("subd {subd}"),
+        PmiTarget::External { document, object } => format!("external {document}#{object}"),
+        PmiTarget::Unresolved { native } => format!("unresolved {native:?}"),
+    };
+    let Some(OccurrencePath(steps)) = &target.path else {
+        return entity;
+    };
+    if steps.is_empty() {
+        return entity;
+    }
+    let path = steps
+        .iter()
+        .map(|step| match &step.occurrence {
+            StepRef::Occurrence(id) => id.as_str().to_owned(),
+            StepRef::Native(name) => format!("{name:?}"),
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    format!("{entity} @ {path}")
 }

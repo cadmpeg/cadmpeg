@@ -99,10 +99,12 @@ fn face_rotation_uses_axis_and_signed_angle() {
 fn face_creation_and_entity_limits_retain_native_controls() {
     for (output, limit) in [("CREATE", "BLIND"), ("MOVE", "UP_TO_ENTITY")] {
         let result = review::decode(&bundle("TRANSLATE", output, limit, false));
-        assert_eq!(
-            review::design_operation(result.ir(), "Corner round")["kind"],
-            "native"
-        );
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(review::family(&operation), Some("move_faces"));
+        let stored = operation["value"]["native_options"].to_string();
+        for text in [output, limit, "7 mm"] {
+            assert!(stored.contains(text), "{stored}");
+        }
         assert!(result
             .report()
             .losses

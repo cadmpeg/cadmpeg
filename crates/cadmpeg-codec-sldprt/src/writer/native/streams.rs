@@ -2,220 +2,47 @@
 //! The XML streams and fixed-form streams of a generated part
 //! (`docs/formats/sldprt.md` §2 `KeyWords`, §8.2).
 
-use super::{ids, Facts, Feature, MATERIAL_NAME, TIME_STAMP};
+use cadmpeg_core::xml::{push_xml, XmlPlace};
 
-/// The byte that opens a `KeyWords` payload before its XML declaration.
+use super::extrude::DEPTH_NAME;
+use super::sketch::Dimension;
+use super::{nodes, Facts, Feature, TIME_STAMP};
+use crate::records::SketchRelationKind;
+use crate::stored::NATIVE_TO_IR;
+
 const KEYWORDS_LEAD: u8 = 0x86;
 
-/// The XML declaration of the `swXmlContents` payloads, with the line break
-/// after it.
 const XML_DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n";
 
-/// The `swSolidWorks` namespace of `swXmlContents/Features`.
 const FEATURES_NAMESPACE: &str = "http://www.solidworks.com/sw2003/schema";
 
-/// One `KeyWords` record: element tag, identifier, name, type label (empty
-/// for a user sketch, which writes none), whether it is dissectable, and its
-/// dimensions.
 struct Record<'a> {
     tag: &'static str,
     id: u32,
     name: &'a str,
     label: &'a str,
     dissectable: bool,
-    dimensions: Vec<(&'static str, String)>,
+    dimensions: Vec<(&'a str, String)>,
 }
 
-/// `swXmlContents/KeyWords`: the lead byte, the XML declaration and a
-/// `Keywords` element holding the configuration and one record per named
-/// tree node, grouped by tag and ordered by identifier compared as text.
-pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
-    let mut records = vec![
-        Record {
-            tag: "Feature",
-            id: ids::ANNOTATIONS,
-            name: "Annotations",
-            label: "Annotations",
+pub(super) fn keywords(facts: &Facts<'_>) -> (Vec<u8>, bool) {
+    let numbered = facts.numbering.nodes();
+    let mut records = nodes::DEFAULT
+        .iter()
+        .chain(&numbered)
+        .map(|node| Record {
+            tag: if *node == nodes::ORIGIN {
+                "Sketch"
+            } else {
+                "Feature"
+            },
+            id: node.id,
+            name: node.name,
+            label: node.label,
             dissectable: false,
             dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::FRONT_PLANE,
-            name: "Front Plane",
-            label: "Plane",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::TOP_PLANE,
-            name: "Top Plane",
-            label: "Plane",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::RIGHT_PLANE,
-            name: "Right Plane",
-            label: "Plane",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Sketch",
-            id: ids::ORIGIN,
-            name: "Origin",
-            label: "Origin",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::LIGHTS,
-            name: "Lights, Cameras and Scene",
-            label: "Lights, Cameras and Scene",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::DESIGN_BINDER,
-            name: "Design Binder",
-            label: "Design Binder",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::COMMENTS,
-            name: "Comments",
-            label: "Comments",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::SOLID_BODIES,
-            name: "Solid Bodies",
-            label: "Solid Bodies",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::SURFACE_BODIES,
-            name: "Surface Bodies",
-            label: "Surface Bodies",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::MATERIAL,
-            name: MATERIAL_NAME,
-            label: "SOLIDWORKS Materials",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::AMBIENT,
-            name: "Ambient",
-            label: "Ambient",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::DIRECTIONAL_1,
-            name: "Directional1",
-            label: "Directional",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::DIRECTIONAL_2,
-            name: "Directional2",
-            label: "Directional",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::EQUATIONS,
-            name: "Equations",
-            label: "Equations",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::EXPLODED_VIEWS,
-            name: "",
-            label: "Exploded Views",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::SENSORS,
-            name: "Sensors",
-            label: "Sensors",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::FAVORITES,
-            name: "Favorites",
-            label: "Favorites",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::HISTORY,
-            name: "History",
-            label: "History",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: ids::SELECTION_SETS,
-            name: "Selection Sets",
-            label: "Selection Sets",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: facts.numbering.notes,
-            name: "Notes",
-            label: "Notes",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: facts.numbering.notes_end,
-            name: "Notes1___EndTag___",
-            label: "Notes",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-        Record {
-            tag: "Feature",
-            id: facts.numbering.markups,
-            name: "Markups",
-            label: "Markups",
-            dissectable: false,
-            dimensions: Vec::new(),
-        },
-    ];
+        })
+        .collect::<Vec<_>>();
     for body in facts.bodies {
         records.push(Record {
             tag: "Feature",
@@ -234,7 +61,11 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
                 name: &sketch.name,
                 label: "",
                 dissectable: true,
-                dimensions: Vec::new(),
+                dimensions: sketch
+                    .dimensions
+                    .iter()
+                    .map(|dimension| (dimension.name.as_str(), display(dimension)))
+                    .collect(),
             },
             Feature::Extrusion(extrusion) => Record {
                 tag: "Extrusion",
@@ -242,7 +73,7 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
                 name: &extrusion.name,
                 label: "Boss-Extrude",
                 dissectable: false,
-                dimensions: vec![("D1", format!("{}", extrusion.depth * MILLIMETRES_PER_METRE))],
+                dimensions: vec![(DEPTH_NAME, millimetres(extrusion.depth))],
             },
         });
     }
@@ -250,14 +81,15 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
         (left.tag, left.id.to_string()).cmp(&(right.tag, right.id.to_string()))
     });
     let mut xml = String::from(XML_DECLARATION);
+    let mut dropped = false;
     xml.push_str("<Keywords id=\"");
     xml.push_str(&TIME_STAMP.to_string());
     xml.push_str("\" Name=\"");
-    push_escaped(&mut xml, facts.name);
+    dropped |= push_xml(&mut xml, facts.name, XmlPlace::Attribute);
     xml.push_str("\"><Configuration id=\"0\" Name=\"");
-    push_escaped(&mut xml, facts.active);
+    dropped |= push_xml(&mut xml, facts.active, XmlPlace::Attribute);
     xml.push_str("\" Type=\"ConfigurationManager\" Material=\"");
-    push_escaped(&mut xml, MATERIAL_NAME);
+    dropped |= push_xml(&mut xml, nodes::MATERIAL.name, XmlPlace::Attribute);
     xml.push_str("\"/>");
     for record in &records {
         xml.push('<');
@@ -265,11 +97,11 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
         xml.push_str(" id=\"");
         xml.push_str(&record.id.to_string());
         xml.push_str("\" Name=\"");
-        push_escaped(&mut xml, record.name);
+        dropped |= push_xml(&mut xml, record.name, XmlPlace::Attribute);
         xml.push('"');
         if !record.label.is_empty() {
             xml.push_str(" Type=\"");
-            push_escaped(&mut xml, record.label);
+            dropped |= push_xml(&mut xml, record.label, XmlPlace::Attribute);
             xml.push('"');
         }
         if record.dissectable {
@@ -282,9 +114,9 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
         xml.push('>');
         for (name, text) in &record.dimensions {
             xml.push_str("<Dimension Name=\"");
-            push_escaped(&mut xml, name);
+            dropped |= push_xml(&mut xml, name, XmlPlace::Attribute);
             xml.push_str("\">");
-            xml.push_str(text);
+            dropped |= push_xml(&mut xml, text, XmlPlace::Content);
             xml.push_str("</Dimension>");
         }
         xml.push_str("</");
@@ -294,37 +126,50 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
     xml.push_str("</Keywords>");
     let mut payload = vec![KEYWORDS_LEAD];
     payload.extend_from_slice(xml.as_bytes());
-    payload
+    (payload, dropped)
 }
 
-/// Metres to millimetres.
-pub(crate) const MILLIMETRES_PER_METRE: f64 = 1000.0;
+fn millimetres(metres: f64) -> String {
+    (metres * NATIVE_TO_IR).to_string()
+}
+
+/// The text of a dimension, whose sign states what it measures.
+fn display(dimension: &Dimension) -> String {
+    let sign = if dimension.code == SketchRelationKind::Radius.native_code() {
+        "R"
+    } else if dimension.code == SketchRelationKind::Diameter.native_code() {
+        "<MOD-DIAM>"
+    } else {
+        ""
+    };
+    format!("{sign}{}", millimetres(dimension.value))
+}
 
 /// `swXmlContents/Features`: the `swSolidWorks` document listing the file,
 /// its model and its configuration. The `swVersion` attribute is left out:
 /// the writer's synthesis catalog is `sldprt:unknown`, which declares none.
-pub(super) fn features(facts: &Facts<'_>) -> Vec<u8> {
+pub(super) fn features(facts: &Facts<'_>) -> (Vec<u8>, bool) {
     let path = format!("{}.SLDPRT", facts.name);
     let mut xml = String::from(XML_DECLARATION);
+    let mut dropped = false;
     xml.push_str("<swSolidWorks xmlns=\"");
     xml.push_str(FEATURES_NAMESPACE);
     xml.push_str("\" swObjCount=\"3\"><swHeader swObjCount=\"1\"><swFile id=\"3\" swDocType=\"PART\" swCreationTime=\"");
     xml.push_str(&TIME_STAMP.to_string());
     xml.push_str("\" swPath=\"");
-    push_escaped(&mut xml, &path);
+    dropped |= push_xml(&mut xml, &path, XmlPlace::Attribute);
     xml.push_str("\"/></swHeader><swModelList swObjCount=\"1\"><swModel id=\"2\" swName=\"");
-    push_escaped(&mut xml, &path);
+    dropped |= push_xml(&mut xml, &path, XmlPlace::Attribute);
     xml.push_str("\" swConfigurationName=\"");
-    push_escaped(&mut xml, facts.active);
+    dropped |= push_xml(&mut xml, facts.active, XmlPlace::Attribute);
     xml.push_str("\" swConfigurationId=\"0\" swLastModifiedStamp=\"1\" swConfigurationFlags=\"0\" swFileRef=\"3\"/></swModelList><swConfigurationList swObjCount=\"1\"><swConfiguration id=\"1\" swName=\"");
-    push_escaped(&mut xml, facts.active);
+    dropped |= push_xml(&mut xml, facts.active, XmlPlace::Attribute);
     xml.push_str("\" swID=\"0\" swReference=\"");
-    push_escaped(&mut xml, facts.name);
+    dropped |= push_xml(&mut xml, facts.name, XmlPlace::Attribute);
     xml.push_str("\" swMostRecentConfiguration=\"YES\" swConfigurationNeedsUpdate=\"NO\" swModelRef=\"2\"/></swConfigurationList><swExtFeatureList swObjCount=\"0\"/></swSolidWorks>");
-    xml.into_bytes()
+    (xml.into_bytes(), dropped)
 }
 
-/// `Contents/View Orientation Data`: an empty `VIEWS` document.
 pub(super) fn view_orientations() -> Vec<u8> {
     b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<VIEWS/>\n".to_vec()
 }
@@ -333,21 +178,4 @@ pub(super) fn view_orientations() -> Vec<u8> {
 /// an empty `CString`.
 pub(super) fn configuration_objects() -> Vec<u8> {
     vec![0, 0, 0, 0, 0xff, 0xfe, 0xff, 0]
-}
-
-/// Escapes `value` as XML attribute text, leaving out the characters XML 1.0
-/// does not admit.
-fn push_escaped(output: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '\t' | '\n' | '\r' => output.push(' '),
-            character if u32::from(character) < 0x20 => {}
-            '\u{fffe}' | '\u{ffff}' => {}
-            '&' => output.push_str("&amp;"),
-            '"' => output.push_str("&quot;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            _ => output.push(character),
-        }
-    }
 }

@@ -9,7 +9,7 @@ use crate::loss::OnshapeLossCode;
 
 pub(super) fn face_loops(
     face: &Value,
-    topology: &mut cadmpeg_ir::document::Topology,
+    topology: &mut cadmpeg_ir::brep::Topology,
     edges: &BTreeSet<String>,
     report: &mut crate::reader::Report,
     assumed: &mut BTreeSet<OnshapeLossCode>,
@@ -81,9 +81,7 @@ pub(super) fn face_loops(
     }
 }
 
-/// Links the coedges of each edge, and leaves the edges they use out of the
-/// wire edges of the shells.
-pub(super) fn radial_rings(topology: &mut cadmpeg_ir::document::Topology) {
+pub(super) fn radial_rings(topology: &mut cadmpeg_ir::brep::Topology) {
     let used: BTreeSet<&EdgeId> = topology.coedges.iter().map(|coedge| &coedge.edge).collect();
     for shell in &mut topology.shells {
         shell.members.retain(|member| match member {

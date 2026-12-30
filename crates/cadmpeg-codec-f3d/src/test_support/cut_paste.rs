@@ -2,9 +2,10 @@
 
 use crate::design::decode::scopes::{occurrence_transfer, parameter_scope};
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
-use crate::records::feature::occurrence_transfer::{COMPONENT_TYPE, CONTEXT_TYPE, OWNER_TYPE};
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
+use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::{CONTEXT_TYPE, OWNER_TYPE};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 fn header(bytes: &mut Vec<u8>, index: u32) {
     bytes.extend_from_slice(&3u32.to_le_bytes());
@@ -17,7 +18,7 @@ fn reference(bytes: &mut Vec<u8>, index: u32, typed: bool) {
     bytes.extend_from_slice(&u64::from(index).to_le_bytes());
     if typed {
         let guid = match index {
-            3 | 11 => COMPONENT_TYPE,
+            3 | 11 => COMPONENT_GUID,
             6 => CONTEXT_TYPE,
             8 => OWNER_TYPE,
             10 => OCCURRENCE_PLACEMENT_TYPE_GUID,
@@ -31,10 +32,6 @@ fn reference(bytes: &mut Vec<u8>, index: u32, typed: bool) {
         bytes.extend_from_slice(guid.as_bytes());
     }
     bytes.extend_from_slice(&[0; 2]);
-}
-
-pub(crate) fn scope(identity: bool, shift: usize) -> DesignParameterScope {
-    scope_with_references(identity, shift, false)
 }
 
 pub(crate) fn scope_with_references(
@@ -174,8 +171,8 @@ fn fixture(identity: bool, shift: usize, typed: bool, source_world: bool) -> Des
     scope.id = format!("f3d:Design/BulkStream.dat:design-parameter-scope#{start}");
     let mut types = [
         (10, (OCCURRENCE_PLACEMENT_TYPE_GUID, 0)),
-        (11, (COMPONENT_TYPE, 0)),
-        (3, (COMPONENT_TYPE, 0)),
+        (11, (COMPONENT_GUID, 0)),
+        (3, (COMPONENT_GUID, 0)),
         (6, (CONTEXT_TYPE, 0)),
         (8, (OWNER_TYPE, 0)),
     ]

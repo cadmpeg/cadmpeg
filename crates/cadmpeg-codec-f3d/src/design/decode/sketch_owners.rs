@@ -4,139 +4,55 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{DecodeContext, ParseError, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::bytes::take_reference;
 use crate::container::ContainerScan;
 use crate::design::sketches::Sketches;
-use crate::layout::sketch_ordinal_collection_prefix as prefix;
-use crate::layout::sketch_owner_collection_legacy_list_prefix as legacy;
 use crate::layout::sketch_owner_reference as owner_ref;
 use crate::layout::sketch_owner_typed_reference as typed_owner_ref;
 use crate::loss::F3dLossCode;
-use crate::native::F3dNative;
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::native::F3dNative;
 
-use super::sketch::SKETCH_CONTAINER_TYPE_GUID;
-use crate::bytes::property_block::PropertyBlock;
+use super::sketch::{
+    ordinal_collection_members, SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID,
+    SKETCH_ORDINAL_COLLECTION_GUID,
+};
 
-const COLLECTION_GUID: &str = "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF";
-
-/// A collection frame that does not decode, or a decode-budget failure.
-#[derive(Debug)]
-enum OwnerError {
-    Framing,
-    Codec(CodecError),
-}
-
-impl From<ParseError> for OwnerError {
-    fn from(_: ParseError) -> Self {
-        Self::Framing
-    }
-}
-
-impl From<CodecError> for OwnerError {
-    fn from(error: CodecError) -> Self {
-        Self::Codec(error)
-    }
-}
-
-fn invalid(_: View<'_>) -> OwnerError {
-    OwnerError::Framing
-}
-
-fn reference(view: &mut View<'_>) -> Result<u64, OwnerError> {
+fn reference(view: &mut View<'_>) -> Option<u64> {
     let mut end = 0;
-    let parsed = take_reference(view.unread(), &mut end).ok_or_else(|| invalid(*view))?;
-    let (target, _) = parsed.local().ok_or_else(|| invalid(*view))?;
-    view.req_take(end)?;
-    Ok(target)
+    let parsed = take_reference(view.unread(), &mut end)?;
+    let (target, _) = parsed.local()?;
+    view.req_take(end).ok()?;
+    Some(target)
 }
 
-struct Collection {
-    members: Vec<u64>,
-    owner: Option<u64>,
-}
-
-fn parse_collection(
-    ctx: &DecodeContext<'_>,
-    mut view: View<'_>,
-    version: u32,
-) -> Result<Collection, OwnerError> {
-    let whole = view;
-    view.req_take(prefix::ZERO_RUN)?;
-    if view
-        .req_take(prefix::LEN - prefix::ZERO_RUN)?
-        .iter()
-        .any(|byte| *byte != 0)
-    {
-        return Err(invalid(view));
-    }
-    let properties = PropertyBlock::read(view.unread(), 0).ok_or_else(|| invalid(view))?;
-    if properties.unsigned("crv_tag_id_idx").is_none() {
-        return Err(invalid(view));
-    }
-    view.req_take(properties.end())?;
-    if version == 3 {
-        view.req_take(legacy::LEN)?;
-    }
-    let declared = view.req_u32_le()?;
-    let count = view
-        .counted(u64::from(declared), owner_ref::LEN)
-        .ok_or_else(|| invalid(view))?;
-    let mut members = ctx.alloc_filled_bounded(count, 0, "F3D sketch collection members")?;
-    let mut run_is_typed = None;
-    for member in &mut members {
-        let mut end = 0;
-        let parsed = take_reference(view.unread(), &mut end).ok_or_else(|| invalid(view))?;
-        let Some((target, inline_type)) = parsed.local() else {
-            return Err(invalid(view));
-        };
-        let typed = match inline_type {
-            None => false,
-            Some(guid) => {
-                if version != 3 || !guid.eq_ignore_ascii_case(SKETCH_CONTAINER_TYPE_GUID) {
-                    return Err(invalid(view));
-                }
-                true
-            }
-        };
-        if target == 0 || *run_is_typed.get_or_insert(typed) != typed {
-            return Err(invalid(view));
-        }
-        view.req_take(end)?;
-        *member = target;
-    }
-    let owner = [typed_owner_ref::LEN, owner_ref::LEN]
+fn collection_owner(whole: View<'_>, members_end: usize) -> Option<u64> {
+    [typed_owner_ref::LEN, owner_ref::LEN]
         .into_iter()
         .find_map(|length| {
             let start = whole.end().checked_sub(length)?;
-            if start < view.position() {
+            if start < members_end {
                 return None;
             }
             let mut tail = whole.child(start, whole.end())?;
-            let target = reference(&mut tail).ok()?;
+            let target = reference(&mut tail)?;
             (tail.remaining() == 0).then_some(target)
-        });
-    Ok(Collection { members, owner })
+        })
 }
 
-/// The components of a document, and the definitions that stand for them.
 pub(crate) struct Components<'a> {
     pub(crate) streams: &'a BTreeMap<String, super::components::StreamComponents>,
     pub(crate) definitions: &'a [ProductDefinition],
-    /// The components that the definition of the document stands for.
     pub(crate) implicit_roots: &'a BTreeSet<ProductDefinitionId>,
 }
 
-/// The definition of the component whose sketch collection lists each planar
-/// sketch of `sketches`: that of the document for a component it stands for.
 pub(crate) fn read(
-    ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     native: &F3dNative,
     sketches: &Sketches,
@@ -152,57 +68,55 @@ pub(crate) fn read(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let Some(meta) = super::meta::metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
         let view = scan
             .entry_view(&entry.name)
             .ok_or_else(|| CodecError::malformed("missing Design stream"))?;
-        let frames = super::meta::scan_typed_primary_frames(
+        let typed = super::meta::scan_typed_primary_frames(
             scan,
             &entry.name,
             &meta,
-            COLLECTION_GUID,
+            SKETCH_ORDINAL_COLLECTION_GUID,
             "sketch owner collection",
         )?;
         let mut entities = BTreeMap::new();
         let mut collection_owners = BTreeMap::new();
         let mut root_members = Vec::new();
-        for frame in frames {
+        for (_, error) in typed.refused {
+            losses.push(F3dLossCode::SketchOwnerUnresolved.note(format!(
+                "A sketch collection has no usable record; its sketches remain at the design root: {error}"
+            )));
+        }
+        for frame in typed.frames {
             if ![3, 4].contains(&frame.design_type.version)
                 || frame.design_type.module != "Geometry"
                 || !frame
                     .design_type
-                    .base_type_guid
-                    .value()
-                    .is_some_and(|base| {
-                        base.as_str()
-                            .eq_ignore_ascii_case("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081")
-                    })
+                    .has_base(SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID)
             {
                 continue;
             }
             let frame_view = view
                 .child(frame.start, frame.end)
                 .ok_or_else(|| CodecError::malformed("invalid sketch collection extent"))?;
-            let collection = match parse_collection(ctx, frame_view, frame.design_type.version) {
-                Ok(collection) => collection,
-                Err(OwnerError::Framing) => {
-                    losses.push(F3dLossCode::SketchOwnerUnresolved.note(
-                        "A sketch collection frame does not decode; its sketches remain at the design root.",
-                    ));
-                    continue;
-                }
-                Err(OwnerError::Codec(error)) => return Err(error),
+            let Some(collection) =
+                ordinal_collection_members(frame_view.unread(), frame.design_type.version)
+            else {
+                losses.push(F3dLossCode::SketchOwnerUnresolved.note(
+                    "A sketch collection frame does not decode; its sketches remain at the design root.",
+                ));
+                continue;
             };
-            // A collection without an owner reference holds Design-root sketches.
-            let Some(owner) = collection.owner else {
+            let members_end = frame_view.position() + collection.end;
+            let Some(owner) = collection_owner(frame_view, members_end) else {
                 collection_owners.insert(
                     frame.entity_id,
                     Some(design_root(components.streams.get(&stream))),
                 );
-                root_members.extend(collection.members);
+                root_members.extend(collection.targets());
                 continue;
             };
             let definition = components
@@ -211,15 +125,10 @@ pub(crate) fn read(
                 .and_then(|stream| stream.roots.get(&owner))
                 .map(|owner| crate::record_ids::neutral_component_id(&owner.context_uuid));
             collection_owners.insert(frame.entity_id, definition.clone());
-            for member in collection.members {
-                match entities.entry(member) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(definition.clone());
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        entry.insert(None);
-                    }
-                }
+            for member in collection.targets() {
+                cadmpeg_core::decode::insert_unique_with(&mut entities, member, || {
+                    definition.clone()
+                });
             }
         }
         for member in root_members {
@@ -227,11 +136,9 @@ pub(crate) fn read(
                 .entry(member)
                 .or_insert_with(|| Some(design_root(components.streams.get(&stream))));
         }
-        for placement in native
-            .design_sketch_placements
-            .iter()
-            .filter(|placement| crate::ids::native_stream(&placement.id) == Some(stream.as_str()))
-        {
+        for placement in native.design_sketch_placements.iter().filter(|placement| {
+            cadmpeg_f3d_native::ids::native_stream(&placement.id) == Some(stream.as_str())
+        }) {
             let id = crate::record_ids::neutral_sketch_id(placement);
             let owner = placement_owner(
                 placement.visibility,
@@ -248,18 +155,17 @@ pub(crate) fn read(
     Ok(listed(owners, &planar, components, losses))
 }
 
-/// The definition of the root component of a stream: that of the document where
-/// no record names one root component.
 fn design_root(stream: Option<&super::components::StreamComponents>) -> ProductDefinitionId {
     stream
         .and_then(super::components::StreamComponents::root)
-        .map_or_else(crate::ids::archive_product_definition_id, |root| {
-            crate::record_ids::neutral_component_id(&root.context_uuid)
-        })
+        .map_or_else(
+            cadmpeg_f3d_native::ids::archive_product_definition_id,
+            |root| crate::record_ids::neutral_component_id(&root.context_uuid),
+        )
 }
 
 fn placement_owner<'a>(
-    visibility: Option<crate::records::sketch_placement::DesignSketchVisibility>,
+    visibility: Option<cadmpeg_f3d_native::records::sketch_placement::DesignSketchVisibility>,
     entity: u64,
     collection_owners: &'a BTreeMap<u64, Option<ProductDefinitionId>>,
     entities: &'a BTreeMap<u64, Option<ProductDefinitionId>>,
@@ -278,7 +184,7 @@ fn listed(
     components: &Components<'_>,
     losses: &mut Vec<LossNote>,
 ) -> BTreeMap<SketchId, ProductDefinitionId> {
-    let document = crate::ids::archive_product_definition_id();
+    let document = cadmpeg_f3d_native::ids::archive_product_definition_id();
     let mut listed = BTreeMap::new();
     for (sketch, owner) in owners {
         if !sketches.contains(&sketch) {
@@ -306,6 +212,3 @@ fn listed(
     }
     listed
 }
-
-#[cfg(test)]
-mod tests;

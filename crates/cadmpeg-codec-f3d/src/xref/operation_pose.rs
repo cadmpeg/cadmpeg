@@ -5,15 +5,18 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::transform::Transform;
 
 use super::{
-    decode_rigid_matrix, lp_ascii_strict, take_owned_reference, XrefReference, IDENTITY_ROWS,
+    decode_matrix, lp_ascii_strict, take_owned_reference, XrefPlacementTransform, XrefReference,
+    IDENTITY_ROWS,
 };
 use crate::layout::operation_table_header as header;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
+use crate::loss::named_records::NamedRecords;
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
-const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const ACT_INSTANCE_TYPE_GUID: &str = "96E1B59A-1989-4493-AA92-67E6072135F6";
 pub(crate) const TYPE_GUID: &str = "549FBB80-B890-473E-A5C0-415D3D9BF4E6";
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
@@ -27,51 +30,45 @@ pub(crate) struct OperationPose {
     pub(crate) source_root_record_index: u64,
     pub(crate) outer_record_index: Option<u64>,
     pub(crate) path_record_indices: Vec<u64>,
-    /// The path-ordinal value of a version-four table.
     pub(crate) path_ordinal: Option<u32>,
-    /// The type version of the table.
     pub(crate) table_version: Option<u32>,
-    /// The component-path record of the present containing chain, where the one
-    /// instance of the occurrence stands at it.
     pub(crate) record: Option<PathRecord>,
-    /// Whether the two-element component-path record of the occurrence takes
-    /// precedence. The table then places nothing and states the last captured pose
-    /// alone.
     pub(crate) overruled: bool,
-    /// Whether the innermost containing occurrence that stands at a component-path
-    /// record has no usable table to confirm its captured pose.
     pub(crate) container_unconfirmed: bool,
 }
 
-/// A component-path record of an occurrence with an operation table.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PathRecord {
-    /// The world pose of the record.
     pub(crate) pose: Transform,
-    /// Whether the table states another pose. The record then places the occurrence.
     pub(crate) overrules: bool,
 }
 
 impl OperationPose {
-    /// The world pose of the record that places the occurrence in place of the table.
     pub(crate) fn overruling_record(&self) -> Option<Transform> {
         self.record
             .filter(|record| record.overrules)
             .map(|record| record.pose)
     }
 
-    /// Whether the table has a form whose final entry is settled as the pose in the root
+    /// Whether the table has a form whose current entry is settled as the pose in the root
     /// component frame (spec §1.4).
     pub(crate) fn has_settled_form(&self) -> bool {
-        let settled_path = match self.table_version {
-            Some(1) => 1..=2,
-            Some(2) => 1..=3,
-            _ => return false,
-        };
         parse(&self.frame).is_some_and(|table| {
-            settled_path.contains(&table.path_record_indices.len())
-                && table.entry_count >= 2
-                && table.final_flags == [1, 0]
+            table.current_flags == [1, 0]
+                && matches!(
+                    (
+                        self.table_version,
+                        table.path_record_indices.len(),
+                        table.applied_count,
+                        table.rolled_back,
+                    ),
+                    (Some(1), 1..=2, 2.., _)
+                        | (Some(2), 1..=3, 2.., _)
+                        | (Some(4), 2, _, _)
+                        | (Some(4), 3, 1, false)
+                )
+                && (self.table_version != Some(4)
+                    || self.path_ordinal.is_some() && table.crosses_segment)
         })
     }
 }
@@ -84,36 +81,37 @@ pub(super) struct DirectPose {
     source_root_record_index: u64,
     outer_record_index: Option<u64>,
     pub(super) path_ordinal: Option<u32>,
-    entry_count: u32,
-    final_flags: [u8; 2],
+    crosses_segment: bool,
+    /// The number of entries up to the cursor.
+    applied_count: u32,
+    /// Whether entries of rolled-back items follow the cursor.
+    rolled_back: bool,
+    current_flags: [u8; 2],
 }
 
 #[derive(Debug, Clone, PartialEq)]
 enum ParsedTable {
     Pose(DirectPose),
     Removed,
+    Empty,
 }
 
-/// Grammar of an operation table between its name and its entry run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TableForm {
-    /// A two-byte zero run and a one-reference path.
     ShortRun,
-    /// A six-byte zero run and a one-reference path.
     LongRun,
-    /// A six-byte zero run, a one- or two-reference path, and the path-ordinal field.
     PathOrdinals,
 }
 
 impl TableForm {
     const ALL: [Self; 3] = [Self::ShortRun, Self::LongRun, Self::PathOrdinals];
 
-    fn of_version(version: u32) -> Option<Self> {
+    fn of_version(version: u32) -> &'static [Self] {
         match version {
-            0 => Some(Self::ShortRun),
-            1..=3 => Some(Self::LongRun),
-            4 => Some(Self::PathOrdinals),
-            _ => None,
+            0 => &[Self::ShortRun],
+            1..=3 => &[Self::LongRun],
+            4 => &[Self::LongRun, Self::PathOrdinals],
+            _ => &[],
         }
     }
 
@@ -125,14 +123,24 @@ impl TableForm {
     }
 }
 
-/// Marker byte of the path-ordinal field that follows an explicit occurrence path.
 const PATH_ORDINAL_FIELD: u8 = 2;
+
+/// Marker byte of the path-ordinal field of a table with an empty path.
+const EMPTY_PATH_ORDINAL_FIELD: u8 = 3;
 
 pub(super) fn parse(body: &[u8]) -> Option<DirectPose> {
     match parse_table(body)? {
         ParsedTable::Pose(pose) => Some(pose),
-        ParsedTable::Removed => None,
+        ParsedTable::Removed | ParsedTable::Empty => None,
     }
+}
+
+fn parse_version(body: &[u8], version: u32) -> Option<ParsedTable> {
+    parse_table(body).filter(|_| {
+        TableForm::of_version(version)
+            .iter()
+            .any(|form| parse_form(body, *form).is_some())
+    })
 }
 
 fn parse_table(body: &[u8]) -> Option<ParsedTable> {
@@ -148,20 +156,21 @@ pub(crate) fn direct_table_targets<'a>(
 ) -> std::collections::HashSet<u64> {
     tables
         .into_iter()
-        .filter_map(|(version, body)| {
-            let form = TableForm::of_version(version)?;
-            parse(body).filter(|_| matches!(parse_form(body, form), Some(ParsedTable::Pose(_))))
+        .filter_map(|(version, body)| match parse_version(body, version)? {
+            ParsedTable::Pose(pose) => Some(pose),
+            ParsedTable::Removed | ParsedTable::Empty => None,
         })
         .map(|pose| pose.target_record_index)
         .collect()
 }
 
 struct TableHeader {
+    /// Empty where the table's creation operation alone names its occurrence.
     path_record_indices: Vec<u64>,
-    path_ordinal: Option<u32>,
+    /// The numbers of the occurrences along the path, outermost first.
+    path_numbers: Vec<u32>,
+    crosses_segment: bool,
     source_root_record_index: u64,
-    outer_record_index: Option<u64>,
-    target: u64,
     next_offset: usize,
 }
 
@@ -169,9 +178,14 @@ pub(crate) fn path_record_indices(body: &[u8]) -> Option<Vec<u32>> {
     path_record_indices_for_version(4, body)
 }
 
+/// The occurrence path of the table `body` of type version `version`, by the
+/// first form of that version that reads a header with a path.
 pub(crate) fn path_record_indices_for_version(version: u32, body: &[u8]) -> Option<Vec<u32>> {
-    let form = TableForm::of_version(version)?;
-    parse_header(body, form)?
+    TableForm::of_version(version)
+        .iter()
+        .find_map(|form| {
+            parse_header(body, *form).filter(|header| !header.path_record_indices.is_empty())
+        })?
         .path_record_indices
         .into_iter()
         .map(|index| u32::try_from(index).ok())
@@ -197,9 +211,6 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
         take_owned_reference(body, &mut at)?;
     }
     let path_count = View::u32_le_at(body, at)?;
-    if path_count == 0 {
-        return None;
-    }
     at += 4;
     bounded_len(u64::from(path_count), 11, body.len().checked_sub(at)?)?;
     let mut path_record_indices = Vec::with_capacity(usize::try_from(path_count).ok()?);
@@ -214,95 +225,215 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
         }
         path_record_indices.push(placement);
     }
-    let outer_record_index = (path_record_indices.len() >= 2).then(|| path_record_indices[0]);
-    let target = *path_record_indices.last()?;
-    let mut path_ordinal = None;
+    let mut path_numbers = Vec::new();
     if form == TableForm::PathOrdinals {
-        if body.get(at) != Some(&PATH_ORDINAL_FIELD) || View::u32_le_at(body, at + 1)? != path_count
-        {
+        let ordinal_count = View::u32_le_at(body, at + 1)?;
+        let admitted = match *body.get(at)? {
+            PATH_ORDINAL_FIELD => ordinal_count == path_count,
+            EMPTY_PATH_ORDINAL_FIELD => path_count == 0,
+            _ => false,
+        };
+        if !admitted {
             return None;
         }
         at += 5;
-        bounded_len(u64::from(path_count), 4, body.len().checked_sub(at)?)?;
-        for ordinal in 0..path_count {
-            let value = View::u32_le_at(body, at)?;
-            if ordinal == 0 {
-                path_ordinal = Some(value);
-            }
+        bounded_len(u64::from(ordinal_count), 4, body.len().checked_sub(at)?)?;
+        for _ in 0..ordinal_count {
+            path_numbers.push(View::u32_le_at(body, at)?);
             at += 4;
         }
     }
-    let (source_root_record_index, root_type) =
-        take_owned_reference(body, &mut at)?.into_local()?;
+    let mut reference = take_owned_reference(body, &mut at)?;
+    let crosses_segment = form == TableForm::PathOrdinals
+        && matches!(
+            reference,
+            cadmpeg_f3d_native::bytes::Reference::CrossSegment { .. }
+        );
+    if crosses_segment {
+        reference = take_owned_reference(body, &mut at)?;
+    }
+    let (source_root_record_index, root_type) = reference.into_local()?;
     if source_root_record_index == 0
-        || root_type.is_some_and(|guid| !guid.eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID))
+        || root_type.is_some_and(|guid| !guid.eq_ignore_ascii_case(COMPONENT_GUID))
     {
         return None;
     }
     Some(TableHeader {
         path_record_indices,
-        path_ordinal,
+        path_numbers,
+        crosses_segment,
         source_root_record_index,
-        outer_record_index,
-        target,
         next_offset: at,
     })
 }
 
 fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
-    let TableHeader {
-        path_record_indices,
-        path_ordinal,
-        source_root_record_index,
-        outer_record_index,
-        target,
-        next_offset: mut at,
-    } = parse_header(body, form)?;
-    let cursor = View::u32_le_at(body, at)?;
-    let count = View::u32_le_at(body, at + 4)?;
-    if count == 0 || cursor != count - 1 {
-        return None;
+    let header = parse_header(body, form)?;
+    let (cursor, entries) = parse_entries(body, header.next_offset)?;
+    if entries.is_empty() {
+        // A table that names an occurrence, by record or by number, and has no entry
+        // for it stays native.
+        return (header.path_record_indices.is_empty() && header.path_numbers.is_empty())
+            .then_some(ParsedTable::Empty);
     }
-    at += 8;
-    bounded_len(u64::from(count), 14, body.len().checked_sub(at)?)?;
-    let mut matrix = IDENTITY_ROWS;
-    let mut final_flags = [0; 2];
-    for _ in 0..count {
-        final_flags = [*body.get(at)?, *body.get(at + 1)?];
-        if !matches!(final_flags, [0 | 1, 0] | [1, 1]) {
-            return None;
-        }
-        at += 2;
-        take_owned_reference(body, &mut at)?.into_local()?;
-        match body.get(at)? {
-            1 => {
-                matrix = IDENTITY_ROWS;
-                at += 1;
-            }
-            0 => {
-                matrix = decode_rigid_matrix(body, at + 1)?;
-                at += 129;
-            }
-            _ => return None,
-        }
-    }
-    if at != body.len() {
-        return None;
-    }
-    Some(if final_flags == [1, 1] {
+    let target_record_index = *header.path_record_indices.last()?;
+    // Entries after the cursor belong to rolled-back items.
+    let cursor = cursor?;
+    let current = entries.get(cursor)?;
+    Some(if current.removed() {
         ParsedTable::Removed
     } else {
         ParsedTable::Pose(DirectPose {
-            target_record_index: target,
-            path_record_indices,
-            matrix,
-            source_root_record_index,
-            outer_record_index,
-            path_ordinal,
-            entry_count: count,
-            final_flags,
+            target_record_index,
+            matrix: current.matrix,
+            source_root_record_index: header.source_root_record_index,
+            outer_record_index: (header.path_record_indices.len() >= 2)
+                .then(|| header.path_record_indices[0]),
+            path_record_indices: header.path_record_indices,
+            path_ordinal: header.path_numbers.first().copied(),
+            crosses_segment: header.crosses_segment,
+            applied_count: u32::try_from(cursor).ok()?.checked_add(1)?,
+            rolled_back: cursor + 1 < entries.len(),
+            current_flags: current.flags,
         })
     })
+}
+
+/// The pose that one operation gives the occurrence of a table.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PoseEntry {
+    pub(crate) operation_record_index: u64,
+    flags: [u8; 2],
+    pub(crate) matrix: [[f64; 4]; 4],
+}
+
+impl PoseEntry {
+    /// Flag pair `01 01`: the entry gives no pose.
+    pub(crate) fn removed(&self) -> bool {
+        self.flags == [1, 1]
+    }
+
+    /// Flag pair `00 00`, whose meaning is not settled (DR-4065R).
+    pub(crate) fn unsettled(&self) -> bool {
+        self.flags == [0, 0]
+    }
+}
+
+#[cfg(test)]
+impl PoseEntry {
+    /// The entry of an operation with the flag pair `01 00`.
+    pub(crate) fn of_operation(operation_record_index: u64, matrix: [[f64; 4]; 4]) -> Self {
+        Self {
+            operation_record_index,
+            flags: [1, 0],
+            matrix,
+        }
+    }
+
+    /// The entry with the flag pair `00 00`.
+    pub(crate) fn with_unsettled_flags(self) -> Self {
+        Self {
+            flags: [0, 0],
+            ..self
+        }
+    }
+}
+
+/// The poses that the operations of a design give one occurrence.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PoseHistory {
+    /// The occurrence records along the table's path, outermost first. Empty
+    /// where the table stores the numbers of the occurrences alone.
+    pub(crate) path_record_indices: Vec<u64>,
+    /// The numbers of the occurrences along the path, outermost first.
+    pub(crate) path_numbers: Vec<u32>,
+    /// The entry of the saved timeline position, if one is.
+    pub(crate) cursor: Option<usize>,
+    pub(crate) entries: Vec<PoseEntry>,
+}
+
+/// The operation tables of one Design stream.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct StreamPoseHistories {
+    /// The tables with entries, in record order.
+    pub(crate) histories: Vec<PoseHistory>,
+    /// Tables that no grammar reads, and tables that name an occurrence and
+    /// have no entry for it.
+    pub(crate) unread: usize,
+    /// The occurrence record of each occurrence number that one ACT instance
+    /// record states.
+    pub(crate) numbers: BTreeMap<u32, u64>,
+    /// The native id of each decoded local occurrence, by its record.
+    pub(crate) occurrences: BTreeMap<u64, String>,
+}
+
+impl StreamPoseHistories {
+    /// Adds the table with the poses `history`, or one that no grammar reads.
+    fn add(&mut self, history: Option<PoseHistory>) {
+        match history {
+            Some(history) if !history.entries.is_empty() => self.histories.push(history),
+            Some(history)
+                if history.path_record_indices.is_empty() && history.path_numbers.is_empty() => {}
+            _ => self.unread += 1,
+        }
+    }
+}
+
+/// The cursor and the entry run at `at`, which ends the table.
+fn parse_entries(body: &[u8], mut at: usize) -> Option<(Option<usize>, Vec<PoseEntry>)> {
+    let cursor = View::u32_le_at(body, at)?;
+    let count = View::u32_le_at(body, at + 4)?;
+    at += 8;
+    let cursor = match cursor {
+        u32::MAX => None,
+        cursor if cursor < count => Some(usize::try_from(cursor).ok()?),
+        _ => return None,
+    };
+    let count = bounded_len(u64::from(count), 14, body.len().checked_sub(at)?)?;
+    let mut entries = Vec::with_capacity(count);
+    for _ in 0..count {
+        let flags = [*body.get(at)?, *body.get(at + 1)?];
+        if !matches!(flags, [0 | 1, 0] | [1, 1]) {
+            return None;
+        }
+        at += 2;
+        let (operation_record_index, _) = take_owned_reference(body, &mut at)?.into_local()?;
+        let matrix = match body.get(at)? {
+            1 => {
+                at += 1;
+                IDENTITY_ROWS
+            }
+            0 => {
+                let matrix = decode_matrix::<XrefPlacementTransform>(body, at + 1)?;
+                at += 129;
+                matrix
+            }
+            _ => return None,
+        };
+        entries.push(PoseEntry {
+            operation_record_index,
+            flags,
+            matrix,
+        });
+    }
+    (at == body.len()).then_some((cursor, entries))
+}
+
+/// The pose history of a table of type version `version`, where exactly one
+/// form of that version reads it.
+pub(crate) fn parse_history(body: &[u8], version: u32) -> Option<PoseHistory> {
+    let mut matches = TableForm::of_version(version).iter().filter_map(|form| {
+        let header = parse_header(body, *form)?;
+        let (cursor, entries) = parse_entries(body, header.next_offset)?;
+        Some(PoseHistory {
+            path_record_indices: header.path_record_indices,
+            path_numbers: header.path_numbers,
+            cursor,
+            entries,
+        })
+    });
+    let history = matches.next()?;
+    matches.next().is_none().then_some(history)
 }
 
 fn class_tag(body: &[u8]) -> Option<&str> {
@@ -323,7 +454,35 @@ pub(super) fn carrier_index(body: &[u8]) -> Option<u64> {
 #[derive(Default)]
 pub(crate) struct OperationTables {
     pub(crate) poses: BTreeMap<(String, Vec<u64>), Option<OperationPose>>,
-    pub(crate) native: usize,
+    pub(crate) native: NamedRecords,
+}
+
+/// Visits each operation table of the Design streams of `scan`: its stream, its
+/// record index, and its type version and record, or `None` where its
+/// registration does not select a table form.
+fn for_each_table(
+    scan: &crate::container::ContainerScan<'_>,
+    mut visit: impl FnMut(&str, u64, Option<(u32, &[u8])>) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    for entry in scan.entries.iter().filter(|entry| {
+        scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
+    }) {
+        let Some(meta_entry) = scan.paired_meta(&entry.name) else {
+            continue;
+        };
+        let meta = scan.parsed_metastream(&meta_entry.name)?;
+        let index = crate::metastream::RecordIndex::new(scan.entry_bytes(&entry.name)?, &meta)?;
+        for (frame, record) in index.registered("Fusion", TYPE_GUID) {
+            let table = record
+                .filter(|record| {
+                    !TableForm::of_version(record.design_type.version).is_empty()
+                        && carrier_index(record.members) == Some(frame.entity_id)
+                })
+                .map(|record| (record.design_type.version, record.members));
+            visit(&entry.name, frame.entity_id, table)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn read(
@@ -331,74 +490,89 @@ pub(crate) fn read(
     scan: &crate::container::ContainerScan<'_>,
 ) -> Result<OperationTables, CodecError> {
     let mut table = OperationTables::default();
-    for entry in scan.entries.iter().filter(|entry| {
-        scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
-    }) {
-        let Some(prefix) = entry.name.strip_suffix("BulkStream.dat") else {
-            continue;
-        };
-        let meta_name = format!("{prefix}MetaStream.dat");
-        if !scan.entries.iter().any(|entry| entry.name == meta_name) {
-            continue;
+    for_each_table(scan, |stream, carrier, record| match record {
+        Some((version, body)) => register(ctx, &mut table, stream, body, Some(version)),
+        None => {
+            table.native.push(&table_name(stream, carrier));
+            Ok(())
         }
-        let meta = scan.parsed_metastream(&meta_name)?;
-        if !meta.types.iter().any(|entry| {
-            entry.module == "Fusion" && entry.type_guid.as_str().eq_ignore_ascii_case(TYPE_GUID)
-        }) {
-            continue;
-        }
-        let mut types = BTreeMap::new();
-        for (ordinal, ty) in meta.types.iter().enumerate().filter(|(_, ty)| {
-            ty.module == "Fusion" && ty.type_guid.as_str().eq_ignore_ascii_case(TYPE_GUID)
-        }) {
-            for &entity in ty.entities.values() {
-                types
-                    .entry(entity)
-                    .and_modify(|entry| {
-                        if *entry != Some((ordinal, ty.version)) {
-                            *entry = None;
-                        }
-                    })
-                    .or_insert(Some((ordinal, ty.version)));
-            }
-        }
-        let bytes = scan.entry_bytes(&entry.name)?;
-        for record in crate::metastream::primary_record_frames(&meta, bytes.len())? {
-            let Some(binding) = types.get(&record.entity_id) else {
-                continue;
-            };
-            let Some((ordinal, version)) = binding else {
-                table.native += 1;
-                continue;
-            };
-            if TableForm::of_version(*version).is_none() {
-                table.native += 1;
-                continue;
-            }
-            let Some(body) = bytes.get(record.start..record.member_end) else {
-                table.native += 1;
-                continue;
-            };
-            let class = class_tag(body)
-                .and_then(|tag| tag.parse::<usize>().ok())
-                .and_then(|tag| tag.checked_sub(256));
-            let identity = carrier_index(body);
-            if class != Some(*ordinal) || identity != Some(record.entity_id) {
-                table.native += 1;
-                continue;
-            }
-            register(ctx, &mut table, &entry.name, body, Some(*version))?;
-        }
-    }
+    })?;
     Ok(table)
 }
 
-/// The occurrence record of each occurrence number, from the ACT instance
-/// records of the Design asset. A number of several occurrences names none.
-///
-/// An ACT instance record names the segment of its occurrence, which is unique
-/// in an asset with one Design stream; another asset states no number. An ACT
-/// stream that cannot be framed states none.
+/// The pose histories of each Design stream of `scan`, by native scope, with
+/// the local occurrences of `ir` that they can name. None are given where a
+/// record index that they need is malformed, or where they do not fit the
+/// resource limits that `ctx` has left: the states then hold the current poses.
+/// `ctx` is not charged; the poses are admitted where they are stated.
+pub(crate) fn histories(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &cadmpeg_ir::CadIr,
+) -> Result<BTreeMap<String, StreamPoseHistories>, CodecError> {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let local = ctx.checkpoint().resume(&arena);
+    match read_histories(&local, token, scan, ir) {
+        Err(error @ CodecError::Io(_)) => Err(error),
+        Ok(streams) if local.resource_refusal().is_none() => Ok(streams),
+        Ok(_) | Err(_) => Ok(BTreeMap::new()),
+    }
+}
+
+fn read_histories(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &cadmpeg_ir::CadIr,
+) -> Result<BTreeMap<String, StreamPoseHistories>, CodecError> {
+    let mut streams = BTreeMap::<String, StreamPoseHistories>::new();
+    for_each_table(scan, |stream, _, record| {
+        let found = streams
+            .entry(cadmpeg_f3d_native::ids::native_scope(stream))
+            .or_default();
+        let history = record.and_then(|(version, body)| parse_history(body, version));
+        let entries = history.as_ref().map_or(0, |history| history.entries.len());
+        ctx.charge_entities(
+            cadmpeg_core::decode::u64_from_index(entries),
+            "read F3D operation-table poses",
+        )?;
+        found.add(history);
+        Ok(())
+    })?;
+    if streams.is_empty() {
+        return Ok(streams);
+    }
+    if let Some(namespace) = ir.native.own(token) {
+        for occurrence in namespace.arena_iter_as_for_decode::<DesignComponentOccurrence>(
+            ctx,
+            "design_component_occurrences",
+        ) {
+            let occurrence = occurrence?;
+            let Some(found) = cadmpeg_f3d_native::ids::native_stream(&occurrence.id)
+                .and_then(|stream| streams.get_mut(stream))
+            else {
+                continue;
+            };
+            found
+                .occurrences
+                .insert(u64::from(occurrence.record_index), occurrence.id.clone());
+        }
+    }
+    let numbers = occurrence_numbers(scan)?;
+    for found in streams.values_mut() {
+        found.numbers.clone_from(&numbers);
+    }
+    Ok(streams)
+}
+
+fn table_name(stream: &str, carrier: u64) -> String {
+    format!(
+        "{} record {carrier}",
+        cadmpeg_f3d_native::ids::native_scope(stream)
+    )
+}
+
 pub(crate) fn occurrence_numbers(
     scan: &crate::container::ContainerScan<'_>,
 ) -> Result<BTreeMap<u32, u64>, CodecError> {
@@ -418,10 +592,9 @@ pub(crate) fn occurrence_numbers(
         .iter()
         .filter(|entry| scan.is_act_stream(entry))
     {
-        if let Err(error @ CodecError::ResourceLimit(_)) =
-            stream_numbers(scan, &entry.name, &mut numbers)
-        {
-            return Err(error);
+        match stream_numbers(scan, &entry.name, &mut numbers) {
+            Err(error) if error.is_fatal() => return Err(error),
+            Ok(()) | Err(_) => {}
         }
     }
     Ok(numbers
@@ -430,28 +603,19 @@ pub(crate) fn occurrence_numbers(
         .collect())
 }
 
-/// Add the occurrence numbers of the ACT stream `name` to `numbers`.
 fn stream_numbers(
     scan: &crate::container::ContainerScan<'_>,
     name: &str,
     numbers: &mut BTreeMap<u32, Option<u64>>,
 ) -> Result<(), CodecError> {
-    let Some(prefix) = name.strip_suffix("BulkStream.dat") else {
+    let Some(meta_entry) = scan.paired_meta(name) else {
         return Ok(());
     };
-    let meta_name = format!("{prefix}MetaStream.dat");
-    if !scan.entries.iter().any(|entry| entry.name == meta_name) {
-        return Ok(());
-    }
-    let meta = scan.parsed_metastream(&meta_name)?;
+    let meta = scan.parsed_metastream(&meta_entry.name)?;
     let instances = meta
         .types
         .iter()
-        .filter(|ty| {
-            ty.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(ACT_INSTANCE_TYPE_GUID)
-        })
+        .filter(|ty| ty.is_type(ACT_INSTANCE_TYPE_GUID))
         .flat_map(|ty| ty.entities.values().copied())
         .collect::<std::collections::BTreeSet<_>>();
     let bytes = scan.entry_bytes(name)?;
@@ -465,18 +629,12 @@ fn stream_numbers(
         else {
             continue;
         };
-        numbers
-            .entry(number)
-            .and_modify(|found| *found = None)
-            .or_insert(Some(occurrence));
+        cadmpeg_core::decode::insert_unique(numbers, number, occurrence);
     }
     Ok(())
 }
 
-/// The occurrence number of the ACT instance record `body` of entity
-/// `entity`, with the Design record of its occurrence.
 fn instance_number(body: &[u8], entity: u64) -> Option<(u32, u64)> {
-    /// Bytes of an indexed header with a three-digit class tag.
     const INDEXED_HEADER: usize = 11;
     class_tag(body)?;
     if u64::from(View::u32_le_at(body, header::RECORD_INDEX)?) != entity
@@ -502,16 +660,18 @@ fn instance_number(body: &[u8], entity: u64) -> Option<(u32, u64)> {
         return None;
     }
     match take_owned_reference(body, &mut at)? {
-        crate::bytes::Reference::Null | crate::bytes::Reference::Local { .. } => {}
+        cadmpeg_f3d_native::bytes::Reference::Null
+        | cadmpeg_f3d_native::bytes::Reference::Local { .. } => {}
         _ => return None,
     }
     take_owned_reference(body, &mut at)?.into_local()?;
-    at = crate::bytes::lp_utf16_bounded(body, at, 1..=64)?.1;
+    at = cadmpeg_f3d_native::bytes::lp_utf16_bounded(body, at, 1..=64)?.1;
     if body.get(at) != Some(&0) {
         return None;
     }
     at += 1;
-    let crate::bytes::Reference::CrossSegment { target, .. } = take_owned_reference(body, &mut at)?
+    let cadmpeg_f3d_native::bytes::Reference::CrossSegment { target, .. } =
+        take_owned_reference(body, &mut at)?
     else {
         return None;
     };
@@ -525,21 +685,22 @@ fn register(
     body: &[u8],
     version: Option<u32>,
 ) -> Result<(), CodecError> {
-    let parsed = version
-        .and_then(TableForm::of_version)
-        .and_then(|form| parse_table(body).filter(|_| parse_form(body, form).is_some()));
+    let parsed = version.and_then(|version| parse_version(body, version));
     let pose = match parsed {
         Some(ParsedTable::Pose(pose)) => pose,
-        Some(ParsedTable::Removed) => return Ok(()),
+        Some(ParsedTable::Removed | ParsedTable::Empty) => return Ok(()),
         None => {
-            table.native += 1;
+            table.native.push(&carrier_index(body).map_or_else(
+                || cadmpeg_f3d_native::ids::native_scope(stream),
+                |carrier| table_name(stream, carrier),
+            ));
             return Ok(());
         }
     };
     let carrier = carrier_index(body)
         .ok_or_else(|| CodecError::malformed("F3D operation table has no indexed identity"))?;
     let key = (
-        crate::ids::native_scope(stream),
+        cadmpeg_f3d_native::ids::native_scope(stream),
         pose.path_record_indices.clone(),
     );
     match table.poses.entry(key) {
@@ -561,7 +722,10 @@ fn register(
             }));
         }
         std::collections::btree_map::Entry::Occupied(mut entry) => {
-            table.native += 1 + usize::from(entry.get().is_some());
+            if let Some(earlier) = entry.get() {
+                table.native.push(&table_name(stream, earlier.carrier));
+            }
+            table.native.push(&table_name(stream, carrier));
             entry.insert(None);
         }
     }
@@ -585,14 +749,11 @@ pub(crate) fn local_matches(occurrence: &DesignComponentOccurrence) -> bool {
         .is_none_or(|pose| matches_pose(pose, u64::from(occurrence.record_index)))
 }
 
-fn matches_pose(pose: &crate::records::xref::XrefOperationPose, target: u64) -> bool {
+fn matches_pose(pose: &cadmpeg_f3d_native::records::xref::XrefOperationPose, target: u64) -> bool {
     parse(&pose.frame_bytes).is_some_and(|parsed| {
         parsed.target_record_index == target
             && carrier_index(&pose.frame_bytes) == Some(pose.carrier_record_index)
-            && pose.transform.map_or(
-                IDENTITY_ROWS,
-                crate::records::xref::XrefPlacementTransform::rows,
-            ) == parsed.matrix
+            && super::pose_rows(pose.transform) == parsed.matrix
     })
 }
 

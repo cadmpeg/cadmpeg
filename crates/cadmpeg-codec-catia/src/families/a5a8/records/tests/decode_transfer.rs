@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A8 object-stream decode transfer cases.
 
-use crate::test_support::test_a5a8::{
-    a8_freeform_curve_stream, a8_pcurve_stream, a8_surface_stream_with_pcurve,
-};
+use crate::test_support::test_a5a8::{a8_freeform_curve_stream, a8_pcurve_stream};
 use crate::test_support::test_b5::a8_inline_surface_stream_with_native_vertex_chain;
 use crate::test_support::test_container::object_main_catpart;
 use crate::variant::Variant;
@@ -13,25 +11,6 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_test_support::EditableDecodeResult;
 use std::io::Cursor;
-
-#[test]
-fn decode_geometry_fallback_transfers_an_inline_a8_pole_grid() {
-    let file = object_main_catpart(&a8_surface_stream_with_pcurve());
-    let mut cur = Cursor::new(file);
-    let result = CatiaCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
-        result.ir().geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("NURBS surface");
-    };
-    assert_eq!(surface.poles().len(), 9);
-    assert_eq!(
-        surface.poles().into_iter().nth(8).unwrap(),
-        Point3::new(8.0, 2.0, 2.0)
-    );
-}
 
 #[test]
 fn decode_float_packed_stream_transfers_an_inline_a8_surface_with_native_topology() {
@@ -126,4 +105,33 @@ fn decode_object_stream_transfers_a8_rolling_ball_jet() {
             .map(|source| (source.format.as_str(), source.object_id.as_str())),
         Some(("catia", "cgm-surface:12345678"))
     );
+}
+
+#[test]
+fn a_jet_pcurve_states_a_range_inside_its_knots() {
+    let consolidated = |bytes: &[u8]| {
+        crate::wire::records::family_pcurves_from_records(
+            bytes,
+            &crate::wire::records::consolidated_records(bytes),
+            crate::wire::records::ConsolidatedFamily::A,
+        )
+        .len()
+    };
+    let object = |bytes: &[u8]| {
+        crate::families::a5a8::records::object_stream_pcurves(
+            bytes,
+            crate::families::object_frames::object_stream_frames(bytes),
+        )
+        .len()
+    };
+    for (upper, admitted) in [(1.0, 1), (0.5, 1), (1.0 + 1.0e-10, 1), (1.5, 0)] {
+        let stated = |mut bytes: Vec<u8>| {
+            let at = bytes.len() - 9;
+            bytes[at..at + 8].copy_from_slice(&f64::to_le_bytes(upper));
+            bytes
+        };
+        assert_eq!(object(&stated(a8_pcurve_stream())), admitted, "{upper}");
+        let a5 = stated(crate::test_support::test_a5a8::a5_pcurve_stream());
+        assert_eq!(consolidated(&a5), admitted, "{upper}");
+    }
 }

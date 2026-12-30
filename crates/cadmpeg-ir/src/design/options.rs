@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Option types that the operations of the feature vocabulary share.
 
+use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
@@ -14,25 +15,24 @@ use super::dimension::Dimension;
 use super::names::CodecName;
 use super::parameter::DesignParameter;
 use super::selection::{Anchor, OrderedSelection, Picks, Selection, SetSelection};
-use super::units::{Quantity, ValueKind};
-use crate::pmi::{PmiQuantity, PmiValue};
+use super::units::{Area, Quantity, ValueKind};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 
 /// Source options that Rule N leaves native, by key. A key is `codec:name`.
 pub type NativeOptions = BTreeMap<CodecName, NativeOption>;
 
-pub(crate) fn rewrite_options(
-    options: NativeOptions,
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-) -> Result<NativeOptions, cadmpeg_core::CodecError> {
-    use crate::schema::rewrite::typed::RewriteIdentities;
-    let _depth = ctx.enter_nested("native option values")?;
-    options
-        .into_iter()
-        .map(|(key, value)| Ok((key, value.rewrite_identities(ctx, map)?)))
-        .collect()
+/// States `value` under `name` where `options` hold no other value of that
+/// name. Returns whether `options` now hold `value`: a producer reports a
+/// value that they do not.
+pub fn state_option(options: &mut NativeOptions, name: CodecName, value: NativeOption) -> bool {
+    match options.entry(name) {
+        Entry::Vacant(entry) => {
+            entry.insert(value);
+            true
+        }
+        Entry::Occupied(entry) => *entry.get() == value,
+    }
 }
 
 /// The value of a native option or a source setting. A value that a
@@ -56,6 +56,8 @@ pub enum NativeOption {
     Length(Dimension<Length>),
     /// An angle.
     Angle(Dimension<Angle>),
+    /// An area.
+    Area(Dimension<Area>),
     /// A text.
     Text(Dimension<NonBlankString>),
     /// A text the source stores with white space only, or empty.
@@ -83,6 +85,7 @@ impl NativeOption {
         Some(match parameter.kind.as_ref()? {
             ValueKind::Quantity(Quantity::LENGTH) => Self::Length(Dimension::Parameter(id)),
             ValueKind::Quantity(Quantity::ANGLE) => Self::Angle(Dimension::Parameter(id)),
+            ValueKind::Quantity(Quantity::AREA) => Self::Area(Dimension::Parameter(id)),
             ValueKind::Quantity(Quantity::REAL) => Self::Real(Dimension::Parameter(id)),
             ValueKind::Integer => Self::Integer(Dimension::Parameter(id)),
             ValueKind::Boolean => Self::Bool(Dimension::Parameter(id)),
@@ -91,17 +94,24 @@ impl NativeOption {
         })
     }
 
-    /// The literal option of a measured value. A ratio and an area are reals.
+    /// The literal option of `text`, a blank text where it holds white space
+    /// only.
     #[must_use]
-    pub fn measured(value: PmiValue) -> Self {
-        match value.quantity {
-            PmiQuantity::Length => {
-                Self::Length(Dimension::Literal(Length::from_assigned_real(value.value)))
-            }
-            PmiQuantity::Angle => {
-                Self::Angle(Dimension::Literal(Angle::from_assigned_real(value.value)))
-            }
-            PmiQuantity::Ratio | PmiQuantity::Area => Self::Real(Dimension::Literal(value.value)),
+    pub fn text(text: impl Into<String>) -> Self {
+        let text = text.into();
+        match NonBlankString::new(text.as_str()) {
+            Some(text) => Self::Text(Dimension::Literal(text)),
+            None => Self::Blank(BlankText(text)),
+        }
+    }
+
+    /// The literal integer `value`, else its decimal text where it is above
+    /// the range of an integer.
+    #[must_use]
+    pub fn unsigned(value: u64) -> Self {
+        match i64::try_from(value) {
+            Ok(value) => Self::Integer(Dimension::Literal(value)),
+            Err(_) => Self::text(value.to_string()),
         }
     }
 }
@@ -109,6 +119,8 @@ impl NativeOption {
 /// A text of white space only, the empty text included.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct BlankText(String);
 
 one_zero_wrapper!(BlankText);
@@ -148,10 +160,11 @@ impl JsonSchema for BlankText {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let pattern = format!("^[{}]*$", cadmpeg_core::text::UNICODE_WHITESPACE_CLASS);
         schemars::json_schema!({
             "description": "A text of white space only, the empty text included.",
             "type": "string",
-            "pattern": "^\\s*$"
+            "pattern": pattern
         })
     }
 }
@@ -195,7 +208,7 @@ pub enum LoopNesting {
 }
 
 /// What a profile-driven operation makes and how it changes existing bodies.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -473,17 +486,13 @@ pub enum Targets {
 impl Targets {
     /// Bodies of the state `at` that the decoder does not read.
     pub const fn unread(at: Anchor) -> Self {
-        Self::Selected(Selection {
-            at,
-            picks: Picks::Unread,
-            native: None,
-        })
+        Self::Selected(Selection::new(at, Picks::Unread))
     }
 }
 
 /// What an operation that builds sheets makes and how it changes existing
 /// bodies.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -714,3 +723,24 @@ cadmpeg_core::named_optional_field!(deserialize_weight, Dimension<PositiveReal>,
 cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");
 cadmpeg_core::named_optional_field!(deserialize_outside<T>, T, "outside");
 cadmpeg_core::named_optional_field!(deserialize_inside<T>, T, "inside");
+
+#[cfg(test)]
+mod tests {
+
+    #[cfg(feature = "schema")]
+    #[test]
+    fn blank_text_schema_matches_char_is_whitespace_including_next_line() {
+        assert!(BlankText::new("\u{0085}".to_owned()).is_some());
+        let mut generator = schemars::SchemaGenerator::default();
+        let schema = BlankText::json_schema(&mut generator);
+        let pattern = schema
+            .as_object()
+            .and_then(|obj| obj.get("pattern"))
+            .and_then(serde_json::Value::as_str)
+            .expect("BlankText schema has a pattern");
+        assert!(
+            pattern.contains(r"\u0085"),
+            "pattern does not cover U+0085 NEXT LINE: {pattern}"
+        );
+    }
+}

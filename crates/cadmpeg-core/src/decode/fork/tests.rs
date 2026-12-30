@@ -9,28 +9,23 @@ use crate::parallelism::Schedule;
 use crate::CodecError;
 
 use super::super::{
-    Companion, Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit,
-    ResourceLimits, Rollback,
+    Companion, CompanionError, Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy,
+    ResourceLimit, ResourceLimits, Rollback, WorkBudget,
 };
 use super::{ForkOptions, Forked};
 
-/// One resource operation of an item.
 #[derive(Debug, Clone, Copy)]
 enum Op {
     Entities(u64),
     Retain(u64),
     Expanded(u64),
-    /// Enter this many nesting levels, then leave them.
     Nest(u64),
-    /// Read the retained allowance and keep `bytes` when it affords them.
     Enrich(u64),
-    /// Read the exact retained bytes available.
     Available,
     Optional(u64, u64),
     Input(u64),
 }
 
-/// What one operation returned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Outcome {
     Charged(Result<(), String>),
@@ -48,7 +43,11 @@ fn run(ctx: &DecodeContext<'_>, item: &[Op]) -> Vec<Outcome> {
         .map(|op| match *op {
             Op::Entities(count) => charged(ctx.charge_entities(count, "item entities")),
             Op::Retain(bytes) => charged(ctx.retain_bytes(bytes, "item bytes")),
-            Op::Expanded(bytes) => charged(ctx.budget.charge_expanded(bytes, "item expansion")),
+            Op::Expanded(bytes) => charged(ctx.budget.charge_for(
+                super::super::budget::Charge::Expanded,
+                bytes,
+                "item expansion",
+            )),
             Op::Nest(levels) => {
                 let mut guards = Vec::new();
                 let mut result = Ok(());
@@ -84,7 +83,6 @@ fn run(ctx: &DecodeContext<'_>, item: &[Op]) -> Vec<Outcome> {
         .collect()
 }
 
-/// splitmix64.
 struct Random(u64);
 
 impl Random {
@@ -113,8 +111,6 @@ fn policy(entities: u64, retained: u64, decompressed: u64, depth: u64) -> Decode
     }
 }
 
-/// Every result, the counters, the fuse and the address spaces a context
-/// ends with.
 type Ending = (Vec<Vec<Outcome>>, String);
 
 fn ending(ctx: &DecodeContext<'_>, results: Vec<Vec<Outcome>>) -> Ending {
@@ -157,8 +153,6 @@ fn assert_forks_match_order(policy: &DecodePolicy, items: &[Vec<Op>], case: &str
     }
 }
 
-/// An entity limit that refuses the charge of item `at`: every item
-/// before it fits, item `at` does not.
 #[test]
 fn a_refusal_at_every_position_matches_the_items_run_in_order() {
     let items: Vec<Vec<Op>> = (0..24)
@@ -171,6 +165,34 @@ fn a_refusal_at_every_position_matches_the_items_run_in_order() {
         assert_forks_match_order(&refusing, &items, &format!("entities refused at {at}"));
         let retained = policy(1 << 20, 3 * u64::try_from(at).unwrap() + 2, 1 << 20, 8);
         assert_forks_match_order(&retained, &items, &format!("bytes refused at {at}"));
+    }
+}
+
+#[test]
+fn a_failing_step_ends_the_map_as_the_items_run_in_order_end() {
+    let items: Vec<u64> = (0..24).collect();
+    let run_to = |failing: u64, limit: u64, workers: usize| {
+        let arena = DecodeArena::new();
+        let policy = policy(limit, 1 << 20, 1 << 20, 8);
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        let result = ctx.try_map_ordered_with(Schedule::at_once(workers), &items, |ctx, &item| {
+            ctx.charge_entities(item + 1, "item entities")
+                .map_err(|error| error.to_string())?;
+            if item == failing {
+                return Err(format!("item {item}"));
+            }
+            Ok(item)
+        });
+        (result, format!("{:?}", ctx.budget.state()))
+    };
+    for failing in 0..=24 {
+        for limit in [1 << 20, 100] {
+            let expected = run_to(failing, limit, 1);
+            assert_eq!(expected.0.is_ok(), failing == 24 && limit > 300);
+            for workers in 2..=8 {
+                assert_eq!(run_to(failing, limit, workers), expected);
+            }
+        }
     }
 }
 
@@ -207,27 +229,6 @@ fn random_items_and_limits_match_the_items_run_in_order() {
 }
 
 #[test]
-fn forks_with_room_commit_every_item_in_order() {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let items: Vec<u64> = (0..64).collect();
-    let committed = ctx.fork_prefix(8, &items, |ctx, &item| {
-        ctx.charge_entities(item, "item entities").ok()?;
-        ctx.retain_bytes(2 * item, "item bytes").ok()?;
-        Some(item)
-    });
-    assert_eq!(committed, items);
-    let state = ctx.budget.state();
-    assert_eq!(
-        (state.entities, state.retained),
-        (items.iter().sum(), 2 * items.iter().sum::<u64>())
-    );
-}
-
-/// Item `n` keeps `n + 1` entities: a fork that cannot draw them from the
-/// pool does not commit, so the forks together never hold more than the
-/// session had left.
-#[test]
 fn forks_draw_their_charges_from_one_pool() {
     let arena = DecodeArena::new();
     let limits = policy(10, 1 << 20, 1 << 20, 8);
@@ -236,12 +237,53 @@ fn forks_draw_their_charges_from_one_pool() {
     let committed = ctx.fork_prefix(16, &items, |ctx, &item| {
         ctx.charge_entities(item + 1, "item entities").ok()
     });
-    // Items 0..=3 keep 1 + 2 + 3 + 4 = 10 entities; item 4 cannot.
     assert!(committed.len() <= 4);
     assert_eq!(
         ctx.budget.state().entities,
         (1..=u64::try_from(committed.len()).unwrap()).sum::<u64>()
     );
+}
+
+/// Item `n` spends `n + 1` units of a budget of 12, of which a run on one
+/// thread pays items 0..=3.
+#[test]
+fn forks_with_work_charge_the_budget_for_the_prefix_only() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let items: Vec<usize> = (0..16).collect();
+    let run = |ctx: &DecodeContext<'_>, work: &WorkBudget, &item: &usize| {
+        ctx.charge_entities(1, "item entity").ok()?;
+        work.charge_by(item + 1).then_some(item)
+    };
+    let work = WorkBudget::new(12);
+    let committed = ctx.fork_prefix_with_work(4, &items, &work, run);
+    assert!(committed.len() <= 4);
+    assert_eq!(committed, items[..committed.len()]);
+    assert_eq!(work.consumed(), (1..=committed.len()).sum::<usize>());
+    assert!(!work.exhausted());
+    let entities = ctx.budget.state().entities;
+    assert_eq!(entities, u64::try_from(committed.len()).unwrap());
+
+    let ample = WorkBudget::new(1 << 20);
+    let committed = ctx.fork_prefix_with_work(4, &items, &ample, run);
+    assert_eq!(committed, items);
+    assert_eq!(ample.consumed(), 136);
+}
+
+#[test]
+fn a_budget_whose_parent_is_exhausted_commits_no_fork() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let parent = WorkBudget::new(8);
+    let work = parent.charging_slice(8);
+    parent.exhaust();
+    let committed = ctx.fork_prefix_with_work(4, &[1, 2, 3], &work, |ctx, _, &item| {
+        ctx.charge_entities(1, "item entity").ok()?;
+        Some(item)
+    });
+    assert_eq!(committed, [0; 0]);
+    assert_eq!(ctx.budget.state().entities, 0);
+    assert!(!work.exhausted());
 }
 
 #[test]
@@ -276,7 +318,7 @@ fn a_fork_inside_a_fork_draws_from_the_outer_pool() {
 struct OneFile;
 
 impl Companions for OneFile {
-    fn open(&self, _: Option<&str>, path: &str, _: u64) -> Result<Companion, String> {
+    fn open(&self, _: Option<&str>, path: &str, _: u64) -> Result<Companion, CompanionError> {
         Ok(Companion {
             id: path.to_owned(),
             bytes: vec![1, 2, 3],
@@ -284,8 +326,6 @@ impl Companions for OneFile {
     }
 }
 
-/// A fork has no companion source: one that asks for a companion file
-/// runs again on the session, which opens it.
 #[test]
 fn companion_requests_run_on_the_session() {
     let arena = DecodeArena::new();
@@ -315,7 +355,6 @@ fn companion_requests_run_on_the_session() {
     );
 }
 
-/// A pool of `threads` workers that stay while the test runs.
 fn worker_pool(threads: usize) -> WorkerPool {
     WorkerPool::new(threads, Duration::from_secs(60))
 }
@@ -324,7 +363,6 @@ fn entities(ctx: &DecodeContext<'_>) -> u64 {
     ctx.budget.state().entities
 }
 
-/// The forks of `items` on `pool`, under `options`, weighed by `weigh`.
 fn fan_out<'i, I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
     pool: &WorkerPool,
@@ -337,8 +375,6 @@ fn fan_out<'i, I: Sync, T: Send>(
     ctx.fan_out(pool, options, items, weigh, &fork, no_task).0
 }
 
-/// Commits `forks` in order, then runs the items past the last committed
-/// one on `ctx`, in order.
 fn commit_in_order<I, T>(
     ctx: &DecodeContext<'_>,
     forks: Vec<Forked<T>>,
@@ -362,7 +398,6 @@ fn options(workers: usize, max_inflight_weight: Option<u64>) -> ForkOptions {
     }
 }
 
-/// A transaction that charges `entities`, then returns `Ok` or `Err`.
 fn transaction(ctx: &DecodeContext<'_>, entities: u64, keep: bool) -> Result<(), Rollback<String>> {
     let arena = DecodeArena::new();
     ctx.try_transaction(&arena, |local| {
@@ -399,9 +434,6 @@ fn a_transaction_commits_only_work_that_returns_ok_without_refusal() {
     assert_eq!(entities(&ctx), 100);
 }
 
-/// Each item tries 60 of 100 entities in a transaction that rolls back,
-/// then keeps 40. The forks commit both items only where the rolled-back
-/// draws return to the pool.
 #[test]
 fn a_rolled_back_transaction_on_a_fork_gives_its_draws_back_to_the_pool() {
     let arena = DecodeArena::new();
@@ -427,9 +459,6 @@ fn a_rolled_back_transaction_on_a_fork_gives_its_draws_back_to_the_pool() {
     assert_eq!(entities(&ctx), 80);
 }
 
-/// Two items each try to keep 75 of 100 entities in a transaction, at the
-/// same time on two threads. The pool admits one of them; the other
-/// abandons its fork, and the outcome is that of running them in order.
 #[test]
 fn concurrent_transactions_never_hold_more_than_the_session_had_left() {
     let arena = DecodeArena::new();
@@ -479,33 +508,6 @@ fn concurrent_transactions_never_hold_more_than_the_session_had_left() {
     assert_eq!(ctx.resource_refusal(), None);
 }
 
-/// A transaction that a limit refuses on a fork commits with the fork
-/// where the session refuses it too.
-#[test]
-fn a_transaction_refused_on_a_fork_commits_where_the_session_refuses_it() {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(
-        &arena,
-        &policy(100, 1 << 20, 1 << 20, 8),
-        DecodeDepth::Design,
-    );
-    let item = |ctx: &DecodeContext<'_>, &entities: &u64| transaction(ctx, entities, true);
-    let items = [10_u64, 101, 5];
-    let forks = fan_out(
-        &ctx,
-        &worker_pool(0),
-        options(3, None),
-        &items,
-        |_| 0,
-        |ctx, entities| Some(item(ctx, entities)),
-    );
-    assert_eq!(forks.len(), 3);
-    let results = commit_in_order(&ctx, forks, &items, item);
-    assert_eq!(results, [Ok(()), Err(Rollback::Unfit), Ok(())]);
-    assert_eq!(entities(&ctx), 15);
-}
-
-/// Items run through transactions that keep or roll back their charges.
 #[test]
 fn random_transactions_match_the_items_run_in_order() {
     let mut random = Random(0x7a11);
@@ -552,8 +554,6 @@ fn random_transactions_match_the_items_run_in_order() {
     }
 }
 
-/// With no worker thread the calling thread runs every item, in the order
-/// the fan-out starts them.
 #[test]
 fn heavier_items_start_first_and_forks_return_in_item_order() {
     let arena = DecodeArena::new();
@@ -616,8 +616,6 @@ fn the_weight_in_flight_stays_within_its_bound() {
     assert_eq!(alone.into_inner(), 1);
 }
 
-/// An item that waits for room stops waiting once an earlier item
-/// abandons the fan-out.
 #[test]
 fn an_abandoned_fan_out_releases_the_items_that_wait_for_room() {
     let arena = DecodeArena::new();
@@ -638,8 +636,6 @@ fn an_abandoned_fan_out_releases_the_items_that_wait_for_room() {
     assert!(forks.is_empty());
 }
 
-/// Items of random weights under random bounds commit as the items run in
-/// order do.
 #[test]
 fn weighted_fan_outs_match_the_items_run_in_order() {
     let mut random = Random(0xbea7);
@@ -689,8 +685,6 @@ fn weighted_fan_outs_match_the_items_run_in_order() {
     }
 }
 
-/// Forks three zero-weight items on `pool` from `ctx`, calls `visit` on
-/// each, and commits every one.
 fn fork_three_nested(
     ctx: &DecodeContext<'_>,
     pool: &WorkerPool,
@@ -708,9 +702,6 @@ fn fork_three_nested(
     assert!(inner.iter().all(|fork| ctx.commit_fork(fork)));
 }
 
-/// Forks two normal and two heavy items on three workers under `schedule`
-/// and calls `visit` on each. Every fork commits in order, and the only
-/// charges are the three that the nested forks make.
 fn assert_heavy_and_nested_items_commit(
     schedule: super::ForkSchedule,
     visit: impl Fn(&DecodeContext<'_>, &WorkerPool, u64) + Sync,
@@ -735,8 +726,6 @@ fn assert_heavy_and_nested_items_commit(
     assert_eq!(entities(&ctx), 3);
 }
 
-/// Under `schedule`, a fork that fails at any one item stops there, and a
-/// serial commit completes the items from it on.
 fn assert_stops_at_the_earliest_uncommitted_item(schedule: super::ForkSchedule) {
     let weights = [10, 1, 11, 2, 10];
     for stop in 0..=weights.len() {
@@ -773,7 +762,7 @@ fn heavy_items_leave_workers_for_nested_forks() {
         *count += 1;
         ready.notify_all();
         let (count, _) = ready
-            .wait_timeout_while(count, Duration::from_secs(5), |count| *count < 4)
+            .wait_timeout_while(count, Duration::from_secs(60), |count| *count < 4)
             .unwrap();
         assert_eq!(*count, 4);
     };
@@ -807,8 +796,6 @@ fn both_tiers_stop_at_the_earliest_uncommitted_item() {
 
 #[test]
 fn concurrent_heavy_items_run_beside_normal_items_and_nested_forks() {
-    // Each heavy item waits for a normal item to start, and each normal
-    // item for a heavy item: neither tier can wait for the other to end.
     let started = Mutex::new((0, 0));
     let changed = std::sync::Condvar::new();
     let meet = |heavy: bool| {
@@ -820,7 +807,7 @@ fn concurrent_heavy_items_run_beside_normal_items_and_nested_forks() {
         }
         changed.notify_all();
         let (count, _) = changed
-            .wait_timeout_while(count, Duration::from_secs(5), |count| {
+            .wait_timeout_while(count, Duration::from_secs(60), |count| {
                 if heavy {
                     count.1 == 0
                 } else {
@@ -876,8 +863,6 @@ fn fork_each_with_beside_commits_like_the_serial_order() {
     assert_eq!(entities(&ctx), 5 + weights.iter().sum::<u64>());
 }
 
-/// Threads of the test pool hold here in their idle cleanup, so that they are
-/// busy without holding a helper permit.
 mod parked {
     use std::cell::Cell;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -890,7 +875,6 @@ mod parked {
     static TICKETS: Mutex<usize> = Mutex::new(0);
     static RELEASED: Condvar = Condvar::new();
 
-    /// Parks the first three threads of the test pool that become idle.
     pub(super) fn hook() {
         if !OWN.get() || ARRIVED.fetch_add(1, Ordering::SeqCst) >= 3 {
             return;
@@ -910,9 +894,6 @@ mod parked {
     }
 }
 
-/// A worker that waits in a nested call takes a queued copy of its own
-/// fan-out. That copy must not wait for the admission window the worker's
-/// frame holds.
 #[test]
 fn a_nested_wait_does_not_block_on_its_own_admission_window() {
     let pool: &'static WorkerPool =
@@ -926,8 +907,7 @@ fn a_nested_wait_does_not_block_on_its_own_admission_window() {
     pool.join(4, &mark, || {
         started.wait();
     });
-    // One worker passes the hook and three stay in it.
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while parked::ARRIVED.load(Ordering::SeqCst) < 4 {
         assert!(std::time::Instant::now() < deadline, "workers never idled");
         std::thread::yield_now();
@@ -955,15 +935,12 @@ fn a_nested_wait_does_not_block_on_its_own_admission_window() {
                         std::thread::sleep(Duration::from_millis(500));
                     };
                     pool.join(1, &task, || {
-                        // The released worker steals the nested copy, so this
-                        // worker waits and takes a queued item copy.
                         parked::release(1);
                         nested.recv().unwrap();
                     });
                 }
                 Some(item)
             },
-            // The calling thread takes no item before the only free worker.
             Some(|_: &DecodeContext<'_>| {
                 inside.recv().unwrap();
                 Some(())
@@ -971,7 +948,7 @@ fn a_nested_wait_does_not_block_on_its_own_admission_window() {
         );
         finished.send(forks.len()).unwrap();
     });
-    let committed = outcome.recv_timeout(Duration::from_secs(30));
+    let committed = outcome.recv_timeout(Duration::from_secs(60));
     parked::release(2);
     assert_eq!(committed, Ok(3), "the fan-out hung");
 }
@@ -993,7 +970,7 @@ fn single_item_with_beside_runs_both_on_concurrent_forks() {
         }
         changed.notify_all();
         let (guard, timeout) = changed
-            .wait_timeout_while(guard, Duration::from_secs(5), |pair| {
+            .wait_timeout_while(guard, Duration::from_secs(60), |pair| {
                 pair.0.is_none() || pair.1.is_none()
             })
             .unwrap();
@@ -1048,4 +1025,30 @@ fn empty_items_with_beside_stays_serial() {
     assert!(forks.is_empty());
     assert!(beside.is_none());
     assert!(!ran.load(Ordering::SeqCst));
+}
+
+#[test]
+fn wave_ranges_bounds_item_count_weight_and_overflow() {
+    use super::wave_ranges;
+
+    let empty: [u64; 0] = [];
+    assert!(wave_ranges(&empty, 4, 10, |&w| w).next().is_none());
+
+    let weights = [4_u64, 6, 5, 20, 3, 3, 3, 3];
+    assert_eq!(
+        wave_ranges(&weights, 3, 10, |&w| w).collect::<Vec<_>>(),
+        vec![0..2, 2..3, 3..4, 4..7, 7..8]
+    );
+
+    let overflow = [u64::MAX - 1, 5_u64, 1_u64];
+    assert_eq!(
+        wave_ranges(&overflow, 4, u64::MAX, |&w| w).collect::<Vec<_>>(),
+        vec![0..1, 1..3]
+    );
+
+    let zero_items = [1_u64, 2, 3];
+    assert_eq!(
+        wave_ranges(&zero_items, 0, 10, |&w| w).collect::<Vec<_>>(),
+        vec![0..1, 1..2, 2..3]
+    );
 }

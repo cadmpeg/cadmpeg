@@ -3,17 +3,18 @@
 use crate::design::decode::operands::extrude_selections::{
     decode_extrude_selection_groups, decode_extrude_selection_members,
 };
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::read_emboss_construction;
 use crate::test_support::{indexed_header, push_marked_reference};
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 fn scope(stream: &str) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#40"),
         DesignFeatureKind::Emboss,
         40,
-    );
+    )
+    .unwrap();
     read_emboss_construction(&mut scope, [7, 9]);
     scope
 }
@@ -53,7 +54,7 @@ fn emboss_auxiliary_counted_frame_uses_its_table_slot_without_asserting_contours
         "{}/Design1/BulkStream.dat",
         crate::manifest::GENERATED_DESIGN_ASSET_FOLDER
     );
-    let stream = crate::ids::native_scope(&name);
+    let stream = cadmpeg_f3d_native::ids::native_scope(&name);
     let scope = scope(&stream);
     let mut bytes = Vec::new();
     let headers = [
@@ -62,16 +63,23 @@ fn emboss_auxiliary_counted_frame_uses_its_table_slot_without_asserting_contours
     ];
     let archive = crate::test_support::zip_fixture::f3d_with_configuration(&[], &name, &bytes);
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        let groups =
-            decode_extrude_selection_groups(scan, std::slice::from_ref(&scope), &headers).unwrap();
+        let groups = decode_extrude_selection_groups(
+            scan,
+            std::slice::from_ref(&scope),
+            &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
+        )
+        .unwrap();
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].record_index, 72);
         assert_eq!(groups[0].scope_reference_ordinal, 8);
         assert_eq!(groups[0].members()[0].value, 80);
-        assert!(
-            decode_extrude_selection_members(scan, &[scope], &groups, &headers)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(decode_extrude_selection_members(
+            scan,
+            &[scope],
+            &groups,
+            &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
+        )
+        .unwrap()
+        .is_empty());
     });
 }

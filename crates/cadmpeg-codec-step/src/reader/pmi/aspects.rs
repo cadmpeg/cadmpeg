@@ -1,79 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The geometry that shape aspects identify.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{unique_entries, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{CurveId, OccurrenceId, PointId, SurfaceId};
+use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::TessellationId;
 
+use super::super::source_entities::{
+    all_entities, impl_from_source_entity, Carriers, SourceEntity,
+};
 use super::super::topology::TopologyData;
-use super::super::{source_numeric_id, step_source_id, RecordExt, ValueExt};
+use super::super::{entity_type, named_parameter, step_source_id, RecordExt, ValueExt};
 use super::{
-    introduced, is_datum_target_name, is_dimension_name, is_shape_aspect_name, references,
+    introduced, is_datum_feature_name, is_datum_target_name, is_dimension_name, is_pmi_entity_name,
+    is_shape_aspect_name, references,
 };
 use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord};
 
-/// One usage record that identifies items of an aspect.
 struct Usage {
     id: u64,
     items: Vec<u64>,
 }
 
-/// One relationship record and the aspect at its other end.
 #[derive(Clone, Copy)]
 struct Link {
     id: u64,
     aspect: u64,
 }
 
-/// The carriers of the document by source instance.
-#[derive(Default)]
-pub(super) struct Carriers {
-    points: BTreeMap<u64, Vec<PointId>>,
-    pub(super) curves: BTreeMap<u64, Vec<CurveId>>,
-    surfaces: BTreeMap<u64, Vec<SurfaceId>>,
-    meshes: BTreeSet<TessellationId>,
-}
-
-impl Carriers {
-    fn of(ir: &CadIr) -> Self {
-        let mut carriers = Self::default();
-        for point in &ir.geometry.points {
-            if let Some(source) = source_numeric_id(point.id.as_str(), "point") {
-                let ids = carriers.points.entry(source).or_default();
-                ids.push(point.id.clone());
-            }
-        }
-        for curve in &ir.geometry.curves {
-            if let Some(source) = source_numeric_id(curve.id.as_str(), "curve") {
-                let ids = carriers.curves.entry(source).or_default();
-                ids.push(curve.id.clone());
-            }
-        }
-        for surface in &ir.geometry.surfaces {
-            if let Some(source) = source_numeric_id(surface.id.as_str(), "surface") {
-                let ids = carriers.surfaces.entry(source).or_default();
-                ids.push(surface.id.clone());
-            }
-        }
-        let meshes = ir.model.tessellations.iter();
-        carriers.meshes = meshes.map(|mesh| mesh.id.clone()).collect();
-        carriers
-    }
-}
-
-/// The shape aspects of an exchange and the geometry that each identifies.
-pub(super) struct Aspects<'a> {
+pub(in crate::reader) struct Aspects<'a> {
     pub(super) exchange: &'a Exchange,
     topology: &'a TopologyData,
     pub(super) carriers: Carriers,
@@ -81,33 +45,38 @@ pub(super) struct Aspects<'a> {
     usages: BTreeMap<u64, Vec<Usage>>,
     related: BTreeMap<u64, Vec<Link>>,
     relating: BTreeMap<u64, Vec<Link>>,
-    target_features: BTreeMap<u64, Link>,
+    target_features: HashMap<u64, Link>,
     claims: HashSet<u64>,
     charged: BTreeSet<u64>,
+    missing_occurrences: BTreeSet<(u64, u64)>,
     assumed: BTreeSet<u64>,
     losses: Vec<LossNote>,
 }
 
-/// The component of an assembly that a resolution is in.
+/// What an aspect identifies: the decoded entities, and the aspects and items
+/// that decode as none.
+pub(in crate::reader) struct Members {
+    pub(in crate::reader) targets: Vec<InstanceTarget<SourceEntity>>,
+    pub(in crate::reader) unresolved: Vec<u64>,
+}
+
 struct Place {
     location: u64,
     path: OccurrencePath,
 }
 
-/// What one resolution found, in the order that the source states it.
 #[derive(Default)]
 struct Found {
-    targets: Vec<InstanceTarget<PmiTarget>>,
-    /// The items and the aspects found, each with the location that it has.
+    targets: Vec<InstanceTarget<SourceEntity>>,
     items: BTreeSet<(u64, Option<u64>)>,
+    unread: Vec<u64>,
     visited: BTreeSet<(u64, Option<u64>)>,
     unresolved: Vec<u64>,
-    /// Whether a datum that only datum targets establish has no items.
     without_targets: bool,
 }
 
 impl<'a> Aspects<'a> {
-    pub(super) fn new(
+    pub(in crate::reader) fn new(
         exchange: &'a Exchange,
         topology: &'a TopologyData,
         ir: &CadIr,
@@ -116,7 +85,13 @@ impl<'a> Aspects<'a> {
         let mut usages = BTreeMap::<u64, Vec<Usage>>::new();
         let mut related = BTreeMap::<u64, Vec<Link>>::new();
         let mut relating = BTreeMap::<u64, Vec<Link>>::new();
-        for (&id, record) in exchange.records() {
+        let states_aspects = exchange
+            .has_entity_matching(|name| is_shape_aspect_name(name) || is_pmi_entity_name(name));
+        for (&id, record) in states_aspects
+            .then(|| exchange.records())
+            .into_iter()
+            .flatten()
+        {
             if let Some((definition, items)) = item_usage(record, ctx)? {
                 let rows = usages.entry(definition).or_default();
                 rows.push(Usage { id, items });
@@ -136,7 +111,11 @@ impl<'a> Aspects<'a> {
         Ok(Self {
             exchange,
             topology,
-            carriers: Carriers::of(ir),
+            carriers: if states_aspects {
+                Carriers::of(ir)
+            } else {
+                Carriers::default()
+            },
             occurrences: ir
                 .model
                 .occurrences
@@ -149,18 +128,16 @@ impl<'a> Aspects<'a> {
             target_features: datum_target_features(exchange),
             claims: HashSet::new(),
             charged: BTreeSet::new(),
+            missing_occurrences: BTreeSet::new(),
             assumed: BTreeSet::new(),
             losses: Vec::new(),
         })
     }
 
-    /// Whether `id` names a shape aspect.
-    pub(super) fn is_aspect(&self, id: u64) -> bool {
+    pub(in crate::reader) fn is_aspect(&self, id: u64) -> bool {
         is_aspect(self.exchange, id)
     }
 
-    /// The items that `aspect` identifies, in source order. A part of it with
-    /// no item is an unresolved target, and is charged.
     pub(super) fn resolve(
         &mut self,
         aspect: u64,
@@ -169,8 +146,21 @@ impl<'a> Aspects<'a> {
         self.find(aspect, Found::default(), ctx)
     }
 
-    /// The items of the features that establish `datum`. A datum that only
-    /// datum targets establish has none.
+    pub(in crate::reader) fn members(
+        &mut self,
+        aspect: u64,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Members, CodecError> {
+        let mut found = Found::default();
+        self.collect(aspect, None, &mut found, ctx)?;
+        let mut unresolved = found.unresolved;
+        unresolved.append(&mut found.unread);
+        Ok(Members {
+            targets: found.targets,
+            unresolved,
+        })
+    }
+
     pub(super) fn members_of_datum(
         &mut self,
         datum: u64,
@@ -190,22 +180,21 @@ impl<'a> Aspects<'a> {
         ctx: &DecodeContext<'_>,
     ) -> Result<Vec<InstanceTarget<PmiTarget>>, CodecError> {
         self.collect(aspect, None, &mut found, ctx)?;
+        let mut targets = pmi_targets(found.targets);
         for id in found.unresolved {
-            found.targets.push(InstanceTarget::new(unresolved(id)));
+            targets.push(InstanceTarget::new(unresolved(id)));
             self.charge(id);
             self.claims.insert(id);
         }
-        Ok(found.targets)
+        Ok(targets)
     }
 
-    /// The items that usages of `aspect` identify, without those of its parts.
     pub(super) fn region(&mut self, aspect: u64) -> Vec<InstanceTarget<PmiTarget>> {
         let mut found = Found::default();
         self.own_items(aspect, None, &mut found);
-        found.targets
+        pmi_targets(found.targets)
     }
 
-    /// The items of the feature on which the datum target `target` lies.
     pub(super) fn target_feature(
         &mut self,
         target: u64,
@@ -218,11 +207,8 @@ impl<'a> Aspects<'a> {
         self.resolve(link.aspect, ctx)
     }
 
-    /// The datum that the datum feature `feature` establishes.
     pub(super) fn datum_of(&self, feature: u64) -> Option<u64> {
-        if !self.has_partial(feature, |name| {
-            name == "DATUM_FEATURE" || name.ends_with("_WITH_DATUM_FEATURE")
-        }) {
+        if !self.has_partial(feature, is_datum_feature_name) {
             return None;
         }
         let links = self.related.get(&feature).into_iter().flatten();
@@ -233,7 +219,6 @@ impl<'a> Aspects<'a> {
         datums.next().is_none().then_some(datum)
     }
 
-    /// The datum that the datum target `target` establishes.
     pub(super) fn datum_of_target(&mut self, target: u64) -> Option<u64> {
         let is_datum = |link: &&Link| self.has_partial(link.aspect, |name| name == "DATUM");
         let links = |map: &BTreeMap<u64, Vec<Link>>| {
@@ -269,20 +254,33 @@ impl<'a> Aspects<'a> {
         }
     }
 
-    /// The records read and the losses charged.
-    pub(super) fn finish(self) -> (HashSet<u64>, Vec<LossNote>) {
-        (self.claims, self.losses)
+    /// The claims and losses since the last call.
+    pub(in crate::reader) fn take_outcome(&mut self) -> (HashSet<u64>, Vec<LossNote>) {
+        (
+            std::mem::take(&mut self.claims),
+            std::mem::take(&mut self.losses),
+        )
     }
 
-    fn has_partial(&self, id: u64, matches: impl Fn(&str) -> bool) -> bool {
+    /// The decoded occurrence of `owner`, an assembly usage or its
+    /// `PRODUCT_DEFINITION_SHAPE`.
+    pub(in crate::reader) fn occurrence(&self, owner: u64) -> Option<OccurrenceId> {
+        let usage = self
+            .exchange
+            .records()
+            .get(owner)
+            .and_then(|record| named_parameter(record, "PRODUCT_DEFINITION_SHAPE", 2)?.reference())
+            .unwrap_or(owner);
+        self.occurrences.get(&occurrence_id(usage)).cloned()
+    }
+
+    fn has_partial(&self, id: u64, matches: impl FnMut(&str) -> bool) -> bool {
         self.exchange
             .records()
             .get(id)
-            .is_some_and(|record| record.partials.iter().any(|part| matches(&part.name)))
+            .is_some_and(|record| record.any_partial(matches))
     }
 
-    /// Charges an aspect with no item. A usage that identifies no decoded item
-    /// is charged by its own record.
     fn charge(&mut self, id: u64) {
         let usages = self.usages.get(&id).into_iter().flatten();
         let mut charged = usages.filter(|usage| self.charged.contains(&usage.id));
@@ -299,9 +297,6 @@ impl<'a> Aspects<'a> {
         );
     }
 
-    /// Collects the items of `aspect`, each in the instance that `place` names.
-    /// Returns whether datum targets establish `aspect` or a part of it and
-    /// `found` is without them.
     fn collect(
         &mut self,
         aspect: u64,
@@ -322,7 +317,7 @@ impl<'a> Aspects<'a> {
         if let Some(component) = component_path(record) {
             let place = Place {
                 location: component.location,
-                path: self.occurrence_path(component.location),
+                path: self.occurrence_path(aspect, component.location),
             };
             let by_targets = self.collect(component.aspect, Some(&place), found, ctx)?;
             self.claims.insert(aspect);
@@ -382,13 +377,8 @@ impl<'a> Aspects<'a> {
         Ok(by_targets)
     }
 
-    /// The one datum that the datum feature `feature` names as related, when
-    /// no other datum relates to `feature` in either direction and each item
-    /// of each usage of the datum decodes.
     fn sole_datum_with_items(&self, feature: u64) -> Option<u64> {
-        if !self.has_partial(feature, |name| {
-            name == "DATUM_FEATURE" || name.ends_with("_WITH_DATUM_FEATURE")
-        }) {
+        if !self.has_partial(feature, is_datum_feature_name) {
             return None;
         }
         let is_datum = |id: &u64| self.has_partial(*id, |name| name == "DATUM");
@@ -420,9 +410,6 @@ impl<'a> Aspects<'a> {
         (related.contains(&datum) && decodes).then_some(datum)
     }
 
-    /// Adds the items that usages of `datum` identify as the items of the
-    /// datum feature `feature`, which identifies none of its own, and charges
-    /// the assumption.
     fn datum_items(&mut self, feature: u64, datum: u64, place: Option<&Place>, found: &mut Found) {
         self.claims.insert(feature);
         if self.assumed.insert(feature) {
@@ -434,7 +421,6 @@ impl<'a> Aspects<'a> {
         self.own_items(datum, place, found);
     }
 
-    /// Adds the items that usages of `aspect` identify.
     fn own_items(&mut self, aspect: u64, place: Option<&Place>, found: &mut Found) {
         let usages = self.usages.remove(&aspect).unwrap_or_default();
         for usage in &usages {
@@ -453,6 +439,7 @@ impl<'a> Aspects<'a> {
             let entities = self.item_targets(item);
             complete &= !entities.is_empty();
             if entities.is_empty() {
+                found.unread.push(item);
                 self.charged.insert(usage.id);
                 if first {
                     self.losses
@@ -476,9 +463,11 @@ impl<'a> Aspects<'a> {
         }
     }
 
-    /// The aspects that `aspect` consists of: the members of a composite, the
-    /// feature of a datum, or the targets of a datum with no feature. A plain
-    /// aspect with no item of its own is read as the aspects it relates to.
+    pub(super) fn members_of_common_datum(&self, aspect: u64) -> Option<Vec<u64>> {
+        self.has_partial(aspect, |name| name == "COMMON_DATUM")
+            .then(|| self.parts(aspect).iter().map(|link| link.aspect).collect())
+    }
+
     fn parts(&self, aspect: u64) -> Vec<Link> {
         let related = self.related.get(&aspect).map_or(&[][..], Vec::as_slice);
         if self.has_partial(aspect, |name| name == "COMMON_DATUM") {
@@ -487,13 +476,12 @@ impl<'a> Aspects<'a> {
         if self.has_partial(aspect, |name| name == "DATUM") {
             let links = self.relating.get(&aspect).into_iter().flatten();
             let links = links.chain(related).copied().collect::<Vec<_>>();
-            for established_by in ["DATUM_FEATURE", "DATUM_TARGET"] {
+            let established: [fn(&str) -> bool; 2] = [is_datum_feature_name, is_datum_target_name];
+            for established_by in established {
                 let parts = links
                     .iter()
                     .copied()
-                    .filter(|link| {
-                        self.has_partial(link.aspect, |name| name.contains(established_by))
-                    })
+                    .filter(|link| self.has_partial(link.aspect, established_by))
                     .collect::<Vec<_>>();
                 if !parts.is_empty() {
                     return parts;
@@ -514,8 +502,6 @@ impl<'a> Aspects<'a> {
             .collect()
     }
 
-    /// The parts of `aspect` by relationships that name it in the other
-    /// direction: aspects that identify items of their own.
     fn assumed_parts(&self, aspect: u64) -> Vec<Link> {
         if self.has_partial(aspect, |name| {
             is_derived_name(name) || name == "COMMON_DATUM"
@@ -537,83 +523,93 @@ impl<'a> Aspects<'a> {
                 self.usages.contains_key(&link.aspect)
                     && !self.has_partial(link.aspect, |name| {
                         name == "COMMON_DATUM"
-                            || name.contains("DATUM_TARGET")
-                            || name.starts_with("DATUM") && name != "DATUM_FEATURE"
+                            || is_datum_target_name(name)
+                            || name.starts_with("DATUM") && !is_datum_feature_name(name)
                     })
             })
             .collect()
     }
 
-    fn occurrence_path(&self, location: u64) -> OccurrencePath {
+    fn occurrence_path(&mut self, aspect: u64, location: u64) -> OccurrencePath {
         let record = self.exchange.records().get(location);
         let multi = record.and_then(|record| {
             introduced(record, "MULTI_LEVEL_REFERENCE_DESIGNATOR", 6, 0).and_then(ValueExt::list)
         });
-        let usages = match multi {
+        let usages: Vec<u64> = match multi {
             Some(usages) => usages.iter().filter_map(ValueExt::reference).collect(),
             None => vec![location],
         };
         let mut steps = Vec::with_capacity(usages.len());
         let mut held = true;
         for usage in usages {
-            let id = OccurrenceId::from(ids::product(kind!("occurrence"), usage));
-            held &= self.occurrences.contains(&id);
-            steps.push(PathStep {
-                occurrence: if held {
-                    StepRef::Occurrence(id)
-                } else {
-                    StepRef::Native(native_name(usage))
-                },
-                configuration: None,
-            });
+            let id = occurrence_id(usage);
+            let present = self.occurrences.contains(&id);
+            held &= present;
+            if !held && self.missing_occurrences.insert((aspect, usage)) {
+                self.losses.push(StepLossCode::PmiAspectUnresolved.note(format!(
+                    "COMPONENT_PATH_SHAPE_ASPECT #{aspect} references occurrence #{usage}, which is not a decoded occurrence of the assembly"
+                )));
+            }
+            steps.push(PathStep::new(if held {
+                StepRef::Occurrence(id)
+            } else {
+                StepRef::Native(native_name(usage))
+            }));
         }
         OccurrencePath(steps)
     }
 
-    fn item_targets(&self, item: u64) -> Vec<PmiTarget> {
-        let topology = self.topology;
-        let carriers = &self.carriers;
-        let mut targets = Vec::new();
-        let bodies = topology.body_by_root.get(&item).into_iter().flatten();
-        targets.extend(bodies.map(|body| PmiTarget::Body { body: body.clone() }));
-        let faces = topology.faces_by_source.get(&item).into_iter().flatten();
-        targets.extend(faces.map(|face| PmiTarget::Face { face: face.clone() }));
-        let edges = topology.edges_by_source.get(&item).into_iter().flatten();
-        targets.extend(edges.map(|edge| PmiTarget::Edge { edge: edge.clone() }));
-        let vertices = topology.vertices_by_source.get(&item).into_iter().flatten();
-        targets.extend(vertices.map(|vertex| PmiTarget::Vertex {
-            vertex: vertex.clone(),
-        }));
-        let points = carriers.points.get(&item).into_iter().flatten();
-        targets.extend(points.map(|point| PmiTarget::Point {
-            point: point.clone(),
-        }));
-        let curves = carriers.curves.get(&item).into_iter().flatten();
-        targets.extend(curves.map(|curve| PmiTarget::Curve {
-            curve: curve.clone(),
-        }));
-        let surfaces = carriers.surfaces.get(&item).into_iter().flatten();
-        targets.extend(surfaces.map(|surface| PmiTarget::Surface {
-            surface: surface.clone(),
-        }));
-        let mesh = TessellationId::from(ids::tessellation(kind!("mesh"), item));
-        if carriers.meshes.contains(&mesh) {
-            targets.push(PmiTarget::Tessellation { tessellation: mesh });
+    /// The entities that the record `item` decodes as. A geometric set is its
+    /// members, and it decodes as none when one of them does.
+    fn item_targets(&self, item: u64) -> Vec<SourceEntity> {
+        let own = self.entities(item);
+        if !own.is_empty() {
+            return own;
         }
-        targets
+        let members = self.exchange.records().get(item).and_then(|record| {
+            let set = entity_type(record, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"])?;
+            named_parameter(record, set, 1)?.list()
+        });
+        let mut entities = Vec::new();
+        for member in members.into_iter().flatten() {
+            let found = member.reference().map(|member| self.entities(member));
+            match found {
+                Some(mut found) if !found.is_empty() => entities.append(&mut found),
+                _ => return Vec::new(),
+            }
+        }
+        entities
+    }
+
+    fn entities(&self, item: u64) -> Vec<SourceEntity> {
+        all_entities(item, self.topology, &self.carriers).collect()
     }
 }
 
-fn is_aspect(exchange: &Exchange, id: u64) -> bool {
-    exchange.records().get(id).is_some_and(|record| {
-        record
-            .partials
-            .iter()
-            .any(|partial| is_shape_aspect_name(&partial.name))
-    })
+fn occurrence_id(usage: u64) -> OccurrenceId {
+    ids::product(kind!("occurrence"), usage).into()
 }
 
-/// A target known by its instance name only.
+fn pmi_targets(targets: Vec<InstanceTarget<SourceEntity>>) -> Vec<InstanceTarget<PmiTarget>> {
+    targets
+        .into_iter()
+        .map(|target| InstanceTarget {
+            entity: target.entity.into(),
+            path: target.path,
+            state: target.state,
+        })
+        .collect()
+}
+
+impl_from_source_entity!(named PmiTarget);
+
+fn is_aspect(exchange: &Exchange, id: u64) -> bool {
+    exchange
+        .records()
+        .get(id)
+        .is_some_and(|record| record.any_partial(is_shape_aspect_name))
+}
+
 pub(super) fn unresolved(id: u64) -> PmiTarget {
     PmiTarget::Unresolved {
         native: native_name(id),
@@ -627,17 +623,11 @@ fn native_name(id: u64) -> NativeName {
     }
 }
 
-/// The definition and the items of a `GEOMETRIC_ITEM_SPECIFIC_USAGE` or an
-/// `ITEM_IDENTIFIED_REPRESENTATION_USAGE` that presents no annotation.
 fn item_usage(
     record: &RawRecord,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(u64, Vec<u64>)>, CodecError> {
-    if record.partials.iter().any(|partial| {
-        partial
-            .name
-            .starts_with("DRAUGHTING_MODEL_ITEM_ASSOCIATION")
-    }) {
+    if record.any_partial(|name| name.starts_with("DRAUGHTING_MODEL_ITEM_ASSOCIATION")) {
         return Ok(None);
     }
     let Some(parameters) = [
@@ -657,14 +647,12 @@ fn item_usage(
     Ok(Some((definition, items)))
 }
 
-/// The relating and related aspects of a relationship that is no dimension
-/// and no more specific relationship than aggregation.
 fn aspect_relationship(record: &RawRecord) -> Option<(u64, u64)> {
     let partial = record.partial("SHAPE_ASPECT_RELATIONSHIP")?;
-    let specific = record.partials.iter().any(|partial| {
-        is_dimension_name(&partial.name)
-            || partial.name == "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP"
-            || partial.name == "SHAPE_ASPECT_DERIVING_RELATIONSHIP"
+    let specific = record.any_partial(|name| {
+        is_dimension_name(name)
+            || name == "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP"
+            || name == "SHAPE_ASPECT_DERIVING_RELATIONSHIP"
     });
     if specific {
         return None;
@@ -674,25 +662,17 @@ fn aspect_relationship(record: &RawRecord) -> Option<(u64, u64)> {
     Some((relating, related))
 }
 
-/// The `FEATURE_FOR_DATUM_TARGET_RELATIONSHIP` of each datum target and the
-/// feature it relates. Two relationships of one target select none.
-fn datum_target_features(exchange: &Exchange) -> BTreeMap<u64, Link> {
-    let mut features = BTreeMap::new();
-    let mut repeated = BTreeSet::new();
-    for (id, record) in exchange.entities("FEATURE_FOR_DATUM_TARGET_RELATIONSHIP") {
+fn datum_target_features(exchange: &Exchange) -> HashMap<u64, Link> {
+    let relations = exchange.entities("FEATURE_FOR_DATUM_TARGET_RELATIONSHIP");
+    unique_entries(relations.filter_map(|(id, record)| {
         let parameters = match record.partial("SHAPE_ASPECT_RELATIONSHIP") {
             Some(partial) => partial.parameters.as_slice(),
             None => record.parameters(),
         };
         let end = |index: usize| parameters.get(index).and_then(ValueExt::reference);
-        if let (Some(aspect), Some(target)) = (end(2), end(3)) {
-            if features.insert(target, Link { id, aspect }).is_some() {
-                repeated.insert(target);
-            }
-        }
-    }
-    features.retain(|target, _| !repeated.contains(target));
-    features
+        let aspect = end(2)?;
+        Some((end(3)?, Link { id, aspect }))
+    }))
 }
 
 struct ComponentPath {

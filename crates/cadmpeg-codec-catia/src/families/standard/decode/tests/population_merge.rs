@@ -114,8 +114,6 @@ fn multi_population_selections_pair_vertex_rosters_in_logical_stream_order() {
         chunk
     };
 
-    // Logical order: population 0 ([10, 11, 12]) then population 1 ([20, 21, 22]).
-    // Physical order in the file: population 1 first, population 0 second.
     let surf_log0 = make_surf_chunk(100, 101, 102, [10, 11, 12]);
     let surf_log1 = make_surf_chunk(200, 201, 202, [20, 21, 22]);
 
@@ -178,7 +176,7 @@ fn multi_population_selections_pair_vertex_rosters_in_logical_stream_order() {
     file.extend_from_slice(&inner);
 
     let (first, rest) = crate::test_support::with_service_context(|ctx| {
-        let scan = crate::container::scan_bytes(ctx, file.as_slice())?;
+        let scan = crate::families::scan::FamilyScan::read(ctx, file.as_slice())?;
         crate::families::standard::decode::standard_population_selections(ctx, &scan)
     })
     .expect("scan and select populations")

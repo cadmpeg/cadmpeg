@@ -2,12 +2,11 @@
 //! In-place face offsets and rigid face motion.
 
 use super::{
-    axis_construction, features, picks, signed, Angle, Construction, Context, FeatureOperation,
-    Length, NativeOptions, Reading, Source,
+    axis_construction, features, picks, signed_angle, signed_length, Construction, Context,
+    FeatureOperation, Reading, Source,
 };
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
-use std::collections::BTreeMap;
 
 pub(super) fn move_face(
     source: &Source<'_>,
@@ -16,8 +15,8 @@ pub(super) fn move_face(
     if source.tag("outputType").unwrap_or("MOVE") != "MOVE" {
         return Err("outputType CREATE makes new surfaces rather than moving input faces".into());
     }
-    let mode = source.tag("moveFaceType").unwrap_or("OFFSET");
-    if mode != "ROTATE" && source.tag("limitType").unwrap_or("BLIND") != "BLIND" {
+    source.tag("moveFaceType");
+    if !source.quantity_active("angle") && source.tag("limitType").unwrap_or("BLIND") != "BLIND" {
         return Err("limitType UP_TO_ENTITY needs a face-motion limit absent from CADIR".into());
     }
     let reverse = if features::parameter(source.record, "oppositeDirection").is_ok() {
@@ -34,12 +33,11 @@ pub(super) fn move_face(
         "offset",
         "oppositeOffsetDirection",
     ]);
-    if mode == "OFFSET" {
-        let distance = signed(
+    if source.quantity_active("offsetDistance") {
+        let distance = signed_length(
             source,
             "offsetDistance",
-            context.owned(source, "OffsetDistance"),
-            || source.quantity_value("offsetDistance", |v| Length::new(signed_value(v, reverse))),
+            source.owned_parameter("OffsetDistance"),
             reverse,
         )?;
         source
@@ -47,24 +45,23 @@ pub(super) fn move_face(
             .account(&["direction", "axis", "translationDistance", "angle"]);
         return Ok(FeatureOperation::Offset(Box::new(Offset {
             sets: vec![OffsetSet {
-                faces,
                 distance: Some(distance),
+                ..OffsetSet::new(faces)
             }],
-            result: OffsetResult::Move {},
-            join: None,
-            face_meeting: None,
             native_options: source.unread(),
-            source_settings: NativeOptions::new(),
+            ..Offset::new(OffsetResult::Move {})
         })));
     }
-    let key = match mode {
-        "TRANSLATE" => "direction",
-        "ROTATE" => "axis",
-        _ => return Err("moveFaceType does not name OFFSET, TRANSLATE, or ROTATE".into()),
+    let key = if source.quantity_active("translationDistance") {
+        "direction"
+    } else if source.quantity_active("angle") {
+        "axis"
+    } else {
+        return Err("moveFaceType does not name OFFSET, TRANSLATE, or ROTATE".into());
     };
     let axis = features::load(context.topology, source.ordinal, source.record)?
         .axis(source.record, key)?;
-    let step = if mode == "ROTATE" {
+    let step = if source.quantity_active("angle") {
         source.usage.account(&[
             "direction",
             "translationDistance",
@@ -73,54 +70,37 @@ pub(super) fn move_face(
         ]);
         TransformStep::Rotate {
             axis: axis_construction(&axis)?,
-            angle: Some(signed(
+            angle: Some(signed_angle(
                 source,
                 "angle",
-                context.owned(source, "Angle"),
-                || source.quantity_value("angle", |v| Angle::new(signed_value(v, reverse))),
+                source.owned_parameter("Angle"),
                 reverse,
             )?),
         }
     } else {
         source.usage.account(&["axis", "angle", "offsetDistance"]);
         TransformStep::Translate {
-            direction: Construction {
-                resolved: axis_construction(&axis)?.resolved.map(|a| a.direction),
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved_in: BTreeMap::new(),
-            },
-            distance: Some(signed(
+            direction: Construction::new(
+                Vec::new(),
+                axis_construction(&axis)?.resolved.map(|a| a.direction),
+            ),
+            distance: Some(signed_length(
                 source,
                 "translationDistance",
-                context.owned(source, "TranslationDistance"),
-                || {
-                    source.quantity_value("translationDistance", |v| {
-                        Length::new(signed_value(v, reverse))
-                    })
-                },
+                source.owned_parameter("TranslationDistance"),
                 reverse,
             )?),
         }
     };
     source.usage.account(&[key]);
     Ok(FeatureOperation::MoveFaces(Box::new(MoveFaces {
-        faces,
-        transformation: Transformation {
-            steps: vec![step],
-            resolved: None,
-        },
         native_options: source.unread(),
-        source_settings: NativeOptions::new(),
+        ..MoveFaces::new(
+            faces,
+            Transformation {
+                steps: vec![step],
+                ..Transformation::new()
+            },
+        )
     })))
-}
-
-fn signed_value(value: f64, reverse: bool) -> f64 {
-    if reverse {
-        -value
-    } else {
-        value
-    }
 }

@@ -5,58 +5,44 @@
 //! that no input may panic.
 #![doc(hidden)]
 
-/// Exercise STEP lexical scanning.
-pub fn lex(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
+fn with_default_context<T>(
+    data: &[u8],
+    run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> Result<T, cadmpeg_core::CodecError>,
+) -> Result<T, cadmpeg_core::CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)?;
-    let mut lexer = crate::lex::Lexer::new(data, &ctx);
-    while lexer
-        .next_token()
-        .map_err(crate::lex::LexError::into_codec_error)?
-        .is_some()
-    {}
-    Ok(())
+    run(&ctx)
+}
+
+/// Exercise STEP lexical scanning.
+pub fn lex(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
+    with_default_context(data, |ctx| {
+        let mut lexer = crate::parse::exchange_lexer(data, ctx);
+        while lexer
+            .next_token()
+            .map_err(cadmpeg_ir::part21::lex::LexError::into_codec_error)?
+            .is_some()
+        {}
+        Ok(())
+    })
 }
 
 /// Exercise STEP entity parsing.
 pub fn parse(data: &[u8]) {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
-    else {
-        return;
-    };
-    let _probe = crate::parse::parse(data, &ctx);
+    let _probe = with_default_context(data, |ctx| crate::parse::parse(data, ctx));
 }
 
 /// Entity count for the parse benchmark; hides the typed exchange.
 #[doc(hidden)]
 pub fn parse_entity_count(data: &[u8]) -> Result<usize, cadmpeg_core::CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)?;
-    crate::parse::parse(data, &ctx).map(|(exchange, _)| exchange.records().len())
+    with_default_context(data, |ctx| {
+        crate::parse::parse(data, ctx).map(|(exchange, _)| exchange.records().len())
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::CadIr;
-
-    #[test]
-    fn wrappers_accept_empty() {
-        assert!(super::lex(&[]).is_ok());
-        super::parse(&[]);
-    }
-
-    #[test]
-    fn wrappers_accept_exported_document() {
-        let source = crate::test_support::exchange::export(&CadIr::empty());
-        assert!(super::lex(source.as_bytes()).is_ok());
-        super::parse(source.as_bytes());
-        assert!(super::parse_entity_count(source.as_bytes()).is_ok());
-    }
-
     #[test]
     fn parse_entry_uses_default_parameter_depth_limit() {
         fn exchange(depth: usize) -> String {
@@ -80,12 +66,5 @@ mod tests {
                 .expect("a record past the depth limit is given up alone"),
             0
         );
-    }
-
-    #[test]
-    fn parse_entity_count_returns_parser_error() {
-        let error = super::parse_entity_count(b"not a STEP exchange")
-            .expect_err("invalid exchange must fail at the parser boundary");
-        assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
     }
 }

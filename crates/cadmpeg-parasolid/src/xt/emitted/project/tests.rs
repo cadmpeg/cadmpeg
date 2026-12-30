@@ -23,6 +23,8 @@ mod pair_supports;
 
 mod stored_spine_fit;
 
+mod section_order;
+
 mod shared_blend;
 
 mod periodic_loop;
@@ -32,18 +34,16 @@ mod curve_orientation;
 mod cylindrical_pcurve;
 mod linear_sweep_patch;
 mod revolved_circle;
+mod swept_supports;
 
-/// The minted identity of the synthetic entity `name`.
 fn key(name: &str) -> String {
     format!("test:model:entity#synthetic:{name}")
 }
 
-/// The plane through the origin with `normal` and the x axis as reference.
 fn plane(name: &str, normal: Vector3) -> Surface {
-    Surface {
-        id: SurfaceId::mint(key(name)).unwrap(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    Surface::new(
+        SurfaceId::mint(key(name)).unwrap(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 normal,
@@ -51,14 +51,12 @@ fn plane(name: &str, normal: Vector3) -> Surface {
             )
             .unwrap(),
         )),
-    }
+    )
 }
 
-/// The identity profile of the derived-pass tests.
 const DERIVED_PASS_PROFILE: crate::xt::identity::ParasolidIdentityProfile<'static> =
     crate::xt::identity::ParasolidIdentityProfile::new("nx");
 
-/// A policy that mints each derived record from its composite key.
 struct DerivedPassPolicy;
 
 impl crate::xt::policy::EmittedProjectionHost for DerivedPassPolicy {
@@ -85,6 +83,7 @@ mod edge_free;
 mod numerical_range;
 mod offset_support;
 mod pruned_inverse;
+mod sphere_poles;
 mod spherical_meridian;
 mod supports;
 
@@ -196,33 +195,34 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
-    // 1. Verify `ordered_derive` installs `Projections::current()` on workers.
     with_decode_context(|ctx| {
         let shared = Arc::new(Projections::default());
         let saw_scope = AtomicBool::new(true);
         let items: Vec<usize> = (0..16).collect();
         let results = shared.scope(|| {
-            super::ordered_derive(ctx, None, &items, |_, &item| {
-                let active =
-                    Projections::current().is_some_and(|current| Arc::ptr_eq(&current, &shared));
-                if !active {
-                    saw_scope.store(false, Ordering::Relaxed);
-                }
-                Ok(item * 2)
-            })
+            super::ordered_on_workers(
+                ctx,
+                None,
+                super::MAX_DERIVED_PCURVE_WORKERS,
+                &items,
+                |_, &item| {
+                    let active = Projections::current()
+                        .is_some_and(|current| Arc::ptr_eq(&current, &shared));
+                    if !active {
+                        saw_scope.store(false, Ordering::Relaxed);
+                    }
+                    Ok(item * 2)
+                },
+            )
             .unwrap()
         });
         assert!(saw_scope.load(Ordering::Relaxed));
         assert_eq!(results, items.iter().map(|i| i * 2).collect::<Vec<_>>());
     });
 
-    // 2. Build a B-rep with 32 cylindrical, 16 spherical, and 8 NURBS coedges
-    // so every parallel threshold in `project.rs` triggers and compare
-    // against serial (`CADMPEG_THREADS=1` / single-item evaluation).
     let mut brep = super::ProjectedBrep::default();
     let shell_id = ShellId::mint("test:par:shell#1").unwrap();
 
-    // Cylindrical section (32 coedges -> >= PARALLEL_CYLINDRICAL_MIN_CANDIDATES).
     let cyl_surf = SurfaceId::mint("test:par:surface#cyl").unwrap();
     let cyl_curve = CurveId::mint("test:par:curve#cyl").unwrap();
     let cyl_face = FaceId::mint("test:par:face#cyl").unwrap();
@@ -232,9 +232,9 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     let cyl_v1 = VertexId::mint("test:par:v#cyl1").unwrap();
     let cyl_p0 = PointId::mint("test:par:p#cyl0").unwrap();
     let cyl_p1 = PointId::mint("test:par:p#cyl1").unwrap();
-    brep.surfaces.push(Surface {
-        id: cyl_surf.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+    brep.surfaces.push(Surface::new(
+        cyl_surf.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             CylinderSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -243,69 +243,51 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    brep.curves.push(Curve {
-        id: cyl_curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ));
+    brep.curves.push(Curve::new(
+        cyl_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(2.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
             )
             .unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     brep.points.push(Point::new(
         cyl_p0.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap(),
         None,
     ));
     brep.points.push(Point::new(
         cyl_p1.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 5.0)).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2.0, 0.0, 5.0)).unwrap(),
         None,
     ));
-    brep.vertices.push(Vertex {
-        id: cyl_v0.clone(),
-        point: cyl_p0,
-        tolerance: None,
-    });
-    brep.vertices.push(Vertex {
-        id: cyl_v1.clone(),
-        point: cyl_p1,
-        tolerance: None,
-    });
+    brep.vertices.push(Vertex::new(cyl_v0.clone(), cyl_p0));
+    brep.vertices.push(Vertex::new(cyl_v1.clone(), cyl_p1));
     brep.edges.push(Edge {
-        id: cyl_edge.clone(),
-        carrier: EdgeCarrier::unbounded(Some(cyl_curve)),
         ends: Some(EdgeEnds::new(cyl_v0, cyl_v1)),
-        tolerance: None,
+        ..Edge::new(cyl_edge.clone(), EdgeCarrier::unbounded(Some(cyl_curve)))
     });
-    brep.faces.push(Face {
-        id: cyl_face.clone(),
-        shell: shell_id.clone(),
-        surface: cyl_surf,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![cyl_loop.clone()]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    brep.faces.push(Face::new(
+        cyl_face.clone(),
+        shell_id.clone(),
+        cyl_surf,
+        Sense::Forward,
+        FaceLoops::unspecified(vec![cyl_loop.clone()]),
+    ));
     let mut cyl_coedges = Vec::new();
     for i in 0..32 {
         let id = CoedgeId::mint(format!("test:par:coedge#cyl{i}")).unwrap();
         cyl_coedges.push(id.clone());
-        brep.coedges.push(Coedge {
+        brep.coedges.push(Coedge::new(
             id,
-            owner_loop: cyl_loop.clone(),
-            edge: cyl_edge.clone(),
-            radial_next: CoedgeId::mint(format!("test:par:coedge#cyl_next{i}")).unwrap(),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+            cyl_loop.clone(),
+            cyl_edge.clone(),
+            CoedgeId::mint(format!("test:par:coedge#cyl_next{i}")).unwrap(),
+            Sense::Forward,
+        ));
     }
     brep.loops.push(Loop {
         id: cyl_loop,
@@ -313,7 +295,6 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         boundary: LoopBoundary::Ring(LoopRing::new(cyl_coedges, Vec::new()).unwrap()),
     });
 
-    // Spherical section (16 coedges -> >= PARALLEL_SPHERICAL_MIN_CANDIDATES).
     let sph_surf = SurfaceId::mint("test:par:surface#sph").unwrap();
     let sph_curve = CurveId::mint("test:par:curve#sph").unwrap();
     let sph_face = FaceId::mint("test:par:face#sph").unwrap();
@@ -321,9 +302,9 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     let sph_edge = EdgeId::mint("test:par:edge#sph").unwrap();
     let sph_v = VertexId::mint("test:par:v#sph0").unwrap();
     let sph_p = PointId::mint("test:par:p#sph0").unwrap();
-    brep.surfaces.push(Surface {
-        id: sph_surf.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+    brep.surfaces.push(Surface::new(
+        sph_surf.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
             SphereSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -332,11 +313,10 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    brep.curves.push(Curve {
-        id: sph_curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ));
+    brep.curves.push(Curve::new(
+        sph_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -345,48 +325,35 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
             )
             .unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     brep.points.push(Point::new(
         sph_p.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
         None,
     ));
-    brep.vertices.push(Vertex {
-        id: sph_v.clone(),
-        point: sph_p,
-        tolerance: None,
-    });
+    brep.vertices.push(Vertex::new(sph_v.clone(), sph_p));
     brep.edges.push(Edge {
-        id: sph_edge.clone(),
-        carrier: EdgeCarrier::unbounded(Some(sph_curve)),
         ends: Some(EdgeEnds::new(sph_v.clone(), sph_v)),
-        tolerance: None,
+        ..Edge::new(sph_edge.clone(), EdgeCarrier::unbounded(Some(sph_curve)))
     });
-    brep.faces.push(Face {
-        id: sph_face.clone(),
-        shell: shell_id.clone(),
-        surface: sph_surf,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![sph_loop.clone()]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    brep.faces.push(Face::new(
+        sph_face.clone(),
+        shell_id.clone(),
+        sph_surf,
+        Sense::Forward,
+        FaceLoops::unspecified(vec![sph_loop.clone()]),
+    ));
     let mut sph_coedges = Vec::new();
     for i in 0..16 {
         let id = CoedgeId::mint(format!("test:par:coedge#sph{i}")).unwrap();
         sph_coedges.push(id.clone());
-        brep.coedges.push(Coedge {
+        brep.coedges.push(Coedge::new(
             id,
-            owner_loop: sph_loop.clone(),
-            edge: sph_edge.clone(),
-            radial_next: CoedgeId::mint(format!("test:par:coedge#sph_next{i}")).unwrap(),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+            sph_loop.clone(),
+            sph_edge.clone(),
+            CoedgeId::mint(format!("test:par:coedge#sph_next{i}")).unwrap(),
+            Sense::Forward,
+        ));
     }
     brep.loops.push(Loop {
         id: sph_loop,
@@ -394,7 +361,6 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         boundary: LoopBoundary::Ring(LoopRing::new(sph_coedges, Vec::new()).unwrap()),
     });
 
-    // NURBS isoparametric section (8 coedges -> >= PARALLEL_NURBS_MIN_CANDIDATES).
     let nurbs_surf = SurfaceId::mint("test:par:surface#nurbs").unwrap();
     let nurbs_curve = CurveId::mint("test:par:curve#nurbs").unwrap();
     let nurbs_face = FaceId::mint("test:par:face#nurbs").unwrap();
@@ -404,9 +370,9 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     let nurbs_v1 = VertexId::mint("test:par:v#nurbs1").unwrap();
     let nurbs_p0 = PointId::mint("test:par:p#nurbs0").unwrap();
     let nurbs_p1 = PointId::mint("test:par:p#nurbs1").unwrap();
-    brep.surfaces.push(Surface {
-        id: nurbs_surf.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+    brep.surfaces.push(Surface::new(
+        nurbs_surf.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
             NurbsSurface::from_lanes(
                 NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
                 NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -421,68 +387,53 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    brep.curves.push(Curve {
-        id: nurbs_curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(test_nurbs_curve(
+    ));
+    brep.curves.push(Curve::new(
+        nurbs_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(test_nurbs_curve(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
             vec![Point3::new(0.0, 5.0, 0.0), Point3::new(10.0, 5.0, 0.0)],
             None,
         ))),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     brep.points.push(Point::new(
         nurbs_p0.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 5.0, 0.0)).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 5.0, 0.0)).unwrap(),
         None,
     ));
     brep.points.push(Point::new(
         nurbs_p1.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(10.0, 5.0, 0.0)).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(10.0, 5.0, 0.0)).unwrap(),
         None,
     ));
-    brep.vertices.push(Vertex {
-        id: nurbs_v0.clone(),
-        point: nurbs_p0,
-        tolerance: None,
-    });
-    brep.vertices.push(Vertex {
-        id: nurbs_v1.clone(),
-        point: nurbs_p1,
-        tolerance: None,
-    });
+    brep.vertices.push(Vertex::new(nurbs_v0.clone(), nurbs_p0));
+    brep.vertices.push(Vertex::new(nurbs_v1.clone(), nurbs_p1));
     brep.edges.push(Edge {
-        id: nurbs_edge.clone(),
-        carrier: EdgeCarrier::new(Some(nurbs_curve), Some([0.0, 1.0])).unwrap(),
         ends: Some(EdgeEnds::new(nurbs_v0, nurbs_v1)),
-        tolerance: None,
+        ..Edge::new(
+            nurbs_edge.clone(),
+            EdgeCarrier::new(Some(nurbs_curve), Some([0.0, 1.0])).unwrap(),
+        )
     });
-    brep.faces.push(Face {
-        id: nurbs_face.clone(),
-        shell: shell_id,
-        surface: nurbs_surf,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![nurbs_loop.clone()]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    brep.faces.push(Face::new(
+        nurbs_face.clone(),
+        shell_id,
+        nurbs_surf,
+        Sense::Forward,
+        FaceLoops::unspecified(vec![nurbs_loop.clone()]),
+    ));
     let mut nurbs_coedges = Vec::new();
     for i in 0..8 {
         let id = CoedgeId::mint(format!("test:par:coedge#nurbs{i}")).unwrap();
         nurbs_coedges.push(id.clone());
-        brep.coedges.push(Coedge {
+        brep.coedges.push(Coedge::new(
             id,
-            owner_loop: nurbs_loop.clone(),
-            edge: nurbs_edge.clone(),
-            radial_next: CoedgeId::mint(format!("test:par:coedge#nurbs_next{i}")).unwrap(),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+            nurbs_loop.clone(),
+            nurbs_edge.clone(),
+            CoedgeId::mint(format!("test:par:coedge#nurbs_next{i}")).unwrap(),
+            Sense::Forward,
+        ));
     }
     brep.loops.push(Loop {
         id: nurbs_loop,
@@ -499,6 +450,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         let cyl_par = shared.scope(|| {
             super::derive_cylindrical_pcurves_with_lookup(
                 ctx,
+                None,
                 &lookup,
                 &brep.coedges,
                 &policy,
@@ -511,6 +463,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         for (slot, (index, pcurve)) in cyl_par.derived.iter().enumerate() {
             let single = super::derive_cylindrical_pcurves_with_lookup(
                 ctx,
+                None,
                 &lookup,
                 &brep.coedges[*index..=*index],
                 &policy,
@@ -525,6 +478,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         let sph_par = shared.scope(|| {
             super::derive_spherical_pcurves_with_lookup(
                 ctx,
+                None,
                 &lookup,
                 &brep.coedges,
                 &policy,
@@ -537,6 +491,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         for (slot, (index, pcurve, range)) in sph_par.derived.iter().enumerate() {
             let single = super::derive_spherical_pcurves_with_lookup(
                 ctx,
+                None,
                 &lookup,
                 &brep.coedges[*index..=*index],
                 &policy,

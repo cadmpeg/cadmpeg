@@ -16,16 +16,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::{CodecName, InstanceIndex};
 use cadmpeg_ir::design::ops::assembly::{ComponentInstance, ComponentPattern};
 use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
     Picks, Selection, StepRef,
@@ -35,47 +31,37 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 
-use crate::features::{charge_legacy_operands, feature_id, holds_assumed_class};
-use crate::layout::{asm_pattern, asm_pattern_occurrence, assembly_reference};
+use crate::feature_list::{charge_legacy_operands, feature_id, holds_assumed_class};
+use crate::layout::{asm_pattern, asm_pattern_occurrence};
 use crate::loss::SolidEdgeLossCode;
 use crate::patterns::sketch_layout;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_frame, profile_members};
 
-/// The class of an assembly pattern.
 const PATTERN_CLASS: &str = "CLSID_JAsmPattern";
-/// The class of one copy of an assembly pattern.
 const COPY_CLASS: &str = "CLSID_JAsmPatternOcc";
 /// The text that ends before the parameters of an assembly layout's
 /// pattern-2d object (§9.14).
 const PARAMETER_ANCHOR: &[u8] = b"JPattern2dGeomsFunction\0";
 /// Bytes from the end of [`PARAMETER_ANCHOR`] to the offset `E` of §8.1.
 const PARAMETER_BASE_AFTER_ANCHOR: usize = 84;
-/// The class of the pattern parameters of a layout sketch.
 const PATTERN_2D_CLASS: &str = "CLSID_JPattern2d";
-/// The classes of a layout sketch's profile.
 const PROFILE_CLASS: &str = "CLSID_JProfile";
 /// Bytes of one item of a pattern's copy list (§9.14) besides the identifier's
 /// decimal digits: the identifier, the byte `0x10` and a zero byte.
 const LIST_ITEM_FIXED: usize = 6;
-/// Bytes after the copy list.
 const LIST_TRAILER_LEN: usize = 12;
-/// Bytes between the list count and the first item.
 const LIST_GAP_LEN: usize = 1;
-/// The byte after each identifier in a copy list.
 const LIST_ITEM_MARK: u8 = 0x10;
 
 fn note(message: String) -> LossNote {
     SolidEdgeLossCode::AssemblyPatternUnread.note(message)
 }
 
-/// The items of the copy list that starts with the count at `at`, when they
-/// end where the trailer begins.
 fn copy_list_at(bytes: &[u8], at: usize) -> Option<Vec<u32>> {
     let items = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     let end = bytes.len().checked_sub(LIST_TRAILER_LEN)?;
     let mut next = at.checked_add(4)?.checked_add(LIST_GAP_LEN)?;
-    // An item takes at least 7 bytes.
     if items == 0 || items > end.checked_sub(next)? / (LIST_ITEM_FIXED + 1) {
         return None;
     }
@@ -98,8 +84,6 @@ fn copy_list_at(bytes: &[u8], at: usize) -> Option<Vec<u32>> {
     (next == end).then_some(ids)
 }
 
-/// The identifiers of the copies a pattern object lists, in stored order. The
-/// count is the one position from which the items run to the trailer.
 fn copy_list(bytes: &[u8]) -> Option<Vec<u32>> {
     let last = bytes
         .len()
@@ -118,27 +102,19 @@ fn copy_list(bytes: &[u8]) -> Option<Vec<u32>> {
 
 fn seed_selection(seed: &OccurrenceId) -> Result<OrderedSelection, String> {
     let pick = Picked {
-        target: PickTarget::Component,
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(seed.clone()),
-            configuration: None,
-        }]))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        context: Some(PickContext::Occurrence(OccurrencePath(vec![
+            PathStep::new(StepRef::Occurrence(seed.clone())),
+        ]))),
+        ..Picked::new(PickTarget::Component)
     };
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
+    Ok(Selection::new(
+        Anchor::Input,
+        Picks::Named(
             Members::new(vec![pick]).map_err(|_| "the seed selection is invalid".to_owned())?,
         ),
-        native: None,
-    })
+    ))
 }
 
-/// The profile of the layout sketch that holds the pattern-2d object `id`.
 fn layout_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u32> {
     cluster
         .objects()
@@ -149,7 +125,6 @@ fn layout_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u
         })
 }
 
-/// The offset `E` of the parameters of a layout's pattern-2d object.
 fn parameter_base(object: &Object<'_>) -> Result<usize, String> {
     object
         .bytes
@@ -178,8 +153,7 @@ fn pattern_layout(
 ) -> Result<PatternLayout, String> {
     let parameters = word(object, asm_pattern::LAYOUT, "layout")?;
     let parameters = cluster
-        .object(parameters)
-        .filter(|found| types.class_name(found.form, found.flags) == Some(PATTERN_2D_CLASS))
+        .object_of_class(types, parameters, PATTERN_2D_CLASS)
         .ok_or_else(|| format!("the layout object {parameters:#x} is not a {PATTERN_2D_CLASS}"))?;
     let profile = layout_profile(cluster, types, parameters.id)
         .ok_or_else(|| "no layout profile holds the pattern parameters".to_owned())?;
@@ -198,16 +172,10 @@ fn pattern_layout(
 /// One copy of a pattern's copy list (§9.14).
 struct ListedCopy {
     id: u32,
-    /// The occurrence the copy names and its instance index, or why the copy
-    /// does not read.
     read: Result<(u32, [u32; 2]), String>,
-    /// Whether the copy is an instance: the first copy of its index, where the
-    /// index is not the seed's.
     instance: bool,
 }
 
-/// The copies that `pattern` lists, in stored order. A circular pattern
-/// indexes its copies by the first index alone.
 fn listed_copies(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -230,8 +198,7 @@ fn read_copy(
     circular: bool,
 ) -> Result<(u32, [u32; 2]), String> {
     let copy = cluster
-        .object(id)
-        .filter(|found| types.class_name(found.form, found.flags) == Some(COPY_CLASS))
+        .object_of_class(types, id, COPY_CLASS)
         .ok_or_else(|| format!("the copy {id:#x} is not a {COPY_CLASS}"))?;
     let reference = word(&copy, asm_pattern_occurrence::REFERENCE, "reference")?;
     let first = word(&copy, asm_pattern_occurrence::FIRST_INDEX, "first index")?;
@@ -239,8 +206,6 @@ fn read_copy(
     Ok((reference, [first, if circular { 0 } else { second }]))
 }
 
-/// The coordinates of the instance index `[first, second]` in a pattern of one
-/// or two runs.
 fn coordinates([first, second]: [u32; 2], two_runs: bool) -> Result<Vec<i32>, String> {
     let mut coordinates =
         vec![i32::try_from(first).map_err(|_| "the first index is too large".to_owned())?];
@@ -253,7 +218,6 @@ fn coordinates([first, second]: [u32; 2], two_runs: bool) -> Result<Vec<i32>, St
     Ok(coordinates)
 }
 
-/// The component pattern of the pattern object `object`.
 fn read_pattern(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -325,85 +289,25 @@ fn read_pattern(
             continue;
         };
         instances.push(ComponentInstance {
-            index: InstanceIndex(coordinates),
             occurrences: vec![occurrence.clone()],
+            ..ComponentInstance::new(InstanceIndex(coordinates))
         });
     }
     Ok(Feature {
-        id: feature_id(object.id),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::ComponentPattern(Box::new(ComponentPattern {
-                seeds: seed_selection(seed)?,
-                layout,
-                instances,
-                native_options,
-                source_settings: NativeOptions::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         unstated,
-        native_ref: None,
+        ..Feature::new(
+            feature_id(object.id),
+            FeatureDefinition::new(FeatureOperation::ComponentPattern(Box::new(
+                ComponentPattern {
+                    instances,
+                    native_options,
+                    ..ComponentPattern::new(seed_selection(seed)?, layout)
+                },
+            ))),
+        )
     })
 }
 
-/// The role byte of a copy's reference (§9.2).
-const COPY_ROLE: u8 = 0x40;
-
-/// The reference objects that are not occurrences (§9.14): the references with
-/// the copy role that no copy object, the first of its index in its pattern,
-/// names.
-pub(super) fn stale_references(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
-    let mut live = BTreeSet::new();
-    let mut repeated = BTreeSet::new();
-    // False once a copy list or a listed copy does not read: a reference that
-    // no read copy names can then still be a copy's.
-    let mut complete = true;
-    for pattern in cluster
-        .objects()
-        .filter(|object| types.class_name(object.form, object.flags) == Some(PATTERN_CLASS))
-    {
-        let circular = matches!(
-            pattern_layout(cluster, types, &pattern),
-            Ok(PatternLayout::Circular(_))
-        );
-        let Some(copies) = listed_copies(cluster, types, &pattern, circular) else {
-            complete = false;
-            continue;
-        };
-        for copy in copies {
-            match copy.read {
-                Ok((reference, _)) if copy.instance => live.insert(reference),
-                Ok((reference, _)) => repeated.insert(reference),
-                Err(_) => {
-                    complete = false;
-                    false
-                }
-            };
-        }
-    }
-    cluster
-        .objects()
-        .filter(|object| {
-            types
-                .class_name(object.form, object.flags)
-                .is_some_and(|name| super::REFERENCE_CLASSES.contains(&name))
-                && object.bytes.get(assembly_reference::ROLE) == Some(&COPY_ROLE)
-                && !live.contains(&object.id)
-                && (complete || repeated.contains(&object.id))
-        })
-        .map(|object| object.id)
-        .collect()
-}
-
-/// State the patterns of the assembly on `root`. `occurrences` maps the
-/// object of each stated occurrence to its identity.
 pub(super) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -434,42 +338,12 @@ pub(super) fn project(
     if features.is_empty() {
         return;
     }
-    let id = ContainerId::from(cadmpeg_ir::ids::Identity::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+    super::push_timeline_container(
+        ir,
+        root,
         cadmpeg_ir::identity_key!("assembly-patterns"),
-    ));
-    ir.design.containers.push(Container::Ordered {
-        id: id.clone(),
-        name: None,
-        kind: OrderedKind::Timeline,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-        folders: Vec::new(),
-        rollback: None,
-        placement: None,
-    });
-    if let Some(scope) = ir
-        .design
-        .scopes
-        .iter_mut()
-        .find(|scope| &scope.definition == root)
-    {
-        scope.roots.push(id);
-    } else {
-        ir.design.scopes.push(DesignScope {
-            definition: root.clone(),
-            roots: vec![id],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: None,
-        });
-    }
-    ir.design.features.extend(features);
+        features,
+    );
 }
 
 #[cfg(test)]

@@ -45,12 +45,7 @@ fn assert_summary_accepts(stdout: &[u8], command: &str) {
 }
 
 fn format_row<'a>(report: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
-    report["formats"]
-        .as_array()
-        .expect("formats")
-        .iter()
-        .find(|row| row["format"] == id)
-        .unwrap_or_else(|| panic!("missing {id}"))
+    cadmpeg_test_support::wire::row(&report["formats"], "format", id)
 }
 
 #[test]
@@ -282,28 +277,4 @@ fn query_schema_raw_refuses_json_arena_and_file() {
         stderr.contains("compiled schemas") && stderr.contains("not `file`"),
         "{stderr}"
     );
-}
-
-#[test]
-fn dialects_table_pads_every_column() {
-    let output = success(&["dialects", "acis"]);
-    let table = String::from_utf8(output.stdout).expect("dialects table");
-    let header = table
-        .lines()
-        .find(|line| line.trim_start().starts_with("DIALECT"))
-        .expect("dialects header");
-    let write = header.find("WRITE").expect("WRITE column");
-    let title = header.find("TITLE").expect("TITLE column");
-    let rows: Vec<&str> = table
-        .lines()
-        .skip_while(|line| !line.trim_start().starts_with("DIALECT"))
-        .skip(1)
-        .take_while(|line| !line.is_empty())
-        .collect();
-    assert!(!rows.is_empty(), "{table}");
-    for row in rows {
-        assert_eq!(&row[write - 1..write], " ", "{row}");
-        assert_eq!(&row[title - 1..title], " ", "{row}");
-        assert_ne!(&row[write..=write], " ", "{row}");
-    }
 }

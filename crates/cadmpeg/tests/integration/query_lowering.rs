@@ -663,16 +663,7 @@ mod solidcraft_export {
     }
 
     fn parameter_id(ir: &CadIr, name: &str) -> ParameterId {
-        ir.design
-            .parameters
-            .iter()
-            .find(|parameter| {
-                parameter
-                    .name
-                    .as_ref()
-                    .is_some_and(|found| found.as_str() == name)
-            })
-            .unwrap()
+        cadmpeg_test_support::design::parameter_named(ir, name)
             .id
             .clone()
     }

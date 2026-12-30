@@ -10,8 +10,6 @@
     clippy::trivially_copy_pass_by_ref
 )]
 
-use crate::records::sketch_geometry::SketchCurveGeometry;
-use crate::records::sketch_relations::SketchRelationDefinition;
 use crate::test_support::native_fixture::{decode_full, f3d_native, update_f3d_native};
 use crate::test_support::round_trip::rewrite_and_decode_full;
 use crate::test_support::smbh_geometry_fixture::{
@@ -20,6 +18,8 @@ use crate::test_support::smbh_geometry_fixture::{
 use crate::test_support::zip_fixture::{
     f3d_with_smbh, f3d_with_smbh_and_protein, with_design_asset_base,
 };
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition;
 
 #[test]
 fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
@@ -43,12 +43,12 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
         .as_ref()
         .is_some_and(|design| design.id.offset > 0));
     recipe.record_index =
-        recipe
-            .record_index
-            .map(|index| crate::records::identity::RecordedValue {
+        recipe.record_index.map(
+            |index| cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: 777,
                 ..index
-            });
+            },
+        );
     recipe.design.as_mut().expect("recipe id").id.value = "333".into();
     let member = native
         .design_body_members
@@ -91,13 +91,15 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
             .expect("type GUID"),
     );
     let base_offset = object.base_type_guid.offset().expect("located base GUID");
-    object.set_base_type_guid(crate::records::entity_header::BaseTypeGuid::Guid {
-        value: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeef"
-            .to_owned()
-            .try_into()
-            .expect("base GUID"),
-        offset: base_offset,
-    });
+    object.set_base_type_guid(
+        cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
+            value: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeef"
+                .to_owned()
+                .try_into()
+                .expect("base GUID"),
+            offset: base_offset,
+        },
+    );
     object.set_version(9);
     let act_guid = native
         .act_guids
@@ -115,7 +117,7 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
     let act_root = &mut native.act_component_links[0];
     act_root.references.instance_root = 71;
     act_root.references.components_root = 72;
-    act_root.registry_flag = crate::records::act::ActRegistryFlag::Off;
+    act_root.registry_flag = cadmpeg_f3d_native::records::act::ActRegistryFlag::Off;
     act_root
         .try_set_strings("1_3".into(), "(Renamed)".into())
         .unwrap();
@@ -241,7 +243,7 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
         object
             .base_type_guid
             .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str),
+            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str),
         Some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeef")
     );
     assert_eq!(object.version, 9);
@@ -255,7 +257,7 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
     assert_eq!(act_root.references.components_root, 72);
     assert_eq!(
         act_root.registry_flag,
-        crate::records::act::ActRegistryFlag::Off
+        cadmpeg_f3d_native::records::act::ActRegistryFlag::Off
     );
     assert_eq!(act_root.layout().entity_id(), "1_3");
     assert_eq!(act_root.layout().display_name(), "(Renamed)");
@@ -323,7 +325,6 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
     );
 }
 
-/// A base name of a Design asset folder that a record id escapes.
 const ESCAPED_ASSET_BASE: &str = "Fusion Asset: 100%";
 
 #[test]
@@ -347,45 +348,6 @@ fn a_history_edit_is_written_to_a_brep_stream_whose_name_its_record_ids_escape()
 }
 
 #[test]
-fn history_records_are_restored_from_a_brep_stream_whose_name_their_ids_escape() {
-    let source = with_design_asset_base(
-        &f3d_with_smbh(&synthetic_geometry_with_history_smbh()),
-        ESCAPED_ASSET_BASE,
-    );
-    let decoded = decode_full(&source);
-    assert!(f3d_native(decoded.ir()).asm_histories[0].holds_state_headers_only());
-    let histories = crate::test_support::history::with_state_children(&source, decoded.ir());
-    assert!(!histories[0].holds_state_headers_only());
-}
-
-#[test]
-fn design_records_do_not_depend_on_the_name_of_the_asset_folder() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let renamed = with_design_asset_base(&source, ESCAPED_ASSET_BASE);
-    let [plain, escaped] = [&source, &renamed].map(|source| f3d_native(decode_full(source).ir()));
-    macro_rules! assert_same_count {
-        ($($arena:ident),+ $(,)?) => {
-            $(assert_eq!(
-                escaped.$arena.len(),
-                plain.$arena.len(),
-                stringify!($arena)
-            );
-            assert!(!plain.$arena.is_empty(), stringify!($arena));)+
-        };
-    }
-    assert_same_count!(
-        persistent_references,
-        construction_recipes,
-        design_body_members,
-        design_entity_headers,
-        design_types,
-        sketch_points,
-        sketch_curve_identities,
-        sketch_relations,
-    );
-}
-
-#[test]
 fn design_edits_are_written_to_a_stream_whose_name_its_record_ids_escape() {
     let source = with_design_asset_base(
         &f3d_with_smbh_and_protein(&synthetic_geometry_smbh()),
@@ -405,12 +367,12 @@ fn design_edits_are_written_to_a_stream_whose_name_its_record_ids_escape() {
         native.persistent_references[0].value = 9_001;
         let recipe = &mut native.construction_recipes[0];
         recipe.record_index =
-            recipe
-                .record_index
-                .map(|index| crate::records::identity::RecordedValue {
+            recipe.record_index.map(
+                |index| cadmpeg_f3d_native::records::identity::RecordedValue {
                     value: 777,
                     ..index
-                });
+                },
+            );
         native.design_body_members[0].flags = 7;
         native
             .design_entity_headers
@@ -464,4 +426,182 @@ fn design_edits_are_written_to_a_stream_whose_name_its_record_ids_escape() {
     };
     assert!((radius.get() - 35.0).abs() <= 1e-9);
     assert_eq!(native.sketch_relations[0].definition.state(), 0x40);
+}
+
+#[test]
+fn each_design_edit_family_round_trips_alone() {
+    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
+    let base = decode_full(&source);
+    let base_native = f3d_native(base.ir());
+    let families = [
+        "persistent_reference",
+        "construction_recipe",
+        "body_member",
+        "entity_header",
+        "design_type",
+        "sketch_point",
+        "sketch_curve",
+        "sketch_relation",
+    ];
+    for family in families {
+        let (mut edited, _, fidelity) = base.clone().into_parts();
+        update_f3d_native(&mut edited, |native| match family {
+            "persistent_reference" => native.persistent_references[0].value = 9_001,
+            "construction_recipe" => {
+                let recipe = &mut native.construction_recipes[0];
+                recipe.record_index = recipe.record_index.map(|index| {
+                    cadmpeg_f3d_native::records::identity::RecordedValue {
+                        value: 777,
+                        ..index
+                    }
+                });
+            }
+            "body_member" => native.design_body_members[0].flags = 7,
+            "entity_header" => {
+                native
+                    .design_entity_headers
+                    .iter_mut()
+                    .find_map(|header| header.sketch_references_mut())
+                    .expect("a sketch entity header")
+                    .record_reference = Some(585);
+            }
+            "design_type" => {
+                native
+                    .design_types
+                    .iter_mut()
+                    .find(|design_type| design_type.entities.values().copied().eq([33, 44]))
+                    .expect("the relation design type")
+                    .set_version(9);
+            }
+            "sketch_point" => {
+                let point = &mut native.sketch_points[0];
+                let mut coordinates = point.coordinates();
+                coordinates.u = 12.5;
+                point.try_set_coordinates(coordinates).unwrap();
+            }
+            "sketch_curve" => {
+                native.sketch_curve_identities[0].geometry = Some(
+                    SketchCurveGeometry::arc(
+                        cadmpeg_ir::math::Point3::new(10.0, 20.0, 0.0),
+                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                        35.0,
+                        0.25,
+                        2.75,
+                    )
+                    .expect("edited arc"),
+                );
+            }
+            "sketch_relation" => {
+                let relation = &mut native.sketch_relations[0];
+                relation.definition =
+                    SketchRelationDefinition::new(0x40, relation.definition.pattern().cloned())
+                        .expect("valid relation definition");
+            }
+            other => panic!("unexpected family {other}"),
+        });
+        let round_trip = rewrite_and_decode_full(&edited, &fidelity, family);
+        let native = f3d_native(round_trip.ir());
+        assert_eq!(
+            native.persistent_references[0].value,
+            if family == "persistent_reference" {
+                9_001
+            } else {
+                base_native.persistent_references[0].value
+            },
+            "{family}"
+        );
+        assert_eq!(
+            native.construction_recipes[0]
+                .record_index
+                .map(|index| index.value),
+            if family == "construction_recipe" {
+                Some(777)
+            } else {
+                base_native.construction_recipes[0]
+                    .record_index
+                    .map(|index| index.value)
+            },
+            "{family}"
+        );
+        assert_eq!(
+            native.design_body_members[0].flags,
+            if family == "body_member" {
+                7
+            } else {
+                base_native.design_body_members[0].flags
+            },
+            "{family}"
+        );
+        let header_ref = native
+            .design_entity_headers
+            .iter()
+            .find_map(|header| header.sketch_references())
+            .and_then(|list| list.record_reference);
+        let base_header_ref = base_native
+            .design_entity_headers
+            .iter()
+            .find_map(|header| header.sketch_references())
+            .and_then(|list| list.record_reference);
+        assert_eq!(
+            header_ref,
+            if family == "entity_header" {
+                Some(585)
+            } else {
+                base_header_ref
+            },
+            "{family}"
+        );
+        let type_version = native
+            .design_types
+            .iter()
+            .find(|design_type| design_type.entities.values().copied().eq([33, 44]))
+            .map(|design_type| design_type.version);
+        let base_type_version = base_native
+            .design_types
+            .iter()
+            .find(|design_type| design_type.entities.values().copied().eq([33, 44]))
+            .map(|design_type| design_type.version);
+        assert_eq!(
+            type_version,
+            if family == "design_type" {
+                Some(9)
+            } else {
+                base_type_version
+            },
+            "{family}"
+        );
+        let expected_u = if family == "sketch_point" {
+            12.5
+        } else {
+            base_native.sketch_points[0].coordinates().u
+        };
+        assert!(
+            (native.sketch_points[0].coordinates().u - expected_u).abs() <= 1e-9,
+            "{family}"
+        );
+        if family == "sketch_curve" {
+            let Some(SketchCurveGeometry::Arc { radius, .. }) =
+                &native.sketch_curve_identities[0].geometry
+            else {
+                panic!("the rewritten sketch curve is an arc");
+            };
+            assert!((radius.get() - 35.0).abs() <= 1e-9, "{family}");
+        } else {
+            assert_eq!(
+                native.sketch_curve_identities[0].geometry,
+                base_native.sketch_curve_identities[0].geometry,
+                "{family}"
+            );
+        }
+        assert_eq!(
+            native.sketch_relations[0].definition.state(),
+            if family == "sketch_relation" {
+                0x40
+            } else {
+                base_native.sketch_relations[0].definition.state()
+            },
+            "{family}"
+        );
+    }
 }

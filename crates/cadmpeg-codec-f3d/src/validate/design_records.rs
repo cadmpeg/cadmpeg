@@ -6,15 +6,14 @@ use super::{
     design_stream, design_stream_contains_entry, native_edge_recipe_faces, push_constant_finding,
     Ctx,
 };
-use crate::{ids, records};
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Validate ACT record identity, table/group joins, ordered registries, and the
-/// stored document-root discriminator.
 pub(super) fn validate_act(
     ctx: &Ctx<'_, '_>,
     findings: &mut Vec<Finding>,
@@ -127,12 +126,7 @@ pub(super) fn validate_act(
     }
 
     if ctx.ir.fragment {
-        findings.push(Finding {
- rule: cadmpeg_ir::rule_name!("f3d/design_records.skipped-f3d-act-document-root-f3d"),
-            check: Check::FragmentSkipped, severity: Severity::Info, entity: None,
-            related: Vec::new(),
-            message: "skipped f3d.act_document_root and f3d.act_ordinal_coverage: complete ACT stream required".into(),
-        });
+        findings.push(Finding::new(Check::FragmentSkipped, cadmpeg_ir::rule_name!("f3d/design_records.skipped-f3d-act-document-root-f3d"), Severity::Info, "skipped f3d.act_document_root and f3d.act_ordinal_coverage: complete ACT stream required".into()));
         return Ok(());
     }
     for (witness, count) in root_counts.into_values() {
@@ -185,7 +179,6 @@ pub(super) fn validate_act(
     Ok(())
 }
 
-/// Validate entry names and authored table order in each member document.
 pub(super) fn validate_configurations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let mut entry_names = HashSet::new();
     let mut authored_tables = HashSet::new();
@@ -216,11 +209,6 @@ pub(super) fn validate_configurations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Find
     }
 }
 
-/// Report a contained design-intent failure beside features or sketches of the
-/// same document. A failure record turns off the checks that resolve design
-/// intent, so it must not sit beside the records those checks read. An F3Z
-/// member's failure is scoped to its occurrence; the other documents of the
-/// archive keep their design records.
 pub(super) fn validate_design_intent_failures(ctx: &Ctx, findings: &mut Vec<Finding>) {
     for failure in &ctx.native.design_intent_failures {
         let beside_design = ctx
@@ -243,7 +231,7 @@ pub(super) fn validate_design_intent_failures(ctx: &Ctx, findings: &mut Vec<Find
                     .iter()
                     .map(|sketch| sketch.id.as_str()),
             )
-            .any(|id| crate::ids::same_native_occurrence(id, &failure.id));
+            .any(|id| cadmpeg_f3d_native::ids::same_native_occurrence(id, &failure.id));
         if beside_design {
             push_constant_finding(
                 findings,
@@ -255,18 +243,18 @@ pub(super) fn validate_design_intent_failures(ctx: &Ctx, findings: &mut Vec<Find
     }
 }
 
-/// Validate authored Design timeline order and its exact type and scope joins.
-/// Scope history order is checked only in a document that holds the ASM
-/// histories qualifying each history state.
+/// Scope order and scope history order are checked only in a document that
+/// holds design intent: a decode that stops before it can store scopes without
+/// the timeline that orders them.
 pub(super) fn validate_feature_timelines(
     ctx: &Ctx,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let native = ctx.native;
-    let mut type_ordinals = HashMap::<&str, u32>::new();
+    let mut type_ordinals = HashMap::<&str, usize>::new();
     let mut timeline_ordinals = HashMap::<&str, u32>::new();
-    let mut entity_type_counts = HashMap::<(&str, u64), usize>::new();
-    let mut expected = BTreeMap::<(&str, u64), (String, u32, bool, &str)>::new();
+    let mut typed_entities = HashMap::<(&str, u64), Option<()>>::new();
+    let mut expected = BTreeMap::<(&str, u64), (Option<DesignClassTag>, u32, &str)>::new();
     let mut design_types = native.design_types.iter().collect::<Vec<_>>();
     design_types.sort_by(|left, right| {
         (
@@ -287,41 +275,26 @@ pub(super) fn validate_feature_timelines(
         };
 
         let type_ordinal = type_ordinals.entry(meta_stream).or_default();
-        let class_tag = type_ordinal.checked_add(256).map(|tag| tag.to_string());
+        let class_tag = cadmpeg_f3d_native::records::references::row_tag(*type_ordinal);
         *type_ordinal = type_ordinal.checked_add(1).ok_or_else(|| {
             CodecError::Malformed("F3D feature timeline type ordinal overflows".into())
         })?;
         for entity_id in design_type.entities.values() {
-            *entity_type_counts.entry((segment, *entity_id)).or_default() += 1;
+            cadmpeg_core::decode::insert_unique(&mut typed_entities, (segment, *entity_id), ());
         }
-        if !design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID)
-        {
+        if !design_type.is_type(crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID) {
             continue;
         }
 
         let source_ordinal = timeline_ordinals.entry(segment).or_default();
         for entity_id in design_type.entities.values() {
-            let valid_type =
+            let class_tag = class_tag.clone().filter(|_| {
                 crate::design::decode::meta::is_supported_feature_timeline_type(design_type)
-                    && class_tag.as_ref().is_some_and(|tag| {
-                        records::references::DesignClassTag::try_from(tag.clone()).is_ok()
-                    });
-            let Some(class_tag) = class_tag.clone() else {
-                continue;
-            };
-
+            });
             if expected
                 .insert(
                     (segment, *entity_id),
-                    (
-                        class_tag,
-                        *source_ordinal,
-                        valid_type,
-                        design_type.id().as_str(),
-                    ),
+                    (class_tag, *source_ordinal, design_type.id().as_str()),
                 )
                 .is_some()
             {
@@ -348,18 +321,17 @@ pub(super) fn validate_feature_timelines(
         let segment = timeline.segment();
         let expected_type = expected.get(&(segment, timeline.record_index.get()));
         let unique_record = actual_records.insert((segment, timeline.record_index.get()));
-        let record_valid =
-            expected_type.is_some_and(|(class_tag, source_ordinal, valid_type, _)| {
-                *valid_type
-                    && timeline.class_tag.as_str() == class_tag
-                    && timeline.source_ordinal == *source_ordinal
-            }) && entity_type_counts.get(&(segment, timeline.record_index.get())) == Some(&1)
-                && entity_type_counts.get(&(segment, timeline.context_record_index.get()))
-                    == Some(&1)
-                && unique_record;
+        let record_valid = expected_type.is_some_and(|(class_tag, source_ordinal, _)| {
+            class_tag.as_ref() == Some(&timeline.class_tag)
+                && timeline.source_ordinal == *source_ordinal
+        }) && typed_entities.get(&(segment, timeline.record_index.get()))
+            == Some(&Some(()))
+            && typed_entities.get(&(segment, timeline.context_record_index.get()))
+                == Some(&Some(()))
+            && unique_record;
         let mut items_valid = true;
         for item in timeline.frame().items().iter().map(|item| item.value) {
-            items_valid &= entity_type_counts.get(&(segment, item)) == Some(&1)
+            items_valid &= typed_entities.get(&(segment, item)) == Some(&Some(()))
                 && item_records.insert((segment, item));
         }
         if !record_valid || !items_valid {
@@ -371,7 +343,7 @@ pub(super) fn validate_feature_timelines(
             );
         }
     }
-    for ((segment, entity_id), (_, _, _, type_id)) in &expected {
+    for ((segment, entity_id), (_, _, type_id)) in &expected {
         if !actual_records.contains(&(*segment, *entity_id)) {
             push_constant_finding(
                 findings,
@@ -382,6 +354,9 @@ pub(super) fn validate_feature_timelines(
         }
     }
 
+    if !ctx.holds_design_intent() {
+        return Ok(());
+    }
     let mut scope_positions = HashMap::<&str, u64>::new();
     match crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
         &native.design_parameter_scopes,
@@ -397,7 +372,7 @@ pub(super) fn validate_feature_timelines(
                 scope_positions.insert(scope.id.as_str(), *position);
             }
         }
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(_) => {
             let entity = native
                 .design_parameter_scopes
@@ -412,9 +387,6 @@ pub(super) fn validate_feature_timelines(
         }
     }
 
-    if !ctx.holds_design_intent() {
-        return Ok(());
-    }
     let scope_history = crate::history::scope_graph::ScopeHistoryGraph::new(
         &native.design_parameter_scopes,
         &native.design_body_bindings,
@@ -424,6 +396,17 @@ pub(super) fn validate_feature_timelines(
         &native.asm_histories,
         &native.design_feature_timelines,
     );
+    let leaders = crate::design::features::ordinals(
+        &native.design_parameter_scopes,
+        &native.design_feature_timelines,
+    )
+    .leaders;
+    let item_of = |scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope| {
+        leaders
+            .get(&(design_stream(&scope.id), scope.record_index))
+            .copied()
+            .unwrap_or(scope.record_index)
+    };
     for scope in &native.design_parameter_scopes {
         let Some(position) = scope_positions.get(scope.id.as_str()).copied() else {
             continue;
@@ -435,6 +418,9 @@ pub(super) fn validate_feature_timelines(
                 if scope_positions
                     .get(predecessor.id.as_str())
                     .is_some_and(|predecessor| *predecessor >= position)
+                    && (item_of(predecessor) != item_of(scope)
+                        || design_stream(&predecessor.id) != design_stream(&scope.id)
+                        || predecessor.id == scope.id)
                 {
                     push_constant_finding(
                         findings,
@@ -444,13 +430,15 @@ pub(super) fn validate_feature_timelines(
                     );
                 }
             }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => push_constant_finding(
-                findings,
-                Check::NativeLinks,
-                "Fusion Design scope history-state dependency is cyclic",
-                Some(scope.id.clone()),
-            ),
+            Err(error) => return Err(error),
+            Ok(crate::history::scope_graph::ScopeHistoryPredecessor::Cyclic) => {
+                push_constant_finding(
+                    findings,
+                    Check::NativeLinks,
+                    "Fusion Design scope history-state dependency is cyclic",
+                    Some(scope.id.clone()),
+                );
+            }
             Ok(
                 crate::history::scope_graph::ScopeHistoryPredecessor::None
                 | crate::history::scope_graph::ScopeHistoryPredecessor::Ambiguous,
@@ -460,8 +448,6 @@ pub(super) fn validate_feature_timelines(
     Ok(())
 }
 
-/// Validate complete `Base Mesh Feature` record graphs and their neutral links.
-/// The neutral feature link is checked only in a document that holds features.
 pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let mut feature_ids = HashSet::new();
     let mut scope_records = HashSet::new();
@@ -496,10 +482,12 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
         let stream = design_stream(&feature.id);
         let mut valid = feature_ids.insert(feature.id.as_str())
             && collection_records.insert((stream, feature.collection().record().record_index()))
-            && texture_table_records
-                .insert((stream, feature.texture_table.record().record_index()))
-            && collection_owner_records
-                .insert((stream, feature.collection_owner.record().record_index()));
+            && feature.texture_table.as_ref().is_none_or(|table| {
+                texture_table_records.insert((stream, table.record().record_index()))
+            })
+            && feature.collection_owner.as_ref().is_none_or(|owner| {
+                collection_owner_records.insert((stream, owner.record().record_index()))
+            });
         for mesh_scope in feature.scopes() {
             let scope = ctx
                 .scopes_by_index
@@ -512,13 +500,17 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
                     == Some(mesh_scope.base_record().byte_offset())
                 && scope.is_some_and(|scope| {
                     scope.kind()
-                        == crate::records::feature::scope::DesignFeatureKind::BaseMeshFeature
+                        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BaseMeshFeature
                         && scope.byte_offset() == mesh_scope.record().byte_offset()
                         && scope.paired_byte_offset() == mesh_scope.base_record().byte_offset()
                 });
         }
 
-        let mut resources = feature.texture_table.resources().iter().collect::<Vec<_>>();
+        let mut resources = feature
+            .texture_table
+            .iter()
+            .flat_map(cadmpeg_f3d_native::records::mesh::DesignMeshTextureTable::resources)
+            .collect::<Vec<_>>();
         resources.sort_by_key(|left| left.filename_ordinal);
         let mut resources_valid = true;
         for resource in &resources {
@@ -591,8 +583,6 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Validate that each mesh of a Design stream has one `Mesh` scope of its
-/// stream and one tessellation.
 pub(super) fn validate_inline_meshes(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let tessellations = ctx
         .ir
@@ -626,7 +616,6 @@ pub(super) fn validate_inline_meshes(ctx: &Ctx<'_, '_>, findings: &mut Vec<Findi
     }
 }
 
-/// Validate the ordered Design body-map binding entries and their pair runs.
 pub(super) fn validate_body_bindings(
     ctx: &Ctx<'_, '_>,
     findings: &mut Vec<Finding>,
@@ -651,10 +640,7 @@ pub(super) fn validate_body_bindings(
                 ids::same_native_occurrence(key.source_namespace.as_str(), binding.id())
             });
         if source_outside_fragment {
-            findings.push(Finding {
- rule: cadmpeg_ir::rule_name!("f3d/design_records.skipped-f3d-body-binding-source-resolution"), check: Check::FragmentSkipped, severity: Severity::Info,
-                entity: Some(binding.id().to_owned()), related: Vec::new(),
-                message: "skipped f3d.body_binding_source_resolution: source BREP keys are outside this fragment".into() });
+            findings.push(Finding { entity: Some(binding.id().to_owned()), ..Finding::new(Check::FragmentSkipped, cadmpeg_ir::rule_name!("f3d/design_records.skipped-f3d-body-binding-source-resolution"), Severity::Info, "skipped f3d.body_binding_source_resolution: source BREP keys are outside this fragment".into()) });
         }
         let resolved_valid = if source_outside_fragment {
             true
@@ -671,15 +657,13 @@ pub(super) fn validate_body_bindings(
                         key.source_brep.is_none()
                     }
             });
-            match crate::brep::resolve_map_selector(
+            crate::brep::resolve_map_selector(
                 source_keys,
                 binding.asm_body_key,
                 binding.selector_ordinal,
-            ) {
-                Ok(Some(resolved)) => resolved == body,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Ok(None) | Err(_) => false,
-            }
+            )
+            .map(|found| found.value)
+                == Some(body)
         } else {
             true
         };
@@ -724,7 +708,6 @@ pub(super) fn validate_body_bindings(
     Ok(())
 }
 
-/// Validate each Design body-bounds repeated record frame.
 pub(super) fn validate_body_bounds(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let mut bounded_bodies = HashSet::new();

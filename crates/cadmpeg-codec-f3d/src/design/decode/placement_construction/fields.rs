@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read bounded versioned placement members before their base level.
 
-use crate::bytes::{take_matrix_rows, take_reference};
-use crate::records::identity::Located;
-use crate::records::placement_construction::{
+use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{take_matrix_rows, take_reference};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::placement_construction::{
     PlacementFields, PlacementReference, PlacementReferenceList,
 };
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::scalar::FiniteReal;
 
 #[derive(Clone, Copy)]
@@ -20,44 +20,31 @@ pub(super) struct ReferenceListSpan<'a> {
 type BorrowedFields<'a> = PlacementFields<Located<&'a [u8]>, ReferenceListSpan<'a>>;
 
 fn byte(view: &mut View<'_>) -> Option<Located<u8>> {
-    let offset = u64_from_index(view.position());
-    Some(Located {
-        offset,
-        value: view.u8()?,
-    })
+    Located::read(view, View::u8)
 }
 fn word(view: &mut View<'_>) -> Option<Located<u32>> {
-    let offset = u64_from_index(view.position());
-    Some(Located {
-        offset,
-        value: view.u32_le()?,
-    })
+    Located::read(view, View::u32_le)
+}
+fn finite(view: &mut View<'_>) -> Option<FiniteReal> {
+    FiniteReal::new(view.f64_le()?)
 }
 fn real(view: &mut View<'_>) -> Option<Located<FiniteReal>> {
-    let offset = u64_from_index(view.position());
-    Some(Located {
-        offset,
-        value: FiniteReal::new(view.f64_le()?)?,
-    })
+    Located::read(view, finite)
 }
 fn reals<const N: usize>(view: &mut View<'_>) -> Option<Located<[FiniteReal; N]>> {
-    let offset = u64_from_index(view.position());
-    let mut values = [FiniteReal::ZERO; N];
-    for value in &mut values {
-        *value = FiniteReal::new(view.f64_le()?)?;
-    }
-    Some(Located {
-        offset,
-        value: values,
+    Located::read(view, |view| {
+        let mut values = [FiniteReal::ZERO; N];
+        for value in &mut values {
+            *value = finite(view)?;
+        }
+        Some(values)
     })
 }
 fn reference<'a>(view: &mut View<'a>) -> Option<Located<&'a [u8]>> {
-    let offset = u64_from_index(view.position());
-    let mut cursor = 0;
-    take_reference(view.unread(), &mut cursor)?;
-    Some(Located {
-        offset,
-        value: view.take(cursor)?,
+    Located::read(view, |view| {
+        let mut cursor = 0;
+        take_reference(view.unread(), &mut cursor)?;
+        view.take(cursor)
     })
 }
 fn references<'a>(view: &mut View<'a>) -> Option<ReferenceListSpan<'a>> {
@@ -73,11 +60,7 @@ fn references<'a>(view: &mut View<'a>) -> Option<ReferenceListSpan<'a>> {
     })
 }
 fn matrix(view: &mut View<'_>) -> Option<Located<SketchPlacementMatrix>> {
-    let offset = u64_from_index(view.position());
-    Some(Located {
-        offset,
-        value: take_matrix_rows(view)?.try_into().ok()?,
-    })
+    Located::read(view, |view| take_matrix_rows(view)?.try_into().ok())
 }
 
 pub(super) fn scan(
@@ -90,14 +73,10 @@ pub(super) fn scan(
     } else {
         None
     };
-    let align_up_direction = if version >= 4 {
-        Some(reals(&mut view)?)
-    } else {
-        None
-    };
-    if align_up_direction.as_ref().is_some_and(|value| {
-        !crate::records::placement_construction::valid_align_up_direction(&value.value)
-    }) {
+    let align_up_direction = reals(&mut view)?;
+    if !cadmpeg_f3d_native::records::placement_construction::valid_align_up_direction(
+        &align_up_direction.value,
+    ) {
         return None;
     }
     let arc_length_for_periodic_face = if (11..16).contains(&version) {
@@ -167,16 +146,7 @@ pub(super) fn scan(
     } else {
         None
     };
-    let pick_point_parameter = if version == 2 {
-        Some(real(&mut view)?)
-    } else {
-        None
-    };
-    let pick_point = if version >= 1 {
-        Some(reals(&mut view)?)
-    } else {
-        None
-    };
+    let pick_point = reals(&mut view)?;
     let edge_references = if version >= 5 {
         Some(references(&mut view)?)
     } else {
@@ -210,7 +180,7 @@ pub(super) fn scan(
             identity,
             matrix,
             old_rotation,
-            pick_point_parameter,
+            pick_point_parameter: (),
             pick_point,
             edge_references,
             origin,
@@ -295,7 +265,7 @@ pub(super) fn retain(
         identity: value.identity,
         matrix: value.matrix,
         old_rotation: value.old_rotation,
-        pick_point_parameter: value.pick_point_parameter,
+        pick_point_parameter: (),
         pick_point: value.pick_point,
         edge_references: value
             .edge_references

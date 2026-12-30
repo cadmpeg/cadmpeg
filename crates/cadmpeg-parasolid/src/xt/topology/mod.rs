@@ -14,22 +14,22 @@
 #![deny(clippy::disallowed_methods)]
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
+use cadmpeg_ir::ids::{BodyId, CurveId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, SumSquaresUnitVector3, UnitVector3};
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::SumSquaresUnitVector3;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::pointer;
+use crate::precision::MM_PER_METRE;
 use crate::xmt::{NonNullXmt, XmtTarget};
 use crate::xt::framing::{
     first_schema_declaration, fixed_record_boundary, fixed_record_frames, read_sequence_at,
     read_xmt, scanned_record_end, skip_sequence_at,
 };
-use crate::xt::grouping::group_pairs;
 use crate::xt::identity::XtIdScope;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::record::FixedLayout;
@@ -55,11 +55,8 @@ use trimmed_curve_state::TrimmedCurveState;
 /// A supported fixed-record node with its XMT identifier and source offset.
 #[derive(Debug, Clone)]
 pub struct Node {
-    /// Parasolid node type.
     kind: NodeKind,
-    /// Stream-scoped XMT identifier.
     xmt: NonNullXmt,
-    /// Checked source span in the inflated stream.
     pos: usize,
     end: usize,
     shift: usize,
@@ -71,19 +68,13 @@ pub struct Node {
 pub struct FaceFields {
     /// Attribute-list reference.
     pub attributes: Option<XmtTarget>,
-    /// Face tolerance in Parasolid metres.
     tolerance: FiniteReal,
-    /// Next face in the owning shell, or the null reference.
     next_face: Option<XmtTarget>,
-    /// First loop reference.
     pub(crate) loop_xmt: Option<XmtTarget>,
     /// Owning shell reference.
     pub shell: Option<XmtTarget>,
-    /// Surface-carrier reference.
     pub(crate) surface: Option<XmtTarget>,
-    /// Decoded orientation: reversed for `-`, forward for any other byte.
     pub(crate) sense: Sense,
-    /// Whether the sense byte is `+` or `-`.
     pub(crate) sense_stated: bool,
 }
 
@@ -92,20 +83,14 @@ pub struct FaceFields {
 pub struct EdgeFields {
     /// Attribute-list reference.
     pub attributes: Option<XmtTarget>,
-    /// Edge tolerance in Parasolid metres.
     tolerance: FiniteReal,
-    /// First fin reference.
     pub(crate) fin: Option<XmtTarget>,
-    /// Curve-carrier reference.
     pub(crate) curve: Option<XmtTarget>,
 }
 
-/// Exact topology witnesses carried by the unique edge using one curve.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CurveEdgeWitness {
-    /// Ordered model-space edge endpoints in millimetres.
     pub(crate) endpoints: [FinitePoint3; 2],
-    /// Serialized edge tolerance in Parasolid metres.
     tolerance: FiniteReal,
 }
 
@@ -116,17 +101,11 @@ pub struct ShellFields {
     pub attributes: Option<XmtTarget>,
     /// Owning body.
     pub body: Option<XmtTarget>,
-    /// Next shell in the owning region.
     next_shell: Option<XmtTarget>,
-    /// First face in the shell.
     first_face: Option<XmtTarget>,
-    /// First fixed shell sentinel.
     sentinel_0: Option<XmtTarget>,
-    /// Second fixed shell sentinel.
     sentinel_1: Option<XmtTarget>,
-    /// Owning region.
     pub(crate) region: Option<XmtTarget>,
-    /// Face ownership anchor, or null when ownership uses the FACE chain.
     last_face: Option<XmtTarget>,
 }
 
@@ -135,15 +114,12 @@ pub struct ShellFields {
 pub struct LoopFields {
     /// Attribute-list reference.
     pub attributes: Option<XmtTarget>,
-    /// First fin in the loop.
     fin: Option<XmtTarget>,
     /// Owning face.
     pub face: Option<XmtTarget>,
-    /// Next loop owned by the same face, or the null reference.
     next_loop: Option<XmtTarget>,
 }
 
-/// The most references a BODY record's schema places before `res_size`.
 const BODY_LEADING_REFERENCES_MAX: usize = 32;
 
 /// The references of a vertex-loop FIN.
@@ -162,22 +138,24 @@ pub struct FinFields {
     pub attributes: Option<XmtTarget>,
     /// Owning loop.
     pub loop_xmt: Option<XmtTarget>,
-    /// Forward fin in the ring.
     pub(crate) forward: Option<XmtTarget>,
-    /// Backward fin in the ring.
     pub(crate) backward: Option<XmtTarget>,
     /// Vertex at this fin.
     pub vertex: Option<XmtTarget>,
     /// Edge carried by this fin.
     pub edge: Option<XmtTarget>,
-    /// Partner fin on the opposite side of the edge.
     pub(crate) other: Option<XmtTarget>,
-    /// Curve carried by this fin.
     pub(crate) curve_xmt: Option<XmtTarget>,
-    /// Next fin in the fin ring of the vertex at this fin.
     pub(crate) next_at_vertex: Option<XmtTarget>,
-    /// Decoded orientation.
     pub(crate) sense: Sense,
+}
+
+impl FinFields {
+    pub(crate) fn opening_fin(&self) -> Option<XmtTarget> {
+        self.other
+            .filter(|target| u32::from(*target) > 1)
+            .or(self.backward)
+    }
 }
 
 /// The host reading of a LOOP whose FINs all state a forward link but whose
@@ -253,8 +231,6 @@ pub enum FaceLoopFailure {
 }
 
 impl FaceLoopFailure {
-    /// The LOOP whose own ring fails, when the failure is confined to one
-    /// LOOP of an intact loop chain.
     #[must_use]
     pub(crate) const fn ring_loop(&self) -> Option<u32> {
         match self {
@@ -317,37 +293,30 @@ impl std::fmt::Display for FaceLoopFailure {
 pub struct VertexFields {
     /// Attribute-list reference.
     pub attributes: Option<XmtTarget>,
-    /// First fin of the vertex's fin ring.
     pub(crate) fin: Option<XmtTarget>,
-    /// Referenced point record.
     pub(crate) point: Option<XmtTarget>,
-    /// Vertex tolerance in Parasolid metres.
     tolerance: FiniteReal,
 }
 
 impl FaceFields {
-    /// The face tolerance in Parasolid metres.
     pub(crate) fn tolerance(self) -> f64 {
         self.tolerance.get()
     }
 }
 
 impl EdgeFields {
-    /// The edge tolerance in Parasolid metres.
     pub(crate) fn tolerance(self) -> f64 {
         self.tolerance.get()
     }
 }
 
 impl CurveEdgeWitness {
-    /// The serialized edge tolerance in Parasolid metres.
     pub(crate) fn tolerance(self) -> f64 {
         self.tolerance.get()
     }
 }
 
 impl VertexFields {
-    /// The vertex tolerance in Parasolid metres.
     pub(crate) fn tolerance(self) -> f64 {
         self.tolerance.get()
     }
@@ -387,6 +356,7 @@ impl Node {
                 | NodeKind::Edge
                 | NodeKind::Vertex
                 | NodeKind::Region
+                | NodeKind::Point
         )
         .then(|| self.u32_at(4))
         .flatten()
@@ -404,11 +374,14 @@ impl Node {
                 .checked_add(8)?
                 .checked_add(self.shift)
                 .filter(|at| *at < self.end),
-            NodeKind::Fin => self
-                .pos
-                .checked_add(4)?
-                .checked_add(self.shift)
-                .filter(|at| *at < self.end),
+            NodeKind::Fin => {
+                let mut at = 4 + self.shift;
+                skip_sequence_at(&self.bytes, &mut at, 9)?;
+                self.pos
+                    .checked_add(4)?
+                    .checked_add(self.shift)
+                    .filter(|offset| *offset < self.end)
+            }
             _ => None,
         }
     }
@@ -430,7 +403,6 @@ impl Node {
         Some((sense, at + 1))
     }
 
-    /// Decode adjacent references at the start of a compact geometry payload.
     pub(crate) fn compact_tail_references<const N: usize>(&self) -> Option<[u32; N]> {
         let mut at = self.common_header()?.1;
         read_sequence_at::<N>(&self.bytes, &mut at)
@@ -453,40 +425,63 @@ impl Node {
 
     /// Decode FACE fields while accumulating every preceding large-index shift.
     pub fn face_fields(&self) -> Option<FaceFields> {
-        (self.kind == NodeKind::Face).then_some(())?;
-        let mut at = 8 + self.shift;
-        let attributes = pointer::read_at(&self.bytes, &mut at)?;
-        let tolerance = FiniteReal::new(View::f64_be_at(&self.bytes, at)?)?;
-        at += 8;
-        let refs = read_sequence_at::<5>(&self.bytes, &mut at)?;
-        let marker = *self.bytes.get(at)?;
+        let mut cursor = self.body_cursor(NodeKind::Face)?;
+        let [attributes] = cursor.targets::<1>()?;
+        let tolerance = cursor.real()?;
+        let refs = cursor.targets::<5>()?;
+        let marker = *cursor.bytes.get(cursor.at)?;
         let sense = if marker == b'-' {
             Sense::Reversed
         } else {
             Sense::Forward
         };
         Some(FaceFields {
-            attributes: XmtTarget::from_wire(attributes),
+            attributes,
             tolerance,
-            next_face: XmtTarget::from_wire(refs[0]),
-            loop_xmt: XmtTarget::from_wire(refs[2]),
-            shell: XmtTarget::from_wire(refs[3]),
-            surface: XmtTarget::from_wire(refs[4]),
+            next_face: refs[0],
+            loop_xmt: refs[2],
+            shell: refs[3],
+            surface: refs[4],
             sense,
             sense_stated: matches!(marker, b'+' | b'-'),
         })
     }
+}
 
-    /// The `res_linear` (metres) and `body_type` byte of a BODY record read
-    /// from its fixed fields: some leading references, `res_size`,
-    /// `res_linear`, three references, the byte `1`, the owner reference, the
-    /// body type (`1`, `2`, `3`, or `6`), the state byte, and seven topology
-    /// references. The count of leading references varies with the schema, so
-    /// the reading is the one count whose `res_size` lies in `[1, 1e6]` and
-    /// whose `res_linear` lies in `(0, 1e-2]`, where exactly one count does.
-    ///
-    /// `stream` holds the record at the node's position: the node keeps only
-    /// the fixed prefix that its layout frames.
+pub(super) fn body_resolution_plausible(size: f64, linear: f64) -> bool {
+    (1.0..=1.0e6).contains(&size) && linear > 0.0 && linear <= 1.0e-2
+}
+
+struct BodyCursor<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl BodyCursor<'_> {
+    fn targets<const N: usize>(&mut self) -> Option<[Option<XmtTarget>; N]> {
+        read_sequence_at::<N>(self.bytes, &mut self.at).map(|refs| refs.map(XmtTarget::from_wire))
+    }
+
+    fn real(&mut self) -> Option<FiniteReal> {
+        let value = FiniteReal::new(View::f64_be_at(self.bytes, self.at)?)?;
+        self.at += 8;
+        Some(value)
+    }
+}
+
+impl Node {
+    fn body_cursor(&self, kind: NodeKind) -> Option<BodyCursor<'_>> {
+        (self.kind == kind).then_some(BodyCursor {
+            bytes: &self.bytes,
+            at: 8 + self.shift,
+        })
+    }
+
+    fn analytic_payload_shift(&self, kinds: &[NodeKind]) -> Option<usize> {
+        kinds.contains(&self.kind).then_some(())?;
+        self.common_header()?.1.checked_sub(19)
+    }
+
     pub(crate) fn fixed_body_resolution(&self, stream: &[u8]) -> Option<(f64, u8)> {
         (self.kind == NodeKind::Body).then_some(())?;
         let bytes = stream.get(self.pos..)?;
@@ -504,8 +499,7 @@ impl Node {
             matches!(body_type, 1 | 2 | 3 | 6).then_some(())?;
             at += 2;
             skip_sequence_at(bytes, &mut at, 7)?;
-            ((1.0..=1.0e6).contains(&size) && linear > 0.0 && linear <= 1.0e-2)
-                .then_some((linear, body_type))
+            body_resolution_plausible(size, linear).then_some((linear, body_type))
         };
         let mut readings = (0..=BODY_LEADING_REFERENCES_MAX).filter_map(read);
         let reading = readings.next()?;
@@ -514,56 +508,47 @@ impl Node {
 
     /// Decode EDGE fields while accumulating every preceding large-index shift.
     pub fn edge_fields(&self) -> Option<EdgeFields> {
-        (self.kind == NodeKind::Edge).then_some(())?;
-        let mut at = 8 + self.shift;
-        let attributes = pointer::read_at(&self.bytes, &mut at)?;
-        let tolerance = FiniteReal::new(View::f64_be_at(&self.bytes, at)?)?;
-        at += 8;
-        let refs = read_sequence_at::<7>(&self.bytes, &mut at)?;
+        let mut cursor = self.body_cursor(NodeKind::Edge)?;
+        let [attributes] = cursor.targets::<1>()?;
+        let tolerance = cursor.real()?;
+        let refs = cursor.targets::<7>()?;
         Some(EdgeFields {
-            attributes: XmtTarget::from_wire(attributes),
+            attributes,
             tolerance,
-            fin: XmtTarget::from_wire(refs[0]),
-            curve: XmtTarget::from_wire(refs[3]),
+            fin: refs[0],
+            curve: refs[3],
         })
     }
 
     /// Decode SHELL references with cumulative large-index shifts.
     pub fn shell_fields(&self) -> Option<ShellFields> {
-        (self.kind == NodeKind::Shell).then_some(())?;
-        let mut at = 8 + self.shift;
-        let refs = read_sequence_at::<8>(&self.bytes, &mut at)?;
+        let refs = self.body_cursor(NodeKind::Shell)?.targets::<8>()?;
         Some(ShellFields {
-            attributes: XmtTarget::from_wire(refs[0]),
-            body: XmtTarget::from_wire(refs[1]),
-            next_shell: XmtTarget::from_wire(refs[2]),
-            first_face: XmtTarget::from_wire(refs[3]),
-            sentinel_0: XmtTarget::from_wire(refs[4]),
-            sentinel_1: XmtTarget::from_wire(refs[5]),
-            region: XmtTarget::from_wire(refs[6]),
-            last_face: XmtTarget::from_wire(refs[7]),
+            attributes: refs[0],
+            body: refs[1],
+            next_shell: refs[2],
+            first_face: refs[3],
+            sentinel_0: refs[4],
+            sentinel_1: refs[5],
+            region: refs[6],
+            last_face: refs[7],
         })
     }
 
     /// Decode LOOP references with cumulative large-index shifts.
     pub fn loop_fields(&self) -> Option<LoopFields> {
-        (self.kind == NodeKind::Loop).then_some(())?;
-        let mut at = 8 + self.shift;
-        let refs = read_sequence_at::<4>(&self.bytes, &mut at)?;
+        let refs = self.body_cursor(NodeKind::Loop)?.targets::<4>()?;
         Some(LoopFields {
-            attributes: XmtTarget::from_wire(refs[0]),
-            fin: XmtTarget::from_wire(refs[1]),
-            face: XmtTarget::from_wire(refs[2]),
-            next_loop: XmtTarget::from_wire(refs[3]),
+            attributes: refs[0],
+            fin: refs[1],
+            face: refs[2],
+            next_loop: refs[3],
         })
     }
 
-    /// The FIN references and the sense byte that select the form of this
-    /// FIN, with cumulative large-index shifts.
     fn fin_form(&self) -> Option<([u32; 9], u8, Option<crate::topology::fin::FinForm>)> {
         (self.kind == NodeKind::Fin).then_some(())?;
-        let mut at = 4 + self.shift;
-        let refs = read_sequence_at::<9>(&self.bytes, &mut at)?;
+        let (refs, at) = read_fin_refs(&self.bytes, self.shift, true)?;
         let sense = *self.bytes.get(at)?;
         let links = crate::topology::fin::FinLinks {
             fin: self.xmt(),
@@ -627,14 +612,13 @@ impl Node {
 
     /// Decode VERTEX fields with cumulative large-index shifts.
     pub fn vertex_fields(&self) -> Option<VertexFields> {
-        (self.kind == NodeKind::Vertex).then_some(())?;
-        let mut at = 8 + self.shift;
-        let refs = read_sequence_at::<5>(&self.bytes, &mut at)?;
-        let tolerance = FiniteReal::new(View::f64_be_at(&self.bytes, at)?)?;
+        let mut cursor = self.body_cursor(NodeKind::Vertex)?;
+        let refs = cursor.targets::<5>()?;
+        let tolerance = cursor.real()?;
         Some(VertexFields {
-            attributes: XmtTarget::from_wire(refs[0]),
-            fin: XmtTarget::from_wire(refs[1]),
-            point: XmtTarget::from_wire(refs[4]),
+            attributes: refs[0],
+            fin: refs[1],
+            point: refs[4],
             tolerance,
         })
     }
@@ -666,17 +650,19 @@ impl Node {
         self.surface_record()?.ok()
     }
 
-    /// The support surface reference of this `OFFSET_SURF` record.
     pub(crate) fn offset_support(&self) -> Option<u32> {
         if self.kind != NodeKind::OffsetSurface {
             return None;
         }
-        self.reference_targets()
-            .into_iter()
-            .find_map(|(role, target)| (role == ReferenceRole::Surface).then_some(target))
+        let mut found = None;
+        self.visit_reference_targets(|role, target| {
+            if found.is_none() && role == ReferenceRole::Surface {
+                found = Some(target);
+            }
+        });
+        found
     }
 
-    /// Why this graph-owned fixed analytic surface carrier has no surface.
     pub(crate) fn surface_refusal(&self) -> Option<crate::xt::carrier::SurfaceRefusal> {
         self.surface_record()?.err()
     }
@@ -685,16 +671,13 @@ impl Node {
         &self,
     ) -> Option<Result<cadmpeg_ir::geometry::SurfaceGeometry, crate::xt::carrier::SurfaceRefusal>>
     {
-        matches!(
-            self.kind,
-            NodeKind::Plane
-                | NodeKind::Cylinder
-                | NodeKind::Cone
-                | NodeKind::Sphere
-                | NodeKind::Torus
-        )
-        .then_some(())?;
-        let payload_shift = self.common_header()?.1.checked_sub(19)?;
+        let payload_shift = self.analytic_payload_shift(&[
+            NodeKind::Plane,
+            NodeKind::Cylinder,
+            NodeKind::Cone,
+            NodeKind::Sphere,
+            NodeKind::Torus,
+        ])?;
         Some(crate::xt::carrier::decode_surface_record(
             &self.bytes,
             self.kind,
@@ -704,96 +687,97 @@ impl Node {
 
     /// Decode this graph-owned fixed analytic curve carrier.
     pub fn curve_geometry(&self) -> Option<cadmpeg_ir::geometry::CurveGeometry> {
-        matches!(
-            self.kind,
-            NodeKind::Line | NodeKind::Circle | NodeKind::Ellipse
-        )
-        .then_some(())?;
-        let payload_shift = self.common_header()?.1.checked_sub(19)?;
+        let payload_shift =
+            self.analytic_payload_shift(&[NodeKind::Line, NodeKind::Circle, NodeKind::Ellipse])?;
         crate::xt::carrier::decode_curve_record(&self.bytes, self.kind, payload_shift)
     }
 
-    fn reference_targets(&self) -> Vec<(ReferenceRole, u32)> {
-        let references = match self.kind {
-            NodeKind::Shell => self.shell_fields().map_or_else(Vec::new, |fields| {
-                vec![
-                    (ReferenceRole::Body, fields.body),
-                    (ReferenceRole::Region, fields.region),
-                ]
-            }),
-            NodeKind::Face => self.face_fields().map_or_else(Vec::new, |fields| {
-                vec![(ReferenceRole::Surface, fields.surface)]
-            }),
-            NodeKind::Edge => self.edge_fields().map_or_else(Vec::new, |fields| {
-                vec![(ReferenceRole::Curve, fields.curve)]
-            }),
-            NodeKind::Fin => self.fin_fields().map_or_else(Vec::new, |fields| {
-                vec![(ReferenceRole::Curve, fields.curve_xmt)]
-            }),
-            NodeKind::Vertex => self.vertex_fields().map_or_else(Vec::new, |fields| {
-                vec![(ReferenceRole::Point, fields.point)]
-            }),
+    fn visit_reference_targets(&self, mut visit: impl FnMut(ReferenceRole, u32)) {
+        let mut emit = |role: ReferenceRole, target: Option<XmtTarget>| {
+            if let Some(target) = target {
+                visit(role, u32::from(target));
+            }
+        };
+        match self.kind {
+            NodeKind::Shell => {
+                if let Some(fields) = self.shell_fields() {
+                    emit(ReferenceRole::Body, fields.body);
+                    emit(ReferenceRole::Region, fields.region);
+                }
+            }
+            NodeKind::Face => {
+                if let Some(fields) = self.face_fields() {
+                    emit(ReferenceRole::Surface, fields.surface);
+                }
+            }
+            NodeKind::Edge => {
+                if let Some(fields) = self.edge_fields() {
+                    emit(ReferenceRole::Curve, fields.curve);
+                }
+            }
+            NodeKind::Fin => {
+                if let Some(fields) = self.fin_fields() {
+                    emit(ReferenceRole::Curve, fields.curve_xmt);
+                }
+            }
+            NodeKind::Vertex => {
+                if let Some(fields) = self.vertex_fields() {
+                    emit(ReferenceRole::Point, fields.point);
+                }
+            }
             NodeKind::BlendSurface => {
                 let Some((_, mut at)) = self.common_header() else {
-                    return Vec::new();
+                    return;
                 };
                 if self.bytes.get(at) != Some(&b'R') {
-                    return Vec::new();
+                    return;
                 }
                 at += 1;
-                read_sequence_at::<3>(&self.bytes, &mut at).map_or_else(Vec::new, |references| {
-                    vec![
-                        (ReferenceRole::Surface, XmtTarget::from_wire(references[0])),
-                        (ReferenceRole::Surface, XmtTarget::from_wire(references[1])),
-                        (ReferenceRole::Curve, XmtTarget::from_wire(references[2])),
-                    ]
-                })
+                if let Some(references) = read_sequence_at::<3>(&self.bytes, &mut at) {
+                    emit(ReferenceRole::Surface, XmtTarget::from_wire(references[0]));
+                    emit(ReferenceRole::Surface, XmtTarget::from_wire(references[1]));
+                    emit(ReferenceRole::Curve, XmtTarget::from_wire(references[2]));
+                }
             }
             NodeKind::OffsetSurface => {
                 let Some((_, mut at)) = self.common_header() else {
-                    return Vec::new();
+                    return;
                 };
                 if !matches!(self.bytes.get(at), Some(b'V' | b'I' | b'U'))
                     || !matches!(self.bytes.get(at + 1), Some(0 | 1))
                 {
-                    return Vec::new();
+                    return;
                 }
                 at += 2;
-                pointer::read_at(&self.bytes, &mut at).map_or_else(Vec::new, |reference| {
-                    vec![(ReferenceRole::Surface, XmtTarget::from_wire(reference))]
-                })
+                if let Some(reference) = pointer::read_at(&self.bytes, &mut at) {
+                    emit(ReferenceRole::Surface, XmtTarget::from_wire(reference));
+                }
             }
             NodeKind::TrimmedCurve => {
                 let Some((_, mut at)) = self.common_header() else {
-                    return Vec::new();
+                    return;
                 };
-                pointer::read_at(&self.bytes, &mut at).map_or_else(Vec::new, |reference| {
-                    vec![(ReferenceRole::Curve, XmtTarget::from_wire(reference))]
-                })
+                if let Some(reference) = pointer::read_at(&self.bytes, &mut at) {
+                    emit(ReferenceRole::Curve, XmtTarget::from_wire(reference));
+                }
             }
             NodeKind::SpCurve => {
                 let Some((_, mut at)) = self.common_header() else {
-                    return Vec::new();
+                    return;
                 };
-                read_sequence_at::<3>(&self.bytes, &mut at).map_or_else(Vec::new, |references| {
-                    vec![
-                        (ReferenceRole::Surface, XmtTarget::from_wire(references[0])),
-                        (ReferenceRole::Curve, XmtTarget::from_wire(references[1])),
-                        (ReferenceRole::Curve, XmtTarget::from_wire(references[2])),
-                    ]
-                })
+                if let Some(references) = read_sequence_at::<3>(&self.bytes, &mut at) {
+                    emit(ReferenceRole::Surface, XmtTarget::from_wire(references[0]));
+                    emit(ReferenceRole::Pcurve, XmtTarget::from_wire(references[1]));
+                    emit(ReferenceRole::Curve, XmtTarget::from_wire(references[2]));
+                }
             }
-            _ => Vec::new(),
-        };
-        references
-            .into_iter()
-            .filter_map(|(role, reference)| Some((role, u32::from(reference?))))
-            .collect()
+            _ => {}
+        }
     }
 }
 
 #[derive(Debug, Clone, Copy)]
-enum DecodedFin {
+pub(crate) enum DecodedFin {
     Edge(FinFields),
     VertexLoop(VertexLoopFinFields),
 }
@@ -803,49 +787,24 @@ enum DecodedFin {
 pub struct Graph {
     nodes: BTreeMap<(NodeKind, u32), Node>,
     by_pos: BTreeMap<usize, (NodeKind, u32)>,
-    /// Record keys grouped by kind in their physical stream order.
     by_kind: BTreeMap<NodeKind, Vec<(NodeKind, u32)>>,
-    /// Pre-decoded FIN forms keyed by FIN XMT identifier.
     fin_cache: HashMap<u32, DecodedFin, FastBuildHasher>,
-    /// XMT identifiers of admitted EDGE records.
     edge_xmts: HashSet<u32, FastBuildHasher>,
-    /// Sole EDGE XMT per curve, or None for multiple edges even if a FIN is invalid.
     edge_by_curve: HashMap<u32, Option<u32>, FastBuildHasher>,
-    /// XMT identifiers of admitted VERTEX records.
     vertex_xmts: HashSet<u32, FastBuildHasher>,
-    /// FACE identities grouped by their SHELL reference, in physical order.
     faces_by_shell: BTreeMap<u32, Vec<u32>>,
     primary_edge_refusals: Vec<(u32, std::ops::Range<usize>)>,
-    /// Supported non-EDGE nodes of a terminated sequence that the graph
-    /// leaves out, by kind, XMT, and byte range.
     primary_node_refusals: Vec<(NodeKind, u32, std::ops::Range<usize>)>,
-    /// The stored `res_linear` (metres) of each BODY node, by XMT.
     body_linear_resolutions: BTreeMap<u32, f64>,
-    /// The stored `body_type` byte of each BODY node, by XMT.
     body_types: BTreeMap<u32, u8>,
     primary_unread_from: Option<usize>,
-    /// Whether the stream opens with no transmit header that primary framing
-    /// reads.
     primary_header_unread: bool,
-    /// The node ranges of a terminated primary sequence.
     primary_records: Option<Vec<std::ops::Range<usize>>>,
-    /// Framed primary node families that state model content no consumer
-    /// reads, by node type.
     primary_family_counts: BTreeMap<u16, u32>,
-    /// Whether the stream's LIMIT schema carries the inserted `term_use`
-    /// field.
     primary_limit_term_use: bool,
-    /// The fields of each framed BODY node, by XMT, that hold a value the
-    /// decode does not project.
     body_unprojected_fields: BTreeMap<u32, Vec<&'static str>>,
-    /// The child BODY nodes, in list order, of each BODY whose `child` list
-    /// reads as the parts of its regions, by XMT.
     body_child_parts: BTreeMap<u32, Vec<u32>>,
-    /// Numeric schema base without established field lists, when the stream
-    /// declares one.
     unestablished_base: Option<crate::records::UnestablishedBase>,
-    /// Direct schema whose node sequence frames with an assumed field-list
-    /// set.
     assumed_schema: Option<crate::records::AssumedSchema>,
 }
 
@@ -854,8 +813,21 @@ enum ReferenceRole {
     Body,
     Point,
     Curve,
+    /// A 2D parameter-space curve slot (`SP_CURVE`'s `b_curve` reference).
+    /// Resolves against curve nodes during full-domain admission while staying
+    /// distinct from 3D curve references.
+    Pcurve,
     Region,
     Surface,
+}
+
+impl ReferenceRole {
+    fn lookup_key(self) -> Self {
+        match self {
+            Self::Pcurve => Self::Curve,
+            other => other,
+        }
+    }
 }
 
 /// A type-133 parameter restriction over a basis curve.
@@ -881,37 +853,28 @@ pub struct SurfaceCurve {
 }
 
 /// Admitted serialized offset-surface status discriminator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    cadmpeg_derive::WireCode,
+)]
 #[serde(try_from = "char", into = "char")]
+#[wire(repr = char, error = "invalid offset-surface discriminator")]
 pub enum OffsetSurfaceDiscriminator {
     /// Standard serialized status.
+    #[wire(code = 'V')]
     V,
     /// Standard serialized status.
+    #[wire(code = 'I')]
     I,
     /// Standard serialized status.
+    #[wire(code = 'U')]
     U,
-}
-
-impl From<OffsetSurfaceDiscriminator> for char {
-    fn from(value: OffsetSurfaceDiscriminator) -> Self {
-        match value {
-            OffsetSurfaceDiscriminator::V => 'V',
-            OffsetSurfaceDiscriminator::I => 'I',
-            OffsetSurfaceDiscriminator::U => 'U',
-        }
-    }
-}
-
-impl TryFrom<char> for OffsetSurfaceDiscriminator {
-    type Error = &'static str;
-    fn try_from(value: char) -> Result<Self, Self::Error> {
-        match value {
-            'V' => Ok(Self::V),
-            'I' => Ok(Self::I),
-            'U' => Ok(Self::U),
-            _ => Err("invalid offset-surface discriminator"),
-        }
-    }
 }
 
 /// A type-60 offset surface referencing its support carrier.
@@ -925,8 +888,6 @@ pub struct OffsetSurface {
     pub true_offset: bool,
     /// Checked support reference and signed model distance.
     pub state: OffsetSurfaceState,
-    /// Surface sense of the record header, which equals the sense of the
-    /// support.
     pub(crate) sense: Sense,
     /// Record type-tag offset in the inflated stream.
     pub pos: usize,
@@ -937,7 +898,6 @@ pub struct OffsetSurface {
 pub struct BlendSurface {
     /// Cross-reference index of the blend surface record.
     pub xmt: u32,
-    /// Serialized subtype byte.
     pub(crate) subtype: u8,
     /// Checked supports, source-admitted offsets, and thumb weights.
     pub state: BlendSurfaceState,
@@ -954,6 +914,9 @@ pub struct SweptSurface {
     pub section: u32,
     /// Unit sweep direction.
     pub direction: SumSquaresUnitVector3,
+    /// Stated scale in metres, which the sweep does not apply. `None` where
+    /// the record stores the null real.
+    pub scale: Option<f64>,
     /// Record type-tag offset in the inflated stream.
     pub pos: usize,
 }
@@ -965,13 +928,14 @@ pub struct SpunSurface {
     pub xmt: u32,
     /// Profile curve reference.
     pub profile: u32,
-    /// A point on the spin axis, in metres.
     pub(crate) base: [f64; 3],
     /// Unit spin-axis direction.
     pub axis: SumSquaresUnitVector3,
-    /// Whether the angular limit fields are all null.
+    /// Whether the limit fields are all null.
     pub full_revolution: bool,
-    /// Record type-tag offset in the inflated stream.
+    /// Distinct bounds of the profile parameter, in the source curve units.
+    /// Both are finite in millimetres too.
+    pub profile_range: Option<[f64; 2]>,
     pub(crate) pos: usize,
 }
 
@@ -988,13 +952,16 @@ pub struct CompositeCurve {
     pub references: [Option<XmtTarget>; 6],
     /// Record type-tag offset in the inflated stream.
     pub pos: usize,
-    /// The offset past the record's last read field.
     pub(crate) end: usize,
 }
 
 /// Decode validated type-38 surface-intersection construction records.
 pub fn composite_curves(stream: &[u8], layout: &dyn FixedLayout) -> Vec<CompositeCurve> {
     Graph::parse(stream, layout).composite_curves()
+}
+
+fn valid_intersection_references(references: [u32; 6]) -> bool {
+    references.iter().all(|reference| *reference != 0) && (references[0] > 1 || references[1] > 1)
 }
 
 impl Graph {
@@ -1017,20 +984,14 @@ impl Graph {
                 1
             };
             let references = [surface0, surface1, chart, start, end, intersection_data];
-            let chart_with_optional_terms =
-                references[2] > 1 && references[3..=4].iter().all(|reference| *reference >= 1);
-            let null_witness = references[2..=4].iter().all(|reference| *reference == 1);
-            (references.iter().all(|reference| *reference != 0)
-                && (chart_with_optional_terms || null_witness)
-                && (references[0] > 1 || references[1] > 1))
-                .then_some(CompositeCurve {
-                    xmt: node.xmt(),
-                    header_references: header.map(XmtTarget::from_wire),
-                    sense,
-                    references: references.map(XmtTarget::from_wire),
-                    pos: node.pos(),
-                    end: node.end(),
-                })
+            valid_intersection_references(references).then_some(CompositeCurve {
+                xmt: node.xmt(),
+                header_references: header.map(XmtTarget::from_wire),
+                sense,
+                references: references.map(XmtTarget::from_wire),
+                pos: node.pos(),
+                end: node.end(),
+            })
         }))
         .collect::<Vec<_>>()
     }
@@ -1077,19 +1038,14 @@ fn declared_composite_curve_at(
     };
     at += 1;
     let references = read_sequence_at::<6>(stream, &mut at)?;
-    let complete_witness = references[2..=4].iter().all(|reference| *reference > 1);
-    let null_witness = references[2..=4].iter().all(|reference| *reference == 1);
-    (references.iter().all(|reference| *reference != 0)
-        && (complete_witness || null_witness)
-        && (references[0] > 1 || references[1] > 1))
-        .then_some(CompositeCurve {
-            xmt,
-            header_references: header_references.map(XmtTarget::from_wire),
-            sense,
-            references: references.map(XmtTarget::from_wire),
-            pos,
-            end: at,
-        })
+    valid_intersection_references(references).then_some(CompositeCurve {
+        xmt,
+        header_references: header_references.map(XmtTarget::from_wire),
+        sense,
+        references: references.map(XmtTarget::from_wire),
+        pos,
+        end: at,
+    })
 }
 
 /// Decode validated type-56 rolling-ball blend surfaces.
@@ -1168,6 +1124,47 @@ impl Graph {
     }
 }
 
+/// Whether `value` is the null real of the format.
+use crate::records::fields::is_null_real;
+
+/// The profile bounds that a `SPUN_SURF` states with `start_param` and
+/// `end_param`: none where one is null or not finite, or where both are the
+/// same.
+fn spun_profile_range(bounds: [f64; 2]) -> Option<[f64; 2]> {
+    let usable =
+        |value: f64| !is_null_real(value) && (value * crate::precision::MM_PER_METRE).is_finite();
+    let [start, end] = bounds;
+    (usable(start) && usable(end) && (end - start).abs() > 0.0).then_some(bounds)
+}
+
+/// Whether a `SPUN_SURF` has null limits: the first
+/// components of `start` and `end`, then `start_param` and `end_param`.
+#[must_use]
+pub fn is_full_revolution(limits: [f64; 4]) -> bool {
+    limits.into_iter().all(is_null_real)
+}
+
+/// The full revolution of `profile` about the unit `axis` through `base`, a
+/// point in metres. `None` where the axis is not a unit vector or the point is
+/// not finite.
+#[must_use]
+pub fn spun_construction(
+    profile: CurveId,
+    base: [f64; 3],
+    axis: [f64; 3],
+) -> Option<AxisRevolutionSurfaceConstruction> {
+    let origin = FinitePoint3::new(Point3::new(
+        base[0] * MM_PER_METRE,
+        base[1] * MM_PER_METRE,
+        base[2] * MM_PER_METRE,
+    ))?;
+    let axis = SumSquaresUnitVector3::new(Vector3::new(axis[0], axis[1], axis[2]))?;
+    let direction = UnitVector3::new(*axis.as_raw())?;
+    Some(AxisRevolutionSurfaceConstruction::from_parts(
+        profile, origin, direction,
+    ))
+}
+
 impl Graph {
     /// Decode validated type-67 swept-surface records.
     pub fn swept_surfaces(&self) -> Vec<SweptSurface> {
@@ -1181,11 +1178,13 @@ impl Graph {
                     direction[1],
                     direction[2],
                 ))?;
-                (section > 1).then_some(())?;
+                let scale = View::f64_be_at(&node.bytes, at + 24)?;
+                (section > 1 && scale.is_finite()).then_some(())?;
                 Some(SweptSurface {
                     xmt: node.xmt(),
                     section,
                     direction,
+                    scale: (!is_null_real(scale)).then_some(scale),
                     pos: node.pos(),
                 })
             })
@@ -1202,7 +1201,6 @@ impl Graph {
                 let profile = pointer::read_at(&node.bytes, &mut at)?;
                 let base = vec3_be_at(&node.bytes, at)?;
                 let axis = vec3_be_at(&node.bytes, at + 24)?;
-                let null = crate::xt::driver::MISSING_TOLERANCE.to_bits();
                 let limits = [
                     View::f64_be_at(&node.bytes, at + 48)?,
                     View::f64_be_at(&node.bytes, at + 72)?,
@@ -1216,7 +1214,8 @@ impl Graph {
                     profile,
                     base,
                     axis,
-                    full_revolution: limits.iter().all(|value| value.to_bits() == null),
+                    full_revolution: is_full_revolution(limits),
+                    profile_range: spun_profile_range([limits[2], limits[3]]),
                     pos: node.pos(),
                 })
             })
@@ -1318,7 +1317,6 @@ impl Graph {
         }
     }
 
-    /// Admit full-domain nodes through unique typed XMT references.
     fn admit_referenced_full_domain_nodes(&mut self, full_domain: &Self) {
         let mut candidates = BTreeMap::<(ReferenceRole, u32), Option<&Node>>::new();
         for node in full_domain.nodes.values() {
@@ -1326,19 +1324,15 @@ impl Graph {
                 continue;
             };
 
-            candidates
-                .entry((role, node.xmt()))
-                .and_modify(|candidate| *candidate = None)
-                .or_insert(Some(node));
+            cadmpeg_core::decode::insert_unique(&mut candidates, (role, node.xmt()), node);
         }
         let mut required = BTreeSet::new();
-        for target in self
-            .nodes
-            .values()
-            .flat_map(Node::reference_targets)
-            .filter(|(_, xmt)| *xmt > 1)
-        {
-            required.insert(target);
+        for node in self.nodes.values() {
+            node.visit_reference_targets(|role, xmt| {
+                if xmt > 1 {
+                    required.insert((role.lookup_key(), xmt));
+                }
+            });
         }
         let mut changed = false;
         while let Some(target) = required.pop_first() {
@@ -1349,13 +1343,11 @@ impl Graph {
             if self.nodes.contains_key(&key) {
                 continue;
             }
-            for target in candidate
-                .reference_targets()
-                .into_iter()
-                .filter(|(_, xmt)| *xmt > 1)
-            {
-                required.insert(target);
-            }
+            candidate.visit_reference_targets(|role, xmt| {
+                if xmt > 1 {
+                    required.insert((role.lookup_key(), xmt));
+                }
+            });
 
             let bytes = candidate.bytes.clone();
             self.by_pos.insert(candidate.pos(), key);
@@ -1377,7 +1369,6 @@ impl Graph {
         }
     }
 
-    /// Rebuild the kind and shell-face indices from the position index.
     fn index_kinds(&mut self) {
         self.by_kind.clear();
         for &key in self.by_pos.values() {
@@ -1418,10 +1409,11 @@ impl Graph {
                 .and_then(Node::edge_fields)
                 .and_then(|edge| edge.curve)
             {
-                self.edge_by_curve
-                    .entry(u32::from(curve))
-                    .and_modify(|edge| *edge = None)
-                    .or_insert(Some(key.1));
+                cadmpeg_core::decode::insert_unique(
+                    &mut self.edge_by_curve,
+                    u32::from(curve),
+                    key.1,
+                );
             }
         }
         self.vertex_xmts.clear();
@@ -1445,7 +1437,6 @@ impl Graph {
             if stream[pos] != 0 || !matches!(stream.get(pos + 1), Some(0x51..=0x53)) {
                 continue;
             }
-            // The index of a complete node can have the same bytes as the tag.
             let is_node_index = pos.checked_sub(2).is_some_and(|start| {
                 stream[start] == 0
                     && !interior[start]
@@ -1463,8 +1454,6 @@ impl Graph {
             let Some(end) = crate::xt::attribute::attribute_record_end(stream, pos) else {
                 continue;
             };
-            // Schema text and node fields can read as a tag with a huge count. Masking that span
-            // would hide every real node inside it.
             if end - pos > MAX_MASKED_ATTRIBUTE_RECORD_BYTES {
                 continue;
             }
@@ -1539,16 +1528,11 @@ impl Graph {
                     }
                     admit(pos, None);
                 }
-                // Counted lane values can spell a BODY or REGION type and identity.
                 let inside = within_any(crate::xt::lane::counted_lane_extents(stream));
                 ownership_candidates.retain(|candidate| !inside(candidate.pos()));
             }
         }
 
-        // Resolve physical overlap before identity uniqueness. A candidate
-        // that is wholly contained in a selected record is payload data, not
-        // a second serialized node. Counting it first can invalidate the real
-        // node and make otherwise stable identities depend on unrelated bytes.
         let non_overlapping = Self::select_non_overlapping_candidates(stream, candidates, layout);
         let resolved = Self::without_unbounded_duplicates(stream, non_overlapping, layout);
         let mut selected = Self::select_unique_candidates(resolved);
@@ -1560,12 +1544,6 @@ impl Graph {
                     .filter_map(|frame| Self::primary_edge_candidate(stream, frame)),
             );
         }
-        // BODY and REGION carry ownership identity only. Their opaque fixed
-        // payloads can contain complete-looking typed tags, so they are
-        // admitted after typed topology/carrier selection and never veto a
-        // typed candidate. An ownership node that shares bytes with a typed
-        // node is ambiguous and is omitted; shells retain the identity even
-        // when the optional BODY or REGION record is absent.
         let non_overlapping_ownership =
             Self::select_non_overlapping_candidates(stream, ownership_candidates, layout);
         let ownership = Self::select_unique_candidates(non_overlapping_ownership);
@@ -1576,9 +1554,6 @@ impl Graph {
         }
     }
 
-    /// Keep the one candidate of a duplicated identity that ends at a record boundary. Bytes
-    /// inside another record can read as a node with the identity of a real one, and treating
-    /// the identity as ambiguous would then remove the real node with them.
     fn without_unbounded_duplicates(
         stream: &[u8],
         candidates: Vec<NodeCandidate>,
@@ -1615,7 +1590,6 @@ impl Graph {
             .map(|candidate| (candidate.pos(), candidate.end()))
             .collect::<Vec<_>>();
         spans.sort_unstable();
-        // `reaches[i]` is the furthest end of the first `i + 1` spans by start.
         let mut reach = 0;
         let reaches = spans
             .iter()
@@ -1687,26 +1661,12 @@ impl Graph {
         }
     }
 
-    /// Keep one complete physical record for each serialized identity.
-    ///
-    /// Ending at a record boundary is the one discriminator, and
-    /// `without_unbounded_duplicates` has applied it. Invalidate an identity
-    /// that still has a second record instead of ranking candidates by
-    /// topology shape, reference counts, or scan position.
     fn select_unique_candidates(mut candidates: Vec<NodeCandidate>) -> Vec<NodeCandidate> {
-        let mut by_key = BTreeMap::<(NodeKind, u32), Option<NodeCandidate>>::new();
-        for &node in &candidates {
-            match by_key.entry((node.kind, node.xmt())) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(node));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
-        }
-        // Reuse the admitted input storage. The tree already supplies key order
-        // and invalidates every ambiguous identity, including identical rows.
+        let by_key = cadmpeg_core::decode::unique_btree_index(
+            candidates
+                .iter()
+                .map(|&node| ((node.kind, node.xmt()), node)),
+        );
         let mut selected = 0;
         for candidate in by_key.into_values().flatten() {
             candidates[selected] = candidate;
@@ -1716,8 +1676,6 @@ impl Graph {
         candidates
     }
 
-    /// Discard overlapping candidates when no serialized ownership boundary
-    /// identifies which record owns the bytes.
     fn select_non_overlapping_candidates(
         stream: &[u8],
         mut nodes: Vec<NodeCandidate>,
@@ -1774,20 +1732,19 @@ impl Graph {
         selected
     }
 
-    /// Return pre-decoded edge-FIN fields for `xmt` in O(1).
+    pub(crate) fn decoded_fin_of(&self, xmt: u32) -> Option<DecodedFin> {
+        self.fin_cache.get(&xmt).copied()
+    }
+
     pub(crate) fn fin_fields_of(&self, xmt: u32) -> Option<FinFields> {
-        match self.fin_cache.get(&xmt)? {
-            DecodedFin::Edge(fields) => Some(*fields),
+        match self.decoded_fin_of(xmt)? {
+            DecodedFin::Edge(fields) => Some(fields),
             DecodedFin::VertexLoop(_) => None,
         }
     }
 
-    /// Return pre-decoded vertex-loop-FIN fields for `xmt` in O(1).
-    pub(crate) fn vertex_loop_fin_fields_of(&self, xmt: u32) -> Option<VertexLoopFinFields> {
-        match self.fin_cache.get(&xmt)? {
-            DecodedFin::VertexLoop(fields) => Some(*fields),
-            DecodedFin::Edge(_) => None,
-        }
+    pub(crate) fn opening_fin_fields(&self, fin: &FinFields) -> Option<FinFields> {
+        self.fin_fields_of(u32::from(fin.opening_fin()?))
     }
 
     fn fin_target_fields(&self, target: Option<XmtTarget>) -> Option<FinFields> {
@@ -1807,7 +1764,6 @@ impl Graph {
         self.nodes.get(&(kind, xmt))
     }
 
-    /// Look up a node by record type and serialized reference.
     pub(crate) fn get_target(&self, kind: NodeKind, target: Option<XmtTarget>) -> Option<&Node> {
         self.get(kind, u32::from(target?))
     }
@@ -1832,7 +1788,6 @@ impl Graph {
             .filter_map(|key| self.nodes.get(key))
     }
 
-    /// Number of records in the graph.
     pub(crate) fn node_count(&self) -> usize {
         self.nodes.len()
     }
@@ -1852,67 +1807,51 @@ impl Graph {
         matches.next().is_none().then_some(xmt)
     }
 
-    /// Curve identities occupying typed curve-reference slots in the fixed
-    /// topology and procedural graph.
-    pub(crate) fn referenced_curve_xmts(&self) -> BTreeSet<u32> {
+    fn curve_targets(&self, kinds: &[NodeKind]) -> BTreeSet<u32> {
         let mut references = BTreeSet::new();
-        for reference in self
-            .of_kind(NodeKind::Edge)
-            .filter_map(Node::edge_fields)
-            .filter_map(|fields| fields.curve.map(u32::from))
-            .filter(|reference| *reference > 1)
-        {
-            references.insert(reference);
-        }
-        for fields in self.fin_cache.values().filter_map(|decoded| match decoded {
-            DecodedFin::Edge(fields) => Some(fields),
-            DecodedFin::VertexLoop(_) => None,
-        }) {
-            if let Some(reference) = fields
-                .curve_xmt
-                .map(u32::from)
-                .filter(|reference| *reference > 1)
-            {
-                references.insert(reference);
-            }
-        }
-        for node in self.of_kind(NodeKind::BlendSurface) {
-            let Some((_, mut at)) = node.common_header() else {
-                continue;
-            };
-            if node.bytes.get(at) != Some(&b'R') {
+        for &kind in kinds {
+            if kind == NodeKind::Fin {
+                for decoded in self.fin_cache.values() {
+                    if let DecodedFin::Edge(fields) = decoded {
+                        if let Some(reference) = fields
+                            .curve_xmt
+                            .map(u32::from)
+                            .filter(|reference| *reference > 1)
+                        {
+                            references.insert(reference);
+                        }
+                    }
+                }
                 continue;
             }
-            at += 1;
-            if let Some(spine) = read_sequence_at::<3>(&node.bytes, &mut at)
-                .and_then(|items| items.get(2).copied())
-                .filter(|reference| *reference > 1)
-            {
-                references.insert(spine);
-            }
-        }
-        for node in self.of_kind(NodeKind::TrimmedCurve) {
-            if let Some(reference) = node
-                .compact_tail_references::<1>()
-                .and_then(|items| items.first().copied())
-                .filter(|reference| *reference > 1)
-            {
-                references.insert(reference);
-            }
-        }
-        for node in self.of_kind(NodeKind::SpCurve) {
-            if let Some(reference) = node
-                .compact_tail_references::<3>()
-                .and_then(|items| items.get(2).copied())
-                .filter(|reference| *reference > 1)
-            {
-                references.insert(reference);
+            for node in self.of_kind(kind) {
+                node.visit_reference_targets(|role, target| {
+                    if role == ReferenceRole::Curve && target > 1 {
+                        references.insert(target);
+                    }
+                });
             }
         }
         references
     }
 
-    /// Resolve the exact witnesses of the unique edge carrying a curve.
+    /// The curves that the edges, the fins and the blend spines name.
+    pub(crate) fn carried_curve_xmts(&self) -> BTreeSet<u32> {
+        self.curve_targets(&[NodeKind::Edge, NodeKind::Fin, NodeKind::BlendSurface])
+    }
+
+    /// The curves of [`Self::carried_curve_xmts`] and the bases of the trimmed
+    /// curves and the surface curves.
+    pub(crate) fn referenced_curve_xmts(&self) -> BTreeSet<u32> {
+        self.curve_targets(&[
+            NodeKind::Edge,
+            NodeKind::Fin,
+            NodeKind::BlendSurface,
+            NodeKind::TrimmedCurve,
+            NodeKind::SpCurve,
+        ])
+    }
+
     pub(crate) fn unique_curve_edge_witness(&self, curve_xmt: u32) -> Option<CurveEdgeWitness> {
         let edge_xmt = (*self.edge_by_curve.get(&curve_xmt)?)?;
         let edge = self.nodes.get(&(NodeKind::Edge, edge_xmt))?.edge_fields()?;
@@ -1935,20 +1874,15 @@ impl Graph {
     /// Return SHELL nodes whose ownership fields define a body shape.
     pub fn body_shape_shells(&self) -> impl Iterator<Item = &Node> + '_ {
         self.of_kind(NodeKind::Shell)
-            .filter(|shell| self.is_body_shape_shell(shell))
+            .filter(|shell| self.classify_shell(shell) == Ok(ShellRole::BodyShape))
     }
 
-    /// Return the SHELL nodes that define a body shape, with the shells whose
-    /// BODY reference is null and whose REGION names a BODY record, which then
-    /// owns the shell.
     pub(crate) fn projected_shells(&self) -> Vec<&Node> {
         self.of_kind(NodeKind::Shell)
-            .filter(|shell| self.is_body_shape_shell(shell) || self.is_region_owned_shell(shell))
+            .filter(|shell| self.classify_shell(shell).is_ok())
             .collect()
     }
 
-    /// The BODY record that owns `shell`: the one its BODY reference names,
-    /// or, when that reference is null, the one its REGION names.
     pub(crate) fn shell_owner_body(&self, shell: &Node) -> Option<u32> {
         let fields = shell.shell_fields()?;
         match fields.body.map(u32::from) {
@@ -1957,8 +1891,6 @@ impl Graph {
         }
     }
 
-    /// The BODY record that the REGION `region` names, when the REGION and
-    /// the BODY are both stored.
     pub(crate) fn region_body(&self, region: u32) -> Option<u32> {
         let node = self.get(NodeKind::Region, region)?;
         let mut at = 8 + node.shift;
@@ -1966,42 +1898,44 @@ impl Graph {
         (body > 1 && self.get(NodeKind::Body, body).is_some()).then_some(body)
     }
 
-    /// The BODY records that some REGION record names.
     pub(crate) fn region_named_bodies(&self) -> BTreeSet<u32> {
         self.of_kind(NodeKind::Region)
             .filter_map(|region| self.region_body(region.xmt()))
             .collect()
     }
 
-    /// The FACE records that name `shell` as their SHELL, in physical order,
-    /// whether or not the shell's face chain reaches them.
     pub(crate) fn faces_naming_shell(&self, shell: u32) -> &[u32] {
         self.faces_by_shell.get(&shell).map_or(&[], Vec::as_slice)
     }
 
-    /// The faces that a LOOP record names as its face.
     pub(crate) fn loop_named_faces(&self) -> BTreeSet<u32> {
         self.of_kind(NodeKind::Loop)
             .filter_map(|node| node.loop_fields()?.face.map(u32::from))
             .collect()
     }
 
-    fn is_region_owned_shell(&self, shell: &Node) -> bool {
+    fn classify_shell(&self, shell: &Node) -> Result<ShellRole, ShellDefect> {
         let Some(fields) = shell.shell_fields() else {
-            return false;
+            return Err(ShellDefect::Fields);
         };
-        fields.sentinel_0.is_none()
-            && fields.sentinel_1.is_none()
-            && fields.body.is_none()
-            && fields
-                .region
-                .is_some_and(|region| self.region_body(u32::from(region)).is_some())
-            && self.shell_face_count(shell).is_some()
+        if fields.sentinel_0.is_some() || fields.sentinel_1.is_some() {
+            return Err(ShellDefect::WireMembers);
+        }
+        let Some(region) = fields.region.filter(|target| u32::from(*target) != 0) else {
+            return Err(ShellDefect::Region);
+        };
+        let role = match fields.body {
+            Some(body) if u32::from(body) != 0 => ShellRole::BodyShape,
+            None if self.region_body(u32::from(region)).is_some() => ShellRole::RegionOwned,
+            _ => return Err(ShellDefect::Body),
+        };
+        if self.shell_face_count(shell).is_some() {
+            Ok(role)
+        } else {
+            Err(ShellDefect::FaceChain)
+        }
     }
 
-    /// The number of FACE records of the stream. Where no schema frames the
-    /// nodes, a FACE counts when it names a stored surface carrier or a LOOP
-    /// names it.
     pub(crate) fn stated_face_count(&self) -> usize {
         if self.primary_records.is_some() {
             return self.kind_count(NodeKind::Face);
@@ -2024,18 +1958,19 @@ impl Graph {
             .count()
     }
 
-    /// Why the stream has no SHELL to project, or `None` when it has one.
     pub(crate) fn shell_refusal(&self) -> Option<ShellRefusal> {
         let mut first = None;
         let mut others = 0;
         for shell in self.of_kind(NodeKind::Shell) {
-            if self.is_body_shape_shell(shell) || self.is_region_owned_shell(shell) {
-                return None;
-            }
-            if first.is_none() {
-                first = Some((shell.xmt(), self.shell_defect(shell)));
-            } else {
-                others += 1;
+            match self.classify_shell(shell) {
+                Ok(_) => return None,
+                Err(defect) => {
+                    if first.is_none() {
+                        first = Some((shell.xmt(), defect));
+                    } else {
+                        others += 1;
+                    }
+                }
             }
         }
         Some(match first {
@@ -2046,22 +1981,6 @@ impl Graph {
             },
             None => ShellRefusal::Absent,
         })
-    }
-
-    /// The first condition of a projected shell that `shell` breaks.
-    fn shell_defect(&self, shell: &Node) -> ShellDefect {
-        let Some(fields) = shell.shell_fields() else {
-            return ShellDefect::Fields;
-        };
-        if fields.sentinel_0.is_some() || fields.sentinel_1.is_some() {
-            ShellDefect::WireMembers
-        } else if fields.region.is_none_or(|target| u32::from(target) == 0) {
-            ShellDefect::Region
-        } else if self.shell_owner_body(shell).is_none_or(|body| body == 0) {
-            ShellDefect::Body
-        } else {
-            ShellDefect::FaceChain
-        }
     }
 
     /// Return whether every body-shape face has a non-empty valid loop chain
@@ -2127,36 +2046,9 @@ impl Graph {
         face_xmt: u32,
         unpaired: UnpairedFinLink,
     ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
-        self.face_loop_rings_omitting(face_xmt, &BTreeSet::new(), unpaired)
+        self.face_loop_rings_until(face_xmt, &BTreeSet::new(), unpaired, None)
     }
 
-    /// [`Self::face_loop_rings_reading`] without the FIN rings of the LOOPs
-    /// `omitted`, which stay in the loop chain.
-    pub(crate) fn face_loop_rings_omitting(
-        &self,
-        face_xmt: u32,
-        omitted: &BTreeSet<u32>,
-        unpaired: UnpairedFinLink,
-    ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
-        self.face_loop_rings_until(face_xmt, omitted, unpaired, None)
-    }
-
-    /// The rings [`Self::face_loop_rings_omitting`] admits before `stop_before`.
-    ///
-    /// The LOOP `stop_before` is not entered. A chain that never names it
-    /// returns every admitted ring.
-    pub(crate) fn face_loop_rings_before(
-        &self,
-        face_xmt: u32,
-        stop_before: u32,
-        omitted: &BTreeSet<u32>,
-        unpaired: UnpairedFinLink,
-    ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
-        self.face_loop_rings_until(face_xmt, omitted, unpaired, Some(stop_before))
-    }
-
-    /// The LOOP whose `next_loop` pointer names `loop_xmt` in the chain of
-    /// `face_xmt`, when the chain reaches it after another LOOP.
     pub(crate) fn loop_chain_predecessor(&self, face_xmt: u32, loop_xmt: u32) -> Option<u32> {
         let mut current = self
             .get(NodeKind::Face, face_xmt)
@@ -2179,7 +2071,7 @@ impl Graph {
         None
     }
 
-    fn face_loop_rings_until(
+    pub(crate) fn face_loop_rings_until(
         &self,
         face_xmt: u32,
         omitted: &BTreeSet<u32>,
@@ -2221,10 +2113,6 @@ impl Graph {
         Ok(rings)
     }
 
-    /// The FIN ring of a LOOP in forward order. By
-    /// [`UnpairedFinLink::BackwardRing`], a ring whose forward links are all
-    /// stated but not all reciprocal follows its closed backward links
-    /// instead.
     fn fin_ring(
         &self,
         loop_xmt: u32,
@@ -2240,8 +2128,6 @@ impl Graph {
             })
     }
 
-    /// Whether a FIN of `ring` states a forward link that names no FIN of
-    /// `loop_xmt` whose backward link returns to it.
     pub(crate) fn ring_forward_link_unpaired(&self, loop_xmt: u32, ring: &[u32]) -> bool {
         ring.iter().any(|fin_xmt| {
             let Some(fields) = self.fin_fields_of(*fin_xmt) else {
@@ -2257,9 +2143,6 @@ impl Graph {
         })
     }
 
-    /// The ring that the backward links of a LOOP close, in forward order,
-    /// when every FIN of it states a forward link and no forward link names a
-    /// FIN of the LOOP outside the ring.
     fn backward_fin_ring(&self, loop_xmt: u32, first: u32) -> Option<Vec<u32>> {
         let mut current = first;
         let mut seen = BTreeSet::new();
@@ -2294,8 +2177,6 @@ impl Graph {
         }
     }
 
-    /// Whether a forward link of `ring` names a FIN of `loop_xmt` that the
-    /// ring does not hold.
     fn ring_leaves_out_loop_fin(&self, loop_xmt: u32, ring: &[u32]) -> bool {
         ring.iter().any(|fin_xmt| {
             self.fin_fields_of(*fin_xmt)
@@ -2334,20 +2215,22 @@ impl Graph {
                 loop_xmt,
                 fin_xmt: current,
             };
-            if let Some(vertex_loop) = self.vertex_loop_fin_fields_of(current) {
-                if current != first || vertex_loop.loop_xmt.map(u32::from) != Some(loop_xmt) {
-                    return Err(invalid_fin);
+            let fields = match self.decoded_fin_of(current).ok_or(invalid_fin)? {
+                DecodedFin::VertexLoop(vertex_loop) => {
+                    if current != first || vertex_loop.loop_xmt.map(u32::from) != Some(loop_xmt) {
+                        return Err(invalid_fin);
+                    }
+                    if !self.has_vertex_target(vertex_loop.vertex) {
+                        return Err(FaceLoopFailure::UnresolvedLoopVertex {
+                            loop_xmt,
+                            fin_xmt: current,
+                            vertex_xmt: vertex_loop.vertex.map(u32::from),
+                        });
+                    }
+                    return Ok(ring);
                 }
-                if !self.has_vertex_target(vertex_loop.vertex) {
-                    return Err(FaceLoopFailure::UnresolvedLoopVertex {
-                        loop_xmt,
-                        fin_xmt: current,
-                        vertex_xmt: vertex_loop.vertex.map(u32::from),
-                    });
-                }
-                return Ok(ring);
-            }
-            let fields = self.fin_fields_of(current).ok_or(invalid_fin)?;
+                DecodedFin::Edge(fields) => fields,
+            };
             let vertex_resolves = self.has_vertex_target(fields.vertex)
                 || (fields.vertex.is_none()
                     && fields.forward.map(u32::from) == Some(current)
@@ -2384,11 +2267,6 @@ impl Graph {
         }
     }
 
-    /// Whether one FIN has the reference's isolated shape.
-    ///
-    /// An isolated loop is one vertex. Its FIN is its own forward and backward
-    /// partner, carries a resolvable vertex, and states null `other_fin`,
-    /// `edge`, and `curve` references.
     fn is_isolated_fin(&self, fields: &FinFields, fin_xmt: u32) -> bool {
         fields.forward.map(u32::from) == Some(fin_xmt)
             && fields.backward.map(u32::from) == Some(fin_xmt)
@@ -2398,12 +2276,6 @@ impl Graph {
             && self.has_vertex_target(fields.vertex)
     }
 
-    /// Whether `EDGE.fin` `fin_xmt` witnesses a closed EDGE without a vertex.
-    ///
-    /// The witness FIN states a null vertex and is its own forward and
-    /// backward partner. The loopless FIN of a closed laminar EDGE states a
-    /// null vertex and null links, and its partner FIN of the same EDGE is
-    /// the witness.
     pub(crate) fn closed_null_fin_edge(&self, fin_xmt: u32) -> bool {
         let self_closed = |xmt: u32, fields: &FinFields| {
             fields.vertex.is_none()
@@ -2427,8 +2299,40 @@ impl Graph {
             })
     }
 
-    /// Unique ring owner per FIN. A second distinct owner makes the suffix
-    /// ambiguous; subsequent walks can stop at that suffix.
+    pub(crate) fn closed_wire_ring_edge(&self, fin_xmt: u32) -> bool {
+        let standalone = |fields: &FinFields| {
+            fields.vertex.is_none()
+                && fields.loop_xmt.is_none()
+                && fields.forward.is_none()
+                && fields.backward.is_none()
+        };
+        let Some(fields) = self.fin_fields_of(fin_xmt) else {
+            return false;
+        };
+        if !standalone(&fields) {
+            return false;
+        }
+        let Some(edge) = fields.edge else {
+            return false;
+        };
+        let Some(other_xmt) = fields
+            .other
+            .map(u32::from)
+            .filter(|other| *other != fin_xmt)
+        else {
+            return false;
+        };
+        self.fin_fields_of(other_xmt).is_some_and(|partner| {
+            standalone(&partner)
+                && partner.other.map(u32::from) == Some(fin_xmt)
+                && partner.edge == Some(edge)
+                && matches!(
+                    (fields.sense, partner.sense),
+                    (Sense::Forward, Sense::Reversed) | (Sense::Reversed, Sense::Forward)
+                )
+        })
+    }
+
     pub(crate) fn fin_ring_vertices(&self) -> BTreeMap<u32, Option<u32>> {
         let mut owners = BTreeMap::new();
         for vertex in self.of_kind(NodeKind::Vertex) {
@@ -2456,8 +2360,6 @@ impl Graph {
         owners
     }
 
-    /// The fields of VERTEX `vertex_xmt` and the XMT of its POINT, when the
-    /// POINT resolves to a position.
     pub(crate) fn resolved_vertex(&self, vertex_xmt: u32) -> Option<(VertexFields, u32)> {
         let fields = self.get(NodeKind::Vertex, vertex_xmt)?.vertex_fields()?;
         let point = self.get_target(NodeKind::Point, fields.point)?;
@@ -2465,42 +2367,33 @@ impl Graph {
         Some((fields, point.xmt()))
     }
 
-    /// The vertex xmt of one isolated FIN: a vertex-loop FIN, or an edge FIN
-    /// of the isolated shape.
     pub(crate) fn isolated_fin_vertex(&self, fin_xmt: u32) -> Option<u32> {
-        if let Some(vertex_loop) = self.vertex_loop_fin_fields_of(fin_xmt) {
-            let vertex = vertex_loop.vertex.map(u32::from)?;
-            return self.has_vertex_target(vertex_loop.vertex).then_some(vertex);
+        match self.decoded_fin_of(fin_xmt)? {
+            DecodedFin::VertexLoop(vertex_loop) => {
+                let vertex = vertex_loop.vertex.map(u32::from)?;
+                self.has_vertex_target(vertex_loop.vertex).then_some(vertex)
+            }
+            DecodedFin::Edge(fields) => {
+                let vertex = fields.vertex.map(u32::from)?;
+                self.is_isolated_fin(&fields, fin_xmt).then_some(vertex)
+            }
         }
-        let fields = self.fin_fields_of(fin_xmt)?;
-        let vertex = fields.vertex.map(u32::from)?;
-        self.is_isolated_fin(&fields, fin_xmt).then_some(vertex)
     }
 
-    fn is_body_shape_shell(&self, shell: &Node) -> bool {
-        let Some(fields) = shell.shell_fields() else {
-            return false;
-        };
-        if fields.sentinel_0.is_some()
-            || fields.sentinel_1.is_some()
-            || fields.body.is_none_or(|target| u32::from(target) == 0)
-            || fields.region.is_none_or(|target| u32::from(target) == 0)
-        {
-            return false;
-        }
-
-        self.shell_face_count(shell).is_some()
-    }
-
-    fn shell_face_count(&self, shell: &Node) -> Option<usize> {
+    fn walk_shell_faces(&self, shell: &Node, mut collect: Option<&mut Vec<u32>>) -> Option<usize> {
         let fields = shell.shell_fields()?;
         if fields.last_face.is_some() {
-            (fields.last_face == fields.first_face).then_some(())?;
-            self.get_target(NodeKind::Face, fields.first_face)
-                .and_then(Node::face_fields)
-                .filter(|face| face.shell.map(u32::from) == Some(shell.xmt()))?;
-            let count = self.faces_by_shell.get(&shell.xmt()).map_or(0, Vec::len);
-            return (count != 0).then_some(count);
+            // The chains of the back faces and of the front faces of a sheet can start at two faces.
+            for head in [fields.first_face, fields.last_face] {
+                self.get_target(NodeKind::Face, head)
+                    .and_then(Node::face_fields)
+                    .filter(|face| face.shell.map(u32::from) == Some(shell.xmt()))?;
+            }
+            let faces = self.faces_by_shell.get(&shell.xmt())?;
+            if let Some(out) = collect.as_deref_mut() {
+                out.extend_from_slice(faces);
+            }
+            return (!faces.is_empty()).then_some(faces.len());
         }
 
         let mut face_xmt = fields.first_face;
@@ -2511,7 +2404,6 @@ impl Graph {
             let current = u32::from(target);
             count = count.checked_add(1)?;
             (count <= face_limit).then_some(())?;
-            // A chain that revisits a face never reaches the null reference.
             walked.insert(current).then_some(())?;
             let face = self
                 .get(NodeKind::Face, current)
@@ -2519,39 +2411,32 @@ impl Graph {
             if face.shell.map(u32::from) != Some(shell.xmt()) {
                 return None;
             }
+            if let Some(out) = collect.as_deref_mut() {
+                out.push(current);
+            }
             face_xmt = face.next_face;
+        }
+        if let Some(out) = collect {
+            out.sort_unstable_by(Ord::cmp);
         }
         (count != 0).then_some(count)
     }
 
-    /// Face identities owned by a validated body-shape shell.
+    fn shell_face_count(&self, shell: &Node) -> Option<usize> {
+        self.walk_shell_faces(shell, None)
+    }
+
     pub(crate) fn shell_face_xmts(&self, shell: &Node) -> Option<Vec<u32>> {
-        // The face census validates the chain walked below.
-        self.shell_face_count(shell)?;
         let mut faces = Vec::new();
-        let fields = shell.shell_fields()?;
-        if fields.last_face.is_some() {
-            faces.extend(
-                self.faces_by_shell
-                    .get(&shell.xmt())
-                    .into_iter()
-                    .flatten()
-                    .copied(),
-            );
-        } else {
-            let mut face_xmt = fields.first_face;
-            while let Some(target) = face_xmt {
-                let current = u32::from(target);
-                faces.push(current);
-                face_xmt = self
-                    .get(NodeKind::Face, current)
-                    .and_then(Node::face_fields)
-                    .and_then(|face| face.next_face);
-            }
-            faces.sort_unstable_by(Ord::cmp);
-        }
+        self.walk_shell_faces(shell, Some(&mut faces))?;
         Some(faces)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShellRole {
+    BodyShape,
+    RegionOwned,
 }
 
 /// Why no SHELL of a stream is projected.
@@ -2642,7 +2527,6 @@ impl ReferenceRole {
     }
 }
 
-/// Selected typed and ownership record spans.
 struct FixedRecordSelection {
     typed: Vec<NodeCandidate>,
     ownership: Vec<NodeCandidate>,
@@ -2653,9 +2537,6 @@ impl FixedRecordSelection {
         if self.typed.len() != other.typed.len() || self.ownership.len() != other.ownership.len() {
             return false;
         }
-        // Identity selection sorts each family by kind and XMT. Equal spans
-        // and framing shifts therefore establish equal nodes without copying
-        // payload bytes or constructing graph indices.
         for (left, right) in self
             .typed
             .iter()
@@ -2717,6 +2598,25 @@ impl NodeCandidate {
     }
 }
 
+fn read_fin_refs(bytes: &[u8], shift: usize, allow_short: bool) -> Option<([u32; 9], usize)> {
+    let mut at = 4 + shift;
+    if let Some(refs) = read_sequence_at::<9>(bytes, &mut at) {
+        return Some((refs, at));
+    }
+    if !allow_short {
+        return None;
+    }
+    let mut at8 = 4 + shift;
+    let short = read_sequence_at::<8>(bytes, &mut at8)?;
+    (at8.checked_add(1) == Some(bytes.len())).then_some(())?;
+    Some((
+        [
+            1, short[0], short[1], short[2], short[3], short[4], short[5], short[6], short[7],
+        ],
+        at8,
+    ))
+}
+
 fn candidate_has_valid_family_framing(
     stream: &[u8],
     pos: usize,
@@ -2727,9 +2627,6 @@ fn candidate_has_valid_family_framing(
     schema_framed: bool,
 ) -> Option<()> {
     let bytes = stream.get(pos..end)?;
-    // A complete topology graph is the positive witness for the full u32
-    // identity domain. The baseline excludes high-entropy payload matches so
-    // they cannot displace framed records before that graph proof exists.
     if matches!(
         kind,
         NodeKind::Shell
@@ -2770,7 +2667,6 @@ fn candidate_has_valid_family_framing(
             View::f64_be_at(bytes, at)?.is_finite().then_some(())?;
             at += 8;
             skip_sequence_at(bytes, &mut at, 5)?;
-            // A scanned FACE frames only with a stated sense; a schema frames it with any byte.
             let sense = bytes.get(at)?;
             (schema_framed || matches!(sense, b'+' | b'-')).then_some(())?;
         }
@@ -2786,8 +2682,7 @@ fn candidate_has_valid_family_framing(
             skip_sequence_at(bytes, &mut at, 7)?;
         }
         NodeKind::Fin => {
-            let mut at = 4 + shift;
-            let refs = read_sequence_at::<9>(bytes, &mut at)?;
+            let (refs, at) = read_fin_refs(bytes, shift, schema_framed)?;
             let links = crate::topology::fin::FinLinks {
                 fin: xmt,
                 forward_fin: refs[2],
@@ -2816,10 +2711,8 @@ fn candidate_has_valid_family_framing(
     Some(())
 }
 
-/// Whether an offset lies inside one of `extents`.
 fn within_any(mut extents: Vec<std::ops::Range<usize>>) -> impl Fn(usize) -> bool {
     extents.sort_unstable_by_key(|extent| extent.start);
-    // `reaches[i]` is the furthest end of the first `i + 1` extents by start.
     let mut reach = 0;
     let reaches = extents
         .iter()
@@ -2853,106 +2746,68 @@ pub fn body_node_ids(
     scope: &XtIdScope,
     kind: &str,
 ) -> Result<BTreeMap<BodyId, BTreeSet<u32>>, cadmpeg_core::CodecError> {
-    let mut body_xmts = BTreeSet::new();
+    let mut shells_by_body: BTreeMap<u32, Vec<&Node>> = BTreeMap::new();
     for shell in graph.body_shape_shells() {
         if let Some(body_xmt) = shell
             .shell_fields()
             .and_then(|fields| fields.body.map(u32::from))
         {
-            body_xmts.insert(body_xmt);
+            shells_by_body.entry(body_xmt).or_default().push(shell);
         }
     }
-    let shells_by_body = group_pairs(
-        graph
-            .of_kind(NodeKind::Shell)
-            .filter_map(|shell| Some((u32::from(shell.shell_fields()?.body?), shell.xmt()))),
-    );
-    let faces_by_shell = group_pairs(
-        graph
-            .of_kind(NodeKind::Face)
-            .filter_map(|face| Some((u32::from(face.face_fields()?.shell?), face))),
-    );
-    let loops_by_face = group_pairs(
-        graph
-            .of_kind(NodeKind::Loop)
-            .filter_map(|loop_| Some((u32::from(loop_.loop_fields()?.face?), loop_.xmt()))),
-    );
-    let fins_by_loop = group_pairs(graph.of_kind(NodeKind::Fin).filter_map(|fin| {
-        if fin.vertex_loop_fin_fields().is_some() {
-            return None;
-        }
-        let fields = fin.fin_fields()?;
-        Some((u32::from(fields.loop_xmt?), (fields.edge, fields.vertex)))
-    }));
-    let vertex_loop_fins_by_loop = group_pairs(graph.of_kind(NodeKind::Fin).filter_map(|fin| {
-        let fields = fin.vertex_loop_fin_fields()?;
-        Some((u32::from(fields.loop_xmt?), fields.vertex))
-    }));
-    let edges_by_xmt = group_pairs(graph.of_kind(NodeKind::Edge).map(|edge| (edge.xmt(), edge)));
-    let vertices_by_xmt = group_pairs(
-        graph
-            .of_kind(NodeKind::Vertex)
-            .map(|vertex| (vertex.xmt(), vertex)),
-    );
-    let children = |groups: &BTreeMap<u32, Vec<u32>>, parent: &u32| {
-        groups
-            .get(parent)
-            .into_iter()
-            .flatten()
-            .copied()
-            .collect::<Vec<_>>()
-    };
     let mut bodies = BTreeMap::new();
-    'body: for body_xmt in body_xmts {
-        let shells = children(&shells_by_body, &body_xmt);
-        let faces = shells
-            .iter()
-            .flat_map(|shell| faces_by_shell.get(shell).into_iter().flatten().copied())
-            .collect::<Vec<_>>();
-        let loops = faces
-            .iter()
-            .flat_map(|face| children(&loops_by_face, &face.xmt()))
-            .collect::<Vec<_>>();
+    'body: for (body_xmt, shells) in shells_by_body {
+        let mut ids = BTreeSet::new();
         let mut edge_xmts = BTreeSet::new();
         let mut vertex_xmts = BTreeSet::new();
-        for &(edge, vertex) in loops
-            .iter()
-            .flat_map(|loop_xmt| fins_by_loop.get(loop_xmt).into_iter().flatten())
-        {
-            let (Some(edge), Some(vertex)) = (edge, vertex) else {
+        for shell in shells {
+            let Some(face_xmts) = graph.shell_face_xmts(shell) else {
                 continue 'body;
             };
-            edge_xmts.insert(u32::from(edge));
-            vertex_xmts.insert(u32::from(vertex));
+            for face_xmt in face_xmts {
+                let Some(face) = graph.get(NodeKind::Face, face_xmt) else {
+                    continue 'body;
+                };
+                let Some(id) = face.u32_at(4) else {
+                    continue 'body;
+                };
+                ids.insert(id);
+                let Ok(rings) = graph.face_loop_rings(face_xmt) else {
+                    continue 'body;
+                };
+                for (_, ring) in rings {
+                    for fin_xmt in ring {
+                        match graph.decoded_fin_of(fin_xmt) {
+                            Some(DecodedFin::Edge(fields)) => {
+                                let (Some(edge), Some(vertex)) = (fields.edge, fields.vertex)
+                                else {
+                                    continue 'body;
+                                };
+                                edge_xmts.insert(u32::from(edge));
+                                vertex_xmts.insert(u32::from(vertex));
+                            }
+                            Some(DecodedFin::VertexLoop(fields)) => {
+                                if let Some(vertex) = fields.vertex.map(u32::from) {
+                                    if graph.resolved_vertex(vertex).is_some() {
+                                        vertex_xmts.insert(vertex);
+                                    }
+                                }
+                            }
+                            None => continue 'body,
+                        }
+                    }
+                }
+            }
         }
-        vertex_xmts.extend(
-            loops
-                .iter()
-                .flat_map(|loop_xmt| vertex_loop_fins_by_loop.get(loop_xmt).into_iter().flatten())
-                .filter_map(|vertex| vertex.map(u32::from))
-                .filter(|vertex| graph.resolved_vertex(*vertex).is_some()),
-        );
-        let mut ids = BTreeSet::new();
-        for face in faces {
-            let Some(id) = face.u32_at(4) else {
-                continue 'body;
-            };
-            ids.insert(id);
-        }
-        for (nodes_by_xmt, xmts) in [(&edges_by_xmt, edge_xmts), (&vertices_by_xmt, vertex_xmts)] {
-            let mut count = 0;
-            for node in xmts
-                .iter()
-                .flat_map(|xmt| nodes_by_xmt.get(xmt).into_iter().flatten())
-            {
-                count += 1;
+        for (node_kind, xmts) in [(NodeKind::Edge, edge_xmts), (NodeKind::Vertex, vertex_xmts)] {
+            for xmt in xmts {
+                let Some(node) = graph.get(node_kind, xmt) else {
+                    continue 'body;
+                };
                 let Some(id) = node.u32_at(4) else {
                     continue 'body;
                 };
                 ids.insert(id);
-            }
-            if count != xmts.len() {
-                continue 'body;
             }
         }
         bodies.insert(scope.id_from_display_kind::<BodyId>(kind, body_xmt)?, ids);

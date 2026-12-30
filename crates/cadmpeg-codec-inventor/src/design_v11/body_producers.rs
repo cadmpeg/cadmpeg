@@ -16,17 +16,13 @@ use cadmpeg_ir::CadIr;
 
 use crate::feature::result::FeatureResult;
 
-/// Where each feature stands in the design history, and which ones create a body.
-struct Timeline<'a> {
-    /// The timeline and position of each feature, or none when it is held more than once.
-    place: BTreeMap<&'a FeatureId, Option<(usize, usize)>>,
-    /// The features that create a new body, and whether each is active: not
-    /// suppressed, and before the rollback of its container.
-    new_bodies: BTreeMap<&'a FeatureId, bool>,
+struct Timeline {
+    place: BTreeMap<FeatureId, Option<(usize, usize)>>,
+    new_bodies: BTreeMap<FeatureId, bool>,
 }
 
-impl<'a> Timeline<'a> {
-    fn new(ir: &'a CadIr) -> Result<Self, CodecError> {
+impl Timeline {
+    fn new(ir: &CadIr) -> Result<Self, CodecError> {
         let mut place = BTreeMap::new();
         let mut reached = BTreeSet::new();
         for (container, (members, rollback)) in ir
@@ -48,10 +44,11 @@ impl<'a> Timeline<'a> {
             }
             for (position, member) in members.iter().enumerate() {
                 if let Member::Feature(id) = member {
-                    place
-                        .entry(id)
-                        .and_modify(|place| *place = None)
-                        .or_insert(Some((container, position)));
+                    cadmpeg_core::decode::insert_unique(
+                        &mut place,
+                        id.clone(),
+                        (container, position),
+                    );
                 }
             }
         }
@@ -67,7 +64,7 @@ impl<'a> Timeline<'a> {
             .map(|feature| {
                 let active = matches!(feature.suppressed, None | Some(Dimension::Literal(false)))
                     && reached.contains(&feature.id);
-                (&feature.id, active)
+                (feature.id.clone(), active)
             })
             .collect();
         Ok(Self { place, new_bodies })
@@ -77,8 +74,6 @@ impl<'a> Timeline<'a> {
         *self.place.get(feature)?
     }
 
-    /// The feature that makes the body `wrapper` names, for a `consumer` after it. `listing` is
-    /// every result that lists the wrapper.
     fn producer(&self, listing: &[&FeatureResult], consumer: &FeatureId) -> Option<FeatureId> {
         let (container, end) = self.position(consumer)?;
         let mut earlier = listing
@@ -103,7 +98,6 @@ impl<'a> Timeline<'a> {
     }
 }
 
-/// The results that list each body wrapper.
 fn listings(results: &[FeatureResult]) -> BTreeMap<&str, Vec<&FeatureResult>> {
     let mut listings: BTreeMap<&str, Vec<&FeatureResult>> = BTreeMap::new();
     for result in results {
@@ -126,22 +120,24 @@ fn producer(
 }
 
 pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), CodecError> {
-    let mut claims = BTreeMap::new();
     let timeline = Timeline::new(ir)?;
-    for (wrapper, listing) in listings(results) {
-        for feature in &ir.design.features {
-            if let Some(id) = timeline.producer(&listing, &feature.id) {
-                claims.insert((feature.id.clone(), wrapper.to_owned()), id);
-            }
-        }
+    let by_wrapper = listings(results);
+    let mut results_by_feature: BTreeMap<&FeatureId, Vec<&FeatureResult>> = BTreeMap::new();
+    for result in results {
+        results_by_feature
+            .entry(&result.output_of)
+            .or_default()
+            .push(result);
     }
-    drop(timeline);
+    let producer_of = |consumer: &FeatureId, wrapper: &str| {
+        by_wrapper
+            .get(wrapper)
+            .and_then(|listing| timeline.producer(listing, consumer))
+    };
     for feature in &mut ir.design.features {
         let id = &feature.id;
         let resolve = |selection: &mut cadmpeg_ir::design::selection::SetSelection| {
-            resolve_selection(selection, |wrapper| {
-                claims.get(&(id.clone(), wrapper.to_owned())).cloned()
-            })
+            resolve_selection(selection, |wrapper| producer_of(id, wrapper))
         };
         let operation = &mut feature.definition.operation;
         if let Some(output) = operation.solid_output_mut() {
@@ -149,15 +145,11 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
                 if targets.as_ref().is_none_or(
                     |t| matches!(t, Targets::Selected(s) if matches!(s.picks, Picks::Unread)),
                 ) {
-                    let lists = results
-                        .iter()
-                        .filter(|r| &r.output_of == id)
-                        .collect::<Vec<_>>();
-                    if let [result] = lists.as_slice() {
+                    if let Some([result]) = results_by_feature.get(id).map(Vec::as_slice) {
                         if result
                             .bodies
                             .iter()
-                            .all(|w| claims.contains_key(&(id.clone(), w.as_str().to_owned())))
+                            .all(|w| producer_of(id, w.as_str()).is_some())
                         {
                             let picks = result
                                 .bodies
@@ -180,9 +172,7 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
                 if let Some(target) = &mut v.target {
                     resolve(target)?;
                 }
-                resolve_selection(&mut v.tools, |w| {
-                    claims.get(&(id.clone(), w.to_owned())).cloned()
-                })?;
+                resolve_selection(&mut v.tools, |w| producer_of(id, w))?;
             }
             FeatureOperation::Split(v) => {
                 if let cadmpeg_ir::design::ops::body::SplitMode::ByTools {
@@ -198,11 +188,8 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
                     }
                 }
             }
-            // An open Knit takes at least two picks, so a sole operand stays unread.
             FeatureOperation::Knit(v) if matches!(v.elements.picks, Picks::Named(_)) => {
-                resolve_selection(&mut v.elements, |w| {
-                    claims.get(&(id.clone(), w.to_owned())).cloned()
-                })?;
+                resolve_selection(&mut v.elements, |w| producer_of(id, w))?;
             }
             FeatureOperation::TransformBodies(v) => resolve(&mut v.bodies)?,
             FeatureOperation::Shell(v) => {

@@ -18,11 +18,11 @@ use cadmpeg_ir::ids::{
     VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{key, plane};
 use crate::xt::emitted::project::site::{
@@ -30,7 +30,6 @@ use crate::xt::emitted::project::site::{
 };
 use crate::xt::emitted::project::ProjectedBrep;
 
-/// A degree-one chart through `points` at the parameters `0, 10, ...`.
 pub(super) fn chart(points: &[Point3]) -> SolvedCurveGeometry {
     let mut knots = vec![0.0];
     knots.extend((0..points.len()).map(|index| 10.0 * f64::from(u32::try_from(index).unwrap())));
@@ -40,20 +39,15 @@ pub(super) fn chart(points: &[Point3]) -> SolvedCurveGeometry {
     )
 }
 
-/// The centre of the unit ball between the floor `z = 0` and the pipe of
-/// radius 5 about the line `y = 0, z = 6`, at `x`.
 pub(super) fn centre(x: f64) -> Point3 {
     Point3::new(x, 11.0_f64.sqrt(), 1.0)
 }
 
-/// A unit blend surface between the floor `z = 0` and the pipe of radius 5
-/// about the line `y = 0, z = 6`, whose spine is `spine`, with no face.
 pub(super) fn bare_corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
     let floor = plane("floor", Vector3::new(0.0, 0.0, 1.0));
-    let wall = Surface {
-        id: SurfaceId::mint(key("pipe")).unwrap(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+    let wall = Surface::new(
+        SurfaceId::mint(key("pipe")).unwrap(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             CylinderSurface::try_new(
                 Point3::new(0.0, 0.0, 6.0),
                 Vector3::new(1.0, 0.0, 0.0),
@@ -62,7 +56,7 @@ pub(super) fn bare_corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, C
             )
             .unwrap(),
         )),
-    };
+    );
     let spine_id = CurveId::mint(key("spine")).unwrap();
     let construction = ProceduralSurfaceId::mint(key("blend-construction")).unwrap();
     let blend = BlendSurfacePayload::try_new(
@@ -85,14 +79,13 @@ pub(super) fn bare_corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, C
         surfaces: vec![
             floor,
             wall,
-            Surface {
-                id: surface.clone(),
-                source_object: None,
-                geometry: SurfaceGeometry::Procedural {
+            Surface::new(
+                surface.clone(),
+                SurfaceGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-            },
+            ),
         ],
         ..ProjectedBrep::default()
     };
@@ -101,18 +94,11 @@ pub(super) fn bare_corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, C
         ProceduralSurfaceDefinition::Blend(blend),
         None,
     ));
-    brep.curves.push(Curve {
-        id: spine_id.clone(),
-        geometry: CurveGeometry::Solved(spine),
-        parameter_range: None,
-        source_object: None,
-    });
+    brep.curves
+        .push(Curve::new(spine_id.clone(), CurveGeometry::Solved(spine)));
     (brep, spine_id)
 }
 
-/// The corners of a face on the blend over `low <= x <= high`: on its two
-/// contact lines at its end sections. `side` is `1.0` on the blend and `-1.0`
-/// on its image in the plane `y = 0`, which the spine does not run along.
 pub(super) fn corners([low, high]: [f64; 2], side: f64) -> [Point3; 4] {
     let on_pipe = |x: f64| {
         let toward = centre(x).vector_from(Point3::new(x, 0.0, 6.0));
@@ -122,10 +108,11 @@ pub(super) fn corners([low, high]: [f64; 2], side: f64) -> [Point3; 4] {
     [on_floor(low), on_floor(high), on_pipe(high), on_pipe(low)]
 }
 
-/// Add to the last surface of `brep` a face bounded by the contact lines and
-/// the chords of the end sections at `corners([low, high], side)`.
-pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, [low, high]: [f64; 2], side: f64) {
-    let corners = corners([low, high], side);
+pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, span: [f64; 2], side: f64) {
+    add_face_over(brep, name, corners(span, side));
+}
+
+pub(super) fn add_face_over(brep: &mut ProjectedBrep, name: &str, corners: [Point3; 4]) {
     let surface = brep.surfaces.last().unwrap().id.clone();
     let vertices: Vec<_> = corners
         .iter()
@@ -138,11 +125,7 @@ pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, [low, high]: [f64; 
                 None,
             ));
             let vertex = VertexId::mint(key(&format!("{name}-vertex-{index}"))).unwrap();
-            brep.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
-                tolerance: None,
-            });
+            brep.vertices.push(Vertex::new(vertex.clone(), point));
             vertex
         })
         .collect();
@@ -153,47 +136,41 @@ pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, [low, high]: [f64; 
         let (start, end) = (corners[index], corners[(index + 1) % 4]);
         let chord = end.vector_from(start);
         let curve = CurveId::mint(key(&format!("{name}-edge-curve-{index}"))).unwrap();
-        brep.curves.push(Curve {
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
+        brep.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
                 FinitePoint3::new(start).unwrap(),
                 UnitVector3::normalized(chord).unwrap(),
             ))),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let edge = EdgeId::mint(key(&format!("{name}-edge-{index}"))).unwrap();
         brep.edges.push(Edge {
-            id: edge.clone(),
-            carrier: EdgeCarrier::new(Some(curve), Some([0.0, chord.norm()])).unwrap(),
             ends: Some(EdgeEnds::new(
                 vertices[index].clone(),
                 vertices[(index + 1) % 4].clone(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                edge.clone(),
+                EdgeCarrier::new(Some(curve), Some([0.0, chord.norm()])).unwrap(),
+            )
         });
         let coedge = CoedgeId::mint(key(&format!("{name}-coedge-{index}"))).unwrap();
-        brep.coedges.push(Coedge {
-            id: coedge.clone(),
-            owner_loop: lp.clone(),
+        brep.coedges.push(Coedge::new(
+            coedge.clone(),
+            lp.clone(),
             edge,
-            radial_next: coedge.clone(),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+            coedge.clone(),
+            Sense::Forward,
+        ));
         coedges.push(coedge);
     }
-    brep.faces.push(Face {
-        id: face.clone(),
-        shell: ShellId::mint(key("shell")).unwrap(),
+    brep.faces.push(Face::new(
+        face.clone(),
+        ShellId::mint(key("shell")).unwrap(),
         surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![lp.clone()]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        Sense::Forward,
+        FaceLoops::unspecified(vec![lp.clone()]),
+    ));
     brep.loops.push(Loop {
         id: lp,
         face,
@@ -201,7 +178,6 @@ pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, [low, high]: [f64; 
     });
 }
 
-/// A [`bare_corner_blend`] with one face over `0 <= x <= 10`.
 fn corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
     let (mut brep, spine_id) = bare_corner_blend(spine);
     add_face(&mut brep, "face", [0.0, 10.0], 1.0);
@@ -221,9 +197,6 @@ fn unsolved(brep: &mut ProjectedBrep, stored: &StoredSpineCharts) -> bool {
 
 #[test]
 fn a_rolling_ball_that_fails_on_a_refined_spine_rolls_along_its_stored_chart() {
-    // The current spine has collapsed onto the centre at x = 5, so the
-    // face's vertices span no interval of it; the stored chart, in the same
-    // parameters, runs along the centres.
     let collapsed = chart(&[centre(5.0), centre(5.0)]);
     let stored = chart(&[centre(0.0), centre(10.0)]);
     let (mut without, _) = corner_blend(collapsed.clone());

@@ -8,14 +8,14 @@ use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry, SketchOffsetPair,
 };
 use crate::record_ids::neutral_sketch_id;
-use crate::records::dimensions::{
+use crate::test_support::sketch_curve_identity;
+use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
     DesignDimensionAnnotationOperand, DesignDimensionLocus, DesignDimensionLocusGroup,
 };
-use crate::records::identity::Located;
-use crate::records::parameters::{DesignCompanionPayload, DesignParameter};
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::test_support::sketch_curve_identity;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::parameters::{DesignCompanionPayload, DesignParameter};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 
@@ -23,7 +23,6 @@ fn parameter() -> DesignParameter {
     millimetre_parameter(4, "Linear Dimension-4", "2 mm", "d4", 0.2)
 }
 
-/// The frame of source curve `40`, governed by the companion of the group.
 fn frame() -> DesignDimensionAnnotationFrame {
     let source = std::num::NonZeroU32::new(40).unwrap();
     DesignDimensionAnnotationFrame::try_new(DesignDimensionAnnotationFrameDraft {
@@ -58,7 +57,6 @@ fn frame() -> DesignDimensionAnnotationFrame {
     .unwrap()
 }
 
-/// The group of sources `40` and `42` and their results `41` and `43`.
 fn group() -> DesignDimensionLocusGroup {
     let locus = |geometry_record_index, role, returned| DesignDimensionLocus {
         geometry_record_index,
@@ -106,8 +104,6 @@ fn curve(record_index: u32, secondary_id: u64) -> SketchCurveIdentity {
     )
 }
 
-/// The constraints that the frame and `groups` project. The result of source
-/// `42` lies at `second_result`.
 fn projected_constraints(
     groups: &[DesignDimensionLocusGroup],
     second_result: f64,
@@ -146,8 +142,6 @@ fn projected_constraints(
     )
 }
 
-/// The native reference and pairs of each offset among the projected
-/// constraints.
 fn offsets(
     groups: &[DesignDimensionLocusGroup],
     second_result: f64,

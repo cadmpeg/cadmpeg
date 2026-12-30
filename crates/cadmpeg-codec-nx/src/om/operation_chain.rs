@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The construction order that the operations of a feature-history section link.
+//!
+//! `siemens_nx.md` §7.1 "**The operation chain.**" states it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::bytes::find;
+use cadmpeg_core::decode::{index_from_u32, View};
+
+use super::model_objects::{read_model_ref, ModelRef};
+
+/// The start of the first object, from the start of its section.
+const OBJECT_BASE: usize = 12;
+/// The first bytes of an operation header.
+const HEADER_MARKER: [u8; 5] = [0x80, 0xcd, 0x01, 0x04, 0x01];
+
+/// The object starts of a feature-history section, in ascending order.
+pub(super) struct ObjectStarts<'a> {
+    section: &'a [u8],
+    starts: Vec<usize>,
+}
+
+impl<'a> ObjectStarts<'a> {
+    /// Finds the longest table of ascending object offsets that its count and
+    /// that many distinct object ids follow.
+    pub(super) fn read(section: &'a [u8]) -> Option<Self> {
+        let mut best: Option<(usize, usize, usize)> = None;
+        for alignment in 0..4 {
+            let words: Vec<u32> = section
+                .get(alignment..)?
+                .chunks_exact(4)
+                .filter_map(|word| View::u32_le_at(word, 0))
+                .collect();
+            let mut first = 0;
+            for at in 1..words.len() {
+                if words[first] != 0 && words[at - 1] <= words[at] {
+                    continue;
+                }
+                let run = at - first;
+                if let Some(ids) = ids_after(&words, at, run) {
+                    if best.is_none_or(|(count, ..)| ids > count) {
+                        best = Some((ids, alignment + 4 * first, run));
+                    }
+                }
+                first = at;
+            }
+        }
+        let (_, table, run) = best?;
+        let starts = (0..run)
+            .map(|index| {
+                let offset = index_from_u32(View::u32_le_at(section, table + 4 * index)?);
+                OBJECT_BASE
+                    .checked_add(offset)
+                    .filter(|start| *start <= section.len())
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self { section, starts })
+    }
+
+    pub(super) fn object(&self, index: usize) -> Option<&'a [u8]> {
+        self.section
+            .get(*self.starts.get(index)?..*self.starts.get(index + 1)?)
+    }
+
+    pub(super) fn containing(&self, offset: usize) -> Option<usize> {
+        self.starts
+            .partition_point(|start| *start <= offset)
+            .checked_sub(1)
+    }
+}
+
+/// The count at `at`, where that many distinct ids follow it and the run of
+/// offsets before it has an entry for each.
+fn ids_after(words: &[u32], at: usize, run: usize) -> Option<usize> {
+    let count = index_from_u32(*words.get(at)?);
+    if count == 0 || count > run {
+        return None;
+    }
+    let ids = words.get(at + 1..at.checked_add(1)?.checked_add(count)?)?;
+    let distinct: BTreeSet<_> = ids.iter().collect();
+    (distinct.len() == count).then_some(count)
+}
+
+/// Skips one number: `01..7f`, or `80..9f`, `a0..bf` or `c0..df` with one, two
+/// or three more bytes.
+fn skip_number(bytes: &[u8], at: &mut usize) -> Option<()> {
+    let width = match bytes.get(*at)? {
+        0x01..=0x7f => 1,
+        0x80..=0x9f => 2,
+        0xa0..=0xbf => 3,
+        0xc0..=0xdf => 4,
+        _ => return None,
+    };
+    *at += width;
+    Some(())
+}
+
+/// The link of `object`: null at the end of the chain, or an operation. `None`
+/// where it does not read. Two numbers stand before it.
+fn link(object: &[u8], index: usize, operations: &BTreeSet<usize>) -> Option<ModelRef> {
+    let mut at = 0;
+    skip_number(object, &mut at)?;
+    skip_number(object, &mut at)?;
+    read_model_ref(object, &mut at, index).filter(|link| match link {
+        ModelRef::Null => true,
+        ModelRef::Index(target) => operations.contains(target),
+    })
+}
+
+/// The place of each operation in the chain of `section`, for the operations
+/// whose headers lie at `headers` in the section. `None` where the links do not
+/// make one chain of all operations but those in `apart`.
+pub(crate) fn operation_places(
+    section: &[u8],
+    headers: &[usize],
+    apart: &[usize],
+) -> Option<Vec<Option<usize>>> {
+    let objects = ObjectStarts::read(section)?;
+    let labelled = headers
+        .iter()
+        .map(|header| objects.containing(*header))
+        .collect::<Option<Vec<_>>>()?;
+    let operations: BTreeSet<usize> = (0..objects.starts.len())
+        .filter(|index| {
+            objects
+                .object(*index)
+                .is_some_and(|object| find(object, &HEADER_MARKER).is_some())
+        })
+        .collect();
+    let apart = apart
+        .iter()
+        .map(|header| objects.containing(*header))
+        .collect::<Option<BTreeSet<_>>>()?;
+    let links = operations
+        .iter()
+        .filter(|index| !apart.contains(index))
+        .map(|index| {
+            let next = match link(objects.object(*index)?, *index, &operations)? {
+                ModelRef::Null => None,
+                ModelRef::Index(next) => Some(next),
+            };
+            Some((*index, next))
+        })
+        .collect::<Option<BTreeMap<_, _>>>()?;
+    let linked: BTreeSet<usize> = links.values().filter_map(|target| *target).collect();
+    let first = super::unique_candidate(links.keys().filter(|index| !linked.contains(index)))?;
+    let mut places = BTreeMap::new();
+    let mut next = Some(*first);
+    while let Some(index) = next {
+        if places.insert(index, places.len()).is_some() {
+            return None;
+        }
+        next = *links.get(&index)?;
+    }
+    (places.len() == links.len()).then(|| {
+        labelled
+            .iter()
+            .map(|index| places.get(index).copied())
+            .collect()
+    })
+}
+
+#[cfg(test)]
+mod tests;

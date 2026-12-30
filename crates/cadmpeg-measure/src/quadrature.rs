@@ -7,7 +7,6 @@ mod gauss_kronrod;
 
 pub(crate) use extremum::{extrema, root};
 pub(crate) use gauss_kronrod::{
-    compensated, gk7_panel_value_error, integrate, integrate_ahead, integrate_gk7,
-    integrate_gk7_panels, integrate_panels, nodes as gauss_kronrod_nodes, nodes_gk7, Ahead,
-    Integral, Target, NODES, NODES_GK7,
+    compensated, integrate_panels, integrate_point, nodes as gauss_kronrod_nodes, nodes_gk7, Ahead,
+    Integral, RuleSpec, Target, GK15, GK7, NODES, NODES_GK7,
 };

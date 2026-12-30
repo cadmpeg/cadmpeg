@@ -9,7 +9,8 @@ use super::unique_dimensioned_rectangle_markers;
 use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::math::Point2;
 
-const QUANTUM: f64 = super::EPS_CURVE_POSITION;
+use super::QUANTUM;
+use crate::sole::sole;
 
 fn marker(id: usize, u_mm: f64, v_mm: f64) -> SketchInputEntity {
     let mut marker = SketchInputEntity::new(
@@ -21,13 +22,11 @@ fn marker(id: usize, u_mm: f64, v_mm: f64) -> SketchInputEntity {
     );
     marker.feature_ref = Some("feature".into());
     marker.state_value = None;
-    marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([u_mm / 1000.0, v_mm / 1000.0]);
+    marker.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([u_mm / 1000.0, v_mm / 1000.0]);
     marker.links = None;
     marker
 }
 
-/// Every pair of distinct u and v coordinates, every pair of dimensions, and
-/// a scan of every marker per corner.
 fn exhaustive<'a>(
     markers: &[&'a SketchInputEntity],
     dimensions_mm: &[f64],
@@ -40,7 +39,7 @@ fn exhaustive<'a>(
         .filter_map(|marker| {
             let [u, v] = marker
                 .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get)?;
+                .map(cadmpeg_ir::scalar::FiniteVector::get)?;
             let cell = quantize(Point2::new(u * 1000.0, v * 1000.0), QUANTUM).cells()?;
             Some((*marker, cell))
         })
@@ -74,9 +73,8 @@ fn exhaustive<'a>(
                         continue;
                     }
                     let found = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)].map(|corner| {
-                        let mut hits = points.iter().filter(|(_, cell)| *cell == corner);
-                        let (marker, _) = hits.next()?;
-                        hits.next().is_none().then_some(*marker)
+                        sole(points.iter().filter(|(_, cell)| *cell == corner))
+                            .map(|(marker, _)| *marker)
                     });
                     let [Some(first), Some(second), Some(third), Some(fourth)] = found else {
                         continue;
@@ -91,7 +89,6 @@ fn exhaustive<'a>(
     selected
 }
 
-/// A deterministic generator (64-bit linear congruential) for the cases.
 struct Cases(u64);
 
 impl Cases {
@@ -113,9 +110,6 @@ fn the_row_search_selects_what_the_exhaustive_search_selects() {
     let mut cases = Cases(7);
     let mut selections = 0;
     for case in 0..1000 {
-        // A coarse 1 mm grid of up to 7 x 7 positions, with repeats, so that
-        // rectangles, duplicate corners and ambiguity all occur; every other
-        // case also places the corners of one rectangle the dimensions size.
         let count = 2 + usize::try_from(cases.next(12)).unwrap();
         let mut markers = (0..count)
             .map(|id| marker(id, f64::from(cases.next(7)), f64::from(cases.next(7))))
@@ -150,9 +144,6 @@ fn the_row_search_selects_what_the_exhaustive_search_selects() {
     assert!(selections > 100, "{selections} cases select a rectangle");
 }
 
-/// Four hundred markers with distinct u and v coordinates hold no rectangle.
-/// The exhaustive search visits every pair of u and every pair of v
-/// coordinates (about 6e9 products of four dimension comparisons each).
 #[test]
 fn markers_on_a_diagonal_hold_no_rectangle_without_a_quartic_search() {
     let markers = (0..400)

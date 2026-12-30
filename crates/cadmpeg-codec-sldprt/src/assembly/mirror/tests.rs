@@ -9,7 +9,6 @@ use crate::test_support::mirror::{
     configuration, plane_bytes, resolved_features, x_plane, StoredPlane,
 };
 
-/// The copy of a seed reversed along `reversed` through an unstated point.
 fn copied(reversed: MirrorReversal) -> MirrorOrientation {
     MirrorOrientation::SeedAxes {
         reversed,
@@ -21,7 +20,6 @@ fn affine(rows: [[f64; 4]; 3]) -> Transform {
     Transform::affine(rows).expect("an affine transform")
 }
 
-/// A seed at (60, 30, 15) mm with the identity rotation.
 fn seed() -> Transform {
     affine([
         [1.0, 0.0, 0.0, 60.0],
@@ -30,10 +28,6 @@ fn seed() -> Transform {
     ])
 }
 
-/// The copies of [`seed`] across the plane x = 0, each reversed through the
-/// seed-frame point (20, 12.5, 12.5). That point is at (80, 42.5, 27.5) and
-/// its reflection at (-80, 42.5, 27.5); a copy with rotation R has the origin
-/// (-80, 42.5, 27.5) - R (20, 12.5, 12.5).
 fn copies() -> [(MirrorReversal, Transform); 4] {
     let copy = |signs: [f64; 3], origin: [f64; 3]| {
         affine([
@@ -112,6 +106,7 @@ fn the_feature_record_reads_its_identity_code_and_seed_stamps() {
     let record = record(&bytes).expect("a record");
     assert_eq!(record.feature, 25);
     assert_eq!(record.code, 3);
+    assert_eq!(super::reversal_of(0x0001_0000), None);
     assert_eq!(record.seed_stamps, [578, 104]);
     assert!(record.plane.is_some());
 }
@@ -119,7 +114,6 @@ fn the_feature_record_reads_its_identity_code_and_seed_stamps() {
 #[test]
 fn a_truncated_feature_record_is_not_read() {
     let bytes = resolved_features(25, x_plane(0.0), 0, &[578]);
-    // The stream ends with the stamp and four zero bytes.
     assert_eq!(record(&bytes[..bytes.len() - 5]), None);
 }
 
@@ -148,8 +142,6 @@ fn each_orientation_places_a_copy_and_no_other_one() {
 
 #[test]
 fn the_reversed_axis_belongs_to_the_seed_frame() {
-    // The seed turns its X axis to global Y. Reversal along the seed's X
-    // axis, through the seed origin, keeps the reflected origin.
     let seed = affine([
         [0.0, -1.0, 0.0, 60.0],
         [1.0, 0.0, 0.0, 30.0],
@@ -178,7 +170,6 @@ fn the_reversed_axis_belongs_to_the_seed_frame() {
 #[test]
 fn a_translation_across_the_reversed_axis_is_not_a_copy() {
     let plane = plane_at(&plane_bytes(x_plane(0.0)), 0).expect("a plane");
-    // The copy reversed along Z, moved by 1 mm along global Y.
     let moved = affine([
         [-1.0, 0.0, 0.0, -60.0],
         [0.0, 1.0, 0.0, 31.0],
@@ -190,8 +181,6 @@ fn a_translation_across_the_reversed_axis_is_not_a_copy() {
         seed(),
         moved
     ));
-    // The same copy read against a plane 2 mm away, whose normal is not the
-    // reversed axis.
     let shifted = plane_at(&plane_bytes(x_plane(0.002)), 0).expect("a plane");
     let (_, copy) = copies()[0];
     assert!(!is_mirror_copy(
@@ -200,4 +189,27 @@ fn a_translation_across_the_reversed_axis_is_not_a_copy() {
         seed(),
         copy
     ));
+}
+
+#[test]
+fn declaration_rejects_ffff_schema_inside_padding() {
+    let mut bytes = vec![0xff, 0xff, 0xff, 0xff];
+    bytes.extend(
+        u16::try_from(super::FEATURE_CLASS.len())
+            .unwrap()
+            .to_le_bytes(),
+    );
+    bytes.extend_from_slice(super::FEATURE_CLASS.as_bytes());
+    assert_eq!(super::declaration(&bytes, super::FEATURE_CLASS, 0), None);
+}
+
+#[test]
+fn named_object_rejects_unpaired_surrogates_and_encoded_string_handles_wide() {
+    let mut unpaired = vec![0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, 0x00, 0xd8];
+    unpaired.extend_from_slice(&0_u32.to_le_bytes());
+    unpaired.extend_from_slice(&0_u32.to_le_bytes());
+    unpaired.extend_from_slice(&42_u32.to_le_bytes());
+    assert_eq!(super::named_object(&unpaired, 0), None);
+    let wide: Vec<u16> = vec![u16::from(b'A'); 255];
+    assert!(crate::framed_string::encode_units(&wide).is_some());
 }

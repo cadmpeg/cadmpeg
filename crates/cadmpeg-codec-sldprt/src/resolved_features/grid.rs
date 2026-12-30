@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Quantized identity and checked integer-grid admission.
 
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64};
 use cadmpeg_ir::math::Point2;
 
-/// `i64::MIN` as an `f64`; the value is exactly -2^63.
+/// The grid of sketch coordinates, in millimetres.
+pub(super) const QUANTUM: f64 = 1.0e-8;
+
 const I64_MIN_F64: f64 = -9_223_372_036_854_775_808.0;
-/// `i64::MAX + 1` as an `f64`; the value is exactly 2^63.
 const I64_END_F64: f64 = 9_223_372_036_854_775_808.0;
 
-/// Outside i64 grid range, adjacent finite coordinates are farther apart than
-/// one grid cell. Preserve their bits instead of saturating distinct cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum GridCoordinate {
     BelowRange(u64),
@@ -36,8 +36,6 @@ impl GridCoordinate {
             }
         }
     }
-    /// The coordinate this identity stands for, or `None` when its grid cell
-    /// has no exact floating-point value.
     pub(super) fn coordinate(self, quantum: f64) -> Option<f64> {
         match self {
             Self::BelowRange(bits) => Some(f64::from_bits(!bits)),
@@ -57,6 +55,20 @@ impl GridPoint {
             _ => None,
         }
     }
+    /// The cell and the eight cells around it.
+    pub(super) fn near(self) -> impl Iterator<Item = Self> {
+        let around = self.cells().into_iter().flat_map(|(u, v)| {
+            let steps = (-1..=1).flat_map(|du| (-1..=1).map(move |dv| (du, dv)));
+            steps.filter_map(move |(du, dv)| Some((u.checked_add(du)?, v.checked_add(dv)?)))
+        });
+        std::iter::once(self).chain(around.map(Self::from))
+    }
+
+    /// Whether the two cells can hold one point that was rounded twice.
+    pub(super) fn touches(self, other: Self) -> bool {
+        self.near().any(|cell| cell == other)
+    }
+
     pub(super) fn point(self, quantum: f64) -> Option<Point2> {
         Some(Point2::new(
             self.0.coordinate(quantum)?,
@@ -84,9 +96,24 @@ pub(super) fn quantize(point: Point2, quantum: f64) -> GridPoint {
     )
 }
 
+/// The cell of a sketch point that a stream states in metres.
+pub(super) fn native_cell([u, v]: [f64; 2]) -> GridPoint {
+    quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM)
+}
+
+/// A sketch point stated in metres, on the millimetre grid.
+pub(super) fn native_millimetres(position: [f64; 2]) -> Option<Point2> {
+    located(native_cell(position).cells()?)
+}
+
+/// The sketch point of a cell, in millimetres.
+pub(super) fn located(cell: (i64, i64)) -> Option<Point2> {
+    GridPoint::from(cell).point(QUANTUM)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{quantize, Point2};
+    use super::{native_millimetres, quantize, Point2, NATIVE_TO_IR, QUANTUM};
     #[test]
     fn large_coordinate_keys_do_not_alias_or_enter_integer_transforms() {
         for sign in [-1., 1.] {
@@ -101,5 +128,19 @@ mod tests {
             Some((5, -10))
         );
         assert!(quantize(Point2::new(f64::NAN, 0.), 1.).cells().is_none());
+    }
+
+    #[test]
+    fn a_stored_metre_point_lands_on_the_millimetre_grid() {
+        assert_eq!(
+            native_millimetres([0.00125, -0.0025]),
+            Some(Point2::new(1.25, -2.5))
+        );
+        let half = QUANTUM / 2.0 / NATIVE_TO_IR;
+        assert_eq!(
+            native_millimetres([half, -half]),
+            Some(Point2::new(QUANTUM, -QUANTUM))
+        );
+        assert!(native_millimetres([f64::NAN, 0.0]).is_none());
     }
 }

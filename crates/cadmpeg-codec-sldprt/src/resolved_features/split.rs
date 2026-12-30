@@ -4,14 +4,16 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::scalars::FeatureObjects;
-use crate::carchive::declaration::declaration_at;
 use crate::carchive::rules::feature::opens_with_tail_marker;
+use crate::declaration::declaration_at;
+use crate::framed_string::text_range;
 use crate::layout::feature_object_block_tail as block_tail;
 use crate::layout::split_first_surface_identity_short as identity;
 use crate::layout::split_surface_prefix as prefix;
 use crate::layout::split_surface_wide_prefix as wide;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::word::{class_tag_at, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 
 #[derive(Debug, PartialEq, Eq)]
 struct SurfacePrefix<'a> {
@@ -42,12 +44,12 @@ impl<'a> From<SurfacePrefix<'a>> for PrefixValues<'a> {
 
 fn reference_tag(bytes: &[u8], at: usize, token: u16) -> Option<(u32, usize, bool)> {
     let short_end = at.checked_add(std::mem::size_of::<u16>())?;
-    if token == 0x7fff {
+    if token == LONG_TAG_WORD {
         let value = View::u32_le_at(bytes, short_end)?;
         let end = short_end.checked_add(std::mem::size_of::<u32>())?;
-        Some((value, end, value & 0x8000_0000 != 0))
+        Some((value, end, value & LONG_CLASS_TAG_BIT != 0))
     } else {
-        Some((u32::from(token), short_end, token & 0x8000 != 0))
+        Some((u32::from(token), short_end, token & CLASS_TAG_BIT != 0))
     }
 }
 
@@ -57,8 +59,7 @@ fn class_body(bytes: &[u8], reference: usize, token: u16, class: &str) -> Option
             .filter(|declaration| declaration.name == class)
             .map(|declaration| declaration.body())
     } else {
-        let (_, after, is_class) = reference_tag(bytes, reference, token)?;
-        is_class.then_some(after)
+        class_tag_at(bytes, reference).map(|(_, end)| end)
     }
 }
 
@@ -147,11 +148,9 @@ fn read_prefix<'a>(
     let bytes = payload.get(..end)?;
     let mut found = None;
     for string in start..end {
-        if bytes.get(string..string.checked_add(3)?) != Some(&[0xff, 0xfe, 0xff]) {
+        let Some(tail) = text_range(bytes, string).map(|text| text.end) else {
             continue;
-        }
-        let length = usize::from(*bytes.get(string + 3)?);
-        let tail = string.checked_add(4 + 2 * length)?;
+        };
         if !bytes
             .get(tail.checked_add(block_tail::MARKER)?..tail.checked_add(block_tail::SLOT)?)
             .is_some_and(opens_with_tail_marker)
@@ -197,10 +196,6 @@ fn read_prefix<'a>(
     found
 }
 
-/// The prefix values of each Split feature over the lanes that name it, and
-/// the features whose lanes read different prefixes. A lane whose span yields
-/// no prefix is no evidence about the feature: only lanes that read a prefix
-/// are compared, and a field two of them disagree on is not stated.
 fn merge_prefixes<'a>(
     readings: impl IntoIterator<Item = (String, Option<SurfacePrefix<'a>>)>,
 ) -> (

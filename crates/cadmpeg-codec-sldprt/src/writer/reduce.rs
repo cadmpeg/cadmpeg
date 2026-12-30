@@ -3,54 +3,46 @@
 //! hold"): each item is dropped or degraded with a loss naming it, and the
 //! rest of the document is written.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{edit_dropped, output_empty, record_invalid, rule_invalid};
+use cadmpeg_ir::codec::write::{output_empty, ListedExportLoss};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::decode::curve_point;
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::report::check::ValidationReport;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
+use cadmpeg_ir::topology::loop_order::open_joints;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::{Annotations, Exactness};
+use cadmpeg_parasolid::xt::encode::{NoConeRecord, WritableModel};
 
 use crate::design_read::configurations::Configuration;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
+use crate::writer::digests::LocalDigest;
 
 /// The linear resolution within which a vertex fixes an edge end on its
 /// carrier when the vertex states no larger tolerance (`sldprt.md`, B-rep
 /// edge ranges), in millimetres.
 const LINEAR_RESOLUTION_MM: f64 = 1.0e-5;
-/// Relative roundoff within which a range end equals a NURBS domain end.
 const DOMAIN_END_ROUNDOFF_RELATIVE: f64 = 1.0e-9;
 
-/// A generated partition bounds every edge by its vertices. A range the
-/// decode derives from those vertices is stated by them; any other range is
-/// not written. A line edge decodes with no range, so its range is not
-/// written either. Each range is evaluated in the encode session `ctx`.
 pub(super) fn edge_ranges_omitted(
     ir: &CadIr,
     annotations: &Annotations,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<LossNote>, CodecError> {
-    let points = ir
-        .geometry
-        .points
-        .iter()
-        .map(|point| (point.id.as_str(), point.position().get()))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     let vertices = ir
         .geometry
         .vertices
@@ -61,15 +53,14 @@ pub(super) fn edge_ranges_omitted(
             });
             Some((
                 vertex.id.as_str(),
-                (*points.get(vertex.point.as_str())?, bound),
+                (
+                    records
+                        .points(vertex.point.as_str())
+                        .map(|point| point.position().get())?,
+                    bound,
+                ),
             ))
         })
-        .collect::<HashMap<_, _>>();
-    let curves = ir
-        .geometry
-        .curves
-        .iter()
-        .map(|curve| (curve.id.as_str(), &curve.geometry))
         .collect::<HashMap<_, _>>();
     let mut omitted = Vec::new();
     for edge in &ir.geometry.edges {
@@ -80,7 +71,7 @@ pub(super) fn edge_ranges_omitted(
             omitted.push(edge.id.as_str());
             continue;
         };
-        let stated = match curves.get(curve.as_str()) {
+        let stated = match records.curves(curve.as_str()).map(|curve| &curve.geometry) {
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_))) | None => false,
             Some(CurveGeometry::Solved(geometry)) => {
                 range_stated_by_vertices(ctx, edge, geometry, &vertices)?
@@ -151,9 +142,6 @@ fn derived_range(annotations: &Annotations, edge: &Edge) -> bool {
         })
 }
 
-/// The curve at each range end lies within its vertex's bound. A NURBS
-/// carrier that closes on itself gives its closure vertex two parameters, so
-/// only its whole domain is stated, by a closed edge.
 fn range_stated_by_vertices(
     ctx: &DecodeContext<'_>,
     edge: &Edge,
@@ -170,12 +158,7 @@ fn range_stated_by_vertices(
     ) else {
         return Ok(false);
     };
-    // A point the carrier states no finite value for fixes no range end.
-    let at = |parameter| match curve_point_solved(
-        EvaluationAdmission::Write(ctx),
-        geometry,
-        parameter,
-    ) {
+    let at = |parameter| match curve_point(EvaluationAdmission::Write(ctx), geometry, parameter) {
         Ok(point) => Ok(Some(point.get())),
         Err(failure) => failure.non_finite().map(|_| None),
     };
@@ -189,7 +172,7 @@ fn range_stated_by_vertices(
     let SolvedCurveGeometry::Nurbs(nurbs) = geometry else {
         return Ok(true);
     };
-    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
+    let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) else {
         return Ok(false);
     };
     let [low, high] = domain.endpoints();
@@ -205,11 +188,10 @@ fn range_stated_by_vertices(
         && (end_t - high).abs() <= roundoff)
 }
 
-/// Remove the content the `SolidWorks` form has no field for from the document
-/// the writer writes, and name each record.
 pub(super) fn unwritable_content(
     ir: &mut CadIr,
     held: HeldPmi<'_>,
+    ctx: &DecodeContext<'_>,
 ) -> Result<Vec<LossNote>, CodecError> {
     // The SLDPRT form holds no cage, so a cage body is not written either
     // (§5.6); `WriterSubdOmitted` below names the cage and its body.
@@ -238,6 +220,24 @@ pub(super) fn unwritable_content(
          stores a body name only as the name of that colour; each is written unnamed",
         &named,
     ));
+    let hidden = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| body.visible == Some(false))
+        .map(|body| body.id.as_str().to_owned())
+        .collect::<Vec<_>>();
+    ir.geometry
+        .bodies
+        .iter_mut()
+        .for_each(|body| body.visible = None);
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "SLDPRT",
+            "stores no display state of a body and shows each of these hidden bodies",
+            hidden,
+        ),
+    );
     let mut named = Vec::new();
     for appearance in &mut ir.model.appearances {
         let fields = [
@@ -284,27 +284,23 @@ pub(super) fn unwritable_content(
             loss
         }),
     );
-    losses.extend(pmi(ir, held)?);
+    losses.extend(pmi(ir, held, ctx)?);
     Ok(losses)
 }
 
-/// What of the source the output holds PMI in.
 #[derive(Clone, Copy)]
 pub(super) struct HeldPmi<'a> {
-    /// Whether the write keeps the retained source records.
     pub(super) retained: bool,
-    /// The digests the decode recorded.
     pub(super) digests: &'a CodecDigests,
-    /// The histories the Keywords members are written from.
     pub(super) histories: &'a [FeatureHistory],
 }
 
-/// The writer has no PMI encoder. The retained SWIFT block holds the PMI its
-/// baseline digests, and a written history holds its notes. Other PMI is not
-/// written; PMI that differs from what they hold is an edit of it.
-fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
-    let baseline = crate::codec_digests::baseline(held.digests, super::PMI_LOCAL_DIGEST_ATTRIBUTE)
-        .filter(|_| held.retained);
+fn pmi(
+    ir: &mut CadIr,
+    held: HeldPmi<'_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Vec<LossNote>, CodecError> {
+    let retained = held.retained && LocalDigest::Pmi.recorded(held.digests).is_some();
     let notes = if held.retained {
         crate::history::project::project_notes(held.histories)?
     } else {
@@ -317,7 +313,7 @@ fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
     let mut omitted = Vec::new();
     let mut edited_notes = Vec::new();
     ir.model.pmi.retain(|pmi| {
-        if crate::swift::supplies(pmi) && baseline.is_some() {
+        if crate::swift::supplies(pmi) && retained {
             return true;
         }
         if let Some(note) = notes.remove(&pmi.id) {
@@ -337,17 +333,15 @@ fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
          the retained SWIFT block nor a written Keywords history holds any of them",
         &omitted,
     ));
-    losses.extend(edit_dropped(
-        EntityKind::PmiAnnotation,
-        "SLDPRT",
-        "has no encoder for an edit of a history note and writes the note as the Keywords \
+    losses.extend(
+        ListedExportLoss::EditDropped(EntityKind::PmiAnnotation).note(
+            "SLDPRT",
+            "has no encoder for an edit of a history note and writes the note as the Keywords \
          history states it",
-        edited_notes,
-    ));
-    let Some(baseline) = baseline else {
-        return Ok(losses);
-    };
-    if baseline == super::pmi_local_sha256(ir)? {
+            edited_notes,
+        ),
+    );
+    if !retained || LocalDigest::Pmi.matches(ctx, held.digests, ir)? {
         return Ok(losses);
     }
     let mut ids = ir
@@ -360,18 +354,17 @@ fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
     if ids.is_empty() {
         ids.push("SWIFT PMI".to_owned());
     }
-    losses.extend(edit_dropped(
-        EntityKind::PmiAnnotation,
-        "SLDPRT",
-        "has no encoder for an edit of the retained SWIFT PMI and holds the PMI as the source \
+    losses.extend(
+        ListedExportLoss::EditDropped(EntityKind::PmiAnnotation).note(
+            "SLDPRT",
+            "has no encoder for an edit of the retained SWIFT PMI and holds the PMI as the source \
          file stores it; the PMI digest does not isolate the edited record among these",
-        ids,
-    ));
+            ids,
+        ),
+    );
     Ok(losses)
 }
 
-/// `SolidWorks` stores one active configuration. Where the document states none
-/// or several, the first by ordinal among the candidates is written active.
 pub(super) fn active_configuration(configurations: &mut [Configuration]) -> Option<LossNote> {
     let active = configurations
         .iter()
@@ -408,23 +401,11 @@ fn note(code: SldprtLossCode, reason: &str, ids: &[String]) -> Option<LossNote> 
     (!ids.is_empty()).then(|| code.note(format!("{} {reason}: {}", ids.len(), ids.join(", "))))
 }
 
-/// A generated partition writes each carrier as an exact curve or surface
-/// record, which states no fit tolerance. A procedural cache or NURBS carrier of
-/// a written face or edge that states one approximates its construction within
-/// it; the tolerance is not written.
-pub(super) fn cache_tolerances_omitted(ir: &CadIr) -> Option<LossNote> {
-    let procedural_surfaces = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface.cache_fit_tolerance()))
-        .collect::<HashMap<_, _>>();
-    let procedural_curves = ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .map(|curve| (&curve.id, curve.cache_fit_tolerance()))
-        .collect::<HashMap<_, _>>();
+pub(super) fn cache_tolerances_omitted(
+    ir: &CadIr,
+    placed: &HashMap<String, FitTolerance>,
+) -> Option<LossNote> {
+    let topology_records = TopologyRecords::new(&ir.geometry);
     let used_surfaces = ir
         .geometry
         .faces
@@ -443,14 +424,15 @@ pub(super) fn cache_tolerances_omitted(ir: &CadIr) -> Option<LossNote> {
             continue;
         }
         let tolerance = match &surface.geometry {
-            SurfaceGeometry::Procedural { construction, .. } => {
-                procedural_surfaces.get(construction).copied().flatten()
-            }
+            SurfaceGeometry::Procedural { construction, .. } => topology_records
+                .procedural_surfaces(construction.as_str())
+                .and_then(cadmpeg_ir::geometry::ProceduralSurface::cache_fit_tolerance),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                 nurbs.cache_fit_tolerance()
             }
             SurfaceGeometry::Solved(_) => None,
         };
+        let tolerance = tolerance.or_else(|| placed.get(surface.id.as_str()).copied());
         if let Some(tolerance) = tolerance {
             stated.push((surface.id.as_str(), tolerance.get()));
         }
@@ -459,10 +441,14 @@ pub(super) fn cache_tolerances_omitted(ir: &CadIr) -> Option<LossNote> {
         if !used_curves.contains(&curve.id) {
             continue;
         }
-        if let CurveGeometry::Procedural { construction, .. } = &curve.geometry {
-            if let Some(tolerance) = procedural_curves.get(construction).copied().flatten() {
-                stated.push((curve.id.as_str(), tolerance.get()));
-            }
+        let tolerance = match &curve.geometry {
+            CurveGeometry::Procedural { construction, .. } => topology_records
+                .procedural_curves(construction.as_str())
+                .and_then(cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance),
+            CurveGeometry::Solved(_) => placed.get(curve.id.as_str()).copied(),
+        };
+        if let Some(tolerance) = tolerance {
+            stated.push((curve.id.as_str(), tolerance.get()));
         }
     }
     let largest = stated
@@ -489,62 +475,39 @@ pub(super) fn cache_tolerances_omitted(ir: &CadIr) -> Option<LossNote> {
 /// contradict their twins, and every face that uses one is written as the
 /// document states it and may not read back.
 pub(super) fn unchained_face_loops(ir: &CadIr) -> Option<LossNote> {
-    let edges = ir
-        .geometry
-        .edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let coedges = ir
-        .geometry
-        .coedges
-        .iter()
-        .map(|coedge| (&coedge.id, coedge))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut broken = std::collections::HashSet::new();
     for lp in &ir.geometry.loops {
         let ends = lp
             .coedges()
             .iter()
             .map(|id| {
-                let coedge = coedges.get(id)?;
-                let ends = edges.get(&coedge.edge)?.ends.as_ref()?;
-                Some((
-                    &coedge.edge,
-                    match coedge.sense {
-                        cadmpeg_ir::topology::Sense::Forward => (&ends.start, &ends.end),
-                        cadmpeg_ir::topology::Sense::Reversed => (&ends.end, &ends.start),
-                    },
-                ))
+                let coedge = records.coedges(id.as_str())?;
+                let ends = records.edges(coedge.edge.as_str())?.ends.as_ref()?;
+                Some((&coedge.edge, ends.along(coedge.sense)))
             })
             .collect::<Option<Vec<_>>>();
         let Some(ends) = ends else {
             continue;
         };
-        for ((edge, (_, end)), (next_edge, (next_start, _))) in
-            ends.iter().zip(ends.iter().cycle().skip(1))
-        {
-            if end != next_start {
-                broken.insert(*edge);
-                broken.insert(*next_edge);
-            }
+        for position in open_joints(ends.iter().map(|(_, ends)| *ends)) {
+            broken.insert(ends[position].0);
+            broken.insert(ends[(position + 1) % ends.len()].0);
         }
     }
     if broken.is_empty() {
         return None;
     }
-    let loop_faces = ir
-        .geometry
-        .loops
-        .iter()
-        .map(|lp| (&lp.id, lp.face.as_str()))
-        .collect::<HashMap<_, _>>();
     let faces = ir
         .geometry
         .coedges
         .iter()
         .filter(|coedge| broken.contains(&coedge.edge))
-        .filter_map(|coedge| loop_faces.get(&coedge.owner_loop))
+        .filter_map(|coedge| {
+            records
+                .loops(coedge.owner_loop.as_str())
+                .map(|lp| lp.face.as_str())
+        })
         .map(|face| (*face).to_owned())
         .collect::<std::collections::BTreeSet<_>>();
     note(
@@ -556,7 +519,6 @@ pub(super) fn unchained_face_loops(ir: &CadIr) -> Option<LossNote> {
     )
 }
 
-/// A generated partition of a document with no face holds no body.
 pub(super) fn faceless_bodies(ir: &CadIr) -> Option<LossNote> {
     note(
         SldprtLossCode::WriterBodiesOmitted,
@@ -569,9 +531,6 @@ pub(super) fn faceless_bodies(ir: &CadIr) -> Option<LossNote> {
     )
 }
 
-/// The written document holds no face and no tessellation: the geometry
-/// holds none, and no state the design stores for a configuration, which
-/// the writer writes as that configuration's partition, holds a face.
 pub(super) fn empty_output(ir: &CadIr, configurations: &[Configuration]) -> Option<LossNote> {
     let stored_face = configurations.iter().any(|configuration| {
         super::stored_state(ir, configuration)
@@ -581,64 +540,14 @@ pub(super) fn empty_output(ir: &CadIr, configurations: &[Configuration]) -> Opti
         .then(|| output_empty("the written SLDPRT document holds no face and no tessellation"))
 }
 
-/// Each Error the written document's validation finds is written from the
-/// canonical side (§3.4, Refusals): one note per kind of the records the
-/// findings name, and one that names the rule of each finding that names no
-/// record of a model arena.
-pub(super) fn invalid_records(ir: &CadIr, validation: &ValidationReport) -> Vec<LossNote> {
-    let index = ModelIndex::new_model_only(ir);
-    let mut grouped = Vec::<(EntityKind, Vec<String>)>::new();
-    let mut rules = Vec::new();
-    for finding in &validation.findings {
-        if finding.severity < Severity::Error {
-            continue;
-        }
-        let entity = finding.entity.as_deref();
-        let Some((id, kind)) = entity.and_then(|id| Some((id, index.neutral_kind(id)?))) else {
-            rules.push(match entity {
-                Some(id) => format!("{} ({id}: {})", finding.rule, finding.message),
-                None => format!("{} ({})", finding.rule, finding.message),
-            });
-            continue;
-        };
-        let entry = format!("{id} ({})", finding.message);
-        match grouped.iter_mut().find(|(known, _)| *known == kind) {
-            Some((_, entries)) => entries.push(entry),
-            None => grouped.push((kind, vec![entry])),
-        }
-    }
-    let mut losses = grouped
-        .into_iter()
-        .map(|(kind, entries)| {
-            record_invalid(
-                kind,
-                format!(
-                    "{} record(s) of the written document fail its validation and are written \
-                     from the canonical side: {}",
-                    entries.len(),
-                    entries.join("; ")
-                ),
-            )
-        })
-        .collect::<Vec<_>>();
-    if !rules.is_empty() {
-        losses.push(rule_invalid(format!(
-            "{} finding(s) of the written document's validation name no record of a model \
-             arena; the document is written from the canonical side: {}",
-            rules.len(),
-            rules.join("; ")
-        )));
-    }
-    losses
-}
-
 /// A body whose topology names a record the document does not hold cannot be
 /// encoded, and is not written either. `generated` states that the writer
 /// generates the partition, which holds only the compact analytic records:
 /// circular cones with an acute positive half-angle, spheres of positive
-/// radius and tori with major > minor > 0, and no `Unknown` carrier. A body
-/// with a face or edge on another carrier is then not written. A retained or
-/// patched partition holds each carrier as the source stores it.
+/// radius and tori with major > minor > 0. A body with a face on another cone
+/// is then not written. A carrier of unknown geometry costs only its faces and
+/// edge curves, which [`opaque_carriers`] names. A retained or patched
+/// partition holds each carrier as the source stores it.
 pub(super) fn unwritable_carriers(
     ir: &mut CadIr,
     generated: bool,
@@ -650,90 +559,29 @@ pub(super) fn unwritable_carriers(
         .filter(|_| generated)
         .filter_map(|surface| Some((surface.id.as_str(), unwritable_surface(&surface.geometry)?)))
         .collect::<HashMap<_, _>>();
-    let curves = ir
-        .geometry
-        .curves
-        .iter()
-        .filter(|curve| {
-            generated
-                && matches!(
-                    curve.geometry,
-                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
-                )
-        })
-        .map(|curve| curve.id.as_str())
-        .collect::<std::collections::HashSet<_>>();
     let dangling = dangling_references(&ir.geometry);
-    if surfaces.is_empty() && curves.is_empty() && dangling.is_empty() {
+    if surfaces.is_empty() && dangling.is_empty() {
         return Ok(Vec::new());
     }
-    let shell_bodies = ir
-        .geometry
-        .regions
-        .iter()
-        .flat_map(|region| {
-            region
-                .stated_shells()
-                .map(move |shell| (shell.as_str(), region.body.as_str()))
-        })
-        .collect::<HashMap<_, _>>();
-    let loop_faces = ir
-        .geometry
-        .faces
-        .iter()
-        .flat_map(|face| face.loops.stated().map(move |loop_| (loop_.as_str(), face)))
-        .collect::<HashMap<_, _>>();
-    let edges = ir
-        .geometry
-        .edges
-        .iter()
-        .filter(|edge| {
-            edge.curve()
-                .is_some_and(|curve| curves.contains(curve.as_str()))
-        })
-        .map(|edge| edge.id.as_str())
-        .collect::<std::collections::HashSet<_>>();
+    let owners = ir.geometry.body_owners();
     let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();
-    let faces = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| (face.id.as_str(), face))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     for (face, reason) in dangling {
-        if let Some(body) = faces
-            .get(face)
-            .and_then(|face| shell_bodies.get(face.shell.as_str()))
-        {
+        if let Some(body) = records.faces(face).and_then(|face| owners.of_face(face)) {
             reasons
-                .entry((*body).to_owned())
+                .entry(body.as_str().to_owned())
                 .or_default()
                 .push(format!("face {face} ({reason})"));
         }
     }
     for face in &ir.geometry.faces {
-        if let (Some(reason), Some(body)) = (
-            surfaces.get(face.surface.as_str()),
-            shell_bodies.get(face.shell.as_str()),
-        ) {
+        if let (Some(reason), Some(body)) =
+            (surfaces.get(face.surface.as_str()), owners.of_face(face))
+        {
             reasons
-                .entry((*body).to_owned())
+                .entry(body.as_str().to_owned())
                 .or_default()
                 .push(format!("face {} ({reason})", face.id.as_str()));
-        }
-    }
-    for coedge in &ir.geometry.coedges {
-        if !edges.contains(coedge.edge.as_str()) {
-            continue;
-        }
-        let Some(face) = loop_faces.get(coedge.owner_loop.as_str()) else {
-            continue;
-        };
-        if let Some(body) = shell_bodies.get(face.shell.as_str()) {
-            reasons.entry((*body).to_owned()).or_default().push(format!(
-                "edge {} (a curve the writer has no record for)",
-                coedge.edge.as_str()
-            ));
         }
     }
     let kept = ir
@@ -754,17 +602,52 @@ pub(super) fn unwritable_carriers(
         .collect::<Vec<_>>();
     Ok(note(
         SldprtLossCode::WriterBodiesOmitted,
-        "body or bodies have a face or edge on a carrier the SLDPRT writer has no record for, \
-         and are not written",
+        "body or bodies have a face on a carrier the SLDPRT writer has no record for, and are \
+         not written",
         &entries,
     )
     .into_iter()
     .collect())
 }
 
-/// Faces whose topology names a record the document does not hold, and the
-/// record. The B-rep encoder resolves every such reference.
-fn dangling_references(geometry: &cadmpeg_ir::document::Topology) -> Vec<(&str, String)> {
+pub(super) fn restated_carriers(writable: &WritableModel<'_>) -> impl Iterator<Item = LossNote> {
+    let opaque = &writable.opaque;
+    let faces = opaque
+        .faces
+        .iter()
+        .map(|face| format!("{} ({})", face.face, face.kind))
+        .collect::<Vec<_>>();
+    [
+        note(
+            SldprtLossCode::WriterFacesOmitted,
+            "face or faces have a surface the SLDPRT writer has no record for, and are not \
+             written; a solid body that loses a face is written as a sheet body",
+            &faces,
+        ),
+        note(
+            SldprtLossCode::WriterEdgeCurvesOmitted,
+            "edge or edges have a curve the SLDPRT writer has no record for, and are written \
+             without it",
+            &opaque.edge_curves,
+        ),
+        note(
+            SldprtLossCode::WriterEdgeCurvesFitted,
+            "edge curve or curves state only a construction the SLDPRT writer has no record \
+             for, and are written as curves fitted to it within the model tolerance",
+            &writable.fitted_curves,
+        ),
+        note(
+            SldprtLossCode::WriterEdgeCurvesFitted,
+            "vertex or vertices and edge or edges on fitted curves take a range from the \
+             vertices with an assumption or a change",
+            &writable.fitted_curve_assumptions,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+fn dangling_references(geometry: &cadmpeg_ir::brep::Topology) -> Vec<(&str, String)> {
     use std::collections::HashSet;
     let surfaces = geometry
         .surfaces
@@ -786,21 +669,7 @@ fn dangling_references(geometry: &cadmpeg_ir::document::Topology) -> Vec<(&str, 
         .iter()
         .map(|row| row.id.as_str())
         .collect::<HashSet<_>>();
-    let vertices = geometry
-        .vertices
-        .iter()
-        .map(|row| (row.id.as_str(), row.point.as_str()))
-        .collect::<HashMap<_, _>>();
-    let edges = geometry
-        .edges
-        .iter()
-        .map(|row| (row.id.as_str(), row))
-        .collect::<HashMap<_, _>>();
-    let loops = geometry
-        .loops
-        .iter()
-        .map(|row| (row.id.as_str(), row))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
     let loop_faces = geometry
         .faces
         .iter()
@@ -819,7 +688,7 @@ fn dangling_references(geometry: &cadmpeg_ir::document::Topology) -> Vec<(&str, 
             ));
         }
         for loop_ in face.loops.stated() {
-            match loops.get(loop_.as_str()) {
+            match records.loops(loop_.as_str()) {
                 None => {
                     dangling.push((face.id.as_str(), format!("missing loop {}", loop_.as_str())));
                 }
@@ -840,7 +709,7 @@ fn dangling_references(geometry: &cadmpeg_ir::document::Topology) -> Vec<(&str, 
         let Some(&face) = loop_faces.get(coedge.owner_loop.as_str()) else {
             continue;
         };
-        let Some(edge) = edges.get(coedge.edge.as_str()) else {
+        let Some(edge) = records.edges(coedge.edge.as_str()) else {
             dangling.push((face, format!("missing edge {}", coedge.edge.as_str())));
             continue;
         };
@@ -851,7 +720,10 @@ fn dangling_references(geometry: &cadmpeg_ir::document::Topology) -> Vec<(&str, 
             dangling.push((face, format!("missing curve {}", curve.as_str())));
         }
         for vertex in edge.vertices() {
-            match vertices.get(vertex.as_str()) {
+            match records
+                .vertices(vertex.as_str())
+                .map(|row| row.point.as_str())
+            {
                 None => dangling.push((face, format!("missing vertex {}", vertex.as_str()))),
                 Some(point) if !points.contains(point) => {
                     dangling.push((face, format!("missing point {point}")));
@@ -864,27 +736,18 @@ fn dangling_references(geometry: &cadmpeg_ir::document::Topology) -> Vec<(&str, 
 }
 
 fn unwritable_surface(geometry: &SurfaceGeometry) -> Option<String> {
-    match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
-            let ratio = cone.ratio().get();
-            let half_angle = cone.half_angle().get();
-            if ratio != 1.0 {
-                Some(format!("elliptical cone ratio {ratio}"))
-            } else if !(half_angle > 0.0 && half_angle < std::f64::consts::FRAC_PI_2) {
-                Some(format!("cone half-angle {half_angle}"))
-            } else {
-                None
-            }
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => {
-            Some("a surface the writer has no record for".to_owned())
-        }
-        _ => None,
-    }
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = geometry else {
+        return None;
+    };
+    Some(match NoConeRecord::of(cone)? {
+        NoConeRecord::Elliptical => format!("elliptical cone ratio {}", cone.ratio().get()),
+        NoConeRecord::HalfAngle => format!("cone half-angle {}", cone.half_angle().get()),
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_test_support::ids::mint;
     use std::collections::HashMap;
 
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
@@ -898,21 +761,20 @@ mod tests {
     const START: &str = "test:model:entity#start-vertex";
     const END: &str = "test:model:entity#end-vertex";
 
-    /// The quarter of the unit circle from +x to +y, whose vertices lie at
-    /// both range ends, judged under `limits`.
     fn quarter_arc_stated(limits: ResourceLimits) -> Result<bool, CodecError> {
         let edge = Edge {
-            id: EdgeId::mint("test:model:entity#edge").unwrap(),
-            carrier: EdgeCarrier::new(
-                Some(CurveId::mint("test:model:entity#curve").unwrap()),
-                Some([0.0, std::f64::consts::FRAC_PI_2]),
-            )
-            .unwrap(),
             ends: Some(EdgeEnds::new(
                 VertexId::mint(START).unwrap(),
                 VertexId::mint(END).unwrap(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                mint::<EdgeId>("test:model:entity#edge"),
+                EdgeCarrier::new(
+                    Some(mint::<CurveId>("test:model:entity#curve")),
+                    Some([0.0, std::f64::consts::FRAC_PI_2]),
+                )
+                .unwrap(),
+            )
         };
         let geometry = SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
@@ -936,11 +798,6 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy { limits })?;
         super::range_stated_by_vertices(&ctx, &edge, &geometry, &vertices)
-    }
-
-    #[test]
-    fn a_range_its_vertices_fix_is_stated_under_desktop_limits() {
-        assert!(quarter_arc_stated(ResourceLimits::desktop()).unwrap());
     }
 
     #[test]

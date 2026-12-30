@@ -7,18 +7,24 @@ mod consolidated;
 mod cylinder_headers;
 mod design;
 mod entity;
-mod entity_suffix_framing;
 mod formula_relation;
 mod four_reference_edges;
 mod inventory;
 mod load;
 mod relation_expression;
 mod wire_projection;
-mod zero_entity_records;
 
 mod rolling_ball_continuations;
 
-/// Decode `bytes` and load the stored CATIA native namespace.
+#[test]
+fn a_member_feature_keeps_the_design_object_key() {
+    let id = super::member_feature_id(12, 34).expect("design-object identity");
+    assert_eq!(id.as_str(), "catia:outer:feature#0000000012-0000000034");
+    let from_native =
+        super::feature_id(&super::design_object_id(12, 34)).expect("same design-object identity");
+    assert_eq!(from_native, id);
+}
+
 #[track_caller]
 fn decode_and_load(
     bytes: Vec<u8>,

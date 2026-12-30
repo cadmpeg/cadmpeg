@@ -1,50 +1,200 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet set lists named by the prefix of a parameter-owned `Fillet` scope.
 
-use super::shared_frames::distinct_marked_references;
-use super::shared_frames::marked_record_reference;
-use super::shared_frames::MARKED_REFERENCE_LEN;
-use crate::bytes::lp_ascii_filtered_view;
-use crate::design::design_feature_family;
-use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
-use crate::layout::fillet_scope_prologue as prologue;
-use crate::layout::fillet_set_asymmetric as asymmetric;
-use crate::layout::fillet_set_compact_constant as compact;
-use crate::layout::fillet_set_current_flags as flags;
-use crate::layout::fillet_set_short_constant as short;
-use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::fillet_set::{
-    DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList,
-    DesignFilletSetListForm,
+use super::shared_frames::{
+    marked_record_reference, treatment_scope_prologue, Members, MARKED_REFERENCE_LEN,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::DesignParameter;
-use crate::records::parameters::DesignParameterOwner;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::fillet::{DesignFilletRadiusGroup, DesignFilletRadiusLaw};
+use super::sheet_metal_rule::local;
+use crate::design::decode::meta::StreamTypes;
+use crate::design::DesignFeatureFamily;
+use crate::layout::fillet_set_asymmetric as asymmetric;
+use crate::layout::fillet_set_current_flags as flags;
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::fillet_set::{
+    DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList,
+    DesignFilletSetListForm, EarlierConstantLayout,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::DesignParameter;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusGroup;
 
 const INDEXED_HEADER_LEN: usize = 11;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
-/// Offset from the rolling-ball corner byte of the zero byte of the current
-/// flag run. The byte after it is a flag whose meaning is open.
 const CURRENT_FLAG_RUN_ZERO: usize = 1;
-/// Offset from the corner byte of the nine padding bytes of the current run.
-const CURRENT_FLAG_RUN_PADDING: usize = 3;
+const CURRENT_FLAG_RUN_RESERVED: usize = 3;
 const CURRENT_FLAG_RUN_LEN: usize = 12;
-const COMPACT_FLAG_RUN_HEAD: [u8; 2] = [1, 1];
+const COMPACT_FLAG_RUN_FLAG: usize = 1;
+const COMPACT_FLAG_RUN_RESERVED: usize = 2;
 const COMPACT_FLAG_RUN_LEN: usize = 11;
-const PADDING_LEN: usize = 4;
 
-/// What a fillet set list holds beside the settings it states.
+/// Registered type of a `Fillet` scope.
+pub(crate) const SCOPE_TYPE_GUID: &str = "A07D5F17-68CB-464D-9935-BF68E98A865F";
+/// Registered type of the set records of a `Fillet` scope.
+pub(crate) const SET_TYPE_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1493";
+/// Scope type version that stores the compact flag run.
+const COMPACT_SCOPE_VERSION: u32 = 2;
+/// Scope type version that stores the current flag run.
+const CURRENT_SCOPE_VERSION: u32 = 3;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FilletSetNotes {
-    /// The third byte of the compact flag run, or a padding byte of the
-    /// current flag run or of a current set frame, is nonzero.
     pub(super) padding_assumed: bool,
-    /// The flag of the current flag run whose meaning is open is zero.
     pub(super) run_flag_clear: bool,
+    /// The list has a form, an order or a corner byte whose reading is assumed.
+    pub(super) earlier_form_assumed: bool,
+}
+
+/// The prefix of a `Fillet` scope, up to the entity GUID.
+pub(super) struct FilletScopePrefix {
+    pub(super) set_references: Vec<u32>,
+    pub(super) compatibility: u32,
+    rolling_ball: u8,
+    pub(super) form: DesignFilletSetListForm,
+    /// What the flag run holds beside the settings.
+    pub(super) notes: FilletSetNotes,
+    /// Groups of the reference table of the scope, one for each set.
+    pub(super) group_references: Vec<u32>,
+}
+
+/// The prefix of `scope` when each of its sets names one group.
+pub(super) fn fillet_scope_prefix(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+) -> Option<FilletScopePrefix> {
+    let (frame, mut cursor) = treatment_scope_prologue(bytes, scope, DesignFeatureFamily::Fillet)?;
+    let mut view = View::over_retained(frame);
+    view.seek(cursor)?;
+    let set_references = distinct_references(&mut view, types)?;
+    let set_list_len = view.position() - cursor;
+    cursor = view.position();
+    let compatibility = View::u32_le_at(frame, cursor)?;
+    cursor += 4;
+    let rolling_ball = *frame.get(cursor)?;
+    let compact_version =
+        type_version(types, scope.record_index, SCOPE_TYPE_GUID) == Some(COMPACT_SCOPE_VERSION);
+    let forms: &[DesignFilletSetListForm] = if compact_version {
+        &[
+            DesignFilletSetListForm::Compact,
+            DesignFilletSetListForm::Current,
+        ]
+    } else if frame.get(cursor..cursor + 2) == Some(&[1, 1]) {
+        &[DesignFilletSetListForm::Compact]
+    } else {
+        &[DesignFilletSetListForm::Current]
+    };
+    let (form, run) = forms
+        .iter()
+        .find_map(|form| Some((*form, flag_run(frame, cursor, *form, types)?)))?;
+    let FlagRun {
+        flag,
+        padding_assumed,
+        group_references,
+        inline_types,
+    } = run;
+    if group_references.len() != set_references.len() {
+        return None;
+    }
+    group_references
+        .iter()
+        .all(|group| scope.names_record(*group))
+        .then_some(FilletScopePrefix {
+            compatibility,
+            rolling_ball,
+            form,
+            notes: FilletSetNotes {
+                padding_assumed,
+                run_flag_clear: !flag,
+                earlier_form_assumed: inline_types
+                    || set_list_len != plain_list_len(set_references.len())
+                    || match form {
+                        DesignFilletSetListForm::Compact => rolling_ball == 0,
+                        DesignFilletSetListForm::Current => states_another_type(
+                            types,
+                            scope.record_index,
+                            (SCOPE_TYPE_GUID, CURRENT_SCOPE_VERSION),
+                        ),
+                    },
+            },
+            set_references,
+            group_references,
+        })
+}
+
+/// The length of a counted run of references without inline types.
+fn plain_list_len(count: usize) -> usize {
+    4 + count * MARKED_REFERENCE_LEN
+}
+
+struct FlagRun {
+    flag: bool,
+    padding_assumed: bool,
+    group_references: Vec<u32>,
+    /// A reference of the group list has an inline type.
+    inline_types: bool,
+}
+
+/// The flag run at `at` in `form`, when the group list and the entity GUID
+/// follow it.
+fn flag_run(
+    frame: &[u8],
+    at: usize,
+    form: DesignFilletSetListForm,
+    types: &StreamTypes<'_>,
+) -> Option<FlagRun> {
+    let flag = |place: usize| match frame.get(at + place)? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    flag(0)?;
+    let (flag, reserved, len) = match form {
+        DesignFilletSetListForm::Compact => (
+            flag(COMPACT_FLAG_RUN_FLAG)?,
+            COMPACT_FLAG_RUN_RESERVED,
+            COMPACT_FLAG_RUN_LEN,
+        ),
+        DesignFilletSetListForm::Current => {
+            if frame.get(at + CURRENT_FLAG_RUN_ZERO) != Some(&0) {
+                return None;
+            }
+            (
+                flag(CURRENT_FLAG_RUN_ZERO + 1)?,
+                CURRENT_FLAG_RUN_RESERVED,
+                CURRENT_FLAG_RUN_LEN,
+            )
+        }
+    };
+    let padding_assumed = *frame.get(at + reserved)? != 0;
+    let mut view = View::over_retained(frame);
+    view.seek(at + len)?;
+    let group_references = distinct_references(&mut view, types)?;
+    let inline_types = view.position() != at + len + plain_list_len(group_references.len());
+    (view.u32_le()? == ENTITY_GUID_CODE_UNITS).then_some(FlagRun {
+        flag,
+        padding_assumed,
+        group_references,
+        inline_types,
+    })
+}
+
+/// The records that a counted run of references names, when it names none twice.
+fn distinct_references(view: &mut View<'_>, types: &StreamTypes<'_>) -> Option<Vec<u32>> {
+    let count = view.u32_le()?;
+    let count = view.counted(u64::from(count), MARKED_REFERENCE_LEN)?.get();
+    let mut seen = std::collections::HashSet::new();
+    (0..count)
+        .map(|_| {
+            let record = local(view, types, None)?.value;
+            seen.insert(record).then_some(record)
+        })
+        .collect()
 }
 
 /// The fillet set list of `scope`, admitted when the prefix, every set frame,
@@ -55,93 +205,60 @@ pub(super) fn fillet_set_list(
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
+    types: &StreamTypes<'_>,
 ) -> Option<(DesignFilletSetList, FilletSetNotes)> {
-    if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet) {
+    let FilletScopePrefix {
+        set_references,
+        compatibility,
+        rolling_ball,
+        form,
+        mut notes,
+        group_references,
+    } = fillet_scope_prefix(bytes, scope, types)?;
+    let count = u32::try_from(set_references.len()).ok()?;
+    if count == 0 || compatibility > 1 || (compatibility == 1 && count != 1) {
         return None;
     }
-    let start = usize::try_from(scope.byte_offset()).ok()?;
-    let end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
-    let frame = bytes.get(start..end)?;
-    if frame.get(prologue::ZERO_RUN_9..prologue::PROLOGUE_BYTE)? != [0; 9] {
-        return None;
-    }
-    let mut cursor = match *frame.get(prologue::PROLOGUE_BYTE)? {
-        0 => prologue::LEN,
-        1 if View::u32_le_at(frame, prologue::LEN)? == 0 => prologue::LEN + 4,
-        _ => return None,
-    };
-    let count = View::u32_le_at(frame, cursor)?;
-    cursor += 4;
-    let set_references = distinct_marked_references(frame, &mut cursor, count)?;
-    let compatibility = View::u32_le_at(frame, cursor)?;
-    if compatibility > 1 || (compatibility == 1 && count != 1) {
-        return None;
-    }
-    cursor += 4;
-    let rolling_ball = *frame.get(cursor)?;
-    let current_run = frame.get(cursor..cursor + CURRENT_FLAG_RUN_LEN)?;
-    let mut run_flag_clear = false;
-    let (form, mut padding_assumed) = if matches!(rolling_ball, 0 | 1)
-        && current_run[CURRENT_FLAG_RUN_ZERO] == 0
-        && matches!(current_run[CURRENT_FLAG_RUN_ZERO + 1], 0 | 1)
-    {
-        run_flag_clear = current_run[CURRENT_FLAG_RUN_ZERO + 1] == 0;
-        let padding = &current_run[CURRENT_FLAG_RUN_PADDING..];
-        cursor += CURRENT_FLAG_RUN_LEN;
-        (
-            DesignFilletSetListForm::Current,
-            padding.iter().any(|byte| *byte != 0),
-        )
-    } else if frame
-        .get(cursor..cursor + COMPACT_FLAG_RUN_LEN)?
-        .starts_with(&COMPACT_FLAG_RUN_HEAD)
-    {
-        let reserved = *frame.get(cursor + COMPACT_FLAG_RUN_HEAD.len())?;
-        cursor += COMPACT_FLAG_RUN_LEN;
-        (DesignFilletSetListForm::Compact, reserved != 0)
-    } else {
-        return None;
-    };
-    if View::u32_le_at(frame, cursor)? != count {
-        return None;
-    }
-    cursor += 4;
-    let group_references = distinct_marked_references(frame, &mut cursor, count)?;
-    if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
-        return None;
-    }
+    let is_plain_compact = form == DesignFilletSetListForm::Compact
+        && !notes.earlier_form_assumed
+        && !notes.run_flag_clear;
+    notes.earlier_form_assumed |= form == DesignFilletSetListForm::Compact;
     let mut sets = Vec::new();
     let mut ordinals = Vec::new();
-    for (list_ordinal, (set_record_index, group_record_index)) in
-        (0..count).zip(set_references.into_iter().zip(group_references))
-    {
-        if !scope
-            .reference_members()
-            .values()
-            .any(|member| *member == group_record_index)
-        {
-            return None;
-        }
-        let (set, ordinal, set_padding) = fillet_set(
+    for (set_record_index, group_record_index) in set_references.into_iter().zip(group_references) {
+        let (set, ordinal, assumed) = fillet_set(
             bytes,
             records,
             (set_record_index, count),
-            (form == DesignFilletSetListForm::Compact).then_some(list_ordinal),
             scope,
             parameters,
             parameter_owners,
+            types,
         )?;
         if set.group_record_index != group_record_index
             || (compatibility == 1) != set.has_implicit_ordinal()
         {
             return None;
         }
-        padding_assumed |= set_padding;
+        notes.earlier_form_assumed |= assumed;
         sets.push(set);
         ordinals.push(ordinal);
     }
     if !ordinals_are_a_permutation(&ordinals) {
-        return None;
+        for ((place, ordinal), set) in (0..).zip(&mut ordinals).zip(&sets) {
+            if *ordinal == 0 && set.is_unweighted_constant() {
+                *ordinal = place;
+            }
+        }
+        if !ordinals_are_a_permutation(&ordinals) {
+            return None;
+        }
+        notes.earlier_form_assumed = true;
+    }
+    if !(is_plain_compact && short_sets_keep_their_form(&sets, &ordinals)) {
+        for set in sets.iter_mut().filter(|set| set.is_short_constant()) {
+            set.tangent_chain = Some(false);
+        }
     }
     Some((
         DesignFilletSetList {
@@ -149,79 +266,43 @@ pub(super) fn fillet_set_list(
             rolling_ball_corner: rolling_ball == 1,
             sets,
         },
-        FilletSetNotes {
-            padding_assumed,
-            run_flag_clear,
-        },
+        notes,
     ))
 }
 
-/// A set with a stored ordinal, as its frame stores it.
+/// Whether each set beside a short constant set has the current form, the
+/// form of version 9, or the short form, and the places of the short sets
+/// complete the ordinals of the others.
+fn short_sets_keep_their_form(sets: &[DesignFilletSet], ordinals: &[u32]) -> bool {
+    let compact = EarlierConstantLayout::COMPACT.frame_length(0);
+    let placed = (0..)
+        .zip(sets)
+        .zip(ordinals)
+        .map(|((place, set), ordinal)| {
+            if set.is_short_constant() {
+                place
+            } else {
+                *ordinal
+            }
+        })
+        .collect::<Vec<u32>>();
+    ordinals_are_a_permutation(&placed)
+        && sets.iter().all(|set| {
+            set.is_short_constant()
+                || set.curvature_continuity.is_some()
+                || (matches!(set.law, DesignFilletSetLaw::Constant { .. })
+                    && usize::try_from(set.frame_length) == Ok(compact))
+        })
+}
+
 struct StoredSet {
     len: usize,
     group_record_index: u32,
     law: DesignFilletSetLaw,
-    tangency_weight_owner_record_index: u32,
-    tangent_chain: bool,
-    curvature_continuity: bool,
+    tangency_weight_owner_record_index: Option<u32>,
+    tangent_chain: Option<bool>,
+    curvature_continuity: Option<bool>,
     ordinal: u32,
-    /// Whether padding whose meaning is open holds a nonzero byte.
-    padding_holds_bytes: bool,
-}
-
-/// A nullable reference of a current set frame.
-#[derive(Clone, Copy)]
-enum Nullable {
-    Absent,
-    Record(u32),
-}
-
-impl Nullable {
-    fn record(self) -> Option<u32> {
-        match self {
-            Self::Absent => None,
-            Self::Record(record) => Some(record),
-        }
-    }
-}
-
-/// Reads the members of a current set frame in stored order.
-struct Members<'a>(View<'a>);
-
-impl Members<'_> {
-    fn zeros(&mut self, len: usize) -> Option<()> {
-        self.0
-            .take(len)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(())
-    }
-
-    /// A marked reference, or the zero byte of an absent one.
-    fn reference(&mut self) -> Option<Nullable> {
-        match self.0.u8()? {
-            0 => return Some(Nullable::Absent),
-            1 => {}
-            _ => return None,
-        }
-        let target = self.0.u32_le()?;
-        self.zeros(MARKED_REFERENCE_LEN - 5)?;
-        Some(Nullable::Record(target))
-    }
-
-    fn run(&mut self) -> Option<Vec<u32>> {
-        let stored = self.0.u32_le()?;
-        let count = self
-            .0
-            .counted(u64::from(stored), MARKED_REFERENCE_LEN)?
-            .get();
-        (0..count).map(|_| self.reference()?.record()).collect()
-    }
-
-    /// Whether four padding bytes hold a value.
-    fn padding(&mut self) -> Option<bool> {
-        Some(self.0.take(PADDING_LEN)?.iter().any(|byte| *byte != 0))
-    }
 }
 
 fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
@@ -241,7 +322,7 @@ fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
     let constant = flag(flags::CONSTANT)?;
     let reversed = flag(flags::OFFSET_REVERSAL)?;
     let curvature_continuity = flag(flags::CURVATURE_CONTINUITY)?;
-    let tangent_chain = flag(flags::TANGENT_CHAIN)?;
+    let tangent_chain = Some(flag(flags::TANGENT_CHAIN)?);
     let mut members = Members(view);
     let chord = members.reference()?.record();
     let group_record_index = members.reference()?.record()?;
@@ -253,10 +334,10 @@ fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
     let radii = members.run()?;
     members.zeros(4)?;
     let radius = members.reference()?.record();
-    let mut padding_holds_bytes = members.padding()?;
+    members.unset()?;
     let ordinal = members.0.u32_le()?;
     let tangency_weight_owner_record_index = members.reference()?.record()?;
-    padding_holds_bytes |= members.padding()?;
+    members.unset()?;
     let law = match (
         [two_offsets, chordal, constant],
         chord,
@@ -309,16 +390,13 @@ fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
         len: end.checked_sub(start)?,
         group_record_index,
         law,
-        tangency_weight_owner_record_index,
+        tangency_weight_owner_record_index: Some(tangency_weight_owner_record_index),
         tangent_chain,
-        curvature_continuity,
+        curvature_continuity: Some(curvature_continuity),
         ordinal,
-        padding_holds_bytes,
     })
 }
 
-/// Whether the owners of a set are distinct and each owns a parameter of the
-/// kind that its place in the set requires.
 fn owners_hold(
     law: &DesignFilletSetLaw,
     weight: Option<u32>,
@@ -335,63 +413,111 @@ fn owners_hold(
         })
 }
 
-/// The compact constant form, with its stored ordinal. The fields that the
-/// writer leaves unset can hold any bytes.
-fn compact_constant_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
-    let end = start.checked_add(compact::LEN)?;
-    let frame = bytes.get(start..end)?;
-    lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)?;
-    let fields = [
-        (0, INDEXED_HEADER_LEN),
-        (compact::FORM_MARKER, 1),
-        (compact::FLAG, 1),
-        (compact::EDGE_GROUP_REFERENCE, MARKED_REFERENCE_LEN),
-        (compact::RADIUS_OWNER_REFERENCE, MARKED_REFERENCE_LEN),
-        (compact::RADIUS_OWNER_PADDING, PADDING_LEN),
-        (compact::SET_ORDINAL, 4),
-        (
-            compact::TANGENCY_WEIGHT_OWNER_REFERENCE,
-            MARKED_REFERENCE_LEN,
-        ),
-        (compact::TANGENCY_WEIGHT_OWNER_PADDING, PADDING_LEN),
-    ];
-    if frame[compact::FORM_MARKER] != 1
-        || frame.iter().enumerate().any(|(at, byte)| {
-            *byte != 0
-                && !fields
-                    .iter()
-                    .any(|(field, width)| (*field..field + width).contains(&at))
+/// The type version of a record whose registered type is `guid`.
+fn type_version(types: &StreamTypes<'_>, record_index: u32, guid: &str) -> Option<u32> {
+    types
+        .get(u64::from(record_index))
+        .filter(|(registered, _)| registered.eq_ignore_ascii_case(guid))
+        .map(|(_, version)| version)
+}
+
+/// Whether the type table gives a record another type or type version. A record
+/// without a row states none.
+fn states_another_type(
+    types: &StreamTypes<'_>,
+    record_index: u32,
+    (guid, version): (&str, u32),
+) -> bool {
+    types
+        .get(u64::from(record_index))
+        .is_some_and(|(registered, stated)| {
+            stated != version || !registered.eq_ignore_ascii_case(guid)
         })
+}
+
+/// The set at `start`, and whether its layout is assumed. The layout that the
+/// type version names is tried first, then the current form, then the one
+/// earlier layout that fits.
+fn stored_set(
+    bytes: &[u8],
+    start: usize,
+    record_index: u32,
+    types: &StreamTypes<'_>,
+) -> Option<(StoredSet, bool)> {
+    let earlier = |layout: &EarlierConstantLayout| {
+        Some((earlier_constant_set(layout, bytes, start, types)?, true))
+    };
+    type_version(types, record_index, SET_TYPE_GUID)
+        .and_then(EarlierConstantLayout::of_version)
+        .and_then(|layout| earlier(&layout))
+        .or_else(|| {
+            let current = (SET_TYPE_GUID, DesignFilletSet::CURRENT_FORM_VERSION);
+            let assumed = states_another_type(types, record_index, current);
+            Some((current_set(bytes, start)?, assumed))
+        })
+        .or_else(|| {
+            let mut fits = EarlierConstantLayout::ALL.iter().filter_map(earlier);
+            let set = fits.next()?;
+            fits.next().is_none().then_some(set)
+        })
+}
+
+fn earlier_constant_set(
+    layout: &EarlierConstantLayout,
+    bytes: &[u8],
+    start: usize,
+    types: &StreamTypes<'_>,
+) -> Option<StoredSet> {
+    let mut view = View::over_retained(bytes);
+    view.seek(start)?;
+    let head = view.take(layout.edge_group)?;
+    let named = [EarlierConstantLayout::FORM_MARKER, layout.tangent_chain];
+    let tangent_chain = head[layout.tangent_chain];
+    if head[EarlierConstantLayout::FORM_MARKER] != 1
+        || tangent_chain > 1
+        || (INDEXED_HEADER_LEN..head.len()).any(|at| head[at] != 0 && !named.contains(&at))
     {
         return None;
     }
-    let tangent_chain = match frame[compact::FLAG] {
-        0 => false,
-        1 => true,
-        _ => return None,
+    let group_record_index = local(&mut view, types, None)?.value;
+    let mut members = Members(view);
+    members.zeros(layout.radius_owner - layout.edge_group - MARKED_REFERENCE_LEN)?;
+    let radius_owner_record_index = local(&mut members.0, types, None)?.value;
+    if layout.unset_fields {
+        members.unset()?;
+    }
+    let ordinal = members.0.u32_le()?;
+    let tangency_weight_owner_record_index = if layout.weight {
+        Some(local(&mut members.0, types, None)?.value)
+    } else {
+        None
     };
+    if layout.unset_fields {
+        members.unset()?;
+    }
+    let end = members.0.position();
+    let (_, next_index_at) = lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)?;
+    let len = end.checked_sub(start)?;
+    let after_owner = start + layout.radius_owner + MARKED_REFERENCE_LEN;
+    let is_short = layout.unset_fields
+        && !layout.weight
+        && len == layout.frame_length(0)
+        && tangent_chain == 0
+        && zeros_in(bytes, after_owner..end)
+        && View::u32_le_at(bytes, next_index_at) == Some(group_record_index);
     Some(StoredSet {
-        len: compact::LEN,
-        group_record_index: marked_record_reference(frame, compact::EDGE_GROUP_REFERENCE)?,
+        len,
+        group_record_index,
         law: DesignFilletSetLaw::Constant {
-            radius_owner_record_index: marked_record_reference(
-                frame,
-                compact::RADIUS_OWNER_REFERENCE,
-            )?,
+            radius_owner_record_index,
         },
-        tangency_weight_owner_record_index: marked_record_reference(
-            frame,
-            compact::TANGENCY_WEIGHT_OWNER_REFERENCE,
-        )?,
-        tangent_chain,
-        curvature_continuity: false,
-        ordinal: View::u32_le_at(frame, compact::SET_ORDINAL)?,
-        padding_holds_bytes: false,
+        tangency_weight_owner_record_index,
+        tangent_chain: (!is_short).then_some(tangent_chain == 1),
+        curvature_continuity: None,
+        ordinal,
     })
 }
 
-/// Whether `ordinals` holds each of `0..ordinals.len()` exactly once and is
-/// not empty.
 pub(super) fn ordinals_are_a_permutation(ordinals: &[u32]) -> bool {
     let mut seen = vec![false; ordinals.len()];
     !ordinals.is_empty()
@@ -403,53 +529,46 @@ pub(super) fn ordinals_are_a_permutation(ordinals: &[u32]) -> bool {
         })
 }
 
-/// The fillet set record `record_index` of a prefix list of `count` sets,
-/// admitted in exactly one form, with its stored set ordinal.
 fn fillet_set(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     (record_index, count): (u32, u32),
-    compact_ordinal: Option<u32>,
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
+    types: &StreamTypes<'_>,
 ) -> Option<(DesignFilletSet, u32, bool)> {
     let [start] = records.offsets(record_index) else {
         return None;
     };
     let start = *start;
-    let stored = [
-        current_set(bytes, start).map(|set| (Some(set.curvature_continuity), set)),
-        compact_constant_set(bytes, start).map(|set| (None, set)),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|(_, set)| {
-        set.ordinal < count
-            && owners_hold(
-                &set.law,
-                Some(set.tangency_weight_owner_record_index),
-                scope,
-                parameters,
-                parameter_owners,
-            )
-    })
-    .filter_map(|(curvature_continuity, set)| {
-        Some((
-            DesignFilletSet {
-                record_index,
-                byte_offset: u64::try_from(start).ok()?,
-                frame_length: u64::try_from(set.len).ok()?,
-                group_record_index: set.group_record_index,
-                law: set.law,
-                tangency_weight_owner_record_index: Some(set.tangency_weight_owner_record_index),
-                tangent_chain: Some(set.tangent_chain),
-                curvature_continuity,
-            },
-            set.ordinal,
-            set.padding_holds_bytes,
-        ))
-    });
+    let stored = stored_set(bytes, start, record_index, types)
+        .filter(|(set, _)| {
+            set.ordinal < count
+                && owners_hold(
+                    &set.law,
+                    set.tangency_weight_owner_record_index,
+                    scope,
+                    parameters,
+                    parameter_owners,
+                )
+        })
+        .and_then(|(set, assumed)| {
+            Some((
+                DesignFilletSet {
+                    record_index,
+                    byte_offset: u64::try_from(start).ok()?,
+                    frame_length: u64::try_from(set.len).ok()?,
+                    group_record_index: set.group_record_index,
+                    law: set.law,
+                    tangency_weight_owner_record_index: set.tangency_weight_owner_record_index,
+                    tangent_chain: set.tangent_chain,
+                    curvature_continuity: set.curvature_continuity,
+                },
+                set.ordinal,
+                assumed,
+            ))
+        });
     let unweighted = (count == 1)
         .then(|| {
             unweighted_offsets_set(
@@ -462,76 +581,10 @@ fn fillet_set(
             )
         })
         .flatten()
-        .map(|set| (set, 0, false));
-    let short = compact_ordinal.into_iter().filter_map(|ordinal| {
-        short_constant_set(
-            bytes,
-            start,
-            record_index,
-            scope,
-            parameters,
-            parameter_owners,
-        )
-        .map(|set| (set, ordinal, false))
-    });
-    let mut matches = stored.chain(unweighted).chain(short);
-    let set = matches.next()?;
-    matches.next().is_none().then_some(set)
+        .map(|set| (set, 0, true));
+    stored.or(unweighted)
 }
 
-fn short_constant_set(
-    bytes: &[u8],
-    start: usize,
-    record_index: u32,
-    scope: &DesignParameterScope,
-    parameters: &[DesignParameter],
-    parameter_owners: &[DesignParameterOwner],
-) -> Option<DesignFilletSet> {
-    let end = start.checked_add(short::LEN)?;
-    let frame = bytes.get(start..end)?;
-    let zero_runs = [
-        short::ZERO_RUN_AT_11..short::FORM_MARKER,
-        short::ZERO_RUN_AT_23..short::EDGE_GROUP_REFERENCE,
-        short::ZERO_RUN_AT_37..short::RADIUS_OWNER_REFERENCE,
-        short::ZERO_RUN_AT_68..short::LEN,
-    ];
-    if frame[short::FORM_MARKER] != short::FORM_MARKER_VALUE
-        || zero_runs
-            .into_iter()
-            .any(|range| frame[range].iter().any(|&byte| byte != 0))
-    {
-        return None;
-    }
-    let group_record_index = marked_record_reference(frame, short::EDGE_GROUP_REFERENCE)?;
-    let (_, next_index_at) = lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)?;
-    if View::u32_le_at(bytes, next_index_at) != Some(group_record_index) {
-        return None;
-    }
-    let radius_owner_record_index = marked_record_reference(frame, short::RADIUS_OWNER_REFERENCE)?;
-    if owned_source_kind(
-        scope,
-        radius_owner_record_index,
-        parameters,
-        parameter_owners,
-    ) != Some("Radius")
-    {
-        return None;
-    }
-    Some(DesignFilletSet {
-        record_index,
-        byte_offset: u64::try_from(start).ok()?,
-        frame_length: u64::try_from(short::LEN).ok()?,
-        group_record_index,
-        law: DesignFilletSetLaw::Constant {
-            radius_owner_record_index,
-        },
-        tangency_weight_owner_record_index: None,
-        tangent_chain: None,
-        curvature_continuity: None,
-    })
-}
-
-/// The two-offset form without a tangency weight.
 fn unweighted_offsets_set(
     bytes: &[u8],
     start: usize,
@@ -575,7 +628,7 @@ fn asymmetric_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw)> {
         || View::u32_le_at(frame, layout::SECOND_CONTROL_WORD)? != layout::SECOND_CONTROL_WORD_VALUE
         || !zero_runs
             .iter()
-            .all(|&(start, end)| frame[start..end].iter().all(|&byte| byte == 0))
+            .all(|&(start, end)| zeros_in(frame, start..end))
     {
         return None;
     }
@@ -595,8 +648,6 @@ fn asymmetric_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw)> {
     ))
 }
 
-/// Source kind of the one Design parameter that owner `owner_record_index`
-/// of `scope` references and that references the owner back.
 fn owned_source_kind<'a>(
     scope: &DesignParameterScope,
     owner_record_index: u32,
@@ -604,15 +655,7 @@ fn owned_source_kind<'a>(
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<&'a str> {
     let stream = native_stream(&scope.id)?;
-    let mut owners = parameter_owners.iter().filter(|owner| {
-        native_stream(owner.id()) == Some(stream)
-            && owner.scope_record_index() == scope.record_index
-            && owner.record_index() == owner_record_index
-    });
-    let owner = owners.next()?;
-    if owners.next().is_some() {
-        return None;
-    }
+    let owner = scope.sole_owner_at(owner_record_index, parameter_owners)?;
     let mut owned = parameters.iter().filter(|parameter| {
         native_stream(&parameter.id) == Some(stream)
             && parameter.record_index == owner.parameter_record_index()
@@ -622,87 +665,20 @@ fn owned_source_kind<'a>(
     owned.next().is_none().then(|| parameter.source_kind_str())
 }
 
-/// Whether radius group `group` uses the parameters that the owners of `set`
-/// reference; `owned_parameter` maps an owner record to its parameter record.
 pub(crate) fn fillet_set_matches_radius_group(
     set: &DesignFilletSet,
     group: &DesignFilletRadiusGroup,
     owned_parameter: impl Fn(u32) -> Option<u32>,
 ) -> bool {
-    let law = match (&set.law, &group.law) {
-        (
-            DesignFilletSetLaw::Constant {
-                radius_owner_record_index,
-            },
-            DesignFilletRadiusLaw::Constant {
-                radius_parameter_record_index,
-            },
-        ) => owned_parameter(*radius_owner_record_index) == Some(*radius_parameter_record_index),
-        (
-            DesignFilletSetLaw::Chordal {
-                chord_length_owner_record_index,
-            },
-            DesignFilletRadiusLaw::Chordal {
-                chord_length_parameter_record_index,
-            },
-        ) => {
-            owned_parameter(*chord_length_owner_record_index)
-                == Some(*chord_length_parameter_record_index)
-        }
-        (
-            DesignFilletSetLaw::Asymmetric {
-                offset_one_owner_record_index,
-                offset_two_owner_record_index,
-                reversed: _,
-            },
-            DesignFilletRadiusLaw::Asymmetric {
-                offset_one_parameter_record_index,
-                offset_two_parameter_record_index,
-            },
-        ) => {
-            owned_parameter(*offset_one_owner_record_index)
-                == Some(*offset_one_parameter_record_index)
-                && owned_parameter(*offset_two_owner_record_index)
-                    == Some(*offset_two_parameter_record_index)
-        }
-        (
-            DesignFilletSetLaw::Variable {
-                start_radius_owner_record_index,
-                end_radius_owner_record_index,
-                middle,
-            },
-            DesignFilletRadiusLaw::Variable {
-                start_radius_parameter_record_index,
-                end_radius_parameter_record_index,
-                middle: assigned_middle,
-            },
-        ) => {
-            owned_parameter(*start_radius_owner_record_index)
-                == Some(*start_radius_parameter_record_index)
-                && owned_parameter(*end_radius_owner_record_index)
-                    == Some(*end_radius_parameter_record_index)
-                && middle.len() == assigned_middle.len()
-                && middle.iter().zip(assigned_middle).all(|(owners, row)| {
-                    owned_parameter(owners.radius_owner_record_index)
-                        == Some(row.radius_parameter_record_index)
-                        && owned_parameter(owners.position_owner_record_index)
-                            == Some(row.parameter_record_index)
-                })
-        }
-        _ => false,
-    };
-    law && match set.tangency_weight_owner_record_index {
-        Some(owner) => owned_parameter(owner)
-            .is_some_and(|record| group.tangency_weight_parameter_record_index == Some(record)),
-        None => group.tangency_weight_parameter_record_index.is_none(),
-    }
+    set.law.radius_law(&owned_parameter).as_ref() == Some(&group.law)
+        && set.tangency_weight_owner_record_index.is_none_or(|owner| {
+            owned_parameter(owner)
+                .is_some_and(|record| group.tangency_weight_parameter_record_index == Some(record))
+        })
 }
 
-/// Construction-operand groups decoded for each scope, keyed by stream, scope
-/// record, and group record.
 pub(crate) type DecodedGroupKeys = std::collections::HashSet<(String, u32, u32)>;
 
-/// Keys of `groups` before any group retention pass.
 pub(crate) fn decoded_group_keys(groups: &[DesignConstructionOperandGroup]) -> DecodedGroupKeys {
     groups
         .iter()
@@ -716,14 +692,10 @@ pub(crate) fn decoded_group_keys(groups: &[DesignConstructionOperandGroup]) -> D
         .collect()
 }
 
-/// Clear each fillet set list that names an edge group outside the decoded
-/// construction-operand groups of its scope, or whose owners disagree with the
-/// radius group that the indexed-owner path assigns to the same edge group.
-/// Returns the scopes cleared for disagreement with a radius group.
-pub(crate) fn retain_consistent_fillet_sets(
+pub(crate) fn settle_fillet_sets(
     scopes: &mut [DesignParameterScope],
     decoded_groups: &DecodedGroupKeys,
-    radius_groups: &[DesignFilletRadiusGroup],
+    radius_groups: &mut [DesignFilletRadiusGroup],
     parameter_owners: &[DesignParameterOwner],
 ) -> Vec<String> {
     let mut conflicts = Vec::new();
@@ -732,18 +704,6 @@ pub(crate) fn retain_consistent_fillet_sets(
             continue;
         };
         let stream = native_stream(&scope.id);
-        let owned_parameter = |owner_record_index: u32| {
-            let mut owners = parameter_owners.iter().filter(|owner| {
-                native_stream(owner.id()) == stream
-                    && owner.scope_record_index() == scope.record_index
-                    && owner.record_index() == owner_record_index
-            });
-            let owner = owners.next()?;
-            owners
-                .next()
-                .is_none()
-                .then(|| owner.parameter_record_index())
-        };
         let grouped = sets.sets.iter().all(|set| {
             stream.is_some_and(|stream| {
                 decoded_groups.contains(&(
@@ -753,39 +713,76 @@ pub(crate) fn retain_consistent_fillet_sets(
                 ))
             })
         });
-        let agreeing = sets.sets.iter().all(|set| {
-            radius_groups
-                .iter()
-                .filter(|group| {
-                    native_stream(&group.id) == stream
-                        && group.scope_record_index == scope.record_index
-                        && group.group_record_index == set.group_record_index
-                })
-                .all(|group| fillet_set_matches_radius_group(set, group, owned_parameter))
-        });
-        if agreeing && (grouped || sets.supports_set_law_projection()) {
+        if !grouped && !sets.supports_set_law_projection() {
+            if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Fillet(
+                slot,
+            ) = scope.payload_mut()
+            {
+                slot.sets = None;
+            }
             continue;
         }
-        if grouped {
-            conflicts.push(scope.id.clone());
+        let is_open = sets.treating_sets().is_empty();
+        let owned_parameter = |owner_record_index: u32| {
+            scope
+                .sole_owner_at(owner_record_index, parameter_owners)
+                .map(DesignParameterOwner::parameter_record_index)
+        };
+        let set_of = |group: &DesignFilletRadiusGroup| {
+            sets.sets
+                .iter()
+                .find(|set| set.group_record_index == group.group_record_index)
+        };
+        let (mut edge_groups, mut face_groups) = radius_groups
+            .iter_mut()
+            .filter(|group| {
+                native_stream(&group.id) == stream && group.scope_record_index == scope.record_index
+            })
+            .partition::<Vec<_>, _>(|group| set_of(group).is_some());
+        let mut differs = false;
+        for group in &mut edge_groups {
+            let Some(set) = set_of(group) else {
+                continue;
+            };
+            if fillet_set_matches_radius_group(set, group, owned_parameter) {
+                continue;
+            }
+            differs = true;
+            if is_open {
+                continue;
+            }
+            let before = group.clone();
+            if let Some(law) = set.law.radius_law(owned_parameter) {
+                group.law = law;
+            }
+            if let Some(owner) = set.tangency_weight_owner_record_index {
+                group.tangency_weight_parameter_record_index = owned_parameter(owner);
+            }
+            face_groups.retain_mut(|face_group| {
+                let paired = face_group.law == before.law
+                    && face_group.tangency_weight_parameter_record_index
+                        == before.tangency_weight_parameter_record_index;
+                if paired {
+                    face_group.law = group.law.clone();
+                    face_group.tangency_weight_parameter_record_index =
+                        group.tangency_weight_parameter_record_index;
+                }
+                !paired
+            });
         }
-        if let crate::records::feature::scope::DesignScopePayloadMut::Fillet(slot) =
-            scope.payload_mut()
-        {
-            slot.sets = None;
+        if differs {
+            conflicts.push(scope.id.clone());
         }
     }
     conflicts
 }
 
-/// The loss that names the Fillet scopes whose set lists were dropped for
-/// disagreeing with their radius groups.
 pub(crate) fn fillet_set_conflict_loss(
     conflicts: &[String],
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (!conflicts.is_empty()).then(|| {
         crate::loss::F3dLossCode::FeatureFilletSetConflict.note(format!(
-            "{} Fillet scope(s) store set records whose owners differ from the radius groups paired by owner order; the radius groups are kept and the set lists are dropped: {}.",
+            "{} Fillet scope(s) store set records whose owners differ from the radius groups paired by owner order; the sets are kept, and each radius group takes the parameters of its set, unless a constant set of the scope, other than a short one, names no tangency weight: {}.",
             conflicts.len(),
             conflicts.join(", ")
         ))

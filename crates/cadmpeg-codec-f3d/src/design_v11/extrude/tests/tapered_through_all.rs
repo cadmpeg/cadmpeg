@@ -1,29 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::extrude::{
+use crate::test_support::typed_reference_scopes::{parse, typed_scope_frame};
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeDistanceTail, DesignExtrudeMeasurement, DesignExtrudeSideControls,
 };
-use crate::records::feature::scope::DesignScopePayloadMut;
-use crate::test_support::typed_reference_scopes::{parse, typed_scope_frame};
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
 
-/// A two-sided through-all extrusion with target option `1`, a taper of each
-/// side, and the control words `controls`.
 fn tapered(controls: [u32; 2], typed: bool) -> Stated {
     let mut stored = stored(to(DesignExtrudeExtent::TwoSidedThroughAll));
     let Some(DesignExtrudePrologue::ReferenceAware {
-        direction_face_extend_values,
-        side_extent_discriminators,
-        side_extent_discriminator_offsets,
+        common,
         distance_tail,
         ..
     }) = &mut stored.extrude_prologue
     else {
         panic!("reference-aware prologue")
     };
-    *direction_face_extend_values = [2, 1];
-    *side_extent_discriminators = [4, 4];
-    *side_extent_discriminator_offsets = [77, 90];
+    common.direction_face_extend_values = [2, 1];
+    common.side_extent_discriminators = [4, 4];
+    common.side_extent_discriminator_offsets = [77, 90];
     *distance_tail = Some(DesignExtrudeDistanceTail {
         target_option: 1,
         target_option_offset: 86,
@@ -60,6 +56,7 @@ fn assert_tapers(stated: &Stated) {
             start: Some(negated(1)),
             neutral: Some(DraftNeutral::Origin),
             holes: Some(HoleDraft::WithRegion),
+            ..ExtrudeDraft::new()
         })
     );
     assert_eq!(
@@ -70,8 +67,6 @@ fn assert_tapers(stated: &Stated) {
     );
 }
 
-/// Only control word `2` of both sides in the plain reference spelling settles
-/// the reading.
 #[test]
 fn target_option_one_keeps_both_tapers_and_charges_the_open_controls() {
     for (controls, typed, assumed) in [

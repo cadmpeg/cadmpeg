@@ -8,6 +8,7 @@
 use std::io::{self, Write};
 use std::path::Path;
 
+use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::decode::DecodeReport;
 use cadmpeg_ir::report::loss::LossTaxonomy;
@@ -20,21 +21,19 @@ use cadmpeg_measure::report::MeasureReport;
 use cadmpeg_measure::{Selection, WorkProfile};
 use serde::Serialize;
 
-use super::render::{name, number};
-use super::{input_summary, require_geometry, run, MeasureBody, Session};
+use super::render::name;
+use super::{input_summary, require_depth, run, MeasureBody, Session};
 use crate::application::document::LoadedDocument;
 use crate::application::refusal::{ApplicationError, RefusalStage};
+use crate::digits::number;
 
-/// How the geometry comparison runs.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct GeometryArgs {
     pub(crate) compare: CompareOptions,
     pub(crate) profile: WorkProfile,
-    /// Print the comparison table instead of text.
     pub(crate) tsv: bool,
 }
 
-/// Both documents measured and compared.
 pub(crate) struct GeometryDiff {
     a: MeasureReport,
     b: MeasureReport,
@@ -56,7 +55,6 @@ fn empty_diagnostics(items: &&[super::surface_diff::SurfaceDiagnostic]) -> bool 
     items.is_empty()
 }
 
-/// The TSV header of the comparison table.
 const HEADER: [&str; 10] = [
     "a",
     "b",
@@ -71,7 +69,6 @@ const HEADER: [&str; 10] = [
 ];
 
 impl GeometryDiff {
-    /// Measure the bodies of both documents and compare them.
     pub(crate) fn measure(
         left: &LoadedDocument,
         right: &LoadedDocument,
@@ -87,7 +84,7 @@ impl GeometryDiff {
         };
         let measured =
             |loaded: &LoadedDocument, path: &Path| -> Result<MeasureReport, ApplicationError> {
-                require_geometry(loaded, path)?;
+                require_depth(loaded, path, DecodeDepth::Geometry)?;
                 let transferred = loaded
                     .decode_report()
                     .is_none_or(DecodeReport::geometry_transferred);
@@ -139,12 +136,10 @@ impl GeometryDiff {
         })
     }
 
-    /// The comparison verdict.
     pub(crate) const fn verdict(&self) -> Verdict {
         self.comparison.verdict()
     }
 
-    /// The JSON body: both measure bodies and the comparison.
     pub(crate) fn body<'a>(
         &'a self,
         left: &'a LoadedDocument,
@@ -168,9 +163,6 @@ impl GeometryDiff {
         }
     }
 
-    /// Write the comparison to standard output. The last text line starts
-    /// with `label`: `verdict`, or `geometry verdict` beside a design
-    /// comparison.
     pub(crate) fn print(
         &self,
         args: &GeometryArgs,
@@ -187,8 +179,6 @@ impl GeometryDiff {
         }
     }
 
-    /// Human-readable blocks: inputs, pairs, unpaired bodies, document rows
-    /// and the verdict.
     fn text(&self, out: &mut impl Write, paths: [&Path; 2], label: &str) -> io::Result<()> {
         let comparison = &self.comparison;
         let count = |report: &MeasureReport| match report.bodies().len() {
@@ -278,23 +268,25 @@ impl GeometryDiff {
         }
     }
 
-    /// The comparison table: one row per compared value, document rows with
-    /// `document` in both ID cells, signature pairs, unmatched and ambiguous
-    /// bodies.
     fn tsv(&self, out: &mut impl Write) -> io::Result<()> {
         let comparison = &self.comparison;
-        writeln!(out, "{}", HEADER.join("\t"))?;
+        crate::query::write_tsv_row(out, HEADER)?;
         for pair in comparison.pairs() {
             for row in pair.quantities() {
-                writeln!(out, "{}", row_cells(pair.a(), pair.b(), row).join("\t"))?;
+                crate::query::write_tsv_row(out, row_cells(pair.a(), pair.b(), row))?;
             }
         }
         for row in comparison.document() {
-            writeln!(out, "{}", row_cells("document", "document", row).join("\t"))?;
+            crate::query::write_tsv_row(out, row_cells("document", "document", row))?;
         }
-        let padding = "\t".repeat(HEADER.len() - 3);
-        let mut marker =
-            |a: &str, b: &str, quantity: &str| writeln!(out, "{a}\t{b}\t{quantity}{padding}");
+        let mut marker = |a: &str, b: &str, quantity: &str| {
+            crate::query::write_tsv_row(
+                out,
+                [a, b, quantity]
+                    .into_iter()
+                    .chain(std::iter::repeat_n("", HEADER.len() - 3)),
+            )
+        };
         for pair in comparison.pairs() {
             if pair.pairing() == Pairing::Signature {
                 marker(pair.a(), pair.b(), "signature_pair")?;
@@ -324,7 +316,6 @@ impl GeometryDiff {
     }
 }
 
-/// An operand in full precision.
 fn operand(value: Option<&Operand>) -> String {
     match value {
         None => String::new(),
@@ -336,7 +327,6 @@ fn operand(value: Option<&Operand>) -> String {
     }
 }
 
-/// An operand for people.
 fn operand_text(value: Option<&Operand>) -> String {
     match value {
         Some(Operand::Number(value)) => number(*value),
@@ -374,7 +364,6 @@ fn row_text(row: &Row) -> String {
         (None, None) => "informational".to_owned(),
     };
     if row.a().is_none() && row.b().is_none() {
-        // A row that compares two sets states its largest difference.
         let largest = match (row.difference(), row.tolerance()) {
             (Some(difference), Some(tolerance)) => {
                 format!(

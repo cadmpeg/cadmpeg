@@ -2,9 +2,11 @@
 //! Assign ordered variable-radius parameter runs to Fillet groups.
 
 use super::fillets::push_fillet_radius_group;
-use crate::records::parameters::DesignParameter;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::fillet::{DesignFilletRadiusGroup, DesignFilletRadiusLaw};
+use cadmpeg_f3d_native::records::parameters::DesignParameter;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::fillet::{
+    DesignFilletRadiusGroup, DesignFilletRadiusLaw,
+};
 
 pub(super) fn assign(
     stream: &str,
@@ -60,7 +62,7 @@ pub(super) fn assign(
             .iter()
             .zip(positions)
             .map(|((_, radius), (_, position))| {
-                crate::records::topology::fillet::DesignFilletMidpoint {
+                cadmpeg_f3d_native::records::topology::fillet::DesignFilletMidpoint {
                     radius_parameter_record_index: radius.record_index,
                     parameter_record_index: position.record_index,
                 }

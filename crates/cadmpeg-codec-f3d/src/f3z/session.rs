@@ -13,7 +13,7 @@ use cadmpeg_ir::native::NativeToken;
 
 use super::archive::{self, ClassifiedMember};
 use crate::container::{ContainerScan, F3dContainerKind};
-use crate::records::feature::scope_joint::ScopeJoint;
+use cadmpeg_f3d_native::records::feature::scope_joint::ScopeJoint;
 
 /// The role of one archive entry in a multi-document session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,13 +61,8 @@ impl F3zMember {
     }
 }
 
-/// Most members [`F3zSession::decode_reachable_members`] decodes at once. Each
-/// decode holds its member's expanded entries until it ends, and every result
-/// stays until composition takes it.
 const MEMBER_WORKERS: usize = 8;
 
-/// Most uncompressed member working bytes allowed in flight at once during
-/// parallel member pre-decode so several large members do not collide.
 const MEMBER_INFLIGHT_WEIGHT_BUDGET: u64 = 128 << 20;
 const MEMBER_INFLIGHT_WEIGHT_WINDOW: usize = 128 << 20;
 
@@ -87,34 +82,51 @@ pub struct F3zDecodedMember {
     trace: DecodeTrace,
 }
 
-/// What the decode of a member keeps for the stored states of its scopes.
 #[derive(Debug, Default)]
 pub(super) struct RootWalk {
     pub(super) skipped_history: bool,
-    /// The native ids of the ASM history states that hold a body.
-    pub(super) body_states: std::collections::BTreeSet<String>,
-    /// The ASM history of each parameter scope that binds one, by scope id.
+    pub(super) facts: crate::design_v11::records::HistoryFacts,
     pub(super) scope_histories: std::collections::HashMap<String, String>,
-    /// The owner that the component-ownership rule gives each history-only
-    /// body-map pair, by pair id.
     pub(super) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
-    /// Compact body-slot index built before the member's full ASM histories
-    /// were dropped.
-    pub(super) body_slots: crate::design_v11::records::BodySlotIndex,
-    /// Whole-body reference tails decoded from the member document.
+    pub(super) removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets,
     pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
 }
 
-/// What the pose passes read from one member document.
 #[derive(Debug, Default)]
 pub(super) struct MemberPoses {
-    /// The poses of the operation tables, by occurrence record.
     pub(super) operations: BTreeMap<String, crate::xref::operation_pose::OperationPose>,
+    pub(super) superseded: std::collections::BTreeSet<String>,
     pub(super) insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames,
 }
 
-type MemberDecoded = (
+impl MemberPoses {
+    pub(super) fn merge(
+        &mut self,
+        member: Self,
+        label: &str,
+        occurrence: &str,
+    ) -> Result<(), CodecError> {
+        let rescope = |key: &str| {
+            super::merge::rescope(key, occurrence)
+                .ok_or_else(|| CodecError::malformed("invalid F3Z operation-pose identity"))
+        };
+        for (key, pose) in member.operations {
+            self.operations.insert(rescope(&key)?, pose);
+        }
+        for key in member.superseded {
+            self.superseded.insert(rescope(&key)?);
+        }
+        self.insertion_frames.append(
+            member
+                .insertion_frames
+                .in_member(label, |id| super::merge::rescope(id, occurrence))?,
+        );
+        Ok(())
+    }
+}
+
+pub(super) type MemberDecoded = (
     Decoded,
     MemberPoses,
     crate::scene::Sources,
@@ -146,8 +158,9 @@ impl F3zDecodedMember {
             bytes.add(key.len())?;
             bytes.add(16)?;
         }
-        for state in &self.walk.body_states {
-            bytes.add(state.len())?;
+        let facts = &self.walk.facts;
+        for text in facts.body_states.iter().chain(facts.items.texts()) {
+            bytes.add(text.len())?;
         }
         for (scope, history) in &self.walk.scope_histories {
             bytes.add(scope.len())?;
@@ -200,7 +213,7 @@ pub struct F3zSession<'a> {
     pub(super) archive: archive::ArchiveSession,
     pub(super) model_root: String,
     pub(super) omitted_drawing_root: Option<String>,
-    identities: BTreeMap<String, cadmpeg_ir::products::ExternalDocument>,
+    identities: BTreeMap<String, cadmpeg_ir::ExternalDocument>,
     checkpoint: DecodeCheckpoint,
     members: Vec<F3zMember>,
     origin: Arc<()>,
@@ -304,11 +317,7 @@ impl<'a> F3zSession<'a> {
         })
     }
 
-    /// The identity the archive's design description states for the member `path`.
-    pub(super) fn document_identity(
-        &self,
-        path: &str,
-    ) -> Option<&cadmpeg_ir::products::ExternalDocument> {
+    pub(super) fn document_identity(&self, path: &str) -> Option<&cadmpeg_ir::ExternalDocument> {
         self.identities.get(path)
     }
 
@@ -374,10 +383,6 @@ impl<'a> F3zSession<'a> {
         })
     }
 
-    /// Decodes on worker threads each member that the model root reaches
-    /// through member references, for composition to take at its traversal
-    /// position. Returns no result where an observer times member decodes on
-    /// this thread.
     pub(super) fn decode_reachable_members(&self) -> BTreeMap<String, F3zDecodedMember> {
         if crate::f3z_observer::installed() {
             return BTreeMap::new();
@@ -385,29 +390,7 @@ impl<'a> F3zSession<'a> {
         self.decode_reachable_members_on(cadmpeg_core::parallelism().min(MEMBER_WORKERS))
     }
 
-    /// [`Self::decode_reachable_members`] on up to `workers` threads. Returns
-    /// no result where one thread would decode every member.
     fn decode_reachable_members_on(&self, workers: usize) -> BTreeMap<String, F3zDecodedMember> {
-        struct InflightGuard<'a> {
-            lock: &'a std::sync::Mutex<(u64, usize)>,
-            cvar: &'a std::sync::Condvar,
-            weight: u64,
-        }
-        impl Drop for InflightGuard<'_> {
-            fn drop(&mut self) {
-                let mut guard = self
-                    .lock
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(next_bytes) = guard.0.checked_sub(self.weight) {
-                    guard.0 = next_bytes;
-                }
-                if let Some(next_count) = guard.1.checked_sub(1) {
-                    guard.1 = next_count;
-                }
-                self.cvar.notify_all();
-            }
-        }
         let mut decoded = BTreeMap::new();
         let reachable = self.reachable_members();
         if workers < 2 || reachable.len() < 2 {
@@ -415,15 +398,16 @@ impl<'a> F3zSession<'a> {
         }
         let weights: Vec<u64> = reachable
             .iter()
-            .map(|&id| self.member_working_bytes(id))
+            .map(|&(id, bytes)| {
+                self.member_working_bytes(id, Some(bytes), MEMBER_INFLIGHT_WEIGHT_BUDGET)
+            })
             .collect();
-        let inflight = std::sync::Mutex::new((0_u64, 0_usize));
-        let slot_free = std::sync::Condvar::new();
-        let lock = || {
-            inflight
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        };
+        let weight_by_id: std::collections::HashMap<&str, u64> = reachable
+            .iter()
+            .zip(&weights)
+            .map(|(&(id, _), &weight)| (id, weight))
+            .collect();
+        let inflight = cadmpeg_core::parallelism::Inflight::new(MEMBER_INFLIGHT_WEIGHT_BUDGET);
         cadmpeg_core::parallelism::stream(
             reachable.len(),
             workers,
@@ -432,36 +416,15 @@ impl<'a> F3zSession<'a> {
                 weight: MEMBER_INFLIGHT_WEIGHT_WINDOW,
             },
             |at| {
-                let weight = weights[at];
-                let _guard = {
-                    let mut guard = lock();
-                    while guard.1 > 0
-                        && guard
-                            .0
-                            .checked_add(weight)
-                            .is_none_or(|sum| sum > MEMBER_INFLIGHT_WEIGHT_BUDGET)
-                    {
-                        guard = slot_free
-                            .wait(guard)
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    }
-                    if let (Some(bytes), Some(count)) =
-                        (guard.0.checked_add(weight), guard.1.checked_add(1))
-                    {
-                        guard.0 = bytes;
-                        guard.1 = count;
-                    }
-                    InflightGuard {
-                        lock: &inflight,
-                        cvar: &slot_free,
-                        weight,
-                    }
-                };
-                self.decode_member(reachable[at])
+                let _guard = inflight.admit(weights[at], || false);
+                self.decode_member(reachable[at].0)
             },
             |member| {
                 member.as_ref().map_or(0, |m| {
-                    let raw = self.member_working_bytes(&m.id);
+                    let raw = weight_by_id
+                        .get(m.id.as_str())
+                        .copied()
+                        .unwrap_or(MEMBER_INFLIGHT_WEIGHT_BUDGET);
                     usize::try_from(raw).unwrap_or(MEMBER_INFLIGHT_WEIGHT_WINDOW)
                 })
             },
@@ -475,7 +438,12 @@ impl<'a> F3zSession<'a> {
         decoded
     }
 
-    fn member_working_bytes(&self, id: &str) -> u64 {
+    pub(super) fn member_working_bytes(
+        &self,
+        id: &str,
+        size_bytes: Option<u64>,
+        fallback: u64,
+    ) -> u64 {
         if let Some(ClassifiedMember::Scanned {
             working_bytes: Some(bytes),
             ..
@@ -483,18 +451,12 @@ impl<'a> F3zSession<'a> {
         {
             return *bytes;
         }
-        self.members
-            .iter()
-            .find(|m| m.id == id)
-            .and_then(|m| m.bytes.checked_mul(8))
-            .unwrap_or(MEMBER_INFLIGHT_WEIGHT_BUDGET)
+        size_bytes
+            .and_then(|size| size.checked_mul(8))
+            .unwrap_or(fallback)
     }
 
-    /// The decodable members that the model root reaches through member
-    /// references, each once, the largest first. Composition takes each
-    /// result by its member path, so this order changes only when a decode
-    /// starts.
-    fn reachable_members(&self) -> Vec<&str> {
+    fn reachable_members(&self) -> Vec<(&str, u64)> {
         let listed = self
             .members
             .iter()
@@ -520,7 +482,7 @@ impl<'a> F3zSession<'a> {
             stack.extend(member.references.iter().rev().map(String::as_str));
         }
         reachable.sort_by_key(|&(_, bytes)| std::cmp::Reverse(bytes));
-        reachable.into_iter().map(|(id, _)| id).collect()
+        reachable
     }
 
     /// Composes one result for every listed entry, in any arrival order,
@@ -539,7 +501,13 @@ impl<'a> F3zSession<'a> {
             .compose_into(&ctx, members)
             .map_err(DecodeFailure::from)
             .and_then(|decoded| {
-                DecodeResult::from_decoded(&ctx, decoded, cadmpeg_ir::format_id!("f3d"), strictness)
+                DecodeResult::from_decoded(
+                    &ctx,
+                    decoded,
+                    cadmpeg_ir::format_id!("f3d"),
+                    strictness,
+                    cadmpeg_ir::codec::ContentDigest::Record,
+                )
             });
         ctx.finish_session()?;
         result
@@ -572,10 +540,6 @@ impl<'a> F3zSession<'a> {
         super::compose(ctx, self, &mut results)
     }
 
-    /// The decode of member `id` at its traversal position: its result from
-    /// `results` where `ctx` accepts that result's trace, else a new decode on
-    /// `ctx`. With `design`, a result that cut the member's design intent is
-    /// decoded again with it.
     pub(super) fn take_member(
         &self,
         ctx: &DecodeContext<'_>,
@@ -634,86 +598,85 @@ impl<'a> F3zSession<'a> {
         design: bool,
     ) -> Result<MemberDecoded, CodecError> {
         self.archive.with_member_scan(&self.scan, id, |scan| {
-            let arena = DecodeArena::new();
-            ctx.with_arena(&arena, |local| {
-                let native_compact = if self.full_native || id == self.model_root {
-                    crate::decode::NativeCompact::Off
-                } else {
-                    crate::decode::NativeCompact::ArchiveMember
-                };
-                let mut decoded = crate::decode::decode_archive_member(
-                    local,
-                    self.token,
-                    scan,
-                    &self.archive.layers,
-                    design,
-                    native_compact,
-                )?;
-                crate::cam::project::scope(
-                    local,
-                    self.token,
-                    &mut decoded.ir,
-                    id,
-                    &mut decoded.body.losses,
-                )?;
-                let mut identity_changed = false;
-                for definition in &mut decoded.ir.model.product_definitions {
-                    use cadmpeg_ir::products::Storage;
-                    let (document, identity) = match &mut definition.storage {
-                        Storage::File {
-                            document,
-                            source: None,
-                        } => (document, self.identities.get(id)),
-                        Storage::External(document) => {
-                            let identity = document
-                                .path
-                                .as_ref()
-                                .and_then(|path| self.identities.get(path.as_str()));
-                            (document, identity)
-                        }
-                        Storage::File { .. } | Storage::Embedded => continue,
+            crate::archive_pool::with_active_pool(&self.archive.history_pool, id, || {
+                let arena = DecodeArena::new();
+                ctx.with_arena(&arena, |local| {
+                    let native_compact = if self.full_native || id == self.model_root {
+                        crate::decode::NativeCompact::Off
+                    } else {
+                        crate::decode::NativeCompact::ArchiveMember
                     };
-                    if let Some(identity) = identity {
-                        identity_changed |= (document.document_id.is_none()
-                            && identity.document_id.is_some())
-                            || (document.version.is_none() && identity.version.is_some());
-                        document.document_id = document
-                            .document_id
-                            .take()
-                            .or_else(|| identity.document_id.clone());
-                        document.version =
-                            document.version.take().or_else(|| identity.version.clone());
-                    }
-                }
-                if id == self.model_root {
-                    crate::scene::collect(
+                    let mut decoded = crate::decode::decode_archive_member(
                         local,
                         self.token,
                         scan,
-                        &mut decoded.ir,
-                        &mut decoded.body.losses,
+                        &self.archive.layers,
+                        id,
+                        design,
+                        native_compact,
                     )?;
-                }
-                if identity_changed || id == self.model_root {
-                    decoded.ir.finalize();
-                }
-                let poses = MemberPoses {
-                    operations: std::mem::take(&mut decoded.operation_poses),
-                    insertion_frames: std::mem::take(&mut decoded.insertion_frames),
-                };
-                let sources = std::mem::take(&mut decoded.scene_sources);
-                let joints = std::mem::take(&mut decoded.joints);
-                let walk = RootWalk {
-                    skipped_history: local.depth() == DecodeDepth::Design
-                        && !local.wants(cadmpeg_core::decode::Product::StoredStates)
-                        && crate::decode::source_has_history_records(scan),
-                    body_states: std::mem::take(&mut decoded.records.body_states),
-                    scope_histories: std::mem::take(&mut decoded.scope_histories),
-                    history_owners: std::mem::take(&mut decoded.history_owners),
-                    body_slots: std::mem::take(&mut decoded.records.body_slots),
-                    body_tails: decoded.tail_nodes.take().unwrap_or_default(),
-                };
-                Ok((decoded.into_decoded(), poses, sources, joints, walk))
+                    let mut identity_changed = false;
+                    for definition in &mut decoded.ir.model.product_definitions {
+                        use cadmpeg_ir::products::Storage;
+                        let (document, identity) = match &mut definition.storage {
+                            Storage::File {
+                                document,
+                                source: None,
+                            } => (document, self.identities.get(id)),
+                            Storage::External(document) => {
+                                let identity = document
+                                    .path
+                                    .as_ref()
+                                    .and_then(|path| self.identities.get(path.as_str()));
+                                (document, identity)
+                            }
+                            Storage::File { .. } | Storage::Embedded => continue,
+                        };
+                        if let Some(identity) = identity {
+                            identity_changed |= (document.document_id.is_none()
+                                && identity.document_id.is_some())
+                                || (document.version.is_none() && identity.version.is_some());
+                            document.document_id = document
+                                .document_id
+                                .take()
+                                .or_else(|| identity.document_id.clone());
+                            document.version =
+                                document.version.take().or_else(|| identity.version.clone());
+                        }
+                    }
+                    if id == self.model_root {
+                        crate::scene::collect(
+                            local,
+                            self.token,
+                            scan,
+                            &mut decoded.ir,
+                            &mut decoded.body.losses,
+                        )?;
+                    }
+                    if identity_changed || id == self.model_root {
+                        decoded.ir.finalize();
+                    }
+                    let poses = MemberPoses {
+                        operations: std::mem::take(&mut decoded.operation_poses),
+                        superseded: std::mem::take(&mut decoded.superseded_poses),
+                        insertion_frames: std::mem::take(&mut decoded.insertion_frames),
+                    };
+                    let sources = std::mem::take(&mut decoded.scene_sources);
+                    let joints = std::mem::take(&mut decoded.joints);
+                    let walk = RootWalk {
+                        skipped_history: local.depth() == DecodeDepth::Design
+                            && !local.wants(cadmpeg_core::decode::Product::StoredStates)
+                            && crate::decode::source_has_history_records(scan),
+                        facts: decoded.records.take_history_facts(),
+                        scope_histories: std::mem::take(&mut decoded.scope_histories),
+                        history_owners: std::mem::take(&mut decoded.history_owners),
+                        removed_occurrences: std::mem::take(
+                            &mut decoded.records.removed_occurrences,
+                        ),
+                        body_tails: decoded.tail_nodes.take().unwrap_or_default(),
+                    };
+                    Ok((decoded.into_decoded(), poses, sources, joints, walk))
+                })
             })
         })
     }
@@ -726,7 +689,6 @@ impl F3zSession<'_> {
             .store(required, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Total member decodes executed by composition calls on this archive.
     pub(crate) fn composition_reexecutions(&self) -> usize {
         self.reexecutions.load(std::sync::atomic::Ordering::Relaxed)
     }

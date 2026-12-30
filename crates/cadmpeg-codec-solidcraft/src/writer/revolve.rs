@@ -7,7 +7,7 @@ use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{InputReference, PostStep};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, Sketch, SketchPlane};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{BodyForm, LoopNesting, SymmetricMeasure};
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
@@ -39,8 +39,6 @@ fn world_point(frame: &cadmpeg_ir::design::construction::FrameValue, p: [f64; 2]
         .translated(Vector3::from(frame.y_axis), p[1])
 }
 
-/// Whether a positive turn about the axis moves the centre of the profile
-/// against the sketch normal. The outer curves of its regions bound it.
 fn turns_from_normal(
     ir: &CadIr,
     sketch: &Sketch,
@@ -190,14 +188,12 @@ pub(super) fn record(
                     EntityDefinition::Free(curve) => Some(curve),
                     EntityDefinition::Defined { solved, .. } => solved.as_ref(),
                 };
-                let Some(PlanarCurve::Line { start, end }) = geometry else {
+                let Some([a, b]) = geometry.and_then(super::sketch::line_points) else {
                     return Err(refuse("axis curve is not a line"));
                 };
                 let f = frame(axis_sketch)?;
-                let a = start.get();
-                let b = end.get();
-                let origin = world_point(f, [a.u, a.v]);
-                let dir = world_point(f, [b.u, b.v])
+                let origin = world_point(f, a);
+                let dir = world_point(f, b)
                     .vector_from(origin)
                     .unit()
                     .ok_or_else(|| refuse("axis line is degenerate"))?;
@@ -295,4 +291,79 @@ pub(super) fn record(
     }
     super::extrude::set_targets(&mut result, lineage, revolve.output.boolean.as_ref())?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::construction::{AxisValue, Construction};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+
+    #[test]
+    fn free_line_axis_round_trips() {
+        let doc = json!({
+            "format": "solidcraft/87",
+            "name": "Rev",
+            "units": "mm",
+            "params": [],
+            "features": [
+                cadmpeg_test_support::solidcraft::rectangle(
+                    1,
+                    "Sketch",
+                    &json!({"type": "origin", "name": "XY"}),
+                    [[2.0, 0.0], [5.0, 0.0], [5.0, 3.0], [2.0, 3.0]],
+                ),
+                {
+                    "id": 2,
+                    "name": "Rev1",
+                    "type": "revolve",
+                    "sketch": 1,
+                    "profiles": {"type": "all"},
+                    "axis": {"type": "world", "axis": "Y"},
+                    "angle": "90 deg",
+                    "operation": "new_body"
+                }
+            ]
+        });
+        let ir = crate::test_support::design_ir(&doc);
+        let mut lowered = super::super::lower::lower(&ir).unwrap();
+        let sketch = &ir.design.sketches[0];
+        let (_, entities) = super::super::sketch::record(
+            &super::super::sketch::SketchSource::new(&ir),
+            &sketch.id,
+            lowered.features[0].id,
+            "Sketch",
+            false,
+            false,
+            &lowered.lineage,
+        )
+        .unwrap();
+        lowered.lineage.sketches.insert(sketch.id.clone(), entities);
+        let FeatureOperation::Revolve(rev) = &lowered.features[1].feature.definition.operation
+        else {
+            panic!("revolve");
+        };
+        let mut rev = rev.as_ref().clone();
+        rev.axis = Some(Construction::new(
+            vec![],
+            Some(AxisValue {
+                origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                direction: UnitVector3::Y_AXIS,
+            }),
+        ));
+        let written = record(&ir, &lowered.lineage, &rev, 2, "Rev1", false).unwrap();
+        assert_eq!(written["axis"]["type"], "line");
+        let mut round_trip_doc = doc.clone();
+        round_trip_doc["features"][1] = written;
+        let round_trip = crate::test_support::design_ir(&round_trip_doc);
+        assert!(
+            matches!(
+                round_trip.design.features[1].definition.operation,
+                FeatureOperation::Revolve(_)
+            ),
+            "free line axis decoded as {:?}",
+            round_trip.design.features[1].definition.operation
+        );
+    }
 }

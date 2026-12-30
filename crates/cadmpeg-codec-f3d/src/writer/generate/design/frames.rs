@@ -5,73 +5,58 @@
 
 use cadmpeg_core::CodecError;
 
-use crate::records::references::DesignClassTag;
 use crate::writer::generate::native_bytes::f64_bytes;
+use cadmpeg_f3d_native::bytes::{push_lp_text, push_lp_utf16};
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
-/// Records in `BulkStream` order, each with its primary-index entry.
 #[derive(Default)]
 pub(in crate::writer::generate) struct DesignRecords {
     pub(in crate::writer::generate) bytes: Vec<u8>,
-    /// `(record index, offset of its indexed header in bytes)`.
-    pub(in crate::writer::generate) primaries: Vec<(u32, usize)>,
-    /// `(record index, offset of a paired indexed header in bytes)`: the
-    /// secondary index of the segment.
+    pub(in crate::writer::generate) primaries: Vec<(u64, usize)>,
     pub(in crate::writer::generate) secondaries: Vec<(u32, usize)>,
 }
 
-/// The value written into one unstated slot of a layout template.
 #[derive(Clone, Copy)]
 pub(in crate::writer::generate) enum Bind<'a> {
-    /// A paired indexed header of the ancestor class, with the record's
-    /// index.
     Paired(&'a DesignClassTag),
-    /// A same-segment reference.
     Ref(u32),
-    /// A cross-segment reference to `target` of segment `segment`.
-    Cross {
-        target: u32,
-        segment: u32,
-    },
+    Cross { target: u32, segment: u32 },
     U32(u32),
     U64(u64),
     F32s(&'a [f32]),
     F64(f64),
     F64s(&'a [f64]),
-    /// UTF-16LE code units with no length prefix.
     Units(&'a str),
-    /// An LP-UTF16 string.
     Utf16(&'a str),
-    /// Bytes written as they are.
     Bytes(&'a [u8]),
 }
 
 impl DesignRecords {
-    /// Start the record `record_index` of class `class` with its indexed
-    /// header.
-    pub(super) fn record(&mut self, class: &DesignClassTag, record_index: u32) -> &mut Self {
-        self.primaries.push((record_index, self.bytes.len()));
+    pub(in crate::writer::generate) fn record(
+        &mut self,
+        class: &DesignClassTag,
+        record_index: u32,
+    ) -> &mut Self {
+        self.primaries
+            .push((u64::from(record_index), self.bytes.len()));
         self.indexed_header(class, record_index)
     }
 
-    /// A paired indexed header of the ancestor class `class`, which repeats
-    /// its record's index.
-    pub(super) fn header(&mut self, class: &DesignClassTag, record_index: u32) -> &mut Self {
+    pub(in crate::writer::generate) fn header(
+        &mut self,
+        class: &DesignClassTag,
+        record_index: u32,
+    ) -> &mut Self {
         self.secondaries.push((record_index, self.bytes.len()));
         self.indexed_header(class, record_index)
     }
 
-    /// An indexed header: `u32 3`, the three class-tag digits and the record
-    /// index.
     fn indexed_header(&mut self, class: &DesignClassTag, record_index: u32) -> &mut Self {
         self.bytes.extend_from_slice(&3u32.to_le_bytes());
         self.bytes.extend_from_slice(class.as_str().as_bytes());
         self.u32(record_index)
     }
 
-    /// The record `record_index` written from its layout template: the
-    /// template bytes, its indexed header, and `binds` in the template's
-    /// unstated slots. Every unstated slot after the header is bound once,
-    /// by a value of the slot's width.
     pub(super) fn templated(
         &mut self,
         class: &DesignClassTag,
@@ -81,7 +66,7 @@ impl DesignRecords {
         binds: &[(usize, Bind<'_>)],
     ) -> Result<&mut Self, CodecError> {
         let start = self.bytes.len();
-        self.primaries.push((record_index, start));
+        self.primaries.push((u64::from(record_index), start));
         self.bytes.extend_from_slice(template);
         let mut header = DesignRecords::default();
         header.indexed_header(class, record_index);
@@ -115,14 +100,10 @@ impl DesignRecords {
                     value.f64(*number);
                 }
                 Bind::F64s(numbers) => {
-                    for number in *numbers {
-                        value.f64(*number);
-                    }
+                    value.f64s(numbers.iter().copied());
                 }
                 Bind::Units(text) => {
-                    for unit in text.encode_utf16() {
-                        value.bytes.extend_from_slice(&unit.to_le_bytes());
-                    }
+                    value.code_units(text);
                 }
                 Bind::Utf16(text) => {
                     value.lp_utf16(text)?;
@@ -143,8 +124,6 @@ impl DesignRecords {
         Ok(self)
     }
 
-    /// Write `value` over the template slot at `offset` of the record at
-    /// `start`.
     fn place(
         &mut self,
         start: usize,
@@ -162,8 +141,6 @@ impl DesignRecords {
         Ok(())
     }
 
-    /// The records reordered by ascending record index, with their primary
-    /// and secondary offsets moved with them.
     pub(super) fn sorted(self) -> Result<Self, CodecError> {
         let mut starts = self.primaries.clone();
         starts.sort_unstable_by_key(|&(_, offset)| offset);
@@ -209,74 +186,88 @@ impl DesignRecords {
         Ok(sorted)
     }
 
-    pub(super) fn zeros(&mut self, count: usize) -> &mut Self {
+    pub(in crate::writer::generate) fn zeros(&mut self, count: usize) -> &mut Self {
         self.bytes.resize(self.bytes.len() + count, 0);
         self
     }
 
-    pub(super) fn byte(&mut self, value: u8) -> &mut Self {
+    pub(in crate::writer::generate) fn byte(&mut self, value: u8) -> &mut Self {
         self.bytes.push(value);
         self
     }
 
-    pub(super) fn raw(&mut self, bytes: &[u8]) -> &mut Self {
+    pub(in crate::writer::generate) fn raw(&mut self, bytes: &[u8]) -> &mut Self {
         self.bytes.extend_from_slice(bytes);
         self
     }
 
-    pub(super) fn u32(&mut self, value: u32) -> &mut Self {
+    pub(in crate::writer::generate) fn u16(&mut self, value: u16) -> &mut Self {
         self.bytes.extend_from_slice(&value.to_le_bytes());
         self
     }
 
-    pub(super) fn u64(&mut self, value: u64) -> &mut Self {
+    pub(in crate::writer::generate) fn u32(&mut self, value: u32) -> &mut Self {
         self.bytes.extend_from_slice(&value.to_le_bytes());
         self
     }
 
-    pub(super) fn f32(&mut self, value: f32) -> &mut Self {
+    pub(in crate::writer::generate) fn u64(&mut self, value: u64) -> &mut Self {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+        self
+    }
+
+    pub(in crate::writer::generate) fn f32(&mut self, value: f32) -> &mut Self {
         self.bytes.extend_from_slice(&(value + 0.0).to_le_bytes());
         self
     }
 
-    pub(super) fn f64(&mut self, value: f64) -> &mut Self {
+    pub(in crate::writer::generate) fn f64(&mut self, value: f64) -> &mut Self {
         self.bytes.extend_from_slice(&f64_bytes(value));
         self
     }
 
-    /// A same-segment reference to `record_index`.
-    pub(super) fn reference(&mut self, record_index: u32) -> &mut Self {
+    pub(in crate::writer::generate) fn f64s(
+        &mut self,
+        values: impl IntoIterator<Item = f64>,
+    ) -> &mut Self {
+        for value in values {
+            self.f64(value);
+        }
+        self
+    }
+
+    pub(in crate::writer::generate) fn reference(&mut self, record_index: u32) -> &mut Self {
         self.byte(1).u64(u64::from(record_index)).zeros(2)
     }
 
-    /// A reference followed by its u32 member.
     pub(super) fn member(&mut self, record_index: u32, member: u32) -> &mut Self {
         self.reference(record_index).u32(member)
     }
 
-    /// A cross-segment reference: marker, u64 target, `00`, segment flag `01`
-    /// and the u32 segment index.
     pub(super) fn cross_segment_reference(&mut self, target: u64, segment: u32) -> &mut Self {
         self.byte(1).u64(target).byte(0).byte(1).u32(segment)
     }
 
-    pub(super) fn lp_ascii(&mut self, value: &str) -> Result<&mut Self, CodecError> {
-        self.u32(length(value.len())?);
-        self.bytes.extend_from_slice(value.as_bytes());
+    pub(in crate::writer::generate) fn lp_ascii(
+        &mut self,
+        value: &str,
+    ) -> Result<&mut Self, CodecError> {
+        push_lp_text(&mut self.bytes, value)?;
         Ok(self)
     }
 
-    pub(super) fn lp_utf16(&mut self, value: &str) -> Result<&mut Self, CodecError> {
-        let units = value.encode_utf16().collect::<Vec<_>>();
-        self.u32(length(units.len())?);
-        for unit in units {
-            self.bytes.extend_from_slice(&unit.to_le_bytes());
-        }
+    pub(in crate::writer::generate) fn lp_utf16(
+        &mut self,
+        value: &str,
+    ) -> Result<&mut Self, CodecError> {
+        push_lp_utf16(&mut self.bytes, value)?;
         Ok(self)
     }
-}
 
-fn length(count: usize) -> Result<u32, CodecError> {
-    u32::try_from(count)
-        .map_err(|_| CodecError::NotImplemented("Design string exceeds u32::MAX".into()))
+    /// Append the code units of a text whose count a template already states.
+    pub(super) fn code_units(&mut self, value: &str) -> &mut Self {
+        self.bytes
+            .extend(value.encode_utf16().flat_map(u16::to_le_bytes));
+        self
+    }
 }

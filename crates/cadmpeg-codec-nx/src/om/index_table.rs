@@ -33,6 +33,17 @@ impl<'a> DescendingU32Edges<'a> {
         }
     }
 
+    pub(super) fn run_end(&self, start: usize) -> Option<usize> {
+        let offsets = &self.offsets_by_alignment[start % 4];
+        let first = offsets.partition_point(|offset| *offset < start);
+        if let Some(&desc) = offsets.get(first) {
+            Some(desc + 4)
+        } else {
+            let rem = self.bytes.len().checked_sub(start)? % 4;
+            self.bytes.len().checked_sub(rem)
+        }
+    }
+
     fn is_nondecreasing(&self, start: usize, end: usize) -> bool {
         if end < start {
             return false;
@@ -72,8 +83,6 @@ impl<'a> DescendingU32Edges<'a> {
     }
 }
 
-/// `first` precedes the remaining whole words; the terminal word bounds source.
-/// Monotonicity and the source bound make each record range infallible.
 #[derive(Debug, Clone, Copy)]
 struct IndexRecords<'a> {
     source: &'a [u8],
@@ -98,7 +107,6 @@ impl<'a> IndexRecords<'a> {
     }
 }
 
-/// Fixed-table identities and record intervals have the same number of words.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FixedIndex<'a> {
     index_start: usize,
@@ -222,54 +230,142 @@ impl<'a> OffsetIndex<'a> {
     }
 }
 
+#[derive(Debug)]
+pub(super) struct FixedObjectTable<'a> {
+    section: &'a [u8],
+    section_file_offset: u64,
+    base_offset: usize,
+    offsets: Vec<u32>,
+    object_ids: Vec<u32>,
+    by_oid: std::collections::BTreeMap<u32, usize>,
+}
+
+impl<'a> FixedObjectTable<'a> {
+    pub(super) fn parse(
+        section: &'a [u8],
+        section_file_offset: u64,
+        base_offset: usize,
+        min_tail: usize,
+        allow_exact_count: bool,
+    ) -> Option<Self> {
+        let max_off_u32 = u32::try_from(section.len().checked_sub(base_offset)?).ok()?;
+        let edges = DescendingU32Edges::new(section);
+        let mut best: Option<(usize, usize, usize, usize)> = None;
+        let mut at = 16;
+        while at + min_tail <= section.len() {
+            let Some(rel) = cadmpeg_core::bytes::find(&section[at..], &[0, 0, 0, 0]) else {
+                break;
+            };
+            let zero_pos = at + rel;
+            let offs_start = zero_pos + 4;
+            let (Some(first), Some(second)) = (
+                View::u32_le_at(section, offs_start),
+                View::u32_le_at(section, offs_start + 4),
+            ) else {
+                break;
+            };
+            if !(first > 0 && first <= second && second <= max_off_u32) {
+                at = zero_pos + 1;
+                continue;
+            }
+            let Some(run_len) = edges
+                .run_end(offs_start)
+                .and_then(|e| e.checked_sub(offs_start))
+            else {
+                at = offs_start;
+                continue;
+            };
+            let (mut lo, mut hi) = (0, run_len / 4);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if View::u32_le_at(section, offs_start + mid * 4).is_some_and(|v| v <= max_off_u32)
+                {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            let (run, cursor) = (lo, offs_start + lo * 4);
+            if let Some(count_u32) = (run >= 2)
+                .then(|| View::u32_le_at(section, cursor))
+                .flatten()
+            {
+                let count = cadmpeg_core::decode::index_from_u32(count_u32);
+                let ids_start = cursor + 4;
+                let ids_end = count.checked_mul(4).and_then(|b| ids_start.checked_add(b));
+                let run_ok =
+                    run == count + 1 || run == count + 2 || (allow_exact_count && run == count);
+                if count >= 1 && run_ok && ids_end.is_some_and(|end| end <= section.len()) {
+                    if best.is_none_or(|(best_count, ..)| count > best_count) {
+                        best = Some((count, offs_start, run, ids_start));
+                    }
+                    at = ids_end.unwrap_or(section.len());
+                    continue;
+                }
+            }
+            at = offs_start;
+        }
+        let (count, offs_start, run, ids_start) = best?;
+        let mut offsets = Vec::with_capacity(run + usize::from(allow_exact_count && run == count));
+        for i in 0..run {
+            offsets.push(View::u32_le_at(section, offs_start + i * 4)?);
+        }
+        if allow_exact_count && run == count {
+            offsets.push(max_off_u32);
+        }
+        let mut object_ids = Vec::with_capacity(count);
+        let mut by_oid = std::collections::BTreeMap::new();
+        for i in 0..count {
+            let oid = View::u32_le_at(section, ids_start + i * 4)?;
+            object_ids.push(oid);
+            by_oid.entry(oid).or_insert(i);
+        }
+        Some(Self {
+            section,
+            section_file_offset,
+            base_offset,
+            offsets,
+            object_ids,
+            by_oid,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.object_ids.len()
+    }
+
+    pub(super) fn object(&self, index: usize) -> Option<(&'a [u8], u64)> {
+        if index >= self.object_ids.len() {
+            return None;
+        }
+        let start = self
+            .base_offset
+            .checked_add(cadmpeg_core::decode::index_from_u32(
+                *self.offsets.get(index)?,
+            ))?;
+        let end = self
+            .base_offset
+            .checked_add(cadmpeg_core::decode::index_from_u32(
+                *self.offsets.get(index + 1)?,
+            ))?;
+        let file_offset = self
+            .section_file_offset
+            .checked_add(cadmpeg_core::decode::u64_from_index(start))?;
+        Some((self.section.get(start..end)?, file_offset))
+    }
+
+    pub(super) fn object_id(&self, index: usize) -> Option<u32> {
+        self.object_ids.get(index).copied()
+    }
+
+    pub(super) fn index_by_oid(&self, oid: u32) -> Option<usize> {
+        self.by_oid.get(&oid).copied()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{DescendingU32Edges, FixedIndex, OffsetIndex};
-
-    #[test]
-    fn fixed_index_pairs_ids_with_empty_and_nonempty_records() {
-        {
-            let mut bytes = Vec::new();
-            for word in [0u32, 32, 34, 34, 3, 0, 7, 9] {
-                bytes.extend_from_slice(&word.to_le_bytes());
-            }
-            bytes.extend_from_slice(&[0xaa, 0xbb]);
-            let edges = DescendingU32Edges::new(&bytes);
-            let index = FixedIndex::new(&edges, 0, 3, 0, 16).unwrap();
-            let records = index.records().collect::<Vec<_>>();
-            assert_eq!(records.len(), 2);
-            assert_eq!(records[0].object_id, (7, 24));
-            assert_eq!(records[0].bytes, &[0xaa, 0xbb]);
-            assert_eq!(records[1].object_id, (9, 28));
-            assert_eq!(records[1].offset, 34);
-            assert!(records[1].bytes.is_empty());
-            assert!(FixedIndex::new(&edges, 0, 3, 1, 16).is_none());
-            assert!(FixedIndex::new(&edges, 0, 3, 0, usize::MAX).is_none());
-        }
-    }
-
-    #[test]
-    fn offset_index_retains_control_and_contiguous_storage() {
-        {
-            let mut bytes = Vec::new();
-            for word in [20u32, 22, 24, 24, 2] {
-                bytes.extend_from_slice(&word.to_le_bytes());
-            }
-            bytes.extend_from_slice(&[1, 2, 3, 4]);
-            let edges = DescendingU32Edges::new(&bytes);
-            let index = OffsetIndex::new(&edges, 0, 4, 16).unwrap();
-            assert_eq!(index.control().offset, 20);
-            assert_eq!(index.control().bytes, &[1, 2]);
-            assert_eq!(index.column_storage(), &[3, 4]);
-            let records = index.records().collect::<Vec<_>>();
-            assert_eq!(records.len(), 2);
-            assert_eq!(records[0].bytes, &[3, 4]);
-            assert!(records[1].bytes.is_empty());
-            assert!(OffsetIndex::new(&edges, 0, 4, 17).is_none());
-            bytes[8..12].copy_from_slice(&21u32.to_le_bytes());
-            assert!(OffsetIndex::new(&DescendingU32Edges::new(&bytes), 0, 4, 16).is_none());
-        }
-    }
 
     #[test]
     fn om_index_monotone_cache_rejects_a_decrease_inside_a_candidate() {

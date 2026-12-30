@@ -12,14 +12,8 @@ use cadmpeg_measure::test_support::round_trip::{measured, measures_agree_with, m
 
 use crate::FcstdCodec;
 
-/// Corpus documents whose measures the patch round trip compares: all but
-/// `application_payloads`, whose bodies compare nothing,
-/// `core_design_product` and `product_assembly`, whose occurrences place
-/// their bodies, and `core_operations`, whose body measures no comparable
-/// quantity.
 const MEASURED_FIXTURE_FLOOR: usize = 8;
 
-/// The document label that the patch write stores.
 const EDITED_LABEL: &str = "measured round trip";
 const VOLUME_TOLERANCE: f64 = 1.0e-6;
 const AREA_TOLERANCE: f64 = 1.0e-6;
@@ -135,13 +129,6 @@ fn authored_box_and_cylinder_have_their_scripted_measures() {
     }
 }
 
-/// Every corpus document that measures a comparable body keeps its
-/// measured geometry when an edit of its document label forces the patch
-/// writer to repack the archive.
-///
-/// The patch rewrites only `Document.xml` and repacks the retained BREP
-/// entry bytes unchanged, so this measures the repack and the decode of
-/// those bytes, not a write of BREP geometry.
 #[test]
 fn patched_corpus_documents_keep_measured_geometry() {
     let fixtures =

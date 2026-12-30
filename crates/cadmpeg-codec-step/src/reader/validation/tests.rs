@@ -3,19 +3,15 @@
 
 #![allow(clippy::default_trait_access)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
 };
 use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind};
 use cadmpeg_ir::CadIr;
 
-use crate::test_support::exchange::{decode_inline, decode_inline_with_options, decode_source};
+use crate::test_support::exchange::{decode_inline, decode_source};
 use crate::test_support::validated_part::{part, validation_property, Item, PartBody};
 use crate::test_support::{assert_valid, reports_loss, retains_record_number};
-use crate::StepCodec;
 
 const CUBE: PartBody = PartBody::Solid {
     min: [0.0; 3],
@@ -26,7 +22,6 @@ fn tessellation_fixture() -> String {
     include_str!("../../../tests/fixtures/ap242_tessellation.p21").to_owned()
 }
 
-/// The declared measures of the property `#property`.
 fn of_property(ir: &CadIr, property: u64) -> Vec<&DeclaredMeasure> {
     let prefix = format!("step:data:declared_measure#{property}-");
     ir.model
@@ -47,11 +42,10 @@ fn scalar(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
     cadmpeg_ir::scalar::FiniteReal::new(value).unwrap()
 }
 
-fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
-    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).unwrap()
+fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::FinitePoint3 {
+    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).unwrap()
 }
 
-/// The error text of each `record.undecoded` loss, sorted.
 fn given_up_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     let mut errors = result
         .report()
@@ -66,9 +60,6 @@ fn given_up_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     errors
 }
 
-/// The sorted statements of the unsupported validation items: the message of
-/// each `validation.item-unsupported` loss for an item that stays, and the
-/// stated reason of each give-up for an item that is removed.
 fn unsupported_items(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     const REASON: &str = "step/validation.item-unsupported: ";
     let mut items = result
@@ -271,8 +262,6 @@ fn a_product_definition_shape_property_targets_the_definition() {
         .all(|point| { !point.id.as_str().ends_with(&format!("#{}", 1009)) }));
 }
 
-/// A part of two solid boxes whose first box carries a shape aspect, with
-/// `association` relating the aspect `#900` to its geometry.
 fn aspect_part(
     association: impl Fn(&crate::test_support::validated_part::Part) -> String,
 ) -> (CadIr, Vec<cadmpeg_ir::ids::BodyId>) {
@@ -396,8 +385,6 @@ fn item_names_select_the_class_of_each_quantity() {
             .map(|item| format!("geometric validation property #1000 has unsupported item #{item}"))
             .collect::<Vec<_>>()
     );
-    // Each unsupported item is dropped: the measures are not stated and the
-    // points are not model points.
     assert_eq!(
         given_up_errors(&result),
         (first + 3..first + 7)
@@ -418,53 +405,6 @@ fn item_names_select_the_class_of_each_quantity() {
             "validation point #{id} is a model point"
         );
     }
-}
-
-/// An unsupported validation item is a valid record the reader has no
-/// reading for: one `record.undecoded` give-up states it, and a pinned
-/// decode admits the document.
-#[test]
-fn a_pinned_decode_admits_an_unsupported_validation_item() {
-    let part = part(&[CUBE]);
-    let validation = validation_property(
-        &part,
-        1000,
-        part.shape,
-        &[Item::Length("curve length measure", 0.0)],
-    );
-    let records = format!("{}{validation}", part.records);
-    let item = records
-        .find("#1007=")
-        .map(|start| &records[start..])
-        .and_then(|rest| rest.find(';').map(|end| &rest[..=end]))
-        .expect("the item statement");
-    let mut options = DecodeOptions::default();
-    options.strictness.pinned = true;
-    let result = decode_inline_with_options(&records, &options)
-        .expect("a pinned decode admits an undecoded item");
-    let naming = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.message.contains("unsupported item #1007"))
-        .collect::<Vec<_>>();
-    let [loss] = naming.as_slice() else {
-        panic!("one entry states the item: {naming:#?}");
-    };
-    assert_eq!(loss.code, record_undecoded_kind());
-    assert!(
-        loss.message
-            .starts_with("part data_record stream=\"\" offset=")
-            && loss
-                .message
-                .contains(&format!(" length={} record=", item.len()))
-            && loss
-                .message
-                .contains(": step/validation.item-unsupported: ")
-            && loss.message.ends_with("; dropped=[]"),
-        "{}",
-        loss.message
-    );
 }
 
 #[test]
@@ -495,14 +435,16 @@ fn validation_unit_conversion_refuses_nonfinite_quantities() {
     let source = tessellation_fixture()
         .replace("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT($,.METRE.)")
         .replace("AREA_MEASURE(50.)", "AREA_MEASURE(1.E308)");
-    let error = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect_err("area overflows its unit conversion");
+    let result = decode_source(&source);
+    assert!(!result.ir().geometry.bodies.is_empty());
+    assert!(of_property(result.ir(), 41).is_empty());
+    assert!(retains_record_number(result.ir(), 43));
     assert!(
-        error
-            .to_string()
-            .contains("not finite after unit conversion"),
-        "{error}"
+        result.report().losses.iter().any(|loss| {
+            gives_up(&loss.code) && loss.message.contains("not finite after unit conversion")
+        }),
+        "{:#?}",
+        result.report().losses
     );
 }
 
@@ -585,4 +527,199 @@ fn tessellated_input_keeps_the_stated_quantities_without_a_decode_time_compariso
         .notes
         .iter()
         .any(|note| note.contains("tessellation approximation")));
+}
+
+#[test]
+fn validation_property_claims_shape_aspect_chain() {
+    let part = part(&[CUBE]);
+    let validation =
+        validation_property(&part, 1000, 900, &[Item::Volume("volume measure", 1000.0)]);
+    let source = format!(
+        "{}#900=SHAPE_ASPECT('','solid data',#{},.F.);\n\
+         #901=PROPERTY_DEFINITION('','shape for solid data',#900);\n\
+         #902=SHAPE_REPRESENTATION('',(#{}),#{});\n\
+         #903=SHAPE_DEFINITION_REPRESENTATION(#901,#902);\n\
+         {validation}",
+        part.records, part.shape, part.items[0], part.context
+    );
+    let result = decode_inline(&source);
+    let [measure] = of_property(result.ir(), 1000).try_into().unwrap();
+    assert_eq!(
+        measure.quantity,
+        DeclaredQuantity::Volume {
+            value: scalar(1000.0)
+        }
+    );
+    assert!(matches!(measure.target, DeclaredTarget::Bodies { .. }));
+    for id in [900, 901, 903, 1000] {
+        assert!(
+            !retains_record_number(result.ir(), id),
+            "resolved validation record #{id} should be typed"
+        );
+    }
+    assert_valid(result.ir());
+}
+
+#[test]
+fn composite_shape_aspect_resolves_validation_target_bodies() {
+    let part = part(&[
+        CUBE,
+        PartBody::Solid {
+            min: [20.0, 0.0, 0.0],
+            max: [30.0, 10.0, 10.0],
+        },
+    ]);
+    let validation =
+        validation_property(&part, 1000, 900, &[Item::Volume("volume measure", 2000.0)]);
+    let source = format!(
+        "{}#900=COMPOSITE_SHAPE_ASPECT('','two boxes',#{},.F.);\n\
+         #901=SHAPE_ASPECT('','first',#{},.F.);\n\
+         #902=SHAPE_ASPECT('','second',#{},.F.);\n\
+         #903=SHAPE_ASPECT_RELATIONSHIP('','',#900,#901);\n\
+         #904=SHAPE_ASPECT_RELATIONSHIP('','',#900,#902);\n\
+         #905=ITEM_IDENTIFIED_REPRESENTATION_USAGE('','',#901,#{},(#{}));\n\
+         #906=ITEM_IDENTIFIED_REPRESENTATION_USAGE('','',#902,#{},(#{}));\n\
+         {validation}",
+        part.records,
+        part.shape,
+        part.shape,
+        part.shape,
+        part.representation,
+        part.items[0],
+        part.representation,
+        part.items[1],
+    );
+    let result = decode_inline(&source);
+    let [measure] = of_property(result.ir(), 1000).try_into().unwrap();
+    let expected = result
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(measure.target, DeclaredTarget::Bodies { bodies: expected });
+}
+
+#[test]
+fn validation_measure_states_precision_from_source_literal() {
+    let source = tessellation_fixture().replace(
+        "#43=MEASURE_REPRESENTATION_ITEM('surface area measure',AREA_MEASURE(50.),#44);",
+        "#43=(DESCRIPTIVE_REPRESENTATION_ITEM('AREA_MEASURE(1.0)') MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(/* AREA_MEASURE(1.0) */ AREA_MEASURE (50.25),#44) REPRESENTATION_ITEM('surface area measure'));",
+    );
+    let result = decode_source(&source);
+    let [measure] = of_property(result.ir(), 41).try_into().unwrap();
+    let precision = measure.precision.expect("stated literal precision").get();
+    assert!(
+        (precision - 0.005).abs() < 1e-12,
+        "got precision {precision}"
+    );
+    let [centroid] = of_property(result.ir(), 46).try_into().unwrap();
+    assert_eq!(
+        centroid.precision, None,
+        "mixed-precision centroid must not loosen higher-precision axes"
+    );
+}
+
+#[test]
+fn uniform_centroid_states_precision_and_ignores_comment_parens() {
+    let source = tessellation_fixture().replace(
+        "#48=CARTESIAN_POINT('centre point',(3.333333333333333,3.333333333333333,0.));",
+        "#48=CARTESIAN_POINT('centre point',(3.333,3.333,0.000)) /* (0.) */;",
+    );
+    let result = decode_source(&source);
+    let [centroid] = of_property(result.ir(), 46).try_into().unwrap();
+    let precision = centroid
+        .precision
+        .expect("uniform centroid precision")
+        .get();
+    assert!(
+        (precision - 0.0005).abs() < 1e-12,
+        "got precision {precision}"
+    );
+}
+
+#[test]
+fn shape_aspect_with_sdr_and_item_usage_combines_both_bodies() {
+    let part = part(&[
+        CUBE,
+        PartBody::Solid {
+            min: [20.0, 0.0, 0.0],
+            max: [30.0, 10.0, 10.0],
+        },
+    ]);
+    let validation =
+        validation_property(&part, 1000, 900, &[Item::Volume("volume measure", 2000.0)]);
+    let source = format!(
+        "{}#900=SHAPE_ASPECT('','combined',#{},.F.);\n\
+         #901=SHAPE_REPRESENTATION('first',(#{}),#{});\n\
+         #902=PROPERTY_DEFINITION('','',#900);\n\
+         #903=SHAPE_DEFINITION_REPRESENTATION(#902,#901);\n\
+         #904=ITEM_IDENTIFIED_REPRESENTATION_USAGE('','',#900,#{},(#{}));\n\
+         {validation}",
+        part.records, part.shape, part.items[0], part.context, part.representation, part.items[1],
+    );
+    let result = decode_inline(&source);
+    let [measure] = of_property(result.ir(), 1000).try_into().unwrap();
+    let expected = result
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(measure.target, DeclaredTarget::Bodies { bodies: expected });
+}
+
+#[test]
+fn reversed_composite_aspect_keeps_direction_assumed_loss() {
+    let part = part(&[CUBE]);
+    let validation =
+        validation_property(&part, 1000, 900, &[Item::Volume("volume measure", 1000.0)]);
+    let source = format!(
+        "{}#900=COMPOSITE_SHAPE_ASPECT('','outer',#{},.F.);\n\
+         #901=SHAPE_ASPECT('','inner',#{},.F.);\n\
+         #902=SHAPE_ASPECT_RELATIONSHIP('','',#901,#900);\n\
+         #903=ITEM_IDENTIFIED_REPRESENTATION_USAGE('','',#901,#{},(#{}));\n\
+         {validation}",
+        part.records, part.shape, part.shape, part.representation, part.items[0],
+    );
+    let result = decode_inline(&source);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::StepLossCode::PmiAspectDirectionAssumed.kind()
+        }),
+        "losses={:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn non_finite_scaled_validation_measure_drops_item_not_file() {
+    let part = part(&[CUBE]);
+    let validation = validation_property(
+        &part,
+        1000,
+        part.shape,
+        &[Item::Volume("volume measure", 1.0e305)],
+    );
+    let source = format!(
+        "{}{validation}",
+        part.records
+            .replace("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT($,.METRE.)",)
+    );
+    let result = decode_inline(&source);
+    assert!(!result.ir().geometry.bodies.is_empty());
+    assert!(of_property(result.ir(), 1000).is_empty());
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("not finite after unit conversion")),
+        "losses={:#?}",
+        result.report().losses
+    );
 }

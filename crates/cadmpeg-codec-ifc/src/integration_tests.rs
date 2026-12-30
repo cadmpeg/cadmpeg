@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Integration tests for `IfcCodec`.
+
+use std::io::Cursor;
+
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions, WorkBudget};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::{Codec, Confidence, DecodeFailure, DecodeOptions};
+use cadmpeg_ir::ContainerKind;
+use cadmpeg_test_support::detection::confidence;
+
+use crate::dialect::registry_ids::{
+    IFC_IFC2X3, IFC_IFC4, IFC_IFC4X1, IFC_IFC4X2, IFC_IFC4X3, IFC_IFCXML, IFC_UNKNOWN,
+};
+use crate::loss::IfcLossCode;
+use crate::parse::{self};
+use crate::test_support::{
+    make_zip, rich_ifc, synthetic_ifc, synthetic_ifcxml, synthetic_step_ap242,
+};
+use crate::IfcCodec;
+
+#[test]
+fn detects_ifc_and_rejects_step_and_arbitrary_bytes() {
+    let codec = IfcCodec;
+    for schema in ["IFC2X3", "IFC4", "IFC4X1", "IFC4X2", "IFC4X3_ADD2"] {
+        let bytes = synthetic_ifc(schema, "2;1", "");
+        assert_eq!(confidence(&codec, &bytes), Confidence::High, "{schema}");
+    }
+    // Large leading block comment before FILE_SCHEMA must still be detected.
+    let comment = "/* ".to_owned() + &"x".repeat(1800) + " */\n";
+    let commented = format!(
+        "ISO-10303-21;\nHEADER;\n{comment}FILE_DESCRIPTION(('d'),'2;1');\nFILE_NAME('','','','','','','');\nFILE_SCHEMA (('IFC4X3_ADD2'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"
+    );
+    assert_eq!(confidence(&codec, commented.as_bytes()), Confidence::High);
+
+    assert_eq!(confidence(&codec, &synthetic_step_ap242()), Confidence::No);
+    assert_eq!(confidence(&codec, &synthetic_ifcxml()), Confidence::Medium);
+    assert_eq!(confidence(&codec, b"not an ifc file"), Confidence::No);
+
+    let missing_schema = b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+    assert_eq!(confidence(&codec, missing_schema), Confidence::No);
+}
+
+#[test]
+fn classifies_all_ifc_dialect_rows_and_agrees_with_inspect() {
+    let codec = IfcCodec;
+    let cases = [
+        ("IFC2X3", IFC_IFC2X3),
+        ("IFC2X3_TC1", IFC_IFC2X3),
+        ("IFC4", IFC_IFC4),
+        ("IFC4_ADD2", IFC_IFC4),
+        ("IFC4X1", IFC_IFC4X1),
+        ("IFC4X2", IFC_IFC4X2),
+        ("IFC4X3", IFC_IFC4X3),
+        ("IFC4X3_ADD2", IFC_IFC4X3),
+        ("IFC2X2_FINAL", IFC_UNKNOWN),
+    ];
+    for (schema, expected) in cases {
+        let bytes = rich_ifc(schema);
+        let layers = codec
+            .classify_dialects(&mut Cursor::new(&bytes), &InspectOptions::default())
+            .expect("classify")
+            .expect("layers");
+        assert_eq!(layers.primary().dialect(), &expected, "{schema}");
+        let summary = codec
+            .inspect(&mut Cursor::new(&bytes), &InspectOptions::default())
+            .expect("inspect");
+        assert_eq!(summary.dialects(), Some(&layers), "{schema}");
+        assert_eq!(summary.container_kind, ContainerKind::Iso10303ClearText);
+    }
+}
+
+#[test]
+fn decodes_header_escapes_units_spatial_and_inventory_attributes() {
+    let codec = IfcCodec;
+    let bytes = rich_ifc("IFC4X3_ADD2");
+    let decoded = codec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode");
+    let source = decoded.ir().source.as_ref().expect("source meta");
+    assert_eq!(
+        source.dialects().expect("dialects").primary().dialect(),
+        &IFC_IFC4X3
+    );
+    let attrs = &source.attributes;
+    assert_eq!(attrs["container_kind"], "iso-10303-21-clear-text");
+    assert_eq!(attrs["ifc.schema_family"], "IFC4X3");
+    assert_eq!(attrs["ifc.file_schema"], "IFC4X3_ADD2");
+    assert_eq!(attrs["ifc.implementation_level"], "2;1");
+    assert_eq!(
+        attrs["ifc.file_description"],
+        "ViewDefinition [ReferenceView]"
+    );
+    assert_eq!(attrs["ifc.file_name"], "sample.ifc");
+    assert_eq!(attrs["ifc.originating_system"], "OriginSys");
+    assert_eq!(attrs["ifc.project.global_id"], "0123456789abcdef012345");
+    assert_eq!(attrs["ifc.project.name"], "Sample Project");
+    assert_eq!(attrs["ifc.site_count"], "1");
+    assert_eq!(attrs["ifc.building_count"], "1");
+    assert_eq!(attrs["ifc.storey_count"], "1");
+    assert_eq!(attrs["ifc.space_count"], "1");
+    assert_eq!(attrs["ifc.product_count"], "1");
+    assert_eq!(attrs["ifc.geometry_count"], "3");
+    assert_eq!(attrs["ifc.property_count"], "3");
+    assert_eq!(attrs["ifc.application.name"], "ExampleApp");
+    assert_eq!(attrs["ifc.application.version"], "1.0");
+    assert!(attrs["ifc.si_units"].contains("LENGTHUNIT:MILLI_METRE"));
+    assert_eq!(attrs["ifc.conversion_units"], "DEGREE");
+
+    let losses = &decoded.report().losses;
+    assert!(losses
+        .iter()
+        .any(|l| IfcLossCode::GeometryPending.matches(l)));
+    assert!(losses
+        .iter()
+        .any(|l| IfcLossCode::PropertiesPending.matches(l)));
+    assert!(losses
+        .iter()
+        .any(|l| IfcLossCode::SpatialPending.matches(l)));
+
+    // Verify Unicode Part 21 escape decoding in FILE_NAME and string escapes in DATA.
+    let escaped = "ISO-10303-21;\n\
+         HEADER;\n\
+         FILE_DESCRIPTION(('View'),'2;1');\n\
+         FILE_NAME('\\X2\\00410042\\X0\\','2026-01-01T00:00:00',(''),(''),'','','');\n\
+         FILE_SCHEMA(('IFC4'));\n\
+         ENDSEC;\n\
+         DATA;\n\
+         #1=IFCPROJECT('gid',$,'10m\\S\\3 ''ok''',$,$,$,$,$,$);\n\
+         ENDSEC;\n\
+         END-ISO-10303-21;\n";
+    let escaped_decoded = codec
+        .decode(
+            &mut Cursor::new(escaped.as_bytes()),
+            &DecodeOptions::default(),
+        )
+        .expect("decode escaped");
+    let eattrs = &escaped_decoded
+        .ir()
+        .source
+        .as_ref()
+        .expect("source")
+        .attributes;
+    assert_eq!(eattrs["ifc.file_name"], "AB");
+    assert!(eattrs["ifc.project.name"].contains("'ok'"));
+}
+
+#[test]
+fn emits_noncanonical_syntax_and_unknown_schema_losses() {
+    let codec = IfcCodec;
+    let missing_hdr = b"ISO-10303-21;\n\
+        HEADER;\n\
+        FILE_SCHEMA(('IFC2X2_FINAL'));\n\
+        ENDSEC;\n\
+        DATA;\n\
+        #1=IFCPERSON($);\n\
+        #1 BAD_STATEMENT;\n\
+        ENDSEC;\n\
+        END-ISO-10303-21;\n";
+    let decoded = codec
+        .decode(&mut Cursor::new(missing_hdr), &DecodeOptions::default())
+        .expect("decode noncanonical");
+    let losses = &decoded.report().losses;
+    assert!(losses
+        .iter()
+        .any(|l| IfcLossCode::HeaderNoncanonical.matches(l)));
+    assert!(losses.iter().any(|l| IfcLossCode::SchemaUnknown.matches(l)));
+    assert!(losses.iter().any(|l| IfcLossCode::SyntaxSkipped.matches(l)));
+    assert_eq!(
+        decoded.ir().source.as_ref().unwrap().attributes["ifc.duplicate_entity_ids"],
+        "1"
+    );
+}
+
+#[test]
+fn caps_data_scan_under_exhausted_work_budget() {
+    let bytes = rich_ifc("IFC4");
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("ctx");
+    let work = WorkBudget::new(2);
+    let parsed = parse::parse_exchange(view.window(), &ctx, &work).expect("parse");
+    ctx.finish_session().expect("finish session");
+    assert!(parsed.inventory.scan_capped);
+    assert!(parsed
+        .losses
+        .iter()
+        .any(|l| IfcLossCode::DataScanCapped.matches(l)));
+}
+
+#[test]
+fn handles_ifczip_packages_and_refuses_ifcxml_and_unsafe_paths() {
+    let codec = IfcCodec;
+    let ifc = rich_ifc("IFC4");
+    let zip = make_zip(&[("models/house.ifc", &ifc), ("notes.txt", b"readme")]);
+    assert_eq!(confidence(&codec, &zip), Confidence::Medium);
+    assert!(codec.is_package(&["models/house.ifc"]));
+    assert!(codec.is_package_member("models/house.ifc", Some(&ifc)));
+    assert!(!codec.is_package_member("part.stp", Some(&synthetic_step_ap242())));
+
+    let summary = codec
+        .inspect(&mut Cursor::new(&zip), &InspectOptions::default())
+        .expect("inspect ifczip");
+    assert_eq!(summary.container_kind, ContainerKind::Iso10303Zip);
+    assert_eq!(summary.dialects().unwrap().primary().dialect(), &IFC_IFC4);
+    let root = summary
+        .entries
+        .iter()
+        .find(|entry| entry.role.as_str() == "root-exchange")
+        .expect("root exchange");
+    assert_eq!(root.name, "models/house.ifc");
+
+    let decoded = codec
+        .decode(&mut Cursor::new(&zip), &DecodeOptions::default())
+        .expect("decode ifczip");
+    let attrs = &decoded.ir().source.as_ref().unwrap().attributes;
+    assert_eq!(attrs["container_kind"], "iso-10303-21-zip");
+    assert_eq!(attrs["archive_root"], "models/house.ifc");
+
+    // ifcXML bare and inside .ifczip must be refused as UnsupportedDialect(ifc:ifcxml).
+    let xml = synthetic_ifcxml();
+    let err = codec
+        .inspect(&mut Cursor::new(&xml), &InspectOptions::default())
+        .expect_err("refuse bare ifcXML");
+    assert!(matches!(
+        err,
+        CodecError::UnsupportedDialect { ref dialects, .. }
+            if dialects.primary().dialect() == &IFC_IFCXML
+    ));
+
+    let xml_zip = make_zip(&[("model.ifcxml", &xml)]);
+    let err = codec
+        .decode(&mut Cursor::new(&xml_zip), &DecodeOptions::default())
+        .expect_err("refuse ifcXML in zip");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::UnsupportedDialect { ref dialects, .. })
+            if dialects.primary().dialect() == &IFC_IFCXML
+    ));
+
+    // Multiple .ifc roots are refused cleanly.
+    let multi = make_zip(&[("a.ifc", &ifc), ("b.ifc", &ifc)]);
+    let err = codec
+        .inspect(&mut Cursor::new(&multi), &InspectOptions::default())
+        .expect_err("refuse multi-root ifczip");
+    assert!(matches!(err, CodecError::NotImplemented(_)));
+
+    // Unsafe traversal paths are malformed.
+    let traversal = make_zip(&[("../escape.ifc", &ifc)]);
+    let err = codec
+        .inspect(&mut Cursor::new(&traversal), &InspectOptions::default())
+        .expect_err("refuse traversal");
+    assert!(matches!(err, CodecError::Malformed(_)));
+
+    // Non-IFC Part 21 bytes are refused on forced decode.
+    let err = codec
+        .decode(
+            &mut Cursor::new(&synthetic_step_ap242()),
+            &DecodeOptions::default(),
+        )
+        .expect_err("refuse STEP AP242");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::WrongFormat(_))
+    ));
+}

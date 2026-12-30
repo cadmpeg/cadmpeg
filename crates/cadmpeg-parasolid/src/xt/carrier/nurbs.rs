@@ -42,7 +42,6 @@ use curve_references::CurveDescriptorReferences;
 pub struct Surface {
     /// Byte offset of the tag-126 descriptor record within the input stream.
     pub pos: usize,
-    /// Reconstructed surface geometry.
     pub(crate) geometry: SurfaceGeometry,
 }
 
@@ -60,7 +59,6 @@ pub struct Curve {
 pub struct Pcurve {
     /// Byte offset of the tag-134 wrapper record within the input stream.
     pub pos: usize,
-    /// Reconstructed parameter-space geometry.
     pub(crate) geometry: PcurveGeometry,
 }
 
@@ -164,9 +162,6 @@ fn decode_surfaces(
     records
 }
 
-/// The vertex dimension and rational flag of control values with `poles`
-/// control points when the descriptor states neither: `base` values per
-/// point are polynomial, `base + 1` are homogeneous.
 fn stride_layout(value_count: usize, poles: usize, base: usize) -> Option<(usize, bool)> {
     let stride = value_count.checked_div(poles)?;
     (stride.checked_mul(poles)? == value_count).then_some(())?;
@@ -179,9 +174,6 @@ fn stride_layout(value_count: usize, poles: usize, base: usize) -> Option<(usize
     }
 }
 
-/// The shared B-curve geometry of `descriptor` over the lanes it names. A
-/// compact descriptor states the space dimension without a rational flag;
-/// the control values then add one weight per point when rational.
 fn b_curve_geometry(
     arrays: &Arrays<'_>,
     controls: &BTreeMap<u32, Option<Payload<'_>>>,
@@ -225,95 +217,59 @@ fn b_curve_geometry(
     }))
 }
 
-/// A carrier that a `B_CURVE` record states.
-trait BCurveCarrier: Sized {
-    /// Whether the control points lie in a parameter space.
-    const PLANAR: bool;
-    /// The family that a refusal names.
-    const FAMILY: &'static str;
-    /// Whether a descriptor of this dimension and rational flag states this
-    /// carrier.
-    fn admits(dimension: u16, rational: Option<bool>) -> bool;
-    /// The carrier at `pos`; `None` when `curve` lies in the other space.
-    fn build(pos: usize, curve: crate::geometry::nurbs::BCurve) -> Option<Self>;
-}
-
-impl BCurveCarrier for Curve {
-    const PLANAR: bool = false;
-    const FAMILY: &'static str = "B_CURVE";
-
-    fn admits(dimension: u16, rational: Option<bool>) -> bool {
-        matches!((dimension, rational), (3, None | Some(false)) | (4, _))
-    }
-
-    fn build(pos: usize, curve: crate::geometry::nurbs::BCurve) -> Option<Self> {
-        match curve {
-            crate::geometry::nurbs::BCurve::Spatial(curve) => Some(Self {
-                pos,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-            }),
-            crate::geometry::nurbs::BCurve::Planar(_) => None,
-        }
-    }
-}
-
-impl BCurveCarrier for Pcurve {
-    const PLANAR: bool = true;
-    const FAMILY: &'static str = "B_CURVE pcurve";
-
-    fn admits(dimension: u16, rational: Option<bool>) -> bool {
-        matches!((dimension, rational), (2, _) | (3, Some(true)))
-    }
-
-    fn build(pos: usize, curve: crate::geometry::nurbs::BCurve) -> Option<Self> {
-        match curve {
-            crate::geometry::nurbs::BCurve::Planar(nurbs) => Some(Self {
-                pos,
-                geometry: PcurveGeometry::Nurbs { nurbs },
-            }),
-            crate::geometry::nurbs::BCurve::Spatial(_) => None,
-        }
-    }
-}
-
-fn decode_b_curves<T: BCurveCarrier>(
+fn decode_b_curves(
     graph: &Graph,
     arrays: &Arrays<'_>,
     controls: &BTreeMap<u32, Option<Payload<'_>>>,
     descriptors: &BTreeMap<u32, Option<CurveDescriptor>>,
     refusals: &mut Vec<CarrierRefusal>,
-) -> Vec<T> {
-    let mut records = Vec::new();
+) -> (Vec<Curve>, Vec<Pcurve>) {
+    use crate::geometry::nurbs::BCurve;
+    let (mut curves, mut pcurves, mut pcurve_refusals) = (Vec::new(), Vec::new(), Vec::new());
     for node in graph.of_kind(NodeKind::BCurve) {
-        let candidate = (|| {
-            let refs = node.compact_tail_references::<2>()?;
-            let descriptor = descriptors.get(&refs[0])?.as_ref()?;
-            T::admits(descriptor.basis.dimension, descriptor.basis.rational).then_some(())?;
-            let control_ref = if refs[1] > 1 {
-                refs[1]
-            } else {
-                descriptor.vertices?
-            };
-            match b_curve_geometry(arrays, controls, descriptor, control_ref, T::PLANAR)? {
-                Ok(curve) => T::build(node.pos(), curve),
-                Err(refusal) => {
-                    refusals.push(CarrierRefusal {
-                        pos: node.pos(),
-                        family: T::FAMILY,
-                        source: LaneSource::Records,
-                        degree_reaches_poles: usize::from(descriptor.basis.degree)
-                            >= descriptor.basis.poles,
-                        refusal,
-                    });
-                    None
-                }
+        let Some(refs) = node.compact_tail_references::<2>() else {
+            continue;
+        };
+        let Some(descriptor) = descriptors.get(&refs[0]).and_then(Option::as_ref) else {
+            continue;
+        };
+        let (planar, family) = match (descriptor.basis.dimension, descriptor.basis.rational) {
+            (3, None | Some(false)) | (4, _) => (false, "B_CURVE"),
+            (2, _) | (3, Some(true)) => (true, "B_CURVE pcurve"),
+            _ => continue,
+        };
+        let Some(control_ref) = (refs[1] > 1).then_some(refs[1]).or(descriptor.vertices) else {
+            continue;
+        };
+        match b_curve_geometry(arrays, controls, descriptor, control_ref, planar) {
+            Some(Ok(BCurve::Spatial(curve))) if !planar => curves.push(Curve {
+                pos: node.pos(),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            }),
+            Some(Ok(BCurve::Planar(nurbs))) if planar => pcurves.push(Pcurve {
+                pos: node.pos(),
+                geometry: PcurveGeometry::Nurbs { nurbs },
+            }),
+            Some(Err(refusal)) => {
+                let target = if planar {
+                    &mut pcurve_refusals
+                } else {
+                    &mut *refusals
+                };
+                target.push(CarrierRefusal {
+                    pos: node.pos(),
+                    family,
+                    source: LaneSource::Records,
+                    degree_reaches_poles: usize::from(descriptor.basis.degree)
+                        >= descriptor.basis.poles,
+                    refusal,
+                });
             }
-        })();
-        if let Some(record) = candidate {
-            records.push(record);
+            _ => {}
         }
     }
-    records
+    refusals.extend(pcurve_refusals);
+    (curves, pcurves)
 }
 
 /// All NURBS geometry families decoded from one graph and one byte view.
@@ -331,36 +287,26 @@ pub struct Parsed {
     pub pcurves: Vec<Pcurve>,
     /// Records of the right family that state no carrier.
     pub refusals: Vec<CarrierRefusal>,
-    /// Carriers whose control values do not resolve by reference.
     pub(crate) unresolved_controls: Vec<UnresolvedControls>,
 }
 
-/// A `B_SURFACE` or `B_CURVE` whose control values do not resolve by reference.
 #[derive(Debug, Clone)]
 pub(crate) struct UnresolvedControls {
-    /// Byte offset of the carrier record within the stream.
     pub(crate) pos: usize,
-    /// Carrier family the record states.
     pub(crate) family: &'static str,
 }
 
 /// A carrier record of the right family that states no carrier.
 #[derive(Debug, Clone)]
 pub struct CarrierRefusal {
-    /// Byte offset of the descriptor record within the stream.
     pub(crate) pos: usize,
-    /// Carrier family the record states.
     pub(crate) family: &'static str,
-    /// Where the decoder read the carrier's lanes.
     pub(crate) source: LaneSource,
-    /// Whether a degree of the descriptor is not less than its pole count.
     pub(crate) degree_reaches_poles: bool,
-    /// The carrier's refusal.
     pub(crate) refusal: crate::geometry::nurbs::Refusal,
 }
 
 impl UnresolvedControls {
-    /// Why the decoder gives up this record of the stream at `ordinal`.
     #[must_use]
     pub(crate) fn give_up(&self, ordinal: usize) -> (Cause, String) {
         (
@@ -373,12 +319,9 @@ impl UnresolvedControls {
     }
 }
 
-/// Where a decoder read the lanes of a NURBS carrier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LaneSource {
-    /// The records of a terminated node sequence.
     Records,
-    /// A scan for lane records in the stream bytes.
     Scan,
 }
 
@@ -431,7 +374,6 @@ pub fn parse_with_graph(layout: &dyn FixedLayout, stream: &[u8], graph: &Graph) 
     parse_records(layout, stream, graph, primary.as_ref())
 }
 
-/// Prefer the stream's framed lanes when they carry the descriptor fields.
 pub(crate) fn parse_records(
     layout: &dyn FixedLayout,
     stream: &[u8],
@@ -451,28 +393,24 @@ pub(crate) fn parse_records(
         |primary| nodes::lanes(stream, primary),
     );
     let mut refusals = Vec::new();
+    let surfaces = decode_surfaces(
+        graph,
+        &lanes.arrays,
+        &lanes.surface_payloads,
+        &lanes.surface_descriptors,
+        &mut refusals,
+    );
+    let (curves, pcurves) = decode_b_curves(
+        graph,
+        &lanes.arrays,
+        &lanes.curve_payloads,
+        &lanes.curve_descriptors,
+        &mut refusals,
+    );
     let mut parsed = Parsed {
-        surfaces: decode_surfaces(
-            graph,
-            &lanes.arrays,
-            &lanes.surface_payloads,
-            &lanes.surface_descriptors,
-            &mut refusals,
-        ),
-        curves: decode_b_curves(
-            graph,
-            &lanes.arrays,
-            &lanes.curve_payloads,
-            &lanes.curve_descriptors,
-            &mut refusals,
-        ),
-        pcurves: decode_b_curves(
-            graph,
-            &lanes.arrays,
-            &lanes.curve_payloads,
-            &lanes.curve_descriptors,
-            &mut refusals,
-        ),
+        surfaces,
+        curves,
+        pcurves,
         refusals,
         unresolved_controls: unresolved_controls(graph, &lanes),
     };
@@ -512,7 +450,6 @@ fn unresolved_controls(graph: &Graph, lanes: &Lanes<'_>) -> Vec<UnresolvedContro
     surfaces.chain(curves).collect()
 }
 
-/// The record lanes the NURBS decoders join.
 struct Lanes<'a> {
     arrays: Arrays<'a>,
     surface_payloads: RecordIndex<Payload<'a>>,
@@ -524,7 +461,7 @@ struct Lanes<'a> {
 fn scanned_lanes<'a>(nurbs: &NurbsLayout, bytes: &'a [u8], graph: &Graph) -> Lanes<'a> {
     let (surface_descriptors, inline_surface_payloads) = surface_descriptors(nurbs, bytes);
     let curve_descriptors = curve_descriptors(nurbs, bytes);
-    let mut surface_payloads = surface_payloads(bytes);
+    let mut surface_payloads = scan_payloads(bytes, 96, surface_payload_at);
     merge_payloads(&mut surface_payloads, inline_surface_payloads);
     Lanes {
         arrays: arrays(bytes),
@@ -537,7 +474,7 @@ fn scanned_lanes<'a>(nurbs: &NurbsLayout, bytes: &'a [u8], graph: &Graph) -> Lan
         curve_payloads: referenced_payloads(
             graph,
             NodeKind::BCurve,
-            &curve_payloads(bytes),
+            &scan_payloads(bytes, 14, curve_payload_at),
             |nurbs| curve_descriptors.get(&nurbs)?.as_ref()?.vertices,
         ),
         surface_descriptors,
@@ -545,8 +482,6 @@ fn scanned_lanes<'a>(nurbs: &NurbsLayout, bytes: &'a [u8], graph: &Graph) -> Lan
     }
 }
 
-/// Add inline control-value nodes to a scanned payload index. A key that
-/// names differing control values is ambiguous.
 fn merge_payloads<'a>(base: &mut RecordIndex<Payload<'a>>, extra: RecordIndex<Payload<'a>>) {
     for (key, payload) in extra {
         match base.entry(key) {
@@ -567,8 +502,6 @@ fn merge_payloads<'a>(base: &mut RecordIndex<Payload<'a>>, extra: RecordIndex<Pa
     }
 }
 
-/// Keep a scanned payload for each carrier whose descriptor names the
-/// payload's control-value node.
 fn referenced_payloads<'a>(
     graph: &Graph,
     kind: NodeKind,
@@ -596,8 +529,6 @@ fn referenced_payloads<'a>(
     }))
 }
 
-/// Index control values by carrier `data` identity. An identity is ambiguous
-/// when one of its carriers resolves no payload or a different payload.
 fn carrier_payloads<'a>(
     carriers: impl IntoIterator<Item = (u32, Option<Payload<'a>>)>,
 ) -> RecordIndex<Payload<'a>> {
@@ -620,17 +551,6 @@ fn carrier_payloads<'a>(
 
 type RecordIndex<T> = BTreeMap<u32, Option<T>>;
 
-/// Insert a record when its reference is new; report whether it was inserted.
-fn insert_if_vacant<T>(records: &mut RecordIndex<T>, reference: u32, value: Option<T>) -> bool {
-    match records.entry(reference) {
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(value);
-            true
-        }
-        std::collections::btree_map::Entry::Occupied(_) => false,
-    }
-}
-
 struct Arrays<'bytes> {
     u16s: RecordIndex<ArrayValues<'bytes>>,
     f64s: RecordIndex<ArrayValues<'bytes>>,
@@ -650,19 +570,12 @@ fn arrays(bytes: &[u8]) -> Arrays<'_> {
                 ArrayValues::U16(_) => &mut u16s,
                 ArrayValues::F64(_) => &mut f64s,
             };
-            if !insert_if_vacant(index, record.reference, Some(record.values)) {
-                if let Some(value) = index.get_mut(&record.reference) {
-                    *value = None;
-                }
-            }
+            cadmpeg_core::decode::insert_unique(index, record.reference, record.values);
         }
     }
     Arrays { u16s, f64s }
 }
 
-/// The extent of each NURBS array, control-value payload, and descriptor
-/// record that starts at or after `from` in `bytes`. `layout` states the host
-/// descriptor offsets.
 #[must_use]
 pub(crate) fn record_extents(
     layout: &dyn FixedLayout,
@@ -684,23 +597,17 @@ pub(crate) fn record_extents(
         .collect()
 }
 
-fn surface_payloads(bytes: &[u8]) -> RecordIndex<Payload<'_>> {
+fn scan_payloads<'a>(
+    bytes: &'a [u8],
+    min_len: usize,
+    parse: impl Fn(&'a [u8], usize) -> Option<(u32, Payload<'a>, std::ops::Range<usize>)>,
+) -> RecordIndex<Payload<'a>> {
     let records = bytes
         .len()
-        .checked_sub(96)
+        .checked_sub(min_len)
         .into_iter()
         .flat_map(|last| 0..last)
-        .map(|pos| surface_payload_at(bytes, pos).map(|(xmt, payload, _)| (xmt, payload)));
-    unique_records(records)
-}
-
-fn curve_payloads(bytes: &[u8]) -> RecordIndex<Payload<'_>> {
-    let records = bytes
-        .len()
-        .checked_sub(14)
-        .into_iter()
-        .flat_map(|last| 0..last)
-        .map(|pos| curve_payload_at(bytes, pos).map(|(xmt, payload, _)| (xmt, payload)));
+        .map(|pos| parse(bytes, pos).map(|(xmt, payload, _)| (xmt, payload)));
     unique_records(records)
 }
 
@@ -759,34 +666,7 @@ fn surface_descriptors<'a>(
             }
         }
 
-        if let Some(state) = index.get_mut(&xmt) {
-            let Some(current) = state.take() else {
-                continue;
-            };
-
-            *state = if current == descriptor {
-                None
-            } else {
-                let mut left = current.clone();
-                let mut right = descriptor.clone();
-                left.payload = None;
-                right.payload = None;
-                if left == right {
-                    match (current.payload, descriptor.payload) {
-                        (Some(left), Some(right)) if left != right => None,
-                        (Some(payload), _) | (_, Some(payload)) => Some(SurfaceDescriptor {
-                            payload: Some(payload),
-                            ..current
-                        }),
-                        (None, None) => Some(current),
-                    }
-                } else {
-                    None
-                }
-            };
-        } else {
-            insert_if_vacant(&mut index, xmt, Some(descriptor));
-        }
+        cadmpeg_core::decode::insert_unique(&mut index, xmt, descriptor);
     }
     (index, inline_payloads)
 }
@@ -974,25 +854,7 @@ fn curve_descriptors(nurbs: &NurbsLayout, bytes: &[u8]) -> RecordIndex<CurveDesc
             continue;
         };
 
-        if let Some(state) = index.get_mut(&xmt) {
-            let Some(current) = state.take() else {
-                continue;
-            };
-
-            *state = if current == descriptor {
-                None
-            } else if current.basis == descriptor.basis
-                && current.vertices == descriptor.vertices
-                && current.references.multiplicities() == descriptor.references.multiplicities()
-                && current.references.knots() == descriptor.references.knots()
-            {
-                Some(current)
-            } else {
-                None
-            };
-        } else {
-            insert_if_vacant(&mut index, xmt, Some(descriptor));
-        }
+        cadmpeg_core::decode::insert_unique(&mut index, xmt, descriptor);
     }
     index
 }
@@ -1025,8 +887,6 @@ fn curve_descriptor_at(
     ((poles > 0) && matches!(dimension, 2..=4) && (distinct > 0) && valid_knot_type(knot_type))
         .then_some(())?;
     let flags = bytes.get(pos + nurbs.curve_periodic + shift..pos + nurbs.curve_len + shift)?;
-    // The primary array declares three logical flags and one byte. The form
-    // byte does not restrict the following complete status-reference array.
     if matches!(flags, [0 | 1, 0 | 1, 0 | 1, _]) {
         let status_references = (|| {
             let mut at = pos + nurbs.curve_len + shift;
@@ -1086,15 +946,7 @@ fn curve_descriptor_at(
 }
 
 fn unique_records<T>(records: impl IntoIterator<Item = Option<(u32, T)>>) -> RecordIndex<T> {
-    let mut index = RecordIndex::new();
-    for (xmt, record) in records.into_iter().flatten() {
-        if !insert_if_vacant(&mut index, xmt, Some(record)) {
-            if let Some(value) = index.get_mut(&xmt) {
-                *value = None;
-            }
-        }
-    }
-    index
+    cadmpeg_core::decode::unique_btree_index(records.into_iter().flatten())
 }
 
 fn read_enveloped_xmt(bytes: &[u8], at: usize) -> Option<(u32, usize)> {

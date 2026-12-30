@@ -3,7 +3,6 @@
 
 use super::EditableDecodeResult;
 use crate::loss::F3dLossCode;
-use crate::records::bodies::DesignBodyBinding;
 use crate::test_support::body_map_fixture::f3d_with_breps_and_design;
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::roster_design::{
@@ -11,6 +10,7 @@ use crate::test_support::roster_design::{
     OTHER_COMPONENT, OTHER_CONTAINER, UNLISTED,
 };
 use crate::test_support::sketch_region_fixture::{triangle_bodies_smbh, TriangleBody, MODEL_BODY};
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 
 const BLOB: &str = "BREP.snapshot.smbh";
 
@@ -69,7 +69,26 @@ fn a_decoded_roster_owner_is_valid_and_keeps_every_body() {
     let binding = listed(&result);
     assert!(binding.body.is_some());
     assert_eq!(component(&binding), Some(u64::from(COMPONENT)));
-    assert!(binding.component_owner.unwrap().roster.is_some());
+    assert!(binding.state.component_owner.unwrap().roster.is_some());
+    assert_valid_bindings(&result);
+}
+
+#[test]
+fn a_removed_body_beside_a_roster_owner_is_no_current_body() {
+    let result = decode(
+        &RosterDesign {
+            removes_unlisted: true,
+            ..Default::default()
+        },
+        &[0, 1],
+    );
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    let binding = listed(&result);
+    assert_eq!(
+        binding.body.as_ref(),
+        Some(&result.ir().geometry.bodies[0].id)
+    );
+    assert_eq!(component(&binding), Some(u64::from(COMPONENT)));
     assert_valid_bindings(&result);
 }
 
@@ -113,7 +132,7 @@ fn a_decoded_roster_owner_is_assumed_only_where_its_product_definition_holds_the
             ..Default::default()
         };
         let result = decode(&design, &[0, 1]);
-        let body = listed(&result).body.unwrap();
+        let body = listed(&result).state.body.unwrap();
         let held = result
             .ir()
             .model

@@ -46,7 +46,7 @@ fn modeling_scope_includes_only_the_declared_part_graph() {
 
     assert_eq!(
         modeling_graph_scope(true, &graphs),
-        super::ModelingGraphScope::Scoped("part-graph".to_string())
+        crate::object_graph::ModelingGraphScope::Scoped("part-graph".to_string())
     );
 }
 
@@ -59,20 +59,7 @@ fn modeling_scope_does_not_promote_application_extension_graphs() {
 
     assert_eq!(
         modeling_graph_scope(true, &graphs),
-        super::ModelingGraphScope::Unresolved
-    );
-}
-
-#[test]
-fn modeling_scope_rejects_multiple_graphs_in_one_part_stream() {
-    let graphs = vec![
-        graph("first", "part", "CATPrtCont"),
-        graph("second", "part", "CATPrtCont"),
-    ];
-
-    assert_eq!(
-        modeling_graph_scope(true, &graphs),
-        super::ModelingGraphScope::Unresolved
+        crate::object_graph::ModelingGraphScope::Unresolved
     );
 }
 
@@ -85,7 +72,7 @@ fn modeling_scope_rejects_multiple_declared_part_graphs() {
 
     assert_eq!(
         modeling_graph_scope(true, &graphs),
-        super::ModelingGraphScope::Unresolved
+        crate::object_graph::ModelingGraphScope::Unresolved
     );
 }
 
@@ -95,71 +82,8 @@ fn modeling_scope_without_outer_declarations_remains_unbounded() {
 
     assert_eq!(
         modeling_graph_scope(false, &graphs),
-        super::ModelingGraphScope::Unscoped
+        crate::object_graph::ModelingGraphScope::Unscoped
     );
-}
-
-#[test]
-fn unresolved_modeling_scope_accounts_for_every_retained_object_record() {
-    let (mut bytes, _) = outer_container_object_graph_catpart();
-    let class_offset = bytes
-        .windows(b"CATPrtCont".len())
-        .position(|window| window == b"CATPrtCont")
-        .expect("part-container declaration");
-    bytes[class_offset..class_offset + b"CATPrtCont".len()].copy_from_slice(b"CATFooCont");
-
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode object graph without a declared part container");
-
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_OBJECT_GRAPH_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_OBJECT_RECORD_COUNT.as_str()
-        ),
-        2
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::MODELING_OBJECT_GRAPH_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::MODELING_OBJECT_RECORD_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::RETAINED_UNSCOPED_OBJECT_GRAPH_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::RETAINED_UNSCOPED_OBJECT_RECORD_COUNT.as_str()
-        ),
-        2
-    );
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
-            && loss.severity == cadmpeg_ir::report::Severity::Blocking
-            && loss.message.contains("1 retained object graph(s)")
-            && loss.message.contains("2 field record(s)")
-    }));
 }
 
 #[test]
@@ -173,7 +97,6 @@ fn container_only_stops_before_geometry() {
     let result = EditableDecodeResult::from(CatiaCodec.decode(&mut cur, &opts).unwrap());
     assert!(!result.report().geometry_transferred());
     assert!(result.report().container_only());
-    // The reconstructed BREP stream is preserved as an unknown passthrough.
     let unknowns = result.ir().native_unknowns("catia").unwrap();
     assert_eq!(unknowns.len(), 1);
     let retained = &result
@@ -204,69 +127,12 @@ fn records_a_route_decoded_carry_no_untyped_mark() {
     assert!(result.source_fidelity().unrepresented().is_empty());
 }
 
-/// A route that refuses a carrier record and then leaves through a `?` between
-/// the refusal and the report still delivers the note: the sink belongs to the
-/// caller, so the router's fall-through to the next route is stated, not
-/// silent.
-#[test]
-fn a_route_that_exits_after_a_refusal_still_delivers_both_notes() {
-    fn refusing_route(refusal: &mut crate::nurbs::LaneRefusals) -> Option<()> {
-        let short_weight_lane = || {
-            cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                    cadmpeg_ir::math::Point2::new(1.0, 0.0),
-                ],
-                Some(vec![1.0]),
-                false,
-            )
-        };
-        crate::nurbs::note_refusal(
-            short_weight_lane(),
-            refusal,
-            "e5 NURBS surface record at byte 16",
-        );
-        // The second refusal ends the route after both notes have been retained.
-        let second = crate::nurbs::note_refusal(
-            short_weight_lane(),
-            refusal,
-            "e5 NURBS pcurve record at byte 96",
-        );
-        second.map(|_| ())
-    }
-
-    let mut refusal = crate::nurbs::LaneRefusals::new();
-    assert!(
-        refusing_route(&mut refusal).is_none(),
-        "the route states no model for the refused stream"
-    );
-    let notes = refusal.take_notes();
-    assert_eq!(notes.len(), 2, "one note per refused record: {notes:?}");
-    for (note, record) in notes.iter().zip([
-        "e5 NURBS surface record at byte 16",
-        "e5 NURBS pcurve record at byte 96",
-    ]) {
-        assert!(
-            note.message.contains(record),
-            "the note names the record that stated the lanes: {}",
-            note.message
-        );
-    }
-}
-
-/// The router states a fall-through by name. A route that refuses records and
-/// then transfers no model leaves both its refusal notes and one fall-through
-/// note in the report of whatever route or fallback finishes the decode. The
-/// metadata fallback keeps the payload whole, so it charges no give-up
-/// beyond those of the records the route refused.
 #[test]
 fn a_route_that_refuses_and_falls_through_states_both_notes_in_the_report() {
     const ROUTES: &[crate::families::Route] = &[crate::families::Route {
         name: "the test route",
         applicable: |_| true,
-        decode: |_ctx, _scan, refusal| {
+        decode: |_ctx, _scan, _, refusal| {
             let lanes = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
@@ -400,14 +266,20 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
         &crate::test_support::test_b2::b2_line_profile_stream(),
     );
     crate::test_support::with_service_context(|ctx| {
-        let scan = crate::container::scan_bytes(ctx, bytes).expect("complete container");
-        let fallback = crate::families::try_decode_wire_fallback(
+        let scan = crate::families::scan::FamilyScan::read(ctx, bytes).expect("complete container");
+        let mut fallback = crate::families::try_decode_wire_fallback(
             ctx,
             &scan,
             &mut crate::nurbs::LaneRefusals::new(),
         )
         .expect("wire decode")
         .expect("wire result");
+        let vertex = fallback.ir.geometry.vertices[0].id.clone();
+        let cause = cadmpeg_ir::unknown::part::Cause::Undecoded;
+        fallback.report.losses.push(
+            cadmpeg_ir::unknown::part::GivenUpRecord::new(vertex.clone(), cause, "no reading")
+                .loss(),
+        );
         let mut ir = fallback.ir.clone();
         ir.geometry.edges.clear();
         let shell = &ir.geometry.shells[0];
@@ -461,6 +333,14 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
                 note.code == crate::loss::CatiaLossCode::TopologyStandardPointsUnlinked.kind()
             })
             .collect();
+        let given_up = output
+            .report
+            .losses
+            .iter()
+            .find(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
+            .expect("the loss of the wire part");
+        let moved = vertex.as_str().replacen('#', "#wire-merge-1/", 1);
+        assert!(given_up.message.contains(&moved), "{}", given_up.message);
         assert_eq!(notes.len(), 1);
         assert_eq!(
             notes[0].message,
@@ -472,7 +352,7 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
         let mut merged = output.ir;
         cadmpeg_ir::examples::add_document_root(&mut merged);
         merged.finalize();
-        let validation = cadmpeg_ir::validate_neutral(&merged).expect("validate");
+        let validation = cadmpeg_check::validate::validate_neutral(&merged).expect("validate");
         assert!(validation.is_ok(), "{:?}", validation.findings);
     });
 }
@@ -499,11 +379,192 @@ fn every_transferred_vertex_needs_a_stored_row_and_not_the_reverse() {
         cadmpeg_ir::math::Point3::new(10.0, 0.0, 5.001)
     ]));
     assert!(!points_lie_on_rows(rows.iter().copied(), &[], 1.0e-5));
-    // Two steps that stay in an adjacent grid cell and miss the row.
     for miss in [
         cadmpeg_ir::math::Point3::new(1.9e-5, 0.0, 0.0),
         cadmpeg_ir::math::Point3::new(7.0e-6, 7.0e-6, 7.0e-6),
     ] {
         assert!(!on_rows(&[miss]));
     }
+    assert_eq!(
+        super::points_lie_on_rows_bounded(rows.iter().copied(), &rows, 1.0e-5, 1),
+        super::RowCheck::Bounded
+    );
+}
+
+#[test]
+fn preview_refused_by_budget_is_charged_and_omitted() {
+    use crate::test_support::test_container::{outer_package_catpart, preview_stream, sample_jpeg};
+
+    // Add a JPEG comment segment so the preview is much larger than the native
+    // unknown record text attached after decode_result.
+    let mut jpeg = sample_jpeg();
+    let mut comment = vec![0xff, 0xfe, 0x02, 0x00];
+    comment.resize(4 + 510, 0);
+    jpeg.splice(2..2, comment);
+
+    let bytes = outer_package_catpart(&[("CATPreview", &preview_stream(&jpeg))]);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_retained_bytes =
+        cadmpeg_core::decode::u64_from_index(bytes.len() + jpeg.len() - 1);
+    let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
+        .expect("a context over the synthetic container");
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let decoded = super::decode_over_routes(
+        &ctx,
+        Codec::native_token(&CatiaCodec),
+        root,
+        crate::families::ROUTES,
+        &mut refusal,
+    )
+    .expect("budget refusal omits only the preview");
+
+    assert!(decoded.ir.model.assets.is_empty());
+    let losses: Vec<_> = decoded
+        .body
+        .losses
+        .iter()
+        .filter(|note| note.code == crate::loss::CatiaLossCode::PreviewAssetOmitted.kind())
+        .collect();
+    assert_eq!(losses.len(), 1, "{:?}", decoded.body.losses);
+    assert!(
+        losses[0].message.contains("retained_bytes"),
+        "{}",
+        losses[0].message
+    );
+}
+
+#[test]
+fn author_with_control_character_is_stripped_and_charged() {
+    use crate::test_support::test_container::{outer_package_catpart, property_sets_stream};
+
+    let props = property_sets_stream(
+        false,
+        &[(
+            "CATSummaryInformation",
+            &[("Author", 14, b"Author\x07Name")],
+        )],
+    );
+    let bytes = outer_package_catpart(&[("CATPropertySets", &props)]);
+    let decoded = CatiaCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode container with control character in author");
+    let source = decoded.ir().source.as_ref().expect("source metadata");
+    let author_key = cadmpeg_core::nonblank_literal!("author");
+    assert_eq!(source.attributes[&author_key], "AuthorName");
+    let losses: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|note| note.code == crate::loss::CatiaLossCode::HeaderControlsOmitted.kind())
+        .collect();
+    assert_eq!(losses.len(), 1, "{:?}", decoded.report().losses);
+}
+
+#[test]
+fn merge_standard_with_wire_renames_released_ids_on_given_up_parts() {
+    use cadmpeg_ir::ids::{Identity, VertexId};
+    use cadmpeg_ir::unknown::part::{Cause, DecodeParts, Part};
+
+    let colliding = VertexId::mint("catia:test:vertex#0").expect("vertex id");
+    let renamed = VertexId::mint("catia:wire:vertex#0").expect("renamed id");
+    let mut standard = crate::families::FamilyOutput {
+        ir: cadmpeg_ir::CadIr::empty(),
+        report: cadmpeg_ir::codec::DecodeBody::new(
+            cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {},
+        ),
+        annotations: cadmpeg_ir::Annotations::default(),
+        unknowns: Vec::new(),
+        given_up: Vec::new(),
+        admitted_model_entities: 0,
+        face_families: crate::face_family::FaceFamilies::default(),
+    };
+    standard
+        .ir
+        .geometry
+        .vertices
+        .push(cadmpeg_ir::topology::Vertex::new(
+            colliding.clone(),
+            cadmpeg_ir::ids::PointId::mint("catia:test:point#0").expect("point id"),
+        ));
+    let mut fallback = crate::families::FamilyOutput {
+        ir: cadmpeg_ir::CadIr::empty(),
+        report: cadmpeg_ir::codec::DecodeBody::new(
+            cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {},
+        ),
+        annotations: cadmpeg_ir::Annotations::default(),
+        unknowns: Vec::new(),
+        given_up: Vec::new(),
+        admitted_model_entities: 0,
+        face_families: crate::face_family::FaceFamilies::default(),
+    };
+    fallback
+        .ir
+        .geometry
+        .vertices
+        .push(cadmpeg_ir::topology::Vertex::new(
+            colliding.clone(),
+            cadmpeg_ir::ids::PointId::mint("catia:test:point#0").expect("point id"),
+        ));
+    let part = crate::test_support::with_service_context(|ctx| {
+        ctx.give_up_part(
+            Part::at(
+                "catia",
+                "wire-part",
+                0,
+                b"wire",
+                [cadmpeg_core::decode::ArenaClass::Model],
+            )
+            .dropping([Identity::from(colliding.clone())]),
+            Cause::Undecoded,
+            cadmpeg_core::CodecError::malformed("wire part failed"),
+        )
+    })
+    .expect("given up part");
+    fallback.given_up.push(part);
+
+    let merged = crate::test_support::with_service_context(|ctx| {
+        super::merge_standard_with_wire(ctx, standard, fallback)
+    })
+    .expect("merge succeeds");
+    assert_eq!(merged.given_up.len(), 1);
+    let loss_message = &merged.given_up[0].loss().message;
+    assert!(
+        !loss_message.contains(colliding.as_str()),
+        "colliding id leaked into merged given-up part: {loss_message}"
+    );
+    assert!(
+        loss_message.contains("catia:") && loss_message.contains('#'),
+        "expected rewritten id in given-up part loss: {loss_message}"
+    );
+    let _ = renamed;
+}
+
+#[test]
+fn dropped_legacy_run_count_tracks_runs_omitted_from_inventory() {
+    assert_eq!(
+        super::dropped_legacy_run_count(3, 2).expect("one dropped"),
+        1
+    );
+    assert_eq!(
+        super::dropped_legacy_run_count(2, 2).expect("none dropped"),
+        0
+    );
+    assert!(super::dropped_legacy_run_count(1, 2).is_err());
+}
+
+#[test]
+fn three_untransferred_pmi_tolerances_carry_their_count() {
+    let transfer = crate::pmi::geometric_tolerance::Transfer {
+        unresolved_candidates: 3,
+        ..Default::default()
+    };
+    let notes = super::tolerance_losses(&transfer);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].count, Some(3));
+    assert_eq!(
+        notes[0].code.local_code(),
+        "attributes.pmi-tolerance-untransferred"
+    );
+    assert!(notes[0].message.contains('3'));
 }

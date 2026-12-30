@@ -3,11 +3,12 @@
 
 use super::{
     HarmonicPcurve, HyperbolicPcurve, LinePcurve, ParabolaPcurve, PcurveGeometry, PcurveNurbsPoles,
+    PolarHarmonicPcurve, PolarNurbsPoles,
 };
 use crate::math::Point2;
+use crate::scalar::FinitePoint2;
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::transform::Transform2;
-use crate::units::FinitePoint2;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
@@ -47,6 +48,17 @@ fn scale_pole(point: &mut FinitePoint2, [u_scale, v_scale]: [f64; 2]) -> Result<
     *point = FinitePoint2::new(Point2::new(raw.u * u_scale, raw.v * v_scale))
         .ok_or("control_points contains a non-finite point")?;
     Ok(())
+}
+
+fn has_polar_basis(geometry: &PcurveGeometry) -> bool {
+    match geometry {
+        PcurveGeometry::PolarHarmonic(_)
+        | PcurveGeometry::PolarNurbs { .. }
+        | PcurveGeometry::SphericalGreatCircle(_) => true,
+        PcurveGeometry::Trimmed(trimmed) => has_polar_basis(&trimmed.basis),
+        PcurveGeometry::Transformed(placed) => has_polar_basis(&placed.basis),
+        _ => false,
+    }
 }
 
 fn scale_in_place(
@@ -162,24 +174,77 @@ fn scale_in_place(
             let v_scale = NonZeroReal::new(v_scale)
                 .ok_or("transformed pcurve coordinate scales must be finite and nonzero")?;
             let mut rows = placed.transform.affine_rows();
+            let _depth = ctx.enter_nested("IR pcurve coordinate scaling nesting")?;
+            if has_polar_basis(&placed.basis) {
+                for coeff in &mut rows[0] {
+                    *coeff *= u_scale.get();
+                }
+                for coeff in &mut rows[1] {
+                    *coeff *= v_scale.get();
+                }
+                let transform =
+                    Transform2::affine(rows).ok_or("scaled pcurve transform is invalid")?;
+                placed.transform = transform;
+                return Ok(());
+            }
             rows[0][1] *= u_scale.get() / v_scale.get();
             rows[0][2] *= u_scale.get();
             rows[1][0] *= v_scale.get() / u_scale.get();
             rows[1][2] *= v_scale.get();
             let transform = Transform2::affine(rows).ok_or("scaled pcurve transform is invalid")?;
-            let _depth = ctx.enter_nested("IR pcurve coordinate scaling nesting")?;
             scale_in_place(ctx, &mut placed.basis, scales)?;
             placed.transform = transform;
             return Ok(());
         }
-        PcurveGeometry::PolarHarmonic(_)
-        | PcurveGeometry::PolarNurbs { .. }
-        | PcurveGeometry::SphericalGreatCircle(_) => {
+        PcurveGeometry::PolarHarmonic(harmonic) => {
+            if u_scale != 1.0 || !v_scale.is_finite() {
+                return Err(ScalingError::Geometry(
+                    "polar pcurve angular coordinate scaling must be identity",
+                ));
+            }
+            if v_scale == 1.0 {
+                return Ok(());
+            }
+            PcurveGeometry::PolarHarmonic(PolarHarmonicPcurve::try_new(
+                harmonic.radial_center().get(),
+                harmonic.radial_cos().get(),
+                harmonic.radial_sin().get(),
+                harmonic.axial_origin().get() * v_scale,
+                harmonic.axial_cos().get() * v_scale,
+                harmonic.axial_sin().get() * v_scale,
+            )?)
+        }
+        PcurveGeometry::PolarNurbs { nurbs } => {
+            if u_scale != 1.0 || !v_scale.is_finite() {
+                return Err(ScalingError::Geometry(
+                    "polar pcurve angular coordinate scaling must be identity",
+                ));
+            }
+            if v_scale == 1.0 {
+                return Ok(());
+            }
+            match &mut nurbs.poles {
+                PolarNurbsPoles::Polynomial { poles } => {
+                    for pole in poles {
+                        pole.axial = FiniteReal::new(pole.axial.get() * v_scale)
+                            .ok_or("polar pcurve axial pole must be finite")?;
+                    }
+                }
+                PolarNurbsPoles::Rational { poles } => {
+                    for pole in poles {
+                        pole.axial = FiniteReal::new(pole.axial.get() * v_scale)
+                            .ok_or("polar pcurve axial pole must be finite")?;
+                    }
+                }
+            }
+            return Ok(());
+        }
+        PcurveGeometry::SphericalGreatCircle(_) => {
             return if isotropic && u_scale == 1.0 {
                 Ok(())
             } else {
                 Err(ScalingError::Geometry(
-                    "polar pcurve coordinate scaling must be identity",
+                    "spherical great-circle pcurve coordinate scaling must be identity",
                 ))
             };
         }

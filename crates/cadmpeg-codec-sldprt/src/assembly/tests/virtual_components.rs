@@ -6,6 +6,7 @@ use super::{
 };
 use crate::loss::SldprtLossCode;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 
 fn body(id: &str) -> cadmpeg_ir::topology::Body {
     json::from_value(cadmpeg_core::json!({ "id": id, "kind": "solid" })).expect("a body")
@@ -25,8 +26,7 @@ fn a_virtual_component_held_in_the_document_owns_the_bodies_of_its_section() {
     )
     .expect("native project")
     .into_projection();
-    let definition = cadmpeg_ir::ids::ProductDefinitionId::mint("sldprt:assembly:model#13")
-        .expect("the virtual component definition identity");
+    let definition = mint::<cadmpeg_ir::ids::ProductDefinitionId>("sldprt:assembly:model#13");
     assert_eq!(
         occurrence(&projection, "sldprt:assembly:occurrence#11").prototype,
         definition
@@ -90,8 +90,6 @@ fn virtual_component_sections_that_share_a_name_leave_it_unresolved() {
     ));
 }
 
-/// A top assembly `Top` that places virtual parts `Box`, `Lid` and `Bad`, and
-/// sub-assembly `Sub`, whose own virtual part is also named `Box`.
 fn virtual_tree() -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -194,8 +192,6 @@ fn placed_virtual_documents_decode_into_the_definitions_that_own_them() {
         && loss.message.contains("`Bad^Top`")));
 }
 
-/// A decoded assembly placing one virtual part document whose second block,
-/// named `unread`, fails its CRC.
 fn virtual_part_with_unread_block(unread: &str) -> cadmpeg_ir::codec::DecodeResult {
     use crate::test_support::container::{make_block, outer_header, sldprt_with_body};
     use cadmpeg_ir::codec::Codec as _;
@@ -228,7 +224,6 @@ fn virtual_box_bodies(decoded: &cadmpeg_ir::codec::DecodeResult) -> usize {
         .map_or(0, |definition| definition.bodies.len())
 }
 
-/// The one `record.unreadable` loss, which names a committed stub.
 fn one_unreadable(
     decoded: &cadmpeg_ir::codec::DecodeResult,
 ) -> &cadmpeg_ir::report::loss::LossNote {
@@ -281,6 +276,40 @@ fn a_placed_virtual_document_with_an_unread_partition_chooses_no_active_partitio
         "{:#?}",
         decoded.report().losses
     );
+}
+
+#[test]
+fn a_body_of_a_placed_virtual_document_that_is_not_transferred_is_counted() {
+    use crate::test_support::container::{make_block, outer_header};
+    use cadmpeg_ir::codec::Codec as _;
+    let mut part = outer_header();
+    part.extend(make_block(
+        0x20,
+        "Contents/Config-0-Partition",
+        &crate::test_support::parasolid::sequence::body_without_a_stored_surface(),
+    ));
+    let mut source = outer_header();
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/COMPINSTANCETREE",
+        virtual_tree().as_bytes(),
+    ));
+    source.extend(make_block(0x42, "VirtualComp/Box-sldprt", &part));
+    let decoded = crate::SldprtCodec
+        .decode(
+            &mut std::io::Cursor::new(source),
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+        )
+        .expect("decode");
+    assert_eq!(virtual_box_bodies(&decoded), 0);
+    let code = SldprtLossCode::GeometryBodiesNotTransferred.kind();
+    let counted = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .collect::<Vec<_>>();
+    assert_eq!(counted.len(), 1, "{:#?}", decoded.report().losses);
 }
 
 #[test]

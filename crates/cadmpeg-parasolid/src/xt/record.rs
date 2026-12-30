@@ -12,6 +12,7 @@
 
 use std::ops::Range;
 
+use crate::records::node_type;
 use crate::records::PrimaryRecords;
 use crate::xt::layout::{ChartLayout, NurbsLayout};
 
@@ -75,37 +76,24 @@ pub trait FixedLayout {
     }
 }
 
-/// Parasolid `LIMIT` node type.
-const LIMIT: u16 = 41;
-
-/// Whether the LIMIT schema of a node sequence carries the inserted
-/// `term_use` field. A sequence without LIMIT nodes reads as carrying it.
 #[must_use]
 pub(crate) fn limit_term_use(primary: &PrimaryRecords<'_>) -> bool {
     primary
         .nodes()
-        .find(|node| node.kind() == LIMIT)
+        .find(|node| node.kind() == node_type::LIMIT)
         .is_none_or(|node| node.field_range("term_use").is_some())
 }
 
-/// Where the auxiliary records of a stream start.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RecordStarts<'a> {
-    /// Every offset that holds the record's type tag.
     Scan,
-    /// The node ranges of a terminated node sequence.
     Nodes {
-        /// The node ranges.
         records: &'a [Range<usize>],
-        /// Whether the stream's LIMIT schema carries the inserted `term_use`
-        /// field.
         limit_term_use: bool,
     },
 }
 
 impl RecordStarts<'_> {
-    /// The offsets of `00 code` record tags, with the node end when the
-    /// records come from a node sequence.
     #[must_use]
     pub(crate) fn tags(self, stream: &[u8], code: u8) -> Vec<(usize, Option<usize>)> {
         match self {
@@ -121,7 +109,6 @@ impl RecordStarts<'_> {
     }
 }
 
-/// Every offset that holds `tag`.
 fn find_tags(stream: &[u8], tag: [u8; 2]) -> impl Iterator<Item = usize> + '_ {
     stream
         .windows(tag.len())

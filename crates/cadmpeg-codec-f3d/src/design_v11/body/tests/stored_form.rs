@@ -2,16 +2,19 @@
 
 use super::{group, scope, Document, Stated};
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::{
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::{
     DesignStoredFlag, DesignSweepConstruction, DesignSweepOrientation,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut, DesignSweepScope};
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignScopePayloadMut, DesignSweepScope,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::options::BodyForm;
+use cadmpeg_ir::design::options::{BodyForm, NativeOption};
+use std::collections::HashMap;
 
-/// The output body kinds of a case.
 #[derive(Clone, Copy, Debug)]
 enum Made {
     Nothing,
@@ -21,9 +24,11 @@ enum Made {
     General,
 }
 
-/// A six-lane Sweep with `operation`, the solid flag `flag`, and an output
-/// bodies of the kinds `made`.
 fn swept(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Stated {
+    swept_document(operation, flag, made).stated()
+}
+
+fn swept_document(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Document {
     let mut scope = scope(DesignFeatureKind::Sweep);
     let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
         panic!("sweep scope")
@@ -40,6 +45,7 @@ fn swept(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Sta
                 value: 1,
                 offset: 153,
             }),
+            chain_selection: None,
             solid_flag: flag.map(|value| DesignStoredFlag { value, offset: 36 }),
         }),
         sweep_profile: None,
@@ -66,7 +72,7 @@ fn swept(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Sta
             .push(body.id.clone());
         document.ir.geometry.bodies.push(body);
     }
-    document.stated()
+    document
 }
 
 fn body(stated: &Stated) -> Option<BodyForm> {
@@ -76,7 +82,32 @@ fn body(stated: &Stated) -> Option<BodyForm> {
     sweep.output.body.clone()
 }
 
-/// The note of the inferred body form, if the feature charges one.
+#[test]
+fn a_sweep_states_a_chain_selection_that_is_off() {
+    for (stored, expected) in [(None, None), (Some(1), None), (Some(0), Some(false))] {
+        let mut document = swept_document(DesignExtrudeOperation::NewBody, Some(1), Made::Solid);
+        let DesignScopePayloadMut::Sweep(Some(scope)) =
+            document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("sweep scope")
+        };
+        scope.construction.as_mut().unwrap().chain_selection =
+            stored.map(|value| DesignStoredFlag { value, offset: 29 });
+        let FeatureOperation::Sweep(sweep) = document.stated().operation else {
+            panic!("expected a sweep")
+        };
+        assert_eq!(
+            sweep
+                .native_options
+                .get(&cadmpeg_ir::codec_name!("f3d:is_chain_selection")),
+            expected
+                .map(|on| NativeOption::Bool(Dimension::Literal(on)))
+                .as_ref(),
+            "{stored:?}"
+        );
+    }
+}
+
 fn inferred(stated: &Stated) -> Option<&str> {
     stated
         .losses
@@ -85,25 +116,119 @@ fn inferred(stated: &Stated) -> Option<&str> {
         .map(|loss| loss.message.as_str())
 }
 
+fn projected(mut document: Document, scope_histories: &HashMap<String, String>) -> Document {
+    crate::history::feature_outputs::state_inserted_body_kinds(
+        &mut document.records.design_parameter_scopes,
+        &document.records.histories,
+        scope_histories,
+    );
+    crate::history::discard_projection_caches(&mut document.records.histories);
+    document
+}
+
+fn inserted_form(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Option<BodyForm> {
+    let document = inserting_document(operation, closed, read);
+    let stated = projected(document, &HashMap::new()).stated();
+    assert_eq!(
+        inferred(&stated).is_some(),
+        operation != DesignExtrudeOperation::NewBody
+    );
+    body(&stated)
+}
+
+fn inserting_document(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Document {
+    use crate::test_support::history::edit;
+
+    let mut document = swept_document(operation, None, Made::Nothing);
+    let mut history = super::combine_transition(
+        &mut document.records.design_parameter_scopes[0],
+        true,
+        !read,
+    );
+    let before = history
+        .topology(&history.states()[1])
+        .expect("the topology before the transition");
+    edit(&mut history, 0, |topology, _| {
+        *topology = (*before).clone();
+        if !closed {
+            topology.edges.push(15);
+            let mut coedges = topology.coedge_topology.iter().cloned().collect::<Vec<_>>();
+            coedges[1].edge = 15;
+            topology.coedge_topology = coedges.into();
+        }
+    });
+    edit(&mut history, 1, |topology, _| {
+        *topology = cadmpeg_f3d_native::history_records::AsmHistoricalTopology::default();
+    });
+    document.records.histories.push(history);
+    document
+}
+
 #[test]
-fn a_solid_flag_of_zero_or_one_states_the_body_form_that_the_bodies_and_operation_allow() {
-    use DesignExtrudeOperation::{Join, NewBody};
-    for (operation, flag, made, expected) in [
-        (NewBody, 1, Made::Nothing, BodyForm::Solid),
-        (NewBody, 0, Made::Nothing, BodyForm::Sheet),
-        (NewBody, 1, Made::Solid, BodyForm::Solid),
-        (NewBody, 0, Made::Sheet, BodyForm::Sheet),
-        (Join, 1, Made::Nothing, BodyForm::Solid),
-        (Join, 1, Made::Solid, BodyForm::Solid),
-    ] {
-        let stated = swept(operation, Some(flag), made);
-        assert_eq!(
-            body(&stated),
-            Some(expected.clone()),
-            "{operation:?} {flag} {made:?}"
-        );
-        assert_eq!(inferred(&stated), None, "{operation:?} {flag} {made:?}");
-    }
+fn a_state_pair_of_two_histories_gives_a_form_only_where_the_scope_binds_one() {
+    let form = |bound: bool| {
+        let mut document = inserting_document(DesignExtrudeOperation::NewBody, true, true);
+        let first = document.records.histories[0].id.clone();
+        let mut second = document.records.histories[0].clone();
+        second.id = "f3d:asm-history#2".into();
+        document.records.histories.push(second);
+        let scope = document.records.design_parameter_scopes[0].id.clone();
+        let scope_histories = bound.then_some((scope, first)).into_iter().collect();
+        projected(document, &scope_histories).stated()
+    };
+    let bound = form(true);
+    assert_eq!(body(&bound), Some(BodyForm::Solid));
+    assert_eq!(inferred(&bound), None);
+    let ambiguous = form(false);
+    assert_eq!(body(&ambiguous), None);
+    assert_eq!(inferred(&ambiguous), None);
+}
+
+#[test]
+fn a_sweep_without_a_current_body_takes_the_form_of_the_bodies_it_inserts() {
+    use DesignExtrudeOperation::{Cut, NewBody};
+    assert_eq!(inserted_form(NewBody, true, true), Some(BodyForm::Solid));
+    assert_eq!(inserted_form(NewBody, false, true), Some(BodyForm::Sheet));
+    assert_eq!(inserted_form(NewBody, true, false), None);
+    assert_eq!(inserted_form(Cut, false, true), Some(BodyForm::Solid));
+}
+
+fn with_wire_body(mut document: Document, alone: bool) -> Document {
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    crate::test_support::history::edit(&mut document.records.histories[0], 0, |topology, _| {
+        if alone {
+            *topology = AsmHistoricalTopology::default();
+        }
+        topology.bodies.push(40);
+        topology.regions.push(41);
+        topology.shells.push(42);
+        topology.edges.push(43);
+        for (rows, row) in [
+            (&mut topology.body_regions, relation(40, vec![41])),
+            (&mut topology.region_shells, relation(41, vec![42])),
+            (&mut topology.shell_wire_edges, relation(42, vec![43])),
+        ] {
+            *rows = rows.iter().cloned().chain([row]).collect::<Vec<_>>().into();
+        }
+    });
+    document
+}
+
+#[test]
+fn an_inserted_wire_body_leaves_the_form_to_the_bodies_with_faces() {
+    let form = |closed, read, alone| {
+        let document = inserting_document(DesignExtrudeOperation::NewBody, closed, read);
+        body(&projected(with_wire_body(document, alone), &HashMap::new()).stated())
+    };
+    assert_eq!(form(true, true, false), Some(BodyForm::Solid));
+    assert_eq!(form(false, true, false), Some(BodyForm::Sheet));
+    assert_eq!(form(true, false, false), None);
+    assert_eq!(form(true, true, true), None);
 }
 
 #[test]
@@ -172,16 +297,4 @@ fn a_solid_flag_over_mixed_or_unusable_bodies_leaves_the_body_form_unstated() {
             "{flag} {made:?}"
         );
     }
-}
-
-#[test]
-fn a_sweep_without_a_solid_flag_infers_its_body_form() {
-    let stated = swept(DesignExtrudeOperation::NewBody, None, Made::Sheet);
-    assert_eq!(body(&stated), Some(BodyForm::Sheet));
-    assert!(inferred(&stated).is_some_and(
-        |note| note.ends_with("the body form follows the bodies that the feature makes.")
-    ));
-    let unstated = swept(DesignExtrudeOperation::NewBody, None, Made::Nothing);
-    assert_eq!(body(&unstated), None);
-    assert_eq!(inferred(&unstated), None);
 }

@@ -2,307 +2,319 @@
 //! The edited-design write: the retained document patched with the typed
 //! edits of the neutral model, then packed again.
 //!
-//! The writer knows one edit family, a parameter's expression. It decodes the
-//! retained source image again for its baseline. The edit stands when the
-//! edited model, after each changed expression is put back, digests to that
-//! baseline, or when applying those expressions to the baseline with the
-//! design editor reproduces the edited model. Every other edit is refused
-//! by name. A model cache is keyed to the document it was computed for, so a
-//! patched container is written without its `cache/`: `SolidCraft` rebuilds
-//! it from the history.
+//! The patch writes one edit family, a parameter's expression. It decodes the
+//! retained source image again for its baseline, and gives the baseline each
+//! changed expression with the design editor. What the edited model states
+//! neither as the baseline nor as that replay does is an edit that the patch
+//! names and does not write. A model cache is keyed to the document it was
+//! computed for, so a patched container is written without its `cache/`:
+//! `SolidCraft` rebuilds it from the history.
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Write};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{
-    ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDispositions, PatchConsumption,
-    WritePath,
-};
-use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::codec::write::edit_dropped_note;
+use cadmpeg_ir::codec::write::kept_source::admitted;
+use cadmpeg_ir::codec::CodecBackend;
+use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_lower::edits::{dropped_edits, replay_expressions, unwritten_edits, DesignEdit};
 use serde_json::Value;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, System, ZipWriter};
+use zip::CompressionMethod;
 
+use super::LABEL;
+use crate::decode::source_image_id;
+use crate::dialect::FORMAT;
 use crate::loss::SolidcraftLossCode;
 use crate::package::{Package, DOCUMENT_MEMBER, MARKER_MEMBER};
 
-/// The member prefix of the model cache.
 const CACHE_PREFIX: &str = "cache/";
+const PARAMETERS: &str = "parameters";
 
 fn refuse(reason: impl Into<String>) -> CodecError {
     CodecError::NotImplemented(reason.into())
 }
 
-/// One edited parameter: its name and the expression to write.
 struct Edit {
     name: String,
     expression: String,
 }
 
-/// The admitted decode of `image`: the document a caller edits.
-fn baseline(image: &[u8]) -> Result<CadIr, CodecError> {
-    let decoded = crate::SolidcraftCodec
-        .decode(
-            &mut Cursor::new(image),
-            &cadmpeg_ir::DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
-                ..cadmpeg_ir::DecodeOptions::default()
-            },
-        )
-        .map_err(|failure| match failure {
-            cadmpeg_ir::DecodeFailure::Codec(error) => error,
-            failure => {
-                CodecError::malformed(format_args!("SolidCraft document baseline: {failure}"))
-            }
-        })?;
-    Ok(decoded.into_parts().0)
+pub(super) struct Patch {
+    pub(super) written: Option<Written>,
+    pub(super) losses: Vec<LossNote>,
+    pub(super) dropped: Vec<LossNote>,
 }
 
-/// The parameters whose expression differs from the baseline, proved to be
-/// the only change since decode.
+pub(super) struct Written {
+    pub(super) bytes: Vec<u8>,
+    pub(super) expressions: usize,
+}
+
+impl Patch {
+    pub(super) fn declined(&self) -> String {
+        self.dropped
+            .iter()
+            .map(|loss| loss.message.as_str())
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+}
+
 fn edits(
-    ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    image: &[u8],
-    expected: &Sha256Digest,
-) -> Result<Vec<Edit>, CodecError> {
-    let before = baseline(image)?;
-    let original: BTreeMap<_, _> = before
+    before: &CadIr,
+    records: &[&str],
+) -> Result<(Vec<Edit>, Vec<DesignEdit>), CodecError> {
+    let original = before
         .design
         .parameters
         .iter()
-        .map(|parameter| (parameter.id.as_str(), parameter))
-        .collect();
-    let mut edits = Vec::new();
-    let mut reverted = ir.clone();
-    for parameter in &mut reverted.design.parameters {
-        let Some(base) = original.get(parameter.id.as_str()) else {
-            return Err(refuse(format!(
-                "parameter {} is new: this writer edits the expressions of existing parameters only",
-                parameter.id
-            )));
+        .map(|parameter| (&parameter.id, parameter))
+        .collect::<BTreeMap<_, _>>();
+    let mut edits = BTreeMap::new();
+    let mut expressions = Vec::new();
+    let mut refused = Vec::new();
+    for parameter in &ir.design.parameters {
+        let Some(base) = original.get(&parameter.id) else {
+            continue;
         };
-        if parameter.definition != base.definition {
-            let (name, expression) = super::parameter_text(ir, parameter)?;
-            edits.push(Edit { name, expression });
-            parameter.definition.clone_from(&base.definition);
-            parameter.value.clone_from(&base.value);
+        let ParameterDefinition::Expression(expression) = &parameter.definition else {
+            continue;
+        };
+        if parameter.definition == base.definition {
+            continue;
+        }
+        let name = base.name.as_ref().map(NonBlankString::as_str);
+        let text = match name.filter(|name| records.contains(name)) {
+            Some(name) => super::expression_text(before, parameter).map(|expression| Edit {
+                name: name.to_owned(),
+                expression,
+            }),
+            None => Err(refuse(
+                "it is not a record of the document's params list, so its expression has no \
+                 field to write",
+            )),
+        };
+        match text {
+            Ok(edit) => {
+                edits.insert(parameter.id.clone(), edit);
+                expressions.push((parameter.id.clone(), expression.clone()));
+            }
+            Err(error) => refused.push(DesignEdit::refused(
+                PARAMETERS,
+                parameter.id.as_str(),
+                "",
+                error.to_string(),
+            )),
         }
     }
-    if super::document_digest(ctx, &reverted)? == *expected
-        || expression_edit_matches(ctx, ir, &before)?
-    {
-        return Ok(edits);
+    let mut replayed = before.clone();
+    for (parameter, error) in replay_expressions(&mut replayed, expressions)? {
+        edits.remove(&parameter);
+        let why = error.to_string();
+        refused.push(DesignEdit::refused(PARAMETERS, parameter.as_str(), "", why));
     }
-    Err(refuse(
-        "the document changed beyond parameter expressions since decode, and this writer \
-         has no serializer for those edits",
-    ))
+    let mut dropped = unwritten_edits(&ir.design, &before.design, &replayed.design)?;
+    dropped.retain(|edit| !refused.iter().any(|refused| edit.is_part_of(refused)));
+    dropped.append(&mut refused);
+    Ok((edits.into_values().collect(), dropped))
 }
 
-/// Whether `ir` is `before` after the design editor replaces each changed
-/// parameter expression.
-fn expression_edit_matches(
+fn edited_elsewhere(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     before: &CadIr,
-) -> Result<bool, CodecError> {
-    use cadmpeg_ir::design::parameter::ParameterDefinition;
-
-    let original: BTreeMap<_, _> = before
-        .design
-        .parameters
-        .iter()
-        .map(|parameter| (parameter.id.clone(), parameter.definition.clone()))
-        .collect();
-    if ir.design.parameters.len() != original.len() {
-        return Ok(false);
-    }
-    let mut replay = before.clone();
-    let Ok(mut editor) = replay.edit(&cadmpeg_ir::report::strictness::Strictness::default()) else {
-        return Ok(false);
+) -> Result<Vec<LossNote>, CodecError> {
+    let mut edited = ir.clone();
+    edited.design.clone_from(&before.design);
+    let Some(losses) = cadmpeg_lower::edits::edits_outside_digest(
+        ctx,
+        FORMAT,
+        LABEL,
+        source_image_id().as_str(),
+        "keeps these records as the source file stores them",
+        before,
+        &edited,
+    )?
+    else {
+        return Ok(Vec::new());
     };
-    let mut changed = false;
-    for parameter in &ir.design.parameters {
-        let Some(base) = original.get(&parameter.id) else {
-            return Ok(false);
-        };
-        if &parameter.definition == base {
-            continue;
-        }
-        let ParameterDefinition::Expression(expression) = &parameter.definition else {
-            return Ok(false);
-        };
-        changed = true;
-        if editor
-            .set_parameter_expression(&parameter.id, expression.clone())
-            .is_err()
-        {
-            return Ok(false);
-        }
-    }
-    if !changed {
-        return Ok(false);
-    }
-    Ok(super::document_digest(ctx, editor.document())? == super::document_digest(ctx, ir)?)
+    Ok(if losses.is_empty() {
+        vec![edit_dropped_note(
+            EntityKind::DesignFeature,
+            "the SolidCraft write keeps the source file without the edits of the document \
+             outside its records",
+        )]
+    } else {
+        losses
+    })
 }
 
-/// Set each edit in the `params` records of `document`.
-fn patch(document: &mut Value, edits: &[Edit]) -> Result<(), CodecError> {
+fn patch_params(document: &mut Value, edits: &[Edit]) -> Result<(), CodecError> {
     let params = document
         .get_mut("params")
         .and_then(Value::as_array_mut)
         .ok_or_else(|| refuse("the retained document has no params list"))?;
-    for edit in edits {
-        let record = params
-            .iter_mut()
-            .find(|record| record.get("name").and_then(Value::as_str) == Some(&edit.name))
-            .ok_or_else(|| {
-                refuse(format!(
-                    "parameter {} is not a record of the document's params list, so its \
-                     expression has no field to write",
-                    edit.name
-                ))
-            })?;
-        record["expr"] = Value::String(edit.expression.clone());
+    let mut pending: BTreeMap<_, _> = edits
+        .iter()
+        .map(|edit| (edit.name.as_str(), &edit.expression))
+        .collect();
+    for record in params {
+        let name = record.get("name").and_then(Value::as_str);
+        if let Some(expression) = name.and_then(|name| pending.remove(name)) {
+            record["expr"] = Value::String(expression.clone());
+        }
     }
-    Ok(())
-}
-
-fn options(method: CompressionMethod) -> SimpleFileOptions {
-    SimpleFileOptions::default()
-        .compression_method(method)
-        .system(System::Unix)
+    match pending.keys().next() {
+        None => Ok(()),
+        Some(name) => Err(refuse(format!(
+            "parameter {name} is not a record of the document's params list, so its expression \
+             has no field to write"
+        ))),
+    }
 }
 
 fn json_error(error: &serde_json::Error) -> CodecError {
     CodecError::malformed(format_args!("SolidCraft document: {error}"))
 }
 
-fn zip_error(error: &zip::result::ZipError) -> CodecError {
-    CodecError::malformed(format_args!("SolidCraft container: {error}"))
+pub(super) fn patch(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    image: &[u8],
+) -> Result<Patch, CodecError> {
+    let arena = DecodeArena::new();
+    ctx.with_arena(&arena, |ctx| {
+        let root = ctx.open_input(image, "SolidCraft retained source image")?;
+        let opened = crate::source::Source::open(ctx, root)?;
+        let baseline = admitted(
+            ctx,
+            crate::decode::decode_source(ctx, &opened)?,
+            <crate::SolidcraftCodec as CodecBackend>::FORMAT,
+        )?;
+        let Some(document) = opened.document else {
+            return Err(opened
+                .document_error
+                .unwrap_or_else(|| refuse("the retained source image has no design document")));
+        };
+        let records = document
+            .object
+            .get("params")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|record| record.get("name").and_then(Value::as_str))
+            .collect::<Vec<_>>();
+        let (edits, dropped) = edits(ir, baseline.ir(), &records)?;
+        let mut dropped = dropped_edits(LABEL, &dropped);
+        dropped.extend(edited_elsewhere(ctx, ir, baseline.ir())?);
+        let mut losses = Vec::new();
+        let written = if edits.is_empty() {
+            None
+        } else {
+            let source = Source {
+                document: Value::Object(document.object),
+                image: root.window(),
+                package: opened.package,
+            };
+            Some(Written {
+                bytes: source.write(ctx, &edits, &mut losses)?,
+                expressions: edits.len(),
+            })
+        };
+        Ok(Patch {
+            written,
+            losses,
+            dropped,
+        })
+    })
 }
 
-/// Write the edited design.
-pub(super) fn write(
-    ctx: &DecodeContext<'_>,
-    input: EncodeInput<'_>,
-    image: &[u8],
-    baseline: &Sha256Digest,
-) -> Result<ExportBody, CodecError> {
-    let edits = edits(ctx, input.ir, image, baseline)?;
-    let mut losses = Vec::new();
-    let bytes = if image.starts_with(b"PK") {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, root) = DecodeContext::from_root_bytes(image, &arena, &policy)?;
-        let package = Package::open(&ctx, root)?;
-        let mut document: Value = cadmpeg_core::serde_erase::json::from_slice(
-            package.member(&ctx, DOCUMENT_MEMBER)?.window(),
-        )
-        .map_err(|error| json_error(&error))?;
-        patch(&mut document, &edits)?;
-        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-        let mut dropped = 0_usize;
-        let mut put = |name: &str, method, bytes: &[u8]| -> Result<(), CodecError> {
-            zip.start_file(name, options(method))
-                .map_err(|error| zip_error(&error))?;
-            zip.write_all(bytes)?;
-            Ok(())
+const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
+
+struct Source<'a> {
+    document: Value,
+    image: &'a [u8],
+    package: Option<Package<'a>>,
+}
+
+impl<'a> Source<'a> {
+    fn write(
+        self,
+        ctx: &DecodeContext<'a>,
+        edits: &[Edit],
+        losses: &mut Vec<LossNote>,
+    ) -> Result<Vec<u8>, CodecError> {
+        let Self {
+            mut document,
+            image,
+            package,
+        } = self;
+        patch_params(&mut document, edits)?;
+        let Some(package) = package else {
+            let mut out = Vec::new();
+            if image.starts_with(BOM) {
+                out.extend_from_slice(BOM);
+            }
+            serde_json::to_writer_pretty(&mut out, &document)
+                .map_err(|error| json_error(&error))?;
+            if image.ends_with(b"\n") {
+                out.push(b'\n');
+            }
+            return Ok(out);
         };
-        put(
-            MARKER_MEMBER,
-            CompressionMethod::Stored,
-            package.member(&ctx, MARKER_MEMBER)?.window(),
-        )?;
-        put(
-            DOCUMENT_MEMBER,
-            CompressionMethod::Deflated,
-            &serde_json::to_vec(&document).map_err(|error| json_error(&error))?,
-        )?;
-        for name in package.roles().keys() {
-            if name == MARKER_MEMBER || name == DOCUMENT_MEMBER {
-                continue;
-            }
-            if name.starts_with(CACHE_PREFIX) {
-                dropped += 1;
-                continue;
-            }
-            put(
-                name,
-                CompressionMethod::Stored,
-                package.member(&ctx, name)?.window(),
-            )?;
-        }
-        if dropped > 0 {
+        let others = package
+            .roles()
+            .keys()
+            .filter(|name| *name != MARKER_MEMBER && *name != DOCUMENT_MEMBER);
+        let (cache, others): (Vec<_>, Vec<_>) =
+            others.partition(|name| name.starts_with(CACHE_PREFIX));
+        let (provenance, kept): (Vec<_>, Vec<_>) = others
+            .into_iter()
+            .partition(|name| name.starts_with("provenance/"));
+        if !cache.is_empty() {
             losses.push(SolidcraftLossCode::ModelCacheStale.note(format!(
-                "{dropped} model cache members were not written: the cache is keyed to the \
-                 unedited document, and SolidCraft rebuilds it from the history"
+                "{} model cache members were not written: the cache is keyed to the unedited \
+                 document, and SolidCraft rebuilds it from the history",
+                cache.len()
             )));
         }
-        let out = zip
-            .finish()
-            .map_err(|error| zip_error(&error))?
-            .into_inner();
-        ctx.finish_session()?;
-        out
-    } else {
-        const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
-        let (has_bom, json_bytes) = match image.strip_prefix(BOM) {
-            Some(stripped) => (true, stripped),
-            None => (false, image),
-        };
-        let mut document: Value = cadmpeg_core::serde_erase::json::from_slice(json_bytes)
-            .map_err(|error| json_error(&error))?;
-        patch(&mut document, &edits)?;
-        let mut out = Vec::new();
-        if has_bom {
-            out.extend_from_slice(BOM);
+        if !provenance.is_empty() {
+            losses.push(SolidcraftLossCode::ProvenanceStale.note(format!(
+                "{} provenance log member(s) were dropped because the patched document no longer \
+                 matches the signed save log",
+                provenance.len()
+            )));
         }
-        serde_json::to_writer_pretty(&mut out, &document).map_err(|error| json_error(&error))?;
-        if image.ends_with(b"\n") {
-            out.push(b'\n');
-        }
-        out
-    };
-    let mut body = ExportBody::new(
-        bytes,
-        EntityCensus {
-            basis: CensusBasis::IrArenas,
-            counts: input.ir.census(),
-        },
-        WritePath::Patched {
-            consumption: PatchConsumption::Independent(Consumption::NotConsumed),
-        },
-        ArenaCoverage::Complete,
-        NativeDispositions::written(),
-    );
-    body.losses = losses;
-    body.notes = vec![format!(
-        "{} parameter expressions were patched in the retained document",
-        edits.len()
-    )];
-    Ok(body)
+        let members = kept.into_iter().map(|name| {
+            let member = package.member(ctx, name)?;
+            Ok((name.as_str(), CompressionMethod::Stored, member.window()))
+        });
+        let marker = package.member(ctx, MARKER_MEMBER)?;
+        super::container(marker.window(), &document, members)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
 
+    use cadmpeg_check::edit::Editor;
     use cadmpeg_core::decode::DecodeDepth;
     use cadmpeg_core::json;
+    use cadmpeg_ir::changes::Literal;
     use cadmpeg_ir::codec::write::target::TargetRequest;
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::design::edit::{DependencyNode, Literal};
     use cadmpeg_ir::design::evaluation::EvaluationStatus;
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::units::{Unit, UnitSymbol};
+    use cadmpeg_ir::queries::history::DependencyNode;
     use cadmpeg_ir::report::strictness::Strictness;
     use cadmpeg_ir::scalar::FiniteReal;
 
@@ -394,7 +406,7 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        ir.edit(&Strictness::default())
+        Editor::new(&mut ir, &Strictness::default())
             .unwrap()
             .set_dimension(
                 &width,
@@ -489,5 +501,59 @@ mod tests {
         };
         assert_eq!(expression("w"), "30 mm");
         assert_eq!(expression("d"), "2 * w + 5 mm");
+    }
+
+    #[test]
+    fn patching_drops_provenance_log_with_a_loss() {
+        let source = crate::test_support::container(
+            &rectangle(),
+            &[("provenance/log.cbor", b"\xa1\x61k\x01")],
+        );
+        let (mut ir, _, fidelity) = crate::SolidcraftCodec
+            .decode(&mut Cursor::new(&source), &design_options())
+            .unwrap()
+            .into_parts();
+        let width = ir
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| {
+                parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "w")
+            })
+            .unwrap()
+            .id
+            .clone();
+        Editor::new(&mut ir, &Strictness::default())
+            .unwrap()
+            .set_dimension(
+                &width,
+                Literal::Number {
+                    value: FiniteReal::new(25.0).unwrap(),
+                    unit: Unit::from(UnitSymbol::Mm),
+                },
+            )
+            .unwrap();
+        let plan = crate::test_support::encoder()
+            .plan(EncodeInput::new(&ir, Some(&fidelity)).with_target(TargetRequest::Inherit))
+            .unwrap();
+        let losses = &plan.report().losses;
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.code == crate::loss::SolidcraftLossCode::ProvenanceStale.kind()),
+            "{losses:?}"
+        );
+        let mut out = Vec::new();
+        plan.write_to(&mut out).unwrap();
+        let members = crate::test_support::members(&out);
+        assert!(
+            members
+                .iter()
+                .all(|(name, _)| name != "provenance/log.cbor"),
+            "stale provenance/log.cbor was kept"
+        );
     }
 }

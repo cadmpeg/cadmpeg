@@ -5,14 +5,12 @@ use super::legacy_cache::{FitTolerance, LegacyCache};
 use super::lofts::LoftPathCurve;
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// One recursively framed native law formula.
-// A source states raw values; a law store holds the admitted formula, whose
-// scalars, vectors and points are checked.
 #[derive(
     Debug,
     Clone,
@@ -29,6 +27,7 @@ use serde::{Deserialize, Serialize};
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum LawFormula<R = f64, V = Vector3, P = Point3> {
     /// The native null law, with no variables.
     Null {},
@@ -59,6 +58,7 @@ impl<R, V, P> LawFormula<R, V, P> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "LawFormula")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct FiniteLawFormula(
     #[cfg_attr(feature = "schema", schemars(with = "LawFormula"))]
     pub(super)  LawFormula<FiniteReal, FiniteVector3, FinitePoint3>,
@@ -85,15 +85,20 @@ impl FiniteLawFormula {
     }
 }
 
-/// Refusal of a law formula that carries a non-finite scalar.
 pub(super) const LAW_FORMULA_NOT_FINITE: &str = "law formula constants must be finite";
 
-/// Recursion bound of the law-expression walk. An expression nested deeper than
-/// this is refused.
 pub(super) const LAW_EXPRESSION_DEPTH_LIMIT: usize = 64;
 
 /// Complete recursive construction stored by a native law spline surface.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[serde(bound(
@@ -105,6 +110,7 @@ pub(super) const LAW_EXPRESSION_DEPTH_LIMIT: usize = 64;
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct LawSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
     /// Legacy U and V parameter intervals; absent from modern layouts.
     #[serde(
@@ -134,6 +140,7 @@ pub struct LawSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum LawSurfaceTail<R = f64> {
     /// Selector 0; the surface record carries a solved NURBS cache, whose fit
     /// contract this tail states.
@@ -184,6 +191,7 @@ pub enum LawSurfaceTail<R = f64> {
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum LawExpression<R = f64, V = Vector3, P = Point3> {
     /// Zero-payload spelling of the native null law.
     Null {},

@@ -2,85 +2,32 @@
 #![allow(clippy::default_trait_access)]
 
 use crate::test_support::decode_prt;
-use crate::test_support::test_cfb::legacy_cfb_with_two_streams;
-use crate::test_support::test_om::offset_only_indexed_om_section_with_index_values;
-use crate::test_support::test_om::segment_index_payload;
-use crate::test_support::test_om::size_framed_om_section_with_repeated_operations;
 use crate::test_support::test_prt::append_rmfastload_table;
-use crate::test_support::test_prt::prt_with_indexed_om_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
-use crate::test_support::test_prt::rmfastload_prt;
 use crate::test_support::test_prt::single_part_prt;
 use crate::test_support::test_prt::without_footer;
-use cadmpeg_core::bytes::rfind;
+use crate::test_support::test_streams::external_reference_stream_with_strings;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::report::loss::LossKind;
 
 use cadmpeg_core::decode::InspectOptions;
 
 use crate::container;
-use crate::container::{test_modern_layout, Container, ContainerLayout, DirEntry, Region};
+use crate::container::{Container, ContainerLayout, DirEntry, Region};
+use crate::loss::NxLossCode;
 use crate::NxCodec;
-
-#[test]
-fn ug_part_segment_index_uses_row_one_self_boundary() {
-    let container = crate::test_support::test_prt::ug_part_container(segment_index_payload());
-    let (_, index) = container.segment_index().expect("segment index");
-    assert_eq!(index.rows().count() * 12 + index.padding.len(), 28);
-    assert_eq!(index.rows().count(), 2);
-    assert_eq!(index.row(0).expect("first validated row").type_code, 7);
-    assert_eq!(index.row(0).expect("first validated row").subtype_code, 9);
-    assert_eq!(index.row(0).expect("first validated row").value, 11);
-    assert_eq!(index.row(1).expect("second validated row").type_code, 1);
-    assert_eq!(index.row(1).expect("second validated row").subtype_code, 1);
-    assert_eq!(index.row(1).expect("second validated row").value, 28);
-    assert_eq!(index.padding, &[0xaa, 0xbb, 0xcc, 0xdd]);
-}
-
-#[test]
-fn container_parses_header_and_directory() {
-    let c = container::scan_bytes(single_part_prt()).unwrap();
-    assert_eq!(c.layout.version(), 0x06);
-    let ContainerLayout::Modern {
-        file_tag,
-        footer: Some(footer),
-        ..
-    } = c.layout
-    else {
-        panic!("SPLMSSTR input must have modern layout facts and a FOOTER region");
-    };
-    assert_eq!(c.entry_count(Region::Header), 1);
-    assert_eq!(file_tag, 0x33_22_11);
-    assert_eq!(c.entry_count(Region::Footer), 0);
-    assert_eq!(footer.fingerprint, [0; 4]);
-    assert!(c
-        .entries
-        .iter()
-        .any(|e| e.name == "/Root/UG_PART/UG_PART" && e.file_span().is_some()));
-}
-
-#[test]
-fn legacy_scan_admits_two_stream_directory() {
-    let file = legacy_cfb_with_two_streams();
-    cadmpeg_core::decode::test_support::with_decode_context_over(
-        &file,
-        |_| {},
-        |ctx| {
-            assert!(
-                container::scan_legacy(ctx, cadmpeg_core::decode::View::over_retained(&file))
-                    .is_ok()
-            );
-        },
-    );
-}
 
 #[test]
 fn container_bounded_entry_tail_stops_at_the_next_stream() {
     let payload = [1, 2, 3, 4, 5, 6];
     let container = Container {
         data: payload.as_slice().into(),
-        layout: ContainerLayout::LegacyCfb { version: 0 },
+        layout: ContainerLayout::LegacyCfb {
+            version: 0,
+            deviations: Vec::new(),
+        },
         entries: vec![
             DirEntry {
                 name: "/Root/first".into(),
@@ -106,209 +53,10 @@ fn container_bounded_entry_tail_stops_at_the_next_stream() {
 }
 
 #[test]
-fn container_cached_operation_labels_preserve_section_materialization() {
-    let payload = size_framed_om_section_with_repeated_operations(2);
-    let container = Container {
-        data: payload.as_slice().into(),
-        layout: test_modern_layout(0),
-        entries: vec![DirEntry {
-            name: "/Root/om".into(),
-            region: Region::Header,
-            body: crate::container::DirEntryBody::File {
-                offset: 0,
-                len: cadmpeg_core::decode::u64_from_index(payload.len()),
-            },
-        }],
-        fastload_table: None,
-        indexed_section_layouts: std::sync::OnceLock::new(),
-        om_section_cache: std::sync::OnceLock::new(),
-    };
-    let direct = crate::om::sections(&payload).unwrap();
-    let cached = container.om_sections().unwrap();
-    assert_eq!(cached.len(), direct.len());
-    assert!(container.om_section_cache.get().is_some());
-    for ((entry, section), expected) in cached.iter().zip(direct.iter()) {
-        assert_eq!(entry.name, "/Root/om");
-        assert_eq!(section, expected);
-        assert_eq!(section.operation_labels(), expected.operation_labels());
-        assert_eq!(
-            section.operation_records_with_label_ordinals(),
-            expected.operation_records_with_label_ordinals()
-        );
-    }
-    let repeated = container.om_sections().unwrap();
-    assert_eq!(repeated, cached);
-    assert!(std::sync::Arc::ptr_eq(
-        &cached[0].1.types,
-        &repeated[0].1.types
-    ));
-}
-
-#[test]
-fn container_caches_owned_section_layouts() {
-    let payload = size_framed_om_section_with_repeated_operations(2);
-    let payload_len = cadmpeg_core::decode::u64_from_index(payload.len());
-    let mut file = vec![0xaa; 17];
-    file.extend_from_slice(&payload);
-    let container = Container {
-        data: file.into(),
-        layout: test_modern_layout(0),
-        entries: vec![DirEntry {
-            name: "/Root/om".into(),
-            region: Region::Header,
-            body: crate::container::DirEntryBody::File {
-                offset: 17,
-                len: payload_len,
-            },
-        }],
-        fastload_table: None,
-        indexed_section_layouts: std::sync::OnceLock::new(),
-        om_section_cache: std::sync::OnceLock::new(),
-    };
-    let first = container.om_sections().unwrap();
-    let second = container.om_sections().unwrap();
-    assert_eq!(first.len(), 1);
-    assert_eq!(second, first);
-    assert_eq!(
-        first[0].1,
-        crate::om::sections(&container.data[17..]).unwrap()[0]
-    );
-    assert!(container.om_section_cache.get().is_some_and(|cache| {
-        matches!(
-            cache,
-            container::FramedSectionCache::Owned { layouts, .. } if layouts.len() == 1
-        )
-    }));
-}
-
-#[test]
-fn container_reuses_materialized_indexed_sections_for_borrowed_input() {
-    let file = prt_with_indexed_om_section();
-    let container = container::scan_bytes(file.as_slice()).unwrap();
-    let first = container.indexed_om_sections();
-    let second = container.indexed_om_sections();
-    assert!(!first.is_empty());
-    assert_eq!(first, second);
-    assert!(std::sync::Arc::ptr_eq(
-        &first[0].1.types,
-        &second[0].1.types
-    ));
-    match (&first[0].1.store, &second[0].1.store) {
-        (
-            crate::om::IndexedStore::Fixed {
-                records: first_records,
-            },
-            crate::om::IndexedStore::Fixed {
-                records: second_records,
-            },
-        ) => assert!(std::sync::Arc::ptr_eq(first_records, second_records)),
-        (
-            crate::om::IndexedStore::OffsetOnly {
-                records: first_records,
-                ..
-            },
-            crate::om::IndexedStore::OffsetOnly {
-                records: second_records,
-                ..
-            },
-        ) => assert!(std::sync::Arc::ptr_eq(first_records, second_records)),
-        _ => panic!("indexed section store kind changed between cache hits"),
-    }
-}
-
-#[test]
-fn container_reuses_borrowed_offset_store_block_index() {
-    let section = offset_only_indexed_om_section_with_index_values();
-    let file = crate::test_support::test_prt::ug_part_prt(section);
-    let container = crate::container::scan_bytes(file.as_slice()).unwrap();
-    let _ = container.indexed_om_sections();
-    let first = container
-        .cached_offset_data_block_bytes()
-        .expect("borrowed indexed sections cache their offset-store blocks");
-    let second = container
-        .cached_offset_data_block_bytes()
-        .expect("cached offset-store blocks remain available");
-
-    assert!(!first.is_empty());
-    assert!(first.contains_key("nx:om-data-blocks-0:block#0"));
-    assert!(std::ptr::eq(first, second));
-}
-
-#[test]
-fn container_counts_admitted_entries_in_each_region() {
-    let mut file = single_part_prt();
-    file.truncate(file.len() - 8);
-    file.extend_from_slice(&1_u32.to_le_bytes());
-    file.extend_from_slice(&6_u32.to_le_bytes());
-    file.extend_from_slice(b"/Root/");
-    file.extend_from_slice(&[0; 16]);
-    file.extend_from_slice(&[0; 4]);
-    let container = container::scan_bytes(file).expect("one entry in each counted region");
-    assert_eq!(container.entry_count(Region::Header), 1);
-    assert_eq!(container.entry_count(Region::Footer), 1);
-    assert_eq!(container.entries.len(), 2);
-}
-
-#[test]
-fn container_rejects_incomplete_counted_directories() {
-    let mut header = single_part_prt();
-    header[0x1f..0x23].copy_from_slice(&2_u32.to_le_bytes());
-    assert!(container::scan_bytes(header).is_err());
-
-    let mut footer = single_part_prt();
-    let footer_offset = usize::try_from(u64::from_le_bytes([
-        footer[0x11],
-        footer[0x12],
-        footer[0x13],
-        footer[0x14],
-        footer[0x15],
-        footer[0x16],
-        0,
-        0,
-    ]))
-    .expect("synthetic footer offset");
-    footer[footer_offset + 6..footer_offset + 10].copy_from_slice(&1_u32.to_le_bytes());
-    assert!(container::scan_bytes(footer).is_err());
-}
-
-#[test]
-fn container_rejects_trailing_or_overlapping_footer_data() {
-    let mut trailing = single_part_prt();
-    trailing.push(0);
-    assert!(container::scan_bytes(trailing).is_err());
-
-    let mut overlap = single_part_prt();
-    let name_len = usize::try_from(u32::from_le_bytes(
-        overlap[0x23..0x27]
-            .try_into()
-            .expect("synthetic name length"),
-    ))
-    .expect("synthetic name length fits usize");
-    let span = 0x27 + name_len;
-    let offset = u64::from_le_bytes(
-        overlap[span..span + 8]
-            .try_into()
-            .expect("synthetic file offset"),
-    );
-    let footer_offset = u64::from_le_bytes([
-        overlap[0x11],
-        overlap[0x12],
-        overlap[0x13],
-        overlap[0x14],
-        overlap[0x15],
-        overlap[0x16],
-        0,
-        0,
-    ]);
-    overlap[span + 8..span + 16].copy_from_slice(&(footer_offset - offset + 1).to_le_bytes());
-    assert!(container::scan_bytes(overlap).is_err());
-}
-
-#[test]
 fn container_rejects_footer_offset_beyond_the_file_image() {
     let mut bytes = single_part_prt();
     let beyond = cadmpeg_core::decode::u64_from_index(bytes.len() + 1);
-    bytes[0x11..0x17].copy_from_slice(&beyond.to_le_bytes()[..6]);
+    bytes[0x11..0x19].copy_from_slice(&beyond.to_le_bytes());
     let error = container::scan_bytes(bytes).expect_err("required invariant");
     assert_eq!(
         error.to_string(),
@@ -316,17 +64,164 @@ fn container_rejects_footer_offset_beyond_the_file_image() {
     );
 }
 
+/// The stated part offset, and the span of the entry that holds the part.
+fn part_offset_and_entry(bytes: &[u8]) -> (u64, Option<(u64, u64)>) {
+    let container = container::scan_bytes(bytes).unwrap();
+    let ContainerLayout::Modern { part_offset, .. } = container.layout else {
+        panic!("SPLMSSTR input must have modern layout facts");
+    };
+    let entry = container
+        .entries
+        .iter()
+        .find(|entry| entry.name == "/Root/UG_PART/UG_PART")
+        .and_then(DirEntry::file_span);
+    (part_offset, entry)
+}
+
+#[test]
+fn container_reads_the_stated_offset_of_the_part_content() {
+    let file = prt_with_named_payloads(&[
+        ("/Root/part/other", vec![1; 7]),
+        ("/Root/UG_PART/UG_PART", vec![2; 5]),
+    ]);
+    let (part_offset, entry) = part_offset_and_entry(&file);
+    assert_eq!(entry, Some((part_offset, 5)));
+}
+
+fn losses(bytes: &[u8]) -> Vec<LossKind> {
+    container::scan_bytes(bytes)
+        .unwrap()
+        .deviation_losses()
+        .into_iter()
+        .map(|loss| loss.code)
+        .collect()
+}
+
+/// The stated and the computed checksum of the HEADER and the FOOTER directory.
+fn checksums(bytes: &[u8]) -> [Option<(u32, u32)>; 2] {
+    let ContainerLayout::Modern {
+        header_checksum,
+        footer,
+        ..
+    } = container::scan_bytes(bytes).unwrap().layout
+    else {
+        panic!("SPLMSSTR input must have modern layout facts");
+    };
+    [header_checksum, footer.map(|footer| footer.checksum)]
+        .map(|checksum| checksum.map(|checksum| (checksum.stated, checksum.computed)))
+}
+
+/// A part with a record of one word and a checksum after its HEADER directory.
+fn part_with_header_record() -> Vec<u8> {
+    const RECORD: [u8; 8] = [0x01, 0x00, 0x07, 0x00, 0xc0, 0xde, 0xc0, 0xde];
+    let mut bytes = single_part_prt();
+    let (entry, _) = part_offset_and_entry(&bytes)
+        .1
+        .expect("the part has an entry");
+    let at = usize::try_from(entry).unwrap();
+    for word in [0x09, 0x11, at - 16] {
+        let moved = u64::from_le_bytes(bytes[word..word + 8].try_into().unwrap()) + 8;
+        bytes[word..word + 8].copy_from_slice(&moved.to_le_bytes());
+    }
+    bytes.splice(at..at, RECORD);
+    let (_, computed) = checksums(&bytes)[0].expect("the record leaves room for a checksum");
+    bytes[at + 4..at + 8].copy_from_slice(&computed.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn corpus_parts_state_the_checksums_of_their_directories() {
+    for (bytes, header, footer) in [
+        (
+            &include_bytes!("../../../../corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt")[..],
+            0x72b9_dde7,
+            0xd137_e616,
+        ),
+        (
+            &include_bytes!("../../../../corpus/nist-pmi/nx/NIST mtc crada assembly.prt")[..],
+            0x955f_e7d1,
+            0xe7b9_2fff,
+        ),
+    ] {
+        assert_eq!(
+            checksums(bytes),
+            [Some((header, header)), Some((footer, footer))]
+        );
+        assert_eq!(losses(bytes), []);
+    }
+}
+
+#[test]
+fn a_directory_that_differs_from_its_checksum_is_reported() {
+    let part = part_with_header_record();
+    assert_eq!(losses(&part), []);
+    let record = usize::try_from(part_offset_and_entry(&part).0).unwrap() - 8;
+    // A word of the HEADER record, the HEADER checksum, the FOOTER checksum.
+    for at in [record + 2, record + 4, part.len() - 1] {
+        let mut damaged = part.clone();
+        damaged[at] ^= 1;
+        assert_eq!(
+            losses(&damaged),
+            [NxLossCode::ContainerNoncanonical.kind()],
+            "byte {at}"
+        );
+    }
+}
+
+#[test]
+fn a_header_directory_that_the_content_follows_has_no_checksum() {
+    let [header, footer] = checksums(&single_part_prt());
+    assert_eq!(header, None);
+    assert!(footer.is_some_and(|(stated, computed)| stated == computed));
+    assert_eq!(checksums(&without_footer(single_part_prt())), [None, None]);
+}
+
+#[test]
+fn a_part_offset_that_differs_from_the_directory_entry_is_reported() {
+    let mut bytes = single_part_prt();
+    assert_eq!(losses(&bytes), []);
+    let (entry, _) = part_offset_and_entry(&bytes)
+        .1
+        .expect("the part has an entry");
+    bytes[0x09..0x11].copy_from_slice(&(entry + 1).to_le_bytes());
+    assert_eq!(losses(&bytes), [NxLossCode::ContainerNoncanonical.kind()]);
+    assert_eq!(
+        part_offset_and_entry(&bytes).1.map(|(offset, _)| offset),
+        Some(entry)
+    );
+}
+
+#[test]
+fn corpus_parts_state_the_offset_of_their_part_content() {
+    for (bytes, expected) in [
+        (
+            &include_bytes!("../../../../corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt")[..],
+            (72_364, 932_412),
+        ),
+        (
+            &include_bytes!("../../../../corpus/nist-pmi/nx/NIST mtc crada assembly.prt")[..],
+            (20_463, 510_989),
+        ),
+    ] {
+        assert_eq!(part_offset_and_entry(bytes), (expected.0, Some(expected)));
+    }
+}
+
+#[test]
+fn container_rejects_a_footer_offset_whose_high_bytes_are_set() {
+    let mut bytes = single_part_prt();
+    bytes[0x18] = 1;
+    let error = container::scan_bytes(bytes).expect_err("the offset is a 64-bit word");
+    assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
+}
+
 #[test]
 fn container_reads_the_header_directory_alone_without_a_footer_region() {
     let footed = container::scan_bytes(single_part_prt()).unwrap();
     let footerless = container::scan_bytes(without_footer(single_part_prt())).unwrap();
-    let ContainerLayout::Modern {
-        file_tag, footer, ..
-    } = footerless.layout
-    else {
+    let ContainerLayout::Modern { footer, .. } = footerless.layout else {
         panic!("SPLMSSTR input must have modern layout facts");
     };
-    assert_eq!(file_tag, 0x33_22_11);
     assert_eq!(footer, None);
     assert_eq!(footerless.entry_count(Region::Footer), 0);
     let span = |c: &Container<'_>| {
@@ -337,36 +232,6 @@ fn container_reads_the_header_directory_alone_without_a_footer_region() {
     };
     assert!(span(&footerless).is_some());
     assert_eq!(span(&footerless), span(&footed));
-}
-
-#[test]
-fn container_reads_rmfastload_active_ids() {
-    let container = container::scan_bytes(rmfastload_prt()).unwrap();
-    let (entry, table) = container
-        .rmfastload_object_id_table()
-        .expect("RMFastLoad object-id table");
-    assert_eq!(entry.name, "/Root/FastLoad/RMFastLoad");
-    assert_eq!(table.registry_offset, 0);
-    assert_eq!(table.count_offset, b"UGS::Solid::Topol".len());
-    assert_eq!(table.object_ids.count().to_le_bytes(), 50u32.to_le_bytes());
-    assert_eq!(
-        table.object_ids.as_slice().to_vec(),
-        (1..=50).collect::<Vec<_>>()
-    );
-    assert_eq!(table.member_offset(0), table.count_offset + 4);
-    assert_eq!(
-        table.object_ids.as_slice()[0].to_le_bytes(),
-        1u32.to_le_bytes()
-    );
-    assert_eq!(table.member_offset(49), table.count_offset + 4 + 49 * 4);
-    assert_eq!(
-        table.object_ids.as_slice()[49].to_le_bytes(),
-        50u32.to_le_bytes()
-    );
-    let (_, same_table) = container
-        .rmfastload_object_id_table()
-        .expect("shared RMFastLoad table");
-    assert!(std::ptr::eq(table, same_table));
 }
 
 #[test]
@@ -384,8 +249,6 @@ fn container_reads_rmfastload_table_from_product_boundary_without_range_floor() 
 
 #[test]
 fn fuzz_oom_splmsstr_header_is_rejected_without_count_allocation() {
-    // libFuzzer artifact: SPLMSSTR + HEADER with a footer offset past EOF and a
-    // directory count that would request >2 GiB if taken as a Vec capacity.
     let bytes: &[u8] = &[
         0x53, 0x50, 0x4c, 0x4d, 0x53, 0x53, 0x54, 0x52, 0x26, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
         0xff, 0xff, 0x0a, 0x00, 0x06, 0x00, 0xff, 0xff, 0x90, 0xff, 0x48, 0x45, 0x41, 0x44, 0x45,
@@ -412,130 +275,7 @@ fn container_bounds_rmfastload_table_at_its_first_product_record() {
 }
 
 #[test]
-fn external_reference_string_table_is_end_anchored() {
-    let table = b"prefix\x01\x02\x00\x00\x00\x09\x00child.prt\x0c\x00nested/b.prt";
-    let (_, strings) = crate::container::parse_extref_string_table(table).expect("string table");
-    assert_eq!(
-        strings
-            .into_iter()
-            .map(|(_, value)| value)
-            .collect::<Vec<_>>(),
-        ["child.prt", "nested/b.prt"]
-    );
-
-    let mut trailed = table.to_vec();
-    trailed.push(0);
-    assert!(crate::container::parse_extref_string_table(&trailed).is_none());
-    assert!(crate::container::parse_extref_string_table(b"\x01\xff\xff\xff\xff").is_none());
-}
-
-#[test]
-fn external_reference_string_table_keeps_empty_strings_at_their_ordinals() {
-    let table = b"prefix\x01\x04\x00\x00\x00\x00\x00\x09\x00child.prt\x00\x00\x01\x00R";
-    let (marker, strings) =
-        crate::container::parse_extref_string_table(table).expect("string table");
-    assert_eq!(marker, 6);
-    assert_eq!(
-        strings,
-        [
-            (13, String::new()),
-            (15, "child.prt".to_owned()),
-            (26, String::new()),
-            (28, "R".to_owned()),
-        ]
-    );
-}
-
-#[test]
-fn external_reference_record_index_ends_at_a_table_with_empty_strings() {
-    let payload = crate::test_support::test_streams::external_reference_stream_with_strings(&[
-        "asm.prt", "", "dir", "",
-    ]);
-    let indexed = crate::container::parse_extref_record_index(&payload).expect("record index");
-    assert_eq!(
-        indexed
-            .iter()
-            .map(|record| (record.record_id, record.offset, record.byte_len))
-            .collect::<Vec<_>>(),
-        [(7, 45, 6), (6, 51, 45)]
-    );
-    let records = crate::container::parse_extref_records(&payload);
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].id_slots, [0, 1, 2, 3]);
-}
-
-#[test]
-fn external_reference_record_parser_accepts_sorted_repeated_handles() {
-    let mut payload = b"EXTREFSTREAM".to_vec();
-    payload.extend_from_slice(&3u32.to_le_bytes());
-    payload.extend_from_slice(&0u32.to_le_bytes());
-    payload.extend_from_slice(&0u32.to_le_bytes());
-    payload.push(0);
-    payload.extend_from_slice(&6u32.to_le_bytes());
-    payload.extend_from_slice(&41u32.to_le_bytes());
-    payload.extend_from_slice(&0u32.to_le_bytes());
-    payload.extend_from_slice(&0u32.to_le_bytes());
-    assert_eq!(payload.len(), 41);
-    payload.extend_from_slice(&[1, 0, 0, 0]);
-    payload.extend_from_slice(&2u16.to_be_bytes());
-    payload.push(1);
-    for value in [8u32, 11, 12, 4] {
-        payload.extend_from_slice(&value.to_le_bytes());
-    }
-    payload.extend_from_slice(&[1, 5]);
-    for handle in [0x1020_3040u32, 0x2030_4050, 0x2030_4050, 0x2030_4050] {
-        payload.push(0xe0);
-        payload.extend_from_slice(&handle.to_be_bytes());
-    }
-    payload.push(5);
-    payload.extend_from_slice(b"\x01\x01\x00\x00\x00\x09\x00child.prt");
-
-    let records = crate::container::parse_extref_records(&payload);
-    let indexed = crate::container::parse_extref_record_index(&payload).expect("record index");
-    assert_eq!(indexed.len(), 1);
-    assert_eq!(indexed[0].record_id, 6);
-    assert_eq!(indexed[0].offset, 41);
-    assert_eq!(indexed[0].byte_len, 46);
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].record_id, 6);
-    assert_eq!(records[0].declared_count, 2);
-    assert_eq!(records[0].id_slots, [8, 11, 12, 4]);
-    assert_eq!(
-        records[0].handles.values(),
-        [0x1020_3040, 0x2030_4050, 0x2030_4050]
-    );
-    assert!(records[0].handles.closing_duplicate());
-    assert_eq!(records[0].tail_byte_len, 0);
-
-    let duplicate = rfind(&payload, &[0xe0, 0x20, 0x30, 0x40, 0x50]).expect("closing duplicate");
-    payload[duplicate + 1] = 0x10;
-    assert!(crate::container::parse_extref_records(&payload).is_empty());
-    assert_eq!(
-        crate::container::parse_extref_record_index(&payload)
-            .expect("opaque indexed record")
-            .len(),
-        1
-    );
-}
-
-#[test]
-fn overlapping_extref_candidates_are_rejected() {
-    let mut bytes = vec![b'A'; 32_775];
-    for ordinal in 1..=127 {
-        let marker = ordinal * 256;
-        bytes[marker] = 1;
-        bytes[marker + 1..marker + 5].copy_from_slice(&1_u32.to_le_bytes());
-        bytes[marker + 5..marker + 7]
-            .copy_from_slice(&u16::try_from(32_768 - marker).unwrap().to_le_bytes());
-    }
-    *bytes.last_mut().unwrap() = 0;
-    assert_eq!(super::locate_extref_string_table(&bytes), None);
-}
-
-#[test]
 fn overlapping_extref_candidates_resolve_in_one_pass() {
-    // Every eighth byte starts a one-entry table whose string runs to the
-    // payload end, so the candidates declare about 2^28 string bytes.
     let mut bytes = vec![b'A'; 65_543];
     let mut last_marker = 0;
     for marker in (8..bytes.len() - 8).step_by(8) {
@@ -561,8 +301,6 @@ fn overlapping_extref_candidates_resolve_in_one_pass() {
         .any(|loss| loss.code == crate::loss::NxLossCode::SourceScanBounded.kind()));
 }
 
-/// The search the one-pass entry count replaced: walk the entries after each
-/// marker, last marker first.
 fn per_marker_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize)> {
     use cadmpeg_core::decode::{bounded_len, View};
 
@@ -680,12 +418,278 @@ fn extref_string_table_search_matches_the_per_marker_walk() {
 }
 
 #[test]
-fn external_reference_materialization_copies_each_string() {
-    let text = "A".repeat(1000);
-    let mut bytes = vec![1];
-    bytes.extend(1u32.to_le_bytes());
-    bytes.extend(1000u16.to_le_bytes());
-    bytes.extend(text.as_bytes());
-    let (_, values) = super::parse_extref_string_table(&bytes).unwrap();
-    assert_eq!(values, [(7, text)]);
+fn container_rejects_truncated_and_out_of_bounds_file_payloads() {
+    // Footerless SPLMSSTR truncated partway through a file entry payload.
+    let mut footerless = without_footer(prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            crate::test_support::test_bytes::zlib_compress(
+                &crate::test_support::test_streams::partition_stream(),
+            ),
+        ),
+        ("/Root/vendor/private", vec![1, 2, 3, 4, 5, 6, 7, 8]),
+    ]));
+    footerless.truncate(footerless.len() - 3);
+    assert!(
+        container::scan_bytes(footerless).is_err(),
+        "truncated payload in footerless SPLMSSTR must not become a Directory silently"
+    );
+
+    // Footed SPLMSSTR whose directory entry extends beyond data.len().
+    let mut footed = single_part_prt();
+    let entry_name = b"/Root/UG_PART/UG_PART";
+    let pos = footed
+        .windows(entry_name.len())
+        .position(|w| w == entry_name)
+        .unwrap()
+        + entry_name.len();
+    let huge_len = cadmpeg_core::decode::u64_from_index(footed.len() + 100);
+    footed[pos + 8..pos + 16].copy_from_slice(&huge_len.to_le_bytes());
+    assert!(
+        container::scan_bytes(footed).is_err(),
+        "out-of-bounds payload in footed SPLMSSTR must not become a Directory silently"
+    );
+}
+
+#[test]
+fn container_ignores_non_canonical_external_references_entries() {
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/ExternalReferencesBackup", vec![1u8])]);
+    let container = container::scan_bytes(file.as_slice()).unwrap();
+    assert!(!container.has_external_references());
+    assert!(container.external_reference_payloads().is_empty());
+
+    let result = decode_prt(file);
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::NxLossCode::AssemblyComponentsExternal.kind()));
+}
+
+#[test]
+fn external_references_name_another_part_by_a_child_slot_or_a_later_part_name() {
+    let own = external_reference_stream_with_strings(&["own.prt", "code", "dir", "load"]);
+    let mut child_slot = own.clone();
+    // Slot zero of the record at offset 51 follows its count and marker.
+    child_slot[58] = 1;
+    let changed = |offset: usize, value: u8| {
+        let mut payload = own.clone();
+        payload[offset] = value;
+        payload
+    };
+    // The record at offset 51 does not start as a handle set, or states an
+    // entry that it does not hold.
+    let unreadable_record = changed(52, 1);
+    let missing_entry = changed(56, 3);
+    // The record region starts with another byte than zero.
+    let unreadable_directory = changed(24, 1);
+    let later_name =
+        external_reference_stream_with_strings(&["own.prt", "code", "dir", "Child.PRT"]);
+    let other_own_name = external_reference_stream_with_strings(&["item-7", "code", "dir", "load"]);
+    for (payloads, names_another) in [
+        (vec![own.clone()], Some(false)),
+        (vec![child_slot], Some(true)),
+        (vec![own.clone(), later_name], Some(true)),
+        (vec![own.clone(), other_own_name], None),
+        (vec![unreadable_record], None),
+        (vec![missing_entry], None),
+        (vec![unreadable_directory], None),
+        (vec![own.clone(), b"no string table".to_vec()], None),
+        (vec![], None),
+    ] {
+        let entries: Vec<_> = [
+            "/Root/UG_PART/ExternalReferences",
+            "/Root/FastLoad/ExternalReferences",
+        ]
+        .into_iter()
+        .zip(payloads)
+        .collect();
+        let container = container::scan_bytes(prt_with_named_payloads(&entries)).unwrap();
+        assert_eq!(container.names_another_part(), names_another);
+    }
+}
+
+#[test]
+fn corpus_parts_state_whether_they_name_another_part() {
+    for (bytes, names_another, entries) in [
+        (
+            &include_bytes!("../../../../corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt")[..],
+            false,
+            6,
+        ),
+        (
+            &include_bytes!("../../../../corpus/nist-pmi/nx/NIST mtc crada assembly.prt")[..],
+            true,
+            49,
+        ),
+    ] {
+        let container = container::scan_bytes(bytes).unwrap();
+        assert_eq!(container.names_another_part(), Some(names_another));
+        assert_eq!(container.external_reference_records().len(), entries);
+    }
+}
+
+#[test]
+fn an_extref_entry_states_its_handles_in_the_shortest_token() {
+    let record = |stated: &[u8], handles: usize, closing: &[u8]| {
+        let mut bytes = vec![1, 0, 0, 0, 0, 2, 1];
+        bytes.extend_from_slice(&[0; 16]);
+        bytes.push(1);
+        bytes.extend_from_slice(stated);
+        bytes.extend([0xe0, 0, 0, 0, 7].repeat(handles));
+        bytes.extend_from_slice(closing);
+        bytes
+    };
+    for (stated, handles, closing, complete) in [
+        (&[0x7f][..], 126, &[0x7f][..], true),
+        (&[0x80, 0x7f], 127, &[0x80, 0x7f], true),
+        (&[0x81, 0x2c], 300, &[0x81, 0x2c], true),
+        (&[0x8f, 0xff], 4095, &[0x8f, 0xff], true),
+        // A count beyond the two-byte form.
+        (&[0x90, 0x10, 0x00], 4096, &[0x90, 0x10, 0x00], false),
+        // One byte holds this count.
+        (&[0x80, 0x7e], 126, &[0x80, 0x7e], false),
+        (&[0x80, 0x7f], 127, &[0x80, 0x80], false),
+        (&[0x01], 0, &[0x01], false),
+    ] {
+        let bytes = record(stated, handles, closing);
+        let parsed = super::extref_entries::parse_record(&bytes).expect("a handle-set record");
+        assert_eq!(parsed.complete, complete, "{stated:02x?}");
+        let read = parsed.entries.first().map(|entry| entry.handle_bytes.len());
+        assert_eq!(read, complete.then_some(handles * 5));
+    }
+}
+
+#[test]
+fn an_extref_record_keeps_its_readable_entries_before_bytes_of_another_form() {
+    let stream = crate::test_support::test_streams::external_reference_stream();
+    // Record 6 has bytes 51..97: a marker, the count, one entry and the closing marker.
+    let first = super::parse_extref_records(&stream).remove(0);
+    let read = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut record = stream[51..97].to_vec();
+        change(&mut record);
+        let parsed = super::extref_entries::parse_record(&record).expect("a handle-set record");
+        let entries = super::extref_entries::record_entries(&record);
+        let tails = parsed
+            .entries
+            .iter()
+            .map(|entry| (entry.entry_offset, entry.id_slots, entry.tail_byte_len))
+            .collect::<Vec<_>>();
+        (parsed.declared_count, tails, entries)
+    };
+    let tail = first.tail_byte_len;
+    assert_eq!(
+        read(&|_| {}),
+        (
+            2,
+            vec![(0, first.id_slots, tail)],
+            Some(vec![first.id_slots])
+        )
+    );
+    // The five-byte tail token `ff`, whose value can hold the entry marker.
+    assert_eq!(
+        read(&|record| {
+            record.splice(45..45, [0xff, 0xd3, 0x01, 0x43, 0xf8]);
+        }),
+        (
+            2,
+            vec![(0, first.id_slots, tail + 5)],
+            Some(vec![first.id_slots])
+        )
+    );
+    // A count that names another number of entries.
+    for count in [0_u16, 1, 3] {
+        assert_eq!(
+            read(&|record| record[4..6].copy_from_slice(&count.to_be_bytes())),
+            (count, vec![(0, first.id_slots, tail + 1)], None)
+        );
+    }
+    // A tail byte that starts no token.
+    assert_eq!(
+        read(&|record| record.extend([0x05, 0x80, 0x01])),
+        (2, vec![(0, first.id_slots, tail + 4)], None)
+    );
+}
+
+#[test]
+fn extref_record_parses_all_entries_when_declared_count_exceeds_two() {
+    let mut p = crate::test_support::test_streams::external_reference_stream();
+    // Build a second entry right after record 6's first entry (bytes 57..96).
+    let entry_1 = p[57..96].to_vec();
+    let mut entry_2 = entry_1.clone();
+    // Change entry 2's four id_slots to [1, 2, 3, 0].
+    for (slot_idx, slot) in [1_u32, 2, 3, 0].into_iter().enumerate() {
+        let start = 1 + slot_idx * 4;
+        entry_2[start..start + 4].copy_from_slice(&slot.to_le_bytes());
+    }
+    // Insert entry_2 before the closing marker byte at index 96 and bump declared_count 2 -> 3.
+    p[55..57].copy_from_slice(&3_u16.to_be_bytes());
+    p.splice(96..96, entry_2);
+    let records = super::parse_extref_records(&p);
+    assert_eq!(
+        records.len(),
+        2,
+        "must parse both entries of declared_count=3"
+    );
+    assert_eq!(records[0].entry_ordinal, 0);
+    assert_eq!(records[0].id_slots, [4, 1, 2, 3]);
+    assert_eq!(records[0].offset, 51);
+    assert_eq!(records[1].entry_ordinal, 1);
+    assert_eq!(records[1].id_slots, [1, 2, 3, 0]);
+    assert_eq!(records[1].offset, 90);
+}
+
+#[test]
+fn a_directory_path_holds_the_stream_names_of_an_embedded_ole_document() {
+    let names = [
+        "/Root/UG_PART/UG_PART",
+        "/Root/Spreadsheets/SHEET/\u{1}Ole",
+        "/Root/Spreadsheets/SHEET/\u{1}CompObj",
+        "/Root/Spreadsheets/SHEET/Workbook",
+        "/Root/Spreadsheets/SHEET/\u{5}SummaryInformation",
+    ];
+    let bytes = prt_with_named_payloads(&names.map(|name| (name, name.as_bytes().to_vec())));
+    let container = container::scan_bytes(bytes.clone()).expect("every path is admitted");
+    assert_eq!(
+        container
+            .entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        names
+    );
+    for entry in &container.entries {
+        let (offset, size) = entry.file_span().expect("every entry names a file");
+        assert_eq!(
+            container.bounded_entry_bytes(offset, size),
+            Some(entry.name.as_bytes())
+        );
+    }
+
+    let summary = NxCodec
+        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
+        .expect("the part is inspected");
+    assert!(summary
+        .entries
+        .iter()
+        .any(|entry| entry.name == "/Root/Spreadsheets/SHEET/\u{5}SummaryInformation"));
+}
+
+#[test]
+fn a_directory_path_holds_no_byte_outside_ascii_text() {
+    for byte in [0x00, 0x7f, 0x80, 0xff] {
+        let mut bytes = prt_with_named_payloads(&[("/Root/part/stream", vec![1])]);
+        let at = bytes
+            .windows(6)
+            .position(|window| window == b"stream")
+            .expect("the path is written");
+        bytes[at] = byte;
+        assert!(
+            matches!(
+                container::scan_bytes(bytes),
+                Err(cadmpeg_core::CodecError::Malformed(_))
+            ),
+            "byte {byte:02x}"
+        );
+    }
 }

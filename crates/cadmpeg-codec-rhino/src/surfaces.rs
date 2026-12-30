@@ -4,26 +4,29 @@
 use std::f64::consts::TAU;
 use std::ops::Range;
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::{
     nurbs::{
         arc::RationalArc, KnotVector, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface,
-        NurbsSurfaceAxis, NurbsSurfaceLanes,
+        NurbsSurfaceAxis,
     },
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 
-use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader};
-use crate::curves::{decode_embedded_curve, error, exact_nurbs, DecodedCurve, GeometryError};
+use crate::chunks::{open_long_chunk, warn_checksum, ArchiveVersion, BoundedReader};
+use crate::decoded_curve::DecodedCurve;
+use crate::geometry_error::error;
+use crate::geometry_error::GeometryError;
+use crate::loss::Diagnostics;
+use crate::nurbs_join::exact_nurbs;
 use crate::settings::{
     bbox, interval, plane, point, vector as native_vector, MillimeterScale, Plane,
 };
-use crate::wire::{vector, Uuid};
+use crate::wire::{increasing_interval, open_uuid_list, vector, Uuid};
 
 const EPS_SURFACE_DEGENERATE: f64 = 1.0e-10;
 
@@ -55,10 +58,9 @@ pub(crate) const SUM_SURFACE: Uuid = Uuid::from_canonical([
     0xc4, 0xcd, 0x53, 0x59, 0x44, 0x6d, 0x46, 0x90, 0x9f, 0xf5, 0x29, 0x05, 0x97, 0x32, 0x47, 0x2b,
 ]);
 
-/// Returns whether a class is one of the native procedural surfaces.
-pub(crate) fn is_procedural_class(uuid: Uuid) -> bool {
-    matches!(uuid, REV_SURFACE | REV_SURFACE_LEGACY | SUM_SURFACE)
-}
+pub(crate) const SUM_SURFACE_LEGACY: Uuid = Uuid::from_canonical([
+    0x66, 0x5f, 0x63, 0x31, 0x2a, 0x66, 0x4c, 0xce, 0x81, 0xd0, 0xb5, 0xee, 0xbd, 0x9b, 0x54, 0x17,
+]);
 
 #[derive(Debug, Clone)]
 pub(crate) enum TypedSurface {
@@ -91,24 +93,16 @@ impl TypedSurface {
 
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedSurface {
-    /// A typed surface and its conversion state.
     Typed {
-        /// Decoded surface geometry.
         geometry: TypedSurface,
-        /// Whether native coordinates were scaled or reconstructed.
         derived: bool,
     },
-    /// A solved native procedural surface and its ordered child trees.
     Procedural {
-        /// Exact solved NURBS carrier.
         geometry: NurbsSurface,
-        /// Native construction fields.
         definition: DecodedProceduralSurface,
     },
 }
 
-/// Affine map from a plane surface's source parameter domain to its physical
-/// plane extents.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PlaneParameterization {
     u_domain: [f64; 2],
@@ -118,7 +112,6 @@ pub(crate) struct PlaneParameterization {
 }
 
 impl PlaneParameterization {
-    /// Each axis, its parameter domain, and its extents in file units.
     pub(crate) fn axes(&self) -> [(&'static str, [f64; 2], [f64; 2]); 2] {
         [
             ("u", self.u_domain, self.u_extents),
@@ -134,33 +127,29 @@ impl PlaneParameterization {
     }
 }
 
-/// Native procedural fields and their fixed-cardinality child curves.
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedProceduralSurface {
-    /// Revolution of the first child.
     Revolution {
         children: Box<[DecodedCurve; 1]>,
-        /// Scaled axis origin.
         axis_origin: FinitePoint3,
-        /// Unit axis direction.
         axis_direction: UnitVector3,
-        /// The native angular interval over the native revolution parameter
-        /// interval.
         turn: RationalArc,
-        /// Source parameter-direction transpose flag.
         transposed: bool,
     },
-    /// Sum of the first and second children.
     Sum {
         children: Box<[DecodedCurve; 2]>,
-        /// Scaled basepoint vector.
         basepoint: Vector3,
     },
 }
 
 impl DecodedProceduralSurface {
-    /// The arcs along the parameters of the construction. The parameter of a
-    /// revolution stays in proportion to its angle.
+    pub(crate) fn children(&self) -> &[DecodedCurve] {
+        match self {
+            Self::Revolution { children, .. } => &**children,
+            Self::Sum { children, .. } => &**children,
+        }
+    }
+
     pub(crate) fn chart(&self) -> ArcChart {
         let turn = CoordinateArcs::default();
         match self {
@@ -212,8 +201,6 @@ impl DecodedProceduralSurface {
                         angles,
                         (parameters != angles).then_some(parameters),
                         None,
-                        // The source turns along the first parameter unless it
-                        // is transposed, and the construction along the second.
                         !transposed,
                         None,
                     )
@@ -238,11 +225,6 @@ impl DecodedProceduralSurface {
     }
 }
 
-/// The parameters of `point` on the plane through `origin` with `normal` and
-/// `u_axis`: its offsets along `u_axis` and along `normal × u_axis`. The
-/// decoder states extrusion cap pcurves and the writer projects planar trims
-/// with this one computation, so the writer's projection reproduces a decoded
-/// cap pcurve exactly.
 pub(crate) fn plane_parameters(
     point: Point3,
     origin: Point3,
@@ -254,14 +236,15 @@ pub(crate) fn plane_parameters(
 }
 
 pub(crate) fn decode(
-    ctx: &DecodeContext<'_>,
     data: &[u8],
     class: Uuid,
     range: Range<usize>,
     scale: MillimeterScale,
     archive: ArchiveVersion,
     depth: usize,
-) -> Result<DecodedSurface, GeometryError> {
+    embedded: &dyn Fn(&mut BoundedReader<'_>, usize) -> Result<DecodedCurve, GeometryError>,
+) -> Result<(DecodedSurface, Diagnostics), GeometryError> {
+    let mut warnings = Diagnostics::new();
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let result = if matches!(
         class,
@@ -278,11 +261,11 @@ pub(crate) fn decode(
             derived: scale != MillimeterScale::IDENTITY,
         }
     } else if class == CLIPPING_PLANE_SURFACE {
-        read_clipping_plane_surface(data, &mut reader, scale, archive)?
+        read_clipping_plane_surface(data, &mut reader, scale, archive, &mut warnings)?
     } else if matches!(class, REV_SURFACE | REV_SURFACE_LEGACY) {
-        read_revolution(ctx, data, &mut reader, scale, archive, depth)?
-    } else if class == SUM_SURFACE {
-        read_sum(ctx, data, &mut reader, scale, archive, depth)?
+        read_revolution(&mut reader, scale, depth, embedded)?
+    } else if matches!(class, SUM_SURFACE | SUM_SURFACE_LEGACY) {
+        read_sum(&mut reader, scale, depth, embedded)?
     } else {
         return Err(GeometryError::unsupported(
             range.start,
@@ -290,7 +273,7 @@ pub(crate) fn decode(
         ));
     };
     reader.skip_remaining()?;
-    Ok(result)
+    Ok((result, warnings))
 }
 
 fn read_clipping_plane_surface(
@@ -298,16 +281,17 @@ fn read_clipping_plane_surface(
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<DecodedSurface, GeometryError> {
     const ANONYMOUS: u32 = 0x4000_8000;
-    let outer = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if outer.typecode != ANONYMOUS || outer.short() {
-        return Err(error(
-            reader.position(),
-            "invalid clipping-plane outer chunk",
-        ));
-    }
-    let mut payload = BoundedReader::new(data, outer.body().start, outer.body().end)?;
+    let (outer, mut payload) = open_long_chunk(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        "invalid clipping-plane outer chunk",
+    )?;
     let version = (payload.i32()?, payload.i32()?);
     if version.0 != 1 || version.1 < 0 {
         return Err(GeometryError::unsupported(
@@ -315,21 +299,28 @@ fn read_clipping_plane_surface(
             "unsupported clipping-plane surface version",
         ));
     }
-    let plane_chunk = chunk_at(data, payload.position(), payload.end(), archive, false)?;
-    if plane_chunk.typecode != ANONYMOUS || plane_chunk.short() {
-        return Err(error(
-            plane_chunk.header_start,
-            "invalid clipping-plane carrier chunk",
-        ));
-    }
-    let mut plane_reader =
-        BoundedReader::new(data, plane_chunk.body().start, plane_chunk.body().end)?;
+    let (plane_chunk, mut plane_reader) = open_long_chunk(
+        data,
+        payload.position(),
+        payload.end(),
+        archive,
+        ANONYMOUS,
+        "invalid clipping-plane carrier chunk",
+    )?;
     let geometry = read_plane_surface_with_parameterization(&mut plane_reader, scale)?;
     plane_reader.skip_remaining()?;
-    payload.skip(plane_chunk.next_offset() - payload.position())?;
-    read_clipping_plane(data, &mut payload, archive)?;
+    warn_checksum(data, &plane_chunk, &[], "clipping-plane carrier", warnings)?;
+    payload.advance_past(&plane_chunk)?;
+    let clipping_plane_range = read_clipping_plane(data, &mut payload, archive, warnings)?;
     payload.skip_remaining()?;
-    reader.skip(outer.next_offset() - reader.position())?;
+    warn_checksum(
+        data,
+        &outer,
+        &[plane_chunk.range(), clipping_plane_range],
+        "clipping-plane surface",
+        warnings,
+    )?;
+    reader.advance_past(&outer)?;
     Ok(DecodedSurface::Typed {
         geometry,
         derived: scale != MillimeterScale::IDENTITY,
@@ -340,13 +331,17 @@ fn read_clipping_plane(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
-) -> Result<(), GeometryError> {
+    warnings: &mut Diagnostics,
+) -> Result<Range<usize>, GeometryError> {
     const ANONYMOUS: u32 = 0x4000_8000;
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(error(chunk.header_start, "invalid clipping-plane chunk"));
-    }
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (chunk, mut payload) = open_long_chunk(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        "invalid clipping-plane chunk",
+    )?;
     if payload.i32()? != 1 {
         return Err(GeometryError::unsupported(
             chunk.body().start,
@@ -365,9 +360,17 @@ fn read_clipping_plane(
     let native_plane = plane(&mut payload)?;
     validate_plane(native_plane, payload.position())?;
     let _enabled = payload.bool()?;
-    if minor != 0 {
-        read_uuid_list(data, &mut payload, archive)?;
-    }
+    let uuid_list_range = if minor != 0 {
+        let (chunk, mut list, count) =
+            open_uuid_list(&mut payload, archive, "clipping viewport list")?;
+        list.skip(count * 16)?;
+        list.skip_remaining()?;
+        warn_checksum(data, &chunk, &[], "clipping viewport list", warnings)?;
+        payload.advance_past(&chunk)?;
+        Some(chunk.range())
+    } else {
+        None
+    };
     if minor >= 2 {
         let depth = payload.f64()?;
         if !depth.is_finite() {
@@ -381,33 +384,15 @@ fn read_clipping_plane(
         read_clipping_participation(&mut payload)?;
     }
     payload.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(())
-}
-
-fn read_uuid_list(
-    data: &[u8],
-    reader: &mut BoundedReader<'_>,
-    archive: ArchiveVersion,
-) -> Result<(), GeometryError> {
-    const ANONYMOUS: u32 = 0x4000_8000;
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(error(chunk.header_start, "invalid clipping viewport list"));
-    }
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let version = (payload.i32()?, payload.i32()?);
-    if version.0 != 1 || version.1 < 0 {
-        return Err(GeometryError::unsupported(
-            chunk.body().start,
-            "unsupported clipping viewport-list version",
-        ));
-    }
-    let count = crate::wire::element_count(&mut payload, 16)?;
-    payload.skip(count * 16)?;
-    payload.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(())
+    warn_checksum(
+        data,
+        &chunk,
+        uuid_list_range.as_slice(),
+        "clipping plane",
+        warnings,
+    )?;
+    reader.advance_past(&chunk)?;
+    Ok(chunk.range())
 }
 
 fn read_clipping_participation(reader: &mut BoundedReader<'_>) -> Result<(), GeometryError> {
@@ -443,12 +428,10 @@ fn read_clipping_participation(reader: &mut BoundedReader<'_>) -> Result<(), Geo
 }
 
 fn read_revolution(
-    ctx: &DecodeContext<'_>,
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
-    archive: ArchiveVersion,
     depth: usize,
+    embedded: &dyn Fn(&mut BoundedReader<'_>, usize) -> Result<DecodedCurve, GeometryError>,
 ) -> Result<DecodedSurface, GeometryError> {
     let version_offset = reader.position();
     let version = reader.u8()?;
@@ -459,13 +442,14 @@ fn read_revolution(
             "unsupported revolution-surface version",
         ));
     }
-    let from = crate::wire::scaled_point(point(reader)?.0.get(), scale).map_err(|unscaled| {
-        unscaled.charge(error(
-            reader.position(),
-            "scaled revolution axis is invalid",
-        ))
-    })?;
-    let to = crate::wire::scaled_point(point(reader)?.0.get(), scale)
+    let from =
+        crate::settings::scaled_point(point(reader)?.0.get(), scale).map_err(|unscaled| {
+            unscaled.charge(error(
+                reader.position(),
+                "scaled revolution axis is invalid",
+            ))
+        })?;
+    let to = crate::settings::scaled_point(point(reader)?.0.get(), scale)
         .map_err(|unscaled| {
             unscaled.charge(error(
                 reader.position(),
@@ -474,7 +458,7 @@ fn read_revolution(
         })?
         .get();
     let angular_interval =
-        increasing_interval(interval(reader)?.0, reader.position(), "revolution angle")?;
+        increasing_interval(interval(reader)?.0, reader.position(), "revolution angle")?.get();
     if angular_interval[1] - angular_interval[0] > TAU + EPS_SURFACE_DEGENERATE {
         return Err(error(
             reader.position(),
@@ -487,6 +471,7 @@ fn read_revolution(
             reader.position(),
             "revolution parameter interval",
         )?
+        .get()
     } else {
         angular_interval
     };
@@ -520,8 +505,8 @@ fn read_revolution(
     })?;
     let turn = RationalArc::circular(angular_interval, parameter_interval)
         .ok_or_else(|| error(reader.position(), "revolution intervals are invalid"))?;
-    let child = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let profile = exact_nurbs(&child, version_offset)?;
+    let mut child = embedded(reader, depth + 1)?;
+    let profile = child_nurbs(&mut child, version_offset)?;
     let geometry = revolution_nurbs(
         &profile,
         from.get(),
@@ -543,13 +528,17 @@ fn read_revolution(
     })
 }
 
+fn child_nurbs(child: &mut DecodedCurve, offset: usize) -> Result<NurbsCurve, GeometryError> {
+    let mut exact = exact_nurbs(child, offset)?;
+    child.warnings_mut().append(&mut exact.warnings);
+    Ok(exact.curve)
+}
+
 fn read_sum(
-    ctx: &DecodeContext<'_>,
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
-    archive: ArchiveVersion,
     depth: usize,
+    embedded: &dyn Fn(&mut BoundedReader<'_>, usize) -> Result<DecodedCurve, GeometryError>,
 ) -> Result<DecodedSurface, GeometryError> {
     let version_offset = reader.position();
     if reader.u8()? >> 4 != 1 {
@@ -559,29 +548,33 @@ fn read_sum(
         ));
     }
     let native = native_vector(reader)?;
-    let basepoint = Vector3::new(
-        crate::wire::scaled_coordinate(native.0[0], scale)
+    let offset = Vector3::new(
+        crate::settings::scaled_coordinate(native.0[0], scale)
             .map_err(|unscaled| {
                 unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
             })?
             .get(),
-        crate::wire::scaled_coordinate(native.0[1], scale)
+        crate::settings::scaled_coordinate(native.0[1], scale)
             .map_err(|unscaled| {
                 unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
             })?
             .get(),
-        crate::wire::scaled_coordinate(native.0[2], scale)
+        crate::settings::scaled_coordinate(native.0[2], scale)
             .map_err(|unscaled| {
                 unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
             })?
             .get(),
     );
     bbox(reader)?;
-    let first = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let second = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let first_nurbs = exact_nurbs(&first, version_offset)?;
-    let second_nurbs = exact_nurbs(&second, version_offset)?;
-    let geometry = sum_nurbs(ctx, &first_nurbs, &second_nurbs, basepoint, version_offset)?;
+    let mut first = embedded(reader, depth + 1)?;
+    let mut second = embedded(reader, depth + 1)?;
+    let first_nurbs = child_nurbs(&mut first, version_offset)?;
+    let second_nurbs = child_nurbs(&mut second, version_offset)?;
+    // The record adds its base vector to the two curves, and the neutral
+    // construction subtracts its base point.
+    let basepoint = Vector3::new(0.0, 0.0, 0.0) - offset;
+    let geometry = NurbsSurface::sum(&first_nurbs, &second_nurbs, basepoint)
+        .map_err(|error| GeometryError::malformed(version_offset, error.to_string()))?;
     reader.skip_remaining()?;
     Ok(DecodedSurface::Procedural {
         geometry,
@@ -592,8 +585,6 @@ fn read_sum(
     })
 }
 
-/// The carrier of a revolution: the revolution parameter is `u` unless the
-/// source states the surface `transposed`.
 fn revolution_nurbs(
     profile: &NurbsCurve,
     axis_origin: Point3,
@@ -610,155 +601,6 @@ fn revolution_nurbs(
     Ok(surface)
 }
 
-fn sum_nurbs(
-    ctx: &DecodeContext<'_>,
-    first: &NurbsCurve,
-    second: &NurbsCurve,
-    basepoint: Vector3,
-    offset: usize,
-) -> Result<NurbsSurface, GeometryError> {
-    let u_count = first.pole_count();
-    let v_count = second.pole_count();
-    let first_rational = matches!(first.pole_rows(), NurbsPoles3::Rational { .. });
-    let second_rational = matches!(second.pole_rows(), NurbsPoles3::Rational { .. });
-    let rational = first_rational || second_rational;
-
-    let first_points = first.control_points();
-    let second_points = second.control_points();
-    let first_weights = match first.pole_rows().weights() {
-        Some(weights) => weights,
-        None => ctx.alloc_filled(u_count, 1.0, "Rhino sum-surface first weights")?,
-    };
-    let second_weights = match second.pole_rows().weights() {
-        Some(weights) => weights,
-        None => ctx.alloc_filled(v_count, 1.0, "Rhino sum-surface second weights")?,
-    };
-    let mut control_points = Vec::new();
-
-    let mut weights = if rational { Some(Vec::new()) } else { None };
-    for (first_point, first_weight) in first_points.iter().zip(first_weights.iter().copied()) {
-        for (second_point, second_weight) in
-            second_points.iter().zip(second_weights.iter().copied())
-        {
-            let Some(product) = NonZeroReal::new(first_weight * second_weight) else {
-                return Err(error(offset, "sum surface weight is invalid"));
-            };
-            control_points.push(Point3::new(
-                first_point.x + second_point.x + basepoint.x,
-                first_point.y + second_point.y + basepoint.y,
-                first_point.z + second_point.z + basepoint.z,
-            ));
-            if let Some(values) = &mut weights {
-                values.push(product);
-            }
-        }
-    }
-    let row_len = v_count;
-    let point_rows = copy_rows(&control_points, row_len)?;
-    let weight_rows = weights
-        .as_deref()
-        .map(|values| copy_rows(values, row_len))
-        .transpose()?;
-    let u_knots = first.knots().clone();
-    let v_knots = second.knots().clone();
-    NurbsSurface::from_checked_lanes(
-        NurbsSurfaceAxis::new(first.degree(), u_knots, first.periodic()),
-        NurbsSurfaceAxis::new(second.degree(), v_knots, second.periodic()),
-        NurbsSurfaceLanes::new(point_rows, weight_rows),
-        false,
-    )
-    .map_err(|error| GeometryError::malformed(offset, error.to_string()))
-}
-
-fn copy_rows<T: Copy>(values: &[T], row_len: usize) -> Result<Vec<Vec<T>>, GeometryError> {
-    if row_len == 0 || !values.len().is_multiple_of(row_len) {
-        return Err(GeometryError::unpositioned(
-            "Rhino surface grid has inconsistent rows",
-        ));
-    }
-    Ok(values.chunks(row_len).map(<[T]>::to_vec).collect())
-}
-
-/// Constructs the exact degree-one tensor interpolation between two profile curves.
-pub(crate) fn extrusion_nurbs(
-    start: &NurbsCurve,
-    end: &NurbsCurve,
-    path_domain: FiniteVector<2>,
-    transposed: bool,
-    offset: usize,
-) -> Result<NurbsSurface, GeometryError> {
-    if start.degree() != end.degree()
-        || start.knots() != end.knots()
-        || start.pole_count() != end.pole_count()
-        || !matching_pole_weights(start.pole_rows(), end.pole_rows())
-        || start.periodic() != end.periodic()
-        || path_domain[0] >= path_domain[1]
-    {
-        return Err(error(offset, "extrusion tensor inputs are incompatible"));
-    }
-    let profile_count = start.pole_count();
-    profile_count
-        .checked_mul(2)
-        .ok_or_else(|| error(offset, "extrusion surface control count overflow"))?;
-    let poles = match (start.pole_rows(), end.pole_rows()) {
-        (
-            NurbsPoles3::Polynomial {
-                points: start_points,
-            },
-            NurbsPoles3::Polynomial { points: end_points },
-        ) => NurbsPoleGrid::Polynomial {
-            rows: extrusion_rows(start_points, end_points),
-        },
-        (
-            NurbsPoles3::Rational {
-                points: start_points,
-            },
-            NurbsPoles3::Rational { points: end_points },
-        ) => NurbsPoleGrid::Rational {
-            rows: extrusion_rows(start_points, end_points),
-        },
-        _ => return Err(error(offset, "extrusion tensor inputs are incompatible")),
-    };
-    let u_knots = start.knots().clone();
-    let [path_start, path_end] = path_domain.finite_components();
-    let path_knots =
-        KnotVector::from_finite_lanes(vec![path_start, path_start, path_end, path_end])
-            .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
-    let mut surface = NurbsSurface::new(
-        NurbsSurfaceAxis::new(start.degree(), u_knots, start.periodic()),
-        NurbsSurfaceAxis::new(1, path_knots, false),
-        poles,
-        false,
-    )
-    .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
-    if transposed {
-        surface.transpose_parameter_axes();
-    }
-    Ok(surface)
-}
-
-fn matching_pole_weights(
-    start: &NurbsPoles3<FinitePoint3>,
-    end: &NurbsPoles3<FinitePoint3>,
-) -> bool {
-    match (start, end) {
-        (NurbsPoles3::Polynomial { .. }, NurbsPoles3::Polynomial { .. }) => true,
-        (NurbsPoles3::Rational { points: start }, NurbsPoles3::Rational { points: end }) => start
-            .iter()
-            .zip(end)
-            .all(|(first, second)| first.weight == second.weight),
-        _ => false,
-    }
-}
-
-fn extrusion_rows<T: Copy>(start: &[T], end: &[T]) -> Vec<Vec<T>> {
-    start
-        .iter()
-        .zip(end)
-        .map(|(first, second)| vec![*first, *second])
-        .collect()
-}
-
 pub(crate) fn read_nurbs_curve(
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
@@ -766,7 +608,6 @@ pub(crate) fn read_nurbs_curve(
     read_nurbs_curve_inner(reader, scale, None)
 }
 
-/// Reads a Rhino NURBS curve whose poles are two-dimensional UV values.
 pub(crate) fn read_nurbs_curve_2d(
     reader: &mut BoundedReader<'_>,
 ) -> Result<NurbsCurve, GeometryError> {
@@ -802,16 +643,7 @@ fn read_nurbs_curve_inner(
     {
         return Err(error(reader.position(), "invalid NURBS curve header"));
     }
-    let stored_knot_count = crate::wire::element_count(reader, 8)?;
-    let expected_knot_count = order
-        .checked_add(cv_count)
-        .and_then(|value| value.checked_sub(2))
-        .ok_or_else(|| error(reader.position(), "NURBS knot count overflow"))?;
-    if stored_knot_count != expected_knot_count {
-        return Err(error(reader.position(), "NURBS curve knot count mismatch"));
-    }
-    let knots = read_knots(reader, stored_knot_count)?;
-    validate_stored_domain(&knots, order, cv_count, reader.position())?;
+    let knots = read_checked_knots(reader, order, cv_count, "NURBS curve")?;
     let stored_cv_count = crate::wire::element_count(
         reader,
         usize::try_from(dimension + rational)
@@ -821,23 +653,32 @@ fn read_nurbs_curve_inner(
     if stored_cv_count != cv_count {
         return Err(error(reader.position(), "NURBS curve CV count mismatch"));
     }
-    let (control_points, weights) =
-        read_poles(reader, stored_cv_count, rational != 0, dimension, scale)?;
+    let poles = read_poles(reader, stored_cv_count, rational != 0, dimension, scale)?;
     if minor >= 1 {
         reader.bool()?;
     }
-    let periodic = periodic_knots_checked(&knots, order, cv_count);
-    let full_knots = reconstruct_checked_knots(&knots, order, cv_count)?;
     reader.skip_remaining()?;
+    nurbs_curve(order, &knots, poles, reader.position())
+}
+
+pub(crate) fn nurbs_curve(
+    order: usize,
+    knots: &[FiniteReal],
+    (control_points, weights): Poles,
+    offset: usize,
+) -> Result<NurbsCurve, GeometryError> {
+    let cv_count = control_points.len();
+    let periodic = periodic_knots_checked(knots, order, cv_count);
+    let full_knots = reconstruct_checked_knots(knots, order, cv_count)?;
     let poles = NurbsPoles3::from_checked_lanes(control_points, weights)
-        .map_err(|error| GeometryError::malformed(reader.position(), error.to_string()))?;
+        .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
     NurbsCurve::new(
-        u32::try_from(order - 1).map_err(|_| error(reader.position(), "NURBS order overflow"))?,
+        u32::try_from(order - 1).map_err(|_| error(offset, "NURBS order overflow"))?,
         full_knots,
         poles,
         periodic,
     )
-    .map_err(|error| GeometryError::malformed(reader.position(), error.to_string()))
+    .map_err(|error| GeometryError::malformed(offset, error.to_string()))
 }
 
 pub(crate) fn read_nurbs_surface(
@@ -849,7 +690,6 @@ pub(crate) fn read_nurbs_surface(
     Ok(surface)
 }
 
-/// Reads one NURBS surface without consuming bytes after its final pole.
 pub(crate) fn read_nurbs_surface_prefix(
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
@@ -878,28 +718,8 @@ pub(crate) fn read_nurbs_surface_prefix(
     {
         return Err(error(reader.position(), "invalid NURBS surface header"));
     }
-    let u_knot_count = crate::wire::element_count(reader, 8)?;
-    let expected_u = u_order
-        .checked_add(u_count)
-        .and_then(|value| value.checked_sub(2))
-        .ok_or_else(|| error(reader.position(), "surface U knot count overflow"))?;
-    if u_knot_count != expected_u {
-        return Err(error(reader.position(), "surface U knot count mismatch"));
-    }
-    let u_knots = read_knots(reader, u_knot_count)?;
-    validate_stored_domain(&u_knots, u_order, u_count, reader.position())?;
-    let v_knot_count = crate::wire::element_count(reader, 8)?;
-    let expected_v = v_order
-        .checked_add(v_count)
-        .and_then(|value| value.checked_sub(2))
-        .ok_or_else(|| error(reader.position(), "surface V knot count overflow"))?;
-    if v_knot_count != expected_v {
-        return Err(error(reader.position(), "surface V knot count mismatch"));
-    }
-    let v_knots = read_knots(reader, v_knot_count)?;
-    validate_stored_domain(&v_knots, v_order, v_count, reader.position())?;
-    let u_periodic = periodic_knots_checked(&u_knots, u_order, u_count);
-    let v_periodic = periodic_knots_checked(&v_knots, v_order, v_count);
+    let u_knots = read_checked_knots(reader, u_order, u_count, "surface U")?;
+    let v_knots = read_checked_knots(reader, v_order, v_count, "surface V")?;
     let stored_cv_count = crate::wire::element_count(
         reader,
         usize::try_from(dimension + rational)
@@ -912,10 +732,37 @@ pub(crate) fn read_nurbs_surface_prefix(
     if stored_cv_count != expected_cv_count {
         return Err(error(reader.position(), "NURBS surface CV count mismatch"));
     }
-    let (control_points, weights) =
-        read_poles(reader, stored_cv_count, rational != 0, dimension, scale)?;
-    let u_knots = reconstruct_checked_knots(&u_knots, u_order, u_count)?;
-    let v_knots = reconstruct_checked_knots(&v_knots, v_order, v_count)?;
+    let poles = read_poles(reader, stored_cv_count, rational != 0, dimension, scale)?;
+    nurbs_surface(
+        [u_order, v_order],
+        [u_count, v_count],
+        [&u_knots, &v_knots],
+        poles,
+        reader.position(),
+    )
+}
+
+/// The rows of `row_len` values that `values` holds one after the other.
+fn copy_rows<T: Copy>(values: &[T], row_len: usize) -> Result<Vec<Vec<T>>, GeometryError> {
+    if row_len == 0 || !values.len().is_multiple_of(row_len) {
+        return Err(GeometryError::unpositioned(
+            "Rhino surface grid has inconsistent rows",
+        ));
+    }
+    Ok(values.chunks(row_len).map(<[T]>::to_vec).collect())
+}
+
+pub(crate) fn nurbs_surface(
+    [u_order, v_order]: [usize; 2],
+    [u_count, v_count]: [usize; 2],
+    [u_knots, v_knots]: [&[FiniteReal]; 2],
+    (control_points, weights): Poles,
+    offset: usize,
+) -> Result<NurbsSurface, GeometryError> {
+    let u_periodic = periodic_knots_checked(u_knots, u_order, u_count);
+    let v_periodic = periodic_knots_checked(v_knots, v_order, v_count);
+    let u_knots = reconstruct_checked_knots(u_knots, u_order, u_count)?;
+    let v_knots = reconstruct_checked_knots(v_knots, v_order, v_count)?;
     let row_len = v_count;
     let point_rows = copy_rows(&control_points, row_len)?;
     let weight_rows = weights
@@ -923,24 +770,22 @@ pub(crate) fn read_nurbs_surface_prefix(
         .map(|values| copy_rows(values, row_len))
         .transpose()?;
     let poles = NurbsPoleGrid::from_checked_lanes(point_rows, weight_rows)
-        .map_err(|error| GeometryError::malformed(reader.position(), error.to_string()))?;
+        .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
     NurbsSurface::new(
         NurbsSurfaceAxis::new(
-            u32::try_from(u_order - 1)
-                .map_err(|_| error(reader.position(), "surface U order overflow"))?,
+            u32::try_from(u_order - 1).map_err(|_| error(offset, "surface U order overflow"))?,
             u_knots,
             u_periodic,
         ),
         NurbsSurfaceAxis::new(
-            u32::try_from(v_order - 1)
-                .map_err(|_| error(reader.position(), "surface V order overflow"))?,
+            u32::try_from(v_order - 1).map_err(|_| error(offset, "surface V order overflow"))?,
             v_knots,
             v_periodic,
         ),
         poles,
         false,
     )
-    .map_err(|error| GeometryError::malformed(reader.position(), error.to_string()))
+    .map_err(|error| GeometryError::malformed(offset, error.to_string()))
 }
 
 fn read_plane_surface_with_parameterization(
@@ -957,21 +802,25 @@ fn read_plane_surface_with_parameterization(
     }
     let native_plane = plane(reader)?;
     let frame = validate_plane(native_plane, reader.position())?;
-    let domain = increasing_interval(interval(reader)?.0, reader.position(), "plane U domain")?;
-    let v_domain = increasing_interval(interval(reader)?.0, reader.position(), "plane V domain")?;
+    let domain =
+        increasing_interval(interval(reader)?.0, reader.position(), "plane U domain")?.get();
+    let v_domain =
+        increasing_interval(interval(reader)?.0, reader.position(), "plane V domain")?.get();
     let (u_extents, v_extents) = if version & 0x0f == 1 {
         (
-            increasing_interval(interval(reader)?.0, reader.position(), "plane U extents")?,
-            increasing_interval(interval(reader)?.0, reader.position(), "plane V extents")?,
+            increasing_interval(interval(reader)?.0, reader.position(), "plane U extents")?.get(),
+            increasing_interval(interval(reader)?.0, reader.position(), "plane V extents")?.get(),
         )
     } else {
         (domain, v_domain)
     };
     let geometry = TypedSurface::Plane {
         plane: cadmpeg_ir::geometry::analytic::PlaneSurface::new(
-            crate::wire::scaled_point(native_plane.origin.get(), scale).map_err(|unscaled| {
-                unscaled.charge(error(reader.position(), "scaled plane origin is invalid"))
-            })?,
+            crate::settings::scaled_point(native_plane.origin.get(), scale).map_err(
+                |unscaled| {
+                    unscaled.charge(error(reader.position(), "scaled plane origin is invalid"))
+                },
+            )?,
             frame,
         ),
         parameterization: PlaneParameterization {
@@ -1008,8 +857,8 @@ fn map_parameter(value: f64, domain: [f64; 2], extents: [f64; 2]) -> f64 {
             return fallback;
         }
         if let (Some(source), Some(target), Some(parameter)) = (
-            cadmpeg_ir::topology::IncreasingParameterInterval::new(domain),
-            cadmpeg_ir::topology::IncreasingParameterInterval::new(extents),
+            cadmpeg_ir::scalar::IncreasingParameterInterval::new(domain),
+            cadmpeg_ir::scalar::IncreasingParameterInterval::new(extents),
             FiniteReal::new(value),
         ) {
             if let Ok(mapped) = target.map_from(source, parameter, false) {
@@ -1039,13 +888,68 @@ fn read_knots(
     Ok(knots)
 }
 
+type Poles = (Vec<FinitePoint3>, Option<Vec<NonZeroReal>>);
+
+pub(crate) fn stored_poles(
+    values: &[Vec<FiniteReal>],
+    dimension: i32,
+    rational: bool,
+    scale: MillimeterScale,
+    offset: usize,
+) -> Result<Poles, GeometryError> {
+    let mut points = Vec::new();
+    let mut weights = rational.then(Vec::new);
+    for value in values {
+        let ([x, y, z], weight) = match (dimension, rational, value.as_slice()) {
+            (2, false, &[x, y]) => ([x, y, FiniteReal::ZERO], None),
+            (2, true, &[x, y, weight]) => ([x, y, FiniteReal::ZERO], Some(weight)),
+            (3, false, &[x, y, z]) => ([x, y, z], None),
+            (3, true, &[x, y, z, weight]) => ([x, y, z], Some(weight)),
+            _ => {
+                return Err(error(
+                    offset,
+                    format!("NURBS poles have {dimension} coordinates"),
+                ))
+            }
+        };
+        let weight = weight
+            .map(|weight| {
+                NonZeroReal::new(weight.get())
+                    .ok_or_else(|| error(offset, "NURBS weight is invalid"))
+            })
+            .transpose()?;
+        points.push(
+            unweighted_pole([x, y, z], weight, scale)
+                .ok_or_else(|| error(offset, "scaled NURBS pole is invalid"))?,
+        );
+        if let (Some(weights), Some(weight)) = (&mut weights, weight) {
+            weights.push(weight);
+        }
+    }
+    Ok((points, weights))
+}
+
+fn unweighted_pole(
+    pole: [FiniteReal; 3],
+    weight: Option<NonZeroReal>,
+    scale: MillimeterScale,
+) -> Option<FinitePoint3> {
+    let weight = weight.map_or(FiniteReal::ONE, FiniteReal::from);
+    let coordinate = |value| cadmpeg_ir::scalar::multiply_divide(value, scale.real(), weight);
+    Some(FinitePoint3::from_coordinates(
+        coordinate(pole[0])?,
+        coordinate(pole[1])?,
+        coordinate(pole[2])?,
+    ))
+}
+
 fn read_poles(
     reader: &mut BoundedReader<'_>,
     count: usize,
     rational: bool,
     dimension: i32,
     scale: MillimeterScale,
-) -> Result<(Vec<FinitePoint3>, Option<Vec<NonZeroReal>>), GeometryError> {
+) -> Result<Poles, GeometryError> {
     let mut points = Vec::new();
     let mut weights = if rational { Some(Vec::new()) } else { None };
     for _ in 0..count {
@@ -1065,24 +969,18 @@ fn read_poles(
                 return Err(error(reader.position(), "NURBS weight is invalid"));
             };
             target.push(weight);
-            FiniteReal::from(weight)
+            Some(weight)
         } else {
-            FiniteReal::ONE
+            None
         };
-        let coordinate = |value| {
-            cadmpeg_ir::math::multiply_divide(value, scale.real(), weight)
-                .ok_or_else(|| error(pole_offset, "scaled NURBS pole is invalid"))
-        };
-        points.push(FinitePoint3::from_coordinates(
-            coordinate(x)?,
-            coordinate(y)?,
-            coordinate(z)?,
-        ));
+        points.push(
+            unweighted_pole([x, y, z], weight, scale)
+                .ok_or_else(|| error(pole_offset, "scaled NURBS pole is invalid"))?,
+        );
     }
     Ok((points, weights))
 }
 
-/// Reconstruct the omitted endpoints. The indexes below are zero-based.
 pub(crate) fn reconstruct_knots(
     knots: &[f64],
     order: usize,
@@ -1200,7 +1098,29 @@ fn periodic_knots_by<T>(
     true
 }
 
-fn validate_stored_domain(
+fn read_checked_knots(
+    reader: &mut BoundedReader<'_>,
+    order: usize,
+    cv_count: usize,
+    label: &str,
+) -> Result<Vec<FiniteReal>, GeometryError> {
+    let stored_count = crate::wire::element_count(reader, 8)?;
+    let expected_count = order
+        .checked_add(cv_count)
+        .and_then(|value| value.checked_sub(2))
+        .ok_or_else(|| error(reader.position(), format!("{label} knot count overflow")))?;
+    if stored_count != expected_count {
+        return Err(error(
+            reader.position(),
+            format!("{label} knot count mismatch"),
+        ));
+    }
+    let knots = read_knots(reader, stored_count)?;
+    validate_stored_domain(&knots, order, cv_count, reader.position())?;
+    Ok(knots)
+}
+
+pub(crate) fn validate_stored_domain(
     knots: &[FiniteReal],
     order: usize,
     cv_count: usize,
@@ -1220,37 +1140,11 @@ fn checked_positive(value: i32, offset: usize, label: &str) -> Result<usize, Geo
     usize::try_from(value).map_err(|_| error(offset, label))
 }
 
-fn increasing_interval(
-    value: FiniteVector<2>,
-    offset: usize,
-    label: &str,
-) -> Result<[f64; 2], GeometryError> {
-    let value = value.get();
-    if value[0] < value[1] {
-        Ok(value)
-    } else {
-        Err(error(offset, label))
-    }
-}
-
 fn validate_plane(value: Plane, offset: usize) -> Result<OrthonormalFrame3, GeometryError> {
-    let x = vector(value.xaxis.get());
-    let y = vector(value.yaxis.get());
-    let z = vector(value.zaxis.get());
-    if (x.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || (y.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || (z.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || x.dot(y).abs() > EPS_SURFACE_DEGENERATE
-        || x.dot(z).abs() > EPS_SURFACE_DEGENERATE
-        || y.dot(z).abs() > EPS_SURFACE_DEGENERATE
-        || !crate::wire::close_vector(x.cross(y), z, EPS_SURFACE_DEGENERATE)
-    {
-        return Err(error(
-            offset,
-            "plane frame is not orthonormal and right-handed",
-        ));
-    }
-    OrthonormalFrame3::new(z, x)
+    let [x, y, z] = [value.xaxis, value.yaxis, value.zaxis].map(|axis| vector(axis.get()));
+    cadmpeg_ir::transform::Transform::from_columns([x, y, z])
+        .filter(|frame| frame.rigid_mirrored(2.0 * EPS_SURFACE_DEGENERATE) == Some(false))
+        .and_then(|_| OrthonormalFrame3::new(z, x))
         .ok_or_else(|| error(offset, "plane frame is not orthonormal and right-handed"))
 }
 

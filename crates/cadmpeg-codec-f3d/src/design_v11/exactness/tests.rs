@@ -4,20 +4,17 @@ use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::selection::SelectionRule;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::*;
 use crate::design_v11::body::ruled;
 use crate::design_v11::body::tests::{edge_at, group, scope, state, Document, Stated};
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::construction::DesignGroupEntity;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignGroupEntity;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const HELD: &[(i64, f64)] = &[(7, 1.0), (8, 2.0)];
 
-/// A fillet of a group whose one member selects the edge 7, and which selects
-/// `slots` together in a state that holds the edges of `held`, each a slot with
-/// the place of its middle.
 fn fillet(slots: &[i64], inferred: bool, held: &[(i64, f64)]) -> Stated {
     let mut scope = scope(DesignFeatureKind::Fillet);
     scope
@@ -43,7 +40,6 @@ fn fillet(slots: &[i64], inferred: bool, held: &[(i64, f64)]) -> Stated {
     Document::new([scope]).groups([edges]).stated()
 }
 
-/// The last step of each marked path, with its exactness.
 fn fields(stated: &Stated) -> Vec<(&str, Exactness)> {
     assert_eq!(stated.inexact().len(), stated.marks.len());
     let marks = stated.marks.iter();
@@ -90,7 +86,6 @@ fn a_set_that_the_operation_leaves_out_is_charged() {
     let alike = fillet(&[7, 8], false, &[(7, 1.0), (8, 1.0)]);
     assert_eq!(fields(&alike), [("resolved", Exactness::Derived)]);
     assert!(!omits(&alike));
-    // Members that select no set are picks of their own.
     assert!(!omits(&fillet(&[], false, HELD)));
 }
 
@@ -105,6 +100,7 @@ fn a_mark_names_the_field_of_the_feature() {
         &cadmpeg_ir::CadIr::empty(),
         &mut annotations,
         stated.marks.clone(),
+        &BTreeSet::new(),
     )
     .unwrap();
     let note = annotations.exactness().values().next().unwrap();
@@ -120,7 +116,6 @@ fn a_mark_names_the_field_of_the_feature() {
     );
 }
 
-/// A fillet of the edges of its picks states the same set under another rule.
 #[test]
 fn the_set_is_marked_under_each_rule_of_its_members() {
     let mut operation = fillet(&[7, 8], false, HELD).operation;
@@ -216,41 +211,28 @@ fn sketch_annotations_keep_only_entities_the_design_states() {
     let omitted = Identity::new("f3d:model:sketch-entity#omitted").unwrap();
     let native = Identity::new("f3d:design:sketch-point#native").unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.design.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: held.clone(),
-        owner: FeatureId::mint("f3d:model:feature#owner").unwrap(),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: std::collections::BTreeMap::default(),
-        source_settings: std::collections::BTreeMap::default(),
-        native_ref: None,
-    });
+    ir.design.sketches.push(Sketch::new(
+        held.clone(),
+        FeatureId::mint("f3d:model:feature#owner").unwrap(),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
     let line =
         cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:model:sketch-entity#line").unwrap();
     let point =
-        |x| cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(x, 0.0)).unwrap();
+        |x| cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(x, 0.0)).unwrap();
     let entity = cadmpeg_ir::design::ops::sketch::SketchEntity {
-        id: line.clone(),
-        sketch: held.clone(),
-        definition: cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
-            cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
-                start: point(0.0),
-                end: point(1.0),
-            },
-        ),
-        roles: Vec::new(),
         construction: Some(false),
-        centerline: None,
-        native: None,
-        native_options: std::collections::BTreeMap::default(),
-        source_settings: std::collections::BTreeMap::default(),
-        native_ref: None,
+        ..cadmpeg_ir::design::ops::sketch::SketchEntity::new(
+            line.clone(),
+            held.clone(),
+            cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+                cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
+                    start: point(0.0),
+                    end: point(1.0),
+                },
+            ),
+        )
     };
     let wire = cadmpeg_core::serde_erase::json::to_value(&entity).unwrap();
     assert!(wire.pointer("/definition/value/value/start").is_some());
@@ -265,7 +247,7 @@ fn sketch_annotations_keep_only_entities_the_design_states() {
     builder.exactness(&omitted, Exactness::Derived);
     builder.note(&native, &stream, 2, Some("sketch_point"));
     let mut annotations = builder.build();
-    annotate(&ir, &mut annotations, Vec::new()).unwrap();
+    annotate(&ir, &mut annotations, Vec::new(), &BTreeSet::new()).unwrap();
     assert!(annotations.provenance.contains_key(held.as_str()));
     assert!(!annotations.provenance.contains_key(omitted.as_str()));
     assert!(!annotations.exactness().contains_key(omitted.as_str()));

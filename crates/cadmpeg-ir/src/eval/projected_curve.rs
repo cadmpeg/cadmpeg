@@ -1,77 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Closest points on analytic supports and oriented planar offsets.
+//! Points of projected curves and of oriented planar offsets.
 
 use super::admission::EvaluationAdmission;
+use super::foot::{self, FootAxis, FootSearch};
 use super::{
     admit_derivative, model_curve_differential_by_id_inner, model_curve_point_by_id_inner,
-    scale_vector, EvaluationFailure, ModelCurveDifferential,
+    refusal_of, EvaluationFailure, ModelCurveDifferential,
 };
-use crate::geometry::analytic::{CircleCurve, LineCurve};
+use crate::geometry::analytic::{CircleCurve, LineCurve, Nappe};
 use crate::geometry::curve_offsets::PlaneOffset;
 use crate::geometry::curve_payloads::ProjectionCurvePayload;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::index::ModelIndex;
-use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
-use crate::units::{FinitePoint3, FiniteVector3};
-
-pub(crate) fn project(surface: &SolvedSurfaceGeometry, point: Point3) -> Option<FinitePoint3> {
-    let result = match surface {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let normal = *plane.frame().axis().as_raw();
-            point.translated(normal, -point.vector_from(plane.origin().get()).dot(normal))
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            let radial = point.vector_from(sphere.center().get());
-            let direction = FiniteVector3::new(radial)?.unit_nonzero()?;
-            sphere
-                .center()
-                .get()
-                .translated(direction, sphere.radius().get().abs())
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            let axis = *cylinder.frame().axis().as_raw();
-            let delta = point.vector_from(cylinder.origin().get());
-            let height = delta.dot(axis);
-            let radial = delta - scale_vector(axis, height);
-            let direction = FiniteVector3::new(radial)?.unit_nonzero()?;
-            cylinder
-                .origin()
-                .get()
-                .translated(axis, height)
-                .translated(direction, cylinder.radius().get())
-        }
-        SolvedSurfaceGeometry::Cone(cone) if cone.ratio().get() == 1.0 => {
-            let axis = *cone.frame().axis().as_raw();
-            let delta = point.vector_from(cone.origin().get());
-            let height = delta.dot(axis);
-            let radial = delta - scale_vector(axis, height);
-            let radius = radial.norm();
-            let direction = FiniteVector3::new(radial)?.unit_nonzero()?;
-            let slope = cone.half_angle().get().portable_tan();
-            if slope != 0.0 && slope * (height + cone.radius().get() / slope) < 0.0 {
-                return None;
-            }
-            let projected_height =
-                (height + slope * (radius - cone.radius().get())) / (1.0 + slope * slope);
-            let projected_radius = cone.radius().get() + slope * projected_height;
-            if projected_radius <= 0.0 {
-                return None;
-            }
-            cone.origin()
-                .get()
-                .translated(axis, projected_height)
-                .translated(direction, projected_radius)
-        }
-        _ => return None,
-    };
-    FinitePoint3::new(result)
-}
+use crate::scalar::FiniteReal;
+use crate::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 
 /// The largest sine of the angle between the normal of an offset and the axis
 /// of a circle that it offsets as a circle. The two directions can come from
 /// different records, each with its own rounding.
 const EPS_OFFSET_CIRCLE_AXIS: f64 = 1.0e-9;
+// resource-cap: MAX_AFFINE_PROJECTION_STEPS = 4
+const MAX_AFFINE_PROJECTION_STEPS: usize = 24;
+// resource-cap: MAX_AFFINE_PROJECTION_TRIALS = 4
+const MAX_AFFINE_PROJECTION_TRIALS: usize = 12;
 
 impl PlaneOffset<'_> {
     /// The offset of a solved source as a curve of the same kind and
@@ -122,12 +74,11 @@ pub(crate) fn offset(
     FinitePoint3::new(point.translated(side, distance))
 }
 
-pub(super) fn projection_point(
+fn projection_support_surface<'ir>(
     admission: EvaluationAdmission<'_, '_>,
-    index: &ModelIndex<'_>,
+    index: &ModelIndex<'ir>,
     payload: &ProjectionCurvePayload,
-    parameter: f64,
-) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
+) -> Result<&'ir SolvedSurfaceGeometry, EvaluationFailure<Point3>> {
     let mut supports = payload
         .context()
         .sides()
@@ -141,12 +92,239 @@ pub(super) fn projection_point(
         .surfaces(support.as_str(), admission)
         .map_err(EvaluationFailure::from)?
         .ok_or(EvaluationFailure::NoValue)?;
+    surface.geometry.solved().ok_or(EvaluationFailure::NoValue)
+}
+
+/// Dimensionless column-scaled symmetric 2x2 Weingarten operator for
+/// orthogonal projection onto a smooth surface: `A_ij = S_i·S_j - d·S_ij`,
+/// scaled by `s0 = ||S_u||` and `s1 = ||S_v||` so singularity detection is
+/// invariant under uniform scaling and anisotropic parameterizations.
+struct Weingarten2x2 {
+    u_hat: Vector3,
+    v_hat: Vector3,
+    a00: f64,
+    a01: f64,
+    a11: f64,
+    det: f64,
+}
+
+impl Weingarten2x2 {
+    fn factor(
+        su: Vector3,
+        sv: Vector3,
+        d: Vector3,
+        suu: Vector3,
+        suv: Vector3,
+        svv: Vector3,
+    ) -> Option<Self> {
+        let s0 = su.norm();
+        let s1 = sv.norm();
+        if !(s0 > 0.0 && s1 > 0.0 && s0.is_finite() && s1.is_finite()) {
+            return None;
+        }
+        let inv_s0 = s0.recip();
+        let inv_s1 = s1.recip();
+        let u_hat = su.scale(inv_s0);
+        let v_hat = sv.scale(inv_s1);
+        let d_over_s0 = d.scale(inv_s0);
+        let d_over_s1 = d.scale(inv_s1);
+        let a00 = u_hat.dot(u_hat) - d_over_s0.dot(suu.scale(inv_s0));
+        let a01 = u_hat.dot(v_hat) - d_over_s0.dot(suv.scale(inv_s1));
+        let a11 = v_hat.dot(v_hat) - d_over_s1.dot(svv.scale(inv_s1));
+        let det = a00.mul_add(a11, -(a01 * a01));
+        // Relative test matching LeastSquares2x3::new / foot.rs: scale-invariant
+        // across tiny radii and prevents focal-point division by near-zero det.
+        let scale_ref = (a00.abs() * a11.abs()).max(1.0);
+        if !det.is_finite() || det.abs() <= f64::EPSILON * scale_ref {
+            return None;
+        }
+        Some(Self {
+            u_hat,
+            v_hat,
+            a00,
+            a01,
+            a11,
+            det,
+        })
+    }
+
+    fn solve_scaled(&self, rhs0_hat: f64, rhs1_hat: f64) -> Option<[f64; 2]> {
+        let du_s = (self.a11 * rhs0_hat - self.a01 * rhs1_hat) / self.det;
+        let dv_s = (self.a00 * rhs1_hat - self.a01 * rhs0_hat) / self.det;
+        (du_s.is_finite() && dv_s.is_finite()).then_some([du_s, dv_s])
+    }
+}
+
+fn surface_foot_axes(geometry: &SolvedSurfaceGeometry) -> [FootAxis; 2] {
+    match geometry {
+        SolvedSurfaceGeometry::Nurbs(nurbs) => {
+            FootAxis::over_nurbs(nurbs).unwrap_or([FootAxis::Free; 2])
+        }
+        SolvedSurfaceGeometry::Transformed(placed) => surface_foot_axes(placed.basis()),
+        _ => [FootAxis::Free; 2],
+    }
+}
+
+fn project_onto_surface_with_uv(
+    admission: EvaluationAdmission<'_, '_>,
+    solved: &SolvedSurfaceGeometry,
+    source_point: Point3,
+) -> Result<(Option<FinitePoint2>, FinitePoint3), EvaluationFailure<Point3>> {
+    match solved {
+        SolvedSurfaceGeometry::Nurbs(nurbs) => {
+            let (uv, point) = super::near_point::nurbs_surface_parameter_and_point_near_point(
+                admission,
+                nurbs,
+                source_point,
+                None,
+                None,
+            )
+            .map_err(EvaluationFailure::ResourceLimit)?
+            .ok_or(EvaluationFailure::NoValue)?;
+            Ok((Some(uv), point))
+        }
+        SolvedSurfaceGeometry::Transformed(placed) => {
+            let transform = *placed.transform();
+            let inverse = transform
+                .try_inverse_affine()
+                .map_err(|_| EvaluationFailure::NoValue)?;
+            let local_point = inverse
+                .apply_point(source_point)
+                .ok_or(EvaluationFailure::NoValue)?
+                .get();
+            let (seed_uv, local_foot) =
+                project_onto_surface_with_uv(admission, placed.basis(), local_point)?;
+            if transform.is_proper_rigid() {
+                let point = transform
+                    .apply_point(local_foot.get())
+                    .ok_or(EvaluationFailure::NoValue)?;
+                return Ok((seed_uv, point));
+            }
+            let Some(seed_uv) = seed_uv else {
+                return Err(EvaluationFailure::NoValue);
+            };
+            let search = FootSearch {
+                axes: surface_foot_axes(placed.basis()),
+                steps: MAX_AFFINE_PROJECTION_STEPS,
+                trials: MAX_AFFINE_PROJECTION_TRIALS,
+                reach: 0.0,
+            };
+            let seed = [
+                FiniteReal::new(seed_uv.u).ok_or(EvaluationFailure::NoValue)?,
+                FiniteReal::new(seed_uv.v).ok_or(EvaluationFailure::NoValue)?,
+            ];
+            let foot = foot::surface_foot(&search, source_point, seed, |at, _limit| {
+                match super::surface_second_partials(admission, solved, at[0].get(), at[1].get()) {
+                    Ok(jet) => Ok(Some(foot::SecondOrderJet {
+                        point: jet.point,
+                        partials: Some([jet.du, jet.dv]),
+                        second: Some([jet.duu, jet.duv, jet.dvv]),
+                        noise: 0.0,
+                    })),
+                    Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => Ok(None),
+                    Err(failure) => Err(failure),
+                }
+            })?
+            .ok_or(EvaluationFailure::NoValue)?;
+            if !foot.settled {
+                return Err(EvaluationFailure::NoValue);
+            }
+            Ok((
+                Some(FinitePoint2::from_coordinates(
+                    foot.parameters[0],
+                    foot.parameters[1],
+                )),
+                foot.point,
+            ))
+        }
+        _ => {
+            let point = solved
+                .nearest_point(source_point)
+                .ok_or(EvaluationFailure::NoValue)?;
+            let uv = super::analytic_surface_parameters_solved(solved, point.get());
+            Ok((uv, point))
+        }
+    }
+}
+
+pub(super) fn projection_point(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'_>,
+    payload: &ProjectionCurvePayload,
+    parameter: f64,
+) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
+    let solved = projection_support_surface(admission, index, payload)?;
     let point = model_curve_point_by_id_inner(admission, index, payload.source(), parameter)?;
-    let solved = surface
-        .geometry
-        .solved()
-        .ok_or(EvaluationFailure::NoValue)?;
-    project(solved, point.get()).ok_or(EvaluationFailure::NoValue)
+    if solved.nappe_at(point.get()) == Some(Nappe::Negative) {
+        return Err(EvaluationFailure::NoValue);
+    }
+    project_onto_surface_with_uv(admission, solved, point.get()).map(|(_, projected)| projected)
+}
+
+/// Evaluates the differential of a projected curve; non-plane supports report
+/// tangent only and leave acceleration as `NoValue`.
+pub(super) fn projection_differential(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'_>,
+    payload: &ProjectionCurvePayload,
+    parameter: f64,
+) -> Result<ModelCurveDifferential, EvaluationFailure<Point3>> {
+    let solved = projection_support_surface(admission, index, payload)?;
+    let source =
+        model_curve_differential_by_id_inner(admission, index, payload.source(), parameter)?;
+    if solved.nappe_at(source.point.get()) == Some(Nappe::Negative) {
+        return Err(EvaluationFailure::NoValue);
+    }
+    let (uv, point) = project_onto_surface_with_uv(admission, solved, source.point.get())?;
+    if let Some(refusal) = refusal_of(&source.tangent).or_else(|| refusal_of(&source.acceleration))
+    {
+        return Err(refusal.into());
+    }
+    if let SolvedSurfaceGeometry::Plane(plane) = solved {
+        let normal = *plane.frame().axis().as_raw();
+        let project = |vector: Vector3| vector - normal.scale(vector.dot(normal));
+        return Ok(ModelCurveDifferential {
+            point,
+            tangent: source
+                .tangent
+                .and_then(|tangent| admit_derivative(project(tangent.get()))),
+            acceleration: source
+                .acceleration
+                .and_then(|acceleration| admit_derivative(project(acceleration.get()))),
+        });
+    }
+    let tangent = match (source.tangent, uv) {
+        (Ok(c_prime), Some(uv)) => {
+            let jet = super::surface_second_partials(admission, solved, uv.u, uv.v)?;
+            let d = source.point.get().vector_from(point.get());
+            let (su, sv) = (jet.du.get(), jet.dv.get());
+            let (suu, suv, svv) = (jet.duu.get(), jet.duv.get(), jet.dvv.get());
+            match Weingarten2x2::factor(su, sv, d, suu, suv, svv) {
+                Some(op) => {
+                    let b0_hat = c_prime.get().dot(op.u_hat);
+                    let b1_hat = c_prime.get().dot(op.v_hat);
+                    match op.solve_scaled(b0_hat, b1_hat) {
+                        Some([du_s, dv_s]) => {
+                            let p_prime = op.u_hat.scale(du_s) + op.v_hat.scale(dv_s);
+                            admit_derivative(p_prime)
+                        }
+                        None => Err(EvaluationFailure::NoValue),
+                    }
+                }
+                None => Err(EvaluationFailure::NoValue),
+            }
+        }
+        (Err(failure), _) => Err(failure),
+        (Ok(_), None) => Err(EvaluationFailure::NoValue),
+    };
+    if let Some(refusal) = refusal_of(&tangent) {
+        return Err(refusal.into());
+    }
+    Ok(ModelCurveDifferential {
+        point,
+        tangent,
+        acceleration: Err(EvaluationFailure::NoValue),
+    })
 }
 
 pub(super) fn offset_point(
@@ -158,8 +336,6 @@ pub(super) fn offset_point(
     offset_differential(admission, index, curve, parameter).map(|offset| offset.point)
 }
 
-/// The point of an offset and its tangent. The acceleration reads the third
-/// derivative of the source, so it has no value.
 pub(super) fn offset_differential(
     admission: EvaluationAdmission<'_, '_>,
     index: &ModelIndex<'_>,
@@ -169,6 +345,9 @@ pub(super) fn offset_differential(
     let source = model_curve_differential_by_id_inner(admission, index, curve.source, parameter)?;
     if curve.distance == 0.0 {
         return Ok(source);
+    }
+    if let Some(refusal) = refusal_of(&source.acceleration) {
+        return Err(refusal.into());
     }
     let first = source.tangent()?.get();
     let point = offset(source.point.get(), first, curve.normal, curve.distance)

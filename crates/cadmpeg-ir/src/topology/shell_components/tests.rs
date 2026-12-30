@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{connected_faces, Join, ShellArenas};
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::ids::{BodyId, CoedgeId, EdgeId, LoopId, RegionId, ShellId, SurfaceId, VertexId};
 use crate::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Region,
@@ -14,10 +14,6 @@ fn id<T: From<crate::ids::Identity>>(kind: &str, index: usize) -> T {
         .into()
 }
 
-/// One face for each ring of vertices, `(shell, ring)`, with one edge for each
-/// pair of vertices that follow each other. A ring of one vertex is a vertex
-/// loop, and an empty ring is a face without a loop. One region lists the
-/// shells.
 fn model(faces: &[(usize, &[usize])]) -> Topology {
     let mut geometry = Topology::default();
     let mut edges: Vec<[usize; 2]> = Vec::new();
@@ -35,15 +31,13 @@ fn model(faces: &[(usize, &[usize])]) -> Topology {
                     });
                 let coedge: CoedgeId = id("coedge", geometry.coedges.len());
                 coedges.push(coedge.clone());
-                geometry.coedges.push(Coedge {
-                    id: coedge.clone(),
-                    owner_loop: id("loop", index),
-                    edge: id("edge", edge),
-                    radial_next: coedge,
-                    sense: Sense::Forward,
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                });
+                geometry.coedges.push(Coedge::new(
+                    coedge.clone(),
+                    id("loop", index),
+                    id("edge", edge),
+                    coedge,
+                    Sense::Forward,
+                ));
             }
         }
         let boundary = match ring {
@@ -62,28 +56,23 @@ fn model(faces: &[(usize, &[usize])]) -> Topology {
             face: id("face", index),
             boundary,
         }));
-        geometry.faces.push(Face {
-            id: id("face", index),
-            shell: id("shell", *shell),
-            surface: id::<SurfaceId>("surface", index),
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(loops),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        geometry.faces.push(Face::new(
+            id("face", index),
+            id("shell", *shell),
+            id::<SurfaceId>("surface", index),
+            Sense::Forward,
+            FaceLoops::unspecified(loops),
+        ));
     }
     geometry.edges = edges
         .iter()
         .enumerate()
         .map(|(index, [start, end])| Edge {
-            id: id::<EdgeId>("edge", index),
-            carrier: EdgeCarrier::Free,
             ends: Some(EdgeEnds::new(
                 id::<VertexId>("vertex", *start),
                 id("vertex", *end),
             )),
-            tolerance: None,
+            ..Edge::new(id::<EdgeId>("edge", index), EdgeCarrier::Free)
         })
         .collect();
     let shells = faces.iter().map(|(shell, _)| shell + 1).max().unwrap_or(0);
@@ -109,7 +98,6 @@ fn groups(faces: &[(usize, &[usize])], join: Join) -> Vec<usize> {
     )
 }
 
-/// Splits every shell of `geometry` whose position in `shells` is listed.
 fn split(geometry: &mut Topology, shells: &[usize]) {
     let shells: Vec<ShellId> = shells.iter().map(|shell| id("shell", *shell)).collect();
     ShellArenas {

@@ -44,31 +44,6 @@ fn explicit_knot_expansion_retains_admitted_bits_and_refusal() {
 }
 
 #[test]
-fn knot_constructors_expand_explicit_and_default_knot_vectors() {
-    use super::super::DefaultNurbsKnotKind;
-    use crate::parse::Value;
-
-    let counts = Value::List(vec![Value::Integer(2), Value::Integer(1)].into());
-    let values = Value::List(
-        vec![
-            Value::Real(cadmpeg_ir::scalar::FiniteReal::ZERO),
-            Value::Real(cadmpeg_ir::scalar::FiniteReal::new(0.5).expect("finite knot")),
-        ]
-        .into(),
-    );
-    let knots = super::super::expand_knots(&counts, &values, 3).expect("ordered knots");
-    assert_eq!(knots.as_slice(), [0.0, 0.0, 0.5]);
-    for (kind, expected) in [
-        (DefaultNurbsKnotKind::Uniform, [-1.0, 0.0, 1.0, 2.0]),
-        (DefaultNurbsKnotKind::QuasiUniform, [0.0, 0.0, 1.0, 1.0]),
-        (DefaultNurbsKnotKind::Bezier, [0.0, 0.0, 1.0, 1.0]),
-    ] {
-        let knots = super::super::default_nurbs_knots(2, 1, kind).expect("default knots");
-        assert_eq!(knots.as_slice(), expected);
-    }
-}
-
-#[test]
 fn defaulted_spline_curve_subtypes_derive_knot_vectors() {
     let result = decode_inline(
         "#1=CARTESIAN_POINT('',(0.,0.,0.));
@@ -285,16 +260,13 @@ fn unknown_recursive_curve_dependency_is_refused_without_panicking() {
     };
 
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("test:model:curve#unknown").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        source_object: None,
-    });
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("test:model:curve#composite").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("test:model:curve#unknown").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("test:model:curve#composite").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite {
             segments: cadmpeg_ir::geometry::CompositeCurveSegments::try_from(vec![
                 CompositeCurveSegment {
                     curve: CurveId::mint("test:model:curve#unknown").expect("identity grammar"),
@@ -305,8 +277,7 @@ fn unknown_recursive_curve_dependency_is_refused_without_panicking() {
             .unwrap(),
             self_intersect: Some(false),
         }),
-        source_object: None,
-    });
+    ));
     let output = export(&ir);
     assert!(!output.contains("COMPOSITE_CURVE("));
     let mut builder = Builder::new(

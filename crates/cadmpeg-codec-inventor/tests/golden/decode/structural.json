@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,7 +23,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -69,6 +75,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -76,23 +83,7 @@
       "inventor": {
         "active_carrier": [
           {
-            "carrier_len": null,
-            "carrier_offset": null,
-            "carrier_sha256": null,
-            "delta_state": null,
-            "detail": null,
-            "enabled": null,
-            "family": null,
-            "header_kind": null,
-            "header_state": null,
-            "header_value": null,
-            "history_reference": null,
             "id": "inventor:kernel:active-carrier#root",
-            "record_ordinal": null,
-            "schema": null,
-            "segment_token": null,
-            "segment_version_major": null,
-            "selected_key": null,
             "state": "not_applicable"
           }
         ],
@@ -147,10 +138,6 @@
         "property_sets": [],
         "protein": [
           {
-            "declared_len": null,
-            "detail": null,
-            "directory_id": null,
-            "entry_count": 0,
             "id": "inventor:protein:state#root",
             "state": "absent"
           }
@@ -181,21 +168,8 @@
         "transform_hints": [],
         "ufrx": [
           {
-            "caption": null,
-            "detail": null,
-            "directory_id": null,
-            "embedded_reference_count": 0,
             "id": "inventor:ufrx:state#root",
-            "model_state_count": 0,
-            "occurrence_count": 0,
-            "original_file_name": null,
-            "reference_count": 0,
-            "representation": null,
-            "schema": null,
-            "section_versions": [],
-            "state": "absent",
-            "tail_len": 0,
-            "tail_sha256": null
+            "state": "absent"
           }
         ],
         "ufrx_model_states": [],
@@ -293,6 +267,7 @@
       "pm_dc_parameter_tables": 0,
       "pm_dc_parameters": 0,
       "pm_dc_pattern_features": 0,
+      "pm_dc_sketch_block_definitions": 0,
       "pm_dc_sketch_constraints": 0,
       "pm_dc_sketch_entities": 0,
       "pm_dc_sketches": 0,

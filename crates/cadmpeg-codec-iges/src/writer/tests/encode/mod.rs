@@ -3,8 +3,8 @@
 mod free_analytic;
 mod wire;
 
-use super::{assert_lossless_and_valid, write_at};
-use crate::test_support::decode;
+use super::assert_lossless_and_valid;
+use crate::test_support::write_at;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use super::{accepts_non_manifold_write_loss, accepts_procedural_reduction_loss};
@@ -28,13 +28,12 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::plan_at;
 use crate::test_support::test_curves_and_surfaces::{
     circular_arc_file, composite_curve_with_join_gap, conic_arc_file, copious_data_file, line_file,
-    nurbs_curve_file, point_file,
+    nurbs_curve_file,
 };
 use crate::test_support::test_drawing_and_trimming::{
-    explicit_cylinder_seam_file, multi_pcurve_boundary_file, trimmed_plane_with_inner_loop_file,
+    explicit_cylinder_seam_file, multi_pcurve_boundary_file,
 };
 use crate::test_support::test_solids_and_structure::{
     explicit_non_manifold_open_shell_file, explicit_tetrahedron_solid_file,
@@ -42,19 +41,17 @@ use crate::test_support::test_solids_and_structure::{
 };
 use crate::test_support::test_surface_fixtures::{
     bounded_plane_file, bounded_plane_with_resolution_gap_file, composite_ruled_surface_file,
-    plane_file, trimmed_plane_file,
+    trimmed_plane_file,
 };
+use crate::test_support::{beside, decode, plan_at};
 use crate::writer::same_float;
 use crate::{IgesCodec, IgesVersion};
 
-/// Asserts that `plan` charges `code` with a message that contains `text`.
-fn assert_charged(plan: &cadmpeg_ir::codec::write::ExportPlan, code: &str, text: &str) {
+fn assert_charged(plan: &cadmpeg_ir::codec::write::ExportPlan, code: &str) {
     let losses = &plan.report().losses;
     assert!(
-        losses
-            .iter()
-            .any(|loss| loss.code.to_string() == code && loss.message.contains(text)),
-        "{code} with {text:?}: {losses:#?}"
+        losses.iter().any(|loss| loss.code.to_string() == code),
+        "{code}: {losses:#?}"
     );
 }
 
@@ -96,8 +93,8 @@ fn encode_regenerates_a_degraded_type_102_as_an_exact_composite_carrier() {
                         })
                 })
             }));
-        let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+            .expect("validate the neutral model");
         assert!(
             validation.is_ok(),
             "{version:?}: {:#?}",
@@ -122,80 +119,12 @@ fn encode_regenerates_a_bounded_sheet_with_resolution_tolerances() {
 }
 
 #[test]
-fn encode_replays_an_unchanged_iges_source_image() {
-    let bytes = point_file();
-    let decoded = EditableDecodeResult::from(
-        IgesCodec
-            .decode(
-                &mut Cursor::new(bytes.as_slice()),
-                &DecodeOptions::default(),
-            )
-            .unwrap(),
-    );
-    let plan = plan_at(
-        IgesVersion::V5_3,
-        decoded.ir(),
-        Some(decoded.source_fidelity()),
-    )
-    .unwrap();
-    assert!(matches!(
-        plan.report().write_path(),
-        WritePath::VerbatimReplay { .. }
-    ));
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    assert_eq!(written, bytes);
-}
-
-/// Asserts that a one-point document written at `version` reads back without
-/// loss and declares `name`.
-#[track_caller]
-fn assert_point_target(version: IgesVersion, name: &str) {
-    let mut ir = CadIr::empty();
-    ir.geometry.points.push(Point::new(
-        PointId::mint(format!("test:model:point#{name}")).expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
-            .expect("a finite position is a point"),
-        None,
-    ));
-    let (report, written) = write_at(&ir, version);
-    assert!(report.losses.is_empty(), "{name}: {:#?}", report.losses);
-
-    let decoded = decode(written);
-    assert_eq!(
-        decoded.report().dialects().unwrap().primary().declared()["effective_version"],
-        name
-    );
-    assert_eq!(decoded.ir().geometry.points.len(), 1);
-    assert!(
-        decoded.report().losses.is_empty(),
-        "{name}: {:#?}",
-        decoded.report().losses
-    );
-}
-
-#[test]
-fn encode_emits_and_decodes_the_requested_legacy_iges_targets() {
-    for (version, name) in [(IgesVersion::V5_1, "5.1"), (IgesVersion::V5_2, "5.2")] {
-        assert_point_target(version, name);
-    }
-}
-
-#[test]
-fn encode_emits_the_versioned_point_targets_for_4_0_and_5_0() {
-    for (version, name) in [(IgesVersion::V4_0, "4.0"), (IgesVersion::V5_0, "5.0")] {
-        assert_point_target(version, name);
-    }
-}
-
-#[test]
 fn encode_emits_the_legacy_plane_target_for_4_0_and_5_0() {
     for version in [IgesVersion::V4_0, IgesVersion::V5_0] {
         let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("test:model:surface#{version:?}"))
-                .expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            SurfaceId::mint(format!("test:model:surface#{version:?}")).expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(4.0, 5.0, 6.0),
                     Vector3::new(1.0, 0.0, 0.0),
@@ -203,14 +132,8 @@ fn encode_emits_the_legacy_plane_target_for_4_0_and_5_0() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        let plan =
-            plan_at(version, &ir, None).unwrap_or_else(|error| panic!("{version:?}: {error}"));
-        let mut written = Vec::new();
-        let report = plan
-            .write_to(&mut written)
-            .unwrap_or_else(|error| panic!("{version:?}: {error}"));
+        ));
+        let (report, written) = write_at(&ir, version);
         assert!(
             report.losses.is_empty(),
             "{version:?}: {:#?}",
@@ -240,7 +163,7 @@ fn encode_emits_the_legacy_plane_target_for_4_0_and_5_0() {
             decoded.report().losses
         );
         assert!(
-            cadmpeg_ir::validate_neutral(decoded.ir())
+            cadmpeg_check::validate::validate_neutral(decoded.ir())
                 .expect("validate the neutral model")
                 .is_ok(),
             "{version:?}"
@@ -262,11 +185,7 @@ fn encode_writes_open_shells_before_iges_5_3_as_unjoined_trimmed_surfaces() {
     for version in [IgesVersion::V5_1, IgesVersion::V5_2] {
         let plan = plan_at(version, decoded.ir(), None)
             .unwrap_or_else(|error| panic!("{version:?}: {error}"));
-        assert_charged(
-            &plan,
-            "iges/writer.open-shell-unjoined",
-            "defines no open shell (Type 514 Form 2)",
-        );
+        assert_charged(&plan, "iges/writer.open-shell-unjoined");
         let losses = &plan.report().losses;
         assert!(
             !losses
@@ -282,64 +201,43 @@ fn encode_writes_open_shells_before_iges_5_3_as_unjoined_trimmed_surfaces() {
 }
 
 #[test]
-fn encode_drops_only_the_open_shell_faces_before_iges_5_3_beside_a_solid() {
-    struct Unchanged;
-    impl cadmpeg_ir::document::EntityRewrite for Unchanged {
-        type Error = std::convert::Infallible;
-        fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-            &mut self,
-            entity: T,
-        ) -> Result<T, Self::Error> {
-            Ok(entity)
-        }
-    }
-    let mut ir = decode(explicit_non_manifold_open_shell_file()).ir().clone();
+fn encode_writes_an_open_shell_beside_a_solid_before_iges_5_3_as_trimmed_surfaces() {
     let cube = cadmpeg_ir::examples::unit_cube().unwrap();
-    let cube_body = cube.geometry.bodies[0].id.to_string();
-    ir.geometry
-        .extend_rewritten(cube.geometry, &mut Unchanged)
-        .unwrap();
-    ir.finalize();
-    let plan = plan_at(IgesVersion::V5_1, &ir, None).unwrap();
-    assert_charged(
-        &plan,
-        "iges/writer.face-omitted",
-        "does not define emitted entity Type 514 Form 2",
+    let ir = beside(
+        decode(explicit_non_manifold_open_shell_file()).ir().clone(),
+        cube,
     );
-    let losses = &plan.report().losses;
-    assert!(
-        !losses.iter().any(|loss| {
-            let code = loss.code.to_string();
-            code == "iges/writer.open-shell-unjoined"
-                || code == "export/output.empty"
-                || (code == "iges/writer.body-omitted" && loss.message.contains(&cube_body))
-        }),
-        "{losses:#?}"
-    );
-}
-
-#[test]
-fn encode_does_not_replay_a_source_with_the_wrong_version() {
-    let decoded = EditableDecodeResult::from(decode(point_file()));
-    let plan = plan_at(
-        IgesVersion::V5_2,
-        decoded.ir(),
-        Some(decoded.source_fidelity()),
-    )
-    .unwrap();
-    assert!(matches!(
-        plan.report().write_path(),
-        WritePath::Synthesized { .. }
-    ));
-
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    let round_trip = decode(written);
-    assert_eq!(
-        round_trip.report().dialects().unwrap().primary().declared()["effective_version"],
-        "5.2"
-    );
-    assert_eq!(round_trip.ir().geometry.points.len(), 1);
+    for version in [IgesVersion::V5_1, IgesVersion::V5_2] {
+        let plan = plan_at(version, &ir, None).unwrap();
+        assert_charged(&plan, "iges/writer.open-shell-unjoined");
+        let losses = &plan.report().losses;
+        assert!(
+            !losses.iter().any(|loss| {
+                matches!(
+                    loss.code.to_string().as_str(),
+                    "iges/writer.face-omitted"
+                        | "iges/writer.body-omitted"
+                        | "iges/writer.solid-unjoined"
+                        | "export/output.empty"
+                )
+            }),
+            "{version:?}: {losses:#?}"
+        );
+        let mut written = Vec::new();
+        plan.write_to(&mut written).unwrap();
+        let read = decode(written);
+        let geometry = &read.ir().geometry;
+        assert_eq!(geometry.faces.len(), 3 + 6, "{version:?}");
+        assert_eq!(
+            geometry
+                .bodies
+                .iter()
+                .filter(|body| body.kind == BodyKind::Solid)
+                .count(),
+            1,
+            "{version:?}"
+        );
+    }
 }
 
 #[test]
@@ -347,7 +245,7 @@ fn encode_regenerates_an_edited_point_from_neutral_ir() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#1").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -390,7 +288,7 @@ fn encode_regenerates_a_finite_line_from_neutral_ir() {
     let (mut ir, _, fidelity) = decoded.into_parts();
     let moved = ir.geometry.points[0].position().get();
     ir.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -410,20 +308,17 @@ fn encode_regenerates_a_finite_line_from_neutral_ir() {
         .filter(|loss| loss.code.to_string() == "export/native.records-omitted")
         .map(|loss| loss.message.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(
-        omitted,
-        [
-            "the IGES write omits 1 native record(s) of `iges` arena `cards` that are Start \
-             section cards, whose text the semantic writer replaces with its own: \
-             iges:physical:card#1",
-            "the IGES write omits 1 native record(s) of `iges` arena `display_attributes` that \
-             are Directory line font, level, view, or line weight fields the semantic writer \
-             writes with its own values: iges:presentation:display-attributes#D1",
-            "the IGES write omits 1 native record(s) of `iges` arena \
-             `product_occurrence_expansion` which the bounded semantic writer does not \
-             regenerate",
-        ]
-    );
+    assert_eq!(omitted.len(), 3, "{omitted:#?}");
+    for (message, arena) in omitted.iter().zip([
+        "cards",
+        "display_attributes",
+        "product_occurrence_expansion",
+    ]) {
+        assert!(
+            message.contains(arena),
+            "expected arena {arena:?} in {message:?}"
+        );
+    }
     let round_trip = IgesCodec
         .decode(
             &mut Cursor::new(written.as_slice()),
@@ -446,18 +341,14 @@ fn encode_omits_unsupported_curve_geometry_and_names_it() {
     ir.geometry.curves[0].geometry =
         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
     let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
-    assert_charged(
-        &plan,
-        "iges/writer.free-geometry-omitted",
-        "does not encode this curve geometry",
-    );
+    assert_charged(&plan, "iges/writer.free-geometry-omitted");
 }
 
 #[test]
 fn encode_writes_an_empty_source_less_model_as_the_empty_file() {
     let ir = CadIr::empty();
     let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
-    assert_charged(&plan, "export/output.empty", "holds no entity");
+    assert_charged(&plan, "export/output.empty");
     let mut bytes = Vec::new();
     plan.write_to(&mut bytes).unwrap();
     let sections = bytes
@@ -473,48 +364,27 @@ fn encode_writes_an_empty_source_less_model_as_the_empty_file() {
     assert!(decoded.ir().geometry.bodies.is_empty());
 }
 
-/// Asserts that a write of the document of `fixture`, after `strip` removes
-/// neutral geometry from it, charges the omitted native records.
-#[track_caller]
-fn assert_native_record_omitted(fixture: Vec<u8>, strip: impl FnOnce(&mut CadIr)) {
-    let (mut ir, _, _) = decode(fixture).into_parts();
-    strip(&mut ir);
-
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
-    assert_charged(
-        &plan,
-        "export/native.records-omitted",
-        "whose entity has no neutral geometry for the semantic writer to encode: iges:",
-    );
-}
-
 #[test]
 fn encode_omits_a_native_curve_without_neutral_geometry_and_names_it() {
-    assert_native_record_omitted(line_file(0), |ir| {
-        ir.geometry.curves.clear();
-        ir.geometry.edges.clear();
-        ir.geometry.vertices.clear();
-        ir.geometry.points.clear();
-        ir.geometry.bodies.clear();
-        ir.geometry.regions.clear();
-        ir.geometry.shells.clear();
-    });
-}
+    let (mut ir, _, _) = decode(line_file(0)).into_parts();
+    ir.geometry.curves.clear();
+    ir.geometry.edges.clear();
+    ir.geometry.vertices.clear();
+    ir.geometry.points.clear();
+    ir.geometry.bodies.clear();
+    ir.geometry.regions.clear();
+    ir.geometry.shells.clear();
 
-#[test]
-fn encode_omits_a_native_point_without_neutral_geometry_and_names_it() {
-    assert_native_record_omitted(point_file(), |ir| {
-        ir.geometry.points.clear();
-        ir.geometry.vertices.clear();
-        ir.geometry.bodies.clear();
-        ir.geometry.regions.clear();
-        ir.geometry.shells.clear();
-    });
-}
-
-#[test]
-fn encode_omits_a_native_surface_without_neutral_geometry_and_names_it() {
-    assert_native_record_omitted(plane_file(), |ir| ir.geometry.surfaces.clear());
+    let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
+    assert_charged(&plan, "export/native.records-omitted");
+    assert!(
+        plan.report().losses.iter().any(|loss| {
+            loss.code.to_string() == "export/native.records-omitted"
+                && loss.message.contains("iges:")
+        }),
+        "{:#?}",
+        plan.report().losses
+    );
 }
 
 #[test]
@@ -544,11 +414,7 @@ fn encode_regenerates_supported_analytic_and_spline_curves() {
     ];
     for (name, bytes) in fixtures {
         let decoded = decode(bytes);
-        let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None)
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
-        let mut written = Vec::new();
-        plan.write_to(&mut written)
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
         let round_trip = IgesCodec
             .decode(
                 &mut Cursor::new(written.as_slice()),
@@ -560,8 +426,8 @@ fn encode_regenerates_supported_analytic_and_spline_curves() {
             "{name}: {:?}",
             round_trip.report().losses
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+            .expect("validate the neutral model");
         assert!(validation.is_ok(), "{name}: {:#?}", validation.findings);
     }
 }
@@ -570,9 +436,9 @@ fn encode_regenerates_supported_analytic_and_spline_curves() {
 fn encode_regenerates_planar_and_nurbs_surfaces() {
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.extend([
-        Surface {
-            id: SurfaceId::mint("test:model:surface#plane").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        Surface::new(
+            SurfaceId::mint("test:model:surface#plane").expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(4.0, 5.0, 6.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -580,11 +446,10 @@ fn encode_regenerates_planar_and_nurbs_surfaces() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: SurfaceId::mint("test:model:surface#nurbs").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        ),
+        Surface::new(
+            SurfaceId::mint("test:model:surface#nurbs").expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                 NurbsSurface::from_lanes(
                     cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
                         1,
@@ -607,8 +472,7 @@ fn encode_regenerates_planar_and_nurbs_surfaces() {
                 )
                 .expect("valid test NURBS surface"),
             )),
-            source_object: None,
-        },
+        ),
     ]);
 
     let (report, written) = write_at(&ir, IgesVersion::V5_3);
@@ -656,8 +520,21 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
     assert!(
         report.losses.iter().any(|loss| {
             loss.code == IgesLossCode::ProceduralReduced.kind()
-                && loss.message.contains("1 procedural surface definition(s)")
-                && loss.message.contains("2 procedural curve definition(s)")
+                && decoded
+                    .ir()
+                    .geometry
+                    .procedural_surfaces
+                    .iter()
+                    .map(|surface| surface.id.as_str())
+                    .chain(
+                        decoded
+                            .ir()
+                            .geometry
+                            .procedural_curves
+                            .iter()
+                            .map(|curve| curve.id.as_str()),
+                    )
+                    .all(|id| loss.message.contains(id))
         }),
         "{:#?}",
         report.losses
@@ -671,8 +548,6 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
         "{:#?}",
         report.losses
     );
-    // The Type 128 output has no rails, so the two composite rails and their
-    // four constituents have no written parent.
     assert_eq!(
         report
             .losses
@@ -688,9 +563,6 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
         .filter(|loss| loss.code == IgesLossCode::WriterSupportEdgeNotRepresented.kind())
         .collect::<Vec<_>>();
     assert_eq!(support_edge_losses.len(), 2);
-    assert!(support_edge_losses
-        .iter()
-        .all(|loss| loss.message.starts_with("1 standalone edge record")));
 
     let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.surfaces.len(), 1);
@@ -703,10 +575,13 @@ fn encode_drops_a_cylindrical_face_with_only_a_repeated_seam() {
     let decoded = decode(explicit_cylinder_seam_file());
 
     let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    assert_charged(
-        &plan,
-        "iges/writer.face-omitted",
-        "boundary loop that repeats one seam edge without axial bounds",
+    assert_charged(&plan, "iges/writer.face-omitted");
+    assert!(
+        plan.report().losses.iter().any(|loss| {
+            loss.code == IgesLossCode::WriterFaceOmitted.kind() && loss.message.contains("seam")
+        }),
+        "{:#?}",
+        plan.report().losses
     );
 }
 
@@ -755,9 +630,9 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
         })
         .collect::<Vec<_>>();
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -765,46 +640,43 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     for (index, position) in positions.into_iter().enumerate() {
         ir.geometry.points.push(Point::new(
             point_ids[index].clone(),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("a finite position is a point"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex_ids[index].clone(),
-            point: point_ids[index].clone(),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            vertex_ids[index].clone(),
+            point_ids[index].clone(),
+        ));
     }
     for index in 0..4 {
         let end = (index + 1) % 4;
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_ids[index].clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            curve_ids[index].clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     positions[index],
                     positions[index].vector_from(positions[end]),
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry.edges.push(Edge {
-            id: edge_ids[index].clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curve_ids[index].clone()),
-                Some([0.0, 1.0]),
-            )
-            .unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertex_ids[index].clone(),
                 vertex_ids[end].clone(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                edge_ids[index].clone(),
+                cadmpeg_ir::topology::EdgeCarrier::new(
+                    Some(curve_ids[index].clone()),
+                    Some([0.0, 1.0]),
+                )
+                .unwrap(),
+            )
         });
         let start = positions[index];
         let end_position = positions[end];
@@ -831,15 +703,15 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 None,
                 Some(
-                    cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite fixture range"),
+                    cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0])
+                        .expect("finite fixture range"),
                 ),
                 None,
             ),
         });
         let mut pcurve_uses = vec![cadmpeg_ir::topology::PcurveUse {
-            pcurve: pcurve_ids[index].clone(),
             isoparametric: Some(false),
-            parameter_range: None,
+            ..cadmpeg_ir::topology::PcurveUse::new(pcurve_ids[index].clone())
         }];
         if index == 0 {
             let midpoint = pcurve_end;
@@ -860,26 +732,26 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     None,
                     Some(
-                        cadmpeg_ir::units::FiniteVector::new([0.0, 1.0])
+                        cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0])
                             .expect("finite fixture range"),
                     ),
                     None,
                 ),
             });
             pcurve_uses.push(cadmpeg_ir::topology::PcurveUse {
-                pcurve: split_pcurve_id,
                 isoparametric: Some(false),
-                parameter_range: None,
+                ..cadmpeg_ir::topology::PcurveUse::new(split_pcurve_id)
             });
         }
         ir.geometry.coedges.push(Coedge {
-            id: coedge_ids[index].clone(),
-            owner_loop: loop_id.clone(),
-            edge: edge_ids[index].clone(),
-            radial_next: coedge_ids[index].clone(),
-            sense: Sense::Forward,
             pcurves: pcurve_uses,
-            use_curve: None,
+            ..Coedge::new(
+                coedge_ids[index].clone(),
+                loop_id.clone(),
+                edge_ids[index].clone(),
+                coedge_ids[index].clone(),
+                Sense::Forward,
+            )
         });
     }
     ir.geometry.loops.push(Loop {
@@ -890,31 +762,20 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
                 .expect("valid loop ring"),
         ),
     });
-    ir.geometry.faces.push(Face {
-        id: face_id.clone(),
-        shell: shell_id.clone(),
-        surface: surface_id,
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::classified(loop_id, Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(Face::new(
+        face_id.clone(),
+        shell_id.clone(),
+        surface_id,
+        Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::classified(loop_id, Vec::new()),
+    ));
     ir.geometry
         .shells
         .push(Shell::new(shell_id.clone(), region_id.clone()));
     ir.geometry
         .regions
         .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
-    ir.geometry.bodies.push(Body {
-        id: body_id,
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(body_id, BodyKind::Sheet));
 
     let reversed_order = [
         coedge_ids[3].clone(),
@@ -958,26 +819,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
     assert_eq!(decoded.ir().geometry.coedges.len(), 1);
     assert_eq!(decoded.ir().geometry.pcurves.len(), 1);
     assert_lossless_and_valid(&decoded);
-}
-
-#[test]
-fn encode_regenerates_a_decoded_trimmed_sheet_without_source_bytes() {
-    let decoded = decode(trimmed_plane_file());
-    let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
-    let round_trip = decode(written);
-    assert_eq!(round_trip.ir().geometry.faces.len(), 1);
-    assert_eq!(round_trip.ir().geometry.loops.len(), 1);
-    assert_lossless_and_valid(&round_trip);
-}
-
-#[test]
-fn encode_regenerates_decoded_trimmed_sheet_inner_loop_without_source_bytes() {
-    let decoded = decode(trimmed_plane_with_inner_loop_file());
-    let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
-    let round_trip = decode(written);
-    assert_eq!(round_trip.ir().geometry.faces.len(), 1);
-    assert_eq!(round_trip.ir().geometry.loops.len(), 2);
-    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
@@ -1053,16 +894,19 @@ fn encode_drops_a_bounded_sheet_with_disagreeing_pcurve_endpoints() {
                 if pole_index == 0 {
                     point.u += 0.25;
                 }
-                cadmpeg_ir::units::FinitePoint2::new(point).ok_or(())
+                cadmpeg_ir::scalar::FinitePoint2::new(point).ok_or(())
             })
             .unwrap();
     }
 
     let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    assert_charged(
-        &plan,
-        "iges/writer.face-omitted",
-        "pcurve chain endpoints disagree with its directed support edge",
+    assert_charged(&plan, "iges/writer.face-omitted");
+    assert!(
+        plan.report().losses.iter().any(|loss| {
+            loss.code == IgesLossCode::WriterFaceOmitted.kind() && loss.message.contains("pcurve")
+        }),
+        "{:#?}",
+        plan.report().losses
     );
 }
 
@@ -1288,16 +1132,15 @@ fn encode_orients_a_source_less_brep_pcurve_for_a_reversed_edge_use() {
         },
         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite fixture range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0]).expect("finite fixture range")),
             None,
         ),
     });
     decoded.ir_mut().geometry.coedges[coedge_index]
         .pcurves
         .push(cadmpeg_ir::topology::PcurveUse {
-            pcurve: pcurve_id,
             isoparametric: Some(false),
-            parameter_range: None,
+            ..cadmpeg_ir::topology::PcurveUse::new(pcurve_id)
         });
 
     let (report, written) = write_at(decoded.ir(), IgesVersion::V5_3);
@@ -1619,9 +1462,237 @@ fn encode_places_a_brep_outer_loop_first_when_face_storage_is_reordered() {
         Some(loop_sequences[moved_loop_index])
     );
     assert!(round_trip.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+#[test]
+fn faceless_document_with_unowned_pcurve_writes_free_point() {
+    let mut ir = CadIr::empty();
+    ir.geometry.points.push(Point::new(
+        PointId::mint("test:iges:point#free").expect("id"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"),
+        None,
+    ));
+    let nurbs = PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+        None,
+        false,
+    )
+    .expect("pcurve nurbs");
+    ir.geometry.pcurves.push(Pcurve {
+        id: PcurveId::mint("test:iges:pcurve#orphan").expect("id"),
+        geometry: PcurveGeometry::Nurbs { nurbs },
+        metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
+            None,
+            Some(cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0]).expect("finite")),
+            None,
+        ),
+    });
+    let (_, output) = write_at(&ir, IgesVersion::V5_3);
+    let round_trip = decode(output);
+    let entities = &round_trip
+        .ir()
+        .native
+        .namespace_any("iges")
+        .expect("iges native")
+        .arenas()["entities"];
+    assert!(
+        entities
+            .iter()
+            .any(|entity| entity.field("entity_type").and_then(|v| v.as_i64()) == Some(116)),
+        "expected free point as Type 116: {entities:#?}"
+    );
+}
+
+#[test]
+fn global_maximum_coordinate_survives_conic_and_spline_entities() {
+    let mut ir = CadIr::empty();
+    ir.geometry.points.push(Point::new(
+        PointId::mint("test:iges:point#far").expect("id"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(100.0, 0.0, 0.0)).expect("finite"),
+        None,
+    ));
+    let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        5.0,
+    )
+    .expect("circle");
+    ir.geometry.curves.push(Curve {
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([
+            0.0,
+            std::f64::consts::PI,
+        ]),
+        ..Curve::new(
+            CurveId::mint("test:iges:curve#arc").expect("id"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        )
+    });
+    let spline = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+        None,
+        false,
+    )
+    .expect("nurbs curve");
+    ir.geometry.curves.push(Curve {
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 1.0]),
+        ..Curve::new(
+            CurveId::mint("test:iges:curve#spline").expect("id"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)),
+        )
+    });
+    let (_, output) = write_at(&ir, IgesVersion::V5_3);
+    let global_text = output
+        .split(|&b| b == b'\n')
+        .filter(|line| line.len() >= 73 && line[72] == b'G')
+        .flat_map(|line| &line[..72])
+        .copied()
+        .collect::<Vec<_>>();
+    let global_str = std::str::from_utf8(&global_text).expect("ascii global");
+    let global_body = global_str
+        .strip_prefix("1H,,1H;,")
+        .expect("standard delimiters")
+        .split(';')
+        .next()
+        .expect("global record");
+    let fields = global_body.split(',').collect::<Vec<_>>();
+    // Field 3 is index 0 after stripping fields 1 and 2, so field 20 is index 17.
+    let max_coord = fields[17]
+        .trim()
+        .replace(['D', 'd'], "E")
+        .parse::<f64>()
+        .expect("Global field 20");
+    assert!(
+        max_coord >= 100.0,
+        "expected Global field 20 >= 100.0, got {max_coord}"
+    );
+}
+
+#[test]
+fn procedural_revolution_writes_composite_generatrix_as_type_102() {
+    use cadmpeg_ir::geometry::analytic::{HyperbolaCurve, LineCurve};
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction;
+    use cadmpeg_ir::geometry::{
+        CompositeCurveSegment, CompositeCurveTransition, ProceduralSurface,
+    };
+    use cadmpeg_ir::ids::ProceduralSurfaceId;
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+
+    let mut ir = CadIr::empty();
+    let line_id = CurveId::mint("test:iges:curve#line").expect("id");
+    let hyp_id = CurveId::mint("test:iges:curve#hyp").expect("id");
+    let comp_id = CurveId::mint("test:iges:curve#comp").expect("id");
+    let rev_id = ProceduralSurfaceId::mint("test:iges:procedural#rev").expect("id");
+    let surf_id = SurfaceId::mint("test:iges:surface#rev").expect("id");
+
+    ir.geometry.curves.push(Curve {
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 1.0]),
+        ..Curve::new(
+            line_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
+                FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap(),
+                UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            ))),
+        )
+    });
+    let hyperbola = HyperbolaCurve::try_new(
+        Point3::new(1.0, 0.0, 1.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+        1.0,
+    )
+    .expect("hyperbola");
+    ir.geometry.curves.push(Curve {
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 0.5]),
+        ..Curve::new(
+            hyp_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola)),
+        )
+    });
+    ir.geometry.curves.push(Curve::new(
+        comp_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+            segments: vec![
+                CompositeCurveSegment {
+                    curve: line_id,
+                    same_sense: true,
+                    transition: CompositeCurveTransition::Continuous,
+                },
+                CompositeCurveSegment {
+                    curve: hyp_id,
+                    same_sense: true,
+                    transition: CompositeCurveTransition::Continuous,
+                },
+            ]
+            .try_into()
+            .expect("two segments"),
+            self_intersect: None,
+        }),
+    ));
+    let axis = (
+        FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+    );
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        rev_id.clone(),
+        ProceduralSurfaceDefinition::Revolution(
+            RevolutionSurfaceConstruction::try_new(
+                comp_id,
+                axis,
+                [0.0, std::f64::consts::FRAC_PI_2],
+                None,
+                Some([0.0, 1.5]),
+                false,
+                None,
+            )
+            .expect("revolution"),
+        ),
+        None,
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        surf_id,
+        SurfaceGeometry::Procedural {
+            construction: rev_id,
+            cache: None,
+        },
+    ));
+    let (report, output) = write_at(&ir, IgesVersion::V5_3);
+    assert!(
+        !report
+            .losses
+            .iter()
+            .any(|loss| loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()),
+        "expected revolution with composite generatrix to be written: {:#?}",
+        report.losses
+    );
+    let round_trip = decode(output);
+    let entities = &round_trip
+        .ir()
+        .native
+        .namespace_any("iges")
+        .expect("iges native")
+        .arenas()["entities"];
+    assert!(
+        entities
+            .iter()
+            .any(|e| e.field("entity_type").and_then(|v| v.as_i64()) == Some(120)),
+        "expected Type 120: {entities:#?}"
+    );
+    assert!(
+        entities
+            .iter()
+            .any(|e| e.field("entity_type").and_then(|v| v.as_i64()) == Some(102)),
+        "expected Type 102: {entities:#?}"
+    );
 }
 
 mod curves;

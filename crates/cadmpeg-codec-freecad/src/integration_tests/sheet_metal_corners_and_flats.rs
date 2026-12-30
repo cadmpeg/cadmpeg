@@ -3,20 +3,22 @@
 //! 2 mm plate with walls on its edges at x = 100 and y = 60.
 
 use std::io::Cursor;
-use std::path::Path;
 
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, SheetMetal, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::{
+    CornerRelief, CornerReliefCentre, SheetMetal, SheetMetalKind,
+};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, Picks, SetSelection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::recipe;
 use crate::test_support::test_archive::rewrite_entry;
 use crate::FcstdCodec;
 
@@ -26,7 +28,6 @@ const NATIVE_FLAT: &str = "feature.sheet-metal-flat-pattern-not-transferred";
 
 struct Decoded {
     ir: CadIr,
-    /// The code and the message of each loss.
     losses: Vec<(String, String)>,
 }
 
@@ -63,15 +64,6 @@ impl Decoded {
     }
 }
 
-fn recipe(file: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/freecad_fcstd/fixtures/recipes")
-        .join(format!("{file}.FCStd"));
-    std::fs::read(path).expect("CC0 recipe")
-}
-
-/// The recipe `file` with the value of property `name` changed from `from` to
-/// `to`, and its shapes as they are.
 fn with_value(file: &str, name: &str, from: &str, to: &str) -> Vec<u8> {
     rewrite_entry(&recipe(file), "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
@@ -108,7 +100,6 @@ fn is_relief(kind: &SheetMetalKind) -> bool {
     matches!(kind, SheetMetalKind::CornerRelief { .. })
 }
 
-/// Whether `selection` names one entity of a stored state.
 fn is_one_resolved(selection: &SetSelection) -> bool {
     let Picks::Named(picked) = &selection.picks else {
         return false;
@@ -127,9 +118,15 @@ fn a_corner_relief_states_the_outline_that_its_stored_shape_has() {
         let decoded = decode(file);
         assert!(decoded.messages(NATIVE_RELIEF).is_empty(), "{file}");
         let (_, sheet) = decoded.sheet_metal(is_relief);
-        let SheetMetalKind::CornerRelief { corners, relief } = &sheet.kind else {
+        let SheetMetalKind::CornerRelief {
+            corners,
+            relief,
+            centre,
+        } = &sheet.kind
+        else {
             panic!("{file}")
         };
+        assert_eq!(*centre, CornerReliefCentre::BendCentreLines, "{file}");
         let stated = match relief {
             CornerRelief::Round {
                 diameter: Some(Dimension::Literal(diameter)),
@@ -202,8 +199,6 @@ fn an_object_whose_shape_does_not_agree_stays_native_in_its_body() {
     }
 }
 
-/// The recipe `file` with a pocket after its flat pattern, which the pocket
-/// names in the property `base`.
 fn with_pocket_on_flat(file: &str, base: &str) -> Vec<u8> {
     rewrite_entry(&recipe(file), "Document.xml", |data| {
         let mut text = std::str::from_utf8(data)
@@ -237,7 +232,6 @@ fn with_pocket_on_flat(file: &str, base: &str) -> Vec<u8> {
             assert_eq!(text.matches(from).count(), 1, "{from}");
             text = text.replace(from, &to);
         }
-        // The dependency records precede the objects and have their order.
         let first = text.find("<Object type=").expect("Object");
         text.insert_str(
             first,
@@ -281,6 +275,36 @@ fn a_flat_pattern_that_a_later_feature_builds_on_stays_in_its_body() {
         };
         assert!(position("CornerRelief") < position("FlatPattern"), "{base}");
         assert!(position("FlatPattern") < position("Pocket"), "{base}");
+    }
+}
+
+#[test]
+fn driven_zero_corner_relief_offset_reports_operand_not_transferred() {
+    for offset in ["XOffset", "YOffset"] {
+        let bytes = rewrite_entry(&recipe("1.1.4-S05a"), "Document.xml", |data| {
+            let text = std::str::from_utf8(data).expect("UTF-8");
+            let marker = r#"<Object name="CornerRelief""#;
+            let (before, rest) = text.split_once(marker).expect("CornerRelief object");
+            let (body, after) = rest.split_once("</Object>").expect("end CornerRelief");
+            let (prop_start, prop_rest) = body
+                .split_once(r#"<ExpressionEngine count="0">"#)
+                .expect("empty ExpressionEngine on CornerRelief");
+            let (_, prop_end) = prop_rest
+                .split_once("</ExpressionEngine>")
+                .expect("end ExpressionEngine");
+            let driven = format!(
+                r#"<ExpressionEngine count="1"><Expression path="{offset}" expression="Size - Size"/></ExpressionEngine>"#
+            );
+            format!("{before}{marker}{prop_start}{driven}{prop_end}</Object>{after}").into_bytes()
+        });
+        let decoded = decode_bytes(bytes);
+        let messages = decoded.messages("feature.operand-not-transferred");
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.contains("expression of the relief offset")),
+            "driven zero {offset} must report expression of the relief offset; messages={messages:?}"
+        );
     }
 }
 
@@ -363,4 +387,53 @@ fn the_sketch_of_a_hole_is_before_the_hole() {
             .unwrap_or_else(|| panic!("{object}: {members:?}"))
     };
     assert!(position("Sketch001") < position("Hole"));
+}
+
+const CHAINS: &[u8] =
+    include_bytes!("../../../../corpus/freecad_fcstd/fixtures/sheet-chains.FCStd");
+
+fn flat_patterns(decoded: &Decoded) -> Vec<&str> {
+    let mut names = decoded
+        .ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                &feature.definition.operation,
+                FeatureOperation::SheetMetal(sheet)
+                    if matches!(sheet.kind, SheetMetalKind::FlatPattern { fixed: Some(_) })
+            )
+        })
+        .filter_map(|feature| feature.id.as_str().rsplit('#').next())
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    names
+}
+
+#[test]
+fn a_strip_with_two_bends_in_a_row_states_its_flat_pattern() {
+    let decoded = decode_bytes(CHAINS.to_vec());
+    assert_eq!(decoded.messages(NATIVE_FLAT), Vec::<&str>::new());
+    assert_eq!(flat_patterns(&decoded), ["BackFlat", "OnFlat"]);
+}
+
+#[test]
+fn a_flat_pattern_that_is_wrong_beyond_the_second_bend_stays_native() {
+    let bytes = rewrite_entry(CHAINS, "BackFlat.Shape.brp", |data| {
+        let text = std::str::from_utf8(data).expect("shape text");
+        assert_eq!(text.matches("85.906194188").count(), 10);
+        text.replace("85.906194188", "84.906194188").into_bytes()
+    });
+    let decoded = decode_bytes(bytes);
+    let messages = decoded.messages(NATIVE_FLAT);
+    let [message] = messages.as_slice() else {
+        panic!("{messages:?}")
+    };
+    assert!(
+        message.contains("BackFlat")
+            && message.contains("its stored shape does not agree with its properties"),
+        "{message}"
+    );
+    assert_eq!(flat_patterns(&decoded), ["OnFlat"]);
 }

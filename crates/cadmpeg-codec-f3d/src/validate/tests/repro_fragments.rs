@@ -14,7 +14,7 @@ fn repro_fragment_skips_external_body_keys_and_checks_local_binding_frames() {
         "body":"f3d:brep:entity#1"
     }))
     .unwrap();
-    let mut native = crate::native::F3dNative::default();
+    let mut native = cadmpeg_f3d_native::native::F3dNative::default();
     native.design_body_bindings.push(binding);
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::service();
@@ -66,8 +66,9 @@ fn repro_fragment_native_reader_skips_refused_rows_and_keeps_admitted_records() 
         cadmpeg_core::json!({"id":"f3d:design:design-record-header#1", "byte_offset":1, "class_tag":"257", "record_index":1}),
         cadmpeg_core::json!({"id":"f3d:design:design-record-header#2"}),
     ]).unwrap();
-    assert!(crate::native::F3dNative::load_inner(&ctx, &namespace).is_err());
-    let (native, skipped) = crate::native::F3dNative::load_fragment(&ctx, &namespace).unwrap();
+    assert!(cadmpeg_f3d_native::native::F3dNative::load_inner(&ctx, &namespace).is_err());
+    let (native, skipped) =
+        cadmpeg_f3d_native::native::F3dNative::load_fragment(&ctx, &namespace).unwrap();
     assert_eq!(native.design_record_headers.len(), 1);
     assert_eq!(native.design_record_headers[0].record_index, 1);
     assert_eq!(skipped.len(), 1);

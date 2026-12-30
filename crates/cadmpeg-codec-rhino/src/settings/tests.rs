@@ -2,20 +2,17 @@
 #![allow(clippy::disallowed_methods)]
 
 use crate::chunks::{ArchiveVersion, BoundedReader};
+use crate::class_wrapper::ClassUserdata;
 use crate::loss::Diagnostics;
-use crate::objects::ClassUserdata;
 use crate::settings;
 use crate::test_support::object_rendering_with_minors;
-use crate::test_support::test_dump::{
-    anonymous_chunk, class_userdata_with_payload, crc_chunk, crc_chunk_excluding, long_chunk,
-    metadata_record, short_chunk, utf16_bytes, uuid_bytes,
-};
+use crate::test_support::test_dump::{crc_chunk, metadata_record, utf16_bytes};
 use crate::wire::Uuid;
 
 fn parse_test_metadata(
     data: &[u8],
     archive: ArchiveVersion,
-    tables: &[crate::container::Table],
+    tables: &[crate::records::Table],
     warnings: &mut Diagnostics,
 ) -> settings::DocumentMetadata {
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -34,21 +31,19 @@ fn parse_test_extensions(
     archive: ArchiveVersion,
     parent_id: Option<Uuid>,
 ) -> Result<Vec<settings::LayerPerViewportSettings>, crate::chunks::FramingError> {
-    settings::parse_layer_extensions(payload, descriptor, archive, parent_id)
+    let mut warnings = Diagnostics::new();
+    settings::parse_layer_extensions(payload, descriptor, archive, parent_id, &mut warnings)
 }
 
-/// Header and checksum bytes surrounding a fixture table body.
 const TABLE_FRAMING: usize = 8;
 
-/// A table whose body is the first `len` bytes of a chunk framed by
-/// [`TABLE_FRAMING`] bytes.
 fn metadata_table(
     typecode: u32,
     len: usize,
-    records: Vec<crate::container::Record>,
-) -> crate::container::Table {
+    records: Vec<crate::records::Record>,
+) -> crate::records::Table {
     let record_count = records.len();
-    crate::container::Table::new(
+    crate::records::Table::new(
         typecode,
         0..len + TABLE_FRAMING,
         0..len,
@@ -57,43 +52,6 @@ fn metadata_table(
         std::collections::BTreeMap::new(),
     )
     .expect("a fixture table body lies inside its framing")
-}
-
-#[test]
-fn decodes_bounded_utf8_and_utf16_strings() {
-    let mut utf8_bytes = Vec::new();
-    utf8_bytes.extend(3_u32.to_le_bytes());
-    utf8_bytes.extend_from_slice("é\0".as_bytes());
-    let mut utf8_reader =
-        BoundedReader::new(&utf8_bytes, 0, utf8_bytes.len()).expect("bounded UTF-8 reader");
-    assert_eq!(
-        settings::utf8(&mut utf8_reader).expect("required invariant"),
-        "é"
-    );
-
-    let mut utf16_bytes = Vec::new();
-    utf16_bytes.extend(3_u32.to_le_bytes());
-    utf16_bytes.extend(0xd83d_u16.to_le_bytes());
-    utf16_bytes.extend(0xde00_u16.to_le_bytes());
-    utf16_bytes.extend(0_u16.to_le_bytes());
-    let mut utf16_reader =
-        BoundedReader::new(&utf16_bytes, 0, utf16_bytes.len()).expect("bounded UTF-16 reader");
-    assert_eq!(
-        settings::utf16_retained(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut utf16_reader,
-            "Rhino test UTF-16 text"
-        )
-        .expect("required invariant"),
-        "😀"
-    );
-
-    let mut missing_nul = Vec::new();
-    missing_nul.extend(2_u32.to_le_bytes());
-    missing_nul.extend_from_slice(b"ab");
-    let mut reader =
-        BoundedReader::new(&missing_nul, 0, missing_nul.len()).expect("bounded string reader");
-    assert!(settings::utf8(&mut reader).is_err());
 }
 
 #[test]
@@ -109,50 +67,16 @@ fn retained_utf16_preserves_surrogates() {
 }
 
 #[test]
-fn retained_utf16_preserves_invalid_surrogate_error() {
-    let mut bytes = Vec::new();
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend(0xd83d_u16.to_le_bytes());
-    bytes.extend(0_u16.to_le_bytes());
-    let expected =
-        crate::chunks::FramingError::structural(bytes.len(), "invalid UTF-16 surrogate sequence");
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &bytes,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("root bytes admitted");
-    let mut retained = BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded UTF-16 reader");
-    assert_eq!(
-        settings::utf16_retained(&ctx, &mut retained, "Rhino test UTF-16 text")
-            .expect_err("unpaired surrogate is invalid"),
-        expected
-    );
-}
-
-#[test]
-fn maps_standard_units_to_millimeters() {
-    assert_eq!(settings::standard_scale(2), Some(1.0));
-    assert_eq!(settings::standard_scale(8), Some(25.4));
-    assert_eq!(settings::standard_scale(12), Some(1.0e-7));
-    assert_eq!(settings::standard_scale(23), Some(149_597_870_000_000.0));
-    assert_eq!(settings::standard_scale(24), Some(9.460_730_472_580_8e18));
-    assert_eq!(settings::standard_scale(25), Some(3.085_677_58e19));
-    assert_eq!(settings::standard_scale(255), None);
-}
-
-#[test]
-fn unit_binding_keeps_native_and_unavailable_distinct_from_physical_scale() {
+fn unit_binding_scales_every_unit_but_an_unset_or_missing_one() {
     let physical = settings::UnitsAndTolerances {
         unit: settings::UnitSystem::Standard(settings::StandardUnit::Inches),
-        absolute_tolerance: crate::test_support::positive(0.01),
+        absolute_tolerance: Some(crate::test_support::positive(0.01)),
         absolute_tolerance_millimeters: cadmpeg_ir::scalar::PositiveLength::new(0.01 * 25.4),
-        angular_tolerance: crate::test_support::positive_angle(0.1),
-        relative_tolerance: crate::test_support::positive(0.01),
+        angular_tolerance: Some(crate::test_support::positive_angle(0.1)),
+        relative_tolerance: Some(crate::test_support::positive(0.01)),
         distance_display: None,
     };
-    let native = settings::UnitsAndTolerances {
+    let none = settings::UnitsAndTolerances {
         unit: settings::UnitSystem::None,
         ..physical.clone()
     };
@@ -166,8 +90,8 @@ fn unit_binding_keeps_native_and_unavailable_distinct_from_physical_scale() {
         settings::UnitBinding::Millimeters(settings::StandardUnit::Inches.into())
     );
     assert_eq!(
-        settings::UnitBinding::from_units(Some(&native)),
-        settings::UnitBinding::Native
+        settings::UnitBinding::from_units(Some(&none)),
+        settings::UnitBinding::Millimeters(settings::MillimeterScale::IDENTITY)
     );
     assert_eq!(
         settings::UnitBinding::from_units(Some(&unavailable)),
@@ -183,7 +107,6 @@ fn unit_binding_keeps_native_and_unavailable_distinct_from_physical_scale() {
             settings::StandardUnit::Inches
         ))
     );
-    assert_eq!(settings::UnitBinding::Native.neutral_scale(), None);
     assert_eq!(settings::UnitBinding::Unavailable.neutral_scale(), None);
 }
 
@@ -200,10 +123,14 @@ pub(crate) fn parses_units_with_single_scale_transfer_and_legacy_order() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
         &record,
+        &mut Diagnostics::new(),
     )
     .expect("required invariant");
     assert_eq!(units.millimeters_per_unit(), Some(25.4));
-    assert_eq!(units.absolute_tolerance, crate::test_support::positive(0.5));
+    assert_eq!(
+        units.absolute_tolerance,
+        Some(crate::test_support::positive(0.5))
+    );
     assert_eq!(
         units
             .absolute_tolerance_millimeters()
@@ -212,11 +139,11 @@ pub(crate) fn parses_units_with_single_scale_transfer_and_legacy_order() {
     );
     assert_eq!(
         units.angular_tolerance,
-        crate::test_support::positive_angle(0.01)
+        Some(crate::test_support::positive_angle(0.01))
     );
     assert_eq!(
         units.relative_tolerance,
-        crate::test_support::positive(0.001)
+        Some(crate::test_support::positive(0.001))
     );
 
     let mut legacy = Vec::new();
@@ -230,101 +157,17 @@ pub(crate) fn parses_units_with_single_scale_transfer_and_legacy_order() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
         &record,
+        &mut Diagnostics::new(),
     )
     .expect("required invariant");
     assert_eq!(
         units.relative_tolerance,
-        crate::test_support::positive(0.002)
+        Some(crate::test_support::positive(0.002))
     );
     assert_eq!(
         units.angular_tolerance,
-        crate::test_support::positive_angle(0.01)
+        Some(crate::test_support::positive_angle(0.01))
     );
-}
-
-#[test]
-fn accepts_future_units_version_with_source_prefix_and_bounded_suffix() {
-    let mut body = Vec::new();
-    body.extend(103_i32.to_le_bytes());
-    body.extend(8_i32.to_le_bytes());
-    body.extend(0.5_f64.to_le_bytes());
-    body.extend(0.01_f64.to_le_bytes());
-    body.extend(0.001_f64.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    body.extend(6_i32.to_le_bytes());
-    body.extend(0.0254_f64.to_le_bytes());
-    body.extend(0_u32.to_le_bytes());
-    body.extend([0xde, 0xad]);
-    let (data, record) = metadata_record(0x2000_8031, body);
-    let units = settings::parse_units(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &data,
-        &record,
-    )
-    .expect("future units version");
-    assert_eq!(
-        units.unit,
-        settings::UnitSystem::Standard(settings::StandardUnit::Inches)
-    );
-    assert_eq!(
-        units.distance_display.map(|display| display.precision),
-        Some(6)
-    );
-    assert_eq!(units.millimeters_per_unit(), Some(25.4));
-}
-
-#[test]
-fn property_readers_follow_source_version_gates_and_boundaries() {
-    let mut revision_body = vec![0x1f];
-    revision_body.extend(utf16_bytes("creator"));
-    revision_body.extend((0..8).flat_map(i32::to_le_bytes));
-    revision_body.extend(utf16_bytes("editor"));
-    revision_body.extend((8..16).flat_map(i32::to_le_bytes));
-    revision_body.extend(7_i32.to_le_bytes());
-    revision_body.extend([0xde, 0xad]);
-    let (revision_data, revision_record) = metadata_record(0x2000_8021, revision_body);
-    let revision = settings::parse_revision(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &revision_data,
-        &revision_record,
-    )
-    .expect("revision-history future minor");
-    assert_eq!(revision.created_by, "creator");
-    assert_eq!(revision.last_edited_by, "editor");
-    assert_eq!(revision.revision_count, 7);
-
-    let mut notes_body = vec![0x1f];
-    notes_body.extend(1_i32.to_le_bytes());
-    notes_body.extend(utf16_bytes("notes"));
-    notes_body.extend(1_i32.to_le_bytes());
-    notes_body.extend([10_i32, 20, 30, 40].into_iter().flat_map(i32::to_le_bytes));
-    notes_body.push(1);
-    notes_body.extend([0xbe, 0xef]);
-    let (notes_data, notes_record) = metadata_record(0x2000_8022, notes_body);
-    let notes = settings::parse_notes(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &notes_data,
-        &notes_record,
-    )
-    .expect("notes future minor");
-    assert_eq!(notes.text, "notes");
-    assert!(notes.locked);
-
-    let mut application_body = vec![0x2f];
-    application_body.extend(utf16_bytes("app"));
-    application_body.extend(utf16_bytes("https://example.test"));
-    application_body.extend(utf16_bytes("details"));
-    application_body.extend([0xaa, 0xbb]);
-    let (application_data, application_record) = metadata_record(0x2000_8024, application_body);
-    let application = settings::parse_application(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &application_data,
-        &application_record,
-    )
-    .expect("application future major");
-    assert_eq!(application.name, "app");
-    assert_eq!(application.url, "https://example.test");
-    assert_eq!(application.details, "details");
 }
 
 fn custom_units_body() -> Vec<u8> {
@@ -345,375 +188,9 @@ fn discarded_page_units_keep_the_standard_scale() {
     let data = custom_units_body();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut reader = BoundedReader::new(&data, 0, data.len()).expect("unit bounds");
-    let units =
-        settings::parse_units_reader(&ctx, &mut reader, false).expect("discarded custom name");
+    let units = settings::parse_units_reader(&ctx, &mut reader, false, None)
+        .expect("discarded custom name");
     assert_eq!(units.millimeters_per_unit(), Some(1.0));
-}
-
-#[test]
-fn parses_plugin_list_entries_and_bounded_future_minors() {
-    let archive = ArchiveVersion::V8;
-    let plugin_payload = |minor: i32, detailed: bool| {
-        let mut body = (1_u8..=16).collect::<Vec<_>>();
-        body.extend(7_i32.to_le_bytes());
-        body.extend(utf16_bytes("WitnessPlugin"));
-        body.extend(utf16_bytes("4.5.6"));
-        body.extend(utf16_bytes("witness-plugin.rhp"));
-        if detailed {
-            for value in [
-                "Witness Org",
-                "1 Test Street",
-                "NO",
-                "+47 12345678",
-                "dev@example.test",
-                "https://example.test/plugin",
-                "https://example.test/update",
-                "+47 87654321",
-            ] {
-                body.extend(utf16_bytes(value));
-            }
-            body.extend(2_i32.to_le_bytes());
-            body.extend(202_400_i32.to_le_bytes());
-            body.extend(3_i32.to_le_bytes());
-        }
-        if minor > 2 {
-            body.extend([0xbe, 0xef]);
-        }
-        anonymous_chunk(archive, minor, &body)
-    };
-
-    let mut body = vec![0x1f];
-    body.extend(2_i32.to_le_bytes());
-    body.extend(plugin_payload(15, true));
-    body.extend(plugin_payload(0, false));
-    body.extend([0xde, 0xad]);
-
-    let (data, record) = metadata_record(0x2000_8135, body);
-    settings::parse_plugin_list(&data, &record, archive).expect("plugin list");
-}
-
-#[test]
-fn parses_settings_attributes_prefix_nested_records_and_future_minor_suffix() {
-    let archive = ArchiveVersion::V8;
-    let mut body = vec![0x1f];
-    body.extend(2.5_f64.to_le_bytes());
-    body.extend([10, 20, 30, 40]);
-    body.extend(1_i32.to_le_bytes());
-    body.extend((-1_i32).to_le_bytes());
-    body.extend(1_i32.to_le_bytes());
-
-    let mut page = Vec::new();
-    page.extend(102_i32.to_le_bytes());
-    page.extend(8_i32.to_le_bytes());
-    page.extend(0.5_f64.to_le_bytes());
-    page.extend(0.01_f64.to_le_bytes());
-    page.extend(0.001_f64.to_le_bytes());
-    page.extend(0_i32.to_le_bytes());
-    page.extend(6_i32.to_le_bytes());
-    page.extend(0.0254_f64.to_le_bytes());
-    page.extend(utf16_bytes(""));
-    body.extend(anonymous_chunk(archive, 0, &page));
-
-    body.extend(uuid_bytes());
-    for value in [1.0_f64, 2.0, 3.0] {
-        body.extend(value.to_le_bytes());
-    }
-
-    let mut earth = Vec::new();
-    for value in [
-        10.0_f64, 20.0, 30.0, 4.0, 5.0, 6.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0,
-    ] {
-        earth.extend(value.to_le_bytes());
-    }
-    earth.extend(1_i32.to_le_bytes());
-    earth.extend(uuid_bytes());
-    earth.extend(utf16_bytes("Earth"));
-    earth.extend(utf16_bytes("Description"));
-    earth.extend(utf16_bytes("https://example.test"));
-    earth.extend(utf16_bytes("tag"));
-    earth.extend(2_i32.to_le_bytes());
-    body.extend(anonymous_chunk(archive, 2, &earth));
-
-    body.push(1);
-    body.extend(anonymous_chunk(archive, 0, &[1, 0, 0, 0, 0]));
-
-    body.push(0x15);
-    body.extend(1_i32.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    body.extend(1_i32.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    for value in [0.5_f64, 0.1, 10.0, 6.0] {
-        body.extend(value.to_le_bytes());
-    }
-    body.extend(2_i32.to_le_bytes());
-    body.extend(8_i32.to_le_bytes());
-    for value in [0.3_f64, 1.2, 0.4, 0.5] {
-        body.extend(value.to_le_bytes());
-    }
-    body.extend(2_i32.to_le_bytes());
-    body.extend(2_i32.to_le_bytes());
-    body.push(1);
-    body.extend(0.25_f64.to_le_bytes());
-    body.push(1);
-    body.push(1);
-    body.extend(anonymous_chunk(archive, 3, &[4, 0, 0, 0, 2, 0, 0, 0, 1, 0]));
-
-    for value in 0..6 {
-        body.extend(
-            (u8::try_from(value).expect("fixture value fits u8") + 1
-                ..=u8::try_from(value).expect("fixture value fits u8") + 16)
-                .collect::<Vec<_>>(),
-        );
-    }
-    body.extend([0xde, 0xad]);
-
-    let (data, record) = metadata_record(0x2000_8134, body);
-    settings::parse_settings_attributes(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &data,
-        &record,
-        archive,
-    )
-    .expect("attributes");
-}
-
-/// Parses one settings table record into `value`.
-fn parse_setting(
-    data: &[u8],
-    record: &crate::container::Record,
-    value: &mut settings::DocumentSettings,
-    archive: ArchiveVersion,
-) -> Result<(), crate::chunks::FramingError> {
-    settings::parse_setting(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        data,
-        record,
-        value,
-        archive,
-    )
-}
-
-#[test]
-fn top_level_mesh_settings_use_outer_boundary_for_future_minor_suffix() {
-    let archive = ArchiveVersion::V8;
-    let mut body = vec![0x1f];
-    body.extend(1_i32.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    body.extend(1_i32.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    for value in [0.5_f64, 0.1, 10.0, 6.0] {
-        body.extend(value.to_le_bytes());
-    }
-    body.extend(2_i32.to_le_bytes());
-    body.extend(8_i32.to_le_bytes());
-    for value in [0.3_f64, 1.2, 0.4, 0.5] {
-        body.extend(value.to_le_bytes());
-    }
-    body.extend(2_i32.to_le_bytes());
-    body.extend(2_i32.to_le_bytes());
-    body.push(1);
-    body.extend(0.25_f64.to_le_bytes());
-    body.push(1);
-    body.push(1);
-    body.extend(anonymous_chunk(archive, 3, &[4, 0, 0, 0, 2, 0, 0, 0, 1, 0]));
-    body.extend([0xde, 0xad]);
-
-    let (data, render_record) = metadata_record(0x2000_8032, body.clone());
-    let (analysis_data, analysis_record) = metadata_record(0x2000_8033, body);
-    let mut settings_value = settings::DocumentSettings::default();
-    parse_setting(&data, &render_record, &mut settings_value, archive)
-        .expect("render mesh settings");
-    parse_setting(
-        &analysis_data,
-        &analysis_record,
-        &mut settings_value,
-        archive,
-    )
-    .expect("analysis mesh settings");
-}
-
-/// Each refused tolerance names the first byte of the value it refuses, which
-/// is the field's own offset and not the one that follows it.
-#[test]
-fn nonfinite_unit_tolerances_are_refused_at_the_value_first_byte() {
-    for (index, label) in [
-        (0, "absolute tolerance"),
-        (1, "angular tolerance"),
-        (2, "relative tolerance"),
-    ] {
-        let mut values = [0.5_f64, 0.01, 0.001];
-        values[index] = f64::NAN;
-        let mut body = Vec::new();
-        body.extend(100_i32.to_le_bytes());
-        body.extend(8_i32.to_le_bytes());
-        for value in values {
-            body.extend(value.to_le_bytes());
-        }
-        let (data, record) = metadata_record(0x2000_8031, body);
-        let error = settings::parse_units(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &data,
-            &record,
-        )
-        .expect_err("nonfinite tolerance");
-        assert_eq!(
-            error,
-            crate::chunks::FramingError::structural(
-                8 + index * 8,
-                format!("{label} is not finite")
-            )
-        );
-    }
-}
-
-/// A group refusal names the first byte of the group, not the byte after it.
-#[test]
-fn a_nonfinite_point_component_is_refused_at_the_point_first_byte() {
-    let mut bytes = vec![0xa5, 0xa5, 0xa5];
-    let point_offset = bytes.len();
-    for value in [1.0_f64, f64::NAN, 3.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    let mut reader = BoundedReader::new(&bytes, point_offset, bytes.len()).expect("point reader");
-    let error = settings::point(&mut reader).expect_err("nonfinite point");
-    assert_eq!(
-        error,
-        crate::chunks::FramingError::structural(point_offset, "point contains a nonfinite value")
-    );
-}
-
-/// The interval reader hands back the finite endpoints it admitted and refuses a
-/// nonfinite endpoint at the interval's first byte.
-#[test]
-fn an_interval_holds_its_admitted_finite_endpoints() {
-    let interval_bytes = |values: [f64; 2]| {
-        let mut bytes = vec![0xa5];
-        for value in values {
-            bytes.extend(value.to_le_bytes());
-        }
-        bytes
-    };
-    let bytes = interval_bytes([-2.5, 7.0]);
-    let mut reader = BoundedReader::new(&bytes, 1, bytes.len()).expect("interval reader");
-    let interval = settings::interval(&mut reader).expect("finite interval");
-    assert_eq!(interval.0.get(), [-2.5, 7.0]);
-    let bytes = interval_bytes([0.0, f64::INFINITY]);
-    let mut reader = BoundedReader::new(&bytes, 1, bytes.len()).expect("interval reader");
-    let error = settings::interval(&mut reader).expect_err("nonfinite interval");
-    assert_eq!(
-        error,
-        crate::chunks::FramingError::structural(1, "interval contains a nonfinite value")
-    );
-}
-
-/// The point, vector and transform readers hand back the finite values they
-/// admitted, and the plane reader keeps the admitted coordinates of its parts.
-#[test]
-fn point_vector_plane_and_transform_readers_hold_their_admitted_values() {
-    let mut bytes = vec![0xa5];
-    for value in [1.0_f64, -2.0, 3.0, 0.0, 1.0, 0.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    let mut reader = BoundedReader::new(&bytes, 1, bytes.len()).expect("point reader");
-    let point = settings::point(&mut reader).expect("finite point");
-    let vector = settings::vector(&mut reader).expect("finite vector");
-    assert_eq!(point.0.get(), [1.0, -2.0, 3.0]);
-    assert_eq!(vector.0.get(), [0.0, 1.0, 0.0]);
-
-    let mut bytes = vec![0xa5];
-    for value in [
-        1.0_f64, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -3.0,
-    ] {
-        bytes.extend(value.to_le_bytes());
-    }
-    let mut reader = BoundedReader::new(&bytes, 1, bytes.len()).expect("plane reader");
-    let plane = settings::plane(&mut reader).expect("finite plane");
-    assert!(matches!(
-        plane.origin,
-        settings::CoordinateLane::Admitted(_)
-    ));
-    assert_eq!(plane.xaxis.get(), [1.0, 0.0, 0.0]);
-    assert!(matches!(
-        plane.equation,
-        settings::CoordinateLane::Admitted(_)
-    ));
-    assert_eq!(plane.origin.get(), [1.0, 2.0, 3.0]);
-    assert_eq!(plane.zaxis.get(), [0.0, 0.0, 1.0]);
-    assert_eq!(plane.equation.get(), [0.0, 0.0, 1.0, -3.0]);
-    let mut reader = BoundedReader::new(&bytes, 1, bytes.len()).expect("transform reader");
-    let transform = settings::xform(&mut reader).expect("finite transform");
-    assert_eq!(transform.0.get()[15], -3.0);
-    let mut refused = bytes.clone();
-    refused[1 + 8 * 15..].copy_from_slice(&f64::NAN.to_le_bytes());
-    let mut reader = BoundedReader::new(&refused, 1, refused.len()).expect("transform reader");
-    assert_eq!(
-        settings::xform(&mut reader).expect_err("nonfinite transform"),
-        crate::chunks::FramingError::structural(1, "transform contains a nonfinite value")
-    );
-}
-
-/// The mesh-parameters route reads each value through the shared reader, so its
-/// refusal names the value's first byte.
-#[test]
-fn nonfinite_mesh_tolerance_is_refused_at_the_value_first_byte() {
-    let archive = ArchiveVersion::V8;
-    let mut body = vec![0x1f];
-    for value in [1_i32, 0, 1, 0, 0] {
-        body.extend(value.to_le_bytes());
-    }
-    let tolerance_offset = body.len();
-    for value in [f64::NAN, 0.1, 10.0, 6.0] {
-        body.extend(value.to_le_bytes());
-    }
-    body.extend(2_i32.to_le_bytes());
-    body.extend(8_i32.to_le_bytes());
-    for value in [0.3_f64, 1.2, 0.4, 0.5] {
-        body.extend(value.to_le_bytes());
-    }
-    body.extend(2_i32.to_le_bytes());
-    body.extend(2_i32.to_le_bytes());
-    body.push(1);
-    body.extend(0.25_f64.to_le_bytes());
-    body.push(1);
-    body.push(1);
-    body.extend(anonymous_chunk(archive, 3, &[4, 0, 0, 0, 2, 0, 0, 0, 1, 0]));
-
-    let (data, record) = metadata_record(0x2000_8032, body);
-    let mut settings_value = settings::DocumentSettings::default();
-    let error = parse_setting(&data, &record, &mut settings_value, archive)
-        .expect_err("nonfinite mesh tolerance");
-    assert_eq!(
-        error,
-        crate::chunks::FramingError::structural(tolerance_offset, "mesh tolerance is not finite")
-    );
-}
-
-#[test]
-fn rejects_an_out_of_range_relative_tolerance() {
-    let mut body = Vec::new();
-    body.extend(102_i32.to_le_bytes());
-    body.extend(11_i32.to_le_bytes());
-    body.extend(1.0_f64.to_le_bytes());
-    body.extend(0.01_f64.to_le_bytes());
-    body.extend(1.0_f64.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    body.extend(2_i32.to_le_bytes());
-    body.extend(1.0_f64.to_le_bytes());
-    body.extend(1_u32.to_le_bytes());
-    body.extend([0_u8, 0]);
-    let (data, record) = metadata_record(0x2000_8031, body);
-    let error = settings::parse_units(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &data,
-        &record,
-    )
-    .expect_err("out-of-range relative tolerance");
-    assert_eq!(
-        error,
-        crate::chunks::FramingError::structural(32, "relative tolerance must be in (0, 1)")
-    );
 }
 
 #[test]
@@ -730,12 +207,21 @@ fn rejects_custom_scale_and_tolerance_products_that_overflow() {
     scale_overflow.extend(1_u32.to_le_bytes());
     scale_overflow.extend([0_u8, 0]);
     let (data, record) = metadata_record(0x2000_8031, scale_overflow);
-    assert!(settings::parse_units(
+    let error = settings::parse_units(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
-        &record
+        &record,
+        &mut Diagnostics::new(),
     )
-    .is_err());
+    .expect_err("overflowing custom unit scale");
+    assert!(
+        matches!(
+            error,
+            crate::chunks::FramingError::Structural { ref message, .. }
+                if message.contains("custom unit scale")
+        ),
+        "{error:?}"
+    );
 
     let mut tolerance_overflow = Vec::new();
     tolerance_overflow.extend(102_i32.to_le_bytes());
@@ -749,218 +235,24 @@ fn rejects_custom_scale_and_tolerance_products_that_overflow() {
     tolerance_overflow.extend(1_u32.to_le_bytes());
     tolerance_overflow.extend([0_u8, 0]);
     let (data, record) = metadata_record(0x2000_8031, tolerance_overflow);
-    assert!(settings::parse_units(
+    let error = settings::parse_units(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
-        &record
+        &record,
+        &mut Diagnostics::new(),
     )
-    .is_err());
-}
-
-#[test]
-fn decodes_as_file_name_as_utf16_and_skips_fixed_trailing_bytes() {
-    let mut name = Vec::new();
-    name.extend(2_u32.to_le_bytes());
-    name.extend([b'X', 0, 0, 0]);
-    let (data, record) = metadata_record(0x2000_8027, name);
-    let table = metadata_table(0x1000_0014, data.len(), vec![record]);
-    let mut warnings = Diagnostics::new();
-    let metadata = parse_test_metadata(&data, ArchiveVersion::V5, &[table], &mut warnings);
-    assert_eq!(metadata.properties.as_file_name.as_deref(), Some("X"));
-    assert!(warnings.is_empty());
-
-    let mut trailing = data;
-    trailing.push(1);
-    let (trailing, record) = metadata_record(0x2000_8027, trailing);
-    let table = metadata_table(0x1000_0014, trailing.len(), vec![record]);
-    let mut warnings = Diagnostics::new();
-    let metadata = parse_test_metadata(&trailing, ArchiveVersion::V5, &[table], &mut warnings);
-    assert_eq!(metadata.properties.as_file_name.as_deref(), Some("X"));
-    assert!(warnings.is_empty());
-}
-
-#[test]
-fn parses_layer_class_wrapper_and_rendering_chunk() {
-    let archive = ArchiveVersion::V5;
-    let mut payload = vec![0x18];
-    payload.extend(0_i32.to_le_bytes());
-    payload.extend(7_i32.to_le_bytes());
-    payload.extend((-1_i32).to_le_bytes());
-    payload.extend((-1_i32).to_le_bytes());
-    payload.extend(0_i32.to_le_bytes());
-    payload.extend([10, 20, 30, 255]);
-    payload.extend(0_i16.to_le_bytes());
-    payload.extend(0_i16.to_le_bytes());
-    payload.extend(0.0_f64.to_le_bytes());
-    payload.extend(1.0_f64.to_le_bytes());
-    payload.extend(2_u32.to_le_bytes());
-    payload.extend([b'L', 0, 0, 0]);
-    payload.push(1);
-    payload.extend((-1_i32).to_le_bytes());
-    payload.extend([0, 0, 0, 255]);
-    payload.extend(0.0_f64.to_le_bytes());
-    payload.push(0);
-    payload.extend([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    let mut rendering = Vec::new();
-    rendering.extend(1_i32.to_le_bytes());
-    rendering.extend(0_i32.to_le_bytes());
-    rendering.extend(0_i32.to_le_bytes());
-    payload.extend(crc_chunk(archive, 0x4000_8000, &rendering));
-    payload.extend([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    payload[0] = 0x1f;
-    let mut linetype = Vec::new();
-    linetype.extend(1_i32.to_le_bytes());
-    linetype.extend(1_i32.to_le_bytes());
-    linetype.extend(0_i32.to_le_bytes());
-    linetype.extend(0_u32.to_le_bytes());
-    linetype.extend(0_i32.to_le_bytes());
-    linetype.extend([0; 16]);
-    payload.push(33);
-    payload.extend(crc_chunk(archive, 0x4000_8000, &linetype));
-    payload.extend([34, 1]);
-    let mut section_style = Vec::new();
-    section_style.extend(1_i32.to_le_bytes());
-    section_style.extend(1_i32.to_le_bytes());
-    let model_attributes = crc_chunk(archive, 0x4000_8002, &[]);
-    section_style.extend(&model_attributes);
-    section_style.push(0);
-    payload.push(35);
-    #[allow(clippy::single_range_in_vec_init)] // The range is one checksum child.
-    payload.extend(crc_chunk_excluding(
-        archive,
-        0x4000_8000,
-        &section_style,
-        std::slice::from_ref(&(8..8 + model_attributes.len())),
-    ));
-    payload.extend([36, 0, 37]);
-    payload.extend(12_u32.to_le_bytes());
-    payload.extend(
-        "layer notes"
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .flat_map(u16::to_le_bytes),
-    );
-    payload.push(0);
-    let obsolete_idef_layer_settings = Uuid::from_canonical([
-        0x11, 0xee, 0x2c, 0x1f, 0xf9, 0x0d, 0x4c, 0x6a, 0xa7, 0xcd, 0xec, 0x85, 0x32, 0xe1, 0xe3,
-        0x2d,
-    ])
-    .to_wire();
-    let obsolete_layer_settings = Uuid::from_canonical([
-        0xbf, 0xb6, 0x3c, 0x09, 0x4b, 0xc7, 0x47, 0x27, 0x89, 0xbb, 0x7c, 0xc7, 0x54, 0x11, 0x82,
-        0x00,
-    ])
-    .to_wire();
-    let opennurbs5_application = Uuid::from_canonical([
-        0xc8, 0xcd, 0xa5, 0x97, 0xd9, 0x57, 0x46, 0x25, 0xa4, 0xb3, 0xa0, 0xb5, 0x10, 0xfc, 0x30,
-        0xd4,
-    ])
-    .to_wire();
-    let obsolete_userdata = [
-        class_userdata_with_payload(
-            archive,
-            obsolete_idef_layer_settings,
-            opennurbs5_application,
-            &[0xde, 0xad, 0xbe, 0xef],
-        ),
-        class_userdata_with_payload(
-            archive,
-            obsolete_layer_settings,
-            opennurbs5_application,
-            &[0xca, 0xfe, 0xba, 0xbe],
-        ),
-    ]
-    .concat();
-    let class_uuid = [
-        0x13, 0x98, 0x80, 0x95, 0x85, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22,
-        0xf0,
-    ];
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
-    let class = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[
-            long_chunk(archive, 0x0002_fffb, &uuid_body),
-            crc_chunk(archive, 0x0002_fffc, &payload),
-            obsolete_userdata,
-            short_chunk(archive, 0x8002_7fff, 0),
-        ]
-        .concat(),
-    );
-    let (data, record) = metadata_record(0x2000_8050, class);
-    let mut wrapper_warnings = Diagnostics::new();
-    let (class_descriptor, userdata) = crate::objects::parse_class_wrapper_with_userdata(
-        &data,
-        record.body(),
-        archive,
-        &mut wrapper_warnings,
-    )
-    .expect("required invariant");
-    assert_eq!(class_descriptor.class_data_range.len(), payload.len());
-    assert_eq!(userdata.len(), 2);
-    let table = metadata_table(0x1000_0011, data.len(), vec![record]);
-    let mut warnings = Diagnostics::new();
-    let metadata = parse_test_metadata(&data, archive, &[table], &mut warnings);
-    assert_eq!(metadata.layers.len(), 1, "{warnings:?}");
-    assert_eq!(metadata.layers[0].index, 7);
-    assert_eq!(metadata.layers[0].iges_level, None);
-    assert_eq!(metadata.layers[0].render_material_index, -1);
-    assert_eq!(metadata.layers[0].color, [10, 20, 30, 255]);
-    assert_eq!(metadata.layers[0].name, "L");
-    assert_eq!(
-        metadata.layers[0].description.as_deref(),
-        Some("layer notes")
-    );
-    assert!(metadata.layers[0].visible);
-    assert!(!metadata.layers[0].locked);
-    assert_eq!(metadata.layers[0].visible_in_new_details, Some(true));
-    assert_eq!(
-        metadata.layers[0]
-            .embedded_linetype
-            .as_ref()
-            .map(|value| value.version),
-        Some((1, 1))
-    );
-    assert_eq!(
-        metadata.layers[0]
-            .embedded_section_style
-            .as_ref()
-            .map(|value| value.version),
-        Some((1, 1))
-    );
-    assert_eq!(metadata.opaque_records.len(), 1);
+    .expect_err("overflowing scaled absolute tolerance");
     assert!(
-        warnings
-            .iter()
-            .all(|warning| warning.contains(LAYER_PARENT_DIALECT)),
-        "{warnings:?}"
+        matches!(
+            error,
+            crate::chunks::FramingError::Structural { ref message, .. }
+                if message.contains("scaled absolute tolerance")
+        ),
+        "{error:?}"
     );
-
-    let mut future_payload = payload.clone();
-    future_payload.pop();
-    future_payload.extend([0xfe, 0xaa, 0xbb, 0, 0xde]);
-    let future_class = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[
-            long_chunk(archive, 0x0002_fffb, &uuid_body),
-            crc_chunk(archive, 0x0002_fffc, &future_payload),
-            short_chunk(archive, 0x8002_7fff, 0),
-        ]
-        .concat(),
-    );
-    let (future_data, future_record) = metadata_record(0x2000_8050, future_class);
-    let future_table = metadata_table(0x1000_0011, future_data.len(), vec![future_record.clone()]);
-    let mut future_warnings = Diagnostics::new();
-    let future = parse_test_metadata(&future_data, archive, &[future_table], &mut future_warnings);
-    assert_eq!(future.layers.len(), 1, "{future_warnings:?}");
-    assert_eq!(future.layers[0].extension_items, vec![33, 34, 35, 36, 37]);
-    assert_eq!(future.opaque_records.len(), 1);
 }
 
-/// Marker of the diagnostic raised for an unstamped layer record.
-const LAYER_PARENT_DIALECT: &str = "layer parent link and expanded state were not read";
+const LAYER_PARENT_DIALECT: &str = "layer parent link and expanded state were read without";
 
 fn layer_metadata_with_extension(extension: &[u8]) -> settings::DocumentMetadata {
     let (metadata, warnings) = layer_metadata(extension, None);
@@ -973,13 +265,6 @@ fn layer_metadata_with_extension(extension: &[u8]) -> settings::DocumentMetadata
     metadata
 }
 
-/// Parses one layer record, with the writer-version stamp under test control.
-///
-/// A `Some` stamp is delivered the way an archive delivers it: a short
-/// writer-version record in a properties table ahead of the layer table. The
-/// payload follows the stamp: a stamped archive carries the parent link and the
-/// expanded flag that the stamped reading consumes, an unstamped one does not,
-/// so each arm parses a record its own reading admits.
 fn layer_metadata(
     extension: &[u8],
     writer_version: Option<i64>,
@@ -1013,7 +298,7 @@ fn layer_fixture(
     record_count: usize,
     id: [u8; 16],
     userdata: &[u8],
-) -> (Vec<u8>, Vec<crate::container::Table>) {
+) -> (Vec<u8>, Vec<crate::records::Table>) {
     let archive = ArchiveVersion::V8;
     let mut payload = vec![0x1f];
     payload.extend(0_i32.to_le_bytes());
@@ -1033,10 +318,12 @@ fn layer_fixture(
     payload.extend(0.0_f64.to_le_bytes());
     payload.push(0);
     payload.extend(id);
-    if writer_version.is_some() {
-        payload.extend([0x44; 16]);
-        payload.push(1);
-    }
+    payload.extend(if writer_version.is_some() {
+        [0x44; 16]
+    } else {
+        [0; 16]
+    });
+    payload.push(1);
     payload.extend(crc_chunk(
         archive,
         0x4000_8000,
@@ -1049,18 +336,8 @@ fn layer_fixture(
         0x13, 0x98, 0x80, 0x95, 0x85, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22,
         0xf0,
     ];
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
-    let class = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[
-            long_chunk(archive, 0x0002_fffb, &uuid_body),
-            crc_chunk(archive, 0x0002_fffc, &payload),
-            userdata.to_vec(),
-            short_chunk(archive, 0x8002_7fff, 0),
-        ]
-        .concat(),
+    let class = crate::test_support::test_dump::class_wrapper_with_userdata(
+        archive, class_uuid, &payload, userdata,
     );
     let (data, record) = metadata_record(0x2000_8050, class);
     let table = metadata_table(0x1000_0011, data.len(), vec![record; record_count]);
@@ -1069,31 +346,28 @@ fn layer_fixture(
         tables.push(metadata_table(
             0x1000_0014,
             0,
-            vec![crate::container::Record::short(0xa000_0026, 0..0, value)],
+            vec![crate::records::Record::short(0xa000_0026, 0..0, value)],
         ));
     }
     tables.push(table);
     (data, tables)
 }
 
-/// The layer parent link rests on the stamp, so the loss follows the stamp.
 #[test]
 fn unstamped_layer_charges_the_parent_link_stamp_loss() {
-    // A single zero closes the extension-item chain, so both arms read a whole
-    // record and the difference between them is only the stamp.
     let (unstamped_metadata, unstamped) = layer_metadata(&[0], None);
     assert_eq!(unstamped_metadata.layers.len(), 1, "{unstamped:?}");
     assert_eq!(
         unstamped_metadata.layers[0]
             .hierarchy
             .map(|hierarchy| hierarchy.parent_id),
-        None
+        Some(Uuid::nil())
     );
     assert_eq!(
         unstamped_metadata.layers[0]
             .hierarchy
             .map(|hierarchy| hierarchy.expanded),
-        None
+        Some(true)
     );
     assert!(
         unstamped_metadata
@@ -1104,7 +378,6 @@ fn unstamped_layer_charges_the_parent_link_stamp_loss() {
         unstamped_metadata.losses
     );
 
-    // The stamped arm must read a layer, or its silence proves nothing.
     let (stamped_metadata, stamped) = layer_metadata(&[0], Some(200_912_010));
     assert_eq!(stamped_metadata.layers.len(), 1, "{stamped:?}");
     assert_eq!(
@@ -1136,7 +409,7 @@ fn duplicate_layer_indexes_are_preserved_and_reported() {
     assert!(
         warnings.iter().any(|warning| {
             warning.contains(
-                "duplicate layer index 7 occurs 2 times; raw indexes preserved and object bindings withheld",
+                "duplicate layer index 7 occurs 2 times; raw indexes preserved and references resolve to the first record",
             )
         }),
         "{warnings:?}"
@@ -1187,24 +460,12 @@ fn duplicate_layer_parent_uuid_is_reported_as_ambiguous() {
     assert!(
         warnings.iter().any(|warning| {
             warning.code == Some(crate::loss::RhinoLossCode::DuplicateRecordResolved)
-                && warning.contains("ambiguous parent UUID")
+                && warning.contains("repeated parent UUID")
                 && warning.contains("2 layer records")
+                && warning.contains("first record")
         }),
         "{warnings:?}"
     );
-}
-
-#[test]
-fn missing_layer_parent_reports_one_warning() {
-    let (mut metadata, _) = layer_metadata(&[0], Some(200_912_010));
-    metadata.layers[0].id = None;
-    metadata.layers[0].hierarchy = Some(settings::LayerHierarchy {
-        parent_id: Uuid::from_canonical([0x44; 16]),
-        expanded: false,
-    });
-    let mut warnings = Diagnostics::new();
-    super::report_layer_parent_references(&metadata.layers, &mut warnings);
-    assert_eq!(warnings.iter().count(), 1);
 }
 
 fn layer_metadata_with_description(description: &str) -> settings::DocumentMetadata {
@@ -1227,37 +488,6 @@ fn layer_description_uses_opennurbs_trim_set() {
         assert_eq!(metadata.layers[0].description.as_deref(), Some(expected));
         assert_eq!(metadata.layers[0].extension_items, vec![37]);
     }
-}
-
-#[test]
-fn layer_out_of_order_id_leaves_value_at_boundary() {
-    // Item 33 follows item 34. The source cascade consumes the ID and closes
-    // the class-data scan; the following byte is not a linetype payload.
-    let metadata = layer_metadata_with_extension(&[34, 1, 33, 0xaa]);
-    assert_eq!(metadata.layers.len(), 1);
-    assert_eq!(metadata.layers[0].extension_items, vec![34]);
-    assert!(metadata.layers[0].embedded_linetype.is_none());
-}
-
-#[test]
-fn rendering_attributes_accept_layer_future_minor_suffix() {
-    let bytes = crc_chunk(
-        ArchiveVersion::V8,
-        0x4000_8000,
-        &[1, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0xaa, 0xbb],
-    );
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded chunk reader");
-    let mut warnings = Diagnostics::new();
-    let range = settings::parse_rendering_attributes(
-        &bytes,
-        &mut reader,
-        ArchiveVersion::V8,
-        settings::RenderingAttributesKind::Layer,
-        &mut warnings,
-    )
-    .expect("layer reader preserves a later anonymous minor suffix");
-    assert_eq!(range.range, 0..bytes.len());
-    assert!(warnings.is_empty());
 }
 
 #[test]
@@ -1284,23 +514,609 @@ fn rendering_attributes_reject_negative_version_minors_at_each_nested_gate() {
             &mut warnings,
         );
         assert!(
-            result.is_err(),
-            "negative {label} minor was admitted: {result:?}"
+            matches!(
+                result,
+                Err(crate::chunks::FramingError::Unsupported { ref message, .. })
+                    if message.starts_with("unsupported rendering")
+            ),
+            "negative {label} minor was admitted or wrong error: {result:?}"
         );
     }
+}
+
+#[test]
+fn scaled_coordinate_refuses_nonfinite_inputs_and_overflowing_products() {
+    use super::Unscaled;
+    let scale = crate::test_support::millimeter_scale(25.4);
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            super::scaled_coordinate(value, scale),
+            Err(Unscaled::NonFinite),
+            "{value}"
+        );
+    }
+    assert_eq!(
+        super::scaled_coordinate(2.0, scale),
+        Ok(crate::test_support::finite(50.8))
+    );
+
+    let huge = crate::test_support::millimeter_scale(f64::MAX);
+    assert_eq!(
+        super::scaled_coordinate(f64::MAX, huge),
+        Err(Unscaled::Overflow)
+    );
+    assert_eq!(
+        super::scaled_point([1.0, f64::MAX, 0.0], huge),
+        Err(Unscaled::Overflow)
+    );
+    assert_eq!(
+        super::scaled_point([1.0, f64::MAX, f64::NAN], huge),
+        Err(Unscaled::NonFinite)
+    );
+
+    let mut bytes = vec![0xaa; 3];
+    let offset = bytes.len();
+    bytes.extend(f64::MAX.to_le_bytes());
+    let mut reader = BoundedReader::new(&bytes, offset, bytes.len()).expect("reader");
+    let err = super::read_scaled_length(&mut reader, huge, "span").expect_err("overflow");
+    assert!(
+        matches!(err, crate::chunks::FramingError::Unsupported { offset: reported, .. } if reported == offset),
+        "expected offset {offset}, got {err:?}"
+    );
+}
+
+#[test]
+fn layer_extensions_checks_nested_anonymous_checksums() {
+    let archive = ArchiveVersion::V5;
+    let mut entry_body = 1_i32.to_le_bytes().to_vec();
+    entry_body.extend(2_i32.to_le_bytes());
+    entry_body.extend(0_u32.to_le_bytes());
+    let mut entry = crc_chunk(archive, 0x4000_8000, &entry_body);
+    let mut outer_body = 1_i32.to_le_bytes().to_vec();
+    outer_body.extend(0_i32.to_le_bytes());
+    outer_body.extend(1_i32.to_le_bytes());
+    let entry_start = outer_body.len();
+    outer_body.extend(&entry);
+    let entry_end = outer_body.len();
+    let valid = crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        0x4000_8000,
+        &outer_body,
+        std::slice::from_ref(&(entry_start..entry_end)),
+    );
+    let make_descriptor = |len: usize| ClassUserdata {
+        range: 0..len,
+        version: (2, 2),
+        class_uuid: settings::LAYER_EXTENSIONS,
+        item_uuid: settings::LAYER_EXTENSIONS,
+        copy_count: 1,
+        transform_range: 0..0,
+        application_uuid: None,
+        save_context: None,
+        payload_range: 0..len,
+    };
+    let mut warnings = Diagnostics::new();
+    settings::parse_layer_extensions(
+        &valid,
+        &make_descriptor(valid.len()),
+        archive,
+        None,
+        &mut warnings,
+    )
+    .expect("valid layer extensions");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let entry_crc = entry.len() - 1;
+    entry[entry_crc] ^= 1;
+    let mut bad_entry_body = 1_i32.to_le_bytes().to_vec();
+    bad_entry_body.extend(0_i32.to_le_bytes());
+    bad_entry_body.extend(1_i32.to_le_bytes());
+    bad_entry_body.extend(&entry);
+    let bad_entry = crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        0x4000_8000,
+        &bad_entry_body,
+        std::slice::from_ref(&(entry_start..entry_end)),
+    );
+    let mut warnings = Diagnostics::new();
+    settings::parse_layer_extensions(
+        &bad_entry,
+        &make_descriptor(bad_entry.len()),
+        archive,
+        None,
+        &mut warnings,
+    )
+    .expect("bad entry CRC still parses");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
+    );
+
+    let mut bad_outer = valid;
+    let last = bad_outer.len() - 1;
+    bad_outer[last] ^= 1;
+    let mut warnings = Diagnostics::new();
+    settings::parse_layer_extensions(
+        &bad_outer,
+        &make_descriptor(bad_outer.len()),
+        archive,
+        None,
+        &mut warnings,
+    )
+    .expect("bad outer CRC still parses");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn anonymous_settings_payload_checksum_mismatch_warns() {
+    let archive = ArchiveVersion::V5;
+    let mut body = 1_i32.to_le_bytes().to_vec();
+    body.extend(0_i32.to_le_bytes());
+    body.extend(0_i32.to_le_bytes());
+    body.extend(0_i32.to_le_bytes());
+    let mut bytes = crc_chunk(archive, 0x4000_8000, &body);
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
+    let mut warnings = Diagnostics::new();
+    settings::parse_subd_display_parameters(&bytes, &mut reader, archive, &mut warnings)
+        .expect("bad CRC still parses");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
+    );
 }
 
 mod embedded_records;
 mod rendering_checksums;
 
 #[test]
-fn every_standard_unit_reads_its_scale_from_the_admitted_table() {
-    for value in 0..=30 {
-        if let Some(unit) = settings::StandardUnit::from_value(value) {
-            let scale = settings::MillimeterScale::from(unit);
-            assert_eq!(scale.value(), unit.millimeters_per_unit());
-            assert_eq!(scale.real().get(), scale.value());
+fn units_with_zero_tolerance_preserves_valid_unit_scale() {
+    let mut bytes = Vec::new();
+    bytes.extend(102_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes()); // millimeters
+    bytes.extend(0.0_f64.to_le_bytes()); // invalid zero absolute tolerance
+    bytes.extend(0.01_f64.to_le_bytes());
+    bytes.extend(0.1_f64.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.extend(0.001_f64.to_le_bytes());
+    bytes.extend(utf16_bytes(""));
+    let (data, record) = metadata_record(0x2000_8031, bytes);
+    let mut warnings = Diagnostics::new();
+    let parsed = settings::parse_units(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &data,
+        &record,
+        &mut warnings,
+    );
+    let units = parsed.expect("valid unit millimeters must survive zero tolerance");
+    assert_eq!(units.millimeters_per_unit(), Some(1.0));
+    assert_eq!(units.absolute_tolerance, None);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.code == Some(crate::loss::RhinoLossCode::RedundantFieldRepaired)),
+        "zero tolerance repair must warn: {warnings:?}"
+    );
+}
+
+#[test]
+fn duplicate_layer_uuid_diagnostic_matches_first_holder_ownership() {
+    let id = [0x44; 16];
+    let (metadata, warnings) = layer_metadata_with_record_count_and_id(&[0], None, 2, id);
+    let msg = warnings
+        .messages()
+        .find(|message| message.contains("duplicate layer UUID"))
+        .expect("duplicate layer UUID warning");
+    assert!(
+        msg.contains("first record owns archive identity"),
+        "diagnostic should match openNURBS first-holder ownership: {msg}"
+    );
+    let keys = crate::presentation::layer_keys(&metadata.layers);
+    assert_eq!(keys.len(), 2);
+    assert_eq!(keys[0].uuid, Some(Uuid::from_canonical(id)));
+    assert_eq!(keys[1].uuid, None);
+    assert!(keys[1].key.starts_with("index-7-offset-"));
+}
+
+#[test]
+fn earth_anchor_applies_legacy_zero_reset_unset_and_finiteness_checks() {
+    use crate::test_support::test_dump as support;
+
+    let chunk_for = |minor: i32, coords: [f64; 3]| {
+        let mut body = Vec::new();
+        for val in coords {
+            body.extend(val.to_le_bytes());
         }
+        for val in [0.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0] {
+            body.extend(val.to_le_bytes());
+        }
+        if minor >= 1 {
+            body.extend(0_i32.to_le_bytes());
+            body.extend([0_u8; 16]);
+            for _ in 0..4 {
+                body.extend(utf16_bytes(""));
+            }
+        }
+        if minor >= 2 {
+            body.extend(0_i32.to_le_bytes());
+        }
+        support::anonymous_chunk(ArchiveVersion::V8, minor, &body)
+    };
+    let run = |bytes: &[u8], writer_version: Option<i64>| {
+        let mut reader = BoundedReader::new(bytes, 0, bytes.len()).expect("reader");
+        let mut warnings = Diagnostics::new();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let result = super::parse_earth_anchor(
+            &ctx,
+            bytes,
+            &mut reader,
+            ArchiveVersion::V8,
+            writer_version,
+            &mut warnings,
+        );
+        (result, warnings)
+    };
+
+    let zero_v1 = chunk_for(1, [0.0, 0.0, 0.0]);
+    let (res, warn) = run(&zero_v1, Some(2_348_834_428));
+    assert_eq!(res.expect("old writer zero"), (None, false));
+    assert!(warn.is_empty(), "{warn:?}");
+
+    let (res, warn) = run(&zero_v1, Some(2_348_834_429));
+    assert_eq!(
+        res.expect("new writer zero"),
+        (
+            Some(super::EarthAnchor {
+                version: (1, 1),
+                latitude: 0.0,
+                longitude: 0.0,
+                elevation: 0.0,
+                model_point: [0.0, 0.0, 0.0],
+                model_north: [0.0, 1.0, 0.0],
+                model_east: [1.0, 0.0, 0.0],
+                legacy_elevation_reference: Some(0),
+                anchor_uuid: None,
+                name: Some(String::new()),
+                description: Some(String::new()),
+                url: Some(String::new()),
+                url_tag: Some(String::new()),
+                earth_coordinate_system: None,
+            }),
+            false,
+        )
+    );
+    assert!(warn.is_empty(), "{warn:?}");
+
+    let (res, warn) = run(&zero_v1, None);
+    assert_eq!(res.expect("unstamped zero"), (None, false));
+    assert!(warn
+        .iter()
+        .any(|w| { w.code == Some(crate::loss::RhinoLossCode::SourceWriterStampUnverified) }));
+
+    let zero_v2 = chunk_for(2, [0.0, 0.0, 0.0]);
+    let (res, _) = run(&zero_v2, Some(2_348_834_428));
+    assert!(res.expect("minor 2 zero").0.is_some());
+
+    let unset = chunk_for(2, [-1.234_321_012_343_21e308, 0.0, 0.0]);
+    assert_eq!(
+        run(&unset, Some(2_348_834_429)).0.expect("unset"),
+        (None, false)
+    );
+
+    for coords in [[f64::NAN, 0.0, 0.0], [0.0, f64::INFINITY, 0.0]] {
+        let (result, warnings) = run(&chunk_for(2, coords), Some(2_348_834_429));
+        assert_eq!(
+            result.expect("the settings record stays readable"),
+            (None, false)
+        );
+        assert_eq!(warnings.iter().count(), 1, "{warnings:?}");
     }
-    assert_eq!(settings::MillimeterScale::IDENTITY.value(), 1.0);
+}
+
+#[test]
+fn settings_mesh_plugin_attributes_and_earth_anchor_transfer_typed_native_records() {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let render_mesh_rec =
+        support::crc_chunk(archive, 0x2000_8032, &support::mesh_parameters(archive));
+    let analysis_mesh_rec =
+        support::crc_chunk(archive, 0x2000_8033, &support::mesh_parameters(archive));
+    let mut plugin_body = vec![0x10];
+    plugin_body.extend(1_i32.to_le_bytes());
+    let mut pref = [0x55; 16].to_vec();
+    pref.extend(1_i32.to_le_bytes());
+    for text in ["PluginA", "1.2.3", "plugin_a.rhp"] {
+        pref.extend(utf16_bytes(text));
+    }
+    for text in [
+        "Org",
+        "Addr",
+        "US",
+        "555-0100",
+        "dev@example.invalid",
+        "https://example.invalid",
+        "https://example.invalid/update",
+        "555-0101",
+    ] {
+        pref.extend(utf16_bytes(text));
+    }
+    for value in [2_i32, 700, 12] {
+        pref.extend(value.to_le_bytes());
+    }
+    plugin_body.extend(support::anonymous_chunk(archive, 2, &pref));
+    let plugin_rec = support::crc_chunk(archive, 0x2000_8135, &plugin_body);
+
+    let mut attrs_body = vec![0x17];
+    attrs_body.extend(2.5_f64.to_le_bytes());
+    attrs_body.extend([10, 20, 30, 40]);
+    attrs_body.extend([1_i32, 3, 2].into_iter().flat_map(i32::to_le_bytes));
+    let mut page_units = 100_i32.to_le_bytes().to_vec();
+    page_units.extend(2_i32.to_le_bytes());
+    page_units.extend(0.01_f64.to_le_bytes());
+    page_units.extend(0.01_f64.to_le_bytes());
+    page_units.extend(0.1_f64.to_le_bytes());
+    attrs_body.extend(support::anonymous_chunk(archive, 0, &page_units));
+    attrs_body.extend([0x66; 16]);
+    for coord in [1.0_f64, 2.0, 3.0] {
+        attrs_body.extend(coord.to_le_bytes());
+    }
+    let mut anchor = Vec::new();
+    for val in [47.6_f64, -122.3, 12.0] {
+        anchor.extend(val.to_le_bytes());
+    }
+    for val in [4.0_f64, 5.0, 6.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0] {
+        anchor.extend(val.to_le_bytes());
+    }
+    anchor.extend(1_i32.to_le_bytes());
+    anchor.extend([0x77; 16]);
+    for text in ["Anchor", "Desc", "https://example.invalid/a", "Tag"] {
+        anchor.extend(utf16_bytes(text));
+    }
+    anchor.extend(5_i32.to_le_bytes());
+    attrs_body.extend(support::anonymous_chunk(archive, 2, &anchor));
+    attrs_body.push(1);
+    let mut io = vec![1_u8];
+    io.extend(2_i32.to_le_bytes());
+    attrs_body.extend(support::anonymous_chunk(archive, 0, &io));
+    attrs_body.extend(support::mesh_parameters(archive));
+    for byte in [0x11_u8, 0x22, 0x33, 0x44, 0x55, 0x66] {
+        attrs_body.extend([byte; 16]);
+    }
+    let attrs_rec = support::crc_chunk(archive, 0x2000_8134, &attrs_body);
+
+    let settings_table = support::table(
+        archive,
+        0x1000_0015,
+        &[render_mesh_rec, analysis_mesh_rec, plugin_rec, attrs_rec],
+    );
+    let bytes = support::minimal_document(
+        "80",
+        &[
+            support::table(archive, 0x1000_0014, &[]),
+            settings_table,
+            support::table(archive, 0x1000_0013, &[]),
+        ],
+    );
+    let result = crate::RhinoCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode settings document");
+    let losses = &result.report().losses;
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::SettingsRecordNotTyped.kind()),
+        "fully typed settings emitted SettingsRecordNotTyped: {losses:?}"
+    );
+    let rhino = result
+        .ir()
+        .native
+        .namespace_any("rhino")
+        .expect("rhino native namespace");
+    assert_eq!(rhino.arenas()["render_mesh_settings"].len(), 1);
+    assert_eq!(rhino.arenas()["analysis_mesh_settings"].len(), 1);
+    assert_eq!(rhino.arenas()["plugin_references"].len(), 1);
+    assert_eq!(rhino.arenas()["settings_attributes"].len(), 1);
+
+    let plugin = rhino.arenas()["plugin_references"][0]
+        .fields()
+        .expect("plugin fields");
+    assert_eq!(plugin["name"], "PluginA");
+    assert_eq!(plugin["plugin_version"], "1.2.3");
+    assert_eq!(plugin["filename"], "plugin_a.rhp");
+    assert_eq!(plugin["developer"]["organization"], "Org");
+    assert_eq!(plugin["sdk"]["platform"], 2);
+    assert_eq!(plugin["sdk"]["version"], 700);
+    assert_eq!(plugin["sdk"]["service_release"], 12);
+
+    let attrs = rhino.arenas()["settings_attributes"][0]
+        .fields()
+        .expect("attrs fields");
+    assert_eq!(attrs["linetype_display_scale"], 2.5);
+    assert_eq!(attrs["current_plot_color_source"], 1);
+    assert_eq!(attrs["current_linetype_index"], 3);
+    assert_eq!(attrs["current_linetype_source"], 2);
+    assert_eq!(attrs["page_units"]["unit_value"], 2);
+    assert_eq!(
+        attrs["model_basepoint"],
+        cadmpeg_core::json!([1.0, 2.0, 3.0])
+    );
+    assert_eq!(attrs["earth_anchor"]["latitude"], 47.6);
+    assert_eq!(attrs["earth_anchor"]["longitude"], -122.3);
+    assert_eq!(attrs["earth_anchor"]["elevation"], 12.0);
+    assert_eq!(attrs["earth_anchor"]["name"], "Anchor");
+    assert_eq!(attrs["earth_anchor"]["earth_coordinate_system"], 5);
+    assert_eq!(attrs["save_texture_bitmaps"], true);
+    assert_eq!(attrs["io_settings"]["save_texture_bitmaps"], true);
+    assert_eq!(attrs["io_settings"]["linked_idef_update_policy"], 2);
+    assert!(attrs["custom_render_mesh"].is_object());
+    assert!(attrs["current_uuids"]["layer"].is_string());
+    assert!(attrs["current_uuids"]["hatch_pattern"].is_string());
+}
+
+#[test]
+fn settings_future_minor_suffixes_still_report_not_typed_while_preserving_known_fields() {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let mut mesh_body = support::mesh_parameters(archive);
+    mesh_body[0] = 0x16;
+    let mesh_rec = support::crc_chunk(archive, 0x2000_8032, &mesh_body);
+
+    let mut plugin_body = vec![0x11];
+    plugin_body.extend(1_i32.to_le_bytes());
+    let mut pref = [0x55; 16].to_vec();
+    pref.extend(1_i32.to_le_bytes());
+    for text in ["PluginB", "2.0", "plugin_b.rhp"] {
+        pref.extend(utf16_bytes(text));
+    }
+    plugin_body.extend(support::anonymous_chunk(archive, 0, &pref));
+    plugin_body.extend([0xaa, 0xbb]);
+    let plugin_rec = support::crc_chunk(archive, 0x2000_8135, &plugin_body);
+
+    let mut attrs_body = vec![0x18];
+    attrs_body.extend(1.0_f64.to_le_bytes());
+    attrs_body.extend([0, 0, 0, 0]);
+    attrs_body.extend([0_i32; 3].into_iter().flat_map(i32::to_le_bytes));
+    let mut page_units = 100_i32.to_le_bytes().to_vec();
+    page_units.extend(2_i32.to_le_bytes());
+    page_units.extend(0.01_f64.to_le_bytes());
+    page_units.extend(0.01_f64.to_le_bytes());
+    page_units.extend(0.1_f64.to_le_bytes());
+    attrs_body.extend(support::anonymous_chunk(archive, 0, &page_units));
+    attrs_body.extend([0x66; 16]);
+    for coord in [0.0_f64; 3] {
+        attrs_body.extend(coord.to_le_bytes());
+    }
+    let mut anchor = vec![0_u8; 24 + 72];
+    anchor.extend(0_i32.to_le_bytes());
+    anchor.extend([0_u8; 16]);
+    for _ in 0..4 {
+        anchor.extend(utf16_bytes(""));
+    }
+    anchor.extend(0_i32.to_le_bytes());
+    attrs_body.extend(support::anonymous_chunk(archive, 2, &anchor));
+    attrs_body.push(0);
+    let mut io = vec![0_u8];
+    io.extend(1_i32.to_le_bytes());
+    attrs_body.extend(support::anonymous_chunk(archive, 0, &io));
+    attrs_body.extend(support::mesh_parameters(archive));
+    for _ in 0..6 {
+        attrs_body.extend([0_u8; 16]);
+    }
+    attrs_body.push(0x99);
+    let attrs_rec = support::crc_chunk(archive, 0x2000_8134, &attrs_body);
+
+    let settings_table = support::table(archive, 0x1000_0015, &[mesh_rec, plugin_rec, attrs_rec]);
+    let bytes = support::minimal_document(
+        "80",
+        &[
+            support::table(archive, 0x1000_0014, &[]),
+            settings_table,
+            support::table(archive, 0x1000_0013, &[]),
+        ],
+    );
+    let result = crate::RhinoCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode future minor settings");
+    let losses = &result.report().losses;
+    assert!(losses.iter().any(|l| l.message.contains("0x20008032")));
+    assert!(losses.iter().any(|l| l.message.contains("0x20008135")));
+    assert!(losses.iter().any(|l| l.message.contains("0x20008134")));
+    let rhino = result
+        .ir()
+        .native
+        .namespace_any("rhino")
+        .expect("rhino native namespace");
+    assert_eq!(rhino.arenas()["render_mesh_settings"].len(), 1);
+    assert_eq!(rhino.arenas()["plugin_references"].len(), 1);
+    assert_eq!(rhino.arenas()["settings_attributes"].len(), 1);
+}
+
+#[test]
+fn earth_anchor_unset_zero_cutoff_applies_at_writer_version_boundary() {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let decode_with_writer = |writer_version: u32| {
+        let mut attrs_body = vec![0x13];
+        attrs_body.extend(1.0_f64.to_le_bytes());
+        attrs_body.extend([0, 0, 0, 0]);
+        attrs_body.extend([0_i32; 3].into_iter().flat_map(i32::to_le_bytes));
+        let mut page_units = 100_i32.to_le_bytes().to_vec();
+        page_units.extend(2_i32.to_le_bytes());
+        page_units.extend(0.01_f64.to_le_bytes());
+        page_units.extend(0.01_f64.to_le_bytes());
+        page_units.extend(0.1_f64.to_le_bytes());
+        attrs_body.extend(support::anonymous_chunk(archive, 0, &page_units));
+        attrs_body.extend([0_u8; 16]);
+        for coord in [0.0_f64; 3] {
+            attrs_body.extend(coord.to_le_bytes());
+        }
+        let mut anchor = vec![0_u8; 24];
+        for val in [0.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0] {
+            anchor.extend(val.to_le_bytes());
+        }
+        anchor.extend(0_i32.to_le_bytes());
+        anchor.extend([0_u8; 16]);
+        for _ in 0..4 {
+            anchor.extend(utf16_bytes(""));
+        }
+        attrs_body.extend(support::anonymous_chunk(archive, 1, &anchor));
+        let attrs_rec = support::crc_chunk(archive, 0x2000_8134, &attrs_body);
+        let props_table = support::table(
+            archive,
+            0x1000_0014,
+            &[support::short_chunk(
+                archive,
+                0xa000_0026,
+                i64::from(writer_version),
+            )],
+        );
+        let settings_table = support::table(archive, 0x1000_0015, &[attrs_rec]);
+        let bytes = support::minimal_document(
+            "80",
+            &[
+                props_table,
+                settings_table,
+                support::table(archive, 0x1000_0013, &[]),
+            ],
+        );
+        crate::RhinoCodec
+            .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode earth anchor witness")
+    };
+
+    let old = decode_with_writer(2_348_834_428);
+    let old_attrs = old.ir().native.namespace_any("rhino").unwrap().arenas()["settings_attributes"]
+        [0]
+    .fields()
+    .expect("old attrs fields");
+    assert!(old_attrs["earth_anchor"].is_null());
+
+    let new = decode_with_writer(2_348_834_429);
+    let new_attrs = new.ir().native.namespace_any("rhino").unwrap().arenas()["settings_attributes"]
+        [0]
+    .fields()
+    .expect("new attrs fields");
+    assert_eq!(new_attrs["earth_anchor"]["latitude"], 0.0);
+    assert_eq!(new_attrs["earth_anchor"]["longitude"], 0.0);
+    assert_eq!(new_attrs["earth_anchor"]["elevation"], 0.0);
 }

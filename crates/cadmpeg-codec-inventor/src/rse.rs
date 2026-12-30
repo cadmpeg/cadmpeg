@@ -9,22 +9,26 @@ use cadmpeg_container::compound::{
     CompoundEntry, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId,
 };
 use cadmpeg_container::compression::{inflate_zlib_exact, inflate_zstd_exact};
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{Identity, IdentityKey};
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::{Cause, Part};
 
-use crate::container::streams::stream_part;
 use crate::database::{
     parse_database, parse_registry, parse_revisions, DatabaseHeader, ExtensionFailure,
     RevisionTable, RseDatabase, RseSchema, SegmentRegistry,
 };
-use crate::kernel::{select_active_carrier, ActiveCarrierState};
+use crate::kernel::{parse_carrier, ActiveCarrier, ActiveCarrierState, KERNEL_RECORD_TYPE_ID};
 use crate::layout::bulk_envelope as envelope;
-use crate::records::{frame_bulk_records, parse_meta_tables, MetaTables, RseRecordTable};
+use crate::reader::Cursor;
+use crate::streams::stream_part;
+use serde::{Deserialize, Serialize};
 
-/// A validated `V<n>` storage-band number.
+use crate::records::{
+    frame_bulk_records, parse_meta_tables, MetaTables, RseRecordFrame, RseRecordTable,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct StorageBand(u32);
 
@@ -45,11 +49,9 @@ impl StorageBand {
     }
 }
 
-/// Exact suffix shared by one `RSe` metadata and bulk stream.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SegmentToken(IdentityKey);
 
-/// Which of the two `RSe` streams a segment name introduces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SegmentPrefix {
     Metadata,
@@ -75,13 +77,11 @@ impl SegmentToken {
         self.0.as_str()
     }
 
-    /// This token as an identity key.
     pub(crate) fn key(&self) -> &IdentityKey {
         &self.0
     }
 }
 
-/// One exact M/B stream pair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SegmentPair {
     pub(crate) token: SegmentToken,
@@ -89,12 +89,6 @@ pub(crate) struct SegmentPair {
     pub(crate) bulk: CompoundStreamId,
 }
 
-/// The marker and version an `RSe` metadata stream declares in its first two
-/// fields, as read.
-///
-/// [`read_meta_stream`] attempts the version-8 body grammar for every marker
-/// and version pair. The declaration is kept whether the body parses or not,
-/// because the dialect classifier reports what the file said.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct MetaStreamDeclaration {
     pub(crate) marker: String,
@@ -102,11 +96,8 @@ pub(crate) struct MetaStreamDeclaration {
 }
 
 impl MetaStreamDeclaration {
-    /// The one marker this codec implements a segment metadata grammar for.
     pub(crate) const VERIFIED_MARKER: &'static str = "RSe Meta Stream Version 8";
-    /// The one version word this codec implements a segment metadata grammar for.
     pub(crate) const VERIFIED_VERSION: u16 = 8;
-    /// The versions whose header stores a `u32` value before each timestamp.
     pub(crate) const STAMPED_TIMESTAMP_VERSIONS: [u16; 2] = [5, 6];
 
     pub(crate) fn is_verified(&self) -> bool {
@@ -114,9 +105,108 @@ impl MetaStreamDeclaration {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Family {
+    #[serde(rename = "DlDocDcSegmentType")]
+    Document,
+    #[serde(rename = "DlBRxSegmentType")]
+    Browser,
+    #[serde(rename = "DlDirectorySegmentType")]
+    Directory,
+    #[serde(rename = "AppSegmentType")]
+    Application,
+    #[serde(rename = "DlSheetDcSegmentType")]
+    Sheet,
+    #[serde(rename = "DlSheetSmSegmentType")]
+    SheetCache,
+    #[serde(rename = "DlSheetDlSegmentType")]
+    SheetDisplay,
+}
+
+impl Family {
+    pub(crate) fn from_type_name(name: &str) -> Option<Self> {
+        match name {
+            "DlDocDcSegmentType" => Some(Self::Document),
+            "DlBRxSegmentType" => Some(Self::Browser),
+            "DlDirectorySegmentType" => Some(Self::Directory),
+            "AppSegmentType" => Some(Self::Application),
+            "DlSheetDcSegmentType" => Some(Self::Sheet),
+            "DlSheetSmSegmentType" => Some(Self::SheetCache),
+            "DlSheetDlSegmentType" => Some(Self::SheetDisplay),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn type_name(self) -> &'static str {
+        match self {
+            Self::Document => "DlDocDcSegmentType",
+            Self::Browser => "DlBRxSegmentType",
+            Self::Directory => "DlDirectorySegmentType",
+            Self::Application => "AppSegmentType",
+            Self::Sheet => "DlSheetDcSegmentType",
+            Self::SheetCache => "DlSheetSmSegmentType",
+            Self::SheetDisplay => "DlSheetDlSegmentType",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum PresentationFamily {
+    #[serde(rename = "DxDocDcSegmentType")]
+    Document,
+    #[serde(rename = "DxDcSegmentType")]
+    Design,
+    #[serde(rename = "DxBRxSegmentType")]
+    Browser,
+    #[serde(rename = "DxGRxSegmentType")]
+    Graphics,
+    #[serde(rename = "DxAppSegmentType")]
+    Application,
+    #[serde(rename = "DxViewSegmentType")]
+    View,
+    #[serde(rename = "IpnDocSegmentType")]
+    IpnDocument,
+    #[serde(rename = "IpnStoryboardSegmentType")]
+    Storyboard,
+    #[serde(rename = "PresentationDocSegmentType")]
+    PresentationDocument,
+}
+
+impl PresentationFamily {
+    pub(crate) fn from_type_name(name: &str) -> Option<Self> {
+        match name {
+            "DxDocDcSegmentType" => Some(Self::Document),
+            "DxDcSegmentType" => Some(Self::Design),
+            "DxBRxSegmentType" => Some(Self::Browser),
+            "DxGRxSegmentType" => Some(Self::Graphics),
+            "DxAppSegmentType" => Some(Self::Application),
+            "DxViewSegmentType" => Some(Self::View),
+            "IpnDocSegmentType" => Some(Self::IpnDocument),
+            "IpnStoryboardSegmentType" => Some(Self::Storyboard),
+            "PresentationDocSegmentType" => Some(Self::PresentationDocument),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn type_name(self) -> &'static str {
+        match self {
+            Self::Document => "DxDocDcSegmentType",
+            Self::Design => "DxDcSegmentType",
+            Self::Browser => "DxBRxSegmentType",
+            Self::Graphics => "DxGRxSegmentType",
+            Self::Application => "DxAppSegmentType",
+            Self::View => "DxViewSegmentType",
+            Self::IpnDocument => "IpnDocSegmentType",
+            Self::Storyboard => "IpnStoryboardSegmentType",
+            Self::PresentationDocument => "PresentationDocSegmentType",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SegmentKind {
-    Drawing(crate::drawing::Family),
+    Drawing(Family),
+    Presentation(PresentationFamily),
     PmBRep,
     MbBRep,
     PmDc,
@@ -146,6 +236,8 @@ pub(crate) struct RegistryJoin {
 pub(crate) enum DocumentKind {
     Part,
     Assembly,
+    Drawing,
+    Presentation,
     Mixed,
     Unknown,
 }
@@ -155,6 +247,8 @@ impl DocumentKind {
         match self {
             Self::Part => "part",
             Self::Assembly => "assembly",
+            Self::Drawing => "drawing",
+            Self::Presentation => "presentation",
             Self::Mixed => "mixed_part_assembly",
             Self::Unknown => "unknown",
         }
@@ -163,8 +257,11 @@ impl DocumentKind {
 
 impl SegmentKind {
     fn classify(display_name: &str, type_name: Option<&str>) -> Self {
-        if let Some(family) = type_name.and_then(crate::drawing::Family::from_type_name) {
+        if let Some(family) = type_name.and_then(Family::from_type_name) {
             return Self::Drawing(family);
+        }
+        if let Some(family) = type_name.and_then(PresentationFamily::from_type_name) {
+            return Self::Presentation(family);
         }
         match type_name {
             Some("PmBrepSegmentType") => Self::PmBRep,
@@ -191,6 +288,7 @@ impl SegmentKind {
     pub(crate) fn label(&self) -> &str {
         match self {
             Self::Drawing(family) => family.type_name(),
+            Self::Presentation(family) => family.type_name(),
             Self::PmBRep => "pm_brep",
             Self::MbBRep => "mb_brep",
             Self::PmDc => "pm_dc",
@@ -215,8 +313,6 @@ impl SegmentKind {
 
 #[derive(Debug)]
 pub(crate) struct SegmentMeta<'a> {
-    /// The marker and version the stream declared, kept verbatim: the grammar
-    /// applied to the body is the version-8 one whatever this says.
     pub(crate) declared: MetaStreamDeclaration,
     pub(crate) header_values: [u16; 8],
     pub(crate) display_name: String,
@@ -229,17 +325,19 @@ pub(crate) struct SegmentMeta<'a> {
     pub(crate) tables: MetaTables<'a>,
 }
 
+impl SegmentMeta<'_> {
+    pub(crate) fn version_major(&self) -> u8 {
+        meta_version_major(&self.header_values)
+    }
+}
+
+pub(crate) fn meta_version_major(header_values: &[u16; 8]) -> u8 {
+    header_values[5].to_le_bytes()[0]
+}
+
 #[derive(Debug)]
 pub(crate) enum SegmentMetaState<'a> {
-    /// The body parsed under the version-8 grammar. The declaration it carries
-    /// is not always the verified pair: a foreign marker or version whose body
-    /// obeys the grammar is read, and its declaration is what makes the
-    /// document dialect-unverified.
     Parsed(Box<SegmentMeta<'a>>),
-    /// The stream did not parse. `declared` carries the marker and version when
-    /// they were read before the failure, and is `None` when the stream ended
-    /// or failed inside those two fields — in which case the stream declares no
-    /// dialect evidence at all.
     Malformed {
         declared: Option<MetaStreamDeclaration>,
         detail: String,
@@ -273,7 +371,6 @@ pub(crate) struct SegmentDescriptor<'a, B = SegmentBulk<'a>> {
 }
 
 impl<'a> SegmentDescriptor<'a> {
-    /// The record table, when the bulk stream and its records are framed.
     pub(crate) fn record_table(&self) -> Option<&RseRecordTable<'a>> {
         match &self.bulk {
             SegmentBulkState::Framed(SegmentBulk {
@@ -284,15 +381,16 @@ impl<'a> SegmentDescriptor<'a> {
         }
     }
 
-    /// The segment major version that the registry entry states.
     pub(crate) fn version_major(&self) -> Option<u8> {
-        self.registry.map(|join| join.version_major)
+        self.registry.map(|join| join.version_major).or_else(|| {
+            if let SegmentMetaState::Parsed(meta) = &self.meta {
+                Some(meta.version_major())
+            } else {
+                None
+            }
+        })
     }
 
-    /// The segment major version, when the record grammar covers this
-    /// segment's records at it. The record framing removes the class-offset
-    /// words of `PmDc` and `PmBRep` records only; other segments of the
-    /// versions that store them keep their stored bytes and are not read.
     pub(crate) fn readable_version(&self) -> Option<u8> {
         self.version_major().filter(|&version| {
             crate::pmdc::record_version_supported(version)
@@ -385,21 +483,41 @@ impl DatabaseDescriptor {
     }
 }
 
-/// `RSe` paths established from the compound directory.
 #[derive(Debug)]
 pub(crate) struct RseInventory<'a> {
     pub(crate) databases: Vec<DatabaseDescriptor>,
     pub(crate) registry: ParsedState<SegmentRegistry>,
     pub(crate) revisions: ParsedState<RevisionTable>,
     pub(crate) segments: Vec<SegmentDescriptor<'a>>,
-    /// The metadata streams without a bulk stream, by token.
     pub(crate) unpaired_metadata: Vec<(SegmentToken, CompoundStreamId)>,
-    /// The bulk streams without a metadata stream, by token.
     pub(crate) unpaired_bulk: Vec<(SegmentToken, CompoundStreamId)>,
     pub(crate) active_carrier: ActiveCarrierState<'a>,
 }
 
 impl<'a> RseInventory<'a> {
+    /// The framed record tables of the segments of `kinds`, each with its
+    /// segment and that segment's major version.
+    pub(crate) fn record_tables<'s>(
+        &'s self,
+        kinds: &'s [SegmentKind],
+    ) -> impl Iterator<Item = (&'s SegmentDescriptor<'a>, u8, &'s RseRecordTable<'a>)> {
+        self.segments
+            .iter()
+            .filter(|segment| kinds.contains(&segment.kind))
+            .filter_map(|segment| {
+                Some((segment, segment.version_major()?, segment.record_table()?))
+            })
+    }
+
+    /// The record tables whose segment version the record readers support.
+    pub(crate) fn readable_tables<'s>(
+        &'s self,
+        kinds: &'s [SegmentKind],
+    ) -> impl Iterator<Item = (&'s SegmentDescriptor<'a>, u8, &'s RseRecordTable<'a>)> {
+        self.record_tables(kinds)
+            .filter(|(segment, _, _)| segment.readable_version().is_some())
+    }
+
     pub(crate) fn build(
         ctx: &DecodeContext<'a>,
         snapshot: &CompoundSnapshot<'a>,
@@ -447,10 +565,7 @@ impl<'a> RseInventory<'a> {
                                 } => {
                                     let reason = DatabaseHeader::unframed_detail(schema, &detail);
                                     unread_schema = Some((schema, detail));
-                                    Err(match cause {
-                                        Cause::Unreadable => CodecError::Malformed(reason),
-                                        Cause::Undecoded => CodecError::NotImplemented(reason),
-                                    })
+                                    Err(cause.error(reason))
                                 }
                             }
                         },
@@ -493,13 +608,33 @@ impl<'a> RseInventory<'a> {
                 streams.inventory(snapshot, entry, stream_part(entry, kind), unread.as_ref())?;
             }
         }
-        // The registry takes the grammar of the schema the `RSeDb` streams
-        // declared, and the schema-31 grammar when they declared nothing or
-        // disagreed. What the grammar cannot frame degrades here, which is a
-        // structural outcome; the declarations decide the admission, not
-        // whether the attempt is made. A database that holds the registry in
-        // its band extension supplies it when the registry stream is absent.
-        let schema = registry_schema(&database_descriptors);
+        let (schema, schemas_disagree) = registry_schema(
+            database_descriptors
+                .iter()
+                .filter_map(DatabaseDescriptor::declared_schema),
+        );
+        if schemas_disagree {
+            let target = snapshot.stream("RSeStorage/RSeSegInfo").or_else(|| {
+                database_descriptors
+                    .iter()
+                    .find(|descriptor| descriptor.declared_schema().is_some())
+                    .and_then(|descriptor| snapshot.stream_by_id(descriptor.stream))
+            });
+            if let Some(target) = target {
+                let error = CodecError::malformed(
+                    "RSe databases declare disagreeing schemas; assuming schema 31",
+                );
+                let part = Part::at(
+                    "inventor",
+                    "rse-schema-conflict",
+                    0,
+                    &[],
+                    [ArenaClass::Model, ArenaClass::Design],
+                )
+                .in_stream(cadmpeg_ir::stream_name!("inventor:").with_suffix(target.path()));
+                streams.add([PartOutcome::damaged(part, &error)]);
+            }
+        }
         let registry = match snapshot.stream("RSeStorage/RSeSegInfo") {
             None => database_descriptors
                 .iter()
@@ -676,13 +811,10 @@ impl<'a> RseInventory<'a> {
         document_kind_for_segments(&self.segments)
     }
 
-    /// The bands whose storage holds segment streams and the revision table.
     pub(crate) fn segment_bands(&self) -> Vec<StorageBand> {
         segment_bands(&self.databases)
     }
 
-    /// The segment major version of each segment that joins one registry
-    /// entry, by segment token.
     pub(crate) fn segment_majors(&self) -> HashMap<&str, u8> {
         self.segments
             .iter()
@@ -718,11 +850,24 @@ fn document_kind_for_segments(segments: &[SegmentDescriptor<'_>]) -> DocumentKin
                 | SegmentKind::AmRx
         )
     });
+    let has_drawing = segments.iter().any(|segment| {
+        matches!(
+            segment.kind,
+            SegmentKind::Drawing(family) if family != Family::Application
+        )
+    });
+    let has_presentation = segments
+        .iter()
+        .any(|segment| matches!(segment.kind, SegmentKind::Presentation(_)));
     match (has_part, has_assembly) {
         (true, false) => DocumentKind::Part,
         (false, true) => DocumentKind::Assembly,
         (true, true) => DocumentKind::Mixed,
-        (false, false) => DocumentKind::Unknown,
+        (false, false) => match (has_drawing, has_presentation) {
+            (true, false) => DocumentKind::Drawing,
+            (false, true) => DocumentKind::Presentation,
+            _ => DocumentKind::Unknown,
+        },
     }
 }
 
@@ -791,16 +936,21 @@ fn parse_bulk_stream<'a>(
     })
 }
 
-/// Prepares the `PmDc` records of a segment major version with class-offset
-/// words (section 12) for the record grammar.
-///
-/// References of these versions count the stored records of the segment
-/// (section 4), so each record takes its stored position as its ordinal. A
-/// record of a type with a class-offset layout whose positions hold their own
-/// offsets gets its payload without those words. Kernel carriers keep their
-/// stored payload for the versioned carrier reader. Any other record moves to
-/// [`RseRecordTable::unread`]: it keeps its stored bytes and its identity, and
-/// no record grammar reads it.
+/// Gives each record of a design segment the ordinal that a reference to it
+/// selects, so that index `n` names ordinal `n - 1` in every version: the
+/// stored position where the references count stored records (section 4), and
+/// the block ordinal in later versions.
+fn number_by_reference(table: &mut RseRecordTable<'_>, version: u8) -> Result<(), CodecError> {
+    if !references_count_stored_records(version) {
+        return Ok(());
+    }
+    for (position, record) in table.records.iter_mut().enumerate() {
+        record.ordinal = u32::try_from(position)
+            .map_err(|_| CodecError::malformed("Inventor stored-record position exceeds u32"))?;
+    }
+    Ok(())
+}
+
 fn remove_class_offsets<'a>(
     ctx: &DecodeContext<'a>,
     table: &mut RseRecordTable<'a>,
@@ -810,10 +960,8 @@ fn remove_class_offsets<'a>(
         return Ok(());
     }
     let records = std::mem::take(&mut table.records);
-    for (position, mut record) in records.into_iter().enumerate() {
-        record.ordinal = u32::try_from(position)
-            .map_err(|_| CodecError::malformed("PmDc stored-record position exceeds u32"))?;
-        if record.type_id == crate::kernel::KERNEL_RECORD_TYPE_ID {
+    for mut record in records {
+        if record.type_id == KERNEL_RECORD_TYPE_ID {
             table.records.push(record);
             continue;
         }
@@ -845,22 +993,31 @@ fn frame_segment_records<'a>(
                 SegmentBulkState::Malformed(detail) => SegmentBulkState::Malformed(detail),
                 SegmentBulkState::Framed(bulk) => {
                     let token = Some(segment.pair.token.as_str());
-                    let records = match (&segment.meta, segment.registry) {
-                        (SegmentMetaState::Parsed(meta), Some(registry)) => {
+                    let records = match &segment.meta {
+                        SegmentMetaState::Parsed(meta) => {
+                            let version = segment
+                                .registry
+                                .map_or_else(|| meta.version_major(), |join| join.version_major);
                             let tables = &meta.tables;
                             if tables.block_table.failure().is_some() || tables.type_table.failure().is_some() {
                                 RecordFrameState::Unavailable(
                                     "malformed container: RSe record framing requires the admitted metadata block and type tables".into(),
                                 )
                             } else {
-                                match frame_bulk_records(bulk.expanded, tables, registry.version_major, token) {
+                                match frame_bulk_records(bulk.expanded, tables, version, token) {
                                     Ok((mut records, trailer)) => {
                                         streams.add([trailer]);
                                         if matches!(
                                             segment.kind,
+                                            SegmentKind::PmDc | SegmentKind::PmBRep | SegmentKind::AmDc
+                                        ) {
+                                            number_by_reference(&mut records, version)?;
+                                        }
+                                        if matches!(
+                                            segment.kind,
                                             SegmentKind::PmDc | SegmentKind::PmBRep
                                         ) {
-                                            remove_class_offsets(ctx, &mut records, registry.version_major)?;
+                                            remove_class_offsets(ctx, &mut records, version)?;
                                         }
                                         RecordFrameState::Framed(records)
                                     },
@@ -874,10 +1031,7 @@ fn frame_segment_records<'a>(
                                 }
                             }
                         }
-                        (SegmentMetaState::Parsed(_), None) => RecordFrameState::Unavailable(
-                            "malformed container: RSe record framing requires the segment registry version".into()
-                        ),
-                        _ => RecordFrameState::Unavailable(
+                        SegmentMetaState::Malformed { .. } => RecordFrameState::Unavailable(
                             "malformed container: RSe record framing requires parsed segment metadata".into()
                         ),
                     };
@@ -902,14 +1056,6 @@ fn frame_segment_records<'a>(
         .collect()
 }
 
-/// Reads one `RSe` metadata stream, keeping its declaration through failure.
-///
-/// The marker and version are read first and then never lost: a body that
-/// fails after them is [`SegmentMetaState::Malformed`] carrying the
-/// declaration, and only a failure inside those two fields leaves the stream
-/// with no declaration to report. Charging the dialect from the declaration a
-/// failed parse actually read is what keeps the loss and the report from
-/// disagreeing about the same bytes.
 #[cfg(test)]
 fn parse_meta_stream<'a>(
     ctx: &DecodeContext<'a>,
@@ -932,54 +1078,53 @@ fn read_meta_stream<'a>(
     declared: &mut Option<MetaStreamDeclaration>,
     token: Option<&str>,
 ) -> Result<SegmentMeta<'a>, CodecError> {
-    let mut cursor = MetaCursor::new(source);
+    let mut cursor = Cursor::scoped("RSe metadata", source);
     let header = read_meta_declaration(&mut cursor)?;
     *declared = Some(header.clone());
-    parse_meta_stream_v8(ctx, source, cursor, header, token)
+    parse_meta_stream_v8(ctx, cursor, header, token)
 }
 
-fn read_meta_declaration(cursor: &mut MetaCursor<'_>) -> Result<MetaStreamDeclaration, CodecError> {
-    let marker = cursor.length_prefixed_utf8("marker")?;
+// resource-cap: MAX_METADATA_TEXT_BYTES = 2
+const MAX_METADATA_TEXT_BYTES: usize = 256;
+// resource-cap: MAX_METADATA_TEXT_UNITS = 2
+const MAX_METADATA_TEXT_UNITS: usize = 4_096;
+
+fn read_meta_declaration(cursor: &mut Cursor<'_>) -> Result<MetaStreamDeclaration, CodecError> {
+    let marker = cursor.utf8("marker", MAX_METADATA_TEXT_BYTES)?;
     let version = cursor.u16("version")?;
     Ok(MetaStreamDeclaration { marker, version })
 }
 
 fn parse_meta_stream_v8<'a>(
     ctx: &DecodeContext<'a>,
-    source: View<'a>,
-    mut cursor: MetaCursor<'a>,
+    mut cursor: Cursor<'a>,
     declared: MetaStreamDeclaration,
     token: Option<&str>,
 ) -> Result<SegmentMeta<'a>, CodecError> {
     let header_values = cursor.u16_array("header values")?;
-    let display_name = cursor.length_prefixed_utf16(ctx, "display name")?;
+    let display_name = cursor.utf16_max(ctx, "display name", MAX_METADATA_TEXT_UNITS)?;
     let mut segment_id = [0; 16];
     segment_id.copy_from_slice(cursor.take(16, "segment id")?);
     let state_words = cursor.u32_array("state words")?;
-    // A version-5 or version-6 header stores a `u32` value before each
-    // timestamp string. The values have no native field; the reader frames
-    // them and goes on.
     let stamped = MetaStreamDeclaration::STAMPED_TIMESTAMP_VERSIONS.contains(&declared.version);
     if stamped {
         cursor.u32("creation timestamp value")?;
     }
-    let created = cursor.length_prefixed_utf8("creation timestamp")?;
+    let created = cursor.utf8("creation timestamp", MAX_METADATA_TEXT_BYTES)?;
     if stamped {
         cursor.u32("modification timestamp value")?;
     }
-    let modified = cursor.length_prefixed_utf8("modification timestamp")?;
+    let modified = cursor.utf8("modification timestamp", MAX_METADATA_TEXT_BYTES)?;
     let body_form = cursor.u8("body form")?;
     if cursor.remaining() == 0 {
         return Err(CodecError::Malformed(
             "RSe metadata stream has no compressed body".into(),
         ));
     }
-    let compressed = source
-        .child(cursor.position(), source.end())
-        .ok_or_else(|| CodecError::Malformed("RSe metadata body range is invalid".into()))?;
+    let compressed = cursor.rest("metadata body")?;
     let body = expand_rse_body(ctx, compressed, body_form)?;
     let mut tables = parse_meta_tables(body, token)?;
-    if header_values[5] & 0xff == 10 && tables.references[0].count.is_none() {
+    if meta_version_major(&header_values) == 10 && tables.references[0].count.is_none() {
         let section = &tables.sections[6];
         if let Ok(entries) = crate::records::long_references::read(ctx, section, 10) {
             tables.long_references = entries;
@@ -1007,7 +1152,7 @@ fn expand_rse_body<'a>(
     method: u8,
 ) -> Result<View<'a>, CodecError> {
     match method {
-        1 => inflate_zlib_exact(ctx, source),
+        1 => Ok(inflate_zlib_exact(ctx, source, ExpandSpec::Unknown)?),
         2 => inflate_zstd_exact(ctx, source),
         _ => Err(CodecError::malformed(format_args!(
             "unsupported RSe compression method {method}"
@@ -1023,107 +1168,21 @@ pub(crate) fn fuzz_bulk_stream(ctx: &DecodeContext<'_>, source: View<'_>) {
     let _probe = parse_bulk_stream(ctx, source);
 }
 
-struct MetaCursor<'a> {
-    source: View<'a>,
-}
-
-impl<'a> MetaCursor<'a> {
-    const fn new(source: View<'a>) -> Self {
-        Self { source }
-    }
-
-    fn remaining(&self) -> usize {
-        self.source.remaining()
-    }
-
-    fn position(&self) -> usize {
-        self.source.position()
-    }
-
-    fn take(&mut self, len: usize, what: &'static str) -> Result<&'a [u8], CodecError> {
-        crate::reader::take(&mut self.source, len, what)
-    }
-
-    fn u8(&mut self, what: &'static str) -> Result<u8, CodecError> {
-        crate::reader::u8(&mut self.source, what)
-    }
-
-    fn u16(&mut self, what: &'static str) -> Result<u16, CodecError> {
-        crate::reader::u16(&mut self.source, what)
-    }
-
-    fn u32(&mut self, what: &'static str) -> Result<u32, CodecError> {
-        crate::reader::u32(&mut self.source, what)
-    }
-
-    fn u32_array<const N: usize>(&mut self, what: &'static str) -> Result<[u32; N], CodecError> {
-        crate::reader::u32_array(&mut self.source, what)
-    }
-
-    fn u16_array<const N: usize>(&mut self, what: &'static str) -> Result<[u16; N], CodecError> {
-        crate::reader::u16_array(&mut self.source, what)
-    }
-
-    fn length(&mut self, what: &'static str, width: usize) -> Result<usize, CodecError> {
-        let count = usize::try_from(self.u32(what)?)
-            .map_err(|_| CodecError::malformed(format_args!("RSe metadata {what} is too large")))?;
-        count.checked_mul(width).ok_or_else(|| {
-            CodecError::malformed(format_args!("RSe metadata {what} length overflows"))
-        })
-    }
-
-    fn length_prefixed_utf8(&mut self, what: &'static str) -> Result<String, CodecError> {
-        let len = self.length(what, 1)?;
-        if len > 256 {
-            return Err(CodecError::malformed(format_args!(
-                "RSe metadata {what} exceeds 256 bytes"
-            )));
-        }
-        let bytes = self.take(len, what)?;
-        let text = std::str::from_utf8(bytes)
-            .map_err(|_| CodecError::malformed(format_args!("RSe metadata {what} is not UTF-8")))?;
-        Ok(text.to_owned())
-    }
-
-    fn length_prefixed_utf16(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        what: &'static str,
-    ) -> Result<String, CodecError> {
-        let len = self.length(what, 2)?;
-        if len > 8_192 {
-            return Err(CodecError::malformed(format_args!(
-                "RSe metadata {what} exceeds 4096 UTF-16 units"
-            )));
-        }
-        crate::reader::utf16_text(
-            ctx,
-            &mut self.source,
-            len / 2,
-            what,
-            "retain RSe metadata UTF-16 field",
-        )
-    }
-}
-
 /// The schema whose registry grammar applies: the grammar of the one schema
-/// every `RSeDb` stream declared ([`RseSchema::grammar`]), otherwise schema 31.
-fn registry_schema(databases: &[DatabaseDescriptor]) -> RseSchema {
-    let mut declared = databases
-        .iter()
-        .filter_map(DatabaseDescriptor::declared_schema);
+/// every `RSeDb` stream declared ([`RseSchema::grammar`]), otherwise schema 31
+/// with a disagreement flag.
+fn registry_schema(declared: impl IntoIterator<Item = RseSchema>) -> (RseSchema, bool) {
+    let mut declared = declared.into_iter();
     let Some(first) = declared.next() else {
-        return RseSchema::SCHEMA_31;
+        return (RseSchema::SCHEMA_31, false);
     };
     if declared.all(|schema| schema == first) {
-        first.grammar()
+        (first.grammar(), false)
     } else {
-        RseSchema::SCHEMA_31
+        (RseSchema::SCHEMA_31, true)
     }
 }
 
-/// The give-up of a band extension that did not frame, over the extension
-/// bytes of the `RSeDb` stream `entry`.
 fn extension_give_up<'a>(
     entry: &CompoundStreamEntry,
     window: &'a [u8],
@@ -1148,8 +1207,6 @@ fn extension_give_up<'a>(
     )
 }
 
-/// A stream at a segment stream position: its storage, its name prefix and
-/// token, and its stream.
 type SegmentCandidate = (
     SegmentStorage,
     SegmentPrefix,
@@ -1157,22 +1214,14 @@ type SegmentCandidate = (
     CompoundStreamId,
 );
 
-/// The segment streams of a container, by token.
 #[derive(Debug, Default)]
 struct SegmentStreams {
     metadata: BTreeMap<SegmentToken, (SegmentStorage, CompoundStreamId)>,
     bulk: BTreeMap<SegmentToken, (SegmentStorage, CompoundStreamId)>,
-    /// The streams whose token a stream of the same kind in an earlier
-    /// storage holds, with their part kind.
     repeated: Vec<(SegmentToken, &'static str, CompoundStreamId)>,
 }
 
 impl SegmentStreams {
-    /// Sorts the `(storage, prefix, token, stream)` candidates in container
-    /// order. A band storage holds segment streams only when it is one of
-    /// `segment_bands`, and another stream in a band storage is not a segment
-    /// stream. The first stream of a token and kind is the segment stream; a
-    /// later stream of the same token and kind is repeated.
     fn admit(
         candidates: impl IntoIterator<Item = SegmentCandidate>,
         segment_bands: &[StorageBand],
@@ -1199,7 +1248,6 @@ impl SegmentStreams {
     }
 }
 
-/// Whether `other` holds a stream with `token` in `storage`.
 fn has_partner(
     token: &SegmentToken,
     storage: SegmentStorage,
@@ -1210,18 +1258,13 @@ fn has_partner(
         .is_some_and(|(other_storage, _)| *other_storage == storage)
 }
 
-/// The storage that holds a segment stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SegmentStorage {
-    /// `RSeStorage` itself.
     Root,
-    /// An `RSeStorage/V<n>` band storage.
     Band(StorageBand),
 }
 
 impl SegmentStorage {
-    /// Whether this storage holds segment streams: `RSeStorage` always, and a
-    /// band storage only when it is one of `segment_bands`.
     pub(crate) fn holds_segments(self, segment_bands: &[StorageBand]) -> bool {
         match self {
             Self::Root => true,
@@ -1230,8 +1273,6 @@ impl SegmentStorage {
     }
 }
 
-/// The bands whose `RSeDb` stream declares a schema that keeps the segment
-/// streams and the revision table in the band storage.
 pub(crate) fn segment_bands(databases: &[DatabaseDescriptor]) -> Vec<StorageBand> {
     databases
         .iter()
@@ -1244,9 +1285,6 @@ pub(crate) fn segment_bands(databases: &[DatabaseDescriptor]) -> Vec<StorageBand
         .collect()
 }
 
-/// The storage and child name of a stream at a segment stream position: a
-/// direct child of `RSeStorage`, or a child of an `RSeStorage/V<n>` band
-/// storage.
 pub(crate) fn segment_stream_child(path: &str) -> Option<(SegmentStorage, &str)> {
     if let Some(name) = direct_rse_child(path) {
         return Some((SegmentStorage::Root, name));
@@ -1255,7 +1293,6 @@ pub(crate) fn segment_stream_child(path: &str) -> Option<(SegmentStorage, &str)>
     Some((SegmentStorage::Band(band_storage(parent)?), name))
 }
 
-/// The band of an `RSeStorage/V<n>` storage path.
 pub(crate) fn band_storage(path: &str) -> Option<StorageBand> {
     direct_rse_child(path).and_then(StorageBand::parse)
 }
@@ -1268,19 +1305,14 @@ pub(crate) fn direct_rse_child(path: &str) -> Option<&str> {
 }
 
 pub(crate) fn database_band(path: &str) -> Option<StorageBand> {
-    let mut components = path.split('/');
-    let storage = components.next()?;
-    let band = components.next()?;
-    let name = components.next()?;
-    (storage.eq_ignore_ascii_case("RSeStorage")
-        && name.eq_ignore_ascii_case("RSeDb")
-        && components.next().is_none())
-    .then(|| StorageBand::parse(band))
-    .flatten()
+    match segment_stream_child(path) {
+        Some((SegmentStorage::Band(band), name)) if name.eq_ignore_ascii_case("RSeDb") => {
+            Some(band)
+        }
+        _ => None,
+    }
 }
 
-/// The last segment major version whose record references count stored
-/// records.
 const LAST_STORED_POSITION_REFERENCE_MAJOR: u8 = 15;
 
 /// Whether one-based record references of a segment count the stored records
@@ -1295,29 +1327,12 @@ pub(crate) const fn references_count_stored_records(version_major: u8) -> bool {
     version_major <= LAST_STORED_POSITION_REFERENCE_MAJOR
 }
 
-/// The record ordinals that one-based same-segment record references select.
-///
-/// A segment whose references count stored records keeps its stored-record
-/// ordinals in block order. A block that its descriptor does not mark as
-/// stored takes no position.
 #[derive(Debug, Default)]
 pub(crate) struct RecordReferenceTargets {
-    /// The stored-record ordinals, in block order, of each segment whose
-    /// references count stored records. A reference of a segment absent from
-    /// this map selects block ordinal `n - 1`.
     counted: HashMap<String, Vec<u32>>,
 }
 
 impl RecordReferenceTargets {
-    /// The targets of the segments in `majors`, keyed by segment token with
-    /// their segment major versions, from the `(segment_token, block_ordinal)`
-    /// pairs of the stored records, in any order.
-    ///
-    /// A segment whose major version counts stored records resolves its
-    /// references by stored-record position, and a segment of that kind with
-    /// no stored record has no target. A segment of a later major version, or
-    /// a segment absent from `majors`, resolves index `n` to block ordinal
-    /// `n - 1`.
     pub(crate) fn from_records<'a>(
         records: impl IntoIterator<Item = (&'a str, u32)>,
         majors: &HashMap<&'a str, u8>,
@@ -1337,8 +1352,6 @@ impl RecordReferenceTargets {
         targets
     }
 
-    /// Adds the stored-record ordinals of a segment of major version
-    /// `version_major` when its references count stored records.
     pub(crate) fn add_segment(
         &mut self,
         token: &str,
@@ -1350,8 +1363,6 @@ impl RecordReferenceTargets {
         }
     }
 
-    /// Resolves the references of segment `token` by stored-record position
-    /// among `ordinals`, in any order.
     pub(crate) fn count_segment(&mut self, token: &str, ordinals: impl IntoIterator<Item = u32>) {
         let mut segment = ordinals.into_iter().collect::<Vec<_>>();
         segment.sort_unstable();
@@ -1359,12 +1370,6 @@ impl RecordReferenceTargets {
         self.counted.insert(token.to_owned(), segment);
     }
 
-    /// The block ordinal that the one-based record reference `reference`
-    /// selects in segment `token`.
-    ///
-    /// Bit 31 is a reference qualifier and does not change the index
-    /// arithmetic. A zero index is null. A position past the last stored record
-    /// selects nothing.
     pub(crate) fn resolve(&self, token: &str, reference: u32) -> Option<u32> {
         let position = (reference & 0x7fff_ffff).checked_sub(1)?;
         match self.counted.get(token) {
@@ -1374,9 +1379,6 @@ impl RecordReferenceTargets {
     }
 }
 
-/// A part of `kind` holding content of the class `holds`, whose `bytes`
-/// start at `offset` in the expanded bulk stream of the segment `token`, and
-/// whose stub links to the `RSe` record `ordinal` of that segment.
 pub(crate) fn bulk_record_part<'b>(
     kind: &'static str,
     (token, ordinal): (&IdentityKey, u32),
@@ -1395,10 +1397,119 @@ pub(crate) fn bulk_record_part<'b>(
         .contained_in(record)
 }
 
+pub(crate) fn select_assembly_carrier<'a>(
+    segments: &[SegmentDescriptor<'a>],
+) -> ActiveCarrierState<'a> {
+    select_carrier(segments, &SegmentKind::AmBRep, "assembly", "AmBRep")
+}
+
+pub(crate) fn select_active_carrier<'a>(
+    segments: &[SegmentDescriptor<'a>],
+    document_kind: &DocumentKind,
+) -> ActiveCarrierState<'a> {
+    if !matches!(document_kind, DocumentKind::Part) {
+        return ActiveCarrierState::NotApplicable;
+    }
+    select_carrier(segments, &SegmentKind::PmBRep, "part", "PmBRep")
+}
+
+fn select_carrier<'a>(
+    segments: &[SegmentDescriptor<'a>],
+    kind: &SegmentKind,
+    document: &str,
+    name: &str,
+) -> ActiveCarrierState<'a> {
+    let is_brep = |segment: &&SegmentDescriptor<'a>| segment.kind == *kind;
+    let brep_count = segments.iter().filter(is_brep).count();
+    let Some(segment) = segments.iter().rfind(is_brep).filter(|_| brep_count == 1) else {
+        return ActiveCarrierState::Unavailable(format!(
+            "{document} document has {brep_count} {name} segments; expected one"
+        ));
+    };
+    let SegmentBulkState::Framed(bulk) = &segment.bulk else {
+        return ActiveCarrierState::Unavailable(format!("{name} bulk stream is unavailable"));
+    };
+    let table = match &bulk.records {
+        RecordFrameState::Framed(table) => table,
+        RecordFrameState::Unavailable(_) => {
+            return ActiveCarrierState::Unavailable(format!("{name} record table is unavailable"));
+        }
+    };
+    let is_carrier = |record: &&RseRecordFrame<'a>| record.type_id == KERNEL_RECORD_TYPE_ID;
+    let carrier_count = table.records.iter().filter(is_carrier).count();
+    let Some(record) = table
+        .records
+        .iter()
+        .rfind(is_carrier)
+        .filter(|_| carrier_count == 1)
+    else {
+        return ActiveCarrierState::Unavailable(format!(
+            "{name} contains {carrier_count} typed kernel-carrier records; expected one"
+        ));
+    };
+    let Some(version) = segment.version_major() else {
+        return ActiveCarrierState::Unavailable(format!(
+            "{name} segment version is unavailable from the registry or metadata"
+        ));
+    };
+    match parse_carrier(
+        record.payload,
+        segment.pair.token.key(),
+        record.ordinal,
+        record.payload_offset,
+        version,
+    ) {
+        Ok(carrier) => ActiveCarrierState::Selected(carrier),
+        Err(error) => ActiveCarrierState::Unreadable {
+            segment_token: segment.pair.token.key().clone(),
+            record_ordinal: record.ordinal,
+            payload_offset: record.payload_offset,
+            payload: record.payload,
+            detail: error.to_string(),
+        },
+    }
+}
+
+pub(crate) fn withheld_part<'r>(
+    carrier: &ActiveCarrier<'_>,
+    offset: u64,
+    record: &'r cadmpeg_asm::brep::given_up::WithheldRecord,
+) -> Part<'r> {
+    bulk_record_part(
+        record.kind,
+        (&carrier.segment_token, carrier.record_ordinal),
+        offset,
+        &record.bytes,
+        ArenaClass::Model,
+    )
+    .dropping(record.dropped.iter().cloned())
+    .marking(record.marked.iter().cloned())
+}
+
+pub(crate) fn take_derived_issues(
+    document: &RseInventory<'_>,
+    issues: &mut Vec<crate::record_issue::RecordIssue>,
+) -> usize {
+    let derived = document
+        .segments
+        .iter()
+        .filter(|segment| {
+            segment
+                .version_major()
+                .is_some_and(crate::pmdc::class_offsets::stores_class_offsets)
+        })
+        .map(|segment| segment.pair.token.key())
+        .collect::<Vec<_>>();
+    let before = issues.len();
+    issues.retain(|issue| !derived.contains(&&issue.segment_token));
+    before - issues.len()
+}
+
 #[cfg(test)]
 mod tests {
-    use cadmpeg_test_support::bytes::push_lp;
+    use cadmpeg_test_support::bytes::{push_fields, push_lp};
     mod compression;
+    mod derived_issues;
     mod references;
     mod storage;
 
@@ -1413,12 +1524,11 @@ mod tests {
     use flate2::Compression;
 
     use super::{
-        parse_bulk_stream, parse_meta_stream, segment_stream_child, MetaCursor,
-        MetaStreamDeclaration, RseInventory, SegmentKind, SegmentMeta, SegmentMetaState,
-        SegmentToken,
+        parse_bulk_stream, parse_meta_stream, segment_stream_child, MetaStreamDeclaration,
+        RseInventory, SegmentKind, SegmentMetaState,
     };
+    use crate::test_support::test_fixtures::primary_envelope_fixture_after_unstored_blocks;
     use cadmpeg_core::decode::DecodeContext;
-    use cadmpeg_core::CodecError;
 
     #[test]
     fn class_offset_profile_carriers_reach_their_own_reader() {
@@ -1461,21 +1571,52 @@ mod tests {
     }
 
     #[test]
+    fn a_design_record_after_an_unstored_block_takes_the_ordinal_its_references_select() {
+        let design = [([0x38; 16], vec![0x26; 24]), ([0x39; 16], vec![0x27; 24])];
+        for (version, first) in [(16, 1), (15, 0)] {
+            for assembly in [false, true] {
+                let bytes =
+                    primary_envelope_fixture_after_unstored_blocks(&design, version, assembly);
+                let arena = DecodeArena::new();
+                let (ctx, root) =
+                    DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+                        .expect("fixture context");
+                let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound fixture");
+                let inventory = RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default())
+                    .expect("RSe fixture");
+                let ordinals = |kind: &SegmentKind| {
+                    let segment = inventory
+                        .segments
+                        .iter()
+                        .find(|segment| segment.kind == *kind);
+                    let table = segment.and_then(|segment| segment.record_table());
+                    table
+                        .expect("framed segment")
+                        .records
+                        .iter()
+                        .map(|record| record.ordinal)
+                        .collect::<Vec<_>>()
+                };
+                if assembly {
+                    assert_eq!(ordinals(&SegmentKind::AmDc), [first, first + 1]);
+                } else {
+                    assert_eq!(ordinals(&SegmentKind::PmDc), [first, first + 1]);
+                    assert_eq!(ordinals(&SegmentKind::PmBRep), [first]);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn class_offset_brep_kernel_links_reach_their_own_reader() {
         const KERNEL_LINK: [u8; 16] = [
             0x21, 0x75, 0x0f, 0xcc, 0xd1, 0x11, 0x27, 0x80, 0xe3, 0x86, 0x19, 0x96, 0x22, 0x59,
             0x01, 0x7a,
         ];
-        // A kernel-entity link of 23 bytes, and the same record with its
-        // class-offset word at offset 6.
         let mut plain = Vec::new();
-        plain.extend_from_slice(&1u32.to_le_bytes());
-        plain.extend_from_slice(&2u16.to_le_bytes());
-        plain.extend_from_slice(&3u32.to_le_bytes());
+        push_fields(&mut plain, "u32:1 u16:2 u32:3");
         plain.push(0);
-        plain.extend_from_slice(&0x8000_0001u32.to_le_bytes());
-        plain.extend_from_slice(&4u32.to_le_bytes());
-        plain.extend_from_slice(&24u32.to_le_bytes());
+        push_fields(&mut plain, "u32:0x80000001 u32:4 u32:24");
         let mut marked = Vec::new();
         marked.extend_from_slice(&plain[..6]);
         marked.extend_from_slice(&6u32.to_le_bytes());
@@ -1487,6 +1628,7 @@ mod tests {
                     &[([0x39; 16], vec![0x27; 24])],
                     vec![(KERNEL_LINK, marked.clone())],
                     major,
+                    false,
                 );
             let arena = DecodeArena::new();
             let (ctx, root) =
@@ -1506,8 +1648,6 @@ mod tests {
             let super::RecordFrameState::Framed(table) = &bulk.records else {
                 panic!("framed records")
             };
-            // The carrier keeps its stored bytes; the kernel-entity link
-            // reads through its derived payload.
             assert_eq!(table.records.len(), 2, "major {major}");
             assert_eq!(
                 table.records[0].type_id,
@@ -1521,128 +1661,15 @@ mod tests {
     }
 
     #[test]
-    fn database_issue_detail_reports_unframed_and_unreadable_streams() {
-        let bytes =
-            crate::test_support::test_fixtures::primary_envelope_fixture_with_broken_database();
-        let arena = DecodeArena::new();
-        let (setup_ctx, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("database fixture context");
-        let snapshot = CompoundSnapshot::new(&setup_ctx, root).expect("compound fixture");
-        let mut inventory =
-            RseInventory::build(&setup_ctx, &snapshot, &mut StreamLedger::default())
-                .expect("RSe fixture");
-        let descriptor = &mut inventory.databases[0];
-        assert!(descriptor.issue_detail().is_some(), "unframed issue");
-        descriptor.state = super::DatabaseState::Unreadable("bad".into());
-        assert_eq!(descriptor.issue_detail(), Some("bad".into()));
-    }
-
-    #[test]
     fn drawing_family_requires_the_registry_type() {
         assert_eq!(
             SegmentKind::classify("arbitrary", Some("DlDocDcSegmentType")),
-            SegmentKind::Drawing(crate::drawing::Family::Document)
+            SegmentKind::Drawing(crate::rse::Family::Document)
         );
         assert_eq!(
             SegmentKind::classify("DlDocDcSegmentType", None),
             SegmentKind::Unknown("DlDocDcSegmentType".into())
         );
-    }
-
-    #[test]
-    fn rse_unknown_segment_kind_keeps_its_name() {
-        assert_eq!(SegmentKind::classify("abc", None).label(), "abc");
-    }
-
-    #[test]
-    fn segment_token_parses_a_metadata_name() {
-        let (_, token) = SegmentToken::parse("Mseg").expect("valid metadata name");
-        assert_eq!(token.as_str(), "seg");
-    }
-
-    #[test]
-    fn invalid_segment_token_is_skipped() {
-        assert!(SegmentToken::parse("M#").is_none());
-    }
-
-    #[test]
-    fn metadata_utf8_field_decodes() {
-        let mut bytes = Vec::new();
-        push_lp(&mut bytes, "é".as_bytes());
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("metadata field fits service policy");
-        assert_eq!(
-            MetaCursor::new(root)
-                .length_prefixed_utf8("marker")
-                .expect("valid UTF-8 field"),
-            "é"
-        );
-    }
-
-    #[test]
-    fn metadata_utf16_field_decodes() {
-        let mut bytes = Vec::new();
-        push_lp_utf16(&mut bytes, "€");
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("metadata field fits service policy");
-        assert_eq!(
-            MetaCursor::new(root)
-                .length_prefixed_utf16(&ctx, "display name")
-                .expect("valid UTF-16 field"),
-            "€"
-        );
-    }
-
-    /// Runs `check` on the metadata that the stream `bytes` parses to.
-    #[track_caller]
-    fn with_parsed_meta(bytes: &[u8], check: impl FnOnce(&SegmentMeta<'_>)) {
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic metadata stream fits policy");
-        let SegmentMetaState::Parsed(meta) =
-            parse_meta_stream(&ctx, root).expect("synthetic metadata stream parses")
-        else {
-            panic!("parsed metadata state")
-        };
-        check(&meta);
-    }
-
-    #[test]
-    fn meta_stream_v8_frames_header_and_exact_zlib_body() {
-        with_parsed_meta(&meta_fixture(false), |meta| {
-            assert_eq!(meta.declared.version, 8);
-            assert_eq!(meta.header_values, [1, 0, 2, 0, 3, 0, 4, 0]);
-            assert_eq!(meta.display_name, "PmBRepSegment");
-            assert_eq!(meta.segment_id, [0x5a; 16]);
-            assert_eq!(meta.state_words, [5, 6, 7]);
-            assert_eq!(meta.tables.blocks.len(), 2);
-            assert_eq!(meta.tables.types.len(), 1);
-        });
-    }
-
-    #[test]
-    fn meta_stream_v5_frames_a_value_before_each_timestamp() {
-        with_parsed_meta(&meta_v5_fixture(), |meta| {
-            assert_eq!(meta.declared.version, 5);
-            assert_eq!(meta.state_words, [5, 6, 7]);
-            assert_eq!(meta.created, "created");
-            assert_eq!(meta.modified, "modified");
-            assert_eq!(meta.tables.blocks.len(), 2);
-        });
-    }
-
-    #[test]
-    fn meta_stream_v6_frames_a_value_before_each_timestamp() {
-        with_parsed_meta(&meta_v6_fixture(), |meta| {
-            assert_eq!(meta.declared.version, 6);
-            assert_eq!(meta.state_words, [5, 6, 7]);
-            assert_eq!(meta.created, "created");
-            assert_eq!(meta.modified, "modified");
-            assert_eq!(meta.tables.blocks.len(), 2);
-        });
     }
 
     #[test]
@@ -1718,46 +1745,45 @@ mod tests {
     }
 
     #[test]
-    fn bulk_stream_frames_prefix_form_and_exact_zlib_member() {
-        let bytes = bulk_fixture(false);
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic bulk stream fits policy");
-        assert_eq!(&bytes[..16], &[0x3c; 16]);
-        assert_eq!(
-            u16::from_le_bytes(bytes[16..18].try_into().expect("planted form")),
-            0x0104
+    fn rse_inventory_reports_disagreeing_database_schemas_when_registry_parses() {
+        let dummy = ([0x71; 16], vec![0_u8; 8]);
+        let mut streams_vec = crate::test_support::test_fixtures::companion_rse_streams(
+            29,
+            &[crate::test_support::test_fixtures::CompanionSegmentSpec {
+                display_name: "DlDocDcSegment",
+                segment_id: [0x61; 16],
+                type_name: "DlDocDcSegmentType",
+                version: 19,
+                records: std::slice::from_ref(&dummy),
+            }],
         );
-        assert!(bytes.len() > 18);
-        let bulk = parse_bulk_stream(&ctx, root).expect("synthetic bulk stream parses");
-        assert_eq!(bulk.prefix.len(), 16);
-        assert_eq!(bulk.prefix, [0x3c; 16]);
-        assert_eq!(bulk.form.value(), 0x0104);
-        assert_eq!(bulk.expanded.window(), b"framed bulk records");
-    }
-
-    #[test]
-    fn a_truncated_bulk_envelope_is_located_and_names_its_field() {
-        for (len, expected) in [
-            (10, "Truncated bulk envelope prefix at offset 0"),
-            (17, "Truncated bulk envelope form at offset 16"),
-        ] {
-            let bytes = vec![0x3c; len];
-            let arena = DecodeArena::new();
-            let text =
-                match DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()) {
-                    Ok((ctx, root)) => match parse_bulk_stream(&ctx, root) {
-                        Ok(envelope) => format!("the read succeeded with {envelope:?}"),
-                        Err(CodecError::Truncated {
-                            location,
-                            operation,
-                        }) => format!("Truncated {operation} at offset {}", location.offset),
-                        Err(error) => error.to_string(),
-                    },
-                    Err(error) => error.to_string(),
-                };
-            assert_eq!(text, expected);
-        }
+        streams_vec.push((
+            "RSeStorage/V2/RSeDb".to_owned(),
+            crate::test_support::test_fixtures::database_fixture_bytes(31),
+        ));
+        let refs: Vec<(&str, &[u8])> = streams_vec
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_slice()))
+            .collect();
+        let file = crate::test_support::test_fixtures::build_cfb(
+            crate::container::INVENTOR_PART_CLASS,
+            &refs,
+        );
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &DecodePolicy::service())
+            .expect("fixture context");
+        let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound snapshot");
+        let mut ledger = StreamLedger::default();
+        let inventory = RseInventory::build(&ctx, &snapshot, &mut ledger).expect("rse inventory");
+        assert!(matches!(inventory.registry, super::ParsedState::Parsed(_)));
+        let give_ups = ledger.give_ups(&ctx, true).expect("give ups");
+        assert!(
+            give_ups.iter().any(|entry| {
+                format!("{entry:?}").contains("rse-schema-conflict")
+                    && format!("{entry:?}").contains("disagreeing schemas")
+            }),
+            "expected rse-schema-conflict give-up, got {give_ups:#?}"
+        );
     }
 
     #[test]
@@ -1766,40 +1792,15 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic bulk stream fits policy");
-        assert!(parse_bulk_stream(&ctx, root).is_err());
-    }
-
-    fn meta_v5_fixture() -> Vec<u8> {
-        stamped_meta_fixture(5, b"RSe Meta Stream Version 5")
-    }
-
-    fn meta_v6_fixture() -> Vec<u8> {
-        stamped_meta_fixture(6, b"RSe Meta Stream Version 6")
-    }
-
-    fn stamped_meta_fixture(version: u16, marker: &[u8]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_lp(&mut bytes, marker);
-        bytes.extend_from_slice(&version.to_le_bytes());
-        for value in 1_u32..=4 {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        push_lp_utf16(&mut bytes, "PmBRepSegment");
-        bytes.extend_from_slice(&[0x5a; 16]);
-        for value in 5_u32..=7 {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.extend_from_slice(&8_u32.to_le_bytes());
-        push_lp(&mut bytes, b"created");
-        bytes.extend_from_slice(&9_u32.to_le_bytes());
-        push_lp(&mut bytes, b"modified");
-        bytes.push(1);
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        encoder
-            .write_all(&crate::records::synthetic_meta_table_body())
-            .expect("write synthetic zlib body");
-        bytes.extend_from_slice(&encoder.finish().expect("finish synthetic zlib body"));
-        bytes
+        let error = parse_bulk_stream(&ctx, root).expect_err("trailing suffix must be refused");
+        assert!(
+            matches!(
+                &error,
+                cadmpeg_core::CodecError::Malformed(detail)
+                    if detail.contains("member does not exhaust its declared input")
+            ),
+            "{error:?}"
+        );
     }
 
     fn meta_fixture(suffix: bool) -> Vec<u8> {

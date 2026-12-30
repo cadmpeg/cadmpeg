@@ -44,14 +44,12 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
         namespace
             .set_arena(ctx, "design_feature_timelines", &timelines)
             .unwrap();
-        namespace
-            .set_arena(ctx, "design_parameter_scopes", &scopes)
-            .unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(ctx, namespace, &scopes).unwrap();
         namespace
             .set_arena(
                 ctx,
                 crate::design_v11::records::HISTORIES,
-                &[crate::history_records::AsmHistory::new(
+                &[cadmpeg_f3d_native::history_records::AsmHistory::new(
                     "f3d:BREP.test:asm-history#0".into(),
                     0,
                     None,
@@ -87,6 +85,75 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
     for feature in [&ir.design.features[1].id, &rolled] {
         assert!(!loss.message.contains(feature.as_str()), "{loss:?}");
     }
+}
+
+#[test]
+fn the_timeline_of_a_flat_pattern_is_the_later_one() {
+    use crate::loss::F3dLossCode;
+
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let root = crate::tree::file_root_id();
+    ir.model.product_definitions.push(definition(
+        root.as_str(),
+        ProductDefinition::root(root.clone(), ExternalDocument::default()).storage,
+        &["f3d:brep:entity#1"],
+    ));
+    let scopes = [scope(STREAM, DesignFeatureKind::Extrude, 10)];
+    let extrude = crate::record_ids::neutral_feature_id(&scopes[0]);
+    let timelines = [timeline(FLAT_PATTERN, 0, &[20]), timeline(STREAM, 0, &[10])];
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
+        namespace
+            .set_arena(ctx, "design_feature_timelines", &timelines)
+            .unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(ctx, namespace, &scopes).unwrap();
+        namespace
+            .set_arena(
+                ctx,
+                crate::design_v11::records::HISTORIES,
+                &[cadmpeg_f3d_native::history_records::AsmHistory::new(
+                    "f3d:BREP.test:asm-history#0".into(),
+                    0,
+                    None,
+                    false,
+                    Vec::new(),
+                )],
+            )
+            .unwrap();
+        super::super::project(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            cadmpeg_core::decode::DecodeDepth::Design,
+            &std::collections::HashMap::new(),
+            crate::design_v11::Reads::default(),
+            &mut losses,
+        )
+        .unwrap();
+    });
+    let [state] = ir.design.scopes[0].current.as_slice() else {
+        panic!("one current state")
+    };
+    let timeline = ir
+        .design
+        .containers
+        .iter()
+        .find(|container| container.id().as_str().contains("FusionAssetName"))
+        .unwrap();
+    assert_eq!(members(timeline), [Member::Feature(extrude.clone())]);
+    assert_eq!(
+        state.at,
+        cadmpeg_ir::design::refs::Position::After(Member::Feature(extrude.clone()))
+    );
+    let [loss] = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::HistoryStateUnread.kind())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert!(loss.message.contains("FlatPatternAssetSubType"), "{loss:?}");
+    assert!(!loss.message.contains(extrude.as_str()), "{loss:?}");
 }
 
 fn ordered(name: &str, features: &[&str]) -> Container {
@@ -152,15 +219,15 @@ fn a_scope_whose_states_the_walk_does_not_reach_charges_a_loss() {
 }
 
 #[test]
-fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_binds() {
+fn an_archive_reads_a_combine_in_the_one_history_of_its_document_that_holds_its_states() {
     use crate::loss::F3dLossCode;
-    use crate::records::feature::combine::BooleanKind;
-    use crate::records::feature::combine::{
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_f3d_native::records::feature::combine::BooleanKind;
+    use cadmpeg_f3d_native::records::feature::combine::{
         DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
         DesignCombineOperation, DesignCombineTools,
     };
-    use crate::records::feature::scope::DesignScopePayloadMut;
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
     use cadmpeg_ir::design::options::BooleanOp;
 
     let mut combine = scope(STREAM, DesignFeatureKind::Combine, 30);
@@ -194,8 +261,10 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
     let mut member_history = root_history.clone();
     member_history.id = "f3d:A.f3d@BREP.test:asm-history#1".into();
     let scope_histories = HashMap::from([(combine.id.clone(), root_history.id.clone())]);
+    let mut sibling_history = root_history.clone();
+    sibling_history.id = "f3d:BREP.sibling:asm-history#1".into();
     let history_owners = HashMap::new();
-    let projected = |bound: bool| {
+    let projected = |bound: bool, other: &cadmpeg_f3d_native::history_records::AsmHistory| {
         let mut ir = cadmpeg_ir::CadIr::empty();
         let root = crate::tree::file_root_id();
         ir.model.product_definitions.push(definition(
@@ -212,9 +281,16 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
         let fidelity =
             cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b""));
         let empty = HashMap::new();
+        let bindings = if bound { &scope_histories } else { &empty };
+        let mut decoded = super::super::records::Records {
+            design_parameter_scopes: vec![combine.clone()],
+            histories: vec![root_history.clone(), other.clone()],
+            ..Default::default()
+        };
+        decoded.compact_histories(&[], Some(bindings));
         let walk = crate::design_v11::Walk {
             histories: crate::design_v11::states::HistorySource::Member(&scan),
-            scope_histories: if bound { &scope_histories } else { &empty },
+            scope_histories: bindings,
             history_owners: &history_owners,
             fidelity: &fidelity,
         };
@@ -226,20 +302,12 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
                 &[timeline(STREAM, 0, &[30])],
             )
             .unwrap();
-        namespace
-            .set_arena(
-                &ctx,
-                "design_parameter_scopes",
-                std::slice::from_ref(&combine),
-            )
-            .unwrap();
-        namespace
-            .set_arena(
-                &ctx,
-                crate::design_v11::records::HISTORIES,
-                &[root_history.clone(), member_history.clone()],
-            )
-            .unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+            &ctx,
+            namespace,
+            std::slice::from_ref(&combine),
+        )
+        .unwrap();
         let mut losses = Vec::new();
         super::super::project(
             &ctx,
@@ -250,8 +318,7 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
             crate::design_v11::Reads {
                 document: None,
                 walk: Some(&walk),
-                retain_member_scopes: false,
-                member_scope_histories: None,
+                history_facts: decoded.take_history_facts(),
                 ..Default::default()
             },
             &mut losses,
@@ -273,14 +340,20 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
             noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed),
         )
     };
-    assert_eq!(projected(true), (BooleanOp::Cut, true, false));
-    assert_eq!(projected(false), (BooleanOp::Join, false, true));
+    for (bound, other, expected) in [
+        (true, &member_history, (BooleanOp::Cut, true, false)),
+        (false, &member_history, (BooleanOp::Cut, true, false)),
+        (true, &sibling_history, (BooleanOp::Cut, true, false)),
+        (false, &sibling_history, (BooleanOp::Join, false, true)),
+    ] {
+        assert_eq!(projected(bound, other), expected, "{bound} {}", other.id);
+    }
 }
 
 #[test]
 fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
     use crate::design::sketches::{Sketch, Sketches};
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
     let member = "f3d:member.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -351,7 +424,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
         .product_definitions
         .push(ProductDefinition::root(root, ExternalDocument::default()));
     ir.model.product_definitions.push(file_definition(
-        crate::ids::member_definition_id(None, "member.f3d")
+        cadmpeg_f3d_native::ids::member_definition_id(None, "member.f3d")
             .unwrap()
             .as_str(),
     ));
@@ -389,25 +462,25 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
 #[test]
 fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
     use crate::design_v11::body::tests::{face_operand, group, state as input_state};
-    use crate::records::feature::extrude::{
-        DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
-    };
-    use crate::records::feature::input_state::DesignInputEntity;
-    use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
-    use crate::records::identity::ReferenceRun;
-    use crate::records::topology::construction::{
-        DesignConstructionOperandRole, DesignGroupEntity, DesignGroupSelection,
-    };
-    use crate::records::topology::extrude_selection::{
-        DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
-    };
     use crate::test_support::history_stream::DesignScale;
     use crate::test_support::zip_fixture::f3d_with_smbh;
+    use cadmpeg_check::validate::validate_neutral_for_decode;
     use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, DecodePolicy, Product};
+    use cadmpeg_f3d_native::records::feature::extrude::{
+        DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+    };
+    use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::topology::construction::{
+        DesignConstructionOperandRole, DesignGroupEntity, DesignGroupSelection,
+    };
+    use cadmpeg_f3d_native::records::topology::extrude_selection::{
+        DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
+    };
     use cadmpeg_ir::design::refs::EntityRef;
     use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, Witness};
     use cadmpeg_ir::report::Severity;
-    use cadmpeg_ir::validate::validate_neutral_for_decode;
     use cadmpeg_ir::Codec;
 
     let scale = DesignScale {
@@ -416,9 +489,6 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
         faces_per_body: 1,
         updates_per_state: 1,
     };
-    // `DesignScale` pushes 1 edge snapshot in states 4, 3, and 2 (3 archived records)
-    // before inserting the 1-face tool body for state 1 (deleted in state 2).
-    // Its face record lies at offset +3 within that tool body (`+6` past `active_records`).
     let historical_face_slot = i64::try_from(scale.active_records()).unwrap() + 6;
     let history_id = "f3d:BREP.Body1:asm-history#1".to_owned();
 
@@ -439,30 +509,34 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                 let payload = DesignExtrudeScope {
                     extrude_prologue: Some(DesignExtrudePrologue::ReferenceAware {
                         reference: None,
-                        operation: DesignExtrudeOperation::NewBody,
-                        operation_offset: 0,
-                        direction_face_extend_values: [1, 2],
-                        side_extent_discriminators: [0, 0],
-                        side_extent_discriminator_offsets: [0, 0],
+                        common:
+                            cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+                                operation: DesignExtrudeOperation::NewBody,
+                                operation_offset: 0,
+                                direction_face_extend_values: [1, 2],
+                                side_extent_discriminators: [0, 0],
+                                side_extent_discriminator_offsets: [0, 0],
+                                direction_face_extend_offsets: [0, 0],
+                                direction_reversed: false,
+                                direction_reversed_offset: 0,
+                                solid_operation: true,
+                                solid_operation_offset: 0,
+                                start,
+                                start_offset: 0,
+                            },
                         first_side_target_ordinal: None,
                         distance_tail: None,
                         opaque_distance_word: None,
                         extent: DesignExtrudeExtent::OneSidedDistance,
-                        direction_face_extend_offsets: [0, 0],
-                        direction_reversed: false,
-                        direction_reversed_offset: 0,
-                        solid_operation: true,
-                        solid_operation_offset: 0,
-                        start,
-                        start_offset: 0,
                     }),
                     ..DesignExtrudeScope::default()
                 };
-                let mut s = DesignParameterScope::empty(
+                let mut s = DesignParameterScope::try_empty(
                     &format!("{STREAM}:design-parameter-scope#{record}"),
                     DesignScopePayload::Extrude(Some(payload)),
                     record,
-                );
+                )
+                .unwrap();
                 s.try_edit(|draft| {
                     draft.previous_history_state_id = prev;
                     draft.history_state_id = Some(curr);
@@ -573,6 +647,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                 peers: BTreeSet::new(),
                 definition: Some(root_def),
                 container_owner: None,
+                root_component: None,
             },
         )]);
 
@@ -580,7 +655,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
         let e2_id = crate::record_ids::neutral_feature_id(&e2);
         let e3_id = crate::record_ids::neutral_feature_id(&e3);
 
-        let asm_history = crate::history_records::AsmHistory::new(
+        let asm_history = cadmpeg_f3d_native::history_records::AsmHistory::new(
             history_id.clone(),
             0,
             None,
@@ -625,13 +700,12 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                 &records.design_feature_timelines,
             )
             .unwrap();
-        namespace
-            .set_arena(
-                &ctx,
-                "design_parameter_scopes",
-                &records.design_parameter_scopes,
-            )
-            .unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+            &ctx,
+            namespace,
+            &records.design_parameter_scopes,
+        )
+        .unwrap();
         namespace
             .set_arena(
                 &ctx,
@@ -672,8 +746,6 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
         (ir, losses, validation, e1_id, e2_id, e3_id)
     };
 
-    // 1. With captured historical state: pick anchors after feature 1, resolves against
-    //    the emitted anchor evaluation (even absent from final geometry), and validates cleanly.
     let (ir_with, losses_with, val_with, e1_id, e2_id, e3_id) = run(scale.history_smbh(), true);
     for earlier in [&e1_id, &e2_id] {
         assert!(ir_with.design.features.iter().any(|f| &f.id == earlier));
@@ -736,9 +808,6 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
             )
     }));
 
-    // 2. Without captured historical state: native anchor/unresolved pick is emitted
-    //    (never resolved without stored anchor state), earlier recipes remain, and
-    //    neutral validation passes cleanly.
     let (ir_without, _losses_without, val_without, e1_id, e2_id, e3_id) =
         run(scale.snapshot_smbh(), false);
     let errors_without: Vec<_> = val_without

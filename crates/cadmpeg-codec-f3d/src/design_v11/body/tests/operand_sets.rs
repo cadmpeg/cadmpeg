@@ -3,7 +3,7 @@
 
 use super::super::super::read::{group_picks, held_entity, named, Read, Together};
 use super::*;
-use crate::records::topology::construction::DesignGroupSelection;
+use cadmpeg_f3d_native::records::topology::construction::DesignGroupSelection;
 use cadmpeg_ir::design::selection::{Anchor, Members, Selection, Unordered};
 use cadmpeg_ir::geometry::{analytic::CylinderSurface, InlineSurface};
 

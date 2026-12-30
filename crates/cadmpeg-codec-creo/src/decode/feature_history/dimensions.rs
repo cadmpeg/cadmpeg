@@ -13,9 +13,48 @@ use crate::feature::definitions::SolverSubtable;
 
 use super::super::native::annotate;
 use super::super::sketch_ids::{
-    feature_sketch_record_id_in_scan, model_sketch_id, section_owner_feature_id,
-    sketch_identity_scope,
+    definition_id_counts, feature_sketch_record_id, model_sketch_id_with_counts,
+    section_owner_feature_id, sketch_identity_scope,
 };
+
+pub(in super::super) fn has_feature_form(
+    scan: &ContainerScan,
+    feature_id: u32,
+    class: crate::feature::schema::SchemaClass,
+    form: u32,
+) -> bool {
+    let mut rows = scan
+        .features
+        .rows
+        .iter()
+        .filter(|row| row.feature_id == feature_id)
+        .peekable();
+    rows.peek().is_some()
+        && rows.all(|row| row.root_schema_class == Some(class) && row.feature_form() == Some(form))
+}
+
+pub(in super::super) fn unique_dimension_value<T: PartialEq>(
+    dimensions: &[crate::feature::dimensions::ModelDimension],
+    feature_id: u32,
+    dim_type: u32,
+    convert: impl Fn(f64) -> Option<T>,
+) -> Option<T> {
+    let mut value = None;
+    for dimension in dimensions
+        .iter()
+        .filter(|row| row.feature_id == Some(feature_id) && row.dim_type == dim_type)
+    {
+        let candidate = convert(dimension.value?)?;
+        if value
+            .as_ref()
+            .is_some_and(|previous| previous != &candidate)
+        {
+            return None;
+        }
+        value = Some(candidate);
+    }
+    value
+}
 
 pub(in crate::decode) fn dimension_measurement_value(
     dimension: &crate::feature::definitions::FeatureDimension,
@@ -29,24 +68,37 @@ pub(in crate::decode) fn dimension_measurement_value(
     value.is_finite().then_some(value)
 }
 
-pub(in crate::decode) fn diameter_projection_loss(
+pub(in crate::decode) fn linear_dimension_measurement_value(
+    dimension: &crate::feature::definitions::FeatureDimension,
+) -> Option<f64> {
+    matches!(dimension.dimension_type, 1..=5)
+        .then(|| dimension_measurement_value(dimension))
+        .flatten()
+}
+
+pub(in crate::decode) fn diameter_projection_losses(
     scan: &ContainerScan,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let count = scan
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let names = scan
         .features
         .definitions
         .iter()
-        .filter_map(|definition| definition.dimensions.as_ref())
-        .flat_map(|table| &table.rows)
-        .filter(|dimension| {
+        .filter_map(|definition| Some((definition.identity.id(), definition.dimensions.as_ref()?)))
+        .flat_map(|(id, table)| table.rows.iter().map(move |dimension| (id, dimension)))
+        .filter(|(_, dimension)| {
             dimension.dimension_type == 4
                 && dimension.value.resolved().is_some()
                 && dimension_measurement_value(dimension).is_none()
         })
-        .count();
-    (count != 0).then(|| crate::loss::CreoLossCode::SectionDiameterValueUnresolved.note(format!(
-        "{count} diameter parameter(s) retain native radius values whose doubled values are not finite."
-    )))
+        .map(|(id, dimension)| format!("{id} (dimension {})", dimension.external_id))
+        .collect::<Vec<_>>();
+    crate::loss::CreoLossCode::SectionDiameterValueUnresolved
+        .notes_naming(
+            "Diameter parameters of these section definitions retain native radius values whose \
+             doubled values are not finite",
+            &names,
+        )
+        .collect()
 }
 
 pub(in super::super) fn feature_dimension_parameter_row_id(
@@ -103,11 +155,12 @@ pub(in super::super) fn planned_feature_dimension_parameter_ids(
     scan: &ContainerScan,
 ) -> BTreeSet<ParameterId> {
     let mut ids = BTreeSet::new();
+    let counts = definition_id_counts(scan);
     for definition in &scan.features.definitions {
         let Some(table) = &definition.dimensions else {
             continue;
         };
-        let Some(sketch) = model_sketch_id(scan, definition) else {
+        let Some(sketch) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         if !feature_dimension_table_complete(table) {
@@ -173,36 +226,19 @@ pub(in super::super) fn feature_skamp_table_complete(
 pub(in super::super) fn feature_dimension_parameter_layout(
     keys: &[(SketchId, u32)],
 ) -> Vec<(String, Option<usize>)> {
-    let mut local_counts = BTreeMap::<(&SketchId, u32), usize>::new();
-    for (sketch, external_id) in keys {
-        let key = (sketch, *external_id);
-        *local_counts.entry(key).or_insert(0) += 1;
-    }
-    let mut local_occurrences = BTreeMap::<(&SketchId, u32), usize>::new();
+    let unique_local_ids = cadmpeg_core::decode::unique_keys(keys);
+    let mut local_occurrences = BTreeMap::<&(SketchId, u32), usize>::new();
     let mut layout = Vec::new();
-    for (sketch, external_id) in keys {
-        let key = (sketch, *external_id);
-        let occurrence = if local_counts[&key] > 1 {
-            let next = local_occurrences.entry(key).or_insert(0);
-            let assigned = *next;
-            *next += 1;
-            Some(assigned)
-        } else {
-            None
-        };
-        let name = if local_counts[&key] == 1 {
-            format!("d{external_id}")
-        } else if let Some(occurrence) = occurrence {
-            format!(
-                "d{}_{}_{}",
-                sketch_identity_scope(sketch),
-                external_id,
-                occurrence + 1
-            )
-        } else {
-            format!("d{}_{}", sketch_identity_scope(sketch), external_id)
-        };
-        layout.push((name, occurrence));
+    for key @ (sketch, external_id) in keys {
+        if unique_local_ids.contains(key) {
+            layout.push((format!("d{external_id}"), None));
+            continue;
+        }
+        let next = local_occurrences.entry(key).or_insert(0);
+        let occurrence = *next;
+        *next += 1;
+        let name = format!("d{}_{external_id}_{next}", sketch_identity_scope(sketch));
+        layout.push((name, Some(occurrence)));
     }
     layout
 }
@@ -215,8 +251,9 @@ pub(in super::super) fn transfer_feature_dimensions(
 ) -> Result<(usize, BTreeMap<String, ParameterId>), cadmpeg_core::CodecError> {
     let feature_ids = source_carriers.feature_ids();
     let mut candidates = Vec::new();
+    let counts = definition_id_counts(scan);
     for definition in &scan.features.definitions {
-        let Some(sketch) = model_sketch_id(scan, definition) else {
+        let Some(sketch) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         let Some(owner) = section_owner_feature_id(scan, definition.identity.id(), &sketch) else {
@@ -246,10 +283,8 @@ pub(in super::super) fn transfer_feature_dimensions(
         keys.push((sketch.clone(), dimension.external_id));
     }
     let layout = feature_dimension_parameter_layout(&keys);
-    let mut unique_external_ids = BTreeMap::new();
-    for (_, external_id) in &keys {
-        *unique_external_ids.entry(*external_id).or_insert(0usize) += 1;
-    }
+    let unique_external_ids =
+        cadmpeg_core::decode::unique_keys(keys.iter().map(|(_, external_id)| *external_id));
     let transferred = layout.len();
     let mut relation_parameters = BTreeMap::new();
     for ((sketch, definition, source_ordinal, dimension), (name, occurrence)) in
@@ -264,7 +299,7 @@ pub(in super::super) fn transfer_feature_dimensions(
         else {
             continue;
         };
-        if unique_external_ids[&dimension.external_id] == 1 {
+        if unique_external_ids.contains(&dimension.external_id) {
             relation_parameters.insert(format!("d{}", dimension.external_id), id.clone());
         }
         annotate(
@@ -299,8 +334,8 @@ pub(in super::super) fn transfer_feature_dimensions(
                 dimension: dimension.clone(),
             },
             dependencies: Vec::new(),
-            native_ref: feature_sketch_record_id_in_scan(scan, definition),
-        })?;
+            native_ref: feature_sketch_record_id(&counts, definition),
+        });
     }
     Ok((transferred, relation_parameters))
 }

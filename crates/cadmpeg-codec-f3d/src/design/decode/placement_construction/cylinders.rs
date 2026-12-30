@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind named cylinder primitives to their solved placement operands.
 
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::primitives::DesignCylinderConstruction;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
-use crate::records::identity::Located;
-use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::feature::primitives::DesignCylinderConstruction;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 struct SolvedFrame {
     frame: Located<SketchPlacementMatrix>,
-    /// The placement stores a nonzero inferred-axis byte.
     inferred_axis: bool,
 }
 
@@ -22,32 +20,23 @@ fn solved_frame(
     placements: &[DesignPlacementConstruction],
     construction: Option<&DesignCylinderConstruction>,
 ) -> Option<SolvedFrame> {
-    let stream = native_stream(&scope.id)?;
-    let mut matches = placements.iter().filter(|placement| {
-        native_stream(&placement.id) == Some(stream)
-            && scope.reference_members().values().any(|record_index| {
-                u64::from(*record_index) == placement.record_index
-                    && construction
-                        .is_none_or(|value| value.placement_record_index == *record_index)
-            })
-    });
-    let placement = matches.next()?;
+    let placement = match construction {
+        Some(construction) => {
+            super::sole_record(scope, construction.placement_record_index, placements)
+                .filter(|placement| super::references(scope, placement))
+        }
+        None => super::sole_referenced(scope, placements),
+    }?;
     let supported_version = match construction {
         Some(_) => matches!(placement.type_version, 4 | 6 | 8 | 9 | 16),
         None => matches!(placement.type_version, 8 | 9 | 16),
     };
-    if matches.next().is_some() || !supported_version {
+    if !supported_version {
         return None;
     }
-    let inferred_axis =
-        placement.fields.inferred_x_axis.value != 0 || placement.fields.inferred_z_axis.value != 0;
-    let frame = super::checked_solved_frame(placement)?;
-    if construction.is_some() || matches!(placement.type_version, 8 | 16) {
-        let [x, y, z, _] = frame.value.rows();
-        cadmpeg_ir::units::ProperRigidTransform::new(cadmpeg_ir::transform::Transform::affine([
-            x, y, z,
-        ])?)?;
-    }
+    let inferred_axis = super::has_inferred_axis(placement);
+    let frame =
+        super::checked_solved_frame(placement).filter(|frame| frame.value.is_right_handed())?;
     let Some(local) = construction.and_then(|value| value.local_frame) else {
         return Some(SolvedFrame {
             frame,

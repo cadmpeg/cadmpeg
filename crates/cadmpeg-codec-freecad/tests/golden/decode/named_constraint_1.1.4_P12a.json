@@ -2,7 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -137,6 +140,8 @@
           "native_ref": "fcstd:native:object#Sketch"
         }
       ],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [
         [
           {
@@ -1924,7 +1929,8 @@
           "native_ref": "fcstd:native:object#Parameters",
           "row_heights": []
         }
-      ]
+      ],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -3682,9 +3688,26 @@
             "g": 0.1450980392156863,
             "r": 0.12941176470588237
           },
+          "id": "fcstd:appearance:edge#Sketch",
+          "name": "Sketch line appearance",
+          "properties": {
+            "line_width": 2.0
+          },
+          "schema": "FCStd ViewProvider line style",
+          "textures": []
+        },
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.1607843137254902,
+            "g": 0.1450980392156863,
+            "r": 0.12941176470588237
+          },
           "id": "fcstd:appearance:edge#Sketch:1",
           "name": "Sketch Edge1 appearance",
-          "properties": {},
+          "properties": {
+            "line_width": 2.0
+          },
           "schema": "FCStd LineColorArray",
           "textures": []
         },
@@ -3697,6 +3720,7 @@
           },
           "id": "fcstd:appearance:shape-material#Body:1",
           "name": "Body face 1 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655935.0,
             "emissive_packed": 255.0,
@@ -3735,6 +3759,7 @@
           },
           "id": "fcstd:appearance:shape-material#Pad:1",
           "name": "Pad face 1 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655935.0,
             "emissive_packed": 255.0,
@@ -3926,9 +3951,26 @@
             "g": 0.1450980392156863,
             "r": 0.12941176470588237
           },
+          "id": "fcstd:appearance:vertex#Sketch",
+          "name": "Sketch point appearance",
+          "properties": {
+            "point_size": 4.0
+          },
+          "schema": "FCStd ViewProvider point style",
+          "textures": []
+        },
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.1607843137254902,
+            "g": 0.1450980392156863,
+            "r": 0.12941176470588237
+          },
           "id": "fcstd:appearance:vertex#Sketch:1",
           "name": "Sketch Vertex1 appearance",
-          "properties": {},
+          "properties": {
+            "point_size": 4.0
+          },
           "schema": "FCStd PointColorArray",
           "textures": []
         }
@@ -4008,6 +4050,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -4569,21 +4612,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4599,21 +4642,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4628,21 +4671,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4658,21 +4701,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4687,21 +4730,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4717,21 +4760,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4831,7 +4874,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "29 appearance binding(s) and 0 tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes",
+        "message": "8 appearance binding(s) and 0 tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes",
         "severity": "warning"
       }
     ],

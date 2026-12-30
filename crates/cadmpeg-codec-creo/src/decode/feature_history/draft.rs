@@ -9,26 +9,18 @@ use super::super::holes::drilled::{
     is_counterbore_hole, simple_drilled_hole_axis_placement, simple_drilled_hole_dimensions,
     simple_drilled_hole_envelope_spans, simple_drilled_hole_placement, simple_drilled_hole_recipe,
 };
-use super::super::holes::placement::hole_placement;
 use super::super::holes::sweep::{
     circular_sweep_geometry, circular_sweep_operation, compact_simple_hole_cylinder_id,
-    compact_simple_hole_geometry, extrusion_extent_and_direction, simple_hole_geometry,
+    compact_simple_hole_geometry, extrusion_extent, hole_placement, simple_hole_geometry,
 };
 use super::super::sketch::equations_coordinate::approximately_equal;
-use super::super::sketch_ids::{feature_sketch_record_id_in_scan, model_sketch_id};
-use super::super::sweep::extent::{
-    generated_bounded_cylinder_extent, generated_nurbs_translation_extent,
-    generated_rectilinear_plane_extent,
-};
-use super::super::sweep::planes::{
-    feature_outline_planes, feature_plane_equations, generated_arc_cylinder_extent,
-    generated_cap_plane_extent, start_cap_lies_on_section,
-};
+use super::super::sketch_ids::{feature_sketch_record_id, model_sketch_id_with_counts};
+use super::super::sweep::extent::{generated_extrusion_travel, GeneratedTravel, SectionPlacement};
 use super::super::uniqueness::{
-    exactly_one, unique_feature_datum_plane, unique_feature_definition_for_transform,
+    unique_feature_datum_plane, unique_feature_definition_for_transform,
     unique_feature_section_transform, unique_owned_feature_definition,
 };
-use super::axes::{model_feature_ids, section_profile_ref};
+use super::axes::{model_feature_order, section_profile_ref};
 use super::knit::{
     draft_neutral_plane_selection, feature_result_surface_ids_by_feature,
     feature_surface_transitions, fill_operation, merge_operation, thicken_plane_offset,
@@ -41,8 +33,9 @@ use super::outputs::{
     sweep_output_kind, sweep_solid, CommaList,
 };
 use super::round::{chamfer_constant_distance, round_constant_radius};
-use super::selections::{feature_edge_selection, generated_entity_refs};
+use super::selections::{faces_by_id, feature_edge_selection, generated_entity_refs};
 use crate::container::ContainerScan;
+use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::analytic::planes::{
     placed_plane_surfaces, placed_planes, reconciled_model_plane,
 };
@@ -56,19 +49,16 @@ use crate::decode::sketch_transfer::recipe::{
     FeatureSchemaClasses,
 };
 use crate::feature::schema::SchemaClass;
-use crate::vecmath::dot;
-use crate::vecmath::normalize;
+use crate::uniqueness::exactly_one;
+use crate::vecmath::{local_system_lanes, normalize};
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
-use std::collections::{BTreeMap, BTreeSet};
-
-/// Agreement of independently inferred sweep travel directions.
-const EPS_SWEEP_DIRECTION_AGREEMENT: f64 = 1.0e-9;
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
+use std::collections::BTreeMap;
 
 pub(super) fn thicken_operation(
     scan: &ContainerScan,
@@ -83,7 +73,7 @@ pub(super) fn thicken_operation(
     let faces = if let Some(transitions) = transitions.as_ref() {
         let mut source_ids = Vec::new();
         source_ids.extend(transitions.iter().map(|(source_id, _)| *source_id));
-        let available_features = model_feature_ids(scan)?;
+        let available_features = model_feature_order(scan)?;
         let result_surface_ids = feature_result_surface_ids_by_feature(
             &scan.features.entity_tables,
             &scan.surfaces.rows,
@@ -92,31 +82,35 @@ pub(super) fn thicken_operation(
             "creo:allfeatur:thicken_source_surfaces#{feature_id}:{}",
             CommaList(&source_ids)
         );
-        let mut faces = Vec::new();
-        for surface_id in &source_ids {
-            let text = format!("creo:visibgeom:face#{surface_id}");
-            let face = FaceId::mint(text).map_err(cadmpeg_core::CodecError::malformed)?;
-            faces.push(face);
-        }
-        if faces.iter().all(|face| {
-            ir.geometry
-                .faces
-                .iter()
-                .any(|candidate| candidate.id == *face)
-        }) {
-            Faces::Current {
-                entities: faces,
-                native,
-            }
-        } else if let Some(faces) = generated_entity_refs(
+        if let Some(faces) = generated_entity_refs(
+            scan,
+            cadmpeg_ir::design::names::NameKind::Surface,
+            feature_id,
             &source_ids,
-            &scan.surfaces.rows,
             &available_features,
             &result_surface_ids,
         )? {
             Faces::generated(faces, native)
         } else {
-            Faces::Native(native)
+            let mut faces = Vec::new();
+            for surface_id in &source_ids {
+                let text = format!("creo:visibgeom:face#{surface_id}");
+                let face = FaceId::mint(text).map_err(cadmpeg_core::CodecError::malformed)?;
+                faces.push(face);
+            }
+            if faces.iter().all(|face| {
+                ir.geometry
+                    .faces
+                    .iter()
+                    .any(|candidate| candidate.id == *face)
+            }) {
+                Faces::Current {
+                    entities: faces,
+                    native,
+                }
+            } else {
+                faces_by_id(scan, feature_id, &source_ids, native)
+            }
         }
     } else {
         Faces::Unread
@@ -136,7 +130,7 @@ fn hole_face_selection(
     feature_id: u32,
     surface_id: u32,
     result_surface_ids: &BTreeMap<u32, Vec<u32>>,
-    available_features: &BTreeSet<cadmpeg_ir::design::ids::FeatureId>,
+    feature_order: &BTreeMap<cadmpeg_ir::design::ids::FeatureId, usize>,
 ) -> Result<Faces, cadmpeg_core::CodecError> {
     let native = format!("creo:visibgeom:surface#{surface_id}");
     let candidate_id = format!("creo:visibgeom:face#{surface_id}");
@@ -162,9 +156,11 @@ fn hole_face_selection(
         return Ok(Faces::Native(native));
     }
     if let Some(faces) = generated_entity_refs(
+        scan,
+        cadmpeg_ir::design::names::NameKind::Surface,
+        feature_id,
         &[surface_id],
-        &scan.surfaces.rows,
-        available_features,
+        feature_order,
         result_surface_ids,
     )? {
         return Ok(Faces::generated(faces, native));
@@ -183,81 +179,29 @@ pub(super) fn linear_extrusion_extent_and_direction(
         .section_transforms
         .iter()
         .filter(|transform| transform.feature_id == Some(feature_id));
-    let first = transforms.next();
-    let unique_transform = transforms.next().is_none().then_some(first);
-    let definition = match unique_transform {
-        Some(Some(transform)) => {
-            unique_feature_definition_for_transform(&scan.features.definitions, transform)
-        }
-        Some(None) => unique_owned_feature_definition(&scan.features.definitions, feature_id),
-        None => None,
+    let (placement, definition) = match (transforms.next(), transforms.next()) {
+        (Some(transform), None) => (
+            SectionPlacement::Placed(transform),
+            unique_feature_definition_for_transform(&scan.features.definitions, transform),
+        ),
+        (None, _) => (
+            SectionPlacement::Unplaced,
+            unique_owned_feature_definition(&scan.features.definitions, feature_id),
+        ),
+        (Some(_), Some(_)) => (SectionPlacement::Ambiguous, None),
     };
-    let section = definition.and_then(|definition| definition.section_3d.as_ref());
-    if let (Some(Some(transform)), Some(definition)) = (unique_transform, definition) {
-        let mut extent =
-            generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform);
-        if extent.is_none() {
-            extent =
-                feature_plane_equations(scan, ir, source_carriers, feature_id).and_then(|planes| {
-                    extrusion_extent_and_direction(
-                        transform.origin(),
-                        transform.normal(),
-                        planes.into_iter().map(|plane| (plane.origin, plane.normal)),
-                    )
-                });
-        }
-        if let Some(extent) = extent {
-            return Ok(Some(((Some(extent.0), extent.1), true)));
-        }
-    }
-    let cap = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
-    let mut extent = cap.and_then(|(extent, direction)| extent.map(|extent| (extent, direction)));
-    let mut measured_from_section = match (extent, unique_transform) {
-        (Some((_, direction)), Some(Some(transform))) => {
-            start_cap_lies_on_section(scan, feature_id, transform, direction)
-        }
-        _ => false,
-    };
-    if extent.is_none() {
-        if let Some(transform) = unique_transform {
-            extent = generated_bounded_cylinder_extent(
-                scan,
-                ir,
-                source_carriers,
-                feature_id,
-                transform,
-            )?;
-            measured_from_section = extent.is_some() && transform.is_some();
-        }
-    }
-    if extent.is_none() {
-        if let Some(transform) = unique_transform {
-            extent = generated_nurbs_translation_extent(
-                scan,
-                ir,
-                source_carriers,
-                feature_id,
-                transform,
-            )?;
-            measured_from_section = extent.is_some() && transform.is_some();
-        }
-    }
-    if extent.is_none() && matches!(unique_transform, Some(None)) {
-        extent =
-            generated_rectilinear_plane_extent(scan, ir, source_carriers, feature_id, section)?;
-    }
-    match (cap, extent) {
-        (Some((None, cap_direction)), Some((extent, direction)))
-            if dot(cap_direction, direction) >= 1.0 - EPS_SWEEP_DIRECTION_AGREEMENT =>
-        {
-            Ok(Some(((Some(extent), direction), measured_from_section)))
-        }
-        (Some((None, direction)), _) => Ok(Some(((None, direction), false))),
-        (_, Some((extent, direction))) => {
-            Ok(Some(((Some(extent), direction), measured_from_section)))
-        }
-        _ => Ok(None),
-    }
+    let travel =
+        generated_extrusion_travel(scan, ir, source_carriers, feature_id, definition, placement)?;
+    Ok(travel.and_then(|travel| match travel {
+        GeneratedTravel::Interval { span, normal } => extrusion_extent(span, normal)
+            .map(|(extent, direction)| ((Some(extent), direction), span.meets_section())),
+        GeneratedTravel::Extent {
+            extent,
+            direction,
+            from_section,
+        } => Some(((Some(extent), direction), from_section)),
+        GeneratedTravel::Direction(direction) => Some(((None, direction), false)),
+    }))
 }
 
 fn section_datum_frame(
@@ -361,8 +305,10 @@ pub(in super::super) fn schema_operation(
             None => None,
         };
         let sketch = match definition {
-            Some(definition) => model_sketch_id(scan, definition)
-                .filter(|sketch| source_carriers.section(sketch).is_some()),
+            Some(definition) => {
+                model_sketch_id_with_counts(source_carriers.definition_counts(scan), definition)
+                    .filter(|sketch| source_carriers.section(sketch).is_some())
+            }
             None => None,
         };
         return Ok(Operation::Sketch(sketch));
@@ -374,7 +320,7 @@ pub(in super::super) fn schema_operation(
             &scan.surfaces.rows,
         );
         let stepped_dimensions = if counterbore {
-            counterbore_dimensions(scan, ir, feature_id)
+            counterbore_dimensions(scan, ir, source_carriers, feature_id)
         } else {
             None
         };
@@ -384,7 +330,7 @@ pub(in super::super) fn schema_operation(
             None
         };
         let stepped_axis = if counterbore && stepped_directed.is_none() {
-            counterbore_axis_placement(scan, ir, feature_id)
+            counterbore_axis_placement(scan, ir, source_carriers, feature_id)
         } else {
             None
         };
@@ -403,28 +349,11 @@ pub(in super::super) fn schema_operation(
         });
         let placed_drilled_recipe = drilled_recipe.filter(|recipe| {
             recipe.table.surface_ids_iter().all(|surface_id| {
-                let Some(face) = exactly_one(ir.geometry.faces.iter().filter(|face| {
-                    crate::identity::matches_numbered_identity(
-                        face.id.as_str(),
-                        "creo:visibgeom:face#",
-                        surface_id,
-                    )
-                })) else {
-                    return false;
-                };
-                let Some(surface) = exactly_one(
-                    ir.geometry
-                        .surfaces
-                        .iter()
-                        .filter(|surface| surface.id == face.surface),
-                ) else {
-                    return false;
-                };
                 matches!(
-                    source_carriers.surface_geometry(surface),
-                    SurfaceGeometry::Solved(
+                    source_carriers.visible_face_surface(ir, surface_id),
+                    Some(SurfaceGeometry::Solved(
                         SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_)
-                    )
+                    ))
                 )
             })
         });
@@ -433,7 +362,7 @@ pub(in super::super) fn schema_operation(
                 simple_drilled_hole_placement(scan, recipe.table, diameter, depth)
             },
         );
-        let placement = feature_outline_planes(scan, feature_id).and_then(hole_placement);
+        let placement = hole_placement(scan, feature_id);
         let compact_cylinder_id = compact_simple_hole_cylinder_id(
             feature_id,
             &scan.features.entity_tables,
@@ -474,7 +403,7 @@ pub(in super::super) fn schema_operation(
             &scan.features.entity_tables,
             &scan.surfaces.rows,
         );
-        let available_features = model_feature_ids(scan)?;
+        let available_features = model_feature_order(scan)?;
         let face_selection = |surface_id| {
             hole_face_selection(
                 scan,
@@ -507,10 +436,16 @@ pub(in super::super) fn schema_operation(
                                 )
                             },
                             |(entry_surface_id, direction, extent)| {
+                                let (position, direction) = drilled_placement.map_or(
+                                    (None, Vector3::from(direction)),
+                                    |(position, direction)| {
+                                        (FinitePoint3::new(position), direction)
+                                    },
+                                );
                                 (
                                     Some(face_selection(entry_surface_id)),
-                                    None,
-                                    NonzeroVector3::new(Vector3::from(direction)),
+                                    position,
+                                    NonzeroVector3::new(direction),
                                     None,
                                     Some(extent),
                                     false,
@@ -553,14 +488,10 @@ pub(in super::super) fn schema_operation(
                     && !counterbore
                     && stepped_dimensions.is_none()
                     && diameter.as_ref().is_none_or(|diameter| {
-                        (FiniteReal::new(diameter.get()))
-                            .zip(FiniteReal::new(*drilled_diameter))
-                            .is_some_and(|(first, second)| approximately_equal(first, second))
+                        approximately_equal(diameter.get(), *drilled_diameter)
                     })
                     && depth.as_ref().is_none_or(|depth: &NonZeroLength| {
-                        FiniteReal::new(depth.get())
-                            .zip(FiniteReal::new(*drilled_depth))
-                            .is_some_and(|(first, second)| approximately_equal(first, second))
+                        approximately_equal(depth.get(), *drilled_depth)
                     })
             });
         let drilled_axis = if drilled_placement.is_none() {
@@ -604,16 +535,24 @@ pub(in super::super) fn schema_operation(
             .or_else(|| drilled_dimensions.and_then(|(diameter, _, _)| Length::new(diameter)))
             .or_else(|| stepped_dimensions.and_then(|(diameter, _, _)| Length::new(diameter)))
             .and_then(|diameter| PositiveLength::try_from(diameter).ok());
-        return Ok(Operation::Hole(Hole {
-            entry,
-            placements,
-            direction_from_axis,
-            form,
-            diameter,
-            depth: depth
-                .or_else(|| drilled_dimensions.and_then(|(_, _, depth)| NonZeroLength::new(depth))),
-            flat_bottom,
-        }));
+        return Ok(Operation::Hole(
+            crate::decode::holes::stored::with_stored_placement(
+                scan,
+                source_carriers,
+                feature_id,
+                Hole {
+                    entry,
+                    placements,
+                    direction_from_axis,
+                    form,
+                    diameter,
+                    depth: depth.or_else(|| {
+                        drilled_dimensions.and_then(|(_, _, depth)| NonZeroLength::new(depth))
+                    }),
+                    flat_bottom,
+                },
+            ),
+        ));
     }
     if schema_class == Some(SchemaClass::Round) {
         return Ok(Operation::Round(Round {
@@ -659,7 +598,7 @@ pub(in super::super) fn schema_operation(
             let profile = match definition {
                 Some(definition) => section_profile_ref(
                     source_carriers,
-                    feature_sketch_record_id_in_scan(scan, definition),
+                    feature_sketch_record_id(source_carriers.definition_counts(scan), definition),
                 ),
                 None => Profile::Unread,
             };
@@ -702,11 +641,11 @@ pub(in super::super) fn schema_operation(
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
     if schema_class == Some(SchemaClass::DatumPlane) {
+        if let Some(datum) = unique_feature_datum_plane(&scan.planes.datums, feature_id) {
+            return Ok(datum_plane_operation(datum));
+        }
         if let Some(frame) = section_datum_frame(&scan.features, feature_id) {
             return Ok(Operation::DatumPlane(Some(frame)));
-        }
-        if let Some(datum) = unique_feature_datum_plane(&scan.planes.datums, feature_id) {
-            return Ok(datum_plane_operation(&datum.plane()));
         }
         if scan
             .planes
@@ -737,6 +676,16 @@ pub(in super::super) fn schema_operation(
             }
             return Ok(Operation::DatumPlane(None));
         }
+        if scan.surfaces.nonvisible_rows.iter().any(|row| {
+            row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane
+        }) {
+            return Ok(Operation::DatumPlane(nonvisible_datum_plane_frame(
+                ctx,
+                scan,
+                source_carriers,
+                feature_id,
+            )?));
+        }
         if let Some(definition) = exactly_one(
             scan.features
                 .definitions
@@ -744,12 +693,9 @@ pub(in super::super) fn schema_operation(
                 .filter(|definition| definition.identity.owner_feature_id() == Some(feature_id)),
         ) {
             if let Some(values) = crate::placement::unique_complete_local_system(definition) {
-                let values = values.get();
-                let raw_normal = [values[6], values[7], values[8]];
-                let raw_u_axis = [values[0], values[1], values[2]];
+                let [raw_u_axis, _, raw_normal, origin] = local_system_lanes(values.get());
                 if let (Some(normal), Some(u_axis)) = (normalize(raw_normal), normalize(raw_u_axis))
                 {
-                    let origin = [values[9], values[10], values[11]];
                     if let Some(frame) = PlaneFrame::new(
                         Point3::from(origin),
                         Vector3::from(normal),
@@ -761,7 +707,10 @@ pub(in super::super) fn schema_operation(
             }
         }
         return Ok(Operation::DatumPlane(nonvisible_datum_plane_frame(
-            ctx, scan, feature_id,
+            ctx,
+            scan,
+            source_carriers,
+            feature_id,
         )?));
     }
     if schema_class == Some(SchemaClass::SurfaceMerge) {
@@ -775,11 +724,10 @@ pub(in super::super) fn schema_operation(
                 .filter(|definition| definition.identity.owner_feature_id() == Some(feature_id)),
         ) {
             if let Some(values) = crate::placement::unique_complete_local_system(definition) {
-                let values = values.get();
-                let x_axis = normalize([values[0], values[1], values[2]]);
-                let y_axis = normalize([values[3], values[4], values[5]]);
-                let z_axis = normalize([values[6], values[7], values[8]]);
-                let origin = [values[9], values[10], values[11]];
+                let [raw_x, raw_y, raw_z, origin] = local_system_lanes(values.get());
+                let x_axis = normalize(raw_x);
+                let y_axis = normalize(raw_y);
+                let z_axis = normalize(raw_z);
                 if let (Some(x_axis), Some(y_axis), Some(z_axis)) = (x_axis, y_axis, z_axis) {
                     if let Some(frame) = CoordinateFrame::new(
                         Point3::from(origin),
@@ -840,13 +788,10 @@ pub(in super::super) fn schema_operation(
     })
 }
 
-/// The placed plane of a datum feature that owns exactly one plane row of the
-/// nonvisible surface namespace, from the complete local system of that row's
-/// prototype. Several owned plane rows, a duplicate row identifier, a row
-/// without a unique prototype, or an incomplete local system state no plane.
 fn nonvisible_datum_plane_frame(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
 ) -> Result<Option<PlaneFrame>, cadmpeg_core::CodecError> {
     let Some(row) = exactly_one(scan.surfaces.nonvisible_rows.iter().filter(|row| {
@@ -857,22 +802,45 @@ fn nonvisible_datum_plane_frame(
     if crate::surface::unique_surface_row(&scan.surfaces.nonvisible_rows, row.id) != Some(row) {
         return Ok(None);
     }
-    let mut unreported = Vec::new();
-    let frames = super::super::surfaces::prototypes::first_instance_nonvisible_plane_frames(
-        ctx,
-        scan,
-        &mut unreported,
-    )?;
-    Ok(frames.get(&row.id).and_then(|(origin, normal, reference)| {
+    let prototype = source_carriers.nonvisible_plane_frame(ctx, scan, row.id)?;
+    let stored = exactly_one(
+        scan.planes
+            .nonvisible_frames
+            .iter()
+            .filter(|plane| plane.row == *row),
+    );
+    let frame = stored.map(|plane| {
+        (
+            plane.frame.origin(),
+            plane.frame.axis(),
+            plane.frame.ref_direction(),
+        )
+    });
+    if let (Some(frame), Some(prototype)) = (frame, prototype) {
+        if !super::super::surfaces::prototypes::frame_places_plane(prototype, frame.0, frame.1) {
+            return Ok(None);
+        }
+    }
+    Ok(frame.and_then(|(origin, normal, reference)| {
         PlaneFrame::new(
-            Point3::from(*origin),
-            Vector3::from(*normal),
-            Vector3::from(*reference),
+            Point3::from(origin),
+            Vector3::from(normal),
+            Vector3::from(reference),
         )
     }))
 }
 
-pub(in super::super) fn datum_plane_operation(datum: &crate::datum::DatumPlane) -> Operation {
+pub(in super::super) fn datum_plane_operation(
+    record: &crate::datum::DatumPlaneRecord,
+) -> Operation {
+    if let Some(frame) = record.stored_frame() {
+        return Operation::DatumPlane(PlaneFrame::new(
+            Point3::from(frame.origin()),
+            Vector3::from(frame.axis()),
+            Vector3::from(frame.ref_direction()),
+        ));
+    }
+    let datum = record.plane();
     let normal = datum.normal();
     Operation::DatumPlane(PlaneFrame::new(
         Point3::new(
@@ -881,7 +849,7 @@ pub(in super::super) fn datum_plane_operation(datum: &crate::datum::DatumPlane) 
             normal[2] * datum.offset(),
         ),
         Vector3::from(normal),
-        cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
+        cadmpeg_ir::scalar::reference::derive_reference_direction(Vector3::from(normal)),
     ))
 }
 
@@ -901,14 +869,10 @@ fn reconciled_datum_plane_operation(
         .get(&surface_id)
         .map(|surface| Vector3::from(surface.u_axis))
         .or_else(|| {
-            let surface = exactly_one(ir.geometry.surfaces.iter().filter(|surface| {
-                crate::identity::matches_numbered_identity(
-                    surface.id.as_str(),
-                    "creo:visibgeom:surface#",
-                    surface_id,
-                )
-            }))?;
-            match source_carriers.surface_geometry(surface) {
+            match source_carriers
+                .visible_surface(ir, surface_id)
+                .and_then(NamedSurfaces::unique)?
+            {
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
                     let u_axis = plane_surface.frame().reference().as_raw();
                     Some(*u_axis)
@@ -916,7 +880,7 @@ fn reconciled_datum_plane_operation(
                 _ => None,
             }
         })
-        .unwrap_or_else(|| cadmpeg_ir::geometry::derive_reference_direction(normal));
+        .unwrap_or_else(|| cadmpeg_ir::scalar::reference::derive_reference_direction(normal));
     Ok(Some(Operation::DatumPlane(PlaneFrame::new(
         Point3::from(plane.origin),
         normal,
@@ -976,9 +940,6 @@ pub(in super::super) fn feature_is_sheet_extrusion_with(
             .is_some_and(|name| numbered_feature_name_has_family(name, "Extrude"))
 }
 
-/// A chamfer's setback and whether it comes from the dimension table: the
-/// generated cone measurement takes precedence, and the stated distance is
-/// read only when there is no measurement.
 fn chamfer_setback(
     measured: Option<PositiveLength>,
     stated: impl FnOnce() -> Option<PositiveLength>,
@@ -991,14 +952,6 @@ fn chamfer_setback(
             (stated, from_dimension)
         }
     }
-}
-
-#[cfg(test)]
-pub(in super::super) fn feature_allows_linear_extrusion(
-    scan: &ContainerScan,
-    feature_id: u32,
-) -> bool {
-    feature_allows_linear_extrusion_with(scan, &FeatureSchemaClasses::new(scan), feature_id)
 }
 
 pub(in super::super) fn feature_allows_linear_extrusion_with(
@@ -1044,7 +997,6 @@ pub(in super::super) fn feature_allows_additive_linear_extrusion_with(
         })
 }
 
-/// Whether a feature before the next one is read to leave a body.
 pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRecord]) -> bool {
     features.iter().any(|feature| {
         !feature.outputs.is_empty()

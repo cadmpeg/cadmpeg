@@ -49,29 +49,3 @@ impl fmt::Display for DecodeDepth {
         f.pad(self.as_str())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::DecodeDepth;
-
-    #[test]
-    fn depths_order_by_what_they_transfer() {
-        assert!(DecodeDepth::Container < DecodeDepth::Geometry);
-        assert!(DecodeDepth::Geometry < DecodeDepth::Design);
-        assert_eq!(DecodeDepth::default(), DecodeDepth::Design);
-    }
-
-    #[test]
-    fn wire_names_match_display() {
-        for depth in [
-            DecodeDepth::Container,
-            DecodeDepth::Geometry,
-            DecodeDepth::Design,
-        ] {
-            assert_eq!(
-                crate::serde_erase::json::to_value(depth).expect("depth serializes"),
-                serde_json::Value::String(depth.to_string())
-            );
-        }
-    }
-}

@@ -61,12 +61,8 @@ pub(crate) struct Operands<'a> {
     pub(crate) size: ChamferSize,
     pub(crate) flip_direction: bool,
     pub(crate) direct: bool,
-    /// The slot-2 and slot-3 distances of a two-distance chamfer, in slot order.
     pub(crate) distances: Option<[PositiveLength; 2]>,
-    /// The slot-2 distance and slot-10 angle of a distance-angle chamfer.
     pub(crate) distance_angle: Option<(PositiveLength, InteriorAngle)>,
-    /// The face selector `source_index` of a support collection that holds one
-    /// face item with one index reference.
     pub(crate) support: Option<u32>,
 }
 
@@ -95,10 +91,10 @@ pub(crate) fn operands<'a>(
         _ => return Err(NativeReason::Form),
     };
     let edges = property(slots[0]).ok_or(NativeReason::Edges)?;
-    super::edge_selection::check_items(edges, &property).map_err(|reason| match reason {
-        super::edge_selection::ItemReason::Empty => NativeReason::EmptyItems,
-        super::edge_selection::ItemReason::Unresolved => NativeReason::Edges,
-    })?;
+    let items = super::edge_selection::count_items(edges, &property).ok_or(NativeReason::Edges)?;
+    if items.listed == 0 {
+        return Err(NativeReason::EmptyItems);
+    }
     let distance = length(2)
         .and_then(|value| PositiveLength::new(value.get()))
         .ok_or(NativeReason::Distance)?;

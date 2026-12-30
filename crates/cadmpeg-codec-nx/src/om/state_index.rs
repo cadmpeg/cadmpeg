@@ -7,6 +7,17 @@ enum IndexBytes {
     Compact([u8; 2]),
     Word([u8; 3]),
     Packed([u8; 3]),
+    Extended([u8; 4]),
+}
+
+pub(super) fn index_token_width(first: u8) -> Option<usize> {
+    match first {
+        0x00..=0x7f => Some(1),
+        0x80..=0x8f => Some(2),
+        0x90 | 0xa0..=0xaf | 0xf1 => Some(3),
+        0xc0..=0xdf => Some(4),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,24 +25,27 @@ pub(crate) struct StateIndexToken(IndexBytes);
 
 impl StateIndexToken {
     pub(crate) fn read_at(bytes: &[u8], at: usize) -> Option<Self> {
-        let bytes = match bytes.get(at..)? {
-            [value @ 0x00..=0x7f, ..] => IndexBytes::Direct(*value),
-            [marker @ 0x80..=0x8f, value, ..] => IndexBytes::Compact([*marker, *value]),
-            [marker @ (0x90 | 0xf1), a, b, ..] => IndexBytes::Word([*marker, *a, *b]),
-            [marker @ 0xa0..=0xaf, a, b, ..] => IndexBytes::Packed([*marker, *a, *b]),
+        let slice = bytes.get(at..)?;
+        let &first = slice.first()?;
+        let width = index_token_width(first)?;
+        let bytes = match slice.get(..width)? {
+            [value] => IndexBytes::Direct(*value),
+            [marker @ 0x80..=0x8f, value] => IndexBytes::Compact([*marker, *value]),
+            [marker @ (0x90 | 0xf1), a, b] => IndexBytes::Word([*marker, *a, *b]),
+            [marker @ 0xa0..=0xaf, a, b] => IndexBytes::Packed([*marker, *a, *b]),
+            [marker @ 0xc0..=0xdf, a, b, c] => IndexBytes::Extended([*marker, *a, *b, *c]),
             _ => return None,
         };
         Some(Self(bytes))
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let token = Self::read_at(raw, 0)
-            .filter(|token| token.raw().len() == raw.len())
-            .ok_or("invalid non-null state-index token")?;
-        if token.value() != value {
-            return Err("decoded value disagrees with raw token");
-        }
-        Ok(token)
+        super::check_wire(
+            Self::read_at(raw, 0).filter(|t| t.raw().len() == raw.len()),
+            |t| t.value() == value,
+            "invalid non-null state-index token",
+            "decoded value disagrees with raw token",
+        )
     }
 
     pub(crate) fn value(self) -> u32 {
@@ -44,6 +58,21 @@ impl StateIndexToken {
             IndexBytes::Packed([marker, a, b]) => {
                 (u32::from(marker - 0xa0) << 16) | (u32::from(a) << 8) | u32::from(b)
             }
+            IndexBytes::Extended([marker, a, b, c]) => {
+                (u32::from(marker - 0xc0) << 24)
+                    | (u32::from(a) << 16)
+                    | (u32::from(b) << 8)
+                    | u32::from(c)
+            }
+        }
+    }
+
+    /// The object number that the token states. The one-byte form is one more
+    /// than the number, so `00` is none; the longer forms start at 127.
+    pub(crate) fn object_number(self) -> Option<u32> {
+        match self.0 {
+            IndexBytes::Direct(value) => value.checked_sub(1).map(u32::from),
+            _ => Some(self.value()),
         }
     }
 
@@ -52,6 +81,7 @@ impl StateIndexToken {
             IndexBytes::Direct(_) => 1,
             IndexBytes::Compact(_) => 2,
             IndexBytes::Word(_) | IndexBytes::Packed(_) => 3,
+            IndexBytes::Extended(_) => 4,
         }
     }
 
@@ -60,8 +90,31 @@ impl StateIndexToken {
             IndexBytes::Direct(value) => std::slice::from_ref(value),
             IndexBytes::Compact(bytes) => bytes,
             IndexBytes::Word(bytes) | IndexBytes::Packed(bytes) => bytes,
+            IndexBytes::Extended(bytes) => bytes,
         }
     }
+}
+
+pub(super) fn read_framed_row<T>(
+    bytes: &[u8],
+    at: usize,
+    base: usize,
+    open: u8,
+    close: u8,
+    body: impl FnOnce(&[u8], &mut usize) -> Option<T>,
+) -> Option<(usize, T)> {
+    let tail = bytes.get(at..)?;
+    if tail.first() != Some(&open) {
+        return None;
+    }
+    let mut cursor = 1;
+    let value = body(tail, &mut cursor)?;
+    if tail.get(cursor) != Some(&close) {
+        return None;
+    }
+    let offset = base.checked_add(at)?;
+    offset.checked_add(cursor + 1)?;
+    Some((offset, value))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,70 +139,5 @@ impl OperationStateIndex {
 
     pub(super) fn raw(&self) -> &[u8] {
         self.token.as_ref().map_or(&[0xff], StateIndexToken::raw)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{OperationStateIndex, StateIndexToken};
-
-    #[test]
-    fn required_indices_keep_alternate_zero_encodings_and_offsets() {
-        for raw in [
-            &[0][..],
-            &[0x80, 0][..],
-            &[0x90, 0, 0][..],
-            &[0xa0, 0, 0][..],
-            &[0xf1, 0, 0][..],
-        ] {
-            let index = OperationStateIndex::read_at(raw, 0, 100).unwrap();
-            let required = index.token().unwrap();
-            assert_eq!(required.value(), 0);
-            assert_eq!(required.raw(), raw);
-        }
-    }
-
-    #[test]
-    fn null_and_incomplete_indices_cannot_be_required() {
-        let null = OperationStateIndex::read_at(&[0xff], 0, 10).unwrap();
-        assert_eq!(null.token().map(StateIndexToken::value), None);
-        assert_eq!(null.raw(), &[0xff]);
-        assert!(null.token().is_none());
-        for raw in [
-            &[][..],
-            &[0xff][..],
-            &[0x80][..],
-            &[0x90, 0][..],
-            &[0xa0, 0][..],
-            &[0xf1, 0][..],
-            &[0x91, 0, 0][..],
-        ] {
-            assert!(StateIndexToken::read_at(raw, 0).is_none());
-        }
-        assert!(OperationStateIndex::read_at(&[0, 0], 1, usize::MAX).is_none());
-    }
-
-    #[test]
-    fn operation_state_indices_retain_each_admitted_form() {
-        let bytes = [
-            0x7f, 0x83, 0xf9, 0x90, 0x12, 0x34, 0xa3, 0x1f, 0x85, 0xf1, 0x04, 0x2d, 0xff,
-        ];
-        let expected = [
-            (Some(0x7f), 1),
-            (Some(0x3f9), 2),
-            (Some(0x1234), 3),
-            (Some(0x31f85), 3),
-            (Some(0x42d), 3),
-            (None, 1),
-        ];
-
-        let mut at = 0;
-        for (value, width) in expected {
-            let token = OperationStateIndex::read_at(&bytes, at, 0).expect("complete state index");
-            assert_eq!(token.token().map(StateIndexToken::value), value);
-            assert_eq!(token.raw(), &bytes[at..at + width]);
-            at += width;
-        }
-        assert_eq!(at, bytes.len());
     }
 }

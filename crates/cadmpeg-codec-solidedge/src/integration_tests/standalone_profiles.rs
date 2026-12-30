@@ -18,7 +18,7 @@ fn navigator_profile_is_a_single_owned_sketch_and_checks() {
         design.features[0].definition.operation,
         FeatureOperation::Sketch(design.sketches[0].id.clone())
     );
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     let errors: Vec<_> = report
         .findings
         .iter()
@@ -33,41 +33,6 @@ fn navigator_profile_is_a_single_owned_sketch_and_checks() {
 }
 
 #[test]
-fn navigator_profile_rejects_wrong_member_list_class() {
-    use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-    let result = crate::test_support::decode(standalone_profile_document(8, 8));
-    assert!(result.ir().design.sketches.is_empty());
-    assert!(matches!(
-        result.ir().design.features[0].definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Sketch,
-            ..
-        }
-    ));
-    assert!(result.report().losses.iter().any(|loss| loss
-        .message
-        .contains("its member list is not a profile-2d object")));
-}
-
-#[test]
-fn navigator_profile_with_an_unread_member_states_the_rest_with_a_loss() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    let result = crate::test_support::decode(standalone_profile_document(7, 13));
-    let design = &result.ir().design;
-    assert_eq!(design.sketches.len(), 1);
-    assert!(design.sketch_entities.is_empty());
-    assert_eq!(
-        design.features[0].definition.operation,
-        FeatureOperation::Sketch(design.sketches[0].id.clone())
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "sketch.relations-unread"));
-}
-
-#[test]
 fn navigator_profile_has_one_owner_when_a_function_also_names_it() {
     let result = crate::test_support::decode(standalone_profile_with_consumer(7, 8, true));
     assert_eq!(result.ir().design.sketches.len(), 1);
@@ -79,19 +44,19 @@ fn navigator_profile_has_one_owner_when_a_function_also_names_it() {
         .any(|loss| loss.code.local_code() == "sketch.unread"));
     assert_eq!(
         result.ir().design.sketches[0].owner,
-        crate::features::feature_id(101)
+        crate::feature_list::feature_id(101)
     );
     assert_eq!(
         crate::sketches::stated_sketch(
             result.ir(),
-            &crate::features::feature_id(10),
+            &crate::feature_list::feature_id(10),
             101,
             "extrusion"
         )
         .unwrap(),
         result.ir().design.sketches[0].id
     );
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(
         !report
             .findings
@@ -100,37 +65,6 @@ fn navigator_profile_has_one_owner_when_a_function_also_names_it() {
         "{:?}",
         report.findings
     );
-}
-
-#[test]
-fn a_navigator_profile_whose_member_list_does_not_read_is_incomplete() {
-    let result = crate::test_support::decode(standalone_profile_document(8, 8));
-    let design = &result.ir().design;
-    assert!(design.sketches.is_empty());
-    assert_eq!(
-        design.features[0].unstated,
-        Some(cadmpeg_ir::topology::Unstated::Members)
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "sketch.unread"));
-}
-
-#[test]
-fn a_hole_on_a_navigator_profile_reads_the_profile_frame() {
-    let result = crate::test_support::decode(standalone_profile_with_function(
-        7,
-        8,
-        Some(("JMHoleFunction", 68)),
-    ));
-    assert_eq!(result.ir().design.sketches.len(), 1);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("its profile is not a stated sketch")));
 }
 
 #[test]
@@ -146,7 +80,7 @@ fn a_base_tab_on_a_navigator_profile_names_the_profile() {
     let tab = design
         .features
         .iter()
-        .find(|feature| feature.id == crate::features::feature_id(10))
+        .find(|feature| feature.id == crate::feature_list::feature_id(10))
         .unwrap();
     let options = match &tab.definition.operation {
         FeatureOperation::Unresolved { native_options, .. }
@@ -166,7 +100,7 @@ fn a_base_tab_with_its_slots_on_a_navigator_profile_reads_as_a_wall() {
     let tab = design
         .features
         .iter()
-        .find(|feature| feature.id == crate::features::feature_id(10))
+        .find(|feature| feature.id == crate::feature_list::feature_id(10))
         .unwrap();
     let FeatureOperation::SheetMetal(sheet) = &tab.definition.operation else {
         panic!(

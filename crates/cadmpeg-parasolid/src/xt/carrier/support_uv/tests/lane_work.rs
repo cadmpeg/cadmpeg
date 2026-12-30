@@ -27,9 +27,9 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
         let surface_id = SurfaceId::mint("test:model:entity#synthetic:lane-work-surface")
             .expect("identity grammar");
         let mut ir = cadmpeg_ir::document::CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        ir.geometry.surfaces.push(Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                 NurbsSurface::from_lanes(
                     cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
                         1,
@@ -52,8 +52,7 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
                 )
                 .expect("valid lane-work surface"),
             )),
-            source_object: None,
-        });
+        ));
         let mut procedural_ids = Vec::new();
         for name in ["off-surface", "on-surface"] {
             let curve_id = CurveId::mint(format!(
@@ -63,18 +62,16 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
             let procedural_id =
                 ProceduralCurveId::mint(format!("test:model:entity#synthetic:lane-work-{name}"))
                     .expect("identity grammar");
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: curve_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            ir.geometry.curves.push(Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(
                     cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            });
+            ));
             let _attached = ir.geometry.add_procedural_curve(
                 &curve_id,
                 ProceduralCurve::new(
@@ -84,12 +81,9 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
                             [
                                 IntcurveSupportSide {
                                     surface: Some(surface_id.clone()),
-                                    pcurve: None,
+                                    ..IntcurveSupportSide::new()
                                 },
-                                IntcurveSupportSide {
-                                    surface: None,
-                                    pcurve: None,
-                                },
+                                IntcurveSupportSide::new(),
                             ],
                             [0.0, 1.0],
                             [Vec::new(), Vec::new(), Vec::new()],
@@ -150,8 +144,6 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
             ),
         ];
         let lane_work = SupportUvLaneWork::new(LANE_WORK);
-        // The work recorded is the work charged on this thread, so the
-        // lanes run on it alone.
         let complete_on = |pending: &[_], workers| {
             let mut ir = ir.clone();
             let support_budget = cadmpeg_core::decode::WorkBudget::new(usize::MAX);
@@ -185,8 +177,6 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
         assert!(off_exhausted);
         assert!(off_work + on_work > u64::try_from(LANE_WORK).unwrap());
         assert!(exhausted);
-        // The completed lane fills no side that the failed lane reads, so the
-        // second wave does not attempt the failed lane again.
         assert_eq!(work, off_work + on_work);
         let completed = |index: usize| {
             let ProceduralCurveDefinition::Intersection { context, .. } =

@@ -1,0 +1,723 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The rows of the sketch relation tables that name entities outside their sketch.
+
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId};
+use cadmpeg_ir::design::names::{CodecName, GenerationRole, Generator, NameKind, TopoName};
+use cadmpeg_ir::design::ops::sketch::{
+    DefiningRole, Derivation, DerivationMode, Operand, Planar, PlanarCurve, SketchConstraint,
+    SketchEntity, SketchOffset, SketchRelation,
+};
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Selection};
+use cadmpeg_ir::design::stated_relation::Statement;
+use cadmpeg_ir::eval::sketch_offset::EndFrames;
+use cadmpeg_ir::eval::{nurbs_pcurve_contains_point, SpanBasis};
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::{FiniteReal, Length};
+
+use super::super::swept::Context;
+use super::agreement::{agrees, Reach};
+use super::picks::TEMPORARY_AXIS_CLASS;
+use super::sizes::LENGTH;
+use super::{Out, Reader};
+use crate::carchive::reader::{WalkedEntity, WalkedProjection};
+use crate::design_read::relations::{ArrayKind, RowRelations};
+use crate::resolved_features::relation_table::{EQUAL_TANGENT, OFFSET_EDGE, SKETCH_OFFSET};
+
+/// The end of the id of the second relation of a coradial row.
+const EQUAL_TAIL: &str = "equal";
+
+/// The largest difference between an offset dimension and the distance of two curves, in
+/// millimetres.
+const EPS_OFFSET_MM: f64 = 1.0e-6;
+/// The largest sine of the angle between the tangents at the ends of a spline and of its offset.
+const WIDEST_TANGENT_SINE: f64 = 1.0e-6;
+/// The places of a spline that show whether it is a piece of another one.
+const PIECE_SAMPLES: u32 = 32;
+
+/// The code of a row whose first entity is the projection of the second.
+const USE_EDGE: u32 = 32;
+
+/// The end of the id of the second relation of a point at an intersection.
+const SECOND_CURVE_TAIL: &str = "second";
+
+/// An operand of a row: an entity of its sketch, or what the row names outside it.
+#[derive(Debug, Clone)]
+pub(in crate::design_v11) enum Place {
+    Own(SketchEntityId),
+    Outside(Option<WalkedProjection>),
+}
+
+/// A row of the relation table of a sketch of the feature `owner`.
+#[derive(Debug, Clone)]
+pub(in crate::design_v11) struct Row {
+    pub(in crate::design_v11) relation: SketchConstraintId,
+    pub(in crate::design_v11) owner: FeatureId,
+    pub(in crate::design_v11) code: u32,
+    pub(in crate::design_v11) operands: Vec<(ArrayKind, Place)>,
+    /// The name of the dimension that sizes the relation.
+    pub(in crate::design_v11) size: Option<String>,
+}
+
+/// What the rows state.
+#[derive(Debug, Default)]
+pub(in crate::design_v11) struct Stated {
+    pub(in crate::design_v11) relations: Vec<(SketchConstraintId, Statement<Planar>)>,
+    /// The entities that are projections of model geometry, by the row that states each.
+    pub(in crate::design_v11) derived: Vec<(SketchConstraintId, SketchEntityId, Derivation)>,
+    /// The other rows of the polygons and the patterns, which hold their members.
+    pub(in crate::design_v11) members: Vec<SketchConstraintId>,
+    /// The rows with an operand that has no name in the design.
+    pub(in crate::design_v11) unnamed: Vec<SketchConstraintId>,
+    /// The offsets whose dimension has another value than their geometry.
+    pub(in crate::design_v11) unsized_offsets: Vec<SketchConstraintId>,
+    /// The points and the tangents on an ellipse past the ends of its arc.
+    pub(in crate::design_v11) past_arcs: Vec<SketchConstraintId>,
+}
+
+pub(in crate::design_v11) fn rows(
+    features: &[Feature],
+    context: &Context<'_>,
+    (rows, read): (&[Row], &RowRelations),
+    constraints: &[SketchConstraint<Planar>],
+    out: &mut Out,
+) -> Stated {
+    let mut stated = Stated::default();
+    let geometry_hole_profiles = std::collections::HashMap::new();
+    for row in rows {
+        let feature = features.iter().find(|feature| feature.id == row.owner);
+        let Some((feature, record)) =
+            feature.and_then(|feature| Some((feature, context.read.record(feature)?)))
+        else {
+            continue;
+        };
+        let mut reader = Reader {
+            feature,
+            record,
+            context,
+            geometry_hole_profiles: &geometry_hole_profiles,
+            body: true,
+            out,
+        };
+        let native = constraints.iter().find(|native| native.id == row.relation);
+        let Some(SketchRelation::Native { operands, .. }) = native.map(|native| &native.relation)
+        else {
+            continue;
+        };
+        let mut unnamed = false;
+        let operands = row
+            .operands
+            .iter()
+            .zip(operands)
+            .map(|((kind, place), stored)| {
+                let operand = match place {
+                    Place::Own(entity) => Operand::Entity(kept(context, entity).clone()),
+                    Place::Outside(projection) => {
+                        let picked = projection
+                            .as_ref()
+                            .and_then(|projection| reader.projected(projection, read));
+                        unnamed |= picked.is_none();
+                        picked.map_or_else(
+                            || stored.clone(),
+                            |picked| {
+                                Operand::Model(Box::new(Selection::one(Anchor::Input, picked)))
+                            },
+                        )
+                    }
+                };
+                (*kind, operand)
+            });
+        let operands = operands.collect::<Vec<_>>();
+        if [OFFSET_EDGE, SKETCH_OFFSET].contains(&row.code) {
+            let Some(offset) = reader.offset(operands, row.size.as_deref()) else {
+                continue;
+            };
+            if row.size.is_some() && matches!(offset.distance, Dimension::Literal(_)) {
+                stated.unsized_offsets.push(row.relation.clone());
+            }
+            let statement = Statement::Relations(SketchRelation::Offset(offset), Vec::new());
+            stated.relations.push((row.relation.clone(), statement));
+        } else if row.code == USE_EDGE {
+            let Some((entity, source)) = projection(operands) else {
+                continue;
+            };
+            let derivation = Derivation::new(DerivationMode::Project, source);
+            let relation = row.relation.clone();
+            stated.derived.push((relation, entity, derivation));
+        } else {
+            let statement = if let Some(ends) = halved(context.entities, row.code, &operands) {
+                Some(Statement::Relations(ends, Vec::new()))
+            } else {
+                relation(row.code, operands)
+            };
+            let mut own = row.operands.iter();
+            let own = own.all(|(_, place)| matches!(place, Place::Own(_)));
+            let statement = statement
+                .and_then(|statement| Some((agrees(context, &statement, own)?, statement)));
+            let Some((reach, statement)) = statement else {
+                continue;
+            };
+            if reach == Reach::Past {
+                stated.past_arcs.push(row.relation.clone());
+            }
+            stated.relations.push((row.relation.clone(), statement));
+        }
+        if unnamed {
+            stated.unnamed.push(row.relation.clone());
+        }
+    }
+    stated
+}
+
+/// The operand that `place` states. `None` where the design has no name for what lies outside.
+pub(super) fn place_operand(
+    reader: &Reader<'_>,
+    place: &Place,
+    read: &RowRelations,
+) -> Option<Operand<Planar>> {
+    match place {
+        Place::Own(entity) => Some(Operand::Entity(kept(reader.context, entity).clone())),
+        Place::Outside(projection) => {
+            let picked = reader.projected(projection.as_ref()?, read)?;
+            let pick = Selection::one(Anchor::Input, picked);
+            Some(Operand::Model(Box::new(pick)))
+        }
+    }
+}
+
+/// The entity that states what `entity` stated, where the design leaves that out as a repeat.
+pub(super) fn kept<'a>(context: &'a Context<'_>, entity: &'a SketchEntityId) -> &'a SketchEntityId {
+    let mut merged = context.merged.iter();
+    let kept = merged.find(|(dropped, _)| &dropped.id == entity);
+    kept.map_or(entity, |(_, kept)| kept)
+}
+
+/// A midpoint relation whose point lies outside the sketch, by the ends of its line: they mirror
+/// each other about that point. `Midpoint` takes a point of the sketch alone.
+fn halved(
+    entities: &[SketchEntity<Planar>],
+    code: u32,
+    operands: &[(ArrayKind, Operand<Planar>)],
+) -> Option<SketchRelation<Planar>> {
+    use ArrayKind::{Line, Point};
+    let (
+        12,
+        [(Point, about), (Line, Operand::Entity(line))]
+        | [(Line, Operand::Entity(line)), (Point, about)],
+    ) = (code, operands)
+    else {
+        return None;
+    };
+    if !matches!(about, Operand::Model(_)) {
+        return None;
+    }
+    let end = |role: &DefiningRole| {
+        let defines = |entity: &&SketchEntity<Planar>| {
+            let mut roles = entity.roles.iter();
+            roles.any(|held| &held.of == line && &held.role == role)
+        };
+        let point = crate::sole::sole(entities.iter().filter(defines))?;
+        Some(Operand::Entity(point.id.clone()))
+    };
+    Some(SketchRelation::Symmetric {
+        a: end(&DefiningRole::Start)?,
+        b: end(&DefiningRole::End)?,
+        about: about.clone(),
+    })
+}
+
+/// The entity of the sketch and the model entity that a use-edge row names.
+fn projection(
+    operands: Vec<(ArrayKind, Operand<Planar>)>,
+) -> Option<(SketchEntityId, OrderedSelection)> {
+    let [(_, one), (_, other)] = <[_; 2]>::try_from(operands).ok()?;
+    match (one, other) {
+        (Operand::Entity(entity), Operand::Model(source))
+        | (Operand::Model(source), Operand::Entity(entity)) => Some((entity, *source)),
+        _ => None,
+    }
+}
+
+/// The relation of a row of code `code` between `operands`, in stored order.
+fn relation(code: u32, operands: Vec<(ArrayKind, Operand<Planar>)>) -> Option<Statement<Planar>> {
+    use ArrayKind::{Arc, Ellipse, Line, Point};
+    let mut points = Vec::new();
+    let mut curves = Vec::new();
+    let kinds = operands.iter().map(|(kind, _)| *kind).collect::<Vec<_>>();
+    let mut stored = operands.into_iter().map(|(_, operand)| operand);
+    let one = |relation| Some(Statement::Relations(relation, Vec::new()));
+    match (code, kinds.as_slice()) {
+        (4, [Line]) | (4 | 25, [Point, Point]) => one(SketchRelation::Horizontal {
+            a: stored.next()?,
+            b: stored.next(),
+        }),
+        (5, [Line]) | (5 | 26, [Point, Point]) => one(SketchRelation::Vertical {
+            a: stored.next()?,
+            b: stored.next(),
+        }),
+        // The tangency of two lines says nothing that a design states (`sldprt.md` §2).
+        (6 | EQUAL_TANGENT, [Line, Line]) => None,
+        (6 | EQUAL_TANGENT, [first, second]) if *first != Point && *second != Point => {
+            one(SketchRelation::Tangent {
+                a: stored.next()?,
+                b: stored.next()?,
+                contact: None,
+            })
+        }
+        (7, [Line, Line]) => one(SketchRelation::Parallel {
+            a: stored.next()?,
+            b: stored.next()?,
+        }),
+        (8, [Line, Line]) => one(SketchRelation::Perpendicular {
+            a: stored.next()?,
+            b: stored.next()?,
+        }),
+        (27, [Line, Line]) => one(SketchRelation::Collinear {
+            a: stored.next()?,
+            b: stored.next()?,
+        }),
+        (10, [Arc | Ellipse, Arc | Ellipse]) => one(SketchRelation::Concentric {
+            a: stored.next()?,
+            b: stored.next()?,
+        }),
+        (14, [Line, Line] | [Arc, Arc]) => one(SketchRelation::Equal {
+            members: stored.collect(),
+        }),
+        (28, [Arc, Arc]) => {
+            let (a, b) = (stored.next()?, stored.next()?);
+            let members = vec![a.clone(), b.clone()];
+            Some(Statement::Relations(
+                SketchRelation::Concentric { a, b },
+                vec![(EQUAL_TAIL.to_owned(), SketchRelation::Equal { members })],
+            ))
+        }
+        (11, [Point, Point, Line] | [Arc, Arc, Line]) => one(SketchRelation::Symmetric {
+            a: stored.next()?,
+            b: stored.next()?,
+            about: stored.next()?,
+        }),
+        (13, [first, second, Point]) if *first != Point && *second != Point => {
+            let (a, b, point) = (stored.next()?, stored.next()?, stored.next()?);
+            let on = |b| SketchRelation::Coincident {
+                a: point.clone(),
+                b,
+            };
+            Some(Statement::Relations(
+                on(a),
+                vec![(SECOND_CURVE_TAIL.to_owned(), on(b))],
+            ))
+        }
+        (40, [Point, Point]) => match (stored.next()?, stored.next()?) {
+            (Operand::Entity(point), curve @ Operand::Model(_))
+            | (curve @ Operand::Model(_), Operand::Entity(point)) => {
+                one(SketchRelation::Pierce { point, curve })
+            }
+            _ => None,
+        },
+        (17, [_]) => one(SketchRelation::Fixed { of: stored.next()? }),
+        (9, [Point, _] | [_, Point]) | (12, [Point, Line | Arc] | [Line | Arc, Point]) => {
+            for (kind, operand) in kinds.iter().zip(stored) {
+                match kind {
+                    Point => points.push(operand),
+                    _ => curves.push(operand),
+                }
+            }
+            let mut places = points.into_iter().chain(curves);
+            let (a, b) = (places.next()?, places.next()?);
+            match (code, a) {
+                (9, a) => one(SketchRelation::Coincident { a, b }),
+                (_, Operand::Entity(point)) => one(SketchRelation::Midpoint { point, of: b }),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The signed distance of `result` from `source` along the left normal of `source`, in
+/// millimetres, where the two are parallel lines or circles and arcs of one center.
+fn offset_distance(source: &PlanarCurve, result: &PlanarCurve) -> Option<f64> {
+    use PlanarCurve::{Arc, Circle, Line, Nurbs};
+    match (source, result) {
+        (
+            Line { start, end },
+            Line {
+                start: first,
+                end: last,
+            },
+        ) => {
+            let (start, end) = (start.get(), end.get());
+            let (u, v) = (end.u - start.u, end.v - start.v);
+            let length = u.hypot(v);
+            let from = |at: &FinitePoint2| {
+                let at = at.get();
+                ((at.v - start.v) * u - (at.u - start.u) * v) / length
+            };
+            let (near, far) = (from(first), from(last));
+            ((near - far).abs() <= EPS_OFFSET_MM).then_some(near)
+        }
+        (
+            Circle { center, radius } | Arc { center, radius, .. },
+            Circle {
+                center: other,
+                radius: result,
+            }
+            | Arc {
+                center: other,
+                radius: result,
+                ..
+            },
+        ) => {
+            let (center, other) = (center.get(), other.get());
+            let apart = (center.u - other.u).hypot(center.v - other.v);
+            (apart <= EPS_OFFSET_MM).then(|| radius.get() - result.get())
+        }
+        (Nurbs(source), Nurbs(result)) => spline_offset(source, result),
+        _ => None,
+    }
+}
+
+/// The distance of `result` from `source` as [`offset_distance`] states it: that of their ends, or
+/// `0` where one is a piece of the other.
+fn spline_offset(source: &PcurveNurbs, result: &PcurveNurbs) -> Option<f64> {
+    let frames = EndFrames::of_clamped(source).zip(EndFrames::of_clamped(result));
+    let apart = frames
+        .and_then(|(source, result)| source.offset_to(&result, EPS_OFFSET_MM, WIDEST_TANGENT_SINE));
+    let one_curve = || piece_of(result, source) || piece_of(source, result);
+    apart
+        .map(FiniteReal::get)
+        .or_else(|| one_curve().then_some(0.0))
+}
+
+/// Whether `piece` runs along `whole`.
+fn piece_of(piece: &PcurveNurbs, whole: &PcurveNurbs) -> bool {
+    let poles = |curve: &PcurveNurbs| match curve.pole_rows() {
+        PcurveNurbsPoles::Polynomial { points } => Some(
+            points
+                .iter()
+                .copied()
+                .map(FinitePoint2::get)
+                .collect::<Vec<_>>(),
+        ),
+        PcurveNurbsPoles::Rational { .. } => None,
+    };
+    let (Some(own), Some(other)) = (poles(piece), poles(whole)) else {
+        return false;
+    };
+    let Some(domain) = nurbs_pcurve_parameter_domain(piece.degree(), piece.knots(), own.len())
+    else {
+        return false;
+    };
+    let [low, high] = domain.endpoints();
+    (0..=PIECE_SAMPLES).all(|sample| {
+        let at = low + (high - low) * f64::from(sample) / f64::from(PIECE_SAMPLES);
+        let basis = SpanBasis::at(piece.knots(), own.len(), at);
+        let place =
+            basis.and_then(|basis| basis.blend(|index| own.get(index).copied().map(Into::into)));
+        place.is_some_and(|[u, v]| {
+            let (degree, knots) = (whole.degree(), whole.knots());
+            let place = Point2::new(u, v);
+            nurbs_pcurve_contains_point(degree, knots, &other, None, place, EPS_OFFSET_MM)
+                == Some(true)
+        })
+    })
+}
+
+impl Reader<'_> {
+    /// The offset of the second operand from the first, which is the older curve. The distance is
+    /// bound to the dimension `size` where that has its value.
+    fn offset(
+        &mut self,
+        operands: Vec<(ArrayKind, Operand<Planar>)>,
+        size: Option<&str>,
+    ) -> Option<SketchOffset<Planar>> {
+        let [(_, source), (_, result)] = <[_; 2]>::try_from(operands).ok()?;
+        let (Operand::Entity(source), Operand::Entity(result)) = (source, result) else {
+            return None;
+        };
+        let curves =
+            [&source, &result].map(|entity| super::relation_groups::curve(self.context, entity));
+        let [Some(from), Some(to)] = curves else {
+            return None;
+        };
+        let distance = offset_distance(from, to)?;
+        let near = |value: f64| {
+            let near = (value.abs() - distance.abs()).abs() <= EPS_OFFSET_MM;
+            Length::new(value).filter(|_| near)
+        };
+        let sized = size.and_then(|size| self.named_size(size, &LENGTH, near));
+        let distance = match sized {
+            Some(Dimension::Parameter(parameter)) if distance < 0.0 => {
+                Dimension::Negated(parameter)
+            }
+            Some(bound @ Dimension::Parameter(_)) => bound,
+            _ => Dimension::Literal(Length::new(distance)?),
+        };
+        Some(SketchOffset {
+            pairs: vec![[source, result]],
+            ..SketchOffset::new(distance)
+        })
+    }
+
+    /// The pick of what a record projected from outside its sketch names.
+    pub(super) fn projected(
+        &self,
+        projection: &WalkedProjection,
+        read: &RowRelations,
+    ) -> Option<Picked> {
+        let entity = projection.entity.as_ref()?;
+        match entity {
+            WalkedEntity::SketchPoint { sketch, slot, .. } => self
+                .vertex_entity(entity, None)
+                .or_else(|| self.sketch_record(*sketch, ArrayKind::Point, (*slot)?, read)),
+            WalkedEntity::SketchCurve {
+                sketch,
+                handle,
+                slot,
+            } => {
+                let kind = crate::resolved_features::relation_table::class_kind(handle)?;
+                self.sketch_record(*sketch, kind, *slot, read)
+            }
+            WalkedEntity::Face(list) if projection.axis => {
+                let (_, feature) = self.preceding(*list.get(1)?)?;
+                let face = self.named_face(list)?;
+                let PickTarget::Entity(name) = face.target else {
+                    return None;
+                };
+                let class = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), TEMPORARY_AXIS_CLASS);
+                let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
+                    kind: NameKind::Curve,
+                    feature: feature.clone(),
+                    role: class.map(GenerationRole::Other),
+                    generator: Some(Generator::Entity(Box::new(name))),
+                    index: None,
+                }));
+                picked.native = face.native;
+                Some(picked)
+            }
+            _ if projection.axis => None,
+            _ => self.entity(entity),
+        }
+    }
+
+    /// The entity of the record at `slot` of the records of `kind` of the sketch `source`.
+    fn sketch_record(
+        &self,
+        source: u32,
+        kind: ArrayKind,
+        slot: u16,
+        read: &RowRelations,
+    ) -> Option<Picked> {
+        let context = self.context;
+        let (_, feature) = self.preceding(source)?;
+        let owner = context.sketch_aliases.get(feature).unwrap_or(feature);
+        let sketch = context.sketch_of.get(owner)?;
+        let entity = read.slots.get(&(sketch.clone(), kind, slot))?;
+        let entity = kept(context, entity);
+        let stated = context.entities.iter().any(|stated| &stated.id == entity);
+        stated.then(|| Picked::new(PickTarget::SketchEntity(entity.clone())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_test_support::ids::mint;
+
+    fn entity(name: &str) -> SketchEntityId {
+        mint(&format!("sldprt:model:sketch-entity#test:{name}"))
+    }
+
+    fn own(name: &str) -> Operand<Planar> {
+        Operand::Entity(entity(name))
+    }
+
+    fn model() -> Operand<Planar> {
+        let pick = Picked::new(PickTarget::Native { within: None });
+        Operand::Model(Box::new(Selection::one(Anchor::Input, pick)))
+    }
+
+    #[test]
+    fn a_row_states_the_relation_of_its_code_with_the_point_first() {
+        use ArrayKind::{Arc, Line, Point};
+        let one = |relation| Some(Statement::Relations(relation, Vec::new()));
+        assert_eq!(
+            relation(9, vec![(Line, own("line")), (Point, model())]),
+            one(SketchRelation::Coincident {
+                a: model(),
+                b: own("line"),
+            })
+        );
+        assert_eq!(
+            relation(6, vec![(Line, own("line")), (Line, own("other"))]),
+            None
+        );
+        let Operand::Entity(point) = own("point") else {
+            panic!("an entity of the sketch");
+        };
+        assert_eq!(
+            relation(12, vec![(Line, model()), (Point, own("point"))]),
+            one(SketchRelation::Midpoint { point, of: model() })
+        );
+        assert_eq!(
+            relation(12, vec![(Line, own("line")), (Point, model())]),
+            None
+        );
+        assert_eq!(
+            relation(28, vec![(Arc, own("arc")), (Arc, model())]),
+            Some(Statement::Relations(
+                SketchRelation::Concentric {
+                    a: own("arc"),
+                    b: model(),
+                },
+                vec![(
+                    EQUAL_TAIL.to_owned(),
+                    SketchRelation::Equal {
+                        members: vec![own("arc"), model()],
+                    }
+                )],
+            ))
+        );
+        assert_eq!(relation(7, vec![(Line, own("line")), (Arc, model())]), None);
+        assert_eq!(
+            relation(40, vec![(Point, model()), (Point, own("point"))]),
+            one(SketchRelation::Pierce {
+                point: entity("point"),
+                curve: model(),
+            })
+        );
+        assert_eq!(
+            relation(
+                13,
+                vec![
+                    (Line, own("line")),
+                    (Arc, own("arc")),
+                    (Point, own("point"))
+                ]
+            ),
+            Some(Statement::Relations(
+                SketchRelation::Coincident {
+                    a: own("point"),
+                    b: own("line"),
+                },
+                vec![(
+                    SECOND_CURVE_TAIL.to_owned(),
+                    SketchRelation::Coincident {
+                        a: own("point"),
+                        b: own("arc"),
+                    }
+                )],
+            ))
+        );
+    }
+
+    #[test]
+    fn a_line_halved_by_a_point_outside_the_sketch_has_its_ends_symmetric_about_it() {
+        use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityRole};
+        use cadmpeg_ir::scalar::FinitePoint2;
+        use ArrayKind::{Line, Point};
+
+        let point = |name: &str, role| {
+            let place = PlanarCurve::Point(FinitePoint2::ZERO);
+            let sketch = mint("sldprt:model:sketch#test");
+            SketchEntity {
+                roles: vec![EntityRole {
+                    of: entity("line"),
+                    role,
+                }],
+                ..SketchEntity::new(entity(name), sketch, EntityDefinition::Free(place))
+            }
+        };
+        let ends = [
+            point("first", DefiningRole::Start),
+            point("last", DefiningRole::End),
+        ];
+        let line = || (Line, own("line"));
+        let symmetric = SketchRelation::Symmetric {
+            a: own("first"),
+            b: own("last"),
+            about: model(),
+        };
+        let halved = |code, operands: &[_]| halved(&ends, code, operands);
+        assert_eq!(
+            halved(12, &[(Point, model()), line()]),
+            Some(symmetric.clone())
+        );
+        assert_eq!(halved(12, &[line(), (Point, model())]), Some(symmetric));
+        assert_eq!(halved(12, &[line(), (Point, own("first"))]), None);
+        assert_eq!(halved(9, &[(Point, model()), line()]), None);
+    }
+
+    #[test]
+    fn an_offset_is_positive_on_the_left_of_its_source() {
+        let point = |u, v| FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v)).expect("finite");
+        let line = |start: [f64; 2], end: [f64; 2]| PlanarCurve::Line {
+            start: point(start[0], start[1]),
+            end: point(end[0], end[1]),
+        };
+        let circle = |u, radius| PlanarCurve::Circle {
+            center: point(u, 0.0),
+            radius: cadmpeg_ir::scalar::PositiveLength::new(radius).expect("a radius"),
+        };
+        let source = line([0.0, 0.0], [4.0, 0.0]);
+        assert_eq!(
+            offset_distance(&source, &line([4.0, 2.0], [1.0, 2.0])),
+            Some(2.0)
+        );
+        assert_eq!(
+            offset_distance(&source, &line([0.0, -3.0], [4.0, -3.0])),
+            Some(-3.0)
+        );
+        assert_eq!(
+            offset_distance(&source, &line([0.0, 1.0], [4.0, 2.0])),
+            None
+        );
+        assert_eq!(
+            offset_distance(&circle(0.0, 2.0), &circle(0.0, 5.0)),
+            Some(-3.0)
+        );
+        assert_eq!(offset_distance(&circle(0.0, 2.0), &circle(1.0, 5.0)), None);
+    }
+
+    #[test]
+    fn a_piece_of_a_spline_is_its_offset_of_no_distance() {
+        let spline = |poles: [[f64; 2]; 3], knots: [f64; 2]| {
+            let points = poles.map(|[u, v]| Point2::new(u, v)).to_vec();
+            let [low, high] = knots;
+            let knots = vec![low, low, low, high, high, high];
+            let poles = PcurveNurbsPoles::Polynomial { points };
+            PcurveNurbs::new(2, knots, poles, false).expect("a spline")
+        };
+        // (t, t (1 - t)) times 100, its half, and its copy 5 mm above it.
+        let whole = spline([[0.0, 0.0], [50.0, 50.0], [100.0, 0.0]], [0.0, 1.0]);
+        let half = spline([[0.0, 0.0], [25.0, 25.0], [50.0, 25.0]], [0.0, 1.0]);
+        let above = spline([[0.0, 5.0], [50.0, 55.0], [100.0, 5.0]], [0.0, 1.0]);
+        assert_eq!(spline_offset(&whole, &half), Some(0.0));
+        assert_eq!(spline_offset(&half, &whole), Some(0.0));
+        assert_eq!(spline_offset(&whole, &above), None);
+        let level = spline([[0.0, 0.0], [50.0, 0.0], [100.0, 0.0]], [0.0, 1.0]);
+        let left = spline([[0.0, 5.0], [50.0, 5.0], [100.0, 5.0]], [0.0, 1.0]);
+        assert_eq!(spline_offset(&level, &left), Some(5.0));
+    }
+
+    #[test]
+    fn a_use_edge_row_projects_the_model_entity_in_either_order() {
+        use ArrayKind::Line;
+        let (Operand::Entity(line), Operand::Model(edge)) = (own("line"), model()) else {
+            panic!("an entity and a model pick");
+        };
+        let projected = Some((line, *edge));
+        let row = vec![(Line, own("line")), (Line, model())];
+        let turned = row.iter().rev().cloned().collect();
+        assert_eq!(projection(row), projected);
+        assert_eq!(projection(turned), projected);
+        assert_eq!(
+            projection(vec![(Line, own("line")), (Line, own("other"))]),
+            None
+        );
+    }
+}

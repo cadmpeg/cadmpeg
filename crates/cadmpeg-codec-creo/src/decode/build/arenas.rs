@@ -40,10 +40,6 @@ use super::super::records::{
 };
 use super::super::surfaces::brep::BrepTransferDiagnostics;
 
-/// Emit the `MdlRefInfo` reference-geometry arenas.
-///
-/// Reference lines, circles, conics, and ellipse carriers, each annotated
-/// against the `MdlRefInfo` stream at the record offset.
 pub(super) fn emit_reference_arenas(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -136,11 +132,6 @@ fn first_surface_rows<'a>(
         .collect()
 }
 
-/// Emit the surface, curve, topology, plane, and feature arenas.
-///
-/// Each arena is built from the scan and stored under its native key in the
-/// order the source streams are read; that order fixes the annotation stream
-/// numbering, so the emissions must not be reordered.
 pub(super) fn emit_geometry_arenas(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -148,8 +139,9 @@ pub(super) fn emit_geometry_arenas(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     brep_diagnostics: &BrepTransferDiagnostics,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), CodecError> {
+    source_carriers: &mut super::super::source_carriers::SourceUnitCarriers,
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let mut losses = Vec::new();
     let mut surface_rows = surface_row_records(scan, &scan.surfaces.rows, "visibgeom");
     for plane in &scan.planes.datum_boundary_planes {
         surface_rows.extend(surface_row_records(
@@ -158,10 +150,10 @@ pub(super) fn emit_geometry_arenas(
             "actdatums",
         ));
     }
-    let surface_rows = first_surface_rows(surface_rows, losses);
+    let surface_rows = first_surface_rows(surface_rows, &mut losses);
     let nonvisible_surface_rows = first_surface_rows(
         surface_row_records(scan, &scan.surfaces.nonvisible_rows, "novisgeom"),
-        losses,
+        &mut losses,
     );
     let cross_section_surface_rows = first_surface_rows(
         surface_row_records(
@@ -169,12 +161,10 @@ pub(super) fn emit_geometry_arenas(
             &scan.surfaces.cross_section_rows,
             "cross_section_geometry",
         ),
-        losses,
+        &mut losses,
     );
-    // The arenas are design-depth output; a geometry decode keeps only the
-    // repeated-row losses above, which describe the source.
     if ctx.depth() < DecodeDepth::Design {
-        return Ok(());
+        return Ok(losses);
     }
     emit_uniform(
         ctx,
@@ -327,7 +317,7 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
-    let curve_parameters = curve_parameter_records(scan, &scan.curves.parameters, "visibgeom")?;
+    let curve_parameters = curve_parameter_records(scan, &scan.curves.parameters, "visibgeom");
     emit_uniform(
         ctx,
         token,
@@ -344,7 +334,7 @@ pub(super) fn emit_geometry_arenas(
         },
     )?;
     let nonvisible_curve_parameters =
-        curve_parameter_records(scan, &scan.curves.nonvisible_parameters, "novisgeom")?;
+        curve_parameter_records(scan, &scan.curves.nonvisible_parameters, "novisgeom");
     emit_uniform(
         ctx,
         token,
@@ -460,7 +450,7 @@ pub(super) fn emit_geometry_arenas(
         },
     )?;
     let curve_topology_rows =
-        curve_topology_row_records(scan, &scan.curves.topology_rows, "visibgeom")?;
+        curve_topology_row_records(scan, &scan.curves.topology_rows, "visibgeom");
     emit_uniform(
         ctx,
         token,
@@ -477,7 +467,7 @@ pub(super) fn emit_geometry_arenas(
         },
     )?;
     let nonvisible_curve_topology_rows =
-        curve_topology_row_records(scan, &scan.curves.nonvisible_topology_rows, "novisgeom")?;
+        curve_topology_row_records(scan, &scan.curves.nonvisible_topology_rows, "novisgeom");
     emit_uniform(
         ctx,
         token,
@@ -493,7 +483,7 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
-    let cross_section_curve_rows = cross_section_curve_row_records(scan)?;
+    let cross_section_curve_rows = cross_section_curve_row_records(scan);
     emit_uniform(
         ctx,
         token,
@@ -579,18 +569,24 @@ pub(super) fn emit_geometry_arenas(
     )?;
     let mut surface_parameters = surface_parameter_records(
         scan,
-        &scan.surfaces.rows,
-        &scan.surfaces.parameters,
+        scan.surfaces.rows.as_slice(),
+        scan.surfaces.parameters.iter(),
         "visibgeom",
+        &mut losses,
     );
-    for plane in &scan.planes.datum_boundary_planes {
-        surface_parameters.extend(surface_parameter_records(
-            scan,
-            std::slice::from_ref(&plane.row),
-            std::slice::from_ref(&plane.parameter),
-            "actdatums",
-        ));
-    }
+    surface_parameters.extend(surface_parameter_records(
+        scan,
+        scan.planes
+            .datum_boundary_planes
+            .iter()
+            .map(|plane| &plane.row),
+        scan.planes
+            .datum_boundary_planes
+            .iter()
+            .map(|plane| &plane.parameter),
+        "actdatums",
+        &mut losses,
+    ));
     emit_uniform(
         ctx,
         token,
@@ -608,9 +604,10 @@ pub(super) fn emit_geometry_arenas(
     )?;
     let nonvisible_surface_parameters = surface_parameter_records(
         scan,
-        &scan.surfaces.nonvisible_rows,
-        &scan.surfaces.nonvisible_parameters,
+        scan.surfaces.nonvisible_rows.as_slice(),
+        scan.surfaces.nonvisible_parameters.iter(),
         "novisgeom",
+        &mut losses,
     );
     emit_uniform(
         ctx,
@@ -629,9 +626,10 @@ pub(super) fn emit_geometry_arenas(
     )?;
     let cross_section_surface_parameters = surface_parameter_records(
         scan,
-        &scan.surfaces.cross_section_rows,
-        &scan.surfaces.cross_section_parameters,
+        scan.surfaces.cross_section_rows.as_slice(),
+        scan.surfaces.cross_section_parameters.iter(),
         "cross_section_geometry",
+        &mut losses,
     );
     emit_uniform(
         ctx,
@@ -736,6 +734,7 @@ pub(super) fn emit_geometry_arenas(
         &feature_section_transforms,
     )?;
     let feature_placement_instructions = feature_placement_instruction_records(scan);
+    push_unread_placement_instruction_losses(&feature_placement_instructions, &mut losses);
     store_arena(
         ctx,
         token,
@@ -743,8 +742,6 @@ pub(super) fn emit_geometry_arenas(
         CreoArena::FeaturePlacementInstructions,
         &feature_placement_instructions,
     )?;
-    // Bespoke annotation: the arena payload drops the per-record source offset the
-    // annotation needs, so the offset travels alongside each record in a tuple.
     let pcurve_endpoints = pcurve_endpoint_records(scan);
     for (record, offset) in &pcurve_endpoints {
         annotate(
@@ -1031,7 +1028,7 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
-    let sketches = sketch_records(ctx, scan)?;
+    let sketches = sketch_records(ctx, scan, source_carriers)?;
     emit_uniform(
         ctx,
         token,
@@ -1047,8 +1044,6 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::Derived,
         },
     )?;
-    // Bespoke annotation: the source offset comes from the parallel scan rows, not
-    // the record, so annotation zips the two before the arena is stored.
     let curve_expressions = curve_expression_records(scan);
     for (expression, source) in curve_expressions.iter().zip(&scan.curves.expressions) {
         let source_section = source_section_ref(scan, source.expression_offset);
@@ -1126,5 +1121,160 @@ pub(super) fn emit_geometry_arenas(
         )?;
         store_arena(ctx, token, ir, CreoArena::Configuration, &[family_table])?;
     }
-    Ok(())
+    Ok(losses)
+}
+
+fn push_unread_placement_instruction_losses(
+    records: &[super::super::records::CreoFeaturePlacementInstructionRecord<'_>],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let unread: Vec<String> = records
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.offset_value,
+                crate::feature::definitions::PlacementInstructionOffset::Unread
+            )
+        })
+        .map(|record| record.id.clone())
+        .collect();
+    losses.extend(
+        crate::loss::CreoLossCode::FeatureConstructionIncomplete.notes_naming(
+            "Feature placement instructions whose scalar offset could not be decoded",
+            &unread,
+        ),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{emit_geometry_arenas, push_unread_placement_instruction_losses};
+    use crate::decode::records::placement_instruction_test_record;
+    use crate::decode::source_carriers::SourceUnitCarriers;
+    use crate::decode::surfaces::brep::BrepTransferDiagnostics;
+    use crate::loss::CreoLossCode;
+    use cadmpeg_ir::codec::Codec;
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::AnnotationBuilder;
+
+    #[test]
+    fn unread_placement_instruction_offset_charges_feature_construction_incomplete() {
+        let mut stray = vec![0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xff];
+        stray.extend_from_slice(b"place_instruction_ptrs\0\xf8\x00\xf7\x42\xfb\xe2");
+        stray.extend_from_slice(&[
+            0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xed, 1, 2, 3, 4, 5, 6, 7, 8,
+        ]);
+        let mut stray_def = crate::test_support::blank_definition(42, Some(42));
+        stray_def.body = stray;
+        let stray_records: Vec<_> = crate::feature::definitions::placement_instructions(&stray_def)
+            .map(|row| {
+                placement_instruction_test_record(
+                    &format!("creo:featdefs:placement_instruction#42:{}", row.offset),
+                    row.offset_value,
+                )
+            })
+            .collect();
+        let mut stray_losses = Vec::new();
+        push_unread_placement_instruction_losses(&stray_records, &mut stray_losses);
+        assert!(stray_records.is_empty());
+        assert!(stray_losses.is_empty());
+
+        let mut real = b"place_instruction_ptrs\0\xf8\x01\xf7\x42\xfb\xe2".to_vec();
+        real.extend_from_slice(&[
+            0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xed, 1, 2, 3, 4, 5, 6, 7, 8, 0xf6,
+            0xf6, 0x05, 0xf6, 0x00, 0x00,
+        ]);
+        let mut real_def = crate::test_support::blank_definition(42, Some(42));
+        real_def.body = real;
+        let records: Vec<_> = crate::feature::definitions::placement_instructions(&real_def)
+            .map(|row| {
+                placement_instruction_test_record(
+                    &format!("creo:featdefs:placement_instruction#42:{}", row.offset),
+                    row.offset_value,
+                )
+            })
+            .collect();
+        let mut losses = Vec::new();
+        push_unread_placement_instruction_losses(&records, &mut losses);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            CreoLossCode::FeatureConstructionIncomplete.kind()
+        );
+        assert!(losses[0].message.contains(&records[0].id));
+    }
+
+    fn boundary_plane(
+        surface_id: u32,
+        offset: usize,
+    ) -> crate::datum::boundary_planes::BoundaryPlane {
+        crate::datum::boundary_planes::BoundaryPlane {
+            row: crate::test_support::surface_row(
+                surface_id,
+                crate::surface::SurfaceKind::Plane,
+                1,
+                offset,
+            ),
+            parameter: crate::surface::SurfaceParameterRecord {
+                surface_id,
+                body: Vec::new(),
+                scalar_tokens: Vec::new(),
+                opaque_spans: Vec::new(),
+                scalar_frames: Vec::new(),
+                carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
+                    crate::surface::SurfaceKind::Plane,
+                ),
+                boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
+                type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
+                offset,
+                body_offset: offset,
+            },
+            local_system: None,
+            admitted: false,
+        }
+    }
+
+    #[test]
+    fn duplicate_datum_boundary_plane_surface_ids_emit_losses_without_colliding() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.planes.datum_boundary_planes = vec![boundary_plane(7, 10), boundary_plane(7, 20)];
+        let classification = crate::dialect::classify(&scan).expect("classify");
+        let token = crate::CreoCodec.native_token();
+        let (losses, ir) = crate::decode::with_service_context(|ctx| {
+            let (meta, _, _) =
+                super::super::meta::source_meta(ctx, &scan, &classification, &mut Vec::new())
+                    .expect("source meta");
+            let mut ir = CadIr::decoded(meta);
+            let mut annotations = AnnotationBuilder::new();
+            let mut source_carriers = SourceUnitCarriers::new(None);
+            let losses = emit_geometry_arenas(
+                ctx,
+                token,
+                &scan,
+                &mut ir,
+                &mut annotations,
+                &BrepTransferDiagnostics::default(),
+                &mut source_carriers,
+            )
+            .expect("emit geometry arenas");
+            (losses, ir)
+        });
+        let parameters = ir
+            .native
+            .own(token)
+            .and_then(|ns| ns.arenas().get("surface_parameters"));
+        assert!(
+            parameters.is_none_or(Vec::is_empty),
+            "expected no colliding surface_parameter records, got {parameters:?}"
+        );
+        // 1 loss from first_surface_rows + 2 losses from surface_parameter_records
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code == CreoLossCode::SurfaceRowRepeated.kind())
+                .count(),
+            3,
+            "{losses:?}"
+        );
+    }
 }

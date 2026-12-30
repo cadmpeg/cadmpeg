@@ -16,13 +16,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Cache-first shared-context fields absent from the context-first layout.
-// A source states raw scalars; a curve construction holds the admitted form,
-// whose scalars are `FiniteReal` values.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct CacheFirstCurveForm<R = f64> {
     /// Positive serializer-revision integer selecting the cache-first layout.
     pub revision: PositiveI64,
@@ -53,6 +52,7 @@ pub struct CacheFirstCurveForm<R = f64> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum SpringSupport<R = f64> {
     /// Resolved support surface.
     Surface(SurfaceId),
@@ -76,6 +76,7 @@ pub enum SpringSupport<R = f64> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum SpringPcurve<R = f64> {
     /// Resolved parameter-space curve.
     Pcurve(PcurveGeometry),
@@ -98,6 +99,7 @@ pub enum SpringPcurve<R = f64> {
     feature = "schema",
     schemars(bound = "R: JsonSchema + Serialize, I: JsonSchema + Serialize")
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SpringLayout<R = f64, I = [f64; 2]> {
     /// Support-first layout with inline null-carrier replacement ranges.
     ContextFirst {
@@ -144,11 +146,6 @@ impl<R, I> SpringLayout<R, I> {
         }
     }
 
-    /// Write the fit tolerance of the cache-first layout's cache form.
-    ///
-    /// The narrow write route: the borrow of the form stays inside this
-    /// method, so the layout lends no interior of the admitted payload that
-    /// holds it. The context-first layout owns no cache form.
     pub(super) fn write_revision_fit_tolerance(
         &mut self,
         write: ToleranceWrite,
@@ -171,6 +168,7 @@ impl<R, I> SpringLayout<R, I> {
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct CacheFirstCurveParameterization<R = f64> {
     /// Curve interval, an ordered `[lo, hi]` pair of optional bounds. `None` is
     /// a false bound-presence flag.
@@ -183,6 +181,7 @@ pub struct CacheFirstCurveParameterization<R = f64> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SurfaceCurveTailWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SurfaceCurveTail {
     /// Native integer following the discontinuity arrays.
     pub(super) extension: i64,
@@ -249,7 +248,7 @@ impl SurfaceCurveTail {
         let (Some(first), Some(second), Some(solved_range), Some(cache)) = (
             first,
             second,
-            FiniteReal::optional(solved_range),
+            FiniteReal::admit(solved_range),
             cache.admit(),
         ) else {
             return Err(INVALID);
@@ -292,11 +291,39 @@ impl SurfaceCurveTail {
     pub const fn solved_range(&self) -> &[Option<FiniteReal>; 2] {
         &self.solved_range
     }
+
+    /// The tail as raw shared cache-first fields.
+    #[must_use]
+    pub fn to_raw(&self) -> CacheFirstCurveForm {
+        CacheFirstCurveForm {
+            revision: self.revision,
+            cache: self.cache.to_raw(),
+            support_bounds: self.support_bounds.map(RecordBounds::get),
+            solved_range: FiniteReal::raw_optional(self.solved_range),
+            extension: self.extension,
+        }
+    }
+}
+
+/// Whether two tails agree outside the solved range.
+fn same_form<F: Clone + PartialEq>(
+    first: Option<&SurfaceCurveCacheFirst<F>>,
+    second: Option<&SurfaceCurveCacheFirst<F>>,
+) -> bool {
+    match (first, second) {
+        (Some(first), Some(second)) => {
+            let mut first = first.clone();
+            first.form.solved_range = second.form.solved_range;
+            first == *second
+        }
+        (first, second) => first.is_none() && second.is_none(),
+    }
 }
 
 /// Cache-first surface-curve tail paired with its family-specific flags.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SurfaceCurveCacheFirst<F> {
     /// Family-independent cache-first fields.
     pub form: SurfaceCurveTail,
@@ -321,12 +348,16 @@ pub struct SurfaceCurveCacheFirstSchema<F> {
 impl<F: JsonSchema> JsonSchema for SurfaceCurveCacheFirst<F> {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         let flags = F::schema_name();
-        let flags = match flags.as_ref() {
-            "boolean" => "SingleFlag",
-            "ParametricSurfaceCurveFlags" => "ParametricFlags",
-            other => other,
-        };
-        format!("SurfaceCurveCacheFirst_{flags}").into()
+        crate::schema_name_mapped(
+            "SurfaceCurveCacheFirst",
+            &[(
+                flags.as_ref(),
+                &[
+                    ("boolean", "SingleFlag"),
+                    ("ParametricSurfaceCurveFlags", "ParametricFlags"),
+                ],
+            )],
+        )
     }
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         SurfaceCurveCacheFirstSchema::<F>::json_schema(generator)
@@ -335,10 +366,21 @@ impl<F: JsonSchema> JsonSchema for SurfaceCurveCacheFirst<F> {
 
 /// Two terminating flags carried only by a parametric surface curve.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ParametricSurfaceCurveFlags {
     /// Support-slot selector.
     pub flag: bool,
@@ -362,6 +404,7 @@ pub struct ParametricSurfaceCurveFlags {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum ProjectionTail<R = f64> {
     /// The ASM flag is followed immediately by the subtype close.
     EarlyClose {
@@ -382,6 +425,7 @@ pub enum ProjectionTail<R = f64> {
 /// Support selected by a ranged projection tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ProjectionRole {
     /// First support surface.
     #[serde(rename = "surf1")]
@@ -436,6 +480,7 @@ impl<'de> Deserialize<'de> for ProjectionRole {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SurfaceCurveFamily {
     /// Blend edge curve whose construction details live on its blend support.
     Blend {
@@ -537,36 +582,41 @@ impl SurfaceCurveFamily {
         }
     }
 
-    pub(super) fn revision_cache(
-        &self,
-    ) -> Option<&RevisionCacheForm<CacheFirstCurveParameterization<FiniteReal>>> {
+    /// Family-independent fields of the cache-first tail.
+    #[must_use]
+    pub fn cache_first(&self) -> Option<&SurfaceCurveTail> {
         match self {
             Self::Blend { tail, .. }
             | Self::SurfaceConstrained { tail, .. }
-            | Self::Skin { tail, .. } => tail.as_ref().map(|first| &first.form.cache),
-            Self::Parametric { tail, .. } => tail.as_ref().map(|first| &first.form.cache),
+            | Self::Skin { tail, .. } => tail.as_ref().map(|tail| &tail.form),
+            Self::Parametric { tail, .. } => tail.as_ref().map(|tail| &tail.form),
         }
     }
 
-    /// Write the fit tolerance of the revision-gated solved cache.
-    ///
-    /// The narrow write route: the borrow of the cache form stays inside this
-    /// method, so the family lends no admitted interior for writing.
+    fn cache_first_mut(&mut self) -> Option<&mut SurfaceCurveTail> {
+        match self {
+            Self::Blend { tail, .. }
+            | Self::SurfaceConstrained { tail, .. }
+            | Self::Skin { tail, .. } => tail.as_mut().map(|tail| &mut tail.form),
+            Self::Parametric { tail, .. } => tail.as_mut().map(|tail| &mut tail.form),
+        }
+    }
+
+    pub(super) fn revision_cache(
+        &self,
+    ) -> Option<&RevisionCacheForm<CacheFirstCurveParameterization<FiniteReal>>> {
+        self.cache_first().map(|form| &form.cache)
+    }
+
     pub(super) fn write_revision_fit_tolerance(
         &mut self,
         write: ToleranceWrite,
     ) -> RevisionCacheWrite {
-        let form = match self {
-            Self::Blend { tail, .. }
-            | Self::SurfaceConstrained { tail, .. }
-            | Self::Skin { tail, .. } => tail.as_mut().map(|first| &mut first.form.cache),
-            Self::Parametric { tail, .. } => tail.as_mut().map(|first| &mut first.form.cache),
-        };
-        write_revision_form_tolerance(form, write)
+        write_revision_form_tolerance(self.cache_first_mut().map(|form| &mut form.cache), write)
     }
 
     /// Return whether two families have the same discriminant and cache-first
-    /// tail, excluding the editable support context.
+    /// tail, excluding the editable support context and solved range.
     #[must_use]
     pub fn has_same_form(&self, other: &Self) -> bool {
         match (self, other) {
@@ -575,9 +625,11 @@ impl SurfaceCurveFamily {
                 Self::SurfaceConstrained { tail: first, .. },
                 Self::SurfaceConstrained { tail: second, .. },
             )
-            | (Self::Skin { tail: first, .. }, Self::Skin { tail: second, .. }) => first == second,
+            | (Self::Skin { tail: first, .. }, Self::Skin { tail: second, .. }) => {
+                same_form(first.as_ref(), second.as_ref())
+            }
             (Self::Parametric { tail: first, .. }, Self::Parametric { tail: second, .. }) => {
-                first == second
+                same_form(first.as_ref(), second.as_ref())
             }
             _ => false,
         }
@@ -596,6 +648,7 @@ impl SurfaceCurveFamily {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SilhouetteKind {
     /// Standard implicit silhouette.
     Standard {},

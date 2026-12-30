@@ -1,97 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests: zero orientation.
 
-use super::service_schema_operation;
-use crate::decode::operation::{Effect, Extrude, Operation, RevolutionAxis, Revolve};
-use crate::decode::sweep::pcurves::RevolutionBoundary;
-use crate::test_support::{cylinder_geometry, model_surface, surface_row};
-use cadmpeg_ir::scalar::PositiveAngle;
-
-use crate::decode::analytic::carriers::ordered_face_loops;
-use crate::decode::analytic::equations::{
-    CarrierEquation, ConeEquation, PlaneEquation, SphereEquation, TorusEquation,
-};
+use crate::decode::analytic::equations::CarrierEquation;
+use crate::decode::analytic::equations::ConeEquation;
+use crate::decode::analytic::equations::SphereEquation;
+use crate::decode::analytic::equations::TorusEquation;
 use crate::decode::analytic::planes::solve_carriers;
-use crate::decode::build::report::has_transferred_geometry;
-use crate::decode::feature_history::axes::{
-    full_turn_revolution_carrier_axis, resolved_revolution_axis, revolution_axis_for_transfer,
-};
-use crate::decode::feature_history::named::{named_operation, named_or_referenced_operation};
-use crate::decode::sketch::geometry::section_arc_geometry;
-use crate::decode::sketch::intersect::intersect_incident_section_carriers;
-use crate::decode::sketch::radii::trim_segment_id;
-use crate::decode::sketch_transfer::identity::materialized_saved_section_external_ids;
-use crate::decode::sketch_transfer::profiles::resolved_profile_chains;
-use crate::decode::surfaces::intersection_candidates::{
-    axis_containing_plane_torus_circle_candidates, coaxial_cone_torus_circle_candidates,
-};
-use crate::decode::surfaces::intersection_resolve::{
-    resolve_curve_candidates, select_unique_curve_candidate,
-};
-
+use crate::decode::feature_history::axes::full_turn_revolution_carrier_axis;
+use crate::decode::operation::RevolutionAxis;
 use crate::decode::section::SectionGeometry;
-use crate::decode::sweep::nurbs::{
-    interpolation_spline_surface, placed_section_nurbs, saved_spline_nurbs,
-    saved_spline_sketch_geometry,
-};
-use crate::decode::sweep::pcurves::{
-    revolution_face_sense, revolution_profile_boundary_pcurve, revolved_brep_surface,
-};
+use crate::decode::sketch::geometry::section_arc_geometry;
+use crate::decode::sketch_transfer::identity::materialized_saved_section_external_ids;
+use crate::decode::surfaces::intersection_resolve::resolve_curve_candidates;
+use crate::decode::surfaces::intersections::carrier_intersection_components;
+use crate::decode::sweep::nurbs::interpolation_spline_surface;
+use crate::decode::sweep::nurbs::placed_section_nurbs;
+use crate::decode::sweep::nurbs::saved_spline_nurbs;
+use crate::decode::sweep::nurbs::saved_spline_sketch_geometry;
+use crate::decode::sweep::pcurves::revolution_face_sense;
+use crate::decode::sweep::pcurves::revolution_profile_boundary_pcurve;
+use crate::decode::sweep::pcurves::revolved_brep_surface;
+use crate::decode::sweep::pcurves::RevolutionBoundary;
 use crate::decode::sweep::surfaces::revolved_nurbs_surface;
-use crate::topology::HalfEdgeId;
-use cadmpeg_ir::design::ids::SketchId;
+use crate::plane::PlaneEquation;
+use crate::test_support::cylinder_geometry;
+use crate::test_support::model_surface;
+use crate::test_support::surface_row;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry::Solved;
 use cadmpeg_ir::geometry::SolvedCurveGeometry::Circle;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-use cadmpeg_ir::ids::{BodyId, PointId, SurfaceId};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::geometry::SurfaceGeometry;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::topology::{Body, BodyKind, Point};
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_ir::scalar::PositiveAngle;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 const EPS_COAXIAL_CIRCLE: f64 = 1.0e-12;
 
 const EPS_CONIC_INTERSECTION: f64 = 1.0e-12;
 
 #[test]
-fn ordered_face_loops_keep_a_single_loop_with_one_boundary_point() {
-    let half_edge = HalfEdgeId {
-        curve_id: 1,
-        side: crate::topology::Side::Zero,
-    };
-    let lp = crate::test_support::closed_loop(std::num::NonZeroU32::new(9), vec![half_edge]);
-    let binding = crate::topology::HalfEdgeVertexIncidence {
-        half_edge,
-        start_vertex_id: std::num::NonZeroU32::new(1).expect("one-based vertex fixture"),
-        end_vertex_id: None,
-    };
-    let incidence = BTreeMap::from([(half_edge, &binding)]);
-    let points = BTreeMap::from([(1, [0.0, 0.0, 0.0])]);
-    assert_eq!(
-        ordered_face_loops(&[&lp], None, &incidence, &points),
-        Some(vec![&lp])
-    );
-}
-
-#[test]
-fn ordered_face_loops_keep_a_single_unbound_loop() {
-    let lp = crate::test_support::closed_loop(
-        std::num::NonZeroU32::new(9),
-        vec![crate::topology::HalfEdgeId {
-            curve_id: 10,
-            side: crate::topology::Side::Zero,
-        }],
-    );
-    assert_eq!(
-        ordered_face_loops(&[&lp], None, &BTreeMap::new(), &BTreeMap::new()),
-        Some(vec![&lp])
-    );
-}
-
-#[test]
-fn zero_orientation_arc_runs_clockwise_from_first_endpoint() {
+fn zero_orientation_arc_runs_counterclockwise_from_first_endpoint() {
     let segment = crate::feature::definitions::FeatureSegment {
         kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
         directions: [None; 3],
@@ -119,336 +73,8 @@ fn zero_orientation_arc_runs_clockwise_from_first_endpoint() {
         Length::from(radius),
         Length::new(2.0).expect("finite length fixture")
     );
-    assert!((start_angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
-    assert!((end_angle.get() - 3.0 * std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
-}
-
-#[test]
-fn profile_chain_follows_trim_vertex_incidence() {
-    let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: Some(40),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: Some(crate::feature::definitions::FeatureTrimEntityTable {
-            declared_count: None,
-            entity_ref: None,
-            entry_ref: None,
-            buckets: Vec::new(),
-            rows: [(10, [1, 2]), (11, [3, 2]), (12, [3, 4]), (13, [4, 1])]
-                .into_iter()
-                .map(
-                    |(external_id, vertices)| crate::feature::definitions::FeatureTrimEntity {
-                        external_id,
-                        mode: None,
-                        vertices,
-                        kind: crate::feature::definitions::TrimEntityKind::Line,
-                        offset: usize::try_from(external_id).expect("fixture index fits usize"),
-                    },
-                )
-                .collect(),
-            solved_external_ids: vec![10, 11, 12, 13],
-            offset: 5,
-        }),
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 1,
-    };
-    let profiles = resolved_profile_chains(
-        &definition,
-        &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
-        &BTreeSet::from([10_u32, 11_u32, 12_u32, 13_u32]),
-    );
-    assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0].len(), 4);
-    assert_eq!(
-        profiles[0][0].entity.as_str(),
-        "creo:featdefs:sketch_entity#40:10"
-    );
-    assert!(!profiles[0][0].reversed);
-    assert!(profiles[0][1].reversed);
-
-    let mut incomplete = definition.clone();
-    let table = incomplete.trim_entities.as_mut().expect("trim table");
-    table.declared_count = Some(1);
-    table
-        .buckets
-        .push(crate::feature::definitions::FeatureTrimBucket {
-            index: 0,
-            declared_entry_count: 4,
-            decoded_entry_count: Some(3),
-            offset: 5,
-        });
-    assert!(resolved_profile_chains(
-        &incomplete,
-        &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
-        &BTreeSet::from([10_u32, 11_u32, 12_u32, 13_u32]),
-    )
-    .is_empty());
-    assert_eq!(
-        trim_segment_id(
-            &incomplete,
-            &incomplete.trim_entities.as_ref().expect("trim table").rows[0],
-        ),
-        None
-    );
-
-    assert!(resolved_profile_chains(
-        &definition,
-        &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
-        &BTreeSet::from([10_u32, 11_u32, 12_u32]),
-    )
-    .is_empty());
-
-    let mut incomplete_trim_graph = definition.clone();
-    incomplete_trim_graph.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-        declared_count: 4,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: ([(10, [1, 2]), (11, [2, 3]), (12, [3, 4]), (13, [4, 1])]
-            .into_iter()
-            .map(
-                |(external_id, point_ids)| crate::feature::definitions::FeatureSegment {
-                    kind: crate::feature::definitions::FeatureSegmentKind::Line(point_ids),
-                    directions: [None; 3],
-                    center_id: None,
-                    arc_orientation: None,
-                    vertical_horizontal: None,
-                    radius_ref: None,
-                    radius2_ref: None,
-                    external_id,
-                    body: Vec::new(),
-                    offset: usize::try_from(external_id).expect("fixture index fits usize"),
-                },
-            )
-            .collect::<Vec<_>>())
-        .into_iter()
-        .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-        .collect(),
-        offset: 2,
-    });
-    incomplete_trim_graph
-        .trim_entities
-        .as_mut()
-        .expect("trim table")
-        .rows
-        .retain(|row| row.external_id != 13);
-    let profiles = resolved_profile_chains(
-        &incomplete_trim_graph,
-        &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
-        &BTreeSet::from([10_u32, 11_u32, 12_u32, 13_u32]),
-    );
-    assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0].len(), 3);
-
-    let mut arcs = definition.clone();
-    arcs.trim_entities = Some(crate::feature::definitions::FeatureTrimEntityTable {
-        declared_count: None,
-        entity_ref: None,
-        entry_ref: None,
-        buckets: Vec::new(),
-        rows: [(10, [1, 2]), (11, [2, 1])]
-            .into_iter()
-            .map(
-                |(external_id, vertices)| crate::feature::definitions::FeatureTrimEntity {
-                    external_id,
-                    mode: None,
-                    vertices,
-                    kind: crate::feature::definitions::TrimEntityKind::Arc { center_vertex: 3 },
-                    offset: usize::try_from(external_id).expect("fixture index fits usize"),
-                },
-            )
-            .collect(),
-        solved_external_ids: vec![10, 11],
-        offset: 5,
-    });
-    arcs.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-        declared_count: 2,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: ([10, 11]
-            .into_iter()
-            .map(|external_id| crate::feature::definitions::FeatureSegment {
-                kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
-                directions: [None; 3],
-                center_id: Some(3),
-                arc_orientation: Some(0),
-                vertical_horizontal: None,
-                radius_ref: None,
-                radius2_ref: None,
-                external_id,
-                body: Vec::new(),
-                offset: usize::try_from(external_id).expect("fixture index fits usize"),
-            })
-            .collect::<Vec<_>>())
-        .into_iter()
-        .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-        .collect(),
-        offset: 4,
-    });
-    let arc_profile = resolved_profile_chains(
-        &arcs,
-        &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
-        &BTreeSet::from([10, 11]),
-    );
-    assert_eq!(arc_profile.len(), 1);
-    assert!(arc_profile[0].iter().all(|entity| entity.reversed));
-
-    let mut segment_graph = definition;
-    segment_graph.trim_entities = None;
-    segment_graph.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-        declared_count: 5,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: ([
-            (10, [1, 2]),
-            (11, [3, 2]),
-            (12, [3, 4]),
-            (13, [4, 1]),
-            (20, [8, 9]),
-        ]
-        .into_iter()
-        .map(
-            |(external_id, point_ids)| crate::feature::definitions::FeatureSegment {
-                kind: crate::feature::definitions::FeatureSegmentKind::Line(point_ids),
-                directions: [None; 3],
-                center_id: None,
-                arc_orientation: None,
-                vertical_horizontal: None,
-                radius_ref: None,
-                radius2_ref: None,
-                external_id,
-                body: Vec::new(),
-                offset: usize::try_from(external_id).expect("fixture index fits usize"),
-            },
-        )
-        .collect::<Vec<_>>())
-        .into_iter()
-        .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-        .collect(),
-        offset: 4,
-    });
-    let segment_profile = resolved_profile_chains(
-        &segment_graph,
-        &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
-        &BTreeSet::from([10, 11, 12, 13, 20]),
-    );
-    assert_eq!(segment_profile.len(), 1);
-    assert_eq!(segment_profile[0].len(), 4);
-    assert!(!segment_profile[0][0].reversed);
-    assert!(segment_profile[0][1].reversed);
-}
-
-#[test]
-fn multi_incident_trim_vertex_requires_one_agreeing_pairwise_intersection() {
-    let line = |start: [f64; 2], end: [f64; 2]| {
-        SectionGeometry::line(
-            cadmpeg_ir::math::Point2::new(start[0], start[1]),
-            cadmpeg_ir::math::Point2::new(end[0], end[1]),
-        )
-        .expect("valid test fixture")
-    };
-    let concurrent = [
-        line([-1.0, 0.0], [1.0, 0.0]),
-        line([0.0, -1.0], [0.0, 1.0]),
-        line([-1.0, -1.0], [1.0, 1.0]),
-    ];
-    assert_eq!(
-        intersect_incident_section_carriers(&concurrent),
-        Some([0.0, 0.0])
-    );
-
-    let inconsistent = [
-        line([-1.0, 0.0], [1.0, 0.0]),
-        line([0.0, -1.0], [0.0, 1.0]),
-        line([-1.0, 2.0], [2.0, -1.0]),
-    ];
-    assert_eq!(intersect_incident_section_carriers(&inconsistent), None);
-}
-
-#[test]
-fn revolution_axis_uses_the_unique_complete_section_centerline() {
-    let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: Some(40),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::test_support::with_points(
-            crate::feature::definitions::FeatureVariableTable {
-                rows_end: 0,
-                declared_count: 0,
-                entity_ref: None,
-                rows: Vec::new(),
-                offset: 1,
-            },
-            vec![
-                crate::feature::definitions::FeatureSectionPoint {
-                    point_id: 1,
-                    u: Some(0.0),
-                    v: Some(-2.0),
-                },
-                crate::feature::definitions::FeatureSectionPoint {
-                    point_id: 2,
-                    u: Some(0.0),
-                    v: Some(3.0),
-                },
-            ],
-        )),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            offset: 2,
-            ..crate::test_support::segment_table(vec![
-                crate::feature::definitions::FeatureSegment {
-                    kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-                    directions: [None; 3],
-                    center_id: None,
-                    arc_orientation: None,
-                    vertical_horizontal: Some(0),
-                    radius_ref: None,
-                    radius2_ref: None,
-                    external_id: 1,
-                    body: Vec::new(),
-                    offset: 2,
-                },
-            ])
-        }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 1,
-    };
-    let transform = crate::placement::FeatureSectionTransform::new(
-        40,
-        Some(40),
-        [5.0, 7.0, 11.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        3,
-    )
-    .expect("valid section frame");
-
-    let axis = crate::decode::with_service_context(|ctx| {
-        resolved_revolution_axis(ctx, &definition, &transform)
-    })
-    .expect("test section solve")
-    .expect("axis");
-    assert_eq!(axis.origin, Point3::new(5.0, 7.0, 9.0));
-    assert_eq!(axis.direction, Vector3::new(0.0, 0.0, 1.0));
+    assert!((start_angle.get() + std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    assert!((end_angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
 }
 
 #[test]
@@ -488,482 +114,6 @@ fn full_turn_axis_reads_source_carrier_after_millimeter_admission() {
 }
 
 #[test]
-fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
-    let mut scan = crate::test_support::empty_container_scan();
-    for (id, kind) in [
-        (31, crate::surface::SurfaceKind::Cylinder),
-        (32, crate::surface::SurfaceKind::Cone),
-        (33, crate::surface::SurfaceKind::TorusOrSphere),
-    ] {
-        scan.surfaces.rows.push(surface_row(
-            id,
-            kind,
-            7,
-            usize::try_from(id).expect("fixture index fits usize"),
-        ));
-    }
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.extend([
-        model_surface(
-            31,
-            cylinder_geometry([2.0, 3.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0], 1.0),
-        ),
-        Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    Point3::new(2.0, -5.0, 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    0.0,
-                    1.0,
-                    0.5,
-                )
-                .expect("valid ConeSurface fixture"),
-            )),
-            source_object: None,
-        },
-        Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#33".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-                cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                    Point3::new(2.0, 8.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    2.0,
-                )
-                .expect("valid SphereSurface fixture"),
-            )),
-            source_object: None,
-        },
-    ]);
-    let full_turn = PositiveAngle::new(std::f64::consts::TAU).expect("valid test fixture");
-
-    assert_eq!(
-        full_turn_revolution_carrier_axis(
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            7,
-            Some(full_turn)
-        ),
-        Some(RevolutionAxis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
-                .expect("finite point fixture"),
-            direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
-                .expect("valid direction fixture"),
-        })
-    );
-    let carrier_only_definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(7),
-            owner_feature_id: Some(7),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
-    };
-    let transform = crate::placement::FeatureSectionTransform::new(
-        7,
-        Some(7),
-        [0.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        0,
-    )
-    .expect("valid section frame");
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| revolution_axis_for_transfer(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            7,
-            (&carrier_only_definition, &transform),
-            Some(full_turn),
-        ))
-        .expect("test section solve"),
-        Some(RevolutionAxis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
-                .expect("finite point fixture"),
-            direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
-                .expect("valid direction fixture"),
-        })
-    );
-    let partial = PositiveAngle::new(1.0).expect("valid test fixture");
-    assert!(full_turn_revolution_carrier_axis(
-        &scan,
-        &ir,
-        &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        7,
-        Some(partial)
-    )
-    .is_none());
-    if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) =
-        &mut ir.geometry.surfaces[1].geometry
-    {
-        let origin = cone_surface.origin();
-        let axis = cone_surface.frame().axis().as_raw();
-        let ref_direction = cone_surface.frame().reference().as_raw();
-        let radius = cone_surface.radius().get();
-        let ratio = cone_surface.ratio().get();
-        let half_angle = cone_surface.half_angle().get();
-        let mut origin = *origin;
-        origin.x = 3.0;
-        *cone_surface = cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            origin,
-            *axis,
-            *ref_direction,
-            radius,
-            ratio,
-            half_angle,
-        )
-        .expect("valid ConeSurface fixture");
-    }
-    assert!(full_turn_revolution_carrier_axis(
-        &scan,
-        &ir,
-        &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        7,
-        Some(full_turn)
-    )
-    .is_none());
-    if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) =
-        &mut ir.geometry.surfaces[1].geometry
-    {
-        let origin = cone_surface.origin();
-        let axis = cone_surface.frame().axis().as_raw();
-        let ref_direction = cone_surface.frame().reference().as_raw();
-        let radius = cone_surface.radius().get();
-        let ratio = cone_surface.ratio().get();
-        let half_angle = cone_surface.half_angle().get();
-        let mut origin = *origin;
-        origin.x = 2.0;
-        *cone_surface = cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            origin,
-            *axis,
-            *ref_direction,
-            radius,
-            ratio,
-            half_angle,
-        )
-        .expect("valid ConeSurface fixture");
-    }
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) =
-        &mut ir.geometry.surfaces[2].geometry
-    else {
-        panic!("unexpected branch");
-    };
-    let center = sphere_surface.center();
-    let axis = sphere_surface.frame().axis().as_raw();
-    let ref_direction = sphere_surface.frame().reference().as_raw();
-    let radius = sphere_surface.radius().get();
-    let mut center = *center;
-    center.z = 1.0;
-    *sphere_surface = cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-        center,
-        *axis,
-        *ref_direction,
-        radius,
-    )
-    .expect("valid SphereSurface fixture");
-    assert!(full_turn_revolution_carrier_axis(
-        &scan,
-        &ir,
-        &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        7,
-        Some(full_turn)
-    )
-    .is_none());
-}
-
-#[test]
-fn named_revolve_transfers_profile_axis() {
-    let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(822),
-            owner_feature_id: Some(822),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 4,
-            entity_ref: None,
-            rows: [(1, 1, 0.0), (2, 1, 0.0), (1, 2, 0.0), (2, 2, 10.0)]
-                .into_iter()
-                .map(|(variable_type, key, value)| {
-                    crate::feature::definitions::FeatureVariableRow {
-                        variable_type: crate::feature::definitions::VariableType::from(
-                            variable_type,
-                        ),
-                        key,
-                        value: crate::feature::definitions::ScalarLane::Value(value),
-                        value_body: Vec::new(),
-                        guess: crate::feature::definitions::ScalarLane::Value(value),
-                        guess_body: Vec::new(),
-
-                        known: Some(0),
-                        homogeneity: Some(1),
-                        uvar_id: None,
-
-                        offset: 0,
-                    }
-                })
-                .collect(),
-            offset: 0,
-        }),
-        segments: Some(crate::test_support::segment_table(vec![
-            crate::feature::definitions::FeatureSegment {
-                kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-                directions: [None; 3],
-                center_id: None,
-                arc_orientation: None,
-                vertical_horizontal: None,
-                radius_ref: None,
-                radius2_ref: None,
-                external_id: 1,
-                body: Vec::new(),
-                offset: 0,
-            },
-        ])),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: Some(crate::feature::definitions::FeatureSection3d {
-            offset: 90,
-            ..crate::test_support::blank_section()
-        }),
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 80,
-    };
-    let transform = crate::placement::FeatureSectionTransform::new(
-        822,
-        Some(822),
-        [0.0; 3],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        90,
-    )
-    .expect("valid section frame");
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features.definitions.push(definition);
-    scan.features.section_transforms.push(transform);
-    scan.features
-        .revolution_extents
-        .push(crate::feature::rows::FeatureRevolutionExtent {
-            feature_id: 822,
-            offset: 1,
-        });
-    let mut ir = CadIr::empty();
-    ir.geometry.bodies.push(Body {
-        id: BodyId::mint("creo:feature:revolution#822:body".to_string()).expect("identity grammar"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-
-    let Some(Operation::Revolve(Revolve {
-        axis,
-        solid,
-        effect: Effect::NewBody,
-        ..
-    })) = crate::decode::with_service_context(|ctx| {
-        named_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            822,
-            "Revolve",
-        )
-    })
-    .expect("a named revolve states no blank key")
-    else {
-        panic!("named revolve axis");
-    };
-    assert_eq!(solid, Some(true));
-    let axis = axis.expect("named revolve axis");
-    assert_eq!(axis.origin, Point3::new(0.0, 0.0, 0.0));
-    assert_eq!(axis.direction, Vector3::new(0.0, 1.0, 0.0));
-}
-
-#[test]
-fn named_extrude_with_evaluated_body_is_new_body() {
-    let scan = crate::test_support::empty_container_scan();
-    let mut ir = CadIr::empty();
-    ir.geometry.bodies.push(Body {
-        id: BodyId::mint("creo:feature:extrusion#822:body".to_string()).expect("identity grammar"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-
-    let Some(Operation::Extrude(Extrude { effect, solid, .. })) =
-        crate::decode::with_service_context(|ctx| {
-            named_operation(
-                ctx,
-                &scan,
-                &ir,
-                &crate::decode::source_carriers::SourceUnitCarriers::default(),
-                822,
-                "Extrude",
-            )
-        })
-        .expect("a named extrude states no blank key")
-    else {
-        panic!("named extrude definition");
-    };
-    assert_eq!(effect, Effect::NewBody);
-    assert_eq!(solid, Some(true));
-}
-
-#[test]
-fn schema_numbered_extrude_with_evaluated_body_is_new_body() {
-    let scan = crate::test_support::empty_container_scan();
-    let mut ir = CadIr::empty();
-    ir.geometry.bodies.push(Body {
-        id: BodyId::mint("creo:feature:extrusion#822:body".to_string()).expect("identity grammar"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-
-    let Operation::Extrude(Extrude { effect, solid, .. }) =
-        service_schema_operation(&scan, &ir, 822, None, "Extrude 822")
-    else {
-        panic!("schema numbered extrude definition");
-    };
-    assert_eq!(effect, Effect::NewBody);
-    assert_eq!(solid, Some(true));
-}
-
-#[test]
-fn conflicting_section_sweep_names_remain_unresolved() {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features
-        .operations
-        .push(crate::feature::operations::FeatureOperation {
-            feature_id: 822,
-            kind: crate::feature::operations::OperationKind::Extrude,
-            name: crate::feature::operations::OperationName::Stored {
-                bytes: b"Extrude id 822".to_vec(),
-                keyword: crate::feature::operations::IdKeyword::Id,
-            },
-            recipe: crate::feature::operations::RecipeResolution::Conflicting,
-            display_state_conflict: false,
-            depdb: None,
-            offset: 0,
-        });
-    scan.features
-        .reference_names
-        .push(crate::feature::operations::FeatureReferenceName {
-            feature_id: 822,
-            name_bytes: b"Revolve 822".to_vec(),
-            own_reference_id: 1,
-            reference_type: 0,
-            offset: 0,
-        });
-    let ir = CadIr::empty();
-
-    for kind in [
-        "Protrusion",
-        "Cut",
-        "Extrude",
-        "Extrude 822",
-        "Revolve",
-        "Revolve 822",
-    ] {
-        assert!(
-            crate::decode::with_service_context(|ctx| named_operation(
-                ctx,
-                &scan,
-                &ir,
-                &crate::decode::source_carriers::SourceUnitCarriers::default(),
-                822,
-                kind
-            ))
-            .expect("a conflicting name states no blank key")
-            .is_none(),
-            "conflicting section-sweep name projected: {kind}"
-        );
-    }
-    assert!(
-        crate::decode::with_service_context(|ctx| named_or_referenced_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            822,
-            "Native Feature"
-        ))
-        .expect("a native feature states no blank key")
-        .is_none()
-    );
-}
-
-#[test]
-fn conflicting_display_states_do_not_select_reference_family() {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features
-        .operations
-        .push(crate::feature::operations::FeatureOperation {
-            feature_id: 822,
-            kind: crate::feature::operations::OperationKind::Native,
-            name: crate::feature::operations::OperationName::Derived,
-            recipe: crate::feature::operations::RecipeResolution::None,
-            display_state_conflict: true,
-            depdb: None,
-            offset: 0,
-        });
-    scan.features
-        .reference_names
-        .push(crate::feature::operations::FeatureReferenceName {
-            feature_id: 822,
-            name_bytes: b"Thicken 1".to_vec(),
-            own_reference_id: 1,
-            reference_type: 0,
-            offset: 0,
-        });
-    let ir = CadIr::empty();
-
-    assert!(
-        crate::decode::with_service_context(|ctx| named_or_referenced_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            822,
-            "Native Feature"
-        ))
-        .expect("a native feature states no blank key")
-        .is_none()
-    );
-}
-
-#[test]
 fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     let spline = crate::feature::definitions::FeatureSavedSpline {
         entity_id: Some(7),
@@ -980,11 +130,9 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
         }),
         offset: 10,
     };
-    let nurbs = crate::decode::with_service_context(|ctx| {
-        saved_spline_nurbs(ctx, &spline, &mut crate::lane_refusal::LaneRefusals::new())
-    })
-    .expect("test spline allocation")
-    .expect("clamped interpolation spline");
+    let nurbs = crate::decode::with_service_context(|ctx| saved_spline_nurbs(ctx, &spline))
+        .expect("test spline allocation")
+        .expect("clamped interpolation spline");
     let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
     for (parameter, expected) in [(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)] {
         let point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(admission, &nurbs, parameter)
@@ -1002,10 +150,10 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert!(matches!(
         crate::decode::with_service_context(
             |ctx| saved_spline_sketch_geometry(
-                ctx, &spline, &mut crate::lane_refusal::LaneRefusals::new()
+                ctx, &spline
             )
         ) .expect("test spline allocation"),
-        Some(SectionGeometry::Nurbs { curve }) if curve.degree() == 3
+        Ok(SectionGeometry::Nurbs { curve }) if curve.degree() == 3
     ));
     let definition = crate::feature::definitions::FeatureDefinition {
         identity: crate::feature::definitions::DefinitionIdentity::Parsed {
@@ -1063,8 +211,7 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert_eq!(
         crate::decode::with_service_context(|ctx| materialized_saved_section_external_ids(
             ctx,
-            &definition,
-            &mut crate::lane_refusal::LaneRefusals::new()
+            &definition
         ))
         .expect("test spline allocation"),
         BTreeSet::from([42])
@@ -1073,22 +220,14 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     let mut incomplete = spline;
     incomplete.declared_point_count = Some(4);
     assert!(
-        crate::decode::with_service_context(|ctx| saved_spline_nurbs(
-            ctx,
-            &incomplete,
-            &mut crate::lane_refusal::LaneRefusals::new()
-        ))
-        .expect("test spline allocation")
-        .is_none()
+        crate::decode::with_service_context(|ctx| saved_spline_nurbs(ctx, &incomplete))
+            .expect("test spline allocation")
+            .is_err()
     );
     assert!(
-        crate::decode::with_service_context(|ctx| saved_spline_sketch_geometry(
-            ctx,
-            &incomplete,
-            &mut crate::lane_refusal::LaneRefusals::new()
-        ))
-        .expect("test spline allocation")
-        .is_none()
+        crate::decode::with_service_context(|ctx| saved_spline_sketch_geometry(ctx, &incomplete))
+            .expect("test spline allocation")
+            .is_err()
     );
 
     let mut duplicate_saved_id = definition.clone();
@@ -1103,8 +242,7 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert!(
         crate::decode::with_service_context(|ctx| materialized_saved_section_external_ids(
             ctx,
-            &duplicate_saved_id,
-            &mut crate::lane_refusal::LaneRefusals::new()
+            &duplicate_saved_id
         ))
         .expect("test spline allocation")
         .is_empty()
@@ -1136,8 +274,7 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert!(
         crate::decode::with_service_context(|ctx| materialized_saved_section_external_ids(
             ctx,
-            &ambiguous_external_id,
-            &mut crate::lane_refusal::LaneRefusals::new()
+            &ambiguous_external_id
         ))
         .expect("test spline allocation")
         .is_empty()
@@ -1153,8 +290,7 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert_eq!(
         crate::decode::with_service_context(|ctx| materialized_saved_section_external_ids(
             ctx,
-            &incomplete_segment_table,
-            &mut crate::lane_refusal::LaneRefusals::new()
+            &incomplete_segment_table
         ))
         .expect("test spline allocation"),
         BTreeSet::from([42])
@@ -1179,11 +315,9 @@ fn a_long_saved_spline_interpolates_its_points() {
         }),
         offset: 10,
     };
-    let nurbs = crate::decode::with_service_context(|ctx| {
-        saved_spline_nurbs(ctx, &spline, &mut crate::lane_refusal::LaneRefusals::new())
-    })
-    .expect("test spline allocation")
-    .expect("clamped interpolation spline");
+    let nurbs = crate::decode::with_service_context(|ctx| saved_spline_nurbs(ctx, &spline))
+        .expect("test spline allocation")
+        .expect("clamped interpolation spline");
     for parameter in [0.0, 0.5, 549.0, 1098.75, 1099.0] {
         let point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
@@ -1294,6 +428,49 @@ fn tensor_product_collocation_preserves_position_and_derivative_order() {
 }
 
 #[test]
+fn mixed_corner_derivatives_follow_the_point_grid_order() {
+    let zero = [0.0; 3];
+    let corner = |u: usize, v: usize| {
+        let mut mixed = [zero; 4];
+        mixed[u * 2 + v] = [0.0, 0.0, 9.0];
+        let grid = crate::interpolation_grid::InterpolationGrid::try_new(
+            vec![zero; 4],
+            vec![0.0, 1.0],
+            vec![0.0, 1.0],
+            vec![zero; 4],
+            vec![zero; 4],
+            mixed,
+        )
+        .expect("grid work admission")
+        .expect("complete interpolation grid");
+        crate::decode::with_service_context(|ctx| {
+            interpolation_spline_surface(
+                ctx,
+                &grid,
+                &"mixed corner fixture",
+                &mut crate::lane_refusal::LaneRefusals::new(),
+            )
+        })
+        .expect("test spline allocation")
+        .expect("bicubic surface")
+    };
+    for (u, v) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let nurbs = corner(u, v);
+        for i in 0..4 {
+            for j in 0..4 {
+                let pole = nurbs.pole(i, j).expect("bicubic pole");
+                let nonzero = (i, j) == (1 + u, 1 + v);
+                assert_eq!(
+                    pole.z.abs() > 1.0e-9,
+                    nonzero,
+                    "corner {u} {v}, pole {i} {j}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn nonplanar_saved_spline_places_as_model_curve() {
     let transform = crate::placement::FeatureSectionTransform::new(
         917,
@@ -1320,39 +497,6 @@ fn nonplanar_saved_spline_places_as_model_curve() {
 }
 
 #[test]
-fn transferred_geometry_is_read_from_geometry_and_sections() {
-    use crate::decode::section::{test_support, SectionGeometry};
-
-    let mut ir = CadIr::empty();
-    assert!(!has_transferred_geometry(&ir, &[]));
-    let section = |geometry| {
-        let id = cadmpeg_ir::design::ids::SketchEntityId::mint("creo:model:sketch_entity#917:1")
-            .expect("identity grammar");
-        test_support::section(
-            &SketchId::mint("creo:model:sketch#917").expect("identity grammar"),
-            vec![test_support::entity(&id, geometry)],
-            Vec::new(),
-        )
-    };
-    let native = section(SectionGeometry::Native {
-        native_kind: cadmpeg_core::text::NonBlankString::new("conic".to_owned()).expect("kind"),
-    });
-    assert!(!has_transferred_geometry(&ir, &[native]));
-    let point = section(
-        SectionGeometry::point(cadmpeg_ir::math::Point2::new(1.0, 2.0)).expect("section point"),
-    );
-    assert!(has_transferred_geometry(&ir, &[point]));
-
-    ir.geometry.points.push(Point::new(
-        PointId::mint("test:model:entity#point".to_string()).expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-            .expect("a finite position is a point"),
-        None,
-    ));
-    assert!(has_transferred_geometry(&ir, &[]));
-}
-
-#[test]
 fn full_revolution_uses_exact_quadratic_circle_poles() {
     let directrix = NurbsCurve::from_lanes(
         1,
@@ -1365,9 +509,9 @@ fn full_revolution_uses_exact_quadratic_circle_poles() {
     let surface = revolved_nurbs_surface(
         &directrix,
         &RevolutionAxis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("finite point fixture"),
-            direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
+            direction: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
                 .expect("valid direction fixture"),
         },
         &"revolution directrix fixture",
@@ -1399,7 +543,6 @@ fn full_revolution_uses_exact_quadratic_circle_poles() {
 }
 
 #[test]
-// These checked constructors must accept the explicit test fixtures.
 fn revolved_spline_profile_preserves_intrinsic_surface_domain_and_boundary_sense() {
     let transform = crate::placement::FeatureSectionTransform::new(
         1,
@@ -1411,8 +554,8 @@ fn revolved_spline_profile_preserves_intrinsic_surface_domain_and_boundary_sense
     )
     .expect("valid section frame");
     let axis = RevolutionAxis {
-        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-        direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+        origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        direction: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
     };
     let spline = SectionGeometry::Nurbs {
         curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
@@ -1637,22 +780,19 @@ fn coaxial_cone_torus_components_support_edges_and_vertices() {
         major_radius: 3.0,
         minor_radius: 2.0,
     });
-    let candidates = coaxial_cone_torus_circle_candidates(cone, secant_torus);
+    let candidates = carrier_intersection_components(cone, secant_torus);
     assert_eq!(candidates.len(), 2);
-    assert!(resolve_curve_candidates(
-        coaxial_cone_torus_circle_candidates(cone, secant_torus),
-        None,
-    )
-    .is_none());
+    assert!(
+        resolve_curve_candidates(carrier_intersection_components(cone, secant_torus), None,)
+            .is_none()
+    );
     let upper_parameter = f64::midpoint(1.0, 7.0_f64.sqrt());
     let upper_radius = 2.0 + upper_parameter;
-    assert!(matches!(select_unique_curve_candidate(
-            candidates,
-            [
+    assert!(matches!(resolve_curve_candidates(
+            candidates, Some([
                 [upper_radius, 0.0, upper_parameter],
                 [0.0, upper_radius, upper_parameter],
-            ],
-        ), Some((Solved(Circle(circle_curve)), "coaxial_cone_torus_circle"))
+            ])), Some((Solved(Circle(circle_curve)), "coaxial_cone_torus_circle"))
                 if {
                     let center = circle_curve.center().get();
     let radius = circle_curve.radius().get();
@@ -1679,7 +819,7 @@ fn coaxial_cone_torus_components_support_edges_and_vertices() {
         major_radius: 5.0,
         minor_radius: 3.0 / 2.0_f64.sqrt(),
     });
-    let tangent_candidates = coaxial_cone_torus_circle_candidates(cone, tangent_torus);
+    let tangent_candidates = carrier_intersection_components(cone, tangent_torus);
     assert!(
         matches!(tangent_candidates.as_slice(), [(Solved(Circle(circle_curve)), "coaxial_cone_torus_circle")]
                 if {
@@ -1697,7 +837,7 @@ fn coaxial_cone_torus_components_support_edges_and_vertices() {
                 })
     );
     assert!(resolve_curve_candidates(
-        coaxial_cone_torus_circle_candidates(cone, tangent_torus),
+        carrier_intersection_components(cone, tangent_torus),
         Some([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
     )
     .is_none());
@@ -1708,7 +848,7 @@ fn coaxial_cone_torus_components_support_edges_and_vertices() {
         major_radius: 3.0,
         minor_radius: 2.0,
     });
-    assert!(coaxial_cone_torus_circle_candidates(cone, shifted_torus).is_empty());
+    assert!(carrier_intersection_components(cone, shifted_torus).is_empty());
 }
 
 #[test]
@@ -1724,11 +864,11 @@ fn axis_containing_plane_torus_components_support_edges_and_vertices() {
         major_radius: 3.0,
         minor_radius: 1.0,
     });
-    let candidates = axis_containing_plane_torus_circle_candidates(plane, torus);
+    let candidates = carrier_intersection_components(plane, torus);
     assert_eq!(candidates.len(), 2);
     assert!(resolve_curve_candidates(candidates.clone(), None).is_none());
     assert!(
-        matches!(select_unique_curve_candidate(candidates, [[4.0, 0.0, 0.0], [3.0, 0.0, 1.0]]), Some((
+        matches!(resolve_curve_candidates(candidates, Some([[4.0, 0.0, 0.0], [3.0, 0.0, 1.0]])), Some((
                     Solved(Circle(circle_curve)),
                     "axis_containing_plane_torus_meridian_circle",
                 )) if {
@@ -1758,7 +898,7 @@ fn axis_containing_plane_torus_components_support_edges_and_vertices() {
         origin: [0.0, 0.5, 0.0],
         normal: [0.0, 1.0, 0.0],
     });
-    assert!(axis_containing_plane_torus_circle_candidates(offset_plane, torus).is_empty());
+    assert!(carrier_intersection_components(offset_plane, torus).is_empty());
 }
 
 mod nurbs_boundaries;

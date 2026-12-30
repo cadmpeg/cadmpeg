@@ -19,21 +19,18 @@ use cadmpeg_ir::design::ops::assembly::{
     mirrored_placement, MirrorComponents, MirrorOrientation, MirrorResult, MirrorReversal,
 };
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, Selection,
-    StepRef,
-};
+use cadmpeg_ir::design::selection::{Anchor, Picked, Selection};
 use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use super::METRES_TO_MILLIMETRES;
+use crate::framed_string::text_range;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
+use crate::stored::millimetres;
 
-/// The `KeyWords` feature type of a component mirror.
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
 
 const FEATURE_CLASS: &str = "moMirrorCompFeat_c";
@@ -42,36 +39,20 @@ const DATA_CLASS: &str = "moMirrorCompFeatData_c";
 const WORD_ARRAY_CLASS: &str = "su_CDWordArray";
 const PATTERN_COMPONENT_CLASS: &str = "moReferencePattern_c";
 const PATTERN_ITEM_CLASS: &str = "moLPatternItemId_c";
-/// The tag that opens a class declaration. A u16 class schema, the u16 name
-/// length, and the name follow it.
-const DECLARATION: [u8; 2] = [0xff, 0xff];
-/// The opening of a Unicode `CString`.
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
-/// Largest admitted error of a stored unit vector or orthonormal frame.
 const EPS_PLANE_FRAME: f64 = 1e-9;
-/// Largest admitted distance in metres of the frame origin from the plane.
 const EPS_PLANE_OFFSET_METRES: f64 = 1e-9;
-/// Largest admitted distance between a stored axis of a result placement and
-/// the derived one, as a fraction of its length.
 const EPS_RESULT_ROTATION: f64 = 1e-9;
-/// Largest admitted distance in millimetres of a stored result translation
-/// from the derived one.
 const EPS_RESULT_TRANSLATION: f64 = 1e-6;
 
-/// A component instance that the root model places.
 #[derive(Debug, Clone)]
 pub(super) struct RootInstance {
-    /// `swReference/@swID`.
     pub(super) component: Option<u32>,
-    /// `swReference/@swTransformStamp`.
     pub(super) stamp: Option<u32>,
     pub(super) occurrence: OccurrenceId,
-    /// `swReference/@swModelRef`.
     pub(super) model: String,
     pub(super) transform: Transform,
 }
 
-/// A mirror feature that `KeyWords` lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ListedMirror {
     pub(super) id: u32,
@@ -79,79 +60,53 @@ pub(super) struct ListedMirror {
     pub(super) suppressed: bool,
 }
 
-/// The mirror feature record of a `ResolvedFeatures` stream.
 #[derive(Debug, Clone, PartialEq)]
 struct Record {
     feature: u32,
     plane: Option<PlaneValue>,
-    code: u16,
+    code: u32,
     seed_stamps: Vec<u32>,
 }
 
-/// Why a mirror has no operands.
 enum Untyped {
-    /// Its seed or its result does not join to a placed component.
     Unjoined(&'static str),
-    /// Both join, and another operand does not read.
     Unread(&'static str),
 }
 
-/// A mirror feature, and why it has no operands, where it has none.
 #[derive(Debug)]
 pub(super) struct ProjectedMirror {
     pub(super) feature: Feature,
     pub(super) untyped: Option<&'static str>,
 }
 
-/// The streams of the active configuration, where the document holds one
-/// reading of each.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Streams<'a> {
     pub(super) resolved_features: Option<&'a [u8]>,
     pub(super) configuration: Option<&'a [u8]>,
 }
 
-/// The offsets of the first declaration of `class` at or after `from`: its
-/// start and the end of its name.
 fn declaration(bytes: &[u8], class: &str, from: usize) -> Option<(usize, usize)> {
-    let mut name = u16::try_from(class.len()).ok()?.to_le_bytes().to_vec();
-    name.extend_from_slice(class.as_bytes());
-    // The tag and the schema before the name length.
-    let head = DECLARATION.len() + 2;
-    bytes
-        .get(from..)?
-        .windows(head + name.len())
-        .position(|window| window.starts_with(&DECLARATION) && window[head..] == name)
-        .map(|at| (from + at, from + at + head + name.len()))
-}
-
-/// The encoded form of a `CString` shorter than 255 code units.
-fn encoded_string(units: &[u16]) -> Option<Vec<u8>> {
-    let count = u8::try_from(units.len())
-        .ok()
-        .filter(|count| *count < u8::MAX)?;
-    let mut encoded = STRING_MARKER.to_vec();
-    encoded.push(count);
-    encoded.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
-    Some(encoded)
+    crate::declaration::declarations(bytes.get(from..)?)
+        .find(|declaration| declaration.name == class)
+        .map(|declaration| (from + declaration.offset, from + declaration.body()))
 }
 
 /// The name units and object identifier of the named object whose class
 /// declaration ends at `at`: a name tag, the name, a zero u32, a flag u32,
 /// and the identifier. The third value is the end of the identifier.
 fn named_object(bytes: &[u8], at: usize) -> Option<(Vec<u16>, u32, usize)> {
-    let marker = at.checked_add(2)?;
-    if bytes.get(marker..marker.checked_add(3)?)? != STRING_MARKER {
+    let text = text_range(bytes, at.checked_add(2)?)?;
+    let after = text.end;
+    let raw = bytes.get(text)?;
+    if raw.len() % 2 != 0 {
         return None;
     }
-    let count = usize::from(*bytes.get(marker + 3)?);
-    if count == usize::from(u8::MAX) {
+    let units: Vec<u16> = (0..raw.len() / 2)
+        .map(|index| View::u16_le_at(raw, index * 2))
+        .collect::<Option<_>>()?;
+    if char::decode_utf16(units.iter().copied()).any(|unit| unit.is_err()) {
         return None;
     }
-    let units = (0..count)
-        .map(|index| View::u16_le_at(bytes, marker + 4 + 2 * index))
-        .collect::<Option<Vec<_>>>()?;
-    let after = marker + 4 + 2 * count;
     if View::u32_le_at(bytes, after)? != 0 {
         return None;
     }
@@ -178,7 +133,6 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
         return None;
     }
     let flag = *bytes.get(at.checked_add(stored_plane::FLAG)?)?;
-    // With the flag clear, the translation takes the place of the rotation.
     let frame = at + stored_plane::ROTATION;
     let (columns, translation, scale) = match flag {
         0 => (
@@ -204,15 +158,8 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
     if View::f64_le_at(bytes, scale)?.to_bits() != 1.0_f64.to_bits() {
         return None;
     }
-    let orthonormal = (0..3).all(|i| {
-        (0..3).all(|j| {
-            near(
-                dot(columns[i], columns[j]),
-                if i == j { 1.0 } else { 0.0 },
-                EPS_PLANE_FRAME,
-            )
-        })
-    });
+    let orthonormal =
+        Transform::from_columns(columns.map(Vector3::from))?.rigid_deviation() <= EPS_PLANE_FRAME;
     let offset = [0, 1, 2].map(|i| point[i] - translation[i]);
     if !orthonormal
         || !near(dot(columns[2], normal).abs(), 1.0, EPS_PLANE_FRAME)
@@ -221,22 +168,17 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
         return None;
     }
     let unit = |v: [f64; 3]| UnitVector3::normalized(Vector3::new(v[0], v[1], v[2]));
-    let [x, y, z] = point.map(|value| value * METRES_TO_MILLIMETRES);
     Some(PlaneValue {
-        origin: FinitePoint3::new(Point3::new(x, y, z))?,
+        origin: millimetres(point)?,
         normal: unit(normal)?,
         x_axis: unit(columns[0])?,
     })
 }
 
-/// The only plane in `bytes`, or `None` where none or several read.
 fn only_plane(bytes: &[u8]) -> Option<PlaneValue> {
-    let mut planes = (0..bytes.len()).filter_map(|at| plane_at(bytes, at));
-    let plane = planes.next()?;
-    planes.next().is_none().then_some(plane)
+    sole((0..bytes.len()).filter_map(|at| plane_at(bytes, at)))
 }
 
-/// The mirror feature record that declares its classes.
 fn record(bytes: &[u8]) -> Option<Record> {
     let (_, feature_class) = declaration(bytes, FEATURE_CLASS, 0)?;
     let (_, feature, header) = named_object(bytes, feature_class)?;
@@ -244,8 +186,7 @@ fn record(bytes: &[u8]) -> Option<Record> {
     let plane = declaration(bytes, PLANE_CLASS, header)
         .filter(|(start, _)| *start < data)
         .and_then(|(_, end)| only_plane(bytes.get(end..data)?));
-    // A word of unestablished meaning precedes the orientation code.
-    let code = View::u16_le_at(bytes, data_class.checked_add(2)?)?;
+    let code = View::u32_le_at(bytes, data_class.checked_add(2)?)?;
     let (_, words) = declaration(bytes, WORD_ARRAY_CLASS, data_class)?;
     let count = usize::from(View::u16_le_at(bytes, words)?);
     let seed_stamps = (0..count)
@@ -259,10 +200,6 @@ fn record(bytes: &[u8]) -> Option<Record> {
     })
 }
 
-/// The first pattern component of a `Config-N` stream that declares its
-/// classes: the identifier of the feature that made it and its component
-/// identifier. The item record after the component names the feature, and the
-/// component's instance name before it names the same feature.
 fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
     let (_, class) = declaration(bytes, PATTERN_COMPONENT_CLASS, 0)?;
     let (name, component, header) = named_object(bytes, class)?;
@@ -272,7 +209,7 @@ fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
         return None;
     }
     let feature = View::u32_le_at(bytes, link + 8)?;
-    let mut instance = encoded_string(&name)?;
+    let mut instance = crate::framed_string::encode_units(&name)?;
     let at = instance.len();
     instance.extend_from_slice(&feature.to_le_bytes());
     let named = bytes
@@ -282,7 +219,7 @@ fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
     named.then_some((feature, component))
 }
 
-fn reversal_of(code: u16) -> Option<MirrorReversal> {
+fn reversal_of(code: u32) -> Option<MirrorReversal> {
     match code {
         0 => Some(MirrorReversal::Z),
         1 => Some(MirrorReversal::X),
@@ -292,8 +229,6 @@ fn reversal_of(code: u16) -> Option<MirrorReversal> {
     }
 }
 
-/// Whether `result` is the copy of `seed` that `orientation` states across
-/// `plane`.
 fn is_mirror_copy(
     plane: &PlaneValue,
     orientation: &MirrorOrientation,
@@ -305,9 +240,6 @@ fn is_mirror_copy(
     })
 }
 
-/// The operands of the mirror `listed`, or why they are not stated. A result
-/// of another component model is an opposite-hand result, which has no
-/// orientation.
 fn operands(
     listed: &ListedMirror,
     record: Option<&Record>,
@@ -356,35 +288,19 @@ fn operands(
     } else {
         None
     };
-    let pick = Picked {
-        target: PickTarget::Component,
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(seed.occurrence.clone()),
-            configuration: None,
-        }]))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
+    let picked = Picked::component(std::iter::once(seed.occurrence.clone()).collect());
     Ok(MirrorComponents {
-        seeds: Selection {
-            at: Anchor::Current,
-            picks: Picks::Named(Members::new(vec![pick]).map_err(Untyped::Unread)?),
-            native: None,
-        },
-        plane: Construction::new(Vec::new(), Some(plane)),
         results: vec![MirrorResult {
-            occurrence: result.occurrence.clone(),
             orientation,
+            ..MirrorResult::new(result.occurrence.clone())
         }],
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..MirrorComponents::new(
+            Selection::one(Anchor::Current, picked),
+            Construction::new(Vec::new(), Some(plane)),
+        )
     })
 }
 
-/// The design feature of each listed mirror, in the order of `listed`.
 pub(super) fn project(
     listed: &[ListedMirror],
     streams: Streams<'_>,
@@ -405,6 +321,7 @@ pub(super) fn project(
                     FeatureOperation::Native {
                         kind: CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), KEYWORD_TYPE)?,
                         marker: None,
+                        geometry: None,
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
                     },
@@ -415,7 +332,6 @@ pub(super) fn project(
                     Some(why),
                 ),
             };
-            // A copy does not state the centre of its reversal.
             let unstated = matches!(
                 &operation,
                 FeatureOperation::MirrorComponents(mirror)
@@ -425,19 +341,9 @@ pub(super) fn project(
             Some(ProjectedMirror {
                 feature: Feature {
                     unstated,
-                    id,
                     name: (!mirror.name.is_empty()).then(|| mirror.name.clone()),
                     suppressed: Some(Dimension::Literal(mirror.suppressed)),
-                    definition: FeatureDefinition {
-                        operation,
-                        assembly: None,
-                        refine: None,
-                        fuzzy_tolerance: None,
-                    },
-                    placement: None,
-                    component: None,
-                    driven_by: None,
-                    native_ref: None,
+                    ..Feature::new(id, FeatureDefinition::new(operation))
                 },
                 untyped,
             })

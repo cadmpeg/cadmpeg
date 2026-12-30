@@ -288,8 +288,9 @@ witness = "code:crates/cadmpeg-codec-iges/src/dialect.rs"
 #
 #   FILE_SCHEMA identifier -- the identity axis used below. It is what the
 #     encoder's write targets name (`StepSchema::file_schema`,
-#     crates/cadmpeg-codec-step/src/options.rs:81-90). The registry pins
-#     `step:ap242-e3`. Decode never branches on it: it is read after
+#     crates/cadmpeg-codec-step/src/dialect.rs). The registry pins
+#     `step:ap242-e3` as the newest writable target and `step:ap242-e4` as a
+#     read-only row. Decode never branches on it: it is read after
 #     the parse, for reporting (reader/mod.rs:1076-1101) and for DATA-section
 #     name matching (parse.rs:790-797).
 #
@@ -310,9 +311,9 @@ witness = "code:crates/cadmpeg-codec-iges/src/dialect.rs"
 # dialect". Code disagrees in one direction: it is not a read *dispatch* axis,
 # but the encoder's targets name dialect ids, so the schema rows must exist.
 # The RFC's `part21-clear-text` / `zip-packaged` /
-# `part28-xml` triple is not a partition: ZIP packaging is a container fact
-# whose `ISO-10303.p21` root still carries a FILE_SCHEMA and classifies into a
-# schema row (archive.rs:11, codec.rs:224-226), so it is not an identity row.
+# `part28-xml` triple is not a partition: ZIP or GZIP packaging is a container
+# fact whose root exchange still carries a FILE_SCHEMA and classifies into a
+# schema row (`archive::open`), so it is not an identity row.
 [format.step]
 complete = false
 aliases = ["stp"]
@@ -399,8 +400,8 @@ discriminants = { file_schema_identifier = "AP242_MANAGED_MODEL_BASED_3D_ENGINEE
 witness = "corpus:crates/cadmpeg-codec-step/tests/fixtures/ap242_minimal.p21"
 
 [[dialect]]
-# `StepSchema::Ap242Edition3` (options.rs:88); arcs [1,0,10303,442,4,1,4]
-# (options.rs:100). No fixture carries these arcs.
+# `StepSchema::Ap242Edition3` (dialect.rs); arcs [1,0,10303,442,4,1,4].
+# Fixture verified: ap242_e3_solid.p21 line 5 carries these arcs.
 # ap242_ed3_sections.p21 is a genuine Part-21 edition-3 file (implementation
 # level "4;2") but declares the bare name 'AP242', so `ap242_edition` returns
 # None and it reports "edition unspecified" (codec.rs:202-204). That file
@@ -408,7 +409,19 @@ witness = "corpus:crates/cadmpeg-codec-step/tests/fixtures/ap242_minimal.p21"
 id = "step:ap242-e3"
 title = "STEP AP242 edition 3"
 discriminants = { file_schema_identifier = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF", long_form_arcs = "1 0 10303 442 4 1 4" }
-witness = "code:crates/cadmpeg-codec-step/src/options.rs:100"
+witness = "corpus:crates/cadmpeg-codec-step/tests/fixtures/ap242_e3_solid.p21"
+
+[[dialect]]
+# `Part21Dialect::Ap242Edition4` (dialect.rs); arcs [1,0,10303,442,7,1,4].
+# Read-only identity row: no `StepSchema` write target exists yet. Entities
+# introduced in Edition 4 (tessellated B-rep shells, hybrid B-rep
+# representations, UUID attributes, and new PMI entities) are not yet decoded
+# and remain named opaque records.
+id = "step:ap242-e4"
+title = "STEP AP242 edition 4"
+discriminants = { file_schema_identifier = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF", long_form_arcs = "1 0 10303 442 7 1 4" }
+seam = "read-only row; Edition 4-specific entities are not yet decoded and remain named opaque records"
+witness = "spec:ISO/TS 10303-442 ed-7"
 
 [[dialect]]
 # `is_part28_xml` (codec.rs:416-437), namespaces at codec.rs:441-444.
@@ -420,7 +433,7 @@ witness = "code:crates/cadmpeg-codec-step/src/options.rs:100"
 # mis-decode it. Structurally identified, semantic decode refused. The refusal
 # returns before any exchange structure or report exists. The error carries
 # this row's `DialectMatch` with `Admission::Refused`;
-# `AlternateEncoding` (dialect.rs) is where the three
+# `AlternateEncoding` (dialect.rs) is where the four
 # rows and their refusal messages are named.
 id = "step:part28-xml"
 title = "ISO 10303-28 edition 2 XML encoding"
@@ -429,12 +442,20 @@ seam = "an XML encoding of the same schemas; no Part-21 exchange structure at al
 witness = "code:crates/cadmpeg-codec-step/src/codec.rs:441"
 
 [[dialect]]
-# `is_ap242_bo_model_xml` (codec.rs), namespaces at codec.rs:605-608.
-# Refused by `refuse_alternate_encoding` (dialect.rs).
+# `is_ap242_bo_model_xml` (codec.rs), namespaces at codec.rs:698-701.
+# Decoded read-only by `src/stpx/`.
 id = "step:ap242-bo-model-xml"
 title = "AP242 Business Object Model XML sidecar"
 discriminants = { xml_root_namespace = "http://standards.iso.org/iso/ts/10303/-3001/-ed-1/tech/xml-schema/bo_model | .../-ed-2/..." }
 witness = "code:crates/cadmpeg-codec-step/src/codec.rs:605"
+
+[[dialect]]
+# `is_ap242_domain_model_xml` (codec.rs), namespaces at
+# `DOMAIN_MODEL_NAMESPACES`. Decoded read-only by `src/stpx/`.
+id = "step:ap242-domain-model-xml"
+title = "AP242 Domain Model XML encoding"
+discriminants = { xml_root_namespace = "http://standards.iso.org/iso/ts/10303/-4442/-ed-1/tech/xml-schema/domain_model | http://.../-4442/ed-3/... | https://.../-4442/ed-4/... | https://.../-4442/ed-5/..." }
+witness = "code:crates/cadmpeg-codec-step/src/codec.rs:705"
 
 [[dialect]]
 # HDF5 signature at offset 0 or at doubling offsets from 512
@@ -745,7 +766,7 @@ witness = "code:crates/cadmpeg-codec-freecad/src/lib.rs:1115"
 # published document.
 [format.sldprt]
 complete = false
-aliases = ["sldasm"]
+aliases = ["sldasm", "slddrw"]
 
 [[dialect]]
 # `SldprtDialect::from_declaration` owns the identity boundary and
@@ -809,7 +830,7 @@ witness = "code:crates/cadmpeg-codec-sldprt/src/dialect.rs"
 # `complete = false`: the CATIA V5 storage-family space is not published.
 [format.catia]
 complete = false
-aliases = ["catpart"]
+aliases = ["catpart", "catproduct", "catdrawing"]
 
 [[dialect]]
 # `Variant::StandardNested` (variant.rs:16), selected when
@@ -923,7 +944,7 @@ complete = false
 # `looks_like_nx` (crates/cadmpeg-codec-nx/src/container.rs:912-915), hard
 # check at container.rs:952-956. Two further structural markers are required:
 # ASCII `HEADER` at offset 25 (layout.rs:83-86) and ASCII `FOOTER` at the
-# 48-bit footer offset (container.rs:975-982).
+# 64-bit footer offset (container.rs).
 # Fixture verified: nx_topology_part.prt is `SPLMSSTR` at byte 0, version tag
 # 0x06 at byte 8, footer offset 340, `HEADER` at 25, `FOOTER` at 340. Its one
 # entry is `/Root/UG_PART/UG_PART` with a zlib payload, so no `SCH_` or `NX `
@@ -1131,7 +1152,7 @@ witness = "code:crates/cadmpeg-codec-f3d/src/manifest.rs"
 # goldens are code-built. Both rows rest on code.
 [format.inventor]
 complete = false
-aliases = ["iam", "ipt"]
+aliases = ["iam", "idw", "ipn", "ipt"]
 
 [[dialect]]
 id = "inventor:cfb3-rse31-meta8"
@@ -1139,6 +1160,20 @@ title = "Inventor CFB document, RSe database schema 31, Meta Stream version 8"
 discriminants = { cfb_storage = "RSeStorage", corroboration = "RSeStorage/RSeSegInfo or RSeStorage/V<digits>/RSeDb", rse_db_schema = "31", meta_stream_marker = "RSe Meta Stream Version 8", meta_stream_version = "8" }
 seam = "schema 31 selects the supported registry grammar; the Meta Stream marker and version select the segment metadata layout"
 witness = "code:crates/cadmpeg-codec-inventor/src/dialect.rs:230"
+
+[[dialect]]
+id = "inventor:idw"
+title = "Inventor drawing document (.idw)"
+discriminants = { cfb_storage = "RSeStorage or drawing root CLSID", document_kind = "drawing", markers = "DlDocDcSegmentType / DlSheet* segments, drawing root CLSID {BBF9FDF1-52DC-11D0-8C04-0800090BE8EC}, Design Tracking Document Subtype/Type, or DLDoc/Drawing streams" }
+seam = "2D drawing document envelope; container, RSe segment inventory, OLE properties, and external model references are extracted while 2D views, sheets, dimensions, and annotations stay native or unmodeled"
+witness = "code:crates/cadmpeg-codec-inventor/src/dialect.rs"
+
+[[dialect]]
+id = "inventor:ipn"
+title = "Inventor presentation document (.ipn)"
+discriminants = { cfb_storage = "RSeStorage or presentation root CLSID", document_kind = "presentation", markers = "presentation RSe segments (Dx*/Ipn*/Presentation*), presentation root CLSID {76283A80-50DD-11D3-A7E3-00C04F79D7BC}, Design Tracking Document Subtype/Type, or Presentation/IPN streams" }
+seam = "exploded-view presentation envelope; container, RSe segment inventory, OLE properties, and external model references are extracted while exploded-view tweaks, trails, camera paths, and storyboard timelines remain unmodeled"
+witness = "code:crates/cadmpeg-codec-inventor/src/dialect.rs"
 
 [[dialect]]
 # Mandatory `unknown` row (B4). Disposition: admitted and degraded, never
@@ -1228,9 +1263,14 @@ witness = "code:crates/cadmpeg-codec-sat/src/detect.rs:43"
 # An `.AD_ASM` is the same kind of compound file with the streams `CONSTITUENTS`,
 # `GLOBAL_PARAMETER_DATA_CACHE`, `LIGHT_CONFIGURATION_DATA`, `PROP_DATA`,
 # `STEP_DATA`, and `VERSION`, and no `SAB_DATA`. It selects `alibre:cfb-assembly`.
+#
+# An `.AD_DRW` is a compound file without `SAB_DATA` that carries Alibre drawing
+# workspace evidence (a dedicated Alibre drawing stream such as `DRAWING_DATA`,
+# a `VERSION` stream with kind `3`, `PROP_DATA` with `subType = 3`, or
+# `STEP_DATA` drawing workspace entities). It selects `alibre:ad-drw`.
 [format.alibre]
 complete = false
-aliases = ["adprt"]
+aliases = ["adprt", "addrw"]
 
 [[dialect]]
 id = "alibre:cfb-acis-binary"
@@ -1245,6 +1285,13 @@ title = "Alibre Design assembly, compound file with a STEP_DATA feature model an
 discriminants = { cfb_streams = "CONSTITUENTS and STEP_DATA without SAB_DATA" }
 seam = "the host row is Admitted when the compound file holds CONSTITUENTS and STEP_DATA and no SAB_DATA. There is no kernel layer: an assembly holds no ACIS body, and its parts are read from their own files"
 witness = "corpus:corpus/alibre/asm_two.AD_ASM"
+
+[[dialect]]
+id = "alibre:ad-drw"
+title = "Alibre Design drawing, compound file without an ACIS body stream"
+discriminants = { cfb_streams = "Alibre drawing stream or STEP_DATA/PROP_DATA/VERSION drawing workspace markers without SAB_DATA" }
+seam = "the host row is Admitted when the compound file carries Alibre drawing workspace evidence and no SAB_DATA stream. There is no kernel layer: a drawing holds 2D sheets, views, dimensions, and annotations rather than a 3D ACIS body, and referenced 3D parts or assemblies remain external documents"
+witness = "spec:docs/formats/alibre.md section 6"
 
 [[dialect]]
 # Mandatory `unknown` row (B4). A `SAB_DATA` stream whose leading bytes are not
@@ -1315,19 +1362,19 @@ id = "pvz:unknown"
 unknown_kind = "recovered-residual"
 title = "Creo View package with an unrecognized structure-member signature"
 discriminants = { pvs_signature = "any other leading ten bytes", pvs_xml_version = "absent or any other value" }
-witness = "code:crates/cadmpeg-codec-pvz/src/dialect.rs:66"
+witness = "code:crates/cadmpeg-codec-pvz/src/dialect.rs:49"
 
 # --------------------------------------------------------------------------
-# eDrawings .eprt and .easm packages
+# eDrawings .eprt, .easm, and .edrw packages
 # --------------------------------------------------------------------------
-# An eDrawings part (`.eprt`) or assembly (`.easm`) is a ZIP package. Its
-# `eModel` member opens with the ASCII comment line `;; HSF V<major>.<minor> `
-# and holds a HOOPS Stream Format model (docs/formats/edrawings.md section 2).
-# The discriminant is the stream version the comment line declares
-# (`stream::parse`, crates/cadmpeg-codec-edrawings/src/stream.rs). Only the
-# versions 19.10 (streams re-saved by the eDrawings viewer), 18.00, and 19.00
-# (streams written directly by SolidWorks) were observed; the writer and the declared
-# version are confounded. `dialect::classify`
+# An eDrawings part (`.eprt`), assembly (`.easm`), or drawing (`.edrw`) is a
+# ZIP package (optionally preceded by a 92-byte archive prefix), or a bare HSF
+# model stream. Its `eModel` member opens with the ASCII comment line
+# `;; HSF V<major>.<minor> ` and holds a HOOPS Stream Format model
+# (docs/formats/edrawings.md section 2). The discriminant is the stream version
+# the comment line declares (`stream::parse`,
+# crates/cadmpeg-codec-edrawings/src/stream.rs). Only the versions 18.00,
+# 19.00, 19.10, and 20.90 are admitted; `dialect::classify`
 # (crates/cadmpeg-codec-edrawings/src/dialect.rs) is the codec's single
 # construction path for a `DialectMatch`.
 #
@@ -1351,6 +1398,12 @@ witness = "spec:docs/formats/edrawings.md section 2"
 id = "edrawings:hsf-19-00"
 title = "eDrawings package, HSF V19.00 model stream written directly by SolidWorks"
 discriminants = { hsf_version = "19.00" }
+witness = "spec:docs/formats/edrawings.md section 2"
+
+[[dialect]]
+id = "edrawings:hsf-20-90"
+title = "eDrawings package, HSF V20.90 model stream"
+discriminants = { hsf_version = "20.90" }
 witness = "spec:docs/formats/edrawings.md section 2"
 
 [[dialect]]
@@ -1509,14 +1562,14 @@ witness = "spec:docs/formats/usd.md section 1"
 
 [[dialect]]
 # Mandatory `unknown` row (B4). A text layer whose header names no declared
-# version is read on the residual path with the USDA 1.3 grammar, and decode
-# charges `usd/source.dialect-unverified`. A `PXR-USDC` header with an
+# version is read unverified with the USDA 1.3 grammar, and decode charges
+# `usd/source.dialect-unverified`. A `PXR-USDC` header with an
 # undeclared version is classified here and refused.
 id = "usd:unknown"
 unknown_kind = "recovered-residual"
 title = "OpenUSD layer with an undeclared header version"
 discriminants = { header = "#usda or #sdf with any other version", version = "any other PXR-USDC version" }
-witness = "code:crates/cadmpeg-codec-usd/src/dialect.rs:87"
+witness = "code:crates/cadmpeg-codec-usd/src/dialect.rs:72"
 
 # --------------------------------------------------------------------------
 # SolidCraft designs (.sc, .solidcraft)
@@ -1608,16 +1661,16 @@ discriminants = { encoding = "zip", container_format = "solidcraft-container/1",
 witness = "spec:docs/formats/solidcraft.md section 2"
 
 [[dialect]]
-# Mandatory `unknown` row (B4). A file with any other container marker, a
-# design format past 87, a nonempty `format_pending`, or no readable design
-# document is admitted on the residual path: decode charges
-# `solidcraft/source.dialect-unverified` and reads the document with the
-# format 87 grammar.
+# Mandatory `unknown` row (B4). A design format past 87 is read unverified
+# with the format 87 grammar, and a design with an unknown `format_pending`
+# change with the grammar of its format. A file with any other container
+# marker, or without a readable design document, is admitted on the residual
+# path. Decode charges `solidcraft/source.dialect-unverified` for each.
 id = "solidcraft:unknown"
 unknown_kind = "recovered-residual"
 title = "SolidCraft design with an undeclared container marker or design format"
 discriminants = { container_format = "any other marker", document_format = "past 87 or not a design tag", format_pending = "nonempty" }
-witness = "code:crates/cadmpeg-codec-solidcraft/src/dialect.rs:72"
+witness = "code:crates/cadmpeg-codec-solidcraft/src/dialect.rs:157"
 
 # --------------------------------------------------------------------------
 # ACIS / ASM kernel namespace (embedded layer)
@@ -1745,7 +1798,7 @@ witness = "code:crates/cadmpeg-asm/src/dialect.rs"
 # its carrier: SLDPRT uses the 64-byte region after its u16-length description;
 # NX uses the first 512 inflated bytes. No complete token value causes refusal.
 #
-# A standalone transmit file (.x_b/.x_t) is the `xt` format below; its binary
+# A standalone transmit file (.x_b/.x_t/.xmt_bin/.xmt_txt) is the `xt` format below; its binary
 # stream classifies against these rows as an extra layer.
 #
 # The schema token selects one shared identity row. Admission remains a host
@@ -1832,7 +1885,7 @@ witness = "code:crates/cadmpeg-codec-solidedge/src/container.rs"
 
 [format.ironcad]
 complete = false
-aliases = ["ics"]
+aliases = ["ics", "icd"]
 
 [[dialect]]
 id = "ironcad:cfb"
@@ -1841,12 +1894,18 @@ discriminants = { container = "CFB", directory = "Brep Data, Shape Data, and Doc
 witness = "code:crates/cadmpeg-codec-ironcad/src/container.rs"
 
 [[dialect]]
+id = "ironcad:icd"
+title = "IronCAD 2D drawing compound directory"
+discriminants = { container = "CFB", directory = "IronCAD drawing root class or ICDrawing/DrawingDocument markers without the scene B-rep/shape identity" }
+witness = "code:crates/cadmpeg-codec-ironcad/src/container.rs"
+
+[[dialect]]
 # Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
 # decode or inspect returns `CodecError::WrongFormat` for every input outside
-# `ironcad:cfb`.
+# `ironcad:cfb` and `ironcad:icd`.
 id = "ironcad:unknown"
 unknown_kind = "detect-unreachable"
-title = "Input outside the IronCAD scene identity"
+title = "Input outside the IronCAD scene or drawing identity"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-ironcad/src/container.rs"
 
@@ -1866,7 +1925,7 @@ title = "Onshape bundle with another schema"
 discriminants = { schema = "other" }
 witness = "code:crates/cadmpeg-codec-onshape/src/dialect.rs"
 # --------------------------------------------------------------------------
-# Standalone Parasolid transmit files (.x_b/.x_t)
+# Standalone Parasolid transmit files (.x_b/.x_t/.xmt_bin/.xmt_txt)
 # --------------------------------------------------------------------------
 # A transmit file opens with two fixed banner lines and a `**PART<n>;`
 # preamble that ends at a `**END_OF_HEADER` line (`parasolid.md` §3.1). The
@@ -1903,3 +1962,1562 @@ unknown_kind = "refused-residual"
 title = "Transmit file with an undeclared stream form"
 discriminants = { preamble_format = "none, and no PS stream signature" }
 witness = "spec:docs/formats/parasolid.md §3.1"
+
+# --------------------------------------------------------------------------
+# Shapr3D (.shapr)
+# --------------------------------------------------------------------------
+# A Shapr3D archive is a ZIP container whose `workspace` member is a SQLite 3
+# database, optionally paired with a `.metadata` JSON sidecar.
+[format.shapr3d]
+complete = false
+aliases = ["shapr"]
+
+[[dialect]]
+id = "shapr3d:workspace"
+title = "Shapr3D SQLite workspace archive"
+discriminants = { container = "ZIP", member = "workspace (SQLite format 3)" }
+witness = "spec:docs/formats/shapr3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `shapr3d:workspace`.
+id = "shapr3d:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Shapr3D workspace archive identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-shapr3d/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Vectorworks (.vwx)
+# --------------------------------------------------------------------------
+# A Vectorworks binary document opens with a 148-byte big-endian outer header
+# carrying the `VectorWorks\0` marker at offset 0x3a, followed by a
+# length-prefixed document header record and either an uncompressed or
+# Snappy-framed body stream of 64-bit length-prefixed records.
+[format.vwx]
+complete = false
+aliases = ["vectorworks"]
+
+[[dialect]]
+id = "vwx:document"
+title = "Vectorworks binary document"
+discriminants = { header = "0x94-byte big-endian outer header with VectorWorks marker", compression = "uncompressed (0) or Snappy-framed blocks (1)" }
+witness = "spec:docs/formats/vwx.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `vwx:document`.
+id = "vwx:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Vectorworks binary document identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-vwx/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Dassault Systemes 3DXML / 3DEXPERIENCE (.3dxml, .3dxc)
+# --------------------------------------------------------------------------
+# A 3DXML or 3DEXPERIENCE exchange file is one of:
+# - a standard visualization 3DXML ZIP archive (`3dxml:archive`) carrying
+#   `Manifest.xml` and `<Model_3dxml>` visualization data;
+# - an authored v4.x/v5.x 3DXML package or document (`3dxml:authored`) carrying
+#   `WithAuthoringData=true`, `<Authoring>` sections, V6/3DEXPERIENCE PLM
+#   authored structure (`VPMReference`, `CAT3DRepReference`, `CATPart`,
+#   `CATShape`), or embedded CATIA authoring streams;
+# - a CATIA V6 / 3DEXPERIENCE `.3dxc` ZIP exchange package (`3dxml:3dxc`)
+#   carrying `.3dxc` manifest/descriptor metadata, VPM/CAT3DRep product
+#   structure, and embedded representation payloads;
+# - or a standalone UTF-8 `<Model_3dxml>` visualization XML document
+#   (`3dxml:xml`).
+[format.3dxml]
+complete = false
+
+[[dialect]]
+id = "3dxml:archive"
+title = "Dassault Systemes 3DXML visualization ZIP archive"
+discriminants = { container = "ZIP", member = "Manifest.xml (<Manifest>/<Root>)" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
+id = "3dxml:authored"
+title = "Dassault Systemes 3DXML v4.x/v5.x authored package or document"
+discriminants = { container = "ZIP or flat-xml", markers = "WithAuthoringData=true, <Authoring>, VPMReference/CAT3DRepReference, or .CATPart/.CATShape streams" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
+id = "3dxml:3dxc"
+title = "Dassault Systemes CATIA V6 / 3DEXPERIENCE .3dxc exchange ZIP package"
+discriminants = { container = "ZIP", markers = "3DXC Manifest.xml / 3dxc.xml / 3DXCManifest.xml package metadata and VPM/CAT3DRep members" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
+id = "3dxml:xml"
+title = "Dassault Systemes 3DXML standalone visualization XML document"
+discriminants = { container = "flat-xml", root_element = "Model_3dxml" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `3dxml:archive`, `3dxml:authored`, `3dxml:3dxc`, and `3dxml:xml`.
+id = "3dxml:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the 3DXML and 3DEXPERIENCE .3dxc identities"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-3dxml/src/container.rs"
+
+# --------------------------------------------------------------------------
+# SketchUp (.skp, .skb)
+# --------------------------------------------------------------------------
+# A SketchUp model opens with the MFC UTF-16LE `SketchUp Model` signature and
+# `{major.minor.build}` version string, followed by either a classic MFC
+# `CArchive` stream (`CVersionMap`) or a VFF header and embedded ZIP archive.
+[format.skp]
+complete = false
+aliases = ["sketchup"]
+
+[[dialect]]
+id = "skp:classic"
+title = "SketchUp classic MFC binary model"
+discriminants = { container = "flat MFC CArchive stream", marker = "SketchUp Model + {version} + CVersionMap" }
+witness = "spec:docs/formats/skp.md §2"
+
+[[dialect]]
+id = "skp:vff"
+title = "SketchUp VFF ZIP archive"
+discriminants = { container = "VFF-prefixed embedded ZIP", marker = "SketchUp Model + {version} + VFF" }
+witness = "spec:docs/formats/skp.md §3"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `skp:classic` and `skp:vff`.
+id = "skp:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the SketchUp classic and VFF model identities"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-skp/src/container.rs"
+
+# --------------------------------------------------------------------------
+# PRC and 3D PDF (.prc, .pdf)
+# --------------------------------------------------------------------------
+# ISO 14739-1 Product Representation Compact streams appear either standalone
+# (opening with `PRC`) or embedded inside a PDF container (`%PDF-`) as a
+# `/Subtype /PRC` 3D stream or embedded-file PRC payload.
+[format.prc]
+complete = false
+aliases = ["3dpdf"]
+
+[[dialect]]
+id = "prc:stream"
+title = "Standalone ISO 14739-1 PRC binary stream"
+discriminants = { magic = "PRC", header = "valid FileHeader with minimal_version_for_read <= authoring_version and >= 1 FileStructure" }
+witness = "spec:docs/formats/prc.md"
+
+[[dialect]]
+id = "prc:pdf-3d"
+title = "3D PDF container carrying embedded PRC stream(s)"
+discriminants = { container = "PDF (%PDF-)", stream = "/Subtype /PRC or embedded stream opening with a valid PRC FileHeader" }
+seam = "PDF object and stream framing (raw or FlateDecode) wrapping one or more ISO 14739-1 PRC streams"
+witness = "spec:docs/formats/prc.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` (including for
+# ordinary 2D PDFs and U3D-only 3D PDFs) and a forced decode or inspect returns
+# `CodecError::WrongFormat` for every input outside `prc:stream` and `prc:pdf-3d`.
+id = "prc:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the PRC stream and 3D PDF PRC identities"
+discriminants = { container = "any other input, including 2D PDFs and non-PRC 3D PDFs" }
+witness = "code:crates/cadmpeg-codec-prc/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Autodesk Revit (.rvt, .rfa)
+# --------------------------------------------------------------------------
+# An Autodesk Revit file is a Microsoft Compound File Binary (CFB) container
+# holding `BasicFileInfo` alongside Revit storages (`Global`, `Formats`,
+# `Partitions`) and streams (`Contents`, `RevitPreview4.0`,
+# `TransmissionData`), with `ProjectInformation` for projects (`.rvt`) and
+# `PartAtom` for families (`.rfa`).
+[format.rvt]
+complete = false
+aliases = ["revit", "rfa"]
+
+[[dialect]]
+id = "rvt:project"
+title = "Autodesk Revit project compound file (.rvt)"
+discriminants = { container = "CFB", streams = "BasicFileInfo and Revit root streams with ProjectInformation or without PartAtom" }
+witness = "spec:docs/formats/rvt.md"
+
+[[dialect]]
+id = "rvt:family"
+title = "Autodesk Revit family compound file (.rfa)"
+discriminants = { container = "CFB", streams = "BasicFileInfo and Revit root streams with PartAtom" }
+witness = "spec:docs/formats/rvt.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `rvt:project` and `rvt:family`.
+id = "rvt:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Autodesk Revit compound file identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-rvt/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Siemens JT (.jt, ISO 14306)
+# --------------------------------------------------------------------------
+# A JT file opens with an 80-byte ASCII version banner (`Version <major>.<minor>`),
+# byte-order flag (`0` little-endian or `1` big-endian), zero reserved word,
+# TOC offset (u32 below major 10, u64 at major 10 and later), and 16-byte LSG
+# segment GUID (`jt.md` §1). `dialect::classify`
+# (crates/cadmpeg-codec-jt/src/dialect.rs) is the codec's single construction
+# path for a `DialectMatch`.
+[format.jt]
+complete = false
+
+[[dialect]]
+id = "jt:v8"
+title = "Siemens JT 8.x file"
+discriminants = { header_major = "8", header_bytes = "105", toc_entry_bytes = "28" }
+seam = "32-bit TOC offsets and pre-versioned LSG elements without per-class version fields"
+witness = "spec:docs/formats/jt.md §1"
+
+[[dialect]]
+id = "jt:v9"
+title = "Siemens JT 9.x (ISO 14306:2012) file"
+discriminants = { header_major = "9", header_bytes = "105", toc_entry_bytes = "28" }
+seam = "32-bit TOC offsets, u16-versioned LSG elements, and Int32CDP2 topological dual-mesh shape LODs"
+witness = "spec:docs/formats/jt.md §1"
+
+[[dialect]]
+id = "jt:v10"
+title = "Siemens JT 10.x (ISO 14306:2017+) file"
+discriminants = { header_major = "10", header_bytes = "109", toc_entry_bytes = "32" }
+seam = "64-bit TOC offsets, u8-versioned LSG elements, and optional LZMA segment compression"
+witness = "spec:docs/formats/jt.md §1"
+
+[[dialect]]
+# Mandatory `unknown` row. A valid JT file header whose major version is
+# outside {8, 9, 10}; decode returns UnsupportedDialect.
+id = "jt:unknown"
+unknown_kind = "refused-residual"
+title = "JT file with an unsupported major version"
+discriminants = { header_major = "other than 8, 9, or 10" }
+witness = "code:crates/cadmpeg-codec-jt/src/dialect.rs"
+
+# --------------------------------------------------------------------------
+# AutoCAD DWG (.dwg)
+# --------------------------------------------------------------------------
+# An AutoCAD DWG drawing opens with a 6-byte ASCII version signature at offset
+# 0x00. Pre-R13 releases use either an early fixed-header layout (AC1.40) or a
+# fixed-stride table directory with optional R11/R12 sentinels and CRC-16
+# checks (AC2.10 through AC1009). R13-R15 (AC1012, AC1014, AC1015) use a flat
+# section-locator table protected by CRC-16 and a 16-byte sentinel. R2004,
+# R2010, R2013, and R2018+ (AC1018, AC1024, AC1027, AC1032) use the
+# AcFssFcAJMB paged container with R2004 LZ77 system pages. R2007 (AC1021) uses
+# Reed-Solomon(255,239)/(255,251) paged storage and R2007 LZ77 compression.
+[format.dwg]
+complete = false
+
+[[dialect]]
+id = "dwg:ac1.40"
+title = "AutoCAD R1.4 DWG (AC1.40)"
+discriminants = { version_tag = "AC1.40", container = "pre-R13 early fixed header without table directory" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac2.10"
+title = "AutoCAD R2.10 DWG (AC2.10)"
+discriminants = { version_tag = "AC2.10", container = "pre-R13 five-table directory with 83 header variables" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1003"
+title = "AutoCAD R2.6 DWG (AC1003)"
+discriminants = { version_tag = "AC1003", container = "pre-R13 five-table directory with 122 header variables and 3D entities" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1004"
+title = "AutoCAD R9 DWG (AC1004)"
+discriminants = { version_tag = "AC1004", container = "pre-R13 five-table directory with 129 header variables and EXTRAS jumps" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1006"
+title = "AutoCAD R10 DWG (AC1006)"
+discriminants = { version_tag = "AC1006", container = "pre-R13 table directory with UCS, VPORT, APPID tables and R10 3D coordinates" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1009"
+title = "AutoCAD R11/R12 DWG (AC1009)"
+discriminants = { version_tag = "AC1009", container = "pre-R13 ten-table directory with 16-byte sentinels, CRC-16, EED, and auxiliary header" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1012"
+title = "AutoCAD R13 DWG (AC1012)"
+discriminants = { version_tag = "AC1012", container = "R13-R15 flat section-locator table" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1014"
+title = "AutoCAD R14 DWG (AC1014)"
+discriminants = { version_tag = "AC1014", container = "R13-R15 flat section-locator table" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1015"
+title = "AutoCAD 2000-2002 DWG (AC1015)"
+discriminants = { version_tag = "AC1015", container = "R13-R15 flat section-locator table" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1018"
+title = "AutoCAD 2004-2006 DWG (AC1018)"
+discriminants = { version_tag = "AC1018", container = "AcFssFcAJMB paged container with single-byte metadata strings" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1021"
+title = "AutoCAD 2007-2009 DWG (AC1021)"
+discriminants = { version_tag = "AC1021", container = "Reed-Solomon(255,239) paged container with UTF-16LE metadata strings" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1024"
+title = "AutoCAD 2010-2012 DWG (AC1024)"
+discriminants = { version_tag = "AC1024", container = "AcFssFcAJMB paged container with UTF-16LE metadata and R2010 object types" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1027"
+title = "AutoCAD 2013-2017 DWG (AC1027)"
+discriminants = { version_tag = "AC1027", container = "AcFssFcAJMB paged container with AcDb:AcDsPrototype_1b storage" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1032"
+title = "AutoCAD 2018+ DWG (AC1032)"
+discriminants = { version_tag = "AC1032", container = "AcFssFcAJMB paged container with R2018 schema updates" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# the recognized AutoCAD DWG dialects.
+id = "dwg:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the recognized AutoCAD DWG identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-dwg/src/container.rs"
+
+# --------------------------------------------------------------------------
+# ZW3D (.z3, .z3prt, .z3asm)
+# --------------------------------------------------------------------------
+# Standard ZW3D and legacy VX CAD/CAM files open with a 768-byte ASCII
+# asterisk-padded preamble (magic `Z3` or `VX`). Variant single-object
+# `.z3prt` containers open with the 8-byte `Z3******` prefix.
+[format.zw3d]
+complete = false
+aliases = ["z3", "z3prt", "z3asm"]
+
+[[dialect]]
+id = "zw3d:z3"
+title = "ZW3D Z3 768-byte preamble container"
+discriminants = { magic = "Z3", preamble = "768-byte asterisk-padded ASCII lines" }
+witness = "spec:docs/formats/zw3d.md"
+
+[[dialect]]
+id = "zw3d:z3-variant"
+title = "ZW3D Z3 variant preamble container"
+discriminants = { magic = "Z3******", preamble = "variant length or padding with known marker or star line" }
+witness = "spec:docs/formats/zw3d.md"
+
+[[dialect]]
+id = "zw3d:vx-legacy"
+title = "Legacy VX CAD/CAM 768-byte preamble container"
+discriminants = { magic = "VX", preamble = "768-byte asterisk-padded ASCII lines" }
+witness = "spec:docs/formats/zw3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `zw3d:z3`, `zw3d:z3-variant`, and `zw3d:vx-legacy`.
+id = "zw3d:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the ZW3D and legacy VX container identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-zw3d/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Plasticity (.plasticity)
+# --------------------------------------------------------------------------
+# A Plasticity document opens with the 10-byte ASCII signature `plasticity`,
+# a u32 LE container version, and a u32 LE declared total file length, followed
+# by unpadded `(length: u32 LE, tag: [u8; 4], payload)` chunks (`JSON`, `BIN\0`,
+# optional `THMB`).
+[format.plasticity]
+complete = false
+
+[[dialect]]
+id = "plasticity:v1-manifest-2"
+title = "Plasticity container v1, JSON manifest version 2"
+discriminants = { container_version = "1", manifest_version = "2" }
+witness = "spec:docs/formats/plasticity.md"
+
+[[dialect]]
+id = "plasticity:v1-manifest-2.1"
+title = "Plasticity container v1, JSON manifest version 2.1"
+discriminants = { container_version = "1", manifest_version = "2.1" }
+witness = "spec:docs/formats/plasticity.md"
+
+[[dialect]]
+id = "plasticity:v1-manifest-2.5"
+title = "Plasticity container v1, JSON manifest version 2.5"
+discriminants = { container_version = "1", manifest_version = "2.5" }
+witness = "spec:docs/formats/plasticity.md"
+
+[[dialect]]
+id = "plasticity:v1-manifest-2.8"
+title = "Plasticity container v1, JSON manifest version 2.8"
+discriminants = { container_version = "1", manifest_version = "2.8" }
+witness = "spec:docs/formats/plasticity.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Container versions other than 1 or manifest
+# versions outside {2, 2.0, 2.1, 2.5, 2.8} are admitted as residual.
+id = "plasticity:unknown"
+unknown_kind = "recovered-residual"
+title = "Plasticity document with an undeclared container or manifest version"
+discriminants = { container_version = "other than 1, or manifest_version absent or outside 2/2.1/2.5/2.8" }
+witness = "code:crates/cadmpeg-codec-plasticity/src/dialect.rs"
+
+# --------------------------------------------------------------------------
+# Bentley MicroStation DGN (.dgn)
+# --------------------------------------------------------------------------
+# Bentley MicroStation DGN files occur in V7 (Intergraph Standard File Format,
+# a flat little-endian element stream starting with a Type 9 TCB element) and
+# V8 (a Microsoft CFB container carrying `Dgn~H` / `Dgn^H` / `Dgn~Mf` / `Dgn-Md`
+# entries).
+[format.dgn]
+complete = false
+aliases = ["microstation", "isff"]
+
+[[dialect]]
+id = "dgn:v7"
+title = "Bentley MicroStation DGN V7 (ISFF)"
+discriminants = { container = "ISFF flat binary element stream starting with Type 9 TCB" }
+witness = "spec:docs/formats/dgn.md"
+
+[[dialect]]
+id = "dgn:v8"
+title = "Bentley MicroStation DGN V8 (OLE2/CFB)"
+discriminants = { container = "CFB", streams = "Dgn~H or Dgn^H with Dgn~Mf/Dgn-Md/Dgn-Mh/Dgn~S/Dgn^Nm/Dgn^Ix, or Dgn~Mf with Dgn-Md/Dgn-Mh" }
+witness = "spec:docs/formats/dgn.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `dgn:v7` and `dgn:v8`.
+id = "dgn:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Bentley MicroStation DGN V7 and V8 identities"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-dgn/src/decode.rs"
+
+# --------------------------------------------------------------------------
+# CATIA V4 (.model, .exp)
+# --------------------------------------------------------------------------
+# A CATIA V4 `.model` file opens with three 80-byte header records (EBCDIC
+# model name, ASCII "CATIA   " signature at offset 0x50, and EBCDIC model ID
+# with charset tag) followed by 80-byte-framed chunks carrying the control
+# block, element data stream, and index stream, terminated by 0xFFFFFFFF
+# sentinel records.
+[format.catiav4]
+complete = false
+
+[[dialect]]
+id = "catiav4:model"
+title = "CATIA V4 80-byte-framed model (.model)"
+discriminants = { signature = "CATIA   ", offset = "0x50", framing = "80-byte-records" }
+witness = "spec:docs/formats/catiav4.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# the recognized CATIA V4 `.model` framing.
+id = "catiav4:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the CATIA V4 model framing"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-catiav4/src/container.rs"
+
+# Autodesk Alias (.wire)
+# --------------------------------------------------------------------------
+# An Autodesk Alias .wire binary model file carries a 12-byte opaque prefix,
+# an ASCII product banner at offset 0x0C (`Alias PowerAnimator` or
+# `Alias Studio`), and an ASCII version token starting at offset 0x24/0x25.
+# Four version signatures are published in PRONOM (`fmt/1916`, `fmt/1170`,
+# `fmt/1171`, `fmt/1175`).
+[format.wire]
+complete = false
+
+[[dialect]]
+id = "wire:poweranimator-7"
+title = "Alias PowerAnimator Wire Format 7"
+discriminants = { product = "Alias PowerAnimator", version = "07.", pronom_puid = "fmt/1916" }
+witness = "spec:docs/formats/wire.md"
+
+[[dialect]]
+id = "wire:studio-8.5"
+title = "Alias Studio Wire Format 8.5"
+discriminants = { product = "Alias Studio", version = "8.5", pronom_puid = "fmt/1170" }
+witness = "spec:docs/formats/wire.md"
+
+[[dialect]]
+id = "wire:poweranimator-9.0"
+title = "Alias PowerAnimator Wire Format 9.0"
+discriminants = { product = "Alias PowerAnimator", version = "9.0", pronom_puid = "fmt/1171" }
+witness = "spec:docs/formats/wire.md"
+
+[[dialect]]
+id = "wire:studio-9.0"
+title = "Alias Studio Wire Format 9.0"
+discriminants = { product = "Alias Studio", version = "9.0", pronom_puid = "fmt/1175" }
+witness = "spec:docs/formats/wire.md"
+
+[[dialect]]
+id = "wire:unknown"
+unknown_kind = "recovered-residual"
+title = "Alias product banner with an unclassified version string"
+discriminants = { product = "Alias PowerAnimator or Alias Studio", version = "outside {7, 8.5, 9.0}" }
+witness = "code:crates/cadmpeg-codec-wire/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Ansys SpaceClaim and Discovery (.scdoc, .scdocx, .dsco)
+# --------------------------------------------------------------------------
+# SpaceClaim and Discovery documents are OPC/ZIP packages carrying
+# `SpaceClaim/document.xml` with root `<Document xmlns="urn:core">`. Discovery
+# packages add `SpaceClaim/Discovery/` payloads (or declare `Ansys Discovery`
+# in `docProps/app.xml`); SpaceClaim packages carry either ACIS `.sab` or
+# Parasolid `.x_b` geometry streams.
+[format.scdoc]
+complete = false
+
+[[dialect]]
+id = "scdoc:acis"
+title = "Ansys SpaceClaim OPC package with ACIS geometry (.scdoc)"
+discriminants = { container = "OPC/ZIP with SpaceClaim/document.xml", discovery = "absent", geometry_kernel = "ACIS .sab" }
+witness = "spec:docs/formats/scdoc.md"
+
+[[dialect]]
+id = "scdoc:parasolid"
+title = "Ansys SpaceClaim OPC package with Parasolid geometry (.scdocx)"
+discriminants = { container = "OPC/ZIP with SpaceClaim/document.xml", discovery = "absent", geometry_kernel = "Parasolid .x_b" }
+witness = "spec:docs/formats/scdoc.md"
+
+[[dialect]]
+id = "scdoc:dsco"
+title = "Ansys Discovery OPC package (.dsco)"
+discriminants = { container = "OPC/ZIP with SpaceClaim/document.xml", discovery = "SpaceClaim/Discovery/ or Application=Ansys Discovery" }
+witness = "spec:docs/formats/scdoc.md"
+
+[[dialect]]
+id = "scdoc:generic"
+title = "SpaceClaim OPC package without recognized geometry kernel marker"
+discriminants = { container = "OPC/ZIP with SpaceClaim/document.xml", discovery = "absent", geometry_kernel = "absent or unrecognized" }
+witness = "spec:docs/formats/scdoc.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# the SpaceClaim/Discovery OPC package grammar.
+id = "scdoc:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the SpaceClaim/Discovery OPC package identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-scdoc/src/container.rs"
+
+# --------------------------------------------------------------------------
+# AutoCAD DXF (.dxf)
+# --------------------------------------------------------------------------
+# An AutoCAD DXF drawing is either line-oriented ASCII/text group-code and
+# value pairs opening with optional 999 comments and (0, "SECTION"), (2, name),
+# or a binary DXF stream opening with the 22-byte sentinel
+# "AutoCAD Binary DXF\r\n\x1a\x00" followed by 1-byte (pre-R13) or 2-byte LE
+# (R13+) group codes.
+[format.dxf]
+complete = false
+
+[[dialect]]
+id = "dxf:ac1006"
+title = "AutoCAD R10 DXF (AC1006)"
+discriminants = { acadver = "AC1006" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1009"
+title = "AutoCAD R11/R12 DXF (AC1009)"
+discriminants = { acadver = "AC1009" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1012"
+title = "AutoCAD R13 DXF (AC1012)"
+discriminants = { acadver = "AC1012" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1014"
+title = "AutoCAD R14 DXF (AC1014)"
+discriminants = { acadver = "AC1014" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1015"
+title = "AutoCAD 2000-2002 DXF (AC1015)"
+discriminants = { acadver = "AC1015" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1018"
+title = "AutoCAD 2004-2006 DXF (AC1018)"
+discriminants = { acadver = "AC1018" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1021"
+title = "AutoCAD 2007-2009 DXF (AC1021)"
+discriminants = { acadver = "AC1021" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1024"
+title = "AutoCAD 2010-2012 DXF (AC1024)"
+discriminants = { acadver = "AC1024" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1027"
+title = "AutoCAD 2013-2017 DXF (AC1027)"
+discriminants = { acadver = "AC1027" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1032"
+title = "AutoCAD 2018+ DXF (AC1032)"
+discriminants = { acadver = "AC1032" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:unversioned"
+title = "Headerless or unrecognized-version AutoCAD DXF"
+discriminants = { acadver = "absent or outside AC1006..AC1032" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# ASCII or binary DXF section framing.
+id = "dxf:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside AutoCAD DXF framing"
+discriminants = { framing = "any other input" }
+witness = "code:crates/cadmpeg-codec-dxf/src/stream.rs"
+
+# --------------------------------------------------------------------------
+# Graphisoft ArchiCAD (.pln, .pla)
+# --------------------------------------------------------------------------
+# Modern ArchiCAD 17+ project (.pln) and archive (.pla) files open with the
+# 8-byte ASCII signature `ROF FDB ` followed by a 24-byte header and a stream
+# of 16-byte-aligned `BL` blocks and QuickLZ 1.5.0 level-1 compressed `ZBLK`
+# super-blocks (PRONOM fmt/1913). Legacy ArchiCAD 6-9 files open with `MM`,
+# `mm`, or `WW` followed by an `ArchiCAD` header marker (PRONOM fmt/1955).
+[format.pln]
+complete = false
+
+[[dialect]]
+id = "pln:rof-fdb-v2"
+title = "Graphisoft ArchiCAD ROF FDB v2 project or archive (ArchiCAD 17+)"
+discriminants = { magic = "ROF FDB ", container = "16-byte-aligned BL and QuickLZ ZBLK stream" }
+witness = "spec:docs/formats/pln.md"
+
+[[dialect]]
+id = "pln:legacy"
+title = "Graphisoft ArchiCAD legacy project or archive (ArchiCAD 6-9)"
+discriminants = { magic = "MM, mm, or WW with ArchiCAD header marker" }
+witness = "spec:docs/formats/pln.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `pln:rof-fdb-v2` and `pln:legacy`.
+id = "pln:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside Graphisoft ArchiCAD PLN/PLA container signatures"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-pln/src/container.rs"
+
+# --------------------------------------------------------------------------
+# SolveSpace (.slvs)
+# --------------------------------------------------------------------------
+# A SolveSpace .slvs file opens with the 3-byte prefix 0xB1 0xB2 0xB3 followed
+# by the ASCII signature `SolveSpaceREVa` and a line terminator (LF or CRLF).
+[format.slvs]
+complete = false
+
+[[dialect]]
+id = "slvs:rev-a"
+title = "SolveSpace text format (SolveSpaceREVa)"
+discriminants = { header = "SolveSpaceREVa", revision = "a" }
+witness = "spec:docs/formats/slvs.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `slvs:rev-a`.
+id = "slvs:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the SolveSpaceREVa identity"
+discriminants = { header = "any other input" }
+witness = "code:crates/cadmpeg-codec-slvs/src/parser.rs"
+
+# =============================================================================
+# Industry Foundation Classes (.ifc, .ifczip)
+# =============================================================================
+[format.ifc]
+complete = false
+
+[[dialect]]
+id = "ifc:ifc2x3"
+title = "IFC2X3 / IFC2X3_TC1 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC2X3 or IFC2X3_TC1" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifc4"
+title = "IFC4 / IFC4 ADD1 / ADD2 / ADD2 TC1 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC4, IFC4_ADD1, IFC4_ADD2, or IFC4_ADD2_TC1" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifc4x1"
+title = "IFC4X1 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC4X1" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifc4x2"
+title = "IFC4X2 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC4X2" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifc4x3"
+title = "IFC4X3 / IFC4X3 ADD1 / ADD2 / TC1 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC4X3, IFC4X3_ADD1, IFC4X3_ADD2, or IFC4X3_TC1" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifcxml"
+title = "ifcXML encoding (ISO 16739 XML serialization)"
+discriminants = { root_element = "ifcXML or uos with an IFC XML namespace" }
+witness = "code:crates/cadmpeg-codec-ifc/src/container.rs"
+
+[[dialect]]
+id = "ifc:unknown"
+unknown_kind = "recovered-residual"
+title = "IFC Part 21 exchange with an unrecognized or missing FILE_SCHEMA"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "any other IFC* or absent identifier" }
+witness = "code:crates/cadmpeg-codec-ifc/src/dialect.rs"
+# CATIA Graphical Representation (.cgr)
+# --------------------------------------------------------------------------
+# A standalone CATIA V5 .cgr file opens with the V5_CFV2\0 signature and a
+# CATIA_V5 CB0001\0 outer stream directory cataloguing SceneGraph without Data
+# or MainDataStream. Its SceneGraph logical stream carries a nested V5_CFV2
+# store, an A3 FF BagRep/3DRep scene tree, or an opaque/other payload.
+[format.cgr]
+complete = false
+
+[[dialect]]
+id = "cgr:v5-cfv2"
+title = "CATIA V5 standalone CGR (opaque SceneGraph)"
+discriminants = { magic = "V5_CFV2\\0", outer_streams = "SceneGraph without Data or MainDataStream", scene_graph = "opaque or other payload" }
+witness = "spec:docs/formats/cgr.md"
+
+[[dialect]]
+id = "cgr:v5-cfv2-nested"
+title = "CATIA V5 standalone CGR (nested V5_CFV2 SceneGraph)"
+discriminants = { magic = "V5_CFV2\\0", outer_streams = "SceneGraph without Data or MainDataStream", scene_graph = "nested V5_CFV2\\0 stream store" }
+witness = "spec:docs/formats/cgr.md"
+
+[[dialect]]
+id = "cgr:v5-cfv2-bagrep"
+title = "CATIA V5 standalone CGR (A3 FF BagRep SceneGraph)"
+discriminants = { magic = "V5_CFV2\\0", outer_streams = "SceneGraph without Data or MainDataStream", scene_graph = "A3 FF BagRep/3DRep scene tree" }
+witness = "spec:docs/formats/cgr.md"
+
+[[dialect]]
+# Forced opens on V5_CFV2\0 inputs whose outer directory is unreadable or does
+# not catalogue SceneGraph without Data/MainDataStream recover under cgr:unknown.
+id = "cgr:unknown"
+unknown_kind = "recovered-residual"
+title = "CATIA V5 container with unreadable or non-CGR outer directory"
+discriminants = { magic = "V5_CFV2\\0", outer_streams = "unreadable or non-CGR directory" }
+witness = "code:crates/cadmpeg-codec-cgr/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Open CASCADE BRep (.brep, .brp)
+# --------------------------------------------------------------------------
+# Standalone Open CASCADE Technology (OCCT) boundary-representation streams
+# use either the ASCII text grammar (`CASCADE Topology V1..V3`, optionally
+# preceded by `DBRep_DrawableShape`) or the binary grammar (`Open CASCADE
+# Topology V1..V4`). Shared framing, geometry, topology, and CADIR transfer
+# live in `cadmpeg-brep` and are reused by both `cadmpeg-codec-brep` and
+# `cadmpeg-codec-freecad`.
+[format.brep]
+complete = false
+
+[[dialect]]
+id = "brep:text-v1"
+title = "Open CASCADE BRep text topology V1"
+discriminants = { form = "text", header = "CASCADE Topology V1, (c) Matra-Datavision" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+id = "brep:text-v2"
+title = "Open CASCADE BRep text topology V2"
+discriminants = { form = "text", header = "CASCADE Topology V2, (c) Matra-Datavision" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+id = "brep:text-v3"
+title = "Open CASCADE BRep text topology V3"
+discriminants = { form = "text", header = "CASCADE Topology V3, (c) Open Cascade" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+id = "brep:binary-v1"
+title = "Open CASCADE BRep binary topology V1"
+discriminants = { form = "binary", header = "Open CASCADE Topology V1" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+id = "brep:binary-v2"
+title = "Open CASCADE BRep binary topology V2"
+discriminants = { form = "binary", header = "Open CASCADE Topology V2" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+id = "brep:binary-v3"
+title = "Open CASCADE BRep binary topology V3"
+discriminants = { form = "binary", header = "Open CASCADE Topology V3" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+id = "brep:binary-v4"
+title = "Open CASCADE BRep binary topology V4"
+discriminants = { form = "binary", header = "Open CASCADE Topology V4" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# text V1..V3 and binary V1..V4.
+id = "brep:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Open CASCADE BRep text V1..V3 or binary V1..V4 identity"
+discriminants = { header = "any other input" }
+witness = "code:crates/cadmpeg-codec-brep/src/detect.rs"
+
+# --------------------------------------------------------------------------
+# Autodesk DWF and DWFx (.dwf, .dwfx)
+# --------------------------------------------------------------------------
+# Autodesk Design Web Format uses three container generations:
+#   - Legacy DWF (`dwf:legacy`): ASCII/binary Whip! stream starting with
+#     `(DWF VMM.mm)` where major version `MM < 6` (typically `V00.xx`).
+#   - DWF v6 (`dwf:v6`): ZIP package (optionally prefixed with 12-byte
+#     `(DWF V06.xx)`) carrying `manifest.xml` (`<dwf:Manifest>`), section
+#     `descriptor.xml` metadata, and `.w2d`/`.w3d` resources.
+#   - DWFx (`dwf:dwfx`): ECMA-376 OPC / XPS ZIP package carrying
+#     `[Content_Types].xml`, `_rels/.rels`, `dwf/documents/.../manifest.xml`
+#     or DWFx relationships, and XPS/W2D/W3D section streams.
+[format.dwf]
+complete = false
+aliases = ["dwfx"]
+
+[[dialect]]
+id = "dwf:legacy"
+title = "Autodesk Legacy DWF stream (<v6)"
+discriminants = { container = "stream", header = "(DWF VMM.mm) with MM < 6" }
+witness = "spec:docs/formats/dwf.md"
+
+[[dialect]]
+id = "dwf:v6"
+title = "Autodesk DWF v6 ZIP package (.dwf)"
+discriminants = { container = "zip", header = "optional (DWF V06.xx) prefix and manifest.xml (<dwf:Manifest>)" }
+witness = "spec:docs/formats/dwf.md"
+
+[[dialect]]
+id = "dwf:dwfx"
+title = "Autodesk DWFx OPC/XPS ZIP package (.dwfx)"
+discriminants = { container = "zip-opc", marker = "[Content_Types].xml with DWFx relationships or dwf/ manifest" }
+witness = "spec:docs/formats/dwf.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` (and `open()` refuses) for inputs that
+# match none of `dwf:legacy`, `dwf:v6`, or `dwf:dwfx`.
+id = "dwf:unknown"
+title = "Unrecognized DWF input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-dwf/src/container.rs"
+
+# --------------------------------------------------------------------------
+# ECAD-MCAD IDF (.emn, .emp)
+# --------------------------------------------------------------------------
+# Intermediate Data Format (IDF 2.0, 3.0, and 4.0) plain-text ECAD-MCAD
+# board (`.emn`), panel (`.emn`), and library (`.emp`) exchange files open
+# with `.HEADER` followed by `BOARD_FILE`, `PANEL_FILE`, or `LIBRARY_FILE`
+# and a numeric specification version (`2.0`, `3.0`, or `4.0`).
+[format.idf]
+complete = false
+
+[[dialect]]
+id = "idf:board-2.0"
+title = "IDF 2.0 board exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "BOARD_FILE", version = "2.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:board-3.0"
+title = "IDF 3.0 board exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "BOARD_FILE", version = "3.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:board-4.0"
+title = "IDF 4.0 board exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "BOARD_FILE", version = "4.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:panel-3.0"
+title = "IDF 3.0 panel exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "PANEL_FILE", version = "3.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:library-2.0"
+title = "IDF 2.0 library exchange file (.emp)"
+discriminants = { header = ".HEADER", file_type = "LIBRARY_FILE", version = "2.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:library-3.0"
+title = "IDF 3.0 library exchange file (.emp)"
+discriminants = { header = ".HEADER", file_type = "LIBRARY_FILE", version = "3.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:library-4.0"
+title = "IDF 4.0 library exchange file (.emp)"
+discriminants = { header = ".HEADER", file_type = "LIBRARY_FILE", version = "4.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+# `.HEADER`-framed IDF files whose version token is outside 2.0, 3.0, and 4.0
+# (or panel files outside 3.0) recover under idf:unknown with an explicit
+# `idf/header.unknown-version` loss. Non-IDF inputs return Confidence::No and
+# CodecError::WrongFormat.
+id = "idf:unknown"
+unknown_kind = "recovered-residual"
+title = "IDF file with an unrecognized version or panel-version combination"
+discriminants = { header = ".HEADER", version = "unrecognized" }
+witness = "code:crates/cadmpeg-codec-idf/src/dialect.rs"
+
+# --------------------------------------------------------------------------
+# ProSTEP iViP EDMD / IDX (.idx)
+# --------------------------------------------------------------------------
+# XML documents rooted at `<EDMDDataSet>` (with optional XML namespace prefix
+# such as `foundation:EDMDDataSet` or default `http://www.prostep.org/EDMD`).
+# Schema revisions are identified by `<Header>/<Version>` across PSI 5 v2, v3,
+# v4.0, and v4.5.
+[format.idx]
+complete = false
+
+[[dialect]]
+id = "idx:v2"
+title = "ProSTEP iViP EDMD / IDX v2.x XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "2 or 2.*" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:v3"
+title = "ProSTEP iViP EDMD / IDX v3.x XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "3 or 3.*" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:v4"
+title = "ProSTEP iViP EDMD / IDX v4.0 XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "4 or 4.0..4.4" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:v4.5"
+title = "ProSTEP iViP EDMD / IDX v4.5 XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "4.5 or 4.5.*" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:unknown"
+unknown_kind = "recovered-residual"
+title = "ProSTEP iViP EDMD / IDX XML document with missing or unrecognized version"
+discriminants = { root_element = "EDMDDataSet", version = "absent or outside 2.x..4.5" }
+witness = "code:crates/cadmpeg-codec-idx/src/dialect.rs"
+
+
+# --------------------------------------------------------------------------
+# OpenSCAD (.csg, .scad)
+# --------------------------------------------------------------------------
+# An OpenSCAD source file is either an evaluated CSG tree (.csg) of built-in
+# CSG/primitive/matrix calls without script declarations or assignments, or a
+# parametric script (.scad) carrying parameter assignments, module/function
+# declarations, include/use directives, control flow, parametric transforms,
+# or user module invocations.
+[format.openscad]
+complete = false
+aliases = ["csg", "scad"]
+
+[[dialect]]
+id = "openscad:csg"
+title = "OpenSCAD evaluated CSG tree (.csg)"
+discriminants = { form = "evaluated-csg", syntax = "built-in CSG/primitive/multmatrix call tree with no script declarations, assignments, or control flow" }
+witness = "spec:docs/formats/openscad.md"
+
+[[dialect]]
+id = "openscad:scad"
+title = "OpenSCAD parametric script (.scad)"
+discriminants = { form = "parametric-script", syntax = "assignments, module/function declarations, include/use directives, control flow, parametric transforms, or user module calls" }
+witness = "spec:docs/formats/openscad.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `openscad:csg` and `openscad:scad`.
+id = "openscad:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the OpenSCAD .csg and .scad identities"
+discriminants = { syntax = "any other input" }
+witness = "code:crates/cadmpeg-codec-openscad/src/parser.rs"
+
+
+# --------------------------------------------------------------------------
+# Universal 3D and 3D PDF (.u3d, .pdf)
+# --------------------------------------------------------------------------
+# ECMA-363 Universal 3D streams appear either standalone (opening with the
+# 0x00443355 `U3D\0` File Header Block) or embedded inside a PDF container
+# (`%PDF-`) as a `/Subtype /U3D` 3D stream or embedded-file U3D payload.
+[format.u3d]
+complete = false
+aliases = ["universal3d"]
+
+[[dialect]]
+id = "u3d:stream"
+title = "Standalone ECMA-363 Universal 3D binary stream"
+discriminants = { magic = "U3D\\0 (0x00443355)", header = "valid File Header Block with data_size >= 24, non-negative version, and file_size >= header length" }
+witness = "spec:docs/formats/u3d.md"
+
+[[dialect]]
+id = "u3d:pdf-3d"
+title = "3D PDF container carrying embedded U3D stream(s)"
+discriminants = { container = "PDF (%PDF-)", stream = "/Subtype /U3D or embedded stream opening with a valid U3D File Header Block" }
+seam = "PDF object and stream framing (raw or FlateDecode) wrapping one or more ECMA-363 U3D streams"
+witness = "spec:docs/formats/u3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` (including for
+# ordinary 2D PDFs and PRC-only 3D PDFs) and a forced decode or inspect returns
+# `CodecError::WrongFormat` for every input outside `u3d:stream` and
+# `u3d:pdf-3d`.
+id = "u3d:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the U3D stream and 3D PDF U3D identities"
+discriminants = { container = "any other input, including 2D PDFs and non-U3D 3D PDFs" }
+witness = "code:crates/cadmpeg-codec-u3d/src/container.rs"
+
+
+# --------------------------------------------------------------------------
+# ISO 23952 Quality Information Framework (.qif)
+# --------------------------------------------------------------------------
+# A QIF XML document is rooted at `<QIFDocument>` (unprefixed or namespace-
+# prefixed), declaring `versionQIF` and/or a QIF XML namespace
+# (`http://qifstandards.org/xsd/qif3` or `http://qifstandards.org/xsd/qif2`).
+[format.qif]
+complete = false
+
+[[dialect]]
+id = "qif:3.0"
+title = "ISO 23952 / QIF 3.0 XML document"
+discriminants = { root_element = "QIFDocument", version_qif = "3.0 or 3.0.x, or namespace http://qifstandards.org/xsd/qif3 without versionQIF" }
+witness = "spec:docs/formats/qif.md"
+
+[[dialect]]
+id = "qif:2.1"
+title = "ANSI/DMSC QIF 2.1 XML document"
+discriminants = { root_element = "QIFDocument", version_qif = "2.1 or 2.1.x" }
+witness = "spec:docs/formats/qif.md"
+
+[[dialect]]
+id = "qif:2.0"
+title = "ANSI/DMSC QIF 2.0 XML document"
+discriminants = { root_element = "QIFDocument", version_qif = "2.0 or 2.0.x, or namespace http://qifstandards.org/xsd/qif2 without versionQIF" }
+witness = "spec:docs/formats/qif.md"
+
+[[dialect]]
+id = "qif:unknown"
+unknown_kind = "recovered-residual"
+title = "QIF XML document with an unrecognized or absent versionQIF"
+discriminants = { root_element = "QIFDocument", version_qif = "any other or absent without recognized QIF namespace" }
+witness = "code:crates/cadmpeg-codec-qif/src/dialect.rs"
+
+
+# --------------------------------------------------------------------------
+# DIN 66301 VDA-FS 1.0 and 2.0 (.vda)
+# --------------------------------------------------------------------------
+# Fixed 80-column ASCII card format standardized by DIN 66301 for automotive
+# free-form curve and surface exchange:
+#   - VDA-FS 1.0 (`vda:v1`): HEADER, POINT, PSET, MDI, CURVE, SURF, GROUP, END.
+#   - VDA-FS 2.0 (`vda:v2`): adds CIRCLE, CONS, FACE, TOP, SET, TMAT, TLIST,
+#     TRANS, COPY, and BEGINSET/ENDSET scoping (or explicit 2.0 HEADER version).
+[format.vda]
+complete = false
+aliases = ["vdafs"]
+
+[[dialect]]
+id = "vda:v1"
+title = "DIN 66301 VDA-FS 1.0 ASCII"
+discriminants = { container = "fixed-ascii", entities = "HEADER, POINT, PSET, MDI, CURVE, SURF, GROUP, END" }
+witness = "spec:docs/formats/vda.md"
+
+[[dialect]]
+id = "vda:v2"
+title = "DIN 66301 VDA-FS 2.0 ASCII"
+discriminants = { container = "fixed-ascii", entities = "VDA-FS 2.0 header or CIRCLE/CONS/FACE/TOP/SET/TMAT/BEGINSET/ENDSET" }
+witness = "spec:docs/formats/vda.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` (and decode/inspect refuse) for inputs that
+# do not match the DIN 66301 VDA-FS ASCII statement grammar.
+id = "vda:unknown"
+title = "Unrecognized VDA-FS input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-vda/src/detect.rs"
+
+
+# --------------------------------------------------------------------------
+# W3C Scalable Vector Graphics (.svg)
+# --------------------------------------------------------------------------
+# W3C SVG 1.0, 1.1, Tiny 1.2, and 2.0 XML documents carrying 2D vector and
+# sketch geometry. SVG 2 deprecates the `version` attribute, so versionless
+# `<svg>` documents without an SVG 1.0/1.1 DOCTYPE classify as `svg:2.0`.
+[format.svg]
+complete = false
+
+[[dialect]]
+id = "svg:1.0"
+title = "W3C SVG 1.0"
+discriminants = { root = "<svg>", version = "1.0 or SVG 1.0 DOCTYPE" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+id = "svg:1.1"
+title = "W3C SVG 1.1"
+discriminants = { root = "<svg>", version = "1.1 or SVG 1.1 DOCTYPE" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+id = "svg:1.2"
+title = "W3C SVG Tiny 1.2"
+discriminants = { root = "<svg>", version = "1.2" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+id = "svg:2.0"
+title = "W3C SVG 2.0"
+discriminants = { root = "<svg>", version = "2.0 or omitted without 1.0/1.1 DOCTYPE" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+# Mandatory `unknown` row. An `<svg>` root declaring an unrecognized `version`
+# attribute recovers under `svg:unknown` using the `svg:2.0` grammar.
+id = "svg:unknown"
+unknown_kind = "recovered-residual"
+title = "SVG document declaring an unrecognized specification version"
+discriminants = { root = "<svg>", version = "unrecognized attribute value" }
+witness = "code:crates/cadmpeg-codec-svg/src/dialect.rs"
+
+
+# --------------------------------------------------------------------------
+# Autodesk Navisworks (.nwd, .nwc)
+# --------------------------------------------------------------------------
+# Autodesk Navisworks uses the proprietary `#LcUStream` binary stream container
+# family across published review documents (`.nwd`) and per-source CAD caches
+# (`.nwc`), cataloged in PRONOM as `fmt/857`..`fmt/860`:
+#   - Navisworks Document (`nwd:nwd`): federated review/published model
+#     snapshot opening with `#LcUStream-V<major>.<minor> ... lichunk-<id>`
+#     (or explicit `NavisWorks`/`Navisworks` `NWD` binary framing / CFB wrapper).
+#   - Navisworks Cache (`nwd:nwc`): single-source conversion cache stream
+#     carrying explicit `nwc` / `LcNwc` / `CacheValidity` framing markers.
+#   - Residual recovery (`nwd:unknown`): truncated or noncanonical `#LcUStream`
+#     / `NavisWorks` prefixes opened via forced codec selection.
+[format.nwd]
+complete = false
+aliases = ["navisworks", "nwc"]
+
+[[dialect]]
+id = "nwd:nwd"
+title = "Autodesk Navisworks Document (.nwd)"
+discriminants = { container = "stream", header = "#LcUStream-V<M>.<m> ... lichunk-<id> (PRONOM fmt/857..fmt/860) or explicit NavisWorks NWD framing" }
+witness = "spec:docs/formats/nwd.md"
+
+[[dialect]]
+id = "nwd:nwc"
+title = "Autodesk Navisworks Cache (.nwc)"
+discriminants = { container = "stream", header = "#LcUStream-V<M>.<m> with nwc/LcNwc/CacheValidity markers or explicit NavisWorks NWC framing" }
+witness = "spec:docs/formats/nwd.md"
+
+[[dialect]]
+# Forced opens on truncated or noncanonical `#LcUStream` / `NavisWorks`
+# prefixes recover under `nwd:unknown` with explicit container and header
+# losses; detection returns `Confidence::No`.
+id = "nwd:unknown"
+title = "Truncated or noncanonical Navisworks container"
+unknown_kind = "recovered-residual"
+discriminants = { container = "noncanonical", header = "truncated #LcUStream or labeled NavisWorks prefix" }
+witness = "code:crates/cadmpeg-codec-nwd/src/header.rs"
+
+
+
+# --------------------------------------------------------------------------
+# Autodesk FBX binary and ASCII (.fbx)
+# --------------------------------------------------------------------------
+# Hierarchical node-tree 3D scene exchange format in two physical encodings:
+#   - Binary 32-bit (`fbx:binary-7100`): 23-byte `Kaydara FBX Binary  \0\x1a\0`
+#     magic + little-endian u32 version < 7500 with 32-bit node record offsets.
+#   - Binary 64-bit (`fbx:binary-7500`): 23-byte binary magic + version >= 7500
+#     with 64-bit node record offsets.
+#   - ASCII (`fbx:ascii`): UTF-8/ASCII text node tree (`; FBX `,
+#     `FBXHeaderExtension:`, `GlobalSettings:`, `Objects:`, `Connections:`).
+[format.fbx]
+complete = false
+aliases = []
+
+[[dialect]]
+id = "fbx:binary-7100"
+title = "Autodesk FBX Binary (32-bit node offsets, < 7500)"
+discriminants = { container = "binary", magic = "Kaydara FBX Binary  \\0\\x1a\\0", version = "< 7500" }
+witness = "spec:docs/formats/fbx.md"
+
+[[dialect]]
+id = "fbx:binary-7500"
+title = "Autodesk FBX Binary (64-bit node offsets, >= 7500)"
+discriminants = { container = "binary", magic = "Kaydara FBX Binary  \\0\\x1a\\0", version = ">= 7500" }
+witness = "spec:docs/formats/fbx.md"
+
+[[dialect]]
+id = "fbx:ascii"
+title = "Autodesk FBX ASCII node tree"
+discriminants = { container = "flat", grammar = "FBXHeaderExtension / Objects / Connections text blocks" }
+witness = "spec:docs/formats/fbx.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` (and decode/inspect refuse) for inputs that
+# match neither the binary FBX header nor the ASCII FBX node-tree grammar.
+id = "fbx:unknown"
+title = "Unrecognized FBX input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-fbx/src/detect.rs"
+
+
+
+# --------------------------------------------------------------------------
+# PTC Creo Elements/Direct (CoCreate / OneSpace Designer) (.pkg, .bdl, .sdpc, .sdac)
+# --------------------------------------------------------------------------
+# Plain, GZIP, Unix compress (LZW), or ZIP-wrapped CoCreate / SolidDesigner /
+# Creo Elements/Direct Modeling packages, bundles, part content, and assembly
+# content containers.
+[format.cocreate]
+complete = false
+aliases = ["pkg", "bdl", "sdpc", "sdac", "soliddesigner", "onespace"]
+
+[[dialect]]
+id = "cocreate:pkg"
+title = "PTC Creo Elements/Direct (CoCreate) package (.pkg)"
+discriminants = { container = "plain, GZIP, Unix compress LZW, or ZIP", header = "SD-Package, PESD, SolidDesigner, CoCreate, OneSpace, Creo Elements/Direct, or corroborated pkg header" }
+witness = "spec:docs/formats/cocreate.md"
+
+[[dialect]]
+id = "cocreate:bdl"
+title = "PTC Creo Elements/Direct (CoCreate) bundle (.bdl)"
+discriminants = { container = "plain, GZIP, Unix compress LZW, or ZIP", header = "SD-Bundle / PESD-Bundle / bundle manifest or multi-member CoCreate bundle" }
+witness = "spec:docs/formats/cocreate.md"
+
+[[dialect]]
+id = "cocreate:sdpc"
+title = "PTC Creo Elements/Direct (CoCreate) SolidDesigner part content (.sdpc)"
+discriminants = { container = "plain, GZIP, Unix compress LZW, or ZIP", header = "SD-PartContent / SDPC / PESD-Part part content stream" }
+witness = "spec:docs/formats/cocreate.md"
+
+[[dialect]]
+id = "cocreate:sdac"
+title = "PTC Creo Elements/Direct (CoCreate) SolidDesigner assembly content (.sdac)"
+discriminants = { container = "plain, GZIP, Unix compress LZW, or ZIP", header = "SD-AssemblyContent / SDAC / PESD-Assembly assembly content stream" }
+witness = "spec:docs/formats/cocreate.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` (or `Low` for a
+# markerless ZIP prefix and `No` on whole-input detection) and forced
+# inspect/decode returns `CodecError::WrongFormat` for every input outside the
+# verified CoCreate package, bundle, SDPC, and SDAC framing identities.
+id = "cocreate:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the PTC Creo Elements/Direct (CoCreate) container identities"
+discriminants = { container = "any other input, including generic gzip/ZIP/tar and Creo Parametric PSB" }
+witness = "code:crates/cadmpeg-codec-cocreate/src/container.rs"
+
+
+
+# --------------------------------------------------------------------------
+# BRL-CAD (.g)
+# --------------------------------------------------------------------------
+# BRL-CAD geometry databases exist in two binary generations: v5 big-endian
+# 8-byte-aligned object records (opening with a Magic1=0x76 / Magic2=0x35
+# Header Object) and v4 128-byte big-endian granules (opening with an
+# ID_IDENT 'I' granule carrying version "v4").
+[format.brlcad]
+complete = false
+
+[[dialect]]
+id = "brlcad:v5"
+title = "BRL-CAD Database Format v5 (.g)"
+discriminants = { header = "8-byte-aligned big-endian Header Object with Magic1=0x76, DLI=1, MajorType=0, and Magic2=0x35" }
+witness = "spec:docs/formats/brlcad.md"
+
+[[dialect]]
+id = "brlcad:v4"
+title = "BRL-CAD Database Format v4 (.g)"
+discriminants = { header = "128-byte ID_IDENT ('I') granule with unit code 0..=9 and version \"v4\"" }
+witness = "spec:docs/formats/brlcad.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and forced
+# inspect/decode returns `CodecError::WrongFormat` for every input outside
+# `brlcad:v5` and `brlcad:v4`.
+id = "brlcad:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the BRL-CAD v5 and v4 database identities"
+discriminants = { header = "any input lacking a valid BRL-CAD v5 Header Object or v4 ID_IDENT granule" }
+witness = "code:crates/cadmpeg-codec-brlcad/src/container.rs"
+
+
+
+# --------------------------------------------------------------------------
+# Kubotek KeyCreator / CADKEY (.ckd)
+# --------------------------------------------------------------------------
+# Kubotek KeyCreator (and its CADKEY predecessor) stores native parts,
+# assemblies, and 2D drawing layouts in `.ckd` files across two container
+# envelopes:
+#   - OLE2 Compound File Binary (`ckd:cfb`): CFBF containers carrying
+#     KeyCreator/CADKEY/Kubotek/CKD directory markers or companion CAD streams
+#     (`PartData`, `ModelData`, `ACIS`) corroborated by vendor
+#     `SummaryInformation` metadata.
+#   - Native binary stream (`ckd:binary`): explicit CADKEY / KeyCreator /
+#     Kubotek binary `.ckd` framing headers at offset 0.
+#   - Refused residual (`ckd:unknown`): inputs matching neither container
+#     envelope are rejected at detection and refused with `WrongFormat`.
+[format.ckd]
+complete = false
+aliases = ["keycreator", "cadkey", "kubotek"]
+
+[[dialect]]
+id = "ckd:cfb"
+title = "Kubotek KeyCreator / CADKEY OLE2 compound document (.ckd)"
+discriminants = { container = "cfb", markers = "KeyCreator/CADKEY/Kubotek/CKD storage or stream markers, or PartData/ModelData/ACIS corroborated by KeyCreator/CADKEY/Kubotek SummaryInformation" }
+witness = "spec:docs/formats/ckd.md"
+
+[[dialect]]
+id = "ckd:binary"
+title = "Kubotek KeyCreator / CADKEY native binary document (.ckd)"
+discriminants = { container = "stream", header = "explicit CADKEY / KeyCreator / Kubotek binary .ckd framing signature" }
+witness = "spec:docs/formats/ckd.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Inputs without a KeyCreator / CADKEY CFB or binary
+# framing signature are rejected by detection and refused with `WrongFormat`.
+id = "ckd:unknown"
+unknown_kind = "detect-unreachable"
+title = "Unrecognized KeyCreator / CADKEY input"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-ckd/src/container.rs"
+
+
+# --------------------------------------------------------------------------
+# ASCON KOMPAS-3D (.m3d, .a3d, .cdw)
+# --------------------------------------------------------------------------
+# ASCON KOMPAS-3D part (`.m3d`), assembly (`.a3d`), and 2D drawing (`.cdw`)
+# containers occur in two physical generations:
+#   - Modern v17+ ZIP packages carrying `MetaInfo` / `MetaProductInfo` XML
+#     manifests alongside opaque binary `Model` / `C3D` / `Graphic` streams
+#     (`kompas:m3d-zip`, `kompas:a3d-zip`, `kompas:cdw-zip`).
+#   - Legacy pre-v17 OLE2 Compound File Binary (CFBF) containers carrying
+#     `FileHeader` / `MetaInfo` / `Kompas*` / `Model` / `Part` / `Assembly` /
+#     `Drawing` streams (`kompas:ole2`).
+[format.kompas]
+complete = false
+aliases = ["kompas3d", "m3d", "a3d", "cdw"]
+
+[[dialect]]
+id = "kompas:m3d-zip"
+title = "ASCON KOMPAS-3D v17+ ZIP part (.m3d)"
+discriminants = { container = "zip", manifest = "MetaInfo / MetaProductInfo XML (part/m3d) and Model/C3D streams" }
+witness = "spec:docs/formats/kompas.md"
+
+[[dialect]]
+id = "kompas:a3d-zip"
+title = "ASCON KOMPAS-3D v17+ ZIP assembly (.a3d)"
+discriminants = { container = "zip", manifest = "MetaInfo / MetaProductInfo XML (assembly/a3d) with component references" }
+witness = "spec:docs/formats/kompas.md"
+
+[[dialect]]
+id = "kompas:cdw-zip"
+title = "ASCON KOMPAS-3D v17+ ZIP drawing (.cdw)"
+discriminants = { container = "zip", manifest = "MetaInfo XML (drawing/cdw) and Graphic/Stamp/Sheet streams" }
+witness = "spec:docs/formats/kompas.md"
+
+[[dialect]]
+id = "kompas:ole2"
+title = "ASCON KOMPAS-3D legacy OLE2 compound container (.m3d/.a3d/.cdw)"
+discriminants = { container = "cfb", marker = "FileHeader / MetaInfo / MetaProductInfo / Kompas* CFB streams" }
+witness = "spec:docs/formats/kompas.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` (and `open()` refuses with `WrongFormat`)
+# for inputs matching neither a KOMPAS-3D ZIP package nor a KOMPAS-3D OLE2 CFBF.
+id = "kompas:unknown"
+title = "Unrecognized KOMPAS-3D input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-kompas/src/container.rs"
+
+
+# --------------------------------------------------------------------------
+# C3D Labs Geometric Kernel (.c3d)
+# --------------------------------------------------------------------------
+# C3D Labs (ASCON / KOMPAS-3D) geometric modeling kernel standalone `.c3d`
+# model streams (`MbModel`) across three canonical container forms:
+#   - Binary (`c3d:binary`): versioned binary header (`C3D\0` / `C3DB` +
+#     endianness/encoding flags + kernel version) or labeled binary header
+#     (`c3d:binary`, `#C3D-V<M>.<m> binary`, `C3D V<M>.<m> binary`, or
+#     `MbModel C3D binary`).
+#   - ASCII (`c3d:ascii`): structured ASCII stream header (`c3d:ascii`,
+#     `#C3D-V<M>.<m> ascii`, `C3D V<M>.<m> ascii`, or `VersionedBinary`
+#     envelope with ASCII mode `0x02`).
+#   - ZIP-wrapped (`c3d:zip`): ZIP archive wrapping a verified canonical
+#     `.c3d` binary or ASCII model stream member.
+#   - Residual refusal (`c3d:unknown`): recognized C3D framing prefix with
+#     unrecognized encoding mode, reserved flag bits, or truncated header;
+#     detection returns `Confidence::No` and forced decode refuses with
+#     `UnsupportedDialect`.
+[format.c3d]
+complete = false
+aliases = ["c3dlabs"]
+
+[[dialect]]
+id = "c3d:binary"
+title = "C3D Labs Geometric Kernel binary model stream (.c3d)"
+discriminants = { container = "stream", header = "C3D\\0 / C3DB versioned binary header (mode 0x01) or labeled binary stream header" }
+witness = "spec:docs/formats/c3d.md"
+
+[[dialect]]
+id = "c3d:ascii"
+title = "C3D Labs Geometric Kernel ASCII model stream (.c3d)"
+discriminants = { container = "stream", header = "c3d:ascii / #C3D-V<M>.<m> ascii / C3D V<M>.<m> ascii header or versioned binary mode 0x02" }
+witness = "spec:docs/formats/c3d.md"
+
+[[dialect]]
+id = "c3d:zip"
+title = "ZIP-wrapped C3D Labs Geometric Kernel model container (.c3d)"
+discriminants = { container = "zip", member = "verified canonical .c3d kernel stream member without foreign CAD ZIP markers" }
+witness = "spec:docs/formats/c3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Inputs carrying a recognized C3D header prefix
+# (`C3D\0`, `C3DB`, `c3d:`, `#C3D-`, or a ZIP wrapping one) with an
+# unsupported encoding mode, non-zero reserved flag bits, or truncated
+# header fail detection (`Confidence::No`) and are refused by decode with
+# `CodecError::UnsupportedDialect`.
+id = "c3d:unknown"
+title = "Unsupported or noncanonical C3D Labs stream framing"
+unknown_kind = "refused-residual"
+discriminants = { container = "noncanonical", header = "C3D prefix with unsupported encoding mode, reserved flags, or truncated header" }
+witness = "code:crates/cadmpeg-codec-c3d/src/header.rs"
+
+
+
+# --------------------------------------------------------------------------
+# TopSolid (.TopPrt, .TopAsm, .top)
+# --------------------------------------------------------------------------
+# TopSolid (Missler Software / TopSolid SAS) spans two container generations:
+#   - TopSolid 7 Part (`topsolid:v7-part`): `.TopPrt` ZIP package or TopSolid 7
+#     binary stream carrying `TopSolid` / `Missler` / `TopSolid.Cad` /
+#     `TopSolid.Kernel` part document headers and optional embedded Parasolid
+#     transmit payloads.
+#   - TopSolid 7 Assembly (`topsolid:v7-asm`): `.TopAsm` ZIP package or
+#     TopSolid 7 binary stream carrying explicit assembly document/constraint
+#     markers (`TopAsm`, `AssemblyDocument`, `TopSolid.Cad.Assembly`,
+#     `AssemblyConstraints`).
+#   - TopSolid 6 (`topsolid:v6`): legacy Missler TopSolid v6 `.top` OLE2 CFBF
+#     or binary stream carrying `Missler` / `TopSolid` / `Top6` markers.
+#   - Unrecognized (`topsolid:unknown`): detection returns `Confidence::No`
+#     (or `Low` for markerless ZIP prefixes, `No` on `detect_whole`) and open
+#     refuses with `WrongFormat`.
+[format.topsolid]
+complete = false
+aliases = ["topprt", "topasm"]
+
+[[dialect]]
+id = "topsolid:v7-part"
+title = "TopSolid 7 Part (.TopPrt)"
+discriminants = { container = "zip-or-stream", marker = "TopSolid/Missler v7 part manifest, TopSolid.Cad.Design, or TopPrt framing" }
+witness = "spec:docs/formats/topsolid.md"
+
+[[dialect]]
+id = "topsolid:v7-asm"
+title = "TopSolid 7 Assembly (.TopAsm)"
+discriminants = { container = "zip-or-stream", marker = "TopSolid/Missler v7 assembly manifest, TopSolid.Cad.Assembly, AssemblyConstraints, or TopAsm framing" }
+witness = "spec:docs/formats/topsolid.md"
+
+[[dialect]]
+id = "topsolid:v6"
+title = "TopSolid 6 Legacy (.top)"
+discriminants = { container = "cfb-or-stream", marker = "OLE2 CFB with TopSolid6/Top6/Missler streams or legacy TopSolid v6 binary header" }
+witness = "spec:docs/formats/topsolid.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` on whole inputs and `open()` refuses with
+# `WrongFormat` for inputs that match none of `topsolid:v7-part`,
+# `topsolid:v7-asm`, or `topsolid:v6`.
+id = "topsolid:unknown"
+title = "Unrecognized TopSolid input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-topsolid/src/container.rs"

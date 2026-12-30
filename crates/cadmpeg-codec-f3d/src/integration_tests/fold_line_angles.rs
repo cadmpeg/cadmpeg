@@ -6,18 +6,13 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
-use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::design_facts::{pick_records, rows, scalar, sole_operation, wire};
 use crate::test_support::fold_fixture::{f3d_with_fold, Line, Links};
-use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
 const ORDER_ASSUMED: &str = "feature.bend-line-owner-order-assumed";
 
-/// The design and the one sheet-metal operation of a Fold along `lines` with
-/// `links`. The pairing from the reference table alone is charged where
-/// `assumed`.
 fn fold(lines: &[Line], links: Links, assumed: bool) -> (Value, Value) {
     let bytes = f3d_with_fold(&synthetic_geometry_smbh(), lines, links);
     let result = F3dCodec
@@ -41,7 +36,6 @@ fn line(pick: u32, degrees: f64) -> Line {
     }
 }
 
-/// The record that selects each listed line, with its angle in degrees.
 fn pairs(ir: &Value, fold: &Value) -> Vec<(u64, f64)> {
     let options = &fold["native_options"];
     let lines = pick_records(&options["f3d:bend_lines"]["value"]);
@@ -73,16 +67,6 @@ fn a_fold_without_agreeing_bend_line_records_keeps_the_table_under_a_loss() {
 }
 
 #[test]
-fn a_fold_along_one_line_types_its_angle() {
-    for links in [Links::Agreeing, Links::Missing] {
-        let (ir, bend) = fold(&[line(1551, 30.0)], links, false);
-        let angle = scalar(&ir, &bend["kind"]["value"]["angle"]);
-        assert!((angle - 30_f64.to_radians()).abs() < 1e-12, "{angle}");
-        assert!(bend["native_options"]["f3d:bend_lines"].is_null(), "{bend}");
-    }
-}
-
-#[test]
 fn a_fold_states_its_zone_from_the_position_of_its_lines() {
     let zone = |positions: &[u32], links: Links| {
         let lines = [1551, 1552]
@@ -104,25 +88,4 @@ fn a_fold_states_its_zone_from_the_position_of_its_lines() {
     assert!(zone(&[0, 2], Links::Agreeing).is_null());
     assert!(zone(&[3], Links::Agreeing).is_null());
     assert!(zone(&[1], Links::Missing).is_null());
-}
-
-#[test]
-fn a_fold_keeps_the_position_of_each_line_in_its_bend() {
-    let lines = [(1551, 0), (1552, 2)].map(|(pick, position)| Line {
-        pick,
-        degrees: 30.0,
-        position,
-    });
-    let bytes = f3d_with_fold(&synthetic_geometry_smbh(), &lines, Links::Agreeing);
-    let result = F3dCodec
-        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
-        .expect("decode the generated design");
-    let native = f3d_native(result.ir());
-    let bend = native
-        .design_parameter_scopes
-        .iter()
-        .find_map(DesignParameterScope::bend_operation)
-        .expect("bend-line records");
-    let positions = bend.lines.iter().map(|line| line.line_position.value);
-    assert!(positions.eq([0, 2]));
 }

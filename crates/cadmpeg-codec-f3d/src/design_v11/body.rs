@@ -3,11 +3,13 @@
 //! a Fusion timeline in the v11 design layer (§6.2 to §6.5), read from the
 //! scope records and their operand records.
 
-use std::collections::{BTreeSet, HashMap};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::records::feature::combine::BooleanKind;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::document_prefix;
+use cadmpeg_f3d_native::records::feature::combine::BooleanKind;
 use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
@@ -32,34 +34,38 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
+use super::captured_positions::Captured;
 use super::exactness::{self, Mark, MarkOwner};
+use super::extrude::absent_limit::AbsentLimit;
 use super::parameters::OwnerPlace;
 use super::read::{self, group_picks, group_rule, unheld_face_edges, Read, Together};
 use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
 use crate::design::feature_project::delete_face::known_delete_face_frame;
 use crate::loss::F3dLossCode;
-use crate::records::feature::derived_base::is_derived_base;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::records::feature::derived_base::is_derived_base;
+use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload,
+};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 #[cfg(test)]
 pub(super) mod tests;
 
 pub(super) const MM_PER_CM: f64 = 10.0;
 
-/// The operand of the bodies that an operation acts on.
 pub(super) const TARGET_BODIES: &str = "the target bodies";
 
-/// Whether the groups of `role` hold bodies.
 pub(super) fn names_bodies(role: DesignOperandRole) -> bool {
     matches!(
         role,
@@ -67,49 +73,209 @@ pub(super) fn names_bodies(role: DesignOperandRole) -> bool {
     )
 }
 
-/// What the operation of one feature is read from, and what of it the
-/// operation does not state.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum UnboundLink {
+    Owner(u32),
+    Parameter(cadmpeg_ir::design::ids::ParameterId),
+}
+
 pub(super) struct Source<'a> {
     pub(super) feature: &'a FeatureId,
     pub(super) scope: &'a DesignParameterScope,
     pub(super) read: &'a Read<'a>,
     parameters: &'a [&'a DesignParameter],
     places: &'a HashMap<String, OwnerPlace>,
-    /// The component that the feature belongs to, where the feature names one.
     pub(super) component: Option<&'a ProductDefinitionId>,
     pub(super) cut_occurrence: Option<&'a cadmpeg_ir::ids::OccurrenceId>,
     pub(super) unread: Vec<&'static str>,
     unstated: Vec<std::borrow::Cow<'static, str>>,
     marks: Vec<(&'static str, Exactness)>,
     pub(super) assumed: Vec<LossNote>,
+    severed: RefCell<BTreeSet<u32>>,
+    charged_links: RefCell<BTreeSet<UnboundLink>>,
     pub(super) bound_move_faces: bool,
+    absent_limits: bool,
 }
 
+/// The readings of a stored value whose frame is assumed.
+const FRAME_UNREAD: &str = "is stated as stored, in the frame of the component that owns the feature, although the locators of its record are not read";
+const FRAME_UNSTATED: &str = "is stated as stored, in the frame of the component that owns the feature, although its record names no locators";
+const FRAME_UNPLACED: &str = "is stated as stored, in the frame of the component that owns the feature, although the locator of that component names no operation table";
+const FRAME_TURNED: &str = "is taken from the frame of the component that its record names into that of the component that owns the feature";
+
 impl<'a> Source<'a> {
-    /// The source holds `operand` and the selection of it is unread.
+    pub(super) fn without_absent_limits(&self) -> Self {
+        Source {
+            feature: self.feature,
+            scope: self.scope,
+            read: self.read,
+            parameters: self.parameters,
+            places: self.places,
+            component: self.component,
+            cut_occurrence: self.cut_occurrence,
+            unread: Vec::new(),
+            unstated: Vec::new(),
+            marks: Vec::new(),
+            assumed: Vec::new(),
+            severed: RefCell::default(),
+            charged_links: RefCell::default(),
+            bound_move_faces: false,
+            absent_limits: true,
+        }
+    }
+
+    /// The component that the feature works in: the one that it states, or the
+    /// definition of its scope. A feature of an archive member states none, and
+    /// has its model owner, where that reads.
+    pub(super) fn home(&self) -> Option<&'a ProductDefinitionId> {
+        if self.is_of_member() {
+            self.read.member_owners.get(self.feature)
+        } else {
+            Some(self.component.unwrap_or(self.read.definition()))
+        }
+    }
+
+    pub(super) fn is_of_member(&self) -> bool {
+        !document_prefix(&self.scope.id).is_empty()
+    }
+
+    pub(super) fn lacks_limit(&self, group: &DesignConstructionOperandGroup) -> bool {
+        self.absent_limits && self.names_partly(group)
+    }
+
+    pub(super) fn names_partly(&self, group: &DesignConstructionOperandGroup) -> bool {
+        group.members().iter().any(|member| {
+            self.read
+                .face(self.scope, member.value)
+                .is_some_and(crate::history::face_operand_history::is_partly_named)
+        })
+    }
+
     pub(super) fn unread<O: MemberOrder>(&mut self, operand: &'static str) -> Selection<O> {
         self.unread.push(operand);
         selections::unread()
     }
 
-    /// The source holds `operand` and the operation does not state it.
     pub(super) fn unstated(&mut self, operand: impl Into<std::borrow::Cow<'static, str>>) {
         self.unstated.push(operand.into());
     }
 
-    /// The operation states what the record does not settle.
     pub(super) fn assume(&mut self, code: F3dLossCode, text: impl std::fmt::Display) {
         self.assumed
             .push(code.note(format!("feature {}: {text}.", self.feature)));
     }
 
-    /// Other stored facts than the record of `field`, a path in the operation,
-    /// determine its value with `exactness`.
+    pub(super) fn owner_vector(
+        &mut self,
+        vector: [FiniteReal; 3],
+        frame: &DesignDirectionFrame,
+    ) -> Option<UnitVector3> {
+        let unit = |vector: [FiniteReal; 3]| {
+            let [x, y, z] = vector.map(FiniteReal::get);
+            UnitVector3::normalized(Vector3::new(x, y, z))
+        };
+        let stored = unit(vector)?;
+        let split_face = self.scope.kind() == DesignFeatureKind::SplitFace;
+        let (resolved, assumed) = match frame {
+            DesignDirectionFrame::Owner => (stored, None),
+            DesignDirectionFrame::Unplaced { .. } => {
+                (stored, (!split_face).then_some(FRAME_UNPLACED))
+            }
+            DesignDirectionFrame::Located { assumed, .. } => {
+                match frame.vector(vector).and_then(unit) {
+                    Some(resolved) => {
+                        let turn = (Vector3::from(resolved) - Vector3::from(stored)).norm();
+                        if turn > self.read.tolerances.angular.get() {
+                            (resolved, (split_face || *assumed).then_some(FRAME_TURNED))
+                        } else {
+                            (stored, None)
+                        }
+                    }
+                    None => (stored, Some(FRAME_UNREAD)),
+                }
+            }
+            DesignDirectionFrame::Unstated => {
+                let one_frame = self.read.registers_one_component(self.scope);
+                (stored, (!one_frame).then_some(FRAME_UNSTATED))
+            }
+            DesignDirectionFrame::Unread => (stored, Some(FRAME_UNREAD)),
+        };
+        if let Some(reading) = assumed {
+            self.assume_reading("the vector of the direction", reading);
+        }
+        Some(resolved)
+    }
+
+    fn assume_reading(&mut self, value: &str, reading: &str) {
+        self.assume(
+            F3dLossCode::FeatureDirectionFrameAssumed,
+            format_args!("{value} {reading} (DR-4642)"),
+        );
+    }
+
+    /// Charge `value`, whose stored numbers have the frames `frames`, where one
+    /// of these frames is assumed.
+    pub(super) fn assume_frames<'f>(
+        &mut self,
+        frames: impl IntoIterator<Item = &'f DesignDirectionFrame>,
+        value: &str,
+    ) {
+        let reading = frames.into_iter().find_map(|frame| match frame {
+            DesignDirectionFrame::Owner => None,
+            DesignDirectionFrame::Located { assumed, .. } => {
+                (*assumed && frame.moves()).then_some(FRAME_TURNED)
+            }
+            DesignDirectionFrame::Unplaced { .. } => Some(FRAME_UNPLACED),
+            DesignDirectionFrame::Unstated => {
+                let one_frame = self.read.registers_one_component(self.scope);
+                (!one_frame).then_some(FRAME_UNSTATED)
+            }
+            DesignDirectionFrame::Unread => Some(FRAME_UNREAD),
+        });
+        if let Some(reading) = reading {
+            self.assume_reading(value, reading);
+        }
+    }
+
+    /// Charge a position on a reconstructed plane whose point-data record has the
+    /// stated frame `frame`: that the plane has this frame too is assumed.
+    pub(super) fn assume_plane_frame(&mut self, frame: &DesignDirectionFrame) {
+        if matches!(frame, DesignDirectionFrame::Located { assumed: false, .. }) && frame.moves() {
+            self.assume_reading(
+                "a position",
+                "is on a reconstructed plane, which is read in the frame of the component that the point-data record names",
+            );
+        }
+    }
+
+    pub(super) fn charge_zero(&mut self, parameter: Option<&DesignParameter>, operand: &str) {
+        let Some(parameter) = parameter.filter(|parameter| {
+            matches!(&parameter.value, Some(ParameterValue::Number(value)) if value.get() == 0.0)
+                && parameter.definition.expression().is_some()
+                && !super::rib::literal_zero(parameter)
+        }) else {
+            return;
+        };
+        let link = self.owner_record(parameter).map_or_else(
+            || UnboundLink::Parameter(parameter.id.clone()),
+            UnboundLink::Owner,
+        );
+        if !self.charged_links.borrow_mut().insert(link) {
+            return;
+        }
+        self.assume(
+            F3dLossCode::FeatureParameterValueUnbound,
+            format_args!(
+                "the expression of parameter {} gives its {operand} the value 0; the operation has no {operand} and does not name the parameter",
+                parameter.id
+            ),
+        );
+    }
+
     pub(super) fn mark(&mut self, field: &'static str, exactness: Exactness) {
         self.marks.push((field, exactness));
     }
 
-    /// The selection of `picks`, unread where there are none.
     pub(super) fn selection<O: MemberOrder>(
         &mut self,
         picks: Vec<Picked>,
@@ -121,7 +287,6 @@ impl<'a> Source<'a> {
         selections::selection(picks).unwrap_or_else(|_| self.unread(operand))
     }
 
-    /// The selection of the operands at `records`.
     pub(super) fn records<O: MemberOrder>(
         &mut self,
         records: impl IntoIterator<Item = u32>,
@@ -134,7 +299,6 @@ impl<'a> Source<'a> {
         self.selection(picks, operand)
     }
 
-    /// The selection of the members of `group`.
     pub(super) fn members<O: MemberOrder>(
         &mut self,
         group: Option<&DesignConstructionOperandGroup>,
@@ -145,8 +309,8 @@ impl<'a> Source<'a> {
     }
 
     /// The selection of the members of the groups at `records`, in that order.
-    /// A record that is no group of the scope is a pick of its own. Where the
-    /// input state does not hold all that a group selects, no set is stated.
+    /// Where the input state does not hold all that a group selects, no set is
+    /// stated.
     pub(super) fn listed<O: MemberOrder>(
         &mut self,
         records: impl IntoIterator<Item = u32>,
@@ -209,7 +373,6 @@ impl<'a> Source<'a> {
         Selection { picks, ..selection }
     }
 
-    /// The selection of the members of every group whose role `admits`.
     pub(super) fn role_members<O: MemberOrder>(
         &mut self,
         admits: impl Fn(DesignOperandRole) -> bool,
@@ -226,19 +389,14 @@ impl<'a> Source<'a> {
         self.combined(listed, false, operand)
     }
 
-    /// The form of the bodies that the feature makes or changes.
     pub(super) fn form(&mut self, operation: DesignExtrudeOperation) -> Option<BodyForm> {
         self.inferred_form(operation, None)
     }
 
-    /// The form that the solid flag of the scope states, when it stores `0` or
-    /// `1`, a new body makes or a `1` names it, and every body that the
-    /// feature makes resolves and has that form; otherwise the inferred form,
-    /// with the disagreement named.
     pub(super) fn stored_form(
         &mut self,
         operation: DesignExtrudeOperation,
-        flag: Option<crate::records::feature::path_features::DesignStoredFlag>,
+        flag: Option<cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag>,
     ) -> Option<BodyForm> {
         let Some(flag) = flag else {
             return self.form(operation);
@@ -271,14 +429,13 @@ impl<'a> Source<'a> {
         self.inferred_form(operation, Some(disagreement))
     }
 
-    /// The form that the bodies the feature makes, or else its result
-    /// operation, imply, charged as an inference with `disagreement` named.
     fn inferred_form(
         &mut self,
         operation: DesignExtrudeOperation,
         disagreement: Option<String>,
     ) -> Option<BodyForm> {
         let (form, source) = match self.read.form(self.scope) {
+            Some(form) if disagreement.is_none() => return Some(form),
             Some(form) => (form, "the bodies that the feature makes"),
             None if operation != DesignExtrudeOperation::NewBody => {
                 (BodyForm::Solid, "the result operation")
@@ -304,9 +461,6 @@ impl<'a> Source<'a> {
         Some(form)
     }
 
-    /// The bodies that `operation` acts on: the selection that `select` reads
-    /// where a group holds them. A new body acts on none, and an empty state
-    /// has none.
     pub(super) fn targets(
         &mut self,
         operation: DesignExtrudeOperation,
@@ -325,20 +479,11 @@ impl<'a> Source<'a> {
         Targets::unread(Anchor::Input)
     }
 
-    /// Whether a group of the scope has a role that names bodies.
     pub(super) fn holds_bodies(&self) -> bool {
         let mut groups = self.read.groups(self.scope).iter();
         groups.any(|group| names_bodies(group.role()))
     }
 
-    /// The bodies that the operation acts on, where no reader selects them.
-    pub(super) fn unread_targets(&mut self, operation: DesignExtrudeOperation) -> Targets {
-        self.targets(operation, self.holds_bodies(), |source| {
-            source.unread(TARGET_BODIES)
-        })
-    }
-
-    /// The one group of the scope that has members and `role`.
     pub(super) fn group(
         &self,
         role: DesignOperandRole,
@@ -346,7 +491,6 @@ impl<'a> Source<'a> {
         self.read.group(self.scope, role)
     }
 
-    /// The parameters that the feature owns.
     pub(super) fn own_parameters(&self) -> impl Iterator<Item = &'a DesignParameter> + '_ {
         let owner = ParameterOwner::Feature(self.feature.clone());
         self.parameters
@@ -355,22 +499,18 @@ impl<'a> Source<'a> {
             .filter(move |parameter| parameter.owner.as_ref() == Some(&owner))
     }
 
-    /// The parameters of `kind` that the feature owns.
     fn owned_parameters(&self, kind: &ValueKind) -> impl Iterator<Item = &'a DesignParameter> + '_ {
         let kind = Some(kind.clone());
         self.own_parameters()
             .filter(move |parameter| parameter.kind == kind)
     }
 
-    /// The parameters of any kind with the stored role `role`.
     pub(super) fn held(&self, role: &str) -> Vec<&'a DesignParameter> {
         self.own_parameters()
             .filter(|parameter| pattern::has_role(parameter, role))
             .collect()
     }
 
-    /// The one parameter of `kind` that the feature owns and that `at` holds
-    /// for.
     fn parameter(
         &self,
         kind: &ValueKind,
@@ -383,45 +523,33 @@ impl<'a> Source<'a> {
         found.next().is_none().then_some(parameter)
     }
 
-    /// The parameter of `kind` whose owner record is `record`.
     pub(super) fn owner(&self, record: u32, kind: &ValueKind) -> Option<&'a DesignParameter> {
         self.parameter(kind, |parameter| self.is_owned_by(parameter, record))
     }
 
-    /// Whether an owner record of the feature's own parameter scope lists
-    /// `parameter`.
     pub(super) fn is_listed_here(&self, parameter: &DesignParameter) -> bool {
-        let stream = crate::ids::native_stream(&self.scope.id);
-        parameter
-            .native_ref
-            .as_ref()
-            .and_then(|id| self.places.get(id.as_str()))
-            .is_some_and(|place| {
-                Some(place.list.0.as_str()) == stream && place.list.1 == self.scope.record_index
-            })
+        self.place_in_list(parameter, self.scope.record_index)
+            .is_some()
     }
 
     pub(super) fn is_owned_by(&self, parameter: &DesignParameter, record: u32) -> bool {
         self.is_listed_by(parameter, self.scope.record_index, record)
     }
 
-    /// Whether the owner record `record` of the parameter scope `list` lists
-    /// `parameter`.
     fn is_listed_by(&self, parameter: &DesignParameter, list: u32, record: u32) -> bool {
-        let stream = crate::ids::native_stream(&self.scope.id);
+        self.place_in_list(parameter, list)
+            .is_some_and(|place| place.owner_index == record)
+    }
+
+    fn place_in_list(&self, parameter: &DesignParameter, list: u32) -> Option<&OwnerPlace> {
+        let stream = cadmpeg_f3d_native::ids::native_stream(&self.scope.id);
         parameter
             .native_ref
             .as_ref()
             .and_then(|id| self.places.get(id.as_str()))
-            .is_some_and(|place| {
-                Some(place.list.0.as_str()) == stream
-                    && place.list.1 == list
-                    && place.owner_index == record
-            })
+            .filter(|place| Some(place.list.0.as_str()) == stream && place.list.1 == list)
     }
 
-    /// The scalar whose owner record is `record`: its parameter, else the
-    /// value that the owner record stores.
     pub(super) fn scalar<T>(
         &mut self,
         record: u32,
@@ -437,7 +565,6 @@ impl<'a> Source<'a> {
         Some(Dimension::Literal(value))
     }
 
-    /// The operation states the value that owner record `record` stores.
     pub(super) fn cached(&mut self, record: u32) {
         let (missing, untyped) = match self.scope.kind() {
             DesignFeatureKind::EdgeFlange => (
@@ -456,7 +583,10 @@ impl<'a> Source<'a> {
                 F3dLossCode::FilletCachedParameterAssumed,
                 F3dLossCode::FilletParameterUnitAssumed,
             ),
-            _ => return,
+            _ => (
+                F3dLossCode::FeatureCachedParameterAssumed,
+                F3dLossCode::FeatureParameterUnitAssumed,
+            ),
         };
         let held = self
             .own_parameters()
@@ -474,13 +604,10 @@ impl<'a> Source<'a> {
         );
     }
 
-    /// The parameter of `kind` with the stored role `role`.
     pub(super) fn role(&self, role: &str, kind: &ValueKind) -> Option<&'a DesignParameter> {
         self.parameter(kind, |parameter| pattern::has_role(parameter, role))
     }
 
-    /// The parameters of `quantity` with a stored role of `roles`, in the order
-    /// of their owner records.
     pub(super) fn ordered(&self, roles: &[&str], quantity: Quantity) -> Vec<&'a DesignParameter> {
         let mut found = self
             .owned_parameters(&ValueKind::Quantity(quantity))
@@ -496,16 +623,58 @@ impl<'a> Source<'a> {
         found
     }
 
-    /// The parameters of `kind` with the stored role `role`.
+    pub(super) fn owner_record(&self, parameter: &DesignParameter) -> Option<u32> {
+        let native = parameter.native_ref.as_ref()?;
+        Some(self.places.get(native.as_str())?.owner_index)
+    }
+
     pub(super) fn roles(&self, role: &str, kind: &ValueKind) -> Vec<&'a DesignParameter> {
         self.owned_parameters(kind)
             .filter(|parameter| pattern::has_role(parameter, role))
             .collect()
     }
 
-    /// The parameter whose owner record is `record` and whose value is `value`
-    /// in either sign, else the literal.
     pub(super) fn owned<T>(
+        &self,
+        literal: T,
+        value: f64,
+        quantity: Quantity,
+        record: u32,
+    ) -> Dimension<T> {
+        let stated = self.linked(literal, value, quantity, record);
+        if matches!(stated, Dimension::Literal(_)) {
+            self.sever(self.scope.record_index, record);
+        }
+        stated
+    }
+
+    pub(super) fn counted(&self, count: u32, record: u32) -> Dimension<u32> {
+        let parameter = self
+            .owner(record, &ValueKind::Integer)
+            .filter(|parameter| parameter.value == Some(ParameterValue::Integer(i64::from(count))));
+        match parameter {
+            Some(parameter) => Dimension::Parameter(parameter.id.clone()),
+            None => {
+                self.sever(self.scope.record_index, record);
+                Dimension::Literal(count)
+            }
+        }
+    }
+
+    fn sever(&self, list: u32, record: u32) {
+        if self
+            .own_parameters()
+            .any(|parameter| self.is_listed_by(parameter, list, record))
+            && self
+                .charged_links
+                .borrow_mut()
+                .insert(UnboundLink::Owner(record))
+        {
+            self.severed.borrow_mut().insert(record);
+        }
+    }
+
+    pub(super) fn linked<T>(
         &self,
         literal: T,
         value: f64,
@@ -519,9 +688,6 @@ impl<'a> Source<'a> {
         )
     }
 
-    /// The parameter of `quantity` that the feature owns and that the owner
-    /// record `record` of the parameter scope `list` lists, where its value is
-    /// `value`, else the literal.
     pub(super) fn listed_in<T>(
         &self,
         literal: T,
@@ -535,23 +701,27 @@ impl<'a> Source<'a> {
         });
         match matched(parameter, (), value) {
             Dimension::Parameter(id) => Dimension::Parameter(id),
-            _ => Dimension::Literal(literal),
+            _ => {
+                self.sever(list, record);
+                Dimension::Literal(literal)
+            }
         }
     }
 }
 
-/// `parameter` where its value is `value` in either sign, else the literal.
 fn matched<T>(parameter: Option<&DesignParameter>, literal: T, value: f64) -> Dimension<T> {
-    const EPS_PARAMETER_MATCH: f64 = 1e-9;
     let Some(parameter) = parameter else {
         return Dimension::Literal(literal);
     };
-    let allowed = EPS_PARAMETER_MATCH * 1.0_f64.max(value.abs());
     match &parameter.value {
-        Some(ParameterValue::Number(number)) if (number.get() - value).abs() <= allowed => {
+        Some(ParameterValue::Number(number))
+            if crate::design::constraints::scalar_close(number.get(), value) =>
+        {
             Dimension::Parameter(parameter.id.clone())
         }
-        Some(ParameterValue::Number(number)) if (number.get() + value).abs() <= allowed => {
+        Some(ParameterValue::Number(number))
+            if crate::design::constraints::scalar_close(number.get(), -value) =>
+        {
             Dimension::Negated(parameter.id.clone())
         }
         _ => Dimension::Literal(literal),
@@ -559,160 +729,283 @@ fn matched<T>(parameter: Option<&DesignParameter>, literal: T, value: f64) -> Di
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Inputs<'a> {
+pub(super) struct Inputs<'a, 's> {
     pub(super) parameters: &'a [&'a DesignParameter],
-    pub(super) scopes: &'a [DesignParameterScope],
+    pub(super) scopes: &'s [DesignParameterScope],
     pub(super) places: &'a HashMap<String, OwnerPlace>,
     pub(super) transfers: &'a HashMap<FeatureId, cadmpeg_ir::ids::OccurrenceId>,
 }
 
-/// What [`project`] states beside the projected feature operations.
-pub(super) struct Projected {
+pub(super) struct Projected<'a> {
     pub(super) marks: Vec<Mark>,
     pub(super) incomplete: BTreeSet<FeatureId>,
-    /// Features whose operation states some operand fields in native terms
-    /// alone; a later pick resolution can state them.
     pub(super) native: BTreeSet<FeatureId>,
-    /// Move Face / Offset Faces features whose `faces` picks carry ASM face
-    /// slots directly from history binding.
     pub(super) bound_move_faces: BTreeSet<FeatureId>,
+    pub(super) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
+    pub(super) captured: Vec<Captured<'a>>,
+    /// The sketches that the operations own, with their entities.
+    pub(super) sketches: super::sketch::Sketches,
 }
 
-/// State the operation of each feature of `features` that the timeline left
-/// unresolved or native and whose operands the decoder read. The operation
-/// states every operand that was read, and the feature is marked where another
-/// operand that the source holds has no unread form (§5.10).
-pub(super) fn project(
+enum FeatureUpdate<'s> {
+    Operation {
+        operation: FeatureOperation,
+        unstated_members: bool,
+    },
+    Tessellation(&'s DesignParameterScope),
+}
+
+struct FeatureOutcome<'s> {
+    feature_index: usize,
+    marks: Vec<Mark>,
+    incomplete: bool,
+    native: bool,
+    bound_move_faces: bool,
+    absent_limit: Option<(FeatureId, AbsentLimit)>,
+    captured: Option<Captured<'s>>,
+    sketch: Option<(
+        cadmpeg_ir::design::ops::sketch::Sketch,
+        Vec<cadmpeg_ir::design::ops::sketch::SketchEntity<cadmpeg_ir::design::ops::sketch::Planar>>,
+    )>,
+    losses: Vec<LossNote>,
+    update: Option<FeatureUpdate<'s>>,
+}
+
+fn project_feature<'s>(
     ctx: &DecodeContext<'_>,
-    features: &mut [Feature],
+    feature_index: usize,
+    feature: &Feature,
+    scope: &'s DesignParameterScope,
     read: &Read<'_>,
-    inputs: Inputs<'_>,
-    losses: &mut Vec<LossNote>,
-) -> Result<Projected, CodecError> {
+    inputs: Inputs<'_, 's>,
+) -> Result<FeatureOutcome<'s>, CodecError> {
     let Inputs {
         parameters,
-        scopes,
         places,
         transfers,
+        ..
     } = inputs;
+    let mut source = Source {
+        feature: &feature.id,
+        scope,
+        read,
+        parameters,
+        places,
+        component: feature.component.as_ref(),
+        cut_occurrence: transfers.get(&feature.id),
+        unread: Vec::new(),
+        unstated: Vec::new(),
+        marks: Vec::new(),
+        assumed: Vec::new(),
+        severed: RefCell::default(),
+        charged_links: RefCell::default(),
+        bound_move_faces: false,
+        absent_limits: false,
+    };
+    let mut losses = Vec::new();
     let mut marks = Vec::new();
-    let mut incomplete = BTreeSet::new();
-    let mut native = BTreeSet::new();
-    let mut bound_move_faces = BTreeSet::new();
-    let mut by_id = HashMap::new();
-    for scope in scopes {
-        by_id
-            .entry(scope.id.as_str())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(scope));
+    let mut incomplete = false;
+    let mut native = false;
+    let mut absent_limit = None;
+    let mut captured = None;
+    let mut sketch = None;
+
+    let operation = operation(ctx, &mut source, &mut losses)?;
+    let silent = losses.is_empty() && source.unread.is_empty() && source.unstated.is_empty();
+    if !scope.unclosed_construction_operand_groups.is_empty() {
+        let records = scope
+            .unclosed_construction_operand_groups
+            .iter()
+            .collect::<BTreeSet<_>>();
+        source.unstated(format!(
+            "the operands of each construction group that does not close, at the records {records:?}"
+        ));
     }
-    for feature in features {
-        if !matches!(
-            feature.definition.operation,
-            FeatureOperation::Unresolved { .. } | FeatureOperation::Native { .. }
-        ) {
-            continue;
+    if let Some(FeatureOperation::Extrude(extrude)) = &operation {
+        if let Some(reading) = AbsentLimit::read(extrude, &losses, &source) {
+            absent_limit = Some((feature.id.clone(), reading));
         }
-        let Some(Some(scope)) = feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            .and_then(|native| by_id.get(native))
-        else {
-            continue;
-        };
-        let mut source = Source {
-            feature: &feature.id,
-            scope,
-            read,
-            parameters,
-            places,
-            component: feature.component.as_ref(),
-            cut_occurrence: transfers.get(&feature.id),
-            unread: Vec::new(),
-            unstated: Vec::new(),
-            marks: Vec::new(),
-            assumed: Vec::new(),
-            bound_move_faces: false,
-        };
-        let charged = losses.len();
-        let operation = operation(ctx, &mut source, losses)?;
-        if let Some(operation) = &operation {
-            let mut selected = exactness::selected(operation, read.groups(scope))?;
-            if let FeatureOperation::Extrude(extrude) = operation {
-                if source
-                    .unstated
-                    .iter()
-                    .any(|operand| operand == "the wall thickness")
-                {
-                    selected.native.remove("f3d:Side1WallThickness");
-                    selected.native.remove("f3d:Side2WallThickness");
-                    if matches!(
-                        &extrude.output.body,
-                        Some(BodyForm::Thin(wall)) if matches!(wall.thickness, Thickness::Native(_))
-                    ) {
-                        selected.native.remove("output");
-                    }
+        sketch = super::extrude::cap_sketch::owned(scope, &feature.id);
+    }
+    if let Some(operation) = &operation {
+        if !matches!(operation, FeatureOperation::Revolve(_)) {
+            super::extrude::profile_place::charge(&mut source);
+        }
+        let mut selected = exactness::selected(operation, read.groups(scope))?;
+        if let FeatureOperation::Extrude(extrude) = operation {
+            if source
+                .unstated
+                .iter()
+                .any(|operand| operand == "the wall thickness")
+            {
+                selected.native.remove("f3d:Side1WallThickness");
+                selected.native.remove("f3d:Side2WallThickness");
+                if matches!(
+                    &extrude.output.body,
+                    Some(BodyForm::Thin(wall)) if matches!(wall.thickness, Thickness::Native(_))
+                ) {
+                    selected.native.remove("output");
                 }
             }
-            if selected.omitted {
-                source.unread.push("the entities that a group selects");
-            }
-            let marked = source.marks.iter();
-            let marked = marked.map(|(field, exactness)| ((*field).to_owned(), *exactness));
-            let mark = |(field, exactness)| Mark {
-                owner: MarkOwner::Feature(feature.id.clone()),
-                field,
-                exactness,
-            };
-            marks.extend(selected.marks.into_iter().chain(marked).map(mark));
-            for record in read.design_or_body_operands(scope) {
-                source.assume(
-                    F3dLossCode::FeatureSelectionSketchOrBodyAssumed,
-                    format!("the one number of the selection at record {record} names a design object and an edge or a face of the state before the feature; it is read as the design object (DR-4274)"),
-                );
-            }
-            losses.append(&mut source.assumed);
-            if !selected.native.is_empty() {
-                native.insert(feature.id.clone());
-                losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
-                    "feature {}: the design operation states all or part of {} in the terms of the source alone.",
-                    feature.id,
-                    Vec::from_iter(selected.native).join(", ")
-                )));
-            }
         }
-        let Source {
-            unread,
-            unstated,
-            bound_move_faces: is_bound_move_faces,
-            ..
-        } = source;
-        if is_bound_move_faces {
-            bound_move_faces.insert(feature.id.clone());
+        if selected.omitted {
+            source.unread.push("the entities that a group selects");
         }
-        let marked = !unstated.is_empty();
-        if marked || !unread.is_empty() {
-            incomplete.insert(feature.id.clone());
-            losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                "feature {}: the design operation does not state {}.",
+        let marked = source.marks.iter();
+        let marked = marked.map(|(field, exactness)| ((*field).to_owned(), *exactness));
+        let mark = |(field, exactness)| Mark {
+            owner: MarkOwner::Feature(feature.id.clone()),
+            field,
+            exactness,
+        };
+        marks.extend(selected.marks.into_iter().chain(marked).map(mark));
+        for record in read.design_or_body_operands(scope) {
+            source.assume(
+                F3dLossCode::FeatureSelectionSketchOrBodyAssumed,
+                format!("the one number of the selection at record {record} names a design object and an edge or a face of the state before the feature; it is read as the design object (DR-4274)"),
+            );
+        }
+        super::profile_operands::charge(&mut source);
+        losses.append(&mut source.assumed);
+        let severed = source.severed.take();
+        if !severed.is_empty() {
+            losses.push(F3dLossCode::FeatureParameterValueUnbound.note(format!(
+                "feature {}: the parameter of owner record(s) {} has another value than the operation, no known unit, or no unique binding; the operation states its value without the parameter.",
                 feature.id,
-                unread
-                    .into_iter()
-                    .chain(unstated.iter().map(AsRef::as_ref))
+                severed
+                    .iter()
+                    .map(u32::to_string)
                     .collect::<Vec<_>>()
                     .join(", ")
             )));
         }
-        let Some(mut operation) = operation else {
-            incomplete.insert(feature.id.clone());
-            let joint = matches!(
-                feature.definition.operation,
-                FeatureOperation::Unresolved {
-                    family: cadmpeg_ir::design::feature::OperationFamily::Joint,
-                    ..
-                }
-            );
+        if !selected.native.is_empty() {
+            native = true;
+            losses.push(super::state_picks::native_operand_loss(
+                &feature.id,
+                &selected.native,
+            ));
+        }
+    }
+    let Source {
+        unread,
+        unstated,
+        bound_move_faces,
+        ..
+    } = source;
+    let marked = !unstated.is_empty();
+    if marked || !unread.is_empty() {
+        incomplete = true;
+        losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+            "feature {}: the design operation does not state {}.",
+            feature.id,
+            unread
+                .into_iter()
+                .chain(unstated.iter().map(AsRef::as_ref))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
+    let update = if let Some(mut operation) = operation {
+        if scope.enters_empty_state() {
+            first_body(&mut operation);
+        }
+        Some(FeatureUpdate::Operation {
+            operation,
+            unstated_members: marked,
+        })
+    } else {
+        incomplete = true;
+        let joint = matches!(
+            feature.definition.operation,
+            FeatureOperation::Unresolved {
+                family: cadmpeg_ir::design::feature::OperationFamily::Joint,
+                ..
+            }
+        );
+        if let Some(tessellation) = &scope.mesh_tessellation {
+            if silent {
+                losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                    "feature {}: the design operation states the bodies that it tessellates and the mesh bodies that it produces only as record numbers of its {} operands.",
+                    feature.id,
+                    tessellation.operands.len()
+                )));
+            }
+            Some(FeatureUpdate::Tessellation(scope))
+        } else if let Some(positions) = &scope.captured_positions {
+            let component = feature.component.as_ref();
+            captured = Some(Captured {
+                feature: feature.id.clone(),
+                component: component.unwrap_or_else(|| read.definition()).clone(),
+                scope,
+                positions,
+                silent,
+            });
+            None
+        } else {
+            if silent && !joint {
+                losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                    "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
+                    feature.id,
+                    scope.reference_members().len()
+                )));
+            }
+            None
+        }
+    };
+    Ok(FeatureOutcome {
+        feature_index,
+        marks,
+        incomplete,
+        native,
+        bound_move_faces,
+        absent_limit,
+        captured,
+        sketch,
+        losses,
+        update,
+    })
+}
+
+fn apply_outcome<'s>(
+    outcome: FeatureOutcome<'s>,
+    features: &mut [Feature],
+    projected: &mut Projected<'s>,
+    losses: &mut Vec<LossNote>,
+) {
+    let feature = &mut features[outcome.feature_index];
+    projected.marks.extend(outcome.marks);
+    if outcome.incomplete {
+        projected.incomplete.insert(feature.id.clone());
+    }
+    if outcome.native {
+        projected.native.insert(feature.id.clone());
+    }
+    if outcome.bound_move_faces {
+        projected.bound_move_faces.insert(feature.id.clone());
+    }
+    if let Some((feature_id, reading)) = outcome.absent_limit {
+        projected.absent_limits.insert(feature_id, reading);
+    }
+    if let Some(captured) = outcome.captured {
+        projected.captured.push(captured);
+    }
+    if let Some((sketch, entities)) = outcome.sketch {
+        projected.sketches.records.push(sketch);
+        projected.sketches.entities.extend(entities);
+    }
+    losses.extend(outcome.losses);
+    match outcome.update {
+        Some(FeatureUpdate::Operation {
+            operation,
+            unstated_members,
+        }) => {
+            if unstated_members {
+                feature.unstated = Some(Unstated::Members);
+            }
+            feature.definition.operation = operation;
+        }
+        Some(FeatureUpdate::Tessellation(scope)) => {
             if let Some(tessellation) = &scope.mesh_tessellation {
                 if let FeatureOperation::Native { native_options, .. }
                 | FeatureOperation::Unresolved { native_options, .. } =
@@ -722,73 +1015,132 @@ pub(super) fn project(
                         native_options.entry(key).or_insert(option);
                     }
                 }
-                if losses.len() == charged {
-                    losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                        "feature {}: the design operation states the bodies that it tessellates and the mesh bodies that it produces only as record numbers of its {} operands.",
-                        feature.id,
-                        tessellation.operands.len()
-                    )));
-                }
-            } else if let Some(positions) = &scope.captured_positions {
-                let stated = super::captured_positions::state(ctx, scope, positions);
-                if stated.options.is_none() || losses.len() == charged {
-                    losses.push(
-                        F3dLossCode::FeatureNativeValueOmitted
-                            .note(format!("feature {}: {}.", feature.id, stated.omitted)),
-                    );
-                }
-                if let FeatureOperation::Native { native_options, .. }
-                | FeatureOperation::Unresolved { native_options, .. } =
-                    &mut feature.definition.operation
-                {
-                    for (key, option) in stated.options.into_iter().flatten() {
-                        native_options.entry(key).or_insert(option);
-                    }
-                }
-            } else if losses.len() == charged && !joint {
-                losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                    "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
-                    feature.id,
-                    scope.reference_members().len()
-                )));
             }
-            continue;
-        };
-        if scope.enters_empty_state() {
-            first_solid(&mut operation);
         }
-        if marked {
-            feature.unstated = Some(Unstated::Members);
-        }
-        feature.definition.operation = operation;
+        None => {}
     }
-    Ok(Projected {
-        marks,
-        incomplete,
-        native,
-        bound_move_faces,
-    })
 }
 
-/// A join of a solid with the empty state makes a new body.
-fn first_solid(operation: &mut FeatureOperation) {
-    let Some(SolidOutput {
-        body: Some(BodyForm::Solid),
-        boolean: Some(boolean),
-    }) = operation.solid_output_mut()
-    else {
-        return;
+/// State the operation of each feature of `features` that the timeline left
+/// unresolved or native and whose operands the decoder read. The operation
+/// states every operand that was read, and the feature is marked where another
+/// operand that the source holds has no unread form (§5.10).
+pub(super) fn project<'s>(
+    ctx: &DecodeContext<'_>,
+    features: &mut [Feature],
+    read: &Read<'_>,
+    inputs: Inputs<'_, 's>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Projected<'s>, CodecError> {
+    let mut projected = Projected {
+        marks: Vec::new(),
+        incomplete: BTreeSet::new(),
+        native: BTreeSet::new(),
+        bound_move_faces: BTreeSet::new(),
+        absent_limits: BTreeMap::new(),
+        captured: Vec::new(),
+        sketches: super::sketch::Sketches::default(),
+    };
+    let mut by_id = HashMap::with_capacity(inputs.scopes.len());
+    for scope in inputs.scopes {
+        cadmpeg_core::decode::insert_unique(&mut by_id, scope.id.as_str(), scope);
+    }
+    let eligible: Vec<(usize, &'s DesignParameterScope)> = features
+        .iter()
+        .enumerate()
+        .filter_map(|(index, feature)| {
+            if !matches!(
+                feature.definition.operation,
+                FeatureOperation::Unresolved { .. } | FeatureOperation::Native { .. }
+            ) {
+                return None;
+            }
+            let scope = feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                .and_then(|native| by_id.get(native))
+                .copied()
+                .flatten()?;
+            Some((index, scope))
+        })
+        .collect();
+    let workers = cadmpeg_core::parallelism();
+    let mut committed_chunks = 0usize;
+    let chunk_size = if workers >= 2 && eligible.len() >= 2 {
+        let target = workers.checked_mul(4).unwrap_or(workers).max(1);
+        eligible.len().div_ceil(target).max(1)
+    } else {
+        0
+    };
+    let chunks: Vec<&[(usize, &'s DesignParameterScope)]> = if chunk_size > 0 {
+        eligible.chunks(chunk_size).collect()
+    } else {
+        Vec::new()
+    };
+    if !chunks.is_empty() {
+        let forks = ctx.fork_each(workers, &chunks, |local_ctx, chunk| {
+            let mut outcomes = Vec::with_capacity(chunk.len());
+            for &(feature_index, scope) in *chunk {
+                let outcome = project_feature(
+                    local_ctx,
+                    feature_index,
+                    &features[feature_index],
+                    scope,
+                    read,
+                    inputs,
+                )
+                .ok()?;
+                outcomes.push(outcome);
+            }
+            Some(outcomes)
+        });
+        for fork in forks {
+            if !ctx.commit_fork(&fork) {
+                break;
+            }
+            for outcome in fork.value {
+                apply_outcome(outcome, features, &mut projected, losses);
+            }
+            committed_chunks += 1;
+        }
+    }
+    let start = committed_chunks
+        .checked_mul(chunk_size)
+        .unwrap_or(eligible.len())
+        .min(eligible.len());
+    for &(feature_index, scope) in &eligible[start..] {
+        let outcome = project_feature(
+            ctx,
+            feature_index,
+            &features[feature_index],
+            scope,
+            read,
+            inputs,
+        )?;
+        apply_outcome(outcome, features, &mut projected, losses);
+    }
+    Ok(projected)
+}
+
+fn first_body(operation: &mut FeatureOperation) {
+    let boolean = match operation {
+        FeatureOperation::BoundaryFill(fill) => &mut fill.boolean,
+        _ => match operation.solid_output_mut() {
+            Some(output) => &mut output.boolean,
+            None => return,
+        },
     };
     if !matches!(
         boolean,
-        Boolean::Apply {
+        Some(Boolean::Apply {
             op: BooleanOp::Join,
             ..
-        }
+        })
     ) {
         return;
     }
-    *boolean = Boolean::NewBody;
+    *boolean = Some(Boolean::NewBody);
     if let Some(settings) = operation.source_settings_mut() {
         settings.insert(
             cadmpeg_ir::codec_name!("f3d:operation"),
@@ -899,13 +1251,15 @@ fn operation(
             stored.prefix.as_ref(),
             source,
         )),
-        DesignScopePayload::SurfaceStitch(stored) => Some(surfaces::stitch(stored, source)),
+        DesignScopePayload::SurfaceStitch(stored) => {
+            Some(surfaces::stitch(stored.as_ref(), source))
+        }
         DesignScopePayload::UnStitch(stored) => Some(surfaces::unstitch(stored.as_ref(), source)),
         DesignScopePayload::SurfaceExtend(Some(stored)) => Some(surfaces::extend(stored, source)),
         DesignScopePayload::SurfaceUntrim(stored) => {
             Some(surfaces::untrim(stored.as_ref(), source))
         }
-        DesignScopePayload::SurfaceRuled(stored) => Some(surfaces::ruled(stored, source)),
+        DesignScopePayload::SurfaceRuled(Some(stored)) => Some(surfaces::ruled(stored, source)),
         DesignScopePayload::SurfaceTrim => Some(surfaces::trim(source)),
         DesignScopePayload::SilhouetteSplit(Some(stored)) => {
             Some(surfaces::silhouette(stored, source))
@@ -941,6 +1295,10 @@ fn operation(
         DesignScopePayload::ConvertToSheetMetal(stored) => {
             Some(sheet_metal::convert(stored.as_ref(), source))
         }
+        DesignScopePayload::Rip(Some(stored)) => Some(sheet_metal::seams::rip(stored, source)),
+        DesignScopePayload::CornerClosure(Some(stored)) => {
+            Some(sheet_metal::seams::corner_closure(stored, source))
+        }
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
         DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),
@@ -949,7 +1307,6 @@ fn operation(
     })
 }
 
-/// An input that `selection` fixes by `role`.
 pub(super) fn input(
     selection: OrderedSelection,
     role: Option<(Subject, Relation)>,
@@ -957,8 +1314,7 @@ pub(super) fn input(
     ConstructionInput {
         role: role.map(|(subject, relation)| InputRole { subject, relation }),
         reference: Some(InputReference::Picks(selection)),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 
@@ -1006,7 +1362,6 @@ impl Listed {
     }
 }
 
-/// The selection of what `rule` takes from the picks of `selection`.
 pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRule) -> Selection<O> {
     let (terms, resolved, unheld) = match selection.picks {
         Picks::Unread => return selection,
@@ -1033,11 +1388,7 @@ pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRul
         picks: Picks::Rule {
             terms: terms
                 .into_iter()
-                .map(|seeds| RuleTerm {
-                    rule: rule.clone(),
-                    seeds,
-                    propagation: None,
-                })
+                .map(|seeds| RuleTerm::new(rule.clone(), seeds))
                 .collect(),
             excluded: Vec::new(),
             resolved,
@@ -1046,9 +1397,8 @@ pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRul
     }
 }
 
-/// `selection` with its tangent chain on or off.
 pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> Selection<O> {
-    let propagation = Some(if chain {
+    let propagation = if chain {
         Propagation::Connected {
             continuity: Some(Continuity::G1),
             angle: None,
@@ -1056,13 +1406,21 @@ pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> S
         }
     } else {
         Propagation::Off
-    });
+    };
+    propagated(selection, propagation)
+}
+
+/// `selection` with `propagation` on each of its terms.
+pub(super) fn propagated<O: MemberOrder>(
+    selection: Selection<O>,
+    propagation: Propagation,
+) -> Selection<O> {
+    let propagation = Some(propagation);
     let picks = match selection.picks {
         Picks::Named(seeds) if !seeds.as_slice().is_empty() => Picks::Rule {
             terms: vec![RuleTerm {
-                rule: SelectionRule::Explicit,
-                seeds,
                 propagation,
+                ..RuleTerm::new(SelectionRule::Explicit, seeds)
             }],
             excluded: Vec::new(),
             resolved: None,
@@ -1087,9 +1445,6 @@ pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> S
     Selection { picks, ..selection }
 }
 
-/// `selection`, whose stored members hold the result of its tangent chain
-/// where the chain is on. One stored member is the seed. Of more members the
-/// source does not store the seeds, so the chain is an option.
 pub(super) fn expanded<O: MemberOrder + Clone>(
     selection: Selection<O>,
     chain: bool,
@@ -1132,7 +1487,6 @@ pub(super) fn expanded<O: MemberOrder + Clone>(
     selection
 }
 
-/// The corner law of a stored corner type.
 pub(super) fn offset_join(rounded: bool) -> OffsetJoin {
     if rounded {
         OffsetJoin::Round
@@ -1141,29 +1495,37 @@ pub(super) fn offset_join(rounded: bool) -> OffsetJoin {
     }
 }
 
-/// The result of a solid operation that stores `operation`.
+/// The Boolean of a result operation. A new body has none.
+pub(super) fn boolean_op(operation: DesignExtrudeOperation) -> Option<BooleanOp> {
+    match operation {
+        DesignExtrudeOperation::Join => Some(BooleanOp::Join),
+        DesignExtrudeOperation::Cut => Some(BooleanOp::Cut),
+        DesignExtrudeOperation::Intersect => Some(BooleanOp::Intersect),
+        DesignExtrudeOperation::NewBody => None,
+    }
+}
+
 pub(super) fn output(
     operation: DesignExtrudeOperation,
     body: Option<BodyForm>,
     targets: Targets,
 ) -> SolidOutput {
-    let op = match operation {
-        DesignExtrudeOperation::Join => Some(BooleanOp::Join),
-        DesignExtrudeOperation::Cut => Some(BooleanOp::Cut),
-        DesignExtrudeOperation::Intersect => Some(BooleanOp::Intersect),
-        DesignExtrudeOperation::NewBody => None,
-    };
     SolidOutput {
         body,
-        boolean: Some(op.map_or(Boolean::NewBody, |op| Boolean::Apply {
-            op,
-            targets: Some(targets),
-        })),
+        boolean: Some(
+            boolean_op(operation).map_or(Boolean::NewBody, |op| Boolean::Apply {
+                op,
+                targets: Some(targets),
+            }),
+        ),
+        ..SolidOutput::new()
     }
 }
 
 fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<FeatureOperation> {
-    use crate::records::feature::combine::{DesignCombineDestination, DesignCombineForm};
+    use cadmpeg_f3d_native::records::feature::combine::{
+        DesignCombineDestination, DesignCombineForm,
+    };
     let stored = source.scope.combine_operation()?;
     let mut native_options = NativeOptions::new();
     if matches!(
@@ -1211,20 +1573,17 @@ fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<Featur
     );
     Some(FeatureOperation::Combine(Box::new(Combine {
         target: Some(source.records([stored.target_record_index], "the target body")),
-        tools: source.selection(tools, "the tool bodies"),
         op: Some(operation),
         tools_after: Some(if stored.keep_tools {
             ToolDisposition::Kept
         } else {
             ToolDisposition::Consumed
         }),
-        new_component: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Combine::new(source.selection(tools, "the tool bodies"))
     })))
 }
 
-/// A split of `targets` that keeps every piece in `form`.
 fn split(
     targets: SetSelection,
     tools: SplitTool,
@@ -1233,21 +1592,16 @@ fn split(
     source_settings: NativeOptions,
 ) -> FeatureOperation {
     FeatureOperation::Split(Box::new(Split {
-        mode: SplitMode::ByTools {
+        source_settings,
+        ..Split::new(SplitMode::ByTools {
             targets: Some(targets),
             tools,
             method,
             kept: Some(Kept::All { form: Some(form) }),
-        },
-        native_options: NativeOptions::new(),
-        source_settings,
+        })
     }))
 }
 
-/// The tool that `group` selects: the plane of its one datum or principal
-/// entity, else its members. The stored choice to extend the tool does not
-/// change a split by a plane, so there it is a source setting. `projected`
-/// states that the members are Sketch curves whose projection the split states.
 fn split_tool(
     group: &DesignConstructionOperandGroup,
     extend: Option<bool>,
@@ -1267,10 +1621,13 @@ fn split_tool(
         return plane;
     }
     if let Some(reason) = unresolved_split_tool(&picks).filter(|_| !projected) {
-        source.assume(
-            F3dLossCode::FeatureSplitToolFaceUnresolved,
-            format_args!("tool group {}: {reason}", group.record_index),
-        );
+        let note = F3dLossCode::FeatureSplitToolFaceUnresolved
+            .note(format!(
+                "feature {}: tool group {}: {reason}.",
+                source.feature, group.record_index
+            ))
+            .about(source.feature);
+        source.assumed.push(note);
     }
     SplitTool::Geometry {
         tools: source.selection(picks, OPERAND),
@@ -1284,7 +1641,6 @@ fn split_tool(
     }
 }
 
-/// The plane of a tool that picks one datum or principal entity alone.
 pub(super) fn plane_tool(
     picks: &[Picked],
     source: &mut Source<'_>,
@@ -1299,9 +1655,8 @@ pub(super) fn plane_tool(
         return None;
     };
     Some(SplitTool::Plane(Box::new(Construction::new(
-        vec![input(
+        vec![ConstructionInput::coincident(
             source.selection(picks.to_vec(), operand),
-            Some((Subject::Whole, Relation::Coincident)),
         )],
         None,
     ))))
@@ -1340,9 +1695,7 @@ fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
     (unnamed > 0).then(|| format!("{unnamed} member(s) name no face, Work Plane or Sketch curve"))
 }
 
-/// Withdraw `feature.split-tool-face-unresolved` notes whose Split geometry
-/// tool picks now carry resolved entities or witnesses after state resolution.
-pub(crate) fn restate_split_tool_faces(
+pub(super) fn restate_split_tool_faces(
     design: &cadmpeg_ir::document::Design,
     losses: &mut Vec<LossNote>,
 ) {
@@ -1350,7 +1703,7 @@ pub(crate) fn restate_split_tool_faces(
     if !losses.iter().any(|loss| loss.code == code) {
         return;
     }
-    let cleared: BTreeSet<String> = design
+    let cleared: BTreeSet<&FeatureId> = design
         .features
         .iter()
         .filter_map(|feature| {
@@ -1377,17 +1730,14 @@ pub(crate) fn restate_split_tool_faces(
             };
             unresolved_split_tool(picks.as_slice())
                 .is_none()
-                .then(|| format!("feature {}: tool group ", feature.id))
+                .then_some(&feature.id)
         })
         .collect();
     if cleared.is_empty() {
         return;
     }
     losses.retain(|loss| {
-        !(loss.code == code
-            && cleared
-                .iter()
-                .any(|prefix| loss.message.starts_with(prefix)))
+        !(loss.code == code && cleared.iter().any(|feature| loss.is_about(feature)))
     });
 }
 
@@ -1403,13 +1753,8 @@ fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
     .then(|| SplitMethod::Project(Box::new(ProjectionDirection::SketchNormal)))
 }
 
-/// The projection of the curves `picks` of spatial Sketches along the one normal
-/// of the stored planes of these Sketches. A split of faces is assumed to cut
-/// with this sweep (DR-4065G).
 fn spatial_split_method(picks: &[Picked], read: &Read<'_>) -> Option<SplitMethod> {
-    let mut normals = picks.iter().map(|pick| read.spatial_curve_normal(pick));
-    let normal = normals.next()??;
-    normals.all(|other| other == Some(normal)).then(|| {
+    read.spatial_curves_normal(picks).map(|normal| {
         SplitMethod::Project(Box::new(ProjectionDirection::Along(Construction::<
             kinds::Direction,
         >::new(
@@ -1419,12 +1764,15 @@ fn spatial_split_method(picks: &[Picked], read: &Read<'_>) -> Option<SplitMethod
     })
 }
 
-/// A split of bodies stores its tool group before its target group.
 fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOperation> {
     let [tool, targets] = source.read.groups(source.scope) else {
         return None;
     };
-    if targets.role() != DesignOperandRole::BODIES_A {
+    if targets.role() != DesignOperandRole::BODIES_A
+        || source
+            .scope
+            .unclosed_group_precedes(tool.scope_reference_ordinal)
+    {
         return None;
     }
     let (tool, targets) = (*tool, *targets);
@@ -1467,7 +1815,7 @@ fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOp
 /// A split of faces stores its tool group at ordinal 0 of its reference table
 /// and the faces to split in a group of role 0x10.
 fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
-    use crate::records::feature::split_face::{
+    use cadmpeg_f3d_native::records::feature::split_face::{
         DesignSplitFaceDirectionReference, DesignSplitFaceMethod, DesignSplitFaceOperation,
     };
     use cadmpeg_ir::design::selection::PickTarget;
@@ -1516,19 +1864,43 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
             .direction
             .as_ref()
             .and_then(|direction| direction.value)
-            .and_then(|[x, y, z]| {
-                UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x.get(), y.get(), z.get()))
-            });
+            .and_then(|vector| source.owner_vector(vector, &stored.direction_frame));
+        let count = stored
+            .inputs
+            .iter()
+            .filter(|input| !matches!(input.value, DesignSplitFaceDirectionReference::Null))
+            .count();
+        let selected = stored.inputs_complete && count != 0;
         let references = std::iter::once(&stored.direction_reference)
+            .filter(|_| !selected)
             .chain(stored.inputs.iter().map(|input| &input.value))
             .filter(|reference| !matches!(reference, DesignSplitFaceDirectionReference::Null));
+        let sole = selected && count == 1;
+        let role = sole.then_some((Subject::Whole, Relation::Parallel));
         let inputs = references
             .map(|reference| {
+                let mut reversed = None;
                 let selection = match reference.local_record_index() {
+                    Some(record) if sole => {
+                        let selection = stored
+                            .input_selections
+                            .iter()
+                            .find(|selection| selection.record_index == record);
+                        let (pick, against) =
+                            source
+                                .read
+                                .direction_pick(source.scope, record, selection, resolved);
+                        reversed = against;
+                        source.selection(vec![pick], "the split direction")
+                    }
+                    Some(record) if selected => source.records([record], "the split direction"),
                     Some(record) => read::record(record),
                     None => source.unread("a reference of the split direction"),
                 };
-                input(selection, None)
+                ConstructionInput {
+                    reversed,
+                    ..input(selection, role.clone())
+                }
             })
             .collect();
         Some(SplitMethod::Project(Box::new(ProjectionDirection::Along(
@@ -1595,15 +1967,13 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
     ))
 }
 
-/// Whether the references of a face split are its tool group, its target group
-/// and its direction records in this order.
 fn is_split_partition(
     scope: &DesignParameterScope,
     groups: &[&DesignConstructionOperandGroup],
     tool: Option<&DesignConstructionOperandGroup>,
     targets: Option<&DesignConstructionOperandGroup>,
 ) -> bool {
-    use crate::records::feature::split_face::{
+    use cadmpeg_f3d_native::records::feature::split_face::{
         DesignSplitFaceDirectionReference, DesignSplitFaceMethod,
     };
     let (Some(tool), Some(targets)) = (tool, targets) else {
@@ -1636,8 +2006,6 @@ fn is_split_partition(
             .eq(scope.reference_members().values().copied())
 }
 
-/// A face deletion stores its faces in its one group, at ordinal 0 of its
-/// reference table.
 fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
     let faces = match source.read.groups(source.scope) {
         [group]
@@ -1666,18 +2034,13 @@ fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
         );
     }
     FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-        faces: source.members(faces, "the faces to delete"),
         heal: Some(heal),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..DeleteFaces::new(source.members(faces, "the faces to delete"))
     }))
 }
 
-/// The reference table of a shell lists its body and removed-face groups, their
-/// members and its walls. The shell is read from them although the table
-/// differs.
 fn assume_table(
-    stored: &crate::records::feature::direct_face::DesignShellOperation,
+    stored: &cadmpeg_f3d_native::records::feature::direct_face::DesignShellOperation,
     source: &mut Source<'_>,
 ) {
     let outside = stored
@@ -1713,7 +2076,7 @@ fn assume_table(
 }
 
 fn shell(
-    stored: &crate::records::feature::direct_face::DesignShellOperation,
+    stored: &cadmpeg_f3d_native::records::feature::direct_face::DesignShellOperation,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
     let mm = stored.thickness.get() * MM_PER_CM;
@@ -1764,8 +2127,6 @@ fn shell(
         !source.read.groups(source.scope).iter().any(|group| {
             group.role() == DesignOperandRole::ROLE_0X10 && !group.members().is_empty()
         });
-    // The frame names one group. Another group of the table that does not close
-    // leaves the operand that the named group states.
     let unclosed_groups = &source.scope.unclosed_construction_operand_groups;
     let unclosed = match stored.group_record_index {
         Some(group) => unclosed_groups.contains(&group),
@@ -1789,12 +2150,9 @@ fn shell(
     };
     Some(FeatureOperation::Shell(Box::new(ShellFeature {
         bodies,
-        removed,
         thickness: Some(thickness),
-        faces: Vec::new(),
         join: stored.rounded_corners.map(offset_join),
-        face_meeting: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..ShellFeature::new(removed)
     })))
 }

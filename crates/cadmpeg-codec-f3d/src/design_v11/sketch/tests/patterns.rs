@@ -3,9 +3,6 @@
 use super::super::{project, Records, Sketches};
 use super::*;
 
-/// The relations and losses of [`model`] with the point entities `keys` and
-/// the relations `relations`, where `width` is a design parameter of the
-/// scope whose value is `width` millimetres.
 fn patterned(
     keys: &[&str],
     relations: Vec<(&str, SketchConstraintDefinition)>,
@@ -26,7 +23,12 @@ fn patterned(
     let parameters = parameters.iter().collect::<Vec<_>>();
     let unordered = BTreeSet::new();
     let mut scope = scope(&model, &unordered, &parameters);
-    scope.records = Box::leak(Box::new(Records::new(&model, stated)));
+    scope.records = Box::leak(Box::new(Records::new(
+        &model,
+        stated,
+        Box::leak(Box::default()),
+        &mut Vec::new(),
+    )));
     let mut features = [unresolved_sketch(OWNER)];
     let mut out = Sketches::default();
     let mut losses = Vec::new();
@@ -47,11 +49,16 @@ fn pattern_of(constraints: &[Stated<Planar>], key: &str) -> SketchPattern<Planar
     }
 }
 
-fn circular(angle: f64, instances: &[(&str, f64)]) -> SketchConstraintDefinition {
+fn circular(
+    angle: f64,
+    step: CircularStep,
+    instances: &[(&str, f64)],
+) -> SketchConstraintDefinition {
     SketchConstraintDefinition::CircularPattern {
         pattern: SketchCircularPattern {
             center: eid("pc"),
             angle: Angle::new(angle).unwrap(),
+            step,
             angle_parameter: None,
             count_parameter: None,
             seed: vec![eid("s0")],
@@ -76,6 +83,7 @@ fn a_circular_pattern_spans_its_angle_or_steps_onto_its_seed() {
                 "turn",
                 circular(
                     2.0 * PI,
+                    CircularStep::PerInstance,
                     &[("s1", FRAC_PI_2), ("s2", PI), ("s3", 3.0 * FRAC_PI_2)],
                 ),
             ),
@@ -83,17 +91,23 @@ fn a_circular_pattern_spans_its_angle_or_steps_onto_its_seed() {
                 "rounded",
                 circular(
                     2.0 * PI + 5.0e-9,
+                    CircularStep::PerInstance,
                     &[("s1", FRAC_PI_2), ("s2", PI), ("s3", 3.0 * FRAC_PI_2)],
                 ),
             ),
             (
                 "arc",
-                circular(FRAC_PI_2, &[("s1", FRAC_PI_4), ("s2", FRAC_PI_2)]),
+                circular(
+                    FRAC_PI_2,
+                    CircularStep::PerGap,
+                    &[("s1", FRAC_PI_4), ("s2", FRAC_PI_2)],
+                ),
             ),
             (
                 "closed",
                 circular(
                     2.0 * PI,
+                    CircularStep::PerGap,
                     &[
                         ("s1", FRAC_PI_2),
                         ("s2", PI),
@@ -109,9 +123,8 @@ fn a_circular_pattern_spans_its_angle_or_steps_onto_its_seed() {
         keys.iter()
             .zip(1..)
             .map(|(key, index)| SketchPatternInstance {
-                index: InstanceIndex(vec![index]),
                 entities: vec![eid(key)],
-                suppressed: None,
+                ..SketchPatternInstance::new(InstanceIndex(vec![index]))
             })
             .collect::<Vec<_>>()
     };
@@ -154,12 +167,12 @@ fn a_circular_pattern_spans_its_angle_or_steps_onto_its_seed() {
             pattern_of(&constraints, key),
             SketchPattern {
                 seeds: vec![eid("s0")],
-                layout: SketchPatternLayout::Circular {
+                instances: instances(copies),
+                ..SketchPattern::new(SketchPatternLayout::Circular {
                     center: Operand::Entity(eid("pc")),
                     spacing,
                     sides: None,
-                },
-                instances: instances(copies),
+                })
             }
         );
     }
@@ -170,6 +183,54 @@ fn a_circular_pattern_spans_its_angle_or_steps_onto_its_seed() {
             &constraint(key)
         ));
     }
+}
+
+#[test]
+fn a_suppressed_instance_of_a_circular_pattern_has_no_entities_and_counts() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let SketchConstraintDefinition::CircularPattern { mut pattern } = circular(
+        2.0 * PI,
+        CircularStep::PerInstance,
+        &[("s1", FRAC_PI_2), ("s2", PI)],
+    ) else {
+        panic!("expected a circular pattern")
+    };
+    pattern.instances.push(SketchCircularPatternInstance {
+        angle: NonZeroAngle::new(3.0 * FRAC_PI_2).unwrap(),
+        entities: Vec::new(),
+    });
+    let (constraints, losses) = patterned(
+        &["pc", "s0", "s1", "s2"],
+        vec![(
+            "turn",
+            SketchConstraintDefinition::CircularPattern { pattern },
+        )],
+        30.0,
+    );
+    let pattern = pattern_of(&constraints, "turn");
+    assert!(matches!(
+        pattern.layout,
+        SketchPatternLayout::Circular {
+            spacing: Spacing::Span {
+                count: Some(Dimension::Literal(4)),
+                ..
+            },
+            ..
+        }
+    ));
+    assert_eq!(
+        pattern
+            .instances
+            .iter()
+            .map(|instance| (instance.entities.len(), instance.suppressed))
+            .collect::<Vec<_>>(),
+        [(1, None), (1, None), (0, Some(true))]
+    );
+    assert!(!names(
+        &losses,
+        F3dLossCode::DesignSketchRelationNative,
+        &constraint("turn")
+    ));
 }
 
 #[test]
@@ -207,43 +268,40 @@ fn a_rectangular_pattern_runs_against_a_negative_spacing_and_negates_its_distanc
         -30.0,
     );
     let instance = |index: [i32; 2], key: &str| SketchPatternInstance {
-        index: InstanceIndex(index.to_vec()),
         entities: vec![eid(key)],
-        suppressed: None,
+        ..SketchPatternInstance::new(InstanceIndex(index.to_vec()))
     };
     assert_eq!(
         pattern_of(&constraints, "grid"),
         SketchPattern {
             seeds: vec![eid("r00")],
-            layout: SketchPatternLayout::Linear {
-                directions: vec![
-                    SketchPatternAxis {
-                        direction: Some(PatternDirection::Angle(Dimension::Literal(
-                            Angle::new(std::f64::consts::PI).unwrap()
-                        ))),
-                        spacing: Spacing::Pitch {
-                            count: Some(Dimension::Literal(2)),
-                            pitch: Some(Dimension::Negated(bind("width"))),
-                        },
-                        sides: None,
-                    },
-                    SketchPatternAxis {
-                        direction: Some(PatternDirection::Angle(Dimension::Literal(
-                            Angle::new(std::f64::consts::FRAC_PI_2).unwrap()
-                        ))),
-                        spacing: Spacing::Pitch {
-                            count: Some(Dimension::Literal(2)),
-                            pitch: Some(Dimension::Literal(Length::new(4.0).unwrap())),
-                        },
-                        sides: None,
-                    },
-                ],
-            },
             instances: vec![
                 instance([0, 1], "r01"),
                 instance([1, 0], "r10"),
                 instance([1, 1], "r11"),
             ],
+            ..SketchPattern::new(SketchPatternLayout::Linear {
+                directions: vec![
+                    SketchPatternAxis {
+                        direction: Some(PatternDirection::Angle(Dimension::Literal(
+                            Angle::new(std::f64::consts::PI).unwrap()
+                        ))),
+                        ..SketchPatternAxis::new(Spacing::Pitch {
+                            count: Some(Dimension::Literal(2)),
+                            pitch: Some(Dimension::Negated(bind("width"))),
+                        })
+                    },
+                    SketchPatternAxis {
+                        direction: Some(PatternDirection::Angle(Dimension::Literal(
+                            Angle::new(std::f64::consts::FRAC_PI_2).unwrap()
+                        ))),
+                        ..SketchPatternAxis::new(Spacing::Pitch {
+                            count: Some(Dimension::Literal(2)),
+                            pitch: Some(Dimension::Literal(Length::new(4.0).unwrap())),
+                        })
+                    },
+                ],
+            })
         }
     );
     for code in [

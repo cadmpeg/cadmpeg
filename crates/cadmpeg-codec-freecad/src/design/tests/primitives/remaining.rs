@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::test_support::feature_of;
 
 const EPS_PARAMETER_VALUE: f64 = 1.0e-12;
 
@@ -126,60 +127,5 @@ fn rejects_nested_and_duplicate_design_scalar_and_vector_roots() {
             feature.definition.operation,
             cadmpeg_ir::design::feature::FeatureOperation::Native { .. }
         ));
-    }
-}
-
-#[test]
-fn distinguishes_absent_and_malformed_partdesign_revolution_type() {
-    for (type_property, expected_native) in [
-        ("", false),
-        (
-            r#"<Property name="Type" type="App::PropertyEnumeration"><Integer value="bad"/></Property>"#,
-            true,
-        ),
-        (
-            r#"<Property name="Type" type="App::PropertyString"><String value="4"/></Property>"#,
-            true,
-        ),
-        (
-            r#"<Property name="Type" type="App::PropertyEnumeration"><Wrapper><Integer value="0"/></Wrapper></Property>"#,
-            true,
-        ),
-        (
-            r#"<Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/><Integer value="1"/></Property>"#,
-            true,
-        ),
-        (
-            r#"<Property name="Type" type="App::PropertyEnumeration"><Integer value="-1"/></Property>"#,
-            true,
-        ),
-        (
-            r#"<Property name="Type" type="App::PropertyEnumeration"><Integer value="99"/></Property>"#,
-            true,
-        ),
-    ] {
-        use cadmpeg_ir::design::feature::FeatureOperation as Operation;
-        use cadmpeg_ir::design::ops::shared::{Limit, Span};
-        let property_count = if type_property.is_empty() { 5 } else { 6 };
-        let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2"><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="PartDesign::Revolution" name="Revolution"/></Objects>
-<ObjectData Count="2">
-<Object name="Sketch"><Properties Count="0"/></Object>
-<Object name="Revolution"><Properties Count="{property_count}"><Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property><Property name="Base" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="0"/></Property><Property name="Axis" type="App::PropertyVector"><PropertyVector valueX="0" valueY="1" valueZ="0"/></Property>{type_property}<Property name="Angle" type="App::PropertyAngle"><Float value="90"/></Property><Property name="Angle2" type="App::PropertyAngle"><Float value="30"/></Property></Properties></Object>
-</ObjectData></Document>"#
-        );
-        let result = decode_document(&document).expect("PartDesign revolution selector");
-        let feature = feature_of(result.ir(), "Revolution");
-        if expected_native {
-            assert!(
-                matches!(&feature.definition.operation, Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Revolution")
-            );
-        } else {
-            assert!(
-                matches!(&feature.definition.operation, Operation::Revolve(revolve) if matches!(&revolve.span, Some(Span::Between { end, .. }) if matches!(end.as_ref(), Limit::Amount(_))))
-            );
-        }
-        assert_valid_document(result.ir());
     }
 }

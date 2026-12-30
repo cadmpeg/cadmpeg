@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete counted class-0x61 allocation rosters and occurrence bits.
 
+use crate::families::b2::records::packed_roster;
 #[cfg(test)]
 use crate::native::test_only::require_ordered_records;
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
@@ -46,69 +46,6 @@ struct Class61Wire {
     zero_prefix: bool,
     roster_control: u8,
     members: Vec<Class61Member>,
-}
-
-struct PackedRoster<'a> {
-    count: usize,
-    zero_prefix: bool,
-    packed: &'a [u8],
-}
-
-impl PackedRoster<'_> {
-    fn control(&self) -> u8 {
-        self.packed[0] & 0x0f
-    }
-
-    fn member_bit(&self, index: usize) -> bool {
-        let bit = index + 4;
-        self.packed[bit / 8] & (1 << (bit % 8)) != 0
-    }
-}
-
-fn packed_roster(payload: &[u8]) -> Option<PackedRoster<'_>> {
-    if payload.len() > usize::from(u8::MAX) {
-        return None;
-    }
-    let count = usize::from(payload.first()?.checked_sub(0x80)?);
-    if count == 0 {
-        return None;
-    }
-    let mut at = 1;
-    for _ in 0..count {
-        allocation_reference(payload, &mut at)?;
-    }
-    let width = (count + 4).div_ceil(8);
-    let tail = payload.get(at..)?;
-    let zero_prefix = tail.len() == width + 2 && tail.first() == Some(&0);
-    let tail = if zero_prefix { tail.get(1..)? } else { tail };
-    let (&terminal, packed) = tail.split_last()?;
-    let used_last_bits = (count + 4) % 8;
-    if terminal != 0x03
-        || packed.len() != width
-        || used_last_bits != 0 && packed.last()? >> used_last_bits != 0
-    {
-        return None;
-    }
-    Some(PackedRoster {
-        count,
-        zero_prefix,
-        packed,
-    })
-}
-
-pub(crate) fn singleton_face_orientation_bit(
-    bytes: &[u8],
-    record: &ConsolidatedRecord,
-) -> Option<bool> {
-    if record.family() != ConsolidatedFamily::B
-        || record.class() != 0x61
-        || record.flag() != ConsolidatedFrameFlag::Flag03
-    {
-        return None;
-    }
-    let payload = bytes.get(record.payload()?)?;
-    let roster = packed_roster(payload)?;
-    (roster.count == 1 && roster.control() == 3).then(|| roster.member_bit(0))
 }
 
 fn valid_payload(record: &CatiaConsolidatedClass61Record) -> bool {
@@ -158,45 +95,41 @@ pub(super) fn records(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedClass61Record>, CodecError> {
-    let mut output = Vec::new();
-    for record in records.iter().filter(|record| {
-        record.family() == ConsolidatedFamily::B
-            && record.class() == 0x61
-            && record.flag() == ConsolidatedFrameFlag::Flag03
-    }) {
-        let Some(payload) = record.payload().and_then(|range| bytes.get(range)) else {
-            continue;
-        };
-        let Some(roster) = packed_roster(payload) else {
-            continue;
-        };
-        let mut members = Vec::new();
-        let mut at = 1;
-        for index in 0..roster.count {
-            let Some(reference) = allocation_reference(payload, &mut at) else {
-                return Err(CodecError::malformed(
-                    "validated class-0x61 reference disappeared",
-                ));
-            };
-            members.push(Class61Member {
-                value: reference.value,
-                encoding: native_allocation_reference_encoding(reference.encoding),
-                orientation_bit: roster.member_bit(index),
-            });
-        }
-        let frame = ConsolidatedRawFrame::from_record(record, (payload).to_vec())?;
-        let value = CatiaConsolidatedClass61Record {
-            id: format!("catia:consolidated:class61-record#{}", output.len()),
-            source_index: u64_from_index(record.source_index()),
-            source_offset: u64_from_index(record.source_range().start),
-            frame: frame.into(),
-            zero_prefix: roster.zero_prefix,
-            roster_control: roster.control(),
-            members,
-        };
-        output.push(value);
-    }
-    Ok(output)
+    super::collect_consolidated_raw_records(
+        bytes,
+        records,
+        (
+            ConsolidatedFamily::B,
+            0x61,
+            Some(ConsolidatedFrameFlag::Flag03),
+            "class61-record",
+        ),
+        |payload| {
+            let roster = packed_roster(payload)?;
+            let mut members = Vec::with_capacity(roster.count);
+            let mut at = 1;
+            for index in 0..roster.count {
+                let reference = allocation_reference(payload, &mut at)?;
+                members.push(Class61Member {
+                    value: reference.value,
+                    encoding: native_allocation_reference_encoding(reference.encoding),
+                    orientation_bit: roster.member_bit(index),
+                });
+            }
+            Some((roster.zero_prefix, roster.control(), members))
+        },
+        |id, source_index, source_offset, frame, (zero_prefix, roster_control, members)| {
+            Ok(CatiaConsolidatedClass61Record {
+                id,
+                source_index,
+                source_offset,
+                frame,
+                zero_prefix,
+                roster_control,
+                members,
+            })
+        },
+    )
 }
 
 #[cfg(test)]

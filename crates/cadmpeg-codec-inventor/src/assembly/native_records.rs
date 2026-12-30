@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The native records of the occurrences, instances, constraints, placements,
+//! design views, and groundings of an assembly.
+
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+
+use crate::native::{
+    AssemblyConstraintHolderRecord, AssemblyConstraintRecord, AssemblyConstraintSideRecord,
+    AssemblyGroundingRecord, AssemblyOccurrenceRecord, AssemblyPlacementRecordWire,
+    ComponentInstanceRecord, DesignViewRepresentationRecord, DesignViewVisibilityOffRecord,
+};
+
+impl AssemblyOccurrenceRecord {
+    pub(crate) fn from_occurrence(
+        ctx: &DecodeContext<'_>,
+        occurrence: &crate::native::AssemblyOccurrence,
+    ) -> Result<Self, CodecError> {
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor native assembly occurrence",
+            "inventor:assembly:occurrence",
+            &occurrence.segment_token,
+            occurrence.record_ordinal,
+        )?;
+        Ok(Self {
+            id,
+            occurrence: occurrence.clone(),
+        })
+    }
+}
+
+impl ComponentInstanceRecord {
+    pub(crate) fn from_instance(
+        ctx: &DecodeContext<'_>,
+        instance: &super::ComponentInstance,
+    ) -> Result<Self, CodecError> {
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor native component instance",
+            "inventor:assembly:component-instance",
+            &instance.segment_token,
+            instance.record_ordinal,
+        )?;
+        Ok(Self {
+            id,
+            segment_token: instance.segment_token.clone(),
+            record_ordinal: instance.record_ordinal,
+            header_id: instance.header_id,
+            component_reference: instance.component_reference,
+            reference_index: instance.reference_index,
+            transform: instance.transform,
+            occurrence_id: instance.occurrence_id,
+            occurrence_key: instance.occurrence_key,
+            instance_number: instance.instance_number,
+        })
+    }
+}
+
+impl AssemblyConstraintRecord {
+    pub(crate) fn from_node(
+        ctx: &DecodeContext<'_>,
+        node: &super::constraints::ConstraintNode<'_>,
+    ) -> Result<Self, CodecError> {
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor native assembly constraint",
+            "inventor:assembly:constraint",
+            &node.segment_token,
+            node.record_ordinal,
+        )?;
+        let (suffix_len, suffix_sha256) = digest_view(node.suffix);
+        Ok(Self {
+            id,
+            segment_token: node.segment_token.clone(),
+            record_ordinal: node.record_ordinal,
+            type_id: cadmpeg_core::text::lower_hex(&node.type_id),
+            header_value: node.header_value,
+            header_id: node.header_id,
+            label_reference: node.label_reference,
+            flags: node.flags,
+            owner_reference: node.owner_reference,
+            index: node.index,
+            invariant: node.invariant,
+            group_reference: node.group_reference,
+            kind: node.kind,
+            sides: node.sides.iter().map(Self::from_side).collect(),
+            holders: node.holders.iter().map(Self::from_holder).collect(),
+            status: node.status,
+            number: node.number,
+            bits: node.bits,
+            suppressed: node.suppressed(),
+            suffix_len,
+            suffix_sha256: suffix_sha256.into(),
+        })
+    }
+
+    fn from_side(side: &super::constraints::ConstraintSide<'_>) -> AssemblyConstraintSideRecord {
+        AssemblyConstraintSideRecord {
+            type_id: cadmpeg_core::text::lower_hex(&side.type_id),
+            header_value: side.header_value,
+            header_id: side.header_id,
+            occurrence_reference: side.occurrence_reference,
+            occurrence_ordinal: side.occurrence_ordinal,
+            copy_reference: side.copy_reference,
+            copy_ordinal: side.copy_ordinal,
+            copy_type_id: cadmpeg_core::text::lower_hex(&side.copy_type_id),
+            copy_payload_len: cadmpeg_core::decode::u64_from_index(
+                side.copy_payload.window().len(),
+            ),
+            copy_payload_sha256: cadmpeg_ir::hash::sha256_hex(side.copy_payload.window()),
+            path: side.path.clone(),
+            geometry: side.geometry.clone(),
+            suffix_len: cadmpeg_core::decode::u64_from_index(side.suffix.window().len()),
+            suffix_sha256: cadmpeg_ir::hash::sha256_hex(side.suffix.window()),
+        }
+    }
+
+    fn from_holder(holder: &super::constraints::ParameterHolder) -> AssemblyConstraintHolderRecord {
+        AssemblyConstraintHolderRecord {
+            role: holder.role,
+            name: holder.parameter.name.clone(),
+            nominal: holder.parameter.nominal,
+            value: holder.parameter.value,
+            unit_reference: holder.parameter.unit_reference,
+            formula_reference: holder.parameter.formula_reference,
+        }
+    }
+}
+
+impl AssemblyPlacementRecordWire {
+    pub(crate) fn from_placement(placement: &super::AssemblyPlacement<'_>) -> Self {
+        let (suffix_len, suffix_sha256) = digest_view(placement.suffix);
+        Self {
+            id: format!(
+                "inventor:assembly:placement#{}-{}",
+                placement.segment_token, placement.record_ordinal
+            ),
+            segment_token: placement.segment_token.clone(),
+            record_ordinal: placement.record_ordinal,
+            header_id: placement.header_id,
+            owner_reference: placement.owner_reference,
+            attribute_reference: placement.attribute_reference,
+            state: placement.state,
+            transform_prefix: placement.transform_prefix,
+            transform: placement.transform,
+            branch: placement.branch,
+            graphics_state: placement.graphics_state,
+            occurrence_id: placement.occurrence_id,
+            graphics_index: placement.graphics_index,
+            object_reference: placement.object_reference,
+            suffix_len,
+            suffix_sha256: suffix_sha256.into(),
+        }
+    }
+}
+
+fn digest_view(
+    view: cadmpeg_core::decode::View<'_>,
+) -> (u64, cadmpeg_ir::hash::digest::Sha256Digest) {
+    let bytes = view.window();
+    (
+        cadmpeg_core::decode::u64_from_index(bytes.len()),
+        cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes),
+    )
+}
+
+fn admit_record_id(
+    ctx: &DecodeContext<'_>,
+    operation: &'static str,
+    prefix: &str,
+    segment_token: &str,
+    record_ordinal: u32,
+) -> Result<String, CodecError> {
+    ctx.charge_entities(1, operation)?;
+    Ok(format!("{prefix}#{segment_token}-{record_ordinal}"))
+}
+
+impl DesignViewRepresentationRecord {
+    pub(crate) fn from_representation(
+        ctx: &DecodeContext<'_>,
+        representation: &super::DesignViewRepresentation<'_>,
+    ) -> Result<Self, CodecError> {
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor design-view representation",
+            "inventor:design-view:representation",
+            &representation.segment_token,
+            representation.record_ordinal,
+        )?;
+        let (suffix_len, suffix_sha256) = digest_view(representation.suffix);
+        Ok(Self {
+            id,
+            segment_token: representation.segment_token.clone(),
+            record_ordinal: representation.record_ordinal,
+            name: representation.name.clone(),
+            member_references: representation.member_references.clone(),
+            suffix_len,
+            suffix_sha256,
+        })
+    }
+}
+
+impl DesignViewVisibilityOffRecord {
+    pub(crate) fn from_state(
+        ctx: &DecodeContext<'_>,
+        state: &super::DesignViewVisibilityOff<'_>,
+    ) -> Result<Self, CodecError> {
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor design-view visibility state",
+            "inventor:design-view:visibility",
+            &state.segment_token,
+            state.record_ordinal,
+        )?;
+        let (path_tail_len, path_tail_sha256) = digest_view(state.path_tail);
+        let (suffix_len, suffix_sha256) = digest_view(state.suffix);
+        Ok(Self {
+            id,
+            segment_token: state.segment_token.clone(),
+            record_ordinal: state.record_ordinal,
+            occurrence_path: state.occurrence_path.clone(),
+            value: state.value,
+            path_tail_len,
+            path_tail_sha256,
+            suffix_len,
+            suffix_sha256,
+        })
+    }
+}
+
+impl AssemblyGroundingRecord {
+    pub(crate) fn from_grounding(
+        ctx: &DecodeContext<'_>,
+        grounding: &super::OccurrenceGrounding<'_>,
+    ) -> Result<Self, CodecError> {
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor assembly grounding",
+            "inventor:assembly:grounding",
+            &grounding.segment_token,
+            grounding.record_ordinal,
+        )?;
+        let (suffix_len, suffix_sha256) = digest_view(grounding.suffix);
+        Ok(Self {
+            id,
+            segment_token: grounding.segment_token.clone(),
+            record_ordinal: grounding.record_ordinal,
+            placement_key: grounding.placement_key,
+            header_value: grounding.header_value,
+            header_id: grounding.header_id,
+            next_reference: grounding.next_reference,
+            flags: grounding.flags,
+            suffix_len,
+            suffix_sha256,
+        })
+    }
+}

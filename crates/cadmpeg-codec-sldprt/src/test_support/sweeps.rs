@@ -3,11 +3,6 @@
 
 use super::put_class_declaration;
 
-/// Appends the wire contact of a sweep path, its curve wrapper and its
-/// options, and returns the offsets of the contact, the component source and
-/// the options. `component` declares the wrapper and its child class; the
-/// repeated class tags stand for them where it is `None`. `diameter_m` is the
-/// diameter of a circular section.
 pub(crate) fn sweep_operand(
     bytes: &mut Vec<u8>,
     component: Option<&str>,
@@ -48,6 +43,7 @@ pub(crate) fn sweep_operand(
     bytes.extend_from_slice(&[0; 6]);
     let options = bytes.len();
     bytes.resize(options + 105, 0);
+    bytes[options + 8..options + 16].copy_from_slice(&1.0f64.to_le_bytes());
     if let Some(diameter_m) = diameter_m {
         bytes[options + 86..options + 90].copy_from_slice(&[1, 0, 0, 0]);
         bytes[options + 90..options + 98].copy_from_slice(&diameter_m.to_le_bytes());
@@ -55,8 +51,6 @@ pub(crate) fn sweep_operand(
     (contact, source, options)
 }
 
-/// Writes at `prefix` a component profile child prefix and, at prefix +81, the
-/// source record of the component `source` with the timestamp `timestamp`.
 pub(crate) fn put_component_reference(
     payload: &mut [u8],
     prefix: usize,

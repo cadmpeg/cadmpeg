@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 pub(in crate::design::feature_project) fn fixture() -> (DesignParameterScope, DesignBodyBinding) {
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         DesignFeatureKind::BaseFeature,
         10,
-    );
+    )
+    .unwrap();
     let binding = DesignBodyBinding::try_from(DesignBodyBindingWire {
         component_owner: None,
         component_owner_unresolved: false,

@@ -29,8 +29,6 @@ fn uv(pcurve: &PcurveGeometry, parameter: f64) -> Point2 {
         .get()
 }
 
-/// Asserts that the reversed `pcurve` has at `t` the point of `pcurve` at
-/// `start + end - t`, and that a second reversal gives `pcurve` back.
 fn assert_reversed_over(pcurve: &PcurveGeometry, [start, end]: [f64; 2]) -> PcurveGeometry {
     let once = reversed(pcurve, [start, end]).expect("a reversed pcurve");
     let twice = reversed(&once, [start, end]).expect("a pcurve reversed two times");
@@ -329,7 +327,6 @@ fn hyperbolic_terms_stay_finite_at_large_parameters() {
         let Some(PcurveGeometry::Hyperbolic(turned)) = reversed(&pcurve, [359.0, 361.0]) else {
             panic!("hyperbolic terms");
         };
-        // exp(720)/2 * RADIUS, evaluated independently through logarithms.
         let expected = (720.0 + RADIUS.ln() - std::f64::consts::LN_2).exp();
         for term in [
             turned.cosine().u,

@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: Apache-2.0
+schema = 1
+format = "property_set"
+spec = "docs/formats/property_set.md"
+endianness = "little"
+
+[[record]]
+name = "stream_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-container/src/property_set/frame.rs"
+section = "1"
+anchor = "The stream header is 28 bytes."
+size = 28
+
+[[record.field]]
+name = "byte_order"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "byte-order mark at offset 0"
+value = 0xfffe
+
+[[record.field]]
+name = "version"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "version at offset 2"
+
+[[record.field]]
+name = "system_identifier"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "system identifier is at offset 4"
+
+[[record.field]]
+name = "clsid"
+offset = 8
+type = "bytes[16]"
+source = "spec"
+anchor = "class identifier at offset 8"
+
+[[record.field]]
+name = "section_count"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "section count at offset 24"
+
+[[record]]
+name = "section_entry"
+kind = "byte"
+parsed_by = "crates/cadmpeg-container/src/property_set/frame.rs"
+section = "1"
+anchor = "A section entry is 20 bytes"
+size = 20
+
+[[record.field]]
+name = "fmtid"
+offset = 0
+type = "bytes[16]"
+source = "spec"
+anchor = "format identifier (FMTID) at offset 0"
+
+[[record.field]]
+name = "section_offset"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "from the start of the stream at offset 16"
+
+[[record]]
+name = "section_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-container/src/property_set/frame.rs"
+section = "2"
+anchor = "A section starts with an 8-byte header"
+size = 8
+
+[[record.field]]
+name = "size"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "size in bytes at offset 0"
+
+[[record.field]]
+name = "property_count"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "property count at offset 4"
+
+[[record]]
+name = "property_entry"
+kind = "byte"
+parsed_by = "crates/cadmpeg-container/src/property_set/frame.rs"
+section = "2"
+anchor = "A property entry is 8 bytes"
+size = 8
+
+[[record.field]]
+name = "property_id"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "property identifier at offset 0"
+
+[[record.field]]
+name = "value_offset"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "from the start of the section at offset 4"
+
+[[record]]
+name = "value_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-container/src/property_set/value.rs"
+section = "3"
+anchor = "A value starts with a 4-byte header"
+size = 4
+
+[[record.field]]
+name = "type"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "type at offset 0"
+
+[[record.field]]
+name = "padding"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "padding of zero at offset 2"
+value = 0
+
+[[record]]
+name = "dictionary_entry"
+kind = "byte"
+parsed_by = "crates/cadmpeg-container/src/property_set/frame.rs"
+section = "4"
+anchor = "A dictionary entry starts with an 8-byte prefix"
+size = 8
+
+[[record.field]]
+name = "property_id"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "property identifier at offset 0"
+
+[[record.field]]
+name = "name_length"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "name length at offset 4"

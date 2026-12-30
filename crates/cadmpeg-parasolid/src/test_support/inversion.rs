@@ -10,8 +10,6 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
 
-/// The parameters `parameters` finds for the point of `surface` at `uv`. Found
-/// parameters must map back to that point within `fit_tolerance`.
 pub(crate) fn invert_surface_point(
     ir: &CadIr,
     surface: &SurfaceId,

@@ -6,13 +6,16 @@
 //! `f7 <entry-class>` may prefix the first entry. The table belongs to an `AllFeatur` row only
 //! when its byte offset is bounded by that row's known feature-id header.
 
+pub(crate) mod corner;
 pub(crate) mod definitions;
 pub(crate) mod dimensions;
 pub(crate) mod entity;
 mod helpers;
+pub(crate) mod hole_places;
 pub(crate) mod operations;
 pub(crate) mod pmi_datums;
 pub(crate) mod pmi_framing;
+pub(crate) mod pmi_notes;
 pub(crate) mod rows;
 pub(crate) mod schema;
 pub(crate) mod segment_rows;

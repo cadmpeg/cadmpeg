@@ -3,64 +3,60 @@
 //!
 //! The writer states the text preamble of `parasolid.md` §3.1 with
 //! `FORMAT=binary`, then one neutral-binary transmit stream that holds every
-//! body of the model in one partition, and the ASSEMBLY, INSTANCE, and
-//! TRANSFORM records of the model's occurrences. A region-free body that a
+//! body of the current product in one partition, and the ASSEMBLY, INSTANCE,
+//! and TRANSFORM records of the model's occurrences. A region-free body that a
 //! tessellation names is stated as a body of loopless MESH faces.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody,
+    without_faces_and_bodies, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
+    ExportBody,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, PcurveId};
+use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::TessellationId;
+use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{MeshProperty, TessellationId};
+use cadmpeg_ir::tessellation::MeshProperty;
+use cadmpeg_parasolid::stream::{read as read_transmit_header, TransmitForm};
 use cadmpeg_parasolid::xt::encode::{
-    mesh_bodies, part_structure, pcurve_kind, stated_tessellations, writable_model,
-    write_transmit_stream_with_parts, CarrierFamily, EmitterProfile, MeshBodies,
-    OccurrenceAssumption, OccurrenceOmission, OmissionReason, OpaqueOmission, PartStructure,
-    RestatedBodyKind, SchemaDiscriminant,
+    exact_edge_pcurve_uses, mesh_bodies, part_structure, stated_tessellations, writable_model,
+    CarrierFamily, EmitterProfile, MeshBodies, OccurrenceAssumption, OccurrenceOmission,
+    OmissionReason, OpaqueOmission, PartStructure, RestatedBodyKind,
 };
 use cadmpeg_parasolid::xt::file::{self, PreambleEntry};
-use cadmpeg_parasolid::xt::stream::{read as read_transmit_header, TransmitForm};
 
 use crate::loss::XtLossCode;
 
-/// The output dialects this writer emits.
 pub(crate) const TARGETS: &[TargetDescriptor] = &[TargetDescriptor {
     id: crate::dialect::registry_ids::XT_TRANSMIT_BINARY,
     aliases: &[],
 }];
 
-/// BODY and ASSEMBLY `res_size`.
 const BODY_RESOLUTION_SIZE: f64 = 1000.0;
 
-/// BODY and ASSEMBLY `res_linear`.
 const BODY_LINEAR_RESOLUTION: f64 = 1.0e-8;
 
-/// The emitter profile of the transmit stream: metre lengths.
 fn emitter_profile() -> EmitterProfile<'static> {
     EmitterProfile {
-        schema: SchemaDiscriminant::SchSw33103,
         length_scale: 0.001,
         body_resolution_size: BODY_RESOLUTION_SIZE,
         body_linear_resolution: BODY_LINEAR_RESOLUTION,
-        first_use_marker: Some(0xff),
-        terminator: None,
         refused_body_kinds: &[],
         color_attribute_family: "SDL/TYSA_COLOUR",
         color_attribute_code: 8001,
+        inherited_face_colours: true,
         product_label: "XT",
-        derived_seam_curve_prefix: None,
         line_edge_trims: true,
+        exact_edge_pcurves: false,
     }
 }
 
-/// The arenas a transmit file carries.
 const COVERAGE: ArenaDispositions = {
     use ArenaDisposition::{Omitted, Reported, Written};
     ArenaDispositions {
@@ -98,46 +94,12 @@ const COVERAGE: ArenaDispositions = {
         solver_settings: Omitted,
         declared_measures: Omitted,
         point_clouds: Omitted,
+        saved_views: Omitted,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted),
         process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 };
 
-/// `ir` with every coedge keeping only its first parameter-space curve use,
-/// because a FIN states one curve reference, and the kinds of the others.
-fn without_extra_pcurve_uses(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<String>) {
-    if ir
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.len() <= 1)
-    {
-        return (ir, Vec::new());
-    }
-    let mut owned = ir.into_owned();
-    let kinds: BTreeMap<PcurveId, &'static str> = owned
-        .geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (pcurve.id.clone(), pcurve_kind(&pcurve.geometry)))
-        .collect();
-    let mut omitted = Vec::new();
-    for coedge in &mut owned.geometry.coedges {
-        let keep = coedge.pcurves.len().min(1);
-        for use_ in coedge.pcurves.drain(keep..) {
-            omitted.push(
-                kinds
-                    .get(&use_.pcurve)
-                    .map_or("unresolved", |kind| kind)
-                    .to_owned(),
-            );
-        }
-    }
-    (Cow::Owned(owned), omitted)
-}
-
-/// `ir` without its bodies that hold no region, and those bodies' identities.
-/// Product definitions no longer name the omitted bodies.
 fn without_region_free_bodies(ir: &CadIr) -> (Cow<'_, CadIr>, Vec<String>) {
     let region_owners: BTreeSet<&BodyId> = ir
         .geometry
@@ -169,7 +131,6 @@ fn without_region_free_bodies(ir: &CadIr) -> (Cow<'_, CadIr>, Vec<String>) {
     )
 }
 
-/// Whether the model states B-Rep topology the transmit stream carries.
 fn has_brep_topology(ir: &CadIr) -> bool {
     !ir.geometry.bodies.is_empty()
         && (!ir.geometry.faces.is_empty()
@@ -178,36 +139,46 @@ fn has_brep_topology(ir: &CadIr) -> bool {
             }))
 }
 
-/// Writes one `xt:transmit-binary` file.
-///
-/// # Errors
-///
-/// Returns [`CodecError::NotImplemented`] when the model holds bodies and no
-/// B-Rep topology, or a carrier family has no transmit writer.
-pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
+pub(crate) fn encode(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+) -> Result<ExportBody, CodecError> {
     let source = input.ir;
+    let absent = Presence::new(source).absent_parts().bodies;
+    let present = if absent.is_empty() {
+        Cow::Borrowed(source)
+    } else {
+        let absent = absent.iter().map(|body| body.as_str()).collect();
+        Cow::Owned(without_faces_and_bodies(
+            ctx,
+            source,
+            &BTreeSet::new(),
+            &absent,
+            &mut None,
+        )?)
+    };
     let MeshBodies {
         ir: meshed,
         unstated: unstated_mesh_details,
         open: open_meshes,
         restated_kinds,
         ..
-    } = mesh_bodies(source)?;
+    } = mesh_bodies(&present)?;
     let (ir, omitted_bodies) = without_region_free_bodies(meshed.as_ref());
-    let (ir, extra_pcurves) = without_extra_pcurve_uses(ir);
     let ir = ir.as_ref();
     let profile = emitter_profile();
     let stated = stated_tessellations(ir);
     let writable = writable_model(ir)?;
     let parts = part_structure(&writable.ir);
-    if !has_brep_topology(ir) && !source.geometry.bodies.is_empty() {
+    if !has_brep_topology(ir) && !present.geometry.bodies.is_empty() {
         return Err(CodecError::NotImplemented(
             "the model holds no B-Rep topology for a Parasolid transmit stream".to_owned(),
         ));
     }
-    let stream = write_transmit_stream_with_parts(&writable.ir, &profile, &parts)?;
+    let stream = writable.transmit_stream(&profile, &parts)?;
     let mut bytes = preamble(&stream)?;
     bytes.extend_from_slice(&stream);
+    let left_out = exact_edge_pcurve_uses(&writable.ir);
     let mut losses = Vec::new();
     losses.extend(counted_loss(
         XtLossCode::WriterProceduralReducedToCarrier,
@@ -247,10 +218,9 @@ pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
         writable
             .omitted_pcurves
             .iter()
-            .map(|use_| use_.kind.clone())
-            .chain(extra_pcurves),
+            .map(|use_| use_.kind.clone()),
         "the transmit stream omits {} parameter-space curve use(s) that have no B-spline form \
-         on a coedge whose edge states a 3D curve or follow the first use of their coedge: {}",
+         on a coedge whose edge states a 3D curve or stand beside the one curve of their FIN: {}",
     ));
     if let Some(first) = writable.restated_blend_radii.first() {
         losses.push(XtLossCode::WriterBlendRadiusSignRestated.note(format!(
@@ -266,11 +236,27 @@ pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
             writable.degenerate_edge_curves.len()
         )));
     }
+    if let Some(first) = writable.point_edges.first() {
+        losses.push(XtLossCode::WriterDegenerateCurveOmitted.note(format!(
+            "the transmit stream states {} edge(s) that are one point as their vertex alone, \
+             first {first}; XT has no EDGE at a pole of a surface",
+            writable.point_edges.len()
+        )));
+    }
+    if let Some(first) = left_out.first() {
+        losses.push(XtLossCode::WriterPcurveOmitted.note(format!(
+            "the transmit stream omits the parameter-space curve of {} coedge(s) whose edge \
+             states a 3D curve and no tolerance, because only a FIN of an EDGE with a tolerance \
+             states a curve, first {first}",
+            left_out.len()
+        )));
+    }
     if let Some(first) = writable.dropped_edge_intervals.first() {
         losses.push(XtLossCode::WriterEdgeIntervalDropped.note(format!(
-            "the transmit stream states the procedural carrier of {} edge(s) as its solved \
-             cache, on which the edge interval leaves the knot domain or misses the edge \
-             vertices; the interval does not read back, first {first}",
+            "the transmit stream omits the interval of {} bounded edge(s), either because a \
+             procedural carrier was reduced to its solved cache where the interval leaves the \
+             knot domain or misses the vertices, or because a polyline edge states no \
+             TRIMMED_CURVE, first {first}",
             writable.dropped_edge_intervals.len()
         )));
     }
@@ -285,10 +271,26 @@ pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     ));
     losses.extend(counted_loss(
         XtLossCode::WriterPcurveFitted,
-        writable.fitted_pcurves.iter().map(|use_| use_.kind.clone()),
+        writable
+            .fitted_pcurves
+            .iter()
+            .filter(|use_| !left_out.iter().any(|coedge| coedge.as_str() == use_.coedge))
+            .map(|use_| use_.kind.clone()),
         "the transmit stream states {} polar parameter-space curve use(s) as B-curves fitted \
          on the same parameter, which no rational B-curve states exactly: {}",
     ));
+    if let Some(first) = writable.fitted_curves.first() {
+        losses.push(XtLossCode::WriterCurveFitted.note(format!(
+            "the transmit stream states {} edge curve(s) that have only a construction with no \
+             XT record as curves fitted to it within the model tolerance, first {first}",
+            writable.fitted_curves.len()
+        )));
+    }
+    losses.extend(writable.fitted_curve_assumptions.iter().map(|text| {
+        XtLossCode::WriterCurveFitted.note(format!(
+            "the range of an edge on a fitted curve comes from its vertices; {text}"
+        ))
+    }));
     if let Some(first) = writable.vertex_intervals.first() {
         losses.push(XtLossCode::WriterEdgeIntervalFromVertices.note(format!(
             "the transmit stream states {} edge(s) with no interval on a degree-1 B-curve whose \
@@ -322,11 +324,25 @@ pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
         )));
     }
     losses.extend(opaque_losses(&writable.opaque));
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "XT",
+            "states a face colour as red, green and blue and writes each of these faces opaque",
+            profile.faces_without_opacity(&writable.ir),
+        ),
+    );
     if let Some(first) = omitted_bodies.first() {
         losses.push(XtLossCode::WriterBodyOmitted.note(format!(
             "the transmit stream omits {} bod(ies) with no B-Rep region and no mesh, first \
              {first}; an XT BODY holds its topology in regions",
             omitted_bodies.len()
+        )));
+    }
+    if let Some(first) = absent.first() {
+        losses.push(XtLossCode::WriterBodyOmitted.note(format!(
+            "the transmit stream omits {} bod(ies) that only components out of the product \
+             show, first {first}; a BODY that no INSTANCE places is a part of the root",
+            absent.len()
         )));
     }
     losses.extend(tessellation_losses(ir, &stated, &unstated_mesh_details));
@@ -357,8 +373,6 @@ pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     Ok(body)
 }
 
-/// The losses of the faces omitted and the edges stated with no curve because
-/// they rest on an opaque carrier, with the bodies that the omission restates.
 fn opaque_losses(opaque: &OpaqueOmission) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let template = format!(
@@ -396,8 +410,6 @@ fn opaque_losses(opaque: &OpaqueOmission) -> Vec<LossNote> {
     losses
 }
 
-/// The losses of the tessellations that no MESH record states, and of the
-/// tessellation properties that a MESH record does not state.
 fn tessellation_losses(
     ir: &CadIr,
     stated: &BTreeSet<TessellationId>,
@@ -430,8 +442,6 @@ fn tessellation_losses(
     losses
 }
 
-/// The losses of the mesh bodies stated with the kind their faces give a
-/// reader, and of the open meshes stated as loopless faces.
 fn mesh_body_losses(open: &[TessellationId], restated: &[RestatedBodyKind]) -> Vec<LossNote> {
     let mut losses = Vec::new();
     losses.extend(counted_loss(
@@ -452,16 +462,14 @@ fn mesh_body_losses(open: &[TessellationId], restated: &[RestatedBodyKind]) -> V
     losses
 }
 
-/// The text preamble with `FORMAT=binary`. `SCH` repeats the stream schema
-/// token.
 fn preamble(stream: &[u8]) -> Result<Vec<u8>, CodecError> {
     let schema = read_transmit_header(stream, TransmitForm::Transmit)
         .and_then(|header| header.schema)
         .ok_or_else(|| CodecError::malformed("XT transmit stream states no schema token"))?;
     let entry = |part, key: &'static str, value: &'static str| PreambleEntry {
         part,
-        key: key.as_bytes(),
-        value: value.as_bytes(),
+        key: Cow::Borrowed(key.as_bytes()),
+        value: Cow::Borrowed(value.as_bytes()),
     };
     let mut entries = vec![
         entry(1, "MC", "unknown"),
@@ -481,15 +489,13 @@ fn preamble(stream: &[u8]) -> Result<Vec<u8>, CodecError> {
     ];
     entries.push(PreambleEntry {
         part: 2,
-        key: b"SCH",
-        value: schema.value().as_bytes(),
+        key: Cow::Borrowed(b"SCH"),
+        value: Cow::Borrowed(schema.value().as_bytes()),
     });
     entries.push(entry(2, "USFLD_SIZE", "0"));
     Ok(file::write(&entries))
 }
 
-/// One loss that counts `items` by kind, or `None` when there is none.
-/// `template` takes the total and the `count kind` list.
 fn counted_loss(
     code: XtLossCode,
     items: impl Iterator<Item = String>,
@@ -517,11 +523,6 @@ fn counted_loss(
     )
 }
 
-/// The losses of the occurrences the part records omit or state under an
-/// assumption.
-///
-/// Each cause charges one loss that counts its occurrences and names the
-/// first of them.
 fn occurrence_losses(parts: &PartStructure) -> Vec<LossNote> {
     let mut omissions: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     for omitted in &parts.omitted {
@@ -531,6 +532,7 @@ fn occurrence_losses(parts: &PartStructure) -> Vec<LossNote> {
                 "its parent occurrence states no record or does not reach a root"
             }
             OccurrenceOmission::DepthLimit => "its occurrence path exceeds the deepest stated path",
+            OccurrenceOmission::Absent(absence) => absence.stated(),
         };
         omissions
             .entry(reason)
@@ -587,7 +589,6 @@ fn occurrence_losses(parts: &PartStructure) -> Vec<LossNote> {
     losses
 }
 
-/// The loss for the names and visibilities the stream does not state.
 fn names_loss(ir: &CadIr) -> Option<LossNote> {
     let model = &ir.geometry;
     let occurrences = ir

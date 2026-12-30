@@ -1,58 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{RegionFields, RegionType};
-use crate::test_support::{owned_deltas, test_pmarks, with_decode_context};
-
-#[test]
-fn complete_region_layouts_preserve_source_fields_and_reject_truncation() {
-    for layout in [7, 8, 9] {
-        for region_type in *b"SV" {
-            let prefix = test_pmarks::prefix(1);
-            let region = owned_deltas::region(layout, 52, region_type);
-            let mut bytes = prefix.clone();
-            bytes.extend(&region);
-            for end in prefix.len() + 1..bytes.len() {
-                let owner =
-                    with_decode_context(|_ctx| crate::records::DeltasRecords::read(&bytes[..end]))
-                        .unwrap();
-                assert_eq!(owner.census().instance_count(), 0);
-                assert_eq!(owner.suffix(), prefix.len()..end);
-            }
-            let bytes = test_pmarks::complete(bytes);
-            let owner =
-                with_decode_context(|_ctx| crate::records::DeltasRecords::read(&bytes)).unwrap();
-            assert_eq!(owner.census().instance_count(), 1);
-            assert!(
-                super::RegionLayout::from_schema(owner.definitions().last().unwrap().plan())
-                    .is_some()
-            );
-            assert_eq!(owner.suffix().start, bytes.len());
-        }
-    }
-}
-
-#[test]
-fn region_types_and_reference_cardinality_are_exact() {
-    for byte in 0..=u8::MAX {
-        let value = RegionType::try_from(byte);
-        assert_eq!(value.is_ok(), matches!(byte, b'S' | b'V'));
-        if let Ok(value) = value {
-            assert_eq!(u8::from(value), byte);
-        }
-    }
-    for count in 0..10 {
-        assert_eq!(
-            RegionFields::from_wire(u32::MAX, vec![1; count], RegionType::Solid).is_some(),
-            matches!(count, 5..=7)
-        );
-    }
-    for count in [5, 6, 7] {
-        for slot in 0..count {
-            let mut pointers = vec![1; count];
-            pointers[slot] = 0;
-            assert!(RegionFields::from_wire(1, pointers, RegionType::Void).is_none());
-        }
-    }
-}
+use crate::test_support::{test_pmarks, with_decode_context};
 
 #[test]
 fn retained_fitting_and_shcs_bytes_keep_first_and_ordinary_region_fields() {

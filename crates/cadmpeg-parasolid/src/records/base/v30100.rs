@@ -4,7 +4,6 @@
 
 use super::super::{BorrowedField, DataType};
 
-/// The schema-30100 field list of `kind`.
 pub(super) fn fields(kind: u16) -> Option<&'static [BorrowedField<'static>]> {
     Some(match kind {
         10 => &ASSEMBLY,
@@ -28,7 +27,6 @@ pub(super) fn fields(kind: u16) -> Option<&'static [BorrowedField<'static>]> {
     })
 }
 
-/// The greatest node type of the schema-30100 field lists.
 pub(super) const MAXIMUM: u16 = 204;
 
 pub(super) const fn pointer(name: &'static str, class: u16) -> BorrowedField<'static> {
@@ -47,7 +45,7 @@ pub(super) const fn variable(
     BorrowedField::new(name, data_type, class, 1, true)
 }
 
-const ASSEMBLY: [BorrowedField<'static>; 20] = [
+pub(super) const ASSEMBLY: [BorrowedField<'static>; 20] = [
     scalar("highest_node_id", DataType::Integer),
     pointer("attributes_features", 1019),
     pointer("attribute_chains", 70),
@@ -70,7 +68,7 @@ const ASSEMBLY: [BorrowedField<'static>; 20] = [
     pointer("mesh_offset_data", 206),
 ];
 
-const BODY: [BorrowedField<'static>; 34] = [
+pub(super) const BODY: [BorrowedField<'static>; 34] = [
     scalar("highest_node_id", DataType::Integer),
     pointer("attributes_features", 1019),
     pointer("attribute_chains", 70),
@@ -160,7 +158,7 @@ pub(super) const POINTER_LIS_BLOCK: [BorrowedField<'static>; 4] = [
     variable("entries", DataType::Pointer, 1001),
 ];
 
-const WORLD: [BorrowedField<'static>; 18] = [
+pub(super) const WORLD: [BorrowedField<'static>; 18] = [
     pointer("assembly", 10),
     pointer("attribute", 81),
     pointer("body", 12),

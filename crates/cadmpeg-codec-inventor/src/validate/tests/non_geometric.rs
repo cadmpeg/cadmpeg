@@ -9,7 +9,6 @@ fn a_polygon_control_relation_with_two_different_vertices_still_requires_resolut
 {
     let null_reference = PmDcReference::from_packed(0);
     let other_reference = PmDcReference::from_packed(0x8000_0002);
-    // (second vertex reference, whether its target record exists, expected finding)
     for (second, target_exists, expect_finding) in [
         (null_reference, false, false),
         (other_reference, true, false),
@@ -43,7 +42,11 @@ fn a_polygon_control_relation_with_two_different_vertices_still_requires_resolut
             }))?);
         }
         let mut findings = Vec::new();
-        super::super::validate_sketches(&data, &mut findings);
+        super::super::validate_sketches(
+            &data,
+            &super::super::StoredTypes::new(&data.records),
+            &mut findings,
+        );
         assert_eq!(!findings.is_empty(), expect_finding, "{findings:?}");
         assert!(
             findings

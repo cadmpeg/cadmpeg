@@ -91,8 +91,6 @@ pub(crate) const REFERENCE_COUNT: usize = 261;
 pub(crate) const GENERIC_SCOPE_REFERENCE_MARKER: usize = 265;
 /// Offset of `generic_scope_reference_record` (`u32`, little-endian). Spec §3.1.
 pub(crate) const GENERIC_SCOPE_REFERENCE_RECORD: usize = 266;
-/// Offset of `generic_scope_reference_field` (`bytes[6]`). Spec §3.1.
-pub(crate) const GENERIC_SCOPE_REFERENCE_FIELD: usize = 270;
 /// Offset of `history_state_id` (`u32`, little-endian). Spec §3.1.
 pub(crate) const HISTORY_STATE_ID: usize = 276;
 /// Offset of `kind_length` (`u32`, little-endian). Spec §3.1.

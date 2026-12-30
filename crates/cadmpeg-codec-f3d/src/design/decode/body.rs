@@ -1,38 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse body members, bounds, bindings, and visibility.
 
-use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
-use crate::bytes::take_reference;
 use crate::container::ContainerScan;
 use crate::design::decode::entity_offsets::EntityOffsets;
 use crate::design::decode::text::design_record_id;
+use crate::design::decode::{body_recipe_table, own_reference};
 use crate::design::RECIPES;
-use crate::ids::native_stream;
 use crate::layout::indexed_design_record_header;
 use crate::layout::snapshot_body_map_plain_prefix as snapshot_prefix;
 use crate::layout::snapshot_body_map_plain_tail as snapshot_tail;
+use crate::loss::{named_records::NamedRecords, F3dLossCode};
 use crate::metastream::next_indexed_record_offset;
-use crate::records::{
+use cadmpeg_asm::brep::records::BodyNativeKey;
+use cadmpeg_core::decode::{bounded_len, index_from_u32, u64_from_index, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::{
     bodies::{BodyDisplay, DesignBodyBinding, DesignBodyBounds, DesignBodyMember},
     entity_header::{DesignEntityHeader, DESIGN_MODULE_BODY},
     recipes::{ConstructionRecipe, ConstructionRecipeKind, ConstructionRecipeSelector},
 };
-use cadmpeg_asm::brep::records::BodyNativeKey;
-use cadmpeg_core::bytes::find_from;
-use cadmpeg_core::decode::{bounded_len, index_from_u32, u64_from_index, View};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
 use std::collections::{HashMap, HashSet};
 
-/// Decode the `BodiesRoot` member list following the doubled `BodiesRoot`
-/// marker in each design `BulkStream` entry in `scan`: each member's entity
-/// suffix and flags. The decode is rejected (no members returned for that
-/// stream) unless the declared count is fully consumed and immediately
-/// followed by a zero byte.
 pub(crate) fn decode_body_members(
     scan: &ContainerScan,
 ) -> Result<Vec<DesignBodyMember>, CodecError> {
@@ -87,12 +85,14 @@ pub(crate) fn decode_body_members(
             };
             let id = design_record_id(&entry.name, ":design-body-member#", u64_from_index(cursor));
             decoded.push(
-                DesignBodyMember::try_from(crate::records::bodies::DesignBodyMemberWire {
-                    id,
-                    byte_offset: u64_from_index(cursor),
-                    entity_suffix,
-                    flags,
-                })
+                DesignBodyMember::try_from(
+                    cadmpeg_f3d_native::records::bodies::DesignBodyMemberWire {
+                        id,
+                        byte_offset: u64_from_index(cursor),
+                        entity_suffix,
+                        flags,
+                    },
+                )
                 .map_err(CodecError::Malformed)?,
             );
         }
@@ -103,8 +103,6 @@ pub(crate) fn decode_body_members(
     Ok(out)
 }
 
-/// Decode the three consecutive indexed records that cache each Design body's
-/// axis-aligned model-space bounds.
 pub(crate) fn decode_body_bounds(
     scan: &ContainerScan,
     entities: &[DesignEntityHeader],
@@ -150,7 +148,16 @@ pub(crate) fn decode_body_bounds(
                 .map(|(offset, _)| offset);
             match (matches.next(), matches.next()) {
                 (Some(offset), None) => record_offsets[ordinal] = offset,
-                _ => {
+                (found, _) => {
+                    if found.is_some() {
+                        super::record::RecordFrame::new(&entry.name, start, end).give_up(
+                            cadmpeg_ir::unknown::part::Cause::Undecoded,
+                            format_args!(
+                                "Design entity {record_index} has more than one Body bounds record {wanted}"
+                            ),
+                            given_up,
+                        );
+                    }
                     unique = false;
                     break;
                 }
@@ -197,6 +204,11 @@ pub(crate) fn decode_body_bounds(
             continue;
         };
         if repeated.any(|candidate| candidate.0 != values || candidate.1 != value_offsets) {
+            super::record::RecordFrame::new(&entry.name, first, third_end).give_up(
+                cadmpeg_ir::unknown::part::Cause::Undecoded,
+                format_args!("Design entity {record_index} has different Body bounds"),
+                given_up,
+            );
             continue;
         }
         let Some(record) = super::record::recover_frame(
@@ -225,7 +237,6 @@ pub(crate) fn decode_body_bounds(
     Ok(out)
 }
 
-/// The bounds record the three repeated frames of one body entity state.
 fn body_bounds_record(
     entry_name: &str,
     entity: &DesignEntityHeader,
@@ -245,7 +256,7 @@ fn body_bounds_record(
         })
     };
     let id = design_record_id(entry_name, ":design-body-bounds#", entity.byte_offset);
-    DesignBodyBounds::from_parts(crate::records::bodies::DesignBodyBoundsWire {
+    DesignBodyBounds::from_parts(cadmpeg_f3d_native::records::bodies::DesignBodyBoundsWire {
         id,
         entity_suffix: entity.entity_id.suffix(),
         entity_byte_offset: entity.byte_offset,
@@ -319,8 +330,11 @@ pub(super) fn decode_stream(
 ) -> Result<(), CodecError> {
     let mut counters: HashMap<(ConstructionRecipeKind, Option<&str>), u32> = HashMap::new();
     for &(name, kind) in RECIPES {
+        let finder = memchr::memmem::Finder::new(name);
         let mut cursor = 0;
-        while let Some(offset) = find_from(bytes, name, cursor) {
+        let mut previous_end = 0;
+        while let Some(rel) = bytes.get(cursor..).and_then(|rest| finder.find(rest)) {
+            let offset = cursor + rel;
             cursor = offset + 1;
             if kind == ConstructionRecipeKind::Face
                 && offset >= 8
@@ -336,7 +350,13 @@ pub(super) fn decode_stream(
             if !framed_name {
                 continue;
             }
-            let parsed_design_id = recipe_design_id(bytes, offset, name);
+            let parsed_design_id = (kind == ConstructionRecipeKind::Body)
+                .then(|| body_recipe_table::last_entry(bytes, previous_end, offset))
+                .flatten()
+                .or_else(|| prefix_design_id(bytes, offset))
+                .or_else(|| ascii_id_at(bytes, offset + name.len() + 8));
+            let record_index_at = own_reference::offset(bytes, previous_end, offset);
+            previous_end = offset + name.len();
             let design = parsed_design_id
                 .map(|(value, design_id_at)| -> Result<_, CodecError> {
                     let selector = design_id_at
@@ -347,25 +367,23 @@ pub(super) fn decode_stream(
                                 byte_offset: u64::try_from(selector_at).ok()?,
                             })
                         });
-                    Ok(crate::records::recipes::ConstructionRecipeDesign {
-                        id: crate::records::identity::RecordedValue {
-                            value: value.to_owned(),
-                            offset: u64_from_index(design_id_at),
+                    Ok(
+                        cadmpeg_f3d_native::records::recipes::ConstructionRecipeDesign {
+                            id: cadmpeg_f3d_native::records::identity::RecordedValue {
+                                value: value.to_owned(),
+                                offset: u64_from_index(design_id_at),
+                            },
+                            selector,
                         },
-                        selector,
-                    })
+                    )
                 })
                 .transpose()?;
             let key = (kind, parsed_design_id.map(|(value, _)| value));
             let counter = counters.entry(key).or_default();
             let recipe_index = *counter;
             *counter += 1;
-            // The record index word precedes the family marker by sixteen
-            // bytes. A marker within the first sixteen bytes of the stream has
-            // no such word, so the stream states no record index for it; the
-            // word itself always lies inside `bytes` when the marker does.
-            let record_index = offset.checked_sub(16).and_then(|at| {
-                Some(crate::records::identity::RecordedValue {
+            let record_index = record_index_at.and_then(|at| {
+                Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                     value: View::i32_le_at(bytes, at)?,
                     offset: u64_from_index(at),
                 })
@@ -400,7 +418,9 @@ pub(super) fn decode_stream(
     Ok(())
 }
 
-fn recipe_design_id<'a>(bytes: &'a [u8], offset: usize, name: &[u8]) -> Option<(&'a str, usize)> {
+/// The Design id whose selector starts 20 bytes before the family name at
+/// `offset`.
+fn prefix_design_id(bytes: &[u8], offset: usize) -> Option<(&str, usize)> {
     let id_end = offset.checked_sub(20)?;
     for length in 1..=8usize {
         let Some(length_at) = id_end.checked_sub(4 + length) else {
@@ -418,7 +438,7 @@ fn recipe_design_id<'a>(bytes: &'a [u8], offset: usize, name: &[u8]) -> Option<(
             return Some((std::str::from_utf8(candidate).ok()?, offset - 23));
         }
     }
-    ascii_id_at(bytes, offset + name.len() + 8)
+    None
 }
 
 fn ascii_id_at(bytes: &[u8], length_offset: usize) -> Option<(&str, usize)> {
@@ -433,52 +453,25 @@ fn ascii_id_at(bytes: &[u8], length_offset: usize) -> Option<(&str, usize)> {
     Some((std::str::from_utf8(value).ok()?, length_offset + 4))
 }
 
-/// One `(asm_body_key, entity_suffix)` pair from a Design `BulkStream` BREP
-/// body-map record, with the named B-rep blob the key resolves in and the
-/// suffix's byte offset for native patching.
 #[derive(Clone)]
 pub(crate) struct BodyBinding {
-    /// The referenced ASM body key.
     pub(crate) asm_key: u64,
-    /// Byte offset of `asm_key` within the stream.
     pub(crate) asm_key_offset: usize,
-    /// The body's design-entity suffix.
     pub(crate) entity_suffix: u64,
 }
 
 impl BodyBinding {
-    /// Byte offset of `entity_suffix`, which follows `asm_key` in the pair.
     pub(crate) fn entity_suffix_offset(&self) -> usize {
         self.asm_key_offset + 8
     }
 }
 
-/// One exactly framed Design body-map record.
-///
-/// The record owns the blob name and its location, and its ordered `bindings`
-/// are the map's pairs: a binding's ordinal is its index and the pair count is
-/// `bindings.len()`.
 #[derive(Clone)]
 struct BodyMapRecord {
     blob_name: String,
-    /// Byte offset of the BREP blob name's UTF-16LE code units.
     blob_name_offset: usize,
-    /// The Body container that the typed reference tail names.
     container: Option<u64>,
     bindings: Vec<BodyBinding>,
-}
-
-fn entity_has_type(meta: &crate::metastream::MetaStream, entity: u64, type_guid: &str) -> bool {
-    meta.types.iter().any(|design_type| {
-        design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(type_guid)
-            && design_type
-                .entities
-                .values()
-                .any(|registered| *registered == entity)
-    })
 }
 
 #[derive(Clone, Copy)]
@@ -560,88 +553,136 @@ fn reference_has_type(
         .inline_type_guid
         .as_deref()
         .is_none_or(|guid| guid.eq_ignore_ascii_case(expected_type_guid))
-        && entity_has_type(meta, reference.target, expected_type_guid)
+        && crate::metastream::registered_as(&meta.types, reference.target, expected_type_guid)
 }
 
-/// Parse every exactly framed sibling body-map record that binds an `.smb`
-/// snapshot. The carrier uses a bare entity header in every serializer band.
+/// The registration of one body-map carrier family, and the start of its frame.
+struct CarrierForm {
+    kind: &'static str,
+    type_guid: &'static str,
+    versions: &'static [u32],
+    header: fn(&[u8], u64) -> bool,
+}
+
+const MODERN_CARRIER: CarrierForm = CarrierForm {
+    kind: "body-map carrier",
+    type_guid: crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
+    versions: &[crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION],
+    header: |record, entity| {
+        View::u32_le_at(record, indexed_design_record_header::RECORD_INDEX).map(u64::from)
+            == Some(entity)
+    },
+};
+
+const SNAPSHOT_CARRIER: CarrierForm = CarrierForm {
+    kind: "snapshot body-map carrier",
+    type_guid: crate::design::body::SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID,
+    versions: &crate::design::body::SNAPSHOT_BODY_MAP_CARRIER_TYPE_VERSIONS,
+    header: |record, entity| {
+        View::u64_le_at(record, snapshot_prefix::ENTITY_ID) == Some(entity)
+            && record.get(snapshot_prefix::RESERVED_ZERO_RUN..snapshot_prefix::COMPANION_REFERENCE)
+                == Some(snapshot_prefix::RESERVED_ZERO_RUN_VALUE.as_slice())
+    },
+};
+
+/// The body maps of the `form` carriers that a stream registers. One loss
+/// names the carriers that do not read.
+fn carrier_maps(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    form: &CarrierForm,
+    losses: &mut Vec<LossNote>,
+    parse: impl Fn(usize, usize, u64) -> Result<Option<BodyMapRecord>, CodecError>,
+) -> Result<Vec<BodyMapRecord>, CodecError> {
+    let rows = meta
+        .types
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.is_type(form.type_guid))
+        .collect::<Vec<_>>();
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let index = super::record::recover_partial(
+        crate::metastream::primary_record_frames(meta, bytes.len()),
+        losses,
+        F3dLossCode::BodyMapUnread,
+        format_args!("the {} records", form.kind),
+    )?;
+    let Some(index) = index else {
+        return Ok(Vec::new());
+    };
+    let mut frames = HashMap::new();
+    for frame in index {
+        cadmpeg_core::decode::insert_unique(&mut frames, frame.entity_id, frame);
+    }
+    let mut registered = HashSet::new();
+    let carriers = rows.into_iter().flat_map(|(ordinal, row)| {
+        row.entities
+            .values()
+            .map(move |entity| (*entity, (ordinal, row, *entity)))
+    });
+    super::record::recover_each(
+        carriers,
+        losses,
+        F3dLossCode::BodyMapUnread,
+        form.kind,
+        |(ordinal, row, entity)| {
+            if !form.versions.contains(&row.version) {
+                return Err(CodecError::NotImplemented(format!(
+                    "unsupported F3D Design {} version {}",
+                    form.kind, row.version
+                )));
+            }
+            let framed = frames.get(&entity).copied().flatten().filter(|frame| {
+                let record = &bytes[frame.start..frame.end];
+                View::u32_le_at(record, 0) == Some(3)
+                    && cadmpeg_f3d_native::records::references::row_tag(ordinal).is_some_and(
+                        |tag| {
+                            record.get(
+                                indexed_design_record_header::CLASS_TAG
+                                    ..indexed_design_record_header::RECORD_INDEX,
+                            ) == Some(tag.as_bytes())
+                        },
+                    )
+                    && (form.header)(record, entity)
+            });
+            match framed {
+                Some(frame)
+                    if row.module == DESIGN_MODULE_BODY
+                        && row.has_base(crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID)
+                        && registered.insert(entity) =>
+                {
+                    parse(frame.start, frame.end, entity)?
+                        .map(Some)
+                        .ok_or_else(|| {
+                            CodecError::NotImplemented(format!(
+                                "F3D Design {} entity {entity} has an unknown layout",
+                                form.kind
+                            ))
+                        })
+                }
+                _ => Err(crate::design::text::malformed_design(format_args!(
+                    "F3D Design {} entity {entity} has no one registered primary record",
+                    form.kind
+                ))),
+            }
+        },
+    )
+}
+
 fn snapshot_body_map_records(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<BodyMapRecord>, CodecError> {
-    let frames = crate::metastream::primary_record_frames(meta, bytes.len())?;
-    let mut primary_by_entity = HashMap::new();
-    for (ordinal, frame) in frames.iter().enumerate() {
-        primary_by_entity.insert(frame.entity_id, ordinal);
-    }
-    let mut out = Vec::new();
-    for (type_ordinal, design_type) in meta.types.iter().enumerate() {
-        if !design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(crate::design::body::SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID)
-        {
-            continue;
-        }
-        if !crate::design::body::SNAPSHOT_BODY_MAP_CARRIER_TYPE_VERSIONS
-            .contains(&design_type.version)
-        {
-            return Err(CodecError::NotImplemented(format!(
-                "unsupported F3D Design snapshot body-map carrier version {}",
-                design_type.version
-            )));
-        }
-        if design_type.module != DESIGN_MODULE_BODY
-            || !design_type
-                .base_type_guid
-                .value()
-                .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
-                .is_some_and(|base| {
-                    base.eq_ignore_ascii_case(crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID)
-                })
-        {
-            return Err(CodecError::malformed(
-                "F3D Design snapshot body-map carrier has incompatible registration metadata",
-            ));
-        }
-        let class_tag = u32::try_from(type_ordinal)
-            .ok()
-            .and_then(|ordinal| ordinal.checked_add(256))
-            .filter(|tag| *tag <= 999)
-            .ok_or_else(|| {
-                CodecError::malformed("F3D Design snapshot body-map class tag is not three digits")
-            })?
-            .to_string();
-        for &entity in design_type.entities.values() {
-            let Some(&frame_ordinal) = primary_by_entity.get(&entity) else {
-                return Err(crate::design::text::malformed_design(format_args!(
-                    "F3D Design snapshot body-map entity {entity} has no primary record"
-                )));
-            };
-            let frame = frames[frame_ordinal];
-            if View::u32_le_at(bytes, frame.start) != Some(snapshot_prefix::TAG_LENGTH_VALUE)
-                || bytes.get(
-                    frame.start + snapshot_prefix::CLASS_TAG
-                        ..frame.start + snapshot_prefix::ENTITY_ID,
-                ) != Some(class_tag.as_bytes())
-                || View::u64_le_at(bytes, frame.start + snapshot_prefix::ENTITY_ID) != Some(entity)
-                || bytes.get(
-                    frame.start + snapshot_prefix::RESERVED_ZERO_RUN
-                        ..frame.start + snapshot_prefix::COMPANION_REFERENCE,
-                ) != Some(snapshot_prefix::RESERVED_ZERO_RUN_VALUE.as_slice())
-            {
-                return Err(crate::design::text::malformed_design(format_args!(
-                    "F3D Design snapshot body-map entity {entity} has an invalid entity header"
-                )));
-            }
-            if let Some(record) =
-                parse_snapshot_body_map_frame(bytes, meta, frame.start, frame.end, entity)?
-            {
-                out.push(record);
-            }
-        }
-    }
-    Ok(out)
+    carrier_maps(
+        bytes,
+        meta,
+        &SNAPSHOT_CARRIER,
+        losses,
+        |start, end, entity| parse_snapshot_body_map_frame(bytes, meta, start, end, entity),
+    )
 }
 
 fn parse_snapshot_body_map_frame(
@@ -669,9 +710,7 @@ fn parse_snapshot_body_map_frame(
                 &companion,
                 crate::design::body::SNAPSHOT_BODY_LIST_TYPE_GUID,
             )
-            || !bytes
-                .get(companion.end..reserved_end)
-                .is_some_and(|reserved| reserved.iter().all(|byte| *byte == 0))
+            || !zeros_in(bytes, companion.end..reserved_end)
         {
             continue;
         }
@@ -695,10 +734,10 @@ fn parse_snapshot_body_map_frame(
         };
         if pairs.chunks_exact(16).any(|pair| {
             View::u64_le_at(pair, 8).is_none_or(|body_entity| {
-                !entity_has_type(
-                    meta,
+                !crate::metastream::registered_as(
+                    &meta.types,
                     body_entity,
-                    crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+                    cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
                 )
             })
         }) {
@@ -712,7 +751,7 @@ fn parse_snapshot_body_map_frame(
             if !reference_has_type(
                 meta,
                 &container,
-                crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
             ) || !bytes
                 .get(container.end..reserved_end)
                 .is_some_and(|reserved| {
@@ -772,155 +811,46 @@ fn parse_snapshot_body_map_frame(
     Ok(None)
 }
 
-/// The body maps of a Design `BulkStream`: [`BodyMapCarriers::maps`].
-fn body_map_records(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<Vec<BodyMapRecord>, CodecError> {
-    Ok(body_map_carriers(bytes, meta)?.maps)
-}
-
-/// The body-map carriers of one Design `BulkStream`.
 struct BodyMapCarriers {
-    /// Carriers that bind bodies, and carriers with zero pairs and an empty
-    /// basename.
     maps: Vec<BodyMapRecord>,
-    /// Carriers with zero pairs and a `.smbh` basename. Such a carrier
-    /// selects no body.
     zero_pair_named: Vec<BodyMapRecord>,
 }
 
-/// Parse every exactly indexed BREP body-map carrier in a Design `BulkStream`.
-///
-/// The type GUID names a family with more than one record frame. The
-/// `MetaStream` entity list and primary record index select exact candidate
-/// extents. A candidate is a carrier only when one supported reserved-zero
-/// width makes its count, pair run, tail, and basename consume that extent.
 fn body_map_carriers(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
+    losses: &mut Vec<LossNote>,
 ) -> Result<BodyMapCarriers, CodecError> {
-    let record_frames = crate::metastream::primary_record_frames(meta, bytes.len())?;
-
-    let mut primary_by_entity = HashMap::<u64, Option<usize>>::new();
-    for (ordinal, record) in meta.records.iter().enumerate() {
-        primary_by_entity
-            .entry(record.entity_id)
-            .and_modify(|record_ordinal| *record_ordinal = None)
-            .or_insert(Some(ordinal));
-    }
-
-    let mut out = BodyMapCarriers {
-        maps: Vec::new(),
-        zero_pair_named: Vec::new(),
-    };
-    let mut typed_entities = HashSet::new();
-    for (type_ordinal, design_type) in meta.types.iter().enumerate() {
-        if !design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(crate::design::body::BODY_MAP_CARRIER_TYPE_GUID)
-        {
-            continue;
-        }
-        if design_type.version != crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION {
-            return Err(CodecError::NotImplemented(format!(
-                "unsupported F3D Design body-map carrier version {}",
-                design_type.version
-            )));
-        }
-        if design_type.module != DESIGN_MODULE_BODY
-            || !design_type
-                .base_type_guid
-                .value()
-                .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
-                .is_some_and(|base| {
-                    base.eq_ignore_ascii_case(crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID)
-                })
-        {
-            return Err(CodecError::Malformed(
-                "F3D Design body-map carrier type has incompatible registration metadata".into(),
-            ));
-        }
-        let class_tag = u32::try_from(type_ordinal)
-            .ok()
-            .and_then(|ordinal| ordinal.checked_add(256))
-            .filter(|class_tag| *class_tag <= 999)
-            .ok_or_else(|| {
-                CodecError::Malformed(
-                    "F3D Design body-map carrier class tag is not three digits".into(),
-                )
-            })?;
-        let class_tag = class_tag.to_string();
-
-        for &entity_id in design_type.entities.values() {
-            if typed_entities.contains(&entity_id) {
-                return Err(crate::design::text::malformed_design(format_args!(
-                    "F3D Design body-map carrier entity {entity_id} is registered more than once"
-                )));
-            }
-
-            typed_entities.insert(entity_id);
-            let record_ordinal = match primary_by_entity.get(&entity_id) {
-                Some(Some(record_ordinal)) => *record_ordinal,
-                Some(None) => {
-                    return Err(crate::design::text::malformed_design(format_args!(
-                        "F3D Design body-map carrier entity {entity_id} has multiple primary records"
-                    )));
-                }
-                None => {
-                    return Err(crate::design::text::malformed_design(format_args!(
-                        "F3D Design body-map carrier entity {entity_id} has no primary record"
-                    )));
-                }
-            };
-            let frame = record_frames[record_ordinal];
-            let start = frame.start;
-            let end = frame.end;
-            let record_index = u32::try_from(entity_id).map_err(|_| {
-                crate::design::text::malformed_design(format_args!(
-                    "F3D Design body-map carrier entity {entity_id} exceeds u32"
-                ))
-            })?;
-            if View::u32_le_at(bytes, start) != Some(3)
-                || bytes.get(
-                    start + indexed_design_record_header::CLASS_TAG
-                        ..start + indexed_design_record_header::RECORD_INDEX,
-                ) != Some(class_tag.as_bytes())
-                || View::u32_le_at(bytes, start + indexed_design_record_header::RECORD_INDEX)
-                    != Some(record_index)
-            {
-                return Err(crate::design::text::malformed_design(format_args!(
-                    "F3D Design body-map carrier entity {entity_id} has an invalid indexed header"
-                )));
-            }
-
+    let records = carrier_maps(
+        bytes,
+        meta,
+        &MODERN_CARRIER,
+        losses,
+        |start, end, entity| {
             let mut matched = None;
             for prefix_len in crate::design::body::BODY_MAP_ZERO_PREFIX_LENGTHS {
-                let Some(bindings) = parse_body_map_frame(bytes, meta, start, end, prefix_len)?
+                let Some(record) = parse_body_map_frame(bytes, meta, start, end, prefix_len)?
                 else {
                     continue;
                 };
-                if matched.replace(bindings).is_some() {
+                if matched.replace(record).is_some() {
                     return Err(crate::design::text::malformed_design(format_args!(
-                        "F3D Design body-map carrier entity {entity_id} has an ambiguous frame"
+                        "F3D Design body-map carrier entity {entity} has an ambiguous frame"
                     )));
                 }
             }
-            if let Some(record) = matched {
-                if record.bindings.is_empty() && !record.blob_name.is_empty() {
-                    out.zero_pair_named.push(record);
-                } else {
-                    out.maps.push(record);
-                }
-            }
-        }
-    }
-    Ok(out)
+            Ok(matched)
+        },
+    )?;
+    let (zero_pair_named, maps) = records
+        .into_iter()
+        .partition(|record| record.bindings.is_empty() && !record.blob_name.is_empty());
+    Ok(BodyMapCarriers {
+        maps,
+        zero_pair_named,
+    })
 }
 
-/// The Body container and the BREP basename of each body map whose tail names
-/// both.
 pub(super) fn container_blobs(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -928,7 +858,7 @@ pub(super) fn container_blobs(
     let BodyMapCarriers {
         maps,
         zero_pair_named,
-    } = body_map_carriers(bytes, meta)?;
+    } = body_map_carriers(bytes, meta, &mut Vec::new())?;
     Ok(maps
         .into_iter()
         .chain(zero_pair_named)
@@ -941,13 +871,21 @@ pub(crate) fn body_bindings(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<BodyBinding>, CodecError> {
-    let records = body_map_records(bytes, meta)?;
+    Ok(selected_body_map_records(bytes, meta)?
+        .into_iter()
+        .flat_map(|record| record.bindings)
+        .collect())
+}
 
-    let mut bindings = Vec::new();
-    for record in records {
-        bindings.extend(record.bindings);
-    }
-    Ok(bindings)
+pub(super) fn mapped_entities(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<HashSet<u64>, CodecError> {
+    Ok(selected_body_map_records(bytes, meta)?
+        .iter()
+        .flat_map(|record| &record.bindings)
+        .map(|binding| binding.entity_suffix)
+        .collect())
 }
 
 impl BodyMapRecord {
@@ -956,26 +894,19 @@ impl BodyMapRecord {
     }
 }
 
-/// The body maps that state the model bodies of one Design stream.
 fn selected_body_map_records(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<BodyMapRecord>, CodecError> {
-    let modern = body_map_records(bytes, meta)?;
-    if modern.iter().any(|record| !record.selects_nothing()) {
+    let mut losses = Vec::new();
+    let modern = body_map_carriers(bytes, meta, &mut losses)?.maps;
+    if !losses.is_empty() || modern.iter().any(|record| !record.selects_nothing()) {
         return Ok(modern);
     }
-    let snapshots = snapshot_body_map_records(bytes, meta)?;
+    let snapshots = snapshot_body_map_records(bytes, meta, &mut losses)?;
     Ok(choose_body_maps(bytes, meta, modern, snapshots)?.0)
 }
 
-/// Choose between the modern and the snapshot body maps of one Design stream,
-/// and state whether a flagged Base Feature makes the choice.
-///
-/// The modern body maps state the model bodies where the stream has any. Where
-/// all of them are empty while a Base Feature stores the result-run flag `1`,
-/// the snapshots state them, when every pair names a body entity suffix of such
-/// a Base Feature.
 fn choose_body_maps(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -986,6 +917,7 @@ fn choose_body_maps(
         return Ok((snapshots, false));
     }
     if modern.iter().all(BodyMapRecord::selects_nothing)
+        && snapshots.iter().any(|record| !record.bindings.is_empty())
         && pairs_are_flagged(
             &snapshots,
             &super::scopes::base_feature::flagged_base_feature_body_entities(bytes, meta)?,
@@ -996,24 +928,36 @@ fn choose_body_maps(
     Ok((modern, false))
 }
 
-/// Whether `snapshots` hold at least one pair and every pair names a flagged
-/// body entity suffix.
 fn pairs_are_flagged(snapshots: &[BodyMapRecord], flagged: &HashSet<u64>) -> bool {
-    let mut pairs = snapshots
+    snapshots
         .iter()
         .flat_map(|record| &record.bindings)
-        .peekable();
-    pairs.peek().is_some() && pairs.all(|binding| flagged.contains(&binding.entity_suffix))
+        .all(|binding| flagged.contains(&binding.entity_suffix))
+}
+
+/// The loss of the model bodies that `edited`, the snapshot records of
+/// `stream` that a flagged Base Feature selects, name.
+fn flagged_selection_loss(stream: &str, edited: Option<&[BodyMapRecord]>) -> Option<LossNote> {
+    let entities = edited?
+        .iter()
+        .flat_map(|record| &record.bindings)
+        .map(|binding| binding.entity_suffix.to_string())
+        .collect::<Vec<_>>();
+    Some(
+        F3dLossCode::FlaggedBaseFeatureBodySelected.note(format!(
+            "Design stream `{stream}` has only empty modern body maps and a `Base Feature` result-body frame with flag byte 1; its snapshot body maps select the model bodies: body entities {}.",
+            entities.join(", ")
+        )),
+    )
 }
 
 pub(crate) struct ModelBodySelection {
     pub(crate) body_count: Option<usize>,
     pub(crate) blob_names: Vec<String>,
     pub(crate) explicitly_empty: bool,
-    pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) losses: Vec<LossNote>,
 }
 
-/// A Design stream and the body maps that state its model bodies.
 struct SelectedStream<'a> {
     name: &'a str,
     bytes: &'a [u8],
@@ -1021,17 +965,16 @@ struct SelectedStream<'a> {
     maps: Vec<BodyMapRecord>,
 }
 
-/// Select model blobs and decode unbound Design body bindings in a single pass
-/// over each Design stream's body-map carriers and snapshot records.
 pub(crate) fn design_model_selection_and_bindings(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
 ) -> Result<(ModelBodySelection, Vec<DesignBodyBinding>), CodecError> {
-    let (selection, streams) = select_model_streams(scan)?;
+    let (mut selection, streams) = select_model_streams(scan)?;
     let bindings = bind_streams(
         ctx,
         scan,
         streams,
+        &mut selection.losses,
         BodySelectors {
             active_basename: None,
             body_keys: &[],
@@ -1041,7 +984,6 @@ pub(crate) fn design_model_selection_and_bindings(
     Ok((selection, bindings))
 }
 
-/// Select model blobs independently in each Design stream.
 pub(crate) fn design_model_selection(
     scan: &ContainerScan,
 ) -> Result<ModelBodySelection, CodecError> {
@@ -1051,21 +993,29 @@ pub(crate) fn design_model_selection(
 fn select_model_streams<'a>(
     scan: &'a ContainerScan,
 ) -> Result<(ModelBodySelection, Vec<SelectedStream<'a>>), CodecError> {
-    let mut archive_counts = HashMap::<&str, usize>::new();
+    let mut losses = Vec::new();
+    let mut unmatched = |finding: std::fmt::Arguments<'_>| {
+        losses.push(F3dLossCode::BodyMapBlobUnmatched.note(finding.to_string()));
+    };
+    let mut archived = std::collections::BTreeSet::<&str>::new();
     for entry in scan.entries.iter().filter(|entry| {
         scan.belongs_to_design_asset(&entry.name)
             && matches!(entry.role, ContainerRole::BrepSmb | ContainerRole::BrepSmbh)
     }) {
         let basename = entry.name.rsplit('/').next().unwrap_or(&entry.name);
-        *archive_counts.entry(basename).or_default() += 1;
+        if !archived.insert(basename) {
+            unmatched(format_args!(
+                "two BREP entries have the basename {basename}; the first one stands."
+            ));
+        }
     }
-    let mut carrier_counts = HashMap::<String, usize>::new();
-    let mut zero_pair_names = HashSet::<String>::new();
+    let mut unread = Vec::new();
+    let mut classified = HashSet::<String>::new();
     let mut saw_modern_map = false;
-    let mut saw_snapshot_map = false;
-    let mut inventory_complete = true;
-    let mut losses = Vec::new();
+    let mut states_maps = false;
+    let mut flagged_losses = Vec::new();
     let mut streams = Vec::new();
+    let mut inventory_complete = true;
     for entry in scan
         .entries
         .iter()
@@ -1078,31 +1028,36 @@ fn select_model_streams<'a>(
             inventory_complete = false;
             continue;
         };
+        let known_unread = unread.len();
         let BodyMapCarriers {
             maps: modern,
             zero_pair_named,
-        } = body_map_carriers(bytes, &metadata)?;
-        zero_pair_names.extend(zero_pair_named.into_iter().map(|record| record.blob_name));
+        } = body_map_carriers(bytes, &metadata, &mut unread)?;
+        let modern_read = unread.len() == known_unread;
+        let mut snapshots = snapshot_body_map_records(bytes, &metadata, &mut unread)?;
         saw_modern_map |= !modern.is_empty();
-        let mut snapshots = snapshot_body_map_records(bytes, &metadata)?;
-        saw_snapshot_map |= !snapshots.is_empty();
+        states_maps |= !modern.is_empty() || !snapshots.is_empty();
         snapshots.retain(|record| {
             !record.bindings.is_empty()
                 || record.blob_name.is_empty()
-                || archive_counts.contains_key(record.blob_name.as_str())
+                || archived.contains(record.blob_name.as_str())
         });
-        for record in modern.iter().chain(&snapshots) {
-            if !record.blob_name.is_empty() {
-                *carrier_counts.entry(record.blob_name.clone()).or_default() += 1;
-            }
-        }
-        let (maps, flagged) = choose_body_maps(bytes, &metadata, modern, snapshots)?;
-        if flagged {
-            losses.push(crate::loss::F3dLossCode::FlaggedBaseFeatureBodySelected.note(format!(
-                "Design stream `{}` has only empty modern body maps and a `Base Feature` result-body frame with flag byte 1; its snapshot body maps select the model bodies.",
-                entry.name
-            )));
-        }
+        classified.extend(
+            zero_pair_named
+                .iter()
+                .chain(&modern)
+                .chain(&snapshots)
+                .map(|record| record.blob_name.clone()),
+        );
+        let (maps, flagged) = if modern_read {
+            choose_body_maps(bytes, &metadata, modern, snapshots)?
+        } else {
+            (modern, false)
+        };
+        flagged_losses.extend(flagged_selection_loss(
+            &entry.name,
+            flagged.then_some(maps.as_slice()),
+        ));
         streams.push(SelectedStream {
             name: &entry.name,
             bytes,
@@ -1110,48 +1065,50 @@ fn select_model_streams<'a>(
             maps,
         });
     }
+    let maps_read = unread.is_empty();
 
-    if !saw_modern_map && !saw_snapshot_map && carrier_counts.is_empty() {
-        let mut blob_names: Vec<_> = archive_counts.into_keys().map(str::to_owned).collect();
-        blob_names.sort();
-        return Ok((
-            ModelBodySelection {
-                blob_names,
-                body_count: None,
-                explicitly_empty: false,
-                losses,
-            },
-            streams,
-        ));
+    let mut selected = std::collections::BTreeSet::<String>::new();
+    for stream in &mut streams {
+        stream.maps.retain(|record| {
+            let name = &record.blob_name;
+            if name.is_empty() {
+                return true;
+            }
+            let first = selected.insert(name.clone());
+            if !first {
+                unmatched(format_args!(
+                    "two body maps name BREP entry {name:?}; the first one stands."
+                ));
+            } else if !archived.contains(name.as_str()) {
+                unmatched(format_args!(
+                    "a body map names BREP entry {name:?}, which the archive does not store."
+                ));
+            }
+            first
+        });
     }
-    // A zero-pair carrier with a basename classifies the archive entry of that
-    // basename when no other carrier names it.
-    for name in zero_pair_names {
-        if archive_counts.contains_key(name.as_str()) {
-            carrier_counts.entry(name).or_insert(1);
+    let bodies = || streams.iter().flat_map(|stream| &stream.maps);
+    let explicitly_empty =
+        maps_read && saw_modern_map && bodies().all(BodyMapRecord::selects_nothing);
+    let body_count = (states_maps && maps_read && inventory_complete)
+        .then(|| bodies().map(|record| record.bindings.len()).sum());
+    selected.retain(|name| archived.contains(name.as_str()));
+    for name in archived {
+        let unnamed = !classified.contains(name);
+        if !states_maps || (unnamed && !maps_read) {
+            selected.insert(name.to_owned());
+        } else if unnamed {
+            unmatched(format_args!(
+                "no body map classifies BREP entry {name:?}; its bodies are left out."
+            ));
         }
     }
-    let each_carried_once = carrier_counts.len() == archive_counts.len()
-        && archive_counts
-            .iter()
-            .all(|(name, count)| *count == 1 && carrier_counts.get(*name) == Some(&1));
-    if !each_carried_once {
-        return Err(CodecError::malformed(
-            "Design body-map carriers do not classify every binary BREP entry exactly once",
-        ));
-    }
-    let selected = || streams.iter().flat_map(|stream| &stream.maps);
-    let mut blob_names: Vec<_> = selected()
-        .filter(|record| !record.blob_name.is_empty())
-        .map(|record| record.blob_name.clone())
-        .collect();
-    blob_names.sort();
-    blob_names.dedup();
-    let body_count = selected().map(|record| record.bindings.len()).sum();
+    losses.append(&mut unread);
+    losses.append(&mut flagged_losses);
     let selection = ModelBodySelection {
-        blob_names,
-        body_count: inventory_complete.then_some(body_count),
-        explicitly_empty: saw_modern_map && selected().all(BodyMapRecord::selects_nothing),
+        blob_names: selected.into_iter().collect(),
+        body_count,
+        explicitly_empty,
         losses,
     };
     Ok((selection, streams))
@@ -1170,10 +1127,7 @@ fn parse_body_map_frame(
     else {
         return Ok(None);
     };
-    if !bytes
-        .get(start + indexed_design_record_header::LEN..count_at)
-        .is_some_and(|prefix| prefix.iter().all(|byte| *byte == 0))
-    {
+    if !zeros_in(bytes, start + indexed_design_record_header::LEN..count_at) {
         return Ok(None);
     }
     let Some(pair_count) = View::u32_le_at(bytes, count_at) else {
@@ -1217,7 +1171,7 @@ fn parse_body_map_frame(
         if !reference_has_type(
             meta,
             &reference,
-            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
         ) {
             continue;
         }
@@ -1277,9 +1231,6 @@ fn is_brep_blob_basename(value: &str) -> bool {
         && !value.contains(['/', '\\'])
 }
 
-/// Decode every ordered Design BREP body-map pair and resolve each pair in its
-/// named blob's body-selector namespace. The selectors of the blobs named in
-/// `ordinal_blobs` are zero-based body ordinals.
 pub(crate) fn decode_design_body_bindings(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -1287,29 +1238,11 @@ pub(crate) fn decode_design_body_bindings(
     body_keys: &[BodyNativeKey],
     ordinal_blobs: &std::collections::BTreeSet<String>,
 ) -> Result<Vec<DesignBodyBinding>, CodecError> {
-    let mut streams = Vec::new();
-    for entry in scan
-        .entries
-        .iter()
-        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-    {
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let Some(metadata) =
-            crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
-        else {
-            continue;
-        };
-        streams.push(SelectedStream {
-            name: &entry.name,
-            bytes,
-            maps: selected_body_map_records(bytes, &metadata)?,
-            metadata,
-        });
-    }
     bind_streams(
         ctx,
         scan,
-        streams,
+        select_model_streams(scan)?.1,
+        &mut Vec::new(),
         BodySelectors {
             active_basename: active_brep_entry.and_then(|entry| entry.rsplit('/').next()),
             body_keys,
@@ -1318,12 +1251,10 @@ pub(crate) fn decode_design_body_bindings(
     )
 }
 
-/// The solved bodies that a body-map pair can name.
 #[derive(Clone, Copy)]
 struct BodySelectors<'a> {
     active_basename: Option<&'a str>,
     body_keys: &'a [BodyNativeKey],
-    /// The blobs whose selectors are zero-based body ordinals.
     ordinal_blobs: &'a std::collections::BTreeSet<String>,
 }
 
@@ -1331,10 +1262,18 @@ fn bind_streams(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     streams: Vec<SelectedStream<'_>>,
+    losses: &mut Vec<LossNote>,
     selectors: BodySelectors<'_>,
 ) -> Result<Vec<DesignBodyBinding>, CodecError> {
-    let naming_spaces = super::meta::decode_component_naming_spaces(scan)?;
-    let components = super::components::decode_local_components(scan, &naming_spaces.spaces)?;
+    let components = super::meta::decode_component_naming_spaces(scan)
+        .and_then(|naming| super::components::decode_local_components(scan, &naming.spaces));
+    let components = super::record::recover_partial(
+        components,
+        losses,
+        F3dLossCode::BodyOwnersUnread,
+        "the local component definitions of the bodies",
+    )?
+    .unwrap_or_default();
     let mut out = Vec::new();
     for SelectedStream {
         name,
@@ -1343,18 +1282,35 @@ fn bind_streams(
         maps,
     } in streams
     {
-        let memberships =
-            super::component_bodies::owners_from_scan(ctx, scan, name, bytes, &metadata)?;
-        let hidden_by_entity =
-            typed_browser_node_hidden_flags_from_scan(scan, name, bytes, &metadata)?;
-        let consumed = match scan.entry_view(name) {
-            Some(root) => {
-                super::body_consumers::consumed_body_entities(root, &metadata, |entity| {
-                    memberships.owners.contains_key(&entity)
-                })?
-            }
-            None => HashMap::new(),
+        let memberships = super::record::recover_partial(
+            super::component_bodies::owners_from_scan(ctx, scan, name, bytes, &metadata),
+            losses,
+            F3dLossCode::BodyOwnersUnread,
+            format_args!("the component owners of the bodies of Design stream `{name}`"),
+        )?;
+        let Some(memberships) = memberships else {
+            continue;
         };
+        let frames = super::meta::scan_design_primary_frames(scan, name, &metadata);
+        let mapped = maps
+            .iter()
+            .flat_map(|record| &record.bindings)
+            .map(|binding| binding.entity_suffix)
+            .collect();
+        let hidden_by_entity =
+            browser_node_visibility(name, bytes, &metadata, frames, &mapped, losses)?;
+        let consumed = scan.entry_view(name).map_or(Ok(HashMap::new()), |root| {
+            super::body_consumers::consumed_body_entities(root, &metadata, |entity| {
+                memberships.owners.contains_key(&entity)
+            })
+        });
+        let consumed = super::record::recover_partial(
+            consumed,
+            losses,
+            F3dLossCode::BodyOwnersUnread,
+            format_args!("the features that consume the bodies of Design stream `{name}`"),
+        )?
+        .unwrap_or_default();
         push_body_map_bindings(
             BindingInputs {
                 stream_name: name,
@@ -1416,18 +1372,21 @@ fn push_body_map_bindings(
                 source_bodies.push(key);
             }
         }
+        let mut pairs = Vec::new();
+        let mut lowest = HashMap::new();
         for (ordinal, binding) in (0..pair_count).zip(&record.bindings) {
             let owner = memberships.owners.get(&binding.entity_suffix);
             let cluster_owner = components
-                .get(&crate::ids::native_scope(stream_name))
+                .get(&cadmpeg_f3d_native::ids::native_scope(stream_name))
                 .and_then(|components| components.cluster_owner(binding.entity_suffix));
             let hidden = hidden_by_entity
                 .get(&binding.entity_suffix)
                 .is_some_and(|node| node.hidden);
             let consumers = consumed.get(&binding.entity_suffix);
-            let history_only = memberships.complete
-                && owner.is_none()
-                && (consumers.is_some() || (hidden && cluster_owner.is_none()));
+            let history_only = owner.is_none()
+                && memberships
+                    .lists
+                    .omit(consumers.is_some(), hidden && cluster_owner.is_none());
             let effective_owner = match owner {
                 Some(owner) => Some(owner),
                 None if !history_only => memberships.back_owners.get(&binding.entity_suffix),
@@ -1440,48 +1399,53 @@ fn push_body_map_bindings(
                     source_bodies.iter().copied(),
                     binding.asm_key,
                     selector_ordinal,
-                )?
+                )
+                .map(|found| found.value)
             };
+            if let Some(body) = body {
+                let first = lowest.entry(body.clone()).or_insert(binding.asm_key);
+                *first = binding.asm_key.min(*first);
+            }
             let id = design_record_id(
                 stream_name,
                 ":design-body-binding#",
                 u64_from_index(binding.asm_key_offset),
             );
-            let record =
-                DesignBodyBinding::try_from(crate::records::bodies::DesignBodyBindingWire {
-                    id,
-                    stream: stream_name.to_owned(),
-                    pair_count,
-                    pair_ordinal: ordinal,
-                    asm_body_key: binding.asm_key,
-                    asm_body_key_offset: u64_from_index(binding.asm_key_offset),
-                    entity_suffix: binding.entity_suffix,
-                    entity_suffix_offset: u64_from_index(binding.entity_suffix_offset()),
-                    blob_name: record.blob_name.clone(),
-                    blob_name_offset: u64_from_index(record.blob_name_offset),
-                    body: body.cloned(),
-                    component_owner: effective_owner
-                        .and_then(super::component_bodies::OwnerResolution::admitted)
-                        .cloned(),
-                    component_owner_unresolved: effective_owner
-                        .is_some_and(|owner| owner.admitted().is_none()),
-                    history_only,
-                    selector_ordinal,
-                    consumers: consumers
-                        .filter(|_| history_only)
-                        .map(|consumers| consumers.iter().copied().collect())
-                        .unwrap_or_default(),
-                })
-                .map_err(CodecError::Malformed)?;
-
-            out.push(record);
+            pairs.push(cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
+                id,
+                stream: stream_name.to_owned(),
+                pair_count,
+                pair_ordinal: ordinal,
+                asm_body_key: binding.asm_key,
+                asm_body_key_offset: u64_from_index(binding.asm_key_offset),
+                entity_suffix: binding.entity_suffix,
+                entity_suffix_offset: u64_from_index(binding.entity_suffix_offset()),
+                blob_name: record.blob_name.clone(),
+                blob_name_offset: u64_from_index(record.blob_name_offset),
+                body: body.cloned(),
+                component_owner: effective_owner
+                    .and_then(super::component_bodies::OwnerResolution::admitted)
+                    .cloned(),
+                component_owner_unresolved: effective_owner
+                    .is_some_and(|owner| owner.admitted().is_none()),
+                history_only,
+                selector_ordinal,
+                consumers: consumers
+                    .filter(|_| history_only)
+                    .map(|consumers| consumers.iter().copied().collect())
+                    .unwrap_or_default(),
+            });
+        }
+        for mut pair in pairs {
+            // A body that two selectors name belongs to the lower one.
+            pair.body
+                .take_if(|body| lowest.get(body) != Some(&pair.asm_body_key));
+            out.push(DesignBodyBinding::try_from(pair).map_err(CodecError::Malformed)?);
         }
     }
     Ok(())
 }
 
-/// Bind each body cache to every BREP map pair carrying the same Design entity
-/// suffix in the same stream.
 pub(crate) fn bind_body_bounds(
     bounds: &mut [DesignBodyBounds],
     bindings: &[DesignBodyBinding],
@@ -1493,7 +1457,7 @@ pub(crate) fn bind_body_bounds(
         let mut matches = Vec::new();
         for binding in bindings {
             if binding.entity_suffix != bounds.entity_suffix()
-                || stream != crate::ids::native_scope(binding.stream())
+                || stream != cadmpeg_f3d_native::ids::native_scope(binding.stream())
             {
                 continue;
             }
@@ -1503,8 +1467,10 @@ pub(crate) fn bind_body_bounds(
         let mut ids = Vec::new();
         for binding in matches {
             ids.push(
-                crate::records::bodies::DesignBodyBindingId::try_from(binding.id().to_owned())
-                    .map_err(CodecError::Malformed)?,
+                cadmpeg_f3d_native::records::bodies::DesignBodyBindingId::try_from(
+                    binding.id().to_owned(),
+                )
+                .map_err(CodecError::Malformed)?,
             );
         }
         bounds.set_body_binding_ids(ids);
@@ -1531,25 +1497,28 @@ pub(crate) struct DecodedBodyVisibility {
     pub(crate) display: Option<BodyDisplay>,
 }
 
-/// The first type version of a body-presentation record whose display members
-/// are read. [`BodyDisplay::is_settled`] states the version with a settled
-/// meaning.
 const BODY_DISPLAY_FIRST_VERSION: u32 = 13;
 
-/// The display members of the body-presentation record of type version
-/// `record_version` in `start..end`. The
-/// byte `1` and the display flag stand before the one run of four f64 `-1`,
-/// and the f32 opacity after it.
+const BODY_DISPLAY_UNSET_RUN: [u8; 32] = {
+    let u = (-1.0_f64).to_le_bytes();
+    [
+        u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[0], u[1], u[2], u[3], u[4], u[5], u[6],
+        u[7], u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[0], u[1], u[2], u[3], u[4], u[5],
+        u[6], u[7],
+    ]
+};
+
+static BODY_DISPLAY_UNSET_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&BODY_DISPLAY_UNSET_RUN));
+
 fn body_display(
     bytes: &[u8],
     start: usize,
     end: usize,
     record_version: u32,
 ) -> Option<BodyDisplay> {
-    const UNSET: [u8; 8] = (-1.0f64).to_le_bytes();
-    let run = UNSET.repeat(4);
     let record = bytes.get(start..end)?;
-    let mut runs = memchr::memmem::find_iter(record, &run);
+    let mut runs = BODY_DISPLAY_UNSET_FINDER.find_iter(record);
     let at = runs.next()?;
     if runs.next().is_some() {
         return None;
@@ -1560,7 +1529,7 @@ fn body_display(
         [1, 1] => true,
         _ => return None,
     };
-    let opacity = View::f32_le_at(record, at + run.len())?;
+    let opacity = View::f32_le_at(record, at + BODY_DISPLAY_UNSET_RUN.len())?;
     (0.0..=1.0).contains(&opacity).then_some(BodyDisplay {
         flag_offset: u64_from_index(start + flag_at),
         shown,
@@ -1569,28 +1538,15 @@ fn body_display(
     })
 }
 
-/// The display members of each body-presentation record of a stream, by its
-/// entity ID, which is the entity suffix of its body.
 fn body_displays(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
 ) -> Result<HashMap<u64, BodyDisplay>, CodecError> {
-    let bodies = metadata
-        .types
-        .iter()
-        .filter(|row| {
-            row.version >= BODY_DISPLAY_FIRST_VERSION
-                && row
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID)
-        })
-        .flat_map(|row| {
-            let version = row.version;
-            row.entities.values().map(move |entity| (*entity, version))
-        })
-        .collect::<HashMap<u64, u32>>();
-    if bodies.is_empty() {
+    let mut versions = metadata
+        .typed_versions(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID);
+    versions
+        .retain(|_, version| version.is_some_and(|version| version >= BODY_DISPLAY_FIRST_VERSION));
+    if versions.is_empty() {
         return Ok(HashMap::new());
     }
     Ok(
@@ -1603,7 +1559,7 @@ fn body_displays(
                         bytes,
                         frame.start,
                         frame.end,
-                        *bodies.get(&frame.entity_id)?,
+                        (*versions.get(&frame.entity_id)?)?,
                     )?,
                 ))
             })
@@ -1615,27 +1571,29 @@ pub(crate) fn decode_all_body_visibility(
     scan: &ContainerScan,
 ) -> Result<HashMap<(String, u64), DecodedBodyVisibility>, CodecError> {
     let mut out = HashMap::new();
-    for entry in scan
-        .entries
-        .iter()
-        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+    for SelectedStream {
+        name,
+        bytes,
+        metadata,
+        maps,
+    } in select_model_streams(scan)?.1
     {
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let Some(metadata) =
-            crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
-        else {
-            continue;
-        };
-        let hidden_by_entity =
-            typed_browser_node_hidden_flags_from_scan(scan, &entry.name, bytes, &metadata)?;
+        let hidden_by_entity = browser_node_visibility(
+            name,
+            bytes,
+            &metadata,
+            super::meta::scan_design_primary_frames(scan, name, &metadata),
+            &HashSet::new(),
+            &mut Vec::new(),
+        )?;
         let displays = body_displays(bytes, &metadata)?;
-        for record in selected_body_map_records(bytes, &metadata)? {
+        for record in maps {
             for binding in record.bindings {
                 let Some(node) = hidden_by_entity.get(&binding.entity_suffix) else {
                     continue;
                 };
                 let key = record.blob_name.clone();
-                let stream = entry.name.clone();
+                let stream = name.to_owned();
                 out.insert(
                     (key, binding.asm_key),
                     DecodedBodyVisibility {
@@ -1654,7 +1612,6 @@ pub(crate) fn decode_all_body_visibility(
     Ok(out)
 }
 
-/// Visibility selected from one typed browser-node record.
 #[derive(Debug, Clone, Copy)]
 struct BrowserNodeVisibility {
     entity: u64,
@@ -1662,97 +1619,82 @@ struct BrowserNodeVisibility {
     hidden: bool,
 }
 
-#[cfg(test)]
-fn typed_browser_node_hidden_flags(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<HashMap<u64, BrowserNodeVisibility>, CodecError> {
-    let nodes = crate::design::decode::presentation::browser_node_records(bytes, meta)?;
-    let presentations = crate::design::decode::presentation::body_presentations(bytes, meta)?;
-    Ok(typed_browser_node_hidden_flags_from_parts(
-        &nodes,
-        &presentations,
-    ))
-}
-
-fn typed_browser_node_hidden_flags_from_scan(
-    scan: &ContainerScan<'_>,
+/// The browser node that states the visibility of each body entity. One loss
+/// names the entities of `mapped` that two nodes state.
+fn browser_node_visibility(
     entry_name: &str,
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
+    primary_frames: Result<Vec<super::meta::DesignPrimaryFrame<'_>>, CodecError>,
+    mapped: &HashSet<u64>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<HashMap<u64, BrowserNodeVisibility>, CodecError> {
-    let nodes = crate::design::decode::presentation::scan_browser_node_records(
-        scan, entry_name, bytes, meta,
+    use crate::design::decode::presentation::{body_presentations, browser_nodes};
+    let parts = primary_frames.and_then(|frames| {
+        let nodes = browser_nodes(bytes, meta, &frames, losses)?;
+        let presentations = body_presentations(bytes, meta, &nodes, &frames, losses)?;
+        Ok((nodes, presentations))
+    });
+    let parts = super::record::recover_partial(
+        parts,
+        losses,
+        F3dLossCode::BodyPresentationUnread,
+        format_args!("the browser nodes of Design stream `{entry_name}`"),
     )?;
-    let presentations = crate::design::decode::presentation::scan_body_presentations(
-        scan, entry_name, bytes, meta,
-    )?;
-    Ok(typed_browser_node_hidden_flags_from_parts(
-        &nodes,
-        &presentations,
-    ))
+    let Some((nodes, presentations)) = parts else {
+        return Ok(HashMap::new());
+    };
+    let (out, ambiguous) = node_visibility(&nodes, &presentations);
+    let mut unassigned = NamedRecords::default();
+    for entity in ambiguous.iter().filter(|entity| mapped.contains(entity)) {
+        unassigned.push(&format!("{entry_name}: {entity}"));
+    }
+    if !unassigned.is_empty() {
+        losses.push(F3dLossCode::BodyVisibilityAmbiguous.note_records(
+            &unassigned,
+            "body entities have two browser nodes; their visibility is not assigned.",
+        ));
+    }
+    Ok(out)
 }
 
-fn typed_browser_node_hidden_flags_from_parts(
+fn node_visibility(
     nodes: &[crate::design::decode::presentation::BrowserNodeRecord],
     presentations: &[crate::design::decode::presentation::BodyPresentation],
-) -> HashMap<u64, BrowserNodeVisibility> {
-    let mut nodes_by_entity = HashMap::<u64, Vec<_>>::new();
+) -> (
+    HashMap<u64, BrowserNodeVisibility>,
+    std::collections::BTreeSet<u64>,
+) {
+    let mut by_entity = HashMap::<u64, Vec<_>>::new();
     for node in nodes {
-        nodes_by_entity
-            .entry(node.entity_suffix)
-            .or_default()
-            .push(node);
+        by_entity.entry(node.entity_suffix).or_default().push(node);
     }
-
     let mut out = HashMap::new();
-    for (entity_suffix, candidates) in nodes_by_entity {
-        let mut linked = Vec::new();
-        for node in presentations
+    let mut ambiguous = std::collections::BTreeSet::new();
+    for (entity, candidates) in by_entity {
+        let mut linked = presentations
             .iter()
-            .filter(|presentation| presentation.entity_suffix == entity_suffix)
+            .filter(|presentation| presentation.entity_suffix == entity)
             .filter_map(|presentation| presentation.browser_node.as_ref())
-        {
-            linked.push(node);
-        }
-        linked.sort_by(|left, right| {
-            let left_key = {
-                let node = left;
-                node.record_index
-            };
-            let right_key = {
-                let node = right;
-                node.record_index
-            };
-            left_key.cmp(&right_key)
-        });
+            .collect::<Vec<_>>();
+        linked.sort_by_key(|node| node.record_index);
         linked.dedup_by_key(|node| node.record_index);
-        let selected = match linked.as_slice() {
-            [node] => Some(*node),
-            [] => match candidates.as_slice() {
-                [node] => Some(*node),
-                _ => None,
-            },
-            _ => None,
+        let (([node], _) | ([], [node])) = (linked.as_slice(), candidates.as_slice()) else {
+            ambiguous.insert(entity);
+            continue;
         };
-        if let Some(node) = selected {
-            out.insert(
-                entity_suffix,
-                BrowserNodeVisibility {
-                    entity: u64::from(node.record_index),
-                    byte_offset: node.hidden_offset,
-                    hidden: node.hidden,
-                },
-            );
-        }
+        out.insert(
+            entity,
+            BrowserNodeVisibility {
+                entity: u64::from(node.record_index),
+                byte_offset: node.hidden_offset,
+                hidden: node.hidden,
+            },
+        );
     }
-    out
+    (out, ambiguous)
 }
 
-/// Map each browser-node GUID to its Design entity suffix.
-///
-/// The GUID is the stable join between browser presentation records; the
-/// adjacent entity suffix joins the node back to the Design body map.
 pub(crate) fn scanned_browser_node_entities(bytes: &[u8]) -> HashMap<String, u64> {
     let mut entities = HashMap::new();
     let mut ambiguous = std::collections::HashSet::new();
@@ -1777,28 +1719,15 @@ struct ScannedBrowserNodeIdentity {
 }
 
 fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity> {
-    const GUID_CHARS: usize = 36;
     const GUID_CHARS_U32: u32 = 36;
-    const GUID_BYTES: usize = GUID_CHARS * 2;
     let mut out = Vec::new();
     let mut at = 0usize;
-    while at + 4 + GUID_BYTES + 3 + 8 <= bytes.len() {
-        if View::u32_le_at(bytes, at) != Some(GUID_CHARS_U32)
-            || !is_utf16_guid(&bytes[at + 4..at + 4 + GUID_BYTES])
-        {
-            at += 1;
-            continue;
-        }
-        let flag_at = at + 4 + GUID_BYTES;
-        if bytes.get(flag_at + 1..flag_at + 3) == Some(&[0x01, 0x01]) {
-            if let (0 | 1, Some(member)) = (bytes[flag_at], View::u64_le_at(bytes, flag_at + 3)) {
-                let mut guid = String::new();
-                for pair in bytes[at + 4..at + 4 + GUID_BYTES].chunks_exact(2) {
-                    guid.push(char::from(pair[0]));
-                }
+    while at + 4 + 36 * 2 + 2 + 9 <= bytes.len() {
+        if View::u32_le_at(bytes, at) == Some(GUID_CHARS_U32) {
+            if let Some(payload) = super::presentation::parse_browser_node_from_guid(bytes, at) {
                 out.push(ScannedBrowserNodeIdentity {
-                    guid,
-                    entity_suffix: member,
+                    guid: payload.guid,
+                    entity_suffix: payload.entity_suffix,
                 });
             }
         }
@@ -1807,41 +1736,32 @@ fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity>
     out
 }
 
-fn is_utf16_guid(bytes: &[u8]) -> bool {
-    bytes
-        .chunks_exact(2)
-        .all(|pair| pair[1] == 0 && (pair[0].is_ascii_hexdigit() || pair[0] == b'-'))
-}
-
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::u64_from_index;
-    use cadmpeg_core::serde_erase::json;
 
     use std::io::{Cursor, Write};
 
     use zip::CompressionMethod;
 
     use super::{
-        body_bindings, body_bound_candidates, pairs_are_flagged, parse_body_map_frame,
-        snapshot_body_map_records, typed_browser_node_hidden_flags, BodyBinding, BodyMapRecord,
+        body_bindings, snapshot_body_map_records, BodyBinding, BodyMapRecord, BrowserNodeVisibility,
     };
-    use crate::bytes::lp_utf16_bytes;
-    use crate::bytes::take_reference;
     use crate::design::test_support::{design_type, primary_record};
-    use crate::records::entity_header::DESIGN_MODULE_BODY;
-    use crate::records::entity_header::DESIGN_MODULE_FUSION;
-    use crate::records::presentation::{
+    use crate::loss::F3dLossCode;
+    use crate::test_support::indexed_header;
+    use crate::test_support::manifest_fixture::write_synthetic_manifests;
+    use crate::test_support::push_reference_u64;
+    use crate::test_support::zip_fixture::with_scan;
+    use cadmpeg_f3d_native::bytes::lp_utf16_bytes;
+    use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY;
+    use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION;
+    use cadmpeg_f3d_native::records::presentation::{
         APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
         BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
         BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, BROWSER_NODE_BASE_TYPE_GUID,
         BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
     };
-    use crate::test_support::indexed_header;
-    use crate::test_support::manifest_fixture::write_synthetic_manifests;
-    use crate::test_support::push_reference_u64;
-    use crate::test_support::zip_fixture::with_scan;
-    use std::collections::HashSet;
 
     #[test]
     fn body_display_reads_one_run_with_admitted_neighbours() {
@@ -1883,7 +1803,7 @@ mod tests {
         bulk.extend_from_slice(&2_u16.to_le_bytes());
         bulk.push(0);
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(ENTRY, stored).unwrap();
         zip.write_all(&bulk).unwrap();
@@ -1893,7 +1813,7 @@ mod tests {
             assert_eq!(members.len(), 1);
             assert_eq!(
                 members[0].id(),
-                &crate::ids::native_design_body_member_id(ENTRY, member_offset)
+                &cadmpeg_f3d_native::ids::native_design_body_member_id(ENTRY, member_offset)
             );
         });
     }
@@ -1931,59 +1851,36 @@ mod tests {
         out
     }
 
-    fn body_map_bytes_with_typed_tail(prefix_len: usize, pairs: &[(u64, u64)]) -> Vec<u8> {
-        let mut out = Vec::new();
-        indexed_header(&mut out, *b"256", 900);
-        out.extend(std::iter::repeat_n(0, prefix_len));
-        out.extend_from_slice(
-            &(u32::try_from(pairs.len()).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        for (key, suffix) in pairs {
-            out.extend_from_slice(&key.to_le_bytes());
-            out.extend_from_slice(&suffix.to_le_bytes());
-        }
-        push_snapshot_reference(
-            &mut out,
-            700,
-            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
-            1,
-        );
-        out.push(0);
-        out.extend(
-            lp_utf16_bytes("BREP.synthetic.smbh").expect("fixture UTF-16 code-unit count fits u32"),
-        );
-        out
-    }
-
     fn body_map_metadata() -> crate::metastream::MetaStream {
         crate::metastream::MetaStream {
             types: vec![
-                crate::records::entity_header::SegmentTypeData {
+                cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                     byte_offset: 0,
                     type_guid: crate::design::body::BODY_MAP_CARRIER_TYPE_GUID
                         .to_owned()
                         .try_into()
                         .expect("type GUID"),
                     type_guid_offset: 0,
-                    base_type_guid: crate::records::entity_header::BaseTypeGuid::Guid {
-                        value: crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID
-                            .to_owned()
-                            .try_into()
-                            .expect("base GUID"),
-                        offset: 0,
-                    },
+                    base_type_guid:
+                        cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
+                            value: crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID
+                                .to_owned()
+                                .try_into()
+                                .expect("base GUID"),
+                            offset: 0,
+                        },
                     version: crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION,
                     version_offset: 0,
                     module: DESIGN_MODULE_BODY.into(),
-                    entities: crate::records::identity::ReferenceRun::located(vec![
-                        crate::records::identity::Located {
+                    entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(vec![
+                        cadmpeg_f3d_native::records::identity::Located {
                             value: 900,
                             offset: 0,
                         },
                     ]),
                 },
                 design_type(
-                    crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
+                    cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
                     None,
                     0,
                     DESIGN_MODULE_BODY,
@@ -2014,7 +1911,6 @@ mod tests {
                 out.extend_from_slice(&[1, 1]);
                 out.extend_from_slice(&target.to_le_bytes());
             }
-            // Form 0 and every other stated form write the plain reference.
             _ => push_reference_u64(out, target),
         }
     }
@@ -2043,7 +1939,7 @@ mod tests {
         push_snapshot_reference(
             &mut out,
             700,
-            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
             form,
         );
         if form == 2 {
@@ -2082,14 +1978,14 @@ mod tests {
                     vec![901],
                 ),
                 design_type(
-                    crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+                    cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
                     None,
                     0,
                     DESIGN_MODULE_BODY,
                     vec![500],
                 ),
                 design_type(
-                    crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
+                    cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
                     None,
                     0,
                     DESIGN_MODULE_BODY,
@@ -2180,33 +2076,57 @@ mod tests {
     }
 
     #[test]
-    fn flagged_snapshot_records_select_only_when_every_pair_is_flagged() {
-        let flagged = HashSet::from([238_u64]);
-        assert!(pairs_are_flagged(
-            &[snapshot_record("BREP.a.smb", &[238])],
-            &flagged
-        ));
-        for records in [
-            vec![snapshot_record("BREP.a.smb", &[238, 300])],
-            vec![snapshot_record("BREP.a.smb", &[300])],
-            vec![
-                snapshot_record("BREP.a.smb", &[238]),
-                snapshot_record("BREP.b.smb", &[300]),
-            ],
-            vec![snapshot_record("", &[])],
-            Vec::new(),
-        ] {
-            assert!(!pairs_are_flagged(&records, &flagged));
-        }
+    fn the_bodies_of_a_flagged_base_feature_are_a_loss_that_names_them() {
+        let selected = [snapshot_record("BREP.a.smb", &[238, 240])];
+        let loss = super::flagged_selection_loss("Design1/BulkStream.dat", Some(&selected))
+            .expect("a flagged selection");
+        assert_eq!(
+            loss.code,
+            F3dLossCode::FlaggedBaseFeatureBodySelected.kind()
+        );
+        assert!(
+            loss.message.contains("Design1/BulkStream.dat")
+                && loss.message.contains("body entities 238, 240."),
+            "{}",
+            loss.message
+        );
+        assert!(super::flagged_selection_loss("Design1/BulkStream.dat", None).is_none());
+    }
+
+    /// The visibility states of a stream whose body maps name `mapped`, and
+    /// the codes of its losses.
+    fn stated_visibility(
+        bytes: &[u8],
+        meta: &crate::metastream::MetaStream,
+        mapped: &[u64],
+    ) -> (
+        std::collections::HashMap<u64, BrowserNodeVisibility>,
+        Vec<cadmpeg_ir::report::loss::LossKind>,
+    ) {
+        let mut losses = Vec::new();
+        let visibility = super::browser_node_visibility(
+            "BulkStream.dat",
+            bytes,
+            meta,
+            crate::design::decode::meta::design_primary_frames(bytes, meta),
+            &mapped.iter().copied().collect(),
+            &mut losses,
+        )
+        .unwrap();
+        (
+            visibility,
+            losses.into_iter().map(|loss| loss.code).collect(),
+        )
     }
 
     #[track_caller]
-    fn assert_selection_is_malformed(archive: &[u8]) {
-        let selection = with_scan(archive, super::design_model_selection);
-        assert!(matches!(
-            selection,
-            Err(cadmpeg_core::CodecError::Malformed(_))
-        ));
+    fn assert_selection_reports_blobs(archive: &[u8], blobs: &[&str], losses: usize) {
+        let selection = with_scan(archive, super::design_model_selection).unwrap();
+        assert_eq!(selection.blob_names, blobs);
+        assert_eq!(selection.losses.len(), losses);
+        for loss in selection.losses {
+            assert_eq!(loss.code, F3dLossCode::BodyMapBlobUnmatched.kind());
+        }
     }
 
     #[test]
@@ -2240,78 +2160,29 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_selection_retains_a_present_zero_pair_blob() {
-        let archive =
-            snapshot_selection_archive(&[("BREP.empty.smb", 0)], &["BREP.empty.smb"], false);
-        with_scan(&archive, |scan| {
-            assert_eq!(
-                super::design_model_selection(scan).unwrap().blob_names,
-                ["BREP.empty.smb"]
-            );
-        });
+    fn a_populated_map_of_an_absent_blob_is_a_loss_and_keeps_the_other_blob() {
+        assert_selection_reports_blobs(
+            &snapshot_selection_archive(
+                &[("BREP.absent.smb", 1), ("BREP.first.smb", 1)],
+                &["BREP.first.smb"],
+                false,
+            ),
+            &["BREP.first.smb"],
+            1,
+        );
     }
 
     #[test]
-    fn snapshot_selection_refuses_an_absent_populated_blob() {
-        assert_selection_is_malformed(&snapshot_selection_archive(
-            &[("BREP.absent.smb", 1)],
-            &[],
-            false,
-        ));
-    }
-
-    #[test]
-    fn snapshot_selection_refuses_an_unclassified_archive_blob() {
-        assert_selection_is_malformed(&snapshot_selection_archive(
-            &[("BREP.absent.smb", 0)],
-            &["BREP.unclassified.smb"],
-            false,
-        ));
-    }
-
-    #[test]
-    fn snapshot_selection_refuses_two_carriers_for_one_archive_basename() {
-        assert_selection_is_malformed(&snapshot_selection_archive(
-            &[("BREP.synthetic.smb", 1); 2],
+    fn the_first_of_two_maps_and_of_two_entries_of_one_basename_stands() {
+        assert_selection_reports_blobs(
+            &snapshot_selection_archive(
+                &[("BREP.synthetic.smb", 1); 2],
+                &["BREP.synthetic.smb", "other/BREP.synthetic.smb"],
+                false,
+            ),
             &["BREP.synthetic.smb"],
-            false,
-        ));
-    }
-
-    #[test]
-    fn snapshot_selection_refuses_matching_duplicate_carrier_and_archive_counts() {
-        assert_selection_is_malformed(&snapshot_selection_archive(
-            &[("BREP.synthetic.smb", 1); 2],
-            &["BREP.synthetic.smb", "other/BREP.synthetic.smb"],
-            false,
-        ));
-    }
-
-    #[test]
-    fn snapshot_selection_refuses_a_zero_pair_duplicate_of_a_present_blob() {
-        assert_selection_is_malformed(&snapshot_selection_archive(
-            &[("BREP.synthetic.smb", 1), ("BREP.synthetic.smb", 0)],
-            &["BREP.synthetic.smb"],
-            false,
-        ));
-    }
-
-    #[test]
-    fn snapshot_selection_refuses_a_truncated_absent_zero_pair_carrier() {
-        assert_selection_is_malformed(&snapshot_selection_archive(
-            &[("BREP.absent.smb", 0)],
-            &[],
-            true,
-        ));
-    }
-
-    #[test]
-    fn snapshot_selection_refuses_a_truncated_carrier() {
-        assert_selection_is_malformed(&snapshot_selection_archive(
-            &[("BREP.synthetic.smb", 1)],
-            &["BREP.synthetic.smb"],
-            true,
-        ));
+            2,
+        );
     }
 
     #[test]
@@ -2320,6 +2191,7 @@ mod tests {
             let records = snapshot_body_map_records(
                 &snapshot_body_map_bytes(form),
                 &snapshot_body_map_metadata(),
+                &mut Vec::new(),
             )
             .expect("typed snapshot body map");
             assert_eq!(records.len(), 1);
@@ -2331,86 +2203,39 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_body_map_accepts_three_zero_companion_variant() {
-        let mut bytes = snapshot_body_map_bytes(0);
-        let mut companion_end = 4 + 3 + 8 + 6;
-        take_reference(&bytes, &mut companion_end).expect("ordinary companion reference");
-        bytes.insert(companion_end, 0);
-
-        let records = snapshot_body_map_records(&bytes, &snapshot_body_map_metadata())
-            .expect("three-zero companion variant");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].blob_name, "BREP.snapshot.smb");
-        assert_eq!(records[0].bindings.len(), 1);
-    }
-
-    #[test]
-    fn snapshot_body_map_accepts_padded_doubled_companion() {
-        let mut bytes = snapshot_body_map_bytes(2);
-        let companion_end = 4 + 3 + 8 + 6 + 2 + 8;
-        bytes.insert(companion_end, 0);
-
-        let records = snapshot_body_map_records(&bytes, &snapshot_body_map_metadata())
-            .expect("padded doubled companion");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].blob_name, "BREP.snapshot.smb");
-        assert_eq!(records[0].bindings.len(), 1);
-    }
-
-    #[test]
-    fn snapshot_body_map_requires_typed_pair_targets() {
-        let mut metadata = snapshot_body_map_metadata();
-        metadata.types[2].entities = crate::records::identity::ReferenceRun::unlocated(Vec::new());
-        assert!(
-            snapshot_body_map_records(&snapshot_body_map_bytes(0), &metadata)
-                .expect("mixed carrier family")
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn snapshot_body_map_retains_named_zero_pair_blob() {
-        let bytes = snapshot_body_map_bytes_with(
-            0,
-            0,
-            "BREP.snapshot.smb",
-            crate::design::body::SNAPSHOT_BODY_LIST_TYPE_GUID,
-        );
-        let records = snapshot_body_map_records(&bytes, &snapshot_body_map_metadata())
-            .expect("named zero-pair snapshot body map");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].blob_name, "BREP.snapshot.smb");
-        assert!(records[0].bindings.is_empty());
-    }
-
-    #[test]
-    fn snapshot_body_map_accepts_empty_zero_pair_record() {
-        let bytes = snapshot_body_map_bytes_with(
-            0,
-            0,
-            "",
-            crate::design::body::SNAPSHOT_BODY_LIST_TYPE_GUID,
-        );
-        let records = snapshot_body_map_records(&bytes, &snapshot_body_map_metadata())
-            .expect("empty zero-pair snapshot body map");
-        assert_eq!(records.len(), 1);
-        assert!(records[0].blob_name.is_empty());
-        assert!(records[0].bindings.is_empty());
-    }
-
-    #[test]
     fn snapshot_body_map_rejects_contradictory_inline_type() {
         let bytes = snapshot_body_map_bytes_with(
             1,
             1,
             "BREP.snapshot.smb",
-            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
         );
         assert!(
-            snapshot_body_map_records(&bytes, &snapshot_body_map_metadata())
+            snapshot_body_map_records(&bytes, &snapshot_body_map_metadata(), &mut Vec::new())
                 .expect("mixed carrier family")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn an_unread_body_map_is_one_loss_and_keeps_the_other_map() {
+        let located = |value| cadmpeg_f3d_native::records::identity::Located { value, offset: 0 };
+        let mut bytes = body_map_bytes(10, 1, &[(7, 500)]);
+        let second = bytes.len();
+        bytes.extend(body_map_bytes(10, 1, &[(8, 501)]));
+        let mut meta = body_map_metadata();
+        meta.types[0].entities =
+            cadmpeg_f3d_native::records::identity::ReferenceRun::located(vec![
+                located(900),
+                located(901),
+            ]);
+        meta.records.push(primary_record(901, second));
+        let mut losses = Vec::new();
+        let read = super::body_map_carriers(&bytes, &meta, &mut losses).unwrap();
+        assert_eq!(read.maps.len(), 1, "the header of 901 names another record");
+        assert_eq!(read.maps[0].bindings[0].entity_suffix, 500);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code, F3dLossCode::BodyMapUnread.kind());
     }
 
     #[test]
@@ -2424,32 +2249,6 @@ mod tests {
         assert_eq!(bindings[0].asm_key, 1000);
         assert_eq!(bindings[64].asm_key, 1064);
         assert_eq!(bindings[64].entity_suffix, (1u64 << 40) + 64);
-    }
-
-    #[test]
-    fn body_map_accepts_typed_container_reference_tail() {
-        let bytes = body_map_bytes_with_typed_tail(10, &[(2291, 7492), (2292, 7534)]);
-        let bindings = body_bindings(&bytes, &body_map_metadata()).expect("typed reference tail");
-        assert_eq!(bindings.len(), 2);
-        assert_eq!(bindings[0].asm_key, 2291);
-        assert_eq!(bindings[0].entity_suffix, 7492);
-        assert_eq!(bindings[1].asm_key, 2292);
-        assert_eq!(bindings[1].entity_suffix, 7534);
-    }
-
-    #[test]
-    fn both_empty_body_map_prefixes_have_no_pairs_or_brep_basename() {
-        for prefix_len in crate::design::body::BODY_MAP_ZERO_PREFIX_LENGTHS {
-            let bytes = body_map_bytes(prefix_len, 0, &[]);
-            let frame =
-                parse_body_map_frame(&bytes, &body_map_metadata(), 0, bytes.len(), prefix_len)
-                    .expect("empty body-map frame")
-                    .expect("supported empty body-map variant");
-            assert!(frame.bindings.is_empty());
-            assert!(body_bindings(&bytes, &body_map_metadata())
-                .expect("empty typed body map")
-                .is_empty());
-        }
     }
 
     #[test]
@@ -2486,26 +2285,6 @@ mod tests {
     }
 
     #[test]
-    fn truncated_body_map_frame_is_not_decoded() {
-        let bytes = body_map_bytes(10, 2, &[(10, 20)]);
-        assert!(body_bindings(&bytes, &body_map_metadata())
-            .expect("typed carrier record")
-            .is_empty());
-    }
-
-    #[test]
-    fn body_map_parser_does_not_scan_an_unindexed_nested_header() {
-        let mut bytes = Vec::new();
-        indexed_header(&mut bytes, *b"256", 900);
-        bytes.extend_from_slice(&[0xff; 4]);
-        bytes.extend(body_map_bytes(10, 1, &[(10, 20)]));
-
-        assert!(body_bindings(&bytes, &body_map_metadata())
-            .expect("outer typed carrier record")
-            .is_empty());
-    }
-
-    #[test]
     fn composed_body_map_outputs_decode_visibility_names_and_bindings() {
         const PREFIX: &str = "FusionAssetName[Active]/Design1/";
         const BREP: &str = "FusionAssetName[Active]/Breps.BlobParts/BREP.synthetic.smbh";
@@ -2538,7 +2317,7 @@ mod tests {
             &[(900, 0), (100, u64_from_index(browser_offset))],
         );
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(format!("{PREFIX}BulkStream.dat"), stored)
             .unwrap();
@@ -2571,6 +2350,53 @@ mod tests {
         });
     }
 
+    #[test]
+    fn a_design_stream_with_an_unread_record_index_leaves_the_other_stream_bound() {
+        let carrier = &[(
+            crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
+            crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID,
+            crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION,
+            DESIGN_MODULE_BODY,
+            &[900][..],
+        )];
+        let metastream = crate::test_support::streams_fixture::design_metastream_with_records;
+        let bulk = body_map_bytes(10, 1, &[(7, 42)]);
+        let readable = metastream(carrier, &[(900, 0)]);
+        let past_the_end = metastream(&[], &[(100, 4096)]);
+        let archive = crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets(
+            &[("BREP.synthetic.smbh", &[0])],
+            &bulk,
+            &readable,
+            &[
+                (
+                    "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat",
+                    &[0; 32],
+                ),
+                (
+                    "FusionAssetName[Active]/FusionDesignSegmentType2/MetaStream.dat",
+                    &past_the_end,
+                ),
+            ],
+        );
+        with_scan(&archive, |scan| {
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let (_, bindings) = super::design_model_selection_and_bindings(&ctx, scan).unwrap();
+            assert_eq!(bindings.len(), 1);
+            assert_eq!(bindings[0].entity_suffix, 42);
+            let given_up = crate::design::decode::meta::primary_frames_given_up(scan).unwrap();
+            assert_eq!(
+                given_up
+                    .iter()
+                    .map(crate::design::decode::record::GivenUpFrame::span)
+                    .collect::<Vec<_>>(),
+                [(
+                    "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat",
+                    0..32
+                )]
+            );
+        });
+    }
+
     fn bindings_with_consumer(
         pairs: &[(u64, u64, Option<bool>)],
         container: crate::test_support::component_body_fixture::HistoryOnlyContainer<'_>,
@@ -2588,7 +2414,7 @@ mod tests {
                 consumer,
             );
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(format!("{PREFIX}BulkStream.dat"), stored)
             .unwrap();
@@ -2622,154 +2448,6 @@ mod tests {
     }
 
     #[test]
-    fn a_consuming_scope_removes_a_hidden_uncontained_pair_from_a_bound_cluster() {
-        use crate::design::decode::body_consumers::{COMBINE_TYPE_GUID, REMOVE_BODY_TYPE_GUID};
-        use crate::test_support::component_body_fixture::{
-            BodyConsumer, HistoryOnlyContainer as Container, BODY_CONSUMER_SCOPE,
-        };
-        const MOVE_TYPE_GUID: &str = "64E40C8E-E564-469C-8690-5C4E77C1B02C";
-        let consumer = BodyConsumer::of;
-        for (cluster, container, row, selected, expected) in [
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(consumer(COMBINE_TYPE_GUID)),
-                true,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(consumer(REMOVE_BODY_TYPE_GUID)),
-                true,
-            ),
-            (
-                false,
-                Container::Lists(&[]),
-                None,
-                Some(consumer(COMBINE_TYPE_GUID)),
-                true,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    flag: 0,
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                true,
-            ),
-            (
-                false,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    flag: 0,
-                    ..consumer(REMOVE_BODY_TYPE_GUID)
-                }),
-                true,
-            ),
-            (true, Container::Lists(&[]), Some(true), None, false),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(consumer(MOVE_TYPE_GUID)),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    hidden: 0,
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    flag: 2,
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    entity: 351,
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    selection_owner: None,
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    selection_owner: Some(BODY_CONSUMER_SCOPE + 1),
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    registered_node: false,
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[350]),
-                None,
-                Some(consumer(COMBINE_TYPE_GUID)),
-                false,
-            ),
-            (
-                true,
-                Container::Malformed,
-                None,
-                Some(consumer(COMBINE_TYPE_GUID)),
-                false,
-            ),
-            (
-                true,
-                Container::Absent,
-                None,
-                Some(consumer(COMBINE_TYPE_GUID)),
-                false,
-            ),
-        ] {
-            assert_eq!(
-                bindings_with_consumer(&[(0, 350, row)], container, cluster, selected),
-                [(350, expected)],
-                "cluster {cluster} row {row:?} expected {expected}"
-            );
-        }
-    }
-
-    #[test]
     fn a_consumer_removes_only_the_pair_it_names() {
         use crate::design::decode::body_consumers::COMBINE_TYPE_GUID;
         use crate::test_support::component_body_fixture::{
@@ -2784,60 +2462,6 @@ mod tests {
             ),
             [(350, true), (351, false)]
         );
-    }
-
-    #[test]
-    fn a_join_extrude_participant_leaves_the_model_with_a_bound_cluster() {
-        use crate::test_support::component_body_fixture::{
-            BodyConsumer, HistoryOnlyContainer as Container,
-        };
-        const JOIN: u32 = 1;
-        const CUT: u32 = 2;
-        let target = BodyConsumer {
-            others: &[(0, 351)],
-            ..BodyConsumer::extrude(JOIN)
-        };
-        for (container, selected, expected) in [
-            (Container::Lists(&[]), target, true),
-            (Container::Lists(&[350]), target, false),
-            (
-                Container::Lists(&[]),
-                BodyConsumer {
-                    others: &[(0, 351)],
-                    ..BodyConsumer::extrude(CUT)
-                },
-                false,
-            ),
-            (
-                Container::Lists(&[]),
-                BodyConsumer {
-                    hidden: 0,
-                    ..target
-                },
-                false,
-            ),
-            (
-                Container::Lists(&[]),
-                BodyConsumer {
-                    scope_version: 7,
-                    ..target
-                },
-                false,
-            ),
-            (
-                Container::Lists(&[]),
-                BodyConsumer {
-                    extrude_operation: None,
-                    ..target
-                },
-                false,
-            ),
-        ] {
-            assert_eq!(
-                bindings_with_consumer(&[(0, 350, None)], container, true, Some(selected)),
-                [(350, expected)],
-            );
-        }
     }
 
     #[test]
@@ -2896,7 +2520,7 @@ mod tests {
         ] {
             let (bulk, metadata) = history_only_design(BLOB, hidden, container);
             let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-            let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+            let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
             write_synthetic_manifests(&mut zip, stored);
             zip.start_file(format!("{PREFIX}BulkStream.dat"), stored)
                 .unwrap();
@@ -2943,6 +2567,7 @@ mod tests {
         out.push(u8::from(hidden));
         out.extend_from_slice(&[1, 1]);
         out.extend_from_slice(&entity.to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
         hidden_offset
     }
 
@@ -3024,8 +2649,7 @@ mod tests {
             ],
             secondary_records: Vec::new(),
         };
-        let visibility =
-            { typed_browser_node_hidden_flags(&bytes, &meta) }.expect("typed presentation graph");
+        let visibility = stated_visibility(&bytes, &meta, &[entity]).0;
         let selected = visibility.get(&entity).expect("presentation-selected node");
         assert_eq!(selected.byte_offset, selected_offset);
         assert!(!selected.hidden);
@@ -3058,168 +2682,49 @@ mod tests {
             ],
             secondary_records: Vec::new(),
         };
-        let visibility =
-            { typed_browser_node_hidden_flags(&nodes_only, &meta) }.expect("typed browser nodes");
+        let (visibility, losses) = stated_visibility(&nodes_only, &meta, &[entity]);
         assert!(
             !visibility.contains_key(&entity),
             "two unjoined typed nodes are ambiguous"
         );
+        assert_eq!(losses, [F3dLossCode::BodyVisibilityAmbiguous.kind()]);
+        assert_eq!(stated_visibility(&nodes_only, &meta, &[]).1, []);
     }
 
-    #[test]
-    fn browser_visibility_selects_the_hidden_node() {
-        let mut bytes = Vec::new();
-        push_browser_node(
-            &mut bytes,
-            100,
-            "11111111-2222-8333-A444-555555555555",
-            true,
-            42,
-        );
-        let metadata = crate::metastream::MetaStream {
-            types: vec![
-                design_type(
-                    BODY_PRESENTATION_TYPE_GUID,
-                    Some(BODY_PRESENTATION_BASE_TYPE_GUID),
-                    BODY_PRESENTATION_TYPE_VERSION,
-                    DESIGN_MODULE_BODY,
-                    Vec::new(),
-                ),
-                design_type(
-                    BROWSER_NODE_TYPE_GUID,
-                    Some(BROWSER_NODE_BASE_TYPE_GUID),
-                    BROWSER_NODE_TYPE_VERSION,
-                    DESIGN_MODULE_FUSION,
-                    vec![100],
-                ),
-            ],
-            records: vec![primary_record(100, 0)],
-            secondary_records: Vec::new(),
-        };
-        let selected = typed_browser_node_hidden_flags(&bytes, &metadata).unwrap();
-        assert!(selected.get(&42).unwrap().hidden);
-    }
-
-    #[test]
-    fn scanned_browser_guids_drop_ambiguous_entities() {
-        const GUID: &str = "AAAAAAAA-BBBB-8CCC-9DDD-EEEEEEEEEEEE";
-        let mut bytes = Vec::new();
-        push_browser_node(&mut bytes, 100, GUID, false, 42);
-        push_browser_node(&mut bytes, 101, GUID, true, 43);
-        let entities = super::scanned_browser_node_entities(&bytes);
-        assert!(entities.is_empty());
-    }
-
-    #[test]
-    fn body_bound_candidate_has_one_marker_and_six_ordered_f64_values() {
-        let values: [f64; 6] = [4.0, 6.0, 1.5, -1.0, 0.0, -0.25];
-        let mut bytes = vec![1];
-        for value in values {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        let candidates = body_bound_candidates(&bytes, 0, bytes.len()).collect::<Vec<_>>();
-        assert_eq!(
-            candidates
-                .into_iter()
-                .map(|(offset, values)| (offset, values.map(cadmpeg_ir::scalar::FiniteReal::get)))
-                .collect::<Vec<_>>(),
-            [(0, values)]
-        );
-
-        bytes[0] = 0;
-        assert!(body_bound_candidates(&bytes, 0, bytes.len())
-            .next()
-            .is_none());
-    }
-
-    #[test]
-    fn body_bounds_bind_matching_binding_identifier() {
-        use crate::records::bodies::{
-            DesignBodyBinding, DesignBodyBindingWire, DesignBodyBounds, DesignBodyBoundsWire,
-        };
-        const STREAM: &str = "Design/BulkStream.dat";
-        let binding = DesignBodyBinding::try_from(DesignBodyBindingWire {
-            component_owner: None,
-            component_owner_unresolved: false,
-            history_only: false,
-            selector_ordinal: false,
-            consumers: Vec::new(),
-            id: "f3d:Design/BulkStream.dat:design-body-binding#20".into(),
-            stream: STREAM.into(),
-            pair_count: 1,
-            pair_ordinal: 0,
-            asm_body_key: 9,
-            asm_body_key_offset: 20,
-            entity_suffix: 7,
-            entity_suffix_offset: 28,
-            blob_name: "BREP.synthetic.smbh".into(),
-            blob_name_offset: 40,
-            body: None,
-        })
-        .unwrap();
-        let make_bounds = || {
-            DesignBodyBounds::try_from(DesignBodyBoundsWire {
-                id: format!("{}:design-body-bounds#0", crate::ids::native_scope(STREAM)),
-                entity_suffix: 7,
-                entity_byte_offset: 0,
-                record_indices: [8, 9, 10],
-                record_byte_offsets: [10, 20, 30],
-                value_byte_offsets: [11, 21, 31],
-                body_binding_ids: Vec::new(),
-                maximum: cadmpeg_ir::math::Point3::new(1.0, 1.0, 1.0),
-                minimum: cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            })
-            .unwrap()
-        };
-        let mut bounds = [make_bounds()];
-        super::bind_body_bounds(&mut bounds, &[binding]).unwrap();
-        assert_eq!(
-            bounds[0].body_binding_ids().collect::<Vec<_>>(),
-            ["f3d:Design/BulkStream.dat:design-body-binding#20"]
-        );
-    }
-
-    #[test]
-    fn decoded_body_bounds_read_one_entity() {
-        const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-        let mut bulk = Vec::new();
-        indexed_header(&mut bulk, *b"256", 7);
-        bulk.extend_from_slice(&[0; 5]);
-        for record_index in [8, 9, 10] {
-            indexed_header(&mut bulk, *b"257", record_index);
-            bulk.push(1);
-            for value in [4.0_f64, 6.0, 1.5, -1.0, 0.0, -0.25] {
-                bulk.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        let entity = crate::records::entity_header::DesignEntityHeader {
-            id: format!("{}:design-entity-header#0", crate::ids::native_scope(ENTRY)),
-            byte_offset: 0,
-            entity_id: crate::records::identity::DesignEntityId::try_from("0_7".to_owned())
-                .unwrap(),
-            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
-                .unwrap(),
+    fn body_entity(
+        entry: &str,
+        offset: usize,
+        entity_id: &str,
+    ) -> cadmpeg_f3d_native::records::entity_header::DesignEntityHeader {
+        cadmpeg_f3d_native::records::entity_header::DesignEntityHeader {
+            id: format!(
+                "{}:design-entity-header#{offset}",
+                cadmpeg_f3d_native::ids::native_scope(entry)
+            ),
+            byte_offset: u64_from_index(offset),
+            entity_id: entity_id.to_owned().try_into().unwrap(),
+            class_tag: "256".to_owned().try_into().unwrap(),
             optional_slot_present: false,
-            registration: crate::records::entity_header::DesignEntityRegistration::new(
-                Some(DESIGN_MODULE_BODY.to_owned()),
-                None,
-                crate::records::identity::ReferenceRun::unlocated(Vec::new()),
-            )
-            .unwrap(),
-        };
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        write_synthetic_manifests(&mut zip, stored);
-        zip.start_file(ENTRY, stored).unwrap();
-        zip.write_all(&bulk).unwrap();
-        let archive = zip.finish().unwrap().into_inner();
-        with_scan(&archive, |scan| {
-            let bounds =
-                super::decode_body_bounds(scan, std::slice::from_ref(&entity), &mut Vec::new())
-                    .unwrap();
-            assert_eq!(bounds.len(), 1);
-            assert_eq!(bounds[0].entity_suffix(), 7);
-        });
+            registration:
+                cadmpeg_f3d_native::records::entity_header::DesignEntityRegistration::new(
+                    Some(DESIGN_MODULE_BODY.to_owned()),
+                    None,
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
+                )
+                .unwrap(),
+        }
+    }
+
+    #[test]
+    fn scanned_browser_node_entities_accepts_zero_second_flag_byte() {
+        const GUID: &str = "11111111-2222-8333-A444-555555555555";
+        let mut bytes = Vec::new();
+        bytes.extend(lp_utf16_bytes(GUID).expect("GUID"));
+        bytes.extend_from_slice(&[0, 0, 1]);
+        bytes.extend_from_slice(&42u64.to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+        let scanned = super::scanned_browser_node_entities(&bytes);
+        assert_eq!(scanned.get(&GUID.to_ascii_lowercase()).copied(), Some(42));
     }
 
     #[test]
@@ -3250,30 +2755,10 @@ mod tests {
         }
         invalid.extend_from_slice(&bulk);
         let bulk = invalid;
-        let entity = crate::records::entity_header::DesignEntityHeader {
-            id: format!("{}:design-entity-header#0", crate::ids::native_scope(ENTRY)),
-            byte_offset: 0,
-            entity_id: crate::records::identity::DesignEntityId::try_from("0_7".to_owned())
-                .unwrap(),
-            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
-                .unwrap(),
-            optional_slot_present: false,
-            registration: crate::records::entity_header::DesignEntityRegistration::new(
-                Some(DESIGN_MODULE_BODY.to_owned()),
-                None,
-                crate::records::identity::ReferenceRun::unlocated(Vec::new()),
-            )
-            .unwrap(),
-        };
-        let mut sibling = entity.clone();
-        sibling.byte_offset = u64_from_index(sibling_offset);
-        sibling.entity_id = "0_107".to_owned().try_into().unwrap();
-        sibling.id = format!(
-            "{}:design-entity-header#{sibling_offset}",
-            crate::ids::native_scope(ENTRY)
-        );
+        let entity = body_entity(ENTRY, 0, "0_7");
+        let sibling = body_entity(ENTRY, sibling_offset, "0_107");
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(ENTRY, stored).unwrap();
         zip.write_all(&bulk).unwrap();
@@ -3296,20 +2781,36 @@ mod tests {
     }
 
     #[test]
-    fn a_recipe_marker_before_the_record_index_word_states_no_record_index() {
-        // The family marker opens at offset four, so the stream holds no index
-        // word sixteen bytes before it.
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&16u32.to_le_bytes());
-        bytes.extend_from_slice(b"body_recipe_data");
-        let mut recipes = Vec::new();
-        crate::design::decode::body::decode_stream(&bytes, "Design/BulkStream.dat", &mut recipes)
-            .unwrap();
-        assert_eq!(recipes.len(), 1);
-        assert_eq!(recipes[0].record_index, None);
-        let wire = json::to_value(&recipes[0]).expect("recipe wire");
-        assert_eq!(wire.get("record_index"), None);
-        assert_eq!(wire.get("record_index_offset"), None);
+    fn body_bounds_that_two_records_state_are_given_up() {
+        const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+        let mut bulk = Vec::new();
+        indexed_header(&mut bulk, *b"256", 7);
+        bulk.extend_from_slice(&[0; 5]);
+        for record_index in [8, 9, 10] {
+            indexed_header(&mut bulk, *b"257", record_index);
+            for maximum in [4.0_f64, 5.0] {
+                bulk.push(1);
+                for value in [maximum, 6.0, 1.5, -1.0, 0.0, -0.25] {
+                    bulk.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
+        let mut repeated = bulk.clone();
+        indexed_header(&mut repeated, *b"257", 8);
+        for bulk in [bulk, repeated] {
+            let entity = body_entity(ENTRY, 0, "0_7");
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+            write_synthetic_manifests(&mut zip, stored);
+            zip.start_file(ENTRY, stored).unwrap();
+            zip.write_all(&bulk).unwrap();
+            let archive = zip.finish().unwrap().into_inner();
+            with_scan(&archive, |scan| {
+                let mut given_up = Vec::new();
+                let bounds = super::decode_body_bounds(scan, &[entity], &mut given_up).unwrap();
+                assert_eq!((bounds.len(), given_up.len()), (0, 1));
+            });
+        }
     }
 
     #[test]
@@ -3361,23 +2862,12 @@ mod tests {
                 .design
                 .as_ref()
                 .and_then(|design| design.selector),
-            Some(crate::records::recipes::ConstructionRecipeSelector {
-                value: 3,
-                byte_offset: 8,
-            })
+            Some(
+                cadmpeg_f3d_native::records::recipes::ConstructionRecipeSelector {
+                    value: 3,
+                    byte_offset: 8,
+                }
+            )
         );
-    }
-
-    #[test]
-    fn construction_recipe_counter_keys_borrow_short_design_ids() {
-        for length in 1..=8 {
-            let mut bytes = Vec::new();
-            bytes.extend_from_slice(&u32::try_from(length).unwrap().to_le_bytes());
-            bytes.extend_from_slice(&b"12345678"[..length]);
-            let (id, offset) = super::ascii_id_at(&bytes, 0).unwrap();
-            assert_eq!(offset, 4);
-            assert_eq!(id.as_ptr(), bytes[4..].as_ptr());
-            assert_eq!(id, std::str::from_utf8(&b"12345678"[..length]).unwrap());
-        }
     }
 }

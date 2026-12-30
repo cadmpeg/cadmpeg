@@ -21,18 +21,34 @@
 //! restrictions. This replaces the separate zero check used before checked
 //! constructor composition; callers must not depend on the old error precedence.
 
+use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
+use crate::scalar::FinitePoint3;
 use crate::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
-use crate::units::FinitePoint3;
-use crate::units::{OrthonormalFrame3, UnitVector3};
+use crate::scalar::{OrthonormalFrame3, UnitVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+/// Admits the place of a carrier and its frame, axis first. `refusals` are the
+/// texts for the frame, which is admitted first, and for the place.
+fn admit_placement(
+    place: Point3,
+    [axis, reference]: [Vector3; 2],
+    [frame_refusal, place_refusal]: [&'static str; 2],
+) -> Result<(FinitePoint3, OrthonormalFrame3), &'static str> {
+    let frame = OrthonormalFrame3::new(axis, reference).ok_or(frame_refusal)?;
+    let place = FinitePoint3::new(place).ok_or(place_refusal)?;
+    Ok((place, frame))
+}
 
 /// Plane with a finite origin and an orthonormal frame.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "PlaneSurfaceWire", into = "PlaneSurfaceWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PlaneSurface {
     origin: FinitePoint3,
     frame: OrthonormalFrame3,
@@ -88,9 +104,14 @@ impl PlaneSurface {
 
     /// Admit finite parameters that satisfy the carrier's numeric contract.
     pub fn try_new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(normal, u_axis)
-            .ok_or("PlaneSurface.normal/u_axis must form an orthonormal frame")?;
-        let origin = FinitePoint3::new(origin).ok_or("PlaneSurface.origin must be finite")?;
+        let (origin, frame) = admit_placement(
+            origin,
+            [normal, u_axis],
+            [
+                "PlaneSurface.normal/u_axis must form an orthonormal frame",
+                "PlaneSurface.origin must be finite",
+            ],
+        )?;
         Ok(Self::new(origin, frame))
     }
 
@@ -132,27 +153,13 @@ impl PlaneSurface {
     }
 }
 
-impl From<PlaneSurface> for PlaneSurfaceWire {
-    fn from(value: PlaneSurface) -> Self {
-        Self {
-            origin: value.origin().get(),
-            normal: *value.frame().axis().as_raw(),
-            u_axis: *value.frame().reference().as_raw(),
-        }
-    }
-}
-
-impl TryFrom<PlaneSurfaceWire> for PlaneSurface {
-    type Error = &'static str;
-    fn try_from(wire: PlaneSurfaceWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.origin, wire.normal, wire.u_axis)
-    }
-}
-
 /// Circular cylinder with a positive radius and an orthonormal frame.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "CylinderSurfaceWire", into = "CylinderSurfaceWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct CylinderSurface {
     origin: FinitePoint3,
     radius: PositiveLength,
@@ -234,9 +241,14 @@ impl CylinderSurface {
         ref_direction: Vector3,
         radius: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, ref_direction)
-            .ok_or("CylinderSurface.axis/ref_direction must form an orthonormal frame")?;
-        let origin = FinitePoint3::new(origin).ok_or("CylinderSurface.origin must be finite")?;
+        let (origin, frame) = admit_placement(
+            origin,
+            [axis, ref_direction],
+            [
+                "CylinderSurface.axis/ref_direction must form an orthonormal frame",
+                "CylinderSurface.origin must be finite",
+            ],
+        )?;
         let radius = PositiveLength::new(radius)
             .ok_or("CylinderSurface.radius must be positive and finite")?;
         Ok(Self::new(origin, frame, radius))
@@ -261,28 +273,13 @@ impl CylinderSurface {
     }
 }
 
-impl From<CylinderSurface> for CylinderSurfaceWire {
-    fn from(value: CylinderSurface) -> Self {
-        Self {
-            origin: value.origin().get(),
-            axis: *value.frame().axis().as_raw(),
-            ref_direction: *value.frame().reference().as_raw(),
-            radius: value.radius().get(),
-        }
-    }
-}
-
-impl TryFrom<CylinderSurfaceWire> for CylinderSurface {
-    type Error = &'static str;
-    fn try_from(wire: CylinderSurfaceWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.origin, wire.axis, wire.ref_direction, wire.radius)
-    }
-}
-
 /// Elliptical cone with finite parameters and an orthonormal frame.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "ConeSurfaceWire", into = "ConeSurfaceWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ConeSurface {
     origin: FinitePoint3,
     radius: NonNegativeLength,
@@ -365,9 +362,14 @@ impl ConeSurface {
         ratio: f64,
         half_angle: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, ref_direction)
-            .ok_or("ConeSurface.axis/ref_direction must form an orthonormal frame")?;
-        let origin = FinitePoint3::new(origin).ok_or("ConeSurface.origin must be finite")?;
+        let (origin, frame) = admit_placement(
+            origin,
+            [axis, ref_direction],
+            [
+                "ConeSurface.axis/ref_direction must form an orthonormal frame",
+                "ConeSurface.origin must be finite",
+            ],
+        )?;
         let radius = NonNegativeLength::new(radius)
             .ok_or("ConeSurface.radius must be nonnegative and finite")?;
         let ratio =
@@ -426,9 +428,10 @@ impl ConeSurface {
     ///   b5, e5 and zero-entity readers, and the Creo positional and legacy
     ///   cone frames.
     /// - Every finite angle: the STEP `CONICAL_SURFACE` reader and the `FCStd`
-    ///   b-rep reader, which pass the file's number through unchecked. The STEP
-    ///   writer reverses the frame axis and both chart parameters when the
-    ///   angle is negative and its magnitude is below `pi/2`.
+    ///   b-rep reader, which pass the file's number through unchecked.
+    ///
+    /// [`SolvedSurfaceGeometry::unsigned`](crate::geometry::SolvedSurfaceGeometry::unsigned)
+    /// gives the cone with a nonnegative angle and the parameter change.
     ///
     /// Consumers that need a narrower angle state it where they need it: the
     /// F3D patch validator admits `[0, pi/2]` because the ASM cone record
@@ -441,37 +444,13 @@ impl ConeSurface {
     }
 }
 
-impl From<ConeSurface> for ConeSurfaceWire {
-    fn from(value: ConeSurface) -> Self {
-        Self {
-            origin: value.origin().get(),
-            axis: *value.frame().axis().as_raw(),
-            ref_direction: *value.frame().reference().as_raw(),
-            radius: value.radius().get(),
-            ratio: value.ratio().get(),
-            half_angle: value.half_angle().get(),
-        }
-    }
-}
-
-impl TryFrom<ConeSurfaceWire> for ConeSurface {
-    type Error = &'static str;
-    fn try_from(wire: ConeSurfaceWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.origin,
-            wire.axis,
-            wire.ref_direction,
-            wire.radius,
-            wire.ratio,
-            wire.half_angle,
-        )
-    }
-}
-
 /// Sphere with a signed nonzero radius and an orthonormal frame.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SphereSurfaceWire", into = "SphereSurfaceWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct SphereSurface {
     center: FinitePoint3,
     radius: NonZeroLength,
@@ -493,6 +472,11 @@ struct SphereSurfaceWire {
 }
 
 impl SphereSurface {
+    const PLACEMENT_REFUSALS: [&'static str; 2] = [
+        "SphereSurface.axis/ref_direction must form an orthonormal frame",
+        "SphereSurface.center must be finite",
+    ];
+
     /// Build a sphere from checked parts. The argument types state the whole
     /// invariant, so nothing is checked again.
     ///
@@ -534,7 +518,8 @@ impl SphereSurface {
         ref_direction: Vector3,
         radius: f64,
     ) -> Result<Self, &'static str> {
-        let (center, frame) = Self::admit_placement(center, axis, ref_direction)?;
+        let (center, frame) =
+            admit_placement(center, [axis, ref_direction], Self::PLACEMENT_REFUSALS)?;
         let radius =
             NonZeroLength::new(radius).ok_or("SphereSurface.radius must be finite and nonzero")?;
         Ok(Self::new(center, frame, radius))
@@ -548,19 +533,9 @@ impl SphereSurface {
         ref_direction: Vector3,
         radius: NonZeroLength,
     ) -> Result<Self, &'static str> {
-        let (center, frame) = Self::admit_placement(center, axis, ref_direction)?;
+        let (center, frame) =
+            admit_placement(center, [axis, ref_direction], Self::PLACEMENT_REFUSALS)?;
         Ok(Self::new(center, frame, radius))
-    }
-
-    fn admit_placement(
-        center: Point3,
-        axis: Vector3,
-        ref_direction: Vector3,
-    ) -> Result<(FinitePoint3, OrthonormalFrame3), &'static str> {
-        let frame = OrthonormalFrame3::new(axis, ref_direction)
-            .ok_or("SphereSurface.axis/ref_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(center).ok_or("SphereSurface.center must be finite")?;
-        Ok((center, frame))
     }
 
     /// Return the center.
@@ -583,30 +558,15 @@ impl SphereSurface {
     }
 }
 
-impl From<SphereSurface> for SphereSurfaceWire {
-    fn from(value: SphereSurface) -> Self {
-        Self {
-            center: value.center().get(),
-            axis: *value.frame().axis().as_raw(),
-            ref_direction: *value.frame().reference().as_raw(),
-            radius: value.radius().get(),
-        }
-    }
-}
-
-impl TryFrom<SphereSurfaceWire> for SphereSurface {
-    type Error = &'static str;
-    fn try_from(wire: SphereSurfaceWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.center, wire.axis, wire.ref_direction, wire.radius)
-    }
-}
-
 /// Torus with a positive major radius, signed tube radius, orthonormal frame,
 /// and parameter frame; `docs/cadir-v11.md` (Carriers) states the
 /// parameterization of a reversed parameter frame.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "TorusSurfaceWire", into = "TorusSurfaceWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct TorusSurface {
     center: FinitePoint3,
     major_radius: PositiveLength,
@@ -754,9 +714,14 @@ impl TorusSurface {
         major_radius: f64,
         minor_radius: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, ref_direction)
-            .ok_or("TorusSurface.axis/ref_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(center).ok_or("TorusSurface.center must be finite")?;
+        let (center, frame) = admit_placement(
+            center,
+            [axis, ref_direction],
+            [
+                "TorusSurface.axis/ref_direction must form an orthonormal frame",
+                "TorusSurface.center must be finite",
+            ],
+        )?;
         let major_radius = PositiveLength::new(major_radius)
             .ok_or("TorusSurface.major_radius must be positive and finite")?;
         let minor_radius = NonZeroLength::new(minor_radius)
@@ -796,45 +761,13 @@ impl TorusSurface {
     }
 }
 
-impl From<TorusSurface> for TorusSurfaceWire {
-    fn from(value: TorusSurface) -> Self {
-        Self {
-            center: value.center().get(),
-            axis: *value.frame().axis().as_raw(),
-            ref_direction: *value.frame().reference().as_raw(),
-            major_radius: value.major_radius().get(),
-            minor_radius: value.minor_radius().get(),
-            parameter_frame: value
-                .parameter_frame_reversed()
-                .then_some(TorusParameterFrame::Reversed),
-        }
-    }
-}
-
-impl TryFrom<TorusSurfaceWire> for TorusSurface {
-    type Error = &'static str;
-    fn try_from(wire: TorusSurfaceWire) -> Result<Self, Self::Error> {
-        let frame = OrthonormalFrame3::new(wire.axis, wire.ref_direction)
-            .ok_or("TorusSurface.axis/ref_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(wire.center).ok_or("TorusSurface.center must be finite")?;
-        let major_radius = PositiveLength::new(wire.major_radius)
-            .ok_or("TorusSurface.major_radius must be positive and finite")?;
-        let minor_radius = NonZeroLength::new(wire.minor_radius)
-            .ok_or("TorusSurface.minor_radius must be finite and nonzero")?;
-        Ok(Self::with_parameter_frame_reversed(
-            center,
-            frame,
-            major_radius,
-            minor_radius,
-            wire.parameter_frame == Some(TorusParameterFrame::Reversed),
-        ))
-    }
-}
-
 /// Line with a finite origin and a unit direction.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "LineCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct LineCurve {
     origin: FinitePoint3,
     direction: UnitVector3,
@@ -926,6 +859,9 @@ impl TryFrom<LineCurveWire> for LineCurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "CircleCurveWire", into = "CircleCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct CircleCurve {
     center: FinitePoint3,
     radius: PositiveLength,
@@ -997,9 +933,14 @@ impl CircleCurve {
         ref_direction: Vector3,
         radius: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, ref_direction)
-            .ok_or("CircleCurve.axis/ref_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(center).ok_or("CircleCurve.center must be finite")?;
+        let (center, frame) = admit_placement(
+            center,
+            [axis, ref_direction],
+            [
+                "CircleCurve.axis/ref_direction must form an orthonormal frame",
+                "CircleCurve.center must be finite",
+            ],
+        )?;
         let radius =
             PositiveLength::new(radius).ok_or("CircleCurve.radius must be positive and finite")?;
         Ok(Self::new(center, frame, radius))
@@ -1024,28 +965,13 @@ impl CircleCurve {
     }
 }
 
-impl From<CircleCurve> for CircleCurveWire {
-    fn from(value: CircleCurve) -> Self {
-        Self {
-            center: value.center().get(),
-            axis: *value.frame().axis().as_raw(),
-            ref_direction: *value.frame().reference().as_raw(),
-            radius: value.radius().get(),
-        }
-    }
-}
-
-impl TryFrom<CircleCurveWire> for CircleCurve {
-    type Error = &'static str;
-    fn try_from(wire: CircleCurveWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.center, wire.axis, wire.ref_direction, wire.radius)
-    }
-}
-
 /// Ellipse with ordered positive radii and an orthonormal frame.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "EllipseCurveWire", into = "EllipseCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct EllipseCurve {
     center: FinitePoint3,
     radii: OrderedMajorRadius,
@@ -1069,6 +995,11 @@ struct EllipseCurveWire {
 }
 
 impl EllipseCurve {
+    const PLACEMENT_REFUSALS: [&'static str; 2] = [
+        "EllipseCurve.axis/major_direction must form an orthonormal frame",
+        "EllipseCurve.center must be finite",
+    ];
+
     /// Reverse the curve parameter direction.
     pub fn reverse_parameterization(&mut self) {
         self.frame.reverse_axis();
@@ -1159,11 +1090,11 @@ impl EllipseCurve {
     /// minor radius is not above it, so only its sign is tested.
     ///
     /// ```
-    /// use cadmpeg_ir::units::FinitePoint3;
+    /// use cadmpeg_ir::scalar::FinitePoint3;
     /// use cadmpeg_ir::geometry::analytic::EllipseCurve;
     /// use cadmpeg_ir::math::{Point3, Vector3};
     /// use cadmpeg_ir::scalar::PositiveReal;
-    /// use cadmpeg_ir::units::OrthonormalFrame3;
+    /// use cadmpeg_ir::scalar::OrthonormalFrame3;
     ///
     /// let center = FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
     /// let frame =
@@ -1228,9 +1159,8 @@ impl EllipseCurve {
         major_radius: f64,
         minor_radius: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, major_direction)
-            .ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(center).ok_or("EllipseCurve.center must be finite")?;
+        let (center, frame) =
+            admit_placement(center, [axis, major_direction], Self::PLACEMENT_REFUSALS)?;
         let major_radius = PositiveLength::new(major_radius)
             .ok_or("EllipseCurve.major_radius must be positive and finite")?;
         let minor_radius = PositiveLength::new(minor_radius)
@@ -1272,9 +1202,8 @@ impl EllipseCurve {
         first_direction: Vector3,
         radii: [f64; 2],
     ) -> Result<(Self, f64), &'static str> {
-        let frame = OrthonormalFrame3::new(axis, first_direction)
-            .ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(center).ok_or("EllipseCurve.center must be finite")?;
+        let (center, frame) =
+            admit_placement(center, [axis, first_direction], Self::PLACEMENT_REFUSALS)?;
         let [Some(first), Some(second)] = radii.map(PositiveLength::new) else {
             return Err(if PositiveLength::new(radii[0].max(radii[1])).is_none() {
                 "EllipseCurve.major_radius must be positive and finite"
@@ -1316,28 +1245,31 @@ impl EllipseCurve {
     }
 }
 
-impl From<EllipseCurve> for EllipseCurveWire {
-    fn from(value: EllipseCurve) -> Self {
-        Self {
-            center: value.center().get(),
-            axis: *value.frame().axis().as_raw(),
-            major_direction: *value.frame().reference().as_raw(),
-            major_radius: value.major_radius().get(),
-            minor_radius: value.minor_radius().get(),
-        }
-    }
+/// The perpendicular half axes of a conic that two conjugate ones state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PrincipalAxes {
+    /// The longer half axis.
+    pub major: Vector3,
+    /// The shorter half axis, which is zero where the conic is flat.
+    pub minor: Vector3,
+    /// `first·cos(t) + second·sin(t)` is
+    /// `major·cos(t − phase) + minor·sin(t − phase)`.
+    pub phase: f64,
 }
 
-impl TryFrom<EllipseCurveWire> for EllipseCurve {
-    type Error = &'static str;
-    fn try_from(wire: EllipseCurveWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.center,
-            wire.axis,
-            wire.major_direction,
-            wire.major_radius,
-            wire.minor_radius,
-        )
+impl PrincipalAxes {
+    /// The half axes of the conic `first·cos(t) + second·sin(t)`. Those of a
+    /// circle are not unique, and rounding then selects them.
+    #[must_use]
+    pub fn of_conjugate(first: Vector3, second: Vector3) -> Self {
+        let phase =
+            0.5 * (2.0 * first.dot(second)).portable_atan2(first.dot(first) - second.dot(second));
+        let (sin, cos) = phase.portable_sin_cos();
+        Self {
+            major: first.scale(cos) + second.scale(sin),
+            minor: second.scale(cos) - first.scale(sin),
+            phase,
+        }
     }
 }
 
@@ -1345,6 +1277,9 @@ impl TryFrom<EllipseCurveWire> for EllipseCurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "ParabolaCurveWire", into = "ParabolaCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ParabolaCurve {
     vertex: FinitePoint3,
     focal_distance: PositiveLength,
@@ -1414,9 +1349,14 @@ impl ParabolaCurve {
         major_direction: Vector3,
         focal_distance: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, major_direction)
-            .ok_or("ParabolaCurve.axis/major_direction must form an orthonormal frame")?;
-        let vertex = FinitePoint3::new(vertex).ok_or("ParabolaCurve.vertex must be finite")?;
+        let (vertex, frame) = admit_placement(
+            vertex,
+            [axis, major_direction],
+            [
+                "ParabolaCurve.axis/major_direction must form an orthonormal frame",
+                "ParabolaCurve.vertex must be finite",
+            ],
+        )?;
         let focal_distance = PositiveLength::new(focal_distance)
             .ok_or("ParabolaCurve.focal_distance must be positive and finite")?;
         Ok(Self::new(vertex, frame, focal_distance))
@@ -1441,33 +1381,13 @@ impl ParabolaCurve {
     }
 }
 
-impl From<ParabolaCurve> for ParabolaCurveWire {
-    fn from(value: ParabolaCurve) -> Self {
-        Self {
-            vertex: value.vertex().get(),
-            axis: *value.frame().axis().as_raw(),
-            major_direction: *value.frame().reference().as_raw(),
-            focal_distance: value.focal_distance().get(),
-        }
-    }
-}
-
-impl TryFrom<ParabolaCurveWire> for ParabolaCurve {
-    type Error = &'static str;
-    fn try_from(wire: ParabolaCurveWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.vertex,
-            wire.axis,
-            wire.major_direction,
-            wire.focal_distance,
-        )
-    }
-}
-
 /// Hyperbola with positive radii and an orthonormal frame.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "HyperbolaCurveWire", into = "HyperbolaCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HyperbolaCurve {
     center: FinitePoint3,
     major_radius: PositiveLength,
@@ -1554,9 +1474,14 @@ impl HyperbolaCurve {
         major_radius: f64,
         minor_radius: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, major_direction)
-            .ok_or("HyperbolaCurve.axis/major_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(center).ok_or("HyperbolaCurve.center must be finite")?;
+        let (center, frame) = admit_placement(
+            center,
+            [axis, major_direction],
+            [
+                "HyperbolaCurve.axis/major_direction must form an orthonormal frame",
+                "HyperbolaCurve.center must be finite",
+            ],
+        )?;
         let major_radius = PositiveLength::new(major_radius)
             .ok_or("HyperbolaCurve.major_radius must be positive and finite")?;
         let minor_radius = PositiveLength::new(minor_radius)
@@ -1589,35 +1514,13 @@ impl HyperbolaCurve {
     }
 }
 
-impl From<HyperbolaCurve> for HyperbolaCurveWire {
-    fn from(value: HyperbolaCurve) -> Self {
-        Self {
-            center: value.center().get(),
-            axis: *value.frame().axis().as_raw(),
-            major_direction: *value.frame().reference().as_raw(),
-            major_radius: value.major_radius().get(),
-            minor_radius: value.minor_radius().get(),
-        }
-    }
-}
-
-impl TryFrom<HyperbolaCurveWire> for HyperbolaCurve {
-    type Error = &'static str;
-    fn try_from(wire: HyperbolaCurveWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.center,
-            wire.axis,
-            wire.major_direction,
-            wire.major_radius,
-            wire.minor_radius,
-        )
-    }
-}
-
 /// Degenerate curve at a finite point.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "DegenerateCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct DegenerateCurve {
     point: FinitePoint3,
 }
@@ -1682,11 +1585,41 @@ impl TryFrom<DegenerateCurveWire> for DegenerateCurve {
     }
 }
 
-/// The order of a carrier written through its wire form (`into`) is the order
-/// of that form.
-macro_rules! ordered_as_written {
-    ($($carrier:ident => $wire:ident),* $(,)?) => {
+/// The conversions between a carrier with a frame and its wire form, and the
+/// order of the carrier, which is that of the wire form. The wire fields are the
+/// place, the frame axis, the reference direction, the dimensions in the order
+/// of `try_new`, and a field that `read` takes from the carrier and `apply` puts
+/// back.
+macro_rules! framed_wires {
+    ($(
+        $carrier:ident as $wire:ident {
+            $place:ident, $axis:ident, $reference:ident $(, $dimension:ident)*
+            $(; $extra:ident read $read:expr, apply $apply:expr)?
+        }
+    )*) => {
         $(
+            impl From<$carrier> for $wire {
+                fn from(value: $carrier) -> Self {
+                    Self {
+                        $place: value.$place().get(),
+                        $axis: *value.frame().axis().as_raw(),
+                        $reference: *value.frame().reference().as_raw(),
+                        $($dimension: value.$dimension().get(),)*
+                        $($extra: $read(&value),)?
+                    }
+                }
+            }
+
+            impl TryFrom<$wire> for $carrier {
+                type Error = &'static str;
+                fn try_from(wire: $wire) -> Result<Self, Self::Error> {
+                    let carrier =
+                        Self::try_new(wire.$place, wire.$axis, wire.$reference $(, wire.$dimension)*)?;
+                    $(let carrier = $apply(carrier, wire.$extra);)?
+                    Ok(carrier)
+                }
+            }
+
             impl crate::structural_order::StructuralOrd for $carrier {
                 fn structural_cmp(&self, other: &Self) -> std::cmp::Ordering {
                     crate::structural_order::StructuralOrd::structural_cmp(
@@ -1699,20 +1632,32 @@ macro_rules! ordered_as_written {
     };
 }
 
-ordered_as_written!(
-    PlaneSurface => PlaneSurfaceWire,
-    CylinderSurface => CylinderSurfaceWire,
-    ConeSurface => ConeSurfaceWire,
-    SphereSurface => SphereSurfaceWire,
-    TorusSurface => TorusSurfaceWire,
-    CircleCurve => CircleCurveWire,
-    EllipseCurve => EllipseCurveWire,
-    ParabolaCurve => ParabolaCurveWire,
-    HyperbolaCurve => HyperbolaCurveWire,
-);
+framed_wires! {
+    PlaneSurface as PlaneSurfaceWire { origin, normal, u_axis }
+    CylinderSurface as CylinderSurfaceWire { origin, axis, ref_direction, radius }
+    ConeSurface as ConeSurfaceWire { origin, axis, ref_direction, radius, ratio, half_angle }
+    SphereSurface as SphereSurfaceWire { center, axis, ref_direction, radius }
+    TorusSurface as TorusSurfaceWire {
+        center, axis, ref_direction, major_radius, minor_radius;
+        parameter_frame
+        read |torus: &TorusSurface| {
+            torus.parameter_frame_reversed.then_some(TorusParameterFrame::Reversed)
+        },
+        apply |torus: TorusSurface, frame: Option<TorusParameterFrame>| TorusSurface {
+            parameter_frame_reversed: frame.is_some(),
+            ..torus
+        }
+    }
+    CircleCurve as CircleCurveWire { center, axis, ref_direction, radius }
+    EllipseCurve as EllipseCurveWire { center, axis, major_direction, major_radius, minor_radius }
+    ParabolaCurve as ParabolaCurveWire { vertex, axis, major_direction, focal_distance }
+    HyperbolaCurve as HyperbolaCurveWire {
+        center, axis, major_direction, major_radius, minor_radius
+    }
+}
 
 /// Positive ellipse radii with a major radius at least the minor radius.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::OneZero)]
 pub struct OrderedMajorRadius {
     major: PositiveLength,
     minor: PositiveLength,
@@ -1748,4 +1693,7 @@ impl Serialize for OrderedMajorRadius {
 #[cfg(test)]
 mod tests;
 
-mod identity_rewrite;
+mod nearest;
+mod offset;
+pub(crate) use nearest::Nappe;
+pub mod unsigned;

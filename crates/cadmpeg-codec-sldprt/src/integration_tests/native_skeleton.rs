@@ -3,20 +3,25 @@
 //! their end, and its default tree and stored body decode as a native part's
 //! do.
 
+use std::collections::BTreeSet;
 use std::io::Cursor;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Operand, Planar, PlanarCurve, SketchRelation,
 };
-use cadmpeg_ir::design::options::Boolean;
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::report::export::{LoweringOutcome, LoweringReport};
+use cadmpeg_ir::scalar::UnitVector3;
 
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::SldprtCodec;
 use cadmpeg_test_support::design::{
     self, cube_with_constrained_sketches, cube_with_extrusion, cube_with_sketches,
@@ -44,8 +49,11 @@ fn generated_part_object_streams_walk_to_their_end() {
     let scan = crate::test_support::container::scan(&bytes);
     let config = written_payload(&scan, "Contents/Config-0");
     let resolved = written_payload(&scan, "Contents/Config-0-ResolvedFeatures");
-    let version =
-        crate::carchive::walk_version(crate::container::declared_sw_version(&scan), config, None);
+    let version = crate::container::stated_walk_version(
+        crate::container::declared_sw_version(&scan),
+        config,
+        None,
+    );
     walk_to_the_end(config, resolved, version);
     for stream in [
         "swXmlContents/KeyWords",
@@ -102,7 +110,6 @@ fn write_with_losses(ir: &cadmpeg_ir::CadIr) -> (Vec<u8>, Vec<cadmpeg_ir::report
     (bytes, report.losses)
 }
 
-/// The payload of the section `name` of a written part.
 #[track_caller]
 fn written_payload<'a>(scan: &'a crate::container::ContainerScan<'_>, name: &str) -> &'a [u8] {
     scan.sections()
@@ -113,8 +120,6 @@ fn written_payload<'a>(scan: &'a crate::container::ContainerScan<'_>, name: &str
         )
 }
 
-/// The decoder's exact walk of `resolved` in file version `version` under the
-/// class map of `config`, which reaches the end of `resolved`.
 #[track_caller]
 fn walk_to_the_end(config: &[u8], resolved: &[u8], version: Option<u32>) -> crate::carchive::Walk {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -122,15 +127,13 @@ fn walk_to_the_end(config: &[u8], resolved: &[u8], version: Option<u32>) -> crat
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
-        .expect("walk")
-        .expect("the class map reconciles");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, opening, version, &[])
+        .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
     walk
 }
 
-/// The decoder's exact walk of the written part's `Config-0` and
-/// `ResolvedFeatures`, and the `ResolvedFeatures` payload.
 fn walk(bytes: &[u8]) -> (crate::carchive::Walk, Vec<u8>) {
     let scan = crate::test_support::container::scan(bytes);
     let config = written_payload(&scan, "Contents/Config-0");
@@ -153,7 +156,6 @@ fn loss<'a>(
         .unwrap_or_else(|| panic!("{code} in {losses:#?}"))
 }
 
-/// The model-space points of a decoded sketch entity's loci.
 fn model_points(ir: &cadmpeg_ir::CadIr, name: &str) -> Vec<[f64; 3]> {
     use cadmpeg_ir::design::ops::sketch::SketchPlane;
     let owner = ir
@@ -271,7 +273,6 @@ fn generated_sketches_are_native_profile_features_that_decode_back() {
             [0.0, 6.0, 0.0],
         ],
     );
-    // The XZ sketch's v axis is the normal (+Y) cross u (+X): -Z.
     expect(
         "Arcs",
         &[
@@ -283,7 +284,63 @@ fn generated_sketches_are_native_profile_features_that_decode_back() {
     );
 }
 
-/// The unit cube with a sketch `Disc` of one 5 mm circle about `center`.
+#[test]
+fn a_generated_part_reports_what_became_of_each_feature() {
+    let lowering = |ir: &cadmpeg_ir::CadIr| {
+        let plan = SldprtCodec
+            .plan(EncodeInput::new(ir, None))
+            .expect("the part plans");
+        let report = plan.write_to(&mut Vec::new()).expect("the part writes");
+        report
+            .lowering()
+            .cloned()
+            .expect("the write states a lowering")
+    };
+    let row = |lowering: &LoweringReport, id: &FeatureId| {
+        let row = lowering
+            .features
+            .iter()
+            .find(|row| row.source_feature == *id)
+            .expect("the feature has a row");
+        (row.outcome, row.target_features.clone())
+    };
+    let named = |name: &str| vec![NonBlankString::new(name).expect("a name")];
+
+    let mut ir = cube_with_extrusion();
+    let [rectangle, arcs, boss] =
+        ["Rectangle", "Arcs", "Boss"].map(|name| design::feature(&mut ir, name).id.clone());
+    let written = lowering(&ir);
+    for (id, name) in [(&rectangle, "Rectangle"), (&arcs, "Arcs"), (&boss, "Boss")] {
+        assert_eq!(row(&written, id), (LoweringOutcome::Editable, named(name)));
+    }
+    assert!(written.freeze_boundaries.is_empty());
+
+    let join = Boolean::Apply {
+        op: BooleanOp::Join,
+        targets: Some(Targets::All),
+    };
+    design::push_extrusion(&mut ir, "Second", "Arcs", join, 2.0);
+    let second = design::feature(&mut ir, "Second").id.clone();
+    let stored = lowering(&ir);
+    for (id, name) in [(&rectangle, "Rectangle"), (&arcs, "Arcs")] {
+        assert_eq!(row(&stored, id), (LoweringOutcome::Editable, named(name)));
+    }
+    for id in [&boss, &second] {
+        assert_eq!(
+            row(&stored, id),
+            (LoweringOutcome::Frozen, named("Imported1"))
+        );
+    }
+    let [boundary] = stored.freeze_boundaries.as_slice() else {
+        panic!("one boundary: {stored:?}");
+    };
+    assert_eq!(boundary.boundary_targets, named("Imported1"));
+    assert_eq!(boundary.trigger_feature, boss);
+    assert_eq!(boundary.frozen_features, [boss, second]);
+    let severed = boundary.severed_features.iter().collect::<BTreeSet<_>>();
+    assert_eq!(severed, BTreeSet::from([&rectangle, &arcs]));
+}
+
 fn cube_with_one_circle(center: [f64; 2]) -> cadmpeg_ir::CadIr {
     let mut ir = design::cube();
     design::push_sketch(
@@ -295,7 +352,6 @@ fn cube_with_one_circle(center: [f64; 2]) -> cadmpeg_ir::CadIr {
     ir
 }
 
-/// The end of the first Unicode `CString` holding `text` at or after `from`.
 fn cstring_end(bytes: &[u8], text: &str, from: usize) -> usize {
     let mut encoded = vec![0xff, 0xfe, 0xff, u8::try_from(text.len()).expect("short")];
     encoded.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
@@ -310,7 +366,6 @@ fn cstring_end(bytes: &[u8], text: &str, from: usize) -> usize {
 fn a_circle_about_the_origin_is_written_as_native_one_circle_sketches_hold_it() {
     let ir = cube_with_one_circle([0.0, 0.0]);
     let (bytes, losses) = write_with_losses(&ir);
-    // The centre's coincidence with the origin point is written, and named.
     let added = loss(&losses, "writer.native-sketch-origin-relation-added");
     assert!(
         added.message.starts_with("1 native sketch(es)") && added.message.ends_with(": Disc"),
@@ -329,10 +384,6 @@ fn a_circle_about_the_origin_is_written_as_native_one_circle_sketches_hold_it() 
     }
     let u32_at = |at: usize| u32::from_le_bytes(resolved[at..at + 4].try_into().expect("four"));
     let f64_at = |at: usize| f64::from_le_bytes(resolved[at..at + 8].try_into().expect("eight"));
-    // The user sketch's point count and, after three u16, the identifier
-    // before its records; then the centre's 142-byte record (kind at +17,
-    // locus at +23, coordinates at +66) and the circle's point's. The origin
-    // sketch's `sgSketch` comes first.
     let sketch = walk
         .trace
         .iter()
@@ -348,10 +399,6 @@ fn a_circle_about_the_origin_is_written_as_native_one_circle_sketches_hold_it() 
     let on = centre + 142;
     assert_eq!(u32_at(on + 17), 0);
     assert_eq!(resolved[on + 23..on + 27], [5, 0, 1, 0]);
-    // The projection's record: its head's +35 pointer is the `sgExtEnt_c`;
-    // after the chain, which ends with the origin point's name, the head
-    // ends (u16 `4`, nine zero bytes, f64 `1`, eight zero bytes) and the
-    // record writes (0, 0) and u16 `6`.
     let u16_at = |at: usize| u16::from_le_bytes(resolved[at..at + 2].try_into().expect("two"));
     let ext = walk
         .trace
@@ -366,9 +413,6 @@ fn a_circle_about_the_origin_is_written_as_native_one_circle_sketches_hold_it() 
     assert_eq!(f64_at(chain_end + 11), 1.0);
     assert_eq!([f64_at(chain_end + 29), f64_at(chain_end + 37)], [0.0, 0.0]);
     assert_eq!(u16_at(chain_end + 45), 6, "projection word");
-    // Its unit component holds u32 `10001` at +15, and the feature number
-    // after the component is the origin sketch's object identifier, which
-    // stands eight bytes after the origin sketch's name.
     let unit = walk
         .trace
         .iter()
@@ -383,16 +427,9 @@ fn a_circle_about_the_origin_is_written_as_native_one_circle_sketches_hold_it() 
         origin_id,
         "the projection names the origin"
     );
-    // The curve record follows the end of the projection's record (60 bytes
-    // after its word) and the curve list's 16-byte head; it writes kind `1`
-    // and locus `04 00 02 00`.
     let curve = chain_end + 45 + 2 + 58 + 16;
     assert_eq!(u32_at(curve + 17), 1, "curve kind");
     assert_eq!(resolved[curve + 23..curve + 27], [4, 0, 2, 0]);
-    // After the 112-byte curve record, the 22-byte list trailer and the
-    // three empty dimension groups, the relation groups: the first two are
-    // empty, and the third holds the coincidence (type `9`) of the
-    // projection's point (slot `2`) and the centre's (slot `0`).
     let groups = curve + 112 + 22 + 6;
     assert_eq!(
         [u16_at(groups), u16_at(groups + 2), u16_at(groups + 4)],
@@ -408,8 +445,6 @@ fn a_circle_about_the_origin_is_written_as_native_one_circle_sketches_hold_it() 
         .map(|handle| u16_at(handle.body))
         .collect::<Vec<_>>();
     assert_eq!(slots, [2, 0]);
-    // The circle's point lies at 17 degrees from the centre, as native
-    // sketches hold it.
     let (sin, cos) = 17.0_f64.to_radians().sin_cos();
     let at = [f64_at(on + 66), f64_at(on + 74)];
     assert!(
@@ -445,9 +480,6 @@ fn a_circle_about_the_origin_is_written_as_native_one_circle_sketches_hold_it() 
     );
 }
 
-/// A circle away from the origin is written without the origin point's
-/// projection and without the coincidence, so no note names an added
-/// relation.
 #[test]
 fn a_circle_away_from_the_origin_adds_no_relation() {
     let ir = cube_with_one_circle([20.0, 0.0]);
@@ -532,6 +564,40 @@ fn native_sketch_relations_decode_back_and_dimensions_hold_their_values() {
 /// A driven (reference) dimension is no native sketch dimension, which is
 /// driving: the sketch leaves out the dimension, each of its records is named
 /// once, and the written part reads back with no parameter in its place.
+/// The native tree has a form for the root scope only, and for no program and
+/// no publication. Each of them is a loss (§3.4, Content the target cannot
+/// hold).
+#[test]
+fn a_design_record_without_a_native_form_is_charged() {
+    use cadmpeg_ir::design::configuration::Publication;
+    use cadmpeg_ir::design::ids::{ParameterProgramId, PublicationId};
+    use cadmpeg_ir::design::program::{ParameterProgram, ProgramBody};
+    let mut ir = cube_with_extrusion();
+    let scope = ir.design.scopes[0].definition.clone();
+    ir.design.programs.push(ParameterProgram::new(
+        ParameterProgramId::mint("synthetic:test:program#sizes").expect("an id"),
+        scope.clone(),
+        ProgramBody::Neutral(Vec::new()),
+    ));
+    ir.design.publications.push(Publication::new(
+        PublicationId::mint("synthetic:test:publication#mount").expect("an id"),
+        scope,
+        cadmpeg_core::nonblank_literal!("Mount"),
+    ));
+    let (_, losses) = write_with_losses(&ir);
+    for arena in ["design.programs", "design.publications"] {
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.message.contains(&format!("`{arena}`: 1 record(s)")))
+                .map(|loss| loss.code.local_code())
+                .collect::<Vec<_>>(),
+            ["arena.omitted"],
+            "{arena}: {losses:#?}"
+        );
+    }
+}
+
 #[test]
 fn a_native_sketch_leaves_out_a_driven_dimension() {
     use cadmpeg_ir::design::parameter::ParameterDefinition;
@@ -597,9 +663,9 @@ fn a_blind_extrusion_is_a_native_feature_in_place_of_the_stored_body() {
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000), &[])
-        .expect("walk")
-        .expect("the class map reconciles");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, opening, Some(14000), &[])
+        .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
     let classes = walk
         .trace
@@ -680,8 +746,6 @@ fn a_blind_extrusion_is_a_native_feature_in_place_of_the_stored_body() {
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
 }
 
-/// A part the tree cannot write the extrusion of keeps its sketches, the
-/// skeleton and the stored body.
 #[test]
 fn a_part_whose_extrusion_has_no_native_form_holds_its_stored_body() {
     let mut ir = cube_with_extrusion();
@@ -707,8 +771,6 @@ fn a_part_whose_extrusion_has_no_native_form_holds_its_stored_body() {
     assert_eq!(sketches, 2, "both sketches stay native");
 }
 
-/// An extrusion along the normal of a sketch whose normal opposes its
-/// plane's runs against the plane's normal.
 #[test]
 fn an_extrusion_against_its_plane_normal_writes_the_reversed_direction_flag() {
     let mut ir = design::cube();
@@ -740,25 +802,10 @@ fn an_extrusion_against_its_plane_normal_writes_the_reversed_direction_flag() {
 /// tag and the name's `CString`, then the header, whose identifier is at
 /// +8 and whose string marker is at +16.
 fn named_header(stream: &[u8], body: usize) -> Option<(String, u32)> {
-    let string = if stream.get(body..body + 2)? == [0xff, 0xff] {
-        body + 6 + usize::from(u16::from_le_bytes([stream[body + 4], stream[body + 5]]))
-    } else {
-        body + 2
-    };
-    if stream.get(string..string + 3)? != [0xff, 0xfe, 0xff] {
-        return None;
-    }
-    let units = usize::from(*stream.get(string + 3)?);
-    let end = string + 4 + 2 * units;
-    let name = String::from_utf16(
-        &stream
-            .get(string + 4..end)?
-            .chunks_exact(2)
-            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
-            .collect::<Vec<_>>(),
-    )
-    .ok()?;
-    if stream.get(end + 16..end + 19)? != [0xff, 0xfe, 0xff] {
+    let string = crate::declaration::declaration_at(stream, body)
+        .map_or(body + 2, |declaration| declaration.body());
+    let (name, end) = crate::framed_string::text_at(stream, string)?;
+    if stream.get(end + 16..end + 19)? != STRING_MARKER {
         return None;
     }
     let id = u32::from_le_bytes(stream.get(end + 8..end + 12)?.try_into().ok()?);
@@ -811,11 +858,6 @@ fn the_object_streams_hold_the_default_node_identifiers_and_the_top_plane_pair()
     let mut sketches = ids("moProfileFeature_c");
     sketches.sort_unstable();
     assert_eq!(sketches, [23, 24]);
-    // Each sketch's `moCompRefPlane_c` opens with a `moUnitComponent_c`
-    // (79 bytes of body in a part of `swVersion` 14000) and then names a
-    // default plane by its u32 feature number, a u32 time stamp, u16 `0`, the
-    // plane's u16 word, u16 `0` and a flag: `0` for the Front plane, `1` (a
-    // rotation follows) for the Top plane.
     let mut planes = Vec::new();
     for (index, object) in walk.trace.iter().enumerate() {
         if &*object.class != "moCompRefPlane_c" {

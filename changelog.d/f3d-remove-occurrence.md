@@ -1,0 +1,1 @@
+The Fusion reader states the declared occurrences that a component Remove selects in `f3d:occurrence`, also for a suppressed or rolled-back item. A Remove inside a component with several placements names the occurrence in each of them. A Remove whose target is not resolved keeps `feature.native-value-omitted`.

@@ -5,7 +5,6 @@ use serde_json::Value;
 
 use crate::test_support::design_facts::{feature, operation, rows, wire};
 
-/// The index and the count of the one piece that the Trim `name` removes.
 fn removed_piece(bytes: &'static [u8], name: &str) -> [Value; 2] {
     let result = super::corpus_decode(bytes);
     let ir = wire(result.ir());
@@ -45,8 +44,6 @@ fn a_trim_names_the_removed_disc_inside_a_circle() {
     assert_eq!(removed, [0, 2].map(Value::from));
 }
 
-/// The first Trim leaves two of three pieces as one face, and the second Trim
-/// divides this face.
 #[test]
 fn a_second_trim_names_the_removed_part_of_a_face_of_two_pieces() {
     let bytes = include_bytes!("../../../../corpus/f3d/trim_circle_then_plane.f3d");

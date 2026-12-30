@@ -4,116 +4,130 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_asm::kernel_header::KernelFamily;
-use cadmpeg_asm::sab::Record;
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_asm::history::materialize_record_refs;
+use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
-use crate::feature::{edge_selection::historical, history_states};
+use crate::feature::edge_selection::historical::{self, EdgeKey, SelectedEdge};
+use crate::feature::face_selection::SelectorTargets;
+use crate::feature::history_states::{Closed, Cut, History, Read, StateRef, Walked};
 use crate::kernel::ActiveCarrierState;
 use crate::rse::SegmentKind;
 
-pub(super) struct OpenHistory<'h, 'a> {
-    /// The edge selectors of the one `PmDc` segment, by segment token.
-    pub(super) selectors: &'h HashMap<&'h str, Vec<historical::StoredSelector>>,
-    pub(super) schema: u32,
-    pub(super) chain: &'h history_states::Closed<'a>,
-    /// Records of every revision, by revision identifier.
-    pub(super) archive: &'h HashMap<i64, Record>,
+pub(super) fn before_state(first_output: Option<u32>) -> Option<u32> {
+    first_output?.checked_sub(1)
 }
 
-/// Call `then` with the history of the active carrier. The result is `None`,
-/// and `then` does not run, when the carrier history does not close or the
-/// part does not have one `PmDc` segment.
-pub(super) fn read<T>(
+pub(super) struct OpenHistory<'h, 'a> {
+    pub(super) selectors: &'h HashMap<String, Vec<historical::StoredSelector>>,
+    pub(super) schema: u32,
+    pub(super) chain: &'h Closed<'a>,
+}
+
+impl OpenHistory<'_, '_> {
+    pub(super) fn walk_selected_states<T>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        oldest: u32,
+        work_limit: usize,
+        mut select_state: impl FnMut(u32, &WorkBudget) -> Result<Option<T>, Cut>,
+        mut on_state: impl FnMut(
+            StateRef,
+            &std::collections::BTreeMap<i64, i64>,
+            &mut HashMap<EdgeKey, SelectedEdge>,
+            T,
+        ),
+    ) -> Result<Option<Walked>, CodecError> {
+        let Some(stream) = self.chain.stream() else {
+            return Ok(None);
+        };
+        let Some(stored) = self.selectors.values().next() else {
+            return Ok(None);
+        };
+        let work = WorkBudget::new(work_limit);
+        let walked = self.chain.walk_back_to(oldest, |state| {
+            let Some(items) = select_state(state.ordinal, &work)? else {
+                return Ok(());
+            };
+            if !work.charge_by(work_units(state.versions.len())) {
+                return Err(Cut::Bounded);
+            }
+            let Some(table) = materialize_record_refs(
+                state.versions,
+                |slot| state.versions.contains_key(&slot),
+                |revision| stream.archive.get(&revision),
+            ) else {
+                return Ok(());
+            };
+            let selected = historical::selected(ctx, &table, stream.subtypes, stored, self.schema);
+            let Some(mut selected) = readable(selected)? else {
+                return Ok(());
+            };
+            let state_ref = StateRef {
+                ordinal: state.ordinal,
+                state_id: state.view.state_id,
+            };
+            on_state(state_ref, state.versions, &mut selected, items);
+            Ok(())
+        })?;
+        Ok(Some(walked))
+    }
+}
+
+pub(super) fn read<'h, 'a>(
     ctx: &DecodeContext<'_>,
-    document: &crate::rse::RseInventory<'_>,
-    then: impl FnOnce(OpenHistory<'_, '_>) -> Result<T, CodecError>,
-) -> Result<Option<T>, CodecError> {
+    document: &'h crate::rse::RseInventory<'_>,
+    history: &'h History<'a>,
+) -> Result<Option<OpenHistory<'h, 'a>>, CodecError> {
     let ActiveCarrierState::Selected(carrier) = &document.active_carrier else {
         return Ok(None);
     };
-    if carrier.family != KernelFamily::Asm
-        || !historical::supported_schema(carrier.schema)
-        || carrier.header.is_err()
-    {
+    if !historical::supported_schema(carrier.schema) {
         return Ok(None);
     }
-    let selectors = selectors_by_token(ctx, document)?;
+    let selectors = history.selectors_or_init(|| selectors_by_token(ctx, document))?;
     if selectors.len() != 1 {
         return Ok(None);
     }
-    let framed = history_states::frame_carrier(ctx, carrier)?;
-    let history_states::Read::Closed(chain) = history_states::read(ctx, carrier, &framed, None)?
-    else {
+    let Read::Closed(chain) = history.read(ctx, None)? else {
         return Ok(None);
     };
-    let Some(archive) = chain.archive() else {
-        return Ok(None);
-    };
-    then(OpenHistory {
-        selectors: &selectors,
+    Ok(Some(OpenHistory {
+        selectors,
         schema: carrier.schema,
-        chain: &chain,
-        archive,
-    })
-    .map(Some)
+        chain,
+    }))
 }
 
-/// The edge selectors of each `PmDc` segment that link to their record types,
-/// by segment token.
-fn selectors_by_token<'a>(
+fn selectors_by_token(
     ctx: &DecodeContext<'_>,
-    document: &'a crate::rse::RseInventory<'_>,
-) -> Result<HashMap<&'a str, Vec<historical::StoredSelector>>, CodecError> {
+    document: &crate::rse::RseInventory<'_>,
+) -> Result<HashMap<String, Vec<historical::StoredSelector>>, CodecError> {
     let mut selectors = HashMap::new();
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
-        let types = unique_index(
-            table
-                .records
-                .iter()
-                .map(|record| (record.ordinal, record.type_id)),
-        );
-        let bodies = unique_index(
-            table
-                .records
-                .iter()
-                .filter(|record| record.type_id == super::super::face_selection::BODY_TYPE)
-                .filter_map(|record| {
-                    Some((
-                        record.ordinal,
-                        historical::source(record.payload, version).ok()?,
-                    ))
-                }),
-        );
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
+        let targets = SelectorTargets::of(table, version);
         let mut parsed = Vec::new();
         for record in &table.records {
-            if record.type_id != super::super::edge_selection::SELECTOR_TYPE {
+            if record.type_id != crate::sketch::projection::SELECTOR_TYPE {
                 continue;
             }
-            let selector = match historical::parse(ctx, record.payload, version) {
-                Ok(Some(selector)) => selector,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Ok(None) | Err(_) => continue,
+            let Some(selector) =
+                readable(historical::parse(ctx, record.payload, version))?.flatten()
+            else {
+                continue;
             };
-            if historical::links(
-                &selector,
-                |ordinal| types.get(&ordinal).copied().flatten(),
-                |ordinal| bodies.get(&ordinal).copied().flatten(),
+            if crate::feature::face_selection::selector_links(
+                [selector.body, selector.item, selector.context],
+                selector.body_source,
+                crate::feature::EDGE_ITEM_TYPE,
+                |ordinal| targets.type_at(ordinal),
+                |ordinal| targets.body_source_at(ordinal),
             ) {
                 parsed.push(selector);
             }
         }
-        selectors.insert(segment.pair.token.key().as_str(), parsed);
+        selectors.insert(segment.pair.token.key().as_str().to_owned(), parsed);
     }
     Ok(selectors)
 }

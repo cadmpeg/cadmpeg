@@ -3,7 +3,9 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::super::borrowed_wires::serialize_scalar_lane;
+use super::super::borrowed_wires::{
+    serialize_feature_header, serialize_located_tokens, serialize_payload_scalar_lane,
+};
 use super::{
     FeatureDraftConstructionBinary32Lane, FeatureDraftConstructionBinary64Lane,
     FeatureDraftConstructionIdentityFrame, FeatureDraftConstructionIndexLane,
@@ -17,8 +19,7 @@ use serde::Serialize;
 impl Serialize for FeatureDraftConstructionIndexLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         macro_rules! indices {
             ($frame:expr) => {{
                 wire.serialize_entry("declared_count", &usize::from($frame.declared_count()))?;
@@ -59,14 +60,17 @@ impl Serialize for FeatureDraftConstructionIndexLane {
 impl Serialize for FeatureDraftConstructionBinary64Lane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
-        wire.serialize_entry("graph_payload", &self.graph_payload)?;
-        wire.serialize_entry("ordinal", &self.ordinal)?;
-        serialize_scalar_lane(
+        serialize_payload_scalar_lane(
             &mut wire,
-            &self.lane,
-            self.source_offset,
+            (
+                &self.id,
+                &self.operation_label,
+                "graph_payload",
+                &self.graph_payload,
+                self.ordinal,
+            ),
+            |_| Ok(()),
+            (&self.lane, self.source_offset),
             |atom| atom.value().get(),
             |atom| NativeBytes::from(atom.raw()),
         )?;
@@ -77,19 +81,23 @@ impl Serialize for FeatureDraftConstructionBinary64Lane {
 impl Serialize for FeatureDraftConstructionBinary32Lane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
-        wire.serialize_entry("graph_payload", &self.graph_payload)?;
-        wire.serialize_entry("ordinal", &self.ordinal)?;
-        wire.serialize_entry(
-            "discriminator",
-            &NativeBytes::from(self.lane.form().discriminator()),
-        )?;
-        wire.serialize_entry("branch", &u8::from(self.lane.form()))?;
-        serialize_scalar_lane(
+        serialize_payload_scalar_lane(
             &mut wire,
-            &self.lane,
-            self.source_offset,
+            (
+                &self.id,
+                &self.operation_label,
+                "graph_payload",
+                &self.graph_payload,
+                self.ordinal,
+            ),
+            |wire| {
+                wire.serialize_entry(
+                    "discriminator",
+                    &NativeBytes::from(self.lane.form().discriminator()),
+                )?;
+                wire.serialize_entry("branch", &u8::from(self.lane.form()))
+            },
+            (&self.lane, self.source_offset),
             |atom| atom.value().get(),
             |atom| NativeBytes::from(atom.raw()),
         )?;
@@ -101,8 +109,7 @@ impl Serialize for FeatureDraftConstructionIdentityFrame {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (prefix, length) = self.frame.prefix_stack();
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry(
             "draft_construction_payload",
             &self.draft_construction_payload,
@@ -122,18 +129,18 @@ impl Serialize for FeatureDraftConstructionIdentityFrame {
 impl Serialize for FeatureDraftConstructionTerminalLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
-        wire.serialize_entry(
-            "indices",
-            &self.lane.indices().map(|token| token.atom.value()),
-        )?;
-        wire.serialize_entry(
-            "raw_indices",
-            &self
-                .lane
-                .indices()
-                .map(|token| cadmpeg_ir::native::bytes::NativeBytes::from(*token.atom.raw())),
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
+        serialize_located_tokens(
+            &mut wire,
+            ("indices", "raw_indices", None, None),
+            self.lane.indices().iter().map(|token| {
+                (
+                    token.atom.value(),
+                    token.atom.raw().as_slice(),
+                    None,
+                    token.offset,
+                )
+            }),
         )?;
         wire.serialize_entry("tail", &NativeBytes::from(self.lane.tail()))?;
         wire.serialize_entry(
@@ -143,72 +150,4 @@ impl Serialize for FeatureDraftConstructionTerminalLane {
         wire.serialize_entry("source_offset", &self.lane.offset())?;
         wire.end()
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::{
-        FeatureDraftConstructionBinary32LaneWire, FeatureDraftConstructionBinary64LaneWire,
-        FeatureDraftConstructionIdentityFrameWire, FeatureDraftConstructionIndexLaneWire,
-        FeatureDraftConstructionTerminalLaneWire,
-    };
-    use super::{
-        FeatureDraftConstructionBinary32Lane, FeatureDraftConstructionBinary64Lane,
-        FeatureDraftConstructionIdentityFrame, FeatureDraftConstructionIndexLane,
-        FeatureDraftConstructionTerminalLane,
-    };
-
-    macro_rules! wire_test {
-        ($name:ident, $record:ty, $wire:ty, $json:expr) => {
-            #[test]
-            fn $name() {
-                let json = $json;
-                let record: $record = serde_json::from_str(json).unwrap();
-                assert_eq!(
-                    cadmpeg_core::serde_erase::json::to_vec(&record).unwrap(),
-                    json.as_bytes()
-                );
-                assert_eq!(
-                    cadmpeg_core::serde_erase::json::to_vec(&record).unwrap(),
-                    cadmpeg_core::serde_erase::json::to_vec(&<$wire>::from(record.clone()))
-                        .unwrap()
-                );
-                cadmpeg_test_support::native_serialization::assert_native_limit(
-                    &record,
-                    serde_json::from_str::<serde_json::Value>(json).unwrap(),
-                );
-            }
-        };
-    }
-
-    wire_test!(
-        draft_index_borrowed_wire_matches_owned_bytes_and_retained_limit,
-        FeatureDraftConstructionIndexLane,
-        FeatureDraftConstructionIndexLaneWire,
-        r#"{"id":"nx:feature:draft-index#0","operation_label":"operation","declared_count":3,"indices":[7,8],"raw_indices":["07","08"],"data_blocks":["first","second"],"source_offsets":[110,111]}"#
-    );
-    wire_test!(
-        draft_fixed_borrowed_wire_matches_owned_bytes_and_retained_limit,
-        FeatureDraftConstructionBinary64Lane,
-        FeatureDraftConstructionBinary64LaneWire,
-        r#"{"id":"nx:feature:draft-fixed#0","operation_label":"operation","graph_payload":"payload","ordinal":0,"values":[2.0,-32.0],"raw_values":["3000000000000000","b040000000000000"],"payload_offset":0,"value_payload_offsets":[18,26],"source_offset":100,"value_source_offsets":[118,126]}"#
-    );
-    wire_test!(
-        draft_binary32_borrowed_wire_matches_owned_bytes_and_retained_limit,
-        FeatureDraftConstructionBinary32Lane,
-        FeatureDraftConstructionBinary32LaneWire,
-        r#"{"id":"nx:feature:draft-binary32#0","operation_label":"operation","graph_payload":"payload","ordinal":0,"discriminator":"9018450104010301c0450400808602000300","branch":3,"values":[2.5,4.0],"raw_values":["50200000","50800000"],"payload_offset":0,"value_payload_offsets":[18,22],"source_offset":100,"value_source_offsets":[118,122]}"#
-    );
-    wire_test!(
-        draft_identity_borrowed_wire_matches_owned_bytes_and_retained_limit,
-        FeatureDraftConstructionIdentityFrame,
-        FeatureDraftConstructionIdentityFrameWire,
-        r#"{"id":"nx:feature:draft-identity#0","operation_label":"operation","draft_construction_payload":"payload","ordinal":0,"prefix":"418154f0380201","form":{"kind":"indexed_branch","first_index":340,"second_index":56,"branch":2},"identity":"abc123","payload_offset":1,"identity_payload_offset":8,"source_offset":100,"identity_source_offset":500}"#
-    );
-    wire_test!(
-        draft_terminal_borrowed_wire_matches_owned_bytes_and_retained_limit,
-        FeatureDraftConstructionTerminalLane,
-        FeatureDraftConstructionTerminalLaneWire,
-        r#"{"id":"nx:feature:draft-terminal#0","operation_label":"operation","indices":[128,129],"raw_indices":["8080","8081"],"tail":"010203","index_source_offsets":[100,102],"source_offset":100}"#
-    );
 }

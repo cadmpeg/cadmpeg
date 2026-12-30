@@ -13,15 +13,17 @@ use cadmpeg_ir::native::native_record_id;
 use super::datums;
 use super::selections::{self, Reach};
 use crate::operation::Target;
-use crate::sketch::record::{ConstraintRecord, SketchFrame, SketchRecord};
+use crate::sketch_record::{ConstraintRecord, SketchFrame, SketchRecord};
 
 /// The design sketch of `record`. Its plane lies on `support` and has the
 /// frame the decoder reads. A plane with neither has one input whose picks are
 /// unread (§5.8).
 pub(super) fn sketch(
     record: &SketchRecord,
+    owner: Option<&cadmpeg_ir::design::ids::FeatureId>,
     support: Option<&Target>,
     native_options: NativeOptions,
+    status: EvaluationStatus,
     reach: Reach<'_>,
 ) -> Result<Sketch, CodecError> {
     let frame = record.frame.and_then(SketchFrame::design);
@@ -33,39 +35,32 @@ pub(super) fn sketch(
         }
     };
     Ok(Sketch {
-        loops: Vec::new(),
-        id: record.id.clone(),
-        owner: record.feature.clone(),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction {
-            inputs,
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved: frame,
-            resolved_in: BTreeMap::default(),
-        })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
+        name: record.name.clone(),
         native_options,
-        source_settings: BTreeMap::new(),
         native_ref: native_record_id(record.native_ref.clone()),
+        ..Sketch::new(
+            record.id.clone(),
+            owner.unwrap_or(&record.feature).clone(),
+            SketchPlane::Placed(Box::new(Construction {
+                inputs,
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: frame,
+                resolved_in: BTreeMap::default(),
+            })),
+            SketchSolve::new(status),
+        )
     })
 }
 
-/// A constraint the decoder reads.
 pub(super) fn constraint(record: &ConstraintRecord) -> SketchConstraint<Planar> {
     SketchConstraint {
-        id: record.id.clone(),
-        sketch: record.sketch.clone(),
-        relation: record.relation.clone(),
-        name: None,
-        active: None,
-        native_options: NativeOptions::new(),
-        source_settings: BTreeMap::new(),
         native_ref: record.native_ref.clone().and_then(native_record_id),
+        ..SketchConstraint::new(
+            record.id.clone(),
+            record.sketch.clone(),
+            record.relation.clone(),
+        )
     }
 }

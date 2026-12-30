@@ -2,7 +2,7 @@
 //! Stored-body Base features and their current-model body joins.
 
 use cadmpeg_asm::brep::records::BodyNativeKey;
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -22,7 +22,7 @@ use crate::reader;
 use crate::records::ReferenceTable;
 use crate::rse::{RseInventory, SegmentDescriptor, SegmentMetaState};
 
-fn one<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
+pub(super) fn one<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let value = values.next()?;
     values.next().is_none().then_some(value)
 }
@@ -152,8 +152,6 @@ pub(crate) fn surface_reference(property: &PmDcFeatureProperty) -> Option<PmDcRe
     }
 }
 
-/// Whether `link` selects the active carrier record from the surface-body
-/// wrapper `wrapper`, apart from the link's state byte.
 fn carrier_selection(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -172,10 +170,6 @@ fn carrier_selection(
         && link.body.record_ordinal() == Some(carrier_ordinal)
 }
 
-/// Whether `link` selects the active carrier record from the Base result
-/// wrapper `wrapper`. The body key then names a body of that carrier.
-/// State 0 marks a body of the final solid. A link in any other state does
-/// not select a history body.
 fn carrier_link(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -185,8 +179,7 @@ fn carrier_link(
     carrier_selection(wrapper, link, carrier_token, carrier_ordinal) && link.state == 0
 }
 
-/// Bodies of the final model that carry the key of `link`.
-fn keyed_bodies<'a>(
+pub(super) fn keyed_bodies<'a>(
     link: &PmDcKernelEntityLink,
     carrier_token: &str,
     carrier_ordinal: u32,
@@ -199,18 +192,10 @@ fn keyed_bodies<'a>(
     })
 }
 
-/// Body key of the result that `link` selects.
 pub(crate) fn result_key(link: &PmDcKernelEntityLink) -> i64 {
     i64::from(link.entity_id)
 }
 
-/// The unique current body whose ASM key equals `link`'s entity identifier.
-///
-/// The link selects the active carrier. State 0 names a body of the final
-/// solid. State 3 names a stored body outside that solid when the key is
-/// present. Any other state names no current body. A state-3 link with no
-/// current key is not a history body: [`history_candidate`] still requires
-/// state 0.
 pub(crate) fn current_body<'a>(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -226,9 +211,6 @@ pub(crate) fn current_body<'a>(
     one(keyed_bodies(link, carrier_token, carrier_ordinal, keys))
 }
 
-/// Whether the result of a Base feature can only be a body of a history
-/// state: the link selects the active carrier record and no body of the final
-/// model has its key.
 pub(crate) fn history_candidate(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -242,20 +224,13 @@ pub(crate) fn history_candidate(
             .is_none()
 }
 
-/// What the history state of a Base feature shows of its result body.
 enum StateBody {
-    /// The state holds the result body, and the state before it does not.
     Held,
-    /// No state introduces the key.
     Absent,
-    /// The state does not decode, or does not hold a body with the key.
     Failed,
-    /// A limit gave up the state of the result body.
     Bounded(StateLimit),
 }
 
-/// Read the state that first lists `source_index` for the result key of
-/// `link` (spec section 13.4).
 fn state_body(
     ctx: &DecodeContext<'_>,
     states: Option<&dyn ResultStates>,
@@ -312,13 +287,9 @@ enum SourceBody {
     Bounded(cadmpeg_core::decode::ResourceLimit),
 }
 
-/// Body keys from one inspection of a kernel carrier.
 enum CarrierBodies {
-    /// `asm_body_key` of every body the inspection emitted, including repeats.
     Keys(Vec<u64>),
-    /// The carrier has no header, or the inspection does not decode.
     Absent,
-    /// The inspection reached a resource limit.
     Bounded(cadmpeg_core::decode::ResourceLimit),
 }
 
@@ -369,7 +340,7 @@ fn source_body<'doc>(
     }) else {
         return Ok(SourceBody::Absent);
     };
-    let Some(version) = segment.registry.map(|registry| registry.version_major) else {
+    let Some(version) = segment.version_major() else {
         return Ok(SourceBody::Absent);
     };
     let Ok(carrier) = crate::kernel::parse_carrier(
@@ -394,7 +365,6 @@ fn source_body<'doc>(
     )
 }
 
-/// Whether `entity_id` is the only body key of `bodies`.
 fn entity_from_bodies(bodies: &CarrierBodies, entity_id: u32) -> SourceBody {
     match bodies {
         CarrierBodies::Keys(keys) => {
@@ -410,10 +380,6 @@ fn entity_from_bodies(bodies: &CarrierBodies, entity_id: u32) -> SourceBody {
     }
 }
 
-/// The body keys of `carrier`, inspected once for this segment record.
-///
-/// A source check names one entity. The inspection reads the whole carrier,
-/// so later entities of the same record reuse it.
 fn cached_carrier_entity<'a>(
     ctx: &DecodeContext<'_>,
     carrier: &ActiveCarrier<'_>,
@@ -465,27 +431,19 @@ pub(crate) struct Projection {
         cadmpeg_ir::design::options::NativeOptions,
     >,
     pub(crate) losses: Vec<LossNote>,
-    /// Derived features whose stored result body names one external reference.
     pub(crate) resolved_derived: usize,
 }
 
-/// Records that the Base projection reads.
 #[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
     pub(crate) document: &'a RseInventory<'a>,
     pub(crate) inventory: &'a FeatureInventory,
     pub(crate) design: &'a DesignInventory,
     pub(crate) transforms: &'a [crate::sketch::PmDcTransform],
-    /// Body keys of the final model.
     pub(crate) keys: &'a [BodyNativeKey],
-    /// Bodies of the final model.
     pub(crate) bodies: &'a [cadmpeg_ir::topology::Body],
-    /// The history nodes of the part.
     pub(crate) nodes: &'a [Node],
-    /// Views of history states, for a result that the final model no longer
-    /// holds.
     pub(crate) states: Option<&'a dyn ResultStates>,
-    /// Admitted external-reference entries, in table order.
     pub(crate) external_references: &'a [crate::native::ufrx::ExternalReferenceRecord],
 }
 
@@ -525,30 +483,9 @@ pub(crate) fn project(
     else {
         return Ok(Projection::default());
     };
-    let properties = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
-    let raw = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|feature| (feature.id(), feature)),
-    );
-    let labels = unique_index(inventory.labels.iter().map(|label| {
-        (
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal(),
-            ),
-            label,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
+    let raw = crate::record_identity::records_by_id(&inventory.features);
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let mut projection = Projection::default();
     let mut sources = std::collections::HashMap::new();
     let mut carriers = std::collections::HashMap::new();
@@ -563,7 +500,7 @@ pub(crate) fn project(
         };
         let token = source.identity.segment_token.as_str();
         let Some(label) = labels
-            .get(&(token, Some(source.identity.record_ordinal)))
+            .get(&(token, source.identity.record_ordinal))
             .and_then(Option::as_ref)
         else {
             continue;
@@ -574,16 +511,30 @@ pub(crate) fn project(
         if !super::body_selection::names_target(design, token, target_meta) {
             continue;
         }
+        let is_derived = label.class_id() == super::derived::CLASS_ID;
+        let (code, noun) = if is_derived {
+            (InventorLossCode::FeatureDerivedResultNative, "Derived")
+        } else {
+            (InventorLossCode::FeatureBaseResultStateNative, "Base")
+        };
+        let refuse = |projection: &mut Projection, reason: &str| {
+            projection.losses.push(code.note(format!(
+                "{noun} {} {reason}; the feature remains native.",
+                node.id
+            )));
+        };
         let Some((input, output)) = wrappers(source, label.class_id(), |ordinal| {
             properties
                 .get(&(token, ordinal))
                 .and_then(Option::as_ref)
                 .copied()
         }) else {
+            refuse(&mut projection, "has invalid source or result wrappers");
             continue;
         };
-        let derived = if label.class_id() == super::derived::CLASS_ID {
+        let derived = if is_derived {
             if !label.participants.references().is_empty() {
+                refuse(&mut projection, "label has unexpected participants");
                 continue;
             }
             let Some(segment) = one(document
@@ -591,9 +542,11 @@ pub(crate) fn project(
                 .iter()
                 .filter(|segment| segment.pair.token.key().as_str() == token))
             else {
+                refuse(&mut projection, "has no unique owning segment");
                 continue;
             };
             let Some(table) = segment.record_table() else {
+                refuse(&mut projection, "owning segment has no record table");
                 continue;
             };
             let Some(operands) = super::derived::operands(
@@ -618,6 +571,7 @@ pub(crate) fn project(
                 },
                 transforms,
             ) else {
+                refuse(&mut projection, "operands are unresolved");
                 continue;
             };
             Some(operands)
@@ -635,7 +589,10 @@ pub(crate) fn project(
         };
         match source_valid {
             SourceBody::Present => {}
-            SourceBody::Absent => continue,
+            SourceBody::Absent => {
+                refuse(&mut projection, "source body is absent");
+                continue;
+            }
             SourceBody::Bounded(limit) => {
                 projection
                     .losses
@@ -653,6 +610,7 @@ pub(crate) fn project(
             .iter()
             .filter(|segment| segment.pair.token.key().as_str() == token))
         else {
+            refuse(&mut projection, "has no unique owning segment");
             continue;
         };
         let counts = match external_counts.entry(token) {
@@ -670,6 +628,10 @@ pub(crate) fn project(
             }
         };
         let Some(counts) = counts else {
+            refuse(
+                &mut projection,
+                "external reference counts are unavailable or inconsistent",
+            );
             continue;
         };
         let Some(link) = external_link(
@@ -682,6 +644,7 @@ pub(crate) fn project(
             &links_by_header,
         )?
         else {
+            refuse(&mut projection, "external result body link is unresolved");
             continue;
         };
         match current_body(
@@ -693,15 +656,21 @@ pub(crate) fn project(
         ) {
             Some(body) => {
                 if !bodies.iter().any(|candidate| candidate.id == body.body) {
+                    refuse(&mut projection, "result body is absent from the model");
                     continue;
                 }
             }
             None => {
                 let unresolved = |projection: &mut Projection| {
-                    if derived.is_some() {
-                        projection.losses.push(crate::loss::InventorLossCode::FeatureDerivedResultNative.note(
+                    if is_derived {
+                        projection.losses.push(InventorLossCode::FeatureDerivedResultNative.note(
                             "Derived result-body operand (slot 1) has an unresolved current-model body join; the feature remains native.",
                         ));
+                    } else {
+                        refuse(
+                            projection,
+                            "result body is absent from the current model and no history state introduces its key",
+                        );
                     }
                 };
                 if !history_candidate(
@@ -714,17 +683,6 @@ pub(crate) fn project(
                     unresolved(&mut projection);
                     continue;
                 }
-                let (code, noun) = if derived.is_some() {
-                    (
-                        crate::loss::InventorLossCode::FeatureDerivedResultNative,
-                        "Derived",
-                    )
-                } else {
-                    (
-                        crate::loss::InventorLossCode::FeatureBaseResultStateNative,
-                        "Base",
-                    )
-                };
                 match state_body(ctx, states, source.header.source_index, link)? {
                     StateBody::Held => {}
                     StateBody::Absent => {
@@ -797,7 +755,7 @@ pub(crate) fn project(
 
 pub(crate) fn wrappers<'a>(
     source: &PmDcFeature,
-    class: super::ClassId,
+    class: crate::label::ClassId,
     mut property: impl FnMut(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<(&'a PmDcFeatureProperty, &'a PmDcFeatureProperty)> {
     let slots = source.properties.references();

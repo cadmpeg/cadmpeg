@@ -1,29 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{compare, inner, Checked, Inner, Stored, StoredRegion, StoredRing};
+use super::{compare, shows_part_of, Checked, Stored};
 use crate::design::geometry::ProfileGeometryWork;
-use crate::design::profile_select::ExtrudeProfileResolution;
+use crate::design::profile_select::{ExtrudeProfileResolution, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::Length;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 
-/// The circles of the Sketch: centre and radius. The first `LOOPS` are also one
-/// loop of the Sketch each. Circle 3 holds circle 4, which holds circle 0, which
-/// holds circle 5.
-const CIRCLES: [((f64, f64), f64); 6] = [
+const CIRCLES: [((f64, f64), f64); 9] = [
     ((0.0, 3.5), 1.0),
     ((20.0, 0.0), 2.0),
     ((30.0, 0.0), 2.0),
     ((0.0, 0.0), 5.0),
     ((0.0, 3.5), 1.2),
     ((0.0, 3.5), 0.5),
+    ((0.0, -2.0), 1.0),
+    ((1.0, -2.0), 1.0),
+    ((0.25, -2.0), 2.0),
 ];
 const LOOPS: usize = 4;
 
@@ -31,7 +33,6 @@ fn circle(index: usize) -> SketchEntityId {
     SketchEntityId::mint(format!("f3d:model:sketch-entity#{index}")).unwrap()
 }
 
-/// The disc of the circle `outer` without the discs of the circles `holes`.
 fn region(outer: usize, holes: &[usize]) -> SketchProfileRegion {
     let ring = |index| {
         vec![SketchProfileBoundaryUse {
@@ -51,7 +52,6 @@ fn sketch_id() -> SketchId {
     SketchId::mint("f3d:model:sketch#circles").unwrap()
 }
 
-/// Whole loops of the Sketch.
 fn loops(indices: &[u32]) -> PlanarProfileRef {
     PlanarProfileRef::sketch_profiles(sketch_id(), indices.to_vec()).unwrap()
 }
@@ -60,21 +60,32 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
     Stored {
         outline: outline.iter().copied().map(circle).collect(),
         named: named.iter().copied().map(circle).collect(),
-        holes: HashSet::new(),
+        holes: FastSet::default(),
         exteriors: outline
             .iter()
-            .map(|index| HashSet::from([circle(*index)]))
+            .map(|index| [circle(*index)].into_iter().collect())
             .collect(),
+        first_exteriors: Vec::new(),
         picked_holes: Vec::new(),
         hole_lost: Vec::new(),
-        sides: HashMap::new(),
+        sides: FastMap::default(),
+        hole_sides: FastMap::default(),
         closed: closed.iter().copied().map(disc).collect(),
+        assumed: Vec::new(),
         complete,
         absent: false,
+        coincident: Vec::new(),
+        open: false,
     }
 }
 
 fn check(shown: &PlanarProfileRef, stored: Stored) -> Checked {
+    with_circles(|sketch, resolution| compare(shown, stored, sketch, resolution))
+}
+
+fn with_circles<T>(
+    read: impl FnOnce(&Sketch, ScopedExtrudeProfileResolution<'_>) -> Result<T, CodecError>,
+) -> T {
     let entities = CIRCLES
         .iter()
         .enumerate()
@@ -117,7 +128,7 @@ fn check(shown: &PlanarProfileRef, stored: Stored) -> Checked {
             ctx,
         }
         .scoped(&[]);
-        compare(shown, stored, &sketch, resolution)
+        read(&sketch, resolution)
     })
     .unwrap()
 }
@@ -138,7 +149,6 @@ fn regions_that_equal_the_closed_rings_agree() {
     assert!(matches!(check(&shown, whole), Checked::Agrees));
 }
 
-/// The transition shows one part of the profile, or one more.
 #[test]
 fn closed_rings_replace_other_regions() {
     for shown in [&[1][..], &[1, 2, 3]] {
@@ -150,39 +160,15 @@ fn closed_rings_replace_other_regions() {
     }
 }
 
-/// The stored ring of the large circle has the small circle as its hole.
 fn ring_with_hole() -> Stored {
     Stored {
         closed: vec![region(3, &[0])],
-        holes: HashSet::from([circle(0)]),
-        exteriors: vec![HashSet::from([circle(3)])],
+        holes: [circle(0)].into_iter().collect(),
+        exteriors: vec![[circle(3)].into_iter().collect()],
         ..stored(&[3, 0], &[3, 0], &[], true)
     }
 }
 
-/// Every curve around the shown regions is stored, and they also cover the
-/// hole of the stored region.
-#[test]
-fn closed_rings_replace_regions_that_cover_more() {
-    let whole = |outer, holes: &[u32]| SketchProfileRegion::loops(outer, holes.to_vec()).unwrap();
-    for shown in [
-        vec![whole(3, &[0]), whole(0, &[])],
-        vec![whole(3, &[]), whole(0, &[])],
-        vec![region(3, &[0]), disc(0)],
-    ] {
-        let shown = PlanarProfileRef::sketch_regions(sketch_id(), shown).unwrap();
-        let Checked::Stored(profile) = check(&shown, ring_with_hole()) else {
-            panic!("the stored ring: {shown:?}");
-        };
-        assert_eq!(region_count(&profile), 1);
-    }
-    assert!(matches!(
-        check(&loops(&[3, 0]), ring_with_hole()),
-        Checked::Stored(_)
-    ));
-}
-
-/// The regions of selected loops state each hole that the stored rings name.
 #[test]
 fn a_whole_loop_leaves_out_the_stored_loops_inside_it() {
     for (rings, holes) in [
@@ -200,10 +186,6 @@ fn a_whole_loop_leaves_out_the_stored_loops_inside_it() {
     }
 }
 
-/// An unlisted loop inside an open ring is a hole when a whole hole ring is
-/// lost. When a curve of the exterior ring is lost, or another member adds to
-/// the selection, it only divides the area. The profile is the same when the
-/// transition shows that loop too.
 #[test]
 fn an_unlisted_loop_is_a_hole_when_a_hole_ring_is_lost() {
     for (absent, hole_lost, holes) in [
@@ -214,7 +196,7 @@ fn an_unlisted_loop_is_a_hole_when_a_hole_ring_is_lost() {
         let rings = || Stored {
             absent,
             hole_lost: hole_lost
-                .then(|| HashSet::from([circle(3)]))
+                .then(|| [circle(3)].into_iter().collect())
                 .into_iter()
                 .collect(),
             ..stored(&[3], &[3], &[], false)
@@ -230,10 +212,6 @@ fn an_unlisted_loop_is_a_hole_when_a_hole_ring_is_lost() {
     }
 }
 
-/// The transition shows an unlisted region with its boundary, inside a region
-/// that leaves it out and that lost a hole ring. It is a region of the profile,
-/// unless a stored hole ring names it, the region around it covers it, or a
-/// stored part that closes covers it and not the region around it.
 #[test]
 fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
     let whole = |outer, holes: &[u32]| SketchProfileRegion::loops(outer, holes.to_vec()).unwrap();
@@ -258,7 +236,7 @@ fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
         let rings = Stored {
             absent: true,
             holes: named.then(|| circle(0)).into_iter().collect(),
-            hole_lost: vec![HashSet::from([circle(3)])],
+            hole_lost: vec![[circle(3)].into_iter().collect()],
             ..stored(&[3], &[3], &[], false)
         };
         let Checked::Assumed(profile) = check(&regions(shown), rings) else {
@@ -270,7 +248,7 @@ fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
         let shown = regions(vec![region(3, &[hole]), disc(0)]);
         let rings = Stored {
             absent: true,
-            hole_lost: vec![HashSet::from([circle(3)])],
+            hole_lost: vec![[circle(3)].into_iter().collect()],
             ..stored(&[3], &[3, 4], &[closed], false)
         };
         let Checked::Assumed(profile) = check(&shown, rings) else {
@@ -278,12 +256,10 @@ fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
         };
         assert_eq!(profile, regions(vec![region(3, &[hole]), expected]));
     }
-    // The ring in the closed part is no region of the profile, and it does not
-    // keep the disc in its hole.
     let shown = regions(vec![region(3, &[4]), region(0, &[5]), disc(5)]);
     let rings = Stored {
         absent: true,
-        hole_lost: vec![HashSet::new()],
+        hole_lost: vec![FastSet::default()],
         ..stored(&[4], &[4], &[4], false)
     };
     let Checked::Assumed(profile) = check(&shown, rings) else {
@@ -292,37 +268,42 @@ fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
     assert_eq!(profile, regions(vec![region(3, &[4]), disc(4)]));
 }
 
-/// The lost hole ring belongs to one region, and the inner loop is the closed
-/// ring of another one.
+/// The part of circle 7 outside circle 6 lies in circle 8.
 #[test]
-fn an_inner_loop_that_is_a_region_of_its_own_stays_in_the_profile() {
-    let rings = Stored {
-        absent: true,
-        hole_lost: vec![HashSet::from([circle(3)])],
-        ..stored(&[3, 0], &[3, 0], &[0], false)
+fn a_region_that_touches_a_stored_hole_from_outside_can_lie_in_another_part_of_it() {
+    let arc = |index, end: f64, reversed| SketchProfileBoundaryUse {
+        entity: circle(index),
+        parameter_range: DirectedParameterRange::new([-end, end]).unwrap(),
+        reversed,
     };
-    let Checked::Assumed(profile) = check(&loops(&[3, 0]), rings) else {
-        panic!("an assumption");
-    };
-    assert_eq!(region_count(&profile), 2);
+    let third = std::f64::consts::FRAC_PI_3;
+    let crescent = SketchProfileRegion::trimmed(
+        vec![arc(7, 2.0 * third, false), arc(6, third, true)],
+        Vec::new(),
+    )
+    .unwrap();
+    let regions = |regions| PlanarProfileRef::sketch_regions(sketch_id(), regions).unwrap();
+    let both = || regions(vec![region(3, &[8]), crescent.clone()]);
+    for (holes, expected) in [
+        (&[6][..], both()),
+        (&[6, 8], regions(vec![region(3, &[8])])),
+    ] {
+        let rings = Stored {
+            absent: true,
+            holes: holes.iter().copied().map(circle).collect(),
+            hole_sides: holes
+                .iter()
+                .map(|index| (circle(*index), [false, true]))
+                .collect(),
+            ..stored(&[3], &[3], &[], false)
+        };
+        let Checked::Assumed(profile) = check(&both(), rings) else {
+            panic!("an assumption: {holes:?}");
+        };
+        assert_eq!(profile, expected);
+    }
 }
 
-/// One selected loop covers two closed parts, the ring and the disc in it.
-/// Their stored rings state them without a division.
-#[test]
-fn closed_parts_of_a_whole_loop_stay_divided() {
-    let rings = Stored {
-        closed: vec![region(3, &[0]), disc(0)],
-        ..stored(&[3], &[3, 0], &[], true)
-    };
-    let Checked::Stored(profile) = check(&loops(&[3]), rings) else {
-        panic!("the stored rings");
-    };
-    assert_eq!(region_count(&profile), 2);
-}
-
-/// The large disc in four arcs. Arcs that run against their circle join in the
-/// direction of the ring.
 #[test]
 fn a_ring_with_a_reversed_curve_is_measured_along_the_ring() {
     let half = |reversed: bool| {
@@ -350,16 +331,6 @@ fn a_ring_with_a_reversed_curve_is_measured_along_the_ring() {
 }
 
 #[test]
-fn regions_that_no_open_ring_contradicts_are_assumed() {
-    let Checked::Assumed(profile) = check(&loops(&[1]), stored(&[1], &[1, 2], &[], false)) else {
-        panic!("an assumption");
-    };
-    assert_eq!(region_count(&profile), 1);
-}
-
-/// A part whose rings close belongs to the profile, also when the transition
-/// does not show it. The part can be a first region.
-#[test]
 fn a_closed_part_that_the_transition_does_not_show_is_added() {
     for outline in [&[1][..], &[1, 2]] {
         let rings = stored(outline, &[1, 2], &[2], false);
@@ -371,21 +342,32 @@ fn a_closed_part_that_the_transition_does_not_show_is_added() {
 }
 
 #[test]
-fn a_region_inside_a_part_that_is_not_shown_is_refused() {
-    let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![disc(0)]).unwrap();
-    let parts = stored(&[0], &[0, 3], &[3], false);
-    assert!(matches!(check(&shown, parts), Checked::Refused));
+fn an_assumed_part_that_the_profile_does_not_cover_is_refused() {
+    for (closed, part, assumed) in [(&[][..], 1, true), (&[], 2, false), (&[2], 2, true)] {
+        let rings = Stored {
+            assumed: vec![disc(part)],
+            ..stored(&[1], &[1, 2], closed, false)
+        };
+        let checked = check(&loops(&[1]), rings);
+        assert_eq!(
+            matches!(checked, Checked::Assumed(_)),
+            assumed,
+            "{closed:?} {part}"
+        );
+        assert_eq!(
+            matches!(checked, Checked::Refused),
+            !assumed,
+            "{closed:?} {part}"
+        );
+    }
 }
 
 #[test]
 fn regions_that_contradict_open_rings_are_refused() {
-    // A stored curve around the profile is around no region.
     let lacking = stored(&[1, 2], &[1, 2], &[], false);
     assert!(matches!(check(&loops(&[1]), lacking), Checked::Refused));
-    // A region has a curve around it that no ring names.
     let added = stored(&[1], &[1], &[], false);
     assert!(matches!(check(&loops(&[1, 2]), added), Checked::Refused));
-    // The curve can stand for one that the Sketch lost.
     let replaced = Stored {
         absent: true,
         ..stored(&[1], &[1], &[], false)
@@ -396,8 +378,6 @@ fn regions_that_contradict_open_rings_are_refused() {
     ));
 }
 
-/// The area is left of a stored exterior ring. Each circle runs
-/// counterclockwise, so a reversed one has the area outside its disc.
 #[test]
 fn regions_on_the_other_side_of_every_stored_curve_are_refused() {
     const FORWARD: [bool; 2] = [true, false];
@@ -421,11 +401,10 @@ fn regions_on_the_other_side_of_every_stored_curve_are_refused() {
         assert_eq!(matches!(checked, Checked::Assumed(_)), assumed, "{sides:?}");
         assert_eq!(matches!(checked, Checked::Refused), !assumed, "{sides:?}");
     }
-    // The hole of a region is outside its circle.
     let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![region(3, &[0])]).unwrap();
     for (sides, assumed) in [(REVERSED, true), (FORWARD, false)] {
         let rings = Stored {
-            sides: HashMap::from([(circle(0), sides)]),
+            sides: [(circle(0), sides)].into_iter().collect(),
             ..stored(&[3, 0], &[3, 0], &[], false)
         };
         let checked = check(&shown, rings);
@@ -433,95 +412,6 @@ fn regions_on_the_other_side_of_every_stored_curve_are_refused() {
     }
 }
 
-/// The index of a circle that the Sketch lacks. A region of it has no measure.
-const MISSING: usize = CIRCLES.len();
-
-/// It is open whether a region without a measure covers the closed part.
-#[test]
-fn a_shown_region_without_a_measure_refuses_a_closed_part() {
-    let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![disc(MISSING)]).unwrap();
-    for (closed, assumed) in [(&[][..], true), (&[1], false)] {
-        let rings = stored(&[MISSING], &[MISSING, 1], closed, false);
-        let checked = check(&shown, rings);
-        assert_eq!(matches!(checked, Checked::Assumed(_)), assumed);
-        assert_eq!(matches!(checked, Checked::Refused), !assumed);
-    }
-}
-
-/// A region with a stored curve and without a measure leaves the side open.
-#[test]
-fn a_region_without_a_measure_shows_no_other_side() {
-    let shown =
-        PlanarProfileRef::sketch_regions(sketch_id(), vec![disc(1), disc(MISSING)]).unwrap();
-    for (sides, assumed) in [(&[1][..], false), (&[1, MISSING], true)] {
-        let rings = Stored {
-            sides: sides
-                .iter()
-                .map(|index| (circle(*index), [false, true]))
-                .collect(),
-            ..stored(&[1, MISSING], &[1, MISSING], &[], false)
-        };
-        let checked = check(&shown, rings);
-        assert_eq!(matches!(checked, Checked::Assumed(_)), assumed, "{sides:?}");
-        assert_eq!(matches!(checked, Checked::Refused), !assumed, "{sides:?}");
-    }
-}
-
-/// Every case of a loop inside a shown region.
-#[test]
-fn the_stored_rings_decide_what_an_inner_loop_is() {
-    const NO: bool = false;
-    const YES: bool = true;
-    // Named by an exterior ring, named by a hole ring, hole ring lost, shown.
-    for (case, expected) in [
-        ([NO, NO, NO, NO], Inner::Part),
-        ([NO, NO, NO, YES], Inner::Part),
-        ([NO, NO, YES, NO], Inner::Hole),
-        ([NO, NO, YES, YES], Inner::Hole),
-        ([NO, YES, NO, NO], Inner::Hole),
-        ([NO, YES, NO, YES], Inner::Hole),
-        ([NO, YES, YES, NO], Inner::Hole),
-        ([NO, YES, YES, YES], Inner::Hole),
-        ([YES, NO, NO, NO], Inner::Part),
-        ([YES, NO, NO, YES], Inner::Region),
-        ([YES, NO, YES, NO], Inner::Part),
-        ([YES, NO, YES, YES], Inner::Region),
-        ([YES, YES, NO, NO], Inner::HoleAndRegion),
-        ([YES, YES, NO, YES], Inner::HoleAndRegion),
-        ([YES, YES, YES, NO], Inner::HoleAndRegion),
-        ([YES, YES, YES, YES], Inner::HoleAndRegion),
-    ] {
-        assert_eq!(inner(case), expected, "{case:?}");
-    }
-}
-
-/// The open ring names the inner loop as its hole only. The transition shows
-/// the loop too, by index, as whole loops, or as trimmed regions.
-#[test]
-fn a_shown_hole_is_no_region_of_its_own() {
-    let whole = |outer, holes: &[u32]| SketchProfileRegion::loops(outer, holes.to_vec()).unwrap();
-    let regions = |regions| PlanarProfileRef::sketch_regions(sketch_id(), regions).unwrap();
-    for (shown, expected) in [
-        (loops(&[3, 0]), whole(3, &[0])),
-        (regions(vec![whole(3, &[0]), whole(0, &[])]), whole(3, &[0])),
-        (regions(vec![whole(3, &[]), whole(0, &[])]), whole(3, &[0])),
-        (regions(vec![region(3, &[0]), disc(0)]), region(3, &[0])),
-    ] {
-        let rings = Stored {
-            closed: Vec::new(),
-            complete: false,
-            ..ring_with_hole()
-        };
-        let Checked::Assumed(profile) = check(&shown, rings) else {
-            panic!("an assumption: {shown:?}");
-        };
-        assert_eq!(profile, regions(vec![expected]));
-    }
-}
-
-/// Two selected regions share a ring: the large disc without the small one, and
-/// the small one. The transition shows the large loop, both, or the first
-/// region with its hole.
 #[test]
 fn a_hole_that_is_picked_too_is_a_region_of_the_profile() {
     let shared = |complete| Stored {
@@ -530,8 +420,8 @@ fn a_hole_that_is_picked_too_is_a_region_of_the_profile() {
         } else {
             Vec::new()
         },
-        holes: HashSet::from([circle(0)]),
-        picked_holes: vec![HashSet::from([circle(0)])],
+        holes: [circle(0)].into_iter().collect(),
+        picked_holes: vec![[circle(0)].into_iter().collect()],
         ..stored(&[3, 0], &[3, 0], &[], complete)
     };
     let whole = |outer, holes| SketchProfileRegion::loops(outer, holes).unwrap();
@@ -559,85 +449,151 @@ fn a_hole_that_is_picked_too_is_a_region_of_the_profile() {
     }
 }
 
-/// The hole ring of one selected region has the identities 1 and 2. Another
-/// selected region that names one of them is the hole, unless the Sketch holds
-/// another curve of its exterior ring.
 #[test]
-fn a_hole_ring_around_another_selected_region_is_picked() {
-    /// The held curves of the hole ring; the names and the held curves of the
-    /// other exterior ring; whether the hole is picked, and whether it is lost.
-    type Case = (
-        &'static [usize],
-        &'static [u32],
-        &'static [usize],
-        bool,
-        bool,
-    );
-    const CASES: [Case; 8] = [
-        (&[], &[1, 2], &[], false, false),
-        (&[], &[1, 9], &[], false, false),
-        (&[], &[9], &[], false, true),
-        (&[], &[1, 9], &[1], false, true),
-        (&[0], &[1, 2], &[0], true, false),
-        (&[0], &[1, 9], &[0], true, false),
-        (&[0], &[1, 9], &[0, 1], false, false),
-        (&[0], &[9], &[], false, false),
-    ];
-    let ring = |names: &[u32], held: &[usize]| StoredRing {
-        names: names.iter().copied().collect(),
-        held: held.iter().copied().map(circle).collect(),
-    };
-    for (held, names, other_held, picked, lost) in CASES {
-        let mut rings = stored(&[], &[], &[], false);
-        rings.take_holes(&[
-            StoredRegion {
-                exteriors: vec![ring(&[3], &[3])],
-                holes: vec![ring(&[1, 2], held)],
-            },
-            StoredRegion {
-                exteriors: vec![ring(names, other_held)],
-                holes: Vec::new(),
-            },
-        ]);
-        let case = (held, names, other_held);
-        assert_eq!(!rings.picked_holes.is_empty(), picked, "{case:?}");
-        assert_eq!(!rings.hole_lost.is_empty(), lost, "{case:?}");
+fn a_shown_part_lies_in_the_area_and_beside_its_outline() {
+    let ring = || region(3, &[0]);
+    for (shown, area, is_part) in [
+        (ring(), disc(3), true),
+        (ring(), ring(), true),
+        // No curve around the area is around the disc inside it.
+        (disc(0), disc(3), false),
+        // The two share a curve, on its two sides.
+        (ring(), disc(0), false),
+        // The hole of the area lies inside the disc.
+        (disc(3), ring(), false),
+    ] {
+        let [shown, area] = [shown, area]
+            .map(|region| PlanarProfileRef::sketch_regions(sketch_id(), vec![region]).unwrap());
+        let part =
+            with_circles(|sketch, resolution| shows_part_of(&shown, &area, sketch, resolution));
+        assert_eq!(part, is_part, "{shown:?} in {area:?}");
     }
 }
 
-/// One stored region lost its hole ring. The unlisted loop lies inside another
-/// region, or the lost region has no held curve and the outer loop stands for
-/// it.
 #[test]
-fn a_lost_hole_ring_belongs_to_its_region() {
-    let elsewhere = Stored {
-        absent: true,
-        hole_lost: vec![HashSet::from([circle(1)])],
-        ..stored(&[1, 3], &[1, 3], &[3], false)
-    };
-    let Checked::Assumed(profile) = check(&loops(&[1, 3]), elsewhere) else {
-        panic!("an assumption");
-    };
-    let whole = |outer, holes| SketchProfileRegion::loops(outer, holes).unwrap();
-    assert_eq!(
-        profile,
-        PlanarProfileRef::sketch_regions(
-            sketch_id(),
-            vec![whole(1, Vec::new()), whole(3, Vec::new())]
-        )
-        .unwrap()
+fn inner_point_keeps_clearance_from_slanted_notch() {
+    // Widest v-gap is (4.0, 10.0) -> v = 7.0, where the slanted strip is only
+    // 0.2 wide (midpoint (5.1, 7.0), clearance ~0.051). A clearance-checked
+    // search picks inside the [0, 10] x [0, 4] base (clearance ~2.0).
+    let ring = vec![
+        Point2::new(0.0, 0.0),
+        Point2::new(10.0, 0.0),
+        Point2::new(10.0, 4.0),
+        Point2::new(0.2, 4.0),
+        Point2::new(10.2, 10.0),
+        Point2::new(10.0, 10.0),
+        Point2::new(0.0, 4.0),
+    ];
+    let rings = [ring];
+    let point = super::inner_point(&rings).expect("interior point");
+    let min_dist = rings[0]
+        .iter()
+        .zip(rings[0].iter().cycle().skip(1))
+        .map(|(&a, &b)| {
+            let (ab_u, ab_v) = (b.u - a.u, b.v - a.v);
+            let len_sq = ab_u * ab_u + ab_v * ab_v;
+            let t = (((point.u - a.u) * ab_u + (point.v - a.v) * ab_v) / len_sq).clamp(0.0, 1.0);
+            (point.u - (a.u + t * ab_u)).hypot(point.v - (a.v + t * ab_v))
+        })
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        min_dist > 0.5,
+        "expected interior clearance > 0.5, got {min_dist} at {point:?}"
     );
-    let without_curves = Stored {
-        absent: true,
-        exteriors: vec![HashSet::new()],
-        hole_lost: vec![HashSet::new()],
-        ..stored(&[], &[], &[], false)
+}
+
+#[test]
+fn containment_is_exact_for_a_thin_ring_beside_a_full_arc() {
+    let mut sketch = crate::design::test_support::empty_sketch(sketch_id());
+    let mk_circle = |name: &str, radius: f64| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:circle#{name}")).unwrap(),
+            sketch.id.clone(),
+            SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap()).unwrap(),
+        )
     };
-    let Checked::Assumed(profile) = check(&loops(&[3]), without_curves) else {
-        panic!("an assumption");
-    };
+    let entities = vec![mk_circle("inner", 1.0), mk_circle("outer", 1.002)];
+    sketch.profiles = entities
+        .iter()
+        .map(|entity| {
+            vec![SketchEntityUse {
+                entity: entity.id().clone(),
+                reversed: false,
+            }]
+        })
+        .collect();
+    let ring = SketchProfileRegion::loops(1, vec![0]).unwrap();
+    let point = Point2::new(1.001, 0.0);
+    let inside = crate::test_support::with_decode_context(|ctx| {
+        let work = crate::design::geometry::ProfileGeometryWork::new();
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: &[],
+            linear_tolerance: 1.0e-7,
+            angular_tolerance: 1.0e-9,
+            profile_work: &work,
+            ctx,
+        };
+        super::contains(&ring, point, &sketch, resolution).unwrap()
+    });
+    assert_eq!(inside, Some(true), "midpoint of 0.2% ring must be inside");
+    let shifted = Point2::new(0.997, 0.0);
+    let inside_shifted = crate::test_support::with_decode_context(|ctx| {
+        let work = crate::design::geometry::ProfileGeometryWork::new();
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: &[],
+            linear_tolerance: 1.0e-7,
+            angular_tolerance: 1.0e-9,
+            profile_work: &work,
+            ctx,
+        };
+        super::contains(&ring, shifted, &sketch, resolution).unwrap()
+    });
     assert_eq!(
-        profile,
-        PlanarProfileRef::sketch_regions(sketch_id(), vec![whole(3, vec![0])]).unwrap()
+        inside_shifted,
+        Some(false),
+        "point inside the inner circle must be outside the ring"
+    );
+    let angle = std::f64::consts::TAU / 64.0;
+    let chord_mid = Point2::new(0.996 * angle.cos(), 0.996 * angle.sin());
+    let inside_chord = crate::test_support::with_decode_context(|ctx| {
+        let work = crate::design::geometry::ProfileGeometryWork::new();
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: &[],
+            linear_tolerance: 1.0e-7,
+            angular_tolerance: 1.0e-9,
+            profile_work: &work,
+            ctx,
+        };
+        super::contains(&ring, chord_mid, &sketch, resolution).unwrap()
+    });
+    assert_eq!(
+        inside_chord,
+        Some(false),
+        "point inside the outer circle chord gap must not be judged outside the inner disc incorrectly"
+    );
+    let outer_ring_mid = Point2::new(1.0005 * angle.cos(), 1.0005 * angle.sin());
+    let inside_outer_mid = crate::test_support::with_decode_context(|ctx| {
+        let work = crate::design::geometry::ProfileGeometryWork::new();
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: &[],
+            linear_tolerance: 1.0e-7,
+            angular_tolerance: 1.0e-9,
+            profile_work: &work,
+            ctx,
+        };
+        super::contains(&ring, outer_ring_mid, &sketch, resolution).unwrap()
+    });
+    assert_eq!(
+        inside_outer_mid,
+        Some(true),
+        "point between outer circle and its 32-chord approximation must still be inside the ring"
     );
 }

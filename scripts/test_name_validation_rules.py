@@ -21,7 +21,7 @@ SPEC.loader.exec_module(checker)
 
 class RuleChecks(unittest.TestCase):
     def run_check(self, source: str, mode: str) -> tuple[int, str, str]:
-        path = "crates/cadmpeg-ir/src/validate.rs"
+        path = "crates/cadmpeg-check/src/validate.rs"
         scan = checker.scan_source(path, source)
         stdout, stderr = io.StringIO(), io.StringIO()
         with patch.object(checker, "rust_files", return_value=[path]), \
@@ -42,6 +42,25 @@ class RuleChecks(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn(":4: `wire.missing` names no rule any finding states", output)
         self.assertNotIn("wire.present", output)
+
+    def test_a_constant_and_a_converted_error_state_a_rule(self) -> None:
+        source = '''const RECORDS: RuleName = rule_name!("codec/lib.records");
+fn f() {
+    error.into_finding(crate::rule_name!("codec/lib.namespace"), "summary");
+    [rule_name!("codec/lib.records"), rule_name!("codec/lib.namespace")]
+}
+'''
+        self.assertEqual(self.run_check(source, "--check"), (0, "", ""))
+
+    def test_the_constructor_of_a_finding_states_a_rule(self) -> None:
+        source = '''fn f(check: Check) {
+    push(Finding::new(check, ir::rule_name!("codec/lib.records"), Severity::Error, text));
+    [rule_name!("codec/lib.records")]
+}
+'''
+        self.assertEqual(self.run_check(source, "--check"), (0, "", ""))
+        other = 'fn f() { push(Other::new(check, rule_name!("codec/lib.records"), text)); }'
+        self.assertEqual(self.run_check(other, "--check")[0], 1)
 
     def test_admission_lists_core_rules(self) -> None:
         source = 'fn f() { record(Check::WireTopology, rule!("wire.present", "message")); }'

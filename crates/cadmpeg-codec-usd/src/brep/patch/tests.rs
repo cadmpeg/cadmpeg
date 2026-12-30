@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{faces, natural_loop, segment, winding, Nurbs};
+use super::{faces, segment, winding, Nurbs};
 
 /// The square `[a, b]²` as a loop, counterclockwise when `ccw`.
 fn square(a: f64, b: f64, ccw: bool) -> Vec<Nurbs<2>> {
@@ -12,11 +12,6 @@ fn square(a: f64, b: f64, ccw: bool) -> Vec<Nurbs<2>> {
         curves = super::reversed_loop(&curves).unwrap();
     }
     curves
-}
-
-#[test]
-fn the_natural_loop_runs_counterclockwise() {
-    assert!(winding(&natural_loop([[0.0, 2.0], [1.0, 3.0]])) > 0.0);
 }
 
 #[test]
@@ -69,4 +64,27 @@ fn an_inner_loop_joins_the_face_that_holds_it() {
             vec![loops[1].clone(), loops[2].clone()],
         ]
     );
+}
+
+#[test]
+fn winding_keeps_precision_far_from_origin() {
+    let origin = 1.0e7_f64;
+    let side = 1.0e-3_f64;
+    let ccw = square(origin, origin + side, true);
+    let area = winding(&ccw);
+    assert!(area > 0.0 && (area - 2.0e-6).abs() < 1.0e-9, "got {area}");
+    let cw = square(origin, origin + side, false);
+    let reversed = winding(&cw);
+    assert!(
+        reversed < 0.0 && (reversed + 2.0e-6).abs() < 1.0e-9,
+        "got {reversed}"
+    );
+}
+
+#[test]
+fn nesting_checks_all_overlapping_periods_on_a_helical_patch() {
+    let ribbon = vec![[0.0, 0.0], [2.0, 0.0], [7.0, 5.0], [5.0, 5.0]];
+    let hole = vec![[0.2, 0.05], [0.4, 0.05], [0.4, 0.15], [0.2, 0.15]];
+    let found = super::nesting(&[ribbon, hole], [Some(std::f64::consts::TAU), None]).unwrap();
+    assert!(found.contains(0, 1));
 }

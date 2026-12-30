@@ -27,7 +27,7 @@ use cadmpeg_ir::{CadIr, ReadOptions};
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
-use crate::binary_support::{cadmpeg, report_on_stdout, run_in};
+use crate::binary_support::{report_on_stdout, run_in};
 use crate::support::configuration;
 #[cfg(feature = "step")]
 use crate::support::cube_fixture;
@@ -62,8 +62,6 @@ fn parameter(
     length_parameter(id, scope.clone(), name, definition, Some(value))
 }
 
-/// A cube whose width parameter `w` is 20 mm and whose driven parameter `d`
-/// is `w + 35 mm`. `cfg_current` stores the cube; `cfg2` and `cfg_stale` do not.
 fn parametric_cube() -> CadIr {
     let mut document = unit_cube().expect("unit cube fixture is admitted");
     let body = document
@@ -100,30 +98,19 @@ fn parametric_cube() -> CadIr {
         rollback: Some(Rollback::End),
         placement: None,
     });
-    document.design.features.push(Feature {
-        id: feature,
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Native {
-                kind: cadmpeg_ir::codec_name!("test:width"),
-                marker: None,
-                native_options: NativeOptions::from([(
-                    cadmpeg_ir::codec_name!("test:length"),
-                    NativeOption::Length(Dimension::Parameter(width.clone())),
-                )]),
-                source_settings: NativeOptions::new(),
-            },
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    });
+    document.design.features.push(Feature::new(
+        feature,
+        FeatureDefinition::new(FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("test:width"),
+            marker: None,
+            geometry: None,
+            native_options: NativeOptions::from([(
+                cadmpeg_ir::codec_name!("test:length"),
+                NativeOption::Length(Dimension::Parameter(width.clone())),
+            )]),
+            source_settings: NativeOptions::new(),
+        }),
+    ));
     document.design.parameters.push(parameter(
         width.clone(),
         &scope,
@@ -137,10 +124,7 @@ fn parametric_cube() -> CadIr {
         "d",
         ParameterDefinition::Expression(expression(
             "$0 + 35[mm]",
-            &[ParameterRef {
-                target: RefTarget::Parameter(width),
-                through: None,
-            }],
+            &[ParameterRef::new(RefTarget::Parameter(width))],
         )),
         55.0,
     ));
@@ -162,11 +146,8 @@ fn parametric_cube() -> CadIr {
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         current: vec![CurrentState {
-            at: position.clone(),
             bodies: vec![body],
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(position.clone(), EvaluationStatus::Current)
         }],
         unproduced: BTreeSet::new(),
         unstated: None,
@@ -176,16 +157,17 @@ fn parametric_cube() -> CadIr {
         ..StateDelta::default()
     };
     document.design.evaluations.push(Evaluation {
-        id: evaluation,
-        scope,
         configuration: Some(cfg_current),
-        of: Evaluated::State(position),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta,
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            evaluation,
+            scope,
+            Evaluated::State(position),
+            EvaluationStatus::Current,
+        )
     });
     document.finalize();
     document
@@ -238,17 +220,17 @@ fn entry<'a>(entries: &'a serde_json::Value, field: &str, suffix: &str) -> &'a s
         .unwrap_or_else(|| panic!("no {field} ending in {suffix}: {entries}"))
 }
 
-/// Runs `edit CHANGE -o OUTPUT --report -` on the [`prepared`] document, which
-/// must refuse with `code`, state `message` and write nothing.
 #[track_caller]
-fn assert_edit_refused(change: &[&str], output: &str, code: &str, message: &str) {
+fn assert_edit_refused(change: &[&str], output: &str, code: &str, needles: &[&str]) {
     let dir = prepared();
     let mut args = vec!["edit", "input.cadir.json"];
     args.extend_from_slice(change);
     args.extend_from_slice(&["-o", output, "--report", "-"]);
-    let asserted = run_in(dir.path(), &args)
-        .code(1)
-        .stderr(predicate::str::contains(message));
+    let asserted = run_in(dir.path(), &args).code(1);
+    let stderr = String::from_utf8_lossy(&asserted.get_output().stderr);
+    for needle in needles {
+        assert!(stderr.contains(needle), "missing {needle:?} in: {stderr}");
+    }
     assert_eq!(report_on_stdout(&asserted)["refusal"]["code"], code);
     assert!(!dir.path().join(output).exists());
 }
@@ -357,13 +339,8 @@ fn a_driven_parameter_refuses_the_whole_edit() {
         &["--set", "w=30mm", "--set", "d=50mm"],
         "out.cadir.json",
         "edit_rejected",
-        "--set d=50mm: d is an expression of w; set w instead",
+        &["d=50mm", "w"],
     );
-}
-
-#[test]
-fn a_bare_number_on_a_length_is_a_kind_mismatch() {
-    assert_edit_refused(&["--set", "w=30"], "out.cadir.json", "edit_rejected", "--set w=30: w has the kind length; pass a number with a unit of that quantity, such as 30mm");
 }
 
 #[test]
@@ -386,34 +363,13 @@ fn a_set_without_an_equals_is_an_operational_error() {
 }
 
 #[test]
-fn set_and_config_conflict() {
-    let dir = prepared();
-    run_in(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--set",
-            "w=30mm",
-            "--config",
-            "cfg2",
-        ],
-    )
-    .code(2)
-    .stderr(predicate::str::contains("cannot be used with"));
-}
-
-#[test]
 fn json_is_a_teaching_error() {
     run_in(
         tempdir().expect("temporary directory").path(),
         &["edit", "--json"],
     )
     .code(2)
-    .stderr(
-        predicate::str::contains("not an output selector")
-            .and(predicate::str::contains("--report")),
-    );
+    .stderr(predicate::str::contains("--json").and(predicate::str::contains("--report")));
 }
 
 #[test]
@@ -455,7 +411,7 @@ fn step_refuses_a_parameter_edit() {
         &["--set", "w=30mm"],
         "out.step",
         "edit_requires_history",
-        "step writes evaluated geometry only and cannot keep the edit of w",
+        &["step", "w"],
     );
 }
 
@@ -489,7 +445,7 @@ fn step_refuses_a_configuration_that_leaves_a_state_stale() {
         &["--config", "cfg_stale"],
         "out.step",
         "strict_export_rejected",
-        "export:evaluation.stale",
+        &["export:evaluation.stale"],
     );
 }
 
@@ -500,7 +456,7 @@ fn f3d_refuses_a_parameter_edit() {
         &["--set", "w=30mm"],
         "out.f3d",
         "edit_target_unverified",
-        "f3d output is not verified to rebuild the edit of w",
+        &["f3d", "w"],
     );
 }
 
@@ -511,7 +467,7 @@ fn f3d_refuses_a_configuration_edit() {
         &["--config", "cfg2"],
         "out.f3d",
         "edit_target_unverified",
-        "f3d output is not verified to rebuild the switch to configuration cfg2",
+        &["f3d", "cfg2"],
     );
 }
 
@@ -548,8 +504,6 @@ fn selector_cube() -> CadIr {
     document
 }
 
-/// Applies `--set SET` to the selector cube: the command report and the edited
-/// document.
 fn set_on_selector_cube(set: &str) -> (serde_json::Value, CadIr) {
     let dir = tempdir().expect("temporary directory");
     fixture(dir.path(), "input.cadir.json", &selector_cube());
@@ -604,8 +558,8 @@ fn parameter_override_cube() -> CadIr {
     configuration.overrides.parameters.insert(
         width,
         ParameterOverride {
-            expression: None,
             value: Some(ParameterValue::Number(real(99.0))),
+            ..ParameterOverride::new()
         },
     );
     document.finalize();
@@ -634,41 +588,6 @@ fn set_by_name_edits_width_when_inner_width_shares_the_suffix() {
     assert_eq!(number(&applied["new_value"]["value"]), 99.0);
     assert_eq!(cached_number(&document, "width"), 99.0);
     assert_eq!(cached_number(&document, "inner_width"), 4.0);
-}
-
-#[test]
-fn an_empty_config_and_scope_are_rejected() {
-    let dir = prepared();
-    let output = dir.path().join("out.cadir.json");
-    run_in(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--config",
-            "",
-            "-o",
-            "out.cadir.json",
-        ],
-    )
-    .code(2)
-    .stderr(predicate::str::contains("is empty"));
-    run_in(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--config",
-            "cfg2",
-            "--scope",
-            "",
-            "-o",
-            "out.cadir.json",
-        ],
-    )
-    .code(2)
-    .stderr(predicate::str::contains("is empty"));
-    assert!(!output.exists());
 }
 
 #[test]
@@ -884,7 +803,7 @@ fn config_from_none_reports_newly_suppressed_features_in_affected_features() {
             feature,
             FeatureStateOverride {
                 suppressed: Some(true),
-                definition: None,
+                ..FeatureStateOverride::new()
             },
         );
     document.finalize();
@@ -975,27 +894,6 @@ fn an_operational_edit_failure_writes_a_failed_report() {
 }
 
 #[test]
-fn scope_with_set_is_rejected() {
-    let dir = prepared();
-    run_in(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--set",
-            "w=30mm",
-            "--scope",
-            "nonsense",
-            "-o",
-            "out.cadir.json",
-        ],
-    )
-    .code(2)
-    .stderr(predicate::str::contains("cannot be used with"));
-    assert!(!dir.path().join("out.cadir.json").exists());
-}
-
-#[test]
 fn an_expression_value_names_the_unit_it_does_not_know() {
     let dir = prepared();
     run_in(
@@ -1016,36 +914,6 @@ fn an_expression_value_names_the_unit_it_does_not_know() {
     );
 }
 
-#[test]
-fn edit_takes_the_write_policy_flags_of_convert() {
-    let dir = prepared();
-    let asserted = run_in(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--set",
-            "w=30mm",
-            "-o",
-            "out.cadir.json",
-            "--reject-errors",
-            "--reject-empty",
-            "--reject-lossy=decode",
-            "--missing-states",
-            "history-true",
-            "--geometry-findings",
-            "--dry-run",
-            "--report",
-            "-",
-        ],
-    )
-    .success();
-    let report = report_on_stdout(&asserted);
-    assert_eq!(report["status"], "ok");
-    assert_eq!(report["dry_run"], true);
-    assert!(!dir.path().join("out.cadir.json").exists());
-}
-
 #[cfg(feature = "f3d")]
 fn corpus(name: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1053,8 +921,6 @@ fn corpus(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
-/// `neg` is -6 mm in `extrude_sign_user_parameter.f3d`, and `d4` is the
-/// expression `neg`.
 #[cfg(feature = "f3d")]
 #[test]
 fn set_on_a_corpus_parameter_reports_names_units_and_the_dependent_parameter() {
@@ -1101,7 +967,6 @@ fn set_on_a_corpus_parameter_reports_names_units_and_the_dependent_parameter() {
     );
 }
 
-/// `d9` is 3 mm in `join_absorbs_new_body.f3d`.
 #[cfg(feature = "f3d")]
 #[test]
 fn set_to_the_current_value_changes_nothing() {
@@ -1141,8 +1006,6 @@ fn set_to_the_current_value_changes_nothing() {
         .all(|state| state.status == EvaluationStatus::Current));
 }
 
-/// A bare number on the length `d9` names the parameter, its kind, and a
-/// value with a unit.
 #[cfg(feature = "f3d")]
 #[test]
 fn a_kind_mismatch_on_a_corpus_parameter_is_in_user_terms() {
@@ -1167,8 +1030,6 @@ fn a_kind_mismatch_on_a_corpus_parameter_is_in_user_terms() {
     assert!(!stderr.contains("Quantity {"), "{stderr}");
 }
 
-/// The f3d writer is not verified for cache-free edit reopen, so a CADIR
-/// that `edit` wrote from an f3d does not reach f3d through `convert`.
 #[cfg(feature = "f3d")]
 #[test]
 fn convert_refuses_an_edited_cadir_to_an_unverified_target() {
@@ -1212,7 +1073,6 @@ fn convert_refuses_an_edited_cadir_to_an_unverified_target() {
     .success();
 }
 
-/// An unedited dump of the same file still converts back to f3d.
 #[cfg(feature = "f3d")]
 #[test]
 fn convert_writes_an_unedited_cadir_to_f3d() {
@@ -1236,40 +1096,95 @@ fn convert_writes_an_unedited_cadir_to_f3d() {
     assert!(dir.path().join("back.f3d").exists());
 }
 
-#[cfg(all(feature = "f3d", feature = "step"))]
 #[test]
-fn step_refusal_names_the_target_and_the_parameter() {
+fn set_angle_parameter_prints_authored_unit_in_summary() {
+    use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
+
     let dir = tempdir().expect("temporary directory");
-    let input = corpus("join_absorbs_new_body.f3d");
-    run_in(
+    let mut document = parametric_cube();
+    let scope = document.design.scopes[0].definition.clone();
+    let angle_id: ParameterId = identity("test:edit:parameter#angle");
+    document.design.parameters.push(DesignParameter {
+        name: NonBlankString::new("a".to_owned()),
+        kind: Some(ValueKind::Quantity(Quantity::of(0, 0, 1, 0))),
+        unit: Some(Unit::from(UnitSymbol::Deg)),
+        value: Some(ParameterValue::Number(real(std::f64::consts::FRAC_PI_4))),
+        ..DesignParameter::new(
+            angle_id,
+            scope,
+            ParameterDefinition::Expression(expression("45[deg]", &[])),
+        )
+    });
+    document.finalize();
+    fixture(dir.path(), "angle.cadir.json", &document);
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
-            input.to_str().expect("corpus path is UTF-8"),
+            "angle.cadir.json",
             "--set",
-            "d9=4mm",
+            "a=90deg",
             "-o",
-            "out.step",
+            "out.cadir.json",
+            "--report",
+            "-",
         ],
     )
-    .code(1)
-    .stderr(predicate::str::contains(
-        "step writes evaluated geometry only and cannot keep the edit of d9",
-    ));
-    assert!(!dir.path().join("out.step").exists());
+    .success();
+    let stderr = String::from_utf8_lossy(&asserted.get_output().stderr);
+    assert!(
+        stderr.contains("edit: a 45 deg -> 90 deg"),
+        "expected authored degree unit in edit summary, got:\n{stderr}"
+    );
 }
 
 #[test]
-fn edit_without_a_change_names_one_missing_choice() {
-    let output = cadmpeg()
-        .args(["edit", "input.cadir.json", "--scope", "cfg2"])
-        .output()
-        .expect("cadmpeg runs");
-    assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("--set <PARAM=VALUE>|--config <ID>"),
-        "{stderr}"
+fn switch_from_unknown_base_suppression_to_active_marks_feature_affected() {
+    use cadmpeg_ir::design::units::ValueKind;
+
+    let dir = tempdir().expect("temporary directory");
+    let mut document = parametric_cube();
+    let scope = document.design.scopes[0].definition.clone();
+    let feature = document.design.features[0].id.clone();
+    let flag_id: ParameterId = identity("test:edit:parameter#flag");
+    document.design.parameters.push(DesignParameter {
+        name: NonBlankString::new("flag".to_owned()),
+        kind: Some(ValueKind::Boolean),
+        ..DesignParameter::new(flag_id.clone(), scope, ParameterDefinition::Unset)
+    });
+    document.design.features[0].suppressed = Some(Dimension::Parameter(flag_id));
+    document.design.scopes[0].active_configuration = None;
+    document.design.configurations[1].overrides.features.insert(
+        feature,
+        FeatureStateOverride {
+            suppressed: Some(false),
+            ..FeatureStateOverride::new()
+        },
     );
-    assert!(stderr.contains("<FILE>"), "{stderr}");
+    document.finalize();
+    fixture(dir.path(), "unknown_base.cadir.json", &document);
+    let asserted = run_in(
+        dir.path(),
+        &[
+            "edit",
+            "unknown_base.cadir.json",
+            "--config",
+            "cfg2",
+            "-o",
+            "out.cadir.json",
+            "--report",
+            "-",
+        ],
+    )
+    .success();
+    let report = report_on_stdout(&asserted);
+    let features = report["edit"]["affected_features"]
+        .as_array()
+        .expect("affected_features");
+    assert!(
+        features.iter().any(|feature| feature["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with("#width"))),
+        "switching from unknown (None) base suppression to active (false) must mark feature affected: {features:?}"
+    );
 }

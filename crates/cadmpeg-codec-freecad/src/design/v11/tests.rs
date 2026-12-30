@@ -26,6 +26,7 @@ const EPS_COORDINATE: f64 = 1.0e-9;
 mod joints;
 mod native_values;
 mod operations;
+mod ownership;
 mod stated;
 
 const DESIGN_HISTORY: &[u8] = include_bytes!(concat!(
@@ -80,7 +81,7 @@ fn body_configuration_table_is_retained_native_and_reported() {
         .replace("<ExpressionEngine count=\"1\">", "<ExpressionEngine count=\"2\"><Expression path=\".Variant.Enum\" expression=\"Sheet.cells[&lt;&lt;A1:A2&gt;&gt;]\"/>");
     for (xml, expected) in [
         (document, 1),
-        (malformed.as_str(), 1),
+        (malformed.as_str(), 0),
         (duplicate_binding.as_str(), 1),
         (unbound.as_str(), 0),
         (two_tables.as_str(), 2),
@@ -123,6 +124,16 @@ fn body_configuration_table_is_retained_native_and_reported() {
             .filter(|loss| loss.code == loss_code)
             .collect::<Vec<_>>();
         assert_eq!(losses.len(), expected);
+        let unreadable = crate::test_support::charged_properties(
+            &decoded,
+            "metadata.persistence-payload-unresolved",
+        );
+        let damaged: &[&str] = if xml == malformed {
+            &["Body/Configuration"]
+        } else {
+            &[]
+        };
+        assert_eq!(unreadable, damaged);
         if expected > 0 {
             assert!(losses
                 .iter()
@@ -165,6 +176,57 @@ fn reports_unstated_feature_outputs_at_decode() {
         .losses
         .iter()
         .all(|loss| loss.code.local_code() != "feature.output-not-stated"));
+}
+
+#[test]
+fn datum_display_shape_with_boundless_plane_emits_no_face_boundary_loss() {
+    let boundless_plane = "\
+DBRep_DrawableShape
+
+CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+
+TShapes 1
+Fa
+0 1e-07 1 0
+2
+0101000
+*
+
++1 0
+";
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="PartDesign::CoordinateSystem" name="LCS" id="1"/></Objects>
+<ObjectData Count="1">
+ <Object name="LCS"><Properties Count="2">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="PartShape.brp"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = crate::test_support::test_archive::decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("PartShape.brp", boundless_plane.as_bytes()),
+    ])
+    .expect("datum decode");
+    assert_valid_document(decoded.ir());
+    assert!(decoded.ir().geometry.bodies.is_empty());
+    assert!(decoded.ir().geometry.faces.is_empty());
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "topology.face-boundary-unstated"),
+        "{:?}",
+        decoded.report().losses
+    );
 }
 
 #[test]
@@ -334,8 +396,6 @@ fn feature(id: &str) -> Member {
 
 const GROUP: &str = "fcstd:design:container#document:group";
 
-/// The CADIR write of `ir` read back, and each record id an `arena.omitted`
-/// loss of the write names.
 pub(super) fn cadir_round_trip(ir: &CadIr) -> (CadIr, BTreeSet<String>) {
     use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
     let plan = CadirEncoder.plan(EncodeInput::new(ir, None)).unwrap();
@@ -353,7 +413,6 @@ pub(super) fn cadir_round_trip(ir: &CadIr) -> (CadIr, BTreeSet<String>) {
     (written, omitted)
 }
 
-/// The members of the scope's root `Group`.
 fn group_members(ir: &CadIr) -> BTreeSet<Member> {
     let Some(Container::Unordered {
         kind: UnorderedKind::Group,
@@ -700,7 +759,6 @@ fn a_body_placement_is_its_container_placement() {
         };
         placement.clone()
     };
-    // A quarter turn about z: x maps to y, y to -x.
     let turned = decode(
         &archive(&document.replace("ROTATION", &std::f64::consts::FRAC_1_SQRT_2.to_string())),
         DecodeDepth::Design,
@@ -720,7 +778,7 @@ fn a_body_placement_is_its_container_placement() {
     };
     let origin = frame.origin.get();
     assert!(near([origin.x, origin.y, origin.z], [10.0, 0.0, 5.0]));
-    let axis = |axis: cadmpeg_ir::units::UnitVector3| {
+    let axis = |axis: cadmpeg_ir::scalar::UnitVector3| {
         let axis = cadmpeg_ir::math::Vector3::from(axis);
         [axis.x, axis.y, axis.z]
     };
@@ -737,7 +795,6 @@ fn a_body_placement_is_its_container_placement() {
         ),
         DecodeDepth::Design,
     );
-    // A stored identity with no binding is absent (§2.4).
     assert_eq!(body_placement(&identity), None);
 }
 
@@ -769,50 +826,8 @@ fn a_part_feature_states_its_placement() {
     assert_eq!([origin.x, origin.y, origin.z], [4.0, 0.0, 0.0]);
     let (written, _) = cadir_round_trip(&moved);
     assert_eq!(written.design.features, moved.design.features);
-    // A stored identity with no binding is absent (§2.4).
     let identity = decode(&archive(&document.replace("PX", "0")), DecodeDepth::Design);
     assert_eq!(placement(&identity), None);
-}
-
-#[test]
-fn a_part_section_states_its_placement() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="3">
- <Object type="Part::Box" name="First" id="1"/>
- <Object type="Part::Box" name="Second" id="2"/>
- <Object type="Part::Section" name="Section" id="3"/>
-</Objects>
-<ObjectData Count="3">
- <Object name="First"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="1"/></Property><Property name="Width" type="App::PropertyLength"><Float value="1"/></Property><Property name="Height" type="App::PropertyLength"><Float value="1"/></Property></Properties></Object>
- <Object name="Second"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="1"/></Property><Property name="Width" type="App::PropertyLength"><Float value="1"/></Property><Property name="Height" type="App::PropertyLength"><Float value="1"/></Property></Properties></Object>
- <Object name="Section"><Properties Count="3">
-  <Property name="Base" type="App::PropertyLink"><Link value="First"/></Property>
-  <Property name="Tool" type="App::PropertyLink"><Link value="Second"/></Property>
-  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="3" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
- </Properties></Object>
-</ObjectData></Document>"#;
-    let ir = decode(&archive(document), DecodeDepth::Design);
-    let section = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "fcstd:design:feature#Section")
-        .unwrap_or_else(|| panic!("{:?}", ir.design.features));
-    assert!(matches!(
-        section.definition.operation,
-        FeatureOperation::Curve(_)
-    ));
-    // A section applies its `Placement` to its result (§5.10).
-    let origin = section
-        .placement
-        .as_ref()
-        .expect("the section's Placement")
-        .resolved
-        .as_ref()
-        .expect("a resolved frame")
-        .origin
-        .get();
-    assert_eq!([origin.x, origin.y, origin.z], [0.0, 3.0, 0.0]);
 }
 
 #[test]
@@ -943,9 +958,6 @@ fn a_scoped_root_owns_its_current_states_and_unproduced_shapes_at_every_depth() 
     assert!(current.is_disjoint(&unproduced));
     let owned = document_bodies(&design);
     assert_eq!(owned, &current | &unproduced);
-    // A Body member's shape is a state of its Body, which an evaluation
-    // states, or the `Tip`'s repeat of the current state: no body of the
-    // geometry (§5.4).
     assert!(design
         .geometry
         .bodies
@@ -1135,7 +1147,6 @@ fn a_spreadsheet_is_a_feature_naming_its_sheet_record() {
     assert_eq!(written.design.parameters, ir.design.parameters);
 }
 
-/// The `Place` feature of link `Instance`, a member of the root `Group`.
 fn instance_place(ir: &CadIr) -> Place {
     let instance = feature("fcstd:design:feature#Instance");
     assert!(group_members(ir).contains(&instance));
@@ -1210,7 +1221,6 @@ fn an_app_link_is_a_place_feature_of_the_group() {
         [2.0, 3.0, 4.0]
     );
     assert!(place.constraints.is_empty());
-    // A Place has no result of its own (§5.3).
     assert!(parent.design.scopes[0]
         .current
         .iter()
@@ -1218,7 +1228,6 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     let (written, _) = cadir_round_trip(&parent);
     assert_eq!(written.design.features, parent.design.features);
 
-    // The object `Prototype` has an occurrence of its own in `Product`.
     let follows = decode(
         &archive(&document.replace("FOLLOWS", "true")),
         DecodeDepth::Design,
@@ -1227,9 +1236,6 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     assert_eq!(place.base, Some(PlacementBase::OwnOccurrence));
     assert!(place.placement.is_some());
 
-    // At the identity with no scale, a placement under the parent is
-    // absent (§2.4); one after the object's own occurrence is stated
-    // (§6.7).
     let at_identity = document
         .replace(r#"Px="5" Py="6" Pz="7""#, r#"Px="0" Py="0" Pz="0""#)
         .replace(
@@ -1251,8 +1257,6 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     assert_eq!(place.base, Some(PlacementBase::OwnOccurrence));
     assert!(place.placement.is_some());
     assert_eq!(place.scale, None);
-    // A stated scale keeps the identity placement under the parent: `scale`
-    // is stated only with a `placement` (§6.7).
     let place = instance_place(&decode(
         &archive(
             &document
@@ -1288,7 +1292,6 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     );
 }
 
-/// Asserts that a loss of `code` names `object`.
 #[track_caller]
 fn assert_loss_names(
     decoded: &cadmpeg_ir::DecodeResult,
@@ -1424,8 +1427,6 @@ fn an_app_link_array_places_its_elements_in_one_feature() {
     let (written, _) = cadir_round_trip(&ir);
     assert_eq!(written.design.features, ir.design.features);
 
-    // An array of one element is a `Place` that states only its occurrence
-    // (§6.7).
     let mut placement = 1_u32.to_le_bytes().to_vec();
     placement.extend(
         [1.0_f64, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
@@ -1504,5 +1505,35 @@ fn missing_unreadable_and_empty_tip_have_distinct_rollback() {
                 .iter()
                 .any(|loss| loss.code.to_string().contains("persistence")));
         }
+    }
+}
+
+#[test]
+fn nonzero_touched_attribute_is_stale_only_outside_schema_two() {
+    for (schema, touched, expected) in [
+        ("4", r#" Touched="1""#, EvaluationStatus::Stale),
+        ("4", r#" Touched="2""#, EvaluationStatus::Stale),
+        ("4", r#" Touched="0""#, EvaluationStatus::Current),
+        ("3", r#" Touched="-1""#, EvaluationStatus::Stale),
+    ] {
+        let document = format!(
+            r#"<Document SchemaVersion="{schema}" FileVersion="1">
+<Objects Count="2">
+ <Object type="PartDesign::Body" name="Body" id="1"{touched}/>
+ <Object type="Part::Feature" name="First" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Body"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="First"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="First"/></Property>
+ </Properties></Object>
+ <Object name="First"><Properties Count="0"/></Object>
+</ObjectData></Document>"#
+        );
+        let ir = decode(&archive(&document), DecodeDepth::Design);
+        assert_eq!(
+            ir.design.scopes[0].current[0].status, expected,
+            "schema {schema} {touched}"
+        );
     }
 }

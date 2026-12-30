@@ -34,7 +34,6 @@ fn only_face(report: &MeasureReport) -> &FaceMeasures {
     face
 }
 
-/// The area of the torus between the parallels `v0` and `v1`.
 fn band_area(v0: f64, v1: f64) -> f64 {
     TAU * MINOR * (MAJOR * (v1 - v0) + MINOR * (v1.sin() - v0.sin()))
 }
@@ -192,9 +191,6 @@ fn a_band_between_two_parallels_and_its_complement() {
     assert!(full && angle == TAU, "{angle}");
 }
 
-/// The elbow `u ∈ [0, 1]` of the torus, bounded by its meridians at `u = 0`
-/// and `u = 1`, whose closed edges start at `v = starts[0]` and
-/// `v = starts[1]`.
 pub(super) fn elbow(starts: [f64; 2]) -> CadIr {
     let mut builder = Builder::new();
     let mut rings = Vec::new();
@@ -249,9 +245,6 @@ fn an_elbow_area_does_not_depend_on_its_start_points() {
     }
 }
 
-/// The strip `u ∈ [low, low + span]` by `v ∈ [−½, ½]` of the torus,
-/// bounded by four edges with no 3D curve whose line pcurves run along two
-/// parallels and two meridians.
 fn strip(low: f64, span: f64) -> CadIr {
     let (v0, v1) = (-0.5, 0.5);
     let high = low + span;
@@ -289,12 +282,6 @@ fn a_strip_shorter_than_a_period_has_its_area() {
     assert_measured(measures.area(), band_area(-0.5, 0.5) / TAU, MAJOR * MAJOR);
 }
 
-/// A strip whose pcurves cover more whole periods than one span may hold,
-/// or lie where a shift by one period is lost, has no region indicator.
-/// Its bounded quantities are unavailable within the pass allowance, and
-/// the check pass gives no finding: the ring is listed in traversal order,
-/// the face has no orientation reading, the sheet has no closed shell, and
-/// no slice runs out.
 #[test]
 fn a_strip_beyond_the_lift_bounds_is_unavailable_and_checks_without_findings() {
     for (low, span, reason) in [
@@ -329,8 +316,6 @@ fn a_strip_beyond_the_lift_bounds_is_unavailable_and_checks_without_findings() {
     }
 }
 
-/// A face's measured angular sweep about the axis: its angle and whether
-/// it is full, with its candidates' angles.
 fn sweep(measures: &crate::report::FaceQuantities) -> (f64, bool, Vec<f64>) {
     let sweep = measures
         .angular_sweep()
@@ -348,10 +333,6 @@ fn sweep(measures: &crate::report::FaceQuantities) -> (f64, bool, Vec<f64>) {
     )
 }
 
-/// The sweep about the axis of a ring torus face is the angle its `u`
-/// covers: the elbow between the meridians `u = 0` and `u = 1` covers 1 and
-/// its complement `2π − 1`; the strip `u ∈ [0, 1]` covers 1; a torus without
-/// loops covers the whole circle.
 #[test]
 fn a_torus_face_sweeps_the_angle_its_meridians_bound() {
     let report = measure(&elbow([0.0, FRAC_PI_2]), &faces());

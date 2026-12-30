@@ -14,8 +14,21 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::Range;
 
 pub(crate) const CARD_WIDTH: usize = 80;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CardWidth(usize);
+
+impl CardWidth {
+    pub(crate) const GLOBAL: Self = Self(72);
+    pub(crate) const PARAMETER: Self = Self(64);
+
+    pub(crate) const fn crosses(self, span: Range<usize>) -> bool {
+        span.end > span.start && span.start / self.0 != (span.end - 1) / self.0
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -50,7 +63,6 @@ impl Section {
     }
 }
 
-/// A section a file can end in when it has no Terminate card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OpenSection {
     Start,
@@ -84,7 +96,6 @@ impl OpenSection {
     }
 }
 
-/// How the Fixed ASCII scan ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SourceEnd {
     Terminated,
@@ -101,7 +112,7 @@ impl SourceEnd {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LineEnding {
+pub(crate) enum LineEnding {
     Lf,
     CrLf,
     Cr,
@@ -166,7 +177,6 @@ pub(crate) struct CardScan<'a> {
     pub(crate) source_end: SourceEnd,
 }
 
-/// One class of card-framing declaration the decoder took from the census.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum FramingDefect {
     CardBoundary,
@@ -198,14 +208,12 @@ impl FramingDefect {
     }
 }
 
-/// The final physical line omitted from section framing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DroppedFinalCard {
     pub(crate) offset: u64,
     pub(crate) byte_length: u64,
 }
 
-/// The one framing record for a file that has no Terminate card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AbsentTerminate {
     pub(crate) section: OpenSection,
@@ -263,7 +271,6 @@ struct FramingRecovery {
     count: usize,
 }
 
-/// Recovered framing declarations, at most one per section and defect class.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct FramingRecoveries {
     records: BTreeMap<(Section, FramingDefect), FramingRecovery>,
@@ -398,29 +405,78 @@ fn absent_terminate_message(absent: AbsentTerminate) -> String {
     }
 }
 
-fn take_line(input: &[u8]) -> Option<(&[u8], &[u8])> {
-    let ending_at = memchr::memchr2(b'\r', b'\n', input)?;
-    let ending_len =
-        usize::from(input[ending_at] == b'\r' && input.get(ending_at + 1) == Some(&b'\n')) + 1;
-    Some((&input[..ending_at], &input[ending_at + ending_len..]))
+/// Splits the first line from `input`, returning `(payload, ending, rest)`.
+/// Returns `None` for empty input; the last line without a terminator returns
+/// `LineEnding::None` and an empty `rest`.
+pub(crate) fn next_line(input: &[u8]) -> Option<(&[u8], LineEnding, &[u8])> {
+    if input.is_empty() {
+        return None;
+    }
+    let Some(end) = memchr::memchr2(b'\r', b'\n', input) else {
+        return Some((input, LineEnding::None, &input[input.len()..]));
+    };
+    let (ending, len) = if input[end] == b'\r' && input.get(end + 1) == Some(&b'\n') {
+        (LineEnding::CrLf, 2)
+    } else if input[end] == b'\r' {
+        (LineEnding::Cr, 1)
+    } else {
+        (LineEnding::Lf, 1)
+    };
+    Some((&input[..end], ending, &input[end + len..]))
 }
 
-/// Index of the `H` that ends the Hollerith count starting at `start`.
-pub(crate) fn hollerith_marker(bytes: &[u8], start: usize) -> Option<usize> {
-    let digit_count = bytes
+fn take_line(input: &[u8]) -> Option<(&[u8], &[u8])> {
+    next_line(input)
+        .filter(|(_, ending, _)| *ending != LineEnding::None)
+        .map(|(payload, _, rest)| (payload, rest))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CountedString {
+    pub(crate) header_end: usize,
+    pub(crate) payload: Result<Range<usize>, CountedStringFault>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CountedStringFault {
+    Count,
+    Truncated,
+}
+
+pub(crate) fn counted_string(bytes: &[u8], start: usize) -> Option<CountedString> {
+    let digits = bytes
         .get(start..)?
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
         .count();
-    let marker = start + digit_count;
-    (digit_count > 0 && matches!(bytes.get(marker), Some(b'H' | b'h'))).then_some(marker)
+    let marker = start + digits;
+    if digits == 0 || !matches!(bytes.get(marker), Some(b'H' | b'h')) {
+        return None;
+    }
+    let header_end = marker + 1;
+    let end = bytes[start..marker]
+        .iter()
+        .try_fold(0_usize, |count, digit| {
+            count
+                .checked_mul(10)?
+                .checked_add(usize::from(digit - b'0'))
+        })
+        .and_then(|count| header_end.checked_add(count));
+    let payload = match end {
+        None => Err(CountedStringFault::Count),
+        Some(end) if end > bytes.len() => Err(CountedStringFault::Truncated),
+        Some(end) => Ok(header_end..end),
+    };
+    Some(CountedString {
+        header_end,
+        payload,
+    })
 }
 
 fn sequence(card: &[u8]) -> Option<u32> {
     right_justified_number(card.get(73..80)?)
 }
 
-/// Positive value of a space-padded, right-justified decimal card field.
 pub(crate) fn right_justified_number(field: &[u8]) -> Option<u32> {
     let first_digit = field.iter().position(|byte| *byte != b' ')?;
     let digits = &field[first_digit..];
@@ -482,47 +538,29 @@ fn second_card_image<'a>(first: &'a [u8], rest: &'a [u8]) -> Option<&'a [u8]> {
 }
 
 fn exactly_one_start_card(bytes: &[u8]) -> bool {
-    let payload = match memchr::memchr2(b'\r', b'\n', bytes) {
-        Some(at) => {
-            let ending_len =
-                usize::from(bytes[at] == b'\r' && bytes.get(at + 1) == Some(&b'\n')) + 1;
-            if at.checked_add(ending_len) != Some(bytes.len()) {
-                return false;
-            }
-            &bytes[..at]
-        }
-        None => bytes,
+    let Some((payload, _, rest)) = next_line(bytes) else {
+        return false;
     };
-    payload.len() == CARD_WIDTH && matches!(header(payload), Some((b'S', 1..)))
+    rest.is_empty() && payload.len() == CARD_WIDTH && matches!(header(payload), Some((b'S', 1..)))
 }
 
-/// Whole-file Fixed ASCII for a read that reached end of file.
-///
-/// One Start card, or that card plus one final physical line shorter than 80
-/// bytes. A second physical line of 80 bytes stays with the two-card rule.
 pub(crate) fn whole_file_fixed_ascii(bytes: &[u8]) -> bool {
     if exactly_one_start_card(bytes) {
         return true;
     }
-    let Some(at) = memchr::memchr2(b'\r', b'\n', bytes) else {
+    let Some((first, ending, rest)) = next_line(bytes) else {
         return false;
     };
-    let ending_len = usize::from(bytes[at] == b'\r' && bytes.get(at + 1) == Some(&b'\n')) + 1;
-    let Some(rest) = at.checked_add(ending_len).and_then(|end| bytes.get(end..)) else {
-        return false;
-    };
-    let first = &bytes[..at];
-    if first.len() != CARD_WIDTH || !matches!(header(first), Some((b'S', 1..))) {
+    if ending == LineEnding::None
+        || first.len() != CARD_WIDTH
+        || !matches!(header(first), Some((b'S', 1..)))
+    {
         return false;
     }
-    let Some(second_at) = memchr::memchr2(b'\r', b'\n', rest) else {
-        return !rest.is_empty() && rest.len() < CARD_WIDTH;
+    let Some((second, _, tail)) = next_line(rest) else {
+        return false;
     };
-    let second_ending =
-        usize::from(rest[second_at] == b'\r' && rest.get(second_at + 1) == Some(&b'\n')) + 1;
-    second_at > 0
-        && second_at < CARD_WIDTH
-        && second_at.checked_add(second_ending) == Some(rest.len())
+    !second.is_empty() && second.len() < CARD_WIDTH && tail.is_empty()
 }
 
 pub(crate) fn detect_fixed_ascii(prefix: &[u8]) -> Confidence {
@@ -541,7 +579,6 @@ pub(crate) fn detect_fixed_ascii(prefix: &[u8]) -> Confidence {
     }
 }
 
-/// The card count of a pre-Terminate line whose payload divides into cards.
 fn fused_card_count(payload: &[u8]) -> Option<usize> {
     let count = payload
         .len()
@@ -557,26 +594,12 @@ fn physical_lines(source: &[u8]) -> Result<Vec<UnframedLine<'_>>, CodecError> {
     let mut lines = Vec::new();
     let mut start = 0_usize;
     let mut terminated = false;
-    while start < source.len() {
-        let relative_end = memchr::memchr2(b'\r', b'\n', &source[start..]);
-        let (payload_end, ending, next) = match relative_end {
-            Some(relative) => {
-                let end = start
-                    .checked_add(relative)
-                    .ok_or_else(|| CodecError::Malformed("IGES line offset overflow".into()))?;
-                if source[end] == b'\r' && source.get(end + 1) == Some(&b'\n') {
-                    (end, LineEnding::CrLf, end + 2)
-                } else if source[end] == b'\r' {
-                    (end, LineEnding::Cr, end + 1)
-                } else {
-                    (end, LineEnding::Lf, end + 1)
-                }
-            }
-            None => (source.len(), LineEnding::None, source.len()),
-        };
-        let payload_width = payload_end
-            .checked_sub(start)
-            .ok_or_else(|| CodecError::Malformed("IGES line offset exceeds payload".into()))?;
+    while let Some((line_payload, ending, rest)) = next_line(&source[start..]) {
+        let payload_width = line_payload.len();
+        let payload_end = start
+            .checked_add(payload_width)
+            .ok_or_else(|| CodecError::Malformed("IGES line offset overflow".into()))?;
+        let next = source.len() - rest.len();
         let cards = if payload_width > CARD_WIDTH && !terminated {
             let fixed_end = start
                 .checked_add(CARD_WIDTH)
@@ -657,8 +680,6 @@ fn dropped_final_card(line: &UnframedLine<'_>) -> Result<DroppedFinalCard, Codec
     })
 }
 
-/// Order the sections and make each card's position inside its section its
-/// sequence, recording every declaration the position replaced.
 fn frame_sections<'a>(
     mut lines: Vec<UnframedLine<'a>>,
     recoveries: &mut FramingRecoveries,
@@ -770,7 +791,6 @@ fn frame_sections<'a>(
     Ok((scanned, SourceEnd::EndsIn(open)))
 }
 
-/// Replace each Terminate count that disagrees with the card census.
 fn terminate_counts(
     lines: &[ScannedLine<'_>],
     recoveries: &mut FramingRecoveries,
@@ -935,7 +955,7 @@ pub(crate) fn summarize(
         });
     }
     let notes = vec![format!("source_bytes={}", scan.source.len())];
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         cadmpeg_core::dialect::DialectLayers::of(primary),
         cadmpeg_ir::ContainerKind::FixedAscii,
         entries,
@@ -976,6 +996,8 @@ impl<'a> CardScan<'a> {
             .map_or(0, |index| self.lines.len() - (index + 1))
     }
 }
+
+pub(crate) mod write;
 
 #[cfg(test)]
 mod quarantine_tests;

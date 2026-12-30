@@ -10,6 +10,11 @@ import subprocess
 import sys
 import tomllib
 
+try:
+    from . import ci_codec_families
+except ImportError:
+    import ci_codec_families
+
 ROOT = Path(__file__).resolve().parent.parent
 FUZZ = ROOT / 'crates/cadmpeg-fuzz'
 MANIFEST = FUZZ / 'Cargo.toml'
@@ -45,8 +50,10 @@ def command(codecs: list[str]) -> list[str]:
     manifest = tomllib.loads(MANIFEST.read_text())
     if not set(codecs) <= set(manifest['features']) - {'default'}:
         return command([])
-    patterns = [re.compile(r'\bcadmpeg_codec_' + re.escape(codec.replace('-', '_')) + r'\b')
-                for codec in codecs]
+    patterns = [re.compile(r'\b' + re.escape(ident) + r'\b')
+                for codec in codecs
+                for ident in ci_codec_families.crate_identifiers(codec)]
+    features = list(codecs)
     targets = []
     for target in manifest['bin']:
         try:
@@ -55,7 +62,10 @@ def command(codecs: list[str]) -> list[str]:
             return command([])
         if any(pattern.search(source) for pattern in patterns):
             targets.extend(['--bin', target['name']])
-    return base + ['--no-default-features', '--features', ','.join(codecs), '--lib', *targets]
+            for feature in target.get('required-features', ()):
+                if feature not in features:
+                    features.append(feature)
+    return base + ['--no-default-features', '--features', ','.join(features), '--lib', *targets]
 
 
 def main() -> int:

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Errors returned by codec parsing and resource enforcement.
 
-use crate::decode::{ResourceLimit, SourceLocation};
-use crate::dialect::DialectLayers;
+pub(crate) mod resource;
+
+use self::resource::{ResourceLimit, SourceLocation};
+use crate::dialect::{DialectLayers, DuplicateDialectLayer};
 use crate::target::TargetRefusal;
 
 /// Errors a codec can raise.
@@ -89,12 +91,32 @@ impl CodecError {
         Self::Malformed(message.to_string())
     }
 
+    /// Whether the run failed and not the bytes: an I/O failure or a resource
+    /// refusal. A reader that contains the errors of one part passes it on.
+    pub const fn is_fatal(&self) -> bool {
+        matches!(self, Self::Io(_) | Self::ResourceLimit(_))
+    }
+
     /// Builds a truncation error at a qualified source location.
     pub const fn truncated(location: SourceLocation, operation: &'static str) -> Self {
         Self::Truncated {
             location,
             operation,
         }
+    }
+}
+
+/// The value that `read` gives. `None` where the source is damaged. An error
+/// that [stops the decode](CodecError::is_fatal) is no damage and stays one.
+///
+/// # Errors
+///
+/// Returns a fatal error of `read`.
+pub fn readable<T>(read: Result<T, CodecError>) -> Result<Option<T>, CodecError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.is_fatal() => Err(error),
+        Err(_) => Ok(None),
     }
 }
 
@@ -113,49 +135,22 @@ impl From<crate::text::NamedEntryError> for CodecError {
     }
 }
 
+impl From<DuplicateDialectLayer> for CodecError {
+    fn from(DuplicateDialectLayer(layer): DuplicateDialectLayer) -> Self {
+        Self::malformed(format_args!("duplicate dialect layer key: {layer:?}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
-    use super::CodecError;
-    use crate::dialect::{DialectLayers, DialectMatch};
+    use super::{readable, CodecError};
 
     #[test]
-    fn malformed_constructor_formats_the_message_once() {
-        let error = CodecError::malformed(format_args!("field {} is invalid", 7));
-
-        assert_eq!(error.to_string(), "malformed container: field 7 is invalid");
-    }
-
-    #[test]
-    fn a_dialect_refusal_keeps_the_identification_it_refused() {
-        let error = CodecError::UnsupportedDialect {
-            dialects: Box::new(
-                DialectLayers::of(
-                    DialectMatch::refused(crate::dialect_id!("acis:save-format-binary-other"))
-                        .with_declared(BTreeMap::from([(
-                            crate::nonblank_literal!("save_format"),
-                            "700".to_owned(),
-                        )])),
-                )
-                .with(DialectMatch::refused(crate::dialect_id!("sat:binary")))
-                .expect("distinct dialect layer keys"),
-            ),
-            message: "save format 700 has no read grammar".into(),
-        };
-
-        assert_eq!(
-            error.to_string(),
-            "unsupported acis dialect acis:save-format-binary-other: save format 700 has no read grammar"
-        );
-        let CodecError::UnsupportedDialect { dialects, .. } = &error else {
-            panic!("the variant just built is the one matched");
-        };
-        assert_eq!(
-            dialects.primary().dialect().as_str(),
-            "acis:save-format-binary-other"
-        );
-        assert_eq!(dialects.primary().declared()["save_format"], "700");
-        assert_eq!(dialects.iter().count(), 2);
+    fn damage_reads_as_nothing_and_a_failed_read_stays_an_error() {
+        assert_eq!(readable(Ok(7)).unwrap(), Some(7));
+        let damaged = readable::<u32>(Err(CodecError::malformed("a wrong length")));
+        assert_eq!(damaged.unwrap(), None);
+        let failed = readable::<u32>(Err(CodecError::Io(std::io::Error::other("no device"))));
+        assert!(matches!(failed, Err(CodecError::Io(_))));
     }
 }

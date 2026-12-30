@@ -2,6 +2,7 @@
 //! Bind axial assembly operand targets and joint-origin frames from assemblies.
 
 use super::combine::{take_external_reference_identity, take_external_selector_head};
+use super::component_constructions::component_insert_is_active;
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::marked_record_reference;
@@ -13,21 +14,18 @@ use crate::layout::assembly_axial_role_prefix as axial_role;
 use crate::layout::assembly_axial_selector_prefix as axial_selector;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly;
-use crate::records::feature::assembly::DesignAssemblyAxialOperandTarget;
-use crate::records::feature::assembly::DesignAssemblyAxialSelectorIdentity;
-use crate::records::feature::assembly::DesignAssemblyOperandFrame;
-use crate::records::feature::assembly::DesignAssemblyOperandQualifier;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::assembly;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAxialOperandTarget;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAxialSelectorIdentity;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandFrame;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandQualifier;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
-
-#[cfg(test)]
-mod tests;
 
 pub(super) fn bind_joint_origin_frames_from_assemblies(
     bytes: &[u8],
@@ -53,10 +51,8 @@ pub(super) fn bind_joint_origin_frames_from_assemblies(
                     None,
                 ));
             }
-        }
-        if let Some((joint_origin, frame)) = exact_single_joint_origin_frame(bytes, scope) {
+        } else if let Some((joint_origin, frame)) = exact_single_joint_origin_frame(bytes, scope) {
             envelopes.push((scope.record_index, joint_origin, frame.transform));
-
             candidates.push((
                 joint_origin,
                 frame.transform,
@@ -76,10 +72,14 @@ pub(super) fn bind_joint_origin_frames_from_assemblies(
             continue;
         };
         if matches.any(|(_, other_transform, _, other_reference)| {
-            other_transform != transform
+            !other_transform.agrees_with(*transform)
                 || other_reference.map(|(record_index, _)| record_index)
                     != reference.map(|(record_index, _)| record_index)
         }) {
+            losses.push(F3dLossCode::AssemblyJointOriginFramesDisagree.note(format!(
+                "JointOrigin {} has no frame: the assemblies that name it store frames with different matrices or reference records.",
+                scope.id
+            )));
             continue;
         }
         {
@@ -116,20 +116,16 @@ pub(super) fn bind_joint_origin_frames_from_assemblies(
         else {
             continue;
         };
-        let divergent = origin_transform != transform;
+        let divergent = !origin_transform.agrees_with(transform);
         if divergent && !has_direct_frame {
             continue;
         }
-        let mut assemblies = scopes.iter_mut().filter(|scope| {
+        let Some(assembly) = sole(scopes.iter_mut().filter(|scope| {
             scope.kind() == scope::DesignFeatureKind::Assemble
                 && scope.record_index == assembly_record_index
-        });
-        let Some(assembly) = assemblies.next() else {
+        })) else {
             continue;
         };
-        if assemblies.next().is_some() {
-            continue;
-        }
         if let Some(alignment) = assembly.assembly_alignment_mut() {
             alignment.form = Some(assembly::DesignAssemblyAlignmentForm::DatumEnvelope {
                 joint_origin_scope_record_index: joint_origin_record_index,
@@ -144,9 +140,6 @@ pub(super) fn bind_joint_origin_frames_from_assemblies(
     }
 }
 
-/// Give the frame of its identity carrier to each origin that has no frame,
-/// unless a joint scope that names the origin stores another matrix. A
-/// discarded identity frame has a loss.
 pub(super) fn fill_identity_joint_origins(
     bytes: &[u8],
     scopes: &mut [DesignParameterScope],
@@ -199,13 +192,12 @@ pub(super) fn fill_identity_joint_origins(
     }
 }
 
-/// Bind the pathless axial assembly selectors after every scope in the Design
-/// stream has decoded its own construction.
 pub(super) fn bind_axial_assembly_operand_targets(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scopes: &mut [DesignParameterScope],
-) -> Result<(), CodecError> {
+    losses: &mut Vec<LossNote>,
+) {
     let mut bindings = Vec::new();
     for (ordinal, scope) in scopes.iter().enumerate() {
         if !matches!(scope.frame_length(), 705 | 772) {
@@ -219,16 +211,22 @@ pub(super) fn bind_axial_assembly_operand_targets(
         else {
             continue;
         };
-        let Some(first) =
-            exact_assembly_axial_operand_target(bytes, records, scope, &frames[0], scopes)?
+        let Some((first, first_chosen)) =
+            exact_assembly_axial_operand_target(bytes, records, scope, &frames[0], scopes)
         else {
             continue;
         };
-        let Some(second) =
-            exact_assembly_axial_operand_target(bytes, records, scope, &frames[1], scopes)?
+        let Some((second, second_chosen)) =
+            exact_assembly_axial_operand_target(bytes, records, scope, &frames[1], scopes)
         else {
             continue;
         };
+        if first_chosen || second_chosen {
+            losses.push(F3dLossCode::AssemblyConnectorOperandsAssumed.note(format!(
+                "{}: the role of a joint operand does not decide its Component Insert; the operand is assumed to be the occurrence of the one insert that carries the role or, of several, of the one that is neither suppressed nor rolled back (open item DR-4567)",
+                scope.id
+            )));
+        }
 
         bindings.push((
             ordinal,
@@ -245,7 +243,6 @@ pub(super) fn bind_axial_assembly_operand_targets(
             alignment.form = Some(form);
         }
     }
-    Ok(())
 }
 
 struct AxialComponentOperand {
@@ -267,17 +264,27 @@ struct ExactIndexedRecordPair {
     paired_byte_offset: usize,
 }
 
+/// Whether `scope` is a Component Insert whose role is not read.
+fn carries_unread_role(scope: &DesignParameterScope) -> bool {
+    scope.kind() == scope::DesignFeatureKind::ComponentInsert
+        && scope.component_insert_construction().is_none()
+}
+
+/// The target of one operand of `assembly`, with whether it is assumed: it is
+/// the one active insert among several of its role, or an insert that is not
+/// active beside one whose role is not read.
 fn exact_assembly_axial_operand_target(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     assembly: &DesignParameterScope,
     frame: &DesignAssemblyOperandFrame,
     scopes: &[DesignParameterScope],
-) -> Result<Option<DesignAssemblyAxialOperandTarget>, CodecError> {
-    let component = exact_assembly_axial_component_operand(bytes, records, assembly, frame)?
+) -> Option<(DesignAssemblyAxialOperandTarget, bool)> {
+    let mut chosen = false;
+    let component = exact_assembly_axial_component_operand(bytes, records, assembly, frame)
         .and_then(|component| {
             let role = &component.selectors[0].occurrence_role;
-            let mut matches = scopes.iter().filter(|scope| {
+            let carries_role = |scope: &&DesignParameterScope| {
                 scope.kind() == scope::DesignFeatureKind::ComponentInsert
                     && scope
                         .component_insert_construction()
@@ -286,11 +293,17 @@ fn exact_assembly_axial_operand_target(
                                 .neutron_role
                                 .eq_ignore_ascii_case(role.as_str())
                         })
-            });
-            let component_insert = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
+            };
+            let inserts = || scopes.iter().filter(carries_role);
+            let active =
+                |insert: &DesignParameterScope| component_insert_is_active(bytes, records, insert);
+            let component_insert = if let Some(insert) = sole(inserts()) {
+                chosen = scopes.iter().any(carries_unread_role) && !active(insert);
+                insert
+            } else {
+                chosen = true;
+                sole(inserts().filter(|insert| active(insert)))?
+            };
             Some(
                 DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
                     component_insert_scope_record_index: component_insert.record_index,
@@ -311,7 +324,9 @@ fn exact_assembly_axial_operand_target(
     let mut origins = scopes.iter().filter(|scope| {
         scope.kind() == scope::DesignFeatureKind::JointOrigin
             && scope.record_index == frame.reference_record_index
-            && scope.joint_origin_transform() == Some(frame.transform)
+            && scope
+                .joint_origin_transform()
+                .is_some_and(|stored| stored.agrees_with(frame.transform))
     });
     let root = match (origins.next(), origins.next()) {
         (Some(origin), None) => Some(DesignAssemblyAxialOperandTarget::DocumentRootJointOrigin {
@@ -319,10 +334,11 @@ fn exact_assembly_axial_operand_target(
         }),
         _ => None,
     };
-    Ok(match (component, root) {
-        (Some(target), None) | (None, Some(target)) => Some(target),
+    match (component, root) {
+        (Some(target), None) => Some((target, chosen)),
+        (None, Some(target)) => Some((target, false)),
         _ => None,
-    })
+    }
 }
 
 fn exact_assembly_axial_component_operand(
@@ -330,7 +346,7 @@ fn exact_assembly_axial_component_operand(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     frame: &DesignAssemblyOperandFrame,
-) -> Result<Option<AxialComponentOperand>, CodecError> {
+) -> Option<AxialComponentOperand> {
     if !matches!(scope.frame_length(), 705 | 772)
         || scope
             .reference_members()
@@ -339,11 +355,9 @@ fn exact_assembly_axial_component_operand(
             .count()
             != 1
     {
-        return Ok(None);
+        return None;
     }
-    let Some(search_start) = usize::try_from(scope.paired_byte_offset()).ok() else {
-        return Ok(None);
-    };
+    let search_start = usize::try_from(scope.paired_byte_offset()).ok()?;
     let mut candidate = None;
     for start in records
         .offsets(frame.reference_record_index)
@@ -352,15 +366,15 @@ fn exact_assembly_axial_component_operand(
         .filter(|start| *start >= search_start)
     {
         if let Some(next) =
-            exact_assembly_axial_component_operand_at(bytes, records, scope, frame, start)?
+            exact_assembly_axial_component_operand_at(bytes, records, scope, frame, start)
         {
             if candidate.is_some() {
-                return Ok(None);
+                return None;
             }
             candidate = Some(next);
         }
     }
-    Ok(candidate)
+    candidate
 }
 
 fn exact_assembly_axial_component_operand_at(
@@ -369,108 +383,96 @@ fn exact_assembly_axial_component_operand_at(
     scope: &DesignParameterScope,
     frame: &DesignAssemblyOperandFrame,
     start: usize,
-) -> Result<Option<AxialComponentOperand>, CodecError> {
-    (|| {
-        let construction_class_tag =
-            exact_indexed_header_at(bytes, start, frame.reference_record_index)?;
-        let paired_at = start.checked_add(axial_carrier::PAIRED_INDEXED_HEADER)?;
-        let construction_paired_class_tag =
-            exact_indexed_header_at(bytes, paired_at, frame.reference_record_index)?;
-        let construction_transform_at = start.checked_add(axial_carrier::OPERAND_TRANSFORM)?;
-        if rigid_transform_at(bytes, construction_transform_at)? != frame.transform {
-            return None;
-        }
-        let (first_axis_record_index, first_axis_record_index_offset) =
-            exact_same_segment_record_reference(
-                bytes,
-                start.checked_add(axial_carrier::FIRST_AXIS_RECORD_REFERENCE)?,
-            )?;
-        let (second_axis_record_index, second_axis_record_index_offset) =
-            exact_same_segment_record_reference(
-                bytes,
-                start.checked_add(axial_carrier::SECOND_AXIS_RECORD_REFERENCE)?,
-            )?;
-        if first_axis_record_index == second_axis_record_index {
-            return None;
-        }
-        let first_selector_record_index = first_axis_record_index.checked_add(3)?;
-        let second_selector_record_index = second_axis_record_index.checked_add(3)?;
-        for pair in [
-            [first_axis_record_index, first_selector_record_index],
-            [second_axis_record_index, second_selector_record_index],
-        ] {
-            if scope
-                .reference_members()
-                .values()
-                .zip(scope.reference_members().values().skip(1))
-                .filter(|(first, second)| [**first, **second] == pair)
-                .count()
-                != 1
-                || pair.iter().any(|record_index| {
-                    scope
-                        .reference_members()
-                        .values()
-                        .filter(|member| *member == record_index)
-                        .count()
-                        != 1
-                })
-            {
-                return None;
-            }
-        }
-        let search_start = usize::try_from(scope.paired_byte_offset()).ok()?;
-        let first_axis = exact_paired_indexed_record_between(
+) -> Option<AxialComponentOperand> {
+    let construction_class_tag =
+        exact_indexed_header_at(bytes, start, frame.reference_record_index)?;
+    let paired_at = start.checked_add(axial_carrier::PAIRED_INDEXED_HEADER)?;
+    let construction_paired_class_tag =
+        exact_indexed_header_at(bytes, paired_at, frame.reference_record_index)?;
+    let construction_transform_at = start.checked_add(axial_carrier::OPERAND_TRANSFORM)?;
+    if !rigid_transform_at(bytes, construction_transform_at)?.agrees_with(frame.transform) {
+        return None;
+    }
+    let (first_axis_record_index, first_axis_record_index_offset) =
+        exact_same_segment_record_reference(
             bytes,
-            records,
-            first_axis_record_index,
-            search_start,
-            start,
+            start.checked_add(axial_carrier::FIRST_AXIS_RECORD_REFERENCE)?,
         )?;
-        let second_axis = exact_paired_indexed_record_between(
+    let (second_axis_record_index, second_axis_record_index_offset) =
+        exact_same_segment_record_reference(
             bytes,
-            records,
-            second_axis_record_index,
-            search_start,
-            start,
+            start.checked_add(axial_carrier::SECOND_AXIS_RECORD_REFERENCE)?,
         )?;
-        if first_axis.byte_offset >= second_axis.byte_offset {
-            return None;
-        }
-        let second_axis_at = second_axis.byte_offset;
-        let first = match exact_assembly_axial_selector(bytes, records, first_axis, second_axis_at)
-        {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        let second = match exact_assembly_axial_selector(bytes, records, second_axis, start) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        if !first.selects_same_object(&second)
-            || !first
-                .occurrence_role
-                .as_str()
-                .eq_ignore_ascii_case(second.occurrence_role.as_str())
+    if first_axis_record_index == second_axis_record_index {
+        return None;
+    }
+    let first_selector_record_index = first_axis_record_index.checked_add(3)?;
+    let second_selector_record_index = second_axis_record_index.checked_add(3)?;
+    for pair in [
+        [first_axis_record_index, first_selector_record_index],
+        [second_axis_record_index, second_selector_record_index],
+    ] {
+        if scope
+            .reference_members()
+            .values()
+            .zip(scope.reference_members().values().skip(1))
+            .filter(|(first, second)| [**first, **second] == pair)
+            .count()
+            != 1
+            || pair.iter().any(|record_index| {
+                scope
+                    .reference_members()
+                    .values()
+                    .filter(|member| *member == record_index)
+                    .count()
+                    != 1
+            })
         {
             return None;
         }
-        Some(Ok(AxialComponentOperand {
-            construction_record_index: frame.reference_record_index,
-            construction_class_tag,
-            construction_byte_offset: u64::try_from(start).ok()?,
-            construction_transform_offset: u64::try_from(construction_transform_at).ok()?,
-            axis_record_index_offsets: [
-                first_axis_record_index_offset,
-                second_axis_record_index_offset,
-            ],
-            construction_paired_class_tag,
-            construction_paired_byte_offset: u64::try_from(paired_at).ok()?,
-            selectors: Box::new([first, second]),
-        }))
-    })()
-    .transpose()
+    }
+    let search_start = usize::try_from(scope.paired_byte_offset()).ok()?;
+    let first_axis = exact_paired_indexed_record_between(
+        bytes,
+        records,
+        first_axis_record_index,
+        search_start,
+        start,
+    )?;
+    let second_axis = exact_paired_indexed_record_between(
+        bytes,
+        records,
+        second_axis_record_index,
+        search_start,
+        start,
+    )?;
+    if first_axis.byte_offset >= second_axis.byte_offset {
+        return None;
+    }
+    let second_axis_at = second_axis.byte_offset;
+    let first = exact_assembly_axial_selector(bytes, records, first_axis, second_axis_at)?;
+    let second = exact_assembly_axial_selector(bytes, records, second_axis, start)?;
+    if !first.selects_same_object(&second)
+        || !first
+            .occurrence_role
+            .as_str()
+            .eq_ignore_ascii_case(second.occurrence_role.as_str())
+    {
+        return None;
+    }
+    Some(AxialComponentOperand {
+        construction_record_index: frame.reference_record_index,
+        construction_class_tag,
+        construction_byte_offset: u64::try_from(start).ok()?,
+        construction_transform_offset: u64::try_from(construction_transform_at).ok()?,
+        axis_record_index_offsets: [
+            first_axis_record_index_offset,
+            second_axis_record_index_offset,
+        ],
+        construction_paired_class_tag,
+        construction_paired_byte_offset: u64::try_from(paired_at).ok()?,
+        selectors: Box::new([first, second]),
+    })
 }
 
 fn exact_assembly_axial_selector(
@@ -478,116 +480,93 @@ fn exact_assembly_axial_selector(
     records: &IndexedRecordOffsets,
     axis: ExactIndexedRecordPair,
     limit: usize,
-) -> Result<Option<DesignAssemblyAxialSelectorIdentity>, CodecError> {
-    (|| {
-        let axis_record_index = axis.record_index;
-        let selector_record_index = axis_record_index.checked_add(3)?;
-        let mut selector_offsets = records
-            .offsets(selector_record_index)
-            .iter()
-            .copied()
-            .filter(|offset| *offset > axis.paired_byte_offset && *offset < limit);
-        let (Some(selector_at), Some(selector_paired_at), None) = (
-            selector_offsets.next(),
-            selector_offsets.next(),
-            selector_offsets.next(),
-        ) else {
-            return None;
-        };
-        let selector_class_tag =
-            exact_indexed_header_at(bytes, selector_at, selector_record_index)?;
-        let selector_paired_class_tag =
-            exact_indexed_header_at(bytes, selector_paired_at, selector_record_index)?;
-        if bytes.get(
-            selector_at.checked_add(axial_selector::ZERO_RUN_11)?
-                ..selector_at.checked_add(axial_selector::NESTED_RECORD_REFERENCE)?,
-        )? != [0; 11]
-        {
-            return None;
-        }
-        let mut cursor = selector_at.checked_add(axial_selector::NESTED_RECORD_REFERENCE)?;
-        let nested_record_index_offset = cursor.checked_add(1)?;
-        let nested_record_index = selector_record_index.checked_add(3)?;
-        let head = take_external_selector_head(bytes, &mut cursor, nested_record_index)?;
-        let external = match take_external_reference_identity(bytes, &mut cursor) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        if !external
-            .asset_id
-            .as_str()
-            .eq_ignore_ascii_case(head.asset_id.value.as_str())
-            || cursor > selector_paired_at
-        {
-            return None;
-        }
+) -> Option<DesignAssemblyAxialSelectorIdentity> {
+    let axis_record_index = axis.record_index;
+    let selector_record_index = axis_record_index.checked_add(3)?;
+    let mut selector_offsets = records
+        .offsets(selector_record_index)
+        .iter()
+        .copied()
+        .filter(|offset| *offset > axis.paired_byte_offset && *offset < limit);
+    let (Some(selector_at), Some(selector_paired_at), None) = (
+        selector_offsets.next(),
+        selector_offsets.next(),
+        selector_offsets.next(),
+    ) else {
+        return None;
+    };
+    let selector_class_tag = exact_indexed_header_at(bytes, selector_at, selector_record_index)?;
+    let selector_paired_class_tag =
+        exact_indexed_header_at(bytes, selector_paired_at, selector_record_index)?;
+    if bytes.get(
+        selector_at.checked_add(axial_selector::ZERO_RUN_11)?
+            ..selector_at.checked_add(axial_selector::NESTED_RECORD_REFERENCE)?,
+    )? != [0; 11]
+    {
+        return None;
+    }
+    let mut cursor = selector_at.checked_add(axial_selector::NESTED_RECORD_REFERENCE)?;
+    let nested_record_index_offset = cursor.checked_add(1)?;
+    let nested_record_index = selector_record_index.checked_add(3)?;
+    let selector = take_external_selector_head(bytes, &mut cursor, nested_record_index)?;
+    let (object, document) = take_external_reference_identity(bytes, &mut cursor)?;
+    if !document
+        .external_asset_id
+        .as_str()
+        .eq_ignore_ascii_case(selector.selector_asset_id.as_str())
+        || cursor > selector_paired_at
+    {
+        return None;
+    }
 
-        let role_record_index = selector_record_index.checked_add(5)?;
-        let mut role_offsets = records
-            .offsets(role_record_index)
-            .iter()
-            .copied()
-            .filter(|offset| *offset > selector_paired_at && *offset < limit);
-        let (Some(role_at), None) = (role_offsets.next(), role_offsets.next()) else {
-            return None;
-        };
-        let role_class_tag = exact_indexed_header_at(bytes, role_at, role_record_index)?;
-        if bytes.get(
-            role_at.checked_add(axial_role::ZERO_RUN_10)?
-                ..role_at.checked_add(axial_role::CONSTANT_ONE)?,
-        )? != [0; 10]
-            || View::u32_le_at(bytes, role_at.checked_add(axial_role::CONSTANT_ONE)?)? != 1
-        {
-            return None;
-        }
-        let occurrence_role_at = role_at.checked_add(axial_role::ROLE_CODE_UNIT_COUNT)?;
-        let (occurrence_role, after_occurrence_role) =
-            match fixed_relaxed_guid_text(bytes, occurrence_role_at) {
-                Ok(Some(value)) => value,
-                Ok(None) => return None,
-                Err(error) => return Some(Err(error)),
-            };
-        if after_occurrence_role > limit {
-            return None;
-        }
+    let role_record_index = selector_record_index.checked_add(5)?;
+    let mut role_offsets = records
+        .offsets(role_record_index)
+        .iter()
+        .copied()
+        .filter(|offset| *offset > selector_paired_at && *offset < limit);
+    let (Some(role_at), None) = (role_offsets.next(), role_offsets.next()) else {
+        return None;
+    };
+    let role_class_tag = exact_indexed_header_at(bytes, role_at, role_record_index)?;
+    if bytes.get(
+        role_at.checked_add(axial_role::ZERO_RUN_10)?
+            ..role_at.checked_add(axial_role::CONSTANT_ONE)?,
+    )? != [0; 10]
+        || View::u32_le_at(bytes, role_at.checked_add(axial_role::CONSTANT_ONE)?)? != 1
+    {
+        return None;
+    }
+    let occurrence_role_at = role_at.checked_add(axial_role::ROLE_CODE_UNIT_COUNT)?;
+    let (occurrence_role, after_occurrence_role) =
+        fixed_relaxed_guid_text(bytes, occurrence_role_at)?;
+    if after_occurrence_role > limit {
+        return None;
+    }
 
-        Some(Ok(DesignAssemblyAxialSelectorIdentity {
-            axis_record_index,
-            axis_class_tag: axis.class_tag.try_into().ok()?,
-            axis_byte_offset: u64::try_from(axis.byte_offset).ok()?,
-            axis_paired_class_tag: axis.paired_class_tag.try_into().ok()?,
-            axis_paired_byte_offset: u64::try_from(axis.paired_byte_offset).ok()?,
-            selector_record_index,
-            selector_class_tag: selector_class_tag.try_into().ok()?,
-            selector_byte_offset: u64::try_from(selector_at).ok()?,
-            selector_paired_class_tag: selector_paired_class_tag.try_into().ok()?,
-            selector_paired_byte_offset: u64::try_from(selector_paired_at).ok()?,
-            nested_record_index,
-            nested_record_index_offset: u64::try_from(nested_record_index_offset).ok()?,
-            selector_asset_id: head.asset_id.value,
-            selector_asset_id_offset: head.asset_id.offset,
-            selector_context_id: head.context_id.value,
-            selector_context_id_offset: head.context_id.offset,
-            occurrence_reference: head.occurrence.value,
-            occurrence_reference_offset: head.occurrence.offset,
-            external_object_reference: external.target,
-            external_object_reference_offset: external.target_offset,
-            external_segment: external.segment,
-            external_segment_offset: external.segment_offset,
-            external_asset_id: external.asset_id,
-            external_asset_id_offset: external.asset_id_offset,
-            external_link_name: external.link_name,
-            external_link_name_offset: external.link_name_offset,
-            external_version: external.version,
-            role_record_index,
-            role_class_tag: role_class_tag.try_into().ok()?,
-            role_byte_offset: u64::try_from(role_at).ok()?,
-            occurrence_role,
-            occurrence_role_offset: u64::try_from(occurrence_role_at.checked_add(4)?).ok()?,
-        }))
-    })()
-    .transpose()
+    Some(DesignAssemblyAxialSelectorIdentity {
+        axis_record_index,
+        axis_class_tag: axis.class_tag.try_into().ok()?,
+        axis_byte_offset: u64::try_from(axis.byte_offset).ok()?,
+        axis_paired_class_tag: axis.paired_class_tag.try_into().ok()?,
+        axis_paired_byte_offset: u64::try_from(axis.paired_byte_offset).ok()?,
+        selector_record_index,
+        selector_class_tag: selector_class_tag.try_into().ok()?,
+        selector_byte_offset: u64::try_from(selector_at).ok()?,
+        selector_paired_class_tag: selector_paired_class_tag.try_into().ok()?,
+        selector_paired_byte_offset: u64::try_from(selector_paired_at).ok()?,
+        nested_record_index,
+        nested_record_index_offset: u64::try_from(nested_record_index_offset).ok()?,
+        selector,
+        external_object_reference: object.value,
+        external_object_reference_offset: object.offset,
+        document,
+        role_record_index,
+        role_class_tag: role_class_tag.try_into().ok()?,
+        role_byte_offset: u64::try_from(role_at).ok()?,
+        occurrence_role,
+        occurrence_role_offset: u64::try_from(occurrence_role_at.checked_add(4)?).ok()?,
+    })
 }
 
 fn exact_paired_indexed_record_between(

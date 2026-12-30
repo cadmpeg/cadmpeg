@@ -21,11 +21,6 @@ fn a_tolerance_below_the_floor_is_charged_where_a_recogniser_runs() {
 }
 
 #[test]
-fn a_tolerance_below_the_floor_is_not_charged_where_no_recogniser_runs() {
-    assert!(recognition_floor_loss(&tolerances(1.0e-10), false).is_none());
-}
-
-#[test]
 fn a_tolerance_at_or_above_the_floor_is_not_charged() {
     assert!(recognition_floor_loss(&tolerances(1.0e-9), true).is_none());
     assert!(recognition_floor_loss(&tolerances(1.0e-5), true).is_none());

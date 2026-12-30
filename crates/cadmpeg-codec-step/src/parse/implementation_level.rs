@@ -51,7 +51,6 @@ impl ImplementationLevel {
     }
 }
 
-/// An implementation-level declaration and its admitted grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct DeclaredImplementationLevel {
     text: String,
@@ -59,7 +58,6 @@ pub(super) struct DeclaredImplementationLevel {
 }
 
 impl DeclaredImplementationLevel {
-    /// A declaration with its grammar resolved from the text.
     pub(super) fn new(text: String) -> Self {
         Self {
             known: ImplementationLevel::known(&text),
@@ -67,17 +65,14 @@ impl DeclaredImplementationLevel {
         }
     }
 
-    /// The verbatim declaration text.
     pub(super) fn text(&self) -> &str {
         &self.text
     }
 
-    /// The grammar applied to the declaration.
     pub(super) fn level(&self) -> ImplementationLevel {
         self.known.unwrap_or(ImplementationLevel::Edition3Class3)
     }
 
-    /// Whether the declaration has no known grammar.
     pub(super) fn is_unverified(&self) -> bool {
         self.known.is_none()
     }

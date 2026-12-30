@@ -2,8 +2,8 @@
 
 use super::super::{AnchoredVertexUse, LoopBoundary, LoopRing, PcurveUse};
 use super::reverse_uses;
-use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::ids::{CoedgeId, PcurveId, VertexId};
+use crate::scalar::DirectedParameterRange;
 
 fn range(ends: [f64; 2]) -> DirectedParameterRange {
     DirectedParameterRange::new(ends).expect("a directed range")
@@ -11,9 +11,8 @@ fn range(ends: [f64; 2]) -> DirectedParameterRange {
 
 fn use_of(name: &str, ends: Option<[f64; 2]>) -> PcurveUse {
     PcurveUse {
-        pcurve: PcurveId::mint(format!("test:reversal:pcurve#{name}")).expect("an id"),
-        isoparametric: None,
         parameter_range: ends.map(range),
+        ..PcurveUse::new(PcurveId::mint(format!("test:reversal:pcurve#{name}")).expect("an id"))
     }
 }
 
@@ -23,9 +22,11 @@ fn coedge(name: &str) -> CoedgeId {
 
 fn pole(name: &str, after: &str, pcurves: Vec<PcurveUse>) -> AnchoredVertexUse {
     AnchoredVertexUse {
-        vertex: VertexId::mint(format!("test:reversal:vertex#{name}")).expect("an id"),
-        after: coedge(after),
         pcurves,
+        ..AnchoredVertexUse::new(
+            VertexId::mint(format!("test:reversal:vertex#{name}")).expect("an id"),
+            coedge(after),
+        )
     }
 }
 

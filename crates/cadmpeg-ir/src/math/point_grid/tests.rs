@@ -2,7 +2,6 @@
 use super::*;
 use crate::math::{Point2, Point3};
 
-/// The number that a search of every point in order gives.
 fn linear_weld<P: Copy + Into<[f64; N]>, const N: usize>(
     points: &mut Vec<P>,
     point: P,
@@ -49,9 +48,9 @@ fn node_index_matches_linear_arrangement_node_order() {
 
 #[test]
 fn a_crowd_of_points_welds_as_a_search_of_every_point_does() {
-    // Points on a lattice of 0.7 tolerances about each corner of a cell.
     for tolerance in [0.0, 1.0e-9, 1.0e-3, 7.0] {
-        for center in [0.0, 4.0 * tolerance, -1.0e4, 1.0e25, f64::INFINITY] {
+        let sparse = tolerance * 2.0_f64.powi(54);
+        for center in [0.0, 4.0 * tolerance, -1.0e4, 1.0e25, f64::INFINITY, sparse] {
             let mut linear = Vec::new();
             let mut grid = PointGrid::<_, 3>::new(tolerance);
             for step in 0..125 {
@@ -77,4 +76,81 @@ fn near_points_come_by_number_and_a_chain_is_not_followed() {
     assert_eq!(grid.near(Point2::new(0.8, 0.0)), vec![1, 2, 3, 4]);
     assert_eq!(grid.first_near(Point2::new(3.0, 0.0)), Some(0));
     assert_eq!(grid.first_near(Point2::new(0.8, 1.5)), None);
+}
+
+#[test]
+fn nearby_points_come_with_their_distance_and_the_cells_hold_more() {
+    let grid = PointGrid::<_, 2>::of(1.0, [0.0, 0.5, 1.25, 9.0].map(|u| Point2::new(u, 0.0)));
+    let origin = Point2::new(0.0, 0.0);
+    let mut nearby = grid.nearby(origin).collect::<Vec<_>>();
+    nearby.sort_unstable_by_key(|(number, _)| *number);
+    assert_eq!(nearby, [(0, 0.0), (1, 0.5)]);
+    let mut around = grid.around(origin).collect::<Vec<_>>();
+    around.sort_unstable();
+    assert_eq!(around, [0, 1, 2]);
+}
+
+#[test]
+fn the_first_near_point_is_the_first_of_a_scan() {
+    for tolerance in [0.5, 1e-6, 0.0] {
+        let steps = [-2.0, -1.0, -0.5, -0.0, 0.0, 0.5, 1.0, 2.0, 3.0];
+        let mut points = Vec::new();
+        for x in steps {
+            for y in steps {
+                points.push([x * tolerance, y * tolerance, -x * tolerance]);
+            }
+        }
+        points.push([1e300, 0.0, 0.0]);
+        points.push([f64::INFINITY, 0.0, 0.0]);
+        points.extend(points.clone());
+        let mut grid = PointGrid::<_, 3>::new(tolerance);
+        for point in points {
+            let scanned = grid
+                .points()
+                .iter()
+                .position(|known| distance(*known, point) <= tolerance);
+            assert_eq!(grid.first_near(point), scanned, "{point:?}");
+            grid.push(point);
+        }
+    }
+}
+
+#[test]
+fn cell_range_does_not_overflow_to_infinity_bits() {
+    let tolerance = 1.0e307;
+    let reach = 1.5 * tolerance;
+    let grid = PointGrid::<[f64; 1], 1>::new(tolerance);
+    let low = grid.grid.cell_at([1.75e308], -reach);
+    let high = grid.grid.cell_at([1.75e308], reach);
+    assert!(
+        high[0].saturating_sub(low[0]) <= 16,
+        "low={low:?}, high={high:?}"
+    );
+}
+
+#[test]
+fn cell_grid_indexes_cells_and_neighbors_respect_i64_bounds() {
+    let mut grid = CellGrid::<[f64; 2], 2>::new(2.0);
+    assert_eq!(grid.push([0.5, 1.5]), 0);
+    assert_eq!(grid.push([1.9, 0.1]), 1);
+    assert_eq!(grid.push([2.5, 0.5]), 2);
+    let home = grid.cell_of([0.0, 0.0]);
+    assert_eq!(home, [0, 0]);
+    let mut members: Vec<_> = grid.in_cell(home).collect();
+    members.sort_unstable();
+    assert_eq!(members, [0, 1]);
+    assert_eq!(grid.in_cell([1, 0]).collect::<Vec<_>>(), [2]);
+    assert_eq!(neighbor_cells([0, 0]).count(), 9);
+    let mut at_corner: Vec<_> = neighbor_cells([i64::MIN, i64::MAX]).collect();
+    at_corner.sort_unstable();
+    assert_eq!(
+        at_corner,
+        [
+            [i64::MIN, i64::MAX - 1],
+            [i64::MIN, i64::MAX],
+            [i64::MIN + 1, i64::MAX - 1],
+            [i64::MIN + 1, i64::MAX],
+        ]
+    );
+    assert_eq!(range_cells([2, 0], [1, 3]).count(), 0);
 }

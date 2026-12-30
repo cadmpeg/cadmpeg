@@ -153,7 +153,7 @@ fn authored_constraint_families_keep_operands_and_values() {
         ("SplineWeightRelation", 4, "pole", Some(2)),
         ("SplineWeightRelation", 5, "pole", Some(3)),
         ("SplineWeightRelation", 6, "knot", Some(0)),
-        ("SplineWeightRelation", 7, "knot", Some(1)),
+        ("SplineWeightRelation", 7, "knot", Some(4)),
     ] {
         let id = entity_id(name, index);
         let entity = design

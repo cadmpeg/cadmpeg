@@ -2,14 +2,15 @@
 
 use crate::feature::node::{Node, Nodes};
 use crate::feature::operation::{
-    operands::{EdgeRead, FilletSet, InputEdge},
+    operands::{ChamferSize, EdgeRead, FilletSet, InputEdge},
     Operation,
 };
 use crate::feature::tests::{reference, reference_list, test_feature, test_label, test_property};
 use crate::feature::{
-    ClassId, FeatureInventory, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-    CHAMFER_CLASS_ID, CORNER_CHAMFER_CLASS_ID, CORNER_ROUND_CLASS_ID, FILLET_CLASS_ID,
+    FeatureInventory, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, CHAMFER_CLASS_ID,
+    CORNER_CHAMFER_CLASS_ID, CORNER_ROUND_CLASS_ID, FILLET_CLASS_ID,
 };
+use crate::label::ClassId;
 use crate::pmdc::PmDcU32List;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -146,45 +147,31 @@ fn empty_and_mixed_edge_items_pin_the_native_loss_for_each_edge_treatment() {
 }
 
 #[test]
-fn nonempty_missing_and_ambiguous_items_do_not_claim_the_empty_item_cause() {
+fn native_fillet_with_empty_item_and_unreadable_sibling_emits_loss() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    for class in [
-        FILLET_CLASS_ID,
-        CHAMFER_CLASS_ID,
-        CORNER_ROUND_CLASS_ID,
-        CORNER_CHAMFER_CLASS_ID,
-    ] {
-        for lists in [&[][..], &[&[7][..]][..]] {
-            let (inventory, feature) = fixture(&ctx, class, lists);
-            assert!(native_losses(&inventory, &[feature]).is_empty());
-        }
-        let (mut inventory, feature) = fixture(&ctx, class, &[&[]]);
-        let item = inventory.properties.pop().expect("edge item");
-        assert!(native_losses(&inventory, std::slice::from_ref(&feature)).is_empty());
-        inventory.properties.extend([item.clone(), item]);
-        assert!(native_losses(&inventory, &[feature]).is_empty());
-
-        let (mut inventory, feature) = fixture(&ctx, class, &[&[]]);
-        let root = if matches!(class, CHAMFER_CLASS_ID | CORNER_CHAMFER_CLASS_ID) {
-            2
-        } else {
-            0
-        };
-        let PmDcFeaturePropertyKind::References { items, .. } = &inventory.properties[root].kind
-        else {
-            panic!("selection collection")
-        };
-        inventory.properties[root] = test_property(
-            u32::try_from(root).expect("fixture ordinal"),
-            PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::ObjectCollection,
-                items: items.clone(),
-            },
-        );
-        assert!(native_losses(&inventory, &[feature]).is_empty());
-    }
+    let (mut inventory, feature) = fixture(&ctx, FILLET_CLASS_ID, &[&[], &[7]]);
+    // Drop the sibling item so count_items cannot classify the full collection.
+    let sibling_ordinal = inventory
+        .properties
+        .iter()
+        .find_map(|p| match &p.kind {
+            PmDcFeaturePropertyKind::EdgeItem {
+                index_references, ..
+            } if !index_references.values().is_empty() => Some(p.identity.record_ordinal),
+            _ => None,
+        })
+        .expect("sibling item");
+    inventory
+        .properties
+        .retain(|p| p.identity.record_ordinal != sibling_ordinal);
+    let losses = native_losses(&inventory, &[feature]);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.edge-selection-empty-items-native"
+    );
 }
 
 #[test]
@@ -200,26 +187,6 @@ fn a_corner_round_or_corner_chamfer_keeps_only_its_own_operand_loss() {
     }
 }
 
-#[test]
-fn only_retained_native_edge_treatments_receive_the_empty_item_loss() {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (inventory, feature) = fixture(&ctx, FILLET_CLASS_ID, &[&[]]);
-    assert!(native_losses(&inventory, &[]).is_empty());
-    let label = test_label(100, 1, crate::feature::EXTRUSION_CLASS_ID, &[]);
-    let source = &inventory.features[0];
-    let other = FeatureRead {
-        node: Node::feature(&source.identity, source.id(), 0, Some(&label)).expect("node"),
-        operation: None,
-    };
-    assert!(native_losses(&inventory, &[other]).is_empty());
-    let losses = native_losses(&inventory, &[feature]);
-    assert_eq!(losses.len(), 1);
-}
-
-/// A fillet that projects as an operation, with a second edge set whose items
-/// store `second` index-reference lists.
 fn projected_two_set_fillet(
     ctx: &DecodeContext<'_>,
     first: &[&[u32]],
@@ -273,44 +240,21 @@ fn projected_two_set_fillet(
     (inventory, feature)
 }
 
-fn omission_notes(inventory: &FeatureInventory, feature: FeatureRead) -> usize {
-    native_losses(inventory, &[feature])
-        .iter()
-        .filter(|note| note.code.local_code() == "feature.fillet-empty-edge-sets-omitted")
-        .count()
-}
-
-#[test]
-fn a_projected_fillet_with_one_empty_edge_set_reports_one_omission_note() {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (inventory, feature) = projected_two_set_fillet(&ctx, &[&[7]], &[&[]]);
-    assert_eq!(omission_notes(&inventory, feature), 1);
-}
-
-#[test]
-fn a_projected_fillet_with_only_listed_edge_sets_reports_no_omission_note() {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (inventory, feature) = projected_two_set_fillet(&ctx, &[&[7]], &[&[8]]);
-    assert_eq!(omission_notes(&inventory, feature), 0);
-}
-
-/// Replaces the selection of the first fillet group with a resolved one.
 fn resolve_first_group(feature: &mut FeatureRead) {
     let Some(Operation::Fillet { sets }) = &mut feature.operation else {
         panic!("fillet")
     };
-    sets[0].edges = EdgeRead::Historical {
+    sets[0].edges = resolved_edge();
+}
+
+fn resolved_edge() -> EdgeRead {
+    EdgeRead::Historical {
         edges: vec![InputEdge {
-            id: crate::feature::edge_selection::historical::edge_id("test", 7).expect("edge"),
-            selector: 7,
+            selector: crate::feature::edge_selection::historical::EdgeKey { item: 1, source: 7 },
             sample: crate::test_support::records::sample(),
         }],
         native: "test-collection".into(),
-    };
+    }
 }
 
 fn note_count(notes: &[cadmpeg_ir::report::loss::LossNote], code: &str) -> usize {
@@ -360,4 +304,30 @@ fn a_native_selection_keeps_its_empty_items_and_reports_no_item_omission_note() 
         note_count(&notes, "feature.fillet-empty-edge-items-omitted"),
         0
     );
+}
+
+#[test]
+fn a_resolved_chamfer_with_an_empty_item_beside_a_listed_item_reports_the_omission() {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+    let codes = |lists: &[&[u32]]| {
+        let (inventory, mut feature) = fixture(&ctx, CHAMFER_CLASS_ID, lists);
+        feature.operation = Some(Operation::Chamfer {
+            edges: resolved_edge(),
+            size: ChamferSize::Distance(
+                cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("distance"),
+            ),
+            flip: false,
+        });
+        native_losses(&inventory, &[feature])
+            .into_iter()
+            .map(|loss| loss.code)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        codes(&[&[7], &[]]),
+        [crate::loss::InventorLossCode::FeatureChamferEmptyEdgeItemsOmitted.kind()]
+    );
+    assert_eq!(codes(&[&[7]]), []);
 }

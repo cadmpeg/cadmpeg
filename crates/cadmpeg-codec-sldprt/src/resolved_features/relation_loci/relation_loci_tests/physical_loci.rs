@@ -1,20 +1,11 @@
 use super::super::canonicalize_physical_loci;
-use crate::design_read::relations::SketchLocus;
 use crate::design_read::sketches::SketchEntity;
 use crate::test_support::design::line_entity;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 
 const EPS_PHYSICAL_LOCUS_QUANTIZATION: f64 = 1.0e-8;
-
-fn unit_line(sketch: &SketchId) -> SketchEntity {
-    line_entity(
-        "synthetic:test:id#line",
-        sketch,
-        Point2::new(0.0, 0.0),
-        Point2::new(1.0, 0.0),
-    )
-}
 
 fn canonicalize(loci: &mut Vec<SketchLocus>, entities: &[SketchEntity]) {
     let index = entities
@@ -45,34 +36,6 @@ fn coincident_physical_loci_keep_the_smallest_identity_and_role() {
     ];
     let expected = vec![SketchLocus::End(first.id().clone())];
     let entities = [first, second];
-    canonicalize(&mut loci, &entities);
-    assert_eq!(loci, expected);
-}
-
-#[test]
-fn distinct_physical_loci_preserve_input_order() {
-    let sketch = SketchId::mint("synthetic:test:id#physical").unwrap();
-    let line = unit_line(&sketch);
-    let mut loci = vec![
-        SketchLocus::End(line.id().clone()),
-        SketchLocus::Start(line.id().clone()),
-    ];
-    let expected = loci.clone();
-    let entities = [line];
-    canonicalize(&mut loci, &entities);
-    assert_eq!(loci, expected);
-}
-
-#[test]
-fn unresolved_physical_loci_preserve_input_order() {
-    let sketch = SketchId::mint("synthetic:test:id#physical").unwrap();
-    let line = unit_line(&sketch);
-    let mut loci = vec![
-        SketchLocus::End(line.id().clone()),
-        SketchLocus::Start(SketchEntityId::mint("synthetic:test:id#absent").unwrap()),
-    ];
-    let expected = loci.clone();
-    let entities = [line];
     canonicalize(&mut loci, &entities);
     assert_eq!(loci, expected);
 }

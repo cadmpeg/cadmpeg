@@ -1,18 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded exchange statement recovery and DATA dependency closure.
 
+use std::collections::VecDeque;
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
 
+use super::expansion::{BoundedExpansions, ExpansionBound};
 use super::{
-    AnchorEntry, BTreeMap, BTreeSet, BoundedExpansions, DataRecords, DecodeContext,
-    ExpansionOmissions, GiveUpCause, GivenUpStatement, ParseDiagnostic, ParseDiagnosticKind,
-    ParseError, Parser, Range, RawRecord, RecordTable, Value,
+    AnchorEntry, BTreeMap, BTreeSet, DataRecords, DecodeContext, GiveUpCause, GivenUpStatement,
+    ParseDiagnosticKind, ParseError, Parser, Range, RawRecord, RecordTable, ReferenceEntry,
+    TokenKind, Value,
 };
 
+fn omitted_for(
+    cause: Cause,
+    name: impl std::fmt::Display,
+    why: impl std::fmt::Display,
+) -> GiveUpCause {
+    let message = format!("{name} omitted: {why}; exact source retained");
+    GiveUpCause::Content(cause, message)
+}
+
+fn unresolved_reference(id: u64, value_instance: bool) -> String {
+    let prefix = if value_instance { '@' } else { '#' };
+    format!("unresolved instance reference {prefix}{id}")
+}
+
 impl Parser<'_, '_, '_> {
-    /// Parses one statement as a part. `Ok(Err(cause))` gives the statement
-    /// up: it violates the grammar or exceeded a bound of one part.
     pub(super) fn statement_part<T>(
         &mut self,
         parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
@@ -32,15 +47,31 @@ impl Parser<'_, '_, '_> {
         }
     }
 
-    /// Gives up the statement at `span` and resumes after it.
-    fn give_up_statement(
+    /// Parses one statement. A statement that does not parse is given up
+    /// alone, up to its boundary, and its part is the error.
+    fn recover_statement<T>(
         &mut self,
         kind: &'static str,
-        span: Range<usize>,
-        cause: GiveUpCause,
         literals: super::LiteralAdmission,
-    ) -> Result<usize, ParseError> {
-        let end = span.end;
+        parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<Result<T, usize>, ParseError> {
+        let start = self.current_offset();
+        let diagnostic_start = self.diagnostics.len();
+        let cause = match self.statement_part(parse)? {
+            Ok(statement) => return Ok(Ok(statement)),
+            Err(cause) => cause,
+        };
+        self.diagnostics.truncate(diagnostic_start);
+        let end = self.lexer.statement_end(start)?;
+        let part = self.give_up(kind, start..end, cause);
+        self.lexer.set_literal_admission(literals);
+        self.lexer.seek(end);
+        self.last_end = end;
+        self.current = self.lex_next()?;
+        Ok(Err(part))
+    }
+
+    fn give_up(&mut self, kind: &'static str, span: Range<usize>, cause: GiveUpCause) -> usize {
         self.given_up.push(GivenUpStatement {
             kind,
             span,
@@ -48,15 +79,19 @@ impl Parser<'_, '_, '_> {
             dropped: Vec::new(),
             lost: Vec::new(),
         });
-        self.lexer.set_literal_admission(literals);
-        self.lexer.seek(end);
-        self.last_end = end;
-        self.current = self.lex_next()?;
-        Ok(self.given_up.len() - 1)
+        self.given_up.len() - 1
     }
 
-    /// Drops the record `name` at `span` because it needs given-up
-    /// statement `part`, and keeps its exact source.
+    fn give_up_unreadable(
+        &mut self,
+        kind: &'static str,
+        span: Range<usize>,
+        name: impl std::fmt::Display,
+        why: impl std::fmt::Display,
+    ) -> usize {
+        self.give_up(kind, span, omitted_for(Cause::Unreadable, name, why))
+    }
+
     fn drop_for_part(
         &mut self,
         part: usize,
@@ -79,55 +114,243 @@ impl Parser<'_, '_, '_> {
         kind: ParseDiagnosticKind,
         message: std::fmt::Arguments<'_>,
     ) {
-        self.diagnostics.push(ParseDiagnostic {
-            offset,
-            kind,
-            message: message.to_string(),
-        });
+        super::push_diagnostic(&mut self.diagnostics, offset, kind, message);
     }
 
-    /// Gives up the statement at `span`, which reads but whose content
-    /// cannot stand, as one part of `kind` for `cause` and `message`.
-    /// Returns the part's index.
-    fn give_up_content(
+    /// Leaves out a later statement of a name: the first statement stands,
+    /// and a copy that states something else is given up.
+    fn leave_out_copy(
         &mut self,
         kind: &'static str,
+        name: std::fmt::Arguments<'_>,
+        same: bool,
         span: Range<usize>,
-        cause: Cause,
-        message: String,
-    ) -> usize {
-        self.given_up.push(GivenUpStatement {
-            kind,
-            span,
-            cause: GiveUpCause::Content(cause, message),
-            dropped: Vec::new(),
-            lost: Vec::new(),
-        });
-        self.given_up.len() - 1
+        omitted: &mut Vec<Range<usize>>,
+    ) {
+        let message = format!(
+            "repeated {name}: the first statement stands; the copy at bytes {}..{} is not stated; exact source retained",
+            span.start, span.end
+        );
+        if same {
+            let diagnostic = if kind == "data_record" {
+                ParseDiagnosticKind::RecordOmitted
+            } else {
+                ParseDiagnosticKind::SectionEntryOmitted
+            };
+            self.diagnostic(span.start, diagnostic, format_args!("{message}"));
+            omitted.push(span);
+        } else {
+            self.give_up(kind, span, GiveUpCause::Content(Cause::Unreadable, message));
+        }
     }
 
-    /// Drops each anchor of `needs`, which needs the given-up statement that
-    /// its entry indexes, and keeps its exact source.
-    pub(super) fn drop_anchors(
+    /// Reads the edition-3 section `name`, if it is next, one entry at a time.
+    fn entry_section(
         &mut self,
-        mut needs: BTreeMap<String, usize>,
-        anchors: &mut Vec<AnchorEntry>,
-        anchor_spans: &mut Vec<Range<usize>>,
-        omitted: &mut Vec<Range<usize>>,
-        omissions: &mut ExpansionOmissions,
-    ) {
-        if needs.is_empty() {
-            return;
+        name: &str,
+        mut entry: impl FnMut(&mut Self) -> Result<(), ParseError>,
+    ) -> Result<(), ParseError> {
+        if !self.peek_name(name) {
+            return Ok(());
         }
-        let entries = std::mem::take(anchors).into_iter();
-        for (anchor, span) in entries.zip(std::mem::take(anchor_spans)) {
-            if let Some(part) = needs.remove(&anchor.name) {
-                self.drop_for_part(part, format!("<{}>", anchor.name), span, omitted);
-                omissions.anchors.insert(anchor.name);
+        self.lexer.set_allow_print_controls(false);
+        self.next_kind()?;
+        self.defer_lexical_errors = true;
+        self.punct(&TokenKind::Semicolon)?;
+        while !self.peek_name("ENDSEC") && self.current.is_some() {
+            entry(self)?;
+        }
+        self.defer_lexical_errors = false;
+        self.name("ENDSEC")?;
+        self.lexer.set_allow_print_controls(true);
+        self.punct(&TokenKind::Semicolon)
+    }
+
+    pub(super) fn anchor_section(
+        &mut self,
+        omitted: &mut Vec<Range<usize>>,
+    ) -> Result<Vec<AnchorEntry>, ParseError> {
+        let mut anchors = Vec::<AnchorEntry>::new();
+        let mut stated = BTreeMap::<String, usize>::new();
+        self.entry_section("ANCHOR", |parser| {
+            let name = match parser.current.as_ref().map(|token| &token.kind) {
+                Some(TokenKind::Resource(name)) => Some(name.clone()),
+                _ => None,
+            };
+            let anchor = match parser.recover_statement(
+                "anchor_record",
+                super::LiteralAdmission::Required,
+                Self::anchor_entry,
+            )? {
+                Ok(anchor) => anchor,
+                Err(part) => {
+                    if let Some(name) = name.filter(|name| !stated.contains_key(name)) {
+                        parser.given_up_anchors.entry(name).or_insert(part);
+                    }
+                    return Ok(());
+                }
+            };
+            let first = stated.get(&anchor.name).map(|&at| &anchors[at]);
+            if first.is_some() || parser.given_up_anchors.contains_key(&anchor.name) {
+                parser.leave_out_copy(
+                    "anchor_record",
+                    format_args!("anchor name <{}>", anchor.name),
+                    first.is_some_and(|first| {
+                        first.value == anchor.value && first.tags == anchor.tags
+                    }),
+                    anchor.span,
+                    omitted,
+                );
             } else {
+                stated.insert(anchor.name.clone(), anchors.len());
                 anchors.push(anchor);
-                anchor_spans.push(span);
             }
+            Ok(())
+        })?;
+        Ok(anchors)
+    }
+
+    pub(super) fn reference_section(
+        &mut self,
+        omitted: &mut Vec<Range<usize>>,
+    ) -> Result<Vec<ReferenceEntry>, ParseError> {
+        let mut references = Vec::<ReferenceEntry>::new();
+        let mut stated = BTreeMap::<u64, usize>::new();
+        self.entry_section("REFERENCE", |parser| {
+            let id = match parser.current.as_ref().map(|token| &token.kind) {
+                Some(&(TokenKind::Instance(id) | TokenKind::ValueInstance(id))) => Some(id),
+                _ => None,
+            };
+            let reference = match parser.recover_statement(
+                "reference_record",
+                super::LiteralAdmission::Required,
+                Self::reference_entry,
+            )? {
+                Ok(reference) => reference,
+                Err(part) => {
+                    if let Some(id) = id.filter(|id| !stated.contains_key(id)) {
+                        parser.given_up_names.entry(id).or_insert(part);
+                    }
+                    return Ok(());
+                }
+            };
+            let id = reference.name.id();
+            let first = stated.get(&id).map(|&at| &references[at]);
+            if first.is_some() || parser.given_up_names.contains_key(&id) {
+                parser.leave_out_copy(
+                    "reference_record",
+                    format_args!("reference name {}", reference.name),
+                    first.is_some_and(|first| {
+                        first.name == reference.name && first.uri == reference.uri
+                    }),
+                    reference.span,
+                    omitted,
+                );
+            } else {
+                stated.insert(id, references.len());
+                references.push(reference);
+            }
+            Ok(())
+        })?;
+        Ok(references)
+    }
+
+    /// Gives up each reference whose integer names a DATA instance: the
+    /// instance is what the name stands for.
+    pub(super) fn omit_colliding_references(
+        &mut self,
+        references: &mut Vec<ReferenceEntry>,
+        records: &RecordTable,
+    ) {
+        references.retain(|reference| {
+            let id = reference.name.id();
+            let collides = records.contains_key(id);
+            if collides {
+                let part = self.give_up_unreadable(
+                    "reference_record",
+                    reference.span.clone(),
+                    format_args!("reference {}", reference.name),
+                    format_args!("DATA instance #{id} has its name"),
+                );
+                self.given_up_names.entry(id).or_insert(part);
+            }
+            !collides
+        });
+    }
+
+    /// Gives up each anchor that names an instance or a value that the
+    /// exchange does not state.
+    pub(super) fn omit_unresolved_anchors(
+        &mut self,
+        anchors: &mut Vec<AnchorEntry>,
+        records: &RecordTable,
+        external: &BTreeSet<u64>,
+        external_values: &BTreeSet<u64>,
+        omitted: &mut Vec<Range<usize>>,
+    ) -> Result<(), ParseError> {
+        for anchor in std::mem::take(anchors) {
+            let mut missing = None;
+            for value in anchor.values() {
+                visit_references(value, self.budget, &mut |id, value_instance| {
+                    let stated = if value_instance {
+                        external_values.contains(&id)
+                    } else {
+                        records.contains_key(id) || external.contains(&id)
+                    };
+                    if !stated {
+                        missing.get_or_insert((id, value_instance));
+                    }
+                    Ok(())
+                })?;
+            }
+            let Some((id, value_instance)) = missing else {
+                anchors.push(anchor);
+                continue;
+            };
+            let name = format!("<{}>", anchor.name);
+            if let Some(&part) = self.given_up_names.get(&id) {
+                self.drop_for_part(part, name, anchor.span, omitted);
+            } else {
+                self.give_up_unreadable(
+                    "anchor_record",
+                    anchor.span,
+                    format_args!("anchor {name}"),
+                    unresolved_reference(id, value_instance),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Gives up each DATA instance that holds a resource value, which only an
+    /// anchor may hold, outside its name.
+    pub(super) fn omit_resource_values(&mut self, records: &mut RecordTable) {
+        let holding = records
+            .iter()
+            .filter(|(_, record)| super::holds_resource_value(record))
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        for id in holding {
+            self.give_up_record(
+                records,
+                id,
+                Cause::Unreadable,
+                "resource values are only valid in edition-3 anchor items",
+            );
+        }
+    }
+
+    fn give_up_record(
+        &mut self,
+        records: &mut RecordTable,
+        id: u64,
+        cause: Cause,
+        why: impl std::fmt::Display,
+    ) {
+        if let Some(span) = records.remove(id) {
+            let cause = omitted_for(cause, format_args!("instance #{id}"), why);
+            let part = self.give_up("data_record", span, cause);
+            self.given_up_names.insert(id, part);
         }
     }
 
@@ -135,32 +358,22 @@ impl Parser<'_, '_, '_> {
         &mut self,
     ) -> Result<Option<super::HeaderRecord>, ParseError> {
         let start = self.current_offset();
-        let diagnostic_start = self.diagnostics.len();
-        let parsed = self.statement_part(|parser| {
-            let name = parser.take_name()?;
-            let parameters = parser.parameter_nesting(Self::parameters_inner)?;
-            parser.punct(&super::TokenKind::Semicolon)?;
-            Ok(super::HeaderRecord {
-                name,
-                parameters,
-                offset: start,
-                end: parser.previous_end(),
-            })
-        })?;
-        match parsed {
-            Ok(record) => Ok(Some(record)),
-            Err(cause) => {
-                self.diagnostics.truncate(diagnostic_start);
-                let end = statement_end(self.lexer.input(), start, self.lexer.is_draft())?;
-                self.give_up_statement(
-                    "header_record",
-                    start..end,
-                    cause,
-                    super::LiteralAdmission::Metadata,
-                )?;
-                Ok(None)
-            }
-        }
+        let record = self.recover_statement(
+            "header_record",
+            super::LiteralAdmission::Metadata,
+            |parser| {
+                let name = parser.take_name()?;
+                let parameters = parser.parameter_nesting(Self::parameters_inner)?;
+                parser.punct(&TokenKind::Semicolon)?;
+                Ok(super::HeaderRecord {
+                    name,
+                    parameters,
+                    offset: start,
+                    end: parser.previous_end(),
+                })
+            },
+        )?;
+        Ok(record.ok())
     }
 
     pub(super) fn recover_data_record(
@@ -168,27 +381,18 @@ impl Parser<'_, '_, '_> {
         records: &mut DataRecords,
         omitted: &mut Vec<Range<usize>>,
     ) -> Result<(), ParseError> {
-        let start = self.current_offset();
         let source_id = self.current.as_ref().and_then(|token| match token.kind {
-            super::TokenKind::Instance(id) => Some(id),
-            super::TokenKind::ValueInstance(id) if self.lexer.is_draft() => Some(id),
+            TokenKind::Instance(id) => Some(id),
+            TokenKind::ValueInstance(id) if self.lexer.is_draft() => Some(id),
             _ => None,
         });
-        let diagnostic_start = self.diagnostics.len();
-        let (id, record) = match self.statement_part(Self::record)? {
+        let (id, record) = match self.recover_statement(
+            "data_record",
+            super::LiteralAdmission::Required,
+            Self::record,
+        )? {
             Ok(record) => record,
-            Err(cause) => {
-                self.diagnostics.truncate(diagnostic_start);
-                let end = statement_end(self.lexer.input(), start, self.lexer.is_draft())?;
-                let part = self.give_up_statement(
-                    "data_record",
-                    start..end,
-                    cause,
-                    super::LiteralAdmission::Required,
-                )?;
-                // The first statement of a name stands. A defective first
-                // statement gives the name up with it, so no later statement
-                // of the name is chosen in its place.
+            Err(part) => {
                 if let Some(id) = source_id {
                     if records.state_given_up(id) {
                         self.given_up_names.insert(id, part);
@@ -198,91 +402,61 @@ impl Parser<'_, '_, '_> {
             }
         };
         if records.is_stated(id) {
-            let span = record.span;
-            let message = format!(
-                "repeated instance name #{id}: the first statement stands; the copy at bytes {}..{} is not stated; exact source retained",
-                span.start, span.end
-            );
-            // A copy equal to the statement that stands drops nothing.
-            if records
+            let same = records
                 .get(id)
-                .is_some_and(|first| first.partials == record.partials)
-            {
-                self.diagnostic(
-                    span.start,
-                    ParseDiagnosticKind::RecordOmitted,
-                    format_args!("{message}"),
-                );
-                omitted.push(span);
-            } else {
-                self.give_up_content("data_record", span, Cause::Unreadable, message);
-            }
+                .is_some_and(|first| first.partials == record.partials);
+            self.leave_out_copy(
+                "data_record",
+                format_args!("instance name #{id}"),
+                same,
+                record.span,
+                omitted,
+            );
             return Ok(());
         }
         records.push(id, record);
         Ok(())
     }
 
-    /// Gives up each bounded anchor and instance as one part and removes it
-    /// from the interpreted graph, and records its name in `omissions`. An
-    /// item bounded only because it names an omitted anchor is dropped with
-    /// that anchor.
     pub(super) fn omit_bounded_expansions(
         &mut self,
         mut bounded: BoundedExpansions,
         anchors: &mut Vec<AnchorEntry>,
-        anchor_spans: &mut Vec<Range<usize>>,
         records: &mut RecordTable,
         omitted: &mut Vec<Range<usize>>,
-        omissions: &mut ExpansionOmissions,
     ) {
         if !bounded.anchors.is_empty() {
-            let entries = std::mem::take(anchors).into_iter();
-            for (anchor, span) in entries.zip(std::mem::take(anchor_spans)) {
-                if let Some(bound) = bounded.anchors.remove(&anchor.name) {
-                    let name = format!("<{}>", anchor.name);
-                    match self.anchor_part(&bound) {
-                        Some(part) => self.drop_for_part(part, name, span, omitted),
-                        None => {
-                            let part = self.give_up_content(
-                                "anchor_record",
-                                span,
-                                Cause::Undecoded,
-                                format!("anchor {name} omitted: {bound}; exact source retained"),
-                            );
-                            self.given_up_anchors.insert(anchor.name.clone(), part);
-                        }
-                    }
-                    omissions.anchors.insert(anchor.name);
-                } else {
+            for anchor in std::mem::take(anchors) {
+                let Some(bound) = bounded.anchors.remove(&anchor.name) else {
                     anchors.push(anchor);
-                    anchor_spans.push(span);
-                }
+                    continue;
+                };
+                let name = format!("<{}>", anchor.name);
+                let part = if let Some(part) = self.anchor_part(&bound) {
+                    self.drop_for_part(part, name, anchor.span, omitted);
+                    part
+                } else {
+                    let cause = omitted_for(Cause::Undecoded, format_args!("anchor {name}"), bound);
+                    self.give_up("anchor_record", anchor.span, cause)
+                };
+                self.given_up_anchors.insert(anchor.name, part);
             }
         }
         for (id, bound) in bounded.records {
-            if let Some(span) = records.remove(id) {
-                let part = match self.anchor_part(&bound) {
-                    Some(part) => {
-                        self.drop_for_part(part, format!("#{id}"), span, omitted);
-                        part
-                    }
-                    None => self.give_up_content(
-                        "data_record",
-                        span,
-                        Cause::Undecoded,
-                        format!("instance #{id} omitted: {bound}; exact source retained"),
-                    ),
-                };
-                self.given_up_names.insert(id, part);
-                omissions.records.insert(id);
+            if let Some(part) = self.anchor_part(&bound) {
+                if let Some(span) = records.remove(id) {
+                    self.drop_for_part(part, format!("#{id}"), span, omitted);
+                    self.given_up_names.insert(id, part);
+                }
+            } else {
+                self.give_up_record(records, id, Cause::Undecoded, bound);
             }
         }
     }
 
-    /// The given-up statement of the omitted anchor that `bound` names.
-    fn anchor_part(&self, bound: &str) -> Option<usize> {
-        super::omitted_anchor_named(bound)
+    fn anchor_part(&self, bound: &ExpansionBound) -> Option<usize> {
+        bound
+            .omitted_anchor()
             .and_then(|anchor| self.given_up_anchors.get(anchor).copied())
     }
 
@@ -317,30 +491,20 @@ impl Parser<'_, '_, '_> {
                     {
                         match self.given_up_names.get(&target) {
                             Some(_) if !value_instance && unordered => listed_given_up = true,
-                            Some(&part) if !value_instance => given_up = Some(part),
-                            _ => missing = Some((target, value_instance)),
+                            Some(&part) => given_up = Some(part),
+                            None => missing = Some((target, value_instance)),
                         }
                     }
                     Ok(())
                 },
             )?;
             if let Some((target, value_instance)) = missing {
-                let prefix = if value_instance { '@' } else { '#' };
-                let part = self.give_up_content(
-                    "data_record",
-                    record.span.clone(),
-                    Cause::Unreadable,
-                    format!("instance #{id} omitted: unresolved instance reference {prefix}{target}; exact source retained"),
-                );
-                unresolved.push((id, part));
+                unresolved.push((id, unresolved_reference(target, value_instance)));
             } else if let Some(part) = given_up {
                 pending.push((id, part));
             } else if listed_given_up {
                 listing.insert(id);
             }
-        }
-        for &(id, part) in &unresolved {
-            self.given_up_names.insert(id, part);
         }
         if !(unresolved.is_empty() && pending.is_empty()) {
             self.propagate_omissions(records, unresolved, pending, &mut listing, omitted)?;
@@ -366,22 +530,14 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    /// Removes each record of `given_up`, which is its own given-up
-    /// statement, and each pending record and, transitively, every record
-    /// that needs a removed one, and maps each record removed for a given-up
-    /// statement it needs to that statement. A record that names a removed
-    /// record only as entries of unordered aggregates is added to `listing`
-    /// instead.
     fn propagate_omissions(
         &mut self,
         records: &mut RecordTable,
-        given_up: Vec<(u64, usize)>,
-        pending: Vec<(u64, usize)>,
+        unresolved: Vec<(u64, String)>,
+        mut queue: Vec<(u64, usize)>,
         listing: &mut BTreeSet<u64>,
         omitted: &mut Vec<Range<usize>>,
     ) -> Result<(), ParseError> {
-        // Each edge is indexed once; each removed node unlocks its direct
-        // users.
         let mut reverse = BTreeMap::<u64, Vec<(u64, bool)>>::new();
 
         for (id, record) in records.iter() {
@@ -396,18 +552,18 @@ impl Parser<'_, '_, '_> {
                 },
             )?;
         }
-        let mut queue = given_up
-            .into_iter()
-            .map(|(id, part)| (id, part, true))
-            .chain(pending.into_iter().map(|(id, part)| (id, part, false)))
-            .collect::<Vec<_>>();
+        for (id, why) in unresolved {
+            self.give_up_record(records, id, Cause::Unreadable, why);
+            if let Some(&part) = self.given_up_names.get(&id) {
+                queue.push((id, part));
+            }
+        }
+        let mut queue = VecDeque::from(queue);
         let mut queued = queue.iter().map(|&(id, ..)| id).collect::<BTreeSet<_>>();
-        while let Some((id, part, own)) = queue.pop() {
+        while let Some((id, part)) = queue.pop_front() {
             if let Some(span) = records.remove(id) {
-                if !own {
-                    self.given_up_names.insert(id, part);
-                    self.drop_for_part(part, format!("#{id}"), span, omitted);
-                }
+                self.given_up_names.insert(id, part);
+                self.drop_for_part(part, format!("#{id}"), span, omitted);
             }
             if let Some(users) = reverse.get(&id) {
                 for &(user, unordered) in users {
@@ -416,7 +572,7 @@ impl Parser<'_, '_, '_> {
                         continue;
                     }
                     if queued.insert(user) && records.contains_key(user) {
-                        queue.push((user, part, false));
+                        queue.push_back((user, part));
                     }
                 }
             }
@@ -425,30 +581,21 @@ impl Parser<'_, '_, '_> {
     }
 }
 
-/// Visits each reference in `value` with whether it is a value instance.
 pub(super) fn visit_references(
     value: &Value,
     budget: &DecodeContext<'_>,
     visit: &mut impl FnMut(u64, bool) -> Result<(), ParseError>,
 ) -> Result<(), ParseError> {
-    let _depth = budget.enter_nested("step_reference_visit_depth")?;
-
-    match value {
-        Value::Reference(id) => visit(*id, false)?,
-        Value::ExternalReference(id) => visit(*id, true)?,
-        Value::List(values) => {
-            for value in values {
-                visit_references(value, budget, visit)?;
-            }
+    for reference in super::reference::references_with(value, budget, "step_reference_visit_depth")
+    {
+        match reference? {
+            super::reference::StepRef::Entity(id) => visit(id, false)?,
+            super::reference::StepRef::External(id) => visit(id, true)?,
         }
-        Value::Typed(_, value) => visit_references(value, budget, visit)?,
-        _ => {}
     }
     Ok(())
 }
 
-/// Visits each reference of `record` with whether it is a value instance and
-/// whether it is an entry of an unordered aggregate attribute.
 fn visit_record_references(
     record: &RawRecord,
     budget: &DecodeContext<'_>,
@@ -479,9 +626,6 @@ fn visit_record_references(
     Ok(())
 }
 
-/// Removes each entry of an unordered aggregate attribute of `record` that
-/// refers to a record `removed` maps to a given-up statement, and pushes the
-/// statement and the entry's instance name to `lost`.
 fn drop_unordered_entries(
     record: &mut RawRecord,
     removed: &BTreeMap<u64, usize>,
@@ -513,7 +657,6 @@ fn drop_unordered_entries(
     }
 }
 
-/// The value under any defined-type wrappers.
 fn untyped(mut value: &Value) -> &Value {
     while let Value::Typed(_, inner) = value {
         value = inner;
@@ -521,8 +664,6 @@ fn untyped(mut value: &Value) -> &Value {
     value
 }
 
-/// SET and BAG attributes in the external mapping of a simple instance
-/// whose entries carry no meaning by classification.
 const UNORDERED_SIMPLE: &[(&str, usize)] = &[
     ("ADVANCED_BREP_SHAPE_REPRESENTATION", 1),
     ("CLOSED_SHELL", 1),
@@ -560,8 +701,6 @@ const UNORDERED_SIMPLE: &[(&str, usize)] = &[
     ("TESSELLATED_SOLID", 1),
 ];
 
-/// SET and BAG attributes among the own attributes of a complex partial
-/// whose entries carry no meaning by classification.
 const UNORDERED_PARTIAL: &[(&str, usize)] = &[
     ("CONNECTED_FACE_SET", 0),
     ("DERIVED_UNIT", 0),
@@ -599,112 +738,6 @@ fn unordered_attribute(entity: &str, index: usize, simple: bool) -> bool {
     table
         .binary_search_by(|&(name, _)| name.cmp(entity))
         .is_ok_and(|at| table[at].1 == index)
-}
-
-/// A semicolon outside a literal or comment bounds a defective statement.
-/// An unterminated literal or comment supplies no continuation boundary.
-fn statement_end(input: &[u8], start: usize, draft: bool) -> Result<usize, ParseError> {
-    let mut at = start;
-    while let Some(&byte) = input.get(at) {
-        if at > start && matches!(byte, b'#' | b'@') {
-            let mut next = at + 1;
-            let mut digits = false;
-            while let Some(&byte) = input.get(next) {
-                if !byte.is_ascii_digit() && !byte.is_ascii_control() {
-                    break;
-                }
-                digits |= byte.is_ascii_digit();
-                next += 1;
-            }
-            while input
-                .get(next)
-                .is_some_and(|byte| byte.is_ascii_control() || *byte == b' ')
-            {
-                next += 1;
-            }
-            if digits && input.get(next) == Some(&b'=') {
-                return Ok(at);
-            }
-        }
-        if at > start
-            && byte.eq_ignore_ascii_case(&b'E')
-            && input[..at]
-                .iter()
-                .rev()
-                .find(|byte| !byte.is_ascii_control())
-                .is_some_and(|byte| {
-                    !byte.is_ascii_alphanumeric() && !matches!(byte, b'_' | b'!' | b'-')
-                })
-        {
-            if let Some(mut end) = crate::lex::match_ignoring_controls(input, at, b"ENDSEC") {
-                while input.get(end).is_some_and(u8::is_ascii_control) {
-                    end += 1;
-                }
-
-                if input
-                    .get(end)
-                    .is_some_and(|byte| matches!(byte, b' ' | b';'))
-                {
-                    return Ok(at);
-                }
-            }
-        }
-        if byte == b';' {
-            return Ok(at + 1);
-        }
-        let close = match input.get(at..at + 2) {
-            Some(b"/*") => Some(b"*/"),
-            Some(b"!*") if draft => Some(b"*!"),
-            _ => None,
-        };
-        if let Some(close) = close {
-            at += 2;
-            while input.get(at..at + 2) != Some(close) {
-                if at >= input.len() {
-                    return Parser::err_at(
-                        start,
-                        "statement recovery cannot establish a boundary: unterminated comment",
-                    );
-                }
-                at += 1;
-            }
-            at += 2;
-            continue;
-        }
-        let delimiter = match byte {
-            b'\'' | b'"' => Some(byte),
-            b'<' => Some(b'>'),
-            _ => None,
-        };
-        if let Some(delimiter) = delimiter {
-            at += 1;
-            loop {
-                let Some(&byte) = input.get(at) else {
-                    return Parser::err_at(
-                        start,
-                        "statement recovery cannot establish a boundary: unterminated literal",
-                    );
-                };
-                if byte == delimiter {
-                    if delimiter == b'\'' {
-                        if let Some(end) =
-                            crate::lex::match_exact_ignoring_controls(input, at, b"''")
-                        {
-                            at = end;
-                            continue;
-                        }
-                    }
-                    at += 1;
-                    break;
-                }
-                at += 1;
-            }
-        } else {
-            at += 1;
-        }
-    }
-    // EOF is a known boundary for an incomplete record without an open literal.
-    Ok(at)
 }
 
 #[cfg(test)]

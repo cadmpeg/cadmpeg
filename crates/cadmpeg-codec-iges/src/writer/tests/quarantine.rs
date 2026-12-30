@@ -9,7 +9,6 @@ use cadmpeg_ir::report::export::WritePath;
 
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
-/// A file whose second Directory Entry pair carries a non-integer Parameter Data pointer.
 fn quarantined_directory_file() -> Vec<u8> {
     let mut bytes = owned_test_file(&[
         OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,1,2,3,0;"),
@@ -40,8 +39,6 @@ fn a_quarantined_record_stub_is_written_as_an_omitted_native_record() {
     let mut written = Vec::new();
     let report = plan.write_to(&mut written).unwrap();
 
-    // The cards of the quarantined record are no native records: its part
-    // keeps their bytes.
     assert!(
         !report
             .losses
@@ -50,7 +47,6 @@ fn a_quarantined_record_stub_is_written_as_an_omitted_native_record() {
         "{:?}",
         report.losses
     );
-    // The decode charged the part, so no write loss names its stub.
     assert!(!report
         .losses
         .iter()

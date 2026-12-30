@@ -18,16 +18,12 @@ use super::sketches::{
     OWNER_COLLECTION,
 };
 use super::{count, Context};
-use crate::records::references::DesignClassTag;
 use crate::writer::generate::presentation::TypeRow;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
-/// The operand role of a profile.
 pub(super) const PROFILE_ROLE: u64 = 0x0000_0041_0000_0000;
-/// The operand role of a revolve axis.
 pub(super) const AXIS_ROLE: u64 = 0x0000_0021_0000_0000;
-/// The kind word of a profile-loop entry that names a sketch curve.
 const CURVE_ENTRY: u32 = 3;
-/// The sense word of the curve-record entry of an exterior loop entry.
 const FORWARD_SENSE: u32 = 1;
 /// The sense word of the curve-record entry of a hole loop entry (f3d.md
 /// §3.1, "Tracked results of a profile with circular holes" and the curve
@@ -37,19 +33,14 @@ const HOLE_SENSE: u32 = u32::MAX;
 /// profile selection's is the next (f3d.md §3.1, "Persistent selection
 /// identities": consecutive).
 pub(super) const FIRST_SELECTION_IDENTITY: u64 = 4;
-/// The key of the first side-face entry.
 const FIRST_SIDE_KEY: u64 = 3;
 
-/// The residual entry of a profile whose region holds an open curve of its
-/// sketch: the loops of its region identity record `regions` omit the curve.
 pub(super) fn open_curve_entry(regions: u32) -> String {
     format!(
         "record {regions} (the profile loops list no piece of a sketch curve that ends inside the profile region, f3d-open-items.md DR-654)"
     )
 }
 
-/// The scope, its record-timestamp table, its item-tail companion and its
-/// tracked-results table.
 #[derive(Clone, Debug)]
 pub(in crate::writer::generate::design) struct ScopeRecords {
     pub(in crate::writer::generate::design) record: u32,
@@ -59,7 +50,6 @@ pub(in crate::writer::generate::design) struct ScopeRecords {
 }
 
 impl ScopeRecords {
-    /// The records from `take`, the scope of type `row`.
     pub(super) fn allocate(
         take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
         row: TypeRow,
@@ -73,8 +63,6 @@ impl ScopeRecords {
     }
 }
 
-/// An operand group, its identity wrapper, its item-tail companion and its
-/// record-timestamp table.
 #[derive(Clone, Debug)]
 pub(in crate::writer::generate::design) struct GroupRecords {
     pub(in crate::writer::generate::design) record: u32,
@@ -84,21 +72,18 @@ pub(in crate::writer::generate::design) struct GroupRecords {
 }
 
 impl GroupRecords {
-    /// The records from `take`.
     pub(super) fn allocate(
         take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
     ) -> Result<Self, CodecError> {
         Ok(Self {
             record: take(types::OPERAND_GROUP)?,
-            wrapper: take(types::PLACEMENT_TRACKING_FLAG)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
             stamps: take(types::RECORD_TIMESTAMPS)?,
+            companion: take(types::ITEM_TAIL_COMPANION)?,
+            wrapper: take(types::PLACEMENT_TRACKING_FLAG)?,
         })
     }
 }
 
-/// The start record, its selection identity, its item-tail companion and
-/// its record-timestamp table.
 #[derive(Clone, Debug)]
 pub(in crate::writer::generate::design) struct StartRecords {
     pub(in crate::writer::generate::design) record: u32,
@@ -108,23 +93,19 @@ pub(in crate::writer::generate::design) struct StartRecords {
 }
 
 impl StartRecords {
-    /// The records from `take`, the start record of type `row`.
     pub(super) fn allocate(
         take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
         row: TypeRow,
     ) -> Result<Self, CodecError> {
         Ok(Self {
             record: take(row)?,
-            identity: take(types::SELECTION_IDENTITY)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
             stamps: take(types::RECORD_TIMESTAMPS)?,
+            companion: take(types::ITEM_TAIL_COMPANION)?,
+            identity: take(types::SELECTION_IDENTITY)?,
         })
     }
 }
 
-/// The profile selection `N`, its record-timestamp table `N + 1`, item-tail
-/// companion `N + 2` and region identity record `N + 3`, and its selection
-/// identity.
 #[derive(Clone, Debug)]
 pub(in crate::writer::generate::design) struct SelectionRecords {
     pub(in crate::writer::generate::design) record: u32,
@@ -135,7 +116,6 @@ pub(in crate::writer::generate::design) struct SelectionRecords {
 }
 
 impl SelectionRecords {
-    /// The records from `take`.
     pub(super) fn allocate(
         take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
     ) -> Result<Self, CodecError> {
@@ -149,8 +129,6 @@ impl SelectionRecords {
     }
 }
 
-/// The side-face entry and curve record of each side face, and the body
-/// entry.
 #[derive(Clone, Debug)]
 pub(super) struct ResultRecords {
     sides: Vec<[u32; 2]>,
@@ -158,7 +136,6 @@ pub(super) struct ResultRecords {
 }
 
 impl ResultRecords {
-    /// The records of `sides` side faces from `take`.
     pub(super) fn allocate(
         take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
         sides: usize,
@@ -172,18 +149,14 @@ impl ResultRecords {
     }
 }
 
-/// Where an item stands in the timeline: its first persistent identity, its
-/// family ordinal, and its state or its rolled-back body.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::writer::generate::design) struct Place {
     pub(in crate::writer::generate::design) identity: u64,
-    /// The item's ordinal among the items of its family, from `1`.
     pub(in crate::writer::generate::design) ordinal: u32,
     pub(in crate::writer::generate::design) standing: Standing,
 }
 
 impl Place {
-    /// The rolled-back body of an item after the timeline marker.
     pub(in crate::writer::generate::design) fn rolled(&self) -> Option<RolledBody> {
         match self.standing {
             Standing::Built(_) => None,
@@ -192,8 +165,6 @@ impl Place {
     }
 }
 
-/// Whether an item stands before the timeline marker with its state, or
-/// after it.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::writer::generate::design) enum Standing {
     Built(ItemState),
@@ -205,7 +176,6 @@ pub(in crate::writer::generate::design) enum Standing {
 /// its item tail.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::writer::generate::design) struct ItemState {
-    /// The position of its result body in [`Context::bodies`].
     pub(in crate::writer::generate::design) body: usize,
     pub(in crate::writer::generate::design) current: u32,
     pub(in crate::writer::generate::design) preceding: u32,
@@ -222,13 +192,10 @@ pub(in crate::writer::generate::design) struct RolledBody {
     pub(in crate::writer::generate::design) node: u32,
 }
 
-/// The GUID of the browser node `node` of a rolled-back body.
 pub(super) fn rolled_node_guid(ctx: &Context<'_>, node: u32) -> String {
     ctx.values.lower_guid(&format!("rolled-body-node-{node}"))
 }
 
-/// A record-index source for an item's records: each call takes the index
-/// after the last from `next` and pushes the record's type row to `rows`.
 pub(super) fn allocator<'r>(
     next: &'r mut u32,
     rows: &'r mut Vec<(u32, TypeRow)>,
@@ -243,7 +210,6 @@ pub(super) fn allocator<'r>(
     }
 }
 
-/// The class tags of the records [`Swept`] writes.
 struct Classes {
     object: DesignClassTag,
     tracking_entry: DesignClassTag,
@@ -281,38 +247,25 @@ impl Classes {
     }
 }
 
-/// Writes the records of a swept item of `ctx` that share their form.
 pub(super) struct Swept<'a> {
     ctx: &'a Context<'a>,
-    /// The feature-family name of the item.
     family: &'a str,
     classes: Classes,
     scope: &'a ScopeRecords,
-    /// The position of the profile's sketch in [`Context::sketches`].
     sketch_index: usize,
     pub(super) sketch: &'a PlannedSketch<'a>,
     pub(super) sketch_records: &'a SketchRecords,
-    /// The browser node of the result body and its GUID.
     pub(super) node: u32,
     node_guid: String,
-    /// The scope's first persistent identity `E`.
     identity: u64,
-    /// The item's ordinal among the items of its family, from `1`.
     ordinal: u32,
-    /// The state of an item before the timeline marker.
     state: Option<ItemState>,
-    /// The timestamp of every record-timestamp table entry.
     pub(super) stamp: u64,
-    /// The asset GUID of the profile selection and its identities.
     pub(super) asset: &'a str,
-    /// The context GUID of the selection identities: the third GUID of the
-    /// component aggregate.
     pub(super) context: String,
 }
 
 impl<'a> Swept<'a> {
-    /// The writer of the `family` item with scope `scope` at `place`, whose
-    /// profile lies on sketch `sketch`.
     pub(super) fn new(
         ctx: &'a Context<'a>,
         family: &'a str,
@@ -364,20 +317,12 @@ impl<'a> Swept<'a> {
         })
     }
 
-    /// The end of the scope frame: the current history state, the family
-    /// name, the 78-byte item tail and the paired record; then the scope's
-    /// record-timestamp table, which lists the start record `start`, and its
-    /// item-tail companion. An item after the timeline marker stores the null
-    /// history-state identities and has no current result.
     pub(super) fn tail(&self, out: &mut DesignRecords, start: u32) -> Result<(), CodecError> {
         let scope = self.scope;
         let ([current, preceding], flag) = match self.state {
             Some(state) => ([state.current, state.preceding], 0),
             None => ([NULL_STATE, NULL_STATE], 1),
         };
-        // The 78-byte item tail: the family ordinal, no label, state bytes
-        // `00 00 00`, the preceding state, the evaluation values, `s0` and
-        // `s1`.
         out.u32(current)
             .lp_utf16(self.family)?
             .u32(self.ordinal)
@@ -412,15 +357,12 @@ impl<'a> Swept<'a> {
         Ok(())
     }
 
-    /// The paired header, eight zero bytes and the owner collection.
     pub(super) fn paired(&self, out: &mut DesignRecords, record: u32) {
         out.header(&self.classes.object, record)
             .zeros(8)
             .reference(OWNER_COLLECTION);
     }
 
-    /// The evaluation epochs and duration, the companion, `01 00 00`, the
-    /// record-timestamp table, a zero byte and the scope.
     pub(super) fn evaluation(&self, out: &mut DesignRecords, companion: u32, stamps: u32) {
         out.u32(EPOCH)
             .f64(DURATION)
@@ -432,8 +374,6 @@ impl<'a> Swept<'a> {
             .reference(self.scope.record);
     }
 
-    /// The operand group of role `role` whose member is `member`, with its
-    /// identity wrapper, item-tail companion and record-timestamp table.
     pub(super) fn group(
         &self,
         out: &mut DesignRecords,
@@ -467,8 +407,6 @@ impl<'a> Swept<'a> {
         )
     }
 
-    /// The start record with its selection identity, item-tail companion and
-    /// record-timestamp table, which lists `inputs`.
     pub(super) fn start(
         &self,
         out: &mut DesignRecords,
@@ -499,8 +437,6 @@ impl<'a> Swept<'a> {
         )
     }
 
-    /// A persistent selection identity: ten zero bytes, its local identity,
-    /// the asset and context GUIDs, `u32 2` and an absent optional slot.
     fn identity(&self, out: &mut DesignRecords, record: u32, local: u64) -> Result<(), CodecError> {
         out.record(&self.classes.identity, record)
             .zeros(10)
@@ -513,7 +449,6 @@ impl<'a> Swept<'a> {
         Ok(())
     }
 
-    /// The profile selection of the loops `profile` with its records.
     pub(super) fn selection(
         &self,
         out: &mut DesignRecords,
@@ -561,7 +496,6 @@ impl<'a> Swept<'a> {
         self.identity(out, records.identity, FIRST_SELECTION_IDENTITY + 1)
     }
 
-    /// A 40-byte profile-loop entry naming sketch curve `curve`.
     fn curve_entry(
         &self,
         out: &mut DesignRecords,
@@ -582,8 +516,6 @@ impl<'a> Swept<'a> {
         curve_identity(self.ctx.sketches, self.sketch_index, curve)
     }
 
-    /// The tracked-results table, a side-face entry and curve record per
-    /// loop entry of `entries`, and the body entry.
     pub(super) fn tracked<'p>(
         &self,
         out: &mut DesignRecords,
@@ -668,11 +600,6 @@ impl<'a> Swept<'a> {
         Ok(())
     }
 
-    /// The curve identities that meet the side curve of entry `position` of
-    /// `profile_loop` at its first and at its second end: for an exterior
-    /// entry the first end is the curve's start point, for a hole entry the
-    /// point where the ring starts its run of the curve. A circle meets
-    /// none.
     fn neighbours(
         &self,
         profile_loop: &ProfileLoop,

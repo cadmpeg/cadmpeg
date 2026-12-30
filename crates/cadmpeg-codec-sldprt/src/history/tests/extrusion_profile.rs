@@ -4,6 +4,7 @@
 use super::{classed_part, decode_source, keyword_part};
 use crate::test_support::name_record;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use cadmpeg_test_support::design::resolved_length;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -161,11 +162,10 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
         let offset = payload.len();
         payload.resize(offset + 104, 0);
         if through_all {
-            payload[offset..offset + 2].copy_from_slice(&[0x0c, 0x8e]);
-            payload[offset + 4] = 1;
-            payload[offset + 18] = 1;
-            payload[offset + 30..offset + 34].copy_from_slice(&[1, 0, 0, 1]);
-            payload[offset + 92] = 1;
+            set_fields(
+                &mut payload[offset..],
+                "0c 8e @4 01 @18 01 @30 01 00 00 01 @92 01",
+            );
         }
         payload
     }
@@ -204,7 +204,6 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
         .find(|feature| feature.name.as_deref() == Some("Boss"))
         .unwrap();
     let native = crate::test_support::native::sldprt_native(ir);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     for (slot, through_all) in [("0", true), ("1", false)] {
         let lane = native
             .feature_input_lanes
@@ -212,12 +211,10 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
             .find(|lane| lane.configuration.as_deref() == Some(slot))
             .unwrap();
         let ends = crate::resolved_features::terminations::extrusion_end_specs(
-            &ctx,
             &native.feature_histories,
             std::slice::from_ref(lane),
-            &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
-        )
-        .unwrap();
+            &crate::design_read::WalkedStartTags::default(),
+        );
         let end = ends
             .get(
                 feature
@@ -406,7 +403,7 @@ fn configuration_local_extrusion_profiles_remain_distinct() {
             PickTarget::Sketch(id) => matches!(&profile.definition.operation, FeatureOperation::Sketch(sketch) if sketch == id),
             _ => false,
         }));
-        let report = cadmpeg_ir::validate_neutral(ir).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(ir).unwrap();
         assert!(report.findings.is_empty(), "{:?}", report.findings);
         let read: cadmpeg_ir::CadIr = serde_json::from_str(&json::to_string(ir).unwrap()).unwrap();
         assert_eq!(read.design.configurations, ir.design.configurations);
@@ -447,11 +444,7 @@ fn decode_binds_profile_to_inline_extrusion_with_ambiguous_class_token() {
     for unit in "Cut".encode_utf16() {
         payload.extend_from_slice(&unit.to_le_bytes());
     }
-    payload.extend_from_slice(&[0; 4]);
-    payload.extend_from_slice(&[0xca, 1, 2, 0x40]);
-    payload.extend_from_slice(&9u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 4]);
-    payload.extend_from_slice(&[0xff, 0xfe, 0xff]);
+    push_fields(&mut payload, "00*4 ca 01 02 40 u32:9 00*4 ff fe ff");
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
@@ -524,64 +517,57 @@ fn explicit_extrusion_end_conditions_are_stated() {
     }
 }
 
-/// The one dimension of a two-sided extrude is the depth of its first side,
-/// whatever its name. A dimension named for the second side is not.
+fn between_limits(
+    extrusion: &str,
+) -> [cadmpeg_ir::design::ops::shared::Limit<cadmpeg_ir::scalar::Length>; 2] {
+    let mut source = sldprt_with_body(&triangle_body());
+    let keywords = format!("<Keywords>{extrusion}</Keywords>");
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        keywords.as_bytes(),
+    ));
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let Some(cadmpeg_ir::design::ops::shared::Span::Between { start, end }) =
+        &extrude(decoded.ir(), "Boss").span
+    else {
+        panic!("span")
+    };
+    [(**start).clone(), (**end).clone()]
+}
+
 #[test]
 fn a_two_sided_extrusion_gives_its_one_depth_to_the_first_side() {
-    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::shared::Limit;
     for (name, first) in [("Travel", true), ("Depth2", false)] {
-        let mut source = sldprt_with_body(&triangle_body());
-        source.extend(make_block(0x42, "swXmlContents/KeyWords", format!(
-            r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" EndCondition="TwoSided"><Dimension Name="{name}">4mm</Dimension></Extrusion></Keywords>"#
-        ).as_bytes()));
-        let decoded = SldprtCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .unwrap();
-        let Some(Span::Between { start, end }) = &extrude(decoded.ir(), "Boss").span else {
-            panic!("span")
-        };
+        let [start, end] = between_limits(&format!(
+            r#"<Extrusion Name="Boss" Type="BossExtrude" EndCondition="TwoSided"><Dimension Name="{name}">4mm</Dimension></Extrusion>"#
+        ));
         let (stated, unread) = if first { (end, start) } else { (start, end) };
-        assert!(matches!(&**stated, Limit::Amount(_)), "{name}: {stated:?}");
-        assert!(matches!(&**unread, Limit::Unread), "{name}: {unread:?}");
+        assert!(matches!(stated, Limit::Amount(_)), "{name}: {stated:?}");
+        assert!(matches!(unread, Limit::Unread), "{name}: {unread:?}");
     }
 }
 
 #[test]
 fn explicit_second_extrusion_end_keeps_the_first() {
-    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::shared::Limit;
     for (attributes, expected_through_all) in [
         ("EndCondition2=\"ThroughAll\"", true),
         ("EndCondition2=\"Blind\"", false),
     ] {
-        let mut source = sldprt_with_body(&triangle_body());
-        source.extend(make_block(0x42, "swXmlContents/KeyWords", format!(
-            r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" {attributes}><Dimension Name="Depth">4mm</Dimension><Dimension Name="Depth2">6mm</Dimension></Extrusion></Keywords>"#
-        ).as_bytes()));
-        let decoded = SldprtCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .unwrap();
-        let Some(Span::Between { start, end }) = &extrude(decoded.ir(), "Boss").span else {
-            panic!("span")
-        };
-        assert!(matches!(&**end, Limit::Amount(_)));
+        let [start, end] = between_limits(&format!(
+            r#"<Extrusion Name="Boss" Type="BossExtrude" {attributes}><Dimension Name="Depth">4mm</Dimension><Dimension Name="Depth2">6mm</Dimension></Extrusion>"#
+        ));
+        assert!(matches!(end, Limit::Amount(_)));
         assert!(if expected_through_all {
-            matches!(&**start, Limit::ThroughAll)
+            matches!(start, Limit::ThroughAll)
         } else {
-            matches!(&**start, Limit::Amount(_))
+            matches!(start, Limit::Amount(_))
         });
     }
-}
-
-#[test]
-fn decode_projects_generic_extrusion_with_explicit_operation() {
-    use cadmpeg_ir::design::options::Boolean;
-
-    let decoded = decode_source(keyword_part(br#"<Keywords><Extrusion Name="Generic" Type="Extrusion" id="10" Operation="NewBody"><Dimension Name="Depth">6mm</Dimension></Extrusion></Keywords>"#));
-    assert_eq!(end_depth(decoded.ir(), "Generic"), 6.0);
-    assert_eq!(
-        extrude(decoded.ir(), "Generic").output.boolean,
-        Some(Boolean::NewBody)
-    );
 }
 
 #[test]
@@ -664,7 +650,7 @@ fn decode_binds_generic_extrusion_to_its_dissectable_sketch_child() {
     assert_profile_feature(decoded.ir(), "Extrude1", "Sketch1");
     assert!(matches!(&extrude(decoded.ir(), "Extrude1").profile.picks,
         Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(pick.target, PickTarget::Native { within: Some(NativeOwner::Feature(_)) }))));
-    let report = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
     assert!(report.findings.is_empty(), "{:?}", report.findings);
     cadmpeg_test_support::roundtrip::verbatim_replay_holds(
         &SldprtCodec,
@@ -840,9 +826,6 @@ fn decode_projects_feature_input_extrusion_operations() {
         );
     }
 
-    // The Keywords type token outranks form code 6, which states no
-    // operation, and form codes 1 and 5, whose subtraction is only their likely
-    // reading.
     for (code, kind, expected) in [
         (
             6,

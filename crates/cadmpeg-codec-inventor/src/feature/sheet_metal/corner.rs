@@ -9,7 +9,9 @@ use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 
-use super::{operands, projection, SheetMetalProperty};
+use super::operands::{self, enumeration};
+use super::projection;
+use crate::feature::edge_selection::historical::EdgeKey;
 use crate::{
     feature::{
         length_reference,
@@ -36,21 +38,7 @@ pub(crate) struct Operands {
     pub(crate) secondary_form: (i16, u16),
     pub(crate) corner_form: (i16, u16),
     pub(crate) raw_value: u32,
-    pub(crate) selection_sources: Vec<u32>,
-}
-
-fn boolean(property: &PmDcFeatureProperty) -> Option<bool> {
-    match property.kind {
-        PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
-        _ => None,
-    }
-}
-
-fn enumeration(property: &PmDcFeatureProperty) -> Option<(i16, u16)> {
-    match operands::sheet(property)? {
-        SheetMetalProperty::Enumeration { type_value, value } => Some((*type_value, *value)),
-        _ => None,
-    }
+    pub(crate) selection_sources: Vec<EdgeKey>,
 }
 
 pub(crate) fn read<'a>(
@@ -61,81 +49,71 @@ pub(crate) fn read<'a>(
 ) -> Option<Operands> {
     let slots = source.properties.references();
     let plate_slots = plate.properties.references();
-    if !matches!(slots.len(), 6 | 7)
-        || plate_slots.len() < 13
-        || source.identity.segment_token != plate.identity.segment_token
-        || slots[5].index() != 0
-        || (slots.len() == 7 && slots[1].index() != 0)
-        || (slots.len() == 6
-            && (!operands::same(slots[1], plate_slots[6])
-                || !matches!(
-                    property(slots[1])?.kind,
-                    PmDcFeaturePropertyKind::SurfaceBody { .. }
-                )))
-        || ![(0, 9), (3, 12), (4, 0)]
-            .into_iter()
-            .all(|(a, b)| operands::same(slots[a], plate_slots[b]))
-        || (slots.len() == 7
-            && !matches!(
-                property(slots[6])?.kind,
-                PmDcFeaturePropertyKind::References {
-                    family: PmDcFeatureReferenceFamily::ObjectCollection,
-                    ..
-                }
-            ))
-        || !matches!(
-            property(slots[2])?.kind,
-            PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::FeatureDimensions,
-                ..
-            }
-        )
-        || !matches!(
-            property(slots[4])?.kind,
-            PmDcFeaturePropertyKind::ProfileSelection { .. }
-        )
-    {
+    let slots_valid = match slots.len() {
+        7 => {
+            operands::corner_shares_plate(plate, source, &property)
+                && matches!(
+                    property(slots[4]).map(|p| &p.kind),
+                    Some(PmDcFeaturePropertyKind::ProfileSelection { .. })
+                )
+                && matches!(
+                    property(slots[6]).map(|p| &p.kind),
+                    Some(PmDcFeaturePropertyKind::References {
+                        family: PmDcFeatureReferenceFamily::ObjectCollection,
+                        ..
+                    })
+                )
+        }
+        6 => {
+            plate_slots.len() >= 13
+                && source.identity.segment_token == plate.identity.segment_token
+                && slots[5].index() == 0
+                && operands::same(slots[1], plate_slots[6])
+                && matches!(
+                    property(slots[1]).map(|p| &p.kind),
+                    Some(PmDcFeaturePropertyKind::SurfaceBody { .. })
+                )
+                && [(0, 9), (3, 12), (4, 0)]
+                    .into_iter()
+                    .all(|(a, b)| operands::same(slots[a], plate_slots[b]))
+                && matches!(
+                    property(slots[2]).map(|p| &p.kind),
+                    Some(PmDcFeaturePropertyKind::References {
+                        family: PmDcFeatureReferenceFamily::FeatureDimensions,
+                        ..
+                    })
+                )
+                && matches!(
+                    property(slots[4]).map(|p| &p.kind),
+                    Some(PmDcFeaturePropertyKind::ProfileSelection { .. })
+                )
+        }
+        _ => false,
+    };
+    if !slots_valid {
         return None;
     }
-    let SheetMetalProperty::Corner {
-        control,
-        gap,
-        size,
-        relief_form,
-        corner_form,
-        secondary_form,
-        jacobi_radius,
-        value,
-        option,
-    } = operands::sheet(property(slots[0])?)?
-    else {
-        return None;
-    };
-    let relief_form = enumeration(property(*relief_form)?)?;
-    let secondary_form = enumeration(property(*secondary_form)?)?;
-    let corner_form = enumeration(property(*corner_form)?)?;
-    if !matches!(relief_form.0, 304 | 501)
-        || !matches!(secondary_form.0, 304 | 501)
-        || corner_form.0 != 8
+    let c = operands::corner_control(property(slots[0])?, &property, &length)?;
+    if !matches!(c.relief_form.0, 304 | 501)
+        || !matches!(c.secondary_form.0, 304 | 501)
+        || c.corner_form.0 != 8
     {
         return None;
     }
     Some(Operands {
-        gap: length(*gap)?,
-        size: length(*size)?,
-        jacobi_radius: length(*jacobi_radius)?,
-        control: boolean(property(*control)?)?,
-        option: boolean(property(*option)?)?,
-        relief_form,
-        secondary_form,
-        corner_form,
-        raw_value: *value,
+        gap: c.gap,
+        size: c.size,
+        jacobi_radius: c.jacobi_radius,
+        control: c.control,
+        option: c.option,
+        relief_form: c.relief_form,
+        secondary_form: c.secondary_form,
+        corner_form: c.corner_form,
+        raw_value: c.raw_value,
         selection_sources: operands::selection_sources(plate, property)?,
     })
 }
 
-/// Whether the unchanged reading of the corner, control, relief, and secondary
-/// forms is the most likely one, not a proven one.
 fn assumed_treatment(values: &Operands) -> bool {
     !(values.corner_form == (8, 3)
         && matches!(
@@ -155,14 +133,9 @@ fn unchanged(
         && values.option
         && values.raw_value == 0
         && matches!(values.corner_form, (8, 3 | 5))
-        && inventory.generated_sources_complete
-        && inventory
-            .generated_sources
-            .as_ref()
-            .is_some_and(|names| !names.contains_key(&source))
+        && super::joint::generated_nothing(source, inventory)
 }
 
-/// The loss of an unchanged corner that has an assumed treatment form.
 fn assumed_treatment_loss(values: &Operands, node: &Node) -> Option<LossNote> {
     assumed_treatment(values).then(|| {
         InventorLossCode::FeatureCornerTreatmentAssumed.note(format!(
@@ -179,7 +152,6 @@ fn assumed_treatment_loss(values: &Operands, node: &Node) -> Option<LossNote> {
     })
 }
 
-/// The loss of an unchanged corner that selects more than one attachment edge.
 fn unchanged_edges_loss(values: &Operands, node: &Node) -> Option<LossNote> {
     let count = values.selection_sources.len();
     (count > 1).then(|| {
@@ -208,11 +180,8 @@ fn result_shared(source: &PmDcFeature, plate: &PmDcFeature) -> bool {
         .is_some_and(|plate_result| operands::same(pair.0, *plate_result))
 }
 
-/// The property count of a separate Corner Seam.
 const SEAM_SLOTS: usize = 20;
 
-/// The seam form and relief of a separate Corner Seam, or why the record has
-/// no seam reading.
 fn seam_read(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Result<SeamRead, &'static str> {
     let token = source.identity.segment_token.as_str();
     let slots = source.properties.references();
@@ -261,8 +230,6 @@ fn seam_read(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Result<SeamRe
     })
 }
 
-/// Whether `edges` names two edges of features that precede the seam in the
-/// history.
 fn seam_edges(
     edges: &EdgeRead,
     seam: u64,
@@ -284,7 +251,6 @@ fn seam_edges(
     Ok(())
 }
 
-/// Project unchanged corners and retain effectful corner controls.
 pub(in crate::feature) fn project(
     projected: &mut [HistoryItem<'_>],
     operations: &mut Operations,
@@ -298,13 +264,14 @@ pub(in crate::feature) fn project(
 ) -> Result<usize, CodecError> {
     let mut added = 0;
     let sketches: HashSet<_> = index.sketches.keys().copied().collect();
+    let features = crate::record_identity::record_index(&inventory.features);
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let owners: BTreeMap<_, _> =
         unique_index(inventory.sheet_metal_flanges.iter().filter_map(|flange| {
             let token = flange.identity.segment_token.as_str();
-            let members =
-                projection::members(flange, &inventory.features, &inventory.labels, |ordinal| {
-                    sketches.contains(&(token, ordinal))
-                })?;
+            let members = projection::members(flange, &features, &labels, |ordinal| {
+                sketches.contains(&(token, ordinal))
+            })?;
             Some(((token, members.corner), (flange, members)))
         }))
         .into_iter()
@@ -313,12 +280,7 @@ pub(in crate::feature) fn project(
         let Some((flange, members)) = owner else {
             continue;
         };
-        let source = |record| {
-            inventory.features.iter().find(|source| {
-                source.identity.segment_token.as_str() == token
-                    && source.identity.record_ordinal == record
-            })
-        };
+        let source = |record| features.get(&(token, record)).copied().flatten();
         let Some(((source, plate), bend_record)) = source(corner)
             .zip(source(members.plate))
             .zip(source(members.bend))
@@ -333,7 +295,7 @@ pub(in crate::feature) fn project(
         ) else {
             continue;
         };
-        let plate_id = crate::feature::history_feature_id(&plate.identity)?;
+        let plate_id = crate::record_identity::history_feature_id(&plate.identity)?;
         let result_shared = result_shared(source, plate);
         let plate_active = projected
             .iter()
@@ -377,7 +339,7 @@ pub(in crate::feature) fn project(
                 values
                     .selection_sources
                     .iter()
-                    .map(u32::to_string)
+                    .map(|key| key.source.to_string())
                     .collect::<Vec<_>>()
                     .join(","),
             ),
@@ -463,12 +425,6 @@ pub(in crate::feature) fn project(
                 losses.extend(assumed_treatment_loss(&values, &item.node));
                 losses.extend(unchanged_edges_loss(&values, &item.node));
             }
-        }
-        if !item.neutral {
-            losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
-                "Feature {} has unstated native operation parameters.",
-                item.node.id
-            )));
         }
     }
     let ordinals: BTreeMap<_, _> = projected
@@ -566,28 +522,20 @@ pub(in crate::feature) fn project(
     Ok(added)
 }
 
-/// Preserve a source spelling, including an empty value, on the design feature.
 fn option(
     options: &mut cadmpeg_ir::design::options::NativeOptions,
     name: &str,
     value: String,
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::design::names::CodecName;
-    use cadmpeg_ir::design::options::{BlankText, NativeOption};
+    use cadmpeg_ir::design::options::NativeOption;
     let key = CodecName::new(&cadmpeg_core::codec_id!("inventor"), name)
         .ok_or_else(|| CodecError::malformed("Inventor corner option name is invalid"))?;
-    let option = match cadmpeg_core::text::NonBlankString::new(value.clone()) {
-        Some(value) => NativeOption::Text(Dimension::Literal(value)),
-        None => NativeOption::Blank(
-            BlankText::new(value)
-                .ok_or_else(|| CodecError::malformed("Inventor corner option text is invalid"))?,
-        ),
-    };
-    options.insert(key, option);
+    options.insert(key, NativeOption::text(value));
     Ok(())
 }
 
-fn attachment_count(attachment: &EdgeRead) -> Option<usize> {
+pub(super) fn attachment_count(attachment: &EdgeRead) -> Option<usize> {
     match attachment {
         EdgeRead::Generated { edges, .. } => Some(edges.len()),
         EdgeRead::Historical { edges, .. } => Some(edges.len()),

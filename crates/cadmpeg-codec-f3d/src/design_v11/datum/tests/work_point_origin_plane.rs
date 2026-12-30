@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn a_work_point_names_an_origin_plane_only_when_coincident() {
-    use crate::records::feature::work_geometry::{
+    use cadmpeg_f3d_native::records::feature::work_geometry::{
         DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
         DesignWorkPointOriginPlaneSelection, DesignWorkPointOriginPlaneSelectionDraft,
         DesignWorkPointRule, DesignWorkPointRuleForm,
@@ -14,27 +14,29 @@ fn a_work_point_names_an_origin_plane_only_when_coincident() {
         let selection = DesignWorkPointOriginPlaneSelection::try_new(
             record_index,
             DesignWorkPointOriginPlaneSelectionDraft {
-                class_tag: crate::records::references::DesignClassTag::try_from("296".to_owned())
-                    .unwrap(),
-                asset_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-                    .to_owned()
-                    .try_into()
-                    .unwrap(),
-                asset_id_offset: 10,
-                context_id: "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"
-                    .to_owned()
-                    .try_into()
-                    .unwrap(),
-                context_id_offset: 50,
-                serialization_form:
-                    crate::records::topology::entity_selection::SelectionSerializationForm::Zero,
-                identity_record_index: record_index + 3,
-                identity_record_offset: 100,
+                header: cadmpeg_f3d_native::records::feature::work_geometry::WorkPointSelectionHeaderDraft {
+                    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("296".to_owned())
+                        .unwrap(),
+                    asset_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+                        .to_owned()
+                        .try_into()
+                        .unwrap(),
+                    asset_id_offset: 10,
+                    context_id: "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"
+                        .to_owned()
+                        .try_into()
+                        .unwrap(),
+                    context_id_offset: 50,
+                    serialization_form:
+                        cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm::Zero,
+                    identity_record_index: record_index + 3,
+                    identity_record_offset: 100,
+                    next_record_index: record_index + 4,
+                    next_byte_offset: 129,
+                },
                 primary_identity,
                 primary_identity_offset: 121,
                 plane,
-                next_record_index: record_index + 4,
-                next_byte_offset: 129,
             },
         )
         .unwrap();
@@ -94,7 +96,6 @@ fn a_work_point_names_an_origin_plane_only_when_coincident() {
         picks.as_slice()[0].target.clone()
     };
 
-    // Origin run starting at 39 => axes 39, 40, 41; planes 42 (XY), 43 (XZ), 44 (YZ).
     assert_eq!(
         check([0.0, 0.0, 0.0], 1, 43),
         PickTarget::Principal {
@@ -102,12 +103,10 @@ fn a_work_point_names_an_origin_plane_only_when_coincident() {
             container: None,
         }
     );
-    // Misaligned point (y = 50 mm != 0) must stay native.
     assert_eq!(
         check([0.0, 5.0, 0.0], 1, 43),
         PickTarget::Native { within: None }
     );
-    // Mismatched plane ordinal (says XY=0 for identity 43 which is XZ=1) must stay native.
     assert_eq!(
         check([0.0, 0.0, 0.0], 0, 43),
         PickTarget::Native { within: None }

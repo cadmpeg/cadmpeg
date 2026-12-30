@@ -17,17 +17,14 @@ use crate::geometry::SolvedSurfaceGeometry;
 use crate::math::portable::Portable;
 use crate::math::Point2;
 
-/// Narrowest patch restriction, as a fraction of the patch width.
 const MINIMUM_RESTRICTION: f64 = 1.0 / 1024.0;
 
-/// Largest first and second derivative magnitudes of each pcurve coordinate.
 #[derive(Clone, Copy)]
 struct PcurveDerivatives {
     first: [f64; 2],
     second: [f64; 2],
 }
 
-/// Largest partial derivative magnitudes of a surface over a parameter box.
 #[derive(Clone, Copy, Default)]
 struct SurfacePartials {
     u: f64,
@@ -35,13 +32,11 @@ struct SurfacePartials {
     uu: f64,
     uv: f64,
     vv: f64,
-    /// Whether the first partials cannot jump inside the box.
     smooth: bool,
 }
 
 enum PcurveSource<'a> {
     Line([f64; 2]),
-    /// `center + a x cos(t) + b y sin(t)`, stored as the scaled axes.
     Conic([Point2; 2]),
     Parabola {
         x: Point2,
@@ -63,17 +58,13 @@ enum SurfaceSource<'a> {
     },
 }
 
-/// Chord bounds for one pcurve on one surface.
-pub(crate) struct CompositionBound<'a> {
+pub struct CompositionBound<'a> {
     pcurve: PcurveSource<'a>,
     surface: SurfaceSource<'a>,
 }
 
 impl<'a> CompositionBound<'a> {
-    /// `None` when no bound exists for this pcurve form on this surface.
-    ///
-    /// A NURBS `range` must lie in the knot domain.
-    pub(crate) fn new(
+    pub fn new(
         geometry: &'a PcurveGeometry,
         surface: &'a SolvedSurfaceGeometry,
         range: [f64; 2],
@@ -125,8 +116,7 @@ impl<'a> CompositionBound<'a> {
         Some(Self { pcurve, surface })
     }
 
-    /// Pcurve parameters strictly inside `range` where a span must end.
-    pub(crate) fn breakpoints(&self, range: [f64; 2]) -> Vec<f64> {
+    pub fn breakpoints(&self, range: [f64; 2]) -> Vec<f64> {
         let PcurveSource::Nurbs { spans, .. } = &self.pcurve else {
             return Vec::new();
         };
@@ -138,15 +128,7 @@ impl<'a> CompositionBound<'a> {
             .collect()
     }
 
-    /// Bound the distance between the composition and its chord over `span`,
-    /// which holds no breakpoint. `middle` is the pcurve point at the span
-    /// midpoint.
-    pub(crate) fn chord_bound(
-        &self,
-        span: [f64; 2],
-        middle: Point2,
-        budget: &WorkBudget,
-    ) -> Option<f64> {
+    pub fn chord_bound(&self, span: [f64; 2], middle: Point2, budget: &WorkBudget) -> Option<f64> {
         if !budget.charge() {
             return None;
         }
@@ -158,7 +140,6 @@ impl<'a> CompositionBound<'a> {
         let pcurve = self.pcurve_derivatives([low, high])?;
         let [u1, v1] = pcurve.first;
         let [u2, v2] = pcurve.second;
-        // The mean value theorem keeps the span inside this box.
         let half = width * 0.5;
         let parameter_box = [
             [middle.u - u1 * half, middle.u + u1 * half],
@@ -199,7 +180,6 @@ impl<'a> CompositionBound<'a> {
                 }
             }
             PcurveSource::Hyperbola([x, y]) => {
-                // `exp` bounds both `cosh` and `|sinh|`.
                 let growth = reach.portable_exp();
                 let amplitude = [
                     (x.u.abs() + y.u.abs()) * growth,
@@ -290,7 +270,6 @@ fn nurbs_derivatives(
     Some(derivatives)
 }
 
-/// Largest numerator coordinate and weight magnitudes of one control net.
 #[derive(Clone, Copy, Default)]
 struct Magnitude {
     numerator: [f64; 3],
@@ -314,12 +293,9 @@ fn difference(last: [f64; 4], first: [f64; 4]) -> [f64; 4] {
     std::array::from_fn(|axis| last[axis] - first[axis])
 }
 
-/// A Bezier net in homogeneous form, translated so that its first pole is the
-/// origin. Rows run along the first parameter.
 struct HomogeneousNet {
     controls: Vec<[f64; 4]>,
     degrees: [usize; 2],
-    /// Smallest weight.
     weight: f64,
 }
 
@@ -347,8 +323,6 @@ impl HomogeneousNet {
         self.controls[u * (self.degrees[1] + 1) + v]
     }
 
-    /// Hull magnitudes of the translated value and of the first and second
-    /// derivatives along the first parameter, over a restriction of `widths`.
     fn magnitudes(&self, widths: [f64; 2]) -> Option<[Magnitude; 3]> {
         let [m, n] = self.degrees;
         let degree = f64_from_index(m)?;
@@ -380,7 +354,6 @@ impl HomogeneousNet {
         Some([value, first, second])
     }
 
-    /// The same net with the two parameters exchanged.
     fn transposed(&self) -> Self {
         let [m, n] = self.degrees;
         Self {
@@ -393,7 +366,6 @@ impl HomogeneousNet {
         }
     }
 
-    /// Hull magnitudes of the mixed derivative.
     fn mixed(&self, widths: [f64; 2]) -> Option<Magnitude> {
         let [m, n] = self.degrees;
         let scale = f64_from_index(m)? * f64_from_index(n)? / (widths[0] * widths[1]);
@@ -412,7 +384,6 @@ impl HomogeneousNet {
         Some(mixed)
     }
 
-    /// Quotient rule bounds for the projected net.
     fn partials(&self, widths: [f64; 2]) -> Option<SurfacePartials> {
         let [value, u, uu] = self.magnitudes(widths)?;
         let [_, v, vv] = self.transposed().magnitudes([widths[1], widths[0]])?;
@@ -485,8 +456,6 @@ fn analytic_partials(
     })
 }
 
-/// The part of `range` inside `[lower, upper]`, widened to a usable width, as
-/// patch-local fractions.
 fn local_restriction([low, high]: [f64; 2], [lower, upper]: [f64; 2]) -> Option<[f64; 2]> {
     if high < lower || low > upper {
         return None;
@@ -501,7 +470,6 @@ fn local_restriction([low, high]: [f64; 2], [lower, upper]: [f64; 2]) -> Option<
     Some([start, end])
 }
 
-/// Whether the first partials can jump at a knot strictly inside `range`.
 fn creased(knots: &[f64], degree: usize, [low, high]: [f64; 2]) -> bool {
     let (Some(&start), Some(&end)) = (knots.get(degree), knots.iter().rev().nth(degree)) else {
         return true;
@@ -536,7 +504,6 @@ fn nurbs_partials(
         .zip([surface.u_periodic(), surface.v_periodic()])
     {
         if periodic && (range[0] < lower || range[1] > upper) {
-            // A wrapped span can reach any part of the period.
             *range = [lower, upper];
             across_seam = true;
         } else {
@@ -551,7 +518,6 @@ fn nurbs_partials(
         ..SurfacePartials::default()
     };
     let mut covered = false;
-    // Even disjoint patches debit the shared work budget in grid order.
     for patch in patches {
         if !budget.charge() {
             return None;

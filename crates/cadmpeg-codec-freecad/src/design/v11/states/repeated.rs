@@ -4,21 +4,19 @@
 //! can leave out pcurves, write a zero with the other sign, and hold one curve
 //! record for each edge where the `Tip`'s shape shares one.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::decode::unique_entries;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use serde::Serialize;
 
 use super::key::Key;
-use super::{shown, shown_curve, IdMap, Shown};
+use super::IdMap;
 
-/// The geometry of one face or edge, as bytes.
 type Signature = Vec<u8>;
 
-/// Add to `map`, from ids of `tip` to ids of `own`, each face and edge that
-/// `map` has no image for and whose geometry one face or edge of each shape
-/// has.
 pub(super) fn pair(tip: &Topology, own: &Topology, map: &mut IdMap) -> Result<(), CodecError> {
     let unpaired = tip
         .faces
@@ -48,21 +46,14 @@ pub(super) fn pair(tip: &Topology, own: &Topology, map: &mut IdMap) -> Result<()
     Ok(())
 }
 
-/// The id of each signature that one record has.
 fn unique<'a>(records: &'a [(&'a str, Signature)]) -> HashMap<&'a [u8], &'a str> {
-    let mut ids = HashMap::<&[u8], Option<&str>>::new();
-    for (id, signature) in records {
-        ids.entry(signature.as_slice())
-            .and_modify(|one| *one = None)
-            .or_insert(Some(id));
-    }
-    ids.into_iter()
-        .filter_map(|(signature, id)| Some((signature, id?)))
-        .collect()
+    unique_entries(
+        records
+            .iter()
+            .map(|(id, signature)| (signature.as_slice(), *id)),
+    )
 }
 
-/// The wire value of `value` without its fields `skip`, with a zero of either
-/// sign as one value.
 fn bytes(value: &impl Serialize, skip: &[&str]) -> Result<Signature, CodecError> {
     let unmapped = IdMap::default();
     let mut key = Key::new(&unmapped, None).equating_zeros();
@@ -70,7 +61,6 @@ fn bytes(value: &impl Serialize, skip: &[&str]) -> Result<Signature, CodecError>
     Ok(key.finish().0)
 }
 
-/// `parts`, each with its length, in an order that does not depend on theirs.
 fn joined(mut parts: Vec<&[u8]>) -> Signature {
     parts.sort_unstable();
     let mut out = Vec::new();
@@ -81,9 +71,6 @@ fn joined(mut parts: Vec<&[u8]>) -> Signature {
     out
 }
 
-/// The signatures of the faces and of the edges of `records`. An edge is its
-/// curve, its range, and the points at its ends; a face is its surface, its
-/// sense, and its edges.
 fn signatures(records: &Topology) -> Result<[Vec<(&str, Signature)>; 2], CodecError> {
     let mut points = HashMap::new();
     for point in &records.points {
@@ -96,7 +83,7 @@ fn signatures(records: &Topology) -> Result<[Vec<(&str, Signature)>; 2], CodecEr
         .collect::<HashMap<_, _>>();
     let mut curves = HashMap::new();
     for curve in &records.curves {
-        let signature = bytes(&Shown(shown_curve(&curve.geometry)), &[])?;
+        let signature = bytes(&curve.geometry.solved(), &[])?;
         curves.insert(curve.id.as_str(), signature);
     }
     let mut edges = Vec::with_capacity(records.edges.len());
@@ -123,22 +110,20 @@ fn signatures(records: &Topology) -> Result<[Vec<(&str, Signature)>; 2], CodecEr
         .iter()
         .map(|(id, signature)| (*id, signature.as_slice()))
         .collect::<HashMap<_, _>>();
-    let loops = records
-        .loops
-        .iter()
-        .map(|face_loop| (face_loop.id.as_str(), face_loop.face.as_str()))
-        .collect::<HashMap<_, _>>();
+    let topology_records = TopologyRecords::new(records);
     let mut bounds = HashMap::<&str, Vec<&[u8]>>::new();
     for coedge in &records.coedges {
-        let face = loops.get(coedge.owner_loop.as_str());
+        let face = topology_records
+            .loops(coedge.owner_loop.as_str())
+            .map(|face_loop| face_loop.face.as_str());
         let edge = by_id.get(coedge.edge.as_str());
-        if let (Some(&face), Some(&edge)) = (face, edge) {
+        if let (Some(face), Some(&edge)) = (face, edge) {
             bounds.entry(face).or_default().push(edge);
         }
     }
     let mut surfaces = HashMap::new();
     for surface in &records.surfaces {
-        let signature = bytes(&Shown(shown(&surface.geometry)), &[])?;
+        let signature = bytes(&surface.geometry.solved(), &[])?;
         surfaces.insert(surface.id.as_str(), signature);
     }
     let mut faces = Vec::with_capacity(records.faces.len());

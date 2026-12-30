@@ -10,34 +10,20 @@ use cadmpeg_core::decode::View;
 
 use crate::layout::{bend_arc, bend_group_marker, bend_line, bend_proxy};
 
-/// Proxy offsets of the two groups.
 const GROUP_STARTS: [usize; 2] = [bend_proxy::FIRST_GROUP, bend_proxy::SECOND_GROUP];
-/// Edge records of a layer-face group.
 const GROUP_EDGES: usize = 4;
-/// Two radii or two lengths of one group agree within this distance, in metres.
 const EPS_SAME_LENGTH: f64 = 1e-9;
-/// Two bend angles agree within this distance, in radians.
 const EPS_SAME_ANGLE: f64 = 1e-9;
 
-/// The bend a bends proxy selects, in metres.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct BendFaces {
-    /// The length of the straight edges of both layer faces.
     pub(super) width: f64,
-    /// The smaller radius of the two layer faces.
     pub(super) inside_radius: f64,
-    /// The larger radius of the two layer faces.
     pub(super) outside_radius: f64,
-    /// The bend angle: the end angle of each arc minus its start angle, in
-    /// radians.
     pub(super) angle: f64,
-    /// The number of the bend in the model state before the feature.
     pub(super) number: u32,
 }
 
-/// The arc radius, the straight-edge length and the arc span of a layer-face
-/// group that starts at `at`. `None` where the group does not hold the edges of a
-/// cylindrical layer face.
 fn layer_face(bytes: &[u8], at: usize) -> Option<(f64, f64, f64)> {
     if View::u32_le_at(bytes, at)? != bend_group_marker::OPENING_VALUE
         || usize::try_from(View::u32_le_at(
@@ -90,10 +76,6 @@ fn layer_face(bytes: &[u8], at: usize) -> Option<(f64, f64, f64)> {
     Some((radii[0], lengths[0], spans[0]))
 }
 
-/// The bend a bends proxy of an unfold selects. `None` where the proxy is not
-/// of 1410 bytes, a group does not hold the four edges of a cylindrical layer
-/// face, the two groups state different widths or angles or the same radius, or a
-/// value is not finite and positive, or the bend angle is a full turn or more.
 pub(super) fn bend_faces(bytes: &[u8]) -> Option<BendFaces> {
     if bytes.len() != bend_proxy::LEN {
         return None;

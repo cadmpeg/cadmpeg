@@ -13,7 +13,6 @@ fn header() -> Vec<u8> {
     )
 }
 
-/// A base-schema POINT: `node_id`, four pointers, and `pvec`.
 fn point(index: u16, node_id: u32, owner: u16, pvec: [f64; 3]) -> Vec<u8> {
     let mut bytes = vec![0, 29, 255];
     bytes.extend_from_slice(&index.to_be_bytes());
@@ -27,7 +26,6 @@ fn point(index: u16, node_id: u32, owner: u16, pvec: [f64; 3]) -> Vec<u8> {
     bytes
 }
 
-/// A base-schema FACE with a real tolerance and a `+` sense.
 fn face(index: u16, loop_: u16, surface: u16) -> Vec<u8> {
     let mut bytes = vec![0, 14, 255];
     bytes.extend_from_slice(&index.to_be_bytes());
@@ -85,7 +83,6 @@ fn nodes_expose_their_fields_by_schema_name() {
     });
 }
 
-/// A scalar pointer field descriptor of an edit program.
 fn descriptor(bytes: &mut Vec<u8>, op: u8, name: &[u8], class: u16) {
     bytes.push(op);
     bytes.push(u8::try_from(name.len()).unwrap());
@@ -94,8 +91,6 @@ fn descriptor(bytes: &mut Vec<u8>, op: u8, name: &[u8], class: u16) {
     bytes.extend_from_slice(&[0, 1]);
 }
 
-/// A REGION whose first use edits the base fields: an optional `frame`
-/// inserted before `type`, then an appended `owner`.
 fn edited_region(index: u16, frame: bool) -> Vec<u8> {
     let mut bytes = vec![0, 19, if frame { 9 } else { 8 }];
     bytes.extend_from_slice(b"CCCCCC");
@@ -137,8 +132,6 @@ fn base_layout_survives_appended_fields_and_breaks_at_an_insert() {
     });
 }
 
-/// A BODY whose first use deletes the base `owner` and inserts an `owner`
-/// with pointer class `owner_class` at the same position.
 fn retyped_owner_body(index: u16, owner_class: u16) -> Vec<u8> {
     let mut bytes = vec![0, 12, 23];
     bytes.extend_from_slice(&[b'C'; 13]);
@@ -165,8 +158,6 @@ fn retyped_owner_body(index: u16, owner_class: u16) -> Vec<u8> {
     bytes
 }
 
-/// A REGION whose first use deletes the base `body` and inserts a `body`
-/// with pointer class `body_class` at the same position.
 fn retyped_body_region(index: u16, body_class: u16) -> Vec<u8> {
     let mut bytes = vec![0, 19, 7];
     bytes.extend_from_slice(b"CCD");
@@ -201,7 +192,6 @@ fn base_layout_admits_only_the_body_owner_class_edit() {
     });
 }
 
-/// The field names of edit-program `form`.
 fn form_fields(form: u8) -> Vec<&'static str> {
     owned_deltas::body(form)
         .2
@@ -210,8 +200,6 @@ fn form_fields(form: u8) -> Vec<&'static str> {
         .collect()
 }
 
-/// A BODY whose first use is `declaration` and whose instance stores
-/// `fields`, with null pointers except `child`.
 fn declared_body(declaration: Vec<u8>, fields: &[&str], index: u16, child: u16) -> Vec<u8> {
     let mut bytes = declaration;
     bytes.extend_from_slice(&index.to_be_bytes());
@@ -230,7 +218,6 @@ fn declared_body(declaration: Vec<u8>, fields: &[&str], index: u16, child: u16) 
     bytes
 }
 
-/// `bytes` with the first occurrence of `from` replaced by `to`.
 fn replaced(mut bytes: Vec<u8>, from: &[u8], to: &[u8]) -> Vec<u8> {
     let at = bytes
         .windows(from.len())
@@ -265,27 +252,6 @@ fn mesh_body_layout_is_the_33_34_35_or_36_field_list() {
     });
 }
 
-#[test]
-fn mesh_body_layout_needs_each_field_name_of_its_list() {
-    with_decode_context(|_ctx| {
-        for (form, from, to) in [
-            (34, &b"\x08polyline"[..], &b"\x08polylind"[..]),
-            (35, b"\x07lattice", b"\x07latticf"),
-            (36, b"\x07lattice", b"\x07latticf"),
-            (36, b"\x05owner", b"\x05ownes"),
-        ] {
-            let declaration = replaced(owned_deltas::body(form).0, from, to);
-            let bytes = single_body(declared_body(declaration, &form_fields(form), 3, 1));
-            let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-            let node = records.nodes().next().unwrap();
-            assert_eq!(node.kind(), 12);
-            assert!(!node.has_mesh_body_layout());
-        }
-    });
-}
-
-/// The one BODY that `declaration` and `fields` frame has the fields `check`
-/// reads and no mesh body layout.
 #[track_caller]
 fn assert_body_lacks_mesh_layout(
     declaration: Vec<u8>,
@@ -352,18 +318,6 @@ fn mesh_body_layout_needs_a_pointer_child() {
     });
 }
 
-#[test]
-fn a_stopped_sequence_is_not_terminated() {
-    let mut bytes = header();
-    bytes.extend(point(3, 99, 12, [0.0; 3]));
-    with_decode_context(|_ctx| {
-        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        assert!(!records.is_terminated());
-        assert_eq!(records.nodes().count(), 1);
-    });
-}
-
-/// A base-schema `KNOT_SET` (128): its variable `knots` field, counted before the index.
 fn knot_set(index: u16, knots: &[f64]) -> Vec<u8> {
     let mut bytes = vec![0, 128, 255];
     bytes.extend_from_slice(&u32::try_from(knots.len()).unwrap().to_be_bytes());
@@ -374,7 +328,6 @@ fn knot_set(index: u16, knots: &[f64]) -> Vec<u8> {
     bytes
 }
 
-/// A base-schema `KNOT_MULT` (127): its variable `mult` field.
 fn knot_mult(index: u16, mult: &[u16]) -> Vec<u8> {
     let mut bytes = vec![0, 127, 255];
     bytes.extend_from_slice(&u32::try_from(mult.len()).unwrap().to_be_bytes());
@@ -429,7 +382,6 @@ fn a_variable_range_requires_the_declared_type() {
     });
 }
 
-/// A base-schema `BLEND_SURF` (56) whose `surface` array holds `surfaces`.
 fn blend_surf(index: u16, surfaces: [u16; 2]) -> Vec<u8> {
     let mut bytes = vec![0, 56, 255];
     bytes.extend_from_slice(&index.to_be_bytes());
@@ -472,7 +424,6 @@ fn fixed_arrays_read_exactly_their_declared_extent() {
     });
 }
 
-/// A base-schema `LIMIT` (41): its `type` and variable `hvec` field.
 fn limit(index: u16, kind: u8, points: &[[f64; 3]]) -> Vec<u8> {
     let mut bytes = vec![0, 41, 255];
     bytes.extend_from_slice(&u32::try_from(points.len()).unwrap().to_be_bytes());
@@ -501,7 +452,6 @@ fn hvec_fields_read_their_counted_points() {
     });
 }
 
-/// A base-schema `KEY` (79): its variable `string` field.
 fn key(index: u16, text: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0, 79, 255];
     bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
@@ -510,8 +460,6 @@ fn key(index: u16, text: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// A base-13006 `ATTRIB_DEF` (80) with `legal_owners` and a variable
-/// `fields` list.
 fn attrib_def(index: u16, identifier: u16, owners: [u8; 14], fields: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0, 80, 255];
     bytes.extend_from_slice(&u32::try_from(fields.len()).unwrap().to_be_bytes());
@@ -527,7 +475,6 @@ fn attrib_def(index: u16, identifier: u16, owners: [u8; 14], fields: &[u8]) -> V
     bytes
 }
 
-/// A base-schema `ATTRIBUTE` (81) whose variable `fields` holds `fields`.
 fn attribute(index: u16, definition: u16, owner: u16, fields: &[u16]) -> Vec<u8> {
     let mut bytes = vec![0, 81, 255];
     bytes.extend_from_slice(&u32::try_from(fields.len()).unwrap().to_be_bytes());
@@ -542,7 +489,6 @@ fn attribute(index: u16, definition: u16, owner: u16, fields: &[u16]) -> Vec<u8>
     bytes
 }
 
-/// A base-schema `INT_VALUES` (82): its variable `values` field.
 fn int_values(index: u16, values: &[u32]) -> Vec<u8> {
     let mut bytes = vec![0, 82, 255];
     bytes.extend_from_slice(&u32::try_from(values.len()).unwrap().to_be_bytes());

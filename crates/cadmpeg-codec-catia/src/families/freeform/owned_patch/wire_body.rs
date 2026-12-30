@@ -110,7 +110,7 @@ pub(super) fn decode_body(
                 true,
             )?;
             let curve = decode_edge_curve(bytes, records, curve_map_index, &resolve)?;
-            let [lo, hi] = curve.full_knot_endpoints().endpoints();
+            let [lo, hi] = curve.full_knot_endpoints();
             let p_lo = curve_point(&curve, lo)?;
             let p_hi = curve_point(&curve, hi)?;
             let resolve_vertex = |value, encoding| {
@@ -187,7 +187,7 @@ fn decode_edge_curve(
         return None;
     }
     let curve = space_spline(payload(bytes, curve_frame)?)?.ok()?.nurbs;
-    let [lo, hi] = curve.full_knot_endpoints().endpoints();
+    let [lo, hi] = curve.full_knot_endpoints();
     if !near(lo, limit_lo) || !near(hi, limit_hi) {
         return None;
     }

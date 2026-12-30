@@ -1,2 +1,2 @@
 export/arena.omitted Warning the f3d write does not represent model arena `appearance_bindings`: 1 record(s) omitted
-export/native.records-omitted Warning the F3D write omits 1 native record(s) of `f3d` arena `sketch_curve_identities` of sketch records whose sketch owner the document does not hold (the written record names its owner, and no sketch header holds it): f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#2328
+export/native.records-omitted Warning the F3D write omits 1 native record(s) of `f3d` arena `sketch_curve_identities` of sketch records whose sketch owner the document does not hold (the written record names its owner, and no sketch header holds it): f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#2330

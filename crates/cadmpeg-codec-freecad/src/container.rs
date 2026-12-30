@@ -1,100 +1,53 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded `FCStd` archive scanning and physical byte accounting.
 
+use crate::persistence::unique_section;
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::parallelism::Schedule;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use cadmpeg_container::ArchiveSnapshot;
+use cadmpeg_container::{ArchiveSnapshot, MemberPath, PackageEvidence};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::tree::XmlDocument;
-use cadmpeg_core::decode::{ArenaClass, ByteRange, DecodeArena, DecodeContext, ExpandSpec, View};
+use cadmpeg_core::decode::{ArenaClass, ByteRange, DecodeArena, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
+use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
 
-use crate::gui;
-use crate::native::element_map::ElementMapRecord;
 use crate::native::{
-    ArchiveSpan, ByteCoverageRecord, DocumentFacts, EntryFacts, EntryRecord, LogicalClassification,
-    LogicalSpan, PropertyFamily, PropertyRecord, StringTableRecord,
+    ArchiveSpan, ByteCoverageRecord, ByteSpan, DocumentFacts, EntryFacts, EntryRecord,
+    LogicalClassification, LogicalSpan, PropertyRecord,
 };
 
-const DETECTION_XML_BYTES: usize = 8 * 1024;
-
-/// Inspect the first local entry deeply enough to confirm `FCStd` document markers.
-pub(crate) fn has_document_markers(
-    ctx: &DecodeContext<'_>,
-    prefix: &[u8],
-) -> Result<bool, CodecError> {
-    if prefix.len() < 30 || &prefix[..4] != b"PK\x03\x04" {
-        return Ok(false);
-    }
-    let Some(method) = View::u16_le_at(prefix, 8) else {
-        return Ok(false);
-    };
-    let Some(name_len) = View::u16_le_at(prefix, 26).map(usize::from) else {
-        return Ok(false);
-    };
-    let Some(extra_len) = View::u16_le_at(prefix, 28).map(usize::from) else {
-        return Ok(false);
-    };
-    let Some(name_end) = 30_usize.checked_add(name_len) else {
-        return Ok(false);
-    };
-    let Some(data_start) = name_end.checked_add(extra_len) else {
-        return Ok(false);
-    };
-    if name_end > prefix.len()
-        || data_start > prefix.len()
-        || &prefix[30..name_end] != b"Document.xml"
-    {
-        return Ok(false);
-    }
-    let compressed = &prefix[data_start..];
-    let inflated;
-    let document = match method {
-        0 => compressed,
-        8 => {
-            inflated =
-                ctx.inflate_probe(View::over_retained(compressed), DETECTION_XML_BYTES, false)?;
-            let Some(ref output) = inflated else {
-                return Ok(false);
-            };
-            output.as_slice()
-        }
-        _ => return Ok(false),
-    };
-    Ok(contains(document, b"<Document") && contains(document, b"SchemaVersion"))
+pub(crate) fn is_document_member(name: &str) -> bool {
+    name == "Document.xml"
 }
 
-/// The persistence document admitted from `Document.xml`.
+pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
+    let evidence = PackageEvidence::read(ctx, prefix, is_document_member, |head| {
+        contains(head, b"<Document") && contains(head, b"SchemaVersion")
+    })?;
+    Ok(evidence.confidence())
+}
+
 pub(crate) struct Persistence<'a> {
-    /// Persistence metadata.
     pub(crate) document: DocumentFacts,
-    /// Declared persistence schema version, owned by the source declaration.
     pub(crate) schema_version: String,
-    /// One admitted persistence tree shared by all document readers.
     pub(crate) xml: XmlDocument<'a>,
 }
 
-/// An archive entry that could not be opened. It is given up once the
-/// records that need it are known.
 pub(crate) struct UnreadableEntry<'a> {
-    /// The archive entry name.
     pub(crate) name: String,
     part: Part<'a>,
     error: CodecError,
 }
 
 impl UnreadableEntry<'_> {
-    /// Gives the entry up, naming the records dropped because they need it.
-    /// An encrypted member or one of an unsupported compression method is
-    /// undecoded; a member whose frame or stream breaks the ZIP rules is
-    /// unreadable.
     pub(crate) fn give_up(
         self,
         ctx: &DecodeContext<'_>,
@@ -109,38 +62,24 @@ impl UnreadableEntry<'_> {
                 .collect::<Result<Vec<_>, _>>()?;
             part = part.dropping(records);
         }
-        let cause = match self.error {
-            CodecError::NotImplemented(_) => Cause::Undecoded,
-            _ => Cause::Unreadable,
-        };
-        ctx.give_up_part(part, cause, self.error)
+        ctx.give_up_part(part, Cause::Unreadable, self.error)
     }
 }
 
-/// Fully scanned container used by inspection and decode.
 pub(crate) struct Scan<'a> {
-    /// Recoverable container metadata diagnostics.
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Container summary entries.
     pub(crate) entries: Vec<ContainerEntry>,
-    /// The persistence document, or `None` when `Document.xml` was given up.
     pub(crate) persistence: Option<Persistence<'a>>,
-    /// Exact physical archive partition.
     pub(crate) ledger: Vec<ArchiveSpan>,
-    /// Archive entries that could not be opened, to be given up as parts.
     pub(crate) unreadable: Vec<UnreadableEntry<'a>>,
-    /// Names of the given-up archive entries.
     pub(crate) unreadable_names: BTreeSet<String>,
-    /// Inflated entry views, each retaining its [`SpaceId`](cadmpeg_core::decode::SpaceId).
     pub(crate) data: BTreeMap<String, View<'a>>,
     /// The raw-DEFLATE stream of each inflated entry the archive stores
     /// deflated.
     pub(crate) deflated: HashMap<String, &'a [u8]>,
-    /// Independently owned until the shape and any other readers finish.
     pub(crate) shapes: BTreeMap<String, Vec<u8>>,
 }
 
-/// Scan an archive through the session resource budget.
 pub(crate) fn scan<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
@@ -156,11 +95,12 @@ pub(crate) fn scan<'a>(
             "ZIP has no root Document.xml".into(),
         ));
     }
-    let mut losses = Vec::new();
+    let mut losses: Vec<_> = archive
+        .recovery_note()
+        .map(|note| crate::loss::FreecadLossCode::ContainerDirectoryRecovered.note(note))
+        .into_iter()
+        .collect();
     let mut persistence = None;
-    // Opening the entry is the part; a Part refusal while admitting its tree
-    // gives the part up too. A declaration that does not admit refuses the
-    // file.
     let opened = ctx.run_part(|| {
         let view = archive.open(ctx, "Document.xml")?;
         Ok(admit_persistence(ctx, view))
@@ -193,60 +133,62 @@ pub(crate) fn scan<'a>(
     let mut accept = |file: &cadmpeg_container::EntryRecord,
                       expanded: Option<Vec<u8>>|
      -> Result<(), CodecError> {
-        if is_folder(file) {
+        if file.is_folder() {
             return Ok(());
         }
         let name = file.name.clone();
-        if !crate::native::is_safe_entry_name(&name) {
+        if MemberPath::of(&name) != MemberPath::File {
             return Err(CodecError::malformed(format_args!(
                 "unsafe ZIP entry path {name:?}"
             )));
         }
-        let opened = if let Some(bytes) = expanded {
-            let deflate = file.compression == cadmpeg_container::ZipCompression::Deflate;
-            if deflate {
-                deflated.insert(name.clone(), stored_bytes(root, file)?.window());
-            }
-            let span = ByteRange {
-                start: 0,
-                end: file.uncompressed_size,
-            };
-            if deflate
-                && classify(&name) == ContainerRole::Brep
-                && ctx.wants(cadmpeg_core::decode::Product::StoredStates)
-            {
-                ctx.register_slice(View::over_retained(&bytes), span)?;
-                shapes.insert(name, bytes);
-            } else {
-                let view = ctx.register_slice(
-                    View::over_retained(side.alloc(bytes.into_boxed_slice())),
-                    span,
-                )?;
-                data.insert(name, view);
-            }
-            return Ok(());
+        let deflate = file.compression == cadmpeg_container::ZipCompression::Deflate;
+        // The decode releases the bytes of a shape early, so they stay out of the arena.
+        let releasable = deflate
+            && classify(&name) == ContainerRole::Brep
+            && ctx.wants(cadmpeg_core::decode::Product::StoredStates);
+        let expanded = match expanded {
+            Some(bytes) => Some(Ok(bytes)),
+            None if releasable => Some(ctx.run_part(|| archive.open_owned(ctx, &name))?),
+            None => None,
+        };
+        let opened = if let Some(expanded) = expanded {
+            expanded.map(Member::Owned)
         } else if name == "Document.xml" {
             document
                 .take()
                 .ok_or_else(|| CodecError::malformed("ZIP has two Document.xml entries"))?
+                .map(Member::Held)
         } else {
-            ctx.run_part(|| archive.open(ctx, &name))?
+            ctx.run_part(|| archive.open(ctx, &name))?.map(Member::Held)
         };
         let error = match opened {
-            Ok(view) => {
-                if file.compression == cadmpeg_container::ZipCompression::Deflate {
-                    deflated.insert(name.clone(), stored_bytes(root, file)?.window());
+            Ok(member) => {
+                if deflate {
+                    deflated.insert(name.clone(), file.stored(root)?.window());
                 }
-                data.insert(name, view);
+                let span = ByteRange {
+                    start: 0,
+                    end: file.uncompressed_size,
+                };
+                match member {
+                    Member::Held(view) => {
+                        data.insert(name, view);
+                    }
+                    Member::Owned(bytes) if releasable => {
+                        ctx.register_slice(View::over_retained(&bytes), span)?;
+                        shapes.insert(name, bytes);
+                    }
+                    Member::Owned(bytes) => {
+                        let bytes = side.alloc(bytes.into_boxed_slice());
+                        data.insert(name, ctx.register_slice(View::over_retained(bytes), span)?);
+                    }
+                }
                 return Ok(());
             }
             Err(error) => error,
         };
-        let stored = stored_bytes(root, file)?;
-        // The ledger span of the stored payload names the entry; an empty
-        // payload has no span and belongs to the document, or with no
-        // document, to the span of its name. A decode that does not store
-        // the ledger has only the document.
+        let stored = file.stored(root)?;
         let span_of = |payload: bool| {
             ledger
                 .iter()
@@ -281,7 +223,7 @@ pub(crate) fn scan<'a>(
         unreadable.push(UnreadableEntry { name, part, error });
         Ok(())
     };
-    open_members(ctx, root, &archive, &mut accept)?;
+    open_members(ctx, &archive, &mut accept)?;
     Ok(Scan {
         losses,
         entries: archive.container_entries(classify),
@@ -295,120 +237,69 @@ pub(crate) fn scan<'a>(
     })
 }
 
-/// Whether an archive member is a folder: a safe path with one trailing `/`,
-/// and no content. The scan refuses every other name that ends in `/`.
-fn is_folder(file: &cadmpeg_container::EntryRecord) -> bool {
-    file.uncompressed_size == 0
-        && file
-            .name
-            .strip_suffix('/')
-            .is_some_and(crate::native::is_safe_entry_name)
+/// The bytes of one member: in the arena of the decode, or on their own.
+enum Member<'a> {
+    Held(View<'a>),
+    Owned(Vec<u8>),
 }
 
-/// Admit the aggregate extent before any worker can allocate. A session
-/// with less headroom opens members serially, as does a failed frame, so
-/// the ZIP reader owns the exact refusal and part recovery.
 fn open_members<'a>(
     ctx: &DecodeContext<'a>,
-    root: View<'a>,
     archive: &ArchiveSnapshot<'a>,
     mut accept: impl FnMut(&cadmpeg_container::EntryRecord, Option<Vec<u8>>) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     use cadmpeg_container::ZipCompression;
-    use cadmpeg_core::parallelism::{parallelism, stream, Window};
+    use cadmpeg_core::decode::{wave_ranges, ForkOptions};
+    use cadmpeg_core::parallelism::parallelism;
+
+    const WAVE_ENTRIES: usize = 128;
+    let wave_bytes = cadmpeg_core::decode::u64_from_index(crate::native::WAVE_BYTES);
+
     let files = archive.entries();
-    let start = ctx.checkpoint();
-    let total = files
-        .iter()
-        .filter(|file| {
-            file.name != "Document.xml"
-                && !file.encrypted
-                && matches!(
-                    file.compression,
-                    ZipCompression::Deflate | ZipCompression::Zstd
-                )
-        })
-        .try_fold(0_u64, |total, file| {
-            total.checked_add(file.uncompressed_size)
-        });
-    let arena = DecodeArena::new();
-    let probe = start.resume(&arena);
-    if !total.is_some_and(|size| size != 0 && probe.begin_expand(ExpandSpec::Exact(size)).is_ok()) {
-        return files.iter().try_for_each(|file| accept(file, None));
-    }
-    let workers = parallelism().min(files.len());
-    let mut result = Ok(());
-    stream(
-        files.len(),
-        workers,
-        Window {
-            items: 2 * workers,
-            weight: usize::MAX,
-        },
-        |index| {
-            let file = &files[index];
-            if file.name == "Document.xml"
-                || file.encrypted
-                || !matches!(
-                    file.compression,
-                    ZipCompression::Deflate | ZipCompression::Zstd
-                )
-            {
-                return None;
-            }
-            archive.validate_member(&file.name).ok()?;
-            let source = stored_bytes(root, file).ok()?;
-            let arena = DecodeArena::new();
-            let worker = start.resume(&arena);
-            let spec = ExpandSpec::Exact(file.uncompressed_size);
-            let bytes = match file.compression {
-                ZipCompression::Deflate => {
-                    cadmpeg_container::compression::inflate_deflate_owned(&worker, source, spec)
-                        .ok()?
-                }
-                ZipCompression::Zstd => {
-                    let mut decoder = worker.open_zstd(source).ok()?;
-                    let mut writer = worker.begin_expand(spec).ok()?;
-                    let mut chunk = [0; 16 * 1024];
-                    loop {
-                        let read = decoder.read_chunk(&mut chunk).ok()?;
-                        if read == 0 {
-                            break;
-                        }
-                        writer.write(&chunk[..read]).ok()?;
+    let inflate_parallel = |file: &cadmpeg_container::EntryRecord| {
+        file.name != "Document.xml"
+            && !file.encrypted
+            && matches!(
+                file.compression,
+                ZipCompression::Deflate | ZipCompression::Zstd
+            )
+    };
+    let weight = |file: &cadmpeg_container::EntryRecord| {
+        if inflate_parallel(file) {
+            file.uncompressed_size
+        } else {
+            0
+        }
+    };
+    let workers = parallelism();
+    for wave in wave_ranges(files, WAVE_ENTRIES, wave_bytes, weight) {
+        let wave_files = &files[wave];
+        let mut inflated = ctx
+            .fork_each_with(
+                ForkOptions {
+                    workers,
+                    max_inflight_weight: Some(wave_bytes),
+                },
+                wave_files,
+                weight,
+                |local, file| {
+                    if inflate_parallel(file) {
+                        archive.open_owned(local, &file.name).ok().map(Some)
+                    } else {
+                        Some(None)
                     }
-                    writer.finalize_owned().ok()?
-                }
-                _ => return None,
-            };
-            (crc32fast::hash(&bytes) == file.crc32).then(|| (bytes, worker.take_trace()))
-        },
-        |_| 0,
-        |index, prepared| {
-            let bytes =
-                prepared.and_then(|(bytes, trace)| ctx.accept_trace(&trace).then_some(bytes));
-            result = accept(&files[index], bytes);
-            result.is_ok()
-        },
-    );
-    result
+                },
+            )
+            .into_iter()
+            .map_while(|fork| ctx.commit_fork(&fork).then_some(fork.value))
+            .fuse();
+        for file in wave_files {
+            accept(file, inflated.next().flatten())?;
+        }
+    }
+    Ok(())
 }
 
-/// The stored bytes of archive member `file`.
-fn stored_bytes<'a>(
-    root: View<'a>,
-    file: &cadmpeg_container::EntryRecord,
-) -> Result<View<'a>, CodecError> {
-    let range = file.stored_range()?;
-    usize::try_from(range.start)
-        .ok()
-        .zip(usize::try_from(range.end).ok())
-        .and_then(|(start, end)| root.child(start, end))
-        .ok_or_else(|| CodecError::malformed("ZIP payload escapes archive"))
-}
-
-/// Admits the opened `Document.xml`, returning its view, the persistence
-/// document, and the metadata losses its declaration charges.
 fn admit_persistence<'a>(
     ctx: &DecodeContext<'_>,
     view: View<'a>,
@@ -438,7 +329,6 @@ fn admit_persistence<'a>(
     ))
 }
 
-/// The content classes an entry of `role` can hold.
 fn held_classes(role: ContainerRole) -> &'static [ArenaClass] {
     match role {
         ContainerRole::Directory => &[],
@@ -449,10 +339,6 @@ fn held_classes(role: ContainerRole) -> &'static [ArenaClass] {
     }
 }
 
-/// The entry record of each readable archive entry, in archive order, each
-/// borrowing its inflated bytes. The records are built and their bytes
-/// digested on worker threads; each entry's retained bytes are charged in
-/// archive order before its record is taken.
 pub(crate) fn entry_records<'a>(
     ctx: &DecodeContext<'_>,
     scan: &Scan<'a>,
@@ -464,7 +350,6 @@ pub(crate) fn entry_records<'a>(
         for (index, property) in properties.iter().enumerate() {
             for name in property.side_entries() {
                 let owners = references.entry(name.as_str()).or_default();
-                // Repeated side-entry markers in one property yield one owner.
                 if owners.last() != Some(&index) {
                     owners.push(index);
                 }
@@ -484,7 +369,6 @@ pub(crate) fn entry_records<'a>(
             .or_else(|| scan.data.get(&entry.name).map(|view| view.window()))
         else {
             if scan.unreadable_names.contains(&entry.name) {
-                // Stored source-only bytes have no expanded-byte coverage.
                 continue;
             }
             stop = Some(CodecError::malformed(format_args!(
@@ -495,7 +379,8 @@ pub(crate) fn entry_records<'a>(
         };
         readable.push((entry, bytes));
     }
-    let built = crate::parallel::ordered(&readable, |&(entry, bytes)| {
+    let built = Schedule::default().map(readable.len(), |at| {
+        let (entry, bytes) = readable[at];
         let owners = references
             .get(entry.name.as_str())
             .map_or(&[][..], Vec::as_slice);
@@ -556,7 +441,6 @@ pub(crate) fn source_attributes(
     Ok(attributes)
 }
 
-/// Summarize one scan.
 pub(crate) fn summarize(
     ctx: &DecodeContext<'_>,
     mut scan: Scan<'_>,
@@ -599,14 +483,14 @@ pub(crate) fn summarize(
     let kind = cadmpeg_ir::ContainerKind::Zip;
     let notes = summary_notes(scan);
     Ok(match matched {
-        Some(matched) => ContainerSummary::classified(
+        Some(matched) => ContainerSummary::new(
             cadmpeg_core::dialect::DialectLayers::of(matched),
             kind,
             entries,
             losses,
             notes,
         ),
-        None => ContainerSummary::unclassified(
+        None => ContainerSummary::new(
             cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
             kind,
             entries,
@@ -616,7 +500,6 @@ pub(crate) fn summarize(
     })
 }
 
-/// Notes shared by inspect and decode without reclassifying host identity.
 pub(crate) fn summary_notes(scan: &Scan<'_>) -> Vec<String> {
     let mut notes = Vec::new();
     if let Some(Persistence {
@@ -680,29 +563,9 @@ pub(crate) fn canonical_attribute(
     }
 }
 
-pub(crate) fn unique_section<'a, 'input>(
-    root: roxmltree::Node<'a, 'input>,
-    tag: &str,
-) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
-    let mut sections = root.children().filter(|node| node.has_tag_name(tag));
-    let first = sections.next();
-    if sections.next().is_some() {
-        Err(CodecError::malformed(format_args!(
-            "Document.xml has duplicate {tag} sections"
-        )))
-    } else {
-        Ok(first)
-    }
-}
-
-// This allocation-free lexical pass admits the XML tree and direct object
-// declarations before roxmltree constructs any nodes. Syntax errors remain
-// owned by the complete XML parser.
 pub(crate) fn xml_envelope_counts(bytes: &[u8]) -> Option<(u64, u64)> {
     let mut offset = 0;
     let mut depth = 0_usize;
-    // Include the document node. Count lexical text and markup nodes as an upper
-    // bound because roxmltree can merge adjacent text into one stored node.
     let mut nodes = 1_u64;
     let mut objects = 0_u64;
     let mut envelope = None;
@@ -800,7 +663,6 @@ fn scan_tag_end(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
-/// Parse the persistence tree once, charging its nesting depth.
 pub(crate) fn admit_document<'input>(
     ctx: &DecodeContext<'_>,
     bytes: &'input [u8],
@@ -821,7 +683,6 @@ pub(crate) fn admit_document<'input>(
     Ok(admitted_xml)
 }
 
-/// Read container metadata from the admitted persistence tree.
 pub(crate) fn parse_document(
     xml: &roxmltree::Document<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -891,7 +752,6 @@ pub(crate) fn parse_document(
     Ok((document, schema_version))
 }
 
-/// Canonical metadata controls interpretation when a noncanonical alias conflicts.
 fn metadata_attribute(
     root: roxmltree::Node<'_, '_>,
     canonical: &str,
@@ -911,129 +771,6 @@ fn metadata_attribute(
     value.or_else(|| root.attribute(alias)).map(str::to_owned)
 }
 
-pub(crate) fn logical_ledger(
-    entries: &[impl EntryFacts],
-    properties: &[PropertyRecord],
-    gui: &gui::Graph,
-    shape_entries: &[String],
-    string_tables: &[StringTableRecord],
-    element_maps: &[ElementMapRecord],
-) -> Result<Vec<LogicalSpan>, CodecError> {
-    let mut typed_entries = shape_entries
-        .iter()
-        .map(String::as_str)
-        .collect::<HashSet<_>>();
-    for name in string_tables
-        .iter()
-        .filter_map(|table| table.source_entry.as_deref())
-    {
-        typed_entries.insert(name);
-    }
-    for name in element_maps
-        .iter()
-        .filter_map(|map| map.source_entry.as_deref())
-    {
-        typed_entries.insert(name);
-    }
-    let mut output = Vec::new();
-    for entry in entries {
-        if typed_entries.contains(entry.id()) || typed_entries.contains(entry.name()) {
-            push_logical_span(
-                &mut output,
-                entry,
-                0,
-                entry.byte_len(),
-                LogicalClassification::Typed {
-                    owner: entry.id().to_owned(),
-                },
-            )?;
-        } else if entry.name() == "Document.xml" || entry.name() == "GuiDocument.xml" {
-            let mut ranges = Vec::new();
-            if entry.name() == "Document.xml" {
-                for property in properties {
-                    ranges.push((
-                        property.xml.start(),
-                        property.xml.end(),
-                        if property.family == PropertyFamily::Unknown {
-                            "named_opaque"
-                        } else {
-                            "typed"
-                        },
-                        property.id.clone(),
-                    ));
-                }
-            } else {
-                for property in &gui.properties {
-                    ranges.push((
-                        property.xml.start(),
-                        property.xml.end(),
-                        if gui::has_registered_property_grammar(&property.name, &property.type_name)
-                        {
-                            "typed"
-                        } else {
-                            "named_opaque"
-                        },
-                        property.id.clone(),
-                    ));
-                }
-                for document in &gui.documents {
-                    for state in &document.states {
-                        ranges.push((
-                            state.xml.start(),
-                            state.xml.end(),
-                            "typed",
-                            state.id.clone(),
-                        ));
-                    }
-                }
-            }
-            ranges.sort_by_key(|left| left.0);
-            let mut cursor = 0_u64;
-            for (start, end, classification, owner) in ranges {
-                if start < cursor || end < start || end > entry.byte_len() {
-                    return Err(CodecError::malformed(format_args!(
-                        "overlapping or invalid {} record spans",
-                        entry.name()
-                    )));
-                }
-                push_logical_span(
-                    &mut output,
-                    entry,
-                    cursor,
-                    start,
-                    LogicalClassification::Structural,
-                )?;
-                let classification = match classification {
-                    "typed" => LogicalClassification::Typed { owner },
-                    _ => LogicalClassification::NamedOpaque { owner },
-                };
-                push_logical_span(&mut output, entry, start, end, classification)?;
-                cursor = end;
-            }
-            push_logical_span(
-                &mut output,
-                entry,
-                cursor,
-                entry.byte_len(),
-                LogicalClassification::Structural,
-            )?;
-        } else {
-            push_logical_span(
-                &mut output,
-                entry,
-                0,
-                entry.byte_len(),
-                LogicalClassification::NamedOpaque {
-                    owner: entry.id().to_owned(),
-                },
-            )?;
-        }
-    }
-    Ok(output)
-}
-
-/// The logical partition of entries no persistence document reads: each
-/// entry is one named opaque span.
 pub(crate) fn opaque_ledger(entries: &[EntryRecord]) -> Result<Vec<LogicalSpan>, CodecError> {
     let mut output = Vec::new();
     for entry in entries {
@@ -1048,6 +785,18 @@ pub(crate) fn opaque_ledger(entries: &[EntryRecord]) -> Result<Vec<LogicalSpan>,
         )?;
     }
     Ok(output)
+}
+
+/// Whether `spans` account for each byte from zero to `len` once. Without
+/// `len` the end is not tested.
+pub(crate) fn is_exact_chain(spans: impl IntoIterator<Item = ByteSpan>, len: Option<u64>) -> bool {
+    let mut spans = spans.into_iter().collect::<Vec<_>>();
+    spans.sort_by_key(|span| span.start());
+    spans.first().is_some_and(|span| span.start() == 0)
+        && spans
+            .windows(2)
+            .all(|pair| pair[0].end() == pair[1].start())
+        && len.is_none_or(|len| spans.last().is_some_and(|span| span.end() == len))
 }
 
 pub(crate) fn byte_coverage<E: EntryFacts>(
@@ -1074,52 +823,28 @@ pub(crate) fn byte_coverage<E: EntryFacts>(
             named_opaque_entries.insert(span.entry.clone());
         }
     }
-    let mut ordered_physical = Vec::new();
-    ordered_physical.extend(physical.iter());
-    ordered_physical.sort_by_key(|left| left.span.start());
-    let physical_exact = ordered_physical
-        .first()
-        .is_some_and(|span| span.span.start() == 0)
-        && ordered_physical
-            .windows(2)
-            .all(|pair| pair[0].span.end() == pair[1].span.start())
-        && ordered_physical
-            .last()
-            .is_some_and(|span| span.span.end() == physical_byte_len);
+    let physical_exact = is_exact_chain(
+        physical.iter().map(|span| span.span),
+        Some(physical_byte_len),
+    );
     let entry_names = entries.iter().map(E::name).collect::<HashSet<_>>();
     let mut logical_exact = logical
         .iter()
         .all(|span| entry_names.contains(span.entry.as_str()));
     if logical_exact {
-        let mut spans_by_entry = HashMap::<&str, Vec<&LogicalSpan>>::new();
+        let mut spans_by_entry = HashMap::<&str, Vec<ByteSpan>>::new();
         for span in logical {
             spans_by_entry
                 .entry(span.entry.as_str())
                 .or_default()
-                .push(span);
+                .push(span.span);
         }
-        for entry in entries {
-            let mut spans = spans_by_entry
-                .get(entry.name())
-                .cloned()
-                .unwrap_or_default();
-            spans.sort_by_key(|left| left.span.start());
-            let exact = if entry.byte_len() == 0 {
-                spans.is_empty()
-            } else {
-                spans.first().is_some_and(|span| span.span.start() == 0)
-                    && spans
-                        .windows(2)
-                        .all(|pair| pair[0].span.end() == pair[1].span.start())
-                    && spans
-                        .last()
-                        .is_some_and(|span| span.span.end() == entry.byte_len())
-            };
-            if !exact {
-                logical_exact = false;
-                break;
-            }
-        }
+        logical_exact = entries
+            .iter()
+            .all(|entry| match spans_by_entry.get(entry.name()) {
+                None => entry.byte_len() == 0,
+                Some(spans) => is_exact_chain(spans.iter().copied(), Some(entry.byte_len())),
+            });
     }
     let mut opaque_entries = Vec::new();
     opaque_entries.extend(named_opaque_entries);
@@ -1136,7 +861,7 @@ pub(crate) fn byte_coverage<E: EntryFacts>(
     }
 }
 
-fn push_logical_span(
+pub(crate) fn push_logical_span(
     output: &mut Vec<LogicalSpan>,
     entry: &impl EntryFacts,
     start: u64,

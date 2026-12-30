@@ -2,6 +2,7 @@
 
 use crate::loss::StepLossCode;
 use crate::test_support::assert_retains;
+use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_inline;
 use crate::test_support::has_loss;
 
@@ -82,5 +83,88 @@ fn invalid_surface_side_does_not_block_a_valid_sibling_style() {
         &result.report().losses,
         StepLossCode::SurfaceSideInvalid.kind(),
         &["SURFACE_STYLE_USAGE #4"]
+    ));
+}
+
+/// Decode a red plane whose rendering lists the transparency of each of
+/// `values`, and return its alpha and the losses.
+fn transparent_plane(values: &[&str]) -> (f64, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let first = 20;
+    let records = values
+        .iter()
+        .zip(first..)
+        .fold(String::new(), |records, (value, id)| {
+            records + &format!("#{id}=SURFACE_STYLE_TRANSPARENT({value});\n")
+        });
+    let references = (first..)
+        .take(values.len())
+        .map(|id| format!("#{id}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let result = decode_inline(&format!(
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));
+#2=DIRECTION('',(0.,0.,1.));
+#3=DIRECTION('',(1.,0.,0.));
+#4=AXIS2_PLACEMENT_3D('',#1,#2,#3);
+#5=PLANE('',#4);
+#6=COLOUR_RGB('red',1.,0.,0.);
+#8=SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.CONSTANT_SHADING.,#6,({references}));
+#9=SURFACE_SIDE_STYLE('',(#8));
+#10=SURFACE_STYLE_USAGE(.BOTH.,#9);
+#11=PRESENTATION_STYLE_ASSIGNMENT((#10));
+#12=STYLED_ITEM('',(#11),#5);
+{records}"
+    ));
+    assert_valid(result.ir());
+    let [appearance] = result.ir().model.appearances.as_slice() else {
+        panic!("one appearance");
+    };
+    (
+        appearance.base_color.expect("appearance color").a(),
+        result.report().losses.clone(),
+    )
+}
+
+/// The neutral alpha is one minus the transparency, and a value outside
+/// `0.0..=1.0` is the nearer end of that range.
+#[test]
+fn a_transparency_outside_the_range_is_the_nearer_end() {
+    for (value, expected_alpha) in [(-0.5_f64, 1.0), (1.5, 0.0)] {
+        let (alpha, losses) = transparent_plane(&[&format!("{value:?}")]);
+        assert_eq!(alpha, expected_alpha);
+        assert!(has_loss(
+            &losses,
+            StepLossCode::SurfaceTransparencyOutOfRange.kind(),
+            &[]
+        ));
+    }
+}
+
+#[test]
+fn a_transparency_inside_the_range_is_read_beside_one_outside_it() {
+    for values in [["0.25", "1.5"], ["1.5", "0.25"]] {
+        let (alpha, losses) = transparent_plane(&values);
+        assert_eq!(alpha, 1.0 - 0.25);
+        assert!(has_loss(
+            &losses,
+            StepLossCode::SurfaceTransparencyOutOfRange.kind(),
+            &[]
+        ));
+        assert!(!has_loss(
+            &losses,
+            StepLossCode::SurfaceTransparencyConflict.kind(),
+            &[]
+        ));
+    }
+}
+
+#[test]
+fn two_transparencies_outside_the_range_conflict() {
+    let (alpha, losses) = transparent_plane(&["-1.", "2."]);
+    assert_eq!(alpha, 1.0);
+    assert!(has_loss(
+        &losses,
+        StepLossCode::SurfaceTransparencyConflict.kind(),
+        &[]
     ));
 }

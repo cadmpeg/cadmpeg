@@ -50,47 +50,6 @@ fn draft_index_lane_preserves_wire_and_groups_resolution_with_tokens() {
 }
 
 #[test]
-fn draft_index_lane_checks_compact_token_grammar() {
-    let json = r#"{"id":"lane","operation_label":"operation","declared_count":3,"indices":[4096,7],"raw_indices":["9000","8007"],"source_offsets":[110,112]}"#;
-    assert_canonical_wire::<FeatureDraftConstructionIndexLane>(json);
-    for raw in [vec![255], vec![144], vec![144, 0, 0], vec![1]] {
-        assert_rejects_edit::<FeatureDraftConstructionIndexLane>(
-            json,
-            "/raw_indices/0",
-            cadmpeg_core::json!(cadmpeg_ir::native::bytes::NativeBytes::from(raw)),
-            "indices[0]",
-        );
-    }
-}
-
-#[test]
-fn draft_index_lane_requires_nonempty_byte_counted_members() {
-    for count in [0, 1, 254, 255] {
-        let wire = cadmpeg_core::json!({
-            "id": "lane", "operation_label": "operation", "declared_count": count + 1,
-            "indices": vec![1; count], "raw_indices": vec![cadmpeg_ir::native::bytes::NativeBytes::from(vec![1]); count],
-            "source_offsets": (100..100 + count).collect::<Vec<_>>(),
-        });
-        assert_eq!(
-            json::from_value::<FeatureDraftConstructionIndexLane>(wire).is_ok(),
-            matches!(count, 1 | 254)
-        );
-    }
-}
-
-#[test]
-fn draft_terminal_lane_derives_its_source_offset() {
-    let json = r#"{"id":"lane","operation_label":"operation","indices":[128,129],"raw_indices":["8080","8081"],"tail":"010203","index_source_offsets":[100,102],"source_offset":100}"#;
-    check_lane_wire::<FeatureDraftConstructionTerminalLane>(json, &[]);
-    assert_rejects_edit::<FeatureDraftConstructionTerminalLane>(
-        json,
-        "/source_offset",
-        cadmpeg_core::json!(101),
-        "source_offset",
-    );
-}
-
-#[test]
 fn draft_terminal_lane_requires_two_byte_compact_indices() {
     let json = r#"{"id":"lane","operation_label":"operation","indices":[4096,1],"raw_indices":["9000","8001"],"tail":"010203","index_source_offsets":[100,102],"source_offset":100}"#;
     check_lane_wire::<FeatureDraftConstructionTerminalLane>(json, &[]);

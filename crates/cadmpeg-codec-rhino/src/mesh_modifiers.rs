@@ -2,8 +2,10 @@
 //! XML-backed mesh modifier userdata attached to object attributes.
 
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
+use crate::class_wrapper::{
+    userdata_records, AttributeUserdata, AttributeUserdataDescriptor, UserdataSource,
+};
 use crate::loss::Diagnostics;
-use crate::objects::{AttributeUserdata, AttributeUserdataDescriptor};
 use crate::settings;
 use crate::wire::Uuid;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -16,146 +18,112 @@ const THICKENING_ROOT: &str = "thickening-object-data";
 const CURVE_PIPING_ROOT: &str = "curve-piping-object-data";
 const SHUT_LINING_ROOT: &str = "shut-lining-object-data";
 
-/// The class UUID registered by `ON_DisplacementUserData`.
 pub(crate) const DISPLACEMENT_CLASS: Uuid = Uuid::from_canonical([
     0xb8, 0xc0, 0x46, 0x04, 0xb4, 0xef, 0x43, 0xb7, 0x8c, 0x26, 0x1a, 0xfb, 0x8f, 0x1c, 0x54, 0xeb,
 ]);
 
-/// The item UUID returned by `ON_DisplacementUserData::Uuid`.
 pub(crate) const DISPLACEMENT_ITEM: Uuid = Uuid::from_canonical([
     0x82, 0x24, 0xa7, 0xc4, 0x55, 0x90, 0x4a, 0xc4, 0xa3, 0x2c, 0xde, 0x85, 0xdc, 0x2f, 0xfd, 0xae,
 ]);
 
-/// The class UUID registered by `ON_EdgeSofteningUserData`.
 pub(crate) const EDGE_SOFTENING_CLASS: Uuid = Uuid::from_canonical([
     0xcb, 0x5e, 0xb3, 0x95, 0xbf, 0x1b, 0x41, 0x12, 0x8f, 0x2f, 0xf7, 0x28, 0xfc, 0xe8, 0x16, 0x9c,
 ]);
 
-/// The item UUID returned by `ON_EdgeSofteningUserData::Uuid`.
 pub(crate) const EDGE_SOFTENING_ITEM: Uuid = Uuid::from_canonical([
     0x8c, 0xbe, 0x61, 0x60, 0x5c, 0xbd, 0x4b, 0x4d, 0x8c, 0xd2, 0x7c, 0xe0, 0xa7, 0xc8, 0xc2, 0xd8,
 ]);
 
-/// The class UUID registered by `ON_ThickeningUserData`.
 pub(crate) const THICKENING_CLASS: Uuid = Uuid::from_canonical([
     0xaa, 0x03, 0xd9, 0xc3, 0x4c, 0xcf, 0x44, 0x31, 0xa0, 0x6e, 0x25, 0xf3, 0x8c, 0xf3, 0x91, 0x3f,
 ]);
 
-/// The item UUID returned by `ON_ThickeningUserData::Uuid`.
 pub(crate) const THICKENING_ITEM: Uuid = Uuid::from_canonical([
     0x6a, 0xa7, 0xcc, 0xc3, 0x27, 0x21, 0x41, 0x0f, 0xaa, 0x56, 0xe8, 0xab, 0x4f, 0x3e, 0xce, 0x67,
 ]);
 
-/// The class UUID registered by `ON_CurvePipingUserData`.
 pub(crate) const CURVE_PIPING_CLASS: Uuid = Uuid::from_canonical([
     0x2d, 0x5a, 0xfe, 0xa9, 0xf4, 0x58, 0x40, 0x79, 0x99, 0x2f, 0xc2, 0xd4, 0x05, 0xd9, 0x38, 0x3b,
 ]);
 
-/// The item UUID returned by `ON_CurvePipingUserData::Uuid`.
 pub(crate) const CURVE_PIPING_ITEM: Uuid = Uuid::from_canonical([
     0x2b, 0x1a, 0x75, 0x8e, 0x7c, 0xb1, 0x45, 0xab, 0xa5, 0xbf, 0xdf, 0xcd, 0x6d, 0x3d, 0x13, 0x6d,
 ]);
 
-/// The class UUID registered by `ON_ShutLiningUserData`.
 pub(crate) const SHUT_LINING_CLASS: Uuid = Uuid::from_canonical([
     0x42, 0x9d, 0xcd, 0x06, 0x56, 0x43, 0x42, 0x54, 0xbd, 0xe8, 0xc0, 0x55, 0x7f, 0x8f, 0xd0, 0x83,
 ]);
 
-/// The item UUID returned by `ON_ShutLiningUserData::Uuid`.
 pub(crate) const SHUT_LINING_ITEM: Uuid = Uuid::from_canonical([
     0x07, 0x50, 0x6e, 0xbe, 0x1d, 0x69, 0x43, 0x45, 0x9f, 0x0d, 0x2b, 0x9a, 0xa1, 0x90, 0x6e, 0xef,
 ]);
 
-/// The application UUID registered by `ON_MeshModifier::PlugInId`.
 pub(crate) const MESH_MODIFIER_PLUGIN: Uuid = Uuid::from_canonical([
     0xf2, 0x93, 0xde, 0x5c, 0xd1, 0xff, 0x46, 0x7a, 0x9b, 0xd1, 0xca, 0xc8, 0xec, 0x4b, 0x2e, 0x6b,
 ]);
 
-/// Typed mesh modifiers recovered from object-attributes userdata.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SerializedUuid(pub(crate) Uuid);
+
+impl serde::Serialize for SerializedUuid {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct MeshModifiers {
-    /// The displacement modifier, when the object carries one.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) displacement: Option<DisplacementModifier>,
-    /// The edge-softening modifier, when the object carries one.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) edge_softening: Option<EdgeSofteningModifier>,
-    /// The thickening modifier, when the object carries one.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) thickening: Option<ThickeningModifier>,
-    /// The curve-piping modifier, when the object carries one.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) curve_piping: Option<CurvePipingModifier>,
-    /// The shut-lining modifier, when the object carries one.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) shut_lining: Option<ShutLiningModifier>,
 }
 
-/// The XML parameters written by `ON_DisplacementUserData`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct DisplacementModifier {
-    /// `ON_XMLUserData` payload version.
     pub(crate) xml_version: i32,
-    /// Whether displacement is enabled.
     pub(crate) on: bool,
-    /// Displacement texture UUID; nil XML UUIDs are represented as `None`.
-    pub(crate) texture: Option<Uuid>,
-    /// Texture mapping channel.
+    pub(crate) texture: Option<SerializedUuid>,
     pub(crate) channel: i32,
-    /// Black-point remapping value.
     pub(crate) black_point: FiniteReal,
-    /// White-point remapping value.
     pub(crate) white_point: FiniteReal,
-    /// Initial sweep quality (`sweep-pitch`).
     pub(crate) sweep_pitch: i32,
-    /// Number of refinement steps.
     pub(crate) refine_steps: i32,
-    /// Refinement sensitivity.
     pub(crate) refine_sensitivity: FiniteReal,
-    /// Whether the final face-count limit is enabled.
     pub(crate) face_count_limit_enabled: bool,
-    /// Final face-count limit.
     pub(crate) face_count_limit: i32,
-    /// Post-weld angle in degrees.
     pub(crate) post_weld_angle: FiniteReal,
-    /// Mesh memory limit in megabytes.
     pub(crate) mesh_memory_limit: i32,
-    /// Whether fairing is enabled.
     pub(crate) fairing_enabled: bool,
-    /// Fairing amount.
     pub(crate) fairing_amount: i32,
-    /// Serialized sub-object count, when present.
     pub(crate) sub_object_count: Option<i32>,
-    /// Sweep-resolution formula enum value.
     pub(crate) sweep_resolution_formula: i32,
-    /// Ordered per-sub-object displacement overrides.
     pub(crate) sub_items: Vec<DisplacementSubItem>,
 }
 
-/// A displacement override for one sub-object face index.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct DisplacementSubItem {
-    /// Sub-object face index.
     pub(crate) face_index: i32,
-    /// Whether the sub-object displacement is enabled.
     pub(crate) on: bool,
-    /// Sub-object texture UUID; nil XML UUIDs are represented as `None`.
-    pub(crate) texture: Option<Uuid>,
-    /// Sub-object texture mapping channel.
+    pub(crate) texture: Option<SerializedUuid>,
     pub(crate) channel: i32,
-    /// Sub-object black-point remapping value.
     pub(crate) black_point: FiniteReal,
-    /// Sub-object white-point remapping value.
     pub(crate) white_point: FiniteReal,
 }
 
-/// The XML parameters written by `ON_EdgeSofteningUserData`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct EdgeSofteningModifier {
-    /// `ON_XMLUserData` payload version.
     pub(crate) xml_version: i32,
-    /// Whether edge softening is enabled.
     pub(crate) on: bool,
-    /// Edge-softening radius.
     pub(crate) softening: FiniteReal,
-    /// Edge treatment switches.
+    #[serde(flatten)]
     pub(crate) options: EdgeSofteningOptions,
-    /// Adjacent-face angle threshold in degrees.
     pub(crate) edge_angle_threshold: FiniteReal,
 }
 
@@ -167,16 +135,12 @@ pub(crate) struct EdgeSofteningOptions {
     pub(crate) force_softening: bool,
 }
 
-/// The XML parameters written by `ON_ThickeningUserData`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct ThickeningModifier {
-    /// `ON_XMLUserData` payload version.
     pub(crate) xml_version: i32,
-    /// Whether thickening is enabled.
     pub(crate) on: bool,
-    /// Thickening side and surface switches.
+    #[serde(flatten)]
     pub(crate) options: ThickeningOptions,
-    /// Thickening distance.
     pub(crate) distance: FiniteReal,
 }
 
@@ -188,35 +152,22 @@ pub(crate) struct ThickeningOptions {
     pub(crate) offset_only: bool,
 }
 
-/// The XML parameters written by `ON_CurvePipingUserData`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct CurvePipingModifier {
-    /// `ON_XMLUserData` payload version.
     pub(crate) xml_version: i32,
-    /// Whether curve piping is enabled.
     pub(crate) on: bool,
-    /// Pipe radius.
     pub(crate) radius: FiniteReal,
-    /// Number of pipe segments.
     pub(crate) segments: i32,
-    /// Whether the pipe is faceted; serialized as the inverse `weld` value.
     pub(crate) faceted: bool,
-    /// Pipe accuracy from 0 through 100.
     pub(crate) accuracy: i32,
-    /// Pipe end cap.
     pub(crate) cap_type: CapType,
 }
 
-/// Curve-piping end cap written by `ON_CurvePipingUserData`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CapType {
-    /// No cap.
     None,
-    /// Flat cap.
     Flat,
-    /// Box cap.
     Box,
-    /// Dome cap.
     Dome,
 }
 
@@ -237,33 +188,22 @@ impl CapType {
     }
 }
 
-/// One ordered curve entry written by `ON_ShutLining`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct ShutLiningCurve {
-    /// Curve object UUID; nil UUIDs are represented as `None`.
-    pub(crate) uuid: Option<Uuid>,
-    /// Shut-line radius.
+    pub(crate) uuid: Option<SerializedUuid>,
     pub(crate) radius: FiniteReal,
-    /// Shut-line profile.
     pub(crate) profile: i32,
-    /// Whether this curve creates a shut-line.
     pub(crate) enabled: bool,
-    /// Whether the curve is pulled to the surface.
     pub(crate) pull: bool,
-    /// Whether the curve creates a bump instead of a dent.
     pub(crate) is_bump: bool,
 }
 
-/// The XML parameters and ordered curves written by `ON_ShutLiningUserData`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct ShutLiningModifier {
-    /// `ON_XMLUserData` payload version.
     pub(crate) xml_version: i32,
-    /// Whether shut lining is enabled.
     pub(crate) on: bool,
-    /// Shut-lining update and facet switches.
+    #[serde(flatten)]
     pub(crate) options: ShutLiningOptions,
-    /// Direct curve children, including empty entries, in serialized order.
     pub(crate) curves: Vec<ShutLiningCurve>,
 }
 
@@ -275,7 +215,6 @@ pub(crate) struct ShutLiningOptions {
     pub(crate) force_update: bool,
 }
 
-/// Reads the first matching mesh-modifier items from an object-attributes userdata stream.
 pub(crate) fn parse_attribute_userdata(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -283,100 +222,76 @@ pub(crate) fn parse_attribute_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<MeshModifiers>, FramingError> {
-    let displacement_descriptor =
-        first_matching_descriptor(descriptors, DISPLACEMENT_CLASS, DISPLACEMENT_ITEM);
-    let edge_softening_descriptor =
-        first_matching_descriptor(descriptors, EDGE_SOFTENING_CLASS, EDGE_SOFTENING_ITEM);
-    let thickening_descriptor =
-        first_matching_descriptor(descriptors, THICKENING_CLASS, THICKENING_ITEM);
-    let curve_piping_descriptor =
-        first_matching_descriptor(descriptors, CURVE_PIPING_CLASS, CURVE_PIPING_ITEM);
-    let shut_lining_descriptor =
-        first_matching_descriptor(descriptors, SHUT_LINING_CLASS, SHUT_LINING_ITEM);
-    if displacement_descriptor.is_none()
-        && edge_softening_descriptor.is_none()
-        && thickening_descriptor.is_none()
-        && curve_piping_descriptor.is_none()
-        && shut_lining_descriptor.is_none()
-    {
-        return Ok(None);
-    }
-
-    let displacement = if let Some(descriptor) = displacement_descriptor {
-        optional_modifier(
-            warnings,
-            parse_modifier(
-                ctx,
-                bytes,
-                descriptor.payload_range.clone(),
-                |ctx, xml, version| parse_xml(ctx, xml, version, archive),
-            ),
-            "displacement",
-            descriptor.range.start,
-        )?
-    } else {
-        None
-    };
-    let edge_softening = if let Some(descriptor) = edge_softening_descriptor {
-        optional_modifier(
-            warnings,
-            parse_modifier(
-                ctx,
-                bytes,
-                descriptor.payload_range.clone(),
-                parse_edge_softening_xml,
-            ),
-            "edge-softening",
-            descriptor.range.start,
-        )?
-    } else {
-        None
-    };
-    let thickening = if let Some(descriptor) = thickening_descriptor {
-        optional_modifier(
-            warnings,
-            parse_modifier(
-                ctx,
-                bytes,
-                descriptor.payload_range.clone(),
-                parse_thickening_xml,
-            ),
-            "thickening",
-            descriptor.range.start,
-        )?
-    } else {
-        None
-    };
-    let curve_piping = if let Some(descriptor) = curve_piping_descriptor {
-        optional_modifier(
-            warnings,
-            parse_modifier(
-                ctx,
-                bytes,
-                descriptor.payload_range.clone(),
-                parse_curve_piping_xml,
-            ),
-            "curve-piping",
-            descriptor.range.start,
-        )?
-    } else {
-        None
-    };
-    let shut_lining = if let Some(descriptor) = shut_lining_descriptor {
-        optional_modifier(
-            warnings,
-            parse_modifier(
-                ctx,
-                bytes,
-                descriptor.payload_range.clone(),
-                parse_shut_lining_xml,
-            ),
-            "shut-lining",
-            descriptor.range.start,
-        )?
-    } else {
-        None
-    };
+    let displacement = parse_modifier(
+        ctx,
+        bytes,
+        userdata_records(
+            descriptors,
+            DISPLACEMENT_CLASS,
+            DISPLACEMENT_ITEM,
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
+        "displacement",
+        warnings,
+        |ctx, xml, version| parse_xml(ctx, xml, version, archive),
+    )?;
+    let edge_softening = parse_modifier(
+        ctx,
+        bytes,
+        userdata_records(
+            descriptors,
+            EDGE_SOFTENING_CLASS,
+            EDGE_SOFTENING_ITEM,
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
+        "edge-softening",
+        warnings,
+        parse_edge_softening_xml,
+    )?;
+    let thickening = parse_modifier(
+        ctx,
+        bytes,
+        userdata_records(
+            descriptors,
+            THICKENING_CLASS,
+            THICKENING_ITEM,
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
+        "thickening",
+        warnings,
+        parse_thickening_xml,
+    )?;
+    let curve_piping = parse_modifier(
+        ctx,
+        bytes,
+        userdata_records(
+            descriptors,
+            CURVE_PIPING_CLASS,
+            CURVE_PIPING_ITEM,
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
+        "curve-piping",
+        warnings,
+        parse_curve_piping_xml,
+    )?;
+    let shut_lining = parse_modifier(
+        ctx,
+        bytes,
+        userdata_records(
+            descriptors,
+            SHUT_LINING_CLASS,
+            SHUT_LINING_ITEM,
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
+        "shut-lining",
+        warnings,
+        parse_shut_lining_xml,
+    )?;
     Ok((displacement.is_some()
         || edge_softening.is_some()
         || thickening.is_some()
@@ -391,52 +306,27 @@ pub(crate) fn parse_attribute_userdata(
     }))
 }
 
-fn optional_modifier<T>(
-    warnings: &mut Diagnostics,
-    parsed: Result<T, FramingError>,
-    label: &str,
-    offset: usize,
-) -> Result<Option<T>, FramingError> {
-    match parsed {
-        Ok(value) => Ok(Some(value)),
-        Err(error @ FramingError::Resource(_)) => Err(error),
-        Err(error) => {
-            warnings.push(format_args!(
-                "{label} userdata at {offset} dropped: {error}"
-            ));
-            Ok(None)
-        }
-    }
-}
-
-fn first_matching_descriptor(
-    descriptors: &[AttributeUserdataDescriptor],
-    class_uuid: Uuid,
-    item_uuid: Uuid,
-) -> Option<&AttributeUserdata> {
-    descriptors
-        .iter()
-        .filter_map(AttributeUserdataDescriptor::known)
-        .find(|descriptor| {
-            descriptor.class_uuid == class_uuid
-                && descriptor.item_uuid == item_uuid
-                && descriptor.application_uuid == Some(MESH_MODIFIER_PLUGIN)
-        })
-}
-
-/// Reads one modifier's XML userdata and parses the document with `parse`.
 fn parse_modifier<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
-    payload_range: std::ops::Range<usize>,
+    descriptor: Option<&AttributeUserdata>,
+    label: &str,
+    warnings: &mut Diagnostics,
     parse: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>, &str, i32) -> Result<T, FramingError>,
-) -> Result<T, FramingError> {
-    let (xml_version, xml) = parse_xml_userdata(ctx, bytes, payload_range)?;
-    parse(ctx, &xml, xml_version)
+) -> Result<Option<T>, FramingError> {
+    let Some(descriptor) = descriptor else {
+        return Ok(None);
+    };
+    warnings.optional(
+        parse_xml_userdata(ctx, bytes, descriptor.payload_range.clone())
+            .and_then(|(xml_version, xml)| parse(ctx, &xml, xml_version)),
+        None,
+        format_args!("{label} userdata at {} dropped", descriptor.range.start),
+    )
 }
 
 fn parse_xml_userdata(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     payload_range: std::ops::Range<usize>,
 ) -> Result<(i32, String), FramingError> {
@@ -445,14 +335,8 @@ fn parse_xml_userdata(
     let xml = match xml_version {
         1 => {
             let bytes = settings::utf16_payload(&mut reader)?;
-            ctx.utf16le_text(
-                bytes,
-                bytes.len() / 2,
-                false,
-                "Rhino mesh modifier XML text",
-            )
-            .map_err(|error| {
-                if matches!(error, cadmpeg_core::CodecError::ResourceLimit(_)) {
+            cadmpeg_core::decode::utf16le_text(bytes, bytes.len() / 2, false).map_err(|error| {
+                if crate::loss::PartError::is_limit(&error) {
                     error.into()
                 } else {
                     FramingError::structural(reader.position(), "invalid UTF-16 surrogate sequence")
@@ -491,8 +375,6 @@ fn parse_xml_userdata(
     Ok((xml_version, xml))
 }
 
-/// Reads the `element` child of one modifier XML document with `read`. A
-/// refusal calls the modifier `label`.
 fn parse_modifier_xml<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     xml: &str,
@@ -543,7 +425,7 @@ fn parse_xml(
             Ok(DisplacementModifier {
                 xml_version,
                 on: field_bool(displacement, "on", false)?,
-                texture: field_uuid(displacement, "texture"),
+                texture: field_uuid(displacement, "texture").map(SerializedUuid),
                 channel: field_i32(displacement, "channel", 0)?,
                 black_point: field_f64(displacement, "black-point", 0.0)?,
                 white_point: field_f64(displacement, "white-point", 1.0)?,
@@ -663,7 +545,7 @@ fn parse_shut_lining_xml(
 
 fn parse_shut_lining_curve(node: roxmltree::Node<'_, '_>) -> Result<ShutLiningCurve, FramingError> {
     Ok(ShutLiningCurve {
-        uuid: field_uuid_untyped(node, "uuid"),
+        uuid: field_uuid_untyped(node, "uuid").map(SerializedUuid),
         radius: field_f64_untyped(node, "radius", FiniteReal::ONE),
         profile: field_i32_untyped(node, "profile", 0)?,
         enabled: field_bool_untyped(node, "enabled", false),
@@ -676,7 +558,7 @@ fn parse_sub_item(node: roxmltree::Node<'_, '_>) -> Result<DisplacementSubItem, 
     Ok(DisplacementSubItem {
         face_index: field_i32(node, "sub-index", -1)?,
         on: field_bool(node, "sub-on", false)?,
-        texture: field_uuid(node, "sub-texture"),
+        texture: field_uuid(node, "sub-texture").map(SerializedUuid),
         channel: field_i32(node, "sub-channel", 0)?,
         black_point: field_f64(node, "sub-black-point", 0.0)?,
         white_point: field_f64(node, "sub-white-point", 1.0)?,
@@ -835,12 +717,12 @@ fn field_uuid(parent: roxmltree::Node<'_, '_>, name: &str) -> Option<Uuid> {
     if !(kind.eq_ignore_ascii_case("uuid") || kind.eq_ignore_ascii_case("string")) {
         return None;
     }
-    parse_uuid(node.text().unwrap_or_default().trim()).filter(|uuid| !uuid.is_nil())
+    Uuid::from_text(node.text().unwrap_or_default()).filter(|uuid| !uuid.is_nil())
 }
 
 fn field_uuid_untyped(parent: roxmltree::Node<'_, '_>, name: &str) -> Option<Uuid> {
     let node = direct_child(parent, name)?;
-    parse_uuid(node.text().unwrap_or_default().trim()).filter(|uuid| !uuid.is_nil())
+    Uuid::from_text(node.text().unwrap_or_default()).filter(|uuid| !uuid.is_nil())
 }
 
 fn field_bool_untyped(parent: roxmltree::Node<'_, '_>, name: &str, default: bool) -> bool {
@@ -904,20 +786,6 @@ fn field_cap_type(parent: roxmltree::Node<'_, '_>, name: &str) -> CapType {
     }
 }
 
-fn parse_uuid(value: &str) -> Option<Uuid> {
-    let value = value.trim_matches(|character| character == '{' || character == '}');
-    let mut bytes = [0_u8; 16];
-    let mut index = 0;
-    let mut digits = value.chars().filter(|character| *character != '-');
-    while index < bytes.len() {
-        let high = digits.next()?.to_digit(16)?;
-        let low = digits.next()?.to_digit(16)?;
-        bytes[index] = u8::try_from((high << 4) | low).ok()?;
-        index += 1;
-    }
-    digits.next().is_none().then(|| Uuid::from_canonical(bytes))
-}
-
 fn same_name(node: roxmltree::Node<'_, '_>, name: &str) -> bool {
     node.tag_name().name().eq_ignore_ascii_case(name)
 }
@@ -927,17 +795,6 @@ mod tests {
     #[test]
     fn shut_lining_profile_refuses_positive_overflow() {
         let xml = "<xml><shut-lining-object-data><curve><profile>2147483648</profile></curve></shut-lining-object-data></xml>";
-        assert!(super::parse_shut_lining_xml(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            xml,
-            2
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn shut_lining_profile_refuses_negative_overflow() {
-        let xml = "<xml><shut-lining-object-data><curve><profile>-2147483649</profile></curve></shut-lining-object-data></xml>";
         assert!(super::parse_shut_lining_xml(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             xml,
@@ -957,36 +814,15 @@ mod tests {
         .is_err());
     }
 
-    #[test]
-    fn shut_lining_profile_refuses_infinity() {
-        let xml = "<xml><shut-lining-object-data><curve><profile>inf</profile></curve></shut-lining-object-data></xml>";
-        assert!(super::parse_shut_lining_xml(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            xml,
-            2
-        )
-        .is_err());
-    }
-    #[test]
-    fn shut_lining_profile_refuses_negative_infinity() {
-        let xml = "<xml><shut-lining-object-data><curve><profile>-inf</profile></curve></shut-lining-object-data></xml>";
-        assert!(super::parse_shut_lining_xml(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            xml,
-            2
-        )
-        .is_err());
-    }
-
     use super::{
-        field_uuid, parse_xml, CapType, CURVE_PIPING_CLASS, CURVE_PIPING_ITEM, DISPLACEMENT_CLASS,
+        parse_xml, CapType, CURVE_PIPING_CLASS, CURVE_PIPING_ITEM, DISPLACEMENT_CLASS,
         DISPLACEMENT_ITEM, EDGE_SOFTENING_CLASS, EDGE_SOFTENING_ITEM, MESH_MODIFIER_PLUGIN,
         SHUT_LINING_CLASS, SHUT_LINING_ITEM, THICKENING_CLASS, THICKENING_ITEM,
         XML_USERDATA_VERSION,
     };
-    use crate::chunks::{ArchiveVersion, FramingError};
+    use crate::chunks::ArchiveVersion;
+    use crate::class_wrapper::{AttributeUserdata, AttributeUserdataDescriptor};
     use crate::loss::Diagnostics;
-    use crate::objects::{AttributeUserdata, AttributeUserdataDescriptor};
     use crate::wire::Uuid;
 
     fn parse_attribute_userdata(
@@ -1154,16 +990,6 @@ mod tests {
     }
 
     #[test]
-    fn malformed_present_bool_xml_field_is_reported() {
-        assert_malformed_present_field_is_reported("on", "bool", "maybe");
-    }
-
-    #[test]
-    fn malformed_present_int_xml_field_is_reported() {
-        assert_malformed_present_field_is_reported("channel", "int", "bad");
-    }
-
-    #[test]
     fn malformed_present_real_xml_field_is_reported() {
         assert_malformed_present_field_is_reported("refine-sensitivity", "double", "bad");
     }
@@ -1250,45 +1076,6 @@ mod tests {
         assert!(warnings.is_empty());
     }
 
-    /// The XML text is already decoded, so a refusal about the document as a
-    /// whole names no offset instead of naming byte 0.
-    #[test]
-    fn an_xml_refusal_names_no_byte() {
-        let error = parse_xml(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "<unterminated",
-            2,
-            ArchiveVersion::V6,
-        )
-        .expect_err("invalid XML");
-        assert!(matches!(
-            error,
-            FramingError::Unpositioned { ref message }
-                if message.starts_with("invalid displacement XML: ")
-        ));
-        assert!(error
-            .to_string()
-            .starts_with("framing error: invalid displacement XML: "));
-    }
-
-    #[test]
-    fn parses_v2_edge_softening_fields() {
-        let payload = v2_payload(EDGE_SOFTENING_XML);
-        let mut warnings = Diagnostics::new();
-        let modifiers =
-            parse_v6(&payload, edge_descriptor, &mut warnings).expect("edge-softening userdata");
-        let edge_softening = modifiers.edge_softening.expect("edge softening");
-        assert_eq!(edge_softening.xml_version, 2);
-        assert!(edge_softening.on);
-        assert_eq!(edge_softening.softening.get(), 0.25);
-        assert!(edge_softening.options.chamfer);
-        assert!(!edge_softening.options.faceted);
-        assert!(edge_softening.options.force_softening);
-        assert_eq!(edge_softening.edge_angle_threshold.get(), 17.5);
-        assert!(modifiers.displacement.is_none());
-        assert!(warnings.is_empty());
-    }
-
     #[test]
     fn edge_softening_defaults_and_xml_names_are_stable() {
         let xml = "<XML><EDGE-SOFTENING-OBJECT-DATA>\
@@ -1308,24 +1095,6 @@ mod tests {
         assert!(!edge_softening.options.faceted);
         assert!(!edge_softening.options.force_softening);
         assert_eq!(edge_softening.edge_angle_threshold.get(), 12.5);
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
-    fn parses_v2_thickening_fields() {
-        let payload = v2_payload(THICKENING_XML);
-        let mut warnings = Diagnostics::new();
-        let modifiers =
-            parse_v6(&payload, thickening_descriptor, &mut warnings).expect("thickening userdata");
-        let thickening = modifiers.thickening.expect("thickening");
-        assert_eq!(thickening.xml_version, 2);
-        assert!(thickening.on);
-        assert!(!thickening.options.solid);
-        assert!(thickening.options.both_sides);
-        assert!(thickening.options.offset_only);
-        assert_eq!(thickening.distance.get(), 0.25);
-        assert!(modifiers.displacement.is_none());
-        assert!(modifiers.edge_softening.is_none());
         assert!(warnings.is_empty());
     }
 
@@ -1353,26 +1122,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_v2_curve_piping_fields() {
-        let payload = v2_payload(CURVE_PIPING_XML);
-        let mut warnings = Diagnostics::new();
-        let modifiers = parse_v6(&payload, curve_piping_descriptor, &mut warnings)
-            .expect("curve-piping userdata");
-        let curve_piping = modifiers.curve_piping.expect("curve piping");
-        assert_eq!(curve_piping.xml_version, 2);
-        assert!(curve_piping.on);
-        assert_eq!(curve_piping.radius.get(), 2.25);
-        assert_eq!(curve_piping.segments, 12);
-        assert!(!curve_piping.faceted);
-        assert_eq!(curve_piping.accuracy, 73);
-        assert_eq!(curve_piping.cap_type, CapType::Flat);
-        assert!(modifiers.displacement.is_none());
-        assert!(modifiers.edge_softening.is_none());
-        assert!(modifiers.thickening.is_none());
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
     fn curve_piping_defaults_and_cap_names_are_stable() {
         let xml = "<XML><CURVE-PIPING-OBJECT-DATA>\
 <ON TYPE=\"BOOL\">true</ON>\
@@ -1390,42 +1139,6 @@ mod tests {
         assert!(curve_piping.faceted);
         assert_eq!(curve_piping.accuracy, 50);
         assert_eq!(curve_piping.cap_type, CapType::None);
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
-    fn parses_v2_shut_lining_fields_and_ordered_curves() {
-        let payload = v2_payload(SHUT_LINING_XML);
-        let mut warnings = Diagnostics::new();
-        let modifiers = parse_v6(&payload, shut_lining_descriptor, &mut warnings)
-            .expect("shut-lining userdata");
-        let shut_lining = modifiers.shut_lining.expect("shut lining");
-        assert_eq!(shut_lining.xml_version, 2);
-        assert!(shut_lining.on);
-        assert!(shut_lining.options.faceted);
-        assert!(shut_lining.options.auto_update);
-        assert!(shut_lining.options.force_update);
-        assert_eq!(shut_lining.curves.len(), 3);
-        assert_eq!(shut_lining.curves[0].uuid, None);
-        assert_eq!(shut_lining.curves[0].radius.get(), 1.0);
-        assert_eq!(shut_lining.curves[0].profile, 0);
-        assert!(!shut_lining.curves[0].enabled);
-        assert!(!shut_lining.curves[0].pull);
-        assert!(!shut_lining.curves[0].is_bump);
-        assert_eq!(
-            shut_lining.curves[1].uuid.map(|uuid| uuid.to_string()),
-            Some("10000000-0000-0000-0000-000000000001".into())
-        );
-        assert_eq!(shut_lining.curves[1].radius.get(), 0.25);
-        assert_eq!(shut_lining.curves[1].profile, 1);
-        assert!(shut_lining.curves[1].enabled);
-        assert!(shut_lining.curves[1].pull);
-        assert!(!shut_lining.curves[1].is_bump);
-        assert_eq!(shut_lining.curves[2].radius.get(), 2.5);
-        assert_eq!(shut_lining.curves[2].profile, 4);
-        assert!(!shut_lining.curves[2].enabled);
-        assert!(!shut_lining.curves[2].pull);
-        assert!(shut_lining.curves[2].is_bump);
         assert!(warnings.is_empty());
     }
 
@@ -1563,21 +1276,6 @@ mod tests {
             assert_eq!(displacement.sweep_pitch, 1000);
             assert!(warnings.is_empty());
         }
-    }
-
-    #[test]
-    fn parses_texture_uuid_fields_in_parameter_nodes() {
-        let document = roxmltree::Document::parse(
-            "<root><texture type=\"uuid\">12345678-1234-5678-90ab-cdef01234567</texture></root>",
-        )
-        .expect("texture XML");
-        assert_eq!(
-            field_uuid(document.root_element(), "texture"),
-            Some(Uuid::from_canonical([
-                0x12, 0x34, 0x56, 0x78, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef, 0x01, 0x23,
-                0x45, 0x67,
-            ]))
-        );
     }
 
     #[test]

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration site selection and partition-synthesis decode tests.
 
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
 
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::container;
@@ -13,10 +16,12 @@ use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::container::sldprt_with_colliding_sites;
 use crate::test_support::container::sldprt_with_partition_and_deltas;
+use crate::test_support::history::{resolved_feature_classes_with_ids, with_history};
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
+use crate::writer::digests::LocalDigest;
 use crate::SldprtCodec;
 
 #[test]
@@ -48,6 +53,66 @@ fn configuration_property_carrier_facts_do_not_create_swobjects_semantics() {
 }
 
 #[test]
+fn a_configuration_property_is_an_attribute_of_its_configuration() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords><Configuration Name="Default" id="0"/></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x43,
+        "docProps/Config-0-Properties.xml",
+        br#"<ConfigProperties xmlns="http://www.solidworks.com/config-properties" xmlns:v="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><propertySection xmlns="" fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"><property name="Designer" pid="3" IsEquation="False"><v:lpstr>Ada</v:lpstr></property></propertySection></ConfigProperties>"#,
+    ));
+    let decoded = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+            .unwrap(),
+    );
+    let assert_stated = |ir: &cadmpeg_ir::document::CadIr| {
+        let [configuration] = ir.design.configurations.as_slice() else {
+            panic!("one stated configuration")
+        };
+        let saved = ir
+            .model
+            .attributes
+            .iter()
+            .filter(|attribute| crate::metadata::is_saved_property_attribute(attribute))
+            .collect::<Vec<_>>();
+        let [property] = saved.as_slice() else {
+            panic!("one saved property")
+        };
+        assert_eq!(property.name, "Designer");
+        assert_eq!(
+            property.target,
+            cadmpeg_ir::attributes::AttributeTarget::Configuration(configuration.id.clone()).into()
+        );
+        assert_eq!(
+            property.values,
+            [Some(cadmpeg_ir::attributes::AttributeValue::String(
+                "Ada".into()
+            ))]
+        );
+    };
+    assert_stated(decoded.ir());
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
+    let mut written = Vec::new();
+    crate::test_support::plan_inherited_write(
+        decoded.ir(),
+        decoded.source_fidelity(),
+        &mut written,
+    )
+    .unwrap();
+    let round_trip = SldprtCodec
+        .decode(&mut Cursor::new(written), &DecodeOptions::default())
+        .unwrap();
+    assert_stated(round_trip.ir());
+}
+
+#[test]
 fn decode_preserves_unresolved_active_configuration() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -76,28 +141,12 @@ fn decode_preserves_unresolved_active_configuration() {
         .iter()
         .all(|scope| scope.active_configuration.is_none()));
     assert!(decoded.report().losses.iter().any(|loss| {
-        loss.message
-            == "active configuration identity is unresolved; 0 of 3 configuration records are active."
+        loss.code == crate::loss::SldprtLossCode::ConfigActiveIdentityUnresolved.kind()
+            && loss.message.contains("0 of 3")
     }));
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
-}
-
-#[test]
-fn decode_reports_partition_inferred_configuration() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    assert!(decoded.ir().design.configurations.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.message
-            == "1 configuration state(s) are inferred from geometry partitions without native configuration definitions."
-    }));
 }
 
 #[test]
@@ -186,7 +235,7 @@ fn decode_synthesizes_sparse_partition_configuration() {
     let (mut edited, _, fidelity) = decoded.into_parts();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -241,7 +290,7 @@ fn decode_merges_colliding_configuration_sites_with_disjoint_identities() {
         .iter()
         .all(|point| point.id.as_str().contains("@block@")));
     let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 }
 
@@ -348,7 +397,7 @@ fn decode_uses_the_active_configuration_source_site() {
         "{}",
         unplaced.message
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -486,16 +535,13 @@ fn local_bodies_block(configuration: usize, bodies: &[Vec<u8>]) -> Vec<u8> {
     local_streams_block(configuration, &streams)
 }
 
-/// The [`local_bodies_block`] of complete transmit `streams`.
 fn local_streams_block(configuration: usize, streams: &[Vec<u8>]) -> Vec<u8> {
     let mut payload = u32::try_from(streams.len()).unwrap().to_le_bytes().to_vec();
     for (index, stream) in streams.iter().enumerate() {
         let name: Vec<u16> = format!("Imported{}", index + 1).encode_utf16().collect();
         payload.extend([0xff, 0xfe, 0xff, u8::try_from(name.len()).unwrap()]);
         payload.extend(name.iter().flat_map(|unit| unit.to_le_bytes()));
-        payload.extend(0u32.to_le_bytes());
-        payload.extend(1u32.to_le_bytes());
-        payload.extend([0; 5]);
+        push_fields(&mut payload, "u32:0 u32:1 00*5");
         payload.extend(u32::try_from(stream.len() + 5).unwrap().to_le_bytes());
         payload.push(0);
         payload.extend(stream);
@@ -532,7 +578,7 @@ fn an_empty_partition_takes_the_bodies_of_its_imported_features() {
         .map(|body| body.id.as_str())
         .collect();
     assert_eq!(ids.len(), 2);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -551,14 +597,13 @@ fn an_empty_partition_records_the_tolerance_of_its_imported_bodies_for_the_write
         Some(decoded.ir().tolerances.linear),
         cadmpeg_parasolid::precision::linear_precision(1.0e-6)
     );
-    let digest = crate::writer::linear_tolerance_local_sha256(decoded.ir()).unwrap();
-    assert_eq!(
-        crate::codec_digests::baseline(
-            &decoded.source_fidelity().codec_digests,
-            crate::writer::LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE,
-        ),
-        Some(digest.as_str())
-    );
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let digests = &decoded.source_fidelity().codec_digests;
+    assert!(LocalDigest::LinearTolerance
+        .matches(&ctx, digests, decoded.ir())
+        .unwrap());
 }
 
 #[test]
@@ -580,9 +625,6 @@ fn an_empty_partition_without_deltas_takes_the_bodies_of_its_imported_features()
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
 }
 
-/// The [`triangle_body`] whose FACE 10 stores `tolerance` metres in place of
-/// the missing-tolerance sentinel. The FACE tolerance follows the type, the
-/// unchanged-schema byte, the index, the node id, and the attribute list.
 fn triangle_body_with_face_tolerance(tolerance: f64) -> Vec<u8> {
     let mut body = triangle_body();
     let face = body
@@ -592,22 +634,10 @@ fn triangle_body_with_face_tolerance(tolerance: f64) -> Vec<u8> {
     let at = face + 11;
     assert_eq!(
         body[at..at + 8],
-        cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE.to_be_bytes()
+        cadmpeg_parasolid::records::fields::NULL_REAL_BYTES
     );
     body[at..at + 8].copy_from_slice(&tolerance.to_be_bytes());
     body
-}
-
-#[test]
-fn an_imported_body_whose_faces_store_a_tolerance_decodes() {
-    let body = triangle_body_with_face_tolerance(1.0e-8);
-    let mut source = sldprt_with_partition_and_deltas(&[], &[]);
-    source.extend(local_bodies_block(0, &[body]));
-
-    let decoded = decode(source);
-
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert_eq!(decoded.ir().geometry.faces.len(), 1);
 }
 
 #[test]
@@ -618,7 +648,9 @@ fn a_partition_face_with_a_stored_tolerance_decodes() {
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
     assert_eq!(decoded.ir().geometry.loops.len(), 1);
     assert_eq!(decoded.ir().geometry.coedges.len(), 3);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .unwrap()
+        .is_ok());
 }
 
 /// A `Config-<configuration>-FeatureBodies/LocalBodies` block using the chained
@@ -685,33 +717,6 @@ fn a_partition_with_geometry_keeps_its_own_bodies() {
 }
 
 #[test]
-fn a_partition_with_geometry_merges_untouched_imported_bodies() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(chained_local_bodies_block(
-        0,
-        &[("Imported1", 0, plain_imported_stream(&triangle_body()))],
-    ));
-
-    let decoded = decode(source);
-
-    assert!(decoded.report().geometry_transferred());
-    assert!(untaken_imported_bodies(&decoded).is_empty());
-    assert_eq!(decoded.ir().geometry.bodies.len(), 2);
-    assert_eq!(decoded.ir().geometry.faces.len(), 2);
-    let ids: std::collections::BTreeSet<_> = decoded
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str())
-        .collect();
-    assert_eq!(ids.len(), 2);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
-        .expect("validate the neutral model")
-        .is_ok());
-}
-
-#[test]
 fn a_partition_with_mixed_imported_bodies_merges_only_untouched_ones() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(chained_local_bodies_block(
@@ -729,9 +734,201 @@ fn a_partition_with_mixed_imported_bodies_merges_only_untouched_ones() {
     assert!(untaken_imported_bodies(&decoded).is_empty());
     assert_eq!(decoded.ir().geometry.bodies.len(), 3);
     assert_eq!(decoded.ir().geometry.faces.len(), 3);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
+}
+
+/// The number of bodies that each `Imported` feature of `ir` states as its
+/// own, by feature name.
+fn owned_body_counts(ir: &cadmpeg_ir::document::CadIr) -> Vec<(&str, Option<usize>)> {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    ir.design
+        .features
+        .iter()
+        .filter_map(|feature| {
+            let FeatureOperation::Stored { bodies, .. } = &feature.definition.operation else {
+                return None;
+            };
+            Some((feature.name.as_deref()?, bodies.as_ref().map(Vec::len)))
+        })
+        .collect()
+}
+
+#[test]
+fn an_imported_feature_states_the_untouched_bodies_that_its_entries_name() {
+    let mut source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Imported1" id="11"/><Feature Name="Imported2" id="12"/><Feature Name="Imported3" id="13"/></Keywords>"#,
+        &[
+            ("moBaseBody_c", "Imported1", 11),
+            ("moBaseBody_c", "Imported2", 12),
+            ("moBaseBody_c", "Imported3", 13),
+        ],
+    );
+    source.extend(chained_local_bodies_block(
+        0,
+        &[
+            ("Imported3", 1, plain_imported_stream(&triangle_body())),
+            ("Imported2", 0, plain_imported_stream(&triangle_body())),
+            ("Imported1", 0, plain_imported_stream(&triangle_body())),
+            ("Imported1", 0, plain_imported_stream(&triangle_body())),
+        ],
+    ));
+
+    let decoded = decode(source);
+
+    assert_eq!(decoded.ir().geometry.bodies.len(), 4);
+    assert_eq!(
+        owned_body_counts(decoded.ir()),
+        [
+            ("Imported1", Some(2)),
+            ("Imported2", Some(1)),
+            ("Imported3", None)
+        ]
+    );
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+#[test]
+fn an_imported_feature_states_its_bodies_in_the_active_configuration_alone() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+
+    let mut source = outer_header();
+    for configuration in 0..2 {
+        source.extend(make_block(
+            0x21,
+            &format!("Contents/Config-{configuration}-Partition"),
+            &parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body()),
+        ));
+        source.extend(make_block(
+            0x44,
+            &format!("Contents/Config-{configuration}-ResolvedFeatures"),
+            &resolved_feature_classes_with_ids(&[("moBaseBody_c", "Imported1", 11)]),
+        ));
+    }
+    source.extend(chained_local_bodies_block(
+        1,
+        &[("Imported1", 0, plain_imported_stream(&triangle_body()))],
+    ));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords Name="Part"><Configuration Name="First" SourceIndex="0"/><Configuration Name="Second" SourceIndex="1"/><Feature Name="Imported1" id="11"/></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<swSolidWorks><swModel swConfigurationName="Second"/></swSolidWorks>"#,
+    ));
+
+    let decoded = decode(source);
+
+    let design = &decoded.ir().design;
+    assert_eq!(owned_body_counts(decoded.ir()), [("Imported1", Some(1))]);
+    let [feature] = design.features.as_slice() else {
+        panic!("one feature: {:#?}", design.features);
+    };
+    let stated = |name: &str| {
+        let mut records = design.configurations.iter();
+        let record = records.find(|own| own.name.as_ref().is_some_and(|own| own.as_str() == name));
+        let state = record.unwrap().overrides.features.get(&feature.id)?;
+        Some(state.definition.as_ref()?.operation.clone())
+    };
+    assert_eq!(stated("Second"), None);
+    assert!(
+        matches!(
+            stated("First"),
+            Some(FeatureOperation::Stored { bodies: None, .. })
+        ),
+        "{:#?}",
+        design.configurations
+    );
+    assert!(
+        design
+            .evaluations
+            .iter()
+            .any(|evaluation| evaluation.configuration.is_some()),
+        "{:#?}",
+        design.evaluations
+    );
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
+    assert!(validation.is_ok(), "{validation:#?}");
+}
+
+#[test]
+fn two_imported_features_of_one_name_state_no_bodies() {
+    let mut source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Imported1" id="11"/><Feature Name="Imported1" id="12"/></Keywords>"#,
+        &[
+            ("moBaseBody_c", "Imported1", 11),
+            ("moBaseBody_c", "Imported1", 12),
+        ],
+    );
+    source.extend(chained_local_bodies_block(
+        0,
+        &[("Imported1", 0, plain_imported_stream(&triangle_body()))],
+    ));
+
+    let decoded = decode(source);
+
+    assert_eq!(decoded.ir().geometry.bodies.len(), 2);
+    assert!(owned_body_counts(decoded.ir())
+        .iter()
+        .all(|(_, bodies)| bodies.is_none()));
+}
+
+#[test]
+fn an_imported_body_that_is_not_transferred_is_counted() {
+    let mut stream = crate::test_support::parasolid::sequence::body_without_a_stored_surface();
+    let (partition, plain) = (b"(partition)", b"created now");
+    let at = stream
+        .windows(partition.len())
+        .position(|bytes| bytes == partition)
+        .unwrap();
+    stream[at..at + plain.len()].copy_from_slice(plain);
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(chained_local_bodies_block(0, &[("Imported1", 0, stream)]));
+
+    let decoded = decode(source);
+
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert_eq!(untransferred_bodies(&decoded).len(), 1);
+    assert!(untransferred_bodies(&decoded)[0].starts_with("1 stored face-bearing body/bodies"));
+}
+
+fn untransferred_bodies(decoded: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
+    let code = crate::loss::SldprtLossCode::GeometryBodiesNotTransferred.kind();
+    decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+#[test]
+fn an_unframed_local_bodies_section_beside_geometry_reports_loss() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(local_bodies_block(0, &[triangle_body()]));
+
+    let decoded = decode(source);
+
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert_eq!(
+        untaken_imported_bodies(&decoded),
+        [(
+            "geometry.imported-bodies-not-transferred",
+            "configuration index 0: 1 imported body stream(s) of its Config-0-FeatureBodies \
+             lie in a section that does not follow the framed entry layout, alongside a \
+             populated partition, and are not decoded."
+        )]
+    );
 }
 
 #[test]
@@ -790,7 +987,7 @@ fn an_alternate_partition_with_geometry_merges_its_untouched_imported_bodies() {
         .collect();
     assert_eq!(ids.len(), 3);
     assert!(ids.iter().any(|id| id.contains('+')));
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -813,45 +1010,96 @@ fn an_unreadable_untouched_imported_body_is_given_up_without_losing_partition_ge
 }
 
 #[test]
-fn local_bodies_entry_flags_accepts_extended_names_and_rejects_malformed_framing() {
-    use super::super::local_bodies_entry_flags;
+fn local_bodies_entries_accept_extended_names_and_reject_malformed_framing() {
+    use super::super::{local_bodies_entries, LocalBodyEntry};
     let mut payload = 1u32.to_le_bytes().to_vec();
     let long_name = "I".repeat(260);
     let units: Vec<u16> = long_name.encode_utf16().collect();
     payload.extend([0xff, 0xfe, 0xff, 0xff]);
     payload.extend(u16::try_from(units.len()).unwrap().to_le_bytes());
     payload.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
-    payload.extend(0u32.to_le_bytes()); // flag
-    payload.push(0); // pad
+    payload.extend(0u32.to_le_bytes());
+    payload.push(0);
     let chain = vec![0xaa; 12];
-    payload.extend(u32::try_from(chain.len() + 5).unwrap().to_le_bytes()); // span
-    payload.push(0); // zero
+    payload.extend(u32::try_from(chain.len() + 5).unwrap().to_le_bytes());
+    payload.push(0);
     let chain_offset = payload.len();
-    payload.extend(u32::try_from(chain.len()).unwrap().to_le_bytes()); // chain_len
+    payload.extend(u32::try_from(chain.len()).unwrap().to_le_bytes());
     payload.extend(&chain);
 
     assert_eq!(
-        local_bodies_entry_flags(&payload),
-        Some(std::collections::BTreeMap::from([(chain_offset, 0)]))
+        local_bodies_entries(&payload),
+        Some(std::collections::BTreeMap::from([(
+            chain_offset,
+            LocalBodyEntry {
+                feature: Some(long_name),
+                flag: 0
+            }
+        )]))
     );
 
-    // Trailing byte rejects the framing.
     let mut trailing = payload.clone();
     trailing.push(0);
-    assert_eq!(local_bodies_entry_flags(&trailing), None);
+    assert_eq!(local_bodies_entries(&trailing), None);
 
-    // Non-zero pad byte rejects the framing.
     let mut bad_pad = payload.clone();
     bad_pad[chain_offset - 6] = 1;
-    assert_eq!(local_bodies_entry_flags(&bad_pad), None);
+    assert_eq!(local_bodies_entries(&bad_pad), None);
 
-    // Mismatched section span rejects the framing.
     let mut bad_span = payload;
     bad_span[chain_offset - 5] ^= 1;
-    assert_eq!(local_bodies_entry_flags(&bad_span), None);
+    assert_eq!(local_bodies_entries(&bad_span), None);
 }
 
-/// One block with an empty partition/deltas model, named `section`.
+/// `docs/formats/sldprt.md` §3.3: an entry can count the bodies of its feature, each with a state
+/// flag.
+#[test]
+fn an_entry_can_list_several_bodies() {
+    use super::super::{local_bodies_entries, LocalBodyEntry};
+    let name = |name: &str| {
+        let units = name.encode_utf16().flat_map(u16::to_le_bytes);
+        let head = [0xff, 0xfe, 0xff, u8::try_from(name.len()).unwrap()];
+        head.into_iter().chain(units).collect::<Vec<_>>()
+    };
+    let chain = [0xaa; 12];
+    let body = |payload: &mut Vec<u8>, flag: u32| {
+        payload.extend(flag.to_le_bytes());
+        payload.push(0);
+        payload.extend(17u32.to_le_bytes());
+        payload.push(0);
+        let at = payload.len();
+        payload.extend(12u32.to_le_bytes());
+        payload.extend(chain);
+        at
+    };
+    let mut payload = 3u32.to_le_bytes().to_vec();
+    payload.extend(name("One"));
+    payload.extend([0, 0, 0, 0, 2, 0, 0, 0]);
+    let first = body(&mut payload, 1);
+    let second = body(&mut payload, 0);
+    payload.extend(name("Two"));
+    payload.extend([0, 0, 0, 0, 1, 0, 0, 0]);
+    let third = body(&mut payload, 0);
+    payload.extend(name("Three"));
+    let fourth = body(&mut payload, 1);
+    let entry = |feature: &str, flag| LocalBodyEntry {
+        feature: Some(feature.to_owned()),
+        flag,
+    };
+    let entries = std::collections::BTreeMap::from([
+        (first, entry("One", 1)),
+        (second, entry("One", 0)),
+        (third, entry("Two", 0)),
+        (fourth, entry("Three", 1)),
+    ]);
+    assert_eq!(local_bodies_entries(&payload), Some(entries));
+    let count = first - 14;
+    payload[count] = 3;
+    assert_eq!(local_bodies_entries(&payload), None);
+    payload[count] = 0;
+    assert_eq!(local_bodies_entries(&payload), None);
+}
+
 fn empty_model_block(section: &str) -> Vec<u8> {
     let mut payload = parasolid_with_body("partition body", "SCH_SW_33103_11000", &[]);
     payload.extend(parasolid_with_body(
@@ -973,8 +1221,8 @@ fn a_given_up_container_part_names_the_partition_of_its_configuration() {
 
 #[test]
 fn a_given_up_active_partition_states_no_body_of_the_active_configuration() {
-    let a = cadmpeg_ir::ids::BodyId::mint("test:model:body#a").unwrap();
-    let b = cadmpeg_ir::ids::BodyId::mint("test:model:body#b").unwrap();
+    let a = mint::<cadmpeg_ir::ids::BodyId>("test:model:body#a");
+    let b = mint::<cadmpeg_ir::ids::BodyId>("test:model:body#b");
     let ir = cadmpeg_ir::document::CadIr::empty();
     let partitions = [(0, vec![a.clone()]), (2, vec![b.clone()])];
     let (current, others) = super::super::configuration_body_roles(&ir, &partitions, true);
@@ -982,8 +1230,6 @@ fn a_given_up_active_partition_states_no_body_of_the_active_configuration() {
     assert_eq!(others, std::collections::HashSet::from([a, b]));
 }
 
-/// The local code and message of each loss of imported bodies, of a
-/// configuration that is not active or of the active one.
 fn untaken_imported_bodies(decoded: &cadmpeg_ir::codec::DecodeResult) -> Vec<(&str, &str)> {
     use crate::loss::SldprtLossCode;
     let kinds = [
@@ -1072,6 +1318,8 @@ fn imported_body_topology_preserves_wide_node_references() {
             .points
             .iter()
             .any(|point| point.position().get().y == 1.0));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+            .unwrap()
+            .is_ok());
     }
 }

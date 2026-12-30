@@ -2,9 +2,13 @@
 //! The operands of a feature, stated in the fields of its operation.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionInput, ConstructionKind, InputReference, Relation,
+    ScalarDimension, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::{
     Kept, Pattern, PatternInstances, PatternSeeds, SplitMode, SplitTool,
 };
@@ -16,21 +20,21 @@ use cadmpeg_ir::design::ops::shared::{
     CircularLayout, Limit, LinearLayout, LinearRun, Locus, MirrorLayout, PatternLayout, Span,
 };
 use cadmpeg_ir::design::ops::swept::{ExtrudeOrigin, SweepSection};
-use cadmpeg_ir::design::options::{BodyForm, LimitOffset, NativeOptions, SolidOutput, ThinWall};
-use cadmpeg_ir::design::selection::{MemberOrder, Selection};
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::design::options::{BodyForm, LimitOffset, NativeOption, SolidOutput, ThinWall};
+use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picked, PrincipalEntity, Selection};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::datums;
-use super::selections::{self, construction_on, Field, Reach};
+use super::selections::{self, construction, construction_on, Field, Reach};
 use crate::operation::{
-    BallRadius, DirectedRun, Drawn, EdgeSet, End, Layout, Operands, PatternOperands, SketchPick,
-    Slope, Target,
+    BallRadius, DirectedRun, Drawn, EdgeSet, End, HoleDirection, Layout, Operands, PatternOperands,
+    SketchPick, Slope, Target,
 };
 
 pub(super) mod shapes;
 mod sheet_metal;
 
-/// Fill the fields of `operation` that `operands` establishes.
 pub(super) fn bind(
     operation: &mut FeatureOperation,
     operands: &Operands,
@@ -146,6 +150,23 @@ fn fields(
                 let sketch = sketch.map(|sketch| Drawn::Sketch(SketchPick::whole(sketch)));
                 drawn(points, sketch.as_ref(), Field::Geometry, reach)?;
             }
+            hole.direction = operands
+                .hole_direction
+                .as_ref()
+                .map(|direction| hole_direction(direction, reach))
+                .transpose()?
+                .flatten();
+            if let Some(section) = &operands.hole_section {
+                if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("catia"), "Profile") {
+                    hole.native_options.insert(
+                        key,
+                        NativeOption::OrderedSelection(selections::named(
+                            reach.place.anchor(),
+                            vec![Picked::new(PickTarget::Sketch(section.clone()))],
+                        )?),
+                    );
+                }
+            }
             hole.extent = operands
                 .hole_extent
                 .as_ref()
@@ -183,7 +204,11 @@ fn fields(
                 set.angle = slope.angle.clone().map(DraftAngle::One);
             }
             draft.pull = pull(slope);
-            draft.neutral = built(slope.neutral.as_ref(), reach)?;
+            draft.neutral = slope
+                .neutral
+                .as_ref()
+                .map(|neutral| on(neutral, reach))
+                .transpose()?;
         }
         FeatureOperation::Thicken(thicken) => {
             thicken.thickness.clone_from(&operands.thickness);
@@ -273,19 +298,16 @@ fn ball(radius: &BallRadius, reach: Reach<'_>) -> Result<FilletSize, CodecError>
                     let mut at = shapes::on(&station.point, reach)?;
                     at.resolved = station.at;
                     Ok(ValueStation {
-                        at: StationAt::Point(at),
                         value: station.radius.clone().map(Dimension::Parameter),
+                        ..ValueStation::new(StationAt::Point(at))
                     })
                 })
                 .collect::<Result<_, CodecError>>()?,
-            law: None,
-            chain_start: None,
+            ..Stations::new()
         }),
     })
 }
 
-/// Select `target` in `selection`, and return whether a stated sketch holds the
-/// target.
 fn drawn<O: MemberOrder>(
     selection: &mut Selection<O>,
     target: Option<&Drawn>,
@@ -309,7 +331,6 @@ fn drawn<O: MemberOrder>(
     }
 }
 
-/// The thin wall of a solid that a section sweeps.
 fn thin(output: &mut SolidOutput, operands: &Operands) {
     output.body = operands
         .thickness
@@ -318,7 +339,6 @@ fn thin(output: &mut SolidOutput, operands: &Operands) {
         .or_else(|| output.body.take());
 }
 
-/// Select `targets` in `selection`, which stays unread where there are none.
 fn records<O: MemberOrder>(
     selection: &mut Selection<O>,
     targets: &[Target],
@@ -330,7 +350,6 @@ fn records<O: MemberOrder>(
     Ok(())
 }
 
-/// The construction on `target`.
 fn on<K: ConstructionKind>(
     target: &Target,
     reach: Reach<'_>,
@@ -338,14 +357,6 @@ fn on<K: ConstructionKind>(
     reach.one(target, Field::Any).map(construction_on)
 }
 
-fn built<K: ConstructionKind>(
-    target: Option<&Target>,
-    reach: Reach<'_>,
-) -> Result<Option<Construction<K>>, CodecError> {
-    target.map(|target| on(target, reach)).transpose()
-}
-
-/// One set for each of `stated`, from the first of `sets`.
 fn sets<T: Clone, S>(
     sets: &[T],
     stated: &[EdgeSet<S>],
@@ -377,8 +388,59 @@ fn limit(end: &End, reach: Reach<'_>) -> Result<Limit<Length>, CodecError> {
     })
 }
 
-/// The stored pull direction.
-fn pull<K: ConstructionKind<Value = cadmpeg_ir::units::UnitVector3>>(
+/// The drilling direction of a hole.
+fn hole_direction(
+    direction: &HoleDirection,
+    reach: Reach<'_>,
+) -> Result<Option<Construction<kinds::Direction>>, CodecError> {
+    let vector = |unit: UnitVector3| -> Option<Construction<kinds::Direction>> {
+        let components = unit.as_raw();
+        let x = Dimension::Literal(FiniteReal::new(components.x)?);
+        let y = Dimension::Literal(FiniteReal::new(components.y)?);
+        let z = Dimension::Literal(FiniteReal::new(components.z)?);
+        let mut built = construction::<kinds::Direction>(ConstructionInput {
+            role: Some(cadmpeg_ir::design::construction::InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coordinates,
+            }),
+            value: Some(ScalarDimension::Components { x, y, z }),
+            ..ConstructionInput::new()
+        });
+        built.resolved = Some(unit);
+        Some(built)
+    };
+    Ok(match direction {
+        HoleDirection::Vector(unit) => vector(*unit),
+        HoleDirection::SketchNormal {
+            sketch,
+            reversed,
+            resolved,
+        } => {
+            let pick = PickTarget::SketchFrame {
+                sketch: sketch.clone(),
+                entity: PrincipalEntity::XyPlane,
+            };
+            match reach.sketch(sketch, pick)? {
+                Some(reference) => {
+                    let mut built = construction::<kinds::Direction>(ConstructionInput {
+                        role: Some(cadmpeg_ir::design::construction::InputRole {
+                            subject: Subject::Whole,
+                            relation: Relation::Perpendicular,
+                        }),
+                        reference: Some(InputReference::Picks(reference)),
+                        reversed: Some(*reversed),
+                        ..ConstructionInput::new()
+                    });
+                    built.resolved = *resolved;
+                    Some(built)
+                }
+                None => resolved.and_then(vector),
+            }
+        }
+    })
+}
+
+fn pull<K: ConstructionKind<Value = cadmpeg_ir::scalar::UnitVector3>>(
     slope: &Slope,
 ) -> Option<Construction<K>> {
     slope.pull.map(|pull| Construction {
@@ -391,7 +453,7 @@ fn pull<K: ConstructionKind<Value = cadmpeg_ir::units::UnitVector3>>(
     })
 }
 
-fn pattern(stated: &PatternOperands, reach: Reach<'_>) -> Result<Pattern, CodecError> {
+pub(super) fn pattern(stated: &PatternOperands, reach: Reach<'_>) -> Result<Pattern, CodecError> {
     let seeds = if stated.seeds.is_empty() {
         PatternSeeds::Bodies {
             bodies: selections::own_body(reach.place)?,
@@ -404,31 +466,27 @@ fn pattern(stated: &PatternOperands, reach: Reach<'_>) -> Result<Pattern, CodecE
         }
     };
     let directed = |directed: &DirectedRun| {
+        let mut direction = on(&directed.direction, reach)?;
+        direction.resolved = directed.measured.or(direction.resolved);
         Ok::<_, CodecError>(LinearRun {
-            direction: on(&directed.direction, reach)?,
+            direction,
             run: directed.run.clone(),
         })
     };
     let layout = match &stated.layout {
         Layout::Rectangular { first, second } => PatternLayout::Linear(LinearLayout {
-            first: directed(first)?,
             second: second.as_ref().map(directed).transpose()?,
-            seed_only: None,
+            ..LinearLayout::new(directed(first)?)
         }),
         Layout::Circular {
             axis,
             angular,
             radial,
         } => PatternLayout::Circular(CircularLayout {
-            axis: on(axis, reach)?,
-            angular: angular.clone(),
             radial: Some(radial.clone()),
-            orientation: None,
+            ..CircularLayout::new(on(axis, reach)?, angular.clone())
         }),
-        Layout::Mirror { plane } => PatternLayout::Mirror(MirrorLayout {
-            plane: on(plane, reach)?,
-            stitch_tolerance: None,
-        }),
+        Layout::Mirror { plane } => PatternLayout::Mirror(MirrorLayout::new(on(plane, reach)?)),
         Layout::Points { points, anchor } => PatternLayout::Points {
             points: reach.records(points, Field::Any)?,
             reference: anchor
@@ -437,11 +495,9 @@ fn pattern(stated: &PatternOperands, reach: Reach<'_>) -> Result<Pattern, CodecE
                 .transpose()?,
         },
     };
-    Ok(Pattern {
+    Ok(Pattern::new(
         seeds,
         layout,
-        instances: PatternInstances::Implicit(Vec::new()),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })
+        PatternInstances::Implicit(Vec::new()),
+    ))
 }

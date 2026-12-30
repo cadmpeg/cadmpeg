@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::drawings::DrawingId;
+use cadmpeg_ir::ids::DrawingId;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{CurveId, PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::{
     HorizontalAnchor, Placement, PmiDefinition, PmiTarget, Presentation, PresentationForm,
@@ -15,7 +16,7 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{Meshed, TessellationId};
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 
@@ -29,7 +30,6 @@ use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
-/// What the presentation pass reads.
 pub(super) struct Source<'a> {
     pub(super) exchange: &'a Exchange,
     pub(super) geometry: &'a GeometryData,
@@ -37,23 +37,19 @@ pub(super) struct Source<'a> {
     pub(super) hidden: &'a BTreeSet<u64>,
 }
 
-/// What later passes need of the presentations.
 #[derive(Default)]
 pub(in crate::reader) struct Outcome {
-    /// Each annotation occurrence and the callout it is part of.
     pub(in crate::reader) folded: BTreeMap<u64, u64>,
     pub(in crate::reader) flat: Vec<FlatPlacement>,
 }
 
 impl Outcome {
-    /// The callouts and occurrences of the presentations that a drawing places.
     pub(in crate::reader) fn flat_items(&self) -> BTreeSet<u64> {
         let items = self.flat.iter().flat_map(|flat| flat.items.iter());
         items.copied().collect()
     }
 }
 
-/// A `DRAUGHTING_MODEL_ITEM_ASSOCIATION` and what its definition names.
 struct Link {
     id: u64,
     meaning: Meaning,
@@ -63,39 +59,29 @@ struct Link {
 enum Meaning {
     Semantic(PmiId),
     Targets(Vec<InstanceTarget<PmiTarget>>),
-    /// A definition that the document states no annotation or target for.
     Unstated,
 }
 
-/// An `ANNOTATION_PLANE` and the plane or planar box it states.
 struct Plane {
     id: u64,
     name: Option<String>,
     transform: Transform,
 }
 
-/// One text literal or symbol and the placement of its own.
 struct Carrier {
     id: u64,
     text: Option<(String, Option<String>)>,
-    /// The point of the text that lies at the placement.
     anchor: Option<TextAnchor>,
     placement: Option<Located>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Located {
-    /// The placement record.
-    id: u64,
     transform: Transform,
-    /// Whether the placement is two-dimensional, in the plane z = 0.
     flat: bool,
-    /// Whether a two-dimensional placement states its x axis.
     turned: bool,
 }
 
-/// The records of one presentation: a callout with its member occurrences, or
-/// one occurrence.
 struct Unit {
     id: u64,
     members: Vec<u64>,
@@ -108,27 +94,19 @@ impl Unit {
     }
 }
 
-/// The curves that the occurrences of a presentation draw, and each leader
-/// among those occurrences with its curves.
 struct Drawn {
     curves: Vec<CurveId>,
     leaders: Vec<(u64, Vec<CurveId>)>,
-    /// The occurrences that draw something else also.
     partly: BTreeSet<u64>,
 }
 
-/// What one tessellated occurrence of the presentation `unit` draws.
 struct TessellatedWalk<'a> {
     unit: u64,
     name: Option<&'a str>,
     curves: Vec<CurveId>,
-    /// Each item reached, and whether the presentation holds all that it draws.
     visited: BTreeMap<u64, bool>,
 }
 
-/// Leaves the curve of each occurrence in `strokes` to the view that draws it.
-/// A presentation that states no more than that curve is removed, and another
-/// one names the curve.
 pub(in crate::reader) fn settle_strokes(strokes: &BTreeMap<u64, (DrawingId, u32)>, ir: &mut CadIr) {
     let strokes = strokes
         .iter()
@@ -178,8 +156,6 @@ struct Reader<'a, 'b> {
     outcome: Outcome,
 }
 
-/// Reads one presentation for each callout and one for each annotation
-/// occurrence that is in no callout.
 pub(super) fn read(
     source: Source<'_>,
     ir: &mut CadIr,
@@ -339,7 +315,6 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
-    /// Adds the presentation of `unit`.
     fn push(
         &mut self,
         unit: &Unit,
@@ -383,8 +358,8 @@ impl Reader<'_, '_> {
             if let Some((text, font)) = &carrier.text {
                 presentation.text = Some(text.clone());
                 presentation.text_style = font.clone().map(|font| TextStyle {
-                    height: None,
                     font_family: Some(font),
+                    ..TextStyle::new()
                 });
                 presentation.anchor = carrier.anchor;
                 self.typed.insert(carrier.id);
@@ -431,8 +406,6 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
-    /// Charges, once for each fact of a record, what no member of a presentation
-    /// holds.
     fn charge(&mut self, id: u64, what: &str) {
         if self.charged.insert((id, what.to_owned())) {
             let name = self.record(id).and_then(RawRecord::simple_name);
@@ -473,8 +446,6 @@ impl Reader<'_, '_> {
         links.into_iter().collect()
     }
 
-    /// The visibility of a callout is that of the callout itself or of all its
-    /// occurrences that draw something. A placeholder draws nothing.
     fn visible(&mut self, unit: &Unit) -> Option<bool> {
         let hidden = self.source.hidden;
         let drawing = unit
@@ -500,8 +471,6 @@ impl Reader<'_, '_> {
         None
     }
 
-    /// Collects the text literals, the glyphs and the symbols that `item`
-    /// draws. `within` places the mapped item that holds `item`.
     fn carriers(
         &mut self,
         item: u64,
@@ -566,7 +535,6 @@ impl Reader<'_, '_> {
                 }
                 self.carriers(inner, placement.or(within), visited, &mut inside, ctx)?;
             }
-            // A symbol lies at its own target. Its text does not move it.
             let symbol = record.partial("ANNOTATION_SYMBOL").is_some();
             if symbol {
                 for carrier in &mut inside {
@@ -599,7 +567,6 @@ impl Reader<'_, '_> {
             let (transform, turned) =
                 frames::flat_placement(self.source.exchange, self.source.geometry, id)?;
             return Some(Located {
-                id,
                 transform,
                 flat: true,
                 turned,
@@ -607,15 +574,12 @@ impl Reader<'_, '_> {
         }
         let placement = *self.source.geometry.placements.get(&id)?;
         Some(Located {
-            id,
             transform: super::super::geometry::placement_transform(placement)?,
             flat: false,
             turned: false,
         })
     }
 
-    /// The point of the text that a text literal places. Charges another
-    /// alignment, and a writing direction that is not to the right.
     fn anchor(&mut self, id: u64, literal: &TextLiteral<'_>) -> Option<TextAnchor> {
         let alignment = literal.alignment.and_then(|value| {
             decode_text(
@@ -641,7 +605,6 @@ impl Reader<'_, '_> {
         anchor
     }
 
-    /// The font family that a text literal names. A blank name names none.
     fn font(&mut self, id: Option<u64>) -> Option<String> {
         let id = id?;
         let exchange = self.source.exchange;
@@ -685,7 +648,11 @@ impl Reader<'_, '_> {
             .flat_map(|id| self.planes.get(id).into_iter().flatten())
             .collect::<Vec<_>>();
         let first = planes.first().map(|plane| plane.transform);
-        let plane = first.filter(|first| planes.iter().all(|plane| plane.transform == *first));
+        let plane = first.filter(|first| {
+            planes
+                .iter()
+                .all(|plane| frames::transforms_agree(plane.transform, *first))
+        });
         let held = planes
             .iter()
             .filter(|plane| plane.name.is_none() || plane.name.as_deref() == name)
@@ -718,24 +685,25 @@ impl Reader<'_, '_> {
         if located.is_empty() {
             located.extend(carriers.iter().filter_map(|carrier| carrier.placement));
         }
-        located.sort_by_key(|placement| placement.id);
-        located.dedup_by_key(|placement| placement.id);
+        let mut ambiguous_carrier = false;
         let carrier = match located[..] {
             [] => None,
-            [carrier] => Some(carrier),
+            [first, ref others @ ..] if others.iter().all(|other| *other == first) => Some(first),
             _ => {
-                if plane.is_none() {
-                    self.losses.push(
-                        StepLossCode::PresentationAnnotationPlacementAmbiguous.note(format!(
-                            "presentation annotation #{} has {} reachable placement carriers with no unique placement",
-                            unit.id,
-                            located.len()
-                        )),
-                    );
-                }
+                ambiguous_carrier = true;
+                self.losses.push(
+                    StepLossCode::PresentationAnnotationPlacementAmbiguous.note(format!(
+                        "presentation annotation #{} has {} reachable placement carriers with no unique placement",
+                        unit.id,
+                        located.len()
+                    )),
+                );
                 None
             }
         };
+        if ambiguous_carrier {
+            return None;
+        }
         if let (Some(plane), None) = (plane, carrier) {
             self.typed.extend(held);
             return Some(Placement::plane(plane));
@@ -825,7 +793,6 @@ impl Reader<'_, '_> {
         })
     }
 
-    /// The curves that `item` draws, and whether they are all that it draws.
     fn drawn(
         &mut self,
         item: u64,
@@ -870,29 +837,19 @@ impl Reader<'_, '_> {
         Ok((curves, complete))
     }
 
-    /// Whether the presentation holds the name of a set that it draws, which is
-    /// charged where it does not. The practices give a set the type of the
-    /// presented PMI as its name, for which a presentation has no member.
     fn holds_set_name(&mut self, set: u64, presentation: Option<&str>) -> bool {
         let exchange = self.source.exchange;
-        let name = exchange
-            .records()
-            .get(set)
-            .and_then(|record| match record.simple_name() {
-                Some(_) => record.parameter(0),
-                None => named_parameter(record, "REPRESENTATION_ITEM", 0),
-            });
-        let name = name.and_then(|value| {
-            decode_text(
+        let name = exchange.records().get(set).and_then(|record| {
+            super::super::decode_metadata_name(
                 exchange,
-                value,
-                self.losses,
+                record,
                 set,
+                &[],
                 "presented geometry name",
-                StepLossCode::MetadataStringInvalid,
+                self.losses,
             )
         });
-        match name.filter(|name| !name.is_empty() && presentation != Some(name.as_str())) {
+        match name.filter(|name| presentation != Some(name.as_str())) {
             Some(name) => {
                 self.charge(set, &format!("is named {name:?}, which no member holds"));
                 false
@@ -901,8 +858,6 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// Adds the curves that the tessellated `item` draws, and gives its meshes
-    /// to the presentation. Returns whether they are all that it draws.
     fn tessellated(
         &mut self,
         item: u64,
@@ -970,7 +925,6 @@ impl Reader<'_, '_> {
         Ok(self.mesh(item, index, walk.unit))
     }
 
-    /// Gives a mesh to the presentation of `unit`, where nothing else has it.
     fn mesh(&mut self, item: u64, index: usize, unit: u64) -> bool {
         let mesh = &mut self.ir.model.tessellations[index];
         match &mesh.of {
@@ -1035,14 +989,12 @@ impl Reader<'_, '_> {
             .map(|_| PresentationForm::Symbol)
     }
 
-    /// `path` from its tip, the end at which a terminator of `leader` lies. A
-    /// leader with no terminator keeps the sense of its curve.
     fn tip_first(
         &self,
         leader: u64,
-        mut path: Vec<cadmpeg_ir::units::FiniteVector<2>>,
+        mut path: Vec<cadmpeg_ir::scalar::FiniteVector<2>>,
         placement: Option<&Placement>,
-    ) -> Vec<cadmpeg_ir::units::FiniteVector<2>> {
+    ) -> Vec<cadmpeg_ir::scalar::FiniteVector<2>> {
         let exchange = self.source.exchange;
         let terminators = exchange.entities_any(&["LEADER_TERMINATOR", "TERMINATOR_SYMBOL"]);
         for (_, record) in terminators {
@@ -1067,16 +1019,13 @@ impl Reader<'_, '_> {
         path
     }
 
-    /// A draughting model that states nothing but a list of presentations is
-    /// read by reading them.
     fn claim_models(&mut self) {
         let exchange = self.source.exchange;
         for (id, record) in exchange.entities("DRAUGHTING_MODEL") {
             let named = record
                 .parameter(0)
                 .is_none_or(|name| !matches!(name, Value::String(text) if text.is_empty()));
-            let items = representation::item_values(record)
-                .or_else(|| record.parameter(1).and_then(ValueExt::list));
+            let items = representation::item_values(record);
             let read = items.unwrap_or_default().iter().all(|item| {
                 item.reference().is_some_and(|item| {
                     self.typed.contains(&item)
@@ -1179,19 +1128,14 @@ fn read_planes(source: &Source<'_>, losses: &mut Vec<LossNote>) -> BTreeMap<u64,
         let Some(transform) = transform else {
             continue;
         };
-        let name = named_parameter(record, "REPRESENTATION_ITEM", 0)
-            .or_else(|| record.parameter(0).filter(|_| simple))
-            .and_then(|value| {
-                decode_text(
-                    source.exchange,
-                    value,
-                    losses,
-                    id,
-                    "annotation plane name",
-                    StepLossCode::MetadataStringInvalid,
-                )
-            })
-            .filter(|name| !name.is_empty());
+        let name = super::super::decode_metadata_name(
+            source.exchange,
+            record,
+            id,
+            &[],
+            "annotation plane name",
+            losses,
+        );
         for element in elements.and_then(ValueExt::list).unwrap_or_default() {
             if let Some(element) = element.reference() {
                 let rows = planes.entry(element).or_default();
@@ -1262,7 +1206,6 @@ fn contents(record: &RawRecord) -> Vec<u64> {
     ids
 }
 
-/// `styled_item.item` of an annotation occurrence.
 pub(in crate::reader) fn occurrence_item(record: &RawRecord) -> Option<u64> {
     match record.partial("STYLED_ITEM") {
         Some(partial) => partial.parameters.last()?.reference(),
@@ -1270,8 +1213,6 @@ pub(in crate::reader) fn occurrence_item(record: &RawRecord) -> Option<u64> {
     }
 }
 
-/// Whether the presentation holds what the occurrence draws. No member of it
-/// holds a fill area or the symbol of a terminator.
 fn is_read(record: &RawRecord) -> bool {
     let mut partials = record.partials.iter();
     partials.any(|partial| is_presentation_annotation(&partial.name))
@@ -1294,30 +1235,23 @@ fn is_placeholder(record: &RawRecord) -> bool {
     })
 }
 
-/// A symbol at an end of the curve that it annotates.
 fn is_terminator(record: &RawRecord) -> bool {
-    let mut partials = record.partials.iter();
-    partials.any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "TERMINATOR_SYMBOL" | "LEADER_TERMINATOR" | "DIMENSION_CURVE_TERMINATOR"
-        )
-    })
+    record.has_any_partial(&[
+        "TERMINATOR_SYMBOL",
+        "LEADER_TERMINATOR",
+        "DIMENSION_CURVE_TERMINATOR",
+    ])
 }
 
-/// The item of an annotation occurrence that curves draw.
 pub(in crate::reader) fn drawn_item(record: &RawRecord) -> Option<u64> {
-    let by_curves = record.partials.iter().any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "ANNOTATION_CURVE_OCCURRENCE"
-                | "ANNOTATION_FILL_AREA_OCCURRENCE"
-                | "TESSELLATED_ANNOTATION_OCCURRENCE"
-                | "LEADER_CURVE"
-                | "DIMENSION_CURVE"
-                | "PROJECTION_CURVE"
-        )
-    }) || matches!(
+    let by_curves = record.has_any_partial(&[
+        "ANNOTATION_CURVE_OCCURRENCE",
+        "ANNOTATION_FILL_AREA_OCCURRENCE",
+        "TESSELLATED_ANNOTATION_OCCURRENCE",
+        "LEADER_CURVE",
+        "DIMENSION_CURVE",
+        "PROJECTION_CURVE",
+    ]) || matches!(
         record.simple_name(),
         Some("ANNOTATION_OCCURRENCE" | "DRAUGHTING_ANNOTATION_OCCURRENCE")
     );
@@ -1332,7 +1266,6 @@ struct TextLiteral<'a> {
     font: Option<u64>,
 }
 
-/// The point that an alignment of two words states.
 fn text_anchor(alignment: &str) -> Option<TextAnchor> {
     let (vertical, horizontal) = alignment.split_once(' ')?;
     Some(TextAnchor {
@@ -1352,8 +1285,6 @@ fn text_anchor(alignment: &str) -> Option<TextAnchor> {
     })
 }
 
-/// The attributes of a text literal. A simple instance states the name of the
-/// representation item before them; some writers leave it out.
 fn text_literal(record: &RawRecord) -> Option<TextLiteral<'_>> {
     let partial = record
         .partials
@@ -1387,7 +1318,6 @@ fn composite_text(record: &RawRecord) -> Option<&Value> {
     named_parameter(record, "COMPOSITE_TEXT", 0)
 }
 
-/// The mapping source and target of an annotation text or symbol.
 fn annotation_map(record: &RawRecord) -> Option<(u64, u64)> {
     record.partials.iter().find(|partial| {
         partial.name == "ANNOTATION_SYMBOL" || partial.name.starts_with("ANNOTATION_TEXT")
@@ -1402,7 +1332,6 @@ fn annotation_map(record: &RawRecord) -> Option<(u64, u64)> {
     ))
 }
 
-/// The origin and the representation of a representation map.
 fn map_source(record: &RawRecord) -> Option<(u64, u64)> {
     let parameters = match record.partial("REPRESENTATION_MAP") {
         Some(partial) => partial.parameters.as_slice(),
@@ -1419,8 +1348,6 @@ fn symbol_placement(record: &RawRecord) -> Option<u64> {
     named_parameter(record, "SYMBOL_TARGET", usize::from(simple))?.reference()
 }
 
-/// The placement of a glyph, of a defined symbol, or of an annotation
-/// placeholder.
 fn glyph_placement(exchange: &Exchange, record: &RawRecord) -> Option<u64> {
     let simple = usize::from(record.simple_name().is_some());
     if let Some(value) = named_parameter(record, "DEFINED_CHARACTER_GLYPH", simple + 1) {
@@ -1455,7 +1382,6 @@ fn placed_within(within: Option<Located>, own: Option<Located>) -> Option<Locate
     }
 }
 
-/// The transform of mapped items to the coordinates that hold the target.
 fn mapped_within(target: Option<Located>, origin: Option<Located>) -> Option<Located> {
     let target = target?;
     let origin = origin?;

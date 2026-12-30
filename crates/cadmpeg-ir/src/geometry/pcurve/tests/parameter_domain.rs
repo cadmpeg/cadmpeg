@@ -18,7 +18,6 @@ fn pcurve_parameter_domain_stops_at_the_admitted_nesting_depth() {
             .expect("admitted nesting");
         assert!(accepted.parameter_domain(ctx).unwrap().is_some());
 
-        // Constructor admission also rejects a carrier beyond the inline bound.
         assert_eq!(
             placed_pcurve(
                 crate::geometry::MAX_GEOMETRY_NESTING + 1,

@@ -3,6 +3,9 @@
 use super::generated_cap_plane_extent;
 use crate::decode::holes::sweep::extrusion_extent_and_direction;
 use crate::decode::operation::ExtrudeExtent;
+use crate::decode::sweep::extent::{
+    generated_extrusion_travel, report_extent_conflicts, GeneratedTravel, SectionPlacement,
+};
 use crate::decode::tests::service_feature_plane_equations;
 use crate::test_support::cylinder_geometry;
 use crate::test_support::feature_entity_table;
@@ -18,6 +21,68 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonZeroLength;
+
+fn end_cap_scan() -> crate::container::ContainerScan<'static> {
+    let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
+        "extent",
+        &[
+            ("AllFeatur", Vec::new()),
+            ("VisibGeom", b"srf_array\0\xf8\x01\xe3\x20\x22\x07\x01\x00\x00\x48\x00\x00\xe4\x2f\x00\x00\xe4\x48\x00\x00\xe4\x48\x00\x00\x2f\x00\x00\xe4\x48\x00\x00\xe3\x0f\x18\xe5\x0f\x18\xe5\x0f\x18\xe4\x48\x00\x00\xe3".to_vec()),
+        ],
+    ));
+    scan.features.entity_tables.push(feature_entity_table(
+        7,
+        29,
+        vec![
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+        ],
+    ));
+    scan.features.section_transforms.push(
+        crate::placement::FeatureSectionTransform::new(
+            70,
+            Some(7),
+            [0.0, 0.0, -10.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0,
+        )
+        .expect("placed section"),
+    );
+    scan
+}
+
+#[test]
+fn end_cap_at_stored_depth_orients_a_sweep_without_a_start_face() {
+    let scan = end_cap_scan();
+    assert_eq!(
+        super::end_cap_travel(&scan, 7, 8.0, false),
+        Some([0.0, 0.0, 1.0])
+    );
+    assert_eq!(
+        super::end_cap_travel(&scan, 7, 8.0, true),
+        Some([0.0, 0.0, 1.0])
+    );
+}
+
+#[test]
+fn end_cap_at_another_distance_or_with_ambiguous_ownership_is_unread() {
+    let mut scan = end_cap_scan();
+    assert_eq!(super::end_cap_travel(&scan, 7, 3.0, false), None);
+    let transform = scan
+        .features
+        .section_transforms
+        .first()
+        .expect("frame")
+        .clone();
+    scan.features.section_transforms.push(transform);
+    assert_eq!(super::end_cap_travel(&scan, 7, 8.0, false), None);
+    scan.features.section_transforms.pop();
+    let row = scan.surfaces.rows.first().expect("end row").clone();
+    scan.surfaces.nonvisible_rows.push(row);
+    assert_eq!(super::end_cap_travel(&scan, 7, 8.0, false), None);
+}
 
 fn expected_linear_plane_extent() -> (ExtrudeExtent, [f64; 3]) {
     (
@@ -76,15 +141,15 @@ fn generated_table_cap_classes_use_placed_cap_planes() {
         crate::surface::OutlinePlane {
             surface_id: 31,
             origin: [4.0, -2.0, 2.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 31,
         },
         crate::surface::OutlinePlane {
             surface_id: 32,
             origin: [4.0, -2.0, 8.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 32,
         },
     ]);
@@ -140,11 +205,10 @@ fn feature_plane_extent_reconciles_native_and_transferred_carriers() {
     )
     .is_none());
 
-    ir.geometry.surfaces[1] = Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        source_object: None,
-    };
+    ir.geometry.surfaces[1] = Surface::new(
+        SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+    );
     assert_eq!(
         service_feature_plane_equations(
             &scan,
@@ -426,10 +490,87 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         ),
         expected
     );
+
+    scan.features
+        .definitions
+        .push(crate::feature::definitions::FeatureDefinition {
+            section_3d: Some(crate::test_support::blank_section()),
+            ..definition
+        });
+    scan.features.section_transforms.push(transform);
+    scan.features.entity_tables[0] = feature_entity_table(
+        7,
+        29,
+        vec![
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(11)),
+        ],
+    )
+    .with_surface_ids([31, 32, 33]);
+    scan.surfaces
+        .rows
+        .extend([31, 32].map(|id| surface_row(id, crate::surface::SurfaceKind::Plane, 7, 0)));
+    let cap = |id, station| {
+        model_surface(
+            id,
+            plane_geometry([0.0, station, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+        )
+    };
+    ir.geometry.surfaces.extend([cap(31, 4.0), cap(32, 38.0)]);
+    let conflicts = |ir: &CadIr| {
+        let mut losses = Vec::new();
+        report_extent_conflicts(
+            &scan,
+            ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut losses,
+        )
+        .expect("admitted");
+        losses
+    };
+    assert_eq!(conflicts(&ir), []);
+    ir.geometry.surfaces[2] = cap(32, 40.0);
+    let losses = conflicts(&ir);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::CreoLossCode::FeatureSweepIncomplete.kind()
+    );
+    assert!(
+        losses[0].message.contains("34") && losses[0].message.contains("36"),
+        "{}",
+        losses[0].message
+    );
+
+    // The end cap lies on the other side of the section plane: the caps state the
+    // direction, whichever way the cylinder's axis runs.
+    ir.geometry.surfaces[2] = cap(32, -30.0);
+    let travel = generated_extrusion_travel(
+        &scan,
+        &ir,
+        &crate::decode::source_carriers::SourceUnitCarriers::default(),
+        7,
+        scan.features.definitions.first(),
+        SectionPlacement::Placed(&scan.features.section_transforms[0]),
+    )
+    .expect("admitted");
+    assert!(matches!(
+        travel,
+        Some(GeneratedTravel::Interval { span, normal })
+            if [span.lower(), span.upper()] == [-34.0, 0.0] && normal == [0.0, 1.0, 0.0]
+    ));
+    let losses = conflicts(&ir);
+    assert_eq!(losses.len(), 1);
+    assert!(
+        losses[0].message.contains("opposite direction"),
+        "{}",
+        losses[0].message
+    );
 }
 
 #[test]
-fn trimmed_perpendicular_sides_prove_only_travel_direction() {
+fn perpendicular_sides_prove_a_length_only_when_they_join_the_caps() {
     use crate::surface::{PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind};
     let row = |id| surface_row(id, SurfaceKind::Plane, 7, 0);
     let envelope = |id, corners, equal| PlaneEnvelopeRecord {
@@ -499,8 +640,6 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
         Some((None, [0.0, 0.0, 1.0]))
     );
-    // Visible placed caps recover the span even when the retained envelopes
-    // establish only the direction. Opposite placements must not override it.
     scan.surfaces
         .rows
         .extend(std::mem::take(&mut scan.surfaces.nonvisible_rows));
@@ -523,6 +662,54 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
         Some((None, [0.0, 0.0, 1.0]))
     );
+    let mut placed_sides = CadIr::empty();
+    placed_sides.geometry.surfaces.extend([
+        model_surface(
+            31,
+            plane_geometry([0.0, 0.0, 7.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ),
+        model_surface(
+            32,
+            plane_geometry([0.0, 0.0, -6.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ),
+        model_surface(
+            33,
+            plane_geometry([0.6, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ),
+        model_surface(
+            34,
+            plane_geometry([0.0, 0.6, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+        ),
+    ]);
+    let definition = crate::test_support::blank_definition(7, Some(7));
+    let travel = |station| {
+        let section = crate::placement::FeatureSectionTransform::new(
+            7,
+            Some(7),
+            [0.0, 0.0, station],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0,
+        )
+        .expect("section frame");
+        generated_extrusion_travel(
+            &scan,
+            &placed_sides,
+            &sources,
+            7,
+            Some(&definition),
+            SectionPlacement::Placed(&section),
+        )
+        .expect("admitted")
+    };
+    assert!(matches!(
+        travel(7.0),
+        Some(GeneratedTravel::Direction([0.0, 0.0, 1.0]))
+    ));
+    assert!(matches!(
+        travel(-6.0),
+        Some(GeneratedTravel::Interval { span, .. }) if [span.lower(), span.upper()] == [0.0, 13.0]
+    ));
     scan.planes.positional_frames.clear();
     scan.surfaces
         .nonvisible_rows
@@ -571,6 +758,63 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
         .extend(std::mem::take(&mut scan.surfaces.rows));
     assert_eq!(
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
-        Some((None, [0.0, 0.0, 1.0]))
+        Some((
+            Some(ExtrudeExtent::OneSided(NonZeroLength::new(13.0).unwrap())),
+            [0.0, 0.0, 1.0]
+        ))
     );
+    scan.features.entity_tables[0] = feature_entity_table(
+        7,
+        29,
+        vec![
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+            table_entry(34, 200, Some(5)),
+            table_entry(35, 200, None),
+        ],
+    );
+    scan.surfaces.rows = vec![surface_row(35, SurfaceKind::Cylinder, 7, 0)];
+    assert_eq!(
+        generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
+        Some((
+            Some(ExtrudeExtent::OneSided(NonZeroLength::new(13.0).unwrap())),
+            [0.0, 0.0, 1.0]
+        ))
+    );
+    scan.surfaces.rows = vec![row(35)];
+    assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
+        .expect("admitted")
+        .is_none());
+}
+
+#[test]
+fn symmetric_cylinder_frame_gives_symmetric_extent_not_one_sided() {
+    let transform = crate::placement::FeatureSectionTransform::new(
+        1,
+        Some(7),
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        0,
+    )
+    .expect("section transform through midpoint");
+    let frame = crate::surface::PositionalCylinderFrame::new(
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        2.0,
+        Some(10.0),
+    )
+    .expect("cylinder frame")
+    .with_midpoint_origin();
+    let result = super::agreed_generated_cylinder_extent(&transform, std::iter::once(&frame));
+    assert_eq!(
+        result,
+        Some((
+            ExtrudeExtent::Symmetric(NonZeroLength::new(10.0).expect("positive length")),
+            [0.0, 1.0, 0.0],
+        ))
+    );
+    assert!(crate::decode::sweep::extent::bounded_cylinder_span(frame, &[]).is_none());
 }

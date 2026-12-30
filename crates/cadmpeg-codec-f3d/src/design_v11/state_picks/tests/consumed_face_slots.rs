@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Face operands whose slots belong to several bodies, one of them consumed.
+//! Face operands whose slots belong to several bodies, one of them consumed or
+//! a working body of the modeling kernel.
 
 use cadmpeg_ir::ids::{RegionId, ShellId};
 use cadmpeg_ir::topology::{Region, Shell};
@@ -14,8 +15,6 @@ fn body_id(slot: i64) -> BodyId {
     BodyId::mint(format!("f3d:brep/a.smbh/brep:entity#{slot}")).unwrap()
 }
 
-/// The topology of the bodies and faces at these slots, with the region and
-/// the shell of each body that `owner` gives a face.
 fn topology(bodies: &[i64], faces: &[i64], owner: impl Fn(i64) -> Option<i64>) -> Topology {
     let mut topology = Topology::default();
     for slot in bodies {
@@ -49,22 +48,25 @@ fn topology(bodies: &[i64], faces: &[i64], owner: impl Fn(i64) -> Option<i64>) -
     topology
 }
 
-/// What a face pick states.
 #[derive(Debug, PartialEq)]
 struct Outcome {
     resolved: Option<Vec<EntityRef>>,
     exactness: Option<Exactness>,
-    /// The messages of `feature.consumed-body-slot-assumed`.
     assumed: Vec<String>,
 }
 
-/// The pick with the slots 15 and 25 after a join. The first state holds the
-/// bodies `first` and face 15. The state before the join holds both bodies and
-/// both faces. The state after it holds the kept body and face 25. The first
-/// state gives face 15 the first body of `owners`, and the state before the
-/// join gives it the last one. Face 25 belongs to the kept body where face 15
-/// has an owner.
 fn picked(first: &[i64], consumed: &[i64], owners: &[i64]) -> Outcome {
+    picked_from(&[15, 25], first, (consumed, &[]), owners)
+}
+
+/// The pick of an operand with the slots 15 and 25 where the states hold
+/// `faces` and omit the `working` bodies.
+fn picked_from(
+    faces: &[i64],
+    first: &[i64],
+    (consumed, working): (&[i64], &[&str]),
+    owners: &[i64],
+) -> Outcome {
     let owned_by = |owner: Option<&i64>| {
         let owner = owner.copied();
         move |face: i64| owner.map(|owner| if face == 15 { owner } else { KEPT })
@@ -104,7 +106,7 @@ fn picked(first: &[i64], consumed: &[i64], owners: &[i64]) -> Outcome {
     let later = [
         (
             creator.id.clone(),
-            topology(&[KEPT, CONSUMED], &[15, 25], owned_by(owners.last())),
+            topology(&[KEPT, CONSUMED], faces, owned_by(owners.last())),
         ),
         (
             join.id.clone(),
@@ -115,7 +117,7 @@ fn picked(first: &[i64], consumed: &[i64], owners: &[i64]) -> Outcome {
         vec![earlier, creator, join, moved],
         Some((
             &earlier_id,
-            topology(first, &[15], owned_by(owners.first())),
+            topology(first, &faces[..faces.len() - 1], owned_by(owners.first())),
         )),
     );
     for (ordinal, (after, records)) in (2..).zip(later) {
@@ -143,16 +145,24 @@ fn picked(first: &[i64], consumed: &[i64], owners: &[i64]) -> Outcome {
         .collect();
     let mut marks = Vec::new();
     let mut losses = Vec::new();
-    resolve_with_head_consumed(
+    let head_working = working
+        .iter()
+        .map(|id| BodyId::mint(*id).unwrap())
+        .collect();
+    resolve_request(
         &mut ir,
         &records,
-        &definition,
-        &Inputs {
-            scope_histories: &histories,
-            body_tails: &[],
-            bound_move_faces: &BTreeSet::new(),
+        &super::super::ScopePickRequest {
+            scope_definition: &definition,
+            inputs: Inputs {
+                scope_histories: &histories,
+                body_tails: &[],
+                bound_move_faces: &BTreeSet::new(),
+            },
+            head_consumed: &head_consumed,
+            head_working: &head_working,
+            placed_sources: &BTreeSet::new(),
         },
-        &head_consumed,
         &mut marks,
         &mut losses,
     )
@@ -171,7 +181,13 @@ fn picked(first: &[i64], consumed: &[i64], owners: &[i64]) -> Outcome {
             .map(|mark| mark.exactness),
         assumed: losses
             .into_iter()
-            .filter(|loss| loss.code == F3dLossCode::FeatureConsumedBodySlotAssumed.kind())
+            .filter(|loss| {
+                [
+                    F3dLossCode::FeatureConsumedBodySlotAssumed.kind(),
+                    F3dLossCode::FeatureWorkingBodySlotAssumed.kind(),
+                ]
+                .contains(&loss.code)
+            })
             .map(|loss| loss.message)
             .collect(),
     }
@@ -198,7 +214,6 @@ fn a_face_that_a_consumed_body_owns_leaves_the_other_faces_of_the_operand() {
 
 #[test]
 fn a_missing_face_of_the_kept_body_keeps_the_operand_native() {
-    // The consumed body is in every state that holds the face.
     assert_eq!(picked(&[KEPT, CONSUMED], &[CONSUMED], &[KEPT]), native());
 }
 
@@ -223,12 +238,34 @@ fn a_missing_face_without_one_owner_is_assumed_to_leave_with_the_consumed_body()
 }
 
 #[test]
+fn a_face_that_no_state_holds_is_assumed_to_belong_to_a_working_body_of_the_same_brep() {
+    let working = "f3d:brep/a.smbh/brep:entity#3";
+    let outcome = picked_from(&[25], &[KEPT], (&[], &[working]), &[KEPT]);
+    assert_eq!(
+        outcome.resolved,
+        Some(vec![EntityRef::Face(FaceId::mint(KEPT_FACE).unwrap())])
+    );
+    assert_eq!(outcome.exactness, Some(Exactness::Inferred));
+    let [message] = outcome.assumed.as_slice() else {
+        panic!("one loss: {:?}", outcome.assumed);
+    };
+    assert!(
+        message.contains("omits the slots 15 of") && message.contains("a working body"),
+        "{message}"
+    );
+
+    for working in [&[][..], &["f3d:brep/b.smbh/brep:entity#3"][..]] {
+        let outcome = picked_from(&[25], &[KEPT], (&[], working), &[KEPT]);
+        assert_eq!(outcome, native());
+    }
+    let outcome = picked_from(&[15, 25], &[KEPT, CONSUMED], (&[], &[working]), &[KEPT]);
+    assert_eq!(outcome, native());
+}
+
+#[test]
 fn a_missing_face_that_no_consumed_body_explains_keeps_the_operand_native() {
-    // No body is consumed.
     assert_eq!(picked(&[KEPT, CONSUMED], &[], &[]), native());
-    // The consumed body is still in the input state.
     assert_eq!(picked(&[KEPT, CONSUMED], &[KEPT], &[]), native());
     assert_eq!(picked(&[KEPT, CONSUMED], &[KEPT], &[KEPT]), native());
-    // A state holds the face without the consumed body.
     assert_eq!(picked(&[KEPT], &[CONSUMED], &[]), native());
 }

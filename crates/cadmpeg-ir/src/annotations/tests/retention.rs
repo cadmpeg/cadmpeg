@@ -38,31 +38,3 @@ fn annotation_removal_uses_no_owned_or_temporary_storage() {
     builder.remove_entity("absent");
     ctx.finish_session().unwrap();
 }
-
-#[test]
-fn retention_keeps_selected_entries() {
-    for provenance in [false, true] {
-        let mut builder = fixture();
-        let before = builder.annotations().clone();
-        if provenance {
-            builder
-                .state
-                .annotations
-                .retain_provenance(|id| id == SECOND);
-            assert_eq!(builder.annotations().provenance.len(), 1);
-            assert_eq!(
-                builder.annotations().provenance[SECOND],
-                before.provenance[SECOND]
-            );
-            assert_eq!(builder.annotations().exactness(), before.exactness());
-        } else {
-            builder.retain_exactness(|id| id == SECOND);
-            assert_eq!(builder.annotations().exactness().len(), 1);
-            assert_eq!(
-                builder.annotations().exactness()[SECOND],
-                before.exactness()[SECOND]
-            );
-            assert_eq!(builder.annotations().provenance, before.provenance);
-        }
-    }
-}

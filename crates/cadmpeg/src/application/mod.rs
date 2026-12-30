@@ -4,5 +4,4 @@
 pub(crate) mod artifact_store;
 pub(crate) mod document;
 pub(crate) mod refusal;
-pub(crate) mod transcoder;
 pub(crate) mod validators;

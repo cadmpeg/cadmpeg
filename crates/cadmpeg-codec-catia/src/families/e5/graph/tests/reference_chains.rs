@@ -2,7 +2,7 @@
 //! Chains of references between E5 records.
 
 use super::super::super::support::{E5CurveSupport, E5CurveSupportKind, E5EdgeSupport};
-use super::super::{records, E5Pcurve, E5Topology};
+use super::super::{records, E5Pcurve, E5PcurveKind, E5Topology};
 use crate::test_support::test_b5::finite_pair;
 use crate::test_support::test_e5::append_e5_record;
 use std::collections::BTreeMap;
@@ -44,8 +44,6 @@ fn a_chain_into_a_cycle_of_aliases_names_no_carrier() {
     assert!(super::super::e5_carrier_aliases(&bytes).is_empty());
 }
 
-/// A topology whose support 1000 reaches the p-curve 20 after `supports`
-/// supports.
 fn nested_supports(supports: u32) -> E5Topology {
     E5Topology {
         bodies: Vec::new(),
@@ -53,11 +51,13 @@ fn nested_supports(supports: u32) -> E5Topology {
         edges: BTreeMap::new(),
         pcurves: BTreeMap::from([(
             20,
-            E5Pcurve::Line {
+            E5Pcurve {
                 surface: 1,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
                 range: finite_pair([0.0, 1.0]),
+                kind: E5PcurveKind::Line {
+                    origin: finite_pair([0.0, 0.0]),
+                    direction: finite_pair([1.0, 0.0]),
+                },
             },
         )]),
         bounds: BTreeMap::new(),

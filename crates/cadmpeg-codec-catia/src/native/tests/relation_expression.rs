@@ -80,23 +80,6 @@ fn a_formula_entity_holds_its_source_text_and_its_type_signature() {
 }
 
 #[test]
-fn a_relation_expression_needs_its_class_and_both_properties() {
-    for name in ["Formula", "body", "param"] {
-        let mut file = standard_catpart_with_relation_expression("#1_ ", TYPED);
-        let at = file
-            .windows(name.len())
-            .position(|bytes| bytes == name.as_bytes())
-            .expect("catalog name");
-        file[at] = b'x';
-        let native = CatiaNative::decode(&file);
-        assert!(
-            native.entity_records[0].relation_expression.is_none(),
-            "{name}"
-        );
-    }
-}
-
-#[test]
 fn an_expression_that_no_relation_applies_names_no_parameter() {
     let decoded = CatiaCodec
         .decode(
@@ -126,32 +109,6 @@ fn an_expression_that_no_relation_applies_names_no_parameter() {
             "{}",
             key.as_str()
         );
-    }
-}
-
-#[test]
-fn a_signature_keeps_its_typed_inputs_in_order() {
-    let typed = signature("(#1_ :  #In LENGTH,#2_ :  #In ANGLE) : Real\n").expect("two inputs");
-    assert_eq!(
-        typed.inputs,
-        [input("#1_", "LENGTH"), input("#2_", "ANGLE")]
-    );
-    assert_eq!(typed.result_type, "Real");
-
-    let constant = signature("() : LENGTH").expect("no inputs");
-    assert!(constant.inputs.is_empty());
-    assert_eq!(constant.result_type, "LENGTH");
-}
-
-#[test]
-fn a_signature_has_exact_outer_whitespace() {
-    for source in [
-        "( ) : LENGTH",
-        "() :  LENGTH",
-        "() : LENGTH ",
-        "() : LENGTH\n\n",
-    ] {
-        assert_eq!(signature(source), None, "{source:?}");
     }
 }
 
@@ -194,4 +151,28 @@ fn a_comment_holds_no_symbol() {
     };
     assert_eq!(symbols("/* \"#1_ */ #2_ = \"/*\" + #3_"), ["#2_", "#3_"]);
     assert_eq!(symbols("#1_ /* é #2_"), ["#1_"]);
+}
+
+#[test]
+fn relation_signature_whitespace_and_void_output_rules_agree() {
+    let legacy = super::super::legacy_relation_roles;
+    for padded in ["(#1_ : #In Length) : Length ", "( ) : Real", "() :  Real"] {
+        assert_eq!(signature(padded), None, "{padded}");
+        assert_eq!(legacy(padded), None, "{padded}");
+    }
+    let mixed = "(#1_ : #Out Real) : Length";
+    assert_eq!(signature(mixed), None, "{mixed}");
+    assert_eq!(legacy(mixed), None, "{mixed}");
+    let void_without_output = "(#1_ : #In Real) : VoidType";
+    let (_, legacy_output, legacy_result) =
+        legacy(void_without_output).expect("legacy accepts VoidType without #Out");
+    assert_eq!(legacy_output, None);
+    assert_eq!(legacy_result, "VoidType");
+    assert!(
+        signature(void_without_output).is_some(),
+        "{void_without_output}"
+    );
+    let two_outputs = "(#1_ : #Out Real,#2_ : #Out Real) : VoidType";
+    assert_eq!(legacy(two_outputs), None, "{two_outputs}");
+    assert!(signature(two_outputs).is_some(), "{two_outputs}");
 }

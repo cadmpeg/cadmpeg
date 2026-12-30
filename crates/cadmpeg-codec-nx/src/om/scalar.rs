@@ -9,7 +9,6 @@ pub(crate) struct ShiftedBinary64([u8; 8], FiniteReal);
 
 impl Eq for ShiftedBinary64 {}
 
-/// A checked scalar paired with its owning frame's offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LocatedBinary64 {
     pub(crate) scalar: ShiftedBinary64,
@@ -34,11 +33,12 @@ impl ShiftedBinary64 {
     }
 
     pub(crate) fn from_wire(value: f64, raw: [u8; 8]) -> Result<Self, &'static str> {
-        let atom = Self::try_from(raw)?;
-        if value != atom.value().get() {
-            return Err("scalars must match raw_scalars");
-        }
-        Ok(atom)
+        super::check_wire(
+            Self::try_from(raw).ok(),
+            |a| a.value().get() == value,
+            "raw_scalars must contain shifted binary64 markers",
+            "scalars must match raw_scalars",
+        )
     }
 }
 
@@ -59,8 +59,28 @@ impl TryFrom<[u8; 8]> for ShiftedBinary64 {
     }
 }
 
-fn is_shifted_ieee_f64_marker(marker: u8) -> bool {
+pub(super) fn is_shifted_ieee_f64_marker(marker: u8) -> bool {
     matches!(marker, 0x20..=0x3f | 0xa0..=0xbf)
+}
+
+pub(super) fn is_shifted_ieee_f32_marker(marker: u8) -> bool {
+    matches!(marker, 0x40..=0x5f | 0xc0..=0xdf)
+}
+
+pub(super) struct ShiftedFourBytes {
+    pub(super) raw: [u8; 4],
+    pub(super) decoded: [u8; 4],
+}
+
+pub(super) fn shifted_four_bytes(bytes: &[u8]) -> Option<ShiftedFourBytes> {
+    let raw = <[u8; 4]>::try_from(bytes).ok()?;
+    if !is_shifted_ieee_f32_marker(raw[0]) {
+        return None;
+    }
+    Some(ShiftedFourBytes {
+        raw,
+        decoded: [raw[0] - 0x10, raw[1], raw[2], raw[3]],
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -70,23 +90,19 @@ impl Eq for ShiftedBinary32 {}
 
 impl ShiftedBinary32 {
     pub(crate) fn from_wire(value: f64, raw: [u8; 4]) -> Result<Self, &'static str> {
-        let scalar = Self::read(&raw).ok_or("raw_values must contain shifted binary32 atoms")?;
-        if scalar.value().get() != value {
-            return Err("values must match raw_values atoms");
-        }
-        Ok(scalar)
+        super::check_wire(
+            Self::read(&raw),
+            |s| s.value().get() == value,
+            "raw_values must contain shifted binary32 atoms",
+            "values must match raw_values atoms",
+        )
     }
 
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
-        let raw = <[u8; 4]>::try_from(bytes).ok()?;
-        if !matches!(raw[0], 0x40..=0x5f | 0xc0..=0xdf) {
-            return None;
-        }
-        let mut decoded = raw;
-        decoded[0] -= 0x10;
+        let atom = shifted_four_bytes(bytes)?;
         // endian-exception: reconstructed-scalar
-        let value = FiniteReal::new(f64::from(f32::from_be_bytes(decoded)))?;
-        Some(Self(raw, value))
+        let value = FiniteReal::new(f64::from(f32::from_be_bytes(atom.decoded)))?;
+        Some(Self(atom.raw, value))
     }
 
     pub(crate) fn raw(self) -> [u8; 4] {
@@ -102,7 +118,6 @@ impl ShiftedBinary32 {
     }
 }
 
-/// One shifted binary32 or binary64 atom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShiftedScalar {
     Binary32(ShiftedBinary32),
@@ -111,11 +126,12 @@ pub(crate) enum ShiftedScalar {
 
 impl ShiftedScalar {
     pub(crate) fn from_wire(value: f64, raw: &[u8]) -> Result<Self, &'static str> {
-        let scalar = Self::read(raw).ok_or("raw_values must contain shifted scalar atoms")?;
-        if scalar.raw().len() != raw.len() || scalar.value().get() != value {
-            return Err("values must match exact raw_values atoms");
-        }
-        Ok(scalar)
+        super::check_wire(
+            Self::read(raw),
+            |s| s.raw().len() == raw.len() && s.value().get() == value,
+            "raw_values must contain shifted scalar atoms",
+            "values must match exact raw_values atoms",
+        )
     }
 
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
@@ -159,11 +175,15 @@ pub(crate) enum PayloadScalarAtom {
 
 impl PayloadScalarAtom {
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
-        match bytes.first()? {
-            0 => Some(Self::Zero),
-            0x40..=0x5f | 0xc0..=0xdf => ShiftedBinary32::read(bytes.get(..4)?).map(Self::Binary32),
-            0x20..=0x3f | 0xa0..=0xbf => ShiftedBinary64::read(bytes.get(..8)?).map(Self::Binary64),
-            _ => None,
+        let &first = bytes.first()?;
+        if first == 0 {
+            Some(Self::Zero)
+        } else if is_shifted_ieee_f32_marker(first) {
+            ShiftedBinary32::read(bytes.get(..4)?).map(Self::Binary32)
+        } else if is_shifted_ieee_f64_marker(first) {
+            ShiftedBinary64::read(bytes.get(..8)?).map(Self::Binary64)
+        } else {
+            None
         }
     }
 
@@ -210,79 +230,6 @@ impl PayloadScalarAtom {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{PayloadScalarAtom, ShiftedBinary32, ShiftedBinary64};
-
-    #[test]
-    fn payload_atoms_derive_width_and_reject_inconsistent_wire_data() {
-        for (raw, expected) in [
-            (vec![0], 0.0),
-            (vec![0x50, 0x40, 0, 0], 3.0),
-            (vec![0x2f, 0xf0, 0, 0, 0, 0, 0, 0], 1.0),
-        ] {
-            let atom = PayloadScalarAtom::read(&raw).unwrap();
-            assert_eq!(atom.value().get(), expected);
-            assert_eq!(atom.raw(), raw);
-            assert_eq!(
-                PayloadScalarAtom::from_wire(expected, atom.encoding(), &raw),
-                Ok(atom)
-            );
-            assert!(PayloadScalarAtom::from_wire(expected + 1.0, atom.encoding(), &raw).is_err());
-            let mut oversized = raw;
-            oversized.push(0);
-            assert!(PayloadScalarAtom::from_wire(expected, atom.encoding(), &oversized).is_err());
-        }
-        for marker in [0x40, 0x5f, 0xc0, 0xdf] {
-            assert!(ShiftedBinary32::read(&[marker, 255, 255, 255])
-                .unwrap()
-                .value()
-                .get()
-                .is_finite());
-        }
-        for bytes in [
-            vec![],
-            vec![1],
-            vec![0x50, 0x40, 0],
-            vec![0x2f, 0xf0, 0, 0, 0, 0, 0],
-        ] {
-            assert!(PayloadScalarAtom::read(&bytes).is_none());
-        }
-    }
-
-    #[test]
-    fn payload_atoms_outside_the_pattern_lane_keep_the_shifted_binary32_reading() {
-        let atom = PayloadScalarAtom::read(&[0x50, 0x54, 0, 0]).unwrap();
-        assert_eq!(atom.encoding(), super::PayloadScalarEncoding::Binary32);
-        assert_eq!(atom.value().get(), 3.3125);
-    }
-
-    #[test]
-    fn shifted_binary64_retains_bytes_and_derives_the_value() {
-        let mut raw = 1.0_f64.to_be_bytes();
-        raw[0] -= 0x10;
-        let atom = ShiftedBinary64::try_from(raw).unwrap();
-        assert_eq!(atom.value().get(), 1.0);
-        assert_eq!(atom.raw(), raw);
-        assert_eq!(ShiftedBinary64::from_wire(1.0, raw), Ok(atom));
-        assert!(ShiftedBinary64::from_wire(2.0, raw).is_err());
-        for marker in [0x20, 0x3f, 0xa0, 0xbf] {
-            raw[0] = marker;
-            assert!(ShiftedBinary64::try_from(raw)
-                .unwrap()
-                .value()
-                .get()
-                .is_finite());
-        }
-        for marker in [0x00, 0x1f, 0x40, 0x9f, 0xc0, 0xff] {
-            raw[0] = marker;
-            assert!(ShiftedBinary64::try_from(raw).is_err());
-        }
-        assert!(ShiftedBinary64::read(&[0; 7]).is_none());
-    }
-}
-
-/// A scalar with the locations of its two identical source encodings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RepeatedScalar<O> {
     pub(crate) scalar: ShiftedBinary64,

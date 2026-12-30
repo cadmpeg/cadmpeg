@@ -5,7 +5,8 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use crate::feature::{property, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload};
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::{state_content_header, PmDcReference};
+use crate::reader::Cursor;
 
 pub(crate) const TYPE: [u8; 16] = [
     0x54, 0xff, 0x26, 0x1a, 0x4a, 0x42, 0x57, 0x67, 0x64, 0x92, 0x95, 0xab, 0xae, 0x7c, 0x3d, 0xb8,
@@ -16,13 +17,13 @@ pub(crate) fn parse(
     source: View<'_>,
     version: u8,
 ) -> Result<Option<PmDcFeaturePropertyPayload>, CodecError> {
-    use crate::layout::pm_dc_mirror_instance_map_single_tail_v19 as layout;
+    use crate::layout::pm_dc_mirror_instance_map_single_tail as layout;
 
-    if version != 19 {
+    if !matches!(version, 19 | 25) {
         return Ok(None);
     }
     let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
+    let header = state_content_header(&mut cursor, version)?;
     if cursor.remaining() != layout::LEN {
         return Ok(None);
     }
@@ -52,34 +53,35 @@ pub(crate) fn parse(
         return Ok(None);
     }
     let owner = PmDcReference::from_packed(tail.req_u32_le()?);
-    if !reference_form(source, result, owner) {
-        return Ok(None);
-    }
+    let definition = if version == 19 {
+        if !reference_form(&[source, result, owner]) {
+            return Ok(None);
+        }
+        super::Property::InstanceMap {
+            source,
+            result,
+            owner,
+        }
+    } else {
+        if source.qualified() || source.index() == 0 || !reference_form(&[result, owner]) {
+            return Ok(None);
+        }
+        super::Property::PlaneMap {
+            source_index: source.index(),
+            result,
+            owner,
+        }
+    };
     Ok(Some(property(
         version,
         header,
-        PmDcFeaturePropertyKind::Mirror {
-            definition: super::Property::InstanceMap {
-                source,
-                result,
-                owner,
-            },
-        },
+        PmDcFeaturePropertyKind::Mirror { definition },
     )))
 }
 
-pub(super) fn reference_form(
-    source: PmDcReference,
-    result: PmDcReference,
-    owner: PmDcReference,
-) -> bool {
-    [source, result, owner]
-        .into_iter()
-        .all(|reference| reference.qualified() && reference.index() != 0)
-        && source != result
-        && source != owner
-        && result != owner
+/// Whether the references are qualified, nonzero, and distinct.
+pub(super) fn reference_form(references: &[PmDcReference]) -> bool {
+    references.iter().enumerate().all(|(at, reference)| {
+        reference.qualified() && reference.index() != 0 && !references[at + 1..].contains(reference)
+    })
 }
-
-#[cfg(test)]
-mod tests;

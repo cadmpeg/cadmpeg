@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The parameters that drive the relief and transition of a bend.
+//! The parameters that drive the retained lengths of a bend.
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -11,13 +11,8 @@ use crate::feature::sheet_metal::{operands, SheetMetalProperty};
 use crate::feature::{PmDcFeature, PmDcFeatureProperty};
 use crate::pmdc::PmDcReference;
 
-/// Slots of the relief and transition records of a bend.
-const RELIEF_SLOT: usize = 4;
-const TRANSITION_SLOT: usize = 7;
+const RADIUS_SLOT: usize = 1;
 
-/// Binds each relief and transition length that `operation` states to the
-/// parameter that the relief or transition record of `record` names. A length
-/// whose reference names no parameter keeps its value.
 pub(super) fn bind<'a>(
     operation: &mut FeatureOperation,
     record: &PmDcFeature,
@@ -29,14 +24,21 @@ pub(super) fn bind<'a>(
     };
     let control =
         |slot: usize| operands::sheet(property(*record.properties.references().get(slot)?)?);
-    let mut bound = Vec::new();
+    let mut bound = vec![(
+        cadmpeg_ir::codec_name!("inventor:inside_radius"),
+        record
+            .properties
+            .references()
+            .get(RADIUS_SLOT)
+            .and_then(|radius| parameter(*radius)),
+    )];
     if let Some(SheetMetalProperty::Relief {
         width,
         depth,
         minimum_remnant,
         seam_gap,
         ..
-    }) = control(RELIEF_SLOT)
+    }) = control(operands::BEND_RELIEF_SLOT)
     {
         let [width, depth, minimum_remnant, seam_gap] =
             [*width, *depth, *minimum_remnant, *seam_gap].map(&parameter);
@@ -56,7 +58,9 @@ pub(super) fn bind<'a>(
             (cadmpeg_ir::codec_name!("inventor:seam_gap"), seam_gap),
         ]);
     }
-    if let Some(SheetMetalProperty::Transition { radius, .. }) = control(TRANSITION_SLOT) {
+    if let Some(SheetMetalProperty::Transition { radius, .. }) =
+        control(operands::BEND_TRANSITION_SLOT)
+    {
         let radius = parameter(*radius);
         if let SheetMetalKind::AttachedBend {
             transition_radius, ..

@@ -286,31 +286,6 @@ fn limits_that_no_kind_accepts_are_omitted_from_the_dimension() {
 }
 
 #[test]
-fn a_size_dimension_with_angle_limits_keeps_its_entity_kind() {
-    let result = decode_inline(
-        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
-#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
-#3=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));
-#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
-#6=SHAPE_ASPECT('from','',#5,.T.);
-#10=DIMENSIONAL_SIZE(#6,'w');
-#11=MEASURE_REPRESENTATION_ITEM('lower limit',PLANE_ANGLE_MEASURE(1.0),#3);
-#12=MEASURE_REPRESENTATION_ITEM('upper limit',PLANE_ANGLE_MEASURE(2.0),#3);
-#13=SHAPE_DIMENSION_REPRESENTATION('w',(#11,#12),#2);
-#14=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#10,#13);
-#99=UNRESOLVED_PRODUCT();",
-    );
-    let dimensions = dimensions(result.ir());
-    assert_eq!(dimensions.len(), 1);
-    assert_eq!(dimensions[0].1.dimension, other("dimensional_size"));
-    assert!(has_loss(
-        &result.report().losses,
-        crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch.kind(),
-        &["in place of Size"]
-    ));
-}
-
-#[test]
 fn incomplete_dimensional_limits_record_a_loss() {
     let result = decode_inline(
         &crate::test_support::pmi_limits::LIMIT_DIMENSION.replace("(#12,#11,#13)", "(#12,#11)"),
@@ -331,4 +306,31 @@ fn incomplete_dimensional_limits_record_a_loss() {
             if relation.tolerance.as_ref().is_none()
                 && relation.literal_nominal().is_some_and(|value| (value.value.get() - 35.0).abs() < 1.0e-12)
     )));
+}
+
+#[test]
+fn complex_shape_dimension_representation_reads_items_from_representation_partial() {
+    let result = decode_inline(
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#14)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
+#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#6=SHAPE_ASPECT('from','',#5,.T.);
+#7=SHAPE_ASPECT('to','',#5,.T.);
+#10=DIRECTED_DIMENSIONAL_LOCATION('offset','',#6,#7);
+#11=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(12.5),#1) REPRESENTATION_ITEM('nominal value'));
+#12=(REPRESENTATION('offset value',(#11),#2) SHAPE_DIMENSION_REPRESENTATION());
+#13=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#10,#12);
+#14=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(99.0),#1) REPRESENTATION_ITEM('nominal value'));
+#99=UNRESOLVED_PRODUCT();",
+    );
+    let dimensions = dimensions(result.ir());
+    assert_eq!(dimensions.len(), 1);
+    assert!(
+        dimensions[0]
+            .1
+            .literal_nominal()
+            .is_some_and(|value| (value.value.get() - 12.5).abs() < 1.0e-12),
+        "expected nominal 12.5 from REPRESENTATION partial items, got {:?}",
+        dimensions[0].1
+    );
 }

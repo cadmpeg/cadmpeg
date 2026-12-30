@@ -6,8 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{is, references, Parameter};
 use crate::parse::{Exchange, RawRecord};
 
-/// The number of attributes that each entity adds to those of its supertypes,
-/// and its supertypes.
 #[rustfmt::skip]
 const ENTITIES: &[(&str, usize, &[&str])] = &[
     ("ALL_AROUND_SHAPE_ASPECT", 0, &["CONTINUOUS_SHAPE_ASPECT"]),
@@ -18,6 +16,7 @@ const ENTITIES: &[(&str, usize, &[&str])] = &[
     ("ANNOTATION_OCCURRENCE", 0, &["STYLED_ITEM"]),
     ("ANNOTATION_PLANE", 1, &["ANNOTATION_OCCURRENCE", "GEOMETRIC_REPRESENTATION_ITEM"]),
     ("ANNOTATION_TEXT_OCCURRENCE", 0, &["ANNOTATION_OCCURRENCE"]),
+    ("ASSEMBLY_COMPONENT_USAGE", 1, &["PRODUCT_DEFINITION_USAGE"]),
     ("BOUNDED_CURVE", 0, &["CURVE"]),
     ("CIRCULAR_RUNOUT_TOLERANCE", 0, &["GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"]),
     ("COAXIALITY_TOLERANCE", 0, &["GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"]),
@@ -72,6 +71,7 @@ const ENTITIES: &[(&str, usize, &[&str])] = &[
     ("MEASURE_REPRESENTATION_ITEM", 0, &["REPRESENTATION_ITEM", "MEASURE_WITH_UNIT"]),
     ("MEASURE_WITH_UNIT", 2, &[]),
     ("MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP", 0, &["DEFINITIONAL_REPRESENTATION_RELATIONSHIP_WITH_SAME_CONTEXT"]),
+    ("MULTI_LEVEL_REFERENCE_DESIGNATOR", 1, &["ASSEMBLY_COMPONENT_USAGE"]),
     ("PARALLELISM_TOLERANCE", 0, &["GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"]),
     ("PERPENDICULARITY_TOLERANCE", 0, &["GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"]),
     ("PLACED_DATUM_TARGET_FEATURE", 0, &["DATUM_TARGET"]),
@@ -79,6 +79,8 @@ const ENTITIES: &[(&str, usize, &[&str])] = &[
     ("PLUS_MINUS_TOLERANCE", 2, &[]),
     ("POLYLINE", 1, &["BOUNDED_CURVE"]),
     ("POSITION_TOLERANCE", 0, &["GEOMETRIC_TOLERANCE"]),
+    ("PRODUCT_DEFINITION_RELATIONSHIP", 5, &[]),
+    ("PRODUCT_DEFINITION_USAGE", 0, &["PRODUCT_DEFINITION_RELATIONSHIP"]),
     ("PROJECTED_ZONE_DEFINITION", 2, &["TOLERANCE_ZONE_DEFINITION"]),
     ("PROJECTED_ZONE_DEFINITION_WITH_OFFSET", 1, &["PROJECTED_ZONE_DEFINITION"]),
     ("PROPERTY_DEFINITION_REPRESENTATION", 2, &[]),
@@ -116,7 +118,6 @@ fn entity(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some((row.1, row.2))
 }
 
-/// `name` and its supertypes.
 fn supertypes(name: &'static str, found: &mut BTreeSet<&'static str>) {
     if found.insert(name) {
         for supertype in entity(name).expect("an entity of the table").1 {
@@ -132,7 +133,6 @@ fn string(value: &Parameter) -> String {
     }
 }
 
-/// The product of the definition of which `shape` is the shape.
 pub(super) fn product(exchange: &Exchange, shape: u64) -> String {
     let next = |id: u64, index: usize| {
         let parameters = &exchange.records()[&id].partials.first().parameters;
@@ -143,7 +143,6 @@ pub(super) fn product(exchange: &Exchange, shape: u64) -> String {
     string(&product.partials.first().parameters[1])
 }
 
-/// The parameters of the partial of `record` that states an aspect.
 pub(super) fn aspect(record: &RawRecord) -> Option<&[Parameter]> {
     let partials = &record.partials;
     if let Some(aspect) = partials
@@ -159,14 +158,11 @@ pub(super) fn aspect(record: &RawRecord) -> Option<&[Parameter]> {
     found.contains("SHAPE_ASPECT").then_some(&first.parameters)
 }
 
-/// The shape of which the record `id` is an aspect.
 fn shape(exchange: &Exchange, id: u64) -> Option<u64> {
     let parameters = aspect(exchange.records().get(id)?)?;
     references(&parameters[2]).first().copied()
 }
 
-/// Asserts that each record states the attributes of its entity, and the rules
-/// of the long form that depend on several records.
 pub(super) fn hold(exchange: &Exchange, text: &str) {
     let mut systems = BTreeMap::new();
     for (&id, record) in exchange.records() {
@@ -217,6 +213,16 @@ pub(super) fn hold(exchange: &Exchange, text: &str) {
                 let shapes = [of(2), of(3)].map(|of| shape(exchange, of[0]));
                 assert_eq!(shapes[0], shapes[1], "#{id}\n{text}");
             }
+            // The usages connect the relating definition to the related one.
+            "MULTI_LEVEL_REFERENCE_DESIGNATOR" => {
+                let mut end = of(3);
+                for usage in of(6) {
+                    let usage = &exchange.records()[&usage].partials.first().parameters;
+                    assert_eq!(references(&usage[3]), end, "#{id}\n{text}");
+                    end = references(&usage[4]);
+                }
+                assert_eq!(of(4), end, "#{id}\n{text}");
+            }
             "TOLERANCE_VALUE" => {
                 let bounds = [of(0), of(1)].map(|of| value(exchange, of[0]));
                 assert!(bounds[0] < bounds[1], "#{id}\n{text}");
@@ -237,7 +243,6 @@ pub(super) fn hold(exchange: &Exchange, text: &str) {
     }
 }
 
-/// The number of a measure.
 pub(super) fn value(exchange: &Exchange, id: u64) -> f64 {
     let record = &exchange.records()[&id];
     let mut partials = record.partials.iter();
@@ -258,7 +263,6 @@ pub(super) fn value(exchange: &Exchange, id: u64) -> f64 {
     }
 }
 
-/// The items of the parameters of the aspect `id`, by name.
 pub(super) fn parameters(exchange: &Exchange, id: u64) -> Vec<(String, &RawRecord)> {
     let properties = exchange.entities("PROPERTY_DEFINITION");
     let properties = properties

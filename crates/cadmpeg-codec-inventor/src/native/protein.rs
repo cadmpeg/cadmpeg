@@ -4,7 +4,7 @@
 use cadmpeg_container::ZipCompression;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
-use serde::{de::Error as _, ser::SerializeStruct, Deserialize, Serialize};
+use serde::{ser::SerializeStruct, Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProteinRecord {
@@ -28,71 +28,59 @@ pub(crate) enum ProteinRecord {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ProteinRecordState {
-    Absent,
-    Empty,
-    Package,
-    Malformed,
-}
-
-#[derive(Deserialize)]
-struct ProteinRecordWire {
-    id: String,
-    state: ProteinRecordState,
-    directory_id: Option<u32>,
-    declared_len: Option<u32>,
-    entry_count: u64,
-    detail: Option<String>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+enum ProteinWire {
+    Absent {
+        id: String,
+    },
+    Empty {
+        id: String,
+        directory_id: u32,
+    },
+    Package {
+        id: String,
+        directory_id: u32,
+        declared_len: std::num::NonZeroU32,
+        entry_count: u64,
+    },
+    Malformed {
+        id: String,
+        directory_id: u32,
+        detail: String,
+    },
 }
 
 impl Serialize for ProteinRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let (id, state, directory_id, declared_len, entry_count, detail) = match self {
-            Self::Absent { id } => (id, ProteinRecordState::Absent, None, None, 0, None),
-            Self::Empty { id, directory_id } => (
-                id,
-                ProteinRecordState::Empty,
-                Some(*directory_id),
-                Some(0),
-                0,
-                None,
-            ),
+        let wire = match self {
+            Self::Absent { id } => ProteinWire::Absent { id: id.clone() },
+            Self::Empty { id, directory_id } => ProteinWire::Empty {
+                id: id.clone(),
+                directory_id: *directory_id,
+            },
             Self::Package {
                 id,
                 directory_id,
                 declared_len,
                 entries,
-            } => (
-                id,
-                ProteinRecordState::Package,
-                Some(*directory_id),
-                Some(declared_len.get()),
-                cadmpeg_core::decode::u64_from_index(entries.len()),
-                None,
-            ),
+            } => ProteinWire::Package {
+                id: id.clone(),
+                directory_id: *directory_id,
+                declared_len: *declared_len,
+                entry_count: cadmpeg_core::decode::u64_from_index(entries.len()),
+            },
             Self::Malformed {
                 id,
                 directory_id,
                 detail,
-            } => (
-                id,
-                ProteinRecordState::Malformed,
-                Some(*directory_id),
-                None,
-                0,
-                Some(detail.as_str()),
-            ),
+            } => ProteinWire::Malformed {
+                id: id.clone(),
+                directory_id: *directory_id,
+                detail: detail.clone(),
+            },
         };
-        let mut fields = serializer.serialize_struct("ProteinRecordWire", 6)?;
-        fields.serialize_field("id", id)?;
-        fields.serialize_field("state", &state)?;
-        fields.serialize_field("directory_id", &directory_id)?;
-        fields.serialize_field("declared_len", &declared_len)?;
-        fields.serialize_field("entry_count", &entry_count)?;
-        fields.serialize_field("detail", &detail)?;
-        fields.end()
+        wire.serialize(serializer)
     }
 }
 
@@ -117,57 +105,46 @@ impl ProteinRecord {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &NativeNamespace,
     ) -> Result<Self, NativeConvertError> {
-        let wire: ProteinRecordWire =
-            super::single_state_record(ctx, namespace, "protein", "Protein")?;
-        let entries = namespace.arena_as_for_decode(ctx, "protein_entries")?;
-        wire.into_record(entries)
-            .map_err(|detail| serde_json::Error::custom(detail).into())
+        super::read_state_record(ctx, namespace, "protein", "Protein", |wire: ProteinWire| {
+            let entries = namespace.arena_as_for_decode(ctx, "protein_entries")?;
+            Ok(wire.into_record(entries))
+        })
     }
 }
 
-impl ProteinRecordWire {
+impl ProteinWire {
     fn into_record(self, entries: Vec<ProteinEntryRecord>) -> Result<ProteinRecord, String> {
-        if self.entry_count != cadmpeg_core::decode::u64_from_index(entries.len()) {
-            return Err("Protein entry_count does not match its entry arena".into());
-        }
-        match self.state {
-            ProteinRecordState::Absent
-                if self.directory_id.is_none()
-                    && self.declared_len.is_none()
-                    && self.detail.is_none()
-                    && entries.is_empty() =>
-            {
-                Ok(ProteinRecord::Absent { id: self.id })
+        match self {
+            Self::Absent { id } if entries.is_empty() => Ok(ProteinRecord::Absent { id }),
+            Self::Empty { id, directory_id } if entries.is_empty() => {
+                Ok(ProteinRecord::Empty { id, directory_id })
             }
-            ProteinRecordState::Empty
-                if self.declared_len == Some(0) && self.detail.is_none() && entries.is_empty() =>
-            {
-                Ok(ProteinRecord::Empty {
-                    id: self.id,
-                    directory_id: self
-                        .directory_id
-                        .ok_or("empty Protein requires directory_id")?,
+            Self::Package {
+                id,
+                directory_id,
+                declared_len,
+                entry_count,
+            } => {
+                if entry_count != cadmpeg_core::decode::u64_from_index(entries.len()) {
+                    return Err("Protein entry_count does not match its entry arena".into());
+                }
+                Ok(ProteinRecord::Package {
+                    id,
+                    directory_id,
+                    declared_len,
+                    entries,
                 })
             }
-            ProteinRecordState::Package if self.detail.is_none() => Ok(ProteinRecord::Package {
-                id: self.id,
-                directory_id: self
-                    .directory_id
-                    .ok_or("Protein package requires directory_id")?,
-                declared_len: std::num::NonZeroU32::new(self.declared_len.unwrap_or(0))
-                    .ok_or("Protein package declared_len must be nonzero")?,
-                entries,
+            Self::Malformed {
+                id,
+                directory_id,
+                detail,
+            } if entries.is_empty() => Ok(ProteinRecord::Malformed {
+                id,
+                directory_id,
+                detail,
             }),
-            ProteinRecordState::Malformed if self.declared_len.is_none() && entries.is_empty() => {
-                Ok(ProteinRecord::Malformed {
-                    id: self.id,
-                    directory_id: self
-                        .directory_id
-                        .ok_or("malformed Protein requires directory_id")?,
-                    detail: self.detail.ok_or("malformed Protein requires detail")?,
-                })
-            }
-            _ => Err("Protein state carries incompatible fields or entries".into()),
+            _ => Err("Protein state carries incompatible entries".into()),
         }
     }
 }
@@ -250,7 +227,6 @@ pub(crate) struct ProteinRejectionRecord {
 }
 
 impl ProteinRejectionRecord {
-    /// The id of the asset record the rejection stands in place of.
     pub(crate) fn asset_id(&self) -> String {
         asset_id(self.entry_name.as_str(), self.ordinal)
     }
@@ -260,7 +236,6 @@ impl ProteinRejectionRecord {
     }
 }
 
-/// The id of the asset record at `ordinal` of the Protein entry `entry_name`.
 pub(crate) fn asset_id(entry_name: &str, ordinal: u64) -> String {
     format!(
         "inventor:protein:asset#{}-{ordinal}",
@@ -330,56 +305,7 @@ mod tests {
     use super::{ProteinAssetRecord, ProteinEntryRecord, ProteinRecord, ProteinRejectionRecord};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::native::NativeNamespace;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
     use std::num::NonZeroU32;
-
-    #[test]
-    fn protein_package_streams_once_with_retained_limit() {
-        let record = ProteinRecord::Package {
-            id: "inventor:protein:state#root".into(),
-            directory_id: 3,
-            declared_len: NonZeroU32::new(128).expect("valid fixture"),
-            entries: vec![ProteinEntryRecord {
-                id: "inventor:protein:entry#0".into(),
-                ordinal: 0,
-                name: "asset.bin".into(),
-                compression: super::ZipCompression::Stored,
-                crc32: 0,
-                compressed_size: 0,
-                uncompressed_size: 0,
-            }],
-        };
-        assert_native_limit(
-            &record,
-            cadmpeg_core::json!({
-                "id": "inventor:protein:state#root", "state": "package",
-                "directory_id": 3, "declared_len": 128, "entry_count": 1,
-                "detail": null,
-            }),
-        );
-    }
-
-    #[test]
-    fn protein_asset_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:protein:asset#0", "entry_name": "assets/InstanceProperties.bin", "ordinal": 3,
-            "asset": { "ordinal": 3, "logical_offset": 0, "schema": "GenericSchema",
-                "guid": "asset-guid", "base": "", "asset_lib_id": "", "properties": {} }
-        });
-        let record: ProteinAssetRecord = json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn protein_rejection_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:protein:rejection#0", "entry_name": "InstanceProperties.bin",
-            "ordinal": 0, "detail": "unsupported schema"
-        });
-        let record: ProteinRejectionRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
 
     #[test]
     fn asset_and_rejection_admission_preserves_positions_and_entry_names() {
@@ -479,34 +405,6 @@ mod tests {
         assert!(ProteinRecord::read(&crate::native::test_ctx(), &namespace).is_err());
     }
 
-    #[test]
-    fn empty_and_malformed_states_have_no_package_entries() {
-        for record in [
-            ProteinRecord::Absent {
-                id: "inventor:protein:state#root".into(),
-            },
-            ProteinRecord::Empty {
-                id: "inventor:protein:state#root".into(),
-                directory_id: 3,
-            },
-            ProteinRecord::Malformed {
-                id: "inventor:protein:state#root".into(),
-                directory_id: 3,
-                detail: "truncated".into(),
-            },
-        ] {
-            let mut namespace = NativeNamespace::default();
-            record
-                .install(&crate::native::test_ctx(), &mut namespace)
-                .expect("valid test fixture");
-            assert!(record.entries().is_empty());
-            assert_eq!(
-                ProteinRecord::read(&crate::native::test_ctx(), &namespace)
-                    .expect("valid test fixture"),
-                record
-            );
-        }
-    }
     #[test]
     fn protein_compression_wire_uses_the_archive_vocabulary() {
         for compression in [

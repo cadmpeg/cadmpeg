@@ -4,8 +4,6 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
 
-// A deliberately simple literal encoder, independent of the fixture generator's
-// dictionary/reference encoder. Only synthetic records pass through this helper.
 #[allow(clippy::panic)]
 pub(crate) fn compact(value: &Value) -> String {
     match value {

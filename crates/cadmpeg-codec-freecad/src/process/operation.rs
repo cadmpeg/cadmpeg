@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operations and the modifiers that take their paths.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -35,8 +33,8 @@ use super::stock::Workpieces;
 use super::tool::{degrees, is_controller, nonnegative, positive, preset_id};
 use super::{blank_technology, chosen, modifier, native_name, selection, suppressed, Inputs};
 use crate::native::{id_key, ObjectRecord};
+use crate::property_type::{link_form, LinkForm};
 
-/// What an operation's class makes its properties mean.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Cut {
     Profile,
@@ -97,8 +95,6 @@ impl Cut {
         }
     }
 
-    /// Whether the operation goes down by one step until the last, which is
-    /// what remains.
     fn steps_down(self) -> bool {
         matches!(
             self,
@@ -119,9 +115,6 @@ pub(super) fn operation_id(object: &ObjectRecord) -> Result<OperationId, CodecEr
         .map_err(CodecError::malformed)
 }
 
-/// Reads one operation. `inputs` holds the operations whose path it takes,
-/// and is `None` for an operation that machines. A modifier that has lost its
-/// inputs is an unclassified operation.
 pub(super) fn read<'a>(
     ir: &mut CadIr,
     parameters: &mut Parameters<'a>,
@@ -137,43 +130,27 @@ pub(super) fn read<'a>(
         Cut::of(class.name)
     };
     let mut operation = Operation {
-        id: operation_id(object)?,
         name: Some(name),
-        comment: None,
-        kind: match inputs {
-            Some(taken) if !taken.operations.is_empty() => OperationKind::Modifier {
-                modifier: modifier::kind(class),
-                inputs: taken
-                    .operations
-                    .iter()
-                    .map(|input| operation_id(input))
-                    .collect::<Result<_, _>>()?,
-            },
-            _ => OperationKind::Machining {
-                class: cut.class(),
-                phase: None,
-            },
-        },
-        native_kind: native_name(&class.qualified())?,
-        tooling: None,
-        features: Vec::new(),
-        groups: Vec::new(),
-        geometry: Vec::new(),
-        heights: BTreeMap::new(),
-        radii: BTreeMap::new(),
-        axial: BTreeMap::new(),
-        technology: blank_technology(),
-        tool_frame: None,
-        tool_axis: None,
-        leads: None,
-        plunge: None,
-        linking: None,
-        cycle: None,
-        suppressed: None,
-        configuration_states: BTreeMap::new(),
-        optional: None,
-        unstated: None,
         native_ref: native_record_id(object.id().clone()),
+        ..Operation::new(
+            operation_id(object)?,
+            match inputs {
+                Some(taken) if !taken.operations.is_empty() => OperationKind::Modifier {
+                    modifier: modifier::kind(class),
+                    inputs: taken
+                        .operations
+                        .iter()
+                        .map(|input| operation_id(input))
+                        .collect::<Result<_, _>>()?,
+                },
+                _ => OperationKind::Machining {
+                    class: cut.class(),
+                    phase: None,
+                },
+            },
+            native_name(&class.qualified())?,
+            blank_technology(),
+        )
     };
     let mut fields = Fields::new(parameters, object);
     common(&mut fields, &mut operation)?;
@@ -211,20 +188,20 @@ pub(super) fn read<'a>(
         if source::unreadable(path) {
             fields.charge("Path is unreadable");
         } else if let Some(record) = NonBlankString::new(path.id.as_str()) {
-            let touched = object.attributes.get("Touched").map(String::as_str) == Some("1");
-            ir.process.toolpaths.push(Toolpath {
-                id: ToolpathId::mint(format!("fcstd:process:toolpath#{}", id_key(object.id())))
+            let touched = fields.parameters.graph.schema
+                != crate::persistence::Vocabulary::Features
+                && object.is_touched();
+            ir.process.toolpaths.push(Toolpath::new(
+                ToolpathId::mint(format!("fcstd:process:toolpath#{}", id_key(object.id())))
                     .map_err(CodecError::malformed)?,
-                operation: operation.id.clone(),
-                feature: None,
-                configuration: None,
-                status: if touched {
+                operation.id.clone(),
+                if touched {
                     EvaluationStatus::Stale
                 } else {
                     EvaluationStatus::Current
                 },
-                content: ToolpathContent::Native(record),
-            });
+                ToolpathContent::Native(record),
+            ));
         }
     }
     fields.rest();
@@ -233,7 +210,6 @@ pub(super) fn read<'a>(
     Ok(())
 }
 
-/// The properties that operations of every class share.
 fn common(fields: &mut Fields<'_, '_>, operation: &mut Operation) -> Result<(), CodecError> {
     if let Some(controller) = fields
         .parameters
@@ -266,6 +242,7 @@ fn common(fields: &mut Fields<'_, '_>, operation: &mut Operation) -> Result<(), 
                 Height {
                     from: Some(chosen(HeightFrom::Wcs)),
                     offset: Some(offset),
+                    ..Height::new()
                 },
             );
         }
@@ -283,6 +260,7 @@ fn common(fields: &mut Fields<'_, '_>, operation: &mut Operation) -> Result<(), 
         technology.finishing_stepdown = Some(FinishingSteps {
             count: Some(Dimension::Literal(1)),
             step: Some(step),
+            ..FinishingSteps::new()
         });
     }
     Ok(())
@@ -296,7 +274,6 @@ fn cut_mode(option: &str) -> Option<CutMode> {
     }
 }
 
-/// Whether the operation cuts one level. Its step then places no level.
 fn layers(fields: &mut Fields<'_, '_>, technology: &mut Technology) -> bool {
     let multiple = match fields.option("LayerMode") {
         Some("Single-pass") => false,
@@ -313,7 +290,6 @@ fn layers(fields: &mut Fields<'_, '_>, technology: &mut Technology) -> bool {
     !multiple
 }
 
-/// The picked geometry, the typed-in points, and the start point.
 fn geometry(
     fields: &mut Fields<'_, '_>,
     workpieces: &Workpieces<'_>,
@@ -322,15 +298,16 @@ fn geometry(
 ) {
     let mut state = |role, source, slot: Option<&str>| {
         operation.geometry.push(ProcessGeometry {
-            role,
-            source,
             slot: slot.and_then(NonBlankString::new),
-            combine: None,
+            ..ProcessGeometry::new(role, source)
         });
     };
-    let picked = fields
-        .property("Base")
-        .filter(|base| base.type_name.starts_with("App::PropertyLinkSub"));
+    let picked = fields.property("Base").filter(|base| {
+        matches!(
+            link_form(&base.type_name),
+            Some(LinkForm::LinkSub | LinkForm::LinkSubList)
+        )
+    });
     if let Some(base) = picked {
         fields.take("Base");
         let graph = &fields.parameters.graph;
@@ -460,8 +437,6 @@ fn geometry(
     }
 }
 
-/// The side of the contour the tool runs on, where `FreeCAD` closes the
-/// contour it offsets. An open edge takes the side it lies on in its model.
 fn profile(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
     let open = fields.property("Base").is_some_and(|base| {
         base.links()
@@ -492,6 +467,7 @@ fn profile(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
         technology.compensation = Some(Choice {
             value: Some(side),
             parameters: fields.held(&["Direction", "Side", "UseComp"]),
+            ..Choice::new()
         });
     }
     if offset == Some(true) {
@@ -502,13 +478,13 @@ fn profile(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
             .property("NumPasses")
             .and_then(source::integer)
             .is_some_and(|passes| passes > 1);
-    // The application makes one pass where the step is 0.
     if passes && (fields.driven("Stepover") || fields.number("Stepover") != Some(0.0)) {
         let count = fields.count("NumPasses", 1);
         let step = fields.dimension("Stepover", positive);
         technology.finishing_stepover = Some(FinishingSteps {
             count: fields.needed("NumPasses", count),
             step: fields.needed("Stepover", step),
+            ..FinishingSteps::new()
         });
     }
 }
@@ -531,10 +507,7 @@ fn adaptive(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
     if let Some(angle) = fields.dimension("HelixAngle", degrees) {
         operation.plunge = Some(PlungeStrategy {
             kind: Some(chosen(PlungeKind::Helix)),
-            angle: Some(angle),
-            helix_diameter: None,
-            helix_taper: None,
-            start_above: None,
+            ..PlungeStrategy::new(Some(angle), None, None, None)
         });
     }
     if let Some(lift) = fields.dimension("LiftDistance", nonnegative) {
@@ -545,8 +518,6 @@ fn adaptive(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
     }
 }
 
-/// A chamfer of the stored width, which the tool's cutting edge cuts
-/// `ExtraDepth` above its tip.
 fn deburr(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
     let graph = &fields.parameters.graph;
     let angle = graph
@@ -560,6 +531,7 @@ fn deburr(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
         technology.chamfer = Some(ChamferCut {
             width: fields.needed("Width", width),
             tip_offset: fields.needed("ExtraDepth", tip_offset),
+            ..ChamferCut::new()
         });
     }
 }
@@ -634,29 +606,17 @@ fn drilling(fields: &mut Fields<'_, '_>, cut: Cut, operation: &mut Operation) {
             fields.take("ExtraOffset");
             HoleDepth {
                 tip_through: Some(Dimension::Literal(through)),
-                break_through: None,
+                ..HoleDepth::new(None)
             }
         });
     operation.cycle = Some(CycleSettings {
         kind: Some(kind),
-        increment,
-        increment_reduction: None,
-        minimum_increment: None,
-        full_retract_after: None,
-        chip_break_retract: None,
         dwell,
         depth,
-        probe_at: None,
+        ..CycleSettings::new(increment, None, None, None, None)
     });
 }
 
 pub(super) fn blank_linking() -> Linking {
-    Linking {
-        stay_down: None,
-        stay_down_distance: None,
-        lift: None,
-        retract: None,
-        pull_out: None,
-        pass_clearance: None,
-    }
+    Linking::new(None, None, None)
 }

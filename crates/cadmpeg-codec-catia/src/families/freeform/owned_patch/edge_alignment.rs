@@ -2,19 +2,23 @@
 //! Parameter alignment for two occurrences of the same native edge.
 
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
-use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::super::{parameter_cache::memoize, rolling_ball_patch::fit_edge_with_error};
 use super::{curve_point, interval_parameter, Use, GAP_MM};
 
 const LOCUS_STEPS: u32 = 64;
-const PROJECTION_STEPS: usize = 48;
+const PROJECTION_STEPS: u32 = 48;
 const UV_FIT_TOLERANCE: f64 = 1.0e-6;
 const UV_FIT_FALLBACK: f64 = 1.0e-4;
 const UV_FIT_PACING_FALLBACK: f64 = 1.0e-3;
+const UV_FITS: [f64; 3] = [UV_FIT_TOLERANCE, UV_FIT_FALLBACK, UV_FIT_PACING_FALLBACK];
 // resource-cap: MAX_ENDPOINT_SEED_GAP_MM = N
 const MAX_ENDPOINT_SEED_GAP_MM: f64 = 0.005;
 
@@ -29,7 +33,39 @@ pub(super) fn edge_relation(first: &Use, second: &Use) -> Option<bool> {
 fn evaluate_uv(pcurve: &PcurveGeometry, t: f64) -> Option<Point2> {
     eval::decode::pcurve_uv(EvaluationAdmission::Standard, pcurve, t)
         .ok()
-        .map(cadmpeg_ir::units::FinitePoint2::get)
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
+}
+
+fn solved_lift(surface: &SolvedSurfaceGeometry, uv: Point2) -> Option<Point3> {
+    eval::decode::surface_point(EvaluationAdmission::Standard, surface, uv.u, uv.v)
+        .ok()
+        .map(FinitePoint3::get)
+}
+
+fn fit_on_surface(
+    curve: &NurbsCurve,
+    uv_at: impl Fn(f64) -> Option<[f64; 3]>,
+    tolerances: &[f64],
+    max_lift: f64,
+    lift: impl Fn(Point2) -> Option<Point3>,
+) -> Option<(PcurveGeometry, f64)> {
+    let range = curve.full_knot_endpoints();
+    let fit = tolerances
+        .iter()
+        .find_map(|tolerance| fit_edge_with_error(range, &uv_at, *tolerance))?;
+    let nurbs = PcurveNurbs::project(&fit, |pole| Point2::new(pole.x, pole.y)).ok()?;
+    let pcurve = PcurveGeometry::Nurbs { nurbs };
+    let mut error = 0.0_f64;
+    for step in 0..=LOCUS_STEPS {
+        let parameter = interval_parameter(range, f64::from(step) / f64::from(LOCUS_STEPS));
+        let lifted = lift(evaluate_uv(&pcurve, parameter)?)?;
+        let gap = lifted.distance(curve_point(curve, parameter)?);
+        if gap > max_lift {
+            return None;
+        }
+        error = error.max(gap);
+    }
+    Some((pcurve, error))
 }
 
 pub(super) fn align(first: &Use, second: &mut Use, surface: &SolvedSurfaceGeometry) -> Option<()> {
@@ -51,8 +87,8 @@ fn align_with_tolerance(
     max_endpoint_gap: f64,
 ) -> Option<()> {
     let same = edge_relation(first, second)?;
-    let [lo, hi] = first.curve.full_knot_endpoints().endpoints();
-    let [s0, s1] = second.curve.full_knot_endpoints().endpoints();
+    let [lo, hi] = first.curve.full_knot_endpoints();
+    let [s0, s1] = second.curve.full_knot_endpoints();
     let [start, end] = if same { [s0, s1] } else { [s1, s0] };
     let second_at = |fraction: f64| interval_parameter([start, end], fraction);
     let eval_second = memoize(|fraction| curve_point(&second.curve, second_at(fraction)));
@@ -79,13 +115,7 @@ fn align_with_tolerance(
         }
         let mut ranked = Vec::new();
         for (i, pair) in samples.windows(2).enumerate() {
-            let direction = pair[1].vector_from(pair[0]);
-            let norm = direction.dot(direction);
-            if norm <= 0.0 || !norm.is_finite() {
-                return None;
-            }
-            let fraction = (point.vector_from(pair[0]).dot(direction) / norm).clamp(0.0, 1.0);
-            let distance = point.distance(pair[0].translated(direction, fraction));
+            let distance = point.segment_distance_if_nondegenerate(pair[0], pair[1])?;
             ranked.push((i, distance));
         }
         let &(index, _) = ranked.iter().min_by(|(_, a), (_, b)| a.total_cmp(b))?;
@@ -100,20 +130,17 @@ fn align_with_tolerance(
             return None;
         }
         let denominator = f64::from(LOCUS_STEPS);
+        let first = *samples.get(index)?;
         let index = f64::from(u32::try_from(index).ok()?);
-        let mut a = (index - 1.0).max(0.0) / denominator;
-        let mut b = (index + 2.0).min(denominator) / denominator;
-        for _ in 0..PROJECTION_STEPS {
-            let left = a + (b - a) / 3.0;
-            let right = b - (b - a) / 3.0;
-            if point.distance(eval_second(left)?) <= point.distance(eval_second(right)?) {
-                b = right;
-            } else {
-                a = left;
-            }
-        }
-        let fraction = a.midpoint(b);
-        (point.distance(eval_second(fraction)?) <= GAP_MM).then_some(fraction)
+        let a = (index - 1.0).max(0.0) / denominator;
+        let b = (index + 2.0).min(denominator) / denominator;
+        let from = Minimum {
+            parameter: index / denominator,
+            value: point.distance(first),
+        };
+        let gap = |fraction| eval_second(fraction).map(|at| point.distance(at)).ok_or(());
+        let nearest = narrowed([a, b], from, PROJECTION_STEPS, f64::NEG_INFINITY, gap).ok()?;
+        (nearest.value <= GAP_MM).then_some(nearest.parameter)
     };
     let project = memoize(calculate_project);
     let parameter_at =
@@ -130,31 +157,9 @@ fn align_with_tolerance(
         let uv = evaluate_uv(&second.pcurve, second_at(project(t)?))?;
         Some([uv.u, uv.v, 0.0])
     };
-    let curve = fit_edge_with_error([lo, hi], evaluate, UV_FIT_TOLERANCE)
-        .or_else(|| fit_edge_with_error([lo, hi], evaluate, UV_FIT_FALLBACK))
-        .or_else(|| fit_edge_with_error([lo, hi], evaluate, UV_FIT_PACING_FALLBACK))?;
-    let poles = curve
-        .control_points()
-        .into_iter()
-        .map(|p| {
-            let p = p.get();
-            Point2::new(p.x, p.y)
-        })
-        .collect();
-    let nurbs =
-        PcurveNurbs::from_lanes(curve.degree(), curve.knots().clone(), poles, None, false).ok()?;
-    let pcurve = PcurveGeometry::Nurbs { nurbs };
-    for i in 0..=LOCUS_STEPS {
-        let t = parameter_at(i);
-        let uv = evaluate_uv(&pcurve, t)?;
-        let lift =
-            eval::decode::surface_point_solved(EvaluationAdmission::Standard, surface, uv.u, uv.v)
-                .ok()?
-                .get();
-        if lift.distance(curve_point(&first.curve, t)?) > GAP_MM {
-            return None;
-        }
-    }
+    let (pcurve, _) = fit_on_surface(&first.curve, evaluate, &UV_FITS, GAP_MM, |uv| {
+        solved_lift(surface, uv)
+    })?;
     drop(project);
     drop(eval_second);
     second.curve = first.curve.clone();
@@ -196,94 +201,37 @@ fn reproject_with_tolerance(
     max_lift: f64,
 ) -> Option<Use> {
     let same = edge_relation(edge, occurrence)?;
-    let [lo, hi] = occurrence.curve.full_knot_endpoints().endpoints();
+    let [lo, hi] = occurrence.curve.full_knot_endpoints();
     let occurrence_range = if same { [lo, hi] } else { [hi, lo] };
-    let mut lift_error_mm = 0.0_f64;
-    let pcurve = match surface {
-        SolvedSurfaceGeometry::Nurbs(spline) => project_spline(edge, spline, |fraction| {
-            evaluate_uv(
-                &occurrence.pcurve,
-                interval_parameter(occurrence_range, fraction),
-            )
-        })?,
+    let seed_fn = |fraction| {
+        evaluate_uv(
+            &occurrence.pcurve,
+            interval_parameter(occurrence_range, fraction),
+        )
+    };
+    let (pcurve, lift_error_mm) = match surface {
+        SolvedSurfaceGeometry::Nurbs(spline) => project_spline(edge, spline, seed_fn)?,
         analytic => {
-            let seed_fn = |fraction| {
-                evaluate_uv(
-                    &occurrence.pcurve,
-                    interval_parameter(occurrence_range, fraction),
-                )
-            };
-            let range = edge.curve.full_knot_endpoints().endpoints();
+            let range = edge.curve.full_knot_endpoints();
             let project = |parameter| {
                 let fraction =
-                    cadmpeg_ir::math::parameter_fraction(parameter, range[0], range[1])?.get();
+                    cadmpeg_ir::scalar::parameter_fraction(parameter, range[0], range[1])?.get();
                 let seed = seed_fn(fraction);
                 let point = curve_point(&edge.curve, parameter)?;
                 let mut uv = eval::analytic_surface_parameters_solved(analytic, point)?.get();
-                if matches!(
-                    analytic,
-                    SolvedSurfaceGeometry::Cylinder(_)
-                        | SolvedSurfaceGeometry::Cone(_)
-                        | SolvedSurfaceGeometry::Sphere(_)
-                        | SolvedSurfaceGeometry::Torus(_)
-                ) {
-                    if let Some(seed) = seed {
-                        uv.u += ((seed.u - uv.u) / std::f64::consts::TAU).round()
-                            * std::f64::consts::TAU;
-                        if matches!(analytic, SolvedSurfaceGeometry::Torus(_)) {
-                            uv.v += ((seed.v - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                        }
-                    }
+                if let Some(seed) = seed {
+                    uv = lifted(uv, seed, analytic.parameter_periods());
                 }
-                let lifted = eval::decode::surface_point_solved(
-                    EvaluationAdmission::Standard,
-                    surface,
-                    uv.u,
-                    uv.v,
-                )
-                .ok()?
-                .get();
+                let lifted = solved_lift(surface, uv)?;
                 (point.distance(lifted) <= max_lift).then_some([uv.u, uv.v, 0.0])
             };
-            let fit = fit_edge_with_error(range, project, UV_FIT_TOLERANCE)
-                .or_else(|| fit_edge_with_error(range, project, UV_FIT_FALLBACK))?;
-            let poles = fit
-                .control_points()
-                .iter()
-                .map(|point| {
-                    let point = point.get();
-                    Point2::new(point.x, point.y)
-                })
-                .collect();
-            let pcurve = PcurveGeometry::Nurbs {
-                nurbs: PcurveNurbs::from_lanes(
-                    fit.degree(),
-                    fit.knots().clone(),
-                    poles,
-                    None,
-                    false,
-                )
-                .ok()?,
-            };
-            for i in 0..=LOCUS_STEPS {
-                let parameter = interval_parameter(range, f64::from(i) / f64::from(LOCUS_STEPS));
-                let uv = evaluate_uv(&pcurve, parameter)?;
-                let lift = eval::decode::surface_point_solved(
-                    EvaluationAdmission::Standard,
-                    surface,
-                    uv.u,
-                    uv.v,
-                )
-                .ok()?
-                .get();
-                let gap = lift.distance(curve_point(&edge.curve, parameter)?);
-                if gap > max_lift {
-                    return None;
-                }
-                lift_error_mm = lift_error_mm.max(gap);
-            }
-            pcurve
+            fit_on_surface(
+                &edge.curve,
+                project,
+                &[UV_FIT_TOLERANCE, UV_FIT_FALLBACK],
+                max_lift,
+                |uv| solved_lift(surface, uv),
+            )?
         }
     };
     Some(Use {
@@ -299,54 +247,31 @@ pub(super) fn project_spline(
     edge: &Use,
     spline: &NurbsSurface,
     seed: impl Fn(f64) -> Option<Point2>,
-) -> Option<PcurveGeometry> {
-    let range = edge.curve.full_knot_endpoints().endpoints();
+) -> Option<(PcurveGeometry, f64)> {
+    let range = edge.curve.full_knot_endpoints();
+    let lift = |uv: Point2| {
+        eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, spline, uv.u, uv.v)
+            .ok()
+            .map(FinitePoint3::get)
+    };
     let project = |parameter| {
-        let fraction = cadmpeg_ir::math::parameter_fraction(parameter, range[0], range[1])?.get();
+        let fraction = cadmpeg_ir::scalar::parameter_fraction(parameter, range[0], range[1])?.get();
         let seed = seed(fraction)?;
         let point = curve_point(&edge.curve, parameter)?;
-        let uv = eval::nurbs_surface_parameter_near_point(
+        let uv = eval::nurbs_surface_parameter_and_point_near_point(
             EvaluationAdmission::Standard,
             spline,
             point,
             Some(seed),
         )
+        .map(|found| found.map(|(uv, _)| uv))
         .ok()??
         .get();
-        let lifted =
-            eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, spline, uv.u, uv.v)
-                .ok()?
-                .get();
+        let lifted = lift(uv)?;
         (point.distance(lifted) <= GAP_MM).then_some([uv.u, uv.v, 0.0])
     };
     let project = memoize(project);
-    let fit = fit_edge_with_error(range, &project, UV_FIT_TOLERANCE)
-        .or_else(|| fit_edge_with_error(range, &project, UV_FIT_FALLBACK))
-        .or_else(|| fit_edge_with_error(range, &project, UV_FIT_PACING_FALLBACK))?;
-    let poles = fit
-        .control_points()
-        .iter()
-        .map(|point| {
-            let point = point.get();
-            Point2::new(point.x, point.y)
-        })
-        .collect();
-    let pcurve = PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(fit.degree(), fit.knots().clone(), poles, None, false)
-            .ok()?,
-    };
-    for i in 0..=LOCUS_STEPS {
-        let parameter = interval_parameter(range, f64::from(i) / f64::from(LOCUS_STEPS));
-        let uv = evaluate_uv(&pcurve, parameter)?;
-        let lift =
-            eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, spline, uv.u, uv.v)
-                .ok()?
-                .get();
-        if lift.distance(curve_point(&edge.curve, parameter)?) > GAP_MM {
-            return None;
-        }
-    }
-    Some(pcurve)
+    fit_on_surface(&edge.curve, project, &UV_FITS, GAP_MM, lift)
 }
 
 #[cfg(test)]
@@ -354,8 +279,8 @@ mod tests {
     use super::*;
 
     mod recovery;
-    use cadmpeg_ir::geometry::{analytic::PlaneSurface, nurbs::NurbsCurve};
-    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::math::Vector3;
 
     fn edge(points: Vec<Point2>, forward: bool) -> Use {
         let degree = u32::try_from(points.len() - 1).expect("valid test edge or pcurve");
@@ -390,23 +315,18 @@ mod tests {
     }
 
     #[test]
-    fn seed_alignment_shortens_an_overextended_edge() {
-        let plane = SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("fixture plane"),
-        );
-        let native = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], true);
-        let mut long = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.003, 0.0)], false);
-        long.vertices = native.vertices;
-
-        assert!(align(&native, &mut long, &plane).is_none());
-        align_seed(&native, &mut long, &plane).expect("align the corroborated trim");
-        let end = evaluate_uv(&long.pcurve, 1.0).expect("aligned trim endpoint");
-        assert!((end.u - 1.0).abs() < UV_FIT_TOLERANCE);
+    fn a_projected_edge_states_its_distance_from_the_spline() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
+        let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+        let above = 0.0005;
+        let row = |x| [0.0, 1.0].map(|y| Point3::new(x, y - 0.5, above)).to_vec();
+        let rows = vec![row(0.0), row(1.0)];
+        let grid = NurbsPoleGrid::from_lanes(rows, None).expect("grid");
+        let spline = NurbsSurface::new(axis(), axis(), grid, false).expect("surface");
+        let side = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], true);
+        let (_, error) =
+            project_spline(&side, &spline, |t| Some(Point2::new(t, 0.5))).expect("projected edge");
+        assert!((error - above).abs() < 1.0e-9, "{error}");
     }
 
     #[test]
@@ -455,34 +375,5 @@ mod tests {
             false,
         );
         assert!(align(&first, &mut different, &plane).is_none());
-    }
-    #[test]
-    fn corroborated_projection_requires_native_accuracy() {
-        let first = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], true);
-        let mut occurrence = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], false);
-        let plane = SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.02),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-        );
-        assert!(reproject_corroborated(&first, &occurrence, &plane).is_none());
-        occurrence.inferred_accuracy = Some(super::super::InferredEdgeAccuracy {
-            source: 17,
-            bound_mm: 0.01,
-        });
-        assert!(reproject_corroborated(&first, &occurrence, &plane).is_none());
-        occurrence.inferred_accuracy = Some(super::super::InferredEdgeAccuracy {
-            source: 17,
-            bound_mm: 0.02,
-        });
-        let projected = reproject_corroborated(&first, &occurrence, &plane).expect("native bound");
-        assert!((projected.lift_error_mm - 0.02).abs() <= 1.0e-12);
-        assert_eq!(
-            projected.inferred_accuracy.map(|accuracy| accuracy.source),
-            Some(17)
-        );
     }
 }

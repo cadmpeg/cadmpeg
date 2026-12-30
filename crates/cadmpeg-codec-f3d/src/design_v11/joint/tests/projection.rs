@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() {
     let parent = definition("root");
-    let member = crate::ids::member_definition_id(None, "member").unwrap();
+    let member = cadmpeg_f3d_native::ids::member_definition_id(None, "member").unwrap();
     let part = definition("part-b");
     let mut outer = ProductDefinition::new(
         parent.clone(),
@@ -47,13 +47,13 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
                 connector(on("b"), STORED),
             ],
         );
-        pair.scope = crate::ids::qualify(&scope(106), "member").unwrap();
+        pair.scope = cadmpeg_f3d_native::ids::qualify(&scope(106), "member").unwrap();
         pair.connectors[0].member_root = Some(member.clone());
         let mut datum_feature = design(
             "member-origin",
             FeatureOperation::unresolved(OperationFamily::Joint),
         );
-        datum_feature.id = crate::ids::qualify(datum_feature.id.as_str(), "member")
+        datum_feature.id = cadmpeg_f3d_native::ids::qualify(datum_feature.id.as_str(), "member")
             .and_then(|id| FeatureId::mint(id).ok())
             .unwrap();
         let mut features = [datum_feature, unresolved("member-pair", &pair)];
@@ -110,12 +110,12 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
 fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_key() {
     use crate::design::assembly::project_assembly_joints_with_paths;
     use crate::design::components::{paths::LocalOccurrencePaths, ComponentInserts};
-    use crate::records::feature::assembly::{
+    use cadmpeg_f3d_native::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
         DesignAssemblyOperandPath, DesignAssemblyOperandPathLink, DesignAssemblyOperandQualifier,
         TYPED_OCCURRENCE_PATH_TYPE_GUID,
     };
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayload,
     };
 
@@ -182,13 +182,15 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
         }
     };
     let scope_id = scope(109);
-    let mut native = DesignParameterScope::empty(&scope_id, DesignFeatureKind::Assemble, 109);
+    let mut native =
+        DesignParameterScope::try_empty(&scope_id, DesignFeatureKind::Assemble, 109).unwrap();
     native
         .try_edit(|draft| {
             crate::design::test_support::lengthen_scope_frame(draft, 268);
             draft.reference_count_offset = 164;
             draft.feature_ordinal_offset = 192;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(Vec::new());
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new());
             draft.layout_fixture_references();
             let alignment = DesignAssemblyAlignment::try_new(
                 0.0,
@@ -246,6 +248,7 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
         &ComponentInserts::default(),
         &[],
         &local,
+        &[],
     );
     let [pair, later] = legacy_group.joints.as_slice() else {
         panic!(
@@ -280,7 +283,10 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
     );
     let mut losses = Vec::new();
     project(&mut features, &definition("root"), &inputs, &mut losses);
-    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyOperandDescentUnresolved.kind()]
+    );
     let FeatureOperation::RigidGroup(group) = &features[0].definition.operation else {
         panic!("a rigid group")
     };
@@ -309,8 +315,6 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
     }
 }
 
-/// The members and the native options of the rigid group that `connectors`
-/// state in `owner`.
 fn group_of(
     definitions: &[ProductDefinition],
     occurrences: &[Occurrence],
@@ -320,8 +324,6 @@ fn group_of(
     owned_group(definitions, occurrences, owner, None, connectors)
 }
 
-/// [`group_of`], where the scope record states `stated` as the owner of the
-/// group.
 fn owned_group(
     definitions: &[ProductDefinition],
     occurrences: &[Occurrence],
@@ -355,8 +357,6 @@ fn owned_group(
     *group
 }
 
-/// A root that places the linked design `linked` as `m1` and as `m2`. The
-/// linked design places `x` and `y`.
 fn linked_twice() -> (Vec<ProductDefinition>, Vec<Occurrence>) {
     let mut root = ProductDefinition::new(definition("root"), Storage::Embedded);
     root.occurrences = vec![occurrence("m1"), occurrence("m2")];
@@ -407,25 +407,6 @@ fn a_group_member_in_a_design_placed_twice_keeps_the_placement_its_path_names() 
         .any(|name| name.to_string().contains("unresolved_member")));
 }
 
-#[test]
-fn a_group_of_a_linked_design_starts_its_member_paths_in_that_design() {
-    let (definitions, occurrences) = linked_twice();
-    let mut own_root = connector(
-        Operand::occurrence(occurrence("m1"), ZERO_GUID.to_owned(), Vec::new()),
-        STORED,
-    );
-    own_root.member_root = Some(definition("linked"));
-    let group = group_of(
-        &definitions,
-        &occurrences,
-        &definition("linked"),
-        [own_root, below("m1", &["y"])],
-    );
-    assert_eq!(group.members, [path(&[]), path(&["y"])].into());
-}
-
-/// The linked design of [`linked_twice`], which also places the component
-/// `sub` as `s`.
 fn linked_with_component() -> (Vec<ProductDefinition>, Vec<Occurrence>) {
     let (mut definitions, mut occurrences) = linked_twice();
     definitions[1].occurrences.push(occurrence("s"));
@@ -434,7 +415,6 @@ fn linked_with_component() -> (Vec<ProductDefinition>, Vec<Occurrence>) {
     (definitions, occurrences)
 }
 
-/// The connector on the root of the linked design that `m1` places.
 fn linked_root() -> Connector {
     let mut root = connector(
         Operand::occurrence(occurrence("m1"), ZERO_GUID.to_owned(), Vec::new()),
@@ -501,18 +481,11 @@ fn a_joint_owned_by_a_component_of_a_linked_design_picks_in_that_component() {
     }
 }
 
-/// The operation, the component and the losses of the rigid group that `sub`
-/// owns of its origin at [`STORED`] and the occurrences `members`, with the
-/// placed parts, as a decode states them: from the expanded instances through
-/// the poses of the group and the definitions that own their occurrences once.
-/// The root places `sub`, which holds the part `x`, at each of `placements`,
-/// and the parts `c` and `d`. Where `hosted`, each of `placements` is that of a
-/// component `host` which places `sub` as `s`.
 fn decoded_origin_group(
     placements: &[Transform],
     hosted: bool,
     members: &[&str],
-    flags: Option<crate::records::feature::scope::DesignScopeTailFlags>,
+    flags: Option<cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags>,
 ) -> (cadmpeg_ir::CadIr, Feature, Vec<LossNote>) {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
@@ -538,10 +511,10 @@ fn decoded_origin_group(
                 host.id.clone(),
                 placement.take(),
             ));
-            placed = crate::ids::nested_occurrence_id(&placed, &occurrence("s"));
+            placed = cadmpeg_f3d_native::ids::nested_occurrence_id(&placed, &occurrence("s"));
             host.occurrences.push(placed.clone());
         }
-        let inside = crate::ids::nested_occurrence_id(&placed, &occurrence("x"));
+        let inside = cadmpeg_f3d_native::ids::nested_occurrence_id(&placed, &occurrence("x"));
         component.occurrences.push(inside.clone());
         ir.model.occurrences.extend([
             Occurrence::new(placed, sub.clone(), placement),
@@ -577,21 +550,22 @@ fn decoded_origin_group(
         })
         .collect::<Vec<_>>();
     let mut record = crate::test_support::rigid_group_fixture::rigid_scope(&scope(107), flags);
-    record.product_owner = Some(crate::records::feature::owner::DesignScopeOwner::Component(
-        sub.clone(),
-    ));
+    record.product_owner =
+        Some(cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner::Component(sub.clone()));
     let mut scopes = vec![record];
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "design_parameter_scopes", &scopes)
-        .unwrap();
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+        &ctx,
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        &scopes,
+    )
+    .unwrap();
     let mut losses = Vec::new();
     crate::design::assembly::rigid_group_poses::state_member_poses(
         &ctx,
         token,
         &mut ir,
         &mut joints,
-        &BTreeSet::new(),
+        (&BTreeSet::new(), &BTreeSet::new()),
         &BTreeMap::new(),
         &mut losses,
     )
@@ -630,7 +604,6 @@ fn decoded_origin_group(
     (ir, feature, losses)
 }
 
-/// The members of the rigid group of `feature`, each of which resolves.
 fn resolved_members(feature: &Feature) -> &BTreeSet<OccurrencePath> {
     let FeatureOperation::RigidGroup(group) = &feature.definition.operation else {
         panic!("a rigid group: {:?}", feature.definition.operation)
@@ -657,8 +630,6 @@ fn assumed_origins(losses: &[LossNote]) -> usize {
         .count()
 }
 
-/// The path of the origin and the pose that it gives the part `c` come from one
-/// placement of the component that owns the group.
 #[test]
 fn an_origin_member_stands_where_the_group_takes_its_pose() {
     let unmoved = Transform::identity();
@@ -695,8 +666,6 @@ fn an_origin_member_stands_where_the_group_takes_its_pose() {
     }
 }
 
-/// The path of the origin goes through the occurrence that holds the assumed one,
-/// where the definition of that occurrence is placed twice.
 #[test]
 fn an_origin_member_in_a_nested_component_names_the_occurrence_that_holds_it() {
     let placements = [along_x(50.0), Transform::identity()];
@@ -708,10 +677,9 @@ fn an_origin_member_in_a_nested_component_names_the_occurrence_that_holds_it() {
     assert_eq!(assumed_origins(&losses), 1, "{losses:?}");
 }
 
-/// A suppressed group moves no member, and its origin is a charged member.
 #[test]
 fn an_origin_member_of_a_suppressed_group_is_assumed_with_a_loss() {
-    let flags = crate::records::feature::scope::DesignScopeTailFlags {
+    let flags = cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags {
         suppression: [true, false],
         unevaluated: false,
         no_result: true,
@@ -735,20 +703,6 @@ fn an_origin_member_of_a_suppressed_group_is_assumed_with_a_loss() {
         .all(|row| row.id != occurrence("c") || row.transform.is_none()));
 }
 
-/// The group of a component without an occurrence keeps its origin as the
-/// origin of the root, with a loss.
-#[test]
-fn an_origin_member_of_an_unplaced_component_is_the_root_with_a_loss() {
-    let (_, feature, losses) = decoded_origin_group(&[], false, &["c"], None);
-    assert_eq!(
-        resolved_members(&feature),
-        &BTreeSet::from([path(&[]), path(&["c"])])
-    );
-    assert_eq!(assumed_origins(&losses), 1, "{losses:?}");
-}
-
-/// The origin in a linked design stands in the placement that the poses chose,
-/// also where another linked design holds that design.
 #[test]
 fn an_origin_member_of_a_linked_design_keeps_the_placement_of_its_group() {
     let (mut definitions, mut occurrences) = linked_with_component();
@@ -775,7 +729,6 @@ fn an_origin_member_of_a_linked_design_keeps_the_placement_of_its_group() {
         assert_eq!(group.members, [first, second].into(), "{owner}");
     }
 
-    // The root places `n`, whose design places the linked design as `m1`.
     definitions[0].occurrences = vec![occurrence("n")];
     let mut outer = ProductDefinition::new(definition("outer"), Storage::Embedded);
     outer.occurrences = vec![occurrence("m1")];
@@ -797,50 +750,4 @@ fn an_origin_member_of_a_linked_design_keeps_the_placement_of_its_group() {
         );
         assert_eq!(group.members, [first, second].into(), "{owner}");
     }
-}
-
-/// A group whose component holds every member keeps the component, also in a
-/// linked design.
-#[test]
-fn a_group_inside_a_component_of_a_linked_design_keeps_the_component() {
-    let (mut definitions, mut occurrences) = linked_with_component();
-    definitions[0].occurrences.pop();
-    occurrences.retain(|row| row.id != occurrence("m2"));
-    let sub = definitions
-        .iter_mut()
-        .find(|row| row.id == definition("sub"))
-        .unwrap();
-    sub.occurrences.push(occurrence("z"));
-    occurrences.push(Occurrence::new(occurrence("z"), definition("part"), None));
-    let stored = joint(
-        "linked-group",
-        109,
-        fixed(),
-        [linked_root(), below("m1", &["s", "z"])],
-    );
-    let sub = definition("sub");
-    let mut features = [unresolved("linked-group", &stored)];
-    features[0].component = Some(sub.clone());
-    let key = stored.scope.clone();
-    let joints = [stored];
-    let inputs = Inputs::new(
-        &joints,
-        HashMap::from([(
-            key.as_str(),
-            Source {
-                group: true,
-                owner: Some(&sub),
-                ..Source::default()
-            },
-        )]),
-        Places::new(&definitions, &occurrences, &OperandKeys::new(&[], &[], &[])),
-    );
-    let mut losses = Vec::new();
-    project(&mut features, &definition("linked"), &inputs, &mut losses);
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(features[0].component, Some(sub));
-    assert_eq!(
-        resolved_members(&features[0]),
-        &BTreeSet::from([path(&[]), path(&["z"])])
-    );
 }

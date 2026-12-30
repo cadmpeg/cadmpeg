@@ -13,7 +13,6 @@
 use super::streams_fixture::design_metastream_with_records;
 use crate::test_support::lp_utf16;
 
-/// One envelope of the shared scope record.
 #[derive(Clone, Copy)]
 pub(crate) struct ComponentInsertEnvelope {
     pub(crate) translation_cm: [f64; 3],
@@ -55,11 +54,6 @@ fn push_rigid_transform(out: &mut Vec<u8>, [x, y, z]: [f64; 3]) {
     }
 }
 
-/// A Design segment whose envelopes all carry one scope record index. Each
-/// envelope follows its own carrier and relation, so the scope admitted for
-/// the record determines the projected placement. Scopes, relations and
-/// carriers are found by their indexed headers; the `MetaStream` registers no
-/// types, so its primary index lists no records.
 pub(crate) fn component_insert_design(envelopes: &[ComponentInsertEnvelope]) -> (Vec<u8>, Vec<u8>) {
     let mut bulk = Vec::new();
     for (envelope, carrier) in envelopes.iter().zip((FIRST_CARRIER..).step_by(10)) {
@@ -78,6 +72,7 @@ pub(crate) fn component_insert_design(envelopes: &[ComponentInsertEnvelope]) -> 
         marked(&mut bulk, carrier, 7);
         marked(&mut bulk, SCOPE, 6);
         assert_eq!(bulk.len() - relation_at, RELATION_FRAME);
+        header(&mut bulk, b"259", relation);
 
         let scope_at = bulk.len();
         header(&mut bulk, b"300", SCOPE);
@@ -135,9 +130,7 @@ fn target_reference(bytes: &mut Vec<u8>) {
     bytes.push(0);
 }
 
-/// Type of the relation record of [`unbound_matrix_insert`].
 const INSERT_RELATION_TYPE: &str = "5E1A7C3D-0B2F-4A61-9D8E-7C6B5A4F3E2D";
-/// Type of the `Component Insert` feature family.
 const COMPONENT_INSERT_TYPE: &str = "428B5C6E-8F2C-42D7-83B7-2C09BD91F83E";
 
 /// A 57-byte relation followed by a 399-byte `Component Insert` scope whose
@@ -164,6 +157,7 @@ pub(crate) fn unbound_matrix_insert(
     marked(&mut bytes, relation + 1, 7);
     marked(&mut bytes, scope, 6);
     assert_eq!(bytes.len(), RELATION_FRAME);
+    header(&mut bytes, b"260", relation);
 
     let scope_at = bytes.len();
     header(&mut bytes, b"258", scope);

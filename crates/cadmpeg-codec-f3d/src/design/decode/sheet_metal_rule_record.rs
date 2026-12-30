@@ -2,38 +2,74 @@
 //! Read the values of a sheet-metal rule record.
 
 use super::scopes::shared_frames::zeros;
-use crate::bytes::{lp_utf16_bounded, take_reference};
 use crate::layout::sheet_metal_bend_allowance as allowance_layout;
 use crate::layout::sheet_metal_rule_prefix as rule_layout;
-use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::SETTINGS_GUID;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sheet_metal_settings::{DesignRuleReliefs, SETTINGS_GUID};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 
-/// The linear bend-allowance record that a version-1 rule names.
 const ALLOWANCE_GUID: &str = "B4439D38-AFFE-464E-A4CB-CD6620BEBB78";
-/// The number of UUIDs after the fifth entry of a version-1 rule.
 const UUIDS: usize = 5;
 const UUID_LEN: usize = 36;
 
-/// The values of one rule record, lengths in centimetres.
 #[derive(Clone)]
 pub(super) struct RuleValues {
-    /// The inside bend radius. A radius of 0 is a sharp bend.
     pub(super) bend_radius: Option<Located<NonNegativeReal>>,
     pub(super) thickness: Option<Located<PositiveReal>>,
-    /// The parameter record that holds the thickness.
     pub(super) thickness_parameter: u32,
     pub(super) k_factor: Option<Located<FiniteReal>>,
-    /// Whether the places of the bend radius and the K factor are taken from
-    /// the version-1 form.
+    pub(super) reliefs: Option<DesignRuleReliefs>,
+    /// Whether the places of the bend radius, the K factor and the reliefs are
+    /// taken from the version-1 form.
     pub(super) assumed: bool,
-    /// The display name of the rule.
     pub(super) name: Option<String>,
 }
 
-/// Read a rule record of `version` whose primary frame is `view`.
-/// `frame` gives the primary frame of a record of the same stream.
+impl RuleValues {
+    pub(super) fn any_from_version_one(&self) -> bool {
+        self.bend_radius.is_some() || self.k_factor.is_some() || self.reliefs.is_some()
+    }
+}
+
+struct Tail {
+    gap: Located<f64>,
+    /// Whether the place of the gap is taken from the other version-1 tail.
+    gap_assumed: bool,
+    thickness: Located<f64>,
+    thickness_parameter: u32,
+    k_factor: Option<Located<FiniteReal>>,
+    name: Option<String>,
+}
+
+/// Skip the members before the first entry word of a rule. Version 0 stores a
+/// list of settings references there.
+fn skip_rule_head(
+    view: &mut View<'_>,
+    version: u32,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<()> {
+    view.skip(rule_layout::ZERO_RUN_11)?;
+    zeros(view, rule_layout::ENTRY_WORD - rule_layout::ZERO_RUN_11)?;
+    if version == 0 {
+        settings_references(view, types)?;
+    }
+    Some(())
+}
+
+/// The first entry of a rule when its name is `Thickness`.
+pub(super) fn first_entry_thickness(
+    mut view: View<'_>,
+    version: u32,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<Located<PositiveReal>> {
+    skip_rule_head(&mut view, version, types)?;
+    view.skip(rule_layout::FIRST_ENTRY_NAME - rule_layout::ENTRY_WORD)?;
+    (text(&mut view)? == "Thickness").then_some(())?;
+    positive(Located::read(&mut view, View::f64_le)?)
+}
+
 pub(super) fn read<'a>(
     mut view: View<'a>,
     version: u32,
@@ -43,82 +79,116 @@ pub(super) fn read<'a>(
     if !matches!(version, 0 | 1) {
         return None;
     }
-    view.skip(rule_layout::ZERO_RUN_11)?;
-    zeros(
-        &mut view,
-        rule_layout::ENTRY_WORD - rule_layout::ZERO_RUN_11,
-    )?;
-    if version == 0 {
-        settings_references(&mut view, types)?;
-    }
-    view.u32_le()?;
-    entry(&mut view)?;
+    skip_rule_head(&mut view, version, types)?;
+    let three_bend_shape = view.u32_le()?;
+    let three_bend_radius = entry(&mut view)?;
     if version == 0 && !matches!(view.u8()?, 0 | 1) {
         return None;
     }
     let bend_radius = nonnegative(entry(&mut view)?);
-    entry(&mut view)?;
-    entry(&mut view)?;
-    view.u32_le()?;
-    entry(&mut view)?;
+    let depth = entry(&mut view)?;
+    let remnant = entry(&mut view)?;
+    let shape = view.u32_le()?;
+    let width = entry(&mut view)?;
     if version == 1 {
         for _ in 0..UUIDS {
             uuid(&mut view)?;
         }
     }
-    view.u32_le()?;
-    view.u32_le()?;
-    entry(&mut view)?;
-    let (thickness, thickness_parameter, k_factor, name) = if version == 0 {
+    let two_bend_placement = view.u32_le()?;
+    let two_bend_shape = view.u32_le()?;
+    let two_bend_size = entry(&mut view)?;
+    let tail = if version == 0 {
         text(&mut view)?;
-        let k_factor = Located {
-            offset: u64_from_index(view.position()),
-            value: view.f64_le()?,
-        };
+        let k_factor = Located::read(&mut view, View::f64_le)?;
         text(&mut view)?;
-        entry(&mut view)?;
+        let gap = entry(&mut view)?;
         let name = text(&mut view)?;
         let thickness = entry(&mut view)?;
-        let parameter = reference(&mut view)?;
-        (thickness, parameter, finite(k_factor), Some(name))
+        let thickness_parameter = reference(&mut view)?;
+        Tail {
+            gap,
+            gap_assumed: false,
+            thickness,
+            thickness_parameter,
+            k_factor: finite(k_factor),
+            name: Some(name),
+        }
     } else {
         text(&mut view)?;
-        if let Some((thickness, parameter, name)) = inline_factor_tail(view, types) {
-            (thickness, parameter, None, Some(name))
+        if let Some(tail) = inline_factor_tail(view, types) {
+            tail
         } else {
             text(&mut view)?;
-            entry(&mut view)?;
+            let gap = entry(&mut view)?;
             let thickness = entry(&mut view)?;
-            let parameter = reference(&mut view)?;
+            let thickness_parameter = reference(&mut view)?;
             let target = reference(&mut view)?;
             let name = closing(view, types).map(|(_, name)| name);
-            (thickness, parameter, allowance(target, types, frame), name)
+            Tail {
+                gap,
+                gap_assumed: false,
+                thickness,
+                thickness_parameter,
+                k_factor: allowance(target, types, frame),
+                name,
+            }
         }
     };
+    let words = [three_bend_shape, shape, two_bend_placement, two_bend_shape];
+    let lengths = [three_bend_radius, depth, remnant, width, two_bend_size];
     Some(RuleValues {
         bend_radius,
-        thickness: positive(thickness),
-        thickness_parameter,
-        k_factor,
+        thickness: positive(tail.thickness),
+        thickness_parameter: tail.thickness_parameter,
+        k_factor: tail.k_factor,
+        reliefs: reliefs(words, lengths, &tail),
         assumed: version == 0,
-        name,
+        name: tail.name,
     })
 }
 
-/// The thickness, its parameter and the name of a version-1 rule that stores
-/// an f64 before its material name and its settings references at its end.
-/// `view` starts at that f64.
+fn reliefs(
+    [three_bend_shape, shape, two_bend_placement, two_bend_shape]: [u32; 4],
+    [three_bend_radius, depth, remnant, width, two_bend_size]: [Located<f64>; 5],
+    tail: &Tail,
+) -> Option<DesignRuleReliefs> {
+    let finite = |length: Located<f64>| FiniteReal::new(length.value);
+    Some(DesignRuleReliefs {
+        three_bend_shape,
+        three_bend_radius: finite(three_bend_radius)?,
+        depth: finite(depth)?,
+        remnant: finite(remnant)?,
+        shape,
+        width: finite(width)?,
+        two_bend_placement,
+        two_bend_shape,
+        two_bend_size: finite(two_bend_size)?,
+        gap: finite(tail.gap)?,
+        gap_assumed: tail.gap_assumed,
+    })
+}
+
+/// The tail of a version-1 rule that stores an f64 before its material name
+/// and its settings references at its end. `view` starts at that f64.
 fn inline_factor_tail(
     mut view: View<'_>,
     types: &crate::design::decode::meta::StreamTypes<'_>,
-) -> Option<(Located<f64>, u32, String)> {
+) -> Option<Tail> {
     view.f64_le()?;
     text(&mut view)?;
-    entry(&mut view)?;
+    let gap = entry(&mut view)?;
     let thickness = entry(&mut view)?;
-    let parameter = reference(&mut view)?;
+    let thickness_parameter = reference(&mut view)?;
     let (flag, name) = closing(view, types)?;
-    (flag == 1).then_some((thickness, parameter, name))
+    (flag == 1).then_some(Tail {
+        gap,
+        gap_assumed: true,
+        thickness,
+        thickness_parameter,
+        k_factor: None,
+        name: Some(name),
+    })
 }
 
 /// The byte `0` or `1` and the display name of a version-1 rule, whose record
@@ -135,7 +205,6 @@ fn closing(
     (flag <= 1 && view.remaining() == 0).then_some((flag, name))
 }
 
-/// A u32 count and that many references to settings records.
 fn settings_references(
     view: &mut View<'_>,
     types: &crate::design::decode::meta::StreamTypes<'_>,
@@ -169,20 +238,15 @@ fn finite(value: Located<f64>) -> Option<Located<FiniteReal>> {
     })
 }
 
-/// The f64 value after an LP-UTF16 expression.
 fn entry(view: &mut View<'_>) -> Option<Located<f64>> {
     text(view)?;
-    Some(Located {
-        offset: u64_from_index(view.position()),
-        value: view.f64_le()?,
-    })
+    Located::read(view, View::f64_le)
 }
 
 fn reference(view: &mut View<'_>) -> Option<u32> {
     typed_reference(view).map(|(target, _)| target)
 }
 
-/// A local reference and the type GUID that it carries inline.
 fn typed_reference<'a>(view: &mut View<'a>) -> Option<(u32, Option<&'a str>)> {
     let mut width = 0;
     let (target, inline) = take_reference(view.unread(), &mut width)?.into_local()?;
@@ -191,21 +255,18 @@ fn typed_reference<'a>(view: &mut View<'a>) -> Option<(u32, Option<&'a str>)> {
     Some((target, inline))
 }
 
-/// A reference of a settings run. A type that the reference
-/// carries, or that is registered for its target, is the settings type.
 fn settings_reference(
     view: &mut View<'_>,
     types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<()> {
     let (target, inline) = typed_reference(view)?;
-    let registered = types.get(&u64::from(target)).map(|(guid, _)| *guid);
+    let registered = types.get(u64::from(target)).map(|(guid, _)| guid);
     let mut guids = inline.into_iter().chain(registered);
     guids
         .all(|guid| guid.eq_ignore_ascii_case(SETTINGS_GUID))
         .then_some(())
 }
 
-/// An LP-UTF16 string, which can be empty.
 fn text(view: &mut View<'_>) -> Option<String> {
     let unread = view.unread();
     let (text, width) = lp_utf16_bounded(unread, 0, 0..=unread.len() / 2)?;
@@ -213,7 +274,6 @@ fn text(view: &mut View<'_>) -> Option<String> {
     Some(text)
 }
 
-/// An LP-ASCII UUID.
 fn uuid(view: &mut View<'_>) -> Option<()> {
     if usize::try_from(view.u32_le()?).ok()? != UUID_LEN {
         return None;
@@ -222,14 +282,13 @@ fn uuid(view: &mut View<'_>) -> Option<()> {
     view.take(UUID_LEN)?.iter().all(is_uuid).then_some(())
 }
 
-/// The K factor of the allowance record `target` that a version-1 rule names.
 fn allowance<'a>(
     target: u32,
     types: &crate::design::decode::meta::StreamTypes<'_>,
     frame: impl Fn(u32) -> Option<View<'a>>,
 ) -> Option<Located<FiniteReal>> {
-    let (guid, version) = types.get(&u64::from(target))?;
-    if !guid.eq_ignore_ascii_case(ALLOWANCE_GUID) || *version != 0 {
+    let (guid, version) = types.get(u64::from(target))?;
+    if !guid.eq_ignore_ascii_case(ALLOWANCE_GUID) || version != 0 {
         return None;
     }
     let mut view = frame(target)?;
@@ -238,10 +297,7 @@ fn allowance<'a>(
         &mut view,
         allowance_layout::K_FACTOR - allowance_layout::ZERO_RUN,
     )?;
-    Some(Located {
-        offset: u64_from_index(view.position()),
-        value: FiniteReal::new(view.f64_le()?)?,
-    })
+    Located::read(&mut view, |view| FiniteReal::new(view.f64_le()?))
 }
 
 #[cfg(test)]

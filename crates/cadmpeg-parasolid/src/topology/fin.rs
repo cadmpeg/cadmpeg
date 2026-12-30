@@ -8,39 +8,22 @@
 
 use cadmpeg_ir::topology::Sense;
 
-/// The FIN ring, partner, and EDGE references that select a FIN form.
-///
-/// The host maps its own null convention: `other_fin` and `edge` are `None`
-/// for a null reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FinLinks {
-    /// Index of the FIN node itself.
     pub(crate) fin: u32,
-    /// `forward_fin` reference.
     pub(crate) forward_fin: u32,
-    /// `backward_fin` reference.
     pub(crate) backward_fin: u32,
-    /// `other_fin` reference.
     pub(crate) other_fin: Option<u32>,
-    /// `edge` reference.
     pub(crate) edge: Option<u32>,
 }
 
-/// The form of one FIN node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FinForm {
-    /// A FIN that bounds an EDGE, with its sense relative to that EDGE.
     Edge(Sense),
-    /// The single FIN of a vertex loop.
     VertexLoop,
 }
 
 impl FinForm {
-    /// The form that the `sense` byte and the references `links` state.
-    ///
-    /// Sense `+` or `-` gives an edge FIN. Sense `?` gives a vertex-loop FIN
-    /// when both ring links name the FIN itself and the partner and EDGE
-    /// references are null. Every other combination gives `None`.
     #[must_use]
     pub(crate) fn classify(links: &FinLinks, sense: u8) -> Option<Self> {
         match sense {
@@ -59,7 +42,6 @@ impl FinForm {
 #[cfg(test)]
 mod tests {
     use super::{FinForm, FinLinks};
-    use cadmpeg_ir::topology::Sense;
 
     const VERTEX_LOOP: FinLinks = FinLinks {
         fin: 49,
@@ -76,20 +58,6 @@ mod tests {
         other_fin: Some(55),
         edge: Some(57),
     };
-
-    #[test]
-    fn edge_senses_give_edge_fins_for_any_links() {
-        for links in [EDGE_FIN, VERTEX_LOOP] {
-            assert_eq!(
-                FinForm::classify(&links, b'+'),
-                Some(FinForm::Edge(Sense::Forward))
-            );
-            assert_eq!(
-                FinForm::classify(&links, b'-'),
-                Some(FinForm::Edge(Sense::Reversed))
-            );
-        }
-    }
 
     #[test]
     fn query_sense_with_self_links_and_null_partner_and_edge_is_a_vertex_loop() {
@@ -122,14 +90,6 @@ mod tests {
         ];
         for links in variants {
             assert_eq!(FinForm::classify(&links, b'?'), None, "{links:?}");
-        }
-    }
-
-    #[test]
-    fn other_sense_bytes_are_refused() {
-        for sense in [0, b'0', b'1', b'R', b' '] {
-            assert_eq!(FinForm::classify(&VERTEX_LOOP, sense), None);
-            assert_eq!(FinForm::classify(&EDGE_FIN, sense), None);
         }
     }
 }

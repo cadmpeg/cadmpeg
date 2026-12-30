@@ -265,7 +265,7 @@ name = "component"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "one qualified component reference"
+anchor = "one component reference"
 
 [[record]]
 name = "pm_dc_derived_component_fields"
@@ -1614,6 +1614,125 @@ offset = 93
 type = "u8"
 source = "spec"
 anchor = "terminal_state u8"
+
+[[record]]
+name = "ufrx_model_state_suffix_head"
+kind = "byte"
+section = "8"
+anchor = "The suffix starts with a 10-byte head"
+size = 10
+
+[[record.field]]
+name = "bytes"
+offset = 0
+type = "bytes[10]"
+source = "spec"
+anchor = "10-byte head"
+
+[[record]]
+name = "ufrx_model_state_suffix_tail"
+kind = "byte"
+section = "8"
+anchor = "ends with a 67-byte tail"
+size = 67
+
+[[record.field]]
+name = "bytes"
+offset = 0
+type = "bytes[67]"
+source = "spec"
+anchor = "67-byte tail"
+
+[[record]]
+name = "ufrx_occurrence_pattern_table"
+kind = "byte"
+section = "8"
+anchor = "The occurrence-pattern table starts with"
+size = 4
+
+[[record.field]]
+name = "pattern_count"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "pattern_count u32"
+
+[[record]]
+name = "ufrx_occurrence_pattern"
+kind = "byte"
+section = "8"
+anchor = "Each pattern starts with"
+size = 16
+
+[[record.field]]
+name = "pattern_number"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "pattern_number u32"
+
+[[record.field]]
+name = "extents"
+offset = 4
+type = "u32[2]"
+source = "spec"
+anchor = "extents u32[2]"
+
+[[record.field]]
+name = "source_count"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "source_count u32"
+
+[[record]]
+name = "ufrx_occurrence_pattern_source"
+kind = "byte"
+section = "8"
+anchor = "Each source starts with"
+size = 8
+
+[[record.field]]
+name = "source_occurrence_id"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "source_occurrence_id u32"
+
+[[record.field]]
+name = "copy_count"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "copy_count u32"
+
+[[record]]
+name = "ufrx_occurrence_pattern_copy"
+kind = "byte"
+section = "8"
+anchor = "Each copy is"
+size = 16
+
+[[record.field]]
+name = "state"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "state u32"
+
+[[record.field]]
+name = "position"
+offset = 4
+type = "u32[2]"
+source = "spec"
+anchor = "position u32[2]"
+
+[[record.field]]
+name = "copy_occurrence_id"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "copy_occurrence_id u32"
 
 [[record]]
 name = "ufrx_occurrence_prefix"
@@ -4255,12 +4374,12 @@ value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
 anchor = "Mirror auxiliary payloads follow the versioned content header and stamps."
 
 [[record]]
-name = "pm_dc_mirror_instance_map_single_tail_v19"
+name = "pm_dc_mirror_instance_map_single_tail"
 kind = "byte"
 section = "13"
 anchor = "the single-entry Mirror instance map has type"
 size = 56
-note = "Offsets start after the segment-major-19 content header."
+note = "Offsets start after the state content header, which has no stamps. Segment major version 19 stores a qualified reference in `source`; version 25 stores a source index."
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/mirror/instance_map.rs"
 
 [[record.field]]
@@ -5328,14 +5447,23 @@ parsed_by = "crates/cadmpeg-codec-inventor/src/sketch/spline.rs"
 note = "Offsets are relative to the byte after the counted knot lane of the endpoint-bound open cubic form."
 
 [[record.field]]
-name = "knot_values"
+name = "weight_count"
 offset = 0
-type = "u32[2]"
+type = "u32"
 source = "spec"
-anchor = "| Knot values | `0, 0` |"
+anchor = "| Weight count and weight value | `0, 0` |"
+value = 0
 
 [[record.field]]
-name = "knot_scalar_width"
+name = "weight_value"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| Weight count and weight value | `0, 0` |"
+value = 0
+
+[[record.field]]
+name = "weight_scalar_width"
 offset = 8
 type = "u32"
 source = "spec"
@@ -5788,10 +5916,22 @@ source = "spec"
 anchor = "nominal-size, designation, and standard strings"
 
 [[record.field]]
-name = "controls"
-type = "u32[6]"
+name = "controls_prefix"
+type = "u32[4]"
 source = "spec"
-anchor = "six u32 controls"
+anchor = "four u32 controls"
+
+[[record.field]]
+name = "control_text"
+type = "lp_utf16"
+source = "spec"
+anchor = "a counted UTF-16LE control text"
+
+[[record.field]]
+name = "controls_suffix"
+type = "u32"
+source = "spec"
+anchor = "one u32 control"
 
 [[record.field]]
 name = "class"
@@ -6018,9 +6158,23 @@ anchor = "datums u32[3]"
 [[record.field]]
 name = "datum_modifiers"
 offset = 46
-type = "u8[36]"
+type = "u32[3]"
 source = "spec"
-anchor = "datum_modifiers u8[36]"
+anchor = "datum_modifiers u32[3]"
+
+[[record.field]]
+name = "common_datums"
+offset = 58
+type = "u32[3]"
+source = "spec"
+anchor = "common_datums u32[3]"
+
+[[record.field]]
+name = "common_datum_modifiers"
+offset = 70
+type = "u32[3]"
+source = "spec"
+anchor = "common_datum_modifiers u32[3]"
 
 [[record]]
 name = "pm_dc_frame_row_v28"
@@ -6090,9 +6244,23 @@ anchor = "datums u32[3]"
 [[record.field]]
 name = "datum_modifiers"
 offset = 46
-type = "u8[36]"
+type = "u32[3]"
 source = "spec"
-anchor = "datum_modifiers u8[36]"
+anchor = "datum_modifiers u32[3]"
+
+[[record.field]]
+name = "common_datums"
+offset = 58
+type = "u32[3]"
+source = "spec"
+anchor = "common_datums u32[3]"
+
+[[record.field]]
+name = "common_datum_modifiers"
+offset = 70
+type = "u32[3]"
+source = "spec"
+anchor = "common_datum_modifiers u32[3]"
 
 [[record.field]]
 name = "identifier"
@@ -6223,7 +6391,7 @@ name = "lead"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "u32 0, u32 0, `associative_id:u32`"
+anchor = "u32 0, `second:u32`, `associative_id:u32`"
 value = 0
 
 [[record.field]]
@@ -6231,8 +6399,7 @@ name = "second"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "u32 0, u32 0, `associative_id:u32`"
-value = 0
+anchor = "u32 0, `second:u32`, `associative_id:u32`"
 
 [[record.field]]
 name = "associative_id"
@@ -6741,65 +6908,6 @@ name = "weights"
 type = "array"
 source = "spec"
 anchor = "`weight_count` f64 values"
-
-[[record]]
-name = "ole_typed_property_header"
-kind = "byte"
-section = "6"
-anchor = "A typed-property header"
-size = 4
-parsed_by = "crates/cadmpeg-codec-inventor/src/property_set.rs"
-
-[[record.field]]
-name = "type"
-offset = 0
-type = "u16"
-source = "spec"
-anchor = "type u16"
-
-[[record.field]]
-name = "padding"
-offset = 2
-type = "u16"
-source = "spec"
-anchor = "zero padding u16"
-
-[[record]]
-name = "ole_code_page_property"
-kind = "byte"
-section = "6"
-anchor = "A code-page property"
-size = 8
-parsed_by = "crates/cadmpeg-codec-inventor/src/property_set.rs"
-
-[[record.field]]
-name = "type"
-offset = 0
-type = "u16"
-source = "spec"
-anchor = "type VT_I2"
-
-[[record.field]]
-name = "padding"
-offset = 2
-type = "u16"
-source = "spec"
-anchor = "zero padding u16"
-
-[[record.field]]
-name = "code_page"
-offset = 4
-type = "u16"
-source = "spec"
-anchor = "code-page u16"
-
-[[record.field]]
-name = "value_padding"
-offset = 6
-type = "u16"
-source = "spec"
-anchor = "zero value-padding u16"
-
 
 [[record]]
 name = "meta_reverse_header"

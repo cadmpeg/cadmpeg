@@ -4,17 +4,18 @@
 //! parameters they bind.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::text::NamedCount;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
@@ -25,97 +26,108 @@ use super::names::{Names, Persistent};
 use super::parameters::Entries;
 use super::profile_check::{Difference, Unchecked};
 use super::read::Read;
+use super::sketch::points::AmbiguousText;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
 use super::{break_corner, ops, sheet_metal, sketch, swept};
-use crate::design_read::nodes::Node;
+use crate::design_read::relations::RowRelations;
 use crate::design_read::DesignRead;
 use crate::history::extrude_direction::Evidence;
-use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
+use crate::loss::SldprtLossCode;
 use crate::resolved_features::side_generators::SideGenerators;
 
-/// The sketch records, the kind of each parameter a dimension binds, and
-/// the note of the features left `Unresolved`.
 pub(super) struct Typed<'a> {
     pub(super) sketches: Sketches,
-    /// The names the persistent ids of the part state.
     pub(super) names: Names<'a>,
     pub(super) bound: HashMap<ParameterId, ValueKind>,
-    /// The parameters a fillet bound as its conic ratio.
     pub(super) conic_ratio: HashSet<ParameterId>,
+    /// The parameters a helix bound as its number of turns.
+    pub(super) turns: HashSet<ParameterId>,
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
-    /// The tree parameters a reference dimension binds.
     pub(super) references: HashSet<ParameterId>,
     pub(super) loss: Option<LossNote>,
-    /// The sketch curves stated construction for the state of their curve
-    /// record ([`state_construction`]), noted once the helpers that leave
-    /// the design are known.
     pub(super) state_construction: Vec<SketchEntityId>,
-    /// The note of the circles built from a dimension record that the
-    /// design leaves out or states construction.
     pub(super) dimension_circles: Option<LossNote>,
-    /// The notes of the sketches outside the timeline, the entities stated
-    /// by their native kind, and the dimensions that bind no parameter.
-    /// The notes on sketches, written once the helpers that leave the
-    /// design are known.
     pub(super) sketch_notes: SketchNotes,
-    /// The notes of the operations stated from their records.
     pub(super) operations: Vec<LossNote>,
-    /// The operands that no record states, as the notes of `operations` name
-    /// them ([`ops::operand_note`]) before the stored states settle any.
     pub(super) unread: Vec<(FeatureId, &'static str)>,
-    /// The extrudes whose `Sketch` pick's closed regions differ from the
-    /// stored profile loops, noted ([`profile_differs`]) once the stored
-    /// states settle each extrude's picks.
+    pub(super) configured_unread: Vec<(FeatureId, &'static str)>,
     pub(super) extrude_profiles_differ: Vec<(FeatureId, Option<String>, Vec<Difference>)>,
-    /// The features as the lane of each configuration states them.
+    /// The features that take contours that the decoder matches to no region of their sketch.
+    pub(super) unmatched_contours: Vec<(FeatureId, Option<String>)>,
     pub(super) configured: Vec<Stated>,
-    /// The features as the lane of the active configuration states them and
-    /// the solid settles them.
     pub(super) active: Vec<Feature>,
-    /// Each feature that a record names, with the feature of that record.
     pub(super) named: Vec<(FeatureId, FeatureId)>,
-    /// The fields of features whose value no record stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
-    /// What the records of the break corners state.
     pub(super) corner_breaks: break_corner::Stated,
-    /// The assemblies that picks of other documents run through.
     pub(super) external: Vec<ProductDefinition>,
 }
 
 impl Typed<'_> {
-    /// The notes of the operations, the extrude profile note included, as
-    /// they stand before the stored states settle any pick.
     #[cfg(test)]
     pub(super) fn operation_notes(&self) -> Vec<LossNote> {
         let mut notes = self.operations.clone();
         notes.extend(extrude_profiles_differ(&self.extrude_profiles_differ, &[]));
+        notes.extend(unmatched_contours(&self.unmatched_contours));
         notes
     }
 }
 
-/// The note on the extrudes of `differs` that still pick their whole sketch
-/// in `features`. An extrude that `features` does not hold keeps its entry.
+/// The rows that no sketch of the design holds and that their sketch does not apply.
+fn unowned_unapplied(read: &RowRelations) -> BTreeSet<SketchConstraintId> {
+    let rows = read.unowned.values().flatten().filter(|row| !row.applied);
+    rows.filter_map(|row| SketchConstraintId::mint(row.id.clone()).ok())
+        .collect()
+}
+
+/// Whether the feature `id` of `features` does not take named regions of its sketch.
+fn takes_whole_sketch(id: &FeatureId, features: &[Feature]) -> bool {
+    let mut features = features.iter();
+    features
+        .find(|feature| &feature.id == id)
+        .is_none_or(|feature| match &feature.definition.operation {
+            FeatureOperation::Extrude(extrude) => matches!(
+                &extrude.profile.picks,
+                Picks::Named(picks)
+                    if matches!(picks.as_slice(), [only] if matches!(only.target, PickTarget::Sketch(_)))
+            ),
+            _ => true,
+        })
+}
+
+/// One note naming the features of `unmatched`, which take what a feature without contours takes.
+pub(super) fn unmatched_contours(unmatched: &[(FeatureId, Option<String>)]) -> Option<LossNote> {
+    counted_note(
+        SldprtLossCode::DesignProfileContourUnmatched,
+        unmatched,
+        format_args!(
+            "features take contours of their sketch that name curves which the sketch does not \
+             hold, or that close no region of it, and pick what a feature without contours \
+             picks"
+        ),
+        |(feature, name)| named(feature, name.as_deref()),
+    )
+}
+
+fn passed_over_contours(passed_over: &[(FeatureId, Option<String>)]) -> Option<LossNote> {
+    counted_note(
+        SldprtLossCode::DesignProfileContourPassedOver,
+        passed_over,
+        format_args!(
+            "features take several contours of their sketch, of which some name curves that the \
+             sketch does not hold; the others are assumed to be all that they take"
+        ),
+        |(feature, name)| named(feature, name.as_deref()),
+    )
+}
+
 pub(super) fn extrude_profiles_differ(
     differs: &[(FeatureId, Option<String>, Vec<Difference>)],
     features: &[Feature],
 ) -> Option<LossNote> {
-    let whole_sketch = |id: &FeatureId| {
-        features
-            .iter()
-            .find(|feature| &feature.id == id)
-            .is_none_or(|feature| match &feature.definition.operation {
-                FeatureOperation::Extrude(extrude) => matches!(
-                    &extrude.profile.picks,
-                    Picks::Named(picks)
-                        if matches!(picks.as_slice(), [only] if matches!(only.target, PickTarget::Sketch(_)))
-                ),
-                _ => true,
-            })
-    };
     let differs = differs
         .iter()
-        .filter(|(feature, _, _)| whole_sketch(feature))
+        .filter(|(feature, _, _)| takes_whole_sketch(feature, features))
         .cloned()
         .collect::<Vec<_>>();
     profile_differs(
@@ -125,27 +137,27 @@ pub(super) fn extrude_profiles_differ(
     )
 }
 
-/// The scope the typed records belong to, and what the decoder read of
-/// their sketches' profiles.
 pub(super) struct Scope<'a> {
     pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
     pub(super) definition: &'a ProductDefinitionId,
-    /// The sketch entities read from a curve record of state `0`.
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
-    /// The current geometry.
     pub(super) geometry: &'a Topology,
     pub(super) linear: f64,
-    /// The lane of each configuration, and what is read from it.
     pub(super) configured: &'a [(ConfigurationId, Read<'a>)],
     pub(super) active: Option<&'a ConfigurationId>,
-    /// How many leading features of the timeline the stored solid builds,
-    /// where the rollback position is read.
     pub(super) built: Option<usize>,
-    /// What the sheet-metal features are typed from.
     pub(super) sheet: sheet_metal::Inputs<'a>,
 }
 
-/// Type the sketches, then the other operations, of `timeline`.
+/// Those of `features` that are suppressed, or that stand after the first `built` ones.
+fn idle(features: &[Feature], built: Option<usize>) -> HashSet<FeatureId> {
+    let features = features.iter().enumerate();
+    let idle = features.filter(|(index, feature)| {
+        feature.is_suppressed() || built.is_some_and(|built| *index >= built)
+    });
+    idle.map(|(_, feature)| feature.id.clone()).collect()
+}
+
 pub(super) fn project<'a>(
     tessellations: &[Tessellation],
     stated: &DesignRead,
@@ -155,7 +167,7 @@ pub(super) fn project<'a>(
     scope: &Scope<'_>,
     persistent: Persistent<'a>,
 ) -> Result<Typed<'a>, cadmpeg_core::decode::ResourceLimit> {
-    let supports = supports(&stated.nodes, read, timeline);
+    let supports = supports(stated, timeline);
     let mut sketches = sketch::project(
         &mut timeline.features,
         &sketch::Context {
@@ -165,10 +177,13 @@ pub(super) fn project<'a>(
             scope: scope.definition,
             supports: &supports,
             outside_profile: scope.outside_profile,
-            surfaces: &scope.geometry.surfaces,
+            geometry: scope.geometry,
             linear: scope.linear,
         },
     )?;
+    sketches
+        .not_applied
+        .extend(unowned_unapplied(&stated.row_relations));
     let designed = sketches
         .entities
         .iter()
@@ -226,7 +241,10 @@ pub(super) fn project<'a>(
         entities: &sketches.entities,
         merged: &sketches.merged,
         helper_points: &sketches.helper_points,
+        point_records: &sketches.point_records,
         helper_curves: &sketches.helpers.curves,
+        deleted: &sketches.deleted,
+        slots: &stated.row_relations.slots,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
         faces: &scope.geometry.faces,
@@ -240,9 +258,32 @@ pub(super) fn project<'a>(
                     .find(|feature| swept::changes_body(feature, read))
             })
             .map(|feature| feature.id.clone()),
+        idle: idle(&timeline.features, scope.built),
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
         profiles: RefCell::default(),
+        face_by_id: scope
+            .geometry
+            .faces
+            .iter()
+            .map(|row| (&row.id, row))
+            .collect(),
+        surface_by_id: scope
+            .geometry
+            .surfaces
+            .iter()
+            .map(|row| (&row.id, row))
+            .collect(),
+        identities_by_producer: {
+            let mut by_producer =
+                HashMap::<u32, Vec<&crate::brep::attrib::NativeIdentity<_>>>::new();
+            for identity in names.identities() {
+                if let Some(&producer) = identity.values.get(1) {
+                    by_producer.entry(producer).or_default().push(identity);
+                }
+            }
+            by_producer
+        },
     };
     let untyped = timeline.features.clone();
     let mut operations = ops::project(&mut timeline.features, &context);
@@ -253,45 +294,68 @@ pub(super) fn project<'a>(
         .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(quantity)));
     operations.bound.extend(walls);
     let corner_breaks = ops::break_corners(&timeline.features, &context, &mut operations);
+    let mut rows = ops::outside::rows(
+        &timeline.features,
+        &context,
+        (&sketches.rows, &stated.row_relations),
+        &sketches.constraints,
+        &mut operations,
+    );
+    ops::relation_groups::state(
+        &timeline.features,
+        &context,
+        &stated.row_relations,
+        &mut operations,
+        &mut rows,
+    );
+    let sized = ops::dimensions::state(
+        &timeline.features,
+        &context,
+        (&sketches.dimensions, &stated.row_relations),
+        &sketches.constraints,
+        &mut operations,
+        &mut rows,
+    );
     let mut named = context.named.take();
     let mut configured = Vec::new();
     let mut configured_kinds = Vec::new();
     let mut active = Vec::new();
+    let mut configured_unread = Vec::new();
+    let mut push_unread = |items: Vec<(FeatureId, &'static str)>| {
+        for item in items {
+            if !configured_unread.contains(&item) {
+                configured_unread.push(item);
+            }
+        }
+    };
     let mut lanes = scope.configured.iter();
     if let Some((id, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
-        context.read = read;
-        context.compare_keywords = true;
-        context.sweep_paths = stated
-            .configuration_sweep_paths
-            .get(id)
-            .unwrap_or(&stated.sweep_paths);
-        let nodes = stated.configuration_nodes.get(id).unwrap_or(&stated.nodes);
-        context.stated_profiles = stated_profiles(nodes);
-        context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
+        configure_context(&mut context, stated, id, read, true);
         active.clone_from(&untyped);
-        ops::project(&mut active, &context);
+        let projected = ops::project(&mut active, &context);
+        push_unread(projected.table_pattern_unread_operands());
     }
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
     context.faces = &no_solid.faces;
     let mut conic_ratio: HashSet<ParameterId> = operations.conic_ratio.iter().cloned().collect();
+    let mut turns: HashSet<ParameterId> = operations.turns.iter().cloned().collect();
     let mut external = operations.foreign.definitions.clone();
     for (configuration, read) in scope.configured {
-        context.read = read;
-        context.compare_keywords = scope.active == Some(configuration);
-        context.sweep_paths = stated
-            .configuration_sweep_paths
-            .get(configuration)
-            .unwrap_or(&stated.sweep_paths);
-        let nodes = stated
-            .configuration_nodes
-            .get(configuration)
-            .unwrap_or(&stated.nodes);
-        context.stated_profiles = stated_profiles(nodes);
-        context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
+        configure_context(
+            &mut context,
+            stated,
+            configuration,
+            read,
+            scope.active == Some(configuration),
+        );
         let mut features = untyped.clone();
         let projected = ops::project(&mut features, &context);
+        if scope.active != Some(configuration) {
+            push_unread(projected.table_pattern_unread_operands());
+        }
         conic_ratio.extend(projected.conic_ratio.iter().cloned());
+        turns.extend(projected.turns.iter().cloned());
         external.extend(projected.foreign.definitions);
         configured_kinds.extend(projected.bound);
         let mut unread = read.objects.unread.clone();
@@ -334,10 +398,16 @@ pub(super) fn project<'a>(
     for (parameter, kind) in configured_kinds {
         bound.entry(parameter).or_insert(Some(kind));
     }
+    let unsized_offsets = std::mem::take(&mut rows.unsized_offsets);
+    sketches.state_rows(rows);
+    sketches.constraints.extend(sized.added);
+    sketches.unstated_dimensions = sized.unstated;
+    sketches.unstated_dimensions.extend(unsized_offsets);
     let loss = loss(&sketches.unprojected);
     let state_construction = sketches.outside_profile.clone();
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
-    let mut notes = operations.notes();
+    let mut notes = operations.notes_with_configured(&configured_unread);
+    notes.extend(passed_over_contours(&operations.passed_over_contours()));
     notes.extend(sketch_records_unread(
         &operations.picked_sketches(),
         &sketches,
@@ -357,44 +427,40 @@ pub(super) fn project<'a>(
         conflicts.sort_unstable();
         notes.push(SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
             "{} feature records have history attributes that disagree with their lane, whose configuration is not identified: {}",
-            conflicts.len(), listed(conflicts.into_iter())
+            conflicts.len(), NamedCount::of(conflicts)
         )));
     }
     let mut sketch_notes = sketch_notes(&sketches);
-    let mut unlinked = Vec::new();
-    for sketch in &sketches.records {
-        let Some(configuration) = sketches
+    let planar_lanes = sketches.records.iter().map(|sketch| {
+        let configuration = sketches
             .stored
             .get(&sketch.id)
-            .and_then(|stored| stored.configuration.as_deref())
-        else {
-            continue;
-        };
-        let native = sketch
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str);
-        if !read.lanes.iter().any(|lane| {
-            Some(lane.id.as_str()) == native && lane.configuration.as_deref() == Some(configuration)
-        }) {
-            unlinked.push(format!("{} in {}", sketch.id, configuration));
-        }
-    }
-    for spatial in &sketches.spatial {
-        let Some(configuration) = spatial.configuration.as_deref() else {
-            continue;
-        };
-        let native = spatial
-            .sketch
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str);
-        if !read.lanes.iter().any(|lane| {
-            Some(lane.id.as_str()) == native && lane.configuration.as_deref() == Some(configuration)
-        }) {
-            unlinked.push(format!("{} in {}", spatial.sketch.id, configuration));
-        }
-    }
+            .and_then(|stored| stored.configuration.as_deref());
+        (
+            sketch.id.as_str(),
+            sketch.native_ref.as_ref(),
+            configuration,
+        )
+    });
+    let spatial_lanes = sketches.spatial.iter().map(|spatial| {
+        (
+            spatial.sketch.id.as_str(),
+            spatial.sketch.native_ref.as_ref(),
+            spatial.configuration.as_deref(),
+        )
+    });
+    let unlinked = planar_lanes
+        .chain(spatial_lanes)
+        .filter_map(|(id, native_ref, configuration)| {
+            let configuration = configuration?;
+            let native = native_ref.map(cadmpeg_ir::ids::Identity::as_str);
+            let linked = read.lanes.iter().any(|lane| {
+                Some(lane.id.as_str()) == native
+                    && lane.configuration.as_deref() == Some(configuration)
+            });
+            (!linked).then(|| format!("{id} in {configuration}"))
+        })
+        .collect::<Vec<_>>();
     if !unlinked.is_empty() {
         sketch_notes
             .rest
@@ -402,10 +468,11 @@ pub(super) fn project<'a>(
                 SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
                     "{} sketches do not name the lane that states their configuration: {}",
                     unlinked.len(),
-                    listed(unlinked.into_iter())
+                    NamedCount::of(unlinked)
                 )),
             );
     }
+    sketches.measure();
     let measured = std::mem::take(&mut sketches.measured);
     let references = std::mem::take(&mut sketches.references);
     Ok(Typed {
@@ -416,6 +483,7 @@ pub(super) fn project<'a>(
             .filter_map(|(parameter, quantity)| Some((parameter, quantity?)))
             .collect(),
         conic_ratio,
+        turns,
         sketches,
         names,
         loss,
@@ -424,7 +492,9 @@ pub(super) fn project<'a>(
         sketch_notes,
         operations: notes,
         unread: operations.unread_operands(),
+        configured_unread,
         extrude_profiles_differ: operations.extrude_profiles_differ(),
+        unmatched_contours: operations.unmatched_contours(),
         configured,
         active,
         named,
@@ -434,7 +504,24 @@ pub(super) fn project<'a>(
     })
 }
 
-/// The uniquely identified sketch that each alias repeats.
+fn configure_context<'c>(
+    context: &mut swept::Context<'c>,
+    stated: &'c DesignRead,
+    id: &ConfigurationId,
+    read: &'c Read<'c>,
+    compare_keywords: bool,
+) {
+    context.read = read;
+    context.compare_keywords = compare_keywords;
+    context.sweep_paths = stated
+        .configuration_sweep_paths
+        .get(id)
+        .unwrap_or(&stated.sweep_paths);
+    let nodes = stated.configuration_nodes.get(id).unwrap_or(&stated.nodes);
+    context.stated_profiles = stated_profiles(nodes);
+    context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
+}
+
 fn sketch_aliases(
     nodes: &[crate::design_read::nodes::Node],
     sketches: &[crate::design_read::sketches::Sketch],
@@ -461,7 +548,6 @@ fn sketch_aliases(
         .collect()
 }
 
-/// The profiles bound to swept features by a decode's node pass.
 fn stated_profiles(
     nodes: &[crate::design_read::nodes::Node],
 ) -> HashMap<String, crate::design_read::nodes::Profile> {
@@ -478,10 +564,6 @@ fn stated_profiles(
         .collect()
 }
 
-/// One note for each kind of sketch fact the design restates with a loss:
-/// entities and relations stated by their native kind, dimensions that bind
-/// no parameter of the design, unplaced and ambiguous points of curves, and
-/// coincidences of one point.
 fn sketch_notes(sketches: &Sketches) -> SketchNotes {
     let native_entities = sketches
         .entities
@@ -494,16 +576,20 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
             let EntityForm::Native(kind) = form.as_ref() else {
                 return None;
             };
-            Some(format!(
-                "{} ({kind}: stored geometry has no resolved planar curve)",
-                entity.id
+            Some((
+                entity.id.as_str().to_owned(),
+                format!("{kind}: stored geometry has no resolved planar curve"),
             ))
         })
         .chain(sketches.spatial.iter().flat_map(|restated| {
-            restated.native_entities.iter().map(|entity| {
-                format!(
-                    "{entity} (line: stored endpoints have no finite nonzero spatial direction)"
-                )
+            restated.native_entities.iter().map(|(entity, shape)| {
+                let reason = match *shape {
+                    "line" => "line: stored endpoints have no finite nonzero spatial direction",
+                    "arc" => "arc: stored arc has no valid circle geometry",
+                    "spline" => "spline: stored spline has no resolved spatial curve",
+                    other => other,
+                };
+                (entity.as_str().to_owned(), reason.to_owned())
             })
         }))
         .collect::<Vec<_>>();
@@ -534,6 +620,26 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
+    let not_applied = sketches
+        .not_applied
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
+    let unstated_dimensions = sketches
+        .unstated_dimensions
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
+    let unnamed_references = sketches
+        .unnamed_references
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
+    let past_arcs = sketches
+        .past_arcs
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
     let unplaced = sketches
         .unplaced
         .iter()
@@ -550,16 +656,14 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
                 .iter()
                 .map(|built| built.moved.len())
                 .sum::<usize>(),
-            listed(sketches.built_lines.iter().map(|built| format!(
+            NamedCount::of(sketches.built_lines.iter().map(|built| format!(
                 "{} for {}",
                 built.dropped.as_str(),
                 built.kept.as_str()
             ))),
         )));
     }
-    let ids = |texts: &[cadmpeg_ir::design::ids::SketchEntityId]| {
-        listed(texts.iter().map(|text| text.as_str().to_owned()))
-    };
+    let ids = |texts: &[cadmpeg_ir::design::ids::SketchEntityId]| NamedCount::of(texts);
     if !sketches.texts.is_empty() {
         notes.push(SldprtLossCode::DesignSketchTextOutlineDropped.note(format!(
             "{} sketch texts drop the glyph outlines they store, which a writer regenerates \
@@ -578,19 +682,15 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         )));
     }
     if !sketches.unstyled_texts.is_empty() {
-        let mut causes = Vec::<(&str, Vec<String>)>::new();
-        for (text, cause) in &sketches.unstyled_texts {
-            match causes.iter_mut().find(|(known, _)| known == cause) {
-                Some((_, texts)) => texts.push(text.as_str().to_owned()),
-                None => causes.push((*cause, vec![text.as_str().to_owned()])),
-            }
-        }
-        let causes = causes
-            .into_iter()
-            .map(|(cause, texts)| {
-                format!("{cause} ({}: {})", texts.len(), listed(texts.into_iter()))
-            })
-            .collect::<Vec<_>>();
+        let causes = ops::by_group(
+            sketches
+                .unstyled_texts
+                .iter()
+                .map(|(text, cause)| (*cause, text.as_str().to_owned())),
+        )
+        .into_iter()
+        .map(|(cause, texts)| format!("{cause} ({}: {})", texts.len(), NamedCount::of(texts)))
+        .collect::<Vec<_>>();
         let texts = sketches
             .unstyled_texts
             .iter()
@@ -608,52 +708,77 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         unplaced,
         native_relations,
         single_point,
+        not_applied,
+        unnamed_references,
+        past_arcs,
+        unstated_dimensions,
         ambiguous: sketches.ambiguous.clone(),
         rest: notes,
     }
 }
 
-/// The notes on the sketches of a part: lists that name entities and
-/// relations, which [`SketchNotes::finish`] writes without those that leave
-/// the design, and the notes that name neither.
 #[derive(Debug, Clone)]
 pub(super) struct SketchNotes {
-    native_entities: Vec<String>,
+    /// Each entity, and why it states its native kind.
+    native_entities: Vec<(String, String)>,
     unbound: Vec<String>,
     unplaced: Vec<String>,
     native_relations: Vec<String>,
     single_point: Vec<String>,
-    ambiguous: Vec<String>,
+    not_applied: Vec<String>,
+    unnamed_references: Vec<String>,
+    past_arcs: Vec<String>,
+    unstated_dimensions: Vec<String>,
+    ambiguous: Vec<AmbiguousText>,
     rest: Vec<LossNote>,
 }
 
 impl SketchNotes {
-    /// Every note, no entity or relation left out.
     #[cfg(test)]
     pub(super) fn notes(&self) -> Vec<LossNote> {
         self.clone().finish(&HashSet::new())
     }
 
-    /// The notes, each list without the entities and relations of `gone`.
     pub(super) fn finish(self, gone: &HashSet<&str>) -> Vec<LossNote> {
         let present = |list: Vec<String>| {
             list.into_iter()
-                .filter(|text| !names_any(text, gone))
+                .filter(|id| !gone.contains(id.as_str()))
                 .collect::<Vec<_>>()
         };
-        let native_entities = present(self.native_entities);
+        let native_entities = self
+            .native_entities
+            .into_iter()
+            .filter(|(entity, _)| !gone.contains(entity.as_str()))
+            .map(|(entity, why)| format!("{entity} ({why})"))
+            .collect::<Vec<_>>();
         let unbound = present(self.unbound);
         let unplaced = present(self.unplaced);
         let native_relations = present(self.native_relations);
         let single_point = present(self.single_point);
-        let ambiguous = present(self.ambiguous);
+        let not_applied = present(self.not_applied);
+        let unnamed_references = present(self.unnamed_references);
+        let past_arcs = present(self.past_arcs);
+        let ambiguous = self
+            .ambiguous
+            .into_iter()
+            .filter(|point| {
+                !gone.contains(point.curve.as_str())
+                    && point
+                        .candidates
+                        .iter()
+                        .filter(|id| !gone.contains(id.as_str()))
+                        .count()
+                        >= 2
+            })
+            .map(|point| point.text)
+            .collect::<Vec<_>>();
         let mut notes = Vec::new();
         if !native_entities.is_empty() {
             notes.push(SldprtLossCode::DesignSketchEntityNative.note(format!(
                 "{} sketch entities have no planar or spatial curve and state their native kind \
                  with no solved curve: {}",
                 native_entities.len(),
-                listed(native_entities.into_iter()),
+                NamedCount::of(native_entities),
             )));
         }
         if !unbound.is_empty() {
@@ -661,7 +786,7 @@ impl SketchNotes {
                 "{} sketch dimensions bind no parameter of the design and state the value their \
                  parameter record stores, or no value: {}",
                 unbound.len(),
-                listed(unbound.into_iter()),
+                NamedCount::of(unbound),
             )));
         }
         if !unplaced.is_empty() {
@@ -670,7 +795,7 @@ impl SketchNotes {
                  curve that has none, or a point whose minted id another entity holds, and state \
                  the curve: {}",
                 unplaced.len(),
-                listed(unplaced.into_iter()),
+                NamedCount::of(unplaced),
             )));
         }
         if !native_relations.is_empty() {
@@ -678,7 +803,7 @@ impl SketchNotes {
                 "{} sketch relations have no typed relation of their operands and value, and \
                  state their native kind: {}",
                 native_relations.len(),
-                listed(native_relations.into_iter()),
+                NamedCount::of(native_relations),
             )));
         }
         if !single_point.is_empty() {
@@ -687,9 +812,47 @@ impl SketchNotes {
                     "{} sketch relations name one point entity for both operands of a coincidence; \
                  the point states the coincidence, and the design holds no relation record for them: {}",
                     single_point.len(),
-                    listed(single_point.into_iter()),
+                    NamedCount::of(single_point),
                 )),
             );
+        }
+        if !not_applied.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchRelationNotApplied.note(format!(
+                "{} rows of sketch relation tables have row flag 1, or are dimensions whose \
+                 parameter word has bit 0 set, which the decoder takes for a relation that the \
+                 sketch does not apply; the design holds no relation for them: {}",
+                not_applied.len(),
+                NamedCount::of(not_applied),
+            )));
+        }
+        if !self.unstated_dimensions.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchDimensionUnstated.note(format!(
+                "{} dimensions of sketch objects have no relation in the design, or an offset that \
+                 states its distance without them: the geometry does not have the stored value, \
+                 the design does not name an operand or the parameter, or the class has no known \
+                 relation: {}",
+                self.unstated_dimensions.len(),
+                NamedCount::of(self.unstated_dimensions),
+            )));
+        }
+        if !past_arcs.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignSketchRelationPastArcAssumed.note(format!(
+                "{} rows of sketch relation tables hold a point or a tangent on the ellipse of an \
+                 elliptical arc, past the ends of the arc; the decoder assumes that the relation \
+                 is one to the whole ellipse, as that to a circular arc is one to the circle: {}",
+                past_arcs.len(),
+                NamedCount::of(past_arcs),
+            )),
+            );
+        }
+        if !unnamed_references.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchReferenceUnnamed.note(format!(
+                "{} rows of sketch relation tables relate an entity to one outside the sketch \
+                 that the design does not name, and state it by its native record: {}",
+                unnamed_references.len(),
+                NamedCount::of(unnamed_references),
+            )));
         }
         if !ambiguous.is_empty() {
             notes.push(SldprtLossCode::DesignSketchLocusAmbiguous.note(format!(
@@ -698,7 +861,7 @@ impl SketchNotes {
                  point record that two point entities hold; no point entity holds the role \
                  there, and a relation on such a point names a point minted there: {}",
                 ambiguous.len(),
-                listed(ambiguous.into_iter()),
+                NamedCount::of(ambiguous),
             )));
         }
         notes.extend(self.rest);
@@ -706,34 +869,18 @@ impl SketchNotes {
     }
 }
 
-/// Whether `text` names one of the ids of `gone`: a word of it, between
-/// spaces, parentheses and commas, is one.
-pub(super) fn names_any(text: &str, gone: &HashSet<&str>) -> bool {
-    text.split([' ', '(', ')', ','])
-        .any(|word| gone.contains(word.trim_end_matches(':')))
+/// One note naming the Origin features of inserted parts, which the first Origin places.
+pub(super) fn further_origins(origins: &[(FeatureId, Option<String>)]) -> Option<LossNote> {
+    counted_note(
+        SldprtLossCode::DesignDatumSupportAssumed,
+        origins,
+        format_args!(
+            "Origin features of inserted parts are assumed to lie on the origin of the part"
+        ),
+        |(feature, name)| named(feature, name.as_deref()),
+    )
 }
 
-/// The text naming the first [`NAMED_INSTANCES_PER_NOTE`] of `named`, and
-/// how many more there are.
-pub(super) fn listed(named: impl Iterator<Item = String>) -> String {
-    let mut shown = Vec::new();
-    let mut rest = 0_usize;
-    for name in named {
-        if shown.len() < NAMED_INSTANCES_PER_NOTE {
-            shown.push(name);
-        } else {
-            rest += 1;
-        }
-    }
-    let shown = shown.join(", ");
-    match rest {
-        0 => shown,
-        rest => format!("{shown}, and {rest} more"),
-    }
-}
-
-/// One `code` note that counts `items`, says `what` they are and names them.
-/// No note without an item.
 pub(super) fn counted_note<T>(
     code: SldprtLossCode,
     items: &[T],
@@ -744,7 +891,7 @@ pub(super) fn counted_note<T>(
         code.note(format!(
             "{} {what}: {}",
             items.len(),
-            listed(items.iter().map(name))
+            NamedCount::of(items.iter().map(name))
         ))
     })
 }
@@ -782,43 +929,49 @@ fn dimension_circles(circles: &[DimensionCircle]) -> Option<LossNote> {
         "{} sketch circles the decoder built from a dimension record state a value that the \
          design does not keep (DI-83): {}",
         circles.len(),
-        listed(circles.into_iter().map(DimensionCircle::text)),
+        NamedCount::of(circles.into_iter().map(DimensionCircle::text)),
     )))
 }
 
-/// One note naming each typed feature of kind `kind` whose
-/// `Sketch` pick's closed regions differ from the profile loops the decoder
-/// resolved from the stored records, with how they differ (§6 "Sources").
+fn profile_note<T, R: std::borrow::Borrow<(FeatureId, Option<String>, T)>>(
+    code: SldprtLossCode,
+    kind: &str,
+    clause: &str,
+    features: &[R],
+    detail: impl Fn(&T) -> String,
+) -> Option<LossNote> {
+    counted_note(
+        code,
+        features,
+        format_args!("{kind} pick their whole sketch, whose closed regions {clause}"),
+        |entry| {
+            let (feature, name, value) = entry.borrow();
+            format!("{} ({})", named(feature, name.as_deref()), detail(value))
+        },
+    )
+}
+
 pub(super) fn profile_differs(
     code: SldprtLossCode,
     kind: &str,
     features: &[(FeatureId, Option<String>, Vec<Difference>)],
 ) -> Option<LossNote> {
-    counted_note(
+    profile_note(
         code,
+        kind,
+        "differ from the profile the decoder read from the stored records",
         features,
-        format_args!(
-            "{kind} pick their whole sketch, whose closed regions differ from the profile \
-             the decoder read from the stored records"
-        ),
-        |(feature, name, differences)| {
-            format!(
-                "{} ({})",
-                named(feature, name.as_deref()),
-                differences
-                    .iter()
-                    .copied()
-                    .map(Difference::text)
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            )
+        |differences| {
+            differences
+                .iter()
+                .copied()
+                .map(Difference::text)
+                .collect::<Vec<_>>()
+                .join("; ")
         },
     )
 }
 
-/// One note naming each typed extrude whose `Sketch` pick takes no region,
-/// because its sketch holds no curve other than points and construction
-/// curves.
 pub(super) fn sketch_empty(
     extrudes: &[&(FeatureId, Option<String>, Unchecked)],
 ) -> Option<LossNote> {
@@ -833,9 +986,6 @@ pub(super) fn sketch_empty(
     )
 }
 
-/// One note naming each sketch that an extrude or a revolve picks and that
-/// holds no entity: the sketch object states no curve and no point that the
-/// decoder reads, so the curves the pick takes are unread.
 pub(super) fn sketch_records_unread(
     picks: &[(FeatureId, Option<String>, SketchId)],
     sketches: &Sketches,
@@ -872,30 +1022,24 @@ pub(super) fn sketch_records_unread(
          sketch object gives a curve or a point of the sketch, so the curves the pick takes are \
          unread: {}",
         empty.len(),
-        listed(empty.into_iter()),
+        NamedCount::of(empty),
     )))
 }
 
-/// One note naming each typed feature of kind `kind` whose
-/// `Sketch` pick's closed regions the check did not compare with the stored
-/// profile, with why.
 pub(super) fn profile_unchecked(
     code: SldprtLossCode,
     kind: &str,
     features: &[&(FeatureId, Option<String>, Unchecked)],
 ) -> Option<LossNote> {
-    counted_note(
+    profile_note(
         code,
+        kind,
+        "the decoder did not compare with the stored profile",
         features,
-        format_args!(
-            "{kind} pick their whole sketch, whose closed regions the decoder did not compare \
-             with the stored profile"
-        ),
-        |(feature, name, why)| format!("{} ({})", named(feature, name.as_deref()), why.text()),
+        |why| why.text().to_owned(),
     )
 }
 
-/// A feature's id, and its name where it has one.
 pub(super) fn named(feature: &FeatureId, name: Option<&str>) -> String {
     match name {
         Some(name) => format!("{} \"{name}\"", feature.as_str()),
@@ -903,11 +1047,8 @@ pub(super) fn named(feature: &FeatureId, name: Option<&str>) -> String {
     }
 }
 
-/// The datum feature of the built-in plane each sketch feature's profile
-/// names, and that plane's principal entity.
 fn supports(
-    nodes: &[Node],
-    read: &Read<'_>,
+    stated: &DesignRead,
     timeline: &Timeline,
 ) -> HashMap<FeatureId, (FeatureId, PrincipalEntity)> {
     let principal = timeline
@@ -915,8 +1056,9 @@ fn supports(
         .iter()
         .filter_map(|feature| Some((&feature.id, principal_plane(feature)?)))
         .collect::<HashMap<_, _>>();
-    crate::resolved_features::sketch_supports::sketch_supports(nodes, read.histories, read.lanes)
-        .into_iter()
+    stated
+        .sketch_supports
+        .iter()
         .filter_map(|(sketch, plane)| {
             let sketch = timeline.features_by_record.get(sketch)?;
             let plane = timeline.features_by_record.get(plane)?;
@@ -926,7 +1068,6 @@ fn supports(
         .collect()
 }
 
-/// The principal plane a datum feature is coincident with.
 fn principal_plane(feature: &Feature) -> Option<PrincipalEntity> {
     let FeatureOperation::Datum(datum) = &feature.definition.operation else {
         return None;
@@ -955,20 +1096,11 @@ fn principal_plane(feature: &Feature) -> Option<PrincipalEntity> {
     }
 }
 
-/// One note naming the sketch features the decoder typed in its own records
-/// that the design states `Unresolved`, under each reason, so that every
-/// reason is named however many features the note lists.
 fn loss(sketches: &[(FeatureId, &'static str)]) -> Option<LossNote> {
     if sketches.is_empty() {
         return None;
     }
-    let mut reasons = Vec::<(&str, Vec<&FeatureId>)>::new();
-    for (feature, reason) in sketches {
-        match reasons.iter_mut().find(|(known, _)| known == reason) {
-            Some((_, features)) => features.push(feature),
-            None => reasons.push((reason, vec![feature])),
-        }
-    }
+    let reasons = ops::by_group(sketches.iter().map(|(feature, reason)| (*reason, feature)));
     Some(SldprtLossCode::DesignFeatureUnresolved.note(format!(
         "{} sketch features state their family without operands: {}",
         sketches.len(),
@@ -977,7 +1109,7 @@ fn loss(sketches: &[(FeatureId, &'static str)]) -> Option<LossNote> {
             .map(|(reason, features)| format!(
                 "{reason} ({}: {})",
                 features.len(),
-                listed(features.iter().map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             ))
             .collect::<Vec<_>>()
             .join("; "),
@@ -986,50 +1118,67 @@ fn loss(sketches: &[(FeatureId, &'static str)]) -> Option<LossNote> {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::serde_erase::json;
-    use cadmpeg_ir::design::evaluation::EvaluationStatus;
-    use cadmpeg_ir::design::ids::FeatureId;
-    use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane, SketchSolve};
-    use cadmpeg_ir::design::options::NativeOptions;
-
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::options::Boolean;
-    use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picked, SketchRegion};
+    use cadmpeg_ir::scalar::UnitVector3;
     use cadmpeg_test_support::design::{
         cube, feature_id, frame, line, polygon, push_extrusion, push_sketch, sketch_id,
     };
 
     use super::super::profile_check::Difference;
-    use super::super::sketch::{pick, selection};
-    use super::Sketches;
+    use super::super::sketch::selection;
     use crate::loss::SldprtLossCode;
 
-    /// An empty planar sketch of the part.
-    fn empty_sketch() -> Sketch {
-        Sketch {
-            id: json::from_value(cadmpeg_core::json!("sldprt:model:sketch#test:1")).unwrap(),
-            owner: json::from_value(cadmpeg_core::json!("sldprt:model:feature#test:1")).unwrap(),
-            name: None,
-            plane: SketchPlane::Block,
-            origin: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            loops: Vec::new(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        }
+    #[test]
+    fn a_row_of_no_sketch_is_reported_where_its_sketch_does_not_apply_it() {
+        use crate::design_read::relations::{RowRelations, UnownedRow};
+        let row = |place: u32, applied| UnownedRow {
+            id: format!("sldprt:model:sketch-constraint#relation-row:1:{place}"),
+            feature: None,
+            applied,
+        };
+        let mut read = RowRelations::default();
+        let rows = vec![row(20, false), row(10, false), row(30, true)];
+        read.unowned.insert("lane".to_owned(), rows);
+        let listed = super::unowned_unapplied(&read);
+        let listed = listed.iter().map(|id| id.as_str().to_owned());
+        assert_eq!(
+            listed.collect::<Vec<_>>(),
+            [row(10, false).id, row(20, false).id]
+        );
     }
 
-    /// The profile note names an extrude that picks its whole sketch, and
-    /// not one whose caps replaced that pick with the regions they bound.
+    #[test]
+    fn a_suppressed_or_rolled_back_feature_is_idle() {
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::feature::FeatureOperation;
+        use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+        use cadmpeg_test_support::design::bare_feature;
+        use cadmpeg_test_support::ids::mint;
+
+        let feature = |key: &str, suppressed: bool| {
+            let id = mint::<FeatureId>(&format!("synthetic:test:feature#{key}"));
+            let sketch = mint::<SketchId>("synthetic:test:sketch#one");
+            let mut feature = bare_feature(id, FeatureOperation::Sketch(sketch));
+            feature.suppressed = Some(Dimension::Literal(suppressed));
+            feature
+        };
+        let features = [feature("a", false), feature("b", true), feature("c", false)];
+        let idle = |built| {
+            let idle = super::idle(&features, built);
+            features
+                .iter()
+                .map(|feature| idle.contains(&feature.id))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(idle(None), [false, true, false]);
+        assert_eq!(idle(Some(2)), [false, true, true]);
+    }
+
     #[test]
     fn the_profile_note_leaves_out_an_extrude_whose_caps_pick_its_regions() {
         let mut ir = cube();
-        // The 10 mm square the extrusion extrudes and a strip beside it.
         let mut curves = polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
         curves.extend([
             line([10.0, 0.0], [14.0, 0.0]),
@@ -1048,11 +1197,7 @@ mod tests {
 
         let square = ir.design.sketch_entities[..4]
             .iter()
-            .map(|entity| BoundaryUse {
-                entity: entity.id.clone(),
-                fragment: None,
-                reversed: None,
-            })
+            .map(|entity| BoundaryUse::new(entity.id.clone()))
             .collect();
         let boss = ir
             .design
@@ -1063,58 +1208,91 @@ mod tests {
         let FeatureOperation::Extrude(extrude) = &mut boss.definition.operation else {
             panic!("an extrusion");
         };
-        extrude.profile = selection(vec![pick(PickTarget::SketchRegion {
+        extrude.profile = selection(vec![Picked::new(PickTarget::SketchRegion {
             sketch: sketch_id("Profile"),
             region: SketchRegion {
                 outer: square,
-                holes: Vec::new(),
+                ..SketchRegion::new()
             },
         })])
         .expect("one pick");
         assert!(super::extrude_profiles_differ(&differs, &ir.design.features).is_none());
     }
 
-    /// A sketch that no feature picks states no unread records, and one that
-    /// a feature picks does.
     #[test]
-    fn only_a_picked_sketch_states_unread_records() {
-        let sketch = empty_sketch();
-        let mut sketches = Sketches::default();
-        sketches.records.push(sketch.clone());
-        assert_eq!(sketches.records.len(), 1);
-        assert!(super::sketch_records_unread(&[], &sketches).is_none());
-        let pick = (sketch.owner.clone(), None, sketch.id.clone());
-        let note = super::sketch_records_unread(&[pick], &sketches)
-            .expect("the picked sketch's records are reported");
-        assert_eq!(note.code, super::SldprtLossCode::SketchRecordsUnread.kind());
+    fn dropping_one_of_three_ambiguous_candidates_keeps_the_ambiguity_loss() {
+        let mut gone = std::collections::HashSet::new();
+        gone.insert("p1");
+        let notes = super::SketchNotes {
+            native_entities: Vec::new(),
+            unbound: Vec::new(),
+            unplaced: Vec::new(),
+            native_relations: Vec::new(),
+            single_point: Vec::new(),
+            not_applied: Vec::new(),
+            unnamed_references: Vec::new(),
+            past_arcs: Vec::new(),
+            unstated_dimensions: Vec::new(),
+            ambiguous: vec![super::AmbiguousText {
+                curve: "C".to_owned(),
+                candidates: vec!["p1".to_owned(), "p2".to_owned(), "p3".to_owned()],
+                text: "the center of C (p1, p2, p3)".to_owned(),
+            }],
+            rest: Vec::new(),
+        };
+        let finished = notes.finish(&gone);
         assert!(
-            note.message.contains(sketch.id.as_str()),
-            "{}",
-            note.message
+            finished
+                .iter()
+                .any(|note| note.code == SldprtLossCode::DesignSketchLocusAmbiguous.kind()),
+            "expected ambiguity note when p2 and p3 remain"
         );
     }
 
     #[test]
-    fn the_unresolved_note_names_every_reason_however_many_features_it_lists() {
-        let id = |index: usize| -> FeatureId {
-            json::from_value(cadmpeg_core::json!(format!("sldprt:model:feature#{index}"))).unwrap()
-        };
-        let mut sketches = (0..12)
-            .map(|index| (id(index), "the sketch is not placed"))
-            .collect::<Vec<_>>();
-        sketches.push((id(20), "the sketch holds no entity"));
-        sketches.push((id(21), "the sketch is not read"));
-        let message = super::loss(&sketches).unwrap().message;
+    fn spatial_unread_spline_native_entity_reports_spline_not_line() {
+        let sketch = cadmpeg_test_support::ids::mint::<cadmpeg_ir::design::ids::SpatialSketchId>(
+            "synthetic:test:spatial-sketch#one",
+        );
+        let owner = cadmpeg_test_support::ids::mint::<cadmpeg_ir::design::ids::FeatureId>(
+            "synthetic:test:feature#s3d",
+        );
+        let entity = cadmpeg_test_support::ids::mint::<
+            cadmpeg_ir::design::ids::SpatialSketchEntityId,
+        >("synthetic:test:spatial-entity#spl");
+        let mut sketches = super::Sketches::default();
+        sketches
+            .spatial
+            .push(super::super::sketch::spatial::Restated {
+                sketch: cadmpeg_ir::design::ops::sketch::SpatialSketch::new(
+                    sketch,
+                    owner,
+                    cadmpeg_ir::design::ops::sketch::SketchSolve::new(
+                        cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+                    ),
+                ),
+                configuration: None,
+                entities: Vec::new(),
+                constraints: Vec::new(),
+                native_entities: vec![(entity, "spline")],
+                native_relations: Vec::new(),
+                unbound: Vec::new(),
+                helper_points: std::collections::HashMap::new(),
+            });
+        let notes = super::sketch_notes(&sketches).notes();
+        let note = notes
+            .iter()
+            .find(|note| note.code == SldprtLossCode::DesignSketchEntityNative.kind())
+            .expect("native entity note");
         assert!(
-            message.starts_with("14 sketch features")
-                && message.contains("the sketch is not placed (12: ")
-                && message.contains("and 4 more")
-                && message.contains(&format!(
-                    "the sketch holds no entity (1: {})",
-                    id(20).as_str()
-                ))
-                && message.contains(&format!("the sketch is not read (1: {})", id(21).as_str())),
-            "{message}"
+            note.message.contains("spline"),
+            "expected spline in {:?}",
+            note.message
+        );
+        assert!(
+            !note.message.contains("(line:"),
+            "unexpected line label in {:?}",
+            note.message
         );
     }
 }

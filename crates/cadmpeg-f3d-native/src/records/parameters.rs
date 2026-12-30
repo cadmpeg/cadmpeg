@@ -1,0 +1,1133 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Design parameters, their owners and the companion records that carry their expressions.
+
+use super::identity::{Located, RecordedValue};
+use super::references::DesignClassTag;
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::scalar::FiniteReal;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::num::NonZeroU64;
+
+cadmpeg_core::named_optional_field!(
+    deserialize_family_discriminator,
+    u64,
+    "family_discriminator"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_family_discriminator_offset,
+    u64,
+    "family_discriminator_offset"
+);
+cadmpeg_core::named_optional_field!(deserialize_owner_record_index, u32, "owner_record_index");
+cadmpeg_core::named_optional_field!(deserialize_payload_byte_length, u64, "payload_byte_length");
+cadmpeg_core::named_optional_field!(deserialize_payload_byte_offset, u64, "payload_byte_offset");
+cadmpeg_core::named_optional_field!(deserialize_unit, String, "unit");
+cadmpeg_core::named_optional_field!(deserialize_unit_offset, u64, "unit_offset");
+cadmpeg_core::named_optional_field!(deserialize_comment, String, "comment");
+cadmpeg_core::named_optional_field!(deserialize_comment_offset, u64, "comment_offset");
+cadmpeg_core::named_optional_field!(deserialize_text_value, String, "text_value");
+cadmpeg_core::named_optional_field!(deserialize_text_value_offset, u64, "text_value_offset");
+cadmpeg_core::named_optional_field!(deserialize_variant, u8, "variant");
+/// Semantic family of one Design parameter record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DesignParameterKind {
+    /// A document-level named user parameter.
+    User,
+    /// A dimensional constraint parameter.
+    Dimension,
+    /// A parameter consumed by a construction feature.
+    Feature,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, cadmpeg_derive::WireCode)]
+#[repr(u32)]
+#[wire(
+    repr = u32,
+    method = code,
+    try_from = u64,
+    error_fmt = "invalid design parameter family_discriminator {value}"
+)]
+pub enum DesignParameterDiscriminator {
+    Code0 = 0,
+    Code1 = 1,
+    Code2 = 2,
+    Code3 = 3,
+    Code4 = 4,
+    Code5 = 5,
+    Code6 = 6,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DesignParameterSource {
+    User {
+        source_kind: NonBlankString,
+        family_discriminator: Option<Located<DesignParameterDiscriminator>>,
+    },
+    Owned(OwnedDesignParameter),
+}
+
+const DOCUMENT_PARAMETER_SOURCE_KINDS: [&str; 3] = [
+    "User Parameter",
+    "Paramètre utilisateur",
+    "Parâmetro do usuário",
+];
+
+pub fn is_document_source_kind(source_kind: &str) -> bool {
+    DOCUMENT_PARAMETER_SOURCE_KINDS.contains(&source_kind)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnedDesignParameter {
+    source_kind: NonBlankString,
+    owner_record_index: Option<u32>,
+    family_discriminator: Option<Located<DesignParameterDiscriminator>>,
+    dimension: bool,
+}
+
+impl DesignParameterSource {
+    pub fn new(
+        source_kind: String,
+        owner_record_index: Option<u32>,
+        family_discriminator: Option<Located<DesignParameterDiscriminator>>,
+    ) -> Result<Self, String> {
+        Self::from_document_flag(source_kind, owner_record_index, family_discriminator, None)
+    }
+
+    pub fn from_document_flag(
+        source_kind: String,
+        owner_record_index: Option<u32>,
+        family_discriminator: Option<Located<DesignParameterDiscriminator>>,
+        document: Option<bool>,
+    ) -> Result<Self, String> {
+        let Some(source_kind) = NonBlankString::new(source_kind) else {
+            return Err("design parameter source_kind is empty".into());
+        };
+        match (
+            document.unwrap_or_else(|| is_document_source_kind(source_kind.as_str())),
+            owner_record_index,
+        ) {
+            (true, None) => Ok(Self::User {
+                source_kind,
+                family_discriminator,
+            }),
+            (true, Some(_)) => {
+                Err("design parameter owner_record_index is present for user source_kind".into())
+            }
+            (false, owner_record_index) => Ok(Self::Owned(OwnedDesignParameter {
+                dimension: source_kind.as_str().contains("Dimension")
+                    || dimension_kind_stem(source_kind.as_str()) != source_kind.as_str(),
+                source_kind,
+                owner_record_index,
+                family_discriminator,
+            })),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DesignParameterFlags {
+    pub driven: bool,
+    pub favorite: bool,
+    pub detached: bool,
+}
+
+/// One indexed Design parameter or expression record.
+#[derive(Debug, PartialEq, Deserialize, Clone)]
+#[serde(try_from = "DesignParameterSerde")]
+pub struct DesignParameter {
+    /// Globally unique deterministic identifier for this native record.
+    pub id: String,
+    /// Byte offset of the indexed record header in its Design `BulkStream`.
+    byte_offset: u64,
+    /// Source per-file dynamic three-digit ASCII class tag.
+    pub class_tag: DesignClassTag,
+    /// Source indexed-record identity.
+    pub record_index: u32,
+    /// Source ordering value stored by the parameter record.
+    pub source_ordinal: u32,
+    /// Indexed owner: user parameters have none; feature and dimension
+    /// parameters name their owning record.
+    source: DesignParameterSource,
+    /// Literal or symbolic source expression.
+    expression: NonBlankString,
+    /// Byte offset of the expression's UTF-16LE code units.
+    expression_offset: u64,
+    /// Byte offset of the source-family UTF-16LE code units.
+    source_kind_offset: u64,
+    /// Declared unit token; absent for dimensionless and Boolean parameters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unit: Option<Located<NonBlankString>>,
+    /// Source parameter name or dimension identifier.
+    name: String,
+    /// Byte offset of the name's UTF-16LE code units.
+    name_offset: u64,
+    /// Evaluated scalar in the record's native unit convention.
+    evaluated_value: FiniteReal,
+    /// Byte offset of `evaluated_value`.
+    evaluated_value_offset: u64,
+    /// Nonempty parameter comment, when the frame stores one.
+    comment: Option<Located<String>>,
+    flags: DesignParameterFlags,
+    /// Value of a text parameter, which can be empty.
+    text_value: Option<Located<String>>,
+}
+
+pub struct DesignParameterDraft {
+    pub id: String,
+    pub byte_offset: u64,
+    pub class_tag: DesignClassTag,
+    pub record_index: u32,
+    pub source_ordinal: u32,
+    pub source: DesignParameterSource,
+    pub expression: String,
+    pub expression_offset: u64,
+    pub source_kind_offset: u64,
+    pub unit: Option<RecordedValue<String>>,
+    pub name: String,
+    pub name_offset: u64,
+    pub evaluated_value: f64,
+    pub evaluated_value_offset: u64,
+}
+
+impl TryFrom<DesignParameterDraft> for DesignParameter {
+    type Error = String;
+    fn try_from(draft: DesignParameterDraft) -> Result<Self, Self::Error> {
+        let evaluated_value =
+            FiniteReal::new(draft.evaluated_value).ok_or("evaluated_value must be finite")?;
+        let expression =
+            NonBlankString::new(draft.expression).ok_or("expression must not be empty")?;
+        let name = draft.name;
+        let unit = draft
+            .unit
+            .map(|unit| {
+                Ok::<_, String>(Located {
+                    value: NonBlankString::new(unit.value).ok_or("unit must not be empty")?,
+                    offset: unit.offset,
+                })
+            })
+            .transpose()?;
+        check_parameter_discriminator_offset(
+            &draft.source,
+            draft.byte_offset,
+            draft.expression_offset,
+        )?;
+        if !(draft.byte_offset < draft.expression_offset
+            && draft.expression_offset < draft.source_kind_offset
+            && unit
+                .as_ref()
+                .map_or(draft.source_kind_offset < draft.name_offset, |unit| {
+                    draft.source_kind_offset < unit.offset && unit.offset < draft.name_offset
+                })
+            && (draft.name_offset < draft.evaluated_value_offset
+                || name.is_empty() && draft.name_offset == draft.evaluated_value_offset))
+        {
+            return Err("parameter offsets must follow their encoded field order".into());
+        }
+        Ok(Self {
+            id: draft.id,
+            byte_offset: draft.byte_offset,
+            class_tag: draft.class_tag,
+            record_index: draft.record_index,
+            source_ordinal: draft.source_ordinal,
+            source: draft.source,
+            expression,
+            expression_offset: draft.expression_offset,
+            source_kind_offset: draft.source_kind_offset,
+            unit,
+            name,
+            name_offset: draft.name_offset,
+            evaluated_value,
+            evaluated_value_offset: draft.evaluated_value_offset,
+            comment: None,
+            flags: DesignParameterFlags::default(),
+            text_value: None,
+        })
+    }
+}
+
+fn check_parameter_discriminator_offset(
+    source: &DesignParameterSource,
+    byte_offset: u64,
+    expression_offset: u64,
+) -> Result<(), String> {
+    let family_discriminator = match source {
+        DesignParameterSource::User {
+            family_discriminator,
+            ..
+        } => *family_discriminator,
+        DesignParameterSource::Owned(source) => source.family_discriminator,
+    };
+    if family_discriminator.is_some_and(|field| {
+        (byte_offset.checked_add(22) != Some(field.offset)
+            && byte_offset.checked_add(26) != Some(field.offset))
+            || field.offset >= expression_offset
+    }) {
+        return Err("family_discriminator_offset must follow byte_offset by 22 or 26 bytes and precede expression_offset".into());
+    }
+    Ok(())
+}
+
+pub fn dimension_kind_stem(source_kind: &str) -> &str {
+    source_kind
+        .rsplit_once('-')
+        .filter(|(_, instance)| {
+            !instance.is_empty() && instance.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .map_or(source_kind, |(stem, _)| stem)
+}
+
+impl DesignParameter {
+    pub fn source(&self) -> &DesignParameterSource {
+        &self.source
+    }
+
+    pub fn with_comment(mut self, comment: Option<RecordedValue<String>>) -> Result<Self, String> {
+        self.comment = comment
+            .map(|comment| {
+                if !(self.byte_offset < comment.offset && comment.offset < self.expression_offset) {
+                    return Err(
+                        "comment_offset must lie between byte_offset and expression_offset",
+                    );
+                }
+                if comment.value.is_empty() {
+                    return Err("comment must not be empty");
+                }
+                Ok(Located {
+                    value: comment.value,
+                    offset: comment.offset,
+                })
+            })
+            .transpose()?;
+        Ok(self)
+    }
+
+    pub fn comment(&self) -> Option<&str> {
+        self.comment.as_ref().map(|field| field.value.as_str())
+    }
+
+    pub fn with_flags(mut self, flags: DesignParameterFlags) -> Result<Self, String> {
+        if flags.driven && matches!(self.source, DesignParameterSource::User { .. }) {
+            return Err("a document parameter has no driven flag".into());
+        }
+        self.flags = flags;
+        Ok(self)
+    }
+
+    pub fn mark_detached(&mut self) {
+        self.flags.detached = true;
+    }
+
+    pub fn flags(&self) -> DesignParameterFlags {
+        self.flags
+    }
+
+    pub fn driving(&self) -> Option<bool> {
+        self.flags.driven.then_some(false)
+    }
+
+    pub fn with_text_value(
+        mut self,
+        text_value: Option<RecordedValue<String>>,
+    ) -> Result<Self, String> {
+        if let Some(text) = &text_value {
+            if !(self.source_kind_offset < text.offset && text.offset < self.name_offset) {
+                return Err(
+                    "text_value_offset must lie between source_kind_offset and name_offset".into(),
+                );
+            }
+        }
+        self.text_value = text_value.map(|text| Located {
+            value: text.value,
+            offset: text.offset,
+        });
+        Ok(self)
+    }
+
+    pub fn text_value(&self) -> Option<&str> {
+        self.text_value.as_ref().map(|field| field.value.as_str())
+    }
+
+    pub fn try_set_unit_value(&mut self, value: String) -> Result<(), String> {
+        let value = NonBlankString::new(value).ok_or("unit must not be empty")?;
+        let unit = self.unit.as_mut().ok_or("unit is absent")?;
+        unit.value = value;
+        Ok(())
+    }
+
+    pub fn byte_offset(&self) -> u64 {
+        self.byte_offset
+    }
+    pub fn expression_offset(&self) -> u64 {
+        self.expression_offset
+    }
+    pub fn expression_trailer_length(&self) -> Option<u64> {
+        let units = u64::try_from(self.expression.as_str().encode_utf16().count()).ok()?;
+        self.source_kind_offset
+            .checked_sub(4)?
+            .checked_sub(self.expression_offset)?
+            .checked_sub(units.checked_mul(2)?)
+    }
+    pub fn evaluated_value_offset(&self) -> u64 {
+        self.evaluated_value_offset
+    }
+    pub fn evaluated_value(&self) -> FiniteReal {
+        self.evaluated_value
+    }
+    pub fn name(&self) -> &str {
+        self.name.as_str()
+    }
+    pub fn expression(&self) -> &str {
+        self.expression.as_str()
+    }
+    pub fn unit(&self) -> Option<&Located<NonBlankString>> {
+        self.unit.as_ref()
+    }
+
+    pub fn try_set_evaluated_value(&mut self, value: f64) -> Result<(), String> {
+        self.evaluated_value = FiniteReal::new(value).ok_or("evaluated_value must be finite")?;
+        Ok(())
+    }
+    pub fn try_set_source(&mut self, source: DesignParameterSource) -> Result<(), String> {
+        check_parameter_discriminator_offset(&source, self.byte_offset, self.expression_offset)?;
+        self.source = source;
+        Ok(())
+    }
+
+    pub fn family_discriminator(&self) -> Option<Located<DesignParameterDiscriminator>> {
+        match &self.source {
+            DesignParameterSource::User {
+                family_discriminator,
+                ..
+            } => *family_discriminator,
+            DesignParameterSource::Owned(source) => source.family_discriminator,
+        }
+    }
+
+    pub fn source_kind(&self) -> &NonBlankString {
+        match &self.source {
+            DesignParameterSource::User { source_kind, .. } => source_kind,
+            DesignParameterSource::Owned(source) => &source.source_kind,
+        }
+    }
+
+    pub fn dimension_kind(&self) -> NonBlankString {
+        let source_kind = self.source_kind();
+        NonBlankString::new(dimension_kind_stem(source_kind.as_str()))
+            .unwrap_or_else(|| source_kind.clone())
+    }
+
+    pub fn source_kind_str(&self) -> &str {
+        self.source_kind().as_str()
+    }
+
+    pub fn is_fillet_radius(&self) -> bool {
+        matches!(self.source_kind_str(), "Radius" | "radius")
+    }
+
+    pub fn kind(&self) -> DesignParameterKind {
+        match &self.source {
+            DesignParameterSource::User { .. } => DesignParameterKind::User,
+            DesignParameterSource::Owned(source) if source.dimension => {
+                DesignParameterKind::Dimension
+            }
+            DesignParameterSource::Owned(_) => DesignParameterKind::Feature,
+        }
+    }
+
+    /// Sets the role of an owned parameter, which its source name only suggests.
+    pub fn set_dimension(&mut self, dimension: bool) {
+        if let DesignParameterSource::Owned(source) = &mut self.source {
+            source.dimension = dimension;
+        }
+    }
+
+    pub fn owner_record_index(&self) -> Option<u32> {
+        match &self.source {
+            DesignParameterSource::User { .. } => None,
+            DesignParameterSource::Owned(source) => source.owner_record_index,
+        }
+    }
+}
+
+impl Serialize for DesignParameter {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let family_discriminator = self.family_discriminator();
+        DesignParameterSerdeRef {
+            id: &self.id,
+            byte_offset: self.byte_offset,
+            class_tag: self.class_tag.as_str(),
+            record_index: self.record_index,
+            family_discriminator: family_discriminator.map(|value| u64::from(value.value.code())),
+            family_discriminator_offset: family_discriminator.map(|value| value.offset),
+            source_ordinal: self.source_ordinal,
+            owner_record_index: self.owner_record_index(),
+            expression: self.expression.as_str(),
+            expression_offset: self.expression_offset,
+            source_kind: self.source_kind_str(),
+            source_kind_offset: self.source_kind_offset,
+            kind: self.kind(),
+            unit: self.unit.as_ref().map(|field| field.value.as_str()),
+            unit_offset: self.unit.as_ref().map(|field| field.offset),
+            name: self.name.as_str(),
+            name_offset: self.name_offset,
+            evaluated_value: self.evaluated_value.get(),
+            evaluated_value_offset: self.evaluated_value_offset,
+            comment: self.comment(),
+            comment_offset: self.comment.as_ref().map(|field| field.offset),
+            driven: self.flags.driven,
+            favorite: self.flags.favorite,
+            detached: self.flags.detached,
+            text_value: self.text_value(),
+            text_value_offset: self.text_value.as_ref().map(|field| field.offset),
+        }
+        .serialize(serializer)
+    }
+}
+
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignParameterSerde;
+    #[derive(Serialize)]
+    struct DesignParameterSerdeRef<'a>;
+    {
+        id: String => &'a str,
+        byte_offset: u64,
+        class_tag: String => &'a str,
+        record_index: u32,
+        #[serde(default, deserialize_with = "deserialize_family_discriminator", skip_serializing_if = "Option::is_none")]
+        family_discriminator: Option<u64>,
+        #[serde(default, deserialize_with = "deserialize_family_discriminator_offset", skip_serializing_if = "Option::is_none")]
+        family_discriminator_offset: Option<u64>,
+        source_ordinal: u32,
+        #[serde(default, deserialize_with = "deserialize_owner_record_index", skip_serializing_if = "Option::is_none")]
+        owner_record_index: Option<u32>,
+        expression: String => &'a str,
+        expression_offset: u64,
+        source_kind: String => &'a str,
+        source_kind_offset: u64,
+        kind: DesignParameterKind,
+        #[serde(default, deserialize_with = "deserialize_unit", skip_serializing_if = "Option::is_none")]
+        unit: Option<String> => Option<&'a str>,
+        #[serde(default, deserialize_with = "deserialize_unit_offset", skip_serializing_if = "Option::is_none")]
+        unit_offset: Option<u64>,
+        name: String => &'a str,
+        name_offset: u64,
+        evaluated_value: f64,
+        evaluated_value_offset: u64,
+        #[serde(default, deserialize_with = "deserialize_comment", skip_serializing_if = "Option::is_none")]
+        comment: Option<String> => Option<&'a str>,
+        #[serde(default, deserialize_with = "deserialize_comment_offset", skip_serializing_if = "Option::is_none")]
+        comment_offset: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        driven: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        favorite: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        detached: bool,
+        #[serde(default, deserialize_with = "deserialize_text_value", skip_serializing_if = "Option::is_none")]
+        text_value: Option<String> => Option<&'a str>,
+        #[serde(default, deserialize_with = "deserialize_text_value_offset", skip_serializing_if = "Option::is_none")]
+        text_value_offset: Option<u64>,
+    }
+}
+
+impl TryFrom<DesignParameterSerde> for DesignParameter {
+    type Error = String;
+
+    fn try_from(wire: DesignParameterSerde) -> Result<Self, Self::Error> {
+        let family_discriminator = Located::from_wire(
+            wire.family_discriminator,
+            wire.family_discriminator_offset,
+            "DesignParameter.family_discriminator",
+        )?
+        .map(|field| {
+            Ok::<_, String>(Located {
+                value: DesignParameterDiscriminator::try_from(field.value)?,
+                offset: field.offset,
+            })
+        })
+        .transpose()?;
+        let source = DesignParameterSource::from_document_flag(
+            wire.source_kind,
+            wire.owner_record_index,
+            family_discriminator,
+            Some(wire.kind == DesignParameterKind::User),
+        )?;
+        let mut parameter = Self::try_from(DesignParameterDraft {
+            id: wire.id,
+            byte_offset: wire.byte_offset,
+            class_tag: wire.class_tag.try_into()?,
+            record_index: wire.record_index,
+            source_ordinal: wire.source_ordinal,
+            source,
+            expression: wire.expression,
+            expression_offset: wire.expression_offset,
+            source_kind_offset: wire.source_kind_offset,
+            unit: RecordedValue::from_wire(wire.unit, wire.unit_offset, "unit")?,
+            name: wire.name,
+            name_offset: wire.name_offset,
+            evaluated_value: wire.evaluated_value,
+            evaluated_value_offset: wire.evaluated_value_offset,
+        })?;
+        parameter.set_dimension(wire.kind == DesignParameterKind::Dimension);
+        parameter
+            .with_comment(RecordedValue::from_wire(
+                wire.comment,
+                wire.comment_offset,
+                "comment",
+            )?)?
+            .with_flags(DesignParameterFlags {
+                driven: wire.driven,
+                favorite: wire.favorite,
+                detached: wire.detached,
+            })?
+            .with_text_value(RecordedValue::from_wire(
+                wire.text_value,
+                wire.text_value_offset,
+                "text_value",
+            )?)
+    }
+}
+
+/// Indexed record that owns one Design parameter.
+#[derive(Debug, PartialEq, Deserialize, Clone)]
+#[serde(try_from = "DesignParameterOwnerSerde")]
+pub struct DesignParameterOwner {
+    id: String,
+    byte_offset: u64,
+    frame_length: u64,
+    class_tag: DesignClassTag,
+    scope_record_index: u32,
+    local_ordinal: u32,
+    evaluated_value: FiniteReal,
+    evaluated_value_offset: u64,
+    owned_ordinal: u32,
+    variant: Option<u8>,
+    /// Text of a text parameter's owner, stored in place of the scalar.
+    text_value: Option<Located<String>>,
+    base_index: u32,
+    order: ParameterFrameOrder,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParameterFrameOrder {
+    OwnerParameterCompanion,
+    ParameterOwnerCompanion,
+    OwnerCompanionParameter,
+}
+
+impl DesignParameterOwner {
+    pub fn id(&self) -> &String {
+        &self.id
+    }
+    pub fn byte_offset(&self) -> u64 {
+        self.byte_offset
+    }
+    pub fn frame_length(&self) -> u64 {
+        self.frame_length
+    }
+    pub fn class_tag(&self) -> &DesignClassTag {
+        &self.class_tag
+    }
+    pub fn record_index(&self) -> u32 {
+        self.base_index
+            + match self.order {
+                ParameterFrameOrder::OwnerParameterCompanion => 0,
+                ParameterFrameOrder::ParameterOwnerCompanion => 1,
+                ParameterFrameOrder::OwnerCompanionParameter => 0,
+            }
+    }
+    pub fn is_unscoped(&self) -> bool {
+        self.scope_record_index == 0
+    }
+    pub fn scope_record_index(&self) -> u32 {
+        self.scope_record_index
+    }
+    pub fn local_ordinal(&self) -> u32 {
+        self.local_ordinal
+    }
+    pub fn evaluated_value(&self) -> FiniteReal {
+        self.evaluated_value
+    }
+    pub fn evaluated_value_offset(&self) -> u64 {
+        self.evaluated_value_offset
+    }
+    pub fn parameter_record_index(&self) -> u32 {
+        self.base_index
+            + match self.order {
+                ParameterFrameOrder::OwnerParameterCompanion => 1,
+                ParameterFrameOrder::ParameterOwnerCompanion => 0,
+                ParameterFrameOrder::OwnerCompanionParameter => 2,
+            }
+    }
+    pub fn text_value(&self) -> Option<&str> {
+        self.text_value.as_ref().map(|field| field.value.as_str())
+    }
+    pub fn companion_record_index(&self) -> u32 {
+        self.base_index
+            + match self.order {
+                ParameterFrameOrder::OwnerParameterCompanion => 2,
+                ParameterFrameOrder::ParameterOwnerCompanion => 2,
+                ParameterFrameOrder::OwnerCompanionParameter => 1,
+            }
+    }
+}
+
+impl Serialize for DesignParameterOwner {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DesignParameterOwnerSerdeRef {
+            wire: DesignParameterOwnerWireRef {
+                id: &self.id,
+                byte_offset: self.byte_offset,
+                frame_length: self.frame_length,
+                class_tag: self.class_tag.as_str(),
+                record_index: self.record_index(),
+                scope_record_index: self.scope_record_index,
+                local_ordinal: self.local_ordinal,
+                evaluated_value: self.evaluated_value,
+                evaluated_value_offset: self.evaluated_value_offset,
+                parameter_record_index: self.parameter_record_index(),
+                owned_ordinal: self.owned_ordinal,
+                variant: self.variant,
+                companion_record_index: self.companion_record_index(),
+            },
+            text_value: self.text_value.as_ref().map(|field| field.value.as_str()),
+            text_value_offset: self.text_value.as_ref().map(|field| field.offset),
+        }
+        .serialize(serializer)
+    }
+}
+
+crate::wire_forms::wire_forms! {
+    /// Serialized owner: the frame fields and, for a text parameter's owner, its text.
+    #[derive(Deserialize)]
+    struct DesignParameterOwnerSerde;
+    #[derive(Serialize)]
+    struct DesignParameterOwnerSerdeRef<'a>;
+    {
+        #[serde(flatten)]
+        wire: DesignParameterOwnerWire => DesignParameterOwnerWireRef<'a>,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_text_value")]
+        text_value: Option<String> => Option<&'a str>,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_text_value_offset")]
+        text_value_offset: Option<u64>,
+    }
+}
+
+impl TryFrom<DesignParameterOwnerSerde> for DesignParameterOwner {
+    type Error = String;
+    fn try_from(serde: DesignParameterOwnerSerde) -> Result<Self, Self::Error> {
+        match RecordedValue::from_wire(serde.text_value, serde.text_value_offset, "text_value")? {
+            Some(text) => Self::from_text_parts(serde.wire, text),
+            None => Self::try_from(serde.wire),
+        }
+    }
+}
+
+impl TryFrom<DesignParameterOwnerWire> for DesignParameterOwner {
+    type Error = String;
+    fn try_from(wire: DesignParameterOwnerWire) -> Result<Self, Self::Error> {
+        let evaluated_value = wire.evaluated_value;
+        let (base_index, order) = if wire.record_index.checked_add(1)
+            == Some(wire.parameter_record_index)
+            && wire.record_index.checked_add(2) == Some(wire.companion_record_index)
+        {
+            (
+                wire.record_index,
+                ParameterFrameOrder::OwnerParameterCompanion,
+            )
+        } else if wire.parameter_record_index.checked_add(1) == Some(wire.record_index)
+            && wire.parameter_record_index.checked_add(2) == Some(wire.companion_record_index)
+        {
+            (
+                wire.parameter_record_index,
+                ParameterFrameOrder::ParameterOwnerCompanion,
+            )
+        } else if wire.record_index.checked_add(1) == Some(wire.companion_record_index)
+            && wire.record_index.checked_add(2) == Some(wire.parameter_record_index)
+        {
+            (
+                wire.record_index,
+                ParameterFrameOrder::OwnerCompanionParameter,
+            )
+        } else {
+            return Err("record_index, parameter_record_index, and companion_record_index must follow a parameter frame order".into());
+        };
+        let modern = matches!(
+            (
+                wire.frame_length,
+                wire.evaluated_value_offset.checked_sub(wire.byte_offset),
+                wire.variant
+            ),
+            (99 | 103, Some(40), None)
+                | (100, Some(41), None)
+                | (107, Some(44), None)
+                | (100 | 101, Some(41), Some(0..=1))
+                | (99 | 100 | 103 | 104, Some(40), Some(0..=1))
+                | (107 | 108, Some(44), Some(0..=1))
+        );
+        let typed = matches!(
+            (
+                wire.frame_length,
+                wire.evaluated_value_offset.checked_sub(wire.byte_offset),
+                wire.variant
+            ),
+            (299 | 303, Some(80), None)
+                | (300, Some(81), None)
+                | (307, Some(84), None)
+                | (300 | 301, Some(81), Some(0..=1))
+                | (299 | 300 | 303 | 304, Some(80), Some(0..=1))
+                | (307 | 308, Some(84), Some(0..=1))
+        );
+        let legacy = wire.local_ordinal == 0
+            && match wire.frame_length {
+                68 => wire.scope_record_index == 0,
+                88 => wire.scope_record_index != 0,
+                _ => false,
+            };
+        if !modern && !typed && !legacy {
+            return Err("frame_length, evaluated_value_offset, and variant must describe a parameter owner frame".into());
+        }
+        Ok(Self {
+            base_index,
+            order,
+            id: wire.id,
+            byte_offset: wire.byte_offset,
+            frame_length: wire.frame_length,
+            class_tag: wire.class_tag,
+            scope_record_index: wire.scope_record_index,
+            local_ordinal: wire.local_ordinal,
+            evaluated_value,
+            evaluated_value_offset: wire.evaluated_value_offset,
+            owned_ordinal: wire.owned_ordinal,
+            variant: wire.variant,
+            text_value: None,
+        })
+    }
+}
+
+impl DesignParameterOwner {
+    pub fn from_text_parts(
+        wire: DesignParameterOwnerWire,
+        text: RecordedValue<String>,
+    ) -> Result<Self, String> {
+        let code_units = u64::try_from(text.value.encode_utf16().count())
+            .map_err(|_| "text_value has too many code units")?;
+        let envelope = code_units
+            .checked_mul(2)
+            .and_then(|bytes| bytes.checked_add(5))
+            .ok_or("text_value has too many code units")?;
+        let frame_length = wire.frame_length;
+        let evaluated_value_offset = wire.evaluated_value_offset;
+        let numeric = Self::try_from(DesignParameterOwnerWire {
+            frame_length: frame_length
+                .checked_add(9)
+                .and_then(|length| length.checked_sub(envelope))
+                .ok_or("frame_length is shorter than its text envelope")?,
+            evaluated_value_offset: text
+                .offset
+                .checked_sub(4)
+                .ok_or("text_value_offset must follow its code-unit count")?,
+            ..wire
+        })?;
+        if !matches!(numeric.frame_length, 103 | 104 | 303 | 304) {
+            return Err(
+                "frame_length and text_value_offset must describe a text owner frame".into(),
+            );
+        }
+        Ok(Self {
+            frame_length,
+            evaluated_value_offset,
+            text_value: Some(Located {
+                value: text.value,
+                offset: text.offset,
+            }),
+            ..numeric
+        })
+    }
+}
+
+impl From<DesignParameterOwner> for DesignParameterOwnerWire {
+    fn from(owner: DesignParameterOwner) -> Self {
+        Self {
+            id: owner.id.clone(),
+            byte_offset: owner.byte_offset,
+            frame_length: owner.frame_length,
+            class_tag: owner.class_tag.clone(),
+            record_index: owner.record_index(),
+            scope_record_index: owner.scope_record_index,
+            local_ordinal: owner.local_ordinal,
+            evaluated_value: owner.evaluated_value,
+            evaluated_value_offset: owner.evaluated_value_offset,
+            parameter_record_index: owner.parameter_record_index(),
+            owned_ordinal: owner.owned_ordinal,
+            variant: owner.variant,
+            companion_record_index: owner.companion_record_index(),
+        }
+    }
+}
+
+crate::wire_forms::wire_forms! {
+    /// Parameter owner fields before aggregate validation.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    pub struct DesignParameterOwnerWire;
+    #[derive(Serialize)]
+    struct DesignParameterOwnerWireRef<'a>;
+    {
+    /// Globally unique deterministic identifier for this native record.
+    pub id: String => &'a str,
+    /// Byte offset of the indexed record header in its Design `BulkStream`.
+    pub byte_offset: u64,
+    /// Byte length from the primary header to its same-index paired header.
+    #[serde(default)]
+    pub frame_length: u64,
+    /// Source per-file dynamic three-digit ASCII class tag.
+    pub class_tag: DesignClassTag => &'a str,
+    /// Source indexed-record identity.
+    pub record_index: u32,
+    /// Feature or sketch record that scopes this parameter.
+    pub scope_record_index: u32,
+    /// Position among parameters in the same scope.
+    pub local_ordinal: u32,
+    /// Evaluated scalar duplicated from the parameter record.
+    pub evaluated_value: FiniteReal,
+    /// Byte offset of `evaluated_value`.
+    pub evaluated_value_offset: u64,
+    /// Indexed parameter record owned by this frame.
+    pub parameter_record_index: u32,
+    /// Native owner ordering value.
+    pub owned_ordinal: u32,
+    /// Source owner-frame variant flag when the frame carries one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_variant"
+    )]
+    pub variant: Option<u8>,
+    /// Paired indexed record following the parameter record.
+    pub companion_record_index: u32,
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesignCompanionPayload {
+    byte_offset: u64,
+    byte_length: u64,
+    owned_recipe_ids: Vec<String>,
+}
+
+impl DesignCompanionPayload {
+    #[must_use]
+    pub fn new(byte_offset: u64, byte_length: u64, owned_recipe_ids: Vec<String>) -> Self {
+        Self {
+            byte_offset,
+            byte_length,
+            owned_recipe_ids,
+        }
+    }
+
+    #[must_use]
+    pub fn byte_offset(&self) -> u64 {
+        self.byte_offset
+    }
+
+    #[must_use]
+    pub fn byte_length(&self) -> u64 {
+        self.byte_length
+    }
+
+    #[must_use]
+    pub fn owned_recipe_ids(&self) -> &[String] {
+        &self.owned_recipe_ids
+    }
+}
+
+/// Fixed prefix of the indexed record paired with a Design parameter owner.
+#[derive(Debug, PartialEq, Deserialize, Clone)]
+#[serde(try_from = "DesignParameterCompanionWire")]
+pub struct DesignParameterCompanion {
+    id: String,
+    byte_offset: u64,
+    class_tag: DesignClassTag,
+    record_index: u32,
+    owner_record_index: u32,
+    timestamp_micros: NonZeroU64,
+    timestamp_micros_offset: u64,
+    payload: Option<DesignCompanionPayload>,
+}
+
+impl DesignParameterCompanion {
+    #[must_use]
+    pub fn unbound(
+        id: String,
+        byte_offset: u64,
+        class_tag: DesignClassTag,
+        record_index: u32,
+        owner_record_index: u32,
+        timestamp_micros: NonZeroU64,
+        timestamp_micros_offset: u64,
+    ) -> Self {
+        Self {
+            id,
+            byte_offset,
+            class_tag,
+            record_index,
+            owner_record_index,
+            timestamp_micros,
+            timestamp_micros_offset,
+            payload: None,
+        }
+    }
+
+    #[must_use]
+    pub fn bound(self, payload: DesignCompanionPayload) -> Self {
+        Self {
+            payload: Some(payload),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn with_payload_end(mut self, end: u64) -> Self {
+        if let Some(payload) = &mut self.payload {
+            if let Some(length) = end.checked_sub(payload.byte_offset) {
+                payload.byte_length = length;
+            }
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    #[must_use]
+    pub fn byte_offset(&self) -> u64 {
+        self.byte_offset
+    }
+
+    #[must_use]
+    pub fn record_index(&self) -> u32 {
+        self.record_index
+    }
+
+    #[must_use]
+    pub fn owner_record_index(&self) -> u32 {
+        self.owner_record_index
+    }
+
+    #[must_use]
+    pub fn timestamp_micros(&self) -> NonZeroU64 {
+        self.timestamp_micros
+    }
+
+    #[must_use]
+    pub fn timestamp_micros_offset(&self) -> u64 {
+        self.timestamp_micros_offset
+    }
+
+    pub fn payload_byte_offset(&self) -> Option<u64> {
+        self.timestamp_micros_offset.checked_add(16)
+    }
+
+    #[must_use]
+    pub fn payload(&self) -> Option<&DesignCompanionPayload> {
+        self.payload.as_ref()
+    }
+}
+
+impl Serialize for DesignParameterCompanion {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let payload = self.payload.as_ref();
+        DesignParameterCompanionWireRef {
+            id: &self.id,
+            byte_offset: self.byte_offset,
+            class_tag: self.class_tag.as_str(),
+            record_index: self.record_index,
+            owner_record_index: self.owner_record_index,
+            timestamp_micros: self.timestamp_micros,
+            timestamp_micros_offset: self.timestamp_micros_offset,
+            payload_byte_offset: payload.map(|payload| payload.byte_offset),
+            payload_byte_length: payload.map(|payload| payload.byte_length),
+            owned_recipe_ids: payload
+                .map(|payload| payload.owned_recipe_ids.as_slice())
+                .filter(|recipes| !recipes.is_empty()),
+        }
+        .serialize(serializer)
+    }
+}
+
+crate::wire_forms::wire_forms! {
+    /// Serialized form of [`DesignParameterCompanion`].
+    #[derive(Debug, Clone, Deserialize)]
+    struct DesignParameterCompanionWire;
+    #[derive(Serialize)]
+    struct DesignParameterCompanionWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// Byte offset of the indexed record header in its Design `BulkStream`.
+        byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII class tag.
+        class_tag: DesignClassTag => &'a str,
+        /// Source indexed-record identity.
+        record_index: u32,
+        /// Indexed parameter-owner record referenced by this prefix.
+        owner_record_index: u32,
+        /// Nonzero Unix-epoch timestamp in microseconds.
+        #[serde(alias = "opaque_value", deserialize_with = "deserialize_companion_timestamp")]
+        timestamp_micros: NonZeroU64,
+        /// Byte offset of `timestamp_micros`.
+        #[serde(alias = "opaque_value_offset")]
+        timestamp_micros_offset: u64,
+        /// First byte owned after the fixed companion prefix, when bound.
+        #[serde(default, deserialize_with = "deserialize_payload_byte_offset", skip_serializing_if = "Option::is_none")]
+        payload_byte_offset: Option<u64>,
+        /// Number of bytes owned before the next sibling Design record, when bound.
+        #[serde(default, deserialize_with = "deserialize_payload_byte_length", skip_serializing_if = "Option::is_none")]
+        payload_byte_length: Option<u64>,
+        /// Construction recipes contained by the owned payload, in byte order.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owned_recipe_ids: Vec<String> => Option<&'a [String]>,
+    }
+}
+
+impl TryFrom<DesignParameterCompanionWire> for DesignParameterCompanion {
+    type Error = String;
+    fn try_from(wire: DesignParameterCompanionWire) -> Result<Self, Self::Error> {
+        let payload = match (wire.payload_byte_offset, wire.payload_byte_length) {
+            (Some(byte_offset), Some(byte_length)) => Some(DesignCompanionPayload::new(
+                byte_offset,
+                byte_length,
+                wire.owned_recipe_ids,
+            )),
+            (None, None) if wire.owned_recipe_ids.is_empty() => None,
+            (None, None) => {
+                return Err(
+                    "owned_recipe_ids requires payload_byte_offset and payload_byte_length".into(),
+                )
+            }
+            (Some(_), None) => return Err("payload_byte_length is required".into()),
+            (None, Some(_)) => return Err("payload_byte_offset is required".into()),
+        };
+        Ok(Self {
+            id: wire.id,
+            byte_offset: wire.byte_offset,
+            class_tag: wire.class_tag,
+            record_index: wire.record_index,
+            owner_record_index: wire.owner_record_index,
+            timestamp_micros: wire.timestamp_micros,
+            timestamp_micros_offset: wire.timestamp_micros_offset,
+            payload,
+        })
+    }
+}
+
+fn deserialize_companion_timestamp<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<NonZeroU64, D::Error> {
+    NonZeroU64::new(u64::deserialize(deserializer)?)
+        .ok_or_else(|| serde::de::Error::custom("timestamp_micros must be nonzero"))
+}

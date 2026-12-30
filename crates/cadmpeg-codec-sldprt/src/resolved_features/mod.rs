@@ -1,25 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed views over `SolidWorks` `ResolvedFeatures` sketch records.
 
-const SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
+pub(crate) const SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
 
 const LEGACY_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x07, 0x00, 0x01];
 
 pub(crate) const LEGACY_EXTENDED_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x01];
 
-/// Four reference words of -2, which name no record.
 const MINUS_TWO_QUAD: [u8; 16] = [
     0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff,
 ];
 
 const CLASS_MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
 
+use crate::word::is_class_token;
+
 const NAME_MARKER: &[u8] = &[0x04, 0x80, 0xff, 0xfe, 0xff];
 
-const SCALAR_HEADER: &[u8] = &[
+/// The place of the flag byte in [`SCALAR_HEADER`].
+const SCALAR_HEADER_FLAGS: usize = 7;
+
+const SCALAR_HEADER: &[u8; 22] = &[
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
     0xff, 0xfe, 0xff, 0x00, 0x00, 0x00,
 ];
+
+/// The bit of the flag byte of a scalar header that a dimension sets or leaves clear.
+const SCALAR_HEADER_VARIANT: u8 = 0x10;
+
+/// The offset after the 22-byte scalar header that starts at `at`.
+fn scalar_header_end(payload: &[u8], at: usize) -> Option<usize> {
+    let end = at.checked_add(SCALAR_HEADER.len())?;
+    let mut header: [u8; SCALAR_HEADER.len()] = payload.get(at..end)?.try_into().ok()?;
+    header[SCALAR_HEADER_FLAGS] &= !SCALAR_HEADER_VARIANT;
+    (header == *SCALAR_HEADER).then_some(end)
+}
 
 const COMPACT_SCALAR_HEADER: &[u8] = &[
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
@@ -30,41 +45,24 @@ const VALUE_ONLY_SCALAR_HEADER: &[u8] = &[
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00,
 ];
 
-/// The id prefix of a sketch relation instance, which is also the geometry
-/// carrier of a curve built from a dimension record.
 pub(crate) const RELATION_INSTANCE_ID_PREFIX: &str = "sldprt:feature-input:relation-instance#";
 
 const SKETCH_POINT_TOLERANCE: f64 = 1.0e-9;
 
 const SKETCH_ANGLE_TOLERANCE: f64 = 1.0e-9;
 
-const SPATIAL_VERTEX_PREFIX: &[u8] = &[
+pub(crate) const SPATIAL_VERTEX_PREFIX: &[u8] = &[
     0xff, 0xfe, 0xff, 0x06, b'V', 0x00, b'e', 0x00, b'r', 0x00, b't', 0x00, b'e', 0x00, b'x', 0x00,
 ];
 
-fn is_class_token(token: u16) -> bool {
-    token & 0x8000 != 0 && token != u16::MAX
-}
-
-/// The end offset one object declares, proved to lie inside the bytes that
-/// carry it.
-///
-/// An object states where it ends. A declared end past the available bytes is
-/// a contradiction inside bytes that are present: the object does not frame
-/// there, and the shorter region is a different record. [`DeclaredEnd::of`] is
-/// the only constructor and refuses that state, so a reader cannot decode a
-/// truncated region as if it were the declared one - the overrun is not
-/// representable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DeclaredEnd(usize);
 
 impl DeclaredEnd {
-    /// The declared end, or `None` when `declared_end` runs past `available`.
     fn of(declared_end: usize, available: usize) -> Option<Self> {
         (declared_end <= available).then_some(Self(declared_end))
     }
 
-    /// The declared end offset.
     fn get(self) -> usize {
         self.0
     }
@@ -86,6 +84,10 @@ pub(crate) mod component_paths;
 
 pub(crate) mod conversions;
 
+pub(crate) mod corner_reliefs;
+
+mod curve_cells;
+
 pub(crate) mod curves;
 
 pub(crate) mod datums;
@@ -105,6 +107,8 @@ mod endpoints;
 
 pub(crate) mod helix;
 
+pub(crate) mod hems;
+
 pub(crate) mod hole_profile;
 pub(crate) mod holes;
 
@@ -116,7 +120,11 @@ mod lane_objects;
 
 pub(crate) mod lofts;
 
+pub(crate) mod macro_meshes;
+
 pub(crate) mod markers;
+
+mod measure;
 
 pub(crate) mod names;
 
@@ -141,6 +149,8 @@ mod relation_loci;
 
 mod relation_records;
 
+mod roster;
+
 pub(crate) mod relation_table;
 
 pub(crate) mod feature_sources;
@@ -148,7 +158,6 @@ pub(crate) mod feature_sources;
 pub(crate) mod scalars;
 
 pub(crate) mod setbacks;
-pub(crate) mod sheet_classes;
 
 pub(crate) mod scale_tail;
 
@@ -166,7 +175,7 @@ pub(crate) mod side_generators;
 
 pub(crate) mod stream_readings;
 
-pub(crate) mod sketch_write;
+pub(crate) mod stream_votes;
 
 pub(crate) mod template_dimensions;
 
@@ -186,10 +195,6 @@ pub(crate) mod transforms;
 pub(crate) mod turn_sense;
 
 pub(crate) mod typed_relations;
-
-pub(crate) mod validate;
-
-pub(crate) mod write_prepare;
 
 pub(crate) mod net_blend;
 

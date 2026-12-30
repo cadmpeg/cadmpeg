@@ -3,9 +3,6 @@
 
 use super::{Transform, Transform2};
 
-rewrite_scalar!(Transform);
-rewrite_scalar!(Transform2);
-
 impl crate::one_zero::OneZero for Transform2 {
     fn one_zero(&mut self) {
         crate::one_zero::OneZero::one_zero(&mut self.rows);

@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "prc"
+name = "PRC"
+scopes = ["3dpdf", "prc"]
+codec = "PrcCodec"
+extensions = ["prc", "pdf"]

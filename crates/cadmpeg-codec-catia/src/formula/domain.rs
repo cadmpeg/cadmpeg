@@ -8,29 +8,24 @@ use cadmpeg_ir::design::parameter::{DeviationPair, ParameterValue, Tolerance};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::value::ValueType;
-use super::{native_flag, native_option, native_text, text_value};
+use super::{native_flag, native_option, native_text};
 use crate::native::named_value::StoredValue;
 use crate::native::properties::Properties;
 use crate::operation::ScalarKind;
 
-/// The mark of a bound that the value cannot equal.
 const EXCLUDED: f64 = 2.0;
 
 /// Option name holding an unstated `Tolerance` property (`catia.md` §7.3, DI-18).
 pub(crate) const TOLERANCE_OPTION: &str = "tolerance";
 
-/// Option name holding a `Range` property whose length is not four.
 const RANGE_OPTION: &str = "range";
 
-/// The neutral tolerance and any native fallback option read from `Tolerance`.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct ToleranceReading {
     pub(crate) tolerance: Option<Tolerance>,
     pub(crate) option: Option<(CodecName, NativeOption)>,
 }
 
-/// The `Tolerance` property of a feature-owned scalar of `kind`, in canonical
-/// units.
 pub(crate) fn scalar_tolerance(properties: &Properties<'_>, kind: ScalarKind) -> ToleranceReading {
     let value_type = match kind {
         ScalarKind::Length => ValueType::Length,
@@ -41,12 +36,6 @@ pub(crate) fn scalar_tolerance(properties: &Properties<'_>, kind: ScalarKind) ->
     tolerance(properties, value_type)
 }
 
-/// The `Tolerance` property of a parameter of `value_type`, in canonical units.
-///
-/// An absent, null, empty, or `[0.0, 0.0]` property states no tolerance. Two
-/// finite reals `[lower, upper]` with `lower < upper` on a quantity parameter
-/// state `Tolerance::Deviations`. Any other nonempty value stays native under
-/// `catia:tolerance` (DI-18).
 pub(super) fn tolerance(properties: &Properties<'_>, value_type: ValueType) -> ToleranceReading {
     if properties.is_unset("Tolerance") || properties.has_empty_list("Tolerance") {
         return ToleranceReading::default();
@@ -79,8 +68,6 @@ pub(super) fn tolerance(properties: &Properties<'_>, value_type: ValueType) -> T
     }
 }
 
-/// Keep a previously read neutral tolerance as a native option when the
-/// parameter's kind falls back to a native kind.
 pub(super) fn tolerance_native(tolerance: Tolerance) -> Option<(CodecName, NativeOption)> {
     let Tolerance::Deviations(deviations) = tolerance else {
         return None;
@@ -94,13 +81,12 @@ pub(super) fn tolerance_native(tolerance: Tolerance) -> Option<(CodecName, Nativ
     )
 }
 
-/// The `ListOfValues` and `Range` properties of a parameter of `value_type`.
 pub(super) fn options(properties: &Properties<'_>, value_type: ValueType) -> NativeOptions {
     let mut options = NativeOptions::new();
     let list = if value_type == ValueType::Text {
         properties
             .texts("ListOfValues")
-            .and_then(|texts| texts.into_iter().map(text_value).collect())
+            .map(|texts| texts.into_iter().map(NativeOption::text).collect())
     } else {
         properties.reals("ListOfValues").and_then(|reals| {
             reals
@@ -156,7 +142,6 @@ fn raw_list(name: &str, value_type: ValueType, reals: &[f64]) -> Option<(CodecNa
     }
 }
 
-/// The stored number `real` of a parameter of `value_type`.
 fn number(value_type: ValueType, real: f64) -> Option<NativeOption> {
     let (_, value) = value_type.literal(StoredValue::Real(real))?;
     Some(match (value_type, value) {

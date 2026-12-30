@@ -2,6 +2,8 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [
         {
           "active_arrangements": [],
@@ -19,9 +21,12 @@
           "scope": "sldprt:model:product-definition#root"
         }
       ],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -46,7 +51,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -101,7 +107,7 @@
             {
               "parameter_range": [
                 0.0,
-                6.283185307179586
+                3.141592653589793
               ],
               "pcurve": "sldprt:brep:pcurve#sphere-seam-face:0"
             }
@@ -277,12 +283,12 @@
         {
           "geometry": {
             "direction": {
-              "u": 1.0,
+              "u": -1.0,
               "v": 0.0
             },
             "kind": "line",
             "origin": {
-              "u": 0.0,
+              "u": 3.141592653589793,
               "v": 1.5707963267948966
             }
           },
@@ -291,7 +297,7 @@
             "form": {
               "parameter_range": [
                 0.0,
-                6.283185307179586
+                3.141592653589793
               ]
             },
             "kind": "general"
@@ -473,6 +479,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -630,7 +637,7 @@
             "namespace": "sldprt"
           }
         },
-        "message": "4 shell edge(s) have other than two coedge uses; shell closure is not established.",
+        "message": "3 shell edge(s) have other than two coedge uses; shell closure is not established.",
         "severity": "warning"
       },
       {
@@ -885,17 +892,17 @@
           "tag": "00_12"
         },
         "sldprt:file:block#12": {
-          "offset": 12,
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },
         "sldprt:file:block#623": {
-          "offset": 623,
+          "offset": 0,
           "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
         },
         "sldprt:file:block#748": {
-          "offset": 748,
+          "offset": 0,
           "stream": "Contents/Features",
           "tag": "unknown"
         },

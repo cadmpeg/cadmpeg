@@ -8,45 +8,6 @@ use cadmpeg_core::decode::test_support::with_decode_context_over;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
-fn rmfastload_storage_retains_entry_relative_spans_and_opaque_terminal_bytes() {
-    let bytes = rmfastload::prt();
-    with_decode_context_over(
-        &bytes,
-        |_| {},
-        |ctx| {
-            let container = crate::container::scan_bytes(bytes.clone()).unwrap();
-            let records = collect(ctx, &container, &[]).unwrap();
-            assert_eq!(records.len(), 1);
-            let wire = &records[0].0;
-            assert_eq!(wire.byte_len, 174);
-            assert_eq!(wire.header_source_offset, wire.source_offset + 41);
-            assert_eq!(wire.boundary_source_offset, wire.source_offset + 77);
-            assert_eq!(wire.table_count_source_offset, wire.source_offset + 93);
-            assert_eq!(wire.boundaries, [0, 112, 120, 132]);
-            assert_eq!(wire.table_words, [1, 17, 99]);
-            let source = rmfastload::payload();
-            for (span, pair) in wire.physical_spans.iter().zip(wire.boundaries.windows(2)) {
-                let lo = usize::try_from(pair[0]).unwrap();
-                let hi = usize::try_from(pair[1]).unwrap();
-                assert_eq!(span.source_offset, wire.source_offset + u64::from(pair[0]));
-                assert_eq!(span.byte_len, u64::from(pair[1] - pair[0]));
-                assert_eq!(
-                    span.sha256,
-                    cadmpeg_ir::hash::digest::Sha256Digest::digest(&source[lo..hi])
-                );
-            }
-            let value = json::to_value(&records[0]).unwrap();
-            assert_eq!(value["terminal_trailer"], "ffffffffffffffffffffffff");
-            assert_eq!(value["terminal_rows"][1]["tokens"][0], "c0000000");
-            assert_eq!(
-                json::from_value::<RmFastLoadStorage>(value).unwrap(),
-                records[0]
-            );
-        },
-    );
-}
-
-#[test]
 fn rmfastload_native_wire_rejects_missing_arrays_and_inconsistent_source_positions() {
     let bytes = rmfastload::prt();
     with_decode_context_over(

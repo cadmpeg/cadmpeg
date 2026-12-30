@@ -17,21 +17,19 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{
-    Angle, FiniteReal, Magnification, NonNegativeLength, NonZeroLength, PositiveLength,
-    PositiveReal,
+    Angle, FiniteReal, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 
 use crate::records::node_type::{
     CIRCLE, CONE, CYLINDER, ELLIPSE, LINE, OFFSET_SURF, PLANE, SPHERE, SPUN_SURF, SWEPT_SURF, TORUS,
 };
 
-/// Largest departure of a cone's stored `sin² + cos²` from one.
 const EPS_CONE_HALF_ANGLE_IDENTITY: f64 = 1.0e-9;
 
-const MILLIMETRES_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
+use crate::precision::MM_PER_METRE as MILLIMETRES_PER_METRE;
 
 /// The neutral geometry of one analytic node.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,7 +42,6 @@ pub enum Analytic {
     Surface(SurfaceGeometry),
 }
 
-/// The number of value fields of an analytic node type after `sense`.
 #[must_use]
 pub(crate) fn value_count(kind: u16) -> Option<usize> {
     match kind {
@@ -207,7 +204,6 @@ fn vector(v: &[f64]) -> Vector3 {
     Vector3::new(v[0], v[1], v[2])
 }
 
-/// The frame of a stored axis and reference vector, kept as written.
 fn frame(axis: &[f64], reference: &[f64]) -> Option<OrthonormalFrame3> {
     OrthonormalFrame3::new(vector(axis), vector(reference))
 }

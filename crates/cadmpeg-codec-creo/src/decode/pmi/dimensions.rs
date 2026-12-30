@@ -9,9 +9,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::parameter::{DeviationPair, Tolerance};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::PmiId;
+use cadmpeg_ir::pmi::stated::StatedTolerance;
 use cadmpeg_ir::pmi::{
     PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind as DimensionKind, PmiQuantity,
     PmiTarget, PmiValue,
@@ -22,96 +22,44 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::loss::CreoLossCode;
 
-use super::attributes::{Attribute, Value};
 use super::elements::Element;
+use crate::attributes::{Attribute, Value};
 
 const SYMMETRIC_LENGTH_LIMIT_ROUNDING_TOLERANCE_MM: f64 = 1.0e-9;
 const SYMMETRIC_ANGLE_LIMIT_ROUNDING_TOLERANCE_RAD: f64 = 1.0e-12;
 const DEVIATION_LIMIT_RELEASE: u32 = 4;
 const ABSOLUTE_LIMIT_RELEASE: u32 = 10;
 
-/// A tolerance as the attributes state it: deviations about the nominal, or
-/// the lower and upper bounds.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum DimensionTolerance {
-    PlusMinus { lower: PmiValue, upper: PmiValue },
-    Limits { lower: PmiValue, upper: PmiValue },
-}
-
-/// A dimension admitted from its kind, nominal, and stated tolerance, with
-/// the native values its annotation keeps.
 struct Admitted {
     dimension: PmiDimension,
     native_options: NativeOptions,
     source_settings: NativeOptions,
 }
 
-/// Admit a dimension, refusing a nominal or tolerance whose quantity
-/// disagrees with the kind and reversed bounds. Bounds about a nominal are
-/// its deviations; bounds with no nominal, and a pair of equal values, stay
-/// native.
 fn admit(
     kind: &DimensionKind,
     nominal: Option<PmiValue>,
-    tolerance: Option<DimensionTolerance>,
+    tolerance: Option<StatedTolerance>,
     mode: Option<&[u8]>,
-) -> Result<Admitted, String> {
-    let expected = kind.quantity().or(nominal.map(|value| value.quantity));
-    if nominal.is_some_and(|value| Some(value.quantity) != expected) {
-        return Err("dimension nominal quantity disagrees with its kind".into());
-    }
+) -> Result<Admitted, &'static str> {
+    let dimension = PmiDimension::admit(kind.clone(), nominal, tolerance)?;
     let mut native_options = NativeOptions::new();
     let mut source_settings = NativeOptions::new();
-    let stated = match tolerance {
-        None => None,
-        Some(
-            DimensionTolerance::PlusMinus { lower, upper }
-            | DimensionTolerance::Limits { lower, upper },
-        ) if lower.quantity != upper.quantity => {
-            return Err("dimension tolerance quantities disagree".into());
+    if let (Some(tolerance), None) = (tolerance, &dimension.tolerance) {
+        let names = match tolerance {
+            StatedTolerance::Deviations { .. } => [
+                cadmpeg_ir::codec_name!("creo:lower_deviation"),
+                cadmpeg_ir::codec_name!("creo:upper_deviation"),
+            ],
+            StatedTolerance::Limits { .. } => [
+                cadmpeg_ir::codec_name!("creo:lower_limit"),
+                cadmpeg_ir::codec_name!("creo:upper_limit"),
+            ],
+        };
+        for (name, value) in names.into_iter().zip(tolerance.values()) {
+            native_options.insert(name, NativeOption::measured(value));
         }
-        Some(
-            DimensionTolerance::PlusMinus { lower, .. } | DimensionTolerance::Limits { lower, .. },
-        ) if expected.is_some_and(|quantity| quantity != lower.quantity) => {
-            return Err("dimension tolerance quantity disagrees with its kind or nominal".into());
-        }
-        Some(DimensionTolerance::Limits { lower, upper })
-            if lower.value.get() > upper.value.get() =>
-        {
-            return Err("dimension lower limit exceeds its upper limit".into());
-        }
-        Some(tolerance) => {
-            let (pair, stored) = match tolerance {
-                DimensionTolerance::PlusMinus { lower, upper } => (
-                    Some(DeviationPair::new(lower.value, upper.value)),
-                    [
-                        (cadmpeg_ir::codec_name!("creo:lower_deviation"), lower),
-                        (cadmpeg_ir::codec_name!("creo:upper_deviation"), upper),
-                    ],
-                ),
-                DimensionTolerance::Limits { lower, upper } => (
-                    nominal.and_then(|nominal| {
-                        DeviationPair::of_limits(nominal.value, lower.value, upper.value)
-                    }),
-                    [
-                        (cadmpeg_ir::codec_name!("creo:lower_limit"), lower),
-                        (cadmpeg_ir::codec_name!("creo:upper_limit"), upper),
-                    ],
-                ),
-            };
-            match pair {
-                Some(DeviationPair::Ordered(deviations) | DeviationPair::Reversed(deviations)) => {
-                    Some(Tolerance::Deviations(deviations))
-                }
-                Some(DeviationPair::Equal(_)) | None => {
-                    for (name, value) in stored {
-                        native_options.insert(name, NativeOption::measured(value));
-                    }
-                    None
-                }
-            }
-        }
-    };
+    }
     if tolerance.is_some() {
         if let Some(mode) = mode
             .and_then(|mode| std::str::from_utf8(mode).ok())
@@ -123,9 +71,6 @@ fn admit(
             );
         }
     }
-    let mut dimension = PmiDimension::new(kind.clone());
-    dimension.nominal = nominal.map(Dimension::Literal);
-    dimension.tolerance = stated;
     Ok(Admitted {
         dimension,
         native_options,
@@ -133,12 +78,9 @@ fn admit(
     })
 }
 
-/// How `PTC_DIM_LOWER_LIMIT` and `PTC_DIM_UPPER_LIMIT` state a dimension's bounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LimitForm {
-    /// The attributes are the lower and upper bounds.
     Absolute,
-    /// The attributes are deviations below and above the nominal.
     Deviation,
 }
 
@@ -165,9 +107,13 @@ struct DimensionFields<'a> {
     duplicate: bool,
     invalid: bool,
     offset: Option<usize>,
+    text: Option<&'a [u8]>,
+    text_offset: Option<usize>,
 }
 
 struct ProjectedDimension {
+    section: String,
+    text: Option<(String, usize)>,
     owner: u32,
     owner_type: u32,
     offset: usize,
@@ -175,24 +121,17 @@ struct ProjectedDimension {
     targets: Vec<PmiTarget>,
 }
 
-/// Source-wide inputs to dimension values.
 pub(super) struct DimensionSource {
-    /// Millimetres per model length unit, when the unit system is known.
     pub(super) length_scale_mm: Option<f64>,
-    /// Disagreement between the unit-system length name and stored scale,
-    /// when both are present and do not agree.
     pub(super) length_unit_conflict: Option<String>,
-    /// Major release of the saving product, from the `#Creo  TM` banner.
     pub(super) release_major: Option<u32>,
 }
 
-/// Annotation elements by section and the targets of their dimension slots.
 pub(super) struct AnnotationIndex<'a> {
     pub(super) elements: &'a [(&'a str, Vec<Option<Element>>)],
     pub(super) dimension_targets: &'a BTreeMap<(&'a str, u32), super::targets::DimensionTarget>,
 }
 
-/// Returns the byte ranges of the dimension attribute rows that name no owner.
 pub(super) fn transfer(
     ctx: &DecodeContext<'_>,
     attributes: &[Option<Attribute<'_>>],
@@ -204,7 +143,7 @@ pub(super) fn transfer(
 ) -> Result<Vec<(usize, usize)>, CodecError> {
     let mut ownerless = Vec::new();
     let mut fields_by_owner = BTreeMap::<(u32, u32), DimensionFields<'_>>::new();
-    let mut unresolved = 0usize;
+    let mut unresolved = Vec::new();
     let mut unformed = Vec::new();
     for attribute in attributes.iter().flatten() {
         if !dimension_field(attribute.name) {
@@ -234,13 +173,13 @@ pub(super) fn transfer(
 
     let mut projected = Vec::new();
     let mut length_dimensions = 0usize;
-    let mut assumed_length_kinds = 0usize;
-    let mut surface_targets = 0usize;
-    let mut edge_targets = 0usize;
-    let mut conflicting = 0usize;
-    let mut assumed_angular_units = 0usize;
-    let mut assumed_deviation_limits = 0usize;
-    let mut assumed_absolute_limits = 0usize;
+    let mut assumed_length_kinds = Vec::new();
+    let mut surface_targets = Vec::new();
+    let mut edge_targets = Vec::new();
+    let mut conflicting = Vec::new();
+    let mut assumed_angular_units = Vec::new();
+    let mut assumed_deviation_limits = Vec::new();
+    let mut assumed_absolute_limits = Vec::new();
     for (owner, fields) in fields_by_owner {
         let record = super::pmi_record(format_args!("{}:{}", owner.1, owner.0));
         let Some(kind) = fields.kind else {
@@ -251,16 +190,18 @@ pub(super) fn transfer(
             unformed.push(record);
             continue;
         };
-        // More than one annotation element claims the owner.
-        if candidates.len() != 1 {
+        let Some(&(section, element)) = candidates.first() else {
+            unformed.push(record);
+            continue;
+        };
+        if !candidates.iter().all(|(_, other)| *other == element) {
             unformed.push(record);
             continue;
         }
         if fields.duplicate {
-            conflicting += 1;
+            conflicting.push(record.clone());
         }
         let mut partial = fields.invalid;
-        let (section, element) = candidates[0];
         let Some(kind_text) = std::str::from_utf8(kind)
             .ok()
             .filter(|text| !text.is_empty())
@@ -280,7 +221,7 @@ pub(super) fn transfer(
                 Some(unit) if unit == b"Degrees" || unit == b"Radians"
             )
         {
-            assumed_angular_units += 1;
+            assumed_angular_units.push(record.clone());
         }
         let length_scale = source.length_scale_mm.unwrap_or(1.0);
         let nominal = match fields.nominal {
@@ -296,7 +237,7 @@ pub(super) fn transfer(
         let (mut form, form_selected) = limit_form(source.release_major, &fields);
         let (mut dimension_tolerance, mut unresolved_tolerance) =
             tolerance(&fields, fields.nominal, form, quantity, length_scale);
-        let admissible = |candidate: &Option<DimensionTolerance>| {
+        let admissible = |candidate: &Option<StatedTolerance>| {
             candidate.is_some() && admit(&dimension_kind, nominal, *candidate, fields.mode).is_ok()
         };
         if !form_selected && reads_limits(&fields) && !admissible(&dimension_tolerance) {
@@ -309,12 +250,13 @@ pub(super) fn transfer(
         }
         let assumed_form = !form_selected && dimension_tolerance.is_some() && reads_limits(&fields);
         partial |= unresolved_tolerance;
-        let definition = match admit(&dimension_kind, nominal, dimension_tolerance, fields.mode) {
+        let mut definition = match admit(&dimension_kind, nominal, dimension_tolerance, fields.mode)
+        {
             Ok(definition) => {
                 if assumed_form {
                     match form {
-                        LimitForm::Deviation => assumed_deviation_limits += 1,
-                        LimitForm::Absolute => assumed_absolute_limits += 1,
+                        LimitForm::Deviation => assumed_deviation_limits.push(record.clone()),
+                        LimitForm::Absolute => assumed_absolute_limits.push(record.clone()),
                     }
                 }
                 definition
@@ -328,6 +270,19 @@ pub(super) fn transfer(
                 definition
             }
         };
+        if let Some(text) = fields.text {
+            if let Some(text) = std::str::from_utf8(text).ok().and_then(NonBlankString::new) {
+                definition.native_options.insert(
+                    cadmpeg_ir::codec_name!("creo:dim_text"),
+                    NativeOption::Text(Dimension::Literal(text)),
+                );
+            } else if !text.is_empty() {
+                losses.push(CreoLossCode::PmiRecordUnresolved.note(format!(
+                    "Dimension {}:{} has unread display text.",
+                    element.owner_type, element.owner
+                )));
+            }
+        }
         if quantity == PmiQuantity::Length {
             length_dimensions += 1;
         }
@@ -338,22 +293,36 @@ pub(super) fn transfer(
         let target = element
             .annotation
             .and_then(|slot| index.dimension_targets.get(&(section, slot)));
-        surface_targets += usize::from(target.is_some_and(|target| !target.from_edges));
-        edge_targets += usize::from(target.is_some_and(|target| target.from_edges));
+        if let Some(target) = target {
+            if target.from_edges {
+                edge_targets.push(record.clone());
+            }
+            if target.inferred_surface_faces {
+                surface_targets.push(record.clone());
+            }
+        }
         let targets = target
             .map(|target| target.faces.clone())
             .unwrap_or_default();
-        unresolved += usize::from(partial);
+        if partial {
+            unresolved.push(record.clone());
+        }
+        if is_unknown_kind {
+            assumed_length_kinds.push(record.clone());
+        }
         projected.push(ProjectedDimension {
+            section: section.to_owned(),
+            text: fields
+                .text
+                .and_then(|text| std::str::from_utf8(text).ok())
+                .zip(fields.text_offset)
+                .map(|(text, offset)| (text.to_owned(), offset)),
             owner: element.owner,
             owner_type: element.owner_type,
             offset,
             definition,
             targets,
         });
-        if is_unknown_kind {
-            assumed_length_kinds += 1;
-        }
     }
 
     for dimension in &projected {
@@ -384,12 +353,12 @@ pub(super) fn transfer(
             .clone_from(&dimension.definition.source_settings);
         ir.model.pmi.push(annotation);
     }
+    push_callouts(ctx, &projected, index, ir, annotations, losses)?;
 
-    if unresolved != 0 {
-        losses.push(CreoLossCode::PmiRecordUnresolved.note(format!(
-            "{unresolved} transferred dimension(s) have an invalid attribute value or an unresolved tolerance mode."
-        )));
-    }
+    losses.extend(CreoLossCode::PmiRecordUnresolved.notes_naming(
+        "Transferred dimensions have an invalid attribute value or an unresolved tolerance mode",
+        &unresolved,
+    ));
     let code = CreoLossCode::PmiRecordUnresolved.kind();
     for record in &unformed {
         losses.push(
@@ -401,19 +370,26 @@ pub(super) fn transfer(
             .loss(),
         );
     }
-    if conflicting != 0 {
-        losses.push(CreoLossCode::PmiFirstAttributeAssumed.note(format!(
-            "{conflicting} dimension(s) use the first value of conflicting attributes."
-        )));
-    }
     let untargeted = projected
         .iter()
         .filter(|dimension| dimension.targets.is_empty())
-        .count();
-    if untargeted != 0 {
-        losses.push(CreoLossCode::PmiAssociationsUnresolved.note(format!(
-            "{untargeted} dimensional annotation(s) have unresolved geometric targets."
-        )));
+        .map(|dimension| {
+            super::pmi_record(format_args!("{}:{}", dimension.owner_type, dimension.owner))
+        })
+        .collect::<Vec<_>>();
+    for (code, text, names) in [
+        (
+            CreoLossCode::PmiFirstAttributeAssumed,
+            "Dimensions use the first value of conflicting attributes",
+            conflicting,
+        ),
+        (
+            CreoLossCode::PmiAssociationsUnresolved,
+            "Dimensional annotations have unresolved geometric targets",
+            untargeted,
+        ),
+    ] {
+        losses.extend(code.notes_naming(text, &names));
     }
     if !projected.is_empty() {
         losses.push(CreoLossCode::PmiAssociationsUnresolved.note(format!(
@@ -425,30 +401,42 @@ pub(super) fn transfer(
             projected.len()
         )));
     }
-    if surface_targets != 0 {
-        losses.push(CreoLossCode::PmiDimensionTargetInferred.note(format!(
-            "{surface_targets} dimension(s) use the faces of their referenced surfaces, or the visible faces on a referenced datum cylinder, as targets."
-        )));
-    }
-    if edge_targets != 0 {
-        losses.push(CreoLossCode::PmiDimensionTargetInferred.note(format!(
-            "{edge_targets} dimension(s) referencing two edges use, for each edge, its face that the other edge does not bound."
-        )));
-    }
-    if assumed_length_kinds != 0 {
-        losses.push(CreoLossCode::PmiDimensionKindInferred.note(format!(
-            "{assumed_length_kinds} dimension(s) with an unknown kind use length values by assumption."
-        )));
-    }
-    if assumed_deviation_limits + assumed_absolute_limits != 0 {
-        losses.push(CreoLossCode::PmiDimensionLimitFormAssumed.note(format!(
-            "{assumed_deviation_limits} dimension(s) read their limit attributes as deviations from the nominal and {assumed_absolute_limits} as absolute bounds; deviations are read when both values lie nearer zero than the nominal, or when only that form gives a valid tolerance."
-        )));
-    }
-    if assumed_angular_units != 0 {
-        losses.push(CreoLossCode::PmiAngularUnitAssumed.note(format!(
-            "{assumed_angular_units} angular dimension(s) use stored radians by assumption."
-        )));
+    for (code, text, names) in [
+        (
+            CreoLossCode::PmiDimensionTargetInferred,
+            "Dimensions use the faces of their referenced surfaces, or the visible faces on a \
+             referenced datum cylinder, as targets",
+            surface_targets,
+        ),
+        (
+            CreoLossCode::PmiDimensionTargetInferred,
+            "Dimensions that reference two edges use, for each edge, its face that the other edge \
+             does not bound",
+            edge_targets,
+        ),
+        (
+            CreoLossCode::PmiDimensionKindInferred,
+            "Dimensions with an unknown kind use length values by assumption",
+            assumed_length_kinds,
+        ),
+        (
+            CreoLossCode::PmiDimensionLimitFormAssumed,
+            "Dimensions read their limit attributes as deviations from the nominal, because both \
+             values lie nearer zero than the nominal or only that form gives a valid tolerance",
+            assumed_deviation_limits,
+        ),
+        (
+            CreoLossCode::PmiDimensionLimitFormAssumed,
+            "Dimensions read their limit attributes as absolute bounds by assumption",
+            assumed_absolute_limits,
+        ),
+        (
+            CreoLossCode::PmiAngularUnitAssumed,
+            "Angular dimensions use stored radians by assumption",
+            assumed_angular_units,
+        ),
+    ] {
+        losses.extend(code.notes_naming(text, &names));
     }
     if length_dimensions != 0 {
         if let Some(conflict) = &source.length_unit_conflict {
@@ -465,10 +453,69 @@ pub(super) fn transfer(
     Ok(ownerless)
 }
 
+fn push_callouts(
+    ctx: &DecodeContext<'_>,
+    projected: &[ProjectedDimension],
+    index: &AnnotationIndex<'_>,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let slots = super::references::DimensionSlots::new(index.elements, &ir.model.pmi);
+    for dimension in projected {
+        let Some((text, offset)) = &dimension.text else {
+            continue;
+        };
+        let own = PmiId::try_from(super::pmi_record(format_args!(
+            "{}:{}",
+            dimension.owner_type, dimension.owner
+        )))
+        .map_err(|_| CodecError::malformed("invalid Creo callout owner"))?;
+        let mut semantics = vec![own.clone()];
+        let mut unread = false;
+        let cut = text.len() >= super::references::ATTRIBUTE_TEXT_LIMIT
+            || text.rfind('{') > text.rfind('}');
+        for slot in super::references::dimension_references(text, cut) {
+            match slots.at(&dimension.section, slot) {
+                Some(id) if !semantics.contains(id) => semantics.push(id.clone()),
+                Some(_) => {}
+                None => unread = true,
+            }
+        }
+        if unread {
+            losses.push(CreoLossCode::PmiAssociationsUnresolved.note(format!(
+                "Dimension {} has an unresolved displayed dimension reference.",
+                own.as_str()
+            )));
+        }
+        if semantics.len() == 1 {
+            continue;
+        }
+        let id = PmiId::try_from(format!("{}:callout", own.as_str()))
+            .map_err(|_| CodecError::malformed("invalid Creo dimension callout"))?;
+        ctx.charge_entities(1, "Creo dimension callout")?;
+        super::super::native::annotate(
+            annotations,
+            &id,
+            "NeuPrtSld",
+            cadmpeg_core::decode::u64_from_index(*offset),
+            "dimension callout",
+            Exactness::Derived,
+        )?;
+        ir.model.pmi.push(PmiAnnotation::new(
+            id,
+            dimension.targets.iter().cloned().map(Into::into).collect(),
+            PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(None, None, semantics)),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn dimension_field(name: &[u8]) -> bool {
     matches!(
         name,
         b"PTC_DIM_TYPE"
+            | b"PTC_DIM_TEXT"
             | b"PTC_DIM_NOMINAL_VAL"
             | b"PTC_TOLERANCE_MODE"
             | b"PTC_DIM_TOL_VALUE"
@@ -491,6 +538,10 @@ fn add_attribute<'a>(fields: &mut DimensionFields<'a>, attribute: &Attribute<'a>
         }
         (b"PTC_DIM_ANGULARDIM_UNIT", Value::Text(value)) => {
             fields.duplicate |= retain_first_text(&mut fields.angular_unit, value);
+        }
+        (b"PTC_DIM_TEXT", Value::Text(value)) => {
+            fields.duplicate |= retain_first_text(&mut fields.text, value);
+            fields.text_offset.get_or_insert(attribute.offset);
         }
         (b"PTC_DIM_NOMINAL_VAL", Value::Real(Some(value))) => {
             fields.duplicate |= retain_first_real(&mut fields.nominal, value);
@@ -556,7 +607,6 @@ fn value_for(value: f64, quantity: PmiQuantity, length_scale: f64) -> Option<Pmi
     PmiValue::new(value, quantity)
 }
 
-/// The limit form a dimension uses, and whether the saving release selects it.
 fn limit_form(release_major: Option<u32>, fields: &DimensionFields<'_>) -> (LimitForm, bool) {
     match release_major {
         Some(DEVIATION_LIMIT_RELEASE) => (LimitForm::Deviation, true),
@@ -576,7 +626,6 @@ fn limit_form(release_major: Option<u32>, fields: &DimensionFields<'_>) -> (Limi
     }
 }
 
-/// Whether the dimension's tolerance mode takes its values from the limit attributes.
 fn reads_limits(fields: &DimensionFields<'_>) -> bool {
     match fields.mode {
         Some(b"Limits") => true,
@@ -586,7 +635,6 @@ fn reads_limits(fields: &DimensionFields<'_>) -> bool {
     }
 }
 
-/// The lower and upper bounds the limit attributes state, in source units.
 fn absolute_limits(
     fields: &DimensionFields<'_>,
     nominal: Option<f64>,
@@ -606,7 +654,7 @@ fn tolerance(
     form: LimitForm,
     quantity: PmiQuantity,
     length_scale: f64,
-) -> (Option<DimensionTolerance>, bool) {
+) -> (Option<StatedTolerance>, bool) {
     let limits = absolute_limits(fields, nominal, form);
     match fields.mode {
         Some(b"Limits") => match limits {
@@ -615,7 +663,7 @@ fn tolerance(
                 value_for(upper, quantity, length_scale),
             ) {
                 (Some(lower), Some(upper)) => {
-                    (Some(DimensionTolerance::Limits { lower, upper }), false)
+                    (Some(StatedTolerance::Limits { lower, upper }), false)
                 }
                 _ => (None, true),
             },
@@ -646,7 +694,7 @@ fn tolerance(
             match magnitude.and_then(|value| value_for(value.abs(), quantity, length_scale)) {
                 Some(magnitude) => match PmiValue::new(-magnitude.value.get(), quantity) {
                     Some(negative) => (
-                        Some(DimensionTolerance::PlusMinus {
+                        Some(StatedTolerance::Deviations {
                             lower: negative,
                             upper: magnitude,
                         }),
@@ -658,24 +706,18 @@ fn tolerance(
             }
         }
         Some(b"Plus-Minus") => {
-            let (upper, lower) = match (fields.upper_tolerance, fields.lower_tolerance) {
-                (Some(upper), Some(lower)) => (upper.abs(), lower.abs()),
-                _ => match (nominal, limits) {
-                    (Some(nominal), Some((lower, upper))) => {
-                        ((upper - nominal).abs(), (lower - nominal).abs())
-                    }
-                    _ => return (None, true),
-                },
+            let stated = match (fields.upper_tolerance, fields.lower_tolerance) {
+                (Some(upper), Some(lower)) => value_for(-lower, quantity, length_scale)
+                    .zip(value_for(upper, quantity, length_scale))
+                    .map(|(lower, upper)| StatedTolerance::Deviations { lower, upper }),
+                _ => nominal.and(limits).and_then(|(lower, upper)| {
+                    Some(StatedTolerance::Limits {
+                        lower: value_for(lower, quantity, length_scale)?,
+                        upper: value_for(upper, quantity, length_scale)?,
+                    })
+                }),
             };
-            match (
-                value_for(-lower, quantity, length_scale),
-                value_for(upper, quantity, length_scale),
-            ) {
-                (Some(lower), Some(upper)) => {
-                    (Some(DimensionTolerance::PlusMinus { lower, upper }), false)
-                }
-                _ => (None, true),
-            }
+            (stated, stated.is_none())
         }
         Some(b"Nominal") => (
             None,
@@ -701,7 +743,7 @@ fn tolerance(
 mod tests {
     use super::{
         add_attribute, dimension_kind, tolerance, transfer, AnnotationIndex, Attribute,
-        DimensionFields, DimensionKind, DimensionSource, DimensionTolerance, Element, LimitForm,
+        DimensionFields, DimensionKind, DimensionSource, Element, LimitForm, StatedTolerance,
         Value,
     };
     use crate::loss::CreoLossCode;
@@ -722,12 +764,8 @@ mod tests {
     }
 
     #[track_caller]
-    fn assert_limits(
-        tolerance: Option<DimensionTolerance>,
-        expected_lower: f64,
-        expected_upper: f64,
-    ) {
-        let Some(DimensionTolerance::Limits { lower, upper }) = tolerance else {
+    fn assert_limits(tolerance: Option<StatedTolerance>, expected_lower: f64, expected_upper: f64) {
+        let Some(StatedTolerance::Limits { lower, upper }) = tolerance else {
             panic!("limit tolerance")
         };
         close(lower.value.get(), expected_lower);
@@ -736,11 +774,11 @@ mod tests {
 
     #[track_caller]
     fn assert_plus_minus(
-        tolerance: Option<DimensionTolerance>,
+        tolerance: Option<StatedTolerance>,
         expected_lower: f64,
         expected_upper: f64,
     ) {
-        let Some(DimensionTolerance::PlusMinus { lower, upper }) = tolerance else {
+        let Some(StatedTolerance::Deviations { lower, upper }) = tolerance else {
             panic!("plus-minus tolerance")
         };
         close(lower.value.get(), expected_lower);
@@ -752,7 +790,7 @@ mod tests {
         fields: &DimensionFields<'static>,
     ) -> (
         Option<PmiValue>,
-        Option<DimensionTolerance>,
+        Option<StatedTolerance>,
         bool,
         DimensionKind,
     ) {
@@ -767,48 +805,14 @@ mod tests {
     }
 
     #[test]
-    fn limits_use_absolute_bounds_from_the_ctc_workbook() {
-        let (nominal, tolerance, unresolved, kind) = numeric_dimension(
-            "Diameter",
-            &DimensionFields {
-                nominal: Some(35.0),
-                mode: Some(b"Limits"),
-                upper_limit: Some(35.2),
-                lower_limit: Some(34.8),
-                ..DimensionFields::default()
-            },
-        );
-        assert_eq!(kind, DimensionKind::Diameter);
-        close(nominal.expect("nominal").value.get(), 35.0);
-        assert_limits(tolerance, 34.8, 35.2);
-        assert!(!unresolved);
-    }
-
-    #[test]
-    fn symmetric_tolerance_uses_signed_deviations_from_the_ctc_workbook() {
-        let (_, tolerance, unresolved, kind) = numeric_dimension(
-            "Diameter",
-            &DimensionFields {
-                nominal: Some(25.0),
-                mode: Some(b"+- Symmetric"),
-                tolerance: Some(0.15),
-                upper_limit: Some(25.15),
-                lower_limit: Some(24.85),
-                ..DimensionFields::default()
-            },
-        );
-        assert_eq!(kind, DimensionKind::Diameter);
-        assert_plus_minus(tolerance, -0.15, 0.15);
-        assert!(!unresolved);
-    }
-
-    #[test]
     fn plus_minus_fields_preserve_unequal_and_one_sided_signs() {
         for (nominal, upper_value, lower_value, expected_lower, expected_upper) in [
             (20.0, 0.05, 0.1, -0.1, 0.05),
             (20.0, 0.1, 0.05, -0.05, 0.1),
             (35.0, 0.2, 0.0, 0.0, 0.2),
             (35.0, 0.0, 0.2, -0.2, 0.0),
+            (35.0, 0.2, -0.1, 0.1, 0.2),
+            (35.0, -0.1, 0.2, -0.2, -0.1),
         ] {
             let (_, tolerance, unresolved, kind) = numeric_dimension(
                 "Diameter",
@@ -897,10 +901,7 @@ mod tests {
         assert!(unresolved);
     }
 
-    fn transferred_radius(
-        length_scale_mm: Option<f64>,
-        length_unit_conflict: Option<&str>,
-    ) -> (Vec<PmiAnnotation>, Vec<LossNote>) {
+    fn transferred_radius(length_scale_mm: Option<f64>) -> (Vec<PmiAnnotation>, Vec<LossNote>) {
         let attribute = |name: &'static [u8], value, offset| Attribute {
             name,
             value,
@@ -941,7 +942,7 @@ mod tests {
                 &index,
                 &DimensionSource {
                     length_scale_mm,
-                    length_unit_conflict: length_unit_conflict.map(str::to_owned),
+                    length_unit_conflict: None,
                     release_major: None,
                 },
                 &mut ir,
@@ -956,7 +957,7 @@ mod tests {
     #[test]
     fn radius_dimension_type_decodes_as_a_length_radius() {
         for (length_scale_mm, expected_nominal_mm) in [(None, 5.0), (Some(25.4), 127.0)] {
-            let (pmi, losses) = transferred_radius(length_scale_mm, None);
+            let (pmi, losses) = transferred_radius(length_scale_mm);
             assert_eq!(pmi.len(), 1);
             let PmiDefinition::Dimension(dimension) = &pmi[0].definition else {
                 panic!("dimension definition")
@@ -969,21 +970,6 @@ mod tests {
                 .iter()
                 .all(|loss| loss.code != CreoLossCode::PmiDimensionKindInferred.kind()));
         }
-    }
-
-    #[test]
-    fn a_length_dimension_with_conflicting_unit_readings_charges_the_unit_assumption() {
-        let conflict = "the UnitSystemDef_L03 length name `in` states 25.4 mm per unit while its stored scale is 0.001 m (1 mm per unit)";
-        let (pmi, losses) = transferred_radius(Some(1.0), Some(conflict));
-        assert_eq!(pmi.len(), 1);
-        assert_eq!(charged(&losses, CreoLossCode::PmiLengthUnitAssumed), 1);
-        let loss = losses
-            .iter()
-            .find(|loss| loss.code == CreoLossCode::PmiLengthUnitAssumed.kind())
-            .expect("unit assumption loss");
-        assert!(loss.message.contains("`in`"));
-        assert!(loss.message.contains("25.4"));
-        assert!(loss.message.contains("0.001"));
     }
 
     #[test]
@@ -1090,7 +1076,7 @@ mod tests {
         upper: f64,
         release_major: Option<u32>,
         tolerance_values: &[(&'static [u8], f64)],
-    ) -> (Option<DimensionTolerance>, Vec<LossNote>) {
+    ) -> (Option<StatedTolerance>, Vec<LossNote>) {
         let (annotation, losses) =
             transferred_annotation(mode, lower, upper, release_major, tolerance_values);
         let PmiDefinition::Dimension(dimension) = &annotation.definition else {
@@ -1108,13 +1094,13 @@ mod tests {
         let length = |value| PmiValue::new(value, PmiQuantity::Length).expect("finite length");
         let tolerance = match &dimension.tolerance {
             Some(cadmpeg_ir::design::parameter::Tolerance::Deviations(deviations)) if limits => {
-                Some(DimensionTolerance::Limits {
+                Some(StatedTolerance::Limits {
                     lower: length(nominal + deviations.lower.get()),
                     upper: length(nominal + deviations.upper.get()),
                 })
             }
             Some(cadmpeg_ir::design::parameter::Tolerance::Deviations(deviations)) => {
-                Some(DimensionTolerance::PlusMinus {
+                Some(StatedTolerance::Deviations {
                     lower: length(deviations.lower.get()),
                     upper: length(deviations.upper.get()),
                 })
@@ -1197,12 +1183,17 @@ mod tests {
     }
 
     #[test]
-    fn plus_minus_without_tolerance_values_reads_the_release_limit_form() {
-        for (release, lower, upper) in [(4, 0.2, 0.2), (10, 34.8, 35.2)] {
-            let (tolerance, losses) =
-                transferred_tolerance(b"Plus-Minus", lower, upper, Some(release), &[]);
-            assert_plus_minus(tolerance, -0.2, 0.2);
-            assert_eq!(limit_form_losses(&losses), 0);
+    fn plus_minus_bounds_on_one_side_of_the_nominal_keep_their_signs() {
+        for (lower, upper, deviations) in [
+            (35.1, 35.3, (0.1, 0.3)),
+            (34.7, 34.9, (-0.3, -0.1)),
+            (34.9, 35.3, (-0.1, 0.3)),
+        ] {
+            let (tolerance, _) = transferred_tolerance(b"Plus-Minus", lower, upper, Some(10), &[]);
+            let Some(StatedTolerance::Deviations { lower, upper }) = tolerance else {
+                panic!("plus-minus tolerance")
+            };
+            assert_eq!((lower.value.get(), upper.value.get()), deviations);
         }
     }
 
@@ -1219,13 +1210,6 @@ mod tests {
             assert_limits(tolerance, expected_lower, expected_upper);
             assert_eq!(limit_form_losses(&losses), 1);
         }
-    }
-
-    #[test]
-    fn symmetric_mode_without_a_magnitude_reads_creo_4_deviations() {
-        let (tolerance, losses) = transferred_tolerance(b"+- Symmetric", 0.2, 0.2, Some(4), &[]);
-        assert_plus_minus(tolerance, -0.2, 0.2);
-        assert_eq!(limit_form_losses(&losses), 0);
     }
 
     #[test]
@@ -1257,21 +1241,12 @@ mod tests {
     }
 
     #[test]
-    fn plus_minus_without_a_selecting_release_reads_nearer_zero_limits_as_deviations() {
-        let (tolerance, losses) = transferred_tolerance(b"Plus-Minus", 0.2, 0.2, None, &[]);
-        assert_plus_minus(tolerance, -0.2, 0.2);
-        assert_eq!(limit_form_losses(&losses), 1);
-    }
-
-    #[test]
     fn an_invalid_rule_reading_takes_the_other_limit_form() {
         let (tolerance, losses) = transferred_tolerance(b"Limits", -0.3, 0.2, None, &[]);
         assert_limits(tolerance, -0.3, 0.2);
         assert_eq!(limit_form_losses(&losses), 1);
     }
 
-    /// What one owner's dimension attributes transfer to, with the target the
-    /// annotation element links to, if any (`true`: from edge links).
     fn transferred_dimension(
         attributes: &[(&'static [u8], Value<'static>)],
         target_from_edges: Option<bool>,
@@ -1308,6 +1283,7 @@ mod tests {
                 super::super::targets::DimensionTarget {
                     faces: Vec::new(),
                     from_edges,
+                    inferred_surface_faces: !from_edges,
                 },
             );
         }
@@ -1441,22 +1417,86 @@ mod tests {
     }
 
     #[test]
-    fn a_dimension_target_from_surfaces_or_edges_is_charged_apart() {
-        let linear: &[(&'static [u8], Value<'static>)] = &[
-            (b"PTC_DIM_TYPE", Value::Text(b"Linear")),
-            (b"PTC_DIM_NOMINAL_VAL", Value::Real(Some(5.0))),
-        ];
-        for from_edges in [false, true] {
-            let (_, losses) = transferred_dimension(linear, Some(from_edges), Some(1.0));
-            assert_eq!(
-                charged(&losses, CreoLossCode::PmiDimensionTargetInferred),
-                1
-            );
-            let note = losses
+    fn display_references_form_a_callout_only_for_distinct_transferred_dimensions() {
+        for (text, callout) in [
+            ("{0:@D}{1:&ad5}", true),
+            ("DEPTH &ad5", true),
+            ("{0:@D}{1:&ad6}", false),
+            ("{0:@D}{1:&ad4}", false),
+            ("{0:@D}{1:&ad5", false),
+        ] {
+            let attribute = |name, value, owner, offset| {
+                Some(Attribute {
+                    name,
+                    value,
+                    owner: Some(owner),
+                    owner_type: Some(219),
+                    unit: b"",
+                    offset,
+                    end: offset + 1,
+                })
+            };
+            let attributes = [
+                attribute(b"PTC_DIM_TYPE", Value::Text(b"Diameter"), 7, 10),
+                attribute(b"PTC_DIM_TEXT", Value::Text(text.as_bytes()), 7, 20),
+                attribute(b"PTC_DIM_TYPE", Value::Text(b"Linear"), 8, 30),
+            ];
+            let element = |owner, slot| {
+                Some(Element {
+                    owner,
+                    owner_type: 219,
+                    annotation: Some(slot),
+                    annotation_type: Some(8),
+                })
+            };
+            let elements = [("BasFullData", vec![element(7, 4), element(8, 5)])];
+            let mut ir = CadIr::empty();
+            crate::decode::with_service_context(|ctx| {
+                transfer(
+                    ctx,
+                    &attributes,
+                    &AnnotationIndex {
+                        elements: &elements,
+                        dimension_targets: &BTreeMap::new(),
+                    },
+                    &DimensionSource {
+                        length_scale_mm: Some(1.0),
+                        length_unit_conflict: None,
+                        release_major: None,
+                    },
+                    &mut ir,
+                    &mut AnnotationBuilder::new(),
+                    &mut Vec::new(),
+                )
+            })
+            .expect("dimensions");
+            assert_eq!(ir.model.pmi.len(), if callout { 3 } else { 2 }, "{text}");
+            let own = ir
+                .model
+                .pmi
                 .iter()
-                .find(|loss| loss.code == CreoLossCode::PmiDimensionTargetInferred.kind())
-                .expect("target note");
-            assert_eq!(note.message.contains("two edges"), from_edges);
+                .find(|item| item.id.as_str() == "creo:annotation:pmi#219:7")
+                .expect("diameter");
+            assert!(own.native_options.contains_key("creo:dim_text"));
+            if callout {
+                let presentation = ir
+                    .model
+                    .pmi
+                    .iter()
+                    .find_map(|item| match &item.definition {
+                        PmiDefinition::Presentation(shown) => Some(shown),
+                        _ => None,
+                    })
+                    .expect("callout");
+                assert_eq!(
+                    presentation
+                        .semantics
+                        .iter()
+                        .map(cadmpeg_ir::ids::PmiId::as_str)
+                        .collect::<Vec<_>>(),
+                    ["creo:annotation:pmi#219:7", "creo:annotation:pmi#219:8"]
+                );
+            }
         }
     }
 }

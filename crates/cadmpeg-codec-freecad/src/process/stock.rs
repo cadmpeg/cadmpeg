@@ -8,24 +8,18 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::process::setup::WorkpieceSetup;
 use cadmpeg_ir::process::stock::{BoxAlignment, BoxOffsets, StockPlacement, StockRule, StockShape};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::parameter::{Fields, Parameters};
 use super::selection::{object_pick, set_selection};
 use super::source;
 use super::tool::positive;
-use crate::native::ObjectRecord;
+use crate::native::{
+    ObjectRecord, DIRECTION_TOLERANCE as COORDINATE, PERPENDICULAR_TOLERANCE as ROTATION,
+};
 
-/// The distance within which two stored coordinates agree.
-const COORDINATE: f64 = 1e-6;
-
-/// The difference within which two terms of a stored rotation agree.
-const ROTATION: f64 = 1e-9;
-
-/// The properties of a clone that place or build its shape, whose result is
-/// the stored placement and shape.
 const CLONE: [&str; 14] = [
     "AttacherEngine",
     "AttacherType",
@@ -43,15 +37,12 @@ const CLONE: [&str; 14] = [
     "Base",
 ];
 
-/// The workpieces of one setup, by the object a pick names.
 #[derive(Default)]
 pub(super) struct Workpieces<'a> {
     pub(super) setups: Vec<WorkpieceSetup>,
     places: HashMap<&'a str, Place>,
 }
 
-/// The place of a model clone among the setup's workpieces, and the design
-/// record it clones.
 pub(super) struct Place {
     pub(super) index: u32,
     pub(super) source: Option<NativeOwner>,
@@ -64,7 +55,6 @@ impl Workpieces<'_> {
     }
 }
 
-/// The clones that a job's `Model` group places.
 pub(super) fn models<'a>(parameters: &Parameters<'a>, job: &ObjectRecord) -> Vec<&'a ObjectRecord> {
     parameters
         .graph
@@ -72,8 +62,6 @@ pub(super) fn models<'a>(parameters: &Parameters<'a>, job: &ObjectRecord) -> Vec
         .map_or_else(Vec::new, |model| parameters.graph.links(model, "Group"))
 }
 
-/// Reads the clones a job places. `rest` reads the values of a clone that no
-/// field of the setup takes.
 pub(super) fn workpieces<'a>(
     parameters: &mut Parameters<'a>,
     models: &[&'a ObjectRecord],
@@ -115,8 +103,8 @@ pub(super) fn workpieces<'a>(
             continue;
         };
         workpieces.setups.push(WorkpieceSetup {
-            workpiece: selection,
             placement,
+            ..WorkpieceSetup::new(selection)
         });
         workpieces.places.insert(
             clone.id(),
@@ -137,7 +125,6 @@ fn unscaled(fields: &Fields<'_, '_>) -> bool {
         .is_none_or(|scale| scale.iter().all(|factor| (factor - 1.0).abs() < COORDINATE))
 }
 
-/// The stock a job links.
 pub(super) fn stock(fields: &mut Fields<'_, '_>) -> Option<StockRule> {
     let class = fields.parameters.graph.class(fields.object);
     match class.map_or("", |class| class.name) {
@@ -146,8 +133,10 @@ pub(super) fn stock(fields: &mut Fields<'_, '_>) -> Option<StockRule> {
             let mut side = |names: [&str; 3]| names.map(|name| fields.dimension(name, Length::new));
             let offsets = BoxOffsets {
                 corner,
-                low: side(["ExtXneg", "ExtYneg", "ExtZneg"]),
-                high: side(["ExtXpos", "ExtYpos", "ExtZpos"]),
+                ..BoxOffsets::new(
+                    side(["ExtXneg", "ExtYneg", "ExtZneg"]),
+                    side(["ExtXpos", "ExtYpos", "ExtZpos"]),
+                )
             };
             fields.take("Base");
             Some(StockRule::Relative(offsets))
@@ -185,16 +174,12 @@ pub(super) fn stock(fields: &mut Fields<'_, '_>) -> Option<StockRule> {
 fn fixed(fields: &mut Fields<'_, '_>) -> StockPlacement {
     let Some(placement) = fields.placement() else {
         fields.charge("the stock stores no placement");
-        let side = || BoxAlignment {
-            side: None,
-            offset: None,
-        };
+        let side = || BoxAlignment::new();
         return StockPlacement::Aligned([side(), side(), side()]);
     };
     StockPlacement::Transform(placement)
 }
 
-/// A stock that clones a solid of the document.
 fn solid(fields: &mut Fields<'_, '_>) -> Option<StockRule> {
     let graph = &fields.parameters.graph;
     let picks = graph
@@ -222,8 +207,6 @@ fn solid(fields: &mut Fields<'_, '_>) -> Option<StockRule> {
     })
 }
 
-/// The corner at which the placement sets a box. A placement that turns the
-/// box has none, and is not taken.
 fn corner(fields: &mut Fields<'_, '_>) -> Option<FinitePoint3> {
     let rows = source::placement(fields.property("Placement")?)?.affine_rows();
     let identity = Transform::identity().affine_rows();

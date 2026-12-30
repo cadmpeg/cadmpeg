@@ -2,18 +2,20 @@
 //! Resolve a typed curve-loop selection through its certified Extrude transition.
 
 use super::{
-    cap_regions, profile_curve_selection_candidates, EntitySelectionPathResolution,
-    ScopedExtrudeProfileResolution,
+    cap_regions, own_rings, profile_curve_selection_candidates,
+    region_outline::boundaries_agree,
+    selection_in_group,
+    transition_check::{covers, same_area},
+    EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::Sketch;
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::design::ids::SketchEntityId;
 
 pub(super) fn resolve(
@@ -26,12 +28,10 @@ pub(super) fn resolve(
     let Some(stream) = native_stream(&group.id) else {
         return Ok(None);
     };
-    let compact = resolution.profile_curves.iter().any(|selection| {
-        native_stream(&selection.id) == Some(stream)
-            && selection.scope_record_index == group.scope_record_index
-            && selection.group_record_index == group.record_index
-            && selection.compact_references()
-    });
+    let compact = resolution
+        .profile_curves
+        .iter()
+        .any(|selection| selection_in_group(selection, group) && selection.compact_references());
     let Some((sketch, curves)) =
         profile_curve_selection_candidates(group, stream, resolution, compact, false)
     else {
@@ -44,15 +44,26 @@ pub(super) fn resolve(
     else {
         return Ok(None);
     };
-    let candidate = certified_regions_bounded_by(source, &curves, scoped, states, sweep)?;
-    if candidate.is_some() {
-        return Ok(candidate);
+    if let Some((certified, mut losses)) =
+        certified_regions_bounded_by(source, &curves, scoped, states, sweep)?
+    {
+        let (profile, assumed) = with_closed_parts(
+            certified,
+            sweep.operation,
+            group,
+            resolution,
+            source,
+            scoped,
+        )?;
+        if assumed {
+            losses.push(F3dLossCode::FeatureProfileTransitionRegionAssumed);
+        }
+        return Ok(Some((profile, losses)));
     }
-    let mut selections = resolution.profile_curves.iter().filter(|selection| {
-        native_stream(&selection.id) == Some(stream)
-            && selection.scope_record_index == group.scope_record_index
-            && selection.group_record_index == group.record_index
-    });
+    let mut selections = resolution
+        .profile_curves
+        .iter()
+        .filter(|selection| selection_in_group(selection, group));
     let Some(selection) = selections.next() else {
         return Ok(None);
     };
@@ -81,6 +92,62 @@ pub(super) fn resolve(
     )
 }
 
+/// Adds each stored part that closes with its stored pieces and overlaps no
+/// region of `certified`. The flag tells whether a part was added, or differs
+/// from the regions that it overlaps, or cannot be compared. The cap of a new
+/// body shows the complete profile and is not compared.
+fn with_closed_parts(
+    certified: PlanarProfileRef,
+    operation: DesignExtrudeOperation,
+    group: &DesignConstructionOperandGroup,
+    path: &EntitySelectionPathResolution<'_>,
+    sketch: &Sketch,
+    scoped: ScopedExtrudeProfileResolution<'_>,
+) -> Result<(PlanarProfileRef, bool), CodecError> {
+    let PlanarProfileRef::SketchRegions { regions, .. } = &certified else {
+        return Ok((certified, false));
+    };
+    if operation == DesignExtrudeOperation::NewBody {
+        return Ok((certified, false));
+    }
+    let work = scoped.profile_work.with_isolated_flags();
+    let isolated = ScopedExtrudeProfileResolution {
+        profile_work: &work,
+        ..scoped
+    };
+    let closed = own_rings::closed_regions(group, path, sketch, isolated)?;
+    scoped.profile_work.note_skips_of(&work);
+    let shown = regions.as_slice().len();
+    let mut regions = regions.as_slice().to_vec();
+    let mut unsettled = work.skipped();
+    for part in closed {
+        let own = std::slice::from_ref(&part);
+        let mut inside = Vec::new();
+        for region in &regions {
+            match covers(own, region, sketch, scoped)? {
+                Some(true) => inside.push(region.clone()),
+                Some(false) => {}
+                None => unsettled = true,
+            }
+        }
+        if !inside.is_empty() {
+            unsettled |= !(boundaries_agree(&inside, own, scoped.entities)
+                || same_area(&inside, own, sketch, scoped));
+            continue;
+        }
+        match covers(&regions, &part, sketch, scoped)? {
+            Some(true) => {}
+            Some(false) => regions.push(part),
+            None => unsettled = true,
+        }
+    }
+    if regions.len() == shown {
+        return Ok((certified, unsettled));
+    }
+    Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
+        .map_or((certified, true), |joined| (joined, true)))
+}
+
 pub(super) fn resolve_stale(
     group: &DesignConstructionOperandGroup,
     resolution: &EntitySelectionPathResolution<'_>,
@@ -94,11 +161,10 @@ pub(super) fn resolve_stale(
     let [member] = group.members() else {
         return Ok(None);
     };
-    let mut selections = resolution.profile_curves.iter().filter(|selection| {
-        native_stream(&selection.id) == Some(stream)
-            && selection.scope_record_index == group.scope_record_index
-            && selection.group_record_index == group.record_index
-    });
+    let mut selections = resolution
+        .profile_curves
+        .iter()
+        .filter(|selection| selection_in_group(selection, group));
     let Some(selection) = selections.next() else {
         return Ok(None);
     };
@@ -160,32 +226,18 @@ pub(super) fn resolve_stale(
     if entries.next().is_some() {
         return Ok(None);
     }
-    let entities = resolution
-        .sketch_entities
-        .iter()
-        .filter(|entity| entity.sketch == sketch.id && named.contains(entity.id()))
-        .cloned()
-        .collect::<Vec<_>>();
-    let work = crate::design::geometry::ProfileGeometryWork::new();
-    let Some(initial) = crate::design::geometry::arrangement_regions_matching_member_rings(
+    let Some((initial_regions, true)) = super::region_outline::initial_boundary_regions(
         sketch,
-        &entities,
+        resolution.sketch_entities,
+        &named,
+        &stored.region,
         &rings,
-        &std::collections::HashSet::new(),
         scoped.linear_tolerance,
-        &work,
         scoped.ctx,
     )?
     else {
         return Ok(None);
     };
-    if !initial.identity_unique
-        || initial.assumptions != RingAssumptions::NONE
-        || work.assumed_flags().into_iter().any(|assumed| assumed)
-        || !super::region_outline::rings_are_boundaries(&stored.region, &rings, &initial.regions)
-    {
-        return Ok(None);
-    }
     let curves = named
         .into_iter()
         .map(|entity| vec![entity])
@@ -198,15 +250,17 @@ pub(super) fn resolve_stale(
     let PlanarProfileRef::SketchRegions { regions, .. } = &candidate else {
         return Ok(None);
     };
-    if !super::region_outline::boundaries_agree(&initial.regions, regions) {
+    if !super::region_outline::boundaries_agree(
+        &initial_regions,
+        regions,
+        resolution.sketch_entities,
+    ) {
         return Ok(None);
     }
     losses.push(F3dLossCode::FeatureProfileRegionIdentitiesStale);
     Ok(Some((candidate, losses)))
 }
 
-/// The exact reading requires every curve to bound a selected region.
-/// Split entries and partial boundary matches require a loss.
 pub(super) fn certified_regions_bounded_by(
     sketch: &Sketch,
     curves: &[Vec<SketchEntityId>],
@@ -230,6 +284,7 @@ pub(super) fn certified_regions_bounded_by(
         regions,
         scoped.entities,
         scoped.linear_tolerance,
+        scoped.profile_work,
         scoped.ctx,
     )? {
         return Ok(None);
@@ -237,10 +292,6 @@ pub(super) fn certified_regions_bounded_by(
     Ok(stored_entry_losses(regions, curves, scoped)?.map(|losses| (candidate, losses)))
 }
 
-/// The losses the stored entries `curves` charge against the certified
-/// `regions`. Each entry needs a piece that bounds a region, shares a
-/// boundary interval with a region, or enters the interior of a region
-/// without dividing it. `None` when an entry has none of these.
 fn stored_entry_losses(
     regions: &[SketchProfileRegion],
     curves: &[Vec<SketchEntityId>],
@@ -268,6 +319,7 @@ fn stored_entry_losses(
                         use_,
                         scoped.entities,
                         scoped.linear_tolerance,
+                        Some(scoped.profile_work),
                     )
                 })
         });
@@ -275,8 +327,6 @@ fn stored_entry_losses(
             coincident_boundary = true;
             continue;
         }
-        // A piece inside the selected material that bounds no selected
-        // region does not divide it: the stored loop traverses it as a slit.
         let mut enters = false;
         for entity in &entities {
             if cap_regions::overlap::curve_enters_region_interior(
@@ -284,6 +334,7 @@ fn stored_entry_losses(
                 regions,
                 scoped.entities,
                 scoped.linear_tolerance,
+                scoped.profile_work,
                 scoped.ctx,
             )? {
                 enters = true;
@@ -304,7 +355,6 @@ fn stored_entry_losses(
     Ok(Some(losses))
 }
 
-/// Whether `curve` has a use in the exterior or a hole ring of a region.
 fn bounds_region(regions: &[SketchProfileRegion], curve: &SketchEntityId) -> bool {
     regions
         .iter()
@@ -313,4 +363,4 @@ fn bounds_region(regions: &[SketchProfileRegion], curve: &SketchEntityId) -> boo
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

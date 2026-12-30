@@ -184,43 +184,15 @@ native_record! {
 }
 
 /// Endpoint selected by a native vertex ownership record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, start = 0, method = code, error = "endpoint_index must be 0 or 1")]
 pub enum EndpointSlot {
     /// Start vertex of the owning edge.
     Start,
     /// End vertex of the owning edge.
     End,
-}
-
-impl EndpointSlot {
-    /// Native endpoint index.
-    #[must_use]
-    pub const fn code(self) -> u8 {
-        match self {
-            Self::Start => 0,
-            Self::End => 1,
-        }
-    }
-}
-
-impl From<EndpointSlot> for u8 {
-    fn from(value: EndpointSlot) -> Self {
-        value.code()
-    }
-}
-
-impl TryFrom<u8> for EndpointSlot {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Start),
-            1 => Ok(Self::End),
-            _ => Err("endpoint_index must be 0 or 1"),
-        }
-    }
 }
 
 /// Conditional containment direction on a double-sided ASM face.
@@ -475,7 +447,7 @@ native_record! {
     /// Solved B-rep coedge carrying the tolerant interval.
     coedge: cadmpeg_ir::ids::CoedgeId,
     /// Native start and end parameters following the base coedge fields.
-    parameter_range: cadmpeg_ir::units::FiniteVector<2>,
+    parameter_range: cadmpeg_ir::scalar::FiniteVector<2>,
     /// Release-selected fixed fields following the parameter interval.
     extension: crate::brep::records::TolerantCoedgeExtension,
 }
@@ -500,6 +472,13 @@ pub enum TolerantCoedgeExtension {
         /// Nullable record reference preceding the zero selector.
         #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
         target: Option<i64>,
+        /// Nonzero final LONG of save format 225 and later.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_trailing_field"
+        )]
+        trailing_field: Option<i64>,
     },
     /// A one selector inlines one balanced tolerant-curve payload.
     EmbeddedCurve {
@@ -512,7 +491,14 @@ pub enum TolerantCoedgeExtension {
         payload_token_count: u32,
         /// Optional parameter interval following the embedded subtype.
         #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
-        parameter_range: Option<cadmpeg_ir::units::FiniteVector<2>>,
+        parameter_range: Option<cadmpeg_ir::scalar::FiniteVector<2>>,
+        /// Nonzero final LONG of save format 225 and later.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_trailing_field"
+        )]
+        trailing_field: Option<i64>,
     },
 }
 
@@ -795,6 +781,7 @@ mod tests {
             curve_reversed: true,
             payload_token_count: 0,
             parameter_range: None,
+            trailing_field: None,
         };
         let wire = serde_value::to_value(&extension).unwrap();
         assert_eq!(
@@ -901,8 +888,6 @@ mod tests {
         let error = WireMembers::deserialize(mixed).expect_err("mixed wire members");
         assert!(error.to_string().contains("edges and free_vertex"));
     }
-    /// `free_vertex` is written by omission, so absence is the one spelling of
-    /// an edge-ring wire and a stated `null` is refused by name.
     #[test]
     fn a_stated_null_free_vertex_is_refused() {
         let error = serde_json::from_str::<WireMembers>("{\"free_vertex\":null}")
@@ -918,8 +903,6 @@ mod tests {
         );
     }
 
-    /// `target` carries no `skip_serializing_if`, so its writer states `null`
-    /// for the native null reference and the reader admits that spelling.
     #[test]
     fn a_stated_null_tolerant_coedge_target_is_the_native_null_reference() {
         assert_eq!(
@@ -932,9 +915,9 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_containment, FaceContainment, "containment");
 cadmpeg_core::named_optional_field!(deserialize_trailing, i64, "trailing");
+cadmpeg_core::named_optional_field!(deserialize_trailing_field, i64, "trailing_field");
 cadmpeg_core::named_optional_field!(deserialize_free_vertex, VertexId, "free_vertex");
 
 mod identity_rewrite;

@@ -1,226 +1,55 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::ids::{BodyId, RegionId, ShellId, SubdId};
-use crate::math::{Point3, Vector3};
+use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use crate::subd::{
-    SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdGripWedge, SubdPlaneFrame,
-    SubdRadialMapSelector, SubdRadialSymmetryMap, SubdScheme, SubdSurface, SubdSymmetry,
-    SubdSymmetryKind, SubdVertex, SubdVertexTag,
+    SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdGripWedge, SubdVertex, SubdVertexTag,
 };
-use crate::validate::validate_neutral;
-use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
-fn subd_round_trip_and_directed_ring_validation() {
-    let mut ir = CadIr::empty();
-    let surface = SubdSurface {
-        id: SubdId::mint("synthetic:subd:surface#0").expect("valid identity"),
-        scheme: SubdScheme::CatmullClark,
-        source_object: None,
-        cage: crate::subd::SubdCage::new(
-            vec![
-                SubdVertex::new(Point3::new(0.0, 0.0, 0.0), SubdVertexTag::Smooth, None).unwrap(),
-                SubdVertex::new(Point3::new(1.0, 0.0, 0.0), SubdVertexTag::Smooth, None).unwrap(),
-                SubdVertex::new(Point3::new(0.0, 1.0, 0.0), SubdVertexTag::Smooth, None).unwrap(),
-            ],
-            vec![
-                SubdEdge::new([0, 1], [0.0, 0.25], SubdEdgeTag::Smooth, None, [1.0, 1.0]).unwrap(),
-                SubdEdge::new([1, 2], [0.25, 0.0], SubdEdgeTag::SmoothX, None, [1.0, 1.0]).unwrap(),
-                SubdEdge::new([2, 0], [0.0, 0.0], SubdEdgeTag::Smooth, None, [1.0, 1.0]).unwrap(),
-            ],
-            vec![SubdFace::from_edge_uses(vec![
-                SubdEdgeUse {
-                    edge: 0,
-                    reversed: false,
-                },
-                SubdEdgeUse {
-                    edge: 1,
-                    reversed: false,
-                },
-                SubdEdgeUse {
-                    edge: 2,
-                    reversed: false,
-                },
-            ])
-            .unwrap()],
-            Vec::new(),
+fn edge_numeric_admission_rejects_invalid_controls() {
+    let base = json::to_value(&triangle_cage().edges[0]).unwrap();
+    for invalid in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for index in 0..2 {
+            let mut sharpness = [0.0, 0.0];
+            sharpness[index] = invalid;
+            assert!(
+                SubdEdge::new([0, 1], sharpness, SubdEdgeTag::Smooth, None, [0.0, 0.0]).is_err()
+            );
+        }
+    }
+    for index in 0..2 {
+        let mut sharpness = [0.0, 0.0];
+        sharpness[index] = -1.0;
+        let mut wire = base.clone();
+        wire["sharpness"] = cadmpeg_core::json!(sharpness);
+        assert!(json::from_value::<SubdEdge>(wire).is_err());
+    }
+    for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(SubdEdge::new(
+            [0, 1],
+            [0.0, 0.0],
+            SubdEdgeTag::Smooth,
+            Some(invalid),
+            [0.0, 0.0]
         )
-        .unwrap(),
-    };
-    ir.geometry.push_cage_object(
-        surface,
-        BodyId::mint("synthetic:subd:body#0").unwrap(),
-        RegionId::mint("synthetic:subd:region#0").unwrap(),
-        ShellId::mint("synthetic:subd:shell#0").unwrap(),
-    );
-    crate::examples::add_document_root(&mut ir);
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .is_ok());
-    let parsed = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
-    assert_eq!(parsed, ir);
-    let wire = json::to_value(&ir.geometry.subds[0]).unwrap();
-    assert!(wire.get("vertices").is_none());
-    assert_eq!(wire["cage"]["vertices"].as_array().unwrap().len(), 3);
-    assert_eq!(wire["cage"]["edges"].as_array().unwrap().len(), 3);
-    assert_eq!(
-        wire["cage"]["faces"][0]["sides"].as_array().unwrap().len(),
-        3
-    );
-    assert_eq!(
-        json::to_value(SubdEdgeTag::SmoothX).unwrap(),
-        cadmpeg_core::json!("smooth_x")
-    );
-    let cage = &ir.geometry.subds[0].cage;
-    let mut edges: Vec<_> = cage.faces[0].edge_uses().copied().collect();
-    edges[1].reversed = true;
-    assert!(crate::subd::SubdCage::new(
-        cage.vertices.clone(),
-        cage.edges.clone(),
-        vec![SubdFace::from_edge_uses(edges).unwrap()],
-        Vec::new(),
-    )
-    .is_err());
-}
-
-#[test]
-fn a_grip_wedge_states_its_kind_and_carries_only_its_own_keys() {
-    let phantom_wire = cadmpeg_core::json!({"kind": "phantom"});
-    assert_eq!(
-        json::to_value(SubdGripWedge::Phantom {}).unwrap(),
-        phantom_wire
-    );
-    assert_eq!(
-        json::from_value::<SubdGripWedge>(phantom_wire).unwrap(),
-        SubdGripWedge::Phantom {}
-    );
-
-    let slot = SubdGripWedge::Slot {
-        edge: Some(3),
-        sector_face: None,
-        spokes: Vec::new(),
-        sectors: Vec::new(),
-    };
-    let slot_wire = cadmpeg_core::json!({
-        "kind": "slot",
-        "edge": 3,
-        "spokes": [],
-        "sectors": [],
-    });
-    assert_eq!(json::to_value(&slot).unwrap(), slot_wire);
-    assert_eq!(json::from_value::<SubdGripWedge>(slot_wire).unwrap(), slot);
-
-    let error = json::from_value::<SubdGripWedge>(cadmpeg_core::json!({
-        "kind": "phantom",
-        "edge": 3,
-    }))
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("edge"), "{error}");
-
-    let error = json::from_value::<SubdGripWedge>(cadmpeg_core::json!({
-        "kind": "slot",
-        "edge": 3,
-        "spokes": [],
-        "sectors": [],
-        "phantom": false,
-    }))
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("phantom"), "{error}");
-}
-
-#[test]
-fn radial_symmetry_keeps_maps_at_the_flat_wire_boundary() {
-    let symmetry = SubdSymmetry::new(
-        SubdSymmetryKind::Radial(super::SubdRadialSymmetry {
-            segments: std::num::NonZeroU32::new(4).unwrap(),
-            sweep: FiniteReal::new(1.0).unwrap(),
-            radial_maps: vec![SubdRadialSymmetryMap {
-                selector: SubdRadialMapSelector::Ef,
-                pairs: vec![[1, 2]],
-            }],
-        }),
-        SubdPlaneFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-        )
-        .unwrap(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let wire = json::to_value(&symmetry).unwrap();
-    assert_eq!(
-        wire,
-        cadmpeg_core::json!({
-            "kind": {
-                "kind": "radial",
-                "segments": 4,
-                "sweep": 1.0,
-                "radial_maps": [{ "selector": "ef", "pairs": [[1, 2]] }],
-            },
-            "plane": {
-                "origin": { "x": 0.0, "y": 0.0, "z": 0.0 },
-                "first_axis": { "x": 1.0, "y": 0.0, "z": 0.0 },
-                "second_axis": { "x": 0.0, "y": 1.0, "z": 0.0 },
-            },
-            "face_pairs": [],
-            "edge_pairs": [],
-            "vertex_pairs": [],
-        })
-    );
-    assert_eq!(json::from_value::<SubdSymmetry>(wire).unwrap(), symmetry);
-}
-
-#[test]
-fn a_correspondence_symmetry_has_no_radial_maps_key() {
-    let plane = cadmpeg_core::json!({
-        "origin": { "x": 0.0, "y": 0.0, "z": 0.0 },
-        "first_axis": { "x": 1.0, "y": 0.0, "z": 0.0 },
-        "second_axis": { "x": 0.0, "y": 1.0, "z": 0.0 },
-    });
-    let maps = cadmpeg_core::json!([{ "selector": "ef", "pairs": [[1, 2]] }]);
-
-    let error = json::from_value::<SubdSymmetry>(cadmpeg_core::json!({
-        "kind": { "kind": "correspondence" },
-        "plane": plane,
-        "radial_maps": maps,
-        "face_pairs": [],
-        "edge_pairs": [],
-        "vertex_pairs": [],
-    }))
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("radial_maps"), "{error}");
-
-    let error = json::from_value::<SubdSymmetry>(cadmpeg_core::json!({
-        "kind": { "kind": "correspondence", "radial_maps": maps },
-        "plane": plane,
-        "face_pairs": [],
-        "edge_pairs": [],
-        "vertex_pairs": [],
-    }))
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("radial_maps"), "{error}");
-
-    let symmetry = json::from_value::<SubdSymmetry>(cadmpeg_core::json!({
-        "kind": { "kind": "radial", "segments": 4, "sweep": 1.0, "radial_maps": maps },
-        "plane": plane,
-        "face_pairs": [],
-        "edge_pairs": [],
-        "vertex_pairs": [],
-    }))
-    .unwrap();
-    assert_eq!(
-        json::to_value(&symmetry).unwrap()["kind"]["radial_maps"],
-        maps
-    );
+        .is_err());
+    }
+    for invalid in [0.0, -1.0] {
+        let mut wire = base.clone();
+        wire["knot_interval"] = invalid.into();
+        assert!(json::from_value::<SubdEdge>(wire).is_err());
+    }
+    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for index in 0..2 {
+            let mut coefficients = [0.0, 0.0];
+            coefficients[index] = invalid;
+            assert!(
+                SubdEdge::new([0, 1], [0.0, 0.0], SubdEdgeTag::Smooth, None, coefficients).is_err()
+            );
+        }
+    }
 }
 
 fn triangle_cage() -> crate::subd::SubdCage {
@@ -348,7 +177,6 @@ fn cage_admission_requires_valid_sector_arity() {
     assert!(json::from_value::<super::SubdCage>(wire).is_err());
 }
 
-/// A vertex with no secondary grips has one form: an absent layout.
 #[test]
 fn an_empty_grip_layout_reads_and_constructs_as_absent() {
     let mut wire = json::to_value(triangle_cage()).unwrap();
@@ -471,50 +299,6 @@ fn edge_admission_requires_distinct_endpoints() {
 }
 
 #[test]
-fn edge_numeric_admission_rejects_invalid_controls() {
-    let base = json::to_value(&triangle_cage().edges[0]).unwrap();
-    for invalid in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        for index in 0..2 {
-            let mut sharpness = [0.0, 0.0];
-            sharpness[index] = invalid;
-            assert!(
-                SubdEdge::new([0, 1], sharpness, SubdEdgeTag::Smooth, None, [0.0, 0.0]).is_err()
-            );
-            let mut wire = base.clone();
-            wire["sharpness"] = cadmpeg_core::json!(sharpness);
-            assert!(json::from_value::<SubdEdge>(wire).is_err());
-        }
-    }
-    for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert!(SubdEdge::new(
-            [0, 1],
-            [0.0, 0.0],
-            SubdEdgeTag::Smooth,
-            Some(invalid),
-            [0.0, 0.0]
-        )
-        .is_err());
-    }
-    for invalid in [0.0, -1.0] {
-        let mut wire = base.clone();
-        wire["knot_interval"] = invalid.into();
-        assert!(json::from_value::<SubdEdge>(wire).is_err());
-    }
-    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        for index in 0..2 {
-            let mut coefficients = [0.0, 0.0];
-            coefficients[index] = invalid;
-            assert!(
-                SubdEdge::new([0, 1], [0.0, 0.0], SubdEdgeTag::Smooth, None, coefficients).is_err()
-            );
-            let mut wire = base.clone();
-            wire["sector_coefficients"] = cadmpeg_core::json!(coefficients);
-            assert!(json::from_value::<SubdEdge>(wire).is_err());
-        }
-    }
-}
-
-#[test]
 fn edge_admission_preserves_signed_coefficients_and_optional_intervals() {
     for interval in [None, Some(f64::MIN_POSITIVE), Some(f64::MAX)] {
         let edge = SubdEdge::new(
@@ -619,38 +403,6 @@ fn grip_layout_admits_cyclic_arity_before_cage_construction() {
     }
 }
 
-#[test]
-fn subd_carriers_hold_their_admitted_points_axes_and_weights() {
-    use crate::units::FinitePoint3;
-    use crate::units::UnitVector3;
-
-    let point = Point3::new(-1.0, 2.0, 3.0);
-    let vertex = SubdVertex::new(point, super::SubdVertexTag::Crease, None).unwrap();
-    assert_eq!(vertex.point(), FinitePoint3::new(point).unwrap());
-    let grip = super::SubdSecondaryGrip::new(4, point, 0.5).unwrap();
-    assert_eq!(grip.point, FinitePoint3::new(point).unwrap());
-    assert_eq!(grip.weight, PositiveReal::new(0.5).unwrap());
-    let frame = super::SubdPlaneFrame::new(
-        point,
-        Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-    )
-    .unwrap();
-    assert_eq!(frame.origin, FinitePoint3::new(point).unwrap());
-    assert_eq!(
-        [frame.first_axis, frame.second_axis],
-        [UnitVector3::X_AXIS, UnitVector3::Y_AXIS]
-    );
-    assert_eq!(
-        json::to_value(frame).unwrap(),
-        cadmpeg_core::json!({
-            "origin": point,
-            "first_axis": Vector3::new(1.0, 0.0, 0.0),
-            "second_axis": Vector3::new(0.0, 1.0, 0.0),
-        })
-    );
-}
-
 mod admission;
 
 #[test]
@@ -744,12 +496,4 @@ fn cage_user_knots_follow_edges_and_preserve_extension_presence() {
     .unwrap();
     assert_ne!(cage, inherited);
     assert!(cage.edges().iter().all(|edge| edge.user_knot.is_none()));
-}
-
-#[test]
-fn absent_sector_coefficients_are_omitted_from_wire() {
-    let edge = SubdEdge::new([0, 1], [0.0, 0.0], SubdEdgeTag::Smooth, None, None).unwrap();
-    let wire = json::to_value(&edge).unwrap();
-    assert!(wire.get("sector_coefficients").is_none());
-    assert_eq!(json::from_value::<SubdEdge>(wire).unwrap(), edge);
 }

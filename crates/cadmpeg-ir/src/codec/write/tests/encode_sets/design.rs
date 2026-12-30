@@ -21,15 +21,12 @@ use crate::design::scope::DesignScope;
 use crate::design::spreadsheet::Spreadsheet;
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::{ArenaHome, ArenaName};
-use crate::validate::design::fixture::{id, parameter, unresolved};
+use crate::test_support::design::{id, parameter, unresolved};
+use crate::test_support::scope_records::scope_records;
 use crate::CadIr;
 
-const SOLVE: SketchSolve = SketchSolve {
-    state: None,
-    status: EvaluationStatus::Current,
-};
+const SOLVE: SketchSolve = SketchSolve::new(EvaluationStatus::Current);
 
-/// The scope of the definition `key`, whose root container holds `members`.
 pub(super) fn add_scope(ir: &mut CadIr, key: &str, members: Vec<Member>) {
     ir.design.scopes.push(DesignScope {
         definition: definition_id(key),
@@ -62,24 +59,15 @@ pub(super) fn feature(key: &str) -> Member {
     Member::Feature(id("feature", key))
 }
 
-/// The sketch `key` of the feature `owner`.
 fn sketch(key: &str, owner: &str) -> Sketch {
-    Sketch {
-        loops: Vec::new(),
-        id: id("sketch", key),
-        owner: id("feature", owner),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SOLVE,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    }
+    Sketch::new(
+        id("sketch", key),
+        id("feature", owner),
+        SketchPlane::Block,
+        SOLVE,
+    )
 }
 
-/// One feature of the definition `key` with a planar sketch, one with a
-/// spatial sketch, and one with a sheet in a container of its own.
 fn add_features(ir: &mut CadIr, key: &str) {
     let name = |of: &str| format!("{key}-{of}");
     let [planar, spatial, sheet] = ["planar", "spatial", "sheet"].map(name);
@@ -122,74 +110,45 @@ fn add_features(ir: &mut CadIr, key: &str) {
         .unwrap(),
     );
     design.sketches.push(sketch(key, &planar));
-    design.spatial_sketches.push(SpatialSketch {
-        id: id("spatial-sketch", key),
-        owner: id("feature", &spatial),
-        name: None,
-        solve: SOLVE,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
-    design.sketch_entities.push(SketchEntity::<Planar> {
-        id: id("sketch-entity", key),
-        sketch: id("sketch", key),
-        definition: EntityDefinition::Free(PlanarCurve::Point(
-            crate::units::FinitePoint2::new(crate::math::Point2::new(1.0, 2.0)).unwrap(),
+    design.spatial_sketches.push(SpatialSketch::new(
+        id("spatial-sketch", key),
+        id("feature", &spatial),
+        SOLVE,
+    ));
+    design.sketch_entities.push(SketchEntity::<Planar>::new(
+        id("sketch-entity", key),
+        id("sketch", key),
+        EntityDefinition::Free(PlanarCurve::Point(
+            crate::scalar::FinitePoint2::new(crate::math::Point2::new(1.0, 2.0)).unwrap(),
         )),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
+    ));
     design
         .spatial_sketch_entities
-        .push(SketchEntity::<Spatial> {
-            id: id("spatial-sketch-entity", key),
-            sketch: id("spatial-sketch", key),
-            definition: EntityDefinition::Free(SpatialCurve::Point(
-                crate::units::FinitePoint3::ZERO,
-            )),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        });
-    design.sketch_constraints.push(SketchConstraint::<Planar> {
-        id: id("sketch-constraint", key),
-        sketch: id("sketch", key),
-        relation: SketchRelation::Fixed {
-            of: Operand::Entity(id("sketch-entity", key)),
-        },
-        name: None,
-        active: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
+        .push(SketchEntity::<Spatial>::new(
+            id("spatial-sketch-entity", key),
+            id("spatial-sketch", key),
+            EntityDefinition::Free(SpatialCurve::Point(crate::scalar::FinitePoint3::ZERO)),
+        ));
+    design
+        .sketch_constraints
+        .push(SketchConstraint::<Planar>::new(
+            id("sketch-constraint", key),
+            id("sketch", key),
+            SketchRelation::Fixed {
+                of: Operand::Entity(id("sketch-entity", key)),
+            },
+        ));
     design
         .spatial_sketch_constraints
-        .push(SketchConstraint::<Spatial> {
-            id: id("spatial-sketch-constraint", key),
-            sketch: id("spatial-sketch", key),
-            relation: SketchRelation::Fixed {
+        .push(SketchConstraint::<Spatial>::new(
+            id("spatial-sketch-constraint", key),
+            id("spatial-sketch", key),
+            SketchRelation::Fixed {
                 of: Operand::Entity(id("spatial-sketch-entity", key)),
             },
-            name: None,
-            active: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        });
+        ));
 }
 
-/// The records of the definition `key` that name their scope.
 fn add_scoped(ir: &mut CadIr, key: &str) {
     let design = &mut ir.design;
     design.parameters.push(DesignParameter {
@@ -200,74 +159,59 @@ fn add_scoped(ir: &mut CadIr, key: &str) {
         ))),
         ..parameter(key, ValueKind::Quantity(Quantity::LENGTH))
     });
-    design.sheet_metal_rules.push(SheetMetalRule {
-        id: id("sheet-metal-rule", key),
-        scope: definition_id(key),
-        name: None,
-        thickness: None,
-        bend: BendSpec {
-            radius: None,
-            radius_side: None,
-            relief: None,
-        },
-        allowance: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
-    design.programs.push(ParameterProgram {
-        id: id("program", key),
-        scope: definition_id(key),
-        owner: None,
-        stage: None,
-        name: None,
-        body: ProgramBody::Neutral(Vec::new()),
-    });
-    design.configurations.push(DesignConfiguration {
-        id: id("configuration", key),
-        scope: definition_id(key),
-        name: None,
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
-    });
-    design.arrangements.push(Arrangement {
-        id: id("arrangement", key),
-        scope: definition_id(key),
-        name: None,
-        kind: None,
-        configuration: None,
-        overrides: Overrides::default(),
-        appearances: Vec::new(),
-        moves: Vec::new(),
-        nested: Vec::new(),
-        native_ref: None,
-        unstated: None,
-    });
-    design.publications.push(Publication {
-        id: id("publication", key),
-        scope: definition_id(key),
-        name: cadmpeg_core::nonblank_literal!("Entry"),
-        target: None,
-    });
-    design.evaluations.push(Evaluation {
-        id: id("evaluation", key),
-        scope: definition_id(key),
-        configuration: None,
-        of: Evaluated::State(Position::Start(id("container", key))),
-        status: EvaluationStatus::Stale,
-        content: None,
-        native_ref: None,
-    });
+    design.sheet_metal_rules.push(SheetMetalRule::new(
+        id("sheet-metal-rule", key),
+        definition_id(key),
+        BendSpec::new(),
+    ));
+    design.programs.push(ParameterProgram::new(
+        id("program", key),
+        definition_id(key),
+        ProgramBody::Neutral(Vec::new()),
+    ));
+    design.configurations.push(DesignConfiguration::new(
+        id("configuration", key),
+        definition_id(key),
+        Overrides::default(),
+    ));
+    design.arrangements.push(Arrangement::new(
+        id("arrangement", key),
+        definition_id(key),
+        Overrides::default(),
+    ));
+    design.publications.push(Publication::new(
+        id("publication", key),
+        definition_id(key),
+        cadmpeg_core::nonblank_literal!("Entry"),
+    ));
+    design.evaluations.push(Evaluation::new(
+        id("evaluation", key),
+        definition_id(key),
+        Evaluated::State(Position::Start(id("container", key))),
+        EvaluationStatus::Stale,
+    ));
+    let joint = format!("{key}-planar");
+    let mut records = scope_records(key, &joint, key, key);
+    for scope in [
+        &mut records.welds[0].scope,
+        &mut records.cable_routes[0].scope,
+        &mut records.motion_studies[0].scope,
+        &mut records.motion_traces[0].scope,
+        &mut records.contact_sets[0].scope,
+        &mut records.configuration_rules[0].scope,
+    ] {
+        *scope = definition_id(key);
+    }
+    design.welds.extend(records.welds);
+    design.cable_routes.extend(records.cable_routes);
+    design.motion_studies.extend(records.motion_studies);
+    design.motion_traces.extend(records.motion_traces);
+    design.contact_sets.extend(records.contact_sets);
+    design
+        .configuration_rules
+        .extend(records.configuration_rules);
 }
 
-/// The documents that the outputs of `ir` hold, root first, with the
-/// `export:record.unheld` losses.
 fn outputs(ir: &CadIr) -> (Vec<CadIr>, Vec<String>) {
     let names = two_names();
     let planned = PlannedDocuments::default();
@@ -281,8 +225,6 @@ fn outputs(ir: &CadIr) -> (Vec<CadIr>, Vec<String>) {
     (planned.0.into_inner().unwrap(), lost)
 }
 
-/// Each output holds the design records of its own scope, in every arena of
-/// the design, and no output drops or cuts one.
 #[test]
 fn a_design_record_is_held_by_the_output_of_its_scope() {
     let mut ir = two_file_document();
@@ -318,9 +260,6 @@ fn a_design_record_is_held_by_the_output_of_its_scope() {
     assert_eq!(lost, Vec::<String>::new());
 }
 
-/// A history that lists features under two `File` definitions is not split:
-/// the output of the scope's definition holds both features, and the output
-/// of the definition that a feature is listed under holds neither.
 #[test]
 fn a_history_that_spans_two_files_is_held_whole_by_the_output_of_its_scope() {
     let mut ir = two_file_document();
@@ -351,20 +290,15 @@ fn a_history_that_spans_two_files_is_held_whole_by_the_output_of_its_scope() {
     assert_eq!(lost, Vec::<String>::new());
 }
 
-/// A stale state of the scope `scope`, after the feature `feature`.
 pub(super) fn state_after(key: &str, scope: &str, after: &str) -> Evaluation {
-    Evaluation {
-        id: id("evaluation", key),
-        scope: definition_id(scope),
-        configuration: None,
-        of: Evaluated::State(Position::After(feature(after))),
-        status: EvaluationStatus::Stale,
-        content: None,
-        native_ref: None,
-    }
+    Evaluation::new(
+        id("evaluation", key),
+        definition_id(scope),
+        Evaluated::State(Position::After(feature(after))),
+        EvaluationStatus::Stale,
+    )
 }
 
-/// A sketch feature that no container holds and its sketch.
 fn add_unplaced_sketch(ir: &mut CadIr, key: &str) {
     ir.design
         .features
@@ -372,9 +306,6 @@ fn add_unplaced_sketch(ir: &mut CadIr, key: &str) {
     ir.design.sketches.push(sketch(key, key));
 }
 
-/// A feature that no container holds, with its sketch, is of no scope: the
-/// root output holds both, and another output only where a record it holds
-/// names them.
 #[test]
 fn a_design_record_of_no_scope_is_held_by_the_root_output_and_where_it_is_named() {
     let mut ir = two_file_document();
@@ -413,9 +344,6 @@ fn a_design_record_of_no_scope_is_held_by_the_root_output_and_where_it_is_named(
     assert_eq!(lost, Vec::<String>::new());
 }
 
-/// A record of the root's scope that cannot stand without a record of the
-/// part's scope is dropped, and a feature of no scope that names one is kept
-/// with its operation unresolved; the report charges both.
 #[test]
 fn a_design_record_that_needs_one_of_another_scope_is_charged() {
     let mut ir = two_file_document();

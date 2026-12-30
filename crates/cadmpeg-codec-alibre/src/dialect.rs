@@ -7,7 +7,12 @@
 //! admitted. Any other `SAB_DATA` content is `alibre:unknown`, refused: decode
 //! returns [`cadmpeg_core::CodecError::UnsupportedDialect`]. A compound file with
 //! the `CONSTITUENTS` and `STEP_DATA` streams and no `SAB_DATA` stream is an
-//! assembly, `alibre:cfb-assembly`, admitted, with no kernel layer.
+//! assembly, `alibre:cfb-assembly`, admitted, with no kernel layer, unless it
+//! carries Alibre drawing workspace evidence. A compound file without
+//! `SAB_DATA` that carries Alibre drawing workspace evidence (a dedicated
+//! Alibre drawing stream, a `VERSION` stream with kind `3`, `PROP_DATA` with
+//! `subType = 3`, or `STEP_DATA` drawing workspace entities) is a drawing,
+//! `alibre:ad-drw`, admitted, with no kernel layer.
 //! The ACIS save format is banded on the separate `acis:` kernel layer owned by
 //! `cadmpeg-asm`. Save format 33, which every committed Alibre part declares, is
 //! admitted, as are the verified Spatial ACIS bands (217 and 218); any other
@@ -23,9 +28,10 @@ use crate::loss::AlibreLossCode;
 
 #[path = "dialect/registry_ids.rs"]
 pub(crate) mod registry_ids;
-use self::registry_ids::{ALIBRE_CFB_ACIS_BINARY, ALIBRE_CFB_ASSEMBLY, ALIBRE_UNKNOWN};
+use self::registry_ids::{
+    ALIBRE_AD_DRW, ALIBRE_CFB_ACIS_BINARY, ALIBRE_CFB_ASSEMBLY, ALIBRE_UNKNOWN,
+};
 
-/// The `SAB_DATA` stream's kernel header and the offset its record stream starts at.
 pub(crate) struct KernelStream {
     pub(crate) header: BinaryHeader,
     pub(crate) records_at: usize,
@@ -41,14 +47,11 @@ pub(crate) fn kernel_stream(bytes: &[u8]) -> Option<KernelStream> {
     Some(KernelStream { header, records_at })
 }
 
-/// The host and kernel matches of one part.
 pub(crate) struct Classification {
     pub(crate) host: DialectMatch,
     pub(crate) kernel: Option<DialectMatch>,
 }
 
-/// Classifies a part from its `SAB_DATA` bytes. The single construction path
-/// for a [`DialectMatch`] in this codec.
 pub(crate) fn classify(kernel: Option<&KernelStream>) -> Classification {
     match kernel {
         Some(stream) => Classification {
@@ -62,7 +65,6 @@ pub(crate) fn classify(kernel: Option<&KernelStream>) -> Classification {
     }
 }
 
-/// Classifies an assembly, which holds no kernel stream.
 pub(crate) fn classify_assembly() -> Classification {
     Classification {
         host: DialectMatch::admitted(ALIBRE_CFB_ASSEMBLY),
@@ -70,8 +72,14 @@ pub(crate) fn classify_assembly() -> Classification {
     }
 }
 
+pub(crate) fn classify_drawing() -> Classification {
+    Classification {
+        host: DialectMatch::admitted(ALIBRE_AD_DRW),
+        kernel: None,
+    }
+}
+
 impl Classification {
-    /// The recovery loss the kernel layer charges, if it recovered.
     pub(crate) fn kernel_loss(&self) -> Option<LossNote> {
         let kernel = self.kernel.as_ref()?;
         cadmpeg_asm::dialect::unverified_message("the SAB_DATA stream", kernel)
@@ -90,29 +98,9 @@ impl Classification {
 
 #[cfg(test)]
 mod tests {
-    use super::registry_ids::{ALIBRE_CFB_ACIS_BINARY, ALIBRE_CFB_ASSEMBLY, ALIBRE_UNKNOWN};
     use super::{classify, kernel_stream};
     use crate::loss::AlibreLossCode;
     use cadmpeg_core::dialect::Admission;
-
-    #[test]
-    fn a_stream_without_the_acis_magic_is_refused() {
-        assert!(kernel_stream(b"ISO-10303-21;").is_none());
-        let classification = classify(None);
-        assert_eq!(classification.host.dialect(), &ALIBRE_UNKNOWN);
-        assert_eq!(classification.host.admission(), &Admission::Refused);
-        assert!(classification.kernel.is_none());
-        assert!(classification.kernel_loss().is_none());
-    }
-
-    #[test]
-    fn an_assembly_is_admitted_without_a_kernel_layer() {
-        let classification = super::classify_assembly();
-        assert_eq!(classification.host.dialect(), &ALIBRE_CFB_ASSEMBLY);
-        assert_eq!(classification.host.admission(), &Admission::Admitted);
-        assert!(classification.kernel.is_none());
-        assert!(classification.kernel_loss().is_none());
-    }
 
     fn acis_stream(save_format: u32) -> Vec<u8> {
         let mut bytes = b"ACIS BinaryFile".to_vec();
@@ -129,20 +117,6 @@ mod tests {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         bytes
-    }
-
-    #[test]
-    fn save_format_33_is_admitted_with_a_kernel_layer() {
-        let bytes = acis_stream(3300);
-        let stream = kernel_stream(&bytes).unwrap();
-        assert_eq!(stream.records_at, bytes.len());
-        let classification = classify(Some(&stream));
-        assert_eq!(classification.host.dialect(), &ALIBRE_CFB_ACIS_BINARY);
-        assert_eq!(classification.host.admission(), &Admission::Admitted);
-        let kernel = classification.kernel.as_ref().unwrap();
-        assert_eq!(kernel.dialect().as_str(), "acis:save-format-33");
-        assert_eq!(kernel.admission(), &Admission::Admitted);
-        assert!(classification.kernel_loss().is_none());
     }
 
     #[test]

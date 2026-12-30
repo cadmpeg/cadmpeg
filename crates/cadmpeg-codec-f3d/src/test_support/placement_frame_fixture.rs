@@ -7,29 +7,26 @@ use super::streams_fixture::{
     GeneratedDesignMetastreamVariant,
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-use super::{indexed_header, lp_ascii, lp_utf16, push_marked_reference, push_reference_u64};
+use super::{indexed_header, lp_utf16, push_marked_reference, push_reference_u64};
+use cadmpeg_test_support::bytes::push_lp;
 
 const TIMELINE: u32 = 35;
 const SCOPE: u32 = 2400;
 const CARRIER: u32 = 2401;
 const CONSTRUCTION: u32 = 2402;
 
-/// The feature that owns the carrier.
 #[derive(Clone, Copy)]
 pub(crate) enum Owner {
     JointOrigin,
     CoordinateSystem,
 }
 
-/// The fields of the carrier.
 #[derive(Clone, Copy)]
 pub(crate) struct Placement {
     pub(crate) owner: Owner,
-    /// The number of input references.
     pub(crate) inputs: u32,
     /// The byte at carrier offset 67.
     pub(crate) flip: u8,
-    /// The row-major matrix, with its translation in centimetres.
     pub(crate) matrix: [[f64; 4]; 4],
 }
 
@@ -41,7 +38,6 @@ impl Placement {
         }
     }
 
-    /// The scope type and its version.
     fn scope_type(self) -> (&'static str, u32) {
         match self.owner {
             Owner::JointOrigin => ("02E8AA49-08B8-439C-A8C7-221BE20143D8", 2),
@@ -49,7 +45,6 @@ impl Placement {
         }
     }
 
-    /// The number of scalar owners before the inputs.
     fn owners(self) -> u32 {
         match self.owner {
             Owner::JointOrigin => 4,
@@ -96,7 +91,6 @@ impl Placement {
     }
 }
 
-/// An archive whose one timeline item owns `placement`.
 pub(crate) fn f3d_with_placement(smbh: &[u8], placement: Placement) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_bulkstream();
     let mut types = generated_design_types(GeneratedDesignMetastreamVariant::Base);
@@ -124,7 +118,7 @@ pub(crate) fn f3d_with_placement(smbh: &[u8], placement: Placement) -> Vec<u8> {
     at(TIMELINE, &bulk);
     indexed_header(&mut bulk, tag(3), TIMELINE);
     bulk.extend_from_slice(&[0; 4]);
-    lp_ascii(&mut bulk, "Timeline");
+    push_lp(&mut bulk, "Timeline");
     bulk.extend_from_slice(&[0, 0]);
     push_reference_u64(&mut bulk, u64::from(SCOPE));
     bulk.extend_from_slice(&1_u32.to_le_bytes());

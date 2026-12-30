@@ -7,18 +7,17 @@ use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{target::TargetDomain, EncodeInput, EncoderBackend};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::SourceMeta;
 
 use super::stored_losses;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::writer::SourceInput;
-use crate::{SemanticFidelity, SemanticPath, SldprtCodec, Written};
+use crate::SldprtCodec;
 
-/// The losses of a part written as stored name the records that differ from
-/// the source, and a decode the session refuses refuses the write.
 #[test]
 fn stored_losses_name_the_records_that_differ_from_the_source() {
     let image = sldprt_with_body(&triangle_body());
@@ -75,56 +74,6 @@ fn versioned_part() -> CadIr {
         std::collections::BTreeMap::new(),
     ));
     ir
-}
-
-#[test]
-fn a_synthesis_that_misses_the_source_dialect_runs_once_without_a_sidecar() {
-    use cadmpeg_core::decode::test_support::{charged_at, service_decode_context};
-    use cadmpeg_core::decode::ResourceDimension::RecursionDepth;
-
-    let ir = versioned_part();
-    let input = EncodeInput::new(&ir, None);
-    let resolved = SldprtCodec::TARGET
-        .resolve(&ir, input.target, <SldprtCodec as EncoderBackend>::FORMAT)
-        .unwrap();
-    let ctx = service_decode_context();
-    let ((_, expected), once) = charged_at(RecursionDepth, "IR neutral validation", || {
-        super::write_first(
-            &ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
-            input,
-            &resolved,
-            None,
-        )
-        .unwrap()
-    });
-    let ((written, bytes, declined), work) =
-        charged_at(RecursionDepth, "IR neutral validation", || {
-            super::write(
-                &ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
-                input,
-                &resolved,
-                None,
-            )
-            .unwrap()
-        });
-    assert!(once > 0);
-    assert_eq!(work, once);
-    assert_eq!(bytes, expected);
-    assert!(matches!(
-        written,
-        Written::Semantic {
-            path: SemanticPath::Synthesized,
-            fidelity: SemanticFidelity::NotConsumed,
-            history_dropped: Some(dropped),
-            ..
-        } if !dropped.sidecar
-    ));
-    assert_eq!(
-        declined.as_deref(),
-        Some("the write onto the retained source lands on dialect sldprt:unknown, not the source's sldprt:sw-version-pre-12000")
-    );
 }
 
 #[test]

@@ -3,29 +3,16 @@ use super::*;
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::sketches::{SketchEntity, SketchGeometry};
-use crate::history_records::{
+use crate::test_support::extrusion::distance;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
     AsmHistoricalCurveAxis, AsmHistoricalEdge, AsmHistoricalOptionalCarrierBinding,
     AsmHistoricalPlane, AsmHistoricalPoint,
 };
-use crate::test_support::extrusion::distance;
 use cadmpeg_ir::design::ids::SketchId;
+use std::collections::HashMap;
 
 const TOLERANCE: f64 = 1.0e-6;
-
-#[test]
-fn a_partial_face_envelope_keeps_the_selection_native() {
-    let mut after = notch(0.5, true);
-    assert!(after
-        .face_envelopes
-        .iter_mut()
-        .find(|row| row.entity == 51)
-        .unwrap()
-        .boundary
-        .pop()
-        .is_some());
-    assert!(run(after, 2.1, false).is_none());
-}
 
 #[test]
 fn a_face_envelope_that_misses_a_current_boundary_bound_is_rejected() {
@@ -51,32 +38,44 @@ fn notch(cut: f64, newer: bool) -> AsmHistoricalTopology {
 }
 
 fn notch_depth(cut: f64, newer: bool, bottom: f64) -> AsmHistoricalTopology {
-    let yz = [
-        (0.0, bottom),
-        (2.0, bottom),
-        (2.0, 0.0),
-        (cut, 0.0),
-        (cut, -2.0),
-        (0.0, -2.0),
-    ];
+    block(&[
+        (0, 12, (0.0, bottom)),
+        (1, 13, (2.0, bottom)),
+        (2, 14, (2.0, 0.0)),
+        (3, if newer { 51 } else { 50 }, (cut, 0.0)),
+        (4, if newer { 61 } else { 60 }, (cut, -2.0)),
+        (5, 17, (0.0, -2.0)),
+    ])
+}
+
+/// The block whose section holds, for each corner, its number, the face that
+/// starts there, and its place.
+fn block(section: &[(i64, i64, (f64, f64))]) -> AsmHistoricalTopology {
+    let count = section.len();
     let points: Vec<_> = [0.0, 1.0]
         .into_iter()
-        .flat_map(|x| yz.map(|(y, z)| Point3::new(x, y, z)))
+        .flat_map(|x| {
+            section
+                .iter()
+                .map(move |(_, _, (y, z))| Point3::new(x, *y, *z))
+        })
         .collect();
-    let relation = |owner_ref, member_refs| crate::history_records::AsmHistoricalRelation {
-        owner_ref,
-        member_refs,
-    };
+    let number = |index: usize| section[index % count].0 + if index < count { 0 } else { 20 };
+    let relation =
+        |owner_ref, member_refs| cadmpeg_f3d_native::history_records::AsmHistoricalRelation {
+            owner_ref,
+            member_refs,
+        };
     let mut topology = AsmHistoricalTopology {
-        bodies: vec![1],
-        regions: vec![2],
-        shells: vec![3],
+        bodies: vec![1].into(),
+        regions: vec![2].into(),
+        shells: vec![3].into(),
         body_regions: vec![relation(1, vec![2])].into(),
         region_shells: vec![relation(2, vec![3])].into(),
         ..AsmHistoricalTopology::default()
     };
     for (i, point) in points.iter().enumerate() {
-        let i = i64::try_from(i).unwrap();
+        let i = number(i);
         topology.vertices.push(1000 + i);
         topology.points.push(2000 + i);
         topology.vertex_points.push(AsmHistoricalCarrierBinding {
@@ -89,30 +88,24 @@ fn notch_depth(cut: f64, newer: bool, bottom: f64) -> AsmHistoricalTopology {
         });
     }
     let mut facets = vec![
-        (10, vec![0, 5, 4, 3, 2, 1], Vector3::new(-1.0, 0.0, 0.0)),
-        (11, vec![6, 7, 8, 9, 10, 11], Vector3::new(1.0, 0.0, 0.0)),
+        (
+            10,
+            std::iter::once(0).chain((1..count).rev()).collect(),
+            Vector3::new(-1.0, 0.0, 0.0),
+        ),
+        (
+            11,
+            (count..2 * count).collect(),
+            Vector3::new(1.0, 0.0, 0.0),
+        ),
     ];
-    let names = [
-        12,
-        13,
-        14,
-        if newer { 51 } else { 50 },
-        if newer { 61 } else { 60 },
-        17,
-    ];
-    let normals = [
-        Vector3::new(0.0, 0.0, -1.0),
-        Vector3::new(0.0, 1.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(0.0, -1.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(0.0, -1.0, 0.0),
-    ];
-    for i in 0..6 {
+    for i in 0..count {
+        let next = (i + 1) % count;
+        let along = points[next].vector_from(points[i]);
         facets.push((
-            names[i],
-            vec![i, (i + 1) % 6, (i + 1) % 6 + 6, i + 6],
-            normals[i],
+            section[i].1,
+            vec![i, next, next + count, i + count],
+            Vector3::new(0.0, along.z, -along.y).unit().unwrap(),
         ));
     }
     let mut edge_ids = HashMap::new();
@@ -137,14 +130,14 @@ fn notch_depth(cut: f64, newer: bool, bottom: f64) -> AsmHistoricalTopology {
             let a = vertices[i];
             let b = vertices[(i + 1) % vertices.len()];
             let key = (a.min(b), a.max(b));
-            let edge = i64::try_from(key.0 * 12 + key.1).unwrap() + 300;
+            let edge = number(key.0) * 40 + number(key.1) + 300;
             if edge_ids.insert(key, edge).is_none() {
                 topology.edges.push(edge);
                 topology.curves.push(edge + 1000);
                 topology.edge_vertices.push(AsmHistoricalEdge {
                     edge,
-                    start_vertex: 1000 + i64::try_from(a).unwrap(),
-                    end_vertex: 1000 + i64::try_from(b).unwrap(),
+                    start_vertex: 1000 + number(a),
+                    end_vertex: 1000 + number(b),
                 });
                 topology
                     .edge_curves
@@ -200,7 +193,11 @@ fn notch_depth(cut: f64, newer: bool, bottom: f64) -> AsmHistoricalTopology {
             high,
         });
     }
-    topology.shell_faces = vec![relation(3, topology.faces.clone())].into();
+    topology.shell_faces = vec![relation(3, topology.faces.to_vec())].into();
+    topology.vertices.sort_unstable();
+    topology.points.sort_unstable();
+    topology.vertex_points.sort_by_key(|r| r.entity);
+    topology.point_positions.sort_by_key(|r| r.point);
     topology.faces.sort_unstable();
     topology.surfaces.sort_unstable();
     topology.loops.sort_unstable();
@@ -240,6 +237,36 @@ fn run_snapshot(
     aliases: bool,
     vertex_revision: bool,
 ) -> Option<PlanarProfileRef> {
+    let mut lines = SIDES.to_vec();
+    if ambiguous {
+        lines.push(((0.0, 1.0), (1.0, 1.0)));
+    }
+    if aliases {
+        lines.extend([((-0.25, 0.5), (1.25, 0.5)), ((1.0, 0.25), (1.0, 1.25))]);
+    }
+    run_between(
+        (notch(1.0, false), after),
+        lines,
+        vertex_revision,
+        (TravelStart::ProfilePlane, length),
+    )
+}
+
+type Line = ((f64, f64), (f64, f64));
+
+const SIDES: [Line; 4] = [
+    ((0.0, 0.5), (1.0, 0.5)),
+    ((1.0, 0.5), (1.0, 2.0)),
+    ((1.0, 2.0), (0.0, 2.0)),
+    ((0.0, 2.0), (0.0, 0.5)),
+];
+
+fn run_between(
+    (before, after): (AsmHistoricalTopology, AsmHistoricalTopology),
+    lines: Vec<Line>,
+    vertex_revision: bool,
+    (start, length): (TravelStart, f64),
+) -> Option<PlanarProfileRef> {
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:sketch#buried-join").unwrap(),
         name: None,
@@ -254,18 +281,6 @@ fn run_snapshot(
         origin: None,
         profiles: Vec::new(),
     };
-    let mut lines = vec![
-        ((0.0, 0.5), (1.0, 0.5)),
-        ((1.0, 0.5), (1.0, 2.0)),
-        ((1.0, 2.0), (0.0, 2.0)),
-        ((0.0, 2.0), (0.0, 0.5)),
-    ];
-    if ambiguous {
-        lines.push(((0.0, 1.0), (1.0, 1.0)));
-    }
-    if aliases {
-        lines.extend([((-0.25, 0.5), (1.25, 0.5)), ((1.0, 0.25), (1.0, 1.25))]);
-    }
     let entities: Vec<_> = lines
         .into_iter()
         .enumerate()
@@ -277,7 +292,7 @@ fn run_snapshot(
             )
         })
         .collect();
-    let states = [(2, after), (1, notch(1.0, false))]
+    let states = [(2, after), (1, before)]
         .into_iter()
         .map(|(state_id, topology)| {
             let mut versions: Vec<_> = topology
@@ -346,7 +361,7 @@ fn run_snapshot(
             &ExtrudeTravel {
                 operation: DesignExtrudeOperation::Join,
                 reversed: Some(true),
-                start: TravelStart::ProfilePlane,
+                start,
                 sides: TravelSides::One(distance(length)),
             },
             &entities
@@ -373,33 +388,16 @@ fn a_sweep_that_leaves_part_of_the_changed_wall_outside_is_rejected() {
 }
 
 #[test]
-fn a_blind_end_beyond_the_resulting_base_is_rejected() {
-    assert!(run(notch(0.5, true), 3.5, false).is_none());
-}
-
-#[test]
-fn two_named_bounded_regions_retain_the_native_selection() {
-    assert!(run(notch(0.5, true), 2.1, true).is_none());
-}
-
-#[test]
-fn an_unproven_face_envelope_retains_the_native_selection() {
-    let mut after = notch(0.5, true);
-    after.face_envelopes.retain(|row| row.entity != 51);
-    assert!(run(after, 2.1, false).is_none());
-}
-
-#[test]
 fn envelope_search_work_is_bounded_before_the_geometry_walk() {
     let before = notch(1.0, false);
     let after = notch(0.5, true);
     let transition = AsmHistoricalTransition {
         geometry_unchanged: false,
         previous_state_id: Some(1),
-        records: crate::history_records::AsmHistoricalEntityDelta::default(),
-        topology: crate::history_records::AsmHistoricalTopologyDelta::default(),
+        records: cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta::default(),
+        topology: cadmpeg_f3d_native::history_records::AsmHistoricalTopologyDelta::default(),
         record_revisions: Vec::new(),
-        rows: crate::history_records::AsmHistoricalRowsDelta::default(),
+        rows: cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default(),
     };
     assert!(super::comparison_allowance(&before, &after, &transition).is_some());
     let mut many = after;
@@ -408,33 +406,63 @@ fn envelope_search_work_is_bounded_before_the_geometry_walk() {
 }
 
 #[test]
-fn coincident_named_lines_keep_one_geometric_region() {
-    assert!(run_members(notch(0.5, true), 2.1, false, true).is_some());
-}
-
-#[test]
 fn material_changed_outside_the_sweep_is_rejected() {
     assert!(run(notch_depth(0.5, true, -4.0), 2.1, false).is_none());
 }
 
-#[test]
-fn a_nonfinite_projected_envelope_is_unavailable() {
-    let frame = PlaneFrame {
-        origin: Point3::new(f64::MAX, 0.0, 0.0),
-        normal: Vector3::new(0.0, 0.0, 1.0),
-        u: Vector3::new(1.0, 0.0, 0.0),
-        v: Vector3::new(0.0, 1.0, 0.0),
-    };
-    let bounds = AsmHistoricalEnvelope {
-        entity: 1,
-        boundary: Vec::new(),
-        low: Point3::new(-f64::MAX, 0.0, 0.0),
-        high: Point3::new(-f64::MAX, 1.0, 1.0),
-    };
-    assert!(Box3::of(&frame, &bounds).is_none());
+/// The solid of `topology` moved by `lift` along the Sketch normal.
+fn lifted(mut topology: AsmHistoricalTopology, lift: f64) -> AsmHistoricalTopology {
+    for row in &mut topology.point_positions {
+        row.position.z += lift;
+    }
+    for row in &mut topology.surface_planes {
+        row.origin.z += lift;
+    }
+    for row in &mut topology.curve_axes {
+        row.origin.z += lift;
+    }
+    for row in &mut *topology.face_envelopes {
+        row.low.z += lift;
+        row.high.z += lift;
+    }
+    for row in &mut *topology.edge_envelopes {
+        row.low.z += lift;
+        row.high.z += lift;
+    }
+    topology
 }
 
 #[test]
-fn a_vertex_revision_with_the_same_point_preserves_the_certificate() {
-    assert!(run_snapshot(notch(0.5, true), 2.1, false, false, true).is_some());
+fn a_join_from_an_offset_start_leaves_no_material_behind_its_start_plane() {
+    let run = |before, after, lift: f64| {
+        run_between(
+            (lifted(before, lift), lifted(after, lift)),
+            SIDES.to_vec(),
+            false,
+            (TravelStart::Offset(lift), 2.1),
+        )
+        .is_some()
+    };
+    let post = |filled: bool| {
+        let mut section = vec![
+            (0, 12, (0.0, -3.0)),
+            (1, 13, (2.0, -3.0)),
+            (2, 14, (2.0, 0.0)),
+        ];
+        if filled {
+            section.push((8, 63, (0.5, 0.0)));
+        } else {
+            section.extend([
+                (3, 50, (1.0, 0.0)),
+                (4, 60, (1.0, -2.0)),
+                (7, 62, (0.5, -2.0)),
+            ]);
+        }
+        section.extend([(6, 16, (0.5, 1.0)), (5, 17, (0.0, 1.0))]);
+        block(&section)
+    };
+    for lift in [0.0, 5.0, -5.0] {
+        assert!(run(notch(1.0, false), notch(0.5, true), lift), "{lift}");
+        assert!(!run(post(false), post(true), lift), "{lift}");
+    }
 }

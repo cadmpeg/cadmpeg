@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::json;
-use cadmpeg_ir::geometry::parallel;
-use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
 use super::history::{History, OffsetPlane, Staged};
+use super::intersection::ROUNDOFF;
 use super::operation::Operation;
 use super::refusal::{Cause, Reading, Refusal};
 use super::{features, sketch, topology, Mapping};
-
-const MATRIX_ROTATION_TOLERANCE: f64 = 64.0 * f64::EPSILON;
 
 pub(super) fn map(
     feature: &Value,
@@ -25,15 +22,14 @@ pub(super) fn map(
         return Err(Refusal::form(reason));
     }
     if features::value(feature, "cplaneType") == Some("CURVE_POINT") {
-        staged.plane = helix_plane(feature, inputs, history).ok().flatten();
+        staged.plane = helix_plane(feature, ordinal, inputs, history)
+            .ok()
+            .flatten();
         return Ok(Operation::StoredGeometry);
     }
     if features::value(feature, "cplaneType") != Some("OFFSET") {
         return Ok(Operation::StoredGeometry);
     }
-    let source = json!({"parameters":[{
-        "parameterId":"sketchPlane", "queries":features::queries(feature,"entities")?
-    }]});
     let distance = features::quantity(features::parameter(feature, "offset")?, false, history)?;
     let distance = if features::enabled(feature, "oppositeDirection")? {
         -distance
@@ -42,8 +38,8 @@ pub(super) fn map(
     };
     let native = super::text(feature, "featureId")?;
     let face_supported = std::cell::Cell::new(false);
-    let frame = sketch::frame(
-        &source,
+    let support = sketch::plane_frame(
+        features::queries(feature, "entities")?,
         &|face| {
             let support = inputs.load(ordinal, feature)?.face_frame(face)?;
             let stored = inputs
@@ -52,10 +48,10 @@ pub(super) fn map(
             face_supported.set(true);
             face_support(&support, &stored, distance)
         },
-        &|native| Ok(history.plane(native)?.json()),
+        &|native| Ok(history.plane(native)?),
     )?;
     let plane = OffsetPlane {
-        support: sketch::SketchFrame::from_json(&frame)?,
+        support,
         distance: Length::new(distance).ok_or("the plane offset is not finite")?,
         axis_assumed: face_supported.get(),
     };
@@ -63,91 +59,102 @@ pub(super) fn map(
     Ok(Operation::OffsetPlane)
 }
 
-/// The plane perpendicular to the curve of an earlier helix at its end vertex, which a sketch
-/// on the plane stores. The stored sketch frame must contain the computed end point and
-/// stand normal to the computed tangent, so the helix frame is proven before the plane is
-/// stated.
+/// The end of a helix that a `CURVE_POINT` plane selects: the end vertex and the
+/// curve, each in its own query.
+pub(super) struct HelixEnd<'a> {
+    pub(super) native: String,
+    pub(super) vertex: String,
+    pub(super) edge: String,
+    pub(super) ordinal: usize,
+    pub(super) record: &'a Value,
+}
+
+/// The helix end that `feature` selects, or `None` where it selects something else.
+pub(super) fn helix_end<'a>(
+    feature: &Value,
+    ordinal: usize,
+    inputs: &'a topology::Inputs<'_>,
+) -> Reading<Option<HelixEnd<'a>>> {
+    let (mut native, mut vertex, mut edge) = (None::<String>, None, None);
+    for query in features::queries(feature, "entities")? {
+        let leaves = super::query::resolved_leaves(query)?;
+        let [leaf] = leaves.as_slice() else {
+            return Ok(None);
+        };
+        let Some([operation]) = leaf
+            .get("operationId")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+        else {
+            return Ok(None);
+        };
+        let Some(helix) = operation
+            .as_str()
+            .and_then(|id| id.strip_suffix(".opHelix"))
+        else {
+            return Ok(None);
+        };
+        if native.get_or_insert_with(|| helix.to_owned()) != helix {
+            return Ok(None);
+        }
+        let [id] = super::rows(query, "deterministicIds")? else {
+            return Err("a helix selection needs one deterministic id".into());
+        };
+        let id = id.as_str().ok_or("a helix selection id is not a string")?;
+        let slot = match leaf.get("entityType").and_then(Value::as_str) {
+            Some("VERTEX") if leaf.get("dummyParameter").and_then(Value::as_f64) == Some(1.0) => {
+                &mut vertex
+            }
+            Some("EDGE") => &mut edge,
+            _ => return Ok(None),
+        };
+        if slot.replace(id.to_owned()).is_some() {
+            return Ok(None);
+        }
+    }
+    let (Some(native), Some(vertex), Some(edge)) = (native, vertex, edge) else {
+        return Ok(None);
+    };
+    let (helix, record) = inputs
+        .feature_record(&native)
+        .filter(|(at, record)| {
+            *at < ordinal
+                && record.get("featureType").and_then(Value::as_str) == Some("helix")
+                && super::suppression(record) == Ok(false)
+        })
+        .ok_or("the selected helix is not an earlier active feature")?;
+    Ok(Some(HelixEnd {
+        native,
+        vertex,
+        edge,
+        ordinal: helix,
+        record,
+    }))
+}
+
 fn helix_plane(
     feature: &Value,
+    ordinal: usize,
     inputs: &topology::Inputs<'_>,
     history: &History,
 ) -> Reading<Option<OffsetPlane>> {
-    let mut native: Option<String> = None;
-    for query in features::queries(feature, "entities")? {
-        for leaf in super::query::resolved_leaves(query)? {
-            if leaf.get("entityType").and_then(Value::as_str) == Some("VERTEX")
-                && leaf.get("dummyParameter").and_then(Value::as_f64) != Some(1.0)
-            {
-                return Ok(None);
-            }
-            let operations = leaf.get("operationId").and_then(Value::as_array);
-            let Some([operation]) = operations.map(Vec::as_slice) else {
-                return Ok(None);
-            };
-            let Some(helix) = operation
-                .as_str()
-                .and_then(|id| id.strip_suffix(".opHelix"))
-            else {
-                return Ok(None);
-            };
-            if native.get_or_insert_with(|| helix.to_owned()) != helix {
-                return Ok(None);
-            }
-        }
-    }
-    let Some((ordinal, helix)) = native.and_then(|native| inputs.feature_record(&native)) else {
+    let Some(HelixEnd {
+        ordinal, record, ..
+    }) = helix_end(feature, ordinal, inputs)?
+    else {
         return Ok(None);
     };
-    let own = super::text(feature, "featureId")?;
-    if super::suppression(helix)? || features::value(helix, "axisType").is_some() {
-        return Ok(None);
-    }
-    for key in [
-        "endRadToggle",
-        "roundUpPitch",
-        "roundUpTurns",
-        "oppositeOrigin",
-    ] {
-        if features::enabled(helix, key)? {
-            return Ok(None);
-        }
-    }
-    let right = match features::value(helix, "handedness") {
-        Some("CW") => true,
-        Some("CCW") => false,
-        _ => return Ok(None),
-    };
-    if features::value(helix, "helixType") != Some("TURNS") {
-        return Ok(None);
-    }
-    if let Ok(angle) = features::parameter(helix, "startAngle") {
-        if features::quantity(angle, true, history)? != 0.0 {
-            return Ok(None);
-        }
-    }
-    let turns = features::parameter(helix, "revolutions")?;
-    let turns = turns
-        .get("expression")
-        .and_then(Value::as_str)
-        .and_then(|text| {
-            super::expression::evaluate(text, super::expression::Dimension::Scalar, history).ok()
-        })
-        .map(|evaluated| evaluated.value)
-        .or_else(|| super::expression::stored(turns, super::expression::Dimension::Scalar))
-        .ok_or("the helix revolutions have no value")?;
-    let face = super::helix::on_face(
-        helix,
-        ordinal,
-        inputs,
-        features::enabled(helix, "oppositeDirection")?,
-    )?;
-    let (end, tangent) = face.end(turns, right)?;
-    let Some(stored) = inputs.plane_sketch_attachment(own)? else {
+    let helix = super::helix::read(record, ordinal, inputs, &|key| {
+        super::design::evaluated(record, key, history)
+            .ok_or_else(|| format!("the helix {key} has no value").into())
+    })?;
+    let (end, tangent) = helix.end()?;
+    let Some(stored) = inputs.plane_sketch_attachment(super::text(feature, "featureId")?)? else {
         return Ok(None);
     };
     let frame = sketch::SketchFrame::from_json(&sketch::stored_attachment(&stored)?)?;
-    let square_at_end = point_normal(frame.origin, frame.normal)
-        .zip(point_normal(end, tangent))
+    let square_at_end = sketch::point_normal(frame.origin, frame.normal)
+        .zip(sketch::point_normal(end, tangent))
         .and_then(|(plane, end)| parallel::planes(plane, end, HELIX_TANGENT_SINE))
         .is_some_and(|(_, apart)| apart.abs() <= HELIX_PLANE_TOLERANCE_MM);
     if !square_at_end {
@@ -160,46 +167,20 @@ fn helix_plane(
     }))
 }
 
-/// The stored curve of a helix is a fitted spline, so its end tangent differs from the
-/// analytic tangent by the fitting error. This is the sine of the angle whose cosine is
-/// `1 - 1e-6`.
 const HELIX_TANGENT_SINE: f64 = 1.414_213_208_819_660_2e-3;
 const HELIX_PLANE_TOLERANCE_MM: f64 = 1e-3;
-/// The sine of the angle whose cosine is `1 - 1e-9`.
-const SUPPORT_NORMAL_SINE: f64 = 4.472_135_953_881_546e-5;
-const SUPPORT_OFFSET_TOLERANCE_MM: f64 = 1e-6;
 
-/// The plane through `origin` square to `normal`, or `None` where the normal has no length.
-fn point_normal(origin: [f64; 3], normal: [f64; 3]) -> Option<(Point3, UnitVector3)> {
-    Some((origin.into(), UnitVector3::normalized(normal.into())?))
-}
-
-/// The support frame of an offset plane on a planar face. The stored normal of a sketch on
-/// the offset plane is the support normal when the plane lies at the signed offset along it
-/// from the face. The sketch's stored x axis can be rotated in the plane, so it is only the
-/// assumed in-plane axis of the support.
-fn face_support(support: &Value, stored: &Value, distance: f64) -> Reading<Value> {
-    let frame = sketch::stored_attachment(stored)?;
-    let read = |row: &Value, key: &str| {
-        topology::vector(row.get(key).ok_or("an attachment datum is missing")?, 1.0)
-    };
-    let (origin, normal) = (read(&frame, "origin")?, read(&frame, "normal")?);
-    let (face_origin, face_normal) = (read(support, "origin")?, read(support, "normal")?);
-    let on_face = point_normal(origin, normal)
-        .zip(point_normal(face_origin, face_normal))
-        .and_then(|(plane, face)| parallel::planes(plane, face, SUPPORT_NORMAL_SINE))
-        .is_some_and(|(_, face_at)| (face_at + distance).abs() <= SUPPORT_OFFSET_TOLERANCE_MM);
-    if !on_face {
+fn face_support(support: &Value, stored: &Value, distance: f64) -> Reading<sketch::SketchFrame> {
+    let stored = sketch::stored_attachment(stored)?;
+    if !sketch::on_support(&stored, support, distance)? {
         return Err(Refusal::form(FACE_ORIENTATION_UNPROVEN));
     }
-    Ok(json!({
-        "origin": topology::point(face_origin),
-        "normal": topology::point(normal),
-        "u_axis": frame.get("u_axis").ok_or("the stored sketch x axis is missing")?,
-    }))
+    Ok(sketch::SketchFrame {
+        origin: topology::vector(&support["origin"], 1.0)?,
+        ..sketch::SketchFrame::from_json(&stored)?
+    })
 }
 
-/// The assumption a face-supported offset plane states about its in-plane axis.
 pub(super) const HELIX_END_AXIS_ASSUMED: &str = "the in-plane axis of a plane at a helix end is taken from the stored x axis of a sketch on the plane (ONSHAPE-009)";
 
 pub(super) const FACE_AXIS_ASSUMED: &str = "the in-plane axis of an offset plane on a planar face is taken from the stored x axis of a sketch on the plane (ONSHAPE-009)";
@@ -242,10 +223,7 @@ pub(super) fn loss_code(feature: &Value, cause: &Cause) -> crate::loss::OnshapeL
 }
 
 pub(super) fn built_in(feature: &Value) -> bool {
-    let Ok(queries) = features::queries(feature, "entities") else {
-        return false;
-    };
-    sketch::built_in_frame(&json!({"parameters":[{"parameterId":"sketchPlane","queries":queries}]}))
+    features::queries(feature, "entities").is_ok_and(sketch::names_default_plane)
 }
 
 pub(super) fn sketch_plane(row: &Value) -> Mapping<Value> {
@@ -269,11 +247,8 @@ pub(super) fn sketch_plane(row: &Value) -> Mapping<Value> {
     let last = [scalar(zx)?, scalar(zy)?, scalar(zz)?, scalar(one)?];
     Transform::from_matrix([first, second, third, last])
         .ok_or("the sketch attachment matrix has an invalid homogeneous row")?
-        .nearest_rigid(MATRIX_ROTATION_TOLERANCE)
+        .nearest_rigid(ROUNDOFF)
         .ok_or("the sketch attachment matrix needs an orthonormal rotation")?;
     Ok(json!({"origin":topology::point(origin),
         "normal":topology::point(normal),"x":topology::point(x)}))
 }
-
-#[cfg(test)]
-mod tests;

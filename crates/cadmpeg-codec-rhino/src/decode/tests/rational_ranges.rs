@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Ranges that a file states in the angle of an arc, on the spline of the arc.
+
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_8};
+
+use super::{
+    source_shaped_plane_brep, stage_brep, test_association, with_expand, with_expand_bytes,
+    ArchiveVersion, BrepTransferInput, DecodeContext, ModelCheckpoint, ObjectDisplay, RhinoCodec,
+};
+use cadmpeg_ir::codec::Codec as _;
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{Edge, EdgeCarrier};
+use cadmpeg_ir::transform::Transform;
+
+#[test]
+fn a_trim_on_a_part_of_an_arc_ends_at_the_angle_of_its_proxy() {
+    let (mut data, mut raw) = source_shaped_plane_brep();
+    let mut arc =
+        crate::test_support::test_archive::arc_payload([0.0, FRAC_PI_2], [0.0, FRAC_PI_2]);
+    let dimension = arc.len() - 4;
+    arc[dimension..].copy_from_slice(&2_i32.to_le_bytes());
+    let start = data.len();
+    data.extend(arc);
+    let class = crate::wire::Uuid::from_wire(crate::test_support::test_archive::ARC_CLASS);
+    raw.c2[0] = Some(super::child(class, start..data.len()));
+    raw.trims[0].proxy_domain = super::finite_interval([0.0, FRAC_PI_8]);
+    raw.trims[0].domain = super::finite_interval([0.0, FRAC_PI_8]);
+    let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("a Brep with an arc trim");
+    let staged = with_expand_bytes(&data, |expand| {
+        stage_brep(BrepTransferInput {
+            expand,
+            data: &data,
+            archive: ArchiveVersion::V5,
+            writer_version: Some(200_206_180),
+            brep: &brep,
+            key: "arc",
+            association: &test_association(),
+            display: &ObjectDisplay::default(),
+            scale: crate::settings::MillimeterScale::IDENTITY,
+            mesh_budget: &mut crate::mesh::MeshBudget::new(),
+        })
+    })
+    .expect("stage the Brep");
+    let geometry = staged.draft.geometry();
+    let ranges = [
+        geometry.pcurves[0]
+            .parameter_range()
+            .expect("pcurve range")
+            .get(),
+        geometry.coedges[0].pcurves[0]
+            .parameter_range
+            .expect("use range")
+            .endpoints(),
+    ];
+    for [_, end] in ranges {
+        let point = cadmpeg_ir::eval::decode::pcurve_uv(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &geometry.pcurves[0].geometry,
+            end,
+        )
+        .expect("the end of the trim")
+        .get();
+        assert!((point.v.atan2(point.u) - FRAC_PI_8).abs() < 1.0e-12);
+    }
+}
+
+#[test]
+fn a_part_of_a_circle_keeps_its_ends_when_the_circle_becomes_a_spline() {
+    let scan = super::scan_with_objects(&[]);
+    with_expand(&scan, |expand| {
+        let mut context =
+            DecodeContext::new(RhinoCodec.native_token(), &scan, expand).expect("transaction");
+        let before = ModelCheckpoint::capture(context.session.document());
+        let curve: cadmpeg_ir::ids::CurveId = "rhino:object:curve#circle".try_into().expect("id");
+        let geometry = &mut context.ir_mut().geometry;
+        geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                )
+                .expect("circle"),
+            )),
+        ));
+        geometry.edges.push(Edge::new(
+            "rhino:object:edge#part".try_into().expect("id"),
+            EdgeCarrier::Bounded(
+                curve,
+                ParameterInterval::new([0.0, 1.0]).expect("part of the circle"),
+            ),
+        ));
+        let stretch = Transform::affine([
+            [2.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .expect("stretch");
+        context
+            .transform_new_entities(&before, stretch)
+            .expect("the edge is placed");
+        let geometry = &context.session.document().geometry;
+        let [_, end] = geometry.edges[0].param_range().expect("edge range").get();
+        let end =
+            cadmpeg_ir::eval::decode::curve_point(expand.ctx(), &geometry.curves[0].geometry, end)
+                .expect("the end of the edge")
+                .get();
+        let placed = Point3::new(2.0 * 1.0_f64.cos(), 1.0_f64.sin(), 0.0);
+        assert!(end.distance(placed) < 1.0e-12, "{end:?}");
+    });
+}

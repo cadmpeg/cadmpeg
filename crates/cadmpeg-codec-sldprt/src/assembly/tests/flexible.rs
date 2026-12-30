@@ -7,6 +7,94 @@ use super::{
 use crate::assembly::{placement, project_with_display};
 use crate::loss::SldprtLossCode;
 
+/// The losses for the shapes of flexible parts of a document with `text` as
+/// its component tree and `manager` as its configuration manager section: the
+/// occurrence each names, and its message.
+fn flexible_part_losses(text: String, manager: &[u8]) -> Vec<(Option<String>, String)> {
+    losses_with_managers(text, &[manager])
+}
+
+fn losses_with_managers(text: String, managers: &[&[u8]]) -> Vec<(Option<String>, String)> {
+    let managers = managers
+        .iter()
+        .map(|manager| named_block("Contents/CMgr", manager.to_vec()));
+    let tree = named_block(crate::assembly::TREE_SECTION, text.into_bytes());
+    let scan = synthetic_scan(std::iter::once(tree).chain(managers).collect(), Vec::new());
+    crate::assembly::read(&ctx(), &scan)
+        .expect("read")
+        .expect("an assembly document")
+        .losses()
+        .iter()
+        .filter(|loss| loss.code == SldprtLossCode::AssemblyFlexiblePartShapeNotTransferred.kind())
+        .map(|loss| {
+            let tag = loss.provenance.as_ref().and_then(|at| at.tag.clone());
+            (tag, loss.message.clone())
+        })
+        .collect()
+}
+
+/// Two instances of part model 8, which holds configuration 0, and one of
+/// sub-assembly model 5. The second part instance names the configuration
+/// `second`, and `more` holds its other attributes.
+pub(super) fn two_instances_of_one_part(second: &str, more: &str) -> String {
+    let references = format!(
+        r#"<swReference id="4" swName="Pin" swReferenceNumber="1" swModelRef="8" swConfigurationId="0" swTransform="{IDENTITY}"/>
+<swReference id="7" swName="Pin" swReferenceNumber="2" swModelRef="8" swConfigurationId="{second}"{more} swTransform="{IDENTITY}"/>
+<swReference id="10" swName="Sub" swReferenceNumber="1" swModelRef="5" swConfigurationId="3" swTransform="{IDENTITY}"/>"#
+    );
+    let sub_assembly = format!(
+        r#"<swModel id="5" swFileRef="6" swConfigurationId="0"><swReference id="14" swName="Pin" swReferenceNumber="1" swModelRef="8" swTransform="{IDENTITY}"/></swModel>"#
+    );
+    tree_with(&references, &sub_assembly).replace(
+        r#"<swModel id="8" swFileRef="9"/>"#,
+        r#"<swModel id="8" swFileRef="9" swConfigurationId="0"/>"#,
+    )
+}
+
+#[test]
+fn a_flexible_part_is_named_with_its_occurrence() {
+    let references = b"\0\0moFlexiblePartExtRefData_c\0";
+    let named = flexible_part_losses(two_instances_of_one_part("1", ""), references);
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].0.as_deref(), Some("sldprt:assembly:occurrence#7"));
+    assert!(named[0].1.contains("`Pin-2`"), "{named:?}");
+
+    // The document of a sub-assembly can hold the references instead.
+    let nested = flexible_part_losses(two_instances_of_one_part("1", ""), b"moMate");
+    assert_eq!(nested, named);
+    assert!(flexible_part_losses(two_instances_of_one_part("0", ""), b"moMate").is_empty());
+}
+
+#[test]
+fn a_flexible_part_without_an_instance_that_names_it_is_reported_without_a_name() {
+    let references = b"moFlexiblePartExtRefData_c";
+    let unnamed = flexible_part_losses(two_instances_of_one_part("0", ""), references);
+    assert_eq!(unnamed.len(), 1, "{unnamed:?}");
+    assert_eq!(unnamed[0].0, None);
+
+    // Two sections that differ: each of them can hold the references.
+    for managers in [[&b"moMate"[..], references], [references, b"moMate"]] {
+        let tree = two_instances_of_one_part("0", "");
+        assert_eq!(losses_with_managers(tree, &managers), unnamed);
+    }
+}
+
+#[test]
+fn a_flexible_part_that_the_active_configuration_does_not_show_is_no_loss() {
+    let references = b"moFlexiblePartExtRefData_c";
+    let suppressed = two_instances_of_one_part("1", r#" swSuppressed="YES""#);
+    assert!(flexible_part_losses(suppressed, references).is_empty());
+
+    // The root model of another configuration.
+    let rigid = two_instances_of_one_part("0", "");
+    let other = format!(
+        r#"<swModel id="21" swFileRef="1" swConfigurationId="1"><swReference id="22" swName="Pin" swReferenceNumber="2" swModelRef="8" swConfigurationId="1" swTransform="{IDENTITY}"/></swModel></swModelList>"#
+    );
+    let both = rigid.replace("</swModelList>", &other);
+    assert_ne!(both, rigid);
+    assert!(flexible_part_losses(both, references).is_empty());
+}
+
 #[test]
 fn each_flexible_occurrence_is_reported_with_its_sub_assembly_placements_kept() {
     let sub_assembly = format!(
@@ -52,7 +140,6 @@ fn each_flexible_occurrence_is_reported_with_its_sub_assembly_placements_kept() 
     assert!(!codes(&projection).contains(&flexible));
 }
 
-/// Assert that the occurrence `id` has the placement `rows`, in millimetres.
 fn assert_placed(projection: &crate::assembly::AssemblyProjection, id: &str, rows: [[f64; 4]; 3]) {
     let actual = occurrence(projection, id)
         .transform
@@ -72,8 +159,6 @@ fn sub_instance(id: &str, name: &str, model: &str, flexible: &str, transform: &s
     )
 }
 
-/// Sub-assembly model 5 places `Pin-14` 3 mm along x and `Pin-15` at the
-/// origin.
 fn two_pins() -> String {
     format!(
         r#"<swModel id="5" swFileRef="6">{}{}</swModel>"#,
@@ -82,8 +167,6 @@ fn two_pins() -> String {
     )
 }
 
-/// A flexible instance `Sub-4`, turned about z, and a rigid instance `Sub-7`
-/// of model 5.
 fn one_flexible_tree() -> String {
     let references = [
         sub_instance("4", "Sub", "5", "YES", ROTATED),
@@ -93,8 +176,6 @@ fn one_flexible_tree() -> String {
     tree_with(&references, &two_pins())
 }
 
-/// `Sub-4` moved `Pin-14` to 5 mm along x, and turned `Pin-15` about x and
-/// moved it 7 mm along z. The records hold placements from the root.
 fn moved_records() -> [Vec<u8>; 3] {
     [
         display_record("Sub-4@Top", Some(TURN_Z), [0.0, 0.02, 0.0]),
@@ -248,8 +329,6 @@ fn a_flexible_instance_that_the_display_data_places_elsewhere_is_not_solved() {
     }
 }
 
-/// Model 20 places `Sub-21`, a flexible instance of model 5, and the root
-/// places it as `Hub-30` (rigid) and `Hub-31` (flexible).
 #[test]
 fn flexible_instances_in_sub_assemblies_are_solved_for_each_path() {
     let models = format!(

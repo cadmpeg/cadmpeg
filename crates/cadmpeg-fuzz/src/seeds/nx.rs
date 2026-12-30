@@ -38,9 +38,6 @@ pub fn record(tag: u8, len: usize) -> Result<Vec<u8>, CodecError> {
     Ok(r)
 }
 
-/// A partition stream with one POINT, one PLANE, one CYLINDER and one LINE
-/// record at their fixed lengths. Each record carries a node id at +2; the
-/// surfaces and the line carry the `+` sense byte at +18.
 fn partition_stream() -> Result<Vec<u8>, CodecError> {
     let mut s = Vec::new();
     s.extend_from_slice(b"PS\x00\x00\x00?: TRANSMIT FILE (partition) created by modeller version 3400176\x00\x00\x00\x0fSCH_TEST_1_9999\x00");
@@ -81,12 +78,8 @@ pub fn just_magic() -> Vec<u8> {
     MAGIC.to_vec()
 }
 
-/// An `EXTREFSTREAM` payload: a record index over one empty record (7) and one
-/// four-slot handle-set record (6), each handle-set slot naming one string of
-/// the end-anchored four-string table that closes the payload.
 fn external_reference_stream() -> Result<Vec<u8>, CodecError> {
     let mut p = b"EXTREFSTREAM".to_vec();
-    // Header through byte 24, which is zero.
     p.extend_from_slice(&[0; 13]);
     // Record index in ascending offset order: record 7 at 45, record 6 at 51,
     // then the zero terminator.
@@ -102,7 +95,7 @@ fn external_reference_stream() -> Result<Vec<u8>, CodecError> {
     p.extend_from_slice(&[1, 0, 0, 0]);
     p.extend_from_slice(&2_u16.to_be_bytes());
     p.push(1);
-    for slot in [0_u32, 1, 2, 3] {
+    for slot in [4_u32, 1, 2, 3] {
         p.extend_from_slice(&slot.to_le_bytes());
     }
     p.push(1);
@@ -114,8 +107,8 @@ fn external_reference_stream() -> Result<Vec<u8>, CodecError> {
     p.extend_from_slice(&[0xe0, 0, 0, 0, 0x05, 0xc0, 0, 0, 0x01]);
     // String table: marker, count, then length-prefixed strings to the end.
     p.push(1);
-    p.extend_from_slice(&4_u32.to_le_bytes());
-    for value in ["child.prt", "dirA", "dirB", "extra"] {
+    p.extend_from_slice(&5_u32.to_le_bytes());
+    for value in ["own.prt", "dirA", "dirB", "extra", "child.prt"] {
         let len = u16::try_from(value.len()).map_err(|_| {
             CodecError::InvalidInput("NX seed external reference string length overflows".into())
         })?;
@@ -154,22 +147,20 @@ pub fn single_part_prt_with_partition(stream: &[u8]) -> Result<Vec<u8>, CodecErr
 /// spanning `payload`.
 ///
 /// The HEADER region runs from the `HEADER` marker to the FOOTER region, whose
-/// offset is the 48-bit little-endian value at byte 17. The FOOTER region holds
-/// an empty counted directory followed by the four-byte fingerprint that ends
-/// the file.
+/// offset is the 64-bit little-endian value at byte 17. The FOOTER region holds
+/// an empty counted directory followed by the four-byte checksum that ends the
+/// file.
 fn prt_with_file_entry(name: &[u8], payload: &[u8]) -> Result<Vec<u8>, CodecError> {
+    const PART_OFFSET: usize = 9;
     const FOOTER_OFFSET: usize = 17;
-    const FOOTER_OFFSET_LEN: usize = 6;
+    const EMPTY_FOOTER_CHECKSUM: [u8; 4] = [0x2a, 0xc5, 0x58, 0x8c];
     let offset_overflow = || CodecError::InvalidInput("NX seed directory offset overflows".into());
 
     let mut f = Vec::new();
     f.extend_from_slice(MAGIC);
     f.push(0x06);
-    f.extend_from_slice(&[0x11, 0x22, 0x33]);
-    f.extend_from_slice(&[0, 0, 0, 0]);
-    f.push(0x00);
-    f.extend_from_slice(&[0; FOOTER_OFFSET_LEN]);
-    f.extend_from_slice(&[0, 0]);
+    f.extend_from_slice(&[0; 8]);
+    f.extend_from_slice(&[0; 8]);
 
     f.extend_from_slice(b"HEADER");
     f.extend_from_slice(&1_u32.to_le_bytes());
@@ -184,19 +175,15 @@ fn prt_with_file_entry(name: &[u8], payload: &[u8]) -> Result<Vec<u8>, CodecErro
     f.extend_from_slice(&payload_off.to_le_bytes());
     f.extend_from_slice(&payload_len.to_le_bytes());
     f.extend_from_slice(payload);
+    if name == b"/Root/UG_PART/UG_PART" {
+        f[PART_OFFSET..PART_OFFSET + 8].copy_from_slice(&payload_off.to_le_bytes());
+    }
 
     let footer_offset = cadmpeg_core::decode::u64_from_index(f.len());
-    let footer_offset = footer_offset.to_le_bytes();
-    let (footer_offset, high) = footer_offset.split_at(FOOTER_OFFSET_LEN);
-    if high.iter().any(|&byte| byte != 0) {
-        return Err(CodecError::InvalidInput(
-            "NX seed footer offset exceeds 48 bits".into(),
-        ));
-    }
-    f[FOOTER_OFFSET..FOOTER_OFFSET + FOOTER_OFFSET_LEN].copy_from_slice(footer_offset);
+    f[FOOTER_OFFSET..FOOTER_OFFSET + 8].copy_from_slice(&footer_offset.to_le_bytes());
     f.extend_from_slice(b"FOOTER");
     f.extend_from_slice(&0_u32.to_le_bytes());
-    f.extend_from_slice(&[0; 4]);
+    f.extend_from_slice(&EMPTY_FOOTER_CHECKSUM);
     Ok(f)
 }
 
@@ -220,20 +207,22 @@ mod tests {
         let name = b"/Root/UG_PART/UG_PART";
         assert_eq!(&file[25..31], b"HEADER");
         assert_eq!(&file[31..35], &1_u32.to_le_bytes());
-        let directory = 8 + 1 + 3 + 4 + 1 + 6 + 2 + 6 + 4 + 4 + name.len();
+        let directory = 8 + 1 + 8 + 8 + 6 + 4 + 4 + name.len();
         let offset =
             cadmpeg_core::decode::View::u64_le_at(&file, directory).expect("partition offset");
         let size =
             cadmpeg_core::decode::View::u64_le_at(&file, directory + 8).expect("partition length");
         let offset = usize::try_from(offset).expect("host partition offset");
         let size = usize::try_from(size).expect("host partition length");
-        let mut footer_offset = [0; 8];
-        footer_offset[..6].copy_from_slice(&file[17..23]);
-        let footer_offset =
-            usize::try_from(u64::from_le_bytes(footer_offset)).expect("host footer offset");
+        let word = |at| {
+            let word = cadmpeg_core::decode::View::u64_le_at(&file, at).expect("header offset");
+            usize::try_from(word).expect("host header offset")
+        };
+        let footer_offset = word(17);
+        assert_eq!(word(9), offset);
         assert_eq!(offset, directory + 16);
         assert_eq!(footer_offset, offset + size);
-        assert_eq!(&file[footer_offset..], b"FOOTER\0\0\0\0\0\0\0\0");
+        assert_eq!(&file[footer_offset..], b"FOOTER\0\0\0\0\x2a\xc5\x58\x8c");
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(
             &file[offset..footer_offset],

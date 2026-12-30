@@ -5,8 +5,8 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
 use super::Coedge;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{CoedgeId, EdgeId};
-use crate::index::FastBuildHasher;
 
 /// Links the uses of each edge into one ring in the order of `coedges`, the
 /// last use to the first. The only use of an edge names itself.
@@ -35,14 +35,30 @@ pub fn link(coedges: &mut [Coedge]) {
     }
 }
 
-/// Closes the radial rings of `coedges` past the coedges of `removed`, each
-/// given with the next coedge of its ring.
+/// The ring of `count` uses from `first`, where `next` gives the use after
+/// another. `None` where `next` gives none for a use of the ring, or where the
+/// walk is back at `first` after fewer or more steps.
+pub fn ring<K: Copy + PartialEq>(
+    first: K,
+    count: usize,
+    next: impl Fn(K) -> Option<K>,
+) -> Option<Vec<K>> {
+    let mut ring = vec![first];
+    let mut current = next(first)?;
+    while current != first {
+        if ring.len() >= count {
+            return None;
+        }
+        ring.push(current);
+        current = next(current)?;
+    }
+    (ring.len() == count).then_some(ring)
+}
+
 pub(crate) fn close<'a>(
     coedges: &mut [Coedge],
     removed: impl IntoIterator<Item = (&'a str, &'a CoedgeId)>,
 ) {
-    // Each round doubles the distance that a jump covers. The rounds apply as
-    // many steps as there are removed coedges, so a malformed cycle ends too.
     let mut jumps: HashMap<&str, &CoedgeId, FastBuildHasher> = removed.into_iter().collect();
     let mut steps = jumps.len();
     if steps == 0 || coedges.is_empty() {
@@ -69,21 +85,19 @@ pub(crate) fn close<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::link;
+    use super::{link, ring};
     use crate::ids::{CoedgeId, EdgeId, LoopId};
     use crate::topology::{Coedge, Sense};
 
     fn coedge(index: usize, edge: usize) -> Coedge {
         let id = CoedgeId::mint(format!("test:model:coedge#{index}")).expect("identity grammar");
-        Coedge {
-            id: id.clone(),
-            owner_loop: LoopId::mint(format!("test:model:loop#{index}")).expect("identity grammar"),
-            edge: EdgeId::mint(format!("test:model:edge#{edge}")).expect("identity grammar"),
-            radial_next: id,
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        }
+        Coedge::new(
+            id.clone(),
+            LoopId::mint(format!("test:model:loop#{index}")).expect("identity grammar"),
+            EdgeId::mint(format!("test:model:edge#{edge}")).expect("identity grammar"),
+            id,
+            Sense::Forward,
+        )
     }
 
     fn linked(edges: &[usize]) -> Vec<usize> {
@@ -110,6 +124,17 @@ mod tests {
         assert_eq!(linked(&[7]), [0]);
         assert_eq!(linked(&[7, 7]), [1, 0]);
         assert_eq!(linked(&[1, 2, 1, 3, 1, 2, 1]), [2, 5, 4, 3, 6, 1, 0]);
+    }
+
+    #[test]
+    fn a_ring_uses_each_coedge_once_and_closes_on_its_first() {
+        let walk = |next: &[usize], count| ring(0, count, |at| next.get(at).copied());
+        assert_eq!(walk(&[0], 1), Some(vec![0]));
+        assert_eq!(walk(&[2, 0, 1], 3), Some(vec![0, 2, 1]));
+        assert_eq!(walk(&[1, 0, 2], 3), None);
+        assert_eq!(walk(&[1, 2, 0], 2), None);
+        assert_eq!(walk(&[1, 2, 1], 3), None);
+        assert_eq!(walk(&[1, 9], 3), None);
     }
 
     #[test]

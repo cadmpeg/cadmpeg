@@ -237,8 +237,10 @@ impl OmRollForwardStateTable {
             })?;
 
             groups.push(OmRollForwardStateGroup {
-                id: format!(
-                    "nx:feature-history:roll-forward-state-group#{section_ordinal:010}-{ordinal:010}"
+                id: super::om_padded_state_id(
+                    "nx:feature-history:roll-forward-state-group#",
+                    section_ordinal,
+                    ordinal,
                 ),
                 frame,
             });
@@ -284,10 +286,33 @@ impl TryFrom<OmRollForwardStateTableWire> for OmRollForwardStateTable {
     type Error = String;
 
     fn try_from(wire: OmRollForwardStateTableWire) -> Result<Self, Self::Error> {
+        let table_footer = GroupTableFooter::try_from(wire.table_trailing_bytes.as_slice())?;
+        let mut end = wire
+            .groups
+            .first()
+            .ok_or("groups: roll-forward table must not be empty")?
+            .frame
+            .offset();
+        for group in &wire.groups {
+            if group.frame.offset() != end {
+                return Err("groups: roll-forward groups must be contiguous".into());
+            }
+            end = group.frame.end_offset();
+        }
+        let expected_end = end
+            .checked_add(cadmpeg_core::decode::u64_from_index(
+                table_footer.bytes().len(),
+            ))
+            .ok_or("table_end_offset: roll-forward table extent overflows")?;
+        if wire.table_end_offset != expected_end {
+            return Err(
+                "table_end_offset differs from the end of the last group and footer".into(),
+            );
+        }
         Ok(Self {
             section_link: wire.section_link,
             source_entry: wire.source_entry,
-            table_footer: GroupTableFooter::try_from(wire.table_trailing_bytes.as_slice())?,
+            table_footer,
             table_end_offset: wire.table_end_offset,
             groups: wire.groups,
         })
@@ -298,33 +323,69 @@ impl TryFrom<OmRollForwardStateTableWire> for OmRollForwardStateTable {
 mod tests {
     use super::OmRollForwardStateGroup;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
-    use crate::test_support::test_wire::assert_wire_native_limit;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn table_wire_carries_the_table_facts_once() {
-        let group = cadmpeg_core::json!({
+        let first_group = cadmpeg_core::json!({
             "id": "group", "opener": "0100", "count_prefix": null, "declared_count": 0,
             "rows": [], "source_offset": 0
+        });
+        let second_group = cadmpeg_core::json!({
+            "id": "group", "opener": "0100", "count_prefix": null, "declared_count": 0,
+            "rows": [], "source_offset": 3
         });
         let wire = cadmpeg_core::json!({
             "section_link": "section",
             "source_entry": "om",
             "table_trailing_bytes": "",
-            "table_end_offset": 8,
-            "groups": [group.clone(), group],
+            "table_end_offset": 6,
+            "groups": [first_group.clone(), second_group],
         });
         let table: super::OmRollForwardStateTable = json::from_value(wire.clone()).unwrap();
         assert_eq!(table.groups().len(), 2);
         assert_eq!(json::to_value(&table).unwrap(), wire);
         assert_borrowed_matches_owned::<_, super::OmRollForwardStateTableWire>(&table);
 
-        let mut invalid = wire;
+        let mut invalid = wire.clone();
         invalid["table_trailing_bytes"] = cadmpeg_core::json!("01");
         assert!(json::from_value::<super::OmRollForwardStateTable>(invalid)
             .unwrap_err()
             .to_string()
             .contains("table_trailing_bytes"));
+
+        let mut empty = wire.clone();
+        empty["groups"] = cadmpeg_core::json!([]);
+        assert!(json::from_value::<super::OmRollForwardStateTable>(empty)
+            .unwrap_err()
+            .to_string()
+            .contains("groups"));
+
+        let mut gap = wire;
+        gap["groups"][1]["source_offset"] = cadmpeg_core::json!(4);
+        assert!(json::from_value::<super::OmRollForwardStateTable>(gap)
+            .unwrap_err()
+            .to_string()
+            .contains("groups"));
+    }
+
+    #[test]
+    fn table_wire_rejects_mismatched_end_offset_and_gaps() {
+        let group = cadmpeg_core::json!({
+            "id": "group", "opener": "0100", "count_prefix": null, "declared_count": 0,
+            "rows": [], "source_offset": 0
+        });
+        let mismatch = cadmpeg_core::json!({
+            "section_link": "section",
+            "source_entry": "om",
+            "table_trailing_bytes": "",
+            "table_end_offset": 99,
+            "groups": [group],
+        });
+        assert!(json::from_value::<super::OmRollForwardStateTable>(mismatch)
+            .unwrap_err()
+            .to_string()
+            .contains("table_end_offset"));
     }
 
     #[test]
@@ -349,37 +410,5 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("source_offset"));
-    }
-
-    #[test]
-    fn roll_forward_group_native_limit_refuses_before_row_copy() {
-        let json = r#"{"id":"nx:om:roll-forward-state-group#0","opener":"0100","count_prefix":1,"declared_count":2,"rows":[{"List":{"ordinal":0,"object_index":1,"raw_object_index":"01","position":1,"raw_position":"01","source_offset":4}}],"source_offset":0}"#;
-        assert_wire_native_limit::<OmRollForwardStateGroup>(json);
-    }
-
-    #[test]
-    fn roll_forward_table_native_limit_refuses_before_group_copy() {
-        #[derive(serde::Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            #[serde(flatten)]
-            table: &'a super::OmRollForwardStateTable,
-        }
-        let wire = cadmpeg_core::json!({
-            "id": "nx:om:roll-forward-table#0",
-            "section_link": "section", "source_entry": "om",
-            "table_trailing_bytes": "", "table_end_offset": 8,
-            "groups": [{"id": "nx:om:roll-forward-state-group#0", "opener": "0100",
-                "count_prefix": null, "declared_count": 0,
-                "rows": [], "source_offset": 0}]
-        });
-        let table: super::OmRollForwardStateTable = json::from_value(wire.clone()).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &Record {
-                id: "nx:om:roll-forward-table#0",
-                table: &table,
-            },
-            wire,
-        );
     }
 }

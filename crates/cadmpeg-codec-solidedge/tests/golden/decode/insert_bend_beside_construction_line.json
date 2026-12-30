@@ -1,0 +1,427 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [
+        {
+          "kind": "ordered",
+          "value": {
+            "folders": [],
+            "id": "solidedge:model:container#timeline",
+            "kind": "timeline",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "solidedge:model:feature#10"
+              }
+            ],
+            "rollback": {
+              "kind": "end"
+            }
+          }
+        }
+      ],
+      "evaluations": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "sheet_metal",
+              "value": {
+                "kind": {
+                  "kind": "bend",
+                  "value": {
+                    "angle": {
+                      "kind": "literal",
+                      "value": 1.5707963267948966
+                    },
+                    "line": {
+                      "at": {
+                        "kind": "input"
+                      },
+                      "picks": {
+                        "kind": "named",
+                        "value": [
+                          {
+                            "target": {
+                              "kind": "sketch_entity",
+                              "value": "solidedge:model:sketch_entity#106"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "radius": {
+                      "kind": "literal",
+                      "value": 1.0
+                    },
+                    "radius_side": "inside"
+                  }
+                },
+                "native_options": {
+                  "solidedge:bend_code_1": {
+                    "kind": "real",
+                    "value": {
+                      "kind": "literal",
+                      "value": 2.0
+                    }
+                  },
+                  "solidedge:bend_code_2": {
+                    "kind": "real",
+                    "value": {
+                      "kind": "literal",
+                      "value": 2.0
+                    }
+                  },
+                  "solidedge:bend_code_3": {
+                    "kind": "real",
+                    "value": {
+                      "kind": "literal",
+                      "value": 8.0
+                    }
+                  },
+                  "solidedge:neutral_factor": {
+                    "kind": "real",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0.33
+                    }
+                  },
+                  "solidedge:thickness": {
+                    "kind": "length",
+                    "value": {
+                      "kind": "literal",
+                      "value": 1.9
+                    }
+                  }
+                },
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "solidedge:model:feature#10",
+          "suppressed": {
+            "kind": "literal",
+            "value": false
+          },
+          "unstated": "members"
+        }
+      ],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "solidedge:model:feature#10"
+                }
+              },
+              "bodies": [],
+              "poses": [],
+              "status": "current"
+            }
+          ],
+          "definition": "solidedge:model:product-definition#root",
+          "occurrences": {},
+          "roots": [
+            "solidedge:model:container#timeline"
+          ],
+          "unproduced": []
+        }
+      ],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [
+        {
+          "construction": true,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 50.0,
+                  "v": 10.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 10.0
+                }
+              }
+            }
+          },
+          "id": "solidedge:model:sketch_entity#105",
+          "native_options": {},
+          "roles": [],
+          "sketch": "solidedge:model:sketch#101",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 50.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "solidedge:model:sketch_entity#106",
+          "native_options": {},
+          "roles": [],
+          "sketch": "solidedge:model:sketch#101",
+          "source_settings": {}
+        }
+      ],
+      "sketches": [
+        {
+          "id": "solidedge:model:sketch#101",
+          "loops": [],
+          "native_options": {},
+          "owner": "solidedge:model:feature#10",
+          "plane": {
+            "after": [],
+            "inputs": [],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        }
+      ],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "solidedge:model:product-definition#root",
+          "instance_bodies": [],
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {},
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {},
+            "dialect": "solidedge:cfb"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-11,
+      "linear": 0.00001
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    }
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {},
+          "dialect": "solidedge:cfb"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "units.unread",
+            "kind": "metadata_not_transferred",
+            "namespace": "solidedge"
+          }
+        },
+        "message": "the PSMcluster0 property set with index 2 stores no DefaultDistancePrimary code; the document unit system is not transferred",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "body.decode-pending",
+            "kind": "missing_geometry_stream",
+            "namespace": "solidedge"
+          }
+        },
+        "message": "document stores no primary body partition stream, no primary transmit stream, and no construction partition stream; no saved body geometry is available. It stores no other partition stream, 0 body entry(ies) and 0 document site(s)",
+        "severity": "error"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "sheet-metal.insert-bend-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "solidedge"
+          }
+        },
+        "message": "feature object 0xa: the inserted bend assumes inside radius at +208 and deflection angle at +236 over its single sketch line; fixed side, bend zone, line face, neutral factor, thickness, option codes, and the scalar at +284 stay unstated or native and could differ",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "attributes.decode-pending",
+            "kind": "attributes_not_transferred",
+            "namespace": "solidedge"
+          }
+        },
+        "message": "no body or appearance style binding is transferred",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "f87f06b5a658a3f9f2cd53da81095377da06caf8862817d08a8683a3aed8b2cf",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

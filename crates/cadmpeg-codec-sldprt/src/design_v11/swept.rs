@@ -5,83 +5,109 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use crate::brep::attrib::NativeIdentity;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
-use cadmpeg_ir::geometry::Surface;
+use cadmpeg_ir::design::ops::sketch::{Planar, PlanarCurve, SketchEntity};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, SketchRegion};
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::ids::{FaceId, SurfaceId};
+use cadmpeg_ir::topology::Face;
 
 use super::names::Names;
 use super::parameters::Entries;
+use super::profile_check::contours::{chosen_curves, chosen_regions, NamedRegion};
 use super::profile_check::{self, Difference, Unchecked};
 use super::read::Read;
-use super::sketch::{pick, selection, Stored};
+use super::sketch::{selection, Stored};
+use crate::design_read::relations::ArrayKind;
 use crate::history::extrude_direction::Evidence;
 
-/// What the readers read besides the feature.
 pub(super) struct Context<'a> {
     pub(super) read: &'a Read<'a>,
-    /// Whether Keywords describes this lane's configuration.
     pub(super) compare_keywords: bool,
     pub(super) sweep_paths: &'a HashMap<String, crate::design_read::SweepPath>,
     pub(super) entries: &'a Entries<'a>,
     pub(super) names: &'a Names<'a>,
-    /// The feature each member's native record became.
     pub(super) features: &'a HashMap<String, FeatureId>,
-    /// The position of each feature in the timeline.
     pub(super) order: HashMap<FeatureId, usize>,
-    /// Each feature that a record names, with the feature of that record.
     pub(super) named: RefCell<Vec<(FeatureId, FeatureId)>>,
-    /// The sketch of each planar sketch feature.
     pub(super) sketch_of: HashMap<FeatureId, SketchId>,
-    /// Sketch features that repeat a unique earlier sketch.
     pub(super) sketch_aliases: HashMap<FeatureId, FeatureId>,
-    /// Spatial sketches and their restated entities.
     pub(super) spatial: &'a [super::sketch::spatial::Restated],
-    /// The profile that each swept feature's decoded node names.
     pub(super) stated_profiles: HashMap<String, crate::design_read::nodes::Profile>,
-    /// The entities of those sketches.
     pub(super) entities: &'a [SketchEntity<Planar>],
-    /// Each curve left out for a curve it repeats, with that curve.
     pub(super) merged: &'a [(SketchEntity<Planar>, SketchEntityId)],
-    /// The point records that are no position of a hole, each with its
-    /// helper kind ([`crate::design_read::sketches::Helper::no_position`]).
     pub(super) helper_points: &'a HashMap<SketchEntityId, crate::design_read::sketches::Helper>,
-    /// The helper curves that no profile of a feature takes.
+    /// Each point that a record of a planar sketch states, with its helper kind.
+    pub(super) point_records:
+        &'a HashMap<SketchEntityId, Option<crate::design_read::sketches::Helper>>,
     pub(super) helper_curves: &'a HashSet<SketchEntityId>,
-    /// What the decoder read of those sketches besides their records.
+    /// The entities that their sketch deleted.
+    pub(super) deleted: &'a HashSet<SketchEntityId>,
+    /// The entity of the record that each handle of a sketch selects.
+    pub(super) slots: &'a HashMap<(SketchId, ArrayKind, u16), SketchEntityId>,
     pub(super) stored: &'a HashMap<SketchId, Stored>,
     pub(super) surfaces: &'a [Surface],
-    /// The faces of the stored solid.
-    pub(super) faces: &'a [cadmpeg_ir::topology::Face],
-    /// The last feature of the timeline that makes or changes a body: the
-    /// stored solid is its result.
+    pub(super) faces: &'a [Face],
     pub(super) last_body: Option<FeatureId>,
-    /// What the solid says of an extrude's travel.
+    /// The features that did not run: the suppressed ones, and those after the rollback position.
+    pub(super) idle: HashSet<FeatureId>,
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
-    /// The profile of each sketch, for a solid and for a sheet.
-    pub(super) profiles: RefCell<HashMap<(SketchId, bool), Profiled>>,
+    pub(super) profiles: RefCell<HashMap<ProfileKey, Profiled>>,
+    pub(super) face_by_id: HashMap<&'a FaceId, &'a Face>,
+    pub(super) surface_by_id: HashMap<&'a SurfaceId, &'a Surface>,
+    pub(super) identities_by_producer: HashMap<u32, Vec<&'a NativeIdentity<FaceId>>>,
 }
 
-impl Context<'_> {
-    /// Records that the record of `other` names `feature`.
+impl<'a> Context<'a> {
+    pub(super) fn face(&self, face: &FaceId) -> Option<&'a Face> {
+        self.face_by_id.get(face).copied()
+    }
+
+    pub(super) fn surface(&self, face: &Face) -> Option<&'a Surface> {
+        self.surface_by_id.get(&face.surface).copied()
+    }
+
+    pub(super) fn surface_of(&self, face: &FaceId) -> Option<&'a Surface> {
+        self.surface(self.face(face)?)
+    }
+
+    pub(super) fn identities_of_producer(&self, producer: u32) -> &[&'a NativeIdentity<FaceId>] {
+        self.identities_by_producer
+            .get(&producer)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The NURBS faces that the feature with the number `source` made.
+    pub(super) fn nurbs_of(&self, source: u32) -> impl Iterator<Item = &'a NurbsSurface> + '_ {
+        self.identities_of_producer(source)
+            .iter()
+            .filter_map(
+                |identity| match self.surface_of(&identity.target)?.geometry.solved()? {
+                    SolvedSurfaceGeometry::Nurbs(nurbs) => Some(nurbs),
+                    _ => None,
+                },
+            )
+    }
+
     pub(super) fn name(&self, feature: &FeatureId, other: &FeatureId) {
         let named = (feature.clone(), other.clone());
         self.named.borrow_mut().push(named);
     }
 
-    /// Whether `feature`, which the record of `other` names, precedes it in
-    /// the timeline.
     pub(super) fn precedes(&self, feature: &FeatureId, other: &FeatureId) -> bool {
         self.name(feature, other);
-        self.order.get(feature) < self.order.get(other)
+        matches!(
+            (self.order.get(feature), self.order.get(other)),
+            (Some(at), Some(other)) if at < other
+        )
     }
 
-    /// The points of `sketch` that are positions of a hole, each with its
-    /// place in the sketch: no construction points and no helper points.
     pub(super) fn position_points<'e>(
         &'e self,
         sketch: &'e SketchId,
@@ -90,8 +116,6 @@ impl Context<'_> {
             .filter(|(entity, _)| !self.helper_points.contains_key(&entity.id))
     }
 
-    /// The one 3D sketch of the feature of the record `position`, where that
-    /// feature precedes `hole`.
     pub(super) fn position_sketch(
         &self,
         position: &str,
@@ -109,76 +133,204 @@ impl Context<'_> {
     }
 }
 
-/// Whether `feature` is an unsuppressed feature that makes or changes a body:
-/// no reference geometry, cosmetic thread, sketch picture or timeline
-/// marker. A modeled thread changes the body.
 pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
     let class = read
         .record(feature)
         .and_then(|record| record.input_class.as_deref());
     (class == Some(MODELED_THREAD_CLASS) || operation_changes_body(&feature.definition.operation))
-        && !suppressed(feature)
-        && class != Some("moSketchBitmap_c")
+        && !feature.is_suppressed()
+        && !class.is_some_and(|class| BODILESS_CLASSES.contains(&class))
 }
 
-/// The class of a thread that the body holds as helical geometry. Its
-/// operation is still unresolved when the readers ask which features before a
-/// feature change the body.
-const MODELED_THREAD_CLASS: &str = "moSweepThread_c";
+pub(super) const MODELED_THREAD_CLASS: &str = "moSweepThread_c";
 
-/// Whether an operation of the kind of `operation` can change a body.
+/// A sketch picture, a cosmetic weld bead, and the folders of the beads.
+const BODILESS_CLASSES: [&str; 4] = [
+    "moSketchBitmap_c",
+    "moCosmeticWeldBead_c",
+    "moCosmeticWeldCutList_c",
+    "moCosmeticWeldSubFolder_c",
+];
+
+/// Whether an operation of the kind of `operation` can change a body: one
+/// that can change a state (§5.4) and is no curve, no thread that the body
+/// does not hold, and no timeline marker.
 fn operation_changes_body(operation: &FeatureOperation) -> bool {
-    !match operation {
-        FeatureOperation::Unresolved { family, .. } => matches!(
-            family,
-            OperationFamily::Curve
-                | OperationFamily::Datum
-                | OperationFamily::Sketch
-                | OperationFamily::SpatialSketch
-                | OperationFamily::Thread
-        ),
+    match operation {
         FeatureOperation::Curve(_)
-        | FeatureOperation::Datum(_)
-        | FeatureOperation::Sketch(_)
-        | FeatureOperation::SpatialSketch(_)
         | FeatureOperation::Native {
             marker: Some(_), ..
-        } => true,
-        FeatureOperation::Thread(thread) => {
-            !matches!(thread.spec.modeled, Some(Dimension::Literal(true)))
         }
-        _ => false,
+        | FeatureOperation::Unresolved {
+            family: OperationFamily::Curve | OperationFamily::Thread,
+            ..
+        } => false,
+        FeatureOperation::Thread(thread) => {
+            matches!(thread.spec.modeled, Some(Dimension::Literal(true)))
+        }
+        _ => !operation.cannot_change_state(),
     }
 }
 
-pub(super) fn suppressed(feature: &Feature) -> bool {
-    matches!(feature.suppressed, Some(Dimension::Literal(true)))
-}
+/// A sketch, the profile feature through which a feature takes it, and whether it makes a solid.
+type ProfileKey = (SketchId, Option<String>, bool);
 
 type Profiled = Result<Profile, &'static str>;
+
+/// How the contours of a profile feature match its sketch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Contours {
+    /// The feature states none, or each names a region.
+    Matched,
+    /// The feature takes the regions of some; the others name curves that the sketch lacks.
+    PassedOver,
+    /// The feature takes the whole sketch in their place.
+    Unmatched,
+}
 
 #[derive(Clone)]
 pub(super) struct Profile {
     pub(super) picks: OrderedSelection,
     pub(super) differences: Result<Vec<Difference>, Unchecked>,
+    pub(super) contours: Contours,
 }
 
-/// The pick of the profile `sketch` of a solid or a sheet, and what the check
-/// of it finds.
-pub(super) fn profile(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
+/// The profile that a feature takes of `sketch` through the profile feature `record`.
+pub(super) fn profile(
+    sketch: &SketchId,
+    record: Option<&str>,
+    context: &Context<'_>,
+    solid: bool,
+) -> Profiled {
     let mut profiles = context.profiles.borrow_mut();
     profiles
-        .entry((sketch.clone(), solid))
-        .or_insert_with(|| check(sketch, context, solid))
+        .entry((sketch.clone(), record.map(str::to_owned), solid))
+        .or_insert_with(|| check(sketch, record, context, solid))
         .clone()
 }
 
-fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
+/// What a profile feature takes of its sketch.
+enum Taken {
+    /// The regions, or none for the whole sketch, with whether a contour is passed over.
+    Regions(Option<Vec<SketchRegion>>, bool),
+    /// Curves, where the feature makes a sheet or a thin wall, in the order of the chains, or none
+    /// for the whole sketch, with whether a contour is passed over.
+    Curves(Option<Vec<SketchEntityId>>, bool),
+    /// Contours that match no region of the sketch.
+    Unmatched,
+}
+
+/// What the profile feature `record` takes of `sketch`. None where it states no selection.
+fn taken_regions(
+    sketch: &SketchId,
+    record: &str,
+    context: &Context<'_>,
+    (curves, solid): (&HashMap<&SketchEntityId, &PlanarCurve>, bool),
+) -> Option<Taken> {
+    let record = context.read.record_of_id(record)?;
+    let feature = context.features.get(&record.id)?;
+    let base = match context.sketch_aliases.get(feature) {
+        Some(owner) => {
+            let (base, _) = context.features.iter().find(|(_, id)| *id == owner)?;
+            context.read.record_of_id(base)?
+        }
+        None => record,
+    };
+    let (parts, records) = context.read.taken_parts(record, base)?;
+    let merged = context.merged.iter().map(|(entity, into)| (entity, into));
+    let stated = context.entities.iter().map(|entity| (entity, &entity.id));
+    let stated = stated
+        .chain(merged)
+        .filter(|(entity, _)| &entity.sketch == sketch);
+    let stated = stated.filter_map(|(entity, id)| Some((entity.native_ref.as_ref()?.as_str(), id)));
+    let stated = stated.collect::<HashMap<_, _>>();
+    let mut entities = HashMap::<u32, HashSet<&SketchEntityId>>::new();
+    for (identifier, record) in records {
+        let entity = stated
+            .get(record)
+            .filter(|entity| curves.contains_key(**entity));
+        entities.entry(identifier).or_default().extend(entity);
+    }
+    let entity = |identifier: &u32| {
+        let entity = entities.get(identifier)?.iter().copied();
+        crate::sole::sole(entity).cloned()
+    };
+    let frame = context.stored.get(sketch).and_then(|stored| stored.frame);
+    let regions = parts.regions.iter().map(|region| {
+        let curves = region.curves.iter().map(|curve| {
+            let beside = curve.beside.each_ref();
+            let beside = beside.map(|end| end.as_ref().and_then(entity));
+            Some((entity(&curve.curve)?, beside))
+        });
+        NamedRegion {
+            curves: curves.collect(),
+            around: region.around.zip(frame),
+        }
+    });
+    let chains = parts.chains.iter().map(|chain| {
+        let curves = chain.iter().map(entity);
+        curves.collect::<Option<Vec<_>>>()
+    });
+    let regions = regions.collect::<Vec<_>>();
+    let chains = chains.collect::<Option<Vec<_>>>();
+    let named = parts.chosen || !regions.is_empty() || !parts.chains.is_empty();
+    let unmatched = || named.then_some(Taken::Unmatched);
+    if !solid {
+        let chosen = chains.and_then(|chains| chosen_curves(sketch, &regions, &chains, curves));
+        return match chosen {
+            Some(chosen) => Some(Taken::Curves(
+                (!chosen.whole).then_some(chosen.curves),
+                chosen.passed_over,
+            )),
+            None => unmatched(),
+        };
+    }
+    let chosen = chains.and_then(|chains| chosen_regions(sketch, &regions, &chains, curves));
+    match chosen {
+        Some(chosen) => Some(Taken::Regions(
+            (!chosen.whole).then_some(chosen.regions),
+            chosen.passed_over,
+        )),
+        None => unmatched(),
+    }
+}
+
+fn region_targets(sketch: &SketchId, regions: Vec<SketchRegion>) -> Vec<PickTarget> {
+    let regions = regions.into_iter().map(|region| PickTarget::SketchRegion {
+        sketch: sketch.clone(),
+        region,
+    });
+    regions.collect()
+}
+
+fn check(sketch: &SketchId, record: Option<&str>, context: &Context<'_>, solid: bool) -> Profiled {
     let stored = context.stored.get(sketch);
     let loops = stored.map_or(&[][..], |stored| &stored.loops[..]);
+    let mut contours = Contours::Matched;
     let inspection = (|| {
         let mut curves = profile_check::curves(sketch, context.entities)?;
-        curves.retain(|id, _| !context.helper_curves.contains(*id));
+        curves
+            .retain(|id, _| !context.helper_curves.contains(*id) && !context.deleted.contains(*id));
+        let taken =
+            record.and_then(|record| taken_regions(sketch, record, context, (&curves, solid)));
+        match taken {
+            Some(Taken::Regions(regions, passed_over)) => {
+                if passed_over {
+                    contours = Contours::PassedOver;
+                }
+                let targets = regions.map(|regions| region_targets(sketch, regions));
+                return Ok((Vec::new(), targets));
+            }
+            Some(Taken::Curves(curves, passed_over)) => {
+                if passed_over {
+                    contours = Contours::PassedOver;
+                }
+                let targets = curves.map(|curves| curves.into_iter().map(PickTarget::SketchEntity));
+                return Ok((Vec::new(), targets.map(Iterator::collect)));
+            }
+            Some(Taken::Unmatched) => contours = Contours::Unmatched,
+            None => {}
+        }
         let differences = profile_check::check(sketch, loops, &curves)?;
         if !solid || differences.is_empty() || context.outside_profile.is_empty() {
             return Ok((differences, None));
@@ -190,72 +342,25 @@ fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
         {
             return Ok((differences, None));
         }
+        let regions = profile_check::stored_regions(sketch, loops, &curves);
         Ok((
             differences,
-            profile_check::stored_regions(sketch, loops, &curves),
+            regions.map(|regions| region_targets(sketch, regions)),
         ))
     })();
     let (picks, differences) = match inspection {
-        Ok((_, Some(regions))) => (
-            regions
-                .into_iter()
-                .map(|region| {
-                    pick(PickTarget::SketchRegion {
-                        sketch: sketch.clone(),
-                        region,
-                    })
-                })
-                .collect(),
+        Ok((_, Some(targets))) => (
+            targets.into_iter().map(Picked::new).collect(),
             Ok(Vec::new()),
         ),
         other => (
-            vec![pick(PickTarget::Sketch(sketch.clone()))],
+            vec![Picked::new(PickTarget::Sketch(sketch.clone()))],
             other.map(|(differences, _)| differences),
         ),
     };
     Ok(Profile {
         picks: selection(picks)?,
         differences,
+        contours,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    use cadmpeg_ir::design::ops::dressup::{Thread, ThreadSpec};
-    use cadmpeg_ir::design::options::NativeOptions;
-    use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
-
-    use super::operation_changes_body;
-
-    fn thread(modeled: Option<bool>) -> FeatureOperation {
-        FeatureOperation::Thread(Box::new(Thread {
-            face: Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            },
-            start: None,
-            spec: ThreadSpec {
-                standard: None,
-                major_diameter: None,
-                minor_diameter: None,
-                pitch_diameter: None,
-                pitch: None,
-                hand: None,
-                length: None,
-                modeled: modeled.map(Dimension::Literal),
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))
-    }
-
-    #[test]
-    fn a_modeled_thread_changes_the_body_and_a_cosmetic_thread_does_not() {
-        assert!(operation_changes_body(&thread(Some(true))));
-        assert!(!operation_changes_body(&thread(Some(false))));
-        assert!(!operation_changes_body(&thread(None)));
-    }
 }

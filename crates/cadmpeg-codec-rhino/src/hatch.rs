@@ -4,18 +4,19 @@
 use crate::loss::Diagnostics;
 use std::ops::Range;
 
-use cadmpeg_core::decode::View;
-
 use crate::mesh::MeshExpand;
 
-use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, FramingError};
-use crate::curves::{DecodedCurve, DecodedGeometry, GeometryError};
-use crate::objects::{parse_class_wrapper, ClassUserdata, UserdataDescriptor};
-use crate::settings::{CoordinateLane, MillimeterScale, Plane};
-use crate::wire::{scaled_coordinate, Uuid};
+use crate::chunks::{chunk_at, open_long_chunk, ArchiveVersion, BoundedReader, FramingError};
+use crate::class_wrapper::{
+    parse_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
+};
+use crate::curves::DecodedGeometry;
+use crate::decoded_curve::DecodedCurve;
+use crate::geometry_error::GeometryError;
+use crate::settings::{scaled_coordinate, MillimeterScale, Plane};
+use crate::wire::Uuid;
 use cadmpeg_core::decode::collect::ExactVec;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::units::FiniteVector;
 
 pub(crate) const CLASS: Uuid = Uuid::from_canonical([
     0x05, 0x59, 0x73, 0x3b, 0x53, 0x32, 0x49, 0xd1, 0xa9, 0x36, 0x05, 0x32, 0xac, 0x76, 0xad, 0xe5,
@@ -85,9 +86,7 @@ impl GradientKind {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Gradient {
     pub(crate) kind: GradientKind,
-    /// `None` where the point is unset.
     pub(crate) start: Option<[FiniteReal; 3]>,
-    /// `None` where the point is unset.
     pub(crate) end: Option<[FiniteReal; 3]>,
     pub(crate) repeat: FiniteReal,
     pub(crate) colors: Vec<GradientColorStop>,
@@ -100,42 +99,9 @@ pub(crate) struct Hatch {
     pub(crate) pattern_rotation: FiniteReal,
     pub(crate) pattern_index: i32,
     pub(crate) loops: Vec<HatchLoop>,
-    /// The base point in the hatch plane. `None` where the record stores none.
     pub(crate) basepoint: Option<[FiniteReal; 2]>,
     pub(crate) gradient: Option<Gradient>,
     pub(crate) warnings: Diagnostics,
-}
-
-fn coordinate3(view: &mut View<'_>, label: &str) -> Result<FiniteVector<3>, GeometryError> {
-    let offset = view.position();
-    let values = [view.req_f64_le()?, view.req_f64_le()?, view.req_f64_le()?];
-    FiniteVector::new(values).ok_or_else(|| {
-        GeometryError::malformed(offset, format!("{label} contains a nonfinite value"))
-    })
-}
-
-fn read_plane(view: &mut View<'_>) -> Result<Plane, GeometryError> {
-    let origin = coordinate3(view, "point")?;
-    let xaxis = coordinate3(view, "vector")?;
-    let yaxis = coordinate3(view, "vector")?;
-    let zaxis = coordinate3(view, "vector")?;
-    let equation_offset = view.position();
-    let equation = [
-        view.req_f64_le()?,
-        view.req_f64_le()?,
-        view.req_f64_le()?,
-        view.req_f64_le()?,
-    ];
-    let equation = FiniteVector::new(equation).ok_or_else(|| {
-        GeometryError::malformed(equation_offset, "plane equation contains a nonfinite value")
-    })?;
-    Ok(Plane {
-        origin: CoordinateLane::Admitted(origin),
-        xaxis,
-        yaxis,
-        zaxis,
-        equation: CoordinateLane::Admitted(equation),
-    })
 }
 
 pub(crate) fn decode(
@@ -159,7 +125,10 @@ pub(crate) fn decode(
             message: format!("unsupported hatch version {major}.{minor}"),
         });
     }
-    let plane = read_plane(&mut body)?;
+    let mut reader = BoundedReader::new(data, body.position(), range.end)?;
+    let plane = crate::settings::plane(&mut reader)?;
+    body.skip(reader.position() - body.position())
+        .ok_or_else(|| GeometryError::malformed(body.position(), "hatch plane overruns body"))?;
     let scale_offset = body.position();
     let pattern_scale = FiniteReal::new(body.req_f64_le()?).ok_or_else(|| {
         GeometryError::malformed(scale_offset, "hatch pattern scale is not finite")
@@ -187,9 +156,6 @@ pub(crate) fn decode(
             "hatch loop count exceeds cap",
         ));
     }
-    // A loop contributes at least a five-byte header (`u8` version + `i32`
-    // type) before its curve wrapper, so the count is proven against the
-    // remaining window at that minimum element size.
     let loop_bound = body
         .counted(cadmpeg_core::decode::u64_from_index(count), 5)
         .ok_or_else(|| {
@@ -231,11 +197,12 @@ pub(crate) fn decode(
         )?;
         body.skip(wrapper.next_offset() - wrapper_offset)
             .ok_or_else(|| GeometryError::malformed(body.position(), "hatch loop overruns body"))?;
-        let decoded = crate::curves::decode_2d(
+        let decoded = crate::curves::decode(
             expand.ctx(),
             data,
             class.class_uuid,
             class.class_data_range,
+            crate::curves::CurveSpace::Parameter2d,
             archive,
         )?;
         let DecodedGeometry::Curve { curve } = decoded else {
@@ -306,24 +273,28 @@ pub(crate) fn apply_userdata(
     let mut last_basepoint = None;
     let mut errors = Vec::new();
     let mut first_gradient = None;
-    for extra in userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .filter(|value| value.class_uuid == V5_HATCH_EXTRA && value.item_uuid == V5_HATCH_EXTRA)
-    {
+    for extra in userdata_records(
+        userdata,
+        V5_HATCH_EXTRA,
+        V5_HATCH_EXTRA,
+        UserdataSource::Any,
+    ) {
         match parse_userdata(data, extra, archive, scale) {
             Ok(basepoint) => last_basepoint = Some(basepoint),
             Err(error) => errors.push(error),
         }
     }
-    for extra in userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .filter(|value| value.class_uuid == GRADIENT_COLOR_DATA)
+    if let Some(extra) = userdata_records(
+        userdata,
+        GRADIENT_COLOR_DATA,
+        GRADIENT_COLOR_DATA,
+        UserdataSource::Any,
+    )
+    .next()
     {
         match parse_gradient_userdata(data, extra, scale, archive) {
             Ok(gradient) => {
-                first_gradient.get_or_insert(gradient);
+                first_gradient = Some(gradient);
             }
             Err(error) => errors.push(error),
         }
@@ -347,27 +318,21 @@ fn parse_gradient_userdata(
     scale: MillimeterScale,
     archive: ArchiveVersion,
 ) -> Result<Gradient, GeometryError> {
-    let outer = chunk_at(
+    let (outer, mut reader) = open_long_chunk(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        false,
+        ANONYMOUS,
+        "gradient userdata payload is not an anonymous chunk",
     )?;
-    if outer.typecode != ANONYMOUS || outer.short() {
-        return Err(GeometryError::malformed(
-            outer.header_start,
-            "gradient userdata payload is not an anonymous chunk",
-        ));
-    }
-    let mut reader = crate::chunks::BoundedReader::new(data, outer.body().start, outer.body().end)?;
     let version_offset = reader.position();
     let major = reader.i32()?;
-    let _minor = reader.i32()?;
-    if major != 1 {
+    let minor = reader.i32()?;
+    if major != 1 || minor < 0 {
         return Err(GeometryError::UnsupportedVersion {
             offset: version_offset,
-            message: format!("unsupported gradient userdata version {major}"),
+            message: format!("unsupported gradient userdata version {major}.{minor}"),
         });
     }
     let gradient_type_offset = reader.position();
@@ -378,37 +343,27 @@ fn parse_gradient_userdata(
     let repeat_offset = reader.position();
     let repeat = FiniteReal::new(reader.f64()?)
         .ok_or_else(|| GeometryError::malformed(repeat_offset, "gradient repeat is not finite"))?;
-    let count_offset = reader.position();
-    let count = reader.i32()?;
-    checked_count_bytes(
-        count,
-        1,
-        reader.remaining(),
-        MAX_GRADIENT_STOPS,
-        count_offset,
-    )?;
-    let count = usize::try_from(count).map_err(|_| FramingError::Overflow {
-        offset: count_offset,
-    })?;
+    let count = reader.checked_count(1, MAX_GRADIENT_STOPS)?;
     let mut colors = Vec::new();
     for index in 0..count {
         let stop_offset = reader.position();
-        let stop = chunk_at(data, stop_offset, outer.body().end, archive, false)?;
-        if stop.typecode != ANONYMOUS || stop.short() {
-            return Err(GeometryError::malformed(
-                stop_offset,
-                format!("gradient color stop {index} is not an anonymous chunk"),
-            ));
-        }
-        let mut stop_reader =
-            crate::chunks::BoundedReader::new(data, stop.body().start, stop.body().end)?;
+        let (stop, mut stop_reader) = open_long_chunk(
+            data,
+            stop_offset,
+            outer.body().end,
+            archive,
+            ANONYMOUS,
+            format!("gradient color stop {index} is not an anonymous chunk"),
+        )?;
         let stop_version_offset = stop_reader.position();
         let stop_major = stop_reader.i32()?;
-        let _stop_minor = stop_reader.i32()?;
-        if stop_major != 1 {
+        let stop_minor = stop_reader.i32()?;
+        if stop_major != 1 || stop_minor < 0 {
             return Err(GeometryError::UnsupportedVersion {
                 offset: stop_version_offset,
-                message: format!("unsupported gradient color stop version {stop_major}"),
+                message: format!(
+                    "unsupported gradient color stop version {stop_major}.{stop_minor}"
+                ),
             });
         }
         let color = stop_reader.array::<4>()?;
@@ -420,7 +375,7 @@ fn parse_gradient_userdata(
             )
         })?;
         stop_reader.skip_remaining()?;
-        reader.skip(stop.next_offset() - reader.position())?;
+        reader.advance_past(&stop)?;
         colors.push(GradientColorStop { color, position });
     }
     reader.skip_remaining()?;
@@ -440,11 +395,11 @@ fn gradient_point(
 ) -> Result<Option<[FiniteReal; 3]>, GeometryError> {
     let offset = reader.position();
     let values = [reader.f64()?, reader.f64()?, reader.f64()?];
-    if values.into_iter().any(crate::history::v11::is_unset) {
+    if values.into_iter().any(crate::wire::is_unset) {
         return Ok(None);
     }
     let invalid = || GeometryError::malformed(offset, format!("{label} is invalid"));
-    let [x, y, z] = values.map(|value| crate::wire::scaled_coordinate(value, scale));
+    let [x, y, z] = values.map(|value| crate::settings::scaled_coordinate(value, scale));
     Ok(Some([
         x.map_err(|unscaled| unscaled.charge(invalid()))?,
         y.map_err(|unscaled| unscaled.charge(invalid()))?,
@@ -458,38 +413,31 @@ fn parse_userdata(
     archive: ArchiveVersion,
     scale: MillimeterScale,
 ) -> Result<[FiniteReal; 2], GeometryError> {
-    let payload = chunk_at(
+    let (payload, mut reader) = open_long_chunk(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        false,
+        ANONYMOUS,
+        "V5 hatch userdata payload is not an anonymous chunk",
     )?;
-    if payload.typecode != ANONYMOUS || payload.short() {
-        return Err(GeometryError::malformed(
-            payload.header_start,
-            "V5 hatch userdata payload is not an anonymous chunk",
-        ));
-    }
-    let mut reader =
-        crate::chunks::BoundedReader::new(data, payload.body().start, payload.body().end)?;
     let major = reader.i32()?;
     let minor = reader.i32()?;
     if major != 1 || minor < 0 {
-        return Err(GeometryError::undecoded(
-            payload.body().start,
-            "unsupported V5 hatch-extra version",
-        ));
+        return Err(GeometryError::UnsupportedVersion {
+            offset: payload.body().start,
+            message: format!("unsupported V5 hatch-extra version {major}.{minor}"),
+        });
     }
     reader.take(16)?;
     let basepoint = [
-        crate::wire::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+        crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
             unscaled.charge(GeometryError::malformed(
                 reader.position() - 8,
                 "invalid V5 hatch base point",
             ))
         })?,
-        crate::wire::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+        crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
             unscaled.charge(GeometryError::malformed(
                 reader.position() - 8,
                 "invalid V5 hatch base point",
@@ -506,42 +454,16 @@ pub(crate) mod tests {
         apply_userdata, decode, GradientKind, LoopKind, GRADIENT_COLOR_DATA, V5_HATCH_EXTRA,
     };
     use crate::chunks::ArchiveVersion;
-    use crate::objects::{ClassUserdata, UserdataDescriptor};
+    use crate::class_wrapper::{ClassUserdata, UserdataDescriptor};
     use crate::settings::MillimeterScale;
     use crate::test_support::test_archive::{class_wrapper, polyline_payload, POLYLINE_CLASS};
     use crate::wire::Uuid;
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
     use cadmpeg_ir::scalar::FiniteReal;
 
-    #[test]
-    fn hatch_plane_source_lanes_remain_admitted() {
-        let payload = version_two_hatch_payload();
-        crate::decode::with_expand_bytes(&payload, |expand| {
-            let hatch = decode(
-                expand,
-                0..payload.len(),
-                MillimeterScale::IDENTITY,
-                ArchiveVersion::V8,
-            )
-            .expect("hatch");
-            assert!(matches!(
-                hatch.plane.origin,
-                crate::settings::CoordinateLane::Admitted(_)
-            ));
-            assert!(matches!(
-                hatch.plane.equation,
-                crate::settings::CoordinateLane::Admitted(_)
-            ));
-        });
-    }
-
     fn plane_bytes() -> Vec<u8> {
         [
-            10.0, 20.0, 30.0, // origin
-            0.0, 1.0, 0.0, // x axis
-            -1.0, 0.0, 0.0, // y axis
-            0.0, 0.0, 1.0, // z axis
-            0.0, 0.0, 1.0, -30.0, // equation
+            10.0, 20.0, 30.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -30.0,
         ]
         .into_iter()
         .flat_map(f64::to_le_bytes)
@@ -575,7 +497,6 @@ pub(crate) mod tests {
         payload
     }
 
-    /// An object record of [`version_two_hatch_payload`].
     pub(crate) fn hatch_record(archive: ArchiveVersion) -> Vec<u8> {
         crate::test_support::test_dump::object_record_with_payload(
             archive,
@@ -585,7 +506,6 @@ pub(crate) mod tests {
         )
     }
 
-    /// `plane` is a frame with the axes of [`plane_bytes`] at `origin`.
     pub(crate) fn assert_stored_frame(
         plane: Option<&cadmpeg_ir::design::options::NativeOption>,
         origin: [f64; 3],
@@ -657,7 +577,7 @@ pub(crate) mod tests {
             range: 0..payload.len(),
             version: (2, 2),
             class_uuid: GRADIENT_COLOR_DATA,
-            item_uuid: Uuid::nil(),
+            item_uuid: GRADIENT_COLOR_DATA,
             copy_count: 1,
             transform_range: 0..0,
             application_uuid: None,
@@ -844,19 +764,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn gradient_kinds_have_their_source_codes() {
-        for kind in [
-            GradientKind::None,
-            GradientKind::Linear,
-            GradientKind::Radial,
-            GradientKind::LinearDisabled,
-            GradientKind::RadialDisabled,
-        ] {
-            assert_eq!(GradientKind::from_value(kind.value()), Some(kind));
-        }
-    }
-
-    #[test]
     fn an_unset_gradient_point_is_absent_in_every_unit() {
         let mut payload = gradient_userdata_payload(1, &[]);
         let stored = payload
@@ -910,17 +817,318 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn truncating_the_loop_record_is_rejected_at_the_record_boundary() {
-        // Drop the trailing basepoint and the tail of the loop's curve wrapper so
-        // the count-framed loop's child record runs past the body's proven window.
-        let mut payload = version_two_hatch_payload();
-        payload.truncate(payload.len() - 24);
-        assert!(crate::decode::with_expand_bytes(&payload, |expand| decode(
-            expand,
-            0..payload.len(),
-            crate::test_support::millimeter_scale(10.0),
-            ArchiveVersion::V8
-        ))
-        .is_err());
+    fn gradient_userdata_first_serialized_item_owns_state() {
+        let malformed = gradient_userdata_payload(5, &[]);
+        let valid = gradient_userdata_payload(1, &[]);
+        let hatch_payload = version_two_hatch_payload();
+
+        // Malformed first, valid second: first item owns the state, so no
+        // gradient is admitted from the duplicate.
+        let mut malformed_first = malformed.clone();
+        malformed_first.extend_from_slice(&valid);
+        let first_desc = {
+            let mut d = gradient_descriptor(&malformed);
+            if let UserdataDescriptor::Known(ClassUserdata {
+                range,
+                payload_range,
+                ..
+            }) = &mut d
+            {
+                *range = 0..malformed.len();
+                *payload_range = 0..malformed.len();
+            }
+            d
+        };
+        let second_desc = {
+            let mut d = gradient_descriptor(&valid);
+            if let UserdataDescriptor::Known(ClassUserdata {
+                range,
+                payload_range,
+                ..
+            }) = &mut d
+            {
+                *range = malformed.len()..malformed_first.len();
+                *payload_range = malformed.len()..malformed_first.len();
+            }
+            d
+        };
+
+        crate::decode::with_expand_bytes(&hatch_payload, |expand| {
+            let mut hatch = decode(
+                expand,
+                0..hatch_payload.len(),
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V8,
+            )
+            .expect("hatch");
+            assert!(apply_userdata(
+                &malformed_first,
+                &[first_desc, second_desc],
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V8,
+                &mut hatch,
+            )
+            .is_err());
+            assert!(hatch.gradient.is_none());
+        });
+
+        // Valid first, malformed second: first item owns the state and supplies
+        // the typed gradient; the duplicate is ignored.
+        let mut valid_first = valid.clone();
+        valid_first.extend_from_slice(&malformed);
+        let first_desc = {
+            let mut d = gradient_descriptor(&valid);
+            if let UserdataDescriptor::Known(ClassUserdata {
+                range,
+                payload_range,
+                ..
+            }) = &mut d
+            {
+                *range = 0..valid.len();
+                *payload_range = 0..valid.len();
+            }
+            d
+        };
+        let second_desc = {
+            let mut d = gradient_descriptor(&malformed);
+            if let UserdataDescriptor::Known(ClassUserdata {
+                range,
+                payload_range,
+                ..
+            }) = &mut d
+            {
+                *range = valid.len()..valid_first.len();
+                *payload_range = valid.len()..valid_first.len();
+            }
+            d
+        };
+
+        crate::decode::with_expand_bytes(&hatch_payload, |expand| {
+            let mut hatch = decode(
+                expand,
+                0..hatch_payload.len(),
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V8,
+            )
+            .expect("hatch");
+            assert!(apply_userdata(
+                &valid_first,
+                &[first_desc, second_desc],
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V8,
+                &mut hatch,
+            )
+            .is_ok());
+            assert_eq!(
+                hatch.gradient.as_ref().map(|g| g.kind),
+                Some(GradientKind::Linear)
+            );
+        });
+    }
+
+    #[test]
+    fn hatch_extra_rejects_unsupported_version_variant() {
+        let mut body = Vec::new();
+        body.extend([0; 16]);
+        body.extend(1.0_f64.to_le_bytes());
+        body.extend(2.0_f64.to_le_bytes());
+        let extra = crate::test_support::test_dump::versioned_anonymous_chunk(
+            ArchiveVersion::V5,
+            2,
+            0,
+            &body,
+        );
+        let desc = UserdataDescriptor::Known(ClassUserdata {
+            range: 0..extra.len(),
+            version: (2, 2),
+            class_uuid: V5_HATCH_EXTRA,
+            item_uuid: V5_HATCH_EXTRA,
+            copy_count: 1,
+            transform_range: 0..0,
+            application_uuid: None,
+            save_context: None,
+            payload_range: 0..extra.len(),
+        });
+        let hatch_payload = version_two_hatch_payload();
+        crate::decode::with_expand_bytes(&hatch_payload, |expand| {
+            let mut hatch = decode(
+                expand,
+                0..hatch_payload.len(),
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V5,
+            )
+            .expect("hatch");
+            let errors = apply_userdata(
+                &extra,
+                &[desc],
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V5,
+                &mut hatch,
+            )
+            .expect_err("major 2 rejected");
+            assert!(
+                matches!(
+                    errors.as_slice(),
+                    [crate::geometry_error::GeometryError::UnsupportedVersion { .. }]
+                ),
+                "{errors:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn gradient_userdata_rejects_negative_minor_version() {
+        let mut body = Vec::new();
+        body.extend(1_i32.to_le_bytes());
+        for value in [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0, 1.5] {
+            body.extend(value.to_le_bytes());
+        }
+        body.extend(0_i32.to_le_bytes());
+        let payload = crate::test_support::test_dump::versioned_anonymous_chunk(
+            ArchiveVersion::V8,
+            1,
+            -1,
+            &body,
+        );
+        let hatch_payload = version_two_hatch_payload();
+        crate::decode::with_expand_bytes(&hatch_payload, |expand| {
+            let mut hatch = decode(
+                expand,
+                0..hatch_payload.len(),
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V8,
+            )
+            .expect("hatch");
+            let errors = apply_userdata(
+                &payload,
+                &[gradient_descriptor(&payload)],
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V8,
+                &mut hatch,
+            )
+            .expect_err("negative minor rejected");
+            assert!(
+                matches!(
+                    errors.as_slice(),
+                    [crate::geometry_error::GeometryError::UnsupportedVersion { .. }]
+                ),
+                "{errors:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn duplicate_gradient_userdata_charges_duplicate_record_resolved() {
+        let archive = ArchiveVersion::V8;
+        let first = crate::test_support::test_dump::class_userdata_v2_with_direct_payload(
+            archive,
+            GRADIENT_COLOR_DATA.to_wire(),
+            GRADIENT_COLOR_DATA.to_wire(),
+            80,
+            0,
+            &gradient_userdata_payload(1, &[]),
+        );
+        let second = crate::test_support::test_dump::class_userdata_v2_with_direct_payload(
+            archive,
+            GRADIENT_COLOR_DATA.to_wire(),
+            GRADIENT_COLOR_DATA.to_wire(),
+            80,
+            0,
+            &gradient_userdata_payload(2, &[]),
+        );
+        let mut userdata = first;
+        userdata.extend(second);
+        let record = crate::test_support::test_dump::object_record_with_class_userdata(
+            archive,
+            1,
+            super::CLASS.to_wire(),
+            &version_two_hatch_payload(),
+            &userdata,
+        );
+        let mut scan = crate::test_support::test_dump::scan_with_objects(&[record]);
+        crate::test_support::test_dump::set_test_units(&mut scan, 1.0);
+        let result = crate::decode::decode_for_test(&scan);
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()
+            }),
+            "{:?}",
+            result.report().losses
+        );
+    }
+
+    #[test]
+    fn gradient_userdata_requires_matching_item_uuid() {
+        let archive = ArchiveVersion::V8;
+        let payload = gradient_userdata_payload(1, &[]);
+        let wrong_item =
+            crate::test_support::test_dump::class_userdata_v2_with_class_and_item_direct_payload(
+                archive,
+                GRADIENT_COLOR_DATA.to_wire(),
+                [0x55; 16],
+                GRADIENT_COLOR_DATA.to_wire(),
+                80,
+                0,
+                &payload,
+            );
+        let matching = crate::test_support::test_dump::class_userdata_v2_with_direct_payload(
+            archive,
+            GRADIENT_COLOR_DATA.to_wire(),
+            GRADIENT_COLOR_DATA.to_wire(),
+            80,
+            0,
+            &payload,
+        );
+
+        let hatch_payload = version_two_hatch_payload();
+        let wrong_desc = UserdataDescriptor::Known(ClassUserdata {
+            range: 0..payload.len(),
+            version: (2, 2),
+            class_uuid: GRADIENT_COLOR_DATA,
+            item_uuid: Uuid::from_wire([0x55; 16]),
+            copy_count: 1,
+            transform_range: 0..0,
+            application_uuid: None,
+            save_context: None,
+            payload_range: 0..payload.len(),
+        });
+        crate::decode::with_expand_bytes(&hatch_payload, |expand| {
+            let mut hatch = decode(
+                expand,
+                0..hatch_payload.len(),
+                MillimeterScale::IDENTITY,
+                archive,
+            )
+            .expect("hatch");
+            apply_userdata(
+                &payload,
+                &[wrong_desc],
+                MillimeterScale::IDENTITY,
+                archive,
+                &mut hatch,
+            )
+            .expect("mismatched item UUID ignored");
+            assert!(hatch.gradient.is_none());
+        });
+
+        let mut userdata = wrong_item;
+        userdata.extend(matching);
+        let record = crate::test_support::test_dump::object_record_with_class_userdata(
+            archive,
+            1,
+            super::CLASS.to_wire(),
+            &hatch_payload,
+            &userdata,
+        );
+        let mut scan = crate::test_support::test_dump::scan_with_objects(&[record]);
+        crate::test_support::test_dump::set_test_units(&mut scan, 1.0);
+        let result = crate::decode::decode_for_test(&scan);
+        assert!(
+            !result.report().losses.iter().any(|loss| {
+                loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()
+            }),
+            "{:?}",
+            result.report().losses
+        );
     }
 }

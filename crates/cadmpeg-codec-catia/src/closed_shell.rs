@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Whether one closed shell of triangles lies inside another.
+
+use std::borrow::Cow;
+
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::shell_volume::{
+    bbox_encloses, largest_triangle_center, point_containment, ShellContainment, ShellVolume,
+};
+
+use crate::mesh_index::corner_reach;
+
+pub(crate) type Triangle = [[f64; 3]; 3];
+
+/// A closed shell that encloses space, as the triangles of its faces.
+#[derive(Debug)]
+pub(crate) struct ClosedShell<'a> {
+    faces: Vec<Cow<'a, [Triangle]>>,
+    volume: f64,
+    bounds: [[f64; 3]; 2],
+}
+
+impl<'a> ClosedShell<'a> {
+    /// `None` where the triangles enclose nothing.
+    pub(crate) fn new(faces: Vec<Cow<'a, [Triangle]>>) -> Option<Self> {
+        let mut volume = ShellVolume::default();
+        let mut bounds = cadmpeg_ir::math::Aabb3::EMPTY;
+        for triangle in faces.iter().flat_map(|face| face.iter()) {
+            volume.add_face(&[triangle.map(Point3::from)], None)?;
+            for corner in triangle {
+                bounds.include(Point3::from(*corner));
+            }
+        }
+        Some(Self {
+            faces,
+            volume: volume.signed()?,
+            bounds: [bounds.min, bounds.max],
+        })
+    }
+
+    /// The enclosed volume, positive where the triangles face outward.
+    pub(crate) fn volume(&self) -> f64 {
+        self.volume
+    }
+
+    /// Whether the box of this shell holds the box of the smaller `inner`. The
+    /// two boxes come from display coordinates, so a face that both shells
+    /// touch can lie outside by the rounding of these coordinates.
+    fn can_enclose(&self, inner: &ClosedShell<'_>) -> bool {
+        let [low, high] = inner.bounds.map(Point3::from);
+        let reach = corner_reach(low).max(corner_reach(high));
+        self.volume.abs() > inner.volume.abs() && bbox_encloses(inner.bounds, self.bounds, reach)
+    }
+
+    fn holds(&self, point: Point3) -> bool {
+        let triangles = self.triangles().map(|triangle| triangle.map(Point3::from));
+        point_containment(triangles, point) == ShellContainment::Inside
+    }
+
+    /// Those of `shells` that enclose this one, the smallest first, whichever
+    /// way the shells face. Of two shells on the same surface, neither encloses
+    /// the other. The test of a shell against its triangles runs when the
+    /// caller asks for the next one.
+    pub(crate) fn shells_around<'s, T: 's>(
+        &self,
+        shells: impl Iterator<Item = (&'s ClosedShell<'s>, T)>,
+    ) -> impl Iterator<Item = T> + 's {
+        let mut around = shells
+            .filter(|(shell, _)| shell.can_enclose(self))
+            .collect::<Vec<_>>();
+        around.sort_by(|(left, _), (right, _)| left.volume.abs().total_cmp(&right.volume.abs()));
+        let point = around.first().and_then(|_| self.point());
+        around
+            .into_iter()
+            .filter(move |(shell, _)| point.is_some_and(|point| shell.holds(point)))
+            .map(|(_, place)| place)
+    }
+
+    fn triangles(&self) -> impl Iterator<Item = &Triangle> {
+        self.faces.iter().flat_map(|face| face.iter())
+    }
+
+    /// The middle of the largest triangle.
+    fn point(&self) -> Option<Point3> {
+        largest_triangle_center(self.triangles().map(|triangle| triangle.map(Point3::from)))
+    }
+}

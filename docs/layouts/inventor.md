@@ -91,7 +91,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `component` | `u32` | little | spec | one qualified component reference |
+| 0 | 4 | `component` | `u32` | little | spec | one component reference |
 
 ## `pm_dc_derived_component_fields`
 
@@ -547,6 +547,59 @@ Spec §10 · layout: byte offsets · size: 94 B
 | 88 | 1 | `state` | `u8` | little | spec | state u8 |
 | 89 | 4 | `values` | `u16[2]` | little | spec | values u16[2] |
 | 93 | 1 | `terminal_state` | `u8` | little | spec | terminal_state u8 |
+
+## `ufrx_model_state_suffix_head`
+
+Spec §8 · layout: byte offsets · size: 10 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 10 | `bytes` | `bytes[10]` | little | spec | 10-byte head |
+
+## `ufrx_model_state_suffix_tail`
+
+Spec §8 · layout: byte offsets · size: 67 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 67 | `bytes` | `bytes[67]` | little | spec | 67-byte tail |
+
+## `ufrx_occurrence_pattern_table`
+
+Spec §8 · layout: byte offsets · size: 4 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `pattern_count` | `u32` | little | spec | pattern_count u32 |
+
+## `ufrx_occurrence_pattern`
+
+Spec §8 · layout: byte offsets · size: 16 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `pattern_number` | `u32` | little | spec | pattern_number u32 |
+| 4 | 8 | `extents` | `u32[2]` | little | spec | extents u32[2] |
+| 12 | 4 | `source_count` | `u32` | little | spec | source_count u32 |
+
+## `ufrx_occurrence_pattern_source`
+
+Spec §8 · layout: byte offsets · size: 8 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `source_occurrence_id` | `u32` | little | spec | source_occurrence_id u32 |
+| 4 | 4 | `copy_count` | `u32` | little | spec | copy_count u32 |
+
+## `ufrx_occurrence_pattern_copy`
+
+Spec §8 · layout: byte offsets · size: 16 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `state` | `u32` | little | spec | state u32 |
+| 4 | 8 | `position` | `u32[2]` | little | spec | position u32[2] |
+| 12 | 4 | `copy_occurrence_id` | `u32` | little | spec | copy_occurrence_id u32 |
 
 ## `ufrx_occurrence_prefix`
 
@@ -1499,11 +1552,11 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 9 | `options` | `bytes[9]` | little | spec | Mirror auxiliary payloads follow the versioned content header and stamps. · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 
-## `pm_dc_mirror_instance_map_single_tail_v19`
+## `pm_dc_mirror_instance_map_single_tail`
 
 Spec §13 · layout: byte offsets · size: 56 B
 
-Offsets start after the segment-major-19 content header.
+Offsets start after the state content header, which has no stamps. Segment major version 19 stores a qualified reference in `source`; version 25 stores a source index.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/mirror/instance_map.rs`
@@ -1835,8 +1888,9 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `knot_values` | `u32[2]` | little | spec | \| Knot values \| `0, 0` \| |
-| 8 | 4 | `knot_scalar_width` | `u32` | little | spec | `scalar_width:u32 = 8` · value `8` |
+| 0 | 4 | `weight_count` | `u32` | little | spec | \| Weight count and weight value \| `0, 0` \| · value `0` |
+| 4 | 4 | `weight_value` | `u32` | little | spec | \| Weight count and weight value \| `0, 0` \| · value `0` |
+| 8 | 4 | `weight_scalar_width` | `u32` | little | spec | `scalar_width:u32 = 8` · value `8` |
 | 12 | 4 | `pole_count` | `u32` | little | spec | `pole_count:u32` |
 | 16 | 4 | `pole_value` | `u32` | little | spec | \| Pole value \| `8` \| · value `8` |
 | 20 | 4 | `pole_scalar_width` | `u32` | little | spec | `scalar_width:u32 = 8` · value `8` |
@@ -2000,9 +2054,11 @@ Parsed by:
 | 0 | `nominal_size` | `lp_utf16` | little | spec | nominal-size, designation, and standard strings |
 | 1 | `designation` | `lp_utf16` | little | spec | nominal-size, designation, and standard strings |
 | 2 | `standard` | `lp_utf16` | little | spec | nominal-size, designation, and standard strings |
-| 3 | `controls` | `u32[6]` | little | spec | six u32 controls |
-| 4 | `class` | `lp_utf16` | little | spec | a counted UTF-16LE class string |
-| 5 | `table_strings` | `array` | little | spec | Eight strings; the eighth is the pitch field. |
+| 3 | `controls_prefix` | `u32[4]` | little | spec | four u32 controls |
+| 4 | `control_text` | `lp_utf16` | little | spec | a counted UTF-16LE control text |
+| 5 | `controls_suffix` | `u32` | little | spec | one u32 control |
+| 6 | `class` | `lp_utf16` | little | spec | a counted UTF-16LE class string |
+| 7 | `table_strings` | `array` | little | spec | Eight strings; the eighth is the pitch field. |
 
 ## `pm_dc_coil_property_slots`
 
@@ -2090,7 +2146,9 @@ Parsed by:
 | 26 | 4 | `second_value` | `u32` | little | spec | second_value u32 |
 | 30 | 4 | `third_value` | `u32` | little | spec | third_value u32 |
 | 34 | 12 | `datums` | `u32[3]` | little | spec | datums u32[3] |
-| 46 | 36 | `datum_modifiers` | `u8[36]` | little | spec | datum_modifiers u8[36] |
+| 46 | 12 | `datum_modifiers` | `u32[3]` | little | spec | datum_modifiers u32[3] |
+| 58 | 12 | `common_datums` | `u32[3]` | little | spec | common_datums u32[3] |
+| 70 | 12 | `common_datum_modifiers` | `u32[3]` | little | spec | common_datum_modifiers u32[3] |
 
 ## `pm_dc_frame_row_v28`
 
@@ -2111,7 +2169,9 @@ Parsed by:
 | 26 | 4 | `second_value` | `u32` | little | spec | second_value u32 |
 | 30 | 4 | `third_value` | `u32` | little | spec | third_value u32 |
 | 34 | 12 | `datums` | `u32[3]` | little | spec | datums u32[3] |
-| 46 | 36 | `datum_modifiers` | `u8[36]` | little | spec | datum_modifiers u8[36] |
+| 46 | 12 | `datum_modifiers` | `u32[3]` | little | spec | datum_modifiers u32[3] |
+| 58 | 12 | `common_datums` | `u32[3]` | little | spec | common_datums u32[3] |
+| 70 | 12 | `common_datum_modifiers` | `u32[3]` | little | spec | common_datum_modifiers u32[3] |
 | 82 | 16 | `identifier` | `u8[16]` | little | spec | frame identifier u8[16] |
 | 98 | 4 | `frame_reference` | `u32` | little | spec | frame_reference u32 |
 
@@ -2172,8 +2232,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `lead` | `u32` | little | spec | u32 0, u32 0, `associative_id:u32` · value `0` |
-| 4 | 4 | `second` | `u32` | little | spec | u32 0, u32 0, `associative_id:u32` · value `0` |
+| 0 | 4 | `lead` | `u32` | little | spec | u32 0, `second:u32`, `associative_id:u32` · value `0` |
+| 4 | 4 | `second` | `u32` | little | spec | u32 0, `second:u32`, `associative_id:u32` |
 | 8 | 4 | `associative_id` | `u32` | little | spec | `associative_id:u32` |
 | 12 | 4 | `role` | `u32` | little | spec | `role:u32` |
 
@@ -2379,32 +2439,6 @@ Parsed by:
 | 1 | `weight_value` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` |
 | 2 | `scalar_width` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` · value `8` |
 | 3 | `weights` | `array` | little | spec | `weight_count` f64 values |
-
-## `ole_typed_property_header`
-
-Spec §6 · layout: byte offsets · size: 4 B
-
-Parsed by:
-- `crates/cadmpeg-codec-inventor/src/property_set.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `type` | `u16` | little | spec | type u16 |
-| 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 |
-
-## `ole_code_page_property`
-
-Spec §6 · layout: byte offsets · size: 8 B
-
-Parsed by:
-- `crates/cadmpeg-codec-inventor/src/property_set.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `type` | `u16` | little | spec | type VT_I2 |
-| 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 |
-| 4 | 2 | `code_page` | `u16` | little | spec | code-page u16 |
-| 6 | 2 | `value_padding` | `u16` | little | spec | zero value-padding u16 |
 
 ## `meta_reverse_header`
 

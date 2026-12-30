@@ -1,73 +1,74 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed settings of `PathPattern` scopes.
 
-use super::shared_frames::{marked_record_reference, MARKED_REFERENCE_LEN};
-use crate::bytes::finite_reals_at;
+use super::pattern::{suppressed_keys, PayloadForm, LAST_COMPUTE_OPTION};
+use super::point_data::{point_data_places, PointDataVersion};
 use crate::layout::{
     path_pattern_controls as controls_layout, path_pattern_settings as settings_layout,
-    path_pattern_start as start_layout,
+    path_pattern_start as start_layout, rectangular_pattern_payload_suffix as suffix,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::patterns::{
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::bytes::finite_reals_at;
+use cadmpeg_f3d_native::records::feature::patterns::{
     self, PATH_PATTERN_SETTINGS_TYPE, PATH_PATTERN_START_TYPE,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
 
-/// Bytes of an instance entry: the instance ordinal and its identity, each a
-/// u64.
 const INSTANCE_ENTRY_LEN: usize = 16;
-/// Bytes after the element references of a settings record: three marked
-/// references and a zero word.
-const SETTINGS_TAIL_LEN: usize = 37;
-/// Length of a settings record whose controls are read directly after the fixed
-/// settings when its lists do not give their place.
 const FIXED_CONTROLS_LEN: usize = 267;
-/// The same for a record whose owners stand before the seed group.
 const REORDERED_FIXED_CONTROLS_LEN: usize = 298;
-/// The largest Compute option, Adjust.
-const LAST_COMPUTE_OPTION: u32 = 2;
 
-/// Where a settings record and its controls are.
+/// The offset of a settings field when its record has references of `form`.
+pub(crate) fn settings_field(typed: bool, offset: usize) -> usize {
+    PayloadForm::path(typed).widened(
+        offset,
+        &[
+            settings_layout::COUNT_OWNER_REFERENCE,
+            settings_layout::DISTANCE_OWNER_REFERENCE,
+            settings_layout::PATH_GROUP_REFERENCE,
+        ],
+    )
+}
+
+/// The length of a counted reference in a settings record.
+pub(crate) fn settings_reference_len(typed: bool) -> usize {
+    PayloadForm::path(typed).reference_len()
+}
+
 struct SettingsFrame {
     index: u32,
     at: usize,
+    form: PayloadForm,
     controls_at: usize,
-    /// Both owners stand before the seed group.
+    suppressed: Option<Located<Vec<u32>>>,
     reordered: bool,
-    /// The lists or the owner references do not agree with the place of the
-    /// controls.
     assumed: bool,
 }
 
-/// Fixed settings of a `PathPattern` scope: the settings record that the scope
-/// prefix names and the path-start record in the scope reference table.
 pub(super) fn exact_path_pattern_settings(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    class_types: &std::collections::HashMap<u32, &crate::records::entity_header::SegmentType>,
+    class_types: &std::collections::HashMap<
+        u32,
+        &cadmpeg_f3d_native::records::entity_header::SegmentType,
+    >,
 ) -> Option<patterns::DesignPathPatternSettings> {
-    use crate::records::identity::Located;
-
-    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::PathPattern {
+    if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern {
         return None;
     }
     let settings_frame = (|| {
         let start = usize::try_from(scope.byte_offset()).ok()?;
         let prefix_end = usize::try_from(scope.reference_count_offset()).ok()?;
         let prefix = bytes.get(..prefix_end)?;
-        let reference_at = if prefix.get(start.checked_add(11)?..start.checked_add(20)?)? == [0; 9]
-            && View::u32_le_at(prefix, start.checked_add(20)?)? == 1
-            && *prefix.get(start.checked_add(24)?)? == 0
-        {
-            start.checked_add(25)?
-        } else if prefix.get(start.checked_add(11)?..start.checked_add(21)?)? == [0; 10] {
-            start.checked_add(21)?
-        } else {
-            return None;
-        };
-        let index = marked_record_reference(prefix, reference_at)?;
+        let reference_at = empty_prologue_end(prefix, start)?;
+        let (form, index) = [false, true].into_iter().find_map(|typed| {
+            let form = PayloadForm::path(typed);
+            Some((form, form.reference(prefix, reference_at)?))
+        })?;
         let at = typed_record(
             bytes,
             records,
@@ -75,7 +76,9 @@ pub(super) fn exact_path_pattern_settings(
             index,
             PATH_PATTERN_SETTINGS_TYPE,
         )?;
-        let owner = |offset: usize| marked_record_reference(bytes, at.checked_add(offset)?);
+        let owner = |offset: usize| {
+            form.reference(bytes, at.checked_add(settings_field(form.typed, offset))?)
+        };
         let place = |record: u32| {
             scope
                 .reference_members()
@@ -88,11 +91,15 @@ pub(super) fn exact_path_pattern_settings(
         let linked =
             owners.is_none_or(|places| places.is_some_and(|(count, distance)| count < distance));
         let reordered = owners.flatten() == Some((1, 2));
-        if let Some(controls_at) = settings_controls(bytes, at).filter(|_| linked) {
+        if let Some((controls_at, suppressed)) =
+            settings_controls(bytes, at, form).filter(|_| linked)
+        {
             return Some(SettingsFrame {
                 index,
                 at,
+                form,
                 controls_at,
+                suppressed: Some(suppressed).filter(|keys| !keys.value.is_empty()),
                 reordered,
                 assumed: false,
             });
@@ -103,12 +110,14 @@ pub(super) fn exact_path_pattern_settings(
         };
         let fixed =
             ends_at(FIXED_CONTROLS_LEN) || (reordered && ends_at(REORDERED_FIXED_CONTROLS_LEN));
-        if !fixed {
+        if !fixed || form.typed {
             return None;
         }
         Some(SettingsFrame {
             index,
             at,
+            form,
+            suppressed: None,
             controls_at: at.checked_add(settings_layout::LEN)?,
             reordered,
             assumed: true,
@@ -134,8 +143,10 @@ pub(super) fn exact_path_pattern_settings(
             let end = at.checked_add(start_layout::LEN)?;
             record_ends_at(bytes, at, end).then_some((index, at, end))
         });
-    let start_parameter = start_record.and_then(|(_, start_record_at, _)| {
-        let start_parameter_at = start_record_at.checked_add(start_layout::START_PARAMETER)?;
+    let start_parameter = start_record.and_then(|(_, start_record_at, end)| {
+        let version = PointDataVersion::new(PATH_PATTERN_START_TYPE.1)?;
+        let start_parameter_at =
+            point_data_places(bytes, start_record_at, end, version)?.parameters;
         let [start_parameter] = finite_reals_at::<1>(bytes, start_parameter_at)?;
         Some(Located {
             value: start_parameter,
@@ -152,12 +163,14 @@ pub(super) fn exact_path_pattern_settings(
         let (settings_at, controls_at) = (frame.at, frame.controls_at);
         result.settings_record_index = Some(frame.index);
         result.settings_byte_offset = Some(u64_from_index(settings_at));
+        let field = |offset| settings_field(frame.form.typed, offset);
+        result.suppressed = frame.suppressed;
         result.reordered_owners = frame.reordered;
         result.assumed_frame = frame.assumed;
         if let Some(settings) =
-            bytes.get(settings_at..settings_at.checked_add(settings_layout::LEN)?)
+            bytes.get(settings_at..settings_at.checked_add(field(settings_layout::LEN))?)
         {
-            if settings.get(settings_layout::SETTINGS_MARKER)
+            if settings.get(field(settings_layout::SETTINGS_MARKER))
                 == Some(&settings_layout::SETTINGS_MARKER_VALUE)
             {
                 let flag = |at: usize| {
@@ -191,23 +204,27 @@ pub(super) fn exact_path_pattern_settings(
                         offset: u64_from_index(at),
                     })
                 };
-                result.first_distance = real(settings_at + settings_layout::FIRST_DISTANCE);
-                result.start_fraction = real(settings_at + settings_layout::START_FRACTION);
-                result.flipped = flag(settings_at + settings_layout::FLIPPED);
-                result.path_oriented = flag(settings_at + settings_layout::PATH_ORIENTED);
-                result.symmetric = flag(settings_at + settings_layout::SYMMETRIC);
-                result.path_group_record_index =
-                    marked_record_reference(settings, settings_layout::PATH_GROUP_REFERENCE);
+                result.first_distance = real(settings_at + field(settings_layout::FIRST_DISTANCE));
+                result.start_fraction = real(settings_at + field(settings_layout::START_FRACTION));
+                result.flipped = flag(settings_at + field(settings_layout::FLIPPED));
+                result.path_oriented = flag(settings_at + field(settings_layout::PATH_ORIENTED));
+                result.symmetric = flag(settings_at + field(settings_layout::SYMMETRIC));
+                result.path_group_record_index = frame
+                    .form
+                    .reference(settings, field(settings_layout::PATH_GROUP_REFERENCE));
             }
         }
     }
     (result != patterns::DesignPathPatternSettings::default()).then_some(result)
 }
 
-/// Offset of the controls of the settings record at `at`: they follow its
-/// counted references. `None` when the counted lists after the controls do not
-/// end the record at the next indexed header.
-fn settings_controls(bytes: &[u8], at: usize) -> Option<usize> {
+/// The end of the counted references of a settings record at `at`, and the
+/// suppressed instances that end the record.
+fn settings_controls(
+    bytes: &[u8],
+    at: usize,
+    form: PayloadForm,
+) -> Option<(usize, Located<Vec<u32>>)> {
     let after_list = |count_at: usize, width: usize| {
         let count = index_from_u32(View::u32_le_at(bytes, count_at)?);
         let end = count
@@ -216,44 +233,51 @@ fn settings_controls(bytes: &[u8], at: usize) -> Option<usize> {
         (end <= bytes.len()).then_some(end)
     };
     let controls_at = after_list(
-        at.checked_add(settings_layout::REFERENCE_COUNT)?,
-        MARKED_REFERENCE_LEN,
+        at.checked_add(settings_field(form.typed, settings_layout::REFERENCE_COUNT))?,
+        form.reference_len(),
     )?;
     let instances_at = controls_at.checked_add(controls_layout::INSTANCE_COUNT)?;
     let elements_at = after_list(instances_at, INSTANCE_ENTRY_LEN)?;
-    let end = after_list(elements_at, MARKED_REFERENCE_LEN)?.checked_add(SETTINGS_TAIL_LEN)?;
-    record_ends_at(bytes, at, end).then_some(controls_at)
+    let tail = after_list(elements_at, form.reference_len())?;
+    let (suppressed, end) = suppressed_keys(
+        bytes,
+        tail.checked_add(form.suffix(suffix::SUPPRESSED_COUNT))?,
+    )?;
+    record_ends_at(bytes, at, end).then_some((controls_at, suppressed))
 }
 
-/// Header offsets of the frames of `record_index` whose class tag names
-/// `type_guid`, at any version.
 fn record_frames_of_type<'a>(
     bytes: &'a [u8],
     records: &'a IndexedRecordOffsets,
-    class_types: &'a std::collections::HashMap<u32, &crate::records::entity_header::SegmentType>,
+    class_types: &'a std::collections::HashMap<
+        u32,
+        &cadmpeg_f3d_native::records::entity_header::SegmentType,
+    >,
     record_index: u32,
     type_guid: &'a str,
-) -> impl Iterator<Item = (usize, &'a crate::records::entity_header::SegmentType)> + 'a {
+) -> impl Iterator<
+    Item = (
+        usize,
+        &'a cadmpeg_f3d_native::records::entity_header::SegmentType,
+    ),
+> + 'a {
     records.offsets(record_index).iter().filter_map(move |at| {
         let row = bytes
             .get(at + 4..at + 7)
             .and_then(|tag| std::str::from_utf8(tag).ok())
             .and_then(|tag| tag.parse::<u32>().ok())
             .and_then(|tag| class_types.get(&tag))?;
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(type_guid)
-            .then_some((*at, *row))
+        row.is_type(type_guid).then_some((*at, *row))
     })
 }
 
-/// Header offset of the frame of `record_index` whose class tag names the
-/// type GUID. That frame must be unique, carry `version`, and be the first one
-/// of its record index.
 fn typed_record(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    class_types: &std::collections::HashMap<u32, &crate::records::entity_header::SegmentType>,
+    class_types: &std::collections::HashMap<
+        u32,
+        &cadmpeg_f3d_native::records::entity_header::SegmentType,
+    >,
     record_index: u32,
     (type_guid, version): (&str, u32),
 ) -> Option<usize> {
@@ -269,13 +293,9 @@ fn typed_record(
     .then_some(at)
 }
 
-/// Whether the record at `at` ends at the next indexed header, at `end`.
 fn record_ends_at(bytes: &[u8], at: usize, end: usize) -> bool {
     (|| {
         let window = bytes.get(..end.checked_add(11)?.min(bytes.len()))?;
         next_indexed_record_offset(window, at.checked_add(11)?)
     })() == Some(end)
 }
-
-#[cfg(test)]
-mod tests;

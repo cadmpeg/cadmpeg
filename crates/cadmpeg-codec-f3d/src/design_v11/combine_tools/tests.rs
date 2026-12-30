@@ -2,30 +2,32 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::records::feature::combine::BooleanKind;
 use cadmpeg_core::decode::DecodeDepth;
+use cadmpeg_f3d_native::records::feature::combine::BooleanKind;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
     DefinitionRef, OccurrencePath, PathStep, PickContext, Picked, Picks, StepRef,
 };
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::design::test_support::synthetic_feature_timelines;
 use crate::loss::F3dLossCode;
-use crate::records::bodies::{BodyVisibility, BodyVisibilityWire};
-use crate::records::feature::combine::{
+use cadmpeg_f3d_native::records::bodies::{BodyVisibility, BodyVisibilityWire};
+use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineBodySelection, DesignCombineExternalBodyIdentity,
     DesignCombineExternalBodyIdentityWire, DesignCombineForm,
     DesignCombineLegacyExternalBodyIdentity, DesignCombineOperation, DesignCombineTools,
+    DesignExternalDocument, DesignExternalSelectorHead,
 };
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::xref::{XrefPlacementSource, XrefReference};
+use cadmpeg_f3d_native::records::xref::{XrefPlacementSource, XrefReference};
 
 const SCOPE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
 const MEMBER_SCOPE: &str =
@@ -35,17 +37,12 @@ const REFERENCE: &str = "f3d:xref:reference#0-occurrence-0";
 const MEMBER: &str = "f3d:xref:product-definition#role-r/reference-0/occurrence-0";
 const MEMBER_BODY: &str = "f3d:role-r/reference-0/occurrence-0@brep:entity#1";
 const OTHER_BODY: &str = "f3d:role-r/reference-0/occurrence-0@brep:entity#2";
-/// The source occurrence identity that the legacy placement fixture stores.
 const SOURCE_OCCURRENCE: u64 = 0x0102_0304_0506_0708;
 const BROWSER_NODE: u64 = 303;
-/// The second occurrence of the member, its reference, and the source
-/// occurrence identity that its placement stores.
 const OTHER_OCCURRENCE: &str = "f3d:model:occurrence#xref-0-1";
 const OTHER_REFERENCE: &str = "f3d:xref:reference#0-occurrence-1";
 const OTHER_SOURCE_OCCURRENCE: u64 = SOURCE_OCCURRENCE + 16;
 
-/// One tool selector: the source occurrence, browser node, and occurrence
-/// reference it stores.
 type Tool = (u64, u64, u64);
 
 const TOOL: Tool = (SOURCE_OCCURRENCE, BROWSER_NODE, 500);
@@ -77,33 +74,34 @@ fn identity(
 
 fn modern_identity() -> DesignCombineExternalBodyIdentity {
     DesignCombineExternalBodyIdentityWire {
-        selector_asset_id: "11111111-1111-4111-8111-111111111111"
-            .to_owned()
-            .try_into()
-            .expect("GUID"),
-        selector_asset_id_offset: 44,
-        selector_context_id: "22222222-2222-4222-8222-222222222222"
-            .to_owned()
-            .try_into()
-            .expect("GUID"),
-        selector_context_id_offset: 120,
-        occurrence_reference: 500,
-        occurrence_reference_offset: 205,
+        selector: DesignExternalSelectorHead {
+            selector_asset_id: "11111111-1111-4111-8111-111111111111"
+                .to_owned()
+                .try_into()
+                .expect("GUID"),
+            selector_asset_id_offset: 44,
+            selector_context_id: "22222222-2222-4222-8222-222222222222"
+                .to_owned()
+                .try_into()
+                .expect("GUID"),
+            selector_context_id_offset: 120,
+            occurrence_reference: 500,
+            occurrence_reference_offset: 205,
+        },
         external_body_reference: 700,
         external_body_reference_offset: 220,
-        external_segment: 2,
-        external_segment_offset: 229,
-        external_asset_id: "11111111-1111-4111-8111-111111111111"
-            .to_owned()
-            .try_into()
-            .expect("GUID"),
-        external_asset_id_offset: 237,
-        external_link_name: "component-body-link".into(),
-        external_link_name_offset: 314,
-        external_property_key: None,
-        external_property_key_offset: None,
-        external_version_urn: None,
-        external_version_urn_offset: None,
+        document: DesignExternalDocument {
+            external_segment: 2,
+            external_segment_offset: 229,
+            external_asset_id: "11111111-1111-4111-8111-111111111111"
+                .to_owned()
+                .try_into()
+                .expect("GUID"),
+            external_asset_id_offset: 237,
+            external_link_name: "component-body-link".into(),
+            external_link_name_offset: 314,
+            external_version: None,
+        },
         tail_values: [0, 0],
         tail_value_offsets: [359, 371],
     }
@@ -111,8 +109,6 @@ fn modern_identity() -> DesignCombineExternalBodyIdentity {
     .unwrap()
 }
 
-/// A Combine whose tools store the legacy selectors `tools`; `None` is a tool
-/// of the same design.
 fn scope(tools: &[Option<Tool>]) -> DesignParameterScope {
     let selection = |(index, tool): (usize, &Option<Tool>)| DesignCombineBodySelection {
         record_index: 12 + u32::try_from(index).unwrap(),
@@ -122,7 +118,7 @@ fn scope(tools: &[Option<Tool>]) -> DesignParameterScope {
     };
     let mut selections = tools.iter().enumerate().map(selection);
     let first = selections.next().unwrap();
-    let mut scope = DesignParameterScope::empty(SCOPE, DesignFeatureKind::Combine, 10);
+    let mut scope = DesignParameterScope::try_empty(SCOPE, DesignFeatureKind::Combine, 10).unwrap();
     if let DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
         slot.operation = Some(DesignCombineOperation {
             form: DesignCombineForm::ExtendedReference,
@@ -136,7 +132,8 @@ fn scope(tools: &[Option<Tool>]) -> DesignParameterScope {
                 first,
                 additional: selections.collect(),
             },
-            destination: crate::records::feature::combine::DesignCombineDestination::default(),
+            destination:
+                cadmpeg_f3d_native::records::feature::combine::DesignCombineDestination::default(),
             created_body_nodes: Vec::new(),
             consumed_body_nodes: Vec::new(),
         });
@@ -162,7 +159,6 @@ fn visibility(body: &str, selector: u64, browser_node_entity: u64) -> BodyVisibi
     .unwrap()
 }
 
-/// The occurrence placement record that stores [`SOURCE_OCCURRENCE`].
 fn placement() -> Vec<u8> {
     crate::test_support::legacy_attributed_external_placement(
         crate::test_support::assembly_fixture::XREF_ROLE,
@@ -171,7 +167,6 @@ fn placement() -> Vec<u8> {
     )
 }
 
-/// `frame` with [`OTHER_SOURCE_OCCURRENCE`] in place of [`SOURCE_OCCURRENCE`].
 fn other(frame: &[u8]) -> Vec<u8> {
     let stored = SOURCE_OCCURRENCE.to_le_bytes();
     let mut frame = frame.to_vec();
@@ -183,7 +178,6 @@ fn other(frame: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// The reference `ordinal` that `frame` places.
 fn reference(id: &str, ordinal: u32, frame: Vec<u8>) -> XrefReference {
     XrefReference {
         current_pose: None,
@@ -212,9 +206,6 @@ fn reference(id: &str, ordinal: u32, frame: Vec<u8>) -> XrefReference {
     }
 }
 
-/// An archive whose root document holds the Combine of `tools` and two
-/// occurrences, placed by `frame` and its [`other`], of a member whose bodies
-/// have `visibilities`. The member is a design scope where `timeline` is set.
 fn archive(
     frame: Vec<u8>,
     tools: &[Option<Tool>],
@@ -257,18 +248,14 @@ fn archive(
     ];
     let mut scopes = vec![scope(tools)];
     if timeline {
-        scopes.push(DesignParameterScope::empty(
-            MEMBER_SCOPE,
-            DesignFeatureKind::Extrude,
-            10,
-        ));
+        scopes.push(
+            DesignParameterScope::try_empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10).unwrap(),
+        );
     }
     let timelines = synthetic_feature_timelines(&scopes);
     crate::test_support::with_decode_context(|ctx| {
         let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-        namespace
-            .set_arena(ctx, "design_parameter_scopes", &scopes)
-            .unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(ctx, namespace, &scopes).unwrap();
         namespace
             .set_arena(ctx, "design_feature_timelines", &timelines)
             .unwrap();
@@ -282,8 +269,6 @@ fn archive(
     ir
 }
 
-/// The tool picks of the one Combine of the design of `ir`, and the losses of
-/// the tools.
 fn projected(mut ir: cadmpeg_ir::CadIr) -> (Vec<Picked>, Vec<LossNote>) {
     let mut losses = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
@@ -321,15 +306,12 @@ fn projected(mut ir: cadmpeg_ir::CadIr) -> (Vec<Picked>, Vec<LossNote>) {
     (members.as_slice().to_vec(), losses)
 }
 
-/// The path that steps once, to `occurrence`.
 fn path(occurrence: &str) -> OccurrencePath {
-    OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(OccurrenceId::mint(occurrence).unwrap()),
-        configuration: None,
-    }])
+    OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+        OccurrenceId::mint(occurrence).unwrap(),
+    ))])
 }
 
-/// Assert that `pick` names the final state of `body` through `occurrence`.
 fn assert_binds(pick: &Picked, occurrence: &str, body: &str) {
     assert_eq!(
         pick.context,
@@ -404,7 +386,6 @@ fn legacy_tools_name_distinct_bodies_in_tool_order() {
     );
 }
 
-/// The tools of one Combine can name bodies of different occurrences.
 #[test]
 fn legacy_tools_name_one_body_of_two_occurrences() {
     let ir = archive(
@@ -464,8 +445,6 @@ fn a_legacy_tool_without_a_unique_join_states_no_body_and_charges_a_loss() {
     }
 }
 
-/// A member that is no design scope has no current state: the pick names the
-/// occurrence, and the missing body is charged.
 #[test]
 fn a_legacy_tool_of_a_member_without_a_design_scope_names_the_occurrence_alone() {
     let ir = archive(
@@ -486,9 +465,6 @@ fn a_legacy_tool_of_a_member_without_a_design_scope_names_the_occurrence_alone()
     assert_charges(&losses, F3dLossCode::FeatureCombineToolExternalBodyUnbound);
 }
 
-/// A legacy selector beside a tool of the same design, and two selectors of
-/// one identity, name no bodies: an archive and a document on its own charge
-/// them once.
 #[test]
 fn mixed_and_repeated_legacy_tools_are_charged_once() {
     for tools in [[Some(TOOL), None], [Some(TOOL), Some(TOOL)]] {
@@ -517,8 +493,6 @@ fn mixed_and_repeated_legacy_tools_are_charged_once() {
     }
 }
 
-/// A Combine of an embedded component names the body of a design inserted
-/// beside that component in the assembly of its scope.
 #[test]
 fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
     const COMPONENT_OCCURRENCE: &str = "f3d:model:occurrence#component";
@@ -541,12 +515,15 @@ fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
         .push(Occurrence::new(occurrence, component.clone(), None));
     let mut host = scope(&[Some(TOOL)]);
     host.product_owner = Some(DesignScopeOwner::Component(component));
-    let member = DesignParameterScope::empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10);
+    let member =
+        DesignParameterScope::try_empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10).unwrap();
     crate::test_support::with_decode_context(|ctx| {
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-            .set_arena(ctx, "design_parameter_scopes", &[host, member])
-            .unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+            ctx,
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+            &[host, member],
+        )
+        .unwrap();
     });
     let (picks, losses) = projected(ir);
     let [pick] = picks.as_slice() else {
@@ -555,10 +532,7 @@ fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
     assert_eq!(
         pick.context,
         Some(PickContext::InContext {
-            assembly: DefinitionRef {
-                definition: crate::tree::file_root_id(),
-                configuration: None,
-            },
+            assembly: DefinitionRef::new(crate::tree::file_root_id()),
             own: Some(path(COMPONENT_OCCURRENCE)),
             target: Some(path(OCCURRENCE)),
         })
@@ -573,7 +547,6 @@ fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
     );
 }
 
-/// No record of an archive joins the modern selector of a tool to a body.
 #[test]
 fn a_modern_cross_document_tool_states_no_body_and_charges_a_loss() {
     let mut ir = archive(
@@ -588,12 +561,15 @@ fn a_modern_cross_document_tool_states_no_body_and_charges_a_loss() {
         tool.legacy_external_identity = None;
         tool.external_identity = Some(modern_identity());
     }
-    let member = DesignParameterScope::empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10);
+    let member =
+        DesignParameterScope::try_empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10).unwrap();
     crate::test_support::with_decode_context(|ctx| {
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-            .set_arena(ctx, "design_parameter_scopes", &[host, member])
-            .unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+            ctx,
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+            &[host, member],
+        )
+        .unwrap();
     });
     let (picks, losses) = projected(ir);
     assert!(picks.iter().all(|pick| pick.context.is_none()));

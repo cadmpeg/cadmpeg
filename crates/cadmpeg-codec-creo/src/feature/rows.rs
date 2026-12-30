@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::{contains, find_from, find_in};
-use cadmpeg_core::decode::{bounded_len, index_from_u32};
+use cadmpeg_core::decode::bounded_len;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -16,46 +16,35 @@ use super::helpers::decode_exact_scalars;
 use super::operations::FeatureRecipe;
 use super::schema::SchemaClass;
 
-/// One byte-bounded positional `AllFeatur` row for a known model feature.
+pub(crate) mod linear;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRow {
-    /// Feature identifier decoded from the row prefix.
     pub(crate) feature_id: u32,
-    /// Root `FeatDefs` schema class from the fixed row prefix.
     pub(crate) root_schema_class: Option<SchemaClass>,
-    /// Absolute offset of the containing `AllFeatur` section. Replay state is
-    /// scoped to this stream.
     pub(crate) stream_offset: usize,
-    /// Row bytes after the compact feature identifier, ending before the next
-    /// known feature row or at the end of the section.
     pub(crate) body: FeatureRowBody,
-    /// Byte offset of `body[0]` in the original stream.
     pub(crate) body_offset: usize,
-    /// Byte offset of the feature identifier in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureRow {
-    /// Offset in `body` immediately after the fixed `e3 f6 <class> e1` prefix.
     fn schema_prefix_end(&self) -> Option<usize> {
         (0..self.body.len().min(20)).find_map(|offset| {
             if self.body.get(offset..offset + 2) != Some(&[0xe3, 0xf6]) {
                 return None;
             }
-            let (schema_class, after) = psb::compact_int(&self.body, offset + 2);
+            let (schema_class, after) = psb::compact_int(&self.body, offset + 2)?;
             (Some(SchemaClass::from(schema_class)) == self.root_schema_class
                 && self.body.get(after) == Some(&0xe1))
             .then_some(after + 1)
         })
     }
 
-    /// Stored `feat_type_ptr.form`.
     pub(crate) fn feature_form(&self) -> Option<u32> {
-        psb::complete_compact_int(&self.body, self.schema_prefix_end()?).map(|(form, _)| form)
+        psb::compact_int(&self.body, self.schema_prefix_end()?).map(|(form, _)| form)
     }
 
-    /// Section-sweep recipe that a class-916 or class-917 row states through
-    /// its feature form: `1` is a linear sweep and `2` a rotational sweep.
     pub(crate) fn section_sweep_form_recipe(&self) -> Option<FeatureRecipe> {
         let rotational = match self.feature_form()? {
             1 => false,
@@ -72,7 +61,6 @@ impl FeatureRow {
     }
 }
 
-/// Row bytes with a complete two-byte header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRowBody(Vec<u8>);
 
@@ -96,105 +84,67 @@ impl std::ops::Deref for FeatureRowBody {
 }
 
 impl FeatureRowBody {
-    /// Two header bytes at the start of the row body.
     pub(crate) fn header(&self) -> [u8; 2] {
         [self.0[0], self.0[1]]
     }
 }
 
-/// One short-form scalar candidate from a class-913 round replay record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FeatureRoundReplayScalar {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Decoded short-form scalar value.
     pub(crate) value: FiniteReal,
-    /// Absolute byte offset of the scalar in the source stream.
     pub(super) offset: usize,
-    /// Absolute byte offset of the enclosing `cr_flags_xar` record.
     pub(super) record_offset: usize,
 }
 
-/// One labeled procedural-choice span inside a known feature row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureChoice {
-    /// Owning feature row identifier.
     pub(crate) feature_id: u32,
-    /// Procedural choice label without its NUL terminator.
     pub(crate) label: String,
-    /// Named-record type byte when the label has an `e0` header.
     pub(crate) type_byte: Option<u8>,
-    /// Exact bytes from the label terminator to the next choice span.
     pub(crate) payload: Vec<u8>,
-    /// Byte offset of `payload[0]` in the original stream.
     pub(crate) payload_offset: usize,
-    /// Byte offset of the choice header or bare label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Byte-declared wrapper around one procedural choice field value.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FeatureFieldValue {
-    /// No payload bytes follow the field header.
     Empty,
-    /// One compact integer occupying the complete field payload.
     CompactInt(u32),
     /// An `f8` count followed by exactly that many compact integers.
     CompactIntArray(Vec<u32>),
     /// One canonical `f7` entity reference, optionally followed by `fb`.
     EntityReference {
-        /// Walker-order entity identifier.
         entity_id: u32,
         /// Whether an `fb` terminator follows the identifier.
         terminated: bool,
     },
-    /// An `f9 <dimensions> <count>` scalar-array wrapper and its undecoded body.
     ScalarArray {
-        /// Scalar tuple dimensionality from the wrapper.
         dimensions: u32,
-        /// Number of scalar tuples from the wrapper.
         count: u32,
-        /// Exact scalar-body bytes after the wrapper header.
         body: Vec<u8>,
-        /// Values when exactly `dimensions × count` defined scalar tokens
-        /// consume the complete body.
         decoded_values: Option<Vec<f64>>,
     },
-    /// Bytes whose enclosing field is known but whose wrapper is not.
     Raw(Vec<u8>),
 }
 
-/// One named field bounded inside a procedural choice span.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureChoiceField {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Owning procedural choice label.
     pub(crate) choice_label: String,
-    /// Field name from its named-record header.
     pub(crate) name: String,
-    /// Named-record type byte.
     pub(crate) type_byte: u8,
-    /// Structurally decoded field-value wrapper.
     pub(crate) value: FeatureFieldValue,
-    /// Byte offset of the named-record header in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Generated-geometry namespace declared inside a feature row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FeatureGeometryTableKind {
-    /// `edg_id_tab_ptr` edge identifiers.
     EdgeIds,
-    /// `lo_id_tab_ptr` loop identifiers.
     LoopIds,
-    /// `bnd_type` boundary records.
     Boundaries,
-    /// `used_bodies` body references.
     UsedBodies,
-    /// `geom_lists` geometry-list references.
     GeometryLists,
-    /// `dtm_id_tab` datum identifiers, absent when the body is incomplete.
     DatumIds(Option<Vec<u32>>),
 }
 
@@ -207,140 +157,86 @@ impl FeatureGeometryTableKind {
     }
 }
 
-/// One typed generated-geometry table header owned by a feature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureGeometryTable {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Declared namespace kind.
     pub(crate) kind: FeatureGeometryTableKind,
-    /// Declared entry count.
     pub(crate) count: u32,
-    /// Entity-class identifier following the `f7` marker.
     pub(crate) entity_class: u32,
-    /// Byte offset of the field label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Namespace of IDs affected by a procedural feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum AffectedIdKind {
-    /// `geoms_affected` geometry identifiers.
     Geometry,
-    /// `edgs_affected` edge identifiers.
     Edges,
-    /// `strong_parents` parent-feature identifiers.
     StrongParents,
-    /// `parent_table` regeneration-parent feature identifiers.
     Parents,
-    /// `contours` contour identifiers.
     Contours,
-    /// `qlts_affected` quilt-entity identifiers.
     Quilts,
 }
 
-/// One complete affected-ID array owned by a feature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureAffectedIds {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Affected namespace.
     pub(crate) kind: AffectedIdKind,
-    /// Declared compact identifiers in stored order.
     pub(crate) ids: Vec<u32>,
-    /// Byte offset of the named field header in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Whether an affected-array extent is present or inherited at its schema
-/// position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReplayExtentSource {
-    /// An `f8 <count>` opener occurs at this position.
     Explicit,
     /// The position omits `f8` and reuses the preceding extent in this schema
     /// stream.
     Inherited,
 }
 
-/// Geometry and edge operands recovered from a class-913 positional replay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureReplayAffectedIds {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Geometry identifiers at the first affected-array schema position.
     pub(crate) geometry_ids: Vec<u32>,
-    /// Edge identifiers at the second affected-array schema position.
     pub(crate) edge_ids: Vec<u32>,
-    /// Encoding of the geometry-array extent.
     pub(crate) geometry_extent: ReplayExtentSource,
-    /// Encoding of the edge-array extent.
     pub(crate) edge_extent: ReplayExtentSource,
-    /// Byte offset of the replay anchor in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Geometry, edge, and quilt operands recovered from a class-946 positional replay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSurfaceMergeAffectedIds {
-    /// Owning surface-merge feature identifier.
     pub(crate) feature_id: u32,
-    /// Geometry identifiers at the first affected-array schema position.
     pub(crate) geometry_ids: Vec<u32>,
-    /// Edge identifiers at the second affected-array schema position.
     pub(crate) edge_ids: Vec<u32>,
-    /// Quilt identifiers at the third affected-array schema position.
     pub(crate) quilt_ids: Vec<u32>,
-    /// Encoding of the geometry-array extent.
     pub(crate) geometry_extent: ReplayExtentSource,
-    /// Encoding of the edge-array extent.
     pub(crate) edge_extent: ReplayExtentSource,
-    /// Encoding of the quilt-array extent.
     pub(crate) quilt_extent: ReplayExtentSource,
-    /// Byte offset of the replay anchor in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Which named direction lane occurs in a loop-restoration record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoopRestoreDirectionLane {
-    /// `direction`.
     Primary,
-    /// `direction2`.
     Secondary,
 }
 
-/// One named compact direction value in a loop-restoration record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureLoopRestoreDirection {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Primary or secondary direction lane.
     pub(crate) lane: LoopRestoreDirectionLane,
-    /// Complete compact-integer value.
     pub(crate) value: u32,
-    /// Byte offset of the named field header in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One ordered feature-local loop identity from a complete `lo_hist` roster.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureLoopHistoryEntry {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Zero-based position in the feature's loop roster.
     pub(crate) ordinal: u32,
-    /// Feature-local loop identifier.
     pub(crate) loop_id: u32,
-    /// Physical tokens after the loop identifier, in stored order.
     pub(super) field_bytes: Vec<Vec<u8>>,
-    /// Subtype, three operands, and type after logical zero-run expansion.
     pub(crate) logical_fields: [Option<u32>; 5],
-    /// Stored row boundary form.
     pub(crate) boundary: FeatureLoopHistoryBoundary,
-    /// Byte offset of the loop identifier in the original stream.
     pub(crate) offset: usize,
-    /// Byte offset immediately after the row, excluding a following named header.
     pub(crate) end_offset: usize,
 }
 
@@ -364,29 +260,19 @@ pub(crate) fn dummy_loop_history_entry() -> FeatureLoopHistoryEntry {
     }
 }
 
-/// Boundary form terminating one `lo_hist` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FeatureLoopHistoryBoundary {
     /// Bare `e3` terminator.
     CompoundClose,
-    /// `f1 f7 <reference> e3` terminator.
     ReferenceContinue(u32),
-    /// `f2 f7 <reference> e3` terminator.
     ReferenceFinal(u32),
-    /// `f2 f7 <reference>` table separator directly before the next array
-    /// header bounds the final row.
     TableSeparator(u32),
-    /// The next named-record header bounds the final row.
     NamedRecord,
 }
 
-/// One full-turn rotational extent from an `AllFeatur` feature row and its
-/// model angular dimension.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRevolutionExtent {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Byte offset of the stored `angle_choice` value.
     pub(crate) offset: usize,
 }
 
@@ -403,55 +289,112 @@ const CHOICE_LABELS: &[&[u8]] = &[
     b"misc_choice",
 ];
 
+/// The feature identifier and schema class of a row head at `offset` that no
+/// list of features needs to confirm: nothing but the attribute bytes stands
+/// between a nonzero identifier and its schema marker, and the schema class is
+/// one that rows use.
+fn row_head(payload: &[u8], offset: usize) -> Option<(u32, SchemaClass)> {
+    const LOWEST_ROW_CLASS: u32 = 911;
+    let (id, body_start) = psb::wide_reference_id(payload, offset)?;
+    let body = payload.get(body_start..)?;
+    let marker = body
+        .iter()
+        .take(16)
+        .position(|&byte| byte == psb::token::COMPOUND_CLOSE)
+        .filter(|&length| length >= 2)?;
+    (id != 0 && body.get(marker + 1) == Some(&0xf6)).then_some(())?;
+    let (class, after) = psb::compact_int(body, marker + 2)?;
+    (class >= LOWEST_ROW_CLASS && body.get(after) == Some(&0xe1))
+        .then_some((id, SchemaClass::from(class)))
+}
+
+/// The offsets where a row can start: the stream start, the end of the section
+/// header line, and every byte after a compound close.
+fn row_boundaries(payload: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    let header_end = payload
+        .first()
+        .filter(|&&byte| byte == b'#')
+        .and_then(|_| payload.iter().position(|&byte| byte == b'\n'))
+        .map(|newline| newline + 1);
+    (0..payload.len()).filter(move |&offset| {
+        offset == 0
+            || header_end == Some(offset)
+            || payload.get(offset - 1) == Some(&psb::token::COMPOUND_CLOSE)
+    })
+}
+
+/// The offset and feature identifier of every row head.
+fn row_heads(payload: &[u8]) -> impl Iterator<Item = (usize, u32)> + '_ {
+    row_boundaries(payload)
+        .filter_map(|offset| row_head(payload, offset).map(|(id, _)| (offset, id)))
+}
+
+/// Decode every row that has a row head, whether or not a list names its
+/// feature. Each row ends at the next row head.
+pub(crate) fn section_owner_rows(payload: &[u8], stream_offset: usize) -> Vec<FeatureRow> {
+    let heads: Vec<_> = row_heads(payload).collect();
+    let ends = heads
+        .iter()
+        .skip(1)
+        .map(|&(next, _)| next)
+        .chain([payload.len()]);
+    let spans = heads
+        .iter()
+        .zip(ends)
+        .map(|(&(start, id), end)| (start, end, id))
+        .collect();
+    rows_in_spans(payload, spans, stream_offset)
+}
+
+/// The rows of the features in `feature_ids`. A row ends at the next row head,
+/// also when that head belongs to a feature outside `feature_ids`.
 pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usize, usize, u32)> {
-    // The raw section header is present when the caller passes the complete
-    // section extent instead of the payload after `#<name>\n`.
-    let section_header_end = if payload.first() == Some(&b'#') {
-        payload
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .map(|newline| newline + 1)
-    } else {
-        None
-    };
+    split_row_spans(payload, feature_ids).0
+}
+
+type RowSpans = Vec<(usize, usize, u32)>;
+
+/// The rows of the features in `feature_ids`, and the rows of all others.
+fn split_row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> (RowSpans, RowSpans) {
+    let other_starts: BTreeMap<_, _> = row_heads(payload)
+        .filter(|(_, id)| !feature_ids.contains(id))
+        .collect();
     let mut starts = Vec::new();
-    for offset in 0..payload.len() {
-        let Ok((id, after)) = psb::reference_id(payload, offset) else {
+    for offset in row_boundaries(payload) {
+        let Some((id, after)) = psb::wide_reference_id(payload, offset) else {
             continue;
         };
         let Some(prefix_end) = after.checked_add(16) else {
             continue;
         };
         let prefix_end = prefix_end.min(payload.len());
-        // Row-like identifiers inside a body are not boundaries. A compound
-        // close is the only in-body boundary; the section header is the
-        // corresponding boundary before the first row.
-        let starts_at_row_boundary = offset == 0
-            || section_header_end == Some(offset)
-            || (offset > 0 && payload[offset - 1] == psb::token::COMPOUND_CLOSE);
-        if starts_at_row_boundary
-            && feature_ids.contains(&id)
-            && payload.get(after..after + 2).is_some()
-        {
-            let schema_class = row_root_schema_class(payload, offset, prefix_end).or_else(|| {
-                row_root_schema_class(payload, offset, payload.len())
-                    .filter(|schema| *schema == SchemaClass::Hole)
-            });
+        if feature_ids.contains(&id) && payload.get(after..after + 2).is_some() {
+            let schema_class = row_root_schema_class(payload, offset, prefix_end)
+                .or_else(|| {
+                    row_root_schema_class(payload, offset, payload.len())
+                        .filter(|schema| *schema == SchemaClass::Hole)
+                })
+                .or_else(|| row_head(payload, offset).map(|(_, class)| class));
             if let Some(schema_class) = schema_class {
                 starts.push((offset, id, schema_class == SchemaClass::Hole));
             }
         }
     }
     starts.sort_unstable_by(Ord::cmp);
-    // One stream can expose the same feature identifier under conflicting
-    // schema classes, but one identifier/class pair is one row.
+    let next_other = |start: usize| {
+        other_starts
+            .range(start + 1..)
+            .next()
+            .map_or(payload.len(), |(&next, _)| next)
+    };
     let mut seen_ids = BTreeSet::new();
     let mut seen_schema_classes = BTreeSet::new();
-    let mut retained_starts = Vec::new();
+    let mut retained_spans = Vec::new();
     for (index, &(start, id, hole)) in starts.iter().enumerate() {
         let candidate_end = starts
             .get(index + 1)
-            .map_or(payload.len(), |&(next, _, _)| next);
+            .map_or(payload.len(), |&(next, _, _)| next)
+            .min(next_other(start));
         let schema_class = row_root_schema_class(payload, start, candidate_end);
         if hole && schema_class != Some(SchemaClass::Hole) {
             continue;
@@ -460,22 +403,25 @@ pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usi
         let has_new_schema_class =
             schema_class.is_some_and(|schema_class| seen_schema_classes.insert((id, schema_class)));
         if first_for_id || has_new_schema_class {
-            retained_starts.push((start, id));
+            retained_spans.push((start, candidate_end, id));
         }
     }
-    let mut spans = Vec::new();
-    for (index, &(start, id)) in retained_starts.iter().enumerate() {
-        let end = retained_starts
-            .get(index + 1)
-            .map_or(payload.len(), |&(next, _)| next);
-        spans.push((start, end, id));
-    }
-    spans
+    let other_spans = other_starts
+        .iter()
+        .map(|(&start, &id)| {
+            let next_listed = starts.partition_point(|&(next, _, _)| next <= start);
+            let end = starts
+                .get(next_listed)
+                .map_or(payload.len(), |&(next, _, _)| next)
+                .min(next_other(start));
+            (start, end, id)
+        })
+        .collect();
+    (retained_spans, other_spans)
 }
 
-/// Read the fixed-prefix root schema class from one candidate row span.
 fn row_root_schema_class(payload: &[u8], start: usize, end: usize) -> Option<SchemaClass> {
-    let (_, body_start) = psb::reference_id(payload, start).ok()?;
+    let (_, body_start) = psb::wide_reference_id(payload, start)?;
     let body = payload.get(body_start..end)?;
     body[..body.len().min(16)]
         .windows(2)
@@ -483,22 +429,34 @@ fn row_root_schema_class(payload: &[u8], start: usize, end: usize) -> Option<Sch
         .filter(|(relative, window)| *relative >= 2 && *window == [0xe3, 0xf6])
         .find_map(|(relative, _)| {
             let value_offset = body_start + relative + 2;
-            let (value, after) = psb::compact_int(payload, value_offset);
-            (after > value_offset && after < end && payload.get(after) == Some(&0xe1))
-                .then_some(SchemaClass::from(value))
+            let (value, after) = psb::compact_int(payload, value_offset)?;
+            (after < end && payload.get(after) == Some(&0xe1)).then_some(SchemaClass::from(value))
         })
 }
 
-/// Decode positional `AllFeatur` rows whose identifiers exist in a decoded
-/// model-feature namespace. Unknown feature-like byte sequences remain unclaimed.
 pub(crate) fn rows(
     payload: &[u8],
     feature_ids: &BTreeSet<u32>,
     stream_offset: usize,
 ) -> Vec<FeatureRow> {
+    rows_in_spans(payload, row_spans(payload, feature_ids), stream_offset)
+}
+
+/// Decode the rows of the features outside `feature_ids`. They state no model
+/// feature. Their bytes can hold saved sections.
+pub(crate) fn unlisted_rows(
+    payload: &[u8],
+    feature_ids: &BTreeSet<u32>,
+    stream_offset: usize,
+) -> Vec<FeatureRow> {
+    let (_, spans) = split_row_spans(payload, feature_ids);
+    rows_in_spans(payload, spans, stream_offset)
+}
+
+fn rows_in_spans(payload: &[u8], spans: RowSpans, stream_offset: usize) -> Vec<FeatureRow> {
     let mut decoded = Vec::new();
-    for (start, end, feature_id) in row_spans(payload, feature_ids) {
-        let Ok((_, body_start)) = psb::reference_id(payload, start) else {
+    for (start, end, feature_id) in spans {
+        let Some((_, body_start)) = psb::wide_reference_id(payload, start) else {
             continue;
         };
         let Some(body) = payload.get(body_start..end).filter(|body| body.len() >= 2) else {
@@ -506,7 +464,8 @@ pub(crate) fn rows(
         };
         decoded.push(FeatureRow {
             feature_id,
-            root_schema_class: row_root_schema_class(payload, start, end),
+            root_schema_class: row_root_schema_class(payload, start, end)
+                .or_else(|| row_head(payload, start).map(|(_, class)| class)),
             stream_offset,
             body: FeatureRowBody(body.to_vec()),
             body_offset: stream_offset + body_start,
@@ -594,9 +553,7 @@ fn round_replay_token_end(body: &[u8], offset: usize, end: usize) -> Option<usiz
     let next = match head {
         0x19 | 0x28 | 0x32 | 0x37 | 0x41 => offset.checked_add(8)?,
         0x31 | 0x4f | 0x90 | 0xd5 | 0xd7 => offset.checked_add(7)?,
-        // The token is the head byte and one compact integer, so it ends where the
-        // compact integer ends.
-        0x18 => psb::compact_int(body, offset + 1).1,
+        0x18 => scalar::cache_index(body, offset + 1)?.1,
         _ => scalar::decode(body, offset)
             .map(|(_, scalar_end)| scalar_end)
             .or_else(|| {
@@ -606,7 +563,6 @@ fn round_replay_token_end(body: &[u8], offset: usize, end: usize) -> Option<usiz
     (next > offset && next <= end).then_some(next)
 }
 
-/// Bound recognized procedural-choice labels within decoded feature rows.
 pub(crate) fn choices(rows: &[FeatureRow]) -> Result<Vec<FeatureChoice>, CodecError> {
     let mut result = Vec::new();
     for row in rows {
@@ -668,24 +624,19 @@ pub(super) fn field_value(payload: &[u8]) -> FeatureFieldValue {
         return FeatureFieldValue::Empty;
     }
     if payload[0] == psb::token::SCALAR_BODY {
-        let (dimensions, dimensions_end) = psb::compact_int(payload, 1);
-        let (count, values_start) = psb::compact_int(payload, dimensions_end);
-        let slot_count = usize::try_from(dimensions).ok().and_then(|dimensions| {
-            usize::try_from(count)
-                .ok()
-                .and_then(|count| dimensions.checked_mul(count))
-        });
-        let Some((slot_count, remaining)) = slot_count.and_then(|slot_count| {
-            scalar::admitted_scalar_body(payload, dimensions_end, values_start, slot_count)
-                .map(|remaining| (slot_count, remaining))
-        }) else {
+        let Some((header, remaining)) =
+            scalar::dimensioned_scalar_header(payload).and_then(|header| {
+                scalar::admitted_scalar_body(payload, header.values_start, header.slot_count)
+                    .map(|remaining| (header, remaining))
+            })
+        else {
             return FeatureFieldValue::Raw(payload.to_vec());
         };
-        let cache = scalar::ScalarCache::from_section_checked(payload);
-        let decoded_values = decode_exact_scalars(remaining, slot_count, &cache);
+        let cache = scalar::ScalarCache::from_section(payload);
+        let decoded_values = decode_exact_scalars(remaining, header.slot_count, &cache);
         return FeatureFieldValue::ScalarArray {
-            dimensions,
-            count,
+            dimensions: header.dimensions,
+            count: header.count,
             body: remaining.to_vec(),
             decoded_values,
         };
@@ -701,33 +652,17 @@ pub(super) fn field_value(payload: &[u8]) -> FeatureFieldValue {
             }
         }
     }
-    if payload[0] == psb::token::ARRAY_OPEN {
-        let (count, mut cursor) = psb::compact_int(payload, 1);
-        let mut values = Vec::new();
-        for _ in 0..count {
-            let (value, next) = psb::compact_int(payload, cursor);
-            if next == cursor {
-                return FeatureFieldValue::Raw(payload.to_vec());
-            }
-            values.push(value);
-            cursor = next;
-        }
-        if cursor == payload.len()
-            || cursor + 1 == payload.len() && payload[cursor] == psb::token::ARRAY_CLOSE
-        {
+    if let Some((values, end)) = counted_ids(payload, 0) {
+        if matches!(payload[end..], [] | [psb::token::ARRAY_CLOSE]) {
             return FeatureFieldValue::CompactIntArray(values);
         }
     }
-    let (value, end) = psb::compact_int(payload, 0);
-    if end == payload.len() {
-        FeatureFieldValue::CompactInt(value)
-    } else {
-        FeatureFieldValue::Raw(payload.to_vec())
+    match psb::compact_int(payload, 0) {
+        Some((value, end)) if end == payload.len() => FeatureFieldValue::CompactInt(value),
+        _ => FeatureFieldValue::Raw(payload.to_vec()),
     }
 }
 
-/// Decode named fields and their context-independent value wrappers inside
-/// procedural choice spans.
 pub(crate) fn choice_fields(
     choices: &[FeatureChoice],
 ) -> Result<Vec<FeatureChoiceField>, CodecError> {
@@ -781,7 +716,6 @@ pub(crate) fn choice_fields(
     Ok(fields)
 }
 
-/// Decode generated-geometry table headers from known feature rows.
 pub(crate) fn geometry_tables(
     rows: &[FeatureRow],
 ) -> Result<Vec<FeatureGeometryTable>, CodecError> {
@@ -848,11 +782,11 @@ fn positional_datum_geometry_table_at(
     cursor: usize,
     entity_class: u32,
 ) -> Option<Result<(u32, Vec<u32>), CodecError>> {
-    (body.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-    let (count, after_count) = psb::compact_int(body, cursor + 1);
-    (after_count > cursor + 1 && body.get(after_count) == Some(&psb::token::ENTITY_REF))
-        .then_some(())?;
-    let (stored_class, mut cursor) = psb::reference_id(body, after_count + 1).ok()?;
+    let (count, Some((stored_class, _)), mut cursor) =
+        psb::array_count_and_entity_ref(body, cursor)?
+    else {
+        return None;
+    };
     (stored_class == entity_class).then_some(())?;
     if body.get(cursor) == Some(&psb::token::ARRAY_CLOSE) {
         cursor += 1;
@@ -866,8 +800,7 @@ fn positional_datum_geometry_table_at(
     let mut entry_ids = Vec::new();
     for index in 0..count {
         if index == 0 {
-            (body.get(cursor) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-            let (stored_entry_class, after_class) = psb::reference_id(body, cursor + 1).ok()?;
+            let (stored_entry_class, after_class) = psb::entity_ref(body, cursor)?;
             (stored_entry_class == entry_class).then_some(())?;
             cursor = after_class;
         } else {
@@ -875,23 +808,60 @@ fn positional_datum_geometry_table_at(
                 .get(cursor)
                 .is_some_and(|byte| matches!(byte, 0xf1 | 0xf2)))
             .then_some(())?;
-            (body.get(cursor + 1) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-            let (continuation_class, after_class) = psb::reference_id(body, cursor + 2).ok()?;
+            let (continuation_class, after_class) = psb::entity_ref(body, cursor + 1)?;
             (continuation_class == entity_class && body.get(after_class) == Some(&0xe2))
                 .then_some(())?;
             cursor = after_class + 1;
         }
-        let (entry_id, after_id) = psb::reference_id(body, cursor).ok()?;
+        let (entry_id, after_id) = psb::wide_reference_id(body, cursor)?;
         entry_ids.push(entry_id);
-        cursor = after_id;
-        if body.get(cursor) == Some(&0xf6) {
-            cursor += 1;
-        } else {
-            let (_, after_dimension) = psb::reference_id(body, cursor).ok()?;
-            cursor = after_dimension;
-        }
+        cursor = after_datum_dimension(body, after_id)?;
     }
     Some(Ok((count, entry_ids)))
+}
+
+/// The offset after the dimension identifier of a datum entry; `f6` is null.
+fn after_datum_dimension(body: &[u8], cursor: usize) -> Option<usize> {
+    if body.get(cursor) == Some(&0xf6) {
+        cursor.checked_add(1)
+    } else {
+        psb::reference_id(body, cursor).ok().map(|(_, next)| next)
+    }
+}
+
+/// The datum identifiers of a named `dtm_id_tab`. The first entry has names.
+/// Each later entry has names or the form of a positional table.
+fn named_datum_entries(
+    body: &[u8],
+    mut cursor: usize,
+    count: u32,
+    entity_class: u32,
+) -> Option<Vec<u32>> {
+    const DATUM: &[u8] = b"\xe0\x01dtm_id\0";
+    const DIMENSION: &[u8] = b"\xe0\x01dim_id\0";
+    let mut entries = Vec::new();
+    for index in 0..count {
+        let rest = body.get(cursor..)?;
+        if rest.starts_with(DATUM) {
+            let (entry, next) = psb::wide_reference_id(body, cursor.checked_add(DATUM.len())?)?;
+            entries.push(entry);
+            cursor = next;
+            if body.get(cursor..)?.starts_with(DIMENSION) {
+                cursor = after_datum_dimension(body, cursor.checked_add(DIMENSION.len())?)?;
+            }
+        } else {
+            (index > 0
+                && matches!(rest.first(), Some(0xf1 | 0xf2))
+                && rest.get(1) == Some(&psb::token::ENTITY_REF))
+            .then_some(())?;
+            let (class, after_class) = psb::reference_id(body, cursor.checked_add(2)?).ok()?;
+            (class == entity_class && body.get(after_class) == Some(&0xe2)).then_some(())?;
+            let (entry, next) = psb::wide_reference_id(body, after_class.checked_add(1)?)?;
+            entries.push(entry);
+            cursor = after_datum_dimension(body, next)?;
+        }
+    }
+    Some(entries)
 }
 
 fn geometry_table_at(
@@ -908,11 +878,8 @@ fn geometry_table_at(
     if body.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
         return None;
     }
-    let (count, after_count) = psb::compact_int(body, cursor + 1);
-    if after_count == cursor + 1 || body.get(after_count) != Some(&psb::token::ENTITY_REF) {
-        return None;
-    }
-    let (entity_class, mut after_class) = psb::reference_id(body, after_count + 1).ok()?;
+    let (count, after_count) = psb::compact_int(body, cursor + 1)?;
+    let (entity_class, mut after_class) = psb::entity_ref(body, after_count)?;
     if body.get(after_class) == Some(&0xfb) {
         after_class += 1;
     }
@@ -920,28 +887,11 @@ fn geometry_table_at(
         after_class += 1;
     }
     if let FeatureGeometryTableKind::DatumIds(ids) = &mut kind {
-        let mut entries = Vec::new();
-        let mut entry_cursor = after_class;
-        for _ in 0..count {
-            const ENTRY: &[u8] = b"\xe0\x01dtm_id\0";
-            if body.get(entry_cursor..entry_cursor + ENTRY.len()) != Some(ENTRY) {
-                entries.clear();
-                break;
-            }
-            let (entry, next) = psb::compact_int(body, entry_cursor + ENTRY.len());
-            if next == entry_cursor + ENTRY.len() {
-                entries.clear();
-                break;
-            }
-            entries.push(entry);
-            entry_cursor = next;
-        }
-        *ids = (entries.len() == index_from_u32(count)).then_some(entries);
+        *ids = named_datum_entries(body, after_class, count, entity_class);
     }
     Some(Ok((count, entity_class, kind)))
 }
 
-/// Decode complete named affected-ID arrays from known feature rows.
 pub(crate) fn affected_ids(
     rows: &[FeatureRow],
     entity_tables: &[super::entity::FeatureEntityTable],
@@ -971,29 +921,7 @@ pub(crate) fn affected_ids(
                 {
                     continue;
                 }
-                let (count, mut cursor) = psb::compact_int(&row.body, from + 1);
-                if cursor == from + 1 {
-                    continue;
-                }
-                // Each id is a compact int of at least one byte, so the count
-                // cannot exceed the unread bytes of the row body.
-                let Some(remaining) = row.body.len().checked_sub(cursor) else {
-                    continue;
-                };
-                let Some(capacity) = bounded_len(u64::from(count), 1, remaining) else {
-                    continue;
-                };
-                let mut ids = Vec::new();
-                for _ in 0..count {
-                    let (id, next) = psb::compact_int(&row.body, cursor);
-                    if next == cursor {
-                        ids.clear();
-                        break;
-                    }
-                    ids.push(id);
-                    cursor = next;
-                }
-                if ids.len() == capacity {
+                if let Some((ids, _)) = counted_ids(&row.body, from) {
                     result.push(FeatureAffectedIds {
                         feature_id: row.feature_id,
                         kind,
@@ -1004,25 +932,20 @@ pub(crate) fn affected_ids(
             }
         }
     }
-    // A named datum-parent prototype establishes the structural prefix for
-    // positional replays in the same stream. The prototype identifies its
-    // generated entity; the replay must identify its own non-surface datum.
     let mut datums = BTreeMap::<u32, Option<u32>>::new();
     let mut generated = BTreeMap::<u32, Option<u32>>::new();
     for table in entity_tables {
         if let [entry] = table.entries.as_slice() {
             if table.table_class_id == 64 && entry.class_id() == 0 {
-                generated
-                    .entry(table.feature_id)
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(entry.entity_id));
+                cadmpeg_core::decode::insert_unique(
+                    &mut generated,
+                    table.feature_id,
+                    entry.entity_id,
+                );
             }
         }
         if let Some(datum) = table.single_generated_datum() {
-            datums
-                .entry(table.feature_id)
-                .and_modify(|value| *value = None)
-                .or_insert(Some(datum));
+            cadmpeg_core::decode::insert_unique(&mut datums, table.feature_id, datum);
         }
     }
     let mut parent_offsets = BTreeMap::<u32, Vec<usize>>::new();
@@ -1132,39 +1055,23 @@ fn replay_extent(
 ) -> Option<(u32, ReplayExtentSource, usize)> {
     let cursor = skip_replay_field_label(run, cursor, field_name)?;
     if run.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let (count, after) = psb::compact_int(run, cursor + 1);
-        (after > cursor + 1).then_some((count, ReplayExtentSource::Explicit, after))
+        let (count, after) = psb::compact_int(run, cursor + 1)?;
+        Some((count, ReplayExtentSource::Explicit, after))
     } else {
         inherited.map(|count| (count, ReplayExtentSource::Inherited, cursor))
     }
 }
 
-fn skip_replay_position_reference(run: &[u8], cursor: usize) -> Option<usize> {
-    if run.get(cursor) != Some(&psb::token::ENTITY_REF) {
-        return Some(cursor);
-    }
-    let (_, after) = psb::reference_id(run, cursor + 1).ok()?;
-    (run.get(after) == Some(&psb::token::ARRAY_OPEN)).then_some(after)
-}
-
-fn replay_ids(
-    run: &[u8],
-    count: u32,
-    mut cursor: usize,
-) -> Option<Result<(Vec<u32>, usize), CodecError>> {
-    // Each id is a compact int of at least one byte, so the count cannot exceed
-    // the unread bytes of the run.
+/// `count` integers at `cursor`, and the offset after them.
+fn replay_ids(run: &[u8], count: u32, mut cursor: usize) -> Option<(Vec<u32>, usize)> {
     bounded_len(u64::from(count), 1, run.len().checked_sub(cursor)?)?;
     let mut ids = Vec::new();
     for _ in 0..count {
-        let (id, after) = psb::compact_int(run, cursor);
-        if after == cursor {
-            return None;
-        }
+        let (id, after) = psb::compact_int(run, cursor)?;
         ids.push(id);
         cursor = after;
     }
-    Some(Ok((ids, cursor)))
+    Some((ids, cursor))
 }
 
 struct ReplayAffectedPair {
@@ -1175,63 +1082,45 @@ struct ReplayAffectedPair {
     consumed: usize,
 }
 
-fn replay_affected_pair(
-    run: &[u8],
-    extents: [Option<u32>; 2],
-) -> Option<Result<ReplayAffectedPair, CodecError>> {
+fn replay_affected_pair(run: &[u8], extents: [Option<u32>; 2]) -> Option<ReplayAffectedPair> {
     let (geometry_count, geometry_extent, cursor) =
         replay_extent(run, 0, b"geoms_affected", extents[0])?;
-    let (geometry_ids, cursor) = match replay_ids(run, geometry_count, cursor)? {
-        Ok(decoded) => decoded,
-        Err(error) => return Some(Err(error)),
-    };
-    let cursor = skip_replay_position_reference(run, cursor)?;
+    let (geometry_ids, cursor) = replay_ids(run, geometry_count, cursor)?;
+    let cursor = psb::skip_entity_ref(run, cursor)?;
     let (edge_count, edge_extent, cursor) =
         replay_extent(run, cursor, b"edgs_affected", extents[1])?;
-    let (edge_ids, cursor) = match replay_ids(run, edge_count, cursor)? {
-        Ok(decoded) => decoded,
-        Err(error) => return Some(Err(error)),
-    };
-    Some(Ok(ReplayAffectedPair {
+    let (edge_ids, cursor) = replay_ids(run, edge_count, cursor)?;
+    Some(ReplayAffectedPair {
         geometry_ids,
         edge_ids,
         geometry_extent,
         edge_extent,
         consumed: cursor,
-    }))
+    })
 }
 
-fn explicit_replay_array(
-    run: &[u8],
-    opener: usize,
-) -> Option<Result<(Vec<u32>, usize), CodecError>> {
+/// The integers of the counted array `f8 <count>` at `opener`, and the offset
+/// after them.
+fn counted_ids(run: &[u8], opener: usize) -> Option<(Vec<u32>, usize)> {
     (run.get(opener) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-    let (count, cursor) = psb::compact_int(run, opener + 1);
-    (cursor > opener + 1).then_some(())?;
+    let (count, cursor) = psb::compact_int(run, opener + 1)?;
     replay_ids(run, count, cursor)
-}
-
-fn replay_entity_reference_end(bytes: &[u8], cursor: usize) -> Option<usize> {
-    (bytes.get(cursor) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-    psb::reference_id(bytes, cursor + 1)
-        .ok()
-        .map(|(_, after)| after)
 }
 
 fn replay_array_separator(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return true;
     }
-    if replay_entity_reference_end(bytes, 0) == Some(bytes.len()) {
+    if psb::is_entity_reference(bytes) {
         return true;
     }
     if bytes.first() == Some(&0xf0) {
-        return replay_entity_reference_end(bytes, 1) == Some(bytes.len());
+        return psb::is_entity_reference(&bytes[1..]);
     }
     if bytes.first() != Some(&0xf1) {
         return false;
     }
-    let Some(after_reference) = replay_entity_reference_end(bytes, 1) else {
+    let Some((_, after_reference)) = psb::entity_ref(bytes, 1) else {
         return false;
     };
     let Some(after_close) = bytes
@@ -1241,8 +1130,7 @@ fn replay_array_separator(bytes: &[u8]) -> bool {
     else {
         return false;
     };
-    after_close == bytes.len()
-        || replay_entity_reference_end(bytes, after_close) == Some(bytes.len())
+    after_close == bytes.len() || psb::is_entity_reference(&bytes[after_close..])
 }
 
 fn replay_array_trailer(bytes: &[u8]) -> bool {
@@ -1252,31 +1140,21 @@ fn replay_array_trailer(bytes: &[u8]) -> bool {
     if bytes.first() != Some(&0xf1) {
         return false;
     }
-    replay_entity_reference_end(bytes, 1) == Some(bytes.len())
+    psb::is_entity_reference(&bytes[1..])
 }
 
 fn explicit_replay_pair_before_suffix(
     row: &FeatureRow,
     suffix: usize,
-) -> Option<Result<(ReplayAffectedPair, usize), CodecError>> {
+) -> Option<(ReplayAffectedPair, usize)> {
     let mut arrays = Vec::new();
-    for (opener, &byte) in row.body[..suffix].iter().enumerate() {
-        if byte != psb::token::ARRAY_OPEN {
-            continue;
+    for opener in 0..suffix {
+        if let Some((ids, end)) = counted_ids(&row.body[..suffix], opener) {
+            arrays.push((opener, ids, end));
         }
-        let Some(decoded) = explicit_replay_array(&row.body[..suffix], opener) else {
-            continue;
-        };
-        let (ids, end) = match decoded {
-            Ok(decoded) => decoded,
-            Err(error) => return Some(Err(error)),
-        };
-        arrays.push((opener, ids, end));
     }
     let edges = arrays.pop()?;
     let geometry = arrays.pop()?;
-    // Array ends can pass the next opener (an id byte may itself be an opener),
-    // so opener order does not order the ranges: reject an inverted range.
     let pair_prefix = if let Some(preceding) = arrays.last() {
         replay_array_separator(row.body.get(preceding.2..geometry.0)?)
     } else {
@@ -1285,7 +1163,7 @@ fn explicit_replay_pair_before_suffix(
     pair_prefix.then_some(())?;
     replay_array_separator(row.body.get(geometry.2..edges.0)?).then_some(())?;
     replay_array_trailer(row.body.get(edges.2..suffix)?).then_some(())?;
-    Some(Ok((
+    Some((
         ReplayAffectedPair {
             geometry_ids: geometry.1,
             edge_ids: edges.1,
@@ -1294,13 +1172,13 @@ fn explicit_replay_pair_before_suffix(
             consumed: suffix - geometry.0,
         },
         geometry.0,
-    )))
+    ))
 }
 
 fn unique_unanchored_replay_pair(
     row: &FeatureRow,
     extents: [Option<u32>; 2],
-) -> Option<Result<(ReplayAffectedPair, usize), CodecError>> {
+) -> Option<(ReplayAffectedPair, usize)> {
     let mut candidates = Vec::new();
     for suffix in row
         .body
@@ -1308,40 +1186,16 @@ fn unique_unanchored_replay_pair(
         .enumerate()
         .filter_map(|(offset, window)| (window == [0xe1, 0xe1]).then_some(offset))
     {
-        let (row_id, after_id) = psb::compact_int(&row.body, suffix + 2);
-        if after_id == suffix + 2 || row.body.get(after_id) != Some(&psb::token::COMPOUND_CLOSE) {
+        let tail = after_repeated_row_id(&row.body, suffix + 2, |after_id| {
+            psb::skip_entity_ref_before(&row.body, after_id, psb::token::COMPOUND_CLOSE)
+        });
+        if !matches!(
+            tail,
+            Some([0x00, 0xe1, 0x00, 0xe1 | psb::token::COMPOUND_CLOSE, ..])
+        ) {
             continue;
         }
-        let selector_start = if row.body.get(after_id + 1) == Some(&psb::token::COMPOUND_CLOSE) {
-            after_id + 2
-        } else if row.body.get(after_id + 1) == Some(&psb::token::ENTITY_REF) {
-            let Ok((_, after_reference)) = psb::reference_id(&row.body, after_id + 2) else {
-                continue;
-            };
-            if row.body.get(after_reference) != Some(&psb::token::COMPOUND_CLOSE) {
-                continue;
-            }
-            after_reference + 1
-        } else {
-            continue;
-        };
-        let (_, after_selector) = psb::compact_int(&row.body, selector_start);
-        let (repeated_row_id, after_repeated_id) = psb::compact_int(&row.body, after_selector);
-        if after_selector == selector_start
-            || after_repeated_id == after_selector
-            || repeated_row_id != row_id
-            || !matches!(
-                row.body.get(after_repeated_id..after_repeated_id + 4),
-                Some([0x00, 0xe1, 0x00, 0xe1 | psb::token::COMPOUND_CLOSE])
-            )
-        {
-            continue;
-        }
-        if let Some(decoded) = explicit_replay_pair_before_suffix(row, suffix) {
-            let pair = match decoded {
-                Ok(pair) => pair,
-                Err(error) => return Some(Err(error)),
-            };
+        if let Some(pair) = explicit_replay_pair_before_suffix(row, suffix) {
             candidates.push(pair);
             continue;
         }
@@ -1349,12 +1203,8 @@ fn unique_unanchored_replay_pair(
             if row.body[start - 1] != psb::token::COMPOUND_CLOSE {
                 continue;
             }
-            let Some(decoded) = replay_affected_pair(&row.body[start..suffix], extents) else {
+            let Some(pair) = replay_affected_pair(&row.body[start..suffix], extents) else {
                 continue;
-            };
-            let pair = match decoded {
-                Ok(pair) => pair,
-                Err(error) => return Some(Err(error)),
             };
             if pair.consumed == suffix - start {
                 candidates.push((pair, start));
@@ -1362,17 +1212,10 @@ fn unique_unanchored_replay_pair(
         }
     }
     (candidates.len() == 1).then_some(())?;
-    candidates.pop().map(Ok)
+    candidates.pop()
 }
 
-/// Decode the two affected-ID array positions in class-913 and class-914 replay rows.
-///
-/// Array extents are stateful within one `AllFeatur` stream and schema class.
-/// An omitted `f8` opener reuses the preceding extent at the same array
-/// position.
-pub(crate) fn replay_affected_ids(
-    rows: &[FeatureRow],
-) -> Result<Vec<FeatureReplayAffectedIds>, CodecError> {
+pub(crate) fn replay_affected_ids(rows: &[FeatureRow]) -> Vec<FeatureReplayAffectedIds> {
     const ANCHOR_PREFIX: &[u8] = &[0xf1, 0xf7, 0x42];
     const ANCHOR_SUFFIX: &[u8] = &[0x80, 0x01, 0xe3];
     const ANCHOR_LEN: usize = ANCHOR_PREFIX.len() + 1 + ANCHOR_SUFFIX.len();
@@ -1400,15 +1243,15 @@ pub(crate) fn replay_affected_ids(
                 continue;
             };
             let run = &row.body[run_start..term];
-            let Some(decoded) = replay_affected_pair(run, *state) else {
+            let Some(pair) = replay_affected_pair(run, *state) else {
                 continue;
             };
-            (decoded?, anchor)
+            (pair, anchor)
         } else {
-            let Some(decoded) = unique_unanchored_replay_pair(row, *state) else {
+            let Some(found) = unique_unanchored_replay_pair(row, *state) else {
                 continue;
             };
-            decoded?
+            found
         };
         let ReplayAffectedPair {
             geometry_ids,
@@ -1435,7 +1278,7 @@ pub(crate) fn replay_affected_ids(
         });
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
-    Ok(result)
+    result
 }
 
 pub(crate) fn agreed_feature_affected_ids(
@@ -1443,61 +1286,57 @@ pub(crate) fn agreed_feature_affected_ids(
     feature_id: u32,
     kind: AffectedIdKind,
 ) -> Option<&[u32]> {
-    let mut matches = records
-        .iter()
-        .filter(|record| record.feature_id == feature_id && record.kind == kind);
-    let ids = matches.next()?.ids.as_slice();
-    matches
-        .all(|record| record.ids.as_slice() == ids)
-        .then_some(ids)
+    crate::uniqueness::all_equal(
+        records
+            .iter()
+            .filter(|record| record.feature_id == feature_id && record.kind == kind)
+            .map(|record| record.ids.as_slice()),
+    )
+}
+
+/// The bytes after the second statement of the row id in the suffix
+/// `<row id> e3 <close> <selector> <row id>`. `close` gives the offset of the
+/// token before the selector.
+fn after_repeated_row_id(
+    bytes: &[u8],
+    start: usize,
+    close: impl FnOnce(usize) -> Option<usize>,
+) -> Option<&[u8]> {
+    let (row_id, after_id) = psb::compact_int(bytes, start)?;
+    (bytes.get(after_id) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
+    let (_, after_selector) = psb::compact_int(bytes, close(after_id + 1)? + 1)?;
+    let (repeated, end) = psb::compact_int(bytes, after_selector)?;
+    bytes.get(end..).filter(|_| repeated == row_id)
 }
 
 fn surface_merge_replay_suffix(bytes: &[u8]) -> bool {
     if bytes.get(..2) != Some(&[0xe1, 0xe1]) {
         return false;
     }
-    let (row_id, after_row_id) = psb::compact_int(bytes, 2);
-    if after_row_id == 2 || bytes.get(after_row_id) != Some(&psb::token::COMPOUND_CLOSE) {
-        return false;
-    }
-    if bytes.get(after_row_id + 1) != Some(&psb::token::COMPOUND_CLOSE) {
-        return false;
-    }
-    let selector = after_row_id + 2;
-    let (_, after_selector) = psb::compact_int(bytes, selector);
-    let (repeated_row_id, after_repeated_id) = psb::compact_int(bytes, after_selector);
-    after_selector != selector
-        && repeated_row_id == row_id
-        && bytes.get(after_repeated_id..) == Some(&[0x00, 0xe1, 0x00, psb::token::COMPOUND_CLOSE])
+    after_repeated_row_id(bytes, 2, |after_id| {
+        (bytes.get(after_id) == Some(&psb::token::COMPOUND_CLOSE)).then_some(after_id)
+    })
+    .is_some_and(|tail| tail == [0x00, 0xe1, 0x00, psb::token::COMPOUND_CLOSE])
 }
 
 fn positional_surface_merge_affected_ids(
     row: &FeatureRow,
     extents: [Option<u32>; 3],
-) -> Option<Result<FeatureSurfaceMergeAffectedIds, CodecError>> {
+) -> Option<FeatureSurfaceMergeAffectedIds> {
     const ANCHOR: &[u8] = &[0xf7, 0x80, 0x96];
     const QUILT_SEPARATOR: &[u8] = &[0xf0, 0xf7, 0x80, 0x99];
     let anchor = cadmpeg_core::bytes::find(&row.body, ANCHOR)
         .filter(|&first| cadmpeg_core::bytes::find_from(&row.body, ANCHOR, first + 1).is_none())?;
-    let (_, cursor) = match explicit_replay_array(&row.body, anchor + ANCHOR.len())? {
-        Ok(decoded) => decoded,
-        Err(error) => return Some(Err(error)),
-    };
+    let (_, cursor) = counted_ids(&row.body, anchor + ANCHOR.len())?;
     if row.body.get(cursor..cursor + 2) != Some(&[0x01, psb::token::COMPOUND_CLOSE]) {
         return None;
     }
     let (geometry_count, geometry_extent, cursor) =
         replay_extent(&row.body, cursor + 2, b"geoms_affected", extents[0])?;
-    let (geometry_ids, cursor) = match replay_ids(&row.body, geometry_count, cursor)? {
-        Ok(decoded) => decoded,
-        Err(error) => return Some(Err(error)),
-    };
+    let (geometry_ids, cursor) = replay_ids(&row.body, geometry_count, cursor)?;
     let (edge_count, edge_extent, cursor) =
         replay_extent(&row.body, cursor, b"edgs_affected", extents[1])?;
-    let (edge_ids, cursor) = match replay_ids(&row.body, edge_count, cursor)? {
-        Ok(decoded) => decoded,
-        Err(error) => return Some(Err(error)),
-    };
+    let (edge_ids, cursor) = replay_ids(&row.body, edge_count, cursor)?;
     if row.body.get(cursor..cursor + QUILT_SEPARATOR.len()) != Some(QUILT_SEPARATOR) {
         return None;
     }
@@ -1507,32 +1346,23 @@ fn positional_surface_merge_affected_ids(
         b"qlts_affected",
         extents[2],
     )?;
-    let (quilt_ids, cursor) = match replay_ids(&row.body, quilt_count, cursor)? {
-        Ok(decoded) => decoded,
-        Err(error) => return Some(Err(error)),
-    };
-    surface_merge_replay_suffix(row.body.get(cursor..)?).then_some(Ok(
-        FeatureSurfaceMergeAffectedIds {
-            feature_id: row.feature_id,
-            geometry_ids,
-            edge_ids,
-            quilt_ids,
-            geometry_extent,
-            edge_extent,
-            quilt_extent,
-            offset: row.body_offset + anchor,
-        },
-    ))
+    let (quilt_ids, cursor) = replay_ids(&row.body, quilt_count, cursor)?;
+    surface_merge_replay_suffix(row.body.get(cursor..)?).then_some(FeatureSurfaceMergeAffectedIds {
+        feature_id: row.feature_id,
+        geometry_ids,
+        edge_ids,
+        quilt_ids,
+        geometry_extent,
+        edge_extent,
+        quilt_extent,
+        offset: row.body_offset + anchor,
+    })
 }
 
-/// Decode affected geometry, edge, and quilt arrays from class-946 replay rows.
-///
-/// Positional rows inherit an omitted array extent from the preceding
-/// class-946 row in the same `AllFeatur` stream.
 pub(crate) fn surface_merge_replay_affected_ids(
     rows: &[FeatureRow],
     named: &[FeatureAffectedIds],
-) -> Result<Vec<FeatureSurfaceMergeAffectedIds>, CodecError> {
+) -> Vec<FeatureSurfaceMergeAffectedIds> {
     let mut result = Vec::new();
     let mut extents = BTreeMap::<usize, [Option<u32>; 3]>::new();
     let mut arrays = BTreeMap::new();
@@ -1565,31 +1395,31 @@ pub(crate) fn surface_merge_replay_affected_ids(
                 u32::try_from(edges.len()),
                 u32::try_from(quilts.len()),
             ) else {
+                *state = [None; 3];
                 continue;
             };
             *state = [Some(geometry_count), Some(edge_count), Some(quilt_count)];
             continue;
         }
-        let Some(decoded) = positional_surface_merge_affected_ids(row, *state) else {
+        let Some(record) = positional_surface_merge_affected_ids(row, *state) else {
+            *state = [None; 3];
             continue;
         };
-        let record = decoded?;
         let (Ok(geometry_count), Ok(edge_count), Ok(quilt_count)) = (
             u32::try_from(record.geometry_ids.len()),
             u32::try_from(record.edge_ids.len()),
             u32::try_from(record.quilt_ids.len()),
         ) else {
+            *state = [None; 3];
             continue;
         };
         *state = [Some(geometry_count), Some(edge_count), Some(quilt_count)];
         result.push(record);
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
-    Ok(result)
+    result
 }
 
-/// Decode named `direction` and `direction2` compact integers inside
-/// `lo_restore` records.
 pub(crate) fn loop_restore_directions(rows: &[FeatureRow]) -> Vec<FeatureLoopRestoreDirection> {
     const FIELDS: &[(&[u8], LoopRestoreDirectionLane)] = &[
         (b"direction", LoopRestoreDirectionLane::Primary),
@@ -1613,10 +1443,9 @@ pub(crate) fn loop_restore_directions(rows: &[FeatureRow]) -> Vec<FeatureLoopRes
                 {
                     continue;
                 }
-                let (value, after) = psb::compact_int(&row.body, from);
-                if after == from {
+                let Some((value, _)) = psb::compact_int(&row.body, from) else {
                     continue;
-                }
+                };
                 result.push(FeatureLoopRestoreDirection {
                     feature_id: row.feature_id,
                     lane,
@@ -1630,8 +1459,6 @@ pub(crate) fn loop_restore_directions(rows: &[FeatureRow]) -> Vec<FeatureLoopRes
     result
 }
 
-/// Earlier type-700 loop named by the first operand of a subtype-759
-/// `lo_hist` record in the same feature's loop history.
 pub(crate) fn loop_history_prior_loop(
     entry: &FeatureLoopHistoryEntry,
     entries: &[FeatureLoopHistoryEntry],
@@ -1653,7 +1480,6 @@ pub(crate) fn loop_history_prior_loop(
         .then_some(found.loop_id)
 }
 
-/// Decode complete ordered `lo_hist` rosters paired with named loop tables.
 pub(crate) fn loop_history_entries(
     rows: &[FeatureRow],
     geometry_tables: &[FeatureGeometryTable],
@@ -1692,10 +1518,10 @@ pub(crate) fn loop_history_entries(
         if row.body.get(array_offset) != Some(&psb::token::ARRAY_OPEN) {
             continue;
         }
-        let (width, roster_offset) = psb::compact_int(&row.body, array_offset + 1);
-        if width != RECORD_WIDTH || roster_offset == array_offset + 1 {
+        let Some((RECORD_WIDTH, roster_offset)) = psb::compact_int(&row.body, array_offset + 1)
+        else {
             continue;
-        }
+        };
         let Ok(count) = usize::try_from(table.count) else {
             continue;
         };
@@ -1737,19 +1563,11 @@ fn loop_history_roster(
         while slot < logical_fields.len() {
             let start = cursor;
             match body.get(cursor).copied()? {
-                0xe5 if (1..=2).contains(&slot) => {
-                    logical_fields[slot] = Some(0);
-                    logical_fields[slot + 1] = Some(0);
-                    slot += 2;
-                    cursor += 1;
-                }
-                0xe4 if (1..=3).contains(&slot) => {
-                    logical_fields[slot] = Some(1);
-                    slot += 1;
-                    cursor += 1;
-                }
-                0xf6 if (1..=3).contains(&slot) => {
-                    slot += 1;
+                byte @ (0xe4 | 0xe5 | 0xf6) => {
+                    let expanded = psb::expand_compact_slot_code(byte)?;
+                    (slot >= 1 && slot + expanded.len() <= 4).then_some(())?;
+                    logical_fields[slot..slot + expanded.len()].copy_from_slice(expanded);
+                    slot += expanded.len();
                     cursor += 1;
                 }
                 0x00..=0xbf => {
@@ -1770,8 +1588,7 @@ fn loop_history_roster(
             .is_some_and(|byte| matches!(byte, 0xf1 | 0xf2))
         {
             let marker = body[cursor];
-            (body.get(cursor + 1) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-            let (reference, after_reference) = psb::reference_id(body, cursor + 2).ok()?;
+            let (reference, after_reference) = psb::entity_ref(body, cursor + 1)?;
             if body.get(after_reference) == Some(&0xe3) {
                 cursor = after_reference + 1;
                 if marker == 0xf1 {
@@ -1806,19 +1623,11 @@ fn loop_history_roster(
     Some(Ok(entries))
 }
 
-/// Whether a complete `f8 <count> f7 <class> fb` array header starts at `cursor`.
 fn array_header_at(body: &[u8], cursor: usize) -> bool {
-    if body.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return false;
-    }
-    let Some((_, after_count)) = psb::complete_compact_int(body, cursor + 1) else {
-        return false;
-    };
-    if body.get(after_count) != Some(&psb::token::ENTITY_REF) {
-        return false;
-    }
-    psb::reference_id(body, after_count + 1)
-        .is_ok_and(|(_, after_class)| body.get(after_class) == Some(&psb::token::ARRAY_CLOSE))
+    matches!(
+        psb::array_count_and_entity_ref(body, cursor),
+        Some((_, Some(_), after_class)) if body.get(after_class) == Some(&psb::token::ARRAY_CLOSE)
+    )
 }
 
 struct ParsedLoopHistoryEntry {
@@ -1830,12 +1639,28 @@ struct ParsedLoopHistoryEntry {
     pub(super) end_offset: usize,
 }
 
-/// The single angular dimension that a `FROM_NONE | TO_ANGLE` rotational
-/// section-sweep row selects, in degrees, with the offset of its mode.
-fn to_angle_degrees(row: &FeatureRow, dimensions: &[ModelDimension]) -> Option<(f64, usize)> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum RevolutionAngle {
+    OneSided(f64),
+    Symmetric(f64),
+}
+
+impl RevolutionAngle {
+    pub(crate) fn degrees(self) -> f64 {
+        match self {
+            Self::OneSided(degrees) | Self::Symmetric(degrees) => degrees,
+        }
+    }
+}
+
+fn to_angle_degrees(
+    row: &FeatureRow,
+    dimensions: &[ModelDimension],
+) -> Option<(RevolutionAngle, usize)> {
     const PARAMETER_CHOICE_PREFIX: &[u8] = &[0x83, 0xdf, 0xf6, 0xe3];
     const INACTIVE_BLEND_AND_DEPTH: &[u8] = &[0x00, 0x00];
     const TO_ANGLE_MODE: &[u8] = &[0xea, 0x44, 0x00, 0x00];
+    const SYMMETRIC_MODE: &[u8] = &[0xeb, 0x20, 0x04, 0x00, 0x00];
     if !matches!(
         row.root_schema_class,
         Some(SchemaClass::Cut | SchemaClass::Protrusion)
@@ -1852,35 +1677,49 @@ fn to_angle_degrees(row: &FeatureRow, dimensions: &[ModelDimension]) -> Option<(
     )?
     .checked_add(PARAMETER_CHOICE_PREFIX.len())?;
     let angle_start = choice_start.checked_add(INACTIVE_BLEND_AND_DEPTH.len())?;
-    let angle_end = angle_start.checked_add(TO_ANGLE_MODE.len())?;
-    if row.body.get(choice_start..angle_start) != Some(INACTIVE_BLEND_AND_DEPTH)
-        || row.body.get(angle_start..angle_end) != Some(TO_ANGLE_MODE)
-    {
+    if row.body.get(choice_start..angle_start) != Some(INACTIVE_BLEND_AND_DEPTH) {
         return None;
     }
+    let symmetric = if row
+        .body
+        .get(angle_start..angle_start.checked_add(TO_ANGLE_MODE.len())?)
+        == Some(TO_ANGLE_MODE)
+    {
+        false
+    } else if row
+        .body
+        .get(angle_start..angle_start.checked_add(SYMMETRIC_MODE.len())?)
+        == Some(SYMMETRIC_MODE)
+    {
+        true
+    } else {
+        return None;
+    };
     let mut angles = dimensions.iter().filter(|dimension| {
         dimension.feature_id == Some(row.feature_id) && dimension.dim_type == ANGULAR_DIMENSION_TYPE
     });
     let (Some(angle), None) = (angles.next(), angles.next()) else {
         return None;
     };
-    Some((angle.value?, row.body_offset.checked_add(angle_start)?))
+    let value = angle.value?;
+    let angle = if symmetric {
+        RevolutionAngle::Symmetric(value)
+    } else {
+        RevolutionAngle::OneSided(value)
+    };
+    Some((angle, row.body_offset.checked_add(angle_start)?))
 }
 
 const FULL_TURN_DEGREES: f64 = 360.0;
 
-/// Decode full-turn rotational termination from section-sweep feature rows.
-///
-/// The positional `param_choice_ptr` body must select `FROM_NONE | TO_ANGLE`,
-/// and the model must store exactly one angular dimension for the feature,
-/// with value 360 degrees.
 pub(crate) fn revolution_extents(
     rows: &[FeatureRow],
     dimensions: &[ModelDimension],
 ) -> Vec<FeatureRevolutionExtent> {
     let mut result = Vec::new();
     for row in rows {
-        let Some((degrees, offset)) = to_angle_degrees(row, dimensions) else {
+        let Some((RevolutionAngle::OneSided(degrees), offset)) = to_angle_degrees(row, dimensions)
+        else {
             continue;
         };
         if degrees != FULL_TURN_DEGREES {
@@ -1895,20 +1734,18 @@ pub(crate) fn revolution_extents(
     result
 }
 
-/// The one-sided angle of a feature below a full turn, in degrees. Every row
-/// of the feature must select the same angle. The sense is not part of it.
-pub(crate) fn partial_revolution_degrees(
+pub(crate) fn partial_revolution_angle(
     rows: &[FeatureRow],
     dimensions: &[ModelDimension],
     feature_id: u32,
-) -> Option<f64> {
-    let mut angles = rows
+) -> Option<RevolutionAngle> {
+    let angles = rows
         .iter()
         .filter(|row| row.feature_id == feature_id)
-        .map(|row| to_angle_degrees(row, dimensions).map(|(degrees, _)| degrees));
-    let first = angles.next()??;
-    (first > 0.0 && first < FULL_TURN_DEGREES && angles.all(|angle| angle == Some(first)))
-        .then_some(first)
+        .map(|row| to_angle_degrees(row, dimensions).map(|(angle, _)| angle));
+    crate::uniqueness::all_equal(angles)
+        .flatten()
+        .filter(|angle| angle.degrees() > 0.0 && angle.degrees() < FULL_TURN_DEGREES)
 }
 
 #[cfg(test)]

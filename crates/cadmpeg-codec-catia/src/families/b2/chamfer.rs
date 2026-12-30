@@ -6,7 +6,9 @@ use crate::families::chamfer::{ChamferContactOrder, ChamferParameters, ChamferRe
 use crate::families::chart_curve::LineRecord;
 use crate::wire::bytes::read_f64_array;
 use crate::wire::compact_unsigned::CompactUnsigned;
-use crate::wire::records::{records_are_contiguous, ConsolidatedFamily, ConsolidatedRecord};
+use crate::wire::records::{
+    family_frames_from_records, records_are_contiguous, ConsolidatedFamily, ConsolidatedRecord,
+};
 
 const EPS_CHAMFER_CONTACT_BOUNDS: f64 = 1.0e-12;
 
@@ -18,33 +20,16 @@ pub(crate) struct B2Chamfer {
     pub(crate) parameters: ChamferParameters,
 }
 
-pub(crate) fn records(bytes: &[u8]) -> Vec<B2Chamfer> {
+pub(crate) fn records(bytes: &[u8], inventory: &[ConsolidatedRecord]) -> Vec<B2Chamfer> {
     let mut records = Vec::new();
-    let (Some(last), Some(classes)) = (bytes.len().checked_sub(5), bytes.get(2..)) else {
-        return records;
-    };
-    for pos in memchr::memchr_iter(0x3b, classes).take_while(|pos| *pos < last) {
-        let Some(width) = bytes[pos]
-            .checked_sub(0xb1)
-            .filter(|width| (1..=3).contains(width))
-        else {
-            continue;
-        };
-        if !matches!(bytes.get(pos + 1), Some(0x03 | 0x13 | 0x83)) {
+    for frame in family_frames_from_records(inventory, ConsolidatedFamily::B, 0x3b) {
+        if frame.header_token != 5 {
             continue;
         }
-        let start = pos + 4 + usize::from(width);
-        let end = start + usize::from(bytes[pos + 3]);
-        let Some(payload) = bytes.get(start..end) else {
+        let Some(payload) = bytes.get(frame.payload..frame.end) else {
             continue;
         };
-        let token = bytes[pos + 4..start]
-            .iter()
-            .enumerate()
-            .fold(0u32, |value, (shift, byte)| {
-                value | (u32::from(*byte) << (8 * shift))
-            });
-        if token != 5 || payload.get(..2) != Some(&[0x85, 0x05]) {
+        if payload.get(..2) != Some(&[0x85, 0x05]) {
             continue;
         }
         let mut at = 2;
@@ -73,8 +58,8 @@ pub(crate) fn records(bytes: &[u8]) -> Vec<B2Chamfer> {
             continue;
         };
         records.push(B2Chamfer {
-            pos,
-            end,
+            pos: frame.pos,
+            end: frame.end,
             support_surfaces: decoded.0,
             support_pcurves: decoded.1,
             parameters: decoded.2,
@@ -89,7 +74,6 @@ fn close(left: [f64; 2], right: [f64; 2]) -> bool {
         .all(|(a, b)| (a - b).abs() <= EPS_CHAMFER_CONTACT_BOUNDS * a.abs().max(b.abs()).max(1.0))
 }
 
-/// The first two contacts, plus only independently closed connector sides.
 pub(crate) fn parameter_positions(
     bytes: &[u8],
     inventory: &[ConsolidatedRecord],

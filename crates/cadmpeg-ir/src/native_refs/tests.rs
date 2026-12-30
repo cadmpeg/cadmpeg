@@ -17,15 +17,17 @@ use crate::process::setup::{FunctionStep, NcFunction, ProgramStep, Step};
 use crate::process::tests::root_fixtures::processes;
 use crate::products::{Occurrence, ProductDefinition, Storage};
 
-/// The places of the schema that hold a `native_ref`: a type, and its
-/// property whose value states the key. A place that the schema gains joins
-/// its walk, the fixture [`model`], [`design`], or [`process`], and this list.
-const PLACES: [(&str, &str); 31] = [
+const PLACES: [(&str, &str); 38] = [
     ("Datum", "link"),
     ("Design", "arrangements"),
+    ("Design", "cable_routes"),
+    ("Design", "configuration_rules"),
     ("Design", "configurations"),
+    ("Design", "contact_sets"),
     ("Design", "evaluations"),
     ("Design", "features"),
+    ("Design", "motion_studies"),
+    ("Design", "motion_traces"),
     ("Design", "parameters"),
     ("Design", "sheet_metal_rules"),
     ("Design", "sketch_constraints"),
@@ -35,6 +37,7 @@ const PLACES: [(&str, &str); 31] = [
     ("Design", "spatial_sketch_entities"),
     ("Design", "spatial_sketches"),
     ("Design", "spreadsheets"),
+    ("Design", "welds"),
     ("DesignScope", "current"),
     ("FeatureOperation", "origin"),
     ("Model", "appearance_bindings"),
@@ -45,6 +48,7 @@ const PLACES: [(&str, &str); 31] = [
     ("Model", "pmi"),
     ("Model", "presentation_layers"),
     ("Model", "product_definitions"),
+    ("Model", "saved_views"),
     ("Process", "operations"),
     ("Process", "presets"),
     ("Process", "programs"),
@@ -54,7 +58,6 @@ const PLACES: [(&str, &str); 31] = [
     ("Step", "value"),
 ];
 
-/// The native record that the fixtures name at a place.
 fn target(owner: &str, property: &str) -> Identity {
     Identity::new(format!("test:native:record#{owner}.{property}")).unwrap()
 }
@@ -72,8 +75,6 @@ fn states_native_ref(schema: &serde_json::Value) -> bool {
     }
 }
 
-/// Adds to `places` each reference in `schema`, a part of the type `owner`
-/// under its property `property`, to one of the types `holders`.
 fn add_places<'a>(
     schema: &'a serde_json::Value,
     (owner, property): (&'a str, &'a str),
@@ -133,7 +134,6 @@ macro_rules! name_targets {
     )*};
 }
 
-/// A model with a record in each arena whose records hold a `native_ref`.
 fn model() -> Model {
     let mut model = Model::default();
     model.pmi.push(
@@ -195,7 +195,11 @@ fn model() -> Model {
         }))
         .unwrap(),
     );
+    model
+        .saved_views
+        .push(json::from_value(json!({"id": "test:model:saved-view#1", "home": false})).unwrap());
     name_targets!(model, "Model";
+        saved_views,
         pmi,
         presentation_layers,
         product_definitions,
@@ -207,8 +211,6 @@ fn model() -> Model {
     model
 }
 
-/// The design fixture with a `native_ref` at each place, those of a feature
-/// definition in a feature and in an override.
 fn design() -> Design {
     let mut design = designs().remove(1);
     name_targets!(design, "Design";
@@ -225,6 +227,12 @@ fn design() -> Design {
         configurations,
         arrangements,
         evaluations,
+        welds,
+        cable_routes,
+        motion_studies,
+        motion_traces,
+        contact_sets,
+        configuration_rules,
     );
     for state in design
         .scopes
@@ -234,13 +242,8 @@ fn design() -> Design {
         state.native_ref = Some(target("DesignScope", "current"));
     }
     let link = |target| Link {
-        source: None,
-        document: None,
-        transform: None,
-        scale: None,
-        associative: None,
-        state: None,
         native_ref: Some(target),
+        ..Link::new()
     };
     let stored = |target| FeatureOperation::Stored {
         bodies: None,
@@ -250,21 +253,14 @@ fn design() -> Design {
         source_settings: NativeOptions::new(),
     };
     let datum = FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Points(Vec::new()),
         link: Some(link(target("Datum", "link"))),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Datum::new(DatumElement::Points(Vec::new()))
     }));
-    let definition = |operation| FeatureDefinition {
-        operation,
-        assembly: None,
-        refine: None,
-        fuzzy_tolerance: None,
-    };
+    let definition = |operation| FeatureDefinition::new(operation);
     let overriding = |target| {
         let state = FeatureStateOverride {
-            suppressed: None,
             definition: Some(definition(stored(target))),
+            ..FeatureStateOverride::new()
         };
         BTreeMap::from([(design.features[0].id.clone(), state)])
     };
@@ -282,15 +278,12 @@ fn design() -> Design {
     design
 }
 
-/// The process fixture with a `native_ref` at each place, those of a function
-/// step in a folder and in a group.
 fn process() -> Process {
     let mut process = processes().remove(1);
     name_targets!(process, "Process"; setups, operations, tools, presets, programs);
     let function = |target| FunctionStep {
-        function: NcFunction::Stop,
-        suppressed: None,
         native_ref: Some(target),
+        ..FunctionStep::new(NcFunction::Stop)
     };
     process.setups[0].steps.push(Step::Folder {
         name: None,
@@ -306,8 +299,6 @@ fn process() -> Process {
     process
 }
 
-/// The walks of a document find what the walk of a record finds in the
-/// serialization, for a document that fills each place of the schema.
 #[test]
 fn the_walks_find_each_native_ref_of_a_document() {
     let (model, design, process) = (model(), design(), process());
@@ -322,11 +313,17 @@ fn the_walks_find_each_native_ref_of_a_document() {
         let target = target(owner, property);
         assert!(stated.contains(target.as_str()), "{target}");
     }
+    let mut expected = stated;
+    for toolpath in &process.toolpaths {
+        if let crate::process::toolpath::ToolpathContent::Native(record) = &toolpath.content {
+            expected.insert(record.as_str().to_owned());
+        }
+    }
     let found = targets(&model, &design, &process)
         .into_iter()
         .map(str::to_owned)
         .collect::<BTreeSet<_>>();
-    assert_eq!(found, stated);
+    assert_eq!(found, expected);
 }
 
 /// A `native_ref` names a native record at any depth of a record, as a
@@ -355,5 +352,21 @@ fn a_native_ref_names_its_text_at_any_depth() {
             "test:native:b#1".to_owned(),
             "test:native:c#1".to_owned(),
         ])
+    );
+}
+
+#[test]
+fn toolpath_content_native_is_included_in_targets() {
+    let model = Model::default();
+    let design = Design::default();
+    let mut process = processes().remove(1);
+    let tp_target = "test:native:tp#missing";
+    process.toolpaths[0].content = crate::process::toolpath::ToolpathContent::Native(
+        cadmpeg_core::nonblank_literal!("test:native:tp#missing"),
+    );
+    let found = targets(&model, &design, &process);
+    assert!(
+        found.contains(tp_target),
+        "targets omitted ToolpathContent::Native({tp_target}): {found:?}"
     );
 }

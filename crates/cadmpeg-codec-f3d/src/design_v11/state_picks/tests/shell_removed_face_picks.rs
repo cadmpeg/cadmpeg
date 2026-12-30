@@ -37,49 +37,24 @@ fn named_picks(records: &[u32]) -> cadmpeg_ir::design::selection::SetSelection {
 }
 
 fn chamfer(edge_record: u32) -> FeatureOperation {
-    FeatureOperation::Chamfer(Box::new(Chamfer {
-        sets: vec![ChamferSet {
-            edges: json::from_value(cadmpeg_core::json!({
+    FeatureOperation::Chamfer(Box::new(Chamfer { sets: vec![ChamferSet::new(json::from_value(cadmpeg_core::json!({
                 "at": Anchor::Input,
                 "picks": {"kind": "named", "value": [{
                     "target": {"kind": "native", "value": {}},
                     "native": {"codec": "f3d", "value": {"kind": "integers", "value": [i64::from(edge_record)]}}
                 }]}
             }))
-            .unwrap(),
-            size: None,
-            reference: None,
-            flip: None,
-            measure: None,
-        }],
-        controls: BlendControls {
-            corner_style: None,
-            corners: Vec::new(),
-            limits: Vec::new(),
-            keep: None,
-            transitions: Vec::new(),
-            overflow: None,
-            keep_features: None,
-            round_corners: None,
-        },
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    }))
+            .unwrap())], ..Chamfer::new(BlendControls::new()) }))
 }
 
 fn shell_op(bodies: Option<&[u32]>, removed: &[u32], mm: f64, side: WallSide) -> FeatureOperation {
     FeatureOperation::Shell(Box::new(ShellFeature {
         bodies: bodies.map(named_picks),
-        removed: named_picks(removed),
         thickness: Some(Thickness::OneSide {
             value: PositiveLength::new(mm).map(Dimension::Literal),
             side: Some(side),
         }),
-        faces: Vec::new(),
-        join: None,
-        face_meeting: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        ..ShellFeature::new(named_picks(removed))
     }))
 }
 
@@ -146,11 +121,6 @@ fn box_extrude_shell_removing_top_face_and_two_edge_chamfers_resolve_against_inp
     .enumerate()
     {
         ir.design.evaluations.push(Evaluation {
-            id: EvaluationId::mint(format!("f3d:eval:evaluation#shell-{idx}")).unwrap(),
-            scope: definition.clone(),
-            of: Evaluated::State(Position::After(Member::Feature(feat.clone()))),
-            configuration: None,
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta {
@@ -158,7 +128,12 @@ fn box_extrude_shell_removing_top_face_and_two_edge_chamfers_resolve_against_inp
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                EvaluationId::mint(format!("f3d:eval:evaluation#shell-{idx}")).unwrap(),
+                definition.clone(),
+                Evaluated::State(Position::After(Member::Feature(feat.clone()))),
+                EvaluationStatus::Current,
+            )
         });
     }
 

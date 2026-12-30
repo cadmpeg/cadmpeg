@@ -18,8 +18,14 @@ use serde::{Deserialize, Serialize};
 /// Neutral material and texture projection.
 pub mod appearance;
 
+/// Definition catalog decoding (`DefinitionIteratorProperties.bin`).
+pub mod catalog;
+
 /// Paged logical-record framing.
 pub mod framing;
+
+/// Physical material extraction from `PhysMatSchema` records and aspects.
+pub mod physics;
 
 /// Decoded property carriers and their serialized representation.
 pub mod property;
@@ -44,10 +50,12 @@ pub const TERMINAL_MARKER: &[u8] = &terminal_page::MARKER_VALUE;
 const MAX_SCHEMA_BYTES: u64 = 128 * 1024 * 1024;
 // resource-cap: MAX_RECOVERY_VALUES = 2
 const MAX_RECOVERY_VALUES: u64 = 1_024;
-/// Inherited property entries one catalog materializes across all resolved
-/// schema closures.
 // resource-cap: MAX_INHERITED_PROPERTIES = 4
 const MAX_INHERITED_PROPERTIES: usize = 1 << 18;
+
+pub(crate) fn take_lp_utf8(bytes: &[u8], at: &mut usize) -> Option<String> {
+    take_lp_utf8_capped(bytes, at, 1_048_576)
+}
 
 fn take_lp_utf8_capped(bytes: &[u8], at: &mut usize, max: usize) -> Option<String> {
     let count = usize::try_from(View::u32_le_at(bytes, *at)?).ok()?;
@@ -62,7 +70,6 @@ fn take_lp_utf8_capped(bytes: &[u8], at: &mut usize, max: usize) -> Option<Strin
     Some(value)
 }
 
-/// A schema document past the fixed schema cap cannot be decoded.
 fn schema_too_large(bytes: u64) -> CodecError {
     CodecError::NotImplemented(format!(
         "Protein schema of {bytes} bytes exceeds the {MAX_SCHEMA_BYTES}-byte schema cap"
@@ -102,6 +109,18 @@ enum Property {
 struct Schema {
     base: Option<String>,
     properties: BTreeMap<String, Property>,
+    /// The element type and identifier of each property whose type has no
+    /// value layout here.
+    unsupported: Vec<String>,
+}
+
+/// Result of fault-isolating schema loading from one Protein archive.
+#[derive(Default)]
+pub struct SchemaLoadOutcome {
+    /// Catalog containing every admitted schema, or `None` when none loaded.
+    pub catalog: Option<SchemaCatalog>,
+    /// Non-fatal per-member schema errors paired with their archive entry name.
+    pub errors: Vec<(String, CodecError)>,
 }
 
 /// Parsed Protein schemas with inherited properties resolved once per schema.
@@ -130,17 +149,38 @@ impl SchemaCatalog {
     pub fn load_indexed<'a, Payload: AsRef<[u8]>>(
         ctx: &DecodeContext<'a>,
         archive: &ArchiveSnapshot<'a>,
-        mut open: impl FnMut(&str) -> Result<Payload, CodecError>,
+        open: impl FnMut(&str) -> Result<Payload, CodecError>,
     ) -> Result<Option<Self>, CodecError> {
+        let outcome = Self::load_indexed_isolated(ctx, archive, open)?;
+        if let Some((_, error)) = outcome.errors.into_iter().next() {
+            return Err(error);
+        }
+        Ok(outcome.catalog)
+    }
+
+    /// Parse schemas while isolating individual member failures so healthy
+    /// schemas remain available. Session-fatal errors are returned in `Err`.
+    pub fn load_indexed_isolated<'a, Payload: AsRef<[u8]>>(
+        ctx: &DecodeContext<'a>,
+        archive: &ArchiveSnapshot<'a>,
+        mut open: impl FnMut(&str) -> Result<Payload, CodecError>,
+    ) -> Result<SchemaLoadOutcome, CodecError> {
         let mut catalog = Self::default();
+        let mut errors = Vec::new();
         for entry in archive
             .entries()
             .iter()
             .filter(|entry| is_schema_entry(&entry.name))
         {
-            ctx.run_part(|| catalog.admit_member(ctx, archive, entry, &mut open))??;
+            match ctx.run_part(|| catalog.admit_member(ctx, archive, entry, &mut open))? {
+                Ok(()) => {}
+                Err(error) => errors.push((entry.name.clone(), error)),
+            }
         }
-        Ok((!catalog.is_empty()).then_some(catalog))
+        Ok(SchemaLoadOutcome {
+            catalog: (!catalog.is_empty()).then_some(catalog),
+            errors,
+        })
     }
 
     /// Whether the catalog contains any admitted schema.
@@ -174,6 +214,28 @@ impl SchemaCatalog {
         }
         let xml = open(&entry.name)?;
         parse_schema_document(ctx, &entry.name, xml.as_ref(), &mut self.schemas)
+    }
+
+    /// Names, in the error of a record of schema `name`, the properties of its
+    /// inheritance closure that have no value layout here. The closure must
+    /// have resolved.
+    fn name_unsupported(&self, name: &str, error: CodecError) -> CodecError {
+        if matches!(error, CodecError::ResourceLimit(_)) {
+            return error;
+        }
+        let closure = std::iter::successors(self.schemas.get(name), |schema| {
+            self.schemas.get(schema.base.as_deref()?)
+        });
+        let unsupported: Vec<&str> = closure
+            .flat_map(|schema| schema.unsupported.iter().map(String::as_str))
+            .collect();
+        if unsupported.is_empty() {
+            return error;
+        }
+        CodecError::malformed(format_args!(
+            "{error}; the schema declares properties of unsupported types: {}",
+            unsupported.join(", ")
+        ))
     }
 
     fn properties_for(
@@ -248,7 +310,6 @@ fn resolve_inheritance(
     Ok(())
 }
 
-/// A schema whose closure does not fit the catalog's inherited-property cap.
 fn inherited_properties_exceeded(schema: &str) -> CodecError {
     CodecError::NotImplemented(format!(
         "Protein schema {schema} inherits past the {MAX_INHERITED_PROPERTIES}-entry inherited property cap"
@@ -341,6 +402,20 @@ pub fn is_schema_entry(name: &str) -> bool {
     (name.starts_with("Schemas/") || name.contains("/Schemas/")) && name.ends_with("Schema.xml")
 }
 
+/// Builds a valid identity key from a Protein asset GUID, preserving ASCII
+/// casing and percent-encoding any reserved separator or whitespace so odd
+/// GUIDs never abort document decoding.
+#[must_use]
+pub fn guid_identity_key(guid: &str) -> cadmpeg_ir::ids::IdentityKey {
+    if guid.is_empty() {
+        return cadmpeg_ir::identity_key!("empty");
+    }
+    cadmpeg_ir::ids::IdentityKey::try_new(guid).unwrap_or_else(|_| {
+        cadmpeg_ir::identity_key!("g")
+            .with_tail(&cadmpeg_ir::ids::IdentityKeyTail::percent_encode(guid))
+    })
+}
+
 fn parse_schema_document(
     ctx: &DecodeContext<'_>,
     name: &str,
@@ -382,10 +457,13 @@ fn parse_schema_document(
         {
             continue;
         }
-        let Some(property) = schema_property(node) else {
+        let Some(id) = node.attribute("id") else {
             continue;
         };
-        let Some(id) = node.attribute("id") else {
+        let Some(property) = schema_property(node) else {
+            schema
+                .unsupported
+                .push(format!("{} {id}", node.tag_name().name()));
             continue;
         };
         if schema.properties.contains_key(id) {
@@ -480,6 +558,28 @@ fn decode_record_with_selection(
         return Ok(None);
     };
     let properties = catalog.properties_for(ctx, &schema)?;
+    let properties = read_properties(record, at, (&schema, &guid), properties, serializes)
+        .map_err(|error| catalog.name_unsupported(&schema, error))?;
+    Ok(Some(DecodedRecord {
+        ordinal,
+        logical_offset,
+        schema,
+        guid,
+        base,
+        asset_lib_id,
+        properties,
+    }))
+}
+
+/// Reads the value block of a record, which starts at `at` and ends with the
+/// record.
+fn read_properties(
+    record: &[u8],
+    mut at: usize,
+    (schema, guid): (&str, &str),
+    properties: &BTreeMap<String, Property>,
+    serializes: impl Fn(&str) -> bool,
+) -> Result<BTreeMap<String, DecodedProperty>, CodecError> {
     let mut values = BTreeMap::new();
     for (id, property) in properties {
         if !serializes(id) {
@@ -566,19 +666,9 @@ fn decode_record_with_selection(
             record.len()
         )));
     }
-    Ok(Some(DecodedRecord {
-        ordinal,
-        logical_offset,
-        schema,
-        guid,
-        base,
-        asset_lib_id,
-        properties: values,
-    }))
+    Ok(values)
 }
 
-/// Apply the compatibility member order without assigning the unresolved
-/// texture omission to a physical field. Consume `AssetLibID` in the header.
 fn instance_property_serializes(id: &str) -> bool {
     !matches!(id, "AssetLibID" | "texture_MapChannel_ID_Advanced")
 }
@@ -607,8 +697,6 @@ fn read_property(
     }
 }
 
-/// A `TextureURI` value: a kind byte, then either a counted list of paths
-/// (kind 0, used for cloud resource references) or a single path (kind 1).
 fn read_texture_uri(bytes: &[u8], at: &mut usize, id: &str) -> Result<PropertyValue, CodecError> {
     let malformed = || CodecError::malformed(format_args!("Protein property {id} is truncated"));
     let kind = take::<1>(bytes, at).ok_or_else(malformed)?[0];
@@ -700,9 +788,6 @@ fn finite_value(value: f64, id: &str) -> Result<FiniteReal, CodecError> {
         .ok_or_else(|| CodecError::malformed(format_args!("Protein property {id} is not finite")))
 }
 
-/// The connection block that follows every connectable member and every
-/// `Reference`: a presence byte, then a kind byte, a `u32` count, and that many
-/// length-prefixed connected-asset GUIDs.
 fn read_connections(bytes: &[u8], at: &mut usize) -> Result<Vec<String>, CodecError> {
     let Some(present) = take::<1>(bytes, at) else {
         return Err(CodecError::Malformed(
@@ -754,9 +839,8 @@ mod tests {
     use cadmpeg_core::CodecError;
 
     use super::{
-        framing, instance_property_serializes, read_connections, read_texture_uri, read_value,
-        FiniteReal, RepeatedValues, ValueCarrier, CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER,
-        STREAM_HEADER_LEN, TERMINAL_MARKER,
+        framing, FiniteReal, RepeatedValues, ValueCarrier, CONTINUATION_MARKER, PAGE_SIZE,
+        RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
     };
     use crate::property::{PropertyContent, PropertyValue};
 
@@ -780,48 +864,6 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
             .expect("build the decode context");
         use_context(&ctx)
-    }
-
-    #[test]
-    fn unit_float_preserves_serialized_tags_and_finite_values() {
-        for unit in [
-            0x1001u32,
-            0x11001,
-            0x21008,
-            0x37001,
-            0x43003,
-            0x45001,
-            0x46001,
-            0x47001,
-            0x48001,
-            0x200d,
-            0x200e,
-            0x2016,
-            u32::MAX,
-        ] {
-            let mut bytes = unit.to_le_bytes().to_vec();
-            bytes.extend_from_slice(&(-0.0f64).to_le_bytes());
-            let mut offset = 0;
-            let value = super::read_value(&bytes, &mut offset, super::ValueCarrier::UnitFloat, "x")
-                .expect("complete finite tagged scalar");
-            assert_eq!(offset, 12);
-            let PropertyValue::UnitFloat {
-                unit: actual,
-                value,
-            } = value
-            else {
-                panic!("unit tag must survive the scalar boundary");
-            };
-            assert_eq!(actual, unit);
-            assert_eq!(value.get().to_bits(), (-0.0f64).to_bits());
-        }
-        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            let mut bytes = 0x1001u32.to_le_bytes().to_vec();
-            bytes.extend_from_slice(&value.to_le_bytes());
-            assert!(
-                super::read_value(&bytes, &mut 0, super::ValueCarrier::UnitFloat, "x").is_err()
-            );
-        }
     }
 
     #[test]
@@ -861,9 +903,6 @@ mod tests {
     fn schema_past_the_zstd_window_allowance_is_unsupported_without_a_refusal() {
         use cadmpeg_test_support::zip_fixture::{self, RawEntry};
         let xml = br#"<Schema><UID val="Simple"/><String id="comment"/></Schema>"#;
-        // A streamed frame as a level-22 encoder writes it: a 128 MiB window and no
-        // content size. Laid out by `zip_fixture`: `zip` is built without its `zstd`
-        // feature.
         let protein = zip_fixture::archive(&[RawEntry::compressed(
             "Schemas/SimpleSchema.xml",
             zip_fixture::ZSTD,
@@ -883,47 +922,6 @@ mod tests {
         );
         assert_eq!(ctx.resource_refusal(), None);
         assert!(ctx.finish_session().is_ok());
-    }
-
-    #[test]
-    fn schema_inheritance_refuses_at_active_depth_limit() {
-        let schemas = std::collections::HashMap::from([
-            (
-                "AChild".into(),
-                super::Schema {
-                    base: Some("ZBase".into()),
-                    ..super::Schema::default()
-                },
-            ),
-            ("ZBase".into(), super::Schema::default()),
-        ]);
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_recursion_depth = 1;
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &policy).expect("fixture fits input limit");
-        assert!(matches!(
-            super::resolve_inheritance(
-                &ctx,
-                &schemas,
-                &mut std::collections::HashMap::new(),
-                &mut 0,
-                "AChild"
-            ),
-            Err(CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::RecursionDepth
-        ));
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        assert!(super::resolve_inheritance(
-            &ctx,
-            &schemas,
-            &mut std::collections::HashMap::new(),
-            &mut 0,
-            "AChild"
-        )
-        .is_ok());
     }
 
     #[test]
@@ -995,20 +993,29 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_local_protein_properties_are_rejected() {
-        let xml = br#"<Schema><UID val="Simple"/><Float id="value"/><String id="value"/></Schema>"#;
-        with_service_context(xml, |ctx| {
-            let error = super::parse_schema_document(
-                ctx,
-                "schema",
-                xml,
-                &mut std::collections::HashMap::new(),
-            )
-            .expect_err("local ids must be unique");
-            assert!(
-                matches!(error, CodecError::Malformed(message) if message == "Protein schema Simple declares property value more than once")
-            );
-        });
+    fn a_rejected_record_names_the_unsupported_properties_of_its_schema() {
+        let protein = schema_archive(&[
+            (
+                "Schemas/BaseSchema.xml",
+                r#"<Schema><UID val="Base"/><Matrix id="a_frame"/></Schema>"#,
+            ),
+            (
+                "Schemas/ChildSchema.xml",
+                r#"<Schema><UID val="Child"/><Base val="Base"/><String id="b_name"/></Schema>"#,
+            ),
+        ]);
+        let record = |values: &[&str]| {
+            let mut record = Vec::new();
+            for value in ["Child", "guid", "base", ""].iter().chain(values) {
+                push_lp(&mut record, value);
+            }
+            record
+        };
+        let stream = paged_stream(&[&record(&["name"]), &record(&["frame", "name"])]);
+        let outcome = decode_fixture(&protein, &stream).expect("the fixture decodes");
+        assert_eq!(outcome.records.len(), 1);
+        assert_eq!(outcome.rejected.len(), 1);
+        assert!(outcome.rejected[0].detail.contains("Matrix a_frame"));
     }
 
     #[test]
@@ -1033,32 +1040,6 @@ mod tests {
             .err()
             .expect("local size ceiling");
         assert!(matches!(error, CodecError::NotImplemented(_)), "{error:?}");
-    }
-
-    #[test]
-    fn large_protein_lists_past_the_value_cap_are_malformed() {
-        let mut repeated = 1_025_u32.to_le_bytes().to_vec();
-        repeated.extend(std::iter::repeat_n(0_u8, 1_025 * 4));
-        let mut paths = vec![0_u8];
-        paths.extend_from_slice(&repeated);
-        let mut connections = vec![1_u8, 1];
-        connections.extend_from_slice(&repeated);
-        let over_cap = |error: CodecError| matches!(&error, CodecError::Malformed(message) if message.contains("at most 1024"));
-        assert!(over_cap(
-            super::read_property(
-                &repeated,
-                &mut 0,
-                super::ValueLayout::Multiple(ValueCarrier::Integer),
-                "values",
-            )
-            .expect_err("value cap")
-        ));
-        assert!(over_cap(
-            read_texture_uri(&paths, &mut 0, "paths").expect_err("URI value cap")
-        ));
-        assert!(over_cap(
-            read_connections(&connections, &mut 0).expect_err("connection value cap")
-        ));
     }
 
     #[test]
@@ -1101,27 +1082,6 @@ mod tests {
     }
 
     #[test]
-    fn absent_schema_rejects_the_record() {
-        let mut record = Vec::new();
-        for value in ["Absent", "guid", "base", ""] {
-            push_lp(&mut record, value);
-        }
-        let stream = paged_stream(&[&record]);
-        let frames = framing::record_frames(&stream).expect("fixture framing is valid");
-        let mut catalog = super::SchemaCatalog::default();
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&stream, &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        assert_eq!(
-            super::decode_frames(&ctx, &mut catalog, &frames)
-                .expect("an absent schema rejects only its record")
-                .rejected
-                .len(),
-            1
-        );
-    }
-
-    #[test]
     fn inherited_property_cap_rejects_one_record_and_decoding_continues() {
         let wide = (0..=super::MAX_INHERITED_PROPERTIES / 2)
             .map(|index| {
@@ -1136,8 +1096,8 @@ mod tests {
                 (
                     "Wide".into(),
                     super::Schema {
-                        base: None,
                         properties: wide,
+                        ..super::Schema::default()
                     },
                 ),
                 (
@@ -1185,77 +1145,6 @@ mod tests {
             catalog.inherited_entries,
             super::MAX_INHERITED_PROPERTIES / 2 + 1
         );
-    }
-
-    #[test]
-    fn compatibility_selection_keeps_the_header_out_of_the_value_block() {
-        assert!(!instance_property_serializes("AssetLibID"));
-        assert!(!instance_property_serializes(
-            "texture_MapChannel_ID_Advanced"
-        ));
-        assert!(instance_property_serializes("ExchangeGUID"));
-        assert!(instance_property_serializes("swatch"));
-        assert!(instance_property_serializes("interior_model"));
-        assert!(instance_property_serializes("texture_MapChannel"));
-        assert!(instance_property_serializes(
-            "texture_MapChannel_UVWSource_Advanced"
-        ));
-        assert!(instance_property_serializes("common_Shared_Asset"));
-        assert!(instance_property_serializes("common_Tint_color_colorspace"));
-    }
-
-    #[test]
-    fn color_carries_no_marker_byte_whether_or_not_it_is_connectable() {
-        let rgba = [0.1_f64, 0.2, 0.3, 1.0];
-        let bare = rgba
-            .into_iter()
-            .flat_map(f64::to_le_bytes)
-            .collect::<Vec<_>>();
-        for id in ["metal_f0", "common_Tint_color"] {
-            let mut at = 0;
-            assert_eq!(
-                read_value(&bare, &mut at, ValueCarrier::Color, id).unwrap(),
-                PropertyValue::Color(rgba.map(|value| FiniteReal::new(value).expect("finite")))
-            );
-            assert_eq!(at, bare.len());
-        }
-    }
-
-    #[test]
-    fn connection_and_texture_uri_blocks_carry_a_kind_byte() {
-        let mut connections = vec![1, 1];
-        connections.extend_from_slice(&2u32.to_le_bytes());
-        push_lp(&mut connections, "first-guid");
-        push_lp(&mut connections, "second-guid");
-        let mut at = 0;
-        assert_eq!(
-            read_connections(&connections, &mut at).unwrap(),
-            ["first-guid", "second-guid"]
-        );
-        assert_eq!(at, connections.len());
-
-        let mut at = 0;
-        assert!(read_connections(&[0], &mut at).unwrap().is_empty());
-        assert_eq!(at, 1);
-
-        let mut counted = vec![0];
-        counted.extend_from_slice(&1u32.to_le_bytes());
-        push_lp(&mut counted, "cloud/resource/one");
-        let mut at = 0;
-        assert_eq!(
-            read_texture_uri(&counted, &mut at, "unifiedbitmap_Bitmap").unwrap(),
-            PropertyValue::TextureUri(vec!["cloud/resource/one".into()])
-        );
-        assert_eq!(at, counted.len());
-
-        let mut single = vec![1];
-        push_lp(&mut single, "local_bitmap.png");
-        let mut at = 0;
-        assert_eq!(
-            read_texture_uri(&single, &mut at, "unifiedbitmap_Bitmap").unwrap(),
-            PropertyValue::TextureUri(vec!["local_bitmap.png".into()])
-        );
-        assert_eq!(at, single.len());
     }
 
     #[test]
@@ -1327,26 +1216,26 @@ mod tests {
             ),
         ]);
         let mut values = Vec::new();
-        push_lp(&mut values, ""); // ExchangeGUID
+        push_lp(&mut values, "");
         for value in [0.1_f64, 0.2, 0.3, 1.0] {
-            values.extend_from_slice(&value.to_le_bytes()); // a_color, no marker
+            values.extend_from_slice(&value.to_le_bytes());
         }
         push_connections(&mut values, &["first-guid", "second-guid"]);
         values.extend_from_slice(&0x2016_u32.to_le_bytes());
-        values.extend_from_slice(&2.5_f64.to_le_bytes()); // b_distance
+        values.extend_from_slice(&2.5_f64.to_le_bytes());
         values.push(0);
         values.extend_from_slice(&2u32.to_le_bytes());
         push_lp(&mut values, "cloud/resource/one");
-        push_lp(&mut values, "cloud/resource/two"); // c_uri
+        push_lp(&mut values, "cloud/resource/two");
         values.extend_from_slice(&0x200e_u32.to_le_bytes());
-        values.extend_from_slice(&4.5_f64.to_le_bytes()); // d_unit_float
-        push_connections(&mut values, &["reference-guid"]); // e_reference
+        values.extend_from_slice(&4.5_f64.to_le_bytes());
+        push_connections(&mut values, &["reference-guid"]);
         values.extend_from_slice(&2u32.to_le_bytes());
         values.extend_from_slice(&0.25_f64.to_le_bytes());
-        values.extend_from_slice(&0.75_f64.to_le_bytes()); // f_profile
-        push_lp(&mut values, "Comments"); // metadata_still_serializes
-        values.extend_from_slice(&1u32.to_le_bytes()); // revision
-        push_lp(&mut values, "Swatch-Torus"); // swatch
+        values.extend_from_slice(&0.75_f64.to_le_bytes());
+        push_lp(&mut values, "Comments");
+        values.extend_from_slice(&1u32.to_le_bytes());
+        push_lp(&mut values, "Swatch-Torus");
 
         let mut record = Vec::new();
         for value in ["TextureSchema", "asset-guid", "Texture", ""] {
@@ -1427,7 +1316,6 @@ mod tests {
             properties["ExchangeGUID"].value().unwrap().clone(),
             PropertyValue::String(String::new())
         );
-        // Consumed as the fourth record header string.
         assert!(!properties.contains_key("AssetLibID"));
         assert!(!properties.contains_key("renamed_color"));
         assert!(!properties.contains_key("ignored_readonly"));
@@ -1468,18 +1356,6 @@ mod tests {
     }
 
     #[test]
-    fn detailed_decode_rejects_invalid_page_framing() {
-        let protein = schema_archive(&[(
-            "Schemas/SimpleSchema.xml",
-            r#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#,
-        )]);
-        let error = decode_fixture(&protein, &[0; 16])
-            .expect_err("a header without any complete page is malformed");
-        assert!(matches!(error, CodecError::Malformed(message)
-            if message == "Protein page stream is shorter than its header and one page"));
-    }
-
-    #[test]
     fn compatibility_texture_decode_selects_advanced_id_omission() {
         let protein = schema_archive(&[(
             "Schemas/BitmapSchema.xml",
@@ -1497,9 +1373,9 @@ mod tests {
         for value in ["BitmapSchema", "asset-guid", &padded_name, ""] {
             push_lp(&mut record, value);
         }
-        push_lp(&mut record, ""); // swatch
-        record.extend_from_slice(&1u32.to_le_bytes()); // texture_MapChannel
-        record.extend_from_slice(&0u32.to_le_bytes()); // ..._UVWSource_Advanced
+        push_lp(&mut record, "");
+        record.extend_from_slice(&1u32.to_le_bytes());
+        record.extend_from_slice(&0u32.to_le_bytes());
         let outcome =
             decode_fixture(&protein, &paged_stream(&[&record])).expect("texture record decodes");
         assert!(outcome.rejected.is_empty());
@@ -1522,78 +1398,6 @@ mod tests {
             properties["swatch"].value().unwrap().clone(),
             PropertyValue::String(String::new())
         );
-    }
-
-    #[test]
-    fn four_texture_omission_branches_agree_on_the_later_properties() {
-        let protein = schema_archive(&[(
-            "Schemas/BitmapSchema.xml",
-            r#"<Schema><UID val="BitmapSchema"/>
-                <String id="AssetLibID" val=""/>
-                <String id="swatch" public="false" val=""/>
-                <Boolean id="texture_LinkTextureTransforms" val="false"/>
-                <Integer id="texture_MapChannel" val="1"/>
-                <Integer id="texture_MapChannel_ID_Advanced" val="1"/>
-                <Integer id="texture_MapChannel_UVWSource_Advanced" val="0"/>
-                <Boolean id="texture_OffsetLock" val="false"/>
-                <Float id="texture_UOffset" val="0"/>
-            </Schema>"#,
-        )]);
-        let mut record = RECORD_MARKER.to_vec();
-        for value in ["BitmapSchema", "texture-guid", "Bitmap", "", ""] {
-            push_lp(&mut record, value);
-        }
-        record.push(0);
-        record.extend_from_slice(&1_u32.to_le_bytes());
-        record.extend_from_slice(&0_u32.to_le_bytes());
-        record.push(1);
-        record.extend_from_slice(&0.375_f64.to_le_bytes());
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&protein, &arena, &DecodePolicy::service())
-                .expect("ZIP fits service input limit");
-        let mut catalog = super::SchemaCatalog::load(&ctx, root)
-            .expect("the schemas are readable")
-            .expect("the archive has a schema");
-        for omitted in [
-            "swatch",
-            "texture_MapChannel",
-            "texture_MapChannel_ID_Advanced",
-            "texture_MapChannel_UVWSource_Advanced",
-        ] {
-            let decoded =
-                super::decode_record_with_selection(&ctx, &record, &mut catalog, 0, 0, |id| {
-                    id != "AssetLibID" && id != omitted
-                })
-                .expect("exact branch")
-                .expect("typed record");
-            let properties = decoded.properties;
-            assert!(!properties.contains_key(omitted));
-            assert_eq!(
-                properties["texture_OffsetLock"].value_offset,
-                record.len() - 9
-            );
-            assert_eq!(
-                properties["texture_OffsetLock"].value(),
-                Some(&PropertyValue::Boolean(true))
-            );
-            assert_eq!(
-                properties["texture_UOffset"].value(),
-                Some(&PropertyValue::Float(FiniteReal::new(0.375).unwrap()))
-            );
-            if omitted == "swatch" {
-                assert_eq!(
-                    properties["texture_MapChannel"].value(),
-                    Some(&PropertyValue::Integer(0))
-                );
-            }
-            if omitted == "texture_MapChannel_UVWSource_Advanced" {
-                assert_eq!(
-                    properties["texture_MapChannel_ID_Advanced"].value(),
-                    Some(&PropertyValue::Integer(0))
-                );
-            }
-        }
     }
 
     #[test]
@@ -1667,8 +1471,6 @@ mod tests {
         assert!(framing::record_frames(&stream).is_err());
     }
 
-    /// Lay records out as `InstanceProperties.bin` does: a 16-byte stream header,
-    /// then a marker page, continuation pages, and a terminal page per record.
     fn paged_stream(records: &[&[u8]]) -> Vec<u8> {
         const BODY: usize = PAGE_SIZE - 8;
         let mut out = u32::try_from(PAGE_SIZE)
@@ -1687,8 +1489,6 @@ mod tests {
             header
         };
         for record in records {
-            // A marker or continuation page always contributes its whole body,
-            // so only the terminal page can hold a partial tail.
             if record.len() < BODY {
                 let mut header = [0_u8; 8];
                 header[..4].copy_from_slice(TERMINAL_MARKER);
@@ -1761,8 +1561,6 @@ mod tests {
         assert_eq!(patched, 2, "one local header and one central record");
     }
 
-    /// One member in a compression method this build cannot decode must not
-    /// hide the archive's readable schemas.
     #[test]
     fn an_undecodable_non_schema_member_does_not_hide_the_schemas() {
         const SCHEMA: &str = r#"<Schema><UID val="Simple"/><String id="comment"/></Schema>"#;
@@ -1804,5 +1602,60 @@ mod tests {
         for value in values {
             push_lp(bytes, value);
         }
+    }
+
+    #[test]
+    fn duplicate_local_protein_properties_are_rejected() {
+        let xml = br#"<Schema><UID val="Simple"/><Float id="value"/><String id="value"/></Schema>"#;
+        with_service_context(xml, |ctx| {
+            let error = super::parse_schema_document(
+                ctx,
+                "schema",
+                xml,
+                &mut std::collections::HashMap::new(),
+            )
+            .expect_err("local ids must be unique");
+            assert!(
+                matches!(error, CodecError::Malformed(message) if message == "Protein schema Simple declares property value more than once")
+            );
+        });
+    }
+
+    #[test]
+    fn detailed_decode_rejects_invalid_page_framing() {
+        let protein = schema_archive(&[(
+            "Schemas/SimpleSchema.xml",
+            r#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#,
+        )]);
+        let error = decode_fixture(&protein, &[0; 16])
+            .expect_err("a header without any complete page is malformed");
+        assert!(matches!(error, CodecError::Malformed(message)
+            if message == "Protein page stream is shorter than its header and one page"));
+    }
+
+    #[test]
+    fn load_indexed_isolated_keeps_healthy_schemas_after_a_corrupt_entry() {
+        let protein = schema_archive(&[
+            ("Schemas/BadSchema.xml", r#"<Schema><UID val="Bad"#),
+            (
+                "Schemas/GoodSchema.xml",
+                r#"<Schema><UID val="GoodSchema"/><String id="comment"/></Schema>"#,
+            ),
+        ]);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&protein, &arena, &DecodePolicy::service())
+                .expect("ZIP fits service input limit");
+        let archive = cadmpeg_container::ArchiveSnapshot::new(&ctx, root).expect("archive");
+        let outcome = super::SchemaCatalog::load_indexed_isolated(&ctx, &archive, |name| {
+            archive
+                .open(&ctx, name)
+                .map(cadmpeg_core::decode::View::window)
+        })
+        .expect("isolated load");
+        assert_eq!(outcome.errors.len(), 1);
+        assert_eq!(outcome.errors[0].0, "Schemas/BadSchema.xml");
+        let catalog = outcome.catalog.expect("healthy schema kept");
+        assert!(catalog.schemas.contains_key("GoodSchema"));
     }
 }

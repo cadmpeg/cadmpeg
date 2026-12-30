@@ -11,17 +11,17 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
 use cadmpeg_ir::eval::{
-    bounded_nearest_intervals, curve_tangent_solved, finite_or_refusal,
-    interval_distance_to_parameter, nearest_boundary_witness, nurbs_curve_parameter_domain,
-    nurbs_curve_parameter_near_point, nurbs_curve_speed_bound_about, BoundaryWitness,
-    MAX_NURBS_SEARCH_INTERVALS,
+    bounded_nearest_intervals, curve_derivative, finite_or_refusal, interval_distance_to_parameter,
+    nearest_boundary_witness, nurbs_curve_speed_bound_about, nurbs_curve_witness_near_point,
+    prune_interval_margin, should_prune_with_margin, BoundaryWitness, MAX_NURBS_SEARCH_INTERVALS,
 };
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
-use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 
 use crate::canonical::column::{curve_knot_span, CurveSpanPower};
 use boundary::BoundaryIndex;
@@ -33,11 +33,7 @@ const MAX_CURVE_PARAMETER_NEWTON_ITERATIONS: usize = 12;
 // resource-cap: MAX_CACHED_CURVE_POINTS = N
 const MAX_CACHED_CURVE_POINTS: usize = 1 << 12;
 
-/// Relative margin around tolerance where fast Newton triggers an exact
-/// `position` check and optional polish pass.
 const NEWTON_FAST_VERIFY_MARGIN: f64 = 1e-9;
-/// Maximum exact Newton polish iterations when a fast iterate lands near the
-/// tolerance boundary without passing exact verification.
 const NEWTON_EXACT_POLISH_ITERATIONS: usize = 2;
 
 #[derive(Default)]
@@ -113,8 +109,6 @@ impl<'curve> CurveInverter<'curve> {
         })
     }
 
-    /// Look up or build the cached [`CurveSpanPower`] for `t` in the 2-slot
-    /// inline cache (non-periodic degree `1..=3` curves only).
     fn lookup_span_power(&mut self, t: f64) -> Option<&CurveSpanPower> {
         if self.curve.periodic() {
             return None;
@@ -157,12 +151,6 @@ impl<'curve> CurveInverter<'curve> {
         self.span_power[slot].as_ref()
     }
 
-    /// Evaluate `parameter` via the cached [`CurveSpanPower`] when the curve
-    /// is non-periodic of degree `1..=3`, the `5e-13` reference-scale error
-    /// guard passes, and the distance to `point` is provably outside
-    /// `2 * tolerance` and clear of both the acceptance and `prune_margin`
-    /// boundaries. Does not populate `self.points` so exact Newton iterates
-    /// remain bit-identical to `nurbs_curve_point_at`.
     fn fast_position_distance(
         &mut self,
         parameter: FiniteReal,
@@ -212,13 +200,9 @@ impl<'curve> CurveInverter<'curve> {
         };
         match result {
             Search::Witness(parameter) => Ok(parameter),
-            Search::Stateless => nurbs_curve_parameter_near_point(
-                ctx,
-                self.curve,
-                point,
-                tolerance.get(),
-                seed.get(),
-            ),
+            Search::Stateless => {
+                nurbs_curve_witness_near_point(ctx, self.curve, point, tolerance.get(), seed.get())
+            }
         }
     }
 
@@ -325,8 +309,8 @@ impl<'curve> CurveInverter<'curve> {
                 return Ok(Search::Witness(None));
             };
             let (start_value, middle_value, end_value) = (start.get(), middle.get(), end.get());
-            let prune_margin =
-                speed_bound * (end_value - middle_value).max(middle_value - start_value);
+            let bounds = [start_value, middle_value, end_value];
+            let prune_margin = prune_interval_margin(speed_bound, bounds);
             let middle_distance =
                 match self.fast_position_distance(middle, point, tolerance, prune_margin) {
                     Some(distance) => distance,
@@ -343,7 +327,7 @@ impl<'curve> CurveInverter<'curve> {
             if middle_distance <= tolerance {
                 return Ok(Search::Witness(Some(middle)));
             }
-            if middle_distance - prune_margin > tolerance || middle == start || middle == end {
+            if should_prune_with_margin(middle_distance, prune_margin, bounds, tolerance) {
                 continue;
             }
             let halves = [[start, middle], [middle, end]];
@@ -357,6 +341,55 @@ impl<'curve> CurveInverter<'curve> {
         Ok(Search::Witness(None))
     }
 
+    fn newton_exact_step(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        point: Point3,
+        tolerance: f64,
+        parameter: FiniteReal,
+        window: ParameterInterval,
+        upper: f64,
+    ) -> Result<std::ops::ControlFlow<Search, FiniteReal>, ResourceLimit> {
+        use std::ops::ControlFlow;
+        let Some(position) = self.position(ctx, parameter)? else {
+            return Ok(ControlFlow::Break(Search::Witness(None)));
+        };
+        let residual = Vector3::new(
+            position.x - point.x,
+            position.y - point.y,
+            position.z - point.z,
+        );
+        if residual.norm() <= tolerance {
+            return Ok(ControlFlow::Break(Search::Witness(Some(parameter))));
+        }
+        if self.curve.periodic() && parameter.get() == upper {
+            return Ok(ControlFlow::Break(Search::Stateless));
+        }
+        let Some(tangent) = finite_or_refusal(curve_derivative(
+            EvaluationAdmission::Standard,
+            self.geometry,
+            parameter.get(),
+            cadmpeg_ir::eval::CurveDerivative::First,
+        ))?
+        else {
+            return Ok(ControlFlow::Break(Search::Witness(None)));
+        };
+        let tangent = tangent.get();
+        let denominator = tangent.dot(tangent);
+        if !denominator.is_finite() || denominator <= 0.0 {
+            return Ok(ControlFlow::Break(Search::Witness(None)));
+        }
+        let Some(next) = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)
+        else {
+            return Ok(ControlFlow::Break(Search::Witness(None)));
+        };
+        let next = project(window, next);
+        if next == parameter {
+            return Ok(ControlFlow::Break(Search::Witness(None)));
+        }
+        Ok(ControlFlow::Continue(next))
+    }
+
     fn newton_exact_polish(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -367,42 +400,10 @@ impl<'curve> CurveInverter<'curve> {
         upper: f64,
     ) -> Result<Search, ResourceLimit> {
         for _ in 0..NEWTON_EXACT_POLISH_ITERATIONS {
-            let Some(position) = self.position(ctx, parameter)? else {
-                return Ok(Search::Witness(None));
-            };
-            let residual = Vector3::new(
-                position.x - point.x,
-                position.y - point.y,
-                position.z - point.z,
-            );
-            if residual.norm() <= tolerance {
-                return Ok(Search::Witness(Some(parameter)));
+            match self.newton_exact_step(ctx, point, tolerance, parameter, window, upper)? {
+                std::ops::ControlFlow::Break(search) => return Ok(search),
+                std::ops::ControlFlow::Continue(next) => parameter = next,
             }
-            if self.curve.periodic() && parameter.get() == upper {
-                return Ok(Search::Stateless);
-            }
-            let Some(tangent) = finite_or_refusal(curve_tangent_solved(
-                EvaluationAdmission::Standard,
-                self.geometry,
-                parameter.get(),
-            ))?
-            else {
-                return Ok(Search::Witness(None));
-            };
-            let tangent = tangent.get();
-            let denominator = tangent.dot(tangent);
-            if !denominator.is_finite() || denominator <= 0.0 {
-                return Ok(Search::Witness(None));
-            }
-            let Some(next) = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)
-            else {
-                return Ok(Search::Witness(None));
-            };
-            let next = project(window, next);
-            if next == parameter {
-                return Ok(Search::Witness(None));
-            }
-            parameter = next;
         }
         Ok(Search::Witness(None))
     }
@@ -472,42 +473,10 @@ impl<'curve> CurveInverter<'curve> {
                 parameter = next;
                 continue;
             }
-            let Some(position) = self.position(ctx, parameter)? else {
-                return Ok(Search::Witness(None));
-            };
-            let residual = Vector3::new(
-                position.x - point.x,
-                position.y - point.y,
-                position.z - point.z,
-            );
-            if residual.norm() <= tolerance {
-                return Ok(Search::Witness(Some(parameter)));
+            match self.newton_exact_step(ctx, point, tolerance, parameter, window, upper)? {
+                std::ops::ControlFlow::Break(search) => return Ok(search),
+                std::ops::ControlFlow::Continue(next) => parameter = next,
             }
-            if self.curve.periodic() && parameter.get() == upper {
-                return Ok(Search::Stateless);
-            }
-            let Some(tangent) = finite_or_refusal(curve_tangent_solved(
-                EvaluationAdmission::Standard,
-                self.geometry,
-                parameter.get(),
-            ))?
-            else {
-                return Ok(Search::Witness(None));
-            };
-            let tangent = tangent.get();
-            let denominator = tangent.dot(tangent);
-            if !denominator.is_finite() || denominator <= 0.0 {
-                return Ok(Search::Witness(None));
-            }
-            let Some(next) = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)
-            else {
-                return Ok(Search::Witness(None));
-            };
-            let next = project(window, next);
-            if next == parameter {
-                return Ok(Search::Witness(None));
-            }
-            parameter = next;
         }
         Ok(Search::Witness(None))
     }

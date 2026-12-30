@@ -23,6 +23,8 @@ Cross-format parametric compilation runs standalone with no embedded solid-model
 
 The registry covers Alibre, ASM/ACIS, CATIA V5, Creo Parametric, Creo View, eDrawings, FreeCAD, Fusion, IGES, Inventor, IronCAD, NX, Onshape, OpenUSD, Parasolid, Rhino, SolidCraft, Solid Edge, SolidWorks, and STEP. Scope and open gaps for each format are documented in [format-support.md](format-support.md).
 
+Formats without design history (such as exchange, geometry, and visualization formats, including JT, AP242 Domain Model XML, QIF, 3DXML, PRC, and U3D) are in scope in this repository up to the level each format supports, with inapplicable history levels marked inapplicable as defined in [format-support.md](format-support.md). Dedicated maintainer effort prioritizes existing formats first, and contributions for additional formats are welcome under [LEGAL.md](../LEGAL.md).
+
 ## Contributor entry points
 
 - Donate focused CC0 CAD files through the [corpus process](../corpus/README.md).

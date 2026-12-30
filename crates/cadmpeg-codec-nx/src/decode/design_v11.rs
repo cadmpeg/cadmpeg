@@ -7,47 +7,45 @@
 //! part with no decoded history states a scope only where it holds expressions
 //! or arrangements; its bodies are then unproduced (§5.5).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::design::configuration::{Arrangement, Overrides};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::{native_record_id, NativeToken};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::unknown::part::Cause;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::loss::NxLossCode;
 use crate::native::operation::{Definition, History};
+use crate::om::operation_state::OperationState;
 use operation::Operands;
 
 mod native_values;
 mod operation;
 mod parameters;
-mod results;
+pub(crate) mod results;
 mod sketches;
 pub(super) mod states;
 mod unread;
 
-/// The root definition of an NX part that states no assembly root.
 pub(super) const PART_ROOT: &str = "nx:document:product-definition#root";
 const TIMELINE: &str = "nx:feature-history:timeline#root";
 
-/// States `history` and the expressions of the part as the design of
-/// `definition`. A design that cannot be stated is given up as one part: `ir`
-/// keeps the design it holds, and one loss names the layer.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -56,16 +54,18 @@ pub(super) fn project(
     history: &History,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut design = ir.design.clone();
-    let mut raised = Vec::new();
-    match ctx.run_part(|| state(token, ir, definition, history, &mut design, &mut raised))? {
-        Ok(()) => {
+    project_layer(
+        ctx,
+        &cadmpeg_ir::codec_id!("nx"),
+        ir,
+        losses,
+        |ir, losses| {
+            let mut design = std::mem::take(&mut ir.design);
+            state(token, ir, definition, history, &mut design, losses)?;
             ir.design = design;
-            losses.append(&mut raised);
-        }
-        Err(error) => losses
-            .push(Cause::Undecoded.note(format!("nx v11 design layer is not stated: {error}"))),
-    }
+            Ok(())
+        },
+    )?;
     Ok(())
 }
 
@@ -84,25 +84,28 @@ fn state(
         .map(|body| body.id.clone())
         .collect::<Vec<_>>();
     let parameters = parameters::state(token, ir, &history.operations, definition, losses)?;
-    let lengths = parameters
-        .stated
-        .iter()
-        .filter(|parameter| parameter.kind == Some(ValueKind::Quantity(Quantity::LENGTH)))
-        .map(|parameter| &parameter.id)
-        .collect::<BTreeSet<_>>();
+    let param_index = operation::ParameterIndex::new(&parameters.stated);
     let mut unread = unread::Unread::default();
+    let mut emitted_sketches = BTreeSet::new();
     let mut features = Vec::with_capacity(history.operations.len());
     for operation in &history.operations {
-        let mut stated = operation::state(operation, &lengths, &ir.tolerances)?;
+        let mut stated =
+            operation::state(operation, &param_index, &emitted_sketches, &ir.tolerances)?;
         let mut sketch = match &operation.definition {
             Definition::Sketch(record) => {
                 let (sketch, entities) = sketches::state(&operation.id, record)?;
-                if entities.is_empty() {
+                if record.entities_unprojected {
+                    let read = if entities.is_empty() {
+                        "reads no entity"
+                    } else {
+                        "does not read every entity"
+                    };
                     losses.push(NxLossCode::SketchDesignUnprojected.note(format!(
-                        "The decoder reads no entity of the sketch of NX feature {}.",
+                        "The decoder {read} of the sketch of NX feature {}.",
                         operation.id
                     )));
                 }
+                emitted_sketches.insert(sketch.id.clone());
                 design.sketch_entities.extend(entities);
                 Some(sketch)
             }
@@ -128,19 +131,16 @@ fn state(
         }
         features.push(Feature {
             unstated: (stated.operands == Operands::PartlyRead).then_some(Unstated::Members),
-            id: operation.id.clone(),
             name: Some(operation.label.clone()),
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: stated.operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
+            suppressed: operation
+                .state
+                .and_then(OperationState::suppressed)
+                .map(Dimension::Literal),
             native_ref: native_record_id(operation.native_ref.clone()),
+            ..Feature::new(
+                operation.id.clone(),
+                FeatureDefinition::new(stated.operation),
+            )
         });
     }
     unread.charge(history, &parameters, losses);
@@ -150,19 +150,13 @@ fn state(
         return Ok(());
     }
     let mut scope = DesignScope {
-        definition: definition.clone(),
-        roots: Vec::new(),
-        active_configuration: None,
         active_arrangements: history
             .arrangements
             .iter()
             .filter(|arrangement| arrangement.active_use.is_some())
             .map(|arrangement| arrangement.id.clone())
             .collect(),
-        occurrences: BTreeMap::default(),
-        current: Vec::new(),
-        unproduced: BTreeSet::default(),
-        unstated: None,
+        ..DesignScope::new(definition.clone())
     };
     if features.is_empty() {
         scope.unproduced = bodies.into_iter().collect();
@@ -187,22 +181,18 @@ fn state(
         .arrangements
         .extend(history.arrangements.iter().map(|arrangement| {
             Arrangement {
-                id: arrangement.id.clone(),
-                scope: definition.clone(),
                 name: NonBlankString::new(arrangement.name.clone()),
-                kind: None,
-                configuration: None,
-                overrides: Overrides::default(),
-                appearances: Vec::new(),
-                moves: Vec::new(),
-                nested: Vec::new(),
-                native_ref: native_record_id(arrangement.native_ref.clone()),
-                // The arrangement in force is the stored default, which states no
+                native_ref: native_record_id(arrangement.native_ref.clone()), // The arrangement in force is the stored default, which states no
                 // overrides (§5.11).
                 unstated: arrangement
                     .active_use
                     .is_none()
                     .then_some(Unstated::Members),
+                ..Arrangement::new(
+                    arrangement.id.clone(),
+                    definition.clone(),
+                    Overrides::default(),
+                )
             }
         }));
     design
@@ -217,8 +207,6 @@ fn state(
     Ok(())
 }
 
-/// Segment-backed bodies with no retained operation that names them as a
-/// result or a resolved operand. Such bodies stand outside the timeline.
 fn initial_unproduced(
     token: NativeToken,
     ir: &CadIr,
@@ -236,12 +224,12 @@ fn initial_unproduced(
     let streams = bindings
         .iter()
         .filter(|binding| !written.contains(&binding.id))
-        .map(|binding| binding.stream_ordinal.to_string())
+        .map(|binding| cadmpeg_core::decode::index_from_u32(binding.stream_ordinal))
         .collect::<BTreeSet<_>>();
     let written_streams = bindings
         .iter()
         .filter(|binding| written.contains(&binding.id))
-        .map(|binding| binding.stream_ordinal.to_string())
+        .map(|binding| cadmpeg_core::decode::index_from_u32(binding.stream_ordinal))
         .collect::<BTreeSet<_>>();
     let used = history
         .operations
@@ -261,22 +249,14 @@ fn initial_unproduced(
         .bodies
         .iter()
         .filter(|body| {
-            body.id
-                .as_str()
-                .strip_prefix("nx:s")
-                .and_then(|rest| rest.split_once(':'))
-                .is_some_and(|(stream, _)| {
-                    streams.contains(stream) && !written_streams.contains(stream)
-                })
-                && !used.contains(&body.id)
+            crate::parasolid::body_stream_index(&body.id).is_some_and(|stream| {
+                streams.contains(&stream) && !written_streams.contains(&stream)
+            }) && !used.contains(&body.id)
         })
         .map(|body| body.id.clone())
         .collect())
 }
 
-/// States the exactness of each design record of `ir` that `history` and the
-/// expressions state. The decoder composes a feature and an empty sketch from
-/// several records; of an expression and an arrangement it reads the name.
 pub(super) fn exactness(
     ir: &CadIr,
     history: &History,
@@ -345,31 +325,24 @@ pub(super) fn exactness(
     Ok(())
 }
 
-/// The root definition of the document: the one the placement attachment
-/// states for an assembly, else a part definition stored in the root file
-/// that owns every current body. The flag is true where this states it.
-pub(super) fn root_definition(ir: &mut CadIr) -> Result<(ProductDefinitionId, bool), CodecError> {
-    if let Some(root) = ir
+pub(super) fn root_definition(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+) -> Result<(ProductDefinitionId, bool), CodecError> {
+    let minted = !ir
         .model
         .product_definitions
         .iter()
-        .find(|definition| definition.is_root())
-    {
-        return Ok((root.id.clone(), false));
-    }
+        .any(ProductDefinition::is_root);
     let id = ProductDefinitionId::mint(PART_ROOT).map_err(CodecError::malformed)?;
-    let mut root = ProductDefinition::root(id.clone(), ExternalDocument::default());
-    root.kind = Some(ProductDefinitionKind::Part);
-    root.bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.clone())
-        .collect();
-    root.bodies.sort();
-    ir.model.product_definitions.push(root);
+    let root = ir.root_definition(ctx, id, ExternalDocument::default())?;
+    if minted {
+        root.kind = Some(ProductDefinitionKind::Part);
+        root.bodies.sort();
+    }
+    let id = root.id.clone();
     ir.model.product_definitions.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok((id, true))
+    Ok((id, minted))
 }
 
 /// One ordered timeline of the history in construction order. The decoder
@@ -396,11 +369,8 @@ fn timeline(
         placement: None,
     };
     let current = vec![CurrentState {
-        at,
         bodies,
-        poses: BTreeMap::default(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(at, EvaluationStatus::Current)
     }];
     Ok((container, current))
 }

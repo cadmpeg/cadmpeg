@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "dxf"
+name = "AutoCAD DXF"
+scopes = ["dxf"]
+codec = "DxfCodec"
+extensions = ["dxf"]

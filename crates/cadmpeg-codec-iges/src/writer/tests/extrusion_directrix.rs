@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Type 122 directrix ends evaluated on the extrusion's directrix carrier.
 
-use super::super::extrusion_surface_entities;
+use super::super::{extrusion_surface_entities, CurveLookup};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
@@ -12,8 +12,6 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::CadIr;
 
-/// A document that holds `directrix` and its extrusion along `+z` over
-/// `interval`, and the identity of that construction.
 fn extruded(
     directrix: SolvedCurveGeometry,
     interval: [f64; 2],
@@ -23,12 +21,9 @@ fn extruded(
     let construction =
         ProceduralSurfaceId::mint("test:iges:procedural#extrusion").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(directrix),
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(curve.clone(), CurveGeometry::Solved(directrix)));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
         ProceduralSurfaceDefinition::Extrusion(
@@ -49,8 +44,6 @@ fn extruded(
 #[test]
 fn a_type_122_directrix_start_that_overflows_is_refused_as_non_finite() {
     test_ctx!(ctx);
-    // The circle of radius 1e308 about (MAX, 0, 0) reaches x = MAX + 1e308
-    // at angle 0, which has no finite value; at a quarter turn it is finite.
     let (ir, construction) = extruded(
         SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
@@ -64,10 +57,18 @@ fn a_type_122_directrix_start_that_overflows_is_refused_as_non_finite() {
         [0.0, std::f64::consts::FRAC_PI_2],
         None,
     );
+    let lookup = CurveLookup::new(&ir);
     assert_eq!(
-        extrusion_surface_entities(&ctx, &ir, &construction, 0, crate::IgesVersion::V5_3)
-            .err()
-            .map(|error| error.to_string()),
+        extrusion_surface_entities(
+            &ctx,
+            &ir,
+            &lookup,
+            &construction,
+            0,
+            crate::IgesVersion::V5_3
+        )
+        .err()
+        .map(|error| error.to_string()),
         Some(
             cadmpeg_core::CodecError::malformed(
                 "IGES point Type 122 directrix start has non-finite coordinates"
@@ -80,10 +81,6 @@ fn a_type_122_directrix_start_that_overflows_is_refused_as_non_finite() {
 #[test]
 fn a_type_122_hyperbola_directrix_whose_minor_cosh_alone_overflows_has_finite_ends() {
     test_ctx!(ctx);
-    // With major radius 1 and minor radius MAX, the directrix point at
-    // t = 1e-7 is (cosh t, MAX sinh t, 0), which is finite; only MAX cosh t,
-    // which the point does not read, overflows. The Type 122 and Type 104
-    // ends both use the finite sinh lane.
     let (ir, construction) = extruded(
         SolvedCurveGeometry::Hyperbola(
             cadmpeg_ir::geometry::analytic::HyperbolaCurve::try_new(
@@ -98,9 +95,16 @@ fn a_type_122_hyperbola_directrix_whose_minor_cosh_alone_overflows_has_finite_en
         [0.0, 1.0e-7],
         None,
     );
-    let entities =
-        extrusion_surface_entities(&ctx, &ir, &construction, 0, crate::IgesVersion::V5_3)
-            .expect("the finite hyperbola end is written");
+    let lookup = CurveLookup::new(&ir);
+    let entities = extrusion_surface_entities(
+        &ctx,
+        &ir,
+        &lookup,
+        &construction,
+        0,
+        crate::IgesVersion::V5_3,
+    )
+    .expect("the finite hyperbola end is written");
     assert_eq!(entities[0].type_code, 104);
     assert_eq!(entities[1].type_code, 122);
     let written_end = format!(
@@ -135,9 +139,16 @@ fn absent_record_bounds_keep_the_extrusion_directrix_interval() {
         [0.0, std::f64::consts::FRAC_PI_2],
         Some(RecordBounds::try_new([None; 4]).expect("bounds")),
     );
-    let entities =
-        extrusion_surface_entities(&ctx, &ir, &construction, 0, crate::IgesVersion::V5_3)
-            .expect("the stated extrusion interval supplies the directrix range");
+    let lookup = CurveLookup::new(&ir);
+    let entities = extrusion_surface_entities(
+        &ctx,
+        &ir,
+        &lookup,
+        &construction,
+        0,
+        crate::IgesVersion::V5_3,
+    )
+    .expect("the stated extrusion interval supplies the directrix range");
     assert_eq!(entities[0].type_code, 100);
     assert_eq!(entities[1].type_code, 122);
 }

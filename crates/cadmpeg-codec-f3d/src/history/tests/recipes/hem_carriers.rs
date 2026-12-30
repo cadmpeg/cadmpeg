@@ -2,7 +2,7 @@
 
 #[test]
 fn hem_bend_carriers_prove_directional_gap_forms() {
-    use crate::history_records::AsmHistoricalCylinder;
+    use cadmpeg_f3d_native::history_records::AsmHistoricalCylinder;
     use cadmpeg_ir::math::{Point3, Vector3};
 
     let cylinder = |radius| AsmHistoricalCylinder {
@@ -17,7 +17,7 @@ fn hem_bend_carriers_prove_directional_gap_forms() {
         super::super::super::hem_gap_forms::hem_gap_length_form(
             [&flat_inner, &flat_outer].into_iter()
         ),
-        Some(crate::records::feature::sheet_metal::DesignHemGapForm::Flat)
+        Some(cadmpeg_f3d_native::records::feature::sheet_metal::DesignHemGapForm::Flat)
     );
 
     let open_inner = cylinder(1.25);
@@ -26,7 +26,7 @@ fn hem_bend_carriers_prove_directional_gap_forms() {
         super::super::super::hem_gap_forms::hem_gap_length_form(
             [&open_inner, &open_outer].into_iter()
         ),
-        Some(crate::records::feature::sheet_metal::DesignHemGapForm::Open)
+        Some(cadmpeg_f3d_native::records::feature::sheet_metal::DesignHemGapForm::Open)
     );
 
     assert_eq!(

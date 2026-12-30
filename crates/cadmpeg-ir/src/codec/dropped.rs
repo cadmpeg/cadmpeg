@@ -9,16 +9,12 @@ use cadmpeg_core::CodecError;
 use super::DecodeResult;
 use crate::unknown::part::{charged, name_released, needs, Cause, GivenUpRecord};
 
-/// One give-up loss of the report and the records it drops.
 struct Charge {
-    /// The loss's index in the report.
     at: usize,
-    /// The record or stub the loss names.
     named: String,
     dropped: BTreeSet<String>,
     marked: BTreeSet<String>,
     stated: Vec<String>,
-    /// Whether the wrapper adds to the loss's tail.
     changed: bool,
 }
 
@@ -76,7 +72,6 @@ impl DecodeResult {
                 .or_default()
                 .push(record.clone());
         }
-        // The charge that names each record or drops it.
         let mut owner = BTreeMap::<String, usize>::new();
         for (index, charge) in charges.iter().enumerate() {
             for id in std::iter::once(&charge.named).chain(&charge.dropped) {
@@ -86,8 +81,6 @@ impl DecodeResult {
         for index in 0..charges.len() {
             reach(&mut charges, index, &needed_by, &mut owner);
         }
-        // A record whose need no give-up reaches is given up for that need,
-        // from the first such record whose own need is no such record.
         let dependents = edges
             .iter()
             .map(|(record, _)| record.as_str())
@@ -177,7 +170,6 @@ impl DecodeResult {
     }
 }
 
-/// The id of each record of the arenas of `ir`.
 fn record_ids(ir: &crate::CadIr) -> BTreeSet<String> {
     ir.arenas()
         .record_ids()
@@ -187,9 +179,6 @@ fn record_ids(ir: &crate::CadIr) -> BTreeSet<String> {
         .collect()
 }
 
-/// Names in the charge at `index` each record that needs, transitively, a
-/// record it names, other than one with a give-up of its own or one an
-/// earlier charge names.
 fn reach(
     charges: &mut [Charge],
     index: usize,

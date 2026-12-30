@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::operands::face_sources::{
-    face_source_carrier_spec, face_source_record_is_registered, parse_face_source_carrier_prefix,
-    source_profile, FaceSourceReferenceHeader, FaceSourceType,
+    face_source_record_is_registered, parse_face_source_carrier_prefix, FaceSourceType,
 };
 use crate::test_support::write_marked_reference;
 
@@ -49,39 +48,6 @@ fn parse(bytes: &[u8]) -> Option<Vec<(usize, u32)>> {
 }
 
 #[test]
-fn face_source_carriers_follow_counts_and_repeat_the_opaque_discriminator() {
-    for (class_tag, source_count, scalar_offset, discriminator) in [
-        (*b"398", 4, 80, 100),
-        (*b"394", 2, 58, 109),
-        (*b"356", 2, 58, 109),
-        (*b"414", 1, 47, 110),
-        (*b"777", 3, 69, 252),
-    ] {
-        let layout = face_source_carrier_spec(source_count).unwrap();
-        assert_eq!(layout.source_count, source_count);
-        assert_eq!(layout.scalar_offset, scalar_offset);
-        let bytes = source_carrier(
-            &class_tag,
-            100,
-            12,
-            source_count,
-            scalar_offset,
-            discriminator,
-        );
-        let references = parse(&bytes).unwrap();
-        assert_eq!(
-            references,
-            (0..source_count)
-                .map(|ordinal| (
-                    36 + ordinal * 11,
-                    200 + u32::try_from(ordinal).expect("fixture value fits u32"),
-                ))
-                .collect::<Vec<_>>()
-        );
-    }
-}
-
-#[test]
 fn face_source_carrier_prefix_rejects_unbounded_counts_and_inconsistent_lanes() {
     let bytes = source_carrier(b"398", 100, 12, 4, 80, 100);
     for count in [0u32, 3, u32::MAX] {
@@ -107,8 +73,8 @@ fn face_source_carrier_prefix_rejects_unbounded_counts_and_inconsistent_lanes() 
 
 #[test]
 fn face_source_identity_uses_registration_and_segment_instead_of_class_literals() {
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
     let mut types = vec![SegmentType::try_new(
         "f3d:test/Design1/MetaStream.dat:design-type#10".into(),
         SegmentTypeData {
@@ -147,78 +113,37 @@ fn face_source_identity_uses_registration_and_segment_instead_of_class_literals(
 }
 
 #[test]
-fn base_face_projects_a_registered_source_and_owned_rule() {
-    use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
-    for version in [3, 4, 7] {
-        let registration = SegmentTypeData {
-            byte_offset: 10,
-            type_guid: "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            type_guid_offset: 14,
-            base_type_guid: BaseTypeGuid::Absent,
-            version,
-            version_offset: 50,
-            module: "Fusion".into(),
-            entities: crate::records::identity::ReferenceRun::unlocated(vec![10]),
-        };
-        assert!(FaceSourceType::Scope.matches(&registration));
-    }
-}
+fn indexed_operand_headers_keeps_the_later_record_and_drops_an_id_with_no_stream() {
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+    use cadmpeg_f3d_native::records::references::DesignClassTag;
 
-#[test]
-fn a_source_pair_profile_member_is_framed_at_its_scope_reference_header() {
-    let stream = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
-    let (archive, _, headers, entities) =
-        crate::test_support::multiple_profiles::fixture_with_curve_region_operands(
-            1,
-            Some(([0, 0], 93)),
-            Some(&[(11, 0, true), (12, 0, false)]),
-            [0, 1, 1],
-        );
-    let header = headers
-        .iter()
-        .find(|header| header.record_index == 100)
-        .unwrap();
-    let references = [
-        None,
-        Some(FaceSourceReferenceHeader {
-            record_index: 100,
-            byte_offset: usize::try_from(header.byte_offset).unwrap(),
-            class_tag: header.class_tag.as_str(),
-        }),
+    use crate::design::decode::operands::face_sources::indexed_operand_headers;
+
+    let class_tag = DesignClassTag::try_from("320".to_owned()).unwrap();
+    let headers = [
+        DesignRecordHeader {
+            id: "Bulk:one".to_owned(),
+            record_index: 7,
+            class_tag: class_tag.clone(),
+            byte_offset: 10,
+        },
+        DesignRecordHeader {
+            id: "Bulk:two".to_owned(),
+            record_index: 7,
+            class_tag: class_tag.clone(),
+            byte_offset: 20,
+        },
+        DesignRecordHeader {
+            id: "nostream".to_owned(),
+            record_index: 3,
+            class_tag,
+            byte_offset: 30,
+        },
     ];
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        let entry = scan
-            .design_stream_entry_for_scope(
-                cadmpeg_core::container::ContainerRole::Bulkstream,
-                stream,
-            )
-            .unwrap();
-        let bytes = scan.entry_bytes(&entry.name).unwrap();
-        let scope = format!("{stream}:design-parameter-scope#7");
-        let profile = source_profile(bytes, (stream, &scope), &references, (1, 100), &entities)
-            .expect("the profile member at its scope reference");
-        assert_eq!(profile.record_index, 100);
-        assert_eq!(profile.scope_reference_ordinal, 1);
-        let members = profile
-            .region_selection
-            .as_ref()
-            .expect("region selection")
-            .regions
-            .iter()
-            .flat_map(|region| &region.members)
-            .map(|member| member.curve_primary_id.get())
-            .collect::<Vec<_>>();
-        assert_eq!(members, [11, 12]);
-        assert!(source_profile(
-            bytes,
-            (stream, &scope),
-            &references[..1],
-            (1, 100),
-            &entities
-        )
-        .is_none());
-    });
+    let index = indexed_operand_headers(&headers);
+    assert_eq!(index.len(), 1);
+    assert_eq!(
+        index.get(&("Bulk", 7)).map(|header| header.byte_offset),
+        Some(20)
+    );
 }

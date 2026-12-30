@@ -3,56 +3,113 @@
 
 use super::super::holes::placement::ExtrusionSpan;
 use super::super::holes::sweep::{extrusion_extent_and_direction, extrusion_span};
+use super::super::uniqueness::{
+    unique_feature_definition_for_transform, unique_section_transforms,
+};
 use super::planes::{
     feature_plane_equations, generated_arc_cylinder_extent, generated_cap_plane_extent,
+    start_cap_point,
 };
 use crate::container::ContainerScan;
-use crate::decode::analytic::equations::PlaneEquation;
+use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled_model_plane};
-use crate::decode::operation::ExtrudeExtent;
-use crate::decode::uniqueness::exactly_one;
+use crate::decode::operation::{ExtrudeExtent, SweepTravel};
+use crate::loss::CreoLossCode;
+use crate::plane::PlaneEquation;
+use crate::uniqueness::{exactly_one, UniqueById};
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::NonZeroLength;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
+use std::collections::BTreeMap;
 
-/// General reconstructed sweep-extent geometry tolerance.
 const EPS_SWEEP_EXTENT_GEOMETRY: f64 = 1.0e-9;
-/// Threshold for degenerate sweep-extent configurations.
 const EPS_SWEEP_EXTENT_DEGENERATE: f64 = 1.0e-10;
+const EPS_SWEEP_DIRECTION_AGREEMENT: f64 = 1.0e-9;
 
 pub(in super::super) struct ExtrusionCarrierSpan {
     pub(in super::super) starts: Vec<[f64; 3]>,
     pub(in super::super) vector: [f64; 3],
 }
 
-enum SourceSurfaceGeometry<'a> {
-    Missing,
-    Present(&'a SurfaceGeometry),
+/// The planes and the solved carriers that the visible rows of a feature state.
+/// A row whose carrier is absent or unknown states neither, except for a plane
+/// that the scan places.
+struct FeatureExtentSurfaces<'a> {
+    /// A row has no carrier, or is a plane that nothing places.
+    has_unplaced_row: bool,
+    planes: Vec<(&'a crate::surface::SurfaceRow, PlaneEquation)>,
+    carriers: Vec<(&'a crate::surface::SurfaceRow, &'a SolvedSurfaceGeometry)>,
 }
 
-fn unique_source_surface_geometry<'a>(
-    ir: &'a CadIr,
-    source_carriers: &'a crate::decode::source_carriers::SourceUnitCarriers,
-    surface_id: u32,
-) -> Option<SourceSurfaceGeometry<'a>> {
-    let mut surfaces = ir.geometry.surfaces.iter().filter(|surface| {
-        crate::identity::matches_numbered_identity(
-            surface.id.as_str(),
-            "creo:visibgeom:surface#",
-            surface_id,
-        )
-    });
-    let surface = surfaces.next();
-    surfaces.next().is_none().then(|| {
-        surface.map_or(SourceSurfaceGeometry::Missing, |surface| {
-            SourceSurfaceGeometry::Present(source_carriers.surface_geometry(surface))
-        })
-    })
+impl<'a> FeatureExtentSurfaces<'a> {
+    fn collect(
+        scan: &'a ContainerScan,
+        ir: &'a CadIr,
+        source_carriers: &'a crate::decode::source_carriers::SourceUnitCarriers,
+        local_planes: &BTreeMap<u32, PlaneEquation>,
+        feature_id: u32,
+        is_carrier: impl Fn(crate::surface::SurfaceKind) -> bool,
+    ) -> Option<Self> {
+        let visible = UniqueById::new(&scan.surfaces.rows, |row| row.id);
+        let mut surfaces = Self {
+            has_unplaced_row: false,
+            planes: Vec::new(),
+            carriers: Vec::new(),
+        };
+        for row in scan
+            .surfaces
+            .rows
+            .iter()
+            .filter(|row| row.feature_id == feature_id)
+        {
+            let is_plane = row.kind == crate::surface::SurfaceKind::Plane;
+            if !(is_plane || is_carrier(row.kind)) || visible.get(row.id) != Some(row) {
+                return None;
+            }
+            let solved = match source_carriers.visible_surface(ir, row.id) {
+                None => {
+                    surfaces.has_unplaced_row = true;
+                    None
+                }
+                Some(NamedSurfaces::Unique(SurfaceGeometry::Solved(
+                    SolvedSurfaceGeometry::Unknown { .. },
+                ))) => None,
+                Some(NamedSurfaces::Unique(SurfaceGeometry::Solved(solved))) => Some(solved),
+                Some(_) => return None,
+            };
+            match (is_plane, solved) {
+                (true, None) => match local_planes.get(&row.id) {
+                    Some(plane) => surfaces.planes.push((row, *plane)),
+                    None => surfaces.has_unplaced_row = true,
+                },
+                (true, Some(SolvedSurfaceGeometry::Plane(_))) => surfaces.planes.push((
+                    row,
+                    reconciled_model_plane(local_planes, ir, source_carriers, row.id)?,
+                )),
+                (true, Some(_)) => return None,
+                (false, solved) => surfaces.carriers.extend(solved.map(|solved| (row, solved))),
+            }
+        }
+        Some(surfaces)
+    }
+
+    fn plane_equations(&self) -> Vec<([f64; 3], [f64; 3])> {
+        self.planes
+            .iter()
+            .map(|(_, plane)| (plane.origin, plane.normal))
+            .collect()
+    }
 }
 
 fn blind_extrusion_from_carriers(
@@ -242,13 +299,6 @@ pub(in super::super) fn generated_bounded_cylinder_extent(
     feature_id: u32,
     transform: Option<&crate::placement::FeatureSectionTransform>,
 ) -> Result<Option<(ExtrudeExtent, [f64; 3])>, CodecError> {
-    enum CylinderExtentSurface {
-        Plane,
-        Carrier,
-    }
-    // A source-less side can be a later or differently placed result. When
-    // the table retains nonvisible caps, their ordered evidence must decide
-    // the sweep; this fallback cannot substitute the side's bounds.
     if scan.features.entity_tables.iter().any(|table| {
         table.feature_id == feature_id
             && table.ordered_extrusion_caps().is_some_and(|(start, end)| {
@@ -268,123 +318,55 @@ pub(in super::super) fn generated_bounded_cylinder_extent(
     }) {
         return Ok(None);
     }
-    let parameters =
-        crate::decode::uniqueness::UniqueById::new(&scan.surfaces.parameters, |record| {
-            record.surface_id
-        });
-    let rows = crate::decode::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let parameters = UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
     let local_planes = placed_planes(scan)?;
-    let mut frames = Vec::new();
-    let mut planes = Vec::new();
-    let mut saw_row = false;
-    for row in scan
-        .surfaces
-        .rows
-        .iter()
-        .filter(|row| row.feature_id == feature_id)
-    {
-        saw_row = true;
-        let kind = match row.kind {
-            crate::surface::SurfaceKind::Plane => CylinderExtentSurface::Plane,
-            crate::surface::SurfaceKind::Cylinder => CylinderExtentSurface::Carrier,
-            _ => return Ok(None),
-        };
-        if rows.get(row.id) != Some(row) {
-            return Ok(None);
+    Ok((|| {
+        let surfaces = FeatureExtentSurfaces::collect(
+            scan,
+            ir,
+            source_carriers,
+            &local_planes,
+            feature_id,
+            |kind| kind == crate::surface::SurfaceKind::Cylinder,
+        )?;
+        let planes = surfaces.plane_equations();
+        let mut carriers = Vec::new();
+        for (row, geometry) in surfaces.carriers {
+            let SolvedSurfaceGeometry::Cylinder(cylinder_surface) = geometry else {
+                return None;
+            };
+            let origin = cylinder_surface.origin().get();
+            let frame = parameters.get(row.id)?.positional_cylinder_frame()?;
+            let transferred_origin = [origin.x, origin.y, origin.z];
+            let transferred_axis = unit_length(*cylinder_surface.frame().axis());
+            let frame_axis = unit_length(*frame.frame().orthonormal_frame().axis());
+            let scale = transferred_origin
+                .into_iter()
+                .chain(frame.frame().origin())
+                .map(f64::abs)
+                .fold(1.0, f64::max);
+            (transferred_origin
+                .into_iter()
+                .zip(frame.frame().origin())
+                .all(|(left, right)| (left - right).abs() <= EPS_SWEEP_EXTENT_GEOMETRY * scale)
+                && transferred_axis
+                    .into_iter()
+                    .zip(frame_axis)
+                    .all(|(left, right)| (left - right).abs() <= EPS_SWEEP_EXTENT_DEGENERATE))
+            .then_some(())?;
+            carriers.push(bounded_cylinder_span(frame, &planes)?);
         }
-        let Some(source_geometry) = unique_source_surface_geometry(ir, source_carriers, row.id)
-        else {
-            return Ok(None);
-        };
-        match kind {
-            CylinderExtentSurface::Plane => match source_geometry {
-                SourceSurfaceGeometry::Missing => {
-                    if let Some(plane) = local_planes.get(&row.id) {
-                        planes.push((plane.origin, plane.normal));
-                    }
-                }
-                SourceSurfaceGeometry::Present(SurfaceGeometry::Solved(
-                    SolvedSurfaceGeometry::Plane(_),
-                )) => {
-                    let Some(plane) =
-                        reconciled_model_plane(&local_planes, ir, source_carriers, row.id)
-                    else {
-                        return Ok(None);
-                    };
-                    planes.push((plane.origin, plane.normal));
-                }
-                SourceSurfaceGeometry::Present(SurfaceGeometry::Solved(
-                    SolvedSurfaceGeometry::Unknown { .. },
-                )) => {
-                    if let Some(plane) = local_planes.get(&row.id) {
-                        planes.push((plane.origin, plane.normal));
-                    }
-                }
-                SourceSurfaceGeometry::Present(_) => return Ok(None),
-            },
-            CylinderExtentSurface::Carrier => match source_geometry {
-                SourceSurfaceGeometry::Present(SurfaceGeometry::Solved(
-                    SolvedSurfaceGeometry::Unknown { .. },
-                )) => {}
-                SourceSurfaceGeometry::Present(SurfaceGeometry::Solved(
-                    SolvedSurfaceGeometry::Cylinder(cylinder_surface),
-                )) => {
-                    let origin = cylinder_surface.origin().get();
-                    let axis = *cylinder_surface.frame().axis();
-                    let Some(parameters) = parameters.get(row.id) else {
-                        return Ok(None);
-                    };
-                    let Some(frame) = parameters.positional_cylinder_frame() else {
-                        return Ok(None);
-                    };
-                    let transferred_origin = [origin.x, origin.y, origin.z];
-                    let transferred_axis = unit_length(axis);
-                    let frame_axis = unit_length(*frame.frame().orthonormal_frame().axis());
-                    let scale = transferred_origin
-                        .into_iter()
-                        .chain(frame.frame().origin())
-                        .map(f64::abs)
-                        .fold(1.0, f64::max);
-                    if !(transferred_origin
-                        .into_iter()
-                        .zip(frame.frame().origin())
-                        .all(|(left, right)| {
-                            (left - right).abs() <= EPS_SWEEP_EXTENT_GEOMETRY * scale
-                        })
-                        && transferred_axis
-                            .into_iter()
-                            .zip(frame_axis)
-                            .all(|(left, right)| {
-                                (left - right).abs() <= EPS_SWEEP_EXTENT_DEGENERATE
-                            }))
-                    {
-                        return Ok(None);
-                    }
-                    frames.push(frame);
-                }
-                _ => return Ok(None),
-            },
-        }
-    }
-    if !saw_row {
-        return Ok(None);
-    }
-    let mut carriers = Vec::new();
-    for frame in frames {
-        let Some(span) = bounded_cylinder_span(frame, &planes) else {
-            return Ok(None);
-        };
-        carriers.push(span);
-    }
-    Ok(blind_extrusion_from_carriers(
-        &carriers, &planes, transform, None,
-    ))
+        blind_extrusion_from_carriers(&carriers, &planes, transform, None)
+    })())
 }
 
 pub(in super::super) fn bounded_cylinder_span(
     frame: crate::surface::PositionalCylinderFrame,
     planes: &[([f64; 3], [f64; 3])],
 ) -> Option<ExtrusionCarrierSpan> {
+    if frame.origin_at_midpoint() {
+        return None;
+    }
     let axis = unit_length(*frame.frame().orthonormal_frame().axis());
     let vector = (|| -> Option<[f64; 3]> {
         let vector = match frame.length() {
@@ -524,75 +506,30 @@ pub(in super::super) fn generated_nurbs_translation_extent(
     feature_id: u32,
     transform: Option<&crate::placement::FeatureSectionTransform>,
 ) -> Result<Option<(ExtrudeExtent, [f64; 3])>, CodecError> {
-    enum TranslationExtentSurface {
-        Plane,
-        Carrier,
-    }
-    let mut carriers = Vec::new();
-    let mut planes = Vec::new();
     let local_planes = placed_planes(scan)?;
-    let visible = crate::decode::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
-    let mut saw_row = false;
-    for row in scan
-        .surfaces
-        .rows
-        .iter()
-        .filter(|row| row.feature_id == feature_id)
-    {
-        saw_row = true;
-        let kind = match row.kind {
-            crate::surface::SurfaceKind::Plane => TranslationExtentSurface::Plane,
-            crate::surface::SurfaceKind::Extrusion(_) => TranslationExtentSurface::Carrier,
-            _ => return Ok(None),
-        };
-        if visible.get(row.id) != Some(row) {
-            return Ok(None);
-        }
-        let Some(source_geometry) = unique_source_surface_geometry(ir, source_carriers, row.id)
-        else {
-            return Ok(None);
-        };
-        match kind {
-            TranslationExtentSurface::Plane => {
-                let plane = match source_geometry {
-                    SourceSurfaceGeometry::Missing
-                    | SourceSurfaceGeometry::Present(SurfaceGeometry::Solved(
-                        SolvedSurfaceGeometry::Unknown { .. },
-                    )) => local_planes.get(&row.id).copied(),
-                    SourceSurfaceGeometry::Present(SurfaceGeometry::Solved(
-                        SolvedSurfaceGeometry::Plane(_),
-                    )) => Some(
-                        match reconciled_model_plane(&local_planes, ir, source_carriers, row.id) {
-                            Some(plane) => plane,
-                            None => return Ok(None),
-                        },
-                    ),
-                    SourceSurfaceGeometry::Present(_) => return Ok(None),
-                };
-                if let Some(plane) = plane {
-                    planes.push((plane.origin, plane.normal));
-                }
-            }
-            TranslationExtentSurface::Carrier => match source_geometry {
-                SourceSurfaceGeometry::Missing => {}
-                SourceSurfaceGeometry::Present(SurfaceGeometry::Solved(
-                    SolvedSurfaceGeometry::Nurbs(nurbs),
-                )) => {
-                    let Some(span) = nurbs_translation_span(nurbs) else {
-                        return Ok(None);
-                    };
-                    carriers.push(span);
-                }
-                SourceSurfaceGeometry::Present(SurfaceGeometry::Solved(
-                    SolvedSurfaceGeometry::Unknown { .. },
-                )) => {}
-                SourceSurfaceGeometry::Present(_) => return Ok(None),
-            },
-        }
-    }
-    if !saw_row || carriers.is_empty() {
+    let visible = UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let spans = (|| {
+        let surfaces = FeatureExtentSurfaces::collect(
+            scan,
+            ir,
+            source_carriers,
+            &local_planes,
+            feature_id,
+            |kind| matches!(kind, crate::surface::SurfaceKind::Extrusion(_)),
+        )?;
+        let carriers = surfaces
+            .carriers
+            .iter()
+            .map(|(_, geometry)| match geometry {
+                SolvedSurfaceGeometry::Nurbs(nurbs) => nurbs_translation_span(nurbs),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some((carriers, surfaces.plane_equations()))
+    })();
+    let Some((carriers, planes)) = spans else {
         return Ok(None);
-    }
+    };
     let end_cap = (|| {
         let table = exactly_one(
             scan.features
@@ -655,7 +592,7 @@ struct RectilinearPlaneStation {
 }
 
 struct RectilinearPlaneFamily {
-    pub(in super::super) normal: [f64; 3],
+    pub(in super::super) normal: UnitVector3,
     pub(in super::super) stations: Vec<RectilinearPlaneStation>,
 }
 
@@ -677,7 +614,7 @@ fn normalized_plane(normal: [f64; 3], distance: f64) -> Option<PlaneEquation> {
     })
 }
 
-fn unit_plane(normal: cadmpeg_ir::units::UnitVector3, origin: [f64; 3]) -> Option<PlaneEquation> {
+fn unit_plane(normal: cadmpeg_ir::scalar::UnitVector3, origin: [f64; 3]) -> Option<PlaneEquation> {
     let normal: [f64; 3] = cadmpeg_ir::math::Vector3::from(normal).into();
     let distance = dot(normal, origin);
     distance.is_finite().then_some(PlaneEquation {
@@ -791,9 +728,10 @@ fn rectilinear_family_extent(
     let direction = if first.reversed == start_reversed {
         family.normal
     } else {
-        family.normal.map(|component| -component)
+        family.normal.negated()
     };
-    (signed_length.abs() > station_tolerance).then_some((direction, signed_length.abs()))
+    (signed_length.abs() > station_tolerance)
+        .then_some(((*direction.as_raw()).into(), signed_length.abs()))
 }
 
 fn rectilinear_extent_from_section_plane(
@@ -805,13 +743,12 @@ fn rectilinear_extent_from_section_plane(
 ) -> Option<(ExtrudeExtent, [f64; 3])> {
     let (cap_direction, _) = rectilinear_family_extent(family, start_reversed, station_tolerance)?;
     let section_normal = normalize(section_normal)?;
-    (dot(section_normal, family.normal).abs() >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE).then_some(())?;
+    let family_normal: [f64; 3] = (*family.normal.as_raw()).into();
+    (dot(section_normal, family_normal).abs() >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE).then_some(())?;
     let planes = family.stations.iter().map(|station| {
         (
-            family
-                .normal
-                .map(|component| component * station.coordinate.get()),
-            family.normal,
+            family_normal.map(|component| component * station.coordinate.get()),
+            family_normal,
         )
     });
     let (extent, direction) =
@@ -852,48 +789,32 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
         crate::feature::definitions::BinaryFlag::Set => true,
     };
     let start_reversed = plane_flip ^ section_flip;
-    let rows = || {
-        scan.surfaces
-            .rows
-            .iter()
-            .filter(|row| row.feature_id == feature_id)
-    };
-    if rows().count() < 4 || !rows().all(|row| row.kind == crate::surface::SurfaceKind::Plane) {
+    if scan
+        .surfaces
+        .rows
+        .iter()
+        .filter(|row| row.feature_id == feature_id)
+        .count()
+        < 4
+    {
         return Ok(None);
     }
 
     let local_planes = placed_planes(scan)?;
+    let Some(surfaces) = FeatureExtentSurfaces::collect(
+        scan,
+        ir,
+        source_carriers,
+        &local_planes,
+        feature_id,
+        |_| false,
+    )
+    .filter(|surfaces| !surfaces.has_unplaced_row) else {
+        return Ok(None);
+    };
     let mut planes = Vec::new();
-    for row in rows() {
-        if crate::surface::unique_surface_row(&scan.surfaces.rows, row.id) != Some(row) {
-            return Ok(None);
-        }
-        let Some(SourceSurfaceGeometry::Present(source_geometry)) =
-            unique_source_surface_geometry(ir, source_carriers, row.id)
-        else {
-            return Ok(None);
-        };
-        let plane = match source_geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => {
-                local_planes.get(&row.id).copied()
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => {
-                let Some(plane) =
-                    reconciled_model_plane(&local_planes, ir, source_carriers, row.id)
-                else {
-                    return Ok(None);
-                };
-                Some(plane)
-            }
-            _ => return Ok(None),
-        };
-        let Some(plane) = plane else {
-            continue;
-        };
-        let Some(plane) = canonical_plane(PlaneEquation {
-            origin: plane.origin,
-            normal: plane.normal,
-        }) else {
+    for (row, plane) in surfaces.planes {
+        let Some(plane) = canonical_plane(plane) else {
             return Ok(None);
         };
         planes.push((plane, row.reversed));
@@ -907,44 +828,41 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
     let station_tolerance = EPS_SWEEP_EXTENT_GEOMETRY * coordinate_scale;
     let mut families: Vec<RectilinearPlaneFamily> = Vec::new();
     for (plane, reversed) in planes {
-        let Some(station) = FiniteReal::new(dot(plane.origin, plane.normal)) else {
+        let Some((_, normal)) = plane.directed() else {
             return Ok(None);
         };
-        if let Some(family) = families.iter_mut().find(|family| {
-            family
-                .normal
-                .iter()
-                .zip(plane.normal)
-                .all(|(left, right)| (left - right).abs() <= EPS_SWEEP_EXTENT_DEGENERATE)
-        }) {
-            if let Some(known) = family
-                .stations
-                .iter()
-                .find(|known| (station.get() - known.coordinate.get()).abs() <= station_tolerance)
-            {
+        let family = families.iter_mut().find(|family| {
+            parallel::directions(family.normal, normal, EPS_SWEEP_EXTENT_DEGENERATE).is_some()
+        });
+        let family_normal = family.as_ref().map_or(normal, |family| family.normal);
+        let Some(coordinate) =
+            FiniteReal::new(Vector3::from(plane.origin).dot(*family_normal.as_raw()))
+        else {
+            return Ok(None);
+        };
+        let station = RectilinearPlaneStation {
+            coordinate,
+            reversed,
+        };
+        if let Some(family) = family {
+            if let Some(known) = family.stations.iter().find(|known| {
+                (coordinate.get() - known.coordinate.get()).abs() <= station_tolerance
+            }) {
                 if known.reversed != reversed {
                     return Ok(None);
                 }
             } else {
-                family.stations.push(RectilinearPlaneStation {
-                    coordinate: station,
-                    reversed,
-                });
+                family.stations.push(station);
             }
         } else {
-            if !families
-                .iter()
-                .all(|family| dot(family.normal, plane.normal).abs() <= EPS_SWEEP_EXTENT_DEGENERATE)
-            {
+            if !families.iter().all(|family| {
+                family.normal.as_raw().dot(*normal.as_raw()).abs() <= EPS_SWEEP_EXTENT_DEGENERATE
+            }) {
                 return Ok(None);
             }
-            let stations = vec![RectilinearPlaneStation {
-                coordinate: station,
-                reversed,
-            }];
             families.push(RectilinearPlaneFamily {
-                normal: plane.normal,
-                stations,
+                normal,
+                stations: vec![station],
             });
         }
     }
@@ -969,7 +887,10 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
                 section_normal = section_normal.map(|component| -component);
             }
             let mut axial_families = families.iter().filter(|family| {
-                dot(section_normal, family.normal).abs() >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE
+                Vector3::from(section_normal)
+                    .dot(*family.normal.as_raw())
+                    .abs()
+                    >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE
             });
             let Some(family) = axial_families.next() else {
                 return Ok(None);
@@ -1013,14 +934,12 @@ pub(in super::super) fn directed_blind_extrusion_span(
     extrusion_direction: [f64; 3],
     length: f64,
 ) -> Option<ExtrusionSpan> {
-    let profile_direction = normalize(profile_direction)?;
-    let extrusion_direction = normalize(extrusion_direction)?;
-    let alignment = dot(profile_direction, extrusion_direction);
-    (alignment.abs() >= 1.0 - EPS_SWEEP_EXTENT_GEOMETRY).then_some(())?;
-    if alignment.is_sign_positive() {
-        ExtrusionSpan::new(0.0, length)
-    } else {
+    let [travel, normal] = [extrusion_direction, profile_direction]
+        .map(|direction| UnitVector3::normalized(Vector3::from(direction)));
+    if ExtrudeDirection::reversal_against_normal(travel?, normal?)? {
         ExtrusionSpan::new(-length, 0.0)
+    } else {
+        ExtrusionSpan::new(0.0, length)
     }
 }
 
@@ -1039,15 +958,170 @@ fn feature_id_for_section_transform(
     }
 }
 
-fn derived_blind_extrusion_span(
+#[derive(Clone, Copy)]
+pub(in super::super) enum SectionPlacement<'a> {
+    Placed(&'a crate::placement::FeatureSectionTransform),
+    Unplaced,
+    Ambiguous,
+}
+
+fn cap_interval(
     transform: &crate::placement::FeatureSectionTransform,
-    extent: &ExtrudeExtent,
+    start: [f64; 3],
     direction: [f64; 3],
+    length: f64,
 ) -> Option<ExtrusionSpan> {
-    let ExtrudeExtent::OneSided(length) = extent else {
-        return None;
+    let normal = normalize(transform.normal())?;
+    let travel = directed_blind_extrusion_span(normal, direction, length)?;
+    let [start, section] = [start, transform.origin()].map(|point| dot(point, normal));
+    let tolerance = EPS_SWEEP_EXTENT_GEOMETRY * start.abs().max(section.abs()).max(length).max(1.0);
+    let [lower, upper] = [travel.lower(), travel.upper()].map(|offset| {
+        let offset = start - section + offset;
+        if offset.abs() <= tolerance {
+            0.0
+        } else {
+            offset
+        }
+    });
+    ExtrusionSpan::new(lower, upper)
+}
+
+pub(in super::super) enum GeneratedTravel {
+    Interval {
+        span: ExtrusionSpan,
+        normal: [f64; 3],
+    },
+    Extent {
+        extent: ExtrudeExtent,
+        direction: [f64; 3],
+        from_section: bool,
+    },
+    Direction([f64; 3]),
+}
+
+/// Whether a span along `normal` runs along `direction`, and to its side if the
+/// span starts on the section plane.
+fn span_leaves_along(span: ExtrusionSpan, normal: [f64; 3], direction: [f64; 3]) -> bool {
+    let along = dot(normal, direction);
+    let leaves = if span.lower() == 0.0 {
+        along
+    } else if span.upper() == 0.0 {
+        -along
+    } else {
+        along.abs()
     };
-    directed_blind_extrusion_span(transform.normal(), direction, length.get())
+    leaves >= 1.0 - EPS_SWEEP_DIRECTION_AGREEMENT
+}
+
+/// Whether the ordered cap planes state the direction opposite to `cylinders`.
+///
+/// The start and end caps have an order. The axis of a cylinder that a later
+/// feature trimmed can run either way.
+fn caps_oppose(caps: Option<SweepTravel>, cylinders: [f64; 3]) -> bool {
+    caps.is_some_and(|(_, caps)| dot(caps, cylinders) < 0.0)
+}
+
+pub(in super::super) fn generated_extrusion_travel(
+    scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+    definition: Option<&crate::feature::definitions::FeatureDefinition>,
+    placement: SectionPlacement<'_>,
+) -> Result<Option<GeneratedTravel>, CodecError> {
+    let caps = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
+    if let (SectionPlacement::Placed(transform), Some(definition)) = (placement, definition) {
+        if let Some((extent, direction)) =
+            generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform)
+                .filter(|(_, direction)| !caps_oppose(caps, *direction))
+        {
+            return Ok(Some(GeneratedTravel::Extent {
+                extent,
+                direction,
+                from_section: true,
+            }));
+        }
+    }
+    if let SectionPlacement::Placed(transform) = placement {
+        let normal = transform.normal();
+        if let Some((Some(ExtrudeExtent::OneSided(length)), direction)) = caps {
+            let start = start_cap_point(scan, ir, source_carriers, feature_id, direction)?;
+            let span =
+                start.and_then(|start| cap_interval(transform, start, direction, length.get()));
+            if let Some(span) = span {
+                return Ok(Some(GeneratedTravel::Interval { span, normal }));
+            }
+        }
+        let planes =
+            definition.and_then(|_| feature_plane_equations(scan, ir, source_carriers, feature_id));
+        if let Some(span) = planes.and_then(|planes| {
+            let planes = planes.into_iter().map(|plane| (plane.origin, plane.normal));
+            extrusion_span(transform.origin(), normal, planes).filter(|span| {
+                caps.is_none_or(|(_, direction)| span_leaves_along(*span, normal, direction))
+            })
+        }) {
+            return Ok(Some(GeneratedTravel::Interval { span, normal }));
+        }
+    }
+    if let Some((Some(extent), direction)) = caps {
+        return Ok(Some(GeneratedTravel::Extent {
+            extent,
+            direction,
+            from_section: false,
+        }));
+    }
+    let sides = match placement {
+        SectionPlacement::Placed(transform) => {
+            generated_side_extent(scan, ir, source_carriers, feature_id, Some(transform))?
+        }
+        SectionPlacement::Unplaced => {
+            match generated_side_extent(scan, ir, source_carriers, feature_id, None)? {
+                Some(extent) => Some(extent),
+                None => generated_rectilinear_plane_extent(
+                    scan,
+                    ir,
+                    source_carriers,
+                    feature_id,
+                    definition.and_then(|definition| definition.section_3d.as_ref()),
+                )?,
+            }
+        }
+        SectionPlacement::Ambiguous => None,
+    };
+    let from_section = matches!(placement, SectionPlacement::Placed(_));
+    Ok(match (caps, sides) {
+        (Some((_, caps)), Some((extent, direction)))
+            if dot(caps, direction) >= 1.0 - EPS_SWEEP_DIRECTION_AGREEMENT =>
+        {
+            Some(GeneratedTravel::Extent {
+                extent,
+                direction,
+                from_section,
+            })
+        }
+        (Some((_, caps)), _) => Some(GeneratedTravel::Direction(caps)),
+        (None, Some((extent, direction))) => Some(GeneratedTravel::Extent {
+            extent,
+            direction,
+            from_section,
+        }),
+        (None, None) => None,
+    })
+}
+
+fn generated_side_extent(
+    scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+    transform: Option<&crate::placement::FeatureSectionTransform>,
+) -> Result<Option<(ExtrudeExtent, [f64; 3])>, CodecError> {
+    let cylinders =
+        generated_bounded_cylinder_extent(scan, ir, source_carriers, feature_id, transform)?;
+    if cylinders.is_some() {
+        return Ok(cylinders);
+    }
+    generated_nurbs_translation_extent(scan, ir, source_carriers, feature_id, transform)
 }
 
 pub(in super::super) fn resolved_feature_extrusion_span(
@@ -1060,52 +1134,67 @@ pub(in super::super) fn resolved_feature_extrusion_span(
     let Some(feature_id) = feature_id_for_section_transform(definition, transform) else {
         return Ok(None);
     };
-    let mut span = generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform)
-        .and_then(|(extent, direction)| {
-            derived_blind_extrusion_span(transform, &extent, direction)
-        });
-    if span.is_none() {
-        span = feature_plane_equations(scan, ir, source_carriers, feature_id).and_then(|planes| {
-            extrusion_span(
-                transform.origin(),
-                transform.normal(),
-                planes.into_iter().map(|plane| (plane.origin, plane.normal)),
-            )
-        });
+    let travel = generated_extrusion_travel(
+        scan,
+        ir,
+        source_carriers,
+        feature_id,
+        Some(definition),
+        SectionPlacement::Placed(transform),
+    )?;
+    Ok(travel.and_then(|travel| match travel {
+        GeneratedTravel::Interval { span, .. } => Some(span),
+        GeneratedTravel::Extent {
+            extent: ExtrudeExtent::OneSided(length),
+            direction,
+            ..
+        } => directed_blind_extrusion_span(transform.normal(), direction, length.get()),
+        GeneratedTravel::Extent { .. } | GeneratedTravel::Direction(_) => None,
+    }))
+}
+
+/// Reports each feature whose cylinder frames and cap planes state different
+/// lengths. The frames define the extent.
+pub(in super::super) fn report_extent_conflicts(
+    scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
+        let Some(definition) =
+            unique_feature_definition_for_transform(&scan.features.definitions, transform)
+        else {
+            continue;
+        };
+        let Some(feature_id) = feature_id_for_section_transform(definition, transform) else {
+            continue;
+        };
+        let Some((ExtrudeExtent::OneSided(frames), direction)) =
+            generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform)
+        else {
+            continue;
+        };
+        let caps = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
+        if caps_oppose(caps, direction) {
+            losses.push(CreoLossCode::FeatureSweepIncomplete.note(format!(
+                "Extrusion feature {feature_id} takes its direction from its cap planes; \
+                 its cylinders state the opposite direction."
+            )));
+            continue;
+        }
+        let Some((Some(ExtrudeExtent::OneSided(caps)), _)) = caps else {
+            continue;
+        };
+        let [frames, caps] = [frames.get().abs(), caps.get().abs()];
+        if (frames - caps).abs() > EPS_SWEEP_EXTENT_GEOMETRY * frames.max(caps).max(1.0) {
+            losses.push(CreoLossCode::FeatureSweepIncomplete.note(format!(
+                "Extrusion feature {feature_id} takes its length {frames} from its cylinders; \
+                 its cap planes are {caps} apart."
+            )));
+        }
     }
-    if span.is_none() {
-        span = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?.and_then(
-            |(extent, direction)| {
-                extent
-                    .and_then(|extent| derived_blind_extrusion_span(transform, &extent, direction))
-            },
-        );
-    }
-    if span.is_none() {
-        span = generated_bounded_cylinder_extent(
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            Some(transform),
-        )?
-        .and_then(|(extent, direction)| {
-            derived_blind_extrusion_span(transform, &extent, direction)
-        });
-    }
-    if span.is_none() {
-        span = generated_nurbs_translation_extent(
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            Some(transform),
-        )?
-        .and_then(|(extent, direction)| {
-            derived_blind_extrusion_span(transform, &extent, direction)
-        });
-    }
-    Ok(span)
+    Ok(())
 }
 
 #[cfg(test)]

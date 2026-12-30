@@ -2,31 +2,38 @@
 //! Linear and circular Part Studio patterns.
 
 use super::{
-    axis_construction, bound, features, kinds, pick, picks, selection, Angle, Construction,
-    Context, Dimension, FeatureOperation, FiniteVector3, Length, NativeOptions, PickTarget,
-    Reading, Source, UnitVector3, Value,
+    axis_construction, bound, features, kinds, picks, selection, Angle, Construction, Context,
+    Dimension, FeatureOperation, FiniteVector3, Length, PickTarget, Reading, Source, UnitVector3,
+    Value,
 };
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternMethod, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, InstanceOrientation, LinearLayout, LinearRun, PatternLayout, PatternRun,
     RunSides, Spacing,
 };
+use cadmpeg_ir::design::selection::Picked;
 
 pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let seeds = match source
         .tag("patternType")
-        .ok_or_else(|| super::Refusal::form("patternType is absent"))?
+        .ok_or_else(|| absent("patternType"))?
     {
         "PART" => {
-            match source.tag("operationType").ok_or_else(|| super::Refusal::form("operationType is absent"))? {
-                "NEW" => {},
-                "ADD" if empty_merge_scope(source) => {
+            use cadmpeg_ir::design::options::BooleanOp;
+            source
+                .tag("operationType")
+                .ok_or_else(|| absent("operationType"))?;
+            match features::operation(source.record)? {
+                None => {}
+                Some(BooleanOp::Join) if empty_merge_scope(source) => {
                     source.usage.account(&["defaultScope", "booleanScope"]);
                 }
-                "ADD" => return Err("PART ADD requires a merge scope that PatternSeeds::Bodies cannot state".into()),
-                "REMOVE" => return Err("PART REMOVE requires a cut that PatternSeeds::Bodies cannot state".into()),
-                "INTERSECT" => return Err("PART INTERSECT requires an intersection that PatternSeeds::Bodies cannot state".into()),
-                _ => return Err("unknown part pattern operationType".into()),
+                Some(op) => return Err(match op {
+                    BooleanOp::Join => "PART ADD requires a merge scope that PatternSeeds::Bodies cannot state",
+                    BooleanOp::Cut => "PART REMOVE requires a cut that PatternSeeds::Bodies cannot state",
+                    BooleanOp::Intersect => "PART INTERSECT requires an intersection that PatternSeeds::Bodies cannot state",
+                    _ => "unknown part pattern operationType",
+                }.into()),
             }
             PatternSeeds::Bodies {
                 bodies: picks::selected(source, "entities")?,
@@ -71,26 +78,24 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             None
         };
         PatternLayout::Linear(LinearLayout {
-            first,
             seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
             second,
+            ..LinearLayout::new(first)
         })
     } else {
         let axis = features::load(context.topology, source.ordinal, source.record)?
             .axis(source.record, "axis")?;
         source.usage.account(&["axis"]);
         let angle = source.quantity("angle", Angle::new)?;
-        features::parameter(source.record, "equalSpace")
-            .map_err(|_| super::Refusal::form("equalSpace is absent"))?;
-        let equal = source.flag("equalSpace")?;
+        let equal = source.required_flag("equalSpace")?;
         let count = count(source, "instanceCount")?;
         if source.flag("isCentered")? {
             return Err(super::Refusal::form(
                 "centered pattern count and extent are unresolved",
             ));
         }
-        let count = Some(bound(context.owned(source, "Count"), count));
-        let angle = Some(bound(context.owned(source, "Angle"), angle));
+        let count = Some(bound(source.owned_parameter("Count"), count));
+        let angle = Some(bound(source.owned_parameter("Angle"), angle));
         let spacing = if equal {
             Spacing::Span { count, span: angle }
         } else {
@@ -105,23 +110,21 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             axis = axis.flipped(Dimension::Literal(true));
         }
         PatternLayout::Circular(CircularLayout {
-            axis,
-            angular: PatternRun::new(spacing, Some(RunSides::One)),
-            radial: None,
             orientation: Some(InstanceOrientation::Follow),
+            ..CircularLayout::new(axis, PatternRun::new(spacing, Some(RunSides::One)))
         })
     };
-    Ok(FeatureOperation::Pattern(Box::new(Pattern {
+    Ok(FeatureOperation::Pattern(Box::new(Pattern::new(
         seeds,
         layout,
-        instances: PatternInstances::Implicit(Vec::new()),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+        PatternInstances::Implicit(Vec::new()),
+    ))))
 }
 
-/// Whether the feature states that no body is in its merge scope, so that an
-/// ADD merges nothing and the instances stay separate bodies.
+fn absent(key: &str) -> super::Refusal {
+    super::Refusal::new(super::Cause::Absent, format!("{key} is absent"))
+}
+
 fn empty_merge_scope(source: &Source<'_>) -> bool {
     features::parameter(source.record, "defaultScope")
         .is_ok_and(|row| row.get("value").and_then(Value::as_bool) == Some(false))
@@ -184,11 +187,11 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
         run: PatternRun::new(
             Spacing::Pitch {
                 count: Some(bound(
-                    context.owned(source, if second { "SecondCount" } else { "Count" }),
+                    source.owned_parameter(if second { "SecondCount" } else { "Count" }),
                     count,
                 )),
                 pitch: Some(bound(
-                    context.owned(source, if second { "SecondDistance" } else { "Distance" }),
+                    source.owned_parameter(if second { "SecondDistance" } else { "Distance" }),
                     pitch,
                 )),
             },
@@ -202,16 +205,13 @@ fn linear_direction(
     context: &Context<'_, '_>,
     key: &'static str,
 ) -> Reading<UnitVector3> {
-    let support = cadmpeg_core::json!({"parameters":[{
-        "parameterId":"sketchPlane", "queries":features::queries(source.record, key)?
-    }]});
-    let plane = crate::reader::sketch::frame(
-        &support,
+    let plane = crate::reader::sketch::plane_frame(
+        features::queries(source.record, key)?,
         &|_| Err("pattern plane face has no resolved normal".into()),
-        &|_| Err("pattern datum plane has no resolved normal".into()),
+        &|id| context.earlier_plane(source, id),
     );
     let direction = if let Ok(plane) = plane {
-        crate::reader::sketch::SketchFrame::from_json(&plane)?.normal
+        plane.normal
     } else {
         features::load(context.topology, source.ordinal, source.record)?
             .axis(source.record, key)
@@ -231,14 +231,10 @@ fn linear_direction(
         .ok_or_else(|| "pattern direction is degenerate".into())
 }
 
-/// The picks under `key`, whose relation to the direction depends on what
-/// they pick.
 fn inputs(source: &Source<'_>, key: &'static str) -> Reading<Vec<super::ConstructionInput>> {
     Ok(vec![super::ConstructionInput {
-        role: None,
         reference: Some(super::InputReference::Picks(picks::selected(source, key)?)),
-        value: None,
-        reversed: None,
+        ..super::ConstructionInput::new()
     }])
 }
 
@@ -261,7 +257,7 @@ pub(super) fn feature_seeds(
             )
             .into());
         }
-        selected.push(pick(PickTarget::FeatureResult(id)));
+        selected.push(Picked::new(PickTarget::FeatureResult(id)));
     }
     source.usage.account(&["instanceFunction"]);
     let method = if source.flag("reapplyFeatures")? {

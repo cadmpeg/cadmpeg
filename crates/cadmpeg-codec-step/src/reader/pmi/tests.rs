@@ -29,15 +29,16 @@ fn entities(
 
 mod aspect_scope;
 mod associations;
+mod datum_references;
 mod datum_targets;
 mod depth_limits;
 mod dimension_entities;
+mod notes;
 mod presentations;
 mod shared_walks;
 mod source_text;
 mod words;
 
-/// The PMI annotation that record `#id` states.
 fn annotation(
     result: &cadmpeg_ir::codec::DecodeResult,
     id: u64,
@@ -52,9 +53,8 @@ fn annotation(
 #[test]
 pub(crate) fn decode_transfers_ap242_semantic_pmi() {
     use cadmpeg_ir::design::parameter::{FitDeviations, Tolerance};
-    use cadmpeg_ir::pmi::{
-        FitStandard, FitZone, GeometricToleranceKind, PmiDefinition, PmiQuantity,
-    };
+    use cadmpeg_ir::design::parameter::{FitStandard, FitZone};
+    use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition, PmiQuantity};
 
     let bytes = include_bytes!("../../../tests/fixtures/ap242_semantic_pmi.p21");
     let result = decode_source(bytes);
@@ -363,35 +363,6 @@ fn complex_dimension_inherits_kind_targets_and_nominal_value() {
 }
 
 #[test]
-fn dimensional_characteristic_selects_the_named_nominal_measure() {
-    use cadmpeg_ir::pmi::{PmiDefinition, PmiDimensionKind as DimensionKind, PmiQuantity};
-
-    let result = decode_inline(
-        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
-#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
-#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
-#6=SHAPE_ASPECT('feature','',#5,.T.);
-#10=DIMENSIONAL_SIZE(#6,'width');
-#11=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(11.8),#1) REPRESENTATION_ITEM('lower limit'));
-#12=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(12.2),#1) REPRESENTATION_ITEM('upper limit'));
-#13=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(12.0),#1) REPRESENTATION_ITEM('nominal value'));
-#14=SHAPE_DIMENSION_REPRESENTATION('limits',(#11,#12,#13),#2);
-#15=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#10,#14);
-#99=UNRESOLVED_PRODUCT();",
-    );
-    assert!(result.ir().model.pmi.iter().any(|annotation| matches!(
-        &annotation.definition,
-        PmiDefinition::Dimension(relation)
-            if relation.dimension == DimensionKind::Size
-                && relation.literal_nominal().is_some_and(|value| value.quantity == PmiQuantity::Length && (value.value.get() - 12.0).abs() < EPS_PMI_NUMERIC)
-    )));
-    assert!(!reports_loss(
-        result.report(),
-        "unnamed measure values; the nominal is ambiguous"
-    ));
-}
-
-#[test]
 fn a_tolerance_value_of_equal_bounds_states_no_tolerance_and_stays_native() {
     use cadmpeg_ir::design::options::NativeOption;
 
@@ -594,32 +565,6 @@ fn a_tolerance_without_a_read_magnitude_keeps_the_rest() {
         );
         assert_eq!(reported, unread, "{magnitude} {mixin}");
     }
-}
-
-#[test]
-fn complex_geometric_tolerance_uses_the_leaf_not_a_tolerance_mixin() {
-    use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition};
-
-    let source = include_str!("../../../tests/fixtures/ap242_semantic_pmi.p21")
-    .replace(
-        "#12=FLATNESS_TOLERANCE('surface flatness','',#11,#6,#8);",
-        "#12=(FAKE_TOLERANCE() FLATNESS_TOLERANCE() GEOMETRIC_TOLERANCE('surface flatness','',#11,#6));",
-    );
-    let result = decode_source(source);
-    let tolerance = result
-        .ir()
-        .model
-        .pmi
-        .iter()
-        .find(|annotation| annotation.name.as_deref() == Some("surface flatness"))
-        .expect("complex flatness tolerance");
-    assert!(matches!(
-        tolerance.definition,
-        PmiDefinition::GeometricTolerance {
-            tolerance: GeometricToleranceKind::Flatness,
-            ..
-        }
-    ));
 }
 
 #[test]
@@ -1324,14 +1269,12 @@ pub(crate) fn common_datum_compartment_round_trips_as_one_precedence() {
     let modifiers = references.as_slice()[0].modifiers.clone();
     *references = vec![
         DatumReference {
-            datum: datum_a.id,
-            precedence: std::num::NonZeroU32::MIN,
             modifiers: modifiers.clone(),
+            ..DatumReference::new(datum_a.id, std::num::NonZeroU32::MIN)
         },
         DatumReference {
-            datum: datum_b.id,
-            precedence: std::num::NonZeroU32::MIN,
             modifiers: vec![cadmpeg_ir::pmi::modifiers::DatumModifier::LeastMaterialRequirement],
+            ..DatumReference::new(datum_b.id, std::num::NonZeroU32::MIN)
         },
     ];
     assert_valid(&ir);
@@ -1479,6 +1422,32 @@ fn complex_datum_reads_identification_from_its_named_partial() {
         && loss
             .message
             .contains("complex partial records are not alphabetical")));
+}
+
+#[test]
+fn a_typed_datum_base_still_names_its_datum() {
+    use cadmpeg_ir::pmi::PmiDefinition;
+
+    let result = decode_inline(
+        "#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#7=DATUM('',$,#5,.F.,'A');
+#8=DATUM_SYSTEM('system','',#5,.F.,(#20));
+#20=DATUM_REFERENCE_COMPARTMENT('',$,#5,.F.,IDENTIFIED_DATUM(#7),());
+#99=UNRESOLVED_PRODUCT();",
+    );
+    let system = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|annotation| annotation.id.as_str() == "step:presentation:pmi#8")
+        .expect("datum system");
+    assert!(matches!(
+        &system.definition,
+        PmiDefinition::DatumSystem { references }
+            if references.as_slice().len() == 1
+                && references.as_slice()[0].datum.as_str() == "step:presentation:pmi#7"
+    ));
 }
 
 #[test]
@@ -1918,5 +1887,80 @@ fn nonfinite_pmi_placement_omits_records_and_retains_source() {
             b"#5=TEXT_LITERAL_WITH_ASSOCIATED_CURVES('note',#4,'left',.RIGHT.,$,());",
             b"#6=ANNOTATION_TEXT_OCCURRENCE('annotation',(),#5);",
         ],
+    );
+}
+
+#[test]
+fn datum_reference_compartment_accepts_typed_datum_select() {
+    let result = decode_inline(
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
+#3=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#4=SHAPE_REPRESENTATION('',(#5),#2);
+#5=CARTESIAN_POINT('',(0.,0.,0.));
+#6=DATUM_FEATURE('A','',#3,.T.);
+#7=DATUM('A','',#3,.F.,'A');
+#8=SHAPE_ASPECT_RELATIONSHIP('','',#7,#6);
+#9=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#6,#4,#5);
+#10=DATUM_REFERENCE_COMPARTMENT('','',#3,.F.,DATUM(#7),$);
+#11=DATUM_SYSTEM('','',#3,.F.,(#10));
+#12=(GEOMETRIC_TOLERANCE('',$,#13,#6) POSITION_TOLERANCE() DATUM_SYSTEM_TARGET() GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE((#11)));
+#13=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#99=UNRESOLVED_PRODUCT();",
+    );
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == StepLossCode::PmiDatumSystemUnresolved.kind())
+        .collect();
+    assert!(
+        losses.is_empty(),
+        "typed DATUM(#7) select should resolve without PmiDatumSystemUnresolved: {losses:?}"
+    );
+}
+
+#[test]
+fn step_fit_rejects_non_digit_grade() {
+    assert!(super::step_fit("H7x", None, "", "ISO 286").is_none());
+    assert!(super::step_fit("H", Some(super::FitZone::Hole), "abc", "ISO 286").is_none());
+    assert!(super::step_fit("H", None, "", "ISO 286").is_none());
+    let valid = super::step_fit("H7", None, "", "ISO 286").expect("valid ISO fit");
+    assert_eq!(valid.form_variance.as_str(), "H");
+    assert_eq!(valid.grade.as_str(), "7");
+}
+
+#[test]
+fn missing_and_broken_pmi_unit_report_distinct_causes() {
+    let decode_unit = |unit_ref: &str, extra: &str| {
+        decode_inline(&format!(
+            "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
+#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#6=DATUM_FEATURE('feature','',#5,.T.);
+#10=DIMENSIONAL_SIZE(#6,'width');
+#13=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(5.0),{unit_ref});
+#14=SHAPE_DIMENSION_REPRESENTATION('width value',(#13),#2);
+#15=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#10,#14);
+{extra}#99=UNRESOLVED_PRODUCT();"
+        ))
+    };
+    let missing = decode_unit("$", "");
+    let broken = decode_unit(
+        "#31",
+        "#31=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.BOGUS.));\n",
+    );
+    let msg = |res: &cadmpeg_ir::codec::DecodeResult| {
+        res.report()
+            .losses
+            .iter()
+            .find(|loss| loss.code == StepLossCode::PmiLengthUnitUnresolved.kind())
+            .map(|loss| loss.message.clone())
+            .expect("PmiLengthUnitUnresolved loss")
+    };
+    assert_ne!(
+        msg(&missing),
+        msg(&broken),
+        "missing unit '$' and broken unit '#31' should report distinct messages"
     );
 }

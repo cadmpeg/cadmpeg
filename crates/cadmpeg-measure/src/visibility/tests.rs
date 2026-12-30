@@ -2,12 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, NestedOverride, Occurrence, ProductDefinition, Storage,
-};
+use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::test_support::builders::{assert_measured, cuboid, service_context};
 use crate::{MeasureInput, MeasureOptions, Measurer, Selection};
@@ -21,11 +21,10 @@ fn occurrence(key: &str) -> OccurrenceId {
 }
 
 fn instance<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Occurrence {
-    ir.model
-        .occurrences
-        .iter_mut()
-        .find(|entry| entry.id == occurrence(key))
-        .unwrap()
+    let target = occurrence(key);
+    cadmpeg_test_support::ids::find_by_id_mut(&mut ir.model.occurrences, target.as_str(), |entry| {
+        entry.id.as_str()
+    })
 }
 
 fn assembly() -> CadIr {
@@ -110,14 +109,10 @@ fn a_shown_instance_keeps_a_shared_body_visible_in_model_space() {
 fn nested_visibility_override_selects_one_instance() {
     let mut ir = assembly();
     instance(&mut ir, "outer").overrides.push(NestedOverride {
-        path: OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(occurrence("inner")),
-            configuration: None,
-        }]),
-        transform: None,
-        suppressed: None,
         visible: Some(false),
-        representation: None,
+        ..NestedOverride::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            occurrence("inner"),
+        ))]))
     });
     assert_eq!(shown(&ir, None), Some(false));
     assert_eq!(shown(&ir, Some("inner")), Some(false));
@@ -126,6 +121,31 @@ fn nested_visibility_override_selects_one_instance() {
     assert_eq!(shown(&ir, Some("inner")), Some(true));
     instance(&mut ir, "outer").visible = Some(false);
     assert_eq!(shown(&ir, Some("inner")), Some(false));
+}
+
+/// The root lists the body for the instance `outer`/`inner` in place of the
+/// body list of `part`.
+#[test]
+fn every_occurrence_above_an_instance_body_is_a_visibility_gate() {
+    let mut ir = assembly();
+    let step = |key: &str| PathStep::new(StepRef::Occurrence(occurrence(key)));
+    for entry in &mut ir.model.product_definitions {
+        entry.bodies.clear();
+        if entry.id == definition("root") {
+            entry.instance_bodies.push(InstanceBodies {
+                bodies: vec![ir.geometry.bodies[0].id.clone()],
+                ..InstanceBodies::new(OccurrencePath(vec![step("outer"), step("inner")]))
+            });
+        }
+    }
+    assert_eq!(shown(&ir, None), Some(true));
+    for hidden in ["outer", "inner"] {
+        instance(&mut ir, hidden).visible = Some(false);
+        for selection in [None, Some("outer"), Some("inner")] {
+            assert_eq!(shown(&ir, selection), Some(false), "{hidden} {selection:?}");
+        }
+        instance(&mut ir, hidden).visible = Some(true);
+    }
 }
 
 #[test]

@@ -12,17 +12,17 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
-use super::classes;
-use super::dimensions::degrees_to_radians;
 use super::operands::{value, Reader, Value};
-use super::placements::{against, definition_record, settled_definition, FACES};
+use super::placements::{
+    against, definition_record, offset_reversed, second_axis, settled_definition,
+};
+use crate::classes;
+use crate::math::degrees_to_radians;
 use crate::native::named_records::NamedRecord;
 use crate::operation::{Definition, Input, Operands, Operation, Pick, Reference, ScalarKind};
 
-/// The class of a record that has no definition: the position is its own.
 const EXPLICIT: &str = "GSMInternal";
 
-/// The operands of an extremum that no input states.
 const LATER_DIRECTIONS: &[&str] = &["Direction2", "ExtremumType2", "Direction3", "ExtremumType3"];
 
 const WHOLE_COINCIDENT: (Subject, Relation) = (Subject::Whole, Relation::Coincident);
@@ -42,22 +42,23 @@ fn input(
 
 impl Value {
     fn length(self) -> Option<Dimension<Length>> {
-        match self.kind {
-            ScalarKind::Length => Some(Dimension::Parameter(self.id)),
-            ScalarKind::Real => Length::new(self.stored).map(Dimension::Literal),
-            ScalarKind::Angle | ScalarKind::Integer => None,
-        }
+        self.dimension(ScalarKind::Length, Length::new)
     }
 
     fn real(self) -> Option<Dimension<FiniteReal>> {
+        self.dimension(ScalarKind::Real, FiniteReal::new)
+    }
+
+    /// The value as a dimension of `kind`: its parameter, or its number where
+    /// a definition stores a length for a ratio or a ratio for a length.
+    fn dimension<Q>(self, kind: ScalarKind, number: fn(f64) -> Option<Q>) -> Option<Dimension<Q>> {
         match self.kind {
-            ScalarKind::Real => Some(Dimension::Parameter(self.id)),
-            ScalarKind::Length => FiniteReal::new(self.stored).map(Dimension::Literal),
+            own if own == kind => Some(Dimension::Parameter(self.id)),
+            ScalarKind::Length | ScalarKind::Real => number(self.stored).map(Dimension::Literal),
             ScalarKind::Angle | ScalarKind::Integer => None,
         }
     }
 
-    /// The length of this value, or its opposite.
     fn signed(self, opposite: bool) -> Option<Dimension<Length>> {
         let stored = self.stored;
         Some(match self.length()? {
@@ -68,16 +69,13 @@ impl Value {
     }
 }
 
-/// The inputs of one definition while it is read.
 #[derive(Default)]
 struct Inputs {
     inputs: Vec<Input>,
-    /// A stored operand has no statement.
     unread: bool,
 }
 
 impl Inputs {
-    /// Adds the input of `role` where the reader found it.
     fn push(&mut self, input: Option<Input>) {
         match input {
             Some(input) => self.inputs.push(input),
@@ -86,9 +84,6 @@ impl Inputs {
     }
 }
 
-/// The one plane or face that a sketch with the record `support` lies on, and
-/// whether it has the normal of the sketch. Without that, its normal can be
-/// opposite.
 pub(super) fn support_element(support: &NamedRecord<'_>) -> Option<(u32, bool)> {
     [("GenerElts", true), ("SupportElts", false)]
         .into_iter()
@@ -96,7 +91,6 @@ pub(super) fn support_element(support: &NamedRecord<'_>) -> Option<(u32, bool)> 
 }
 
 impl<'a> Reader<'_, 'a> {
-    /// The operands of the point, plane, axis system, or line `record`.
     pub(super) fn datum(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let entity_id = record.entity.entity_id;
         let position = self
@@ -106,7 +100,7 @@ impl<'a> Reader<'_, 'a> {
         let mut inputs = Inputs::default();
         let mut assumed = position.is_some_and(|position| position.assumed);
         if record.class() == classes::AXIS_SYSTEM {
-            assumed |= self.axis_system(record, &mut inputs)?;
+            self.axis_system(record, &mut inputs)?;
         } else {
             match definition_record(self.named, record) {
                 Some(definition) if definition.class() == EXPLICIT => {
@@ -141,8 +135,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// The plane or face that a sketch lies on, and the records that its
-    /// elements are projections of.
     pub(super) fn support(&self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let element = self
             .named
@@ -171,14 +163,7 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// The inputs of the axis system `record`. An axis that selects a point
-    /// passes through it. Returns whether one does, which is an assumed reading.
-    fn axis_system(
-        &self,
-        record: &NamedRecord<'a>,
-        inputs: &mut Inputs,
-    ) -> Result<bool, CodecError> {
-        let mut through_point = false;
+    fn axis_system(&self, record: &NamedRecord<'a>, inputs: &mut Inputs) -> Result<(), CodecError> {
         let selection = axis_selection(record);
         inputs.unread |= selection.is_none() || record.fields().entity("RefAxisSystem").is_some();
         let selection = selection
@@ -192,7 +177,6 @@ impl<'a> Reader<'_, 'a> {
                 && entity_id
                     .and_then(|entity_id| self.named.record(self.graph, entity_id))
                     .is_some_and(|record| is_point(record.class()));
-            through_point |= point;
             let relation = if point {
                 Relation::Coincident
             } else {
@@ -229,11 +213,10 @@ impl<'a> Reader<'_, 'a> {
         } else {
             inputs.unread = true;
         }
-        Ok(through_point)
+        Ok(())
     }
 }
 
-/// Whether a record of `class` is a point or selects a vertex.
 fn is_point(class: &str) -> bool {
     matches!(classes::operation(class), Operation::Point)
         || (class.starts_with("Feature") && class.ends_with("VERTEX"))
@@ -251,7 +234,6 @@ impl<'a> Reader<'_, 'a> {
             .map(|target| Reference::Picks(vec![Pick::Record(target)])))
     }
 
-    /// The input of `role` on the record that field `name` selects.
     fn on(
         &self,
         record: &NamedRecord<'a>,
@@ -263,8 +245,6 @@ impl<'a> Reader<'_, 'a> {
             .map(|reference| input(role, Some(reference), None)))
     }
 
-    /// The values that field `name` selects. `None` where their number is
-    /// not `N` or a value is unread.
     fn values<const N: usize>(
         &self,
         record: &NamedRecord<'a>,
@@ -286,8 +266,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(values.try_into().ok())
     }
 
-    /// The frame that coordinates are in, and the point that they start at.
-    /// `None` for the part's own frame and origin.
     fn coordinate_frame(
         &self,
         record: &NamedRecord<'a>,
@@ -308,8 +286,6 @@ impl<'a> Reader<'_, 'a> {
         )))
     }
 
-    /// The input of an element at the fraction `Ratio` from the element that
-    /// field `first` selects to the one that field `second` selects.
     fn between(
         &self,
         definition: &NamedRecord<'a>,
@@ -340,7 +316,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// The input of `Angle` to the element that field `name` selects.
     fn angle_to(
         &self,
         definition: &NamedRecord<'a>,
@@ -359,15 +334,12 @@ impl<'a> Reader<'_, 'a> {
         }))
     }
 
-    /// The inputs of the definition record `definition`.
     fn defined(&self, definition: &NamedRecord<'a>, inputs: &mut Inputs) -> Result<(), CodecError> {
         match definition.class() {
             "GSMPlaneOffset" => {
                 let distance = self
                     .values::<1>(definition, "Distance")?
-                    .and_then(|[distance]| {
-                        distance.signed(against(definition) != self.faces(definition, "RefPlane"))
-                    })
+                    .and_then(|[distance]| distance.signed(offset_reversed(self.named, definition)))
                     .map(ScalarDimension::Length);
                 let reference = self.reference(definition, "RefPlane")?;
                 inputs.push(reference.zip(distance).map(|(reference, distance)| {
@@ -540,13 +512,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(())
     }
 
-    /// Whether field `name` selects a face of a body.
-    fn faces(&self, record: &NamedRecord<'a>, name: &str) -> bool {
-        self.select(record, name)
-            .is_some_and(|target| FACES.contains(&target.class()))
-    }
-
-    /// The two ends of a line, by their lengths from its point.
     fn lengths(&self, definition: &NamedRecord<'a>, inputs: &mut Inputs) -> Result<(), CodecError> {
         let Some(lengths) = self.values::<2>(definition, "Values")? else {
             inputs.unread = true;
@@ -564,8 +529,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(())
     }
 
-    /// A plane with an equation, or with the normal of an equation and a
-    /// point.
     fn equation(
         &self,
         definition: &NamedRecord<'a>,
@@ -605,8 +568,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(())
     }
 
-    /// A point at a ratio or at a length of a curve, from an end of the curve
-    /// or from a point.
     fn on_curve(
         &self,
         definition: &NamedRecord<'a>,
@@ -644,9 +605,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(())
     }
 
-    /// The point where an element ends in a direction. `ExtremumType` one is the
-    /// maximum along `Direction`, and minus one the minimum. The part that the
-    /// other two directions have is not read.
     fn extremum(
         &self,
         definition: &NamedRecord<'a>,
@@ -670,7 +628,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(())
     }
 
-    /// The direction that field `name` selects.
     fn direction(
         &self,
         definition: &NamedRecord<'a>,
@@ -700,8 +657,6 @@ impl<'a> Reader<'_, 'a> {
         )])))
     }
 
-    /// The frame on a plane that the coordinates of a point on it are in: the
-    /// foot of the reference point, and the direction in the plane.
     fn measured_on(&self, definition: &NamedRecord<'a>) -> Result<Option<Reference>, CodecError> {
         let Some(support) = self.on(definition, "Support", WHOLE_COINCIDENT)? else {
             return Ok(None);
@@ -712,7 +667,7 @@ impl<'a> Reader<'_, 'a> {
         let origin = self
             .reference(definition, "RefPoint")?
             .unwrap_or_else(|| Reference::Picks(vec![Pick::Principal(PrincipalEntity::Origin)]));
-        Ok(Some(Reference::Frame(vec![
+        let mut frame = vec![
             support,
             input((Subject::Origin, Relation::Projection), Some(origin), None),
             input(
@@ -720,12 +675,25 @@ impl<'a> Reader<'_, 'a> {
                 Some(direction),
                 None,
             ),
-        ])))
+        ];
+        frame.extend(second_axis(definition).and_then(|axis| {
+            let axis = axis.as_raw();
+            let [x, y, z] =
+                [axis.x, axis.y, axis.z].map(|at| FiniteReal::new(at).map(Dimension::Literal));
+            Some(input(
+                (Subject::YAxis, Relation::Coordinates),
+                None,
+                Some(ScalarDimension::Components {
+                    x: x?,
+                    y: y?,
+                    z: z?,
+                }),
+            ))
+        }));
+        Ok(Some(Reference::Frame(frame)))
     }
 }
 
-/// The fields of the four parts of an axis system, in the order of the mode
-/// bits and of the list `_Elts`, and the role of the element of each.
 const AXIS_SYSTEM_PARTS: [(&str, (Subject, Relation)); 4] = [
     ("_Origin", (Subject::Origin, Relation::Coincident)),
     ("_XAxis", (Subject::XAxis, Relation::Parallel)),
@@ -733,8 +701,6 @@ const AXIS_SYSTEM_PARTS: [(&str, (Subject, Relation)); 4] = [
     ("_ZAxis", (Subject::Whole, Relation::Parallel)),
 ];
 
-/// The element that defines each part of an axis system. `None` where the list
-/// `_Elts` holds an element without a part.
 fn axis_selection(record: &NamedRecord<'_>) -> Option<[Option<u32>; 4]> {
     let fields = AXIS_SYSTEM_PARTS.map(|(name, _)| record.fields().entity(name));
     let listed = record.fields().entities("_Elts");
@@ -765,23 +731,21 @@ fn native_relation(name: &str) -> Option<Relation> {
     CodecName::new(&cadmpeg_ir::codec_id!("catia"), name).map(Relation::Native)
 }
 
-/// The kind of a point on a curve at a distance along a direction.
 const ALONG_DIRECTION: i32 = 1;
 
-fn position([x, y, z]: [Value; 3]) -> Option<ScalarDimension> {
-    Some(ScalarDimension::Position {
-        x: x.length()?,
-        y: y.length()?,
-        z: z.length()?,
-    })
+fn position(values: [Value; 3]) -> Option<ScalarDimension> {
+    triple(values, Value::length).map(|[x, y, z]| ScalarDimension::Position { x, y, z })
 }
 
-fn components([x, y, z]: [Value; 3]) -> Option<ScalarDimension> {
-    Some(ScalarDimension::Components {
-        x: x.real()?,
-        y: y.real()?,
-        z: z.real()?,
-    })
+fn components(values: [Value; 3]) -> Option<ScalarDimension> {
+    triple(values, Value::real).map(|[x, y, z]| ScalarDimension::Components { x, y, z })
+}
+
+fn triple<Q>(
+    [x, y, z]: [Value; 3],
+    read: fn(Value) -> Option<Dimension<Q>>,
+) -> Option<[Dimension<Q>; 3]> {
+    Some([read(x)?, read(y)?, read(z)?])
 }
 
 fn angle_dimension(angle: Value, opposite: bool) -> Option<Dimension<Angle>> {

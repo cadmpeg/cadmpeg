@@ -14,22 +14,18 @@ use std::rc::Rc;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::layout::{pvs_header, pvs_stream_entry_head as stream_entry};
-use crate::loss::{give_up_cause, PvzLossCode};
+use crate::loss::{LossTally, PvzLossCode};
 use crate::read::{at, record};
 use atom::StringPool;
 use element::Element;
 
-/// Leading member bytes that carry the structure signature.
 const SIGNATURE_LEN: usize = 10;
-/// Leading bytes of a binary structure member.
 const BINARY_PREFIX: &[u8] = b"PV-PVS";
-/// Leading bytes of an XML structure member.
 const XML_PREFIX: &[u8] = b"<PV_FILE";
 
-/// Element families of the PVS streams.
 mod family {
     /// String-pool stream root (§3.5).
     pub(super) const STRING_POOL: u8 = 0x01;
@@ -47,15 +43,16 @@ mod family {
     pub(super) const PROPERTY_SET: u8 = 0x2a;
     /// Property (§3.13).
     pub(super) const PROPERTY: u8 = 0x2b;
+    /// Appearance palette container (§3.12).
+    pub(super) const APPEARANCE_PALETTE: u8 = 0x2e;
+    /// Appearance palette entry (§3.12).
+    pub(super) const PALETTE_ENTRY: u8 = 0x2f;
 }
 
 /// Stream types of the directory (§3.3).
 mod stream_type {
-    /// String pool.
     pub(super) const STRING_POOL: u8 = 1;
-    /// Structure.
     pub(super) const STRUCTURE: u8 = 2;
-    /// Property sets.
     pub(super) const PROPERTIES: u8 = 3;
 }
 
@@ -63,15 +60,10 @@ mod stream_type {
 /// (§3.1) or of the XML `version` attribute (§3.14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Generation {
-    /// Digits `0301`.
     Pvs0301,
-    /// Digits `0302`.
     Pvs0302,
-    /// Digits `0303`.
     Pvs0303,
-    /// Digits `0304`.
     Pvs0304,
-    /// Digits `0305`.
     Pvs0305,
 }
 
@@ -84,7 +76,6 @@ impl Generation {
         Self::Pvs0305,
     ];
 
-    /// The ASCII signature at the start of a binary member.
     pub(crate) const fn signature(self) -> &'static str {
         match self {
             Self::Pvs0301 => "PV-PVS0301",
@@ -95,7 +86,6 @@ impl Generation {
         }
     }
 
-    /// The four digits of the generation.
     pub(crate) const fn digits(self) -> &'static str {
         match self {
             Self::Pvs0301 => "0301",
@@ -107,7 +97,6 @@ impl Generation {
     }
 }
 
-/// The form of a structure member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Form {
     /// The binary form (§3.1).
@@ -116,7 +105,6 @@ pub(crate) enum Form {
     Xml,
 }
 
-/// A known generation and the form of the member that declares it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Declared {
     pub(crate) generation: Generation,
@@ -124,8 +112,6 @@ pub(crate) struct Declared {
 }
 
 impl Declared {
-    /// The declaration as the member stores it: the binary signature, or the
-    /// digits of the XML `version` attribute.
     pub(crate) fn text(self) -> &'static str {
         match self.form {
             Form::Binary => self.generation.signature(),
@@ -134,9 +120,6 @@ impl Declared {
     }
 }
 
-/// The known generation that `member` declares, if any: by its leading
-/// binary signature, or by the `version` attribute of a leading
-/// `<PV_FILE type="PVS">` start tag.
 pub(crate) fn declared(member: View<'_>) -> Option<Declared> {
     let window = member.window();
     if let Some(leading) = window.get(..SIGNATURE_LEN) {
@@ -163,7 +146,6 @@ pub(crate) fn declared(member: View<'_>) -> Option<Declared> {
 /// The role a definition plays in the product tree (§3.7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DefinitionRole {
-    /// A component definition.
     Component,
     /// The root of an illustration package (§3.11).
     IllustrationRoot,
@@ -175,18 +157,14 @@ pub(crate) enum DefinitionRole {
 pub(crate) struct Definition {
     pub(crate) name: Rc<str>,
     pub(crate) role: DefinitionRole,
-    /// The geometry member the definition's geometry element names.
     pub(crate) geometry: Option<Rc<str>>,
-    /// Child occurrences, in stored order.
     pub(crate) occurrences: Vec<ChildOccurrence>,
-    /// Properties from every property stream, in stream then stored order.
     pub(crate) properties: Vec<Property>,
 }
 
 /// One child occurrence (§3.9).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ChildOccurrence {
-    /// Definition index of the placed definition.
     pub(crate) definition: usize,
     pub(crate) placement: Placement,
     pub(crate) feature_id: Rc<str>,
@@ -195,51 +173,44 @@ pub(crate) struct ChildOccurrence {
 /// A placement (§3.10), in stored metres.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Placement {
-    /// `tx, ty, tz`; absent is the zero translation.
     pub(crate) translation: Option<[f64; 3]>,
-    /// The child X, Y, and Z axes in parent coordinates; absent is the
-    /// identity basis.
     pub(crate) basis: Option<[f64; 9]>,
 }
 
 /// One property (§3.13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Property {
-    /// Name of the property stream; empty for the general stream.
     pub(crate) stream: Rc<str>,
     pub(crate) name: Rc<str>,
     pub(crate) value: Rc<str>,
 }
 
-/// The decoded model of one structure member.
+/// One appearance palette entry from a structure-stream `0x2e` element (§3.12).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PaletteEntry {
+    /// Type `0x04`: three `f32` values.
+    Rgb([f32; 3]),
+    /// Type `0x05`: six `f32` values.
+    Six([f32; 6]),
+    /// Type `0x15`: ten `f32` values.
+    Ten([f32; 10]),
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Structure {
-    /// Definitions in definition-index order.
     pub(crate) definitions: Vec<Definition>,
-    /// Content the decoder read but did not transfer.
     pub(crate) residue: Residue,
-    /// The property streams that did not decode.
     pub(crate) given_up: Vec<GivenUpPart>,
 }
 
-/// Structure content that the model does not carry, counted for loss notes.
 #[derive(Debug, Default)]
 pub(crate) struct Residue {
-    /// Elements of families or descriptors the model does not map, by family.
     elements: BTreeMap<u8, usize>,
-    /// Typed definitions with bytes after the name atom (§3.7).
-    definition_attributes: usize,
-    /// Occurrences with placement flags or extension bytes (§3.9).
-    occurrence_attributes: usize,
-    /// Occurrences with an undefined placement encoding (§3.9).
-    occurrences_undecoded: usize,
-    /// Geometry elements with bounds (§3.8).
-    bounds: usize,
-    /// Typed properties with bytes after their value (§3.13).
-    typed_properties: usize,
+    /// Typed `0x2f` entries parsed from root-level `0x2e` palettes (§3.12).
+    pub(crate) palette: Vec<PaletteEntry>,
+    tally: LossTally,
     /// XML elements outside the mapped subset (§3.14), by name.
     xml_elements: BTreeMap<String, usize>,
-    /// Directory streams the decoder does not read, with the reason.
     skipped_streams: Vec<String>,
 }
 
@@ -259,15 +230,11 @@ impl Residue {
         for (name, count) in other.xml_elements {
             *self.xml_elements.entry(name).or_default() += count;
         }
-        self.definition_attributes += other.definition_attributes;
-        self.occurrence_attributes += other.occurrence_attributes;
-        self.occurrences_undecoded += other.occurrences_undecoded;
-        self.bounds += other.bounds;
-        self.typed_properties += other.typed_properties;
+        self.palette.extend(other.palette);
+        self.tally.merge(&other.tally);
         self.skipped_streams.extend(other.skipped_streams);
     }
 
-    /// One loss note per kind of content the model does not carry.
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
         if !self.elements.is_empty() || !self.xml_elements.is_empty() {
@@ -282,46 +249,36 @@ impl Residue {
                 )
                 .collect::<Vec<_>>()
                 .join(", ");
+            let palette_note = if self.palette.is_empty() {
+                String::new()
+            } else {
+                let rgb = self
+                    .palette
+                    .iter()
+                    .filter(|entry| matches!(entry, PaletteEntry::Rgb(_)))
+                    .count();
+                let six = self
+                    .palette
+                    .iter()
+                    .filter(|entry| matches!(entry, PaletteEntry::Six(_)))
+                    .count();
+                let ten = self
+                    .palette
+                    .iter()
+                    .filter(|entry| matches!(entry, PaletteEntry::Ten(_)))
+                    .count();
+                format!(
+                    "; {} typed 0x2f entries decoded (0x04 x{rgb}, 0x05 x{six}, 0x15 x{ten})",
+                    self.palette.len()
+                )
+            };
             losses.push(PvzLossCode::StructureElementUndecoded.note(format!(
                 "structure elements outside the decoded model were not transferred: {families} \
                  (appearance palettes, illustrations, groups, and occurrence attributes; \
-                 PVZ-06, PVZ-07, PVZ-08)"
+                 PVZ-06, PVZ-07, PVZ-08){palette_note}"
             )));
         }
-        if self.definition_attributes > 0 {
-            losses.push(PvzLossCode::StructureDefinitionAttributes.note(format!(
-                "{} typed definitions carry bytes after their name whose meaning is an open \
-                 item (PVZ-04); the bytes were not transferred",
-                self.definition_attributes
-            )));
-        }
-        if self.occurrence_attributes > 0 {
-            losses.push(PvzLossCode::StructureOccurrenceAttributes.note(format!(
-                "{} occurrences carry placement flags or extension bytes whose meaning is an \
-                 open item (PVZ-05); the placements were transferred without them",
-                self.occurrence_attributes
-            )));
-        }
-        if self.occurrences_undecoded > 0 {
-            losses.push(PvzLossCode::StructureOccurrenceUndecoded.note(format!(
-                "{} occurrences use an undefined placement encoding and were not placed",
-                self.occurrences_undecoded
-            )));
-        }
-        if self.bounds > 0 {
-            losses.push(PvzLossCode::StructureBoundsNotTransferred.note(format!(
-                "{} geometry elements carry bounds; the model has no definition bounds field, \
-                 so the bounds were not transferred (PVZ-27)",
-                self.bounds
-            )));
-        }
-        if self.typed_properties > 0 {
-            losses.push(PvzLossCode::StructurePropertyAttributes.note(format!(
-                "{} typed properties carry three bytes after their value whose meaning is an \
-                 open item (PVZ-09); the bytes were not transferred",
-                self.typed_properties
-            )));
-        }
+        losses.extend(self.tally.notes(""));
         for reason in &self.skipped_streams {
             losses.push(PvzLossCode::StructureStreamUndecoded.note(reason.clone()));
         }
@@ -347,7 +304,7 @@ pub(crate) fn read(
     if window.starts_with(BINARY_PREFIX) {
         read_binary(ctx, name, member)
     } else if window.starts_with(XML_PREFIX) {
-        xml::read(ctx, window)
+        xml::read(ctx, name, window)
     } else {
         Err(CodecError::malformed(
             "structure member opens with neither PV-PVS nor <PV_FILE",
@@ -406,35 +363,21 @@ fn read_binary(
         match stream.kind {
             stream_type::STRING_POOL | stream_type::STRUCTURE => {}
             stream_type::PROPERTIES => {
-                let applied = expand(ctx, stream)
-                    .and_then(|expanded| Element::read_stream(ctx, expanded))
-                    .and_then(|root| {
-                        properties::apply(
-                            &stream.name,
-                            &root,
-                            &pool,
-                            &mut definitions,
-                            &mut residue,
-                        )
-                    });
-                match applied {
-                    Ok(()) => {}
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(error) => {
-                        let mut part = Part::at(
-                            "pvz",
-                            "pvs-stream",
-                            u64_from_index(stream.payload.start().abs_diff(member.start())),
-                            stream.payload.window(),
-                            [ArenaClass::Model],
-                        )
-                        .in_stream(crate::ids::member_stream_name(name));
-                        if !stream.name.is_empty() {
-                            part = part.named(stream.name.as_str());
-                        }
-                        given_up.push(ctx.give_up_part(part, give_up_cause(&error), error)?);
-                    }
+                let mut part = Part::at(
+                    "pvz",
+                    "pvs-stream",
+                    u64_from_index(stream.payload.start().abs_diff(member.start())),
+                    stream.payload.window(),
+                    [ArenaClass::Model],
+                )
+                .in_stream(crate::ids::member_stream_name(name));
+                if !stream.name.is_empty() {
+                    part = part.named(stream.name.as_str());
                 }
+                ctx.decode_part(part, Cause::Unreadable, &mut given_up, || {
+                    let root = Element::read_stream(ctx, expand(ctx, stream)?)?;
+                    properties::apply(&stream.name, &root, &pool, &mut definitions, &mut residue)
+                })?;
             }
             other => residue.skipped_streams.push(format!(
                 "stream {:?} of undefined type {other} ({} stored bytes) was not decoded",
@@ -450,7 +393,6 @@ fn read_binary(
     })
 }
 
-/// Expands one stream payload. Codec 1 is the only defined encoding.
 fn expand<'a>(ctx: &DecodeContext<'a>, stream: &Stream<'_>) -> Result<View<'a>, CodecError> {
     if stream.codec != stream_entry::CODEC_VALUE {
         return Err(CodecError::NotImplemented(format!(
@@ -458,7 +400,7 @@ fn expand<'a>(ctx: &DecodeContext<'a>, stream: &Stream<'_>) -> Result<View<'a>, 
             stream.name, stream.kind, stream.codec
         )));
     }
-    crate::gzip::expand(ctx, stream.payload)
+    cadmpeg_container::compression::inflate_gzip_member(ctx, stream.payload)
 }
 
 /// Reads the header and the stream directory, and partitions the member into

@@ -18,19 +18,14 @@ pub(super) fn assign(
     properties: &[PropertyRecord],
     products: &[ProductNodeRecord],
     definitions: &[ProductDefinition],
+    spanned: &BTreeSet<&str>,
     losses: &mut Vec<LossNote>,
 ) {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        properties_by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let properties_by_owner = crate::native::properties_by_owner(properties);
     let parents = ParentMap::new(products, objects, &properties_by_owner);
     let sketches = objects
         .iter()
-        .filter(|object| super::super::is_sketch(&object.type_name))
+        .filter(|object| crate::type_names::is_sketch(&object.type_name))
         .map(|object| object.id().as_str())
         .collect::<BTreeSet<_>>();
     let mut owners = HashMap::<&str, BTreeSet<&str>>::new();
@@ -42,7 +37,7 @@ pub(super) fn assign(
         let owned = properties_by_owner
             .get(body.id().as_str())
             .map_or(&[][..], Vec::as_slice);
-        let Some(group) = super::super::body_membership_property(owned) else {
+        let Some(group) = crate::native::body_membership_property(owned) else {
             continue;
         };
         for member in group
@@ -128,13 +123,18 @@ pub(super) fn assign(
         .filter_map(|definition| Some((definition.native_ref.as_ref()?.as_str(), &definition.id)))
         .collect::<HashMap<_, _>>();
     for feature in features {
-        feature.component = feature
-            .native_ref
-            .as_ref()
-            .and_then(|object| owners.get(object.as_str()))
-            .filter(|owners| owners.len() == 1)
-            .and_then(BTreeSet::first)
-            .and_then(|owner| definitions.get(owner).copied())
-            .cloned();
+        feature.component = (spanned.len() > 1)
+            .then(|| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .and_then(|object| owners.get(object.as_str()))
+                    .filter(|owners| owners.len() == 1)
+                    .and_then(BTreeSet::first)
+                    .and_then(|owner| definitions.get(owner).copied())
+                    .filter(|id| spanned.contains(id.as_str()))
+                    .cloned()
+            })
+            .flatten();
     }
 }

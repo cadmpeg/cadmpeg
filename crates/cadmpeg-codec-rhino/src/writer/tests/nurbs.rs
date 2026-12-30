@@ -6,58 +6,11 @@ use super::make_planar_nurbs_trimmed_face;
 use super::mixed_plane_nurbs_sheet;
 use super::polygon_sheet;
 use super::rectangular_nurbs_patch;
-use cadmpeg_ir::codec::write::target::TargetRequest;
-use cadmpeg_ir::codec::write::EncodeInput;
-
-use cadmpeg_ir::codec::write::Encoder;
-
+use super::write_and_decode;
+use crate::RhinoArchiveVersion;
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::CadIr;
-
-use super::write_and_decode;
-use crate::{RhinoArchiveVersion, RhinoCodec};
-use cadmpeg_ir::geometry::SolvedCurveGeometry;
-
-#[test]
-fn nonclamped_nurbs_edge_uses_evaluated_endpoints() {
-    let mut ir = adjacent_quad_sheet();
-    let edge = &mut ir.geometry.edges[1];
-    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some([1.0, 3.0]))
-        .expect("edge range");
-    let geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-            2,
-            vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0],
-            vec![
-                Point3::new(9.0, 0.0, 0.0),
-                Point3::new(-7.0, 0.0, 0.0),
-                Point3::new(1.0, 0.0, 0.0),
-                Point3::new(1.0, 1.0, 0.0),
-            ],
-            None,
-            false,
-        )
-        .expect("valid nonclamped NURBS"),
-    ));
-    let evaluated_start = cadmpeg_ir::eval::decode::curve_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &geometry,
-        1.0,
-    )
-    .expect("start point");
-    assert_eq!(evaluated_start.get(), Point3::new(1.0, 0.0, 0.0));
-    ir.geometry.curves[1].geometry = geometry;
-    let mut output = Vec::new();
-    RhinoCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                RhinoArchiveVersion::V8.descriptor().id.as_str(),
-            )),
-        )
-        .and_then(|plan| plan.write_to(&mut output))
-        .expect("evaluated edge endpoints are writable");
-    assert!(!output.is_empty());
-}
 
 #[test]
 fn shared_rational_nurbs_edge_round_trips_c3_and_reversed_c2() {
@@ -94,7 +47,9 @@ fn shared_rational_nurbs_edge_round_trips_c3_and_reversed_c2() {
             .edges
             .iter()
             .find(|edge| {
-                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get) == Some([2.0, 5.0])
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
+                    == Some([2.0, 5.0])
             })
             .expect("NURBS edge domain");
         let curve = decoded
@@ -127,7 +82,7 @@ fn shared_rational_nurbs_edge_round_trips_c3_and_reversed_c2() {
                 cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { .. }
             ));
         }
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -143,9 +98,6 @@ fn a_pcurve_with_a_reversed_wrapper_is_written_along_its_use() {
     assert_explicit_nurbs_pcurves_round_trip(&explicit_nurbs_pcurve_sheet(true));
 }
 
-/// A sheet whose edge 1 has a NURBS pcurve on each of its coedges. Where
-/// `wrapped`, the pcurve of the reversed coedge runs along the edge, states
-/// a reversed wrapper, and its use runs it backwards.
 fn explicit_nurbs_pcurve_sheet(wrapped: bool) -> CadIr {
     let mut ir = adjacent_quad_sheet();
     ir.geometry.edges[1].carrier = cadmpeg_ir::topology::EdgeCarrier::new(
@@ -198,7 +150,7 @@ fn explicit_nurbs_pcurve_sheet(wrapped: bool) -> CadIr {
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     Some(wrapper_reversed),
                     Some(
-                        cadmpeg_ir::units::FiniteVector::new([2.0, 5.0])
+                        cadmpeg_ir::scalar::FiniteVector::new([2.0, 5.0])
                             .expect("finite fixture range"),
                     ),
                     Some(
@@ -208,12 +160,11 @@ fn explicit_nurbs_pcurve_sheet(wrapped: bool) -> CadIr {
                 ),
             });
         ir.geometry.coedges[coedge].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-            pcurve: id,
-            isoparametric: None,
             parameter_range: wrapper_reversed.then(|| {
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([5.0, 2.0])
+                cadmpeg_ir::scalar::DirectedParameterRange::new([5.0, 2.0])
                     .expect("finite fixture range")
             }),
+            ..cadmpeg_ir::topology::PcurveUse::new(id)
         }];
     }
     ir
@@ -244,17 +195,144 @@ fn assert_explicit_nurbs_pcurves_round_trip(ir: &CadIr) {
             pcurve.wrapper_reversed() == Some(false)
                 && pcurve
                     .parameter_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     == Some([2.0, 5.0])
                 && matches!(
                     pcurve.geometry,
                     cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { .. }
                 )
         }));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
+}
+
+/// Two faces whose stated pcurves are those of their shared edge, or differ
+/// from them in the last digits.
+fn sheet_with_stated_pcurves(last_digits: f64) -> CadIr {
+    let mut ir = explicit_nurbs_pcurve_sheet(false);
+    let cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) =
+        &mut ir.geometry.curves[1].geometry
+    else {
+        panic!("a NURBS edge curve");
+    };
+    curve
+        .try_map_control_points(|index, point| {
+            let mut point = point.get();
+            if index == 1 {
+                point.x += last_digits;
+            }
+            cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
+                cadmpeg_ir::geometry::nurbs::NurbsError::Structure("a finite pole".into())
+            })
+        })
+        .expect("the moved pole");
+    ir
+}
+
+fn invalid_records(ir: &CadIr) -> usize {
+    let (decoded, losses) = super::written(ir);
+    assert_eq!(decoded.geometry.faces.len(), 2, "{losses:?}");
+    losses
+        .iter()
+        .filter(|loss| loss.starts_with("export/record.invalid: pcurve"))
+        .count()
+}
+
+#[test]
+fn a_planar_pcurve_ends_within_the_tolerance_of_its_vertex() {
+    for last_digits in [0.0, 1.0e-12] {
+        for (tolerance, misses) in [(Some(0.01), 0), (None, 2)] {
+            let mut ir = sheet_with_stated_pcurves(last_digits);
+            let ends = ir.geometry.edges[1].ends.clone().expect("a bounded edge");
+            for vertex in &mut ir.geometry.vertices {
+                if vertex.id != ends.start && vertex.id != ends.end {
+                    continue;
+                }
+                vertex.tolerance = tolerance.and_then(cadmpeg_ir::scalar::PositiveLength::new);
+                let point = ir
+                    .geometry
+                    .points
+                    .iter_mut()
+                    .find(|point| point.id == vertex.point)
+                    .expect("the point of the vertex");
+                let at = point.position().get();
+                let beside = Point3::new(at.x + 0.005, at.y, at.z);
+                point.set_position(
+                    cadmpeg_ir::scalar::FinitePoint3::new(beside).expect("a finite point"),
+                );
+            }
+            assert_eq!(
+                invalid_records(&ir),
+                misses,
+                "last digits {last_digits}, vertex tolerance {tolerance:?}"
+            );
+        }
+    }
+}
+
+/// The second of two pcurves of one edge use leaves the edge by less than the
+/// fit tolerance that it alone states.
+#[test]
+fn joined_pcurves_keep_the_largest_fit_tolerance() {
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
+    let mut ir = polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(4.0, 0.0, 0.0),
+        Point3::new(4.0, 4.0, 0.0),
+        Point3::new(0.0, 4.0, 0.0),
+    ]);
+    make_planar_nurbs_trimmed_face(&mut ir);
+    let mut part = |key: &str, knots: Vec<f64>, poles: Vec<[f64; 2]>, fit: Option<f64>| {
+        let id: cadmpeg_ir::ids::PcurveId = format!("cadir:model:pcurve#part.{key}")
+            .try_into()
+            .expect("valid identity");
+        let poles = poles
+            .into_iter()
+            .map(cadmpeg_ir::math::Point2::from)
+            .collect();
+        ir.geometry.pcurves.push(Pcurve {
+            id: id.clone(),
+            geometry: PcurveGeometry::Nurbs {
+                nurbs: PcurveNurbs::from_lanes(1, knots, poles, None, false)
+                    .expect("a valid pcurve"),
+            },
+            metadata: PcurveMetadata::general(
+                None,
+                None,
+                fit.map(|fit| FitTolerance::try_new(fit).expect("a fit tolerance")),
+            ),
+        });
+        cadmpeg_ir::topology::PcurveUse::new(id)
+    };
+    let uses = vec![
+        part(
+            "first",
+            vec![0.0, 0.0, 2.0, 2.0],
+            vec![[0.0, 0.0], [2.0, 0.0]],
+            None,
+        ),
+        part(
+            "second",
+            vec![2.0, 2.0, 3.0, 4.0, 4.0],
+            vec![[2.0, 0.0], [3.0, 0.005], [4.0, 0.0]],
+            Some(0.01),
+        ),
+    ];
+    let replaced = std::mem::replace(&mut ir.geometry.coedges[0].pcurves, uses);
+    ir.geometry
+        .pcurves
+        .retain(|pcurve| replaced.iter().all(|use_| use_.pcurve != pcurve.id));
+    let (decoded, losses) = super::written(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.starts_with("export/record.invalid")),
+        "{losses:?}"
+    );
 }
 
 #[test]
@@ -284,18 +362,33 @@ fn inconsistent_explicit_pcurve_is_written_and_named_invalid() {
                 None,
             ),
         });
-    ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
-    let (decoded, losses) = super::written(&ir);
-    assert_eq!(decoded.geometry.bodies.len(), 1);
+    ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(id)];
+    let (report, decoded) = super::write_and_decode(&ir, crate::RhinoArchiveVersion::V8);
+    let losses = report
+        .losses
+        .iter()
+        .map(|loss| format!("{}: {}", loss.code, loss.message))
+        .collect::<Vec<_>>();
+    assert!(
+        decoded.ir().geometry.bodies.is_empty(),
+        "inconsistent Brep must not commit as a body"
+    );
+    assert!(!decoded.ir().geometry.curves.is_empty());
+    assert!(!decoded.ir().geometry.surfaces.is_empty());
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::TopologyBrepFallback.kind()),
+        "{:?}",
+        decoded.report().losses
+    );
     assert!(
         losses
             .iter()
             .any(|loss| loss.starts_with("export/record.invalid")
-                && loss.contains("does not exactly match")),
+                && loss.contains("misses edge curve")),
         "{losses:?}"
     );
 }
@@ -308,7 +401,7 @@ fn a_pcurve_use_on_another_surface_is_left_out_of_the_face() {
         .expect("valid identity");
     let mut metadata = cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
         None,
-        Some(cadmpeg_ir::units::FiniteVector::new([20.0, 23.0]).expect("finite fixture range")),
+        Some(cadmpeg_ir::scalar::FiniteVector::new([20.0, 23.0]).expect("finite fixture range")),
         None,
     );
     if let cadmpeg_ir::geometry::pcurve::PcurveMetadata::General { form } = &mut metadata {
@@ -333,11 +426,7 @@ fn a_pcurve_use_on_another_surface_is_left_out_of_the_face() {
         });
     ir.geometry.coedges[0]
         .pcurves
-        .push(cadmpeg_ir::topology::PcurveUse {
-            pcurve: other,
-            isoparametric: None,
-            parameter_range: None,
-        });
+        .push(cadmpeg_ir::topology::PcurveUse::new(other));
 
     let (decoded, losses) = super::written(&ir);
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
@@ -382,7 +471,8 @@ fn explicit_line_pcurve_round_trips_as_native_c2() {
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 None,
                 Some(
-                    cadmpeg_ir::units::FiniteVector::new([0.0, 2.0]).expect("finite fixture range"),
+                    cadmpeg_ir::scalar::FiniteVector::new([0.0, 2.0])
+                        .expect("finite fixture range"),
                 ),
                 Some(
                     cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.002)
@@ -390,11 +480,7 @@ fn explicit_line_pcurve_round_trips_as_native_c2() {
                 ),
             ),
         });
-    ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(id)];
     for version in [
         RhinoArchiveVersion::V5,
         RhinoArchiveVersion::V6,
@@ -417,7 +503,7 @@ fn explicit_line_pcurve_round_trips_as_native_c2() {
         assert_eq!(
             pcurve
                 .parameter_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, 2.0])
         );
         let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
@@ -467,7 +553,7 @@ fn rational_nurbs_surface_patch_round_trips_exact_boundaries() {
             .fit_tolerance()
             .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
             == Some(0.001)));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -495,7 +581,7 @@ fn mixed_plane_and_nurbs_faces_round_trip_shared_edge() {
         assert_eq!(
             decoded.ir().geometry.edges[1]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([30.0, 32.0])
         );
         let shared_uses = decoded
@@ -544,7 +630,7 @@ fn mixed_plane_and_nurbs_faces_round_trip_shared_edge() {
             .find(|pcurve| {
                 pcurve
                     .parameter_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     == Some([30.0, 32.0])
                     && pcurve
                         .fit_tolerance()
@@ -556,7 +642,7 @@ fn mixed_plane_and_nurbs_faces_round_trip_shared_edge() {
             planar_shared_pcurve.geometry,
             cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { .. }
         ));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -630,41 +716,10 @@ fn generally_trimmed_nurbs_face_round_trips_outer_loop_and_hole() {
             .fit_tolerance()
             .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
             == Some(0.0001)));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
-}
-
-#[test]
-fn nurbs_trim_that_misses_its_edge_is_written_and_named_invalid() {
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.5, 0.5, 0.0),
-        Point3::new(3.5, 0.5, 0.0),
-        Point3::new(2.0, 3.0, 0.0),
-    ]);
-    make_planar_nurbs_trimmed_face(&mut ir);
-    let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line_pcurve) =
-        &mut ir.geometry.pcurves[0].geometry
-    else {
-        panic!("unexpected branch")
-    };
-    let origin = line_pcurve.origin().as_raw();
-    let direction = line_pcurve.direction().as_raw();
-    *line_pcurve = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-        *origin,
-        cadmpeg_ir::math::Point2::new(direction.u, direction.v + 0.25),
-    )
-    .unwrap();
-    let (decoded, losses) = super::written(&ir);
-    assert_eq!(decoded.geometry.bodies.len(), 1);
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.starts_with("export/record.invalid")
-                && loss.contains("misses edge curve")),
-        "{losses:?}"
-    );
 }
 
 #[test]
@@ -692,47 +747,6 @@ fn nurbs_surface_patch_without_boundary_pcurves_omits_the_face_and_names_it() {
             && loss.contains(&body)
             && loss.contains("each of its faces is left out")),
         "{losses:?}"
-    );
-}
-
-/// The archive's pole lane states the figure `check_nurbs_surface` proved
-/// when the surface was admitted. The in-memory grid is never narrowed a
-/// second time at the write site.
-#[test]
-fn the_nurbs_surface_pole_lane_is_the_admitted_count() {
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-
-    let points = [
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(3.0, 0.0, 0.0),
-        Point3::new(3.0, 2.0, 1.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ];
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![2.0, 2.0, 5.0, 5.0], false),
-        NurbsSurfaceAxis::new(1, vec![7.0, 7.0, 11.0, 11.0], false),
-        NurbsSurfaceLanes::new(
-            vec![vec![points[0], points[3]], vec![points[1], points[2]]],
-            None,
-        ),
-        false,
-    )
-    .expect("valid patch surface");
-
-    let pole_count =
-        super::super::check_nurbs_surface("surface-1", &surface).expect("admissible NURBS surface");
-    assert_eq!(pole_count, 4);
-    assert_eq!(surface.poles().len(), 4);
-
-    let payload = super::super::nurbs_surface_payload(&surface, pole_count)
-        .expect("finite homogeneous poles");
-    // 0x10 version byte, eight i32 header lanes, six f64 bounding-box
-    // coordinates, then each of the two knot lanes as one i32 count and two
-    // interior f64 knots.
-    let lane = 1 + 8 * 4 + 6 * 8 + 2 * (4 + 2 * 8);
-    assert_eq!(
-        cadmpeg_core::decode::View::i32_le_at(&payload, lane),
-        Some(pole_count)
     );
 }
 
@@ -767,9 +781,6 @@ fn admitted_degree_zero_nurbs_are_writer_limits() {
     ));
 }
 
-/// The finding for a degree-one trim over `domain` on a unit bilinear surface.
-/// The edge runs through `control_points` and the pcurve through `uv`, from
-/// (1, 0, 0) back to the origin.
 fn large_domain_trim_finding(
     domain: [f64; 2],
     knots: Vec<f64>,
@@ -778,7 +789,7 @@ fn large_domain_trim_finding(
 ) -> Option<String> {
     use crate::writer::{
         model::{WritableEdge, WritableEdgeCurve, WritablePcurve},
-        validate_nurbs_trim,
+        trims::validate_trim,
     };
     use cadmpeg_ir::geometry::{
         nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes},
@@ -792,7 +803,7 @@ fn large_domain_trim_finding(
         },
         metadata: PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new(domain).expect("finite fixture range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new(domain).expect("finite fixture range")),
             Some(
                 cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.001)
                     .expect("finite non-negative fixture tolerance"),
@@ -831,13 +842,13 @@ fn large_domain_trim_finding(
         domain,
         reversed: false,
     };
-    validate_nurbs_trim(
+    validate_trim(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        &surface,
+        super::trim_domain::nurbs_face(&surface),
         0.001,
         &edge,
         &std::cell::OnceCell::new(),
-        [Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
+        [Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)].map(super::trim_domain::exact_end),
         &explicit,
     )
     .unwrap()

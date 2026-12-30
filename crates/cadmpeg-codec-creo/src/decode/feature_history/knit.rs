@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Filled, knit, draft, thicken, and result-topology feature recipes.
 
-use super::super::sketch_ids::model_sketch_id;
-use super::super::uniqueness::{exactly_one, unique_feature_profile_definition};
-use super::axes::model_feature_ids;
-use super::dependencies::{surface_merge_quilt_ids, surface_merge_quilt_state_offset};
+use super::super::sketch_ids::model_sketch_id_with_counts;
+use super::super::uniqueness::unique_feature_profile_definition;
+use super::axes::model_feature_order;
+use super::dependencies::{
+    preceding_other_producer, surface_merge_quilt_ids, surface_merge_quilt_state_offset,
+};
 use super::outputs::CommaList;
 use super::round::unique_positive_length;
-use super::selections::generated_entity_refs;
+use super::selections::{faces_by_id, generated_entity_refs};
 use crate::container::ContainerScan;
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::{Faces, FillBoundary, Operation, ThickenSide};
 use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::plane::PlaneEquation;
+use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_core::CodecError;
@@ -31,7 +34,9 @@ pub(in super::super) fn fill_operation(
         &scan.features.section_transforms,
         feature_id,
     ) {
-        Some(definition) => model_sketch_id(scan, definition),
+        Some(definition) => {
+            model_sketch_id_with_counts(source_carriers.definition_counts(scan), definition)
+        }
         None => None,
     };
     Operation::Fill(
@@ -57,30 +62,9 @@ pub(in super::super) fn knit_class_100_operand_entity_ids(
             }
             seen.insert(entry.entity_id);
             let consumer_position = (table.offset, entry.offset, table_index, entry_index);
-            let mut producer = None;
-            for (source_index, source_table) in tables.iter().enumerate() {
-                if source_table.feature_id == feature_id {
-                    continue;
-                }
-                for (source_entry_index, source_entry) in source_table.entries.iter().enumerate() {
-                    let source_position = (
-                        source_table.offset,
-                        source_entry.offset,
-                        source_index,
-                        source_entry_index,
-                    );
-                    if source_position < consumer_position
-                        && source_entry.class_id() == 200
-                        && source_entry.entity_id == entry.entity_id
-                    {
-                        if producer.is_some() {
-                            return None;
-                        }
-                        producer = Some(source_table.feature_id);
-                    }
-                }
-            }
-            producer?;
+            preceding_other_producer(tables, feature_id, entry.entity_id, move |position| {
+                position < consumer_position
+            })?;
             ids.push(entry.entity_id);
         }
     }
@@ -125,21 +109,12 @@ pub(in super::super) fn knit_operand_surface_ids(
     let mut surface_ids = Vec::new();
     let mut seen = BTreeSet::new();
     for quilt_id in quilt_ids {
-        let mut producer = None;
-        for table in &scan.features.entity_tables {
-            for entry in &table.entries {
-                if entry.class_id() == 200
-                    && entry.entity_id == *quilt_id
-                    && entry.offset < consumer_offset
-                {
-                    if producer.is_some() {
-                        return None;
-                    }
-                    producer = Some(table.feature_id);
-                }
-            }
-        }
-        let producer = producer.filter(|producer| *producer != feature_id)?;
+        let producer = preceding_other_producer(
+            &scan.features.entity_tables,
+            feature_id,
+            *quilt_id,
+            |(_, entry_offset, _, _)| entry_offset < consumer_offset,
+        )?;
         let mut surface_id = None;
         for table in &scan.features.entity_tables {
             if table.feature_id != producer
@@ -177,22 +152,23 @@ pub(super) fn merge_operation(
             "creo:allfeatur:{namespace}#{feature_id}:{}",
             CommaList(&quilt_ids)
         );
-        let available_features = model_feature_ids(scan)?;
+        let available_features = model_feature_order(scan)?;
         let result_surface_ids = feature_result_surface_ids_by_feature(
             &scan.features.entity_tables,
             &scan.surfaces.rows,
         );
-        let generated = match knit_operand_surface_ids(scan, feature_id, &quilt_ids) {
-            Some(surface_ids) => generated_entity_refs(
+        match knit_operand_surface_ids(scan, feature_id, &quilt_ids) {
+            Some(surface_ids) => match generated_entity_refs(
+                scan,
+                cadmpeg_ir::design::names::NameKind::Surface,
+                feature_id,
                 &surface_ids,
-                &scan.surfaces.rows,
                 &available_features,
                 &result_surface_ids,
-            )?,
-            None => None,
-        };
-        match generated {
-            Some(faces) => Faces::generated(faces, native),
+            )? {
+                Some(faces) => Faces::generated(faces, native),
+                None => faces_by_id(scan, feature_id, &surface_ids, native),
+            },
             None => Faces::Native(native),
         }
     } else {
@@ -201,11 +177,6 @@ pub(super) fn merge_operation(
     Ok(Operation::Merge { faces })
 }
 
-/// Select the neutral plane carried by a Draft feature's class-209 entity.
-///
-/// The class is a neutral-plane carrier only when it has one unambiguous
-/// feature-owned surface row and that row is a plane. The table class is not
-/// part of the rule: Draft records use more than one enclosing table class.
 pub(in super::super) fn draft_neutral_plane_selection(
     scan: &ContainerScan,
     feature_id: u32,
@@ -393,13 +364,6 @@ pub(in super::super) fn thicken_plane_offset(
     Some((thickness, side))
 }
 
-/// Return the materialized surface identities that one feature can expose as
-/// faces in its regenerated result.
-///
-/// Every materialized surface in an owned generated-entity table is a
-/// result-face identity when its surface row is unique and names the same
-/// owning feature. Duplicate identifiers or malformed materialized rows
-/// invalidate the complete result state for that feature.
 pub(in super::super) fn feature_result_surface_ids(
     tables: &[crate::feature::entity::FeatureEntityTable],
     rows: &[crate::surface::SurfaceRow],
@@ -438,6 +402,3 @@ pub(super) fn feature_result_surface_ids_by_feature(
     }
     by_feature
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,11 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{loop_order, loop_order_within, LoopOrderError};
+use super::{loop_order, loop_order_within, open_joints, LoopOrderError};
 
 #[test]
 fn a_continuous_listed_order_is_the_walking_order() {
     let ends = [("a", "b"), ("b", "c"), ("c", "a")];
     assert_eq!(loop_order(&ends), Ok(vec![0, 1, 2]));
+}
+
+#[test]
+fn an_open_joint_is_a_coedge_that_ends_off_the_next_start() {
+    let joints = |ends: &[(char, char)]| open_joints(ends.iter().copied()).collect::<Vec<_>>();
+    assert_eq!(joints(&[]), Vec::<usize>::new());
+    assert_eq!(joints(&[('a', 'a')]), Vec::<usize>::new());
+    assert_eq!(joints(&[('a', 'b')]), [0]);
+    assert_eq!(
+        joints(&[('a', 'b'), ('b', 'c'), ('c', 'a')]),
+        Vec::<usize>::new()
+    );
+    assert_eq!(joints(&[('a', 'b'), ('c', 'a'), ('b', 'c')]), [0, 1, 2]);
+    assert_eq!(joints(&[('a', 'b'), ('b', 'c'), ('d', 'a')]), [1]);
 }
 
 #[test]
@@ -22,7 +36,6 @@ fn a_permuted_listed_order_chains_from_its_first_coedge() {
 
 #[test]
 fn a_seam_loop_chains_through_its_closed_edges_from_any_listing() {
-    // Bottom circle v→v, seam v→w, top circle w→w, seam w→v.
     let listings = [
         [("v", "v"), ("v", "w"), ("w", "w"), ("w", "v")],
         [("w", "v"), ("v", "v"), ("v", "w"), ("w", "w")],

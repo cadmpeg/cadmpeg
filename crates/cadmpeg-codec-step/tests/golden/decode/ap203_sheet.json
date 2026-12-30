@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,7 +23,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -433,6 +439,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -558,13 +565,13 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "geometry.document-angle-unit-unresolved",
-            "kind": "geometry_not_transferred",
+            "code": "geometry.document-angle-unit-assumed",
+            "kind": "decode_diagnostic",
             "namespace": "step"
           }
         },
-        "message": "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
-        "severity": "error"
+        "message": "no document plane-angle unit is assigned; angles are assumed to be radians",
+        "severity": "warning"
       }
     ],
     "notes": [

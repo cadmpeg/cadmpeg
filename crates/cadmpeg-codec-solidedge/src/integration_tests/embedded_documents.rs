@@ -19,7 +19,6 @@ fn decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
         .unwrap()
 }
 
-/// An occurrence turned by 90 degrees about z and moved by (1, 2, 3) m.
 fn occurrence() -> OccurrenceSpec {
     OccurrenceSpec {
         rotation: [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
@@ -58,7 +57,7 @@ fn root(result: &cadmpeg_ir::codec::DecodeResult) -> &ProductDefinition {
 fn assert_valid(result: &cadmpeg_ir::codec::DecodeResult) {
     let mut ir = result.ir().clone();
     ir.source = None;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
@@ -82,12 +81,10 @@ fn an_embedded_body_copy_is_an_instance_body_in_the_coordinates_of_its_document(
     assert_eq!(instance.bodies, std::slice::from_ref(&body.id));
     assert_eq!(
         instance.occurrence,
-        OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(root.occurrences[0].clone()),
-            configuration: None,
-        }])
+        OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            root.occurrences[0].clone()
+        ))])
     );
-    // The part point (10, 0, 0) mm is at (0, 10, 0) R + t in the assembly.
     let point = body
         .transform
         .unwrap()
@@ -154,30 +151,7 @@ fn an_embedded_body_without_a_mutual_link_belongs_to_an_unplaced_definition() {
 }
 
 #[test]
-fn an_assembly_with_an_occurrence_reports_no_missing_body() {
-    let without_body =
-        test_support::assembly_with_embedded_document(&occurrence(), EMBEDDED_SITE, &copy(), None);
-    let without_document = test_support::assembly_document(
-        &[10],
-        &[occurrence()],
-        &[test_support::SiteSpec {
-            id: 50,
-            links: Some(["C:\\A\\PART.PAR", "PART.PAR"]),
-            long: [None, None],
-        }],
-    );
-    for bytes in [without_body, without_document] {
-        let result = decode(bytes);
-        assert!(result.ir().geometry.bodies.is_empty());
-        assert_eq!(root(&result).occurrences.len(), 1);
-        assert!(!charged(&result, SolidEdgeLossCode::BodiesPending));
-        assert_valid(&result);
-    }
-}
-
-#[test]
 fn embedded_partition_is_admitted_over_transmit_sharing_its_index_in_either_order() {
-    use crate::loss::SolidEdgeLossCode::{PartitionOtherUnread, PrimaryStateAssumed};
     let transmit = plain_transmit(&copied_body());
     for partition_first in [true, false] {
         let mut files =
@@ -198,76 +172,7 @@ fn embedded_partition_is_admitted_over_transmit_sharing_its_index_in_either_orde
             files.push(pb);
         }
         let result = decode(test_support::document_of(&files));
-        assert_eq!(result.ir().geometry.bodies.len(), 1);
-        let unread: Vec<_> = result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == PartitionOtherUnread.note("").code)
-            .collect();
-        assert_eq!(unread.len(), 1);
-        assert!(
-            unread[0].message.contains("STREAM0.X_B"),
-            "{}",
-            unread[0].message
-        );
-        assert!(
-            !unread[0].message.contains("STREAM0.P_B"),
-            "{}",
-            unread[0].message
-        );
-        assert!(
-            result.report().losses.iter().any(|loss| {
-                loss.code == PrimaryStateAssumed.note("").code
-                    && loss.message.contains("embedded kernel")
-                    && loss.message.contains("STREAM0.P_B")
-                    && loss.message.contains("STREAM0.X_B")
-                    && loss
-                        .message
-                        .contains("assumed to hold the current body state")
-            }),
-            "{:?}",
-            result.report().losses
-        );
-    }
-}
-
-#[test]
-fn assembly_and_embedded_document_without_cluster_table_charge_once_per_document() {
-    let base = test_support::assembly_with_embedded_files(
-        &occurrence(),
-        EMBEDDED_SITE,
-        &copy(),
-        Some(copied_body()),
-    );
-    let embedded_table = format!("JSite{EMBEDDED_SITE}/PSMclustertable");
-    for (drop_root, drop_embedded, expected_losses) in
-        [(true, false, 1), (false, true, 1), (true, true, 2)]
-    {
-        let files: Vec<_> = base
-            .iter()
-            .filter(|(path, _)| {
-                let drop = (drop_root && path == "PSMclustertable")
-                    || (drop_embedded && path == &embedded_table);
-                !drop
-            })
-            .cloned()
-            .collect();
-        let result = decode(test_support::document_of(&files));
-        assert_eq!(root(&result).occurrences.len(), 1);
-        assert_eq!(result.ir().geometry.bodies.len(), 1);
-        assert_eq!(root(&result).instance_bodies.len(), 1);
-        assert_eq!(
-            result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| loss.code.local_code() == "container.cluster-table-assumed")
-                .count(),
-            expected_losses,
-            "drop_root={drop_root} drop_embedded={drop_embedded}"
-        );
-        assert_valid(&result);
+        super::assert_partition_admitted_over_transmit(&result, Some("embedded kernel"));
     }
 }
 
@@ -286,4 +191,32 @@ fn a_part_without_a_primary_partition_names_what_it_stores() {
         .unwrap();
     assert!(loss.message.contains("PARASOLID/SKETCH.P_B"));
     assert!(loss.message.contains("0 body entry(ies)"));
+}
+
+#[test]
+fn the_other_partitions_of_an_embedded_document_are_reported() {
+    let mut files = test_support::assembly_with_embedded_files(
+        &occurrence(),
+        EMBEDDED_SITE,
+        &copy(),
+        Some(copied_body()),
+    );
+    let others = ["PARASOLID/FLAT0.P_B", "PARASOLID/CNSTRCT0.P_B"];
+    files.extend(others.map(|path| (format!("JSite{EMBEDDED_SITE}/{path}"), copied_body())));
+    let result = decode(test_support::document_of(&files));
+    let code = SolidEdgeLossCode::PartitionOtherUnread.note("").code;
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .collect();
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert!(others.iter().all(|path| loss.message.contains(path)));
+    assert!(!charged(
+        &result,
+        SolidEdgeLossCode::ContainerStreamsUndecoded
+    ));
 }

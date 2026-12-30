@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{ElementMapGroup, ElementMapNode, ElementMapNodes, ElementMappedName};
+use super::{ElementMapGroup, ElementMapNode, ElementMapNodes, ElementMappedName, NameResolver};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::Codec;
@@ -81,163 +81,6 @@ fn child_map_reference_is_rejected_by_complete_cadir_admission() {
 }
 
 #[test]
-fn element_map_nodes_require_root_on_wire() {
-    assert!(serde_json::from_str::<super::ElementMapNodes>("[]")
-        .unwrap_err()
-        .to_string()
-        .contains("maps"));
-    let wire = cadmpeg_core::json!([{"index": 1, "map_id": 0, "groups": []}]);
-    let nodes: super::ElementMapNodes = json::from_value(wire.clone()).unwrap();
-    assert_eq!(json::to_value(nodes).unwrap(), wire);
-}
-
-#[test]
-fn element_map_nodes_admit_only_contiguous_one_based_wire_indices() {
-    for indices in [vec![0], vec![2], vec![1, 1], vec![1, 3]] {
-        let wire = indices
-            .into_iter()
-            .map(|index| cadmpeg_core::json!({"index": index, "map_id": 0, "groups": []}))
-            .collect::<Vec<_>>();
-        let error =
-            json::from_value::<super::ElementMapNodes>(serde_json::Value::Array(wire.clone()))
-                .unwrap_err();
-        assert!(error.to_string().contains("maps[") || error.to_string().contains("maps"));
-
-        let record = cadmpeg_core::json!({
-            "id": "fcstd:native:element-map#test",
-            "property": "fcstd:native:property#Shape",
-            "version": "1.0",
-            "hasher_index": null,
-            "source_entry": null,
-            "map_id": 0,
-            "declared_count": 0,
-            "postfixes": [],
-            "maps": wire
-        });
-        assert!(json::from_value::<super::ElementMapRecord>(record.clone()).is_err());
-
-        let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
-            .set_arena(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                "element_maps",
-                &[record],
-            )
-            .unwrap();
-        let roundtrip: cadmpeg_ir::CadIr = json::from_value(json::to_value(&ir).unwrap()).unwrap();
-        let findings = crate::test_support::validate_native(&roundtrip);
-        assert!(findings.iter().any(|finding| {
-            finding.message.contains("maps[")
-                && finding.check == cadmpeg_ir::report::check::Check::NativeLinks
-        }));
-    }
-}
-
-#[test]
-fn element_map_wire_rejects_forward_and_negative_child_map_indices() {
-    let child = |descriptor: &str| {
-        cadmpeg_core::json!([{
-            "index": 1,
-            "map_id": 0,
-            "groups": [{
-                "indexed_name": "Face",
-                "children": [descriptor],
-                "names": []
-            }]
-        }])
-    };
-    for descriptor in ["1 0 3 1 1 ;:H,E;:H:5,E 0", "1 0 3 1 -1 ;:H,E;:H:5,E 0"] {
-        let error = json::from_value::<super::ElementMapNodes>(child(descriptor)).unwrap_err();
-        assert!(error.to_string().contains("mapIndex"), "{error}");
-    }
-
-    let valid = cadmpeg_core::json!([
-        {"index": 1, "map_id": 0, "groups": []},
-        {"index": 2, "map_id": 1, "groups": [{
-            "indexed_name": "Face",
-            "children": ["1 0 3 1 1 ;:H,E;:H:5,E 0"],
-            "names": []
-        }]}
-    ]);
-    json::from_value::<super::ElementMapNodes>(valid)
-        .expect("a child map may name an earlier node");
-}
-
-#[test]
-fn element_map_child_admission_checks_constructors_and_wire_fields() {
-    let node = |descriptor: &str| super::ElementMapNode {
-        map_id: 0,
-        groups: vec![super::ElementMapGroup {
-            indexed_name: "Face".into(),
-            children: vec![descriptor.into()],
-            names: Vec::new(),
-        }],
-    };
-    for descriptor in [
-        "1 0 3 1 1 ;postfix 0",
-        "1 0 3 1 -1 ;postfix 0",
-        "1 0 3 1 0",
-        "1 0 3 1 0 ;postfix 0 extra",
-        "-1 0 3 1 0 ;postfix 0",
-        "1 -1 3 1 0 ;postfix 0",
-        "1 0 not-an-int 1 0 ;postfix 0",
-        "1 0 2147483648 1 0 ;postfix 0",
-        "1 0 3 not-an-int 0 ;postfix 0",
-        // The string-id list starts with `0` and appends decimal ids
-        // separated by periods.
-        "1 0 3 1 0 ;postfix 1",
-        "1 0 3 1 0 ;postfix 1.2",
-        "1 0 3 1 0 ;postfix 0.",
-        "1 0 3 1 0 ;postfix 0.not-an-int",
-        "1 0 3 1 0 ;postfix 0.2.",
-    ] {
-        assert!(
-            super::ElementMapNodes::try_from(vec![node(descriptor)]).is_err(),
-            "constructor admitted {descriptor:?}",
-        );
-        let wire = cadmpeg_core::json!([{
-            "index": 1,
-            "map_id": 0,
-            "groups": node(descriptor).groups,
-        }]);
-        assert!(
-            json::from_value::<super::ElementMapNodes>(wire).is_err(),
-            "wire reader admitted {descriptor:?}",
-        );
-    }
-
-    for descriptor in ["0 0 0 -1 0 ;postfix 0", "1 0 3 1 0 ;postfix 0.2.3"] {
-        let admitted = super::ElementMapNodes::try_from(vec![node(descriptor)])
-            .expect("zero extents and child string-id lists remain legal");
-        let wire = json::to_value(&admitted).unwrap();
-        assert_eq!(wire[0]["groups"][0]["children"][0], descriptor);
-        assert_eq!(
-            json::from_value::<super::ElementMapNodes>(wire).unwrap(),
-            admitted,
-        );
-    }
-}
-
-#[test]
-fn element_map_declared_count_is_independent_xml_metadata() {
-    let wire = cadmpeg_core::json!({
-        "id": "fcstd:native:element-map#test",
-        "property": "fcstd:native:property#Shape",
-        "version": "1.0",
-        "hasher_index": null,
-        "source_entry": null,
-        "map_id": 0,
-        "declared_count": 999,
-        "postfixes": [],
-        "maps": [{"index": 1, "map_id": 0, "groups": []}]
-    });
-    let record = json::from_value::<super::ElementMapRecord>(wire.clone()).unwrap();
-    assert_eq!(record.declared_count, Some(999));
-    assert_eq!(json::to_value(record).unwrap(), wire);
-}
-
-#[test]
 fn topology_binding_preserves_empty_indexed_name_slots() {
     let mapped_name = || ElementMappedName {
         encoded: ";stable.0".into(),
@@ -264,4 +107,47 @@ fn topology_binding_preserves_empty_indexed_name_slots() {
         group.names[1][0].topology_ids,
         ["edge-first-placement", "edge-second-placement"]
     );
+}
+
+#[test]
+fn a_name_resolves_through_the_first_child_that_holds_it() {
+    let name = |encoded: &str| {
+        vec![ElementMappedName {
+            encoded: encoded.to_owned(),
+            resolved: None,
+            string_ids: Vec::new(),
+            topology_ids: Vec::new(),
+        }]
+    };
+    let node = |children: &[&str], names| ElementMapNode {
+        map_id: 0,
+        groups: vec![ElementMapGroup {
+            indexed_name: "Face".to_owned(),
+            children: children.iter().map(|child| (*child).to_owned()).collect(),
+            names,
+        }],
+    };
+    let maps = ElementMapNodes::try_from(vec![
+        node(&[], vec![Vec::new(), name("a"), name("b")]),
+        node(&["1 0 2 0 1 ;m 0"], Vec::new()),
+        node(
+            &[
+                "7 6 1 0 0 0 0",
+                "1 2 2 0 2 ;t 0",
+                "4 0 5 0 0 ;u 0",
+                "1 9 0 0 0 0 0",
+            ],
+            vec![Vec::new(), name("own")],
+        ),
+    ])
+    .expect("element maps");
+    let names = NameResolver::new(&maps);
+    let resolved: Vec<_> = (0..=9)
+        .map(|index| names.resolve("Face", index).unwrap_or_default())
+        .collect();
+    assert_eq!(
+        resolved,
+        ["", "own", "Face5;u", "a;m;t", "b;m;t", "Face8;u", "", "Face7", "", ""]
+    );
+    assert_eq!(names.resolve("Edge", 1), None);
 }

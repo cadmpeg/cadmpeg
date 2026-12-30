@@ -62,12 +62,9 @@ fn intersection_support_completion_requires_one_unique_incident_complement() {
                     [
                         IntcurveSupportSide {
                             surface: Some(incident[0].clone()),
-                            pcurve: None,
+                            ..IntcurveSupportSide::new()
                         },
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
+                        IntcurveSupportSide::new(),
                     ],
                     [0.0, 1.0],
                     [Vec::new(), Vec::new(), Vec::new()],
@@ -100,7 +97,7 @@ fn intersection_support_completion_requires_one_unique_incident_complement() {
         geometry: pcurve_geometry.clone(),
         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite fixture range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0]).expect("finite fixture range")),
             None,
         ),
     });
@@ -125,11 +122,7 @@ fn intersection_support_completion_requires_one_unique_incident_complement() {
         .iter_mut()
         .find(|coedge| coedge.edge == edge.id && coedge.owner_loop == second_loop)
         .expect("second incident coedge")
-        .pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve: pcurve_id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+        .pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(pcurve_id)];
 
     complete_intersection_pcurves_from_coedge_incidence(&mut ir);
     let ProceduralCurveDefinition::Intersection { context, .. } =
@@ -168,11 +161,10 @@ fn intersection_rejection_report_counts_kept_constructions_by_cause() {
                 .iter()
                 .find(|loss| loss.code.local_code() == "intersection.records-opaque")
                 .unwrap();
-            assert!(note.message.starts_with("1 surface-intersection record(s)"));
-            assert!(note.message.ends_with(
-                "Rejections: 1 missing support, 0 missing chart, 0 missing start term, \
-                 0 missing end term, 0 endpoint mismatch."
-            ));
+            assert_eq!(
+                note.message,
+                "1 surface-intersection construction(s) are not transferred: 1 with missing support"
+            );
         },
     );
 }
@@ -242,7 +234,7 @@ fn unselected_parameter_complement_does_not_change_primary_chart() {
         |_| {},
         |ctx| {
             let scan =
-                crate::decode::scan(ctx, cadmpeg_core::decode::View::over_retained(&file)).unwrap();
+                crate::scan::scan(ctx, cadmpeg_core::decode::View::over_retained(&file)).unwrap();
             let sources = crate::native::substrate::topology_streams(&scan).unwrap();
             assert_eq!(sources[0], base.as_slice());
             assert!(sources[1].is_empty());

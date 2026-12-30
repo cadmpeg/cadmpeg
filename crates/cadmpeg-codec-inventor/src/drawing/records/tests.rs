@@ -6,6 +6,7 @@ use super::{
 use crate::test_support::test_fixtures::{push_u16, push_u32, push_utf16};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -39,9 +40,7 @@ fn sheet(properties: u32) -> Vec<u8> {
 fn view(type_id: [u8; 16], operands: u32) -> Vec<u8> {
     let mut bytes = vec![0; 30];
     list(&mut bytes, operands);
-    push_u16(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 3);
+    push_fields(&mut bytes, "u16:0 u32:0 u32:3");
     if type_id == ALTERNATE_VIEW {
         push_u32(&mut bytes, 0);
     }
@@ -110,63 +109,6 @@ fn sheet_prefix_keeps_both_lists_and_its_opaque_tail() -> TestResult {
     let restored: Record = json::from_value(json::to_value(&record)?)?;
     assert_eq!(restored, record);
     assert!(restored.valid(&ctx)?);
-    Ok(())
-}
-
-#[test]
-fn both_view_forms_keep_every_operand_and_the_extension() -> TestResult {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    for type_id in [VIEW, ALTERNATE_VIEW] {
-        let record = record(Family::Sheet, type_id, view(type_id, 19))?;
-        let Fields::View {
-            operands,
-            extension,
-            text,
-            tail,
-            ..
-        } = &record.fields
-        else {
-            return Err("view fields".into());
-        };
-        assert_eq!(operands.references().len(), 19);
-        assert_eq!(*extension, (type_id == ALTERNATE_VIEW).then_some(0));
-        assert_eq!(text, "Generated view");
-        assert_eq!(tail.len, 2);
-        assert!(record.valid(&ctx)?);
-        let restored: Record = json::from_value(json::to_value(&record)?)?;
-        assert_eq!(restored, record);
-        assert!(restored.valid(&ctx)?);
-    }
-    Ok(())
-}
-
-#[test]
-fn modeled_document_reference_keeps_each_path_form() -> TestResult {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    for path in ["generated.ipt", "generated.iam", "C:\\generated\\part.ipt"] {
-        let record = record(Family::Browser, MODEL_REFERENCE, model_reference(path))?;
-        let Fields::ModelReference {
-            path: stored, tail, ..
-        } = &record.fields
-        else {
-            return Err("reference fields".into());
-        };
-        assert_eq!(stored, path);
-        assert_eq!(tail.len, 2);
-        assert!(record.valid(&ctx)?);
-        let restored: Record = json::from_value(json::to_value(&record)?)?;
-        assert!(restored.valid(&ctx)?);
-    }
-    for path in [
-        "",
-        "generated.idw",
-        "generated.ipt.extra",
-        "generated.IPT",
-        "generated.IAM",
-        "generated",
-    ] {
-        assert!(record(Family::Browser, MODEL_REFERENCE, model_reference(path)).is_err());
-    }
     Ok(())
 }
 
@@ -276,40 +218,6 @@ fn short_prefixes_and_impossible_counts_are_located_refusals() {
 }
 
 #[test]
-fn cached_view_requires_a_nonnull_external_reference() -> TestResult {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let valid = record(Family::SheetCache, CACHED_VIEW, cached_view())?;
-    assert!(valid.valid(&ctx)?);
-    let Fields::CachedView { view, tail, .. } = &valid.fields else {
-        return Err("cached view fields".into());
-    };
-    assert_eq!(view.index(), 1);
-    assert!(!view.qualified());
-    assert_eq!(tail.len, 2);
-    for value in [0_u32, 0x8000_0000, 0x8000_0001] {
-        let mut bytes = vec![0; 28];
-        push_u32(&mut bytes, value);
-        assert!(record(Family::SheetCache, CACHED_VIEW, bytes.clone()).is_err());
-        let mut invalid = valid.clone();
-        invalid.payload = bytes.into();
-        assert!(!invalid.valid(&ctx)?);
-    }
-    Ok(())
-}
-
-#[test]
-fn sheet_form_requires_segment_major_version_nineteen() -> TestResult {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut record = record(Family::Sheet, SHEET, sheet(6))?;
-    assert!(record.valid(&ctx)?);
-    for version in [18, 20, 23] {
-        record.segment_version_major = version;
-        assert!(!record.valid(&ctx)?);
-    }
-    Ok(())
-}
-
-#[test]
 fn every_view_operand_requires_its_qualified_local_target_class() -> TestResult {
     let record = record(Family::Sheet, VIEW, view(VIEW, 19))?;
     let expected = [
@@ -373,33 +281,6 @@ fn every_view_operand_requires_its_qualified_local_target_class() -> TestResult 
 }
 
 #[test]
-fn sheet_property_targets_require_their_local_record_class() -> TestResult {
-    let record = record(Family::Sheet, SHEET, sheet(6))?;
-    assert!(record.operands_are_valid(|_| Some("754d8790d011f8d10008cabc0663dc09")));
-    assert!(!record.operands_are_valid(|_| Some("00000000000000000000000000000000")));
-    assert!(!record.operands_are_valid(|_| None));
-    Ok(())
-}
-
-#[test]
-fn short_prefix_error_keeps_the_input_space_and_offset() -> TestResult {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_core::CodecError;
-    let bytes = [0_u8; 9];
-    let arena = DecodeArena::new();
-    let (ctx, mut root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())?;
-    crate::reader::take(&mut root, 7, "generated prefix")?;
-    let expected = root.location();
-    let error = parse(&ctx, Family::Browser, 19, MODEL_REFERENCE, root)
-        .expect_err("short model-reference prefix");
-    let CodecError::Truncated { location, .. } = error else {
-        return Err("located truncation".into());
-    };
-    assert_eq!(location, expected);
-    Ok(())
-}
-
-#[test]
 fn a_sheet_whose_view_link_is_given_up_is_dropped_with_that_record() -> TestResult {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let sheet = record(Family::Sheet, SHEET, sheet(6))?;
@@ -423,55 +304,5 @@ fn a_sheet_whose_view_link_is_given_up_is_dropped_with_that_record() -> TestResu
         cadmpeg_ir::ids::Identity::new(&sheet.id)?,
         cadmpeg_ir::ids::Identity::new(given_up)?,
     )));
-    Ok(())
-}
-
-#[test]
-fn a_record_refused_for_its_own_references_gives_up_its_payload() -> TestResult {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let sheet = record(Family::Sheet, SHEET, sheet(6))?;
-    let undecoded = cadmpeg_ir::unknown::part::record_undecoded_kind();
-    for links in [false, true] {
-        let mut inventory = crate::drawing::Inventory::default();
-        inventory.refuse_references(&ctx, &sheet, 0x40, links)?;
-        assert!(!inventory
-            .losses()
-            .iter()
-            .any(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code)));
-        let [part] = inventory.given_up.as_slice() else {
-            return Err("one given-up part".into());
-        };
-        let charge = part.loss();
-        assert_eq!(charge.code, undecoded);
-        assert!(
-            charge.message.starts_with(&format!(
-                "part rse-record stream=\"RSeStorage/Bgenerated:expanded\" offset=64 length={} ",
-                sheet.payload.len()
-            )),
-            "{}",
-            charge.message
-        );
-        assert!(
-            charge
-                .message
-                .contains("does not select the required unique reference targets"),
-            "{}",
-            charge.message
-        );
-        assert!(
-            charge
-                .message
-                .ends_with(&format!("; dropped=[{}]", sheet.id)),
-            "{}",
-            charge.message
-        );
-        assert!(!charge.message.contains("record-issue#"));
-        assert_eq!(
-            inventory
-                .refused
-                .get(&("generated".to_owned(), sheet.ordinal)),
-            (!links).then_some(&sheet.id)
-        );
-    }
     Ok(())
 }

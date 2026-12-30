@@ -88,7 +88,6 @@ pub(crate) fn e5_catpart() -> Vec<u8> {
     e5_catpart_appending(&[])
 }
 
-/// `file` with a coherent E5 walk in its outer preamble.
 pub(crate) fn with_e5_preamble(file: Vec<u8>) -> Vec<u8> {
     let mut e5 = e5_circle_stream();
     for id in 2..=10 {
@@ -97,7 +96,6 @@ pub(crate) fn with_e5_preamble(file: Vec<u8>) -> Vec<u8> {
     crate::test_support::test_container::with_outer_preamble(file, &e5)
 }
 
-/// [`e5_catpart`] with `records` after its vertex records.
 pub(crate) fn e5_catpart_appending(records: &[u8]) -> Vec<u8> {
     let mut main = e5_circle_stream();
     for id in 2..=10 {
@@ -117,9 +115,6 @@ pub(crate) fn append_e5_record(bytes: &mut Vec<u8>, class: u8, id: u32, payload:
     bytes.extend_from_slice(payload);
 }
 
-/// A stream with one point group for each of `points`: the identity of the
-/// group, which is below 100, and the position. Two groups make a coherent
-/// stream.
 pub(crate) fn e5_point_groups(points: &[(u8, [f64; 3])]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for &(group, at) in points {
@@ -518,7 +513,6 @@ pub(crate) fn e5_two_plane_bodies_stream() -> Vec<u8> {
     bytes
 }
 
-/// The counted vertex table of a unit square at each height.
 pub(crate) fn unit_square_vertex_table(heights: &[f32]) -> Vec<u8> {
     let count = u8::try_from(4 * heights.len()).expect("fixture table fits one count byte");
     let mut bytes = vec![0x01, 0x06, count];
@@ -533,7 +527,6 @@ pub(crate) fn unit_square_vertex_table(heights: &[f32]) -> Vec<u8> {
     bytes
 }
 
-/// A complete identity affine map for topology fixtures.
 pub(crate) fn affine_support(
     curves: [u32; 2],
     range: [cadmpeg_ir::scalar::FiniteReal; 2],
@@ -560,44 +553,6 @@ pub(crate) fn affine_support(
     }
 }
 
-/// An unnamed root of the three planes of an axis system. The last plane takes
-/// `last_origin` as the third coordinate of its origin; the others have 3.
-pub(crate) fn e5_axis_system_stream(last_origin: f64) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for (index, axes) in [
-        [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-        [0.0, 0.0, 1.0, 1.0, 0.0, 0.0],
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let index = u8::try_from(index).expect("three planes");
-        let mut plane = vec![0x80];
-        for value in [1.0, 2.0, if index == 2 { last_origin } else { 3.0 }]
-            .into_iter()
-            .chain(axes)
-            .chain([1.0, 1.0, -1.0e6, 1.0e6, -1.0e6, 1.0e6])
-        {
-            plane.extend_from_slice(&value.to_le_bytes());
-        }
-        append_e5_record(&mut bytes, 0xc8, u32::from(1 + index), &plane);
-        append_e5_record(
-            &mut bytes,
-            0x00,
-            u32::from(61 + index),
-            &[0x82, 0x81 + index, 0x84 + index, 0x01, 0x00],
-        );
-    }
-    let mut root = vec![0x83, 0xbd, 0xbe, 0xbf, 0x83];
-    for sign in [3_i16, 1, 1, 1, -1] {
-        root.extend_from_slice(&sign.to_le_bytes());
-    }
-    append_e5_record(&mut bytes, 0x08, 71, &root);
-    bytes
-}
-
-/// Appends one E5 NURBS axis of `degree` with two knots over `[0, 1]`.
 pub(crate) fn append_nurbs_axis(payload: &mut Vec<u8>, degree: u32) {
     payload.extend_from_slice(&degree.to_le_bytes());
     payload.extend_from_slice(&[0; 8]);

@@ -9,6 +9,7 @@
 //! state. Every other written body and every face whose colour a written
 //! entity states is charged once for an alpha other than 1.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::appearance::AppearanceTarget;
@@ -31,18 +32,7 @@ pub(in crate::writer) fn losses(
     synthesis: &Synthesis,
     appearances: &AppearanceDrops,
 ) -> Vec<LossNote> {
-    let bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| (body.id.as_str(), body))
-        .collect::<BTreeMap<_, _>>();
-    let faces = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| (face.id.as_str(), face))
-        .collect::<BTreeMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut written = BTreeSet::new();
     let mut face_colors = BTreeSet::new();
     let mut recolored = BTreeMap::<&str, BTreeSet<&str>>::new();
@@ -50,11 +40,11 @@ pub(in crate::writer) fn losses(
         let body = presented
             .body
             .as_ref()
-            .and_then(|body| bodies.get(synthesis.source_body(body).as_str()).copied());
+            .and_then(|body| records.bodies(synthesis.source_body(body).as_str()));
         let face = presented
             .face
             .as_ref()
-            .and_then(|face| faces.get(face.as_str()).copied());
+            .and_then(|face| records.faces(face.as_str()));
         written.extend(body.map(|body| body.id.as_str()));
         let Some(face) = face.filter(|face| face.color.is_some()) else {
             continue;
@@ -68,16 +58,15 @@ pub(in crate::writer) fn losses(
         }
     }
     for binding in &ir.model.appearance_bindings {
-        let AppearanceTarget::Body(body) = &binding.target.entity else {
+        let Some(AppearanceTarget::Body(body)) = binding.target.current() else {
             continue;
         };
-        let names_body_color = binding.target.path.is_none()
-            && appearances
-                .bindings
-                .get(binding.id.as_str())
-                .map(String::as_str)
-                == Some(BINDING_COLOR)
-            && bodies.get(body.as_str()).is_some_and(|body| {
+        let names_body_color = appearances
+            .bindings
+            .get(binding.id.as_str())
+            .map(String::as_str)
+            == Some(BINDING_COLOR)
+            && records.bodies(body.as_str()).is_some_and(|body| {
                 body.color.is_some()
                     && ir
                         .model
@@ -92,7 +81,7 @@ pub(in crate::writer) fn losses(
     }
     let opacity = |color: Option<Color>| color.map(Color::a).filter(|alpha| *alpha != 1.0);
     let mut losses = Vec::new();
-    for body in written.iter().filter_map(|id| bodies.get(id)) {
+    for body in written.iter().filter_map(|id| records.bodies(id)) {
         if let Some(name) = body
             .name
             .as_deref()
@@ -125,7 +114,7 @@ pub(in crate::writer) fn losses(
         let Some((face, name)) = presented
             .face
             .as_ref()
-            .and_then(|face| faces.get(face.as_str()).copied())
+            .and_then(|face| records.faces(face.as_str()))
             .and_then(|face| Some((face, face.name.as_deref()?)))
         else {
             continue;
@@ -140,8 +129,8 @@ pub(in crate::writer) fn losses(
         named_faces.entry(face.id.as_str()).or_insert(reason);
     }
     for (face, reason) in named_faces {
-        let name = faces
-            .get(face)
+        let name = records
+            .faces(face)
             .and_then(|face| face.name.as_deref())
             .unwrap_or_default();
         losses.push(
@@ -149,7 +138,7 @@ pub(in crate::writer) fn losses(
                 .note(format!("IGES face name {name:?} {reason}: {face}")),
         );
     }
-    for face in face_colors.iter().filter_map(|id| faces.get(id)) {
+    for face in face_colors.iter().filter_map(|id| records.faces(id)) {
         if let Some(alpha) = opacity(face.color) {
             losses.push(IgesLossCode::WriterFaceOpacityNotRepresented.note(format!(
                 "IGES face {} opacity {alpha} has no Directory representation",

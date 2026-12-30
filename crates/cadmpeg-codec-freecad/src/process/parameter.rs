@@ -25,11 +25,10 @@ use crate::design::cell_content::formula::{
 };
 use crate::design::neutral::{self, stored_unit, Assigned, Operand, Operands};
 use crate::design::v11::parameters::{property_kind, property_python, property_quantity};
+use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, ObjectRecord, PropertyRecord};
 
-/// The properties whose value the application computes from the job and
-/// stores.
 const COMPUTED: [&str; 10] = [
     "OpStartDepth",
     "OpFinalDepth",
@@ -43,8 +42,6 @@ const COMPUTED: [&str; 10] = [
     "LastPostProcessOutput",
 ];
 
-/// The properties that hold no manufacturing value: the object's identity,
-/// its stored results, and its display.
 const STRUCTURE: [&str; 11] = [
     "Proxy",
     "Label",
@@ -59,17 +56,12 @@ const STRUCTURE: [&str; 11] = [
     "AdaptiveOutputState",
 ];
 
-/// The record that owns the parameters of an object's properties.
 #[derive(Clone)]
 pub(super) enum Owner {
-    /// One record owns them all. The prefix tells apart the properties of two
-    /// objects of one record.
     Record { owner: ProcessOwner, prefix: String },
-    /// A job is a setup and the program that outputs it.
     Job { setup: SetupId, program: ProgramId },
 }
 
-/// The job properties that state how the program is output.
 const PROGRAM: [&str; 6] = [
     "OrderOutputBy",
     "SplitOutput",
@@ -79,8 +71,6 @@ const PROGRAM: [&str; 6] = [
     "LastPostProcessOutput",
 ];
 
-/// The unit of a plain number whose meaning its property's name gives: a
-/// spindle speed in revolutions per minute and a dwell in seconds.
 fn named_unit(property: &PropertyRecord) -> Option<Unit> {
     if property.type_name != "App::PropertyFloat" {
         return None;
@@ -103,13 +93,10 @@ fn named_unit(property: &PropertyRecord) -> Option<Unit> {
     }
 }
 
-/// A property's value, or the value of one of its components, as a
-/// parameter holds it.
 struct Stored {
     kind: ValueKind,
     value: ParameterValue,
     literal: Node<ParamRef>,
-    /// The unit in which `FreeCAD` takes a plain number for the value.
     unit: Unit,
 }
 
@@ -142,8 +129,6 @@ impl Stored {
         })
     }
 
-    /// The value of the property's component `sub`, or of the property where
-    /// `sub` is empty. An empty text or list is no value.
     fn of(graph: &Graph<'_>, property: &PropertyRecord, sub: &[&str]) -> Option<Self> {
         let name = property.type_name.strip_prefix("App::Property")?;
         match (name, sub) {
@@ -166,13 +151,14 @@ impl Stored {
                     unit: Unit::default(),
                 })
             }
-            ("Enumeration", []) => match source::option(property) {
-                Some(option) => Self::text(option.to_owned()),
-                None if source::options(property).is_empty() => {
+            ("Enumeration", []) => {
+                let selected = Enumeration::of(property)?;
+                if selected.has_own_entries() {
+                    Self::text(selected.label()?.to_owned())
+                } else {
                     Self::integer(source::integer(property)?)
                 }
-                None => None,
-            },
+            }
             ("String" | "File" | "FileIncluded" | "Font", []) => {
                 Self::text(source::value(property)?.to_owned())
             }
@@ -204,38 +190,26 @@ impl Stored {
     }
 }
 
-/// What a formula's path names.
 enum Target<'a> {
-    /// A property of a CAM object, or its component.
     Process(&'a ObjectRecord, String),
     Design(ParameterId, Option<ValueKind>),
 }
 
-/// An expression as a parameter holds it, and the reference it is where it
-/// is no more than one.
 struct Translated {
     expression: Expression<ParamRef>,
     lone: Option<ParamRef>,
 }
 
-/// A design parameter and its kind, absent where the parameter states none.
 type DesignValue = (ParameterId, Option<ValueKind>);
 
-/// The values of the document's CAM objects.
 pub(super) struct Parameters<'a> {
     pub(super) graph: Graph<'a>,
-    /// The design parameters, by the key of the object that holds them and
-    /// the name a path gives them. A name that two parameters share names
-    /// neither.
     design: HashMap<(String, String), Option<DesignValue>>,
     owners: HashMap<&'a str, Owner>,
     expressions: HashMap<&'a str, BTreeMap<String, &'a str>>,
-    /// The values that an expression of a CAM object names.
     referenced: HashSet<(&'a str, String)>,
     minted: BTreeMap<ProcessParameterId, ProcessParameter>,
-    /// The values whose field binds the one parameter that drives them.
     bound: HashSet<(&'a str, String)>,
-    /// The objects whose expressions [`Fields::expressions`] has read.
     read: HashSet<&'a str>,
     pub(super) losses: Vec<LossNote>,
 }
@@ -260,11 +234,21 @@ impl<'a> Parameters<'a> {
             {
                 names.insert(address.to_owned());
             }
-            for name in names {
-                design
-                    .entry((owner.to_owned(), name))
-                    .and_modify(|found| *found = None)
-                    .or_insert_with(|| Some((parameter.id.clone(), parameter.kind.clone())));
+            let stage = parameter.name.as_ref().and_then(|name| {
+                let (stage, property) = name.as_str().split_once('.')?;
+                let object = id_key(graph.names.named(stage)?.id());
+                let (holder, _) = id_key(parameter.id.as_str()).rsplit_once(':')?;
+                (holder == object && object != owner)
+                    .then(|| (object.to_owned(), property.to_owned()))
+            });
+            let keys = names
+                .into_iter()
+                .map(|name| (owner.to_owned(), name))
+                .chain(stage);
+            for key in keys {
+                cadmpeg_core::decode::insert_unique_with(&mut design, key, || {
+                    Some((parameter.id.clone(), parameter.kind.clone()))
+                });
             }
         }
         Self {
@@ -280,8 +264,6 @@ impl<'a> Parameters<'a> {
         }
     }
 
-    /// Makes `owner` own the object's parameters. Returns whether no other
-    /// record owns them.
     pub(super) fn own(&mut self, object: &'a ObjectRecord, owner: Owner) -> bool {
         if self.owners.contains_key(object.id().as_str()) {
             return false;
@@ -312,7 +294,6 @@ impl<'a> Parameters<'a> {
         self.owners.contains_key(object.id().as_str())
     }
 
-    /// Whether `owner` owns all the object's parameters.
     pub(super) fn owned_by(&self, object: &ObjectRecord, owner: &ProcessOwner) -> bool {
         matches!(
             self.owners.get(object.id().as_str()),
@@ -320,7 +301,6 @@ impl<'a> Parameters<'a> {
         )
     }
 
-    /// Finds the values that the expressions of the owned objects name.
     pub(super) fn find_references(&mut self) {
         let mut referenced = HashSet::new();
         for (object, expressions) in &self.expressions {
@@ -344,8 +324,6 @@ impl<'a> Parameters<'a> {
         self.referenced = referenced;
     }
 
-    /// What `path` names in an expression of `object`, and whether the path goes
-    /// on to the `Value` of it.
     fn resolve(&self, object: &'a ObjectRecord, path: &Path) -> Option<(Target<'a>, bool)> {
         let named = self.graph.names.resolve(object, path)?;
         named.parameter(|object, path| {
@@ -355,11 +333,7 @@ impl<'a> Parameters<'a> {
     }
 
     fn design(&self, object: &ObjectRecord, path: &[String]) -> Option<Target<'a>> {
-        let name = path
-            .iter()
-            .map(|name| name.replace('$', ""))
-            .collect::<Vec<_>>()
-            .join(".");
+        let name = crate::design::names::parameter_path_key(path);
         let key = (id_key(object.id()).to_owned(), name);
         let (id, kind) = self.design.get(&key)?.as_ref()?;
         Some(Target::Design(id.clone(), kind.clone()))
@@ -388,7 +362,6 @@ impl<'a> Parameters<'a> {
             .copied()
     }
 
-    /// Whether the value is a parameter whatever field states it.
     pub(super) fn driven(&self, object: &'a ObjectRecord, path: &str) -> bool {
         self.expression(object, path).is_some()
             || self
@@ -396,8 +369,6 @@ impl<'a> Parameters<'a> {
                 .contains(&(object.id().as_str(), path.to_owned()))
     }
 
-    /// The parameter that a field of the value binds, or `None` where the
-    /// field holds the value itself.
     fn bound(&mut self, object: &'a ObjectRecord, path: &str) -> Option<ParamRef> {
         if !self.driven(object, path) {
             return None;
@@ -416,8 +387,6 @@ impl<'a> Parameters<'a> {
         self.mint(object, path).map(ParamRef::Process)
     }
 
-    /// The parameter that holds the value, which is made where no field has
-    /// asked for it.
     pub(super) fn mint(
         &mut self,
         object: &'a ObjectRecord,
@@ -445,19 +414,19 @@ impl<'a> Parameters<'a> {
             Owner::Job { setup, .. } => (ProcessOwner::Setup(setup.clone()), ""),
         };
         let parameter = ProcessParameter {
-            id: id.clone(),
-            owner,
-            name: NonBlankString::new(format!("{prefix}{path}"))?,
             kind: Some(stored.kind),
-            definition,
             value: Some(stored.value),
+            ..ProcessParameter::new(
+                id.clone(),
+                owner,
+                NonBlankString::new(format!("{prefix}{path}"))?,
+                definition,
+            )
         };
         self.minted.insert(id.clone(), parameter);
         Some(id)
     }
 
-    /// A parameter that holds what a field states of other values of the
-    /// object, by a formula over them.
     fn mint_derived(
         &mut self,
         object: &'a ObjectRecord,
@@ -472,12 +441,14 @@ impl<'a> Parameters<'a> {
         };
         let id = parameter_id(object, name).ok()?;
         let parameter = ProcessParameter {
-            id: id.clone(),
-            owner,
-            name: NonBlankString::new(format!("{prefix}{name}"))?,
             kind: Some(ValueKind::Quantity(quantity)),
-            definition: ProcessDefinition::Expression(Expression::Neutral(Neutral(tree))),
             value: FiniteReal::new(value).map(ParameterValue::Number),
+            ..ProcessParameter::new(
+                id.clone(),
+                owner,
+                NonBlankString::new(format!("{prefix}{name}"))?,
+                ProcessDefinition::Expression(Expression::Neutral(Neutral(tree))),
+            )
         };
         self.minted.insert(id.clone(), parameter);
         Some(id)
@@ -521,8 +492,6 @@ impl<'a> Parameters<'a> {
         }
     }
 
-    /// The parameter that `path` names in an expression of `object`, and what
-    /// `FreeCAD` reads of it.
     fn operand(&self, object: &'a ObjectRecord, path: &Path) -> Option<Operand<ParamRef>> {
         let (target, value) = self.resolve(object, path)?;
         let operand = match target {
@@ -538,10 +507,7 @@ impl<'a> Parameters<'a> {
                 operand
             }
             Target::Design(id, kind) => Operand::new(
-                ParamRef::Design(ParameterRef {
-                    target: RefTarget::Parameter(id),
-                    through: None,
-                }),
+                ParamRef::Design(ParameterRef::new(RefTarget::Parameter(id))),
                 kind,
             ),
         };
@@ -552,9 +518,6 @@ impl<'a> Parameters<'a> {
         }
     }
 
-    /// The expression `text` of the object's value at `path` as a parameter
-    /// of that value's kind holds it: a neutral tree where every construct
-    /// translates, and the source's tokens otherwise.
     fn translate(
         &self,
         object: &'a ObjectRecord,
@@ -576,21 +539,23 @@ impl<'a> Parameters<'a> {
                 }
             }
         }
-        let kind = node.kind(&mut Lookup {
+        let mut lookup = Lookup {
             parameters: self,
             object,
-        });
+        };
+        let kind = node.kind(&mut lookup);
         let options = self
             .graph
             .names
             .property(object, path)
-            .map_or_else(Vec::new, source::options);
+            .and_then(Enumeration::of)
+            .map_or_else(Vec::new, |stated| stated.labels().collect());
         let assigned = Assigned {
             kind: &stored.kind,
             unit: stored.unit.clone(),
             options: &options,
         };
-        match operands.neutral(&node, kind, Some(&assigned)) {
+        match operands.neutral(&node, &mut lookup, kind, Some(&assigned)) {
             Some(tree) => Translated {
                 lone: match &tree {
                     Node::Reference(reference) => Some(reference.clone()),
@@ -605,13 +570,10 @@ impl<'a> Parameters<'a> {
         }
     }
 
-    /// The objects whose expressions are all held or charged.
     pub(super) fn read_expressions(&self) -> HashSet<String> {
         self.read.iter().map(|&object| object.to_owned()).collect()
     }
 
-    /// The parameters of the document, with each value that an expression
-    /// names.
     pub(super) fn finish(mut self) -> (Vec<ProcessParameter>, Vec<LossNote>) {
         let mut referenced = self
             .referenced
@@ -626,7 +588,6 @@ impl<'a> Parameters<'a> {
     }
 }
 
-/// The kinds that the paths of an expression of `object` name.
 struct Lookup<'p, 'a> {
     parameters: &'p Parameters<'a>,
     object: &'a ObjectRecord,
@@ -679,12 +640,10 @@ fn parameter_id(object: &ObjectRecord, path: &str) -> Result<ProcessParameterId,
     .map_err(CodecError::malformed)
 }
 
-/// The values of one object, read field by field. A value that no field
-/// takes is a parameter of the record that owns the object.
 pub(super) struct Fields<'p, 'a> {
     pub(super) parameters: &'p mut Parameters<'a>,
     pub(super) object: &'a ObjectRecord,
-    taken: BTreeSet<String>,
+    taken: crate::facts::Consumed<'a>,
     pub(super) unstated: bool,
 }
 
@@ -693,7 +652,7 @@ impl<'p, 'a> Fields<'p, 'a> {
         Self {
             parameters,
             object,
-            taken: BTreeSet::new(),
+            taken: crate::facts::Consumed::default(),
             unstated: false,
         }
     }
@@ -702,14 +661,11 @@ impl<'p, 'a> Fields<'p, 'a> {
         self.parameters.graph.names.property(self.object, name)
     }
 
-    /// A stored fact that no field states: the loss, and the mark.
     pub(super) fn charge(&mut self, detail: &str) {
         self.unstated = true;
         self.note(detail);
     }
 
-    /// A member that its record needs: where it is not read, the record is
-    /// marked.
     pub(super) fn needed<T>(&mut self, name: &str, member: Option<T>) -> Option<T> {
         if member.is_none() {
             self.charge(&format!("{name} is not a value that the record can state"));
@@ -717,7 +673,6 @@ impl<'p, 'a> Fields<'p, 'a> {
         member
     }
 
-    /// A loss that leaves the record stated.
     pub(super) fn note(&mut self, detail: &str) {
         let label = self.parameters.graph.label(self.object);
         self.parameters.losses.push(
@@ -726,22 +681,20 @@ impl<'p, 'a> Fields<'p, 'a> {
         );
     }
 
-    /// Marks the property as one a field states, or one with no meaning for
-    /// the record.
     pub(super) fn take(&mut self, name: &str) {
-        self.taken.insert(name.to_owned());
+        if let Some(property) = self.property(name) {
+            self.taken.mark(property.name.as_str());
+        }
     }
 
-    /// The stored text, whatever drives it.
     pub(super) fn text(&self, name: &str) -> Option<&'a str> {
         self.property(name)
             .and_then(source::value)
             .filter(|text| !text.is_empty())
     }
 
-    /// The stored item of an enumeration, whatever drives it.
     pub(super) fn option(&self, name: &str) -> Option<&'a str> {
-        source::option(self.property(name)?)
+        Enumeration::of(self.property(name)?)?.label()
     }
 
     pub(super) fn number(&self, name: &str) -> Option<f64> {
@@ -756,8 +709,6 @@ impl<'p, 'a> Fields<'p, 'a> {
         self.parameters.driven(self.object, name)
     }
 
-    /// A number as a field of `T` holds it: bound where the source drives it,
-    /// and a literal where `T` admits it. Another value stays a parameter.
     pub(super) fn dimension<T>(
         &mut self,
         name: &str,
@@ -772,7 +723,6 @@ impl<'p, 'a> Fields<'p, 'a> {
         Some(dimension)
     }
 
-    /// A count of at least `least`.
     pub(super) fn count(&mut self, name: &str, least: u32) -> Option<ProcessDimension<u32>> {
         let count = u32::try_from(source::integer(self.property(name)?)?)
             .ok()
@@ -794,15 +744,13 @@ impl<'p, 'a> Fields<'p, 'a> {
         })
     }
 
-    /// An enumeration as a choice among the arms that `read` gives. An item
-    /// with no arm stays a parameter.
     pub(super) fn choice<T>(
         &mut self,
         name: &str,
         read: impl Fn(&str) -> Option<T>,
     ) -> Option<Choice<T>> {
         let property = self.property(name)?;
-        let Some(option) = source::option(property) else {
+        let Some(option) = Enumeration::of(property).and_then(|selected| selected.label()) else {
             if source::integer(property).is_some() {
                 self.charge(&format!("{name} stores an index with no list item"));
             }
@@ -815,6 +763,7 @@ impl<'p, 'a> Fields<'p, 'a> {
             return Some(Choice {
                 value,
                 parameters: BTreeSet::from([id]),
+                ..Choice::new()
             });
         }
         let value = value?;
@@ -822,8 +771,6 @@ impl<'p, 'a> Fields<'p, 'a> {
         Some(super::chosen(value))
     }
 
-    /// The parameters that hold the named values, for a choice read from them
-    /// together.
     pub(super) fn held(&mut self, names: &[&str]) -> BTreeSet<ProcessParameterId> {
         names
             .iter()
@@ -835,9 +782,6 @@ impl<'p, 'a> Fields<'p, 'a> {
             .collect()
     }
 
-    /// A field that states a formula over stored values: a literal, or where
-    /// the source drives one of them a parameter that holds the formula.
-    /// `template` names operand i as `{i}` and gives the parameter its name.
     pub(super) fn derived<T>(
         &mut self,
         names: &[&str],
@@ -877,7 +821,6 @@ impl<'p, 'a> Fields<'p, 'a> {
         Some(Dimension::Parameter(ParamRef::Process(id)))
     }
 
-    /// The object's placement.
     pub(super) fn placement(&mut self) -> Option<Transform> {
         let property = self.property("Placement")?;
         self.take("Placement");
@@ -888,7 +831,6 @@ impl<'p, 'a> Fields<'p, 'a> {
         placement
     }
 
-    /// Charges a placement the record has no field for.
     pub(super) fn unplaced(&mut self) {
         if self
             .placement()
@@ -899,8 +841,6 @@ impl<'p, 'a> Fields<'p, 'a> {
         }
     }
 
-    /// Makes each expression that no field binds a parameter. A field that
-    /// states the value an expression drives does not bind it.
     fn expressions(&mut self) {
         self.parameters.read.insert(self.object.id().as_str());
         let unbound = self
@@ -928,13 +868,12 @@ impl<'p, 'a> Fields<'p, 'a> {
         }
     }
 
-    /// Makes each value that no field has taken a parameter. An empty text,
-    /// list, or link is no value.
     pub(super) fn rest(&mut self) {
-        let properties = self.parameters.graph.properties(self.object).to_vec();
-        for property in properties {
+        let properties = self.parameters.graph.properties(self.object);
+        let unread = self.taken.unread(properties).collect::<Vec<_>>();
+        for property in unread {
             let name = property.name.as_str();
-            if self.taken.contains(name) || STRUCTURE.contains(&name) {
+            if STRUCTURE.contains(&name) {
                 continue;
             }
             if name == "Placement" {
@@ -946,7 +885,7 @@ impl<'p, 'a> Fields<'p, 'a> {
                 continue;
             }
             if property.type_name == "App::PropertyEnumeration"
-                && source::option(property) == Some("")
+                && Enumeration::of(property).and_then(|selected| selected.label()) == Some("")
             {
                 continue;
             }
@@ -982,7 +921,6 @@ impl<'p, 'a> Fields<'p, 'a> {
     }
 }
 
-/// Whether the property stores more than an empty text, list, or link.
 fn holds_value(property: &PropertyRecord) -> bool {
     if property.links().iter().flatten().next().is_some() || !property.side_entries().is_empty() {
         return true;

@@ -2,10 +2,6 @@
 //! Wrap the format-independent ASM B-rep graph with Fusion-derived links,
 //! blob-scoped id qualification, and Design body-map selector resolution.
 
-use crate::records::{
-    recipes::CreationTimestamp,
-    sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink},
-};
 use cadmpeg_asm::brep::attributes::attribute_key;
 #[cfg(test)]
 use cadmpeg_asm::brep::decode_with_purpose;
@@ -13,8 +9,13 @@ use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_asm::brep::{append_vec, decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::ids::IdFormat;
 use cadmpeg_asm::sab::Record;
+use cadmpeg_core::collections::FirstStated;
 use cadmpeg_core::decode::bounded_len;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::{
+    recipes::CreationTimestamp,
+    sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink},
+};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::BodyId;
 use serde::{Deserialize, Serialize};
@@ -40,19 +41,29 @@ pub(crate) struct Brep {
     pub(crate) persistent_design_links: Vec<PersistentDesignLink>,
     /// Variable-width persistent tag groups attached to solved faces and edges.
     pub(crate) persistent_subentity_tags: Vec<PersistentSubentityTag>,
+    /// Face tag groups of the bodies outside the current model that carry a
+    /// name of a current face.
+    #[serde(skip)]
+    pub(crate) replaced_subentity_tags: Vec<PersistentSubentityTag>,
     /// Original authoring times attached to solved entities.
     pub(crate) creation_timestamps: Vec<CreationTimestamp>,
     /// Sketch-region bodies removed from keyless blobs.
     #[serde(skip)]
-    pub(crate) sketch_region_bodies_omitted: usize,
+    pub(crate) sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords,
     /// Basenames of the blobs whose Design body maps name their bodies by
     /// ordinal.
     #[serde(skip)]
     pub(crate) ordinal_blobs: BTreeSet<String>,
+    /// Body-map selectors that name two bodies of their blob.
+    #[serde(skip)]
+    pub(crate) contested_selectors: crate::loss::named_records::NamedRecords,
+    /// Framing diagnostics or unread-tail losses reported while reading the
+    /// underlying ASM/ACIS stream.
+    #[serde(skip)]
+    pub(crate) framing_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
 impl Brep {
-    /// Wrap a decoded ASM graph and derive the Fusion attribute links.
     pub(crate) fn from_asm(asm: AsmBrep) -> Result<Self, CodecError> {
         let mut sketch_curve_links = Vec::new();
         let mut persistent_design_links = Vec::new();
@@ -77,13 +88,15 @@ impl Brep {
             sketch_curve_links,
             persistent_design_links,
             persistent_subentity_tags,
+            replaced_subentity_tags: Vec::new(),
             creation_timestamps,
-            sketch_region_bodies_omitted: 0,
+            sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
             ordinal_blobs: BTreeSet::new(),
+            contested_selectors: crate::loss::named_records::NamedRecords::default(),
+            framing_losses: Vec::new(),
         })
     }
 
-    /// Map solved bodies to the selector used by this blob's Design body map.
     pub(crate) fn body_selectors(&self) -> HashMap<BodyId, u64> {
         let ordinal_mode = self
             .asm
@@ -105,39 +118,39 @@ impl Brep {
         selectors
     }
 
-    /// Resolve the Design selectors present for this blob. An exact native
-    /// body key has precedence. A selector absent from the native-key domain
-    /// selects the body with the same zero-based ordinal. When `ordinals`, the
-    /// blob's body map reads as ordinals and each selector resolves by ordinal
-    /// alone.
+    /// The body that each selector names, and the selectors that name two
+    /// bodies or a body that a lower selector names.
     pub(crate) fn body_selectors_for(
         &self,
         selectors: &HashSet<u64>,
         ordinals: bool,
-    ) -> Result<HashMap<BodyId, u64>, cadmpeg_core::CodecError> {
-        let mut ordered: Vec<u64> = selectors.iter().copied().collect();
-        ordered.sort_unstable();
+    ) -> (HashMap<BodyId, u64>, BTreeSet<u64>) {
+        let mut contested = BTreeSet::new();
         let mut resolved = HashMap::new();
-        for selector in ordered {
-            let Some(body) =
-                resolve_map_selector(self.asm.body_native_keys.iter(), selector, ordinals)?
-            else {
+        for selector in selectors.iter().copied().collect::<BTreeSet<_>>() {
+            let keys = self.asm.body_native_keys.iter();
+            let Some(found) = resolve_map_selector(keys, selector, ordinals) else {
                 continue;
             };
-            if let Some(previous) = resolved.insert(body.clone(), selector) {
-                return Err(cadmpeg_core::CodecError::malformed(format_args!(
-                    "F3D body {} is selected by both {previous} and {selector}",
-                    body.as_str()
-                )));
+            let body = found.value;
+            if found.contested {
+                contested.insert(selector);
+            }
+            if resolved.contains_key(body) {
+                contested.insert(selector);
+            } else {
+                resolved.insert(body.clone(), selector);
             }
         }
-        Ok(resolved)
+        (resolved, contested)
     }
 
-    /// Append a disjoint, already-qualified BREP graph.
     pub(crate) fn append(&mut self, mut other: Self) {
-        self.sketch_region_bodies_omitted += other.sketch_region_bodies_omitted;
+        self.sketch_region_bodies_omitted
+            .append(&other.sketch_region_bodies_omitted);
         self.ordinal_blobs.append(&mut other.ordinal_blobs);
+        self.contested_selectors.append(&other.contested_selectors);
+        self.framing_losses.append(&mut other.framing_losses);
         self.asm.append(other.asm);
         macro_rules! append_derived {
             ($($field:ident),+ $(,)?) => {
@@ -148,6 +161,7 @@ impl Brep {
             sketch_curve_links,
             persistent_design_links,
             persistent_subentity_tags,
+            replaced_subentity_tags,
             creation_timestamps,
         );
     }
@@ -181,11 +195,6 @@ fn model_graph(
     Ok(brep)
 }
 
-/// Decode a framed active slice into the IR B-rep graph, with `workers` threads
-/// for its NURBS carriers.
-///
-/// `stream` names the source ZIP entry for provenance. Ids are minted as
-/// `<format>:brep:entity#<record-index>`, unique across the `RecordTable`.
 pub(crate) fn decode_with_workers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[Record],
@@ -208,32 +217,6 @@ pub(crate) fn decode_with_workers(
     )
 }
 
-/// Decode the record table of one stored history state of the ASM stream
-/// `stream` into its ASM graph, as the model is decoded, with the
-/// `carriers` that the stream's states share. Fails where
-/// [`Brep::from_asm`] fails on the graph.
-pub(crate) fn decode_state(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[impl AsRef<Record>],
-    bytes: &[u8],
-    header: &cadmpeg_asm::kernel_header::KernelHeader,
-    carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
-    stream: &str,
-) -> Result<AsmBrep, CodecError> {
-    let asm = cadmpeg_asm::brep::decode_with_carriers(
-        ctx,
-        records,
-        bytes,
-        Some(header),
-        carriers,
-        stream,
-        crate::ids::ID_FORMAT,
-    )?;
-    check_links(&asm.attributes)?;
-    Ok(asm)
-}
-
-/// [`decode_state`] as the model decode builds the graph.
 #[cfg(test)]
 pub(crate) fn decode_state_as_model(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -250,18 +233,12 @@ pub(crate) fn decode_state_as_model(
         Some(header),
         carriers,
         stream,
-        crate::ids::ID_FORMAT,
+        cadmpeg_f3d_native::ids::ID_FORMAT,
     )?;
     check_links(&asm.attributes)?;
     Ok(asm)
 }
 
-/// Decode a parsed text stream ([`cadmpeg_asm::sat`]) into the IR B-rep graph.
-///
-/// The text parser already typed the records and converted lengths into the
-/// binary centimetre convention, so the shared decode path runs unchanged.
-/// The header comes from the stream's ASCII header lines rather than a binary
-/// header parse of `bytes`.
 pub(crate) fn decode_text(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     stream: &cadmpeg_asm::sat::TextStream,
@@ -283,9 +260,6 @@ pub(crate) fn decode_text(
     )
 }
 
-/// Decode the topology, bounded curve caches, analytic measurements, and exact
-/// cacheless helix constructions used to bind ASM history. Free-form surface
-/// shapes remain unmaterialized.
 #[cfg(test)]
 pub(crate) fn decode_history_topology(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -303,7 +277,6 @@ pub(crate) fn decode_history_topology(
     )?)
 }
 
-/// Decode a History subset against the complete state's subtype table.
 pub(crate) fn decode_history_with_subtypes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[&Record],
@@ -316,16 +289,11 @@ pub(crate) fn decode_history_with_subtypes(
         records,
         bytes,
         header,
-        crate::ids::ID_FORMAT,
+        cadmpeg_f3d_native::ids::ID_FORMAT,
         subtypes,
     )?)
 }
 
-/// Whether the selectors of a blob's Design body maps name its bodies by
-/// ordinal: `all`, the selectors of every map that names the blob, are exactly
-/// the zero-based ordinals of the blob's bodies, and the key-first reading
-/// resolves every selector of `live`, the selectors whose bodies the document
-/// keeps, and names one body twice.
 pub(crate) fn body_map_reads_ordinals(
     body_keys: &[BodyNativeKey],
     live: &HashSet<u64>,
@@ -345,76 +313,36 @@ pub(crate) fn body_map_reads_ordinals(
     let mut named = HashSet::new();
     let mut twice = false;
     for selector in live {
-        match resolve_body_selector(body_keys.iter(), *selector) {
-            Ok(Some(body)) => twice |= !named.insert(body),
+        match resolve_map_selector(body_keys.iter(), *selector, false) {
+            Some(found) if !found.contested => twice |= !named.insert(found.value),
             _ => return false,
         }
     }
     twice
 }
 
-/// Resolve one Design body selector of a body map that reads either key first
-/// or, when `ordinals`, by zero-based body ordinal alone.
+/// The body that a body-map selector names: by its ASM body key where the map
+/// does not read ordinals and a body stores that key, else by its ordinal. The
+/// first body stands where two answer.
 pub(crate) fn resolve_map_selector<'a>(
     body_keys: impl Iterator<Item = &'a BodyNativeKey> + Clone,
     selector: u64,
     ordinals: bool,
-) -> Result<Option<&'a BodyId>, CodecError> {
-    if !ordinals {
-        return resolve_body_selector(body_keys, selector);
-    }
-    let mut matched = None;
-    for body in body_keys {
-        if u64::from(body.body_ordinal) == selector {
-            if matched.is_some() {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D body selector {selector} matches multiple body ordinals"
-                )));
-            }
-            matched = Some(&body.body);
-        }
-    }
-    Ok(matched)
-}
-
-/// Resolve one Design body selector within one BREP blob. Exact native keys
-/// take precedence; an absent key falls back to the zero-based body ordinal.
-pub(crate) fn resolve_body_selector<'a>(
-    body_keys: impl Iterator<Item = &'a BodyNativeKey> + Clone,
-    selector: u64,
-) -> Result<Option<&'a BodyId>, cadmpeg_core::CodecError> {
-    let mut direct = None;
-    for body in body_keys.clone() {
-        if body.asm_body_key == Some(selector) {
-            if direct.is_some() {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D body selector {selector} matches multiple native body keys"
-                )));
-            }
-            direct = Some(&body.body);
-        }
-    }
-    if direct.is_some() {
-        return Ok(direct);
-    }
-    let Ok(ordinal) = u32::try_from(selector) else {
-        return Ok(None);
+) -> Option<FirstStated<&'a BodyId>> {
+    let first = |bodies: &mut dyn Iterator<Item = &'a BodyNativeKey>| {
+        let value = &bodies.next()?.body;
+        let contested = bodies.next().is_some();
+        Some(FirstStated { value, contested })
     };
-    let mut matched = None;
-    for body in body_keys {
-        if body.body_ordinal == ordinal {
-            if matched.is_some() {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D body selector {selector} matches multiple body ordinals"
-                )));
-            }
-            matched = Some(&body.body);
-        }
-    }
-    Ok(matched)
+    (!ordinals)
+        .then(|| {
+            let keyed = body_keys.clone();
+            first(&mut keyed.filter(|body| body.asm_body_key == Some(selector)))
+        })
+        .flatten()
+        .or_else(|| first(&mut body_keys.filter(|body| u64::from(body.body_ordinal) == selector)))
 }
 
-/// The five members every `sketch_attrib_def` payload form writes.
 struct SketchLinkPayload {
     sketch_curve_id: i64,
     ref_b: u64,
@@ -423,13 +351,6 @@ struct SketchLinkPayload {
     closure: i64,
 }
 
-/// Read the payload following a `sketch_attrib_def` family name.
-///
-/// The three header integers are `1`, `1`, and a form selector. Form `3` writes
-/// the members as one tagged ASCII field with a `0` between the sense and the
-/// role, form `2` as six integers with a trailing `0`, and form `0` as the five
-/// members alone. All three write the same five members in the same order, so
-/// each yields one link.
 fn sketch_link_payload(values: &[Option<AttributeValue>]) -> Option<SketchLinkPayload> {
     let [Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(form)), payload @ ..] =
         values
@@ -459,8 +380,6 @@ fn sketch_link_payload(values: &[Option<AttributeValue>]) -> Option<SketchLinkPa
             else {
                 return None;
             };
-            // `ref_b` reaches the full unsigned 64-bit range, so it is read
-            // unsigned; every other member is signed.
             Some(SketchLinkPayload {
                 sketch_curve_id: sketch_curve_id.parse().ok()?,
                 ref_b: ref_b.parse().ok()?,
@@ -487,7 +406,6 @@ fn sketch_link_payload(values: &[Option<AttributeValue>]) -> Option<SketchLinkPa
     }
 }
 
-/// Locate a Fusion family marker under the caller's scan and comparison allowance.
 fn attribute_family(attribute: &SourceAttribute, family: &str) -> Option<usize> {
     for (index, value) in attribute.values.iter().enumerate() {
         if let Some(AttributeValue::String(name)) = value {
@@ -499,16 +417,12 @@ fn attribute_family(attribute: &SourceAttribute, family: &str) -> Option<usize> 
     None
 }
 
-/// Whether `attribute` stores the sketch-curve link that
-/// [`Brep::from_asm`] derives from it.
-fn stores_sketch_curve_link(attribute: &SourceAttribute) -> bool {
+pub(crate) fn stores_sketch_curve_link(attribute: &SourceAttribute) -> bool {
     attribute_family(attribute, "sketch_attrib_def")
         .and_then(|family| sketch_link_payload(&attribute.values[family + 1..]))
         .is_some()
 }
 
-/// Fails where [`Brep::from_asm`] fails on a graph that holds
-/// `attributes`.
 pub(crate) fn check_links<'a>(
     attributes: impl IntoIterator<Item = &'a SourceAttribute>,
 ) -> Result<(), CodecError> {
@@ -527,16 +441,15 @@ fn sketch_curve_link(attribute: &SourceAttribute) -> Option<SketchCurveLink> {
         target: attribute.target.entity.clone(),
         sketch_curve_id: payload.sketch_curve_id,
         ref_b: payload.ref_b,
-        sense: crate::records::sketch_links::SketchLinkSense::try_from(payload.sense).ok(),
+        sense: cadmpeg_f3d_native::records::sketch_links::SketchLinkSense::try_from(payload.sense)
+            .ok(),
         role: payload.role,
         closure: payload.closure,
     })
 }
 
-/// One body group of a generic-tag attribute.
 pub(crate) struct BodyLinkGroup {
     pub(crate) link: PersistentDesignLink,
-    /// Whether the first value of the group is the text length of its Design id.
     pub(crate) states_length: bool,
 }
 
@@ -581,7 +494,9 @@ pub(crate) fn body_link_groups(
         };
         let design_id_text = design_id.to_owned();
         let Ok(design_id) =
-            crate::records::sketch_links::DesignPersistentIdText::try_from(design_id_text)
+            cadmpeg_f3d_native::records::sketch_links::DesignPersistentIdText::try_from(
+                design_id_text,
+            )
         else {
             return Ok(Vec::new());
         };
@@ -624,7 +539,6 @@ fn persistent_subentity_tags(
     else {
         return Ok(Vec::new());
     };
-    // Each group consumes at least four leading attribute values from `rest`.
     let Ok(group_count) = u64::try_from(group_count) else {
         return Ok(Vec::new());
     };
@@ -709,18 +623,12 @@ enum GenericTagVersion {
     V3,
 }
 
-/// Generic-tag fields after the equal supported envelope versions are checked.
 struct GenericTagPayload<'a> {
     version: GenericTagVersion,
     group_count: usize,
     rest: &'a [Option<AttributeValue>],
 }
 
-/// Return the common generic-tag version, group count, and payload.
-///
-/// The two leading integers are an equal envelope version. Versions two and
-/// three select distinct, bounded group envelopes; a mixed or unsupported
-/// pair is not a generic-tag envelope.
 fn generic_tag_payload(attribute: &SourceAttribute) -> Option<GenericTagPayload<'_>> {
     let family = attribute_family(attribute, "generic_tag_attrib_def")?;
     let values = attribute.values.get(family + 1..)?;
@@ -746,6 +654,17 @@ fn generic_tag_payload(attribute: &SourceAttribute) -> Option<GenericTagPayload<
         group_count,
         rest,
     })
+}
+
+/// The Design record index of the pick that a tracking attribute stores.
+pub(crate) fn tracked_pick(attribute: &SourceAttribute) -> Option<u32> {
+    let family = attribute_family(attribute, "FPM_tracked_attrib_def")?;
+    let [Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(record))] =
+        attribute.values.get(family + 1..)?
+    else {
+        return None;
+    };
+    u32::try_from(*record).ok()
 }
 
 fn creation_timestamp(attribute: &SourceAttribute) -> Option<CreationTimestamp> {
